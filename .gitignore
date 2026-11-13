@@ -6,6 +6,8 @@
 !.github/
 !.zcode/
 !.githooks/
+# read-gate 会话标记（先读后做门槛，不入库）
+/.zcode/read-gate/
 
 # 敏感文件
 *.pem
