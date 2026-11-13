@@ -2,6 +2,7 @@ package router
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http/httptest"
 	"strings"
@@ -45,17 +46,20 @@ func newEnterpriseHarness(t *testing.T) *enterpriseHarness {
 	require.NoError(t, db.AutoMigrate(
 		&types.EnterprisePlatformSettings{}, &types.EnterpriseKBColumns{},
 		&types.KBAccessRequest{}, &types.AuditLog{},
+		&types.LLMUsage{}, &types.NoAnswerRecord{},
 	))
 	require.NoError(t, db.Exec(`INSERT INTO enterprise_platform_settings (id) VALUES (1)`).Error)
 	audit := &memoryAdminAudit{}
 	auditService := interfaces.AuditLogService(audit)
 	svc := service.NewKBTierAdminService(db, repository.NewKBAccessRequestRepository(db), auditService)
+	stats := handler.NewOperationsStatsHandler(
+		repository.NewLLMUsageRepository(db), repository.NewNoAnswerRecordRepository(db))
 	r := gin.New()
 	r.Use(middleware.ErrorHandler(), middleware.AuditServiceProvider(auditService))
 	cfg := &config.Config{Tenant: &config.TenantConfig{}}
 	g := &rbacGuards{cfg: cfg, apiKeyAuthorizer: middleware.NewAPIKeyRouteAuthorizer()}
 	api := r.Group("/api/v1", g.apiKeyAuthorizer.Middleware())
-	RegisterEnterpriseRoutes(api, handler.NewKBTierAdminHandler(svc), g)
+	RegisterEnterpriseRoutes(api, handler.NewKBTierAdminHandler(svc), stats, g)
 	return &enterpriseHarness{db: db, r: r, audit: audit}
 }
 
@@ -137,4 +141,64 @@ func TestEnterpriseRequestFlowIntegration(t *testing.T) {
 	h.do(ownerAdmin, t, "PUT", "/tenants/100/settings/enterprise-agreement", `{"signed":true}`, 200)
 	h.do(enterpriseCtx(t, 100, "user-2", types.TenantRoleContributor),
 		t, "PUT", "/tenants/100/settings/enterprise-agreement", `{"signed":false}`, 403)
+}
+
+// statsResponse 对齐 handler.opsStatsResponse 的 JSON 形状。
+type statsResponse struct {
+	Success           bool             `json:"success"`
+	Period            string           `json:"period"`
+	InputTokens       int64            `json:"input_tokens"`
+	OutputTokens      int64            `json:"output_tokens"`
+	WebSearchRequests int64            `json:"web_search_requests"`
+	NoAnswerCounts    map[string]int64 `json:"no_answer_counts"`
+	TotalNoAnswer     int64            `json:"total_no_answer"`
+}
+
+// A18 集成：计量与无答案记录按租户聚合，Admin 才可查。
+func TestOperationsStatsIntegration(t *testing.T) {
+	h := newEnterpriseHarness(t)
+	admin := enterpriseCtx(t, 100, "admin-100", types.TenantRoleAdmin)
+
+	require.NoError(t, h.db.Create(&types.LLMUsage{
+		ID: "u-1", TenantID: 100, Provider: "deepseek", InputTokens: 100, OutputTokens: 50,
+		WebSearchRequests: 2,
+	}).Error)
+	require.NoError(t, h.db.Create(&types.LLMUsage{
+		ID: "u-2", TenantID: 100, Provider: "deepseek", InputTokens: 30, OutputTokens: 10,
+		WebSearchRequests: 1,
+	}).Error)
+	// 邻租户的记录不得混入本租户统计（租户分区）
+	require.NoError(t, h.db.Create(&types.LLMUsage{
+		ID: "u-3", TenantID: 200, Provider: "deepseek", InputTokens: 999, OutputTokens: 999,
+	}).Error)
+	require.NoError(t, h.db.Create(&types.NoAnswerRecord{
+		ID: "na-1", TenantID: 100, UserID: "user-1", Question: "报销标准？", Reason: "no_results",
+	}).Error)
+	require.NoError(t, h.db.Create(&types.NoAnswerRecord{
+		ID: "na-2", TenantID: 100, UserID: "user-1", Question: "离职流程？", Reason: "gated",
+	}).Error)
+
+	w := h.do(admin, t, "GET", "/tenants/100/operations/stats", "", 200)
+	var resp statsResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.True(t, resp.Success)
+	assert.Equal(t, int64(130), resp.InputTokens)
+	assert.Equal(t, int64(60), resp.OutputTokens)
+	assert.Equal(t, int64(3), resp.WebSearchRequests)
+	assert.Equal(t, map[string]int64{"no_results": 1, "gated": 1}, resp.NoAnswerCounts)
+	assert.Equal(t, int64(2), resp.TotalNoAnswer)
+
+	// 非管理员 403（RBAC 双保险）
+	h.do(enterpriseCtx(t, 100, "user-1", types.TenantRoleContributor),
+		t, "GET", "/tenants/100/operations/stats", "", 403)
+	// 邻租户管理员查到的是自己的（999 不在此处）
+	foreignAdmin := enterpriseCtx(t, 200, "admin-200", types.TenantRoleAdmin)
+	w2 := h.do(foreignAdmin, t, "GET", "/tenants/200/operations/stats", "", 200)
+	var resp2 statsResponse
+	require.NoError(t, json.Unmarshal(w2.Body.Bytes(), &resp2))
+	assert.Equal(t, int64(999), resp2.InputTokens)
+	assert.Empty(t, resp2.NoAnswerCounts)
+	// 非法 days → 400
+	h.do(admin, t, "GET", "/tenants/100/operations/stats?days=0", "", 400)
+	h.do(admin, t, "GET", "/tenants/100/operations/stats?days=abc", "", 400)
 }

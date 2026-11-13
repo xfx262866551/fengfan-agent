@@ -9,7 +9,12 @@ import (
 // 层级/分级与审批端点要求 Admin（RBAC 中间件 + service 层双保险）；
 // 申请端点对全体成员开放（viewer 即可发起，A3 入口）。
 // 身份从请求上下文的 Caller 读取（JWT / API-key 中间件注入）。
-func RegisterEnterpriseRoutes(r *gin.RouterGroup, h *handler.KBTierAdminHandler, g *rbacGuards) {
+func RegisterEnterpriseRoutes(
+	r *gin.RouterGroup,
+	h *handler.KBTierAdminHandler,
+	stats *handler.OperationsStatsHandler,
+	g *rbacGuards,
+) {
 	tenants := r.Group("/tenants/:id")
 	kbs := tenants.Group("/kbs")
 	kbs.PATCH("/:kb_id/tier", g.Admin(), h.PatchKBTier)
@@ -23,4 +28,8 @@ func RegisterEnterpriseRoutes(r *gin.RouterGroup, h *handler.KBTierAdminHandler,
 	settings := tenants.Group("/settings")
 	settings.GET("/enterprise-agreement", h.GetEnterpriseAgreement)
 	settings.PUT("/enterprise-agreement", g.Admin(), h.SetEnterpriseAgreement)
+
+	// 运营统计报表（任务18 / A18 判定面）：仅租户 Admin 可查
+	operations := tenants.Group("/operations")
+	operations.GET("/stats", g.Admin(), stats.GetStats)
 }

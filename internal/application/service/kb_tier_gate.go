@@ -5,14 +5,78 @@ import (
 
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/application/access"
+	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"gorm.io/gorm"
 )
+
+// tierMetaLookupAdapter 适配 repository 元数据查询到 access.KBMetaLookup。
+type tierMetaLookupAdapter struct{ repo repository.EnterpriseTierMetaRepository }
+
+func (a *tierMetaLookupAdapter) GetKBTierMeta(
+	ctx context.Context, kbID string,
+) (access.KBMeta, bool, error) {
+	kb, ok, err := a.repo.GetKBTierMeta(ctx, kbID)
+	if err != nil || !ok {
+		return access.KBMeta{}, ok, err
+	}
+	return access.KBMeta{
+		ID: kb.ID, Hierarchy: types.KBHierarchy(kb.Hierarchy),
+		DataLevel: types.DataLevel(kb.DataLevel), CreatorID: kb.CreatorID,
+		Name: kb.Name, TenantID: kb.TenantID,
+	}, true, nil
+}
+
+// tierAgreementGateAdapter 适配 repository 协议开关查询到 access 端口。
+type tierAgreementGateAdapter struct{ repo repository.EnterpriseTierMetaRepository }
+
+func (a *tierAgreementGateAdapter) EnterpriseAgreementSigned() bool {
+	signed, _ := a.repo.AgreementSigned(context.Background())
+	return signed
+}
 
 // SetEnterpriseTierGate 注入企业分层门（nil = 未启用，向后兼容：
 // 上游既有测试与部署不设门即完全跳过层级判定）。
 // 由容器装配时调用（container.go / 见 design.md D1 修订三）。
 func (s *knowledgeBaseService) SetEnterpriseTierGate(gate access.KBTierGate) {
 	s.enterpriseTierGate = gate
+}
+
+// WireEnterpriseTierGate 是容器装配入口：构造真实分层门（db 元数据查询 +
+// 协议开关 + 共享判定）并注入 knowledgeBaseService。由 container.Invoke 调用。
+// kbShareService 为 nil 时门不生效（向后兼容）。
+func WireEnterpriseTierGate(
+	svc interfaces.KnowledgeBaseService,
+	db *gorm.DB,
+	kbShareService interfaces.KBShareService,
+) {
+	if kbShareService == nil {
+		return
+	}
+	kbs, ok := svc.(*knowledgeBaseService)
+	if !ok {
+		return
+	}
+	metaRepo := repository.NewEnterpriseTierMetaRepository(db)
+	gates := access.EnterpriseGates{
+		Meta: &tierMetaLookupAdapter{repo: metaRepo},
+		ShareReadable: func(ctx context.Context, kbID string, kbTenantID uint64, required types.OrgMemberRole) (bool, error) {
+			// 同租户 → 放行（ResolveKB 的 Admin 捷径语义）
+			caller := types.CallerFromContext(ctx)
+			if caller.TenantID == kbTenantID {
+				return true, nil
+			}
+			// 跨租户 → 走 kb_shares 组织共享判定（NotFound = 无权限）
+			if err := access.AuthorizeKBAccess(ctx, kbShareService,
+				[]*types.KnowledgeBase{{ID: kbID, TenantID: kbTenantID}}); err != nil {
+				return false, nil
+			}
+			return true, nil
+		},
+		Agreement: &tierAgreementGateAdapter{repo: metaRepo},
+	}
+	kbs.SetEnterpriseTierGate(gates)
 }
 
 // authorizeKBAccessWithTiers = authorizeKBAccess + 企业分层判定。

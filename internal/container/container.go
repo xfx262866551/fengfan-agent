@@ -179,6 +179,12 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(repository.NewMessageSuggestionRepository))
 	must(container.Provide(repository.NewModelRepository))
 	must(container.Provide(repository.NewUserRepository))
+	// 企业平台（TierSpec-ZCode 阶段1）新增仓储
+	must(container.Provide(repository.NewEnterpriseTierMetaRepository))
+	must(container.Provide(repository.NewKBAccessRequestRepository))
+	must(container.Provide(repository.NewLLMUsageRepository))
+	must(container.Provide(repository.NewNoAnswerRecordRepository))
+	must(container.Provide(repository.NewExternalIdentityRepository))
 	must(container.Provide(repository.NewAuthTokenRepository))
 	must(container.Provide(repository.NewSystemSettingRepository))
 	must(container.Provide(repository.NewModelCatalogRepository))
@@ -562,6 +568,14 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Invoke(startDataSourceScheduler))
 	logger.Debugf(ctx, "[Container] Data source sync framework registered")
 	must(container.Invoke(startAuditLogRetention))
+	// 企业分层门接线（新增，见 design.md D1 修订三）
+	must(container.Invoke(func(
+		svc interfaces.KnowledgeBaseService,
+		db *gorm.DB,
+		kbShareService interfaces.KBShareService,
+	) {
+		service.WireEnterpriseTierGate(svc, db, kbShareService)
+	}))
 	logger.Debugf(ctx, "[Container] Audit log retention runner registered")
 	must(container.Provide(service.NewHousekeepingService))
 	must(container.Invoke(startHousekeepingService))
@@ -795,9 +809,12 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(handler.NewMemoryHandler))
 	must(container.Provide(handler.NewAutomationHandler))
 	// 企业平台（TierSpec-ZCode 阶段1）：分层知识库管理后台（新增，见 docs/specs/）
-	must(container.Provide(repository.NewKBAccessRequestRepository))
 	must(container.Provide(service.NewKBTierAdminService))
+	must(container.Provide(service.NewChatRecordingService))
+	must(container.Provide(service.NewMemoryArbitrationService))
+	must(container.Provide(service.NewSessionHistoryService))
 	must(container.Provide(handler.NewKBTierAdminHandler))
+	must(container.Provide(handler.NewOperationsStatsHandler))
 
 	// Data source handler
 	must(container.Provide(handler.NewDataSourceHandler))

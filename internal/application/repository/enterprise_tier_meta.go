@@ -7,6 +7,13 @@ import (
 	"gorm.io/gorm"
 )
 
+// EnterpriseTierMetaRepository 提供 KB 层级元数据与协议开关的查询端口
+// （access 层分层门的生产实现依赖此接口）。
+type EnterpriseTierMetaRepository interface {
+	GetKBTierMeta(ctx context.Context, kbID string) (types.EnterpriseKBColumns, bool, error)
+	AgreementSigned(ctx context.Context) (bool, error)
+}
+
 // enterpriseTierMetaRepository 实现 access 层的元数据查询端口
 // （design D1：层级/分级列在 knowledge_bases 表，000137 迁移）。
 type enterpriseTierMetaRepository struct {
@@ -14,7 +21,7 @@ type enterpriseTierMetaRepository struct {
 }
 
 // NewEnterpriseTierMetaRepository constructs the db-backed lookups.
-func NewEnterpriseTierMetaRepository(db *gorm.DB) *enterpriseTierMetaRepository {
+func NewEnterpriseTierMetaRepository(db *gorm.DB) EnterpriseTierMetaRepository {
 	return &enterpriseTierMetaRepository{db: db}
 }
 
