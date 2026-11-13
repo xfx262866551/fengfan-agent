@@ -72,8 +72,8 @@ func (n *stubNotifier) NotifyKBAccssReminder(ctx context.Context, req *types.KBA
 
 func pendingRequest(id string, createdAt time.Time, reminded24, escalated72 bool) *types.KBAccessRequest {
 	req := &types.KBAccessRequest{
-		ID: id, KnowledgeBaseID: "kb-1", OrganizationID: "org-a", RequesterUserID: "user-" + id,
-		TenantID: 100, Status: "pending", CreatedAt: createdAt,
+		ID: id, KnowledgeBaseID: "kb-1", RequesterUserID: "user-" + id,
+		RequesterTenantID: 200, OwnerTenantID: 100, Status: "pending", CreatedAt: createdAt,
 	}
 	if reminded24 {
 		t := createdAt.Add(24 * time.Hour)

@@ -67,12 +67,13 @@ func (s KBAccessRequestStatus) IsValid() bool {
 // KBAccessRequest is one cross-department/level read request for a KB.
 // Visible-not-readable: the requester can see the KB in the directory but
 // cannot retrieve content until an admin approves; grants can expire.
+// D1 修订三：请求键 = 申请人 + 申请人租户 + 目标库；审批队列归属库主租户。
 type KBAccessRequest struct {
-	ID               string    `json:"id"         gorm:"type:varchar(36);primaryKey"`
-	KnowledgeBaseID  string    `json:"knowledge_base_id"  gorm:"type:varchar(36);index;not null"`
-	OrganizationID   string    `json:"organization_id"    gorm:"type:varchar(36);index;not null"`
-	RequesterUserID  string    `json:"requester_user_id"  gorm:"type:varchar(36);index;not null"`
-	TenantID         uint64    `json:"tenant_id"          gorm:"not null"`
+	ID                string    `json:"id"         gorm:"type:varchar(36);primaryKey"`
+	KnowledgeBaseID   string    `json:"knowledge_base_id"  gorm:"type:varchar(36);index;not null"`
+	RequesterUserID   string    `json:"requester_user_id"  gorm:"type:varchar(36);index;not null"`
+	RequesterTenantID uint64    `json:"requester_tenant_id" gorm:"not null"`
+	OwnerTenantID     uint64    `json:"owner_tenant_id"    gorm:"not null;index:idx_kb_access_requests_owner_tenant,priority:1"`
 	Permission       string    `json:"permission"         gorm:"type:varchar(32);not null;default:'viewer'"`
 	Status           string    `json:"status"             gorm:"type:varchar(32);not null;default:'pending'"`
 	Reason           string    `json:"reason"             gorm:"type:text"`
@@ -111,14 +112,16 @@ type ExternalIdentity struct {
 func (ExternalIdentity) TableName() string { return "external_identities" }
 
 // ExternalOrgNode maps an external department (dingtalk dept_id) to the
-// organization record it syncs into; one organization per department.
+// department sub-tenant it syncs into (D1 修订三：部门=子租户). IsRoot marks
+// the company root department, whose tenant is the enterprise master tenant.
 type ExternalOrgNode struct {
 	ID                   string     `json:"id"         gorm:"type:varchar(36);primaryKey"`
 	Source               string     `json:"source"     gorm:"type:varchar(32);not null"`
 	ExternalDeptID       string     `json:"external_dept_id"   gorm:"type:varchar(128);not null"`
 	ParentExternalDeptID string     `json:"parent_external_dept_id" gorm:"type:varchar(128)"`
 	Name                 string     `json:"name"       gorm:"type:varchar(255);not null;default:''"`
-	OrganizationID       string     `json:"organization_id"    gorm:"type:varchar(36)"`
+	TenantID             uint64     `json:"tenant_id"  gorm:"index"`
+	IsRoot               bool       `json:"is_root"    gorm:"not null;default:false"`
 	SyncedAt             *time.Time `json:"synced_at"`
 	CreatedAt            time.Time  `json:"created_at"`
 	UpdatedAt            time.Time  `json:"updated_at"`

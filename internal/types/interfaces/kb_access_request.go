@@ -23,9 +23,9 @@ type KBAccessRequestRepository interface {
 	// ListByRequester returns the requester's own requests, newest first.
 	ListByRequester(ctx context.Context, userID string) ([]*types.KBAccessRequest, error)
 
-	// ListPendingByOrganization returns pending requests against KBs owned by
-	// the given organization — the queue a department admin reviews.
-	ListPendingByOrganization(ctx context.Context, organizationID string) ([]*types.KBAccessRequest, error)
+	// ListPendingForOwnerTenant returns pending requests against KBs owned by
+	// the given tenant — the queue the owner-tenant admin reviews.
+	ListPendingForOwnerTenant(ctx context.Context, ownerTenantID uint64) ([]*types.KBAccessRequest, error)
 
 	// Approve transitions pending → approved and records the reviewer and
 	// grant expiry (nil expiry = follow admin policy). A non-pending row is

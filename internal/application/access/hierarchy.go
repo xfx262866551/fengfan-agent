@@ -8,11 +8,13 @@ import (
 
 // KBMeta is the tier metadata the enterprise gates need per KB. It is a
 // narrow view of types.KnowledgeBase so callers can back it with the GORM
-// model or a test stub.
+// model or a test stub. CreatorID drives the personal-tier owner rule
+// (D1 修订三④：个人库仅创建者可读，fail-closed)。
 type KBMeta struct {
 	ID        string
 	Hierarchy types.KBHierarchy
 	DataLevel types.DataLevel
+	CreatorID string
 }
 
 // KBMetaLookup resolves tier metadata for one KB. Returning an error or
@@ -58,16 +60,14 @@ func readableByTier(g EnterpriseGates, ctx context.Context, meta KBMeta, kbTenan
 	if meta.DataLevel == types.DataLevelSensitive && !g.Agreement.EnterpriseAgreementSigned() {
 		return false, "sensitive KB blocked until enterprise agreement signed"
 	}
-	if meta.Hierarchy == types.KBHierarchyPersonal && kbTenantID != callerTenant(ctx) {
-		return false, "personal KB is not readable across tenants"
+	if meta.Hierarchy == types.KBHierarchyPersonal {
+		// D1 修订三④：个人库仅创建者可读——同租户 Admin 捷径对个人库不生效，
+		// 管理员也不例外（隐私 fail-closed）。
+		if caller := types.CallerFromContext(ctx); meta.CreatorID == "" || caller.UserID != meta.CreatorID {
+			return false, "personal KB is readable only by its creator"
+		}
 	}
 	return true, ""
-}
-
-// callerTenant returns the requesting tenant id from context; 0 when absent
-// (which never matches a personal KB's tenant, failing closed).
-func callerTenant(ctx context.Context) uint64 {
-	return types.CallerFromContext(ctx).TenantID
 }
 
 // CheckReadable is the content-path decision (retrieval and document reads):

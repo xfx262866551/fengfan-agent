@@ -36,9 +36,9 @@ func gateWithShare(metas map[string]KBMeta, signed bool, shareGranted bool) Ente
 	}
 }
 
-func callerCtx(tenant uint64) context.Context {
+func callerCtx(tenant uint64, userID string) context.Context {
 	return types.WithCaller(context.Background(),
-		types.Caller{TenantID: tenant, Role: types.TenantRoleAdmin})
+		types.Caller{TenantID: tenant, UserID: userID, Role: types.TenantRoleAdmin})
 }
 
 const (
@@ -51,16 +51,16 @@ const (
 
 func baseMetas() map[string]KBMeta {
 	return map[string]KBMeta{
-		deptKB:  {ID: deptKB, Hierarchy: types.KBHierarchyDepartment, DataLevel: types.DataLevelNormal},
-		sensKB:  {ID: sensKB, Hierarchy: types.KBHierarchyDepartment, DataLevel: types.DataLevelSensitive},
-		persKB:  {ID: persKB, Hierarchy: types.KBHierarchyPersonal, DataLevel: types.DataLevelNormal},
+		deptKB: {ID: deptKB, Hierarchy: types.KBHierarchyDepartment, DataLevel: types.DataLevelNormal},
+		sensKB: {ID: sensKB, Hierarchy: types.KBHierarchyDepartment, DataLevel: types.DataLevelSensitive},
+		persKB: {ID: persKB, Hierarchy: types.KBHierarchyPersonal, DataLevel: types.DataLevelNormal, CreatorID: "creator-1"},
 	}
 }
 
 // 正例：部门库 + 已共享 + 普通 + 协议已签 → 可读
 func TestReadableDepartmentShared(t *testing.T) {
 	g := gateFor(baseMetas(), true)
-	ok, reason, err := g.CheckReadable(callerCtx(100), deptKB, 100, types.OrgRoleViewer)
+	ok, reason, err := g.CheckReadable(callerCtx(100, "viewer-1"), deptKB, 100, types.OrgRoleViewer)
 	if err != nil || !ok || reason != "" {
 		t.Fatalf("want readable, got ok=%v reason=%q err=%v", ok, reason, err)
 	}
@@ -69,7 +69,7 @@ func TestReadableDepartmentShared(t *testing.T) {
 // A5 负对照：敏感库 + 协议未签 → 管理员也被拦（fail-safe）
 func TestSensitiveBlockedWithoutAgreement(t *testing.T) {
 	g := gateFor(baseMetas(), false)
-	ok, reason, err := g.CheckReadable(callerCtx(100), sensKB, 100, types.OrgRoleAdmin)
+	ok, reason, err := g.CheckReadable(callerCtx(100, "viewer-1"), sensKB, 100, types.OrgRoleAdmin)
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
@@ -81,29 +81,29 @@ func TestSensitiveBlockedWithoutAgreement(t *testing.T) {
 // A5 正例：协议签妥后敏感库放行
 func TestSensitiveReadableWithAgreement(t *testing.T) {
 	g := gateFor(baseMetas(), true)
-	ok, _, err := g.CheckReadable(callerCtx(100), sensKB, 100, types.OrgRoleAdmin)
+	ok, _, err := g.CheckReadable(callerCtx(100, "viewer-1"), sensKB, 100, types.OrgRoleAdmin)
 	if err != nil || !ok {
 		t.Fatalf("want readable after signing, got ok=%v err=%v", ok, err)
 	}
 }
 
-// 个人库同租户可读
-func TestPersonalSameTenantReadable(t *testing.T) {
+// D1 修订三④ 正例：个人库创建者本人可读（哪怕跨租户访问自己的库）
+func TestPersonalCreatorReadable(t *testing.T) {
 	g := gateFor(baseMetas(), true)
-	ok, _, err := g.CheckReadable(callerCtx(100), persKB, 100, types.OrgRoleViewer)
+	ok, _, err := g.CheckReadable(callerCtx(100, "creator-1"), persKB, 100, types.OrgRoleViewer)
 	if err != nil || !ok {
-		t.Fatalf("want readable, got ok=%v err=%v", ok, err)
+		t.Fatalf("want readable for creator, got ok=%v err=%v", ok, err)
 	}
 }
 
-// 7.2-13 负对照：个人库跨租户不可读
-func TestPersonalCrossTenantBlocked(t *testing.T) {
+// D1 修订三④ 负对照：非创建者（含同租户管理员）不可读个人库
+func TestPersonalNonCreatorBlocked(t *testing.T) {
 	g := gateFor(baseMetas(), true)
-	ok, reason, err := g.CheckReadable(callerCtx(200), persKB, 100, types.OrgRoleViewer)
+	ok, reason, err := g.CheckReadable(callerCtx(100, "someone-else"), persKB, 100, types.OrgRoleAdmin)
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
-	if ok || reason != "personal KB is not readable across tenants" {
+	if ok || reason != "personal KB is readable only by its creator" {
 		t.Fatalf("want blocked, got ok=%v reason=%q", ok, reason)
 	}
 }
@@ -112,7 +112,7 @@ func TestPersonalCrossTenantBlocked(t *testing.T) {
 func TestUnsharedBlocked(t *testing.T) {
 	metas := baseMetas()
 	g := gateWithShare(metas, true, false)
-	ok, _, err := g.CheckReadable(callerCtx(100), deptKB, 100, types.OrgRoleViewer)
+	ok, _, err := g.CheckReadable(callerCtx(100, "viewer-1"), deptKB, 100, types.OrgRoleViewer)
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
@@ -124,7 +124,7 @@ func TestUnsharedBlocked(t *testing.T) {
 // 元数据缺失 → fail-closed 拦截
 func TestMissingMetaBlocked(t *testing.T) {
 	g := gateFor(baseMetas(), true)
-	ok, reason, err := g.CheckReadable(callerCtx(100), missKB, 100, types.OrgRoleViewer)
+	ok, reason, err := g.CheckReadable(callerCtx(100, "viewer-1"), missKB, 100, types.OrgRoleViewer)
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
@@ -140,7 +140,7 @@ func TestMetaLookupError(t *testing.T) {
 			return true, nil
 		},
 		Agreement: StaticAgreementGate{Signed: true}}
-	if _, _, err := g.CheckReadable(callerCtx(100), deptKB, 100, types.OrgRoleViewer); err == nil {
+	if _, _, err := g.CheckReadable(callerCtx(100, "viewer-1"), deptKB, 100, types.OrgRoleViewer); err == nil {
 		t.Fatal("want error from meta lookup")
 	}
 }
@@ -159,7 +159,7 @@ func TestFilterVisiblePartitions(t *testing.T) {
 		},
 		Agreement: StaticAgreementGate{Signed: false},
 	}
-	readable, blocked, err := FilterVisibleKBs(g, callerCtx(100), []KBMeta{
+	readable, blocked, err := FilterVisibleKBs(g, callerCtx(100, "viewer-1"), []KBMeta{
 		g.Meta.(stubMetaLookup).metas[deptKB],
 		g.Meta.(stubMetaLookup).metas[sensKB],
 		g.Meta.(stubMetaLookup).metas[otherKB],
@@ -178,7 +178,7 @@ func TestFilterVisiblePartitions(t *testing.T) {
 // 目录层：租户映射缺失 fail-closed 进 blocked
 func TestFilterVisibleMissingTenant(t *testing.T) {
 	g := gateFor(baseMetas(), true)
-	readable, blocked, err := FilterVisibleKBs(g, callerCtx(100), []KBMeta{
+	readable, blocked, err := FilterVisibleKBs(g, callerCtx(100, "viewer-1"), []KBMeta{
 		g.Meta.(stubMetaLookup).metas[persKB],
 	}, map[string]uint64{})
 	if err != nil {

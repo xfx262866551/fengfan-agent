@@ -22,11 +22,12 @@ func newKBAccessRequestRepo(t *testing.T) *kbAccessRequestRepository {
 	return NewKBAccessRequestRepository(db).(*kbAccessRequestRepository)
 }
 
-func seedRequest(t *testing.T, r *kbAccessRequestRepository, id, kb, org, user string) *types.KBAccessRequest {
+func seedRequest(t *testing.T, r *kbAccessRequestRepository, id, kb string, requesterTenant, ownerTenant uint64, user string) *types.KBAccessRequest {
 	t.Helper()
 	req := &types.KBAccessRequest{
-		ID: id, KnowledgeBaseID: kb, OrganizationID: org, RequesterUserID: user,
-		TenantID: 100, Permission: "viewer", Reason: "跨部门协作需要",
+		ID: id, KnowledgeBaseID: kb, RequesterUserID: user,
+		RequesterTenantID: requesterTenant, OwnerTenantID: ownerTenant,
+		Permission: "viewer", Reason: "跨部门协作需要",
 	}
 	require.NoError(t, r.Create(context.Background(), req))
 	return req
@@ -35,7 +36,7 @@ func seedRequest(t *testing.T, r *kbAccessRequestRepository, id, kb, org, user s
 // A3 正例：pending → approved，记录审批人与过期时间
 func TestApproveRecordsReviewerAndExpiry(t *testing.T) {
 	r := newKBAccessRequestRepo(t)
-	seedRequest(t, r, "req-1", "kb-1", "org-a", "user-1")
+	seedRequest(t, r, "req-1", "kb-1", 200, 100, "user-1")
 	expiry := time.Now().Add(72 * time.Hour)
 	got, err := r.Approve(context.Background(), "req-1", "admin-1", "同意协作", &expiry)
 	require.NoError(t, err)
@@ -51,7 +52,7 @@ func TestApproveRecordsReviewerAndExpiry(t *testing.T) {
 // 状态机负对照：非 pending 行不能再审批/再拒绝（双审防护）
 func TestApproveNonPendingRejected(t *testing.T) {
 	r := newKBAccessRequestRepo(t)
-	seedRequest(t, r, "req-1", "kb-1", "org-a", "user-1")
+	seedRequest(t, r, "req-1", "kb-1", 200, 100, "user-1")
 	_, err := r.Approve(context.Background(), "req-1", "admin-1", "", nil)
 	require.NoError(t, err)
 	_, err = r.Approve(context.Background(), "req-1", "admin-2", "再批一次", nil)
@@ -63,7 +64,7 @@ func TestApproveNonPendingRejected(t *testing.T) {
 // 拒绝后授权判定为否
 func TestRejectKillsGrant(t *testing.T) {
 	r := newKBAccessRequestRepo(t)
-	seedRequest(t, r, "req-1", "kb-1", "org-a", "user-1")
+	seedRequest(t, r, "req-1", "kb-1", 200, 100, "user-1")
 	_, err := r.Reject(context.Background(), "req-1", "admin-1", "范围不符")
 	require.NoError(t, err)
 	grant, err := r.HasApprovedGrant(context.Background(), "user-1", "kb-1")
@@ -74,7 +75,7 @@ func TestRejectKillsGrant(t *testing.T) {
 // 过期清扫：approved → expired，授权判定随之失效
 func TestExpireSweepInvalidatesGrant(t *testing.T) {
 	r := newKBAccessRequestRepo(t)
-	seedRequest(t, r, "req-1", "kb-1", "org-a", "user-1")
+	seedRequest(t, r, "req-1", "kb-1", 200, 100, "user-1")
 	past := time.Now().Add(-1 * time.Hour)
 	_, err := r.Approve(context.Background(), "req-1", "admin-1", "", &past)
 	require.NoError(t, err)
@@ -89,7 +90,7 @@ func TestExpireSweepInvalidatesGrant(t *testing.T) {
 // 无过期时间的批准长期有效（sweep 不动它）
 func TestApproveWithoutExpirySurvivesSweep(t *testing.T) {
 	r := newKBAccessRequestRepo(t)
-	seedRequest(t, r, "req-1", "kb-1", "org-a", "user-1")
+	seedRequest(t, r, "req-1", "kb-1", 200, 100, "user-1")
 	_, err := r.Approve(context.Background(), "req-1", "admin-1", "", nil)
 	require.NoError(t, err)
 	swept, err := r.ExpireSweep(context.Background(), time.Now())
@@ -100,15 +101,15 @@ func TestApproveWithoutExpirySurvivesSweep(t *testing.T) {
 	assert.True(t, grant)
 }
 
-// 待审清单按组织隔离且只含 pending；已审不出现
-func TestListPendingByOrganization(t *testing.T) {
+// 待审清单按库主租户隔离且只含 pending；已审不出现
+func TestListPendingForOwnerTenant(t *testing.T) {
 	r := newKBAccessRequestRepo(t)
-	seedRequest(t, r, "req-1", "kb-1", "org-a", "user-1")
-	seedRequest(t, r, "req-2", "kb-2", "org-b", "user-2")
-	seedRequest(t, r, "req-3", "kb-3", "org-a", "user-3")
+	seedRequest(t, r, "req-1", "kb-1", 200, 100, "user-1")
+	seedRequest(t, r, "req-2", "kb-2", 300, 300, "user-2")
+	seedRequest(t, r, "req-3", "kb-3", 200, 100, "user-3")
 	_, err := r.Approve(context.Background(), "req-3", "admin-1", "", nil)
 	require.NoError(t, err)
-	rows, err := r.ListPendingByOrganization(context.Background(), "org-a")
+	rows, err := r.ListPendingForOwnerTenant(context.Background(), 100)
 	require.NoError(t, err)
 	assert.Len(t, rows, 1)
 	assert.Equal(t, "req-1", rows[0].ID)
@@ -118,8 +119,9 @@ func TestListPendingByOrganization(t *testing.T) {
 func TestCreateForcesPendingAndClearsReview(t *testing.T) {
 	r := newKBAccessRequestRepo(t)
 	req := &types.KBAccessRequest{
-		ID: "req-1", KnowledgeBaseID: "kb-1", OrganizationID: "org-a", RequesterUserID: "user-1",
-		TenantID: 100, Status: "approved", ReviewedBy: "admin-1",
+		ID: "req-1", KnowledgeBaseID: "kb-1", RequesterUserID: "user-1",
+		RequesterTenantID: 200, OwnerTenantID: 100,
+		Status: "approved", ReviewedBy: "admin-1",
 	}
 	require.NoError(t, r.Create(context.Background(), req))
 	got, err := r.GetByID(context.Background(), "req-1")
@@ -131,8 +133,8 @@ func TestCreateForcesPendingAndClearsReview(t *testing.T) {
 // 申请按人查询
 func TestListByRequester(t *testing.T) {
 	r := newKBAccessRequestRepo(t)
-	seedRequest(t, r, "req-1", "kb-1", "org-a", "user-1")
-	seedRequest(t, r, "req-2", "kb-2", "org-a", "user-1")
+	seedRequest(t, r, "req-1", "kb-1", 200, 100, "user-1")
+	seedRequest(t, r, "req-2", "kb-2", 200, 100, "user-1")
 	rows, err := r.ListByRequester(context.Background(), "user-1")
 	require.NoError(t, err)
 	assert.Len(t, rows, 2)

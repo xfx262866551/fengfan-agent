@@ -8,6 +8,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
@@ -34,13 +35,16 @@ func (r *kbAccessRequestRepository) Create(ctx context.Context, req *types.KBAcc
 	if req == nil {
 		return errors.New("kb_access_requests: nil request")
 	}
-	if req.KnowledgeBaseID == "" || req.OrganizationID == "" || req.RequesterUserID == "" || req.TenantID == 0 {
-		return errors.New("kb_access_requests: knowledge_base_id, organization_id, requester_user_id, tenant_id are required")
+	if req.KnowledgeBaseID == "" || req.RequesterUserID == "" || req.RequesterTenantID == 0 || req.OwnerTenantID == 0 {
+		return errors.New("kb_access_requests: knowledge_base_id, requester_user_id, requester_tenant_id, owner_tenant_id are required")
 	}
 	req.Status = string(types.KBAccessRequestPending)
 	req.ReviewedBy = ""
 	req.ReviewedAt = nil
 	req.ExpiresAt = nil
+	if req.ID == "" {
+		req.ID = uuid.NewString()
+	}
 	return r.db.WithContext(ctx).Create(req).Error
 }
 
@@ -61,12 +65,12 @@ func (r *kbAccessRequestRepository) ListByRequester(ctx context.Context, userID 
 	return rows, err
 }
 
-func (r *kbAccessRequestRepository) ListPendingByOrganization(
-	ctx context.Context, organizationID string,
+func (r *kbAccessRequestRepository) ListPendingForOwnerTenant(
+	ctx context.Context, ownerTenantID uint64,
 ) ([]*types.KBAccessRequest, error) {
 	var rows []*types.KBAccessRequest
 	err := r.db.WithContext(ctx).
-		Where("organization_id = ? AND status = ?", organizationID, string(types.KBAccessRequestPending)).
+		Where("owner_tenant_id = ? AND status = ?", ownerTenantID, string(types.KBAccessRequestPending)).
 		Order("created_at ASC").
 		Find(&rows).Error
 	return rows, err

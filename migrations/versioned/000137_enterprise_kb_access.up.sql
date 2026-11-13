@@ -28,7 +28,7 @@ COMMENT ON TABLE external_identities IS 'Cross-IM identity mappings; dingtalk is
 COMMENT ON COLUMN external_identities.source IS 'Identity source: dingtalk / feishu / wecom';
 COMMENT ON COLUMN external_identities.org_node_external_id IS 'Primary external department id (dingtalk dept_id)';
 
--- 2) 钉钉部门 → organizations 映射（部门库的组织锚点）
+-- 2) 钉钉部门 → 子租户映射（部门库的租户锚点；D1 修订三：部门=子租户）
 DO $$ BEGIN RAISE NOTICE '[Migration 000137] Creating table: external_org_nodes'; END $$;
 CREATE TABLE IF NOT EXISTS external_org_nodes (
     id VARCHAR(36) PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -36,16 +36,18 @@ CREATE TABLE IF NOT EXISTS external_org_nodes (
     external_dept_id VARCHAR(128) NOT NULL,
     parent_external_dept_id VARCHAR(128),
     name VARCHAR(255) NOT NULL DEFAULT '',
-    organization_id VARCHAR(36) REFERENCES organizations(id) ON DELETE SET NULL,
+    tenant_id BIGINT,
+    is_root BOOLEAN NOT NULL DEFAULT FALSE,
     synced_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uq_external_org_nodes_source_dept
     ON external_org_nodes(source, external_dept_id);
-CREATE INDEX IF NOT EXISTS idx_external_org_nodes_org ON external_org_nodes(organization_id);
+CREATE INDEX IF NOT EXISTS idx_external_org_nodes_tenant ON external_org_nodes(tenant_id);
 
-COMMENT ON TABLE external_org_nodes IS 'DingTalk department tree mapped to organizations (one org per department)';
+COMMENT ON TABLE external_org_nodes IS 'DingTalk department tree mapped to department sub-tenants';
+COMMENT ON COLUMN external_org_nodes.is_root IS 'TRUE for the company root department = the enterprise master tenant';
 
 -- 3) KB 层级与数据分级（可见不可读的分级依据）
 DO $$ BEGIN RAISE NOTICE '[Migration 000137] Altering knowledge_bases: hierarchy / data_level'; END $$;
@@ -60,13 +62,14 @@ COMMENT ON COLUMN knowledge_bases.hierarchy IS 'KB tier: enterprise / department
 COMMENT ON COLUMN knowledge_bases.data_level IS 'Data classification: normal / sensitive; sensitive blocked until enterprise agreement enabled (fail-safe)';
 
 -- 4) 跨库读取审批（跨部门/跨级别可见不可读，读取需审批 —— 7.2-14）
+-- D1 修订三：请求键 = 申请人 + 申请人所在租户 + 目标库；审批队列归属【库主租户】
 DO $$ BEGIN RAISE NOTICE '[Migration 000137] Creating table: kb_access_requests'; END $$;
 CREATE TABLE IF NOT EXISTS kb_access_requests (
     id VARCHAR(36) PRIMARY KEY DEFAULT uuid_generate_v4(),
     knowledge_base_id VARCHAR(36) NOT NULL REFERENCES knowledge_bases(id) ON DELETE CASCADE,
-    organization_id VARCHAR(36) NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     requester_user_id VARCHAR(36) NOT NULL,
-    tenant_id INTEGER NOT NULL,
+    requester_tenant_id BIGINT NOT NULL,
+    owner_tenant_id BIGINT NOT NULL,
     permission VARCHAR(32) NOT NULL DEFAULT 'viewer',
     status VARCHAR(32) NOT NULL DEFAULT 'pending',
     reason TEXT,
@@ -74,14 +77,19 @@ CREATE TABLE IF NOT EXISTS kb_access_requests (
     reviewed_at TIMESTAMPTZ,
     review_message TEXT,
     expires_at TIMESTAMPTZ,
+    remind_24h_sent_at TIMESTAMPTZ,
+    escalate_72h_sent_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uq_kb_access_requests_pending
-    ON kb_access_requests(knowledge_base_id, requester_user_id, organization_id) WHERE status = 'pending';
+    ON kb_access_requests(knowledge_base_id, requester_user_id, requester_tenant_id) WHERE status = 'pending';
 CREATE INDEX IF NOT EXISTS idx_kb_access_requests_kb ON kb_access_requests(knowledge_base_id);
 CREATE INDEX IF NOT EXISTS idx_kb_access_requests_status ON kb_access_requests(status);
 CREATE INDEX IF NOT EXISTS idx_kb_access_requests_requester ON kb_access_requests(requester_user_id);
+CREATE INDEX IF NOT EXISTS idx_kb_access_requests_owner_tenant ON kb_access_requests(owner_tenant_id, status);
+CREATE INDEX IF NOT EXISTS idx_kar_pending_created
+    ON kb_access_requests(status, created_at) WHERE status = 'pending';
 
 COMMENT ON TABLE kb_access_requests IS 'Cross-department/level KB read requests; visible-not-readable until approved';
 COMMENT ON COLUMN kb_access_requests.status IS 'pending / approved / rejected / expired';
