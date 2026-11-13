@@ -66,3 +66,11 @@ type KBAccssReminderStore interface {
 	ListPendingForReminder(ctx context.Context, now time.Time, remindAfter time.Duration, escalateAfter time.Duration) ([]*types.KBAccessRequest, error)
 	MarkReminder(ctx context.Context, id string, level string, at time.Time) error
 }
+
+// ExternalIdentityRepository persists dingtalk→user identity mappings
+// (shared by the directory sync engine and the SSO resolver).
+type ExternalIdentityRepository interface {
+	FindByExternalUserID(ctx context.Context, source, externalUserID string) (*types.ExternalIdentity, error)
+	FindByUnionID(ctx context.Context, source, unionID string) (*types.ExternalIdentity, error)
+	Create(ctx context.Context, identity *types.ExternalIdentity) error
+}
