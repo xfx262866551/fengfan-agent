@@ -72,7 +72,7 @@ type KBAccessRequest struct {
 	KnowledgeBaseID  string    `json:"knowledge_base_id"  gorm:"type:varchar(36);index;not null"`
 	OrganizationID   string    `json:"organization_id"    gorm:"type:varchar(36);index;not null"`
 	RequesterUserID  string    `json:"requester_user_id"  gorm:"type:varchar(36);index;not null"`
-	TenantID         int64     `json:"tenant_id"          gorm:"not null"`
+	TenantID         uint64    `json:"tenant_id"          gorm:"not null"`
 	Permission       string    `json:"permission"         gorm:"type:varchar(32);not null;default:'viewer'"`
 	Status           string    `json:"status"             gorm:"type:varchar(32);not null;default:'pending'"`
 	Reason           string    `json:"reason"             gorm:"type:text"`
@@ -127,7 +127,7 @@ func (ExternalOrgNode) TableName() string { return "external_org_nodes" }
 // are kept per call because DeepSeek bills web search per request.
 type LLMUsage struct {
 	ID                  string    `json:"id"         gorm:"type:varchar(36);primaryKey"`
-	TenantID            int64     `json:"tenant_id"  gorm:"index:idx_llm_usage_tenant_time,priority:1;not null"`
+	TenantID            uint64    `json:"tenant_id"  gorm:"index:idx_llm_usage_tenant_time,priority:1;not null"`
 	UserID              string    `json:"user_id"    gorm:"type:varchar(36);index"`
 	Provider            string    `json:"provider"   gorm:"type:varchar(64);not null"`
 	Model               string    `json:"model"      gorm:"type:varchar(128)"`
