@@ -15,7 +15,13 @@ type KBMeta struct {
 	Hierarchy types.KBHierarchy
 	DataLevel types.DataLevel
 	CreatorID string
+	// Name 展示名（引用溯源卡片用）；TenantID 库所属租户（溯源判定用）。
+	Name     string
+	TenantID uint64
 }
+
+// TenantIDValue returns the owning tenant (access 端口内使用的取值器)。
+func (m KBMeta) TenantIDValue() uint64 { return m.TenantID }
 
 // KBMetaLookup resolves tier metadata for one KB. Returning an error or
 // a missing KB fails closed (treated as not readable / not visible).

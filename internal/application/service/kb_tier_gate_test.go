@@ -69,6 +69,7 @@ func (l tierMetaLookup) GetKBTierMeta(
 	return access.KBMeta{
 		ID: kb.ID, Hierarchy: types.KBHierarchy(kb.Hierarchy),
 		DataLevel: types.DataLevel(kb.DataLevel), CreatorID: kb.CreatorID,
+		Name: kb.Name, TenantID: kb.TenantID,
 	}, true, nil
 }
 

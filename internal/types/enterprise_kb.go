@@ -29,6 +29,7 @@ type EnterpriseKBColumns struct {
 	ID        string `json:"id" gorm:"type:varchar(36);primaryKey"`
 	TenantID  uint64 `json:"tenant_id"`
 	CreatorID string `json:"creator_id" gorm:"type:varchar(36)"`
+	Name      string `json:"name" gorm:"type:varchar(255)"`
 	Hierarchy string `json:"hierarchy" gorm:"type:varchar(16);not null;default:'department'"`
 	DataLevel string `json:"data_level" gorm:"type:varchar(16);not null;default:'normal'"`
 }
