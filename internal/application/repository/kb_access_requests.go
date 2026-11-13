@@ -1,0 +1,140 @@
+package repository
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"gorm.io/gorm"
+)
+
+// ErrRequestNotPending is returned when a review transition targets a request
+// that is no longer pending (already approved/rejected/expired) — reviewers
+// surface it as "已被处理", never as a silent double-transition.
+var ErrRequestNotPending = errors.New("kb_access_requests: request is not pending")
+
+// kbAccessRequestRepository implements interfaces.KBAccessRequestRepository
+// on GORM (schema: migrations/versioned/000137_enterprise_kb_access).
+type kbAccessRequestRepository struct {
+	db *gorm.DB
+}
+
+// NewKBAccessRequestRepository constructs the GORM-backed implementation.
+func NewKBAccessRequestRepository(db *gorm.DB) interfaces.KBAccessRequestRepository {
+	return &kbAccessRequestRepository{db: db}
+}
+
+// Create inserts a pending request. Only the intake fields are honored —
+// status is forced to pending and review fields are cleared so a caller
+// cannot pre-approve itself (A3: 全程留痕，审批产生实效).
+func (r *kbAccessRequestRepository) Create(ctx context.Context, req *types.KBAccessRequest) error {
+	if req == nil {
+		return errors.New("kb_access_requests: nil request")
+	}
+	if req.KnowledgeBaseID == "" || req.OrganizationID == "" || req.RequesterUserID == "" || req.TenantID == 0 {
+		return errors.New("kb_access_requests: knowledge_base_id, organization_id, requester_user_id, tenant_id are required")
+	}
+	req.Status = string(types.KBAccessRequestPending)
+	req.ReviewedBy = ""
+	req.ReviewedAt = nil
+	req.ExpiresAt = nil
+	return r.db.WithContext(ctx).Create(req).Error
+}
+
+func (r *kbAccessRequestRepository) GetByID(ctx context.Context, id string) (*types.KBAccessRequest, error) {
+	var req types.KBAccessRequest
+	if err := r.db.WithContext(ctx).Where("id = ?", id).First(&req).Error; err != nil {
+		return nil, err
+	}
+	return &req, nil
+}
+
+func (r *kbAccessRequestRepository) ListByRequester(ctx context.Context, userID string) ([]*types.KBAccessRequest, error) {
+	var rows []*types.KBAccessRequest
+	err := r.db.WithContext(ctx).
+		Where("requester_user_id = ?", userID).
+		Order("created_at DESC").
+		Find(&rows).Error
+	return rows, err
+}
+
+func (r *kbAccessRequestRepository) ListPendingByOrganization(
+	ctx context.Context, organizationID string,
+) ([]*types.KBAccessRequest, error) {
+	var rows []*types.KBAccessRequest
+	err := r.db.WithContext(ctx).
+		Where("organization_id = ? AND status = ?", organizationID, string(types.KBAccessRequestPending)).
+		Order("created_at ASC").
+		Find(&rows).Error
+	return rows, err
+}
+
+// Approve transitions pending → approved with a guarded conditional update:
+// the WHERE clause re-checks the pending status so two racing reviews cannot
+// both take effect; RowsAffected==0 means someone reviewed first.
+func (r *kbAccessRequestRepository) Approve(
+	ctx context.Context, id string, reviewedBy string, reviewMessage string, expiresAt *time.Time,
+) (*types.KBAccessRequest, error) {
+	res := r.db.WithContext(ctx).Model(&types.KBAccessRequest{}).
+		Where("id = ? AND status = ?", id, string(types.KBAccessRequestPending)).
+		Updates(map[string]interface{}{
+			"status":         string(types.KBAccessRequestApproved),
+			"reviewed_by":    reviewedBy,
+			"reviewed_at":    time.Now(),
+			"review_message": reviewMessage,
+			"expires_at":     expiresAt,
+		})
+	if res.Error != nil {
+		return nil, res.Error
+	}
+	if res.RowsAffected == 0 {
+		return nil, ErrRequestNotPending
+	}
+	logger.Infof(ctx, "kb access request approved: request_id=%s reviewed_by=%s", id, reviewedBy)
+	return r.GetByID(ctx, id)
+}
+
+// Reject transitions pending → rejected with the same race guard as Approve.
+func (r *kbAccessRequestRepository) Reject(
+	ctx context.Context, id string, reviewedBy string, reviewMessage string,
+) (*types.KBAccessRequest, error) {
+	res := r.db.WithContext(ctx).Model(&types.KBAccessRequest{}).
+		Where("id = ? AND status = ?", id, string(types.KBAccessRequestPending)).
+		Updates(map[string]interface{}{
+			"status":         string(types.KBAccessRequestRejected),
+			"reviewed_by":    reviewedBy,
+			"reviewed_at":    time.Now(),
+			"review_message": reviewMessage,
+		})
+	if res.Error != nil {
+		return nil, res.Error
+	}
+	if res.RowsAffected == 0 {
+		return nil, ErrRequestNotPending
+	}
+	return r.GetByID(ctx, id)
+}
+
+// HasApprovedGrant reports a currently-valid grant: approved and not expired.
+// The read-path gate calls this for cross-department access (A3), and the
+// sweep below keeps the answer fresh without trusting stale client state.
+func (r *kbAccessRequestRepository) HasApprovedGrant(ctx context.Context, userID string, kbID string) (bool, error) {
+	var count int64
+	now := time.Now()
+	err := r.db.WithContext(ctx).Model(&types.KBAccessRequest{}).
+		Where("requester_user_id = ? AND knowledge_base_id = ? AND status = ? AND (expires_at IS NULL OR expires_at > ?)",
+			userID, kbID, string(types.KBAccessRequestApproved), now).
+		Count(&count).Error
+	return count > 0, err
+}
+
+// ExpireSweep flips approved grants past their expires_at to expired.
+func (r *kbAccessRequestRepository) ExpireSweep(ctx context.Context, now time.Time) (int64, error) {
+	res := r.db.WithContext(ctx).Model(&types.KBAccessRequest{}).
+		Where("status = ? AND expires_at IS NOT NULL AND expires_at <= ?", string(types.KBAccessRequestApproved), now).
+		Updates(map[string]interface{}{"status": string(types.KBAccessRequestExpired)})
+	return res.RowsAffected, res.Error
+}
