@@ -1,0 +1,146 @@
+package types
+
+import (
+	"time"
+
+	"gorm.io/gorm"
+)
+
+// KBHierarchy marks which tier of the three-layer knowledge base a KB
+// belongs to (PRD 7.2-13). The tiers reuse the tenant/organization model:
+// enterprise = shared to the all-hands organization, department = shared to
+// one department organization, personal = kept in the owner's home tenant.
+type KBHierarchy string
+
+const (
+	KBHierarchyEnterprise KBHierarchy = "enterprise"
+	KBHierarchyDepartment KBHierarchy = "department"
+	KBHierarchyPersonal   KBHierarchy = "personal"
+)
+
+// IsValid reports whether the hierarchy value is one of the known tiers.
+func (h KBHierarchy) IsValid() bool {
+	switch h {
+	case KBHierarchyEnterprise, KBHierarchyDepartment, KBHierarchyPersonal:
+		return true
+	}
+	return false
+}
+
+// DataLevel is the data-classification tag that drives tier routing and the
+// sensitive-KB kill switch (PRD 7.2-17: sensitive KBs stay unreachable until
+// the DeepSeek enterprise agreement is signed — fail-safe default).
+type DataLevel string
+
+const (
+	DataLevelNormal    DataLevel = "normal"
+	DataLevelSensitive DataLevel = "sensitive"
+)
+
+// IsValid reports whether the data level is known.
+func (d DataLevel) IsValid() bool {
+	return d == DataLevelNormal || d == DataLevelSensitive
+}
+
+// KBAccessRequestStatus is the approval state machine for cross-department /
+// cross-level KB read requests (design D1; mirrors the organization join
+// request flow). Expired is set by a sweep job when an approved grant's
+// expires_at passes.
+type KBAccessRequestStatus string
+
+const (
+	KBAccessRequestPending  KBAccessRequestStatus = "pending"
+	KBAccessRequestApproved KBAccessRequestStatus = "approved"
+	KBAccessRequestRejected KBAccessRequestStatus = "rejected"
+	KBAccessRequestExpired  KBAccessRequestStatus = "expired"
+)
+
+// IsValid reports whether the status is part of the state machine.
+func (s KBAccessRequestStatus) IsValid() bool {
+	switch s {
+	case KBAccessRequestPending, KBAccessRequestApproved, KBAccessRequestRejected, KBAccessRequestExpired:
+		return true
+	}
+	return false
+}
+
+// KBAccessRequest is one cross-department/level read request for a KB.
+// Visible-not-readable: the requester can see the KB in the directory but
+// cannot retrieve content until an admin approves; grants can expire.
+type KBAccessRequest struct {
+	ID               string    `json:"id"         gorm:"type:varchar(36);primaryKey"`
+	KnowledgeBaseID  string    `json:"knowledge_base_id"  gorm:"type:varchar(36);index;not null"`
+	OrganizationID   string    `json:"organization_id"    gorm:"type:varchar(36);index;not null"`
+	RequesterUserID  string    `json:"requester_user_id"  gorm:"type:varchar(36);index;not null"`
+	TenantID         int64     `json:"tenant_id"          gorm:"not null"`
+	Permission       string    `json:"permission"         gorm:"type:varchar(32);not null;default:'viewer'"`
+	Status           string    `json:"status"             gorm:"type:varchar(32);not null;default:'pending'"`
+	Reason           string    `json:"reason"             gorm:"type:text"`
+	ReviewedBy       string    `json:"reviewed_by"        gorm:"type:varchar(36)"`
+	ReviewedAt       *time.Time `json:"reviewed_at"`
+	ReviewMessage    string    `json:"review_message"     gorm:"type:text"`
+	ExpiresAt        *time.Time `json:"expires_at"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
+}
+
+// TableName pins the GORM table name to the migration-defined table.
+func (KBAccessRequest) TableName() string { return "kb_access_requests" }
+
+// ExternalIdentity maps one user account to an external IM identity. DingTalk
+// is the primary source of truth (PRD 7.2-16); feishu/wecom rows are mappings
+// onto the same user.
+type ExternalIdentity struct {
+	ID                string     `json:"id"         gorm:"type:varchar(36);primaryKey"`
+	UserID            string     `json:"user_id"    gorm:"type:varchar(36);index;not null"`
+	Source            string     `json:"source"     gorm:"type:varchar(32);not null"` // dingtalk / feishu / wecom
+	ExternalUserID    string     `json:"external_user_id"   gorm:"type:varchar(128);not null"`
+	ExternalUnionID   string     `json:"external_union_id"  gorm:"type:varchar(128)"`
+	OrgNodeExternalID string     `json:"org_node_external_id" gorm:"type:varchar(128);index"`
+	SyncedAt          *time.Time `json:"synced_at"`
+	CreatedAt         time.Time  `json:"created_at"`
+	UpdatedAt         time.Time  `json:"updated_at"`
+	DeletedAt         gorm.DeletedAt `json:"deleted_at" gorm:"index"`
+}
+
+// TableName pins the identity mapping table name.
+func (ExternalIdentity) TableName() string { return "external_identities" }
+
+// ExternalOrgNode maps an external department (dingtalk dept_id) to the
+// organization record it syncs into; one organization per department.
+type ExternalOrgNode struct {
+	ID                   string     `json:"id"         gorm:"type:varchar(36);primaryKey"`
+	Source               string     `json:"source"     gorm:"type:varchar(32);not null"`
+	ExternalDeptID       string     `json:"external_dept_id"   gorm:"type:varchar(128);not null"`
+	ParentExternalDeptID string     `json:"parent_external_dept_id" gorm:"type:varchar(128)"`
+	Name                 string     `json:"name"       gorm:"type:varchar(255);not null;default:''"`
+	OrganizationID       string     `json:"organization_id"    gorm:"type:varchar(36)"`
+	SyncedAt             *time.Time `json:"synced_at"`
+	CreatedAt            time.Time  `json:"created_at"`
+	UpdatedAt            time.Time  `json:"updated_at"`
+}
+
+// TableName pins the external org mapping table name.
+func (ExternalOrgNode) TableName() string { return "external_org_nodes" }
+
+// LLMUsage records one metered LLM call (PRD 8-10). server_tool_use counts
+// are kept per call because DeepSeek bills web search per request.
+type LLMUsage struct {
+	ID                  string    `json:"id"         gorm:"type:varchar(36);primaryKey"`
+	TenantID            int64     `json:"tenant_id"  gorm:"index:idx_llm_usage_tenant_time,priority:1;not null"`
+	UserID              string    `json:"user_id"    gorm:"type:varchar(36);index"`
+	Provider            string    `json:"provider"   gorm:"type:varchar(64);not null"`
+	Model               string    `json:"model"      gorm:"type:varchar(128)"`
+	InputTokens         int64     `json:"input_tokens"        gorm:"not null;default:0"`
+	OutputTokens        int64     `json:"output_tokens"       gorm:"not null;default:0"`
+	CacheReadTokens     int64     `json:"cache_read_tokens"   gorm:"not null;default:0"`
+	CacheCreationTokens int64     `json:"cache_creation_tokens" gorm:"not null;default:0"`
+	WebSearchRequests   int       `json:"web_search_requests" gorm:"not null;default:0"`
+	WebFetchRequests    int       `json:"web_fetch_requests"  gorm:"not null;default:0"`
+	Scene               string    `json:"scene"      gorm:"type:varchar(64);index"`
+	SessionID           string    `json:"session_id" gorm:"type:varchar(64)"`
+	CreatedAt           time.Time `json:"created_at" gorm:"index:idx_llm_usage_tenant_time,priority:2"`
+}
+
+// TableName pins the usage metering table name.
+func (LLMUsage) TableName() string { return "llm_usage" }
