@@ -4,6 +4,8 @@
 !.env.example
 !.gitignore
 !.github/
+!.zcode/
+!.githooks/
 
 # 敏感文件
 *.pem

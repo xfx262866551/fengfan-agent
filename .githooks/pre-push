@@ -1,0 +1,17 @@
+#!/bin/bash
+# pre-push: block force-push and delete of remote main (TierSpec ch.2)
+# enable: git config core.hooksPath .githooks
+# verify: a hook without +x is silently ignored by git -- deliberately force-push once to confirm
+while read -r local_ref local_sha remote_ref remote_sha; do
+  if [ "$remote_ref" = "refs/heads/main" ]; then
+    if [ "$local_sha" = "0000000000000000000000000000000000000000" ]; then
+      echo "forbidden: delete remote main" >&2
+      exit 1
+    fi
+    if [ "$remote_sha" != "0000000000000000000000000000000000000000" ] \
+       && ! git merge-base --is-ancestor "$remote_sha" "$local_sha"; then
+      echo "forbidden: force-push main" >&2
+      exit 1
+    fi
+  fi
+done
