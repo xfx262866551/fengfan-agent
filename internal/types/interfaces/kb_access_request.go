@@ -42,4 +42,27 @@ type KBAccessRequestRepository interface {
 	// ExpireSweep transitions approved grants whose expires_at has passed to
 	// expired, returning how many rows were swept.
 	ExpireSweep(ctx context.Context, now time.Time) (int64, error)
+
+	// ListPendingForReminder returns pending requests needing a 24h reminder
+	// or a 72h escalation push (the two stages are tracked on the row so a
+	// sweep never double-sends; tasks.md 任务5).
+	ListPendingForReminder(ctx context.Context, now time.Time, remindAfter time.Duration, escalateAfter time.Duration) ([]*types.KBAccessRequest, error)
+
+	// MarkReminder records one reminder stage ("remind_24h" / "escalate_72h")
+	// with a guarded update; a second mark on the same stage errors.
+	MarkReminder(ctx context.Context, id string, level string, at time.Time) error
+}
+
+// KBAccssNotifier pushes one reminder to the reviewers of the request's
+// organization. Level is "remind_24h" or "escalate_72h"; the channel wiring
+// (M2) maps it to 钉钉/飞书/企微 pushes, tests stub it.
+type KBAccssNotifier interface {
+	NotifyKBAccssReminder(ctx context.Context, req *types.KBAccessRequest, level string) error
+}
+
+// KBAccssReminderStore is the narrow slice of KBAccessRequestRepository the
+// reminder runner depends on (single responsibility for the sweep job).
+type KBAccssReminderStore interface {
+	ListPendingForReminder(ctx context.Context, now time.Time, remindAfter time.Duration, escalateAfter time.Duration) ([]*types.KBAccessRequest, error)
+	MarkReminder(ctx context.Context, id string, level string, at time.Time) error
 }

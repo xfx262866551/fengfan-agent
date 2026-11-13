@@ -138,3 +138,41 @@ func (r *kbAccessRequestRepository) ExpireSweep(ctx context.Context, now time.Ti
 		Updates(map[string]interface{}{"status": string(types.KBAccessRequestExpired)})
 	return res.RowsAffected, res.Error
 }
+
+// ListPendingForReminder returns pending requests that need a reminder push:
+// either a 24h reminder that has not been sent yet, or a 72h escalation that
+// has not been sent yet (tasks.md 任务5；A3 提醒/升级)。
+func (r *kbAccessRequestRepository) ListPendingForReminder(
+	ctx context.Context, now time.Time, remindAfter time.Duration, escalateAfter time.Duration,
+) ([]*types.KBAccessRequest, error) {
+	var rows []*types.KBAccessRequest
+	err := r.db.WithContext(ctx).
+		Where("status = ? AND ((created_at <= ? AND remind_24h_sent_at IS NULL) OR (created_at <= ? AND escalate_72h_sent_at IS NULL))",
+			string(types.KBAccessRequestPending), now.Add(-remindAfter), now.Add(-escalateAfter)).
+		Order("created_at ASC").
+		Find(&rows).Error
+	return rows, err
+}
+
+// MarkReminder records one reminder stage with a guarded update: the WHERE
+// re-checks the stage column so a racing sweep cannot double-send.
+// level = "remind_24h" 或 "escalate_72h"。
+func (r *kbAccessRequestRepository) MarkReminder(ctx context.Context, id string, level string, at time.Time) error {
+	column := map[string]string{
+		"remind_24h":   "remind_24h_sent_at",
+		"escalate_72h": "escalate_72h_sent_at",
+	}[level]
+	if column == "" {
+		return errors.New("kb_access_requests: unknown reminder level " + level)
+	}
+	res := r.db.WithContext(ctx).Model(&types.KBAccessRequest{}).
+		Where("id = ? AND " + column + " IS NULL", id).
+		Updates(map[string]interface{}{column: at})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrRequestNotPending // 同款语义：该阶段已有人标记，不重复发
+	}
+	return nil
+}

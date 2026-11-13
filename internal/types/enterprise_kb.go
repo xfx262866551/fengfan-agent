@@ -80,8 +80,12 @@ type KBAccessRequest struct {
 	ReviewedAt       *time.Time `json:"reviewed_at"`
 	ReviewMessage    string    `json:"review_message"     gorm:"type:text"`
 	ExpiresAt        *time.Time `json:"expires_at"`
-	CreatedAt        time.Time `json:"created_at"`
-	UpdatedAt        time.Time `json:"updated_at"`
+	// 提醒状态（000138）：24h 未处理提醒与 72h 升级提醒各发一次，
+	// 由 sweep job 写时间戳防重复；NULL = 未发。
+	Remind24hSentAt   *time.Time `json:"remind_24h_sent_at"`
+	Escalate72hSentAt *time.Time `json:"escalate_72h_sent_at"`
+	CreatedAt         time.Time  `json:"created_at"`
+	UpdatedAt         time.Time  `json:"updated_at"`
 }
 
 // TableName pins the GORM table name to the migration-defined table.
