@@ -6,6 +6,36 @@ import (
 	"gorm.io/gorm"
 )
 
+// EnterprisePlatformSettings is the single-row settings table (id=1)
+// holding the DeepSeek enterprise-agreement switch (A5: 敏感库 fail-safe
+// 拦截的状态源). Updated only through the admin API; audited there.
+type EnterprisePlatformSettings struct {
+	// Fixed row id (1).
+	ID int `json:"id" gorm:"primaryKey"`
+	// EnterpriseAgreementSigned gates sensitive-tier KB access.
+	EnterpriseAgreementSigned bool `json:"enterprise_agreement_signed" gorm:"not null;default:false"`
+	// UpdatedBy records the admin user who last flipped the switch.
+	UpdatedBy string    `json:"updated_by" gorm:"type:varchar(36);default:''"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// TableName pins the single-row settings table.
+func (EnterprisePlatformSettings) TableName() string { return "enterprise_platform_settings" }
+
+// EnterpriseKBColumns is a narrow GORM projection over the knowledge_bases
+// table for tier management (新增优先：不给上游 KnowledgeBase 结构体加字段，
+// 用独立投影映射同一张表的 000137 新列).
+type EnterpriseKBColumns struct {
+	ID        string `json:"id" gorm:"type:varchar(36);primaryKey"`
+	TenantID  uint64 `json:"tenant_id"`
+	CreatorID string `json:"creator_id" gorm:"type:varchar(36)"`
+	Hierarchy string `json:"hierarchy" gorm:"type:varchar(16);not null;default:'department'"`
+	DataLevel string `json:"data_level" gorm:"type:varchar(16);not null;default:'normal'"`
+}
+
+// TableName maps the projection onto the existing knowledge_bases table.
+func (EnterpriseKBColumns) TableName() string { return "knowledge_bases" }
+
 // KBHierarchy marks which tier of the three-layer knowledge base a KB
 // belongs to (PRD 7.2-13). The tiers reuse the tenant/organization model:
 // enterprise = shared to the all-hands organization, department = shared to

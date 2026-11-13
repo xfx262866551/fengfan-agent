@@ -1,0 +1,26 @@
+package router
+
+import (
+	"github.com/Tencent/WeKnora/internal/handler"
+	"github.com/gin-gonic/gin"
+)
+
+// RegisterEnterpriseRoutes 企业平台管理后台 API（tasks.md 任务8）。
+// 层级/分级与审批端点要求 Admin（RBAC 中间件 + service 层双保险）；
+// 申请端点对全体成员开放（viewer 即可发起，A3 入口）。
+// 身份从请求上下文的 Caller 读取（JWT / API-key 中间件注入）。
+func RegisterEnterpriseRoutes(r *gin.RouterGroup, h *handler.KBTierAdminHandler, g *rbacGuards) {
+	tenants := r.Group("/tenants/:id")
+	kbs := tenants.Group("/kbs")
+	kbs.PATCH("/:kb_id/tier", g.Admin(), h.PatchKBTier)
+
+	requests := tenants.Group("/kb-access-requests")
+	requests.POST("", h.CreateAccessRequest)
+	requests.GET("", g.Admin(), h.ListPendingAccessRequests)
+	requests.POST("/:req_id/approve", g.Admin(), h.ApproveAccessRequest)
+	requests.POST("/:req_id/reject", g.Admin(), h.RejectAccessRequest)
+
+	settings := tenants.Group("/settings")
+	settings.GET("/enterprise-agreement", h.GetEnterpriseAgreement)
+	settings.PUT("/enterprise-agreement", g.Admin(), h.SetEnterpriseAgreement)
+}

@@ -794,6 +794,10 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(handler.NewOrganizationHandler))
 	must(container.Provide(handler.NewMemoryHandler))
 	must(container.Provide(handler.NewAutomationHandler))
+	// 企业平台（TierSpec-ZCode 阶段1）：分层知识库管理后台（新增，见 docs/specs/）
+	must(container.Provide(repository.NewKBAccessRequestRepository))
+	must(container.Provide(service.NewKBTierAdminService))
+	must(container.Provide(handler.NewKBTierAdminHandler))
 
 	// Data source handler
 	must(container.Provide(handler.NewDataSourceHandler))
