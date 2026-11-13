@@ -60,6 +60,35 @@ const (
 	NoAnswerReasonGated         = "gated"
 )
 
+// EphemeralSessionFile 是会话级临时文件：上传→解析→文本进会话上下文，
+// 不入知识库索引、不进向量库（A20：临时文件问答）。TTL 到期由 sweep 清理。
+type EphemeralSessionFile struct {
+	ID             string    `json:"id"         gorm:"type:varchar(36);primaryKey"`
+	TenantID       uint64    `json:"tenant_id"  gorm:"not null"`
+	UserID         string    `json:"user_id"    gorm:"type:varchar(36);not null"`
+	SessionID      string    `json:"session_id" gorm:"type:varchar(64);index;not null"`
+	FileName       string    `json:"file_name"  gorm:"type:varchar(512);not null;default:''"`
+	ContentText    string    `json:"content_text" gorm:"type:text;not null;default:''"`
+	FileSizeBytes  int64     `json:"file_size_bytes" gorm:"not null;default:0"`
+	// ParseStatus：pending / parsed / failed
+	ParseStatus    string    `json:"parse_status" gorm:"type:varchar(32);not null;default:'pending'"`
+	ExpiresAt      time.Time `json:"expires_at" gorm:"index;not null"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
+// TableName pins the ephemeral file table.
+func (EphemeralSessionFile) TableName() string { return "ephemeral_session_files" }
+
+// ParseStatus 枚举。
+const (
+	EphemeralParsePending = "pending"
+	EphemeralParseParsed  = "parsed"
+	EphemeralParseFailed  = "failed"
+)
+
+// EphemeralFileSourceLabel 是引用卡片的来源标注（A20 判定面）。
+const EphemeralFileSourceLabel = "临时会话文件"
+
 // KBHierarchy marks which tier of the three-layer knowledge base a KB
 // belongs to (PRD 7.2-13). The tiers reuse the tenant/organization model:
 // enterprise = shared to the all-hands organization, department = shared to
