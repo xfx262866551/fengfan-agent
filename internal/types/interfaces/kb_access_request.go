@@ -74,3 +74,11 @@ type ExternalIdentityRepository interface {
 	FindByUnionID(ctx context.Context, source, unionID string) (*types.ExternalIdentity, error)
 	Create(ctx context.Context, identity *types.ExternalIdentity) error
 }
+
+// NoAnswerRecordRepository persists「查不到就说查不到」的登记记录
+// (A8 反馈闭环的数据源；运营报表按 reason 聚合)。
+type NoAnswerRecordRepository interface {
+	Create(ctx context.Context, rec *types.NoAnswerRecord) error
+	ListByTenant(ctx context.Context, tenantID uint64, since time.Time, limit int) ([]*types.NoAnswerRecord, error)
+	CountByReason(ctx context.Context, tenantID uint64, since time.Time) (map[string]int64, error)
+}

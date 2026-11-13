@@ -37,6 +37,29 @@ type EnterpriseKBColumns struct {
 // TableName maps the projection onto the existing knowledge_bases table.
 func (EnterpriseKBColumns) TableName() string { return "knowledge_bases" }
 
+// NoAnswerRecord 登记「查不到就说查不到」的问答（A8 反馈闭环数据源）。
+type NoAnswerRecord struct {
+	ID        string    `json:"id"         gorm:"type:varchar(36);primaryKey"`
+	TenantID  uint64    `json:"tenant_id"  gorm:"index:idx_no_answer_tenant_time,priority:1;not null"`
+	UserID    string    `json:"user_id"    gorm:"type:varchar(36);index;not null"`
+	Question  string    `json:"question"   gorm:"type:text;not null"`
+	SessionID string    `json:"session_id" gorm:"type:varchar(64);default:''"`
+	Channel   string    `json:"channel"    gorm:"type:varchar(32);default:'web'"`
+	// Reason：no_results（检索空）/ low_confidence（依据不足）/ gated（全部命中库被分层门拦截）
+	Reason    string    `json:"reason"     gorm:"type:varchar(32);not null;default:'no_results'"`
+	CreatedAt time.Time `json:"created_at" gorm:"index:idx_no_answer_tenant_time,priority:2"`
+}
+
+// TableName pins the no-answer record table.
+func (NoAnswerRecord) TableName() string { return "no_answer_records" }
+
+// 无答案原因常量。
+const (
+	NoAnswerReasonNoResults     = "no_results"
+	NoAnswerReasonLowConfidence = "low_confidence"
+	NoAnswerReasonGated         = "gated"
+)
+
 // KBHierarchy marks which tier of the three-layer knowledge base a KB
 // belongs to (PRD 7.2-13). The tiers reuse the tenant/organization model:
 // enterprise = shared to the all-hands organization, department = shared to
