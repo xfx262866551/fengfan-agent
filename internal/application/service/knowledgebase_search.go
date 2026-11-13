@@ -243,7 +243,7 @@ func (s *knowledgeBaseService) hybridSearchCandidates(ctx context.Context,
 	// caller could pass arbitrary KB UUIDs in params.KnowledgeBaseIDs
 	// and reach foreign tenants' bound vector stores via the per-group
 	// engine resolution downstream.
-	if err := s.authorizeKBAccess(ctx, kbs); err != nil {
+	if err := s.authorizeKBAccessWithTiers(ctx, kbs); err != nil {
 		return nil, err
 	}
 

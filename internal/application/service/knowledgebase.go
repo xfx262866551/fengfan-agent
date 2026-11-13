@@ -61,6 +61,9 @@ type knowledgeBaseService struct {
 	asynqClient     interfaces.TaskEnqueuer
 	taskInspector   interfaces.TaskInspector
 	taskPendingRepo interfaces.TaskPendingOpsRepository
+	// enterpriseTierGate 企业分层门（TierSpec-ZCode 阶段1；nil = 未启用，
+	// 上游既有部署与测试完全不受影响——见 design.md D1 修订三）。
+	enterpriseTierGate access.KBTierGate
 	dsRepo          interfaces.DataSourceRepository
 	syncLogRepo     interfaces.SyncLogRepository
 	dsScheduler     *datasource.Scheduler

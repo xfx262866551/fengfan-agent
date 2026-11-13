@@ -1,0 +1,48 @@
+package repository
+
+import (
+	"context"
+
+	"github.com/Tencent/WeKnora/internal/types"
+	"gorm.io/gorm"
+)
+
+// enterpriseTierMetaRepository 实现 access 层的元数据查询端口
+// （design D1：层级/分级列在 knowledge_bases 表，000137 迁移）。
+type enterpriseTierMetaRepository struct {
+	db *gorm.DB
+}
+
+// NewEnterpriseTierMetaRepository constructs the db-backed lookups.
+func NewEnterpriseTierMetaRepository(db *gorm.DB) *enterpriseTierMetaRepository {
+	return &enterpriseTierMetaRepository{db: db}
+}
+
+// GetKBTierMeta loads tier metadata for one KB. ok=false when the KB is absent.
+func (r *enterpriseTierMetaRepository) GetKBTierMeta(
+	ctx context.Context, kbID string,
+) (types.EnterpriseKBColumns, bool, error) {
+	var kb types.EnterpriseKBColumns
+	err := r.db.WithContext(ctx).Where("id = ?", kbID).First(&kb).Error
+	if err != nil {
+		if err == gorm.ErrRecordNotFound {
+			return types.EnterpriseKBColumns{}, false, nil
+		}
+		return types.EnterpriseKBColumns{}, false, err
+	}
+	return kb, true, nil
+}
+
+// AgreementSigned reads the single-row settings table; missing row = false
+// (fail-safe default, A5).
+func (r *enterpriseTierMetaRepository) AgreementSigned(ctx context.Context) (bool, error) {
+	var settings types.EnterprisePlatformSettings
+	err := r.db.WithContext(ctx).Where("id = ?", 1).First(&settings).Error
+	if err != nil {
+		if err == gorm.ErrRecordNotFound {
+			return false, nil
+		}
+		return false, err
+	}
+	return settings.EnterpriseAgreementSigned, nil
+}
