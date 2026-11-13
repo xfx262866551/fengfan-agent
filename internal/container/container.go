@@ -580,6 +580,12 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(service.NewHousekeepingService))
 	must(container.Invoke(startHousekeepingService))
 	logger.Debugf(ctx, "[Container] Knowledge housekeeping runner registered")
+	// 企业计量/无答案登记（A9/A11）：在 chat pipeline 插件构造前注册端口，
+	// 供 ChatCompletion/ChatCompletionStream 注入（见 service/chat_pipeline/recording.go）。
+	must(container.Provide(service.NewChatRecordingService))
+	must(container.Provide(func(s *service.ChatRecordingService) chatpipeline.RecordingPort {
+		return s
+	}))
 	must(container.Provide(chatpipeline.NewEventManager))
 	must(container.Invoke(chatpipeline.NewPluginSearch))
 	must(container.Invoke(chatpipeline.NewPluginRerank))
@@ -810,7 +816,6 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(handler.NewAutomationHandler))
 	// 企业平台（TierSpec-ZCode 阶段1）：分层知识库管理后台（新增，见 docs/specs/）
 	must(container.Provide(service.NewKBTierAdminService))
-	must(container.Provide(service.NewChatRecordingService))
 	must(container.Provide(service.NewMemoryArbitrationService))
 	must(container.Provide(service.NewSessionHistoryService))
 	must(container.Provide(handler.NewKBTierAdminHandler))

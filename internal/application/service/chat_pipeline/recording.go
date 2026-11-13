@@ -1,0 +1,84 @@
+package chatpipeline
+
+import (
+	"context"
+
+	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/google/uuid"
+)
+
+// RecordingPort 是 chat pipeline 的计量与无答案登记端口（A9/A11）。
+// 由 service.ChatRecordingService 实现；nil 时全部跳过（向后兼容，
+// 上游测试与不接计量的部署不受影响）。
+type RecordingPort interface {
+	// RecordLLMUsage 落一条 LLM 调用计量（best-effort，不阻塞主流程）。
+	RecordLLMUsage(ctx context.Context, usage *types.LLMUsage)
+	// RecordNoAnswer 登记一条无答案记录（best-effort）。
+	RecordNoAnswer(
+		ctx context.Context, tenantID uint64, userID, question, sessionID, channel, reason string,
+	)
+}
+
+// meteringScene 计量记录的场景标签（与 prompt cache 元数据的 "knowledge_qa" 对齐）。
+const meteringScene = "knowledge_qa"
+
+// noAnswerChannelWeb 管线内回答的默认渠道；IM 渠道经同一管线时仍标 web，
+// 渠道归因由 IM 侧后续补（不在本管线推断）。
+const noAnswerChannelWeb = "web"
+
+// noAnswerReasonNoResults 检索为空：需要检索但最终引用集为空（A11）。
+const noAnswerReasonNoResults = "no_results"
+
+// newLLMUsage 把管线里的 TokenUsage 映射为计量行。
+// Provider 留空：chat.Chat 接口只暴露模型名/ID，供货商标注待模型目录接入后补；
+// Model 记录模型名（如 deepseek-chat），已足以做成本归因。
+func newLLMUsage(
+	chatManage *types.ChatManage, modelName string, usage types.TokenUsage,
+) *types.LLMUsage {
+	return &types.LLMUsage{
+		ID:                  uuid.NewString(),
+		TenantID:            chatManage.TenantID,
+		UserID:              chatManage.UserID,
+		Model:               modelName,
+		InputTokens:         int64(usage.PromptTokens),
+		OutputTokens:        int64(usage.CompletionTokens),
+		CacheReadTokens:     int64(usage.CacheReadTokens),
+		CacheCreationTokens: int64(usage.CacheWriteTokens),
+		Scene:               meteringScene,
+		SessionID:           chatManage.SessionID,
+	}
+}
+
+// recordNoAnswerIfEmpty 在检索阶段结束后调用：需要检索但引用集为空时登记 no_results。
+// 一次回合只调一次（两个 completion 插件各在模型调用前调用一次，二者互斥）。
+func recordNoAnswerIfEmpty(recorder RecordingPort, ctx context.Context, chatManage *types.ChatManage) {
+	if recorder == nil || chatManage == nil {
+		return
+	}
+	if !chatManage.NeedsRetrieval() {
+		return
+	}
+	if len(chatManage.MergeResult) > 0 {
+		return
+	}
+	recorder.RecordNoAnswer(
+		ctx, chatManage.TenantID, chatManage.UserID, chatManage.Query,
+		chatManage.SessionID, noAnswerChannelWeb, noAnswerReasonNoResults,
+	)
+}
+
+// recordUsage 记录一次 LLM 调用的计量；usage 为零值（供货商未报）时跳过，
+// 避免落全零行污染聚合。
+func recordUsage(
+	recorder RecordingPort, ctx context.Context, chatManage *types.ChatManage,
+	modelName string, usage types.TokenUsage,
+) {
+	if recorder == nil || chatManage == nil {
+		return
+	}
+	if usage.PromptTokens == 0 && usage.CompletionTokens == 0 {
+		return
+	}
+	// 流式场景下调用方可能已取消 ctx；计量仍需落库，用去取消的上下文。
+	recorder.RecordLLMUsage(context.WithoutCancel(ctx), newLLMUsage(chatManage, modelName, usage))
+}

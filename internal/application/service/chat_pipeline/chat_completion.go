@@ -11,13 +11,18 @@ import (
 // as a plugin that can be registered to EventManager
 type PluginChatCompletion struct {
 	modelService interfaces.ModelService // Interface for model operations
+	// recorder 计量/无答案登记端口（A9/A11）；nil = 不记录。
+	recorder RecordingPort
 }
 
 // NewPluginChatCompletion creates a new PluginChatCompletion instance
 // and registers it with the EventManager
-func NewPluginChatCompletion(eventManager *EventManager, modelService interfaces.ModelService) *PluginChatCompletion {
+func NewPluginChatCompletion(
+	eventManager *EventManager, modelService interfaces.ModelService, recorder RecordingPort,
+) *PluginChatCompletion {
 	res := &PluginChatCompletion{
 		modelService: modelService,
+		recorder:     recorder,
 	}
 	eventManager.Register(res)
 	return res
@@ -59,6 +64,8 @@ func (p *PluginChatCompletion) OnEvent(
 	pipelineInfo(ctx, "Completion", "model_call", map[string]interface{}{
 		"chat_model": chatManage.ChatModelID,
 	})
+	// A11：检索阶段已结束，需要检索但引用集为空 → 登记 no_results
+	recordNoAnswerIfEmpty(p.recorder, ctx, chatManage)
 	chatResponse, err := chatModel.Chat(ctx, chatMessages, opt)
 	if err != nil {
 		pipelineError(ctx, "Completion", "model_call", map[string]interface{}{
@@ -81,6 +88,8 @@ func (p *PluginChatCompletion) OnEvent(
 		"completion_tokens": chatResponse.Usage.CompletionTokens,
 		"prompt_tokens":     chatResponse.Usage.PromptTokens,
 	})
+	// A9：计量落库（best-effort，零 usage 跳过）
+	recordUsage(p.recorder, ctx, chatManage, chatModel.GetModelName(), chatResponse.Usage)
 	chatManage.ChatResponse = chatResponse
 	return next()
 }

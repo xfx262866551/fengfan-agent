@@ -31,15 +31,18 @@ func IsLengthFinishReason(reason string) bool {
 // as a plugin that can be registered to EventManager
 type PluginChatCompletionStream struct {
 	modelService interfaces.ModelService // Interface for model operations
+	// recorder 计量/无答案登记端口（A9/A11）；nil = 不记录。
+	recorder RecordingPort
 }
 
 // NewPluginChatCompletionStream creates a new PluginChatCompletionStream instance
 // and registers it with the EventManager
 func NewPluginChatCompletionStream(eventManager *EventManager,
-	modelService interfaces.ModelService,
+	modelService interfaces.ModelService, recorder RecordingPort,
 ) *PluginChatCompletionStream {
 	res := &PluginChatCompletionStream{
 		modelService: modelService,
+		recorder:     recorder,
 	}
 	eventManager.Register(res)
 	return res
@@ -98,6 +101,8 @@ func (p *PluginChatCompletionStream) OnEvent(ctx context.Context,
 	pipelineInfo(ctx, "Stream", "model_call", map[string]interface{}{
 		"chat_model": chatManage.ChatModelID,
 	})
+	// A11：检索阶段已结束，需要检索但引用集为空 → 登记 no_results
+	recordNoAnswerIfEmpty(p.recorder, ctx, chatManage)
 	responseChan, err := chatModel.ChatStream(ctx, chatMessages, opt)
 	if err != nil {
 		pipelineError(ctx, "Stream", "model_call", map[string]interface{}{
@@ -131,6 +136,16 @@ func (p *PluginChatCompletionStream) OnEvent(ctx context.Context,
 		thinkingOpen := false
 		answerCompleted := false
 		answerProduced := false
+		// A9：流式计量。兼容 Anthropic 风格（最终 usage 块为累计值）——
+		// 取最后一个非 nil Usage 记录一次，不做逐块累加（会重复计数）。
+		var lastUsage *types.TokenUsage
+		recordStreamUsage := func() {
+			if lastUsage == nil {
+				return
+			}
+			recordUsage(p.recorder, ctx, chatManage, chatModel.GetModelName(), *lastUsage)
+			lastUsage = nil
+		}
 
 		closeThinking := func() {
 			if !thinkingOpen {
@@ -178,6 +193,7 @@ func (p *PluginChatCompletionStream) OnEvent(ctx context.Context,
 			case <-ctx.Done():
 				flushDecoders()
 				closeThinking()
+				recordStreamUsage()
 				pipelineInfo(ctx, "Stream", "context_cancelled", map[string]interface{}{
 					"session_id": chatManage.SessionID,
 				})
@@ -187,10 +203,14 @@ func (p *PluginChatCompletionStream) OnEvent(ctx context.Context,
 				if !ok {
 					flushDecoders()
 					closeThinking()
+					recordStreamUsage()
 					pipelineInfo(ctx, "Stream", "channel_close", map[string]interface{}{
 						"session_id": chatManage.SessionID,
 					})
 					return
+				}
+				if response.Usage != nil {
+					lastUsage = response.Usage
 				}
 
 				// A stream that stopped without a finish reason is a broken
