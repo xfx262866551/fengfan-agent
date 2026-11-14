@@ -11,7 +11,7 @@ import (
 
 // 任务16 正例：钉钉用户已映射 → 真实 user_id 替换合成 ID
 func TestResolveWithBridgeMappedUser(t *testing.T) {
-	bridge := dingTalkIdentityBridgeAdapter{
+	bridge := resolveOnlyAdapter{
 		resolve: func(ctx context.Context, source, externalUserID string) string {
 			if source == "dingtalk" && externalUserID == "dt-boss" {
 				return "user-internal-1"
@@ -32,7 +32,7 @@ func TestResolveWithBridgeMappedUser(t *testing.T) {
 
 // 负对照：未映射用户 → 降级为合成 ID（上游行为，不阻塞）
 func TestResolveWithBridgeUnmappedFallsBack(t *testing.T) {
-	bridge := dingTalkIdentityBridgeAdapter{
+	bridge := resolveOnlyAdapter{
 		resolve: func(ctx context.Context, source, externalUserID string) string {
 			return "" // 未映射
 		},

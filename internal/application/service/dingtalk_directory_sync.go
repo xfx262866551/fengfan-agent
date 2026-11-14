@@ -73,10 +73,23 @@ type dingTalkDirectorySync struct {
 	sink        DirectoryChangeSink
 }
 
+// DirectorySyncer 是全量对账引擎的端口（供 runner / 容器装配消费）。
+type DirectorySyncer interface {
+	Sync(ctx context.Context) (*DingTalkSyncResult, error)
+}
+
+// newDingTalkDirectorySync 构造同步引擎（包内/测试用）。
 func newDingTalkDirectorySync(db *gorm.DB, directory DingTalkDirectory,
 	provisioner UserProvisioner, sink DirectoryChangeSink,
 ) *dingTalkDirectorySync {
 	return &dingTalkDirectorySync{db: db, directory: directory, provisioner: provisioner, sink: sink}
+}
+
+// NewDingTalkDirectorySync 构造同步引擎（任务6 生产装配入口）。
+func NewDingTalkDirectorySync(db *gorm.DB, directory DingTalkDirectory,
+	provisioner UserProvisioner, sink DirectoryChangeSink,
+) DirectorySyncer {
+	return newDingTalkDirectorySync(db, directory, provisioner, sink)
 }
 
 // Sync 执行一次全量对账。单事务，失败整体回滚。

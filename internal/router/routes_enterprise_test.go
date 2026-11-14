@@ -49,7 +49,7 @@ func newEnterpriseHarness(t *testing.T) *enterpriseHarness {
 		&types.EnterprisePlatformSettings{}, &types.EnterpriseKBColumns{},
 		&types.KBAccessRequest{}, &types.AuditLog{},
 		&types.LLMUsage{}, &types.NoAnswerRecord{}, &types.EphemeralSessionFile{},
-		&types.MessageFeedback{},
+		&types.MessageFeedback{}, &types.ExternalIdentity{},
 	))
 	require.NoError(t, db.Exec(`INSERT INTO enterprise_platform_settings (id) VALUES (1)`).Error)
 	audit := &memoryAdminAudit{}
@@ -63,6 +63,8 @@ func newEnterpriseHarness(t *testing.T) *enterpriseHarness {
 	mem := handler.NewMemoryArbitrationHandler(service.NewMemoryArbitrationService(db))
 	feedback := handler.NewFeedbackHandler(service.NewFeedbackService(
 		repository.NewMessageFeedbackRepository(db)))
+	identities := handler.NewExternalIdentityHandler(service.NewExternalIdentityService(
+		repository.NewExternalIdentityRepository(db)))
 	// user_memory_entries 的模型未导出（service 包私有），按 000141 建表
 	require.NoError(t, db.Exec(`CREATE TABLE IF NOT EXISTS user_memory_entries (
 		id VARCHAR(36) PRIMARY KEY, user_id VARCHAR(36) NOT NULL,
@@ -76,7 +78,14 @@ func newEnterpriseHarness(t *testing.T) *enterpriseHarness {
 	cfg := &config.Config{Tenant: &config.TenantConfig{}}
 	g := &rbacGuards{cfg: cfg, apiKeyAuthorizer: middleware.NewAPIKeyRouteAuthorizer()}
 	api := r.Group("/api/v1", g.apiKeyAuthorizer.Middleware())
-	RegisterEnterpriseRoutes(api, handler.NewKBTierAdminHandler(svc), stats, files, mem, feedback, g)
+	RegisterEnterpriseRoutes(api, EnterpriseHandlers{
+		KBTier:     handler.NewKBTierAdminHandler(svc),
+		Stats:      stats,
+		Files:      files,
+		Memory:     mem,
+		Feedback:   feedback,
+		Identities: identities,
+	}, g)
 	return &enterpriseHarness{db: db, r: r, audit: audit}
 }
 
@@ -210,6 +219,39 @@ func TestFeedbackGoldenCandidates(t *testing.T) {
 	h.do(member, t, "GET", "/tenants/100/feedback/golden-candidates", "", 403)
 	w := h.do(admin, t, "GET", "/tenants/100/feedback/golden-candidates", "", 200)
 	assert.Contains(t, w.Body.String(), "年假怎么算")
+}
+
+// 任务10/16：外部身份映射（飞书/企微/钉钉），Admin 管理、幂等覆盖
+func TestExternalIdentityMapping(t *testing.T) {
+	h := newEnterpriseHarness(t)
+	admin := enterpriseCtx(t, 100, "admin-100", types.TenantRoleAdmin)
+	member := enterpriseCtx(t, 100, "user-1", types.TenantRoleContributor)
+
+	h.do(admin, t, "PUT", "/tenants/100/external-identities",
+		`{"source":"feishu","external_user_id":"ou_abc","user_id":"user-feishu-1"}`, 200)
+	// 幂等覆盖：同一 (source, external_user_id) 更新 user_id
+	h.do(admin, t, "PUT", "/tenants/100/external-identities",
+		`{"source":"feishu","external_user_id":"ou_abc","user_id":"user-feishu-2"}`, 200)
+	// 企微映射
+	h.do(admin, t, "PUT", "/tenants/100/external-identities",
+		`{"source":"wecom","external_user_id":"wx_userid_1","user_id":"user-wecom-1"}`, 200)
+	// 非法 source → 400
+	h.do(admin, t, "PUT", "/tenants/100/external-identities",
+		`{"source":"slack","external_user_id":"x","user_id":"y"}`, 400)
+	// 成员不可管理（Admin 专属）
+	h.do(member, t, "PUT", "/tenants/100/external-identities",
+		`{"source":"feishu","external_user_id":"ou_m","user_id":"u"}`, 403)
+
+	w := h.do(admin, t, "GET", "/tenants/100/external-identities?source=feishu", "", 200)
+	assert.Contains(t, w.Body.String(), "user-feishu-2")
+	w2 := h.do(admin, t, "GET", "/tenants/100/external-identities?source=wecom", "", 200)
+	assert.Contains(t, w2.Body.String(), "wx_userid_1")
+
+	// 仓储解析：桥按 (source, external_user_id) 取到覆盖后的 user
+	repo := repository.NewExternalIdentityRepository(h.db)
+	identity, err := repo.FindByExternalUserID(t.Context(), "feishu", "ou_abc")
+	require.NoError(t, err)
+	assert.Equal(t, "user-feishu-2", identity.UserID)
 }
 
 func TestEphemeralFileUploadAndList(t *testing.T) {

@@ -131,6 +131,50 @@ func RequireRoleOrSystemAdmin(min types.TenantRole, cfg *config.Config) gin.Hand
 	}
 }
 
+// RequireAnyRole allows exactly the listed roles (plus cross-tenant
+// superusers / API-key principals), independent of the numeric hierarchy.
+// Used by the audit gate (task 20): auditor OR admin OR owner may read audit
+// history, while contributors — though ranked above auditor numerically —
+// may not.
+func RequireAnyRole(allowed []types.TenantRole, cfg *config.Config) gin.HandlerFunc {
+	warnOnNilConfig(cfg)
+	allowedSet := make(map[types.TenantRole]bool, len(allowed))
+	for _, r := range allowed {
+		allowedSet[r] = true
+	}
+	return func(c *gin.Context) {
+		ctx := c.Request.Context()
+		if _, ok := types.TenantAPIKeyScopeFromContext(ctx); ok {
+			c.Next()
+			return
+		}
+		role := types.CallerFromContext(ctx).Role
+		if allowedSet[role] {
+			c.Next()
+			return
+		}
+		if IsCrossTenantSuperuser(ctx, cfg) {
+			c.Next()
+			return
+		}
+		uid, _ := types.UserIDFromContext(ctx)
+		if !rbacEnforcementEnabled(cfg) {
+			logger.Warnf(ctx,
+				"[rbac] role not in allowed set (logged but not enforced): user=%s have=%s path=%s",
+				uid, role, c.Request.URL.Path)
+			c.Next()
+			return
+		}
+		logger.Warnf(ctx,
+			"[rbac] role not in allowed set: user=%s have=%s path=%s",
+			uid, role, c.Request.URL.Path)
+		c.JSON(http.StatusForbidden, gin.H{
+			"error": "Forbidden: insufficient workspace role",
+		})
+		c.Abort()
+	}
+}
+
 // RequireSystemAdmin returns a gin middleware that aborts the request with
 // HTTP 403 unless the caller is a system administrator
 // (User.IsSystemAdmin = true).

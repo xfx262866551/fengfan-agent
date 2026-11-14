@@ -6,49 +6,65 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
-// DingTalkIdentityBridge 是渠道身份桥端口：把渠道外部 ID（钉钉 open-id /
-// userid）映射到内部 user_id（external_identities 表），替换合成用户。
-// 生产实现查 DB；测试注入 stub。
-// 未映射的用户降级为合成 ID（与上游行为一致），不阻塞消息处理。
-type DingTalkIdentityBridge interface {
+// IdentityBridge 是渠道身份桥端口：把渠道外部 ID（钉钉 userid / 飞书 open_id /
+// 企微 userid 等）映射到内部 user_id（external_identities 表），替换合成用户。
+// 生产实现查 DB；测试注入 stub。未映射的用户降级为合成 ID（与上游行为一致）。
+type IdentityBridge interface {
 	// ResolveUserID returns the internal user ID for the given external
 	// identity, or "" if no mapping exists (caller falls back to synthetic).
 	ResolveUserID(ctx context.Context, source, externalUserID string) string
 }
 
-// dingTalkIdentityBridgeAdapter 是装配层的实现（查 external_identities 表）。
-// SSO / 通讯录同步先行建号 → 该桥返回真实 user_id → 权限按真实用户判定。
-// 这里定义端口与适配器签名，DB 实现由 container 装配注入（import cycle 避免）。
-type dingTalkIdentityBridgeAdapter struct {
+// DingTalkIdentityBridge 保留旧名（兼容既有装配/测试）。
+type DingTalkIdentityBridge = IdentityBridge
+
+// resolveOnlyAdapter adapts a bare resolve function to the bridge port.
+type resolveOnlyAdapter struct {
 	resolve func(ctx context.Context, source, externalUserID string) string
 }
 
-func (a dingTalkIdentityBridgeAdapter) ResolveUserID(
+func (a resolveOnlyAdapter) ResolveUserID(
 	ctx context.Context, source, externalUserID string,
 ) string {
+	if a.resolve == nil {
+		return ""
+	}
 	return a.resolve(ctx, source, externalUserID)
 }
 
-// ResolveWithBridge wraps the channel identity injection: resolves the
-// external user ID via the bridge and overrides the synthetic user when a
-// mapping exists. Otherwise falls through to the upstream synthetic behavior.
+// NewIdentityBridge builds the bridge port from a resolve function
+// (the container wires it to the external_identities repository).
+func NewIdentityBridge(
+	resolve func(ctx context.Context, source, externalUserID string) string,
+) IdentityBridge {
+	return resolveOnlyAdapter{resolve: resolve}
+}
+
+// ResolveWithBridge wraps the channel identity injection: applies the
+// upstream synthetic identity first (tenant / locale / principal / role),
+// then overrides the user with the mapped internal account when one exists.
+// An unmapped user keeps the synthetic behavior (backward compatible).
+// Sources: dingtalk / feishu / wecom (external_identities.source).
 func ResolveWithBridge(
 	ctx context.Context,
-	bridge DingTalkIdentityBridge,
+	bridge IdentityBridge,
 	channel *IMChannel,
 	msg *IncomingMessage,
 	baseCtx context.Context,
 ) context.Context {
-	if bridge != nil && msg.UserID != "" {
-		if userID := bridge.ResolveUserID(ctx, string(msg.Platform), msg.UserID); userID != "" {
-			// 真实用户替换合成 ID：权限走 TenantMember 实时判定。
-			ctx = context.WithValue(baseCtx, types.UserIDContextKey, userID)
-			return types.WithCaller(ctx, types.Caller{
-				TenantID: channel.TenantID, UserID: userID,
-				Role: types.TenantRoleContributor,
-			})
-		}
+	synthetic := withIMIdentity(baseCtx, channel, msg)
+	if bridge == nil || msg == nil || msg.UserID == "" {
+		return synthetic
 	}
-	// 未映射 → 上游合成用户行为（向后兼容）
-	return withIMIdentity(baseCtx, channel, msg)
+	userID := bridge.ResolveUserID(ctx, string(msg.Platform), msg.UserID)
+	if userID == "" {
+		return synthetic
+	}
+	// 真实用户替换合成 ID：权限走 TenantMember 实时判定。
+	synthetic = context.WithValue(synthetic, types.UserIDContextKey, userID)
+	synthetic = context.WithValue(synthetic, types.TenantRoleContextKey, types.TenantRoleContributor)
+	return types.WithCaller(synthetic, types.Caller{
+		TenantID: channel.TenantID, UserID: userID,
+		Role: types.TenantRoleContributor,
+	})
 }

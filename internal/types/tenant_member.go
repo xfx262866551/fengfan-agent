@@ -30,6 +30,10 @@ const (
 	// TenantRoleViewer has read-only access to tenant resources and can
 	// run agents that are explicitly marked as runnable by viewers.
 	TenantRoleViewer TenantRole = "viewer"
+	// TenantRoleAuditor 审计员（任务20）：只读角色 + 审计日志查看权。
+	// 级别介于 viewer 与 contributor 之间：可读租户资源，但不能创建/修改；
+	// 审计查看端点用该角色做门槛（admin/owner 天然通过）。
+	TenantRoleAuditor TenantRole = "auditor"
 )
 
 // tenantRoleLevel maps each role to a numeric level used for hierarchy
@@ -39,6 +43,7 @@ var tenantRoleLevel = map[TenantRole]int{
 	TenantRoleOwner:       40,
 	TenantRoleAdmin:       30,
 	TenantRoleContributor: 20,
+	TenantRoleAuditor:     15,
 	TenantRoleViewer:      10,
 }
 

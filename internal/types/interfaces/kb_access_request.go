@@ -67,12 +67,17 @@ type KBAccssReminderStore interface {
 	MarkReminder(ctx context.Context, id string, level string, at time.Time) error
 }
 
-// ExternalIdentityRepository persists dingtalk→user identity mappings
-// (shared by the directory sync engine and the SSO resolver).
+// ExternalIdentityRepository persists dingtalk/feishu/wecom→user identity
+// mappings (shared by the directory sync engine, the SSO resolver and the
+// channel identity bridge).
 type ExternalIdentityRepository interface {
 	FindByExternalUserID(ctx context.Context, source, externalUserID string) (*types.ExternalIdentity, error)
 	FindByUnionID(ctx context.Context, source, unionID string) (*types.ExternalIdentity, error)
 	Create(ctx context.Context, identity *types.ExternalIdentity) error
+	// Upsert creates or updates the mapping for (source, external_user_id).
+	Upsert(ctx context.Context, identity *types.ExternalIdentity) error
+	// ListBySource lists mappings of one source, newest first.
+	ListBySource(ctx context.Context, source string, limit int) ([]*types.ExternalIdentity, error)
 }
 
 // NoAnswerRecordRepository persists「查不到就说查不到」的登记记录

@@ -340,3 +340,32 @@ func TestRequireOwnershipOrRole_FailOpenOnLookupErrorWhenRBACDisabled(t *testing
 		t.Fatalf("EnableRBAC=false + lookup error must fail open, got %d", w.Code)
 	}
 }
+
+// 任务20：auditor 审计查看门槛 —— viewer/contributor 拒绝，auditor 及以上通过。
+func TestRequireAnyRole_AuditorBoundary(t *testing.T) {
+	auditRoles := []types.TenantRole{
+		types.TenantRoleAuditor, types.TenantRoleAdmin, types.TenantRoleOwner,
+	}
+	cases := []struct {
+		role types.TenantRole
+		want int
+	}{
+		{types.TenantRoleViewer, http.StatusForbidden},
+		{types.TenantRoleContributor, http.StatusForbidden},
+		{types.TenantRoleAuditor, http.StatusOK},
+		{types.TenantRoleAdmin, http.StatusOK},
+		{types.TenantRoleOwner, http.StatusOK},
+	}
+	for _, tc := range cases {
+		w := rbacTestHarness(tc.role, "u1", RequireAnyRole(auditRoles, cfgRBAC(true)))
+		assert.Equal(t, tc.want, w.Code, "role=%s", tc.role)
+	}
+}
+
+// 角色序：auditor 是只读角色（高于 viewer、低于 contributor），不能写。
+func TestTenantRoleAuditorHierarchy(t *testing.T) {
+	assert.True(t, types.TenantRoleAuditor.HasPermission(types.TenantRoleViewer))
+	assert.False(t, types.TenantRoleAuditor.HasPermission(types.TenantRoleContributor))
+	assert.True(t, types.TenantRoleContributor.HasPermission(types.TenantRoleAuditor))
+	assert.True(t, types.TenantRoleAuditor.IsValid())
+}

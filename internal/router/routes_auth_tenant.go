@@ -149,7 +149,8 @@ func RegisterTenantRoutes(
 			// reads. nil-skip mirrors the memberHandler pattern above
 			// for environments wired without the audit dependency.
 			if auditLogHandler != nil {
-				tenantByID.GET("/audit-log", g.Admin(), auditLogHandler.ListTenantAuditLog)
+				// 审计查看门槛（任务20）：auditor 及以上（viewer/contributor 不可见）。
+				tenantByID.GET("/audit-log", g.Auditor(), auditLogHandler.ListTenantAuditLog)
 			}
 		}
 	}

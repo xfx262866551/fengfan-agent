@@ -320,6 +320,10 @@ type Service struct {
 	// prompt). May be nil, in which case a generic console hint is shown instead.
 	oauthManager *mcppkg.OAuthManager
 
+	// identityBridge 渠道身份桥（M2 任务15/16）：外部 ID → 内部 user_id。
+	// nil = 未接线，走上游合成用户（向后兼容）。
+	identityBridge IdentityBridge
+
 	// streamManager writes/reads QA events for distributed stop detection,
 	// consistent with the web StopSession mechanism. May be nil in Lite mode
 	// (but NewStreamManager always returns at least a memory implementation).
@@ -457,6 +461,12 @@ func withIMIdentity(ctx context.Context, channel *IMChannel, msg *IncomingMessag
 	// OAuth wait times out for every unauthorized service.
 	ctx = types.WithMCPOAuthNonInteractive(ctx)
 	return ctx
+}
+
+// SetIdentityBridge wires the channel identity bridge (M2 任务15/16).
+// Passing nil keeps the upstream synthetic-identity behavior.
+func (s *Service) SetIdentityBridge(bridge IdentityBridge) {
+	s.identityBridge = bridge
 }
 
 // imMCPAuthService identifies an OAuth-enabled MCP service that the IM user has
@@ -1793,7 +1803,8 @@ func (s *Service) HandleMessage(ctx context.Context, msg *IncomingMessage, chann
 		return fmt.Errorf("get tenant: %w", err)
 	}
 	sessionCtx := context.WithValue(ctx, types.TenantInfoContextKey, tenant)
-	sessionCtx = withIMIdentity(sessionCtx, channel, msg)
+	// M2 任务15/16：已映射的外部身份替换合成用户（未映射保持上游行为）
+	sessionCtx = ResolveWithBridge(ctx, s.identityBridge, channel, msg, sessionCtx)
 
 	// 2. Resolve or create a WeKnora session
 	channelSession, err := s.resolveSession(sessionCtx, msg, tenantID, agentID, channelID, channel.SessionMode)

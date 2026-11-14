@@ -613,6 +613,23 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		return service.NewKBAccssReminderRunner(repo, service.LogKBAccssNotifier{})
 	}))
 	must(container.Invoke(startKBAccessReminder))
+	// 钉钉通讯录每日对账（任务6）：未配置 DINGTALK_APP_KEY/SECRET 时 runner 休眠。
+	must(container.Provide(func(
+		db *gorm.DB,
+		users interfaces.UserService,
+		identities interfaces.ExternalIdentityRepository,
+		audit interfaces.AuditLogService,
+	) *service.DingTalkDirectorySyncRunner {
+		client := service.NewDingTalkDirectoryClientFromEnv()
+		if client == nil {
+			return service.NewDingTalkDirectorySyncRunner(nil)
+		}
+		syncer := service.NewDingTalkDirectorySync(db, client,
+			service.NewDirectoryUserProvisioner(users, identities),
+			service.NewDirectoryAuditSink(audit, nil))
+		return service.NewDingTalkDirectorySyncRunner(syncer)
+	}))
+	must(container.Invoke(startDingTalkDirectorySync))
 	must(container.Provide(chatpipeline.NewEventManager))
 	must(container.Invoke(chatpipeline.NewPluginSearch))
 	must(container.Invoke(chatpipeline.NewPluginRerank))
@@ -845,11 +862,13 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(service.NewKBTierAdminService))
 	must(container.Provide(service.NewMemoryArbitrationService))
 	must(container.Provide(service.NewFeedbackService))
+	must(container.Provide(service.NewExternalIdentityService))
 	must(container.Provide(handler.NewKBTierAdminHandler))
 	must(container.Provide(handler.NewOperationsStatsHandler))
 	must(container.Provide(handler.NewEphemeralFileHandler))
 	must(container.Provide(handler.NewMemoryArbitrationHandler))
 	must(container.Provide(handler.NewFeedbackHandler))
+	must(container.Provide(handler.NewExternalIdentityHandler))
 
 	// Data source handler
 	must(container.Provide(handler.NewDataSourceHandler))
@@ -859,6 +878,17 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	logger.Debugf(ctx, "[Container] Registering IM integration...")
 	must(container.Provide(imPkg.NewService))
 	must(container.Invoke(registerIMService))
+	// M2 任务15/16：渠道身份桥（外部 ID → 内部用户；未映射保持合成用户）。
+	must(container.Invoke(func(svc *imPkg.Service, repo interfaces.ExternalIdentityRepository) {
+		svc.SetIdentityBridge(imPkg.NewIdentityBridge(
+			func(ctx context.Context, source, externalUserID string) string {
+				identity, err := repo.FindByExternalUserID(ctx, source, externalUserID)
+				if err != nil || identity == nil {
+					return ""
+				}
+				return identity.UserID
+			}))
+	}))
 	must(container.Provide(handler.NewIMHandler))
 	must(container.Provide(handler.NewEmbedChannelHandler))
 	must(container.Provide(handler.NewMCPEndpointHandler))
@@ -2408,6 +2438,18 @@ func startKBAccessReminder(
 	runner.Start()
 	cleaner.RegisterWithName("KBAccessReminderRunner", func() error {
 		runner.Stop()
+		return nil
+	})
+}
+
+// startDingTalkDirectorySync spins up the daily directory reconciliation
+// (task 6) and registers shutdown cleanup. Dormant without credentials.
+func startDingTalkDirectorySync(
+	runner *service.DingTalkDirectorySyncRunner, cleaner interfaces.ResourceCleaner,
+) {
+	runner.Start(context.Background())
+	cleaner.RegisterWithName("DingTalkDirectorySyncRunner", func() error {
+		runner.StopWithin(cleanupStepTimeout)
 		return nil
 	})
 }

@@ -209,6 +209,16 @@ func (g *rbacGuards) Admin() gin.HandlerFunc {
 	return middleware.RequireRole(types.TenantRoleAdmin, g.cfg)
 }
 
+// Auditor gates audit-log viewing (task 20): auditor, admin and owner may
+// read tenant audit history; viewers and contributors cannot. Uses the
+// explicit role set (not the numeric ladder) so the read-only auditor role
+// does not need to outrank contributor.
+func (g *rbacGuards) Auditor() gin.HandlerFunc {
+	return middleware.RequireAnyRole([]types.TenantRole{
+		types.TenantRoleAuditor, types.TenantRoleAdmin, types.TenantRoleOwner,
+	}, g.cfg)
+}
+
 func (g *rbacGuards) AdminOrSystemAdmin() gin.HandlerFunc {
 	return middleware.RequireRoleOrSystemAdmin(types.TenantRoleAdmin, g.cfg)
 }
