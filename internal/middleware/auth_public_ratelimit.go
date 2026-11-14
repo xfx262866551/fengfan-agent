@@ -133,3 +133,34 @@ func PublicAuthRateLimit() gin.HandlerFunc {
 		c.Next()
 	}
 }
+
+// ---------------------------------------------------------------- 登录限流
+
+// loginRateLimitMax 每个来源 IP 每分钟的登录尝试上限。
+//
+// 为什么比分享链接端点宽松（60 而非 30）：企业办公楼整层常共用一两个
+// 出口 IP，按人头的登录高峰会被误伤（1000 人的早高峰约 30+ 次/分钟）。
+// 真正挡定向爆破的是账号级失败锁定（service.LoginGuard，5 次/15 分钟），
+// 这里只负责压住单 IP 的洪水式请求。
+const loginRateLimitMax = 60
+
+var loginLimiter = newIPRateLimiter(time.Minute, loginRateLimitMax)
+
+// LoginRateLimit 按来源 IP 限制 /auth/login 的尝试频率。
+//
+// 此前 login 路由上没有任何 limiter（register-by-invite 与
+// invitations/lookup 都有），口令爆破只受 bcrypt 的 ~50–100ms 延迟约束。
+func LoginRateLimit() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !loginLimiter.allow(c.ClientIP()) {
+			c.Error(&apperrors.AppError{
+				Code:     apperrors.ErrTooManyRequests,
+				Message:  "too many login attempts; please retry shortly",
+				HTTPCode: http.StatusTooManyRequests,
+			})
+			c.Abort()
+			return
+		}
+		c.Next()
+	}
+}

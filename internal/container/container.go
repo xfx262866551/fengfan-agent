@@ -980,6 +980,17 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		cleaner.Promote("LocalShellJobs")
 	}))
 
+	// 账号系统 P0/P2：登录失败锁定 + 登录审计。
+	// 放在最后：UserService 的依赖链很深（TenantService → 存储后端仓储等），
+	// 只有全部 Provider 注册完才能构建；过早 Invoke 会报 missing type。
+	// Redis 可用时跨实例一致（多副本部署必须）；nil 时退化为进程内计数。
+	must(container.Invoke(func(
+		svc interfaces.UserService, rdb *redis.Client, audit interfaces.AuditLogService,
+	) {
+		service.WireUserLoginGuard(svc, service.NewLoginGuard(rdb))
+		service.WireUserLoginAudit(svc, audit)
+	}))
+
 	logger.Infof(ctx, "[Container] Container initialization completed successfully")
 	return container
 }

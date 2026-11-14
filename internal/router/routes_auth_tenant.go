@@ -238,7 +238,9 @@ func RegisterAuthRoutes(r *gin.RouterGroup, handler *handler.AuthHandler, g *rba
 	publicAuthRL := middleware.PublicAuthRateLimit()
 	r.POST("/auth/register-by-invite", publicAuthRL, handler.RegisterByInvite)
 	r.POST("/auth/invitations/lookup", publicAuthRL, handler.LookupInvitationByToken)
-	r.POST("/auth/login", handler.Login)
+	// 账号系统 P0：login 加来源 IP 限流（此前完全没有 limiter）。
+	// 定向爆破由 service.LoginGuard 的账号级锁定负责；这里只压单 IP 洪水。
+	r.POST("/auth/login", middleware.LoginRateLimit(), handler.Login)
 	r.POST("/auth/auto-setup", handler.AutoSetup)
 	r.GET("/auth/config", handler.GetAuthConfig)
 	r.POST("/auth/switch-tenant", handler.SwitchTenant)

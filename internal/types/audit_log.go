@@ -237,6 +237,14 @@ const (
 	AuditActionExternalDBQuery AuditAction = "externaldb.query"
 	// AuditActionExternalDBQueryFailed 查询失败或被静态检查拒绝。
 	AuditActionExternalDBQueryFailed AuditAction = "externaldb.query_failed"
+
+	// 登录审计（账号系统 P2）。
+	// 此前只有 RBAC 拒绝有审计，登录本身（成功/失败）没有任何记录：
+	// 出事时无法回答"谁在什么时候从哪里登录过"。
+	// 不记密码、不记 token；失败原因只记分类（no_such_user/bad_password）。
+	// 登录失败时还没有工作区上下文，TenantID 记 0（属于系统身份层面）。
+	AuditActionLoginSucceeded AuditAction = "auth.login_succeeded"
+	AuditActionLoginFailed    AuditAction = "auth.login_failed"
 )
 
 // AuditOutcome separates asynchronous acceptance from terminal business

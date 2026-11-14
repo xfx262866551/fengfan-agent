@@ -106,6 +106,89 @@ type userService struct {
 	config           *config.Config
 	systemSettingSvc interfaces.SystemSettingService
 	sandboxReleaser  SandboxOwnerReleaser
+	// loginGuard 登录失败锁定（账号系统 P0）。nil = 不启用（旧行为）。
+	// 通过 WireLoginGuard 注入，避免再扩 NewUserService 的参数列表。
+	loginGuard LoginGuard
+	// audit 登录审计（账号系统 P2）。nil = 不记录。
+	audit interfaces.AuditLogService
+}
+
+// WireLoginGuard 注入登录失败保护。
+func (s *userService) WireLoginGuard(guard LoginGuard) { s.loginGuard = guard }
+
+// WireLoginAudit 注入登录审计。
+func (s *userService) WireLoginAudit(audit interfaces.AuditLogService) { s.audit = audit }
+
+// WireUserLoginGuard 是容器装配入口（参数用接口以适配 interfaces.UserService）。
+func WireUserLoginGuard(svc interfaces.UserService, guard LoginGuard) {
+	type wirable interface{ WireLoginGuard(LoginGuard) }
+	if w, ok := svc.(wirable); ok {
+		w.WireLoginGuard(guard)
+	}
+}
+
+// WireUserLoginAudit 是容器装配入口。
+func WireUserLoginAudit(svc interfaces.UserService, audit interfaces.AuditLogService) {
+	type wirable interface {
+		WireLoginAudit(interfaces.AuditLogService)
+	}
+	if w, ok := svc.(wirable); ok {
+		w.WireLoginAudit(audit)
+	}
+}
+
+// recordLoginSuccess 记录一次成功登录（账号系统 P2）。
+// 只记用户标识与租户归属，不记 token 与任何口令相关字段。
+func (s *userService) recordLoginSuccess(ctx context.Context, user *types.User) {
+	if s.audit == nil || user == nil {
+		return
+	}
+	details, _ := json.Marshal(map[string]interface{}{
+		"home_tenant_id": user.TenantID,
+		"system_admin":   user.IsSystemAdmin,
+	})
+	entry := &types.AuditLog{
+		TenantID:    user.TenantID,
+		ActorUserID: user.ID,
+		Action:      types.AuditActionLoginSucceeded,
+		ScopeType:   "auth",
+		Outcome:     types.AuditOutcomeSuccess,
+		Details:     types.JSON(details),
+	}
+	if err := s.audit.Log(ctx, entry); err != nil {
+		logger.Warnf(ctx, "login success audit failed: %v", err)
+	}
+}
+
+// recordLoginFailure 记一次失败并写审计。
+// reason 只进日志与审计，不回给客户端（回给客户端的永远是同一句
+// "Invalid email or password"，避免泄露账号是否存在）。
+func (s *userService) recordLoginFailure(ctx context.Context, email, reason string) {
+	locked := false
+	if s.loginGuard != nil {
+		locked = s.loginGuard.RecordFailure(ctx, email)
+		if locked {
+			logger.Warnf(ctx, "Login locked for repeated failures (window=%s)", loginLockWindow)
+		}
+	}
+	if s.audit == nil {
+		return
+	}
+	details, _ := json.Marshal(map[string]interface{}{
+		"reason": reason,
+		"locked": locked,
+	})
+	entry := &types.AuditLog{
+		// 登录失败时还没有租户上下文，TenantID 记 0；
+		// 该条审计属于"系统身份"层面，不归属某个工作区。
+		Action:    types.AuditActionLoginFailed,
+		ScopeType: "auth",
+		Outcome:   types.AuditOutcomeDenied,
+		Details:   types.JSON(details),
+	}
+	if err := s.audit.Log(ctx, entry); err != nil {
+		logger.Warnf(ctx, "login failure audit failed: %v", err)
+	}
 }
 
 // NewUserService creates a new user service instance
@@ -230,10 +313,21 @@ func (s *userService) Register(ctx context.Context, req *types.RegisterRequest) 
 // Login authenticates a user and returns tokens
 func (s *userService) Login(ctx context.Context, req *types.LoginRequest) (*types.LoginResponse, error) {
 	logger.Info(ctx, "Start user login")
+	// 账号系统 P0：先看是否已被连续失败锁定。
+	// 对任何邮箱一视同仁（含不存在的），使"是否被锁"无法用于账号枚举。
+	if s.loginGuard != nil && s.loginGuard.Locked(ctx, req.Email) {
+		logger.Warn(ctx, "Login blocked: temporarily locked after repeated failures")
+		return &types.LoginResponse{
+			Success: false,
+			Message: ErrLoginLocked.Error(),
+		}, nil
+	}
+
 	// Get user by email
 	user, err := s.userRepo.GetUserByEmail(ctx, req.Email)
 	if err != nil {
 		logger.Errorf(ctx, "Failed to get user by email: %v", err)
+		s.recordLoginFailure(ctx, req.Email, "lookup_error")
 		return &types.LoginResponse{
 			Success: false,
 			Message: "Invalid email or password",
@@ -241,6 +335,7 @@ func (s *userService) Login(ctx context.Context, req *types.LoginRequest) (*type
 	}
 	if user == nil {
 		logger.Warn(ctx, "User not found for email")
+		s.recordLoginFailure(ctx, req.Email, "no_such_user")
 		return &types.LoginResponse{
 			Success: false,
 			Message: "Invalid email or password",
@@ -260,12 +355,18 @@ func (s *userService) Login(ctx context.Context, req *types.LoginRequest) (*type
 	err = bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.Password))
 	if err != nil {
 		logger.Warn(ctx, "Password verification failed")
+		s.recordLoginFailure(ctx, req.Email, "bad_password")
 		return &types.LoginResponse{
 			Success: false,
 			Message: "Invalid email or password",
 		}, nil
 	}
 	logger.Info(ctx, "Password verification successful")
+	// 成功即清空失败计数：避免正常用户偶发输错后累积到锁定。
+	if s.loginGuard != nil {
+		s.loginGuard.Reset(ctx, req.Email)
+	}
+	s.recordLoginSuccess(ctx, user)
 
 	// Generate tokens. Resolve the target tenant once so the JWT claim
 	// and the tenant we return below agree — otherwise an honoured
