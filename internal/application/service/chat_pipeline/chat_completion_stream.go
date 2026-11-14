@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/event"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -136,6 +137,7 @@ func (p *PluginChatCompletionStream) OnEvent(ctx context.Context,
 		thinkingOpen := false
 		answerCompleted := false
 		answerProduced := false
+		qaStarted := time.Now()
 		// A9：流式计量。兼容 Anthropic 风格（最终 usage 块为累计值）——
 		// 取最后一个非 nil Usage 记录一次，不做逐块累加（会重复计数）。
 		var lastUsage *types.TokenUsage
@@ -146,6 +148,16 @@ func (p *PluginChatCompletionStream) OnEvent(ctx context.Context,
 			recordUsage(p.recorder, ctx, chatManage, chatModel.GetModelName(), *lastUsage)
 			lastUsage = nil
 		}
+		// 任务20/A10：流式问答审计。放 defer 是因为这个 goroutine 有多条
+		// 退出路径（正常结束/channel 关闭/ctx 取消/流内错误），漏一条就会
+		// 让"这次问答发生过"没有留痕。Outcome 依据 answerProduced 区分。
+		defer func() {
+			outcome := qaOutcomeFailed
+			if answerProduced {
+				outcome = qaOutcomeSuccess
+			}
+			recordQAAudit(p.recorder, ctx, chatManage, chatModel.GetModelName(), outcome, qaStarted)
+		}()
 
 		closeThinking := func() {
 			if !thinkingOpen {

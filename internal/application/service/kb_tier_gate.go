@@ -2,10 +2,12 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/application/repository"
+	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"gorm.io/gorm"
@@ -47,6 +49,15 @@ func (s *knowledgeBaseService) SetKBAccessGrantChecker(checker KBAccessGrantChec
 	s.kbAccessGrants = checker
 }
 
+// GrantReadAuditor 在「审批放行」真正生效时被调用（任务20/A10）。
+// 参数：ctx、读取者、KB id、KB 所属租户。
+type GrantReadAuditor func(ctx context.Context, userID, kbID string, kbTenantID uint64)
+
+// SetGrantReadAuditor 注入授权读取审计回调（nil = 不记录）。
+func (s *knowledgeBaseService) SetGrantReadAuditor(auditor GrantReadAuditor) {
+	s.grantReadAuditor = auditor
+}
+
 // SetEnterpriseTierGate 注入企业分层门（nil = 未启用，向后兼容：
 // 上游既有测试与部署不设门即完全跳过层级判定）。
 // 由容器装配时调用（container.go / 见 design.md D1 修订三）。
@@ -85,6 +96,7 @@ func WireEnterpriseTierGate(
 	svc interfaces.KnowledgeBaseService,
 	db *gorm.DB,
 	kbShareService interfaces.KBShareService,
+	audit interfaces.AuditLogService,
 ) {
 	if kbShareService == nil {
 		return
@@ -96,6 +108,35 @@ func WireEnterpriseTierGate(
 	metaRepo := repository.NewEnterpriseTierMetaRepository(db)
 	requestsRepo := repository.NewKBAccessRequestRepository(db)
 	kbs.SetKBAccessGrantChecker(&kbAccessGrantAdapter{repo: requestsRepo})
+	// 任务20/A10：跨部门/跨层级授权读取要留痕。
+	// 记录在「审批放行」这一分支而不是请求创建处，因为真正值得审计的是
+	// **实际发生的越权读取**，而不是"某人提交了申请"（后者已有通知与申请表）。
+	kbs.SetGrantReadAuditor(func(ctx context.Context, userID, kbID string, kbTenantID uint64) {
+		if audit == nil {
+			return
+		}
+		caller := types.CallerFromContext(ctx)
+		details, err := json.Marshal(map[string]interface{}{
+			"kb_id":        kbID,
+			"kb_tenant_id": kbTenantID,
+			"via":          "approved_access_request",
+		})
+		if err != nil {
+			return
+		}
+		if err := audit.Log(ctx, &types.AuditLog{
+			TenantID:     caller.TenantID,
+			ActorUserID:  userID,
+			TargetUserID: userID,
+			Action:       types.AuditActionKBAccessGranted,
+			ScopeType:    "knowledge_base",
+			ScopeID:      kbID,
+			Outcome:      types.AuditOutcomeSuccess,
+			Details:      types.JSON(details),
+		}); err != nil {
+			logger.Warnf(ctx, "kb grant read audit failed: kb=%s err=%v", kbID, err)
+		}
+	})
 	gates := access.EnterpriseGates{
 		Meta: &tierMetaLookupAdapter{repo: metaRepo},
 		ShareReadable: func(ctx context.Context, kbID string, kbTenantID uint64, required types.OrgMemberRole) (bool, error) {
@@ -172,6 +213,12 @@ func (s *knowledgeBaseService) allKBsGranted(
 	granted, err := s.kbAccessGrants.AllGranted(ctx, caller.UserID, ids)
 	if err != nil {
 		return false
+	}
+	if granted && s.grantReadAuditor != nil {
+		// 只有云「全部放行」时才算一次授权读取；这里逐库记便于按库审计。
+		for _, kb := range kbs {
+			s.grantReadAuditor(ctx, caller.UserID, kb.ID, kb.TenantID)
+		}
 	}
 	return granted
 }

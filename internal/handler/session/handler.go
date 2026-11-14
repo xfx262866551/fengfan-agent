@@ -83,6 +83,10 @@ type Handler struct {
 	background        *service.BackgroundWork
 	// hostModes switches the Lite host approval mode. Nil outside Lite.
 	hostModes HostApprovalModes
+	// audit 记录问答回合审计（任务20/A10）。可为 nil：未接入审计的部署
+	// 静默跳过。挂在这一层而不是 chat pipeline 插件里，是因为回合可能在
+	// 模型调用之前就失败（例如未配置聊天模型），那也要留下"有人尝试过"的痕迹。
+	audit interfaces.AuditLogService
 }
 
 // NewHandler creates a new instance of Handler with all necessary dependencies
@@ -121,6 +125,7 @@ func NewHandler(
 	approvedProjectDirs HostProjectDirsLoader,
 	backgroundWork *service.BackgroundWork,
 	hostModes HostApprovalModes,
+	audit interfaces.AuditLogService,
 ) *Handler {
 	h := &Handler{
 		browserSkill:          browserSkill,
@@ -153,6 +158,7 @@ func NewHandler(
 		approvedProjectDirs:   approvedProjectDirs,
 		background:            backgroundWork,
 		hostModes:             hostModes,
+		audit:                 audit,
 		attachmentProcessor: NewAttachmentProcessor(
 			fileService,
 			documentReader,

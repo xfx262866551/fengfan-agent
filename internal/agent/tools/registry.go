@@ -23,6 +23,20 @@ type ToolRegistry struct {
 	mcpDirect         bool // Full exposure is an explicit compatibility path.
 	mcpPrepared       bool
 	maxToolOutputSize int // maximum chars for tool output (0 = use DefaultMaxToolOutput)
+	// toolInvoked 是工具调用后的审计回调（任务20/A10）。可为 nil。
+	// 与 executionGuard 分开：guard 是「执行前的授权围栏」（单槽，协作路径
+	// 已占用），这里只是「执行后的留痕」，两者语义与生命周期不同。
+	toolInvoked func(ctx context.Context, name string, success bool)
+}
+
+// ToolInvocationObserver 接收每次工具调用的结果（成功/失败）。
+// 实现方必须是非阻塞的：它在工具返回路径上同步调用。
+type ToolInvocationObserver func(ctx context.Context, toolName string, success bool)
+
+// SetToolInvocationObserver installs the post-execution audit callback.
+// Only the last installed observer runs; nil clears it.
+func (r *ToolRegistry) SetToolInvocationObserver(observer ToolInvocationObserver) {
+	r.toolInvoked = observer
 }
 
 // outputLimitProvider is implemented by tools that expose a caller-configurable
@@ -272,7 +286,7 @@ func (r *ToolRegistry) execute(ctx context.Context, tool types.Tool, args json.R
 		}
 	}
 	ctx = withMCPCallGuard(ctx, r.mcpCallGuard)
-	result, execErr := executeRecovered(WithOutputBudget(ctx, maxOutput), tool, args)
+	result, execErr := executeRecovered(WithOutputBudget(ctx, maxOutput), tool, args, r.toolInvoked)
 	if result == nil {
 		result = &types.ToolResult{Success: false, Error: "tool returned no result"}
 	}
@@ -325,6 +339,7 @@ func (r *ToolRegistry) execute(ctx context.Context, tool types.Tool, args json.R
 // its own barrier (GoRecovered / RecoverGoroutine in goroutine.go).
 func executeRecovered(
 	ctx context.Context, tool types.Tool, args json.RawMessage,
+	onDone ToolInvocationObserver,
 ) (result *types.ToolResult, err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -333,6 +348,11 @@ func executeRecovered(
 			// model and the user only need to know the call did not complete.
 			err = fmt.Errorf("tool %s failed with an internal error", tool.Name())
 			result = &types.ToolResult{Success: false, Error: err.Error()}
+		}
+		// 任务20/A10：工具调用审计。统一在 recover 之后发一次，使正常返回、
+		// 报错、panic 三种结局都有记录且不会重复。
+		if onDone != nil {
+			onDone(ctx, tool.Name(), err == nil && result != nil && result.Success)
 		}
 	}()
 	return tool.Execute(ctx, args)

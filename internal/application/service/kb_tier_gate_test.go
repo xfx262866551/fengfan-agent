@@ -217,3 +217,40 @@ func (f fakeGrantChecker) AllGranted(
 ) (bool, error) {
 	return f.granted, nil
 }
+
+// 任务20/A10：审批放行真正生效时必须留下 kb.access_granted 审计，
+// 且放行被拒（或未放行）时不能凭空产生审计。
+func TestGrantedReadIsAudited(t *testing.T) {
+	kbs := []*types.KnowledgeBase{{ID: "kb-dept", TenantID: 100}, {ID: "kb-2", TenantID: 100}}
+	ctx := types.WithCaller(context.Background(),
+		types.Caller{TenantID: 200, UserID: "user-1"})
+
+	type auditCall struct {
+		userID, kbID string
+		tenant       uint64
+	}
+	var calls []auditCall
+	svc := &knowledgeBaseService{
+		kbAccessGrants: fakeGrantChecker{granted: true},
+		grantReadAuditor: func(_ context.Context, userID, kbID string, kbTenantID uint64) {
+			calls = append(calls, auditCall{userID, kbID, kbTenantID})
+		},
+	}
+	assert.True(t, svc.allKBsGranted(ctx, kbs))
+	require.Len(t, calls, 2, "每个被放行的库各记一条")
+	assert.Equal(t, "user-1", calls[0].userID)
+	assert.Equal(t, "kb-dept", calls[0].kbID)
+	assert.Equal(t, uint64(100), calls[0].tenant)
+
+	// 未放行 → 不得产生审计
+	calls = nil
+	svc.kbAccessGrants = fakeGrantChecker{granted: false}
+	assert.False(t, svc.allKBsGranted(ctx, kbs))
+	assert.Empty(t, calls)
+
+	// 无调用者身份（fail-closed）→ 不得产生审计
+	calls = nil
+	svc.kbAccessGrants = fakeGrantChecker{granted: true}
+	assert.False(t, svc.allKBsGranted(context.Background(), kbs))
+	assert.Empty(t, calls)
+}

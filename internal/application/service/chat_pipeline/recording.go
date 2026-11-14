@@ -2,6 +2,7 @@ package chatpipeline
 
 import (
 	"context"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/google/uuid"
@@ -17,6 +18,21 @@ type RecordingPort interface {
 	RecordNoAnswer(
 		ctx context.Context, tenantID uint64, userID, question, sessionID, channel, reason string,
 	)
+	// RecordQAAudit 记一条问答审计（任务20/A10）。
+	// 只记结构化元数据（会话、命中数、模型、耗时、结果），不记问题与回答正文。
+	RecordQAAudit(ctx context.Context, event QAAuditEvent)
+}
+
+// QAAuditEvent 是一次问答回合的审计元数据（不含正文）。
+type QAAuditEvent struct {
+	TenantID           uint64
+	UserID             string
+	SessionID          string
+	Model              string
+	RetrievalHitCount  int
+	NeedsRetrieval     bool
+	Outcome            string // success / failed
+	DurationMillis     int64
 }
 
 // meteringScene 计量记录的场景标签（与 prompt cache 元数据的 "knowledge_qa" 对齐）。
@@ -82,3 +98,30 @@ func recordUsage(
 	// 流式场景下调用方可能已取消 ctx；计量仍需落库，用去取消的上下文。
 	recorder.RecordLLMUsage(context.WithoutCancel(ctx), newLLMUsage(chatManage, modelName, usage))
 }
+
+// recordQAAudit 落一条问答审计。与计量一样用去取消的上下文：
+// 用户断开连接不该让「这次问答发生过」这件事失去记录。
+func recordQAAudit(
+	recorder RecordingPort, ctx context.Context, chatManage *types.ChatManage,
+	modelName string, outcome string, startedAt time.Time,
+) {
+	if recorder == nil || chatManage == nil {
+		return
+	}
+	recorder.RecordQAAudit(context.WithoutCancel(ctx), QAAuditEvent{
+		TenantID:          chatManage.TenantID,
+		UserID:            chatManage.UserID,
+		SessionID:         chatManage.SessionID,
+		Model:             modelName,
+		RetrievalHitCount: len(chatManage.MergeResult),
+		NeedsRetrieval:    chatManage.NeedsRetrieval(),
+		Outcome:           outcome,
+		DurationMillis:    time.Since(startedAt).Milliseconds(),
+	})
+}
+
+// qaOutcomeSuccess / qaOutcomeFailed 是审计结果标签。
+const (
+	qaOutcomeSuccess = "success"
+	qaOutcomeFailed  = "failed"
+)

@@ -1540,6 +1540,16 @@ func (h *Handler) executeQA(reqCtx *qaRequestContext, mode qaMode, generateTitle
 	asyncDone := make(chan struct{})
 	go func() {
 		defer close(asyncDone)
+		// 任务20/A10：问答回合审计。
+		// 放在这里而不是 chat pipeline 插件里，是因为回合可能在模型调用之前
+		// 就失败（未配置聊天模型、参数非法、并发拒绝），那些同样要留痕，
+		// 否则审计只会看到"成功的问答"，失去排障与异常率价值。
+		// defer 顺序：本 defer 最后注册、最先执行，因此它看到的
+		// assistantMessage 是已完成写入的最终状态。
+		qaAuditStart := time.Now()
+		defer func() {
+			h.recordQAAuditTurn(reqCtx, mode, qaAuditStart)
+		}()
 		defer func() {
 			if r := recover(); r != nil {
 				if streamCtx.releaseTurn != nil {
@@ -2204,6 +2214,65 @@ func (h *Handler) sessionTenantInfoContext(ctx context.Context) (context.Context
 		return ctx, false
 	}
 	return context.WithValue(ctx, types.TenantInfoContextKey, tenant), true
+}
+
+// recordQAAuditTurn 落一条问答回合审计（任务20/A10）。
+//
+// 纪律：只记结构化元数据 —— 谁、哪个会话、走哪条路径（normal/agent）、
+// 渠道、命中多少 KB、耗时、结果。**不记问题原文与回答正文**：审计回答的是
+// "谁在什么时候用系统做了什么"，正文取证走会话导出（独立权限）。
+//
+// best-effort：审计写失败只记日志，绝不影响已经完成的问答。
+func (h *Handler) recordQAAuditTurn(reqCtx *qaRequestContext, mode qaMode, startedAt time.Time) {
+	if h.audit == nil || reqCtx == nil || reqCtx.session == nil {
+		return
+	}
+	ctx := context.WithValue(
+		context.WithoutCancel(reqCtx.ctx), types.TenantIDContextKey, reqCtx.session.TenantID,
+	)
+	path := "knowledge_qa"
+	if mode == qaModeAgent {
+		path = "agent_qa"
+	}
+	channel := reqCtx.channel
+	if channel == "" {
+		channel = "web"
+	}
+	// 结果判定：有非空回答且未被标记 fallback 视为成功；否则记失败。
+	// 失败也要落 —— 未配置模型、并发拒绝这类回合同样需要留痕。
+	outcome := types.AuditOutcomeFailed
+	answerChars := 0
+	if reqCtx.assistantMessage != nil {
+		answerChars = len(reqCtx.assistantMessage.Content)
+		if answerChars > 0 && !reqCtx.assistantMessage.IsFallback {
+			outcome = types.AuditOutcomeSuccess
+		}
+	}
+	details, err := json.Marshal(map[string]interface{}{
+		"path":          path,
+		"channel":       channel,
+		"session_id":    reqCtx.sessionID,
+		"kb_count":      len(reqCtx.knowledgeBaseIDs),
+		"answer_chars":  answerChars,
+		"duration_ms":   time.Since(startedAt).Milliseconds(),
+		"access_level":  string(reqCtx.assistantAccess),
+	})
+	if err != nil {
+		logger.Errorf(ctx, "qa audit details marshal failed: %v", err)
+		return
+	}
+	entry := &types.AuditLog{
+		TenantID:    reqCtx.session.TenantID,
+		ActorUserID: reqCtx.session.UserID,
+		Action:      types.AuditActionQAAnswered,
+		ScopeType:   "session",
+		ScopeID:     reqCtx.sessionID,
+		Outcome:     outcome,
+		Details:     types.JSON(details),
+	}
+	if err := h.audit.Log(ctx, entry); err != nil {
+		logger.Errorf(ctx, "qa audit recording failed: %v", err)
+	}
 }
 
 // completeStreamAssistantMessage makes output readable before notifying clients

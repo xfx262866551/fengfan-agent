@@ -3,8 +3,8 @@ package service
 import (
 	"context"
 	"encoding/json"
-	"time"
 
+	"github.com/Tencent/WeKnora/internal/application/service/chat_pipeline"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -13,19 +13,23 @@ import (
 
 // ChatRecordingService 是 chat pipeline 的计量与登记面：
 //   - RecordLLMUsage：每次 LLM 调用后落 llm_usage（A9）；
-//   - RecordNoAnswer：检索无结果/依据不足时落 no_answer_records（A11 反馈闭环）。
-// 两个方法都 best-effort：失败仅记日志，不阻塞问答主流程。
+//   - RecordNoAnswer：检索无结果/依据不足时落 no_answer_records（A11 反馈闭环）；
+//   - RecordQAAudit：每次问答回合落一条审计（任务20/A10）。
+// 三个方法都 best-effort：失败仅记日志，不阻塞问答主流程。
 type ChatRecordingService struct {
 	usageRepo    interfaces.LLMUsageRepository
 	noAnswerRepo interfaces.NoAnswerRecordRepository
+	audit        interfaces.AuditLogService
 }
 
 // NewChatRecordingService constructs the recording service.
+// audit 可为 nil（未接入审计的部署）：此时问答审计静默跳过。
 func NewChatRecordingService(
 	usageRepo interfaces.LLMUsageRepository,
 	noAnswerRepo interfaces.NoAnswerRecordRepository,
+	audit interfaces.AuditLogService,
 ) *ChatRecordingService {
-	return &ChatRecordingService{usageRepo: usageRepo, noAnswerRepo: noAnswerRepo}
+	return &ChatRecordingService{usageRepo: usageRepo, noAnswerRepo: noAnswerRepo, audit: audit}
 }
 
 // RecordLLMUsage 落一条 LLM 调用计量（A9 判定面）。
@@ -47,6 +51,41 @@ func (s *ChatRecordingService) RecordNoAnswer(
 	}
 	if err := s.noAnswerRepo.Create(ctx, rec); err != nil {
 		logger.Errorf(ctx, "no_answer recording failed: %v", err)
+	}
+}
+
+// RecordQAAudit 落一条问答审计（任务20/A10 判定面）。
+//
+// 只记结构化元数据：谁、哪个会话、用了哪个模型、检索命中多少、耗时、结果。
+// **不记问题原文、不记回答正文** —— 审计表不该变成第二份聊天记录：
+// 它要回答"谁在什么时候用系统做了什么"，正文取证走会话导出（有独立权限）。
+func (s *ChatRecordingService) RecordQAAudit(ctx context.Context, event chatpipeline.QAAuditEvent) {
+	if s.audit == nil {
+		return
+	}
+	details, err := json.Marshal(map[string]interface{}{
+		"session_id":           event.SessionID,
+		"model":                event.Model,
+		"needs_retrieval":      event.NeedsRetrieval,
+		"retrieval_hit_count":  event.RetrievalHitCount,
+		"duration_ms":          event.DurationMillis,
+	})
+	if err != nil {
+		logger.Errorf(ctx, "qa audit details marshal failed: %v", err)
+		return
+	}
+	entry := &types.AuditLog{
+		TenantID:    event.TenantID,
+		ActorUserID: event.UserID,
+		Action:      types.AuditActionQAAnswered,
+		ScopeType:   "session",
+		ScopeID:     event.SessionID,
+		Outcome:     types.AuditOutcome(event.Outcome),
+		Details:     types.JSON(details),
+	}
+	if err := s.audit.Log(ctx, entry); err != nil {
+		// best-effort：审计失败不回滚问答，但必须留下痕迹便于排查。
+		logger.Errorf(ctx, "qa audit recording failed: %v", err)
 	}
 }
 
@@ -78,7 +117,3 @@ func BuildUsageFromResponse(
 	}
 	return usage
 }
-
-// marshalDetails 与 kb_tier_admin.go 共用（同包）。
-var _ = json.Marshal
-var _ = time.Now

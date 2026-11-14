@@ -20,6 +20,7 @@ func newRecordingHarness(t *testing.T) (*ChatRecordingService, *gorm.DB) {
 	return NewChatRecordingService(
 		repository.NewLLMUsageRepository(db),
 		repository.NewNoAnswerRecordRepository(db),
+		nil, // audit：本文件只测计量/无答案；问答审计见 handler/session/qa_audit_test.go
 	), db
 }
 

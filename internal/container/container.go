@@ -580,10 +580,16 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		svc interfaces.KnowledgeBaseService,
 		db *gorm.DB,
 		kbShareService interfaces.KBShareService,
+		audit interfaces.AuditLogService,
 	) {
-		service.WireEnterpriseTierGate(svc, db, kbShareService)
+		service.WireEnterpriseTierGate(svc, db, kbShareService, audit)
 	}))
 	logger.Debugf(ctx, "[Container] Audit log retention runner registered")
+	// 工具调用审计（任务20/A10）：把 audit 接到 agent 的工具注册表上。
+	// agentService 的构造参数已达 24 个，故用 wire 函数注入而非再扩签名。
+	must(container.Invoke(func(svc interfaces.AgentService, audit interfaces.AuditLogService) {
+		service.WireAgentAudit(svc, audit)
+	}))
 	must(container.Provide(service.NewHousekeepingService))
 	must(container.Invoke(startHousekeepingService))
 	logger.Debugf(ctx, "[Container] Knowledge housekeeping runner registered")

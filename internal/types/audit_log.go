@@ -199,6 +199,29 @@ const (
 	AuditActionFAQImportStarted   AuditAction = "faq.import_started"
 	AuditActionFAQImportCompleted AuditAction = "faq.import_completed"
 	AuditActionFAQImportFailed    AuditAction = "faq.import_failed"
+
+	// 企业平台场景事件（tasks.md 任务20 / A10）。
+	//
+	// 上游的审计动作覆盖「管理类」变更（RBAC、知识库、配置、数据源），
+	// 但设计文档要求的问答 / 检索 / 工具调用 / 授权四类**当时没有任何记录点**。
+	// 这四类补齐后，A10 的「事件清单逐类产生记录」才成立。
+	//
+	// 写入纪律：只记结构化元数据（谁、在哪个 KB/会话、命中多少、耗时），
+	// **绝不落问题原文与回答正文** —— 审计要能回答"谁在什么时候动了什么"，
+	// 不该成为第二份聊天记录副本。正文取证走会话导出（有独立权限）。
+
+	// AuditActionQAAnswered 一次知识问答完成（成功或失败都记，Outcome 区分）。
+	// Details: {session_id, retrieval_hit_count, model}。
+	AuditActionQAAnswered AuditAction = "qa.answered"
+	// AuditActionRetrievalPerformed 一次知识库检索。
+	// Details: {kb_count, hit_count, top_score}。命中 0 条同样记录（排障需要）。
+	AuditActionRetrievalPerformed AuditAction = "retrieval.performed"
+	// AuditActionToolInvoked 一次 agent 工具调用。
+	// Details: {tool, tier, outcome}。tier=read/write 便于事后核对只读约束。
+	AuditActionToolInvoked AuditAction = "tool.invoked"
+	// AuditActionKBAccessGranted 跨部门/跨层级知识库访问被批准后实际读取。
+	// ScopeType=knowledge_base, ScopeID=kb_id；TargetUserID=申请人。
+	AuditActionKBAccessGranted AuditAction = "kb.access_granted"
 )
 
 // AuditOutcome separates asynchronous acceptance from terminal business

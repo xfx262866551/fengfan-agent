@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -141,6 +142,66 @@ type agentService struct {
 
 	// secretHandles backs browser_fill_secret; nil without Redis.
 	secretHandles tools.SecretHandles
+	// audit 记录工具调用审计（任务20/A10）。nil = 不记录。
+	// 通过 WireAgentAudit 注入，避免再扩 NewAgentService 的参数列表。
+	audit interfaces.AuditLogService
+}
+
+// WireAgentAudit 注入工具调用审计（nil 时静默跳过）。
+// 与 kb_tier_gate 的 WireEnterpriseTierGate 同一风格：容器装好依赖后调用一次，
+// 而不是继续膨胀已有 24 个参数的构造函数。
+func (s *agentService) WireAgentAudit(audit interfaces.AuditLogService) {
+	s.audit = audit
+}
+
+// WireAgentAudit 把审计服务接到 agent 的工具注册表（任务20/A10）。
+// 参数用接口而非具体类型：容器里提供的是 interfaces.AgentService。
+// 未实现注入点的实现（测试替身）会被安全跳过。
+func WireAgentAudit(svc interfaces.AgentService, audit interfaces.AuditLogService) {
+	type auditWirable interface {
+		WireAgentAudit(interfaces.AuditLogService)
+	}
+	if w, ok := svc.(auditWirable); ok {
+		w.WireAgentAudit(audit)
+	}
+}
+
+// observeToolInvocation 返回工具调用审计回调；只读工具的调用也记录，
+// 因为"agent 在什么时候读了什么"本身就是审计要回答的问题。
+func (s *agentService) observeToolInvocation() tools.ToolInvocationObserver {
+	if s.audit == nil {
+		return nil
+	}
+	return func(ctx context.Context, toolName string, success bool) {
+		tenantID, _ := ctx.Value(types.TenantIDContextKey).(uint64)
+		if tenantID == 0 {
+			return
+		}
+		userID, _ := ctx.Value(types.UserIDContextKey).(string)
+		tier := tools.ToolTierOf(toolName)
+		outcome := types.AuditOutcomeFailed
+		if success {
+			outcome = types.AuditOutcomeSuccess
+		}
+		details, err := json.Marshal(map[string]interface{}{
+			"tool": toolName,
+			"tier": string(tier),
+		})
+		if err != nil {
+			return
+		}
+		if err := s.audit.Log(ctx, &types.AuditLog{
+			TenantID:    tenantID,
+			ActorUserID: userID,
+			Action:      types.AuditActionToolInvoked,
+			ScopeType:   "tool",
+			ScopeID:     toolName,
+			Outcome:     outcome,
+			Details:     types.JSON(details),
+		}); err != nil {
+			logger.Warnf(ctx, "tool invocation audit failed: tool=%s err=%v", toolName, err)
+		}
+	}
 }
 
 // shellJobSource is the part of *ShellJobService the agent asks about
@@ -260,6 +321,8 @@ func (s *agentService) CreateAgentEngine(
 	if config.MaxToolOutputChars > 0 {
 		toolRegistry.SetMaxToolOutputSize(config.MaxToolOutputChars)
 	}
+	// 任务20/A10：工具调用审计（nil 时不影响任何行为）。
+	toolRegistry.SetToolInvocationObserver(s.observeToolInvocation())
 	if err := s.registerTools(ctx, toolRegistry, config, rerankModel, chatModel, sessionID); err != nil {
 		return nil, fmt.Errorf("failed to register tools: %w", err)
 	}

@@ -2,6 +2,7 @@ package chatpipeline
 
 import (
 	"context"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -66,12 +67,15 @@ func (p *PluginChatCompletion) OnEvent(
 	})
 	// A11：检索阶段已结束，需要检索但引用集为空 → 登记 no_results
 	recordNoAnswerIfEmpty(p.recorder, ctx, chatManage)
+	qaStarted := time.Now()
 	chatResponse, err := chatModel.Chat(ctx, chatMessages, opt)
 	if err != nil {
 		pipelineError(ctx, "Completion", "model_call", map[string]interface{}{
 			"chat_model": chatManage.ChatModelID,
 			"error":      err.Error(),
 		})
+		// 任务20/A10：失败的问答同样留痕（排障与异常率都靠它）
+		recordQAAudit(p.recorder, ctx, chatManage, chatModel.GetModelName(), qaOutcomeFailed, qaStarted)
 		return ErrModelCall.WithError(err)
 	}
 	modelContext.DecodeResponse(chatResponse)
@@ -90,6 +94,8 @@ func (p *PluginChatCompletion) OnEvent(
 	})
 	// A9：计量落库（best-effort，零 usage 跳过）
 	recordUsage(p.recorder, ctx, chatManage, chatModel.GetModelName(), chatResponse.Usage)
+	// 任务20/A10：问答审计（只记元数据：会话/命中数/模型/耗时，不记正文）
+	recordQAAudit(p.recorder, ctx, chatManage, chatModel.GetModelName(), qaOutcomeSuccess, qaStarted)
 	chatManage.ChatResponse = chatResponse
 	return next()
 }

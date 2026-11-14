@@ -66,6 +66,8 @@ type knowledgeBaseService struct {
 	enterpriseTierGate access.KBTierGate
 	// kbAccessGrants 跨租户审批放行判定（A3；nil = 审批不放行）。
 	kbAccessGrants KBAccessGrantChecker
+	// grantReadAuditor 审批放行实际生效时的审计回调（任务20/A10；nil = 不记录）。
+	grantReadAuditor GrantReadAuditor
 	dsRepo          interfaces.DataSourceRepository
 	syncLogRepo     interfaces.SyncLogRepository
 	dsScheduler     *datasource.Scheduler
