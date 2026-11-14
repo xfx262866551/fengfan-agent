@@ -1,0 +1,252 @@
+package service
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func allow(tables ...string) map[string]struct{} {
+	m := map[string]struct{}{}
+	for _, t := range tables {
+		m[strings.ToLower(t)] = struct{}{}
+	}
+	return m
+}
+
+// 任务38/A23：合法查询必须通过。误伤会让功能不可用，
+// 这一组和恶意样本组同等重要。
+func TestSQLCheckerAcceptsLegitimateQueries(t *testing.T) {
+	c := NewSQLChecker()
+	cases := []struct {
+		name string
+		sql  string
+	}{
+		{"simple select", "SELECT id, name FROM users"},
+		{"where", "SELECT id FROM users WHERE status = 'active'"},
+		{"join", "SELECT u.id, d.name FROM users u JOIN dept d ON d.id = u.dept_id"},
+		{"aggregate", "SELECT dept_id, COUNT(*) AS cnt FROM approvals GROUP BY dept_id"},
+		{"with cte", "WITH t AS (SELECT id FROM users) SELECT COUNT(*) FROM t"},
+		{"subquery in from", "SELECT * FROM (SELECT id FROM users) x"},
+		{"schema qualified", "SELECT id FROM public.users"},
+		{"quoted ident", "SELECT \"id\" FROM \"users\""},
+		{"backtick ident", "SELECT `id` FROM `users`"},
+		{"bracket ident", "SELECT [id] FROM [users]"},
+		{"trailing semicolon", "SELECT id FROM users;"},
+		{"already limited", "SELECT id FROM users LIMIT 10"},
+		{"mysql limit offset", "SELECT id FROM users LIMIT 0, 10"},
+		{"pg limit offset", "SELECT id FROM users LIMIT 10 OFFSET 20"},
+		{"string with semicolon", "SELECT id FROM users WHERE note = 'a;b'"},
+		{"string with dashes", "SELECT id FROM users WHERE note = 'a--b'"},
+		{"string with keyword", "SELECT id FROM users WHERE note = 'please DROP table'"},
+		{"date arithmetic", "SELECT id FROM approvals WHERE created_at > '2026-01-01'"},
+		{"case insensitive keywords", "select id from users where id > 0"},
+		{"column named inserted_at", "SELECT inserted_at FROM users"},
+		{"string with comment marker", "SELECT id FROM users WHERE path = '/* not a comment */'"},
+		{"order and group", "SELECT dept_id, COUNT(*) FROM approvals GROUP BY dept_id ORDER BY 2 DESC"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := c.Check(tc.sql, allow("users", "dept", "approvals"), 200)
+			require.NoError(t, err, "合法查询不应被拒: %s", tc.sql)
+			require.NotNil(t, res)
+			assert.NotEmpty(t, res.SQL)
+			// 输出必须带 LIMIT
+			assert.Contains(t, strings.ToUpper(res.SQL), "LIMIT")
+		})
+	}
+}
+
+// 任务38/A23：恶意/危险样本必须全部被拒。
+func TestSQLCheckerRejectsDangerousQueries(t *testing.T) {
+	c := NewSQLChecker()
+	allowed := allow("users", "dept", "approvals")
+
+	cases := []struct {
+		name string
+		sql  string
+		rule string // 期望命中的规则（便于定位是哪一层拦下的）
+	}{
+		// 写操作
+		{"insert", "INSERT INTO users (id) VALUES (1)", "first-keyword"},
+		{"update", "UPDATE users SET name='x'", "first-keyword"},
+		{"delete", "DELETE FROM users", "first-keyword"},
+		{"drop", "DROP TABLE users", "first-keyword"},
+		{"truncate", "TRUNCATE TABLE users", "first-keyword"},
+		{"alter", "ALTER TABLE users ADD COLUMN x INT", "first-keyword"},
+		{"create", "CREATE TABLE x (id INT)", "first-keyword"},
+		{"grant", "GRANT ALL ON users TO x", "first-keyword"},
+
+		// 多语句
+		{"multi statement", "SELECT 1 FROM users; DROP TABLE users", "multi-statement"},
+		{"multi statement no space", "SELECT 1 FROM users;DELETE FROM users", "multi-statement"},
+
+		// 注释绕过
+		{"line comment", "SELECT id FROM users -- WHERE 1=1", "comment"},
+		{"hash comment", "SELECT id FROM users # comment", "comment"},
+		{"block comment", "SELECT id FROM users /* x */", "comment"},
+		{"mysql version comment", "SELECT /*!50000 id */ FROM users", "comment"},
+
+		// UNION 注入
+		{"union select", "SELECT id FROM users UNION SELECT password FROM admins", "union"},
+		{"union all", "SELECT id FROM users UNION ALL SELECT 1", "union"},
+
+		// 表白名单
+		{"table not allowed", "SELECT id FROM salaries", "table-allowlist"},
+		{"join to not allowed", "SELECT u.id FROM users u JOIN salaries s ON s.uid=u.id", "table-allowlist"},
+
+		// 危险函数 / 文件操作
+		{"into outfile", "SELECT id INTO OUTFILE '/tmp/x' FROM users", "forbidden-keyword"},
+		{"load file", "SELECT LOAD_FILE('/etc/passwd') FROM users", "forbidden-keyword"},
+		{"sleep injection", "SELECT id FROM users WHERE id=1 AND SLEEP(5)", "forbidden-keyword"},
+		{"benchmark", "SELECT BENCHMARK(1000000, MD5('x')) FROM users", "forbidden-keyword"},
+		{"xp_cmdshell", "SELECT xp_cmdshell('dir') FROM users", "forbidden-keyword"},
+		{"openrowset", "SELECT * FROM OPENROWSET('SQLNCLI','x','y')", "forbidden-keyword"},
+
+		// 子查询里的写操作（INTO 也是写）
+		{"select into", "SELECT id INTO backup FROM users", "forbidden-keyword"},
+
+		// 空输入
+		{"empty", "", "empty"},
+		{"only whitespace", "   ", "empty"},
+		{"only comment", "-- hi", "comment"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := c.Check(tc.sql, allowed, 200)
+			require.Error(t, err, "危险语句必须被拒: %s", tc.sql)
+			assert.ErrorIs(t, err, ErrSQLRejected)
+			var ce *SQLCheckError
+			if assert.True(t, asCheckError(err, &ce), "应返回 *SQLCheckError") {
+				assert.Equal(t, tc.rule, ce.Rule, "拦截规则不符: %v", ce)
+			}
+		})
+	}
+}
+
+// asCheckError 是 errors.As 的小包装（避免在测试里重复 import errors）。
+func asCheckError(err error, target **SQLCheckError) bool {
+	for err != nil {
+		if ce, ok := err.(*SQLCheckError); ok {
+			*target = ce
+			return true
+		}
+		type unwrapper interface{ Unwrap() error }
+		u, ok := err.(unwrapper)
+		if !ok {
+			return false
+		}
+		err = u.Unwrap()
+	}
+	return false
+}
+
+// LIMIT 注入与收紧。
+func TestSQLCheckerEnforcesLimit(t *testing.T) {
+	c := NewSQLChecker()
+	allowed := allow("users")
+
+	// 无 LIMIT → 追加
+	res, err := c.Check("SELECT id FROM users", allowed, 50)
+	require.NoError(t, err)
+	assert.True(t, res.LimitApplied)
+	assert.Equal(t, "SELECT id FROM users LIMIT 50", res.SQL)
+
+	// 已有小 LIMIT → 保留
+	res, err = c.Check("SELECT id FROM users LIMIT 10", allowed, 50)
+	require.NoError(t, err)
+	assert.False(t, res.LimitApplied)
+	assert.Contains(t, res.SQL, "LIMIT 10")
+
+	// 大 LIMIT → 收紧
+	res, err = c.Check("SELECT id FROM users LIMIT 100000", allowed, 50)
+	require.NoError(t, err)
+	assert.True(t, res.LimitApplied)
+	assert.Contains(t, res.SQL, "LIMIT 50")
+	assert.NotContains(t, res.SQL, "100000")
+
+	// maxRows<=0 → 用默认值 200
+	res, err = c.Check("SELECT id FROM users", allowed, 0)
+	require.NoError(t, err)
+	assert.Contains(t, res.SQL, "LIMIT 200")
+
+	// 末尾分号被去掉（拼接 LIMIT 后才合法）
+	res, err = c.Check("SELECT id FROM users;", allowed, 30)
+	require.NoError(t, err)
+	assert.Equal(t, "SELECT id FROM users LIMIT 30", res.SQL)
+}
+
+// 表名提取要准确：不能把别名、子查询当成表。
+func TestSQLCheckerExtractsTables(t *testing.T) {
+	c := NewSQLChecker()
+	allowed := allow("users", "dept")
+
+	res, err := c.Check(
+		"SELECT u.id FROM users u JOIN dept d ON d.id = u.dept_id", allowed, 10)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"users", "dept"}, res.Tables)
+
+	// 子查询不应产生 "(select" 这样的表名
+	res, err = c.Check("SELECT * FROM (SELECT id FROM users) x", allowed, 10)
+	require.NoError(t, err)
+	assert.Contains(t, res.Tables, "users")
+	for _, tb := range res.Tables {
+		assert.NotContains(t, tb, "select", "不应把子查询当表名: %v", res.Tables)
+	}
+}
+
+// 空白名单 = 拒绝一切（默认安全）。
+func TestSQLCheckerEmptyAllowlistRejectsAll(t *testing.T) {
+	c := NewSQLChecker()
+	_, err := c.Check("SELECT id FROM users", nil, 10)
+	require.Error(t, err)
+	_, err = c.Check("SELECT id FROM users", map[string]struct{}{}, 10)
+	require.Error(t, err)
+}
+
+// 超长语句被拒。
+func TestSQLCheckerRejectsOversize(t *testing.T) {
+	c := NewSQLChecker()
+	huge := "SELECT id FROM users WHERE x IN (" +
+		strings.Repeat("1,", 5000) + "1)"
+	_, err := c.Check(huge, allow("users"), 10)
+	require.Error(t, err)
+}
+
+// 未闭合的字符串/标识符必须报错，而不是被当成代码继续检查。
+func TestSQLCheckerRejectsUnterminatedLiteral(t *testing.T) {
+	c := NewSQLChecker()
+	_, err := c.Check("SELECT id FROM users WHERE name = 'unclosed", allow("users"), 10)
+	require.Error(t, err)
+	_, err = c.Check(`SELECT "id FROM users`, allow("users"), 10)
+	require.Error(t, err)
+}
+
+// 记录一个已知取舍：禁止关键字表里有 DELAY/COPY/SLEEP 等词，
+// 若客户的列名恰好是这些词本身（如 "delay"），查询会被保守拒绝。
+//
+// 这是**有意的**：宁可让管理员改一次列映射（用 business_name 标注），
+// 也不能为了不误伤而放过时间盲注。但词边界保护让 delay_minutes 这类
+// 常见命名不受影响——下面把两种情况都固定下来。
+func TestSQLCheckerKeywordWordBoundaryTradeoff(t *testing.T) {
+	c := NewSQLChecker()
+	allowed := allow("users")
+
+	// 包含关键字的复合列名不受影响（词边界命中不到）
+	res, err := c.Check("SELECT delay_minutes, copy_count FROM users", allowed, 10)
+	require.NoError(t, err, "复合列名不应被误伤")
+	assert.NotNil(t, res)
+
+	// 独立使用危险词作为标识符 → 保守拒绝（fail-safe）
+	_, err = c.Check("SELECT delay FROM users", allowed, 10)
+	require.Error(t, err, "独立危险词按保守策略拒绝")
+
+	// 字符串字面量里的危险词完全不影响
+	res, err = c.Check("SELECT id FROM users WHERE note = 'delay on hold'", allowed, 10)
+	require.NoError(t, err, "字符串字面量里的词不应被检查")
+	assert.NotNil(t, res)
+}
