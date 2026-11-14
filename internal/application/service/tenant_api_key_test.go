@@ -33,8 +33,28 @@ func TestTenantAPIKeyServiceCreateAPIKeyUsesSKPrefix(t *testing.T) {
 	if !strings.HasPrefix(result.Token, "sk-") {
 		t.Fatalf("created token = %q, want sk- prefix", result.Token)
 	}
-	if result.APIKey.APIKey != result.Token {
-		t.Fatalf("created api_key = %q, want token %q", result.APIKey.APIKey, result.Token)
+	// 账号系统 P1：落库的只能是提示串，不能是完整密钥。
+	// 旧行为（APIKey == Token，经 AES-GCM 加密后可还原）意味着
+	// 库 + SYSTEM_AES_KEY 同时泄露即可还原全部密钥。
+	if result.APIKey.APIKey == result.Token {
+		t.Fatalf("stored api_key must not equal the full token")
+	}
+	if !strings.Contains(result.APIKey.APIKey, "…") {
+		t.Fatalf("stored api_key = %q, want a head…tail hint", result.APIKey.APIKey)
+	}
+	if !strings.HasPrefix(result.APIKey.APIKey, "sk-") {
+		t.Fatalf("hint should keep the sk- prefix so admins can recognise it")
+	}
+	if !strings.HasPrefix(result.Token, result.APIKey.APIKey[:9]) {
+		t.Fatalf("hint head does not match the token")
+	}
+	// 认证仍可用完整 token（哈希匹配）。
+	if _, err := svc.AuthenticateAPIKey(ctx, result.Token); err != nil {
+		t.Fatalf("full token should still authenticate: %v", err)
+	}
+	// 提示串本身不能通过认证（否则泄露提示即可冒用）。
+	if _, err := svc.AuthenticateAPIKey(ctx, result.APIKey.APIKey); err == nil {
+		t.Fatalf("hint must not authenticate")
 	}
 }
 

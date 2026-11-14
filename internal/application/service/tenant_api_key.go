@@ -67,7 +67,8 @@ func (s *tenantAPIKeyService) CreateAPIKey(
 		ScopeType:        scopeType,
 		Name:             name,
 		KeyHash:          hashTenantAPIKey(token),
-		APIKey:           token,
+		// 只存提示串，不存明文：明文仅在本次响应里返回一次（Token 字段）。
+		APIKey:           apiKeyHint(token),
 		FullAccess:       req.FullAccess,
 		KnowledgeBaseIDs: normalizeAPIKeyIDs(req.KnowledgeBaseIDs),
 		Capabilities:     capabilities,
@@ -216,6 +217,23 @@ func generateTenantAPIKeyToken() (string, error) {
 func hashTenantAPIKey(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(sum[:])
+}
+
+// apiKeyHint 生成可安全展示的密钥提示（首 9 位 + 末 4 位）。
+//
+// 账号系统 P1：此前 `api_key` 列存的是**可解密的完整密钥**（AES-GCM，
+// BeforeSave 加密 / AfterFind 解密），为的是 UI 能再次复制。
+// 认证只依赖 KeyHash，保留可解密副本没有必要：库 + SYSTEM_AES_KEY 同时
+// 泄露时，攻击者可直接还原全部密钥。改为只存提示串后即使两者都泄露，
+// 也拿不到密钥本体（仍是 256 bit 随机）。
+// 现在只存提示串：既能让管理员辨认"这是哪一把"，又不泄露密钥本体
+// （sk- + 43 位 base64，仅暴露 10 位约 60 bit，剩余约 198 bit 仍需穷举）。
+func apiKeyHint(token string) string {
+	const head, tail = 9, 4
+	if len(token) <= head+tail+1 {
+		return "" // 过短就不给提示，避免变相暴露全文
+	}
+	return token[:head] + "…" + token[len(token)-tail:]
 }
 
 func normalizeAPIKeyIDs(in []string) types.StringArray {

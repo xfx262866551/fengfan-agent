@@ -165,14 +165,9 @@
                           >
                             <t-icon name="edit-1" />
                           </t-button>
-                          <t-button
-                            shape="square"
-                            variant="text"
-                            :title="$t('integrations.api.copy')"
-                            @click="copy(key.api_key)"
-                          >
-                            <t-icon name="file-copy" />
-                          </t-button>
+                          <!-- 已不再提供"复制密钥"：列表里只有提示串
+                               （首9…末4），完整密钥仅在创建响应里出现一次。
+                               复制提示串会误导用户当成可用密钥。 -->
                           <t-button
                             shape="square"
                             variant="text"
@@ -1175,9 +1170,8 @@ async function loadAPIKeys() {
       throw new Error(resp.message || t('integrations.api.loadApiKeysFailed'))
     }
     apiKeys.value = resp.data || []
-    if (!apiKey.value && apiKeys.value.length > 0) {
-      apiKey.value = apiKeys.value[0].api_key || ''
-    }
+    // 列表只返回提示串（首9…末4），不再有完整密钥，
+    // 因此不从列表回填 apiKey —— 完整密钥只在创建响应里出现一次。
   } catch (err: any) {
     MessagePlugin.error(err?.message || t('integrations.api.loadApiKeysFailed'))
   } finally {
@@ -1465,11 +1459,12 @@ async function createScopedAPIKey() {
       // Capabilities only matter below full access; full access already covers them all.
       capabilities: apiKeyFullAccessEnabled.value ? [] : selectedCapabilities(),
     })
-    if (!resp.success || !resp.data?.api_key) {
+    if (!resp.success || !resp.data?.token) {
       throw new Error(resp.message || t('integrations.api.createApiKeyFailed'))
     }
     apiKeyDialogVisible.value = false
-    apiKey.value = resp.data.api_key
+    // 完整密钥只在创建响应里返回一次（列表里只有提示串 api_key）。
+    apiKey.value = resp.data.token
     MessagePlugin.success(t('integrations.api.apiKeyCreated'))
     await loadAPIKeys()
   } catch (err: any) {
