@@ -6,14 +6,15 @@ import (
 )
 
 // EnterpriseHandlers bundles the enterprise-platform handlers so the route
-// registration signature stays stable as features grow (任务8/15/18/21/27/10/16).
+// registration signature stays stable as features grow (任务8/15/18/21/27/10/16/25).
 type EnterpriseHandlers struct {
-	KBTier     *handler.KBTierAdminHandler
-	Stats      *handler.OperationsStatsHandler
-	Files      *handler.EphemeralFileHandler
-	Memory     *handler.MemoryArbitrationHandler
-	Feedback   *handler.FeedbackHandler
-	Identities *handler.ExternalIdentityHandler
+	KBTier         *handler.KBTierAdminHandler
+	Stats          *handler.OperationsStatsHandler
+	Files          *handler.EphemeralFileHandler
+	Memory         *handler.MemoryArbitrationHandler
+	Feedback       *handler.FeedbackHandler
+	Identities     *handler.ExternalIdentityHandler
+	SessionHistory *handler.SessionHistoryHandler
 }
 
 // RegisterEnterpriseRoutes 企业平台管理后台 API。
@@ -37,9 +38,11 @@ func RegisterEnterpriseRoutes(
 	settings.GET("/enterprise-agreement", h.KBTier.GetEnterpriseAgreement)
 	settings.PUT("/enterprise-agreement", g.Admin(), h.KBTier.SetEnterpriseAgreement)
 
-	// 运营统计报表（任务18 / A18 判定面）：仅租户 Admin 可查
+	// 运营统计报表（任务18/19 / A18 判定面）：仅租户 Admin 可查
 	operations := tenants.Group("/operations")
 	operations.GET("/stats", g.Admin(), h.Stats.GetStats)
+	// 部门维度归因（任务19）：按部门子租户分组汇总
+	operations.GET("/departments", g.Admin(), h.Stats.GetDepartmentStats)
 
 	// 会话级临时文件（任务15 / A20）：成员即可上传/查看（会话内问答用）
 	sessions := tenants.Group("/sessions")
@@ -61,4 +64,11 @@ func RegisterEnterpriseRoutes(
 	identities := tenants.Group("/external-identities")
 	identities.GET("", g.Admin(), h.Identities.List)
 	identities.PUT("", g.Admin(), h.Identities.Upsert)
+
+	// 会话历史自助导出（任务25 / A15）：挂在租户作用域下的会话路径，
+	// handler 内按 caller.UserID 做 owner 校验（与上游 /sessions/:id 删除同源）。
+	// 通配符名沿用本组既有的 :session_id（gin 同一路径段只允许一个名字）。
+	if h.SessionHistory != nil {
+		sessions.GET("/:session_id/export", h.SessionHistory.Export)
+	}
 }

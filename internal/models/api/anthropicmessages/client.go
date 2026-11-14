@@ -103,7 +103,11 @@ type httpResponse struct {
 func (c *Client) Chat(ctx context.Context, messages []api.Message, opts *api.Options) (*types.ChatResponse, error) {
 	ctx, cancel := api.WithLLMTimeout(ctx, api.DefaultChatTimeout)
 	defer cancel()
-	resp, err := c.send(ctx, messages, opts, false)
+	// 任务29：非流式调用可安全重试（429/5xx/传输错误）。
+	resp, err := api.RetryChatValue(ctx, api.RateLimitRetryPolicy(), "chat completion",
+		func() (*httpResponse, error) {
+			return c.send(ctx, messages, opts, false)
+		})
 	if err != nil {
 		// Claude's own models all accept images, but this protocol is also
 		// the compatibility surface of vendors whose text-only models do

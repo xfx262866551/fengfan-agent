@@ -52,7 +52,26 @@ func (r *llmUsageRepository) ListByTenant(
 	return rows, err
 }
 
-// AggregateByTenant sums tokens and server_tool_use for one tenant window.
+// AggregateByTenants 按租户分组合计用量（任务19 部门维度报表）。
+// tenantIDs 为空时返回空集；按总 token 降序，便于报表直接展示。
+func (r *llmUsageRepository) AggregateByTenants(
+	ctx context.Context, tenantIDs []uint64, since, until time.Time,
+) ([]interfaces.DepartmentUsage, error) {
+	if len(tenantIDs) == 0 {
+		return nil, nil
+	}
+	var rows []interfaces.DepartmentUsage
+	err := r.db.WithContext(ctx).Model(&types.LLMUsage{}).
+		Select(`tenant_id,
+			COALESCE(SUM(input_tokens),0) as input_tokens,
+			COALESCE(SUM(output_tokens),0) as output_tokens,
+			COALESCE(SUM(web_search_requests),0) as web_search_requests`).
+		Where("tenant_id IN ? AND created_at >= ? AND created_at <= ?", tenantIDs, since, until).
+		Group("tenant_id").
+		Order("SUM(input_tokens + output_tokens) DESC").
+		Scan(&rows).Error
+	return rows, err
+}
 func (r *llmUsageRepository) AggregateByTenant(
 	ctx context.Context, tenantID uint64, since, until time.Time,
 ) (inputTokens, outputTokens, webSearchRequests int64, err error) {

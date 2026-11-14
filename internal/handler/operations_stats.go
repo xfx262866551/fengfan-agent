@@ -1,28 +1,33 @@
 package handler
 
 import (
+	"fmt"
 	"strconv"
 	"time"
 
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/gin-gonic/gin"
 )
 
-// OperationsStatsHandler 运营统计报表 API（tasks.md 任务18 / A18 判定面）：
-// 聚合 llm_usage 与 no_answer_records，按调用者租户输出时间窗内的
-// token 计量、搜索次数与无答案分布。授权：租户 Admin（路由层 RBAC + 此处只取身份）。
+// OperationsStatsHandler 运营统计报表 API（任务18/19/21）：
+// 租户总量聚合 + 部门维度归因。
 type OperationsStatsHandler struct {
 	usageRepo    interfaces.LLMUsageRepository
 	noAnswerRepo interfaces.NoAnswerRecordRepository
+	departments  *service.UsageDepartmentService
 }
 
 // NewOperationsStatsHandler constructs the handler.
 func NewOperationsStatsHandler(
 	usageRepo interfaces.LLMUsageRepository,
 	noAnswerRepo interfaces.NoAnswerRecordRepository,
+	departments *service.UsageDepartmentService,
 ) *OperationsStatsHandler {
-	return &OperationsStatsHandler{usageRepo: usageRepo, noAnswerRepo: noAnswerRepo}
+	return &OperationsStatsHandler{
+		usageRepo: usageRepo, noAnswerRepo: noAnswerRepo, departments: departments,
+	}
 }
 
 // opsStatsResponse 运营统计响应体。
@@ -36,6 +41,20 @@ type opsStatsResponse struct {
 	TotalNoAnswer     int64            `json:"total_no_answer"`
 }
 
+// parseDays 解析 days 查询参数（1-365，默认 30）。
+func parseDays(c *gin.Context) (int, bool) {
+	raw := c.Query("days")
+	if raw == "" {
+		return 30, true
+	}
+	parsed, err := strconv.Atoi(raw)
+	if err != nil || parsed < 1 || parsed > 365 {
+		c.JSON(400, apperrors.NewBadRequestError("days must be an integer between 1 and 365"))
+		return 0, false
+	}
+	return parsed, true
+}
+
 // GetStats godoc
 // @Summary      运营统计（按租户聚合）
 // @Description  返回时间窗内的 token 计量、服务端搜索次数、无答案记录按原因分布。
@@ -47,14 +66,9 @@ type opsStatsResponse struct {
 // @Failure      500 {object} errors.AppError
 // @Router       /tenants/{id}/operations/stats [get]
 func (h *OperationsStatsHandler) GetStats(c *gin.Context) {
-	days := 30
-	if d := c.Query("days"); d != "" {
-		parsed, err := strconv.Atoi(d)
-		if err != nil || parsed < 1 || parsed > 365 {
-			c.JSON(400, apperrors.NewBadRequestError("days must be an integer between 1 and 365"))
-			return
-		}
-		days = parsed
+	days, ok := parseDays(c)
+	if !ok {
+		return
 	}
 	until := time.Now()
 	since := until.AddDate(0, 0, -days)
@@ -77,11 +91,38 @@ func (h *OperationsStatsHandler) GetStats(c *gin.Context) {
 	}
 	c.JSON(200, opsStatsResponse{
 		Success:           true,
-		Period:            strconv.Itoa(days) + "d",
+		Period:            fmt.Sprintf("%dd", days),
 		InputTokens:       input,
 		OutputTokens:      output,
 		WebSearchRequests: search,
 		NoAnswerCounts:    noAnswerCounts,
 		TotalNoAnswer:     total,
 	})
+}
+
+// GetDepartmentStats godoc
+// @Summary      运营统计（按部门维度）
+// @Description  把 llm_usage 按部门子租户分组汇总；根部门置顶，无用量部门补 0 行。
+// @Tags         运营统计
+// @Produce      json
+// @Param        id    path  string true  "空间ID（企业主租户）"
+// @Param        days  query int    false "统计天数（1-365，默认 30）"
+// @Success      200 {object} service.DepartmentUsageReport
+// @Router       /tenants/{id}/operations/departments [get]
+func (h *OperationsStatsHandler) GetDepartmentStats(c *gin.Context) {
+	days, ok := parseDays(c)
+	if !ok {
+		return
+	}
+	until := time.Now()
+	since := until.AddDate(0, 0, -days)
+	tenantID := callerFromContext(c).TenantID
+
+	report, err := h.departments.ByDepartment(
+		c.Request.Context(), tenantID, since, until, fmt.Sprintf("%dd", days))
+	if err != nil {
+		c.JSON(500, apperrors.NewInternalServerError("failed to aggregate department usage"))
+		return
+	}
+	c.JSON(200, gin.H{"success": true, "report": report})
 }

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -36,6 +37,33 @@ type ExportedMessage struct {
 	Role      string    `json:"role"`
 	Content   string    `json:"content"`
 	CreatedAt time.Time `json:"created_at"`
+}
+
+// Markdown 将会话导出渲染为 Markdown（design.md：导出格式 Markdown）。
+// 标题缺省用「会话 <id>前8位>」；消息按角色分节，保留原文不改写。
+func (e *SessionExport) Markdown() string {
+	title := e.Title
+	if strings.TrimSpace(title) == "" {
+		id := e.SessionID
+		if len(id) > 8 {
+			id = id[:8]
+		}
+		title = "会话 " + id
+	}
+	var b strings.Builder
+	b.WriteString("# " + title + "\n\n")
+	fmt.Fprintf(&b, "- 会话 ID：`%s`\n- 创建时间：%s\n- 消息数：%d\n\n",
+		e.SessionID, e.CreatedAt.Format(time.RFC3339), len(e.Messages))
+	for _, m := range e.Messages {
+		role := m.Role
+		if role == "" {
+			role = "message"
+		}
+		b.WriteString("## " + role + " · " + m.CreatedAt.Format("2006-01-02 15:04:05") + "\n\n")
+		b.WriteString(m.Content)
+		b.WriteString("\n\n")
+	}
+	return b.String()
 }
 
 // ExportSession 导出一个会话的完整消息历史为 JSON。
@@ -74,7 +102,10 @@ func (s *SessionHistoryService) ExportSession(
 	}, nil
 }
 
-// DeleteSession 软删会话及其消息（仅 owner 可删；审计留痕不受影响）。
+// DeleteSession 软删会话（仅 owner 可删；审计留痕不受影响）。
+// 注意：生产删除入口是上游 SessionService.DeleteSession（/sessions/:id），
+// 它额外处理 sandbox/suggestion/workspace 清理；本方法只覆盖
+// sessions.deleted_at 标记，供保留策略测试与内部调用使用。
 func (s *SessionHistoryService) DeleteSession(ctx context.Context, userID, sessionID string) error {
 	res := s.db.WithContext(ctx).Table("sessions").
 		Where("id = ? AND user_id = ?", sessionID, userID).

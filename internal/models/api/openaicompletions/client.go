@@ -73,7 +73,19 @@ func (c *Client) Chat(ctx context.Context, messages []api.Message, opts *api.Opt
 	ctx, cancel := api.WithLLMTimeout(ctx, api.DefaultChatTimeout)
 	defer cancel()
 
-	resp, _, err := c.send(ctx, messages, opts, false)
+	// 任务29：非流式调用可安全重试（429/5xx/传输错误）；流式调用一旦开始
+	// 向用户输出就不再重试，另见 ChatStream。
+	var data []byte
+	resp, err := api.RetryChatCall(ctx, api.RateLimitRetryPolicy(), "chat completion",
+		func() (*http.Response, error) {
+			var sendErr error
+			resp, sendData, sendErr := c.send(ctx, messages, opts, false)
+			if sendErr == nil {
+				data = sendData
+			}
+			return resp, sendErr
+		})
+	_ = data
 	if err != nil {
 		if api.IsMultimodalNotSupportedError(err) {
 			logger.Warnf(ctx, "[LLM Request] Model %s does not support multimodal, retrying without images",

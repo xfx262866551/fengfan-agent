@@ -103,6 +103,7 @@ type RouterParams struct {
 	MemoryArbitrationHandler     *handler.MemoryArbitrationHandler
 	FeedbackHandler              *handler.FeedbackHandler
 	ExternalIdentityHandler      *handler.ExternalIdentityHandler
+	SessionHistoryHandler        *handler.SessionHistoryHandler
 	// EnterpriseGrants 企业审批放行判定（A3；由容器注入 kb_access_requests 仓储）。
 	EnterpriseGrants middleware.EnterpriseGrantChecker
 	HostSandbox                  service.HostSandboxManager
@@ -344,12 +345,13 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterMemoryRoutes(v1, params.MemoryHandler, rbacGuards)
 		RegisterAutomationRoutes(v1, params.AutomationHandler, rbacGuards)
 		RegisterEnterpriseRoutes(v1, EnterpriseHandlers{
-			KBTier:     params.KBTierAdminHandler,
-			Stats:      params.OperationsStatsHandler,
-			Files:      params.EphemeralFileHandler,
-			Memory:     params.MemoryArbitrationHandler,
-			Feedback:   params.FeedbackHandler,
-			Identities: params.ExternalIdentityHandler,
+			KBTier:         params.KBTierAdminHandler,
+			Stats:          params.OperationsStatsHandler,
+			Files:          params.EphemeralFileHandler,
+			Memory:         params.MemoryArbitrationHandler,
+			Feedback:       params.FeedbackHandler,
+			Identities:     params.ExternalIdentityHandler,
+			SessionHistory: params.SessionHistoryHandler,
 		}, rbacGuards)
 		RegisterChunkerDebugRoutes(v1, rbacGuards)
 

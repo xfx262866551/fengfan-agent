@@ -190,6 +190,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(repository.NewLLMUsageRepository))
 	must(container.Provide(repository.NewNoAnswerRecordRepository))
 	must(container.Provide(repository.NewMessageFeedbackRepository))
+	must(container.Provide(repository.NewExternalOrgNodeRepository))
 	must(container.Provide(repository.NewExternalIdentityRepository))
 	must(container.Provide(repository.NewAuthTokenRepository))
 	must(container.Provide(repository.NewSystemSettingRepository))
@@ -863,12 +864,14 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(service.NewMemoryArbitrationService))
 	must(container.Provide(service.NewFeedbackService))
 	must(container.Provide(service.NewExternalIdentityService))
+	must(container.Provide(service.NewUsageDepartmentService))
 	must(container.Provide(handler.NewKBTierAdminHandler))
 	must(container.Provide(handler.NewOperationsStatsHandler))
 	must(container.Provide(handler.NewEphemeralFileHandler))
 	must(container.Provide(handler.NewMemoryArbitrationHandler))
 	must(container.Provide(handler.NewFeedbackHandler))
 	must(container.Provide(handler.NewExternalIdentityHandler))
+	must(container.Provide(handler.NewSessionHistoryHandler))
 
 	// Data source handler
 	must(container.Provide(handler.NewDataSourceHandler))

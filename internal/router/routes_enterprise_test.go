@@ -49,14 +49,16 @@ func newEnterpriseHarness(t *testing.T) *enterpriseHarness {
 		&types.EnterprisePlatformSettings{}, &types.EnterpriseKBColumns{},
 		&types.KBAccessRequest{}, &types.AuditLog{},
 		&types.LLMUsage{}, &types.NoAnswerRecord{}, &types.EphemeralSessionFile{},
-		&types.MessageFeedback{}, &types.ExternalIdentity{},
+		&types.MessageFeedback{}, &types.ExternalIdentity{}, &types.ExternalOrgNode{},
 	))
 	require.NoError(t, db.Exec(`INSERT INTO enterprise_platform_settings (id) VALUES (1)`).Error)
 	audit := &memoryAdminAudit{}
 	auditService := interfaces.AuditLogService(audit)
 	svc := service.NewKBTierAdminService(db, repository.NewKBAccessRequestRepository(db), auditService)
 	stats := handler.NewOperationsStatsHandler(
-		repository.NewLLMUsageRepository(db), repository.NewNoAnswerRecordRepository(db))
+		repository.NewLLMUsageRepository(db), repository.NewNoAnswerRecordRepository(db),
+		service.NewUsageDepartmentService(
+			repository.NewLLMUsageRepository(db), repository.NewExternalOrgNodeRepository(db)))
 	ephemeral := service.NewEphemeralFileService(
 		repository.NewEphemeralFileStore(db), echoTextParser{})
 	files := handler.NewEphemeralFileHandler(ephemeral)
@@ -65,6 +67,21 @@ func newEnterpriseHarness(t *testing.T) *enterpriseHarness {
 		repository.NewMessageFeedbackRepository(db)))
 	identities := handler.NewExternalIdentityHandler(service.NewExternalIdentityService(
 		repository.NewExternalIdentityRepository(db)))
+	sessionHistory := handler.NewSessionHistoryHandler(service.NewSessionHistoryService(db))
+	// sessions/messages：导出按真实 schema 查询（000000_init + 000039）
+	require.NoError(t, db.Exec(`
+		CREATE TABLE IF NOT EXISTS sessions (
+			id VARCHAR(64) PRIMARY KEY, tenant_id INTEGER NOT NULL DEFAULT 0,
+			title VARCHAR(255), user_id VARCHAR(36),
+			created_at DATETIME, updated_at DATETIME, deleted_at DATETIME
+		);
+		CREATE TABLE IF NOT EXISTS messages (
+			id VARCHAR(64) PRIMARY KEY, request_id VARCHAR(36),
+			session_id VARCHAR(64), role VARCHAR(16), content TEXT,
+			is_completed BOOLEAN DEFAULT 0,
+			created_at DATETIME, updated_at DATETIME, deleted_at DATETIME
+		);
+	`).Error)
 	// user_memory_entries 的模型未导出（service 包私有），按 000141 建表
 	require.NoError(t, db.Exec(`CREATE TABLE IF NOT EXISTS user_memory_entries (
 		id VARCHAR(36) PRIMARY KEY, user_id VARCHAR(36) NOT NULL,
@@ -79,12 +96,13 @@ func newEnterpriseHarness(t *testing.T) *enterpriseHarness {
 	g := &rbacGuards{cfg: cfg, apiKeyAuthorizer: middleware.NewAPIKeyRouteAuthorizer()}
 	api := r.Group("/api/v1", g.apiKeyAuthorizer.Middleware())
 	RegisterEnterpriseRoutes(api, EnterpriseHandlers{
-		KBTier:     handler.NewKBTierAdminHandler(svc),
-		Stats:      stats,
-		Files:      files,
-		Memory:     mem,
-		Feedback:   feedback,
-		Identities: identities,
+		KBTier:         handler.NewKBTierAdminHandler(svc),
+		Stats:          stats,
+		Files:          files,
+		Memory:         mem,
+		Feedback:       feedback,
+		Identities:     identities,
+		SessionHistory: sessionHistory,
 	}, g)
 	return &enterpriseHarness{db: db, r: r, audit: audit}
 }
@@ -252,6 +270,100 @@ func TestExternalIdentityMapping(t *testing.T) {
 	identity, err := repo.FindByExternalUserID(t.Context(), "feishu", "ou_abc")
 	require.NoError(t, err)
 	assert.Equal(t, "user-feishu-2", identity.UserID)
+}
+
+// 任务25/A15：会话历史自助导出（owner 可导出 JSON/Markdown；非 owner 404）
+func TestSessionHistoryExport(t *testing.T) {
+	h := newEnterpriseHarness(t)
+	owner := enterpriseCtx(t, 100, "user-1", types.TenantRoleContributor)
+	other := enterpriseCtx(t, 100, "user-2", types.TenantRoleContributor)
+
+	require.NoError(t, h.db.Exec(
+		`INSERT INTO sessions (id, tenant_id, title, user_id, created_at)
+		 VALUES ('s1', 100, '报销咨询', 'user-1', datetime('now'))`).Error)
+	require.NoError(t, h.db.Exec(
+		`INSERT INTO messages (id, session_id, role, content, created_at)
+		 VALUES ('m1', 's1', 'user', '报销标准是什么？', datetime('now'))`).Error)
+	require.NoError(t, h.db.Exec(
+		`INSERT INTO messages (id, session_id, role, content, created_at)
+		 VALUES ('m2', 's1', 'assistant', '一线城市 500 元/晚。', datetime('now'))`).Error)
+
+	// owner 导出 JSON
+	w := h.do(owner, t, "GET", "/tenants/100/sessions/s1/export", "", 200)
+	assert.Contains(t, w.Body.String(), "报销标准是什么")
+
+	// owner 导出 Markdown（下载头 + 标题）
+	w2 := h.do(owner, t, "GET", "/tenants/100/sessions/s1/export?format=markdown", "", 200)
+	assert.Contains(t, w2.Header().Get("Content-Disposition"), "session-s1.md")
+	assert.Contains(t, w2.Body.String(), "# 报销咨询")
+	assert.Contains(t, w2.Body.String(), "## assistant")
+
+	// 非 owner → 404（不泄露会话存在性）
+	h.do(other, t, "GET", "/tenants/100/sessions/s1/export", "", 404)
+}
+
+// 任务19：部门维度用量报表（根部门置顶、无用量部门补 0、非管理员 403）
+func TestDepartmentUsageReport(t *testing.T) {
+	h := newEnterpriseHarness(t)
+
+	// 部门映射：根(100) + 研发(101) + 市场(102)；103 已映射但窗口内无用量
+	for _, node := range []*types.ExternalOrgNode{
+		{ID: "n1", Source: "dingtalk", ExternalDeptID: "1", Name: "总公司", TenantID: 100, IsRoot: true},
+		{ID: "n2", Source: "dingtalk", ExternalDeptID: "10", Name: "研发部", TenantID: 101},
+		{ID: "n3", Source: "dingtalk", ExternalDeptID: "20", Name: "市场部", TenantID: 102},
+		{ID: "n4", Source: "dingtalk", ExternalDeptID: "30", Name: "财务部", TenantID: 103},
+	} {
+		require.NoError(t, h.db.Create(node).Error)
+	}
+	require.NoError(t, h.db.Create(&types.LLMUsage{
+		ID: "u-100", TenantID: 100, Provider: "deepseek", InputTokens: 10, OutputTokens: 5,
+	}).Error)
+	require.NoError(t, h.db.Create(&types.LLMUsage{
+		ID: "u-101", TenantID: 101, Provider: "deepseek", InputTokens: 200, OutputTokens: 100,
+		WebSearchRequests: 3,
+	}).Error)
+	require.NoError(t, h.db.Create(&types.LLMUsage{
+		ID: "u-102", TenantID: 102, Provider: "deepseek", InputTokens: 50, OutputTokens: 25,
+	}).Error)
+
+	admin := enterpriseCtx(t, 100, "admin-100", types.TenantRoleAdmin)
+	w := h.do(admin, t, "GET", "/tenants/100/operations/departments", "", 200)
+
+	var resp struct {
+		Success bool `json:"success"`
+		Report  struct {
+			Period        string `json:"period"`
+			InputTokens   int64  `json:"input_tokens"`
+			OutputTokens  int64  `json:"output_tokens"`
+			WebSearches   int64  `json:"web_search_requests"`
+			Departments   []struct {
+				TenantID          uint64 `json:"tenant_id"`
+				DepartmentName    string `json:"department_name"`
+				IsRoot            bool   `json:"is_root"`
+				InputTokens       int64  `json:"input_tokens"`
+				OutputTokens      int64  `json:"output_tokens"`
+				WebSearchRequests int64  `json:"web_search_requests"`
+			} `json:"departments"`
+		} `json:"report"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.True(t, resp.Success)
+	assert.Equal(t, int64(260), resp.Report.InputTokens)
+	assert.Equal(t, int64(130), resp.Report.OutputTokens)
+	assert.Equal(t, int64(3), resp.Report.WebSearches)
+	require.Len(t, resp.Report.Departments, 4)
+	// 根部门置顶
+	assert.True(t, resp.Report.Departments[0].IsRoot)
+	assert.Equal(t, uint64(100), resp.Report.Departments[0].TenantID)
+	// 其余按 token 总量降序：研发(300) > 市场(75) > 财务(0)
+	assert.Equal(t, "研发部", resp.Report.Departments[1].DepartmentName)
+	assert.Equal(t, "市场部", resp.Report.Departments[2].DepartmentName)
+	assert.Equal(t, "财务部", resp.Report.Departments[3].DepartmentName)
+	assert.Equal(t, int64(0), resp.Report.Departments[3].InputTokens, "无用量部门必须补 0 行")
+
+	// 非管理员 403
+	h.do(enterpriseCtx(t, 100, "user-1", types.TenantRoleContributor),
+		t, "GET", "/tenants/100/operations/departments", "", 403)
 }
 
 func TestEphemeralFileUploadAndList(t *testing.T) {
