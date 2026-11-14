@@ -222,6 +222,21 @@ const (
 	// AuditActionKBAccessGranted 跨部门/跨层级知识库访问被批准后实际读取。
 	// ScopeType=knowledge_base, ScopeID=kb_id；TargetUserID=申请人。
 	AuditActionKBAccessGranted AuditAction = "kb.access_granted"
+
+	// 外部数据源管理与查询（阶段3）。
+	// 这些事件的作用：客户 OA 是生产系统，任何接入/改配置/查询都要能追溯到人。
+	// 注意：审计只记 host/库名/表名/行数/成败，**不记密码、不记查询结果**。
+	AuditActionExternalDBCreated       AuditAction = "externaldb.created"
+	AuditActionExternalDBUpdated       AuditAction = "externaldb.updated"
+	AuditActionExternalDBDeleted       AuditAction = "externaldb.deleted"
+	AuditActionExternalDBTested        AuditAction = "externaldb.tested"
+	AuditActionExternalDBEnabled       AuditAction = "externaldb.enabled"
+	AuditActionExternalDBDisabled      AuditAction = "externaldb.disabled"
+	AuditActionExternalDBSchemaScanned AuditAction = "externaldb.schema_scanned"
+	// AuditActionExternalDBQuery 一次外部库查询（追问时可追溯到表与行数）。
+	AuditActionExternalDBQuery AuditAction = "externaldb.query"
+	// AuditActionExternalDBQueryFailed 查询失败或被静态检查拒绝。
+	AuditActionExternalDBQueryFailed AuditAction = "externaldb.query_failed"
 )
 
 // AuditOutcome separates asynchronous acceptance from terminal business
