@@ -30,6 +30,8 @@ const (
 	ToolSearchConversations = "search_conversations"
 	ToolSearchMemory        = "search_memory"
 	ToolDatabaseQuery       = "database_query"
+	// ToolQueryExternalDB 查询客户 OA 外部库（阶段3；只读）。
+	ToolQueryExternalDB = "query_external_db"
 	ToolDataAnalysis        = "data_analysis"
 	ToolDataSchema          = "data_schema"
 	ToolWebSearch           = "web_search"

@@ -165,6 +165,10 @@ func (s *sessionService) AgentQA(
 	}
 
 	modelCtx := types.WithExecutionTenant(ctx, modelTenantID)
+	// 阶段3 任务40：把本次运行实际用的 chat 模型 id 写进 ctx，
+	// 供外部库 NL2SQL 使用（多租户下没有"全局默认模型"）。
+	// 写进 ctx 而不只写 modelCtx：工具调用拿到的可能是从 ctx 派生的其它上下文。
+	ctx = context.WithValue(ctx, types.ChatModelIDContextKey, effectiveModelID)
 	summaryModel, err := s.modelService.GetChatModel(modelCtx, effectiveModelID)
 	if err != nil {
 		logger.Warnf(ctx, "Failed to get chat model: %v", err)

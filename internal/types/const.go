@@ -6,6 +6,10 @@ type ContextKey string
 const (
 	// TenantIDContextKey scopes execution (repository/model queries).
 	TenantIDContextKey ContextKey = "TenantID"
+	// ChatModelIDContextKey carries the chat model id of the current run.
+	// 阶段3：外部库 NL2SQL 需要按"本次运行实际用的模型"生成 SQL，
+	// 而不是启动时猜一个全局默认（多租户下那个默认通常是错的）。
+	ChatModelIDContextKey ContextKey = "ChatModelID"
 	// CallerContextKey captures the authenticated resource caller.
 	CallerContextKey ContextKey = "ResourceCaller"
 	// KBGrantsContextKey carries immutable operation grants.

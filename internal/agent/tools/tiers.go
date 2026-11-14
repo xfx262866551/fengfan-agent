@@ -30,6 +30,9 @@ func ToolTierCatalog() map[string]ToolTier {
 		ToolSearchConversations: ToolTierRead,
 		ToolQueryKnowledgeGraph: ToolTierRead,
 		ToolDatabaseQuery:       ToolTierRead,
+		// 外部 OA 库查询（阶段3）：只读，不改数据；但它访问客户生产库，
+		// 数据源启停与表白名单在 runner 里强制，与本分级正交。
+		ToolQueryExternalDB: ToolTierRead,
 		ToolWikiReadPage:        ToolTierRead,
 		ToolWikiSearch:          ToolTierRead,
 		ToolWikiReadIssue:       ToolTierRead,

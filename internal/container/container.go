@@ -605,6 +605,22 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(repository.NewExternalDBSchemaRepository))
 	must(container.Provide(service.NewExternalDataSourceService))
 	must(container.Provide(handler.NewExternalDataSourceHandler))
+	// 外部库 NL2SQL 查询（阶段3 任务40）：需要 chat 模型生成 SQL。
+	// 没有可用 chat 模型时不注入 runner —— 工具就不出现，而不是出现后必失败。
+	must(container.Provide(func(
+		dsRepo repository.ExternalDataSourceRepository,
+		schemaRepo repository.ExternalDBSchemaRepository,
+		models interfaces.ModelService,
+		audit interfaces.AuditLogService,
+	) *service.ExternalDBQueryService {
+		// 模型在每次调用时按本次运行的 modelID 解析（见 NewTenantLLMSQLGenerator）：
+		// 多租户下没有"全局默认模型"这回事。
+		return service.NewExternalDBQueryService(
+			dsRepo, schemaRepo, service.NewTenantLLMSQLGenerator(models), audit)
+	}))
+	must(container.Invoke(func(svc interfaces.AgentService, q *service.ExternalDBQueryService) {
+		service.WireExternalDBQuery(svc, q)
+	}))
 	// 会话级临时文件（A20）：store + docreader 解析适配 + 服务 + pipeline 上下文端口。
 	must(container.Provide(repository.NewEphemeralFileStore))
 	must(container.Provide(func(store *repository.EphemeralFileStore) service.EphemeralFileStore {

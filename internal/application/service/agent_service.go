@@ -145,6 +145,16 @@ type agentService struct {
 	// audit 记录工具调用审计（任务20/A10）。nil = 不记录。
 	// 通过 WireAgentAudit 注入，避免再扩 NewAgentService 的参数列表。
 	audit interfaces.AuditLogService
+	// externalDB 外部库查询 runner（阶段3 任务40）。nil = 不注册该工具。
+	externalDB tools.ExternalDBQueryRunner
+}
+
+// WireExternalDBQuery 注入外部库查询能力（阶段3 任务40）。
+// 与 WireAgentAudit 同风格：容器装好依赖后调用一次。
+// runner 为 nil 时 query_external_db 不会出现在工具列表里——
+// 没配数据源的部署看不到这个工具，而不是看到一个调用必失败的工具。
+func (s *agentService) WireExternalDBQuery(runner tools.ExternalDBQueryRunner) {
+	s.externalDB = runner
 }
 
 // WireAgentAudit 注入工具调用审计（nil 时静默跳过）。
@@ -163,6 +173,18 @@ func WireAgentAudit(svc interfaces.AgentService, audit interfaces.AuditLogServic
 	}
 	if w, ok := svc.(auditWirable); ok {
 		w.WireAgentAudit(audit)
+	}
+}
+
+// WireExternalDBQuery 把外部库查询 runner 接到 agent（阶段3 任务40）。
+// 参数用接口而非具体类型：容器里提供的是 interfaces.AgentService。
+// 未实现注入点的实现（测试替身）会被安全跳过。
+func WireExternalDBQuery(svc interfaces.AgentService, runner tools.ExternalDBQueryRunner) {
+	type wirable interface {
+		WireExternalDBQuery(tools.ExternalDBQueryRunner)
+	}
+	if w, ok := svc.(wirable); ok {
+		w.WireExternalDBQuery(runner)
 	}
 }
 
@@ -329,6 +351,10 @@ func (s *agentService) CreateAgentEngine(
 	s.registerMCPTools(ctx, toolRegistry, config)
 	s.registerOperationTools(ctx, toolRegistry, config)
 	registerProductDocTools(ctx, toolRegistry, config)
+	// 阶段3 任务40：外部 OA 库查询（只读）。runner 未注入时不注册。
+	if s.externalDB != nil {
+		toolRegistry.RegisterTool(tools.NewExternalDBQueryTool(s.externalDB))
+	}
 
 	// Register the shell first: file discovery needs a separate tool only
 	// when no shell is available. File access still follows the sandbox
