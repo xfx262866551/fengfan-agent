@@ -586,6 +586,22 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(func(s *service.ChatRecordingService) chatpipeline.RecordingPort {
 		return s
 	}))
+	// 会话级临时文件（A20）：store + docreader 解析适配 + 服务 + pipeline 上下文端口。
+	must(container.Provide(repository.NewEphemeralFileStore))
+	must(container.Provide(func(store *repository.EphemeralFileStore) service.EphemeralFileStore {
+		return store
+	}))
+	must(container.Provide(func(reader interfaces.DocumentReader) service.FileContentParser {
+		return service.NewDocReaderFileParser(reader)
+	}))
+	must(container.Provide(service.NewEphemeralFileService))
+	must(container.Provide(func(s *service.EphemeralFileService) chatpipeline.EphemeralContextSource {
+		return s
+	}))
+	// 留存清理 runner（A15 会话消息 180 天 + A20 临时文件 TTL，每日一次）。
+	must(container.Provide(service.NewSessionHistoryService))
+	must(container.Provide(service.NewEnterpriseRetentionRunner))
+	must(container.Invoke(startEnterpriseRetention))
 	must(container.Provide(chatpipeline.NewEventManager))
 	must(container.Invoke(chatpipeline.NewPluginSearch))
 	must(container.Invoke(chatpipeline.NewPluginRerank))
@@ -817,9 +833,9 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// 企业平台（TierSpec-ZCode 阶段1）：分层知识库管理后台（新增，见 docs/specs/）
 	must(container.Provide(service.NewKBTierAdminService))
 	must(container.Provide(service.NewMemoryArbitrationService))
-	must(container.Provide(service.NewSessionHistoryService))
 	must(container.Provide(handler.NewKBTierAdminHandler))
 	must(container.Provide(handler.NewOperationsStatsHandler))
+	must(container.Provide(handler.NewEphemeralFileHandler))
 
 	// Data source handler
 	must(container.Provide(handler.NewDataSourceHandler))
@@ -2352,6 +2368,19 @@ func startAuditLogRetention(
 ) {
 	runner.Start(context.Background())
 	cleaner.RegisterWithName("AuditLogRetentionRunner", func() error {
+		runner.StopWithin(cleanupStepTimeout)
+		return nil
+	})
+}
+
+// startEnterpriseRetention spins up the daily enterprise sweep (session
+// messages past retention + expired ephemeral files) and registers
+// shutdown cleanup, mirroring startAuditLogRetention.
+func startEnterpriseRetention(
+	runner *service.EnterpriseRetentionRunner, cleaner interfaces.ResourceCleaner,
+) {
+	runner.Start(context.Background())
+	cleaner.RegisterWithName("EnterpriseRetentionRunner", func() error {
 		runner.StopWithin(cleanupStepTimeout)
 		return nil
 	})

@@ -11,6 +11,8 @@ import (
 
 // SessionHistoryService 会话历史导出与自助删除（A15 判定面）。
 // 纪律：业务历史与审计分离——删除会话不影响审计留痕（≥180 天）。
+// 表名对齐上游真实 schema：sessions（000000_init + 000039 加 user_id）、
+// messages（000000_init）；软删列为 deleted_at。
 type SessionHistoryService struct {
 	db *gorm.DB
 }
@@ -47,8 +49,8 @@ func (s *SessionHistoryService) ExportSession(
 		UserID    string
 		CreatedAt time.Time
 	}
-	// 上游 chat_sessions 表
-	if err := s.db.WithContext(ctx).Table("chat_sessions").
+	// 上游 sessions 表（000039 迁移加 user_id / is_pinned / pinned_at）
+	if err := s.db.WithContext(ctx).Table("sessions").
 		Select("id, title, user_id, created_at").
 		Where("id = ? AND user_id = ? AND deleted_at IS NULL", sessionID, userID).
 		Scan(&session).Error; err != nil {
@@ -58,9 +60,9 @@ func (s *SessionHistoryService) ExportSession(
 		return nil, fmt.Errorf("session not found")
 	}
 	var messages []ExportedMessage
-	if err := s.db.WithContext(ctx).Table("chat_messages").
+	if err := s.db.WithContext(ctx).Table("messages").
 		Select("role, content, created_at").
-		Where("session_id = ?", sessionID).
+		Where("session_id = ? AND deleted_at IS NULL", sessionID).
 		Order("created_at ASC").
 		Scan(&messages).Error; err != nil {
 		return nil, fmt.Errorf("failed to load messages: %w", err)
@@ -74,7 +76,7 @@ func (s *SessionHistoryService) ExportSession(
 
 // DeleteSession 软删会话及其消息（仅 owner 可删；审计留痕不受影响）。
 func (s *SessionHistoryService) DeleteSession(ctx context.Context, userID, sessionID string) error {
-	res := s.db.WithContext(ctx).Table("chat_sessions").
+	res := s.db.WithContext(ctx).Table("sessions").
 		Where("id = ? AND user_id = ?", sessionID, userID).
 		Update("deleted_at", time.Now())
 	if res.Error != nil {
@@ -91,7 +93,7 @@ func (s *SessionHistoryService) DeleteSession(ctx context.Context, userID, sessi
 // 审计表不受影响——业务历史与审计分离）。
 func (s *SessionHistoryService) RetentionSweep(ctx context.Context, retentionDays int) (int64, error) {
 	cutoff := time.Now().AddDate(0, 0, -retentionDays)
-	res := s.db.WithContext(ctx).Table("chat_messages").
+	res := s.db.WithContext(ctx).Table("messages").
 		Where("created_at < ?", cutoff).
 		Delete(nil)
 	return res.RowsAffected, res.Error

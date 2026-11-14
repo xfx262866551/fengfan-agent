@@ -13,19 +13,30 @@ import (
 	"github.com/Tencent/WeKnora/internal/utils"
 )
 
+// EphemeralContextSource 提供会话级临时文件的上下文块（A20）。
+// 由 service.EphemeralFileService 实现；nil = 未启用（向后兼容）。
+type EphemeralContextSource interface {
+	BuildContextBlock(ctx context.Context, sessionID string) (string, error)
+}
+
 // PluginIntoChatMessage handles the transformation of search results into chat messages
 type PluginIntoChatMessage struct {
 	messageService interfaces.MessageService
 	// kbService reads retrieved images for a vision chat model. Nil leaves
 	// the model with their captions.
 	kbService interfaces.KnowledgeBaseService
+	// ephemeral 注入会话级临时文件文本（A20）；nil = 不注入。
+	ephemeral EphemeralContextSource
 }
 
 // NewPluginIntoChatMessage creates and registers a new PluginIntoChatMessage instance
 func NewPluginIntoChatMessage(
-	eventManager *EventManager, messageService interfaces.MessageService, kbService interfaces.KnowledgeBaseService,
+	eventManager *EventManager, messageService interfaces.MessageService,
+	kbService interfaces.KnowledgeBaseService, ephemeral EphemeralContextSource,
 ) *PluginIntoChatMessage {
-	res := &PluginIntoChatMessage{messageService: messageService, kbService: kbService}
+	res := &PluginIntoChatMessage{
+		messageService: messageService, kbService: kbService, ephemeral: ephemeral,
+	}
 	eventManager.Register(res)
 	return res
 }
@@ -113,6 +124,8 @@ func (p *PluginIntoChatMessage) OnEvent(ctx context.Context,
 		if len(chatManage.Attachments) > 0 {
 			userContent += chatManage.Attachments.BuildPrompt()
 		}
+		// A20：会话级临时文件文本（不检索、直接注入，来源已由服务层标注）
+		userContent = p.appendEphemeralContext(ctx, chatManage, userContent)
 
 		if tpl := chatManage.SummaryConfig.ContextTemplate; tpl != "" {
 			chatManage.UserContent = types.RenderPromptPlaceholders(tpl, types.PlaceholderValues{
@@ -204,6 +217,8 @@ func (p *PluginIntoChatMessage) OnEvent(ctx context.Context,
 	if len(chatManage.Attachments) > 0 {
 		userContent += chatManage.Attachments.BuildPrompt()
 	}
+	// A20：会话级临时文件文本（不检索、直接注入，来源已由服务层标注）
+	userContent = p.appendEphemeralContext(ctx, chatManage, userContent)
 
 	// Set formatted content back to chat management
 	chatManage.UserContent = userContent
@@ -218,6 +233,32 @@ func (p *PluginIntoChatMessage) OnEvent(ctx context.Context,
 
 	p.persistRenderedContent(ctx, chatManage)
 	return next()
+}
+
+// appendEphemeralContext 把会话级临时文件文本追加到用户内容（A20）。
+// 服务层输出已含「临时会话文件」来源标注；失败只告警、不阻塞问答。
+func (p *PluginIntoChatMessage) appendEphemeralContext(
+	ctx context.Context, chatManage *types.ChatManage, userContent string,
+) string {
+	if p.ephemeral == nil || chatManage.SessionID == "" {
+		return userContent
+	}
+	block, err := p.ephemeral.BuildContextBlock(ctx, chatManage.SessionID)
+	if err != nil {
+		pipelineWarn(ctx, "IntoChatMessage", "ephemeral_context_failed", map[string]interface{}{
+			"session_id": chatManage.SessionID,
+			"error":      err.Error(),
+		})
+		return userContent
+	}
+	if strings.TrimSpace(block) == "" {
+		return userContent
+	}
+	pipelineInfo(ctx, "IntoChatMessage", "ephemeral_context", map[string]interface{}{
+		"session_id": chatManage.SessionID,
+		"block_len":  len(block),
+	})
+	return userContent + "\n\n" + block
 }
 
 // attachContextImages reads, for a vision chat model, the images of the

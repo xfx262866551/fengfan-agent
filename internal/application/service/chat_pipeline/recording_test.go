@@ -167,3 +167,35 @@ func TestRecordingNilRecorderSafe(t *testing.T) {
 		return len(cm.EventBus.(*syncEventBus).finalAnswerEvents()) == 1
 	}, 2*time.Second, 5*time.Millisecond)
 }
+
+// fakeEphemeralSource 临时文件上下文打桩。
+type fakeEphemeralSource struct {
+	block string
+	err   error
+}
+
+func (f fakeEphemeralSource) BuildContextBlock(_ context.Context, _ string) (string, error) {
+	return f.block, f.err
+}
+
+// A20 注入：临时文件块追加到用户内容；nil 源/空块/出错都不改原文。
+func TestIntoChatMessageInjectsEphemeralBlock(t *testing.T) {
+	cm := &types.ChatManage{}
+	cm.SessionID = "s1"
+
+	plugin := &PluginIntoChatMessage{ephemeral: fakeEphemeralSource{
+		block: "[临时会话文件: 合同.txt]\n付款周期 30 天",
+	}}
+	out := plugin.appendEphemeralContext(context.Background(), cm, "问题")
+	require.Contains(t, out, "临时会话文件")
+	require.Contains(t, out, "付款周期 30 天")
+
+	nilPlugin := &PluginIntoChatMessage{}
+	require.Equal(t, "问题", nilPlugin.appendEphemeralContext(context.Background(), cm, "问题"))
+
+	emptyPlugin := &PluginIntoChatMessage{ephemeral: fakeEphemeralSource{block: "  "}}
+	require.Equal(t, "问题", emptyPlugin.appendEphemeralContext(context.Background(), cm, "问题"))
+
+	errPlugin := &PluginIntoChatMessage{ephemeral: fakeEphemeralSource{err: context.Canceled}}
+	require.Equal(t, "问题", errPlugin.appendEphemeralContext(context.Background(), cm, "问题"))
+}

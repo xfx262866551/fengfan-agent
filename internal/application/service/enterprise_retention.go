@@ -1,0 +1,131 @@
+package service
+
+import (
+	"context"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/runtime"
+)
+
+// EnterpriseRetentionRunner 企业平台后台定期清理（runbook 定期任务）：
+//  1. 会话消息超 180 天清理（A15；审计表不受影响——业务与审计分离）；
+//  2. 会话级临时文件 TTL 到期清理（A20；ephemeral 为 nil 时跳过）。
+//
+// 结构与 AuditLogRetentionRunner 对齐：bare time.Ticker，无 cron/asynq；
+// 首轮延迟到启动后 10 分钟，避免与迁移/首批流量竞争。
+type EnterpriseRetentionRunner struct {
+	sessions  *SessionHistoryService
+	ephemeral *EphemeralFileService
+	interval  time.Duration
+
+	startOnce sync.Once
+	stopOnce  sync.Once
+	stopCh    chan struct{}
+	doneCh    chan struct{}
+	started   atomic.Bool
+}
+
+// SessionHistoryRetentionDays 会话消息保留天数（design.md：≥180 天）。
+const SessionHistoryRetentionDays = 180
+
+const (
+	enterpriseRetentionInterval     = 24 * time.Hour
+	enterpriseRetentionStartupDelay = 10 * time.Minute
+	enterpriseRetentionRunTimeout   = 30 * time.Second
+)
+
+// NewEnterpriseRetentionRunner constructs the runner. sessions is required;
+// ephemeral may be nil (feature disabled).
+func NewEnterpriseRetentionRunner(
+	sessions *SessionHistoryService, ephemeral *EphemeralFileService,
+) *EnterpriseRetentionRunner {
+	return &EnterpriseRetentionRunner{
+		sessions:  sessions,
+		ephemeral: ephemeral,
+		interval:  enterpriseRetentionInterval,
+		stopCh:    make(chan struct{}),
+		doneCh:    make(chan struct{}),
+	}
+}
+
+// Start spins up the background goroutine; multiple calls are a no-op.
+func (r *EnterpriseRetentionRunner) Start(ctx context.Context) {
+	if r == nil || r.sessions == nil {
+		return
+	}
+	r.startOnce.Do(func() {
+		r.started.Store(true)
+		logger.Infof(ctx,
+			"[enterprise-retention] starting daily sweep: session_days=%d interval=%s",
+			SessionHistoryRetentionDays, r.interval)
+		go r.loop()
+	})
+}
+
+// Stop signals the loop to exit and waits up to timeout (0 = wait forever).
+func (r *EnterpriseRetentionRunner) Stop() { r.StopWithin(0) }
+
+// StopWithin is Stop with a bound; a running sweep may outlive the timeout.
+func (r *EnterpriseRetentionRunner) StopWithin(timeout time.Duration) {
+	if r == nil || !r.started.Load() {
+		return
+	}
+	r.stopOnce.Do(func() { close(r.stopCh) })
+	if runtime.WaitFor(r.doneCh, timeout) {
+		return
+	}
+	logger.Warnf(context.Background(),
+		"[enterprise-retention] sweep still running after %s; continuing shutdown", timeout)
+}
+
+// loop runs the sweep cadence with a fresh background context per iteration.
+func (r *EnterpriseRetentionRunner) loop() {
+	defer close(r.doneCh)
+	startupTimer := time.NewTimer(enterpriseRetentionStartupDelay)
+	defer startupTimer.Stop()
+	select {
+	case <-startupTimer.C:
+	case <-r.stopCh:
+		return
+	}
+	r.runOnce()
+	ticker := time.NewTicker(r.interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ticker.C:
+			r.runOnce()
+		case <-r.stopCh:
+			return
+		}
+	}
+}
+
+// runOnce performs one sweep of both stores. Errors are WARN, not ERROR:
+// the rows simply wait one more day.
+func (r *EnterpriseRetentionRunner) runOnce() {
+	ctx, cancel := context.WithTimeout(context.Background(), enterpriseRetentionRunTimeout)
+	defer cancel()
+
+	if deleted, err := r.sessions.RetentionSweep(ctx, SessionHistoryRetentionDays); err != nil {
+		logger.Warnf(ctx,
+			"[enterprise-retention] session history sweep failed: days=%d err=%v",
+			SessionHistoryRetentionDays, err)
+	} else {
+		logger.Infof(ctx,
+			"[enterprise-retention] session history sweep done: days=%d deleted=%d",
+			SessionHistoryRetentionDays, deleted)
+	}
+
+	if r.ephemeral == nil {
+		return
+	}
+	if deleted, err := r.ephemeral.SweepExpired(ctx); err != nil {
+		logger.Warnf(ctx, "[enterprise-retention] ephemeral files sweep failed: err=%v", err)
+	} else if deleted > 0 {
+		logger.Infof(ctx, "[enterprise-retention] ephemeral files sweep done: deleted=%d", deleted)
+	}
+}

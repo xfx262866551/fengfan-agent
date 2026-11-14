@@ -1,9 +1,11 @@
 package router
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"mime/multipart"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -46,7 +48,7 @@ func newEnterpriseHarness(t *testing.T) *enterpriseHarness {
 	require.NoError(t, db.AutoMigrate(
 		&types.EnterprisePlatformSettings{}, &types.EnterpriseKBColumns{},
 		&types.KBAccessRequest{}, &types.AuditLog{},
-		&types.LLMUsage{}, &types.NoAnswerRecord{},
+		&types.LLMUsage{}, &types.NoAnswerRecord{}, &types.EphemeralSessionFile{},
 	))
 	require.NoError(t, db.Exec(`INSERT INTO enterprise_platform_settings (id) VALUES (1)`).Error)
 	audit := &memoryAdminAudit{}
@@ -54,12 +56,15 @@ func newEnterpriseHarness(t *testing.T) *enterpriseHarness {
 	svc := service.NewKBTierAdminService(db, repository.NewKBAccessRequestRepository(db), auditService)
 	stats := handler.NewOperationsStatsHandler(
 		repository.NewLLMUsageRepository(db), repository.NewNoAnswerRecordRepository(db))
+	ephemeral := service.NewEphemeralFileService(
+		repository.NewEphemeralFileStore(db), echoTextParser{})
+	files := handler.NewEphemeralFileHandler(ephemeral)
 	r := gin.New()
 	r.Use(middleware.ErrorHandler(), middleware.AuditServiceProvider(auditService))
 	cfg := &config.Config{Tenant: &config.TenantConfig{}}
 	g := &rbacGuards{cfg: cfg, apiKeyAuthorizer: middleware.NewAPIKeyRouteAuthorizer()}
 	api := r.Group("/api/v1", g.apiKeyAuthorizer.Middleware())
-	RegisterEnterpriseRoutes(api, handler.NewKBTierAdminHandler(svc), stats, g)
+	RegisterEnterpriseRoutes(api, handler.NewKBTierAdminHandler(svc), stats, files, g)
 	return &enterpriseHarness{db: db, r: r, audit: audit}
 }
 
@@ -143,7 +148,46 @@ func TestEnterpriseRequestFlowIntegration(t *testing.T) {
 		t, "PUT", "/tenants/100/settings/enterprise-agreement", `{"signed":false}`, 403)
 }
 
-// statsResponse 对齐 handler.opsStatsResponse 的 JSON 形状。
+// echoTextParser 测试用解析器：把原文包一层，验证「解析→存文本」链路。
+type echoTextParser struct{}
+
+func (echoTextParser) ParseText(
+	_ context.Context, _ string, raw []byte,
+) (string, error) {
+	return "parsed:" + string(raw), nil
+}
+
+// A20 集成：临时文件上传→解析→列表；正文不进知识库（只落 ephemeral_session_files）。
+func TestEphemeralFileUploadAndList(t *testing.T) {
+	h := newEnterpriseHarness(t)
+	caller := enterpriseCtx(t, 100, "user-1", types.TenantRoleContributor)
+
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	fw, err := mw.CreateFormFile("file", "合同要点.txt")
+	require.NoError(t, err)
+	_, err = fw.Write([]byte("付款周期 30 天"))
+	require.NoError(t, err)
+	require.NoError(t, mw.Close())
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/api/v1/tenants/100/sessions/sess-1/files", &body)
+	req = req.WithContext(caller)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	h.r.ServeHTTP(w, req)
+	require.Equal(t, 200, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), `"parse_status":"parsed"`)
+
+	var row types.EphemeralSessionFile
+	require.NoError(t, h.db.Where("session_id = ?", "sess-1").First(&row).Error)
+	assert.Equal(t, "parsed:付款周期 30 天", row.ContentText)
+	assert.Equal(t, "合同要点.txt", row.FileName)
+
+	// 列表只返回元数据
+	w2 := h.do(caller, t, "GET", "/tenants/100/sessions/sess-1/files", "", 200)
+	assert.Contains(t, w2.Body.String(), `"file_name":"合同要点.txt"`)
+	assert.NotContains(t, w2.Body.String(), "付款周期")
+}
 type statsResponse struct {
 	Success           bool             `json:"success"`
 	Period            string           `json:"period"`

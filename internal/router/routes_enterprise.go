@@ -13,6 +13,7 @@ func RegisterEnterpriseRoutes(
 	r *gin.RouterGroup,
 	h *handler.KBTierAdminHandler,
 	stats *handler.OperationsStatsHandler,
+	files *handler.EphemeralFileHandler,
 	g *rbacGuards,
 ) {
 	tenants := r.Group("/tenants/:id")
@@ -32,4 +33,9 @@ func RegisterEnterpriseRoutes(
 	// 运营统计报表（任务18 / A18 判定面）：仅租户 Admin 可查
 	operations := tenants.Group("/operations")
 	operations.GET("/stats", g.Admin(), stats.GetStats)
+
+	// 会话级临时文件（任务15 / A20）：成员即可上传/查看（会话内问答用）
+	sessions := tenants.Group("/sessions")
+	sessions.POST("/:session_id/files", files.Upload)
+	sessions.GET("/:session_id/files", files.List)
 }
