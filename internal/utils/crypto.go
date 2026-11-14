@@ -157,3 +157,24 @@ func DecryptStoredSecretLenient(encrypted string) (plaintext string, ok bool) {
 	}
 	return plain, true
 }
+
+// EncryptStoredSecret is the write-path counterpart of DecryptStoredSecret:
+// it encrypts with SYSTEM_AES_KEY and adds the enc:v1: prefix, so a value
+// written here round-trips through DecryptStoredSecret.
+//
+// Returns ErrEncryptedDataMissingKey when SYSTEM_AES_KEY is absent or has the
+// wrong length. Callers MUST surface that as a configuration error rather
+// than storing the plaintext anyway — silently falling back to plaintext is
+// exactly the failure this exists to prevent.
+//
+// An empty input yields an empty output (nothing to protect).
+func EncryptStoredSecret(plaintext string) (string, error) {
+	if plaintext == "" {
+		return "", nil
+	}
+	key := GetAESKey()
+	if key == nil {
+		return "", ErrEncryptedDataMissingKey
+	}
+	return EncryptAESGCM(plaintext, key)
+}
