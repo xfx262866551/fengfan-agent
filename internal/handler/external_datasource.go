@@ -50,11 +50,12 @@ func (r *externalDSRequest) toInput() service.CreateExternalDataSourceInput {
 
 // tenantIDFromContext 取当前租户；0 表示上下文缺失。
 //
-// 键必须用 types.TenantIDContextKey.String() —— 认证中间件就是用这个键
-// 写入 gin context 的（internal/middleware/auth_context.go）。曾误用
-// 字面量 "tenant_id"，结果所有接口都取不到租户而返回 401。
+// 用 types.CallerFromContext（与 kb_tier_admin / feedback 等企业端点同一来源），
+// 而不是 c.GetUint64(types.TenantIDContextKey.String())：后者只认 gin
+// context 里的 uint64 值，在 API-key 路径与集成测试里都取不到，
+// 会让所有接口返回 401/tenant required。Caller 是认证层统一注入的。
 func tenantIDFromContext(c *gin.Context) uint64 {
-	return c.GetUint64(types.TenantIDContextKey.String())
+	return types.CallerFromContext(c.Request.Context()).TenantID
 }
 
 // externalDSID 取路径里的数据源 id。
