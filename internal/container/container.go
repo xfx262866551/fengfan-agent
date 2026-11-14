@@ -614,23 +614,41 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		return service.NewKBAccssReminderRunner(repo, service.LogKBAccssNotifier{})
 	}))
 	must(container.Invoke(startKBAccessReminder))
-	// 钉钉通讯录每日对账（任务6）：未配置 DINGTALK_APP_KEY/SECRET 时 runner 休眠。
+	// 钉钉通讯录同步（任务6）：每日全量对账 + 事件订阅增量触发。
+	// 未配置 DINGTALK_APP_KEY/SECRET 时 syncer 为 nil，runner 与回调都沉默。
 	must(container.Provide(func(
 		db *gorm.DB,
 		users interfaces.UserService,
 		identities interfaces.ExternalIdentityRepository,
 		audit interfaces.AuditLogService,
-	) *service.DingTalkDirectorySyncRunner {
+	) service.DirectorySyncer {
 		client := service.NewDingTalkDirectoryClientFromEnv()
 		if client == nil {
-			return service.NewDingTalkDirectorySyncRunner(nil)
+			return nil
 		}
-		syncer := service.NewDingTalkDirectorySync(db, client,
+		return service.NewDingTalkDirectorySync(db, client,
 			service.NewDirectoryUserProvisioner(users, identities),
 			service.NewDirectoryAuditSink(audit, nil))
+	}))
+	must(container.Provide(func(syncer service.DirectorySyncer) *service.DingTalkDirectorySyncRunner {
 		return service.NewDingTalkDirectorySyncRunner(syncer)
 	}))
 	must(container.Invoke(startDingTalkDirectorySync))
+	// 事件订阅防抖器（30s 窗口内合并为一次对账）+ 回调处理器。
+	// 即便未配置回调凭据也构造 handler：config==nil 时它返回 404，
+	// 使「未启用」是确定性的 404，而不是未注册路由被全局 Auth 拦成 401。
+	must(container.Provide(func(syncer service.DirectorySyncer) *service.DirectorySyncDebouncer {
+		return service.NewDirectorySyncDebouncer(syncer, 30*time.Second)
+	}))
+	must(container.Provide(func(
+		debouncer *service.DirectorySyncDebouncer, cleaner interfaces.ResourceCleaner,
+	) *handler.DingTalkDirectoryWebhookHandler {
+		cleaner.RegisterWithName("DingTalkDirectoryDebouncer", func() error {
+			debouncer.Stop()
+			return nil
+		})
+		return handler.NewDingTalkDirectoryWebhookHandler(service.NewDingTalkCallbackConfigFromEnv(), debouncer)
+	}))
 	must(container.Provide(chatpipeline.NewEventManager))
 	must(container.Invoke(chatpipeline.NewPluginSearch))
 	must(container.Invoke(chatpipeline.NewPluginRerank))

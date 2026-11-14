@@ -307,6 +307,17 @@ func RegisterIMRoutes(r *gin.Engine, imHandler *handler.IMHandler) {
 	}
 }
 
+// RegisterDingTalkDirectoryRoutes registers the directory event-subscription
+// callback (task 6 incremental channel). Registered BEFORE auth middleware
+// because DingTalk cannot present a WeKnora token; the handler authenticates
+// the platform itself (msg_signature + AES + corp_id).
+func RegisterDingTalkDirectoryRoutes(r *gin.Engine, h *handler.DingTalkDirectoryWebhookHandler) {
+	if h == nil {
+		return
+	}
+	r.POST("/api/v1/dingtalk/directory/callback", h.Callback)
+}
+
 // RegisterIMChannelRoutes registers IM channel CRUD routes (requires authentication).
 //
 // IM channels carry external bot credentials (WeChat/Feishu/Slack/...);

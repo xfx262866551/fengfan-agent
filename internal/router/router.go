@@ -105,6 +105,8 @@ type RouterParams struct {
 	ExternalIdentityHandler      *handler.ExternalIdentityHandler
 	SessionHistoryHandler        *handler.SessionHistoryHandler
 	ToolTierHandler              *handler.ToolTierHandler
+	// DingTalkDirectoryWebhookHandler 钉钉通讯录事件回调（未配置凭据时为 nil）。
+	DingTalkDirectoryWebhookHandler *handler.DingTalkDirectoryWebhookHandler
 	// EnterpriseGrants 企业审批放行判定（A3；由容器注入 kb_access_requests 仓储）。
 	EnterpriseGrants middleware.EnterpriseGrantChecker
 	HostSandbox                  service.HostSandboxManager
@@ -188,6 +190,8 @@ func NewRouter(params RouterParams) *gin.Engine {
 
 	// IM 回调路由（在认证中间件之前注册，使用各平台自身的签名验证）
 	RegisterIMRoutes(r, params.IMHandler)
+	// 钉钉通讯录事件订阅（任务6 增量通道）：平台自校验签名，走认证前注册。
+	RegisterDingTalkDirectoryRoutes(r, params.DingTalkDirectoryWebhookHandler)
 
 	// Web embed 公开路由（使用 publish token 鉴权，不走全局 Auth）
 	RegisterEmbedPublicRoutes(
