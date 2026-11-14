@@ -161,3 +161,36 @@ func TestRegisterToolsOffersWikiWritesOnlyForWritableKBs(t *testing.T) {
 		require.Contains(t, names, name)
 	}
 }
+
+// 任务22/A13：access_level=read_only 时按分级关闭写级工具，
+// 即使 allowed_tools 显式勾选了写工具也不注册（分级是硬门槛）。
+func TestRegisterToolsTierSwitchDisablesWriteToolsForReadOnlyAgent(t *testing.T) {
+	kb := &types.KnowledgeBase{ID: "kb"}
+	kb.IndexingStrategy.VectorEnabled = true
+	kb.IndexingStrategy.WikiEnabled = true
+
+	allowed := []string{
+		tools.ToolSearchKnowledge, tools.ToolReadDocument,
+		tools.ToolWikiReadPage, tools.ToolWikiWritePage, tools.ToolWikiDeletePage,
+	}
+
+	// read_only：写级工具被分级开关剔除
+	readOnly := toolSurfaceConfig(allowed...)
+	readOnly.AccessLevel = types.AssistantAccessReadOnly
+	registry := tools.NewToolRegistry()
+	require.NoError(t, newToolSurfaceService(kb).registerTools(t.Context(), registry, readOnly, nil, nil, "s"))
+	names := registry.ListTools()
+	require.Contains(t, names, tools.ToolSearchKnowledge, "只读工具保留")
+	require.Contains(t, names, tools.ToolWikiReadPage, "只读 wiki 工具保留")
+	require.NotContains(t, names, tools.ToolWikiWritePage, "写级工具被分级开关剔除")
+	require.NotContains(t, names, tools.ToolWikiDeletePage)
+
+	// auto_write（默认）：写级工具按原有 KB 可写判定注册
+	writable := toolSurfaceConfig(allowed...)
+	writable.AccessLevel = types.AssistantAccessAutoWrite
+	writable.WritableKBIDs = []string{"kb"}
+	registry = tools.NewToolRegistry()
+	require.NoError(t, newToolSurfaceService(kb).registerTools(t.Context(), registry, writable, nil, nil, "s"))
+	names = registry.ListTools()
+	require.Contains(t, names, tools.ToolWikiWritePage, "非只读场景写工具恢复可用")
+}

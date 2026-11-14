@@ -607,6 +607,8 @@ func (s *sessionService) buildAgentConfig(
 
 	// An unset list selects the default tools; an empty one means none.
 	agentConfig.AllowedTools = tools.EffectiveAllowedTools(customAgent.Config.AllowedTools)
+	// 任务22/A13：把 agent 的访问级别带到运行期，工具注册按分级关闭写级工具。
+	agentConfig.AccessLevel = customAgent.Config.AccessLevel
 	// Apply per-turn @Skill / @MCP scope. Each helper narrows the agent's
 	// whitelist to the mentioned items and records the pinned set used for the
 	// <must_use> hint, keeping all scope logic in one place per resource type.

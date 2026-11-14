@@ -103,6 +103,7 @@ func newEnterpriseHarness(t *testing.T) *enterpriseHarness {
 		Feedback:       feedback,
 		Identities:     identities,
 		SessionHistory: sessionHistory,
+		ToolTiers:      handler.NewToolTierHandler(),
 	}, g)
 	return &enterpriseHarness{db: db, r: r, audit: audit}
 }
@@ -364,6 +365,18 @@ func TestDepartmentUsageReport(t *testing.T) {
 	// 非管理员 403
 	h.do(enterpriseCtx(t, 100, "user-1", types.TenantRoleContributor),
 		t, "GET", "/tenants/100/operations/departments", "", 403)
+}
+
+// 任务22/A13：工具分级目录（read/write 两级，成员可读）
+func TestToolTierCatalogEndpoint(t *testing.T) {
+	h := newEnterpriseHarness(t)
+	member := enterpriseCtx(t, 100, "user-1", types.TenantRoleContributor)
+	w := h.do(member, t, "GET", "/tool-tiers", "", 200)
+	assert.Contains(t, w.Body.String(), `"tier":"read"`)
+	assert.Contains(t, w.Body.String(), `"tier":"write"`)
+	assert.Contains(t, w.Body.String(), "search_knowledge")
+	assert.Contains(t, w.Body.String(), "wiki_delete_page")
+	assert.Contains(t, w.Body.String(), `"default_tier":"write"`)
 }
 
 func TestEphemeralFileUploadAndList(t *testing.T) {

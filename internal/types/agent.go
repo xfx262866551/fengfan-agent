@@ -173,6 +173,11 @@ type AgentConfig struct {
 	// its source workspace. It is set from the verified share relation, never
 	// inferred from a client-provided tenant ID.
 	SharedAgentReadOnly bool `json:"-"`
+	// AccessLevel is the agent's configured access ceiling (read_only /
+	// confirm / auto_write), carried from CustomAgentConfig into the runtime
+	// config so tool registration can apply tier switches (task 22 / A13).
+	// Empty means the config never set it (treated as auto_write).
+	AccessLevel AssistantAccessLevel `json:"-"`
 	// OperationsAgentID, when set, grants this run the WeKnora operation
 	// catalog (find_operations / run_operation) and attributes its changes to
 	// that agent. It is set server-side for built-in management agents only,

@@ -1272,6 +1272,12 @@ func (s *agentService) registerTools(
 	if config.SharedAgentReadOnly {
 		allowedTools = withoutWikiWriteTools(allowedTools)
 	}
+	// 任务22/A13：只读场景按分级关闭写级工具（access_level=read_only）。
+	// 与上面的共享只读叠加：两者任一要求只读即生效。
+	if config.AccessLevel == types.AssistantAccessReadOnly {
+		allowedTools = tools.FilterByTiers(allowedTools, tools.TierDisabledSet{tools.ToolTierWrite: true})
+		logger.Infof(ctx, "Access level read_only: write-tier tools disabled, remaining=%v", allowedTools)
+	}
 
 	// ---- Capability detection from SearchTargets ----
 	var hasVectorKB bool

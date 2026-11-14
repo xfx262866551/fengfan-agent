@@ -872,6 +872,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(handler.NewFeedbackHandler))
 	must(container.Provide(handler.NewExternalIdentityHandler))
 	must(container.Provide(handler.NewSessionHistoryHandler))
+	must(container.Provide(handler.NewToolTierHandler))
 
 	// Data source handler
 	must(container.Provide(handler.NewDataSourceHandler))

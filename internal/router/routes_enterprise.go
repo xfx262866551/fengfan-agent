@@ -15,6 +15,7 @@ type EnterpriseHandlers struct {
 	Feedback       *handler.FeedbackHandler
 	Identities     *handler.ExternalIdentityHandler
 	SessionHistory *handler.SessionHistoryHandler
+	ToolTiers      *handler.ToolTierHandler
 }
 
 // RegisterEnterpriseRoutes 企业平台管理后台 API。
@@ -70,5 +71,10 @@ func RegisterEnterpriseRoutes(
 	// 通配符名沿用本组既有的 :session_id（gin 同一路径段只允许一个名字）。
 	if h.SessionHistory != nil {
 		sessions.GET("/:session_id/export", h.SessionHistory.Export)
+	}
+
+	// 工具分级目录（任务22 / A13）：编辑器按级展示与开关（成员可读）
+	if h.ToolTiers != nil {
+		r.GET("/tool-tiers", h.ToolTiers.Catalog)
 	}
 }

@@ -104,6 +104,7 @@ type RouterParams struct {
 	FeedbackHandler              *handler.FeedbackHandler
 	ExternalIdentityHandler      *handler.ExternalIdentityHandler
 	SessionHistoryHandler        *handler.SessionHistoryHandler
+	ToolTierHandler              *handler.ToolTierHandler
 	// EnterpriseGrants 企业审批放行判定（A3；由容器注入 kb_access_requests 仓储）。
 	EnterpriseGrants middleware.EnterpriseGrantChecker
 	HostSandbox                  service.HostSandboxManager
@@ -352,6 +353,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 			Feedback:       params.FeedbackHandler,
 			Identities:     params.ExternalIdentityHandler,
 			SessionHistory: params.SessionHistoryHandler,
+			ToolTiers:      params.ToolTierHandler,
 		}, rbacGuards)
 		RegisterChunkerDebugRoutes(v1, rbacGuards)
 
