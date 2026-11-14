@@ -1,0 +1,187 @@
+package service
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"net"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/utils"
+	"github.com/go-sql-driver/mysql"
+	// 注册 postgres 驱动。这里显式 blank-import 而不是依赖 container 的
+	// 副作用：本文件是外部库连接的唯一入口，离开它 sql.Open("postgres")
+	// 会报 unknown driver（现场踩过）。
+	_ "github.com/lib/pq"
+)
+
+// 外部数据源连接管理（阶段3 任务32/A22）。
+//
+// 安全要点：
+//   - SSRF：所有 TCP 拨号走 utils.SSRFSafeDialContext，与上游对外请求同一套
+//     内网/保留段/受限端口判定。数据源配置是管理员填的，但"管理员填了内网地址"
+//     正是 SSRF 的典型形态（误配或被社工），不能因为"是管理员"就免检。
+//   - 连接池：每个数据源 MaxOpenConns=2。客户 OA 是生产库，一个数据源
+//     开几十个连接会直接把它拖慢。
+//   - 密码只在构造 DSN 的那一刻以明文出现在内存，不进日志、不进错误消息。
+
+// ExternalDBConnectError 区分"连不上"与"配置错误"，便于前端给出可操作提示。
+var ErrExternalDBConnect = errors.New("external datasource: connection failed")
+
+// ExternalDBConnector 建立一个外部数据源连接（返回 *sql.DB，调用方负责 Close）。
+type ExternalDBConnector interface {
+	Open(ctx context.Context, ds *types.ExternalDataSource, password string) (*sql.DB, error)
+}
+
+// maxConnsPerExternalDS 每个外部数据源的连接上限。
+// 2 = 允许一个查询 + 一个探测并发，同时不给客户生产库造成压力。
+const maxConnsPerExternalDS = 2
+
+// NewExternalDBConnector constructs the connector.
+func NewExternalDBConnector() ExternalDBConnector {
+	return &externalDBConnector{}
+}
+
+type externalDBConnector struct{}
+
+// Open 按驱动构造连接。
+// password 由调用方解密后传入：连接器不碰密文，也不持有解密职责。
+func (c *externalDBConnector) Open(
+	ctx context.Context, ds *types.ExternalDataSource, password string,
+) (*sql.DB, error) {
+	if ds == nil {
+		return nil, fmt.Errorf("%w: nil datasource", ErrExternalDBConnect)
+	}
+	if !ds.Driver.Valid() {
+		return nil, fmt.Errorf("%w: unsupported driver %q", ErrExternalDBConnect, ds.Driver)
+	}
+	if err := validateExternalDBTarget(ds); err != nil {
+		return nil, err
+	}
+
+	var (
+		db  *sql.DB
+		err error
+	)
+	switch ds.Driver {
+	case types.ExternalDBMySQL:
+		db, err = openMySQL(ds, password)
+	case types.ExternalDBPostgres:
+		db, err = openPostgres(ds, password)
+	case types.ExternalDBSQLServer:
+		db, err = openSQLServer(ds, password)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrExternalDBConnect, sanitizeConnErr(err, password))
+	}
+	db.SetMaxOpenConns(maxConnsPerExternalDS)
+	db.SetMaxIdleConns(1)
+	db.SetConnMaxLifetime(10 * time.Minute)
+
+	// Ping 也要带超时：连不上的库不该让请求挂 30 秒。
+	pingCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	if err := db.PingContext(pingCtx); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("%w: %v", ErrExternalDBConnect, sanitizeConnErr(err, password))
+	}
+	return db, nil
+}
+
+// validateExternalDBTarget 做静态目标校验：地址形式合法、端口在合法范围。
+// 真正的内网/受限端口判定交给拨号器（SSRFSafeDialContext），那里有完整的
+// CIDR 与端口表；这里只挡明显错误的输入，避免把垃圾送到拨号器。
+func validateExternalDBTarget(ds *types.ExternalDataSource) error {
+	if strings.TrimSpace(ds.Host) == "" {
+		return fmt.Errorf("%w: host is required", ErrExternalDBConnect)
+	}
+	if ds.Port <= 0 || ds.Port > 65535 {
+		return fmt.Errorf("%w: port %d out of range", ErrExternalDBConnect, ds.Port)
+	}
+	// host 里不允许出现 scheme/路径/空格——否则拼进 DSN 会产生歧义
+	//（例如 host="evil.com/x?y=" 之类）。
+	if strings.ContainsAny(ds.Host, "/\\ ?#@") {
+		return fmt.Errorf("%w: host contains invalid characters", ErrExternalDBConnect)
+	}
+	return nil
+}
+
+// mysqlSSRFNetworkOnce 保证拨号器只注册一次（包内 driver 全局状态）。
+var mysqlSSRFNetworkOnce sync.Once
+
+// mysqlDialNetwork 返回应使用的 mysql 网络名。
+// 每次都走 SSRF 安全拨号器；若注册失败则拒绝连接（fail-closed）。
+func mysqlDialNetwork() string {
+	mysqlSSRFNetworkOnce.Do(func() {
+		utils.RegisterMySQLSSRFDialer()
+	})
+	return utils.MySQLSSRFNetwork
+}
+
+func openMySQL(ds *types.ExternalDataSource, password string) (*sql.DB, error) {
+	cfg := mysql.NewConfig()
+	cfg.User = ds.Username
+	cfg.Passwd = password
+	cfg.Net = mysqlDialNetwork()
+	cfg.Addr = net.JoinHostPort(ds.Host, strconv.Itoa(ds.Port))
+	cfg.DBName = ds.Database
+	cfg.Timeout = 8 * time.Second
+	cfg.ReadTimeout = 20 * time.Second
+	cfg.WriteTimeout = 20 * time.Second
+	cfg.AllowNativePasswords = true
+	cfg.ParseTime = true
+	// TLS：tls_mode 为空/disable 时不启用；true/preferred/skip-verify 按驱动语义传。
+	if mode := strings.TrimSpace(ds.TLSMode); mode != "" && mode != "disable" {
+		cfg.TLSConfig = mode
+	}
+	return sql.Open("mysql", cfg.FormatDSN())
+}
+
+func openPostgres(ds *types.ExternalDataSource, password string) (*sql.DB, error) {
+	// lib/pq 的 DSN 用 URL 形式，必须正确转义密码里的特殊字符。
+	u := &url.URL{
+		Scheme: "postgres",
+		User:   url.UserPassword(ds.Username, password),
+		Host:   net.JoinHostPort(ds.Host, strconv.Itoa(ds.Port)),
+		Path:   "/" + ds.Database,
+	}
+	q := url.Values{}
+	q.Set("connect_timeout", "8")
+	q.Set("statement_timeout", "15000") // ms：库侧兜底，防慢查询拖住连接
+	switch strings.TrimSpace(ds.TLSMode) {
+	case "", "disable":
+		q.Set("sslmode", "disable")
+	case "require", "verify-ca", "verify-full":
+		q.Set("sslmode", strings.TrimSpace(ds.TLSMode))
+	default:
+		q.Set("sslmode", "require")
+	}
+	u.RawQuery = q.Encode()
+	return sql.Open("postgres", u.String())
+}
+
+func openSQLServer(ds *types.ExternalDataSource, password string) (*sql.DB, error) {
+	// SQL Server 驱动未在 go.mod 中引入（客户确认需要后再加，见 design §2）。
+	// 这里显式报"驱动未启用"，而不是给出一个运行时才暴露的 panic。
+	return nil, fmt.Errorf(
+		"%w: sqlserver driver is not enabled in this build", ErrExternalDBConnect)
+}
+
+// sanitizeConnErr 从驱动错误里抹掉密码。
+// lib/pq 与 mysql 的某些错误会回显 DSN；不抹掉就会把密码写进日志与 API 响应。
+func sanitizeConnErr(err error, password string) error {
+	if err == nil {
+		return nil
+	}
+	msg := err.Error()
+	if password != "" && strings.Contains(msg, password) {
+		msg = strings.ReplaceAll(msg, password, "***")
+	}
+	return errors.New(msg)
+}

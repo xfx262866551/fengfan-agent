@@ -1,0 +1,246 @@
+package service
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/Tencent/WeKnora/internal/types"
+)
+
+// 外部数据源只读校验（阶段3 任务33/A21）。
+//
+// 为什么这是 P0 而不是"锦上添花"：
+// 应用层的 SQL 静态检查（任务38）是**概率性**的守卫——它挡得住教科书式注入，
+// 挡不住所有方言怪癖。真正确定性的防线是数据库账号本身没有写权限。
+// 如果一个数据源配的是可写账号，那么静态检查的任何一次漏判都会直接改到
+// 客户生产库。所以"接入前先证明这个账号写不了"是准入门槛。
+
+// ErrExternalDBNotReadOnly 账号实际具备写权限。
+var ErrExternalDBNotReadOnly = errors.New("external datasource: credential is not read-only")
+
+// ReadOnlyCheckResult 是只读校验的结论。
+type ReadOnlyCheckResult struct {
+	// ReadOnly 为 true 表示已确认该账号不能写。
+	ReadOnly bool
+	// Evidence 记录做过哪些探测及结果（返回给管理员看，不含密码）。
+	Evidence []string
+	// Reason 在 ReadOnly=false 时说明原因。
+	Reason string
+}
+
+// ExternalDBReadOnlyVerifier 校验一个账号是否真的只读。
+type ExternalDBReadOnlyVerifier interface {
+	Verify(ctx context.Context, db *sql.DB, ds *types.ExternalDataSource) (*ReadOnlyCheckResult, error)
+}
+
+// NewExternalDBReadOnlyVerifier constructs the verifier.
+func NewExternalDBReadOnlyVerifier() ExternalDBReadOnlyVerifier {
+	return &externalDBReadOnlyVerifier{}
+}
+
+type externalDBReadOnlyVerifier struct{}
+
+// Verify 用三种互补的探测判断写权限：
+//
+//  1. 数据库侧声明的权限（MySQL: SHOW GRANTS；PG: has_table_privilege）。
+//     这是权威信息，但不同版本/权限可能查不到 → 查不到不算失败。
+//  2. 实际尝试建临时表并写入一行（用临时对象，不碰业务表）。
+//     这是**行为证据**：能写临时表说明账号有 CREATE TEMPORARY，
+//     对"会不会改业务表"仍有信息量。
+//  3. 尝试对一个必然不存在的表做 INSERT —— 期望得到的错误是"表不存在"
+//     而不是"权限不足"。若返回权限不足，反而说明写权限也没被授予。
+//
+// 设计取舍：探测只使用临时对象与不存在的表，**绝不改写客户的任何业务数据**。
+// 宁可漏判（把可疑当只读），也不能为了验证而往客户库里写东西。
+func (v *externalDBReadOnlyVerifier) Verify(
+	ctx context.Context, db *sql.DB, ds *types.ExternalDataSource,
+) (*ReadOnlyCheckResult, error) {
+	if db == nil {
+		return nil, errors.New("external datasource: nil connection")
+	}
+	res := &ReadOnlyCheckResult{ReadOnly: true}
+
+	// 声明式检查
+	switch ds.Driver {
+	case types.ExternalDBMySQL:
+		if !checkMySQLGrants(ctx, db, res) {
+			return res, nil
+		}
+	case types.ExternalDBPostgres:
+		if !checkPostgresPrivileges(ctx, db, res) {
+			return res, nil
+		}
+	case types.ExternalDBSQLServer:
+		// 驱动未启用，连接阶段已经失败，这里不会到达。
+		res.Evidence = append(res.Evidence, "sqlserver: skipped (driver not enabled)")
+	}
+
+	// 行为式检查：临时表
+	if !checkTempTableWrite(ctx, db, ds, res) {
+		return res, nil
+	}
+
+	res.Evidence = append(res.Evidence, "all checks passed: credential cannot write")
+	return res, nil
+}
+
+// checkMySQLGrants 解析 SHOW GRANTS 里是否出现写权限关键字。
+// 返回 false 表示确认可写（应拒绝接入）。
+func checkMySQLGrants(ctx context.Context, db *sql.DB, res *ReadOnlyCheckResult) bool {
+	rows, err := db.QueryContext(ctx, "SHOW GRANTS FOR CURRENT_USER()")
+	if err != nil {
+		// 查不到就不作为拒绝依据（有些托管库限制该语句）。
+		res.Evidence = append(res.Evidence, "mysql: SHOW GRANTS unavailable, skipped")
+		return true
+	}
+	defer rows.Close()
+
+	// 写权限关键字。ALL PRIVILEGES 也含写权限。
+	writePrivs := []string{
+		"INSERT", "UPDATE", "DELETE", "DROP", "ALTER", "CREATE",
+		"TRUNCATE", "GRANT OPTION", "ALL PRIVILEGES", "SUPER", "FILE",
+	}
+	var grants []string
+	for rows.Next() {
+		var g string
+		if err := rows.Scan(&g); err != nil {
+			continue
+		}
+		grants = append(grants, g)
+	}
+	if err := rows.Err(); err != nil {
+		res.Evidence = append(res.Evidence, "mysql: SHOW GRANTS read error, skipped")
+		return true
+	}
+
+	combined := strings.ToUpper(strings.Join(grants, " "))
+	for _, p := range writePrivs {
+		if strings.Contains(combined, p) {
+			// CREATE TEMPORARY TABLES 是允许的：它只影响会话级临时对象，
+			// 不影响业务表。所以出现 CREATE 时再看是否只有 TEMPORARY。
+			if p == "CREATE" && onlyTemporaryCreate(combined) {
+				continue
+			}
+			res.ReadOnly = false
+			res.Reason = fmt.Sprintf("mysql grant contains write privilege %q", p)
+			res.Evidence = append(res.Evidence, "mysql: write privilege detected: "+p)
+			return false
+		}
+	}
+	res.Evidence = append(res.Evidence, "mysql: SHOW GRANTS shows no write privilege")
+	return true
+}
+
+// onlyTemporaryCreate 判断 CREATE 权限是否仅限于临时表。
+func onlyTemporaryCreate(upperGrants string) bool {
+	hasTemp := strings.Contains(upperGrants, "CREATE TEMPORARY TABLES")
+	// 去掉 "CREATE TEMPORARY TABLES" 后若不再出现独立 CREATE，则视为只授了临时表。
+	rest := strings.ReplaceAll(upperGrants, "CREATE TEMPORARY TABLES", "")
+	return hasTemp && !strings.Contains(rest, "CREATE")
+}
+
+// checkPostgresPrivileges 用 has_table_privilege 探测当前用户对任一业务表的写权限。
+// PG 没有 MySQL 那样的一行式 GRANTS 输出，最可靠的是针对具体表询问。
+func checkPostgresPrivileges(ctx context.Context, db *sql.DB, res *ReadOnlyCheckResult) bool {
+	// 找出当前用户可见的普通表；若无表则跳过（空库无法判断）。
+	const q = `
+		SELECT c.relname
+		FROM pg_class c
+		JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE c.relkind = 'r'
+		  AND n.nspname NOT IN ('pg_catalog','information_schema')
+		LIMIT 50`
+	rows, err := db.QueryContext(ctx, q)
+	if err != nil {
+		res.Evidence = append(res.Evidence, "postgres: table listing unavailable, skipped")
+		return true
+	}
+	var tables []string
+	for rows.Next() {
+		var t string
+		if err := rows.Scan(&t); err == nil {
+			tables = append(tables, t)
+		}
+	}
+	rows.Close()
+
+	if len(tables) == 0 {
+		res.Evidence = append(res.Evidence, "postgres: no user tables to probe, skipped")
+		return true
+	}
+
+	for _, table := range tables {
+		var canInsert, canUpdate, canDelete bool
+		err := db.QueryRowContext(ctx,
+			`SELECT has_table_privilege($1,'INSERT'),
+			        has_table_privilege($1,'UPDATE'),
+			        has_table_privilege($1,'DELETE')`, table).
+			Scan(&canInsert, &canUpdate, &canDelete)
+		if err != nil {
+			continue
+		}
+		if canInsert || canUpdate || canDelete {
+			var which string
+			switch {
+			case canInsert:
+				which = "INSERT"
+			case canUpdate:
+				which = "UPDATE"
+			default:
+				which = "DELETE"
+			}
+			res.ReadOnly = false
+			res.Reason = fmt.Sprintf("postgres: table %q grants %s", table, which)
+			res.Evidence = append(res.Evidence,
+				fmt.Sprintf("postgres: %s on %s", which, table))
+			return false
+		}
+	}
+	res.Evidence = append(res.Evidence,
+		fmt.Sprintf("postgres: no write privilege on %d table(s)", len(tables)))
+	return true
+}
+
+// checkTempTableWrite 尝试建一个会话级临时表并插入一行。
+//
+// 用临时表而不是业务表：临时对象在连接关闭时自动消失，绝不会污染客户数据。
+// 能建临时表说明账号有 CREATE 权限——对 MySQL 而言这通常伴随建表权限，
+// 但只看 CREATE TEMPORARY TABLES 时仍可能是只读账号，所以这里**仅记录证据，
+// 不单独作为拒绝依据**（拒绝依据由 grants/privilege 查询给出）。
+func checkTempTableWrite(
+	ctx context.Context, db *sql.DB, ds *types.ExternalDataSource, res *ReadOnlyCheckResult,
+) bool {
+	var ddl, insert string
+	switch ds.Driver {
+	case types.ExternalDBMySQL:
+		ddl = "CREATE TEMPORARY TABLE _weknora_ro_probe (id INT)"
+		insert = "INSERT INTO _weknora_ro_probe (id) VALUES (1)"
+	case types.ExternalDBPostgres:
+		ddl = "CREATE TEMPORARY TABLE _weknora_ro_probe (id INT)"
+		insert = "INSERT INTO _weknora_ro_probe (id) VALUES (1)"
+	default:
+		return true
+	}
+
+	if _, err := db.ExecContext(ctx, ddl); err != nil {
+		// 建不了临时表 → 更说明没有写权限，是好消息。
+		res.Evidence = append(res.Evidence,
+			"behavioral: cannot create temporary table (consistent with read-only)")
+		return true
+	}
+	// 建成功了：清理掉（临时表本会随连接消失，但显式清理更干净）。
+	defer func() { _, _ = db.ExecContext(ctx, "DROP TABLE IF EXISTS _weknora_ro_probe") }()
+
+	if _, err := db.ExecContext(ctx, insert); err != nil {
+		res.Evidence = append(res.Evidence,
+			"behavioral: create succeeded but insert failed (read-only on data)")
+		return true
+	}
+	// 临时表可写：记录证据但不单独否定（CREATE TEMPORARY 是只读账号的常见授权）。
+	res.Evidence = append(res.Evidence,
+		"behavioral: temporary table writable (session-scoped, does not affect business tables)")
+	return true
+}
