@@ -90,6 +90,11 @@ type qaRequestContext struct {
 	questionOrigin        *types.QuestionOrigin
 	pageContext           *types.PageContext
 	assistantAccess       types.AssistantAccessLevel
+	// qaFailed / qaSucceeded 是给审计用的回合结果标记（任务20/A10）。
+	// 不能从 assistantMessage.Content 反推：失败路径会把错误文本写进
+	// Content，于是"非空内容"既可能是真答案也可能是错误串。
+	qaFailed    bool
+	qaSucceeded bool
 	// resourceRewriter turns internal storage references in the outbound stream
 	// into directly loadable URLs when the caller asks for `resource_urls=public`.
 	// Disabled (a pass-through) in the default handle mode.
@@ -1523,6 +1528,7 @@ func (h *Handler) executeQA(reqCtx *qaRequestContext, mode qaMode, generateTitle
 				completionHandled = true
 
 				logger.Infof(streamCtx.asyncCtx, "Knowledge QA service completed for session: %s", sessionID)
+				reqCtx.qaSucceeded = true
 				updateCtx := context.WithValue(streamCtx.asyncCtx, types.TenantIDContextKey, reqCtx.session.TenantID)
 				h.completeQuickAnswerTurn(updateCtx, streamCtx, reqCtx.query, reqCtx.userMessageID)
 			}
@@ -1533,7 +1539,7 @@ func (h *Handler) executeQA(reqCtx *qaRequestContext, mode qaMode, generateTitle
 		// so the turn would otherwise end with an empty, incomplete assistant
 		// row: the live UI shows the error event, but a refresh renders a blank
 		// bubble and the SSE stream never closes (issue #4145).
-		h.registerQuickAnswerFailureHandler(streamCtx, &completionHandled, reqCtx.session.TenantID)
+		h.registerQuickAnswerFailureHandler(streamCtx, &completionHandled, reqCtx.session.TenantID, reqCtx)
 	}
 
 	// Execute QA asynchronously
@@ -1552,6 +1558,9 @@ func (h *Handler) executeQA(reqCtx *qaRequestContext, mode qaMode, generateTitle
 		}()
 		defer func() {
 			if r := recover(); r != nil {
+				// panic 的回合没有可用答案，审计必须记失败。
+				reqCtx.qaFailed = true
+				reqCtx.qaSucceeded = false
 				if streamCtx.releaseTurn != nil {
 					streamCtx.releaseTurn()
 				}
@@ -1619,6 +1628,18 @@ func (h *Handler) executeQA(reqCtx *qaRequestContext, mode qaMode, generateTitle
 					logger.Warnf(updateCtx, "live run cleanup failed for session %s: %v", sessionID, err)
 				}
 				logger.Infof(streamCtx.asyncCtx, "Agent QA service completed for session: %s", sessionID)
+				// 任务20/A10：agent 模式的回合结果标记。
+				// 用户主动停止（ctx 取消）与 panic 都算失败 —— 它们没有可用答案。
+				// 其余情况沿用「有非空最终回答」的判定；这里没有被错误文本污染
+				// Content 的问题，因为 agent 的错误走 EventError 而不会写成答案。
+				if reqCtx.qaFailed {
+					// 已由失败处理器标记，保持 failed。
+				} else if streamCtx.asyncCtx.Err() != nil {
+					reqCtx.qaFailed = true
+				} else if streamCtx.assistantMessage != nil &&
+					strings.TrimSpace(streamCtx.assistantMessage.Content) != "" {
+					reqCtx.qaSucceeded = true
+				}
 			}
 			// Knowledge mode normally releases on EventAgentFinalAnswer Done.
 			// If that event never fires, release here so rewind is not blocked
@@ -2165,6 +2186,7 @@ const quickAnswerFailureContent = "Failed to generate the answer"
 // and memory writes — only the visible error text belongs in history.
 func (h *Handler) registerQuickAnswerFailureHandler(
 	streamCtx *sseStreamContext, completionHandled *bool, sessionTenantID uint64,
+	reqCtx *qaRequestContext,
 ) {
 	streamCtx.eventBus.On(event.EventError, func(ctx context.Context, evt event.Event) error {
 		data, ok := evt.Data.(event.ErrorData)
@@ -2172,6 +2194,12 @@ func (h *Handler) registerQuickAnswerFailureHandler(
 			return nil
 		}
 		*completionHandled = true
+		// 显式标记失败：审计据此判 Outcome，不靠 Content 猜测
+		// （错误文本也会写进 Content）。
+		if reqCtx != nil {
+			reqCtx.qaFailed = true
+			reqCtx.qaSucceeded = false
+		}
 
 		errorContent := strings.TrimSpace(data.Error)
 		if errorContent == "" {
@@ -2223,6 +2251,11 @@ func (h *Handler) sessionTenantInfoContext(ctx context.Context) (context.Context
 // "谁在什么时候用系统做了什么"，正文取证走会话导出（独立权限）。
 //
 // best-effort：审计写失败只记日志，绝不影响已经完成的问答。
+//
+// 结果判定依据 reqCtx.qaFailed / qaSucceeded 这两个显式标记，而不是从
+// assistantMessage.Content 反推 —— 失败路径会把错误文本写进 Content，
+// 用"Content 非空"判成功会把「未配置模型」这类失败记成 success
+// （自查时现场复现：82 字符的错误串被记成一次成功问答）。
 func (h *Handler) recordQAAuditTurn(reqCtx *qaRequestContext, mode qaMode, startedAt time.Time) {
 	if h.audit == nil || reqCtx == nil || reqCtx.session == nil {
 		return
@@ -2238,15 +2271,16 @@ func (h *Handler) recordQAAuditTurn(reqCtx *qaRequestContext, mode qaMode, start
 	if channel == "" {
 		channel = "web"
 	}
-	// 结果判定：有非空回答且未被标记 fallback 视为成功；否则记失败。
-	// 失败也要落 —— 未配置模型、并发拒绝这类回合同样需要留痕。
 	outcome := types.AuditOutcomeFailed
+	switch {
+	case reqCtx.qaFailed:
+		outcome = types.AuditOutcomeFailed
+	case reqCtx.qaSucceeded:
+		outcome = types.AuditOutcomeSuccess
+	}
 	answerChars := 0
 	if reqCtx.assistantMessage != nil {
 		answerChars = len(reqCtx.assistantMessage.Content)
-		if answerChars > 0 && !reqCtx.assistantMessage.IsFallback {
-			outcome = types.AuditOutcomeSuccess
-		}
 	}
 	details, err := json.Marshal(map[string]interface{}{
 		"path":          path,

@@ -61,6 +61,7 @@ func TestRecordQAAuditTurnSuccess(t *testing.T) {
 	f := &fakeAudit{}
 	h := &Handler{audit: auditStub{inner: f}}
 	reqCtx := newQAReqCtx(&types.Message{Content: "报销需在 30 天内提交。"})
+	reqCtx.qaSucceeded = true
 
 	h.recordQAAuditTurn(reqCtx, qaModeNormal, time.Now().Add(-120*time.Millisecond))
 
@@ -81,7 +82,7 @@ func TestRecordQAAuditTurnSuccess(t *testing.T) {
 	assert.NotContains(t, d, "30 天内提交")
 }
 
-// 任务20/A10：失败的回合（空回答或 fallback）同样留痕，Outcome=failed。
+// 任务20/A10：失败的回合同样留痕，Outcome=failed。
 // 这是排障与异常率的关键——只记成功会让审计看起来一切正常。
 func TestRecordQAAuditTurnFailed(t *testing.T) {
 	cases := []struct {
@@ -96,12 +97,41 @@ func TestRecordQAAuditTurnFailed(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &fakeAudit{}
 			h := &Handler{audit: auditStub{inner: f}}
-			h.recordQAAuditTurn(newQAReqCtx(tc.assistant), qaModeAgent, time.Now())
+			reqCtx := newQAReqCtx(tc.assistant)
+			reqCtx.qaFailed = true
+			h.recordQAAuditTurn(reqCtx, qaModeAgent, time.Now())
 			require.Len(t, f.entries, 1)
 			assert.Equal(t, types.AuditOutcomeFailed, f.entries[0].Outcome)
 			assert.Contains(t, string(f.entries[0].Details), `"path":"agent_qa"`)
 		})
 	}
+}
+
+// 回归：失败回合的 Content 里含着错误文本，绝不能被判成 success。
+// 现场复现过的 bug：82 字符的错误串让"未配置模型"被记成一次成功问答。
+func TestRecordQAAuditTurnErrorTextIsNotSuccess(t *testing.T) {
+	f := &fakeAudit{}
+	h := &Handler{audit: auditStub{inner: f}}
+	// 与失败处理器写入 Content 的形态一致
+	reqCtx := newQAReqCtx(&types.Message{
+		Content: "no chat model ID available: no accessible knowledge base model or available models",
+	})
+	reqCtx.qaFailed = true // 失败处理器标记
+
+	h.recordQAAuditTurn(reqCtx, qaModeNormal, time.Now())
+
+	require.Len(t, f.entries, 1)
+	assert.Equal(t, types.AuditOutcomeFailed, f.entries[0].Outcome,
+		"错误文本写入 Content 后仍必须是 failed")
+}
+
+// 没有任何标记时保守地记 failed（宁可少报成功，不可虚报）。
+func TestRecordQAAuditTurnUnmarkedIsFailed(t *testing.T) {
+	f := &fakeAudit{}
+	h := &Handler{audit: auditStub{inner: f}}
+	h.recordQAAuditTurn(newQAReqCtx(&types.Message{Content: "有内容但没标记"}), qaModeNormal, time.Now())
+	require.Len(t, f.entries, 1)
+	assert.Equal(t, types.AuditOutcomeFailed, f.entries[0].Outcome)
 }
 
 // 未接入审计（nil）时必须静默跳过，不能 panic。

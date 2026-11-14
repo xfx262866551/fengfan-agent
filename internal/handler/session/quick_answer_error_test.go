@@ -27,7 +27,7 @@ func newQuickAnswerFailureHarness(
 		assistantMessage: msg,
 		releaseTurn:      func() { released = true },
 	}
-	h.registerQuickAnswerFailureHandler(streamCtx, new(bool), 1)
+	h.registerQuickAnswerFailureHandler(streamCtx, new(bool), 1, nil)
 	return streamCtx, messages, stream, &released
 }
 
@@ -94,7 +94,7 @@ func TestQuickAnswerFailureAfterCompletionIsIgnored(t *testing.T) {
 	streamCtx := &sseStreamContext{eventBus: bus, assistantMessage: msg}
 
 	handled := true
-	h.registerQuickAnswerFailureHandler(streamCtx, &handled, 1)
+	h.registerQuickAnswerFailureHandler(streamCtx, &handled, 1, nil)
 
 	require.NoError(t, bus.Emit(ctx, event.Event{
 		Type: event.EventError,
