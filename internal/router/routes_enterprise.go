@@ -16,6 +16,8 @@ type EnterpriseHandlers struct {
 	Identities     *handler.ExternalIdentityHandler
 	SessionHistory *handler.SessionHistoryHandler
 	ToolTiers      *handler.ToolTierHandler
+	// ExternalDB 外部数据源管理（阶段3）；nil 时不注册该组路由
+	ExternalDB *handler.ExternalDataSourceHandler
 }
 
 // RegisterEnterpriseRoutes 企业平台管理后台 API。
@@ -76,5 +78,23 @@ func RegisterEnterpriseRoutes(
 	// 工具分级目录（任务22 / A13）：编辑器按级展示与开关（成员可读）
 	if h.ToolTiers != nil {
 		r.GET("/tool-tiers", h.ToolTiers.Catalog)
+	}
+
+	// 外部数据源（阶段3 任务34/35 / A21）：全部 Admin 级。
+	// 能配数据源就等于能决定"公司谁可以问哪些表"，不应开放给普通成员。
+	if h.ExternalDB != nil {
+		ext := tenants.Group("/external-data-sources")
+		ext.POST("", g.Admin(), h.ExternalDB.Create)
+		ext.GET("", g.Admin(), h.ExternalDB.List)
+		ext.GET("/:ds_id", g.Admin(), h.ExternalDB.Get)
+		ext.PUT("/:ds_id", g.Admin(), h.ExternalDB.Update)
+		ext.DELETE("/:ds_id", g.Admin(), h.ExternalDB.Delete)
+		// 测试连接 + 只读校验：A21 的准入动作
+		ext.POST("/:ds_id/test", g.Admin(), h.ExternalDB.Test)
+		// 启用要求此前测试通过（service 层强制）
+		ext.POST("/:ds_id/enable", g.Admin(), h.ExternalDB.Enable)
+		ext.POST("/:ds_id/disable", g.Admin(), h.ExternalDB.Disable)
+		// Schema 探测：保留已配白名单
+		ext.POST("/:ds_id/scan", g.Admin(), h.ExternalDB.ScanSchema)
 	}
 }

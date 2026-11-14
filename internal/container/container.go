@@ -599,6 +599,12 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(func(s *service.ChatRecordingService) chatpipeline.RecordingPort {
 		return s
 	}))
+	// 外部数据源（阶段3 任务31-35）：仓储 → 服务 → handler。
+	// 服务层在未配 SYSTEM_AES_KEY 时会在创建时明确报错，而不是存明文。
+	must(container.Provide(repository.NewExternalDataSourceRepository))
+	must(container.Provide(repository.NewExternalDBSchemaRepository))
+	must(container.Provide(service.NewExternalDataSourceService))
+	must(container.Provide(handler.NewExternalDataSourceHandler))
 	// 会话级临时文件（A20）：store + docreader 解析适配 + 服务 + pipeline 上下文端口。
 	must(container.Provide(repository.NewEphemeralFileStore))
 	must(container.Provide(func(store *repository.EphemeralFileStore) service.EphemeralFileStore {

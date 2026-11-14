@@ -1,0 +1,245 @@
+package handler
+
+import (
+	"errors"
+	"net/http"
+
+	"github.com/Tencent/WeKnora/internal/application/service"
+	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/gin-gonic/gin"
+)
+
+// 外部数据源管理 API（阶段3 任务34/35）。
+//
+// 权限：全部 Admin 级（租户管理员的活）。客户 OA 凭据的增删改查不应
+// 开放给普通成员——能配数据源就等于能决定"公司谁可以问哪些表"。
+//
+// 密码处理：请求体可带 password（创建/更新时），响应体**永不包含**密码；
+// 只返回 password_set: bool。
+
+// ExternalDataSourceHandler 外部数据源管理。
+type ExternalDataSourceHandler struct {
+	svc service.ExternalDataSourceService
+}
+
+// NewExternalDataSourceHandler constructs the handler.
+func NewExternalDataSourceHandler(svc service.ExternalDataSourceService) *ExternalDataSourceHandler {
+	return &ExternalDataSourceHandler{svc: svc}
+}
+
+// externalDSCreateRequest 创建/更新请求体。
+type externalDSRequest struct {
+	Name     string `json:"name" binding:"required"`
+	Driver   string `json:"driver" binding:"required"`
+	Host     string `json:"host" binding:"required"`
+	Port     int    `json:"port" binding:"required"`
+	Database string `json:"database_name" binding:"required"`
+	Username string `json:"username" binding:"required"`
+	// Password 明文只在请求里出现；留空表示更新时不改密码。
+	Password string `json:"password"`
+	TLSMode  string `json:"tls_mode"`
+}
+
+func (r *externalDSRequest) toInput() service.CreateExternalDataSourceInput {
+	return service.CreateExternalDataSourceInput{
+		Name: r.Name, Driver: r.Driver, Host: r.Host, Port: r.Port,
+		Database: r.Database, Username: r.Username,
+		Password: r.Password, TLSMode: r.TLSMode,
+	}
+}
+
+// tenantIDFromContext 取当前租户；0 表示上下文缺失。
+//
+// 键必须用 types.TenantIDContextKey.String() —— 认证中间件就是用这个键
+// 写入 gin context 的（internal/middleware/auth_context.go）。曾误用
+// 字面量 "tenant_id"，结果所有接口都取不到租户而返回 401。
+func tenantIDFromContext(c *gin.Context) uint64 {
+	return c.GetUint64(types.TenantIDContextKey.String())
+}
+
+// externalDSID 取路径里的数据源 id。
+//
+// 参数名必须与路由注册一致（routes_enterprise.go 用的是 :ds_id）。
+// 曾用 c.Param("id") 而路由是 :ds_id —— 取到空串，导致 GET/Test/Enable
+// 全部 404，而 LIST 正常（不取路径参数），排查时很容易误判成租户问题。
+func externalDSID(c *gin.Context) string {
+	return c.Param("ds_id")
+}
+
+// Create godoc
+// @Summary 创建外部数据源
+// @Tags 企业平台-外部数据源
+// @Router /external-data-sources [post]
+func (h *ExternalDataSourceHandler) Create(c *gin.Context) {
+	tenantID := tenantIDFromContext(c)
+	if tenantID == 0 {
+		c.JSON(http.StatusUnauthorized, gin.H{"success": false, "error": "tenant required"})
+		return
+	}
+	var req externalDSRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	ds, err := h.svc.Create(c.Request.Context(), tenantID, req.toInput())
+	if err != nil {
+		writeExternalDSError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{"success": true, "data": ds.View()})
+}
+
+// List godoc
+// @Summary 列外部数据源
+// @Tags 企业平台-外部数据源
+// @Router /external-data-sources [get]
+func (h *ExternalDataSourceHandler) List(c *gin.Context) {
+	tenantID := tenantIDFromContext(c)
+	if tenantID == 0 {
+		c.JSON(http.StatusUnauthorized, gin.H{"success": false, "error": "tenant required"})
+		return
+	}
+	rows, err := h.svc.List(c.Request.Context(), tenantID)
+	if err != nil {
+		writeExternalDSError(c, err)
+		return
+	}
+	// 一律走 View：即使服务层出错也不会把密文漏出来。
+	views := make([]types.ExternalDataSourceView, 0, len(rows))
+	for _, ds := range rows {
+		views = append(views, ds.View())
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": views})
+}
+
+// Get godoc
+// @Summary 取单个外部数据源
+// @Tags 企业平台-外部数据源
+// @Router /external-data-sources/{id} [get]
+func (h *ExternalDataSourceHandler) Get(c *gin.Context) {
+	tenantID := tenantIDFromContext(c)
+	ds, err := h.svc.Get(c.Request.Context(), tenantID, externalDSID(c))
+	if err != nil {
+		writeExternalDSError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": ds.View()})
+}
+
+// Update godoc
+// @Summary 更新外部数据源
+// @Tags 企业平台-外部数据源
+// @Router /external-data-sources/{id} [put]
+func (h *ExternalDataSourceHandler) Update(c *gin.Context) {
+	tenantID := tenantIDFromContext(c)
+	var req externalDSRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	ds, err := h.svc.Update(c.Request.Context(), tenantID, externalDSID(c), req.toInput())
+	if err != nil {
+		writeExternalDSError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": ds.View()})
+}
+
+// Delete godoc
+// @Summary 删除外部数据源
+// @Tags 企业平台-外部数据源
+// @Router /external-data-sources/{id} [delete]
+func (h *ExternalDataSourceHandler) Delete(c *gin.Context) {
+	tenantID := tenantIDFromContext(c)
+	if err := h.svc.Delete(c.Request.Context(), tenantID, externalDSID(c)); err != nil {
+		writeExternalDSError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true})
+}
+
+// Test godoc
+// @Summary 测试连接并校验只读
+// @Description 建连 + 只读校验；未通过时数据源不得启用
+// @Tags 企业平台-外部数据源
+// @Router /external-data-sources/{id}/test [post]
+func (h *ExternalDataSourceHandler) Test(c *gin.Context) {
+	tenantID := tenantIDFromContext(c)
+	res, err := h.svc.Test(c.Request.Context(), tenantID, externalDSID(c))
+	if err != nil {
+		writeExternalDSError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"success":   true,
+		"read_only": res.ReadOnly,
+		"evidence":  res.Evidence,
+		"reason":    res.Reason,
+	})
+}
+
+// Enable godoc
+// @Summary 启用外部数据源
+// @Description 仅当只读校验通过时可启用
+// @Tags 企业平台-外部数据源
+// @Router /external-data-sources/{id}/enable [post]
+func (h *ExternalDataSourceHandler) Enable(c *gin.Context) {
+	tenantID := tenantIDFromContext(c)
+	if err := h.svc.Enable(c.Request.Context(), tenantID, externalDSID(c)); err != nil {
+		writeExternalDSError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true})
+}
+
+// Disable godoc
+// @Summary 停用外部数据源
+// @Tags 企业平台-外部数据源
+// @Router /external-data-sources/{id}/disable [post]
+func (h *ExternalDataSourceHandler) Disable(c *gin.Context) {
+	tenantID := tenantIDFromContext(c)
+	if err := h.svc.Disable(c.Request.Context(), tenantID, externalDSID(c)); err != nil {
+		writeExternalDSError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true})
+}
+
+// ScanSchema godoc
+// @Summary 探测 Schema
+// @Description 读取表/列结构；已配好的白名单与敏感标记不会被覆盖
+// @Tags 企业平台-外部数据源
+// @Router /external-data-sources/{id}/scan [post]
+func (h *ExternalDataSourceHandler) ScanSchema(c *gin.Context) {
+	tenantID := tenantIDFromContext(c)
+	schema, err := h.svc.ScanSchema(c.Request.Context(), tenantID, externalDSID(c))
+	if err != nil {
+		writeExternalDSError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"tables":  len(schema.Tables),
+		"columns": len(schema.Columns),
+	})
+}
+
+// writeExternalDSError 把服务层错误映射成 HTTP 状态码。
+// NotFound 不区分"不存在"与"不属于你"——防枚举。
+func writeExternalDSError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, service.ErrExternalDSNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"success": false, "error": "datasource not found"})
+	case errors.Is(err, service.ErrExternalDSInvalid):
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
+	case errors.Is(err, service.ErrExternalDBConnect):
+		// 连接失败属于"上游不可用"，502 比 500 更能表达语义；
+		// 错误文本已由连接器抹掉密码。
+		c.JSON(http.StatusBadGateway, gin.H{"success": false, "error": err.Error()})
+	case errors.Is(err, service.ErrExternalDBNotReadOnly):
+		// 可写账号：客户端错误（配置问题），不是服务端故障。
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"success": false, "error": err.Error()})
+	default:
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": "internal error"})
+	}
+}
