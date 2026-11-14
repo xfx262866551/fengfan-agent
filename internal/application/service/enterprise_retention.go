@@ -8,17 +8,20 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/runtime"
+	"github.com/Tencent/WeKnora/internal/types/interfaces"
 )
 
 // EnterpriseRetentionRunner 企业平台后台定期清理（runbook 定期任务）：
 //  1. 会话消息超 180 天清理（A15；审计表不受影响——业务与审计分离）；
-//  2. 会话级临时文件 TTL 到期清理（A20；ephemeral 为 nil 时跳过）。
+//  2. 会话级临时文件 TTL 到期清理（A20；ephemeral 为 nil 时跳过）；
+//  3. 审批授权过期翻转（A3；approved 且 expires_at 已过 → expired）。
 //
 // 结构与 AuditLogRetentionRunner 对齐：bare time.Ticker，无 cron/asynq；
 // 首轮延迟到启动后 10 分钟，避免与迁移/首批流量竞争。
 type EnterpriseRetentionRunner struct {
 	sessions  *SessionHistoryService
 	ephemeral *EphemeralFileService
+	requests  interfaces.KBAccessRequestRepository
 	interval  time.Duration
 
 	startOnce sync.Once
@@ -38,13 +41,16 @@ const (
 )
 
 // NewEnterpriseRetentionRunner constructs the runner. sessions is required;
-// ephemeral may be nil (feature disabled).
+// ephemeral and requests may be nil (features disabled).
 func NewEnterpriseRetentionRunner(
-	sessions *SessionHistoryService, ephemeral *EphemeralFileService,
+	sessions *SessionHistoryService,
+	ephemeral *EphemeralFileService,
+	requests interfaces.KBAccessRequestRepository,
 ) *EnterpriseRetentionRunner {
 	return &EnterpriseRetentionRunner{
 		sessions:  sessions,
 		ephemeral: ephemeral,
+		requests:  requests,
 		interval:  enterpriseRetentionInterval,
 		stopCh:    make(chan struct{}),
 		doneCh:    make(chan struct{}),
@@ -120,12 +126,19 @@ func (r *EnterpriseRetentionRunner) runOnce() {
 			SessionHistoryRetentionDays, deleted)
 	}
 
-	if r.ephemeral == nil {
-		return
+	if r.ephemeral != nil {
+		if deleted, err := r.ephemeral.SweepExpired(ctx); err != nil {
+			logger.Warnf(ctx, "[enterprise-retention] ephemeral files sweep failed: err=%v", err)
+		} else if deleted > 0 {
+			logger.Infof(ctx, "[enterprise-retention] ephemeral files sweep done: deleted=%d", deleted)
+		}
 	}
-	if deleted, err := r.ephemeral.SweepExpired(ctx); err != nil {
-		logger.Warnf(ctx, "[enterprise-retention] ephemeral files sweep failed: err=%v", err)
-	} else if deleted > 0 {
-		logger.Infof(ctx, "[enterprise-retention] ephemeral files sweep done: deleted=%d", deleted)
+
+	if r.requests != nil {
+		if expired, err := r.requests.ExpireSweep(ctx, time.Now()); err != nil {
+			logger.Warnf(ctx, "[enterprise-retention] access grant expiry sweep failed: err=%v", err)
+		} else if expired > 0 {
+			logger.Infof(ctx, "[enterprise-retention] access grant expiry sweep done: expired=%d", expired)
+		}
 	}
 }

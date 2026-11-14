@@ -48,7 +48,7 @@ var versionedSQLiteTables = []string{
 	"session_sandbox_assignments",
 	"sandbox_user_machines",
 	"credential_vault_items",
-	// 000053 enterprise platform (versioned 000137-000141)
+	// 000053 enterprise platform (versioned 000137-000145)
 	"external_identities",
 	"external_org_nodes",
 	"kb_access_requests",

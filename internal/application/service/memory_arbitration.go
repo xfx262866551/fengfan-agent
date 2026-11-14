@@ -37,7 +37,7 @@ func NewMemoryArbitrationService(db *gorm.DB) *MemoryArbitrationService {
 	return &MemoryArbitrationService{db: db}
 }
 
-// memoryEntry 是 external_identities 之外的扩展记忆条目（000141 迁移建表）。
+// memoryEntry 是 external_identities 之外的扩展记忆条目（000145 迁移建表）。
 // Key 是记忆的主题（如 "department"），Value 是内容。
 type memoryEntry struct {
 	ID        string    `json:"id" gorm:"type:varchar(36);primaryKey"`

@@ -11,7 +11,7 @@ import (
 
 // EphemeralFileStore 实现 service.EphemeralFileStore（A20 生产存储）。
 // 导出类型供容器做接口适配（dig 按精确类型解析）。
-// schema: migrations/versioned/000140_ephemeral_files.up.sql（ephemeral_session_files）。
+// schema: migrations/versioned/000144_ephemeral_files.up.sql（ephemeral_session_files）。
 type EphemeralFileStore struct {
 	db *gorm.DB
 }

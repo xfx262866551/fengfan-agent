@@ -64,6 +64,8 @@ type knowledgeBaseService struct {
 	// enterpriseTierGate 企业分层门（TierSpec-ZCode 阶段1；nil = 未启用，
 	// 上游既有部署与测试完全不受影响——见 design.md D1 修订三）。
 	enterpriseTierGate access.KBTierGate
+	// kbAccessGrants 跨租户审批放行判定（A3；nil = 审批不放行）。
+	kbAccessGrants KBAccessGrantChecker
 	dsRepo          interfaces.DataSourceRepository
 	syncLogRepo     interfaces.SyncLogRepository
 	dsScheduler     *datasource.Scheduler

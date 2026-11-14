@@ -48,13 +48,18 @@ func main() {
 		cfg *config.Config,
 		kbSvc interfaces.KnowledgeBaseService,
 		kbShareSvc interfaces.KBShareService,
+		tenantSvc interfaces.TenantService,
 		db *gorm.DB,
 	) error {
 		cases, err := service.LoadGoldenSet(*goldenPath)
 		if err != nil {
 			return err
 		}
-		ctx := callerContext(context.Background(), *tenantID)
+		tenant, err := tenantSvc.GetTenantByID(context.Background(), *tenantID)
+		if err != nil || tenant == nil {
+			return fmt.Errorf("load tenant %d: %w", *tenantID, err)
+		}
+		ctx := callerContext(context.Background(), tenant)
 
 		kbs, err := kbSvc.ListKnowledgeBases(ctx)
 		if err != nil {
@@ -89,10 +94,13 @@ func main() {
 	}
 }
 
-// callerContext 注入租户管理员调用者（服务层按上下文取租户/角色）。
-func callerContext(ctx context.Context, tenantID uint64) context.Context {
+// callerContext 注入租户管理员调用者与 TenantInfo（服务层按上下文取租户/角色；
+// 检索链路要求 TenantInfo，见 middleware/auth_context.go）。
+func callerContext(ctx context.Context, tenant *types.Tenant) context.Context {
+	tenantID := tenant.ID
 	ctx = context.WithValue(ctx, types.TenantIDContextKey, tenantID)
 	ctx = context.WithValue(ctx, types.UserIDContextKey, "eval-runner")
+	ctx = context.WithValue(ctx, types.TenantInfoContextKey, tenant)
 	ctx = types.WithPrincipal(ctx, types.Principal{Type: types.PrincipalWebUser, ID: "eval-runner"})
 	return types.WithCaller(ctx, types.Caller{
 		TenantID: tenantID, UserID: "eval-runner", Role: types.TenantRoleAdmin,

@@ -92,6 +92,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/infrastructure/docparser"
 	infra_web_search "github.com/Tencent/WeKnora/internal/infrastructure/web_search"
 	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/middleware"
 	"github.com/Tencent/WeKnora/internal/mcp"
 	"github.com/Tencent/WeKnora/internal/mcpserver"
 	"github.com/Tencent/WeKnora/internal/models/api"
@@ -182,6 +183,10 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// 企业平台（TierSpec-ZCode 阶段1）新增仓储
 	must(container.Provide(repository.NewEnterpriseTierMetaRepository))
 	must(container.Provide(repository.NewKBAccessRequestRepository))
+	// A3：审批授权判定暴露为中间件端口（KB 访问守卫的跨租户放行）。
+	must(container.Provide(func(repo interfaces.KBAccessRequestRepository) middleware.EnterpriseGrantChecker {
+		return repo
+	}))
 	must(container.Provide(repository.NewLLMUsageRepository))
 	must(container.Provide(repository.NewNoAnswerRecordRepository))
 	must(container.Provide(repository.NewExternalIdentityRepository))
@@ -598,10 +603,15 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(func(s *service.EphemeralFileService) chatpipeline.EphemeralContextSource {
 		return s
 	}))
-	// 留存清理 runner（A15 会话消息 180 天 + A20 临时文件 TTL，每日一次）。
+	// 留存清理 runner（A15 会话消息 180 天 + A20 临时文件 TTL + A3 授权过期，每日一次）。
 	must(container.Provide(service.NewSessionHistoryService))
 	must(container.Provide(service.NewEnterpriseRetentionRunner))
 	must(container.Invoke(startEnterpriseRetention))
+	// 审批提醒 runner（A3：24h 提醒 / 72h 升级；30 分钟一轮；通知桩待 IM 接线）。
+	must(container.Provide(func(repo interfaces.KBAccessRequestRepository) *service.KBAccssReminderRunner {
+		return service.NewKBAccssReminderRunner(repo, service.LogKBAccssNotifier{})
+	}))
+	must(container.Invoke(startKBAccessReminder))
 	must(container.Provide(chatpipeline.NewEventManager))
 	must(container.Invoke(chatpipeline.NewPluginSearch))
 	must(container.Invoke(chatpipeline.NewPluginRerank))
@@ -2383,6 +2393,18 @@ func startEnterpriseRetention(
 	runner.Start(context.Background())
 	cleaner.RegisterWithName("EnterpriseRetentionRunner", func() error {
 		runner.StopWithin(cleanupStepTimeout)
+		return nil
+	})
+}
+
+// startKBAccessReminder spins up the 30-minute approval reminder sweep
+// (A3) and registers shutdown cleanup.
+func startKBAccessReminder(
+	runner *service.KBAccssReminderRunner, cleaner interfaces.ResourceCleaner,
+) {
+	runner.Start()
+	cleaner.RegisterWithName("KBAccessReminderRunner", func() error {
+		runner.Stop()
 		return nil
 	})
 }

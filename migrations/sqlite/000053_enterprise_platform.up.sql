@@ -1,5 +1,5 @@
 -- Migration: 000053_enterprise_platform
--- Description: 企业平台基础表（SQLite 版，对应 versioned/000137-000141）：
+-- Description: 企业平台基础表（SQLite 版，对应 versioned/000137、000142-000145）：
 --   外部身份/组织、KB 层级分级、跨库审批、LLM 计量、无答案登记、
 --   企业设置单行、会话级临时文件、用户记忆条目。
 -- SQLite 方言：无 uuid_generate_v4（应用层生成）、DATETIME、无 COMMENT。

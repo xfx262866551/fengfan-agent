@@ -12,7 +12,7 @@ import (
 )
 
 // noAnswerRecordRepository implements interfaces.NoAnswerRecordRepository
-// (schema: migrations/versioned/000139_no_answer_records.up.sql).
+// (schema: migrations/versioned/000143_no_answer_records.up.sql).
 type noAnswerRecordRepository struct {
 	db *gorm.DB
 }

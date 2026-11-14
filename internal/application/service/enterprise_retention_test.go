@@ -45,7 +45,7 @@ func TestEnterpriseRetentionRunOnce(t *testing.T) {
 
 	sessions := NewSessionHistoryService(db)
 	ephemeral := NewEphemeralFileService(repository.NewEphemeralFileStore(db), echoParserForTest{})
-	runner := NewEnterpriseRetentionRunner(sessions, ephemeral)
+	runner := NewEnterpriseRetentionRunner(sessions, ephemeral, nil)
 	runner.runOnce()
 
 	var msgIDs []string
@@ -58,6 +58,6 @@ func TestEnterpriseRetentionRunOnce(t *testing.T) {
 
 // Stop 幂等；未 Start 的 runner 直接 Stop 不阻塞。
 func TestEnterpriseRetentionStopWithoutStart(t *testing.T) {
-	runner := NewEnterpriseRetentionRunner(&SessionHistoryService{}, nil)
+	runner := NewEnterpriseRetentionRunner(&SessionHistoryService{}, nil, nil)
 	assert.NotPanics(t, func() { runner.Stop() })
 }

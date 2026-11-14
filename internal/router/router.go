@@ -101,6 +101,8 @@ type RouterParams struct {
 	OperationsStatsHandler       *handler.OperationsStatsHandler
 	EphemeralFileHandler         *handler.EphemeralFileHandler
 	MemoryArbitrationHandler     *handler.MemoryArbitrationHandler
+	// EnterpriseGrants 企业审批放行判定（A3；由容器注入 kb_access_requests 仓储）。
+	EnterpriseGrants middleware.EnterpriseGrantChecker
 	HostSandbox                  service.HostSandboxManager
 	OperationDispatcher          *operations.HandlerDispatcher
 }
@@ -256,6 +258,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 			params.ChunkService,
 			params.KBShareService,
 			params.AgentShareService,
+			params.EnterpriseGrants,
 		)
 
 		// API-key gate: single authority for X-API-Key principals. Runs

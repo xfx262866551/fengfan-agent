@@ -78,6 +78,7 @@ func TestKBGuardAndHandlersShareResolution(t *testing.T) {
 				shares,
 				nil,
 				&config.Config{Tenant: &config.TenantConfig{EnableRBAC: &enabled}},
+				nil,
 			), func(c *gin.Context) {
 				_, _, effective, permission, err := kbHandler.validateAndGetKnowledgeBase(c)
 				require.NoError(t, err)
@@ -218,7 +219,7 @@ func TestKBHandlerEnforcesAccessWhenRouteRBACIsDisabled(t *testing.T) {
 	})
 	disabled := false
 	r.GET("/:id", middleware.RequireKBAccess(middleware.KBIDFromParam("id"), types.OrgRoleViewer,
-		svc, nil, nil, &config.Config{Tenant: &config.TenantConfig{EnableRBAC: &disabled}}), func(c *gin.Context) {
+		svc, nil, nil, &config.Config{Tenant: &config.TenantConfig{EnableRBAC: &disabled}}, nil), func(c *gin.Context) {
 		_, err := resolveHandlerKBAccess(c, c.Param("id"), svc, nil, nil)
 		require.Error(t, err)
 		_ = c.Error(err)

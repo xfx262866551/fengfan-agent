@@ -241,6 +241,7 @@ func runGuard(
 		shareSvc,
 		agentSvc,
 		cfgRBAC(true),
+		nil,
 	)
 	guard(c)
 	return rec, c
@@ -338,6 +339,7 @@ func TestRequireKBAccess_NoTenant_Aborts(t *testing.T) {
 		nil,
 		nil,
 		cfgRBAC(true),
+		nil,
 	)
 	guard(c)
 	require.True(t, c.IsAborted())
@@ -528,6 +530,7 @@ func TestRequireKBAccess_Forbidden_EnforcedEvenWhenRBACDisabled(t *testing.T) {
 		types.OrgRoleEditor, // would-deny
 		kbsvc, share, nil,
 		cfgRBAC(false), // enforcement off
+		nil,
 	)
 	guard(c)
 	require.True(t, c.IsAborted(), "cross-workspace access stays denied when EnableRBAC is off")
@@ -551,7 +554,8 @@ func TestRequireKBAccess_NotFound_FiresEvenWhenRBACDisabled(t *testing.T) {
 		&stubKBLookup{kbs: map[string]*types.KnowledgeBase{}},
 		nil, nil,
 		cfgRBAC(false),
-	)
+	nil,
+)
 	guard(c)
 	require.True(t, c.IsAborted(), "404 still fires with enforcement off")
 	_ = rec
@@ -570,4 +574,71 @@ func TestRequireKBAccess_InvalidAgentSourceTenantID(t *testing.T) {
 	)
 	require.True(t, c.IsAborted())
 	require.NotEmpty(t, c.Errors)
+}
+
+// stubGrantChecker 企业审批放行桩（A3）。
+type stubGrantChecker struct{ granted map[string]bool }
+
+func (s stubGrantChecker) HasApprovedGrant(_ context.Context, userID, kbID string) (bool, error) {
+	return s.granted[kbID], nil
+}
+
+// runGuardWithGrants 构造带审批放行判定的守卫并触发一次跨租户请求。
+func runGuardWithGrants(
+	t *testing.T, required types.OrgMemberRole, grants EnterpriseGrantChecker,
+) (*httptest.ResponseRecorder, *gin.Context) {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Params = gin.Params{{Key: "id", Value: "kb-shared"}}
+	req := httptest.NewRequest("GET", "/", nil)
+	ctx := context.WithValue(req.Context(), types.TenantIDContextKey, uint64(100))
+	ctx = context.WithValue(ctx, types.UserIDContextKey, "user-grant")
+	c.Request = req.WithContext(ctx)
+
+	kbsvc := &stubKBLookup{kbs: map[string]*types.KnowledgeBase{
+		"kb-shared": {ID: "kb-shared", TenantID: 200},
+	}}
+	guard := RequireKBAccess(
+		KBIDFromParam("id"),
+		required,
+		kbsvc,
+		nil, // 上游无共享
+		nil,
+		cfgRBAC(true),
+		grants,
+	)
+	guard(c)
+	return rec, c
+}
+
+// A3：有效审批授权 → viewer 读放行，且 grant 写入上下文
+func TestEnterpriseGrantAllowsViewerRead(t *testing.T) {
+	_, c := runGuardWithGrants(t, types.OrgRoleViewer,
+		stubGrantChecker{granted: map[string]bool{"kb-shared": true}})
+	require.False(t, c.IsAborted(), "approved grant must allow viewer read")
+	grant, ok := KBAccessFromContext(c)
+	require.True(t, ok)
+	require.Equal(t, uint64(200), grant.EffectiveTenantID)
+}
+
+// A3：写权限不受审批放行（仍需上游共享）
+func TestEnterpriseGrantDoesNotAllowEditorWrite(t *testing.T) {
+	_, c := runGuardWithGrants(t, types.OrgRoleEditor,
+		stubGrantChecker{granted: map[string]bool{"kb-shared": true}})
+	require.True(t, c.IsAborted(), "editor write still requires an upstream share")
+}
+
+// A3：无授权 → 维持 403
+func TestEnterpriseGrantAbsentStillDenied(t *testing.T) {
+	_, c := runGuardWithGrants(t, types.OrgRoleViewer,
+		stubGrantChecker{granted: map[string]bool{}})
+	require.True(t, c.IsAborted())
+}
+
+// A3：nil 判定器（未启用）→ 维持 403
+func TestEnterpriseGrantNilCheckerDenied(t *testing.T) {
+	_, c := runGuardWithGrants(t, types.OrgRoleViewer, nil)
+	require.True(t, c.IsAborted())
 }

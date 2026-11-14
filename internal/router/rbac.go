@@ -141,6 +141,8 @@ type rbacGuards struct {
 	chunkService      middleware.ChunkLookup
 	kbShareService    interfaces.KBShareService
 	agentShareService interfaces.AgentShareService
+	// enterpriseGrants 企业审批放行判定（A3；nil = 不放行跨租户审批授权）。
+	enterpriseGrants middleware.EnterpriseGrantChecker
 
 	// apiKeyAuthorizer is the single source of truth for which routes an
 	// X-API-Key principal may call. Routes opt in via the apiKeyGroup
@@ -163,6 +165,7 @@ func newRBACGuards(
 	chunkService interfaces.ChunkService,
 	kbShareService interfaces.KBShareService,
 	agentShareService interfaces.AgentShareService,
+	enterpriseGrants middleware.EnterpriseGrantChecker,
 ) *rbacGuards {
 	g := &rbacGuards{cfg: cfg, apiKeyAuthorizer: middleware.NewAPIKeyRouteAuthorizer()}
 	if kbHandler != nil {
@@ -187,6 +190,7 @@ func newRBACGuards(
 	g.chunkService = chunkService
 	g.kbShareService = kbShareService
 	g.agentShareService = agentShareService
+	g.enterpriseGrants = enterpriseGrants
 	return g
 }
 
@@ -562,6 +566,7 @@ func (g *rbacGuards) KBAccessRead(param string) gin.HandlerFunc {
 		g.kbShareService,
 		g.agentShareService,
 		g.cfg,
+		g.enterpriseGrants,
 	)
 }
 
@@ -576,6 +581,7 @@ func (g *rbacGuards) KBAccessWrite(param string) gin.HandlerFunc {
 		g.kbShareService,
 		g.agentShareService,
 		g.cfg,
+		g.enterpriseGrants,
 	)
 }
 
@@ -591,6 +597,7 @@ func (g *rbacGuards) KBAccessReadFromKnowledgeIDParam(param string) gin.HandlerF
 		g.kbShareService,
 		g.agentShareService,
 		g.cfg,
+		g.enterpriseGrants,
 	)
 }
 
@@ -604,6 +611,7 @@ func (g *rbacGuards) KBAccessWriteFromKnowledgeIDParam(param string) gin.Handler
 		g.kbShareService,
 		g.agentShareService,
 		g.cfg,
+		g.enterpriseGrants,
 	)
 }
 
@@ -618,6 +626,7 @@ func (g *rbacGuards) KBAccessReadFromChunkIDParam(param string) gin.HandlerFunc 
 		g.kbShareService,
 		g.agentShareService,
 		g.cfg,
+		g.enterpriseGrants,
 	)
 }
 
@@ -632,5 +641,6 @@ func (g *rbacGuards) KBAccessWriteFromChunkIDParam(param string) gin.HandlerFunc
 		g.kbShareService,
 		g.agentShareService,
 		g.cfg,
+		g.enterpriseGrants,
 	)
 }

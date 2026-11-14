@@ -3,8 +3,10 @@ package service
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/application/access"
+	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -147,4 +149,71 @@ func TestNilGateSkipsTierChecks(t *testing.T) {
 	// nil 门时 authorizeKBAccessWithTiers 只执行上游授权（kbShareService 为 nil 时不崩）
 	err := svc.authorizeKBAccessWithTiers(context.Background(), nil)
 	require.NoError(t, err)
+}
+
+// A3 放行面：审批授权适配器（全部库需有有效授权；过期/待审不算）
+func TestKBAccessGrantAdapter(t *testing.T) {
+	db := newTierGateDB(t, true)
+	repo := repository.NewKBAccessRequestRepository(db)
+	now := time.Now()
+	// 有效授权
+	require.NoError(t, db.Create(&types.KBAccessRequest{
+		ID: "r1", KnowledgeBaseID: "kb-dept", RequesterUserID: "user-1",
+		RequesterTenantID: 200, OwnerTenantID: 100,
+		Status: string(types.KBAccessRequestApproved), ReviewedBy: "admin",
+	}).Error)
+	// 过期授权
+	expired := now.Add(-time.Hour)
+	require.NoError(t, db.Create(&types.KBAccessRequest{
+		ID: "r2", KnowledgeBaseID: "kb-sens", RequesterUserID: "user-1",
+		RequesterTenantID: 200, OwnerTenantID: 100,
+		Status: string(types.KBAccessRequestApproved), ReviewedBy: "admin",
+		ExpiresAt: &expired,
+	}).Error)
+	// 待审
+	require.NoError(t, db.Create(&types.KBAccessRequest{
+		ID: "r3", KnowledgeBaseID: "kb-pers", RequesterUserID: "user-1",
+		RequesterTenantID: 200, OwnerTenantID: 100,
+		Status: string(types.KBAccessRequestPending),
+	}).Error)
+
+	checker := &kbAccessGrantAdapter{repo: repo}
+	ok, err := checker.AllGranted(context.Background(), "user-1", []string{"kb-dept"})
+	require.NoError(t, err)
+	assert.True(t, ok)
+
+	ok, err = checker.AllGranted(context.Background(), "user-1", []string{"kb-dept", "kb-sens"})
+	require.NoError(t, err)
+	assert.False(t, ok, "expired grant must not pass")
+
+	ok, err = checker.AllGranted(context.Background(), "user-1", []string{"kb-pers"})
+	require.NoError(t, err)
+	assert.False(t, ok, "pending request must not pass")
+
+	ok, err = checker.AllGranted(context.Background(), "user-2", []string{"kb-dept"})
+	require.NoError(t, err)
+	assert.False(t, ok, "other user must not pass")
+}
+
+// A3：allKBsGranted 用调用者身份查询；nil checker / 空身份一律 false
+func TestAllKBsGrantedFailClosed(t *testing.T) {
+	kbs := []*types.KnowledgeBase{{ID: "kb-dept", TenantID: 100}}
+	ctx := types.WithCaller(context.Background(),
+		types.Caller{TenantID: 200, UserID: "user-1"})
+
+	svc := &knowledgeBaseService{}
+	assert.False(t, svc.allKBsGranted(ctx, kbs), "nil checker must fail closed")
+
+	svc.kbAccessGrants = fakeGrantChecker{granted: true}
+	assert.True(t, svc.allKBsGranted(ctx, kbs))
+	assert.False(t, svc.allKBsGranted(context.Background(), kbs),
+		"missing caller identity must fail closed")
+}
+
+type fakeGrantChecker struct{ granted bool }
+
+func (f fakeGrantChecker) AllGranted(
+	context.Context, string, []string,
+) (bool, error) {
+	return f.granted, nil
 }

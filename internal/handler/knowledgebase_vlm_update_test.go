@@ -78,7 +78,8 @@ func TestUpdateKnowledgeBaseVLMConfigRequiresSettingsAccess(t *testing.T) {
 			r.PUT("/:id", middleware.RequireKBAccess(
 				middleware.KBIDFromParam("id"), types.OrgRoleEditor, svc, shares, nil,
 				&config.Config{Tenant: &config.TenantConfig{EnableRBAC: &enabled}},
-			), h.UpdateKnowledgeBase)
+			nil,
+		), h.UpdateKnowledgeBase)
 
 			w := httptest.NewRecorder()
 			req := httptest.NewRequest(http.MethodPut, "/kb-1", strings.NewReader(tc.body))

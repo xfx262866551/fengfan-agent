@@ -36,6 +36,17 @@ func (a *tierAgreementGateAdapter) EnterpriseAgreementSigned() bool {
 	return signed
 }
 
+// KBAccessGrantChecker 判断调用者是否持有这些 KB 的有效审批授权（A3 放行面）。
+// 由 kb_access_requests 的 HasApprovedGrant 实现（含过期判定）。
+type KBAccessGrantChecker interface {
+	AllGranted(ctx context.Context, userID string, kbIDs []string) (bool, error)
+}
+
+// SetKBAccessGrantChecker 注入审批放行判定（nil = 审批不放行，仅保留共享语义）。
+func (s *knowledgeBaseService) SetKBAccessGrantChecker(checker KBAccessGrantChecker) {
+	s.kbAccessGrants = checker
+}
+
 // SetEnterpriseTierGate 注入企业分层门（nil = 未启用，向后兼容：
 // 上游既有测试与部署不设门即完全跳过层级判定）。
 // 由容器装配时调用（container.go / 见 design.md D1 修订三）。
@@ -43,8 +54,32 @@ func (s *knowledgeBaseService) SetEnterpriseTierGate(gate access.KBTierGate) {
 	s.enterpriseTierGate = gate
 }
 
+// kbAccessGrantAdapter 适配 repository.HasApprovedGrant 到放行端口。
+type kbAccessGrantAdapter struct {
+	repo interfaces.KBAccessRequestRepository
+}
+
+func (a *kbAccessGrantAdapter) AllGranted(
+	ctx context.Context, userID string, kbIDs []string,
+) (bool, error) {
+	if a == nil || a.repo == nil || userID == "" || len(kbIDs) == 0 {
+		return false, nil
+	}
+	for _, kbID := range kbIDs {
+		granted, err := a.repo.HasApprovedGrant(ctx, userID, kbID)
+		if err != nil {
+			return false, err
+		}
+		if !granted {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 // WireEnterpriseTierGate 是容器装配入口：构造真实分层门（db 元数据查询 +
-// 协议开关 + 共享判定）并注入 knowledgeBaseService。由 container.Invoke 调用。
+// 协议开关 + 共享判定）并注入 knowledgeBaseService；同时注入审批放行判定
+// （A3：批准后的跨租户读取在检索入口生效）。由 container.Invoke 调用。
 // kbShareService 为 nil 时门不生效（向后兼容）。
 func WireEnterpriseTierGate(
 	svc interfaces.KnowledgeBaseService,
@@ -59,36 +94,48 @@ func WireEnterpriseTierGate(
 		return
 	}
 	metaRepo := repository.NewEnterpriseTierMetaRepository(db)
+	requestsRepo := repository.NewKBAccessRequestRepository(db)
+	kbs.SetKBAccessGrantChecker(&kbAccessGrantAdapter{repo: requestsRepo})
 	gates := access.EnterpriseGates{
 		Meta: &tierMetaLookupAdapter{repo: metaRepo},
 		ShareReadable: func(ctx context.Context, kbID string, kbTenantID uint64, required types.OrgMemberRole) (bool, error) {
-			// 同租户 → 放行（ResolveKB 的 Admin 捷径语义）
 			caller := types.CallerFromContext(ctx)
+			// 同租户 → 放行（ResolveKB 的 Admin 捷径语义）
 			if caller.TenantID == kbTenantID {
 				return true, nil
 			}
 			// 跨租户 → 走 kb_shares 组织共享判定（NotFound = 无权限）
 			if err := access.AuthorizeKBAccess(ctx, kbShareService,
-				[]*types.KnowledgeBase{{ID: kbID, TenantID: kbTenantID}}); err != nil {
-				return false, nil
+				[]*types.KnowledgeBase{{ID: kbID, TenantID: kbTenantID}}); err == nil {
+				return true, nil
 			}
-			return true, nil
+			// A3：已批准的跨租户读取授权（含过期判定）同样放行
+			if caller.UserID != "" {
+				if granted, gErr := requestsRepo.HasApprovedGrant(ctx, caller.UserID, kbID); gErr == nil && granted {
+					return true, nil
+				}
+			}
+			return false, nil
 		},
 		Agreement: &tierAgreementGateAdapter{repo: metaRepo},
 	}
 	kbs.SetEnterpriseTierGate(gates)
 }
 
-// authorizeKBAccessWithTiers = authorizeKBAccess + 企业分层判定。
-// 先跑上游共享/组织授权，再过层级与敏感库门：被拦的库返回 NotFound，
-// 沿用 AuthorizeKBAccess 的防枚举语义（不泄露库的存在性）——A2/A4 红线。
-// 出错（元数据查询失败等）按内部错误处理，绝不放行（fail-closed）。
+// authorizeKBAccessWithTiers = authorizeKBAccess + 企业审批放行 + 分层判定。
+// 上游共享/组织授权失败时，若调用者持有全部目标库的有效审批授权（A3，
+// HasApprovedGrant 含过期判定）则放行到分层判定；随后再过层级与敏感库门。
+// 被拦的库返回 NotFound，沿用 AuthorizeKBAccess 的防枚举语义（不泄露库的
+// 存在性）——A2/A4 红线。出错（元数据查询失败等）按内部错误处理，
+// 绝不放行（fail-closed）。
 func (s *knowledgeBaseService) authorizeKBAccessWithTiers(
 	ctx context.Context,
 	kbs []*types.KnowledgeBase,
 ) error {
 	if err := s.authorizeKBAccess(ctx, kbs); err != nil {
-		return err
+		if !s.allKBsGranted(ctx, kbs) {
+			return err
+		}
 	}
 	if s.enterpriseTierGate == nil {
 		return nil
@@ -104,4 +151,27 @@ func (s *knowledgeBaseService) authorizeKBAccessWithTiers(
 		}
 	}
 	return nil
+}
+
+// allKBsGranted 检查调用者是否对全部目标库持有有效审批授权（A3 放行）。
+// 无 checker、无调用者身份或查询出错时一律 false（fail-closed）。
+func (s *knowledgeBaseService) allKBsGranted(
+	ctx context.Context, kbs []*types.KnowledgeBase,
+) bool {
+	if s.kbAccessGrants == nil {
+		return false
+	}
+	caller := types.CallerFromContext(ctx)
+	if caller.UserID == "" {
+		return false
+	}
+	ids := make([]string, 0, len(kbs))
+	for _, kb := range kbs {
+		ids = append(ids, kb.ID)
+	}
+	granted, err := s.kbAccessGrants.AllGranted(ctx, caller.UserID, ids)
+	if err != nil {
+		return false
+	}
+	return granted
 }

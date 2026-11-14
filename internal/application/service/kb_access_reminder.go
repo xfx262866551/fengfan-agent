@@ -26,6 +26,21 @@ const (
 // 30 分钟一轮足以保证 24h/72h 阈值误差在半小时内。
 const reminderSweepInterval = 30 * time.Minute
 
+// LogKBAccssNotifier 是通知端口的日志实现：M2 渠道推送（钉钉/飞书/企微）
+// 尚未接入企业应用权限时，只记日志并视为已推送（防重标记照常写入）。
+// 生产接入 IM 推送后替换此实现即可，runner 无需改动。
+type LogKBAccssNotifier struct{}
+
+// NotifyKBAccssReminder records the reminder at INFO level.
+func (LogKBAccssNotifier) NotifyKBAccssReminder(
+	ctx context.Context, req *types.KBAccessRequest, level string,
+) error {
+	logger.Infof(ctx,
+		"[kb-access-reminder] request=%s kb=%s requester=%s level=%s (IM 推送待接线)",
+		req.ID, req.KnowledgeBaseID, req.RequesterUserID, level)
+	return nil
+}
+
 // KBAccssReminderRunner sweeps pending KB access requests and pushes the
 // 24h reminder / 72h escalation via KBAccssNotifier (渠道推送在 M2 接线，
 // 本 Runner 只负责判定与防重)。模式对齐 AuditLogRetentionRunner：

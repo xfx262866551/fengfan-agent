@@ -13,7 +13,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// ephemeralFileStore sqlite 实现（AutoMigrate 建表，与 000140 一致）。
+// ephemeralFileStore sqlite 实现（AutoMigrate 建表，与 000144 一致）。
 type ephemeralFileStore struct{ db *gorm.DB }
 
 func (s *ephemeralFileStore) Create(ctx context.Context, file *types.EphemeralSessionFile) error {

@@ -155,6 +155,46 @@ func isResourceNotFound(err error) bool {
 		stderrors.Is(err, ErrResourceNotFound)
 }
 
+// EnterpriseGrantChecker reports whether the caller holds a valid approved
+// cross-tenant grant for the KB (A3: 跨部门读取走审批). Implemented by
+// interfaces.KBAccessRequestRepository.HasApprovedGrant (expiry-aware);
+// nil disables the enterprise fallback entirely.
+type EnterpriseGrantChecker interface {
+	HasApprovedGrant(ctx context.Context, userID string, kbID string) (bool, error)
+}
+
+// enterpriseViewerGrant 在常规授权拒绝后，检查调用者是否持有该 KB 的有效
+// 审批授权（A3）。仅 viewer 读权限可放行；写权限或查询出错一律 nil（fail-closed）。
+func enterpriseViewerGrant(
+	ctx context.Context, kbID string, required types.OrgMemberRole,
+	kbService KBLookup, grants EnterpriseGrantChecker,
+) *KBAccess {
+	if grants == nil || required != types.OrgRoleViewer {
+		return nil
+	}
+	caller := types.CallerFromContext(ctx)
+	if caller.UserID == "" {
+		return nil
+	}
+	ok, err := grants.HasApprovedGrant(ctx, caller.UserID, kbID)
+	if err != nil || !ok {
+		return nil
+	}
+	kb, err := kbService.GetKnowledgeBaseByID(ctx, kbID)
+	if err != nil || kb == nil {
+		return nil
+	}
+	logger.Infof(ctx,
+		"[kb_access] enterprise grant accepted: user=%s kb=%s tenant=%d",
+		caller.UserID, kbID, kb.TenantID)
+	return &KBAccess{
+		KnowledgeBase:     kb,
+		Caller:            caller,
+		EffectiveTenantID: kb.TenantID,
+		Permission:        types.OrgRoleViewer,
+	}
+}
+
 // RequireKBAccess returns a gin.HandlerFunc that resolves KB access
 // (own / org-shared / via shared agent), enforces the minimum required
 // org-level permission, and on success stores the result under
@@ -188,6 +228,7 @@ func RequireKBAccess(
 	kbShareService interfaces.KBShareService,
 	agentShareService interfaces.AgentShareService,
 	cfg *config.Config,
+	enterpriseGrants EnterpriseGrantChecker,
 ) gin.HandlerFunc {
 	warnOnNilConfig(cfg)
 	return func(c *gin.Context) {
@@ -216,6 +257,13 @@ func RequireKBAccess(
 			c.Abort()
 			return
 		case stderrors.Is(err, access.ErrForbidden):
+			// A3 企业审批放行：只对读权限生效（viewer）；写权限仍需上游共享。
+			if grant := enterpriseViewerGrant(ctx, kbID, requiredPermission, kbService, enterpriseGrants); grant != nil {
+				c.Set(KBAccessContextKey, grant)
+				c.Request = c.Request.WithContext(grant.Context(ctx))
+				c.Next()
+				return
+			}
 			_ = c.Error(apperrors.NewForbiddenError("Permission denied to access this knowledge base"))
 			c.Abort()
 			return

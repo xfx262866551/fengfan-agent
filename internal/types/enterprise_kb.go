@@ -164,10 +164,12 @@ type KBAccessRequest struct {
 	ReviewedAt       *time.Time `json:"reviewed_at"`
 	ReviewMessage    string    `json:"review_message"     gorm:"type:text"`
 	ExpiresAt        *time.Time `json:"expires_at"`
-	// 提醒状态（000138）：24h 未处理提醒与 72h 升级提醒各发一次，
-	// 由 sweep job 写时间戳防重复；NULL = 未发。
-	Remind24hSentAt   *time.Time `json:"remind_24h_sent_at"`
-	Escalate72hSentAt *time.Time `json:"escalate_72h_sent_at"`
+	// 提醒状态（000138 kb_access_reminders / 000137 企业迁移）：24h 未处理提醒
+	// 与 72h 升级提醒各发一次，由 sweep job 写时间戳防重复；NULL = 未发。
+	// 显式列名：GORM 默认蛇形会把 24h 折成 "24h"（remind24h_sent_at），与迁移
+	// 的 remind_24h_sent_at 不一致——部署演练中发现，以显式 tag 钉死。
+	Remind24hSentAt   *time.Time `json:"remind_24h_sent_at"   gorm:"column:remind_24h_sent_at"`
+	Escalate72hSentAt *time.Time `json:"escalate_72h_sent_at" gorm:"column:escalate_72h_sent_at"`
 	CreatedAt         time.Time  `json:"created_at"`
 	UpdatedAt         time.Time  `json:"updated_at"`
 }
