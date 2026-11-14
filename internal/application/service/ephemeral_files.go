@@ -14,7 +14,10 @@ import (
 // EphemeralFileStore 临时文件存储端口（实现见 repository）。
 type EphemeralFileStore interface {
 	Create(ctx context.Context, file *types.EphemeralSessionFile) error
-	ListBySession(ctx context.Context, sessionID string) ([]*types.EphemeralSessionFile, error)
+	// ListBySession 按租户+会话查询（pipeline 上下文注入用）。
+	ListBySession(ctx context.Context, tenantID uint64, sessionID string) ([]*types.EphemeralSessionFile, error)
+	// ListBySessionForUser 按租户+用户+会话查询（API 展示用）。
+	ListBySessionForUser(ctx context.Context, tenantID uint64, userID, sessionID string) ([]*types.EphemeralSessionFile, error)
 	MarkParsed(ctx context.Context, id string, contentText string) error
 	SweepExpired(ctx context.Context, now time.Time) (int64, error)
 }
@@ -77,15 +80,22 @@ func (s *EphemeralFileService) Upload(
 	return file, nil
 }
 
-// ListBySession 返回会话内所有临时文件（前端展示 + 引用标注）。
-func (s *EphemeralFileService) ListBySession(ctx context.Context, sessionID string) ([]*types.EphemeralSessionFile, error) {
-	return s.store.ListBySession(ctx, sessionID)
+// ListBySession 返回会话内**本人**的临时文件（前端展示 + 引用标注）。
+// userID 必填：会话 id 单独不足以读取他人上传内容（跨用户/跨租户隔离）。
+func (s *EphemeralFileService) ListBySession(
+	ctx context.Context, tenantID uint64, userID, sessionID string,
+) ([]*types.EphemeralSessionFile, error) {
+	return s.store.ListBySessionForUser(ctx, tenantID, userID, sessionID)
 }
 
 // BuildContextBlock 把会话内所有已解析文件拼成上下文块（chat pipeline 调用），
 // 每个文件标注「临时会话文件」来源（A20 判定面）。
-func (s *EphemeralFileService) BuildContextBlock(ctx context.Context, sessionID string) (string, error) {
-	files, err := s.store.ListBySession(ctx, sessionID)
+// 作用域为该会话所属租户：pipeline 内没有终端用户身份，但仍必须按租户隔离，
+// 否则一个已知 session id 就能把别家租户的文件注入到本次回答里。
+func (s *EphemeralFileService) BuildContextBlock(
+	ctx context.Context, tenantID uint64, sessionID string,
+) (string, error) {
+	files, err := s.store.ListBySession(ctx, tenantID, sessionID)
 	if err != nil {
 		return "", err
 	}

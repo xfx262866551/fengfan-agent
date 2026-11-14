@@ -16,7 +16,7 @@ import (
 // EphemeralContextSource 提供会话级临时文件的上下文块（A20）。
 // 由 service.EphemeralFileService 实现；nil = 未启用（向后兼容）。
 type EphemeralContextSource interface {
-	BuildContextBlock(ctx context.Context, sessionID string) (string, error)
+	BuildContextBlock(ctx context.Context, tenantID uint64, sessionID string) (string, error)
 }
 
 // PluginIntoChatMessage handles the transformation of search results into chat messages
@@ -243,7 +243,7 @@ func (p *PluginIntoChatMessage) appendEphemeralContext(
 	if p.ephemeral == nil || chatManage.SessionID == "" {
 		return userContent
 	}
-	block, err := p.ephemeral.BuildContextBlock(ctx, chatManage.SessionID)
+	block, err := p.ephemeral.BuildContextBlock(ctx, chatManage.TenantID, chatManage.SessionID)
 	if err != nil {
 		pipelineWarn(ctx, "IntoChatMessage", "ephemeral_context_failed", map[string]interface{}{
 			"session_id": chatManage.SessionID,

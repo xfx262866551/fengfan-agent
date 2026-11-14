@@ -32,14 +32,34 @@ func (s *EphemeralFileStore) Create(ctx context.Context, file *types.EphemeralSe
 	return s.db.WithContext(ctx).Create(file).Error
 }
 
-// ListBySession returns one session's files, newest first. Rows stay scoped by
-// session; callers additionally enforce tenant/user scoping where required.
+// ListBySession returns one session's files, newest first.
+// tenantID scopes the read: a session id alone must never be enough to read
+// another workspace's uploaded content (A20 / cross-tenant isolation).
 func (s *EphemeralFileStore) ListBySession(
-	ctx context.Context, sessionID string,
+	ctx context.Context, tenantID uint64, sessionID string,
 ) ([]*types.EphemeralSessionFile, error) {
+	if tenantID == 0 || sessionID == "" {
+		return nil, nil
+	}
 	var rows []*types.EphemeralSessionFile
 	err := s.db.WithContext(ctx).
-		Where("session_id = ?", sessionID).
+		Where("tenant_id = ? AND session_id = ?", tenantID, sessionID).
+		Order("created_at DESC").
+		Find(&rows).Error
+	return rows, err
+}
+
+// ListBySessionForUser is ListBySession additionally scoped to one user —
+// the API path (a member may use the session but only see their own uploads).
+func (s *EphemeralFileStore) ListBySessionForUser(
+	ctx context.Context, tenantID uint64, userID, sessionID string,
+) ([]*types.EphemeralSessionFile, error) {
+	if tenantID == 0 || userID == "" || sessionID == "" {
+		return nil, nil
+	}
+	var rows []*types.EphemeralSessionFile
+	err := s.db.WithContext(ctx).
+		Where("tenant_id = ? AND user_id = ? AND session_id = ?", tenantID, userID, sessionID).
 		Order("created_at DESC").
 		Find(&rows).Error
 	return rows, err

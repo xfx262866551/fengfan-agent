@@ -174,7 +174,9 @@ type fakeEphemeralSource struct {
 	err   error
 }
 
-func (f fakeEphemeralSource) BuildContextBlock(_ context.Context, _ string) (string, error) {
+func (f fakeEphemeralSource) BuildContextBlock(
+	_ context.Context, _ uint64, _ string,
+) (string, error) {
 	return f.block, f.err
 }
 

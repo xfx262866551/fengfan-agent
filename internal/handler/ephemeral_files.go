@@ -78,7 +78,8 @@ func (h *EphemeralFileHandler) Upload(c *gin.Context) {
 // @Success      200 {object} map[string]any
 // @Router       /tenants/{id}/sessions/{session_id}/files [get]
 func (h *EphemeralFileHandler) List(c *gin.Context) {
-	files, err := h.svc.ListBySession(c.Request.Context(), c.Param("session_id"))
+	caller := callerFromContext(c)
+	files, err := h.svc.ListBySession(c.Request.Context(), caller.TenantID, caller.UserID, c.Param("session_id"))
 	if err != nil {
 		c.JSON(500, apperrors.NewInternalServerError("failed to list session files"))
 		return

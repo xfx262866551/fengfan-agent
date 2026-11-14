@@ -32,13 +32,13 @@ func TestEphemeralCreateListMarkParsed(t *testing.T) {
 	}
 	require.NoError(t, s.Create(ctx, file))
 
-	rows, err := s.ListBySession(ctx, "sess-1")
+	rows, err := s.ListBySession(ctx, 100, "sess-1")
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	assert.Equal(t, types.EphemeralParsePending, rows[0].ParseStatus)
 
 	require.NoError(t, s.MarkParsed(ctx, "f-1", "付款周期 30 天"))
-	rows, err = s.ListBySession(ctx, "sess-1")
+	rows, err = s.ListBySession(ctx, 100, "sess-1")
 	require.NoError(t, err)
 	assert.Equal(t, types.EphemeralParseParsed, rows[0].ParseStatus)
 	assert.Equal(t, "付款周期 30 天", rows[0].ContentText)
@@ -68,7 +68,7 @@ func TestEphemeralSweepExpired(t *testing.T) {
 	deleted, err := s.SweepExpired(ctx, now)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), deleted)
-	rows, err := s.ListBySession(ctx, "s1")
+	rows, err := s.ListBySession(ctx, 1, "s1")
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	assert.Equal(t, "live", rows[0].ID)
@@ -84,7 +84,7 @@ func TestEphemeralListIsSessionScoped(t *testing.T) {
 	require.NoError(t, s.Create(ctx, &types.EphemeralSessionFile{
 		ID: "b", TenantID: 1, UserID: "u", SessionID: "s2", ExpiresAt: time.Now().Add(time.Hour),
 	}))
-	rows, err := s.ListBySession(ctx, "s1")
+	rows, err := s.ListBySession(ctx, 1, "s1")
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	assert.Equal(t, "a", rows[0].ID)
