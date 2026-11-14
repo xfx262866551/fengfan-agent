@@ -59,12 +59,21 @@ func newEnterpriseHarness(t *testing.T) *enterpriseHarness {
 	ephemeral := service.NewEphemeralFileService(
 		repository.NewEphemeralFileStore(db), echoTextParser{})
 	files := handler.NewEphemeralFileHandler(ephemeral)
+	mem := handler.NewMemoryArbitrationHandler(service.NewMemoryArbitrationService(db))
+	// user_memory_entries 的模型未导出（service 包私有），按 000141 建表
+	require.NoError(t, db.Exec(`CREATE TABLE IF NOT EXISTS user_memory_entries (
+		id VARCHAR(36) PRIMARY KEY, user_id VARCHAR(36) NOT NULL,
+		key VARCHAR(128) NOT NULL, value TEXT NOT NULL,
+		source VARCHAR(32) NOT NULL DEFAULT 'conversation',
+		confirmed BOOLEAN NOT NULL DEFAULT 0,
+		created_at DATETIME, updated_at DATETIME, deleted_at DATETIME
+	)`).Error)
 	r := gin.New()
 	r.Use(middleware.ErrorHandler(), middleware.AuditServiceProvider(auditService))
 	cfg := &config.Config{Tenant: &config.TenantConfig{}}
 	g := &rbacGuards{cfg: cfg, apiKeyAuthorizer: middleware.NewAPIKeyRouteAuthorizer()}
 	api := r.Group("/api/v1", g.apiKeyAuthorizer.Middleware())
-	RegisterEnterpriseRoutes(api, handler.NewKBTierAdminHandler(svc), stats, files, g)
+	RegisterEnterpriseRoutes(api, handler.NewKBTierAdminHandler(svc), stats, files, mem, g)
 	return &enterpriseHarness{db: db, r: r, audit: audit}
 }
 
@@ -157,7 +166,31 @@ func (echoTextParser) ParseText(
 	return "parsed:" + string(raw), nil
 }
 
-// A20 集成：临时文件上传→解析→列表；正文不进知识库（只落 ephemeral_session_files）。
+// A14 集成：记忆写入→冲突 409→确认覆盖→列表→删除。
+func TestMemoryArbitrationFlow(t *testing.T) {
+	h := newEnterpriseHarness(t)
+	caller := enterpriseCtx(t, 100, "user-1", types.TenantRoleContributor)
+
+	// 首次写入（无冲突）
+	h.do(caller, t, "PUT", "/tenants/100/memories/dept",
+		`{"value":"我在研发部"}`, 200)
+	// 同值重放（无冲突）
+	h.do(caller, t, "PUT", "/tenants/100/memories/dept",
+		`{"value":"我在研发部"}`, 200)
+	// 不同值未确认 → 409 + 冲突详情
+	w := h.do(caller, t, "PUT", "/tenants/100/memories/dept",
+		`{"value":"我调到市场部了"}`, 409)
+	assert.Contains(t, w.Body.String(), `"conflict"`)
+	// 确认后覆盖 → 200
+	h.do(caller, t, "PUT", "/tenants/100/memories/dept",
+		`{"value":"我调到市场部了","confirmed":true}`, 200)
+	w2 := h.do(caller, t, "GET", "/tenants/100/memories", "", 200)
+	assert.Contains(t, w2.Body.String(), "我调到市场部了")
+	// 删除后不可见
+	h.do(caller, t, "DELETE", "/tenants/100/memories/dept", "", 200)
+	w3 := h.do(caller, t, "GET", "/tenants/100/memories", "", 200)
+	assert.NotContains(t, w3.Body.String(), "我调到市场部了")
+}
 func TestEphemeralFileUploadAndList(t *testing.T) {
 	h := newEnterpriseHarness(t)
 	caller := enterpriseCtx(t, 100, "user-1", types.TenantRoleContributor)

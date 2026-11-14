@@ -63,7 +63,10 @@ func LoadGoldenSet(path string) ([]EvalCase, error) {
 	return cases, nil
 }
 
-// RunEval 对评测集逐条跑检索并判定可溯源。
+// RunEval 对评测集逐条跑检索并判定：
+//  1. 每条引用可溯源（A8：100%）；
+//  2. 期望库命中：citations 中至少一条来自 expected_kb_ids（未配置则跳过）；
+//  3. 关键短语命中：引用正文中至少出现 expected_key_phrases 的一个（未配置则跳过）。
 func (p *EvalPipeline) RunEval(
 	ctx context.Context, tenantID uint64, cases []EvalCase,
 ) *EvalReport {
@@ -79,20 +82,55 @@ func (p *EvalPipeline) RunEval(
 		traceReport := p.TraceChecker.CheckTraceability(ctx, citations)
 		result.Traceable = traceReport.Traceable == traceReport.Total
 		result.Untraceable = traceReport.Untraceable
-		// 关键词命中检查
-		missed := []string{}
-		_ = citations // searchutil content check goes here in production
-		for _, phrase := range ec.ExpectedKeyPhrases {
-			_ = phrase
+
+		var details []string
+		// 期望库命中（至少一条引用来自期望集合）
+		if len(ec.ExpectedKBIDs) > 0 {
+			want := make(map[string]bool, len(ec.ExpectedKBIDs))
+			for _, id := range ec.ExpectedKBIDs {
+				want[id] = true
+			}
+			hit := false
+			for _, c := range citations {
+				if want[c.KnowledgeBaseID] {
+					hit = true
+					break
+				}
+			}
+			if !hit {
+				details = append(details, fmt.Sprintf("expected KB not hit: %v", ec.ExpectedKBIDs))
+			}
 		}
-		if len(missed) > 0 {
-			result.Detail = fmt.Sprintf("missing phrases: %s", strings.Join(missed, ", "))
+		// 关键短语命中（引用正文至少包含一个）
+		if len(ec.ExpectedKeyPhrases) > 0 {
+			var corpus strings.Builder
+			for _, c := range citations {
+				corpus.WriteString(c.Content)
+				corpus.WriteString("\n")
+			}
+			hit := false
+			for _, phrase := range ec.ExpectedKeyPhrases {
+				if phrase != "" && strings.Contains(corpus.String(), phrase) {
+					hit = true
+					break
+				}
+			}
+			if !hit {
+				details = append(details, fmt.Sprintf("missing phrases: %v", ec.ExpectedKeyPhrases))
+			}
 		}
-		result.Passed = result.Traceable && len(missed) == 0
+		if !result.Traceable {
+			details = append(details, fmt.Sprintf("untraceable: %v", traceReport.Untraceable))
+		}
+		result.Passed = result.Traceable && len(details) == 0
+		result.Detail = strings.Join(details, "; ")
 		if result.Passed {
 			report.Passed++
 		} else {
 			report.Failed++
+		}
+		if result.Traceable {
+			report.Traceable++
 		}
 		report.Results = append(report.Results, result)
 	}

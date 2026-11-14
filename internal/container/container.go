@@ -836,6 +836,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(handler.NewKBTierAdminHandler))
 	must(container.Provide(handler.NewOperationsStatsHandler))
 	must(container.Provide(handler.NewEphemeralFileHandler))
+	must(container.Provide(handler.NewMemoryArbitrationHandler))
 
 	// Data source handler
 	must(container.Provide(handler.NewDataSourceHandler))

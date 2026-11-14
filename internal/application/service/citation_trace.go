@@ -4,7 +4,10 @@ import (
 	"context"
 
 	"github.com/Tencent/WeKnora/internal/application/access"
+	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"gorm.io/gorm"
 )
 
 // CitationRef 是一条引用的库来源（前端引用卡片的溯源字段）。
@@ -12,6 +15,8 @@ type CitationRef struct {
 	ChunkID         string `json:"chunk_id"`
 	KnowledgeBaseID string `json:"knowledge_base_id"`
 	KnowledgeBaseName string `json:"knowledge_base_name,omitempty"`
+	// Content 引用片段正文（黄金集关键词判定用；前端不渲染）。
+	Content string `json:"-"`
 	// KnowledgeBaseTenantID 该库所属租户（溯源判定用；前端不渲染）。
 	KnowledgeBaseTenantID uint64 `json:"-"`
 }
@@ -80,4 +85,29 @@ func (s staticMetaLookup) GetKBTierMeta(
 		return access.KBMeta{}, false, nil
 	}
 	return s.meta, true, nil
+}
+
+// NewDBCitationTraceChecker 装配生产判定核：db 元数据查询 + 协议开关 +
+// 共享判定（与 WireEnterpriseTierGate 同一语义），供黄金集跑批 CLI 使用。
+func NewDBCitationTraceChecker(
+	db *gorm.DB, kbShareService interfaces.KBShareService,
+) *CitationTraceChecker {
+	repo := repository.NewEnterpriseTierMetaRepository(db)
+	meta := &tierMetaLookupAdapter{repo: repo}
+	gates := access.EnterpriseGates{
+		Meta: meta,
+		ShareReadable: func(ctx context.Context, kbID string, kbTenantID uint64, required types.OrgMemberRole) (bool, error) {
+			caller := types.CallerFromContext(ctx)
+			if caller.TenantID == kbTenantID {
+				return true, nil
+			}
+			if err := access.AuthorizeKBAccess(ctx, kbShareService,
+				[]*types.KnowledgeBase{{ID: kbID, TenantID: kbTenantID}}); err != nil {
+				return false, nil
+			}
+			return true, nil
+		},
+		Agreement: &tierAgreementGateAdapter{repo: repo},
+	}
+	return NewCitationTraceChecker(gates, meta)
 }

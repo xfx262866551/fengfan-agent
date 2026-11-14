@@ -14,6 +14,7 @@ func RegisterEnterpriseRoutes(
 	h *handler.KBTierAdminHandler,
 	stats *handler.OperationsStatsHandler,
 	files *handler.EphemeralFileHandler,
+	mem *handler.MemoryArbitrationHandler,
 	g *rbacGuards,
 ) {
 	tenants := r.Group("/tenants/:id")
@@ -38,4 +39,10 @@ func RegisterEnterpriseRoutes(
 	sessions := tenants.Group("/sessions")
 	sessions.POST("/:session_id/files", files.Upload)
 	sessions.GET("/:session_id/files", files.List)
+
+	// 我的长期记忆（A14）：写入/确认/查询/删除，作用域为调用者本人
+	memories := tenants.Group("/memories")
+	memories.GET("", mem.List)
+	memories.PUT("/:key", mem.Put)
+	memories.DELETE("/:key", mem.Delete)
 }
