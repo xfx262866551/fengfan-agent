@@ -197,3 +197,71 @@ func TestUnknownDeptReferenceWarns(t *testing.T) {
 	require.Len(t, result.Warnings, 1)
 	assert.Contains(t, result.Warnings[0], "999")
 }
+
+// 部门层级必须落到 tenants.parent_id（不再只存在 external_org_nodes）。
+func TestSyncWritesTenantParentID(t *testing.T) {
+	db := newSyncDB(t)
+	dir, prov := baseSnapshot()
+	s := newDingTalkDirectorySync(db, dir, prov, &fakeChangeSink{})
+	_, err := s.Sync(context.Background())
+	require.NoError(t, err)
+
+	var root, dev, mkt types.Tenant
+	require.NoError(t, db.Where("name = '总公司'").First(&root).Error)
+	require.NoError(t, db.Where("name = '研发部'").First(&dev).Error)
+	require.NoError(t, db.Where("name = '市场部'").First(&mkt).Error)
+
+	assert.Nil(t, root.ParentID, "根部门没有上级")
+	require.NotNil(t, dev.ParentID)
+	assert.Equal(t, root.ID, *dev.ParentID, "研发部的上级应是总公司")
+	require.NotNil(t, mkt.ParentID)
+	assert.Equal(t, root.ID, *mkt.ParentID)
+}
+
+// 部门乱序到达（子级先于父级）也必须正确建立层级。
+func TestSyncHandlesOutOfOrderDepartments(t *testing.T) {
+	db := newSyncDB(t)
+	dir, prov := baseSnapshot()
+	dir.depts = []DirectoryDepartment{
+		{DeptID: "30", ParentID: "10", Name: "后端组"},
+		{DeptID: "10", ParentID: "1", Name: "研发部"},
+		{DeptID: "1", ParentID: "", Name: "总公司"},
+	}
+	s := newDingTalkDirectorySync(db, dir, prov, &fakeChangeSink{})
+	_, err := s.Sync(context.Background())
+	require.NoError(t, err)
+
+	var root, dev, team types.Tenant
+	require.NoError(t, db.Where("name = '总公司'").First(&root).Error)
+	require.NoError(t, db.Where("name = '研发部'").First(&dev).Error)
+	require.NoError(t, db.Where("name = '后端组'").First(&team).Error)
+
+	require.NotNil(t, dev.ParentID)
+	assert.Equal(t, root.ID, *dev.ParentID)
+	require.NotNil(t, team.ParentID, "三级部门也必须有上级")
+	assert.Equal(t, dev.ID, *team.ParentID, "后端组应挂在研发部下")
+}
+
+// 父级在本次快照中无法解析 → parent_id 置空，而不是保留错误层级。
+func TestSyncClearsParentWhenParentMissing(t *testing.T) {
+	db := newSyncDB(t)
+	dir, prov := baseSnapshot()
+	s := newDingTalkDirectorySync(db, dir, prov, &fakeChangeSink{})
+	_, err := s.Sync(context.Background())
+	require.NoError(t, err)
+
+	var dev types.Tenant
+	require.NoError(t, db.Where("name = '研发部'").First(&dev).Error)
+	require.NotNil(t, dev.ParentID)
+
+	// 第二轮：总公司消失，研发部的父级 999 不在快照里
+	dir.depts = []DirectoryDepartment{
+		{DeptID: "10", ParentID: "999", Name: "研发部"},
+	}
+	_, err = s.Sync(context.Background())
+	require.NoError(t, err)
+
+	var after types.Tenant
+	require.NoError(t, db.Where("name = '研发部'").First(&after).Error)
+	assert.Nil(t, after.ParentID, "父级无法解析时应置空而不是瞎猜")
+}

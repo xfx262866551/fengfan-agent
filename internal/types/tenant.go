@@ -86,6 +86,12 @@ func GetDefaultRetrieverEngines() []RetrieverEngineParams {
 type Tenant struct {
 	// ID
 	ID uint64 `yaml:"id"                  json:"id"                  gorm:"primaryKey"`
+	// ParentID 上级工作区（部门 = 子租户）。NULL = 顶层。
+	//
+	// 此前层级只存在 external_org_nodes.parent_external_dept_id 里，
+	// 手工建的部门没有父子关系，非钉钉同步场景的"按部门汇总"会失效。
+	// 由通讯录同步写入；父级变化时重新指向。
+	ParentID *uint64 `yaml:"parent_id"           json:"parent_id,omitempty" gorm:"index"`
 	// Name
 	Name string `yaml:"name"                json:"name"`
 	// Description

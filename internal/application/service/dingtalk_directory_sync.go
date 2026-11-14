@@ -115,6 +115,13 @@ func (s *dingTalkDirectorySync) Sync(ctx context.Context) (*DingTalkSyncResult, 
 			tenantByDept[d.DeptID] = node.TenantID
 		}
 
+		// 1b) 回填 tenants.parent_id。
+		// 必须等所有部门都建好再统一写：钉钉的部门列表不保证父级先返回，
+		// 边建边写会让子部门的父级查不到而丢掉层级。
+		if err := s.linkDepartmentParents(tx, depts, tenantByDept); err != nil {
+			return fmt.Errorf("link department parents: %w", err)
+		}
+
 		// 2) 用户 → provision + identity + 租户成员资格
 		userIDByExternal := map[string]string{}
 		for _, u := range users {
@@ -209,6 +216,52 @@ func (s *dingTalkDirectorySync) upsertDeptTenant(
 	}
 	result.TenantsCreated++
 	return &node, nil
+}
+
+// linkDepartmentParents 把部门层级写到 tenants.parent_id。
+//
+// 与 external_org_nodes.parent_external_dept_id 保持一致，但落在租户表上，
+// 这样"按部门汇总用量"等报表不必反查组织映射表（非钉钉场景也能用）。
+// 父级找不到（不在本次同步列表里，例如已被删除）时置 NULL 而不是瞎猜：
+// 错误的父子关系比没有更糟——会让汇总把小部门算到不相干的大部门下。
+func (s *dingTalkDirectorySync) linkDepartmentParents(
+	tx *gorm.DB, depts []DirectoryDepartment, tenantByDept map[string]uint64,
+) error {
+	for _, d := range depts {
+		tenantID, ok := tenantByDept[d.DeptID]
+		if !ok {
+			continue
+		}
+		var parent *uint64
+		if d.ParentID != "" {
+			if pid, ok := tenantByDept[d.ParentID]; ok {
+				parent = &pid
+			}
+		}
+		// 先读后比：只在真的变化时写，避免每次全量同步 UPDATE 所有租户。
+		// （用一条复杂 WHERE 表达"NULL 与值都算变化"容易写错，可读性也差。）
+		var current *uint64
+		if err := tx.Model(&types.Tenant{}).Select("parent_id").
+			Where("id = ?", tenantID).Scan(&current).Error; err != nil {
+			return err
+		}
+		if sameParent(current, parent) {
+			continue
+		}
+		if err := tx.Model(&types.Tenant{}).Where("id = ?", tenantID).
+			Update("parent_id", parent).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// sameParent 比较两个可空父级 id。
+func sameParent(a, b *uint64) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
 }
 
 // upsertIdentity 确保 external_identities 行存在并刷新主属部门与 unionId。
