@@ -49,6 +49,7 @@ func newEnterpriseHarness(t *testing.T) *enterpriseHarness {
 		&types.EnterprisePlatformSettings{}, &types.EnterpriseKBColumns{},
 		&types.KBAccessRequest{}, &types.AuditLog{},
 		&types.LLMUsage{}, &types.NoAnswerRecord{}, &types.EphemeralSessionFile{},
+		&types.MessageFeedback{},
 	))
 	require.NoError(t, db.Exec(`INSERT INTO enterprise_platform_settings (id) VALUES (1)`).Error)
 	audit := &memoryAdminAudit{}
@@ -60,6 +61,8 @@ func newEnterpriseHarness(t *testing.T) *enterpriseHarness {
 		repository.NewEphemeralFileStore(db), echoTextParser{})
 	files := handler.NewEphemeralFileHandler(ephemeral)
 	mem := handler.NewMemoryArbitrationHandler(service.NewMemoryArbitrationService(db))
+	feedback := handler.NewFeedbackHandler(service.NewFeedbackService(
+		repository.NewMessageFeedbackRepository(db)))
 	// user_memory_entries 的模型未导出（service 包私有），按 000141 建表
 	require.NoError(t, db.Exec(`CREATE TABLE IF NOT EXISTS user_memory_entries (
 		id VARCHAR(36) PRIMARY KEY, user_id VARCHAR(36) NOT NULL,
@@ -73,7 +76,7 @@ func newEnterpriseHarness(t *testing.T) *enterpriseHarness {
 	cfg := &config.Config{Tenant: &config.TenantConfig{}}
 	g := &rbacGuards{cfg: cfg, apiKeyAuthorizer: middleware.NewAPIKeyRouteAuthorizer()}
 	api := r.Group("/api/v1", g.apiKeyAuthorizer.Middleware())
-	RegisterEnterpriseRoutes(api, handler.NewKBTierAdminHandler(svc), stats, files, mem, g)
+	RegisterEnterpriseRoutes(api, handler.NewKBTierAdminHandler(svc), stats, files, mem, feedback, g)
 	return &enterpriseHarness{db: db, r: r, audit: audit}
 }
 
@@ -191,6 +194,24 @@ func TestMemoryArbitrationFlow(t *testing.T) {
 	w3 := h.do(caller, t, "GET", "/tenants/100/memories", "", 200)
 	assert.NotContains(t, w3.Body.String(), "我调到市场部了")
 }
+
+// A16 任务27：点踩问题进入黄金集候选（成员提交；仅 Admin 查看候选）
+func TestFeedbackGoldenCandidates(t *testing.T) {
+	h := newEnterpriseHarness(t)
+	member := enterpriseCtx(t, 100, "user-1", types.TenantRoleContributor)
+	admin := enterpriseCtx(t, 100, "admin-100", types.TenantRoleAdmin)
+
+	h.do(member, t, "POST", "/tenants/100/feedback",
+		`{"question":"年假怎么算？","rating":"down","session_id":"s1"}`, 200)
+	// 非法 rating → 400
+	h.do(member, t, "POST", "/tenants/100/feedback",
+		`{"question":"q","rating":"meh"}`, 400)
+	// 成员不可查候选（Admin 专属）
+	h.do(member, t, "GET", "/tenants/100/feedback/golden-candidates", "", 403)
+	w := h.do(admin, t, "GET", "/tenants/100/feedback/golden-candidates", "", 200)
+	assert.Contains(t, w.Body.String(), "年假怎么算")
+}
+
 func TestEphemeralFileUploadAndList(t *testing.T) {
 	h := newEnterpriseHarness(t)
 	caller := enterpriseCtx(t, 100, "user-1", types.TenantRoleContributor)

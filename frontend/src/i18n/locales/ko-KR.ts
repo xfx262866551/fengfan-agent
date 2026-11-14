@@ -9357,7 +9357,28 @@ export default {
       description: '다른 키워드나 파일 유형으로 시도해 보세요'
     }
   },
+  operations: {
+    title: '운영 통계',
+    subtitle: '선택 기간의 워크스페이스 사용량, 웹 검색, 미답변 집계입니다.',
+    days7: '7일',
+    days30: '30일',
+    days90: '90일',
+    refresh: '새로고침',
+    inputTokens: '입력 토큰',
+    outputTokens: '출력 토큰',
+    webSearchRequests: '웹 검색 횟수',
+    totalNoAnswer: '미답변 수',
+    noAnswerTitle: '미답변 사유 분포',
+    reason: '사유',
+    reasonCount: '건수',
+    reasonNoResults: '검색 결과 없음',
+    reasonLowConfidence: '근거 부족',
+    reasonGated: '계층 게이트 차단',
+    empty: '이 기간에 기록이 없습니다',
+    loadFailed: '운영 통계를 불러오지 못했습니다',
+  },
   menu: {
+    operations: '운영 통계',
     sessionInProgress: '대화 진행 중',
     sessionUnread: '새 답변',
     knowledgeBase: '지식베이스',

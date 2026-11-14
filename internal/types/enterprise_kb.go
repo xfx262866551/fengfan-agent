@@ -236,3 +236,30 @@ type LLMUsage struct {
 
 // TableName pins the usage metering table name.
 func (LLMUsage) TableName() string { return "llm_usage" }
+
+// MessageFeedback 是一次答案反馈（点踩/点赞）。点踩的问题进入黄金集候选
+// （tasks.md 任务27：点踩自动入评测集）。
+type MessageFeedback struct {
+	ID        string `json:"id"          gorm:"type:varchar(36);primaryKey"`
+	TenantID  uint64 `json:"tenant_id"   gorm:"index:idx_message_feedback_tenant_time,priority:1;not null"`
+	UserID    string `json:"user_id"     gorm:"type:varchar(36);not null"`
+	SessionID string `json:"session_id"  gorm:"type:varchar(64);not null;default:''"`
+	MessageID string `json:"message_id"  gorm:"type:varchar(36);not null;default:''"`
+	// Question 是点踩时用户的问题文本（黄金集候选的题目）。
+	Question string `json:"question" gorm:"type:text;not null;default:''"`
+	// Rating：up / down。
+	Rating  string `json:"rating"  gorm:"type:varchar(8);not null;default:'down'"`
+	Comment string `json:"comment" gorm:"type:text;not null;default:''"`
+	// UsedInGolden：已被 eval-runner 导出为黄金集用例。
+	UsedInGolden bool      `json:"used_in_golden" gorm:"not null;default:false"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
+// TableName pins the feedback table name.
+func (MessageFeedback) TableName() string { return "message_feedback" }
+
+// 反馈评分枚举。
+const (
+	FeedbackRatingUp   = "up"
+	FeedbackRatingDown = "down"
+)

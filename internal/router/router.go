@@ -101,6 +101,7 @@ type RouterParams struct {
 	OperationsStatsHandler       *handler.OperationsStatsHandler
 	EphemeralFileHandler         *handler.EphemeralFileHandler
 	MemoryArbitrationHandler     *handler.MemoryArbitrationHandler
+	FeedbackHandler              *handler.FeedbackHandler
 	// EnterpriseGrants 企业审批放行判定（A3；由容器注入 kb_access_requests 仓储）。
 	EnterpriseGrants middleware.EnterpriseGrantChecker
 	HostSandbox                  service.HostSandboxManager
@@ -342,7 +343,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterMemoryRoutes(v1, params.MemoryHandler, rbacGuards)
 		RegisterAutomationRoutes(v1, params.AutomationHandler, rbacGuards)
 		RegisterEnterpriseRoutes(v1, params.KBTierAdminHandler, params.OperationsStatsHandler,
-			params.EphemeralFileHandler, params.MemoryArbitrationHandler, rbacGuards)
+			params.EphemeralFileHandler, params.MemoryArbitrationHandler, params.FeedbackHandler, rbacGuards)
 		RegisterChunkerDebugRoutes(v1, rbacGuards)
 
 		// Fail fast if any declared API-key policy points at a route

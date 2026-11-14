@@ -15,6 +15,7 @@ func RegisterEnterpriseRoutes(
 	stats *handler.OperationsStatsHandler,
 	files *handler.EphemeralFileHandler,
 	mem *handler.MemoryArbitrationHandler,
+	fb *handler.FeedbackHandler,
 	g *rbacGuards,
 ) {
 	tenants := r.Group("/tenants/:id")
@@ -45,4 +46,9 @@ func RegisterEnterpriseRoutes(
 	memories.GET("", mem.List)
 	memories.PUT("/:key", mem.Put)
 	memories.DELETE("/:key", mem.Delete)
+
+	// 答案反馈（任务27）：成员提交点踩；黄金集候选列表仅 Admin 查看
+	feedback := tenants.Group("/feedback")
+	feedback.POST("", fb.Submit)
+	feedback.GET("/golden-candidates", g.Admin(), fb.GoldenCandidates)
 }

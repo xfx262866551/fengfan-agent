@@ -9358,7 +9358,28 @@ export default {
       description: '换个关键词或文件类型试试'
     }
   },
+  operations: {
+    title: '运营统计',
+    subtitle: '所选时间窗内的工作区用量、联网搜索与无答案统计。',
+    days7: '7 天',
+    days30: '30 天',
+    days90: '90 天',
+    refresh: '刷新',
+    inputTokens: '输入 token',
+    outputTokens: '输出 token',
+    webSearchRequests: '联网搜索次数',
+    totalNoAnswer: '无答案数',
+    noAnswerTitle: '无答案原因分布',
+    reason: '原因',
+    reasonCount: '次数',
+    reasonNoResults: '检索无结果',
+    reasonLowConfidence: '依据不足',
+    reasonGated: '被分层门拦截',
+    empty: '该时间窗内暂无记录',
+    loadFailed: '加载运营统计失败',
+  },
   menu: {
+    operations: '运营统计',
     sessionInProgress: '会话进行中',
     sessionUnread: '有新回复',
     knowledgeBase: '知识库',

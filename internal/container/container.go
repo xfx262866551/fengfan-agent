@@ -189,6 +189,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	}))
 	must(container.Provide(repository.NewLLMUsageRepository))
 	must(container.Provide(repository.NewNoAnswerRecordRepository))
+	must(container.Provide(repository.NewMessageFeedbackRepository))
 	must(container.Provide(repository.NewExternalIdentityRepository))
 	must(container.Provide(repository.NewAuthTokenRepository))
 	must(container.Provide(repository.NewSystemSettingRepository))
@@ -843,10 +844,12 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// 企业平台（TierSpec-ZCode 阶段1）：分层知识库管理后台（新增，见 docs/specs/）
 	must(container.Provide(service.NewKBTierAdminService))
 	must(container.Provide(service.NewMemoryArbitrationService))
+	must(container.Provide(service.NewFeedbackService))
 	must(container.Provide(handler.NewKBTierAdminHandler))
 	must(container.Provide(handler.NewOperationsStatsHandler))
 	must(container.Provide(handler.NewEphemeralFileHandler))
 	must(container.Provide(handler.NewMemoryArbitrationHandler))
+	must(container.Provide(handler.NewFeedbackHandler))
 
 	// Data source handler
 	must(container.Provide(handler.NewDataSourceHandler))

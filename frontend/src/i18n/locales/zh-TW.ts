@@ -9358,7 +9358,28 @@ export default {
       description: '換個關鍵字或檔案類型試試'
     }
   },
+  operations: {
+    title: '營運統計',
+    subtitle: '所選時間窗內的工作區用量、聯網搜尋與無答案統計。',
+    days7: '7 天',
+    days30: '30 天',
+    days90: '90 天',
+    refresh: '重新整理',
+    inputTokens: '輸入 token',
+    outputTokens: '輸出 token',
+    webSearchRequests: '聯網搜尋次數',
+    totalNoAnswer: '無答案數',
+    noAnswerTitle: '無答案原因分布',
+    reason: '原因',
+    reasonCount: '次數',
+    reasonNoResults: '檢索無結果',
+    reasonLowConfidence: '依據不足',
+    reasonGated: '被分層門攔截',
+    empty: '該時間窗內暫無紀錄',
+    loadFailed: '載入營運統計失敗',
+  },
   menu: {
+    operations: '營運統計',
     sessionInProgress: '會話進行中',
     sessionUnread: '有新回覆',
     knowledgeBase: '知識庫',

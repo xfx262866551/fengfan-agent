@@ -9357,7 +9357,28 @@ export default {
       description: 'Попробуйте другое ключевое слово или тип файла'
     }
   },
+  operations: {
+    title: 'Операционная статистика',
+    subtitle: 'Использование, веб-поиск и вопросы без ответа за выбранный период.',
+    days7: '7 дней',
+    days30: '30 дней',
+    days90: '90 дней',
+    refresh: 'Обновить',
+    inputTokens: 'Входные токены',
+    outputTokens: 'Выходные токены',
+    webSearchRequests: 'Веб-поиск',
+    totalNoAnswer: 'Без ответа',
+    noAnswerTitle: 'Вопросы без ответа по причинам',
+    reason: 'Причина',
+    reasonCount: 'Количество',
+    reasonNoResults: 'Нет результатов',
+    reasonLowConfidence: 'Мало оснований',
+    reasonGated: 'Заблокировано уровнем',
+    empty: 'За этот период записей нет',
+    loadFailed: 'Не удалось загрузить статистику',
+  },
   menu: {
+    operations: 'Статистика',
     sessionInProgress: 'Диалог выполняется',
     sessionUnread: 'Новый ответ',
     knowledgeBase: 'База знаний',

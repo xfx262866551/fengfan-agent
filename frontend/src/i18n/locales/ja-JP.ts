@@ -591,7 +591,28 @@ export default {
       description: '別のキーワードや種類をお試しください'
     }
   },
+  operations: {
+    title: '運用統計',
+    subtitle: '選択期間のワークスペース使用量・Web検索・未回答の集計です。',
+    days7: '7日',
+    days30: '30日',
+    days90: '90日',
+    refresh: '更新',
+    inputTokens: '入力トークン',
+    outputTokens: '出力トークン',
+    webSearchRequests: 'Web検索回数',
+    totalNoAnswer: '未回答数',
+    noAnswerTitle: '未回答の理由別内訳',
+    reason: '理由',
+    reasonCount: '件数',
+    reasonNoResults: '検索結果なし',
+    reasonLowConfidence: '根拠不足',
+    reasonGated: '階層ゲートで遮断',
+    empty: 'この期間の記録はありません',
+    loadFailed: '運用統計の読み込みに失敗しました',
+  },
   menu: {
+    operations: '運用統計',
     sessionInProgress: '会話中',
     sessionUnread: '新しい回答',
     knowledgeBase: 'ナレッジベース',

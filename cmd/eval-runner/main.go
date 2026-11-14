@@ -31,6 +31,8 @@ func main() {
 	tenantID := flag.Uint64("tenant", envUint64("TENANT", 1), "跑批租户 ID")
 	matchCount := flag.Int("match-count", 5, "每个知识库每题返回的 chunk 数")
 	outPath := flag.String("out", "", "报告输出路径（JSON；空则打印摘要）")
+	includeFeedback := flag.Bool("include-feedback", false,
+		"把未导出的点踩问题追加为黄金集用例（任务27）")
 	flag.Parse()
 
 	if *goldenPath == "" {
@@ -49,6 +51,7 @@ func main() {
 		kbSvc interfaces.KnowledgeBaseService,
 		kbShareSvc interfaces.KBShareService,
 		tenantSvc interfaces.TenantService,
+		feedbackSvc *service.FeedbackService,
 		db *gorm.DB,
 	) error {
 		cases, err := service.LoadGoldenSet(*goldenPath)
@@ -60,6 +63,29 @@ func main() {
 			return fmt.Errorf("load tenant %d: %w", *tenantID, err)
 		}
 		ctx := callerContext(context.Background(), tenant)
+
+		// 任务27：点踩问题追加为用例（题目去重；跑完后标记已导出）
+		var feedbackIDs []string
+		if *includeFeedback {
+			rows, fbErr := feedbackSvc.GoldenCandidates(ctx, *tenantID, 200)
+			if fbErr != nil {
+				return fmt.Errorf("load feedback candidates: %w", fbErr)
+			}
+			seen := make(map[string]bool, len(cases))
+			for _, c := range cases {
+				seen[c.Question] = true
+			}
+			for _, row := range rows {
+				if seen[row.Question] {
+					feedbackIDs = append(feedbackIDs, row.ID)
+					continue
+				}
+				seen[row.Question] = true
+				cases = append(cases, service.EvalCase{Question: row.Question})
+				feedbackIDs = append(feedbackIDs, row.ID)
+			}
+			fmt.Printf("feedback candidates appended: %d\n", len(feedbackIDs))
+		}
 
 		kbs, err := kbSvc.ListKnowledgeBases(ctx)
 		if err != nil {
@@ -77,6 +103,14 @@ func main() {
 		}
 		report := pipeline.RunEval(ctx, *tenantID, cases)
 		printSummary(report)
+		// 导出成功（用例已进入本次跑批）后标记反馈已消费，避免下次重复追加
+		if len(feedbackIDs) > 0 {
+			if markErr := feedbackSvc.MarkExported(ctx, feedbackIDs); markErr != nil {
+				fmt.Fprintf(os.Stderr, "warning: mark feedback exported: %v\n", markErr)
+			} else {
+				fmt.Printf("feedback candidates marked exported: %d\n", len(feedbackIDs))
+			}
+		}
 		if *outPath != "" {
 			if err := report.WriteReport(*outPath); err != nil {
 				return fmt.Errorf("write report: %w", err)

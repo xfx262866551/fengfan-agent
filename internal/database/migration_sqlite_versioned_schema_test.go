@@ -57,6 +57,7 @@ var versionedSQLiteTables = []string{
 	"no_answer_records",
 	"ephemeral_session_files",
 	"user_memory_entries",
+	"message_feedback",
 }
 
 // versionedSQLiteColumns maps each existing table to the columns that the
@@ -98,7 +99,7 @@ var versionedSQLiteColumns = map[string][]string{
 	}, // 000028
 }
 
-const expectedSQLiteMigrationVersion = 53
+const expectedSQLiteMigrationVersion = 54
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)
