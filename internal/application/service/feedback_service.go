@@ -51,6 +51,7 @@ func (s *FeedbackService) GoldenCandidates(
 }
 
 // MarkExported flags candidates after the eval runner appended them.
-func (s *FeedbackService) MarkExported(ctx context.Context, ids []string) error {
-	return s.repo.MarkUsedInGolden(ctx, ids)
+// tenantID scopes the write to the workspace the candidates came from.
+func (s *FeedbackService) MarkExported(ctx context.Context, tenantID uint64, ids []string) error {
+	return s.repo.MarkUsedInGolden(ctx, tenantID, ids)
 }

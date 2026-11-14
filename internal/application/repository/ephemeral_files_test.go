@@ -20,14 +20,17 @@ func newEphemeralFileStore(t *testing.T) *EphemeralFileStore {
 	return NewEphemeralFileStore(db)
 }
 
-// A20 正例：落库 → 按会话查询 → 标记解析
-func TestEphemeralCreateListMarkParsed(t *testing.T) {
+// A20 正例：落库（带已解析文本）→ 按会话查询
+// 注：解析是同步完成的（Upload 写完再落库），故没有单独的「标记解析完成」
+// 写入路径；删除无调用者的 MarkParsed 以免留下不存在的异步语义。
+func TestEphemeralCreateListParsed(t *testing.T) {
 	s := newEphemeralFileStore(t)
 	ctx := context.Background()
 	file := &types.EphemeralSessionFile{
 		ID: "f-1", TenantID: 100, UserID: "user-1", SessionID: "sess-1",
 		FileName: "合同.txt", FileSizeBytes: 10,
-		ParseStatus: types.EphemeralParsePending,
+		ContentText: "付款周期 30 天",
+		ParseStatus: types.EphemeralParseParsed,
 		ExpiresAt:   time.Now().Add(time.Hour),
 	}
 	require.NoError(t, s.Create(ctx, file))
@@ -35,11 +38,6 @@ func TestEphemeralCreateListMarkParsed(t *testing.T) {
 	rows, err := s.ListBySession(ctx, 100, "sess-1")
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
-	assert.Equal(t, types.EphemeralParsePending, rows[0].ParseStatus)
-
-	require.NoError(t, s.MarkParsed(ctx, "f-1", "付款周期 30 天"))
-	rows, err = s.ListBySession(ctx, 100, "sess-1")
-	require.NoError(t, err)
 	assert.Equal(t, types.EphemeralParseParsed, rows[0].ParseStatus)
 	assert.Equal(t, "付款周期 30 天", rows[0].ContentText)
 }

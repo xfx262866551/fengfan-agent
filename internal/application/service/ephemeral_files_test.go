@@ -40,12 +40,6 @@ func (s *ephemeralFileStore) ListBySessionForUser(
 	return rows, err
 }
 
-func (s *ephemeralFileStore) MarkParsed(ctx context.Context, id string, contentText string) error {
-	return s.db.WithContext(ctx).Model(&types.EphemeralSessionFile{}).
-		Where("id = ?", id).
-		Updates(map[string]interface{}{"content_text": contentText, "parse_status": types.EphemeralParseParsed}).Error
-}
-
 func (s *ephemeralFileStore) SweepExpired(ctx context.Context, now time.Time) (int64, error) {
 	res := s.db.WithContext(ctx).Where("expires_at <= ?", now).Delete(&types.EphemeralSessionFile{})
 	return res.RowsAffected, res.Error

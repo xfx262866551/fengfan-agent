@@ -1274,7 +1274,10 @@ func (s *agentService) registerTools(
 	}
 	// 任务22/A13：只读场景按分级关闭写级工具（access_level=read_only）。
 	// 与上面的共享只读叠加：两者任一要求只读即生效。
-	if config.AccessLevel == types.AssistantAccessReadOnly {
+	// 等级统一从 ctx 读（而不是 config 字段）：那才是 policy.Offered 与
+	// MCP catalog 用的同一来源，避免同一运行里两处判断不一致。
+	// 空 ctx 等级等价 auto_write，所以未设置时的行为不变。
+	if types.AccessLevelFromContext(ctx) == types.AssistantAccessReadOnly {
 		allowedTools = tools.FilterByTiers(allowedTools, tools.TierDisabledSet{tools.ToolTierWrite: true})
 		logger.Infof(ctx, "Access level read_only: write-tier tools disabled, remaining=%v", allowedTools)
 	}

@@ -18,7 +18,6 @@ type EphemeralFileStore interface {
 	ListBySession(ctx context.Context, tenantID uint64, sessionID string) ([]*types.EphemeralSessionFile, error)
 	// ListBySessionForUser 按租户+用户+会话查询（API 展示用）。
 	ListBySessionForUser(ctx context.Context, tenantID uint64, userID, sessionID string) ([]*types.EphemeralSessionFile, error)
-	MarkParsed(ctx context.Context, id string, contentText string) error
 	SweepExpired(ctx context.Context, now time.Time) (int64, error)
 }
 

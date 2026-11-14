@@ -105,7 +105,7 @@ func main() {
 		printSummary(report)
 		// 导出成功（用例已进入本次跑批）后标记反馈已消费，避免下次重复追加
 		if len(feedbackIDs) > 0 {
-			if markErr := feedbackSvc.MarkExported(ctx, feedbackIDs); markErr != nil {
+			if markErr := feedbackSvc.MarkExported(ctx, *tenantID, feedbackIDs); markErr != nil {
 				fmt.Fprintf(os.Stderr, "warning: mark feedback exported: %v\n", markErr)
 			} else {
 				fmt.Printf("feedback candidates marked exported: %d\n", len(feedbackIDs))

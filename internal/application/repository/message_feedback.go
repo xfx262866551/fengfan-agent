@@ -53,11 +53,14 @@ func (r *messageFeedbackRepository) ListDisliked(
 }
 
 // MarkUsedInGolden flags rows as exported into the golden set.
-func (r *messageFeedbackRepository) MarkUsedInGolden(ctx context.Context, ids []string) error {
-	if len(ids) == 0 {
+// tenantID is part of the predicate on purpose: ids come from a server-side
+// query today, but scoping the write keeps a future caller from crossing
+// workspaces with a stale or forged id list.
+func (r *messageFeedbackRepository) MarkUsedInGolden(ctx context.Context, tenantID uint64, ids []string) error {
+	if len(ids) == 0 || tenantID == 0 {
 		return nil
 	}
 	return r.db.WithContext(ctx).Model(&types.MessageFeedback{}).
-		Where("id IN ?", ids).
+		Where("tenant_id = ? AND id IN ?", tenantID, ids).
 		Update("used_in_golden", true).Error
 }

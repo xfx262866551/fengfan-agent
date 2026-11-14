@@ -43,6 +43,23 @@ func modelMaxOutputTokens(m *types.Model) int {
 // AgentQA performs agent-based question answering with conversation history and streaming support
 // customAgent is optional - if provided, uses custom agent configuration instead of tenant defaults
 // summaryModelID is optional - if provided, overrides the model from customAgent config
+// effectiveRunAccess 合并「运行期已经确定的等级」（协作派发、operations
+// 助手）与「agent 配置的访问上限」，取更严格者作为本次运行的实际等级。
+//
+// 两处来源原本互不相通：
+//   - AssistantAccess 由协作者/operations 路径设置；
+//   - AccessLevel 来自用户在 agent 上的 read_only 开关。
+//
+// 只读任一生效即只读。空值按 CapAccessLevel 的语义处理（空 ceiling →
+// auto_write），因此未开启只读时行为不变。
+func effectiveRunAccess(config *types.AgentConfig) types.AssistantAccessLevel {
+	if config == nil {
+		return types.AssistantAccessAutoWrite
+	}
+	return types.CapAccessLevel(config.AssistantAccess, config.AccessLevel)
+}
+
+// AgentQA ...
 func (s *sessionService) AgentQA(
 	ctx context.Context,
 	req *types.QARequest,
@@ -113,6 +130,12 @@ func (s *sessionService) AgentQA(
 			agentConfig.WritableKBIDs = nil
 		}
 	}
+	// 任务22/A13 续：agent 自己配置的访问上限必须进入运行期等级。
+	// 上面两处只设置 AssistantAccess（协作/operations 腿），而
+	// policy.Offered、MCP catalog、工具分级都读 ctx 里的等级；若不合并，
+	// 用户在 agent 上勾了 read_only 也拦不住 MCP/写级工具。
+	// CapAccessLevel 取更严格者，所以配置的只读不会被更宽松的默认值覆盖。
+	agentConfig.AssistantAccess = effectiveRunAccess(agentConfig)
 	ctx = types.WithAccessLevel(ctx, agentConfig.AssistantAccess)
 	if _, scoped := types.GrantScopeFromContext(ctx); !scoped {
 		// Grants given anywhere in a conversation, including by its delegated

@@ -65,23 +65,6 @@ func (s *EphemeralFileStore) ListBySessionForUser(
 	return rows, err
 }
 
-// MarkParsed writes the parsed text and flips the status to parsed.
-func (s *EphemeralFileStore) MarkParsed(ctx context.Context, id, contentText string) error {
-	res := s.db.WithContext(ctx).Model(&types.EphemeralSessionFile{}).
-		Where("id = ?", id).
-		Updates(map[string]interface{}{
-			"content_text": contentText,
-			"parse_status": types.EphemeralParseParsed,
-		})
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected == 0 {
-		return errors.New("ephemeral_files: file not found")
-	}
-	return nil
-}
-
 // SweepExpired hard-deletes every row whose expiry has passed (TTL cleanup).
 func (s *EphemeralFileStore) SweepExpired(ctx context.Context, now time.Time) (int64, error) {
 	res := s.db.WithContext(ctx).
