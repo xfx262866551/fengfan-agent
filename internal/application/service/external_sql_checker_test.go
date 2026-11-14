@@ -16,6 +16,76 @@ func allow(tables ...string) map[string]struct{} {
 	return m
 }
 
+// 任务37/A24：敏感列在语句任何位置出现都必须被拒。
+func TestSQLCheckerRejectsSensitiveColumns(t *testing.T) {
+	c := NewSQLChecker()
+	allowed := allow("employees", "salaries")
+	sensitive := map[string]struct{}{"salary": {}, "id_card": {}, "phone": {}}
+
+	dangerous := []string{
+		"SELECT salary FROM employees",
+		"SELECT emp_no, salary FROM employees",
+		"SELECT * FROM employees WHERE salary > 10000",
+		"SELECT id_card FROM employees",
+		"SELECT emp_no FROM employees ORDER BY phone",
+		"SELECT COUNT(*) FROM employees GROUP BY salary",
+		"SELECT e.salary FROM employees e",
+		"SELECT upper(salary) FROM employees",
+	}
+	for _, sql := range dangerous {
+		t.Run("reject:"+sql, func(t *testing.T) {
+			_, err := c.Check(sql, allowed, sensitive, 10)
+			require.Error(t, err, "敏感列必须被拒: %s", sql)
+			var ce *SQLCheckError
+			require.True(t, asCheckError(err, &ce))
+			assert.Equal(t, "sensitive-column", ce.Rule)
+		})
+	}
+
+	// 不涉及敏感列的查询必须正常通过
+	safe := []string{
+		"SELECT emp_no, dept_id FROM employees",
+		"SELECT COUNT(*) FROM employees WHERE dept_id = 1",
+		// 字符串字面量里出现敏感词不算引用列
+		"SELECT emp_no FROM employees WHERE note = 'salary review'",
+	}
+	for _, sql := range safe {
+		t.Run("allow:"+sql, func(t *testing.T) {
+			_, err := c.Check(sql, allowed, sensitive, 10)
+			require.NoError(t, err, "不应误伤: %s", sql)
+		})
+	}
+}
+
+// 敏感列集合为空时不做额外限制（未配置敏感列的数据源）。
+func TestSQLCheckerNoSensitiveConfigured(t *testing.T) {
+	c := NewSQLChecker()
+	_, err := c.Check("SELECT salary FROM employees", allow("employees"), nil, 10)
+	require.NoError(t, err, "未配置敏感列时不应因列名被拒")
+	_, err = c.Check("SELECT salary FROM employees", allow("employees"), map[string]struct{}{}, 10)
+	require.NoError(t, err)
+}
+
+// 敏感列与表白名单同时生效：先拦表再拦列（顺序不影响结论）。
+func TestSQLCheckerSensitiveAndAllowlistTogether(t *testing.T) {
+	c := NewSQLChecker()
+	allowed := allow("employees")
+	sensitive := map[string]struct{}{"salary": {}}
+
+	// 表不在白名单 → 拦表
+	_, err := c.Check("SELECT salary FROM salaries", allowed, sensitive, 10)
+	require.Error(t, err)
+	var ce *SQLCheckError
+	require.True(t, asCheckError(err, &ce))
+	assert.Equal(t, "table-allowlist", ce.Rule)
+
+	// 表在白名单但列敏感 → 拦列
+	_, err = c.Check("SELECT salary FROM employees", allowed, sensitive, 10)
+	require.Error(t, err)
+	require.True(t, asCheckError(err, &ce))
+	assert.Equal(t, "sensitive-column", ce.Rule)
+}
+
 // 任务38/A23：合法查询必须通过。误伤会让功能不可用，
 // 这一组和恶意样本组同等重要。
 func TestSQLCheckerAcceptsLegitimateQueries(t *testing.T) {
@@ -50,7 +120,7 @@ func TestSQLCheckerAcceptsLegitimateQueries(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			res, err := c.Check(tc.sql, allow("users", "dept", "approvals"), 200)
+			res, err := c.Check(tc.sql, allow("users", "dept", "approvals"), nil, 200)
 			require.NoError(t, err, "合法查询不应被拒: %s", tc.sql)
 			require.NotNil(t, res)
 			assert.NotEmpty(t, res.SQL)
@@ -117,7 +187,7 @@ func TestSQLCheckerRejectsDangerousQueries(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := c.Check(tc.sql, allowed, 200)
+			_, err := c.Check(tc.sql, allowed, nil, 200)
 			require.Error(t, err, "危险语句必须被拒: %s", tc.sql)
 			assert.ErrorIs(t, err, ErrSQLRejected)
 			var ce *SQLCheckError
@@ -151,31 +221,31 @@ func TestSQLCheckerEnforcesLimit(t *testing.T) {
 	allowed := allow("users")
 
 	// 无 LIMIT → 追加
-	res, err := c.Check("SELECT id FROM users", allowed, 50)
+	res, err := c.Check("SELECT id FROM users", allowed, nil, 50)
 	require.NoError(t, err)
 	assert.True(t, res.LimitApplied)
 	assert.Equal(t, "SELECT id FROM users LIMIT 50", res.SQL)
 
 	// 已有小 LIMIT → 保留
-	res, err = c.Check("SELECT id FROM users LIMIT 10", allowed, 50)
+	res, err = c.Check("SELECT id FROM users LIMIT 10", allowed, nil, 50)
 	require.NoError(t, err)
 	assert.False(t, res.LimitApplied)
 	assert.Contains(t, res.SQL, "LIMIT 10")
 
 	// 大 LIMIT → 收紧
-	res, err = c.Check("SELECT id FROM users LIMIT 100000", allowed, 50)
+	res, err = c.Check("SELECT id FROM users LIMIT 100000", allowed, nil, 50)
 	require.NoError(t, err)
 	assert.True(t, res.LimitApplied)
 	assert.Contains(t, res.SQL, "LIMIT 50")
 	assert.NotContains(t, res.SQL, "100000")
 
 	// maxRows<=0 → 用默认值 200
-	res, err = c.Check("SELECT id FROM users", allowed, 0)
+	res, err = c.Check("SELECT id FROM users", allowed, nil, 0)
 	require.NoError(t, err)
 	assert.Contains(t, res.SQL, "LIMIT 200")
 
 	// 末尾分号被去掉（拼接 LIMIT 后才合法）
-	res, err = c.Check("SELECT id FROM users;", allowed, 30)
+	res, err = c.Check("SELECT id FROM users;", allowed, nil, 30)
 	require.NoError(t, err)
 	assert.Equal(t, "SELECT id FROM users LIMIT 30", res.SQL)
 }
@@ -186,12 +256,12 @@ func TestSQLCheckerExtractsTables(t *testing.T) {
 	allowed := allow("users", "dept")
 
 	res, err := c.Check(
-		"SELECT u.id FROM users u JOIN dept d ON d.id = u.dept_id", allowed, 10)
+		"SELECT u.id FROM users u JOIN dept d ON d.id = u.dept_id", allowed, nil, 10)
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"users", "dept"}, res.Tables)
 
 	// 子查询不应产生 "(select" 这样的表名
-	res, err = c.Check("SELECT * FROM (SELECT id FROM users) x", allowed, 10)
+	res, err = c.Check("SELECT * FROM (SELECT id FROM users) x", allowed, nil, 10)
 	require.NoError(t, err)
 	assert.Contains(t, res.Tables, "users")
 	for _, tb := range res.Tables {
@@ -202,9 +272,9 @@ func TestSQLCheckerExtractsTables(t *testing.T) {
 // 空白名单 = 拒绝一切（默认安全）。
 func TestSQLCheckerEmptyAllowlistRejectsAll(t *testing.T) {
 	c := NewSQLChecker()
-	_, err := c.Check("SELECT id FROM users", nil, 10)
+	_, err := c.Check("SELECT id FROM users", nil, nil, 10)
 	require.Error(t, err)
-	_, err = c.Check("SELECT id FROM users", map[string]struct{}{}, 10)
+	_, err = c.Check("SELECT id FROM users", map[string]struct{}{}, nil, 10)
 	require.Error(t, err)
 }
 
@@ -213,16 +283,16 @@ func TestSQLCheckerRejectsOversize(t *testing.T) {
 	c := NewSQLChecker()
 	huge := "SELECT id FROM users WHERE x IN (" +
 		strings.Repeat("1,", 5000) + "1)"
-	_, err := c.Check(huge, allow("users"), 10)
+	_, err := c.Check(huge, allow("users"), nil, 10)
 	require.Error(t, err)
 }
 
 // 未闭合的字符串/标识符必须报错，而不是被当成代码继续检查。
 func TestSQLCheckerRejectsUnterminatedLiteral(t *testing.T) {
 	c := NewSQLChecker()
-	_, err := c.Check("SELECT id FROM users WHERE name = 'unclosed", allow("users"), 10)
+	_, err := c.Check("SELECT id FROM users WHERE name = 'unclosed", allow("users"), nil, 10)
 	require.Error(t, err)
-	_, err = c.Check(`SELECT "id FROM users`, allow("users"), 10)
+	_, err = c.Check(`SELECT "id FROM users`, allow("users"), nil, 10)
 	require.Error(t, err)
 }
 
@@ -237,16 +307,16 @@ func TestSQLCheckerKeywordWordBoundaryTradeoff(t *testing.T) {
 	allowed := allow("users")
 
 	// 包含关键字的复合列名不受影响（词边界命中不到）
-	res, err := c.Check("SELECT delay_minutes, copy_count FROM users", allowed, 10)
+	res, err := c.Check("SELECT delay_minutes, copy_count FROM users", allowed, nil, 10)
 	require.NoError(t, err, "复合列名不应被误伤")
 	assert.NotNil(t, res)
 
 	// 独立使用危险词作为标识符 → 保守拒绝（fail-safe）
-	_, err = c.Check("SELECT delay FROM users", allowed, 10)
+	_, err = c.Check("SELECT delay FROM users", allowed, nil, 10)
 	require.Error(t, err, "独立危险词按保守策略拒绝")
 
 	// 字符串字面量里的危险词完全不影响
-	res, err = c.Check("SELECT id FROM users WHERE note = 'delay on hold'", allowed, 10)
+	res, err = c.Check("SELECT id FROM users WHERE note = 'delay on hold'", allowed, nil, 10)
 	require.NoError(t, err, "字符串字面量里的词不应被检查")
 	assert.NotNil(t, res)
 }

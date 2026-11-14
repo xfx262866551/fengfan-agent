@@ -52,7 +52,11 @@ type SQLCheckResult struct {
 type SQLChecker interface {
 	// Check 返回 nil error 表示可执行；*SQLCheckError 表示拒绝。
 	// allowTables 为允许访问的表（小写）；为空表示拒绝所有表引用。
-	Check(sqlText string, allowTables map[string]struct{}, maxRows int) (*SQLCheckResult, error)
+	// sensitiveColumns 为敏感列名集合（小写）；语句中出现即拒绝（A24）。
+	Check(
+		sqlText string, allowTables map[string]struct{},
+		sensitiveColumns map[string]struct{}, maxRows int,
+	) (*SQLCheckResult, error)
 }
 
 // NewSQLChecker constructs the checker.
@@ -100,7 +104,8 @@ var sqlForbiddenKeywords = []string{
 //  7. 表名白名单
 //  8. LIMIT 注入/收紧
 func (c *sqlChecker) Check(
-	sqlText string, allowTables map[string]struct{}, maxRows int,
+	sqlText string, allowTables map[string]struct{},
+	sensitiveColumns map[string]struct{}, maxRows int,
 ) (*SQLCheckResult, error) {
 	if len(sqlText) > maxSQLLength {
 		return nil, &SQLCheckError{Rule: "length", Detail: "statement exceeds 8KB"}
@@ -155,6 +160,13 @@ func (c *sqlChecker) Check(
 	// 表名白名单。
 	tables := extractTables(segs)
 	if err := checkTablesAllowed(tables, allowTables); err != nil {
+		return nil, err
+	}
+
+	// 敏感列（任务37/A24）：语句中任何位置出现敏感列名即拒绝。
+	// 这是"敏感数据不出库"的最后一道应用层保证——即使模型被诱导
+	// 去查 salary/id_card，也在执行前被拦下。
+	if err := checkSensitiveColumns(segs, sensitiveColumns); err != nil {
 		return nil, err
 	}
 
@@ -476,6 +488,51 @@ func normalizeTableName(raw string) string {
 		return ""
 	}
 	return strings.ToLower(s)
+}
+
+// checkSensitiveColumns 拒绝任何提到敏感列的语句。
+// 只看代码段（字符串字面量里出现列名不算引用列）。
+func checkSensitiveColumns(segs []sqlSeg, sensitive map[string]struct{}) error {
+	if len(sensitive) == 0 {
+		return nil
+	}
+	for _, s := range segs {
+		if s.kind != segCode {
+			continue
+		}
+		// 逐个标识符比对（含 SELECT 列表、WHERE、ORDER BY 等任意位置）
+		for _, ident := range sqlCodeIdentifiers(s.text) {
+			if _, bad := sensitive[ident]; bad {
+				return &SQLCheckError{
+					Rule: "sensitive-column", Detail: "column is marked sensitive: " + ident,
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// sqlCodeIdentifiers 从代码段里切出标识符（小写）。
+// 只在代码段上工作：字符串 'salary' 是数据不是列引用。
+func sqlCodeIdentifiers(code string) []string {
+	var out []string
+	i := 0
+	for i < len(code) {
+		c := code[i]
+		if !isIdentChar(c) || (c >= '0' && c <= '9') {
+			i++
+			continue
+		}
+		start := i
+		for i < len(code) && isIdentChar(code[i]) {
+			i++
+		}
+		tok := strings.ToLower(code[start:i])
+		if tok != "" {
+			out = append(out, tok)
+		}
+	}
+	return out
 }
 
 // checkTablesAllowed 白名单校验。空白名单 = 拒绝所有表引用。
