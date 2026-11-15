@@ -157,6 +157,14 @@ const router = createRouter({
           meta: { requiresInit: true, requiresAuth: true }
         },
         {
+          // 外部数据源管理（阶段3）：客户 OA 库只读接入。
+          // 后端全部端点要求 Admin，这里只做前端入口。
+          path: "external-data-sources",
+          name: "externalDataSources",
+          component: () => import("../views/platform/ExternalDataSources.vue"),
+          meta: { requiresInit: true, requiresAuth: true }
+        },
+        {
           path: "agents",
           name: "agentList",
           component: () => import("../views/agent/AgentList.vue"),

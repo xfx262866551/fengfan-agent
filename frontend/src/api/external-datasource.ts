@@ -1,0 +1,149 @@
+import { get, post, put, del } from '@/utils/request'
+
+// 外部数据源管理（阶段3 任务34/35）。
+// 形状对齐 internal/types/external_datasource.go 与 external_schema.go。
+// 注意：密码只写不读——服务端从不返回明文，只用 password_set 表示是否已配置。
+
+export type ExternalDBDriver = 'mysql' | 'postgres' | 'sqlserver'
+
+export interface ExternalDataSource {
+  id: string
+  name: string
+  driver: ExternalDBDriver
+  host: string
+  port: number
+  database_name: string
+  username: string
+  tls_mode: string
+  schema_scanned_at?: string
+  enabled: boolean
+  last_test_at?: string
+  last_test_ok?: boolean
+  last_test_error: string
+  created_at: string
+  updated_at: string
+  /** 已配置密码（值本身永不返回） */
+  password_set: boolean
+}
+
+export interface ExternalDataSourceInput {
+  name: string
+  driver: ExternalDBDriver
+  host: string
+  port: number
+  database_name: string
+  username: string
+  /** 留空表示更新时不修改密码 */
+  password?: string
+  tls_mode?: string
+}
+
+export interface ExternalDBTestResult {
+  success: boolean
+  read_only: boolean
+  evidence: string[]
+  reason: string
+}
+
+export interface ExternalDBTable {
+  id: string
+  table_name: string
+  schema_name: string
+  table_comment: string
+  enabled: boolean
+  row_estimate: number
+}
+
+export interface ExternalDBColumn {
+  id: string
+  table_name: string
+  column_name: string
+  data_type: string
+  column_comment: string
+  business_name: string
+  sensitive: boolean
+}
+
+const enc = encodeURIComponent
+
+// 租户作用域：后端路由挂在 /tenants/:id/external-data-sources 下。
+function base(tenantId: number | string) {
+  return `/api/v1/tenants/${enc(String(tenantId))}/external-data-sources`
+}
+
+export function listExternalDataSources(tenantId: number | string) {
+  return get<{ success: boolean; data: ExternalDataSource[] }>(base(tenantId))
+}
+
+export function getExternalDataSource(tenantId: number | string, id: string) {
+  return get<{ success: boolean; data: ExternalDataSource }>(`${base(tenantId)}/${enc(id)}`)
+}
+
+export function createExternalDataSource(tenantId: number | string, input: ExternalDataSourceInput) {
+  return post<{ success: boolean; data: ExternalDataSource }>(base(tenantId), input)
+}
+
+export function updateExternalDataSource(
+  tenantId: number | string,
+  id: string,
+  input: ExternalDataSourceInput
+) {
+  return put<{ success: boolean; data: ExternalDataSource }>(`${base(tenantId)}/${enc(id)}`, input)
+}
+
+export function deleteExternalDataSource(tenantId: number | string, id: string) {
+  return del<{ success: boolean }>(`${base(tenantId)}/${enc(id)}`)
+}
+
+/** 建连 + 只读校验。read_only=false 时不得启用该数据源。 */
+export function testExternalDataSource(tenantId: number | string, id: string) {
+  return post<ExternalDBTestResult>(`${base(tenantId)}/${enc(id)}/test`, {})
+}
+
+export function enableExternalDataSource(tenantId: number | string, id: string) {
+  return post<{ success: boolean }>(`${base(tenantId)}/${enc(id)}/enable`, {})
+}
+
+export function disableExternalDataSource(tenantId: number | string, id: string) {
+  return post<{ success: boolean }>(`${base(tenantId)}/${enc(id)}/disable`, {})
+}
+
+/** 探测表/列结构；已配好的白名单与敏感标记不会被覆盖。 */
+export function scanExternalDBSchema(tenantId: number | string, id: string) {
+  return post<{ success: boolean; tables: number; columns: number }>(
+    `${base(tenantId)}/${enc(id)}/scan`,
+    {}
+  )
+}
+
+// 表白名单 ---------------------------------------------------------------
+
+export function listExternalDBTables(tenantId: number | string, id: string) {
+  return get<{ success: boolean; data: ExternalDBTable[] }>(`${base(tenantId)}/${enc(id)}/tables`)
+}
+
+export function listExternalDBColumns(tenantId: number | string, id: string) {
+  return get<{ success: boolean; data: ExternalDBColumn[] }>(`${base(tenantId)}/${enc(id)}/columns`)
+}
+
+export function setExternalDBTableEnabled(
+  tenantId: number | string,
+  id: string,
+  tableName: string,
+  enabled: boolean
+) {
+  return put<{ success: boolean }>(`${base(tenantId)}/${enc(id)}/tables/${enc(tableName)}`, { enabled })
+}
+
+export function updateExternalDBColumnMeta(
+  tenantId: number | string,
+  id: string,
+  tableName: string,
+  columnName: string,
+  meta: { business_name: string; sensitive: boolean }
+) {
+  return put<{ success: boolean }>(
+    `${base(tenantId)}/${enc(id)}/tables/${enc(tableName)}/columns/${enc(columnName)}`,
+    meta
+  )
+}

@@ -1,0 +1,655 @@
+<template>
+  <div class="ext-ds-page">
+    <div class="ext-ds-header">
+      <div>
+        <h2 class="ext-ds-title">{{ t('externalDataSources.title') }}</h2>
+        <p class="ext-ds-desc">{{ t('externalDataSources.description') }}</p>
+      </div>
+      <t-button theme="primary" @click="openCreate">
+        <template #icon><t-icon name="add" /></template>
+        {{ t('externalDataSources.create') }}
+      </t-button>
+    </div>
+
+    <!-- 只读准入说明：这条规则是安全边界，页面上必须讲清楚 -->
+    <t-alert theme="info" :message="t('externalDataSources.readOnlyNotice')" class="ext-ds-alert" />
+
+    <t-loading :loading="loading" size="small">
+      <t-table
+        v-if="rows.length"
+        row-key="id"
+        :data="rows"
+        :columns="columns"
+        :hover="true"
+        table-layout="auto"
+      >
+        <template #name="{ row }">
+          <div class="ext-ds-name">
+            <span class="ext-ds-name-text">{{ row.name }}</span>
+            <span class="ext-ds-driver">{{ row.driver }}</span>
+          </div>
+        </template>
+
+        <template #target="{ row }">
+          <code class="ext-ds-target">{{ row.host }}:{{ row.port }}/{{ row.database_name }}</code>
+        </template>
+
+        <template #status="{ row }">
+          <div class="ext-ds-status">
+            <t-tag :theme="row.enabled ? 'success' : 'default'" variant="light">
+              {{ row.enabled ? t('externalDataSources.enabled') : t('externalDataSources.disabled') }}
+            </t-tag>
+            <t-tag
+              v-if="row.last_test_ok === true"
+              theme="success"
+              variant="outline"
+            >{{ t('externalDataSources.testPassed') }}</t-tag>
+            <t-tag
+              v-else-if="row.last_test_ok === false"
+              theme="danger"
+              variant="outline"
+            >{{ t('externalDataSources.testFailed') }}</t-tag>
+            <t-tag v-else theme="warning" variant="outline">
+              {{ t('externalDataSources.untested') }}
+            </t-tag>
+          </div>
+          <div v-if="row.last_test_ok === false && row.last_test_error" class="ext-ds-error">
+            {{ row.last_test_error }}
+          </div>
+        </template>
+
+        <template #whitelist="{ row }">
+          <span v-if="row.schema_scanned_at" class="ext-ds-scanned">
+            {{ t('externalDataSources.scannedAt', [formatDate(row.schema_scanned_at)]) }}
+          </span>
+          <span v-else class="ext-ds-muted">{{ t('externalDataSources.notScanned') }}</span>
+        </template>
+
+        <template #actions="{ row }">
+          <div class="ext-ds-actions">
+            <!-- 测试是启用前置：未通过只读校验不允许启用 -->
+            <t-button size="small" variant="outline" @click="runTest(row)">
+              {{ t('externalDataSources.test') }}
+            </t-button>
+            <t-button size="small" variant="outline" @click="runScan(row)">
+              {{ t('externalDataSources.scan') }}
+            </t-button>
+            <t-button size="small" variant="outline" @click="openWhitelist(row)">
+              {{ t('externalDataSources.whitelist') }}
+            </t-button>
+            <t-button
+              v-if="!row.enabled"
+              size="small"
+              theme="success"
+              variant="outline"
+              :disabled="row.last_test_ok !== true"
+              @click="toggleEnabled(row, true)"
+            >
+              {{ t('externalDataSources.enable') }}
+            </t-button>
+            <t-button
+              v-else
+              size="small"
+              variant="outline"
+              @click="toggleEnabled(row, false)"
+            >
+              {{ t('externalDataSources.disable') }}
+            </t-button>
+            <t-button size="small" variant="text" @click="openEdit(row)">
+              {{ t('common.edit') }}
+            </t-button>
+            <t-popconfirm :content="t('externalDataSources.deleteConfirm')" @confirm="remove(row)">
+              <t-button size="small" theme="danger" variant="text">
+                {{ t('common.delete') }}
+              </t-button>
+            </t-popconfirm>
+          </div>
+        </template>
+      </t-table>
+
+      <t-empty v-else-if="!loading" :description="t('externalDataSources.empty')" />
+    </t-loading>
+
+    <!-- 新建/编辑 -->
+    <t-dialog
+      v-model:visible="formVisible"
+      :header="editing ? t('externalDataSources.edit') : t('externalDataSources.create')"
+      width="600px"
+      :confirm-btn="{ content: t('common.save'), loading: saving }"
+      @confirm="save"
+    >
+      <t-form :data="form" label-align="top">
+        <t-form-item :label="t('externalDataSources.name')" required-mark>
+          <t-input v-model="form.name" :placeholder="t('externalDataSources.namePlaceholder')" />
+        </t-form-item>
+        <t-form-item :label="t('externalDataSources.driver')" required-mark>
+          <t-select v-model="form.driver">
+            <t-option value="mysql" :label="t('externalDataSources.driverMysql')" />
+            <t-option value="postgres" :label="t('externalDataSources.driverPostgres')" />
+            <t-option value="sqlserver" :label="t('externalDataSources.driverSqlServer')" />
+          </t-select>
+        </t-form-item>
+        <div class="ext-ds-form-row">
+          <t-form-item :label="t('externalDataSources.host')" required-mark class="ext-ds-form-host">
+            <t-input v-model="form.host" placeholder="oa-db.internal" />
+          </t-form-item>
+          <t-form-item :label="t('externalDataSources.port')" required-mark class="ext-ds-form-port">
+            <t-input-number v-model="form.port" :min="1" :max="65535" />
+          </t-form-item>
+        </div>
+        <t-form-item :label="t('externalDataSources.database')" required-mark>
+          <t-input v-model="form.database_name" />
+        </t-form-item>
+        <t-form-item :label="t('externalDataSources.username')" required-mark>
+          <t-input v-model="form.username" :placeholder="t('externalDataSources.readerHint')" />
+        </t-form-item>
+        <t-form-item :label="t('externalDataSources.password')" :required-mark="!editing">
+          <t-input
+            v-model="form.password"
+            type="password"
+            :placeholder="editing ? t('externalDataSources.passwordKeep') : ''"
+          />
+        </t-form-item>
+        <t-form-item :label="t('externalDataSources.tlsMode')">
+          <t-select v-model="form.tls_mode" clearable>
+            <t-option value="" :label="t('externalDataSources.tlsDisable')" />
+            <t-option value="require" label="require" />
+            <t-option value="verify-ca" label="verify-ca" />
+            <t-option value="verify-full" label="verify-full" />
+          </t-select>
+        </t-form-item>
+      </t-form>
+    </t-dialog>
+
+    <!-- 只读校验结果 -->
+    <t-dialog
+      v-model:visible="testVisible"
+      :header="t('externalDataSources.testResult')"
+      :footer="false"
+      width="560px"
+    >
+      <t-alert
+        :theme="testResult?.read_only ? 'success' : 'error'"
+        :message="testResult?.read_only
+          ? t('externalDataSources.testPassedDetail')
+          : t('externalDataSources.testFailedDetail', [testResult?.reason || ''])"
+      />
+      <ul v-if="testResult?.evidence?.length" class="ext-ds-evidence">
+        <li v-for="(item, i) in testResult.evidence" :key="i">{{ item }}</li>
+      </ul>
+    </t-dialog>
+
+    <!-- 表白名单 -->
+    <t-drawer
+      v-model:visible="whitelistVisible"
+      :header="t('externalDataSources.whitelistTitle', [whitelistName])"
+      size="900px"
+      :footer="false"
+    >
+      <t-alert
+        theme="warning"
+        :message="t('externalDataSources.whitelistNotice')"
+        class="ext-ds-alert"
+      />
+      <t-loading :loading="whitelistLoading" size="small">
+        <div v-if="!tables.length && !whitelistLoading" class="ext-ds-muted">
+          {{ t('externalDataSources.scanFirst') }}
+        </div>
+        <t-table
+          v-else
+          row-key="id"
+          :data="tables"
+          :columns="tableColumns"
+          :hover="true"
+          table-layout="auto"
+        >
+          <template #enabled="{ row }">
+            <t-switch
+              :value="row.enabled"
+              @change="(v: boolean) => setTableEnabled(row, v)"
+            />
+          </template>
+          <template #columns="{ row }">
+            <!--
+              列配置必须按需展开：真实 OA 库动辄上百张表、上千个字段，
+              一次性渲染 1700+ 个输入框会让抽屉卡死（实测 drill 库 136 表/1728 列）。
+            -->
+            <t-button
+              size="small"
+              variant="text"
+              @click="toggleColumns(row.table_name)"
+            >
+              {{
+                expandedColumns[row.table_name]
+                  ? t('externalDataSources.collapseColumns')
+                  : t('externalDataSources.configureColumns', [
+                      String(columnCounts[row.table_name] || 0)
+                    ])
+              }}
+            </t-button>
+            <div v-if="expandedColumns[row.table_name]" class="ext-ds-cols">
+              <div
+                v-for="col in columnsOf(row.table_name)"
+                :key="col.id"
+                class="ext-ds-col"
+              >
+                <code class="ext-ds-col-name">{{ col.column_name }}</code>
+                <span class="ext-ds-col-type">{{ col.data_type }}</span>
+                <t-input
+                  class="ext-ds-col-business"
+                  size="small"
+                  :value="col.business_name"
+                  :placeholder="t('externalDataSources.businessNameHint')"
+                  @blur="(v: string) => setColumnBusinessName(col, v)"
+                />
+                <t-checkbox
+                  :checked="col.sensitive"
+                  @change="(v: boolean) => setColumnSensitive(col, v)"
+                >
+                  {{ t('externalDataSources.sensitive') }}
+                </t-checkbox>
+              </div>
+            </div>
+          </template>
+        </t-table>
+      </t-loading>
+    </t-drawer>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { MessagePlugin } from 'tdesign-vue-next'
+import { useAuthStore } from '@/stores/auth'
+import {
+  createExternalDataSource,
+  deleteExternalDataSource,
+  disableExternalDataSource,
+  enableExternalDataSource,
+  listExternalDBColumns,
+  listExternalDBTables,
+  listExternalDataSources,
+  scanExternalDBSchema,
+  setExternalDBTableEnabled,
+  testExternalDataSource,
+  updateExternalDBColumnMeta,
+  updateExternalDataSource,
+  type ExternalDBColumn,
+  type ExternalDBTable,
+  type ExternalDBTestResult,
+  type ExternalDataSource,
+  type ExternalDataSourceInput
+} from '@/api/external-datasource'
+
+const { t } = useI18n()
+const authStore = useAuthStore()
+
+// 与运营统计页一致：用当前选中工作区（后端按 tenant 作用域校验）
+const tenantId = computed(() => authStore.currentTenantId || 0)
+
+const loading = ref(false)
+const rows = ref<ExternalDataSource[]>([])
+
+const columns = computed(() => [
+  { colKey: 'name', title: t('externalDataSources.name'), width: 180 },
+  { colKey: 'target', title: t('externalDataSources.target'), width: 220 },
+  { colKey: 'status', title: t('externalDataSources.status'), width: 200 },
+  { colKey: 'whitelist', title: t('externalDataSources.whitelist'), width: 160 },
+  // 用本命名空间下的 key：common.actions 在本仓库并不存在，
+  // 用了会在表头直接显示 "common.actions" 原文。
+  { colKey: 'actions', title: t('externalDataSources.actions'), width: 420 }
+])
+
+function formatDate(value?: string) {
+  if (!value) return '-'
+  const d = new Date(value)
+  return Number.isNaN(d.getTime()) ? value : d.toLocaleString()
+}
+
+async function load() {
+  if (!tenantId.value) return
+  loading.value = true
+  try {
+    const resp = await listExternalDataSources(tenantId.value)
+    rows.value = resp.data || []
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || t('externalDataSources.loadFailed'))
+  } finally {
+    loading.value = false
+  }
+}
+
+// ---------------------------------------------------------------- 新建/编辑
+
+const formVisible = ref(false)
+const editing = ref<ExternalDataSource | null>(null)
+const saving = ref(false)
+const form = ref<ExternalDataSourceInput>(emptyForm())
+
+function emptyForm(): ExternalDataSourceInput {
+  return {
+    name: '',
+    driver: 'mysql',
+    host: '',
+    port: 3306,
+    database_name: '',
+    username: '',
+    password: '',
+    tls_mode: ''
+  }
+}
+
+function openCreate() {
+  editing.value = null
+  form.value = emptyForm()
+  formVisible.value = true
+}
+
+function openEdit(row: ExternalDataSource) {
+  editing.value = row
+  form.value = {
+    name: row.name,
+    driver: row.driver,
+    host: row.host,
+    port: row.port,
+    database_name: row.database_name,
+    username: row.username,
+    password: '', // 留空 = 不修改
+    tls_mode: row.tls_mode
+  }
+  formVisible.value = true
+}
+
+async function save() {
+  if (!form.value.name || !form.value.host || !form.value.username) {
+    MessagePlugin.warning(t('externalDataSources.requiredFields'))
+    return
+  }
+  saving.value = true
+  try {
+    if (editing.value) {
+      await updateExternalDataSource(tenantId.value, editing.value.id, form.value)
+    } else {
+      await createExternalDataSource(tenantId.value, form.value)
+    }
+    formVisible.value = false
+    MessagePlugin.success(t('common.saved'))
+    await load()
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || t('externalDataSources.saveFailed'))
+  } finally {
+    saving.value = false
+  }
+}
+
+async function remove(row: ExternalDataSource) {
+  try {
+    await deleteExternalDataSource(tenantId.value, row.id)
+    MessagePlugin.success(t('externalDataSources.deleted'))
+    await load()
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || t('externalDataSources.deleteFailed'))
+  }
+}
+
+// ---------------------------------------------------------------- 测试/启用
+
+const testVisible = ref(false)
+const testResult = ref<ExternalDBTestResult | null>(null)
+
+async function runTest(row: ExternalDataSource) {
+  try {
+    const resp = await testExternalDataSource(tenantId.value, row.id)
+    testResult.value = resp
+    testVisible.value = true
+    await load()
+  } catch (err: any) {
+    // 连接失败/可写账号会走错误响应，同样要把结论展示出来
+    testResult.value = {
+      success: false,
+      read_only: false,
+      evidence: [],
+      reason: err?.message || t('externalDataSources.testFailed')
+    }
+    testVisible.value = true
+    await load()
+  }
+}
+
+async function toggleEnabled(row: ExternalDataSource, enabled: boolean) {
+  try {
+    if (enabled) {
+      await enableExternalDataSource(tenantId.value, row.id)
+    } else {
+      await disableExternalDataSource(tenantId.value, row.id)
+    }
+    await load()
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || t('externalDataSources.toggleFailed'))
+  }
+}
+
+async function runScan(row: ExternalDataSource) {
+  try {
+    const resp = await scanExternalDBSchema(tenantId.value, row.id)
+    MessagePlugin.success(
+      t('externalDataSources.scanDone', [String(resp.tables), String(resp.columns)])
+    )
+    await load()
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || t('externalDataSources.scanFailed'))
+  }
+}
+
+// ---------------------------------------------------------------- 白名单
+
+const whitelistVisible = ref(false)
+const whitelistLoading = ref(false)
+const whitelistID = ref('')
+const whitelistName = ref('')
+const tables = ref<ExternalDBTable[]>([])
+const cols = ref<ExternalDBColumn[]>([])
+// 展开哪些表的列配置。默认全收起：上百张表全展开会一次渲染上千个输入框。
+const expandedColumns = reactive<Record<string, boolean>>({})
+
+const tableColumns = computed(() => [
+  { colKey: 'enabled', title: t('externalDataSources.allow'), width: 90 },
+  { colKey: 'table_name', title: t('externalDataSources.tableName'), width: 200 },
+  { colKey: 'table_comment', title: t('externalDataSources.tableComment'), width: 180 },
+  { colKey: 'columns', title: t('externalDataSources.columnMeta'), width: 420 }
+])
+
+// 每张表的列数（一次聚合，避免每行都过滤整份列表）
+const columnCounts = computed<Record<string, number>>(() => {
+  const counts: Record<string, number> = {}
+  for (const c of cols.value) {
+    counts[c.table_name] = (counts[c.table_name] || 0) + 1
+  }
+  return counts
+})
+
+function columnsOf(tableName: string) {
+  return cols.value.filter(c => c.table_name === tableName)
+}
+
+function toggleColumns(tableName: string) {
+  expandedColumns[tableName] = !expandedColumns[tableName]
+}
+
+async function openWhitelist(row: ExternalDataSource) {
+  whitelistID.value = row.id
+  whitelistName.value = row.name
+  whitelistVisible.value = true
+  // 换数据源时清掉上一份展开状态，避免同名表的展开态串台
+  for (const key of Object.keys(expandedColumns)) delete expandedColumns[key]
+  await loadWhitelist()
+}
+
+async function loadWhitelist() {
+  whitelistLoading.value = true
+  try {
+    const [tResp, cResp] = await Promise.all([
+      listExternalDBTables(tenantId.value, whitelistID.value),
+      listExternalDBColumns(tenantId.value, whitelistID.value)
+    ])
+    tables.value = tResp.data || []
+    cols.value = cResp.data || []
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || t('externalDataSources.loadFailed'))
+  } finally {
+    whitelistLoading.value = false
+  }
+}
+
+async function setTableEnabled(row: ExternalDBTable, enabled: boolean) {
+  // 先本地翻转，失败再回滚：开关操作需要即时反馈
+  const prev = row.enabled
+  row.enabled = enabled
+  try {
+    await setExternalDBTableEnabled(tenantId.value, whitelistID.value, row.table_name, enabled)
+  } catch (err: any) {
+    row.enabled = prev
+    MessagePlugin.error(err?.message || t('externalDataSources.saveFailed'))
+  }
+}
+
+async function setColumnBusinessName(col: ExternalDBColumn, value: string) {
+  if (value === col.business_name) return
+  try {
+    await updateExternalDBColumnMeta(tenantId.value, whitelistID.value, col.table_name, col.column_name, {
+      business_name: value,
+      sensitive: col.sensitive
+    })
+    col.business_name = value
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || t('externalDataSources.saveFailed'))
+  }
+}
+
+async function setColumnSensitive(col: ExternalDBColumn, value: boolean) {
+  const prev = col.sensitive
+  col.sensitive = value
+  try {
+    await updateExternalDBColumnMeta(tenantId.value, whitelistID.value, col.table_name, col.column_name, {
+      business_name: col.business_name,
+      sensitive: value
+    })
+  } catch (err: any) {
+    col.sensitive = prev
+    MessagePlugin.error(err?.message || t('externalDataSources.saveFailed'))
+  }
+}
+
+onMounted(load)
+</script>
+
+<style scoped>
+.ext-ds-page {
+  padding: 24px;
+  max-width: 1400px;
+  margin: 0 auto;
+}
+.ext-ds-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+.ext-ds-title {
+  margin: 0 0 4px;
+  font-size: 20px;
+  font-weight: 600;
+}
+.ext-ds-desc {
+  margin: 0;
+  color: var(--td-text-color-secondary);
+  font-size: 13px;
+}
+.ext-ds-alert {
+  margin-bottom: 16px;
+}
+.ext-ds-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ext-ds-name-text {
+  font-weight: 500;
+}
+.ext-ds-driver {
+  font-size: 12px;
+  color: var(--td-text-color-placeholder);
+  text-transform: uppercase;
+}
+.ext-ds-target {
+  font-size: 12px;
+  color: var(--td-text-color-secondary);
+  word-break: break-all;
+}
+.ext-ds-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.ext-ds-error {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--td-error-color);
+  word-break: break-all;
+}
+.ext-ds-muted {
+  color: var(--td-text-color-placeholder);
+  font-size: 13px;
+}
+.ext-ds-scanned {
+  font-size: 12px;
+  color: var(--td-text-color-secondary);
+}
+.ext-ds-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ext-ds-form-row {
+  display: flex;
+  gap: 12px;
+}
+.ext-ds-form-host {
+  flex: 1;
+}
+.ext-ds-form-port {
+  width: 140px;
+}
+.ext-ds-evidence {
+  margin: 12px 0 0;
+  padding-left: 20px;
+  font-size: 12px;
+  color: var(--td-text-color-secondary);
+}
+.ext-ds-cols {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.ext-ds-col {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ext-ds-col-name {
+  min-width: 110px;
+  font-size: 12px;
+}
+.ext-ds-col-type {
+  min-width: 70px;
+  font-size: 11px;
+  color: var(--td-text-color-placeholder);
+}
+.ext-ds-col-business {
+  flex: 1;
+}
+</style>

@@ -37,6 +37,8 @@ export const useMenuStore = defineStore('menuStore', () => {
     { title: '', titleKey: 'menu.automations', icon: 'automation', path: 'automations' },
     { title: '', titleKey: 'toolbox.title', icon: 'toolbox', path: 'toolbox' },
     { title: '', titleKey: 'menu.operations', icon: 'operations', path: 'operations' },
+    // 外部数据源（阶段3）：客户 OA 只读库接入，仅管理员可见。
+    { title: '', titleKey: 'menu.externalDataSources', icon: 'database', path: 'external-data-sources' },
     { title: '', titleKey: 'menu.organizations', icon: 'organization', path: 'organizations', requiredCapability: 'organizations' },
     { title: '', titleKey: 'menu.settings', icon: 'setting', path: 'settings' },
     { title: '', titleKey: 'menu.logout', icon: 'logout', path: 'logout' }
@@ -85,6 +87,10 @@ export const useMenuStore = defineStore('menuStore', () => {
       }
       // 运营统计报表仅空间管理员可见（后端 RBAC 同样拦截，这里只做入口收敛）。
       if (item.path === 'operations' && !authStore.hasRole('admin')) {
+        return false
+      }
+      // 外部数据源同样仅管理员可见（能配数据源 = 能决定谁能问哪些表）。
+      if (item.path === 'external-data-sources' && !authStore.hasRole('admin')) {
         return false
       }
       if (!deploymentCapabilities.isSupported(item.requiredCapability)) {
