@@ -2,7 +2,9 @@ package handler
 
 import (
 	"errors"
+	"io"
 	"net/http"
+	"strings"
 
 	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -47,6 +49,35 @@ func (h *MarketingHandler) EnhancePrompt(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
 		return
 	}
+	// 品牌库必须走 KB 作用域端点：报告体里的 kb_id 会绕过 KBAccessRead 授权。
+	if strings.TrimSpace(in.BrandKBID) != "" {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"success": false,
+			"error":   "brand_kb_id is only accepted on /knowledge-bases/:kb_id/marketing/prompt/enhance",
+		})
+		return
+	}
+	result, err := h.svc.EnhancePrompt(c.Request.Context(), in)
+	if err != nil {
+		writeMarketingError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": result})
+}
+
+// EnhancePromptFromKB godoc
+// @Summary 从部门知识库检索品牌规范并增强提示词
+// @Tags 企业平台-营销工具
+// @Router /tenants/{id}/knowledge-bases/{kb_id}/marketing/prompt/enhance [post]
+func (h *MarketingHandler) EnhancePromptFromKB(c *gin.Context) {
+	var in types.MarketingPromptInput
+	// 空 body 允许（brief 由 Validate 报"必填"），但坏 JSON 必须 400。
+	if err := c.ShouldBindJSON(&in); err != nil && !errors.Is(err, io.EOF) {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	// 以路径参数为准：该端点前面有 KBAccessRead 守卫，已校验调用者读权限。
+	in.BrandKBID = c.Param("kb_id")
 	result, err := h.svc.EnhancePrompt(c.Request.Context(), in)
 	if err != nil {
 		writeMarketingError(c, err)

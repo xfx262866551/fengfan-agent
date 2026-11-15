@@ -52,6 +52,23 @@ export function enhanceMarketingPrompt(tenantId: number | string, input: Marketi
   )
 }
 
+/**
+ * 品牌规范从部门知识库自动检索。
+ *
+ * 走 KB 作用域端点：kb_id 只从路径取，服务端据此做 KBAccessRead 授权
+ * （可见即可读 / 共享 / 跨部门审批同一套规则），请求体里不接受 brand_kb_id。
+ */
+export function enhanceMarketingPromptFromKB(
+  tenantId: number | string,
+  kbId: string,
+  input: MarketingPromptInput,
+) {
+  return post<{ success: boolean; data: MarketingPromptResult }>(
+    `/api/v1/tenants/${enc(String(tenantId))}/knowledge-bases/${enc(kbId)}/marketing/prompt/enhance`,
+    input,
+  )
+}
+
 export function generateMarketingImage(tenantId: number | string, input: MarketingImageInput) {
   return post<{ success: boolean; data: MarketingImageResult }>(`${base(tenantId)}/images`, input)
 }

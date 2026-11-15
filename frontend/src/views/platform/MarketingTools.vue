@@ -26,6 +26,14 @@
             <t-input v-model="form.style" :placeholder="t('marketing.stylePlaceholder')" />
           </div>
           <div class="mk-field">
+            <label>{{ t('marketing.brandKb') }}</label>
+            <t-select v-model="brandKbId" :placeholder="t('marketing.brandKbPlaceholder')">
+              <t-option value="" :label="t('marketing.brandKbNone')" />
+              <t-option v-for="kb in brandKbs" :key="kb.id" :value="kb.id" :label="kb.name" />
+            </t-select>
+            <p class="mk-hint">{{ t('marketing.brandKbHint') }}</p>
+          </div>
+          <div class="mk-field">
             <label>{{ t('marketing.brand') }}</label>
             <t-textarea v-model="form.brand_text" :autosize="{ minRows: 3, maxRows: 8 }"
               :placeholder="t('marketing.brandPlaceholder')" :maxlength="8000" />
@@ -79,8 +87,10 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useAuthStore } from '@/stores/auth'
+import { listKnowledgeBases } from '@/api/knowledge-base'
 import {
   enhanceMarketingPrompt,
+  enhanceMarketingPromptFromKB,
   generateMarketingImage,
   getMarketingConfig,
   type MarketingChannel,
@@ -107,6 +117,9 @@ const image = ref<MarketingImageResult | null>(null)
 const imageEnabled = ref(false)
 const enhancing = ref(false)
 const generating = ref(false)
+/** 选中的品牌知识库；空串表示不指定，只用下面手动填写/粘贴的品牌文本。 */
+const brandKbId = ref('')
+const brandKbs = ref<Array<{ id: string; name: string }>>([])
 
 const imageSrc = computed(() =>
   image.value ? `data:${image.value.media_type};base64,${image.value.image_base64}` : '',
@@ -120,6 +133,16 @@ onMounted(async () => {
   } catch {
     imageEnabled.value = false
   }
+  // 品牌库列表失败不影响出图/增强，只是没有可选品牌库。
+  try {
+    const resp: any = await listKnowledgeBases()
+    const rows = resp?.data && Array.isArray(resp.data) ? resp.data : []
+    brandKbs.value = rows
+      .filter((kb: any) => kb && kb.id && kb.name)
+      .map((kb: any) => ({ id: String(kb.id), name: String(kb.name) }))
+  } catch {
+    brandKbs.value = []
+  }
 })
 
 async function enhance() {
@@ -129,12 +152,16 @@ async function enhance() {
   }
   enhancing.value = true
   try {
-    const resp = await enhanceMarketingPrompt(tenantId.value, {
+    const payload = {
       brief: form.brief.trim(),
       channel: form.channel,
       style: form.style.trim(),
       brand_text: form.brand_text,
-    })
+    }
+    // 选了品牌库就走 KB 作用域端点：授权与审计都按知识库归属走。
+    const resp = brandKbId.value
+      ? await enhanceMarketingPromptFromKB(tenantId.value, brandKbId.value, payload)
+      : await enhanceMarketingPrompt(tenantId.value, payload)
     prompt.value = resp.data.prompt
     rationale.value = resp.data.rationale || ''
     image.value = null

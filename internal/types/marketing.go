@@ -8,8 +8,8 @@ import (
 // 营销工具组（阶段2）：提示词增强 + 出图。
 //
 // 定位：把"一句话需求 + 品牌规范"变成可直接交给图像模型的英文提示词，
-// 再调用云图像 API 出图。品牌规范当前以文本入参（客户从部门知识库粘贴），
-// 等检索链路在部署环境可用后再接"按品牌库自动检索"。
+// 再调用云图像 API 出图。品牌规范有两种来源：调用方直接给文本，
+// 或指定部门知识库由服务端关键词检索后注入（不要求该库配向量模型）。
 
 // 营销用途。
 var marketingChannels = map[string]bool{
@@ -34,6 +34,9 @@ type MarketingPromptInput struct {
 	Style string `json:"style"`
 	// BrandText 是品牌规范原文（色彩、字体、logo 使用、禁用元素）。
 	BrandText string `json:"brand_text"`
+	// BrandKBID 指定部门知识库：服务端用关键词检索取出品牌规范并注入，
+	// 与 BrandText 同时存在时两者合并。
+	BrandKBID string `json:"brand_kb_id"`
 	// ModelID 可选；为空时用租户第一个可用对话模型。
 	ModelID string `json:"model_id"`
 }

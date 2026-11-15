@@ -9638,6 +9638,10 @@ export default {
     download: '下載',
     briefRequired: '請先填寫主題',
     actionFailed: '操作失敗',
+    brandKb: '品牌知識庫（自動檢索）',
+    brandKbPlaceholder: '選擇部門知識庫，自動注入品牌規範',
+    brandKbNone: '不指定（只用下方手動文字）',
+    brandKbHint: '選擇後由伺服器按關鍵詞檢索品牌規範（最多 5 段、約 4000 字），與手動文字合併。',
   },
   documentWorkflows: {
     title: '文件工作流',

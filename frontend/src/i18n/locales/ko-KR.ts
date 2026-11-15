@@ -9642,6 +9642,10 @@ export default {
     download: '다운로드',
     briefRequired: '주제를 먼저 입력하세요',
     actionFailed: '작업 실패',
+    brandKb: '브랜드 지식 베이스(자동 검색)',
+    brandKbPlaceholder: '부서 지식 베이스를 선택하면 브랜드 가이드라인이 주입됩니다',
+    brandKbNone: '지정 안 함(아래 텍스트만 사용)',
+    brandKbHint: '선택한 지식 베이스를 키워드로 검색해(최대 5개, 약 4000자) 아래 텍스트와 합칩니다.',
   },
   documentWorkflows: {
     title: '문서 워크플로',

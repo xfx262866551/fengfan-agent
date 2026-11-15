@@ -133,5 +133,11 @@ func RegisterEnterpriseRoutes(
 		marketing.GET("/config", h.Marketing.Config)
 		marketing.POST("/prompt/enhance", g.Contributor(), h.Marketing.EnhancePrompt)
 		marketing.POST("/images", g.Contributor(), h.Marketing.GenerateImage)
+
+		// 品牌规范自动注入：KB 作用域端点，kb_id 只从路径取，
+		// 由 KBAccessRead 统一校验「可见即可读/共享/审批」这套授权。
+		kbMarketing := tenants.Group("/knowledge-bases/:kb_id/marketing")
+		kbMarketing.POST("/prompt/enhance",
+			g.Contributor(), g.KBAccessRead("kb_id"), h.Marketing.EnhancePromptFromKB)
 	}
 }

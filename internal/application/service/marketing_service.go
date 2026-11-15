@@ -39,6 +39,12 @@ var (
 	ErrMarketingUnavailable = errors.New("marketing: image service is unavailable")
 )
 
+// MarketingBrandSearcher 是品牌规范检索（窄接口，便于测试替换）。
+// interfaces.KnowledgeBaseService 天然满足它。
+type MarketingBrandSearcher interface {
+	HybridSearch(ctx context.Context, id string, params types.SearchParams) ([]*types.SearchResult, error)
+}
+
 // MarketingService 提示词增强与出图。
 type MarketingService interface {
 	EnhancePrompt(ctx context.Context, in types.MarketingPromptInput) (*types.MarketingPromptResult, error)
@@ -49,14 +55,14 @@ type MarketingService interface {
 
 // NewMarketingService constructs the service.
 func NewMarketingService(
-	models interfaces.ModelService, audit interfaces.AuditLogService,
+	models interfaces.ModelService, audit interfaces.AuditLogService, brand MarketingBrandSearcher,
 ) MarketingService {
 	config := utils.DefaultSSRFSafeHTTPClientConfig()
 	config.Timeout = 90 * time.Second
 	config.MaxRedirects = 0
 	return &marketingService{
-		models: models, audit: audit,
-		client: utils.NewSSRFSafeHTTPClient(config),
+		models: models, audit: audit, brand: brand,
+		client:  utils.NewSSRFSafeHTTPClient(config),
 		baseURL: strings.TrimRight(strings.TrimSpace(os.Getenv("MARKETING_IMAGE_BASE_URL")), "/"),
 		apiKey:  strings.TrimSpace(os.Getenv("MARKETING_IMAGE_API_KEY")),
 		model:   firstNonEmpty(os.Getenv("MARKETING_IMAGE_MODEL"), "gpt-image-1"),
@@ -67,6 +73,7 @@ func NewMarketingService(
 type marketingService struct {
 	models  interfaces.ModelService
 	audit   interfaces.AuditLogService
+	brand   MarketingBrandSearcher
 	client  *http.Client
 	baseURL string
 	apiKey  string
@@ -91,6 +98,17 @@ func (s *marketingService) EnhancePrompt(
 ) (*types.MarketingPromptResult, error) {
 	if err := in.Validate(); err != nil {
 		return nil, fmt.Errorf("%w: %s", ErrMarketingInvalid, err.Error())
+	}
+	// 品牌规范：可以从部门知识库检索，也可以由调用方直接给文本；两者合并。
+	if strings.TrimSpace(in.BrandKBID) != "" {
+		brandText, err := s.brandGuidelines(ctx, in.BrandKBID)
+		if err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(in.BrandText) != "" {
+			in.BrandText += "\n\n"
+		}
+		in.BrandText += brandText
 	}
 	if s.models == nil {
 		return nil, fmt.Errorf("%w: the model service is unavailable", ErrMarketingInvalid)
@@ -126,9 +144,54 @@ func (s *marketingService) EnhancePrompt(
 	s.logAudit(ctx, types.AuditActionMarketingPromptEnhanced, map[string]any{
 		"channel": in.Channel, "model_id": modelID,
 		"brief_chars": len([]rune(in.Brief)), "brand_chars": len([]rune(in.BrandText)),
-		"prompt_chars": len([]rune(prompt)),
+		"brand_kb_id": in.BrandKBID, "prompt_chars": len([]rune(prompt)),
 	})
 	return result, nil
+}
+
+// 品牌检索参数：品牌规范是短文档，关键词命中足够，且不要求该库配向量模型。
+const (
+	brandSearchQuery = "品牌规范 视觉识别 色彩 字体 logo 使用规范"
+	brandMatchCount  = 5
+	brandMaxRunes    = 4000
+)
+
+// brandGuidelines 从部门知识库取品牌规范文本。
+// 访问控制由路由的 KBAccessRead 守卫完成（跨部门/共享库走同一套授权），
+// 服务层只负责检索与裁剪。
+func (s *marketingService) brandGuidelines(ctx context.Context, kbID string) (string, error) {
+	if s.brand == nil {
+		return "", fmt.Errorf("%w: brand knowledge base search is unavailable", ErrMarketingInvalid)
+	}
+	results, err := s.brand.HybridSearch(ctx, kbID, types.SearchParams{
+		QueryText: brandSearchQuery, MatchCount: brandMatchCount, DisableVectorMatch: true,
+	})
+	if err != nil {
+		return "", fmt.Errorf("%w: brand knowledge base search failed: %s",
+			ErrMarketingInvalid, err.Error())
+	}
+	var parts []string
+	total := 0
+	for _, r := range results {
+		if r == nil || total >= brandMaxRunes {
+			continue
+		}
+		runes := []rune(strings.TrimSpace(r.Content))
+		if len(runes) == 0 {
+			continue
+		}
+		if remain := brandMaxRunes - total; len(runes) > remain {
+			runes = runes[:remain]
+		}
+		parts = append(parts, string(runes))
+		total += len(runes)
+	}
+	if len(parts) == 0 {
+		return "", fmt.Errorf(
+			"%w: the brand knowledge base has no matching guidelines; index a brand document first",
+			ErrMarketingInvalid)
+	}
+	return strings.Join(parts, "\n---\n"), nil
 }
 
 func (s *marketingService) GenerateImage(

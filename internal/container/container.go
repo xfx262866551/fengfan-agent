@@ -610,6 +610,10 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(service.NewDocumentWorkflowService))
 	must(container.Provide(handler.NewDocumentWorkflowHandler))
 	// 营销工具组（阶段2）：提示词增强 + 出图（图像端点走环境变量）。
+	// 品牌规范检索复用 KB 服务的混合检索（窄接口，省得 handler 依赖整个 KB 服务）。
+	must(container.Provide(func(kb interfaces.KnowledgeBaseService) service.MarketingBrandSearcher {
+		return kb
+	}))
 	must(container.Provide(service.NewMarketingService))
 	must(container.Provide(handler.NewMarketingHandler))
 	// 钉钉扫码登录（M1 任务10 / A6）：此前 DingTalkSSOService 只被单测

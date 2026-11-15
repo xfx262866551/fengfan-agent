@@ -9641,6 +9641,10 @@ export default {
     download: '下载',
     briefRequired: '请先填写主题',
     actionFailed: '操作失败',
+    brandKb: '品牌知识库（自动检索）',
+    brandKbPlaceholder: '选择部门知识库，自动注入品牌规范',
+    brandKbNone: '不指定（只用下方手动文本）',
+    brandKbHint: '选择后由服务端按关键词检索品牌规范（最多 5 段、约 4000 字），与手动文本合并。',
   },
   documentWorkflows: {
     title: '文档工作流',

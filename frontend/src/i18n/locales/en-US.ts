@@ -9648,6 +9648,10 @@ export default {
     download: 'Download',
     briefRequired: 'Enter a topic first',
     actionFailed: 'Action failed',
+    brandKb: 'Brand knowledge base (auto-retrieval)',
+    brandKbPlaceholder: 'Pick a department KB to inject brand guidelines',
+    brandKbNone: 'None (use the text below only)',
+    brandKbHint: 'The server runs a keyword search on the selected KB (up to 5 chunks, ~4000 chars) and merges it with the text below.',
   },
   documentWorkflows: {
     title: 'Document workflows',

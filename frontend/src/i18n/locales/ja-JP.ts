@@ -9642,6 +9642,10 @@ export default {
     download: 'ダウンロード',
     briefRequired: '先にテーマを入力してください',
     actionFailed: '操作に失敗しました',
+    brandKb: 'ブランド知識ベース（自動検索）',
+    brandKbPlaceholder: '部門の知識ベースを選ぶとブランドガイドラインを注入します',
+    brandKbNone: '指定しない（下のテキストのみ使用）',
+    brandKbHint: '選択した知識ベースをキーワード検索し（最大 5 件・約 4000 文字）、下のテキストと結合します。',
   },
   documentWorkflows: {
     title: '文書ワークフロー',
