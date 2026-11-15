@@ -133,7 +133,7 @@ func (s *externalDataSourceService) Create(
 	if err := s.repo.Create(ctx, ds); err != nil {
 		return nil, err
 	}
-	s.logAudit(ctx, tenantID, ds.ID, "externaldb.created", types.AuditOutcomeSuccess, map[string]any{
+	s.logAudit(ctx, tenantID, ds.ID, types.AuditActionExternalDBCreated, types.AuditOutcomeSuccess, map[string]any{
 		"driver": string(ds.Driver), "host": ds.Host, "port": ds.Port, "database": ds.Database,
 	})
 	return ds, nil
@@ -187,7 +187,7 @@ func (s *externalDataSourceService) Update(
 	if err := s.repo.Update(ctx, existing); err != nil {
 		return nil, ErrExternalDSNotFound
 	}
-	s.logAudit(ctx, tenantID, id, "externaldb.updated", types.AuditOutcomeSuccess, map[string]any{
+	s.logAudit(ctx, tenantID, id, types.AuditActionExternalDBUpdated, types.AuditOutcomeSuccess, map[string]any{
 		"password_changed": in.Password != "", "enabled": existing.Enabled,
 	})
 	return existing, nil
@@ -203,7 +203,7 @@ func (s *externalDataSourceService) Delete(
 	if !ok {
 		return ErrExternalDSNotFound
 	}
-	s.logAudit(ctx, tenantID, id, "externaldb.deleted", types.AuditOutcomeSuccess, nil)
+	s.logAudit(ctx, tenantID, id, types.AuditActionExternalDBDeleted, types.AuditOutcomeSuccess, nil)
 	return nil
 }
 
@@ -228,7 +228,7 @@ func (s *externalDataSourceService) Test(
 		ds.LastTestError = openErr.Error()
 		ds.Enabled = false
 		_ = s.repo.Update(ctx, ds)
-		s.logAudit(ctx, tenantID, id, "externaldb.test", types.AuditOutcomeFailed, map[string]any{
+		s.logAudit(ctx, tenantID, id, types.AuditActionExternalDBTested, types.AuditOutcomeFailed, map[string]any{
 			"error": clampErr(openErr.Error()),
 		})
 		return nil, openErr
@@ -259,7 +259,7 @@ func (s *externalDataSourceService) Test(
 	if !ok {
 		outcome = types.AuditOutcomeFailed
 	}
-	s.logAudit(ctx, tenantID, id, "externaldb.tested", outcome, map[string]any{
+	s.logAudit(ctx, tenantID, id, types.AuditActionExternalDBTested, outcome, map[string]any{
 		"read_only": ok, "reason": res.Reason,
 	})
 	return res, nil
@@ -281,7 +281,7 @@ func (s *externalDataSourceService) Enable(
 	if err := s.repo.Update(ctx, ds); err != nil {
 		return err
 	}
-	s.logAudit(ctx, tenantID, id, "externaldb.enabled", types.AuditOutcomeSuccess, nil)
+	s.logAudit(ctx, tenantID, id, types.AuditActionExternalDBEnabled, types.AuditOutcomeSuccess, nil)
 	return nil
 }
 
@@ -296,7 +296,7 @@ func (s *externalDataSourceService) Disable(
 	if err := s.repo.Update(ctx, ds); err != nil {
 		return err
 	}
-	s.logAudit(ctx, tenantID, id, "externaldb.disabled", types.AuditOutcomeSuccess, nil)
+	s.logAudit(ctx, tenantID, id, types.AuditActionExternalDBDisabled, types.AuditOutcomeSuccess, nil)
 	return nil
 }
 
@@ -328,7 +328,7 @@ func (s *externalDataSourceService) ScanSchema(
 	now := time.Now()
 	ds.SchemaScannedAt = &now
 	_ = s.repo.Update(ctx, ds)
-	s.logAudit(ctx, tenantID, id, "externaldb.schema_scanned", types.AuditOutcomeSuccess, map[string]any{
+	s.logAudit(ctx, tenantID, id, types.AuditActionExternalDBSchemaScanned, types.AuditOutcomeSuccess, map[string]any{
 		"tables": len(schema.Tables), "columns": len(schema.Columns),
 	})
 	return schema, nil
@@ -336,8 +336,8 @@ func (s *externalDataSourceService) ScanSchema(
 
 // logAudit 记录数据源操作审计（best-effort）。
 func (s *externalDataSourceService) logAudit(
-	ctx context.Context, tenantID uint64, dsID, action string,
-	outcome types.AuditOutcome, details map[string]any,
+	ctx context.Context, tenantID uint64, dsID string,
+	action types.AuditAction, outcome types.AuditOutcome, details map[string]any,
 ) {
 	if s.audit == nil {
 		return
@@ -347,7 +347,7 @@ func (s *externalDataSourceService) logAudit(
 		payload, _ = json.Marshal(details)
 	}
 	entry := &types.AuditLog{
-		TenantID: tenantID, Action: types.AuditAction(action),
+		TenantID: tenantID, Action: action,
 		ScopeType: "external_datasource", ScopeID: dsID,
 		Outcome: outcome, Details: types.JSON(payload),
 	}

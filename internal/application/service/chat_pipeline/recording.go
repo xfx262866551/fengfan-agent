@@ -21,18 +21,34 @@ type RecordingPort interface {
 	// RecordQAAudit 记一条问答审计（任务20/A10）。
 	// 只记结构化元数据（会话、命中数、模型、耗时、结果），不记问题与回答正文。
 	RecordQAAudit(ctx context.Context, event QAAuditEvent)
+	// RecordRetrievalAudit 记一条检索审计（任务20/A10 的"检索"类）。
+	//
+	// 与 RecordQAAudit 分开的理由：问答审计只在回合结束时写入，而检索可能
+	// 发生在一个最终失败（未配置模型、超时）的回合里——那正是最需要知道
+	// "到底检索到了什么"的时候。两条事件的写入时机不同，不能合并。
+	RecordRetrievalAudit(ctx context.Context, event RetrievalAuditEvent)
+}
+
+// RetrievalAuditEvent 是一次检索的审计元数据（不含问题原文与命中正文）。
+type RetrievalAuditEvent struct {
+	TenantID  uint64
+	UserID    string
+	SessionID string
+	KBCount   int
+	HitCount  int
+	TopScore  float64
 }
 
 // QAAuditEvent 是一次问答回合的审计元数据（不含正文）。
 type QAAuditEvent struct {
-	TenantID           uint64
-	UserID             string
-	SessionID          string
-	Model              string
-	RetrievalHitCount  int
-	NeedsRetrieval     bool
-	Outcome            string // success / failed
-	DurationMillis     int64
+	TenantID          uint64
+	UserID            string
+	SessionID         string
+	Model             string
+	RetrievalHitCount int
+	NeedsRetrieval    bool
+	Outcome           string // success / failed
+	DurationMillis    int64
 }
 
 // meteringScene 计量记录的场景标签（与 prompt cache 元数据的 "knowledge_qa" 对齐）。
@@ -125,3 +141,30 @@ const (
 	qaOutcomeSuccess = "success"
 	qaOutcomeFailed  = "failed"
 )
+
+// recordRetrievalAudit 落一条检索审计。
+//
+// 触发点选在 merge 完成、MergeResult 已确定的位置：那里既能看到最终命中数，
+// 也不会因为后续模型调用失败而丢掉"检索发生过"这件事。
+// 命中 0 条同样记录——排障时"检索没召回"与"模型没回答"是两个不同故障。
+func recordRetrievalAudit(
+	recorder RecordingPort, ctx context.Context, chatManage *types.ChatManage,
+) {
+	if recorder == nil || chatManage == nil || !chatManage.NeedsRetrieval() {
+		return
+	}
+	topScore := 0.0
+	for _, r := range chatManage.MergeResult {
+		if r != nil && r.Score > topScore {
+			topScore = r.Score
+		}
+	}
+	recorder.RecordRetrievalAudit(context.WithoutCancel(ctx), RetrievalAuditEvent{
+		TenantID:  chatManage.TenantID,
+		UserID:    chatManage.UserID,
+		SessionID: chatManage.SessionID,
+		KBCount:   len(chatManage.KnowledgeBaseIDs),
+		HitCount:  len(chatManage.MergeResult),
+		TopScore:  topScore,
+	})
+}

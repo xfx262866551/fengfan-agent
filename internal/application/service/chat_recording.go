@@ -89,6 +89,41 @@ func (s *ChatRecordingService) RecordQAAudit(ctx context.Context, event chatpipe
 	}
 }
 
+// RecordRetrievalAudit 落一条检索审计（任务20/A10 的"检索"类）。
+//
+// 只记元数据：命中数、KB 数、最高分。不记问题原文与命中正文。
+// 命中 0 条照记——"检索没召回"与"模型没回答"是两个不同故障，
+// 只记成功会让排障时无从区分。
+func (s *ChatRecordingService) RecordRetrievalAudit(
+	ctx context.Context, event chatpipeline.RetrievalAuditEvent,
+) {
+	if s.audit == nil {
+		return
+	}
+	details, err := json.Marshal(map[string]interface{}{
+		"session_id": event.SessionID,
+		"kb_count":   event.KBCount,
+		"hit_count":  event.HitCount,
+		"top_score":  event.TopScore,
+	})
+	if err != nil {
+		logger.Errorf(ctx, "retrieval audit details marshal failed: %v", err)
+		return
+	}
+	entry := &types.AuditLog{
+		TenantID:    event.TenantID,
+		ActorUserID: event.UserID,
+		Action:      types.AuditActionRetrievalPerformed,
+		ScopeType:   "session",
+		ScopeID:     event.SessionID,
+		Outcome:     types.AuditOutcomeSuccess,
+		Details:     types.JSON(details),
+	}
+	if err := s.audit.Log(ctx, entry); err != nil {
+		logger.Errorf(ctx, "retrieval audit recording failed: %v", err)
+	}
+}
+
 // BuildUsageFromResponse 从 DeepSeek 响应构造计量记录（usage 块透传）。
 func BuildUsageFromResponse(
 	tenantID uint64, userID, provider, model, scene, sessionID string,

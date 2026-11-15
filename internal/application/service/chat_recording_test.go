@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/Tencent/WeKnora/internal/application/repository"
+	chatpipeline "github.com/Tencent/WeKnora/internal/application/service/chat_pipeline"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -61,4 +62,54 @@ func TestRecordingBestEffort(t *testing.T) {
 	svc.RecordLLMUsage(context.Background(), nil)
 	// nil repo → no panic (nil check)
 	svc.RecordNoAnswer(context.Background(), 0, "", "", "", "", "")
+}
+
+// retrievalAuditRecorder 已移除：改用真实审计仓储断言落库内容
+// （只验"不 panic"的测试等于没测）。
+
+// 任务20/A10"检索"类：检索审计必须真的落库，且命中 0 条也记——
+// "检索没召回"与"模型没回答"是两种不同故障，只记命中会让排障无法区分。
+func TestRecordRetrievalAuditWritesRow(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&types.AuditLog{}))
+	audit := NewAuditLogService(repository.NewAuditLogRepository(db))
+	svc := NewChatRecordingService(nil, nil, audit)
+	ctx := context.Background()
+
+	svc.RecordRetrievalAudit(ctx, chatpipeline.RetrievalAuditEvent{
+		TenantID: 100, UserID: "u-1", SessionID: "s-1",
+		KBCount: 2, HitCount: 7, TopScore: 0.87,
+	})
+	// 命中 0 条同样要记
+	svc.RecordRetrievalAudit(ctx, chatpipeline.RetrievalAuditEvent{
+		TenantID: 100, UserID: "u-1", SessionID: "s-2", KBCount: 1, HitCount: 0,
+	})
+
+	var rows []types.AuditLog
+	require.NoError(t, db.Where("action = ?", string(types.AuditActionRetrievalPerformed)).
+		Order("id").Find(&rows).Error)
+	require.Len(t, rows, 2, "两次检索都应落库")
+
+	assert.Equal(t, uint64(100), rows[0].TenantID)
+	assert.Equal(t, "u-1", rows[0].ActorUserID)
+	assert.Equal(t, "session", rows[0].ScopeType)
+	assert.Equal(t, "s-1", rows[0].ScopeID)
+	d := string(rows[0].Details)
+	assert.Contains(t, d, `"hit_count":7`)
+	assert.Contains(t, d, `"kb_count":2`)
+	assert.Contains(t, d, `"top_score":0.87`)
+	// 正文绝不入库
+	assert.NotContains(t, d, "报销")
+
+	assert.Contains(t, string(rows[1].Details), `"hit_count":0`,
+		"命中 0 条也必须记录")
+}
+
+// 未接审计（nil）时静默跳过，不 panic。
+func TestRecordRetrievalAuditNilAudit(t *testing.T) {
+	svc := NewChatRecordingService(nil, nil, nil)
+	assert.NotPanics(t, func() {
+		svc.RecordRetrievalAudit(context.Background(), chatpipeline.RetrievalAuditEvent{TenantID: 1})
+	})
 }

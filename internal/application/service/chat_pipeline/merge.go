@@ -13,13 +13,19 @@ import (
 type PluginMerge struct {
 	chunkRepo    interfaces.ChunkRepository
 	chunkService interfaces.ChunkService // for parent chunk resolution
+	// recorder 检索审计端口（任务20/A10）；nil = 不记录。
+	recorder RecordingPort
 }
 
 // NewPluginMerge creates and registers a new PluginMerge instance
-func NewPluginMerge(eventManager *EventManager, chunkRepo interfaces.ChunkRepository, chunkService interfaces.ChunkService) *PluginMerge {
+func NewPluginMerge(
+	eventManager *EventManager, chunkRepo interfaces.ChunkRepository,
+	chunkService interfaces.ChunkService, recorder RecordingPort,
+) *PluginMerge {
 	res := &PluginMerge{
 		chunkRepo:    chunkRepo,
 		chunkService: chunkService,
+		recorder:     recorder,
 	}
 	eventManager.Register(res)
 	return res
@@ -94,6 +100,9 @@ func (p *PluginMerge) OnEvent(ctx context.Context,
 
 	p.attachCitationSources(ctx, mergedChunks)
 	chatManage.MergeResult = mergedChunks
+	// 任务20/A10"检索"类：命中数在这里才最终确定。
+	// 放在 merge 而不是回合结束，是为了让"检索成功但模型失败"的回合也有记录。
+	recordRetrievalAudit(p.recorder, ctx, chatManage)
 	return next()
 }
 
