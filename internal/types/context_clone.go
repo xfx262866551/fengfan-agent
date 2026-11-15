@@ -38,6 +38,11 @@ var contextCloneAcrossDetach = map[ContextKey]bool{
 	// session (SSE clone) must stamp the same source the request had.
 	PrincipalAuthSourceContextKey: true,
 	SystemAdminContextKey:         true,
+	// ChatModelIDContextKey: 本次运行使用的 chat 模型 id（阶段3）。
+	// 外部库 NL2SQL 在工具执行时读它来解析模型；工具调用可能发生在
+	// 分离的 goroutine 里（logger.CloneContext 之后）。丢失会让
+	// query_external_db 报 "no chat model for this run" —— 功能直接不可用。
+	ChatModelIDContextKey: true,
 	// TenantRoleContextKey: the caller's resolved role in the active tenant
 	// (PR 2 #1303). Must survive for the same reason as TenantIDContextKey —
 	// any handler that does `ctx := logger.CloneContext(c.Request.Context())`
