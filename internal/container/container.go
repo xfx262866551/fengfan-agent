@@ -653,9 +653,19 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(service.NewSessionHistoryService))
 	must(container.Provide(service.NewEnterpriseRetentionRunner))
 	must(container.Invoke(startEnterpriseRetention))
-	// 审批提醒 runner（A3：24h 提醒 / 72h 升级；30 分钟一轮；通知桩待 IM 接线）。
-	must(container.Provide(func(repo interfaces.KBAccessRequestRepository) *service.KBAccssReminderRunner {
-		return service.NewKBAccssReminderRunner(repo, service.LogKBAccssNotifier{})
+	// 审批提醒 runner（任务5：24h 提醒 / 72h 升级；30 分钟一轮）。
+	// 通知器会真的解析"KB 所属租户的 owner/admin"作为收件人；
+	// 渠道投递暂用日志实现（IM 企业应用未接入），日志里标明 deliver=false，
+	// 不假装已送达。接入渠道时只需替换 ChannelKBAccssNotifier 的 sender。
+	must(container.Provide(func(
+		repo interfaces.KBAccessRequestRepository,
+		members interfaces.TenantMemberService,
+	) *service.KBAccssReminderRunner {
+		notifier := service.NewChannelKBAccssNotifier(
+			service.NewMemberApproverResolver(members),
+			service.LogReminderSender{},
+		)
+		return service.NewKBAccssReminderRunner(repo, notifier)
 	}))
 	must(container.Invoke(startKBAccessReminder))
 	// 钉钉通讯录同步（任务6）：每日全量对账 + 事件订阅增量触发。
