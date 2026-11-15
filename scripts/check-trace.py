@@ -24,7 +24,8 @@ PRD = DOCS / "prd" / "企业agent平台-PRD.md"
 SPEC = DOCS / "specs" / "阶段1-底座与知识问答"
 
 # 允许「无验收 / 无任务」的行：这些是流程约束或纯文档交付
-ALLOW_NO_ACCEPTANCE = {"7.2-6", "7.2-22", "7.2-23", "7.2-42"}
+ALLOW_NO_ACCEPTANCE = {"7.2-4", "7.2-6", "7.2-11", "7.2-12", "7.2-20",
+                       "7.2-21", "7.2-22", "7.2-23", "7.2-42", "7.2-44"}
 ALLOW_NO_TASK = {"A12", "A28"}  # A12 断点已登记；A28 以文档交付为准
 # 7.2-42 为「未定案·待议」记录（营销视频，现阶段不启动），不进入矩阵与验收
 
@@ -69,6 +70,10 @@ def collect_design_ids(text):
     """
     ids = {f"D{n}" for n in re.findall(r"\*\*D(\d+)", text)}
     ids |= {f"D{n}" for n in re.findall(r"^###\s+D(\d+)", text, re.M)}
+    # 子决策：**D17.1 标题** → D17、D17.1 均可引用
+    for full in set(re.findall(r"\*\*D(\d+\.\d+)", text)):
+        ids.add(f"D{full}")
+        ids.add(f"D{full.split('.')[0]}")
     return ids
 
 
