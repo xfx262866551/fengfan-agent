@@ -39,6 +39,8 @@ export const useMenuStore = defineStore('menuStore', () => {
     { title: '', titleKey: 'menu.operations', icon: 'operations', path: 'operations' },
     // 外部数据源（阶段3）：客户 OA 只读库接入，仅管理员可见。
     { title: '', titleKey: 'menu.externalDataSources', icon: 'database', path: 'external-data-sources' },
+    // 文档工作流（阶段2）：起草/人审/下发，成员与管理员都可见。
+    { title: '', titleKey: 'menu.documentWorkflows', icon: 'file', path: 'document-workflows' },
     { title: '', titleKey: 'menu.organizations', icon: 'organization', path: 'organizations', requiredCapability: 'organizations' },
     { title: '', titleKey: 'menu.settings', icon: 'setting', path: 'settings' },
     { title: '', titleKey: 'menu.logout', icon: 'logout', path: 'logout' }

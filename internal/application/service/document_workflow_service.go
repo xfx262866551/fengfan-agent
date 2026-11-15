@@ -1,0 +1,489 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/Tencent/WeKnora/internal/application/repository"
+	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/models/chat"
+	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"github.com/google/uuid"
+)
+
+// 文档工作流服务（阶段2）：起草 → 人审 → 下发。
+//
+// 「未审不得下发」的强制点在 Publish/Export 两个入口：它们只认
+// 最新版本 status=approved，改出新的草稿会立刻让旧的审批失效。
+// 审批人与作者必须不同（职责分离），管理员也不能自批。
+
+var (
+	// ErrDocNotFound 文档不存在（或不属于本租户）。
+	ErrDocNotFound = errors.New("document workflow: not found")
+	// ErrDocInvalid 入参/状态不合法。
+	ErrDocInvalid = errors.New("document workflow: invalid state")
+	// ErrDocForbidden 当前用户无权执行该操作。
+	ErrDocForbidden = errors.New("document workflow: forbidden")
+	// ErrDocNotApproved 最新版本未通过审批，拒绝下发。
+	ErrDocNotApproved = errors.New("document workflow: the current version is not approved")
+)
+
+// DocumentWorkflowService manages the draft → review → publish lifecycle.
+type DocumentWorkflowService interface {
+	Create(ctx context.Context, in types.DocumentWorkflowDraftInput) (*types.DocumentWorkflowDetail, error)
+	List(ctx context.Context, limit int) ([]*types.DocumentWorkflow, error)
+	Get(ctx context.Context, id string) (*types.DocumentWorkflowDetail, error)
+	// SaveDraft appends a manually written version.
+	SaveDraft(ctx context.Context, id string, in types.DocumentWorkflowDraftInput) (*types.DocumentWorkflowDetail, error)
+	// Generate appends an AI-drafted version using the selected/tenant model.
+	Generate(ctx context.Context, id string, in types.DocumentWorkflowDraftInput) (*types.DocumentWorkflowDetail, error)
+	Submit(ctx context.Context, id string) (*types.DocumentWorkflowDetail, error)
+	// Review approves or rejects the latest in-review version. Four eyes:
+	// the reviewer must not be the version's author.
+	Review(ctx context.Context, id string, approve bool, comment string) (*types.DocumentWorkflowDetail, error)
+	Publish(ctx context.Context, id string) (*types.DocumentWorkflowDetail, error)
+	// Export returns the approved content only; it never returns a draft.
+	Export(ctx context.Context, id string) (*types.DocumentWorkflowVersion, error)
+}
+
+// NewDocumentWorkflowService constructs the service.
+func NewDocumentWorkflowService(
+	repo repository.DocumentWorkflowRepository,
+	models interfaces.ModelService,
+	audit interfaces.AuditLogService,
+) DocumentWorkflowService {
+	return &documentWorkflowService{repo: repo, models: models, audit: audit}
+}
+
+type documentWorkflowService struct {
+	repo   repository.DocumentWorkflowRepository
+	models interfaces.ModelService
+	audit  interfaces.AuditLogService
+}
+
+func docCaller(ctx context.Context) (types.Caller, error) {
+	caller := types.CallerFromContext(ctx)
+	if caller.TenantID == 0 || caller.UserID == "" {
+		return caller, ErrDocForbidden
+	}
+	return caller, nil
+}
+
+func docIsAdmin(role types.TenantRole) bool {
+	return role.HasPermission(types.TenantRoleAdmin)
+}
+
+func (s *documentWorkflowService) Create(
+	ctx context.Context, in types.DocumentWorkflowDraftInput,
+) (*types.DocumentWorkflowDetail, error) {
+	caller, err := docCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !caller.Role.HasPermission(types.TenantRoleContributor) {
+		return nil, ErrDocForbidden
+	}
+	if err := in.Validate(); err != nil {
+		return nil, fmt.Errorf("%w: %s", ErrDocInvalid, err.Error())
+	}
+	now := time.Now()
+	w := &types.DocumentWorkflow{
+		// ID 必须在构造版本前定下来：版本的 workflow_id 要指向它，
+		// 而 GORM 的 BeforeCreate 只会在 Create 时才补 ID。
+		ID:       uuid.NewString(),
+		TenantID: caller.TenantID, OwnerUserID: caller.UserID,
+		Title: strings.TrimSpace(in.Title), DocType: in.DocType,
+		Requirements: in.Requirements, ModelID: strings.TrimSpace(in.ModelID),
+		Status: types.DocWorkflowDraft, CurrentVersion: 1,
+		CreatedAt: now, UpdatedAt: now,
+	}
+	v := &types.DocumentWorkflowVersion{
+		WorkflowID: w.ID, TenantID: w.TenantID, Version: 1,
+		Content: in.Content, Note: "initial", Status: types.DocVersionDraft,
+		AuthorUserID: caller.UserID, CreatedAt: now,
+	}
+	if err := s.repo.Create(ctx, w, v); err != nil {
+		return nil, err
+	}
+	s.logAudit(ctx, w, types.AuditActionDocWorkflowCreated, map[string]any{
+		"doc_type": w.DocType, "version": v.Version,
+	})
+	return &types.DocumentWorkflowDetail{Workflow: w, Versions: []*types.DocumentWorkflowVersion{v}}, nil
+}
+
+func (s *documentWorkflowService) List(
+	ctx context.Context, limit int,
+) ([]*types.DocumentWorkflow, error) {
+	caller, err := docCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	owner := caller.UserID
+	if docIsAdmin(caller.Role) {
+		// 管理员要看全租户的待审文档，否则人审节点会卡在「找不到」。
+		owner = ""
+	}
+	return s.repo.List(ctx, caller.TenantID, owner, limit)
+}
+
+func (s *documentWorkflowService) Get(
+	ctx context.Context, id string,
+) (*types.DocumentWorkflowDetail, error) {
+	caller, err := docCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	w, err := s.repo.Get(ctx, caller.TenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	if w == nil {
+		return nil, ErrDocNotFound
+	}
+	if w.OwnerUserID != caller.UserID && !docIsAdmin(caller.Role) {
+		// 不区分「不存在」与「不属于你」，避免枚举他人文档。
+		return nil, ErrDocNotFound
+	}
+	versions, err := s.repo.ListVersions(ctx, caller.TenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	return &types.DocumentWorkflowDetail{Workflow: w, Versions: versions}, nil
+}
+
+func (s *documentWorkflowService) SaveDraft(
+	ctx context.Context, id string, in types.DocumentWorkflowDraftInput,
+) (*types.DocumentWorkflowDetail, error) {
+	return s.writeVersion(ctx, id, in, false)
+}
+
+func (s *documentWorkflowService) Generate(
+	ctx context.Context, id string, in types.DocumentWorkflowDraftInput,
+) (*types.DocumentWorkflowDetail, error) {
+	return s.writeVersion(ctx, id, in, true)
+}
+
+func (s *documentWorkflowService) writeVersion(
+	ctx context.Context, id string, in types.DocumentWorkflowDraftInput, generate bool,
+) (*types.DocumentWorkflowDetail, error) {
+	caller, err := docCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	w, err := s.repo.Get(ctx, caller.TenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	if w == nil {
+		return nil, ErrDocNotFound
+	}
+	if w.OwnerUserID != caller.UserID && !docIsAdmin(caller.Role) {
+		return nil, ErrDocNotFound
+	}
+	// 审核中锁定内容：否则作者可以在审批人读稿时换掉正文。
+	if w.Status == types.DocWorkflowInReview {
+		return nil, fmt.Errorf("%w: the document is under review", ErrDocInvalid)
+	}
+	content := in.Content
+	note := strings.TrimSpace(in.Note)
+	if generate {
+		modelID := strings.TrimSpace(in.ModelID)
+		if modelID == "" {
+			modelID = w.ModelID
+		}
+		generated, usedModel, err := s.generateDraft(ctx, w, modelID)
+		if err != nil {
+			return nil, err
+		}
+		content = generated
+		if modelID == "" {
+			w.ModelID = usedModel
+		}
+		if note == "" {
+			note = "ai draft"
+		}
+	} else if strings.TrimSpace(content) == "" {
+		return nil, fmt.Errorf("%w: content is required", ErrDocInvalid)
+	} else if note == "" {
+		note = "manual edit"
+	}
+	now := time.Now()
+	v := &types.DocumentWorkflowVersion{
+		WorkflowID: w.ID, TenantID: w.TenantID, Version: w.CurrentVersion + 1,
+		Content: content, Note: note, Status: types.DocVersionDraft,
+		AuthorUserID: caller.UserID, CreatedAt: now,
+	}
+	if err := s.repo.WriteVersion(ctx, w, v); err != nil {
+		return nil, err
+	}
+	if generate {
+		s.logAudit(ctx, w, types.AuditActionDocDraftGenerated, map[string]any{
+			"version": v.Version, "model_id": w.ModelID, "chars": len([]rune(v.Content)),
+		})
+	}
+	versions, err := s.repo.ListVersions(ctx, caller.TenantID, w.ID)
+	if err != nil {
+		return nil, err
+	}
+	return &types.DocumentWorkflowDetail{Workflow: w, Versions: versions}, nil
+}
+
+func (s *documentWorkflowService) Submit(
+	ctx context.Context, id string,
+) (*types.DocumentWorkflowDetail, error) {
+	caller, err := docCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	w, latest, err := s.loadLatest(ctx, caller, id)
+	if err != nil {
+		return nil, err
+	}
+	if latest.Status != types.DocVersionDraft {
+		return nil, fmt.Errorf("%w: only a draft can be submitted", ErrDocInvalid)
+	}
+	if strings.TrimSpace(latest.Content) == "" {
+		return nil, fmt.Errorf("%w: the draft is empty", ErrDocInvalid)
+	}
+	latest.Status = types.DocVersionInReview
+	w.Status = types.DocWorkflowInReview
+	ok, err := s.repo.SubmitVersion(ctx, caller.TenantID, latest.ID)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, fmt.Errorf("%w: the version changed meanwhile", ErrDocInvalid)
+	}
+	if err := s.repo.Update(ctx, w); err != nil {
+		return nil, err
+	}
+	s.logAudit(ctx, w, types.AuditActionDocSubmitted, map[string]any{
+		"version": latest.Version, "author": latest.AuthorUserID,
+	})
+	return s.detail(ctx, caller, w)
+}
+
+func (s *documentWorkflowService) Review(
+	ctx context.Context, id string, approve bool, comment string,
+) (*types.DocumentWorkflowDetail, error) {
+	caller, err := docCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !docIsAdmin(caller.Role) {
+		return nil, ErrDocForbidden
+	}
+	w, latest, err := s.loadLatest(ctx, caller, id)
+	if err != nil {
+		return nil, err
+	}
+	if latest.Status != types.DocVersionInReview {
+		return nil, fmt.Errorf("%w: the latest version is not under review", ErrDocInvalid)
+	}
+	// 职责分离：作者不能批准自己的稿子（即使他是管理员/所有者）。
+	if latest.AuthorUserID == caller.UserID {
+		return nil, fmt.Errorf("%w: the author cannot review their own document", ErrDocForbidden)
+	}
+	status := types.DocVersionRejected
+	action := types.AuditActionDocRejected
+	w.Status = types.DocWorkflowRejected
+	if approve {
+		status = types.DocVersionApproved
+		action = types.AuditActionDocApproved
+		w.Status = types.DocWorkflowApproved
+	}
+	ok, err := s.repo.ReviewVersion(ctx, caller.TenantID, latest.ID, status,
+		caller.UserID, strings.TrimSpace(comment), time.Now())
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, fmt.Errorf("%w: the version changed meanwhile", ErrDocInvalid)
+	}
+	if err := s.repo.Update(ctx, w); err != nil {
+		return nil, err
+	}
+	s.logAudit(ctx, w, action, map[string]any{
+		"version": latest.Version, "reviewer": caller.UserID,
+		"comment": clipRunes(strings.TrimSpace(comment), 300),
+	})
+	return s.detail(ctx, caller, w)
+}
+
+func (s *documentWorkflowService) Publish(
+	ctx context.Context, id string,
+) (*types.DocumentWorkflowDetail, error) {
+	caller, err := docCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	w, latest, err := s.loadLatest(ctx, caller, id)
+	if err != nil {
+		return nil, err
+	}
+	if w.OwnerUserID != caller.UserID && !docIsAdmin(caller.Role) {
+		return nil, ErrDocNotFound
+	}
+	if latest.Status != types.DocVersionApproved {
+		return nil, ErrDocNotApproved
+	}
+	w.Status = types.DocWorkflowPublished
+	if err := s.repo.Update(ctx, w); err != nil {
+		return nil, err
+	}
+	s.logAudit(ctx, w, types.AuditActionDocPublished, map[string]any{
+		"version": latest.Version, "reviewer": latest.ReviewerUserID,
+	})
+	return s.detail(ctx, caller, w)
+}
+
+func (s *documentWorkflowService) Export(
+	ctx context.Context, id string,
+) (*types.DocumentWorkflowVersion, error) {
+	caller, err := docCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	w, latest, err := s.loadLatest(ctx, caller, id)
+	if err != nil {
+		return nil, err
+	}
+	if w.OwnerUserID != caller.UserID && !docIsAdmin(caller.Role) {
+		return nil, ErrDocNotFound
+	}
+	// 下发门禁：只有已审批的最新版本可以导出；草稿/驳回/审核中一律拒绝。
+	if latest.Status != types.DocVersionApproved {
+		return nil, ErrDocNotApproved
+	}
+	return latest, nil
+}
+
+// loadLatest 取 workflow 与最新版本，并做租户内可见性检查。
+func (s *documentWorkflowService) loadLatest(
+	ctx context.Context, caller types.Caller, id string,
+) (*types.DocumentWorkflow, *types.DocumentWorkflowVersion, error) {
+	w, err := s.repo.Get(ctx, caller.TenantID, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	if w == nil {
+		return nil, nil, ErrDocNotFound
+	}
+	versions, err := s.repo.ListVersions(ctx, caller.TenantID, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(versions) == 0 {
+		return nil, nil, fmt.Errorf("%w: no versions", ErrDocInvalid)
+	}
+	return w, versions[0], nil
+}
+
+func (s *documentWorkflowService) detail(
+	ctx context.Context, caller types.Caller, w *types.DocumentWorkflow,
+) (*types.DocumentWorkflowDetail, error) {
+	versions, err := s.repo.ListVersions(ctx, caller.TenantID, w.ID)
+	if err != nil {
+		return nil, err
+	}
+	return &types.DocumentWorkflowDetail{Workflow: w, Versions: versions}, nil
+}
+
+// generateDraft calls the chat model with a doc-type-specific brief.
+func (s *documentWorkflowService) generateDraft(
+	ctx context.Context, w *types.DocumentWorkflow, modelID string,
+) (string, string, error) {
+	if s.models == nil {
+		return "", "", fmt.Errorf("%w: the model service is unavailable", ErrDocInvalid)
+	}
+	if modelID == "" {
+		// 没指定模型时取本租户第一个可用的对话模型；多租户下没有全局默认。
+		modelID = s.firstChatModelID(ctx)
+	}
+	if modelID == "" {
+		return "", "", fmt.Errorf(
+			"%w: no chat model is available; configure one or pass model_id", ErrDocInvalid)
+	}
+	model, err := s.models.GetChatModel(ctx, modelID)
+	if err != nil || model == nil {
+		return "", "", fmt.Errorf("%w: cannot load chat model %q", ErrDocInvalid, modelID)
+	}
+	resp, err := model.Chat(ctx, []chat.Message{
+		{Role: "system", Content: docDraftSystemPrompt(w.DocType)},
+		{Role: "user", Content: docDraftBrief(w)},
+	}, &chat.ChatOptions{Temperature: 0.3})
+	if err != nil {
+		return "", "", fmt.Errorf("%w: draft generation failed: %s", ErrDocInvalid, err.Error())
+	}
+	content := strings.TrimSpace(resp.Content)
+	if content == "" {
+		return "", "", fmt.Errorf("%w: the model returned an empty draft", ErrDocInvalid)
+	}
+	return content, modelID, nil
+}
+
+func (s *documentWorkflowService) firstChatModelID(ctx context.Context) string {
+	models, err := s.models.ListModels(ctx)
+	if err != nil {
+		return ""
+	}
+	for _, m := range models {
+		if m == nil || m.DeletedAt.Valid || m.Status != types.ModelStatusActive {
+			continue
+		}
+		if m.Type == types.ModelTypeKnowledgeQA {
+			return m.ID
+		}
+	}
+	return ""
+}
+
+func docDraftSystemPrompt(docType string) string {
+	base := "你是企业文档写作助手。直接输出完整正文，不要解释写作过程，不要使用 Markdown 代码块包裹全文。"
+	switch docType {
+	case "gongwen":
+		return base + "按中国党政机关公文格式（GB/T 9704 风格）组织：标题、主送机关、正文、落款与日期；语言庄重、条理清晰。"
+	case "weekly":
+		return base + "按周报组织：本周完成、问题与风险、下周计划；条目化，尽量给出可核对的数字。"
+	case "report":
+		return base + "按报告组织：背景/目标、现状与数据、分析、结论与建议；结论先行。"
+	case "contract":
+		return base + "按合同/协议组织：当事人、标的与范围、权利义务、价款与支付、违约与争议解决、签署栏；条款编号清晰。"
+	}
+	return base + "结构完整、层次清楚，适合企业内部分发。"
+}
+
+func docDraftBrief(w *types.DocumentWorkflow) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "标题：%s\n", w.Title)
+	if strings.TrimSpace(w.Requirements) != "" {
+		fmt.Fprintf(&b, "写作要求：\n%s\n", w.Requirements)
+	}
+	b.WriteString("请据此写出可直接进入审核的完整草稿。")
+	return b.String()
+}
+
+func (s *documentWorkflowService) logAudit(
+	ctx context.Context, w *types.DocumentWorkflow, action types.AuditAction, details map[string]any,
+) {
+	if s.audit == nil {
+		return
+	}
+	var payload []byte
+	if details != nil {
+		payload, _ = json.Marshal(details)
+	}
+	entry := &types.AuditLog{
+		TenantID: w.TenantID, Action: action,
+		ScopeType: "document_workflow", ScopeID: w.ID,
+		Outcome: types.AuditOutcomeSuccess, Details: types.JSON(payload),
+	}
+	if err := s.audit.Log(ctx, entry); err != nil {
+		logger.Warnf(ctx, "document workflow audit failed: action=%s err=%v", action, err)
+	}
+}

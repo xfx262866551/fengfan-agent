@@ -18,6 +18,8 @@ type EnterpriseHandlers struct {
 	ToolTiers      *handler.ToolTierHandler
 	// ExternalDB 外部数据源管理（阶段3）；nil 时不注册该组路由
 	ExternalDB *handler.ExternalDataSourceHandler
+	// DocWorkflows 文档工作流（阶段2）；nil 时不注册
+	DocWorkflows *handler.DocumentWorkflowHandler
 }
 
 // RegisterEnterpriseRoutes 企业平台管理后台 API。
@@ -102,5 +104,23 @@ func RegisterEnterpriseRoutes(
 		ext.GET("/:ds_id/columns", g.Admin(), h.ExternalDB.ListColumns)
 		ext.PUT("/:ds_id/tables/:table", g.Admin(), h.ExternalDB.SetTableEnabled)
 		ext.PUT("/:ds_id/tables/:table/columns/:column", g.Admin(), h.ExternalDB.UpdateColumnMeta)
+	}
+
+	// 文档工作流（阶段2）：成员起草，管理员人审。
+	// 「未审不得下发」由 service 在 publish/export 强制（409），这里只分角色：
+	// - 起草/提交/下发：Contributor 及以上（作者本人仍由 service 校验）
+	// - 审批：Admin 及以上，且审批人不得是作者（service 校验）
+	if h.DocWorkflows != nil {
+		docs := tenants.Group("/document-workflows")
+		docs.POST("", g.Contributor(), h.DocWorkflows.Create)
+		docs.GET("", h.DocWorkflows.List)
+		docs.GET("/:wf_id", h.DocWorkflows.Get)
+		docs.PUT("/:wf_id/draft", g.Contributor(), h.DocWorkflows.SaveDraft)
+		docs.POST("/:wf_id/generate", g.Contributor(), h.DocWorkflows.Generate)
+		docs.POST("/:wf_id/submit", g.Contributor(), h.DocWorkflows.Submit)
+		docs.POST("/:wf_id/approve", g.Admin(), h.DocWorkflows.Approve)
+		docs.POST("/:wf_id/reject", g.Admin(), h.DocWorkflows.Reject)
+		docs.POST("/:wf_id/publish", g.Contributor(), h.DocWorkflows.Publish)
+		docs.GET("/:wf_id/export", h.DocWorkflows.Export)
 	}
 }

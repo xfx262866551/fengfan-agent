@@ -605,6 +605,10 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(repository.NewExternalDBSchemaRepository))
 	must(container.Provide(service.NewExternalDataSourceService))
 	must(container.Provide(handler.NewExternalDataSourceHandler))
+	// 文档工作流（阶段2）：起草/人审/下发。「未审不得下发」由 service 强制。
+	must(container.Provide(repository.NewDocumentWorkflowRepository))
+	must(container.Provide(service.NewDocumentWorkflowService))
+	must(container.Provide(handler.NewDocumentWorkflowHandler))
 	// 钉钉扫码登录（M1 任务10 / A6）：此前 DingTalkSSOService 只被单测
 	// 构造过，既没有容器装配也没有路由——功能从未上线。
 	// 未配 DINGTALK_APP_KEY/SECRET 时返回 nil，路由不注册（fail-safe）。

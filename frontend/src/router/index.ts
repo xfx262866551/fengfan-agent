@@ -165,6 +165,14 @@ const router = createRouter({
           meta: { requiresInit: true, requiresAuth: true }
         },
         {
+          // 文档工作流（阶段2）：起草 → 人审 → 下发。
+          // 未审不得下发由后端强制，前端只呈现状态与动作。
+          path: "document-workflows",
+          name: "documentWorkflows",
+          component: () => import("../views/platform/DocumentWorkflows.vue"),
+          meta: { requiresInit: true, requiresAuth: true }
+        },
+        {
           path: "agents",
           name: "agentList",
           component: () => import("../views/agent/AgentList.vue"),

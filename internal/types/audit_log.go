@@ -244,6 +244,15 @@ const (
 	AuditActionAutomationRun  AuditAction = "automation.run"
 	AuditActionAutomationPush AuditAction = "automation.push"
 
+	// 文档工作流（阶段2）：起草/提交/审批/发布。审批动作必须能追到人，
+	// 「未审不得下发」才有可核查的证据链。
+	AuditActionDocWorkflowCreated AuditAction = "doc.workflow_created"
+	AuditActionDocDraftGenerated  AuditAction = "doc.draft_generated"
+	AuditActionDocSubmitted       AuditAction = "doc.submitted"
+	AuditActionDocApproved        AuditAction = "doc.approved"
+	AuditActionDocRejected        AuditAction = "doc.rejected"
+	AuditActionDocPublished       AuditAction = "doc.published"
+
 	// 登录审计（账号系统 P2）。
 	// 此前只有 RBAC 拒绝有审计，登录本身（成功/失败）没有任何记录：
 	// 出事时无法回答"谁在什么时候从哪里登录过"。

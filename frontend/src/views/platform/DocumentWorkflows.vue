@@ -1,0 +1,598 @@
+<template>
+  <div class="docwf-container">
+    <div class="docwf-content">
+      <div class="docwf-header">
+        <div>
+          <h2>{{ t('documentWorkflows.title') }}</h2>
+          <p class="docwf-desc">{{ t('documentWorkflows.description') }}</p>
+        </div>
+        <t-button theme="primary" @click="openCreate">
+          <template #icon><t-icon name="add" /></template>
+          {{ t('documentWorkflows.create') }}
+        </t-button>
+      </div>
+
+      <div v-if="!loading && !rows.length" class="docwf-empty">
+        <t-icon name="file" size="40px" />
+        <p>{{ t('documentWorkflows.empty') }}</p>
+      </div>
+
+      <t-table
+        v-else
+        row-key="id"
+        :data="rows"
+        :columns="columns"
+        :loading="loading"
+        :hover="true"
+        table-layout="auto"
+        @row-click="(ctx: any) => openDetail(ctx.row.id)"
+      >
+        <template #status="{ row }">
+          <t-tag :theme="statusTheme(row.status)" variant="light">
+            {{ t(`documentWorkflows.status.${row.status}`) }}
+          </t-tag>
+        </template>
+        <template #doc_type="{ row }">
+          {{ t(`documentWorkflows.types.${row.doc_type}`) }}
+        </template>
+        <template #version="{ row }">v{{ row.current_version }}</template>
+        <template #updated_at="{ row }">{{ formatDate(row.updated_at) }}</template>
+        <template #actions="{ row }">
+          <t-button size="small" variant="text" @click.stop="openDetail(row.id)">
+            {{ t('documentWorkflows.open') }}
+          </t-button>
+        </template>
+      </t-table>
+    </div>
+
+    <!-- 新建 -->
+    <t-dialog
+      v-model:visible="createVisible"
+      :header="t('documentWorkflows.create')"
+      :confirm-btn="{ content: t('common.create'), loading: creating }"
+      width="720px"
+      @confirm="create"
+    >
+      <t-form label-align="top">
+        <t-form-item :label="t('documentWorkflows.name')">
+          <t-input v-model="form.title" :maxlength="200"
+            :placeholder="t('documentWorkflows.namePlaceholder')" />
+        </t-form-item>
+        <t-form-item :label="t('documentWorkflows.docType')">
+          <t-select v-model="form.doc_type">
+            <t-option v-for="type in DOC_TYPES" :key="type" :value="type"
+              :label="t(`documentWorkflows.types.${type}`)" />
+          </t-select>
+        </t-form-item>
+        <t-form-item :label="t('documentWorkflows.requirements')">
+          <t-textarea v-model="form.requirements" :autosize="{ minRows: 3, maxRows: 8 }"
+            :placeholder="t('documentWorkflows.requirementsPlaceholder')" />
+        </t-form-item>
+        <t-form-item :label="t('documentWorkflows.content')">
+          <t-textarea v-model="form.content" :autosize="{ minRows: 3, maxRows: 10 }"
+            :placeholder="t('documentWorkflows.contentPlaceholder')" />
+        </t-form-item>
+      </t-form>
+    </t-dialog>
+
+    <!-- 详情 / 审核 -->
+    <t-drawer
+      v-model:visible="detailVisible"
+      :header="detail?.workflow.title || t('documentWorkflows.detailTitle')"
+      size="920px"
+      :footer="false"
+    >
+      <t-loading :loading="detailLoading" size="small">
+        <template v-if="detail">
+          <div class="docwf-meta">
+            <t-tag :theme="statusTheme(detail.workflow.status)" variant="light">
+              {{ t(`documentWorkflows.status.${detail.workflow.status}`) }}
+            </t-tag>
+            <span>v{{ detail.workflow.current_version }}</span>
+            <span class="docwf-muted">{{ t(`documentWorkflows.types.${detail.workflow.doc_type}`) }}</span>
+            <span class="docwf-muted">{{ formatDate(detail.workflow.updated_at) }}</span>
+          </div>
+
+          <div class="docwf-actions">
+            <t-button v-if="canGenerate" size="small" variant="outline" :loading="busy === 'generate'"
+              @click="generate">
+              {{ t('documentWorkflows.generate') }}
+            </t-button>
+            <t-button v-if="canEdit" size="small" variant="outline" @click="startEdit">
+              {{ t('documentWorkflows.edit') }}
+            </t-button>
+            <t-button v-if="canSave" size="small" theme="primary" :loading="busy === 'save'" @click="saveDraft">
+              {{ t('documentWorkflows.saveDraft') }}
+            </t-button>
+            <t-button v-if="canSubmit" size="small" variant="outline" :loading="busy === 'submit'"
+              @click="submit">
+              {{ t('documentWorkflows.submit') }}
+            </t-button>
+            <t-button v-if="canReview" size="small" theme="success" variant="outline"
+              :loading="busy === 'approve'" @click="review(true)">
+              {{ t('documentWorkflows.approve') }}
+            </t-button>
+            <t-button v-if="canReview" size="small" theme="danger" variant="outline"
+              :loading="busy === 'reject'" @click="review(false)">
+              {{ t('documentWorkflows.reject') }}
+            </t-button>
+            <t-button v-if="canPublish" size="small" theme="primary" :loading="busy === 'publish'"
+              @click="publish">
+              {{ t('documentWorkflows.publish') }}
+            </t-button>
+            <t-button v-if="canExport" size="small" variant="outline" :loading="busy === 'export'"
+              @click="exportDoc">
+              {{ t('documentWorkflows.export') }}
+            </t-button>
+            <t-button v-if="exported" size="small" variant="text" @click="copyExport">
+              {{ t('documentWorkflows.copy') }}
+            </t-button>
+          </div>
+          <p v-if="isAdmin && detail.workflow.status === 'in_review' && latest && latest.author_user_id === currentUserId"
+            class="docwf-hint">
+            {{ t('documentWorkflows.selfReviewHint') }}
+          </p>
+
+          <template v-if="canReview && detail.workflow.status === 'in_review'">
+            <t-textarea v-model="reviewComment" class="docwf-comment"
+              :autosize="{ minRows: 2, maxRows: 4 }"
+              :placeholder="t('documentWorkflows.reviewCommentPlaceholder')" />
+          </template>
+
+          <div v-if="editing" class="docwf-pane">
+            <t-textarea v-model="draftText" :autosize="{ minRows: 12, maxRows: 30 }" />
+          </div>
+          <pre v-else class="docwf-pane docwf-doc">{{ displayContent }}</pre>
+
+          <h3 class="docwf-subtitle">{{ t('documentWorkflows.versions') }}</h3>
+          <ul class="docwf-versions">
+            <li v-for="v in detail.versions" :key="v.id"
+              :class="['docwf-version', { 'is-active': v.id === selectedVersionId }]"
+              @click="selectVersion(v.id)">
+              <div class="docwf-version-head">
+                <strong>v{{ v.version }}</strong>
+                <t-tag size="small" :theme="statusTheme(v.status)" variant="light">
+                  {{ t(`documentWorkflows.status.${v.status}`) }}
+                </t-tag>
+                <span class="docwf-muted">{{ v.note }}</span>
+                <span class="docwf-muted">{{ formatDate(v.created_at) }}</span>
+              </div>
+              <p v-if="v.review_comment" class="docwf-comment-line">
+                {{ t('documentWorkflows.reviewComment') }}：{{ v.review_comment }}
+              </p>
+            </li>
+          </ul>
+        </template>
+      </t-loading>
+    </t-drawer>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { MessagePlugin } from 'tdesign-vue-next'
+import { useAuthStore } from '@/stores/auth'
+import {
+  createDocumentWorkflow,
+  exportDocumentWorkflow,
+  generateDocumentDraft,
+  getDocumentWorkflow,
+  listDocumentWorkflows,
+  publishDocumentWorkflow,
+  reviewDocumentWorkflow,
+  saveDocumentDraft,
+  submitDocumentWorkflow,
+  type DocumentType,
+  type DocumentWorkflow,
+  type DocumentWorkflowDetail,
+  type DocumentWorkflowVersion,
+} from '@/api/document-workflow'
+
+const { t } = useI18n()
+const authStore = useAuthStore()
+
+const DOC_TYPES: DocumentType[] = ['general', 'gongwen', 'weekly', 'report', 'contract']
+
+const rows = ref<DocumentWorkflow[]>([])
+const loading = ref(false)
+const tenantId = computed(() => authStore.currentTenantId || 0)
+
+const columns = computed(() => [
+  { colKey: 'title', title: t('documentWorkflows.name'), width: 260 },
+  { colKey: 'doc_type', title: t('documentWorkflows.docType'), width: 120 },
+  { colKey: 'status', title: t('documentWorkflows.statusLabel'), width: 130 },
+  { colKey: 'version', title: t('documentWorkflows.version'), width: 90 },
+  { colKey: 'updated_at', title: t('documentWorkflows.updatedAt'), width: 180 },
+  { colKey: 'actions', title: t('documentWorkflows.actions'), width: 100 },
+])
+
+function statusTheme(status: string) {
+  switch (status) {
+    case 'in_review':
+      return 'warning'
+    case 'approved':
+      return 'success'
+    case 'rejected':
+      return 'danger'
+    case 'published':
+      return 'primary'
+  }
+  return 'default'
+}
+
+function formatDate(value?: string) {
+  if (!value) return '-'
+  const d = new Date(value)
+  return Number.isNaN(d.getTime()) ? value : d.toLocaleString()
+}
+
+async function load() {
+  if (!tenantId.value) return
+  loading.value = true
+  try {
+    const resp = await listDocumentWorkflows(tenantId.value)
+    rows.value = resp.data || []
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || t('documentWorkflows.loadFailed'))
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(load)
+
+// ---------------------------------------------------------------- 新建
+
+const createVisible = ref(false)
+const creating = ref(false)
+const form = reactive({
+  title: '',
+  doc_type: 'general' as DocumentType,
+  requirements: '',
+  content: '',
+})
+
+function openCreate() {
+  form.title = ''
+  form.doc_type = 'general'
+  form.requirements = ''
+  form.content = ''
+  createVisible.value = true
+}
+
+async function create() {
+  if (!form.title.trim()) {
+    MessagePlugin.warning(t('documentWorkflows.nameRequired'))
+    return
+  }
+  creating.value = true
+  try {
+    const resp = await createDocumentWorkflow(tenantId.value, {
+      title: form.title.trim(),
+      doc_type: form.doc_type,
+      requirements: form.requirements,
+      content: form.content,
+    })
+    MessagePlugin.success(t('documentWorkflows.created'))
+    createVisible.value = false
+    await load()
+    if (resp.data?.workflow) await openDetail(resp.data.workflow.id)
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || t('documentWorkflows.actionFailed'))
+  } finally {
+    creating.value = false
+  }
+}
+
+// ---------------------------------------------------------------- 详情
+
+const detailVisible = ref(false)
+const detailLoading = ref(false)
+const detail = ref<DocumentWorkflowDetail | null>(null)
+const selectedVersionId = ref('')
+const editing = ref(false)
+const draftText = ref('')
+const reviewComment = ref('')
+const exported = ref<DocumentWorkflowVersion | null>(null)
+const busy = ref('')
+
+const selectedVersion = computed<DocumentWorkflowVersion | null>(() => {
+  const versions = detail.value?.versions || []
+  return versions.find((v) => v.id === selectedVersionId.value) || versions[0] || null
+})
+
+const displayContent = computed(() => {
+  if (exported.value) return exported.value.content
+  return selectedVersion.value?.content || ''
+})
+
+const latest = computed<DocumentWorkflowVersion | null>(() => detail.value?.versions[0] || null)
+
+const isAdmin = computed(() => authStore.hasRole('admin'))
+const currentUserId = computed(() => authStore.user?.id || '')
+const canEdit = computed(() => {
+  const status = detail.value?.workflow.status
+  return !!status && ['draft', 'rejected', 'approved', 'published'].includes(status) && !!latest.value
+})
+const canSave = computed(() => editing.value)
+const canSubmit = computed(() => detail.value?.workflow.status === 'draft' && !!latest.value)
+const canGenerate = computed(() => canEdit.value)
+// 职责分离：作者不能审批自己的稿子，前端也不该把按钮摆出来（后端仍会 403）。
+const canReview = computed(
+  () =>
+    isAdmin.value &&
+    detail.value?.workflow.status === 'in_review' &&
+    !!latest.value &&
+    latest.value.author_user_id !== currentUserId.value,
+)
+const canPublish = computed(() => detail.value?.workflow.status === 'approved')
+const canExport = computed(
+  () => detail.value?.workflow.status === 'approved' || detail.value?.workflow.status === 'published',
+)
+
+async function openDetail(id: string) {
+  detailVisible.value = true
+  detailLoading.value = true
+  editing.value = false
+  exported.value = null
+  reviewComment.value = ''
+  try {
+    const resp = await getDocumentWorkflow(tenantId.value, id)
+    detail.value = resp.data
+    selectedVersionId.value = resp.data.versions[0]?.id || ''
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || t('documentWorkflows.loadFailed'))
+  } finally {
+    detailLoading.value = false
+  }
+}
+
+function selectVersion(id: string) {
+  selectedVersionId.value = id
+  editing.value = false
+  exported.value = null
+}
+
+function startEdit() {
+  draftText.value = selectedVersion.value?.content || ''
+  editing.value = true
+  exported.value = null
+}
+
+async function refresh(id: string) {
+  const resp = await getDocumentWorkflow(tenantId.value, id)
+  detail.value = resp.data
+  selectedVersionId.value = resp.data.versions[0]?.id || ''
+  await load()
+}
+
+async function saveDraft() {
+  const id = detail.value?.workflow.id
+  if (!id) return
+  busy.value = 'save'
+  try {
+    await saveDocumentDraft(tenantId.value, id, { content: draftText.value, note: 'manual edit' })
+    editing.value = false
+    MessagePlugin.success(t('documentWorkflows.saved'))
+    await refresh(id)
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || t('documentWorkflows.actionFailed'))
+  } finally {
+    busy.value = ''
+  }
+}
+
+async function generate() {
+  const id = detail.value?.workflow.id
+  if (!id) return
+  busy.value = 'generate'
+  try {
+    await generateDocumentDraft(tenantId.value, id, {})
+    MessagePlugin.success(t('documentWorkflows.generated'))
+    await refresh(id)
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || t('documentWorkflows.actionFailed'))
+  } finally {
+    busy.value = ''
+  }
+}
+
+async function submit() {
+  const id = detail.value?.workflow.id
+  if (!id) return
+  busy.value = 'submit'
+  try {
+    await submitDocumentWorkflow(tenantId.value, id)
+    MessagePlugin.success(t('documentWorkflows.submitted'))
+    await refresh(id)
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || t('documentWorkflows.actionFailed'))
+  } finally {
+    busy.value = ''
+  }
+}
+
+async function review(approve: boolean) {
+  const id = detail.value?.workflow.id
+  if (!id) return
+  busy.value = approve ? 'approve' : 'reject'
+  try {
+    await reviewDocumentWorkflow(tenantId.value, id, approve, reviewComment.value.trim())
+    MessagePlugin.success(
+      approve ? t('documentWorkflows.approved') : t('documentWorkflows.rejected'),
+    )
+    reviewComment.value = ''
+    await refresh(id)
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || t('documentWorkflows.actionFailed'))
+  } finally {
+    busy.value = ''
+  }
+}
+
+async function publish() {
+  const id = detail.value?.workflow.id
+  if (!id) return
+  busy.value = 'publish'
+  try {
+    await publishDocumentWorkflow(tenantId.value, id)
+    MessagePlugin.success(t('documentWorkflows.published'))
+    await refresh(id)
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || t('documentWorkflows.actionFailed'))
+  } finally {
+    busy.value = ''
+  }
+}
+
+async function exportDoc() {
+  const id = detail.value?.workflow.id
+  if (!id) return
+  busy.value = 'export'
+  try {
+    const resp = await exportDocumentWorkflow(tenantId.value, id)
+    exported.value = resp.data
+    editing.value = false
+    MessagePlugin.success(t('documentWorkflows.exported'))
+  } catch (err: any) {
+    // 未审批时后端返回 409：这条提示就是「未审不得下发」的对外表现。
+    MessagePlugin.error(err?.message || t('documentWorkflows.exportBlocked'))
+  } finally {
+    busy.value = ''
+  }
+}
+
+async function copyExport() {
+  if (!exported.value) return
+  try {
+    await navigator.clipboard.writeText(exported.value.content)
+    MessagePlugin.success(t('documentWorkflows.copied'))
+  } catch {
+    MessagePlugin.error(t('documentWorkflows.actionFailed'))
+  }
+}
+</script>
+
+<style scoped>
+.docwf-container {
+  height: 100%;
+  overflow-y: auto;
+  padding: 24px 32px;
+  box-sizing: border-box;
+}
+
+.docwf-content {
+  max-width: 1180px;
+  margin: 0 auto;
+}
+
+.docwf-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+
+.docwf-header h2 {
+  margin: 0 0 6px;
+  font-size: 22px;
+}
+
+.docwf-desc {
+  margin: 0;
+  color: var(--td-text-color-secondary);
+  font-size: 13px;
+}
+
+.docwf-empty {
+  padding: 80px 0;
+  text-align: center;
+  color: var(--td-text-color-placeholder);
+}
+
+.docwf-meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+  color: var(--td-text-color-secondary);
+  font-size: 13px;
+}
+
+.docwf-muted {
+  color: var(--td-text-color-placeholder);
+  font-size: 12px;
+}
+
+.docwf-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.docwf-comment {
+  margin-bottom: 12px;
+}
+
+.docwf-hint {
+  margin: -4px 0 12px;
+  font-size: 12px;
+  color: var(--td-warning-color);
+}
+
+.docwf-pane {
+  max-height: 420px;
+  overflow: auto;
+  padding: 14px 16px;
+  border: 1px solid var(--td-component-stroke);
+  border-radius: 8px;
+  background: var(--td-bg-color-container);
+}
+
+.docwf-doc {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.docwf-subtitle {
+  margin: 20px 0 10px;
+  font-size: 15px;
+}
+
+.docwf-versions {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.docwf-version {
+  padding: 10px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.docwf-version:hover,
+.docwf-version.is-active {
+  background: var(--td-bg-color-container-hover);
+}
+
+.docwf-version-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.docwf-comment-line {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--td-text-color-secondary);
+}
+</style>
