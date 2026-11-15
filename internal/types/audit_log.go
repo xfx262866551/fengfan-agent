@@ -253,6 +253,11 @@ const (
 	AuditActionDocRejected        AuditAction = "doc.rejected"
 	AuditActionDocPublished       AuditAction = "doc.published"
 
+	// 营销工具组（阶段2）：提示词增强与出图。
+	// 审计只记渠道/尺寸/模型/长度，不记提示词与品牌规范原文（可能含业务信息）。
+	AuditActionMarketingPromptEnhanced AuditAction = "marketing.prompt_enhanced"
+	AuditActionMarketingImageGenerated AuditAction = "marketing.image_generated"
+
 	// 登录审计（账号系统 P2）。
 	// 此前只有 RBAC 拒绝有审计，登录本身（成功/失败）没有任何记录：
 	// 出事时无法回答"谁在什么时候从哪里登录过"。

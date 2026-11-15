@@ -20,6 +20,8 @@ type EnterpriseHandlers struct {
 	ExternalDB *handler.ExternalDataSourceHandler
 	// DocWorkflows 文档工作流（阶段2）；nil 时不注册
 	DocWorkflows *handler.DocumentWorkflowHandler
+	// Marketing 营销工具组（阶段2）；nil 时不注册
+	Marketing *handler.MarketingHandler
 }
 
 // RegisterEnterpriseRoutes 企业平台管理后台 API。
@@ -122,5 +124,14 @@ func RegisterEnterpriseRoutes(
 		docs.POST("/:wf_id/reject", g.Admin(), h.DocWorkflows.Reject)
 		docs.POST("/:wf_id/publish", g.Contributor(), h.DocWorkflows.Publish)
 		docs.GET("/:wf_id/export", h.DocWorkflows.Export)
+	}
+
+	// 营销工具组（阶段2）：提示词增强 + 出图。
+	// 出图依赖服务端 MARKETING_IMAGE_* 配置；未配置时前端按 /config 隐藏入口。
+	if h.Marketing != nil {
+		marketing := tenants.Group("/marketing")
+		marketing.GET("/config", h.Marketing.Config)
+		marketing.POST("/prompt/enhance", g.Contributor(), h.Marketing.EnhancePrompt)
+		marketing.POST("/images", g.Contributor(), h.Marketing.GenerateImage)
 	}
 }

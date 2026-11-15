@@ -1,0 +1,85 @@
+package handler
+
+import (
+	"errors"
+	"net/http"
+
+	"github.com/Tencent/WeKnora/internal/application/service"
+	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/gin-gonic/gin"
+)
+
+// 营销工具组 API（阶段2）：提示词增强 + 出图。
+//
+// 出图端点依赖服务端环境变量（MARKETING_IMAGE_*），未配置时 /config 返回
+// enabled=false，前端据此禁用按钮；直接调用出图会得到 503 + 可操作提示。
+
+// MarketingHandler 营销工具。
+type MarketingHandler struct {
+	svc service.MarketingService
+}
+
+// NewMarketingHandler constructs the handler.
+func NewMarketingHandler(svc service.MarketingService) *MarketingHandler {
+	return &MarketingHandler{svc: svc}
+}
+
+// Config godoc
+// @Summary 营销工具配置状态
+// @Tags 企业平台-营销工具
+// @Router /tenants/{id}/marketing/config [get]
+func (h *MarketingHandler) Config(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data": gin.H{
+			"image_enabled": h.svc.ImageConfigured(),
+		},
+	})
+}
+
+// EnhancePrompt godoc
+// @Summary 增强营销提示词
+// @Tags 企业平台-营销工具
+// @Router /tenants/{id}/marketing/prompt/enhance [post]
+func (h *MarketingHandler) EnhancePrompt(c *gin.Context) {
+	var in types.MarketingPromptInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	result, err := h.svc.EnhancePrompt(c.Request.Context(), in)
+	if err != nil {
+		writeMarketingError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": result})
+}
+
+// GenerateImage godoc
+// @Summary 生成营销图片
+// @Tags 企业平台-营销工具
+// @Router /tenants/{id}/marketing/images [post]
+func (h *MarketingHandler) GenerateImage(c *gin.Context) {
+	var in types.MarketingImageInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	result, err := h.svc.GenerateImage(c.Request.Context(), in)
+	if err != nil {
+		writeMarketingError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": result})
+}
+
+func writeMarketingError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, service.ErrMarketingInvalid):
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
+	case errors.Is(err, service.ErrMarketingUnavailable):
+		c.JSON(http.StatusServiceUnavailable, gin.H{"success": false, "error": err.Error()})
+	default:
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": "internal error"})
+	}
+}

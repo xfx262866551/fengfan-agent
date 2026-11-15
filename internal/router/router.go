@@ -109,6 +109,8 @@ type RouterParams struct {
 	ExternalDataSourceHandler *handler.ExternalDataSourceHandler
 	// DocumentWorkflowHandler 文档工作流（阶段2）。
 	DocumentWorkflowHandler *handler.DocumentWorkflowHandler
+	// MarketingHandler 营销工具组（阶段2）。
+	MarketingHandler *handler.MarketingHandler
 	// DingTalkSSOHandler 钉钉扫码登录（M1 任务10）；未配凭据时为 nil。
 	DingTalkSSOHandler *handler.DingTalkSSOHandler
 	// DingTalkDirectoryWebhookHandler 钉钉通讯录事件回调（未配置凭据时为 nil）。
@@ -368,6 +370,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 			ToolTiers:      params.ToolTierHandler,
 			ExternalDB:     params.ExternalDataSourceHandler,
 			DocWorkflows:   params.DocumentWorkflowHandler,
+			Marketing:      params.MarketingHandler,
 		}, rbacGuards)
 		RegisterChunkerDebugRoutes(v1, rbacGuards)
 

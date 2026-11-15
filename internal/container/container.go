@@ -609,6 +609,9 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(repository.NewDocumentWorkflowRepository))
 	must(container.Provide(service.NewDocumentWorkflowService))
 	must(container.Provide(handler.NewDocumentWorkflowHandler))
+	// 营销工具组（阶段2）：提示词增强 + 出图（图像端点走环境变量）。
+	must(container.Provide(service.NewMarketingService))
+	must(container.Provide(handler.NewMarketingHandler))
 	// 钉钉扫码登录（M1 任务10 / A6）：此前 DingTalkSSOService 只被单测
 	// 构造过，既没有容器装配也没有路由——功能从未上线。
 	// 未配 DINGTALK_APP_KEY/SECRET 时返回 nil，路由不注册（fail-safe）。

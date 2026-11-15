@@ -173,6 +173,13 @@ const router = createRouter({
           meta: { requiresInit: true, requiresAuth: true }
         },
         {
+          // 营销工具组（阶段2）：提示词增强 + 出图。
+          path: "marketing",
+          name: "marketingTools",
+          component: () => import("../views/platform/MarketingTools.vue"),
+          meta: { requiresInit: true, requiresAuth: true }
+        },
+        {
           path: "agents",
           name: "agentList",
           component: () => import("../views/agent/AgentList.vue"),
