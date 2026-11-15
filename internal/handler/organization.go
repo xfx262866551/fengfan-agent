@@ -1076,6 +1076,10 @@ func (h *OrganizationHandler) ShareKnowledgeBase(c *gin.Context) {
 	share, err := h.shareService.ShareKnowledgeBase(ctx, kbID, req.OrganizationID, userID, tenantID, req.Permission)
 	if err != nil {
 		logger.Errorf(ctx, "Failed to share knowledge base: %v", err)
+		if errors.Is(err, service.ErrPersonalKBNoShare) {
+			c.Error(apperrors.NewForbiddenError("Personal knowledge bases cannot be shared"))
+			return
+		}
 		if errors.Is(err, service.ErrOrgRoleCannotShare) {
 			c.Error(apperrors.NewForbiddenError("Only editors and admins can share knowledge bases to this organization"))
 			return

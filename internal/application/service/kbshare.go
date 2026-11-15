@@ -20,6 +20,8 @@ var (
 	ErrNotKBOwner            = errors.New("only knowledge base owner can share")
 	// ErrOrgRoleCannotShare: only editors and admins (in tenant's org role) may share KBs to that org; viewers cannot
 	ErrOrgRoleCannotShare = errors.New("only editors and admins can share knowledge bases to this organization")
+	// ErrPersonalKBNoShare：个人库禁止任何形式的共享（A31 / PRD 7.2-31）。
+	ErrPersonalKBNoShare = errors.New("personal knowledge bases cannot be shared")
 )
 
 // kbShareService implements KBShareService.
@@ -41,6 +43,9 @@ type kbShareService struct {
 	kgRepo    interfaces.KnowledgeRepository
 	chunkRepo interfaces.ChunkRepository
 	audit     interfaces.AuditLogService
+	// tierMeta 提供 knowledge_bases.hierarchy（000137）查询；个人库禁共享
+	// 的写/读两道守卫都用它（A31）。nil = 不做层级判断（仅测试/旧装配）。
+	tierMeta repository.EnterpriseTierMetaRepository
 }
 
 // NewKBShareService creates a new knowledge base share service
@@ -51,6 +56,7 @@ func NewKBShareService(
 	kgRepo interfaces.KnowledgeRepository,
 	chunkRepo interfaces.ChunkRepository,
 	audit interfaces.AuditLogService,
+	tierMeta repository.EnterpriseTierMetaRepository,
 ) interfaces.KBShareService {
 	return &kbShareService{
 		shareRepo: shareRepo,
@@ -59,6 +65,7 @@ func NewKBShareService(
 		kgRepo:    kgRepo,
 		chunkRepo: chunkRepo,
 		audit:     audit,
+		tierMeta:  tierMeta,
 	}
 }
 
@@ -73,6 +80,45 @@ func applyTenantRoleCap(p types.OrgMemberRole, callerTenantRole types.TenantRole
 	return p
 }
 
+// isPersonalKB reports whether kbID belongs to the personal tier (A31).
+// A nil tierMeta means no tier data is wired (tests/old assembly) and the
+// caller falls back to the previous behaviour.
+func (s *kbShareService) isPersonalKB(ctx context.Context, kbID string) (bool, error) {
+	if s.tierMeta == nil || kbID == "" {
+		return false, nil
+	}
+	meta, ok, err := s.tierMeta.GetKBTierMeta(ctx, kbID)
+	if err != nil {
+		return false, err
+	}
+	return ok && types.KBHierarchy(meta.Hierarchy) == types.KBHierarchyPersonal, nil
+}
+
+// personalKBIDs returns the personal-tier subset of kbIDs in one query.
+func (s *kbShareService) personalKBIDs(
+	ctx context.Context, kbIDs []string,
+) (map[string]struct{}, error) {
+	if s.tierMeta == nil || len(kbIDs) == 0 {
+		return map[string]struct{}{}, nil
+	}
+	return s.tierMeta.ListPersonalKBIDs(ctx, kbIDs)
+}
+
+// auditShareDenied records a rejected share attempt. Best-effort like the
+// other activity records; the rejection itself never depends on audit.
+func (s *kbShareService) auditShareDenied(
+	ctx context.Context, kbID string, sourceTenantID uint64,
+	orgID, permission, operation string,
+) {
+	recordKBActivity(ctx, s.audit, sourceTenantID, kbID, types.AuditActionKBShareDenied,
+		"knowledge_base", kbID, types.AuditOutcomeDenied, map[string]any{
+			"organization_id": orgID,
+			"permission":      permission,
+			"reason":          "personal_kb_no_share",
+			"operation":       operation,
+		})
+}
+
 // ShareKnowledgeBase shares a knowledge base to an organization.
 // Caller must be in a tenant that owns the KB *and* be a member of the
 // target org with at least editor role.
@@ -85,6 +131,15 @@ func (s *kbShareService) ShareKnowledgeBase(ctx context.Context, kbID string, or
 	}
 	if kb.TenantID != tenantID {
 		return nil, ErrNotKBOwner
+	}
+
+	// A31 / PRD 7.2-31：个人库不得共享给任何人（含同部门）。拦截必须在
+	// 服务层、共享记录落库之前——前端隐藏按钮不算拦截。
+	if personal, tierErr := s.isPersonalKB(ctx, kbID); tierErr != nil {
+		return nil, tierErr
+	} else if personal {
+		s.auditShareDenied(ctx, kb.ID, kb.TenantID, orgID, string(permission), "share")
+		return nil, ErrPersonalKBNoShare
 	}
 
 	_, err = s.orgRepo.GetByID(ctx, orgID)
@@ -161,6 +216,16 @@ func (s *kbShareService) UpdateSharePermission(ctx context.Context, shareID stri
 
 	if !permission.IsValid() {
 		return ErrInvalidRole
+	}
+
+	// A31：即便存在历史共享记录，也不允许继续调整个人库的共享权限；
+	// 删除共享（RemoveShare）仍放行，便于清理。
+	if personal, err := s.isPersonalKB(ctx, share.KnowledgeBaseID); err != nil {
+		return err
+	} else if personal {
+		s.auditShareDenied(ctx, share.KnowledgeBaseID, share.SourceTenantID,
+			share.OrganizationID, string(permission), "update_permission")
+		return ErrPersonalKBNoShare
 	}
 
 	record := shareRecord{
@@ -288,6 +353,20 @@ func (s *kbShareService) ListSharedKnowledgeBases(ctx context.Context, tenantID 
 		return nil, err
 	}
 
+	// A31：个人库不得出现在他人可见范围。即便存在历史共享记录
+	// （规则生效前创建），也在读路径剔除，而不是依赖清理任务。
+	kbIDs := make([]string, 0, len(shares))
+	for _, share := range shares {
+		if share.SourceTenantID == tenantID || share.KnowledgeBase == nil {
+			continue
+		}
+		kbIDs = append(kbIDs, share.KnowledgeBase.ID)
+	}
+	personal, err := s.personalKBIDs(ctx, kbIDs)
+	if err != nil {
+		return nil, err
+	}
+
 	kbInfoMap := make(map[string]*types.SharedKnowledgeBaseInfo)
 
 	for _, share := range shares {
@@ -299,6 +378,9 @@ func (s *kbShareService) ListSharedKnowledgeBases(ctx context.Context, tenantID 
 		}
 
 		kbID := share.KnowledgeBase.ID
+		if _, isPersonal := personal[kbID]; isPersonal {
+			continue
+		}
 
 		tm, err := s.orgRepo.GetTenantMember(ctx, share.OrganizationID, tenantID)
 		if err != nil {
@@ -376,16 +458,39 @@ func (s *kbShareService) ListSharedKnowledgeBasesInOrganization(ctx context.Cont
 		return nil, err
 	}
 
+	// A31：个人库不出现在任何组织共享目录（含本租户自己的库）。
+	kbIDs := make([]string, 0, len(shares))
+	for _, share := range shares {
+		if share == nil {
+			continue
+		}
+		id := share.KnowledgeBaseID
+		if id == "" && share.KnowledgeBase != nil {
+			id = share.KnowledgeBase.ID
+		}
+		if id != "" {
+			kbIDs = append(kbIDs, id)
+		}
+	}
+	personal, err := s.personalKBIDs(ctx, kbIDs)
+	if err != nil {
+		return nil, err
+	}
+
 	result := make([]*types.OrganizationSharedKnowledgeBaseItem, 0, len(shares))
 	for _, share := range shares {
 		if share.KnowledgeBase == nil {
 			continue
 		}
 
+		kb := share.KnowledgeBase
+		if _, isPersonal := personal[kb.ID]; isPersonal {
+			continue
+		}
+
 		effective := types.MinOrgRole(share.Permission, tm.Role)
 		effective = applyTenantRoleCap(effective, callerTenantRole)
 
-		kb := share.KnowledgeBase
 		switch kb.Type {
 		case types.KnowledgeBaseTypeDocument:
 			if count, err := s.kgRepo.CountKnowledgeByKnowledgeBaseID(ctx, share.SourceTenantID, kb.ID); err == nil {
@@ -432,6 +537,24 @@ func (s *kbShareService) ListSharedKnowledgeBaseIDsByOrganizations(ctx context.C
 	if err != nil {
 		return nil, err
 	}
+	// A31：侧栏计数也不能把个人库算进任何组织的共享目录。
+	kbIDs := make([]string, 0, len(shares))
+	for _, share := range shares {
+		if share == nil {
+			continue
+		}
+		id := share.KnowledgeBaseID
+		if id == "" && share.KnowledgeBase != nil {
+			id = share.KnowledgeBase.ID
+		}
+		if id != "" {
+			kbIDs = append(kbIDs, id)
+		}
+	}
+	personal, err := s.personalKBIDs(ctx, kbIDs)
+	if err != nil {
+		return nil, err
+	}
 	byOrg := make(map[string][]string)
 	for _, share := range shares {
 		if share == nil || members[share.OrganizationID] == nil {
@@ -441,9 +564,13 @@ func (s *kbShareService) ListSharedKnowledgeBaseIDsByOrganizations(ctx context.C
 		if kbID == "" && share.KnowledgeBase != nil {
 			kbID = share.KnowledgeBase.ID
 		}
-		if kbID != "" {
-			byOrg[share.OrganizationID] = append(byOrg[share.OrganizationID], kbID)
+		if kbID == "" {
+			continue
 		}
+		if _, isPersonal := personal[kbID]; isPersonal {
+			continue
+		}
+		byOrg[share.OrganizationID] = append(byOrg[share.OrganizationID], kbID)
 	}
 	return byOrg, nil
 }
@@ -479,6 +606,14 @@ func (s *kbShareService) GetShareByKBAndOrg(ctx context.Context, kbID string, or
 // where the caller's tenant is a member, capped by the 3-D rule. Empty
 // when isShared is false.
 func (s *kbShareService) CheckTenantKBPermission(ctx context.Context, kbID string, callerTenantID uint64, callerTenantRole types.TenantRole) (types.OrgMemberRole, bool, error) {
+	// A31：个人库不通过组织共享授予任何跨租户权限。历史共享记录也不放行，
+	// 使「禁止共享」在读取链路上成立，而不只是挡住写入。
+	if personal, err := s.isPersonalKB(ctx, kbID); err != nil {
+		return "", false, err
+	} else if personal {
+		return "", false, nil
+	}
+
 	shares, err := s.shareRepo.ListByKnowledgeBase(ctx, kbID)
 	if err != nil {
 		return "", false, err

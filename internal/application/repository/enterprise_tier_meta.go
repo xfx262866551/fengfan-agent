@@ -11,6 +11,9 @@ import (
 // （access 层分层门的生产实现依赖此接口）。
 type EnterpriseTierMetaRepository interface {
 	GetKBTierMeta(ctx context.Context, kbID string) (types.EnterpriseKBColumns, bool, error)
+	// ListPersonalKBIDs returns the subset of kbIDs that are personal-tier.
+	// 个人库禁止任何形式共享（A31），共享列表/权限判定用它做批量过滤。
+	ListPersonalKBIDs(ctx context.Context, kbIDs []string) (map[string]struct{}, error)
 	AgreementSigned(ctx context.Context) (bool, error)
 }
 
@@ -38,6 +41,30 @@ func (r *enterpriseTierMetaRepository) GetKBTierMeta(
 		return types.EnterpriseKBColumns{}, false, err
 	}
 	return kb, true, nil
+}
+
+// ListPersonalKBIDs returns the subset of kbIDs whose hierarchy is personal.
+// Deleted KBs are excluded (EnterpriseKBColumns has no DeletedAt field, so the
+// predicate is explicit).
+func (r *enterpriseTierMetaRepository) ListPersonalKBIDs(
+	ctx context.Context, kbIDs []string,
+) (map[string]struct{}, error) {
+	result := make(map[string]struct{})
+	if len(kbIDs) == 0 {
+		return result, nil
+	}
+	var ids []string
+	if err := r.db.WithContext(ctx).
+		Model(&types.EnterpriseKBColumns{}).
+		Where("id IN ? AND hierarchy = ? AND deleted_at IS NULL",
+			kbIDs, string(types.KBHierarchyPersonal)).
+		Pluck("id", &ids).Error; err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		result[id] = struct{}{}
+	}
+	return result, nil
 }
 
 // AgreementSigned reads the single-row settings table; missing row = false

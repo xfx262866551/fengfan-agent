@@ -194,7 +194,10 @@ const (
 	AuditActionKBShareAdded             AuditAction = "kb.share_added"
 	AuditActionKBSharePermissionChanged AuditAction = "kb.share_permission_changed"
 	AuditActionKBShareRemoved           AuditAction = "kb.share_removed"
-	AuditActionWikiContentChanged       AuditAction = "wiki.content_changed"
+	// AuditActionKBShareDenied 共享请求被服务层拒绝（A31：个人库禁止任何形式
+	// 共享）。落审计是为了让被拒尝试可追查，而不是只依赖前端隐藏入口。
+	AuditActionKBShareDenied      AuditAction = "kb.share_denied"
+	AuditActionWikiContentChanged AuditAction = "wiki.content_changed"
 
 	AuditActionFAQImportStarted   AuditAction = "faq.import_started"
 	AuditActionFAQImportCompleted AuditAction = "faq.import_completed"
