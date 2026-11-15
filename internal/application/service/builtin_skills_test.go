@@ -40,15 +40,120 @@ func TestAgentBrowserSkillTextMatchesTheWrapper(t *testing.T) {
 	require.NotContains(t, agentBrowserSkillMD, "wk-auth")
 }
 
-func TestBuiltinSkillRowsOnlyOnDesktopConfigs(t *testing.T) {
-	rows := builtinSkillRows(t.Context(), &types.TenantSandboxConfig{DesktopEnabled: true}, 7, "cfg-1")
-	require.Len(t, rows, 1)
-	require.Equal(t, "builtin:agent-browser", rows[0].ID)
-	require.True(t, rows[0].Builtin)
-	require.True(t, rows[0].Enabled)
-	require.Equal(t, types.SkillStatusReady, rows[0].Status)
-	require.True(t, sandbox.IsValidSkillName(rows[0].Name))
+// officeSkillNames parses the embedded office packs the same way production
+// does, so a broken SKILL.md shows up as a missing row here too.
+func officeSkillNames() []string {
+	names := make([]string, 0, len(officeSkillSources))
+	for _, source := range officeSkillSources {
+		raw, err := officeSkillFS.ReadFile(source)
+		if err != nil {
+			continue
+		}
+		parsed, err := skills.ParseSkillFile(string(raw))
+		if err != nil {
+			continue
+		}
+		names = append(names, parsed.Name)
+	}
+	return names
+}
 
-	require.Nil(t, builtinSkillRows(t.Context(), &types.TenantSandboxConfig{}, 7, "cfg-1"))
-	require.Nil(t, builtinSkillRows(t.Context(), nil, 7, "cfg-1"))
+func skillRowNames(rows []*types.TenantSkillEntity) []string {
+	names := make([]string, 0, len(rows))
+	for _, row := range rows {
+		names = append(names, row.Name)
+	}
+	return names
+}
+
+func TestBuiltinSkillRowsIncludeOfficeSkillsOnEveryConfig(t *testing.T) {
+	desktop := builtinSkillRows(t.Context(), &types.TenantSandboxConfig{DesktopEnabled: true}, 7, "cfg-1")
+	require.Len(t, desktop, len(officeSkillSources)+1)
+	require.Equal(t, "agent-browser", desktop[len(desktop)-1].Name)
+	for _, row := range desktop {
+		require.True(t, row.Builtin)
+		require.True(t, row.Enabled)
+		require.Equal(t, types.SkillStatusReady, row.Status)
+		require.True(t, sandbox.IsValidSkillName(row.Name))
+	}
+
+	// 非桌面配置：办公写作技能仍然可用（纯指令包，不依赖镜像）。
+	plain := builtinSkillRows(t.Context(), &types.TenantSandboxConfig{}, 7, "cfg-1")
+	require.ElementsMatch(t, officeSkillNames(), skillRowNames(plain))
+	require.NotContains(t, skillRowNames(plain), "agent-browser")
+
+	// nil 配置同理：办公技能不依赖 sandbox config。
+	none := builtinSkillRows(t.Context(), nil, 7, "cfg-1")
+	require.ElementsMatch(t, officeSkillNames(), skillRowNames(none))
+}
+
+func TestOfficeSkillsParseAndCarryTheirCoreRules(t *testing.T) {
+	expectations := map[string][]string{
+		"office-gongwen": {"GB/T 9704", "请示", "特此通知"},
+		"office-weekly":  {"本期完成", "下期计划", "问题与风险"},
+		"office-report":  {"结论先行", "现状与数据", "下一步"},
+		"office-ppt":     {"口播", "一句话结论", "一页一个信息点"},
+		"office-email":   {"主题行", "需要的行动", "全文 ≤ 200 字"},
+	}
+	seen := map[string]bool{}
+	for _, source := range officeSkillSources {
+		raw, err := officeSkillFS.ReadFile(source)
+		require.NoError(t, err)
+		parsed, err := skills.ParseSkillFile(string(raw))
+		require.NoError(t, err, source)
+		require.True(t, sandbox.IsValidSkillName(parsed.Name), source)
+		require.NotEmpty(t, parsed.Description, source)
+		require.LessOrEqual(t, len(parsed.Description), skills.MaxDescriptionLength, source)
+		require.NotEmpty(t, parsed.Instructions, source)
+		require.False(t, seen[parsed.Name], "duplicate skill name %s", parsed.Name)
+		seen[parsed.Name] = true
+		phrases, ok := expectations[parsed.Name]
+		require.True(t, ok, "unexpected skill %s", parsed.Name)
+		for _, phrase := range phrases {
+			require.Contains(t, parsed.Instructions, phrase, "%s must keep %q", parsed.Name, phrase)
+		}
+	}
+	require.Len(t, seen, len(officeSkillSources))
+}
+
+func TestBuiltinOfficeSkillCanBeReplacedByAnInstalledOne(t *testing.T) {
+	rows := []*types.TenantSkillEntity{
+		{Name: "office-weekly", Enabled: true, Status: types.SkillStatusReady},
+	}
+	builtin := builtinOfficeSkillRows(t.Context(), 7, "cfg-1")
+	merged := mergeBuiltinSkills(rows, builtin)
+	count := 0
+	for _, row := range merged {
+		if row.Name == "office-weekly" {
+			count++
+			require.False(t, row.Builtin, "an installed office-weekly must win")
+		}
+	}
+	require.Equal(t, 1, count)
+	require.Len(t, merged, len(builtin))
+}
+
+// The rows must be loadable through the same source the agent uses at run
+// time — a builtin row is just data until LoadSkillInstructions serves it.
+func TestBuiltinOfficeSkillsAreLoadableByTheAgentSource(t *testing.T) {
+	rows := builtinOfficeSkillRows(t.Context(), 7, "cfg-1")
+	src := skills.NewTenantSkillSourceAt("/tmp/weknora-skills", rows, nil)
+
+	discovered, err := src.DiscoverSkills()
+	require.NoError(t, err)
+	names := make([]string, 0, len(discovered))
+	for _, meta := range discovered {
+		names = append(names, meta.Name)
+	}
+	require.ElementsMatch(t, officeSkillNames(), names)
+
+	loaded, err := src.LoadSkillInstructions("office-gongwen")
+	require.NoError(t, err)
+	require.True(t, loaded.Loaded)
+	require.Equal(t, "office-gongwen", loaded.Name)
+	require.Contains(t, loaded.Instructions, "GB/T 9704")
+
+	loaded, err = src.LoadSkillInstructions("office-ppt")
+	require.NoError(t, err)
+	require.Contains(t, loaded.Instructions, "口播")
 }

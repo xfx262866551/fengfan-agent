@@ -77,7 +77,8 @@ func TestEffectiveTenantSkillsKeepsOnlyReadyAndEnabledSkills(t *testing.T) {
 
 	got := fx.derive(context.Background())
 
-	require.ElementsMatch(t, []string{"ready-enabled", "second-ready"}, skillNames(got))
+	expected := append([]string{"ready-enabled", "second-ready"}, officeSkillNames()...)
+	require.ElementsMatch(t, expected, skillNames(got))
 }
 
 func TestListUsableSkillsMatchesTheEffectiveSet(t *testing.T) {
@@ -86,7 +87,8 @@ func TestListUsableSkillsMatchesTheEffectiveSet(t *testing.T) {
 
 	got := svc.ListUsableSkills(context.Background(), 7, "cfg-1")
 
-	require.ElementsMatch(t, []string{"ready-enabled", "second-ready"}, skillNames(got))
+	expected := append([]string{"ready-enabled", "second-ready"}, officeSkillNames()...)
+	require.ElementsMatch(t, expected, skillNames(got))
 }
 
 // The image is what carries the skills. When the live credentials cannot
@@ -96,7 +98,7 @@ func TestEffectiveTenantSkillsInjectsNothingWhenTheFingerprintDisagrees(t *testi
 	fx := newEffectiveFixture(t)
 	fx.configs.entity.Config.E2B.APIKey = "rotated-key"
 
-	require.Empty(t, fx.derive(context.Background()))
+	require.ElementsMatch(t, officeSkillNames(), skillRowNames(fx.derive(context.Background())))
 }
 
 func TestEffectiveTenantSkillsInjectsNothingWhenTheBackendCannotSnapshot(t *testing.T) {
@@ -104,7 +106,7 @@ func TestEffectiveTenantSkillsInjectsNothingWhenTheBackendCannotSnapshot(t *test
 	fx.configs.entity.SandboxType = "disabled"
 	fx.configs.entity.Config.SandboxType = "disabled"
 
-	require.Empty(t, fx.derive(context.Background()))
+	require.ElementsMatch(t, officeSkillNames(), skillRowNames(fx.derive(context.Background())))
 }
 
 func TestEffectiveTenantSkillsInjectsReadySkillsOnDocker(t *testing.T) {
@@ -120,15 +122,17 @@ func TestEffectiveTenantSkillsInjectsReadySkillsOnDocker(t *testing.T) {
 		OwnerFingerprint: sandbox.SkillImageFingerprint("docker", "", host),
 	}
 
-	require.ElementsMatch(t, []string{"ready-enabled", "second-ready"},
-		skillNames(fx.derive(context.Background())))
+	expected := append([]string{"ready-enabled", "second-ready"}, officeSkillNames()...)
+	require.ElementsMatch(t, expected, skillNames(fx.derive(context.Background())))
 }
 
 func TestEffectiveTenantSkillsInjectsNothingWithoutAnImage(t *testing.T) {
 	fx := newEffectiveFixture(t)
 	fx.configs.entity.Config.SkillImage = nil
 
-	require.Empty(t, fx.derive(context.Background()))
+	// 没有技能镜像时，已安装技能不能被宣告（文件不在镜像里）；
+	// 办公写作技能是纯指令包，不依赖镜像，仍然可用。
+	require.ElementsMatch(t, officeSkillNames(), skillRowNames(fx.derive(context.Background())))
 }
 
 func TestEffectiveTenantSkillsInjectsNothingWithoutASelectedConfig(t *testing.T) {
@@ -179,13 +183,14 @@ func TestEffectiveTenantSkillsInjectsNothingWhenTheConfigLookupFails(t *testing.
 }
 
 // The other half of the same rule, one step later: the config read succeeded
-// and listing the rows is what failed.
+// and listing the rows is what failed. Installed rows stay hidden; the office
+// writing packs do not come from the image, so they survive.
 func TestEffectiveTenantSkillsInjectsNothingWhenTheSkillListingFails(t *testing.T) {
 	fx := newEffectiveFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	require.Empty(t, fx.derive(ctx))
+	require.ElementsMatch(t, officeSkillNames(), skillRowNames(fx.derive(ctx)))
 	require.Equal(t, 1, fx.skills.listCalls)
 }
 
@@ -238,7 +243,8 @@ func TestSkillsForRunPrefersThePinnedConfigOverTheAgents(t *testing.T) {
 	configID, rows := skillsForRun(ctx, pinner, configs, skills, 7, "s-1", "cfg-b")
 
 	require.Equal(t, "cfg-a", configID)
-	require.Equal(t, []string{"skill-of-a"}, skillNames(rows))
+	expected := append([]string{"skill-of-a"}, officeSkillNames()...)
+	require.ElementsMatch(t, expected, skillNames(rows))
 }
 
 // Without a pin the session has no sandbox yet, so its first one will boot the
@@ -251,7 +257,8 @@ func TestSkillsForRunFallsBackToTheAgentConfigWhenUnpinned(t *testing.T) {
 		context.Background(), pinner, configs, skills, 7, "s-1", "cfg-b")
 
 	require.Equal(t, "cfg-b", configID)
-	require.Equal(t, []string{"skill-of-b"}, skillNames(rows))
+	expected := append([]string{"skill-of-b"}, officeSkillNames()...)
+	require.ElementsMatch(t, expected, skillNames(rows))
 }
 
 // When the pin cannot be read we do not know which image boots, and guessing
@@ -321,8 +328,11 @@ func desktopFixture(t *testing.T) *effectiveFixture {
 func TestEffectiveTenantSkillsAddsTheBuiltinBrowserSkillOnDesktopConfigs(t *testing.T) {
 	got := desktopFixture(t).derive(context.Background())
 
-	require.ElementsMatch(t, []string{"ready-enabled", "second-ready", "agent-browser"}, skillNames(got))
+	expected := append([]string{"ready-enabled", "second-ready"}, officeSkillNames()...)
+	expected = append(expected, "agent-browser")
+	require.ElementsMatch(t, expected, skillNames(got))
 	builtin := got[len(got)-1]
+	require.Equal(t, "agent-browser", builtin.Name)
 	require.True(t, builtin.Builtin)
 	require.Equal(t, uint64(7), builtin.TenantID)
 	require.Equal(t, "cfg-1", builtin.SandboxConfigID)
@@ -333,13 +343,16 @@ func TestEffectiveTenantSkillsOmitsTheBuiltinBrowserSkillWithoutADesktop(t *test
 	got := newEffectiveFixture(t).derive(context.Background())
 
 	require.NotContains(t, skillNames(got), "agent-browser")
+	// 办公写作技能不依赖 Desktop：非桌面配置也应该拿到（与已安装技能共存）。
+	require.Subset(t, skillNames(got), officeSkillNames())
 }
 
 func TestEffectiveTenantSkillsOffersTheBuiltinWithoutASkillImage(t *testing.T) {
 	fx := desktopFixture(t)
 	fx.configs.entity.Config.SkillImage = nil
 
-	require.Equal(t, []string{"agent-browser"}, skillNames(fx.derive(context.Background())))
+	expected := append(officeSkillNames(), "agent-browser")
+	require.ElementsMatch(t, expected, skillNames(fx.derive(context.Background())))
 }
 
 func TestEffectiveTenantSkillsKeepsTheBuiltinWhenTheListingFails(t *testing.T) {
@@ -347,7 +360,8 @@ func TestEffectiveTenantSkillsKeepsTheBuiltinWhenTheListingFails(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	require.Equal(t, []string{"agent-browser"}, skillNames(fx.derive(ctx)))
+	expected := append(officeSkillNames(), "agent-browser")
+	require.ElementsMatch(t, expected, skillNames(fx.derive(ctx)))
 }
 
 func TestEffectiveTenantSkillsLetsAnInstalledSkillReplaceTheBuiltin(t *testing.T) {

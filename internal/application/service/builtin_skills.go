@@ -2,7 +2,7 @@ package service
 
 import (
 	"context"
-	_ "embed"
+	"embed"
 
 	"github.com/Tencent/WeKnora/internal/agent/skills"
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -19,24 +19,48 @@ import (
 //go:embed builtin_skills/agent-browser/SKILL.md
 var agentBrowserSkillMD string
 
+// officeSkillSources 是阶段2「办公写作技能组」：纯指令型技能包，不依赖沙箱
+// 镜像或脚本，因此对**所有** sandbox config 提供，而不只是 Desktop。
+// 每份 SKILL.md 是唯一事实来源；安装同名技能即可覆盖内置版本
+// （见 mergeBuiltinSkills）。
+var officeSkillSources = []string{
+	"builtin_skills/office-gongwen/SKILL.md",
+	"builtin_skills/office-weekly/SKILL.md",
+	"builtin_skills/office-report/SKILL.md",
+	"builtin_skills/office-ppt/SKILL.md",
+	"builtin_skills/office-email/SKILL.md",
+}
+
+//go:embed builtin_skills/office-gongwen/SKILL.md
+//go:embed builtin_skills/office-weekly/SKILL.md
+//go:embed builtin_skills/office-report/SKILL.md
+//go:embed builtin_skills/office-ppt/SKILL.md
+//go:embed builtin_skills/office-email/SKILL.md
+var officeSkillFS embed.FS
+
 // builtinSkillRows returns the skills the backend itself offers on a sandbox
-// config. Today that is agent-browser on desktop configs: DesktopEnabled is the
-// switch that says the base template carries Chrome and the wrapper.
+// config. Two classes exist:
+//
+//   - office writing skills (all configs): pure instruction packs with no
+//     files and no sandbox dependency, so every workspace gets them;
+//   - agent-browser (desktop configs only): DesktopEnabled is the switch that
+//     says the base template carries Chrome and the wrapper.
 //
 // The rows never reach the database. They are Ready and Enabled by
 // construction, and Builtin tells the skill source not to look for a bundle.
 func builtinSkillRows(
 	ctx context.Context, cfg *types.TenantSandboxConfig, tenantID uint64, configID string,
 ) []*types.TenantSkillEntity {
+	rows := builtinOfficeSkillRows(ctx, tenantID, configID)
 	if cfg == nil || !cfg.DesktopEnabled {
-		return nil
+		return rows
 	}
 	parsed, err := skills.ParseSkillFile(agentBrowserSkillMD)
 	if err != nil || !sandbox.IsValidSkillName(parsed.Name) {
 		logger.Warnf(ctx, "[skill] builtin agent-browser skill is unusable: %v", err)
-		return nil
+		return rows
 	}
-	return []*types.TenantSkillEntity{{
+	rows = append(rows, &types.TenantSkillEntity{
 		ID:              "builtin:" + parsed.Name,
 		TenantID:        tenantID,
 		SandboxConfigID: configID,
@@ -46,7 +70,48 @@ func builtinSkillRows(
 		Enabled:         true,
 		Status:          types.SkillStatusReady,
 		Builtin:         true,
-	}}
+	})
+	return rows
+}
+
+// builtinOfficeSkillRows parses the embedded office writing skills into rows.
+// A broken SKILL.md is skipped with a warning instead of failing the run:
+// losing one writing skill must not take the whole skill list down.
+func builtinOfficeSkillRows(
+	ctx context.Context, tenantID uint64, configID string,
+) []*types.TenantSkillEntity {
+	rows := make([]*types.TenantSkillEntity, 0, len(officeSkillSources))
+	seen := make(map[string]bool, len(officeSkillSources))
+	for _, source := range officeSkillSources {
+		raw, err := officeSkillFS.ReadFile(source)
+		if err != nil {
+			logger.Warnf(ctx, "[skill] read builtin office skill %s failed: %v", source, err)
+			continue
+		}
+		parsed, err := skills.ParseSkillFile(string(raw))
+		if err != nil || !sandbox.IsValidSkillName(parsed.Name) {
+			logger.Warnf(ctx, "[skill] builtin office skill %s is unusable: %v", source, err)
+			continue
+		}
+		if seen[parsed.Name] {
+			logger.Warnf(ctx, "[skill] duplicate builtin office skill name %s in %s",
+				parsed.Name, source)
+			continue
+		}
+		seen[parsed.Name] = true
+		rows = append(rows, &types.TenantSkillEntity{
+			ID:              "builtin:" + parsed.Name,
+			TenantID:        tenantID,
+			SandboxConfigID: configID,
+			Name:            parsed.Name,
+			Description:     parsed.Description,
+			Instructions:    parsed.Instructions,
+			Enabled:         true,
+			Status:          types.SkillStatusReady,
+			Builtin:         true,
+		})
+	}
+	return rows
 }
 
 // mergeBuiltinSkills appends builtin rows after the installed ones. An
