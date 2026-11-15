@@ -105,7 +105,9 @@ const load = async () => {
   loading.value = true
   try {
     const resp = await getOperationsStats(tenantId, days.value)
-    stats.value = resp.data
+    // request.get 直接返回响应体（WithStatus<T>），后端 opsStatsResponse
+    // 也是顶层字段，没有 data 包裹层。曾写成 resp.data → 页面永远空表。
+    stats.value = resp
   } catch (error) {
     console.error('Failed to load operations stats', error)
     MessagePlugin.error(t('operations.loadFailed'))
