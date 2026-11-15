@@ -111,6 +111,9 @@ type userService struct {
 	loginGuard LoginGuard
 	// audit 登录审计（账号系统 P2）。nil = 不记录。
 	audit interfaces.AuditLogService
+	// personalKB 新用户个人空间的默认个人库（任务31/A30）。nil = 不启用。
+	// 与 loginGuard/audit 一样用 setter 注入，避免再扩 NewUserService 参数。
+	personalKB PersonalKBProvisioner
 }
 
 // WireLoginGuard 注入登录失败保护。
@@ -118,6 +121,9 @@ func (s *userService) WireLoginGuard(guard LoginGuard) { s.loginGuard = guard }
 
 // WireLoginAudit 注入登录审计。
 func (s *userService) WireLoginAudit(audit interfaces.AuditLogService) { s.audit = audit }
+
+// WirePersonalKBProvisioner 注入个人库自动创建（任务31/A30）。
+func (s *userService) WirePersonalKBProvisioner(p PersonalKBProvisioner) { s.personalKB = p }
 
 // WireUserLoginGuard 是容器装配入口（参数用接口以适配 interfaces.UserService）。
 func WireUserLoginGuard(svc interfaces.UserService, guard LoginGuard) {
@@ -134,6 +140,16 @@ func WireUserLoginAudit(svc interfaces.UserService, audit interfaces.AuditLogSer
 	}
 	if w, ok := svc.(wirable); ok {
 		w.WireLoginAudit(audit)
+	}
+}
+
+// WireUserPersonalKBProvisioner 是容器装配入口（任务31/A30）。
+func WireUserPersonalKBProvisioner(svc interfaces.UserService, p PersonalKBProvisioner) {
+	type wirable interface {
+		WirePersonalKBProvisioner(PersonalKBProvisioner)
+	}
+	if w, ok := svc.(wirable); ok {
+		w.WirePersonalKBProvisioner(p)
 	}
 }
 
@@ -303,6 +319,20 @@ func (s *userService) Register(ctx context.Context, req *types.RegisterRequest) 
 			_ = s.userRepo.DeleteUser(ctx, user.ID)
 			_ = s.tenantService.DeleteTenant(ctx, createdTenant.ID)
 			return nil, errors.New("failed to finalise workspace ownership")
+		}
+	}
+
+	// A30（任务31）：个人空间的默认个人库。只有本次注册新建了个人租户才建——
+	// 邀请加入既有空间没有个人空间，不能把 personal 库塞进部门租户（S14：同
+	// 租户 Admin 捷径会让全部门可写）。
+	//
+	// 失败只记错误不阻断注册：账号已落库、令牌可签发，个人库缺失不应让新用户
+	// 连登录都做不到；错误日志是这里的可观测面。
+	if createdTenant != nil && s.personalKB != nil {
+		if err := s.personalKB.EnsureDefaultPersonalKB(ctx, user.ID, createdTenant); err != nil {
+			logger.Errorf(ctx,
+				"Failed to provision default personal knowledge base for user %s tenant %d: %v",
+				user.ID, createdTenant.ID, err)
 		}
 	}
 

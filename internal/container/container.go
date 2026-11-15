@@ -294,6 +294,8 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(service.NewDatasetService))
 	must(container.Provide(service.NewEvaluationService))
 	must(container.Provide(service.NewUserService))
+	// 任务31/A30：新用户个人空间默认个人库（依赖 KnowledgeBaseService 与 DB）。
+	must(container.Provide(service.NewPersonalKBProvisioner))
 	must(container.Provide(service.NewSystemSettingService))
 	must(container.Provide(service.NewModelCatalogService))
 	must(container.Provide(func(
@@ -1032,9 +1034,11 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// Redis 可用时跨实例一致（多副本部署必须）；nil 时退化为进程内计数。
 	must(container.Invoke(func(
 		svc interfaces.UserService, rdb *redis.Client, audit interfaces.AuditLogService,
+		personalKB service.PersonalKBProvisioner,
 	) {
 		service.WireUserLoginGuard(svc, service.NewLoginGuard(rdb))
 		service.WireUserLoginAudit(svc, audit)
+		service.WireUserPersonalKBProvisioner(svc, personalKB)
 	}))
 
 	logger.Infof(ctx, "[Container] Container initialization completed successfully")
