@@ -62,6 +62,16 @@ def parse_matrix(text):
     return rows
 
 
+def collect_design_ids(text):
+    """设计决策编号。兼容两种写法：
+    - 阶段 1：`**D11 标题（...）**`（正文内加粗）
+    - 阶段 3：`### D1 标题`（小标题）
+    """
+    ids = {f"D{n}" for n in re.findall(r"\*\*D(\d+)", text)}
+    ids |= {f"D{n}" for n in re.findall(r"^###\s+D(\d+)", text, re.M)}
+    return ids
+
+
 def collect_ids(text, pattern):
     """收集编号。注意：pattern 里若用 ^ 锚定行首，这里统一按多行模式匹配。"""
     return set(re.findall(pattern, text, re.M))
@@ -74,23 +84,30 @@ def main():
 
     matrix_text = read(MATRIX)
     prd_text = read(PRD)
-    req_text = read(SPEC / "requirements.md")
-    design_text = read(SPEC / "design.md")
-    tasks_text = read(SPEC / "tasks.md")
 
-    # 真源编号集合
-    prd_ids = collect_ids(prd_text, r"7\.2-(\d+)")
-    prd_ids = {f"7.2-{n}" for n in prd_ids}
-    quick_ids = collect_ids(prd_text, r"^- 8-(\d+)：")
-    quick_ids = {f"8-{n}" for n in quick_ids}
+    # 每个阶段一份真源；矩阵行按验收编号归属到对应阶段。
+    phases = {}
+    for req_p in sorted(SPEC.parent.glob("阶段*/requirements.md")):
+        phase_dir = req_p.parent
+        design_p = phase_dir / "design.md"
+        tasks_p = phase_dir / "tasks.md"
+        phases[phase_dir.name] = {
+            "acceptance": collect_ids(read(req_p), r"^- (A\d+)（")
+            | collect_ids(read(req_p), r"^\| (A\d+) \|"),
+            "design": collect_design_ids(read(design_p)) if design_p.exists() else set(),
+            "tasks": set(collect_ids(read(tasks_p), r"^\| (\d+) \|")) if tasks_p.exists() else set(),
+            "req": req_p, "design_p": design_p, "tasks_p": tasks_p,
+        }
 
-    acceptance_ids = collect_ids(req_text, r"^- (A\d+)（")
-    design_ids = collect_ids(design_text, r"\*\*D(\d+) ")
-    design_ids = {f"D{n}" for n in design_ids}
-    # D11-D15 写的是 **D11 标题（...）** 形式
-    design_ids |= {f"D{n}" for n in collect_ids(design_text, r"\*\*D(\d+)")}
-    task_ids = collect_ids(tasks_text, r"^\| (\d+) \|")
-    task_ids = {n for n in task_ids}
+    # 验收编号 → 所属阶段
+    acc_to_phase = {}
+    for name, data in phases.items():
+        for a in data["acceptance"]:
+            acc_to_phase.setdefault(a, name)
+
+    # 全局 PRD 编号集合
+    prd_ids = {f"7.2-{n}" for n in collect_ids(prd_text, r"7\.2-(\d+)")}
+    quick_ids = {f"8-{n}" for n in collect_ids(prd_text, r"^- 8-(\d+)：")}
 
     rows = parse_matrix(matrix_text)
     if not rows:
@@ -99,11 +116,20 @@ def main():
 
     problems = []
     covered_acc = set()
-    covered_task = set()
+    covered_task = {}  # phase -> set
 
     for cells in rows:
         prd_cell, acc_cell, design_cell, task_cell = cells[0], cells[1], cells[2], cells[3]
         tag = f"{prd_cell} → {acc_cell}"
+
+        # 该行归属哪个阶段：按验收编号反查
+        row_accs = [a.strip() for a in re.split(r"[,、]", acc_cell) if a.strip() and a.strip() != "—"]
+        row_phase = None
+        for a in row_accs:
+            if a in acc_to_phase:
+                row_phase = acc_to_phase[a]
+                break
+        pdata = phases.get(row_phase) if row_phase else None
 
         # 1) PRD 引用是否存在
         for ref in re.split(r"[,、]", prd_cell):
@@ -115,31 +141,33 @@ def main():
             elif ref.startswith("8-") and ref not in quick_ids:
                 problems.append(f"[断链] {tag}：定案速查 {ref} 在 PRD §8 里找不到")
 
-        # 2) 验收引用是否存在
+        # 2) 验收引用是否存在（在该行所属阶段的 requirements 里找）
         accs = [a.strip() for a in re.split(r"[,、]", acc_cell) if a.strip()]
         for a in accs:
             if a == "—":
                 continue
-            if a not in acceptance_ids:
-                problems.append(f"[断链] {tag}：验收 {a} 在 requirements.md 里找不到")
+            if pdata is None:
+                problems.append(f"[断链] {tag}：验收 {a} 无法归属到任何阶段（{row_phase or '未识别'}）")
+            elif a not in pdata["acceptance"]:
+                problems.append(f"[断链] {tag}：验收 {a} 在「{row_phase}」的 requirements.md 里找不到")
             covered_acc.add(a)
 
         # 3) 设计引用是否存在（可为 —）
-        if design_cell not in ("—", ""):
+        if design_cell not in ("—", "") and pdata is not None:
             for d in re.split(r"[,、]", design_cell):
                 d = d.strip()
-                if d and d not in design_ids:
-                    problems.append(f"[断链] {tag}：设计决策 {d} 在 design.md 里找不到")
+                if d and d not in pdata["design"]:
+                    problems.append(f"[断链] {tag}：设计决策 {d} 在「{row_phase}」的 design.md 里找不到")
 
         # 4) 任务引用是否存在（可为 —）
-        if task_cell not in ("—", ""):
+        if task_cell not in ("—", "") and pdata is not None:
             for t in re.split(r"[,、]", task_cell):
                 t = t.strip()
                 if not t:
                     continue
-                if t not in task_ids:
-                    problems.append(f"[断链] {tag}：任务 {t} 在 tasks.md 里找不到")
-                covered_task.add(t)
+                if t not in pdata["tasks"]:
+                    problems.append(f"[断链] {tag}：任务 {t} 在「{row_phase}」的 tasks.md 里找不到")
+                covered_task.setdefault(row_phase, set()).add(t)
 
         if args.verbose:
             print(f"  行 OK：{tag} | 设计={design_cell} | 任务={task_cell}")
@@ -203,28 +231,31 @@ def main():
                 )
             id_owner.setdefault(norm, phase)
 
-    # 9) 反向检查：有验收但矩阵没引用
-    missing_acc = sorted(acceptance_ids - covered_acc)
-    for a in missing_acc:
-        problems.append(f"[缺口] 验收 {a} 没有任何矩阵行引用")
+    # 9) 反向检查：有验收但矩阵没引用（逐阶段）
+    for name, data in phases.items():
+        missing_acc = sorted(data["acceptance"] - covered_acc)
+        for a in missing_acc:
+            problems.append(f"[缺口] 验收 {a}（{name}）没有任何矩阵行引用")
 
-    # 7) 反向检查：有任务但矩阵没引用
-    missing_task = sorted(task_ids - covered_task, key=lambda s: int(s))
-    for t in missing_task:
-        # 收尾类任务允许不被单条需求引用
-        row = re.search(rf"^\| {t} \| ([^|]+)", tasks_text, re.M)
-        title = row.group(1).strip() if row else ""
-        if "收尾" in title:
-            if args.verbose:
-                print(f"  跳过收尾任务 {t}")
-            continue
-        problems.append(f"[缺口] 任务 {t} 没有被矩阵任何行引用（{title[:40]}）")
+    # 10) 反向检查：有任务但矩阵没引用（逐阶段）
+    for name, data in phases.items():
+        covered = covered_task.get(name, set())
+        missing_task = sorted(data["tasks"] - covered, key=lambda s: int(s))
+        for t in missing_task:
+            title = ""
+            if data["tasks_p"].exists():
+                row = re.search(rf"^\| {t} \| ([^|]+)", read(data["tasks_p"]), re.M)
+                title = row.group(1).strip() if row else ""
+            if "收尾" in title:
+                if args.verbose:
+                    print(f"  跳过收尾任务 {t}（{name}）")
+                continue
+            problems.append(f"[缺口] 任务 {t}（{name}）没有被矩阵任何行引用（{title[:40]}）")
 
     print(f"\n矩阵行数：{len(rows)}")
     print(f"PRD 定案：{len(prd_ids)} 条（7.2）+ {len(quick_ids)} 条（8-）")
-    print(f"验收标准：{len(acceptance_ids)} 条")
-    print(f"设计决策：{len(design_ids)} 条")
-    print(f"任务：{len(task_ids)} 项")
+    for name, data in phases.items():
+        print(f"{name}：验收 {len(data['acceptance'])} 条 / 设计 {len(data['design'])} 条 / 任务 {len(data['tasks'])} 项")
 
     if problems:
         print(f"\n发现 {len(problems)} 个问题：\n")
