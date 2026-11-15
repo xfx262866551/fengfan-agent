@@ -228,6 +228,35 @@ func RegisterMyCredentialVaultRoutes(r *gin.RouterGroup, h *handler.CredentialVa
 }
 
 // RegisterAuthRoutes registers authentication routes
+// RegisterDingTalkSSORoutes 钉钉扫码登录（M1 任务10 / A6）。
+//
+// 独立注册函数而不是塞进 RegisterAuthRoutes：后者的签名被多处调用，
+// 加参数会波及既有测试；这里只需要一个可选依赖。
+// handler 为 nil（未配 DINGTALK_APP_KEY/SECRET）时仍注册 config：
+// 登录页需要它能回答"有没有开扫码登录"，404 会让前端无法区分
+// "未启用"与"路由不存在"。授权与回调只在启用时注册。
+func RegisterDingTalkSSORoutes(r *gin.RouterGroup, h *handler.DingTalkSSOHandler) {
+	// nil 指针的方法调用是安全的（Config 内部判 enabled），这里显式兜底。
+	var cfgHandler *handler.DingTalkSSOHandler
+	if h != nil {
+		cfgHandler = h
+	}
+	r.GET("/auth/dingtalk/config", func(c *gin.Context) {
+		if cfgHandler == nil {
+			c.JSON(http.StatusOK, gin.H{"success": true, "enabled": false})
+			return
+		}
+		cfgHandler.Config(c)
+	})
+	if h == nil || !h.Enabled() {
+		return
+	}
+	// 授权与回调是未认证入口，按 IP 限流（与 share-link 同源）。
+	rl := middleware.PublicAuthRateLimit()
+	r.GET("/auth/dingtalk/url", rl, h.AuthorizeURL)
+	r.POST("/auth/dingtalk/callback", rl, h.Callback)
+}
+
 func RegisterAuthRoutes(r *gin.RouterGroup, handler *handler.AuthHandler, g *rbacGuards) {
 	r.POST("/auth/register", handler.Register)
 	// Share-link surfaces are unauthenticated and accept a plaintext

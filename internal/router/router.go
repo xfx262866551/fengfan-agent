@@ -107,6 +107,8 @@ type RouterParams struct {
 	ToolTierHandler              *handler.ToolTierHandler
 	// ExternalDataSourceHandler 外部数据源管理（阶段3 任务34/35）。
 	ExternalDataSourceHandler *handler.ExternalDataSourceHandler
+	// DingTalkSSOHandler 钉钉扫码登录（M1 任务10）；未配凭据时为 nil。
+	DingTalkSSOHandler *handler.DingTalkSSOHandler
 	// DingTalkDirectoryWebhookHandler 钉钉通讯录事件回调（未配置凭据时为 nil）。
 	DingTalkDirectoryWebhookHandler *handler.DingTalkDirectoryWebhookHandler
 	// EnterpriseGrants 企业审批放行判定（A3；由容器注入 kb_access_requests 仓储）。
@@ -279,6 +281,8 @@ func NewRouter(params RouterParams) *gin.Engine {
 		v1.Use(rbacGuards.apiKeyAuthorizer.Middleware())
 
 		RegisterAuthRoutes(v1, params.AuthHandler, rbacGuards)
+		// 钉钉扫码登录（M1 任务10 / A6）；未配凭据时 handler 为 nil，跳过。
+		RegisterDingTalkSSORoutes(v1, params.DingTalkSSOHandler)
 		RegisterTenantRoutes(v1, params.TenantHandler, params.TenantMemberHandler, params.TenantInvitationHandler, params.AuditLogHandler, rbacGuards)
 		RegisterMyInvitationRoutes(v1, params.TenantInvitationHandler)
 		RegisterKnowledgeBaseRoutes(v1, params.KBHandler, rbacGuards)

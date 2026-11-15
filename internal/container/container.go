@@ -605,6 +605,22 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(repository.NewExternalDBSchemaRepository))
 	must(container.Provide(service.NewExternalDataSourceService))
 	must(container.Provide(handler.NewExternalDataSourceHandler))
+	// 钉钉扫码登录（M1 任务10 / A6）：此前 DingTalkSSOService 只被单测
+	// 构造过，既没有容器装配也没有路由——功能从未上线。
+	// 未配 DINGTALK_APP_KEY/SECRET 时返回 nil，路由不注册（fail-safe）。
+	must(container.Provide(func(
+		users interfaces.UserService,
+		tenants interfaces.TenantService,
+		identities interfaces.ExternalIdentityRepository,
+	) *handler.DingTalkSSOHandler {
+		sso := service.NewDingTalkSSOServiceFromDeps(users, tenants, identities)
+		if sso == nil {
+			logger.Infof(context.Background(),
+				"[dingtalk-sso] DINGTALK_APP_KEY/SECRET not configured; scan-code login disabled")
+			return nil
+		}
+		return handler.NewDingTalkSSOHandler(sso)
+	}))
 	// 外部库 NL2SQL 查询（阶段3 任务40）：需要 chat 模型生成 SQL。
 	// 没有可用 chat 模型时不注入 runner —— 工具就不出现，而不是出现后必失败。
 	must(container.Provide(func(

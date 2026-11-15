@@ -51,6 +51,11 @@ var noAuthAPI = map[string][]string{
 	"/api/v1/auth/oidc/url":           {"GET"},
 	"/api/v1/auth/oidc/start":         {"GET"},
 	"/api/v1/auth/oidc/callback":      {"GET"},
+	// 钉钉扫码登录（M1 任务10 / A6）：登录页在未登录状态就要能拿到
+	// 授权 URL 并提交回调，与 OIDC 的三个端点同理，必须放行。
+	"/api/v1/auth/dingtalk/config":   {"GET"},
+	"/api/v1/auth/dingtalk/url":      {"GET"},
+	"/api/v1/auth/dingtalk/callback": {"POST"},
 	// MCP OAuth provider redirect: the third-party authorization server
 	// redirects the browser here without a WeKnora bearer token. The request
 	// is authenticated by the opaque, single-use `state` parameter instead.
