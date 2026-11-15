@@ -25,9 +25,10 @@
 | 定档 B / C 要写 spec | `/tierspec-spec`（模板在 `templates/tierspec/`） |
 | 人说 Review / 完工验收 | `/tierspec-review`（审查子代理 `.zcode/agents/reviewer.md`） |
 | 回答本项目架构、现状问题之前 | 先读 `docs/enterprise/README.md`（企业平台文档入口） |
-| **要改本项目任何功能之前** | 先读 `docs/enterprise/specs/README.md` 找到对应 spec，再读该阶段的 `requirements.md` 验收条 |
-| **不知道某个功能做没做 / 做到哪** | 读 `docs/enterprise/specs/<阶段>/验收自查表.md` |
-| **要加需求或改需求** | 走 `/tierspec` 定档；C 档先 `/tierspec-prd` 更新 `docs/enterprise/prd/` 再 `/tierspec-spec` |
+| **要改本项目任何功能之前** | 先读 `docs/enterprise/specs/README.md` 找到对应 spec，再读该阶段的 `requirements.md` 验收条；查牵连任务看 `docs/enterprise/需求追踪矩阵.md` |
+| **不知道某个功能做没做 / 做到哪** | 读 `docs/enterprise/需求追踪矩阵.md`（唯一进度口径） |
+| **要加需求或改需求** | 走 `/tierspec` 定档；C 档先 `/tierspec-prd` 更新 `docs/enterprise/prd/` 再 `/tierspec-spec`；**新需求必须先在追踪矩阵加一行** |
+| **改完任何文档** | 跑 `python scripts/check-trace.py`，退出码必须为 0 |
 
 ## 路径指路表
 

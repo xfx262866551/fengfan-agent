@@ -1,0 +1,215 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""需求追踪矩阵一致性检查。
+
+用途：验证 docs/enterprise/需求追踪矩阵.md 里的引用是否都真实存在，
+并报出「有定案但无验收」「有验收但无任务」这类断链。
+
+用法：
+    python scripts/check-trace.py            # 检查，有断链则退出码 1
+    python scripts/check-trace.py --verbose  # 逐条打印
+
+退出码：0 = 全部通过；1 = 有断链；2 = 文件缺失或格式错误。
+"""
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DOCS = ROOT / "docs" / "enterprise"
+MATRIX = DOCS / "需求追踪矩阵.md"
+PRD = DOCS / "prd" / "企业agent平台-PRD.md"
+SPEC = DOCS / "specs" / "阶段1-底座与知识问答"
+
+# 允许「无验收 / 无任务」的行：这些是流程约束或纯文档交付
+ALLOW_NO_ACCEPTANCE = {"7.2-6", "7.2-22", "7.2-23"}
+ALLOW_NO_TASK = {"A12", "A28"}  # A12 断点已登记；A28 以文档交付为准
+
+
+def read(path):
+    if not path.exists():
+        print(f"[错误] 文件不存在：{path}")
+        sys.exit(2)
+    return path.read_text(encoding="utf-8")
+
+
+def clean(cell):
+    """去掉 markdown 加粗/代码标记，只留正文。"""
+    return cell.replace("**", "").replace("`", "").strip()
+
+
+def parse_matrix(text):
+    """从矩阵里取出 (PRD, 验收, 设计, 任务) 四列。跳过表头与分隔行。"""
+    rows = []
+    in_matrix = False
+    for line in text.splitlines():
+        if line.startswith("## 矩阵"):
+            in_matrix = True
+            continue
+        if in_matrix and line.startswith("## "):
+            break
+        if not in_matrix or not line.startswith("|"):
+            continue
+        cells = [clean(c) for c in line.strip("|").split("|")]
+        if len(cells) < 6:
+            continue
+        if cells[0] in ("PRD", ":--") or cells[0].startswith(":--"):
+            continue
+        rows.append(cells)
+    return rows
+
+
+def collect_ids(text, pattern):
+    """收集编号。注意：pattern 里若用 ^ 锚定行首，这里统一按多行模式匹配。"""
+    return set(re.findall(pattern, text, re.M))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--verbose", action="store_true")
+    args = ap.parse_args()
+
+    matrix_text = read(MATRIX)
+    prd_text = read(PRD)
+    req_text = read(SPEC / "requirements.md")
+    design_text = read(SPEC / "design.md")
+    tasks_text = read(SPEC / "tasks.md")
+
+    # 真源编号集合
+    prd_ids = collect_ids(prd_text, r"7\.2-(\d+)")
+    prd_ids = {f"7.2-{n}" for n in prd_ids}
+    quick_ids = collect_ids(prd_text, r"^- 8-(\d+)：")
+    quick_ids = {f"8-{n}" for n in quick_ids}
+
+    acceptance_ids = collect_ids(req_text, r"^- (A\d+)（")
+    design_ids = collect_ids(design_text, r"\*\*D(\d+) ")
+    design_ids = {f"D{n}" for n in design_ids}
+    # D11-D15 写的是 **D11 标题（...）** 形式
+    design_ids |= {f"D{n}" for n in collect_ids(design_text, r"\*\*D(\d+)")}
+    task_ids = collect_ids(tasks_text, r"^\| (\d+) \|")
+    task_ids = {n for n in task_ids}
+
+    rows = parse_matrix(matrix_text)
+    if not rows:
+        print("[错误] 矩阵里没解析到任何数据行")
+        sys.exit(2)
+
+    problems = []
+    covered_acc = set()
+    covered_task = set()
+
+    for cells in rows:
+        prd_cell, acc_cell, design_cell, task_cell = cells[0], cells[1], cells[2], cells[3]
+        tag = f"{prd_cell} → {acc_cell}"
+
+        # 1) PRD 引用是否存在
+        for ref in re.split(r"[,、]", prd_cell):
+            ref = ref.strip()
+            if not ref:
+                continue
+            if ref.startswith("7.2-") and ref not in prd_ids:
+                problems.append(f"[断链] {tag}：PRD 定案 {ref} 在 PRD 里找不到")
+            elif ref.startswith("8-") and ref not in quick_ids:
+                problems.append(f"[断链] {tag}：定案速查 {ref} 在 PRD §8 里找不到")
+
+        # 2) 验收引用是否存在
+        accs = [a.strip() for a in re.split(r"[,、]", acc_cell) if a.strip()]
+        for a in accs:
+            if a == "—":
+                continue
+            if a not in acceptance_ids:
+                problems.append(f"[断链] {tag}：验收 {a} 在 requirements.md 里找不到")
+            covered_acc.add(a)
+
+        # 3) 设计引用是否存在（可为 —）
+        if design_cell not in ("—", ""):
+            for d in re.split(r"[,、]", design_cell):
+                d = d.strip()
+                if d and d not in design_ids:
+                    problems.append(f"[断链] {tag}：设计决策 {d} 在 design.md 里找不到")
+
+        # 4) 任务引用是否存在（可为 —）
+        if task_cell not in ("—", ""):
+            for t in re.split(r"[,、]", task_cell):
+                t = t.strip()
+                if not t:
+                    continue
+                if t not in task_ids:
+                    problems.append(f"[断链] {tag}：任务 {t} 在 tasks.md 里找不到")
+                covered_task.add(t)
+
+        if args.verbose:
+            print(f"  行 OK：{tag} | 设计={design_cell} | 任务={task_cell}")
+
+    # 5) 反向检查：本阶段应覆盖的定案是否都进了矩阵
+    #
+    # 只查阶段 1 范围内的定案。下列编号要么属阶段 2/3、要么是全局约束或
+    # 已由其他定案承载，不要求本阶段 spec 覆盖：
+    #   7.2-1  首发场景范围（总纲）
+    #   7.2-4  营销工具组（阶段 2）
+    #   7.2-7  企业规模与部署（全局约束）
+    #   7.2-10 企业系统集成（阶段 3）
+    #   7.2-11 营销出图形态（阶段 2）
+    #   7.2-12 出图模型源（阶段 2）
+    #   7.2-15 OA 集成路径（阶段 3）
+    #   7.2-18 知识资产来源（无验收，已登记为断点 #4）
+    #   7.2-20 语音（阶段 2 之后）
+    #   7.2-21 营销洞察/视频（阶段 2/二期）
+    #   7.2-24 架构形态（由 D6 承载但无独立任务，已登记为断点 #1）
+    #   7.2-29 知识运营配套（组织侧前置，非代码）
+    OUT_OF_SCOPE = {
+        "7.2-1", "7.2-4", "7.2-7", "7.2-10", "7.2-11", "7.2-12",
+        "7.2-15", "7.2-18", "7.2-20", "7.2-21", "7.2-24", "7.2-29",
+    }
+
+    # 8-N 是 7.2-N 的定案速查复述（同一决定写两遍），
+    # 不要求矩阵另起一行；只校验「矩阵里出现的 8-N 必须真实存在」。
+    matrix_prd = set()
+    for cells in rows:
+        for ref in re.split(r"[,、]", cells[0]):
+            matrix_prd.add(ref.strip())
+    missing_in_matrix = sorted(
+        (prd_ids | quick_ids) - matrix_prd - ALLOW_NO_ACCEPTANCE - OUT_OF_SCOPE
+        - quick_ids  # 速查条目是复述，不要求独立登记
+    )
+    for pid in missing_in_matrix:
+        problems.append(f"[缺口] PRD 定案 {pid} 没有出现在矩阵里（未登记 = 可能漏做）")
+
+    # 6) 反向检查：有验收但矩阵没引用
+    missing_acc = sorted(acceptance_ids - covered_acc)
+    for a in missing_acc:
+        problems.append(f"[缺口] 验收 {a} 没有任何矩阵行引用")
+
+    # 7) 反向检查：有任务但矩阵没引用
+    missing_task = sorted(task_ids - covered_task, key=lambda s: int(s))
+    for t in missing_task:
+        # 收尾类任务允许不被单条需求引用
+        row = re.search(rf"^\| {t} \| ([^|]+)", tasks_text, re.M)
+        title = row.group(1).strip() if row else ""
+        if "收尾" in title:
+            if args.verbose:
+                print(f"  跳过收尾任务 {t}")
+            continue
+        problems.append(f"[缺口] 任务 {t} 没有被矩阵任何行引用（{title[:40]}）")
+
+    print(f"\n矩阵行数：{len(rows)}")
+    print(f"PRD 定案：{len(prd_ids)} 条（7.2）+ {len(quick_ids)} 条（8-）")
+    print(f"验收标准：{len(acceptance_ids)} 条")
+    print(f"设计决策：{len(design_ids)} 条")
+    print(f"任务：{len(task_ids)} 项")
+
+    if problems:
+        print(f"\n发现 {len(problems)} 个问题：\n")
+        for p in problems:
+            print("  " + p)
+        print("\n说明：标 [断链] 的是引用写错或编号对不上；标 [缺口] 的是真实遗漏。")
+        return 1
+
+    print("\n全部通过：矩阵、PRD、验收、设计、任务五方编号一致。")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

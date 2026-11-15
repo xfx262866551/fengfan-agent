@@ -118,10 +118,21 @@
 
 **D15 存储额度三层（A27、A28）**
 - 部门级：沿用现有 `tenants.storage_quota/storage_used`（部门即子租户），零改动。
-- 个人级：新增 `user_storage_quotas` 表（`user_id`, `tenant_id`, `quota_bytes`, `used_bytes`），默认额度走系统设置（默认值由人拍板，建议 1 GiB）；`AdjustStorageUsed` 增加按 `user_id` 分支的姊妹函数，复用悲观锁模式。落点：`knowledge_create.go` 的三个入口与 `knowledgebase.go` 的删除扣减处。
+- 个人级：新增 `user_storage_quotas` 表（`user_id`, `tenant_id`, `quota_bytes`, `used_bytes`），**默认额度 3 GiB**（出处 PRD 7.2-38）；`AdjustStorageUsed` 增加按 `user_id` 分支的姊妹函数，复用悲观锁模式。落点：`knowledge_create.go` 的三个入口与 `knowledgebase.go` 的删除扣减处。
+- **单人调控（A27③④）**：管理后台提供按人调整接口——写入 `quota_bytes`，同时写审计（操作人/时间/原值/新值）。**降额不触发删除**：已用超出时仅阻止新上传，返回 `{used, quota}` 让前端提示；不自动清空用户内容。
 - 知识库级：`knowledge_bases` 加 `storage_quota` 列（默认 NULL = 不限），`PatchKBTier` 一并可配；**本期只存不判**，拦截逻辑留二期。
 - 单文件：沿用 `GetMaxFileSizeMB()`，不新增 per-KB 文件上限。
 - 并发超额（A28）：不改代码。「检查-写入」非原子的窗口期接受最多一个最大文件量的超额，写入运维 runbook 的「已知行为」节。
+
+**D16 底层查询改为编译期强制（A29）**
+- 现状问题：`repository.GetKnowledgeBaseByID` 的查询语句只有 `WHERE id = ?`，无租户条件；上层 `service.GetKnowledgeBaseByID` 也不校验权限。全仓库 75 处调用，其中少数是面向前端的入口（`handler/datasource.go`、`handler/initialization.go` 等），多数是内部流程。
+- 方案：不逐个补门口校验（漏了无人发现），改为**让漏声明编译失败**。具体形态（实现期可微调，但必须满足「不表态编译不过」）：
+  - 保留现有 `GetKnowledgeBaseByID` 但改名为内部专用（如 `getKnowledgeBaseByIDUnchecked`），仅同包可见；
+  - 对外暴露两个入口：`GetKnowledgeBaseByIDForCaller`（自带权限校验）与 `GetKnowledgeBaseByIDTrusted`（内部调用，需在调用点显式声明）；
+  - 原函数名保留为「必须二选一」的形态，或直接删除旧名——**旧名消失后，75 处调用点会全部编译失败**，逼着逐个表态。
+- 判定（A29）：新增一处未表态的调用 → `go build` 失败。
+- 影响面：75 处调用点全部要过一遍，属**大风险**（权限鉴权 + 改动面广），按定档规则需先批「改法/验证/回滚」三句。回滚 = 恢复旧函数名（一次提交内可逆）。
+- 与 D14 的关系：D14 解决 agent 检索面的权限来源；D16 解决底层查询的权限底座。两者独立，可分别上线；D16 先做对 D14 更安全，但 D14 的开关能让检索先可用。
 
 **分期与回滚（本节新增部分）**
 - D11、D12 有数据面影响（新建个人库、权限判定收紧），**必须先在测试库验证再上**；回滚方式为关闭配置开关 `enterprise.tier_write_gate`（新增），关闭后回到「创建人 OR Admin+」的旧行为。
