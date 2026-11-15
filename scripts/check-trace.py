@@ -90,7 +90,12 @@ def main():
     matrix_text = read(MATRIX)
     prd_text = read(PRD)
 
-    # 每个阶段一份真源；矩阵行按验收编号归属到对应阶段。
+    # 每个 spec 一份真源；矩阵行按验收编号归属到对应 spec。
+    #
+    # 拆分后的命名约定：阶段1 下分 1a/1b/1c 三份 spec，任务编号段互不重叠
+    # （1a=1-30、1b=31-42、1c=43-49），验收编号段也互不重叠
+    # （1a=A1-A20、1b=A30-A39、1c=A40-A45）。检查器按验收编号反查归属，
+    # 再在该 spec 的 tasks/design 里校验任务与决策编号。
     phases = {}
     for req_p in sorted(SPEC.parent.glob("阶段*/requirements.md")):
         phase_dir = req_p.parent
