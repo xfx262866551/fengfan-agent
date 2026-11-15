@@ -160,6 +160,81 @@
         </div>
       </div>
 
+      <!-- 外部数据源（阶段3）：定时查 OA 只读库 -->
+      <div v-show="section === 'datasource'" class="section">
+        <div class="section-header">
+          <h2>{{ t('automation.editor.sections.datasource.title') }}</h2>
+          <p class="section-description">{{ t('automation.editor.sections.datasource.desc') }}</p>
+        </div>
+        <div class="settings-group">
+          <div class="setting-row">
+            <div class="setting-info">
+              <label>{{ t('automation.fields.datasource') }}</label>
+              <p class="desc">{{ t('automation.editor.datasourceHint') }}</p>
+            </div>
+            <div class="setting-control">
+              <t-select v-model="form.datasource_id" clearable :loading="dataSourcesLoading"
+                :placeholder="t('automation.fields.datasourceNone')">
+                <t-option v-for="ds in enabledDataSources" :key="ds.id" :value="ds.id" :label="ds.name" />
+              </t-select>
+            </div>
+          </div>
+
+          <template v-if="form.datasource_id">
+            <div class="setting-row">
+              <div class="setting-info">
+                <label>{{ t('automation.fields.threshold') }}</label>
+                <p class="desc">{{ t('automation.editor.thresholdHint') }}</p>
+              </div>
+              <div class="setting-control">
+                <t-switch :value="hasThreshold" @change="toggleThreshold" />
+              </div>
+            </div>
+            <div v-if="hasThreshold && form.threshold" class="setting-row">
+              <div class="setting-info">
+                <label>{{ t('automation.fields.thresholdColumn') }}</label>
+                <p class="desc">{{ t('automation.editor.thresholdColumnHelp') }}</p>
+              </div>
+              <div class="setting-control automation-editor__threshold">
+                <t-input v-model="form.threshold.column" clearable
+                  :placeholder="t('automation.fields.thresholdRowCount')" />
+                <t-select v-model="form.threshold.operator">
+                  <t-option v-for="op in THRESHOLD_OPERATORS" :key="op" :value="op"
+                    :label="THRESHOLD_OPERATOR_LABELS[op]" />
+                </t-select>
+                <t-input-number v-model="form.threshold.value" :step="1" theme="row"
+                  :aria-label="t('automation.fields.threshold')" />
+              </div>
+            </div>
+          </template>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <label>{{ t('automation.fields.notifyChannel') }}</label>
+              <p class="desc">{{ t('automation.editor.notifyChannelHelp') }}</p>
+            </div>
+            <div class="setting-control">
+              <t-select v-model="form.notify_channel">
+                <t-option value="" :label="t('automation.fields.notifyChannelNone')" />
+                <t-option value="dingtalk" label="DingTalk" />
+                <t-option value="feishu" label="Feishu" />
+                <t-option value="wecom" label="WeCom" />
+              </t-select>
+            </div>
+          </div>
+          <div v-if="form.notify_channel" class="setting-row">
+            <div class="setting-info">
+              <label>{{ t('automation.fields.notifyTarget') }}</label>
+              <p class="desc">{{ t('automation.editor.notifyTargetHelp') }}</p>
+            </div>
+            <div class="setting-control">
+              <t-input v-model="form.notify_target" clearable
+                :placeholder="t('automation.editor.notifyTargetPlaceholder')" />
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- 执行方式 -->
       <div v-show="section === 'execution'" class="section">
         <div class="section-header">
@@ -300,7 +375,13 @@ import {
   validateAutomationTrigger,
   type Automation,
   type AutomationInput,
+  type AutomationNotifyChannel,
+  type AutomationThreshold,
 } from '@/api/automation'
+import {
+  listExternalDataSources,
+  type ExternalDataSource,
+} from '@/api/external-datasource'
 import { ASSISTANT_ACCESS_LEVELS } from '@/api/assistant'
 import {
   browserTimezone,
@@ -314,6 +395,7 @@ import {
 } from '@/utils/automationSchedule'
 import ModelSelector from '@/components/ModelSelector.vue'
 import { useUIStore } from '@/stores/ui'
+import { useAuthStore } from '@/stores/auth'
 
 const props = defineProps<{
   visible: boolean
@@ -323,8 +405,9 @@ const emit = defineEmits<{ 'update:visible': [value: boolean]; saved: [value: Au
 
 const { t, locale } = useI18n()
 const uiStore = useUIStore()
+const authStore = useAuthStore()
 
-type Section = 'basic' | 'schedule' | 'execution' | 'notify'
+type Section = 'basic' | 'schedule' | 'datasource' | 'execution' | 'notify'
 
 const VARIABLE_TAGS = ['now', 'last_run_at', 'last_success_at', 'run_id', 'automation_name']
   .map((name) => `{{${name}}}`)
@@ -339,6 +422,7 @@ const navGroups = computed(() => [
     items: [
       { key: 'basic', label: t('automation.editor.sections.basic.title'), icon: 'edit-1' },
       { key: 'schedule', label: t('automation.editor.sections.schedule.title'), icon: 'time' },
+      { key: 'datasource', label: t('automation.editor.sections.datasource.title'), icon: 'server' },
     ],
   },
   {
@@ -351,7 +435,14 @@ const navGroups = computed(() => [
   },
 ])
 
-const blank = (): Required<Omit<AutomationInput, 'trigger' | 'limits' | 'description'>> => ({
+type EditorForm = Required<Omit<
+  AutomationInput,
+  'trigger' | 'limits' | 'description' | 'threshold' | 'clear_threshold'
+>> & {
+  threshold: AutomationThreshold | null
+}
+
+const blank = (): EditorForm => ({
   name: '',
   model_id: '',
   instruction: '',
@@ -362,6 +453,10 @@ const blank = (): Required<Omit<AutomationInput, 'trigger' | 'limits' | 'descrip
   access_level: 'confirm',
   approval_timeout_minutes: 1440,
   notify_on_success: false,
+  datasource_id: '',
+  threshold: null,
+  notify_channel: '',
+  notify_target: '',
 })
 
 const form = reactive(blank())
@@ -391,6 +486,38 @@ const clock = computed({
 
 const trigger = computed(() => triggerFromScheduleForm(schedule, timezone.value))
 
+// —— 阶段3：外部库查询 + 阈值 + IM 推送 ——
+const enabledDataSources = ref<ExternalDataSource[]>([])
+const dataSourcesLoading = ref(false)
+const hasThreshold = ref(false)
+
+const THRESHOLD_OPERATORS: AutomationThreshold['operator'][] = ['gt', 'gte', 'lt', 'lte', 'eq', 'ne']
+const THRESHOLD_OPERATOR_LABELS: Record<AutomationThreshold['operator'], string> = {
+  gt: '>', gte: '≥', lt: '<', lte: '≤', eq: '=', ne: '≠',
+}
+
+function toggleThreshold(on: boolean) {
+  hasThreshold.value = on
+  if (on && !form.threshold) {
+    form.threshold = { column: '', operator: 'gte', value: 1 }
+  }
+}
+
+async function loadDataSources() {
+  const tenantId = authStore.currentTenantId
+  if (!tenantId) return
+  dataSourcesLoading.value = true
+  try {
+    const resp = await listExternalDataSources(tenantId)
+    // 只列已启用的：未启用的数据源后端也会拒绝绑定。
+    enabledDataSources.value = (resp.data || []).filter((ds) => ds.enabled)
+  } catch {
+    enabledDataSources.value = []
+  } finally {
+    dataSourcesLoading.value = false
+  }
+}
+
 function close() {
   emit('update:visible', false)
 }
@@ -409,6 +536,7 @@ watch(() => props.visible, (open) => {
   Object.assign(schedule, defaultScheduleForm())
   timezone.value = browserTimezone()
   maxMinutes.value = 30
+  hasThreshold.value = false
   if (a) {
     Object.assign(form, {
       name: a.name,
@@ -421,11 +549,17 @@ watch(() => props.visible, (open) => {
       access_level: a.access_level,
       approval_timeout_minutes: a.approval_timeout_minutes,
       notify_on_success: a.notify_on_success,
+      datasource_id: a.datasource_id || '',
+      threshold: a.threshold ? { ...a.threshold } : null,
+      notify_channel: a.notify_channel || '',
+      notify_target: a.notify_target || '',
     })
+    hasThreshold.value = !!a.threshold
     Object.assign(schedule, scheduleFormFromTrigger(a.trigger))
     timezone.value = a.trigger.timezone || 'UTC'
     maxMinutes.value = a.limits?.max_duration_minutes || 30
   }
+  void loadDataSources()
   previewRuns.value = []
   previewError.value = ''
   modalShell.markClean()
@@ -462,6 +596,15 @@ function firstProblem(): [Section, string] | null {
   if (!form.name.trim()) return ['basic', t('automation.editor.errors.name')]
   if (!form.instruction.trim()) return ['basic', t('automation.editor.errors.instruction')]
   if (!trigger.value || previewError.value) return ['schedule', previewError.value || t('automation.editor.errors.schedule')]
+  if (form.datasource_id && hasThreshold.value) {
+    const th = form.threshold
+    if (!th || !Number.isFinite(th.value)) {
+      return ['datasource', t('automation.editor.errors.thresholdValue')]
+    }
+  }
+  if (form.notify_channel && !form.notify_target.trim()) {
+    return ['datasource', t('automation.editor.errors.notifyTarget')]
+  }
   return null
 }
 
@@ -473,11 +616,23 @@ async function save() {
     return
   }
   saving.value = true
+  const wantsThreshold = Boolean(form.datasource_id) && hasThreshold.value && form.threshold
   const input: AutomationInput = {
     ...form,
     name: form.name.trim(),
     trigger: trigger.value!,
     limits: { max_duration_minutes: maxMinutes.value },
+    // 阈值：只有查询型任务才能配；要清除时必须显式告诉后端
+    // （JSON 的 null 与"未提供"无法区分）。
+    threshold: wantsThreshold ? { ...form.threshold! } : undefined,
+    clear_threshold: !wantsThreshold && Boolean(props.automation?.threshold) ? true : undefined,
+    notify_channel: form.notify_channel || '',
+    notify_target: form.notify_channel ? form.notify_target.trim() : '',
+  }
+  if (!form.datasource_id) {
+    // 取消数据源时后端也会清阈值，这里显式清掉，避免请求里带旧阈值被拒。
+    input.threshold = undefined
+    input.clear_threshold = Boolean(props.automation?.threshold) ? true : undefined
   }
   try {
     const res = props.automation
@@ -693,6 +848,29 @@ async function save() {
 
   :deep(.t-input-number) {
     width: 160px;
+    flex: none;
+  }
+}
+
+// 阈值一行三件套：列名 + 比较符 + 数值
+.automation-editor__threshold {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: flex-end;
+
+  :deep(.t-input) {
+    flex: 1;
+    min-width: 90px;
+  }
+
+  :deep(.t-select) {
+    width: 76px;
+    flex: none;
+  }
+
+  :deep(.t-input-number) {
+    width: 140px;
     flex: none;
   }
 }

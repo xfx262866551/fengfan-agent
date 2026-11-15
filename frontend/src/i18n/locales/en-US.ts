@@ -205,6 +205,14 @@ export default {
       notifyOnSuccess: 'Notify on success',
       nextRun: 'Next run',
       enabled: 'Enabled',
+      datasource: 'External datasource',
+      datasourceNone: 'No external query',
+      threshold: 'Push threshold',
+      thresholdColumn: 'Metric column',
+      thresholdRowCount: 'Result rows',
+      notifyChannel: 'Push channel',
+      notifyChannelNone: 'Do not push',
+      notifyTarget: 'Webhook URL',
     },
     editor: {
       model: "Run model",
@@ -249,6 +257,10 @@ export default {
           title: 'Approvals and notifications',
           desc: 'Results and actions waiting for approval appear in the notifications at the top right.',
         },
+        datasource: {
+          title: 'External datasource',
+          desc: 'Runs a read-only query against the bound OA datasource on schedule (no assistant conversation) and pushes only when the threshold is met.',
+        },
       },
       sessionModeDesc: {
         per_run: 'Each run starts a new conversation',
@@ -258,6 +270,8 @@ export default {
         name: 'Enter a name',
         instruction: 'Describe the task to run',
         schedule: 'Set a valid schedule',
+        thresholdValue: 'Enter a threshold value',
+        notifyTarget: 'Enter the webhook URL',
       },
       approvalTimeoutHelp: 'A run still waiting after this fails',
       notifyHint: 'Failures, pending approvals and automatic pauses always notify you',
@@ -266,6 +280,12 @@ export default {
         confirm: 'Each change pauses the run for your approval. Recurring ones can be allowed for good in the details.',
         auto_write: 'Reversible changes run directly; deletions and similar still pause for approval.',
       },
+      datasourceHint: 'With a read-only OA datasource selected the task text is the question; runs query it directly without an assistant conversation.',
+      thresholdHint: 'Without a threshold every run pushes; with one, only runs that meet it push (failures always alert).',
+      thresholdColumnHelp: 'Leave empty to compare the row count; name a column to compare the first row’s value.',
+      notifyChannelHelp: 'Results go to a group bot; failure alerts use the same channel.',
+      notifyTargetHelp: 'Group-bot webhook URL (contains a token, visible only to you).',
+      notifyTargetPlaceholder: 'https://…',
     },
     schedule: {
       kinds: {
@@ -344,6 +364,11 @@ export default {
       task: 'Task',
       durationSeconds: '{n}s',
       durationMinutes: '{n} min',
+      push: {
+        sent: 'Pushed',
+        skipped: 'Below threshold',
+        failed: 'Push failed',
+      },
     },
     grants: {
       intro: 'Later runs make these calls without asking. Each covers specific resources and lapses when the agent or your workspace role changes. Tools that always need approval never appear here.',

@@ -205,6 +205,14 @@ export default {
       notifyOnSuccess: '成功時也通知',
       nextRun: '下次執行',
       enabled: '啟用',
+      datasource: '外部資料源',
+      datasourceNone: '不查詢外部庫',
+      threshold: '推送閾值',
+      thresholdColumn: '指標欄位',
+      thresholdRowCount: '結果列數',
+      notifyChannel: '推送管道',
+      notifyChannelNone: '不推送',
+      notifyTarget: 'Webhook 位址',
     },
     editor: {
       model: "執行模型",
@@ -249,6 +257,10 @@ export default {
           title: '審批與通知',
           desc: '執行結果和待審批的操作會出現在右上角的通知中。',
         },
+        datasource: {
+          title: '外部資料源',
+          desc: '綁定 OA 唯讀庫後，到點直接執行一次查詢（不啟動助理對話），並依閾值決定是否推送。',
+        },
       },
       sessionModeDesc: {
         per_run: '每次執行開一個新對話，互不影響',
@@ -258,6 +270,8 @@ export default {
         name: '請填寫名稱',
         instruction: '請填寫要執行的任務',
         schedule: '請設定有效的執行時間',
+        thresholdValue: '請填寫閾值數值',
+        notifyTarget: '請填寫推送 Webhook 位址',
       },
       approvalTimeoutHelp: '超過期限仍未審批，本次執行記為失敗',
       notifyHint: '失敗、等待審批與自動暫停總會通知你',
@@ -266,6 +280,12 @@ export default {
         confirm: '每次修改前暫停並通知你審批；可在詳情裡把常用操作設為長期授權。',
         auto_write: '可復原的修改直接執行；刪除等操作仍暫停等待審批。',
       },
+      datasourceHint: '選擇客戶 OA 的唯讀庫後，任務內容就是「要查什麼」；執行時直接走 NL2SQL 查詢，不啟動助理對話。',
+      thresholdHint: '未設定則每次執行都推送；設定後只在符合條件時推送（失敗仍會告警）。',
+      thresholdColumnHelp: '留空用結果列數；填欄位名則取第一列該欄位的數值。',
+      notifyChannelHelp: '結果推送到群機器人；失敗告警也走這個管道。',
+      notifyTargetHelp: '群機器人 Webhook 位址（含 token，僅你可見）。',
+      notifyTargetPlaceholder: 'https://…',
     },
     schedule: {
       kinds: {
@@ -344,6 +364,11 @@ export default {
       task: '任務內容',
       durationSeconds: '{n} 秒',
       durationMinutes: '{n} 分鐘',
+      push: {
+        sent: '已推送',
+        skipped: '未達閾值',
+        failed: '推送失敗',
+      },
     },
     grants: {
       intro: '這裡的操作在以後的執行中無需再次審批。只針對具體資源；更換智慧代理或你的空間角色變化後自動失效。需要每次審批的工具不會出現在這裡。',

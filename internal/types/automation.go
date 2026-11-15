@@ -322,8 +322,10 @@ type AutomationPatch struct {
 	// —— 阶段3：外部库查询 + 阈值 + IM 推送 ——
 	// 绑定的外部数据源；设置后该自动化执行"定时查库"而不是助理对话
 	DatasourceID *string `json:"datasource_id" extensions:"x-agent"`
-	// 推送阈值；null 表示清除阈值（每次都推）
+	// 推送阈值；null 表示不修改（JSON 的 null 与"未提供"无法区分）
 	Threshold *AutomationThreshold `json:"threshold" extensions:"x-agent"`
+	// ClearThreshold 显式清空阈值（前端"移除阈值"按钮用；否则无法表达清除）
+	ClearThreshold *bool `json:"clear_threshold" extensions:"x-agent"`
 	// IM 推送渠道：dingtalk / feishu / wecom；空表示不发
 	NotifyChannel *string `json:"notify_channel" enums:"dingtalk,feishu,wecom" extensions:"x-agent"`
 	// 群机器人 webhook 地址

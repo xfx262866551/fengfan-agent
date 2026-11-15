@@ -146,6 +146,9 @@
                     <span class="automation-run__meta">
                       {{ t(`automation.runTrigger.${run.trigger_kind}`) }}<template v-if="duration(run)"> · {{ duration(run) }}</template>
                     </span>
+                    <span v-if="run.metrics?.push_status" class="automation-run__meta">
+                      · {{ t(`automation.detail.push.${run.metrics.push_status}`) }}
+                    </span>
                     <t-link v-if="cancellable(run)" theme="danger" hover="color" class="automation-run__stop"
                       :disabled="run.cancel_requested" @click="cancel(run)">
                       {{ run.cancel_requested ? t('automation.detail.stopping') : t('automation.actions.stop') }}

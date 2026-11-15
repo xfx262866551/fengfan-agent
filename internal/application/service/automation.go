@@ -334,6 +334,9 @@ func applyAutomationPatch(a *types.Automation, p *types.AutomationPatch) {
 	if p.Threshold != nil {
 		a.Threshold = p.Threshold
 	}
+	if p.ClearThreshold != nil && *p.ClearThreshold {
+		a.Threshold = nil
+	}
 	if p.DatasourceID != nil && strings.TrimSpace(*p.DatasourceID) == "" {
 		// 取消数据源时一并清阈值：阈值只对查询型任务有意义。
 		a.Threshold = nil

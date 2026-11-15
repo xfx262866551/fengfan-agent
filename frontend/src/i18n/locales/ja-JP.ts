@@ -205,6 +205,14 @@ export default {
       notifyOnSuccess: '成功時も通知',
       nextRun: '次回実行',
       enabled: '有効',
+      datasource: '外部データソース',
+      datasourceNone: '外部クエリなし',
+      threshold: 'プッシュ閾値',
+      thresholdColumn: '指標列',
+      thresholdRowCount: '結果行数',
+      notifyChannel: 'プッシュ経路',
+      notifyChannelNone: 'プッシュしない',
+      notifyTarget: 'Webhook URL',
     },
     editor: {
       model: "実行モデル",
@@ -249,6 +257,10 @@ export default {
           title: '承認と通知',
           desc: '実行結果と承認待ちの操作は右上の通知に表示されます。',
         },
+        datasource: {
+          title: '外部データソース',
+          desc: 'OA の読み取り専用 DB を紐付けると、定刻にクエリを直接実行し（アシスタント会話なし）、閾値を満たす時だけプッシュします。',
+        },
       },
       sessionModeDesc: {
         per_run: '実行ごとに新しい会話を開きます',
@@ -258,6 +270,8 @@ export default {
         name: '名前を入力してください',
         instruction: '実行するタスクを入力してください',
         schedule: '有効なスケジュールを設定してください',
+        thresholdValue: '閾値を入力してください',
+        notifyTarget: 'Webhook URL を入力してください',
       },
       approvalTimeoutHelp: 'この期限を過ぎても未承認の実行は失敗になります',
       notifyHint: '失敗・承認待ち・自動停止は常に通知されます',
@@ -266,6 +280,12 @@ export default {
         confirm: '変更のたびに一時停止して承認を求めます。よく使う操作は詳細で継続承認にできます。',
         auto_write: '元に戻せる変更はそのまま実行し、削除などは引き続き承認を待ちます。',
       },
+      datasourceHint: '顧客 OA の読み取り専用 DB を選ぶと、タスク本文が「何を問い合わせるか」になります。実行時は NL2SQL を直接使い、アシスタント会話は開始しません。',
+      thresholdHint: '未設定なら毎回プッシュ。設定すると条件を満たした時だけプッシュします（失敗は常に通知）。',
+      thresholdColumnHelp: '空欄なら結果行数、列名を書くと先頭行のその列の値を使います。',
+      notifyChannelHelp: '結果はグループボットへ送信。失敗通知も同じ経路です。',
+      notifyTargetHelp: 'グループボットの Webhook URL（トークンを含むため本人のみ表示）。',
+      notifyTargetPlaceholder: 'https://…',
     },
     schedule: {
       kinds: {
@@ -344,6 +364,11 @@ export default {
       task: 'タスク内容',
       durationSeconds: '{n} 秒',
       durationMinutes: '{n} 分',
+      push: {
+        sent: '送信済み',
+        skipped: '閾値未満',
+        failed: '送信失敗',
+      },
     },
     grants: {
       intro: 'ここにある操作は以降の実行で再承認不要です。特定のリソースに限られ、エージェントやワークスペースでのロールが変わると無効になります。毎回承認が必要なツールは表示されません。',

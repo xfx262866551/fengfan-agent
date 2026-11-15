@@ -205,6 +205,14 @@ export default {
       notifyOnSuccess: '成功时也通知',
       nextRun: '下次运行',
       enabled: '启用',
+      datasource: '外部数据源',
+      datasourceNone: '不查询外部库',
+      threshold: '推送阈值',
+      thresholdColumn: '指标列',
+      thresholdRowCount: '结果行数',
+      notifyChannel: '推送渠道',
+      notifyChannelNone: '不推送',
+      notifyTarget: 'Webhook 地址',
     },
     editor: {
       model: "运行模型",
@@ -249,6 +257,10 @@ export default {
           title: '审批与通知',
           desc: '运行结果和待审批的操作会出现在右上角的通知里。',
         },
+        datasource: {
+          title: '外部数据源',
+          desc: '绑定 OA 只读库后，到点直接执行一次查询（不启动助理对话），并按阈值决定是否推送。',
+        },
       },
       sessionModeDesc: {
         per_run: '每次运行开一个新对话，互不影响',
@@ -258,6 +270,8 @@ export default {
         name: '请填写名称',
         instruction: '请填写要执行的任务',
         schedule: '请设置有效的运行时间',
+        thresholdValue: '请填写阈值数值',
+        notifyTarget: '请填写推送 Webhook 地址',
       },
       approvalTimeoutHelp: '超过期限仍未审批，本次运行记为失败',
       notifyHint: '失败、等待审批和自动暂停总会通知你',
@@ -266,6 +280,12 @@ export default {
         confirm: '每次修改前暂停并通知你审批；可在详情里把常用操作设为长期授权。',
         auto_write: '可恢复的修改直接执行；删除等操作仍暂停等待审批。',
       },
+      datasourceHint: '选择客户 OA 的只读库后，任务内容就是“要查什么”；执行时直接走 NL2SQL 查询，不启动助理对话。',
+      thresholdHint: '不配置则每次运行都推送；配置后只在满足条件时推送（失败仍会告警）。',
+      thresholdColumnHelp: '留空用结果行数；填列名则取第一行该列的数值。',
+      notifyChannelHelp: '结果推送到群机器人；失败告警也走这个渠道。',
+      notifyTargetHelp: '群机器人 Webhook 地址（含 token，仅你可见）。',
+      notifyTargetPlaceholder: 'https://…',
     },
     schedule: {
       kinds: {
@@ -344,6 +364,11 @@ export default {
       task: '任务内容',
       durationSeconds: '{n} 秒',
       durationMinutes: '{n} 分钟',
+      push: {
+        sent: '已推送',
+        skipped: '未达阈值',
+        failed: '推送失败',
+      },
     },
     grants: {
       intro: '这里的操作在以后的运行中无需再次审批。只针对具体资源；更换智能体或你的空间角色变化后自动失效。需要每次审批的工具不会出现在这里。',

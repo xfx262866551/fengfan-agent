@@ -205,6 +205,14 @@ export default {
       notifyOnSuccess: '성공 시에도 알림',
       nextRun: '다음 실행',
       enabled: '사용',
+      datasource: '외부 데이터 소스',
+      datasourceNone: '외부 쿼리 안 함',
+      threshold: '푸시 임계값',
+      thresholdColumn: '지표 열',
+      thresholdRowCount: '결과 행 수',
+      notifyChannel: '푸시 채널',
+      notifyChannelNone: '푸시 안 함',
+      notifyTarget: 'Webhook 주소',
     },
     editor: {
       model: "실행 모델",
@@ -249,6 +257,10 @@ export default {
           title: '승인 및 알림',
           desc: '실행 결과와 승인 대기 작업은 오른쪽 위 알림에 표시됩니다.',
         },
+        datasource: {
+          title: '외부 데이터 소스',
+          desc: 'OA 읽기 전용 DB를 연결하면 정해진 시각에 쿼리를 직접 실행하고(어시스턴트 대화 없음) 임계값을 만족할 때만 푸시합니다.',
+        },
       },
       sessionModeDesc: {
         per_run: '실행마다 새 대화를 엽니다',
@@ -258,6 +270,8 @@ export default {
         name: '이름을 입력하세요',
         instruction: '실행할 작업을 입력하세요',
         schedule: '올바른 실행 시간을 설정하세요',
+        thresholdValue: '임계값을 입력하세요',
+        notifyTarget: 'Webhook 주소를 입력하세요',
       },
       approvalTimeoutHelp: '이 기한이 지나도 승인되지 않으면 실행이 실패합니다',
       notifyHint: '실패, 승인 대기, 자동 일시 중지는 항상 알림이 갑니다',
@@ -266,6 +280,12 @@ export default {
         confirm: '변경할 때마다 일시 중지하고 승인을 요청합니다. 자주 쓰는 작업은 상세에서 상시 승인할 수 있습니다.',
         auto_write: '되돌릴 수 있는 변경은 바로 실행하고, 삭제 등은 여전히 승인을 기다립니다.',
       },
+      datasourceHint: '고객 OA 읽기 전용 DB를 선택하면 작업 내용이 "무엇을 조회할지"가 됩니다. 실행 시 NL2SQL을 직접 사용하며 어시스턴트 대화를 시작하지 않습니다.',
+      thresholdHint: '설정하지 않으면 매번 푸시하고, 설정하면 조건을 만족할 때만 푸시합니다(실패는 항상 알림).',
+      thresholdColumnHelp: '비우면 결과 행 수, 열 이름을 쓰면 첫 행의 해당 값과 비교합니다.',
+      notifyChannelHelp: '결과는 그룹 봇으로 전송되며 실패 알림도 같은 채널을 씁니다.',
+      notifyTargetHelp: '그룹 봇 Webhook 주소(토큰 포함, 본인만 표시).',
+      notifyTargetPlaceholder: 'https://…',
     },
     schedule: {
       kinds: {
@@ -344,6 +364,11 @@ export default {
       task: '작업 내용',
       durationSeconds: '{n}초',
       durationMinutes: '{n}분',
+      push: {
+        sent: '전송됨',
+        skipped: '임계값 미만',
+        failed: '전송 실패',
+      },
     },
     grants: {
       intro: '여기 있는 작업은 이후 실행에서 다시 승인하지 않아도 됩니다. 특정 리소스에만 적용되며 에이전트나 워크스페이스 역할이 바뀌면 효력을 잃습니다. 매번 승인이 필요한 도구는 표시되지 않습니다.',

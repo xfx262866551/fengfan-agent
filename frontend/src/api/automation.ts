@@ -34,6 +34,28 @@ export interface AutomationLimits {
   max_duration_minutes?: number
 }
 
+/** 外部库查询型任务的推送阈值（阶段3）。Column 为空时按结果行数比较。 */
+export interface AutomationThreshold {
+  column?: string
+  operator: 'gt' | 'gte' | 'lt' | 'lte' | 'eq' | 'ne'
+  value: number
+}
+
+export type AutomationNotifyChannel = 'dingtalk' | 'feishu' | 'wecom'
+
+/** 一次外部库执行留下的指标（阶段3）；普通助理任务为 null。 */
+export interface AutomationRunMetrics {
+  datasource_id?: string
+  tables?: string[]
+  sql_digest?: string
+  row_count: number
+  truncated?: boolean
+  duration_ms: number
+  metric_value: number
+  threshold_met: boolean
+  push_status?: 'sent' | 'skipped' | 'failed' | ''
+}
+
 export interface Automation {
   id: string
   name: string
@@ -51,6 +73,13 @@ export interface Automation {
   approval_timeout_minutes: number
   limits: AutomationLimits
   notify_on_success: boolean
+  /** 阶段3：非空表示定时查这个外部库（不跑助理对话） */
+  datasource_id: string
+  threshold: AutomationThreshold | null
+  notify_channel: AutomationNotifyChannel | ''
+  notify_target: string
+  last_notify_at?: string | null
+  last_notify_status: string
   next_run_at: string | null
   last_run_at: string | null
   last_success_at: string | null
@@ -77,7 +106,14 @@ export type AutomationInput = Partial<Pick<Automation,
   | 'approval_timeout_minutes'
   | 'limits'
   | 'notify_on_success'
->>
+  | 'datasource_id'
+  | 'threshold'
+  | 'notify_channel'
+  | 'notify_target'
+>> & {
+  /** 显式清除阈值（JSON null 无法与"未提供"区分） */
+  clear_threshold?: boolean
+}
 
 export interface AutomationRun {
   id: string
@@ -92,6 +128,8 @@ export interface AutomationRun {
   cancel_requested: boolean
   answer: string
   error: string
+  /** 阶段3：外部库查询型运行的指标；普通助理运行为 null */
+  metrics?: AutomationRunMetrics | null
   started_at: string | null
   finished_at: string | null
   created_at: string

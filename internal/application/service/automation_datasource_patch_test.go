@@ -119,6 +119,18 @@ func TestUpdateClearingDatasourceClearsThreshold(t *testing.T) {
 		DatasourceID: ptr("ds-enabled"),
 		Threshold:    &types.AutomationThreshold{Operator: "gt", Value: 1},
 	})
+	// 单独清除阈值（保留数据源）：JSON null 无法与"未提供"区分，
+	// 前端用 clear_threshold=true 表达。
+	cleared, err := f.svc.Update(f.ctx, a.ID, &types.AutomationPatch{ClearThreshold: ptr(true)})
+	require.NoError(t, err)
+	require.Equal(t, "ds-enabled", cleared.DatasourceID)
+	require.Nil(t, cleared.Threshold)
+	// 重新配上，再验证"取消数据源 → 同时清阈值"。
+	again, err := f.svc.Update(f.ctx, a.ID, &types.AutomationPatch{
+		Threshold: &types.AutomationThreshold{Operator: "gt", Value: 1},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, again.Threshold)
 	updated, err := f.svc.Update(f.ctx, a.ID, &types.AutomationPatch{DatasourceID: ptr("")})
 	require.NoError(t, err)
 	require.Empty(t, updated.DatasourceID)
