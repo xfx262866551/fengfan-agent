@@ -24,15 +24,31 @@
 | C 档产品需求（用户看得到的行为要变） | `/tierspec-prd`：先 PRD + 原型，定案后 `/tierspec-spec` 转 spec |
 | 定档 B / C 要写 spec | `/tierspec-spec`（模板在 `templates/tierspec/`） |
 | 人说 Review / 完工验收 | `/tierspec-review`（审查子代理 `.zcode/agents/reviewer.md`） |
-| 回答架构、现状问题之前 | 先读活文档地图 `docs/README.md`（没有就先建） |
+| 回答本项目架构、现状问题之前 | 先读 `docs/enterprise/README.md`（企业平台文档入口） |
+| **要改本项目任何功能之前** | 先读 `docs/enterprise/specs/README.md` 找到对应 spec，再读该阶段的 `requirements.md` 验收条 |
+| **不知道某个功能做没做 / 做到哪** | 读 `docs/enterprise/specs/<阶段>/验收自查表.md` |
+| **要加需求或改需求** | 走 `/tierspec` 定档；C 档先 `/tierspec-prd` 更新 `docs/enterprise/prd/` 再 `/tierspec-spec` |
 
 ## 路径指路表
 
 | 路径 | 约定 |
 |---|---|
+| `docs/enterprise/**` | **本项目 PRD 与 spec 真源**；改企业平台功能前必读。入口见 `docs/enterprise/README.md` |
 | `docs/rules/**` | 规则文件真源；增删先过三道门槛（见 `docs/rules/README.md`） |
 | `upstream/tierspec/**` | 方法论原文只读参照，不改；升级流程见 `upstream/LOCK` |
 | `.zcode/**`、`.githooks/**`、部署脚本、`scripts/**` | 门槛与护栏；改动属中风险工程任务，先报推荐等人点头，改完负对照验证 |
+| `docs/**`（其余）、`website-docs/**` | 上游 WeKnora 原有文档；讲的是上游产品，不是本项目二开 |
+
+## 文档同步规矩
+
+改企业平台功能时，**提交前必须同步文档**，否则视为未完工：
+
+1. 行为有变 → 更新 `docs/enterprise/specs/<阶段>/requirements.md` 的验收条；
+2. 方案有变 → 更新同目录 `design.md` 的决策条目；
+3. 任务状态有变 → 更新同目录 `验收自查表.md` 的状态列与测试证据；
+4. 需求本身有变（不是实现方式）→ 先改 `docs/enterprise/prd/` 的定案事项，再回落到 spec。
+
+PRD 与 spec 冲突时以 **PRD 定案速查**为准，并在同一次提交内修好 spec。
 
 ## 认识诚实底线
 

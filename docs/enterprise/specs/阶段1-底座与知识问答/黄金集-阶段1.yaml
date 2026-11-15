@@ -1,0 +1,36 @@
+# 黄金评测集 - 阶段1（底座与知识问答）
+# 格式：每条用例 = 问题 + 期望命中的知识库 ID + 期望关键短语
+# 运行方式：go run ./scripts/eval-runner.go --golden <本文件> --tenant <租户ID>
+# 判定：每条引用必须可溯源（kb 存在且调用者可读）；关键短语命中至少 1 条
+
+- question: "公司的报销标准是什么？"
+  expected_kb_ids: ["kb-dept"]
+  expected_key_phrases: ["报销"]
+
+- question: "年假有几天？"
+  expected_kb_ids: ["kb-dept"]
+  expected_key_phrases: ["年假"]
+
+- question: "新员工入职流程是什么？"
+  expected_kb_ids: ["kb-root"]
+  expected_key_phrases: ["入职"]
+
+- question: "研发部的代码规范在哪里？"
+  expected_kb_ids: ["kb-dept"]
+  expected_key_phrases: ["代码规范"]
+
+- question: "出差申请流程怎么走？"
+  expected_kb_ids: ["kb-dept"]
+  expected_key_phrases: ["出差"]
+
+- question: "社保缴纳基数怎么算？"
+  expected_kb_ids: ["kb-root"]
+  expected_key_phrases: ["社保"]
+
+- question: "部门聚餐预算怎么申请？"
+  expected_kb_ids: ["kb-dept"]
+  expected_key_phrases: ["聚餐"]
+
+- question: "门禁卡丢了怎么办？"
+  expected_kb_ids: ["kb-root"]
+  expected_key_phrases: ["门禁"]
