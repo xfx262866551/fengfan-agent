@@ -177,7 +177,32 @@ def main():
     for pid in missing_in_matrix:
         problems.append(f"[缺口] PRD 定案 {pid} 没有出现在矩阵里（未登记 = 可能漏做）")
 
-    # 6) 反向检查：有验收但矩阵没引用
+    # 8) 跨阶段编号冲突：验收编号在多个 spec 里重复定义
+    #
+    # 阶段 1 与阶段 3 共用一套验收数字空间。同一编号（如 A21）在两份
+    # requirements 里含义不同，就会导致 tasks/design 引用指向歧义。
+    all_specs = sorted((SPEC.parent).glob("阶段*/requirements.md"))
+    id_owner = {}
+    for req in all_specs:
+        text = read(req)
+        phase = req.parent.name
+        for aid in collect_ids(text, r"^\| (A\d+) \||^- (A\d+)（"):
+            norm = aid if isinstance(aid, str) else aid
+            if not norm:
+                continue
+            # collect_ids 对有两个分组的正则会返回元组，这里统一取非空值
+            if isinstance(norm, tuple):
+                norm = next((x for x in norm if x), "")
+            if not norm:
+                continue
+            if norm in id_owner and id_owner[norm] != phase:
+                problems.append(
+                    f"[冲突] 验收编号 {norm} 同时出现在「{id_owner[norm]}」与「{phase}」，"
+                    f"编号含义会歧义"
+                )
+            id_owner.setdefault(norm, phase)
+
+    # 9) 反向检查：有验收但矩阵没引用
     missing_acc = sorted(acceptance_ids - covered_acc)
     for a in missing_acc:
         problems.append(f"[缺口] 验收 {a} 没有任何矩阵行引用")
