@@ -96,5 +96,11 @@ func RegisterEnterpriseRoutes(
 		ext.POST("/:ds_id/disable", g.Admin(), h.ExternalDB.Disable)
 		// Schema 探测：保留已配白名单
 		ext.POST("/:ds_id/scan", g.Admin(), h.ExternalDB.ScanSchema)
+		// 白名单管理（前端管理页依赖）：列全部（含未启用），
+		// 表开关与列业务名/敏感标记分开更新，避免整表覆盖丢配置。
+		ext.GET("/:ds_id/tables", g.Admin(), h.ExternalDB.ListTables)
+		ext.GET("/:ds_id/columns", g.Admin(), h.ExternalDB.ListColumns)
+		ext.PUT("/:ds_id/tables/:table", g.Admin(), h.ExternalDB.SetTableEnabled)
+		ext.PUT("/:ds_id/tables/:table/columns/:column", g.Admin(), h.ExternalDB.UpdateColumnMeta)
 	}
 }

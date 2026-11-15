@@ -56,6 +56,16 @@ type ExternalDataSourceService interface {
 	Disable(ctx context.Context, tenantID uint64, id string) error
 	// ScanSchema 探测并落库（保留已有白名单配置）。
 	ScanSchema(ctx context.Context, tenantID uint64, id string) (*types.ExternalDBSchema, error)
+	// ListTables/ListColumns 供白名单管理页展示（含未启用的项）。
+	ListTables(ctx context.Context, tenantID uint64, id string) ([]*types.ExternalDBTable, error)
+	ListColumns(ctx context.Context, tenantID uint64, id string) ([]*types.ExternalDBColumn, error)
+	// SetTableEnabled 勾选/取消一张表的可问状态。
+	SetTableEnabled(ctx context.Context, tenantID uint64, id, tableName string, enabled bool) error
+	// UpdateColumnMeta 设置列的业务名与敏感标记。
+	UpdateColumnMeta(
+		ctx context.Context, tenantID uint64, id, tableName, columnName string,
+		businessName string, sensitive bool,
+	) error
 }
 
 // NewExternalDataSourceService constructs the service.
@@ -367,3 +377,74 @@ func clampErr(s string) string {
 
 // flagPtr 返回 v 的指针（last_test_ok 需要区分"未测过"与"测过失败"）。
 func flagPtr(v bool) *bool { return &v }
+
+// ListTables 返回某数据源探测到的表（含未启用的，管理页要展示全部）。
+func (s *externalDataSourceService) ListTables(
+	ctx context.Context, tenantID uint64, id string,
+) ([]*types.ExternalDBTable, error) {
+	if _, err := s.repo.Get(ctx, tenantID, id); err != nil {
+		return nil, ErrExternalDSNotFound
+	}
+	return s.schemaRepo.ListTables(ctx, tenantID, id)
+}
+
+// ListColumns 返回某数据源探测到的列。
+func (s *externalDataSourceService) ListColumns(
+	ctx context.Context, tenantID uint64, id string,
+) ([]*types.ExternalDBColumn, error) {
+	if _, err := s.repo.Get(ctx, tenantID, id); err != nil {
+		return nil, ErrExternalDSNotFound
+	}
+	return s.schemaRepo.ListColumns(ctx, tenantID, id)
+}
+
+// SetTableEnabled 勾选/取消一张表。
+//
+// 只改白名单，不影响数据源本身的启用状态——两者是独立的开关：
+// 数据源启用表示"允许查询这个库"，表启用表示"允许问这张表"。
+func (s *externalDataSourceService) SetTableEnabled(
+	ctx context.Context, tenantID uint64, id, tableName string, enabled bool,
+) error {
+	if _, err := s.repo.Get(ctx, tenantID, id); err != nil {
+		return ErrExternalDSNotFound
+	}
+	ok, err := s.schemaRepo.SetTableEnabled(ctx, tenantID, id, tableName, enabled)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("%w: table %q not found; run a schema scan first",
+			ErrExternalDSInvalid, tableName)
+	}
+	s.logAudit(ctx, tenantID, id, types.AuditActionExternalDBSchemaScanned,
+		types.AuditOutcomeSuccess, map[string]any{
+			"table": tableName, "enabled": enabled, "change": "whitelist",
+		})
+	return nil
+}
+
+// UpdateColumnMeta 设置列的业务名与敏感标记。
+// 敏感标记是 A24 的判定输入：置 true 后该列既不出现在 prompt，
+// 也不能出现在生成的 SQL 里（由 SQL 检查器拦截）。
+func (s *externalDataSourceService) UpdateColumnMeta(
+	ctx context.Context, tenantID uint64, id, tableName, columnName string,
+	businessName string, sensitive bool,
+) error {
+	if _, err := s.repo.Get(ctx, tenantID, id); err != nil {
+		return ErrExternalDSNotFound
+	}
+	ok, err := s.schemaRepo.UpdateColumnMeta(
+		ctx, tenantID, id, tableName, columnName, strings.TrimSpace(businessName), sensitive)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("%w: column %q.%q not found", ErrExternalDSInvalid, tableName, columnName)
+	}
+	s.logAudit(ctx, tenantID, id, types.AuditActionExternalDBSchemaScanned,
+		types.AuditOutcomeSuccess, map[string]any{
+			"table": tableName, "column": columnName,
+			"sensitive": sensitive, "change": "column_meta",
+		})
+	return nil
+}

@@ -225,6 +225,80 @@ func (h *ExternalDataSourceHandler) ScanSchema(c *gin.Context) {
 	})
 }
 
+// ListTables godoc
+// @Summary 表白名单（含未启用项）
+// @Tags 企业平台-外部数据源
+// @Router /external-data-sources/{ds_id}/tables [get]
+func (h *ExternalDataSourceHandler) ListTables(c *gin.Context) {
+	tenantID := tenantIDFromContext(c)
+	rows, err := h.svc.ListTables(c.Request.Context(), tenantID, externalDSID(c))
+	if err != nil {
+		writeExternalDSError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": rows})
+}
+
+// ListColumns godoc
+// @Summary 列清单（含业务名与敏感标记）
+// @Tags 企业平台-外部数据源
+// @Router /external-data-sources/{ds_id}/columns [get]
+func (h *ExternalDataSourceHandler) ListColumns(c *gin.Context) {
+	tenantID := tenantIDFromContext(c)
+	rows, err := h.svc.ListColumns(c.Request.Context(), tenantID, externalDSID(c))
+	if err != nil {
+		writeExternalDSError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": rows})
+}
+
+// SetTableEnabled godoc
+// @Summary 启用/停用一张表
+// @Tags 企业平台-外部数据源
+// @Router /external-data-sources/{ds_id}/tables/{table} [put]
+func (h *ExternalDataSourceHandler) SetTableEnabled(c *gin.Context) {
+	tenantID := tenantIDFromContext(c)
+	var body struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	err := h.svc.SetTableEnabled(
+		c.Request.Context(), tenantID, externalDSID(c), c.Param("table"), body.Enabled)
+	if err != nil {
+		writeExternalDSError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true})
+}
+
+// UpdateColumnMeta godoc
+// @Summary 设置列业务名/敏感标记
+// @Tags 企业平台-外部数据源
+// @Router /external-data-sources/{ds_id}/tables/{table}/columns/{column} [put]
+func (h *ExternalDataSourceHandler) UpdateColumnMeta(c *gin.Context) {
+	tenantID := tenantIDFromContext(c)
+	var body struct {
+		BusinessName string `json:"business_name"`
+		Sensitive    bool   `json:"sensitive"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	err := h.svc.UpdateColumnMeta(
+		c.Request.Context(), tenantID, externalDSID(c),
+		c.Param("table"), c.Param("column"), body.BusinessName, body.Sensitive)
+	if err != nil {
+		writeExternalDSError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true})
+}
+
 // writeExternalDSError 把服务层错误映射成 HTTP 状态码。
 // NotFound 不区分"不存在"与"不属于你"——防枚举。
 func writeExternalDSError(c *gin.Context, err error) {
