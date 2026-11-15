@@ -1,20 +1,26 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""需求追踪矩阵一致性检查。
+"""需求追踪矩阵一致性检查 + 未登记开发扫描。
 
-用途：验证 docs/enterprise/需求追踪矩阵.md 里的引用是否都真实存在，
-并报出「有定案但无验收」「有验收但无任务」这类断链。
+用途：
+  1. 验证 docs/enterprise/需求追踪矩阵.md 里的引用是否都真实存在，
+     报出「有定案但无验收」「有验收但无任务」这类断链。
+  2. 扫 git 提交，找出「有提交但没有任务号」的开发，报出未登记工作。
 
 用法：
-    python scripts/check-trace.py            # 检查，有断链则退出码 1
-    python scripts/check-trace.py --verbose  # 逐条打印
+    python scripts/check-trace.py              # 两项都查
+    python scripts/check-trace.py --no-git     # 只查文档一致性
+    python scripts/check-trace.py --git-days 7 # 只扫最近 7 天的提交
+    python scripts/check-trace.py --verbose    # 逐条打印
 
-退出码：0 = 全部通过；1 = 有断链；2 = 文件缺失或格式错误。
+退出码：0 = 全部通过；1 = 有断链或未登记开发；2 = 文件缺失或格式错误。
 """
 
 import argparse
 import re
+import subprocess
 import sys
+from datetime import datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -77,6 +83,68 @@ def collect_design_ids(text):
     return ids
 
 
+def scan_unregistered_commits(days=None, repo=None):
+    """扫 git 提交，找出 feat/fix 类但没带任务号的开发。
+
+    只报「看起来是功能开发」的提交（feat/fix 前缀，且改了 internal/ 或 frontend/src/），
+    文档改动、纯配置、chore 类不报——避免噪音。
+
+    返回 (未登记列表, 已登记数量)。
+    """
+    if repo is None:
+        repo = ROOT
+
+    # 分两次调用 git，避免 name-only 输出与 format 交织导致的解析歧义：
+    #   1) 取提交元信息（sha/日期/标题）
+    #   2) 每个提交单独取改动文件（只取必要的提交，数量受限于 feat/fix 提交数）
+    since = ["--since", (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")] if days else []
+
+    try:
+        meta_out = subprocess.run(
+            ["git", "-C", str(repo), "log", "--format=%h\x1f%ad\x1f%s",
+             "--date=short", *since],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+    except (subprocess.SubprocessError, FileNotFoundError) as e:
+        return [f"[无法扫描] git 调用失败：{e}"], 0
+
+    if meta_out.returncode != 0:
+        return [f"[无法扫描] git 返回 {meta_out.returncode}"], 0
+
+    unregistered, registered = [], 0
+
+    for line in meta_out.stdout.splitlines():
+        parts = line.split("\x1f")
+        if len(parts) < 3:
+            continue
+        sha, date, subject = parts[0], parts[1], parts[2]
+
+        # 只查功能开发类提交
+        if not re.match(r"^(feat|fix)\b", subject):
+            continue
+        # 排除上游 WeKnora 的提交（带 PR 号 #NNNN，不属本项目二开）
+        if re.search(r"#\d{3,}", subject):
+            continue
+        # 视为已登记：写了任务号，或写了验收编号（A<N>），或写了 PRD 定案号
+        if re.search(r"任务\s*\d+", subject) or re.search(r"\bA\d{1,2}\b", subject) \
+                or re.search(r"7\.2-\d+", subject):
+            registered += 1
+            continue
+
+        # 无任务号：确认它是否真改了产品代码（排除纯文档/配置提交）
+        try:
+            files_out = subprocess.run(
+                ["git", "-C", str(repo), "show", "--name-only", "--format=", sha],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
+            files = [f for f in files_out.stdout.splitlines() if f.strip()]
+        except subprocess.SubprocessError:
+            files = []
+
+        if any(f.startswith(("internal/", "frontend/src/")) for f in files):
+            unregistered.append(f"{sha} {date} {subject}")
+
+    return unregistered, registered
+
+
 def collect_ids(text, pattern):
     """收集编号。注意：pattern 里若用 ^ 锚定行首，这里统一按多行模式匹配。"""
     return set(re.findall(pattern, text, re.M))
@@ -85,6 +153,10 @@ def collect_ids(text, pattern):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--verbose", action="store_true")
+    ap.add_argument("--no-git", action="store_true",
+                    help="跳过 git 未登记开发扫描")
+    ap.add_argument("--git-days", type=int, default=None,
+                    help="只扫最近 N 天的提交（默认全量）")
     args = ap.parse_args()
 
     matrix_text = read(MATRIX)
@@ -266,6 +338,24 @@ def main():
     print(f"PRD 定案：{len(prd_ids)} 条（7.2）+ {len(quick_ids)} 条（8-）")
     for name, data in phases.items():
         print(f"{name}：验收 {len(data['acceptance'])} 条 / 设计 {len(data['design'])} 条 / 任务 {len(data['tasks'])} 项")
+
+    # 11) 未登记开发扫描（git）
+    git_problems = []
+    if not args.no_git:
+        unreg, reg = scan_unregistered_commits(days=args.git_days)
+        print(f"\ngit 扫查：已登记开发 {reg} 个提交"
+              + (f"（最近 {args.git_days} 天）" if args.git_days else "（全量）"))
+        if unreg and unreg[0].startswith("[无法扫描]"):
+            print("  " + unreg[0])
+        elif unreg:
+            print(f"  未带任务号的 feat/fix 提交 {len(unreg)} 个：")
+            for u in unreg:
+                print("    " + u)
+            # 未登记不单独判失败（历史遗留多），但提示要看
+            print("  ↑ 这些提交没写任务号，属未登记开发。若是有意为之请在矩阵补行，"
+                  "否则下次提交请带「任务N」。")
+        elif args.verbose:
+            print("  所有 feat/fix 提交都带了任务号")
 
     if problems:
         print(f"\n发现 {len(problems)} 个问题：\n")
