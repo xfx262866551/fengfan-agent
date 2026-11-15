@@ -490,6 +490,11 @@ func (s *AutomationService) settle(ctx context.Context, run *types.AutomationRun
 			_ = s.pause(ctx, &a, fmt.Sprintf("%d runs in a row failed", a.ConsecutiveFailures+1))
 		}
 	}
+	// 阶段3：先推送（会写 last_notify_status），再落审计（审计里带 push_status）。
+	if a.NotifyChannel != "" {
+		s.pushRunResult(ctx, &a, run)
+	}
+	s.logAutomationRun(ctx, &a, run)
 }
 
 // pause disables a for reason and tells the owner.

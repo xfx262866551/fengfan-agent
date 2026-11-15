@@ -157,7 +157,7 @@ func newAutomationFixture(t *testing.T) *automationFixture {
 	}
 	f.sessions = &automationSessions{db: db, run: done}
 	f.svc = NewAutomationService(db, f.agents, f.users, f.members, &collaborationTenants{},
-		f.messages, repository.NewAgentGrantRepository(db), NewNotificationService(db), nil)
+		f.messages, repository.NewAgentGrantRepository(db), NewNotificationService(db), nil, nil, nil, nil)
 	f.svc.now = func() time.Time { return f.now }
 	f.svc.Bind(f.sessions, f.broker, nil, nil)
 	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, automationTenant)

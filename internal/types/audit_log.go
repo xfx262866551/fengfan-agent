@@ -238,6 +238,12 @@ const (
 	// AuditActionExternalDBQueryFailed 查询失败或被静态检查拒绝。
 	AuditActionExternalDBQueryFailed AuditAction = "externaldb.query_failed"
 
+	// 流程自动化（阶段3 任务41-43 / A27）。
+	// 一次定时执行一条：状态、数据源、表、行数、耗时、阈值是否满足。
+	// 不记结果行内容，也不记 webhook 地址（地址里带 token）。
+	AuditActionAutomationRun  AuditAction = "automation.run"
+	AuditActionAutomationPush AuditAction = "automation.push"
+
 	// 登录审计（账号系统 P2）。
 	// 此前只有 RBAC 拒绝有审计，登录本身（成功/失败）没有任何记录：
 	// 出事时无法回答"谁在什么时候从哪里登录过"。

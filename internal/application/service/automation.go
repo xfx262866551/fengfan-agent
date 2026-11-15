@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -73,6 +74,12 @@ type AutomationService struct {
 	grants   interfaces.AgentGrantRepository
 	notices  *NotificationService
 	models   interfaces.ModelService
+	// —— 阶段3 任务42/43 ——
+	// dbQuery 是外部库查询链路；nil 时查询型自动化直接失败（不静默跳过）。
+	dbQuery AutomationDBQueryRunner
+	// pusher 是 IM 推送；nil 时推送记 failed 并留审计，而不是假装成功。
+	pusher AutomationPusher
+	audit  interfaces.AuditLogService
 
 	sessions interfaces.SessionService
 	broker   *hitl.Broker
@@ -105,10 +112,14 @@ func NewAutomationService(
 	grants interfaces.AgentGrantRepository,
 	notices *NotificationService,
 	models interfaces.ModelService,
+	dbQuery AutomationDBQueryRunner,
+	pusher AutomationPusher,
+	audit interfaces.AuditLogService,
 ) *AutomationService {
 	s := &AutomationService{
 		db: db, agents: agents, users: users, members: members, tenants: tenants,
 		messages: messages, grants: grants, notices: notices, models: models,
+		dbQuery: dbQuery, pusher: pusher, audit: audit,
 		instance: uuid.NewString(),
 		now:      time.Now,
 		wake:     make(chan struct{}, 1),
@@ -316,6 +327,23 @@ func applyAutomationPatch(a *types.Automation, p *types.AutomationPatch) {
 	if p.NotifyOnSuccess != nil {
 		a.NotifyOnSuccess = *p.NotifyOnSuccess
 	}
+	// 阶段3：外部库查询 + 阈值 + IM 推送。
+	if p.DatasourceID != nil {
+		a.DatasourceID = strings.TrimSpace(*p.DatasourceID)
+	}
+	if p.Threshold != nil {
+		a.Threshold = p.Threshold
+	}
+	if p.DatasourceID != nil && strings.TrimSpace(*p.DatasourceID) == "" {
+		// 取消数据源时一并清阈值：阈值只对查询型任务有意义。
+		a.Threshold = nil
+	}
+	if p.NotifyChannel != nil {
+		a.NotifyChannel = strings.ToLower(strings.TrimSpace(*p.NotifyChannel))
+	}
+	if p.NotifyTarget != nil {
+		a.NotifyTarget = strings.TrimSpace(*p.NotifyTarget)
+	}
 }
 
 // validate normalizes a and checks it can run; it returns its schedule.
@@ -379,6 +407,43 @@ func (s *AutomationService) validate(ctx context.Context, a *types.Automation) (
 	if m := a.Limits.MaxDurationMinutes; m < 0 || time.Duration(m)*time.Minute > maxAutomationDuration {
 		return nil, badAutomation("limits.max_duration_minutes must be at most %d",
 			int(maxAutomationDuration.Minutes()))
+	}
+	// 阶段3：查询型任务的数据源必须存在且已启用（A21 的"测试通过才能启用"在这里复用）。
+	if a.DatasourceID != "" {
+		var ds types.ExternalDataSource
+		if err := s.db.WithContext(ctx).
+			Where("id = ? AND tenant_id = ?", a.DatasourceID, a.TenantID).
+			First(&ds).Error; err != nil {
+			return nil, badAutomation("the selected datasource does not exist in this workspace")
+		}
+		if !ds.Enabled {
+			return nil, badAutomation(
+				"the selected datasource is not enabled; test the connection and enable it first")
+		}
+		if err := a.Threshold.Validate(); err != nil {
+			return nil, badAutomation("%s", err.Error())
+		}
+	} else if a.Threshold != nil {
+		return nil, badAutomation("threshold is only supported when datasource_id is set")
+	}
+	if !ValidAutomationNotifyChannel(a.NotifyChannel) {
+		return nil, badAutomation("notify_channel must be dingtalk, feishu or wecom")
+	}
+	if a.NotifyChannel == "" {
+		// 渠道为空时目标没有意义：统一清空，避免留下一个永不生效的 secret。
+		a.NotifyTarget = ""
+	}
+	if a.NotifyChannel != "" {
+		if a.NotifyTarget == "" {
+			return nil, badAutomation("notify_target is required when notify_channel is set")
+		}
+		target, err := url.Parse(a.NotifyTarget)
+		if err != nil || target.Host == "" {
+			return nil, badAutomation("notify_target is not a valid URL")
+		}
+		if err := validateAutomationWebhookURL(a.NotifyChannel, target); err != nil {
+			return nil, badAutomation("%s", err.Error())
+		}
 	}
 	return sched, nil
 }
@@ -447,6 +512,9 @@ var automationEditable = []string{
 	"misfire_policy", "overlap_policy", "access_level", "approval_timeout_minutes", "limits",
 	"notify_on_success", "enabled", "next_run_at", "paused_reason", "consecutive_failures", "version",
 	"updated_at",
+	// 阶段3：外部库查询 + 阈值 + IM 推送。
+	// last_notify_* 是系统写的状态位，不列进来，避免用户更新时用旧值覆盖。
+	"datasource_id", "threshold_config", "notify_channel", "notify_target",
 }
 
 // save writes a's editable fields if nobody changed it since it was read.

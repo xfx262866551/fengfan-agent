@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/agent/tools"
 	"github.com/Tencent/WeKnora/internal/application/repository"
@@ -151,38 +153,79 @@ func NewExternalDBQueryService(
 func (s *ExternalDBQueryService) RunQuery(
 	ctx context.Context, tenantID uint64, userID, dataSourceID, question string,
 ) (*tools.ExternalDBRunResult, error) {
+	res, _, err := s.run(ctx, tenantID, userID, dataSourceID, question)
+	return res, err
+}
+
+// ExternalDBAutomationResult 是自动化执行需要的结果与阈值指标。
+type ExternalDBAutomationResult struct {
+	Result *tools.ExternalDBRunResult
+	// Metric 是阈值比较用的数值：metricColumn 为空时是结果行数，
+	// 否则是结果第一行该列的数值。
+	Metric float64
+	// Duration 是执行器实测耗时（不含 NL2SQL 生成时间）。
+	Duration time.Duration
+}
+
+// QueryForAutomation 供定时任务使用：与 RunQuery 同一条链路
+// （数据源 → 白名单 → NL2SQL → 静态检查 → 执行 → 审计），
+// 额外返回阈值指标与执行耗时。
+func (s *ExternalDBQueryService) QueryForAutomation(
+	ctx context.Context, tenantID uint64, userID, dataSourceID, question, metricColumn string,
+) (*ExternalDBAutomationResult, error) {
+	result, raw, err := s.run(ctx, tenantID, userID, dataSourceID, question)
+	if err != nil {
+		return nil, err
+	}
+	metric := float64(raw.RowCount())
+	if column := strings.TrimSpace(metricColumn); column != "" {
+		value, ok := numericColumnValue(raw, column)
+		if !ok {
+			return nil, fmt.Errorf(
+				"external database: threshold column %q is not a numeric column in the result", column)
+		}
+		metric = value
+	}
+	return &ExternalDBAutomationResult{Result: result, Metric: metric, Duration: raw.Duration}, nil
+}
+
+// run 是 RunQuery / QueryForAutomation 的共同实现，额外返回原始结果集
+// （仅内存中使用，供阈值取列值；不落库、不进审计）。
+func (s *ExternalDBQueryService) run(
+	ctx context.Context, tenantID uint64, userID, dataSourceID, question string,
+) (*tools.ExternalDBRunResult, *ExternalQueryResult, error) {
 	if tenantID == 0 {
-		return nil, errors.New("external database: missing tenant")
+		return nil, nil, errors.New("external database: missing tenant")
 	}
 	ds, err := s.resolveDataSource(ctx, tenantID, dataSourceID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	allow, err := s.schemaRepo.EnabledTables(ctx, tenantID, ds.ID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(allow) == 0 {
 		// 没有任何表被启用：直接告知，不去调用模型浪费一次请求。
-		return nil, fmt.Errorf("%w: no tables enabled for datasource %q", ErrExternalDBNotReady, ds.Name)
+		return nil, nil, fmt.Errorf("%w: no tables enabled for datasource %q", ErrExternalDBNotReady, ds.Name)
 	}
 	sensitive, err := s.schemaRepo.SensitiveColumns(ctx, tenantID, ds.ID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	schemaText, err := s.buildSchemaPrompt(ctx, tenantID, ds.ID, allow, sensitive)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	sqlText, err := s.generator.GenerateSQL(ctx, question, schemaText)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if strings.Contains(strings.ToUpper(sqlText), "NOT_ANSWERABLE") {
-		return nil, fmt.Errorf(
+		return nil, nil, fmt.Errorf(
 			"external database: the question cannot be answered from the allowed tables")
 	}
 
@@ -191,19 +234,19 @@ func (s *ExternalDBQueryService) RunQuery(
 		s.logQueryAudit(ctx, tenantID, userID, ds.ID, types.AuditOutcomeDenied, map[string]any{
 			"error": clampErr(err.Error()), "reason": "sql_check",
 		})
-		return nil, fmt.Errorf("external database: %w", err)
+		return nil, nil, fmt.Errorf("external database: %w", err)
 	}
 
 	password, err := utils.DecryptStoredSecret(ds.PasswordCipher)
 	if err != nil {
-		return nil, fmt.Errorf("external database: cannot decrypt password: %w", err)
+		return nil, nil, fmt.Errorf("external database: cannot decrypt password: %w", err)
 	}
 	db, err := s.connector.Open(ctx, ds, password)
 	if err != nil {
 		s.logQueryAudit(ctx, tenantID, userID, ds.ID, types.AuditOutcomeFailed, map[string]any{
 			"error": clampErr(err.Error()),
 		})
-		return nil, err
+		return nil, nil, err
 	}
 	defer db.Close()
 
@@ -212,7 +255,7 @@ func (s *ExternalDBQueryService) RunQuery(
 		s.logQueryAudit(ctx, tenantID, userID, ds.ID, types.AuditOutcomeFailed, map[string]any{
 			"error": clampErr(err.Error()), "tables": checked.Tables,
 		})
-		return nil, err
+		return nil, nil, err
 	}
 	res.Tables = checked.Tables
 
@@ -232,7 +275,72 @@ func (s *ExternalDBQueryService) RunQuery(
 		RowCount:       res.RowCount(),
 		Truncated:      res.Truncated,
 		TruncateReason: res.TruncateReason,
-	}, nil
+	}, res, nil
+}
+
+// numericColumnValue 取结果第一行指定列的数值（列名大小写不敏感）。
+// 列存在但没有数据行时返回 0；列不存在或值不是数值时返回 false，
+// 让调用方给出"阈值列配错了"的明确错误，而不是悄悄当成 0。
+func numericColumnValue(res *ExternalQueryResult, column string) (float64, bool) {
+	if res == nil {
+		return 0, false
+	}
+	index := -1
+	for i, name := range res.Columns {
+		if strings.EqualFold(name, column) {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		return 0, false
+	}
+	if len(res.Rows) == 0 {
+		return 0, true
+	}
+	if index >= len(res.Rows[0]) {
+		return 0, false
+	}
+	return numericValue(res.Rows[0][index])
+}
+
+// numericValue 把驱动的列值转成 float64。
+func numericValue(v any) (float64, bool) {
+	switch x := v.(type) {
+	case int:
+		return float64(x), true
+	case int8:
+		return float64(x), true
+	case int16:
+		return float64(x), true
+	case int32:
+		return float64(x), true
+	case int64:
+		return float64(x), true
+	case uint:
+		return float64(x), true
+	case uint32:
+		return float64(x), true
+	case uint64:
+		return float64(x), true
+	case float32:
+		return float64(x), true
+	case float64:
+		return x, true
+	case []byte:
+		return parseNumericString(string(x))
+	case string:
+		return parseNumericString(x)
+	}
+	return 0, false
+}
+
+func parseNumericString(s string) (float64, bool) {
+	f, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	if err != nil {
+		return 0, false
+	}
+	return f, true
 }
 
 // resolveDataSource 选数据源：显式 id 优先，否则取本租户唯一启用的那个。

@@ -92,9 +92,9 @@ import (
 	"github.com/Tencent/WeKnora/internal/infrastructure/docparser"
 	infra_web_search "github.com/Tencent/WeKnora/internal/infrastructure/web_search"
 	"github.com/Tencent/WeKnora/internal/logger"
-	"github.com/Tencent/WeKnora/internal/middleware"
 	"github.com/Tencent/WeKnora/internal/mcp"
 	"github.com/Tencent/WeKnora/internal/mcpserver"
+	"github.com/Tencent/WeKnora/internal/middleware"
 	"github.com/Tencent/WeKnora/internal/models/api"
 	"github.com/Tencent/WeKnora/internal/models/embedding"
 	"github.com/Tencent/WeKnora/internal/models/limiter" // register built-in vendors
@@ -636,6 +636,15 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	}))
 	must(container.Invoke(func(svc interfaces.AgentService, q *service.ExternalDBQueryService) {
 		service.WireExternalDBQuery(svc, q)
+	}))
+	// 阶段3 任务42/43：自动化执行外部库查询 + IM 推送。
+	// dig 不会把具体类型自动绑定到接口，这里显式做两个绑定；
+	// pusher 的域名白名单/超时在 service 内部实现（见 automation_push.go）。
+	must(container.Provide(func(q *service.ExternalDBQueryService) service.AutomationDBQueryRunner {
+		return q
+	}))
+	must(container.Provide(func() service.AutomationPusher {
+		return service.NewAutomationWebhookPusher()
 	}))
 	// 会话级临时文件（A20）：store + docreader 解析适配 + 服务 + pipeline 上下文端口。
 	must(container.Provide(repository.NewEphemeralFileStore))

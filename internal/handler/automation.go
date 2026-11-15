@@ -67,6 +67,15 @@ type CreateAutomationRequest struct {
 	Limits                 types.AutomationLimits `json:"limits"`
 	// Whether a successful run notifies the owner; failures always do
 	NotifyOnSuccess bool `json:"notify_on_success" extensions:"x-agent"`
+	// —— 阶段3 任务41-43：外部库查询 + 阈值 + IM 推送 ——
+	// 绑定的外部数据源；设置后该任务"定时查库"而不是跑助理对话
+	DatasourceID string `json:"datasource_id" extensions:"x-agent"`
+	// 推送阈值；为空表示每次都推
+	Threshold *types.AutomationThreshold `json:"threshold" extensions:"x-agent"`
+	// IM 推送渠道：dingtalk/feishu/wecom；为空只发站内通知
+	NotifyChannel string `json:"notify_channel" enums:"dingtalk,feishu,wecom" extensions:"x-agent"`
+	// 群机器人 webhook 地址
+	NotifyTarget string `json:"notify_target" extensions:"x-agent"`
 }
 
 func (r CreateAutomationRequest) patch() *types.AutomationPatch {
@@ -75,6 +84,8 @@ func (r CreateAutomationRequest) patch() *types.AutomationPatch {
 		Trigger: &r.Trigger, SessionMode: &r.SessionMode, CarryLastResult: &r.CarryLastResult,
 		MisfirePolicy: &r.MisfirePolicy, OverlapPolicy: &r.OverlapPolicy, AccessLevel: &r.AccessLevel,
 		ApprovalTimeoutMinutes: &r.ApprovalTimeoutMinutes, Limits: &r.Limits, NotifyOnSuccess: &r.NotifyOnSuccess,
+		DatasourceID: &r.DatasourceID, Threshold: r.Threshold,
+		NotifyChannel: &r.NotifyChannel, NotifyTarget: &r.NotifyTarget,
 	}
 }
 

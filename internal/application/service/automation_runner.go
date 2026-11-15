@@ -37,6 +37,8 @@ type runOutcome struct {
 	usage    *types.TokenUsage
 	promptID string
 	elapsed  time.Duration
+	// metrics 是外部库查询型运行的指标（阶段3 任务42）。
+	metrics *types.AutomationRunMetrics
 	// pause, when set, pauses the automation with this reason.
 	pause string
 }
@@ -122,6 +124,13 @@ func (s *AutomationService) record(ctx context.Context, run *types.AutomationRun
 	if out.usage != nil {
 		if data, err := json.Marshal(out.usage); err == nil {
 			updates["usage"] = types.JSON(data)
+		}
+	}
+	if out.metrics != nil {
+		if data, err := json.Marshal(out.metrics); err == nil {
+			updates["metrics"] = types.JSON(data)
+			// settle 在 finishRun 之后读 run.Metrics 判断是否推送。
+			run.Metrics = out.metrics
 		}
 	}
 	owned := func(db *gorm.DB) *gorm.DB { return db.Where("owner = ?", s.instance) }
@@ -230,6 +239,12 @@ func (s *AutomationService) runOnce(ctx context.Context, run *types.AutomationRu
 			return runOutcome{status: types.AutomationRunFailed, reason: err.Error(), pause: err.Error()}
 		}
 		return failed(err.Error())
+	}
+	// 阶段3：外部库查询型自动化不启动 agent 会话，直接走 NL2SQL 查询链路。
+	// 它在业务上等价于"定时执行一次只读查询"，跑一遍 agent 只会多花 token
+	// 且结果不可预测（阈值也就无法按行数判断）。
+	if a.DatasourceID != "" {
+		return s.runDatasourceQuery(ctx, a, run, started)
 	}
 	agentConfig, err := s.runnableAssistant(ctx)
 	if err != nil {

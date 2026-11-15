@@ -386,6 +386,10 @@ func TestAutomationApprovalResumeUsesRemainingExecutionBudget(t *testing.T) {
 		f.svc.grants,
 		f.svc.notices,
 		f.svc.models,
+		// 阶段3：查询链路与推送沿用测试 fixture 的（此处为 nil，不影响审批路径）
+		f.svc.dbQuery,
+		f.svc.pusher,
+		f.svc.audit,
 	)
 	restarted.Configure(AutomationConfig{DefaultMaxDuration: time.Second})
 	restarted.now = func() time.Time { return f.now }

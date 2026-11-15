@@ -1,6 +1,7 @@
 package types
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -90,6 +91,85 @@ type AutomationLimits struct {
 	MaxDurationMinutes int `json:"max_duration_minutes,omitempty" extensions:"x-agent"`
 }
 
+// AutomationThreshold 是"外部库查询型"自动化的推送阈值（阶段3 任务43）。
+//
+// 语义：Column 为空时用结果行数做指标；否则取结果第一行的该列数值。
+// 只有 Met 为真才推送，避免每天早上给全员刷一条"一切正常"。
+type AutomationThreshold struct {
+	// Column 取数值的列名；空表示用结果行数。
+	Column string `json:"column,omitempty" extensions:"x-agent"`
+	// Operator 是 gt / gte / lt / lte / eq / ne。
+	Operator string `json:"operator" extensions:"x-agent"`
+	// Value 是比较阈值。
+	Value float64 `json:"value" extensions:"x-agent"`
+}
+
+// 阈值比较运算符。
+const (
+	AutomationThresholdGT  = "gt"
+	AutomationThresholdGTE = "gte"
+	AutomationThresholdLT  = "lt"
+	AutomationThresholdLTE = "lte"
+	AutomationThresholdEQ  = "eq"
+	AutomationThresholdNE  = "ne"
+)
+
+// Validate checks the operator and column shape.
+func (t *AutomationThreshold) Validate() error {
+	if t == nil {
+		return nil
+	}
+	switch t.Operator {
+	case AutomationThresholdGT, AutomationThresholdGTE, AutomationThresholdLT,
+		AutomationThresholdLTE, AutomationThresholdEQ, AutomationThresholdNE:
+	default:
+		return fmt.Errorf("threshold.operator must be one of gt, gte, lt, lte, eq, ne")
+	}
+	if len([]rune(t.Column)) > 128 {
+		return fmt.Errorf("threshold.column is too long")
+	}
+	return nil
+}
+
+// Met reports whether metric satisfies the threshold.
+func (t *AutomationThreshold) Met(metric float64) bool {
+	if t == nil {
+		return true
+	}
+	switch t.Operator {
+	case AutomationThresholdGT:
+		return metric > t.Value
+	case AutomationThresholdGTE:
+		return metric >= t.Value
+	case AutomationThresholdLT:
+		return metric < t.Value
+	case AutomationThresholdLTE:
+		return metric <= t.Value
+	case AutomationThresholdEQ:
+		return metric == t.Value
+	case AutomationThresholdNE:
+		return metric != t.Value
+	}
+	return false
+}
+
+// AutomationRunMetrics 是一次外部库查询的执行指标（落 automation_runs.metrics）。
+// 只放元数据：不放结果行内容，避免把客户业务数据复制进运行历史。
+type AutomationRunMetrics struct {
+	DataSourceID string   `json:"datasource_id,omitempty"`
+	Tables       []string `json:"tables,omitempty"`
+	SQLDigest    string   `json:"sql_digest,omitempty"`
+	RowCount     int      `json:"row_count"`
+	Truncated    bool     `json:"truncated,omitempty"`
+	DurationMS   int64    `json:"duration_ms"`
+	// MetricValue 实际参与阈值比较的数值（行数或指定列）。
+	MetricValue float64 `json:"metric_value"`
+	// ThresholdMet 为 true 表示满足推送条件；未配阈值时恒为 true。
+	ThresholdMet bool `json:"threshold_met"`
+	// PushStatus 是本次运行后的 IM 推送结果：sent / skipped / failed / 空（未配推送）。
+	PushStatus string `json:"push_status,omitempty"`
+}
+
 // Automation is a task the WeKnora assistant runs on a schedule on its owner's behalf.
 type Automation struct {
 	ID       string `json:"id"        gorm:"type:varchar(36);primaryKey" extensions:"x-agent=automation_id,x-agent-response"`
@@ -122,6 +202,20 @@ type Automation struct {
 	ApprovalTimeoutMinutes int              `json:"approval_timeout_minutes" gorm:"not null;default:1440" extensions:"x-agent"`
 	Limits                 AutomationLimits `json:"limits"                   gorm:"serializer:json;type:text;not null"`
 	NotifyOnSuccess        bool             `json:"notify_on_success"        gorm:"not null;default:false" extensions:"x-agent"`
+
+	// —— 阶段3 任务41-43：外部库查询型自动化 ——
+	// DatasourceID 非空表示这是"定时查 OA 库"的任务：执行时直接走
+	// NL2SQL 查询链路，不启动 agent 会话；为空则是普通助理自动化。
+	DatasourceID string `json:"datasource_id" gorm:"type:varchar(36);not null;default:'';index:idx_automations_datasource" extensions:"x-agent,x-agent-response"`
+	// Threshold 为空表示每次都推送；设置后只有满足条件才推送。
+	Threshold *AutomationThreshold `json:"threshold" gorm:"column:threshold_config;serializer:json;type:text" extensions:"x-agent"`
+	// NotifyChannel 是 IM 推送渠道：dingtalk / feishu / wecom；空表示只发站内通知。
+	NotifyChannel string `json:"notify_channel" gorm:"type:varchar(16);not null;default:''" extensions:"x-agent"`
+	// NotifyTarget 是渠道的群机器人 webhook 地址（含 token，永不回显给非 owner）。
+	NotifyTarget string `json:"notify_target,omitempty" gorm:"type:text;not null;default:''" extensions:"x-agent"`
+	// LastNotifyAt/LastNotifyStatus 记录最近一次推送，便于排查"为什么没收到"。
+	LastNotifyAt     *time.Time `json:"last_notify_at,omitempty"     extensions:"x-agent,x-agent-response"`
+	LastNotifyStatus string     `json:"last_notify_status" gorm:"type:varchar(32);not null;default:''" extensions:"x-agent,x-agent-response"`
 
 	NextRunAt     *time.Time `json:"next_run_at"     gorm:"index:idx_automations_due" extensions:"x-agent,x-agent-response"`
 	LastRunAt     *time.Time `json:"last_run_at"     extensions:"x-agent,x-agent-response"`
@@ -175,13 +269,16 @@ type AutomationRun struct {
 	// queued time and time spent waiting for an answer do not consume it.
 	ExecutionDurationMS int64 `json:"-" gorm:"not null;default:0"`
 	// Answer is the start of the final answer, for listings.
-	Answer     string     `json:"answer"      gorm:"type:text;not null;default:''" extensions:"x-agent,x-agent-response"`
-	Error      string     `json:"error"       gorm:"type:text;not null;default:''" extensions:"x-agent,x-agent-response"`
-	Usage      JSON       `json:"usage"       gorm:"type:text"`
-	StartedAt  *time.Time `json:"started_at"  extensions:"x-agent,x-agent-response"`
-	FinishedAt *time.Time `json:"finished_at" extensions:"x-agent,x-agent-response"`
-	CreatedAt  time.Time  `json:"created_at"`
-	UpdatedAt  time.Time  `json:"updated_at"`
+	Answer string `json:"answer"      gorm:"type:text;not null;default:''" extensions:"x-agent,x-agent-response"`
+	Error  string `json:"error"       gorm:"type:text;not null;default:''" extensions:"x-agent,x-agent-response"`
+	Usage  JSON   `json:"usage"       gorm:"type:text"`
+	// Metrics 是外部库查询型运行的指标（阶段3 任务42）：行数、耗时、
+	// SQL 摘要、阈值结果；普通助理运行为空。
+	Metrics    *AutomationRunMetrics `json:"metrics,omitempty" gorm:"type:text;serializer:json" extensions:"x-agent,x-agent-response"`
+	StartedAt  *time.Time            `json:"started_at"  extensions:"x-agent,x-agent-response"`
+	FinishedAt *time.Time            `json:"finished_at" extensions:"x-agent,x-agent-response"`
+	CreatedAt  time.Time             `json:"created_at"`
+	UpdatedAt  time.Time             `json:"updated_at"`
 }
 
 // BeforeCreate sets the ID.
@@ -222,6 +319,15 @@ type AutomationPatch struct {
 	Limits                 *AutomationLimits `json:"limits"`
 	// Whether a successful run notifies the owner
 	NotifyOnSuccess *bool `json:"notify_on_success" extensions:"x-agent"`
+	// —— 阶段3：外部库查询 + 阈值 + IM 推送 ——
+	// 绑定的外部数据源；设置后该自动化执行"定时查库"而不是助理对话
+	DatasourceID *string `json:"datasource_id" extensions:"x-agent"`
+	// 推送阈值；null 表示清除阈值（每次都推）
+	Threshold *AutomationThreshold `json:"threshold" extensions:"x-agent"`
+	// IM 推送渠道：dingtalk / feishu / wecom；空表示不发
+	NotifyChannel *string `json:"notify_channel" enums:"dingtalk,feishu,wecom" extensions:"x-agent"`
+	// 群机器人 webhook 地址
+	NotifyTarget *string `json:"notify_target" extensions:"x-agent"`
 	// Whether it is scheduled; on update use pause and resume instead
 	Enabled *bool `json:"enabled"`
 }
