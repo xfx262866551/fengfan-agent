@@ -127,6 +127,15 @@ var registry = map[string]settingSpec{
 		Description: "SSRF 防护白名单。可填入 example.com / *.foo.com / 10.0.0.0/8 / 2001:db8::1。" +
 			"修改后立即生效。SSRF_WHITELIST_EXTRA 环境变量仍由部署方维护，不在此处覆盖。",
 	},
+	"enterprise.agent_scope_by_permission": {
+		Type:     "bool",
+		EnvName:  "ENTERPRISE_AGENT_SCOPE_BY_PERMISSION",
+		Default:  true,
+		Category: "security",
+		Description: "agent 可检索知识库范围是否由权限计算（A35 / PRD 7.2-35）。开启后：可检索清单 = " +
+			"调用者在该空间可读的库集合与 agent 配置范围的交集；请求里的越权库编号被静默丢弃，" +
+			"不回显、不报错。关闭后回到旧的“沿用请求参数 + 单库权限校验”行为。修改后下一轮对话生效。",
+	},
 	"sandbox.docker_enabled": {
 		Type:     "bool",
 		EnvName:  sandbox.DockerBackendEnabledEnv,

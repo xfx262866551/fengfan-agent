@@ -1749,12 +1749,18 @@ func (s *agentService) getKnowledgeBaseInfos(ctx context.Context, kbIDs []string
 	}
 
 	kbInfos := make([]*agent.KnowledgeBaseInfo, 0, len(kbIDs))
+	scopeByPermission := agentScopeEnabled(ctx, s.knowledgeBaseService)
 
 	for _, kbID := range kbIDs {
 		// Get knowledge base details
 		kb, err := s.knowledgeBaseService.GetKnowledgeBaseByID(ctx, kbID)
 		if err != nil {
 			logger.Warnf(ctx, "Failed to get knowledge base %s: %v", secutils.SanitizeForLog(kbID), err)
+			// A35：开关打开时，未知/无权 KB 不进入提示词清单；不回填 ID 占位，
+			// 使其与“库不存在”表现一致。
+			if scopeByPermission {
+				continue
+			}
 			kbInfos = append(kbInfos, &agent.KnowledgeBaseInfo{
 				ID:          kbID,
 				Name:        kbID,
@@ -1764,6 +1770,16 @@ func (s *agentService) getKnowledgeBaseInfos(ctx context.Context, kbIDs []string
 				RecentDocs:  []agent.RecentDocInfo{},
 			})
 			continue
+		}
+
+		// A35 二次校验：提示词清单不得超出该调用者的可读集合。即使上游
+		// config.KnowledgeBases 带了越权 ID，这里也会剔除（双保险）。
+		if scopeByPermission {
+			if allowed, checked := checkAgentScopeKBReadableEnabled(
+				ctx, s.knowledgeBaseService, kb.ID, kb.TenantID); checked && !allowed {
+				logger.Debugf(ctx, "Agent scope: dropping unreadable kb %s from prompt", kb.ID)
+				continue
+			}
 		}
 
 		// Skip hidden/system-managed knowledge bases (e.g., __chat_history__)

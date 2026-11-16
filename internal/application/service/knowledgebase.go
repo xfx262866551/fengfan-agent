@@ -66,14 +66,21 @@ type knowledgeBaseService struct {
 	enterpriseTierGate access.KBTierGate
 	// kbAccessGrants 跨租户审批放行判定（A3；nil = 审批不放行）。
 	kbAccessGrants KBAccessGrantChecker
+	// kbAccessRequests 枚举调用者已批准的授权（任务35/A35 的 all 模式并集；
+	// nil = 不枚举）。
+	kbAccessRequests interfaces.KBAccessRequestRepository
+	// enterpriseAgentScopeByPermission 是 A35 开关（nil = 关闭/旧装配）。
+	// 与分层门分开：分层门始终用于 HTTP 读路径，此开关只控制 agent 检索清单
+	// 是否改由权限计算。
+	enterpriseAgentScopeByPermission func(context.Context) bool
 	// grantReadAuditor 审批放行实际生效时的审计回调（任务20/A10；nil = 不记录）。
 	grantReadAuditor GrantReadAuditor
-	dsRepo          interfaces.DataSourceRepository
-	syncLogRepo     interfaces.SyncLogRepository
-	dsScheduler     *datasource.Scheduler
-	audit           interfaces.AuditLogService
-	resourceCatalog interfaces.ResourceCatalog
-	wikiRepo        interfaces.WikiPageRepository
+	dsRepo           interfaces.DataSourceRepository
+	syncLogRepo      interfaces.SyncLogRepository
+	dsScheduler      *datasource.Scheduler
+	audit            interfaces.AuditLogService
+	resourceCatalog  interfaces.ResourceCatalog
+	wikiRepo         interfaces.WikiPageRepository
 }
 
 // NewKnowledgeBaseService creates a new knowledge base service

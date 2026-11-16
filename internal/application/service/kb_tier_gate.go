@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 
-	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/application/repository"
+	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -14,7 +14,9 @@ import (
 )
 
 // tierMetaLookupAdapter 适配 repository 元数据查询到 access.KBMetaLookup。
-type tierMetaLookupAdapter struct{ repo repository.EnterpriseTierMetaRepository }
+type tierMetaLookupAdapter struct {
+	repo repository.EnterpriseTierMetaRepository
+}
 
 func (a *tierMetaLookupAdapter) GetKBTierMeta(
 	ctx context.Context, kbID string,
@@ -31,7 +33,9 @@ func (a *tierMetaLookupAdapter) GetKBTierMeta(
 }
 
 // tierAgreementGateAdapter 适配 repository 协议开关查询到 access 端口。
-type tierAgreementGateAdapter struct{ repo repository.EnterpriseTierMetaRepository }
+type tierAgreementGateAdapter struct {
+	repo repository.EnterpriseTierMetaRepository
+}
 
 func (a *tierAgreementGateAdapter) EnterpriseAgreementSigned() bool {
 	signed, _ := a.repo.AgreementSigned(context.Background())
@@ -108,6 +112,8 @@ func WireEnterpriseTierGate(
 	metaRepo := repository.NewEnterpriseTierMetaRepository(db)
 	requestsRepo := repository.NewKBAccessRequestRepository(db)
 	kbs.SetKBAccessGrantChecker(&kbAccessGrantAdapter{repo: requestsRepo})
+	// 任务35/A35：agent all 模式需要枚举调用者已批准的授权库。
+	kbs.SetKBAccessRequestRepository(requestsRepo)
 	// 任务20/A10：跨部门/跨层级授权读取要留痕。
 	// 记录在「审批放行」这一分支而不是请求创建处，因为真正值得审计的是
 	// **实际发生的越权读取**，而不是"某人提交了申请"（后者已有通知与申请表）。

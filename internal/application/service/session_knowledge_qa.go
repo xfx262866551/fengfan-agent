@@ -418,12 +418,51 @@ func (s *sessionService) resolveKnowledgeBasesFromAgent(
 				sessionTenantID, customAgent.TenantID)
 		}
 
+		// A35：all 模式的可读全集还要包含“审批通过但未过期”的跨租户授权库。
+		// 权限在 buildSearchTargets 里由分层门复核；这里只用 KB 元数据过能力过滤。
+		// shared agent 的检索面属于 agent 所有者，不并入当前用户的审批授权。
+		approvalSkipped := 0
+		if !isSharedAgent {
+			caller := types.CallerFromContext(ctx)
+			grantIDs := agentScopeApprovedGrantIDs(ctx, s.knowledgeBaseService, caller.UserID)
+			if len(grantIDs) > 0 {
+				kbs, err := s.knowledgeBaseService.GetKnowledgeBasesByIDsOnly(ctx, grantIDs)
+				if err != nil {
+					logger.Warnf(ctx, "Failed to load approved-grant knowledge bases: %v", err)
+				} else {
+					byID := make(map[string]*types.KnowledgeBase, len(kbs))
+					for _, kb := range kbs {
+						if kb != nil {
+							byID[kb.ID] = kb
+						}
+					}
+					for _, kbID := range grantIDs {
+						if kbIDSet[kbID] {
+							continue
+						}
+						kb := byID[kbID]
+						if kb == nil || !accept(kb) {
+							approvalSkipped++
+							continue
+						}
+						kbIDs = append(kbIDs, kbID)
+						kbIDSet[kbID] = true
+					}
+				}
+			}
+		}
+
 		if ownSkipped+sharedSkipped > 0 {
 			logger.Infof(ctx,
 				"KBSelectionMode=all: tool-capability filter removed %d own + %d shared KBs (agent=%s, tools=%v)",
 				ownSkipped, sharedSkipped, customAgent.ID, customAgent.Config.AllowedTools)
 		}
-		logger.Infof(ctx, "KBSelectionMode=all: loaded %d knowledge bases (own + shared)", len(kbIDs))
+		if approvalSkipped > 0 {
+			logger.Infof(ctx,
+				"KBSelectionMode=all: tool-capability filter removed %d approved-grant KBs (agent=%s)",
+				approvalSkipped, customAgent.ID)
+		}
+		logger.Infof(ctx, "KBSelectionMode=all: loaded %d knowledge bases (own + shared + grants)", len(kbIDs))
 		return kbIDs
 	case "selected":
 		logger.Infof(ctx, "KBSelectionMode=selected: using %d configured knowledge bases", len(customAgent.Config.KnowledgeBases))
@@ -465,6 +504,10 @@ func (s *sessionService) buildSearchTargets(
 
 	// First pass: batch-fetch KBs, then resolve tenant per ID (tenant scope already set by caller)
 	permissions := kbReadPermissions(ctx, s.kbShareService)
+	// A35：开关打开时，先过企业分层门（同租户/共享/审批/层级）；关闭或门
+	// 未接线时保持原有 permissions.Check 行为。
+	scopeByPermission := agentScopeEnabled(ctx, s.knowledgeBaseService)
+	deniedKB := make(map[string]bool)
 	kbIDsToFetch := append([]string(nil), knowledgeBaseIDs...)
 	for kbID := range tagIDsByKB {
 		kbIDsToFetch = append(kbIDsToFetch, kbID)
@@ -484,10 +527,33 @@ func (s *sessionService) buildSearchTargets(
 		}
 	}
 	resolveKBTenant := func(kbID string) uint64 {
+		if kbID == "" {
+			return 0
+		}
 		if kbTenantMap[kbID] != 0 {
 			return kbTenantMap[kbID]
 		}
+		if deniedKB[kbID] {
+			return 0
+		}
 		kb := kbByID[kbID]
+		if scopeByPermission {
+			// 未知/无权一律视为不可检索；不进入 target，也不向调用方报错。
+			if kb == nil {
+				deniedKB[kbID] = true
+				return 0
+			}
+			if allowed, checked := checkAgentScopeKBReadableEnabled(
+				ctx, s.knowledgeBaseService, kbID, kb.TenantID); checked {
+				if !allowed {
+					deniedKB[kbID] = true
+					return 0
+				}
+				kbTenantMap[kbID] = kb.TenantID
+				return kb.TenantID
+			}
+			// 门未接线（测试/旧装配）：落到下面的旧判定。
+		}
 		kbTenantMap[kbID] = caller.TenantID
 		if kb != nil {
 			kbTenantMap[kbID] = 0
@@ -531,6 +597,27 @@ func (s *sessionService) buildSearchTargets(
 		for _, k := range knowledgeList {
 			if k == nil || k.KnowledgeBaseID == "" {
 				continue
+			}
+			if scopeByPermission {
+				if deniedKB[k.KnowledgeBaseID] {
+					continue
+				}
+				// A document under a KB the caller cannot read must not become a
+				// partial-search target, even if the KB was not in the requested
+				// KB list (the KB is resolved from the knowledge row here).
+				if kbTenantMap[k.KnowledgeBaseID] == 0 {
+					if fullKBSet[k.KnowledgeBaseID] {
+						continue // requested KB was denied above
+					}
+					if allowed, checked := checkAgentScopeKBReadableEnabled(
+						ctx, s.knowledgeBaseService, k.KnowledgeBaseID, k.TenantID); checked {
+						if !allowed {
+							deniedKB[k.KnowledgeBaseID] = true
+							continue
+						}
+						kbTenantMap[k.KnowledgeBaseID] = k.TenantID
+					}
+				}
 			}
 			// Track KB -> TenantID mapping from knowledge items
 			if kbTenantMap[k.KnowledgeBaseID] == 0 {

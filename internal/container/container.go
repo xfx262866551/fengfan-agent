@@ -583,8 +583,11 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		db *gorm.DB,
 		kbShareService interfaces.KBShareService,
 		audit interfaces.AuditLogService,
+		settings interfaces.SystemSettingService,
 	) {
 		service.WireEnterpriseTierGate(svc, db, kbShareService, audit)
+		// 任务35/A35：agent 检索范围由权限计算的开关（默认开，可回滚）。
+		service.WireEnterpriseAgentScope(svc, settings)
 	}))
 	logger.Debugf(ctx, "[Container] Audit log retention runner registered")
 	// 工具调用审计（任务20/A10）：把 audit 接到 agent 的工具注册表上。
