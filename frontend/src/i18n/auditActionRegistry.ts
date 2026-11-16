@@ -76,6 +76,7 @@ export const KB_ACTIVITY_ACTIONS = [
   'datasource.resumed',
   'kb.share_added',
   'kb.share_permission_changed',
+  'kb.share_permission_forced',
   'kb.share_removed',
   'wiki.content_changed',
   'faq.import_started',

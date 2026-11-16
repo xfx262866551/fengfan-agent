@@ -68,6 +68,7 @@
 - 接线点：`RequireKBWrite` 是所有写操作的服务层统一入口（`access/kb_write.go:20`），在此处调用层判定，覆盖全部写路径（KB 元数据、文档、chunk、FAQ、标签）。
 - 企业库共享：RBAC 层已有 `MinOrgRole` 三维封顶（share × org role × tenant role cap），在 `service/kbshare.go` 创建共享时增加一条——目标库 `hierarchy='enterprise'` 时 `Permission` 强制降为 `viewer`，任意传入 editor 一律改写并记审计。
 - **实现注记（任务33，2026-11-16）**：写判定落在 `(*knowledgeBaseService).CheckWritableForKB`，**先过 `EnterpriseGates.CheckReadable` 再叠加层级写角色**，因此保证「写 ⊆ 读」，不会出现「搜不到却能改」；反过来「能搜到但改不了」是设计（普通成员/共享 editor 只读）。接线三处：① `KBAccessWrite` 中间件（覆盖 KB 元数据 update/delete、上传、FAQ、标签等 HTTP 写路由，并把 checker 注入下游 context）；② `access.RequireKBWrite` 读取 context 中的 checker（覆盖服务层写路径）；③ `kbWritableIDs` 在 API key scope / TenantRole 前置之后叠加层级判定（agent wiki 写工具与 HTTP 写权限一致）。`WithKBTaskWrite` 的 **task grant 明确豁免**（数据源同步/文档提取/自动标签/FAQ worker 不被误伤）。开关 `enterprise.tier_write_gate` 默认开，关闭回到「创建人 OR Admin+」。
+- **实现注记（任务34，2026-11-16）**：企业库共享的 viewer 强制落在 `service/kbshare.go` 的 `ShareKnowledgeBase`（含 upsert 历史行）与 `UpdateSharePermission`，统一先把请求权限算成 effective 再鉴权/落库；被改写时额外落 `kb.share_permission_forced` 审计（requested/effective/operation）。`handler/knowledgebase.go` 的详情响应新增 `hierarchy`（tier meta 读取，失败则省略），前端 `KBShareSettings.vue` 据此只在企业库提供「只读」。**viewer 是数据归一化，不是第二道授权门**：写不进去由任务33 的层级判定负责；规则生效前的历史 editor 行仍由层级门拒绝写，前端按只读展示。
 
 **D13 总览页与审批可见（A33、A34）**
 - 新增聚合接口 `GET /tenants/:id/knowledge-bases/overview`：一次返回四组（own / department / enterprise / granted），每组复用已有服务（`ListKnowledgeBases` / `ListSharedKnowledgeBases` / `HasApprovedGrant` / `FilterVisibleKBs`），**不新写权限判定**。

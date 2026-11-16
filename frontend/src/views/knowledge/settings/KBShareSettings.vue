@@ -55,11 +55,15 @@
                   </div>
                   <div class="org-upgrade-field org-upgrade-field--last">
                     <label class="org-upgrade-field-label">{{ $t('organization.share.permission') }}</label>
-                    <t-select v-model="selectedPermission" size="medium">
-                      <t-option value="viewer" :label="$t('organization.share.permissionReadonly')" />
-                      <t-option value="editor" :label="$t('organization.share.permissionEditable')" />
+                    <t-select v-model="selectedPermission" size="medium" :disabled="enterpriseForcedViewer">
+                      <t-option v-for="option in permissionOptions" :key="option.value" :value="option.value"
+                        :label="option.label" />
                     </t-select>
-                    <p class="member-form-hint">{{ $t('organization.share.permissionTip') }}</p>
+                    <p class="member-form-hint">
+                      {{ enterpriseForcedViewer
+                        ? $t('organization.share.enterpriseReadonlyHint')
+                        : $t('organization.share.permissionTip') }}
+                    </p>
                   </div>
                 </div>
                 <div class="invite-popup-footer">
@@ -102,15 +106,17 @@
           </template>
           <template #permission="{ row }">
             <div class="share-permission-cell">
-              <t-select v-if="canShare" :value="row.permission" size="small" class="share-permission-select"
+              <t-select v-if="canShare && !enterpriseForcedViewer" :value="row.permission" size="small"
+                class="share-permission-select"
                 @change="(val: string) => handleUpdatePermission(row, val)">
-                <t-option value="viewer" :label="$t('organization.share.permissionReadonly')" />
-                <t-option value="editor" :label="$t('organization.share.permissionEditable')" />
+                <t-option v-for="option in permissionOptions" :key="option.value" :value="option.value"
+                  :label="option.label" />
               </t-select>
               <t-tag v-else size="small"
-                :theme="row.permission === 'editor' || row.permission === 'admin' ? 'warning' : 'default'"
-                variant="light">
-                {{ permissionLabel(row.permission) }}
+                :theme="effectivePermission(row.permission) === 'editor' || effectivePermission(row.permission) === 'admin' ? 'warning' : 'default'"
+                variant="light"
+                :title="enterpriseForcedViewer ? $t('organization.share.enterpriseReadonlyHint') : undefined">
+                {{ permissionLabel(effectivePermission(row.permission)) }}
               </t-tag>
             </div>
           </template>
@@ -155,10 +161,26 @@ function getOrgForShare(organizationId: string) {
 interface Props {
   kbId: string
   canShare?: boolean
+  /** KB tier from GET /knowledge-bases/:id. Enterprise KBs share read-only. */
+  hierarchy?: string
 }
 
 const props = withDefaults(defineProps<Props>(), {
   canShare: false,
+  hierarchy: '',
+})
+
+// A32③ / PRD 7.2-32：企业库只有企业管理者可写，共享不能授予写权限。
+// 后端会把 editor 输入改写为 viewer；这里同步不提供「可编辑」选项。
+const enterpriseForcedViewer = computed(() => props.hierarchy === 'enterprise')
+
+const permissionOptions = computed(() => {
+  const readonly = {
+    value: 'viewer' as const,
+    label: t('organization.share.permissionReadonly'),
+  }
+  if (enterpriseForcedViewer.value) return [readonly]
+  return [readonly, { value: 'editor' as const, label: t('organization.share.permissionEditable') }]
 })
 
 const shareHintPopupInnerStyle = {
@@ -179,6 +201,12 @@ const selectedOrgId = ref('')
 const selectedPermission = ref<'viewer' | 'editor'>('viewer')
 const shares = ref<(KnowledgeBaseShare & { organization_name?: string })[]>([])
 
+// An enterprise KB cannot switch back to editor after the tier becomes
+// known (the prop loads asynchronously with the KB detail).
+watch(enterpriseForcedViewer, (forced) => {
+  if (forced) selectedPermission.value = 'viewer'
+}, { immediate: true })
+
 const availableOrganizations = computed(() => {
   const sharedOrgIds = new Set(shares.value.map(s => s.organization_id))
   return orgStore.organizations.filter(
@@ -195,7 +223,7 @@ const filteredShares = computed(() => {
     const haystack = [
       share.organization_name,
       share.shared_by_username,
-      permissionLabel(share.permission),
+      permissionLabel(effectivePermission(share.permission)),
     ].filter(Boolean).join(' ').toLowerCase()
     return haystack.includes(query)
   })
@@ -218,6 +246,12 @@ function permissionLabel(permission: string) {
     return t('organization.share.permissionEditable')
   }
   return t('organization.share.permissionReadonly')
+}
+
+// Enterprise shares are always effective-read-only, including legacy rows
+// whose stored permission predates A32③.
+function effectivePermission(permission: string) {
+  return enterpriseForcedViewer.value ? 'viewer' : permission
 }
 
 function formatShareDate(dateStr?: string) {

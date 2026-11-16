@@ -202,8 +202,11 @@ const (
 	AuditActionKBShareRemoved           AuditAction = "kb.share_removed"
 	// AuditActionKBShareDenied 共享请求被服务层拒绝（A31：个人库禁止任何形式
 	// 共享）。落审计是为了让被拒尝试可追查，而不是只依赖前端隐藏入口。
-	AuditActionKBShareDenied      AuditAction = "kb.share_denied"
-	AuditActionWikiContentChanged AuditAction = "wiki.content_changed"
+	AuditActionKBShareDenied AuditAction = "kb.share_denied"
+	// AuditActionKBSharePermissionForced 企业库共享权限被强制改写（A32③：
+	// 企业库共享只能是 viewer，任意 editor/admin 输入一律降为只读）。
+	AuditActionKBSharePermissionForced AuditAction = "kb.share_permission_forced"
+	AuditActionWikiContentChanged      AuditAction = "wiki.content_changed"
 
 	AuditActionFAQImportStarted   AuditAction = "faq.import_started"
 	AuditActionFAQImportCompleted AuditAction = "faq.import_completed"

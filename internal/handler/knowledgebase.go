@@ -48,6 +48,10 @@ type KnowledgeBaseHandler struct {
 	// default handle mode is available.
 	fileService     interfaces.FileService
 	storageResolver interfaces.StorageBackendResolver
+	// tierMeta supplies knowledge_bases.hierarchy so the share panel can hide
+	// the editor option for enterprise KBs (A32③). Nil = no tier metadata
+	// (tests / old assembly); the response then omits the field.
+	tierMeta repository.EnterpriseTierMetaRepository
 }
 
 // NewKnowledgeBaseHandler creates a new knowledge base handler instance
@@ -63,6 +67,7 @@ func NewKnowledgeBaseHandler(
 	fileService interfaces.FileService,
 	storageResolver interfaces.StorageBackendResolver,
 	profileService interfaces.KnowledgeBaseProfileService,
+	tierMeta repository.EnterpriseTierMetaRepository,
 ) *KnowledgeBaseHandler {
 	return &KnowledgeBaseHandler{
 		cfg:                cfg,
@@ -76,6 +81,7 @@ func NewKnowledgeBaseHandler(
 		userService:        userService,
 		fileService:        fileService,
 		storageResolver:    storageResolver,
+		tierMeta:           tierMeta,
 	}
 }
 
@@ -594,9 +600,23 @@ func (h *KnowledgeBaseHandler) GetKnowledgeBase(c *gin.Context) {
 	tenantID := c.GetUint64(types.TenantIDContextKey.String())
 	storeView := h.resolveKBStoreView(c.Request.Context(), kb, tenantID)
 	var extras map[string]interface{}
+	addExtra := func(key string, value interface{}) {
+		if extras == nil {
+			extras = make(map[string]interface{}, 2)
+		}
+		extras[key] = value
+	}
 	if kb.TenantID != tenantID && permission != "" {
 		// Include my_permission in data so frontend can show role (e.g. "只读") instead of "--" for agent-visible KBs
-		extras = map[string]interface{}{"my_permission": permission}
+		addExtra("my_permission", permission)
+	}
+	// A32③: the share panel must not offer "editable" for enterprise KBs.
+	// Expose the tier on the detail response; a tier lookup failure omits the
+	// field (the panel then falls back to its legacy two-option form).
+	if h.tierMeta != nil {
+		if meta, ok, tierErr := h.tierMeta.GetKBTierMeta(c.Request.Context(), kb.ID); tierErr == nil && ok && meta.Hierarchy != "" {
+			addExtra("hierarchy", meta.Hierarchy)
+		}
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": buildKBResponse(kb, storeView, extras)})
 }

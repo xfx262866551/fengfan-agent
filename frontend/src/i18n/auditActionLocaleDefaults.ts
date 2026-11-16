@@ -68,6 +68,7 @@ const KB_ACTIVITY_ACTION_LABELS_EN: Record<string, string> = {
   'datasource.resumed': 'Data source resumed',
   'kb.share_added': 'Share added',
   'kb.share_permission_changed': 'Share permission changed',
+  'kb.share_permission_forced': 'Share permission forced to read-only',
   'kb.share_removed': 'Share removed',
   'wiki.content_changed': 'Wiki content changed',
   'faq.import_started': 'FAQ import started',

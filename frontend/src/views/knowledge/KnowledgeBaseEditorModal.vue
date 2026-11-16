@@ -567,7 +567,7 @@
 
       <!-- 共享设置（仅编辑模式） -->
       <div v-if="editorMode === 'edit' && activeKbId && currentSection === 'share'" class="section">
-        <KBShareSettings :kb-id="activeKbId" :can-share="canShareKB" />
+        <KBShareSettings :kb-id="activeKbId" :can-share="canShareKB" :hierarchy="kbHierarchy" />
       </div>
 
       <!-- 活动记录（仅编辑模式，KB 所属租户内 Owner/Admin） -->
@@ -771,6 +771,9 @@ const dsCount = ref(0)
 // only tenant Admin+ can mutate their share settings.
 const kbCreatorId = ref<string>('')
 const kbTenantId = ref<number>(0)
+// KB tier (personal/department/enterprise) from the detail response; the share
+// panel uses it to hide "editable" for enterprise KBs (A32③).
+const kbHierarchy = ref<string>('')
 
 // Backend gate for /knowledge-bases/:id/shares (POST/PUT/DELETE) is
 // g.OwnedKBOrAdmin(): only the KB creator or tenant Admin+ may mutate
@@ -1110,6 +1113,7 @@ const loadKBData = async (
     generatedProfile.value = (kb as any).generated_profile || null
     kbCreatorId.value = (kb as any).creator_id || ''
     kbTenantId.value = Number((kb as any).tenant_id || 0)
+    kbHierarchy.value = String((kb as any).hierarchy || '')
 
     // 设置表单数据
     const kbType = (kb.type as 'document' | 'faq') || 'document'
@@ -1933,6 +1937,7 @@ const resetState = () => {
   chunkingDirty.value = false
   kbCreatorId.value = ''
   kbTenantId.value = 0
+  kbHierarchy.value = ''
 }
 
 // 关闭弹窗

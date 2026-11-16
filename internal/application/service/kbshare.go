@@ -119,6 +119,52 @@ func (s *kbShareService) auditShareDenied(
 		})
 }
 
+// kbHierarchy returns the tier of kbID. Empty means the tier row is absent or
+// no tier data is wired (tests/old assembly), so no tier-specific rewrite
+// applies.
+func (s *kbShareService) kbHierarchy(ctx context.Context, kbID string) (types.KBHierarchy, error) {
+	if s.tierMeta == nil || kbID == "" {
+		return "", nil
+	}
+	meta, ok, err := s.tierMeta.GetKBTierMeta(ctx, kbID)
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "", nil
+	}
+	return types.KBHierarchy(meta.Hierarchy), nil
+}
+
+// forceEnterpriseViewer rewrites a share permission for an enterprise KB.
+// A32③ / PRD 7.2-32: an enterprise KB is writable only by enterprise admins,
+// so sharing it never grants write. The caller still needs org editor rights
+// to manage the share; this only caps what the share record may say.
+func forceEnterpriseViewer(
+	hierarchy types.KBHierarchy, requested types.OrgMemberRole,
+) (types.OrgMemberRole, bool) {
+	if hierarchy != types.KBHierarchyEnterprise || !requested.HasPermission(types.OrgRoleEditor) {
+		return requested, false
+	}
+	return types.OrgRoleViewer, true
+}
+
+// auditEnterpriseShareForced records a requested→effective permission
+// rewrite. Best-effort, like the other share activity records.
+func (s *kbShareService) auditEnterpriseShareForced(
+	ctx context.Context, sourceTenantID uint64, kbID, shareID, orgID string,
+	requested, effective types.OrgMemberRole, operation string,
+) {
+	recordKBActivity(ctx, s.audit, sourceTenantID, kbID, types.AuditActionKBSharePermissionForced,
+		"knowledge_base_share", shareID, types.AuditOutcomeSuccess, map[string]any{
+			"organization_id":      orgID,
+			"requested_permission": string(requested),
+			"effective_permission": string(effective),
+			"reason":               "enterprise_kb_readonly_share",
+			"operation":            operation,
+		})
+}
+
 // ShareKnowledgeBase shares a knowledge base to an organization.
 // Caller must be in a tenant that owns the KB *and* be a member of the
 // target org with at least editor role.
@@ -140,6 +186,13 @@ func (s *kbShareService) ShareKnowledgeBase(ctx context.Context, kbID string, or
 	} else if personal {
 		s.auditShareDenied(ctx, kb.ID, kb.TenantID, orgID, string(permission), "share")
 		return nil, ErrPersonalKBNoShare
+	}
+
+	// A32③：企业库共享固定为 viewer。读取失败直接返回，不能"读不到层级
+	// 就当作可写"。
+	hierarchy, err := s.kbHierarchy(ctx, kbID)
+	if err != nil {
+		return nil, err
 	}
 
 	_, err = s.orgRepo.GetByID(ctx, orgID)
@@ -166,13 +219,15 @@ func (s *kbShareService) ShareKnowledgeBase(ctx context.Context, kbID string, or
 		return nil, ErrInvalidRole
 	}
 
+	effectivePermission, forced := forceEnterpriseViewer(hierarchy, permission)
+
 	share := &types.KnowledgeBaseShare{
 		ID:              uuid.New().String(),
 		KnowledgeBaseID: kbID,
 		OrganizationID:  orgID,
 		SharedByUserID:  userID,
 		SourceTenantID:  tenantID,
-		Permission:      permission,
+		Permission:      effectivePermission,
 		CreatedAt:       time.Now(),
 		UpdatedAt:       time.Now(),
 	}
@@ -183,23 +238,31 @@ func (s *kbShareService) ShareKnowledgeBase(ctx context.Context, kbID string, or
 			if err != nil {
 				return nil, err
 			}
-			existingShare.Permission = permission
+			existingShare.Permission = effectivePermission
 			existingShare.UpdatedAt = time.Now()
 			if err := s.shareRepo.Update(ctx, existingShare); err != nil {
 				return nil, err
 			}
+			if forced {
+				s.auditEnterpriseShareForced(ctx, kb.TenantID, kb.ID, existingShare.ID, orgID,
+					permission, effectivePermission, "share_existing")
+			}
 			recordKBActivity(ctx, s.audit, kb.TenantID, kb.ID, types.AuditActionKBSharePermissionChanged,
 				"knowledge_base_share", existingShare.ID, types.AuditOutcomeSuccess,
-				map[string]any{"organization_id": orgID, "permission": permission})
+				map[string]any{"organization_id": orgID, "permission": effectivePermission})
 			return existingShare, nil
 		}
 		return nil, err
 	}
 
+	if forced {
+		s.auditEnterpriseShareForced(ctx, kb.TenantID, kb.ID, share.ID, orgID,
+			permission, effectivePermission, "share")
+	}
 	logger.Infof(ctx, "Knowledge base %s shared successfully to organization %s", kbID, orgID)
 	recordKBActivity(ctx, s.audit, kb.TenantID, kb.ID, types.AuditActionKBShareAdded,
 		"knowledge_base_share", share.ID, types.AuditOutcomeSuccess,
-		map[string]any{"organization_id": orgID, "permission": permission})
+		map[string]any{"organization_id": orgID, "permission": effectivePermission})
 	return share, nil
 }
 
@@ -228,23 +291,36 @@ func (s *kbShareService) UpdateSharePermission(ctx context.Context, shareID stri
 		return ErrPersonalKBNoShare
 	}
 
+	// A32③：企业库共享只能是 viewer。先算出实际生效值，再按实际生效值
+	// 走 canManageShare——请求 editor 被改写为 viewer 属于降权，不会绕过
+	// "只能调低"的限制。
+	hierarchy, err := s.kbHierarchy(ctx, share.KnowledgeBaseID)
+	if err != nil {
+		return err
+	}
+	effectivePermission, forced := forceEnterpriseViewer(hierarchy, permission)
+
 	record := shareRecord{
 		sharedByUserID: share.SharedByUserID, sourceTenantID: share.SourceTenantID,
 		orgID: share.OrganizationID, permission: share.Permission,
 	}
-	if !canManageShare(ctx, s.orgRepo, record, permission, userID, tenantID) {
+	if !canManageShare(ctx, s.orgRepo, record, effectivePermission, userID, tenantID) {
 		return ErrSharePermissionDenied
 	}
 
-	share.Permission = permission
+	share.Permission = effectivePermission
 	share.UpdatedAt = time.Now()
 
 	if err := s.shareRepo.Update(ctx, share); err != nil {
 		return err
 	}
+	if forced {
+		s.auditEnterpriseShareForced(ctx, share.SourceTenantID, share.KnowledgeBaseID,
+			share.ID, share.OrganizationID, permission, effectivePermission, "update_permission")
+	}
 	recordKBActivity(ctx, s.audit, share.SourceTenantID, share.KnowledgeBaseID, types.AuditActionKBSharePermissionChanged,
 		"knowledge_base_share", share.ID, types.AuditOutcomeSuccess,
-		map[string]any{"organization_id": share.OrganizationID, "permission": permission})
+		map[string]any{"organization_id": share.OrganizationID, "permission": effectivePermission})
 	return nil
 }
 
