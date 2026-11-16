@@ -14,6 +14,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"gorm.io/gorm"
 )
 
 // 组织架构开关走 types 常量（system_setting.go registry、服务层与中间件共用）。
@@ -37,6 +38,8 @@ type orgStructureService struct {
 	// audit 任务61/A54：组织操作（停用/恢复/管理者变更/审批）落审计。
 	// nil = 不记录（部分测试装配）。
 	audit interfaces.AuditLogService
+	// db 任务62/A55：部门库目录的跨租户元数据查询（仅元数据，不经内容门）。
+	db *gorm.DB
 }
 
 // NewOrgStructureService wires the org-structure service.
@@ -49,6 +52,7 @@ func NewOrgStructureService(
 	personalKB PersonalKBProvisioner,
 	userService interfaces.UserService,
 	audit interfaces.AuditLogService,
+	db *gorm.DB,
 ) interfaces.OrgStructureService {
 	return &orgStructureService{
 		tenantRepo:  tenantRepo,
@@ -59,6 +63,7 @@ func NewOrgStructureService(
 		personalKB:  personalKB,
 		userService: userService,
 		audit:       audit,
+		db:          db,
 	}
 }
 
@@ -288,6 +293,53 @@ func (s *orgStructureService) ListDepartments(ctx context.Context) ([]*types.Dep
 		})
 	}
 	return summaries, nil
+}
+
+// ListCompanyDepartmentKBs 任务62/A55：部门库列表全公司可见。
+// 仅元数据（名称/所属部门/文档数）；已停用部门的库不出现（A55④）；
+// 只收 department 层级——个人库绝不出现在任何人的可见列表（A58①）。
+// 内容与检索不走这里：拿库 ID 调详情/检索 API 仍被权限门拦（A55③）。
+func (s *orgStructureService) ListCompanyDepartmentKBs(ctx context.Context) ([]*types.DepartmentKBEntry, error) {
+	if err := s.requireOrgStructure(ctx); err != nil {
+		return nil, err
+	}
+	root, err := s.EnsureCompanyRoot(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	departments, err := s.tenantRepo.ListChildTenants(ctx, root.ID)
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]*types.DepartmentKBEntry, 0, len(departments))
+	for _, dept := range departments {
+		if dept.Status != types.DepartmentStatusActive {
+			continue
+		}
+		var kbs []*types.KnowledgeBase
+		if err := s.db.WithContext(ctx).
+			Where("tenant_id = ? AND hierarchy = ? AND deleted_at IS NULL", dept.ID, types.KBHierarchyDepartment).
+			Find(&kbs).Error; err != nil {
+			return nil, err
+		}
+		for _, kb := range kbs {
+			var docCount int64
+			if err := s.db.WithContext(ctx).Model(&types.Knowledge{}).
+				Where("tenant_id = ? AND knowledge_base_id = ? AND parse_status <> ?",
+					dept.ID, kb.ID, types.ParseStatusDeleting).
+				Count(&docCount).Error; err != nil {
+				return nil, err
+			}
+			entries = append(entries, &types.DepartmentKBEntry{
+				KBID:           kb.ID,
+				KBName:         kb.Name,
+				DepartmentID:   dept.ID,
+				DepartmentName: dept.Name,
+				DocumentCount:  docCount,
+			})
+		}
+	}
+	return entries, nil
 }
 
 // GetDepartmentByID returns the department tenant; an error when the id is

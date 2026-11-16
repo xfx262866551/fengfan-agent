@@ -47,6 +47,17 @@ type DepartmentManagerInfo struct {
 	DepartmentID uint64 `json:"department_id"`
 }
 
+// DepartmentKBEntry 部门库目录条目（阶段 1d 任务62/A55）。
+// 只含名称/所属部门/文档数等元数据，不含任何文档内容或切片；
+// 详情与检索仍走权限门（A55③：未获授权拿库 ID 调内容 API → 403）。
+type DepartmentKBEntry struct {
+	KBID           string `json:"kb_id"`
+	KBName         string `json:"kb_name"`
+	DepartmentID   uint64 `json:"department_id"`
+	DepartmentName string `json:"department_name"`
+	DocumentCount  int64  `json:"document_count"`
+}
+
 // DepartmentJoinRequest 部门加入申请（迁移 000154 的 department_join_requests 表）。
 // 与「共享空间」的 organization_join_requests 无关，两者互不影响。
 type DepartmentJoinRequest struct {

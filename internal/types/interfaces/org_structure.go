@@ -41,6 +41,12 @@ type OrgStructureService interface {
 	// join-request page can list departments (A51②).
 	ListDepartments(ctx context.Context) ([]*types.DepartmentSummary, error)
 
+	// ListCompanyDepartmentKBs returns the metadata catalog of every
+	// department-tier KB in active departments of the company: name, owning
+	// department and document count only — no content (任务62/A55).
+	// Readable by any authenticated user; content stays behind the gates.
+	ListCompanyDepartmentKBs(ctx context.Context) ([]*types.DepartmentKBEntry, error)
+
 	// GetDepartmentByID returns the department tenant or an error when the
 	// id is not a department (child tenant).
 	GetDepartmentByID(ctx context.Context, departmentID uint64) (*types.Tenant, error)

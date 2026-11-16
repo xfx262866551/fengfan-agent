@@ -10,6 +10,8 @@ import (
 	werrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -102,6 +104,7 @@ func newOrgHarness(t *testing.T, enabled bool) (interfaces.OrgStructureService, 
 			"newbie": {ID: "newbie", Username: "新人", Email: "newbie@fengfan.local"},
 		}},
 		auditStub,
+		db,
 	)
 	return svc, kbStub, db
 }
@@ -394,6 +397,50 @@ func TestListPendingJoinRequestsPermission(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, pending, 1)
 	require.Equal(t, "newbie", pending[0].UserID)
+}
+
+// ---------- 任务62（A55）：部门库目录全公司可见 ----------
+
+func TestListCompanyDepartmentKBs(t *testing.T) {
+	svc, _, db := newOrgHarness(t, true)
+	ctx := context.Background()
+
+	// 造数据：研发部（2）一个部门库（含 2 篇文档）+ 一个个人库；
+	// 市场部（3）一个部门库；停用部门（4）一个部门库。
+	require.NoError(t, db.Create(&types.Tenant{ID: 3, Name: "市场部", ParentID: &[]uint64{1}[0]}).Error)
+	require.NoError(t, db.Create(&types.Tenant{ID: 4, Name: "停用部", ParentID: &[]uint64{1}[0], Status: types.DepartmentStatusDisabled}).Error)
+	require.NoError(t, db.AutoMigrate(&types.KnowledgeBase{}, &types.Knowledge{}))
+	for _, kb := range []*types.KnowledgeBase{
+		{ID: "kb-dept2", TenantID: 2, Name: "研发部库", Hierarchy: types.KBHierarchyDepartment},
+		{ID: "kb-personal2", TenantID: 2, Name: "员工个人库", CreatorID: "emp", Hierarchy: types.KBHierarchyPersonal},
+		{ID: "kb-dept3", TenantID: 3, Name: "市场部库", Hierarchy: types.KBHierarchyDepartment},
+		{ID: "kb-disabled", TenantID: 4, Name: "停用部门库", Hierarchy: types.KBHierarchyDepartment},
+	} {
+		require.NoError(t, db.Create(kb).Error)
+	}
+	for i := 0; i < 2; i++ {
+		require.NoError(t, db.Create(&types.Knowledge{
+			ID: uuid.NewString(), TenantID: 2, KnowledgeBaseID: "kb-dept2", Title: "doc", ParseStatus: types.ParseStatusCompleted,
+		}).Error)
+	}
+
+	entries, err := svc.ListCompanyDepartmentKBs(ctx)
+	require.NoError(t, err)
+
+	byID := make(map[string]*types.DepartmentKBEntry, len(entries))
+	for _, e := range entries {
+		byID[e.KBID] = e
+	}
+	// A55①：任意员工能看到别部门的库（ emp 视角调用也拿到市场部库）。
+	require.NotNil(t, byID["kb-dept3"], "other departments' KBs must be listed")
+	require.Equal(t, "市场部", byID["kb-dept3"].DepartmentName)
+	require.NotNil(t, byID["kb-dept2"])
+	// 文档数（A55①：仅名称/所属部门/文档数）。
+	assert.Equal(t, int64(2), byID["kb-dept2"].DocumentCount)
+	// A55④：停用部门的库不出现。
+	assert.NotContains(t, byID, "kb-disabled")
+	// A58① 的另一面：个人库绝不出现在目录里。
+	assert.NotContains(t, byID, "kb-personal2")
 }
 
 // ---------- 任务61（A54 + A52 审计联动）：组织操作落审计 ----------

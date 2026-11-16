@@ -123,6 +123,25 @@ func (h *OrgStructureHandler) ListDepartments(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"departments": departments})
 }
 
+// ListDepartmentKBs godoc
+// @Summary      部门库目录
+// @Description  全公司可见的部门库元数据目录（仅名称/所属部门/文档数，不含内容）；已停用部门的库不出现。
+// @Tags         组织架构
+// @Produce      json
+// @Success      200  {object}  map[string]interface{}
+// @Security     Bearer
+// @Router       /tenants/departments/kbs [get]
+func (h *OrgStructureHandler) ListDepartmentKBs(c *gin.Context) {
+	ctx := c.Request.Context()
+	entries, err := h.orgService.ListCompanyDepartmentKBs(ctx)
+	if err != nil {
+		logger.ErrorWithFields(ctx, err, nil)
+		c.Error(err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"entries": entries})
+}
+
 // SetDepartmentStatus godoc
 // @Summary      停用 / 恢复部门
 // @Description  公司管理者停用或恢复部门。部门不可删除；停用后成员权限与知识库冻结由检索/详情层执行。
