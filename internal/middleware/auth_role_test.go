@@ -149,8 +149,8 @@ func TestResolveTenantRole_ActiveMembershipWins(t *testing.T) {
 	svc := newFakeMemberService()
 	svc.seedActive("u1", 10, types.TenantRoleContributor)
 
-	got, ok := resolveTenantRole(context.Background(), svc,
-		&types.User{ID: "u1", TenantID: 10}, 10, false, cfgWithRBAC(true))
+	got, ok := resolveTenantRole(context.Background(), nil, svc,
+		&types.User{ID: "u1", TenantID: 10}, 10, false, cfgWithRBAC(true), false)
 	if !ok || got != types.TenantRoleContributor {
 		t.Fatalf("got (%v, %v), want (contributor, true)", got, ok)
 	}
@@ -164,7 +164,7 @@ func TestResolveTenantRole_CrossTenantSuperuserGetsAdmin_NoAutoPromote(t *testin
 	svc := newFakeMemberService()
 	user := &types.User{ID: "super", TenantID: 1, CanAccessAllTenants: true}
 
-	got, ok := resolveTenantRole(context.Background(), svc, user, 99, true, cfgWithRBAC(true))
+	got, ok := resolveTenantRole(context.Background(), nil, svc, user, 99, true, cfgWithRBAC(true), false)
 	if !ok || got != types.TenantRoleAdmin {
 		t.Fatalf("got (%v, %v), want (admin, true)", got, ok)
 	}
@@ -179,7 +179,7 @@ func TestResolveTenantRole_AutoPromoteRequiresHomeTenant(t *testing.T) {
 	svc := newFakeMemberService() // 空 — 任何空间都是孤儿
 	user := &types.User{ID: "u1", TenantID: 1, CanAccessAllTenants: true}
 
-	got, ok := resolveTenantRole(context.Background(), svc, user, 42, true, cfgWithRBAC(true))
+	got, ok := resolveTenantRole(context.Background(), nil, svc, user, 42, true, cfgWithRBAC(true), false)
 	if !ok || got != types.TenantRoleAdmin {
 		t.Fatalf("cross-tenant superuser should still get visitor Admin, got (%v, %v)", got, ok)
 	}
@@ -193,7 +193,7 @@ func TestResolveTenantRole_AutoPromoteHomeTenant(t *testing.T) {
 	svc := newFakeMemberService()
 	user := &types.User{ID: "u1", TenantID: 7}
 
-	got, ok := resolveTenantRole(context.Background(), svc, user, 7, false, cfgWithRBAC(true))
+	got, ok := resolveTenantRole(context.Background(), nil, svc, user, 7, false, cfgWithRBAC(true), false)
 	if !ok || got != types.TenantRoleOwner {
 		t.Fatalf("got (%v, %v), want (owner, true)", got, ok)
 	}
@@ -208,7 +208,7 @@ func TestResolveTenantRole_AutoPromoteSkippedIfTenantHasMembers(t *testing.T) {
 	svc.seedActive("other", 7, types.TenantRoleOwner)
 	user := &types.User{ID: "u1", TenantID: 7}
 
-	got, ok := resolveTenantRole(context.Background(), svc, user, 7, false, cfgWithRBAC(true))
+	got, ok := resolveTenantRole(context.Background(), nil, svc, user, 7, false, cfgWithRBAC(true), false)
 	if ok {
 		t.Fatalf("RBAC enabled + no membership for u1 should be rejected, got role=%v", got)
 	}
@@ -221,7 +221,7 @@ func TestResolveTenantRole_FailOpenAdminWhenRBACDisabled(t *testing.T) {
 	svc := newFakeMemberService()
 	user := &types.User{ID: "u1", TenantID: 7}
 	// targetTenantID != home，所以不进 auto-promote 分支。
-	got, ok := resolveTenantRole(context.Background(), svc, user, 8, false, cfgWithRBAC(false))
+	got, ok := resolveTenantRole(context.Background(), nil, svc, user, 8, false, cfgWithRBAC(false), false)
 	if !ok || got != types.TenantRoleAdmin {
 		t.Fatalf("EnableRBAC=false should fail open Admin, got (%v, %v)", got, ok)
 	}
@@ -232,7 +232,7 @@ func TestResolveTenantRole_FailClosedWhenRBACEnabled(t *testing.T) {
 	// 已有其它成员，自动晋升路径关闭；RBAC 启用 → 必须 403。
 	svc.seedActive("other", 8, types.TenantRoleOwner)
 	user := &types.User{ID: "u1", TenantID: 7}
-	if _, ok := resolveTenantRole(context.Background(), svc, user, 8, false, cfgWithRBAC(true)); ok {
+	if _, ok := resolveTenantRole(context.Background(), nil, svc, user, 8, false, cfgWithRBAC(true), false); ok {
 		t.Fatalf("EnableRBAC=true + no membership should be rejected")
 	}
 }
@@ -246,7 +246,7 @@ func TestResolveTenantRole_LookupErrorFailsOpenWhenRBACDisabled(t *testing.T) {
 	svc.seedActive("placeholder", 8, types.TenantRoleAdmin)
 	user := &types.User{ID: "u1", TenantID: 7}
 
-	got, ok := resolveTenantRole(context.Background(), svc, user, 8, false, cfgWithRBAC(false))
+	got, ok := resolveTenantRole(context.Background(), nil, svc, user, 8, false, cfgWithRBAC(false), false)
 	if !ok || got != types.TenantRoleAdmin {
 		t.Fatalf("transient lookup error under RBAC=false should fail open Admin, got (%v, %v)", got, ok)
 	}
@@ -259,8 +259,55 @@ func TestResolveTenantRole_DemotedUserCannotReclaimViaOrphan(t *testing.T) {
 	// 路径加锁，未来如果收紧策略需要同步更新。
 	svc := newFakeMemberService()
 	user := &types.User{ID: "demoted", TenantID: 5}
-	got, ok := resolveTenantRole(context.Background(), svc, user, 5, false, cfgWithRBAC(true))
+	got, ok := resolveTenantRole(context.Background(), nil, svc, user, 5, false, cfgWithRBAC(true), false)
 	if !ok || got != types.TenantRoleOwner {
 		t.Fatalf("current policy allows orphan-tenant self-heal on home tenant, got (%v, %v)", got, ok)
+	}
+}
+
+// ---------- 阶段 1d（任务58/A52）：组织架构开启后的角色解析 ----------
+
+func TestResolveTenantRole_OrgOnFailsClosedWithoutMembership(t *testing.T) {
+	// 组织架构开启时，无部门用户一律 fail-closed——即使 RBAC 处于 fail-open。
+	// 否则退出部门的人下一次请求就被授成 Admin（A52①）。
+	svc := newFakeMemberService()
+	svc.seedActive("other", 8, types.TenantRoleOwner)
+	user := &types.User{ID: "u1", TenantID: 7}
+
+	got, ok := resolveTenantRole(context.Background(), nil, svc, user, 8, false, cfgWithRBAC(false), true)
+	if ok {
+		t.Fatalf("org on + no membership must fail closed even with RBAC off, got role=%v", got)
+	}
+}
+
+func TestResolveTenantRole_OrgOnSkipsOrphanSelfHealForDepartment(t *testing.T) {
+	// A52④：用户退出部门后 users.tenant_id 仍指向部门；部门恰好无成员时
+	// （最后一人离开），不得借孤儿自愈拿回 Owner。
+	svc := newFakeMemberService()
+	tenants := &fakeTenantService{tenant: &types.Tenant{ID: 7, ParentID: &[]uint64{1}[0]}}
+	user := &types.User{ID: "ex-member", TenantID: 7}
+
+	got, ok := resolveTenantRole(context.Background(), tenants, svc, user, 7, false, cfgWithRBAC(true), true)
+	if ok {
+		t.Fatalf("departments must never be self-healed when org structure is on, got role=%v", got)
+	}
+	if len(svc.addCalls) != 0 {
+		t.Fatalf("no AddMember may fire for a department, got %+v", svc.addCalls)
+	}
+}
+
+func TestResolveTenantRole_OrgOnSelfHealStillWorksForRootTenant(t *testing.T) {
+	// 组织架构开启时，根租户（公司）的孤儿自愈保留：全新部署上首次登录的
+	// 初始 admin 借此拿到公司 Owner（与 EnsureCompanyRoot 的 bootstrap 互补）。
+	svc := newFakeMemberService()
+	tenants := &fakeTenantService{tenant: &types.Tenant{ID: 1}} // 无 ParentID = 根租户
+	user := &types.User{ID: "founder", TenantID: 1}
+
+	got, ok := resolveTenantRole(context.Background(), tenants, svc, user, 1, false, cfgWithRBAC(true), true)
+	if !ok || got != types.TenantRoleOwner {
+		t.Fatalf("root-tenant orphan self-heal must survive, got (%v, %v)", got, ok)
+	}
+	if len(svc.addCalls) != 1 || svc.addCalls[0].Role != types.TenantRoleOwner {
+		t.Fatalf("expected exactly one Owner AddMember call, got %+v", svc.addCalls)
 	}
 }

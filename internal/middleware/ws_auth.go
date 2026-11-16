@@ -31,6 +31,7 @@ func AttachAuthenticatedUser(
 	c *gin.Context,
 	tenantService interfaces.TenantService,
 	memberService interfaces.TenantMemberService,
+	systemSettings interfaces.SystemSettingService,
 	cfg *config.Config,
 	user *types.User,
 	jwtTenantID uint64,
@@ -43,5 +44,5 @@ func AttachAuthenticatedUser(
 	if jwtTenantID != 0 && strings.TrimSpace(c.GetHeader("X-Tenant-ID")) == "" {
 		c.Request.Header.Set("X-Tenant-ID", strconv.FormatUint(jwtTenantID, 10))
 	}
-	return authenticateJWTUser(c, tenantService, memberService, cfg, user, jwtTenantID)
+	return authenticateJWTUser(c, tenantService, memberService, systemSettings, cfg, user, jwtTenantID)
 }

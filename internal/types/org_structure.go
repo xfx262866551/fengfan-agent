@@ -8,6 +8,13 @@ import (
 // 出处：docs/enterprise/specs/阶段1d-组织架构与知识库授权
 // 公司 = 根租户（tenants.parent_id IS NULL），部门 = 子租户（design D1）。
 
+// 组织架构开关的注册键与 ENV 回退名。单一来源：system_setting.go 的 registry、
+// 服务层 OrgStructureEnabled 与认证中间件共用，避免多处硬编码漂移。
+const (
+	OrgStructureSettingKey = "enterprise.org_structure"
+	OrgStructureEnvName    = "ENTERPRISE_ORG_STRUCTURE"
+)
+
 // DepartmentStatus 取值。部门只有启用/停用两态：不可删除、不可改名（A49③）。
 const (
 	DepartmentStatusActive   = "active"

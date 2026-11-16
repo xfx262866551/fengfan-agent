@@ -14,10 +14,8 @@ import (
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 )
 
-// 组织架构开关与公司根租户初始化的环境变量。
+// 组织架构开关走 types 常量（system_setting.go registry、服务层与中间件共用）。
 const (
-	orgStructureSettingKey = "enterprise.org_structure"
-	orgStructureEnvName    = "ENTERPRISE_ORG_STRUCTURE"
 	// OrgStructureCompanyNameEnv 覆盖公司根租户名称；缺省「公司」。
 	OrgStructureCompanyNameEnv = "WEKNORA_ORG_COMPANY_NAME"
 
@@ -60,10 +58,16 @@ func NewOrgStructureService(
 // IsOrgStructureEnabled reads the enterprise.org_structure switch
 // (registry entry in system_setting.go, default false).
 func (s *orgStructureService) IsOrgStructureEnabled(ctx context.Context) bool {
-	if s == nil || s.settings == nil {
+	return OrgStructureEnabled(ctx, s.settings)
+}
+
+// OrgStructureEnabled 是开关的唯一判定入口。独立成包级函数，供 user.go（注册
+// 流程）与中间件外的服务直接使用，避免它们依赖 OrgStructureService 形成环。
+func OrgStructureEnabled(ctx context.Context, settings interfaces.SystemSettingService) bool {
+	if settings == nil {
 		return false
 	}
-	return s.settings.GetBool(ctx, orgStructureSettingKey, orgStructureEnvName, false)
+	return settings.GetBool(ctx, types.OrgStructureSettingKey, types.OrgStructureEnvName, false)
 }
 
 // requireOrgStructure 403s every org API while the switch is off.
@@ -197,8 +201,15 @@ func (s *orgStructureService) CreateDepartment(ctx context.Context, caller types
 	if utf8.RuneCountInString(name) > departmentNameMaxRunes {
 		return nil, werrors.NewValidationError("部门名称最长 64 个字符")
 	}
+	// 首启 bootstrap（design 3.3）：先 EnsureCompanyRoot 再查权限。这样在
+	// 「根租户不存在 / 根租户无任何成员」的全新部署上，第一个调用者（通常是
+	// 初始 admin）会被授予公司 owner，后续的权限检查才能通过——否则没有任何
+	// 人能成为公司管理者，组织架构永远无法启用。已有成员的根租户不受影响。
 	root, err := s.EnsureCompanyRoot(ctx, caller.UserID)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.requireCompanyAdmin(ctx, caller); err != nil {
 		return nil, err
 	}
 	parentID := root.ID

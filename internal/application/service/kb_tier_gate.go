@@ -92,6 +92,70 @@ func (a *kbAccessGrantAdapter) AllGranted(
 	return true, nil
 }
 
+// orgFreezeGate 阶段 1d（任务59/A52⑤⑥、A60）：停用部门的知识库冻结。
+//
+// 判定完全键在数据上——「子租户且 status=disabled」只会在组织架构开启后出现，
+// 所以不需要再读 enterprise.org_structure 开关：开关关闭时不存在部门，
+// 冻结自然不触发；组织开启过又关闭的部署里，已停用的部门维持冻结
+// （业务状态不因开关翻转而变化）。
+//
+// 例外（A60③）：公司管理者（根租户 owner/admin）仍可读冻结库，用于确认与恢复。
+type orgFreezeGate struct {
+	tenantRepo interfaces.TenantRepository
+	memberSvc  interfaces.TenantMemberService
+}
+
+func newOrgFreezeGate(db *gorm.DB, memberSvc interfaces.TenantMemberService) *orgFreezeGate {
+	if db == nil {
+		return nil
+	}
+	return &orgFreezeGate{tenantRepo: repository.NewTenantRepository(db), memberSvc: memberSvc}
+}
+
+// frozen reports whether the KB's owning tenant is a disabled department.
+// Lookup failures do NOT freeze (keep legacy behaviour on transient errors).
+func (g *orgFreezeGate) frozen(ctx context.Context, kbTenantID uint64) bool {
+	if g == nil || kbTenantID == 0 {
+		return false
+	}
+	tenant, err := g.tenantRepo.GetTenantByID(ctx, kbTenantID)
+	if err != nil || tenant == nil {
+		return false
+	}
+	return tenant.ParentID != nil && tenant.Status == types.DepartmentStatusDisabled
+}
+
+// bypass reports whether the user holds an owner/admin membership in a root
+// tenant (company admin). Same判定口径 as OrgStructureService.IsCompanyAdmin.
+func (g *orgFreezeGate) bypass(ctx context.Context, userID string) bool {
+	if g == nil || g.memberSvc == nil || userID == "" {
+		return false
+	}
+	memberships, err := g.memberSvc.ListByUser(ctx, userID)
+	if err != nil {
+		return false
+	}
+	adminTenantIDs := make([]uint64, 0, len(memberships))
+	for _, m := range memberships {
+		if m.Role == types.TenantRoleOwner || m.Role == types.TenantRoleAdmin {
+			adminTenantIDs = append(adminTenantIDs, m.TenantID)
+		}
+	}
+	if len(adminTenantIDs) == 0 {
+		return false
+	}
+	tenants, err := g.tenantRepo.GetTenantsByIDs(ctx, adminTenantIDs)
+	if err != nil {
+		return false
+	}
+	for _, t := range tenants {
+		if t != nil && t.ParentID == nil {
+			return true
+		}
+	}
+	return false
+}
+
 // WireEnterpriseTierGate 是容器装配入口：构造真实分层门（db 元数据查询 +
 // 协议开关 + 共享判定）并注入 knowledgeBaseService；同时注入审批放行判定
 // （A3：批准后的跨租户读取在检索入口生效）。由 container.Invoke 调用。
@@ -101,6 +165,7 @@ func WireEnterpriseTierGate(
 	db *gorm.DB,
 	kbShareService interfaces.KBShareService,
 	audit interfaces.AuditLogService,
+	memberService interfaces.TenantMemberService,
 ) {
 	if kbShareService == nil {
 		return
@@ -143,10 +208,17 @@ func WireEnterpriseTierGate(
 			logger.Warnf(ctx, "kb grant read audit failed: kb=%s err=%v", kbID, err)
 		}
 	})
+	freeze := newOrgFreezeGate(db, memberService)
 	gates := access.EnterpriseGates{
 		Meta: &tierMetaLookupAdapter{repo: metaRepo},
 		ShareReadable: func(ctx context.Context, kbID string, kbTenantID uint64, required types.OrgMemberRole) (bool, error) {
 			caller := types.CallerFromContext(ctx)
+			// 阶段 1d（任务59/A52⑤⑦）：停用部门的知识库对任何人冻结——
+			// 先于同租户捷径判定，否则原部门成员借 caller.TenantID==kbTenantID
+			// 直通。公司管理者例外（A60③，用于确认与恢复）。
+			if freeze.frozen(ctx, kbTenantID) {
+				return freeze.bypass(ctx, caller.UserID), nil
+			}
 			// 同租户 → 放行（ResolveKB 的 Admin 捷径语义）
 			if caller.TenantID == kbTenantID {
 				return true, nil

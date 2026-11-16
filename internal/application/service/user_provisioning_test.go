@@ -6,6 +6,8 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 type provisioningUserRepo struct {
@@ -209,4 +211,53 @@ func TestBuildLoginMembershipsSynthsWhenMemberServiceMissing(t *testing.T) {
 	if len(got) != 1 || got[0].TenantID != 7 || got[0].TenantName != "Home" {
 		t.Fatalf("fallback memberships = %#v", got)
 	}
+}
+
+// 阶段 1d（任务58/A52，design D7）：组织架构开启时，公开注册不再建独立租户、
+// 不再自动建个人库——新用户为无部门状态（tenantless），登录后只能走加入申请。
+func TestRegisterOrgStructureOnSkipsTenantAndPersonalKB(t *testing.T) {
+	repo := &provisioningUserRepo{}
+	tenantSvc := &provisioningTenantService{}
+	provisioner := &fakePersonalKBProvisioner{}
+	svc := &userService{
+		userRepo:         repo,
+		tenantService:    tenantSvc,
+		personalKB:       provisioner,
+		systemSettingSvc: &orgFlagStub{enabled: true},
+	}
+
+	user, err := svc.Register(context.Background(), &types.RegisterRequest{
+		Username: "newbie",
+		Email:    "newbie@example.com",
+		Password: "supersecret",
+		// 留空 = 默认 create_personal：开启组织架构后应转为 tenantless。
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 0, tenantSvc.createCalls, "org on: registration must not create a workspace")
+	assert.Equal(t, 0, provisioner.calls, "org on: registration must not provision a personal KB")
+	assert.Equal(t, uint64(0), user.TenantID, "department-less user stays tenantless (TenantID=0)")
+	assert.NotNil(t, repo.created)
+}
+
+// 开关关闭时旧行为不变：注册即建租户 + 自动个人库（任务31/A30）。
+func TestRegisterOrgStructureOffKeepsLegacyProvisioning(t *testing.T) {
+	repo := &provisioningUserRepo{}
+	tenantSvc := &provisioningTenantService{}
+	provisioner := &fakePersonalKBProvisioner{}
+	svc := &userService{
+		userRepo:         repo,
+		tenantService:    tenantSvc,
+		personalKB:       provisioner,
+		systemSettingSvc: &orgFlagStub{enabled: false},
+	}
+
+	user, err := svc.Register(context.Background(), &types.RegisterRequest{
+		Username: "legacy",
+		Email:    "legacy@example.com",
+		Password: "supersecret",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 1, tenantSvc.createCalls, "org off: legacy create-personal flow intact")
+	assert.Equal(t, 1, provisioner.calls)
+	assert.Equal(t, uint64(99), user.TenantID)
 }

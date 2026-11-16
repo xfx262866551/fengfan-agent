@@ -42,7 +42,7 @@ func runInternalDispatch(
 	r.Use(Auth(
 		&fakeTenantService{tenant: &types.Tenant{ID: 7}},
 		&dispatchUserService{t: t, users: users},
-		members, nil, cfgWithRBAC(true),
+		members, nil, nil, cfgWithRBAC(true),
 	))
 	r.GET("/api/v1/knowledge/:id", func(c *gin.Context) {
 		caller = types.CallerFromContext(c.Request.Context())

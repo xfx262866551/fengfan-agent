@@ -587,8 +587,10 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		kbShareService interfaces.KBShareService,
 		audit interfaces.AuditLogService,
 		settings interfaces.SystemSettingService,
+		memberService interfaces.TenantMemberService,
 	) {
-		service.WireEnterpriseTierGate(svc, db, kbShareService, audit)
+		// 任务59/A60：第 5 参传入 memberService，供停用部门冻结的公司管理者例外判定。
+		service.WireEnterpriseTierGate(svc, db, kbShareService, audit, memberService)
 		// 任务35/A35：agent 检索范围由权限计算的开关（默认开，可回滚）。
 		service.WireEnterpriseAgentScope(svc, settings)
 		// 任务33/A32：层级写权限判定开关（默认开，关闭回到创建人 OR Admin+）。

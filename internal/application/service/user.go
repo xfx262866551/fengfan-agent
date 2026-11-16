@@ -265,6 +265,20 @@ func (s *userService) Register(ctx context.Context, req *types.RegisterRequest) 
 		return nil, fmt.Errorf("invalid tenant provisioning mode %q", provisioning)
 	}
 
+	// 阶段 1d（任务58/A52，design D7）：组织架构开启时，公开注册不再建独立
+	// 租户、不再自动建个人库——新用户为「无部门」状态，登录后只能走加入申请。
+	//
+	// 与 D7 原文的偏差说明：D7 写的是 users.tenant_id 置为公司根租户占位。
+	// 实测那条路在认证层走不通：resolveTenantRole 的孤儿空间自愈会在「根租户
+	// 恰好无成员」时把首个登录者自动升为 Owner，fail-open（EnableRBAC=false）
+	// 更是直接把无成员用户授成 Admin——两者都违反 A52①（无部门不能有任何
+	// 业务权限）。因此这里复用既有的 tenantless 约定（TenantID=0，与
+	// auth.default_tenant_mode=tenantless 相同）：resolveTargetTenant 对 0 有
+	// 专用分支，业务 API 收到 TENANT_REQUIRED，身份级路由与申请页路由放行。
+	if provisioning == types.TenantProvisioningCreatePersonal && OrgStructureEnabled(ctx, s.systemSettingSvc) {
+		provisioning = types.TenantProvisioningTenantless
+	}
+
 	var createdTenant *types.Tenant
 	if provisioning == types.TenantProvisioningCreatePersonal {
 		// Note: RetrieverEngines is left empty - system will use defaults

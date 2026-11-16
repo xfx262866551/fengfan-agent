@@ -53,6 +53,9 @@ type Handler struct {
 	// handshake (browser WebSocket upgrades cannot send Authorization).
 	userService   interfaces.UserService
 	memberService interfaces.TenantMemberService
+	// systemSettings feeds the org-structure gate inside the shared
+	// authenticateJWTUser path (阶段 1d，任务58/A52)。Nil-safe.
+	systemSettings interfaces.SystemSettingService
 	// terminalService opens PTYs on the sandbox bound to a session. It also
 	// owns first-use provisioning: the WS handshake carries the chat page's
 	// selected agent so the sandbox is created with the same config a
@@ -114,6 +117,7 @@ func NewHandler(
 	memoryService interfaces.MemoryService,
 	userService interfaces.UserService,
 	memberService interfaces.TenantMemberService,
+	systemSettings interfaces.SystemSettingService,
 	terminalService *service.SandboxTerminalService,
 	browserSkill *browserskill.Manager,
 	desktopService *service.SandboxDesktopService,
@@ -150,6 +154,7 @@ func NewHandler(
 		memoryService:         memoryService,
 		userService:           userService,
 		memberService:         memberService,
+		systemSettings:        systemSettings,
 		terminalService:       terminalService,
 		desktopService:        desktopService,
 		desktopTickets:        desktopTickets,

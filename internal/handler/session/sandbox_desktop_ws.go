@@ -189,7 +189,7 @@ func (h *Handler) SandboxDesktopWS(c *gin.Context) {
 		return
 	}
 	if !middleware.AttachAuthenticatedUser(
-		c, h.tenantService, h.memberService, h.config, user, claims.TenantID,
+		c, h.tenantService, h.memberService, h.systemSettings, h.config, user, claims.TenantID,
 	) {
 		return
 	}

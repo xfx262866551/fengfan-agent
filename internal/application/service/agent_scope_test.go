@@ -298,7 +298,7 @@ func TestAgentScopeWithRealTierGateAndApprovedGrant(t *testing.T) {
 		repository.NewEnterpriseTierMetaRepository(db),
 	)
 	kbs := &knowledgeBaseService{repo: repository.NewKnowledgeBaseRepository(db)}
-	WireEnterpriseTierGate(kbs, db, shareSvc, &stubAuditService{})
+	WireEnterpriseTierGate(kbs, db, shareSvc, &stubAuditService{}, nil)
 	WireEnterpriseAgentScope(kbs, &agentScopeSettingStub{value: true})
 
 	svc := &sessionService{knowledgeBaseService: kbs, kbShareService: shareSvc}

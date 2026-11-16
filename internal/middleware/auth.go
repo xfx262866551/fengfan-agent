@@ -102,6 +102,15 @@ func isTenantOptionalAPI(path, method string) bool {
 		return true
 	case path == "/api/v1/tenants" && method == http.MethodPost:
 		return true
+	// 阶段 1d（任务58/A51②③）：无部门用户必须能看部门列表、提交加入申请、
+	// 查看自己的申请——否则死循环。这些路由在服务层仍受 enterprise.org_structure
+	// 与身份校验约束。
+	case path == "/api/v1/tenants/departments" && method == http.MethodGet:
+		return true
+	case path == "/api/v1/tenants/join-requests" && method == http.MethodPost:
+		return true
+	case path == "/api/v1/tenants/join-requests/mine" && method == http.MethodGet:
+		return true
 	case strings.HasPrefix(path, "/api/v1/me/invitations"):
 		return true
 	default:
@@ -134,6 +143,7 @@ func Auth(
 	userService interfaces.UserService,
 	memberService interfaces.TenantMemberService,
 	apiKeyService interfaces.TenantAPIKeyService,
+	systemSettings interfaces.SystemSettingService,
 	cfg *config.Config,
 ) gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -153,7 +163,7 @@ func Auth(
 		// context, which no inbound request can carry, and is re-validated
 		// against the database exactly like a JWT session.
 		if dispatch, ok := types.InternalDispatchFromContext(c.Request.Context()); ok {
-			if authenticateInternalDispatch(c, tenantService, userService, memberService, cfg, dispatch) {
+			if authenticateInternalDispatch(c, tenantService, userService, memberService, systemSettings, cfg, dispatch) {
 				c.Next()
 			}
 			return
@@ -165,7 +175,7 @@ func Auth(
 			bearerPresented = true
 			user, jwtTenantID, err := userService.ValidateToken(c.Request.Context(), token)
 			if err == nil && user != nil {
-				if authenticateJWTUser(c, tenantService, memberService, cfg, user, jwtTenantID) {
+				if authenticateJWTUser(c, tenantService, memberService, systemSettings, cfg, user, jwtTenantID) {
 					c.Next()
 				}
 				return
@@ -207,6 +217,7 @@ func authenticateInternalDispatch(
 	tenantService interfaces.TenantService,
 	userService interfaces.UserService,
 	memberService interfaces.TenantMemberService,
+	systemSettings interfaces.SystemSettingService,
 	cfg *config.Config,
 	dispatch types.InternalDispatch,
 ) bool {
@@ -221,7 +232,7 @@ func authenticateInternalDispatch(
 	c.Request.Header.Del("Authorization")
 	c.Request.Header.Del("X-API-Key")
 	c.Request.Header.Set("X-Tenant-ID", strconv.FormatUint(dispatch.TenantID, 10))
-	return authenticateJWTUser(c, tenantService, memberService, cfg, user, dispatch.TenantID)
+	return authenticateJWTUser(c, tenantService, memberService, systemSettings, cfg, user, dispatch.TenantID)
 }
 
 // bearerToken extracts the Bearer token from the Authorization header.
@@ -242,11 +253,15 @@ func authenticateJWTUser(
 	c *gin.Context,
 	tenantService interfaces.TenantService,
 	memberService interfaces.TenantMemberService,
+	systemSettings interfaces.SystemSettingService,
 	cfg *config.Config,
 	user *types.User,
 	jwtTenantID uint64,
 ) bool {
 	ctx := c.Request.Context()
+	// 阶段 1d（任务58/A52）：组织架构开启时，无部门用户按"无可用空间"拦截
+	// 业务 API，只放行身份级路由与加入申请相关路由（见 isTenantOptionalAPI）。
+	orgEnabled := orgStructureEnabled(ctx, systemSettings)
 
 	targetTenantID, tenant, crossTenantSwitch, ok := resolveTargetTenant(c, tenantService, memberService, cfg, user, jwtTenantID)
 	if !ok {
@@ -284,8 +299,15 @@ func authenticateJWTUser(
 	}
 
 	// 解析当前空间内的角色 (issue #1303)
-	role, ok := resolveTenantRole(ctx, memberService, user, targetTenantID, crossTenantSwitch, cfg)
+	role, ok := resolveTenantRole(ctx, tenantService, memberService, user, targetTenantID, crossTenantSwitch, cfg, orgEnabled)
 	if !ok {
+		// 阶段 1d（任务58/A52）：无部门（退出部门 / 部门成员被移除 / 注册后未加入）
+		// 的用户在角色解析失败时，与 targetTenantID==0 同一待遇：申请页路由放行，
+		// 其余统一拦截。不复用 fail-open，否则退出部门的人立刻拿回 Admin（A52①）。
+		if orgEnabled && isTenantOptionalAPI(c.Request.URL.Path, c.Request.Method) {
+			attachTenantlessUserContext(c, user)
+			return true
+		}
 		// 强制 RBAC 时，缺少 active membership 即拒绝；fail-open 路径已在
 		// resolveTenantRole 内部处理。
 		logger.Warnf(ctx, "User %s has no active membership in tenant %d", user.ID, targetTenantID)
@@ -299,6 +321,25 @@ func authenticateJWTUser(
 	logger.Infof(ctx,
 		"[auth] resolved role=%s for user=%s in tenant=%d (jwt_tenant=%d, header=%q, cross_switch=%v)",
 		role, user.ID, targetTenantID, jwtTenantID, c.GetHeader("X-Tenant-ID"), crossTenantSwitch)
+
+	// 阶段 1d（任务59/A60①、A52①）：部门停用后，其成员等同无部门——业务 API
+	// 统一拦截，申请页路由放行（与 targetTenantID==0 / 角色解析失败同一待遇）。
+	// 公司管理者例外（A60③：仍可查看冻结库；管理者通常挂在根租户下，走到这里
+	// 说明是显式 X-Tenant-ID 切换，放行）。
+	if orgEnabled && isDisabledDepartment(tenant) &&
+		!isCompanyAdminCaller(ctx, memberService, tenantService, user.ID) {
+		logger.Warnf(ctx, "User %s blocked: department %d is disabled", user.ID, targetTenantID)
+		if isTenantOptionalAPI(c.Request.URL.Path, c.Request.Method) {
+			attachTenantlessUserContext(c, user)
+			return true
+		}
+		c.JSON(http.StatusForbidden, gin.H{
+			"error": "Forbidden: department is disabled",
+		})
+		c.Abort()
+		return false
+	}
+
 	applyAuthSession(c, authSession{
 		User:        user,
 		Principal:   types.Principal{Type: types.PrincipalWebUser, ID: user.ID},
@@ -309,6 +350,49 @@ func authenticateJWTUser(
 		AuthSource:  types.AuthSourceWeb,
 	})
 	return true
+}
+
+// isDisabledDepartment reports whether the active tenant is a disabled
+// department (child tenant). 阶段 1d design D8。
+func isDisabledDepartment(tenant *types.Tenant) bool {
+	return tenant != nil && tenant.ParentID != nil && tenant.Status == types.DepartmentStatusDisabled
+}
+
+// isCompanyAdminCaller mirrors OrgStructureService.IsCompanyAdmin's判定口径：
+// owner/admin membership in a root tenant. Middleware-side copy keeps the
+// hot path free of a service dependency; keep both in sync.
+func isCompanyAdminCaller(
+	ctx context.Context,
+	memberService interfaces.TenantMemberService,
+	tenantService interfaces.TenantService,
+	userID string,
+) bool {
+	if userID == "" || memberService == nil || tenantService == nil {
+		return false
+	}
+	memberships, err := memberService.ListByUser(ctx, userID)
+	if err != nil {
+		return false
+	}
+	adminTenantIDs := make([]uint64, 0, len(memberships))
+	for _, m := range memberships {
+		if m.Role == types.TenantRoleOwner || m.Role == types.TenantRoleAdmin {
+			adminTenantIDs = append(adminTenantIDs, m.TenantID)
+		}
+	}
+	if len(adminTenantIDs) == 0 {
+		return false
+	}
+	tenants, err := tenantService.GetTenantsByIDs(ctx, adminTenantIDs)
+	if err != nil {
+		return false
+	}
+	for _, t := range tenants {
+		if t != nil && t.ParentID == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // resolveTargetTenant decides which tenant this request operates in.
@@ -797,13 +881,25 @@ func principalTenantIDFromClaims(claims jwt.MapClaims) uint64 {
 // The boolean second return value reports whether enforcement should reject
 // the request. It is true whenever a usable role was found OR fail-open
 // applies; false only when we want callers to abort with 403.
+// orgStructureEnabled reads the enterprise.org_structure switch live from
+// system_settings (default false). Nil-safe: deployments without the settings
+// service keep the legacy behaviour.
+func orgStructureEnabled(ctx context.Context, settings interfaces.SystemSettingService) bool {
+	if settings == nil {
+		return false
+	}
+	return settings.GetBool(ctx, types.OrgStructureSettingKey, types.OrgStructureEnvName, false)
+}
+
 func resolveTenantRole(
 	ctx context.Context,
+	tenantService interfaces.TenantService,
 	memberService interfaces.TenantMemberService,
 	user *types.User,
 	targetTenantID uint64,
 	crossTenantSwitch bool,
 	cfg *config.Config,
+	orgEnabled bool,
 ) (types.TenantRole, bool) {
 	// 1. 正常成员关系
 	member, err := memberService.GetMembership(ctx, user.ID, targetTenantID)
@@ -843,10 +939,12 @@ func resolveTenantRole(
 	// 3. 孤儿空间自愈：仅当用户登录的是自己的 home tenant、且该空间尚无任何活跃成员时
 	//    允许自动晋升为 Owner。跨空间 switch / JWT 指向他人空间的场景一律不进入此分支，
 	//    防止越权获得他人空间的 Owner 权限。
+	//    阶段 1d（任务58/A52）：组织架构开启时只对根租户（公司）生效——部门是
+	//    公司资产，最后一个成员离开后，前成员不得借登录自愈拿回部门。
 	isHomeTenant := !crossTenantSwitch && targetTenantID == user.TenantID
 	if isHomeTenant {
 		hasAny, anyErr := memberService.HasAnyMembers(ctx, targetTenantID)
-		if anyErr == nil && !hasAny {
+		if anyErr == nil && !hasAny && orphanSelfHealAllowed(ctx, tenantService, targetTenantID, orgEnabled) {
 			if _, e := memberService.AddMember(
 				ctx, user.ID, targetTenantID, types.TenantRoleOwner, nil,
 			); e == nil {
@@ -863,10 +961,12 @@ func resolveTenantRole(
 	}
 
 	// 4. 兜底：根据 EnableRBAC 决定 fail-closed 还是 fail-open
-	if cfg != nil && cfg.Tenant.IsRBACEnforced() {
+	//    阶段 1d（任务58/A52）：组织架构开启时无成员一律 fail-closed——
+	//    无部门 = 无任何业务权限，申请页路由由调用方按 isTenantOptionalAPI 放行。
+	if orgEnabled || (cfg != nil && cfg.Tenant.IsRBACEnforced()) {
 		logger.Warnf(ctx,
-			"[auth] resolveTenantRole step4 fail-closed (EnableRBAC=true): user=%s tenant=%d",
-			user.ID, targetTenantID)
+			"[auth] resolveTenantRole step4 fail-closed (org=%v rbac=%v): user=%s tenant=%d",
+			orgEnabled, cfg == nil || cfg.Tenant.IsRBACEnforced(), user.ID, targetTenantID)
 		return "", false
 	}
 	logger.Warnf(ctx,
@@ -874,4 +974,28 @@ func resolveTenantRole(
 		user.ID, targetTenantID)
 	// fail-open 期间保持现有行为（每个登录用户在自己空间里都是"管理员"）。
 	return types.TenantRoleAdmin, true
+}
+
+// orphanSelfHealAllowed guards step-3 auto-promotion. With the org structure
+// enabled only root tenants (the company) may self-heal; department child
+// tenants are company assets and must never be claimed by a former member.
+func orphanSelfHealAllowed(
+	ctx context.Context, tenantService interfaces.TenantService, tenantID uint64, orgEnabled bool,
+) bool {
+	if !orgEnabled {
+		return true
+	}
+	if tenantService == nil {
+		return false
+	}
+	tenant, err := tenantService.GetTenantByID(ctx, tenantID)
+	if err != nil || tenant == nil {
+		return false
+	}
+	if tenant.ParentID != nil {
+		logger.Infof(ctx,
+			"[auth] skip orphan self-heal for department %d (org structure on)", tenantID)
+		return false
+	}
+	return true
 }
