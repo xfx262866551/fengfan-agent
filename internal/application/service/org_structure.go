@@ -1,0 +1,585 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"os"
+	"strings"
+	"unicode/utf8"
+
+	werrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/logger"
+	apprepo "github.com/Tencent/WeKnora/internal/application/repository"
+	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/types/interfaces"
+)
+
+// 组织架构开关与公司根租户初始化的环境变量。
+const (
+	orgStructureSettingKey = "enterprise.org_structure"
+	orgStructureEnvName    = "ENTERPRISE_ORG_STRUCTURE"
+	// OrgStructureCompanyNameEnv 覆盖公司根租户名称；缺省「公司」。
+	OrgStructureCompanyNameEnv = "WEKNORA_ORG_COMPANY_NAME"
+
+	departmentNameMaxRunes = 64
+	joinReasonMaxRunes     = 512
+)
+
+// orgStructureService implements interfaces.OrgStructureService.
+type orgStructureService struct {
+	tenantRepo  interfaces.TenantRepository
+	tenantSvc   interfaces.TenantService
+	memberSvc   interfaces.TenantMemberService
+	settings    interfaces.SystemSettingService
+	joinRepo    *apprepo.DepartmentJoinRequestRepository
+	personalKB  PersonalKBProvisioner // nil-safe：审批通过后建「我的知识库」
+	userService interfaces.UserService
+}
+
+// NewOrgStructureService wires the org-structure service.
+func NewOrgStructureService(
+	tenantRepo interfaces.TenantRepository,
+	tenantSvc interfaces.TenantService,
+	memberSvc interfaces.TenantMemberService,
+	settings interfaces.SystemSettingService,
+	joinRepo *apprepo.DepartmentJoinRequestRepository,
+	personalKB PersonalKBProvisioner,
+	userService interfaces.UserService,
+) interfaces.OrgStructureService {
+	return &orgStructureService{
+		tenantRepo:  tenantRepo,
+		tenantSvc:   tenantSvc,
+		memberSvc:   memberSvc,
+		settings:    settings,
+		joinRepo:    joinRepo,
+		personalKB:  personalKB,
+		userService: userService,
+	}
+}
+
+// IsOrgStructureEnabled reads the enterprise.org_structure switch
+// (registry entry in system_setting.go, default false).
+func (s *orgStructureService) IsOrgStructureEnabled(ctx context.Context) bool {
+	if s == nil || s.settings == nil {
+		return false
+	}
+	return s.settings.GetBool(ctx, orgStructureSettingKey, orgStructureEnvName, false)
+}
+
+// requireOrgStructure 403s every org API while the switch is off.
+func (s *orgStructureService) requireOrgStructure(ctx context.Context) error {
+	if !s.IsOrgStructureEnabled(ctx) {
+		return werrors.NewForbiddenError("组织架构未开启")
+	}
+	return nil
+}
+
+// IsCompanyAdmin reports whether the user holds an owner/admin membership
+// in the company root tenant (design D2). Roles resolve from the DB on
+// every call, so grants and demotions take effect immediately (A50②).
+func (s *orgStructureService) IsCompanyAdmin(ctx context.Context, userID string) (bool, error) {
+	if userID == "" {
+		return false, nil
+	}
+	memberships, err := s.memberSvc.ListByUser(ctx, userID)
+	if err != nil {
+		return false, err
+	}
+	adminTenantIDs := make([]uint64, 0, len(memberships))
+	for _, m := range memberships {
+		if m.Role == types.TenantRoleOwner || m.Role == types.TenantRoleAdmin {
+			adminTenantIDs = append(adminTenantIDs, m.TenantID)
+		}
+	}
+	if len(adminTenantIDs) == 0 {
+		return false, nil
+	}
+	tenants, err := s.tenantRepo.GetTenantsByIDs(ctx, adminTenantIDs)
+	if err != nil {
+		return false, err
+	}
+	for _, t := range tenants {
+		if t != nil && t.ParentID == nil {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// IsDepartmentManager reports whether the user holds an owner/admin
+// membership in the given department (child) tenant.
+func (s *orgStructureService) IsDepartmentManager(ctx context.Context, userID string, departmentID uint64) (bool, error) {
+	if userID == "" || departmentID == 0 {
+		return false, nil
+	}
+	membership, err := s.memberSvc.GetMembership(ctx, userID, departmentID)
+	if err != nil {
+		return false, err
+	}
+	if membership == nil {
+		return false, nil
+	}
+	// 组合判定：还必须是子租户（部门），根租户的 admin 是公司管理者。
+	dept, err := s.tenantRepo.GetTenantByID(ctx, departmentID)
+	if err != nil {
+		return false, err
+	}
+	return dept.ParentID != nil && (membership.Role == types.TenantRoleOwner || membership.Role == types.TenantRoleAdmin), nil
+}
+
+// EnsureCompanyRoot returns the single company root tenant, creating it when
+// missing (design 3.3 一次性初始化). bootstrapUserID gets owner membership
+// only when the root is newly created or has no members at all — a live root
+// with members is left untouched.
+func (s *orgStructureService) EnsureCompanyRoot(ctx context.Context, bootstrapUserID string) (*types.Tenant, error) {
+	root, err := s.tenantRepo.GetCompanyRootTenant(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if root != nil {
+		// 已有根租户：仅当它没有任何成员时才补一次 bootstrap（首启场景）。
+		if bootstrapUserID != "" {
+			hasMember, memberErr := s.memberSvc.HasAnyMembers(ctx, root.ID)
+			if memberErr == nil && !hasMember {
+				if _, ensureErr := s.memberSvc.EnsureOwner(ctx, bootstrapUserID, root.ID); ensureErr != nil {
+					logger.ErrorWithFields(ctx, ensureErr, map[string]interface{}{"root_tenant_id": root.ID})
+				}
+			}
+		}
+		return root, nil
+	}
+
+	name := strings.TrimSpace(os.Getenv(OrgStructureCompanyNameEnv))
+	if name == "" {
+		name = "公司"
+	}
+	created, err := s.tenantSvc.CreateTenant(ctx, &types.Tenant{Name: name})
+	if err != nil {
+		return nil, err
+	}
+	if bootstrapUserID != "" {
+		if _, err := s.memberSvc.EnsureOwner(ctx, bootstrapUserID, created.ID); err != nil {
+			return nil, err
+		}
+	}
+	logger.Infof(ctx, "Company root tenant initialized: id=%d name=%s", created.ID, created.Name)
+	return created, nil
+}
+
+// requireCompanyAdmin is the shared gate for company-admin-only operations.
+func (s *orgStructureService) requireCompanyAdmin(ctx context.Context, caller types.Caller) error {
+	if caller.UserID == "" {
+		return werrors.NewUnauthorizedError("未登录")
+	}
+	ok, err := s.IsCompanyAdmin(ctx, caller.UserID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return werrors.NewForbiddenError("仅公司管理者可执行此操作")
+	}
+	return nil
+}
+
+// CreateDepartment creates a department sub-tenant under the company root.
+// Company admin only; departments cannot be renamed or deleted later (A49③).
+func (s *orgStructureService) CreateDepartment(ctx context.Context, caller types.Caller, name string) (*types.Tenant, error) {
+	if err := s.requireOrgStructure(ctx); err != nil {
+		return nil, err
+	}
+	if err := s.requireCompanyAdmin(ctx, caller); err != nil {
+		return nil, err
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, werrors.NewValidationError("部门名称不能为空")
+	}
+	if utf8.RuneCountInString(name) > departmentNameMaxRunes {
+		return nil, werrors.NewValidationError("部门名称最长 64 个字符")
+	}
+	root, err := s.EnsureCompanyRoot(ctx, caller.UserID)
+	if err != nil {
+		return nil, err
+	}
+	parentID := root.ID
+	// CreateTenant（service 层）已含三级租户校验：root 本身是根租户，必过。
+	return s.tenantSvc.CreateTenant(ctx, &types.Tenant{Name: name, ParentID: &parentID})
+}
+
+// ListDepartments returns every department (child tenant) of the company
+// with active member counts. Readable by any authenticated user so the
+// join-request page can list departments (A51②).
+func (s *orgStructureService) ListDepartments(ctx context.Context) ([]*types.DepartmentSummary, error) {
+	if err := s.requireOrgStructure(ctx); err != nil {
+		return nil, err
+	}
+	root, err := s.EnsureCompanyRoot(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	departments, err := s.tenantRepo.ListChildTenants(ctx, root.ID)
+	if err != nil {
+		return nil, err
+	}
+	summaries := make([]*types.DepartmentSummary, 0, len(departments))
+	for _, dept := range departments {
+		members, err := s.memberSvc.ListByTenant(ctx, dept.ID)
+		if err != nil {
+			return nil, err
+		}
+		summaries = append(summaries, &types.DepartmentSummary{
+			ID:          dept.ID,
+			Name:        dept.Name,
+			ParentID:    dept.ParentID,
+			Status:      dept.Status,
+			MemberCount: int64(len(members)),
+			CreatedAt:   dept.CreatedAt,
+		})
+	}
+	return summaries, nil
+}
+
+// GetDepartmentByID returns the department tenant; an error when the id is
+// not a department (missing, root, or soft-deleted).
+func (s *orgStructureService) GetDepartmentByID(ctx context.Context, departmentID uint64) (*types.Tenant, error) {
+	dept, err := s.tenantRepo.GetTenantByID(ctx, departmentID)
+	if err != nil {
+		return nil, werrors.NewNotFoundError("部门不存在")
+	}
+	if dept.ParentID == nil {
+		return nil, werrors.NewValidationError("该工作区不是部门")
+	}
+	return dept, nil
+}
+
+// SetDepartmentStatus enables/disables a department. Company admin only.
+// Cannot target the company root; KB freezing semantics land in task 59.
+func (s *orgStructureService) SetDepartmentStatus(
+	ctx context.Context, caller types.Caller, departmentID uint64, status string,
+) (*types.Tenant, error) {
+	if err := s.requireOrgStructure(ctx); err != nil {
+		return nil, err
+	}
+	if err := s.requireCompanyAdmin(ctx, caller); err != nil {
+		return nil, err
+	}
+	if status != types.DepartmentStatusActive && status != types.DepartmentStatusDisabled {
+		return nil, werrors.NewValidationError("status 只能为 active 或 disabled")
+	}
+	if _, err := s.GetDepartmentByID(ctx, departmentID); err != nil {
+		return nil, err
+	}
+	if err := s.tenantRepo.SetTenantStatus(ctx, departmentID, status); err != nil {
+		return nil, err
+	}
+	logger.Infof(ctx, "Department status changed: dept=%d status=%s by user=%s", departmentID, status, caller.UserID)
+	return s.tenantRepo.GetTenantByID(ctx, departmentID)
+}
+
+// SetDepartmentManager grants the user an owner/admin membership in the
+// department (A50①). Existing member of the department → role updated;
+// otherwise a new membership row is added, so a user may be a member of one
+// department and a manager of another (A50③). Effective immediately (A50②).
+func (s *orgStructureService) SetDepartmentManager(
+	ctx context.Context, caller types.Caller, departmentID uint64, userID string,
+) (*types.DepartmentManagerInfo, error) {
+	if err := s.requireOrgStructure(ctx); err != nil {
+		return nil, err
+	}
+	if err := s.requireCompanyAdmin(ctx, caller); err != nil {
+		return nil, err
+	}
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return nil, werrors.NewValidationError("用户 ID 不能为空")
+	}
+	if s.userService != nil {
+		user, err := s.userService.GetUserByID(ctx, userID)
+		if err != nil || user == nil {
+			return nil, werrors.NewValidationError("用户不存在")
+		}
+	}
+	if _, err := s.GetDepartmentByID(ctx, departmentID); err != nil {
+		return nil, err
+	}
+
+	invitedBy := caller.UserID
+	existing, err := s.memberSvc.GetMembership(ctx, userID, departmentID)
+	if err != nil {
+		return nil, err
+	}
+	if existing != nil {
+		// 已是本部门成员：原地升为 admin（不动 last-owner 不变量，
+		// 贡献者/查看者不存在该约束）。
+		if err := s.memberSvc.UpdateRole(ctx, userID, departmentID, types.TenantRoleAdmin); err != nil {
+			return nil, err
+		}
+	} else {
+		if _, err := s.memberSvc.AddMember(ctx, userID, departmentID, types.TenantRoleAdmin, &invitedBy); err != nil {
+			return nil, err
+		}
+	}
+	logger.Infof(ctx, "Department manager set: dept=%d user=%s by=%s", departmentID, userID, caller.UserID)
+	return s.managerInfo(ctx, userID, departmentID)
+}
+
+// UnsetDepartmentManager demotes the user's admin/owner membership in the
+// department back to contributor. Removing the membership entirely (for
+// cross-department managers) stays with the existing
+// DELETE /tenants/:id/members/:user_id endpoint, which already enforces the
+// last-owner invariant.
+func (s *orgStructureService) UnsetDepartmentManager(
+	ctx context.Context, caller types.Caller, departmentID uint64, userID string,
+) error {
+	if err := s.requireOrgStructure(ctx); err != nil {
+		return err
+	}
+	if err := s.requireCompanyAdmin(ctx, caller); err != nil {
+		return err
+	}
+	userID = strings.TrimSpace(userID)
+	if _, err := s.GetDepartmentByID(ctx, departmentID); err != nil {
+		return err
+	}
+	membership, err := s.memberSvc.GetMembership(ctx, userID, departmentID)
+	if err != nil {
+		return err
+	}
+	if membership == nil {
+		return werrors.NewNotFoundError("该用户不是此部门成员")
+	}
+	if membership.Role != types.TenantRoleAdmin && membership.Role != types.TenantRoleOwner {
+		return werrors.NewValidationError("该用户不是部门管理者")
+	}
+	if err := s.memberSvc.UpdateRole(ctx, userID, departmentID, types.TenantRoleContributor); err != nil {
+		return err
+	}
+	logger.Infof(ctx, "Department manager unset: dept=%d user=%s by=%s", departmentID, userID, caller.UserID)
+	return nil
+}
+
+// ListDepartmentManagers lists the department's owner/admin members.
+func (s *orgStructureService) ListDepartmentManagers(
+	ctx context.Context, caller types.Caller, departmentID uint64,
+) ([]*types.DepartmentManagerInfo, error) {
+	if err := s.requireOrgStructure(ctx); err != nil {
+		return nil, err
+	}
+	// 公司管理者或本部门管理者可读（普通员工无权窥探管理名单）。
+	isCompanyAdmin, err := s.IsCompanyAdmin(ctx, caller.UserID)
+	if err != nil {
+		return nil, err
+	}
+	if !isCompanyAdmin {
+		isManager, err := s.IsDepartmentManager(ctx, caller.UserID, departmentID)
+		if err != nil {
+			return nil, err
+		}
+		if !isManager {
+			return nil, werrors.NewForbiddenError("仅公司或本部门管理者可查看")
+		}
+	}
+	if _, err := s.GetDepartmentByID(ctx, departmentID); err != nil {
+		return nil, err
+	}
+	members, err := s.memberSvc.ListByTenant(ctx, departmentID)
+	if err != nil {
+		return nil, err
+	}
+	managers := make([]*types.DepartmentManagerInfo, 0, len(members))
+	for _, m := range members {
+		if m.Role == types.TenantRoleAdmin || m.Role == types.TenantRoleOwner {
+			info, err := s.managerInfo(ctx, m.UserID, departmentID)
+			if err != nil {
+				return nil, err
+			}
+			managers = append(managers, info)
+		}
+	}
+	return managers, nil
+}
+
+// managerInfo enriches a membership row with display fields, best-effort:
+// a missing user record degrades to an ID-only row instead of failing the
+// whole list (dangling memberships must stay visible for cleanup).
+func (s *orgStructureService) managerInfo(ctx context.Context, userID string, departmentID uint64) (*types.DepartmentManagerInfo, error) {
+	info := &types.DepartmentManagerInfo{
+		UserID:       userID,
+		DepartmentID: departmentID,
+	}
+	if s.userService != nil {
+		if user, err := s.userService.GetUserByID(ctx, userID); err == nil && user != nil {
+			info.Username = user.Username
+			info.Email = user.Email
+		}
+	}
+	return info, nil
+}
+
+// CreateJoinRequest submits a department join request. Only users without
+// any department membership may apply (一人一部门；A51②). The unique partial
+// index from migration 000154 additionally blocks duplicate pending
+// requests for the same (user, department).
+func (s *orgStructureService) CreateJoinRequest(
+	ctx context.Context, caller types.Caller, departmentID uint64, reason string,
+) (*types.DepartmentJoinRequest, error) {
+	if err := s.requireOrgStructure(ctx); err != nil {
+		return nil, err
+	}
+	if caller.UserID == "" {
+		return nil, werrors.NewUnauthorizedError("未登录")
+	}
+	if _, err := s.GetDepartmentByID(ctx, departmentID); err != nil {
+		return nil, err
+	}
+	dept, _ := s.tenantRepo.GetTenantByID(ctx, departmentID)
+	if dept.Status != types.DepartmentStatusActive {
+		return nil, werrors.NewValidationError("该部门已停用，暂停接受加入申请")
+	}
+	// 一人一部门：已属于任何部门（含被停用部门的成员？成员资格仍在）→ 拒绝。
+	memberships, err := s.memberSvc.ListByUser(ctx, caller.UserID)
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range memberships {
+		tenant, err := s.tenantRepo.GetTenantByID(ctx, m.TenantID)
+		if err != nil {
+			continue // 租户已删的悬空成员资格不阻塞申请
+		}
+		if tenant.ParentID != nil {
+			return nil, werrors.NewConflictError("你已属于某个部门，不能重复申请")
+		}
+	}
+	reason = strings.TrimSpace(reason)
+	if utf8.RuneCountInString(reason) > joinReasonMaxRunes {
+		return nil, werrors.NewValidationError("申请理由最长 512 个字符")
+	}
+	// 同部门已有 pending：给友好报错而不是等唯一索引报错。
+	existing, err := s.joinRepo.ListByUser(ctx, caller.UserID)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range existing {
+		if r.DeptTenantID == departmentID && r.Status == types.DepartmentJoinStatusPending {
+			return nil, werrors.NewConflictError("已提交过申请，等待审批中")
+		}
+	}
+	req := &types.DepartmentJoinRequest{
+		UserID:       caller.UserID,
+		DeptTenantID: departmentID,
+		Reason:       reason,
+	}
+	if err := s.joinRepo.Create(ctx, req); err != nil {
+		return nil, err
+	}
+	logger.Infof(ctx, "Join request created: user=%s dept=%d id=%s", caller.UserID, departmentID, req.ID)
+	return req, nil
+}
+
+// ListMyJoinRequests returns the caller's own join requests, newest first.
+func (s *orgStructureService) ListMyJoinRequests(ctx context.Context, userID string) ([]*types.DepartmentJoinRequest, error) {
+	if err := s.requireOrgStructure(ctx); err != nil {
+		return nil, err
+	}
+	return s.joinRepo.ListByUser(ctx, userID)
+}
+
+// ListPendingJoinRequests returns pending requests across the company's
+// departments. Company admin only (A51③).
+func (s *orgStructureService) ListPendingJoinRequests(
+	ctx context.Context, caller types.Caller,
+) ([]*types.DepartmentJoinRequest, error) {
+	if err := s.requireOrgStructure(ctx); err != nil {
+		return nil, err
+	}
+	if err := s.requireCompanyAdmin(ctx, caller); err != nil {
+		return nil, err
+	}
+	root, err := s.EnsureCompanyRoot(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	departments, err := s.tenantRepo.ListChildTenants(ctx, root.ID)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]uint64, 0, len(departments))
+	for _, d := range departments {
+		ids = append(ids, d.ID)
+	}
+	return s.joinRepo.ListPendingByDepartments(ctx, ids)
+}
+
+// ReviewJoinRequest approves or rejects a pending request (A51③④⑤).
+// Approval adds the user as a department contributor and provisions their
+// personal KB in the department tenant (design D3). Rejection keeps the
+// user department-less and allows re-applying.
+func (s *orgStructureService) ReviewJoinRequest(
+	ctx context.Context, caller types.Caller, requestID string, approve bool,
+) (*types.DepartmentJoinRequest, error) {
+	if err := s.requireOrgStructure(ctx); err != nil {
+		return nil, err
+	}
+	if err := s.requireCompanyAdmin(ctx, caller); err != nil {
+		return nil, err
+	}
+	req, err := s.joinRepo.GetByID(ctx, requestID)
+	if err != nil {
+		if errors.Is(err, apprepo.ErrDepartmentJoinRequestNotFound) {
+			return nil, werrors.NewNotFoundError("申请不存在")
+		}
+		return nil, err
+	}
+	if req.Status != types.DepartmentJoinStatusPending {
+		return nil, werrors.NewConflictError("该申请已处理过")
+	}
+
+	if !approve {
+		if err := s.joinRepo.SetReviewed(ctx, req.ID, types.DepartmentJoinStatusRejected, caller.UserID); err != nil {
+			return nil, err
+		}
+		logger.Infof(ctx, "Join request rejected: id=%s by=%s", req.ID, caller.UserID)
+		return s.joinRepo.GetByID(ctx, req.ID)
+	}
+
+	// 批准前置：部门必须仍启用；申请人在等待期间不得已加入其他部门。
+	dept, err := s.tenantRepo.GetTenantByID(ctx, req.DeptTenantID)
+	if err != nil {
+		return nil, werrors.NewNotFoundError("部门不存在")
+	}
+	if dept.Status != types.DepartmentStatusActive {
+		return nil, werrors.NewConflictError("部门已停用，无法批准；可先恢复部门再审批")
+	}
+	otherMemberships, err := s.memberSvc.ListByUser(ctx, req.UserID)
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range otherMemberships {
+		tenant, err := s.tenantRepo.GetTenantByID(ctx, m.TenantID)
+		if err != nil {
+			continue
+		}
+		if tenant.ParentID != nil {
+			return nil, werrors.NewConflictError("申请人已加入其他部门，无法重复批准")
+		}
+	}
+
+	invitedBy := caller.UserID
+	if _, err := s.memberSvc.AddMember(ctx, req.UserID, req.DeptTenantID, types.TenantRoleContributor, &invitedBy); err != nil {
+		return nil, err
+	}
+	// 自动建个人库（design D3：个人库落在部门租户内）。幂等：已有则跳过。
+	if s.personalKB != nil {
+		if err := s.personalKB.EnsureDefaultPersonalKB(ctx, req.UserID, dept); err != nil {
+			logger.ErrorWithFields(ctx, err, map[string]interface{}{
+				"user_id": req.UserID, "dept_tenant_id": req.DeptTenantID,
+			})
+			// 不回滚成员资格：入库失败可由管理员手动补建，审批结果保留。
+		}
+	}
+	if err := s.joinRepo.SetReviewed(ctx, req.ID, types.DepartmentJoinStatusApproved, caller.UserID); err != nil {
+		return nil, err
+	}
+	logger.Infof(ctx, "Join request approved: id=%s user=%s dept=%d by=%s", req.ID, req.UserID, req.DeptTenantID, caller.UserID)
+	return s.joinRepo.GetByID(ctx, req.ID)
+}

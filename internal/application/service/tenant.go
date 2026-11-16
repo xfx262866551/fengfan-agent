@@ -259,6 +259,11 @@ func (
 	if _, err := s.GetTenantByID(ctx, id); err != nil {
 		return nil, err
 	}
+	// 阶段 1d（A49③）：部门 = 子租户，不可改名（只能停用）。改名的唯一入口
+	// 是这里，所以在服务层统一拦截；部门管理页不提供改名入口。
+	if tenant, err := s.repo.GetTenantByID(ctx, id); err == nil && tenant != nil && tenant.ParentID != nil {
+		return nil, werrors.NewForbiddenError("部门不可改名，只能停用")
+	}
 	if err := s.repo.UpdateTenantProfile(ctx, id, name, description); err != nil {
 		return nil, err
 	}
@@ -288,7 +293,13 @@ func (s *tenantService) DeleteTenant(ctx context.Context, id uint64) error {
 			return err
 		}
 	} else {
-		logger.Infof(ctx, "Deleting tenant, ID: %d, name: %s", id, tenant.Name)
+	logger.Infof(ctx, "Deleting tenant, ID: %d, name: %s", id, tenant.Name)
+	}
+
+	// 阶段 1d（A49③）：部门 = 子租户，不可删除，只能停用（A52⑤ 停用冻结）。
+	// 公司根租户与历史独立工作区仍走原删除路径。
+	if tenant != nil && tenant.ParentID != nil {
+		return werrors.NewForbiddenError("部门不可删除，只能停用")
 	}
 
 	err = s.repo.DeleteTenant(ctx, id)

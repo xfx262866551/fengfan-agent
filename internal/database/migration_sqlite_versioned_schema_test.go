@@ -60,6 +60,9 @@ var versionedSQLiteTables = []string{
 	"message_feedback",
 	// 000060 personal storage quota (versioned 000152)
 	"user_storage_quotas",
+	// 000062 org structure (versioned 000154, 任务54)
+	"kb_access_grants",
+	"department_join_requests",
 }
 
 // versionedSQLiteColumns maps each existing table to the columns that the
@@ -70,7 +73,7 @@ var versionedSQLiteColumns = map[string][]string{
 	"model_catalog_configs": {"version", "overlay", "history", "updated_by", "updated_at"}, // 000031
 	"memory_subjects":       {"extraction_state"},                                          // 000094
 	"memory_items":          {"replaces_id"},                                               // 000094
-	"tenants":               {"api_principal_config"},                                      // 000064
+	"tenants":               {"api_principal_config", "parent_id"},                         // 000064, versioned 000149
 	"users":                 {"is_system_admin"},                                           // 000053
 	"knowledges":            {"pending_subtasks_count", "profile"},                         // 000056, 000101
 	"knowledge_bases": {"profile_config", "generated_profile", "hierarchy", "data_level", "storage_quota"}, // 000101, 000137, 000061
@@ -101,7 +104,7 @@ var versionedSQLiteColumns = map[string][]string{
 	}, // 000028
 }
 
-const expectedSQLiteMigrationVersion = 61
+const expectedSQLiteMigrationVersion = 62
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)

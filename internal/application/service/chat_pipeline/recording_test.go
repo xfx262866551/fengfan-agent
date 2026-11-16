@@ -10,11 +10,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// fakeRecorder captures metering / no-answer calls from the pipeline.
+// fakeRecorder captures metering / no-answer / audit calls from the pipeline.
 type fakeRecorder struct {
-	mu       sync.Mutex
-	usages   []*types.LLMUsage
-	noAnswer []noAnswerCall
+	mu             sync.Mutex
+	usages         []*types.LLMUsage
+	noAnswer       []noAnswerCall
+	qaAudits       []QAAuditEvent
+	retrievalAudits []RetrievalAuditEvent
 }
 
 type noAnswerCall struct {
@@ -38,6 +40,22 @@ func (r *fakeRecorder) RecordNoAnswer(
 		tenantID: tenantID, userID: userID, question: question,
 		sessionID: sessionID, channel: channel, reason: reason,
 	})
+}
+
+// RecordQAAudit satisfies RecordingPort since 任务20/A10 added the QA-audit
+// event to the port; the fake only needs to accept and store it.
+func (r *fakeRecorder) RecordQAAudit(_ context.Context, event QAAuditEvent) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.qaAudits = append(r.qaAudits, event)
+}
+
+// RecordRetrievalAudit satisfies RecordingPort alongside RecordQAAudit;
+// retrieval audits fire per retrieval, not once per turn.
+func (r *fakeRecorder) RecordRetrievalAudit(_ context.Context, event RetrievalAuditEvent) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.retrievalAudits = append(r.retrievalAudits, event)
 }
 
 func (r *fakeRecorder) snapshot() ([]*types.LLMUsage, []noAnswerCall) {

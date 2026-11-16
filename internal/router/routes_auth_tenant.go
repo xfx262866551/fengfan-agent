@@ -46,6 +46,7 @@ func RegisterTenantRoutes(
 	memberHandler *handler.TenantMemberHandler,
 	invitationHandler *handler.TenantInvitationHandler,
 	auditLogHandler *handler.AuditLogHandler,
+	orgHandler *handler.OrgStructureHandler,
 	g *rbacGuards,
 ) {
 	// Cross-tenant superuser endpoints — promoted from handler if-blocks
@@ -86,6 +87,25 @@ func RegisterTenantRoutes(
 		// call it, and scoped keys need manage_tenant_settings.
 		g.apiKeyRoute(tenantRoutes, http.MethodGet, "/kv/:key", apiKeyManageTenantSettings(apiKeyFullAccess()), g.Viewer(), handler.GetTenantKV)
 		g.apiKeyRoute(tenantRoutes, http.MethodPut, "/kv/:key", apiKeyManageTenantSettings(apiKeyFullAccess()), g.Admin(), handler.UpdateTenantKV)
+
+		// 组织架构（阶段 1d）：部门与加入申请。部门是「公司级」资源——
+		// company-admin 判定要连表查 tenant_members × tenants.parent_id，
+		// 路由层角色守卫表达不了，所以只挂 Viewer() 认证下限，真正的 403
+		// 由 OrgStructureService.requireCompanyAdmin 落地（A50④）。
+		// 开关 enterprise.org_structure（默认 false）关闭时所有端点 403。
+		if orgHandler != nil {
+			tenantRoutes.GET("/departments", g.Viewer(), orgHandler.ListDepartments)
+			tenantRoutes.POST("/departments", g.Viewer(), orgHandler.CreateDepartment)
+			tenantRoutes.PUT("/departments/:id/status", g.Viewer(), orgHandler.SetDepartmentStatus)
+			tenantRoutes.GET("/departments/:id/managers", g.Viewer(), orgHandler.ListDepartmentManagers)
+			tenantRoutes.POST("/departments/:id/managers", g.Viewer(), orgHandler.SetDepartmentManager)
+			tenantRoutes.DELETE("/departments/:id/managers/:user_id", g.Viewer(), orgHandler.UnsetDepartmentManager)
+			// 加入申请：任何登录用户可提交/查看自己的；列表与审批在公司管理者。
+			tenantRoutes.POST("/join-requests", g.Viewer(), orgHandler.CreateJoinRequest)
+			tenantRoutes.GET("/join-requests/mine", g.Viewer(), orgHandler.ListMyJoinRequests)
+			tenantRoutes.GET("/join-requests", g.Viewer(), orgHandler.ListPendingJoinRequests)
+			tenantRoutes.POST("/join-requests/:id/review", g.Viewer(), orgHandler.ReviewJoinRequest)
+		}
 
 		// Per-tenant endpoints share PathTenantMatch at the group level.
 		// Most /tenants/:id/* endpoints stay undeclared for API keys by

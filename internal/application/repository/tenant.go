@@ -64,6 +64,44 @@ func (r *tenantRepository) GetTenantsByIDs(ctx context.Context, ids []uint64) (m
 	return out, nil
 }
 
+// GetCompanyRootTenant returns the single company root tenant (parent_id
+// IS NULL, not soft-deleted), or (nil, nil) when none exists. Migration
+// 000154's unique index guarantees at most one live root.
+func (r *tenantRepository) GetCompanyRootTenant(ctx context.Context) (*types.Tenant, error) {
+	var tenant types.Tenant
+	err := r.db.WithContext(ctx).
+		Where("parent_id IS NULL").
+		Order("id ASC").
+		First(&tenant).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &tenant, nil
+}
+
+// ListChildTenants returns the non-deleted tenants whose parent_id equals
+// parentID, ordered by id. Departments are child tenants (阶段 1d D1).
+func (r *tenantRepository) ListChildTenants(ctx context.Context, parentID uint64) ([]*types.Tenant, error) {
+	var tenants []*types.Tenant
+	if err := r.db.WithContext(ctx).
+		Where("parent_id = ?", parentID).
+		Order("id ASC").
+		Find(&tenants).Error; err != nil {
+		return nil, err
+	}
+	return tenants, nil
+}
+
+// SetTenantStatus flips tenants.status without touching other fields.
+func (r *tenantRepository) SetTenantStatus(ctx context.Context, id uint64, status string) error {
+	return r.db.WithContext(ctx).Model(&types.Tenant{}).
+		Where("id = ?", id).
+		Update("status", status).Error
+}
+
 // ListTenants lists all tenants
 func (r *tenantRepository) ListTenants(ctx context.Context) ([]*types.Tenant, error) {
 	var tenants []*types.Tenant

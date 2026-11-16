@@ -53,6 +53,16 @@ type TenantRepository interface {
 	GetTenantByID(ctx context.Context, id uint64) (*types.Tenant, error)
 	// GetTenantsByIDs batches GetTenantByID; see TenantService.GetTenantsByIDs.
 	GetTenantsByIDs(ctx context.Context, ids []uint64) (map[uint64]*types.Tenant, error)
+	// GetCompanyRootTenant returns the single company root tenant
+	// (parent_id IS NULL, not soft-deleted), or (nil, nil) when none exists.
+	// The unique index from migration 000154 guarantees at most one live root.
+	GetCompanyRootTenant(ctx context.Context) (*types.Tenant, error)
+	// ListChildTenants returns the non-deleted tenants whose parent_id equals
+	// parentID, ordered by id. Departments are child tenants (阶段 1d D1).
+	ListChildTenants(ctx context.Context, parentID uint64) ([]*types.Tenant, error)
+	// SetTenantStatus flips tenants.status without touching other fields.
+	// Used by the department enable/disable flow (A49③).
+	SetTenantStatus(ctx context.Context, id uint64, status string) error
 	// ListTenants lists all tenants
 	ListTenants(ctx context.Context) ([]*types.Tenant, error)
 	// SearchTenants searches tenants with pagination and filters

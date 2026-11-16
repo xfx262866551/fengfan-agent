@@ -1,0 +1,394 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/Tencent/WeKnora/internal/application/repository"
+	werrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"github.com/stretchr/testify/require"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
+)
+
+// 任务55/56/57（A49③、A50、A51）：组织架构服务层测试。
+// 底层数据模型（单一根租户索引、三级租户拦截）见 database / tenant_hierarchy 测试。
+
+// orgFlagStub 只覆写 GetBool：组织开关。
+type orgFlagStub struct {
+	interfaces.SystemSettingService // embedded nil，仅覆盖用到的方法
+	enabled                         bool
+}
+
+func (s *orgFlagStub) GetBool(_ context.Context, key, _ string, _ bool) bool {
+	return s.enabled && key == "enterprise.org_structure"
+}
+
+// orgUserStub 只覆写 GetUserByID。
+type orgUserStub struct {
+	interfaces.UserService
+	users map[string]*types.User
+}
+
+func (s *orgUserStub) GetUserByID(_ context.Context, id string) (*types.User, error) {
+	if u, ok := s.users[id]; ok {
+		return u, nil
+	}
+	return nil, errors.New("user not found")
+}
+
+// orgPersonalKBStub 记录自动建个人库的调用（任务57 批准后触发）。
+type orgPersonalKBStub struct {
+	calls []personalKBProvisionCall
+}
+
+type personalKBProvisionCall struct {
+	userID   string
+	tenantID uint64
+}
+
+func (s *orgPersonalKBStub) EnsureDefaultPersonalKB(_ context.Context, userID string, tenant *types.Tenant) error {
+	s.calls = append(s.calls, personalKBProvisionCall{userID: userID, tenantID: tenant.ID})
+	return nil
+}
+
+func newOrgHarness(t *testing.T, enabled bool) (interfaces.OrgStructureService, *orgPersonalKBStub, *gorm.DB) {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: gormlogger.Discard})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&types.Tenant{}, &types.TenantMember{}, &types.User{}, &types.DepartmentJoinRequest{}))
+
+	companyRoot := uint64(1)
+	for _, tenant := range []*types.Tenant{
+		{ID: 1, Name: "公司"},
+		{ID: 2, Name: "研发部", ParentID: &companyRoot},
+	} {
+		require.NoError(t, db.Create(tenant).Error)
+	}
+	now := time.Now()
+	for _, member := range []*types.TenantMember{
+		{UserID: "admin", TenantID: 1, Role: types.TenantRoleOwner, Status: types.TenantMemberStatusActive, JoinedAt: now},
+		{UserID: "emp", TenantID: 2, Role: types.TenantRoleContributor, Status: types.TenantMemberStatusActive, JoinedAt: now},
+	} {
+		require.NoError(t, db.Create(member).Error)
+	}
+	for _, user := range []*types.User{
+		{ID: "admin", Username: "管理员", Email: "admin@fengfan.local", TenantID: 1},
+		{ID: "emp", Username: "员工", Email: "emp@fengfan.local", TenantID: 2},
+		{ID: "newbie", Username: "新人", Email: "newbie@fengfan.local", TenantID: 1},
+	} {
+		require.NoError(t, db.Create(user).Error)
+	}
+
+	tenantRepo := repository.NewTenantRepository(db)
+	kbStub := &orgPersonalKBStub{}
+	svc := NewOrgStructureService(
+		tenantRepo,
+		NewTenantService(tenantRepo, nil, nil),
+		NewTenantMemberService(repository.NewTenantMemberRepository(db), nil, nil, nil),
+		&orgFlagStub{enabled: enabled},
+		repository.NewDepartmentJoinRequestRepository(db),
+		kbStub,
+		&orgUserStub{users: map[string]*types.User{
+			"admin": {ID: "admin", Username: "管理员", Email: "admin@fengfan.local"},
+			"emp":   {ID: "emp", Username: "员工", Email: "emp@fengfan.local"},
+			"newbie": {ID: "newbie", Username: "新人", Email: "newbie@fengfan.local"},
+		}},
+	)
+	return svc, kbStub, db
+}
+
+func orgAdminCaller() types.Caller {
+	return types.Caller{TenantID: 1, UserID: "admin", Role: types.TenantRoleOwner}
+}
+
+func orgEmployeeCaller() types.Caller {
+	return types.Caller{TenantID: 2, UserID: "emp", Role: types.TenantRoleContributor}
+}
+
+func requireForbidden(t *testing.T, err error) {
+	t.Helper()
+	require.Error(t, err)
+	var appErr *werrors.AppError
+	require.ErrorAs(t, err, &appErr)
+	require.Equal(t, 403, appErr.HTTPCode, "expected 403 Forbidden, got %v", err)
+}
+
+// ---------- 任务55（A49③）：开关门 + 权限门 + 不可改名/删除 ----------
+
+func TestOrgStructureDisabledGatesEverything(t *testing.T) {
+	svc, _, _ := newOrgHarness(t, false)
+	ctx := context.Background()
+
+	// 开关关闭（默认）：所有组织 API 一律 403，回到旧流程。
+	_, err := svc.CreateDepartment(ctx, orgAdminCaller(), "市场部")
+	requireForbidden(t, err)
+	_, err = svc.ListDepartments(ctx)
+	requireForbidden(t, err)
+	_, err = svc.SetDepartmentStatus(ctx, orgAdminCaller(), 2, types.DepartmentStatusDisabled)
+	requireForbidden(t, err)
+	_, err = svc.CreateJoinRequest(ctx, types.Caller{UserID: "newbie"}, 2, "")
+	requireForbidden(t, err)
+	_, err = svc.SetDepartmentManager(ctx, orgAdminCaller(), 2, "newbie")
+	requireForbidden(t, err)
+}
+
+func TestCreateDepartmentPermissionAndParenting(t *testing.T) {
+	svc, _, _ := newOrgHarness(t, true)
+	ctx := context.Background()
+
+	// 负对照（A49③）：普通员工建部门 → 403。
+	_, err := svc.CreateDepartment(ctx, orgEmployeeCaller(), "偷偷建的部门")
+	require.Error(t, err, "only company admins may create departments")
+
+	// 正对照：公司管理员建部门，parent_id 指向公司根租户。
+	dept, err := svc.CreateDepartment(ctx, orgAdminCaller(), "市场部")
+	require.NoError(t, err)
+	require.NotNil(t, dept.ParentID)
+	require.Equal(t, uint64(1), *dept.ParentID)
+	require.Equal(t, types.DepartmentStatusActive, dept.Status)
+}
+
+func TestEnsureCompanyRootBootstrap(t *testing.T) {
+	svc, _, db := newOrgHarness(t, true)
+	ctx := context.Background()
+
+	// 场景：库里没有根租户（全新部署）。首启初始化：建根 + 授予发起者 owner。
+	require.NoError(t, db.Where("id = ?", 1).Delete(&types.Tenant{}).Error)
+	require.NoError(t, db.Where("tenant_id = ?", 1).Delete(&types.TenantMember{}).Error)
+
+	root, err := svc.EnsureCompanyRoot(ctx, "admin")
+	require.NoError(t, err)
+	require.Nil(t, root.ParentID)
+	membership, err := svc.IsCompanyAdmin(ctx, "admin")
+	require.NoError(t, err)
+	require.True(t, membership, "bootstrap user must become company admin")
+
+	// 幂等：再次调用返回同一根租户，不重复建。
+	again, err := svc.EnsureCompanyRoot(ctx, "emp")
+	require.NoError(t, err)
+	require.Equal(t, root.ID, again.ID)
+	// emp 不是超管也不是成员，不能借第二次调用混进来。
+	ok, err := svc.IsCompanyAdmin(ctx, "emp")
+	require.NoError(t, err)
+	require.False(t, ok)
+}
+
+func TestDepartmentCannotBeRenamedOrDeleted(t *testing.T) {
+	_, _, db := newOrgHarness(t, true)
+	ctx := context.Background()
+	// 改名/删除走通用 TenantService；守卫在服务层统一拦截。
+	tenantSvc := NewTenantService(repository.NewTenantRepository(db), nil, nil)
+
+	// A49③：部门不可改名。
+	newName := "改名的部门"
+	_, err := tenantSvc.UpdateTenantProfile(ctx, 2, &newName, nil)
+	require.Error(t, err, "departments cannot be renamed")
+
+	// A49③：部门不可删除。
+	err = tenantSvc.DeleteTenant(ctx, 2)
+	require.Error(t, err, "departments cannot be deleted")
+
+	// 根租户不受影响（旧流程的工作区改名/删除仍走原路径）。
+	rootName := "公司总部"
+	_, err = tenantSvc.UpdateTenantProfile(ctx, 1, &rootName, nil)
+	require.NoError(t, err)
+}
+
+func TestSetDepartmentStatusOnlyByCompanyAdmin(t *testing.T) {
+	svc, _, _ := newOrgHarness(t, true)
+	ctx := context.Background()
+
+	// 负对照：普通员工停用部门 → 403。
+	_, err := svc.SetDepartmentStatus(ctx, orgEmployeeCaller(), 2, types.DepartmentStatusDisabled)
+	require.Error(t, err)
+
+	// 正对照：公司管理员停用、恢复。
+	disabled, err := svc.SetDepartmentStatus(ctx, orgAdminCaller(), 2, types.DepartmentStatusDisabled)
+	require.NoError(t, err)
+	require.Equal(t, types.DepartmentStatusDisabled, disabled.Status)
+
+	active, err := svc.SetDepartmentStatus(ctx, orgAdminCaller(), 2, types.DepartmentStatusActive)
+	require.NoError(t, err)
+	require.Equal(t, types.DepartmentStatusActive, active.Status)
+
+	// 不能把公司根租户当部门停用。
+	_, err = svc.SetDepartmentStatus(ctx, orgAdminCaller(), 1, types.DepartmentStatusDisabled)
+	require.Error(t, err, "the company root is not a department")
+}
+
+// ---------- 任务56（A50）：部门管理者指定 ----------
+
+func TestSetDepartmentManagerPermissions(t *testing.T) {
+	svc, _, _ := newOrgHarness(t, true)
+	ctx := context.Background()
+
+	// 负对照（A50④）：普通员工指定管理者 → 403。
+	_, err := svc.SetDepartmentManager(ctx, orgEmployeeCaller(), 2, "newbie")
+	require.Error(t, err)
+
+	// 负对照：目标用户不存在。
+	_, err = svc.SetDepartmentManager(ctx, orgAdminCaller(), 2, "ghost")
+	require.Error(t, err)
+
+	// 正对照：公司管理员指定 newbie 为研发部管理者。
+	info, err := svc.SetDepartmentManager(ctx, orgAdminCaller(), 2, "newbie")
+	require.NoError(t, err)
+	require.Equal(t, "newbie", info.UserID)
+	require.Equal(t, uint64(2), info.DepartmentID)
+}
+
+func TestSetDepartmentManagerImmediateEffect(t *testing.T) {
+	svc, _, _ := newOrgHarness(t, true)
+	ctx := context.Background()
+
+	// A50②：指定后立即生效（权限按请求实时查 tenant_members，无需重登）。
+	isManager, err := svc.IsDepartmentManager(ctx, "newbie", 2)
+	require.NoError(t, err)
+	require.False(t, isManager)
+
+	_, err = svc.SetDepartmentManager(ctx, orgAdminCaller(), 2, "newbie")
+	require.NoError(t, err)
+	isManager, err = svc.IsDepartmentManager(ctx, "newbie", 2)
+	require.NoError(t, err)
+	require.True(t, isManager)
+}
+
+func TestManagerMayHoldCrossDepartmentRole(t *testing.T) {
+	svc, _, db := newOrgHarness(t, true)
+	ctx := context.Background()
+
+	// A50③：emp 是研发部（2）成员，同时可以被指定为市场部（新部门）管理者。
+	marketing, err := svc.CreateDepartment(ctx, orgAdminCaller(), "市场部")
+	require.NoError(t, err)
+	_, err = svc.SetDepartmentManager(ctx, orgAdminCaller(), marketing.ID, "emp")
+	require.NoError(t, err)
+
+	memberRepo := repository.NewTenantMemberRepository(db)
+	inRnD, err := memberRepo.Get(ctx, "emp", 2)
+	require.NoError(t, err)
+	require.NotNil(t, inRnD, "emp stays a member of dept 2")
+	require.Equal(t, types.TenantRoleContributor, inRnD.Role)
+	inMarketing, err := memberRepo.Get(ctx, "emp", marketing.ID)
+	require.NoError(t, err)
+	require.NotNil(t, inMarketing)
+	require.Equal(t, types.TenantRoleAdmin, inMarketing.Role, "emp is the manager of marketing")
+}
+
+func TestUnsetDepartmentManagerDemotesToContributor(t *testing.T) {
+	svc, _, _ := newOrgHarness(t, true)
+	ctx := context.Background()
+
+	_, err := svc.SetDepartmentManager(ctx, orgAdminCaller(), 2, "newbie")
+	require.NoError(t, err)
+	require.NoError(t, svc.UnsetDepartmentManager(ctx, orgAdminCaller(), 2, "newbie"))
+
+	isManager, err := svc.IsDepartmentManager(ctx, "newbie", 2)
+	require.NoError(t, err)
+	require.False(t, isManager, "demoted manager loses admin rights immediately")
+}
+
+// ---------- 任务57（A51）：加入申请与审批 ----------
+
+func TestCreateJoinRequestRules(t *testing.T) {
+	svc, _, _ := newOrgHarness(t, true)
+	ctx := context.Background()
+
+	// 正对照：无部门用户提交申请 → 待审批。
+	req, err := svc.CreateJoinRequest(ctx, types.Caller{TenantID: 1, UserID: "newbie"}, 2, "想加入研发部")
+	require.NoError(t, err)
+	require.Equal(t, types.DepartmentJoinStatusPending, req.Status)
+
+	// 负对照：同一部门重复申请 → 冲突。
+	_, err = svc.CreateJoinRequest(ctx, types.Caller{TenantID: 1, UserID: "newbie"}, 2, "再交一次")
+	require.Error(t, err, "duplicate pending request is rejected")
+
+	// 负对照：已有部门的用户再申请 → 冲突（一人一部门）。
+	_, err = svc.CreateJoinRequest(ctx, orgEmployeeCaller(), 1, "员工跳槽")
+	require.Error(t, err, "users already in a department cannot apply")
+
+	// 负对照：申请停用中的部门 → 拒绝。
+	_, err = svc.SetDepartmentStatus(ctx, orgAdminCaller(), 2, types.DepartmentStatusDisabled)
+	require.NoError(t, err)
+	_, err = svc.CreateJoinRequest(ctx, types.Caller{UserID: "newbie2"}, 2, "停用部门")
+	require.Error(t, err)
+	_, err = svc.SetDepartmentStatus(ctx, orgAdminCaller(), 2, types.DepartmentStatusActive)
+	require.NoError(t, err)
+
+	// A51⑤：拒绝后可以重新申请。
+	_, err = svc.ReviewJoinRequest(ctx, orgAdminCaller(), req.ID, false)
+	require.NoError(t, err)
+	again, err := svc.CreateJoinRequest(ctx, types.Caller{UserID: "newbie"}, 2, "再申请")
+	require.NoError(t, err)
+	require.Equal(t, types.DepartmentJoinStatusPending, again.Status)
+}
+
+func TestReviewJoinRequestApprove(t *testing.T) {
+	svc, kbStub, db := newOrgHarness(t, true)
+	ctx := context.Background()
+
+	req, err := svc.CreateJoinRequest(ctx, types.Caller{UserID: "newbie"}, 2, "申请加入")
+	require.NoError(t, err)
+
+	// 负对照（A51③）：普通员工审批 → 403。
+	_, err = svc.ReviewJoinRequest(ctx, orgEmployeeCaller(), req.ID, true)
+	require.Error(t, err)
+
+	// 正对照：公司管理员批准 → 成为部门成员 + 自动建个人库（A51④ / D3）。
+	reviewed, err := svc.ReviewJoinRequest(ctx, orgAdminCaller(), req.ID, true)
+	require.NoError(t, err)
+	require.Equal(t, types.DepartmentJoinStatusApproved, reviewed.Status)
+
+	membership, err := repository.NewTenantMemberRepository(db).Get(ctx, "newbie", 2)
+	require.NoError(t, err)
+	require.NotNil(t, membership, "approved user becomes a department member")
+	require.Equal(t, types.TenantRoleContributor, membership.Role)
+	require.Len(t, kbStub.calls, 1)
+	require.Equal(t, "newbie", kbStub.calls[0].userID)
+	require.Equal(t, uint64(2), kbStub.calls[0].tenantID)
+
+	// 幂等：已处理的申请再审批 → 冲突。
+	_, err = svc.ReviewJoinRequest(ctx, orgAdminCaller(), req.ID, true)
+	require.Error(t, err)
+}
+
+func TestReviewJoinRequestReject(t *testing.T) {
+	svc, kbStub, db := newOrgHarness(t, true)
+	ctx := context.Background()
+
+	req, err := svc.CreateJoinRequest(ctx, types.Caller{UserID: "newbie"}, 2, "申请加入")
+	require.NoError(t, err)
+
+	reviewed, err := svc.ReviewJoinRequest(ctx, orgAdminCaller(), req.ID, false)
+	require.NoError(t, err)
+	require.Equal(t, types.DepartmentJoinStatusRejected, reviewed.Status)
+
+	// 拒绝后：没有成员资格、没建个人库。
+	membership, err := repository.NewTenantMemberRepository(db).Get(ctx, "newbie", 2)
+	require.NoError(t, err)
+	require.Nil(t, membership)
+	require.Empty(t, kbStub.calls)
+}
+
+func TestListPendingJoinRequestsPermission(t *testing.T) {
+	svc, _, _ := newOrgHarness(t, true)
+	ctx := context.Background()
+
+	_, err := svc.CreateJoinRequest(ctx, types.Caller{UserID: "newbie"}, 2, "申请加入")
+	require.NoError(t, err)
+
+	// 负对照：普通员工看不到审批队列。
+	_, err = svc.ListPendingJoinRequests(ctx, orgEmployeeCaller())
+	require.Error(t, err)
+
+	// 正对照：公司管理员能看到待审批申请。
+	pending, err := svc.ListPendingJoinRequests(ctx, orgAdminCaller())
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	require.Equal(t, "newbie", pending[0].UserID)
+}
