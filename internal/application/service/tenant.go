@@ -46,6 +46,11 @@ func (s *tenantService) CreateTenant(ctx context.Context, tenant *types.Tenant) 
 		return nil, errors.New("workspace name cannot be empty")
 	}
 
+	// 阶段 1d（design D1）：部门 = 子租户，禁止三级租户。校验见方法注释。
+	if err := s.validateTenantParentHierarchy(ctx, tenant); err != nil {
+		return nil, err
+	}
+
 	logger.Infof(ctx, "Creating tenant, name: %s", tenant.Name)
 
 	// New tenants do not receive an API key by default. Integrations create
@@ -82,6 +87,36 @@ func (s *tenantService) CreateTenant(ctx context.Context, tenant *types.Tenant) 
 
 	logger.Infof(ctx, "Tenant created successfully, ID: %d, name: %s", tenant.ID, tenant.Name)
 	return tenant, nil
+}
+
+// validateTenantParentHierarchy enforces the two-level tenant hierarchy from
+// 阶段 1d design D1：公司 = 根租户（parent_id IS NULL），部门 = 子租户。
+// 「禁止三级租户」（部门再挂部门）是跨行引用，数据库索引拦不住——迁移
+// 000154 的唯一索引只保证单一根租户——所以由应用层校验：传了 parent_id 时，
+// 父租户必须存在且本身是根租户。
+func (s *tenantService) validateTenantParentHierarchy(ctx context.Context, tenant *types.Tenant) error {
+	if tenant.ParentID == nil {
+		return nil
+	}
+	parentID := *tenant.ParentID
+	if tenant.ID != 0 && parentID == tenant.ID {
+		return werrors.NewValidationError("workspace cannot be its own parent")
+	}
+	parent, err := s.repo.GetTenantByID(ctx, parentID)
+	if err != nil {
+		logger.ErrorWithFields(ctx, err, map[string]interface{}{
+			"parent_tenant_id": parentID,
+		})
+		return werrors.NewValidationError("parent workspace does not exist")
+	}
+	if parent.ParentID != nil {
+		logger.ErrorWithFields(ctx, errors.New("three-level tenant rejected"), map[string]interface{}{
+			"parent_tenant_id": parentID,
+			"parent_parent_id": *parent.ParentID,
+		})
+		return werrors.NewValidationError("workspace hierarchy supports at most two levels (company + department)")
+	}
+	return nil
 }
 
 func (s *tenantService) createDefaultStorageBackend(ctx context.Context, tenant *types.Tenant) error {
@@ -162,6 +197,11 @@ func (s *tenantService) UpdateTenant(ctx context.Context, tenant *types.Tenant) 
 	if tenant.ID == 0 {
 		logger.Error(ctx, "Workspace ID cannot be 0")
 		return nil, errors.New("tenant ID cannot be 0")
+	}
+
+	// 阶段 1d（design D1）：更新时同样禁止把部门挂到另一个部门下面（三级租户）。
+	if err := s.validateTenantParentHierarchy(ctx, tenant); err != nil {
+		return nil, err
 	}
 
 	logger.Infof(ctx, "Updating tenant, ID: %d, name: %s", tenant.ID, tenant.Name)

@@ -46,9 +46,14 @@ func TestPostgresMigrationsServeAgentHistory(t *testing.T) {
 	requirePostgresIndexValid(t, db)
 
 	// Down and up again: DROP/CREATE INDEX CONCURRENTLY through golang-migrate.
+	// 000106 is no longer the top of the chain (later migrations such as the
+	// stage-1d 000154 org structure land above it), so pin the version and
+	// step around 000106 directly instead of stepping down from the top.
+	const agentHistoryMigrationVersion = 106
 	m, err := migrate.New("file://migrations/versioned", dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { _, _ = m.Close() })
+	require.NoError(t, m.Force(agentHistoryMigrationVersion))
 	require.NoError(t, m.Steps(-1))
 	var indexes int
 	require.NoError(t, db.QueryRow(
@@ -85,6 +90,11 @@ func TestPostgresMigrationsServeAgentHistory(t *testing.T) {
 		require.Contains(t, plan.String(), "idx_messages_session_created_id", "%s plan:\n%s", name, plan.String())
 		require.NotContains(t, plan.String(), "Sort", "%s must not sort:\n%s", name, plan.String())
 	}
+
+	// The schema is fully applied; only the recorded version was pinned to
+	// 000106 for the down/up dance. Restore it so the disposable database
+	// stays consistent for reuse.
+	require.NoError(t, m.Force(latestVersionedMigration(t, root)))
 }
 
 func requirePostgresIndexValid(t *testing.T, db *sql.DB) {

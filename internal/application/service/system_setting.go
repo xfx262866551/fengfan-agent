@@ -145,6 +145,17 @@ var registry = map[string]settingSpec{
 			"部门库仅部门管理者可写、企业库仅主租户管理者可写；写操作先过读门（写 ⊆ 读）。" +
 			"关闭后回到旧的“创建人 OR Admin+”行为。修改后下一次写请求生效。",
 	},
+	"enterprise.org_structure": {
+		Type:     "bool",
+		EnvName:  "ENTERPRISE_ORG_STRUCTURE",
+		Default:  false,
+		Category: "security",
+		Description: "组织架构（公司-部门两级租户，A49–A60 / PRD 7.2-48~51）。开启后：注册不再自动建" +
+			"独立租户与个人库（新用户为无部门状态，须申请加入部门）、部门管理页可用、" +
+			"建库层级按身份校验（公司管理者=企业库/个人库，部门管理者=部门库/个人库，员工=个人库）。" +
+			"关闭后回到旧流程：注册即建租户+自动个人库、部门管理页隐藏、建库层级固定 personal。" +
+			"修改后对新请求立即生效。",
+	},
 	"sandbox.docker_enabled": {
 		Type:     "bool",
 		EnvName:  sandbox.DockerBackendEnabledEnv,
