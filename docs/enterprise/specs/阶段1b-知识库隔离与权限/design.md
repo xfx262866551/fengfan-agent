@@ -104,6 +104,17 @@
 - 影响面：75 处调用点全部要过一遍，属**大风险**（权限鉴权 + 改动面广），按定档规则需先批「改法/验证/回滚」三句。回滚 = 恢复旧函数名（一次提交内可逆）。
 - 与 D14 的关系：D14 解决 agent 检索面的权限来源；D16 解决底层查询的权限底座。两者独立，可分别上线；D16 先做对 D14 更安全，但 D14 的开关能让检索先可用。
 
+**D19 品牌改名与开源致谢（A46、A47）**
+- 登录页只保留中性项目名（风帆），不出现 WeKnora 标识或 Tencent/WeKnora 链接；WeKnora 致谢、MIT 许可与 LICENSE 链接集中到「设置 → 系统信息」。
+- 产品对外名称统一为「风帆」：页面标题/meta 随 locale 切换（`app.title`/`app.description`，`App.vue` 监听 locale 写入 `document.title` 与 meta description）；登录页项目名、内置助手名与描述走六语言；内置助手在 `config/builtin_agents.yaml` 的 i18n 名称同步（前端 `assistant.title` 是兜底显示名）。
+- 构建产物：Makefile `BINARY_NAME=fengfan`；`frontend/package.json` name 改 `fengfan-web`；docker-compose 只改 `container_name`，**镜像名保持 `wechatopenai/weknora-*`**。
+- **明确不做（风险登记，有意识取舍）**：
+  - 不改 `go.mod` 模块路径 `github.com/Tencent/WeKnora`：全仓 2822 个 .go 文件引用（1282 非测试 + 1540 测试），上游当前落后 82 个提交，持续同步时改包名会永久抬高冲突解决成本；这是取舍，不是漏做。
+  - 不改仓库目录名 `weknora-dev`：git worktree 需重建，收益低于成本。
+  - 不改「关于/系统信息」的 WeKnora 致谢与 MIT 署名：MIT 许可要求保留版权与许可声明，不可去除。
+  - 不改 WeKnoraCloud / WeKnora CLI / WeKnora Skill 等上游接入名：它们是功能/服务名，不是本项目对外品牌，改名会破坏接入文档与上游兼容。
+  - 不改镜像名：`wechatopenai/weknora-*` 是官方镜像，改名后拉不到。
+
 ### 4.3 分期与回滚
 
 - D11、D12 有数据面影响（新建个人库、权限判定收紧），**必须先在测试库验证再上**；回滚方式为关闭配置开关 `enterprise.tier_write_gate`（新增），关闭后回到「创建人 OR Admin+」的旧行为。
@@ -111,6 +122,7 @@
 - D14 风险最高（改 agent 检索面），开关 `enterprise.agent_scope_by_permission`，关闭后回到「沿用请求参数」的旧行为。
 - D15 新表可加，回滚 = 停用记账与拦截，历史数据保留。
 - D16 回滚 = 恢复旧函数名（一次提交内可逆）。
+- D19 纯展示/构建改名的回滚 = 恢复旧文案、`BINARY_NAME`、包名与容器名；不涉及数据与接口，回滚无数据影响。不改 Go 模块路径与镜像名是刻意约束，回滚不涉及。
 
 ## 深读
 

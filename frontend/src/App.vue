@@ -39,6 +39,15 @@ const tdLocaleMap: Record<string, object> = {
 
 const tdGlobalConfig = computed(() => tdLocaleMap[locale.value] || enUSConfig)
 
+// A47: the product name lives in i18n, so the tab title and meta description
+// follow the active locale (index.html only carries the fallback).
+const applyBrandDocument = () => {
+  document.title = t('app.title')
+  const meta = document.querySelector('meta[name="description"]')
+  if (meta) meta.setAttribute('content', t('app.description'))
+}
+watch(locale, applyBrandDocument, { immediate: true })
+
 const decodeOIDCResult = (encoded: string) => {
   const normalized = encoded.replace(/-/g, '+').replace(/_/g, '/')
   const padded = normalized + '='.repeat((4 - normalized.length % 4) % 4)

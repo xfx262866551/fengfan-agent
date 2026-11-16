@@ -11,7 +11,7 @@ services:
         VITE_FRONTEND_COMMIT: ${VITE_FRONTEND_COMMIT:-unknown}
         NPM_REGISTRY: ${NPM_REGISTRY:-}
         NODE_MAX_OLD_SPACE_SIZE: ${NODE_MAX_OLD_SPACE_SIZE:-4096}
-    container_name: WeKnora-frontend
+    container_name: fengfan-frontend
     ports:
       - "${FRONTEND_PORT:-80}:80"
     environment:
@@ -48,7 +48,7 @@ services:
         - VERSION_ARG=${VERSION_ARG:-}
         - COMMIT_ID_ARG=${COMMIT_ID_ARG:-}
         - BUILD_TIME_ARG=${BUILD_TIME_ARG:-}
-    container_name: WeKnora-app
+    container_name: fengfan-app
     ports:
       - "${APP_PORT:-8080}:8080"
     volumes:
@@ -423,7 +423,7 @@ services:
   # WEKNORA_SANDBOX_DOCKER_ENABLED=true 并挂载 docker.sock 后，app 才会按会话创建容器。
   sandbox:
     image: wechatopenai/weknora-sandbox:${WEKNORA_VERSION:-latest}
-    container_name: WeKnora-sandbox
+    container_name: fengfan-sandbox
     build:
       context: .
       dockerfile: docker/Dockerfile.sandbox
@@ -446,7 +446,7 @@ services:
         - PLAYWRIGHT_WEBKIT_DOWNLOAD_HOST=${PLAYWRIGHT_WEBKIT_DOWNLOAD_HOST:-}
         - VERSION_ARG=${DOCREADER_VERSION:-unknown}
         - COMMIT_ID_ARG=${DOCREADER_COMMIT_ID:-unknown}
-    container_name: WeKnora-docreader
+    container_name: fengfan-docreader
     # docreader gRPC ships without auth/TLS and is only consumed by the app
     # container over the WeKnora-network (DOCREADER_ADDR defaults to
     # docreader:50051), so we don't publish 50051 to the host. `expose` keeps
@@ -579,7 +579,7 @@ services:
       context: .
       dockerfile: docker/Dockerfile.odl-hybrid
     image: weknora-odl-hybrid:local
-    container_name: WeKnora-odl-hybrid
+    container_name: fengfan-odl-hybrid
     profiles:
       - odl-hybrid
     expose:
@@ -593,7 +593,7 @@ services:
   # 修改的PostgreSQL配置
   postgres:
     image: paradedb/paradedb:v0.25.11-pg17
-    container_name: WeKnora-postgres
+    container_name: fengfan-postgres
     environment:
       - POSTGRES_USER=${DB_USER}
       - POSTGRES_PASSWORD=${DB_PASSWORD}
@@ -614,7 +614,7 @@ services:
 
   redis:
     image: redis:7.0-alpine
-    container_name: WeKnora-redis
+    container_name: fengfan-redis
     command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD}
     restart: always
     networks:
@@ -627,7 +627,7 @@ services:
   # working tree (and prevent re-templating on subsequent restarts).
   searxng-init:
     image: busybox:1.36
-    container_name: WeKnora-searxng-init
+    container_name: fengfan-searxng-init
     command: ["sh", "-c", "cp /template/settings.yml /etc/searxng/settings.yml && chmod 0644 /etc/searxng/settings.yml"]
     volumes:
       - ./docker/searxng/settings.yml:/template/settings.yml:ro
@@ -641,7 +641,7 @@ services:
 
   searxng:
     image: searxng/searxng:latest
-    container_name: WeKnora-searxng
+    container_name: fengfan-searxng
     # Bind to loopback by default; override SEARXNG_BIND=0.0.0.0 only after
     # rotating SEARXNG_SECRET and (optionally) re-enabling limiter in settings.yml.
     ports:
@@ -674,7 +674,7 @@ services:
 
   minio:
     image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
-    container_name: WeKnora-minio
+    container_name: fengfan-minio
     ports:
       - "${MINIO_PORT:-9000}:9000"
       - "${MINIO_CONSOLE_PORT:-9001}:9001"
@@ -697,7 +697,7 @@ services:
 
   neo4j:
     image: neo4j:2025.10.1
-    container_name: WeKnora-neo4j
+    container_name: fengfan-neo4j
     volumes:
       - neo4j-data:/data
     environment:
@@ -718,7 +718,7 @@ services:
 
   qdrant:
     image: qdrant/qdrant:v1.16.2
-    container_name: WeKnora-qdrant
+    container_name: fengfan-qdrant
     ports:
       - "${QDRANT_REST_PORT:-6333}:6333"
       - "${QDRANT_PORT:-6334}:6334"
@@ -733,7 +733,7 @@ services:
 
   milvus:
     image: milvusdb/milvus:v2.6.11
-    container_name: WeKnora-milvus
+    container_name: fengfan-milvus
     security_opt:
       - seccomp:unconfined
     command: ["milvus", "run", "standalone"]
@@ -761,7 +761,7 @@ services:
 
   weaviate:
     image: semitechnologies/weaviate:1.28.4
-    container_name: WeKnora-weaviate
+    container_name: fengfan-weaviate
     environment:
       - PERSISTENCE_DATA_PATH=/var/lib/weaviate
       - CLUSTER_HOSTNAME=node1
@@ -800,7 +800,7 @@ services:
   # ---------------------------------------------------------------------------
   doris-fe:
     image: apache/doris:fe-4.1.0
-    container_name: WeKnora-doris-fe
+    container_name: fengfan-doris-fe
     hostname: doris-fe
     environment:
       - FE_SERVERS=fe1:doris-fe:9010
@@ -819,7 +819,7 @@ services:
 
   doris-be:
     image: apache/doris:be-4.1.0
-    container_name: WeKnora-doris-be
+    container_name: fengfan-doris-be
     hostname: doris-be
     environment:
       - FE_SERVERS=fe1:doris-fe:9010
@@ -853,8 +853,8 @@ services:
   # Langfuse 自建可观测栈 (opt-in via `--profile langfuse`)
   #
   # 为了最小化资源占用，Langfuse 会复用 WeKnora 已有的 postgres 和 redis：
-  #   - postgres：在 WeKnora-postgres 中创建独立的 "langfuse" 数据库
-  #   - redis  ：复用 WeKnora-redis 的 DB 1（WeKnora 自己用 DB 0）
+  #   - postgres：在 fengfan-postgres 中创建独立的 "langfuse" 数据库
+  #   - redis  ：复用 fengfan-redis 的 DB 1（WeKnora 自己用 DB 0）
   # 需要新增的只有 Langfuse 应用自身 + ClickHouse（OLAP）+ 专用 MinIO（事件/媒体 S3）。
   #
   # 启用方式：
@@ -867,11 +867,11 @@ services:
   # 相关默认密码已写成占位符，生产部署务必用 openssl rand 重新生成！
   # ---------------------------------------------------------------------------
 
-  # 一次性初始化脚本：在已有的 WeKnora-postgres 里创建 langfuse 数据库（幂等，数据库已存在则跳过）
-  # 复用 WeKnora-postgres 的 ParadeDB 镜像，避免多拉一个 postgres 镜像
+  # 一次性初始化脚本：在已有的 fengfan-postgres 里创建 langfuse 数据库（幂等，数据库已存在则跳过）
+  # 复用 fengfan-postgres 的 ParadeDB 镜像，避免多拉一个 postgres 镜像
   langfuse-db-init:
     image: paradedb/paradedb:v0.25.11-pg17
-    container_name: WeKnora-langfuse-db-init
+    container_name: fengfan-langfuse-db-init
     depends_on:
       postgres:
         condition: service_healthy
@@ -883,7 +883,7 @@ services:
     command:
       - |
         set -e
-        echo "[langfuse-db-init] ensuring database '${LANGFUSE_DB_NAME:-langfuse}' exists in WeKnora-postgres..."
+        echo "[langfuse-db-init] ensuring database '${LANGFUSE_DB_NAME:-langfuse}' exists in fengfan-postgres..."
         # 先刷新现有库的 collation（镜像 ICU 2.36 与宿主 2.41 不匹配时必须做），否则 CREATE DATABASE 会失败
         psql -h postgres -U ${DB_USER} -d postgres -v ON_ERROR_STOP=0 -c "ALTER DATABASE template1 REFRESH COLLATION VERSION;" >/dev/null 2>&1 || true
         psql -h postgres -U ${DB_USER} -d postgres -v ON_ERROR_STOP=0 -c "ALTER DATABASE postgres REFRESH COLLATION VERSION;" >/dev/null 2>&1 || true
@@ -904,7 +904,7 @@ services:
 
   langfuse-clickhouse:
     image: clickhouse/clickhouse-server:24.8
-    container_name: WeKnora-langfuse-clickhouse
+    container_name: fengfan-langfuse-clickhouse
     restart: unless-stopped
     user: "101:101"
     environment:
@@ -928,7 +928,7 @@ services:
 
   langfuse-minio:
     image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
-    container_name: WeKnora-langfuse-minio
+    container_name: fengfan-langfuse-minio
     restart: unless-stopped
     entrypoint: sh
     # 启动前创建 `langfuse` 桶，Langfuse 开箱即用
@@ -956,7 +956,7 @@ services:
 
   langfuse-worker:
     image: langfuse/langfuse-worker:3
-    container_name: WeKnora-langfuse-worker
+    container_name: fengfan-langfuse-worker
     restart: unless-stopped
     depends_on: &langfuse-depends-on
       # 复用 WeKnora 已有的 postgres/redis，需要先完成 langfuse 数据库的创建
@@ -1028,7 +1028,7 @@ services:
 
   langfuse-web:
     image: langfuse/langfuse:3
-    container_name: WeKnora-langfuse-web
+    container_name: fengfan-langfuse-web
     restart: unless-stopped
     depends_on: *langfuse-depends-on
     ports:
@@ -1071,7 +1071,7 @@ services:
   mcp:
     build:
       context: ./mcp-server
-    container_name: WeKnora-mcp
+    container_name: fengfan-mcp
     ports:
       - "${MCP_PORT:-8082}:8000"
     environment:
