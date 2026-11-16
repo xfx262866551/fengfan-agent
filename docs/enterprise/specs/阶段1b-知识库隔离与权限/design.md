@@ -115,6 +115,14 @@
   - 不改 WeKnoraCloud / WeKnora CLI / WeKnora Skill 等上游接入名：它们是功能/服务名，不是本项目对外品牌，改名会破坏接入文档与上游兼容。
   - 不改镜像名：`wechatopenai/weknora-*` 是官方镜像，改名后拉不到。
 
+**D20 主界面内页残留品牌清理与 logo 接入（A48）**
+- **问题来源**：D19 只覆盖登录页与页面标题。主界面内页有两处用户可见残留：侧栏左上角 `components/menu.vue:6` 直接引用位图 `@/assets/img/weknora.png`（400×126，横排图文，含 WEKNORA 字样）；主区居中大标题 `createChat.title` 六语言全为「Hi，我是 WeKnora…」。前者是**资产层**残留（改文案清不掉），后者是**文案层**残留。
+- **资产决策**：新增 `docs/brand/fengfan-mark.svg`（透明底、`currentColor` 描边），与 `fengfan-logo.svg`（深底方块版，用于 favicon/应用图标）共用同一路径数据。侧栏顶部是浅色背景，深底方块会突兀，故此处用透明底版。
+- **形态决策**：用户 2026-11-16 22:36 明确选 **A 方案——只放图形、不带文字**（原位置是图文横排位图）。因此 logo 从 400×126 横排变成正方形，`.logo { width:108px; height:auto }` 会把高度撑到 108px，破坏 `.logo_row { height:39px }`；**必须同步改 CSS**（建议 `height:28px; width:auto`）。
+- **主题适配**：`fengfan-mark.svg` 用 `currentColor`。浅色主题描边 `#0B2545`；深色主题必须改为浅色描边，否则深蓝线在深蓝底上消失。内联 SVG 才能继承 `color`，若用 `<img>` 需准备深浅两版或改用 CSS `filter`。
+- **边界（不改清单）**：工具 ID `search_weknora_docs`/`read_weknora_doc`、`localStorage` key `WeKnora_*`/`weknora_current_kb`、JWT 声明 `aud=weknora`、环境变量 `WEKNORA_*`、`BUILTIN_WEKNORA_ASSISTANT_ID`、`go.mod` 模块路径、SystemInfo 致谢——理由同 D19，改了会坏功能或违反 MIT。
+- **流程教训**：2026-11-16 曾误判「登录页仍有 WeKnora」，实为 `web/` 停在 19:30 旧构建、源码 21:32 才改。`web/` 是外挂目录（`internal/router/static.go` 的 `http.FileServer` 从磁盘读），**前端改完必须重建并同步 `web/`**，否则浏览器加载旧产物。此项写入任务 53 §53.4。
+
 ### 4.3 分期与回滚
 
 - D11、D12 有数据面影响（新建个人库、权限判定收紧），**必须先在测试库验证再上**；回滚方式为关闭配置开关 `enterprise.tier_write_gate`（新增），关闭后回到「创建人 OR Admin+」的旧行为。

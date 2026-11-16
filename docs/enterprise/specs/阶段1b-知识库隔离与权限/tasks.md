@@ -46,6 +46,7 @@
 | 50 | 登录页去品牌化（logo/GitHub/官网/文案/页面标题）+ SystemInfo 开源致谢区块（项目链接/MIT/二次开发说明），六语言同步 | 登录页无 WeKnora 与 Tencent/WeKnora 链接；系统信息页致谢可见；六语言切换成立；登录/注册正对照 | A46 |
 | 51 | 产品改名「风帆」：动态页面标题/meta、登录页项目名、内置助手名与描述（i18n + builtin_agents.yaml）、Makefile 二进制、前端包名、compose 容器名 | 六语言标题与助手名正确；`make build` 产出 fengfan；About 致谢保留；登录/问答/建库冒烟 | A47 |
 | 52 | 模型接入网络前置核对：确认 app 容器可访问宿主机（extra_hosts）并修正《模型配置说明》 | `docker compose config` 中 app 含 `host.docker.internal:host-gateway`；文档与实际一致 | — |
+| 53 | 主界面内页残留品牌清理（侧栏 `weknora.png` 位图 → 风帆透明底图形）+ 六语言 `createChat.title` 去 WeKnora + CSS 尺寸与深色主题适配 + 前端重建同步 `web/` | 侧栏无 WEKNORA 字样、主标题为风帆；浅/深主题 logo 均可见；折叠不破版；登录→建库→提问四步正常 | A48 |
 
 ## 3 风险与开关
 
@@ -83,3 +84,107 @@
 | 2026-11-16 | agent | 任务50（A46，7.2-46 跨阶段插入）完成：登录页移除 WeKnora logo/官网/GitHub 链接与文案品牌，标题/meta 改中性，左上改项目名文字；SystemInfo 新增「开源声明与致谢」（项目链接/MIT/LICENSE/二次开发说明），六语言同步；vue-tsc、check-i18n、生产构建、注册策略回归与静态验收通过 |
 | 2026-11-16 | agent | 任务51（A47，7.2-47 跨阶段插入）完成：产品改名「风帆」——`App.vue` 动态 title/meta、登录项目名、六语言助手名/描述（i18n + builtin_agents.yaml）、`BINARY_NAME=fengfan`、`fengfan-web` 包名、compose 容器名；无头浏览器六语言标题、真实 API 六语言助手名、`make build` 产物、登录/建库烟测通过；问答因新库无模型凭据未完成真实生成（接口可达） |
 | 2026-11-16 | agent | 任务52（模型接入网络前置）完成：核对 `docker compose config`，`app` 服务自上游 `cbdceba` 起已含 `extra_hosts: host.docker.internal:host-gateway`，无需改 compose；修正《模型配置说明》中“app 未配”的过期表述，并注明改 compose 后需 `docker compose up -d app` 重建容器 |
+
+---
+
+## 任务 53（A48，7.2-46 补遗）：主界面残留品牌清理 + 风帆 logo 接入
+
+**背景**：任务 50 只清了登录页。任务 51 改了标题与助手名，但**主界面内页仍有 WeKnora**。
+2026-11-16 22:33 用户截图确认两处可见残留：
+- 侧栏左上角显示「WEKNORA」字样（位图）
+- 主区居中大标题「Hi，我是 WeKnora，让你的知识触手可及」
+
+另有一次「部署产物未重建」的误判：`web/` 停留在 19:30 构建，源码 21:32 才改，
+浏览器加载旧产物导致客服认为登录页仍有残留。**该现象不是代码问题，但暴露流程缺口。**
+
+### 53.1 必须改（用户可见）
+
+| # | 位置 | 现状 | 改成 |
+|:--|:-----|:-----|:-----|
+| ① | `frontend/src/components/menu.vue:6` | `<img class="logo" src="@/assets/img/weknora.png">` 位图含 WEKNORA 字样 | 换风帆图形（**只放图形，不带文字**，用户 22:36 明确选 A 方案） |
+| ② | `frontend/src/i18n/locales/{zh-CN,zh-TW,en-US,ja-JP,ko-KR,ru-RU}.ts` 的 `createChat.title` | 六语言均为「Hi，我是 WeKnora…」 | 改为「Hi，我是风帆…」对应六语言译名 |
+
+**①的约束**：
+- 源文件 `docs/brand/fengfan-logo.svg`（512×512，深海底 `#0B2545` + 起航青 `#2EE6C5`）
+- 现有位图 400×126（横排图文），`.logo { width:108px; height:auto }`
+- **只放图形 = 正方形**，108px 宽会把高度撑到 108px，破坏 `.logo_row { height:39px }`
+  → 必须同时把 `.logo { width:108px }` 改为适配正方形（建议 `height:28px; width:auto`），
+    或生成一个透明背景的风帆图形资产（去掉深海底色的圆角方块版，见 53.3）
+- 侧栏顶部是浅色背景，**深海底色方块会显得突兀** → 优先用「透明底 + 单色描边」版本
+
+**②的译名**（与任务 51 的 `productName` 一致）：
+
+| 语言 | title |
+|:-----|:------|
+| zh-CN | `Hi，我是风帆，让你的知识触手可及` |
+| zh-TW | `Hi，我是風帆，讓你的知識觸手可及` |
+| en-US | `Hi, I am Fengfan — your knowledge, within reach` |
+| ja-JP | `こんにちは、風帆です。あなたのナレッジを、すぐそばに` |
+| ko-KR | `안녕하세요, 펑판입니다 — 당신의 지식을 손끝에` |
+| ru-RU | `Привет, я Фэнфань — ваши знания всегда под рукой` |
+
+### 53.2 不许改（改了会坏）
+
+| 位置 | 原因 |
+|:-----|:-----|
+| `web/assets/*.js` 里的 `search_weknora_docs` / `read_weknora_doc` | 内置工具 ID，agent 按名字调用 |
+| `localStorage` key（`WeKnora_*`、`weknora_current_kb` 等） | 改了用户偏好与草稿全部丢失 |
+| `aud=weknora`（JWT 声明） | 改了外部签发方验签失败 |
+| `WEKNORA_PUBLISH_TOKEN`、`WEKNORA_WEB_DIR`、`WEKNORA_CHAT_*` 等环境变量 | 改了部署配置失效 |
+| `BUILTIN_WEKNORA_ASSISTANT_ID = 'builtin-weknora-assistant'` | 内置助手主键，改了关联数据断链 |
+| `go.mod` 模块路径 | 任务 51 已定案不改 |
+| `SystemInfo.vue` 的开源致谢（`Tencent/WeKnora`、MIT） | PRD 7.2-46 要求保留 |
+
+### 53.3 需要先产出的资产
+
+`docs/brand/` 下现有 `fengfan-logo.svg` 是**深底方块版**（适合 favicon / 应用图标）。
+侧栏顶部是浅色背景，需要**透明底单色版**：
+
+```svg
+<!-- 建议新增 docs/brand/fengfan-mark.svg -->
+<!-- 无 <rect> 背景，描边色 #0B2545（深色界面时用 #F5F6F8） -->
+<svg viewBox="0 0 512 512">
+  <path d="M176 96L176 404" stroke="#0B2545" stroke-width="34" stroke-linecap="round"/>
+  <path d="M176 150C320 190 398 300 406 402C330 366 248 356 176 360"
+        fill="none" stroke="#0B2545" stroke-width="34"
+        stroke-linejoin="round" stroke-linecap="round"/>
+</svg>
+```
+
+**交给前端前必须确认**：在 `#F5F6F8`（侧栏浅底）与 `#0B2545`（深色主题）两种背景下都能看清。
+深色主题下 `#0B2545` 描边会看不见 → 需按主题切换颜色，用 `currentColor` 或 CSS 变量。
+
+### 53.4 部署（本次教训）
+
+**前端改完必须重建并同步 `web/`，否则浏览器仍加载旧产物。**
+
+```bash
+cd frontend && npm run build
+cd .. && rm -rf web && cp -r frontend/dist web
+```
+
+- `web/` 是外挂目录（`internal/router/static.go` 用 `http.FileServer` 从磁盘读），
+  **不需要重新编译 Go 二进制**，但需要重启进程或确认无缓存
+- 重启前先确认无进行中的问答会话（查 `sessions`/`messages` 最近 10 分钟）
+
+### 53.5 验收
+
+1. **代码层**：`grep -c 'WeKnora' frontend/src/i18n/locales/zh-CN.ts` 中 `createChat.title` 行不再命中；
+   `menu.vue` 不再引用 `weknora.png`
+2. **构建层**：`web/assets/Login-*.js` 与主 chunk 中 `createChat.title` 对应文案为「风帆」；
+   `grep -o 'Hi[^"]*' web/assets/*.js` 无 WeKnora
+3. **界面层**（无头浏览器截图或人工）：
+   - 侧栏左上角显示风帆图形，无 WEKNORA 字样
+   - 主区大标题为「Hi，我是风帆…」
+   - 浅色/深色主题下 logo 均可见
+   - 折叠侧栏时 logo 不破版
+4. **回归**：登录 → 进入主界面 → 建知识库 → 提问，四步不因本次改动失败
+
+### 53.6 风险
+
+| 风险 | 说明 |
+|:-----|:-----|
+| logo 尺寸破版 | 正方形资产放进原本为横排位图设计的 108px 宽容器，需同步改 CSS |
+| 深色主题看不见 | 深蓝描边在深蓝底上消失，需主题适配 |
+| 又改了内部标识 | 见 53.2 清单，逐条比对 |
+| 前端未重建 | 见 53.4，这是本次误判的根因 |
