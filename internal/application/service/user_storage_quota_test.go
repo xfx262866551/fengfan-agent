@@ -30,6 +30,23 @@ func newUserQuotaHarness(t *testing.T) (UserStorageQuotaService, *gorm.DB, *type
 	return svc, db, &types.KnowledgeBase{ID: "kb-personal", TenantID: 7, CreatorID: "u1"}
 }
 
+// A36⑤：库级 storage_quota 本期只存不判——即使设为 0，上传门也只按个人
+// 额度判定，不会因库级字段拦截（拦截逻辑属二期）。
+func TestKBStorageQuotaIsStoredButNotEnforced(t *testing.T) {
+	svc, db, personal := newUserQuotaHarness(t)
+	zero := int64(0)
+	require.NoError(t, db.Model(&types.EnterpriseKBColumns{}).
+		Where("id = ?", "kb-personal").Update("storage_quota", zero).Error)
+	personal.StorageQuota = &zero
+
+	require.NoError(t, svc.CheckUpload(context.Background(), personal),
+		"KB-level quota must not gate uploads in stage 1b")
+	var stored types.EnterpriseKBColumns
+	require.NoError(t, db.Where("id = ?", "kb-personal").First(&stored).Error)
+	require.NotNil(t, stored.StorageQuota)
+	assert.Equal(t, zero, *stored.StorageQuota)
+}
+
 // A36②：个人额度耗尽只拦个人库；部门库不受影响。
 func TestUserQuotaCheckUploadOnlyBlocksPersonal(t *testing.T) {
 	svc, _, personal := newUserQuotaHarness(t)

@@ -3,10 +3,10 @@ package handler
 import (
 	"time"
 
-	apperrors "github.com/Tencent/WeKnora/internal/errors"
-	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/application/service"
+	apperrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/gin-gonic/gin"
 )
 
@@ -42,7 +42,8 @@ func mapTierAdminError(c *gin.Context, err error) bool {
 		c.JSON(404, apperrors.NewNotFoundError("knowledge base not found"))
 	case err == service.ErrForbidden:
 		c.JSON(403, apperrors.NewForbiddenError("forbidden"))
-	case err == service.ErrInvalidTier || err == service.ErrRequestAlreadyExists || err == repository.ErrRequestNotPending:
+	case err == service.ErrInvalidTier || err == service.ErrInvalidStorageQuota ||
+		err == service.ErrRequestAlreadyExists || err == repository.ErrRequestNotPending:
 		c.JSON(400, apperrors.NewBadRequestError(err.Error()))
 	default:
 		c.JSON(500, apperrors.NewInternalServerError("internal error"))
@@ -51,27 +52,30 @@ func mapTierAdminError(c *gin.Context, err error) bool {
 }
 
 // PatchKBTier godoc
-// @Summary      设置知识库层级与数据分级
-// @Description  仅库主租户管理员；变更落审计（A1 配置面）
+// @Summary      设置知识库层级、数据分级与库级存储上限
+// @Description  仅库主租户管理员；变更落审计（A1 配置面）。storage_quota 单位字节，省略=不改，clear_storage_quota=true=恢复不限；库级上限本期只存不判。
 // @Tags         企业平台
 // @Accept       json
 // @Produce      json
 // @Param        id      path string true "空间ID"
 // @Param        kb_id   path string true "知识库ID"
-// @Param        body    body   object true "{hierarchy: enterprise|department|personal, data_level: normal|sensitive}"
+// @Param        body    body   object true "{hierarchy: enterprise|department|personal, data_level: normal|sensitive, storage_quota?: int64, clear_storage_quota?: bool}"
 // @Success      200 {object} map[string]any
 // @Router       /tenants/{id}/kbs/{kb_id}/tier [patch]
 func (h *KBTierAdminHandler) PatchKBTier(c *gin.Context) {
 	var body struct {
-		Hierarchy string `json:"hierarchy" binding:"required"`
-		DataLevel string `json:"data_level" binding:"required"`
+		Hierarchy         string `json:"hierarchy" binding:"required"`
+		DataLevel         string `json:"data_level" binding:"required"`
+		StorageQuota      *int64 `json:"storage_quota"`
+		ClearStorageQuota bool   `json:"clear_storage_quota"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(400, apperrors.NewBadRequestError(err.Error()))
 		return
 	}
 	err := h.svc.SetKBTier(c.Request.Context(), callerFromContext(c), c.Param("kb_id"),
-		types.KBHierarchy(body.Hierarchy), types.DataLevel(body.DataLevel))
+		types.KBHierarchy(body.Hierarchy), types.DataLevel(body.DataLevel),
+		body.StorageQuota, body.ClearStorageQuota)
 	if mapTierAdminError(c, err) {
 		return
 	}

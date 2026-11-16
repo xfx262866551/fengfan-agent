@@ -73,3 +73,4 @@
 | 2026-11-16 | agent | 任务36（A36②③④）完成：`user_storage_quotas` 表（PG/SQLite/MySQL DDL）+ 个人库上传拦截 + 解析/删除记账 + 后台按人查询/调控（降额不删内容、审计、默认 3 GiB）；单测 6 + handler 3 用例 + 真实 API 实测；⑤⑥ 属任务37 |
 | 2026-11-16 | agent | 任务33（A32 写侧）完成：`CheckWritableForKB` 读门前置 + 三层写角色（个人创建者/部门 Admin/主租户 Admin）；开关 `enterprise.tier_write_gate`；接 KBAccessWrite、RequireKBWrite（task grant 豁免）、kbWritableIDs；单测 8 + 中间件/access 用例 + 真实 API 正负对照；企业库共享降 viewer 属任务34 |
 | 2026-11-16 | agent | 任务34（A32③）完成：企业库共享在 `ShareKnowledgeBase` / `UpdateSharePermission` 统一改写为 viewer（含 upsert 路径），落 `kb.share_permission_forced` 审计（requested/effective/operation）；KB 详情返回 `hierarchy`，前端共享面板企业库不提供「可编辑」；单测 6 + 真实 API（创建/更新/部门负对照）+ 真实共享服务与层级门取交集验证 |
+| 2026-11-16 | agent | 任务37（A36⑤⑥）完成：`knowledge_bases.storage_quota`（BIGINT NULL，PG/SQLite/MySQL 迁移）+ PatchKBTier 保存/清除/审计 + KB 详情回显；**只存不判**，未接入上传/记账；单文件上限沿用 `MAX_FILE_SIZE_MB`，以 1MB 上限实机拒绝 1.5MB 上传并留下验收证据 |

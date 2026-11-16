@@ -92,6 +92,7 @@
 - 单文件：沿用 `GetMaxFileSizeMB()`，不新增 per-KB 文件上限。
 - 并发超额（A37）：不改代码。「检查-写入」非原子的窗口期接受最多一个最大文件量的超额，写入运维 runbook 的「已知行为」节。
 - **实现注记（任务36，2026-11-16）**：个人额度落在独立的 `UserStorageQuotaService`（表主键 `user_id`，`tenant_id` 记录归属；`SELECT ... FOR UPDATE` 悲观锁，负值夹 0），而不是给 `tenantRepo.AdjustStorageUsed` 加 user 分支——签到/解析/删除/后台调控共用同一把锁与同一套错误语义。`quota_bytes=0` 表示禁止继续上传（不是不限）。记账发生在解析/索引完成后，删除按已记录 `StorageSize` 回退；降额只改 `quota_bytes`，不触碰 `used_bytes` 与内容行。MySQL DDL 已写（`migrations/mysql/000060`，与 SQLite/PG 等价），但 `DB_DRIVER=mysql` 尚未接线。
+- **实现注记（任务37，2026-11-16）**：库级上限落在 `knowledge_bases.storage_quota`（BIGINT NULL=不限，迁移 `versioned/000153`、`sqlite/000061`、`mysql/000061`）。写入入口是 `PatchKBTier`：`storage_quota` 省略=不改，`clear_storage_quota=true`=恢复不限，负数或两者同时传会被拒；审计记有效值（字节数或 `unlimited`）。`types.KnowledgeBase` 同步暴露该字段供详情回显。**本期不读该列做任何上传/记账判定**（单测以 0 上限验证上传门仍放行），拦截逻辑留二期。单文件上限继续用 `utils.GetMaxFileSizeMB()`，未新增 per-KB 文件上限。
 
 **D16 底层查询改为编译期强制（A38）**
 - 现状问题：`repository.GetKnowledgeBaseByID` 的查询语句只有 `WHERE id = ?`，无租户条件；上层 `service.GetKnowledgeBaseByID` 也不校验权限。全仓库 75 处调用，其中少数是面向前端的入口（`handler/datasource.go`、`handler/initialization.go` 等），多数是内部流程。

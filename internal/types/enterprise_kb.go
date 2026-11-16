@@ -32,6 +32,9 @@ type EnterpriseKBColumns struct {
 	Name      string `json:"name" gorm:"type:varchar(255)"`
 	Hierarchy string `json:"hierarchy" gorm:"type:varchar(16);not null;default:'department'"`
 	DataLevel string `json:"data_level" gorm:"type:varchar(16);not null;default:'normal'"`
+	// StorageQuota mirrors knowledge_bases.storage_quota (A36⑤). nil = unlimited;
+	// stored only, not enforced in stage 1b.
+	StorageQuota *int64 `json:"storage_quota,omitempty" gorm:"column:storage_quota"`
 }
 
 // TableName maps the projection onto the existing knowledge_bases table.

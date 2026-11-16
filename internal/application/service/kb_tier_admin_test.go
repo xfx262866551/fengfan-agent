@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -40,7 +41,7 @@ func TestSetKBTierByOwnerAdmin(t *testing.T) {
 		ID: "kb-1", TenantID: 100, CreatorID: "creator-1",
 	}).Error)
 	err := svc.SetKBTier(ctx, adminCaller(100, "admin-1"), "kb-1",
-		types.KBHierarchyEnterprise, types.DataLevelSensitive)
+		types.KBHierarchyEnterprise, types.DataLevelSensitive, nil, false)
 	require.NoError(t, err)
 	var kb types.EnterpriseKBColumns
 	require.NoError(t, svc.db.Where("id = ?", "kb-1").First(&kb).Error)
@@ -59,7 +60,7 @@ func TestSetKBTierForeignAdminForbidden(t *testing.T) {
 		ID: "kb-1", TenantID: 100, CreatorID: "creator-1",
 	}).Error)
 	err := svc.SetKBTier(ctx, adminCaller(200, "admin-2"), "kb-1",
-		types.KBHierarchyEnterprise, types.DataLevelNormal)
+		types.KBHierarchyEnterprise, types.DataLevelNormal, nil, false)
 	assert.ErrorIs(t, err, ErrForbidden)
 	assert.Empty(t, audit.entries)
 }
@@ -71,8 +72,78 @@ func TestSetKBTierInvalidValues(t *testing.T) {
 	require.NoError(t, svc.db.Create(&types.EnterpriseKBColumns{
 		ID: "kb-1", TenantID: 100, CreatorID: "creator-1",
 	}).Error)
-	err := svc.SetKBTier(ctx, adminCaller(100, "admin-1"), "kb-1", "mega", types.DataLevelNormal)
+	err := svc.SetKBTier(ctx, adminCaller(100, "admin-1"), "kb-1", "mega", types.DataLevelNormal, nil, false)
 	assert.ErrorIs(t, err, ErrInvalidTier)
+}
+
+// A36⑤：库级上限只存不判——设置后落库、可回显、可恢复不限，审计记有效值。
+func TestSetKBTierStoresStorageQuota(t *testing.T) {
+	svc, audit := newTierAdminHarness(t)
+	ctx := context.Background()
+	require.NoError(t, svc.db.Create(&types.EnterpriseKBColumns{
+		ID: "kb-1", TenantID: 100, CreatorID: "creator-1", Name: "kb",
+	}).Error)
+
+	quota := int64(5 * 1024 * 1024 * 1024)
+	require.NoError(t, svc.SetKBTier(ctx, adminCaller(100, "admin-1"), "kb-1",
+		types.KBHierarchyDepartment, types.DataLevelNormal, &quota, false))
+
+	var kb types.EnterpriseKBColumns
+	require.NoError(t, svc.db.Where("id = ?", "kb-1").First(&kb).Error)
+	require.NotNil(t, kb.StorageQuota)
+	assert.Equal(t, quota, *kb.StorageQuota)
+
+	// GET /knowledge-bases/:id marshals types.KnowledgeBase; the same column
+	// must be visible there for "保存回显".
+	var main types.KnowledgeBase
+	require.NoError(t, svc.db.Unscoped().Select("id", "storage_quota").
+		Where("id = ?", "kb-1").First(&main).Error)
+	require.NotNil(t, main.StorageQuota)
+	assert.Equal(t, quota, *main.StorageQuota)
+
+	// Omitted storage_quota keeps the current value.
+	require.NoError(t, svc.SetKBTier(ctx, adminCaller(100, "admin-1"), "kb-1",
+		types.KBHierarchyEnterprise, types.DataLevelNormal, nil, false))
+	require.NoError(t, svc.db.Where("id = ?", "kb-1").First(&kb).Error)
+	require.NotNil(t, kb.StorageQuota)
+	assert.Equal(t, quota, *kb.StorageQuota)
+
+	// clear_storage_quota restores NULL = unlimited.
+	require.NoError(t, svc.SetKBTier(ctx, adminCaller(100, "admin-1"), "kb-1",
+		types.KBHierarchyEnterprise, types.DataLevelNormal, nil, true))
+	require.NoError(t, svc.db.Where("id = ?", "kb-1").First(&kb).Error)
+	assert.Nil(t, kb.StorageQuota)
+
+	// Three updates, each audited with the effective value.
+	require.Len(t, audit.entries, 3)
+	var lastDetails map[string]string
+	require.NoError(t, json.Unmarshal([]byte(audit.entries[2].Details), &lastDetails))
+	assert.Equal(t, "unlimited", lastDetails["storage_quota"])
+	require.NoError(t, json.Unmarshal([]byte(audit.entries[0].Details), &lastDetails))
+	assert.Equal(t, "5368709120", lastDetails["storage_quota"])
+}
+
+func TestSetKBTierRejectsInvalidStorageQuota(t *testing.T) {
+	svc, audit := newTierAdminHarness(t)
+	ctx := context.Background()
+	require.NoError(t, svc.db.Create(&types.EnterpriseKBColumns{
+		ID: "kb-1", TenantID: 100, CreatorID: "creator-1", Name: "kb",
+	}).Error)
+
+	negative := int64(-1)
+	err := svc.SetKBTier(ctx, adminCaller(100, "admin-1"), "kb-1",
+		types.KBHierarchyDepartment, types.DataLevelNormal, &negative, false)
+	assert.ErrorIs(t, err, ErrInvalidStorageQuota)
+
+	positive := int64(1024)
+	err = svc.SetKBTier(ctx, adminCaller(100, "admin-1"), "kb-1",
+		types.KBHierarchyDepartment, types.DataLevelNormal, &positive, true)
+	assert.ErrorIs(t, err, ErrInvalidStorageQuota)
+	assert.Empty(t, audit.entries)
+
+	var kb types.EnterpriseKBColumns
+	require.NoError(t, svc.db.Where("id = ?", "kb-1").First(&kb).Error)
+	assert.Nil(t, kb.StorageQuota)
 }
 
 // A5：协议开关默认未签 → 管理员签妥 → 读回为 true，落审计

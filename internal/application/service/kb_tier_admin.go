@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -17,6 +18,7 @@ import (
 var (
 	ErrForbidden            = errors.New("kb_tier_admin: forbidden")
 	ErrInvalidTier          = errors.New("kb_tier_admin: invalid hierarchy or data level")
+	ErrInvalidStorageQuota  = errors.New("kb_tier_admin: invalid storage quota")
 	ErrRequestAlreadyExists = errors.New("kb_tier_admin: pending request already exists")
 )
 
@@ -56,14 +58,19 @@ func (c AdminCaller) normalize() AdminCaller {
 	return c
 }
 
-// SetKBTier 更新知识库的层级与数据分级（A1 判定的配置面）。
-// 仅库主租户管理员可操作；变更落审计。
+// SetKBTier 更新知识库的层级、数据分级与库级存储上限（A1/A36⑤）。
+// 仅库主租户管理员可操作；变更落审计。storageQuota 为 nil 且
+// clearStorageQuota=false 时保持原值；库级上限本期只存不判。
 func (s *KBTierAdminService) SetKBTier(
-	ctx context.Context, who AdminCaller, kbID string, hierarchy types.KBHierarchy, dataLevel types.DataLevel,
+	ctx context.Context, who AdminCaller, kbID string, hierarchy types.KBHierarchy,
+	dataLevel types.DataLevel, storageQuota *int64, clearStorageQuota bool,
 ) error {
 	who = who.normalize()
 	if !hierarchy.IsValid() || !dataLevel.IsValid() {
 		return ErrInvalidTier
+	}
+	if storageQuota != nil && (*storageQuota < 0 || clearStorageQuota) {
+		return ErrInvalidStorageQuota
 	}
 	var kb types.EnterpriseKBColumns
 	if err := s.db.WithContext(ctx).Where("id = ?", kbID).First(&kb).Error; err != nil {
@@ -75,21 +82,45 @@ func (s *KBTierAdminService) SetKBTier(
 	if kb.TenantID != who.TenantID || !who.IsAdmin {
 		return ErrForbidden
 	}
+	updates := map[string]interface{}{
+		"hierarchy":  string(hierarchy),
+		"data_level": string(dataLevel),
+	}
+	effectiveQuota := kb.StorageQuota
+	switch {
+	case clearStorageQuota:
+		updates["storage_quota"] = nil
+		effectiveQuota = nil
+	case storageQuota != nil:
+		updates["storage_quota"] = *storageQuota
+		effectiveQuota = storageQuota
+	}
 	if err := s.db.WithContext(ctx).Model(&types.EnterpriseKBColumns{}).
-		Where("id = ?", kbID).
-		Updates(map[string]interface{}{"hierarchy": string(hierarchy), "data_level": string(dataLevel)}).Error; err != nil {
+		Where("id = ?", kbID).Updates(updates).Error; err != nil {
 		return err
 	}
-	logger.Infof(ctx, "kb tier updated: kb=%s hierarchy=%s data_level=%s by=%s", kbID, hierarchy, dataLevel, who.UserID)
+	logger.Infof(ctx, "kb tier updated: kb=%s hierarchy=%s data_level=%s storage_quota=%s by=%s",
+		kbID, hierarchy, dataLevel, describeQuota(effectiveQuota), who.UserID)
+	details := map[string]string{
+		"hierarchy":     string(hierarchy),
+		"data_level":    string(dataLevel),
+		"storage_quota": describeQuota(effectiveQuota),
+	}
 	return s.audit.Log(ctx, &types.AuditLog{
 		TenantID: who.TenantID, ActorUserID: who.UserID, ActorRole: "admin",
 		Action: types.AuditAction("kb_tier_updated"), ScopeType: "kb", ScopeID: kbID,
 		TargetType: "kb", TargetID: kbID,
 		Outcome: types.AuditOutcomeSuccess,
-		Details: types.JSON(marshalDetails(map[string]string{
-			"hierarchy": string(hierarchy), "data_level": string(dataLevel),
-		})),
+		Details: types.JSON(marshalDetails(details)),
 	})
+}
+
+// describeQuota renders the audit/log form: "unlimited" or the byte count.
+func describeQuota(quota *int64) string {
+	if quota == nil {
+		return "unlimited"
+	}
+	return strconv.FormatInt(*quota, 10)
 }
 
 // AgreementSigned 读取协议开关当前状态（A5 fail-safe 数据源）。

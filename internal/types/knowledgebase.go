@@ -95,6 +95,10 @@ type KnowledgeBase struct {
 	StorageBackendID *string `yaml:"storage_backend_id" json:"storage_backend_id,omitempty" gorm:"column:storage_backend_id;type:varchar(36);default:null" extensions:"x-agent=storage_backend_id"`
 	// Deprecated: legacy COS config column. Kept for backward compatibility with old data.
 	StorageConfig StorageConfig `yaml:"-" json:"storage_config" gorm:"column:cos_config;type:json"`
+	// StorageQuota is this KB's storage cap in bytes; nil = unlimited.
+	// A36⑤: stage 1b stores and echoes it only — upload/accounting enforcement
+	// is deliberately deferred to phase 2 so existing uploads are unaffected.
+	StorageQuota *int64 `yaml:"storage_quota" json:"storage_quota" gorm:"column:storage_quota"`
 	// VectorStoreID references the VectorStore this knowledge base is bound to.
 	// When nil, the KB falls back to the workspace's effective engines derived from
 	// the RETRIEVE_DRIVER environment variable (env store flow).
