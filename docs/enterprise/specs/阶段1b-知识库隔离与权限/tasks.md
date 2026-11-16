@@ -71,3 +71,4 @@
 | 2026-11-16 | agent | 任务32（A31）完成：服务层拒绝个人库共享（组织共享/权限变更）并落审计；共享目录读路径批量剔除个人库；单测 7 用例 + 真实 API 正负对照 |
 | 2026-11-16 | agent | 任务35（A35）完成：开关 + `buildSearchTargets` 分层门取交集 + `getKnowledgeBaseInfos` 二次校验 + all 模式并入审批授权库；单测 8 用例 + 真实 sqlite 分层门装配集成测试；未跑真实 LLM 对话 |
 | 2026-11-16 | agent | 任务36（A36②③④）完成：`user_storage_quotas` 表（PG/SQLite/MySQL DDL）+ 个人库上传拦截 + 解析/删除记账 + 后台按人查询/调控（降额不删内容、审计、默认 3 GiB）；单测 6 + handler 3 用例 + 真实 API 实测；⑤⑥ 属任务37 |
+| 2026-11-16 | agent | 任务33（A32 写侧）完成：`CheckWritableForKB` 读门前置 + 三层写角色（个人创建者/部门 Admin/主租户 Admin）；开关 `enterprise.tier_write_gate`；接 KBAccessWrite、RequireKBWrite（task grant 豁免）、kbWritableIDs；单测 8 + 中间件/access 用例 + 真实 API 正负对照；企业库共享降 viewer 属任务34 |

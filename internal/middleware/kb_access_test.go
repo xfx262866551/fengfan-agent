@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Tencent/WeKnora/internal/application/access"
 	apprepo "github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -180,6 +181,19 @@ type guardOpts struct {
 	agentID             string                  // ?agent_id query param
 	agentSourceTenantID string                  // ?agent_source_tenant_id query param
 	agentShare          *stubAgentShareForGuard // nil means "no agent-share service"
+	tier                *tierStubKBLookup       // nil means "no A32 write-tier checker"
+}
+
+// tierStubKBLookup adds the A32 CheckWritableForKB method to the base lookup.
+type tierStubKBLookup struct {
+	*stubKBLookup
+	allowed bool
+	checked int
+}
+
+func (s *tierStubKBLookup) CheckWritableForKB(context.Context, string, uint64) (bool, error) {
+	s.checked++
+	return s.allowed, nil
 }
 
 // runGuard fires a single request through the guard and returns the
@@ -220,6 +234,11 @@ func runGuard(
 	if kb != nil {
 		kbsvc.kbs[kbID] = kb
 	}
+	var kbLookup KBLookup = kbsvc
+	if opts.tier != nil {
+		opts.tier.stubKBLookup = kbsvc
+		kbLookup = opts.tier
+	}
 
 	// Convert the package-local concrete stub types to typed interface
 	// nils when they aren't supplied — otherwise the interface wraps a
@@ -237,7 +256,7 @@ func runGuard(
 	guard := RequireKBAccess(
 		KBIDFromParam("id"),
 		requiredPerm,
-		kbsvc,
+		kbLookup,
 		shareSvc,
 		agentSvc,
 		cfgRBAC(true),
@@ -264,6 +283,32 @@ func TestRequireKBAccess_OwnKB(t *testing.T) {
 	got, ok := types.TenantIDFromContext(c.Request.Context())
 	require.True(t, ok)
 	require.Equal(t, uint64(100), got)
+}
+
+// A32：写路由在阶段授权通过后还要过层级写判定；只读路由不调用。
+func TestRequireKBAccess_WriteTierGate(t *testing.T) {
+	kb := &types.KnowledgeBase{ID: "kb-1", TenantID: 100}
+
+	deny := &tierStubKBLookup{allowed: false}
+	_, c := runGuard(t, 100, "kb-1", types.OrgRoleEditor, kb, nil,
+		guardOpts{tier: deny})
+	require.True(t, c.IsAborted(), "tier-denied write must abort")
+	require.NotEmpty(t, c.Errors, "tier-denied write must surface a 403 error")
+	require.Equal(t, 1, deny.checked)
+
+	allow := &tierStubKBLookup{allowed: true}
+	_, c = runGuard(t, 100, "kb-1", types.OrgRoleEditor, kb, nil,
+		guardOpts{tier: allow})
+	require.False(t, c.IsAborted())
+	require.Equal(t, 1, allow.checked)
+	// The guard injects the checker so downstream RequireKBWrite reuses it.
+	require.NoError(t, access.RequireKBWrite(c.Request.Context(), kb))
+
+	viewer := &tierStubKBLookup{allowed: false}
+	_, c = runGuard(t, 100, "kb-1", types.OrgRoleViewer, kb, nil,
+		guardOpts{tier: viewer})
+	require.False(t, c.IsAborted(), "read routes must not consult the write tier")
+	require.Zero(t, viewer.checked)
 }
 
 // TestIsResourceNotFound_RecognisesKnowledgeSentinel pins that a missing
@@ -554,8 +599,8 @@ func TestRequireKBAccess_NotFound_FiresEvenWhenRBACDisabled(t *testing.T) {
 		&stubKBLookup{kbs: map[string]*types.KnowledgeBase{}},
 		nil, nil,
 		cfgRBAC(false),
-	nil,
-)
+		nil,
+	)
 	guard(c)
 	require.True(t, c.IsAborted(), "404 still fires with enforcement off")
 	_ = rec

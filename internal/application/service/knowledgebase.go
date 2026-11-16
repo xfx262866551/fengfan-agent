@@ -64,6 +64,11 @@ type knowledgeBaseService struct {
 	// enterpriseTierGate 企业分层门（TierSpec-ZCode 阶段1；nil = 未启用，
 	// 上游既有部署与测试完全不受影响——见 design.md D1 修订三）。
 	enterpriseTierGate access.KBTierGate
+	// enterpriseGates 保存同一套分层门，供 A32 写判定复用读门（写 ⊆ 读）。
+	enterpriseGates access.EnterpriseGates
+	// enterpriseTierWriteGate 是 A32 开关（nil = 关闭/旧装配：回到创建人
+	// OR Admin+）。与分层门分开，便于单独回滚写权限收紧。
+	enterpriseTierWriteGate func(context.Context) bool
 	// kbAccessGrants 跨租户审批放行判定（A3；nil = 审批不放行）。
 	kbAccessGrants KBAccessGrantChecker
 	// kbAccessRequests 枚举调用者已批准的授权（任务35/A35 的 all 模式并集；

@@ -167,6 +167,8 @@ func WireEnterpriseTierGate(
 		Agreement: &tierAgreementGateAdapter{repo: metaRepo},
 	}
 	kbs.SetEnterpriseTierGate(gates)
+	// 任务33/A32：写判定复用同一套读门（写 ⊆ 读）。
+	kbs.enterpriseGates = gates
 }
 
 // authorizeKBAccessWithTiers = authorizeKBAccess + 企业审批放行 + 分层判定。

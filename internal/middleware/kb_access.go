@@ -284,8 +284,23 @@ func RequireKBAccess(
 		// effective tenant id. Handlers reading tenant from context now
 		// see the source-tenant for shared KBs (so retrieval queries
 		// hit the right embedding store) without having to know.
-		c.Set(KBAccessContextKey, grant)
 		newCtx := grant.Context(ctx)
+		// A32：写路由在授权通过后再过层级写判定（写 ⊆ 读）。受信 worker
+		// 不走 HTTP 中间件，由 WithKBTaskWrite 的任务 grant 豁免。
+		if requiredPermission.HasPermission(types.OrgRoleEditor) {
+			if checker, ok := kbService.(access.KBWriteTierChecker); ok && checker != nil {
+				allowed, tierErr := checker.CheckWritableForKB(
+					newCtx, kbID, grant.KnowledgeBase.TenantID)
+				if tierErr != nil || !allowed {
+					_ = c.Error(apperrors.NewForbiddenError("Permission denied to modify this knowledge base"))
+					c.Abort()
+					return
+				}
+				// 下游服务层 RequireKBWrite 复用同一判定。
+				newCtx = access.WithKBWriteTierChecker(newCtx, checker)
+			}
+		}
+		c.Set(KBAccessContextKey, grant)
 		c.Request = c.Request.WithContext(newCtx)
 		c.Next()
 	}

@@ -38,19 +38,47 @@ func TestKBWritableIDs(t *testing.T) {
 	}
 
 	require.Equal(t, []string{"own", "shared-editor"},
-		kbWritableIDs(caller(types.TenantRoleContributor, "u"), shares, targets, true))
-	require.Equal(t, []string{"own"}, kbWritableIDs(caller(types.TenantRoleContributor, ""), shares, targets, true),
+		kbWritableIDs(caller(types.TenantRoleContributor, "u"), shares, targets, true, nil))
+	require.Equal(t, []string{"own"}, kbWritableIDs(caller(types.TenantRoleContributor, ""), shares, targets, true, nil),
 		"callers without a user do not expand through org shares")
 
 	// A tenant Viewer (also the IM / embed / MCP endpoint principals) is
 	// read-only, like on the HTTP write routes; with RBAC enforcement off the
 	// role check only logs, but a share never grants a Viewer more than read.
-	require.Empty(t, kbWritableIDs(caller(types.TenantRoleViewer, "u"), shares, targets, true))
-	require.Equal(t, []string{"own"}, kbWritableIDs(caller(types.TenantRoleViewer, "u"), shares, targets, false))
+	require.Empty(t, kbWritableIDs(caller(types.TenantRoleViewer, "u"), shares, targets, true, nil))
+	require.Equal(t, []string{"own"}, kbWritableIDs(caller(types.TenantRoleViewer, "u"), shares, targets, false, nil))
 
 	// Scoped API keys write only with the ingest capability.
 	chatOnly := types.TenantAPIKeyScope{Capabilities: types.StringArray{string(types.APIKeyCapabilityChat)}}
-	require.Empty(t, kbWritableIDs(apiKey(chatOnly), shares, targets, true))
+	require.Empty(t, kbWritableIDs(apiKey(chatOnly), shares, targets, true, nil))
 	ingest := types.TenantAPIKeyScope{Capabilities: types.StringArray{string(types.APIKeyCapabilityIngest)}}
-	require.Equal(t, []string{"own"}, kbWritableIDs(apiKey(ingest), shares, targets, true))
+	require.Equal(t, []string{"own"}, kbWritableIDs(apiKey(ingest), shares, targets, true, nil))
+}
+
+// A32：层级写判定加在 API key / TenantRole 前置之后，不能替代它们。
+type denyOneKBTier struct{ deny string }
+
+func (d denyOneKBTier) CheckWritableForKB(
+	_ context.Context, kbID string, _ uint64,
+) (bool, error) {
+	return kbID != d.deny, nil
+}
+
+func TestKBWritableIDsAppliesTierAfterPreconditions(t *testing.T) {
+	targets := types.SearchTargets{
+		{KnowledgeBaseID: "own", TenantID: 42},
+		{KnowledgeBaseID: "shared-editor", TenantID: 7},
+	}
+	shares := writableShareLookup{"shared-editor": types.OrgRoleEditor}
+	caller := func(role types.TenantRole) context.Context {
+		return types.WithCaller(context.Background(), types.Caller{TenantID: 42, UserID: "u", Role: role})
+	}
+
+	// Contributor precondition passes; tier denies one of the two.
+	require.Equal(t, []string{"own"}, kbWritableIDs(
+		caller(types.TenantRoleContributor), shares, targets, true, denyOneKBTier{deny: "shared-editor"}))
+
+	// Viewer precondition still short-circuits regardless of the tier checker.
+	require.Empty(t, kbWritableIDs(
+		caller(types.TenantRoleViewer), shares, targets, true, denyOneKBTier{}))
 }

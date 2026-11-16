@@ -190,14 +190,15 @@ func RegisterOrganizationRoutes(r *gin.RouterGroup, orgHandler *handler.Organiza
 	// key（空间级全权）可管理分享，scoped key 保持 default-deny。
 	kbShares := g.apiKeyGroup(r.Group("/knowledge-bases/:id/shares"), apiKeyFullAccess())
 	{
-		// Share knowledge base
-		kbShares.POST("", g.OwnedKBOrAdmin(), orgHandler.ShareKnowledgeBase)
+		// Share knowledge base. A32：共享配置属于写操作，必须过层级写判定
+		// （个人库另有 A31 服务层拦截）。
+		kbShares.POST("", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), orgHandler.ShareKnowledgeBase)
 		// List shares — Viewer+ 即可，纯读取
 		kbShares.GET("", g.Viewer(), orgHandler.ListKBShares)
 		// Update share permission
-		kbShares.PUT("/:share_id", g.OwnedKBOrAdmin(), orgHandler.UpdateSharePermission)
+		kbShares.PUT("/:share_id", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), orgHandler.UpdateSharePermission)
 		// Remove share
-		kbShares.DELETE("/:share_id", g.OwnedKBOrAdmin(), orgHandler.RemoveShare)
+		kbShares.DELETE("/:share_id", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), orgHandler.RemoveShare)
 	}
 
 	// Agent sharing routes — same rationale as KB shares: 分享/取消分享

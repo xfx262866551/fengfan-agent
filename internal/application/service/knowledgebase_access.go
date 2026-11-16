@@ -30,6 +30,7 @@ func kbReadPermissions(ctx context.Context, shares access.KBShareLookup) *access
 // the RBAC rollout switch, under which role checks only log.
 func kbWritableIDs(
 	ctx context.Context, shares access.KBShareLookup, targets types.SearchTargets, roleEnforced bool,
+	writeTier access.KBWriteTierChecker,
 ) []string {
 	caller := types.CallerFromContext(ctx)
 	if scope, ok := types.TenantAPIKeyScopeFromContext(ctx); ok {
@@ -54,11 +55,28 @@ func kbWritableIDs(
 		if !writable {
 			writable, _ = permissions.Check(target.KnowledgeBaseID, types.OrgRoleEditor)
 		}
-		if writable {
-			ids = append(ids, target.KnowledgeBaseID)
+		if !writable {
+			continue
 		}
+		// A32：层级写判定叠加在 API key / TenantRole 前置之后，不替代它们。
+		if writeTier != nil {
+			allowed, err := writeTier.CheckWritableForKB(ctx, target.KnowledgeBaseID, target.TenantID)
+			if err != nil || !allowed {
+				continue
+			}
+		}
+		ids = append(ids, target.KnowledgeBaseID)
 	}
 	return ids
+}
+
+// kbWriteTierChecker returns the A32 write-tier checker when the KB service
+// implements it (production). Nil keeps the old write-scope computation.
+func kbWriteTierChecker(svc interfaces.KnowledgeBaseService) access.KBWriteTierChecker {
+	if checker, ok := svc.(access.KBWriteTierChecker); ok {
+		return checker
+	}
+	return nil
 }
 
 func resolveKBReadTenant(ctx context.Context, kb *types.KnowledgeBase, shares access.KBShareLookup) (uint64, error) {

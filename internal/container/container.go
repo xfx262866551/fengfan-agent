@@ -590,6 +590,8 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		service.WireEnterpriseTierGate(svc, db, kbShareService, audit)
 		// 任务35/A35：agent 检索范围由权限计算的开关（默认开，可回滚）。
 		service.WireEnterpriseAgentScope(svc, settings)
+		// 任务33/A32：层级写权限判定开关（默认开，关闭回到创建人 OR Admin+）。
+		service.WireEnterpriseTierWriteGate(svc, settings)
 	}))
 	// 任务36/A36：把个人额度台账接到知识库/知识服务（上传拦截 + 解析/删除记账）。
 	must(container.Invoke(func(

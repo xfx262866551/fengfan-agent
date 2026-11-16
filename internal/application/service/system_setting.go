@@ -136,6 +136,15 @@ var registry = map[string]settingSpec{
 			"调用者在该空间可读的库集合与 agent 配置范围的交集；请求里的越权库编号被静默丢弃，" +
 			"不回显、不报错。关闭后回到旧的“沿用请求参数 + 单库权限校验”行为。修改后下一轮对话生效。",
 	},
+	"enterprise.tier_write_gate": {
+		Type:     "bool",
+		EnvName:  "ENTERPRISE_TIER_WRITE_GATE",
+		Default:  true,
+		Category: "security",
+		Description: "知识库写权限是否按层级锁定（A32 / PRD 7.2-32）。开启后：个人库仅创建者可写、" +
+			"部门库仅部门管理者可写、企业库仅主租户管理者可写；写操作先过读门（写 ⊆ 读）。" +
+			"关闭后回到旧的“创建人 OR Admin+”行为。修改后下一次写请求生效。",
+	},
 	"sandbox.docker_enabled": {
 		Type:     "bool",
 		EnvName:  sandbox.DockerBackendEnabledEnv,

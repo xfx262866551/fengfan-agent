@@ -67,6 +67,7 @@
 - 判定规则：`personal` → 仅 `CreatorID == caller.UserID`；`department` → 要求调用者在库所属租户内为 Admin/Owner；`enterprise` → 要求调用者为主租户 Admin/Owner。**三层都先过原有 `RequireKBWrite`**，层级判定是加法不是替代。
 - 接线点：`RequireKBWrite` 是所有写操作的服务层统一入口（`access/kb_write.go:20`），在此处调用层判定，覆盖全部写路径（KB 元数据、文档、chunk、FAQ、标签）。
 - 企业库共享：RBAC 层已有 `MinOrgRole` 三维封顶（share × org role × tenant role cap），在 `service/kbshare.go` 创建共享时增加一条——目标库 `hierarchy='enterprise'` 时 `Permission` 强制降为 `viewer`，任意传入 editor 一律改写并记审计。
+- **实现注记（任务33，2026-11-16）**：写判定落在 `(*knowledgeBaseService).CheckWritableForKB`，**先过 `EnterpriseGates.CheckReadable` 再叠加层级写角色**，因此保证「写 ⊆ 读」，不会出现「搜不到却能改」；反过来「能搜到但改不了」是设计（普通成员/共享 editor 只读）。接线三处：① `KBAccessWrite` 中间件（覆盖 KB 元数据 update/delete、上传、FAQ、标签等 HTTP 写路由，并把 checker 注入下游 context）；② `access.RequireKBWrite` 读取 context 中的 checker（覆盖服务层写路径）；③ `kbWritableIDs` 在 API key scope / TenantRole 前置之后叠加层级判定（agent wiki 写工具与 HTTP 写权限一致）。`WithKBTaskWrite` 的 **task grant 明确豁免**（数据源同步/文档提取/自动标签/FAQ worker 不被误伤）。开关 `enterprise.tier_write_gate` 默认开，关闭回到「创建人 OR Admin+」。
 
 **D13 总览页与审批可见（A33、A34）**
 - 新增聚合接口 `GET /tenants/:id/knowledge-bases/overview`：一次返回四组（own / department / enterprise / granted），每组复用已有服务（`ListKnowledgeBases` / `ListSharedKnowledgeBases` / `HasApprovedGrant` / `FilterVisibleKBs`），**不新写权限判定**。
