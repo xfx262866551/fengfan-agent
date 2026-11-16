@@ -19,9 +19,10 @@
 | 49 | 收尾 | 1 |
 | 50 | 品牌与开源致谢（跨阶段插入） | 1 |
 | 51 | 产品改名「风帆」（跨阶段插入） | 1 |
-| **合计** | | **14** |
+| 52 | 模型接入网络前置核对（跨阶段插入） | 1 |
+| **合计** | | **15** |
 
-> 编号 41 属阶段 1a 的收尾任务，不在本 spec。任务 50/51 是 7.2-46/7.2-47 的跨阶段插入（登录页去品牌化 + 产品改名），不属原 31–42 号段。
+> 编号 41 属阶段 1a 的收尾任务，不在本 spec。任务 50/51/52 是 7.2-46/7.2-47 与模型接入前置的跨阶段插入，不属原 31–42 号段。
 
 ## 2 任务表
 
@@ -44,6 +45,7 @@
 | 49 | 收尾：A30–A39 验收自查对照表 + 阶段 1a/1b 联合复核（含 A1–A20 因权限改动而需重跑的用例） | 自查表全绿 + 重跑证据 | 全部 |
 | 50 | 登录页去品牌化（logo/GitHub/官网/文案/页面标题）+ SystemInfo 开源致谢区块（项目链接/MIT/二次开发说明），六语言同步 | 登录页无 WeKnora 与 Tencent/WeKnora 链接；系统信息页致谢可见；六语言切换成立；登录/注册正对照 | A46 |
 | 51 | 产品改名「风帆」：动态页面标题/meta、登录页项目名、内置助手名与描述（i18n + builtin_agents.yaml）、Makefile 二进制、前端包名、compose 容器名 | 六语言标题与助手名正确；`make build` 产出 fengfan；About 致谢保留；登录/问答/建库冒烟 | A47 |
+| 52 | 模型接入网络前置核对：确认 app 容器可访问宿主机（extra_hosts）并修正《模型配置说明》 | `docker compose config` 中 app 含 `host.docker.internal:host-gateway`；文档与实际一致 | — |
 
 ## 3 风险与开关
 
@@ -80,3 +82,4 @@
 | 2026-11-16 | agent | 任务37（A36⑤⑥）完成：`knowledge_bases.storage_quota`（BIGINT NULL，PG/SQLite/MySQL 迁移）+ PatchKBTier 保存/清除/审计 + KB 详情回显；**只存不判**，未接入上传/记账；单文件上限沿用 `MAX_FILE_SIZE_MB`，以 1MB 上限实机拒绝 1.5MB 上传并留下验收证据 |
 | 2026-11-16 | agent | 任务50（A46，7.2-46 跨阶段插入）完成：登录页移除 WeKnora logo/官网/GitHub 链接与文案品牌，标题/meta 改中性，左上改项目名文字；SystemInfo 新增「开源声明与致谢」（项目链接/MIT/LICENSE/二次开发说明），六语言同步；vue-tsc、check-i18n、生产构建、注册策略回归与静态验收通过 |
 | 2026-11-16 | agent | 任务51（A47，7.2-47 跨阶段插入）完成：产品改名「风帆」——`App.vue` 动态 title/meta、登录项目名、六语言助手名/描述（i18n + builtin_agents.yaml）、`BINARY_NAME=fengfan`、`fengfan-web` 包名、compose 容器名；无头浏览器六语言标题、真实 API 六语言助手名、`make build` 产物、登录/建库烟测通过；问答因新库无模型凭据未完成真实生成（接口可达） |
+| 2026-11-16 | agent | 任务52（模型接入网络前置）完成：核对 `docker compose config`，`app` 服务自上游 `cbdceba` 起已含 `extra_hosts: host.docker.internal:host-gateway`，无需改 compose；修正《模型配置说明》中“app 未配”的过期表述，并注明改 compose 后需 `docker compose up -d app` 重建容器 |
