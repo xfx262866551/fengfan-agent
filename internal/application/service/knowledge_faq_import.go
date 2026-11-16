@@ -2063,6 +2063,10 @@ func (s *knowledgeService) indexFAQChunks(ctx context.Context,
 		if tenantInfo.StorageQuota > 0 && tenantInfo.StorageUsed+size > tenantInfo.StorageQuota {
 			return types.NewStorageQuotaExceededError()
 		}
+		// A36：个人库 FAQ 导入同样过按人额度。
+		if err := s.checkPersonalStorageQuota(ctx, kb); err != nil {
+			return err
+		}
 	}
 
 	// 删除旧向量
@@ -2097,6 +2101,8 @@ func (s *knowledgeService) indexFAQChunks(ctx context.Context,
 			tenantInfo.StorageUsed += size
 		}
 		knowledge.StorageSize += size
+		// A36：个人库 FAQ 写入同步计入库主的人额度。
+		s.addPersonalStorageUsed(ctx, kb, size)
 		adjustDuration := time.Since(adjustStartTime)
 		if adjustDuration > 50*time.Millisecond {
 			logger.Debugf(ctx, "indexFAQChunks: adjusted storage in %v", adjustDuration)
@@ -2167,6 +2173,8 @@ func (s *knowledgeService) deleteFAQChunkVectors(ctx context.Context,
 				tenantInfo.StorageUsed = 0
 			}
 		}
+		// A36：个人库 FAQ 删除同步释放按人额度。
+		s.addPersonalStorageUsed(ctx, kb, -size)
 		if knowledge.StorageSize >= size {
 			knowledge.StorageSize -= size
 		} else {

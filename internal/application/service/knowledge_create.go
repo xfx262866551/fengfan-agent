@@ -139,6 +139,10 @@ func (s *knowledgeService) createKnowledgeFromFile(ctx context.Context,
 		logger.Error(ctx, "Storage quota exceeded")
 		return nil, types.NewStorageQuotaExceededError()
 	}
+	// A36：个人库还要过按人额度；降额后已用超额也只拦新上传，不删内容。
+	if err := s.checkPersonalStorageQuota(ctx, kb); err != nil {
+		return nil, err
+	}
 
 	// Convert metadata to JSON format if provided
 	var metadataJSON types.JSON
@@ -406,6 +410,10 @@ func (s *knowledgeService) createKnowledgeFromURL(ctx context.Context,
 		logger.Error(ctx, "Storage quota exceeded")
 		return nil, types.NewStorageQuotaExceededError()
 	}
+	// A36：个人库还要过按人额度；降额后已用超额也只拦新上传，不删内容。
+	if err := s.checkPersonalStorageQuota(ctx, kb); err != nil {
+		return nil, err
+	}
 
 	// Create knowledge record
 	logger.Info(ctx, "Creating knowledge record")
@@ -644,6 +652,10 @@ func (s *knowledgeService) createKnowledgeFromFileURLWithReplacement(
 	if tenantInfo.StorageQuota > 0 && knowledgeCreationStorageUsed(tenantInfo, replacement) >= tenantInfo.StorageQuota {
 		logger.Error(ctx, "Storage quota exceeded")
 		return nil, types.NewStorageQuotaExceededError()
+	}
+	// A36：个人库还要过按人额度；降额后已用超额也只拦新上传，不删内容。
+	if err := s.checkPersonalStorageQuota(ctx, kb); err != nil {
+		return nil, err
 	}
 
 	// Create knowledge record
@@ -926,6 +938,10 @@ func (s *knowledgeService) createKnowledgeFromPassageInternal(ctx context.Contex
 		logger.Errorf(ctx, "Failed to get knowledge base: %v", err)
 		return nil, err
 	}
+	// A36：手工/段落写入同样计入个人额度。
+	if err := s.checkPersonalStorageQuota(ctx, kb); err != nil {
+		return nil, err
+	}
 
 	// Create knowledge record
 	if syncMode {
@@ -1070,6 +1086,10 @@ func (s *knowledgeService) UpdateManualKnowledge(ctx context.Context,
 	}
 	ctx, err = withKBWriteTenantInfo(ctx, kb, s.tenantRepo)
 	if err != nil {
+		return nil, err
+	}
+	// A36：手工内容更新也是写入；已超额时阻止继续写入，不删旧内容。
+	if err := s.checkPersonalStorageQuota(ctx, kb); err != nil {
 		return nil, err
 	}
 	tenantID := existing.TenantID

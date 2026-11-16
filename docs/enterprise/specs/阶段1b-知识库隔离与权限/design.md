@@ -89,6 +89,7 @@
 - 知识库级：`knowledge_bases` 加 `storage_quota` 列（默认 NULL = 不限），`PatchKBTier` 一并可配；**本期只存不判**，拦截逻辑留二期。
 - 单文件：沿用 `GetMaxFileSizeMB()`，不新增 per-KB 文件上限。
 - 并发超额（A37）：不改代码。「检查-写入」非原子的窗口期接受最多一个最大文件量的超额，写入运维 runbook 的「已知行为」节。
+- **实现注记（任务36，2026-11-16）**：个人额度落在独立的 `UserStorageQuotaService`（表主键 `user_id`，`tenant_id` 记录归属；`SELECT ... FOR UPDATE` 悲观锁，负值夹 0），而不是给 `tenantRepo.AdjustStorageUsed` 加 user 分支——签到/解析/删除/后台调控共用同一把锁与同一套错误语义。`quota_bytes=0` 表示禁止继续上传（不是不限）。记账发生在解析/索引完成后，删除按已记录 `StorageSize` 回退；降额只改 `quota_bytes`，不触碰 `used_bytes` 与内容行。MySQL DDL 已写（`migrations/mysql/000060`，与 SQLite/PG 等价），但 `DB_DRIVER=mysql` 尚未接线。
 
 **D16 底层查询改为编译期强制（A38）**
 - 现状问题：`repository.GetKnowledgeBaseByID` 的查询语句只有 `WHERE id = ?`，无租户条件；上层 `service.GetKnowledgeBaseByID` 也不校验权限。全仓库 75 处调用，其中少数是面向前端的入口（`handler/datasource.go`、`handler/initialization.go` 等），多数是内部流程。

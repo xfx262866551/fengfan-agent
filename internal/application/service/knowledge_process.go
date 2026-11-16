@@ -934,6 +934,8 @@ func (s *knowledgeService) processChunks(ctx context.Context,
 	if err := s.tenantRepo.AdjustStorageUsed(ctx, tenantInfo.ID, totalStorageSize); err != nil {
 		logger.GetLogger(ctx).WithField("error", err).Errorf("processChunks update tenant storage used failed")
 	}
+	// A36：个人库同时记到库主的人额度。best-effort，不回滚已完成的解析。
+	s.addPersonalStorageUsed(ctx, kb, totalStorageSize)
 	logger.GetLogger(ctx).Infof("processChunks successfully")
 	return nil
 }

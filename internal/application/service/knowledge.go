@@ -84,6 +84,8 @@ type knowledgeService struct {
 	// which has a no-op fallback. See knowledge_span_tracker.go.
 	spanTracker SpanTracker
 	audit       interfaces.AuditLogService
+	// userQuotaSvc 个人库按人额度（任务36/A36）；nil = 不做个人记账。
+	userQuotaSvc UserStorageQuotaService
 }
 
 const (

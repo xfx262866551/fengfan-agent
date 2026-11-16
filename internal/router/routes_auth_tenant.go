@@ -358,6 +358,9 @@ func RegisterSystemAdminRoutes(
 		adminRoutes.POST("/users/status", handler.SetUserStatus)
 		adminRoutes.POST("/users/reset-password", handler.ResetUserPassword)
 		adminRoutes.POST("/users/create", handler.CreateSystemUser)
+		// A36③：个人存储额度按人查询/调控（降额不删内容，调整留审计）。
+		adminRoutes.GET("/users/:user_id/storage-quota", handler.GetUserStorageQuota)
+		adminRoutes.PUT("/users/:user_id/storage-quota", handler.SetUserStorageQuota)
 		adminRoutes.GET("/api-keys", handler.ListPlatformAPIKeys)
 		adminRoutes.POST("/api-keys", handler.CreatePlatformAPIKey)
 		adminRoutes.DELETE("/api-keys/:key_id", handler.DeletePlatformAPIKey)

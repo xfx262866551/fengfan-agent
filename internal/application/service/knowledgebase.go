@@ -75,12 +75,14 @@ type knowledgeBaseService struct {
 	enterpriseAgentScopeByPermission func(context.Context) bool
 	// grantReadAuditor 审批放行实际生效时的审计回调（任务20/A10；nil = 不记录）。
 	grantReadAuditor GrantReadAuditor
-	dsRepo           interfaces.DataSourceRepository
-	syncLogRepo      interfaces.SyncLogRepository
-	dsScheduler      *datasource.Scheduler
-	audit            interfaces.AuditLogService
-	resourceCatalog  interfaces.ResourceCatalog
-	wikiRepo         interfaces.WikiPageRepository
+	// userQuotaSvc 个人库按人额度（任务36/A36）；nil = 不做个人记账。
+	userQuotaSvc    UserStorageQuotaService
+	dsRepo          interfaces.DataSourceRepository
+	syncLogRepo     interfaces.SyncLogRepository
+	dsScheduler     *datasource.Scheduler
+	audit           interfaces.AuditLogService
+	resourceCatalog interfaces.ResourceCatalog
+	wikiRepo        interfaces.WikiPageRepository
 }
 
 // NewKnowledgeBaseService creates a new knowledge base service
@@ -1250,6 +1252,13 @@ func (s *knowledgeBaseService) ProcessKBDelete(ctx context.Context, t *asynq.Tas
 		if storageAdjust != 0 {
 			if err := s.tenantRepo.AdjustStorageUsed(ctx, tenantID, storageAdjust); err != nil {
 				logger.Warnf(ctx, "Failed to adjust tenant storage: %v", err)
+			}
+			// A36：个人库整库删除同步释放库主的人额度（后台任务里 KB 可能已
+			// 软删除，用 kbID 从层级列取库主）。
+			if s.userQuotaSvc != nil {
+				if err := s.userQuotaSvc.AdjustUsedForKBID(ctx, kbID, storageAdjust); err != nil {
+					logger.Warnf(ctx, "Failed to adjust personal storage for kb %s: %v", kbID, err)
+				}
 			}
 		}
 

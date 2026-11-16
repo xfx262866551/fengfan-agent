@@ -66,6 +66,9 @@ type SystemHandler struct {
 	// unit tests, in which case only the legacy config is consulted.
 	storageBackendRepo interfaces.StorageBackendRepository
 	sandboxConfigSvc   sandboxConfigService
+	// userQuotaSvc is the per-user personal storage ledger (A36). Nil in
+	// partially wired tests; the admin endpoints return 503 instead.
+	userQuotaSvc service.UserStorageQuotaService
 	// startup snapshot for GET /system/capabilities; bound in router.NewRouter.
 	deploymentCapabilities DeploymentCapabilitiesData
 }
@@ -85,6 +88,7 @@ func NewSystemHandler(cfg *config.Config,
 	storageBackendRepo interfaces.StorageBackendRepository,
 	sandboxConfigSvc *service.TenantSandboxConfigService,
 	documentProgress *service.DocumentProgressService,
+	userQuotaSvc service.UserStorageQuotaService,
 ) *SystemHandler {
 	return &SystemHandler{
 		documentProgress:   documentProgress,
@@ -101,6 +105,7 @@ func NewSystemHandler(cfg *config.Config,
 		knowledgeSvc:       knowledgeSvc,
 		storageBackendRepo: storageBackendRepo,
 		sandboxConfigSvc:   sandboxConfigSvc,
+		userQuotaSvc:       userQuotaSvc,
 	}
 }
 
@@ -1661,6 +1666,105 @@ func (h *SystemHandler) SetUserStatus(c *gin.Context) {
 		"message":   "User status updated",
 		"user":      user.ToUserInfo(),
 		"is_active": user.IsActive,
+	})
+}
+
+// SetUserStorageQuotaRequest is the per-user personal storage cap payload
+// (A36③). quota_bytes is required so an omitted field cannot silently mean 0.
+type SetUserStorageQuotaRequest struct {
+	QuotaBytes *int64 `json:"quota_bytes" binding:"required"`
+}
+
+// GetUserStorageQuota godoc
+// @Summary      查询单个用户的个人存储额度与占用
+// @Description  系统管理员按人查询；无台账时返回默认 3 GiB、占用 0
+// @Tags         系统管理
+// @Produce      json
+// @Param        user_id path string true "用户ID"
+// @Success      200 {object} map[string]any
+// @Router       /system/admin/users/{user_id}/storage-quota [get]
+func (h *SystemHandler) GetUserStorageQuota(c *gin.Context) {
+	ctx := logger.CloneContext(c.Request.Context())
+	userID := strings.TrimSpace(c.Param("user_id"))
+	if userID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "user_id is required"})
+		return
+	}
+	if h.userQuotaSvc == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "storage quota service is unavailable"})
+		return
+	}
+	user, err := h.userSvc.GetUserByID(ctx, userID)
+	if err != nil || user == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "User not found"})
+		return
+	}
+	quota, err := h.userQuotaSvc.Get(ctx, userID)
+	if err != nil {
+		logger.Errorf(ctx, "Error reading user storage quota: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to read storage quota"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"user_id":             quota.UserID,
+		"tenant_id":           quota.TenantID,
+		"quota_bytes":         quota.QuotaBytes,
+		"used_bytes":          quota.UsedBytes,
+		"default_quota_bytes": types.DefaultUserStorageQuotaBytes,
+	})
+}
+
+// SetUserStorageQuota godoc
+// @Summary      调整单个用户的个人存储额度
+// @Description  只改上限，不删任何已有内容；降额后已用超额时仅阻止新上传。留审计（操作人/时间/原值/新值）
+// @Tags         系统管理
+// @Accept       json
+// @Produce      json
+// @Param        user_id path string true "用户ID"
+// @Param        body body SetUserStorageQuotaRequest true "{quota_bytes: int64}"
+// @Success      200 {object} map[string]any
+// @Router       /system/admin/users/{user_id}/storage-quota [put]
+func (h *SystemHandler) SetUserStorageQuota(c *gin.Context) {
+	ctx := logger.CloneContext(c.Request.Context())
+	userID := strings.TrimSpace(c.Param("user_id"))
+	if userID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "user_id is required"})
+		return
+	}
+	var req SetUserStorageQuotaRequest
+	if err := c.ShouldBindJSON(&req); err != nil || req.QuotaBytes == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid storage quota request"})
+		return
+	}
+	if *req.QuotaBytes < 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "quota_bytes must be >= 0"})
+		return
+	}
+	if h.userQuotaSvc == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "storage quota service is unavailable"})
+		return
+	}
+	user, err := h.userSvc.GetUserByID(ctx, userID)
+	if err != nil || user == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "User not found"})
+		return
+	}
+	before, updated, err := h.userQuotaSvc.SetQuota(ctx, userID, user.TenantID, *req.QuotaBytes)
+	if err != nil {
+		logger.Errorf(ctx, "Error setting user storage quota: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update storage quota"})
+		return
+	}
+	h.emitAdminAudit(ctx, types.AuditActionUserStorageQuotaUpdated, user, map[string]any{
+		"old_quota_bytes": before,
+		"new_quota_bytes": updated.QuotaBytes,
+		"used_bytes":      updated.UsedBytes,
+	})
+	c.JSON(http.StatusOK, gin.H{
+		"message":     "User storage quota updated",
+		"user_id":     userID,
+		"quota_bytes": updated.QuotaBytes,
+		"used_bytes":  updated.UsedBytes,
 	})
 }
 

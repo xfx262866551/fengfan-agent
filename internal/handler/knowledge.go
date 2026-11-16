@@ -291,6 +291,23 @@ func (h *KnowledgeHandler) enqueueKnowledgeListReparse(
 	return info.ID, nil
 }
 
+// handleStorageQuotaError maps the service-level quota error to a 400 with
+// the current usage and cap in the message (A36④). Returns true when handled.
+func handleStorageQuotaError(c *gin.Context, err error) bool {
+	var quotaErr *types.StorageQuotaExceededError
+	if !goerrors.As(err, &quotaErr) {
+		return false
+	}
+	if quotaErr.Scope == "personal" {
+		c.Error(errors.NewBadRequestError(fmt.Sprintf(
+			"个人存储空间不足：已用 %d 字节，上限 %d 字节",
+			quotaErr.UsedBytes, quotaErr.QuotaBytes)))
+		return true
+	}
+	c.Error(errors.NewBadRequestError("存储空间不足"))
+	return true
+}
+
 // CreateKnowledgeFromFile godoc
 // @Summary      从文件创建知识
 // @Description  上传文件并创建知识条目
@@ -439,6 +456,9 @@ func (h *KnowledgeHandler) CreateKnowledgeFromFile(c *gin.Context) {
 		if h.handleDuplicateKnowledgeError(c, err, knowledge, "file") {
 			return
 		}
+		if handleStorageQuotaError(c, err) {
+			return
+		}
 		if appErr, ok := errors.IsAppError(err); ok {
 			c.Error(appErr)
 			return
@@ -544,6 +564,9 @@ func (h *KnowledgeHandler) CreateKnowledgeFromURL(c *gin.Context) {
 		if h.handleDuplicateKnowledgeError(c, err, knowledge, "url") {
 			return
 		}
+		if handleStorageQuotaError(c, err) {
+			return
+		}
 		if appErr, ok := errors.IsAppError(err); ok {
 			c.Error(appErr)
 			return
@@ -607,6 +630,9 @@ func (h *KnowledgeHandler) CreateManualKnowledge(c *gin.Context) {
 
 	knowledge, err := h.kgService.CreateKnowledgeFromManual(ctx, kbID, &req, req.Channel)
 	if err != nil {
+		if handleStorageQuotaError(c, err) {
+			return
+		}
 		if appErr, ok := errors.IsAppError(err); ok {
 			c.Error(appErr)
 			return

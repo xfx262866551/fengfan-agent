@@ -646,6 +646,20 @@ func (s *knowledgeService) executeKnowledgeDelete(plan *knowledgeDeletePlan, sin
 	if err := s.tenantRepo.AdjustStorageUsed(ctx, tenantInfo.ID, storageAdjust); err != nil {
 		logger.GetLogger(ctx).WithField("error", err).Errorf("DeleteKnowledge update tenant storage used failed")
 	}
+	// A36：个人库删除同样释放按人额度（按库聚合，避免逐条查层级）。
+	if s.userQuotaSvc != nil {
+		deltas := make(map[string]int64)
+		for _, knowledge := range knowledgeList {
+			if knowledge.StorageSize != 0 {
+				deltas[knowledge.KnowledgeBaseID] -= knowledge.StorageSize
+			}
+		}
+		for kbID, delta := range deltas {
+			if kb := knowledgeBases[kbID]; kb != nil && delta != 0 {
+				s.addPersonalStorageUsed(ctx, kb, delta)
+			}
+		}
+	}
 	byKB := make(map[string][]*types.Knowledge)
 	for i := range knowledgeList {
 		knowledge := knowledgeList[i]
@@ -760,6 +774,8 @@ func (s *knowledgeService) cleanupKnowledgeResources(ctx context.Context, knowle
 			logger.GetLogger(ctx).WithField("error", err).Error("Failed to adjust storage usage during manual cleanup")
 			cleanupErr = errors.Join(cleanupErr, err)
 		}
+		// A36：个人库的手工内容重建/删除同步释放按人额度。
+		s.addPersonalStorageUsed(ctx, kb, -knowledge.StorageSize)
 		knowledge.StorageSize = 0
 	}
 

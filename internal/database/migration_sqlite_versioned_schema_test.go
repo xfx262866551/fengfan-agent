@@ -58,6 +58,8 @@ var versionedSQLiteTables = []string{
 	"ephemeral_session_files",
 	"user_memory_entries",
 	"message_feedback",
+	// 000060 personal storage quota (versioned 000152)
+	"user_storage_quotas",
 }
 
 // versionedSQLiteColumns maps each existing table to the columns that the
@@ -99,7 +101,7 @@ var versionedSQLiteColumns = map[string][]string{
 	}, // 000028
 }
 
-const expectedSQLiteMigrationVersion = 54
+const expectedSQLiteMigrationVersion = 60
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)

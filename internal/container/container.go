@@ -289,6 +289,8 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(service.NewSpanTracker))
 	must(container.Provide(service.NewChunkService))
 	must(container.Provide(service.NewKnowledgeTagService))
+	// 任务36/A36：个人存储额度台账（个人库上传/删除记账，后台按人调控）。
+	must(container.Provide(service.NewUserStorageQuotaService))
 	must(container.Provide(embedding.NewBatchEmbedder))
 	must(container.Provide(service.NewModelService))
 	must(container.Provide(service.NewDatasetService))
@@ -588,6 +590,14 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		service.WireEnterpriseTierGate(svc, db, kbShareService, audit)
 		// 任务35/A35：agent 检索范围由权限计算的开关（默认开，可回滚）。
 		service.WireEnterpriseAgentScope(svc, settings)
+	}))
+	// 任务36/A36：把个人额度台账接到知识库/知识服务（上传拦截 + 解析/删除记账）。
+	must(container.Invoke(func(
+		kbSvc interfaces.KnowledgeBaseService,
+		knowledgeSvc interfaces.KnowledgeService,
+		quota service.UserStorageQuotaService,
+	) {
+		service.WireUserStorageQuota(kbSvc, knowledgeSvc, quota)
 	}))
 	logger.Debugf(ctx, "[Container] Audit log retention runner registered")
 	// 工具调用审计（任务20/A10）：把 audit 接到 agent 的工具注册表上。

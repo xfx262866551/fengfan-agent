@@ -145,6 +145,12 @@ const (
 	AuditActionSystemAPIKeyCreated AuditAction = "system.api_key_created"
 	AuditActionSystemAPIKeyRevoked AuditAction = "system.api_key_revoked"
 
+	// AuditActionUserStorageQuotaUpdated fires when a SystemAdmin changes one
+	// user's personal storage cap (A36③). Details carry old/new quota and the
+	// current used_bytes; the action never modifies content. TenantID=0
+	// (system-scope), TargetUserID identifies the affected user.
+	AuditActionUserStorageQuotaUpdated AuditAction = "user.storage_quota_updated"
+
 	// Runtime queue mutations are privileged SystemAdmin actions. Retrying an
 	// archived task can repeat its original side effects; deleting one removes
 	// the Redis failure record. Both must leave a platform audit trail.
