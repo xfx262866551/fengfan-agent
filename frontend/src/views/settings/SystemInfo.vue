@@ -206,6 +206,41 @@
         </div>
       </div>
 
+      <!-- Open-source notice & acknowledgements (A46 / 7.2-46) -->
+      <div class="open-source-header">
+        <h3>{{ $t('system.openSource.title') }}</h3>
+        <p class="desc">{{ $t('system.openSource.description') }}</p>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-info">
+          <label>{{ $t('system.openSource.projectLabel') }}</label>
+          <p class="desc">{{ $t('system.openSource.projectDescription') }}</p>
+        </div>
+        <div class="setting-control">
+          <t-link theme="primary" href="https://github.com/Tencent/WeKnora" target="_blank"
+            rel="noopener noreferrer">Tencent/WeKnora</t-link>
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-info">
+          <label>{{ $t('system.openSource.licenseLabel') }}</label>
+          <p class="desc">{{ $t('system.openSource.licenseDescription') }}</p>
+        </div>
+        <div class="setting-control">
+          <t-link theme="primary" href="https://github.com/Tencent/WeKnora/blob/main/LICENSE" target="_blank"
+            rel="noopener noreferrer">MIT License</t-link>
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-info">
+          <label>{{ $t('system.openSource.customizationLabel') }}</label>
+          <p class="desc">{{ $t('system.openSource.customizationDescription') }}</p>
+        </div>
+      </div>
+
     </div>
   </div>
 </template>
@@ -365,6 +400,27 @@ onUnmounted(() => {
 
 .setting-row {
   .setting-row();
+}
+
+.open-source-header {
+  margin-top: 12px;
+  padding: 28px 0 8px;
+  border-top: 1px solid var(--td-component-stroke);
+
+  h3 {
+    margin: 0 0 6px;
+    color: var(--td-text-color-primary);
+    font-size: var(--app-text-xl);
+    font-weight: 600;
+    line-height: 1.4;
+  }
+
+  .desc {
+    margin: 0;
+    color: var(--td-text-color-secondary);
+    font-size: var(--app-text-md);
+    line-height: 1.5;
+  }
 }
 
 .setting-info {
