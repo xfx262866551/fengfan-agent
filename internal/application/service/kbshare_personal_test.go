@@ -43,10 +43,7 @@ func newPersonalShareHarness(t *testing.T) (*kbShareService, *gorm.DB, *stubAudi
 		&types.KnowledgeBase{}, &types.Organization{}, &types.OrganizationTenantMember{},
 		&types.KnowledgeBaseShare{}, &types.AuditLog{},
 	))
-	require.NoError(t, db.Exec(
-		"ALTER TABLE knowledge_bases ADD COLUMN hierarchy VARCHAR(16) NOT NULL DEFAULT 'department'").Error)
-	require.NoError(t, db.Exec(
-		"ALTER TABLE knowledge_bases ADD COLUMN data_level VARCHAR(16) NOT NULL DEFAULT 'normal'").Error)
+	// hierarchy/data_level 自任务60 起在 types.KnowledgeBase 上，AutoMigrate 直接建列。
 
 	audit := &stubAuditService{}
 	svc := NewKBShareService(

@@ -72,6 +72,10 @@ func (s *Server) resolveKB(
 	ctx context.Context, kb *types.KnowledgeBase, required types.OrgMemberRole,
 ) (*access.KBAccess, error) {
 	request := access.KBRequest{Caller: types.CallerFromContext(ctx)}
+	// 阶段 1d（design D3）：同租户捷径对个人库不生效（层级元数据由服务提供）。
+	if tl, ok := s.kbService.(access.KBMetaLookup); ok {
+		request.TierLookup = tl
+	}
 	return access.ResolveKB(ctx, request, kb, required, s.kbShareService, nil)
 }
 

@@ -25,6 +25,10 @@ type KBRequest struct {
 	Caller              types.Caller
 	AgentID             string
 	AgentSourceTenantID string
+	// TierLookup 阶段 1d（design D3）：同租户 Admin 捷径对个人库不生效——
+	// 只有创建者本人直接授权，其他人（含部门管理者）落入共享/agent 判定
+	// （个人库无共享 → 拒绝）。nil = 调用方无层级来源，保持旧行为。
+	TierLookup KBMetaLookup
 }
 
 // KBAccess binds a resolved resource permission to its original caller.
@@ -115,7 +119,21 @@ func ResolveKB(ctx context.Context, request KBRequest, kb *types.KnowledgeBase, 
 		}, nil
 	}
 	if kb.TenantID == request.Caller.TenantID {
-		return grant(types.OrgRoleAdmin)
+		// 阶段 1d（design D3）：个人库不走同租户 Admin 捷径——S3 的漏洞会把
+		// 部门内其他人的个人库直接授成 Admin。层级未知（TierLookup 未接线）
+		// 时保持旧行为；查询出错时同样保持旧行为（fail-open，内容路径另有
+		// readableByTier 的 fail-closed 个人库规则兜底）。
+		if request.TierLookup != nil {
+			meta, ok, metaErr := request.TierLookup.GetKBTierMeta(ctx, kb.ID)
+			if metaErr == nil && ok && meta.Hierarchy == types.KBHierarchyPersonal &&
+				meta.CreatorID != request.Caller.UserID {
+				// 个人库非创建者：不授 Admin，落入共享/agent 判定。
+			} else {
+				return grant(types.OrgRoleAdmin)
+			}
+		} else {
+			return grant(types.OrgRoleAdmin)
+		}
 	}
 	if shares != nil {
 		permissions := NewKBSharePermissions(ctx, shares, request.Caller.TenantID, request.Caller.Role)

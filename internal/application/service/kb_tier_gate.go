@@ -156,6 +156,18 @@ func (g *orgFreezeGate) bypass(ctx context.Context, userID string) bool {
 	return false
 }
 
+// GetKBTierMeta implements access.KBMetaLookup on the knowledge base service
+// so middleware/handler 的 KBRequest.TierLookup 断言可以直接取到层级元数据
+// （design D3：同租户捷径对个人库不生效）。未接线时返回 not-ok，调用方保持旧行为。
+func (s *knowledgeBaseService) GetKBTierMeta(
+	ctx context.Context, kbID string,
+) (access.KBMeta, bool, error) {
+	if s == nil || s.tierMetaLookup == nil {
+		return access.KBMeta{}, false, nil
+	}
+	return s.tierMetaLookup.GetKBTierMeta(ctx, kbID)
+}
+
 // WireEnterpriseTierGate 是容器装配入口：构造真实分层门（db 元数据查询 +
 // 协议开关 + 共享判定）并注入 knowledgeBaseService；同时注入审批放行判定
 // （A3：批准后的跨租户读取在检索入口生效）。由 container.Invoke 调用。
@@ -239,8 +251,27 @@ func WireEnterpriseTierGate(
 		Agreement: &tierAgreementGateAdapter{repo: metaRepo},
 	}
 	kbs.SetEnterpriseTierGate(gates)
+	// 阶段 1d（design D3）：给 ResolveKB 的同租户捷径提供层级元数据，
+	// 拦住"部门内其他人的个人库"直接授 Admin。
+	kbs.tierMetaLookup = &tierMetaLookupAdapter{repo: metaRepo}
 	// 任务33/A32：写判定复用同一套读门（写 ⊆ 读）。
 	kbs.enterpriseGates = gates
+}
+
+// WireEnterpriseKBHierarchyGate 阶段 1d（任务60/A53）：把建库层级白名单门
+// 接进 knowledgeBaseService。由 container.Invoke 调用；settings/memberService
+// 缺省时门不生效（保持历史默认 department）。
+func WireEnterpriseKBHierarchyGate(
+	svc interfaces.KnowledgeBaseService,
+	db *gorm.DB,
+	settings interfaces.SystemSettingService,
+	memberService interfaces.TenantMemberService,
+) {
+	kbs, ok := svc.(*knowledgeBaseService)
+	if !ok {
+		return
+	}
+	kbs.orgIdentityGate = newOrgIdentityGate(db, memberService, settings)
 }
 
 // authorizeKBAccessWithTiers = authorizeKBAccess + 企业审批放行 + 分层判定。

@@ -591,6 +591,8 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	) {
 		// 任务59/A60：第 5 参传入 memberService，供停用部门冻结的公司管理者例外判定。
 		service.WireEnterpriseTierGate(svc, db, kbShareService, audit, memberService)
+		// 任务60/A53：建库层级按身份白名单（design D4，enterprise.org_structure 开关控制）。
+		service.WireEnterpriseKBHierarchyGate(svc, db, settings, memberService)
 		// 任务35/A35：agent 检索范围由权限计算的开关（默认开，可回滚）。
 		service.WireEnterpriseAgentScope(svc, settings)
 		// 任务33/A32：层级写权限判定开关（默认开，关闭回到创建人 OR Admin+）。

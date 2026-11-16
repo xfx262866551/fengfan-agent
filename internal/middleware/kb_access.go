@@ -349,5 +349,10 @@ func resolveKBAccess(
 		}
 		return nil, err
 	}
+	// 阶段 1d（design D3）：同租户捷径对个人库不生效——服务实现了层级元数据
+	// 查询时带上，ResolveKB 据此拦住"部门内其他人的个人库"。
+	if tl, ok := kbService.(access.KBMetaLookup); ok {
+		request.TierLookup = tl
+	}
 	return access.ResolveKB(ctx, request, kb, requiredPermission, kbShareService, agentShareService)
 }

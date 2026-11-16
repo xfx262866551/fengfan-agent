@@ -28,10 +28,7 @@ func orgFreezeHarness(t *testing.T) (*gorm.DB, *sessionService, func()) {
 		&types.KnowledgeBaseShare{}, &types.KBAccessRequest{}, &types.AuditLog{},
 		&types.EnterprisePlatformSettings{},
 	))
-	require.NoError(t, db.Exec(
-		"ALTER TABLE knowledge_bases ADD COLUMN hierarchy VARCHAR(16) NOT NULL DEFAULT 'department'").Error)
-	require.NoError(t, db.Exec(
-		"ALTER TABLE knowledge_bases ADD COLUMN data_level VARCHAR(16) NOT NULL DEFAULT 'normal'").Error)
+	// hierarchy/data_level 自任务60 起在 types.KnowledgeBase 上，AutoMigrate 直接建列。
 
 	companyRoot := uint64(1)
 	for _, tenant := range []*types.Tenant{

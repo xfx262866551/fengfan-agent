@@ -56,6 +56,11 @@ func resolveHandlerKBAccessFor(c *gin.Context, kbID string, kbService middleware
 		logger.ErrorWithFields(ctx, err, nil)
 		return nil, apperrors.NewInternalServerError(err.Error())
 	}
+	// 阶段 1d（design D3）：同租户捷径对个人库不生效——服务实现了层级元数据
+	// 查询时带上，ResolveKB 据此拦住"部门内其他人的个人库"。
+	if tl, ok := kbService.(access.KBMetaLookup); ok {
+		request.TierLookup = tl
+	}
 	grant, err := access.ResolveKB(ctx, request, kb, required, shares, agents)
 	if err == nil {
 		// Preserve authorization for body-based routes without changing the

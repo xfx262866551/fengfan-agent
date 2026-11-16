@@ -80,6 +80,12 @@ type knowledgeBaseService struct {
 	enterpriseAgentScopeByPermission func(context.Context) bool
 	// grantReadAuditor 审批放行实际生效时的审计回调（任务20/A10；nil = 不记录）。
 	grantReadAuditor GrantReadAuditor
+	// orgIdentityGate 阶段 1d（任务60/A53）：建库层级按身份白名单。
+	// nil = 未接线（旧装配/测试）：保持历史默认 department，不做限制。
+	orgIdentityGate *orgIdentityGate
+	// tierMetaLookup 阶段 1d（design D3）：ResolveKB 同租户捷径需要层级元数据
+	// 以拦住"别人的个人库"。nil = 未接线，捷径保持旧行为。
+	tierMetaLookup access.KBMetaLookup
 	// userQuotaSvc 个人库按人额度（任务36/A36）；nil = 不做个人记账。
 	userQuotaSvc    UserStorageQuotaService
 	dsRepo          interfaces.DataSourceRepository
@@ -176,6 +182,11 @@ func (s *knowledgeBaseService) CreateKnowledgeBase(ctx context.Context,
 		kb.CreatorID = uid
 	}
 	kb.EnsureDefaults()
+	// 阶段 1d（任务60/A53，design D4）：建库层级按身份白名单校验并显式落库。
+	// S3：此前从不设置，全部走默认 department——公司库/部门库分不出来的直接原因。
+	if err := s.enforceKBHierarchyWhitelist(ctx, kb); err != nil {
+		return nil, err
+	}
 	applyTenantDefaultStorageProvider(ctx, kb)
 	if err := s.applyAndValidateStorageBackend(ctx, kb); err != nil {
 		return nil, err

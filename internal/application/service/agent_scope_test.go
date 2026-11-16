@@ -267,10 +267,8 @@ func TestAgentScopeWithRealTierGateAndApprovedGrant(t *testing.T) {
 		&types.KnowledgeBaseShare{}, &types.KBAccessRequest{}, &types.AuditLog{},
 		&types.EnterprisePlatformSettings{},
 	))
-	require.NoError(t, db.Exec(
-		"ALTER TABLE knowledge_bases ADD COLUMN hierarchy VARCHAR(16) NOT NULL DEFAULT 'department'").Error)
-	require.NoError(t, db.Exec(
-		"ALTER TABLE knowledge_bases ADD COLUMN data_level VARCHAR(16) NOT NULL DEFAULT 'normal'").Error)
+	// hierarchy/data_level 自任务60 起是 types.KnowledgeBase 的字段，
+	// AutoMigrate 直接建列（迁移 000137 的手工 ALTER 不再需要）。
 
 	for _, kb := range []*types.KnowledgeBase{
 		{ID: "kb-personal", TenantID: 7, Name: "他人个人库", CreatorID: "other", Type: "wiki"},

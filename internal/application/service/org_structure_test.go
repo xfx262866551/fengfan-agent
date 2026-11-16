@@ -87,10 +87,12 @@ func newOrgHarness(t *testing.T, enabled bool) (interfaces.OrgStructureService, 
 
 	tenantRepo := repository.NewTenantRepository(db)
 	kbStub := &orgPersonalKBStub{}
+	auditStub := &stubAuditService{}
 	svc := NewOrgStructureService(
 		tenantRepo,
 		NewTenantService(tenantRepo, nil, nil),
-		NewTenantMemberService(repository.NewTenantMemberRepository(db), nil, nil, nil),
+		// 审计接到成员服务：管理者指定/加入审批的成员变更也要落审计（任务61）。
+		NewTenantMemberService(repository.NewTenantMemberRepository(db), auditStub, nil, nil),
 		&orgFlagStub{enabled: enabled},
 		repository.NewDepartmentJoinRequestRepository(db),
 		kbStub,
@@ -99,6 +101,7 @@ func newOrgHarness(t *testing.T, enabled bool) (interfaces.OrgStructureService, 
 			"emp":   {ID: "emp", Username: "员工", Email: "emp@fengfan.local"},
 			"newbie": {ID: "newbie", Username: "新人", Email: "newbie@fengfan.local"},
 		}},
+		auditStub,
 	)
 	return svc, kbStub, db
 }
@@ -391,4 +394,62 @@ func TestListPendingJoinRequestsPermission(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, pending, 1)
 	require.Equal(t, "newbie", pending[0].UserID)
+}
+
+// ---------- 任务61（A54 + A52 审计联动）：组织操作落审计 ----------
+
+func orgAuditEntries(t *testing.T, svc interfaces.OrgStructureService) []*types.AuditLog {
+	t.Helper()
+	org, ok := svc.(*orgStructureService)
+	require.True(t, ok)
+	require.NotNil(t, org.audit)
+	stub, ok := org.audit.(*stubAuditService)
+	require.True(t, ok)
+	return stub.entries
+}
+
+func TestDepartmentStatusAuditTrail(t *testing.T) {
+	svc, _, _ := newOrgHarness(t, true)
+	ctx := context.Background()
+
+	// 停用 → department.disabled；恢复 → department.enabled（A52 冻结审计联动）。
+	_, err := svc.SetDepartmentStatus(ctx, orgAdminCaller(), 2, types.DepartmentStatusDisabled)
+	require.NoError(t, err)
+	_, err = svc.SetDepartmentStatus(ctx, orgAdminCaller(), 2, types.DepartmentStatusActive)
+	require.NoError(t, err)
+
+	entries := orgAuditEntries(t, svc)
+	actions := make([]types.AuditAction, 0, len(entries))
+	for _, e := range entries {
+		actions = append(actions, e.Action)
+	}
+	require.Contains(t, actions, types.AuditActionDepartmentDisabled)
+	require.Contains(t, actions, types.AuditActionDepartmentEnabled)
+	for _, e := range entries {
+		if e.Action == types.AuditActionDepartmentDisabled {
+			// A54②：操作人、库/部门 ID、类型、结果齐全。
+			require.Equal(t, "admin", e.ActorUserID)
+			require.Equal(t, "2", e.TargetID)
+			require.Equal(t, types.AuditOutcomeSuccess, e.Outcome)
+		}
+	}
+}
+
+func TestJoinReviewAuditTrail(t *testing.T) {
+	svc, _, _ := newOrgHarness(t, true)
+	ctx := context.Background()
+
+	req, err := svc.CreateJoinRequest(ctx, types.Caller{UserID: "newbie"}, 2, "申请加入")
+	require.NoError(t, err)
+	_, err = svc.ReviewJoinRequest(ctx, orgAdminCaller(), req.ID, true)
+	require.NoError(t, err)
+
+	entries := orgAuditEntries(t, svc)
+	actions := make([]types.AuditAction, 0, len(entries))
+	for _, e := range entries {
+		actions = append(actions, e.Action)
+	}
+	// 批准落 join_request_approved；成员变更由 memberService 自带审计。
+	require.Contains(t, actions, types.AuditActionJoinRequestApproved)
+	require.Contains(t, actions, types.AuditActionMemberAdded)
 }

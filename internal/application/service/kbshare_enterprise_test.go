@@ -190,10 +190,7 @@ func TestEnterpriseEditorShareWithRealShareServiceIsNotWritable(t *testing.T) {
 		&types.KnowledgeBase{}, &types.Organization{}, &types.OrganizationTenantMember{},
 		&types.KnowledgeBaseShare{},
 	))
-	require.NoError(t, db.Exec(
-		"ALTER TABLE knowledge_bases ADD COLUMN hierarchy VARCHAR(16) NOT NULL DEFAULT 'department'").Error)
-	require.NoError(t, db.Exec(
-		"ALTER TABLE knowledge_bases ADD COLUMN data_level VARCHAR(16) NOT NULL DEFAULT 'normal'").Error)
+	// hierarchy/data_level 自任务60 起在 types.KnowledgeBase 上，AutoMigrate 直接建列。
 
 	parent := uint64(1)
 	require.NoError(t, db.Create(&types.Tenant{ID: 1, Name: "root"}).Error)

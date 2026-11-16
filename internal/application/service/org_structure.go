@@ -2,14 +2,16 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/Tencent/WeKnora/internal/application/repository"
 	werrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
-	apprepo "github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 )
@@ -29,9 +31,12 @@ type orgStructureService struct {
 	tenantSvc   interfaces.TenantService
 	memberSvc   interfaces.TenantMemberService
 	settings    interfaces.SystemSettingService
-	joinRepo    *apprepo.DepartmentJoinRequestRepository
+	joinRepo    *repository.DepartmentJoinRequestRepository
 	personalKB  PersonalKBProvisioner // nil-safe：审批通过后建「我的知识库」
 	userService interfaces.UserService
+	// audit 任务61/A54：组织操作（停用/恢复/管理者变更/审批）落审计。
+	// nil = 不记录（部分测试装配）。
+	audit interfaces.AuditLogService
 }
 
 // NewOrgStructureService wires the org-structure service.
@@ -40,9 +45,10 @@ func NewOrgStructureService(
 	tenantSvc interfaces.TenantService,
 	memberSvc interfaces.TenantMemberService,
 	settings interfaces.SystemSettingService,
-	joinRepo *apprepo.DepartmentJoinRequestRepository,
+	joinRepo *repository.DepartmentJoinRequestRepository,
 	personalKB PersonalKBProvisioner,
 	userService interfaces.UserService,
+	audit interfaces.AuditLogService,
 ) interfaces.OrgStructureService {
 	return &orgStructureService{
 		tenantRepo:  tenantRepo,
@@ -52,6 +58,40 @@ func NewOrgStructureService(
 		joinRepo:    joinRepo,
 		personalKB:  personalKB,
 		userService: userService,
+		audit:       audit,
+	}
+}
+
+// emitOrgAudit 任务61/A54：组织操作落审计（best-effort，nil-safe）。
+// TargetType 取 "department" 或 "department_join_request"；TargetID 为对象 ID。
+func (s *orgStructureService) emitOrgAudit(
+	ctx context.Context, caller types.Caller, action types.AuditAction,
+	targetID string, details map[string]interface{},
+) {
+	if s == nil || s.audit == nil {
+		return
+	}
+	var detailJSON types.JSON
+	if len(details) > 0 {
+		if b, err := json.Marshal(details); err == nil {
+			detailJSON = types.JSON(b)
+		}
+	}
+	actorRole := ""
+	if caller.UserID != "" {
+		actorRole = auditActorRole(ctx)
+	}
+	if err := s.audit.Log(ctx, &types.AuditLog{
+		TenantID:    caller.TenantID,
+		ActorUserID: caller.UserID,
+		ActorRole:   actorRole,
+		Action:      action,
+		TargetType:  "department",
+		TargetID:    targetID,
+		Outcome:     types.AuditOutcomeSuccess,
+		Details:     detailJSON,
+	}); err != nil {
+		logger.Warnf(ctx, "org audit failed: action=%s target=%s err=%v", action, targetID, err)
 	}
 }
 
@@ -283,6 +323,14 @@ func (s *orgStructureService) SetDepartmentStatus(
 	if err := s.tenantRepo.SetTenantStatus(ctx, departmentID, status); err != nil {
 		return nil, err
 	}
+	// 任务61/A54 + A52 审计联动：停用/恢复都要落审计，便于事后追溯。
+	action := types.AuditActionDepartmentEnabled
+	if status == types.DepartmentStatusDisabled {
+		action = types.AuditActionDepartmentDisabled
+	}
+	s.emitOrgAudit(ctx, caller, action, strconv.FormatUint(departmentID, 10), map[string]interface{}{
+		"status": status,
+	})
 	logger.Infof(ctx, "Department status changed: dept=%d status=%s by user=%s", departmentID, status, caller.UserID)
 	return s.tenantRepo.GetTenantByID(ctx, departmentID)
 }
@@ -331,6 +379,8 @@ func (s *orgStructureService) SetDepartmentManager(
 		}
 	}
 	logger.Infof(ctx, "Department manager set: dept=%d user=%s by=%s", departmentID, userID, caller.UserID)
+	s.emitOrgAudit(ctx, caller, types.AuditActionDepartmentManagerSet,
+		strconv.FormatUint(departmentID, 10), map[string]interface{}{"user_id": userID})
 	return s.managerInfo(ctx, userID, departmentID)
 }
 
@@ -366,6 +416,8 @@ func (s *orgStructureService) UnsetDepartmentManager(
 		return err
 	}
 	logger.Infof(ctx, "Department manager unset: dept=%d user=%s by=%s", departmentID, userID, caller.UserID)
+	s.emitOrgAudit(ctx, caller, types.AuditActionDepartmentManagerUnset,
+		strconv.FormatUint(departmentID, 10), map[string]interface{}{"user_id": userID})
 	return nil
 }
 
@@ -536,7 +588,7 @@ func (s *orgStructureService) ReviewJoinRequest(
 	}
 	req, err := s.joinRepo.GetByID(ctx, requestID)
 	if err != nil {
-		if errors.Is(err, apprepo.ErrDepartmentJoinRequestNotFound) {
+		if errors.Is(err, repository.ErrDepartmentJoinRequestNotFound) {
 			return nil, werrors.NewNotFoundError("申请不存在")
 		}
 		return nil, err
@@ -550,6 +602,9 @@ func (s *orgStructureService) ReviewJoinRequest(
 			return nil, err
 		}
 		logger.Infof(ctx, "Join request rejected: id=%s by=%s", req.ID, caller.UserID)
+		s.emitOrgAudit(ctx, caller, types.AuditActionJoinRequestRejected, req.ID, map[string]interface{}{
+			"user_id": req.UserID, "dept_tenant_id": req.DeptTenantID,
+		})
 		return s.joinRepo.GetByID(ctx, req.ID)
 	}
 
@@ -592,5 +647,8 @@ func (s *orgStructureService) ReviewJoinRequest(
 		return nil, err
 	}
 	logger.Infof(ctx, "Join request approved: id=%s user=%s dept=%d by=%s", req.ID, req.UserID, req.DeptTenantID, caller.UserID)
+	s.emitOrgAudit(ctx, caller, types.AuditActionJoinRequestApproved, req.ID, map[string]interface{}{
+		"user_id": req.UserID, "dept_tenant_id": req.DeptTenantID,
+	})
 	return s.joinRepo.GetByID(ctx, req.ID)
 }

@@ -206,6 +206,15 @@ const (
 	// AuditActionKBSharePermissionForced 企业库共享权限被强制改写（A32③：
 	// 企业库共享只能是 viewer，任意 editor/admin 输入一律降为只读）。
 	AuditActionKBSharePermissionForced AuditAction = "kb.share_permission_forced"
+
+	// 阶段 1d（任务61/A54、A52 冻结审计联动）：组织架构操作落审计。
+	AuditActionDepartmentDisabled      AuditAction = "department.disabled"
+	AuditActionDepartmentEnabled       AuditAction = "department.enabled"
+	AuditActionDepartmentManagerSet    AuditAction = "department.manager_set"
+	AuditActionDepartmentManagerUnset  AuditAction = "department.manager_unset"
+	AuditActionJoinRequestApproved     AuditAction = "department.join_request_approved"
+	AuditActionJoinRequestRejected     AuditAction = "department.join_request_rejected"
+
 	AuditActionWikiContentChanged      AuditAction = "wiki.content_changed"
 
 	AuditActionFAQImportStarted   AuditAction = "faq.import_started"

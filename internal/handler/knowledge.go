@@ -211,6 +211,10 @@ func (h *KnowledgeHandler) resolveKnowledgeAndValidateKBAccess(
 		return knowledge, grant.Context(ctx), nil
 	}
 	kb := &types.KnowledgeBase{ID: knowledge.KnowledgeBaseID, TenantID: knowledge.TenantID}
+	// 阶段 1d（design D3）：同租户捷径对个人库不生效（层级元数据由服务提供）。
+	if tl, ok := h.kbService.(access.KBMetaLookup); ok {
+		request.TierLookup = tl
+	}
 	grant, err := access.ResolveKB(ctx, request, kb, requiredPermission, h.kbShareService, h.agentShareService)
 	if goerrors.Is(err, access.ErrForbidden) {
 		return nil, ctx, errors.NewForbiddenError("Permission denied to access this knowledge")

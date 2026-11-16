@@ -49,11 +49,7 @@ func newPersonalKBHarness(t *testing.T) (*personalKBProvisioner, *personalKBFake
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Discard})
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(&types.KnowledgeBase{}))
-	// 000137 在 knowledge_bases 上加的层级列不在 types.KnowledgeBase 结构体上。
-	require.NoError(t, db.Exec(
-		"ALTER TABLE knowledge_bases ADD COLUMN hierarchy VARCHAR(16) NOT NULL DEFAULT 'department'").Error)
-	require.NoError(t, db.Exec(
-		"ALTER TABLE knowledge_bases ADD COLUMN data_level VARCHAR(16) NOT NULL DEFAULT 'normal'").Error)
+	// hierarchy/data_level 自任务60 起在 types.KnowledgeBase 上，AutoMigrate 直接建列。
 
 	fake := &personalKBFakeService{db: db}
 	provisioner, ok := NewPersonalKBProvisioner(fake, db).(*personalKBProvisioner)

@@ -75,6 +75,13 @@ type KnowledgeBase struct {
 	// Nullable for backward compatibility with rows created before the
 	// RBAC migration backfilled the column to the workspace Owner.
 	CreatorID string `yaml:"creator_id"              json:"creator_id"              gorm:"type:varchar(36);index"`
+	// Hierarchy 知识库层级（迁移 000137；阶段 1d 任务60 起建库时按身份白名单
+	// 显式设置）。零值经 GORM default 标签落库 'department'，与历史行为一致；
+	// D3：个人库只有创建者本人可读可写（见 access.ResolveKB / readableByTier）。
+	Hierarchy KBHierarchy `yaml:"hierarchy" json:"hierarchy,omitempty" gorm:"column:hierarchy;type:varchar(16);default:'department'" extensions:"x-agent"`
+	// DataLevel 数据分级（迁移 000137）：normal / sensitive；敏感库在协议未签
+	// 前对所有人不可达（fail-safe）。零值落库默认 normal。
+	DataLevel DataLevel `yaml:"data_level" json:"data_level,omitempty" gorm:"column:data_level;type:varchar(16);default:'normal'" extensions:"x-agent"`
 	// Chunking configuration
 	ChunkingConfig ChunkingConfig `yaml:"chunking_config"         json:"chunking_config"         gorm:"type:json" extensions:"x-agent,x-agent-detail"`
 	// Image processing configuration

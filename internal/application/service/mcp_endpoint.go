@@ -336,7 +336,12 @@ func (s *mcpEndpointService) validateKnowledgeBases(
 		if err != nil || kb == nil {
 			return nil, apperrors.NewNotFoundError("knowledge base not found: " + id)
 		}
-		if _, err := access.ResolveKB(ctx, access.KBRequest{Caller: caller}, kb,
+		// 阶段 1d（design D3）：同租户捷径对个人库不生效（层级元数据由服务提供）。
+		req := access.KBRequest{Caller: caller}
+		if tl, ok := s.kbService.(access.KBMetaLookup); ok {
+			req.TierLookup = tl
+		}
+		if _, err := access.ResolveKB(ctx, req, kb,
 			types.OrgRoleViewer, s.kbShareService, nil); err != nil {
 			return nil, apperrors.NewNotFoundError("knowledge base not found: " + id)
 		}
