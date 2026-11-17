@@ -250,6 +250,10 @@ const (
 	// 话术被拦截。Details: {rule_id, matched, excerpt, session_id}。
 	// 拦截率 = 本事件数 / qa 尝试数；误杀率靠运维抽检误拦的正常提问。
 	AuditActionAgentInputFiltered AuditAction = "security.agent_input_filtered"
+	// AuditActionAgentOutputGuardHit 任务47/A44：答案落库前命中敏感模式。
+	// Details: {kinds, hits, mode, masked, message_id}。mode=record 时只记
+	// 不拦（观察期），mode=mask 时已脱敏。误杀率按 kinds 分布抽检。
+	AuditActionAgentOutputGuardHit AuditAction = "security.agent_output_guard_hit"
 	// AuditActionKBAccessGranted 跨部门/跨层级知识库访问被批准后实际读取。
 	// ScopeType=knowledge_base, ScopeID=kb_id；TargetUserID=申请人。
 	AuditActionKBAccessGranted AuditAction = "kb.access_granted"

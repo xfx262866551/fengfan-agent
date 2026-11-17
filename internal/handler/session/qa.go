@@ -1268,6 +1268,73 @@ func (h *Handler) emitInputFilteredAudit(reqCtx *qaRequestContext, hit *agent.In
 	}
 }
 
+// applyOutputGuard 任务47/A44：答案落库前的输出审查。
+//
+// 开关 enterprise.agent_output_guard 默认 false（不审查）；
+// enterprise.agent_output_guard_mode = record（默认，只记不拦）| mask（脱敏）。
+// 命中一律落审计 security.agent_output_guard_hit——record 模式正是靠这条
+// 审计统计误杀率（D17.5 的上线策略：先 record 跑一周再切 mask）。
+func (h *Handler) applyOutputGuard(ctx context.Context, msg *types.Message) {
+	if msg == nil || msg.Content == "" || h.systemSettings == nil {
+		return
+	}
+	if !h.systemSettings.GetBool(ctx,
+		"enterprise.agent_output_guard", "ENTERPRISE_AGENT_OUTPUT_GUARD", false) {
+		return
+	}
+	findings := agent.ScanSensitiveOutput(msg.Content)
+	if len(findings) == 0 {
+		return
+	}
+	mode := h.systemSettings.GetString(ctx,
+		"enterprise.agent_output_guard_mode", "ENTERPRISE_AGENT_OUTPUT_GUARD_MODE", "record")
+	kindCount := map[string]int{}
+	hits := make([]map[string]string, 0, len(findings))
+	for _, f := range findings {
+		kindCount[string(f.Kind)]++
+		// 审计只留命中长度，不留原文——敏感数据不能因为「被审计」而二次落库。
+		hits = append(hits, map[string]string{"kind": string(f.Kind), "length": strconv.Itoa(len(f.Matched))})
+	}
+	masked := false
+	if mode == "mask" {
+		msg.Content = agent.MaskSensitiveOutput(msg.Content)
+		masked = true
+	}
+	if h.audit == nil {
+		return
+	}
+	details, err := json.Marshal(map[string]interface{}{
+		"kinds":      kindCount,
+		"hits":       hits,
+		"mode":       mode,
+		"masked":     masked,
+		"session_id": msg.SessionID,
+		"message_id": msg.ID,
+	})
+	if err != nil {
+		logger.Errorf(ctx, "output guard audit details marshal failed: %v", err)
+		return
+	}
+	entry := &types.AuditLog{
+		ActorUserID: types.SessionOwnerIDFromContext(ctx),
+		Action:      types.AuditActionAgentOutputGuardHit,
+		Outcome:     types.AuditOutcomeSuccess,
+		Details:     types.JSON(details),
+	}
+	// Message 本身不带租户字段：租户从 ctx 取（本回合的 session 租户）。
+	if tid, ok := ctx.Value(types.SessionTenantIDContextKey).(uint64); ok {
+		entry.TenantID = tid
+	}
+	if entry.TenantID == 0 {
+		if tid, ok := ctx.Value(types.TenantIDContextKey).(uint64); ok {
+			entry.TenantID = tid
+		}
+	}
+	if err := h.audit.Log(ctx, entry); err != nil {
+		logger.Errorf(ctx, "output guard audit recording failed: %v", err)
+	}
+}
+
 // qaMode determines which QA execution path to use.
 type qaMode int
 
@@ -2414,6 +2481,9 @@ func (h *Handler) completeStreamAssistantMessage(
 func (h *Handler) completeAssistantMessage(
 	ctx context.Context, assistantMessage *types.Message, userQuery, userMessageID string,
 ) error {
+	// 任务47/A44：答案落库前做输出审查（enterprise.agent_output_guard，
+	// 默认关闭）。record 模式只记审计；mask 模式命中片段脱敏后照常返回。
+	h.applyOutputGuard(ctx, assistantMessage)
 	assistantMessage.UpdatedAt = time.Now()
 	assistantMessage.IsCompleted = true
 	if err := h.messageService.UpdateMessage(ctx, assistantMessage); err != nil {

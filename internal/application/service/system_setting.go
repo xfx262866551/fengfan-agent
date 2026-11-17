@@ -174,6 +174,26 @@ var registry = map[string]settingSpec{
 		Description: "输入过滤的追加正则词表（A40）。逐条按 Go 正则编译，命中任一条即拦截；非法正则被跳过。" +
 			"内置四类话术之外，运维可用它补充新套路（与 A43 攻击样本集联动）。修改后对新对话轮立即生效。",
 	},
+	"enterprise.agent_output_guard": {
+		Type:     "bool",
+		EnvName:  "ENTERPRISE_AGENT_OUTPUT_GUARD",
+		Default:  false,
+		Category: "security",
+		Description: "agent 输出审查（A44 / PRD 7.2-43⑤）。开启后：答案落库前扫描身份证（18 位含校验位）/" +
+			"手机号/密钥前缀（sk-/AKIA/ghp_）/带凭据连接串，命中落审计 security.agent_output_guard_hit。" +
+			"按 enterprise.agent_output_guard_mode 决定只记不拦或脱敏。正常业务数据（销售额/订单号）不碰。" +
+			"关闭后不审查（默认）。修改后对新对话轮立即生效。",
+	},
+	"enterprise.agent_output_guard_mode": {
+		Type:     "string",
+		EnvName:  "ENTERPRISE_AGENT_OUTPUT_GUARD_MODE",
+		Default:  "record",
+		Enum:     []string{"record", "mask"},
+		Category: "security",
+		Description: "输出审查动作（A44）。record = 只记审计不拦（上线观察期默认，用于统计误杀率）；" +
+			"mask = 命中片段替换为 [已脱敏:类别] 后照常返回。仅当 enterprise.agent_output_guard 开启时生效。" +
+			"runbook 记录：先 record 跑至少一周，确认误杀率可接受再切 mask。",
+	},
 	"sandbox.docker_enabled": {
 		Type:     "bool",
 		EnvName:  sandbox.DockerBackendEnabledEnv,
