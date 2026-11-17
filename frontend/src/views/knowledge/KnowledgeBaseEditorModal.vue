@@ -153,6 +153,18 @@
                 :maxlength="50"
               />
             </div>
+            <!-- 阶段 1d（任务67/A53）：建库层级选择，按身份过滤。
+                 公司管理者=公司库/个人库；部门管理者=部门库/个人库；
+                 普通员工=仅个人库。后端 CreateKnowledgeBase 独立校验（前端不是安全边界）。 -->
+            <div v-if="editorMode === 'create' && hierarchyOptions.length > 1" class="form-item" data-guide="kb-create-hierarchy">
+              <label class="form-label">知识库层级</label>
+              <t-radio-group v-model="formData.hierarchy" variant="default-filled">
+                <t-radio-button v-for="opt in hierarchyOptions" :key="opt.value" :value="opt.value">
+                  {{ opt.label }}
+                </t-radio-button>
+              </t-radio-group>
+              <p class="hierarchy-hint">{{ hierarchyHint }}</p>
+            </div>
             <div class="form-item">
               <label class="form-label">{{ $t('knowledgeEditor.basic.descriptionLabel') }}</label>
               <t-textarea
@@ -658,6 +670,7 @@ import { copyWithToast } from '@/utils/clipboard'
 import { useEditorResourcesStore } from '@/stores/editorResources'
 import { useUIStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
+import { listDepartments } from '@/api/organization/departments'
 import KBModelConfig from './settings/KBModelConfig.vue'
 import KBParserSettings from './settings/KBParserSettings.vue'
 import KBStorageSettings from './settings/KBStorageSettings.vue'
@@ -897,6 +910,51 @@ const advancedSettingsRef = ref<InstanceType<typeof KBAdvancedSettings>>()
 
 // 表单数据
 const formData = ref<any>(null)
+
+// 阶段 1d（任务67/A53）：建库层级按身份过滤。
+// 身份推导：当前租户若出现在部门列表里 = 部门租户；角色来自 authStore。
+// 公司管理者（根租户 owner/admin）= 公司库/个人库；部门管理者 = 部门库/个人库；
+// 普通员工 = 仅个人库。真正的白名单在后端 CreateKnowledgeBase。
+const currentTenantIsDepartment = ref(false)
+const hierarchyOptions = computed<Array<{ value: string; label: string }>>(() => {
+  const role = authStore.currentTenantRole || ''
+  const isManager = role === 'owner' || role === 'admin'
+  if (!currentTenantIsDepartment.value) {
+    return isManager
+      ? [
+          { value: 'enterprise', label: '公司库（全公司可见）' },
+          { value: 'personal', label: '个人库（仅自己可见）' },
+        ]
+      : [{ value: 'personal', label: '个人库（仅自己可见）' }]
+  }
+  return isManager
+    ? [
+        { value: 'department', label: '部门库（本部门可见）' },
+        { value: 'personal', label: '个人库（仅自己可见）' },
+      ]
+    : [{ value: 'personal', label: '个人库（仅自己可见）' }]
+})
+const hierarchyHint = computed(() => {
+  const role = authStore.currentTenantRole || ''
+  const isManager = role === 'owner' || role === 'admin'
+  if (!isManager) return '普通成员只能创建个人知识库；部门库/公司库由管理者创建。'
+  return currentTenantIsDepartment.value
+    ? '部门库对本部门可见；被停用部门的库会被冻结。'
+    : '公司库对全公司可见。'
+})
+
+async function loadHierarchyIdentity() {
+  // 失败不阻塞建库：退回「仅个人库」，后端仍会按真实身份校验。
+  try {
+    const resp = await listDepartments()
+    const departments = resp?.data?.departments || resp?.departments || []
+    const tenantId = authStore.currentTenantId
+    currentTenantIsDepartment.value = departments.some((d: any) => Number(d.id) === Number(tenantId))
+  } catch {
+    currentTenantIsDepartment.value = false
+  }
+}
+
 // 图片向量只在向量模型能处理图片时生效；模型列表里查不到（未加载、跨租户共享）时
 // 不报警，后端会按实际模型判断。
 const embeddingTakesImages = computed(() => {
@@ -955,6 +1013,8 @@ const initFormData = (type: 'document' | 'faq' = 'document') => {
     type,
     name: '',
     description: '',
+    // 阶段 1d（任务67/A53）：建库层级。默认个人库；选项按身份过滤。
+    hierarchy: 'personal' as string,
     faqConfig: {
       indexMode: 'question_only',
       questionIndexMode: 'separate'
@@ -1553,6 +1613,10 @@ const buildSubmitData = () => {
     name: formData.value.name,
     description: formData.value.description,
     type: formData.value.type,
+    // 阶段 1d（任务67/A53）：显式传层级；编辑模式不带（层级只允许管理端变更）。
+    ...(editorMode.value === 'create' && formData.value.hierarchy
+      ? { hierarchy: formData.value.hierarchy }
+      : {}),
     chunking_config: {
       chunk_size: formData.value.chunkingConfig.chunkSize,
       chunk_overlap: formData.value.chunkingConfig.chunkOverlap,
@@ -1971,7 +2035,7 @@ watch(() => props.visible, async (newVal) => {
     }
     
     // 加载模型列表与空间默认存储引擎（创建 KB 时即使用，不依赖是否打开「存储引擎」Tab）
-    await Promise.all([loadAllModels(), loadTenantDefaultStorageProvider()])
+    await Promise.all([loadAllModels(), loadTenantDefaultStorageProvider(), loadHierarchyIdentity()])
 
     if (generation !== kbEditorLoadGeneration || !props.visible) return
     

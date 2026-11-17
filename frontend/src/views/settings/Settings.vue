@@ -198,6 +198,11 @@
           <TenantMembers />
         </div>
 
+        <!-- 阶段 1d（任务66）：部门管理（公司-部门两级组织架构） -->
+        <div v-if="currentSection === 'departments'" class="section">
+          <Departments />
+        </div>
+
         <!-- 发布集成 -->
         <div v-if="isIntegrationSection(currentSection)" class="section">
           <IntegrationSettingsSection :tab="integrationTabFromSection(currentSection)" />
@@ -241,6 +246,7 @@ import StorageBackendSettings from './StorageBackendSettings.vue'
 import SandboxSettings from './SandboxSettings.vue'
 import WeKnoraCloudSettings from './WeKnoraCloudSettings.vue'
 import TenantMembers from './TenantMembers.vue'
+import Departments from './Departments.vue'
 import SystemSettings from '@/views/system/SystemSettings.vue'
 import RuntimeQueues from '@/views/system/RuntimeQueues.vue'
 import PlatformAPIKeys from '@/views/system/PlatformAPIKeys.vue'
@@ -397,6 +403,8 @@ const navItems = computed(() => {
     { key: 'credentialvault', icon: 'lock-on', label: t('credentialVault.title') },
     { key: 'tenant', icon: 'user-circle', label: t('settings.tenantInfo') },
     { key: 'members', icon: 'usergroup', label: t('tenantMember.title') },
+    // 阶段 1d（任务66/A49③）：部门管理。入口仅 admin/owner 可见（后端权威）。
+    { key: 'departments', icon: 'usergroup-add', label: '部门管理' },
     ...integrationItems,
   ]
   // currentTenantRole 为空表示「membership 还没加载」—— 比起渲染整套
@@ -424,7 +432,7 @@ const navGroups = computed<NavGroup[]>(() => {
     {
       key: 'workspace',
       label: t('settings.navGroups.workspace'),
-      items: pickItems(['tenant', 'members', 'defaults', 'chathistory', 'memory']),
+      items: pickItems(['tenant', 'members', 'departments', 'defaults', 'chathistory', 'memory']),
     },
     {
       key: 'models_runtime',

@@ -27,6 +27,9 @@ export const SETTINGS_SECTION_MIN_ROLE: Record<string, SettingsRoleKey> = {
   browserconnection: 'viewer',
   tenant: 'viewer',
   members: 'viewer',
+  // 阶段 1d（任务66/A49③）：部门管理是公司级管理面，入口只给 admin/owner；
+  // 后端 service 层再做公司管理者判定（前端过滤不是安全边界）。
+  departments: 'admin',
   mymemory: 'viewer',
   memory: 'admin',
   // Members read which model each feature falls back to; editing is Admin+ inside.

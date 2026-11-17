@@ -1,0 +1,143 @@
+import { del, get, post, put } from '@/utils/request'
+
+// 阶段 1d（组织架构与知识库授权）前端 API。
+// 后端路由见 internal/router/routes_auth_tenant.go 的 /tenants/departments*、
+// /tenants/join-requests*、/tenants/kb-borrow-requests*、/tenants/kb-grants*、
+// /tenants/kb-shares-personal。所有 true-403 判定在后端，前端过滤仅为体验。
+
+export interface Department {
+  id: number
+  name: string
+  parent_id?: number
+  status: string
+  member_count: number
+  created_at?: string
+}
+
+export interface DepartmentManager {
+  user_id: string
+  username?: string
+  email?: string
+  department_id: number
+}
+
+export interface DepartmentKB {
+  kb_id: string
+  kb_name: string
+  department_id: number
+  department_name: string
+  document_count: number
+}
+
+export interface DepartmentJoinRequest {
+  id: string
+  user_id: string
+  dept_tenant_id: number
+  reason?: string
+  status: string
+  reviewed_by?: string
+  reviewed_at?: string
+  created_at?: string
+}
+
+export interface BorrowRequest {
+  id: string
+  batch_id: string
+  kb_id: string
+  requester_user_id: string
+  owner_tenant_id: number
+  days?: number | null
+  reason?: string
+  status: string
+  target?: string
+  reviewed_by?: string
+  reviewed_at?: string
+  grant_id?: string | null
+  created_at?: string
+}
+
+export interface KBGrant {
+  id: string
+  kb_id: string
+  kb_name?: string
+  grant_kind: 'borrow' | 'share' | 'assign'
+  grantee_user_id?: string
+  grantee_tenant_id?: number
+  access_level: string
+  expires_at?: string | null
+  parent_grant_id?: string | null
+  granted_by: string
+  approved_by?: string | null
+  status: string
+  created_at?: string
+}
+
+// ---- 部门管理（公司管理员） ----
+
+export const listDepartments = (): Promise<any> => get('/tenants/departments')
+
+export const createDepartment = (name: string): Promise<any> => post('/tenants/departments', { name })
+
+export const setDepartmentStatus = (id: number, status: 'active' | 'disabled'): Promise<any> =>
+  put(`/tenants/departments/${id}/status`, { status })
+
+export const listDepartmentManagers = (id: number): Promise<any> =>
+  get(`/tenants/departments/${id}/managers`)
+
+export const setDepartmentManager = (id: number, userId: string): Promise<any> =>
+  post(`/tenants/departments/${id}/managers`, { user_id: userId })
+
+export const unsetDepartmentManager = (id: number, userId: string): Promise<any> =>
+  del(`/tenants/departments/${id}/managers/${userId}`)
+
+export const listDepartmentKBs = (): Promise<any> => get('/tenants/departments/kbs')
+
+// ---- 加入申请（A51） ----
+
+export const createJoinRequest = (deptTenantId: number, reason?: string): Promise<any> =>
+  post('/tenants/join-requests', { dept_tenant_id: deptTenantId, reason: reason || '' })
+
+export const listMyJoinRequests = (): Promise<any> => get('/tenants/join-requests/mine')
+
+export const listPendingJoinRequests = (): Promise<any> => get('/tenants/join-requests')
+
+export const reviewJoinRequest = (id: string, action: 'approve' | 'reject'): Promise<any> =>
+  post(`/tenants/join-requests/${id}/review`, { action })
+
+// ---- 借调（A56/A57） ----
+
+export const createBorrowRequest = (
+  kbIds: string[],
+  days: number | null,
+  reason?: string,
+): Promise<any> => post('/tenants/kb-borrow-requests', { kb_ids: kbIds, days, reason: reason || '' })
+
+export const listPendingBorrowRequests = (): Promise<any> => get('/tenants/kb-borrow-requests/pending')
+
+export const listMyBorrowRequests = (): Promise<any> => get('/tenants/kb-borrow-requests/mine')
+
+export const reviewBorrowRequest = (
+  id: string,
+  action: 'approve' | 'reject',
+  target?: 'self' | 'department',
+  days?: number | null,
+): Promise<any> => post(`/tenants/kb-borrow-requests/${id}/review`, { action, target, days })
+
+// ---- 授权（我的/我发出的/分配/取消） ----
+
+export const listMyGrants = (): Promise<any> => get('/tenants/kb-grants/mine')
+
+export const listGrantedByMe = (): Promise<any> => get('/tenants/kb-grants/granted-by-me')
+
+export const assignDepartmentGrant = (grantId: string, userIds: string[]): Promise<any> =>
+  post(`/tenants/kb-grants/${grantId}/assign`, { user_ids: userIds })
+
+export const revokeGrant = (grantId: string): Promise<any> => del(`/tenants/kb-grants/${grantId}`)
+
+// ---- 个人库分享（A58） ----
+
+export const sharePersonalKB = (
+  kbId: string,
+  targetUserId: string,
+  days: number | null,
+): Promise<any> => post('/tenants/kb-shares-personal', { kb_id: kbId, target_user_id: targetUserId, days })

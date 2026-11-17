@@ -26,6 +26,9 @@
       <ResourceListToolbar v-if="!authStore.isLiteMode" v-model="spaceSelection" v-model:query="keyword" :count-all="allKnowledgeBases"
       :count-mine="kbs.length" :count-by-org="effectiveSharedCountByOrg" :count-favorites="kbFavoritesCount"
       :count-recents="kbRecentsCount" />
+      <!-- 阶段 1d（任务67/A55-A58）：部门库目录（可申请借调）、我的授权、
+           我发出的授权、个人库分享。组织架构未开启时整块不渲染。 -->
+      <DepartmentCatalogPanel :personal-kbs="myPersonalKbOptions" />
       <div class="kb-list-main">
         <EmptyState v-if="keyword.trim() && !(loading || spaceKbsLoading) && visibleResultCount === 0" icon="search"
           :title="$t('common.noResult')">
@@ -727,6 +730,8 @@ import { useOrganizationStore } from '@/stores/organization'
 import { listOrganizationSharedKnowledgeBases, type SharedKnowledgeBase, type OrganizationSharedKnowledgeBaseItem, type SourceFromAgentInfo } from '@/api/organization'
 import { mergeAllScopeKnowledgeBases, type OwnedKnowledgeBase, type SharedKnowledgeBaseLike } from './kbListMerge'
 import KnowledgeBaseEditorModal from './KnowledgeBaseEditorModal.vue'
+// 阶段 1d（任务67）：部门库目录 / 我的授权 / 个人库分享面板。
+import DepartmentCatalogPanel from './DepartmentCatalogPanel.vue'
 import KbWikiBadge from './components/KbWikiBadge.vue'
 import KbTypeAvatar from './components/KbTypeAvatar.vue'
 import ResourceListToolbar from '@/components/ResourceListToolbar.vue'
@@ -807,6 +812,8 @@ interface KB {
   creator_id?: string;
   // creator_name 由后端 list 接口回填，仅用于卡片右下角来源徽章的 tooltip。
   creator_name?: string;
+  // 阶段 1d：知识库层级（personal/department/enterprise），建库后即固定。
+  hierarchy?: 'personal' | 'department' | 'enterprise' | string;
 }
 
 const flatKnowledgeBaseSortAccessors: ResourceSortAccessors<any> = {
@@ -822,6 +829,12 @@ const sharedKnowledgeBaseSortAccessors: ResourceSortAccessors<OrganizationShared
 }
 
 const kbs = ref<KB[]>([])
+// 阶段 1d（任务67/A58）：分享个人库的候选——我自己创建的 personal 层级库。
+const myPersonalKbOptions = computed(() =>
+  kbs.value
+    .filter((kb) => kb.hierarchy === 'personal' && (!kb.creator_id || kb.creator_id === authStore.user?.id))
+    .map((kb) => ({ id: kb.id, name: kb.name })),
+)
 const loading = ref(false)
 const confirmDelete = useConfirmDelete()
 const openKbMenuId = ref<string | null>(null)
