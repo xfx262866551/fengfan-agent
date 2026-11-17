@@ -47,6 +47,7 @@ func RegisterTenantRoutes(
 	invitationHandler *handler.TenantInvitationHandler,
 	auditLogHandler *handler.AuditLogHandler,
 	orgHandler *handler.OrgStructureHandler,
+	orgBorrowHandler *handler.OrgBorrowHandler,
 	g *rbacGuards,
 ) {
 	// Cross-tenant superuser endpoints — promoted from handler if-blocks
@@ -107,6 +108,18 @@ func RegisterTenantRoutes(
 			tenantRoutes.GET("/join-requests/mine", g.Viewer(), orgHandler.ListMyJoinRequests)
 			tenantRoutes.GET("/join-requests", g.Viewer(), orgHandler.ListPendingJoinRequests)
 			tenantRoutes.POST("/join-requests/:id/review", g.Viewer(), orgHandler.ReviewJoinRequest)
+
+			// 借调/分享/再分配（任务63/64）：员工申请、管理者审批与分配、
+			// 授权方取消。真正的 403 在 service 层（部门管理者/库主判定）。
+			tenantRoutes.POST("/kb-borrow-requests", g.Viewer(), orgBorrowHandler.CreateBorrowRequest)
+			tenantRoutes.GET("/kb-borrow-requests/pending", g.Viewer(), orgBorrowHandler.ListPendingBorrowRequests)
+			tenantRoutes.GET("/kb-borrow-requests/mine", g.Viewer(), orgBorrowHandler.ListMyBorrowRequests)
+			tenantRoutes.POST("/kb-borrow-requests/:id/review", g.Viewer(), orgBorrowHandler.ReviewBorrowRequest)
+			tenantRoutes.GET("/kb-grants/mine", g.Viewer(), orgBorrowHandler.ListMyGrants)
+			tenantRoutes.GET("/kb-grants/granted-by-me", g.Viewer(), orgBorrowHandler.ListGrantedByMe)
+			tenantRoutes.POST("/kb-grants/:id/assign", g.Viewer(), orgBorrowHandler.AssignDepartmentGrant)
+			tenantRoutes.DELETE("/kb-grants/:id", g.Viewer(), orgBorrowHandler.RevokeGrant)
+			tenantRoutes.POST("/kb-shares-personal", g.Viewer(), orgBorrowHandler.SharePersonalKB)
 		}
 
 		// Per-tenant endpoints share PathTenantMatch at the group level.

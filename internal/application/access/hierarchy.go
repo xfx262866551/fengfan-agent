@@ -55,6 +55,10 @@ type EnterpriseGates struct {
 	// implementation the service layer chooses).
 	ShareReadable func(ctx context.Context, kbID string, kbTenantID uint64, required types.OrgMemberRole) (bool, error)
 	Agreement     EnterpriseAgreementGate
+	// UserGrantReadable 阶段 1d（任务64/A58③）：个人库层级规则的豁免通道——
+	// 库主通过借调/分享/再分配授权（kb_access_grants）把个人库授给同事后，
+	// 被授权人读内容不再被「个人库仅创建者可读」拦住。nil = 未接线（保持旧规则）。
+	UserGrantReadable func(ctx context.Context, userID, kbID string) (bool, error)
 }
 
 // readableByTier applies the tier rules for one KB after the existing
@@ -69,9 +73,22 @@ func readableByTier(g EnterpriseGates, ctx context.Context, meta KBMeta, kbTenan
 	if meta.Hierarchy == types.KBHierarchyPersonal {
 		// D1 修订三④：个人库仅创建者可读——同租户 Admin 捷径对个人库不生效，
 		// 管理员也不例外（隐私 fail-closed）。
-		if caller := types.CallerFromContext(ctx); meta.CreatorID == "" || caller.UserID != meta.CreatorID {
-			return false, "personal KB is readable only by its creator"
+		caller := types.CallerFromContext(ctx)
+		if caller.UserID != "" && caller.UserID == meta.CreatorID {
+			return true, ""
 		}
+		// 阶段 1d（任务64/A58③）：库主主动分享（kb_access_grants）后，
+		// 被授权人也能读；转授禁令在授权入口拦截，这里只认生效授权。
+		if g.UserGrantReadable != nil && caller.UserID != "" {
+			granted, err := g.UserGrantReadable(ctx, caller.UserID, meta.ID)
+			if err != nil {
+				return false, "personal kb grant lookup failed"
+			}
+			if granted {
+				return true, ""
+			}
+		}
+		return false, "personal KB is readable only by its creator"
 	}
 	return true, ""
 }

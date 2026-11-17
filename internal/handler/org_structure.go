@@ -21,12 +21,13 @@ import (
 // 真正的 403 由 OrgStructureService.requireCompanyAdmin 落地。
 // 普通员工调用管理端接口一律 403（A50④ 的负对照）。
 type OrgStructureHandler struct {
-	orgService interfaces.OrgStructureService
+	orgService    interfaces.OrgStructureService
+	borrowService interfaces.KBBorrowService
 }
 
 // NewOrgStructureHandler wires the handler.
-func NewOrgStructureHandler(orgService interfaces.OrgStructureService) *OrgStructureHandler {
-	return &OrgStructureHandler{orgService: orgService}
+func NewOrgStructureHandler(orgService interfaces.OrgStructureService, borrowService interfaces.KBBorrowService) *OrgStructureHandler {
+	return &OrgStructureHandler{orgService: orgService, borrowService: borrowService}
 }
 
 type createDepartmentRequest struct {

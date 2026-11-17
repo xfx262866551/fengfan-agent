@@ -85,3 +85,42 @@ type OrgStructureService interface {
 	// the department tenant (A51④ / design D3).
 	ReviewJoinRequest(ctx context.Context, caller types.Caller, requestID string, approve bool) (*types.DepartmentJoinRequest, error)
 }
+
+// KBBorrowService 阶段 1d 借调/分享/再分配（任务63/64，A56–A58）。
+// 授权结果统一存 kb_access_grants（design D5），申请队列存 kb_borrow_requests；
+// 读门（ShareReadable / buildSearchTargets）按授权放行，内容仍走分层门。
+type KBBorrowService interface {
+	// CreateBorrowRequest submits a batch borrow request for department-tier
+	// KBs（A56①②：天数 1~永久、理由可选、一次多库）。
+	CreateBorrowRequest(ctx context.Context, caller types.Caller, kbIDs []string, days *int, reason string) ([]*types.KBBorrowRequest, error)
+
+	// ListPendingBorrowRequests returns the caller's departments' pending queue（A56③）。
+	ListPendingBorrowRequests(ctx context.Context, caller types.Caller) ([]*types.KBBorrowRequest, error)
+
+	// ListMyBorrowRequests returns the caller's own borrow requests.
+	ListMyBorrowRequests(ctx context.Context, userID string) ([]*types.KBBorrowRequest, error)
+
+	// ReviewBorrowRequest approves/rejects one request row. Approval writes a
+	// kb_access_grants row with target=self or target=department（A56④；
+	// 只有部门管理者能选 department，A56⑤⑥）。
+	ReviewBorrowRequest(ctx context.Context, caller types.Caller, requestID string, approve bool, target string, days *int) (*types.KBBorrowRequest, error)
+
+	// AssignDepartmentGrant distributes a borrow-to-department grant to
+	// department members（A57①：全部/部分指定）。
+	AssignDepartmentGrant(ctx context.Context, caller types.Caller, grantID string, userIDs []string) ([]*types.KBBorrowGrant, error)
+
+	// ListMyGrants returns the caller's active grants（借调剩 X 天/分享自 XX 角标）。
+	// 触发被动到期结算与到期通知（A56⑦/A58⑦）。
+	ListMyGrants(ctx context.Context, userID string) ([]*types.KBGrantView, error)
+
+	// ListGrantedByMe returns grants the caller handed out（库主/管理者取消入口）。
+	ListGrantedByMe(ctx context.Context, userID string) ([]*types.KBGrantView, error)
+
+	// RevokeGrant cancels an active grant immediately（A56⑧/A58④）；
+	// 授权方或公司管理者可取消；department grant 级联撤销其 assign 子授权。
+	RevokeGrant(ctx context.Context, caller types.Caller, grantID string) error
+
+	// SharePersonalKB shares the caller's personal KB with a colleague
+	// （A58②⑥：1 天~永久；被分享人不能再转授，A58⑤）。
+	SharePersonalKB(ctx context.Context, caller types.Caller, kbID, targetUserID string, days *int) (*types.KBBorrowGrant, error)
+}

@@ -1,0 +1,709 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/Tencent/WeKnora/internal/application/repository"
+	werrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+// 借调/分享参数约束（A56①/A58②：最小 1 天，最大永久）。
+const (
+	kbGrantReasonMaxRunes = 512
+	kbBorrowMaxBatch      = 50
+)
+
+// kbBorrowService implements interfaces.KBBorrowService.
+type kbBorrowService struct {
+	db         *gorm.DB
+	grants     *repository.KBAccessGrantRepository
+	requests   *repository.KBBorrowRequestRepository
+	tenantRepo interfaces.TenantRepository
+	memberSvc  interfaces.TenantMemberService
+	settings   interfaces.SystemSettingService
+	audit      interfaces.AuditLogService
+	userSvc    interfaces.UserService
+}
+
+// NewKBBorrowService wires the borrow/share service.
+func NewKBBorrowService(
+	db *gorm.DB,
+	settings interfaces.SystemSettingService,
+	memberSvc interfaces.TenantMemberService,
+	tenantRepo interfaces.TenantRepository,
+	audit interfaces.AuditLogService,
+	userSvc interfaces.UserService,
+) interfaces.KBBorrowService {
+	return &kbBorrowService{
+		db:         db,
+		grants:     repository.NewKBAccessGrantRepository(db),
+		requests:   repository.NewKBBorrowRequestRepository(db),
+		tenantRepo: tenantRepo,
+		memberSvc:  memberSvc,
+		settings:   settings,
+		audit:      audit,
+		userSvc:    userSvc,
+	}
+}
+
+func (s *kbBorrowService) orgEnabled(ctx context.Context) bool {
+	return OrgStructureEnabled(ctx, s.settings)
+}
+
+// requireBorrowableKB 校验目标库可被借调：存在、department 层级、所属部门
+// 是启用中的子租户（A56①；个人库不可借调，A58① 个人库只能本人分享）。
+// 本部门（执行租户即库所属部门）的库成员本就可读，借调无意义 → 拒绝。
+func (s *kbBorrowService) requireBorrowableKB(
+	ctx context.Context, caller types.Caller, kbID string,
+) (*types.KnowledgeBase, error) {
+	var kb types.KnowledgeBase
+	if err := s.db.WithContext(ctx).
+		Where("id = ? AND deleted_at IS NULL", kbID).
+		First(&kb).Error; err != nil {
+		return nil, werrors.NewNotFoundError("知识库不存在")
+	}
+	if kb.Hierarchy != types.KBHierarchyDepartment {
+		return nil, werrors.NewValidationError("只能借调部门知识库")
+	}
+	tenant, err := s.tenantRepo.GetTenantByID(ctx, kb.TenantID)
+	if err != nil || tenant == nil {
+		return nil, werrors.NewNotFoundError("知识库不存在")
+	}
+	if tenant.ParentID == nil {
+		return nil, werrors.NewValidationError("公司知识库不开放借调")
+	}
+	if tenant.Status != types.DepartmentStatusActive {
+		return nil, werrors.NewValidationError("该部门已停用，库已冻结")
+	}
+	if caller.TenantID != 0 && caller.TenantID == kb.TenantID {
+		return nil, werrors.NewValidationError("本部门的库无需借调")
+	}
+	return &kb, nil
+}
+
+// normalizeDays 校验借调天数：nil = 永久；否则必须 ≥ 1（A56①）。
+func normalizeDays(days *int) (int, error) {
+	if days == nil {
+		return 0, nil
+	}
+	if *days < 1 {
+		return 0, werrors.NewValidationError("借调天数最小 1 天（0 留空表示永久）")
+	}
+	return *days, nil
+}
+
+// grantExpiry 把天数换算成到期时间；0 = 永久（NULL）。
+func grantExpiry(days int) *time.Time {
+	if days <= 0 {
+		return nil
+	}
+	at := time.Now().AddDate(0, 0, days)
+	return &at
+}
+
+// CreateBorrowRequest submits a batch borrow request（A56①②）。
+func (s *kbBorrowService) CreateBorrowRequest(
+	ctx context.Context, caller types.Caller, kbIDs []string, days *int, reason string,
+) ([]*types.KBBorrowRequest, error) {
+	if !s.orgEnabled(ctx) {
+		return nil, werrors.NewForbiddenError("组织架构未开启")
+	}
+	if caller.UserID == "" {
+		return nil, werrors.NewUnauthorizedError("未登录")
+	}
+	if _, err := normalizeDays(days); err != nil {
+		return nil, err
+	}
+	kbIDs = uniqueNonEmptyStrings(kbIDs)
+	if len(kbIDs) == 0 {
+		return nil, werrors.NewValidationError("请选择要借调的知识库")
+	}
+	if len(kbIDs) > kbBorrowMaxBatch {
+		return nil, werrors.NewValidationError("单次最多借调 50 个知识库")
+	}
+	reason = strings.TrimSpace(reason)
+	if len([]rune(reason)) > kbGrantReasonMaxRunes {
+		return nil, werrors.NewValidationError("申请理由最长 512 个字符")
+	}
+
+	requests := make([]*types.KBBorrowRequest, 0, len(kbIDs))
+	seen := make(map[string]bool, len(kbIDs))
+	for _, kbID := range kbIDs {
+		kb, err := s.requireBorrowableKB(ctx, caller, kbID)
+		if err != nil {
+			return nil, err
+		}
+		if seen[kb.ID] {
+			continue
+		}
+		seen[kb.ID] = true
+		// 同库同人 pending 去重（唯一部分索引兜底，这里给友好报错）。
+		if pending, pErr := s.requests.HasPending(ctx, kb.ID, caller.UserID); pErr == nil && pending {
+			return nil, werrors.NewConflictError("该知识库已有待审批的借调申请")
+		}
+		requests = append(requests, &types.KBBorrowRequest{
+			KBID:            kb.ID,
+			RequesterUserID: caller.UserID,
+			OwnerTenantID:   kb.TenantID,
+			Days:            days,
+			Reason:          reason,
+		})
+	}
+	if err := s.requests.CreateBatch(ctx, requests); err != nil {
+		return nil, err
+	}
+	logger.Infof(ctx, "Borrow requests created: user=%s batch=%s count=%d",
+		caller.UserID, requests[0].BatchID, len(requests))
+	return requests, nil
+}
+
+// ListPendingBorrowRequests returns the pending queue across the departments
+// the caller manages（A56③）。
+func (s *kbBorrowService) ListPendingBorrowRequests(
+	ctx context.Context, caller types.Caller,
+) ([]*types.KBBorrowRequest, error) {
+	if !s.orgEnabled(ctx) {
+		return nil, werrors.NewForbiddenError("组织架构未开启")
+	}
+	if caller.UserID == "" {
+		return nil, werrors.NewUnauthorizedError("未登录")
+	}
+	// 部门管理者看自己管理的部门队列；公司管理者看全公司。
+	memberships, err := s.memberSvc.ListByUser(ctx, caller.UserID)
+	if err != nil {
+		return nil, err
+	}
+	ownerIDs := make([]uint64, 0, len(memberships))
+	isCompanyAdmin := false
+	for _, m := range memberships {
+		if m.Role != types.TenantRoleOwner && m.Role != types.TenantRoleAdmin {
+			continue
+		}
+		tenant, tErr := s.tenantRepo.GetTenantByID(ctx, m.TenantID)
+		if tErr != nil || tenant == nil {
+			continue
+		}
+		if tenant.ParentID == nil {
+			isCompanyAdmin = true
+		} else {
+			ownerIDs = append(ownerIDs, m.TenantID)
+		}
+	}
+	if isCompanyAdmin {
+		root, rootErr := s.tenantRepo.GetCompanyRootTenant(ctx)
+		if rootErr != nil {
+			return nil, rootErr
+		}
+		if root != nil {
+			children, cErr := s.tenantRepo.ListChildTenants(ctx, root.ID)
+			if cErr != nil {
+				return nil, cErr
+			}
+			for _, c := range children {
+				ownerIDs = append(ownerIDs, c.ID)
+			}
+		}
+	}
+	all := make([]*types.KBBorrowRequest, 0, len(ownerIDs))
+	for _, ownerID := range ownerIDs {
+		rows, rErr := s.requests.ListPendingByOwner(ctx, ownerID)
+		if rErr != nil {
+			return nil, rErr
+		}
+		all = append(all, rows...)
+	}
+	return all, nil
+}
+
+// ListMyBorrowRequests returns the caller's own borrow requests.
+func (s *kbBorrowService) ListMyBorrowRequests(
+	ctx context.Context, userID string,
+) ([]*types.KBBorrowRequest, error) {
+	if !s.orgEnabled(ctx) {
+		return nil, werrors.NewForbiddenError("组织架构未开启")
+	}
+	return s.requests.ListByRequester(ctx, userID)
+}
+
+// emitGrantAudit 任务61/A54 延伸：借调/分享授权动作落审计。
+func (s *kbBorrowService) emitGrantAudit(
+	ctx context.Context, caller types.Caller, action types.AuditAction,
+	kbID, grantID string, details map[string]interface{},
+) {
+	if s == nil || s.audit == nil {
+		return
+	}
+	var detailJSON types.JSON
+	if len(details) > 0 {
+		if b, err := json.Marshal(details); err == nil {
+			detailJSON = types.JSON(b)
+		}
+	}
+	if err := s.audit.Log(ctx, &types.AuditLog{
+		TenantID:    caller.TenantID,
+		ActorUserID: caller.UserID,
+		ActorRole:   auditActorRole(ctx),
+		Action:      action,
+		ScopeType:   "knowledge_base",
+		ScopeID:     kbID,
+		TargetType:  "kb_access_grant",
+		TargetID:    grantID,
+		Outcome:     types.AuditOutcomeSuccess,
+		Details:     detailJSON,
+	}); err != nil {
+		logger.Warnf(ctx, "grant audit failed: action=%s grant=%s err=%v", action, grantID, err)
+	}
+}
+
+// notifyGrant 给目标用户发一条站内通知（A56⑦/A58⑦ 的通知通道；best-effort）。
+func (s *kbBorrowService) notifyGrant(
+	ctx context.Context, tenantID uint64, userID, kind, title, body, link, sourceID string,
+) {
+	if s.db == nil || userID == "" {
+		return
+	}
+	notification := &types.Notification{
+		ID: uuid.NewString(), TenantID: tenantID, UserID: userID,
+		Kind: kind, Title: title, Body: body, Link: link,
+		SourceType: "kb_access_grant", SourceID: sourceID,
+	}
+	if err := s.db.WithContext(ctx).Create(notification).Error; err != nil {
+		logger.Warnf(ctx, "grant notification failed: user=%s err=%v", userID, err)
+	}
+}
+
+// ReviewBorrowRequest approves/rejects one request row（A56③④⑤⑥）。
+// 只有库所属部门的管理者可审批；批准时确定去向：
+//
+//	target=self       → grant(grantee_user_id=申请人)
+//	target=department → grant(grantee_tenant_id=库所属部门)，再经 assign 分配成员
+func (s *kbBorrowService) ReviewBorrowRequest(
+	ctx context.Context, caller types.Caller, requestID string, approve bool, target string, days *int,
+) (*types.KBBorrowRequest, error) {
+	if !s.orgEnabled(ctx) {
+		return nil, werrors.NewForbiddenError("组织架构未开启")
+	}
+	req, err := s.requests.GetByID(ctx, requestID)
+	if err != nil {
+		return nil, werrors.NewNotFoundError("借调申请不存在")
+	}
+	if req.Status != types.KBBorrowStatusPending {
+		return nil, werrors.NewConflictError("该申请已处理过")
+	}
+	// A56⑤⑥：审批是部门管理者专属操作——普通员工（含申请人）调审批 API
+	// 直接 403，「借到本部门」选项天然不可达。
+	isManager, err := s.isDepartmentManager(ctx, caller.UserID, req.OwnerTenantID)
+	if err != nil {
+		return nil, err
+	}
+	if !isManager {
+		return nil, werrors.NewForbiddenError("仅库所属部门的管理者可审批借调申请")
+	}
+
+	if !approve {
+		if err := s.requests.SetReviewed(ctx, req.ID, types.KBBorrowStatusRejected, "", caller.UserID, ""); err != nil {
+			return nil, err
+		}
+		s.emitGrantAudit(ctx, caller, types.AuditActionKBBorrowRejected, req.KBID, req.ID, map[string]interface{}{
+			"requester": req.RequesterUserID,
+		})
+		s.notifyGrant(ctx, req.OwnerTenantID, req.RequesterUserID, "kb_borrow",
+			"借调申请被拒绝", "你申请借调的知识库被部门管理者拒绝。", "/knowledge", req.ID)
+		return s.requests.GetByID(ctx, req.ID)
+	}
+
+	if target == "" {
+		target = types.KBBorrowTargetSelf
+	}
+	if target != types.KBBorrowTargetSelf && target != types.KBBorrowTargetDepartment {
+		return nil, werrors.NewValidationError("target 只能为 self 或 department")
+	}
+	// 批准时可调整天数；缺省沿用申请值；申请值为 NULL（永久）且未传 → 永久。
+	effectiveDays := req.Days
+	if days != nil {
+		effectiveDays = days
+	}
+	d, err := normalizeDays(effectiveDays)
+	if err != nil {
+		return nil, err
+	}
+
+	grant := &types.KBBorrowGrant{
+		KBID:      req.KBID,
+		GrantKind: types.KBGrantKindBorrow,
+		GrantedBy: req.RequesterUserID,
+		ExpiresAt: grantExpiry(d),
+	}
+	switch target {
+	case types.KBBorrowTargetSelf:
+		uid := req.RequesterUserID
+		grant.GranteeUserID = &uid
+	case types.KBBorrowTargetDepartment:
+		// 「借到本部门」落到【申请人的部门】名下（A56④(b)：之后再由该部门
+		// 管理者分配成员），不是库所属部门。
+		borrowerDept := s.requesterDepartment(ctx, req.RequesterUserID)
+		if borrowerDept == 0 {
+			return nil, werrors.NewConflictError("申请人尚未加入任何部门，无法借到部门")
+		}
+		grant.GranteeTenantID = &borrowerDept
+		approvedBy := caller.UserID
+		grant.ApprovedBy = &approvedBy
+	}
+	if err := s.grants.Create(ctx, grant); err != nil {
+		return nil, err
+	}
+	if err := s.requests.SetReviewed(ctx, req.ID, types.KBBorrowStatusApproved, target, caller.UserID, grant.ID); err != nil {
+		// 授权行已建：回滚授权，避免"批准失败但授权生效"的悬空授权。
+		_ = s.grants.Revoke(ctx, grant.ID)
+		return nil, err
+	}
+	s.emitGrantAudit(ctx, caller, types.AuditActionKBBorrowApproved, req.KBID, grant.ID, map[string]interface{}{
+		"target": target, "requester": req.RequesterUserID, "days": d,
+	})
+	s.notifyGrant(ctx, req.OwnerTenantID, req.RequesterUserID, "kb_borrow",
+		"借调申请已批准", "你申请借调的知识库已获批准。", "/knowledge", req.ID)
+	logger.Infof(ctx, "Borrow request approved: id=%s target=%s grant=%s by=%s",
+		req.ID, target, grant.ID, caller.UserID)
+	return s.requests.GetByID(ctx, req.ID)
+}
+
+// requesterDepartment 返回申请人的部门租户 ID（一人一部门）；0 = 无部门。
+func (s *kbBorrowService) requesterDepartment(ctx context.Context, userID string) uint64 {
+	memberships, err := s.memberSvc.ListByUser(ctx, userID)
+	if err != nil {
+		return 0
+	}
+	for _, m := range memberships {
+		if m == nil {
+			continue
+		}
+		tenant, tErr := s.tenantRepo.GetTenantByID(ctx, m.TenantID)
+		if tErr != nil || tenant == nil {
+			continue
+		}
+		if tenant.ParentID != nil {
+			return m.TenantID
+		}
+	}
+	return 0
+}
+
+// isDepartmentManager 判定用户是否为指定部门的 owner/admin
+// （与 OrgStructureService.IsDepartmentManager 同口径）。
+func (s *kbBorrowService) isDepartmentManager(ctx context.Context, userID string, deptID uint64) (bool, error) {
+	if userID == "" || deptID == 0 {
+		return false, nil
+	}
+	membership, err := s.memberSvc.GetMembership(ctx, userID, deptID)
+	if err != nil {
+		return false, err
+	}
+	if membership == nil {
+		return false, nil
+	}
+	dept, err := s.tenantRepo.GetTenantByID(ctx, deptID)
+	if err != nil {
+		return false, err
+	}
+	return dept.ParentID != nil &&
+		(membership.Role == types.TenantRoleOwner || membership.Role == types.TenantRoleAdmin), nil
+}
+
+// AssignDepartmentGrant distributes a borrow-to-department grant to members
+// （A57①②）。每个成员一条 assign 授权（parent_grant_id 指向部门授权），
+// 转授禁令由操作者身份保证：只有该部门的管理者能调本接口（A57③④⑤）。
+func (s *kbBorrowService) AssignDepartmentGrant(
+	ctx context.Context, caller types.Caller, grantID string, userIDs []string,
+) ([]*types.KBBorrowGrant, error) {
+	if !s.orgEnabled(ctx) {
+		return nil, werrors.NewForbiddenError("组织架构未开启")
+	}
+	grant, err := s.grants.GetByID(ctx, grantID)
+	if err != nil {
+		return nil, werrors.NewNotFoundError("授权不存在")
+	}
+	if grant.Status != types.KBGrantStatusActive {
+		return nil, werrors.NewConflictError("该授权已失效")
+	}
+	if grant.GrantKind != types.KBGrantKindBorrow || grant.GranteeTenantID == nil {
+		return nil, werrors.NewValidationError("只有「借到本部门」的授权可以再分配")
+	}
+	deptID := *grant.GranteeTenantID
+	isManager, err := s.isDepartmentManager(ctx, caller.UserID, deptID)
+	if err != nil {
+		return nil, err
+	}
+	if !isManager {
+		// A57③④：被指定成员 / 被借调人不能转授——非管理者直接 403。
+		return nil, werrors.NewForbiddenError("仅本部门管理者可分配授权")
+	}
+	userIDs = uniqueNonEmptyStrings(userIDs)
+	if len(userIDs) == 0 {
+		return nil, werrors.NewValidationError("请选择要分配的成员")
+	}
+	created := make([]*types.KBBorrowGrant, 0, len(userIDs))
+	for _, uid := range userIDs {
+		uid = strings.TrimSpace(uid)
+		// 成员必须是本部门成员（A57①：在本部门成员中指定）。
+		membership, mErr := s.memberSvc.GetMembership(ctx, uid, deptID)
+		if mErr != nil || membership == nil {
+			if s.userSvc != nil {
+				if u, uErr := s.userSvc.GetUserByID(ctx, uid); uErr != nil || u == nil {
+					return nil, werrors.NewValidationError("成员不存在: " + uid)
+				}
+			}
+			return nil, werrors.NewValidationError("目标用户不是本部门成员: " + uid)
+		}
+		// 幂等：已有同库同受授人的 active assign 授权则跳过。
+		has, hErr := s.grants.HasActiveGrantForUser(ctx, uid, grant.KBID)
+		if hErr == nil && has {
+			continue
+		}
+		parent := grant.ID
+		assigned := &types.KBBorrowGrant{
+			KBID:          grant.KBID,
+			GrantKind:     types.KBGrantKindAssign,
+			GranteeUserID: &uid,
+			ExpiresAt:     grant.ExpiresAt,
+			ParentGrantID: &parent,
+			GrantedBy:     caller.UserID,
+		}
+		if err := s.grants.Create(ctx, assigned); err != nil {
+			return nil, err
+		}
+		created = append(created, assigned)
+		s.emitGrantAudit(ctx, caller, types.AuditActionKBGrantAssigned, grant.KBID, assigned.ID, map[string]interface{}{
+			"assignee": uid, "parent_grant_id": grant.ID,
+		})
+		s.notifyGrant(ctx, deptID, uid, "kb_grant",
+			"获得知识库访问授权", "部门管理者向你分配了知识库访问权限。", "/knowledge", assigned.ID)
+	}
+	logger.Infof(ctx, "Department grant assigned: grant=%s dept=%d count=%d by=%s",
+		grantID, deptID, len(created), caller.UserID)
+	return created, nil
+}
+
+// settleExpirations 被动结算到期授权并发通知（A56⑦/A58⑦）。
+// 由"我的授权"查询触发——到期后可见列表消失、检索 403（门内 expires 过滤）。
+func (s *kbBorrowService) settleExpirations(ctx context.Context) {
+	due, err := s.grants.ExpireDue(ctx)
+	if err != nil || len(due) == 0 {
+		return
+	}
+	for _, g := range due {
+		if g.GranteeUserID == nil {
+			continue
+		}
+		kbName := s.kbName(ctx, g.KBID)
+		s.notifyGrant(ctx, 0, *g.GranteeUserID, "kb_grant",
+			"知识库授权已到期",
+			fmt.Sprintf("你对「%s」的访问授权已到期，如需继续使用请重新申请。", kbName),
+			"/knowledge", g.ID)
+	}
+}
+
+// kbName 查库名（元数据展示用；best-effort）。
+func (s *kbBorrowService) kbName(ctx context.Context, kbID string) string {
+	var kb types.KnowledgeBase
+	if err := s.db.WithContext(ctx).
+		Select("name").
+		Where("id = ?", kbID).
+		First(&kb).Error; err != nil {
+		return kbID
+	}
+	return kb.Name
+}
+
+// ListMyGrants returns the caller's active grants with KB names.
+func (s *kbBorrowService) ListMyGrants(ctx context.Context, userID string) ([]*types.KBGrantView, error) {
+	if !s.orgEnabled(ctx) {
+		return nil, werrors.NewForbiddenError("组织架构未开启")
+	}
+	s.settleExpirations(ctx)
+	rows, err := s.grants.ListActiveForUser(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	views := make([]*types.KBGrantView, 0, len(rows))
+	for _, g := range rows {
+		views = append(views, &types.KBGrantView{KBBorrowGrant: g, KBName: s.kbName(ctx, g.KBID)})
+	}
+	return views, nil
+}
+
+// ListGrantedByMe returns grants the caller handed out（取消入口的数据源）。
+func (s *kbBorrowService) ListGrantedByMe(ctx context.Context, userID string) ([]*types.KBGrantView, error) {
+	if !s.orgEnabled(ctx) {
+		return nil, werrors.NewForbiddenError("组织架构未开启")
+	}
+	var rows []*types.KBBorrowGrant
+	if err := s.db.WithContext(ctx).
+		Where("granted_by = ? AND status = ?", userID, types.KBGrantStatusActive).
+		Order("created_at DESC").
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	views := make([]*types.KBGrantView, 0, len(rows))
+	for _, g := range rows {
+		views = append(views, &types.KBGrantView{KBBorrowGrant: g, KBName: s.kbName(ctx, g.KBID)})
+	}
+	return views, nil
+}
+
+// RevokeGrant cancels an active grant immediately（A56⑧/A58④）。
+// 授权方（granted_by）或公司管理者可取消；department grant 级联撤销 assign 子授权。
+func (s *kbBorrowService) RevokeGrant(ctx context.Context, caller types.Caller, grantID string) error {
+	if !s.orgEnabled(ctx) {
+		return werrors.NewForbiddenError("组织架构未开启")
+	}
+	grant, err := s.grants.GetByID(ctx, grantID)
+	if err != nil {
+		return werrors.NewNotFoundError("授权不存在")
+	}
+	if grant.Status != types.KBGrantStatusActive {
+		return werrors.NewConflictError("该授权已失效")
+	}
+	allowed := grant.GrantedBy == caller.UserID
+	if !allowed && grant.ApprovedBy != nil {
+		// 借调的授权方是审批的管理者（approved_by）。
+		allowed = *grant.ApprovedBy == caller.UserID
+	}
+	if !allowed {
+		companyAdmin, adminErr := s.isCompanyAdmin(ctx, caller.UserID)
+		if adminErr != nil {
+			return adminErr
+		}
+		allowed = companyAdmin
+	}
+	if !allowed {
+		return werrors.NewForbiddenError("仅授权方或公司管理者可取消授权")
+	}
+	if err := s.grants.Revoke(ctx, grantID); err != nil {
+		return err
+	}
+	action := types.AuditActionKBGrantRevoked
+	if grant.GrantKind == types.KBGrantKindShare {
+		// A58⑦：分享取消复用 share_removed 审计语义。
+		action = types.AuditActionKBShareRemoved
+	}
+	s.emitGrantAudit(ctx, caller, action, grant.KBID, grant.ID, map[string]interface{}{
+		"kind": grant.GrantKind,
+	})
+	logger.Infof(ctx, "Grant revoked: grant=%s kind=%s by=%s", grant.ID, grant.GrantKind, caller.UserID)
+	return nil
+}
+
+// isCompanyAdmin 与 OrgStructureService.IsCompanyAdmin 同口径。
+func (s *kbBorrowService) isCompanyAdmin(ctx context.Context, userID string) (bool, error) {
+	if userID == "" {
+		return false, nil
+	}
+	memberships, err := s.memberSvc.ListByUser(ctx, userID)
+	if err != nil {
+		return false, err
+	}
+	adminTenantIDs := make([]uint64, 0, len(memberships))
+	for _, m := range memberships {
+		if m.Role == types.TenantRoleOwner || m.Role == types.TenantRoleAdmin {
+			adminTenantIDs = append(adminTenantIDs, m.TenantID)
+		}
+	}
+	if len(adminTenantIDs) == 0 {
+		return false, nil
+	}
+	tenants, err := s.tenantRepo.GetTenantsByIDs(ctx, adminTenantIDs)
+	if err != nil {
+		return false, err
+	}
+	for _, t := range tenants {
+		if t != nil && t.ParentID == nil {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// SharePersonalKB shares the caller's personal KB with a colleague（A58②⑥）。
+// 转授禁令（A58⑤）：只有库创建者能分享——被分享人再调本接口时 creator 校验
+// 直接 403；A57⑤（借调给自己后分享给 B）同理由 creator/管理者身份校验拦截。
+func (s *kbBorrowService) SharePersonalKB(
+	ctx context.Context, caller types.Caller, kbID, targetUserID string, days *int,
+) (*types.KBBorrowGrant, error) {
+	if !s.orgEnabled(ctx) {
+		return nil, werrors.NewForbiddenError("组织架构未开启")
+	}
+	if caller.UserID == "" {
+		return nil, werrors.NewUnauthorizedError("未登录")
+	}
+	var kb types.KnowledgeBase
+	if err := s.db.WithContext(ctx).
+		Where("id = ? AND deleted_at IS NULL", kbID).
+		First(&kb).Error; err != nil {
+		return nil, werrors.NewNotFoundError("知识库不存在")
+	}
+	if kb.Hierarchy != types.KBHierarchyPersonal {
+		// 部门库的获取途径是借调/再分配（A56/A57），不存在"分享"入口——
+		// 对部门库调分享 API 一律 403（A57⑤：借调给自己后分享给 B → 403）。
+		return nil, werrors.NewForbiddenError("部门知识库通过借调获取，不支持分享")
+	}
+	if kb.CreatorID != caller.UserID {
+		// A58⑤/A57⑤：非创建者（被分享人/被借调人）没有分享入口，API 直接 403。
+		return nil, werrors.NewForbiddenError("仅知识库创建者可以分享")
+	}
+	targetUserID = strings.TrimSpace(targetUserID)
+	if targetUserID == "" {
+		return nil, werrors.NewValidationError("请选择分享对象")
+	}
+	if targetUserID == caller.UserID {
+		return nil, werrors.NewValidationError("不能分享给自己")
+	}
+	if s.userSvc != nil {
+		target, uErr := s.userSvc.GetUserByID(ctx, targetUserID)
+		// A58⑥：分享给不存在的外部用户 → 拒绝。
+		if uErr != nil || target == nil {
+			return nil, werrors.NewValidationError("分享对象不存在")
+		}
+	}
+	if _, err := normalizeDays(days); err != nil {
+		return nil, err
+	}
+	// 幂等：同库同受授人已有 active 分享则拒绝重复。
+	has, hErr := s.grants.HasActiveGrantForUser(ctx, targetUserID, kbID)
+	if hErr == nil && has {
+		return nil, werrors.NewConflictError("该用户已拥有此知识库的访问授权")
+	}
+	grant := &types.KBBorrowGrant{
+		KBID:          kb.ID,
+		GrantKind:     types.KBGrantKindShare,
+		GranteeUserID: &targetUserID,
+		ExpiresAt:     grantExpiry(mustDays(days)),
+		GrantedBy:     caller.UserID,
+	}
+	if err := s.grants.Create(ctx, grant); err != nil {
+		return nil, err
+	}
+	s.emitGrantAudit(ctx, caller, types.AuditActionKBShareAdded, kb.ID, grant.ID, map[string]interface{}{
+		"grantee": targetUserID,
+	})
+	s.notifyGrant(ctx, caller.TenantID, targetUserID, "kb_share",
+		"收到知识库分享", "同事向你分享了一个知识库。", "/knowledge", grant.ID)
+	logger.Infof(ctx, "Personal KB shared: kb=%s to=%s grant=%s by=%s", kb.ID, targetUserID, grant.ID, caller.UserID)
+	return grant, nil
+}
+
+// mustDays 把可选天数转成 normalizeDays 的返回（nil 已在上游校验过）。
+func mustDays(days *int) int {
+	if days == nil {
+		return 0
+	}
+	return *days
+}

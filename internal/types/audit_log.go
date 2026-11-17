@@ -215,6 +215,12 @@ const (
 	AuditActionJoinRequestApproved     AuditAction = "department.join_request_approved"
 	AuditActionJoinRequestRejected     AuditAction = "department.join_request_rejected"
 
+	// 阶段 1d（任务63/64，A56/A57/A58）：借调与分享授权落审计。
+	AuditActionKBBorrowApproved AuditAction = "kb.borrow_approved"
+	AuditActionKBBorrowRejected AuditAction = "kb.borrow_rejected"
+	AuditActionKBGrantAssigned  AuditAction = "kb.grant_assigned"
+	AuditActionKBGrantRevoked   AuditAction = "kb.grant_revoked"
+
 	AuditActionWikiContentChanged      AuditAction = "wiki.content_changed"
 
 	AuditActionFAQImportStarted   AuditAction = "faq.import_started"

@@ -221,6 +221,8 @@ func WireEnterpriseTierGate(
 		}
 	})
 	freeze := newOrgFreezeGate(db, memberService)
+	// 阶段 1d（任务63/64/A56/A58）：借调/分享/再分配授权的统一读取门。
+	grantsRepo := repository.NewKBAccessGrantRepository(db)
 	gates := access.EnterpriseGates{
 		Meta: &tierMetaLookupAdapter{repo: metaRepo},
 		ShareReadable: func(ctx context.Context, kbID string, kbTenantID uint64, required types.OrgMemberRole) (bool, error) {
@@ -234,6 +236,22 @@ func WireEnterpriseTierGate(
 			// 同租户 → 放行（ResolveKB 的 Admin 捷径语义）
 			if caller.TenantID == kbTenantID {
 				return true, nil
+			}
+			// 阶段 1d（任务63/64）：借调/分享/再分配授权放行——
+			//   ① 授给个人的授权（borrow-self / share / assign）；
+			//   ② 借到本部门的授权（grantee_tenant_id=借入部门）：在再分配
+			//      给成员之前，由该部门管理者（caller.Role 为 admin/owner）管理。
+			// 到期与撤销在仓库层的 active 过滤里（A56⑨/A58④：立即/到期失效）。
+			if caller.UserID != "" {
+				if ok, gErr := grantsRepo.HasActiveGrantForUser(ctx, caller.UserID, kbID); gErr == nil && ok {
+					return true, nil
+				}
+			}
+			if caller.TenantID != 0 &&
+				(caller.Role == types.TenantRoleAdmin || caller.Role == types.TenantRoleOwner) {
+				if ok, gErr := grantsRepo.HasActiveGrantForTenant(ctx, caller.TenantID, kbID); gErr == nil && ok {
+					return true, nil
+				}
 			}
 			// 跨租户 → 走 kb_shares 组织共享判定（NotFound = 无权限）
 			if err := access.AuthorizeKBAccess(ctx, kbShareService,
@@ -249,6 +267,10 @@ func WireEnterpriseTierGate(
 			return false, nil
 		},
 		Agreement: &tierAgreementGateAdapter{repo: metaRepo},
+		// 阶段 1d（任务64/A58③）：个人库层级规则的授权豁免——被分享人可读。
+		UserGrantReadable: func(ctx context.Context, userID, kbID string) (bool, error) {
+			return grantsRepo.HasActiveGrantForUser(ctx, userID, kbID)
+		},
 	}
 	kbs.SetEnterpriseTierGate(gates)
 	// 阶段 1d（design D3）：给 ResolveKB 的同租户捷径提供层级元数据，
