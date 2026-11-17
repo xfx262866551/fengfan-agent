@@ -45,6 +45,7 @@ func kbGrantGateHarness(t *testing.T) (*sessionService, *gorm.DB, interfaces.KBB
 	for _, kb := range []*types.KnowledgeBase{
 		{ID: "kb-personal-mkt", TenantID: 3, Name: "市场部同事的个人库", CreatorID: "someone", Hierarchy: types.KBHierarchyPersonal},
 		{ID: "kb-dept3", TenantID: 3, Name: "市场部库", Hierarchy: types.KBHierarchyDepartment},
+		{ID: "kb-company", TenantID: 1, Name: "公司库", Hierarchy: types.KBHierarchyEnterprise},
 	} {
 		require.NoError(t, db.Create(kb).Error)
 	}
@@ -73,11 +74,15 @@ func TestGrantedKBReachesAgentScopeAndRevocationKillsIt(t *testing.T) {
 	svc, db, borrow := kbGrantGateHarness(t)
 	ctx := agentScopeCtx(2, "emp")
 
-	// 未授权：市场部的库不在 emp 的检索清单。
-	targets, err := svc.buildSearchTargets(ctx, 2, []string{"kb-personal-mkt", "kb-dept3"}, nil, nil)
+	// 未授权：市场部的库不在 emp 的检索清单；公司库（全公司）在（A59②）。
+	targets, err := svc.buildSearchTargets(ctx, 2, []string{"kb-personal-mkt", "kb-dept3", "kb-company"}, nil, nil)
 	require.NoError(t, err)
 	assert.False(t, searchTargetsContain(targets, "kb-personal-mkt"))
 	assert.False(t, searchTargetsContain(targets, "kb-dept3"))
+	assert.True(t, searchTargetsContain(targets, "kb-company"),
+		"company KBs are visible to every department member (A59②)")
+	// A59⑤：越权库被静默丢弃——响应只含授权库、不报错、不泄露存在性。
+	assert.Len(t, targets, 1)
 
 	// A58③：别部门同事把个人库分享给 emp → agent 检索清单出现。
 	grantRepo := repository.NewKBAccessGrantRepository(db)

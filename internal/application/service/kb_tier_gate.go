@@ -223,8 +223,11 @@ func WireEnterpriseTierGate(
 	freeze := newOrgFreezeGate(db, memberService)
 	// 阶段 1d（任务63/64/A56/A58）：借调/分享/再分配授权的统一读取门。
 	grantsRepo := repository.NewKBAccessGrantRepository(db)
+	// 阶段 1d（任务65/A59②）：公司库可见性判定用。
+	companyTenantRepo := repository.NewTenantRepository(db)
+	metaLookup := &tierMetaLookupAdapter{repo: metaRepo}
 	gates := access.EnterpriseGates{
-		Meta: &tierMetaLookupAdapter{repo: metaRepo},
+		Meta: metaLookup,
 		ShareReadable: func(ctx context.Context, kbID string, kbTenantID uint64, required types.OrgMemberRole) (bool, error) {
 			caller := types.CallerFromContext(ctx)
 			// 阶段 1d（任务59/A52⑤⑦）：停用部门的知识库对任何人冻结——
@@ -253,6 +256,16 @@ func WireEnterpriseTierGate(
 					return true, nil
 				}
 			}
+			// 阶段 1d（任务65/A59②）：公司库全公司可见——根租户的 enterprise
+			// 层级库对所有部门成员开放（跨租户读）。不受冻结影响（公司库
+			// 不属于任何部门）。
+			if meta, ok, mErr := metaLookup.GetKBTierMeta(ctx, kbID); mErr == nil && ok &&
+				meta.Hierarchy == types.KBHierarchyEnterprise {
+				if kbTenant, tErr := companyTenantRepo.GetTenantByID(ctx, kbTenantID); tErr == nil &&
+					kbTenant != nil && kbTenant.ParentID == nil {
+					return true, nil
+				}
+			}
 			// 跨租户 → 走 kb_shares 组织共享判定（NotFound = 无权限）
 			if err := access.AuthorizeKBAccess(ctx, kbShareService,
 				[]*types.KnowledgeBase{{ID: kbID, TenantID: kbTenantID}}); err == nil {
@@ -275,7 +288,7 @@ func WireEnterpriseTierGate(
 	kbs.SetEnterpriseTierGate(gates)
 	// 阶段 1d（design D3）：给 ResolveKB 的同租户捷径提供层级元数据，
 	// 拦住"部门内其他人的个人库"直接授 Admin。
-	kbs.tierMetaLookup = &tierMetaLookupAdapter{repo: metaRepo}
+	kbs.tierMetaLookup = metaLookup
 	// 任务33/A32：写判定复用同一套读门（写 ⊆ 读）。
 	kbs.enterpriseGates = gates
 }
