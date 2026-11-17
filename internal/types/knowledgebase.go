@@ -161,6 +161,16 @@ type KnowledgeBase struct {
 	ProcessingCount int64 `yaml:"processing_count"        json:"processing_count"        gorm:"-" extensions:"x-agent,x-agent-response"`
 	// ShareCount indicates the number of organizations this knowledge base is shared with (not stored in database)
 	ShareCount int64 `yaml:"share_count"             json:"share_count"             gorm:"-"`
+	// AccessSource 总览页来源标注（任务38/A33，PRD 7.2-33；非持久化，
+	// ListKnowledgeBases 聚合时填充）。取值：
+	//   company / department / personal / grant；空 = 未标注（旧调用方）。
+	// 与 IsPinned 同策略打 gorm:"-"，GORM 忽略，不影响任何 CRUD。
+	AccessSource string `yaml:"access_source"           json:"access_source"           gorm:"-"`
+	// AccessGrantKind 当 AccessSource=grant 时的授权类型：borrow / share / assign。
+	AccessGrantKind string `yaml:"access_grant_kind"       json:"access_grant_kind"       gorm:"-"`
+	// AccessGrantExpiresAt 授权到期时间；nil = 永久（A56①）。前端据此显示
+	// 「剩 X 天」，到期行由仓库层 active 过滤自然消失（A56⑨/A58⑦）。
+	AccessGrantExpiresAt *time.Time `yaml:"access_grant_expires_at" json:"access_grant_expires_at" gorm:"-"`
 	// CreatorName 是 CreatorID 对应用户的展示名（username / email 等），
 	// 仅在列表场景由 handler 批量回填，不落库；为空表示创建者无法解析（用户已删除、
 	// CreatorID 为空的老数据等）。前端用它在卡片来源徽章上做 mine vs workspace 的二分。

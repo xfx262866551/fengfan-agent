@@ -520,11 +520,60 @@ func (s *knowledgeBaseService) appendCompanyVisibleKnowledgeBases(
 	isCompanyAdmin := caller.TenantID == root.ID &&
 		(caller.Role == types.TenantRoleAdmin || caller.Role == types.TenantRoleOwner)
 
+	// 任务38/A33：先收集生效授权（用户授权优先于部门授权），再给列表里
+	// 每张卡标注来源——grant（借调/分享/分配，带有效期）或
+	// company/department/personal 层级。只填非持久化字段，不影响 CRUD。
+	grantByKB := make(map[string]*types.KBBorrowGrant)
+	if s.kbGrantRepo != nil && caller.UserID != "" {
+		collect := func(rows []*types.KBBorrowGrant) {
+			for _, grant := range rows {
+				if grant == nil || grant.KBID == "" || grantByKB[grant.KBID] != nil {
+					continue
+				}
+				grantByKB[grant.KBID] = grant
+			}
+		}
+		if rows, err := s.kbGrantRepo.ListActiveForUser(ctx, caller.UserID); err != nil {
+			logger.Warnf(ctx, "list company knowledge bases: user grants lookup failed: %v", err)
+		} else {
+			collect(rows)
+		}
+		if caller.Role == types.TenantRoleAdmin || caller.Role == types.TenantRoleOwner {
+			if rows, err := s.kbGrantRepo.ListActiveForTenant(ctx, currentTenantID); err != nil {
+				logger.Warnf(ctx, "list company knowledge bases: tenant grants lookup failed: %v", err)
+			} else {
+				collect(rows)
+			}
+		}
+	}
+	stampAccess := func(kb *types.KnowledgeBase) {
+		if kb == nil {
+			return
+		}
+		if grant, ok := grantByKB[kb.ID]; ok && grant != nil {
+			kb.AccessSource = "grant"
+			kb.AccessGrantKind = grant.GrantKind
+			kb.AccessGrantExpiresAt = grant.ExpiresAt
+			return
+		}
+		switch {
+		case kb.Hierarchy == types.KBHierarchyEnterprise && kb.TenantID == root.ID:
+			kb.AccessSource = "company"
+		case kb.Hierarchy == types.KBHierarchyPersonal:
+			kb.AccessSource = "personal"
+		default:
+			// department 是 GORM default 层级；未知/空层级旧数据同样按部门标注。
+			kb.AccessSource = "department"
+		}
+	}
+
 	seen := make(map[string]bool, len(existing))
 	for _, kb := range existing {
-		if kb != nil {
-			seen[kb.ID] = true
+		if kb == nil {
+			continue
 		}
+		seen[kb.ID] = true
+		stampAccess(kb)
 	}
 	extra := make([]*types.KnowledgeBase, 0)
 	add := func(kb *types.KnowledgeBase) {
@@ -533,6 +582,7 @@ func (s *knowledgeBaseService) appendCompanyVisibleKnowledgeBases(
 		}
 		seen[kb.ID] = true
 		kb.EnsureDefaults()
+		stampAccess(kb)
 		extra = append(extra, kb)
 	}
 
@@ -553,38 +603,17 @@ func (s *knowledgeBaseService) appendCompanyVisibleKnowledgeBases(
 
 	// ② 有效授权指向我的库：授给个人 + 授给本部门（后者仅管理者，
 	// 与分层门的 HasActiveGrantForTenant 权限口径一致）。
-	if s.kbGrantRepo != nil && caller.UserID != "" {
-		grantIDs := make([]string, 0)
-		grantSeen := make(map[string]bool)
-		collect := func(rows []*types.KBBorrowGrant) {
-			for _, grant := range rows {
-				if grant == nil || grant.KBID == "" || grantSeen[grant.KBID] {
-					continue
-				}
-				grantSeen[grant.KBID] = true
-				grantIDs = append(grantIDs, grant.KBID)
-			}
+	if s.kbGrantRepo != nil && caller.UserID != "" && len(grantByKB) > 0 {
+		grantIDs := make([]string, 0, len(grantByKB))
+		for kbID := range grantByKB {
+			grantIDs = append(grantIDs, kbID)
 		}
-		if rows, err := s.kbGrantRepo.ListActiveForUser(ctx, caller.UserID); err != nil {
-			logger.Warnf(ctx, "list company knowledge bases: user grants lookup failed: %v", err)
+		granted, err := s.repo.GetKnowledgeBaseByIDs(ctx, grantIDs)
+		if err != nil {
+			logger.Warnf(ctx, "list company knowledge bases: granted KB lookup failed: %v", err)
 		} else {
-			collect(rows)
-		}
-		if caller.Role == types.TenantRoleAdmin || caller.Role == types.TenantRoleOwner {
-			if rows, err := s.kbGrantRepo.ListActiveForTenant(ctx, currentTenantID); err != nil {
-				logger.Warnf(ctx, "list company knowledge bases: tenant grants lookup failed: %v", err)
-			} else {
-				collect(rows)
-			}
-		}
-		if len(grantIDs) > 0 {
-			granted, err := s.repo.GetKnowledgeBaseByIDs(ctx, grantIDs)
-			if err != nil {
-				logger.Warnf(ctx, "list company knowledge bases: granted KB lookup failed: %v", err)
-			} else {
-				for _, kb := range granted {
-					add(kb)
-				}
+			for _, kb := range granted {
+				add(kb)
 			}
 		}
 	}

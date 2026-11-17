@@ -222,6 +222,12 @@
               <div class="card-bottom">
                 <div class="bottom-left">
                   <div class="feature-badges">
+                    <!-- 任务38/A33：来源角标（公司/部门/个人/借调·分享+有效期）。
+                         后端未标注（组织架构关闭）时不渲染，回退创建者徽章。 -->
+                    <t-tag v-if="kbSourceBadge(kb)" size="small" variant="light"
+                      :theme="kbSourceBadge(kb)?.theme" class="kb-source-tag">
+                      {{ kbSourceBadge(kb)?.label }}
+                    </t-tag>
                     <t-tooltip
                       :content="kb.type === 'faq' ? $t('knowledgeEditor.basic.typeFAQ') : $t('knowledgeEditor.basic.typeDocument')"
                       placement="top">
@@ -453,6 +459,11 @@
               <div class="card-bottom">
                 <div class="bottom-left">
                   <div class="feature-badges">
+                    <!-- 任务38/A33：来源角标（与「全部」视图同一套）。 -->
+                    <t-tag v-if="kbSourceBadge(kb)" size="small" variant="light"
+                      :theme="kbSourceBadge(kb)?.theme" class="kb-source-tag">
+                      {{ kbSourceBadge(kb)?.label }}
+                    </t-tag>
                     <t-tooltip
                       :content="kb.type === 'faq' ? $t('knowledgeEditor.basic.typeFAQ') : $t('knowledgeEditor.basic.typeDocument')"
                       placement="top">
@@ -818,6 +829,14 @@ interface KB {
   creator_name?: string;
   // 阶段 1d：知识库层级（personal/department/enterprise），建库后即固定。
   hierarchy?: 'personal' | 'department' | 'enterprise' | string;
+  // 任务38/A33：后端列表聚合时回填的来源标注（非持久化字段）。
+  // access_source: company / department / personal / grant；grant 时
+  // access_grant_kind = borrow / share / assign，access_grant_expires_at
+  // 为到期时间（null = 永久）。缺省 = 旧部署 / 组织架构关闭，回退到
+  // 既有创建者徽章。
+  access_source?: 'company' | 'department' | 'personal' | 'grant' | string;
+  access_grant_kind?: 'borrow' | 'share' | 'assign' | string;
+  access_grant_expires_at?: string | null;
 }
 
 const flatKnowledgeBaseSortAccessors: ResourceSortAccessors<any> = {
@@ -1312,6 +1331,48 @@ function canDuplicateKBCard(kb: any): boolean {
 function isMyKb(kb: { creator_id?: string }): boolean {
   const userId = authStore.user?.id || ''
   return !!(kb.creator_id && userId && kb.creator_id === userId)
+}
+
+// 任务38/A33（PRD 7.2-33）：卡片来源角标。后端列表聚合（任务73 有界候选集）
+// 时为每张卡回填 access_source / 授权元数据；这里把它翻译成角标文案：
+//   grant    → 借调/分享/部门分配 + 「剩 X 天」（永久则显示「永久」）
+//   company  → 公司库
+//   department → 部门库
+//   personal → 个人库
+// 缺省（旧部署 / 组织架构关闭）返回 null，卡片回退到既有创建者徽章。
+// 文案沿用阶段 1d 界面的中文直写策略（见 tasks.md 遗留事项 3）。
+const KB_SOURCE_TIER_LABELS: Record<string, string> = {
+  company: '公司库',
+  department: '部门库',
+  personal: '个人库',
+}
+
+function kbSourceBadge(kb: {
+  access_source?: string
+  access_grant_kind?: string
+  access_grant_expires_at?: string | null
+}): { label: string; theme: 'primary' | 'warning' | 'success' | 'default' } | null {
+  if (kb.access_grant_kind) {
+    const kind = kb.access_grant_kind === 'borrow'
+      ? '借调'
+      : kb.access_grant_kind === 'share'
+        ? '分享'
+        : '部门分配'
+    const expiresAt = kb.access_grant_expires_at
+    const days = expiresAt
+      ? Math.ceil((new Date(expiresAt).getTime() - Date.now()) / 86400000)
+      : null
+    const remaining = days === null ? '永久' : `剩 ${Math.max(days, 0)} 天`
+    return { label: `${kind} · ${remaining}`, theme: 'warning' }
+  }
+  const label = kb.access_source ? KB_SOURCE_TIER_LABELS[kb.access_source] : undefined
+  if (!label) return null
+  const theme = kb.access_source === 'company'
+    ? 'primary'
+    : kb.access_source === 'personal'
+      ? 'success'
+      : 'default'
+  return { label, theme }
 }
 
 // kbOriginVariant 决定卡片右下角徽章的展示形态：
@@ -1879,6 +1940,15 @@ watch(keyword, () => { collapsedKbSections.value = new Set() })
   gap: 8px;
   flex: 1;
   min-width: 0;
+}
+
+/* 任务38/A33：来源角标（公司/部门/个人/借调·分享+剩余天数）。 */
+.kb-source-tag {
+  flex-shrink: 0;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .bottom-right {

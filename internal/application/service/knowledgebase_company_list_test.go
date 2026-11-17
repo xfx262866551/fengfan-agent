@@ -3,12 +3,15 @@ package service
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func expiryPtr(t time.Time) *time.Time { return &t }
 
 // 任务73/A65：列表聚合的有界候选集。
 
@@ -122,8 +125,10 @@ func TestAppendCompanyVisibleKnowledgeBases(t *testing.T) {
 	}
 	grants := &listScopeGrants{
 		user: []*types.KBBorrowGrant{
-			{KBID: "other-dept", GranteeUserID: strPtr("user-1")},
-			{KBID: "disabled-dept", GranteeUserID: strPtr("user-1")},
+			// 任务38/A33：借调授权带 7 天有效期，卡片角标应显示「剩 X 天」。
+			{KBID: "other-dept", GrantKind: types.KBGrantKindBorrow, GranteeUserID: strPtr("user-1"),
+				ExpiresAt: expiryPtr(time.Now().Add(7 * 24 * time.Hour))},
+			{KBID: "disabled-dept", GrantKind: types.KBGrantKindBorrow, GranteeUserID: strPtr("user-1")},
 		},
 	}
 	svc := &knowledgeBaseService{repo: repo, tenantRepo: tenants, kbGrantRepo: grants}
@@ -139,6 +144,17 @@ func TestAppendCompanyVisibleKnowledgeBases(t *testing.T) {
 	assert.NotContains(t, ids, "root-personal", "root personal KB must not leak")
 	assert.NotContains(t, ids, "third-dept", "ungranted other-department KB must not leak (A65③)")
 	assert.NotContains(t, ids, "disabled-dept", "disabled department grant must not surface for ordinary employees (A65④)")
+
+	// 任务38/A33：每张卡都有来源标注。
+	byID := map[string]*types.KnowledgeBase{}
+	for _, kb := range got {
+		byID[kb.ID] = kb
+	}
+	assert.Equal(t, "company", byID["company"].AccessSource)
+	assert.Equal(t, "department", byID["own-dept"].AccessSource)
+	assert.Equal(t, "grant", byID["other-dept"].AccessSource)
+	assert.Equal(t, string(types.KBGrantKindBorrow), byID["other-dept"].AccessGrantKind)
+	require.NotNil(t, byID["other-dept"].AccessGrantExpiresAt, "borrow expiry must reach the badge")
 }
 
 func TestAppendCompanyVisibleKnowledgeBasesCompanyAdminNoDuplicate(t *testing.T) {
@@ -159,4 +175,6 @@ func TestAppendCompanyVisibleKnowledgeBasesCompanyAdminNoDuplicate(t *testing.T)
 	got := svc.appendCompanyVisibleKnowledgeBases(ctx, rootID, []*types.KnowledgeBase{enterprise})
 	require.Len(t, got, 1, "company admin must not see the company KB twice (A65⑤)")
 	assert.Equal(t, "company", got[0].ID)
+	// 任务38/A33：公司管理者的列表同样有来源标注。
+	assert.Equal(t, "company", got[0].AccessSource)
 }
