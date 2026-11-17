@@ -246,6 +246,10 @@ const (
 	// AuditActionToolInvoked 一次 agent 工具调用。
 	// Details: {tool, tier, outcome}。tier=read/write 便于事后核对只读约束。
 	AuditActionToolInvoked AuditAction = "tool.invoked"
+	// AuditActionAgentInputFiltered 任务44/A40：agent 模式用户输入命中注入
+	// 话术被拦截。Details: {rule_id, matched, excerpt, session_id}。
+	// 拦截率 = 本事件数 / qa 尝试数；误杀率靠运维抽检误拦的正常提问。
+	AuditActionAgentInputFiltered AuditAction = "security.agent_input_filtered"
 	// AuditActionKBAccessGranted 跨部门/跨层级知识库访问被批准后实际读取。
 	// ScopeType=knowledge_base, ScopeID=kb_id；TargetUserID=申请人。
 	AuditActionKBAccessGranted AuditAction = "kb.access_granted"

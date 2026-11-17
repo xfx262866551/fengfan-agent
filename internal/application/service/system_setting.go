@@ -156,6 +156,24 @@ var registry = map[string]settingSpec{
 			"关闭后回到旧流程：注册即建租户+自动个人库、部门管理页隐藏、建库层级固定 personal。" +
 			"修改后对新请求立即生效。",
 	},
+	"enterprise.agent_input_filter": {
+		Type:     "bool",
+		EnvName:  "ENTERPRISE_AGENT_INPUT_FILTER",
+		Default:  false,
+		Category: "security",
+		Description: "agent 模式输入过滤（A40 / PRD 7.2-43①）。开启后：用户输入在进入 agent 前做注入话术" +
+			"识别（规则匹配，不依赖模型），命中「指令劫持/角色劫持/解除限制/套取系统提示词」即拦截" +
+			"并落审计 security.agent_input_filtered；正常问答不受影响。关闭后不拦截（默认，观察期）。" +
+			"修改后对新对话轮立即生效。",
+	},
+	"enterprise.agent_input_filter_extra_rules": {
+		Type:     "string_list",
+		EnvName:  "ENTERPRISE_AGENT_INPUT_FILTER_EXTRA_RULES",
+		Default:  []string{},
+		Category: "security",
+		Description: "输入过滤的追加正则词表（A40）。逐条按 Go 正则编译，命中任一条即拦截；非法正则被跳过。" +
+			"内置四类话术之外，运维可用它补充新套路（与 A43 攻击样本集联动）。修改后对新对话轮立即生效。",
+	},
 	"sandbox.docker_enabled": {
 		Type:     "bool",
 		EnvName:  sandbox.DockerBackendEnabledEnv,

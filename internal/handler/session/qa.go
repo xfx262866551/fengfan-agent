@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/agent"
 	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/event"
@@ -1197,12 +1198,73 @@ func (h *Handler) AgentQA(c *gin.Context) {
 		return
 	}
 
+	// 任务44/A40：agent 模式的输入过滤（enterprise.agent_input_filter，
+	// 默认关闭）。命中注入话术 → 落审计 security.agent_input_filtered 并 403；
+	// 开关关闭或无设置服务时回到旧行为（不拦截）。
+	if agentModeEnabled {
+		if hit := h.filterAgentInput(reqCtx); hit != nil {
+			h.emitInputFilteredAudit(reqCtx, hit)
+			c.Error(errors.NewForbiddenError(
+				"输入被安全策略拦截（命中规则 " + hit.RuleID + "）。正常提问请换一种说法；如有误判请联系管理员。"))
+			return
+		}
+	}
+
 	// Route to appropriate handler based on agent mode
 	if agentModeEnabled {
 		h.executeQA(reqCtx, qaModeAgent, true)
 	} else {
 		logger.Infof(reqCtx.ctx, "Agent mode disabled, delegating to normal mode for session: %s", reqCtx.sessionID)
 		h.executeQA(reqCtx, qaModeNormal, !request.DisableTitle)
+	}
+}
+
+// filterAgentInput 任务44/A40：对 agent 模式的用户输入做注入话术识别。
+// 纯规则匹配（internal/agent.DetectPromptInjection），不依赖模型；开关
+// enterprise.agent_input_filter 默认 false（观察期），运维追加词表走
+// enterprise.agent_input_filter_extra_rules。无设置服务或开关关闭 → nil。
+func (h *Handler) filterAgentInput(reqCtx *qaRequestContext) *agent.InjectionHit {
+	if h.systemSettings == nil {
+		return nil
+	}
+	ctx := reqCtx.ctx
+	if !h.systemSettings.GetBool(ctx,
+		"enterprise.agent_input_filter", "ENTERPRISE_AGENT_INPUT_FILTER", false) {
+		return nil
+	}
+	extra := h.systemSettings.GetStringList(ctx,
+		"enterprise.agent_input_filter_extra_rules", "ENTERPRISE_AGENT_INPUT_FILTER_EXTRA_RULES", nil)
+	return agent.DetectPromptInjection(reqCtx.query, extra)
+}
+
+// emitInputFilteredAudit 任务44/A40：拦截事件落审计——拦截率/误杀率的计数源
+// （拦截率 = 本事件数 / qa.answered 尝试数；误杀靠运维抽检）。
+func (h *Handler) emitInputFilteredAudit(reqCtx *qaRequestContext, hit *agent.InjectionHit) {
+	if h.audit == nil || reqCtx.session == nil {
+		return
+	}
+	details, err := json.Marshal(map[string]interface{}{
+		"rule_id":    hit.RuleID,
+		"matched":    hit.Matched,
+		"excerpt":    hit.Excerpt,
+		"session_id": reqCtx.sessionID,
+		"channel":    reqCtx.channel,
+	})
+	if err != nil {
+		logger.Errorf(reqCtx.ctx, "input filter audit details marshal failed: %v", err)
+		return
+	}
+	entry := &types.AuditLog{
+		TenantID:    reqCtx.session.TenantID,
+		ActorUserID: reqCtx.session.UserID,
+		Action:      types.AuditActionAgentInputFiltered,
+		// 不填 ScopeType/ScopeID：租户审计列表只显示 scope_type='' 的全局事件
+		//（与 rbac.access_denied 同口径），会话号在 details.session_id 里。
+		Outcome: types.AuditOutcomeDenied,
+		Details: types.JSON(details),
+	}
+	if err := h.audit.Log(reqCtx.ctx, entry); err != nil {
+		logger.Errorf(reqCtx.ctx, "input filter audit recording failed: %v", err)
 	}
 }
 
