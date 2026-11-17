@@ -173,6 +173,7 @@ import { computed, onMounted, ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import {
   createDepartment,
+  listDepartmentKBs,
   listDepartmentManagers,
   listDepartments,
   listPendingBorrowRequests,

@@ -70,7 +70,7 @@
     </section>
 
     <!-- 分享个人库（A58：本人分享给同事） -->
-    <section v-if="personalKbs.length" class="catalog-section">
+    <section v-if="personalKbs?.length" class="catalog-section">
       <header class="catalog-header">
         <span class="catalog-title">分享个人库</span>
         <span class="catalog-sub">个人库默认仅自己可见；可分享给本公司同事</span>
