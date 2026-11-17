@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="风帆">
+  <title>风帆 Fengfan 图形标记（透明底）</title>
+  <!--
+    风帆 · 图形标记（无底色，用于侧栏/工具栏等浅色或随主题变化的场景）
+    ══════════════════════════════════════════════════════════════
+    与 fengfan-logo.svg 的差异：去掉 <rect> 深海底色，描边用 currentColor，
+    便于父容器按主题切换（浅色主题 → 深色描边；深色主题 → 浅色描边）。
+
+    用法：
+      <img src="fengfan-mark.svg">            ← 无法继承颜色，默认深色描边
+      或内联 SVG 并设 color / currentColor     ← 推荐，可跟随主题
+
+    构成与 fengfan-logo.svg 完全一致（同一路径，勿单独修改）：
+      桅杆：M176 96 L 176 404
+      帆面：M176 150 C320 190 398 300 406 402 C330 366 248 356 176 360
+      线宽 34/512 ≈ 6.6%，全镂空
+  -->
+  <g fill="none" stroke="currentColor" stroke-width="34"
+     stroke-linejoin="round" stroke-linecap="round" color="#0B2545">
+    <path d="M176 96 L 176 404"/>
+    <path d="M176 150 C 320 190 398 300 406 402 C 330 366 248 356 176 360"/>
+  </g>
+</svg>

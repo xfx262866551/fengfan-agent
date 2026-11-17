@@ -86,6 +86,7 @@
 | 2026-11-16 | agent | 任务52（模型接入网络前置）完成：核对 `docker compose config`，`app` 服务自上游 `cbdceba` 起已含 `extra_hosts: host.docker.internal:host-gateway`，无需改 compose；修正《模型配置说明》中“app 未配”的过期表述，并注明改 compose 后需 `docker compose up -d app` 重建容器 |
 | 2026-11-18 | agent | 任务38（A33）完成：知识库列表页即总览——后端 `ListKnowledgeBases` 四类来源有界聚合回填 `access_source`/授权元数据（非持久化字段），前端卡片渲染来源角标与「剩 X 天/永久」；过期授权由 `ListActiveForUser` active 过滤自然消失；浏览器实测四类角标 + 过期消失；单测 2 用例 |
 | 2026-11-18 | agent | 任务39（A34）完成：借调审批意见 `review_comment`（PG 000156 / SQLite·MySQL 000064）+ `/mine` 视图回填（库名/有效期/审批人/意见）+ 前端批准弹窗加意见、拒绝改弹窗、列表页新增「我的申请」区；浏览器实测申请→拒绝带理由→可见→再申请→批准 7 天→剩 7 天；单测新增拒绝理由可见链路；顺带修复公司管理员兼任部门管理者时待审批队列重复出队 |
+| 2026-11-18 | agent | 任务53（A48）完成：侧栏 logo 位图换风帆内联 SVG（currentColor 主题适配，旧 invert filter 退役）+ `createChat.title` 六语言去 WeKnora + CSS 适配正方形资产；重建并同步 `web/`；浏览器实测浅/深主题可见、折叠不破版、回归四步通过；53.2 内部标识清单逐条未动 |
 
 ---
 

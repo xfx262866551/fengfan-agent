@@ -3,7 +3,15 @@
         <!-- 展开时：Logo + 搜索/折叠按钮同行 -->
         <div class="logo_row" v-if="!uiStore.sidebarCollapsed">
             <div class="logo_box" @click="router.push('/platform/knowledge-bases')" style="cursor: pointer;">
-                <img class="logo" src="@/assets/img/weknora.png" alt="">
+                <!-- 任务53/A48：旧位图 logo（含 WEKNORA 字样）换成风帆透明底图形标记。
+                     内联 SVG + currentColor 跟随主题（浅色深描边 / 深色浅描边）。 -->
+                <svg class="logo-mark" viewBox="0 0 512 512" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+                    <g fill="none" stroke="currentColor" stroke-width="34" stroke-linejoin="round"
+                        stroke-linecap="round">
+                        <path d="M176 96 L 176 404" />
+                        <path d="M176 150 C 320 190 398 300 406 402 C 330 366 248 356 176 360" />
+                    </g>
+                </svg>
                 <sup v-if="isLiteEdition" class="lite-badge">Lite</sup>
             </div>
             <div class="logo_actions">
@@ -1410,9 +1418,12 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
         min-width: 0;
         overflow: hidden;
 
-        .logo {
-            width: 108px;
-            height: auto;
+        // 任务53/A48：风帆图形标记是正方形，适配 39px 高的 logo_row。
+        // 颜色走 currentColor：浅色主题用深海底色描边，深色主题切浅灰（见文件末尾）。
+        .logo-mark {
+            height: 26px;
+            width: auto;
+            color: #0B2545;
         }
 
         .lite-badge {
@@ -2027,9 +2038,10 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
 }
 </style>
 <style lang="less">
-// Dark mode: invert dark logo to light
-html[theme-mode="dark"] .aside_box .logo_box .logo {
-    filter: invert(1) hue-rotate(180deg);
+// 任务53/A48：风帆 mark 用 currentColor 描边，深色主题直接切浅灰
+// （旧位图时代的 invert(1) filter 方案随位图资产一起退役）。
+html[theme-mode="dark"] .aside_box .logo_box .logo-mark {
+    color: #F5F6F8;
 }
 
 // Dark mode: 滚动条在深色背景下需要更亮的颜色才看得见
