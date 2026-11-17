@@ -69,6 +69,11 @@ type OrgStructureService interface {
 	// ListDepartmentManagers lists the department's owner/admin members.
 	ListDepartmentManagers(ctx context.Context, caller types.Caller, departmentID uint64) ([]*types.DepartmentManagerInfo, error)
 
+	// ListCompanyMembers lists every active employee of the company (root
+	// tenant + departments) for the manager picker. Company admin only
+	// (任务70/A61①：管理员必须能按姓名/邮箱选人，而不是手填 UUID).
+	ListCompanyMembers(ctx context.Context, caller types.Caller) ([]*types.CompanyMemberInfo, error)
+
 	// CreateJoinRequest submits a department join request. Only users
 	// without any department membership may apply (一人一部门；A51②).
 	CreateJoinRequest(ctx context.Context, caller types.Caller, departmentID uint64, reason string) (*types.DepartmentJoinRequest, error)

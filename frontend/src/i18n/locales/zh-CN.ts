@@ -6413,6 +6413,7 @@ export default {
     subtitle: '管理和组织您的知识库，支持文档型和问答型知识库',
     sharedToOrgs: '已共享给 {count} 个空间',
     uninitializedBanner: '部分知识库尚未初始化，需要先在设置中配置模型信息才能添加知识文档',
+    uninitializedBannerAdmin: '部分知识库尚未初始化。模型由公司管理员统一配置，请联系管理员配置模型后再添加知识文档。',
     features: {
       knowledgeGraph: '知识图谱',
       multimodal: '多模态',
@@ -8870,6 +8871,7 @@ export default {
     staleGeneratedQuestions: '问题基于编辑前内容生成，可按需重新生成',
     noGeneratedQuestions: '暂无辅助召回问题',
     notInitialized: '该知识库尚未完成初始化配置，请先前往设置页面配置模型信息后再上传文件',
+    notInitializedAdmin: '该知识库尚未完成初始化配置。模型由公司管理员统一配置，请联系管理员配置模型后再上传文件。',
     missingStorageEngine: '该知识库尚未选择存储引擎，请先前往设置页面配置存储引擎后再上传内容。',
     missingStorageEngineUpload: '请先配置存储引擎后再上传内容',
     goToStorageSettings: '前往配置',

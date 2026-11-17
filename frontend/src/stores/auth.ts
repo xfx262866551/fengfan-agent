@@ -46,7 +46,7 @@ export const useAuthStore = defineStore('auth', () => {
   // along with their role in each. Populated from /auth/login response.
   // v1 deployments will typically have length 1; the field is wired now
   // so PR 3 can render a tenant-switcher UI without a store migration.
-  const memberships = ref<Array<{ tenant_id: number; tenant_name?: string; role: string }>>([])
+  const memberships = ref<Array<{ tenant_id: number; tenant_name?: string; role: string; is_company_root?: boolean }>>([])
   const isLiteMode = ref(false)
   // pendingInvitationCount is the number of pending tenant invitations
   // addressed to the current user. Renders as a badge next to the
@@ -162,6 +162,20 @@ export const useAuthStore = defineStore('auth', () => {
     // Owner inside the target tenant).
     if (canAccessAllTenants.value) return 'admin'
     return ''
+  })
+
+  // isCompanyAdmin answers "is the user an owner/admin of the company root
+  // tenant?" — the capability gate for company-wide model configuration
+  // (PRD 7.2-52 / A64). Department admins are NOT company admins even
+  // though their role in the active department is admin.
+  //
+  // SECURITY: same UI-only caveat as currentTenantRole; the server
+  // re-checks the active tenant and root ownership on every model write.
+  const isCompanyAdmin = computed(() => {
+    if (isSystemAdmin.value) return true
+    return memberships.value.some(
+      (m) => m.is_company_root === true && (m.role === 'owner' || m.role === 'admin'),
+    )
   })
 
   // hasRole answers "is the current tenant role at least <min>?", used by
@@ -601,6 +615,7 @@ export const useAuthStore = defineStore('auth', () => {
     currentUserId,
     canAccessAllTenants,
     isSystemAdmin,
+    isCompanyAdmin,
     currentTenantRole,
     hasRole,
     effectiveTenantId,

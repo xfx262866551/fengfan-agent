@@ -44,6 +44,10 @@ func (s *stubTenantService) GetTenantsByIDs(context.Context, []uint64) (map[uint
 	panic("unexpected")
 }
 
+func (s *stubTenantService) GetCompanyRootTenant(context.Context) (*types.Tenant, error) {
+	panic("unexpected")
+}
+
 func (s *stubTenantService) ListTenants(context.Context) ([]*types.Tenant, error) {
 	panic("unexpected")
 }

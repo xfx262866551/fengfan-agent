@@ -524,10 +524,13 @@ func (s *userService) buildMembershipsForUser(
 			continue
 		}
 		name := ""
+		isCompanyRoot := false
 		if activeTenant != nil && m.TenantID == activeTenant.ID {
 			name = activeTenant.Name
+			isCompanyRoot = activeTenant.ParentID == nil
 		} else if t, ok := tenantByID[m.TenantID]; ok && t != nil {
 			name = t.Name
+			isCompanyRoot = t.ParentID == nil
 		}
 		// Drop memberships whose tenant row is gone (deleted tenant or
 		// stale tenant_members left over from before cascade delete).
@@ -535,9 +538,10 @@ func (s *userService) buildMembershipsForUser(
 			continue
 		}
 		out = append(out, types.Membership{
-			TenantID:   m.TenantID,
-			TenantName: name,
-			Role:       m.Role,
+			TenantID:      m.TenantID,
+			TenantName:    name,
+			Role:          m.Role,
+			IsCompanyRoot: isCompanyRoot,
 		})
 	}
 	return out
@@ -573,9 +577,10 @@ func synthFallbackMembership(user *types.User, activeTenant *types.Tenant) []typ
 		name = activeTenant.Name
 	}
 	return []types.Membership{{
-		TenantID:   user.TenantID,
-		TenantName: name,
-		Role:       types.TenantRoleViewer,
+		TenantID:      user.TenantID,
+		TenantName:    name,
+		Role:          types.TenantRoleViewer,
+		IsCompanyRoot: activeTenant != nil && activeTenant.ID == user.TenantID && activeTenant.ParentID == nil,
 	}}
 }
 

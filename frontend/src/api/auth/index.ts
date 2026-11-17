@@ -341,6 +341,8 @@ export interface MembershipInfo {
   tenant_id: number
   tenant_name?: string
   role: string
+  /** 该公司空间是根租户（parent_id IS NULL）。用于“公司管理员”能力门。 */
+  is_company_root?: boolean
 }
 
 /**

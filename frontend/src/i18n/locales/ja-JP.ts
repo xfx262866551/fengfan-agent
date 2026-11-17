@@ -1225,6 +1225,7 @@ export default {
     staleGeneratedQuestions: '編集前の内容から生成された質問です。必要に応じて再生成してください',
     noGeneratedQuestions: '検索用質問はありません',
     notInitialized: 'ナレッジベースが初期化されていません。ファイルをアップロードする前に、設定でモデルを設定してください',
+    notInitializedAdmin: 'ナレッジベースが初期化されていません。モデルは会社の管理者が設定します。管理者に連絡してからファイルをアップロードしてください。',
     missingStorageEngine: 'このナレッジベースにはストレージエンジンが選択されていません。コンテンツをアップロードする前に、設定でストレージエンジンを設定してください。',
     missingStorageEngineUpload: 'コンテンツをアップロードする前にストレージエンジンを設定してください',
     goToStorageSettings: '設定を開く',
@@ -3554,6 +3555,7 @@ export default {
     subtitle: 'ナレッジベースを管理・整理します。ドキュメント型とFAQ型のナレッジベースに対応しています',
     sharedToOrgs: '{count}件の共有スペースに共有中',
     uninitializedBanner: '一部のナレッジベースが初期化されていません。ドキュメントを追加する前に、設定でモデル情報を設定してください。',
+    uninitializedBannerAdmin: '一部のナレッジベースが初期化されていません。モデルは会社の管理者が設定します。管理者に連絡してからドキュメントを追加してください。',
     empty: {
       title: 'ナレッジベースがまだありません',
       description: '右上の「ナレッジベースを作成」をクリックして、最初のナレッジベースを追加してください。',

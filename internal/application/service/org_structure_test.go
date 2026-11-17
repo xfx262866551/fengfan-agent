@@ -44,6 +44,16 @@ func (s *orgUserStub) GetUserByID(_ context.Context, id string) (*types.User, er
 	return nil, errors.New("user not found")
 }
 
+func (s *orgUserStub) GetUsersByIDs(_ context.Context, ids []string) (map[string]*types.User, error) {
+	out := make(map[string]*types.User, len(ids))
+	for _, id := range ids {
+		if u, ok := s.users[id]; ok {
+			out[id] = u
+		}
+	}
+	return out, nil
+}
+
 // orgPersonalKBStub 记录自动建个人库的调用（任务57 批准后触发）。
 type orgPersonalKBStub struct {
 	calls []personalKBProvisionCall
@@ -83,6 +93,7 @@ func newOrgHarness(t *testing.T, enabled bool) (interfaces.OrgStructureService, 
 		{ID: "admin", Username: "管理员", Email: "admin@fengfan.local", TenantID: 1},
 		{ID: "emp", Username: "员工", Email: "emp@fengfan.local", TenantID: 2},
 		{ID: "newbie", Username: "新人", Email: "newbie@fengfan.local", TenantID: 1},
+		{ID: "outsider", Username: "外部人员", Email: "outsider@other.local", TenantID: 99},
 	} {
 		require.NoError(t, db.Create(user).Error)
 	}
@@ -98,9 +109,10 @@ func newOrgHarness(t *testing.T, enabled bool) (interfaces.OrgStructureService, 
 		&orgFlagStub{enabled: enabled},
 		kbStub,
 		&orgUserStub{users: map[string]*types.User{
-			"admin": {ID: "admin", Username: "管理员", Email: "admin@fengfan.local"},
-			"emp":   {ID: "emp", Username: "员工", Email: "emp@fengfan.local"},
-			"newbie": {ID: "newbie", Username: "新人", Email: "newbie@fengfan.local"},
+			"admin":    {ID: "admin", Username: "管理员", Email: "admin@fengfan.local"},
+			"emp":      {ID: "emp", Username: "员工", Email: "emp@fengfan.local"},
+			"newbie":   {ID: "newbie", Username: "新人", Email: "newbie@fengfan.local"},
+			"outsider": {ID: "outsider", Username: "外部人员", Email: "outsider@other.local"},
 		}},
 		auditStub,
 		db,
@@ -520,4 +532,41 @@ func TestJoinReviewAuditTrail(t *testing.T) {
 	// 批准落 join_request_approved；成员变更由 memberService 自带审计。
 	require.Contains(t, actions, types.AuditActionJoinRequestApproved)
 	require.Contains(t, actions, types.AuditActionMemberAdded)
+}
+
+// ---------- 任务70（A61）：公司员工下拉 + 外部人员拒绝 ----------
+
+func TestListCompanyMembersAndExternalManagerRejection(t *testing.T) {
+	svc, _, db := newOrgHarness(t, true)
+	ctx := context.Background()
+
+	members, err := svc.ListCompanyMembers(ctx, orgAdminCaller())
+	require.NoError(t, err)
+	require.Len(t, members, 2, "root admin + one department employee")
+	byID := map[string]*types.CompanyMemberInfo{}
+	for _, m := range members {
+		byID[m.UserID] = m
+	}
+	require.NotNil(t, byID["emp"])
+	require.Equal(t, "员工", byID["emp"].Username)
+	require.Equal(t, "emp@fengfan.local", byID["emp"].Email)
+	require.NotNil(t, byID["emp"].DepartmentID)
+	require.Equal(t, uint64(2), *byID["emp"].DepartmentID)
+	require.Equal(t, "研发部", byID["emp"].DepartmentName)
+	require.NotNil(t, byID["admin"])
+	require.Nil(t, byID["admin"].DepartmentID, "root admin has no department")
+
+	// 普通员工不能枚举公司成员（A61：数据只给管理员的下拉）。
+	_, err = svc.ListCompanyMembers(ctx, orgEmployeeCaller())
+	requireForbidden(t, err)
+
+	// 外部租户的用户不能被设为本公司部门管理者（A61③）。
+	require.NoError(t, db.Create(&types.Tenant{ID: 99, Name: "外部公司"}).Error)
+	require.NoError(t, db.Create(&types.TenantMember{
+		UserID: "outsider", TenantID: 99, Role: types.TenantRoleOwner,
+		Status: types.TenantMemberStatusActive, JoinedAt: time.Now(),
+	}).Error)
+	_, err = svc.SetDepartmentManager(ctx, orgAdminCaller(), 2, "outsider")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "不是本公司员工")
 }

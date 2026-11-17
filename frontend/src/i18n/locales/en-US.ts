@@ -1225,6 +1225,7 @@ export default {
     staleGeneratedQuestions: 'Generated from an earlier version; regenerate if needed',
     noGeneratedQuestions: 'No retrieval questions',
     notInitialized: 'Knowledge base is not initialized. Please configure models in settings before uploading files',
+    notInitializedAdmin: 'Knowledge base is not initialized. Models are configured by your company administrator; please contact them before uploading files.',
     missingStorageEngine: 'This knowledge base has no storage engine selected. Please configure a storage engine in settings before uploading content.',
     missingStorageEngineUpload: 'Please configure a storage engine before uploading content',
     goToStorageSettings: 'Go to Settings',
@@ -3554,6 +3555,7 @@ export default {
     subtitle: 'Manage and organize your knowledge bases, supporting document-based and FAQ-based knowledge bases',
     sharedToOrgs: 'Shared to {count} space(s)',
     uninitializedBanner: 'Some knowledge bases are not initialized. Configure model information in settings before adding documents.',
+    uninitializedBannerAdmin: 'Some knowledge bases are not initialized. Models are configured by your company administrator; please contact them before adding documents.',
     empty: {
       title: 'No knowledge bases yet',
       description: 'Click "Create Knowledge Base" in the top-right corner to add your first one.',

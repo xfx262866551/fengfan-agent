@@ -17,6 +17,10 @@ type TenantService interface {
 	// query. Returns a map keyed by tenant ID for O(1) lookup at the
 	// call site; missing tenants are simply absent from the map.
 	GetTenantsByIDs(ctx context.Context, ids []uint64) (map[uint64]*types.Tenant, error)
+	// GetCompanyRootTenant returns the single company root tenant
+	// (parent_id IS NULL, not soft-deleted), or (nil, nil) when none exists.
+	// 阶段 1d / PRD 7.2-52：公司级配置（模型）以根租户为归属。
+	GetCompanyRootTenant(ctx context.Context) (*types.Tenant, error)
 	// ListTenants lists all tenants
 	ListTenants(ctx context.Context) ([]*types.Tenant, error)
 	// UpdateTenant updates a tenant

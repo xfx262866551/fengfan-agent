@@ -113,6 +113,12 @@ func (h *ModelHandler) CreateModel(c *gin.Context) {
 	}
 
 	if err := h.service.CreateModel(ctx, model); err != nil {
+		// 任务72/A64②：部门租户直写模型时 service 返回 403，必须原样透传，
+		// 不能被包装成 500。
+		if appErr, ok := errors.IsAppError(err); ok {
+			c.Error(appErr)
+			return
+		}
 		logger.ErrorWithFields(ctx, err, nil)
 		c.Error(errors.NewInternalServerError(err.Error()))
 		return

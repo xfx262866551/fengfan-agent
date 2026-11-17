@@ -169,6 +169,14 @@ func (s *tenantService) GetTenantsByIDs(ctx context.Context, ids []uint64) (map[
 	return s.repo.GetTenantsByIDs(ctx, ids)
 }
 
+// GetCompanyRootTenant returns the single company root tenant (parent_id
+// IS NULL, not soft-deleted), or (nil, nil) when none exists yet. Callers
+// that need the company-wide scope (模型配置 / A64) fall back to the
+// current tenant when this returns nil.
+func (s *tenantService) GetCompanyRootTenant(ctx context.Context) (*types.Tenant, error) {
+	return s.repo.GetCompanyRootTenant(ctx)
+}
+
 // ListTenants retrieves a list of all tenants
 func (s *tenantService) ListTenants(ctx context.Context) ([]*types.Tenant, error) {
 	tenants, err := s.repo.ListTenants(ctx)
@@ -293,7 +301,7 @@ func (s *tenantService) DeleteTenant(ctx context.Context, id uint64) error {
 			return err
 		}
 	} else {
-	logger.Infof(ctx, "Deleting tenant, ID: %d, name: %s", id, tenant.Name)
+		logger.Infof(ctx, "Deleting tenant, ID: %d, name: %s", id, tenant.Name)
 	}
 
 	// 阶段 1d（A49③）：部门 = 子租户，不可删除，只能停用（A52⑤ 停用冻结）。

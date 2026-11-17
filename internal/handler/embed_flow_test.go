@@ -113,6 +113,10 @@ func (f *flowTenantSvc) GetTenantsByIDs(context.Context, []uint64) (map[uint64]*
 	return nil, nil
 }
 
+func (f *flowTenantSvc) GetCompanyRootTenant(context.Context) (*types.Tenant, error) {
+	return nil, nil
+}
+
 func (f *flowTenantSvc) UpdateTenant(context.Context, *types.Tenant) (*types.Tenant, error) {
 	return nil, nil
 }

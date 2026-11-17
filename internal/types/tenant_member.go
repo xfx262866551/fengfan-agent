@@ -123,6 +123,11 @@ type Membership struct {
 	TenantID   uint64     `json:"tenant_id"`
 	TenantName string     `json:"tenant_name"`
 	Role       TenantRole `json:"role"`
+	// IsCompanyRoot marks the company root tenant (parent_id IS NULL).
+	// Frontend uses "owner/admin of a root tenant" as the company-admin
+	// capability gate for 模型配置 (PRD 7.2-52 / A64). UI-only hint; every
+	// server-side write re-derives the role from tenant_members.
+	IsCompanyRoot bool `json:"is_company_root"`
 }
 
 // TenantMemberResponse is the API projection of a TenantMember row joined

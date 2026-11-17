@@ -29,6 +29,16 @@ export interface DepartmentKB {
   document_count: number
 }
 
+// 任务70/A61：设部门管理者时的公司员工候选项。
+export interface CompanyMember {
+  user_id: string
+  username?: string
+  email?: string
+  department_id?: number
+  department_name?: string
+  role?: string
+}
+
 export interface DepartmentJoinRequest {
   id: string
   user_id: string
@@ -91,6 +101,9 @@ export const unsetDepartmentManager = (id: number, userId: string): Promise<any>
   del(`/api/v1/tenants/departments/${id}/managers/${userId}`)
 
 export const listDepartmentKBs = (): Promise<any> => get('/api/v1/tenants/departments/kbs')
+
+// 任务70/A61：公司员工列表（设部门管理者下拉用；仅公司管理者可读）。
+export const listCompanyMembers = (): Promise<any> => get('/api/v1/tenants/company-members')
 
 // ---- 加入申请（A51） ----
 

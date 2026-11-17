@@ -6412,6 +6412,7 @@ export default {
     subtitle: '지식베이스를 관리하고 구성합니다. 문서형과 Q&A형 지식베이스를 지원합니다',
     sharedToOrgs: '{count} 스페이스에 공유됨',
     uninitializedBanner: '일부 지식베이스가 아직 초기화되지 않았습니다. 지식 문서를 추가하려면 먼저 설정에서 모델 정보를 구성해야 합니다',
+    uninitializedBannerAdmin: '일부 지식베이스가 아직 초기화되지 않았습니다. 모델은 회사 관리자가 구성합니다. 관리자에게 문의한 후 지식 문서를 추가하세요.',
     features: {
       knowledgeGraph: '지식 그래프 활성화됨',
       multimodal: '멀티모달 활성화됨',
@@ -8869,6 +8870,7 @@ export default {
     staleGeneratedQuestions: '이전 콘텐츠를 기준으로 생성된 질문입니다. 필요하면 다시 생성하세요',
     noGeneratedQuestions: '검색 보조 질문 없음',
     notInitialized: '이 지식베이스는 아직 초기화되지 않았습니다. 설정 페이지에서 모델 정보를 먼저 구성한 후 파일을 업로드하세요',
+    notInitializedAdmin: '이 지식베이스는 아직 초기화되지 않았습니다. 모델은 회사 관리자가 구성합니다. 관리자에게 문의한 후 파일을 업로드하세요.',
     missingStorageEngine: '이 지식베이스에 스토리지 엔진이 선택되지 않았습니다. 콘텐츠를 업로드하기 전에 설정 페이지에서 스토리지 엔진을 구성하세요.',
     missingStorageEngineUpload: '콘텐츠를 업로드하기 전에 스토리지 엔진을 구성하세요',
     goToStorageSettings: '설정으로 이동',

@@ -138,8 +138,16 @@
         </div>
         <div v-else class="org-empty">该部门还没有管理者。</div>
         <div class="manager-add">
-          <t-input v-model="managerUserId" placeholder="输入员工用户 ID" />
-          <t-button theme="primary" size="small" @click="addManager">设为此部门管理者</t-button>
+          <t-select
+            v-model="managerUserId"
+            :options="managerOptions"
+            :loading="companyMembersLoading"
+            filterable
+            clearable
+            placeholder="搜索姓名或邮箱选择员工"
+            class="manager-picker"
+          />
+          <t-button theme="primary" size="small" :loading="addingManager" @click="addManager">设为此部门管理者</t-button>
         </div>
       </div>
     </t-dialog>
@@ -173,6 +181,7 @@ import { computed, onMounted, ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import {
   createDepartment,
+  listCompanyMembers,
   listDepartmentKBs,
   listDepartmentManagers,
   listDepartments,
@@ -184,6 +193,7 @@ import {
   setDepartmentStatus,
   unsetDepartmentManager,
   type BorrowRequest,
+  type CompanyMember,
   type Department,
   type DepartmentJoinRequest,
   type DepartmentManager,
@@ -204,6 +214,9 @@ const activeDepartmentId = ref<number | null>(null)
 const activeDepartmentName = ref('')
 const managers = ref<DepartmentManager[]>([])
 const managerUserId = ref('')
+const companyMembers = ref<CompanyMember[]>([])
+const companyMembersLoading = ref(false)
+const addingManager = ref(false)
 
 const borrowReviewVisible = ref(false)
 const borrowReviewRow = ref<BorrowRequest | null>(null)
@@ -234,6 +247,17 @@ const borrowRequestColumns = [
 
 const departmentName = (id: number) =>
   departments.value.find((d) => d.id === id)?.name || `#${id}`
+
+// 任务70/A61：管理者候选来自公司员工列表（姓名/邮箱/所属部门），
+// 不再要求管理员手填 UUID。
+const managerOptions = computed(() =>
+  companyMembers.value.map((m) => {
+    const name = m.username || m.email || m.user_id
+    const email = m.username && m.email ? `（${m.email}）` : ''
+    const dept = m.department_name ? ` · ${m.department_name}` : ''
+    return { value: m.user_id, label: `${name}${email}${dept}` }
+  }),
+)
 
 const kbName = (id: string) => departmentKBMap.value[id] || id
 
@@ -300,7 +324,20 @@ async function openManagers(row: Department) {
   activeDepartmentName.value = row.name
   managerUserId.value = ''
   managersVisible.value = true
-  await loadManagers()
+  await Promise.all([loadManagers(), loadCompanyMembers()])
+}
+
+async function loadCompanyMembers() {
+  if (companyMembers.value.length > 0) return
+  companyMembersLoading.value = true
+  try {
+    const resp = await listCompanyMembers()
+    companyMembers.value = resp?.data?.members || resp?.members || []
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || '加载公司员工列表失败')
+  } finally {
+    companyMembersLoading.value = false
+  }
 }
 
 async function loadManagers() {
@@ -316,9 +353,10 @@ async function loadManagers() {
 async function addManager() {
   const userId = managerUserId.value.trim()
   if (!activeDepartmentId.value || !userId) {
-    MessagePlugin.warning('请输入用户 ID')
+    MessagePlugin.warning('请选择员工')
     return
   }
+  addingManager.value = true
   try {
     await setDepartmentManager(activeDepartmentId.value, userId)
     MessagePlugin.success('已设为部门管理者（立即生效）')
@@ -326,6 +364,8 @@ async function addManager() {
     await loadManagers()
   } catch (err: any) {
     MessagePlugin.error(err?.message || '设置管理者失败')
+  } finally {
+    addingManager.value = false
   }
 }
 
@@ -458,5 +498,10 @@ onMounted(refreshAll)
 .manager-add {
   display: flex;
   gap: 8px;
+}
+
+.manager-picker {
+  flex: 1;
+  min-width: 0;
 }
 </style>

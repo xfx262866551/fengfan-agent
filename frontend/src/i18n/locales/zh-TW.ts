@@ -6413,6 +6413,7 @@ export default {
     subtitle: '管理和組織您的知識庫，支持文件型和問答型知識庫',
     sharedToOrgs: '已共享給 {count} 個空間',
     uninitializedBanner: '部分知識庫尚未初始化，需要先在設定中設定模型資訊才能新增知識文件',
+    uninitializedBannerAdmin: '部分知識庫尚未初始化。模型由公司管理員統一設定，請聯絡管理員設定模型後再新增知識文件。',
     features: {
       knowledgeGraph: '知識圖譜',
       multimodal: '多模態',
@@ -8870,6 +8871,7 @@ export default {
     staleGeneratedQuestions: '問題基於編輯前內容生成，可按需重新生成',
     noGeneratedQuestions: '暫無輔助召回問題',
     notInitialized: '該知識庫尚未完成初始化設定，請先前往設定頁面設定模型資訊後再上傳檔案',
+    notInitializedAdmin: '該知識庫尚未完成初始化設定。模型由公司管理員統一設定，請聯絡管理員設定模型後再上傳檔案。',
     missingStorageEngine: '該知識庫尚未選擇存儲引擎，請先前往設定頁面設定存儲引擎後再上傳內容。',
     missingStorageEngineUpload: '請先設定存儲引擎後再上傳內容',
     goToStorageSettings: '前往設定',

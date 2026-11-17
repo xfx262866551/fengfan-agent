@@ -57,3 +57,15 @@ export const SYSTEM_ADMIN_SETTINGS_SECTIONS = new Set([
   'platform-api-keys',
   'system-audit-log',
 ])
+
+/**
+ * 公司级模型配置：PRD 7.2-52 / A64 —— 只有公司管理员（公司根租户的
+ * owner/admin）能看模型相关入口；部门管理员与普通员工看不到。
+ * 后端模型写接口会再次校验当前租户是否为根租户。
+ */
+export const COMPANY_ADMIN_SETTINGS_SECTIONS = new Set([
+  'models',
+  'ollama',
+  'weknoracloud',
+  'defaults',
+])

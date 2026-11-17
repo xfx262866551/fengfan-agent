@@ -256,6 +256,26 @@ func (h *OrgStructureHandler) ListDepartmentManagers(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"managers": managers})
 }
 
+// ListCompanyMembers godoc
+// @Summary      公司员工列表（设部门管理者用）
+// @Description  返回公司根租户与全部部门内的 active 员工（去重，含姓名/邮箱/所属部门），仅公司管理者可读。
+// @Tags         组织架构
+// @Produce      json
+// @Success      200  {object}  map[string]interface{}
+// @Failure      403  {object}  map[string]string
+// @Security     Bearer
+// @Router       /tenants/company-members [get]
+func (h *OrgStructureHandler) ListCompanyMembers(c *gin.Context) {
+	ctx := c.Request.Context()
+	members, err := h.orgService.ListCompanyMembers(ctx, orgCaller(c))
+	if err != nil {
+		logger.ErrorWithFields(ctx, err, nil)
+		c.Error(err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"members": members})
+}
+
 // CreateJoinRequest godoc
 // @Summary      提交加入部门申请
 // @Description  无部门用户选择部门并提交申请（理由可选），状态为待审批。

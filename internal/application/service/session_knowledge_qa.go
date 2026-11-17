@@ -327,7 +327,7 @@ func (s *sessionService) selectChatModelID(
 	if model := types.PickChatModel(models, ""); model != nil {
 		return model.ID, tenantID, nil
 	}
-	return "", 0, fmt.Errorf("no chat model ID available: no accessible knowledge base model or available models")
+	return "", 0, fmt.Errorf("no chat model ID available: 尚未配置可用的对话模型，请联系管理员配置模型")
 }
 
 // resolveKnowledgeBasesFromAgent resolves knowledge base IDs based on agent's KBSelectionMode.

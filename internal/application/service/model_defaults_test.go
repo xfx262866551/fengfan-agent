@@ -38,6 +38,10 @@ func (s *defaultsTenantService) GetTenantByID(_ context.Context, id uint64) (*ty
 	return s.tenant, nil
 }
 
+func (s *defaultsTenantService) GetCompanyRootTenant(context.Context) (*types.Tenant, error) {
+	return nil, nil
+}
+
 func TestListModelsResolvesBackgroundDefaultsByTenantID(t *testing.T) {
 	repo := &defaultsModelRepository{models: []*types.Model{
 		{ID: "chat", Type: types.ModelTypeKnowledgeQA, Status: types.ModelStatusActive, IsDefault: true},

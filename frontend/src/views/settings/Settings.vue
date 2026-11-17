@@ -258,6 +258,7 @@ import {
   INTEGRATION_TAB_MIN_ROLE,
 } from '@/config/integrations'
 import {
+  COMPANY_ADMIN_SETTINGS_SECTIONS,
   SETTINGS_SECTION_MIN_ROLE,
   SYSTEM_ADMIN_SETTINGS_SECTIONS,
 } from '@/config/settingsAccess'
@@ -359,6 +360,10 @@ const canSeeSection = (key: string): boolean => {
   }
   if (SYSTEM_ADMIN_SECTIONS.has(key)) {
     return authStore.isSystemAdmin
+  }
+  // 模型/默认模型是公司级配置（PRD 7.2-52/A64）：部门管理员与员工看不到。
+  if (COMPANY_ADMIN_SETTINGS_SECTIONS.has(key)) {
+    return authStore.isCompanyAdmin
   }
   const min = SETTINGS_SECTION_MIN_ROLE[key] ?? 'viewer'
   // canAccessAllTenants（superuser）和路由层一样必须 bypass，否则 cross-tenant

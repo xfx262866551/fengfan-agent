@@ -96,6 +96,8 @@ func RegisterTenantRoutes(
 		// 开关 enterprise.org_structure（默认 false）关闭时所有端点 403。
 		if orgHandler != nil {
 			tenantRoutes.GET("/departments", g.Viewer(), orgHandler.ListDepartments)
+			// 任务70/A61：设部门管理者时选人（公司管理者可读）。
+			tenantRoutes.GET("/company-members", g.Viewer(), orgHandler.ListCompanyMembers)
 			// 任务62/A55：部门库目录全公司可见（仅元数据；内容仍走权限门）。
 			tenantRoutes.GET("/departments/kbs", g.Viewer(), orgHandler.ListDepartmentKBs)
 			tenantRoutes.POST("/departments", g.Viewer(), orgHandler.CreateDepartment)

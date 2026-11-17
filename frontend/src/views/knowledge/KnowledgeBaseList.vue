@@ -43,7 +43,11 @@
         <!-- 未初始化知识库提示 -->
         <div v-if="hasUninitializedKbs" class="warning-banner">
           <t-icon name="info-circle" size="16px" />
-          <span>{{ $t('knowledgeList.uninitializedBanner') }}</span>
+          <span>{{
+            authStore.isCompanyAdmin
+              ? $t('knowledgeList.uninitializedBanner')
+              : $t('knowledgeList.uninitializedBannerAdmin')
+          }}</span>
         </div>
 
         <!-- 骨架屏占位 -->

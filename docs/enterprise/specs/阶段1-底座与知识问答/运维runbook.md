@@ -85,6 +85,73 @@
 - **成本计量**：llm_usage 表（A9），按部门聚合可查
 - **健康检查**：GET /api/v1/health
 
+## 本机 Windows 服务进程管理（阶段 1d / 任务71，A63）
+
+### 2026-11-17 16:29 进程消失的结论
+
+- 旧进程 PID 32928 于 13:04 由 `powershell Start-Process` 从一次临时工具会话
+  启动，此前没有服务包装器或任务计划程序托管。
+- 应用日志最后一条是 16:27:05 的正常请求，之后无 panic/fatal/ERROR；
+  stderr 只有启动信息和 asynq 的固定提示（“Send signal TERM or INT to
+  terminate the process”是 asynq 的启动说明，不是实际收到信号）。
+- Windows Application / System 日志在 16:20–16:45 无应用崩溃、WER、
+  Defender 查杀、关机/重启事件；进程创建/退出审计（4688/4689）未开启。
+- **判定**：不是应用崩溃，而是外部终止（TerminateProcess / 父作业对象
+  清理）。`Start-Process` 和 `nohup` 都不会让子进程脱离 Windows Job Object；
+  启动它的工具会话/作业被回收时，服务进程会一起消失且来不及写日志。
+- **修复**：启动必须显式加载 `.env`；日志改用 `>>` 追加，保留崩溃现场；
+  长期运行必须由任务计划程序（或 Windows 服务）托管，不能从临时终端启动。
+
+### 启动（每次重启必须显式加载 .env）
+
+```bash
+cd /e/My_Agent/weknora-agent/weknora-dev
+set -a && . ./.env && set +a
+SERVER_PORT=18080 GIN_MODE=release \
+  WEKNORA_WEB_DIR="$PWD/web" \
+  nohup /e/tmp/fengfan-server.exe >> /e/tmp/fengfan-server.log 2>&1 &
+curl -fsS http://127.0.0.1:18080/health
+```
+
+或使用仓库脚本（内部同样执行 `set -a; . ./.env; set +a`，应用日志追加到
+`fengfan-server.log`，启动/健康标记写入 `fengfan-server.supervisor.log`）：
+
+```bash
+bash scripts/start-server.sh
+```
+
+**不加载 `.env` 的后果**：`DB_DRIVER` 等为空，启动直接报
+`unsupported database driver`（2026-11-17 16:37 实际发生过一次）。
+
+### 长期存活（推荐）
+
+把启动脚本交给任务计划程序，避免进程挂在临时终端/工具作业下：
+
+```powershell
+schtasks /Create /TN "FengfanServer" /SC ONLOGON /RL HIGHEST /F `
+  /TR "\"C:\Program Files\Git\bin\bash.exe\" -lc \"cd /e/My_Agent/weknora-agent/weknora-dev && bash scripts/start-server.sh\""
+```
+
+（需要管理员权限；若服务器无人登录，改用 Windows 服务包装器或
+`/SC ONSTART /RU SYSTEM`，并确认 Docker 的 PostgreSQL/Redis 已先就绪。）
+
+### 停止与存活检查
+
+```bash
+PID=$(netstat -ano | grep ':18080' | grep LISTEN | awk '{print $5}' | head -1)
+[ -n "$PID" ] && taskkill //PID "$PID" //F
+curl -fsS http://127.0.0.1:18080/health
+curl -fsS http://127.0.0.1:18080/api/v1/system/info   # 看 uptime_seconds
+```
+
+A63③ 要求重启后 `/health` 持续可用 ≥30 分钟；`uptime_seconds ≥ 1800`
+即可作为客观证据。异常退出先看：
+
+```bash
+tail -n 200 /e/tmp/fengfan-server.log
+grep -nE 'panic|fatal|signal|ERROR' /e/tmp/fengfan-server.log | tail -30
+```
+
 ## 常见问题排查
 
 | 症状 | 可能原因 | 排查步骤 |

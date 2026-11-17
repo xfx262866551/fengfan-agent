@@ -47,6 +47,18 @@ type DepartmentManagerInfo struct {
 	DepartmentID uint64 `json:"department_id"`
 }
 
+// CompanyMemberInfo 公司员工选择项（任务70/A61）：设部门管理者时下拉用。
+// 来源是公司根租户 + 全部部门租户的 active membership，按 user 去重；
+// DepartmentID 为空表示该员工目前只在公司根租户（通常是公司管理员）。
+type CompanyMemberInfo struct {
+	UserID         string  `json:"user_id"`
+	Username       string  `json:"username,omitempty"`
+	Email          string  `json:"email,omitempty"`
+	DepartmentID   *uint64 `json:"department_id,omitempty"`
+	DepartmentName string  `json:"department_name,omitempty"`
+	Role           string  `json:"role,omitempty"`
+}
+
 // DepartmentKBEntry 部门库目录条目（阶段 1d 任务62/A55）。
 // 只含名称/所属部门/文档数等元数据，不含任何文档内容或切片；
 // 详情与检索仍走权限门（A55③：未获授权拿库 ID 调内容 API → 403）。
@@ -118,9 +130,9 @@ func (KBBorrowGrant) TableName() string {
 
 // 授权来源与状态常量（与迁移 000154 的 CHECK 约束同源）。
 const (
-	KBGrantKindBorrow  = "borrow"
-	KBGrantKindShare   = "share"
-	KBGrantKindAssign  = "assign"
+	KBGrantKindBorrow    = "borrow"
+	KBGrantKindShare     = "share"
+	KBGrantKindAssign    = "assign"
 	KBGrantStatusActive  = "active"
 	KBGrantStatusRevoked = "revoked"
 	KBGrantStatusExpired = "expired"

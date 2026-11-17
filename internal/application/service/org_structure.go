@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -411,6 +412,15 @@ func (s *orgStructureService) SetDepartmentManager(
 			return nil, werrors.NewValidationError("用户不存在")
 		}
 	}
+	// 任务70/A61③：只能从公司员工中选。部门管理者与员工都不是候选，
+	// 否则管理员可以把权限授给任意一个外部租户的 UUID。
+	isEmployee, err := s.isCompanyEmployee(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if !isEmployee {
+		return nil, werrors.NewValidationError("该用户不是本公司员工")
+	}
 	if _, err := s.GetDepartmentByID(ctx, departmentID); err != nil {
 		return nil, err
 	}
@@ -513,6 +523,139 @@ func (s *orgStructureService) ListDepartmentManagers(
 		}
 	}
 	return managers, nil
+}
+
+// isCompanyEmployee reports whether the user belongs to this company.
+// A user with a membership in the company root or one of its departments is
+// an employee; a newly registered user with no membership at all is also
+// accepted (department-less employees must be assignable before they join a
+// department). Only users whose active memberships all point at an unrelated
+// tenant are rejected (A61③).
+func (s *orgStructureService) isCompanyEmployee(ctx context.Context, userID string) (bool, error) {
+	root, err := s.EnsureCompanyRoot(ctx, "")
+	if err != nil {
+		return false, err
+	}
+	memberships, err := s.memberSvc.ListByUser(ctx, userID)
+	if err != nil {
+		return false, err
+	}
+	activeCount := 0
+	for _, m := range memberships {
+		if m == nil || m.Status != types.TenantMemberStatusActive {
+			continue
+		}
+		activeCount++
+		if m.TenantID == root.ID {
+			return true, nil
+		}
+		tenant, err := s.tenantRepo.GetTenantByID(ctx, m.TenantID)
+		if err != nil || tenant == nil {
+			continue
+		}
+		if tenant.ParentID != nil && *tenant.ParentID == root.ID {
+			return true, nil
+		}
+	}
+	// No active membership → registered but not yet in a department; that
+	// person is still part of this single-company deployment.
+	return activeCount == 0, nil
+}
+
+// ListCompanyMembers returns every active employee of the company for the
+// department-manager picker (任务70/A61①). Rows are deduplicated by user;
+// when a user belongs to a department, that department is shown instead of
+// the company-root placeholder. Company admin only.
+func (s *orgStructureService) ListCompanyMembers(
+	ctx context.Context, caller types.Caller,
+) ([]*types.CompanyMemberInfo, error) {
+	if err := s.requireOrgStructure(ctx); err != nil {
+		return nil, err
+	}
+	if err := s.requireCompanyAdmin(ctx, caller); err != nil {
+		return nil, err
+	}
+	root, err := s.EnsureCompanyRoot(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	departments, err := s.tenantRepo.ListChildTenants(ctx, root.ID)
+	if err != nil {
+		return nil, err
+	}
+
+	type tenantMembers struct {
+		tenant *types.Tenant
+		isRoot bool
+		rows   []*types.TenantMember
+	}
+	sources := make([]tenantMembers, 0, len(departments)+1)
+	// Departments first so a department membership wins over the root
+	// placeholder when the same user appears in both.
+	for _, dept := range departments {
+		rows, err := s.memberSvc.ListByTenant(ctx, dept.ID)
+		if err != nil {
+			return nil, err
+		}
+		sources = append(sources, tenantMembers{tenant: dept, rows: rows})
+	}
+	rootRows, err := s.memberSvc.ListByTenant(ctx, root.ID)
+	if err != nil {
+		return nil, err
+	}
+	sources = append(sources, tenantMembers{tenant: root, isRoot: true, rows: rootRows})
+
+	seen := make(map[string]bool)
+	ids := make([]string, 0)
+	raw := make([]*types.CompanyMemberInfo, 0)
+	for _, src := range sources {
+		for _, m := range src.rows {
+			if m == nil || m.Status != types.TenantMemberStatusActive || m.UserID == "" {
+				continue
+			}
+			if seen[m.UserID] {
+				continue
+			}
+			seen[m.UserID] = true
+			info := &types.CompanyMemberInfo{
+				UserID: m.UserID,
+				Role:   string(m.Role),
+			}
+			if !src.isRoot {
+				deptID := src.tenant.ID
+				info.DepartmentID = &deptID
+				info.DepartmentName = src.tenant.Name
+			} else {
+				info.DepartmentName = root.Name
+			}
+			raw = append(raw, info)
+			ids = append(ids, m.UserID)
+		}
+	}
+
+	usersByID := map[string]*types.User{}
+	if s.userService != nil && len(ids) > 0 {
+		if batch, err := s.userService.GetUsersByIDs(ctx, ids); err == nil {
+			usersByID = batch
+		} else {
+			logger.Warnf(ctx, "ListCompanyMembers batch user lookup failed: %v", err)
+		}
+	}
+	for _, info := range raw {
+		if user, ok := usersByID[info.UserID]; ok && user != nil {
+			info.Username = user.Username
+			info.Email = user.Email
+		}
+	}
+	sort.SliceStable(raw, func(i, j int) bool {
+		left := strings.ToLower(raw[i].Username + "\x00" + raw[i].Email)
+		right := strings.ToLower(raw[j].Username + "\x00" + raw[j].Email)
+		if left == right {
+			return raw[i].UserID < raw[j].UserID
+		}
+		return left < right
+	})
+	return raw, nil
 }
 
 // managerInfo enriches a membership row with display fields, best-effort:

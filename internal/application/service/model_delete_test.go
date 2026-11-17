@@ -331,6 +331,10 @@ func (s *stubTenantServiceForModelDelete) GetTenantsByIDs(context.Context, []uin
 	return nil, nil
 }
 
+func (s *stubTenantServiceForModelDelete) GetCompanyRootTenant(context.Context) (*types.Tenant, error) {
+	return s.tenant, nil
+}
+
 func (s *stubTenantServiceForModelDelete) ListTenants(context.Context) ([]*types.Tenant, error) {
 	return nil, nil
 }

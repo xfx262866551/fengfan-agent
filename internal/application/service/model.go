@@ -53,6 +53,64 @@ func NewModelService(repo interfaces.ModelRepository,
 	}
 }
 
+// modelScopeTenantID returns the tenant that owns company-wide model rows
+// (PRD 7.2-52 / design D11): the company root tenant. Falls back to the
+// active tenant when no root exists yet (single-tenant/legacy deployments).
+func (s *modelService) modelScopeTenantID(ctx context.Context) uint64 {
+	tenantID := types.MustTenantIDFromContext(ctx)
+	if s.tenantService != nil {
+		if root, err := s.tenantService.GetCompanyRootTenant(ctx); err == nil && root != nil {
+			return root.ID
+		}
+	}
+	return tenantID
+}
+
+// requireCompanyModelWrite ensures model configuration is only mutated from
+// the company root tenant (or by a platform system administrator). A
+// department/ordinary tenant gets a 403 instead of silently writing a
+// tenant-scoped model row that nobody else can see (A64②).
+func (s *modelService) requireCompanyModelWrite(ctx context.Context) (uint64, error) {
+	current := types.MustTenantIDFromContext(ctx)
+	if s.tenantService == nil {
+		return current, nil
+	}
+	root, err := s.tenantService.GetCompanyRootTenant(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if root == nil {
+		return current, nil
+	}
+	if current == root.ID || types.IsSystemAdminFromContext(ctx) {
+		return root.ID, nil
+	}
+	return 0, apperrors.NewForbiddenError("仅公司管理员可配置模型；请联系管理员")
+}
+
+// companyTenantIDs returns the company root plus all of its departments.
+// Used by the model-deletion usage check so a model referenced by a
+// department KB/agent is not deleted just because the root tenant has no
+// direct references.
+func (s *modelService) companyTenantIDs(ctx context.Context, rootID uint64) []uint64 {
+	ids := []uint64{rootID}
+	if s.tenantService == nil || rootID == 0 {
+		return ids
+	}
+	tenants, err := s.tenantService.ListTenants(ctx)
+	if err != nil {
+		logger.Warnf(ctx, "list tenants for model usage check failed: %v", err)
+		return ids
+	}
+	for _, t := range tenants {
+		if t == nil || t.ID == rootID || t.ParentID == nil || *t.ParentID != rootID {
+			continue
+		}
+		ids = append(ids, t.ID)
+	}
+	return ids
+}
+
 // decryptAppSecret 解密 AppSecret（如果为空或 cryptoSvc 为空则原样返回）
 func (s *modelService) decryptAppSecret(encrypted string) string {
 	if encrypted == "" {
@@ -99,6 +157,12 @@ func (s *modelService) resolveWeKnoraCloudCredentials(ctx context.Context, param
 // For local models, it initiates an asynchronous download process
 // Remote models are immediately set to active status
 func (s *modelService) CreateModel(ctx context.Context, model *types.Model) error {
+	// PRD 7.2-52 / A64：模型是公司级配置，只允许公司管理员在根租户写。
+	tenantID, err := s.requireCompanyModelWrite(ctx)
+	if err != nil {
+		return err
+	}
+	model.TenantID = tenantID
 	logger.Infof(ctx, "Creating model: %s, type: %s, source: %s", model.Name, model.Type, model.Source)
 
 	// Handle remote models (e.g., OpenAI, Azure)
@@ -125,7 +189,7 @@ func (s *modelService) CreateModel(ctx context.Context, model *types.Model) erro
 	model.Status = types.ModelStatusDownloading
 
 	logger.Info(ctx, "Saving local model to repository")
-	err := s.repo.Create(ctx, model)
+	err = s.repo.Create(ctx, model)
 	if err != nil {
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{
 			"model_name": model.Name,
@@ -158,7 +222,10 @@ func (s *modelService) CopyModel(ctx context.Context, sourceID, displayName stri
 		return nil, apperrors.NewBadRequestError("display name is too long")
 	}
 
-	tenantID := types.MustTenantIDFromContext(ctx)
+	tenantID, err := s.requireCompanyModelWrite(ctx)
+	if err != nil {
+		return nil, err
+	}
 	source, err := s.repo.GetByID(ctx, tenantID, sourceID)
 	if err != nil {
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{
@@ -255,9 +322,9 @@ func (s *modelService) GetModelByID(ctx context.Context, id string) (*types.Mode
 		return nil, errors.New("model ID cannot be empty")
 	}
 
-	tenantID := types.MustTenantIDFromContext(ctx)
+	tenantID := s.modelScopeTenantID(ctx)
 
-	// Fetch model from repository
+	// Fetch model from repository (company root OR builtin).
 	model, err := s.repo.GetByID(ctx, tenantID, id)
 	if err != nil {
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{
@@ -298,20 +365,22 @@ func (s *modelService) GetModelByID(ctx context.Context, id string) (*types.Mode
 func (s *modelService) ListModels(ctx context.Context) ([]*types.Model, error) {
 	logger.Info(ctx, "Start listing models")
 
-	tenantID := types.MustTenantIDFromContext(ctx)
-	logger.Infof(ctx, "Listing models for tenant ID: %d", tenantID)
+	// PRD 7.2-52 / A64⑤：模型记录归公司根租户，部门/个人租户共用。
+	modelTenantID := s.modelScopeTenantID(ctx)
+	// 默认模型标记仍按当前空间解析（默认配置是空间级偏好）。
+	currentTenantID := types.MustTenantIDFromContext(ctx)
+	logger.Infof(ctx, "Listing models for company tenant ID: %d (active tenant %d)", modelTenantID, currentTenantID)
 
-	// List models from repository with no additional filters
-	models, err := s.repo.List(ctx, tenantID, "", "")
+	models, err := s.repo.List(ctx, modelTenantID, "", "")
 	if err != nil {
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{
-			"tenant_id": tenantID,
+			"tenant_id": modelTenantID,
 		})
 		return nil, err
 	}
 	// GetModelByID is left alone: its result is written back by UpdateModel,
 	// and this overlay must never be persisted.
-	if settings := s.workspaceDefaultSettings(ctx, tenantID); settings != nil {
+	if settings := s.workspaceDefaultSettings(ctx, currentTenantID); settings != nil {
 		settings.ApplyModelDefaults(models)
 	}
 
@@ -342,7 +411,10 @@ func (s *modelService) UpdateModel(ctx context.Context, model *types.Model) erro
 
 	// Built-in models are platform-wide. Tenant administrators may view them,
 	// but only a system administrator may change their shared configuration.
-	tenantID := types.MustTenantIDFromContext(ctx)
+	tenantID, err := s.requireCompanyModelWrite(ctx)
+	if err != nil {
+		return err
+	}
 	existingModel, err := s.repo.GetByID(ctx, tenantID, model.ID)
 	if err != nil {
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{
@@ -360,6 +432,9 @@ func (s *modelService) UpdateModel(ctx context.Context, model *types.Model) erro
 		model.TenantID = existingModel.TenantID
 		model.IsBuiltin = true
 		model.ManagedBy = ""
+	} else {
+		// 非内置模型一律写回公司根租户，避免部门上下文写入部门行。
+		model.TenantID = tenantID
 	}
 
 	// Update model in repository
@@ -384,7 +459,10 @@ func (s *modelService) UpdateModel(ctx context.Context, model *types.Model) erro
 func (s *modelService) UpdateModelCredentials(
 	ctx context.Context, id string, apiKey, appSecret *string,
 ) (*types.Model, error) {
-	tenantID := types.MustTenantIDFromContext(ctx)
+	tenantID, err := s.requireCompanyModelWrite(ctx)
+	if err != nil {
+		return nil, err
+	}
 	existing, err := s.repo.GetByID(ctx, tenantID, id)
 	if err != nil {
 		return nil, err
@@ -422,7 +500,10 @@ func (s *modelService) UpdateModelCredentials(
 
 // ClearModelCredential removes a single credential field. Idempotent.
 func (s *modelService) ClearModelCredential(ctx context.Context, id, field string) error {
-	tenantID := types.MustTenantIDFromContext(ctx)
+	tenantID, err := s.requireCompanyModelWrite(ctx)
+	if err != nil {
+		return err
+	}
 	existing, err := s.repo.GetByID(ctx, tenantID, id)
 	if err != nil {
 		return err
@@ -468,7 +549,10 @@ func (s *modelService) DeleteModel(ctx context.Context, id string) error {
 	logger.Info(ctx, "Start deleting model")
 	logger.Infof(ctx, "Deleting model ID: %s", id)
 
-	tenantID := types.MustTenantIDFromContext(ctx)
+	tenantID, err := s.requireCompanyModelWrite(ctx)
+	if err != nil {
+		return err
+	}
 	logger.Infof(ctx, "Tenant ID: %d", tenantID)
 
 	// Check if the model is builtin - builtin models cannot be deleted
@@ -534,60 +618,70 @@ func (s *modelService) getModelUsageDetails(
 		LongTermMemory: types.ModelUsageMemory{Bindings: make([]types.ModelUsageBinding, 0)},
 	}
 
-	kbCount, err := s.kbRepo.CountByModelID(ctx, tenantID, modelID)
-	if err != nil {
-		return details, err
-	}
-	details.KnowledgeBaseTotal = kbCount
-	if kbCount > 0 {
-		details.KnowledgeBases, err = s.kbRepo.ListModelUsages(ctx, tenantID, modelID)
+	// 公司级模型可能被根租户或任一部门的库/智能体引用。删除前必须把
+	// 整个公司范围内的引用都算上，否则删掉一个仍被部门库使用的模型
+	// 会让这些库在检索/问答时直接失败（A64⑤ 的删除侧安全网）。
+	tenantIDs := s.companyTenantIDs(ctx, tenantID)
+	memoryBindings := make(map[types.ModelUsageBinding]bool)
+	for _, scopeTenantID := range tenantIDs {
+		kbCount, err := s.kbRepo.CountByModelID(ctx, scopeTenantID, modelID)
 		if err != nil {
 			return details, err
 		}
-		if details.KnowledgeBases == nil {
-			details.KnowledgeBases = make([]types.ModelUsageResource, 0)
+		details.KnowledgeBaseTotal += kbCount
+		if kbCount > 0 && len(details.KnowledgeBases) < types.ModelUsageListLimit {
+			kbUsages, err := s.kbRepo.ListModelUsages(ctx, scopeTenantID, modelID)
+			if err != nil {
+				return details, err
+			}
+			remaining := types.ModelUsageListLimit - len(details.KnowledgeBases)
+			if len(kbUsages) > remaining {
+				kbUsages = kbUsages[:remaining]
+			}
+			details.KnowledgeBases = append(details.KnowledgeBases, kbUsages...)
 		}
-	}
 
-	agentCount, err := s.agentRepo.CountByModelID(ctx, tenantID, modelID)
-	if err != nil {
-		return details, err
-	}
-	details.AgentTotal = agentCount
-	if agentCount > 0 {
-		details.Agents, err = s.agentRepo.ListModelUsages(ctx, tenantID, modelID)
+		agentCount, err := s.agentRepo.CountByModelID(ctx, scopeTenantID, modelID)
 		if err != nil {
 			return details, err
 		}
-		if details.Agents == nil {
-			details.Agents = make([]types.ModelUsageResource, 0)
+		details.AgentTotal += agentCount
+		if agentCount > 0 && len(details.Agents) < types.ModelUsageListLimit {
+			agentUsages, err := s.agentRepo.ListModelUsages(ctx, scopeTenantID, modelID)
+			if err != nil {
+				return details, err
+			}
+			remaining := types.ModelUsageListLimit - len(details.Agents)
+			if len(agentUsages) > remaining {
+				agentUsages = agentUsages[:remaining]
+			}
+			details.Agents = append(details.Agents, agentUsages...)
+		}
+
+		if s.tenantService == nil {
+			continue
+		}
+		tenant, err := s.tenantService.GetTenantByID(ctx, scopeTenantID)
+		if err != nil {
+			return details, err
+		}
+		if tenant == nil || tenant.MemoryConfig == nil {
+			continue
+		}
+		// Both memory model pins have to be checked. Deleting either one leaves
+		// the workspace pointing at a model that no longer exists.
+		if strings.TrimSpace(tenant.MemoryConfig.EmbeddingModelID) == modelID {
+			memoryBindings[types.ModelUsageBindingEmbeddingModel] = true
+		}
+		if strings.TrimSpace(tenant.MemoryConfig.ExtractModelID) == modelID {
+			memoryBindings[types.ModelUsageBindingExtractModel] = true
 		}
 	}
-
-	if s.tenantService == nil {
-		return details, nil
+	if memoryBindings[types.ModelUsageBindingEmbeddingModel] {
+		details.LongTermMemory.Bindings = append(details.LongTermMemory.Bindings, types.ModelUsageBindingEmbeddingModel)
 	}
-	tenant, err := s.tenantService.GetTenantByID(ctx, tenantID)
-	if err != nil {
-		return details, err
-	}
-	if tenant == nil || tenant.MemoryConfig == nil {
-		return details, nil
-	}
-
-	// Both memory model pins have to be checked. Deleting either one leaves
-	// the workspace pointing at a model that no longer exists.
-	if strings.TrimSpace(tenant.MemoryConfig.EmbeddingModelID) == modelID {
-		details.LongTermMemory.Bindings = append(
-			details.LongTermMemory.Bindings,
-			types.ModelUsageBindingEmbeddingModel,
-		)
-	}
-	if strings.TrimSpace(tenant.MemoryConfig.ExtractModelID) == modelID {
-		details.LongTermMemory.Bindings = append(
-			details.LongTermMemory.Bindings,
-			types.ModelUsageBindingExtractModel,
-		)
+	if memoryBindings[types.ModelUsageBindingExtractModel] {
+		details.LongTermMemory.Bindings = append(details.LongTermMemory.Bindings, types.ModelUsageBindingExtractModel)
 	}
 	return details, nil
 }
@@ -631,14 +725,26 @@ func (s *modelService) GetEmbeddingModelForTenant(ctx context.Context, modelId s
 		return nil, errors.New("model ID cannot be empty")
 	}
 
-	// Fetch model from repository using the specified tenant ID
-	model, err := s.repo.GetByID(ctx, tenantID, modelId)
+	// 公司级模型归公司根租户；先按公司范围查，兼容历史部门自持模型
+	// 的旧部署时再回退到调用方指定的 tenant。
+	scopeTenantID := s.modelScopeTenantID(ctx)
+	model, err := s.repo.GetByID(ctx, scopeTenantID, modelId)
 	if err != nil {
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{
 			"model_id":  modelId,
-			"tenant_id": tenantID,
+			"tenant_id": scopeTenantID,
 		})
 		return nil, err
+	}
+	if model == nil && tenantID != scopeTenantID {
+		model, err = s.repo.GetByID(ctx, tenantID, modelId)
+		if err != nil {
+			logger.ErrorWithFields(ctx, err, map[string]interface{}{
+				"model_id":  modelId,
+				"tenant_id": tenantID,
+			})
+			return nil, err
+		}
 	}
 
 	if model == nil {
@@ -707,7 +813,7 @@ func (s *modelService) GetChatModel(ctx context.Context, modelId string) (chat.C
 		return nil, errors.New("model ID cannot be empty")
 	}
 
-	tenantID := types.MustTenantIDFromContext(ctx)
+	tenantID := s.modelScopeTenantID(ctx)
 
 	// Get the model directly from repository to avoid status checks
 	model, err := s.repo.GetByID(ctx, tenantID, modelId)
@@ -746,7 +852,7 @@ func (s *modelService) GetVLMModel(ctx context.Context, modelId string) (vlm.VLM
 		return nil, errors.New("model ID cannot be empty")
 	}
 
-	tenantID := types.MustTenantIDFromContext(ctx)
+	tenantID := s.modelScopeTenantID(ctx)
 
 	model, err := s.repo.GetByID(ctx, tenantID, modelId)
 	if err != nil {
@@ -783,7 +889,7 @@ func (s *modelService) GetASRModel(ctx context.Context, modelId string) (asr.ASR
 		return nil, errors.New("model ID cannot be empty")
 	}
 
-	tenantID := types.MustTenantIDFromContext(ctx)
+	tenantID := s.modelScopeTenantID(ctx)
 
 	model, err := s.repo.GetByID(ctx, tenantID, modelId)
 	if err != nil {
