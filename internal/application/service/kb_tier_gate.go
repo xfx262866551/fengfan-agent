@@ -236,6 +236,8 @@ func WireEnterpriseTierGate(
 	freeze := newOrgFreezeGate(db, memberService)
 	// 阶段 1d（任务63/64/A56/A58）：借调/分享/再分配授权的统一读取门。
 	grantsRepo := repository.NewKBAccessGrantRepository(db)
+	// 任务73/A65：知识库列表也要按授权聚合（借调/分享的库出现在列表里）。
+	kbs.kbGrantRepo = grantsRepo
 	// 阶段 1d（任务65/A59②）：公司库可见性判定用。
 	companyTenantRepo := repository.NewTenantRepository(db)
 	metaLookup := &tierMetaLookupAdapter{repo: metaRepo}

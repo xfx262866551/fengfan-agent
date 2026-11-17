@@ -44,6 +44,13 @@ const kbWikiCleanupTimeout = 2 * time.Minute
 // logging when the task is about to land in the dead letter queue.
 const kbDeleteTaskMaxRetry = 3
 
+// kbGrantLister 是任务73/A65 列表聚合需要的最小授权查询面。
+// 生产实现为 *repository.KBAccessGrantRepository；测试用轻量 stub。
+type kbGrantLister interface {
+	ListActiveForUser(ctx context.Context, userID string) ([]*types.KBBorrowGrant, error)
+	ListActiveForTenant(ctx context.Context, tenantID uint64) ([]*types.KBBorrowGrant, error)
+}
+
 // knowledgeBaseService implements the knowledge base service interface
 type knowledgeBaseService struct {
 	repo            interfaces.KnowledgeBaseRepository
@@ -74,6 +81,9 @@ type knowledgeBaseService struct {
 	// kbAccessRequests 枚举调用者已批准的授权（任务35/A35 的 all 模式并集；
 	// nil = 不枚举）。
 	kbAccessRequests interfaces.KBAccessRequestRepository
+	// kbGrantRepo 阶段 1d（任务73/A65）：列表聚合借调/分享授权的来源。
+	// nil = 不聚合（旧装配/测试），保持纯 tenant_id 列表。
+	kbGrantRepo kbGrantLister
 	// enterpriseAgentScopeByPermission 是 A35 开关（nil = 关闭/旧装配）。
 	// 与分层门分开：分层门始终用于 HTTP 读路径，此开关只控制 agent 检索清单
 	// 是否改由权限计算。
@@ -411,7 +421,14 @@ func (s *knowledgeBaseService) GetKnowledgeBasesByIDsOnly(ctx context.Context, i
 	return kbs, nil
 }
 
-// ListKnowledgeBases returns all knowledge bases for a tenant
+// ListKnowledgeBases returns the caller's knowledge base list.
+//
+// 任务73/A65：列表口径必须和读取权限门口径一致，否则部门员工能看到公司库
+// 详情却拿不到 ID。候选集有界，不做「全库扫描逐个过权限门」：
+//
+//	本租户的库 ∪ 公司根租户 enterprise 未冻结库 ∪ 有效授权指向我的库
+//
+// 其他部门的库不经授权不会进入列表（A65③）。
 func (s *knowledgeBaseService) ListKnowledgeBases(ctx context.Context) ([]*types.KnowledgeBase, error) {
 	tenantID := types.MustTenantIDFromContext(ctx)
 
@@ -427,14 +444,22 @@ func (s *knowledgeBaseService) ListKnowledgeBases(ctx context.Context) ([]*types
 		return nil, err
 	}
 
-	// Query knowledge count and chunk count for each knowledge base
+	kbs = s.appendCompanyVisibleKnowledgeBases(ctx, tenantID, kbs)
+	sort.SliceStable(kbs, func(i, j int) bool {
+		return kbs[i].CreatedAt.After(kbs[j].CreatedAt)
+	})
+
+	// Query knowledge count and chunk count for each knowledge base.
+	// 公司库/借调库的 tenant_id 与当前租户不同，计数必须按库自己的租户查，
+	// 否则列表里公司库的文档数会显示 0（A65②）。
 	for _, kb := range kbs {
 		kb.EnsureDefaults()
+		countTenantID := kb.TenantID
 
 		// Get knowledge count
 		switch kb.Type {
 		case types.KnowledgeBaseTypeDocument:
-			knowledgeCount, err := s.kgRepo.CountKnowledgeByKnowledgeBaseID(ctx, tenantID, kb.ID)
+			knowledgeCount, err := s.kgRepo.CountKnowledgeByKnowledgeBaseID(ctx, countTenantID, kb.ID)
 			if err != nil {
 				logger.Warnf(ctx, "Failed to get knowledge count for knowledge base %s: %v", kb.ID, err)
 			} else {
@@ -442,7 +467,7 @@ func (s *knowledgeBaseService) ListKnowledgeBases(ctx context.Context) ([]*types
 			}
 		case types.KnowledgeBaseTypeFAQ:
 			// Get chunk count
-			chunkCount, err := s.chunkRepo.CountChunksByKnowledgeBaseID(ctx, tenantID, kb.ID)
+			chunkCount, err := s.chunkRepo.CountChunksByKnowledgeBaseID(ctx, countTenantID, kb.ID)
 			if err != nil {
 				logger.Warnf(ctx, "Failed to get chunk count for knowledge base %s: %v", kb.ID, err)
 			} else {
@@ -453,7 +478,7 @@ func (s *knowledgeBaseService) ListKnowledgeBases(ctx context.Context) ([]*types
 		// Check if there is a processing import task
 		processingCount, err := s.kgRepo.CountKnowledgeByStatus(
 			ctx,
-			tenantID,
+			countTenantID,
 			kb.ID,
 			[]string{"pending", "processing"},
 		)
@@ -473,6 +498,134 @@ func (s *knowledgeBaseService) ListKnowledgeBases(ctx context.Context) ([]*types
 		s.applyUserKBPins(ctx, tenantID, userID, kbs)
 	}
 	return kbs, nil
+}
+
+// appendCompanyVisibleKnowledgeBases implements the bounded A65 candidate set.
+// It only *reads* metadata; content access remains behind the existing tier
+// gate (design D14: list does not become a second authorization check).
+func (s *knowledgeBaseService) appendCompanyVisibleKnowledgeBases(
+	ctx context.Context, currentTenantID uint64, existing []*types.KnowledgeBase,
+) []*types.KnowledgeBase {
+	if s.tenantRepo == nil {
+		return existing
+	}
+	root, err := s.tenantRepo.GetCompanyRootTenant(ctx)
+	if err != nil || root == nil {
+		if err != nil {
+			logger.Warnf(ctx, "list company knowledge bases: root lookup failed: %v", err)
+		}
+		return existing
+	}
+	caller := types.CallerFromContext(ctx)
+	isCompanyAdmin := caller.TenantID == root.ID &&
+		(caller.Role == types.TenantRoleAdmin || caller.Role == types.TenantRoleOwner)
+
+	seen := make(map[string]bool, len(existing))
+	for _, kb := range existing {
+		if kb != nil {
+			seen[kb.ID] = true
+		}
+	}
+	extra := make([]*types.KnowledgeBase, 0)
+	add := func(kb *types.KnowledgeBase) {
+		if kb == nil || kb.IsTemporary || seen[kb.ID] {
+			return
+		}
+		seen[kb.ID] = true
+		kb.EnsureDefaults()
+		extra = append(extra, kb)
+	}
+
+	// ① 公司根租户的 enterprise 库（公司库对全公司可见，A65①）。
+	// 根租户本身被停用时不再广播（正常部署不会出现，防御性处理）。
+	if root.Status != types.DepartmentStatusDisabled {
+		rootKBs, err := s.repo.ListKnowledgeBasesByTenantID(ctx, root.ID)
+		if err != nil {
+			logger.Warnf(ctx, "list company knowledge bases: root KB lookup failed: %v", err)
+		} else {
+			for _, kb := range rootKBs {
+				if kb != nil && kb.Hierarchy == types.KBHierarchyEnterprise {
+					add(kb)
+				}
+			}
+		}
+	}
+
+	// ② 有效授权指向我的库：授给个人 + 授给本部门（后者仅管理者，
+	// 与分层门的 HasActiveGrantForTenant 权限口径一致）。
+	if s.kbGrantRepo != nil && caller.UserID != "" {
+		grantIDs := make([]string, 0)
+		grantSeen := make(map[string]bool)
+		collect := func(rows []*types.KBBorrowGrant) {
+			for _, grant := range rows {
+				if grant == nil || grant.KBID == "" || grantSeen[grant.KBID] {
+					continue
+				}
+				grantSeen[grant.KBID] = true
+				grantIDs = append(grantIDs, grant.KBID)
+			}
+		}
+		if rows, err := s.kbGrantRepo.ListActiveForUser(ctx, caller.UserID); err != nil {
+			logger.Warnf(ctx, "list company knowledge bases: user grants lookup failed: %v", err)
+		} else {
+			collect(rows)
+		}
+		if caller.Role == types.TenantRoleAdmin || caller.Role == types.TenantRoleOwner {
+			if rows, err := s.kbGrantRepo.ListActiveForTenant(ctx, currentTenantID); err != nil {
+				logger.Warnf(ctx, "list company knowledge bases: tenant grants lookup failed: %v", err)
+			} else {
+				collect(rows)
+			}
+		}
+		if len(grantIDs) > 0 {
+			granted, err := s.repo.GetKnowledgeBaseByIDs(ctx, grantIDs)
+			if err != nil {
+				logger.Warnf(ctx, "list company knowledge bases: granted KB lookup failed: %v", err)
+			} else {
+				for _, kb := range granted {
+					add(kb)
+				}
+			}
+		}
+	}
+
+	// ③ 已停用部门的库不进入普通员工列表（A65④、design D14）。
+	// 公司管理者保留可见（用于确认/恢复，与 A60③ 一致）。
+	if !isCompanyAdmin && len(extra) > 0 {
+		tenantIDs := make([]uint64, 0)
+		tenantSeen := make(map[uint64]bool)
+		for _, kb := range extra {
+			if kb.TenantID == 0 || kb.TenantID == currentTenantID || kb.TenantID == root.ID || tenantSeen[kb.TenantID] {
+				continue
+			}
+			tenantSeen[kb.TenantID] = true
+			tenantIDs = append(tenantIDs, kb.TenantID)
+		}
+		disabled := make(map[uint64]bool)
+		if len(tenantIDs) > 0 {
+			if tenants, err := s.tenantRepo.GetTenantsByIDs(ctx, tenantIDs); err != nil {
+				logger.Warnf(ctx, "list company knowledge bases: tenant status lookup failed: %v", err)
+			} else {
+				for id, tenant := range tenants {
+					if tenant != nil && tenant.Status == types.DepartmentStatusDisabled {
+						disabled[id] = true
+					}
+				}
+			}
+		}
+		if len(disabled) > 0 {
+			kept := extra[:0]
+			for _, kb := range extra {
+				if disabled[kb.TenantID] {
+					continue
+				}
+				kept = append(kept, kb)
+			}
+			extra = kept
+		}
+	}
+
+	return append(existing, extra...)
 }
 
 // ListKnowledgeBasesByTenantID returns all knowledge bases for the given tenant (e.g. for shared agent context).

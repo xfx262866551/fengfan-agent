@@ -258,7 +258,7 @@ func (h *OrgStructureHandler) ListDepartmentManagers(c *gin.Context) {
 
 // ListCompanyMembers godoc
 // @Summary      公司员工列表（设部门管理者用）
-// @Description  返回公司根租户与全部部门内的 active 员工（去重，含姓名/邮箱/所属部门），仅公司管理者可读。
+// @Description  返回公司根租户与全部部门内的 active 员工（去重，含姓名/邮箱/所属部门），本公司员工可读（设管理者/分享个人库选人）。
 // @Tags         组织架构
 // @Produce      json
 // @Success      200  {object}  map[string]interface{}

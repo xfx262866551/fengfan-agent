@@ -63,7 +63,7 @@
         <div v-for="g in grantedByMe" :key="g.id" class="grant-row">
           <span class="catalog-name">{{ g.kb_name || g.kb_id }}</span>
           <t-tag size="small" variant="light">{{ grantKindLabel(g.grant_kind) }}</t-tag>
-          <span class="catalog-count">{{ g.grantee_user_id || `部门 #${g.grantee_tenant_id}` }}</span>
+          <span class="catalog-count">{{ granteeLabel(g) }}</span>
           <t-button size="small" theme="danger" variant="text" @click="revoke(g)">取消</t-button>
         </div>
       </div>
@@ -77,7 +77,15 @@
       </header>
       <div class="share-row">
         <t-select v-model="shareKbId" :options="personalKbOptions" placeholder="选择个人库" class="share-kb" />
-        <t-input v-model="shareTargetUserId" placeholder="同事用户 ID" class="share-target" />
+        <t-select
+          v-model="shareTargetUserId"
+          :options="shareTargetOptions"
+          :loading="companyMembersLoading"
+          filterable
+          clearable
+          placeholder="搜索姓名或邮箱选择同事"
+          class="share-target"
+        />
         <t-select v-model="shareDays" :options="daysOptions" class="share-days" />
         <t-button size="small" theme="primary" :loading="sharing" @click="submitShare">分享</t-button>
       </div>
@@ -119,11 +127,13 @@ import { computed, onMounted, ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import {
   createBorrowRequest,
+  listCompanyMembers,
   listDepartmentKBs,
   listGrantedByMe,
   listMyGrants,
   revokeGrant,
   sharePersonalKB,
+  type CompanyMember,
   type DepartmentKB,
   type KBGrant,
 } from '@/api/organization/departments'
@@ -149,6 +159,8 @@ const shareKbId = ref<string>('')
 const shareTargetUserId = ref('')
 const shareDays = ref<number | null>(30)
 const sharing = ref(false)
+const companyMembers = ref<CompanyMember[]>([])
+const companyMembersLoading = ref(false)
 
 const daysOptions = [
   { value: 7, label: '7 天' },
@@ -159,6 +171,15 @@ const daysOptions = [
 
 const personalKbOptions = computed(() =>
   (props.personalKbs || []).map((kb) => ({ value: kb.id, label: kb.name })),
+)
+// 任务74/A66：分享对象改为公司员工下拉（姓名/邮箱/部门）。
+const shareTargetOptions = computed(() =>
+  companyMembers.value.map((m) => {
+    const name = m.username || m.email || m.user_id
+    const email = m.username && m.email ? `（${m.email}）` : ''
+    const dept = m.department_name ? ` · ${m.department_name}` : ''
+    return { value: m.user_id, label: `${name}${email}${dept}` }
+  }),
 )
 const hasContent = computed(
   () => entries.value.length > 0 || grants.value.length > 0 || grantedByMe.value.length > 0,
@@ -178,6 +199,15 @@ function toggleSelect(kbId: string, checked: boolean) {
 
 function grantKindLabel(kind: string) {
   return kind === 'borrow' ? '借调' : kind === 'share' ? '分享' : '部门分配'
+}
+
+// 任务74/A66②：已分享列表显示人名而不是裸 UUID。
+function granteeLabel(grant: KBGrant) {
+  if (grant.grantee_user_id) {
+    const member = companyMembers.value.find((m) => m.user_id === grant.grantee_user_id)
+    return member ? member.username || member.email || member.user_id : grant.grantee_user_id
+  }
+  return grant.grantee_tenant_id ? `部门 #${grant.grantee_tenant_id}` : ''
 }
 
 function grantTagTheme(kind: string) {
@@ -210,6 +240,20 @@ async function refresh() {
   }
 }
 
+async function loadCompanyMembers() {
+  if (companyMembers.value.length > 0) return
+  companyMembersLoading.value = true
+  try {
+    const resp = await listCompanyMembers()
+    companyMembers.value = resp?.data?.members || resp?.members || []
+  } catch {
+    // 组织架构未开启或非公司员工：分享区没有候选，保持空列表。
+    companyMembers.value = []
+  } finally {
+    companyMembersLoading.value = false
+  }
+}
+
 async function submitBorrow() {
   if (!selectedKbIds.value.length) return
   submittingBorrow.value = true
@@ -238,13 +282,14 @@ async function revoke(grant: KBGrant) {
 }
 
 async function submitShare() {
-  if (!shareKbId.value || !shareTargetUserId.value.trim()) {
-    MessagePlugin.warning('请选择个人库并填写同事的用户 ID')
+  const targetUserId = (shareTargetUserId.value || '').trim()
+  if (!shareKbId.value || !targetUserId) {
+    MessagePlugin.warning('请选择个人库和分享对象')
     return
   }
   sharing.value = true
   try {
-    await sharePersonalKB(shareKbId.value, shareTargetUserId.value.trim(), shareDays.value)
+    await sharePersonalKB(shareKbId.value, targetUserId, shareDays.value)
     MessagePlugin.success('已分享')
     shareTargetUserId.value = ''
     await refresh()
@@ -255,7 +300,10 @@ async function submitShare() {
   }
 }
 
-onMounted(refresh)
+onMounted(() => {
+  void refresh()
+  void loadCompanyMembers()
+})
 </script>
 
 <style scoped>

@@ -556,16 +556,19 @@ func TestListCompanyMembersAndExternalManagerRejection(t *testing.T) {
 	require.NotNil(t, byID["admin"])
 	require.Nil(t, byID["admin"].DepartmentID, "root admin has no department")
 
-	// 普通员工不能枚举公司成员（A61：数据只给管理员的下拉）。
-	_, err = svc.ListCompanyMembers(ctx, orgEmployeeCaller())
-	requireForbidden(t, err)
+	// 普通员工也能列公司成员（任务74/A66：分享个人库要选同事）。
+	employeeMembers, err := svc.ListCompanyMembers(ctx, orgEmployeeCaller())
+	require.NoError(t, err)
+	require.Len(t, employeeMembers, 2)
 
-	// 外部租户的用户不能被设为本公司部门管理者（A61③）。
+	// 外部租户的用户不能被设为本公司部门管理者（A61③），也不能列员工。
 	require.NoError(t, db.Create(&types.Tenant{ID: 99, Name: "外部公司"}).Error)
 	require.NoError(t, db.Create(&types.TenantMember{
 		UserID: "outsider", TenantID: 99, Role: types.TenantRoleOwner,
 		Status: types.TenantMemberStatusActive, JoinedAt: time.Now(),
 	}).Error)
+	_, err = svc.ListCompanyMembers(ctx, types.Caller{UserID: "outsider"})
+	requireForbidden(t, err)
 	_, err = svc.SetDepartmentManager(ctx, orgAdminCaller(), 2, "outsider")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "不是本公司员工")

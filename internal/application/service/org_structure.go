@@ -563,17 +563,25 @@ func (s *orgStructureService) isCompanyEmployee(ctx context.Context, userID stri
 }
 
 // ListCompanyMembers returns every active employee of the company for the
-// department-manager picker (任务70/A61①). Rows are deduplicated by user;
-// when a user belongs to a department, that department is shown instead of
-// the company-root placeholder. Company admin only.
+// department-manager picker (任务70/A61①) and personal-KB sharing
+// (任务74/A66). Rows are deduplicated by user; when a user belongs to a
+// department, that department is shown instead of the company-root
+// placeholder. Readable by any company employee; external tenants get 403.
 func (s *orgStructureService) ListCompanyMembers(
 	ctx context.Context, caller types.Caller,
 ) ([]*types.CompanyMemberInfo, error) {
 	if err := s.requireOrgStructure(ctx); err != nil {
 		return nil, err
 	}
-	if err := s.requireCompanyAdmin(ctx, caller); err != nil {
+	if caller.UserID == "" {
+		return nil, werrors.NewUnauthorizedError("未登录")
+	}
+	isEmployee, err := s.isCompanyEmployee(ctx, caller.UserID)
+	if err != nil {
 		return nil, err
+	}
+	if !isEmployee {
+		return nil, werrors.NewForbiddenError("仅本公司员工可查看")
 	}
 	root, err := s.EnsureCompanyRoot(ctx, "")
 	if err != nil {

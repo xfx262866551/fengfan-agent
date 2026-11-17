@@ -35,6 +35,7 @@ func kbGrantHarness(t *testing.T) (interfaces.KBBorrowService, *gorm.DB, *stubAu
 		{ID: 2, Name: "研发部", ParentID: &companyRoot, Status: types.DepartmentStatusActive},
 		{ID: 3, Name: "市场部", ParentID: &companyRoot, Status: types.DepartmentStatusActive},
 		{ID: 4, Name: "财务部", ParentID: &companyRoot, Status: types.DepartmentStatusActive},
+		{ID: 99, Name: "外部公司", Status: types.DepartmentStatusActive},
 	} {
 		require.NoError(t, db.Create(tenant).Error)
 	}
@@ -44,6 +45,7 @@ func kbGrantHarness(t *testing.T) (interfaces.KBBorrowService, *gorm.DB, *stubAu
 		{UserID: "emp", TenantID: 2, Role: types.TenantRoleContributor, Status: types.TenantMemberStatusActive},
 		{UserID: "mgr3", TenantID: 3, Role: types.TenantRoleAdmin, Status: types.TenantMemberStatusActive},
 		{UserID: "emp3", TenantID: 3, Role: types.TenantRoleContributor, Status: types.TenantMemberStatusActive},
+		{UserID: "outsider", TenantID: 99, Role: types.TenantRoleOwner, Status: types.TenantMemberStatusActive},
 	} {
 		require.NoError(t, db.Create(member).Error)
 	}
@@ -54,6 +56,7 @@ func kbGrantHarness(t *testing.T) (interfaces.KBBorrowService, *gorm.DB, *stubAu
 		{ID: "mgr3", Username: "市场部管理者", Email: "mgr3@t.local", TenantID: 3},
 		{ID: "emp3", Username: "市场部员工", Email: "emp3@t.local", TenantID: 3},
 		{ID: "newbie", Username: "无部门新人", Email: "newbie@t.local", TenantID: 1},
+		{ID: "outsider", Username: "外部用户", Email: "outsider@other.local", TenantID: 99},
 	} {
 		require.NoError(t, db.Create(user).Error)
 	}
@@ -74,11 +77,12 @@ func kbGrantHarness(t *testing.T) (interfaces.KBBorrowService, *gorm.DB, *stubAu
 		repository.NewTenantRepository(db),
 		auditStub,
 		&orgUserStub{users: map[string]*types.User{
-			"admin": {ID: "admin", Username: "管理员"},
-			"mgr":   {ID: "mgr", Username: "研发部管理者"},
-			"emp":   {ID: "emp", Username: "研发部员工"},
-			"emp3":  {ID: "emp3", Username: "市场部员工"},
-			"newbie": {ID: "newbie", Username: "无部门新人"},
+			"admin":    {ID: "admin", Username: "管理员"},
+			"mgr":      {ID: "mgr", Username: "研发部管理者"},
+			"emp":      {ID: "emp", Username: "研发部员工"},
+			"emp3":     {ID: "emp3", Username: "市场部员工"},
+			"newbie":   {ID: "newbie", Username: "无部门新人"},
+			"outsider": {ID: "outsider", Username: "外部用户"},
 		}},
 	)
 	return svc, db, auditStub
@@ -223,6 +227,11 @@ func TestSharePersonalKB(t *testing.T) {
 	// A58⑥：分享给不存在的用户 → 拒绝。
 	_, err = svc.SharePersonalKB(ctx, empCaller, "kb-personal-emp", "ghost", nil)
 	require.Error(t, err)
+
+	// A66③：分享给外部租户的用户 → 拒绝（不是本公司员工）。
+	_, err = svc.SharePersonalKB(ctx, empCaller, "kb-personal-emp", "outsider", nil)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "不是本公司员工")
 
 	// A58⑤：被分享人不能再分享给第三方 → 403。
 	newbieCaller := types.Caller{TenantID: 1, UserID: "newbie"}

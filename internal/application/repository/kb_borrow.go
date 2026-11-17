@@ -89,6 +89,20 @@ func (r *KBAccessGrantRepository) ListActiveForUser(ctx context.Context, userID 
 	return rows, err
 }
 
+// ListActiveForTenant returns active grants addressed to a department
+// (借到本部门；A57：再分配前由部门管理者管理).
+func (r *KBAccessGrantRepository) ListActiveForTenant(
+	ctx context.Context, tenantID uint64,
+) ([]*types.KBBorrowGrant, error) {
+	var rows []*types.KBBorrowGrant
+	err := r.db.WithContext(ctx).
+		Where("grantee_tenant_id = ? AND "+activeGrantFilter,
+			append([]interface{}{tenantID}, activeGrantArgs(time.Now())...)...).
+		Order("created_at DESC").
+		Find(&rows).Error
+	return rows, err
+}
+
 // ListByKBFinds grants of one KB (授权方取消 / 管理者视图用)。
 func (r *KBAccessGrantRepository) ListByKB(ctx context.Context, kbID string) ([]*types.KBBorrowGrant, error) {
 	var rows []*types.KBBorrowGrant

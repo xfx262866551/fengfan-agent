@@ -59,6 +59,41 @@ func (s *kbBorrowService) orgEnabled(ctx context.Context) bool {
 	return OrgStructureEnabled(ctx, s.settings)
 }
 
+// isCompanyEmployee 任务74/A66③：分享目标必须是本公司员工。
+// 与组织架构的判定一致：根租户/部门成员，或无任何 membership 的新注册
+// 员工；只有外部租户成员被拒绝。没有根租户/成员服务时保持旧行为。
+func (s *kbBorrowService) isCompanyEmployee(ctx context.Context, userID string) (bool, error) {
+	if s.memberSvc == nil || s.tenantRepo == nil || userID == "" {
+		return true, nil
+	}
+	root, err := s.tenantRepo.GetCompanyRootTenant(ctx)
+	if err != nil || root == nil {
+		return true, nil
+	}
+	memberships, err := s.memberSvc.ListByUser(ctx, userID)
+	if err != nil {
+		return false, err
+	}
+	activeCount := 0
+	for _, m := range memberships {
+		if m == nil || m.Status != types.TenantMemberStatusActive {
+			continue
+		}
+		activeCount++
+		if m.TenantID == root.ID {
+			return true, nil
+		}
+		tenant, err := s.tenantRepo.GetTenantByID(ctx, m.TenantID)
+		if err != nil || tenant == nil {
+			continue
+		}
+		if tenant.ParentID != nil && *tenant.ParentID == root.ID {
+			return true, nil
+		}
+	}
+	return activeCount == 0, nil
+}
+
 // requireBorrowableKB 校验目标库可被借调：存在、department 层级、所属部门
 // 是启用中的子租户（A56①；个人库不可借调，A58① 个人库只能本人分享）。
 // 本部门（执行租户即库所属部门）的库成员本就可读，借调无意义 → 拒绝。
@@ -672,6 +707,12 @@ func (s *kbBorrowService) SharePersonalKB(
 		if uErr != nil || target == nil {
 			return nil, werrors.NewValidationError("分享对象不存在")
 		}
+	}
+	// A66③：目标必须是本公司员工（外部租户 UUID 不能作为分享对象）。
+	if ok, err := s.isCompanyEmployee(ctx, targetUserID); err != nil {
+		return nil, err
+	} else if !ok {
+		return nil, werrors.NewValidationError("分享对象不是本公司员工")
 	}
 	if _, err := normalizeDays(days); err != nil {
 		return nil, err
