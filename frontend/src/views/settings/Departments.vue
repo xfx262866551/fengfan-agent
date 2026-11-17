@@ -106,7 +106,7 @@
             <t-button theme="primary" variant="text" size="small" @click="openBorrowReview(row, true)">
               批准
             </t-button>
-            <t-button theme="danger" variant="text" size="small" @click="reviewBorrow(row, false)">拒绝</t-button>
+            <t-button theme="danger" variant="text" size="small" @click="openBorrowReject(row)">拒绝</t-button>
           </t-space>
         </template>
       </t-table>
@@ -168,6 +168,25 @@
             <t-radio value="department">借到本部门（之后再分配成员）</t-radio>
           </t-radio-group>
         </t-form-item>
+        <t-form-item label="审批意见">
+          <t-textarea v-model="borrowReviewComment" placeholder="可选；申请人能在申请记录里看到" :autosize="{ minRows: 2, maxRows: 4 }" />
+        </t-form-item>
+      </t-form>
+    </t-dialog>
+
+    <!-- 借调审批：拒绝（任务39/A34：拒绝理由对申请人可见） -->
+    <t-dialog
+      v-model:visible="borrowRejectVisible"
+      header="拒绝借调申请"
+      :confirm-btn="{ content: '拒绝', loading: rejectingBorrow, theme: 'danger' }"
+      @confirm="submitBorrowReject"
+    >
+      <t-form label-width="96px">
+        <t-form-item label="知识库">{{ borrowRejectRow ? kbName(borrowRejectRow.kb_id) : '' }}</t-form-item>
+        <t-form-item label="申请人">{{ borrowRejectRow?.requester_user_id }}</t-form-item>
+        <t-form-item label="审批意见">
+          <t-textarea v-model="borrowRejectComment" placeholder="拒绝理由；申请人能在申请记录里看到" :autosize="{ minRows: 2, maxRows: 4 }" />
+        </t-form-item>
       </t-form>
     </t-dialog>
   </div>
@@ -222,6 +241,12 @@ const borrowReviewVisible = ref(false)
 const borrowReviewRow = ref<BorrowRequest | null>(null)
 const borrowTarget = ref<'self' | 'department'>('self')
 const reviewingBorrow = ref(false)
+const borrowReviewComment = ref('')
+// 任务39/A34：拒绝理由对申请人可见。
+const borrowRejectVisible = ref(false)
+const borrowRejectRow = ref<BorrowRequest | null>(null)
+const borrowRejectComment = ref('')
+const rejectingBorrow = ref(false)
 
 const departmentColumns = [
   { colKey: 'name', title: '名称', ellipsis: true },
@@ -392,19 +417,21 @@ async function reviewJoin(row: DepartmentJoinRequest, action: 'approve' | 'rejec
 
 function openBorrowReview(row: BorrowRequest, approve: boolean) {
   if (!approve) {
-    void reviewBorrow(row, false)
+    openBorrowReject(row)
     return
   }
   borrowReviewRow.value = row
   borrowTarget.value = 'self'
+  borrowReviewComment.value = ''
   borrowReviewVisible.value = true
 }
 
+// 任务39/A34：批准时带上审批意见（可空）。
 async function submitBorrowReview() {
   if (!borrowReviewRow.value) return
   reviewingBorrow.value = true
   try {
-    await reviewBorrowRequest(borrowReviewRow.value.id, 'approve', borrowTarget.value)
+    await reviewBorrowRequest(borrowReviewRow.value.id, 'approve', borrowTarget.value, undefined, borrowReviewComment.value)
     MessagePlugin.success('已批准借调')
     borrowReviewVisible.value = false
     await refreshAll()
@@ -415,13 +442,25 @@ async function submitBorrowReview() {
   }
 }
 
-async function reviewBorrow(row: BorrowRequest, approve: boolean) {
+// 任务39/A34：拒绝必须走弹窗，拒绝理由写进 review_comment，申请人在「我的申请」可见。
+function openBorrowReject(row: BorrowRequest) {
+  borrowRejectRow.value = row
+  borrowRejectComment.value = ''
+  borrowRejectVisible.value = true
+}
+
+async function submitBorrowReject() {
+  if (!borrowRejectRow.value) return
+  rejectingBorrow.value = true
   try {
-    await reviewBorrowRequest(row.id, approve ? 'approve' : 'reject', approve ? 'self' : undefined)
-    MessagePlugin.success(approve ? '已批准' : '已拒绝')
+    await reviewBorrowRequest(borrowRejectRow.value.id, 'reject', undefined, undefined, borrowRejectComment.value)
+    MessagePlugin.success('已拒绝借调申请')
+    borrowRejectVisible.value = false
     await refreshAll()
   } catch (err: any) {
     MessagePlugin.error(err?.message || '审批失败')
+  } finally {
+    rejectingBorrow.value = false
   }
 }
 

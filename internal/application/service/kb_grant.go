@@ -218,6 +218,9 @@ func (s *kbBorrowService) ListPendingBorrowRequests(
 		return nil, err
 	}
 	ownerIDs := make([]uint64, 0, len(memberships))
+	// 公司管理员兼任部门管理者时（同一租户出现在两个来源），去重防止
+	// 同一条待审批申请在队列里重复出现。
+	seenOwners := make(map[uint64]bool, len(memberships))
 	isCompanyAdmin := false
 	for _, m := range memberships {
 		if m.Role != types.TenantRoleOwner && m.Role != types.TenantRoleAdmin {
@@ -229,8 +232,9 @@ func (s *kbBorrowService) ListPendingBorrowRequests(
 		}
 		if tenant.ParentID == nil {
 			isCompanyAdmin = true
-		} else {
+		} else if !seenOwners[m.TenantID] {
 			ownerIDs = append(ownerIDs, m.TenantID)
+			seenOwners[m.TenantID] = true
 		}
 	}
 	if isCompanyAdmin {
@@ -244,7 +248,10 @@ func (s *kbBorrowService) ListPendingBorrowRequests(
 				return nil, cErr
 			}
 			for _, c := range children {
-				ownerIDs = append(ownerIDs, c.ID)
+				if !seenOwners[c.ID] {
+					ownerIDs = append(ownerIDs, c.ID)
+					seenOwners[c.ID] = true
+				}
 			}
 		}
 	}
@@ -259,14 +266,52 @@ func (s *kbBorrowService) ListPendingBorrowRequests(
 	return all, nil
 }
 
-// ListMyBorrowRequests returns the caller's own borrow requests.
+// ListMyBorrowRequests returns the caller's own borrow requests with the
+// A34 self-check fields filled in: KB name, grant expiry and reviewer name.
 func (s *kbBorrowService) ListMyBorrowRequests(
 	ctx context.Context, userID string,
-) ([]*types.KBBorrowRequest, error) {
+) ([]*types.KBBorrowRequestView, error) {
 	if !s.orgEnabled(ctx) {
 		return nil, werrors.NewForbiddenError("组织架构未开启")
 	}
-	return s.requests.ListByRequester(ctx, userID)
+	rows, err := s.requests.ListByRequester(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	views := make([]*types.KBBorrowRequestView, 0, len(rows))
+	for _, req := range rows {
+		if req == nil {
+			continue
+		}
+		view := &types.KBBorrowRequestView{KBBorrowRequest: req}
+		// 库名：批量申请的库可能已被删除（FK CASCADE 会连带删申请行，
+		// 这里再兜一层 best-effort，删库瞬间仍可能查不到）。
+		var kb types.KnowledgeBase
+		if err := s.db.WithContext(ctx).
+			Where("id = ? AND deleted_at IS NULL", req.KBID).
+			First(&kb).Error; err == nil {
+			view.KBName = kb.Name
+		} else {
+			view.KBName = req.KBID
+		}
+		// 授权有效期：批准行才有 GrantID。
+		if req.GrantID != nil && *req.GrantID != "" {
+			if grant, gErr := s.grants.GetByID(ctx, *req.GrantID); gErr == nil && grant != nil {
+				view.GrantExpiresAt = grant.ExpiresAt
+			}
+		}
+		// 审批人展示名（best-effort，悬空账号回退 ID）。
+		if req.ReviewedBy != nil && *req.ReviewedBy != "" && s.userSvc != nil {
+			if reviewer, uErr := s.userSvc.GetUserByID(ctx, *req.ReviewedBy); uErr == nil && reviewer != nil {
+				view.ReviewedByName = reviewer.Username
+			}
+		}
+		if view.ReviewedByName == "" && req.ReviewedBy != nil {
+			view.ReviewedByName = *req.ReviewedBy
+		}
+		views = append(views, view)
+	}
+	return views, nil
 }
 
 // emitGrantAudit 任务61/A54 延伸：借调/分享授权动作落审计。
@@ -322,7 +367,7 @@ func (s *kbBorrowService) notifyGrant(
 //	target=self       → grant(grantee_user_id=申请人)
 //	target=department → grant(grantee_tenant_id=库所属部门)，再经 assign 分配成员
 func (s *kbBorrowService) ReviewBorrowRequest(
-	ctx context.Context, caller types.Caller, requestID string, approve bool, target string, days *int,
+	ctx context.Context, caller types.Caller, requestID string, approve bool, target string, days *int, comment string,
 ) (*types.KBBorrowRequest, error) {
 	if !s.orgEnabled(ctx) {
 		return nil, werrors.NewForbiddenError("组织架构未开启")
@@ -345,11 +390,12 @@ func (s *kbBorrowService) ReviewBorrowRequest(
 	}
 
 	if !approve {
-		if err := s.requests.SetReviewed(ctx, req.ID, types.KBBorrowStatusRejected, "", caller.UserID, ""); err != nil {
+		if err := s.requests.SetReviewed(ctx, req.ID, types.KBBorrowStatusRejected, "", caller.UserID, "", comment); err != nil {
 			return nil, err
 		}
 		s.emitGrantAudit(ctx, caller, types.AuditActionKBBorrowRejected, req.KBID, req.ID, map[string]interface{}{
 			"requester": req.RequesterUserID,
+			"comment":   comment,
 		})
 		s.notifyGrant(ctx, req.OwnerTenantID, req.RequesterUserID, "kb_borrow",
 			"借调申请被拒绝", "你申请借调的知识库被部门管理者拒绝。", "/knowledge", req.ID)
@@ -396,7 +442,7 @@ func (s *kbBorrowService) ReviewBorrowRequest(
 	if err := s.grants.Create(ctx, grant); err != nil {
 		return nil, err
 	}
-	if err := s.requests.SetReviewed(ctx, req.ID, types.KBBorrowStatusApproved, target, caller.UserID, grant.ID); err != nil {
+	if err := s.requests.SetReviewed(ctx, req.ID, types.KBBorrowStatusApproved, target, caller.UserID, grant.ID, comment); err != nil {
 		// 授权行已建：回滚授权，避免"批准失败但授权生效"的悬空授权。
 		_ = s.grants.Revoke(ctx, grant.ID)
 		return nil, err

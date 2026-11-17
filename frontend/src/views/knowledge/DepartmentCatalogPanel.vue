@@ -36,6 +36,25 @@
       </div>
     </section>
 
+    <!-- 我的申请（任务39/A34：审批结果可见——状态/有效期/审批意见/审批人） -->
+    <section v-if="myBorrowRequests.length" class="catalog-section">
+      <header class="catalog-header">
+        <span class="catalog-title">我的申请</span>
+        <span class="catalog-sub">借调申请记录；批准后自动出现在「我的授权」</span>
+      </header>
+      <div class="grant-list">
+        <div v-for="r in myBorrowRequests" :key="r.id" class="grant-row">
+          <span class="catalog-name">{{ r.kb_name || r.kb_id }}</span>
+          <t-tag size="small" variant="light" :theme="borrowStatusTheme(r.status)">
+            {{ borrowStatusLabel(r.status) }}
+          </t-tag>
+          <span v-if="r.status === 'approved'" class="catalog-count">{{ remainingLabel(r.grant_expires_at) }}</span>
+          <span v-if="r.review_comment" class="borrow-comment">意见：{{ r.review_comment }}</span>
+          <span v-if="r.reviewed_by_name" class="catalog-count">{{ r.reviewed_by_name }} 审批</span>
+        </div>
+      </div>
+    </section>
+
     <!-- 我的授权（借调/分享/分配；到期与撤销实时消失） -->
     <section v-if="grants.length" class="catalog-section">
       <header class="catalog-header">
@@ -130,9 +149,11 @@ import {
   listCompanyMembers,
   listDepartmentKBs,
   listGrantedByMe,
+  listMyBorrowRequests,
   listMyGrants,
   revokeGrant,
   sharePersonalKB,
+  type BorrowRequest,
   type CompanyMember,
   type DepartmentKB,
   type KBGrant,
@@ -146,6 +167,8 @@ const props = defineProps<{
 const entries = ref<DepartmentKB[]>([])
 const grants = ref<KBGrant[]>([])
 const grantedByMe = ref<KBGrant[]>([])
+// 任务39/A34：我的借调申请记录（状态/有效期/审批意见/审批人）。
+const myBorrowRequests = ref<BorrowRequest[]>([])
 const selectedKbIds = ref<string[]>([])
 const expanded = ref(true)
 const ownDepartmentIds = ref<Set<number>>(new Set())
@@ -182,7 +205,11 @@ const shareTargetOptions = computed(() =>
   }),
 )
 const hasContent = computed(
-  () => entries.value.length > 0 || grants.value.length > 0 || grantedByMe.value.length > 0,
+  () =>
+    entries.value.length > 0 ||
+    grants.value.length > 0 ||
+    grantedByMe.value.length > 0 ||
+    myBorrowRequests.value.length > 0,
 )
 
 function toggleExpanded() {
@@ -222,21 +249,37 @@ function remainingLabel(expiresAt?: string | null) {
   return `剩 ${days} 天`
 }
 
+// 任务39/A34：申请记录的状态文案与配色。
+function borrowStatusLabel(status: string) {
+  if (status === 'approved') return '已批准'
+  if (status === 'rejected') return '已拒绝'
+  return '待审批'
+}
+
+function borrowStatusTheme(status: string) {
+  if (status === 'approved') return 'success'
+  if (status === 'rejected') return 'danger'
+  return 'warning'
+}
+
 async function refresh() {
   try {
-    const [kbResp, mineResp, grantedResp] = await Promise.all([
+    const [kbResp, mineResp, grantedResp, borrowResp] = await Promise.all([
       listDepartmentKBs(),
       listMyGrants(),
       listGrantedByMe(),
+      listMyBorrowRequests(),
     ])
     entries.value = kbResp?.data?.entries || kbResp?.entries || []
     grants.value = mineResp?.data?.grants || mineResp?.grants || []
     grantedByMe.value = grantedResp?.data?.grants || grantedResp?.grants || []
+    myBorrowRequests.value = borrowResp?.data?.requests || borrowResp?.requests || []
   } catch {
     // 组织架构未开启（403）：整个面板不显示。
     entries.value = []
     grants.value = []
     grantedByMe.value = []
+    myBorrowRequests.value = []
   }
 }
 
@@ -264,6 +307,7 @@ async function submitBorrow() {
     borrowVisible.value = false
     selectedKbIds.value = []
     borrowReason.value = ''
+    await refresh()
   } catch (err: any) {
     MessagePlugin.error(err?.message || '提交失败')
   } finally {
@@ -403,4 +447,15 @@ onMounted(() => {
 .share-days {
   width: 110px;
 }
+
+/* 任务39/A34：申请记录里的审批意见，稍暗以区别于主字段。 */
+.borrow-comment {
+  color: var(--td-text-color-secondary);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 320px;
+}
+
 </style>

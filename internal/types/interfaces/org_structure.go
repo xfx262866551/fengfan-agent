@@ -103,12 +103,13 @@ type KBBorrowService interface {
 	ListPendingBorrowRequests(ctx context.Context, caller types.Caller) ([]*types.KBBorrowRequest, error)
 
 	// ListMyBorrowRequests returns the caller's own borrow requests.
-	ListMyBorrowRequests(ctx context.Context, userID string) ([]*types.KBBorrowRequest, error)
+	ListMyBorrowRequests(ctx context.Context, userID string) ([]*types.KBBorrowRequestView, error)
 
 	// ReviewBorrowRequest approves/rejects one request row. Approval writes a
 	// kb_access_grants row with target=self or target=department（A56④；
-	// 只有部门管理者能选 department，A56⑤⑥）。
-	ReviewBorrowRequest(ctx context.Context, caller types.Caller, requestID string, approve bool, target string, days *int) (*types.KBBorrowRequest, error)
+	// 只有部门管理者能选 department，A56⑤⑥）。comment 是审批意见
+	// （任务39/A34：拒绝理由/批准说明，可空）。
+	ReviewBorrowRequest(ctx context.Context, caller types.Caller, requestID string, approve bool, target string, days *int, comment string) (*types.KBBorrowRequest, error)
 
 	// AssignDepartmentGrant distributes a borrow-to-department grant to
 	// department members（A57①：全部/部分指定）。

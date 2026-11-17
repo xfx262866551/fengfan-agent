@@ -62,8 +62,14 @@ export interface BorrowRequest {
   target?: string
   reviewed_by?: string
   reviewed_at?: string
+  // 任务39/A34：审批意见（拒绝理由/批准说明，null = 未填写）。
+  review_comment?: string | null
   grant_id?: string | null
   created_at?: string
+  // /mine 视图回填字段（KBBorrowRequestView）。
+  kb_name?: string
+  grant_expires_at?: string | null
+  reviewed_by_name?: string
 }
 
 export interface KBGrant {
@@ -134,7 +140,14 @@ export const reviewBorrowRequest = (
   action: 'approve' | 'reject',
   target?: 'self' | 'department',
   days?: number | null,
-): Promise<any> => post(`/api/v1/tenants/kb-borrow-requests/${id}/review`, { action, target, days })
+  comment?: string,
+): Promise<any> =>
+  post(`/api/v1/tenants/kb-borrow-requests/${id}/review`, {
+    action,
+    target,
+    days,
+    comment: comment || '',
+  })
 
 // ---- 授权（我的/我发出的/分配/取消） ----
 

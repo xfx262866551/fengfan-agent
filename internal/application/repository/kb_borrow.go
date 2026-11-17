@@ -224,22 +224,28 @@ func (r *KBBorrowRequestRepository) HasPending(ctx context.Context, kbID, userID
 
 // SetReviewed marks the request approved/rejected and stores the generated grant id.
 // target 为空时写 NULL（迁移 000155 的 CHECK 不接受空串）。
+// comment 为审批意见（任务39/A34）：空串写 NULL，不占用「已填写」语义。
 func (r *KBBorrowRequestRepository) SetReviewed(
-	ctx context.Context, id, status, target, reviewer, grantID string,
+	ctx context.Context, id, status, target, reviewer, grantID, comment string,
 ) error {
 	now := time.Now()
 	var targetValue interface{}
 	if target != "" {
 		targetValue = target
 	}
+	var commentValue interface{}
+	if comment != "" {
+		commentValue = comment
+	}
 	result := r.db.WithContext(ctx).Model(&types.KBBorrowRequest{}).
 		Where("id = ? AND status = ?", id, types.KBBorrowStatusPending).
 		Updates(map[string]interface{}{
-			"status":      status,
-			"target":      targetValue,
-			"reviewed_by": reviewer,
-			"reviewed_at": &now,
-			"grant_id":    grantID,
+			"status":         status,
+			"target":         targetValue,
+			"reviewed_by":    reviewer,
+			"reviewed_at":    &now,
+			"grant_id":       grantID,
+			"review_comment": commentValue,
 		})
 	if result.Error != nil {
 		return result.Error

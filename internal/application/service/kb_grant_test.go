@@ -80,6 +80,7 @@ func kbGrantHarness(t *testing.T) (interfaces.KBBorrowService, *gorm.DB, *stubAu
 			"admin":    {ID: "admin", Username: "管理员"},
 			"mgr":      {ID: "mgr", Username: "研发部管理者"},
 			"emp":      {ID: "emp", Username: "研发部员工"},
+			"mgr3":     {ID: "mgr3", Username: "市场部管理者"},
 			"emp3":     {ID: "emp3", Username: "市场部员工"},
 			"newbie":   {ID: "newbie", Username: "无部门新人"},
 			"outsider": {ID: "outsider", Username: "外部用户"},
@@ -130,15 +131,15 @@ func TestReviewBorrowRequestPermissionsAndTargets(t *testing.T) {
 	require.Error(t, err)
 
 	// A56⑥：普通员工调审批 API → 403（「借到本部门」选项不可达）。
-	_, err = svc.ReviewBorrowRequest(ctx, empCaller, req.ID, true, types.KBBorrowTargetDepartment, nil)
+	_, err = svc.ReviewBorrowRequest(ctx, empCaller, req.ID, true, types.KBBorrowTargetDepartment, nil, "")
 	requireForbidden(t, err)
 
 	// 跨部门管理者（研发部管理者审市场部的申请）→ 403：只有库所属部门的管理者能批。
-	_, err = svc.ReviewBorrowRequest(ctx, types.Caller{TenantID: 2, UserID: "mgr"}, req.ID, true, types.KBBorrowTargetSelf, nil)
+	_, err = svc.ReviewBorrowRequest(ctx, types.Caller{TenantID: 2, UserID: "mgr"}, req.ID, true, types.KBBorrowTargetSelf, nil, "")
 	requireForbidden(t, err)
 
 	// 正对照：市场部管理者批准 target=self → grant(grantee_user=申请人)，沿用申请天数。
-	reviewed, err := svc.ReviewBorrowRequest(ctx, mgr3Caller, req.ID, true, types.KBBorrowTargetSelf, nil)
+	reviewed, err := svc.ReviewBorrowRequest(ctx, mgr3Caller, req.ID, true, types.KBBorrowTargetSelf, nil, "")
 	require.NoError(t, err)
 	assert.Equal(t, types.KBBorrowStatusApproved, reviewed.Status)
 	require.NotNil(t, reviewed.GrantID)
@@ -155,7 +156,7 @@ func TestReviewBorrowRequestPermissionsAndTargets(t *testing.T) {
 	// A56④：管理者批准 target=department → grant(grantee_tenant=申请人的部门)。
 	requests2, err := svc.CreateBorrowRequest(ctx, empCaller, []string{"kb-dept3"}, nil, "借到部门")
 	require.NoError(t, err)
-	reviewed2, err := svc.ReviewBorrowRequest(ctx, mgr3Caller, requests2[0].ID, true, types.KBBorrowTargetDepartment, nil)
+	reviewed2, err := svc.ReviewBorrowRequest(ctx, mgr3Caller, requests2[0].ID, true, types.KBBorrowTargetDepartment, nil, "")
 	require.NoError(t, err)
 	grant2, err := grantRepo.GetByID(ctx, *reviewed2.GrantID)
 	require.NoError(t, err)
@@ -173,7 +174,7 @@ func TestAssignDepartmentGrantAndReGrantBan(t *testing.T) {
 	// 管理者（库所属部门=市场部）批准「借到本部门」→ 落到申请人的部门（研发部）。
 	requests, err := svc.CreateBorrowRequest(ctx, empCaller, []string{"kb-dept3"}, nil, "借到部门")
 	require.NoError(t, err)
-	reviewed, err := svc.ReviewBorrowRequest(ctx, mgr3Caller, requests[0].ID, true, types.KBBorrowTargetDepartment, nil)
+	reviewed, err := svc.ReviewBorrowRequest(ctx, mgr3Caller, requests[0].ID, true, types.KBBorrowTargetDepartment, nil, "")
 	require.NoError(t, err)
 	deptGrantID := *reviewed.GrantID
 
@@ -304,3 +305,52 @@ func TestGrantExpiryPassiveSettlement(t *testing.T) {
 func strPtr(s string) *string { return &s }
 
 func intPtr(v int) *int { return &v }
+
+// 任务39/A34：审批意见对申请人可见；批准后 view 带授权有效期。
+func TestBorrowReviewCommentVisibleToRequester(t *testing.T) {
+	svc, _, _ := kbGrantHarness(t)
+	ctx := context.Background()
+	empCaller := types.Caller{TenantID: 2, UserID: "emp"}
+	mgr3Caller := types.Caller{TenantID: 3, UserID: "mgr3"}
+
+	// 拒绝并写审批意见。
+	requests, err := svc.CreateBorrowRequest(ctx, empCaller, []string{"kb-dept3"}, intPtr(7), "项目需要")
+	require.NoError(t, err)
+	rejected, err := svc.ReviewBorrowRequest(ctx, mgr3Caller, requests[0].ID, false, "", nil, "非项目需要，暂不外借")
+	require.NoError(t, err)
+	require.NotNil(t, rejected.ReviewComment)
+	assert.Equal(t, "非项目需要，暂不外借", *rejected.ReviewComment)
+
+	// A34：申请人自查 —— 状态/库名/审批意见/审批人。
+	views, err := svc.ListMyBorrowRequests(ctx, "emp")
+	require.NoError(t, err)
+	require.Len(t, views, 1)
+	view := views[0]
+	assert.Equal(t, types.KBBorrowStatusRejected, view.Status)
+	assert.Equal(t, "市场部库", view.KBName)
+	require.NotNil(t, view.ReviewComment)
+	assert.Equal(t, "非项目需要，暂不外借", *view.ReviewComment)
+	assert.Equal(t, "市场部管理者", view.ReviewedByName)
+	assert.Nil(t, view.GrantExpiresAt, "rejected request has no grant expiry")
+
+	// 拒绝后可重新申请（唯一索引只拦 pending）；批准 7 天 → view 带授权到期。
+	requests2, err := svc.CreateBorrowRequest(ctx, empCaller, []string{"kb-dept3"}, intPtr(7), "再次申请")
+	require.NoError(t, err)
+	approved, err := svc.ReviewBorrowRequest(ctx, mgr3Caller, requests2[0].ID, true, types.KBBorrowTargetSelf, intPtr(7), "同意 7 天")
+	require.NoError(t, err)
+	require.NotNil(t, approved.GrantID)
+
+	views, err = svc.ListMyBorrowRequests(ctx, "emp")
+	require.NoError(t, err)
+	require.Len(t, views, 2)
+	byStatus := map[string]*types.KBBorrowRequestView{}
+	for _, v := range views {
+		byStatus[v.Status] = v
+	}
+	approvedView := byStatus[types.KBBorrowStatusApproved]
+	require.NotNil(t, approvedView, "approved request must be visible to the requester")
+	require.NotNil(t, approvedView.GrantExpiresAt, "approved request surfaces grant expiry (A34)")
+	require.NotNil(t, approvedView.ReviewComment)
+	assert.Equal(t, "同意 7 天", *approvedView.ReviewComment)
+	assert.Equal(t, "市场部库", approvedView.KBName)
+}

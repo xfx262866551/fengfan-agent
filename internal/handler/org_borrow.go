@@ -32,6 +32,8 @@ type reviewBorrowRequestRequest struct {
 	Action string `json:"action" binding:"required,oneof=approve reject"`
 	Target string `json:"target" binding:"omitempty,oneof=self department"`
 	Days   *int   `json:"days"`
+	// Comment 审批意见（任务39/A34）：拒绝理由/批准说明，可空；最长 512。
+	Comment string `json:"comment" binding:"omitempty,max=512"`
 }
 
 type assignGrantRequest struct {
@@ -131,7 +133,7 @@ func (h *OrgBorrowHandler) ReviewBorrowRequest(c *gin.Context) {
 		return
 	}
 	approve := req.Action == "approve"
-	request, err := h.borrowService.ReviewBorrowRequest(ctx, orgCaller(c), requestID, approve, req.Target, req.Days)
+	request, err := h.borrowService.ReviewBorrowRequest(ctx, orgCaller(c), requestID, approve, req.Target, req.Days, strings.TrimSpace(req.Comment))
 	if err != nil {
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{"request_id": requestID})
 		c.Error(err)
