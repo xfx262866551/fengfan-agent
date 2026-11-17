@@ -43,12 +43,13 @@ type orgStructureService struct {
 }
 
 // NewOrgStructureService wires the org-structure service.
+// joinRepo 由 db 内部构建（与 KBBorrowService 一致），避免容器必须按具体
+// repo 类型注册仓库——dig 只能按接口/类型精确注入。
 func NewOrgStructureService(
 	tenantRepo interfaces.TenantRepository,
 	tenantSvc interfaces.TenantService,
 	memberSvc interfaces.TenantMemberService,
 	settings interfaces.SystemSettingService,
-	joinRepo *repository.DepartmentJoinRequestRepository,
 	personalKB PersonalKBProvisioner,
 	userService interfaces.UserService,
 	audit interfaces.AuditLogService,
@@ -59,7 +60,7 @@ func NewOrgStructureService(
 		tenantSvc:   tenantSvc,
 		memberSvc:   memberSvc,
 		settings:    settings,
-		joinRepo:    joinRepo,
+		joinRepo:    repository.NewDepartmentJoinRequestRepository(db),
 		personalKB:  personalKB,
 		userService: userService,
 		audit:       audit,
@@ -664,6 +665,11 @@ func (s *orgStructureService) ReviewJoinRequest(
 	dept, err := s.tenantRepo.GetTenantByID(ctx, req.DeptTenantID)
 	if err != nil {
 		return nil, werrors.NewNotFoundError("部门不存在")
+	}
+	// A49⑤ 的纵深防御：成员只能写进「挂了公司」的子租户；请求行被篡改成
+	// 根租户或孤儿租户时一律拒绝。
+	if dept.ParentID == nil {
+		return nil, werrors.NewForbiddenError("目标工作区不是部门")
 	}
 	if dept.Status != types.DepartmentStatusActive {
 		return nil, werrors.NewConflictError("部门已停用，无法批准；可先恢复部门再审批")

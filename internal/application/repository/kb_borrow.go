@@ -209,15 +209,20 @@ func (r *KBBorrowRequestRepository) HasPending(ctx context.Context, kbID, userID
 }
 
 // SetReviewed marks the request approved/rejected and stores the generated grant id.
+// target 为空时写 NULL（迁移 000155 的 CHECK 不接受空串）。
 func (r *KBBorrowRequestRepository) SetReviewed(
 	ctx context.Context, id, status, target, reviewer, grantID string,
 ) error {
 	now := time.Now()
+	var targetValue interface{}
+	if target != "" {
+		targetValue = target
+	}
 	result := r.db.WithContext(ctx).Model(&types.KBBorrowRequest{}).
 		Where("id = ? AND status = ?", id, types.KBBorrowStatusPending).
 		Updates(map[string]interface{}{
 			"status":      status,
-			"target":      target,
+			"target":      targetValue,
 			"reviewed_by": reviewer,
 			"reviewed_at": &now,
 			"grant_id":    grantID,

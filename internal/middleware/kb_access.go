@@ -354,5 +354,9 @@ func resolveKBAccess(
 	if tl, ok := kbService.(access.KBMetaLookup); ok {
 		request.TierLookup = tl
 	}
+	// 阶段 1d（任务63/64/68）：跨租户的组织读取门（借调/分享/冻结例外/公司库）。
+	if orgLookup, ok := kbService.(access.KBOrgReadLookup); ok {
+		request.OrgReadable = orgLookup.CheckOrgReadable
+	}
 	return access.ResolveKB(ctx, request, kb, requiredPermission, kbShareService, agentShareService)
 }

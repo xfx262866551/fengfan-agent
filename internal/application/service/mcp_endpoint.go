@@ -341,6 +341,9 @@ func (s *mcpEndpointService) validateKnowledgeBases(
 		if tl, ok := s.kbService.(access.KBMetaLookup); ok {
 			req.TierLookup = tl
 		}
+		if orgLookup, ok := s.kbService.(access.KBOrgReadLookup); ok {
+			req.OrgReadable = orgLookup.CheckOrgReadable
+		}
 		if _, err := access.ResolveKB(ctx, req, kb,
 			types.OrgRoleViewer, s.kbShareService, nil); err != nil {
 			return nil, apperrors.NewNotFoundError("knowledge base not found: " + id)

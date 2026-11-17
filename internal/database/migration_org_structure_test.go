@@ -121,6 +121,9 @@ func TestOrgStructureSQLiteMigrationUpDown(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _, _ = m.Close() }()
 
+	// 000062 不再是链顶（后续迁移如 000063 借调队列落在其上），显式定位
+	// 到 000062 再 down/up，而不是从顶部 Steps(-1)。
+	require.NoError(t, m.Force(62))
 	// down 一步：两张新表与唯一索引消失，回到任务 54 之前
 	require.NoError(t, m.Steps(-1))
 	require.False(t, tableExists(t, db, "kb_access_grants"))
@@ -128,7 +131,7 @@ func TestOrgStructureSQLiteMigrationUpDown(t *testing.T) {
 	require.False(t, indexExists(t, db, "uq_tenants_single_root"))
 
 	// 再 up：结构回来且约束仍生效
-	require.NoError(t, m.Up())
+	require.NoError(t, m.Steps(1))
 	require.True(t, tableExists(t, db, "kb_access_grants"))
 	require.True(t, indexExists(t, db, "uq_tenants_single_root"))
 

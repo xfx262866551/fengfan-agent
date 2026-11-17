@@ -63,6 +63,8 @@ var versionedSQLiteTables = []string{
 	// 000062 org structure (versioned 000154, 任务54)
 	"kb_access_grants",
 	"department_join_requests",
+	// 000063 borrow requests (versioned 000155, 任务63)
+	"kb_borrow_requests",
 }
 
 // versionedSQLiteColumns maps each existing table to the columns that the
@@ -104,7 +106,7 @@ var versionedSQLiteColumns = map[string][]string{
 	}, // 000028
 }
 
-const expectedSQLiteMigrationVersion = 62
+const expectedSQLiteMigrationVersion = 63
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)

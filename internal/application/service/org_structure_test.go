@@ -96,7 +96,6 @@ func newOrgHarness(t *testing.T, enabled bool) (interfaces.OrgStructureService, 
 		// 审计接到成员服务：管理者指定/加入审批的成员变更也要落审计（任务61）。
 		NewTenantMemberService(repository.NewTenantMemberRepository(db), auditStub, nil, nil),
 		&orgFlagStub{enabled: enabled},
-		repository.NewDepartmentJoinRequestRepository(db),
 		kbStub,
 		&orgUserStub{users: map[string]*types.User{
 			"admin": {ID: "admin", Username: "管理员", Email: "admin@fengfan.local"},
@@ -397,6 +396,28 @@ func TestListPendingJoinRequestsPermission(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, pending, 1)
 	require.Equal(t, "newbie", pending[0].UserID)
+}
+
+// ---------- A49⑤ 负对照：成员只能写进「挂了公司」的子租户 ----------
+
+func TestMemberWritesRequireARealDepartment(t *testing.T) {
+	svc, _, db := newOrgHarness(t, true)
+	ctx := context.Background()
+
+	// 管理者指定：目标 = 公司根租户（不是部门）→ 拒绝。
+	_, err := svc.SetDepartmentManager(ctx, orgAdminCaller(), 1, "newbie")
+	require.Error(t, err, "the company root is not a department")
+
+	// 审批：请求行被篡改成根租户 → 拒绝（另一条成员授予入口）。
+	req := &types.DepartmentJoinRequest{
+		UserID: "newbie", DeptTenantID: 1, Status: types.DepartmentJoinStatusPending,
+	}
+	require.NoError(t, db.Create(req).Error)
+	_, err = svc.ReviewJoinRequest(ctx, orgAdminCaller(), req.ID, true)
+	require.Error(t, err, "join approval into a non-department tenant must be rejected")
+	membership, mErr := repository.NewTenantMemberRepository(db).Get(ctx, "newbie", 1)
+	require.NoError(t, mErr)
+	require.Nil(t, membership, "no membership row may be written")
 }
 
 // ---------- 任务62（A55）：部门库目录全公司可见 ----------

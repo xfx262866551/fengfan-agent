@@ -147,7 +147,8 @@ type KBBorrowRequest struct {
 	// Status pending / approved / rejected。
 	Status string `json:"status" gorm:"type:varchar(16);not null;default:'pending'"`
 	// Target 批准时确定的去向（仅部门管理者能选，A56④⑤）：self / department。
-	Target string `json:"target,omitempty" gorm:"type:varchar(16)"`
+	// 指针类型：未审批时为 NULL（迁移 000155 的 CHECK 只接受 self/department/NULL）。
+	Target *string `json:"target,omitempty" gorm:"type:varchar(16)"`
 	// ReviewedBy 审批人。
 	ReviewedBy *string `json:"reviewed_by,omitempty" gorm:"type:varchar(36)"`
 	// ReviewedAt 审批时间。

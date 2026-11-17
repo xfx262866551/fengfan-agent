@@ -29,6 +29,15 @@ type KBRequest struct {
 	// 只有创建者本人直接授权，其他人（含部门管理者）落入共享/agent 判定
 	// （个人库无共享 → 拒绝）。nil = 调用方无层级来源，保持旧行为。
 	TierLookup KBMetaLookup
+	// OrgReadable 阶段 1d（任务63/64/68）：组织读取门——跨租户时把
+	// 冻结/借调/分享/再分配/公司库可见性统一交给分层门判定。
+	// nil = 未接线（旧行为：仅组织共享路径）。
+	OrgReadable func(ctx context.Context, kbID string, kbTenantID uint64) (bool, error)
+}
+
+// KBOrgReadLookup 由知识库服务实现，供 ResolveKB 的跨租户路径使用。
+type KBOrgReadLookup interface {
+	CheckOrgReadable(ctx context.Context, kbID string, kbTenantID uint64) (bool, error)
 }
 
 // KBAccess binds a resolved resource permission to its original caller.
@@ -140,6 +149,15 @@ func ResolveKB(ctx context.Context, request KBRequest, kb *types.KnowledgeBase, 
 		permission, shared, err := permissions.Permission(kb.ID)
 		if err == nil && shared && permission.HasPermission(required) {
 			return grant(permission)
+		}
+	}
+	// 阶段 1d（任务63/64/68）：组织读取门——借调/分享/再分配授权、
+	// 停用部门的公司管理者例外、公司库全公司可见。只授只读权限
+	// （写仍由 CheckWritableForKBTier 按层级收紧，写 ⊆ 读）。
+	if request.OrgReadable != nil {
+		allowed, orgErr := request.OrgReadable(ctx, kb.ID, kb.TenantID)
+		if orgErr == nil && allowed && required == types.OrgRoleViewer {
+			return grant(types.OrgRoleViewer)
 		}
 	}
 	if required != types.OrgRoleViewer || agents == nil {

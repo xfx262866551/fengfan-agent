@@ -168,6 +168,19 @@ func (s *knowledgeBaseService) GetKBTierMeta(
 	return s.tierMetaLookup.GetKBTierMeta(ctx, kbID)
 }
 
+// CheckOrgReadable implements access.KBOrgReadLookup：把分层门（冻结/借调/
+// 分享/再分配/公司库可见性）暴露给 ResolveKB 的跨租户路径（任务68 联调
+// 发现 detail/content API 与 agent 检索必须共用同一套组织读取门）。
+// 门未接线时返回 false（调用方落回旧共享路径）。
+func (s *knowledgeBaseService) CheckOrgReadable(
+	ctx context.Context, kbID string, kbTenantID uint64,
+) (bool, error) {
+	if s == nil || s.enterpriseTierGate == nil {
+		return false, nil
+	}
+	return s.enterpriseTierGate.CheckReadableForKB(ctx, kbID, kbTenantID, types.OrgRoleViewer)
+}
+
 // WireEnterpriseTierGate 是容器装配入口：构造真实分层门（db 元数据查询 +
 // 协议开关 + 共享判定）并注入 knowledgeBaseService；同时注入审批放行判定
 // （A3：批准后的跨租户读取在检索入口生效）。由 container.Invoke 调用。

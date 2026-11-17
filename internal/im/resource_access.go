@@ -68,6 +68,9 @@ func (s *Service) authorizeOutboundResource(
 		if tl, ok := s.kbService.(access.KBMetaLookup); ok {
 			req.TierLookup = tl
 		}
+		if orgLookup, ok := s.kbService.(access.KBOrgReadLookup); ok {
+			req.OrgReadable = orgLookup.CheckOrgReadable
+		}
 		grant, err := access.ResolveKB(ctx, req, kb,
 			types.OrgRoleViewer, s.kbShareService, nil)
 		if err != nil {

@@ -215,6 +215,10 @@ func (h *KnowledgeHandler) resolveKnowledgeAndValidateKBAccess(
 	if tl, ok := h.kbService.(access.KBMetaLookup); ok {
 		request.TierLookup = tl
 	}
+	// 阶段 1d（任务63/64/68）：跨租户的组织读取门（借调/分享/冻结例外/公司库）。
+	if orgLookup, ok := h.kbService.(access.KBOrgReadLookup); ok {
+		request.OrgReadable = orgLookup.CheckOrgReadable
+	}
 	grant, err := access.ResolveKB(ctx, request, kb, requiredPermission, h.kbShareService, h.agentShareService)
 	if goerrors.Is(err, access.ErrForbidden) {
 		return nil, ctx, errors.NewForbiddenError("Permission denied to access this knowledge")
