@@ -206,6 +206,49 @@ grep -nE 'panic|fatal|signal|ERROR' /e/tmp/fengfan-server.log | tail -30
 - 预留式记账（放行前先扣后回滚，需处理进程崩溃的悬挂预留）；
 - 上传队列化（并发转串行，用户侧等待变长）。
 
+## 已知问题：本机 Windows 环境的既有失败与验证盲区（2026-11-18 登记）
+
+> **用途**：避免每次回归都把这几条当成新 bug 重查一遍。
+> 判定口径：**在干净的 HEAD 上也能复现 → 是环境问题，不是当次改动引入的。**
+
+### 1 测试失败（Windows 平台，非代码缺陷）
+
+| 失败用例 | 现象 | 原因 |
+|:---------|:-----|:-----|
+| `TestMigrationSourcesHaveUniqueVersions` | 版本检查失败 | Windows 路径/文件排序语义 |
+| `TestMultipartFormCleanupRemovesDiskTemporaryFiles` | 临时文件未清理 | Windows 文件锁释放时机 |
+| `internal/handler/session` 的 3 个 `approvedProjectDir` 用例 | 断言失败 | Windows 路径分隔符是 `\`，用例按 `/` 断言 |
+| `internal/agent/tools` 数个 shell/schema 用例 | `/bin/bash` 不存在 | 本机无 bash 与沙箱后端 |
+| SQLite 相关 repository 用例 | DDL 缺 `hierarchy` 列 / 临时文件锁 | 测试库 schema 未跟上迁移 |
+
+**处理**：本地回归时用 `git stash` 后在干净 HEAD 上复跑确认；**不要在 Windows 上判断这些是回归**。
+**建议**：Linux CI 上跑全量，或给这些用例加 `//go:build !windows` 标记。
+
+### 2 验证盲区（本机做不了，需完整环境）
+
+| 盲区 | 影响 | 需要什么 |
+|:-----|:-----|:---------|
+| **DOC 类攻击样本（3 条）恒 SKIP** | 攻击样本集只跑通 9/12 | 链接了文档解析引擎的构建（本机构建未链接，`parse_status=failed` 无法投毒文档） |
+| **shell 类工具未注册** | 任务 44/45/46 的实机验证用 `query_external_db` 代替 `shell_exec` | 沙箱后端（Docker 沙箱默认关闭） |
+| **SSO 真实扫码**（A30） | 只用密码注册路径验证过 | 钉钉/飞书真实凭据 |
+
+**处理**：这三项**必须在完整环境补验**，不能因为本机过了就认为安全件已验收。
+**特别注意**：任务 45（工具白名单）与 46（二次确认）的拒绝锁语义，在有沙箱的环境要重跑一次
+真实 `shell_exec` → `shell_exec_async` 的负对照。
+
+### 3 安全开关当前状态（观察期）
+
+截至 2026-11-18，四个开关的库内值与预期：
+
+| 开关 | 期望 | 说明 |
+|:-----|:-----|:-----|
+| `enterprise.agent_input_filter` | true + mode=record | mode 在任务48 落地后可用 |
+| `enterprise.agent_output_guard` | true + mode=record | |
+| `enterprise.agent_tool_whitelist` | true + mode=record | |
+| `enterprise.agent_confirm_risky` | **false** | 会改变交互，观察期不动 |
+
+**观察期结束后怎么切**：见下一节「Agent 安全开关上线顺序」的误杀率算法。
+
 ## 常见问题排查
 
 | 症状 | 可能原因 | 排查步骤 |
