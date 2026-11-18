@@ -66,7 +66,7 @@
 
 | # | 任务 | 问题 | 严重度 | 证据 | 验收 | 做法 |
 |:--|:-----|:-----|:-------|:-----|:-----|:-----|
-| 84 | **模型同名唯一约束缺失** | ①DB 层 `models` 表**没有 `(tenant_id, type, name)` 唯一约束**（索引只有 pkey/is_builtin/managed_by/source/type）；②`CreateModel`（`model.go:166` 附近）**不查重**，直接创建；两层都缺 → 可建无限同名模型。③连带：两个同名可同时是默认（`clearOtherTypeDefaults` 只按 type 清，挡不住建重复） | 🔴 数据完整性 | 库内实测两条 `glm-5.3-flash`（`062356d6` 2026-11-15 / `2fc4a832` 2026-11-18）**都 `is_default=t`**；用户明确「一个名字模型应该只有一个的」 | 详见 `任务50-模型同名唯一.md` §4 的 8 条 | ①迁移加唯一索引 `(tenant_id, type, lower(name)) WHERE deleted_at IS NULL`（三套迁移）**并在同一迁移里清理存量重复**（保留被 `default_settings` 引用的、其次创建早的，其余软删除）；②`CreateModel` 与 `UpdateModel` 改名都查重，冲突返回可读错误（非 500）；③大小写不敏感；不同类型同名允许；跨租户同名允许 |
+| 84 | **模型同名唯一约束缺失（已修，A71）** | ①DB 层 `models` 表**没有 `(tenant_id, type, name)` 唯一约束**（索引只有 pkey/is_builtin/managed_by/source/type）；②`CreateModel`（`model.go:166` 附近）**不查重**，直接创建；两层都缺 → 可建无限同名模型。③连带：两个同名可同时是默认（`clearOtherTypeDefaults` 只按 type 清，挡不住建重复） | 🔴 数据完整性 | 库内实测两条 `glm-5.3-flash`（`062356d6` 2026-11-15 / `2fc4a832` 2026-11-18）**都 `is_default=t`**；用户明确「一个名字模型应该只有一个的」 | 详见 `任务50-模型同名唯一.md` §4 的 8 条 | **已实现（2026-11-18）**，见验收自查 §1.9：①迁移 `versioned/000157`、`sqlite/000065`、`mysql/000065` 三套同步——**同一迁移内先按「被 default_settings 引用 > 创建早」软删存量重复、再加唯一索引** `(tenant_id, type, lower(name)) WHERE deleted_at IS NULL`（本机库实测 156→157 迁移后只剩 `062356d6` 一条活跃，大小写变体重复被清）；②`CreateModel`/`UpdateModel` 改名查重，冲突 409 可读提示「同类型下已存在名为…」；③复制自动取不冲突行名（`-copy` 后缀）并把源模型名写入 `extra_config.remote_model_name`，线上调用 id 不变。curl 负对照：不同类型同名放行、软删后重建放行、不同租户同名放行（单测）；浏览器：新建重名显示可读报错不 500 |
 
 ## 2.2 第二轮走查发现（2026-11-17 晚，浏览器实测）
 | # | 任务 | 问题 | 严重度 | 证据 | 验收 |

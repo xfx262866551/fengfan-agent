@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/models"
 	"github.com/Tencent/WeKnora/internal/models/api"
 	"github.com/Tencent/WeKnora/internal/models/utils/ollama"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -26,8 +27,15 @@ type OllamaChat struct {
 
 // NewOllamaChat 创建 Ollama 聊天实例
 func NewOllamaChat(config *ChatConfig, ollamaService *ollama.OllamaService) (*OllamaChat, error) {
+	// 任务84/A67：行名可以与拉取的模型名不同（复制为满足同名唯一而改名，
+	// 或运营者手动改名）。实际打给 Ollama 的模型名走 remote_model_name
+	// 覆盖，与远程协议在 runtime 解析里的行为一致。
+	modelName := config.ModelName
+	if override := strings.TrimSpace(config.ExtraConfig[models.ExtraRemoteModelName]); override != "" {
+		modelName = override
+	}
 	return &OllamaChat{
-		modelName:     config.ModelName,
+		modelName:     modelName,
 		modelID:       config.ModelID,
 		ollamaService: ollamaService,
 	}, nil

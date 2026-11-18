@@ -10,6 +10,7 @@ import (
 
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/models"
 	"github.com/Tencent/WeKnora/internal/models/asr"
 	"github.com/Tencent/WeKnora/internal/models/chat"
 	"github.com/Tencent/WeKnora/internal/models/embedding"
@@ -153,6 +154,41 @@ func (s *modelService) resolveWeKnoraCloudCredentials(ctx context.Context, param
 	return
 }
 
+// modelNameConflict returns the active model in the same company tenant with
+// the same type and the same name, case-insensitive (任务84/A67：同租户 +
+// 同类型 + 同名唯一，方案 A). excludeID skips the row being renamed. Names are
+// compared trimmed: a name is a human-facing identifier, not a byte-exact key.
+// The repo's List already filters soft-deleted rows, so a deleted model never
+// blocks recreating the same name (unique index WHERE deleted_at IS NULL).
+func (s *modelService) modelNameConflict(
+	ctx context.Context, tenantID uint64, modelType types.ModelType, name, excludeID string,
+) (*types.Model, error) {
+	target := strings.ToLower(strings.TrimSpace(name))
+	if target == "" {
+		return nil, nil
+	}
+	models, err := s.repo.List(ctx, tenantID, modelType, "")
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range models {
+		if m == nil || (excludeID != "" && m.ID == excludeID) {
+			continue
+		}
+		if strings.ToLower(strings.TrimSpace(m.Name)) == target {
+			return m, nil
+		}
+	}
+	return nil, nil
+}
+
+// modelNameConflictError is the readable 409 the UI can surface directly
+// (acceptance ⑧: a readable message, never a 500 from the unique index).
+func modelNameConflictError(conflict *types.Model) error {
+	return apperrors.NewConflictError(fmt.Sprintf(
+		"同类型下已存在名为「%s」的模型，请直接编辑已有模型或改名后再创建", conflict.Name))
+}
+
 // CreateModel creates a new model in the repository
 // For local models, it initiates an asynchronous download process
 // Remote models are immediately set to active status
@@ -164,6 +200,15 @@ func (s *modelService) CreateModel(ctx context.Context, model *types.Model) erro
 	}
 	model.TenantID = tenantID
 	logger.Infof(ctx, "Creating model: %s, type: %s, source: %s", model.Name, model.Type, model.Source)
+
+	// 任务84/A67：同租户+同类型+同名唯一（大小写不敏感）。内置模型
+	// （managed_by_yaml）同样参与约束——用户看到重复名字就是问题
+	// （任务50 §3.2 决策：一律挡，无论来源）。
+	if conflict, err := s.modelNameConflict(ctx, tenantID, model.Type, model.Name, ""); err != nil {
+		return err
+	} else if conflict != nil {
+		return modelNameConflictError(conflict)
+	}
 
 	// Handle remote models (e.g., OpenAI, Azure)
 	if model.Source == types.ModelSourceRemote {
@@ -244,9 +289,36 @@ func (s *modelService) CopyModel(ctx context.Context, sourceID, displayName stri
 	if err != nil {
 		return nil, err
 	}
+	// 任务84/A67：同租户同类型同名唯一。复制的行名必须换成一个不冲突的
+	// 名字（源模型自己就占着这个名字），同时把源模型的厂商模型名写进
+	// extra_config.remote_model_name——provider 请求体里的 model 字段来自
+	// models.name，runtime 解析对该键放行，所以线上调用的模型 id 不变。
+	rowName := source.Name
+	for attempt := 0; ; attempt++ {
+		conflict, err := s.modelNameConflict(ctx, tenantID, source.Type, rowName, "")
+		if err != nil {
+			return nil, err
+		}
+		if conflict == nil {
+			break
+		}
+		if attempt == 0 {
+			rowName = source.Name + "-copy"
+		} else {
+			rowName = fmt.Sprintf("%s-copy-%d", source.Name, attempt+1)
+		}
+	}
+	if rowName != source.Name && params.ExtraConfig[models.ExtraRemoteModelName] == "" {
+		if params.ExtraConfig == nil {
+			params.ExtraConfig = make(map[string]string)
+		}
+		params.ExtraConfig[models.ExtraRemoteModelName] = source.Name
+		logger.Infof(ctx, "Copy renamed to %q to keep name unique; wire model stays %q",
+			rowName, source.Name)
+	}
 	model := &types.Model{
 		TenantID:    tenantID,
-		Name:        source.Name,
+		Name:        rowName,
 		DisplayName: displayName,
 		Type:        source.Type,
 		Source:      source.Source,
@@ -286,7 +358,13 @@ func (s *modelService) downloadModelAsync(ctx context.Context, model *types.Mode
 	newCtx := logger.CloneContext(ctx)
 	go func() {
 		logger.Info(newCtx, "Background download started")
-		err := s.ollamaService.PullModel(newCtx, model.Name)
+		// 行名可能与拉取名不同（复制时为满足同名唯一而改名），拉取跟
+		// 线上调用一致地走 remote_model_name 覆盖。
+		pullName := model.Name
+		if override := strings.TrimSpace(model.Parameters.ExtraConfig[models.ExtraRemoteModelName]); override != "" {
+			pullName = override
+		}
+		err := s.ollamaService.PullModel(newCtx, pullName)
 		if err != nil {
 			logger.ErrorWithFields(newCtx, err, map[string]interface{}{
 				"model_name": model.Name,
@@ -435,6 +513,17 @@ func (s *modelService) UpdateModel(ctx context.Context, model *types.Model) erro
 	} else {
 		// 非内置模型一律写回公司根租户，避免部门上下文写入部门行。
 		model.TenantID = tenantID
+	}
+
+	// 任务84/A67：改名也不得撞同名——否则改名就是绕过唯一约束的后门。
+	// 名字没变（或为空）时不检查，避免把默认切换等无关更新挡住。
+	if existingModel != nil && strings.TrimSpace(model.Name) != "" &&
+		!strings.EqualFold(strings.TrimSpace(model.Name), strings.TrimSpace(existingModel.Name)) {
+		if conflict, err := s.modelNameConflict(ctx, tenantID, model.Type, model.Name, existingModel.ID); err != nil {
+			return err
+		} else if conflict != nil {
+			return modelNameConflictError(conflict)
+		}
 	}
 
 	// Update model in repository

@@ -63,8 +63,13 @@ func GrantsProductDocs(agent *CustomAgent) bool {
 // case. The run then resolves the chat model through the same
 // DefaultFor → is_default → first-active chain quick answer uses, and the
 // rerank model from the workspace.
+//
+// The marker is the row's IsBuiltin flag only. A stored record that merely
+// reuses a builtin ID with IsBuiltin=false is a custom agent (see
+// TestResolveChatModelIDFallbackIsLimitedToInternalBuiltins) and gets no
+// fallback.
 func UsesWorkspaceModelFallback(agent *CustomAgent) bool {
-	return agent != nil && (agent.IsBuiltin || IsBuiltinAgentID(agent.ID))
+	return agent != nil && agent.IsBuiltin
 }
 
 // RunsInSharedKBWorkspace reports whether a built-in agent opened on one

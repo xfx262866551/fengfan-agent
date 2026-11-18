@@ -226,6 +226,8 @@ grep -nE 'panic|fatal|signal|ERROR' /e/tmp/fengfan-server.log | tail -30
 | `internal/handler/session` 的 3 个 `approvedProjectDir` 用例 | 断言失败 | Windows 路径分隔符是 `\`，用例按 `/` 断言 |
 | `internal/agent/tools` 数个 shell/schema 用例 | `/bin/bash` 不存在 | 本机无 bash 与沙箱后端 |
 | SQLite 相关 repository 用例 | DDL 缺 `hierarchy` 列 / 临时文件锁 | 测试库 schema 未跟上迁移 |
+| `internal/database` 的 7 个迁移用例（TestSQLiteMigrations*、TestOrgStructureSQLiteMigrationUpDown、TestMigrationDirectoriesLoad、TestMigrationSourcesHaveUniqueVersions） | `file://E:\...` 被 URL 解析成带端口、版本断言过期等 | 干净 HEAD 复跑同样失败（2026-11-19 worktree 核对）；`expectedSQLiteMigrationVersion=63` 是常量没跟着迁移走，每加一批 SQLite 迁移要同步更新 |
+| `internal/application/service` 的 DataSource 调度 / 沙箱 / 技能 / 升级 / DeleteStore 系列用例 | Windows 文件锁、无沙箱后端、`/bin/bash` 等 | 干净 HEAD 复跑同样失败（2026-11-19 worktree 核对，26 条基线）；回归时只对比「本轮新增失败」 |
 | `handler.TestDataSourceScheduleAPIRejectsInvalidCron` | `TempDir RemoveAll`：`schedule.db` 被占用 | 同上的 SQLite 文件锁（Windows 句柄释放慢） |
 | `handler.TestBatchDownloadKnowledge*` | 断言"临时目录为空"失败，列出整个 `%TEMP%` | 用例拿 `os.TempDir()` 当私有目录断言；Windows 上必然非空 |
 | `handler.TestDeploymentCapabilityKeysMatchFrontend` | frontend keys 带尾随 `',` | 用例的源码解析正则未跟随前端文件的引号/换行写法（与功能无关） |
