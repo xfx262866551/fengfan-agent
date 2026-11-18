@@ -451,6 +451,237 @@ func (s *modelService) UpdateModel(ctx context.Context, model *types.Model) erro
 	return nil
 }
 
+// modelDefaultPurposesOrder fixes the purpose order so projections and audit
+// payloads are stable (map iteration is not).
+var modelDefaultPurposesOrder = []string{
+	string(types.ModelTypeKnowledgeQA),
+	types.ModelDefaultPurposeUtility,
+	string(types.ModelTypeEmbedding),
+	string(types.ModelTypeRerank),
+	string(types.ModelTypeVLLM),
+	string(types.ModelTypeASR),
+}
+
+// defaultSettingsSlot returns the DefaultSettings field that stores the
+// workspace default for a purpose, or nil when the purpose is unknown.
+func defaultSettingsSlot(settings *types.DefaultSettings, purpose string) *string {
+	switch purpose {
+	case string(types.ModelTypeKnowledgeQA):
+		return &settings.ChatModelID
+	case types.ModelDefaultPurposeUtility:
+		return &settings.UtilityModelID
+	case string(types.ModelTypeEmbedding):
+		return &settings.EmbeddingModelID
+	case string(types.ModelTypeRerank):
+		return &settings.RerankModelID
+	case string(types.ModelTypeVLLM):
+		return &settings.VLMModelID
+	case string(types.ModelTypeASR):
+		return &settings.ASRModelID
+	default:
+		return nil
+	}
+}
+
+// modelSupportsDefaultPurpose mirrors the DefaultSettings slot validation:
+// a purpose slot only accepts a model that can serve that capability.
+func modelSupportsDefaultPurpose(model *types.Model, purpose string) bool {
+	if purpose == types.ModelDefaultPurposeUtility {
+		return model.SupportsType(types.ModelTypeKnowledgeQA)
+	}
+	return model.SupportsType(types.ModelType(purpose))
+}
+
+// SetModelDefault makes or clears the workspace-default role of one model
+// (任务83/A64⑦).
+//
+// A model can be made default for its own type (is_default, the model
+// management "设为默认" action), for an explicit purpose set (default_for),
+// or both. The write is coordinated on two layers so one type never has two
+// defaults:
+//
+//   - the row's is_default flag, for the model's native type. Every other
+//     model of that type in the company workspace is cleared.
+//   - the company root workspace's DefaultSettings slots, the persisted form
+//     of DefaultFor. The previous holder's slot is overwritten, so the
+//     projected default_for cannot point back at the old model.
+//
+// defaultFor, when non-nil, is the complete desired purpose set and replaces
+// what the model previously held. When nil, the model keeps its other
+// purposes and only isDefault is applied.
+func (s *modelService) SetModelDefault(
+	ctx context.Context, id string, defaultFor []string, isDefault *bool,
+) (*types.Model, error) {
+	if defaultFor == nil && isDefault == nil {
+		return nil, apperrors.NewBadRequestError("is_default or default_for is required")
+	}
+
+	tenantID, err := s.requireCompanyModelWrite(ctx)
+	if err != nil {
+		return nil, err
+	}
+	model, err := s.repo.GetByID(ctx, tenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	if model == nil {
+		return nil, ErrModelNotFound
+	}
+	if model.Status != types.ModelStatusActive {
+		return nil, apperrors.NewBadRequestError("只有可用状态的模型可以设为默认")
+	}
+
+	// The workspace defaults are stored on the company root tenant; the
+	// model rows live there too, so one update covers both layers.
+	settings := types.DefaultSettings{}
+	rootTenant, err := s.loadCompanyWorkspace(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	if rootTenant != nil && rootTenant.DefaultSettings != nil {
+		settings = *rootTenant.DefaultSettings
+		settings.Normalize()
+	}
+
+	desired := make(map[string]bool, len(modelDefaultPurposesOrder))
+	if defaultFor != nil {
+		for _, raw := range defaultFor {
+			purpose := strings.TrimSpace(raw)
+			if purpose == "" {
+				continue
+			}
+			if defaultSettingsSlot(&settings, purpose) == nil {
+				return nil, apperrors.NewBadRequestError(fmt.Sprintf("unknown default purpose: %s", purpose))
+			}
+			desired[purpose] = true
+		}
+	} else {
+		// Keep the model's current purposes and only flip its native type.
+		for _, purpose := range modelDefaultPurposesOrder {
+			if slot := defaultSettingsSlot(&settings, purpose); slot != nil && *slot == model.ID {
+				desired[purpose] = true
+			}
+		}
+		if model.IsDefault {
+			desired[string(model.Type)] = true
+		}
+	}
+	nativePurpose := string(model.Type)
+	if isDefault != nil {
+		if *isDefault {
+			desired[nativePurpose] = true
+		} else {
+			delete(desired, nativePurpose)
+		}
+	}
+	for purpose := range desired {
+		if !modelSupportsDefaultPurpose(model, purpose) {
+			return nil, apperrors.NewBadRequestError(fmt.Sprintf(
+				"model %s cannot be the %s default", model.ID, purpose))
+		}
+	}
+
+	// Layer 1: the row flag, with same-type siblings cleared.
+	shouldBeRowDefault := desired[nativePurpose]
+	if model.IsDefault != shouldBeRowDefault {
+		model.IsDefault = shouldBeRowDefault
+		if err := s.repo.Update(ctx, model); err != nil {
+			return nil, err
+		}
+	}
+	if shouldBeRowDefault {
+		if err := s.clearOtherTypeDefaults(ctx, tenantID, model); err != nil {
+			return nil, err
+		}
+	}
+
+	// Layer 2: workspace default slots. Slots not in the desired set keep
+	// their current model; a slot pointing at this model is cleared.
+	next := settings
+	settingsChanged := false
+	for _, purpose := range modelDefaultPurposesOrder {
+		slot := defaultSettingsSlot(&next, purpose)
+		if slot == nil {
+			continue
+		}
+		if desired[purpose] {
+			if *slot != model.ID {
+				*slot = model.ID
+				settingsChanged = true
+			}
+			continue
+		}
+		if *slot == model.ID {
+			*slot = ""
+			settingsChanged = true
+		}
+	}
+	if settingsChanged {
+		if rootTenant == nil {
+			logger.Warnf(ctx, "Workspace defaults not persisted for model %s: no tenant service", model.ID)
+		} else {
+			updated := *rootTenant
+			updated.DefaultSettings = &next
+			if _, err := s.tenantService.UpdateTenant(ctx, &updated); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	model.DefaultFor = make([]string, 0, len(desired))
+	for _, purpose := range modelDefaultPurposesOrder {
+		if desired[purpose] {
+			model.DefaultFor = append(model.DefaultFor, purpose)
+		}
+	}
+	logger.Infof(ctx, "Model %s default roles updated: is_default=%v default_for=%v",
+		model.ID, model.IsDefault, model.DefaultFor)
+	return model, nil
+}
+
+// loadCompanyWorkspace returns the tenant that owns the workspace defaults.
+// Nil means the deployment has no tenant service (tests/legacy single-tenant),
+// in which case only the row flag can be written.
+func (s *modelService) loadCompanyWorkspace(
+	ctx context.Context, tenantID uint64,
+) (*types.Tenant, error) {
+	if s.tenantService == nil {
+		return nil, nil
+	}
+	tenant, err := s.tenantService.GetTenantByID(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	if tenant == nil {
+		return nil, apperrors.NewInternalServerError("company workspace not found")
+	}
+	return tenant, nil
+}
+
+// clearOtherTypeDefaults clears the persisted is_default flag of every other
+// model of the same type in the company scope. The repository's
+// ClearDefaultByType is tenant-scoped only, while the visible set also
+// includes builtin rows owned by another tenant, so this walks the list.
+func (s *modelService) clearOtherTypeDefaults(
+	ctx context.Context, tenantID uint64, keep *types.Model,
+) error {
+	models, err := s.repo.List(ctx, tenantID, keep.Type, "")
+	if err != nil {
+		return err
+	}
+	for _, m := range models {
+		if m == nil || m.ID == keep.ID || !m.IsDefault {
+			continue
+		}
+		m.IsDefault = false
+		if err := s.repo.Update(ctx, m); err != nil {
+			return err
+		}
+		logger.Infof(ctx, "Cleared default flag of %s model %s (new default %s)", m.Type, m.ID, keep.ID)
+	}
+	return nil
+}
+
 // UpdateModelCredentials writes one or more credential fields on the model's
 // Parameters jsonb. Models are not pooled per-instance the way MCP clients
 // are (each call to GetEmbeddingModel/GetChatModel rebuilds the client from

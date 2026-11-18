@@ -129,10 +129,11 @@ func (s *sessionService) restrictTagScopesToAgentScope(
 // KB-derived models are scoped only after checking read access to the KB.
 //
 // When a user-configured agent is selected, its model configuration must be
-// complete and valid. The internal wiki fixer is the one exception: it is not
-// exposed in the agent UI, so an empty model_id falls back to KB/system model
-// selection. A request-level override may choose another valid model for this
-// request, but it must not make an unconfigured or stale agent appear usable.
+// complete and valid. Built-in agents are the exception: they are not
+// configured per workspace, so an empty model_id falls back to the workspace
+// default (DefaultFor → is_default → first active), matching quick answer.
+// A request-level override may choose another valid model for this request,
+// but it must not make an unconfigured custom agent appear usable.
 //
 // Without an agent, the KB / system fallback remains
 // available for non-agent callers.
@@ -166,10 +167,10 @@ func (s *sessionService) resolveChatModelID(
 				)
 			}
 		} else {
-			// Internal built-in agents are omitted from the agent-management
-			// list, so they cannot receive a user-configured model_id; resolve
-			// it from the current KB or the system KnowledgeQA fallback below.
-			logger.Infof(ctx, "No model_id configured for internal agent %s, using KB/system fallback", customAgent.ID)
+			// Built-in agents ship without a model_id and cannot be configured
+			// per workspace; resolve it through the same KB/system KnowledgeQA
+			// default quick answer uses.
+			logger.Infof(ctx, "No model_id configured for built-in agent %s, using KB/system fallback", customAgent.ID)
 		}
 	}
 

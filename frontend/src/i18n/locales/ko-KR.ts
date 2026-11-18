@@ -3837,6 +3837,7 @@ export default {
     title: '모델 설정',
     description: '다양한 유형의 AI 모델을 관리합니다. Ollama 로컬 모델과 원격 API를 지원합니다',
     copySuffix: ' 사본',
+    defaultTag: '기본',
     builtinTag: '기본제공',
     confirmDelete: '모델 "{name}"을(를) 삭제하시겠습니까?',
     usage: {
@@ -3943,6 +3944,8 @@ export default {
       linkedModelMissing: '어시스턴트가 연결한 모델을 찾을 수 없습니다. 삭제되었을 수 있습니다',
       builtinCannotDelete: '기본 제공 모델은 삭제할 수 없습니다',
       builtinCannotCopy: '기본 제공 모델은 복사할 수 없습니다',
+      defaultSet: '기본 모델로 설정했습니다',
+      defaultFailed: '기본 모델 설정에 실패했습니다',
       copied: '모델이 복사되었습니다',
       copyFailed: '모델 복사에 실패했습니다'
     },
@@ -3978,7 +3981,8 @@ export default {
     },
     actions: {
       addModel: '모델 추가',
-      debugModel: '모델 테스트'
+      debugModel: '모델 테스트',
+      setDefault: '기본값으로 설정'
     },
     typeShort: {
       chat: '대화',

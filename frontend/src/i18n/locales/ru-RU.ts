@@ -3837,6 +3837,7 @@ export default {
     title: 'Настройки моделей',
     description: 'Управление типами AI‑моделей: локальные (Ollama) и удалённые API',
     copySuffix: ' копия',
+    defaultTag: 'По умолчанию',
     builtinTag: 'Встроенная',
     confirmDelete: 'Удалить модель «{name}»?',
     usage: {
@@ -3943,6 +3944,8 @@ export default {
       linkedModelMissing: 'Модель, на которую сослался ассистент, не найдена; возможно, она удалена',
       builtinCannotDelete: 'Встроенные модели нельзя удалить',
       builtinCannotCopy: 'Встроенные модели нельзя копировать',
+      defaultSet: 'Модель назначена по умолчанию',
+      defaultFailed: 'Не удалось назначить модель по умолчанию',
       copied: 'Модель скопирована',
       copyFailed: 'Не удалось скопировать модель'
     },
@@ -3978,7 +3981,8 @@ export default {
     },
     actions: {
       addModel: 'Добавить модель',
-      debugModel: 'Тест модели'
+      debugModel: 'Тест модели',
+      setDefault: 'Сделать по умолчанию'
     },
     typeShort: {
       chat: 'Чат',

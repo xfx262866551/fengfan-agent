@@ -49,14 +49,22 @@ func GrantsProductDocs(agent *CustomAgent) bool {
 	return agent != nil && agent.IsBuiltin && agent.ID == BuiltinWeKnoraAssistantID
 }
 
-// UsesWorkspaceModelFallback reports whether a built-in agent runs without
-// its own model_id and rerank_model_id. These agents are hidden from agent
-// management, so a user cannot configure them; the run resolves the chat
-// model from its knowledge base or the system KnowledgeQA default, and the
+// UsesWorkspaceModelFallback reports whether an agent may run without its own
+// model_id and rerank_model_id and inherit the workspace defaults.
+//
+// Built-in agents are product-provided entry points (任务49/任务83): a fresh
+// deployment ships them with an empty model_id, and a department member
+// cannot configure workspace infrastructure at all. Requiring an explicit
+// model_id would leave "智能推理" permanently "未就绪" even though the company
+// has configured models. Custom agents keep the strict check — there an empty
+// model_id is an explicit gap the owner must fill.
+//
+// An explicit model_id on a built-in still wins; this only covers the empty
+// case. The run then resolves the chat model through the same
+// DefaultFor → is_default → first-active chain quick answer uses, and the
 // rerank model from the workspace.
 func UsesWorkspaceModelFallback(agent *CustomAgent) bool {
-	return agent != nil && agent.IsBuiltin &&
-		(agent.ID == BuiltinWikiFixerID || agent.ID == BuiltinWeKnoraAssistantID)
+	return agent != nil && (agent.IsBuiltin || IsBuiltinAgentID(agent.ID))
 }
 
 // RunsInSharedKBWorkspace reports whether a built-in agent opened on one

@@ -223,6 +223,12 @@ const (
 
 	AuditActionWikiContentChanged      AuditAction = "wiki.content_changed"
 
+	// 阶段 1d（任务83/A64⑦）：模型「设为默认」落审计。
+	// 默认模型决定全公司问答/检索用哪个模型，属于公司级配置变更，
+	// 必须能回答「谁在什么时候把哪个模型设成了哪类默认」。
+	// Details: {model_name, model_type, purposes, is_default}。
+	AuditActionModelDefaultChanged AuditAction = "model.default_changed"
+
 	AuditActionFAQImportStarted   AuditAction = "faq.import_started"
 	AuditActionFAQImportCompleted AuditAction = "faq.import_completed"
 	AuditActionFAQImportFailed    AuditAction = "faq.import_failed"

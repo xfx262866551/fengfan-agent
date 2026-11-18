@@ -1,8 +1,29 @@
 import type { CustomAgentConfig } from '@/api/agent'
 import type { ModelConfig } from '@/api/model'
 import { allowedToolsInclude } from './legacy-tool-names'
+import { selectInitialModelId } from './modelDefaults'
 
 export type AgentNotReadyReasonKey = 'summary_model' | 'rerank_model' | 'allowed_tools'
+
+/**
+ * Readiness inputs beyond the IDs on the model list: the workspace-default
+ * projection (`default_for` / `is_default`) decides the fallback chain.
+ */
+type ReadinessModel = Pick<ModelConfig, 'id' | 'type'> &
+  Partial<Pick<ModelConfig, 'status' | 'is_default' | 'default_for'>>
+
+interface AgentReadinessOptions {
+  isAgentMode: boolean
+  isSharedAgent: boolean
+  /**
+   * Built-in agents ship without a model_id and are not configured per
+   * workspace (任务83/A64⑦). When the ID is empty the backend resolves the
+   * workspace default (default_for → is_default → first active), so an empty
+   * ID is not an incomplete configuration for them. A configured-but-missing
+   * ID is still a real error, and custom agents keep the strict rule.
+   */
+  isBuiltinAgent?: boolean
+}
 
 /**
  * An agent is chat-ready only when it explicitly references a usable chat
@@ -50,13 +71,22 @@ export function getAgentNotReadyReasonKeys(
     CustomAgentConfig,
     'model_id' | 'rerank_model_id' | 'kb_selection_mode' | 'allowed_tools' | 'agent_mode'
   > | undefined,
-  models: Pick<ModelConfig, 'id' | 'type'>[],
-  options: { isAgentMode: boolean; isSharedAgent: boolean },
+  models: ReadinessModel[],
+  options: AgentReadinessOptions,
 ): AgentNotReadyReasonKey[] {
   const reasons: AgentNotReadyReasonKey[] = []
+  const builtinFallback = options.isBuiltinAgent === true && !options.isSharedAgent
 
   if (!agentHasConfiguredChatModel(config, models, options.isSharedAgent)) {
-    reasons.push('summary_model')
+    // Only an EMPTY id falls back: a configured id that no longer exists is a
+    // real dangling reference, and the backend rejects it rather than
+    // silently running on another model.
+    const hasFallback = builtinFallback
+      && !config?.model_id?.trim()
+      && !!selectInitialModelId(models, 'KnowledgeQA')
+    if (!hasFallback) {
+      reasons.push('summary_model')
+    }
   }
 
   if (options.isAgentMode && agentRequiresRerankModel(config)) {
@@ -65,7 +95,14 @@ export function getAgentNotReadyReasonKeys(
       options.isSharedAgent
       || models.some(model => model.type === 'Rerank' && model.id === rerankModelID)
     )
-    if (!rerankExists) {
+    // A built-in agent with no rerank_model_id never blocks: the run uses the
+    // workspace default when present and searches without reranking when the
+    // workspace has none (see agentRequiresRerankModel on the backend).
+    // An explicitly configured but missing rerank model stays an error.
+    const builtinHandlesMissingID = options.isBuiltinAgent === true
+      && !options.isSharedAgent
+      && !rerankModelID
+    if (!rerankExists && !builtinHandlesMissingID) {
       reasons.push('rerank_model')
     }
   }

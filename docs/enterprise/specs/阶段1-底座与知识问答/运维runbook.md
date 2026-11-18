@@ -226,9 +226,30 @@ grep -nE 'panic|fatal|signal|ERROR' /e/tmp/fengfan-server.log | tail -30
 | `internal/handler/session` 的 3 个 `approvedProjectDir` 用例 | 断言失败 | Windows 路径分隔符是 `\`，用例按 `/` 断言 |
 | `internal/agent/tools` 数个 shell/schema 用例 | `/bin/bash` 不存在 | 本机无 bash 与沙箱后端 |
 | SQLite 相关 repository 用例 | DDL 缺 `hierarchy` 列 / 临时文件锁 | 测试库 schema 未跟上迁移 |
+| `handler.TestDataSourceScheduleAPIRejectsInvalidCron` | `TempDir RemoveAll`：`schedule.db` 被占用 | 同上的 SQLite 文件锁（Windows 句柄释放慢） |
+| `handler.TestBatchDownloadKnowledge*` | 断言"临时目录为空"失败，列出整个 `%TEMP%` | 用例拿 `os.TempDir()` 当私有目录断言；Windows 上必然非空 |
+| `handler.TestDeploymentCapabilityKeysMatchFrontend` | frontend keys 带尾随 `',` | 用例的源码解析正则未跟随前端文件的引号/换行写法（与功能无关） |
+| 前端 `styleGuard`（radius-literal / font-size-literal） | 164 > baseline 160、73 > 33 | 棘轮基线本身就落后于存量（任务83 只新增 0 处字面量） |
+| 前端 `sessionLoad` / `SkillSettings` 源码边界用例 | `Missing load boundary: const hydrateSteerQueue =` 等 | 用例断言源码字符串，早于当前组件实现（与任务83 无关） |
 
 **处理**：本地回归时用 `git stash` 后在干净 HEAD 上复跑确认；**不要在 Windows 上判断这些是回归**。
 **建议**：Linux CI 上跑全量，或给这些用例加 `//go:build !windows` 标记。
+
+#### 1.1 Go cgo 工具链：必须用 UCRT 那套 mingw（2026-11-18 补）
+
+本机有两套 mingw，**名字看着一样、CRT 不同**：
+
+| 路径 | CRT | 能不能用于本项目 |
+|:-----|:----|:-----------------|
+| `/e/tools/mingw-16.2/mingw64` | UCRT（导入 `api-ms-win-crt-*`） | ✅ 唯一可用（`scripts/dev-env.sh` 用的就是它） |
+| `/e/tools/mingw64` | MSVCRT（导入 `msvcrt.dll`） | ❌ 不要用 |
+
+用 MSVCRT 那套编译会出两种"看起来像代码 bug"的失败：
+1. `gojieba` 在包初始化时 `std::locale::~locale()` 访问违例（所有 Go 测试直接 crash，带寄存器转储）；
+2. `duckdb-go-bindings` 链接报 `undefined reference to __stdio_common_vsnprintf_s` / `__imp___timezone`（UCRT 符号）。
+
+**正确做法**：`source scripts/dev-env.sh` 后再 `go test` / `go build`（它把 PATH、CC、sqlite 头都配好）。
+构建：`source scripts/dev-env.sh && go build -tags "sqlite_fts5" -o /e/tmp/fengfan-server.exe ./cmd/server`。
 
 ### 2 验证盲区（本机做不了，需完整环境）
 

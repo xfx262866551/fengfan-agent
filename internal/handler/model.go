@@ -29,16 +29,20 @@ import (
 // It implements the necessary methods to create, retrieve, update, and delete models
 type ModelHandler struct {
 	service interfaces.ModelService
+	// audit records workspace-default changes. Optional so narrow tests can
+	// build a handler without the whole audit wiring.
+	audit interfaces.AuditLogService
 }
 
 // NewModelHandler creates a new instance of ModelHandler
 // It requires a model service implementation that handles business logic
 // Parameters:
 //   - service: An implementation of the ModelService interface
+//   - audit: optional audit-log writer for default-selection changes
 //
 // Returns a pointer to the newly created ModelHandler
-func NewModelHandler(service interfaces.ModelService) *ModelHandler {
-	return &ModelHandler{service: service}
+func NewModelHandler(service interfaces.ModelService, audit interfaces.AuditLogService) *ModelHandler {
+	return &ModelHandler{service: service, audit: audit}
 }
 
 // Per-response redaction/stripping for Model now lives in
@@ -737,12 +741,33 @@ func (h *ModelHandler) DebugModel(c *gin.Context) {
 // UpdateModelRequest defines the structure for model update requests
 // Contains fields that can be updated for an existing model
 type UpdateModelRequest struct {
-	Name        string                `json:"name"`
-	DisplayName *string               `json:"display_name"`
-	Description string                `json:"description"`
-	Parameters  types.ModelParameters `json:"parameters"`
-	Source      types.ModelSource     `json:"source"`
-	Type        types.ModelType       `json:"type"`
+	Name        string                 `json:"name"`
+	DisplayName *string                `json:"display_name"`
+	Description string                 `json:"description"`
+	Parameters  *types.ModelParameters `json:"parameters"`
+	Source      types.ModelSource      `json:"source"`
+	Type        types.ModelType        `json:"type"`
+	// IsDefault makes this model the workspace default for its own type
+	// (任务83/A64⑦). Only a default-only body applies it; see
+	// isDefaultOnlyUpdate. Same-type siblings are cleared.
+	IsDefault *bool `json:"is_default"`
+	// DefaultFor replaces the complete set of workspace-default purposes
+	// for this model (model types plus "Utility"). nil keeps the model's
+	// other purposes untouched.
+	DefaultFor *[]string `json:"default_for"`
+}
+
+// isDefaultOnlyUpdate reports whether the PUT body is the model-management
+// "设为默认" action and nothing else. Only then are is_default/default_for
+// applied: a full model PUT — including the CLI's, which always sends
+// "is_default": false — carries the whole row and must not silently clear the
+// workspace default.
+func (r *UpdateModelRequest) isDefaultOnlyUpdate() bool {
+	if r.IsDefault == nil && r.DefaultFor == nil {
+		return false
+	}
+	return r.Name == "" && r.DisplayName == nil && r.Description == "" &&
+		r.Source == "" && r.Type == "" && r.Parameters == nil
 }
 
 // UpdateModel godoc
@@ -777,6 +802,17 @@ func (h *ModelHandler) UpdateModel(c *gin.Context) {
 		return
 	}
 
+	// 任务83/A64⑦：「设为默认」只提交 is_default / default_for。走独立分支，
+	// 避免把 PUT 当成整行覆盖（parameters 缺省会清空接入配置）。
+	if req.isDefaultOnlyUpdate() {
+		h.applyModelDefault(c, id, &req)
+		return
+	}
+	if (req.IsDefault != nil && *req.IsDefault) || req.DefaultFor != nil {
+		logger.Warnf(ctx,
+			"deprecated: is_default/default_for in a full PUT /models/%s body are ignored; send a default-only body", id)
+	}
+
 	logger.Infof(ctx, "Retrieving model information, ID: %s", id)
 	model, err := h.service.GetModelByID(ctx, id)
 	if err != nil {
@@ -800,7 +836,7 @@ func (h *ModelHandler) UpdateModel(c *gin.Context) {
 	model.Description = req.Description
 
 	// SSRF validation for updated model BaseURL
-	if req.Parameters.BaseURL != "" {
+	if req.Parameters != nil && req.Parameters.BaseURL != "" {
 		if err := secutils.ValidateURLForSSRF(req.Parameters.BaseURL); err != nil {
 			logger.Warnf(ctx, "SSRF validation failed for model BaseURL: %v", err)
 			c.Error(errors.NewBadRequestError(secutils.FormatSSRFError("Base URL", req.Parameters.BaseURL, err)))
@@ -814,48 +850,53 @@ func (h *ModelHandler) UpdateModel(c *gin.Context) {
 	if effectiveType == "" {
 		effectiveType = model.Type
 	}
-	if err := validateCatalogParameters(effectiveName, effectiveType, &req.Parameters); err != nil {
-		_ = c.Error(errors.NewBadRequestError(err.Error()))
-		return
+	// An omitted parameters object keeps the stored endpoint/keys instead of
+	// zeroing them. The CLI always sends one; partial updates and the
+	// default-only action above may not.
+	if req.Parameters != nil {
+		if err := validateCatalogParameters(effectiveName, effectiveType, req.Parameters); err != nil {
+			_ = c.Error(errors.NewBadRequestError(err.Error()))
+			return
+		}
+		// Credentials (api_key, app_secret) NEVER flow through this endpoint —
+		// they live behind the /credentials subresource. Force-preserve them by
+		// snapshotting the stored values before copying request fields in, so
+		// that even a misbehaving caller that puts api_key in the body cannot
+		// clobber a stored credential. Log a warning to spot stale callers.
+		storedAPIKey := model.Parameters.APIKey
+		storedAppSecret := model.Parameters.AppSecret
+		if req.Parameters.APIKey != "" && req.Parameters.APIKey != storedAPIKey {
+			logger.Warnf(ctx,
+				"deprecated: api_key in PUT /models/%s body is ignored; use PUT /credentials instead", id)
+		}
+		if req.Parameters.AppSecret != "" && req.Parameters.AppSecret != storedAppSecret {
+			logger.Warnf(ctx,
+				"deprecated: app_secret in PUT /models/%s body is ignored; use PUT /credentials instead", id)
+		}
+		newParams := *req.Parameters
+		newParams.APIKey = storedAPIKey
+		newParams.AppSecret = storedAppSecret
+		// Preserve backend-managed fields not sent by the frontend either.
+		newParams.ParameterSize = model.Parameters.ParameterSize
+		if newParams.InterfaceType == "" {
+			newParams.InterfaceType = model.Parameters.InterfaceType
+		}
+		if newParams.AppID == "" {
+			newParams.AppID = model.Parameters.AppID
+		}
+		// extra_config is replaced wholesale here, but GET redacts the vendor's
+		// secret extra fields (dto.NewModelResponse), so a UI round-trip carries
+		// no value for them — keep the stored secret unless the caller sent a new
+		// one. This also covers the request that omits extra_config entirely.
+		// Both vendor identities are passed: moving the row to another vendor
+		// must drop the old credential, not merge it back in.
+		newParams.ExtraConfig = dto.PreserveStoredSecretExtras(
+			model.Parameters.ExtraConfig, newParams.ExtraConfig,
+			dto.VendorRef{Provider: model.Parameters.Provider, BaseURL: model.Parameters.BaseURL},
+			dto.VendorRef{Provider: newParams.Provider, BaseURL: newParams.BaseURL},
+		)
+		model.Parameters = newParams
 	}
-	// Credentials (api_key, app_secret) NEVER flow through this endpoint —
-	// they live behind the /credentials subresource. Force-preserve them by
-	// snapshotting the stored values before copying request fields in, so
-	// that even a misbehaving caller that puts api_key in the body cannot
-	// clobber a stored credential. Log a warning to spot stale callers.
-	storedAPIKey := model.Parameters.APIKey
-	storedAppSecret := model.Parameters.AppSecret
-	if req.Parameters.APIKey != "" && req.Parameters.APIKey != storedAPIKey {
-		logger.Warnf(ctx,
-			"deprecated: api_key in PUT /models/%s body is ignored; use PUT /credentials instead", id)
-	}
-	if req.Parameters.AppSecret != "" && req.Parameters.AppSecret != storedAppSecret {
-		logger.Warnf(ctx,
-			"deprecated: app_secret in PUT /models/%s body is ignored; use PUT /credentials instead", id)
-	}
-	newParams := req.Parameters
-	newParams.APIKey = storedAPIKey
-	newParams.AppSecret = storedAppSecret
-	// Preserve backend-managed fields not sent by the frontend either.
-	newParams.ParameterSize = model.Parameters.ParameterSize
-	if newParams.InterfaceType == "" {
-		newParams.InterfaceType = model.Parameters.InterfaceType
-	}
-	if newParams.AppID == "" {
-		newParams.AppID = model.Parameters.AppID
-	}
-	// extra_config is replaced wholesale here, but GET redacts the vendor's
-	// secret extra fields (dto.NewModelResponse), so a UI round-trip carries
-	// no value for them — keep the stored secret unless the caller sent a new
-	// one. This also covers the request that omits extra_config entirely.
-	// Both vendor identities are passed: moving the row to another vendor
-	// must drop the old credential, not merge it back in.
-	newParams.ExtraConfig = dto.PreserveStoredSecretExtras(
-		model.Parameters.ExtraConfig, newParams.ExtraConfig,
-		dto.VendorRef{Provider: model.Parameters.Provider, BaseURL: model.Parameters.BaseURL},
-		dto.VendorRef{Provider: newParams.Provider, BaseURL: newParams.BaseURL},
-	)
-	model.Parameters = newParams
 
 	// SDK updates omit source and type. Keep the stored source and persist
 	// the effective type used for parameter validation when they are absent.
@@ -881,6 +922,77 @@ func (h *ModelHandler) UpdateModel(c *gin.Context) {
 		"success": true,
 		"data":    dto.NewModelResponse(ctx, model),
 	})
+}
+
+// applyModelDefault runs the default-only PUT branch (任务83/A64⑦).
+// Authorization lives in the service (requireCompanyModelWrite → 403 for
+// department tenants); this wrapper adds the audit row and the response.
+func (h *ModelHandler) applyModelDefault(c *gin.Context, id string, req *UpdateModelRequest) {
+	ctx := c.Request.Context()
+	var defaultFor []string
+	if req.DefaultFor != nil {
+		defaultFor = *req.DefaultFor
+	}
+	model, err := h.service.SetModelDefault(ctx, id, defaultFor, req.IsDefault)
+	if err != nil {
+		if err == service.ErrModelNotFound {
+			_ = c.Error(errors.NewNotFoundError("Model not found"))
+			return
+		}
+		if appErr, ok := errors.IsAppError(err); ok {
+			_ = c.Error(appErr)
+			return
+		}
+		logger.ErrorWithFields(ctx, err, nil)
+		_ = c.Error(errors.NewInternalServerError(err.Error()))
+		return
+	}
+	h.auditModelDefault(c, model)
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data":    dto.NewModelResponse(ctx, model),
+	})
+}
+
+// auditModelDefault records who made which model the default for which
+// purposes. Audit failure never fails the operation.
+func (h *ModelHandler) auditModelDefault(c *gin.Context, model *types.Model) {
+	if h.audit == nil || model == nil {
+		return
+	}
+	ctx := c.Request.Context()
+	tenantID, ok := types.TenantIDFromContext(ctx)
+	if !ok || tenantID == 0 {
+		return
+	}
+	actorUserID, _ := types.UserIDFromContext(ctx)
+	details, err := json.Marshal(map[string]interface{}{
+		"model_name": model.Name,
+		"model_type": string(model.Type),
+		"purposes":   model.DefaultFor,
+		"is_default": model.IsDefault,
+	})
+	if err != nil {
+		logger.Warnf(ctx, "model default audit marshal failed: %v", err)
+		return
+	}
+	entry := &types.AuditLog{
+		TenantID:      tenantID,
+		ActorUserID:   actorUserID,
+		ActorRole:     string(types.TenantRoleFromContext(ctx)),
+		Action:        types.AuditActionModelDefaultChanged,
+		ScopeType:     "model",
+		ScopeID:       model.ID,
+		TargetType:    "model",
+		TargetID:      model.ID,
+		RequestPath:   c.Request.URL.Path,
+		RequestMethod: c.Request.Method,
+		Outcome:       types.AuditOutcomeSuccess,
+		Details:       types.JSON(details),
+	}
+	if err := h.audit.Log(ctx, entry); err != nil {
+		logger.Warnf(ctx, "model default audit failed: model=%s err=%v", model.ID, err)
+	}
 }
 
 // PatchModelRequest is the body of PATCH /models/{id}.

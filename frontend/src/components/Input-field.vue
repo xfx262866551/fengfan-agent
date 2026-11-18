@@ -2782,6 +2782,7 @@ const collectAgentNotReadyReasons = (
   const keys = getAgentNotReadyReasonKeys(agent.config, allModels.value, {
     isAgentMode,
     isSharedAgent,
+    isBuiltinAgent: agent.is_builtin === true,
   });
   return {
     keys,

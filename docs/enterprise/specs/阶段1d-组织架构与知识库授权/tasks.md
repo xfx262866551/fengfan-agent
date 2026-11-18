@@ -60,7 +60,7 @@
 
 | # | 任务 | 问题 | 严重度 | 证据 | 验收 | 做法 |
 |:--|:-----|:-----|:-------|:-----|:-----|:-----|
-| 83 | **内置智能体的模型绑定与「设为默认」入口** | ①`session_agent_qa.go:162` 在 `model_id==""` 时直接报错、**无兜底**；而快速问答路径（`session_knowledge_qa.go:275` → `PickDefaultModel`）有三级兜底（`DefaultFor` → `is_default` → 列表第一个）。**两条路径行为不一致**。②`types.Model` 的 `is_default` / `default_for` **全仓库只有读、没有写**——`PUT /api/v1/models/:id` 的 `UpdateModel` 不处理这两个字段，模型管理界面也没有「设为默认」入口 | 🔴 开箱不可用 | 部门成员选内置「智能推理」→「未就绪，需要配置对话模型和重排模型」；`GET /models` 却返回 4 个模型；agent config 的 `model_id` 为 `""` | A64⑦ | 详见 `阶段1b/任务49-内置智能体模型绑定.md`：①内置智能体 `builtin-*` 走默认模型兜底（**自定义智能体空 model_id 仍须报错**）；②补 `PUT /models/:id` 写 `is_default`/`default_for`（同类型只能一个默认）+ 前端「设为默认」；③设默认落审计、仅公司管理员可操作 |
+| 83 | **内置智能体的模型绑定与「设为默认」入口（已修，A64⑦）** | ①`session_agent_qa.go:162` 在 `model_id==""` 时直接报错、**无兜底**；而快速问答路径（`session_knowledge_qa.go:275` → `PickDefaultModel`）有三级兜底（`DefaultFor` → `is_default` → 列表第一个）。**两条路径行为不一致**。②`types.Model` 的 `is_default` / `default_for` **全仓库只有读、没有写**——`PUT /api/v1/models/:id` 的 `UpdateModel` 不处理这两个字段，模型管理界面也没有「设为默认」入口 | 🔴 开箱不可用 | 部门成员选内置「智能推理」→「未就绪，需要配置对话模型和重排模型」；`GET /models` 却返回 4 个模型；agent config 的 `model_id` 为 `""` | A64⑦ | **已实现（2026-11-18）**，详见 `阶段1b/任务49-内置智能体模型绑定.md` 与验收自查 §1.8：①`UsesWorkspaceModelFallback` 覆盖全部 `builtin-*`，空 model_id 走 `DefaultFor`/`is_default`/首个可用（**自定义智能体空 model_id 仍报错**，有单测与 curl 负对照）；前端 readiness 同步放开内置智能体；②`PUT /models/:id` 的 default-only 分支 → `SetModelDefault`，同时写模型行 `is_default` 与公司根租户 `DefaultSettings` 槽位（同类型只留一个默认），前端模型卡片加「设为默认」与「默认」徽标；③落审计 `model.default_changed`（操作人/目标模型/用途），仅公司管理员可操作（部门直调 403）。浏览器实测：张三（租户 11）选「智能推理」直接问答成功；admin 在模型页「设为默认」后徽标出现；模型全删的清晰错误由单测覆盖 |
 
 ## 2.2 第二轮走查发现（2026-11-17 晚，浏览器实测）
 

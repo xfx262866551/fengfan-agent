@@ -7,6 +7,11 @@ import (
 	"strings"
 )
 
+// ModelDefaultPurposeUtility is the extra DefaultFor purpose for a
+// KnowledgeQA model used for short background generation. It is not a model
+// type, so it travels as a string alongside the ModelType values.
+const ModelDefaultPurposeUtility = "Utility"
+
 // DefaultSettings is the workspace's choice of default models, stored as
 // JSONB on the tenant. An empty field leaves the slot to the deployment's
 // default (the is_default flag a built-in model YAML sets).
@@ -79,7 +84,7 @@ func (c *DefaultSettings) ApplyModelDefaults(models []*Model) {
 	if c != nil && hasActiveModel(models, c.UtilityModelID, ModelTypeKnowledgeQA) {
 		for _, m := range models {
 			if m != nil && m.ID == c.UtilityModelID {
-				m.DefaultFor = append(m.DefaultFor, "Utility")
+				m.DefaultFor = append(m.DefaultFor, ModelDefaultPurposeUtility)
 			}
 		}
 	}
@@ -97,7 +102,7 @@ func (m *Model) SupportsType(modelType ModelType) bool {
 func PickUtilityModel(models []*Model) *Model {
 	for _, m := range models {
 		if m != nil && m.Type == ModelTypeKnowledgeQA && m.Status == ModelStatusActive &&
-			slices.Contains(m.DefaultFor, "Utility") {
+			slices.Contains(m.DefaultFor, ModelDefaultPurposeUtility) {
 			return m
 		}
 	}

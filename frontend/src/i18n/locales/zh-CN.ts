@@ -3839,6 +3839,7 @@ export default {
     title: '模型配置',
     description: '管理不同类型的 AI 模型，支持 Ollama 本地模型和远程 API',
     copySuffix: ' 副本',
+    defaultTag: '默认',
     builtinTag: '内置',
     confirmDelete: '确定删除模型「{name}」吗？',
     usage: {
@@ -3945,6 +3946,8 @@ export default {
       linkedModelMissing: '没有找到助手链接的模型，它可能已被删除',
       builtinCannotDelete: '内置模型不能删除',
       builtinCannotCopy: '内置模型不能复制',
+      defaultSet: '已设为默认模型',
+      defaultFailed: '设置默认模型失败',
       copied: '模型已复制',
       copyFailed: '复制模型失败'
     },
@@ -3980,7 +3983,8 @@ export default {
     },
     actions: {
       addModel: '添加模型',
-      debugModel: '模型测试'
+      debugModel: '模型测试',
+      setDefault: '设为默认'
     },
     typeShort: {
       chat: '对话',

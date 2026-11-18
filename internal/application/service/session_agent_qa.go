@@ -159,7 +159,20 @@ func (s *sessionService) AgentQA(
 	if err != nil {
 		return err
 	}
+	// 任务83/A64⑦：内置智能体（builtin-*）没有自己的 model_id 时，
+	// resolveChatModelID 已按「DefaultFor → is_default → 第一个可用」兜底，
+	// 这里只补一条日志，便于排查「为什么用的是这个模型」。
+	if rb := req.CustomAgent; types.UsesWorkspaceModelFallback(rb) && rb.Config.ModelID == "" {
+		logger.Infof(ctx, "Built-in agent %s has no model_id, using workspace default chat model %s",
+			rb.ID, effectiveModelID)
+	}
 	if effectiveModelID == "" {
+		// 兜底链也拿不到模型（例如公司把模型全删了）。给用户一句可执行的提示，
+		// 而不是让 agent 带着空模型继续跑。
+		if types.UsesWorkspaceModelFallback(req.CustomAgent) {
+			logger.Warnf(ctx, "No usable chat model for built-in agent %s (workspace has no active chat model)", req.CustomAgent.ID)
+			return errors.New("no chat model is available for the built-in agent: 尚未配置可用的对话模型，请联系管理员配置模型")
+		}
 		logger.Warnf(ctx, "No summary model configured for custom agent %s", req.CustomAgent.ID)
 		return errors.New("summary model (model_id) is not configured in custom agent settings")
 	}

@@ -104,6 +104,10 @@
             <div class="model-card__body">
               <div class="model-card__header">
                 <h3 class="model-card__title" :title="modelDisplayName(model)">{{ modelDisplayName(model) }}</h3>
+                <span v-if="isWorkspaceDefault(model)" class="model-card__default"
+                  :title="$t('modelSettings.defaultTag')">
+                  {{ $t('modelSettings.defaultTag') }}
+                </span>
                 <span v-if="model.isBuiltin" class="model-card__lock" :title="$t('modelSettings.builtinTag')"
                   :aria-label="$t('modelSettings.builtinTag')">
                   <t-icon :name="authStore.isSystemAdmin ? 'edit-1' : 'lock-on'" />
@@ -324,6 +328,7 @@ import {
   createModel,
   copyModelConfig,
   updateModel as updateModelAPI,
+  setModelDefault as setModelDefaultAPI,
   deleteModel as deleteModelAPI,
   ModelInUseError,
   modelUsageBindingI18nKey,
@@ -437,6 +442,10 @@ function convertToLegacyFormat(model: ModelConfig) {
     thinkingControl: model.parameters.extra_config?.thinking_control || '',
     spec: model.parameters.spec || null,
     capabilities: model.capabilities,
+    // 任务83/A64⑦：工作区默认标记。default_for 是后端按当前空间投影的
+    // 「哪几类默认是这个模型」，is_default 是部署默认（模型自身的类型）。
+    isDefault: model.is_default === true,
+    defaultFor: model.default_for || [],
     _modelType: backendTypeToModelType[model.type] || 'chat' as ModelType,
     // Preserve the credential metadata map so the editor dialog can render
     // the "Configured" state without an extra round-trip.
@@ -526,6 +535,32 @@ const vendorLabel = (model: any): string => {
 const modelDisplayName = (model: any) => {
   const displayName = typeof model.displayName === 'string' ? model.displayName.trim() : ''
   return displayName || model.name
+}
+
+// 任务83/A64⑦：这个模型是否已是「它自己这一类型」的工作区默认。
+// 与后端 PickDefaultModel 的前两级对齐：default_for 命中该类型，
+// 或该类型的 is_default。
+const isWorkspaceDefault = (model: any): boolean => {
+  const nativeType = getModelType(model._modelType)
+  return (model.defaultFor || []).includes(nativeType) || model.isDefault === true
+}
+
+const settingDefaultModelId = ref<string | null>(null)
+
+// 「设为默认」只提交默认标记（default-only PUT），不动接入配置。
+// 仅公司管理员可见/可用；部门管理员直调 API 由后端 403。
+const setAsDefault = async (model: any) => {
+  if (!authStore.isCompanyAdmin || !model?.id || settingDefaultModelId.value) return
+  settingDefaultModelId.value = model.id
+  try {
+    await setModelDefaultAPI(model.id)
+    MessagePlugin.success(t('modelSettings.toasts.defaultSet'))
+    await loadModels()
+  } catch (error: any) {
+    MessagePlugin.error(error.message || t('modelSettings.toasts.defaultFailed'))
+  } finally {
+    settingDefaultModelId.value = null
+  }
 }
 
 useAssistantPageContext(() => {
@@ -842,7 +877,18 @@ const openUsageResource = async (
 const getModelOptions = (type: ModelType, model: any) => {
   const options: any[] = []
 
+  // 任务83/A64⑦：「设为默认」是公司级配置，只有公司管理员可见。
+  // 部门管理员的 role 也是 admin，但后端 requireCompanyModelWrite 会 403，
+  // 所以这里用 isCompanyAdmin 而不是 hasRole('admin')。
+  const canSetDefault = authStore.isCompanyAdmin && !isWorkspaceDefault(model)
+
   if (model.isBuiltin) {
+    if (canSetDefault) {
+      options.push({
+        content: t('modelSettings.actions.setDefault'),
+        value: `default-${type}-${model.id}`
+      })
+    }
     if (authStore.isSystemAdmin) {
       options.push({
         content: t('common.edit'),
@@ -858,6 +904,13 @@ const getModelOptions = (type: ModelType, model: any) => {
   // copying (POST /models/:id/copy), and deleting are not.
   if (!authStore.hasRole('admin')) {
     return options
+  }
+
+  if (canSetDefault) {
+    options.push({
+      content: t('modelSettings.actions.setDefault'),
+      value: `default-${type}-${model.id}`
+    })
   }
 
   options.push({
@@ -877,7 +930,9 @@ const getModelOptions = (type: ModelType, model: any) => {
 const handleMenuAction = (data: { value: string }, type: ModelType, model: any) => {
   const value = data.value
 
-  if (value.indexOf('edit-') === 0) {
+  if (value.indexOf('default-') === 0) {
+    setAsDefault(model)
+  } else if (value.indexOf('edit-') === 0) {
     editModel(type, model)
   } else if (value.indexOf('copy-') === 0) {
     copyModel(type, model.id)
@@ -1303,6 +1358,22 @@ useAssistantDataChange(() => { void loadModels() }, { areas: ['model'] })
 .model-card:hover .model-card__lock {
   opacity: 1;
   color: var(--td-text-color-secondary);
+}
+
+/* 任务83/A64⑦：工作区「默认」标记。比锁更显眼一档——它回答的是
+   「内置智能体/快速问答没配模型时会落到谁」。 */
+.model-card__default {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  height: 18px;
+  border-radius: var(--app-radius-pill);
+  font-size: var(--app-text-xs);
+  line-height: 1;
+  color: var(--td-brand-color);
+  background: var(--td-brand-color-light);
+  white-space: nowrap;
 }
 
 .model-card__subtitle {

@@ -6050,7 +6050,8 @@ export default {
       },
       actions: {
         addModel: 'モデルを追加',
-        debugModel: 'モデルテスト'
+        debugModel: 'モデルテスト',
+        setDefault: 'デフォルトに設定'
       },
       source: {
         remote: 'リモート',
@@ -6098,10 +6099,13 @@ export default {
         linkedModelMissing: 'アシスタントがリンクしたモデルが見つかりません。削除された可能性があります',
         builtinCannotDelete: '組み込みモデルは削除できません',
         builtinCannotCopy: '組み込みモデルはコピーできません',
+        defaultSet: 'デフォルトモデルに設定しました',
+        defaultFailed: 'デフォルトモデルの設定に失敗しました',
         copied: 'モデルをコピーしました',
         copyFailed: 'モデルのコピーに失敗しました'
       },
       copySuffix: ' のコピー',
+      defaultTag: 'デフォルト',
       builtinModels: {
         title: '組み込みモデル',
         description: '組み込みモデルはすべてのワークスペースに表示されます。機密情報は非表示で、編集や削除はできません。',

@@ -393,6 +393,7 @@ const getAgentNotReadyReasonKeysFor = (agent: CustomAgent, sourceTenantId?: stri
   return getAgentNotReadyReasonKeys(agent.config, modelsList.value, {
     isAgentMode,
     isSharedAgent,
+    isBuiltinAgent: agent.is_builtin === true,
   });
 };
 

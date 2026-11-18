@@ -258,6 +258,48 @@ func TestResolveChatModelIDIgnoresOverrideForSharedAgents(t *testing.T) {
 	assert.Equal(t, "agent-chat", modelID)
 }
 
+// 任务83/A64⑦：内置智能体是开箱即用入口。部门成员选「智能推理」时，
+// config 里没有 model_id，必须按 DefaultFor → is_default → 第一个可用
+// 兜底，而不是直接报错。
+func TestResolveChatModelIDBuiltinAgentFallsBackToWorkspaceDefault(t *testing.T) {
+	svc := &sessionService{
+		modelService: &stubModelService{
+			availableModels: []*types.Model{
+				{ID: "chat-first", Type: types.ModelTypeKnowledgeQA, Status: types.ModelStatusActive},
+				{
+					ID: "chat-default", Type: types.ModelTypeKnowledgeQA,
+					Status: types.ModelStatusActive, DefaultFor: []string{"KnowledgeQA"},
+				},
+			},
+		},
+	}
+	req := &types.QARequest{
+		Session:     &types.Session{},
+		CustomAgent: &types.CustomAgent{ID: types.BuiltinSmartReasoningID, IsBuiltin: true},
+	}
+
+	modelID, _, err := svc.resolveChatModelID(context.Background(), req, nil, nil)
+
+	require.NoError(t, err)
+	assert.Equal(t, "chat-default", modelID)
+}
+
+// 兜底链也拿不到模型（例如公司把模型全删了）时，报「请联系管理员配置模型」，
+// 而不是空模型继续跑或空指针。
+func TestResolveChatModelIDBuiltinAgentWithoutModelsReportsAdminHint(t *testing.T) {
+	svc := &sessionService{modelService: &stubModelService{}}
+	req := &types.QARequest{
+		Session:     &types.Session{},
+		CustomAgent: &types.CustomAgent{ID: types.BuiltinSmartReasoningID, IsBuiltin: true},
+	}
+
+	modelID, _, err := svc.resolveChatModelID(context.Background(), req, nil, nil)
+
+	require.Error(t, err)
+	assert.Empty(t, modelID)
+	assert.Contains(t, err.Error(), "请联系管理员配置模型")
+}
+
 // Quick-answer mode follows the same rule as agent mode: the request switch
 // only opts a turn in and cannot enable search the agent turns off.
 func TestResolveWebSearchEnabled(t *testing.T) {

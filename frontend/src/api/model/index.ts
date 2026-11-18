@@ -196,6 +196,25 @@ export function updateModel(id: string, data: Partial<ModelConfig>): Promise<Mod
   });
 }
 
+// 设为工作区默认模型（任务83/A64⑦）。只提交默认标记（default-only PUT），
+// 不携带 name/parameters，避免整行覆盖把接入配置清空。同类型旧默认由后端取消。
+export function setModelDefault(id: string, isDefault = true): Promise<ModelConfig> {
+  return new Promise((resolve, reject) => {
+    put(`/api/v1/models/${id}`, { is_default: isDefault })
+      .then((response: any) => {
+        if (response.success && response.data) {
+          resolve(response.data);
+        } else {
+          reject(new Error(response.message || t('error.model.updateFailed')));
+        }
+      })
+      .catch((error: any) => {
+        console.error('Failed to set default model:', error);
+        reject(error);
+      });
+  });
+}
+
 // 删除模型
 export function deleteModel(id: string): Promise<void> {
   return new Promise((resolve, reject) => {

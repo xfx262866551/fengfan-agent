@@ -6050,7 +6050,8 @@ export default {
       },
       actions: {
         addModel: 'Add Model',
-        debugModel: 'Model Test'
+        debugModel: 'Model Test',
+        setDefault: 'Set as default'
       },
       source: {
         remote: 'Remote',
@@ -6098,10 +6099,13 @@ export default {
         linkedModelMissing: 'The model the assistant linked to was not found; it may have been deleted',
         builtinCannotDelete: 'Built-in models cannot be deleted',
         builtinCannotCopy: 'Built-in models cannot be copied',
+        defaultSet: 'Set as the default model',
+        defaultFailed: 'Failed to set the default model',
         copied: 'Model copied',
         copyFailed: 'Failed to copy model'
       },
       copySuffix: ' Copy',
+      defaultTag: 'Default',
       builtinModels: {
         title: 'Built-in Models',
         description: 'Built-in models are visible to all workspaces. Sensitive information is hidden, and they cannot be edited or deleted.',

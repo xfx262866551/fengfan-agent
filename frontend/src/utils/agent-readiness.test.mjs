@@ -157,3 +157,74 @@ test('canLocallyConfigureAgent is false for shared agents', () => {
   assert.equal(canLocallyConfigureAgent(undefined), true)
   assert.equal(canLocallyConfigureAgent(''), true)
 })
+
+// 任务83/A64⑦：内置智能体没有 model_id 时走工作区默认模型兜底，不算未就绪。
+test('builtin agent with no model_id is ready when the workspace has a chat model', () => {
+  assert.deepEqual(getAgentNotReadyReasonKeys(
+    { kb_selection_mode: 'all', allowed_tools: ['search_knowledge'] },
+    [
+      { id: 'chat-default', type: 'KnowledgeQA', is_default: true },
+      { id: 'rerank-default', type: 'Rerank', is_default: true },
+    ],
+    { isAgentMode: true, isSharedAgent: false, isBuiltinAgent: true },
+  ), [])
+})
+
+test('builtin agent falls back through default_for and the first active model', () => {
+  assert.deepEqual(getAgentNotReadyReasonKeys(
+    {},
+    [
+      { id: 'chat-plain', type: 'KnowledgeQA' },
+      { id: 'chat-flagged', type: 'KnowledgeQA', default_for: ['KnowledgeQA'] },
+    ],
+    { isAgentMode: false, isSharedAgent: false, isBuiltinAgent: true },
+  ), [])
+})
+
+// 负对照：模型全删光时内置智能体仍要拦下并提示配置（后端也会报
+// 「请联系管理员配置模型」），不能出现空模型请求。
+test('builtin agent with no models at all is not ready', () => {
+  assert.deepEqual(getAgentNotReadyReasonKeys(
+    {},
+    [],
+    { isAgentMode: false, isSharedAgent: false, isBuiltinAgent: true },
+  ), ['summary_model'])
+})
+
+// 负对照：自定义智能体的空 model_id 仍须报错，不能因为同空间有默认模型就放行。
+test('custom agent with an empty model_id stays not ready despite workspace defaults', () => {
+  assert.deepEqual(getAgentNotReadyReasonKeys(
+    {},
+    [{ id: 'chat-default', type: 'KnowledgeQA', is_default: true }],
+    { isAgentMode: false, isSharedAgent: false, isBuiltinAgent: false },
+  ), ['summary_model'])
+})
+
+test('builtin agent with a configured but deleted model is still not ready', () => {
+  assert.deepEqual(getAgentNotReadyReasonKeys(
+    { model_id: 'deleted-chat' },
+    [{ id: 'chat-default', type: 'KnowledgeQA', is_default: true }],
+    { isAgentMode: false, isSharedAgent: false, isBuiltinAgent: true },
+  ), ['summary_model'])
+})
+
+test('builtin agent without a rerank_model_id does not require one', () => {
+  assert.deepEqual(getAgentNotReadyReasonKeys(
+    { kb_selection_mode: 'all', allowed_tools: ['search_knowledge'] },
+    [{ id: 'chat-1', type: 'KnowledgeQA' }],
+    { isAgentMode: true, isSharedAgent: false, isBuiltinAgent: true },
+  ), [])
+})
+
+test('builtin agent with a configured but deleted rerank model stays not ready', () => {
+  assert.deepEqual(getAgentNotReadyReasonKeys(
+    {
+      model_id: 'chat-1',
+      rerank_model_id: 'deleted-rerank',
+      kb_selection_mode: 'all',
+      allowed_tools: ['search_knowledge'],
+    },
+    [{ id: 'chat-1', type: 'KnowledgeQA' }, { id: 'rerank-1', type: 'Rerank' }],
+    { isAgentMode: true, isSharedAgent: false, isBuiltinAgent: true },
+  ), ['rerank_model'])
+})

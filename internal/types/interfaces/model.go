@@ -25,6 +25,14 @@ type ModelService interface {
 	ListModels(ctx context.Context) ([]*types.Model, error)
 	// UpdateModel updates a model
 	UpdateModel(ctx context.Context, model *types.Model) error
+	// SetModelDefault makes or clears the workspace-default role of one model
+	// (任务83/A64⑦). defaultFor, when non-nil, is the complete desired purpose
+	// set (model types plus "Utility"); nil keeps the model's other purposes
+	// and only applies isDefault to its native type. Only the company
+	// administrator may call it. The company root workspace's DefaultSettings
+	// slots and the row's is_default flag are updated together, so one model
+	// type never ends up with two defaults.
+	SetModelDefault(ctx context.Context, id string, defaultFor []string, isDefault *bool) (*types.Model, error)
 	// DeleteModel deletes a model
 	DeleteModel(ctx context.Context, id string) error
 
