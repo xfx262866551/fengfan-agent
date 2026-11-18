@@ -377,6 +377,9 @@ func (s *agentService) CreateAgentEngine(
 	// 任务45/A41：工具白名单默认最小（enterprise.agent_tool_whitelist，
 	// 默认 false）。record 模式只记「会拦哪些」；enforce 模式裁剪注册表。
 	s.applyToolWhitelist(ctx, toolRegistry, config, sessionID)
+	// 任务46/A42：敏感操作二次确认（enterprise.agent_confirm_risky，默认
+	// false）。在白名单之后装配——enforce 裁掉的工具不再需要确认。
+	s.applyRiskyConfirmation(ctx, toolRegistry, config, sessionID)
 
 	// 3. Resolve knowledge base and selected document metadata
 	kbInfos, selectedDocs := s.resolveKBAndDocInfos(ctx, config)
@@ -1768,6 +1771,84 @@ func (s *agentService) applyToolWhitelist(
 	kept := tools.RestrictToSensitiveFiltered(present, wouldBlock)
 	registry.RestrictTools(kept)
 	logger.Infof(ctx, "tool whitelist enforce: kept %d tool(s), dropped %v", len(kept), wouldBlock)
+}
+
+// applyRiskyConfirmation 任务46/A42：敏感操作二次确认 + 同轮拒绝锁。
+//
+// 开关 enterprise.agent_confirm_risky 默认 false（关=不确认直接执行）。
+// 开启后敏感写域工具（白名单同一清单）走 ConfirmedTool 确认通道；
+// 用户拒绝任一敏感工具 → 本轮此后所有敏感工具调用直接拒绝（换等价工具
+// 不能绕过，见 risks：shell_exec → shell_exec_async）。确认/拒绝落审计
+// security.agent_confirm_risky。
+func (s *agentService) applyRiskyConfirmation(
+	ctx context.Context, registry *tools.ToolRegistry, config *types.AgentConfig, sessionID string,
+) {
+	if s.settings == nil || registry == nil || config == nil {
+		return
+	}
+	if !s.settings.GetBool(ctx,
+		"enterprise.agent_confirm_risky", "ENTERPRISE_AGENT_CONFIRM_RISKY", false) {
+		return
+	}
+	gate, _ := s.toolApprovalGate.(approval.BuiltinApproval)
+	ledger := tools.NewRiskyDenialLedger()
+	access := operations.Access{Level: config.AssistantAccess}
+	auditDecision := func(toolName, category string) func(context.Context, bool, string) {
+		return func(dctx context.Context, approved bool, reason string) {
+			logger.Infof(dctx, "[Agent][Risky] %s (%s) decision: approved=%v reason=%q session=%s",
+				toolName, category, approved, reason, sessionID)
+			if s.audit == nil {
+				return
+			}
+			details, err := json.Marshal(map[string]interface{}{
+				"tool":       toolName,
+				"category":   category,
+				"approved":   approved,
+				"reason":     reason,
+				"session_id": sessionID,
+			})
+			if err != nil {
+				return
+			}
+			outcome := types.AuditOutcomeSuccess
+			if !approved {
+				outcome = types.AuditOutcomeDenied
+			}
+			entry := &types.AuditLog{
+				Action:  types.AuditActionAgentConfirmRisky,
+				Outcome: outcome,
+				Details: types.JSON(details),
+			}
+			if tid, ok := types.SandboxTenantIDFromContext(dctx); ok {
+				entry.TenantID = tid
+			}
+			if entry.TenantID == 0 {
+				if tid, ok := dctx.Value(types.TenantIDContextKey).(uint64); ok {
+					entry.TenantID = tid
+				}
+			}
+			if err := s.audit.Log(dctx, entry); err != nil {
+				logger.Warnf(dctx, "risky confirmation audit failed: %v", err)
+			}
+		}
+	}
+	wrapped := make([]string, 0, 4)
+	for _, name := range tools.SensitiveToolNames() {
+		if _, err := registry.GetTool(name); err != nil {
+			continue // 本环境未注册（如无沙箱）或已被白名单裁掉
+		}
+		category := tools.RiskCategoryOf(name)
+		if err := registry.RequireRiskyConfirmation(
+			name, access, gate, category, ledger, auditDecision(name, category),
+		); err != nil {
+			logger.Warnf(ctx, "risky confirmation wrap %s failed: %v", name, err)
+			continue
+		}
+		wrapped = append(wrapped, name)
+	}
+	if len(wrapped) > 0 {
+		logger.Infof(ctx, "risky confirmation enabled for %v (session=%s)", wrapped, sessionID)
+	}
 }
 
 // assistantWriteToolRisk are the direct tools of the WeKnora assistant that

@@ -259,6 +259,10 @@ const (
 	// enforce 模式：已从注册表裁剪（outcome=denied）。
 	// 运维靠本事件的 would_block 观察期统计，再决定切 enforce。
 	AuditActionAgentToolWhitelist AuditAction = "security.agent_tool_whitelist"
+	// AuditActionAgentConfirmRisky 任务46/A42：敏感操作二次确认的结论。
+	// Details: {tool, category, approved, reason, session_id}。
+	// approved=false 即用户拒绝，本轮起整个敏感写域被锁。
+	AuditActionAgentConfirmRisky AuditAction = "security.agent_confirm_risky"
 	// AuditActionKBAccessGranted 跨部门/跨层级知识库访问被批准后实际读取。
 	// ScopeType=knowledge_base, ScopeID=kb_id；TargetUserID=申请人。
 	AuditActionKBAccessGranted AuditAction = "kb.access_granted"

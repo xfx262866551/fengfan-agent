@@ -24,6 +24,14 @@ type ConfirmedTool struct {
 	risk   operations.Risk
 	access operations.Access
 	gate   approval.BuiltinApproval
+	// 任务46/A42：敏感操作二次确认的扩展字段（nil/空 = 旧行为）。
+	// category 是风险类别（command_exec/file_write/external_db）；
+	// ledger 是同轮拒绝锁——用户拒绝任一敏感操作后，本轮所有敏感工具
+	// 直接拒绝（堵 shell_exec→shell_exec_async 这类等价工具绕过）；
+	// onDecision 把确认/拒绝落审计（nil = 不记）。
+	category   string
+	ledger     *RiskyDenialLedger
+	onDecision func(ctx context.Context, approved bool, reason string)
 }
 
 // NewConfirmedTool wraps inner, whose calls carry risk.
@@ -66,6 +74,15 @@ func (t *ConfirmedTool) Parameters() json.RawMessage { return t.inner.Parameters
 
 // Execute runs the inner tool once the access level allows it.
 func (t *ConfirmedTool) Execute(ctx context.Context, args json.RawMessage) (*types.ToolResult, error) {
+	// 任务46/A42：同轮拒绝锁。用户在本轮拒绝过任一敏感操作后，同类（整个
+	// 敏感写域）后续调用一律直接拒绝，不再弹确认——防止 agent 换等价工具
+	// （shell_exec → shell_exec_async / 沙箱写）绕过用户的「不」。
+	if t.ledger != nil && t.ledger.Denied() {
+		return operationFailure(fmt.Sprintf(
+			"%s was not run: the user declined a risky action earlier in this turn, "+
+				"so every command/file/database action is locked for the rest of this turn. "+
+				"Tell the user; do not retry or switch to an equivalent tool.", t.Name())), nil
+	}
 	meta, _ := ToolExecFromContext(ctx)
 	resumed := meta != nil && meta.Answered != nil && meta.Answered.Kind == types.AgentPromptKindToolApproval
 	action := policy.Action{Risk: t.risk}
@@ -135,11 +152,23 @@ func (t *ConfirmedTool) Execute(ctx context.Context, args json.RawMessage) (*typ
 		}, nil
 	}
 	if !decision.Approved {
+		// 任务46/A42：用户拒绝 → 记入同轮拒绝锁并落审计。
+		if t.ledger != nil {
+			t.ledger.Deny(t.category)
+		}
 		reason := decision.Reason
 		if reason == "" {
 			reason = "the user declined"
 		}
-		return operationFailure(fmt.Sprintf("%s was not run: %s", t.Name(), reason)), nil
+		if t.onDecision != nil {
+			t.onDecision(ctx, false, reason)
+		}
+		return operationFailure(fmt.Sprintf(
+			"%s was not run: %s. All risky actions are locked for the rest of this turn; "+
+				"do not retry or switch to an equivalent tool.", t.Name(), reason)), nil
+	}
+	if t.onDecision != nil {
+		t.onDecision(ctx, true, "")
 	}
 	defer t.gate.MarkExecuted(ctx, decision.PendingID)
 	if len(decision.ModifiedArgs) > 0 {

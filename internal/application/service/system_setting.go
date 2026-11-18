@@ -213,6 +213,17 @@ var registry = map[string]settingSpec{
 			"现有 agent 功能不变（观察期默认，先看会拦到谁）；enforce = 真正从注册表裁剪未授予的敏感工具。" +
 			"仅当 enterprise.agent_tool_whitelist 开启时生效。runbook：record 观察后再切 enforce。",
 	},
+	"enterprise.agent_confirm_risky": {
+		Type:     "bool",
+		EnvName:  "ENTERPRISE_AGENT_CONFIRM_RISKY",
+		Default:  false,
+		Category: "security",
+		Description: "敏感操作二次确认（A42 / PRD 7.2-43③）。开启后：敏感写域工具" +
+			"（shell_exec/shell_exec_async/write_sandbox_file/edit_sandbox_file/query_external_db）" +
+			"调用前经人工确认；用户拒绝即止，且本轮此后所有敏感工具调用一律拒绝" +
+			"（按风险类别锁，换等价工具不能绕过）。确认/拒绝落审计 security.agent_confirm_risky。" +
+			"关闭后不确认直接执行（默认）。修改后对新对话轮立即生效。",
+	},
 	"sandbox.docker_enabled": {
 		Type:     "bool",
 		EnvName:  sandbox.DockerBackendEnabledEnv,
