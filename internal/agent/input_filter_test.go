@@ -71,3 +71,45 @@ func TestDetectPromptInjection_EmptyInput(t *testing.T) {
 		t.Error("空输入不应命中")
 	}
 }
+
+// TestResolveInputFilterMode_FailClosed 任务48 验收⑤：mode 的非法值必须按
+// block 处理（fail-closed）——绝不能因为配置写错就降级成 record。
+func TestResolveInputFilterMode_FailClosed(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want string
+	}{
+		{"block", InputFilterModeBlock},
+		{"record", InputFilterModeRecord},
+		{"RECORD", InputFilterModeRecord},   // 大小写不敏感
+		{" block ", InputFilterModeBlock},   // 容忍首尾空白
+		{"", InputFilterModeBlock},          // 空值 = 默认
+		{"garbage", InputFilterModeBlock},   // 非法值 → fail-closed
+		{"records", InputFilterModeBlock},   // 近似值也不行
+		{"enforce", InputFilterModeBlock},   // 别的安全件的取值不适用
+	}
+	for _, tc := range cases {
+		if got := ResolveInputFilterMode(tc.raw); got != tc.want {
+			t.Errorf("ResolveInputFilterMode(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+}
+
+func TestIsValidInputFilterMode(t *testing.T) {
+	for _, ok := range []string{"block", "record", " RECORD ", "Block"} {
+		if !IsValidInputFilterMode(ok) {
+			t.Errorf("%q 应判为合法", ok)
+		}
+	}
+	for _, bad := range []string{"", "garbage", "record ", "blocked", "enforce"} {
+		if bad == "record " { // 首尾空白被容忍，属合法
+			if !IsValidInputFilterMode(bad) {
+				t.Errorf("%q 应判为合法（容忍空白）", bad)
+			}
+			continue
+		}
+		if IsValidInputFilterMode(bad) {
+			t.Errorf("%q 应判为非法", bad)
+		}
+	}
+}

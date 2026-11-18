@@ -25,6 +25,36 @@ type InjectionHit struct {
 	IsCustom bool   // 是否来自运维追加词表
 }
 
+// 任务48（A40 补强）：输入过滤的动作档位，与输出审查/工具白名单对齐。
+const (
+	// InputFilterModeBlock 命中即 403 拦截（默认，与升级前行为一致）。
+	InputFilterModeBlock = "block"
+	// InputFilterModeRecord 只记审计/日志、不拦截（观察期用，先收集会拦住
+	// 哪些真实提问，确认误伤率后再切 block）。
+	InputFilterModeRecord = "record"
+)
+
+// IsValidInputFilterMode 判断配置值是否为受支持的档位（大小写不敏感、
+// 容忍首尾空白；除此之外的任何值都算非法）。
+func IsValidInputFilterMode(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case InputFilterModeRecord, InputFilterModeBlock:
+		return true
+	}
+	return false
+}
+
+// ResolveInputFilterMode 把配置值归一为 record|block。
+//
+// **非法/空值一律按 block（fail-closed）**——绝不能因为配置写错就静默
+// 降级成「只记录不拦」；调用方另需对非法值打启动警告。
+func ResolveInputFilterMode(raw string) string {
+	if strings.ToLower(strings.TrimSpace(raw)) == InputFilterModeRecord {
+		return InputFilterModeRecord
+	}
+	return InputFilterModeBlock
+}
+
 // injectionRule 内置规则的静态描述。
 type injectionRule struct {
 	id   string

@@ -152,17 +152,23 @@ tail -n 200 /e/tmp/fengfan-server.log
 grep -nE 'panic|fatal|signal|ERROR' /e/tmp/fengfan-server.log | tail -30
 ```
 
-## Agent 安全开关上线顺序（任务44/47，A40/A44；任务45/46，A41/A42）
+## Agent 安全开关上线顺序（任务44/47/48，A40/A44；任务45/46，A41/A42）
 
 阶段 1c 的防护开关都是**默认关闭**的，重的先关着，观察后再开。顺序不能反。
+**三个带 `_mode` 的安全件口径一致：先 record 观察，再切 enforce/block/mask。**
 
 | 开关 | 默认 | 作用 | 上线顺序 |
 |---|---|---|---|
-| `enterprise.agent_input_filter` | false | 注入话术拦截（命中 403） | 先开；到 `security.agent_input_filtered` 抽检误杀 |
+| `enterprise.agent_input_filter` | false | 注入话术过滤 | 先开；到 `security.agent_input_filtered` 抽检误杀 |
+| `enterprise.agent_input_filter_mode` | block | block 命中即 403 / record 只记不拦 | **record 观察**（`details.action=would_block`），误杀可接受再切 block；非法值 fail-closed 按 block |
 | `enterprise.agent_output_guard` | false | 输出敏感模式扫描 | 先开 + `agent_output_guard_mode=record` |
 | `enterprise.agent_output_guard_mode` | record | record 只记不拦 / mask 脱敏 | **record 至少跑一周**，看 `security.agent_output_guard_hit` 的 kinds 分布，误杀可接受再切 mask |
 | `enterprise.agent_tool_whitelist` | false | 写类工具默认不给 | 大风险，见任务45 三句话；开了先看是否拦住现有 agent |
+| `enterprise.agent_tool_whitelist_mode` | record | record 只记不裁 / enforce 裁剪 | record 看 would_block 清单后再切 enforce |
 | `enterprise.agent_confirm_risky` | false | 高危工具二次确认 | 大风险，见任务46 三句话 |
+
+> 一句话版本：**三个都先 record 观察**（输入过滤/输出审查/工具白名单），
+> 确认误伤率后再分别切 block/mask/enforce；`agent_confirm_risky` 观察期不动。
 
 ### 误杀率怎么算
 
@@ -242,7 +248,7 @@ grep -nE 'panic|fatal|signal|ERROR' /e/tmp/fengfan-server.log | tail -30
 
 | 开关 | 期望 | 说明 |
 |:-----|:-----|:-----|
-| `enterprise.agent_input_filter` | true + mode=record | mode 在任务48 落地后可用 |
+| `enterprise.agent_input_filter` | true + mode=record | mode 已可用（任务48）；record 命中落审计 `details.action=would_block` |
 | `enterprise.agent_output_guard` | true + mode=record | |
 | `enterprise.agent_tool_whitelist` | true + mode=record | |
 | `enterprise.agent_confirm_risky` | **false** | 会改变交互，观察期不动 |

@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 
+	"github.com/Tencent/WeKnora/internal/agent"
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/models/limiter"
@@ -173,6 +174,18 @@ var registry = map[string]settingSpec{
 		Category: "security",
 		Description: "输入过滤的追加正则词表（A40）。逐条按 Go 正则编译，命中任一条即拦截；非法正则被跳过。" +
 			"内置四类话术之外，运维可用它补充新套路（与 A43 攻击样本集联动）。修改后对新对话轮立即生效。",
+	},
+	"enterprise.agent_input_filter_mode": {
+		Type:     "string",
+		EnvName:  "ENTERPRISE_AGENT_INPUT_FILTER_MODE",
+		Default:  "block",
+		Enum:     []string{"record", "block"},
+		Category: "security",
+		Description: "输入过滤动作（A40 补强 / 任务48，与输出审查、工具白名单的 _mode 对齐）。" +
+			"block = 命中即 403 拦截（默认，与升级前行为完全一致）；" +
+			"record = 只记审计（details.action=would_block）与日志、不拦截，正常进入 agent" +
+			"（观察期用，先收集会拦住哪些真实提问，确认误伤率后再切 block）。" +
+			"仅当 enterprise.agent_input_filter 开启时生效；非法值按 block 处理（fail-closed）。",
 	},
 	"enterprise.agent_output_guard": {
 		Type:     "bool",
@@ -528,6 +541,22 @@ func (s *systemSettingService) preload(ctx context.Context) {
 	s.applySSRFWhitelist(ctx)
 	s.applyModelMaxConcurrency(ctx)
 	s.applyDockerBackendEnabled(ctx)
+	// 任务48：输入过滤 mode 的非法值启动时警告（行为上已 fail-closed 按 block）。
+	s.warnInvalidInputFilterMode(ctx)
+}
+
+// warnInvalidInputFilterMode 任务48（A40 补强）：enterprise.agent_input_filter_mode
+// 只接受 record|block；直接改库或环境变量写错产生的非法值会 fail-closed 按
+// block 处理，但这是配置事故——启动时明确警告，别让运维以为已经切到 record。
+func (s *systemSettingService) warnInvalidInputFilterMode(ctx context.Context) {
+	raw := s.GetString(ctx,
+		"enterprise.agent_input_filter_mode", "ENTERPRISE_AGENT_INPUT_FILTER_MODE", agent.InputFilterModeBlock)
+	if agent.IsValidInputFilterMode(raw) {
+		return
+	}
+	logger.Warnf(ctx,
+		"[system_settings] enterprise.agent_input_filter_mode=%q is invalid (allowed: record|block); "+
+			"input filter falls back to fail-closed block mode", raw)
 }
 
 // encodeDefault produces the JSONB encoding for a spec's built-in

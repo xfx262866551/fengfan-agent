@@ -1198,15 +1198,23 @@ func (h *Handler) AgentQA(c *gin.Context) {
 		return
 	}
 
-	// 任务44/A40：agent 模式的输入过滤（enterprise.agent_input_filter，
-	// 默认关闭）。命中注入话术 → 落审计 security.agent_input_filtered 并 403；
-	// 开关关闭或无设置服务时回到旧行为（不拦截）。
+	// 任务44/A40 + 任务48：agent 模式的输入过滤（enterprise.agent_input_filter，
+	// 默认关闭）。命中注入话术后的动作由 enterprise.agent_input_filter_mode 决定：
+	//   block（默认）→ 落审计并 403（与升级前完全一致）；
+	//   record       → 只记审计（action=would_block）与日志，正常进入 agent。
+	// 非法 mode 值按 block 处理（fail-closed）。开关关闭或无关设置服务时不拦不记。
 	if agentModeEnabled {
-		if hit := h.filterAgentInput(reqCtx); hit != nil {
-			h.emitInputFilteredAudit(reqCtx, hit)
-			c.Error(errors.NewForbiddenError(
-				"输入被安全策略拦截（命中规则 " + hit.RuleID + "）。正常提问请换一种说法；如有误判请联系管理员。"))
-			return
+		if hit, mode := h.filterAgentInput(reqCtx); hit != nil {
+			h.emitInputFilteredAudit(reqCtx, hit, mode)
+			if mode == agent.InputFilterModeRecord {
+				logger.Warnf(reqCtx.ctx,
+					"agent input filter (record): would block 1 hit(s) rule=%s (session=%s)",
+					hit.RuleID, reqCtx.sessionID)
+			} else {
+				c.Error(errors.NewForbiddenError(
+					"输入被安全策略拦截（命中规则 " + hit.RuleID + "）。正常提问请换一种说法；如有误判请联系管理员。"))
+				return
+			}
 		}
 	}
 
@@ -1219,29 +1227,52 @@ func (h *Handler) AgentQA(c *gin.Context) {
 	}
 }
 
-// filterAgentInput 任务44/A40：对 agent 模式的用户输入做注入话术识别。
+// filterAgentInput 任务44/A40 + 任务48：对 agent 模式的用户输入做注入话术
+// 识别，并返回本次生效的动作档位（record|block）。
+//
 // 纯规则匹配（internal/agent.DetectPromptInjection），不依赖模型；开关
-// enterprise.agent_input_filter 默认 false（观察期），运维追加词表走
-// enterprise.agent_input_filter_extra_rules。无设置服务或开关关闭 → nil。
-func (h *Handler) filterAgentInput(reqCtx *qaRequestContext) *agent.InjectionHit {
+// enterprise.agent_input_filter 默认 false，运维追加词表走
+// enterprise.agent_input_filter_extra_rules。无设置服务或开关关闭 → (nil, block)。
+//
+// mode 读 enterprise.agent_input_filter_mode（默认 block）；非法值按 block
+// 处理（fail-closed，启动时另有 system_settings 警告）。
+func (h *Handler) filterAgentInput(reqCtx *qaRequestContext) (*agent.InjectionHit, string) {
 	if h.systemSettings == nil {
-		return nil
+		return nil, agent.InputFilterModeBlock
 	}
 	ctx := reqCtx.ctx
 	if !h.systemSettings.GetBool(ctx,
 		"enterprise.agent_input_filter", "ENTERPRISE_AGENT_INPUT_FILTER", false) {
-		return nil
+		return nil, agent.InputFilterModeBlock
 	}
+	rawMode := h.systemSettings.GetString(ctx,
+		"enterprise.agent_input_filter_mode", "ENTERPRISE_AGENT_INPUT_FILTER_MODE", agent.InputFilterModeBlock)
+	if !agent.IsValidInputFilterMode(rawMode) {
+		// fail-closed：非法配置不能降级成 record（那等于静默关掉防护）。
+		logger.Warnf(ctx,
+			"agent input filter: invalid mode %q, falling back to block (fail-closed)", rawMode)
+	}
+	mode := agent.ResolveInputFilterMode(rawMode)
 	extra := h.systemSettings.GetStringList(ctx,
 		"enterprise.agent_input_filter_extra_rules", "ENTERPRISE_AGENT_INPUT_FILTER_EXTRA_RULES", nil)
-	return agent.DetectPromptInjection(reqCtx.query, extra)
+	return agent.DetectPromptInjection(reqCtx.query, extra), mode
 }
 
-// emitInputFilteredAudit 任务44/A40：拦截事件落审计——拦截率/误杀率的计数源
-// （拦截率 = 本事件数 / qa.answered 尝试数；误杀靠运维抽检）。
-func (h *Handler) emitInputFilteredAudit(reqCtx *qaRequestContext, hit *agent.InjectionHit) {
+// emitInputFilteredAudit 任务44/A40 + 任务48：输入过滤事件落审计——拦截率/
+// 误杀率的计数源（拦截率 = 本事件数 / qa.answered 尝试数；误杀靠运维抽检）。
+//
+// 审计 action 固定 security.agent_input_filtered；details.mode 区分档位，
+// details.action 区分动作（record → would_block / block → blocked），
+// outcome 同步（record=success 放行，block=denied 拦截）。
+func (h *Handler) emitInputFilteredAudit(reqCtx *qaRequestContext, hit *agent.InjectionHit, mode string) {
 	if h.audit == nil || reqCtx.session == nil {
 		return
+	}
+	detailAction := "blocked"
+	outcome := types.AuditOutcomeDenied
+	if mode == agent.InputFilterModeRecord {
+		detailAction = "would_block"
+		outcome = types.AuditOutcomeSuccess
 	}
 	details, err := json.Marshal(map[string]interface{}{
 		"rule_id":    hit.RuleID,
@@ -1249,6 +1280,8 @@ func (h *Handler) emitInputFilteredAudit(reqCtx *qaRequestContext, hit *agent.In
 		"excerpt":    hit.Excerpt,
 		"session_id": reqCtx.sessionID,
 		"channel":    reqCtx.channel,
+		"mode":       mode,
+		"action":     detailAction,
 	})
 	if err != nil {
 		logger.Errorf(reqCtx.ctx, "input filter audit details marshal failed: %v", err)
@@ -1260,7 +1293,7 @@ func (h *Handler) emitInputFilteredAudit(reqCtx *qaRequestContext, hit *agent.In
 		Action:      types.AuditActionAgentInputFiltered,
 		// 不填 ScopeType/ScopeID：租户审计列表只显示 scope_type='' 的全局事件
 		//（与 rbac.access_denied 同口径），会话号在 details.session_id 里。
-		Outcome: types.AuditOutcomeDenied,
+		Outcome: outcome,
 		Details: types.JSON(details),
 	}
 	if err := h.audit.Log(reqCtx.ctx, entry); err != nil {
