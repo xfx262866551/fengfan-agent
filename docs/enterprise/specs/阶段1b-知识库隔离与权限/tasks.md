@@ -48,6 +48,8 @@
 | 52 | 模型接入网络前置核对：确认 app 容器可访问宿主机（extra_hosts）并修正《模型配置说明》 | `docker compose config` 中 app 含 `host.docker.internal:host-gateway`；文档与实际一致 | — |
 | 53 | 主界面内页残留品牌清理（侧栏 `weknora.png` 位图 → 风帆透明底图形）+ 六语言 `createChat.title` 去 WeKnora + CSS 尺寸与深色主题适配 + 前端重建同步 `web/` | 侧栏无 WEKNORA 字样、主标题为风帆；浅/深主题 logo 均可见；折叠不破版；登录→建库→提问四步正常 | A48 |
 | **49** | **（缺陷）内置智能体的模型绑定与「设为默认」入口**：①`session_agent_qa.go:162` 在 `model_id==""` 时直接报错、无兜底（快速问答有 `PickChatModel` 三级兜底，两条路径不一致）→ 内置智能体 `builtin-*` 改为走兜底，**自定义智能体仍报错**；②后端 `PUT /models/:id` 不支持写 `is_default`/`default_for`，前端模型管理也无「设为默认」→ 补齐，且同类型设新默认时自动取消旧的；③设默认落审计、仅公司管理员可操作 | 见 [任务49-内置智能体模型绑定.md](任务49-内置智能体模型绑定.md)：部门成员选内置「智能推理」能直接用；自定义智能体空 model_id 仍报错；设默认后同类只有一个默认；员工调设默认 API → 403 | — |
+| 86 | **知识资产端到端跑通一路（A39）**：本地文件上传 → 解析 → 索引 → 可被问答检索命中，一次真实命中作为证据。先确认 `.txt` 能解析（若不能，说明原因并修） | 见 [任务86-知识资产端到端.md](任务86-知识资产端到端.md) §4 的 8 条：上传后 `parse_status=completed`、`chunks` 有记录、提问命中且回答正确、带 citation、部门成员也能检索、负对照（问没有的内容说查不到） | A39 |
+| 88 | **CLI 集成页删除 + 用户菜单 GitHub 跳转删除**：摘掉设置里的 CLI 页签（保留 `cli/` 代码与 `CliIntegrationLanding.vue` 文件）；删用户菜单的 GitHub 项与 `openGithub`；分块示例的 `git clone` 改通用占位 | 见 [任务88-CLI页与GitHub跳转删除.md](任务88-CLI页与GitHub跳转删除.md) §3 的 8 条：**SystemInfo 致谢必须保留**（MIT 法律要求）、构建产物除致谢外无 Tencent/WeKnora 链接、六语言成立、前端重建同步 `web/` | A48 |
 
 ## 3 风险与开关
 
