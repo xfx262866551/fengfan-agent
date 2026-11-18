@@ -284,5 +284,6 @@ grep -nE 'panic|fatal|signal|ERROR' /e/tmp/fengfan-server.log | tail -30
 |---|---|---|
 | 检索无结果 | KB 未导入/层级门拦截/向量库空 | 1) 查 no_answer_records 是否 gated；2) 查 enterprise_tier_meta；3) 查 KB 是否存在 |
 | 引用不可溯源 | 权限变更/库被删 | 1) 查 audit_logs 权限变更；2) 查 kb_access_requests 过期记录 |
+| 检索结果偏少/关键词召回为 0 | 日志出现 `Keywords retrieval failed: Unsupported query shape` | ParadeDB 版本对该查询形状不支持（2026-11-19 登记，vector 检索不受影响）；升级 ParadeDB 或改写查询 |
 | SSO 登录失败 | 钉钉 app 凭据缺失/过期 | 1) 检查 DINGTALK_APP_KEY/SECRET 环境变量；2) 查钉钉开发者后台 |
 | 成本突增 | 某用户大量搜索调用 | 1) 查 llm_usage 按 user 聚合；2) 确认是否正常业务；3) 必要时限流 |

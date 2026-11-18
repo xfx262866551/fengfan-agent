@@ -32,6 +32,11 @@ func (s *knowledgeBaseService) fetchKnowledgeData(ctx context.Context,
 // fetchKnowledgeDataWithShared gets knowledge data in batch, including knowledge
 // from KBs authorized for the original caller. Initial tenant-scoped rows
 // require the same permission check as cross-tenant expansion.
+//
+// 任务86/A71③⑤：组织共享判定（KBPermissions.Check）不认「根租户 enterprise
+// 层级库全公司可见」——该分支在分层门里（A59②/A65）。所以 Check 拒绝后回落
+// 到 CheckOrgReadable（= enterpriseTierGate.CheckReadableForKB，含公司库可见、
+// 冻结、借调、审批授权分支，fail-closed），部门成员检索公司库才能命中。
 func (s *knowledgeBaseService) fetchKnowledgeDataWithShared(ctx context.Context,
 	tenantID uint64,
 	knowledgeIDs []string,
@@ -47,6 +52,9 @@ func (s *knowledgeBaseService) fetchKnowledgeDataWithShared(ctx context.Context,
 			return
 		}
 		allowed, err := permissions.Check(k.KnowledgeBaseID, k.TenantID, types.OrgRoleViewer)
+		if (err == nil && !allowed) && s.enterpriseTierGate != nil {
+			allowed, err = s.CheckOrgReadable(ctx, k.KnowledgeBaseID, k.TenantID)
+		}
 		if err == nil && allowed {
 			knowledgeMap[k.ID] = k
 		}
@@ -71,6 +79,7 @@ func (s *knowledgeBaseService) fetchKnowledgeDataWithShared(ctx context.Context,
 }
 
 // listChunksByIDWithShared fetches chunks by IDs, including chunks from shared KBs the user has access to.
+// 权限回落逻辑同 fetchKnowledgeDataWithShared（任务86/A71③⑤：公司库可见性在分层门）。
 func (s *knowledgeBaseService) listChunksByIDWithShared(ctx context.Context,
 	tenantID uint64,
 	chunkIDs []string,
@@ -87,6 +96,9 @@ func (s *knowledgeBaseService) listChunksByIDWithShared(ctx context.Context,
 			return
 		}
 		allowed, err := permissions.Check(c.KnowledgeBaseID, c.TenantID, types.OrgRoleViewer)
+		if (err == nil && !allowed) && s.enterpriseTierGate != nil {
+			allowed, err = s.CheckOrgReadable(ctx, c.KnowledgeBaseID, c.TenantID)
+		}
 		if err == nil && allowed {
 			chunks = append(chunks, c)
 			foundSet[c.ID] = true

@@ -330,15 +330,40 @@ func WireEnterpriseKBHierarchyGate(
 // 被拦的库返回 NotFound，沿用 AuthorizeKBAccess 的防枚举语义（不泄露库的
 // 存在性）——A2/A4 红线。出错（元数据查询失败等）按内部错误处理，
 // 绝不放行（fail-closed）。
+//
+// 任务86/A71③⑤：组织共享判定（AuthorizeKBAccess）只认 shares/授权，不认
+// 「根租户 enterprise 层级库全公司可见」（A59②/A65 的分支在分层门里）。
+// 部门成员问公司库时，组织授权先失败、分层门才是唯一认识这条分支的门——
+// 所以组织授权失败后必须继续落到分层门（它自身 fail-closed：无授权且非
+// 公司库照样拒绝），而不是先被 allKBsGranted 短路。分层门未接线时保持
+// 旧行为（组织授权说了算）。
 func (s *knowledgeBaseService) authorizeKBAccessWithTiers(
 	ctx context.Context,
 	kbs []*types.KnowledgeBase,
 ) error {
-	if err := s.authorizeKBAccess(ctx, kbs); err != nil {
-		if !s.allKBsGranted(ctx, kbs) {
-			return err
-		}
+	orgErr := s.authorizeKBAccess(ctx, kbs)
+	if orgErr == nil {
+		// 组织授权通过（同租户/共享/授权）：照旧过分层门（冻结/敏感库）。
+		return s.checkTierGate(ctx, kbs)
 	}
+	if s.allKBsGranted(ctx, kbs) {
+		// A3：调用者持有全部目标库的有效审批授权 → 放行到分层门。
+		return s.checkTierGate(ctx, kbs)
+	}
+	if s.enterpriseTierGate == nil {
+		// 门未接线（上游既有测试/部署）：保持旧行为，组织授权说了算。
+		return orgErr
+	}
+	// 组织授权失败但门已接线：落到分层门做最终判定（fail-closed）。
+	return s.checkTierGate(ctx, kbs)
+}
+
+// checkTierGate 对每个目标库过企业分层门（冻结/借调/分享/公司库可见性）。
+// 任意一门拒绝 → NotFound（防枚举语义）；查询出错 → 内部错误，绝不放行。
+func (s *knowledgeBaseService) checkTierGate(
+	ctx context.Context,
+	kbs []*types.KnowledgeBase,
+) error {
 	if s.enterpriseTierGate == nil {
 		return nil
 	}
