@@ -254,6 +254,11 @@ const (
 	// Details: {kinds, hits, mode, masked, message_id}。mode=record 时只记
 	// 不拦（观察期），mode=mask 时已脱敏。误杀率按 kinds 分布抽检。
 	AuditActionAgentOutputGuardHit AuditAction = "security.agent_output_guard_hit"
+	// AuditActionAgentToolWhitelist 任务45/A41：工具白名单触发。
+	// record 模式：Details.would_block 列出「会拦哪些工具」（outcome=success）；
+	// enforce 模式：已从注册表裁剪（outcome=denied）。
+	// 运维靠本事件的 would_block 观察期统计，再决定切 enforce。
+	AuditActionAgentToolWhitelist AuditAction = "security.agent_tool_whitelist"
 	// AuditActionKBAccessGranted 跨部门/跨层级知识库访问被批准后实际读取。
 	// ScopeType=knowledge_base, ScopeID=kb_id；TargetUserID=申请人。
 	AuditActionKBAccessGranted AuditAction = "kb.access_granted"

@@ -145,6 +145,9 @@ type agentService struct {
 	// audit 记录工具调用审计（任务20/A10）。nil = 不记录。
 	// 通过 WireAgentAudit 注入，避免再扩 NewAgentService 的参数列表。
 	audit interfaces.AuditLogService
+	// settings 系统设置（任务45/A41 工具白名单、任务46/A42 二次确认的开关注）。
+	// nil = 两个开关都按关闭处理（旧行为）。
+	settings interfaces.SystemSettingService
 	// externalDB 外部库查询 runner（阶段3 任务40）。nil = 不注册该工具。
 	externalDB tools.ExternalDBQueryRunner
 }
@@ -266,8 +269,10 @@ func NewAgentService(
 	operationDispatcher *operations.HandlerDispatcher,
 	customAgentService interfaces.CustomAgentService,
 	collaboration *AgentCollaboration,
+	settings interfaces.SystemSettingService,
 ) interfaces.AgentService {
 	svc := &agentService{
+		settings:             settings,
 		customAgentService:   customAgentService,
 		operationDispatcher:  operationDispatcher,
 		browserSkill:         browserSkill,
@@ -368,6 +373,10 @@ func (s *agentService) CreateAgentEngine(
 	// Advertise cached service summaries independently of @mentions. Concrete
 	// tool definitions are published after describe, before the next model request.
 	toolRegistry.PrepareMCPTools(ctx)
+
+	// 任务45/A41：工具白名单默认最小（enterprise.agent_tool_whitelist，
+	// 默认 false）。record 模式只记「会拦哪些」；enforce 模式裁剪注册表。
+	s.applyToolWhitelist(ctx, toolRegistry, config, sessionID)
 
 	// 3. Resolve knowledge base and selected document metadata
 	kbInfos, selectedDocs := s.resolveKBAndDocInfos(ctx, config)
@@ -1687,6 +1696,78 @@ func (s *agentService) registerTools(
 
 	logger.Infof(ctx, "Registered %d tools", len(registry.ListTools()))
 	return nil
+}
+
+// applyToolWhitelist 任务45/A41：工具白名单默认最小。
+//
+// 开关注解（用户 2026-11-18 确认的要求）：
+//   - enterprise.agent_tool_whitelist 默认 false（关=完全不改变现状）；
+//   - 开启后先跑 record 模式：只记日志/审计「会拦哪些工具」，注册表不动，
+//     现有 agent 功能不变；观察确认后再切 enforce 真正裁剪。
+//   - 显式授予 = agent 的 allowed_tools 非 nil 且点名该工具。
+//
+// 敏感写域名单见 tools.SensitiveToolNames（命令执行/沙箱写/外部库查询）。
+func (s *agentService) applyToolWhitelist(
+	ctx context.Context, registry *tools.ToolRegistry, config *types.AgentConfig, sessionID string,
+) {
+	if s.settings == nil || registry == nil || config == nil {
+		return
+	}
+	if !s.settings.GetBool(ctx,
+		"enterprise.agent_tool_whitelist", "ENTERPRISE_AGENT_TOOL_WHITELIST", false) {
+		return
+	}
+	mode := s.settings.GetString(ctx,
+		"enterprise.agent_tool_whitelist_mode", "ENTERPRISE_AGENT_TOOL_WHITELIST_MODE", "record")
+	if mode != "enforce" {
+		mode = "record"
+	}
+	present := registry.ListTools()
+	wouldBlock := tools.WouldBlockSensitiveTools(present, config.AllowedTools)
+	if len(wouldBlock) == 0 {
+		return
+	}
+	// 日志是用户要求的观察入口：record 模式下运维能直接看到「会拦哪些调用」。
+	logger.Warnf(ctx,
+		"tool whitelist (%s): agent allows_tools=%v, would block %d tool(s) %v (session=%s)",
+		mode, config.AllowedTools != nil, len(wouldBlock), wouldBlock, sessionID)
+	if s.audit != nil {
+		details, err := json.Marshal(map[string]interface{}{
+			"mode":            mode,
+			"session_id":      sessionID,
+			"would_block":     wouldBlock,
+			"explicit_allowed": config.AllowedTools != nil,
+		})
+		if err == nil {
+			entry := &types.AuditLog{
+				Action: types.AuditActionAgentToolWhitelist,
+				Outcome: func() types.AuditOutcome {
+					if mode == "enforce" {
+						return types.AuditOutcomeDenied
+					}
+					return types.AuditOutcomeSuccess
+				}(),
+				Details: types.JSON(details),
+			}
+			if tid, ok := types.SandboxTenantIDFromContext(ctx); ok {
+				entry.TenantID = tid
+			}
+			if entry.TenantID == 0 {
+				if tid, ok := ctx.Value(types.TenantIDContextKey).(uint64); ok {
+					entry.TenantID = tid
+				}
+			}
+			if logged := s.audit.Log(ctx, entry); logged != nil {
+				logger.Warnf(ctx, "tool whitelist audit failed: %v", logged)
+			}
+		}
+	}
+	if mode != "enforce" {
+		return // record：只记不改
+	}
+	kept := tools.RestrictToSensitiveFiltered(present, wouldBlock)
+	registry.RestrictTools(kept)
+	logger.Infof(ctx, "tool whitelist enforce: kept %d tool(s), dropped %v", len(kept), wouldBlock)
 }
 
 // assistantWriteToolRisk are the direct tools of the WeKnora assistant that

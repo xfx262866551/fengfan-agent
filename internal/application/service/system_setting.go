@@ -194,6 +194,25 @@ var registry = map[string]settingSpec{
 			"mask = 命中片段替换为 [已脱敏:类别] 后照常返回。仅当 enterprise.agent_output_guard 开启时生效。" +
 			"runbook 记录：先 record 跑至少一周，确认误杀率可接受再切 mask。",
 	},
+	"enterprise.agent_tool_whitelist": {
+		Type:     "bool",
+		EnvName:  "ENTERPRISE_AGENT_TOOL_WHITELIST",
+		Default:  false,
+		Category: "security",
+		Description: "工具白名单默认最小（A41 / PRD 7.2-43②）。开启后：agent 的 allowed_tools 未显式点名时，" +
+			"敏感写域工具（shell_exec/shell_exec_async/write_sandbox_file/edit_sandbox_file/query_external_db）" +
+			"按 enterprise.agent_tool_whitelist_mode 处置；显式点名的视为场景授予。关闭后回到当前行为。",
+	},
+	"enterprise.agent_tool_whitelist_mode": {
+		Type:     "string",
+		EnvName:  "ENTERPRISE_AGENT_TOOL_WHITELIST_MODE",
+		Default:  "record",
+		Enum:     []string{"record", "enforce"},
+		Category: "security",
+		Description: "白名单动作（A41）。record = 只记日志与审计 security.agent_tool_whitelist（would_block 清单），" +
+			"现有 agent 功能不变（观察期默认，先看会拦到谁）；enforce = 真正从注册表裁剪未授予的敏感工具。" +
+			"仅当 enterprise.agent_tool_whitelist 开启时生效。runbook：record 观察后再切 enforce。",
+	},
 	"sandbox.docker_enabled": {
 		Type:     "bool",
 		EnvName:  sandbox.DockerBackendEnabledEnv,
