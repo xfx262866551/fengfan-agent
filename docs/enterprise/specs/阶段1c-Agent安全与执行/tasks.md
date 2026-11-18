@@ -29,6 +29,7 @@
 | 45 | **工具白名单默认最小**：新会话仅只读工具；写类工具（`shell_exec`/`sandbox_write`/`external_db`/`file_mutation_queue`）按场景显式授予 | 未授权调用被拒并记录；授权后可用 | A41 |
 | 46 | **敏感操作二次确认**：高风险工具调用前人工确认，拒绝后不可换等价工具绕过（按风险类别锁） | 拒绝即止；换 `shell_exec_async` 同样被拦；确认记录进审计 | A42 |
 | 47 | 输出审查：身份证/手机号/密钥/连接串模式拦截或脱敏 | 敏感模式拦截；业务数据不误伤 | A44 |
+| 48 | **输入过滤加 record 模式**（补强 A40，2026-11-18 用户选方案 B）：新增 `enterprise.agent_input_filter_mode`（record/block，**默认 block** 保持现有行为）；record 下命中不 403、正常进 agent，但落审计 `action=would_block` 并打日志行；block 下行为与现在完全一致；非法值 fail-closed 按 block | record 下 10 条话术全部正常进入且每条 `would_block` 审计；block 下 10 条全 403 且 `action=blocked`；开关关闭时都不拦；非法 mode 按 block。详见 [任务48-输入过滤record模式.md](任务48-输入过滤record模式.md) | A40（补强） |
 | 48 | **工具失败单轮修正**：读错误 → 改一次参数或换工具；仍失败明确报错；重试上限硬编码 | 单轮修正常用例通过；必败用例二次失败即止 | A45 |
 | 49 | 收尾：A40–A45 验收自查对照表 + 阶段 1 三份 spec 联合复核 | 自查表全绿 + 重跑证据 + 攻击样本集全过 | 全部 |
 
