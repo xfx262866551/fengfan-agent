@@ -62,8 +62,13 @@
 |:--|:-----|:-----|:-------|:-----|:-----|:-----|
 | 83 | **内置智能体的模型绑定与「设为默认」入口（已修，A64⑦）** | ①`session_agent_qa.go:162` 在 `model_id==""` 时直接报错、**无兜底**；而快速问答路径（`session_knowledge_qa.go:275` → `PickDefaultModel`）有三级兜底（`DefaultFor` → `is_default` → 列表第一个）。**两条路径行为不一致**。②`types.Model` 的 `is_default` / `default_for` **全仓库只有读、没有写**——`PUT /api/v1/models/:id` 的 `UpdateModel` 不处理这两个字段，模型管理界面也没有「设为默认」入口 | 🔴 开箱不可用 | 部门成员选内置「智能推理」→「未就绪，需要配置对话模型和重排模型」；`GET /models` 却返回 4 个模型；agent config 的 `model_id` 为 `""` | A64⑦ | **已实现（2026-11-18）**，详见 `阶段1b/任务49-内置智能体模型绑定.md` 与验收自查 §1.8：①`UsesWorkspaceModelFallback` 覆盖全部 `builtin-*`，空 model_id 走 `DefaultFor`/`is_default`/首个可用（**自定义智能体空 model_id 仍报错**，有单测与 curl 负对照）；前端 readiness 同步放开内置智能体；②`PUT /models/:id` 的 default-only 分支 → `SetModelDefault`，同时写模型行 `is_default` 与公司根租户 `DefaultSettings` 槽位（同类型只留一个默认），前端模型卡片加「设为默认」与「默认」徽标；③落审计 `model.default_changed`（操作人/目标模型/用途），仅公司管理员可操作（部门直调 403）。浏览器实测：张三（租户 11）选「智能推理」直接问答成功；admin 在模型页「设为默认」后徽标出现；模型全删的清晰错误由单测覆盖 |
 
-## 2.2 第二轮走查发现（2026-11-17 晚，浏览器实测）
+## 2.2b 任务 84：模型同名唯一约束（2026-11-18）
 
+| # | 任务 | 问题 | 严重度 | 证据 | 验收 | 做法 |
+|:--|:-----|:-----|:-------|:-----|:-----|:-----|
+| 84 | **模型同名唯一约束缺失** | ①DB 层 `models` 表**没有 `(tenant_id, type, name)` 唯一约束**（索引只有 pkey/is_builtin/managed_by/source/type）；②`CreateModel`（`model.go:166` 附近）**不查重**，直接创建；两层都缺 → 可建无限同名模型。③连带：两个同名可同时是默认（`clearOtherTypeDefaults` 只按 type 清，挡不住建重复） | 🔴 数据完整性 | 库内实测两条 `glm-5.3-flash`（`062356d6` 2026-11-15 / `2fc4a832` 2026-11-18）**都 `is_default=t`**；用户明确「一个名字模型应该只有一个的」 | 详见 `任务50-模型同名唯一.md` §4 的 8 条 | ①迁移加唯一索引 `(tenant_id, type, lower(name)) WHERE deleted_at IS NULL`（三套迁移）**并在同一迁移里清理存量重复**（保留被 `default_settings` 引用的、其次创建早的，其余软删除）；②`CreateModel` 与 `UpdateModel` 改名都查重，冲突返回可读错误（非 500）；③大小写不敏感；不同类型同名允许；跨租户同名允许 |
+
+## 2.2 第二轮走查发现（2026-11-17 晚，浏览器实测）
 | # | 任务 | 问题 | 严重度 | 证据 | 验收 |
 |:--|:-----|:-----|:-------|:-----|:-----|
 | 73 | **知识库列表不包含公司库** | `service/knowledgebase.go:415-418` 的 `ListKnowledgeBases` 只做 `repo.ListKnowledgeBasesByTenantID(ctx, 当前租户)`，**完全不经过权限门**。所以张三（租户 11）的列表只有 `tenant_id=11` 的库，看不到 `tenant_id=1` 的公司库。<br>**注意**：**权限门本身是对的** —— `kb_tier_gate.go:276-283` 已有「公司库全公司可见」分支，实测张三按 ID 直读公司库返回 **200**。只是列表不给，用户无从知道库存在。 | 🔴 产品主线不可用 | 张三列表只有「研发部知识库/我的知识库」；`GET /api/v1/knowledge-bases/{公司库id}` → 200 | A65 |
