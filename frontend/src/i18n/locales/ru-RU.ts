@@ -6782,8 +6782,6 @@ export default {
     clear: 'Очистить',
     website: 'Официальный сайт',
     clawhubSkill: 'Claw Skill',
-    github: 'GitHub',
-    githubStarTip: 'Открыть репозиторий на GitHub — поставьте Star, если проект полезен',
     on: 'Вкл',
     off: 'Выкл',
     confirmDelete: 'Подтвердить удаление',

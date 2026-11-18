@@ -6782,8 +6782,6 @@ export default {
     clear: '지우기',
     website: '공식 웹사이트',
     clawhubSkill: 'Claw Skill',
-    github: 'GitHub',
-    githubStarTip: 'GitHub에서 저장소로 이동합니다. 유용하다면 Star를 부탁드립니다',
     on: '켜기',
     off: '끄기',
     confirmDelete: '삭제 확인',

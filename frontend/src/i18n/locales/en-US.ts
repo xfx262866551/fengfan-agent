@@ -3270,8 +3270,6 @@ export default {
     clear: 'Clear',
     website: 'Official Website',
     clawhubSkill: 'Claw Skill',
-    github: 'GitHub',
-    githubStarTip: 'Open the repo on GitHub — star it if you find it useful',
     on: 'On',
     off: 'Off',
     confirmDelete: 'Confirm Delete',

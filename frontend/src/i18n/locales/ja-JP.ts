@@ -3270,8 +3270,6 @@ export default {
     clear: 'クリア',
     website: '公式サイト',
     clawhubSkill: 'Claw Skill',
-    github: 'GitHub',
-    githubStarTip: 'GitHubでリポジトリを開きます。役に立ったらStarをお願いします',
     on: 'オン',
     off: 'オフ',
     confirmDelete: '削除の確認',

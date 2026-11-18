@@ -58,17 +58,19 @@ test('settings nav writes section, and keeps a system-settings panel only there'
 test('legacy api / integrations / bare-tab query strings normalize to nav keys', () => {
   assert.equal(normalizeSettingsSection('api'), 'integration-api')
   assert.equal(normalizeSettingsSection('claw'), 'integration-claw')
-  assert.equal(normalizeSettingsSection('cli'), 'integration-cli')
+  // 任务88：'cli' 页签已摘除——旧书签里的裸 'cli' / integration-cli 不再是
+  // 合法页签，回落到默认 im（或原样透传），界面不出现 CLI 入口。
+  assert.equal(normalizeSettingsSection('cli'), 'cli')
   assert.equal(normalizeSettingsSection('mcpserver'), 'integration-mcpserver')
   // 'mcp' is the MCP-client settings page, not the MCP server integration tab.
   assert.equal(normalizeSettingsSection('mcp'), 'mcp')
-  assert.equal(normalizeSettingsSection('integrations', 'cli'), 'integration-cli')
+  assert.equal(normalizeSettingsSection('integrations', 'cli'), 'integration-im')
   assert.equal(normalizeSettingsSection('integrations', 'embed'), 'integration-embed')
   assert.equal(normalizeSettingsSection('integrations'), 'integration-im')
   assert.equal(normalizeSettingsSection('integration-chrome'), 'integration-chrome')
   assert.equal(normalizeSettingsSection('system-global'), 'system-global')
   assert.equal(isIntegrationSection('integration-chrome'), true)
-  assert.equal(isIntegrationSection('integration-cli'), true)
+  assert.equal(isIntegrationSection('integration-cli'), false)
   assert.equal(isIntegrationSection('models'), false)
   assert.equal(isIntegrationSection('integration-unknown'), false)
 })

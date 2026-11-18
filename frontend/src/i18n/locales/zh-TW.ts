@@ -6783,8 +6783,6 @@ export default {
     clear: '清空',
     website: '官方網站',
     clawhubSkill: 'Claw Skill',
-    github: 'GitHub',
-    githubStarTip: '在 GitHub 打開倉庫，若覺得有用歡迎點個 Star',
     on: '開啟',
     off: '關閉',
     confirmDelete: '確認刪除',
