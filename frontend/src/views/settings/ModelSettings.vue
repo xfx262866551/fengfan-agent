@@ -305,6 +305,44 @@
       </div>
     </t-dialog>
 
+    <!-- 任务85 方案 C：复制模型前输入新名字 -->
+    <t-dialog
+      v-model:visible="showCopyDialog"
+      :header="$t('modelSettings.copyDialog.title', { name: copySourceLabel })"
+      :footer="false"
+      width="480px"
+      destroy-on-close
+    >
+      <div class="model-copy-dialog">
+        <label class="model-copy-dialog__label" for="model-copy-name">
+          {{ $t('modelSettings.copyDialog.nameLabel') }}
+        </label>
+        <t-input
+          id="model-copy-name"
+          v-model="copyName"
+          :placeholder="$t('modelSettings.copyDialog.namePlaceholder')"
+          :maxlength="255"
+          clearable
+          @enter="confirmCopy"
+        />
+        <p class="model-copy-dialog__hint">{{ $t('modelSettings.copyDialog.hint') }}</p>
+        <p v-if="copyNameError" class="model-copy-dialog__error" role="alert">{{ copyNameError }}</p>
+        <div class="model-copy-dialog__actions">
+          <t-button variant="outline" @click="showCopyDialog = false">
+            {{ $t('common.cancel') }}
+          </t-button>
+          <t-button
+            theme="primary"
+            :disabled="!copyNameValid"
+            :loading="copyingModelId !== null"
+            @click="confirmCopy"
+          >
+            {{ $t('common.confirm') }}
+          </t-button>
+        </div>
+      </div>
+    </t-dialog>
+
     <!-- 模型编辑器抽屉 -->
     <ModelEditorDialog v-model:visible="showDialog" :model-type="currentModelType" :model-data="editingModel"
       :draft="modelDraft" :save-model="handleModelSave" />
@@ -341,7 +379,7 @@ import {
   type ModelUsageResourceKind,
 } from '@/api/model'
 import { useAuthStore } from '@/stores/auth'
-import { generateCopyDisplayName, modelCopyLabel } from '@/utils/modelCopyName'
+import { modelCopyLabel } from '@/utils/modelCopyName'
 import { useUIStore } from '@/stores/ui'
 import { focusKbEditorSection } from '@/config/contextualGuides'
 import { useChatResourcesStore } from '@/stores/chatResources'
@@ -400,6 +438,12 @@ watch(
 // 模型列表数据
 const allModels = ref<ModelConfig[]>([])
 const copyingModelId = ref<string | null>(null)
+
+// 任务85 方案 C：复制前让用户输入新模型名（像「另存为」）。
+const showCopyDialog = ref(false)
+const copySource = ref<ModelConfig | null>(null)
+const copyName = ref('')
+const copyNameServerError = ref('')
 
 // 后端 type → 前端分组 type 的映射
 const backendTypeToModelType: Record<string, ModelType> = {
@@ -939,8 +983,60 @@ const handleMenuAction = (data: { value: string }, type: ModelType, model: any) 
   }
 }
 
-// 复制模型。name 与凭证由服务端从源记录复制；这里只生成不重复的展示名。
-const copyModel = async (_type: ModelType, modelId: string) => {
+// 复制模型（任务85 方案 C）：先弹对话框让用户填新模型名，预填「源名-2」
+// （被占用则 -3、-4…），确定后才调用复制接口。行名=调用名。
+const suggestCopyName = (source: ModelConfig): string => {
+  const base = (source.name || '').trim()
+  if (!base) {
+    return ''
+  }
+  const taken = new Set(
+    allModels.value
+      .filter(model => model.type === source.type && model.id !== source.id)
+      .map(model => (model.name || '').trim().toLowerCase()),
+  )
+  let counter = 2
+  let candidate = `${base}-${counter}`
+  while (taken.has(candidate.toLowerCase()) && counter < 1000) {
+    counter += 1
+    candidate = `${base}-${counter}`
+  }
+  return candidate
+}
+
+const copySourceLabel = computed(() => (copySource.value ? modelCopyLabel(copySource.value) : ''))
+const copyNameTrimmed = computed(() => copyName.value.trim())
+
+// 同类型 + 同名（大小写不敏感）在前端先挡一次；后端 409 仍是最终判定。
+// 副本是新增的一行，所以不排除源模型自己——名字与源行相同同样会撞。
+const copyNameConflict = computed(() => {
+  const source = copySource.value
+  const name = copyNameTrimmed.value.toLowerCase()
+  if (!source || !name) {
+    return false
+  }
+  return allModels.value.some(model =>
+    model.type === source.type
+    && (model.name || '').trim().toLowerCase() === name)
+})
+
+const copyNameError = computed(() => {
+  if (copyNameServerError.value) {
+    return copyNameServerError.value
+  }
+  if (copyNameConflict.value) {
+    return t('modelSettings.copyDialog.conflict', { name: copyNameTrimmed.value })
+  }
+  return ''
+})
+
+const copyNameValid = computed(() => copyNameTrimmed.value.length > 0 && !copyNameError.value)
+
+watch(copyName, () => {
+  copyNameServerError.value = ''
+})
+
+const copyModel = (_type: ModelType, modelId: string) => {
   const source = allModels.value.find(m => m.id === modelId)
   if (!source?.id || copyingModelId.value) {
     return
@@ -949,20 +1045,27 @@ const copyModel = async (_type: ModelType, modelId: string) => {
     MessagePlugin.warning(t('modelSettings.toasts.builtinCannotCopy'))
     return
   }
+  copySource.value = source
+  copyName.value = suggestCopyName(source)
+  copyNameServerError.value = ''
+  showCopyDialog.value = true
+}
 
-  copyingModelId.value = modelId
+const confirmCopy = async () => {
+  const source = copySource.value
+  if (!source?.id || copyingModelId.value || !copyNameValid.value) {
+    return
+  }
+  copyingModelId.value = source.id
   try {
-    const displayName = generateCopyDisplayName(
-      modelCopyLabel(source),
-      allModels.value.map(model => modelCopyLabel(model)),
-      t('modelSettings.copySuffix'),
-    )
-    await copyModelConfig(source.id, displayName)
+    await copyModelConfig(source.id, copyNameTrimmed.value)
     MessagePlugin.success(t('modelSettings.toasts.copied'))
+    showCopyDialog.value = false
     await loadModels()
   } catch (error: any) {
-    console.error('复制模型失败:', error)
-    MessagePlugin.error(error.message || t('modelSettings.toasts.copyFailed'))
+    const message = error?.message || t('modelSettings.toasts.copyFailed')
+    copyNameServerError.value = message
+    MessagePlugin.error(message)
   } finally {
     copyingModelId.value = null
   }
@@ -1480,6 +1583,35 @@ useAssistantDataChange(() => { void loadModels() }, { areas: ['model'] })
     color: var(--td-text-color-placeholder);
     margin-bottom: 16px;
   }
+}
+
+.model-copy-dialog__label {
+  display: block;
+  margin-bottom: 8px;
+  font-size: var(--app-text-base);
+  font-weight: 500;
+  color: var(--td-text-color-primary);
+}
+
+.model-copy-dialog__hint {
+  margin: 8px 0 0;
+  font-size: var(--app-text-sm);
+  color: var(--td-text-color-secondary);
+  line-height: 1.5;
+}
+
+.model-copy-dialog__error {
+  margin: 8px 0 0;
+  font-size: var(--app-text-sm);
+  color: var(--td-error-color);
+  line-height: 1.5;
+}
+
+.model-copy-dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
 }
 
 .model-usage-dialog__description {

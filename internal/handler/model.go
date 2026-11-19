@@ -141,29 +141,30 @@ func (h *ModelHandler) CreateModel(c *gin.Context) {
 	})
 }
 
-// CopyModelRequest is the body of POST /models/:id/copy. Only the display
-// name is client-supplied. The model name and credentials come from the
-// stored source row.
+// CopyModelRequest is the body of POST /models/:id/copy. name is the new row
+// and provider model name (required, 任务85 方案 C); display_name is optional
+// and defaults to name. Credentials are copied from the stored source row.
 type CopyModelRequest struct {
-	// Display name of the new copy; the upstream model identifier stays unchanged.
-	DisplayName string `json:"display_name" binding:"required" extensions:"x-agent"`
+	Name        string `json:"name"         extensions:"x-agent"`
+	DisplayName string `json:"display_name" extensions:"x-agent"`
 }
 
 // CopyModel godoc
 // @Summary      复制模型
-// @Description  复制模型配置。name 与源模型一致，凭证从已存记录复制，不接受客户端重传。
+// @Description  按用户指定的新模型名复制模型配置。name 必填且须与同类型已有模型不同；display_name 省略时等于 name；凭证从已存记录复制，不接受客户端重传。
 // @Tags         模型管理
 // @Accept       json
 // @Produce      json
 // @Param        id       path      string           true  "源模型ID" extensions(x-agent=model_id)
-// @Param        request  body      CopyModelRequest true  "副本展示名"
+// @Param        request  body      CopyModelRequest true  "新模型名与可选展示名"
 // @Success      201      {object}  handler.DataResponse{data=dto.ModelResponse}  "复制的模型"
 // @Failure      400      {object}  errors.AppError         "请求参数错误"
 // @Failure      404      {object}  errors.AppError         "模型不存在"
+// @Failure      409      {object}  errors.AppError         "同类型下模型同名"
 // @Security     Bearer
 // @Security     ApiKeyAuth
 // @x-agent {"id":"model.copy","risk":"write","role":"admin","target":"model.get","label":"name"}
-// @x-agent-hint "Copies a workspace-owned model configuration under a required new display_name. Choose model_id from model.list; builtin models cannot be copied. The upstream model name, connection parameters and saved credentials are copied on the backend; never request or resend credentials. The copy is not the default and does not change agent or knowledge base bindings. Active local models are reused without downloading again; copying an unfinished or failed local model starts a background download, so read the returned model_id with model.get until its status is active or download_failed."
+// @x-agent-hint "Copies a workspace-owned model configuration under a required new name (the new model's real provider model name). Choose model_id from model.list; builtin models cannot be copied. display_name is optional and defaults to name. The name must be unique among models of the same type (case-insensitive); a duplicate returns 409. Connection parameters and saved credentials are copied on the backend; never request or resend credentials. The copy is not the default and does not change agent or knowledge base bindings. Active local models are reused without downloading again; copying an unfinished or failed local model starts a background download, so read the returned model_id with model.get until its status is active or download_failed."
 // @Router       /models/{id}/copy [post]
 func (h *ModelHandler) CopyModel(c *gin.Context) {
 	ctx := c.Request.Context()
@@ -188,7 +189,13 @@ func (h *ModelHandler) CopyModel(c *gin.Context) {
 		return
 	}
 
-	model, err := h.service.CopyModel(ctx, id, req.DisplayName)
+	// 任务85 方案 C：name 必填（为空由 service 返回可读 400）；display_name
+	// 省略时跟 name 一致，前端只填一个名字即可。
+	displayName := strings.TrimSpace(req.DisplayName)
+	if displayName == "" {
+		displayName = strings.TrimSpace(req.Name)
+	}
+	model, err := h.service.CopyModel(ctx, id, displayName, req.Name)
 	if err != nil {
 		if err == service.ErrModelNotFound {
 			logger.Warnf(ctx, "Model not found, ID: %s", id)

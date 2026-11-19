@@ -100,10 +100,11 @@ export interface ModelConfig {
   deleted_at?: string | null;
 }
 
-// 复制模型。只提交展示名；name 与凭证由服务端从源模型复制。
-export function copyModelConfig(id: string, displayName: string): Promise<ModelConfig> {
+// 复制模型（任务85 方案 C）：name 必填，是新模型的行名兼调用名；
+// display_name 省略时后端默认与 name 相同。凭证从源记录复制。
+export function copyModelConfig(id: string, name: string): Promise<ModelConfig> {
   return new Promise((resolve, reject) => {
-    post(`/api/v1/models/${id}/copy`, { display_name: displayName })
+    post(`/api/v1/models/${id}/copy`, { name })
       .then((response: any) => {
         if (response.success && response.data) {
           resolve(response.data);

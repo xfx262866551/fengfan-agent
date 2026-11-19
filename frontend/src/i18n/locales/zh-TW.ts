@@ -3838,6 +3838,13 @@ export default {
   modelSettings: {
     title: '模型設定',
     description: '管理不同類型的 AI 模型，支持 Ollama 本地模型和遠程 API',
+    copyDialog: {
+      title: '複製模型「{name}」',
+      nameLabel: '新模型名稱',
+      namePlaceholder: '請輸入新模型名稱',
+      hint: '複製後這是一個獨立模型，呼叫的是你填寫的模型名。',
+      conflict: '同類型下已存在名為「{name}」的模型，請換一個名字'
+    },
     copySuffix: ' 副本',
     defaultTag: '預設',
     builtinTag: '內建',

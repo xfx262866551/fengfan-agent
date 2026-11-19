@@ -6102,6 +6102,13 @@ export default {
         copied: 'モデルをコピーしました',
         copyFailed: 'モデルのコピーに失敗しました'
       },
+      copyDialog: {
+        title: 'モデル「{name}」をコピー',
+        nameLabel: '新しいモデル名',
+        namePlaceholder: '新しいモデル名を入力してください',
+        hint: 'コピーは独立したモデルで、入力したモデル名で呼び出されます。',
+        conflict: '同じ種類に「{name}」という名前のモデルが既にあります。別の名前を指定してください'
+      },
       copySuffix: ' のコピー',
       defaultTag: 'デフォルト',
       builtinModels: {

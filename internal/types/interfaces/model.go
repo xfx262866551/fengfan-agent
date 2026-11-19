@@ -15,10 +15,12 @@ import (
 type ModelService interface {
 	// CreateModel creates a model
 	CreateModel(ctx context.Context, model *types.Model) error
-	// CopyModel clones a tenant model. The model name stays the source
-	// identifier; displayName is the caller-chosen label. Stored credentials
+	// CopyModel clones a tenant model under a user-chosen name (任务85 方案 C).
+	// name is the new row name and the provider model name; it is required and
+	// must be unique per (tenant, type) — an empty name is a 400. displayName
+	// is the optional human-facing label (defaults to name). Stored credentials
 	// are copied with the row. An active local model is not downloaded again.
-	CopyModel(ctx context.Context, sourceID, displayName string) (*types.Model, error)
+	CopyModel(ctx context.Context, sourceID, displayName, name string) (*types.Model, error)
 	// GetModelByID gets a model by ID
 	GetModelByID(ctx context.Context, id string) (*types.Model, error)
 	// ListModels lists all models

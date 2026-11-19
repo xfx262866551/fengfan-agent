@@ -6102,6 +6102,13 @@ export default {
         copied: 'Model copied',
         copyFailed: 'Failed to copy model'
       },
+      copyDialog: {
+        title: 'Copy model "{name}"',
+        nameLabel: 'New model name',
+        namePlaceholder: 'Enter a name for the new model',
+        hint: 'The copy is an independent model and calls the model name you enter.',
+        conflict: 'A model named "{name}" already exists for this type. Choose another name.'
+      },
       copySuffix: ' Copy',
       defaultTag: 'Default',
       builtinModels: {

@@ -85,7 +85,7 @@ func (s *stubModelService) CreateModel(context.Context, *types.Model) error {
 	return nil
 }
 
-func (s *stubModelService) CopyModel(context.Context, string, string) (*types.Model, error) {
+func (s *stubModelService) CopyModel(context.Context, string, string, string) (*types.Model, error) {
 	return nil, nil
 }
 

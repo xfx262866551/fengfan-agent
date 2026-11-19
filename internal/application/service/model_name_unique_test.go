@@ -156,10 +156,9 @@ func TestUpdateModelRenameChecksDuplicate(t *testing.T) {
 	}))
 }
 
-// 复制会沿用源模型的厂商模型名（provider 请求体的 model 字段来自
-// models.name），所以行名自动换成不冲突的后缀，并把原始模型名写进
-// extra_config.remote_model_name，保证线上调用的模型 id 不变。
-func TestCopyModelAutoRenamesToKeepNameUnique(t *testing.T) {
+// 任务85 方案 C：复制由用户指定行名（行名=调用名），不再自动加后缀；
+// 空名返回 400「请指定新模型名」，同名冲突返回 409。
+func TestCopyModelRequiresUserNameAndEnforcesUniqueness(t *testing.T) {
 	source := &types.Model{
 		ID: "chat-1", TenantID: 1, Name: "glm-5.3-flash", Type: types.ModelTypeKnowledgeQA,
 		Status: types.ModelStatusActive, Source: types.ModelSourceRemote,
@@ -167,15 +166,21 @@ func TestCopyModelAutoRenamesToKeepNameUnique(t *testing.T) {
 	}
 	svc, _ := newUniqueModelService(source)
 
-	first, err := svc.CopyModel(uniqueChatModelCtx(), "chat-1", "副本一")
-	require.NoError(t, err)
-	assert.Equal(t, "glm-5.3-flash-copy", first.Name)
-	assert.Equal(t, source.Name, first.Parameters.ExtraConfig[models.ExtraRemoteModelName],
-		"线上模型名必须保留原 id")
+	_, err := svc.CopyModel(uniqueChatModelCtx(), "chat-1", "副本一", "")
+	appErr, ok := apperrors.IsAppError(err)
+	require.True(t, ok, "empty name must be a readable 400, not an auto suffix")
+	assert.Equal(t, apperrors.ErrBadRequest, appErr.Code)
+	assert.Contains(t, appErr.Message, "请指定新模型名")
 
-	// 复制行也占用名字：下一次复制继续顺延。
-	second, err := svc.CopyModel(uniqueChatModelCtx(), "chat-1", "副本二")
+	first, err := svc.CopyModel(uniqueChatModelCtx(), "chat-1", "副本一", "glm-备用")
 	require.NoError(t, err)
-	assert.Equal(t, "glm-5.3-flash-copy-2", second.Name)
-	assert.Equal(t, source.Name, second.Parameters.ExtraConfig[models.ExtraRemoteModelName])
+	assert.Equal(t, "glm-备用", first.Name)
+	assert.Equal(t, "副本一", first.DisplayName)
+	assert.NotContains(t, first.Parameters.ExtraConfig, models.ExtraRemoteModelName,
+		"行名就是调用名，不再写旧别名")
+
+	// 用户输入的名字与同类型已有模型同名 → 409（任务84 的查重）。
+	_, err = svc.CopyModel(uniqueChatModelCtx(), "chat-1", "副本二", "GLM-备用")
+	require.Error(t, err)
+	assertModelConflict(t, err)
 }

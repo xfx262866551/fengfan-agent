@@ -249,19 +249,32 @@ func (s *modelService) CreateModel(ctx context.Context, model *types.Model) erro
 	return nil
 }
 
-// CopyModel clones a tenant-owned model. The stored name stays the upstream
-// model identifier. displayName is the label chosen by the caller. Credentials
-// are copied from the source row because list responses never include them.
-// An active local model is already present, so the copy does not download it
-// again. A local model that is still downloading or failed starts a pull.
-func (s *modelService) CopyModel(ctx context.Context, sourceID, displayName string) (*types.Model, error) {
+// CopyModel clones a tenant-owned model under a user-chosen name (任务85 方案 C).
+// name is required and becomes both the row name and the provider model name;
+// there is no automatic "-copy" suffix any more (任务84 的应急方案). Existing
+// rows that still carry extra_config.remote_model_name keep working (the read
+// compatibility is retained), but a new copy does not inherit that key: a copy
+// calls the model the user named. displayName is the optional label; when empty
+// it defaults to name. Credentials are copied from the source row because list
+// responses never include them.
+func (s *modelService) CopyModel(
+	ctx context.Context, sourceID, displayName, name string,
+) (*types.Model, error) {
 	sourceID = strings.TrimSpace(sourceID)
 	if sourceID == "" {
 		return nil, apperrors.NewBadRequestError("model ID cannot be empty")
 	}
+	name = strings.TrimSpace(utils.SanitizeForLog(name))
+	if name == "" {
+		// 方案 C：名字必须由用户输入，不再自动生成后缀。
+		return nil, apperrors.NewBadRequestError("请指定新模型名")
+	}
+	if utf8.RuneCountInString(name) > types.ModelDisplayNameMaxLen {
+		return nil, apperrors.NewBadRequestError("model name is too long")
+	}
 	displayName = strings.TrimSpace(utils.SanitizeForLog(displayName))
 	if displayName == "" {
-		return nil, apperrors.NewBadRequestError("display name is required")
+		displayName = name
 	}
 	if utf8.RuneCountInString(displayName) > types.ModelDisplayNameMaxLen {
 		return nil, apperrors.NewBadRequestError("display name is too long")
@@ -289,43 +302,26 @@ func (s *modelService) CopyModel(ctx context.Context, sourceID, displayName stri
 	if err != nil {
 		return nil, err
 	}
-	// 任务84/A67：同租户同类型同名唯一。复制的行名必须换成一个不冲突的
-	// 名字（源模型自己就占着这个名字），同时把源模型的厂商模型名写进
-	// extra_config.remote_model_name——provider 请求体里的 model 字段来自
-	// models.name，runtime 解析对该键放行，所以线上调用的模型 id 不变。
-	rowName := source.Name
-	for attempt := 0; ; attempt++ {
-		conflict, err := s.modelNameConflict(ctx, tenantID, source.Type, rowName, "")
-		if err != nil {
-			return nil, err
-		}
-		if conflict == nil {
-			break
-		}
-		if attempt == 0 {
-			rowName = source.Name + "-copy"
-		} else {
-			rowName = fmt.Sprintf("%s-copy-%d", source.Name, attempt+1)
-		}
+	// 任务85/A71：用户显式命名，行名即调用名。同名冲突走任务84 的 409
+	// （同租户 + 同类型 + 同名，大小写不敏感）。
+	if conflict, err := s.modelNameConflict(ctx, tenantID, source.Type, name, ""); err != nil {
+		return nil, err
+	} else if conflict != nil {
+		return nil, modelNameConflictError(conflict)
 	}
-	if rowName != source.Name && params.ExtraConfig[models.ExtraRemoteModelName] == "" {
-		if params.ExtraConfig == nil {
-			params.ExtraConfig = make(map[string]string)
-		}
-		params.ExtraConfig[models.ExtraRemoteModelName] = source.Name
-		logger.Infof(ctx, "Copy renamed to %q to keep name unique; wire model stays %q",
-			rowName, source.Name)
-	}
+	// 源行若带有任务84 的旧别名键，不继承到新副本——否则用户输入的新名字
+	// 不会成为实际调用名。源行自身的读取兼容不受影响。
+	delete(params.ExtraConfig, models.ExtraRemoteModelName)
 	model := &types.Model{
 		TenantID:    tenantID,
-		Name:        rowName,
+		Name:        name,
 		DisplayName: displayName,
 		Type:        source.Type,
 		Source:      source.Source,
 		Description: source.Description,
 		Parameters:  params,
 	}
-	logger.Infof(ctx, "Copying model %s as %q", source.ID, displayName)
+	logger.Infof(ctx, "Copying model %s as %q (row name %q)", source.ID, displayName, name)
 
 	// Remote rows, and local rows that already finished downloading, are
 	// configuration copies. Only a local row that is not active needs a pull.

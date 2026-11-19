@@ -3836,6 +3836,13 @@ export default {
   modelSettings: {
     title: '모델 설정',
     description: '다양한 유형의 AI 모델을 관리합니다. Ollama 로컬 모델과 원격 API를 지원합니다',
+    copyDialog: {
+      title: '모델 "{name}" 복사',
+      nameLabel: '새 모델 이름',
+      namePlaceholder: '새 모델 이름을 입력하세요',
+      hint: '복사본은 독립 모델이며, 입력한 모델 이름으로 호출됩니다.',
+      conflict: '같은 유형에 "{name}" 이름의 모델이 이미 있습니다. 다른 이름을 입력하세요'
+    },
     copySuffix: ' 사본',
     defaultTag: '기본',
     builtinTag: '기본제공',
