@@ -19,7 +19,11 @@ import (
 func TestMultipartFormCleanupRemovesDiskTemporaryFiles(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	tempDir := t.TempDir()
+	// Go 的 os.TempDir 在 Windows 读 TMP/TEMP，在 Unix 读 TMPDIR；三个都指到
+	// 同一个隔离目录，测试才能跨平台观察到 multipart 落盘（任务90 体检发现）。
 	t.Setenv("TMPDIR", tempDir)
+	t.Setenv("TMP", tempDir)
+	t.Setenv("TEMP", tempDir)
 
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)

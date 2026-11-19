@@ -1,7 +1,12 @@
 # 任务90：修 `internal/middleware` 测试编译失败（既有缺陷）
 
-状态：待开发　档位：C　来源：2026-11-19 格式检查时发现
+状态：已完成（2026-11-19）　档位：C　来源：2026-11-19 格式检查时发现
 严重程度：**中**（只影响测试，不影响生产构建；但会让整个 middleware 包的测试跑不起来）
+
+> **完成记录**：`fakeTenantService` 补 `GetCompanyRootTenant` 返回 `f.tenant`；
+> 顺带修了同包 `multipart_cleanup_test.go` 的 Windows 临时目录设置（`TMPDIR`
+> 在 Windows 不生效，补 `TMP`/`TEMP`）。`go test ./internal/middleware/` 全绿；
+> 全仓库 `go test -run '^$' ./...` 无任何 `build failed`。
 
 ## 1 现象
 

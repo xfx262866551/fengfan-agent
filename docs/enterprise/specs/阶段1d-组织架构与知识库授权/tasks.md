@@ -133,3 +133,4 @@
 | 日期 | 谁 | 事项 |
 |:---- |:-- |:---- |
 | 2026-11-17 | 人+agent | 从阶段 1b 拆出，独立成 spec。起因：用户发现公司库/部门库在界面上无法创建，查证后端有字段与接口但前端零入口，属 P0 缺口。测试数据已清空（7 用户/8 租户/6 库），无历史包袱，是改造最佳时机 |
+| 2026-11-19 | agent | 任务90 完成：`fakeTenantService` 补 `GetCompanyRootTenant`（返回 `f.tenant`，不返回 nil，避免公司根租户分支空指针掩盖断言）。同包 `multipart_cleanup_test.go` 补 `TMP`/`TEMP`——Windows 的 `os.TempDir` 不读 `TMPDIR`，原测试在本机永远看不到 multipart 落盘。验证：`go test -tags sqlite_fts5 -count=1 ./internal/middleware/` → `ok`（鉴权/角色/租户全过）；全仓库 `go test -run '^$' ./...` 无 `build failed`（此前 19 个受影响包只修了 middleware，本轮确认其余包干净） |

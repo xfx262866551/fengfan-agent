@@ -189,6 +189,13 @@ func (f *fakeTenantService) GetWeKnoraCloudCredentials(ctx context.Context) *typ
 	return nil
 }
 
+// GetCompanyRootTenant 对应 interfaces.TenantService 在任务73 新增的方法。
+// 测试里只有一个假租户，把它当成公司根租户返回；返回 nil 会让走
+// 「公司根租户」分支的用例空指针，掩盖真实断言目标（任务90）。
+func (f *fakeTenantService) GetCompanyRootTenant(ctx context.Context) (*types.Tenant, error) {
+	return f.tenant, nil
+}
+
 var (
 	_ interfaces.EmbedChannelService = (*fakeEmbedChannelService)(nil)
 	_ interfaces.TenantService       = (*fakeTenantService)(nil)
