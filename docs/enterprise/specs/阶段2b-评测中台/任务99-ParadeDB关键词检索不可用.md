@@ -1,100 +1,173 @@
-# 任务99：ParadeDB 关键词检索不可用（既有缺陷，影响所有检索）
+# 任务99：ParadeDB 关键词检索不可用（根因已定位）
 
-状态：待查　档位：C　来源：2026-11-19 真实环境跑评测时暴雷
+状态：待开发　档位：C　来源：2026-11-19 真实环境跑评测时暴雷，同日诊断出根因
 优先级：**中高**——这不只影响评测，**所有问答的关键词检索都是坏的**
 
-## 1 问题
+## 1 根因（已实测确认，不是推测）
 
-每次检索都报：
+**`paradedb.score()` 函数与 `NOT (...)` 反连接条件不能共存。**
 
-```
-ERROR: Unsupported query shape. Please report at
-       https://github.com/paradedb/paradedb/issues/new/choose  (SQLSTATE XX000)
-
-SELECT paradedb.score(id) as score, "id", "content", ... FROM "embeddings"
-WHERE "knowledge_base_id" = $1
-  AND content ||| $2                                    ← 这一行不支持
-  AND ((is_enabled IS NULL OR is_enabled = $3))
-  AND (NOT (knowledge_base_id IN ($4) AND ...))
-ORDER BY "score" DESC LIMIT $5
-```
-
-`|||` 是 ParadeDB 的**匹配查询操作符**（match query）。当前 ParadeDB 版本不接受这个查询形状。
-
-## 2 影响
-
-- **关键词检索整条链路失效**，每题只有向量检索在工作
-- 这不只是评测的问题——**用户实际提问时也一样**，只是没人注意到"答得不准"是因为少了关键词召回
-- 含精确词的问题（"90 天"、"医院证明"、"二等座"）尤其吃亏：向量检索对精确数字/术语匹配弱
-
-任务86 的验收自查表里记过这一条（"已知环境问题：ParadeDB 关键词检索 Unsupported query shape
-（vector 检索可用）"），但**当时当成"环境问题"绕过去了，没有追根因**。
-
-## 3 当前环境
-
-| 项 | 值 |
+| 组合 | 实测结果 |
 |:--- |:--- |
-| 镜像 | `paradedb/paradedb:v0.25.11-pg17` |
-| 检索驱动 | `RETRIEVE_DRIVER=postgres` |
-| 报错 SQLSTATE | `XX000`（内部错误） |
+| `content \|\|\| '年假'` | ✅ 返回 5 条 |
+| `content \|\|\| '年假'` + `paradedb.score(id)` | ✅ 正常，score 有值 |
+| `content \|\|\| '年假'` + `NOT (...)` 排除条件 | ✅ 返回 5 条（带警告"退化全表扫描"） |
+| **`content \|\|\| '年假'` + `paradedb.score(id)` + `NOT (...)`** | ❌ **`Unsupported query shape`** |
 
-## 4 要查什么（按顺序）
+**机制**：`paradedb.score()` 要求查询能走 bm25 索引扫描来取分数。一旦加上 `NOT (...)`
+这种反连接谓词，ParadeDB 的查询规划器无法从 quals 里提取出搜索谓词
+（日志原文：`Aggregate Scan not used: could not extract search query from quals`），
+于是 `paradedb.score()` 无处取值，直接报 `Unsupported query shape`。
 
-### 4.1 先确认是不是版本不匹配
+## 2 谁引入了 `NOT (...)`
 
-`|||` 操作符和 `paradedb.score()` 函数是 ParadeDB 的 pdb 扩展提供的。
-可能的原因：
-- pdb 扩展版本与镜像版本不一致
-- 索引不是 `bm25` 类型（`|||` 要求对应字段建了 bm25 索引）
+`internal/application/repository/retriever/postgres/repository.go:290`：
 
-**查法**：
-```sql
--- 1. 扩展版本
-SELECT extname, extversion FROM pg_extension WHERE extname LIKE '%pdb%' OR extname LIKE '%parade%';
-
--- 2. embeddings 表的索引
-SELECT indexname, indexdef FROM pg_indexes WHERE tablename = 'embeddings';
-
--- 3. 直接试一个最简单的 match 查询
-SELECT id FROM embeddings WHERE content ||| '年假' LIMIT 1;
+```go
+if exclusion := generatedQuestionExclusionClause(params.ExcludeGeneratedQuestionKBIDs); exclusion != nil {
+    conds = append(conds, exclusion)   // → "NOT (knowledge_base_id IN (...) AND <generated_question_predicate>)"
+}
 ```
 
-### 4.2 如果索引缺失
+只有当 `ExcludeGeneratedQuestionKBIDs` 非空时才加。这个值的来源：
 
-可能迁移没建 bm25 索引（或建成了普通 GIN/tsvector）。补建：
-```sql
-CREATE INDEX CONCURRENTLY embeddings_bm25_idx
-  ON embeddings USING bm25 (id, content) WITH (key_field = 'id');
+```
+knowledgebase_search.go:494  questionOffKBIDs ← 遍历 groupKBs，收集 QuestionGenerationDisabled(kb) 为真的库
+knowledgebase_search.go:574  ExcludeGeneratedQuestionKBIDs: generatedQuestionKBIDs(docKeywordKBIDs, questionOffKBIDs)
+repository.go:290            → 生成 NOT (...) 条件
 ```
 
-**注意**：ParadeDB 的 bm25 索引语法与普通索引不同，要按当前版本文档来。
+**关键**：`knowledgebase_search.go:574` 这一行是**关键词检索**的参数，而
+`knowledgebase_search.go:545` 那一行是**向量检索**的参数，两处都传了同一个排除条件。
 
-### 4.3 如果版本不兼容
+所以只要**同组里有一个库关闭了"生成问题"功能**，关键词检索就会整条挂掉。
 
-`v0.25.11-pg17` 可能需要升级，或代码里的查询写法要改（`|||` → `@@@` 或新的 match 语法）。
+## 3 现场证据
 
-**先查 ParadeDB 官方 changelog 与当前版本的 match 查询语法**，不要凭记忆改。
+评测跑批时每次检索都报：
 
-## 5 验收
+```
+ERROR [Postgres] Keywords retrieval failed: ERROR: Unsupported query shape (SQLSTATE XX000)
+WARNING [kb_count=1 result_sets=1] knowledgebase_search_fanout.go:172 [retainPartialResults]
+        retrieve returned partial results: ERROR: Unsupported query shape
+```
+
+`kb_count=1` 说明只有一个库也触发了——那个库恰好是 `QuestionGenerationDisabled` 的。
+
+## 4 影响范围
+
+| 影响 | 说明 |
+|:--- |:--- |
+| **所有问答的关键词召回** | 只要检索范围内有"生成问题"关闭的库，该组的关键词检索整条失败 |
+| 只剩向量检索 | 含精确数字/术语的问题严重吃亏（"90 天"、"医院证明"、"二等座"） |
+| 评测通过率 | 3 题因这个原因失败（密码 2 + 病假 1） |
+| **不是评测的问题** | 用户实际提问同样受影响，只是一直没人发现"答不准"是因为少了关键词召回 |
+
+## 5 修法（已实测，结论明确）
+
+### 方案 A ❌ 失败（实测）
+
+把 `NOT (...)` 改写成 `OR` 等价形态：
+
+```sql
+AND (knowledge_base_id <> 'x' OR NOT (source_type=0 AND ... AND substr(...)=...))
+```
+
+**实测：仍然报 `Unsupported query shape`。** 说明 ParadeDB 哪怕 `NOT` 只出现在 OR 的一个分支里，
+也无法完成查询规划。
+
+### 方案 B ✅ 成功（实测，推荐）
+
+用 CTE 先算分，外层再过滤：
+
+```sql
+WITH scored AS (
+  SELECT id, knowledge_base_id, source_type, chunk_id, source_id, paradedb.score(id) AS s
+  FROM embeddings
+  WHERE content ||| ?
+  -- 其余正向条件（kb IN、is_enabled 等）放这里
+  LIMIT ?
+)
+SELECT * FROM scored
+WHERE NOT (knowledge_base_id IN (?, ...) AND <generated_question_predicate>)
+ORDER BY s DESC
+LIMIT ?;
+```
+
+**实测结果**：
+- 返回 5 条、无报错
+- 分数正常（4.99 / 4.59 / 4.23，与不带 NOT 时一致）
+
+**必须注意的副作用**：CTE 里的 `LIMIT` 在**过滤前**生效。原实现是"取 TopK 条"
+（已经过滤），改成 CTE 后必须**放大内层 LIMIT**（建议 `TopK × 3` 或更多），
+否则被过滤掉的行会白占配额，实际召回变少。
+
+**验证方式**：跑评测，对比通过率是否恢复到预期（配合任务98 修完，应到 18-20/20）。
+
+### 方案 C：放弃 paradedb.score，改用其他排序
+
+如果 CTE 方案在真实场景下有问题（比如内层 LIMIT 放大后性能下降），
+退化方案是去掉 `paradedb.score()`，改用 `ts_rank` 或按 id 排序。
+
+**代价**：损失相关性排序质量。要先问清楚能不能接受——关键词精度下降会直接影响答案质量。
+
+## 6 为什么三种方案里只有 B 行
+
+关键实测数据：
+
+| 查询形态 | 结果 |
+|:--- |:--- |
+| `content \|\|\| ?` | ✅ 5 条 |
+| `content \|\|\| ?` + `paradedb.score()` | ✅ 分数正常 |
+| `content \|\|\| ?` + 四条件 AND（不带 NOT） | ✅ 0 条但不报错 |
+| `content \|\|\| ?` + `NOT (四条件 AND)` | ✅ 5 条（退化全表扫，有警告） |
+| `content \|\|\| ?` + `paradedb.score()` + `NOT (四条件 AND)` | ❌ **Unsupported** |
+| 上面 OR 改写 + `paradedb.score()` | ❌ **Unsupported** |
+| **CTE 分层 + `paradedb.score()`** | ✅ **分数正常** |
+
+**规律**：`paradedb.score()` 要求整个查询能走 bm25 索引扫描取分。
+`NOT (...)` 会打断这个提取（日志原文 `could not extract search query from quals`），
+导致分数无处可取，直接拒绝。**唯一出路是把"算分"和"过滤"分成两层。**
+
+## 7 动手前必须先做的验证
+
+**不要直接改代码。** 先在 psql 里把这些形态都试一遍，确认哪个能跑通且结果正确：
+
+```sql
+-- 形态1：改写成 OR（已实测失败，不用试了）
+-- 形态2：CTE 分层（已实测成功）
+WITH scored AS (
+  SELECT id, knowledge_base_id, source_type, chunk_id, source_id, paradedb.score(id) AS s
+  FROM embeddings WHERE content ||| '年假' LIMIT 30
+)
+SELECT id, s FROM scored
+WHERE NOT (knowledge_base_id IN ('x') AND source_type=0 AND chunk_id <> ''
+           AND source_id <> chunk_id AND substr(source_id,1,length(chunk_id)+1)=chunk_id||'-')
+ORDER BY s DESC LIMIT 3;
+```
+
+**判定标准**：返回结果 + 不报错 + 分数不为 NULL。
+
+## 8 验收
 
 | # | 验收条 |
 |:-- |:--- |
-| ① | 跑一次检索，日志里**没有** `Unsupported query shape` |
-| ② | 含精确词的题（密码 90 天、医院证明、二等座）能命中 |
-| ③ | 重跑评测，通过数从 11/20 提升（与任务98 合起来应到 18-20/20） |
-| ④ | 用户实际提一个含精确数字的问题，答案里能看到关键词召回的痕迹（citation 命中来源文档） |
+| ① | 跑一次评测，日志里**没有** `Unsupported query shape` |
+| ② | 含精确词的题能命中（密码 90 天、医院证明、二等座） |
+| ③ | 关键词检索的排序分数不为 NULL |
+| ④ | 用户实际提一个含精确数字的问题，citation 能命中来源文档 |
+| ⑤ | **负对照**：构造一个"生成问题开启"的库，确认排除逻辑仍然生效（生成的问句不出现在结果里） |
+| ⑥ | **召回量不退化**：同一个查询，改前改后返回条数接近（验证内层 LIMIT 放得够大） |
 
-## 6 风险
+## 9 风险
 
-- **改索引可能很慢**：`embeddings` 表如果已有大量数据，建 bm25 索引要几分钟到几十分钟，期间检索变慢
-- **不要在生产数据上直接试**：先在本机库验证，确认能解决再谈迁移脚本
-- 如果根因是版本不兼容，升级 ParadeDB 是**基础设施变更**，要单独评估
+- **改检索 SQL 是高危动作**：影响所有问答。改完必须跑评测 + 人工抽查几道题
+- **内层 LIMIT 放大有性能代价**：放大 3 倍意味着 bm25 扫更多行。要在真实数据量下测一次耗时
+- **不要在生产库上试**：本机库验证通过后再谈
+- 如果内层 LIMIT 放大后性能不可接受，要回头考虑方案 C
 
-## 7 为什么这条重要
+## 10 备注
 
-评测暴露它，但**问题本身在检索层**。修好之后：
-- 用户问答准确率会提升（尤其精确数字类）
-- 评测通过率会提升
-- 任务 98 的 5 题修完后，剩下那 3 题（密码/病假）也会跟着绿
-
-**这是"评测中台"带来的第一个实际价值**：它把一个一直存在但没人发现的检索缺陷逼出来了。
+**这条是评测中台带来的第一个实际价值**：任务 86 把它记成"已知环境问题（vector 检索可用）"
+就绕过去了，一直没追根因。评测跑批把每次都报的 ERROR 摆到台面上，才追出真凶是
+`paradedb.score()` + `NOT` 的冲突，而且**已经找到可用的修法**。
