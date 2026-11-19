@@ -62,6 +62,19 @@ go test  -tags sqlite_fts5 ./internal/...
 - 用 `. /e/tools/mingw64`（MSVCRT 版）能编过但运行时崩；只有 `mingw-16.2/mingw64`（UCRT）可用。
 - `source scripts/dev-env.sh && go ...` 写在同一行时，`&&` 右侧可能拿不到脚本改过的 `PATH`；稳妥写法是 `bash -c 'source scripts/dev-env.sh; go ...'`。
 
+### 别把环境失败当成代码坏了
+
+**2026-11-19 实际踩过**：几个后台任务报 `FAIL ... [build failed]`，看着像代码坏了，实际全是环境问题。判断表：
+
+| 报错长相 | 真实原因 | 怎么办 |
+|---|---|---|
+| `undefined: pg_query.Parse` / `Deparse` | 没走 dev-env，`CGO_ENABLED=0` | 重跑，前面加 `source scripts/dev-env.sh` |
+| `Get "https://proxy.golang.org/..." dial tcp ... timeout` | 没走 dev-env，`GOPROXY` 没设成 `goproxy.cn` | 同上；这种任务可能空转 **85 分钟**才报错，别干等 |
+| `cannot find -lsqlite3` 或"找不到 sqlite3.h" | 缺 `-tags sqlite_fts5`，或头文件路径写成 `/e/...` | 加 tag；`CGO_CFLAGS` 用 `E:/...` 形式（dev-env 已处理） |
+| `fakeXxx does not implement interfaces.Yyy (missing method Zzz)` | **真缺陷**：接口加了方法，测试假实现没同步 | 按任务 90 的模式补假实现 |
+
+**一句话**：凡是不带 `source scripts/dev-env.sh` 跑出来的 FAIL，先当环境问题重跑一次再判断。
+
 ## 文档同步规矩
 
 改企业平台功能时，**提交前必须同步文档**，否则视为未完工：
