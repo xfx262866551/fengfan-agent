@@ -100,6 +100,28 @@ func RegisterEvaluationRoutes(r *gin.RouterGroup, handler *handler.EvaluationHan
 	}
 }
 
+// RegisterEvalConsoleRoutes 注册评测中台接口（任务93/A72②③④⑤）。
+//
+// 五个接口全部挂在 /eval 下，**不加 RBAC 角色守卫**——因为
+// 「是不是公司管理员」和「开关开没开」都由 handler 自己判：
+// 开关关闭时必须返回 404 而不是 403，否则等于告诉探路者这里有东西，
+// 而 RBAC 守卫会先返回 403 把存在性暴露出去。
+//
+// API-key 主体一律拒绝：这些是运维动作，只给网页登录的公司管理员用。
+func RegisterEvalConsoleRoutes(r *gin.RouterGroup, h *handler.EvalHandler) {
+	if h == nil {
+		return
+	}
+	routes := r.Group("/eval")
+	{
+		routes.POST("/runs", h.TriggerRun)
+		routes.GET("/runs", h.ListRuns)
+		routes.GET("/runs/:id", h.GetRun)
+		routes.GET("/runs/:id/compare", h.CompareRun)
+		routes.GET("/status", h.Status)
+	}
+}
+
 func RegisterInitializationRoutes(r *gin.RouterGroup, handler *handler.InitializationHandler, g *rbacGuards) {
 	// 初始化接口
 	// GetCurrentConfigByKB 是只读，Viewer+ 即可（KB 受限 key 可读其范围内的 KB）。

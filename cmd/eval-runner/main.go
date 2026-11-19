@@ -229,32 +229,13 @@ func tenantMemberID(db *gorm.DB, tenantID uint64) string {
 }
 
 // searchCitations 对租户内每个知识库跑一次检索，映射为引用列表。
+// searchCitations 已搬到 service.SearchCitations（任务93）：
+// 网页与 CLI 必须走同一条检索路径，否则两边结果对不上无法解释。
 func searchCitations(
 	ctx context.Context, kbSvc interfaces.KnowledgeBaseService,
 	kbs []*types.KnowledgeBase, question string, matchCount int,
 ) []service.CitationRef {
-	var citations []service.CitationRef
-	for _, kb := range kbs {
-		results, err := kbSvc.HybridSearch(ctx, kb.ID, types.SearchParams{
-			QueryText: question, MatchCount: matchCount,
-		})
-		if err != nil {
-			logger.Warnf(ctx, "eval search failed: kb=%s question=%q err=%v",
-				kb.ID, question, err)
-			continue
-		}
-		for _, r := range results {
-			if r == nil {
-				continue
-			}
-			citations = append(citations, service.CitationRef{
-				ChunkID: r.ID, KnowledgeBaseID: kb.ID,
-				KnowledgeBaseName: kb.Name, KnowledgeBaseTenantID: kb.TenantID,
-				Content: r.Content,
-			})
-		}
-	}
-	return citations
+	return service.SearchCitations(ctx, kbSvc, kbs, question, matchCount)
 }
 
 // printSummary 打印可读摘要（完整明细写报告文件）。

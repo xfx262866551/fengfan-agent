@@ -76,7 +76,11 @@
         <div class="role-denied-desc">{{ $t('settings.roleDenied.desc') }}</div>
       </div>
       <template v-else>
-        <!-- 常规设置 -->
+        <!-- 评测中台（任务93/A72）。开关关闭时后端 404、入口由 isSectionSupported 隐藏。 -->
+      <div v-if="currentSection === 'eval'" class="section">
+        <EvalPanel />
+      </div>
+      <!-- 常规设置 -->
         <div v-if="currentSection === 'general'" class="section">
           <GeneralSettings />
         </div>
@@ -218,6 +222,7 @@ import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { LocationQueryRaw } from 'vue-router'
 import { useUIStore } from '@/stores/ui'
+import { useEvalCapabilityStore } from '@/stores/evalCapability'
 import { useAuthStore } from '@/stores/auth'
 import { useDeploymentCapabilitiesStore } from '@/stores/deploymentCapabilities'
 import { useI18n } from 'vue-i18n'
@@ -243,6 +248,7 @@ import DefaultSettings from './DefaultSettings.vue'
 import AssistantSettings from './AssistantSettings.vue'
 import VectorStoreSettings from './VectorStoreSettings.vue'
 import ParserEngineSettings from './ParserEngineSettings.vue'
+import EvalPanel from './EvalPanel.vue'
 import StorageBackendSettings from './StorageBackendSettings.vue'
 import SandboxSettings from './SandboxSettings.vue'
 import WeKnoraCloudSettings from './WeKnoraCloudSettings.vue'
@@ -281,6 +287,7 @@ const router = useRouter()
 const uiStore = useUIStore()
 const authStore = useAuthStore()
 const deploymentCapabilities = useDeploymentCapabilitiesStore()
+const evalCapability = useEvalCapabilityStore()
 const { t, te } = useI18n()
 const hostSkills = computed(() => hostSkillsOnly(
   deploymentCapabilities.isSupported('settings.sandbox.remote'),
@@ -344,6 +351,14 @@ const syncSettingsRoute = (sectionKey: string) => {
 const isSectionSupported = (key: string): boolean => {
   // 任务96/A48：上游腾讯托管服务（WeKnora Cloud）整段隐藏，代码保留。
   if (isHiddenSettingsSection(key)) return false
+  // 任务93/A72⑥：评测中台的开关在后端（enterprise.eval_console，默认 false）。
+  // 关闭时接口 404，这里同步隐藏入口。开关值不下发前端，靠一次探测判定；
+  // 探测没完成前先不显示——避免入口闪一下又消失。
+  //
+  // 注意：这里读的是 store 里的 ref。`isSectionSupported` 是普通函数，
+  // 但它被 `navItems`（computed）调用，Vue 会沿着这次执行收集依赖——
+  // 所以在 setter 之外直接读 `.available` 就能让 computed 在探测完成后重算。
+  if (key === 'eval') return evalCapability.available
   if (isIntegrationSection(key)) {
     return deploymentCapabilities.isSupported(
       INTEGRATION_TAB_CAPABILITY[integrationTabFromSection(key)],
@@ -357,9 +372,15 @@ const isSectionSupported = (key: string): boolean => {
 
 // 任务96/A48：隐藏页面不看部署能力探测结果——能力接口没返回前也必须拦住，
 // 否则深链 ?section=weknoracloud 会先渲染出 WeKnora Cloud 凭证页。
-const isSectionUnavailable = (key: string): boolean =>
-  isHiddenSettingsSection(key) ||
-  (deploymentCapabilities.loaded && !isSectionSupported(key))
+//
+// 任务93/A72⑥：`eval` 的开关来自异步探测（evalCapability），不能挂在
+// deploymentCapabilities.loaded 上——否则探测还没回来就先把深链回退掉，
+// 用户从历史记录点进来会莫名落到「常规设置」。改为「探测完成且不可用」才拦。
+const isSectionUnavailable = (key: string): boolean => {
+  if (isHiddenSettingsSection(key)) return true
+  if (key === 'eval') return evalCapability.probed && !evalCapability.available
+  return deploymentCapabilities.loaded && !isSectionSupported(key)
+}
 
 const canSeeSection = (key: string): boolean => {
   if (isIntegrationSection(key)) {
@@ -407,6 +428,8 @@ const navItems = computed(() => {
     { key: 'parser', icon: 'file-search', label: t('settings.parserEngine') },
     { key: 'storage', icon: 'cloud', label: t('settings.storageEngine') },
     { key: 'sandbox', icon: 'code', label: t('settings.sandbox.title') },
+    // 评测中台（任务93/A72）：仅公司管理员 + 开关开启时可见（见 isSectionSupported）。
+    { key: 'eval', icon: 'chart-bubble', label: t('evalPanel.nav') },
     { key: 'system', icon: 'info-circle', label: t('settings.versionInfo') },
     { key: 'system-global', icon: 'server', label: t('settings.system') },
     { key: 'model-catalog', icon: 'control-platform', label: t('modelCatalog.title') },
@@ -454,7 +477,9 @@ const navGroups = computed<NavGroup[]>(() => {
     {
       key: 'models_runtime',
       label: t('settings.navGroups.modelsRuntime'),
-      items: pickItems(['models', 'ollama', 'weknoracloud']),
+      // 评测中台（任务93/A72）挂在这一组：它测的是检索链路，
+      // 与模型/运行时配置同属「系统能力」而不是日常业务操作。
+      items: pickItems(['models', 'ollama', 'weknoracloud', 'eval']),
     },
     {
       key: 'integrations',
@@ -679,6 +704,19 @@ const handleSettingsNav = (e: CustomEvent) => {
 onMounted(() => {
   window.addEventListener('settings-nav', handleSettingsNav as EventListener)
 })
+
+// 任务93/A72⑥：评测入口的可见性依赖后端开关，开关值不下发前端，靠一次
+// 404 探测判定。只在「公司管理员」身份下探测（员工看不到入口，不必多发请求）。
+//
+// 用 watch 而不是 onMounted：挂载时 currentTenantRole 常常还没加载完，
+// 那时 isCompanyAdmin 仍是 false，一次性判断会永远错过。
+watch(
+  () => authStore.isCompanyAdmin,
+  (isAdmin) => {
+    if (isAdmin) void evalCapability.ensureProbed()
+  },
+  { immediate: true },
+)
 
 watch(currentSection, () => {
   if (document.activeElement instanceof HTMLElement) {

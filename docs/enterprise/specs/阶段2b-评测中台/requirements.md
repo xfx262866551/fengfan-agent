@@ -307,3 +307,76 @@ eval: total=24 passed=23 failed=1 traceable=24
   与本批无关（文件来自上游提交 `cbdceba`，本批未改动）。
 - `internal/database` 的迁移测试在 Windows 上因 `file://E:\...` URL 解析失败，
   已在交接文档记录为已知问题；本批改用「全新库顺序应用 67 个迁移」验证。
+
+---
+
+## 7 任务93 实施记录（2026-11-19，接口 + 页面）
+
+### 7.1 五个接口（design.md §3）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/api/v1/eval/runs` | 异步触发，立即返回 `{data: run}`；已有 running → **409** |
+| GET | `/api/v1/eval/runs?limit=20` | 历史列表（按时间倒序） |
+| GET | `/api/v1/eval/runs/:id` | `{run, cases}` |
+| GET | `/api/v1/eval/runs/:id/compare` | 对比；首次运行 `previous_run_id=0` |
+| GET | `/api/v1/eval/status` | `{running, run?}` |
+
+**开关两态实测**（`enterprise.eval_console`）：
+
+| 状态 | 五个接口 | 入口 |
+|---|---|---|
+| 默认 false | **全部 404**（实测） | 隐藏 |
+| true | 200（实测） | 显示「评测」 |
+
+**权限**（实测）：员工（viewer 成员）调五个接口**全部 403**；
+前端导航 14 项**无评测入口**，深链 `?section=eval` 不渲染面板。
+
+顺序刻意如此：**先判开关再判角色**。开关关闭时连"你不是管理员"都不透露。
+
+### 7.2 异步与并发
+
+- `POST /runs` 建 running 行后立刻返回，跑批在后台协程；
+- 后台用 `context.WithoutCancel(ctx)`——否则客户端断连会把跑批取消，
+  库里留下永远 running 的僵尸行；
+- 并发实测：第二次触发返回 **409**（只产生一条 running）。
+
+### 7.3 前端 `EvalPanel.vue`
+
+按要求**不做图表**：历史用表格、通过数用 `18/20` 文本、轮询每 3 秒（完成后停）。
+
+三块：顶部「跑一次」+ 状态 / 中部历史列表 / 点开看逐题。
+对比区在详情里，**由绿转红红色置顶**。
+
+### 7.4 浏览器实测（A72②③④⑤⑥）
+
+```
+PASS ② 设置页出现「评测」入口 :: 导航有入口 / 标题=检索评测 / 有按钮 / 表格 5 行
+PASS ③ 历史列表显示通过数（文本形式，非图表） :: 5 行：… | 页面 | 19/20  684 ms
+PASS ④ 点开详情能看到逐题结果 :: 逐题 20 行；对比区存在=true
+PASS ⑤ 对比区「由绿转红」红色置顶高亮 :: 红色边框=rgb(227, 77, 89)；置顶=true；
+        内容=由绿转红（回归）(1) | 员工入职满一年后有几天年假？ · 关键短语未命中
+```
+
+**回归是怎么造出来的**：先跑一次正常题集（20/20），再把某题的期望短语
+从「15 天」改成「20 天」重跑（19/20），对比接口返回
+`passed_delta=-1` + 1 条 regression。
+
+### 7.5 入口可见性的实现（踩了三个坑）
+
+评测入口的开关值**不能下发给前端**（那等于告诉未授权者这里有东西），
+所以用一次 `/eval/status` 探测判定：404/403 → 入口隐藏。
+
+实现过程中修掉三个真实缺陷：
+
+| 问题 | 现象 | 修法 |
+|---|---|---|
+| 导航项没进任何分组 | 加进 `all` 但 `pickItems` 没引用，永远不渲染 | `models_runtime` 组的 `pickItems` 加 `'eval'` |
+| 探测时机太早 | `onMounted` 时 `currentTenantRole` 还没加载完，`isCompanyAdmin` 为 false，一次性判断永远错过 | 改 `watch(isCompanyAdmin, …, {immediate:true})` |
+| 深链被提前回退 | `isSectionUnavailable` 挂在 `deploymentCapabilities.loaded` 上，探测未回来就把 `?section=eval` 踢回 general | `eval` 单独判：`probed && !available` 才拦 |
+
+### 7.6 CLI 与网页同源
+
+`service.SearchCitations`（任务93 从 `cmd/eval-runner` 搬来）+ `ResolveKBRefs`
+是两边共用的检索与别名解析。CLI 与 HTTP 只在「装配方式」上不同，
+判定与检索**完全同一条代码路径**（R5.3）。

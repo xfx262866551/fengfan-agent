@@ -42,6 +42,72 @@ type EvalRunRequest struct {
 	Cases       []EvalCase
 }
 
+// StartAsync 建 running 行后立即返回，跑批在后台完成（任务93 POST /eval/runs）。
+//
+// 为什么异步：20 题可能跑几分钟，同步 HTTP 会超时。调用方拿 run_id 轮询。
+// 并发语义与 RunSync 一致：已有 running 时返回 ErrEvalRunAlreadyRunning。
+//
+// 后台协程用**脱离请求生命周期**的 ctx（context.WithoutCancel），
+// 否则客户端一断连跑批就被取消，库里留下永远 running 的僵尸行。
+func (s *EvalService) StartAsync(
+	ctx context.Context, req EvalRunRequest,
+) (*types.EvalRun, error) {
+	if len(req.Cases) == 0 {
+		return nil, errors.New("eval: no cases to run")
+	}
+	run := &types.EvalRun{
+		StartedAt:   time.Now(),
+		Status:      types.EvalRunRunning,
+		TriggerKind: req.TriggerKind,
+		TriggeredBy: req.TriggeredBy,
+		TotalCases:  len(req.Cases),
+		GoldenSet:   req.GoldenSet,
+		TenantID:    req.TenantID,
+		CreatedAt:   time.Now(),
+	}
+	if _, err := s.repo.StartRun(ctx, run); err != nil {
+		return nil, err
+	}
+	bgCtx := context.WithoutCancel(ctx)
+	go s.execute(bgCtx, run, req)
+	return run, nil
+}
+
+// execute 是 StartAsync 的后台主体；失败时把 run 标 failed 并记原因。
+func (s *EvalService) execute(ctx context.Context, run *types.EvalRun, req EvalRunRequest) {
+	defer func() {
+		if r := recover(); r != nil {
+			logger.Errorf(ctx, "[eval] run %d panicked: %v", run.ID, r)
+			s.finishFailed(ctx, run, fmt.Sprintf("panic: %v", r))
+		}
+	}()
+	runner, err := s.RunnerFactory(ctx, req.TenantID)
+	if err != nil {
+		s.finishFailed(ctx, run, fmt.Sprintf("build runner: %v", err))
+		return
+	}
+	startedAt := time.Now()
+	report, timings := runner.Run(ctx, req.TenantID, req.Cases)
+	durationMS := time.Since(startedAt).Milliseconds()
+
+	if saveErr := s.repo.SaveCaseResults(ctx, ToCaseRecords(run.ID, timings)); saveErr != nil {
+		s.finishFailed(ctx, run, fmt.Sprintf("save case results: %v", saveErr))
+		return
+	}
+	if finishErr := s.repo.FinishRun(ctx, run.ID, types.EvalRunCompleted,
+		report.Total, report.Passed, report.Failed, durationMS, ""); finishErr != nil {
+		logger.Errorf(ctx, "[eval] finish run %d: %v", run.ID, finishErr)
+		return
+	}
+	if s.KeepRuns > 0 {
+		if pruned, pruneErr := s.repo.PruneRuns(ctx, req.TenantID, s.KeepRuns); pruneErr != nil {
+			logger.Warnf(ctx, "eval: prune runs failed: %v", pruneErr)
+		} else if pruned > 0 {
+			logger.Infof(ctx, "eval: pruned %d old run(s), keep=%d", pruned, s.KeepRuns)
+		}
+	}
+}
+
 // RunSync 同步执行一次完整跑批并落库。
 //
 // 返回已完成的 run 与报告。并发时返回 repository.ErrEvalRunAlreadyRunning。

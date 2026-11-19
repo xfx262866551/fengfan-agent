@@ -889,6 +889,16 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	}))
 	must(container.Provide(handler.NewMeEnvVarHandler))
 	must(container.Provide(handler.NewEvaluationHandler))
+	// 评测中台（任务93/A72）：仓库 → 服务 → handler。
+	// handler 的 PrepareCases / RunnerFactory 在这里装配，与 CLI 共用
+	// service.SearchCitations 与 ResolveKBRefs，保证两个入口口径一致。
+	must(container.Provide(repository.NewEvalRunRepository))
+	must(container.Provide(func(repo *repository.EvalRunRepository) *service.EvalService {
+		svc := service.NewEvalService(repo)
+		svc.KeepRuns = 50
+		return svc
+	}))
+	must(container.Provide(newEvalHandler))
 	must(container.Provide(handler.NewInitializationHandler))
 	must(container.Provide(handler.NewAuthHandler))
 	must(container.Provide(service.NewDocumentProgressService))
@@ -2586,4 +2596,110 @@ func startDingTalkDirectorySync(
 		runner.StopWithin(cleanupStepTimeout)
 		return nil
 	})
+}
+
+// newEvalHandler 装配评测中台 handler（任务93/A72）。
+//
+// 两个关键注入：
+//   - PrepareCases：读黄金集 YAML + 解析 @kb-* 别名（与 CLI 同一套 ResolveCases）；
+//   - RunnerFactory：造判定内核，检索走 service.SearchCitations（与 CLI 同一条路径）。
+//
+// 这样「网页跑」与「命令行跑」在判定和检索上完全同源，只剩触发方式不同。
+func newEvalHandler(
+	evalSvc *service.EvalService,
+	settingSvc interfaces.SystemSettingService,
+	orgSvc interfaces.OrgStructureService,
+	kbSvc interfaces.KnowledgeBaseService,
+	kbShareSvc interfaces.KBShareService,
+	db *gorm.DB,
+) *handler.EvalHandler {
+	traceChecker := service.NewDBCitationTraceChecker(db, kbShareSvc)
+	scanner := &service.EvalKBScanner{
+		KBSvc:      kbSvc,
+		MatchCount: 5,
+		DocCounter: func(ctx context.Context) map[string]int {
+			return countEvalChunks(ctx, db)
+		},
+		ForbiddenFinder: func(ctx context.Context, tenantID uint64) string {
+			return findForbiddenEvalKB(ctx, db, tenantID)
+		},
+	}
+
+	h := handler.NewEvalHandler(evalSvc, settingSvc, orgSvc, db)
+	h.GoldenPath = defaultGoldenSetPath()
+	h.PrepareCases = func(
+		ctx context.Context, tenantID uint64, goldenPath string,
+	) ([]service.EvalCase, error) {
+		cases, err := service.LoadGoldenSet(goldenPath)
+		if err != nil {
+			return nil, err
+		}
+		resolved, _, err := scanner.ResolveCases(ctx, tenantID, cases)
+		return resolved, err
+	}
+	h.RunnerFactory = func(
+		ctx context.Context, tenantID uint64,
+	) (*service.EvalRunner, error) {
+		// 传空用例：只为取该租户可见的库列表与越权对照库。
+		_, kbs, err := scanner.ResolveCases(ctx, tenantID, nil)
+		if err != nil {
+			return nil, err
+		}
+		return scanner.BuildRunner(kbs, traceChecker), nil
+	}
+	return h
+}
+
+// defaultGoldenSetPath 返回内置黄金集路径（可用 WEKNORA_EVAL_GOLDEN 覆盖）。
+func defaultGoldenSetPath() string {
+	if p := strings.TrimSpace(os.Getenv("WEKNORA_EVAL_GOLDEN")); p != "" {
+		return p
+	}
+	return "docs/enterprise/specs/阶段1-底座与知识问答/黄金集-阶段1.yaml"
+}
+
+// countEvalChunks 统计各库 chunk 数（同层级多库时优先选有内容的）。
+func countEvalChunks(ctx context.Context, db *gorm.DB) map[string]int {
+	out := map[string]int{}
+	rows, err := db.WithContext(ctx).Raw(
+		`SELECT knowledge_base_id, COUNT(*) FROM chunks WHERE is_enabled = 1 GROUP BY knowledge_base_id`).Rows()
+	if err != nil {
+		logger.Warnf(ctx, "[eval] count chunks failed: %v", err)
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var kbID string
+		var n int
+		if scanErr := rows.Scan(&kbID, &n); scanErr == nil {
+			out[kbID] = n
+		}
+	}
+	return out
+}
+
+// findForbiddenEvalKB 找「同公司但非本租户」且有内容的库，作为越权负对照目标。
+func findForbiddenEvalKB(ctx context.Context, db *gorm.DB, tenantID uint64) string {
+	var id string
+	row := db.WithContext(ctx).Raw(
+		`SELECT kb.id
+		   FROM knowledge_bases kb
+		   JOIN chunks c ON c.knowledge_base_id = kb.id AND c.is_enabled = 1
+		  WHERE kb.deleted_at IS NULL
+		    AND kb.tenant_id <> ?
+		    AND kb.tenant_id IN (
+		      SELECT t.id FROM tenants t WHERE t.id IN (
+		        SELECT COALESCE(parent_id, id) FROM tenants WHERE id = ?
+		      )
+		    )
+		  GROUP BY kb.id
+		  ORDER BY COUNT(c.id) DESC, kb.id ASC
+		  LIMIT 1`, tenantID, tenantID).Row()
+	if row == nil {
+		return ""
+	}
+	if err := row.Scan(&id); err != nil {
+		return ""
+	}
+	return id
 }

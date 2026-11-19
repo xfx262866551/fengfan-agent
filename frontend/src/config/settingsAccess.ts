@@ -12,6 +12,9 @@ export const SETTINGS_SECTION_MIN_ROLE: Record<string, SettingsRoleKey> = {
   ollama: 'admin',
   weknoracloud: 'admin',
   models: 'viewer',
+  // 评测中台（任务93/A72）：入口只对公司管理员显示；
+  // 后端 handler 再判一次公司管理员 + 开关（前端过滤不是安全边界）。
+  eval: 'admin',
   websearch: 'admin',
   chathistory: 'admin',
   vectorstore: 'admin',
@@ -68,4 +71,6 @@ export const COMPANY_ADMIN_SETTINGS_SECTIONS = new Set([
   'ollama',
   'weknoracloud',
   'defaults',
+  // 评测中台（任务93/A72⑤）：公司级运维动作，只有公司管理员能看。
+  'eval',
 ])

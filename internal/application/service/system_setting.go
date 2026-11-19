@@ -216,6 +216,16 @@ var registry = map[string]settingSpec{
 			"敏感写域工具（shell_exec/shell_exec_async/write_sandbox_file/edit_sandbox_file/query_external_db）" +
 			"按 enterprise.agent_tool_whitelist_mode 处置；显式点名的视为场景授予。关闭后回到当前行为。",
 	},
+	"enterprise.eval_console": {
+		Type:     "bool",
+		EnvName:  "ENTERPRISE_EVAL_CONSOLE",
+		Default:  false,
+		Category: "operations",
+		Description: "评测中台页面与接口（A72 / PRD 7.2-56）。开启后：设置页出现「评测」入口，" +
+			"/api/v1/eval/* 五个接口可用（仅公司管理员）。关闭时这五个接口一律 404（不是 403——" +
+			"不暴露存在性），页面入口隐藏。命令行 eval-runner 不受此开关影响，始终可用。" +
+			"默认 false：评测是运维动作，不该默认暴露给所有部署。",
+	},
 	"enterprise.agent_tool_whitelist_mode": {
 		Type:     "string",
 		EnvName:  "ENTERPRISE_AGENT_TOOL_WHITELIST_MODE",

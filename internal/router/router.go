@@ -31,43 +31,45 @@ import (
 type RouterParams struct {
 	dig.In
 
-	Config                       *config.Config
-	FileService                  interfaces.FileService
-	UserService                  interfaces.UserService
-	SystemSettingService         interfaces.SystemSettingService
-	KBService                    interfaces.KnowledgeBaseService
-	KnowledgeService             interfaces.KnowledgeService
-	ChunkService                 interfaces.ChunkService
-	SessionService               interfaces.SessionService
-	MessageService               interfaces.MessageService
-	ModelService                 interfaces.ModelService
-	EvaluationService            interfaces.EvaluationService
-	KBShareService               interfaces.KBShareService
-	AgentShareService            interfaces.AgentShareService
-	KBHandler                    *handler.KnowledgeBaseHandler
-	GraphSearchHandler           *handler.GraphSearchHandler
-	KnowledgeHandler             *handler.KnowledgeHandler
-	TenantHandler                *handler.TenantHandler
-	TenantService                interfaces.TenantService
-	TenantAPIKeyService          interfaces.TenantAPIKeyService
-	TenantMemberService          interfaces.TenantMemberService
-	TenantMemberHandler          *handler.TenantMemberHandler
-	TenantInvitationHandler      *handler.TenantInvitationHandler
-	OrgStructureHandler          *handler.OrgStructureHandler
-	OrgBorrowHandler             *handler.OrgBorrowHandler
-	AuditLogHandler              *handler.AuditLogHandler
-	AuditLogService              interfaces.AuditLogService
-	ChunkHandler                 *handler.ChunkHandler
-	SessionHandler               *session.Handler
-	MessageHandler               *handler.MessageHandler
-	MessageSuggestionHandler     *handler.MessageSuggestionHandler
-	ModelHandler                 *handler.ModelHandler
-	ModelCredentialsHandler      *handler.ModelCredentialsHandler
-	SandboxConfigHandler         *handler.SandboxConfigHandler
-	SandboxSkillHandler          *handler.SandboxSkillHandler
-	MeEnvVarHandler              *handler.MeEnvVarHandler
-	CredentialVaultHandler       *handler.CredentialVaultHandler
-	EvaluationHandler            *handler.EvaluationHandler
+	Config                   *config.Config
+	FileService              interfaces.FileService
+	UserService              interfaces.UserService
+	SystemSettingService     interfaces.SystemSettingService
+	KBService                interfaces.KnowledgeBaseService
+	KnowledgeService         interfaces.KnowledgeService
+	ChunkService             interfaces.ChunkService
+	SessionService           interfaces.SessionService
+	MessageService           interfaces.MessageService
+	ModelService             interfaces.ModelService
+	EvaluationService        interfaces.EvaluationService
+	KBShareService           interfaces.KBShareService
+	AgentShareService        interfaces.AgentShareService
+	KBHandler                *handler.KnowledgeBaseHandler
+	GraphSearchHandler       *handler.GraphSearchHandler
+	KnowledgeHandler         *handler.KnowledgeHandler
+	TenantHandler            *handler.TenantHandler
+	TenantService            interfaces.TenantService
+	TenantAPIKeyService      interfaces.TenantAPIKeyService
+	TenantMemberService      interfaces.TenantMemberService
+	TenantMemberHandler      *handler.TenantMemberHandler
+	TenantInvitationHandler  *handler.TenantInvitationHandler
+	OrgStructureHandler      *handler.OrgStructureHandler
+	OrgBorrowHandler         *handler.OrgBorrowHandler
+	AuditLogHandler          *handler.AuditLogHandler
+	AuditLogService          interfaces.AuditLogService
+	ChunkHandler             *handler.ChunkHandler
+	SessionHandler           *session.Handler
+	MessageHandler           *handler.MessageHandler
+	MessageSuggestionHandler *handler.MessageSuggestionHandler
+	ModelHandler             *handler.ModelHandler
+	ModelCredentialsHandler  *handler.ModelCredentialsHandler
+	SandboxConfigHandler     *handler.SandboxConfigHandler
+	SandboxSkillHandler      *handler.SandboxSkillHandler
+	MeEnvVarHandler          *handler.MeEnvVarHandler
+	CredentialVaultHandler   *handler.CredentialVaultHandler
+	EvaluationHandler        *handler.EvaluationHandler
+	// EvalConsoleHandler 是评测中台接口（任务93）。可为 nil（未装配时跳过注册）。
+	EvalConsoleHandler           *handler.EvalHandler
 	AuthHandler                  *handler.AuthHandler
 	InitializationHandler        *handler.InitializationHandler
 	SystemHandler                *handler.SystemHandler
@@ -341,6 +343,9 @@ func NewRouter(params RouterParams) *gin.Engine {
 		v1.GET("/me/browser/extension", params.SessionHandler.BrowserSkillDownload)
 		v1.POST("/me/browser", params.SessionHandler.BrowserSkillAccount)
 		RegisterEvaluationRoutes(v1, params.EvaluationHandler, rbacGuards)
+		// 评测中台（任务93/A72）：开关与公司管理员判定都在 handler 里做，
+		// 关闭时返回 404 而不是 403（不暴露端点存在性）。
+		RegisterEvalConsoleRoutes(v1, params.EvalConsoleHandler)
 		RegisterInitializationRoutes(v1, params.InitializationHandler, rbacGuards)
 		params.SystemHandler.BindDeploymentCapabilities(deploymentCapabilitiesFromRouter(params))
 		RegisterSystemRoutes(v1, params.SystemHandler, rbacGuards)
