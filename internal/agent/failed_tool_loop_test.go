@@ -61,7 +61,8 @@ func TestExecuteLoopPromptsForAlternativeAfterRepeatedFailedToolCall(t *testing.
 
 	require.NoError(t, err)
 	require.True(t, state.IsComplete)
-	require.Equal(t, 3, tool.calls, "identical failed calls must be bounded before trying again")
+	require.Equal(t, 2, tool.calls,
+		"任务87 hard cap: identical failed calls run at most twice (original + correction); the third is refused by the ledger")
 	require.Len(t, model.calls, 4)
 
 	var retryGuidance strings.Builder

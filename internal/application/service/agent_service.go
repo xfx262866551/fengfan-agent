@@ -229,6 +229,52 @@ func (s *agentService) observeToolInvocation() tools.ToolInvocationObserver {
 	}
 }
 
+// observeToolRetry mirrors the retry ledger into the audit trail so an
+// operator can answer "第几次尝试、什么错误、最终结果" (任务87/A45 验收⑥).
+// The normal first-attempt success is already covered by tool.invoked, so it
+// is skipped here; failures and every retry attempt are recorded with their
+// attempt number and error text.
+func (s *agentService) observeToolRetry() tools.ToolRetryObserver {
+	if s.audit == nil {
+		return nil
+	}
+	return func(ctx context.Context, toolName string, attempt int, refused, success bool, errText string) {
+		if attempt == 1 && !refused && success {
+			return
+		}
+		tenantID, _ := ctx.Value(types.TenantIDContextKey).(uint64)
+		if tenantID == 0 {
+			return
+		}
+		userID, _ := ctx.Value(types.UserIDContextKey).(string)
+		outcome := types.AuditOutcomeFailed
+		if success && !refused {
+			outcome = types.AuditOutcomeSuccess
+		}
+		details, err := json.Marshal(map[string]interface{}{
+			"tool":    toolName,
+			"attempt": attempt,
+			"refused": refused,
+			"success": success,
+			"error":   errText,
+		})
+		if err != nil {
+			return
+		}
+		if err := s.audit.Log(ctx, &types.AuditLog{
+			TenantID:    tenantID,
+			ActorUserID: userID,
+			Action:      types.AuditActionToolRetry,
+			ScopeType:   "tool",
+			ScopeID:     toolName,
+			Outcome:     outcome,
+			Details:     types.JSON(details),
+		}); err != nil {
+			logger.Warnf(ctx, "tool retry audit failed: tool=%s attempt=%d err=%v", toolName, attempt, err)
+		}
+	}
+}
+
 // shellJobSource is the part of *ShellJobService the agent asks about
 // availability. Submit is asserted to tools.ShellJobSubmitter at registration.
 type shellJobSource interface {
@@ -350,6 +396,8 @@ func (s *agentService) CreateAgentEngine(
 	}
 	// 任务20/A10：工具调用审计（nil 时不影响任何行为）。
 	toolRegistry.SetToolInvocationObserver(s.observeToolInvocation())
+	// 任务87/A45：重试台账审计——记录每次尝试的序号、是否被拒、最终结果。
+	toolRegistry.SetToolRetryObserver(s.observeToolRetry())
 	if err := s.registerTools(ctx, toolRegistry, config, rerankModel, chatModel, sessionID); err != nil {
 		return nil, fmt.Errorf("failed to register tools: %w", err)
 	}

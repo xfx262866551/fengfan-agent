@@ -27,6 +27,9 @@ type ToolRegistry struct {
 	// 与 executionGuard 分开：guard 是「执行前的授权围栏」（单槽，协作路径
 	// 已占用），这里只是「执行后的留痕」，两者语义与生命周期不同。
 	toolInvoked func(ctx context.Context, name string, success bool)
+	// toolRetryObserved 是重试台账的审计回调（任务87/A45），记录第几次尝试、
+	// 是否被拒、最终结果。可为 nil。
+	toolRetryObserved ToolRetryObserver
 }
 
 // ToolInvocationObserver 接收每次工具调用的结果（成功/失败）。
@@ -37,6 +40,27 @@ type ToolInvocationObserver func(ctx context.Context, toolName string, success b
 // Only the last installed observer runs; nil clears it.
 func (r *ToolRegistry) SetToolInvocationObserver(observer ToolInvocationObserver) {
 	r.toolInvoked = observer
+}
+
+// ToolRetryObserver receives one retry-ledger attempt (任务87/A45):
+// attempt is the 1-based execution number within the turn, refused means the
+// call was blocked before execution, errText carries the failure or refusal
+// text so the audit trail records every attempt and its final result.
+type ToolRetryObserver func(ctx context.Context, toolName string, attempt int, refused, success bool, errText string)
+
+// SetToolRetryObserver installs the retry audit callback. Non-blocking by
+// contract, like the invocation observer; nil clears it.
+func (r *ToolRegistry) SetToolRetryObserver(observer ToolRetryObserver) {
+	r.toolRetryObserved = observer
+}
+
+// AuditToolRetry mirrors one ledger decision into the retry audit trail.
+func (r *ToolRegistry) AuditToolRetry(
+	ctx context.Context, name string, attempt int, refused, success bool, errText string,
+) {
+	if r.toolRetryObserved != nil {
+		r.toolRetryObserved(ctx, name, attempt, refused, success, errText)
+	}
 }
 
 // outputLimitProvider is implemented by tools that expose a caller-configurable

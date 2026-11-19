@@ -252,6 +252,10 @@ const (
 	// AuditActionToolInvoked 一次 agent 工具调用。
 	// Details: {tool, tier, outcome}。tier=read/write 便于事后核对只读约束。
 	AuditActionToolInvoked AuditAction = "tool.invoked"
+	// AuditActionToolRetry 任务87/A45：工具失败单轮修正的重试台账事件。
+	// Details: {tool, attempt, refused, error}。refused=true 表示该次调用未触达
+	// 工具（超限或非重试类封锁）；attempt 是同一「工具+参数」在本轮的次数。
+	AuditActionToolRetry AuditAction = "tool.retry"
 	// AuditActionAgentInputFiltered 任务44/A40：agent 模式用户输入命中注入
 	// 话术被拦截。Details: {rule_id, matched, excerpt, session_id}。
 	// 拦截率 = 本事件数 / qa 尝试数；误杀率靠运维抽检误拦的正常提问。

@@ -38,9 +38,12 @@ const langfuseQueryPreview = 2000
 // engine therefore does not maintain its own cache, system-prompt store, or
 // cross-turn buffer.
 type AgentEngine struct {
-	collaboration        *collaboration.Binding
-	config               *types.AgentConfig
-	toolRegistry         *agenttools.ToolRegistry
+	collaboration *collaboration.Binding
+	config        *types.AgentConfig
+	toolRegistry  *agenttools.ToolRegistry
+	// toolRetryLedger 任务87/A45：工具失败单轮修正的重试台账。引擎随一次
+	// 用户提问新建，所以台账天然是「单轮」口径；上限硬编码在台账内部。
+	toolRetryLedger      *ToolRetryLedger
 	chatModel            chat.Chat
 	eventBus             *event.EventBus
 	knowledgeBasesInfo   []*KnowledgeBaseInfo    // Detailed knowledge base information for prompt
@@ -140,6 +143,7 @@ func NewAgentEngine(
 	engine := &AgentEngine{
 		config:               config,
 		toolRegistry:         toolRegistry,
+		toolRetryLedger:      newToolRetryLedger(),
 		chatModel:            chatModel,
 		eventBus:             eventBus,
 		knowledgeBasesInfo:   knowledgeBasesInfo,
