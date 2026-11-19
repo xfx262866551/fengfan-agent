@@ -7,15 +7,18 @@ import jaJP from './locales/ja-JP.ts'
 import zhTW from './locales/zh-TW.ts'
 import { BUILT_IN_DEFAULT, resolveDefaultLocale } from './resolveDefaultLocale.ts'
 import { pluralRules } from './pluralizationRules.ts'
+import { applyBrandOverrides } from './brand.ts'
 
-const messages = {
+// 任务89/A48 补遗②：品牌文案覆盖层。上游语言包保持原样，品牌相关 key 由
+// brand.ts 在运行时覆盖；改名只改 BRAND_NAMES 一处。
+const messages = applyBrandOverrides({
   'zh-CN': zhCN,
   'zh-TW': zhTW,
   'en-US': enUS,
   'ru-RU': ruRU,
   'ko-KR': koKR,
   'ja-JP': jaJP
-}
+})
 
 // User's explicit past choice wins; otherwise use the deployment default.
 const savedLocale = localStorage.getItem('locale') || resolveDefaultLocale(
