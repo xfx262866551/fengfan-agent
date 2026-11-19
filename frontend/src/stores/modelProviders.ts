@@ -8,6 +8,7 @@ import {
   providerDescription,
   providerIcon,
   providerLabel,
+  visibleProviders,
 } from '@/stores/modelProvidersState'
 
 /**
@@ -71,7 +72,10 @@ export const useModelProvidersStore = defineStore('modelProviders', () => {
     return request
   }
 
-  const providersFor = (modelType?: string): ModelProviderOption[] => byType.value[normalizeType(modelType)] || []
+  // 任务96/A48：这是全站服务商下拉的唯一出口；WeKnora Cloud（上游腾讯托管
+  // 服务）在展示层过滤掉。providerById 不过滤，见 modelProvidersState.ts。
+  const providersFor = (modelType?: string): ModelProviderOption[] =>
+    visibleProviders(byType.value[normalizeType(modelType)] || [])
 
   const isLoading = (modelType?: string): boolean => !!loadingByType.value[normalizeType(modelType)]
 

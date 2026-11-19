@@ -126,6 +126,23 @@ export function extraFieldOptionLabel(
   return pickLocalized(option.labels, locale, option.label || option.value)
 }
 
+/**
+ * 任务96/A48：WeKnora Cloud 是上游的腾讯托管服务（weknora.weixin.qq.com），
+ * 我们用自己的 AI Work 网关模型，界面上不展示。后端注册表、i18n 语言文件与
+ * 上游代码一行不删（删改会与上游合并冲突），只在展示层过滤。
+ * 将来要恢复：清空这个集合即可。
+ * 注意 providerById 不走此处过滤——库里已有的 weknoracloud 模型行仍需能解析
+ * 出厂商名，否则编辑老行会显示空白。
+ */
+export const HIDDEN_PROVIDER_IDS: ReadonlySet<string> = new Set(['weknoracloud'])
+
+/** 展示层可见的服务商列表（过滤掉 HIDDEN_PROVIDER_IDS）。 */
+export function visibleProviders(
+  providers: ReadonlyArray<ModelProviderOption>,
+): ModelProviderOption[] {
+  return providers.filter((provider) => !HIDDEN_PROVIDER_IDS.has(String(provider?.value ?? '')))
+}
+
 /** Stable display order: backend `order`, then label. */
 export function sortProviders(providers: ReadonlyArray<ModelProviderOption>): ModelProviderOption[] {
   return [...providers].sort((a, b) => {

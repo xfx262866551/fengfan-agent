@@ -218,6 +218,7 @@ export const useEditorResourcesStore = defineStore('editorResources', () => {
   const parserEnginesResource = createCachedResource(
     async () => {
       const resp = await getParserEngines()
+      // getParserEngines 已在 API 层过滤掉展示层隐藏的引擎（任务96）。
       return resp?.data && Array.isArray(resp.data) ? resp.data : []
     },
     (rows) => {

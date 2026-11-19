@@ -86,7 +86,8 @@
           <OllamaSettings />
         </div>
 
-        <!-- WeKnora Cloud -->
+        <!-- WeKnora Cloud（任务96/A48：上游腾讯托管服务，界面隐藏、代码保留。
+             currentSection 到不了这里：isSectionUnavailable 会先回退。 -->
         <div v-if="currentSection === 'weknoracloud'" class="section">
           <WeKnoraCloudSettings />
         </div>
@@ -263,6 +264,7 @@ import {
   SYSTEM_ADMIN_SETTINGS_SECTIONS,
 } from '@/config/settingsAccess'
 import { SETTINGS_SECTION_CAPABILITY, skillSettingsSupported } from '@/config/deploymentCapabilities'
+import { isHiddenSettingsSection } from '@/config/hiddenUpstream'
 import { isToolboxSection, toolboxLocation } from '@/config/toolbox'
 import { hostSkillsOnly } from '@/utils/skillTarget'
 import {
@@ -340,6 +342,8 @@ const syncSettingsRoute = (sectionKey: string) => {
 }
 
 const isSectionSupported = (key: string): boolean => {
+  // 任务96/A48：上游腾讯托管服务（WeKnora Cloud）整段隐藏，代码保留。
+  if (isHiddenSettingsSection(key)) return false
   if (isIntegrationSection(key)) {
     return deploymentCapabilities.isSupported(
       INTEGRATION_TAB_CAPABILITY[integrationTabFromSection(key)],
@@ -350,6 +354,12 @@ const isSectionSupported = (key: string): boolean => {
   }
   return deploymentCapabilities.isSupported(SETTINGS_SECTION_CAPABILITY[key])
 }
+
+// 任务96/A48：隐藏页面不看部署能力探测结果——能力接口没返回前也必须拦住，
+// 否则深链 ?section=weknoracloud 会先渲染出 WeKnora Cloud 凭证页。
+const isSectionUnavailable = (key: string): boolean =>
+  isHiddenSettingsSection(key) ||
+  (deploymentCapabilities.loaded && !isSectionSupported(key))
 
 const canSeeSection = (key: string): boolean => {
   if (isIntegrationSection(key)) {
@@ -385,6 +395,8 @@ const navItems = computed(() => {
   const all: NavItem[] = [
     { key: 'general', icon: 'setting', label: t('general.title') },
     { key: 'ollama', icon: 'server', label: 'Ollama' },
+    // 任务96/A48：weknoracloud 的导航项保留在 all 里仅为兼容深链归一化，
+    // navItems 的 filter（isSectionSupported）会把它滤掉，界面上看不到。
     { key: 'weknoracloud', icon: '', label: 'WeKnora Cloud' },
     { key: 'models', icon: 'control-platform', label: t('settings.modelManagement') },
     { key: 'websearch', icon: 'search', label: t('settings.webSearchConfig') },
@@ -559,8 +571,11 @@ watch(() => uiStore.settingsInitialSection, (section) => {
   if (section && visible.value) {
     const normalizedSection = normalizeSettingsSection(section)
     if (redirectToToolbox(normalizedSection, uiStore.settingsInitialSubSection)) return
-    if (deploymentCapabilities.loaded && !isSectionSupported(normalizedSection)) {
-      MessagePlugin.warning(t('settings.capabilityUnavailable'))
+    if (isSectionUnavailable(normalizedSection)) {
+      // 任务96：隐藏页静默回退；部署能力缺失才提示。
+      if (!isHiddenSettingsSection(normalizedSection)) {
+        MessagePlugin.warning(t('settings.capabilityUnavailable'))
+      }
       currentSection.value = navItems.value[0]?.key || 'general'
       currentSubSection.value = ''
       return
@@ -589,7 +604,7 @@ watch(() => uiStore.settingsInitialSection, (section) => {
 
 watch(
   () => [visible.value, route.path, route.query.section, deploymentCapabilities.loaded] as const,
-  ([isVisible, path, section, capabilitiesLoaded]) => {
+  ([isVisible, path, section]) => {
     if (!isVisible || path !== '/platform/settings') return
     if (typeof section !== 'string') {
       syncSettingsRoute(currentSection.value || 'general')
@@ -599,8 +614,10 @@ watch(
       section,
       typeof route.query.tab === 'string' ? route.query.tab : undefined,
     )
-    if (capabilitiesLoaded && !isSectionSupported(normalizedSection)) {
-      MessagePlugin.warning(t('settings.capabilityUnavailable'))
+    if (isSectionUnavailable(normalizedSection)) {
+      if (!isHiddenSettingsSection(normalizedSection)) {
+        MessagePlugin.warning(t('settings.capabilityUnavailable'))
+      }
       const fallback = navItems.value[0]?.key || 'general'
       currentSection.value = fallback
       currentSubSection.value = ''
@@ -637,8 +654,10 @@ const handleSettingsNav = (e: CustomEvent) => {
   if (section) {
     const normalizedSection = normalizeSettingsSection(section)
     if (redirectToToolbox(normalizedSection, subsection)) return
-    if (deploymentCapabilities.loaded && !isSectionSupported(normalizedSection)) {
-      MessagePlugin.warning(t('settings.capabilityUnavailable'))
+    if (isSectionUnavailable(normalizedSection)) {
+      if (!isHiddenSettingsSection(normalizedSection)) {
+        MessagePlugin.warning(t('settings.capabilityUnavailable'))
+      }
       currentSection.value = navItems.value[0]?.key || 'general'
       currentSubSection.value = ''
       return

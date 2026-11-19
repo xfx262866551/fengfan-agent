@@ -1,6 +1,6 @@
 # 任务96：界面隐藏 WeKnora Cloud（代码保留）
 
-状态：待开发　档位：C　来源：用户 2026-11-19「保留只是为了合并代码，但是不要在界面中出现行不行」
+状态：✅ 完成（2026-11-19）　档位：C　来源：用户 2026-11-19「保留只是为了合并代码，但是不要在界面中出现行不行」
 前置：任务95（WeKnora 产品名清理，两者都碰 i18n/provider 相关）
 
 ## 1 目标
@@ -98,3 +98,43 @@ const providersFor = (modelType?: string): ModelProviderOption[] =>
 | 不删 i18n key | **零** |
 
 这是"最小侵入"方案：**唯一有冲突面的地方是 store 里的三行 filter**。
+
+## 7 实施记录（2026-11-19）
+
+### 7.1 落地位置（比 spec 多两处）
+
+spec §3.1 只要求改 `providersFor`。实施时查证发现 **WeKnora Cloud 还有三个独立入口**，只改 store 会漏：
+
+| 入口 | 原状 | 处理 | 文件 |
+|---|---|---|---|
+| 模型服务商下拉 | `providersFor` 直出全量 | `visibleProviders()` 过滤（`HIDDEN_PROVIDER_IDS`） | `stores/modelProvidersState.ts`、`stores/modelProviders.ts` |
+| 设置页导航 + 内容 | `navItems` 含 `weknoracloud`，深链可直达凭证页 | `isSectionSupported` 返回 false；新增 `isSectionUnavailable` 让隐藏页在**能力探测返回前**就拦住（否则深链会先闪出凭证页） | `config/hiddenUpstream.ts`、`views/settings/Settings.vue` |
+| 解析引擎卡片（设置页） | `engines` 来自 `/system/parser-engines` | API 层 `hideUpstreamParserEngines()` 收口 | `api/system/index.ts` |
+| 解析引擎下拉（知识库设置） | 同一接口 | 同上（一处收口，两处生效） | 同上 |
+
+**为什么解析引擎也要过滤**：spec §3.2 说"先查再改"。查证结果是确实有独立入口——`ParserEngineSettings.vue` 不经过 provider store，直接调 API 渲染卡片。只改 store 会让解析引擎卡片上仍显示「WeKnora Cloud 不可用」并引导用户去设置凭证。
+
+**为什么在 API 层而不是组件层**：`getParserEngines` / `checkParserEngines` 是这条数据仅有的两个出口，收口在这里改动面最小，且不会漏掉后加的消费者。
+
+### 7.2 实测（18096 全新 sqlite 实例 + 无头 Chrome）
+
+```
+PASS ① 新建模型(chat/对话) 服务商下拉无 WeKnora Cloud :: 对话: 26 个厂商
+PASS ① 新建模型(embedding/Embedding) :: Embedding: 19 个厂商
+PASS ① 新建模型(rerank/ReRank) :: ReRank: 16 个厂商
+PASS ① 新建模型(vllm/视觉) :: 视觉: 17 个厂商
+PASS ② 设置页导航无 WeKnora Cloud :: 52 个导航项
+PASS ② 深链 ?section=weknoracloud 回退且无凭证区 :: section=general，凭证区=false
+PASS ⑤ 负对照：已有 weknoracloud 模型行仍正常显示 :: task96-probe-model | WeKnora 云服务 | 200K
+PASS 解析引擎卡片 :: 8 项 → 7 项（WeKnora Cloud 已去掉）
+```
+
+- **③ 后端注册表未改动**：`git diff internal/models/providers/` 为空。
+- **④ i18n 未删 key**：`git diff frontend/src/i18n/locales/` 为空。
+- **⑥ 既有测试**：`modelEditorFlow.test.ts` 78 例全过；`modelProvidersState.test.ts` 21 例（含新增 2 例）全过；`localeKeyAudit.test.ts` 16 例全过。
+- **负对照的做法**：通过 `POST /api/v1/models`（`provider=weknoracloud`）真实建了一行模型，卡片上厂商标签显示「WeKnora 云服务」——证明只是不主动展示，解析链没断。
+
+### 7.3 已知边界
+
+- 后端 `GET /api/v1/models/providers` 仍返回 `weknoracloud`（31 项）。这是**有意的**：接口是上游的，改它等于碰后端契约；过滤只在展示层。
+- 深链回退不弹提示（`capabilityUnavailable` 只对部署能力缺失弹），避免用户从旧书签进来时看到一条莫名其妙的警告。

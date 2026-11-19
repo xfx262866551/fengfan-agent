@@ -1,5 +1,6 @@
 import { get, post, put, del, patch, postUpload } from '@/utils/request'
 import type { CreatedTenantAPIKey, TenantAPIKey, TenantAPIKeyCapability } from '@/api/tenant'
+import { isHiddenParserEngine } from '@/config/hiddenUpstream'
 
 export interface CreatePlatformAPIKeyPayload {
   name: string
@@ -156,13 +157,23 @@ export interface ParserEnginesResponse {
   connected?: boolean
 }
 
-export function getParserEngines(): Promise<ParserEnginesResponse> {
-  return get('/api/v1/system/parser-engines')
+export async function getParserEngines(): Promise<ParserEnginesResponse> {
+  return hideUpstreamParserEngines(await get('/api/v1/system/parser-engines'))
+}
+
+/**
+ * 任务96/A48：后端注册表保留 WeKnora Cloud（上游腾讯托管服务），展示层不出现。
+ * 两个读引擎列表的地方都从这里收口过滤：设置页解析引擎卡片、知识库解析设置下拉。
+ */
+export function hideUpstreamParserEngines(res: ParserEnginesResponse): ParserEnginesResponse {
+  if (!res || !Array.isArray(res.data)) return res
+  return { ...res, data: res.data.filter((row) => !isHiddenParserEngine(row?.Name ?? '')) }
 }
 
 /** 使用当前填写的参数检测引擎可用性（不保存），用于填写新参数后即时测试 */
-export function checkParserEngines(config: ParserEngineConfig): Promise<ParserEnginesResponse> {
-  return post('/api/v1/system/parser-engines/check', config)
+export async function checkParserEngines(config: ParserEngineConfig): Promise<ParserEnginesResponse> {
+  // 任务96：check 也会回整张引擎表，同样过滤，否则保存后卡片又冒出 WeKnora Cloud。
+  return hideUpstreamParserEngines(await post('/api/v1/system/parser-engines/check', config))
 }
 
 export function getParserEngineConfig(): Promise<{ data: ParserEngineConfig }> {

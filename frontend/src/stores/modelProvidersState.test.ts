@@ -17,6 +17,7 @@ import {
   providerIcon,
   providerLabel,
   sortProviders,
+  visibleProviders,
 } from './modelProvidersState.ts'
 
 /** loadProvidersForType logs failures; keep the test output readable. */
@@ -122,6 +123,25 @@ test('sortProviders survives rows with neither label nor value', () => {
     provider({ value: 'openai', label: 'OpenAI' }),
   ])
   assert.equal(sorted.length, 2)
+})
+
+// 任务96/A48：WeKnora Cloud 只从展示层下拉里去掉，后端目录数据与按 id 查询
+// （providerById）都保持原样，否则库里已有的模型行会显示空白。
+test('visibleProviders hides WeKnora Cloud and keeps the rest in order', () => {
+  const rows = [
+    provider({ value: 'openai', label: 'OpenAI', order: 30 }),
+    provider({ value: 'weknoracloud', label: 'WeKnora Cloud', order: 40 }),
+    provider({ value: 'generic', label: 'Custom', order: 99 }),
+  ]
+  assert.deepEqual(visibleProviders(rows).map((p) => p.value), ['openai', 'generic'])
+  // 原数组不被修改：byType 缓存仍保有 weknoracloud，供 providerById / 编辑老行使用。
+  assert.equal(rows.length, 3)
+})
+
+test('visibleProviders touches nothing when the vendor is absent', () => {
+  const rows = [provider({ value: 'openai', label: 'OpenAI' })]
+  assert.deepEqual(visibleProviders(rows).map((p) => p.value), ['openai'])
+  assert.deepEqual(visibleProviders([]), [])
 })
 
 test('loadProvidersForType caches a successful list, sorted and id-filtered', async () => {
