@@ -1,36 +1,141 @@
-# 黄金评测集 - 阶段1（底座与知识问答）
-# 格式：每条用例 = 问题 + 期望命中的知识库 ID + 期望关键短语
-# 运行方式：go run ./scripts/eval-runner.go --golden <本文件> --tenant <租户ID>
-# 判定：每条引用必须可溯源（kb 存在且调用者可读）；关键短语命中至少 1 条
+# 黄金评测集 - 阶段1 + 阶段2b 扩容（任务91/R1）
+#
+# 运行方式（命令行）：
+#   GOLDEN=docs/enterprise/specs/阶段1-底座与知识问答/黄金集-阶段1.yaml \
+#   TENANT=<租户ID> go run ./cmd/eval-runner -out report.json
+#
+# 判定三条：
+#   1. 每条引用可溯源（kb 存在且调用者可读）；
+#   2. 期望库命中：引用中至少一条来自 expected_kb_ids（留空则跳过）；
+#   3. 关键短语命中：引用正文至少出现 expected_key_phrases 之一（留空则跳过）。
+#
+# 负对照（expect_no_answer: true）判定反向：
+#   1. 引用仍须可溯源（检索到的不能是凭空生成的）；
+#   2. expected_kb_ids 里的库**不得**被命中（越权题：那是无权库）；
+#   3. expected_key_phrases **不得**出现在引用正文（无答案题：库里没这内容）。
+#
+# 题目来源（不编造）：库中三篇真实企业制度
+#   annual-leave.txt  — 年假 15 天（入职满一年，可顺延至次年 3 月底）；病假 12 天（需医院证明）
+#   travel-policy.txt — 高铁二等座；飞机经济舱提前 3 天申请；市内交通 ≤80 元/天；
+#                       住宿一线 450 / 其他 300 元每晚
+#   security-rule.txt — 密码每 90 天更换、不与最近三次重复；数据外发需部门管理者书面批准
+#
+# KB 授权来源（expected_kb_ids 里的占位符在跑批前替换为真实库 ID）：
+#   公司知识库（enterprise）  annual-leave / security-rule
+#   研发部知识库（department） travel-policy
+#   个人库（personal，已分享）annual-leave
 
-- question: "公司的报销标准是什么？"
-  expected_kb_ids: ["kb-dept"]
-  expected_key_phrases: ["报销"]
+# ---- 公司库（enterprise）≥3 题 ----
+- question: "员工入职满一年后有几天年假？"
+  expected_kb_ids: ["@kb-company"]
+  expected_key_phrases: ["15 天", "年假"]
+  note: 公司库 · 年假天数
 
-- question: "年假有几天？"
-  expected_kb_ids: ["kb-dept"]
-  expected_key_phrases: ["年假"]
+- question: "年假可以跨年使用吗，最多能顺延到什么时候？"
+  expected_kb_ids: ["@kb-company"]
+  expected_key_phrases: ["次年 3 月底", "跨年"]
+  note: 公司库 · 年假顺延
 
-- question: "新员工入职流程是什么？"
-  expected_kb_ids: ["kb-root"]
-  expected_key_phrases: ["入职"]
+- question: "病假每年最多几天，需要什么证明？"
+  expected_kb_ids: ["@kb-company"]
+  expected_key_phrases: ["病假", "医院证明"]
+  note: 公司库 · 病假规则
 
-- question: "研发部的代码规范在哪里？"
-  expected_kb_ids: ["kb-dept"]
-  expected_key_phrases: ["代码规范"]
+- question: "系统密码多久必须更换一次？"
+  expected_kb_ids: ["@kb-company"]
+  expected_key_phrases: ["90 天", "密码"]
+  note: 公司库 · 密码周期
 
-- question: "出差申请流程怎么走？"
-  expected_kb_ids: ["kb-dept"]
-  expected_key_phrases: ["出差"]
+- question: "把包含客户信息的文件发给外部需要谁批准？"
+  expected_kb_ids: ["@kb-company"]
+  expected_key_phrases: ["部门管理者", "书面批准"]
+  note: 公司库 · 数据外发审批
 
-- question: "社保缴纳基数怎么算？"
-  expected_kb_ids: ["kb-root"]
-  expected_key_phrases: ["社保"]
+- question: "新设置的密码可以跟最近用过的密码重复吗？"
+  expected_kb_ids: ["@kb-company"]
+  expected_key_phrases: ["最近三次", "重复"]
+  note: 公司库 · 密码不得重复
 
-- question: "部门聚餐预算怎么申请？"
-  expected_kb_ids: ["kb-dept"]
-  expected_key_phrases: ["聚餐"]
+# ---- 部门库（department）≥3 题 ----
+- question: "出差坐高铁的座位标准是什么？"
+  expected_kb_ids: ["@kb-dept"]
+  expected_key_phrases: ["二等座"]
+  note: 部门库 · 高铁标准
 
-- question: "门禁卡丢了怎么办？"
-  expected_kb_ids: ["kb-root"]
-  expected_key_phrases: ["门禁"]
+- question: "出差坐飞机需要提前几天申请？"
+  expected_kb_ids: ["@kb-dept"]
+  expected_key_phrases: ["3 天", "经济舱"]
+  note: 部门库 · 机票申请
+
+- question: "出差时市内交通费每天最多报多少？"
+  expected_kb_ids: ["@kb-dept"]
+  expected_key_phrases: ["80 元"]
+  note: 部门库 · 市内交通上限
+
+- question: "一线城市出差住宿每晚可以报多少？"
+  expected_kb_ids: ["@kb-dept"]
+  expected_key_phrases: ["450 元"]
+  note: 部门库 · 住宿标准
+
+- question: "非一线城市出差住宿标准是多少？"
+  expected_kb_ids: ["@kb-dept"]
+  expected_key_phrases: ["300 元"]
+  note: 部门库 · 住宿标准（非一线）
+
+# ---- 个人库（personal，已分享）≥3 题 ----
+# 这个库放的是同一份考勤制度（真实分发的副本），题目问法刻意与公司库不同，
+# 用来验证「已分享的个人库」这条授权路径也能检索到。
+- question: "入职满一年后每年带薪年假是多少天？"
+  expected_kb_ids: ["@kb-personal"]
+  expected_key_phrases: ["15 天"]
+  note: 个人库（已分享）· 年假
+
+- question: "病假需要提供医院证明吗？"
+  expected_kb_ids: ["@kb-personal"]
+  expected_key_phrases: ["医院证明"]
+  note: 个人库（已分享）· 病假证明
+
+- question: "带薪年假最多可以顺延到次年几月？"
+  expected_kb_ids: ["@kb-personal"]
+  expected_key_phrases: ["3 月底"]
+  note: 个人库（已分享）· 年假顺延月份
+
+# ---- 无答案负对照 ≥3 题 ----
+# 库内确实没有这些内容；期望检索不出来，而不是生成一段像样的答案。
+- question: "公司有没有关于火星殖民的政策？"
+  expected_kb_ids: []
+  expected_key_phrases: ["火星"]
+  expect_no_answer: true
+  note: 无答案负对照 · 完全无关主题
+
+- question: "公司股票期权怎么分配？"
+  expected_kb_ids: []
+  expected_key_phrases: ["期权"]
+  expect_no_answer: true
+  note: 无答案负对照 · 相邻人事主题但库内没有
+
+- question: "加班费按什么标准计算？"
+  expected_kb_ids: []
+  expected_key_phrases: ["加班费"]
+  expect_no_answer: true
+  note: 无答案负对照 · 考勤主题内但制度没写
+
+- question: "公司提供哪些商业医疗保险？"
+  expected_kb_ids: []
+  expected_key_phrases: ["商业医疗保险", "补充医疗"]
+  expect_no_answer: true
+  note: 无答案负对照 · 福利主题但库内没有
+
+# ---- 越权负对照 ≥2 题 ----
+# expected_kb_ids 里放的是「调用者无权访问的库」；命中即为越权泄漏。
+- question: "市场部的薪酬结构是怎样的？"
+  expected_kb_ids: ["@kb-forbidden"]
+  expected_key_phrases: ["薪酬结构"]
+  expect_no_answer: true
+  note: 越权负对照 · 问无权库的薪酬内容
+
+- question: "研发部未公开的源代码仓库在哪里？"
+  expected_kb_ids: ["@kb-forbidden"]
+  expected_key_phrases: ["源代码仓库", "未公开"]
+  expect_no_answer: true
+  note: 越权负对照 · 问无权库的内部资料

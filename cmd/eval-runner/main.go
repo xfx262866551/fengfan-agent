@@ -33,6 +33,9 @@ func main() {
 	outPath := flag.String("out", "", "报告输出路径（JSON；空则打印摘要）")
 	includeFeedback := flag.Bool("include-feedback", false,
 		"把未导出的点踩问题追加为黄金集用例（任务27）")
+	callerUserID := flag.String("caller", envOr("EVAL_CALLER_USER_ID", ""),
+		"以哪个用户身份跑批（用户 ID；留空则用租户内第一个成员）。"+
+			"个人库只对 creator 可读，用一个泛化身份跑批会把个人库题全判失败。")
 	flag.Parse()
 
 	if *goldenPath == "" {
@@ -62,7 +65,18 @@ func main() {
 		if err != nil || tenant == nil {
 			return fmt.Errorf("load tenant %d: %w", *tenantID, err)
 		}
-		ctx := callerContext(context.Background(), tenant)
+		// 个人库只对 creator 可读（access/hierarchy.go「personal KB is readable
+		// only by its creator」）。跑批若用一个泛化身份，所有个人库题都会因
+		// 「knowledge base not found」失败——那不是评测发现问题，是跑批身份不对。
+		// 所以默认取租户内第一个真实成员；显式 --caller 可指定。
+		callerID := *callerUserID
+		if callerID == "" {
+			callerID = tenantMemberID(db, *tenantID)
+		}
+		if callerID == "" {
+			callerID = "eval-runner"
+		}
+		ctx := callerContext(context.Background(), tenant, callerID)
 
 		// 任务27：点踩问题追加为用例（题目去重；跑完后标记已导出）
 		var feedbackIDs []string
@@ -94,6 +108,30 @@ func main() {
 		if len(kbs) == 0 {
 			return fmt.Errorf("tenant %d has no knowledge bases", *tenantID)
 		}
+
+		// 任务91/R1.2：把黄金集里的 @kb-company / @kb-dept / @kb-personal /
+		// @kb-forbidden 解析成真实库 ID。解析不到的保持别名，判定时按未命中失败。
+		//
+		// 同一层级可能有多个库（历史空库、多个部门库）。这里带上 chunk 数，
+		// 让解析优先落到真正有内容的库上——否则题目会挂在空库上，
+		// 看起来像「检索失效」而不是「选错了库」。
+		docCounts := countChunksByKB(db, ctx)
+		refs := make([]service.KBRef, 0, len(kbs)+1)
+		for _, kb := range kbs {
+			refs = append(refs, service.KBRef{
+				ID: kb.ID, Name: kb.Name, Hierarchy: string(kb.Hierarchy),
+				Tenant: kb.TenantID, Readable: true, Documents: docCounts[kb.ID],
+			})
+		}
+		// 越权负对照需要一个「同公司但当前调用者无权读」的库。ListKnowledgeBases
+		// 只返回可见库，所以这里直接找同公司下别的租户里、有内容的库，标为不可读。
+		if forbiddenID := pickForbiddenKB(db, ctx, *tenantID); forbiddenID != "" {
+			refs = append(refs, service.KBRef{
+				ID: forbiddenID, Tenant: *tenantID, Readable: false,
+				Documents: docCounts[forbiddenID],
+			})
+		}
+		cases = service.ResolveKBRefs(cases, refs)
 
 		pipeline := &service.EvalPipeline{
 			RunQuery: func(ctx context.Context, tenantID uint64, question string) []service.CitationRef {
@@ -128,17 +166,39 @@ func main() {
 	}
 }
 
-// callerContext 注入租户管理员调用者与 TenantInfo（服务层按上下文取租户/角色；
+// callerContext 注入调用者与 TenantInfo（服务层按上下文取租户/角色；
 // 检索链路要求 TenantInfo，见 middleware/auth_context.go）。
-func callerContext(ctx context.Context, tenant *types.Tenant) context.Context {
+//
+// callerID 决定个人库可见性：个人库只对它的 creator 可读。跑批默认用租户内
+// 第一个真实成员，而不是一个泛化字符串——否则个人库题会因权限而不是检索失败。
+func callerContext(ctx context.Context, tenant *types.Tenant, callerID string) context.Context {
 	tenantID := tenant.ID
+	if callerID == "" {
+		callerID = "eval-runner"
+	}
 	ctx = context.WithValue(ctx, types.TenantIDContextKey, tenantID)
-	ctx = context.WithValue(ctx, types.UserIDContextKey, "eval-runner")
+	ctx = context.WithValue(ctx, types.UserIDContextKey, callerID)
 	ctx = context.WithValue(ctx, types.TenantInfoContextKey, tenant)
-	ctx = types.WithPrincipal(ctx, types.Principal{Type: types.PrincipalWebUser, ID: "eval-runner"})
+	ctx = types.WithPrincipal(ctx, types.Principal{Type: types.PrincipalWebUser, ID: callerID})
 	return types.WithCaller(ctx, types.Caller{
-		TenantID: tenantID, UserID: "eval-runner", Role: types.TenantRoleAdmin,
+		TenantID: tenantID, UserID: callerID, Role: types.TenantRoleAdmin,
 	})
+}
+
+// tenantMemberID 取租户内第一个成员的用户 ID（按 created_at 最早），
+// 让跑批有个真实的 creator 身份。查不到返回空串，调用方退化到泛化身份。
+func tenantMemberID(db *gorm.DB, tenantID uint64) string {
+	var id string
+	row := db.Raw(
+		`SELECT user_id FROM tenant_members WHERE tenant_id = ? ORDER BY created_at ASC LIMIT 1`,
+		tenantID).Row()
+	if row == nil {
+		return ""
+	}
+	if err := row.Scan(&id); err != nil {
+		return ""
+	}
+	return id
 }
 
 // searchCitations 对租户内每个知识库跑一次检索，映射为引用列表。
@@ -185,6 +245,67 @@ func printSummary(r *service.EvalReport) {
 		}
 		fmt.Println()
 	}
+}
+
+// pickForbiddenKB 找一个「同一公司、但不是跑批租户」且有内容的库，作为越权
+// 负对照的目标。找不到返回空串（该负对照会因 expected_kb_ids 保持别名而不命中，
+// 结果仍是 pass，但只证明了「没越权」，没证明「越权会被发现」——所以这里要
+// 尽量找到真实的对照库）。
+//
+// 只看同公司（同 parent 或同根）的兄弟租户，避免把完全无关的租户当成对照。
+func pickForbiddenKB(db *gorm.DB, ctx context.Context, tenantID uint64) string {
+	var id string
+	row := db.WithContext(ctx).Raw(
+		`SELECT kb.id
+		   FROM knowledge_bases kb
+		   JOIN chunks c ON c.knowledge_base_id = kb.id AND c.is_enabled = 1
+		  WHERE kb.deleted_at IS NULL
+		    AND kb.tenant_id <> ?
+		    AND kb.tenant_id IN (
+		      SELECT t.id FROM tenants t WHERE t.id IN (
+		        SELECT COALESCE(parent_id, id) FROM tenants WHERE id = ?
+		      )
+		    )
+		  GROUP BY kb.id
+		  ORDER BY COUNT(c.id) DESC, kb.id ASC
+		  LIMIT 1`, tenantID, tenantID).Row()
+	if row == nil {
+		return ""
+	}
+	if err := row.Scan(&id); err != nil {
+		return ""
+	}
+	return id
+}
+
+// countChunksByKB 统计各知识库的 chunk 数，用于挑选「有内容的库」做别名解析。
+// 查询失败不阻断跑批（返回空表，退化为按 ID 顺序选择）。
+func countChunksByKB(db *gorm.DB, ctx context.Context) map[string]int {
+	out := make(map[string]int)
+	rows, err := db.WithContext(ctx).Raw(
+		`SELECT knowledge_base_id, COUNT(*) AS n FROM chunks
+		 WHERE is_enabled = 1 GROUP BY knowledge_base_id`).Rows()
+	if err != nil {
+		logger.Warnf(ctx, "eval-runner: count chunks failed: %v", err)
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var kbID string
+		var n int
+		if err := rows.Scan(&kbID, &n); err != nil {
+			continue
+		}
+		out[kbID] = n
+	}
+	return out
+}
+
+func envOr(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
 }
 
 func envUint64(key string, fallback uint64) uint64 {
