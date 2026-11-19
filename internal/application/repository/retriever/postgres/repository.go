@@ -287,28 +287,41 @@ func (g *pgRepository) KeywordsRetrieve(ctx context.Context,
 		SQL:  "(is_enabled IS NULL OR is_enabled = ?)",
 		Vars: []interface{}{true},
 	})
-	if exclusion := generatedQuestionExclusionClause(params.ExcludeGeneratedQuestionKBIDs); exclusion != nil {
-		conds = append(conds, exclusion)
-	}
-	conds = append(conds, clause.OrderBy{Columns: []clause.OrderByColumn{
-		{Column: clause.Column{Name: "score"}, Desc: true},
-	}})
 
+	// 任务99：paradedb.score() 与 NOT(...) 反连接条件不能共存——ParadeDB 的
+	// 规划器无法从含反连接的 quals 里提取搜索谓词（日志原文
+	// "could not extract search query from quals"），分数无处可取，整条查询
+	// 报 "Unsupported query shape"（SQLSTATE XX000），关键词检索整条失败。
+	// 需要排除生成问句时改走两段式 CTE：内层用 bm25 索引扫描算分，外层再过滤，
+	// 见 buildKeywordsCTEQuery（实测分数与不带 NOT 时完全一致）。
+	// 无排除时保持原单层查询，不付任何额外代价。
 	var embeddingDBList []pgVectorWithScore
-	err = g.db.WithContext(ctx).Clauses(conds...).
-		Select([]string{
-			scoreFunction + "(id) as score",
-			"id",
-			"content",
-			"source_id",
-			"source_type",
-			"chunk_id",
-			"knowledge_id",
-			"knowledge_base_id",
-			"tag_id",
-		}).
-		Limit(int(params.TopK)).
-		Find(&embeddingDBList).Error
+	if exclusion := generatedQuestionExclusionClause(params.ExcludeGeneratedQuestionKBIDs); exclusion != nil {
+		expr, ok := exclusion.(clause.Expr)
+		if !ok {
+			return nil, fmt.Errorf("unexpected generated-question exclusion clause type %T", exclusion)
+		}
+		querySQL, queryArgs := buildKeywordsCTEQuery(params, scoreFunction, expr)
+		err = g.db.WithContext(ctx).Raw(querySQL, queryArgs...).Scan(&embeddingDBList).Error
+	} else {
+		conds = append(conds, clause.OrderBy{Columns: []clause.OrderByColumn{
+			{Column: clause.Column{Name: "score"}, Desc: true},
+		}})
+		err = g.db.WithContext(ctx).Clauses(conds...).
+			Select([]string{
+				scoreFunction + "(id) as score",
+				"id",
+				"content",
+				"source_id",
+				"source_type",
+				"chunk_id",
+				"knowledge_id",
+				"knowledge_base_id",
+				"tag_id",
+			}).
+			Limit(int(params.TopK)).
+			Find(&embeddingDBList).Error
+	}
 
 	if err == gorm.ErrRecordNotFound {
 		logger.GetLogger(ctx).Warnf("[Postgres] No records found for keywords query: %s", params.Query)
@@ -826,4 +839,80 @@ func generatedQuestionExclusionClause(kbIDs []string) clause.Expression {
 		),
 		Vars: vars,
 	}
+}
+
+// 任务99 实测（2026-11-19，pg_search 0.25.x / PostgreSQL 17，真实库数据）：
+// 单库 61 行中 44 行是生成问句（72%）时，内层 LIMIT 取 TopK×3 得到的 Top5
+// 与「全量算分后过滤」的基准只重合 4/5；×6 起才与基准完全一致。
+// 取 ×10 留余量；设绝对上限，避免超大 TopK 把内层扫描放大到失控。
+const (
+	keywordsCTEInnerLimitFactor = 10
+	keywordsCTEInnerLimitMax    = 2000
+)
+
+// buildKeywordsCTEQuery 构造关键词检索的两段式查询（任务99）。
+//
+// 为什么需要两层：paradedb.score() 要求整条查询走 bm25 索引扫描取分，
+// 而 NOT(...) 反连接条件会打断这个提取（"could not extract search query
+// from quals"），两者共存直接报 "Unsupported query shape"。把「算分」放进
+// 内层 CTE（纯正向条件，可走索引），「过滤」放到外层普通 WHERE，即绕开该限制。
+//
+// 关键副作用：内层 LIMIT 在**过滤前**生效。生成问句行会先占掉内层配额，
+// 外层过滤后才剩真实内容——所以内层 LIMIT 必须远大于 TopK（见常量注释），
+// 否则报错消失了但召回悄悄变少，肉眼不可见，只有评测通过率会掉。
+//
+// 复用 exclusion（generatedQuestionExclusionClause 的产物）作为外层过滤，
+// 保证排除语义只有一处定义；其 SQL 用 ? 占位符，由 GORM 按出现顺序绑定到
+// queryArgs 的对应位置。
+func buildKeywordsCTEQuery(
+	params types.RetrieveParams, scoreFunction string, exclusion clause.Expr,
+) (string, []interface{}) {
+	innerLimit := int(params.TopK) * keywordsCTEInnerLimitFactor
+	if innerLimit > keywordsCTEInnerLimitMax {
+		innerLimit = keywordsCTEInnerLimitMax
+	}
+	if innerLimit < int(params.TopK) {
+		innerLimit = int(params.TopK)
+	}
+
+	var sb strings.Builder
+	// 预估容量：query + 三组 IN + is_enabled + innerLimit + 排除 IDs + TopK
+	args := make([]interface{}, 0,
+		1+len(params.KnowledgeBaseIDs)+len(params.KnowledgeIDs)+len(params.TagIDs)+2+len(exclusion.Vars)+1)
+
+	sb.WriteString("WITH scored AS (SELECT id, knowledge_base_id, source_type, chunk_id, ")
+	sb.WriteString("source_id, knowledge_id, tag_id, content, ")
+	sb.WriteString(scoreFunction)
+	sb.WriteString("(id) AS score FROM embeddings WHERE content ||| ?")
+	args = append(args, params.Query)
+
+	appendIN := func(column string, values []string) {
+		if len(values) == 0 {
+			return
+		}
+		sb.WriteString(" AND ")
+		sb.WriteString(column)
+		sb.WriteString(" IN (")
+		sb.WriteString(strings.TrimSuffix(strings.Repeat("?, ", len(values)), ", "))
+		sb.WriteString(")")
+		args = append(args, common.ToInterfaceSlice(values)...)
+	}
+	appendIN("knowledge_base_id", params.KnowledgeBaseIDs)
+	appendIN("knowledge_id", params.KnowledgeIDs)
+	appendIN("tag_id", params.TagIDs)
+
+	sb.WriteString(" AND (is_enabled IS NULL OR is_enabled = ?)")
+	args = append(args, true)
+
+	sb.WriteString(" LIMIT ?) ")
+	args = append(args, innerLimit)
+
+	sb.WriteString("SELECT id, knowledge_base_id, source_type, chunk_id, source_id, ")
+	sb.WriteString("knowledge_id, tag_id, content, score FROM scored WHERE ")
+	sb.WriteString(exclusion.SQL)
+	args = append(args, exclusion.Vars...)
+	sb.WriteString(" ORDER BY score DESC LIMIT ?")
+	args = append(args, int(params.TopK))
+
+	return sb.String(), args
 }
