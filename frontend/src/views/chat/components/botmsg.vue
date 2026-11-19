@@ -86,6 +86,12 @@
                     :title="$t('agent.copy')">
                     <ChatActionIcon name="copy" />
                 </t-button>
+                <!-- 任务79/A69⑤：画布入口。画布关闭时这条按钮就是重新打开的
+                     常驻入口（消息随对话滚动，回看时始终可点）。 -->
+                <t-button size="small" variant="outline" shape="round" @click.stop="handleViewInCanvas"
+                    :title="$t('chat.canvas.viewInCanvas')">
+                    <ChatActionIcon name="view-column" />
+                </t-button>
                 <t-button size="small" variant="outline" shape="round" @click.stop="handleAddToKnowledge"
                     :title="$t('agent.addToKnowledgeBase')">
                     <ChatActionIcon name="bookmark-add" />
@@ -175,6 +181,7 @@ import { useI18n } from 'vue-i18n';
 import { MessagePlugin } from 'tdesign-vue-next';
 import { useUIStore } from '@/stores/ui';
 import { useAssistantStore } from '@/stores/assistant';
+import { useChatCanvasStore } from '@/stores/chatCanvas';
 import {
     buildManualMarkdown,
     formatManualTitle,
@@ -214,6 +221,7 @@ const mentionTagIcon = (item) => {
 const emit = defineEmits(['scroll-bottom', 'render-complete-change', 'fork', 'rewind', 'ask-assistant'])
 const { t } = useI18n()
 const uiStore = useUIStore();
+const canvas = useChatCanvasStore();
 let parentMd = ref()
 let reviewUrl = ref('')
 let reviewImg = ref(false)
@@ -482,6 +490,18 @@ const handleCopyAnswer = async () => {
     }
 
     await copyWithToast(content, 'common.copySuccess', 'common.copyFailed');
+};
+
+// 任务79/A69⑤：把这条回答推到右侧画布。画布关闭时由此重新打开——
+// 用户滑动对话回看时，消息工具栏就是常驻入口。
+const handleViewInCanvas = () => {
+    const content = getActualContent();
+    if (!content) {
+        MessagePlugin.warning(t('chat.emptyContentWarning'));
+        return;
+    }
+    const title = (props.userQuery || '').trim().slice(0, 40) || t('chat.canvas.defaultTitle');
+    canvas.openWith({ kind: 'text', title, data: content });
 };
 
 // 添加到知识库

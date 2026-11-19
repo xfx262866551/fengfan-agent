@@ -1,0 +1,329 @@
+<template>
+  <Transition name="canvas-panel" :duration="{ enter: 240, leave: 300 }">
+    <div v-if="canvas.visible" class="chat-canvas-panel-clip">
+      <aside
+        class="chat-canvas-panel"
+        role="complementary"
+        :aria-label="t('chat.canvas.panelTitle')"
+        :style="{ width: `${canvas.width}px` }"
+      >
+        <div class="canvas-resizer" role="separator" aria-orientation="vertical"
+            :aria-label="t('chat.canvas.resize')"
+            @mousedown="startResize" />
+        <header class="canvas-header">
+            <span class="canvas-header__icon" aria-hidden="true">
+              <svg viewBox="0 0 20 20" width="16" height="16" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <rect x="1.5" y="1.5" width="17" height="17" rx="3" stroke="currentColor" stroke-width="1.2" />
+                <rect x="3.5" y="3.5" width="13" height="9" rx="1.5" stroke="currentColor" stroke-width="1.1" />
+                <line x1="6" y1="16" x2="14" y2="16" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" />
+              </svg>
+            </span>
+            <span class="canvas-header__title" :title="title">{{ title || t('chat.canvas.panelTitle') }}</span>
+            <t-button v-if="canvas.content" variant="text" shape="square" size="small"
+                :title="t('chat.canvas.download')" :aria-label="t('chat.canvas.download')" @click="download">
+              <template #icon><t-icon name="download" size="16px" /></template>
+            </t-button>
+            <t-button variant="text" shape="square" size="small" :title="t('chat.canvas.close')"
+                :aria-label="t('chat.canvas.close')" @click="canvas.close()">
+              <template #icon><t-icon name="close" size="16px" /></template>
+            </t-button>
+        </header>
+
+        <div class="canvas-body">
+          <template v-if="canvas.content">
+            <pre v-if="canvas.content.kind === 'text'" class="canvas-text">{{ canvas.content.data }}</pre>
+            <iframe v-else-if="canvas.content.kind === 'webpage'" class="canvas-webpage"
+                :src="canvas.content.data" :title="canvas.content.title"
+                referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-forms" />
+            <div v-else-if="canvas.content.kind === 'image'" class="canvas-image-wrap">
+              <img class="canvas-image" :src="canvas.content.data" :alt="canvas.content.title"
+                  referrerpolicy="no-referrer" @load="imageReady = true" />
+              <t-loading v-if="!imageReady" size="small" class="canvas-image-loading" />
+            </div>
+          </template>
+          <div v-else class="canvas-empty">
+            <t-icon name="view-column" size="32px" />
+            <p>{{ t('chat.canvas.empty') }}</p>
+            <p class="canvas-empty__hint">{{ t('chat.canvas.emptyHint') }}</p>
+            <div class="canvas-empty__samples">
+              <t-button size="small" variant="outline" @click="loadSample('text')">
+                {{ t('chat.canvas.sampleText') }}
+              </t-button>
+              <t-button size="small" variant="outline" @click="loadSample('webpage')">
+                {{ t('chat.canvas.sampleWebpage') }}
+              </t-button>
+              <t-button size="small" variant="outline" @click="loadSample('image')">
+                {{ t('chat.canvas.sampleImage') }}
+              </t-button>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </Transition>
+</template>
+
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { MessagePlugin } from 'tdesign-vue-next'
+import { useChatCanvasStore, type CanvasPayloadKind } from '@/stores/chatCanvas'
+
+const { t } = useI18n()
+const canvas = useChatCanvasStore()
+
+const imageReady = ref(false)
+watch(() => canvas.content?.data, () => { imageReady.value = false })
+
+const title = computed(() => canvas.content?.title ?? '')
+
+/** 示例内容：出图未配置前，画布渲染与下载用公开资源即可验证（验收②）。 */
+const SAMPLES: Record<CanvasPayloadKind, { title: Record<string, string>; data: string }> = {
+  text: {
+    title: {},
+    data: '',
+  },
+  webpage: {
+    title: {},
+    data: 'https://example.com',
+  },
+  image: {
+    title: {},
+    data: 'https://www.w3.org/MarkUp/Test/xhtml-print/pngBear.png',
+  },
+}
+
+const SAMPLE_TEXT = `风帆营销方案草稿（画布示例）
+
+一、目标人群
+  · 新能源车主，30-45 岁，注重智能化配置
+二、主视觉方向
+  · 星空蓝渐变底 + 车灯轮廓光
+三、投放渠道
+  · 朋友圈信息流 / 汽车垂直媒体
+`
+
+function loadSample(kind: CanvasPayloadKind) {
+  if (kind === 'text') {
+    canvas.openWith({ kind: 'text', title: t('chat.canvas.sampleTextTitle'), data: SAMPLE_TEXT })
+    return
+  }
+  const sample = SAMPLES[kind]
+  canvas.openWith({
+    kind,
+    title: t(`chat.canvas.sample${kind === 'webpage' ? 'Webpage' : 'Image'}Title`),
+    data: sample.data,
+  })
+}
+
+function extFor(kind: CanvasPayloadKind): string {
+  if (kind === 'text') return 'txt'
+  if (kind === 'image') return 'png'
+  return 'url'
+}
+
+function safeFileName(title: string): string {
+  const base = (title || 'canvas').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 60)
+  return `${base || 'canvas'}.${extFor(canvas.content?.kind ?? 'text')}`
+}
+
+function saveBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  URL.revokeObjectURL(url)
+}
+
+async function download() {
+  const payload = canvas.content
+  if (!payload) return
+  const filename = safeFileName(payload.title)
+  try {
+    if (payload.kind === 'text') {
+      saveBlob(new Blob([payload.data], { type: 'text/plain;charset=utf-8' }), filename)
+      return
+    }
+    if (payload.kind === 'image') {
+      // 图片优先取真实字节（跨域失败时降级为新窗口打开，让用户手动保存）。
+      const resp = await fetch(payload.data, { mode: 'cors' })
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+      saveBlob(await resp.blob(), filename)
+      return
+    }
+    // 网页产物跨域无法抓取正文，存一个可回放的 .url 快捷方式。
+    saveBlob(
+      new Blob([`[InternetShortcut]\nURL=${payload.data}\n`], { type: 'text/plain' }),
+      filename,
+    )
+  } catch (error) {
+    MessagePlugin.warning(t('chat.canvas.downloadFallback'))
+    if (payload.kind !== 'text') {
+      window.open(payload.data, '_blank', 'noopener')
+    }
+  }
+}
+
+let resizing: { startX: number; startWidth: number } | null = null
+function startResize(e: MouseEvent) {
+  resizing = { startX: e.clientX, startWidth: canvas.width }
+  window.addEventListener('mousemove', onResize)
+  window.addEventListener('mouseup', stopResize)
+  document.body.style.cursor = 'col-resize'
+  document.body.style.userSelect = 'none'
+}
+function onResize(e: MouseEvent) {
+  if (!resizing) return
+  // 面板贴右侧，向左拖 = 变宽
+  canvas.setWidth(resizing.startWidth + (resizing.startX - e.clientX))
+}
+function stopResize() {
+  resizing = null
+  window.removeEventListener('mousemove', onResize)
+  window.removeEventListener('mouseup', stopResize)
+  document.body.style.cursor = ''
+  document.body.style.userSelect = ''
+}
+</script>
+
+<style lang="less" scoped>
+.chat-canvas-panel-clip {
+  position: fixed;
+  inset: 0 var(--assistant-dock-width, 0px) 0 0;
+  z-index: 1195;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.chat-canvas-panel {
+  pointer-events: auto;
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--td-bg-color-container);
+  border-left: 1px solid var(--td-component-stroke);
+  box-shadow: -8px 0 24px rgba(0, 0, 0, 0.06);
+}
+
+.canvas-resizer {
+  position: absolute;
+  left: -3px;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 2;
+  &:hover { background: var(--td-brand-color-light); }
+}
+
+.canvas-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--td-component-stroke);
+  flex-shrink: 0;
+}
+
+.canvas-header__icon { color: var(--td-text-color-secondary); display: inline-flex; }
+
+.canvas-header__title {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--td-text-color-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.canvas-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.canvas-text {
+  flex: 1;
+  margin: 0;
+  padding: 14px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 13px;
+  line-height: 1.7;
+  font-family: inherit;
+  color: var(--td-text-color-primary);
+}
+
+.canvas-webpage {
+  flex: 1;
+  width: 100%;
+  border: 0;
+  background: #fff;
+}
+
+.canvas-image-wrap {
+  flex: 1;
+  overflow: auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  background: var(--td-bg-color-secondarycontainer);
+  padding: 12px;
+}
+
+.canvas-image {
+  max-width: 100%;
+  height: auto;
+  border-radius: 4px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+
+.canvas-image-loading { margin: 24px auto; }
+
+.canvas-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  color: var(--td-text-color-placeholder);
+  text-align: center;
+
+  p { margin: 0; font-size: 13px; }
+
+  &__hint { font-size: 12px; }
+
+  &__samples {
+    display: flex;
+    gap: 8px;
+    margin-top: 12px;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+}
+
+.canvas-panel-enter-active .chat-canvas-panel,
+.canvas-panel-leave-active .chat-canvas-panel {
+  transition:
+    transform 0.24s cubic-bezier(0.22, 0.61, 0.36, 1),
+    opacity 0.24s cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+.canvas-panel-enter-from .chat-canvas-panel,
+.canvas-panel-leave-to .chat-canvas-panel {
+  transform: translateX(100%);
+  opacity: 0.6;
+}
+</style>

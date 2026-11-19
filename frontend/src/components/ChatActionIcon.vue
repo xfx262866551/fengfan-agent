@@ -44,11 +44,17 @@
     <template v-else-if="name === 'delete'">
       <path d="M3 6h18M9 6V3h6v3M5 6l1 14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1l1-14M10 10v7m4-7v7" />
     </template>
+    <!-- 任务79/A69⑤：画布入口图标（消息工具栏用）。 -->
+    <template v-else-if="name === 'view-column'">
+      <rect x="3" y="3" width="18" height="14" rx="2" />
+      <path d="M3 12h18" />
+      <path d="M12 12v9" />
+    </template>
   </svg>
 </template>
 
 <script setup lang="ts">
 defineProps<{
-  name: 'copy' | 'git-branch' | 'rollback' | 'bookmark-add' | 'folder' | 'info-circle' | 'play' | 'resume' | 'pause' | 'edit' | 'delete'
+  name: 'copy' | 'git-branch' | 'rollback' | 'bookmark-add' | 'folder' | 'info-circle' | 'play' | 'resume' | 'pause' | 'edit' | 'delete' | 'view-column'
 }>()
 </script>

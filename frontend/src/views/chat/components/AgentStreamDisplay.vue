@@ -547,6 +547,11 @@
                   :title="$t('agent.copy')" :aria-label="$t('agent.copy')">
                   <ChatActionIcon name="copy" />
                 </t-button>
+                <!-- 任务79/A69⑤：画布入口，画布关闭时即重开入口。 -->
+                <t-button size="small" variant="outline" shape="round" @click.stop="handleViewInCanvas(event)"
+                  :title="$t('chat.canvas.viewInCanvas')" :aria-label="$t('chat.canvas.viewInCanvas')">
+                  <ChatActionIcon name="view-column" />
+                </t-button>
                 <t-button v-if="!embeddedMode" size="small" variant="outline" shape="round" @click.stop="handleAddToKnowledge(event)"
                   :title="$t('agent.addToKnowledgeBase')">
                   <ChatActionIcon name="bookmark-add" />
@@ -837,6 +842,7 @@ import { MessagePlugin } from 'tdesign-vue-next';
 import { useUIStore } from '@/stores/ui';
 import { useSettingsStore } from '@/stores/settings';
 import { useAuthStore } from '@/stores/auth';
+import { useChatCanvasStore } from '@/stores/chatCanvas';
 import { useI18n } from 'vue-i18n';
 import i18n from '@/i18n';
 import { hydrateProtectedFileImages, sanitizeMarkdownHTML } from '@/utils/security';
@@ -906,6 +912,7 @@ const route = useRoute();
 const uiStore = useUIStore();
 const settingsStore = useSettingsStore();
 const authStore = useAuthStore();
+const canvas = useChatCanvasStore();
 const { t } = useI18n();
 
 ensureMermaidInitialized();
@@ -3506,6 +3513,18 @@ const handleCopyAnswer = async (answerEvent: any) => {
   }
 
   await copyWithToast(content, 'agentStream.copy.success', 'agentStream.copy.failed');
+};
+
+// 任务79/A69⑤：agent 回复推到右侧画布。画布关闭时此按钮即重开入口
+// （agent 流式消息的工具栏，与 botmsg 的普通问答消息共用同一画布 store）。
+const handleViewInCanvas = (answerEvent: any) => {
+  const content = getActualContent(answerEvent);
+  if (!content) {
+    MessagePlugin.warning(t('agentStream.copy.emptyContent'));
+    return;
+  }
+  const title = (props.userQuery || '').trim().slice(0, 40) || t('chat.canvas.defaultTitle');
+  canvas.openWith({ kind: 'text', title, data: content });
 };
 
 const handleAddToKnowledge = (answerEvent: any) => {

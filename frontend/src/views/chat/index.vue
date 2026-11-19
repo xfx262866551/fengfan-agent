@@ -3,26 +3,46 @@
         'is-embedded': embeddedMode,
         'has-references-panel': referencesDrawerVisible,
         'has-sandbox-panel': sandboxPanel.visible.value,
+        'has-canvas-panel': !embeddedMode && canvas.visible,
     }" :style="{
         '--sandbox-panel-width': `${sandboxPanel.width.value}px`,
+        '--canvas-panel-width': `${canvas.width}px`,
         '--references-panel-width': `${referencesPanelWidth}px`,
     }">
         <div v-if="!embeddedMode" class="chat-topbar">
             <ChatHeader :session="currentSession" />
-            <div v-if="!sandboxPanel.visible.value" class="sandbox-header-toggle">
-                <t-tooltip placement="bottom">
-                    <template #content>{{ t('chatHeader.toggleSandboxPanel') }}</template>
-                    <button type="button" class="sandbox-header-toggle__btn"
-                        :aria-label="t('chatHeader.toggleSandboxPanel')" @click="sandboxPanel.open()">
-                        <svg viewBox="0 0 20 20" width="16" height="16" fill="none" xmlns="http://www.w3.org/2000/svg"
-                            aria-hidden="true">
-                            <rect x="1.5" y="1.5" width="17" height="17" rx="3" stroke="currentColor" stroke-width="1.2" />
-                            <line x1="12.5" y1="1.5" x2="12.5" y2="18.5" stroke="currentColor" stroke-width="1.2" />
-                            <line x1="16" y1="7.5" x2="16" y2="12.5" stroke="currentColor" stroke-width="1.2"
-                                stroke-linecap="round" />
-                        </svg>
-                    </button>
-                </t-tooltip>
+            <!-- 任务79/A69①②⑤：画布开关（关闭时显示）。打开画布同时收起
+                 沙箱面板——两者都贴右侧，避免互相遮挡。 -->
+            <div class="chat-header-toggles">
+                <div v-if="!canvas.visible" class="sandbox-header-toggle">
+                    <t-tooltip placement="bottom">
+                        <template #content>{{ t('chat.canvas.toggle') }}</template>
+                        <button type="button" class="sandbox-header-toggle__btn"
+                            :aria-label="t('chat.canvas.toggle')" @click="openCanvas()">
+                            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" xmlns="http://www.w3.org/2000/svg"
+                                aria-hidden="true">
+                                <rect x="1.5" y="1.5" width="17" height="17" rx="3" stroke="currentColor" stroke-width="1.2" />
+                                <rect x="3.5" y="3.5" width="13" height="9" rx="1.5" stroke="currentColor" stroke-width="1.1" />
+                                <line x1="6" y1="16" x2="14" y2="16" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" />
+                            </svg>
+                        </button>
+                    </t-tooltip>
+                </div>
+                <div v-if="!sandboxPanel.visible.value" class="sandbox-header-toggle">
+                    <t-tooltip placement="bottom">
+                        <template #content>{{ t('chatHeader.toggleSandboxPanel') }}</template>
+                        <button type="button" class="sandbox-header-toggle__btn"
+                            :aria-label="t('chatHeader.toggleSandboxPanel')" @click="sandboxPanel.open()">
+                            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" xmlns="http://www.w3.org/2000/svg"
+                                aria-hidden="true">
+                                <rect x="1.5" y="1.5" width="17" height="17" rx="3" stroke="currentColor" stroke-width="1.2" />
+                                <line x1="12.5" y1="1.5" x2="12.5" y2="18.5" stroke="currentColor" stroke-width="1.2" />
+                                <line x1="16" y1="7.5" x2="16" y2="12.5" stroke="currentColor" stroke-width="1.2"
+                                    stroke-linecap="round" />
+                            </svg>
+                        </button>
+                    </t-tooltip>
+                </div>
             </div>
         </div>
         <ChildAgentTabBar v-if="!inheritedChildTabs && childTabs.tabs.value.length" :tabs="childTabs.tabs.value"
@@ -225,6 +245,7 @@
         :shift-width="referencesPanelWidth"
         :artifacts="sessionArtifacts" :artifacts-collecting="sessionArtifactsCollecting"
         @artifact-deleted="handleArtifactDeleted" />
+    <CanvasPanel v-if="!embeddedMode" />
     <t-dialog v-model:visible="workOutputVisible" :header="viewingWorkTitle" :footer="false" width="720px">
         <BackgroundWorkResults v-if="workOutputVisible && viewingWorkId && session_id" :session-id="String(session_id)"
             :work-id="viewingWorkId" />
@@ -294,6 +315,8 @@ import { useAssistantPageContext } from '@/composables/useAssistantPageContext';
 import { respondToPageAction } from '@/utils/pageActionResponder';
 import { provideChatSandboxPanel } from '@/composables/useChatSandboxPanel';
 import SandboxSidePanel from '@/components/chat/SandboxSidePanel.vue';
+import CanvasPanel from '@/components/chat/CanvasPanel.vue';
+import { useChatCanvasStore } from '@/stores/chatCanvas';
 import BrowserTaskPreview from './components/BrowserTaskPreview.vue';
 import PendingPromptDock from './components/PendingPromptDock.vue';
 import BackgroundWorkChip from './components/BackgroundWorkChip.vue';
@@ -310,6 +333,13 @@ const referencesDrawer = provideChatReferencesDrawer();
 provideChatAttachmentPreviewDrawer();
 const sandboxPanel = provideChatSandboxPanel();
 const { visible: referencesDrawerVisible, panelWidth: referencesPanelWidth } = referencesDrawer;
+const canvas = useChatCanvasStore();
+
+// 任务79/A69⑤：打开画布时收起沙箱面板——两者都贴右侧，避免互相遮挡。
+function openCanvas() {
+    sandboxPanel.close();
+    canvas.open();
+}
 
 const props = defineProps({
     session_id: { type: String, default: '' },
@@ -2082,6 +2112,15 @@ onBeforeRouteUpdate((to, from, next) => {
         }
     }
 
+    // 任务79/A69①：画布面板让位。与沙箱面板互斥打开（openCanvas 收起沙箱），
+    // 不会同时出现，所以挤压宽度不需要叠加。
+    &.has-canvas-panel:not(.is-embedded) {
+        @media (min-width: 960px) {
+            padding-right: var(--canvas-panel-width, 460px);
+            box-sizing: border-box;
+        }
+    }
+
     &.has-sandbox-panel.has-references-panel:not(.is-embedded) {
         @media (min-width: 1400px) {
             padding-right: calc(var(--references-panel-width, 420px) + var(--sandbox-panel-width, 420px));
@@ -2145,11 +2184,18 @@ onBeforeRouteUpdate((to, from, next) => {
     background: var(--td-bg-color-container);
 }
 
+.chat-header-toggles {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+    margin-left: auto;
+}
+
 .sandbox-header-toggle {
     display: inline-flex;
     align-items: center;
     flex-shrink: 0;
-    margin-left: auto;
 }
 
 .sandbox-header-toggle__btn {
