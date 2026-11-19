@@ -5272,6 +5272,16 @@ export default {
       sampleTextTitle: '行銷方案草稿',
       sampleWebpageTitle: '範例網頁',
       sampleImageTitle: '範例圖片',
+      versions: {
+        label: '版本歷史',
+        cleared: '內容已清理',
+        backToLatest: '回到最新',
+      },
+      kind: {
+        text: '文字',
+        webpage: '網頁',
+        image: '圖片',
+      },
     },
     memoryUsedCount: '本次使用了 {count} 條記憶',
     memoryForget: '刪除這條記憶',

@@ -4663,6 +4663,16 @@ export default {
       sampleTextTitle: 'マーケティング草案',
       sampleWebpageTitle: 'サンプルWebページ',
       sampleImageTitle: 'サンプル画像',
+      versions: {
+        label: 'バージョン履歴',
+        cleared: '内容は削除済み',
+        backToLatest: '最新に戻る',
+      },
+      kind: {
+        text: 'テキスト',
+        webpage: 'Webページ',
+        image: '画像',
+      },
     },
     memoryUsedCount: '{count}件のメモリを使用',
     memoryForget: 'このメモリを削除',

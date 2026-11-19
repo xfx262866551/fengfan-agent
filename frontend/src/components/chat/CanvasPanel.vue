@@ -29,6 +29,31 @@
             </t-button>
         </header>
 
+        <!-- 任务80/A69③④⑥：版本历史栏。最新在右；cleared 版本只留元数据，
+             显示「内容已清理」且不可切换。 -->
+        <div v-if="canvas.hasVersions" class="canvas-versions" role="tablist"
+            :aria-label="t('chat.canvas.versions.label')">
+            <button v-for="(v, idx) in canvas.versions" :key="v.id" type="button" role="tab"
+                class="canvas-version"
+                :class="{
+                    'is-active': canvas.currentVersionId === v.id,
+                    'is-cleared': v.contentCleared,
+                }"
+                :aria-selected="canvas.currentVersionId === v.id"
+                :disabled="v.contentCleared"
+                :title="versionTitle(v, idx)"
+                @click="canvas.switchVersion(v.id)">
+                <span class="canvas-version__no">#{{ idx + 1 }}</span>
+                <span class="canvas-version__kind">{{ kindLabel(v.kind) }}</span>
+                <span class="canvas-version__time">{{ versionTime(v.createdAt) }}</span>
+                <span v-if="v.contentCleared" class="canvas-version__cleared">{{ t('chat.canvas.versions.cleared') }}</span>
+            </button>
+            <button v-if="!isLatestActive" type="button" class="canvas-version canvas-version--latest"
+                @click="canvas.switchToLatest()">
+                {{ t('chat.canvas.versions.backToLatest') }}
+            </button>
+        </div>
+
         <div class="canvas-body">
           <template v-if="canvas.content">
             <pre v-if="canvas.content.kind === 'text'" class="canvas-text">{{ canvas.content.data }}</pre>
@@ -76,6 +101,29 @@ const imageReady = ref(false)
 watch(() => canvas.content?.data, () => { imageReady.value = false })
 
 const title = computed(() => canvas.content?.title ?? '')
+
+/** 版本回看中 = 当前激活版本不是最新一个。 */
+const isLatestActive = computed(() => {
+  const active = canvas.versions.filter((v) => !v.contentCleared)
+  const latest = active[active.length - 1]
+  return !latest || canvas.currentVersionId === null || canvas.currentVersionId === latest.id
+})
+
+function kindLabel(kind: CanvasPayloadKind): string {
+  return t(`chat.canvas.kind.${kind}`)
+}
+
+function versionTime(ts: number): string {
+  const d = new Date(ts)
+  if (Number.isNaN(d.getTime())) return ''
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+}
+
+function versionTitle(v: { title: string; contentCleared: boolean }, idx: number): string {
+  if (v.contentCleared) return `#${idx + 1} · ${t('chat.canvas.versions.cleared')}`
+  return `#${idx + 1} · ${v.title}`
+}
 
 /** 示例内容：出图未配置前，画布渲染与下载用公开资源即可验证（验收②）。 */
 const SAMPLES: Record<CanvasPayloadKind, { title: Record<string, string>; data: string }> = {
@@ -230,6 +278,50 @@ function stopResize() {
   border-bottom: 1px solid var(--td-component-stroke);
   flex-shrink: 0;
 }
+
+.canvas-versions {
+  display: flex;
+  gap: 6px;
+  padding: 8px 12px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--td-component-stroke);
+  flex-shrink: 0;
+  scrollbar-width: thin;
+}
+
+.canvas-version {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border: 1px solid var(--td-component-stroke);
+  border-radius: 12px;
+  background: var(--td-bg-color-secondarycontainer);
+  font-size: 12px;
+  color: var(--td-text-color-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+
+  &:hover:not(:disabled) { color: var(--td-text-color-primary); }
+  &.is-active {
+    border-color: var(--td-brand-color);
+    color: var(--td-brand-color);
+    background: var(--td-brand-color-light);
+  }
+  &.is-cleared {
+    cursor: not-allowed;
+    opacity: 0.55;
+  }
+  &--latest {
+    border-style: dashed;
+  }
+}
+
+.canvas-version__no { font-weight: 600; }
+.canvas-version__kind { color: var(--td-text-color-primary); }
+.canvas-version__time { color: var(--td-text-color-placeholder); font-variant-numeric: tabular-nums; }
+.canvas-version__cleared { color: var(--td-text-color-placeholder); font-style: italic; }
 
 .canvas-header__icon { color: var(--td-text-color-secondary); display: inline-flex; }
 

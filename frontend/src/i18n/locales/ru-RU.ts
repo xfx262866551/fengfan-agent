@@ -5270,6 +5270,16 @@ export default {
       sampleTextTitle: 'Черновик маркетинга',
       sampleWebpageTitle: 'Образец веб-страницы',
       sampleImageTitle: 'Образец изображения',
+      versions: {
+        label: 'История версий',
+        cleared: 'Содержимое удалено',
+        backToLatest: 'К последней',
+      },
+      kind: {
+        text: 'Текст',
+        webpage: 'Веб-страница',
+        image: 'Изображение',
+      },
     },
     memoryUsedCount: 'Использовано записей памяти: {count}',
     memoryForget: 'Удалить эту запись',

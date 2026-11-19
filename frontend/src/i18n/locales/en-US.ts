@@ -4663,6 +4663,16 @@ export default {
       sampleTextTitle: 'Marketing draft',
       sampleWebpageTitle: 'Sample webpage',
       sampleImageTitle: 'Sample image',
+      versions: {
+        label: 'Version history',
+        cleared: 'Content cleared',
+        backToLatest: 'Back to latest',
+      },
+      kind: {
+        text: 'Text',
+        webpage: 'Webpage',
+        image: 'Image',
+      },
     },
     memoryUsedCount: 'Used {count} memories',
     memoryForget: 'Delete this memory',

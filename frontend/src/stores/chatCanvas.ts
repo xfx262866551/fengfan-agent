@@ -22,6 +22,23 @@ export type CanvasPayload = {
   createdAt: number
 }
 
+/**
+ * 画布版本（任务80/A69③④⑥）。每次推送新内容追加一个版本。
+ * 超过 maxVersions 时**清理最旧版本的内容**（data 置空），元数据永久保留——
+ * 用户问「我之前那个版本呢」时能给出明确回答，而不是凭空消失。
+ */
+export type CanvasVersion = {
+  id: string
+  kind: CanvasPayloadKind
+  title: string
+  /** 清理后为空串；contentCleared=true 表示内容已被回收，只剩元数据。 */
+  data: string
+  createdAt: number
+  contentCleared: boolean
+}
+
+export const CANVAS_MAX_VERSIONS = 10
+
 export const CANVAS_PANEL_MIN_WIDTH = 360
 export const CANVAS_PANEL_MAX_WIDTH = 1200
 export const CANVAS_PANEL_DEFAULT_WIDTH = 460
@@ -56,8 +73,15 @@ export const useChatCanvasStore = defineStore('chatCanvas', () => {
   const content = ref<CanvasPayload | null>(null)
   /** 面板收到新内容时自增，消息入口用它判断「这条消息的产物已在画布」。 */
   const contentNonce = ref(0)
+  /** 版本历史（任务80）：最新在末尾。超过 CANVAS_MAX_VERSIONS 清最旧内容。 */
+  const versions = ref<CanvasVersion[]>([])
+  /** 当前展示的版本 id；null = 最新内容（未在回看历史）。 */
+  const currentVersionId = ref<string | null>(null)
+  let versionSeq = 0
 
   const kindLabelReady = computed(() => content.value != null)
+  /** 供 UI 判定是否显示版本栏。 */
+  const hasVersions = computed(() => versions.value.length > 0)
 
   function setVisible(next: boolean) {
     visible.value = next
@@ -83,7 +107,7 @@ export const useChatCanvasStore = defineStore('chatCanvas', () => {
 
   /**
    * 把一段产物推到画布并打开面板。
-   * 相同内容（kind+data 都一致）重复推送不重复计数。
+   * 相同内容（kind+data 都一致）重复推送不重复计数、不产生新版本。
    */
   function openWith(payload: Omit<CanvasPayload, 'createdAt'>) {
     const same =
@@ -94,8 +118,54 @@ export const useChatCanvasStore = defineStore('chatCanvas', () => {
     if (!same) {
       content.value = { ...payload, createdAt: Date.now() }
       contentNonce.value++
+      pushVersion(payload)
     }
     open()
+  }
+
+  /**
+   * 任务80/A69③④⑥：追加版本并在超限时回收最旧版本的内容。
+   * 回收只清 data（blob），元数据（id/kind/title/时间）永久保留——
+   * 「这里有第 11 个版本，内容已清理」必须可解释，不能凭空消失。
+   */
+  function pushVersion(payload: Omit<CanvasPayload, 'createdAt'>) {
+    versionSeq += 1
+    versions.value.push({
+      id: `v${versionSeq}`,
+      kind: payload.kind,
+      title: payload.title,
+      data: payload.data,
+      createdAt: Date.now(),
+      contentCleared: false,
+    })
+    currentVersionId.value = `v${versionSeq}`
+    let active = versions.value.filter((v) => !v.contentCleared).length
+    for (const v of versions.value) {
+      if (active <= CANVAS_MAX_VERSIONS) break
+      if (v.contentCleared) continue
+      v.data = ''
+      v.contentCleared = true
+      active -= 1
+    }
+  }
+
+  /**
+   * 切换到历史版本：画布立即展示该版本内容（验收④ 不刷新即更新）。
+   * 切换本身不产生新版本——回看不是改写。已清理内容的版本不可切换。
+   */
+  function switchVersion(id: string) {
+    const v = versions.value.find((item) => item.id === id)
+    if (!v || v.contentCleared) return
+    content.value = { kind: v.kind, title: v.title, data: v.data, createdAt: v.createdAt }
+    currentVersionId.value = id
+    contentNonce.value++
+  }
+
+  /** 回到最新版本（退出历史回看）。 */
+  function switchToLatest() {
+    const active = versions.value.filter((v) => !v.contentCleared)
+    const latest = active[active.length - 1]
+    if (latest) switchVersion(latest.id)
   }
 
   function clear() {
@@ -108,11 +178,16 @@ export const useChatCanvasStore = defineStore('chatCanvas', () => {
     content,
     contentNonce,
     kindLabelReady,
+    versions,
+    currentVersionId,
+    hasVersions,
     open,
     close,
     toggle,
     setWidth,
     openWith,
+    switchVersion,
+    switchToLatest,
     clear,
   }
 })

@@ -5270,6 +5270,16 @@ export default {
       sampleTextTitle: '마케팅 초안',
       sampleWebpageTitle: '샘플 웹페이지',
       sampleImageTitle: '샘플 이미지',
+      versions: {
+        label: '버전 기록',
+        cleared: '내용 정리됨',
+        backToLatest: '최신으로',
+      },
+      kind: {
+        text: '텍스트',
+        webpage: '웹페이지',
+        image: '이미지',
+      },
     },
     memoryUsedCount: '기억 {count}개를 참고했습니다',
     memoryForget: '이 기억 삭제',

@@ -5272,6 +5272,16 @@ export default {
       sampleTextTitle: '营销方案草稿',
       sampleWebpageTitle: '示例网页',
       sampleImageTitle: '示例图片',
+      versions: {
+        label: '版本历史',
+        cleared: '内容已清理',
+        backToLatest: '回到最新',
+      },
+      kind: {
+        text: '文本',
+        webpage: '网页',
+        image: '图片',
+      },
     },
     memoryUsedCount: '本次使用了 {count} 条记忆',
     memoryForget: '删除这条记忆',
