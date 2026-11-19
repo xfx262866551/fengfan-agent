@@ -68,8 +68,8 @@ func TestKnowledgeBaseUpdateSettingsAccess(t *testing.T) {
 					r.Handle(method, "/:id", middleware.RequireKBAccess(
 						middleware.KBIDFromParam("id"), types.OrgRoleEditor, svc, shares, nil,
 						&config.Config{Tenant: &config.TenantConfig{EnableRBAC: &enabled}},
-					nil,
-				), handle)
+						nil,
+					), handle)
 					body := map[string]any{"name": "renamed"}
 					if method == http.MethodPut && setting.field != "name" && setting.field != "vlm_config" {
 						body["config"] = map[string]any{setting.field: setting.value}

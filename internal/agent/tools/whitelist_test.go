@@ -52,8 +52,8 @@ func TestRestrictToSensitiveFiltered_KeepsNonSensitive(t *testing.T) {
 
 func TestRiskCategoryOf(t *testing.T) {
 	cases := map[string]string{
-		ToolShellExec:       "command_exec",
-		ToolShellExecAsync:  "command_exec",
+		ToolShellExec:        "command_exec",
+		ToolShellExecAsync:   "command_exec",
 		ToolWriteSandboxFile: "file_write",
 		ToolEditSandboxFile:  "file_write",
 		ToolQueryExternalDB:  "external_db",

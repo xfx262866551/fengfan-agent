@@ -107,7 +107,7 @@ func (v *DocumentWorkflowVersion) BeforeCreate(*gorm.DB) error {
 // DocumentWorkflowDetail is one workflow with its version history, newest
 // first. Content is included: a reviewer needs to read it.
 type DocumentWorkflowDetail struct {
-	Workflow *DocumentWorkflow         `json:"workflow"`
+	Workflow *DocumentWorkflow          `json:"workflow"`
 	Versions []*DocumentWorkflowVersion `json:"versions"`
 }
 

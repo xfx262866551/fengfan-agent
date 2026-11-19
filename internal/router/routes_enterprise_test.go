@@ -333,11 +333,11 @@ func TestDepartmentUsageReport(t *testing.T) {
 	var resp struct {
 		Success bool `json:"success"`
 		Report  struct {
-			Period        string `json:"period"`
-			InputTokens   int64  `json:"input_tokens"`
-			OutputTokens  int64  `json:"output_tokens"`
-			WebSearches   int64  `json:"web_search_requests"`
-			Departments   []struct {
+			Period       string `json:"period"`
+			InputTokens  int64  `json:"input_tokens"`
+			OutputTokens int64  `json:"output_tokens"`
+			WebSearches  int64  `json:"web_search_requests"`
+			Departments  []struct {
 				TenantID          uint64 `json:"tenant_id"`
 				DepartmentName    string `json:"department_name"`
 				IsRoot            bool   `json:"is_root"`
@@ -409,6 +409,7 @@ func TestEphemeralFileUploadAndList(t *testing.T) {
 	assert.Contains(t, w2.Body.String(), `"file_name":"合同要点.txt"`)
 	assert.NotContains(t, w2.Body.String(), "付款周期")
 }
+
 type statsResponse struct {
 	Success           bool             `json:"success"`
 	Period            string           `json:"period"`

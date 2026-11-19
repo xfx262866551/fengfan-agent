@@ -25,8 +25,8 @@ func (f *fakeSSOExchanger) ExchangeUser(ctx context.Context, authCode string) (*
 }
 
 type fakeUserGateway struct {
-	byID     map[string]*types.User
-	provisioned int
+	byID         map[string]*types.User
+	provisioned  int
 	tokensIssued int
 }
 

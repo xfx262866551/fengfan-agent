@@ -205,7 +205,7 @@ func (s *dingTalkDirectorySync) upsertDeptTenant(
 		return nil, err
 	}
 	node = types.ExternalOrgNode{
-		ID: uuid.NewString(),
+		ID:     uuid.NewString(),
 		Source: DirectorySourceDingtalk, ExternalDeptID: d.DeptID,
 		ParentExternalDeptID: d.ParentID, Name: d.Name,
 		TenantID: tenant.ID, IsRoot: d.ParentID == "",
@@ -279,7 +279,7 @@ func (s *dingTalkDirectorySync) upsertIdentity(tx *gorm.DB, userID string, u Dir
 		return err
 	}
 	identity = types.ExternalIdentity{
-		ID: uuid.NewString(),
+		ID:     uuid.NewString(),
 		UserID: userID, Source: DirectorySourceDingtalk,
 		ExternalUserID: u.ExternalUserID, ExternalUnionID: u.UnionID,
 		OrgNodeExternalID: primaryDept(u), SyncedAt: now,

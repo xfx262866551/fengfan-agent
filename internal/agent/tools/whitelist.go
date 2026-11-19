@@ -19,8 +19,8 @@ import "sort"
 // SensitiveToolNames 返回敏感写域工具名（白名单与二次确认共用）。
 func SensitiveToolNames() []string {
 	return []string{
-		ToolShellExec,       // 命令执行
-		ToolShellExecAsync,  // 命令执行（等价工具）
+		ToolShellExec,        // 命令执行
+		ToolShellExecAsync,   // 命令执行（等价工具）
 		ToolWriteSandboxFile, // 沙箱文件写入
 		ToolEditSandboxFile,  // 沙箱文件修改
 		ToolQueryExternalDB,  // 外部库查询（访问客户生产库）

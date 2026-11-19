@@ -3,8 +3,8 @@ package handler
 import (
 	"strconv"
 
-	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/application/service"
+	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/gin-gonic/gin"
 )
@@ -94,9 +94,9 @@ func (h *ExternalIdentityHandler) List(c *gin.Context) {
 	for _, row := range rows {
 		items = append(items, gin.H{
 			"id": row.ID, "source": row.Source,
-			"external_user_id": row.ExternalUserID,
-			"external_union_id": row.ExternalUnionID,
-			"user_id":           row.UserID,
+			"external_user_id":     row.ExternalUserID,
+			"external_union_id":    row.ExternalUnionID,
+			"user_id":              row.UserID,
 			"org_node_external_id": row.OrgNodeExternalID,
 			"updated_at":           row.UpdatedAt,
 		})

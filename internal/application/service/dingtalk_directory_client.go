@@ -217,11 +217,11 @@ func (c *DingTalkDirectoryClient) FetchUsers(ctx context.Context) ([]DirectoryUs
 					HasMore    bool  `json:"has_more"`
 					NextCursor int64 `json:"next_cursor"`
 					List       []struct {
-						UserID   string `json:"userid"`
-						UnionID  string `json:"unionid"`
-						Name     string `json:"name"`
-						DeptIDs  []int64 `json:"dept_id_list"`
-						Leaders  []struct {
+						UserID  string  `json:"userid"`
+						UnionID string  `json:"unionid"`
+						Name    string  `json:"name"`
+						DeptIDs []int64 `json:"dept_id_list"`
+						Leaders []struct {
 							DeptID int64 `json:"dept_id"`
 							Leader bool  `json:"leader"`
 						} `json:"leader_in_dept"`

@@ -32,10 +32,10 @@ const (
 	ToolDatabaseQuery       = "database_query"
 	// ToolQueryExternalDB 查询客户 OA 外部库（阶段3；只读）。
 	ToolQueryExternalDB = "query_external_db"
-	ToolDataAnalysis        = "data_analysis"
-	ToolDataSchema          = "data_schema"
-	ToolWebSearch           = "web_search"
-	ToolWebFetch            = "web_fetch"
+	ToolDataAnalysis    = "data_analysis"
+	ToolDataSchema      = "data_schema"
+	ToolWebSearch       = "web_search"
+	ToolWebFetch        = "web_fetch"
 	// Unified reading: workspace access follows sandbox file capability;
 	// skill resources follow SkillsEnabled and do not require a sandbox.
 	// attachment:// is added whenever the session has stored attachments,

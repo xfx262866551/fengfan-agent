@@ -1784,9 +1784,9 @@ func (s *agentService) applyToolWhitelist(
 		mode, config.AllowedTools != nil, len(wouldBlock), wouldBlock, sessionID)
 	if s.audit != nil {
 		details, err := json.Marshal(map[string]interface{}{
-			"mode":            mode,
-			"session_id":      sessionID,
-			"would_block":     wouldBlock,
+			"mode":             mode,
+			"session_id":       sessionID,
+			"would_block":      wouldBlock,
 			"explicit_allowed": config.AllowedTools != nil,
 		})
 		if err == nil {

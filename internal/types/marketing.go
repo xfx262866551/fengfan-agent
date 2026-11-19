@@ -69,7 +69,7 @@ type MarketingPromptResult struct {
 	// Rationale 是一句话说明改了什么，便于运营判断。
 	Rationale string `json:"rationale"`
 	// BrandApplied 表示本次是否使用了品牌规范。
-	BrandApplied bool `json:"brand_applied"`
+	BrandApplied bool   `json:"brand_applied"`
 	ModelID      string `json:"model_id"`
 }
 

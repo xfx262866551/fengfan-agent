@@ -148,7 +148,7 @@ func TestBrandGuidelinesCapsAtBudget(t *testing.T) {
 
 func TestBrandGuidelinesRejectsEmptyOrUnavailableSearch(t *testing.T) {
 	cases := []struct {
-		name    string
+		name     string
 		searcher MarketingBrandSearcher
 	}{
 		{"nil searcher", nil},
@@ -179,4 +179,3 @@ func TestEnhancePromptSurfacesBrandSearchFailureFirst(t *testing.T) {
 		t.Fatalf("error should name the brand search: %v", err)
 	}
 }
-

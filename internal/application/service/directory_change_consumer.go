@@ -11,8 +11,8 @@ import (
 // 目录同步事件动作（审计 action；沿用上游 audit_logs 的 action varchar 语义，
 // 新增枚举值写这里——新增优于修改，不改上游 action 常量表）。
 const (
-	AuditActionDirectoryMemberAdded      AuditActionAlias = "dingtalk_member_added"
-	AuditActionDirectoryMemberRemoved    AuditActionAlias = "dingtalk_member_removed"
+	AuditActionDirectoryMemberAdded       AuditActionAlias = "dingtalk_member_added"
+	AuditActionDirectoryMemberRemoved     AuditActionAlias = "dingtalk_member_removed"
 	AuditActionDirectoryTenantDeactivated AuditActionAlias = "dingtalk_tenant_deactivated"
 )
 

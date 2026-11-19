@@ -42,12 +42,12 @@ func (EnterpriseKBColumns) TableName() string { return "knowledge_bases" }
 
 // NoAnswerRecord 登记「查不到就说查不到」的问答（A8 反馈闭环数据源）。
 type NoAnswerRecord struct {
-	ID        string    `json:"id"         gorm:"type:varchar(36);primaryKey"`
-	TenantID  uint64    `json:"tenant_id"  gorm:"index:idx_no_answer_tenant_time,priority:1;not null"`
-	UserID    string    `json:"user_id"    gorm:"type:varchar(36);index;not null"`
-	Question  string    `json:"question"   gorm:"type:text;not null"`
-	SessionID string    `json:"session_id" gorm:"type:varchar(64);default:''"`
-	Channel   string    `json:"channel"    gorm:"type:varchar(32);default:'web'"`
+	ID        string `json:"id"         gorm:"type:varchar(36);primaryKey"`
+	TenantID  uint64 `json:"tenant_id"  gorm:"index:idx_no_answer_tenant_time,priority:1;not null"`
+	UserID    string `json:"user_id"    gorm:"type:varchar(36);index;not null"`
+	Question  string `json:"question"   gorm:"type:text;not null"`
+	SessionID string `json:"session_id" gorm:"type:varchar(64);default:''"`
+	Channel   string `json:"channel"    gorm:"type:varchar(32);default:'web'"`
 	// Reason：no_results（检索空）/ low_confidence（依据不足）/ gated（全部命中库被分层门拦截）
 	Reason    string    `json:"reason"     gorm:"type:varchar(32);not null;default:'no_results'"`
 	CreatedAt time.Time `json:"created_at" gorm:"index:idx_no_answer_tenant_time,priority:2"`
@@ -66,17 +66,17 @@ const (
 // EphemeralSessionFile 是会话级临时文件：上传→解析→文本进会话上下文，
 // 不入知识库索引、不进向量库（A20：临时文件问答）。TTL 到期由 sweep 清理。
 type EphemeralSessionFile struct {
-	ID             string    `json:"id"         gorm:"type:varchar(36);primaryKey"`
-	TenantID       uint64    `json:"tenant_id"  gorm:"not null"`
-	UserID         string    `json:"user_id"    gorm:"type:varchar(36);not null"`
-	SessionID      string    `json:"session_id" gorm:"type:varchar(64);index;not null"`
-	FileName       string    `json:"file_name"  gorm:"type:varchar(512);not null;default:''"`
-	ContentText    string    `json:"content_text" gorm:"type:text;not null;default:''"`
-	FileSizeBytes  int64     `json:"file_size_bytes" gorm:"not null;default:0"`
+	ID            string `json:"id"         gorm:"type:varchar(36);primaryKey"`
+	TenantID      uint64 `json:"tenant_id"  gorm:"not null"`
+	UserID        string `json:"user_id"    gorm:"type:varchar(36);not null"`
+	SessionID     string `json:"session_id" gorm:"type:varchar(64);index;not null"`
+	FileName      string `json:"file_name"  gorm:"type:varchar(512);not null;default:''"`
+	ContentText   string `json:"content_text" gorm:"type:text;not null;default:''"`
+	FileSizeBytes int64  `json:"file_size_bytes" gorm:"not null;default:0"`
 	// ParseStatus：pending / parsed / failed
-	ParseStatus    string    `json:"parse_status" gorm:"type:varchar(32);not null;default:'pending'"`
-	ExpiresAt      time.Time `json:"expires_at" gorm:"index;not null"`
-	CreatedAt      time.Time `json:"created_at"`
+	ParseStatus string    `json:"parse_status" gorm:"type:varchar(32);not null;default:'pending'"`
+	ExpiresAt   time.Time `json:"expires_at" gorm:"index;not null"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 // TableName pins the ephemeral file table.
@@ -155,18 +155,18 @@ func (s KBAccessRequestStatus) IsValid() bool {
 // cannot retrieve content until an admin approves; grants can expire.
 // D1 修订三：请求键 = 申请人 + 申请人租户 + 目标库；审批队列归属库主租户。
 type KBAccessRequest struct {
-	ID                string    `json:"id"         gorm:"type:varchar(36);primaryKey"`
-	KnowledgeBaseID   string    `json:"knowledge_base_id"  gorm:"type:varchar(36);index;not null"`
-	RequesterUserID   string    `json:"requester_user_id"  gorm:"type:varchar(36);index;not null"`
-	RequesterTenantID uint64    `json:"requester_tenant_id" gorm:"not null"`
-	OwnerTenantID     uint64    `json:"owner_tenant_id"    gorm:"not null;index:idx_kb_access_requests_owner_tenant,priority:1"`
-	Permission       string    `json:"permission"         gorm:"type:varchar(32);not null;default:'viewer'"`
-	Status           string    `json:"status"             gorm:"type:varchar(32);not null;default:'pending'"`
-	Reason           string    `json:"reason"             gorm:"type:text"`
-	ReviewedBy       string    `json:"reviewed_by"        gorm:"type:varchar(36)"`
-	ReviewedAt       *time.Time `json:"reviewed_at"`
-	ReviewMessage    string    `json:"review_message"     gorm:"type:text"`
-	ExpiresAt        *time.Time `json:"expires_at"`
+	ID                string     `json:"id"         gorm:"type:varchar(36);primaryKey"`
+	KnowledgeBaseID   string     `json:"knowledge_base_id"  gorm:"type:varchar(36);index;not null"`
+	RequesterUserID   string     `json:"requester_user_id"  gorm:"type:varchar(36);index;not null"`
+	RequesterTenantID uint64     `json:"requester_tenant_id" gorm:"not null"`
+	OwnerTenantID     uint64     `json:"owner_tenant_id"    gorm:"not null;index:idx_kb_access_requests_owner_tenant,priority:1"`
+	Permission        string     `json:"permission"         gorm:"type:varchar(32);not null;default:'viewer'"`
+	Status            string     `json:"status"             gorm:"type:varchar(32);not null;default:'pending'"`
+	Reason            string     `json:"reason"             gorm:"type:text"`
+	ReviewedBy        string     `json:"reviewed_by"        gorm:"type:varchar(36)"`
+	ReviewedAt        *time.Time `json:"reviewed_at"`
+	ReviewMessage     string     `json:"review_message"     gorm:"type:text"`
+	ExpiresAt         *time.Time `json:"expires_at"`
 	// 提醒状态（000138 kb_access_reminders / 000137 企业迁移）：24h 未处理提醒
 	// 与 72h 升级提醒各发一次，由 sweep job 写时间戳防重复；NULL = 未发。
 	// 显式列名：GORM 默认蛇形会把 24h 折成 "24h"（remind24h_sent_at），与迁移
@@ -184,15 +184,15 @@ func (KBAccessRequest) TableName() string { return "kb_access_requests" }
 // is the primary source of truth (PRD 7.2-16); feishu/wecom rows are mappings
 // onto the same user.
 type ExternalIdentity struct {
-	ID                string     `json:"id"         gorm:"type:varchar(36);primaryKey"`
-	UserID            string     `json:"user_id"    gorm:"type:varchar(36);index;not null"`
-	Source            string     `json:"source"     gorm:"type:varchar(32);not null"` // dingtalk / feishu / wecom
-	ExternalUserID    string     `json:"external_user_id"   gorm:"type:varchar(128);not null"`
-	ExternalUnionID   string     `json:"external_union_id"  gorm:"type:varchar(128)"`
-	OrgNodeExternalID string     `json:"org_node_external_id" gorm:"type:varchar(128);index"`
-	SyncedAt          *time.Time `json:"synced_at"`
-	CreatedAt         time.Time  `json:"created_at"`
-	UpdatedAt         time.Time  `json:"updated_at"`
+	ID                string         `json:"id"         gorm:"type:varchar(36);primaryKey"`
+	UserID            string         `json:"user_id"    gorm:"type:varchar(36);index;not null"`
+	Source            string         `json:"source"     gorm:"type:varchar(32);not null"` // dingtalk / feishu / wecom
+	ExternalUserID    string         `json:"external_user_id"   gorm:"type:varchar(128);not null"`
+	ExternalUnionID   string         `json:"external_union_id"  gorm:"type:varchar(128)"`
+	OrgNodeExternalID string         `json:"org_node_external_id" gorm:"type:varchar(128);index"`
+	SyncedAt          *time.Time     `json:"synced_at"`
+	CreatedAt         time.Time      `json:"created_at"`
+	UpdatedAt         time.Time      `json:"updated_at"`
 	DeletedAt         gorm.DeletedAt `json:"deleted_at" gorm:"index"`
 }
 

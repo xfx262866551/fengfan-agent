@@ -2445,13 +2445,13 @@ func (h *Handler) recordQAAuditTurn(reqCtx *qaRequestContext, mode qaMode, start
 		answerChars = len(reqCtx.assistantMessage.Content)
 	}
 	details, err := json.Marshal(map[string]interface{}{
-		"path":          path,
-		"channel":       channel,
-		"session_id":    reqCtx.sessionID,
-		"kb_count":      len(reqCtx.knowledgeBaseIDs),
-		"answer_chars":  answerChars,
-		"duration_ms":   time.Since(startedAt).Milliseconds(),
-		"access_level":  string(reqCtx.assistantAccess),
+		"path":         path,
+		"channel":      channel,
+		"session_id":   reqCtx.sessionID,
+		"kb_count":     len(reqCtx.knowledgeBaseIDs),
+		"answer_chars": answerChars,
+		"duration_ms":  time.Since(startedAt).Milliseconds(),
+		"access_level": string(reqCtx.assistantAccess),
 	})
 	if err != nil {
 		logger.Errorf(ctx, "qa audit details marshal failed: %v", err)

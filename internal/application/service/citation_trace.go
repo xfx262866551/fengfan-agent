@@ -12,8 +12,8 @@ import (
 
 // CitationRef 是一条引用的库来源（前端引用卡片的溯源字段）。
 type CitationRef struct {
-	ChunkID         string `json:"chunk_id"`
-	KnowledgeBaseID string `json:"knowledge_base_id"`
+	ChunkID           string `json:"chunk_id"`
+	KnowledgeBaseID   string `json:"knowledge_base_id"`
 	KnowledgeBaseName string `json:"knowledge_base_name,omitempty"`
 	// Content 引用片段正文（黄金集关键词判定用；前端不渲染）。
 	Content string `json:"-"`
@@ -23,16 +23,16 @@ type CitationRef struct {
 
 // CitationTraceReport 是黄金集跑批对「可溯源 100%」的判定结果（A8）。
 type CitationTraceReport struct {
-	Total      int      `json:"total"`
-	Traceable  int      `json:"traceable"`
+	Total       int      `json:"total"`
+	Traceable   int      `json:"traceable"`
 	Untraceable []string `json:"untraceable"` // 不可溯源的引用（chunk_id 或 kb_id 缺失/无权）
-	Rate       float64  `json:"rate"`        // traceable / total
+	Rate        float64  `json:"rate"`        // traceable / total
 }
 
 // CitationTraceChecker 判定一条引用是否可溯源：
-//   1. 结构完整（chunk_id 与 knowledge_base_id 非空）；
-//   2. 该库对发起问答的调用者可读（复用分层门，先鉴权后溯源——
-//      无权库的引用即使结构完整也算不可溯源，泄露即失败）。
+//  1. 结构完整（chunk_id 与 knowledge_base_id 非空）；
+//  2. 该库对发起问答的调用者可读（复用分层门，先鉴权后溯源——
+//     无权库的引用即使结构完整也算不可溯源，泄露即失败）。
 type CitationTraceChecker struct {
 	gates      access.EnterpriseGates
 	metaLookup access.KBMetaLookup

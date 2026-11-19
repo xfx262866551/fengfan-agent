@@ -56,7 +56,7 @@ func TestDirectoryAuditSinkRecordsEvents(t *testing.T) {
 			deactivated++
 		}
 	}
-	assert.Equal(t, 3, removed)  // dev1(租户1+租户2 两行) + mkt1(市场部)
+	assert.Equal(t, 3, removed) // dev1(租户1+租户2 两行) + mkt1(市场部)
 	assert.Equal(t, 2, deactivated)
 }
 

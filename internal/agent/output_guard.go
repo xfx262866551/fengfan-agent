@@ -39,7 +39,7 @@ var (
 	// phonePattern 手机号：首尾哨兵必须是非字母数字（空白/标点/边界），
 	// 避免切中更长的数字串（订单号/时间戳）或嵌在工号里的数字
 	// （如 A13812345678B）。捕获组 1 是手机号本身。
-	phonePattern = regexp.MustCompile(`(?:^|[^0-9A-Za-z])(1[3-9]\d{9})(?:[^0-9A-Za-z]|$)`)	// secretKeyPattern 三类常见密钥前缀；最小长度防止 sk-1 这类普通串。
+	phonePattern     = regexp.MustCompile(`(?:^|[^0-9A-Za-z])(1[3-9]\d{9})(?:[^0-9A-Za-z]|$)`) // secretKeyPattern 三类常见密钥前缀；最小长度防止 sk-1 这类普通串。
 	secretKeyPattern = regexp.MustCompile(`(?:sk-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36})`)
 	// connectionStringPattern 任意 scheme://user:pass@host 形态（凭据在 URL 里）。
 	connectionStringPattern = regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9+.-]{1,15}://[^/\s:@]{1,64}:[^@\s]{1,128}@[^\s"<>]{1,128}`)

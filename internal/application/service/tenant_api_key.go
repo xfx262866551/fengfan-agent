@@ -63,10 +63,10 @@ func (s *tenantAPIKeyService) CreateAPIKey(
 		tenantID = &req.TenantID
 	}
 	key := &types.TenantAPIKey{
-		TenantID:         tenantID,
-		ScopeType:        scopeType,
-		Name:             name,
-		KeyHash:          hashTenantAPIKey(token),
+		TenantID:  tenantID,
+		ScopeType: scopeType,
+		Name:      name,
+		KeyHash:   hashTenantAPIKey(token),
 		// 只存提示串，不存明文：明文仅在本次响应里返回一次（Token 字段）。
 		APIKey:           apiKeyHint(token),
 		FullAccess:       req.FullAccess,

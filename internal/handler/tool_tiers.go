@@ -21,8 +21,8 @@ func NewToolTierHandler() *ToolTierHandler { return &ToolTierHandler{} }
 func (h *ToolTierHandler) Catalog(c *gin.Context) {
 	summary := tools.TierSummary()
 	tiers := []gin.H{
-		{ "tier": string(tools.ToolTierRead), "tools": summary[tools.ToolTierRead] },
-		{ "tier": string(tools.ToolTierWrite), "tools": summary[tools.ToolTierWrite] },
+		{"tier": string(tools.ToolTierRead), "tools": summary[tools.ToolTierRead]},
+		{"tier": string(tools.ToolTierWrite), "tools": summary[tools.ToolTierWrite]},
 	}
 	c.JSON(200, gin.H{
 		"success": true,

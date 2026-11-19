@@ -29,8 +29,9 @@ func TestOnlyTemporaryCreate(t *testing.T) {
 
 // checkMySQLGrants / checkPostgresPrivileges 的判定依赖真实数据库，
 // 在真实 PG 上已现场验证（见提交说明）：
-//   oa_reader（SELECT only）→ read_only=true，证据 50 张表无写权限
-//   postgres（超级用户）    → read_only=false，理由 _typmod_cache INSERT
+//
+//	oa_reader（SELECT only）→ read_only=true，证据 50 张表无写权限
+//	postgres（超级用户）    → read_only=false，理由 _typmod_cache INSERT
 //
 // 这里只锁住"空连接必须报错"与"结果结构默认安全"两条不依赖 DB 的语义。
 func TestReadOnlyVerifierNilConnection(t *testing.T) {

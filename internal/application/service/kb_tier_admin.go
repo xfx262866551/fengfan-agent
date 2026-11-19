@@ -26,10 +26,10 @@ var (
 // 授权模型（D1 修订三）：层级/分级只能由【库主租户】的管理员设置；
 // 审批只能由【库主租户】的管理员执行；申请人写 RequesterTenantID。
 type KBTierAdminService struct {
-	db           *gorm.DB
-	requests     interfaces.KBAccessRequestRepository
-	audit        interfaces.AuditLogService
-	now          func() time.Time
+	db       *gorm.DB
+	requests interfaces.KBAccessRequestRepository
+	audit    interfaces.AuditLogService
+	now      func() time.Time
 }
 
 // NewKBTierAdminService constructs the admin service.

@@ -39,6 +39,28 @@
 | `upstream/tierspec/**` | 方法论原文只读参照，不改；升级流程见 `upstream/LOCK` |
 | `.zcode/**`、`.githooks/**`、部署脚本、`scripts/**` | 门槛与护栏；改动属中风险工程任务，先报推荐等人点头，改完负对照验证 |
 | `docs/**`（其余）、`website-docs/**` | 上游 WeKnora 原有文档；讲的是上游产品，不是本项目二开 |
+| `scripts/dev-env.sh` | **Windows 本机构建的唯一正确入口**；编译/测试前必须 `source` 它。见下方「本机构建环境」 |
+
+## 本机构建环境（Windows，别绕开）
+
+**这台机器上直接敲 `go build ./...` 会失败，两个原因：**
+
+1. `CGO_ENABLED` 默认是 `0`，而 `internal/utils/inject.go` 依赖 `pg_query_go`（cgo 包）→ 一片 `undefined: pg_query.Parse`。
+2. `mattn/go-sqlite3` 需要 `sqlite_fts5` 构建标签和 sqlite 头文件路径；头文件路径必须写成 Windows 形式（`E:/...`），写 `/e/...` 会被 gcc **静默忽略**，然后报"找不到 sqlite3.h"却没有任何提示。
+
+**正确做法（唯一）**：
+
+```bash
+source scripts/dev-env.sh
+go build -tags sqlite_fts5 ./...
+go test  -tags sqlite_fts5 ./internal/...
+```
+
+脚本会设好 `PATH`（Go 1.26 便携版 + mingw-w64 UCRT）、`CGO_ENABLED=1`、`CC`、`CGO_CFLAGS` 与 `GOTOOLCHAIN=local`。
+
+**两个已知坑**：
+- 用 `. /e/tools/mingw64`（MSVCRT 版）能编过但运行时崩；只有 `mingw-16.2/mingw64`（UCRT）可用。
+- `source scripts/dev-env.sh && go ...` 写在同一行时，`&&` 右侧可能拿不到脚本改过的 `PATH`；稳妥写法是 `bash -c 'source scripts/dev-env.sh; go ...'`。
 
 ## 文档同步规矩
 
@@ -50,6 +72,37 @@
 4. 需求本身有变（不是实现方式）→ 先改 `docs/enterprise/prd/` 的定案事项，再回落到 spec。
 
 PRD 与 spec 冲突时以 **PRD 定案速查**为准，并在同一次提交内修好 spec。
+
+## 上游同步约定（降低未来合并成本）
+
+**这条是 2026-11-19 补的**，起因是一次实测：上游 `Tencent/WeKnora` 的 Go 文件 `gofmt` 全绿，而我们改过的 296 个 Go 文件里有 **105 个不合规**。差异全是空白对齐，不影响逻辑——但上游一旦改到这些文件，git 会在每一处空白上报冲突。**格式漂移不修，合并成本会随上游提交量线性上涨。**
+
+本仓库长期与上游同步，改代码时遵守四条：
+
+1. **格式必须过上游 lint**
+   - Go：`gofumpt -w`（上游 `.golangci.yml` 的 formatter，比 `gofmt` 严格）优先；没装时才退回 `gofmt -w`。
+   - 行宽 ≤120（`lll`，tab-width 4）——**只约束你新写的行**。上游自己有 500 多行超长没修，CI 也只用 `--new-from-rev` 看增量，所以别去动老代码的换行，只保证自己不新增超长行。
+   - `govet`、`revive` 不能有**新增**告警（同理，老告警不追）。
+   - 提交前跑 `golangci-lint run --new-from-rev=origin/main ./...`，**只要求新增代码干净**，老问题不追。
+   - `.githooks/pre-commit` 已自动格式化暂存的 `.go` 文件（`cli/` 除外），绕过不了——除非 `git commit --no-verify`，而那算有意为之，要在提交信息里说明。
+
+2. **少改上游函数内部**
+   - 优先「新增独立文件」或「在上游文件里追加独立函数」——新增内容永远不冲突。
+   - 必须改上游函数内部时，改动**连续成块**，不要东一榔头西一棒子；并在提交信息里用 `refactor:` 或 `fix(scope):` 说明为什么非改内部不可。
+   - 反例：为了加一个字段，把上游整个函数重排——合并时就只能人工逐行比对。
+
+3. **品牌文案集中，不散落**
+   - 所有对外文案（风帆 / Fengfan / 風帆 / 펑판 / Фэнфань）走 i18n key，**不硬编码进组件**。
+   - key 用独立命名空间（`brand.*`，或沿用现有的 `auth.productName`），不混进上游文案 key 里。
+   - 原因：上游正在拆 i18n 懒加载，硬编码的字符串会在他们重构时全部丢失或错位。
+
+4. **提交信息对齐上游**
+   - 格式：`<type>(<scope>): <描述>（任务N/AXX）`
+   - `type` 用上游的 Conventional Commits（`feat`/`fix`/`refactor`/`docs`/`test`/`chore`）。
+   - `scope` 用**业务域**（`knowledge`/`auth`/`agent`/`mcp`/`department`），**不要用阶段号**（`1d`/`2b`）——阶段号是内部管理概念，上游看不懂，合并时也帮不上定位。
+   - 阶段号与任务号放描述末尾，如 `feat(agent): 工具失败单轮修正（任务87/A45）`。
+
+**这四条不为了好看，只为了一个目的：上游再推 120 个提交时，我们能挑着 cherry-pick，而不是被空白冲突淹掉。**
 
 ## 开工前必须走的三步（防止无 spec 开发）
 

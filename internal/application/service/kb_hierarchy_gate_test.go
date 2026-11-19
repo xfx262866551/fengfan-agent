@@ -5,16 +5,17 @@ import (
 	"testing"
 
 	"github.com/Tencent/WeKnora/internal/application/repository"
+	werrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
-	werrors "github.com/Tencent/WeKnora/internal/errors"
 )
 
 // 任务60（A53，design D4）：建库层级按身份白名单。
+//
 //	公司管理者 → enterprise / personal（A53①，department → 403）
 //	部门管理者 → department / personal（A53②，enterprise → 403 A53⑥）
 //	普通员工   → personal（enterprise/department 均 403，A53⑤）
@@ -147,7 +148,7 @@ func TestCreateKnowledgeBaseHierarchyEndToEnd(t *testing.T) {
 	require.NoError(t, harnessDB.AutoMigrate(&types.KnowledgeBase{}))
 
 	kbs := &knowledgeBaseService{
-		repo:            repository.NewKnowledgeBaseRepository(harnessDB),
+		repo: repository.NewKnowledgeBaseRepository(harnessDB),
 		orgIdentityGate: newOrgIdentityGate(harnessDB,
 			NewTenantMemberService(repository.NewTenantMemberRepository(harnessDB), nil, nil, nil),
 			&orgFlagStub{enabled: true}),

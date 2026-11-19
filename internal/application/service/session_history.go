@@ -25,11 +25,11 @@ func NewSessionHistoryService(db *gorm.DB) *SessionHistoryService {
 
 // SessionExport 是导出的会话数据（JSON / Markdown 双格式）。
 type SessionExport struct {
-	SessionID  string            `json:"session_id"`
-	Title      string            `json:"title"`
-	UserID     string            `json:"user_id"`
-	CreatedAt  time.Time         `json:"created_at"`
-	Messages   []ExportedMessage `json:"messages"`
+	SessionID string            `json:"session_id"`
+	Title     string            `json:"title"`
+	UserID    string            `json:"user_id"`
+	CreatedAt time.Time         `json:"created_at"`
+	Messages  []ExportedMessage `json:"messages"`
 }
 
 // ExportedMessage 是导出中的单条消息。

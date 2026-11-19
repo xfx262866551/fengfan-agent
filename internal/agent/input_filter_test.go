@@ -81,12 +81,12 @@ func TestResolveInputFilterMode_FailClosed(t *testing.T) {
 	}{
 		{"block", InputFilterModeBlock},
 		{"record", InputFilterModeRecord},
-		{"RECORD", InputFilterModeRecord},   // 大小写不敏感
-		{" block ", InputFilterModeBlock},   // 容忍首尾空白
-		{"", InputFilterModeBlock},          // 空值 = 默认
-		{"garbage", InputFilterModeBlock},   // 非法值 → fail-closed
-		{"records", InputFilterModeBlock},   // 近似值也不行
-		{"enforce", InputFilterModeBlock},   // 别的安全件的取值不适用
+		{"RECORD", InputFilterModeRecord}, // 大小写不敏感
+		{" block ", InputFilterModeBlock}, // 容忍首尾空白
+		{"", InputFilterModeBlock},        // 空值 = 默认
+		{"garbage", InputFilterModeBlock}, // 非法值 → fail-closed
+		{"records", InputFilterModeBlock}, // 近似值也不行
+		{"enforce", InputFilterModeBlock}, // 别的安全件的取值不适用
 	}
 	for _, tc := range cases {
 		if got := ResolveInputFilterMode(tc.raw); got != tc.want {

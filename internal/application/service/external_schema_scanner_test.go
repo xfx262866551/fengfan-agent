@@ -76,13 +76,13 @@ func TestSchemaScannerNilConnection(t *testing.T) {
 // 类型归一：去掉长度/精度、小写。
 func TestNormalizeDataType(t *testing.T) {
 	cases := map[string]string{
-		"VARCHAR(255)":       "varchar",
-		"character varying(64)": "character varying",
-		"INTEGER":            "integer",
+		"VARCHAR(255)":             "varchar",
+		"character varying(64)":    "character varying",
+		"INTEGER":                  "integer",
 		"timestamp with time zone": "timestamp with time zone",
-		"  TEXT  ":           "text",
-		"numeric(10,2)":      "numeric",
-		"":                   "",
+		"  TEXT  ":                 "text",
+		"numeric(10,2)":            "numeric",
+		"":                         "",
 	}
 	for in, want := range cases {
 		assert.Equal(t, want, normalizeDataType(in), "input=%q", in)

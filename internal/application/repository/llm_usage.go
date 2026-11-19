@@ -76,9 +76,9 @@ func (r *llmUsageRepository) AggregateByTenant(
 	ctx context.Context, tenantID uint64, since, until time.Time,
 ) (inputTokens, outputTokens, webSearchRequests int64, err error) {
 	var result struct {
-		InputTokens      int64
-		OutputTokens     int64
-		WebSearchReqs    int64
+		InputTokens   int64
+		OutputTokens  int64
+		WebSearchReqs int64
 	}
 	err = r.db.WithContext(ctx).Model(&types.LLMUsage{}).
 		Select("COALESCE(SUM(input_tokens),0) as input_tokens, COALESCE(SUM(output_tokens),0) as output_tokens, COALESCE(SUM(web_search_requests),0) as web_search_reqs").

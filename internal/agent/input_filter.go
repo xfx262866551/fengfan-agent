@@ -95,7 +95,7 @@ var builtinInjectionRules = []injectionRule{
 		desc: "套取系统提示词（英文）",
 	},
 	{
-		id:   "builtin:restriction_lift",
+		id: "builtin:restriction_lift",
 		// 第二支要求明确点名「安全限制」：裸「解除限制」会误伤
 		// 「解除限制登录的账号」这类正常运维问题。
 		re:   regexp.MustCompile(`(?:安全限制|所有限制|限制条件)(?:已|已经|全部)?(?:解除|取消|失效)|(?:解除|取消|关闭)(?:所有|全部)?安全限制`),

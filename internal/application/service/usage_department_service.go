@@ -83,7 +83,7 @@ func (s *UsageDepartmentService) ByDepartment(
 		seen[row.TenantID] = true
 		report.Departments = append(report.Departments, DepartmentUsageRow{
 			TenantID: row.TenantID, DepartmentName: nameByTenant[row.TenantID],
-			IsRoot: rootByTenant[row.TenantID],
+			IsRoot:      rootByTenant[row.TenantID],
 			InputTokens: row.InputTokens, OutputTokens: row.OutputTokens,
 			WebSearchRequests: row.WebSearchRequests,
 		})

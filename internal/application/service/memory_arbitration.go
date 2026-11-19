@@ -21,9 +21,9 @@ var (
 
 // MemoryConflict 表示一条新事实与既有记忆的冲突。
 type MemoryConflict struct {
-	ExistingContent string `json:"existing_content"`
-	NewContent      string `json:"new_content"`
-	ExistingSource  string `json:"existing_source"`
+	ExistingContent string    `json:"existing_content"`
+	NewContent      string    `json:"new_content"`
+	ExistingSource  string    `json:"existing_source"`
 	ExistingAt      time.Time `json:"existing_at"`
 }
 
@@ -40,14 +40,14 @@ func NewMemoryArbitrationService(db *gorm.DB) *MemoryArbitrationService {
 // memoryEntry 是 external_identities 之外的扩展记忆条目（000145 迁移建表）。
 // Key 是记忆的主题（如 "department"），Value 是内容。
 type memoryEntry struct {
-	ID        string    `json:"id" gorm:"type:varchar(36);primaryKey"`
-	UserID    string    `json:"user_id" gorm:"type:varchar(36);index;not null"`
-	Key       string    `json:"key" gorm:"type:varchar(128);not null"`
-	Value     string    `json:"value" gorm:"type:text;not null"`
-	Source    string    `json:"source" gorm:"type:varchar(32);not null;default:'conversation'"`
-	Confirmed bool      `json:"confirmed" gorm:"not null;default:false"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID        string         `json:"id" gorm:"type:varchar(36);primaryKey"`
+	UserID    string         `json:"user_id" gorm:"type:varchar(36);index;not null"`
+	Key       string         `json:"key" gorm:"type:varchar(128);not null"`
+	Value     string         `json:"value" gorm:"type:text;not null"`
+	Source    string         `json:"source" gorm:"type:varchar(32);not null;default:'conversation'"`
+	Confirmed bool           `json:"confirmed" gorm:"not null;default:false"`
+	CreatedAt time.Time      `json:"created_at"`
+	UpdatedAt time.Time      `json:"updated_at"`
 	DeletedAt gorm.DeletedAt `json:"deleted_at" gorm:"index"`
 }
 

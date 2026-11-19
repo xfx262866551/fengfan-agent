@@ -45,8 +45,8 @@ func (g *resumeGate) MarkExecuted(context.Context, string) {}
 func riskyResumedCtx() context.Context {
 	return WithToolExecContext(context.Background(), &ToolExecContext{
 		SessionID: "s1", UserID: "web_user:u1", ToolCallID: "call-1",
-		EventBus:  event.NewEventBus(),
-		Answered:  &types.AgentPrompt{Kind: types.AgentPromptKindToolApproval},
+		EventBus: event.NewEventBus(),
+		Answered: &types.AgentPrompt{Kind: types.AgentPromptKindToolApproval},
 	})
 }
 

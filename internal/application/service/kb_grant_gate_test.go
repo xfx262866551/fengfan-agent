@@ -18,7 +18,8 @@ import (
 // 任务63/64（A56⑧⑨/A58③④）：授权接进读取门（ShareReadable）。
 // 被分享人/被借调人能在 agent 检索清单里看到授权库；取消/到期立即失效。
 
-func kbGrantGateHarness(t *testing.T) (*sessionService, *gorm.DB, interfaces.KBBorrowService) {	t.Helper()
+func kbGrantGateHarness(t *testing.T) (*sessionService, *gorm.DB, interfaces.KBBorrowService) {
+	t.Helper()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: gormlogger.Discard})
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(

@@ -15,6 +15,7 @@ import (
 //   - RecordLLMUsage：每次 LLM 调用后落 llm_usage（A9）；
 //   - RecordNoAnswer：检索无结果/依据不足时落 no_answer_records（A11 反馈闭环）；
 //   - RecordQAAudit：每次问答回合落一条审计（任务20/A10）。
+//
 // 三个方法都 best-effort：失败仅记日志，不阻塞问答主流程。
 type ChatRecordingService struct {
 	usageRepo    interfaces.LLMUsageRepository
@@ -64,11 +65,11 @@ func (s *ChatRecordingService) RecordQAAudit(ctx context.Context, event chatpipe
 		return
 	}
 	details, err := json.Marshal(map[string]interface{}{
-		"session_id":           event.SessionID,
-		"model":                event.Model,
-		"needs_retrieval":      event.NeedsRetrieval,
-		"retrieval_hit_count":  event.RetrievalHitCount,
-		"duration_ms":          event.DurationMillis,
+		"session_id":          event.SessionID,
+		"model":               event.Model,
+		"needs_retrieval":     event.NeedsRetrieval,
+		"retrieval_hit_count": event.RetrievalHitCount,
+		"duration_ms":         event.DurationMillis,
 	})
 	if err != nil {
 		logger.Errorf(ctx, "qa audit details marshal failed: %v", err)

@@ -41,9 +41,9 @@ type assignGrantRequest struct {
 }
 
 type sharePersonalKBRequest struct {
-	KBID        string `json:"kb_id" binding:"required"`
-	TargetUser  string `json:"target_user_id" binding:"required"`
-	Days        *int   `json:"days"`
+	KBID       string `json:"kb_id" binding:"required"`
+	TargetUser string `json:"target_user_id" binding:"required"`
+	Days       *int   `json:"days"`
 }
 
 // CreateBorrowRequest godoc

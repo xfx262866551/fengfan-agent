@@ -38,10 +38,10 @@ var ErrInvalidDingTalkCallback = errors.New("dingtalk callback: invalid signatur
 
 // DingTalkCallbackConfig 是回调凭据（钉钉开发者后台「事件订阅」页可查）。
 type DingTalkCallbackConfig struct {
-	Token     string
-	AESKey    string
-	CorpID    string
-	AgentID   string
+	Token   string
+	AESKey  string
+	CorpID  string
+	AgentID string
 }
 
 // NewDingTalkCallbackConfigFromEnv 读取 DINGTALK_CALLBACK_TOKEN /
@@ -73,8 +73,8 @@ type dingTalkDirectoryEvent struct {
 	EventID   string `json:"EventId"`
 	CorpID    string `json:"CorpId"`
 	// 部门/用户事件的标识（不同事件字段名不同，统一扫描）。
-	DeptID  []int64 `json:"DeptId"`
-	UserID  []string `json:"UserId"`
+	DeptID []int64  `json:"DeptId"`
+	UserID []string `json:"UserId"`
 }
 
 // VerifyAndDecrypt 校验签名并解密回调，返回事件列表。
@@ -129,9 +129,11 @@ func (c *DingTalkCallbackConfig) VerifyAndDecrypt(body []byte) ([]dingTalkDirect
 // 注意：SHA-1 是钉钉开放平台**协议规定**的签名算法（与其文档一致），
 // 不是本实现的选择——换成 SHA-256 会导致所有合法回调验签失败。
 // 因此安全边界不依赖 SHA-1 的抗碰撞性：签名只是第一道门，真正的作用是
-//   (1) 证明请求方知道 callback token（共享密钥，无法从公网猜测）；
-//   (2) 之后的 AES-CBC 解密再校验 corp_id；
-//   (3) 事件载荷从不直接改动权限，只触发重新对账（见文件头）。
+//
+//	(1) 证明请求方知道 callback token（共享密钥，无法从公网猜测）；
+//	(2) 之后的 AES-CBC 解密再校验 corp_id；
+//	(3) 事件载荷从不直接改动权限，只触发重新对账（见文件头）。
+//
 // 也就是说，即使将来有人能用 SHA-1 碰撞构造出同一 digest，他能做的也只是
 // 让一次对账被触发，而拿不到任何额外权限。
 func (c *DingTalkCallbackConfig) verifySignature(envelope dingTalkEncryptedCallback) bool {
@@ -234,10 +236,10 @@ type DirectorySyncDebouncer struct {
 	window time.Duration
 	now    func() time.Time
 
-	mu       sync.Mutex
-	pending  bool
-	lastRun  time.Time
-	timer    *time.Timer
+	mu      sync.Mutex
+	pending bool
+	lastRun time.Time
+	timer   *time.Timer
 }
 
 // NewDirectorySyncDebouncer constructs the debouncer. window<=0 defaults to 30s.

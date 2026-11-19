@@ -43,7 +43,7 @@ func callTool(t *testing.T, tl *ExternalDBQueryTool, args string) *types.ToolRes
 // 任务40/A25：结果里必须带数据来源，模型才能标注。
 func TestExternalDBToolIncludesSource(t *testing.T) {
 	r := &fakeRunner{res: &ExternalDBRunResult{
-		Data: "dept\tavg_days\n研发\t2.5\n",
+		Data:           "dept\tavg_days\n研发\t2.5\n",
 		DataSourceName: "OA 生产库", Tables: []string{"approvals"},
 		SQLDigest: "sha256:abc123", RowCount: 1,
 	}}

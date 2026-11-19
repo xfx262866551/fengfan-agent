@@ -12,17 +12,17 @@ import (
 
 // fakeRecorder captures metering / no-answer / audit calls from the pipeline.
 type fakeRecorder struct {
-	mu             sync.Mutex
-	usages         []*types.LLMUsage
-	noAnswer       []noAnswerCall
-	qaAudits       []QAAuditEvent
+	mu              sync.Mutex
+	usages          []*types.LLMUsage
+	noAnswer        []noAnswerCall
+	qaAudits        []QAAuditEvent
 	retrievalAudits []RetrievalAuditEvent
 }
 
 type noAnswerCall struct {
-	tenantID                          uint64
-	userID, question, sessionID       string
-	channel, reason                   string
+	tenantID                    uint64
+	userID, question, sessionID string
+	channel, reason             string
 }
 
 func (r *fakeRecorder) RecordLLMUsage(_ context.Context, usage *types.LLMUsage) {

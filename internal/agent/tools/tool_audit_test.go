@@ -20,9 +20,9 @@ type stubTool struct {
 	execNum int
 }
 
-func (s *stubTool) Name() string                 { return s.name }
-func (s *stubTool) Description() string          { return "stub" }
-func (s *stubTool) Parameters() json.RawMessage  { return json.RawMessage(`{"type":"object"}`) }
+func (s *stubTool) Name() string                { return s.name }
+func (s *stubTool) Description() string         { return "stub" }
+func (s *stubTool) Parameters() json.RawMessage { return json.RawMessage(`{"type":"object"}`) }
 func (s *stubTool) Execute(ctx context.Context, args json.RawMessage) (*types.ToolResult, error) {
 	s.execNum++
 	if s.panics {

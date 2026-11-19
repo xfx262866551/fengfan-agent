@@ -166,8 +166,8 @@ func TestRunnerStartStopLifecycle(t *testing.T) {
 	notify := &stubNotifier{}
 	r := NewKBAccssReminderRunner(store, notify)
 	r.Start()
-	r.Stop()   // 首次 Stop 正常返回
-	r.Stop()   // 重复 Stop 不死锁
-	r.Start()  // Stop 后再 Start 不复活（startOnce 已消费）
+	r.Stop()                      // 首次 Stop 正常返回
+	r.Stop()                      // 重复 Stop 不死锁
+	r.Start()                     // Stop 后再 Start 不复活（startOnce 已消费）
 	assert.Empty(t, notify.calls) // interval 30min，测试窗口内不该触发
 }

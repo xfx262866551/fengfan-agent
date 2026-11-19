@@ -9,8 +9,8 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/sqlite"
-	gormlogger "gorm.io/gorm/logger"
 	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 )
 
 // 文档工作流的状态机与「未审不得下发」门禁。

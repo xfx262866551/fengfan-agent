@@ -46,7 +46,10 @@ func newQueryService(t *testing.T) (*ExternalDBQueryService, *fakeGenerator, *go
 // seedDatasource 建一个已启用数据源 + 若干表/列。
 func seedDatasource(
 	t *testing.T, svc *ExternalDBQueryService, db *gorm.DB,
-	tables []struct{ Name string; Enabled bool },
+	tables []struct {
+		Name    string
+		Enabled bool
+	},
 	columns []*types.ExternalDBColumn,
 ) *types.ExternalDataSource {
 	t.Helper()
@@ -91,9 +94,12 @@ func seedDatasource(
 func TestBuildSchemaPromptFiltersSensitiveAndDisabled(t *testing.T) {
 	svc, gen, db := newQueryService(t)
 	ds := seedDatasource(t, svc, db,
-		[]struct{ Name string; Enabled bool }{
-			{"approvals", true},  // 启用
-			{"users", true},      // 启用
+		[]struct {
+			Name    string
+			Enabled bool
+		}{
+			{"approvals", true},   // 启用
+			{"users", true},       // 启用
 			{"audit_logs", false}, // 未启用：不该出现
 		},
 		[]*types.ExternalDBColumn{
@@ -133,7 +139,10 @@ func TestBuildSchemaPromptFiltersSensitiveAndDisabled(t *testing.T) {
 func TestRunQueryRefusesWhenNoTablesEnabled(t *testing.T) {
 	svc, gen, db := newQueryService(t)
 	seedDatasource(t, svc, db,
-		[]struct{ Name string; Enabled bool }{{"approvals", false}}, nil)
+		[]struct {
+			Name    string
+			Enabled bool
+		}{{"approvals", false}}, nil)
 
 	_, err := svc.RunQuery(context.Background(), 100, "u-1", "", "查报销")
 	require.Error(t, err)
@@ -145,7 +154,10 @@ func TestRunQueryRefusesWhenNoTablesEnabled(t *testing.T) {
 func TestRunQueryRequiresExplicitDatasourceWhenAmbiguous(t *testing.T) {
 	svc, _, db := newQueryService(t)
 	seedDatasource(t, svc, db,
-		[]struct{ Name string; Enabled bool }{{"a", true}}, nil)
+		[]struct {
+			Name    string
+			Enabled bool
+		}{{"a", true}}, nil)
 	// 第二个数据源
 	ctx := context.Background()
 	dsSvc := NewExternalDataSourceService(
@@ -170,7 +182,10 @@ func TestRunQueryRequiresExplicitDatasourceWhenAmbiguous(t *testing.T) {
 func TestRunQueryHandleNotAnswerable(t *testing.T) {
 	svc, gen, db := newQueryService(t)
 	seedDatasource(t, svc, db,
-		[]struct{ Name string; Enabled bool }{{"approvals", true}},
+		[]struct {
+			Name    string
+			Enabled bool
+		}{{"approvals", true}},
 		[]*types.ExternalDBColumn{{Table: "approvals", ColumnName: "id"}})
 	gen.sql = "NOT_ANSWERABLE"
 
@@ -183,7 +198,10 @@ func TestRunQueryHandleNotAnswerable(t *testing.T) {
 func TestRunQuerySurfacesSQLRejection(t *testing.T) {
 	svc, gen, db := newQueryService(t)
 	seedDatasource(t, svc, db,
-		[]struct{ Name string; Enabled bool }{{"approvals", true}},
+		[]struct {
+			Name    string
+			Enabled bool
+		}{{"approvals", true}},
 		[]*types.ExternalDBColumn{
 			{Table: "approvals", ColumnName: "id"},
 			{Table: "approvals", ColumnName: "salary", Sensitive: true},

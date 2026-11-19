@@ -11,8 +11,8 @@ import "time"
 
 // ExternalDBTable 是一张被探测到的表。
 type ExternalDBTable struct {
-	ID     string `json:"id" gorm:"type:varchar(36);primaryKey"`
-	TenantID uint64 `json:"tenant_id" gorm:"not null;index"`
+	ID           string `json:"id" gorm:"type:varchar(36);primaryKey"`
+	TenantID     uint64 `json:"tenant_id" gorm:"not null;index"`
 	DataSourceID string `json:"data_source_id" gorm:"type:varchar(36);not null;uniqueIndex:uq_ext_table"`
 	Name         string `json:"table_name" gorm:"column:table_name;type:varchar(255);not null;uniqueIndex:uq_ext_table"`
 	// SchemaName 是 PG 的 schema / MySQL 的库名；空表示默认 schema。
@@ -30,12 +30,12 @@ func (ExternalDBTable) TableName() string { return "external_db_tables" }
 
 // ExternalDBColumn 是一列。
 type ExternalDBColumn struct {
-	ID           string `json:"id" gorm:"type:varchar(36);primaryKey"`
-	TenantID     uint64 `json:"tenant_id" gorm:"not null;index"`
-	DataSourceID string `json:"data_source_id" gorm:"type:varchar(36);not null;uniqueIndex:uq_ext_column"`
-	Table        string `json:"table_name" gorm:"column:table_name;type:varchar(255);not null;uniqueIndex:uq_ext_column"`
-	ColumnName   string `json:"column_name" gorm:"type:varchar(255);not null;uniqueIndex:uq_ext_column"`
-	DataType     string `json:"data_type" gorm:"type:varchar(64);not null;default:''"`
+	ID            string `json:"id" gorm:"type:varchar(36);primaryKey"`
+	TenantID      uint64 `json:"tenant_id" gorm:"not null;index"`
+	DataSourceID  string `json:"data_source_id" gorm:"type:varchar(36);not null;uniqueIndex:uq_ext_column"`
+	Table         string `json:"table_name" gorm:"column:table_name;type:varchar(255);not null;uniqueIndex:uq_ext_column"`
+	ColumnName    string `json:"column_name" gorm:"type:varchar(255);not null;uniqueIndex:uq_ext_column"`
+	DataType      string `json:"data_type" gorm:"type:varchar(64);not null;default:''"`
 	ColumnComment string `json:"column_comment" gorm:"type:text;not null;default:''"`
 	// BusinessName 是管理员填的业务含义（如 "审批状态"），注入 NL2SQL prompt。
 	// 客户库的列名常是缩写（st_aprv / apv_dt），没有这层映射模型几乎猜不对。

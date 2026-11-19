@@ -170,7 +170,7 @@ func main() {
 	fmt.Println("--- done ---")
 
 	_ = send(5, "Runtime.evaluate", map[string]any{
-		"expression": "JSON.stringify({title:document.title,bodyLen:document.body?document.body.innerHTML.length:0,appLen:document.querySelector('#app')?document.querySelector('#app').innerHTML.length:-1,url:location.href})",
+		"expression":    "JSON.stringify({title:document.title,bodyLen:document.body?document.body.innerHTML.length:0,appLen:document.querySelector('#app')?document.querySelector('#app').innerHTML.length:-1,url:location.href})",
 		"returnByValue": true,
 	})
 	_ = ws.SetReadDeadline(time.Now().Add(8 * time.Second))

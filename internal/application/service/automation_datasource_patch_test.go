@@ -35,8 +35,8 @@ func TestCreateDatasourceAutomationValidation(t *testing.T) {
 
 	t.Run("full query automation persists", func(t *testing.T) {
 		a := f.create(t, types.AutomationPatch{
-			DatasourceID: ptr("ds-enabled"),
-			Threshold:    &types.AutomationThreshold{Column: "cnt", Operator: "gte", Value: 1},
+			DatasourceID:  ptr("ds-enabled"),
+			Threshold:     &types.AutomationThreshold{Column: "cnt", Operator: "gte", Value: 1},
 			NotifyChannel: ptr("dingtalk"),
 			NotifyTarget:  ptr("https://oapi.dingtalk.com/robot/send?access_token=t"),
 		})

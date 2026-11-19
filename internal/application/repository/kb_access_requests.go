@@ -170,7 +170,7 @@ func (r *kbAccessRequestRepository) MarkReminder(ctx context.Context, id string,
 		return errors.New("kb_access_requests: unknown reminder level " + level)
 	}
 	res := r.db.WithContext(ctx).Model(&types.KBAccessRequest{}).
-		Where("id = ? AND " + column + " IS NULL", id).
+		Where("id = ? AND "+column+" IS NULL", id).
 		Updates(map[string]interface{}{column: at})
 	if res.Error != nil {
 		return res.Error

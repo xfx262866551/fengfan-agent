@@ -17,7 +17,7 @@ import (
 // 软删除的行不阻塞重建（List 只返回活跃行，等价于 WHERE deleted_at IS NULL）。
 
 type uniqueModelRepo struct {
-	interfaces.ModelRepository // 其余方法 panic（嵌入 nil 接口），保持用例聚焦
+	interfaces.ModelRepository                // 其余方法 panic（嵌入 nil 接口），保持用例聚焦
 	models                     []*types.Model // 只含活跃行（模拟 gorm 软删过滤）
 	created                    []*types.Model
 	updated                    []*types.Model

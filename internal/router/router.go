@@ -119,9 +119,9 @@ type RouterParams struct {
 	// DingTalkDirectoryWebhookHandler 钉钉通讯录事件回调（未配置凭据时为 nil）。
 	DingTalkDirectoryWebhookHandler *handler.DingTalkDirectoryWebhookHandler
 	// EnterpriseGrants 企业审批放行判定（A3；由容器注入 kb_access_requests 仓储）。
-	EnterpriseGrants middleware.EnterpriseGrantChecker
-	HostSandbox                  service.HostSandboxManager
-	OperationDispatcher          *operations.HandlerDispatcher
+	EnterpriseGrants    middleware.EnterpriseGrantChecker
+	HostSandbox         service.HostSandboxManager
+	OperationDispatcher *operations.HandlerDispatcher
 }
 
 // NewRouter 创建新的路由

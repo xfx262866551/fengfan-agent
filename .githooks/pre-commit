@@ -1,0 +1,50 @@
+#!/bin/bash
+# pre-commit: auto-format staged Go files with gofmt (upstream parity)
+# enable: git config core.hooksPath .githooks
+# why: upstream Tencent/WeKnora keeps every .go file gofmt-clean. Our branch
+#      drifted 105 files out of alignment, which turns every upstream change to
+#      those files into a whitespace conflict at merge time. Formatting at commit
+#      time keeps the drift from coming back.
+# note: gofumpt is stricter than gofmt and is what upstream's golangci.yml
+#       formatter section uses. If gofumpt is on PATH we prefer it; otherwise
+#       plain gofmt still removes the drift that causes merge conflicts.
+# verify: stage a .go file with a stray extra space, commit; it should be gone.
+
+set -u
+
+# Resolve a formatter: gofumpt first (upstream-preferred), then gofmt.
+FMT=""
+if command -v gofumpt >/dev/null 2>&1; then
+  FMT="gofumpt -w"
+elif command -v gofmt >/dev/null 2>&1; then
+  FMT="gofmt -w"
+elif [ -x /e/tmp/goroot-dl/go/bin/gofmt.exe ]; then
+  FMT="/e/tmp/goroot-dl/go/bin/gofmt.exe -w"
+else
+  echo "pre-commit: no formatter found (need gofumpt or gofmt on PATH); skipping format." >&2
+  exit 0
+fi
+
+# Only staged, non-deleted Go files outside the cli/ module (cli/ is upstream's
+# own module and is not part of our change set).
+files=$(git diff --cached --name-only --diff-filter=ACM | grep '\.go$' | grep -v '^cli/' || true)
+if [ -z "$files" ]; then
+  exit 0
+fi
+
+changed=0
+for f in $files; do
+  [ -f "$f" ] || continue
+  $FMT "$f" 2>/dev/null || continue
+  if ! git diff --quiet -- "$f"; then
+    git add -- "$f"
+    echo "pre-commit: formatted $f"
+    changed=$((changed + 1))
+  fi
+done
+
+if [ "$changed" -gt 0 ]; then
+  echo "pre-commit: $changed Go file(s) reformatted and re-staged." >&2
+fi
+
+exit 0

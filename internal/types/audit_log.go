@@ -208,12 +208,12 @@ const (
 	AuditActionKBSharePermissionForced AuditAction = "kb.share_permission_forced"
 
 	// 阶段 1d（任务61/A54、A52 冻结审计联动）：组织架构操作落审计。
-	AuditActionDepartmentDisabled      AuditAction = "department.disabled"
-	AuditActionDepartmentEnabled       AuditAction = "department.enabled"
-	AuditActionDepartmentManagerSet    AuditAction = "department.manager_set"
-	AuditActionDepartmentManagerUnset  AuditAction = "department.manager_unset"
-	AuditActionJoinRequestApproved     AuditAction = "department.join_request_approved"
-	AuditActionJoinRequestRejected     AuditAction = "department.join_request_rejected"
+	AuditActionDepartmentDisabled     AuditAction = "department.disabled"
+	AuditActionDepartmentEnabled      AuditAction = "department.enabled"
+	AuditActionDepartmentManagerSet   AuditAction = "department.manager_set"
+	AuditActionDepartmentManagerUnset AuditAction = "department.manager_unset"
+	AuditActionJoinRequestApproved    AuditAction = "department.join_request_approved"
+	AuditActionJoinRequestRejected    AuditAction = "department.join_request_rejected"
 
 	// 阶段 1d（任务63/64，A56/A57/A58）：借调与分享授权落审计。
 	AuditActionKBBorrowApproved AuditAction = "kb.borrow_approved"
@@ -221,7 +221,7 @@ const (
 	AuditActionKBGrantAssigned  AuditAction = "kb.grant_assigned"
 	AuditActionKBGrantRevoked   AuditAction = "kb.grant_revoked"
 
-	AuditActionWikiContentChanged      AuditAction = "wiki.content_changed"
+	AuditActionWikiContentChanged AuditAction = "wiki.content_changed"
 
 	// 阶段 1d（任务83/A64⑦）：模型「设为默认」落审计。
 	// 默认模型决定全公司问答/检索用哪个模型，属于公司级配置变更，

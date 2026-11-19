@@ -565,7 +565,7 @@ func checkTablesAllowed(tables []string, allow map[string]struct{}) error {
 // 不试图理解 OFFSET / 子查询内的 LIMIT —— 那些情况下保守地额外包一层
 // 是不可行的（会改语义），因此保持原样并在 Warnings 里提示。
 var (
-	limitTailRe = regexp.MustCompile(`(?is)\blimit\s+(\d+)\s*(?:,\s*(\d+))?\s*;?\s*$`)
+	limitTailRe  = regexp.MustCompile(`(?is)\blimit\s+(\d+)\s*(?:,\s*(\d+))?\s*;?\s*$`)
 	offsetOnlyRe = regexp.MustCompile(`(?is)\blimit\s+(\d+)\s+offset\s+\d+\s*;?\s*$`)
 )
 

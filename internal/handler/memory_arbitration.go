@@ -1,8 +1,8 @@
 package handler
 
 import (
-	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/application/service"
+	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/gin-gonic/gin"
 )
 

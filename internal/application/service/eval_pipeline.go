@@ -15,20 +15,20 @@ import (
 
 // EvalCase 是黄金评测集的单条用例。
 type EvalCase struct {
-	Question       string   `yaml:"question" json:"question"`
-	ExpectedKBIDs  []string `yaml:"expected_kb_ids" json:"expected_kb_ids"`
+	Question           string   `yaml:"question" json:"question"`
+	ExpectedKBIDs      []string `yaml:"expected_kb_ids" json:"expected_kb_ids"`
 	ExpectedKeyPhrases []string `yaml:"expected_key_phrases" json:"expected_key_phrases"`
 }
 
 // EvalReport 是一次跑批的回归报告。
 type EvalReport struct {
-	Total      int               `json:"total"`
-	Passed     int               `json:"passed"`
-	Failed     int               `json:"failed"`
-	Traceable  int               `json:"traceable"`
-	Results    []EvalCaseResult  `json:"results"`
-	Timestamp  string            `json:"timestamp"`
-	RunnerID   string            `json:"runner_id"`
+	Total     int              `json:"total"`
+	Passed    int              `json:"passed"`
+	Failed    int              `json:"failed"`
+	Traceable int              `json:"traceable"`
+	Results   []EvalCaseResult `json:"results"`
+	Timestamp string           `json:"timestamp"`
+	RunnerID  string           `json:"runner_id"`
 }
 
 // EvalCaseResult 是单条用例的判定。
@@ -71,8 +71,8 @@ func (p *EvalPipeline) RunEval(
 	ctx context.Context, tenantID uint64, cases []EvalCase,
 ) *EvalReport {
 	report := EvalReport{
-		Total:    len(cases),
-		RunnerID: uuid.NewString(),
+		Total:     len(cases),
+		RunnerID:  uuid.NewString(),
 		Timestamp: time.Now().Format(time.RFC3339),
 	}
 	for _, ec := range cases {
