@@ -22,7 +22,7 @@
 | # | 任务 | 验证 | 验收 |
 |:-- |:---- |:---- |:---- |
 | 91 | **黄金集扩容**（✅ 2026-11-19）：从 8 题扩到 **20 题**。公司库 6 / 部门库 5 / 个人库（已分享）3 / 无答案负对照 4 / 越权负对照 2。YAML 加 `expect_no_answer: true` 与 `note`；库引用改用 `@kb-company` / `@kb-dept` / `@kb-personal` / `@kb-forbidden` 别名（部署无关） | A72①：20 题、各类达标；真实跑批 **20/20 通过、溯源 100%**；越权负对照自检（把越权库改回可读 → 立刻 FAIL 并报 `forbidden phrase`）已做 | A72 |
-| 92 | **建表 + 内核搬家**：新建 `eval_runs` / `eval_case_results` 两表（三套迁移同步、**迁移号连号**）；判定逻辑从 `cmd/eval-runner/main.go` 搬到 `internal/application/service/eval_runner.go`；新增 `eval_service.go`（读写 + 对比）与 `repository/eval_run.go`；CLI 改为调内核 + 写库（`-out` 保留但可选） | A72⑦⑧：搬家后 CLI 跑一次，**结果与搬家前完全一致**（同题同通过/失败）；库里出现 1 行 run + N 行 case；`deleted_at` 软删、保留 50 次逻辑生效；表里无原始回答文本 | A72 |
+| 92 | **建表 + 内核搬家**（✅ 2026-11-19）：`eval_runs` / `eval_case_results` 两表（versioned 000158 / sqlite 000066 / mysql 000066，三套连号）；判定逻辑搬到 `service/eval_runner.go`，新增 `eval_service.go`（编排 + 对比）、`repository/eval_run.go`、`types/eval.go`；CLI 只做参数解析 + 装配 + 调 Service，`-out` 保留可选 | A72⑦⑧：用**含预期失败的 24 题混合集**对比搬家前后 —— 24 题 / 23 过 1 失败 / 溯源 24 / **逐题差异 0 条**；库里 1 run + 24 case，`expected_kb_ids` 是真实 UUID、`failure_reason` 分类正确；软删保留 50 次（单测 5→2 软删 3）；表结构无答案文本列 | A72 |
 | 93 | **接口 + 页面**：五个接口（POST runs / GET runs / GET runs:id / GET compare / GET status）；`EvalPanel.vue` 页面（跑一次 + 历史列表 + 详情 + 对比，由绿转红置顶）；开关 `enterprise.eval_console`（false 时接口 404、页签隐藏）；仅公司管理员可访问；并发第二次触发返回"已有运行在进行中"；轮询状态 | A72②③④⑤⑥：浏览器实测点跑一次→列表出现→点开看逐题；故意改坏一题→再跑→对比区红色高亮；员工账号看不到入口且调接口 404/403；并发触发只产生一条 running | A72 |
 | 94 | **收尾**：A72 八条自查对照表 + 开关两态实测 + 权限负对照三种角色（公司管理员/部门管理者/员工）+ 跑批耗时实测（20 题是否 ≤5 分钟） | 自查表全绿 + 重跑证据 + 耗时数据 | A72 |
 

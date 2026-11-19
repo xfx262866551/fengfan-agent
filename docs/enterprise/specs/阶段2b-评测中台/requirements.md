@@ -215,3 +215,95 @@ eval: total=2 passed=1 failed=1 traceable=2
 
 **单测**（`eval_pipeline_test.go`，共 14 例）：负对照通过/失败/越权泄漏/仍要求可溯源、
 正向题失败分类、`expect_no_answer` 解析、别名按层级/优先有内容/并列确定/未解析保留/真 ID 透传。
+
+---
+
+## 6 任务92 实施记录（2026-11-19，建表 + 内核搬家）
+
+### 6.1 迁移号（三套连号，先查后写）
+
+| 目录 | 上一个 | 本次 |
+|---|---|---|
+| `migrations/versioned` | 000157 | **000158_eval_runs** |
+| `migrations/sqlite` | 000065 | **000066_eval_runs** |
+| `migrations/mysql` | 000065 | **000066_eval_runs** |
+
+up/down 成对齐全。SQLite 实测：全新库顺序应用 67 个迁移全部成功，
+两张表与预期列完全一致。
+
+### 6.2 表结构（与 design.md D2 对齐，另加三列）
+
+按 design.md 建了两张表。相对 D2 补了三列，理由都是「没有它就没法用」：
+
+| 列 | 为什么加 |
+|---|---|
+| `eval_runs.golden_set` | 同一部署可能跑不同题集（黄金集 / 攻击样本），事后要能分辨 |
+| `eval_runs.tenant_id` | 多公司共用一套部署；不加会互相看不到/看到别人的历史 |
+| `eval_case_results.actual_kb_ids` | D2 有；用于排查「为什么这题说库不对」 |
+
+**没有**的列（R2.3 硬约束）：答案文本、模型输出、引用正文、检索片段。
+`eval_case_results` 只有 10 列，全是元数据。
+
+### 6.3 代码分层（design.md D3）
+
+| 文件 | 职责 |
+|---|---|
+| `internal/types/eval.go` | 两张表的模型 + 对比结构 |
+| `internal/application/repository/eval_run.go` | 纯数据访问（建/查/软删/并发检查） |
+| `internal/application/service/eval_runner.go` | **判定内核**（从 `cmd/` 搬来） |
+| `internal/application/service/eval_service.go` | 编排（建 run → 跑 → 落库 → 清理 → 对比） |
+| `cmd/eval-runner/main.go` | 只留参数解析 + 装配 + 调 Service |
+
+`EvalPipeline.RunEval` 保留旧签名，内部改为委托 `EvalRunner.Run`——
+既有的测试与调用方零改动，判定逻辑只有一份。
+
+### 6.4 并发控制与保留策略（D5 / D6）
+
+- **并发**：`StartRun` 在事务内查 `status='running'` 且 `tenant_id=?` 的行，
+  有则返回 `ErrEvalRunAlreadyRunning`。Postgres 用 `FOR UPDATE` 行锁；
+  SQLite 方言退化为普通查（Lite 单进程串行，语义仍成立）。
+- **按租户隔离**（实施时被单测抓出的缺陷）：最初查询漏了 `tenant_id`，
+  A 租户跑批会挡住 B 租户。`TestStartRunIsTenantScoped` 抓出来了。
+- **保留 50 次**：每次成功完成后 `PruneRuns(keep=50)`，软删 `deleted_at`，
+  不物理删除。单测验证「5 次保留 2 次 → 软删 3 次、物理行仍在」。
+
+### 6.5 对比按问题文本对齐（D4）
+
+`diffCaseResults` 是纯函数，单测锁死语义：
+- 两轮题目顺序/索引不同也能识别同一题的进退；
+- 改写题目文本 = 旧题消失 + 新题出现（不误判为回归）；
+- 四类结果按问题文本排序，前端不会看到抖动次序。
+
+### 6.6 最关键的验收：搬家前后结果一致（A72⑦）
+
+用**含预期失败的混合集**（24 题：23 过 1 失败）而不是全绿集——
+全绿时任何搬迁都"一致"，测不出问题。
+
+| | 搬家前（`eval-runner-91.exe`） | 搬家后 |
+|---|---|---|
+| 总题数 | 24 | 24 |
+| 通过 / 失败 | 23 / 1 | 23 / 1 |
+| 可溯源 | 24 | 24 |
+| **逐题判定差异** | — | **0 条** |
+
+失败的那题是刻意的（`不存在的短语XYZ`），两边都报 `missing phrases`。
+
+### 6.7 落库实测
+
+```
+run_id=2 status=completed
+eval: total=24 passed=23 failed=1 traceable=24
+```
+
+库里：`eval_runs` 2 行（一次搬家前、一次搬家后），`eval_case_results` 每轮 24 行。
+抽查一行确认 `expected_kb_ids` 是真实库 UUID、`failure_reason=phrase_miss`，
+且**没有**答案文本列。
+
+### 6.8 已知边界
+
+- `internal/application/repository` 包里有 13 个既有失败（`VectorStoreID` /
+  `ModelUsage` 系列），根因是那些测试用裸 `AutoMigrate` 建
+  `knowledge_bases` 却缺 `hierarchy` 列（企业版加的列）。这是上游测试自身的问题，
+  与本批无关（文件来自上游提交 `cbdceba`，本批未改动）。
+- `internal/database` 的迁移测试在 Windows 上因 `file://E:\...` URL 解析失败，
+  已在交接文档记录为已知问题；本批改用「全新库顺序应用 67 个迁移」验证。

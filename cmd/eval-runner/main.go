@@ -10,10 +10,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
 
+	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/container"
@@ -133,13 +135,38 @@ func main() {
 		}
 		cases = service.ResolveKBRefs(cases, refs)
 
-		pipeline := &service.EvalPipeline{
-			RunQuery: func(ctx context.Context, tenantID uint64, question string) []service.CitationRef {
-				return searchCitations(ctx, kbSvc, kbs, question, *matchCount)
-			},
-			TraceChecker: service.NewDBCitationTraceChecker(db, kbShareSvc),
+		// 任务92/D3：判定逻辑已搬到 service.EvalRunner，这里只做「装配 + 落库」。
+		// CLI 与网页共用同一份内核，口径不会分叉。
+		traceChecker := service.NewDBCitationTraceChecker(db, kbShareSvc)
+		evalSvc := service.NewEvalService(repository.NewEvalRunRepository(db))
+		evalSvc.KeepRuns = 50
+		evalSvc.RunnerFactory = func(
+			_ context.Context, _ uint64,
+		) (*service.EvalRunner, error) {
+			return &service.EvalRunner{
+				RunQuery: func(ctx context.Context, tenantID uint64, question string) []service.CitationRef {
+					return searchCitations(ctx, kbSvc, kbs, question, *matchCount)
+				},
+				TraceChecker: traceChecker,
+			}, nil
 		}
-		report := pipeline.RunEval(ctx, *tenantID, cases)
+
+		run, report, runErr := evalSvc.RunSync(ctx, service.EvalRunRequest{
+			TenantID:    *tenantID,
+			TriggerKind: types.EvalTriggerCLI,
+			TriggeredBy: callerID,
+			GoldenSet:   *goldenPath,
+			Cases:       cases,
+		})
+		if runErr != nil {
+			if errors.Is(runErr, repository.ErrEvalRunAlreadyRunning) {
+				return fmt.Errorf("another eval run is already running; wait for it to finish")
+			}
+			return fmt.Errorf("eval run: %w", runErr)
+		}
+		if run != nil {
+			fmt.Printf("run_id=%d status=%s\n", run.ID, run.Status)
+		}
 		printSummary(report)
 		// 导出成功（用例已进入本次跑批）后标记反馈已消费，避免下次重复追加
 		if len(feedbackIDs) > 0 {

@@ -6,10 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"time"
 
-	"github.com/Tencent/WeKnora/internal/logger"
-	"github.com/google/uuid"
 	"gopkg.in/yaml.v3"
 )
 
@@ -53,6 +50,8 @@ type EvalCaseResult struct {
 	FailureKind string `json:"failure_kind,omitempty"`
 	// HitKBIDs 实际命中的知识库 ID（去重），供对比与排查。
 	HitKBIDs []string `json:"hit_kb_ids,omitempty"`
+	// ExpectedKBIDs 这道题的期望库（落库用；解析后的真实 ID）。
+	ExpectedKBIDs []string `json:"expected_kb_ids,omitempty"`
 }
 
 // EvalPipeline 评测回归管线：加载黄金集 YAML → 逐条跑检索+溯源 → 出对比报告。
@@ -190,61 +189,14 @@ func orKeep(value, fallback string) string {
 
 // RunEval 对评测集逐条跑检索并判定。
 //
-// 正向题（默认）：
-//  1. 每条引用可溯源（A8：100%）；
-//  2. 期望库命中：citations 中至少一条来自 expected_kb_ids（未配置则跳过）；
-//  3. 关键短语命中：引用正文中至少出现 expected_key_phrases 的一个（未配置则跳过）。
-//
-// 负对照题（ExpectNoAnswer=true，任务91）判定反向：
-//  1. 引用仍必须可溯源——检索到的东西不能是凭空生成的；
-//  2. 期望库**不得**被命中（越权题：无权库的 ID 出现在 expected_kb_ids，
-//     命中即说明越权检索成功）；未配置 expected_kb_ids 时跳过这一条；
-//  3. 关键短语**不得**出现在引用正文里（无答案题：库内没有的内容不该被检索出来）。
+// 判定实现委托给 EvalRunner（任务92 起 CLI 与网页共用同一份内核）：
+// 这里保留旧签名，避免既有调用方与测试改动；新增的落库/对比在 EvalService。
 func (p *EvalPipeline) RunEval(
 	ctx context.Context, tenantID uint64, cases []EvalCase,
 ) *EvalReport {
-	report := EvalReport{
-		Total:     len(cases),
-		RunnerID:  uuid.NewString(),
-		Timestamp: time.Now().Format(time.RFC3339),
-	}
-	for _, ec := range cases {
-		result := EvalCaseResult{Question: ec.Question}
-		citations := p.RunQuery(ctx, tenantID, ec.Question)
-		// 溯源判定（正负对照共用：检索到的引用必须都能落到真实 chunk）
-		traceReport := p.TraceChecker.CheckTraceability(ctx, citations)
-		result.Traceable = traceReport.Traceable == traceReport.Total
-		result.Untraceable = traceReport.Untraceable
-		result.HitKBIDs = hitKBIDs(citations)
-
-		if ec.ExpectNoAnswer {
-			p.judgeNegativeCase(ec, citations, &result)
-		} else {
-			p.judgePositiveCase(ec, citations, &result)
-		}
-
-		if !result.Traceable {
-			result.Detail = joinDetail(result.Detail, fmt.Sprintf("untraceable: %v", traceReport.Untraceable))
-			if result.FailureKind == "" {
-				result.FailureKind = FailureKindUntraceable
-			}
-		}
-		result.Passed = len(result.Detail) == 0
-		if result.Passed {
-			report.Passed++
-		} else {
-			report.Failed++
-		}
-		if result.Traceable {
-			report.Traceable++
-		}
-		report.Results = append(report.Results, result)
-	}
-	if report.Total > 0 {
-		logger.Infof(ctx, "eval pipeline: total=%d passed=%d failed=%d traceable=%d",
-			report.Total, report.Passed, report.Failed, report.Traceable)
-	}
-	return &report
+	runner := &EvalRunner{RunQuery: p.RunQuery, TraceChecker: p.TraceChecker}
+	report, _ := runner.Run(ctx, tenantID, cases)
+	return report
 }
 
 // 失败原因分类（任务92/R2.2 落库用；不含问答原文）。
