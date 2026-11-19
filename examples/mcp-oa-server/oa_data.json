@@ -1,0 +1,93 @@
+{
+  "approvals": [
+    {
+      "approval_no": "OA-2026-0312",
+      "type": "leave",
+      "title": "李四的年假申请（3 天）",
+      "applicant": "李四",
+      "current_owner": "王经理",
+      "status": "pending",
+      "amount": null,
+      "submitted_at": "2026-11-18 09:30",
+      "timeline": [
+        {"node": "发起", "actor": "李四", "at": "2026-11-18 09:30", "result": "提交"},
+        {"node": "部门管理者审批", "actor": "王经理", "at": null, "result": "待处理"}
+      ]
+    },
+    {
+      "approval_no": "OA-2026-0315",
+      "type": "expense",
+      "title": "赵六的差旅报销（上海）",
+      "applicant": "赵六",
+      "current_owner": "王经理",
+      "status": "pending",
+      "amount": 1860,
+      "submitted_at": "2026-11-19 14:05",
+      "timeline": [
+        {"node": "发起", "actor": "赵六", "at": "2026-11-19 14:05", "result": "提交"},
+        {"node": "部门管理者审批", "actor": "王经理", "at": null, "result": "待处理"}
+      ]
+    },
+    {
+      "approval_no": "OA-2026-0298",
+      "type": "expense",
+      "title": "李四的差旅报销（北京）",
+      "applicant": "李四",
+      "current_owner": "财务",
+      "status": "approved",
+      "amount": 920,
+      "submitted_at": "2026-11-12 10:20",
+      "timeline": [
+        {"node": "发起", "actor": "李四", "at": "2026-11-12 10:20", "result": "提交"},
+        {"node": "部门管理者审批", "actor": "王经理", "at": "2026-11-13 09:00", "result": "通过"},
+        {"node": "财务复核", "actor": "财务", "at": "2026-11-14 15:30", "result": "通过"}
+      ]
+    }
+  ],
+  "expense_reports": [
+    {
+      "report_no": "EX-2026-1101",
+      "employee": "李四",
+      "amount": 920,
+      "trip": "北京 · 客户现场支持（11-10 至 11-12）",
+      "status": "approved",
+      "submitted_at": "2026-11-12"
+    },
+    {
+      "report_no": "EX-2026-1130",
+      "employee": "李四",
+      "amount": 1860,
+      "trip": "上海 · 供应商评审（11-18 至 11-20）",
+      "status": "pending",
+      "submitted_at": "2026-11-20"
+    },
+    {
+      "report_no": "EX-2026-1131",
+      "employee": "李四",
+      "amount": 340,
+      "trip": "杭州 · 培训（11-05 至 11-06）",
+      "status": "rejected",
+      "submitted_at": "2026-11-06"
+    }
+  ],
+  "leave_balances": [
+    {
+      "employee": "李四",
+      "leave_type": "annual",
+      "quota_days": 15,
+      "used_days": 5
+    },
+    {
+      "employee": "李四",
+      "leave_type": "sick",
+      "quota_days": 12,
+      "used_days": 2
+    },
+    {
+      "employee": "李四",
+      "leave_type": "personal",
+      "quota_days": 5,
+      "used_days": 1
+    }
+  ]
+}

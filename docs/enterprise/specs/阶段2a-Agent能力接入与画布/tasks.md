@@ -54,3 +54,4 @@
 | 日期 | 谁 | 事项 |
 |:----|:--|:----|
 | 2026-11-17 | 人+agent | 从用户「营销/OA/ERP 搞错方向了」的质疑建立本 spec。查证：营销出图是 HTTP 端点（agent 调不到），OA 查询已是 tool（方向正确），三条通道（tool/skill/MCP）基础设施均已存在但营销走错。PRD 记 7.2-53/7.2-54 |
+| 2026-11-20 | 人+agent | **阶段 2a 第一批交付（75/79/80/82）**：75 AGENTS.md 三分法（fa62126）；79 CanvasPanel 画布面板（CDP 8/8）；80 画布版本历史（CDP 4/4）；82 `examples/mcp-oa-server/` 可运行 OA MCP 示例——WeKnora `/mcp-services/:id/test` 发现 5 工具、MCP client 实测调用 `query_leave_balance` 返回剩余 10 天，`query_external_db` 零改动。76/77/78/81 未做（等出图模型） |
