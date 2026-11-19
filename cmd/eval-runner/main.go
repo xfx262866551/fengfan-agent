@@ -127,7 +127,7 @@ func main() {
 		}
 		// 越权负对照需要一个「同公司但当前调用者无权读」的库。ListKnowledgeBases
 		// 只返回可见库，所以这里直接找同公司下别的租户里、有内容的库，标为不可读。
-		if forbiddenID := pickForbiddenKB(db, ctx, *tenantID); forbiddenID != "" {
+		if forbiddenID := pickForbiddenKB(db, ctx, *tenantID, callerID); forbiddenID != "" {
 			refs = append(refs, service.KBRef{
 				ID: forbiddenID, Tenant: *tenantID, Readable: false,
 				Documents: docCounts[forbiddenID],
@@ -261,7 +261,7 @@ func printSummary(r *service.EvalReport) {
 // 尽量找到真实的对照库）。
 //
 // 只看同公司（同 parent 或同根）的兄弟租户，避免把完全无关的租户当成对照。
-func pickForbiddenKB(db *gorm.DB, ctx context.Context, tenantID uint64) string {
+func pickForbiddenKB(db *gorm.DB, ctx context.Context, tenantID uint64, callerUserID string) string {
 	var id string
 	row := db.WithContext(ctx).Raw(
 		`SELECT kb.id
@@ -274,9 +274,26 @@ func pickForbiddenKB(db *gorm.DB, ctx context.Context, tenantID uint64) string {
 		        SELECT COALESCE(parent_id, id) FROM tenants WHERE id = ?
 		      )
 		    )
+		    -- 任务98：越权对照库必须「真正无权」。检索层认 kb_access_grants
+		    -- 的 active 授权与 kb_access_requests 的 approved 借调——持有任何
+		    -- 一个的库不算无权，不能当对照（否则负对照把有权的库当无权测）。
+		    AND kb.id NOT IN (
+		      SELECT g.kb_id FROM kb_access_grants g
+		       WHERE g.status = 'active'
+		         AND (g.grantee_tenant_id = ?
+		              OR g.grantee_user_id IN (
+		                  SELECT tm.user_id FROM tenant_members tm
+		                   WHERE tm.tenant_id = ?))
+		    )
+		    AND kb.id NOT IN (
+		      SELECT r.knowledge_base_id FROM kb_access_requests r
+		       WHERE r.status = 'approved'
+		         AND r.requester_user_id = ?
+		         AND (r.expires_at IS NULL OR r.expires_at > NOW())
+		    )
 		  GROUP BY kb.id
 		  ORDER BY COUNT(c.id) DESC, kb.id ASC
-		  LIMIT 1`, tenantID, tenantID).Row()
+		  LIMIT 1`, tenantID, tenantID, tenantID, tenantID, callerUserID).Row()
 	if row == nil {
 		return ""
 	}

@@ -36,6 +36,12 @@ type CitationTraceReport struct {
 type CitationTraceChecker struct {
 	gates      access.EnterpriseGates
 	metaLookup access.KBMetaLookup
+	// grantLookup 判定「调用者是否持有对某库的已批准借调授权」（A3）。
+	// 为 nil 时跳过该判定（保持既有行为）。与检索层同口径必需：
+	// 检索范围含生效借调授权，溯源若不认 grants，借调用户的引用全红。
+	grantLookup func(ctx context.Context, userID string, kbID string) (bool, error)
+	// rootTenantID 是公司根租户 ID（A65① 公司库可见性判定用）。0 = 未知。
+	rootTenantID uint64
 }
 
 // NewCitationTraceChecker constructs the checker.
@@ -61,9 +67,28 @@ func (c *CitationTraceChecker) CheckTraceability(
 		// 无权库的引用 = 泄露，判不可溯源（fail-closed）
 		gates := c.gates
 		gates.Meta = staticMetaLookup{meta: meta}
+		// 任务98：A65① 公司库可见性与检索列表聚合同口径——根租户的
+		// enterprise 库对全公司可见（检索层分支①直接广播），跨租户引用
+		// 不因此判不可溯源。
+		if c.rootTenantID != 0 && meta.TenantID == c.rootTenantID &&
+			meta.Hierarchy == types.KBHierarchyEnterprise {
+			report.Traceable++
+			continue
+		}
 		allowed, gateErr := gates.CheckReadableForKB(ctx, ref.KnowledgeBaseID,
 			meta.TenantID, types.OrgRoleViewer)
 		if gateErr != nil || !allowed {
+			// 任务98：A3 借调授权与检索层同口径——共享判定不通过时，
+			// 持有已批准借调授权（approved 且未过期）的调用者仍可溯源。
+			if c.grantLookup != nil {
+				caller := types.CallerFromContext(ctx)
+				if caller != (types.Caller{}) && caller.UserID != "" {
+					if granted, gErr := c.grantLookup(ctx, caller.UserID, ref.KnowledgeBaseID); gErr == nil && granted {
+						report.Traceable++
+						continue
+					}
+				}
+			}
 			report.Untraceable = append(report.Untraceable, ref.ChunkID)
 			continue
 		}
@@ -89,6 +114,13 @@ func (s staticMetaLookup) GetKBTierMeta(
 
 // NewDBCitationTraceChecker 装配生产判定核：db 元数据查询 + 协议开关 +
 // 共享判定（与 WireEnterpriseTierGate 同一语义），供黄金集跑批 CLI 使用。
+//
+// 返回的 checker 带两个与检索层对齐的口径（任务98 实测发现的分裂）：
+//   - A65① 公司库可见性：根租户的 enterprise 库对全公司可见（检索列表聚合
+//     分支①直接广播它）。溯源不认这条口径时，部门成员对公司库的引用全部
+//     判不可溯源（fail-closed 全红）。
+//   - A3 借调授权：检索层的可读范围含「生效的跨租户借调授权」。溯源不认时，
+//     借调用户的引用同样全红。
 func NewDBCitationTraceChecker(
 	db *gorm.DB, kbShareService interfaces.KBShareService,
 ) *CitationTraceChecker {
@@ -109,5 +141,27 @@ func NewDBCitationTraceChecker(
 		},
 		Agreement: &tierAgreementGateAdapter{repo: repo},
 	}
-	return NewCitationTraceChecker(gates, meta)
+	checker := NewCitationTraceChecker(gates, meta)
+	// A65①：预查公司根租户 ID（构造时一次，判定循环里比对）。
+	var rootTenantID uint64
+	var root types.Tenant
+	if err := db.WithContext(context.Background()).
+		Where("parent_id IS NULL AND deleted_at IS NULL").
+		First(&root).Error; err == nil {
+		rootTenantID = root.ID
+	}
+	checker.rootTenantID = rootTenantID
+	// A3 借调授权只读查询：审批仓储的 HasApprovedGrant（approved 且未过期）。
+	grantRepo := repository.NewKBAccessRequestRepository(db)
+	checker.WithApprovedGrants(grantRepo.HasApprovedGrant)
+	return checker
+}
+
+// WithApprovedGrants 注入 A3 借调授权判定（approved 的 kb_access_requests）。
+// nil 时跳过该判定，保持既有行为。
+func (c *CitationTraceChecker) WithApprovedGrants(
+	lookup func(ctx context.Context, userID string, kbID string) (bool, error),
+) *CitationTraceChecker {
+	c.grantLookup = lookup
+	return c
 }

@@ -2621,7 +2621,7 @@ func newEvalHandler(
 			return countEvalChunks(ctx, db)
 		},
 		ForbiddenFinder: func(ctx context.Context, tenantID uint64) string {
-			return findForbiddenEvalKB(ctx, db, tenantID)
+			return findForbiddenEvalKB(ctx, db, tenantID, callerUserIDFromCtx(ctx))
 		},
 	}
 
@@ -2658,6 +2658,14 @@ func defaultGoldenSetPath() string {
 	return "docs/enterprise/specs/阶段1-底座与知识问答/黄金集-阶段1.yaml"
 }
 
+// callerUserIDFromCtx 取上下文里的调用者用户 ID（越权对照库判定按用户排除授权）。
+func callerUserIDFromCtx(ctx context.Context) string {
+	if caller := types.CallerFromContext(ctx); caller != (types.Caller{}) {
+		return caller.UserID
+	}
+	return ""
+}
+
 // countEvalChunks 统计各库 chunk 数（同层级多库时优先选有内容的）。
 func countEvalChunks(ctx context.Context, db *gorm.DB) map[string]int {
 	out := map[string]int{}
@@ -2679,7 +2687,7 @@ func countEvalChunks(ctx context.Context, db *gorm.DB) map[string]int {
 }
 
 // findForbiddenEvalKB 找「同公司但非本租户」且有内容的库，作为越权负对照目标。
-func findForbiddenEvalKB(ctx context.Context, db *gorm.DB, tenantID uint64) string {
+func findForbiddenEvalKB(ctx context.Context, db *gorm.DB, tenantID uint64, callerUserID string) string {
 	var id string
 	row := db.WithContext(ctx).Raw(
 		`SELECT kb.id
@@ -2692,9 +2700,25 @@ func findForbiddenEvalKB(ctx context.Context, db *gorm.DB, tenantID uint64) stri
 		        SELECT COALESCE(parent_id, id) FROM tenants WHERE id = ?
 		      )
 		    )
+		    -- 任务98：越权对照库必须「真正无权」——检索层认 active 授权与
+		    -- approved 借调，持有任一者的库不能当对照。
+		    AND kb.id NOT IN (
+		      SELECT g.kb_id FROM kb_access_grants g
+		       WHERE g.status = 'active'
+		         AND (g.grantee_tenant_id = ?
+		              OR g.grantee_user_id IN (
+		                  SELECT tm.user_id FROM tenant_members tm
+		                   WHERE tm.tenant_id = ?))
+		    )
+		    AND kb.id NOT IN (
+		      SELECT r.knowledge_base_id FROM kb_access_requests r
+		       WHERE r.status = 'approved'
+		         AND r.requester_user_id = ?
+		         AND (r.expires_at IS NULL OR r.expires_at > NOW())
+		    )
 		  GROUP BY kb.id
 		  ORDER BY COUNT(c.id) DESC, kb.id ASC
-		  LIMIT 1`, tenantID, tenantID).Row()
+		  LIMIT 1`, tenantID, tenantID, tenantID, tenantID, callerUserID).Row()
 	if row == nil {
 		return ""
 	}

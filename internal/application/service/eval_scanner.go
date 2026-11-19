@@ -91,16 +91,19 @@ func SearchCitations(
 			logger.Warnf(ctx, "eval search failed: kb=%s question=%q err=%v", kb.ID, question, err)
 			continue
 		}
+		collected := 0
 		for _, r := range results {
 			if r == nil {
 				continue
 			}
+			collected++
 			citations = append(citations, CitationRef{
 				ChunkID: r.ID, KnowledgeBaseID: kb.ID,
 				KnowledgeBaseName: kb.Name, KnowledgeBaseTenantID: kb.TenantID,
 				Content: r.Content,
 			})
 		}
+		logger.Infof(ctx, "eval search collected: kb=%s total=%d", kb.ID, collected)
 	}
 	return citations
 }
