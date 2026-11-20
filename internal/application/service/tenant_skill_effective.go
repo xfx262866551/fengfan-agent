@@ -130,19 +130,37 @@ func effectiveTenantSkills(
 }
 
 // hostSkillsForRun is skillsForRun on Lite: skills installed on this machine,
-// offered only while their files are actually on disk.
+// offered only while their files are actually on disk, plus the built-in
+// instruction packs.
+//
+// The two classes have different requirements, which is why the tree is not a
+// precondition for the whole function. An installed skill is only runnable if
+// its files sit under the local tree, so a missing tree hides exactly those.
+// The built-in skills (office writing, marketing-image) are go:embed
+// instruction packs whose body is the row's Instructions column: nothing about
+// them reads the filesystem (see TenantSkillSource.LoadSkillInstructions), so
+// they are offered even when this machine has no skills root at all. Gating
+// them behind the tree was what left a fresh Lite install with no skills
+// whatsoever.
+//
+// agent-browser is not included: it teaches a CLI that lives in the Desktop
+// base image, which the host backend does not necessarily carry.
 func hostSkillsForRun(
 	ctx context.Context, skills installedSkillLister, tree HostSkillTree, tenantID uint64,
 ) (string, []*types.TenantSkillEntity) {
-	if skills == nil || tree == nil || tenantID == 0 {
+	if tenantID == 0 {
 		return sandbox.HostSkillTargetID, nil
+	}
+	builtin := builtinOfficeSkillRows(ctx, tenantID, sandbox.HostSkillTargetID)
+	if skills == nil || tree == nil {
+		return sandbox.HostSkillTargetID, builtin
 	}
 	rows, err := skills.ListSkillsByConfig(ctx, tenantID, sandbox.HostSkillTargetID)
 	if err != nil {
 		logger.Warnf(ctx, "[skill] list local skills failed: %v", err)
-		return sandbox.HostSkillTargetID, nil
+		return sandbox.HostSkillTargetID, builtin
 	}
-	usable := make([]*types.TenantSkillEntity, 0, len(rows))
+	usable := make([]*types.TenantSkillEntity, 0, len(rows)+len(builtin))
 	for _, row := range rows {
 		if row == nil || !row.Enabled || !tree.Installed(row.Name) {
 			continue
@@ -151,8 +169,5 @@ func hostSkillsForRun(
 			usable = append(usable, served)
 		}
 	}
-	if len(usable) == 0 {
-		return sandbox.HostSkillTargetID, nil
-	}
-	return sandbox.HostSkillTargetID, usable
+	return sandbox.HostSkillTargetID, mergeBuiltinSkills(usable, builtin)
 }

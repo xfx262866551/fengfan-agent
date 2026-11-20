@@ -300,22 +300,87 @@ type installedTree struct {
 
 func (t installedTree) Installed(name string) bool { return t.installed[name] }
 
-func TestHostSkillsForRunNeedsFilesOnDisk(t *testing.T) {
-	rows := []*types.TenantSkillEntity{
+func hostSkillRows() []*types.TenantSkillEntity {
+	return []*types.TenantSkillEntity{
 		{ID: "a", TenantID: 7, SandboxConfigID: "host", Name: "pdf", Enabled: true, Status: types.SkillStatusReady},
 		{ID: "b", TenantID: 7, SandboxConfigID: "host", Name: "docx", Enabled: true, Status: types.SkillStatusReady},
 		{ID: "c", TenantID: 7, SandboxConfigID: "host", Name: "xlsx", Enabled: false, Status: types.SkillStatusReady},
 	}
-	lister := listerFunc(func(_ context.Context, tenantID uint64, configID string) ([]*types.TenantSkillEntity, error) {
+}
+
+func hostSkillLister(t *testing.T, rows []*types.TenantSkillEntity) installedSkillLister {
+	t.Helper()
+	return listerFunc(func(_ context.Context, tenantID uint64, configID string) ([]*types.TenantSkillEntity, error) {
 		require.Equal(t, uint64(7), tenantID)
 		require.Equal(t, sandbox.HostSkillTargetID, configID)
 		return rows, nil
 	})
-	configID, got := hostSkillsForRun(context.Background(), lister,
+}
+
+func TestHostSkillsForRunNeedsFilesOnDisk(t *testing.T) {
+	configID, got := hostSkillsForRun(context.Background(), hostSkillLister(t, hostSkillRows()),
 		installedTree{installed: map[string]bool{"pdf": true, "xlsx": true}}, 7)
 	require.Equal(t, sandbox.HostSkillTargetID, configID)
-	require.Len(t, got, 1)
-	require.Equal(t, "pdf", got[0].Name)
+
+	// Only pdf is enabled, ready, and actually on disk; the builtin office
+	// packs come along because they do not need the disk at all.
+	expected := append([]string{"pdf"}, officeSkillNames()...)
+	require.ElementsMatch(t, expected, skillNames(got))
+}
+
+// 负对照：tree == nil（本机没有 ~/.weknora）时，DB 里 enabled+ready 但磁盘没有
+// 文件的安装行仍然不可见；内置技能则不受影响。
+func TestHostSkillsForRunOffersBuiltinsWithoutAnySkillsRoot(t *testing.T) {
+	configID, got := hostSkillsForRun(context.Background(), hostSkillLister(t, hostSkillRows()), nil, 7)
+
+	require.Equal(t, sandbox.HostSkillTargetID, configID)
+	require.ElementsMatch(t, officeSkillNames(), skillNames(got))
+	require.NotContains(t, skillNames(got), "pdf", "an installed skill without files must stay hidden")
+	require.NotContains(t, skillNames(got), "docx")
+	require.NotContains(t, skillNames(got), "agent-browser", "the Desktop CLI is not part of the host backend")
+	for _, row := range got {
+		require.True(t, row.Builtin)
+		require.NotEmpty(t, row.Instructions)
+		require.Equal(t, sandbox.HostSkillTargetID, row.SandboxConfigID)
+		require.Equal(t, uint64(7), row.TenantID)
+	}
+}
+
+func TestHostSkillsForRunOffersBuiltinsWhenTheListingFails(t *testing.T) {
+	lister := listerFunc(func(context.Context, uint64, string) ([]*types.TenantSkillEntity, error) {
+		return nil, errors.New("db is down")
+	})
+
+	_, got := hostSkillsForRun(context.Background(), lister,
+		installedTree{installed: map[string]bool{"pdf": true}}, 7)
+
+	require.ElementsMatch(t, officeSkillNames(), skillNames(got))
+}
+
+func TestHostSkillsForRunLetsAnInstalledSkillReplaceTheBuiltin(t *testing.T) {
+	rows := []*types.TenantSkillEntity{
+		{ID: "own", TenantID: 7, SandboxConfigID: "host", Name: "office-weekly",
+			Enabled: true, Status: types.SkillStatusReady, Instructions: "my own weekly"},
+	}
+	_, got := hostSkillsForRun(context.Background(), hostSkillLister(t, rows),
+		installedTree{installed: map[string]bool{"office-weekly": true}}, 7)
+
+	count := 0
+	for _, row := range got {
+		if row.Name == "office-weekly" {
+			count++
+			require.False(t, row.Builtin, "the administrator's own skill must win")
+			require.Equal(t, "my own weekly", row.Instructions)
+		}
+	}
+	require.Equal(t, 1, count)
+	require.Len(t, got, len(officeSkillNames()))
+}
+
+func TestHostSkillsForRunWithoutATenantOffersNothing(t *testing.T) {
+	_, got := hostSkillsForRun(context.Background(), hostSkillLister(t, hostSkillRows()),
+		installedTree{installed: map[string]bool{"pdf": true}}, 0)
+	require.Empty(t, got)
 }
 
 func desktopFixture(t *testing.T) *effectiveFixture {
@@ -407,8 +472,10 @@ func TestListUsableSkillsOnHostUsesDiskNotSnapshot(t *testing.T) {
 		},
 	}
 	got := desktop.ListUsableSkills(context.Background(), 7, sandbox.HostSkillTargetID)
-	require.Len(t, got, 1)
-	require.Equal(t, "pdf", got[0].Name)
+	require.ElementsMatch(t, append([]string{"pdf"}, officeSkillNames()...), skillNames(got))
+	// docx is enabled+ready in the DB but has no files on disk: it must not
+	// be offered, while the builtins beside it are.
+	require.NotContains(t, skillNames(got), "docx")
 
 	web := &TenantSkillService{skills: repo}
 	require.Empty(t, web.ListUsableSkills(context.Background(), 7, sandbox.HostSkillTargetID))
