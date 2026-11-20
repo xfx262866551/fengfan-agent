@@ -3,15 +3,10 @@
         <!-- 展开时：Logo + 搜索/折叠按钮同行 -->
         <div class="logo_row" v-if="!uiStore.sidebarCollapsed">
             <div class="logo_box" @click="router.push('/platform/knowledge-bases')" style="cursor: pointer;">
-                <!-- 任务53/A48：旧位图 logo（含 WEKNORA 字样）换成风帆透明底图形标记。
-                     内联 SVG + currentColor 跟随主题（浅色深描边 / 深色浅描边）。 -->
-                <svg class="logo-mark" viewBox="0 0 512 512" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
-                    <g fill="none" stroke="currentColor" stroke-width="34" stroke-linejoin="round"
-                        stroke-linecap="round">
-                        <path d="M176 96 L 176 404" />
-                        <path d="M176 150 C 320 190 398 300 406 402 C 330 366 248 356 176 360" />
-                    </g>
-                </svg>
+                <!-- 任务107/A48：logo 换成设计稿方案一「领航双帆」。
+                     设计稿是渐变填充，不吃 currentColor，所以走 <img> 引静态资源；
+                     内联 SVG 会让多个渐变 id 在同一页冲突。路径用 BASE_URL 拼，兼容子路径部署。 -->
+                <img class="logo-mark" :src="`${basePath}logo/icon.svg`" alt="风帆" width="64" height="64" />
                 <sup v-if="isLiteEdition" class="lite-badge">Lite</sup>
             </div>
             <div class="logo_actions">
@@ -362,6 +357,9 @@ const isMacLike = typeof navigator !== 'undefined' && /Mac|iPod|iPhone|iPad/.tes
 const cmdModKeyLabel = isMacLike ? '⌘' : 'Ctrl';
 const route = useRoute();
 const router = useRouter();
+// 任务107/A48：静态资源走 public/，路径必须带 BASE_URL，否则 VITE_BASE_PATH
+// 非根的子路径部署会 404。
+const basePath = import.meta.env.BASE_URL || '/';
 const currentpath = ref('');
 const total = ref(0);
 const sessionBuckets = ref<Record<string, SidebarSessionBucket>>({});
@@ -1418,12 +1416,13 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
         min-width: 0;
         overflow: hidden;
 
-        // 任务53/A48：风帆图形标记是正方形，适配 39px 高的 logo_row。
-        // 颜色走 currentColor：浅色主题用深海底色描边，深色主题切浅灰（见文件末尾）。
+        // 任务107/A48：方案一「领航双帆」图形标。32px 是设计规范里的导航栏默认尺寸。
+        // 渐变填充由 SVG 自带，不再跟随主题色。
         .logo-mark {
-            height: 26px;
-            width: auto;
-            color: #0B2545;
+            height: 32px;
+            width: 32px;
+            object-fit: contain;
+            display: block;
         }
 
         .lite-badge {
@@ -2038,11 +2037,8 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
 }
 </style>
 <style lang="less">
-// 任务53/A48：风帆 mark 用 currentColor 描边，深色主题直接切浅灰
-// （旧位图时代的 invert(1) filter 方案随位图资产一起退役）。
-html[theme-mode="dark"] .aside_box .logo_box .logo-mark {
-    color: #F5F6F8;
-}
+// 任务107/A48：logo 是渐变填充的 SVG 图片，深浅主题共用一个资源，不再需要
+// currentColor 覆盖（旧的内联 SVG + html[theme-mode="dark"] color 覆盖随任务53 方案退役）。
 
 // Dark mode: 滚动条在深色背景下需要更亮的颜色才看得见
 html[theme-mode="dark"] .aside_box .menu_top:hover {

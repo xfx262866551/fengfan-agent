@@ -96,7 +96,11 @@
     </div>
 
     <!-- Product name - Top Left (neutral; no upstream branding) -->
+    <!-- 任务107/A48：图形标 + i18n 品牌名横排。刻意不用 lockup-*.svg：那把「风帆」
+         两个字写死在 SVG 里，而本站品牌名走 brand.ts 的 BRAND_NAMES（六语言不同），
+         用 lockup 会让英文/日文界面显示中文。 -->
     <div class="header-logo">
+      <img class="brand-mark" :src="`${basePath}logo/icon.svg`" alt="" width="64" height="64" />
       <span class="brand-name">{{ $t('auth.productName') }}</span>
     </div>
 
@@ -355,6 +359,8 @@ import screenshot4 from '@/assets/img/screenshot-4.svg'
 
 const router = useRouter()
 const route = useRoute()
+// 任务107/A48：logo 在 public/logo/，路径必须带 BASE_URL 才能兼容子路径部署。
+const basePath = import.meta.env.BASE_URL || '/'
 const authStore = useAuthStore()
 const { t, tm, locale } = useI18n()
 const { formatRole, roleIcon } = useRoleLabel()
@@ -1175,6 +1181,18 @@ onMounted(async () => {
   top: 32px;
   left: 50px;
   z-index: 100;
+  /* 任务107/A48：图形标与品牌名横排 */
+  display: flex;
+  align-items: center;
+  gap: 10px;
+
+  .brand-mark {
+    height: 40px;
+    width: 40px;
+    object-fit: contain;
+    display: block;
+    flex: none;
+  }
 
   .brand-name {
     color: var(--td-text-color-anti);

@@ -11,8 +11,14 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="keywords" content="知识问答、企业智能助手、知识库、智能体、文档解析、语义检索、自然语言处理、人工智能"/>
     <meta name="description" content="风帆：大语言模型驱动的企业知识问答、智能体与文档工作流平台。"/>
-    <link rel="shortcut icon" type="image/png" href="./public/favicon.ico"/>
-    <link rel="apple-touch-icon" sizes="120x120" type="image/png" href="./public/favicon.ico"/>
+    <!-- 任务107/A48：favicon 换成方案一「领航双帆」深底徽章版。
+         public/ 下的文件构建时原样复制到产物根，用 %BASE_URL% 拼路径：
+         写 ./public/... 会被 Vite 当成相对资源导入并加哈希搬进 /assets/，
+         子路径部署时 favicon 路径就跟着变；%BASE_URL% 与下方 config.js 同法，最稳。
+         旧 public/favicon.ico 是上游跟踪文件，保留不删（已无引用，无副作用）。 -->
+    <link rel="icon" type="image/svg+xml" href="%BASE_URL%logo/favicon.svg"/>
+    <link rel="shortcut icon" type="image/svg+xml" href="%BASE_URL%logo/favicon.svg"/>
+    <link rel="apple-touch-icon" sizes="120x120" href="%BASE_URL%logo/favicon.svg"/>
 </head>
 <body>
 <script>
