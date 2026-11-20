@@ -124,6 +124,62 @@ func TestExternalDSServicePasswordChangeResetsVerification(t *testing.T) {
 	assert.Equal(t, "改个名字", updated2.Name)
 }
 
+// 任务112/A21：用空密码（"不改密码"）改连接目标（Host/Username/端口/库/驱动/TLS）
+// 的任何一项，都必须让 Enabled=true 与 LastTestOK=true 失效——否则等于拿
+// A 库的只读认证冒充 B 库。改完必须重新测试才能再次启用。
+func TestUpdateConnectionTargetInvalidatesReadOnlyStatus(t *testing.T) {
+	svc, _ := newExternalDSService(t)
+	ctx := context.Background()
+	ds, err := svc.Create(ctx, 100, validInput())
+	require.NoError(t, err)
+
+	cases := []struct {
+		name string
+		mut  func(in *CreateExternalDataSourceInput)
+		what string
+	}{
+		{"host", func(in *CreateExternalDataSourceInput) { in.Host = "oa-new.internal" }, "主机"},
+		{"username", func(in *CreateExternalDataSourceInput) { in.Username = "reader2" }, "用户名"},
+		{"port", func(in *CreateExternalDataSourceInput) { in.Port = 3307 }, "端口"},
+		{"database", func(in *CreateExternalDataSourceInput) { in.Database = "oa2" }, "库名"},
+		{"driver", func(in *CreateExternalDataSourceInput) { in.Driver = "postgres" }, "驱动"},
+		{"tls", func(in *CreateExternalDataSourceInput) { in.TLSMode = "require" }, "TLS"},
+	}
+	// 负对照先行（数据源还在创建基线）：什么都不改（纯改名 + 空密码）→ 状态保留
+	yes := true
+	ds.LastTestOK = &yes
+	ds.Enabled = true
+	require.NoError(t, svc.(*externalDataSourceService).repo.Update(ctx, ds))
+	in := validInput()
+	in.Password = ""
+	in.Name = "只是改名"
+	updated, err := svc.Update(ctx, 100, ds.ID, in)
+	require.NoError(t, err)
+	assert.True(t, updated.Enabled, "连接目标未变时状态应保留")
+	assert.NotNil(t, updated.LastTestOK)
+
+	for _, c := range cases {
+		// 每个用例先把数据源恢复成"已测通已启用"
+		cur, err := svc.Get(ctx, 100, ds.ID)
+		require.NoError(t, err)
+		cur.LastTestOK = &yes
+		cur.Enabled = true
+		require.NoError(t, svc.(*externalDataSourceService).repo.Update(ctx, cur))
+
+		in := validInput()
+		in.Password = "" // 空密码 = 不改密码，正是要堵的场景
+		c.mut(&in)
+		updated, err := svc.Update(ctx, 100, ds.ID, in)
+		require.NoError(t, err, c.what)
+		assert.False(t, updated.Enabled, "改%s后必须停用", c.what)
+		assert.Nil(t, updated.LastTestOK, "改%s后校验结论必须清空", c.what)
+
+		// 紧接着启用必须失败：没有新的测通结论
+		err = svc.Enable(ctx, 100, ds.ID)
+		require.Error(t, err, "改%s后未重新测试不得启用", c.what)
+	}
+}
+
 // 入参校验：缺字段/非法驱动一律拒绝，且错误可识别。
 func TestExternalDSServiceValidation(t *testing.T) {
 	svc, _ := newExternalDSService(t)

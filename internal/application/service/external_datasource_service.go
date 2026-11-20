@@ -175,13 +175,24 @@ func (s *externalDataSourceService) Update(
 	if err != nil {
 		return nil, ErrExternalDSNotFound
 	}
+	oldDriver := existing.Driver
+	oldHost := existing.Host
+	oldPort := existing.Port
+	oldDatabase := existing.Database
+	oldUsername := existing.Username
+	oldTLSMode := existing.TLSMode
 	existing.Name = strings.TrimSpace(in.Name)
-	existing.Driver = types.ExternalDBDriver(strings.ToLower(strings.TrimSpace(in.Driver)))
-	existing.Host = strings.TrimSpace(in.Host)
+	newDriver := types.ExternalDBDriver(strings.ToLower(strings.TrimSpace(in.Driver)))
+	newHost := strings.TrimSpace(in.Host)
+	newDatabase := strings.TrimSpace(in.Database)
+	newUsername := strings.TrimSpace(in.Username)
+	newTLSMode := strings.TrimSpace(in.TLSMode)
+	existing.Driver = newDriver
+	existing.Host = newHost
 	existing.Port = in.Port
-	existing.Database = strings.TrimSpace(in.Database)
-	existing.Username = strings.TrimSpace(in.Username)
-	existing.TLSMode = strings.TrimSpace(in.TLSMode)
+	existing.Database = newDatabase
+	existing.Username = newUsername
+	existing.TLSMode = newTLSMode
 	// 密码留空表示"不修改"：管理员改其它字段时不必重新输入密码。
 	if in.Password != "" {
 		cipher, err := utils.EncryptStoredSecret(in.Password)
@@ -189,7 +200,20 @@ func (s *externalDataSourceService) Update(
 			return nil, fmt.Errorf("external datasource: cannot encrypt password: %w", err)
 		}
 		existing.PasswordCipher = cipher
-		// 改了连接参数/凭据 → 之前的只读校验结论失效，必须重新测试。
+	}
+	// 任务112/A21：连接目标（驱动/主机/端口/库/用户名/TLS）与密码的任何一项
+	// 变化都必须让之前的只读校验结论失效。原先只在改密码时重置——管理员用
+	// 空密码（"不改密码"）把 Host 改成另一个库，Enabled=true 与 LastTestOK=true
+	// 原样保留，等于拿 A 库的只读认证冒充 B 库。
+	connChanged := oldDriver != newDriver ||
+		oldHost != newHost ||
+		oldPort != in.Port ||
+		oldDatabase != newDatabase ||
+		oldUsername != newUsername ||
+		oldTLSMode != newTLSMode ||
+		in.Password != ""
+	if connChanged {
+		// 连接参数/凭据变了 → 之前的只读校验结论失效，必须重新测试。
 		existing.Enabled = false
 		existing.LastTestOK = nil
 		existing.LastTestError = ""
