@@ -58,7 +58,9 @@ func NewMarketingService(
 	models interfaces.ModelService, audit interfaces.AuditLogService, brand MarketingBrandSearcher,
 ) MarketingService {
 	config := utils.DefaultSSRFSafeHTTPClientConfig()
-	config.Timeout = 90 * time.Second
+	// 出图耗时实测 1K 约 10-30s，官方说最长 60-360s（4K 更慢）——
+	// 90s 会把正常请求掐死（交付单风险表）。放宽到 6 分钟。
+	config.Timeout = 6 * time.Minute
 	config.MaxRedirects = 0
 	return &marketingService{
 		models: models, audit: audit, brand: brand,
@@ -206,14 +208,28 @@ func (s *marketingService) GenerateImage(
 	}
 	model := firstNonEmpty(in.Model, s.model)
 	size := firstNonEmpty(in.Size, s.size)
-	payload, err := json.Marshal(map[string]any{
+	// 档位尺寸统一成大写（1k → 1K）：provider 只认大写档位。
+	if types.IsImageSizeTier(size) {
+		size = strings.ToUpper(size)
+	}
+	payload := map[string]any{
 		"model": model, "prompt": in.Prompt, "n": 1, "size": size, "response_format": "b64_json",
-	})
+	}
+	// 任务77：档位 + 宽高比（1K/16:9 → 实测 1312x736）；精确 WxH 下不传。
+	if in.Ratio != "" {
+		payload["ratio"] = in.Ratio
+	}
+	// 任务77：图生图必须带输入图，否则是纯文生图。顶层 image 实测可用
+	// （交付单实测记录 3），不必塞 extra_body。
+	if len(in.ReferenceImages) > 0 {
+		payload["image"] = in.ReferenceImages
+	}
+	reqBody, err := json.Marshal(payload)
 	if err != nil {
 		return nil, fmt.Errorf("%w: cannot encode the request", ErrMarketingInvalid)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		s.baseURL+"/images/generations", bytes.NewReader(payload))
+		s.baseURL+"/images/generations", bytes.NewReader(reqBody))
 	if err != nil {
 		return nil, fmt.Errorf("%w: invalid image endpoint", ErrMarketingUnavailable)
 	}
@@ -274,11 +290,14 @@ func (s *marketingService) imageResult(
 	ctx context.Context, in types.MarketingImageInput, model, size, b64, mediaType, revised string,
 ) *types.MarketingImageResult {
 	s.logAudit(ctx, types.AuditActionMarketingImageGenerated, map[string]any{
-		"model": model, "size": size, "prompt_chars": len([]rune(in.Prompt)),
-		"media_type": mediaType, "bytes": base64.StdEncoding.DecodedLen(len(b64)),
+		"model": model, "size": size, "ratio": in.Ratio,
+		"reference_images": len(in.ReferenceImages),
+		"prompt_chars":     len([]rune(in.Prompt)),
+		"media_type":       mediaType, "bytes": base64.StdEncoding.DecodedLen(len(b64)),
 	})
 	return &types.MarketingImageResult{
-		ImageBase64: b64, MediaType: mediaType, Model: model, Size: size, RevisedPrompt: revised,
+		ImageBase64: b64, MediaType: mediaType, Model: model, Size: size,
+		Ratio: in.Ratio, ReferenceCount: len(in.ReferenceImages), RevisedPrompt: revised,
 	}
 }
 

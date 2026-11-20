@@ -638,6 +638,11 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	}))
 	must(container.Provide(service.NewMarketingService))
 	must(container.Provide(handler.NewMarketingHandler))
+	// 营销出图 tool（阶段2a 任务77/A68①）：把出图服务接到 agent 工具注册表。
+	// 未配 MARKETING_IMAGE_BASE_URL 的部署，agent 里勾了也不会注册。
+	must(container.Invoke(func(svc interfaces.AgentService, m service.MarketingService) {
+		service.WireMarketingImage(svc, m)
+	}))
 	// 钉钉扫码登录（M1 任务10 / A6）：此前 DingTalkSSOService 只被单测
 	// 构造过，既没有容器装配也没有路由——功能从未上线。
 	// 未配 DINGTALK_APP_KEY/SECRET 时返回 nil，路由不注册（fail-safe）。

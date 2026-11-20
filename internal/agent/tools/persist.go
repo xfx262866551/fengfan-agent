@@ -22,6 +22,10 @@ var persistStripFieldsByTool = map[string][]string{
 	LegacyToolReadSandboxFile: {"content", "content_base64"},
 	ToolWriteSandboxFile:      {"content", "content_base64"},
 	ToolEditSandboxFile:       {"content", "content_base64"},
+	// 营销出图（任务77/78）：image_data_uri 是几百 KB 到几 MB 的 base64。
+	// 实时 SSE 需要它（对话卡片渲染 + 推画布），但会话历史不重复存一份
+	// 大 blob——重载后的历史卡片显示文字摘要即可。
+	ToolGenerateMarketingImage: {"image_data_uri"},
 }
 
 // clientStripFieldsByTool is the lighter omit list for live SSE. The UI
@@ -156,9 +160,12 @@ func SanitizeAgentStepsForStorage(steps []types.AgentStep) []types.AgentStep {
 				continue
 			}
 			result := *tc.Result
-			if tc.Name == "local_browser" || tc.Name == ToolSearchKnowledge || tc.Name == ToolReadFile {
+			if tc.Name == "local_browser" || tc.Name == ToolSearchKnowledge || tc.Name == ToolReadFile ||
+				tc.Name == ToolGenerateMarketingImage {
 				// Screenshot bytes already live in Data for the result card;
 				// knowledge and file images are read again from storage.
+				// Marketing images are pushed to the live client's canvas and
+				// card via Data; history keeps no second copy of the bytes.
 				result.Images = nil
 			}
 			if isSandboxContentTool(tc.Name) {

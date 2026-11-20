@@ -51,6 +51,11 @@ const (
 	// workWaitToolSlack is added to work_wait's own wait so the final detailed
 	// read still fits after the wait elapses (D3).
 	workWaitToolSlack = 30 * time.Second
+	// marketingImageToolSlack is how much longer the agent wrapper waits than
+	// the marketing service's own 6-minute image budget（阶段2a 任务77：
+	// 官方耗时 60-360s，4K 更慢）——so the tool can return its own timeout
+	// result instead of being cancelled first by the generic agent wrapper.
+	marketingImageToolSlack = 5 * time.Second
 
 	// maxLLMRetries is the maximum number of retries for transient LLM errors.
 	maxLLMRetries = 2
@@ -123,6 +128,9 @@ func toolExecutionTimeout(toolName string, arguments ...string) time.Duration {
 		return shellExecToolTimeout
 	case "web_fetch":
 		return webfetch.PageFetchTimeout() + webFetchToolSlack
+	case agenttools.ToolGenerateMarketingImage:
+		// 出图本身有 6 分钟预算（marketing_service），外面留 5s slack。
+		return 6*time.Minute + marketingImageToolSlack
 	}
 	return defaultToolExecTimeout
 }

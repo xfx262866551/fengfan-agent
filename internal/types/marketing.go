@@ -76,10 +76,42 @@ type MarketingPromptResult struct {
 // MarketingImageInput asks for one image.
 type MarketingImageInput struct {
 	Prompt string `json:"prompt"`
-	// Size 是 WxH，例如 1024x1024；空则用服务端默认。
+	// Size 是 WxH（例如 1024x1024）或档位（1K/2K/3K/4K，大小写均可）；
+	// 空则用服务端默认。
 	Size string `json:"size"`
+	// Ratio 是宽高比（1:1 / 3:4 / 4:3 / 16:9 / 9:16 / 2:3 / 3:2 / 21:9）。
+	// 仅档位尺寸下有区别：同一档位按比例出不同像素（实测 1K/16:9 → 1312x736）。
+	// 任务77/A68①。
+	Ratio string `json:"ratio,omitempty"`
 	// Model 可选，覆盖服务端默认图像模型。
 	Model string `json:"model"`
+	// ReferenceImages 图生图/多图合成的输入图（URL 或 data URI）。
+	// 为空时是纯文生图。任务77。
+	ReferenceImages []string `json:"reference_images,omitempty"`
+}
+
+// maxReferenceImages 是单次图生图允许的输入图数量（多图合成上限取保守值）。
+const maxReferenceImages = 4
+
+// maxReferenceImageChars 是单张输入图（URL/data URI）的长度上限：
+// 4K PNG 的 base64 约 10-27M 字符，这里按 8MB 二进制（约 10.7M base64 字符）截住。
+const maxReferenceImageChars = 10_700_000
+
+// validImageRatio 是图像 API 接受的宽高比集合（交付单实测 + 官方文档）。
+var validImageRatio = map[string]bool{
+	"1:1": true, "3:4": true, "4:3": true,
+	"16:9": true, "9:16": true,
+	"2:3": true, "3:2": true, "21:9": true,
+}
+
+// imageSizeTiers 是档位式尺寸（agnes-image 2.x 的 1K-4K）。
+var imageSizeTiers = map[string]bool{
+	"1K": true, "2K": true, "3K": true, "4K": true,
+}
+
+// IsImageSizeTier reports whether size is a tier (1K/2K/3K/4K, case-insensitive).
+func IsImageSizeTier(size string) bool {
+	return imageSizeTiers[strings.ToUpper(size)]
 }
 
 // Validate checks the prompt and size shape.
@@ -92,13 +124,32 @@ func (in *MarketingImageInput) Validate() error {
 		return fmt.Errorf("prompt is too long (max 4000 characters)")
 	}
 	if in.Size != "" && !validImageSize(in.Size) {
-		return fmt.Errorf("size must look like 1024x1024 (each side 256-2048)")
+		return fmt.Errorf("size must look like 1024x1024 (each side 256-2048) or a tier (1K/2K/3K/4K)")
+	}
+	in.Ratio = strings.TrimSpace(in.Ratio)
+	if in.Ratio != "" && !validImageRatio[in.Ratio] {
+		return fmt.Errorf("ratio must be one of 1:1, 3:4, 4:3, 16:9, 9:16, 2:3, 3:2, 21:9")
+	}
+	if len(in.ReferenceImages) > maxReferenceImages {
+		return fmt.Errorf("at most %d reference images are allowed", maxReferenceImages)
+	}
+	for i, ref := range in.ReferenceImages {
+		if strings.TrimSpace(ref) == "" {
+			return fmt.Errorf("reference_images[%d] is empty", i)
+		}
+		if len(ref) > maxReferenceImageChars {
+			return fmt.Errorf("reference_images[%d] is too large (max ~8MB per image)", i)
+		}
 	}
 	return nil
 }
 
-// validImageSize accepts WxH with both sides in [256, 2048].
+// validImageSize accepts WxH with both sides in [256, 2048], or a tier
+// (1K/2K/3K/4K) that the provider resolves with ratio.
 func validImageSize(size string) bool {
+	if imageSizeTiers[strings.ToUpper(size)] {
+		return true
+	}
 	var w, h int
 	if _, err := fmt.Sscanf(size, "%dx%d", &w, &h); err != nil {
 		return false
@@ -113,6 +164,8 @@ type MarketingImageResult struct {
 	MediaType   string `json:"media_type"`
 	Model       string `json:"model"`
 	Size        string `json:"size"`
-	// RevisedPrompt is the provider's rewritten prompt when it returns one.
-	RevisedPrompt string `json:"revised_prompt,omitempty"`
+	Ratio       string `json:"ratio,omitempty"`
+	// ReferenceCount 是本次图生图使用的输入图数量（0 = 纯文生图）。
+	ReferenceCount int    `json:"reference_count,omitempty"`
+	RevisedPrompt  string `json:"revised_prompt,omitempty"`
 }

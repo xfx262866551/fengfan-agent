@@ -1,0 +1,238 @@
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"sync"
+
+	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/utils"
+)
+
+// generate_marketing_image 工具（阶段2a 任务77/A68①）。
+//
+// 营销出图从「HTTP 端点 + 前端按钮」改成 agent 工具（A67⑤ 的正名）：
+// 工具只定义「问什么」，真正调用图像 API 由 MarketingService 完成
+// （service 层实现，经 agentService 注入，避免 tools ↔ service 循环依赖——
+// 与 query_external_db 的 runner 模式相同）。
+//
+// 分级：read（不改存储状态；消耗的是出图配额，不做二次确认——交付单风险表
+// 「tool 分级为 read」）。图生图的「上一张」按会话缓存在本进程内存里：
+// reference_image="last" 引用它，让「改成蓝色」走图生图而不是重新瞎画。
+
+var marketingImageTool = BaseTool{
+	name: ToolGenerateMarketingImage,
+	description: `Generate a marketing/product image (poster, social post visual, promo art).
+
+Use this whenever the user asks for a picture/image/poster, or asks to modify an
+image that was generated earlier in this conversation (say "make it blue",
+"change the background") — do NOT tell the user to open another page.
+
+Parameters:
+- prompt (required): one English image prompt; describe subject, composition,
+  lighting, brand colors. Refine the user's brief yourself.
+- size: tier "1K"/"2K"/"3K"/"4K" (preferred; pair with ratio) or exact "WxH"
+  like 1024x1024. Omit for the server default.
+- ratio: aspect ratio for tier sizes — 1:1 square, 3:4 portrait, 16:9 landscape,
+  9:16 story, also 4:3, 2:3, 3:2, 21:9. Meaningless with exact WxH.
+- reference_image: only for image-to-image (modify an existing picture).
+  Pass "last" to base the edit on the previous image this tool generated in
+  this conversation (that is what the canvas's 继续改 flow uses), or an image
+  URL / data URI. Omit for plain text-to-image.
+
+The generated image is shown to the user in the conversation and pushed to the
+right-side canvas automatically; your reply only needs to describe what was
+made. After generating you can see the image yourself (vision models): check
+size/brand colors against the request before claiming success.`,
+	schema: utils.GenerateSchema[MarketingImageToolInput](),
+}
+
+// MarketingImageToolInput 是工具入参。
+type MarketingImageToolInput struct {
+	// Prompt 是给图像模型的提示词（英文为主，agent 负责把需求提炼成它）。
+	Prompt string `json:"prompt" jsonschema:"English image prompt describing subject, composition, lighting and brand colors"`
+	// Size 可选：档位（1K/2K/3K/4K）或精确 WxH；留空用服务端默认。
+	Size string `json:"size,omitempty" jsonschema:"optional tier (1K/2K/3K/4K) or exact WxH like 1024x1024"`
+	// Ratio 可选：档位尺寸下的宽高比（1:1 / 3:4 / 16:9 / 9:16 / 4:3 / 2:3 / 3:2 / 21:9）。
+	Ratio string `json:"ratio,omitempty" jsonschema:"optional aspect ratio for tier sizes: 1:1, 3:4, 4:3, 16:9, 9:16, 2:3, 3:2, 21:9"`
+	// ReferenceImage 可选：URL、data URI 或 "last"（上一张，走图生图）。
+	ReferenceImage string `json:"reference_image,omitempty" jsonschema:"optional for image-to-image: an image URL, a data URI, or \"last\" for the previous image in this session"`
+}
+
+// MarketingImageGenerator 由 service 层实现（调图像 API）。
+// service.MarketingService 天然满足它。
+type MarketingImageGenerator interface {
+	GenerateImage(ctx context.Context, in types.MarketingImageInput) (*types.MarketingImageResult, error)
+	// ImageConfigured reports whether the image API is configured.
+	ImageConfigured() bool
+}
+
+// MarketingImageTool 是 generate_marketing_image 的实现。
+type MarketingImageTool struct {
+	BaseTool
+	generator MarketingImageGenerator
+	last      *lastImageCache
+}
+
+// NewMarketingImageTool constructs the tool. generator 为 nil 时不注册
+// （见 registerTools）：没配 MARKETING_IMAGE_BASE_URL 的部署看不到这个工具，
+// 而不是看到一个调用必失败的工具。
+func NewMarketingImageTool(generator MarketingImageGenerator) *MarketingImageTool {
+	return &MarketingImageTool{
+		BaseTool:  marketingImageTool,
+		generator: generator,
+		last:      newLastImageCache(),
+	}
+}
+
+// referenceLast 是「上一张」的魔法值：Skill 与画布「继续改」都靠它走图生图。
+const referenceLast = "last"
+
+// lastImageCache 记住每个会话最近一次生成的图（data URI），
+// 供 reference_image="last" 引用。进程内存级：重启即失，与画布版本
+// （前端内存）同一生命周期，不落库。
+type lastImageCache struct {
+	mu       sync.Mutex
+	bySess   map[string]lastImageEntry
+	order    []string // FIFO 淘汰，防止长驻进程会话数无界
+	maxEntry int
+}
+
+type lastImageEntry struct {
+	dataURI string
+	size    string
+}
+
+const lastImageCacheMaxSessions = 512
+
+func newLastImageCache() *lastImageCache {
+	return &lastImageCache{bySess: make(map[string]lastImageEntry), maxEntry: lastImageCacheMaxSessions}
+}
+
+func (c *lastImageCache) put(sessionID, dataURI, size string) {
+	// sessionID 允许为空（无执行上下文的调用共享一个桶）：工具只经引擎调用，
+	// 引擎总会带 meta；这里只是不因缺上下文而丢掉「上一张」。
+	if c == nil || dataURI == "" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, exists := c.bySess[sessionID]; !exists && len(c.order) >= c.maxEntry {
+		oldest := c.order[0]
+		c.order = c.order[1:]
+		delete(c.bySess, oldest)
+	}
+	if _, exists := c.bySess[sessionID]; !exists {
+		c.order = append(c.order, sessionID)
+	}
+	c.bySess[sessionID] = lastImageEntry{dataURI: dataURI, size: size}
+}
+
+func (c *lastImageCache) get(sessionID string) (lastImageEntry, bool) {
+	if c == nil {
+		return lastImageEntry{}, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	entry, ok := c.bySess[sessionID]
+	return entry, ok
+}
+
+// Execute 出一张图；结果 Data 里带 image_data_uri（前端卡片 + 画布推送用），
+// Images 里放同一张（vision 模型可自检）。
+func (t *MarketingImageTool) Execute(ctx context.Context, args json.RawMessage) (*types.ToolResult, error) {
+	if t.generator == nil {
+		return &types.ToolResult{Success: false, Error: "marketing image generation is not configured"}, nil
+	}
+	var in MarketingImageToolInput
+	if err := json.Unmarshal(args, &in); err != nil {
+		return &types.ToolResult{Success: false, Error: "invalid arguments: " + err.Error()}, nil
+	}
+	if strings.TrimSpace(in.Prompt) == "" {
+		return &types.ToolResult{Success: false, Error: "prompt is required"}, nil
+	}
+	meta, _ := ToolExecFromContext(ctx)
+	sessionID := ""
+	if meta != nil {
+		sessionID = meta.SessionID
+	}
+
+	svcIn := types.MarketingImageInput{
+		Prompt: in.Prompt, Size: in.Size, Ratio: in.Ratio,
+	}
+	reference := strings.TrimSpace(in.ReferenceImage)
+	switch {
+	case reference == "":
+		// 纯文生图。
+	case strings.EqualFold(reference, referenceLast):
+		entry, ok := t.last.get(sessionID)
+		if !ok {
+			return &types.ToolResult{
+				Success: false,
+				Error: "no previous image in this session to modify; " +
+					"generate one first (without reference_image), then retry with reference_image=\"last\"",
+			}, nil
+		}
+		svcIn.ReferenceImages = []string{entry.dataURI}
+	default:
+		svcIn.ReferenceImages = []string{reference}
+	}
+
+	res, err := t.generator.GenerateImage(ctx, svcIn)
+	if err != nil {
+		// 失败原因（未配置/超时/上游 HTTP 状态）对模型有用，可以调整后重试。
+		return &types.ToolResult{Success: false, Error: err.Error()}, nil
+	}
+	mediaType := res.MediaType
+	if mediaType == "" || mediaType == "application/octet-stream" {
+		mediaType = "image/png"
+	}
+	dataURI := "data:" + mediaType + ";base64," + res.ImageBase64
+	t.last.put(sessionID, dataURI, res.Size)
+
+	data := map[string]interface{}{
+		"display_type":    "marketing_image",
+		"image_data_uri":  dataURI,
+		"size":            res.Size,
+		"model":           res.Model,
+		"media_type":      mediaType,
+		"bytes":           len(res.ImageBase64) * 3 / 4,
+		"reference_count": len(svcIn.ReferenceImages),
+	}
+	if res.Ratio != "" {
+		data["ratio"] = res.Ratio
+	}
+	if res.RevisedPrompt != "" {
+		data["revised_prompt"] = res.RevisedPrompt
+	}
+	return &types.ToolResult{
+		Success: true,
+		Output:  formatMarketingImageOutput(res, len(svcIn.ReferenceImages)),
+		Data:    data,
+		Images:  []string{dataURI},
+	}, nil
+}
+
+// formatMarketingImageOutput 组装给模型读的结果文本。
+// 关键约定：图已经在对话里展示并推入画布，模型不要试图再复述 base64；
+// 要改图时用 reference_image="last"。
+func formatMarketingImageOutput(res *types.MarketingImageResult, referenceCount int) string {
+	var b strings.Builder
+	if referenceCount > 0 {
+		fmt.Fprintf(&b, "Image generated (image-to-image, %d reference image(s)).\n", referenceCount)
+	} else {
+		b.WriteString("Image generated (text-to-image).\n")
+	}
+	fmt.Fprintf(&b, "model: %s\nsize: %s", res.Model, res.Size)
+	if res.Ratio != "" {
+		fmt.Fprintf(&b, "\nratio: %s", res.Ratio)
+	}
+	b.WriteString("\nThe image is displayed to the user in this conversation and pushed to the right-side canvas as a new version.")
+	b.WriteString("\nIf the user wants it changed (colors, background, text, composition), call this tool again with reference_image=\"last\" — that edits THIS image instead of drawing an unrelated new one.")
+	if res.RevisedPrompt != "" {
+		fmt.Fprintf(&b, "\nProvider revised prompt: %s", res.RevisedPrompt)
+	}
+	return b.String()
+}

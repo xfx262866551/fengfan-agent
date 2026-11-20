@@ -14,6 +14,9 @@ const (
 	// ToolAskUser asks the user a question through a card and waits for the
 	// answer; the run may suspend until it arrives.
 	ToolAskUser = "ask_user"
+	// ToolGenerateMarketingImage 生成营销/产品图（阶段2a 任务77/A68①）。
+	// 文生图 + reference_image 图生图；结果实时展示并推入右侧画布。
+	ToolGenerateMarketingImage = "generate_marketing_image"
 	// ToolRequestSecureForm shows a secure credential card for the sandbox
 	// browser; the agent gets a handle, never the values.
 	ToolRequestSecureForm = "request_secure_form"
@@ -125,6 +128,12 @@ func AvailableToolDefinitions() []AvailableTool {
 		{Name: ToolThinking, Label: "思考", Description: "动态和反思性的问题解决思考工具", Group: ToolGroupBase},
 		{Name: ToolTodoWrite, Label: "制定计划", Description: "创建结构化的研究计划", Group: ToolGroupBase},
 		{Name: ToolAskUser, Label: "向用户提问", Description: "需要用户补充信息或做选择时，弹出卡片等待回答", Group: ToolGroupBase},
+		{
+			Name:        ToolGenerateMarketingImage,
+			Label:       "生成营销图片",
+			Description: "生成海报/社媒配图等产品图，支持图生图（基于上一张修改）；结果展示在对话并推入画布",
+			Group:       ToolGroupBase,
+		},
 		{
 			Name:        ToolSearchConversations,
 			Label:       "回顾历史对话",

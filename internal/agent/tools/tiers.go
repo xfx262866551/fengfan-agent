@@ -38,6 +38,9 @@ func ToolTierCatalog() map[string]ToolTier {
 		ToolWikiReadIssue:   ToolTierRead,
 		ToolDataSchema:      ToolTierRead,
 		ToolAskUser:         ToolTierRead,
+		// 营销出图（阶段2a 任务77）：不改存储状态；消耗的是出图配额。
+		// 交付单定为 read，不叠加二次确认。
+		ToolGenerateMarketingImage: ToolTierRead,
 		// 可写
 		ToolTodoWrite:       ToolTierWrite,
 		ToolDataAnalysis:    ToolTierWrite,

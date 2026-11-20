@@ -150,6 +150,8 @@ type agentService struct {
 	settings interfaces.SystemSettingService
 	// externalDB 外部库查询 runner（阶段3 任务40）。nil = 不注册该工具。
 	externalDB tools.ExternalDBQueryRunner
+	// marketingImage 营销出图服务（阶段2a 任务77）。nil = 不注册该工具。
+	marketingImage tools.MarketingImageGenerator
 }
 
 // WireExternalDBQuery 注入外部库查询能力（阶段3 任务40）。
@@ -158,6 +160,11 @@ type agentService struct {
 // 没配数据源的部署看不到这个工具，而不是看到一个调用必失败的工具。
 func (s *agentService) WireExternalDBQuery(runner tools.ExternalDBQueryRunner) {
 	s.externalDB = runner
+}
+
+// WireMarketingImage 注入营销出图能力（阶段2a 任务77/A68①）。
+func (s *agentService) WireMarketingImage(generator tools.MarketingImageGenerator) {
+	s.marketingImage = generator
 }
 
 // WireAgentAudit 注入工具调用审计（nil 时静默跳过）。
@@ -188,6 +195,19 @@ func WireExternalDBQuery(svc interfaces.AgentService, runner tools.ExternalDBQue
 	}
 	if w, ok := svc.(wirable); ok {
 		w.WireExternalDBQuery(runner)
+	}
+}
+
+// WireMarketingImage 把营销出图服务接到 agent（阶段2a 任务77/A68①）。
+// 与 WireExternalDBQuery 同风格：容器装好依赖后调用一次。
+// generator 为 nil 时 generate_marketing_image 不会出现在工具列表里——
+// 没配 MARKETING_IMAGE_BASE_URL 的部署看不到这个工具，而不是调用必失败。
+func WireMarketingImage(svc interfaces.AgentService, generator tools.MarketingImageGenerator) {
+	type wirable interface {
+		WireMarketingImage(tools.MarketingImageGenerator)
+	}
+	if w, ok := svc.(wirable); ok {
+		w.WireMarketingImage(generator)
 	}
 }
 
@@ -1666,6 +1686,14 @@ func (s *agentService) registerTools(
 			// at somebody else's conversations.
 			toolToRegister = tools.NewSearchConversationsTool(
 				s.messageService, types.SessionOwnerIDFromContext(ctx), sessionID)
+		case tools.ToolGenerateMarketingImage:
+			// 营销出图（阶段2a 任务77/A68①）：未注入出图服务（未配
+			// MARKETING_IMAGE_BASE_URL）时不注册，勾选了也只是灰显。
+			if s.marketingImage == nil {
+				continue
+			}
+			toolToRegister = tools.NewMarketingImageTool(s.marketingImage)
+			logger.Infof(ctx, "Registered generate_marketing_image tool for session: %s", sessionID)
 		case tools.ToolSearchMemory:
 			// Reaching this case means the memory switches were already
 			// checked above, where the tool is injected. Which memory space is

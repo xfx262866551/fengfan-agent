@@ -2,7 +2,11 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -31,19 +35,103 @@ func TestParseMarketingPrompt(t *testing.T) {
 }
 
 func TestMarketingImageSizeValidation(t *testing.T) {
-	valid := []string{"", "1024x1024", "512x768", "2048x256"}
+	valid := []string{"", "1024x1024", "512x768", "2048x256", "1K", "2k", "3K", "4K"}
 	for _, size := range valid {
 		in := types.MarketingImageInput{Prompt: "x", Size: size}
 		if err := in.Validate(); err != nil {
 			t.Fatalf("%q should be valid: %v", size, err)
 		}
 	}
-	invalid := []string{"1024", "100x100", "4096x4096", "wide"}
+	invalid := []string{"1024", "100x100", "4096x4096", "wide", "5K"}
 	for _, size := range invalid {
 		in := types.MarketingImageInput{Prompt: "x", Size: size}
 		if err := in.Validate(); err == nil {
 			t.Fatalf("%q should be rejected", size)
 		}
+	}
+}
+
+// 任务77：档位 + ratio + 图生图输入图的入参校验。
+func TestMarketingImageInputTask77Validation(t *testing.T) {
+	valid := []types.MarketingImageInput{
+		{Prompt: "x", Size: "1K", Ratio: "16:9"},
+		{Prompt: "x", Size: "1024x1024"}, // 精确尺寸下不带 ratio 也合法
+		{Prompt: "x", ReferenceImages: []string{"https://example.com/a.png"}},
+		{Prompt: "x", ReferenceImages: []string{"data:image/png;base64,AAAA"}},
+	}
+	for i, in := range valid {
+		if err := in.Validate(); err != nil {
+			t.Fatalf("case %d should be valid: %v", i, err)
+		}
+	}
+	invalid := []types.MarketingImageInput{
+		{Prompt: "x", Ratio: "5:4"},                       // 未列入白名单
+		{Prompt: "x", ReferenceImages: make([]string, 5)}, // 超过 4 张
+		{Prompt: "x", ReferenceImages: []string{"  "}},
+	}
+	for i, in := range invalid {
+		if err := in.Validate(); err == nil {
+			t.Fatalf("case %d should be rejected", i)
+		}
+	}
+}
+
+// 任务77：payload 组装——图生图带顶层 image、档位带 ratio、精确尺寸不带。
+func TestGenerateImagePayloadCarriesImageAndRatio(t *testing.T) {
+	var gotPath string
+	var gotBody map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		body, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(body, &gotBody)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]any{{"b64_json": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="}},
+		})
+	}))
+	defer server.Close()
+
+	s := &marketingService{
+		client:  server.Client(),
+		baseURL: server.URL,
+		model:   "agnes-image-2.5-flash",
+		size:    "1024x1024",
+	}
+	// 图生图 + 档位 + ratio
+	res, err := s.GenerateImage(context.Background(), types.MarketingImageInput{
+		Prompt: "make it blue", Size: "1k", Ratio: "3:4",
+		ReferenceImages: []string{"data:image/png;base64,AAAA"},
+	})
+	if err != nil {
+		t.Fatalf("GenerateImage: %v", err)
+	}
+	if gotPath != "/images/generations" {
+		t.Fatalf("path = %q", gotPath)
+	}
+	if gotBody["size"] != "1K" {
+		t.Fatalf("tier must be normalized to upper case, got %v", gotBody["size"])
+	}
+	if gotBody["ratio"] != "3:4" {
+		t.Fatalf("ratio missing from payload: %v", gotBody)
+	}
+	img, ok := gotBody["image"].([]any)
+	if !ok || len(img) != 1 || img[0] != "data:image/png;base64,AAAA" {
+		t.Fatalf("payload.image = %v", gotBody["image"])
+	}
+	if res.ReferenceCount != 1 || res.Ratio != "3:4" {
+		t.Fatalf("result refs=%d ratio=%q", res.ReferenceCount, res.Ratio)
+	}
+
+	// 纯文生图：不带 ratio / image
+	gotBody = nil
+	if _, err := s.GenerateImage(context.Background(), types.MarketingImageInput{Prompt: "a poster"}); err != nil {
+		t.Fatalf("GenerateImage t2i: %v", err)
+	}
+	if _, ok := gotBody["image"]; ok {
+		t.Fatalf("text-to-image payload must not carry image: %v", gotBody)
+	}
+	if _, ok := gotBody["ratio"]; ok {
+		t.Fatalf("payload must not carry ratio when input has none: %v", gotBody)
 	}
 }
 
