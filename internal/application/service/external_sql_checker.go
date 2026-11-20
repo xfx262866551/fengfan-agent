@@ -412,16 +412,97 @@ func extractCTENames(codeText string) map[string]struct{} {
 	return names
 }
 
-// extractTables 从代码段里提取表名，忽略子查询括号与 CTE 名。
-func extractTables(segs []sqlSeg) []string {
-	var codeAll strings.Builder
+// invalidIdentPlaceholder 替换词法上不合法的引号标识符（任务113）。它的值
+// 保证不会出现在任何白名单里：FROM "weird;name" 这类 quoted ident 归一化后
+// 无法通过表名正则，直接替换成占位符 → extractTables 提取到占位符 →
+// checkTablesAllowed 拒绝。绝不能悄悄丢弃，否则引号包裹的怪异表名就绕过了
+// 白名单（漏洞 1）。
+const invalidIdentPlaceholder = "__weknora_invalid_ident__"
+
+// sqlAnalysisText 把词法段折叠成一段供表名/列名分析用的代码流（任务113）。
+//
+//   - segCode 原样拼接；
+//   - segQuotedIdent 剥去引号：内容是合法标识符（含 schema.table）时原样拼入
+//     （前后补空格保证词边界），否则拼入 invalidIdentPlaceholder；
+//   - segString / segComment 不拼——字符串字面量是数据不是结构（'salary' 不是
+//     列引用），注释在更早的检查里已被整体拒绝。
+//
+// 这样 `FROM "forbidden"`、“SELECT `salary` FROM t“ 与不写引号的同形 SQL
+// 走完全相同的分析路径，引号不再是一条绕过通道。
+func sqlAnalysisText(segs []sqlSeg) string {
+	var b strings.Builder
 	for _, s := range segs {
-		if s.kind == segCode {
-			codeAll.WriteString(s.text)
-			codeAll.WriteByte(' ')
+		switch s.kind {
+		case segCode:
+			b.WriteString(s.text)
+			b.WriteByte(' ')
+		case segQuotedIdent:
+			cleaned := s.text
+			switch cleaned[0] {
+			case '"', '`':
+				cleaned = strings.Trim(cleaned, string(cleaned[0]))
+			case '[':
+				cleaned = strings.TrimSuffix(strings.TrimPrefix(cleaned, "["), "]")
+			}
+			if tableNameRe.MatchString(cleaned) {
+				b.WriteString(" " + cleaned + " ")
+			} else {
+				b.WriteString(" " + invalidIdentPlaceholder + " ")
+			}
 		}
 	}
-	cteNames := extractCTENames(codeAll.String())
+	return b.String()
+}
+
+// sqlTok 是分析流上的扁平 token。
+type sqlTok struct {
+	text  string // 小写
+	ident bool   // 标识符/数字 token（词边界由字母/下划线/数字构成）
+}
+
+// sqlKeywords 是表名解析里的子句关键字：FROM 列表读到它们就得停，不能把
+// WHERE/GROUP 等当成裸别名消费掉。
+var sqlKeywords = map[string]bool{
+	"where": true, "group": true, "having": true, "order": true, "limit": true,
+	"offset": true, "join": true, "inner": true, "left": true, "right": true,
+	"full": true, "cross": true, "on": true, "union": true, "set": true,
+	"using": true, "by": true, "as": true, "select": true, "from": true,
+	"with": true, "distinct": true, "except": true, "intersect": true,
+}
+
+func sqlTokens(analysis string) []sqlTok {
+	toks := make([]sqlTok, 0, len(analysis)/4+1)
+	i := 0
+	for i < len(analysis) {
+		c := analysis[i]
+		switch {
+		case c == ' ' || c == '\t' || c == '\r' || c == '\n':
+			i++
+		case isIdentChar(c):
+			start := i
+			for i < len(analysis) && isIdentChar(analysis[i]) {
+				i++
+			}
+			toks = append(toks, sqlTok{text: strings.ToLower(analysis[start:i]), ident: true})
+		default:
+			// 符号按单字符成 token（. , ( ) * + - 等）
+			toks = append(toks, sqlTok{text: string(c), ident: false})
+			i++
+		}
+	}
+	return toks
+}
+
+// extractTables 从统一分析流里提取表名（任务113 重写）：
+//   - FROM 列表支持逗号隐式 JOIN（漏洞 2）：`FROM a, b` 此前只提取 a；
+//   - 引号标识符已在 sqlAnalysisText 归一化（漏洞 1）；
+//   - 平坦扫描：子查询内部的 FROM/JOIN 一样提取（内部表同样要过白名单），
+//     `FROM (` 后无表名，不消费，内部语句的 FROM 由后续迭代处理；
+//   - CTE 名不是物理表（既有行为保留）。
+func extractTables(segs []sqlSeg) []string {
+	analysis := sqlAnalysisText(segs)
+	cteNames := extractCTENames(analysis)
+	toks := sqlTokens(analysis)
 
 	var tables []string
 	seen := map[string]struct{}{}
@@ -430,8 +511,6 @@ func extractTables(segs []sqlSeg) []string {
 		if name == "" {
 			return
 		}
-		// CTE 名不是物理表：跳过，否则每个 WITH 查询都会被白名单拒绝
-		// （现场测试发现：WITH t AS (...) SELECT FROM t → "table not allowed: t"）。
 		if _, isCTE := cteNames[name]; isCTE {
 			return
 		}
@@ -442,31 +521,51 @@ func extractTables(segs []sqlSeg) []string {
 		tables = append(tables, name)
 	}
 
-	for _, s := range segs {
-		if s.kind != segCode {
-			continue
+	// readTableRef 消费 toks[i] 处的一个表引用：ident[.ident]，可选
+	// AS alias 或裸别名（裸别名不能是关键字）。
+	readTableRef := func(i int) (next int, name string) {
+		name = toks[i].text
+		i++
+		if i+1 < len(toks) && toks[i].text == "." && toks[i+1].ident {
+			name += "." + toks[i+1].text
+			i += 2
 		}
-		locs := tableAfterRe.FindAllStringIndex(s.text, -1)
-		for _, loc := range locs {
-			rest := s.text[loc[1]:]
-			rest = strings.TrimLeft(rest, " \t\r\n")
-			if rest == "" {
-				continue
+		if i < len(toks) {
+			if toks[i].text == "as" && i+1 < len(toks) && toks[i+1].ident {
+				i += 2
+			} else if toks[i].ident && !sqlKeywords[toks[i].text] {
+				i++ // 裸别名
 			}
-			if rest[0] == '(' {
-				continue // 子查询：内部表由子查询自己的 FROM 提取
-			}
-			// 取到第一个空白/逗号/括号之前
-			end := len(rest)
-			for i := 0; i < len(rest); i++ {
-				c := rest[i]
-				if c == ' ' || c == '\t' || c == '\r' || c == '\n' ||
-					c == ',' || c == '(' || c == ')' {
-					end = i
-					break
+		}
+		return i, name
+	}
+
+	for i := 0; i < len(toks); {
+		switch toks[i].text {
+		case "from":
+			i++
+			for {
+				if i >= len(toks) || !toks[i].ident {
+					break // `FROM (` 子查询或语句结束：交给平坦扫描的下一处
 				}
+				var name string
+				i, name = readTableRef(i)
+				add(name)
+				if i < len(toks) && toks[i].text == "," {
+					i++ // 逗号隐式 JOIN：继续读下一张表
+					continue
+				}
+				break
 			}
-			add(rest[:end])
+		case "join":
+			i++
+			if i < len(toks) && toks[i].ident {
+				var name string
+				i, name = readTableRef(i)
+				add(name)
+			}
+		default:
+			i++
 		}
 	}
 	return tables
@@ -491,23 +590,49 @@ func normalizeTableName(raw string) string {
 }
 
 // checkSensitiveColumns 拒绝任何提到敏感列的语句。
-// 只看代码段（字符串字面量里出现列名不算引用列）。
+// 在统一分析流上工作（任务113）：字符串字面量里的列名不算引用列，
+// 但引号包裹的列名（"salary" / `salary` / [salary]）已归一化进词流，照常命中。
+// 配置了敏感列时还追加漏洞 3 的封堵：任何非 COUNT(*) 的通配投影
+// （SELECT * / SELECT DISTINCT * / 列表中的 ,* / t.*）一律拒绝——
+// SELECT * 的结果集里根本没有列名字样，不拦的话敏感列会被原样带出。
 func checkSensitiveColumns(segs []sqlSeg, sensitive map[string]struct{}) error {
+	analysis := sqlAnalysisText(segs)
 	if len(sensitive) == 0 {
+		// 未配置敏感列时通配投影合法，直接放行。
 		return nil
 	}
-	for _, s := range segs {
-		if s.kind != segCode {
-			continue
-		}
-		// 逐个标识符比对（含 SELECT 列表、WHERE、ORDER BY 等任意位置）
-		for _, ident := range sqlCodeIdentifiers(s.text) {
-			if _, bad := sensitive[ident]; bad {
-				return &SQLCheckError{
-					Rule: "sensitive-column", Detail: "column is marked sensitive: " + ident,
-				}
+	for _, ident := range sqlCodeIdentifiers(analysis) {
+		if _, bad := sensitive[ident]; bad {
+			return &SQLCheckError{
+				Rule: "sensitive-column", Detail: "column is marked sensitive: " + ident,
 			}
 		}
+	}
+	return checkWildcardProjection(sqlTokens(analysis))
+}
+
+// checkWildcardProjection 拒绝除 COUNT(*) 外的一切通配投影（漏洞 3）。
+func checkWildcardProjection(toks []sqlTok) error {
+	for i, tk := range toks {
+		if tk.text != "*" {
+			continue
+		}
+		prev := ""
+		if i > 0 {
+			prev = toks[i-1].text
+		}
+		allowed := prev == "(" && i >= 2 && toks[i-2].text == "count" // COUNT(*)
+		if allowed {
+			continue
+		}
+		if prev == "." || prev == "select" || prev == "distinct" || prev == "," {
+			return &SQLCheckError{
+				Rule: "sensitive-column",
+				Detail: "wildcard SELECT * is not allowed when sensitive columns are configured; " +
+					"list allowed columns explicitly",
+			}
+		}
+		// 其余位置的 *（乘法等）不是投影，放行。
 	}
 	return nil
 }
@@ -536,7 +661,16 @@ func sqlCodeIdentifiers(code string) []string {
 }
 
 // checkTablesAllowed 白名单校验。空白名单 = 拒绝所有表引用。
+// 任务113：解析不出任何表名的查询也拒绝——表名提取器无法识别的形态
+// （怪异引号、极端语法）不允许靠"提不出表"溜过白名单。
 func checkTablesAllowed(tables []string, allow map[string]struct{}) error {
+	if len(tables) == 0 {
+		return &SQLCheckError{
+			Rule: "table-allowlist",
+			Detail: "no table reference could be parsed from the query; " +
+				"a data-source query must reference an allow-listed table explicitly",
+		}
+	}
 	if len(allow) == 0 {
 		return &SQLCheckError{
 			Rule: "table-allowlist", Detail: "no table is enabled for this datasource",

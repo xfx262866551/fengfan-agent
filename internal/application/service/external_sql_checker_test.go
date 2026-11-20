@@ -278,6 +278,134 @@ func TestSQLCheckerEmptyAllowlistRejectsAll(t *testing.T) {
 	require.Error(t, err)
 }
 
+// ---- 任务113/A23：三类绕过封堵的负对照 ----
+
+// 漏洞 1：引号包裹的表名/列名此前被当成 segQuotedIdent 整段跳过，
+// 表白名单与敏感列检查全部失效。修后引号与裸写必须同判。
+func TestSQLCheckerQuotedIdentCannotBypass(t *testing.T) {
+	c := NewSQLChecker()
+	allowed := allow("employees")
+	sensitive := map[string]struct{}{"salary": {}, "id_card": {}}
+
+	// 引号包裹的未授权表名 → table-allowlist
+	for _, sql := range []string{
+		"SELECT id FROM `salaries`",
+		"SELECT id FROM \"salaries\"",
+		"SELECT id FROM [salaries]",
+		"SELECT id FROM public.\"salaries\"",
+		// 词法上不合法的引号表名：不能因为"提取不出表"而溜过白名单
+		"SELECT id FROM \"sal;ary\"",
+		// 引号出现在 JOIN 侧
+		"SELECT e.id FROM employees e JOIN \"salaries\" s ON s.uid = e.id",
+	} {
+		t.Run("table:"+sql, func(t *testing.T) {
+			_, err := c.Check(sql, allowed, nil, 10)
+			require.Error(t, err, "引号包裹的未授权表必须被拒: %s", sql)
+			var ce *SQLCheckError
+			require.True(t, asCheckError(err, &ce))
+			assert.Equal(t, "table-allowlist", ce.Rule)
+		})
+	}
+
+	// 引号包裹的敏感列 → sensitive-column
+	for _, sql := range []string{
+		"SELECT `salary` FROM employees",
+		"SELECT \"salary\" FROM employees",
+		"SELECT [salary] FROM employees",
+		"SELECT e.\"id_card\" FROM employees e",
+	} {
+		t.Run("column:"+sql, func(t *testing.T) {
+			_, err := c.Check(sql, allowed, sensitive, 10)
+			require.Error(t, err, "引号包裹的敏感列必须被拒: %s", sql)
+			var ce *SQLCheckError
+			require.True(t, asCheckError(err, &ce))
+			assert.Equal(t, "sensitive-column", ce.Rule)
+		})
+	}
+
+	// 引号包裹的白名单表/非敏感列仍然合法（不误伤）
+	for _, sql := range []string{
+		"SELECT \"id\" FROM \"employees\"",
+		"SELECT `emp_no` FROM `employees`",
+	} {
+		t.Run("allow:"+sql, func(t *testing.T) {
+			_, err := c.Check(sql, allowed, sensitive, 10)
+			require.NoError(t, err, "引号白名单表不应被误伤: %s", sql)
+		})
+	}
+}
+
+// 漏洞 2：逗号隐式 JOIN（FROM a, b）此前只提取 FROM 后第一张表，
+// 第二张表绕过白名单。
+func TestSQLCheckerCommaJoinCannotBypass(t *testing.T) {
+	c := NewSQLChecker()
+	allowed := allow("users")
+
+	for _, sql := range []string{
+		"SELECT u.id FROM users u, salaries s WHERE u.id = s.uid",
+		"SELECT u.id FROM users u , salaries s",
+		"SELECT u.id FROM users u, hr.salaries s",
+		"SELECT a.x, b.y, c.z FROM users a, salaries b, secret_table c",
+		// 子查询内的逗号 JOIN 一样要拦
+		"SELECT * FROM (SELECT u.id FROM users u, salaries s) x",
+	} {
+		t.Run("reject:"+sql, func(t *testing.T) {
+			_, err := c.Check(sql, allowed, nil, 10)
+			require.Error(t, err, "逗号 JOIN 的未授权表必须被拒: %s", sql)
+			var ce *SQLCheckError
+			require.True(t, asCheckError(err, &ce))
+			assert.Equal(t, "table-allowlist", ce.Rule)
+		})
+	}
+
+	// 逗号 JOIN 中所有表都在白名单 → 正常通过
+	res, err := c.Check("SELECT u.id, d.name FROM users u, dept d WHERE u.dept_id = d.id",
+		allow("users", "dept"), nil, 10)
+	require.NoError(t, err, "白名单内的逗号 JOIN 不应被误伤")
+	assert.ElementsMatch(t, []string{"users", "dept"}, res.Tables)
+}
+
+// 漏洞 3：配置了敏感列时，SELECT * 会把敏感列原样带出而 SQL 文本里
+// 没有列名字样。修后任何非 COUNT(*) 的通配投影必须显式列出列名。
+func TestSQLCheckerWildcardProjectionWithSensitiveColumns(t *testing.T) {
+	c := NewSQLChecker()
+	allowed := allow("employees")
+	sensitive := map[string]struct{}{"salary": {}, "id_card": {}}
+
+	for _, sql := range []string{
+		"SELECT * FROM employees",
+		"SELECT DISTINCT * FROM employees",
+		"SELECT e.* FROM employees e",
+		"SELECT id, * FROM employees",
+		"SELECT *, 1 FROM employees",
+	} {
+		t.Run("reject:"+sql, func(t *testing.T) {
+			_, err := c.Check(sql, allowed, sensitive, 10)
+			require.Error(t, err, "配置敏感列时通配投影必须被拒: %s", sql)
+			var ce *SQLCheckError
+			require.True(t, asCheckError(err, &ce))
+			assert.Equal(t, "sensitive-column", ce.Rule)
+		})
+	}
+
+	// COUNT(*) 不受影响；未配置敏感列时通配投影照常合法
+	res, err := c.Check("SELECT COUNT(*) FROM employees", allowed, sensitive, 10)
+	require.NoError(t, err, "COUNT(*) 必须放行")
+	require.NotNil(t, res)
+	_, err = c.Check("SELECT * FROM employees", allowed, nil, 10)
+	require.NoError(t, err, "未配置敏感列时 SELECT * 合法")
+}
+
+// 提不出任何表名的查询同样拒绝：不能靠"提取不出表"溜过白名单。
+func TestSQLCheckerNoTableRefRejected(t *testing.T) {
+	c := NewSQLChecker()
+	_, err := c.Check("SELECT 1", allow("users"), nil, 10)
+	require.Error(t, err)
+	var ce *SQLCheckError
+	require.True(t, asCheckError(err, &ce))
+	assert.Equal(t, "table-allowlist", ce.Rule)
+}
+
 // 超长语句被拒。
 func TestSQLCheckerRejectsOversize(t *testing.T) {
 	c := NewSQLChecker()
