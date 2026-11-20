@@ -1,12 +1,14 @@
 package handler
 
 import (
+	"net/http"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/application/service"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/gin-gonic/gin"
 )
 
@@ -15,11 +17,31 @@ import (
 // 授权：库主租户 Admin（handler 只取身份，判定在 service）。
 type KBTierAdminHandler struct {
 	svc *service.KBTierAdminService
+	// settings 供任务115/A67⑤ 判定 enterprise.org_structure：开启后废弃的
+	// kb-access-requests 写入口返回 410（借调功能替代）。
+	settings interfaces.SystemSettingService
 }
 
 // NewKBTierAdminHandler constructs the handler.
-func NewKBTierAdminHandler(svc *service.KBTierAdminService) *KBTierAdminHandler {
-	return &KBTierAdminHandler{svc: svc}
+func NewKBTierAdminHandler(
+	svc *service.KBTierAdminService, settings interfaces.SystemSettingService,
+) *KBTierAdminHandler {
+	return &KBTierAdminHandler{svc: svc, settings: settings}
+}
+
+// goneAccessRequest 任务115/A67⑤：组织架构开启后，旧审批流的写入口整体停用
+// （PRD 7.2-55 定案：借调功能 kb_access_grants 替代 kb_access_requests）。
+// 410 而不是 404——告诉集成方接口确实存在过、是刻意停用，该迁移到借调 API。
+func (h *KBTierAdminHandler) goneAccessRequest(c *gin.Context) bool {
+	if !service.OrgStructureEnabled(c.Request.Context(), h.settings) {
+		return false
+	}
+	c.Error(&apperrors.AppError{
+		Code:     apperrors.ErrNotFound,
+		Message:  "该审批接口已停用，请使用知识库借调功能",
+		HTTPCode: http.StatusGone,
+	})
+	return true
 }
 
 // callerFromContext maps the gin request context to the service caller.
@@ -93,6 +115,9 @@ func (h *KBTierAdminHandler) PatchKBTier(c *gin.Context) {
 // @Success      200 {object} map[string]any
 // @Router       /tenants/{id}/kb-access-requests [post]
 func (h *KBTierAdminHandler) CreateAccessRequest(c *gin.Context) {
+	if h.goneAccessRequest(c) {
+		return
+	}
 	var body struct {
 		KBID   string `json:"kb_id" binding:"required"`
 		Reason string `json:"reason"`
@@ -130,6 +155,9 @@ func (h *KBTierAdminHandler) ListPendingAccessRequests(c *gin.Context) {
 // @Success      200 {object} map[string]any
 // @Router       /tenants/{id}/kb-access-requests/{req_id}/approve [post]
 func (h *KBTierAdminHandler) ApproveAccessRequest(c *gin.Context) {
+	if h.goneAccessRequest(c) {
+		return
+	}
 	var body struct {
 		ReviewMessage string `json:"review_message"`
 		ExpiresAt     string `json:"expires_at"`
@@ -162,6 +190,9 @@ func (h *KBTierAdminHandler) ApproveAccessRequest(c *gin.Context) {
 // @Success      200 {object} map[string]any
 // @Router       /tenants/{id}/kb-access-requests/{req_id}/reject [post]
 func (h *KBTierAdminHandler) RejectAccessRequest(c *gin.Context) {
+	if h.goneAccessRequest(c) {
+		return
+	}
 	var body struct {
 		ReviewMessage string `json:"review_message"`
 	}

@@ -79,6 +79,12 @@ export const useMenuStore = defineStore('menuStore', () => {
   // 共享空间 (organizations) 仅对当前空间的 admin / owner 暴露入口。
   // viewer / contributor 即便在共享空间里拥有资源，也无需自行管理共享关系，
   // 入口在侧栏只会徒增噪音；后端 RBAC 才是权限的最终来源（见 middleware/rbac.go）。
+  //
+  // 任务115/A67⑤：公司级入口按「公司管理员」收敛——开启组织架构后，
+  // 部门管理员不再看到运营统计与外部数据源（数据源只能由公司管理员配置，
+  // 任务114；运营统计是全公司视图）。判定直接用 authStore.isCompanyAdmin
+  // （按"是否公司根租户的 owner/admin 成员"回答，与 Settings.vue/模型配置
+  // 的口径一致——部门管理员即便在本部门是 admin 也不是公司管理员）。
   const visibleMenuArr = computed(() => {
     const authStore = useAuthStore()
     const deploymentCapabilities = useDeploymentCapabilitiesStore()
@@ -86,15 +92,18 @@ export const useMenuStore = defineStore('menuStore', () => {
       if (authStore.isLiteMode && liteHiddenPaths.has(item.path)) {
         return false
       }
+      // 任务115/A67⑤：营销出图已统一收口至对话 generate_marketing_image 工具
+      // + 右侧画布（PRD 7.2-53/54），独立填表页从主导航撤掉；后端 /marketing/*
+      // 接口保留供画布能力查询与 A68③ 负对照使用。
+      if (item.path === 'marketing') {
+        return false
+      }
       if (item.path === 'organizations' && !authStore.hasRole('admin')) {
         return false
       }
-      // 运营统计报表仅空间管理员可见（后端 RBAC 同样拦截，这里只做入口收敛）。
-      if (item.path === 'operations' && !authStore.hasRole('admin')) {
-        return false
-      }
-      // 外部数据源同样仅管理员可见（能配数据源 = 能决定谁能问哪些表）。
-      if (item.path === 'external-data-sources' && !authStore.hasRole('admin')) {
+      // 运营统计与外部数据源仅公司管理员可见（部门管理员与普通员工不展示）。
+      if ((item.path === 'operations' || item.path === 'external-data-sources') &&
+          !authStore.isCompanyAdmin) {
         return false
       }
       if (!deploymentCapabilities.isSupported(item.requiredCapability)) {

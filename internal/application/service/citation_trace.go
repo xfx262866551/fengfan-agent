@@ -194,6 +194,28 @@ func NewDBCitationTraceChecker(
 	// A3 借调授权只读查询：审批仓储的 HasApprovedGrant（approved 且未过期）。
 	grantRepo := repository.NewKBAccessRequestRepository(db)
 	checker.WithApprovedGrants(grantRepo.HasApprovedGrant)
+	// 任务115/A67⑤：评测与真实检索的授权源 100% 同源——除兼容旧表外，
+	// 接入 1d 的 kb_access_grants 生效授权（直接借调/部门分配/个人库分享，
+	// 检索层的可读范围就含它们）。溯源不认 grants 时，借调用户的引用会全红。
+	legacyLookup := checker.grantLookup
+	grants := repository.NewKBAccessGrantRepository(db)
+	checker.grantLookup = func(ctx context.Context, userID string, kbID string) (bool, error) {
+		if granted, err := legacyLookup(ctx, userID, kbID); err == nil && granted {
+			return true, nil
+		}
+		// 用户级授权（borrow-self / share / assign）
+		if ok, err := grants.HasActiveGrantForUser(ctx, userID, kbID); err == nil && ok {
+			return true, nil
+		}
+		// 部门级授权（borrow-department）：按调用者租户查
+		caller := types.CallerFromContext(ctx)
+		if caller != (types.Caller{}) && caller.TenantID != 0 {
+			if ok, err := grants.HasActiveGrantForTenant(ctx, caller.TenantID, kbID); err == nil && ok {
+				return true, nil
+			}
+		}
+		return false, nil
+	}
 	return checker
 }
 
