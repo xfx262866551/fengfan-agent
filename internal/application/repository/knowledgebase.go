@@ -3,6 +3,8 @@ package repository
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
@@ -27,8 +29,11 @@ func (r *knowledgeBaseRepository) CreateKnowledgeBase(ctx context.Context, kb *t
 	return r.db.WithContext(ctx).Create(kb).Error
 }
 
-// GetKnowledgeBaseByID gets a knowledge base by id (no tenant scope; caller must enforce isolation where needed)
-func (r *knowledgeBaseRepository) GetKnowledgeBaseByID(ctx context.Context, id string) (*types.KnowledgeBase, error) {
+// getKnowledgeBaseByIDUnchecked 是按 id 取库的唯一裸实现（无租户过滤、
+// 无权限校验）。任务42/A38：不再作为导出方法暴露——旧名
+// GetKnowledgeBaseByID 从接口删除后，任何新调用点都写不出来，只能走
+// GetKnowledgeBaseByIDTrusted（强制 reason 留证）。
+func (r *knowledgeBaseRepository) getKnowledgeBaseByIDUnchecked(ctx context.Context, id string) (*types.KnowledgeBase, error) {
 	var kb types.KnowledgeBase
 	if err := r.db.WithContext(ctx).Where("id = ?", id).First(&kb).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -37,6 +42,18 @@ func (r *knowledgeBaseRepository) GetKnowledgeBaseByID(ctx context.Context, id s
 		return nil, err
 	}
 	return &kb, nil
+}
+
+// GetKnowledgeBaseByIDTrusted 按裸 id 取库（无租户过滤、无权限校验），
+// 仅供内部 worker/迁移与「已在上游（RBAC/KBAccess 中间件）完成鉴权」的
+// 路径使用。reason 为必填留证：写不出一句可信理由，就不该用这个方法。
+func (r *knowledgeBaseRepository) GetKnowledgeBaseByIDTrusted(
+	ctx context.Context, id, reason string,
+) (*types.KnowledgeBase, error) {
+	if strings.TrimSpace(reason) == "" {
+		return nil, fmt.Errorf("GetKnowledgeBaseByIDTrusted: reason is required (task42/A38)")
+	}
+	return r.getKnowledgeBaseByIDUnchecked(ctx, id)
 }
 
 // GetKnowledgeBaseByIDAndTenant gets a knowledge base by id only if it belongs to the given tenant (enforces tenant isolation)

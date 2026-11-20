@@ -16,7 +16,7 @@ import (
 
 type sharedChatKBs struct{ tagTargetKnowledgeBaseService }
 
-func (s *sharedChatKBs) GetKnowledgeBaseByID(_ context.Context, id string) (*types.KnowledgeBase, error) {
+func (s *sharedChatKBs) GetKnowledgeBaseByIDTrusted(_ context.Context, id string, reason string) (*types.KnowledgeBase, error) {
 	return s.kbs[id], nil
 }
 

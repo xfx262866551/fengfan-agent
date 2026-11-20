@@ -20,7 +20,7 @@ type stubWikiKBLookup struct {
 	kbs map[string]*types.KnowledgeBase
 }
 
-func (s *stubWikiKBLookup) GetKnowledgeBaseByID(_ context.Context, id string) (*types.KnowledgeBase, error) {
+func (s *stubWikiKBLookup) GetKnowledgeBaseByIDTrusted(_ context.Context, id string, reason string) (*types.KnowledgeBase, error) {
 	if kb, ok := s.kbs[id]; ok {
 		return kb, nil
 	}

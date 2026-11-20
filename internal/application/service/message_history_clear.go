@@ -50,7 +50,7 @@ func (s *messageService) chatHistoryTenant(ctx context.Context, tenantID uint64)
 func (s *messageService) chatHistoryKB(
 	ctx context.Context, tenantID uint64, id string,
 ) (*types.KnowledgeBase, error) {
-	kb, err := s.kbService.GetKnowledgeBaseByID(ctx, id)
+	kb, err := s.kbService.GetKnowledgeBaseByIDTrusted(ctx, id, "message_history_clear.go: internal service worker path")
 	if err != nil {
 		return nil, err
 	}

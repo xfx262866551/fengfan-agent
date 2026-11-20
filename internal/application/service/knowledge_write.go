@@ -11,7 +11,9 @@ import (
 )
 
 type knowledgeBaseWriteLookup interface {
-	GetKnowledgeBaseByID(context.Context, string) (*types.KnowledgeBase, error)
+	// 任务42/A38：写路径在上游已过 requireKBWrite 门禁，这里只需要
+	// 解析持久化绑定（kb.TenantID 一致性校验在 knowledgeWriteKB 里）。
+	GetKnowledgeBaseByIDTrusted(ctx context.Context, id, reason string) (*types.KnowledgeBase, error)
 }
 
 func writeResourceIDs(ids []string) ([]string, error) {
@@ -47,7 +49,7 @@ func knowledgeWriteKB(
 	if knowledge == nil || knowledge.ID == "" || knowledge.KnowledgeBaseID == "" || knowledge.TenantID == 0 {
 		return nil, apperrors.NewNotFoundError("knowledge not found")
 	}
-	kb, err := lookup.GetKnowledgeBaseByID(ctx, knowledge.KnowledgeBaseID)
+	kb, err := lookup.GetKnowledgeBaseByIDTrusted(ctx, knowledge.KnowledgeBaseID, "knowledge_write.go: internal service worker path")
 	if err != nil {
 		return nil, err
 	}

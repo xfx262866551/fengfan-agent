@@ -33,7 +33,7 @@ type stubWikiKBService struct {
 	interfaces.KnowledgeBaseService
 }
 
-func (s *stubWikiKBService) GetKnowledgeBaseByID(_ context.Context, id string) (*types.KnowledgeBase, error) {
+func (s *stubWikiKBService) GetKnowledgeBaseByIDTrusted(_ context.Context, id string, reason string) (*types.KnowledgeBase, error) {
 	return &types.KnowledgeBase{
 		ID:               id,
 		IndexingStrategy: types.IndexingStrategy{WikiEnabled: true},

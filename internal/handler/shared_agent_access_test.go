@@ -240,6 +240,6 @@ type scopedBatchKBStub struct {
 	interfaces.KnowledgeBaseService
 }
 
-func (*scopedBatchKBStub) GetKnowledgeBaseByID(context.Context, string) (*types.KnowledgeBase, error) {
+func (*scopedBatchKBStub) GetKnowledgeBaseByIDTrusted(context.Context, string, string) (*types.KnowledgeBase, error) {
 	return &types.KnowledgeBase{ID: "kb", TenantID: 1}, nil
 }

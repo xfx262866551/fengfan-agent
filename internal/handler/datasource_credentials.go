@@ -47,7 +47,7 @@ func (h *DataSourceCredentialsHandler) ownDataSource(c *gin.Context) (*types.Dat
 		c.Error(errors.NewNotFoundError("data source not found"))
 		return nil, false
 	}
-	kb, err := h.kbService.GetKnowledgeBaseByID(ctx, ds.KnowledgeBaseID)
+	kb, err := h.kbService.GetKnowledgeBaseByIDTrusted(ctx, ds.KnowledgeBaseID, "datasource_credentials.go: handler entry authorized upstream (RBAC/KBAccess/OwnedKB)")
 	if err != nil || kb == nil || kb.TenantID != tenantID {
 		c.Error(errors.NewNotFoundError("data source not found"))
 		return nil, false

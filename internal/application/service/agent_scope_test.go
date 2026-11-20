@@ -57,8 +57,8 @@ func (f *agentScopeFakeKBService) GetKnowledgeBasesByIDsOnly(
 	return out, nil
 }
 
-func (f *agentScopeFakeKBService) GetKnowledgeBaseByID(
-	_ context.Context, id string,
+func (f *agentScopeFakeKBService) GetKnowledgeBaseByIDTrusted(
+	_ context.Context, id string, _ string,
 ) (*types.KnowledgeBase, error) {
 	if f.getErr[id] {
 		return nil, errors.New("not found")

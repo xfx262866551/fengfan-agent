@@ -365,14 +365,45 @@ func (s *knowledgeBaseService) validateVectorStoreBinding(
 	}
 }
 
-// GetKnowledgeBaseByID retrieves a knowledge base by its ID
-func (s *knowledgeBaseService) GetKnowledgeBaseByID(ctx context.Context, id string) (*types.KnowledgeBase, error) {
+// GetKnowledgeBaseByIDForCaller retrieves a knowledge base by id and enforces
+// EnterpriseGates.CheckReadableForKB for the caller in ctx（任务42/A38）。
+// 这是用户直达入口的规范取用方式；enterpriseGates 未装配时 fail-closed
+// 拒绝——不能因为门未启用就退回无校验取用。
+func (s *knowledgeBaseService) GetKnowledgeBaseByIDForCaller(
+	ctx context.Context, id string,
+) (*types.KnowledgeBase, error) {
+	kb, err := s.GetKnowledgeBaseByIDTrusted(
+		ctx, id, "knowledgebase.go: ForCaller gate lookup")
+	if err != nil {
+		return nil, err
+	}
+	gates := s.enterpriseGates
+	gates.Meta = s.tierMetaLookup
+	allowed, gateErr := gates.CheckReadableForKB(ctx, kb.ID, kb.TenantID, types.OrgRoleViewer)
+	if gateErr != nil {
+		logger.ErrorWithFields(ctx, gateErr, map[string]interface{}{
+			"knowledge_base_id": id, "kb_tenant_id": kb.TenantID,
+		})
+		return nil, apperrors.NewForbiddenError("knowledge base access denied")
+	}
+	if !allowed {
+		return nil, apperrors.NewForbiddenError("knowledge base access denied")
+	}
+	return kb, nil
+}
+
+// GetKnowledgeBaseByIDTrusted retrieves a knowledge base by its ID without a
+// permission check（任务42/A38）：仅供内部 worker 与「已在上游（RBAC/KBAccess/
+// OwnedKB 中间件）完成鉴权」的路径；reason 必填留证。
+func (s *knowledgeBaseService) GetKnowledgeBaseByIDTrusted(
+	ctx context.Context, id, reason string,
+) (*types.KnowledgeBase, error) {
 	if id == "" {
 		logger.Error(ctx, "Knowledge base ID is empty")
 		return nil, errors.New("knowledge base ID cannot be empty")
 	}
 
-	kb, err := s.repo.GetKnowledgeBaseByID(ctx, id)
+	kb, err := s.repo.GetKnowledgeBaseByIDTrusted(ctx, id, "knowledgebase.go: internal service worker path")
 	if err != nil {
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{
 			"knowledge_base_id": id,
@@ -392,7 +423,7 @@ func (s *knowledgeBaseService) GetKnowledgeBaseByIDOnly(ctx context.Context, id 
 		return nil, errors.New("knowledge base ID cannot be empty")
 	}
 
-	kb, err := s.repo.GetKnowledgeBaseByID(ctx, id)
+	kb, err := s.repo.GetKnowledgeBaseByIDTrusted(ctx, id, "knowledgebase.go: internal service worker path")
 	if err != nil {
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{
 			"knowledge_base_id": id,
@@ -819,7 +850,7 @@ func (s *knowledgeBaseService) UpdateKnowledgeBase(ctx context.Context,
 	logger.Infof(ctx, "Updating knowledge base, ID: %s, name: %s", id, name)
 
 	// Get existing knowledge base
-	kb, err := s.repo.GetKnowledgeBaseByID(ctx, id)
+	kb, err := s.repo.GetKnowledgeBaseByIDTrusted(ctx, id, "knowledgebase.go: internal service worker path")
 	if err != nil {
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{
 			"knowledge_base_id": id,
@@ -1082,7 +1113,7 @@ func (s *knowledgeBaseService) TogglePinKnowledgeBase(
 	// org-shared, or agent-shared). Filtering by the caller's tenant
 	// here would 404 every legitimate pin against a shared KB whose
 	// owning tenant differs from the caller's active tenant.
-	kb, err := s.repo.GetKnowledgeBaseByID(ctx, id)
+	kb, err := s.repo.GetKnowledgeBaseByIDTrusted(ctx, id, "knowledgebase.go: internal service worker path")
 	if err != nil {
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{
 			"knowledge_base_id": id,
@@ -1189,7 +1220,7 @@ func (s *knowledgeBaseService) DeleteKnowledgeBase(ctx context.Context, id strin
 	// Load the KB before soft-delete so we can snapshot its VectorStoreID
 	// into the async cleanup payload. GORM's soft-delete filter hides the
 	// row from subsequent reads, so this read must happen first.
-	kb, err := s.repo.GetKnowledgeBaseByID(ctx, id)
+	kb, err := s.repo.GetKnowledgeBaseByIDTrusted(ctx, id, "knowledgebase.go: internal service worker path")
 	if err != nil {
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{
 			"knowledge_base_id": id,
@@ -1617,7 +1648,7 @@ func (s *knowledgeBaseService) SetEmbeddingModel(ctx context.Context, id string,
 	logger.Infof(ctx, "Setting embedding model for knowledge base, knowledge base ID: %s, model ID: %s", id, modelID)
 
 	// Get the knowledge base
-	kb, err := s.repo.GetKnowledgeBaseByID(ctx, id)
+	kb, err := s.repo.GetKnowledgeBaseByIDTrusted(ctx, id, "knowledgebase.go: internal service worker path")
 	if err != nil {
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{
 			"knowledge_base_id": id,

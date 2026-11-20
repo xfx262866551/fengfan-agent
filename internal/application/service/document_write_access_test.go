@@ -24,7 +24,7 @@ type documentKBLookup struct {
 	err    error
 }
 
-func (r *documentKBLookup) GetKnowledgeBaseByID(_ context.Context, id string) (*types.KnowledgeBase, error) {
+func (r *documentKBLookup) GetKnowledgeBaseByIDTrusted(_ context.Context, id string, reason string) (*types.KnowledgeBase, error) {
 	if r.err != nil {
 		return nil, r.err
 	}
@@ -39,8 +39,8 @@ type documentKBRepo struct {
 	lookup *documentKBLookup
 }
 
-func (r documentKBRepo) GetKnowledgeBaseByID(ctx context.Context, id string) (*types.KnowledgeBase, error) {
-	return r.lookup.GetKnowledgeBaseByID(ctx, id)
+func (r documentKBRepo) GetKnowledgeBaseByIDTrusted(ctx context.Context, id string, reason string) (*types.KnowledgeBase, error) {
+	return r.lookup.GetKnowledgeBaseByIDTrusted(ctx, id, "document_write_access_test.go: internal service worker path")
 }
 
 type documentKnowledgeSpy struct {

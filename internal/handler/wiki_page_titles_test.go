@@ -62,8 +62,12 @@ type fakeWikiPageTitlesKBService struct {
 	disabled bool
 }
 
-func (f fakeWikiPageTitlesKBService) GetKnowledgeBaseByID(
-	context.Context, string,
+func (f fakeWikiPageTitlesKBService) GetKnowledgeBaseByIDForCaller(ctx context.Context, id string) (*types.KnowledgeBase, error) {
+	return f.GetKnowledgeBaseByIDTrusted(ctx, id, "test stub: ForCaller forwards Trusted")
+}
+
+func (f fakeWikiPageTitlesKBService) GetKnowledgeBaseByIDTrusted(
+	context.Context, string, string,
 ) (*types.KnowledgeBase, error) {
 	if f.err != nil {
 		return nil, f.err

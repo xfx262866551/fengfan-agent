@@ -22,7 +22,7 @@ type hybridSearchTestService struct {
 	results      []*types.SearchResult
 }
 
-func (s *hybridSearchTestService) GetKnowledgeBaseByID(_ context.Context, id string) (*types.KnowledgeBase, error) {
+func (s *hybridSearchTestService) GetKnowledgeBaseByIDTrusted(_ context.Context, id string, reason string) (*types.KnowledgeBase, error) {
 	return &types.KnowledgeBase{ID: id, TenantID: 1}, nil
 }
 

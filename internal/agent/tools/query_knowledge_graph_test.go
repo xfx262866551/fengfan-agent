@@ -23,7 +23,11 @@ func (s *stubKnowledgeBaseService) CreateKnowledgeBase(context.Context, *types.K
 	return nil, nil
 }
 
-func (s *stubKnowledgeBaseService) GetKnowledgeBaseByID(context.Context, string) (*types.KnowledgeBase, error) {
+func (s *stubKnowledgeBaseService) GetKnowledgeBaseByIDForCaller(ctx context.Context, id string) (*types.KnowledgeBase, error) {
+	return s.GetKnowledgeBaseByIDTrusted(ctx, id, "test stub: ForCaller forwards Trusted")
+}
+
+func (s *stubKnowledgeBaseService) GetKnowledgeBaseByIDTrusted(context.Context, string, string) (*types.KnowledgeBase, error) {
 	return s.kb, nil
 }
 

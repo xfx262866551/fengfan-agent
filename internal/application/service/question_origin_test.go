@@ -89,7 +89,7 @@ type questionOriginKBService struct {
 	kbs map[string]*types.KnowledgeBase
 }
 
-func (s *questionOriginKBService) GetKnowledgeBaseByID(_ context.Context, id string) (*types.KnowledgeBase, error) {
+func (s *questionOriginKBService) GetKnowledgeBaseByIDTrusted(_ context.Context, id string, reason string) (*types.KnowledgeBase, error) {
 	if kb := s.kbs[id]; kb != nil {
 		return kb, nil
 	}

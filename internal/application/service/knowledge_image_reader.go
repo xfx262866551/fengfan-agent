@@ -155,7 +155,7 @@ func (s *knowledgeBaseService) ReadChunkImage(ctx context.Context, result *types
 		}
 		return data, nil
 	}
-	kb, err := s.repo.GetKnowledgeBaseByID(ctx, result.KnowledgeBaseID)
+	kb, err := s.repo.GetKnowledgeBaseByIDTrusted(ctx, result.KnowledgeBaseID, "knowledge_image_reader.go: internal service worker path")
 	if err != nil || kb == nil {
 		return nil, fmt.Errorf("knowledge base %s of chunk %s: %w", result.KnowledgeBaseID, result.ID, err)
 	}

@@ -812,8 +812,14 @@ func validateTenantAPIKeyKnowledgeBaseIDs(
 	if len(knowledgeBaseIDs) == 0 {
 		return nil
 	}
+	// 任务42/A38：旧名已删；API key 归属校验在上游（API key allow-list）已鉴权，
+	// 这里只是解析归属 → Trusted(reason)。
 	return validateTenantAPIKeyKnowledgeBaseIDsWithLookup(
-		ctx, tenantID, knowledgeBaseIDs, kbService.GetKnowledgeBaseByID,
+		ctx, tenantID, knowledgeBaseIDs,
+		func(ctx context.Context, id string) (*types.KnowledgeBase, error) {
+			return kbService.GetKnowledgeBaseByIDTrusted(
+				ctx, id, "tenant.go: api-key KB ownership check (allow-list upstream)")
+		},
 	)
 }
 

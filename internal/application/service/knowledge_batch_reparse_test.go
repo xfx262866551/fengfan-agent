@@ -48,9 +48,9 @@ type reparseFailureKBService struct {
 	kb *types.KnowledgeBase
 }
 
-func (s *reparseFailureKBService) GetKnowledgeBaseByID(
+func (s *reparseFailureKBService) GetKnowledgeBaseByIDTrusted(
 	_ context.Context,
-	_ string,
+	_ string, _ string,
 ) (*types.KnowledgeBase, error) {
 	return s.kb, nil
 }

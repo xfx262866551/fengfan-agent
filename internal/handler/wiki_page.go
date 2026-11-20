@@ -55,7 +55,7 @@ func (h *WikiPageHandler) validateWikiKB(c *gin.Context) (string, uint64, error)
 		return "", 0, errors.NewBadRequestError("Knowledge base ID is required")
 	}
 
-	kb, err := h.kbService.GetKnowledgeBaseByID(ctx, kbID)
+	kb, err := h.kbService.GetKnowledgeBaseByIDTrusted(ctx, kbID, "wiki_page.go: handler entry authorized upstream (RBAC/KBAccess/OwnedKB)")
 	if err != nil {
 		logger.ErrorWithFields(ctx, err, nil)
 		return "", 0, errors.NewNotFoundError("Knowledge base not found")

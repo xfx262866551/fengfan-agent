@@ -77,7 +77,7 @@ func (c *webResultCompressor) ensureTempKB(
 	ctx context.Context, state *types.WebSearchCompressionState, cfg *types.WebSearchConfig,
 ) error {
 	if strings.TrimSpace(state.TempKBID) != "" {
-		_, err := c.kbSvc.GetKnowledgeBaseByID(ctx, state.TempKBID)
+		_, err := c.kbSvc.GetKnowledgeBaseByIDTrusted(ctx, state.TempKBID, "web_search_compress.go: internal service worker path")
 		if err == nil {
 			return nil
 		}

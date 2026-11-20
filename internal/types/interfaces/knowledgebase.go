@@ -25,14 +25,16 @@ type KnowledgeBaseService interface {
 	//   - Possible errors such as insufficient permissions, duplicate names, etc.
 	CreateKnowledgeBase(ctx context.Context, kb *types.KnowledgeBase) (*types.KnowledgeBase, error)
 
-	// GetKnowledgeBaseByID retrieves knowledge base information by ID
-	// Parameters:
-	//   - ctx: Context information
-	//   - id: Unique identifier of the knowledge base
-	// Returns:
-	//   - Knowledge base object, if found
-	//   - Possible errors such as not existing, insufficient permissions, etc.
-	GetKnowledgeBaseByID(ctx context.Context, id string) (*types.KnowledgeBase, error)
+	// GetKnowledgeBaseByIDForCaller retrieves a knowledge base by id and
+	// enforces EnterpriseGates.CheckReadableForKB for the caller in ctx
+	// (任务42/A38: the only user-facing lookup without an upstream gate).
+	GetKnowledgeBaseByIDForCaller(ctx context.Context, id string) (*types.KnowledgeBase, error)
+
+	// GetKnowledgeBaseByIDTrusted retrieves a knowledge base by id without a
+	// permission check. Internal workers / paths already authorized upstream
+	// (RBAC / KBAccess / OwnedKB middleware) only; reason is mandatory and
+	// audited in the source (任务42/A38).
+	GetKnowledgeBaseByIDTrusted(ctx context.Context, id, reason string) (*types.KnowledgeBase, error)
 
 	// GetKnowledgeBaseByIDOnly retrieves knowledge base by ID without tenant filter
 	// Used for cross-tenant shared KB access where permission is checked elsewhere
@@ -163,14 +165,11 @@ type KnowledgeBaseRepository interface {
 	//   - Possible errors such as database connection failure, unique constraint conflicts, etc.
 	CreateKnowledgeBase(ctx context.Context, kb *types.KnowledgeBase) error
 
-	// GetKnowledgeBaseByID queries a knowledge base by ID
-	// Parameters:
-	//   - ctx: Context information
-	//   - id: Knowledge base ID
-	// Returns:
-	//   - Knowledge base object, if found
-	//   - Possible errors such as record not existing, database errors, etc.
-	GetKnowledgeBaseByID(ctx context.Context, id string) (*types.KnowledgeBase, error)
+	// GetKnowledgeBaseByIDTrusted queries a knowledge base by raw id with no
+	// tenant filter and NO permission check. Internal workers, migrations and
+	// paths already authorized upstream (RBAC / KBAccess middleware) only;
+	// reason is mandatory and audited in the source (任务42/A38).
+	GetKnowledgeBaseByIDTrusted(ctx context.Context, id, reason string) (*types.KnowledgeBase, error)
 
 	// GetKnowledgeBaseByIDAndTenant queries a knowledge base by ID scoped to a tenant.
 	// Returns ErrKnowledgeBaseNotFound if the KB does not exist or does not belong to the tenant.

@@ -310,7 +310,7 @@ func (s *ChunkExtractService) Handle(ctx context.Context, t *asynq.Task) error {
 		graphOut["chunk_chars"] = len([]rune(chunk.Content))
 		graphOut["chunk_preview"] = previewText(chunk.Content, 200)
 	}
-	kb, err := s.knowledgeBaseRepo.GetKnowledgeBaseByID(ctx, chunk.KnowledgeBaseID)
+	kb, err := s.knowledgeBaseRepo.GetKnowledgeBaseByIDTrusted(ctx, chunk.KnowledgeBaseID, "extract.go: internal service worker path")
 	if err != nil {
 		logger.Errorf(ctx, "failed to get knowledge base: %v", err)
 		handleErr = err

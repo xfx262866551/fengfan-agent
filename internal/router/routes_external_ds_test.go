@@ -32,7 +32,7 @@ func newExternalDSHarness(t *testing.T) (*enterpriseHarness, string) {
 	svc := service.NewExternalDataSourceService(
 		repository.NewExternalDataSourceRepository(h.db),
 		repository.NewExternalDBSchemaRepository(h.db),
-		nil,
+		nil, nil,
 	)
 	// 追加一个独立分组（路径与生产一致），避免与 harness 既有路由冲突
 	g := &rbacGuards{}

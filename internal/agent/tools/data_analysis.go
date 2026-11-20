@@ -987,7 +987,7 @@ func (t *DataAnalysisTool) resolveFileServiceForKnowledge(ctx context.Context, k
 	var kb *types.KnowledgeBase
 	if t.knowledgeBaseService != nil && kbID != "" {
 		var err error
-		kb, err = t.knowledgeBaseService.GetKnowledgeBaseByID(ctx, kbID)
+		kb, err = t.knowledgeBaseService.GetKnowledgeBaseByIDTrusted(ctx, kbID, "data_analysis.go: internal tool path, datasource allowlist enforced downstream")
 		if err != nil {
 			logger.Warnf(ctx, "[Tool][DataAnalysis][storage] get kb failed, fallback default: session_id=%s knowledge_id=%s kb_id=%s err=%v",
 				t.sessionID, knowledge.ID, kbID, err)

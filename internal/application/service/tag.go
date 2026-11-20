@@ -77,7 +77,7 @@ func (s *knowledgeTagService) ListTags(
 	}
 	keyword = strings.TrimSpace(keyword)
 	// Ensure KB exists
-	kb, err := s.kbService.GetKnowledgeBaseByID(ctx, kbID)
+	kb, err := s.kbService.GetKnowledgeBaseByIDTrusted(ctx, kbID, "tag.go: internal service worker path")
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +141,7 @@ func (s *knowledgeTagService) CreateTag(
 	if kbID == "" || name == "" {
 		return nil, werrors.NewBadRequestError("知识库ID和标签名称不能为空")
 	}
-	kb, err := s.kbService.GetKnowledgeBaseByID(ctx, kbID)
+	kb, err := s.kbService.GetKnowledgeBaseByIDTrusted(ctx, kbID, "tag.go: internal service worker path")
 	if err != nil {
 		return nil, err
 	}
@@ -479,7 +479,7 @@ func (s *knowledgeTagService) FindOrCreateTagByName(ctx context.Context, kbID st
 		return nil, werrors.NewBadRequestError("知识库ID和标签名称不能为空")
 	}
 
-	kb, err := s.kbService.GetKnowledgeBaseByID(ctx, kbID)
+	kb, err := s.kbService.GetKnowledgeBaseByIDTrusted(ctx, kbID, "tag.go: internal service worker path")
 	if err != nil {
 		return nil, err
 	}

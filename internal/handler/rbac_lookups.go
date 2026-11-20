@@ -201,7 +201,7 @@ func resolveKBCreatorByKBID(
 	if !ok {
 		return "", errors.New("workspace context missing")
 	}
-	kb, err := kbService.GetKnowledgeBaseByID(ctx, kbID)
+	kb, err := kbService.GetKnowledgeBaseByIDTrusted(ctx, kbID, "rbac_lookups.go: handler entry authorized upstream (RBAC/KBAccess/OwnedKB)")
 	if err != nil {
 		if errors.Is(err, apprepo.ErrKnowledgeBaseNotFound) {
 			return "", middleware.ErrResourceNotFound

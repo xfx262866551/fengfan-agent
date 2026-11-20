@@ -48,7 +48,7 @@ func (s *knowledgeService) reparseTaskScope(
 			return ctx, nil, fmt.Errorf("reparse task document missing: %w", asynq.SkipRetry)
 		}
 	}
-	kb, err := s.kbService.GetKnowledgeBaseByID(ctx, kbID)
+	kb, err := s.kbService.GetKnowledgeBaseByIDTrusted(ctx, kbID, "knowledge_reparse_scope.go: internal service worker path")
 	if err != nil {
 		return ctx, nil, err
 	}

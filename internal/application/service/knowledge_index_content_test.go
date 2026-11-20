@@ -72,8 +72,8 @@ type metadataUpdateKBService struct {
 	interfaces.KnowledgeBaseService
 }
 
-func (metadataUpdateKBService) GetKnowledgeBaseByID(
-	_ context.Context, id string,
+func (metadataUpdateKBService) GetKnowledgeBaseByIDTrusted(
+	_ context.Context, id string, _ string,
 ) (*types.KnowledgeBase, error) {
 	return &types.KnowledgeBase{ID: id, TenantID: 7, SummaryModelID: "summary-model"}, nil
 }

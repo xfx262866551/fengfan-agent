@@ -29,7 +29,7 @@ func (s *stubKBRepoForModelDelete) CreateKnowledgeBase(context.Context, *types.K
 	return nil
 }
 
-func (s *stubKBRepoForModelDelete) GetKnowledgeBaseByID(context.Context, string) (*types.KnowledgeBase, error) {
+func (s *stubKBRepoForModelDelete) GetKnowledgeBaseByIDTrusted(context.Context, string, string) (*types.KnowledgeBase, error) {
 	return nil, nil
 }
 

@@ -171,7 +171,7 @@ func (s *kbShareService) auditEnterpriseShareForced(
 func (s *kbShareService) ShareKnowledgeBase(ctx context.Context, kbID string, orgID string, userID string, tenantID uint64, permission types.OrgMemberRole) (*types.KnowledgeBaseShare, error) {
 	logger.Infof(ctx, "Sharing knowledge base %s to organization %s", kbID, orgID)
 
-	kb, err := s.kbRepo.GetKnowledgeBaseByID(ctx, kbID)
+	kb, err := s.kbRepo.GetKnowledgeBaseByIDTrusted(ctx, kbID, "kbshare.go: internal service worker path")
 	if err != nil {
 		return nil, ErrKBNotFound
 	}
@@ -405,7 +405,7 @@ func canManageShare(
 
 // ListSharesByKnowledgeBase lists shares for a knowledge base; caller's tenant must own the KB.
 func (s *kbShareService) ListSharesByKnowledgeBase(ctx context.Context, kbID string, tenantID uint64) ([]*types.KnowledgeBaseShare, error) {
-	kb, err := s.kbRepo.GetKnowledgeBaseByID(ctx, kbID)
+	kb, err := s.kbRepo.GetKnowledgeBaseByIDTrusted(ctx, kbID, "kbshare.go: internal service worker path")
 	if err != nil {
 		return nil, ErrKBNotFound
 	}
@@ -742,7 +742,7 @@ func (s *kbShareService) GetKBSourceTenant(ctx context.Context, kbID string) (ui
 		return shares[0].SourceTenantID, nil
 	}
 
-	kb, err := s.kbRepo.GetKnowledgeBaseByID(ctx, kbID)
+	kb, err := s.kbRepo.GetKnowledgeBaseByIDTrusted(ctx, kbID, "kbshare.go: internal service worker path")
 	if err != nil {
 		return 0, ErrKBNotFound
 	}

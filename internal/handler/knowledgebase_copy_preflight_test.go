@@ -25,7 +25,7 @@ type stubKBCopyService struct {
 	duplicate func(ctx context.Context, sourceID string) (*types.KnowledgeBase, error)
 }
 
-func (s *stubKBCopyService) GetKnowledgeBaseByID(ctx context.Context, id string) (*types.KnowledgeBase, error) {
+func (s *stubKBCopyService) GetKnowledgeBaseByIDTrusted(ctx context.Context, id string, reason string) (*types.KnowledgeBase, error) {
 	return s.byID(ctx, id)
 }
 

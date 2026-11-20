@@ -14,7 +14,7 @@ func (s *knowledgeTagService) requireTagWrite(
 	if tag == nil {
 		return nil, ctx, apperrors.NewNotFoundError("标签不存在")
 	}
-	kb, err := s.kbService.GetKnowledgeBaseByID(ctx, tag.KnowledgeBaseID)
+	kb, err := s.kbService.GetKnowledgeBaseByIDTrusted(ctx, tag.KnowledgeBaseID, "tag_access.go: internal service worker path")
 	if err != nil {
 		return nil, ctx, err
 	}

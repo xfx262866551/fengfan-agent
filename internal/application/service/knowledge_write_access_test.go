@@ -20,7 +20,7 @@ type writeKBLookup struct {
 	kb *types.KnowledgeBase
 }
 
-func (s *writeKBLookup) GetKnowledgeBaseByID(context.Context, string) (*types.KnowledgeBase, error) {
+func (s *writeKBLookup) GetKnowledgeBaseByIDTrusted(context.Context, string, string) (*types.KnowledgeBase, error) {
 	return s.kb, nil
 }
 

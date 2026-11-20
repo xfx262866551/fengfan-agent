@@ -40,7 +40,7 @@ type graphKBRepo struct {
 	kb *types.KnowledgeBase
 }
 
-func (r graphKBRepo) GetKnowledgeBaseByID(context.Context, string) (*types.KnowledgeBase, error) {
+func (r graphKBRepo) GetKnowledgeBaseByIDTrusted(context.Context, string, string) (*types.KnowledgeBase, error) {
 	return r.kb, nil
 }
 

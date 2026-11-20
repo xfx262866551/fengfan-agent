@@ -65,7 +65,7 @@ func (s *knowledgeService) createKnowledgeFromFile(ctx context.Context,
 
 	// Get knowledge base configuration
 	logger.Info(ctx, "Getting knowledge base configuration")
-	kb, err := s.kbService.GetKnowledgeBaseByID(ctx, kbID)
+	kb, err := s.kbService.GetKnowledgeBaseByIDTrusted(ctx, kbID, "knowledge_create.go: internal service worker path")
 	if err != nil {
 		logger.Errorf(ctx, "Failed to get knowledge base: %v", err)
 		return nil, err
@@ -355,7 +355,7 @@ func (s *knowledgeService) createKnowledgeFromURL(ctx context.Context,
 
 	// Get knowledge base configuration
 	logger.Info(ctx, "Getting knowledge base configuration")
-	kb, err := s.kbService.GetKnowledgeBaseByID(ctx, kbID)
+	kb, err := s.kbService.GetKnowledgeBaseByIDTrusted(ctx, kbID, "knowledge_create.go: internal service worker path")
 	if err != nil {
 		logger.Errorf(ctx, "Failed to get knowledge base: %v", err)
 		return nil, err
@@ -565,7 +565,7 @@ func (s *knowledgeService) createKnowledgeFromFileURLWithReplacement(
 	logger.Infof(ctx, "Knowledge base ID: %s, file URL: %s", kbID, fileURL)
 
 	// Get knowledge base configuration
-	kb, err := s.kbService.GetKnowledgeBaseByID(ctx, kbID)
+	kb, err := s.kbService.GetKnowledgeBaseByIDTrusted(ctx, kbID, "knowledge_create.go: internal service worker path")
 	if err != nil {
 		logger.Errorf(ctx, "Failed to get knowledge base: %v", err)
 		return nil, err
@@ -810,7 +810,7 @@ func (s *knowledgeService) CreateKnowledgeFromManual(ctx context.Context,
 		return nil, werrors.NewValidationError("状态仅支持 draft 或 publish")
 	}
 
-	kb, err := s.kbService.GetKnowledgeBaseByID(ctx, kbID)
+	kb, err := s.kbService.GetKnowledgeBaseByIDTrusted(ctx, kbID, "knowledge_create.go: internal service worker path")
 	if err != nil {
 		logger.Errorf(ctx, "Failed to get knowledge base: %v", err)
 		return nil, err
@@ -933,7 +933,7 @@ func (s *knowledgeService) createKnowledgeFromPassageInternal(ctx context.Contex
 
 	// Get knowledge base configuration
 	logger.Info(ctx, "Getting knowledge base configuration")
-	kb, err := s.kbService.GetKnowledgeBaseByID(ctx, kbID)
+	kb, err := s.kbService.GetKnowledgeBaseByIDTrusted(ctx, kbID, "knowledge_create.go: internal service worker path")
 	if err != nil {
 		logger.Errorf(ctx, "Failed to get knowledge base: %v", err)
 		return nil, err

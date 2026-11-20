@@ -41,7 +41,7 @@ func KBAccessFromContext(c *gin.Context) (*KBAccess, bool) {
 // it as a tiny dedicated interface keeps the guard testable without
 // forcing test stubs to satisfy the full KnowledgeBaseService surface.
 type KBLookup interface {
-	GetKnowledgeBaseByID(ctx context.Context, id string) (*types.KnowledgeBase, error)
+	GetKnowledgeBaseByIDTrusted(ctx context.Context, id string, reason string) (*types.KnowledgeBase, error)
 }
 
 // KnowledgeLookup mirrors KBLookup but for resolving a knowledge id
@@ -180,7 +180,7 @@ func enterpriseViewerGrant(
 	if err != nil || !ok {
 		return nil
 	}
-	kb, err := kbService.GetKnowledgeBaseByID(ctx, kbID)
+	kb, err := kbService.GetKnowledgeBaseByIDTrusted(ctx, kbID, "kb_access.go: kb_access middleware resolves metadata for the tier gate")
 	if err != nil || kb == nil {
 		return nil
 	}
@@ -342,7 +342,7 @@ func resolveKBAccess(
 	if request.Caller.TenantID == 0 {
 		return nil, access.ErrUnauthorized
 	}
-	kb, err := kbService.GetKnowledgeBaseByID(ctx, kbID)
+	kb, err := kbService.GetKnowledgeBaseByIDTrusted(ctx, kbID, "kb_access.go: kb_access middleware resolves metadata for the tier gate")
 	if err != nil {
 		if stderrors.Is(err, apprepo.ErrKnowledgeBaseNotFound) {
 			return nil, access.ErrNotFound

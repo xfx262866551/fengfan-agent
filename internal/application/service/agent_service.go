@@ -2026,7 +2026,7 @@ func (s *agentService) getKnowledgeBaseInfos(ctx context.Context, kbIDs []string
 
 	for _, kbID := range kbIDs {
 		// Get knowledge base details
-		kb, err := s.knowledgeBaseService.GetKnowledgeBaseByID(ctx, kbID)
+		kb, err := s.knowledgeBaseService.GetKnowledgeBaseByIDTrusted(ctx, kbID, "agent_service.go: internal service worker path")
 		if err != nil {
 			logger.Warnf(ctx, "Failed to get knowledge base %s: %v", secutils.SanitizeForLog(kbID), err)
 			// A35：开关打开时，未知/无权 KB 不进入提示词清单；不回填 ID 占位，
@@ -2226,7 +2226,7 @@ func (s *agentService) knowledgeBaseName(
 	if s.knowledgeBaseService == nil {
 		return ""
 	}
-	kb, err := s.knowledgeBaseService.GetKnowledgeBaseByID(ctx, kbID)
+	kb, err := s.knowledgeBaseService.GetKnowledgeBaseByIDTrusted(ctx, kbID, "agent_service.go: internal service worker path")
 	if err != nil || kb == nil {
 		return ""
 	}

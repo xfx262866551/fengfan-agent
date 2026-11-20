@@ -96,7 +96,7 @@ func newEnterpriseHarness(t *testing.T) *enterpriseHarness {
 	g := &rbacGuards{cfg: cfg, apiKeyAuthorizer: middleware.NewAPIKeyRouteAuthorizer()}
 	api := r.Group("/api/v1", g.apiKeyAuthorizer.Middleware())
 	RegisterEnterpriseRoutes(api, EnterpriseHandlers{
-		KBTier:         handler.NewKBTierAdminHandler(svc),
+		KBTier:         handler.NewKBTierAdminHandler(svc, nil),
 		Stats:          stats,
 		Files:          files,
 		Memory:         mem,

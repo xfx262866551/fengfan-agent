@@ -518,7 +518,7 @@ func (s *messageService) GetChatHistoryKBStats(ctx context.Context) (*types.Chat
 
 	// Count directly: FillKnowledgeBaseCounts is a best-effort UI helper and
 	// intentionally swallows database errors, which must not unlock this model.
-	kb, err := s.kbService.GetKnowledgeBaseByID(ctx, cfg.KnowledgeBaseID)
+	kb, err := s.kbService.GetKnowledgeBaseByIDTrusted(ctx, cfg.KnowledgeBaseID, "message.go: internal service worker path")
 	if err != nil {
 		return nil, fmt.Errorf("get chat history knowledge base: %w", err)
 	}

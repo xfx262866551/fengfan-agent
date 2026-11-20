@@ -821,7 +821,7 @@ func (s *chunkService) syncEditedChunkIndex(ctx context.Context, chunk *types.Ch
 }
 
 func (s *chunkService) syncChunkIndex(ctx context.Context, chunk *types.Chunk) error {
-	kb, err := s.kbRepository.GetKnowledgeBaseByID(ctx, chunk.KnowledgeBaseID)
+	kb, err := s.kbRepository.GetKnowledgeBaseByIDTrusted(ctx, chunk.KnowledgeBaseID, "chunk.go: internal service worker path")
 	if err != nil {
 		return err
 	}
@@ -976,7 +976,7 @@ func (s *chunkService) DeleteGeneratedQuestion(ctx context.Context, chunkID stri
 	}
 
 	// 4. Get knowledge base to get embedding model
-	kb, err := s.kbRepository.GetKnowledgeBaseByID(ctx, chunk.KnowledgeBaseID)
+	kb, err := s.kbRepository.GetKnowledgeBaseByIDTrusted(ctx, chunk.KnowledgeBaseID, "chunk.go: internal service worker path")
 	if err != nil {
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{
 			"knowledge_base_id": chunk.KnowledgeBaseID,

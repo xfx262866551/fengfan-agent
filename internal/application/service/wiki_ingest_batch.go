@@ -549,7 +549,7 @@ func (s *wikiIngestService) ProcessWikiIngest(ctx context.Context, t *asynq.Task
 	// to load the KB (unlikely since we're already acting on it) also
 	// degrade gracefully to Standard.
 	var wikiConfig *types.WikiConfig
-	if kb, kbErr := s.kbService.GetKnowledgeBaseByID(ctx, payload.KnowledgeBaseID); kbErr == nil && kb != nil && kb.WikiConfig != nil {
+	if kb, kbErr := s.kbService.GetKnowledgeBaseByIDTrusted(ctx, payload.KnowledgeBaseID, "wiki_ingest_batch.go: internal service worker path"); kbErr == nil && kb != nil && kb.WikiConfig != nil {
 		wikiConfig = kb.WikiConfig
 	}
 

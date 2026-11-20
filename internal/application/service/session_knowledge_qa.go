@@ -294,7 +294,7 @@ func (s *sessionService) selectChatModelID(
 	permissions := kbReadPermissions(ctx, s.kbShareService)
 	var firstKB *types.KnowledgeBase
 	for _, kbID := range knowledgeBaseIDs {
-		kb, err := s.knowledgeBaseService.GetKnowledgeBaseByID(ctx, kbID)
+		kb, err := s.knowledgeBaseService.GetKnowledgeBaseByIDTrusted(ctx, kbID, "session_knowledge_qa.go: internal service worker path")
 		if err != nil || kb == nil {
 			logger.Warnf(ctx, "Failed to get knowledge base %s for chat model: %v", kbID, err)
 			continue

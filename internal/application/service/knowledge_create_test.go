@@ -54,9 +54,9 @@ type createKnowledgeFileKBServiceStub struct {
 	kb *types.KnowledgeBase
 }
 
-func (s *createKnowledgeFileKBServiceStub) GetKnowledgeBaseByID(
+func (s *createKnowledgeFileKBServiceStub) GetKnowledgeBaseByIDTrusted(
 	ctx context.Context,
-	id string,
+	id string, _ string,
 ) (*types.KnowledgeBase, error) {
 	return s.kb, nil
 }

@@ -55,7 +55,7 @@ type downloadKBStub struct {
 	kb *types.KnowledgeBase
 }
 
-func (s *downloadKBStub) GetKnowledgeBaseByID(context.Context, string) (*types.KnowledgeBase, error) {
+func (s *downloadKBStub) GetKnowledgeBaseByIDTrusted(context.Context, string, string) (*types.KnowledgeBase, error) {
 	return s.kb, nil
 }
 

@@ -1487,7 +1487,7 @@ func (s *knowledgeService) validateFAQKnowledgeBase(ctx context.Context, kbID st
 	if kbID == "" {
 		return nil, werrors.NewBadRequestError("知识库 ID 不能为空")
 	}
-	kb, err := s.kbService.GetKnowledgeBaseByID(ctx, kbID)
+	kb, err := s.kbService.GetKnowledgeBaseByIDTrusted(ctx, kbID, "knowledge_faq.go: internal service worker path")
 	if err != nil {
 		return nil, err
 	}

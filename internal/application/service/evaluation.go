@@ -174,7 +174,7 @@ func (e *EvaluationService) Evaluation(ctx context.Context,
 	} else {
 		logger.Infof(ctx, "Using existing knowledge base ID: %s", knowledgeBaseID)
 		// Create evaluation-specific knowledge base based on existing one
-		kb, err := e.knowledgeBaseService.GetKnowledgeBaseByID(ctx, knowledgeBaseID)
+		kb, err := e.knowledgeBaseService.GetKnowledgeBaseByIDTrusted(ctx, knowledgeBaseID, "evaluation.go: internal service worker path")
 		if err != nil {
 			logger.Errorf(ctx, "Failed to get knowledge base: %v", err)
 			return nil, err

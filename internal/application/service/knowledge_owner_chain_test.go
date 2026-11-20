@@ -37,8 +37,8 @@ type stubKBServiceForChain struct {
 	getByID func(ctx context.Context, id string) (*types.KnowledgeBase, error)
 }
 
-func (s *stubKBServiceForChain) GetKnowledgeBaseByID(
-	ctx context.Context, id string,
+func (s *stubKBServiceForChain) GetKnowledgeBaseByIDTrusted(
+	ctx context.Context, id string, _ string,
 ) (*types.KnowledgeBase, error) {
 	return s.getByID(ctx, id)
 }

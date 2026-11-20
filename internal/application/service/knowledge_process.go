@@ -98,7 +98,7 @@ func (s *knowledgeService) cloneKnowledge(
 	// object is tracked for cleanup if the clone fails downstream.
 	var copiedFilePaths []string
 	if src.FilePath != "" {
-		srcKB, kbErr := s.kbService.GetKnowledgeBaseByID(ctx, src.KnowledgeBaseID)
+		srcKB, kbErr := s.kbService.GetKnowledgeBaseByIDTrusted(ctx, src.KnowledgeBaseID, "knowledge_process.go: internal service worker path")
 		if kbErr != nil {
 			return fmt.Errorf("clone knowledge: failed to load source knowledge base: %w", kbErr)
 		}
@@ -1525,7 +1525,7 @@ func (s *knowledgeService) ProcessSummaryGeneration(ctx context.Context, t *asyn
 	}()
 
 	// Get knowledge base
-	kb, err := s.kbService.GetKnowledgeBaseByID(ctx, payload.KnowledgeBaseID)
+	kb, err := s.kbService.GetKnowledgeBaseByIDTrusted(ctx, payload.KnowledgeBaseID, "knowledge_process.go: internal service worker path")
 	if err != nil {
 		logger.Errorf(ctx, "Failed to get knowledge base: %v", err)
 		summaryErr = err
@@ -2011,7 +2011,7 @@ func (s *knowledgeService) processQuestionGenerationForKnowledge(ctx context.Con
 	}
 
 	// Get knowledge base
-	kb, err := s.kbService.GetKnowledgeBaseByID(ctx, payload.KnowledgeBaseID)
+	kb, err := s.kbService.GetKnowledgeBaseByIDTrusted(ctx, payload.KnowledgeBaseID, "knowledge_process.go: internal service worker path")
 	if err != nil {
 		exitStatus = "kb_not_found"
 		logger.Errorf(ctx, "Failed to get knowledge base: %v", err)
@@ -2370,7 +2370,7 @@ func (s *knowledgeService) processQuestionGenerationForChunks(ctx context.Contex
 		return qErr
 	}
 
-	kb, err := s.kbService.GetKnowledgeBaseByID(ctx, payload.KnowledgeBaseID)
+	kb, err := s.kbService.GetKnowledgeBaseByIDTrusted(ctx, payload.KnowledgeBaseID, "knowledge_process.go: internal service worker path")
 	if err != nil {
 		exitStatus = "kb_not_found"
 		logger.Errorf(ctx, "Failed to get knowledge base: %v", err)
@@ -2819,7 +2819,7 @@ func (s *knowledgeService) RegenerateKnowledgeSummary(
 	if err != nil {
 		return nil, err
 	}
-	kb, err := s.kbService.GetKnowledgeBaseByID(ctx, knowledge.KnowledgeBaseID)
+	kb, err := s.kbService.GetKnowledgeBaseByIDTrusted(ctx, knowledge.KnowledgeBaseID, "knowledge_process.go: internal service worker path")
 	if err != nil {
 		return nil, err
 	}
@@ -3420,7 +3420,7 @@ func (s *knowledgeService) dequeueKnowledgeTasks(ctx context.Context, knowledgeI
 
 func (s *knowledgeService) updateChunkVector(ctx context.Context, kbID string, chunks []*types.Chunk) error {
 	// Get embedding model from knowledge base
-	sourceKB, err := s.kbService.GetKnowledgeBaseByID(ctx, kbID)
+	sourceKB, err := s.kbService.GetKnowledgeBaseByIDTrusted(ctx, kbID, "knowledge_process.go: internal service worker path")
 	if err != nil {
 		return err
 	}
@@ -3754,7 +3754,7 @@ func (s *knowledgeService) ProcessManualUpdate(ctx context.Context, t *asynq.Tas
 		return nil
 	}
 
-	kb, err := s.kbService.GetKnowledgeBaseByID(ctx, payload.KnowledgeBaseID)
+	kb, err := s.kbService.GetKnowledgeBaseByIDTrusted(ctx, payload.KnowledgeBaseID, "knowledge_process.go: internal service worker path")
 	if err != nil {
 		logger.Errorf(ctx, "ProcessManualUpdate: failed to get knowledge base: %v", err)
 		knowledge.ParseStatus = "failed"
@@ -3915,7 +3915,7 @@ func (s *knowledgeService) ProcessDocument(ctx context.Context, t *asynq.Task) e
 	}
 
 	// 获取知识库信息
-	kb, err := s.kbService.GetKnowledgeBaseByID(ctx, payload.KnowledgeBaseID)
+	kb, err := s.kbService.GetKnowledgeBaseByIDTrusted(ctx, payload.KnowledgeBaseID, "knowledge_process.go: internal service worker path")
 	if err != nil {
 		logger.Errorf(ctx, "failed to get knowledge base: %v", err)
 		knowledge.ParseStatus = "failed"

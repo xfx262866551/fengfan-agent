@@ -3123,7 +3123,7 @@ func (h *KnowledgeHandler) MoveKnowledge(c *gin.Context) {
 	}
 
 	// Validate source KB
-	sourceKB, err := h.kbService.GetKnowledgeBaseByID(ctx, req.SourceKBID)
+	sourceKB, err := h.kbService.GetKnowledgeBaseByIDTrusted(ctx, req.SourceKBID, "knowledge.go: handler entry authorized upstream (RBAC/KBAccess/OwnedKB)")
 	if err != nil {
 		if goerrors.Is(err, repository.ErrKnowledgeBaseNotFound) {
 			c.Error(errors.NewNotFoundError("Source knowledge base not found"))
@@ -3142,7 +3142,7 @@ func (h *KnowledgeHandler) MoveKnowledge(c *gin.Context) {
 	}
 
 	// Validate target KB
-	targetKB, err := h.kbService.GetKnowledgeBaseByID(ctx, req.TargetKBID)
+	targetKB, err := h.kbService.GetKnowledgeBaseByIDTrusted(ctx, req.TargetKBID, "knowledge.go: handler entry authorized upstream (RBAC/KBAccess/OwnedKB)")
 	if err != nil {
 		if goerrors.Is(err, repository.ErrKnowledgeBaseNotFound) {
 			c.Error(errors.NewNotFoundError("Target knowledge base not found"))

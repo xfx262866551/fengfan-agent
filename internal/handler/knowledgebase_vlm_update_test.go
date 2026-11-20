@@ -21,7 +21,7 @@ type vlmUpdateKBService struct {
 	updated bool
 }
 
-func (s *vlmUpdateKBService) GetKnowledgeBaseByID(context.Context, string) (*types.KnowledgeBase, error) {
+func (s *vlmUpdateKBService) GetKnowledgeBaseByIDTrusted(context.Context, string, string) (*types.KnowledgeBase, error) {
 	return s.kb, nil
 }
 

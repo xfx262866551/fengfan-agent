@@ -141,7 +141,7 @@ func TestReplaceKnowledgeFileDequeuesInFlightParseOnce(t *testing.T) {
 // new attempt, so the scrub runs even when the KB has wiki turned off now.
 func TestReparseKnowledgeScrubsWikiOpWhenWikiDisabled(t *testing.T) {
 	h := newReparseHarness(t, types.ParseStatusCompleted)
-	kb, err := h.svc.kbService.GetKnowledgeBaseByID(h.ctx, "kb-1")
+	kb, err := h.svc.kbService.GetKnowledgeBaseByIDTrusted(h.ctx, "kb-1", "knowledge_reparse_dequeue_test.go: internal service worker path")
 	require.NoError(t, err)
 	require.False(t, kb.IsWikiEnabled())
 

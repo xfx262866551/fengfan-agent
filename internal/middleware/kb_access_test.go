@@ -23,7 +23,7 @@ type stubKBLookup struct {
 	getErr error
 }
 
-func (s *stubKBLookup) GetKnowledgeBaseByID(_ context.Context, id string) (*types.KnowledgeBase, error) {
+func (s *stubKBLookup) GetKnowledgeBaseByIDTrusted(_ context.Context, id string, reason string) (*types.KnowledgeBase, error) {
 	if s.getErr != nil {
 		return nil, s.getErr
 	}

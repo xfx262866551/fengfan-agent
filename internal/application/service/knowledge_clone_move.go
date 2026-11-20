@@ -296,7 +296,7 @@ func (s *knowledgeService) CloneChunk(ctx context.Context, src, dst *types.Knowl
 	// into objects owned by the destination knowledge. urlCache dedups identical
 	// source images across chunks; copiedURLs accumulates new objects so they can
 	// be cleaned up if the clone fails partway through.
-	dstKB, dstKBErr := s.kbService.GetKnowledgeBaseByID(ctx, dst.KnowledgeBaseID)
+	dstKB, dstKBErr := s.kbService.GetKnowledgeBaseByIDTrusted(ctx, dst.KnowledgeBaseID, "knowledge_clone_move.go: internal service worker path")
 	if dstKBErr != nil {
 		return fmt.Errorf("failed to load destination knowledge base for image copy: %w", dstKBErr)
 	}
@@ -484,7 +484,7 @@ func (s *knowledgeService) ProcessKBClone(ctx context.Context, t *asynq.Task) er
 		return fmt.Errorf("invalid clone task: %w", asynq.SkipRetry)
 	}
 	ctx = types.WithExecutionTenant(ctx, payload.TenantID)
-	source, err := s.kbService.GetKnowledgeBaseByID(ctx, payload.SourceID)
+	source, err := s.kbService.GetKnowledgeBaseByIDTrusted(ctx, payload.SourceID, "knowledge_clone_move.go: internal service worker path")
 	if err != nil {
 		return err
 	}
@@ -501,7 +501,7 @@ func (s *knowledgeService) ProcessKBClone(ctx context.Context, t *asynq.Task) er
 	}
 	target := &types.KnowledgeBase{ID: payload.TargetID, TenantID: payload.TenantID, CreatorID: payload.CreatorID}
 	if !create {
-		target, err = s.kbService.GetKnowledgeBaseByID(ctx, payload.TargetID)
+		target, err = s.kbService.GetKnowledgeBaseByIDTrusted(ctx, payload.TargetID, "knowledge_clone_move.go: internal service worker path")
 		if err != nil {
 			return err
 		}
@@ -1130,11 +1130,11 @@ func (s *knowledgeService) ProcessKnowledgeMove(ctx context.Context, t *asynq.Ta
 	ctx = payload.Initiator.Apply(ctx)
 	ctx = withKBActivityTask(ctx, payload.TaskID, kbActivityTrigger(ctx))
 	ctx = types.WithExecutionTenant(ctx, payload.TenantID)
-	sourceKB, err := s.kbService.GetKnowledgeBaseByID(ctx, payload.SourceKBID)
+	sourceKB, err := s.kbService.GetKnowledgeBaseByIDTrusted(ctx, payload.SourceKBID, "knowledge_clone_move.go: internal service worker path")
 	if err != nil {
 		return err
 	}
-	targetKB, err := s.kbService.GetKnowledgeBaseByID(ctx, payload.TargetKBID)
+	targetKB, err := s.kbService.GetKnowledgeBaseByIDTrusted(ctx, payload.TargetKBID, "knowledge_clone_move.go: internal service worker path")
 	if err != nil {
 		return err
 	}

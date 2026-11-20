@@ -18,7 +18,7 @@ type storageUpdateKBRepo struct {
 	saves int
 }
 
-func (r *storageUpdateKBRepo) GetKnowledgeBaseByID(context.Context, string) (*types.KnowledgeBase, error) {
+func (r *storageUpdateKBRepo) GetKnowledgeBaseByIDTrusted(context.Context, string, string) (*types.KnowledgeBase, error) {
 	kb := r.kb
 	return &kb, nil
 }

@@ -970,7 +970,13 @@ func (r *realKBRepo) ListModelUsages(_ context.Context, _ uint64, _ string) ([]t
 func (r *realKBRepo) CreateKnowledgeBase(_ context.Context, kb *types.KnowledgeBase) error {
 	return r.db.Create(kb).Error
 }
-func (r *realKBRepo) GetKnowledgeBaseByID(_ context.Context, _ string) (*types.KnowledgeBase, error) {
+func (r *realKBRepo) GetKnowledgeBaseByIDTrusted(
+	ctx context.Context, id, reason string,
+) (*types.KnowledgeBase, error) {
+	return r.GetKnowledgeBaseByIDAndTenant(ctx, id, 0)
+}
+
+func (r *realKBRepo) GetKnowledgeBaseByIDOnly(_ context.Context, _ string) (*types.KnowledgeBase, error) {
 	return nil, nil
 }
 func (r *realKBRepo) GetKnowledgeBaseByIDAndTenant(_ context.Context, _ string, _ uint64) (*types.KnowledgeBase, error) {

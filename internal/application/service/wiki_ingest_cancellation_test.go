@@ -146,7 +146,7 @@ func (s *wikiLookupKBService) GetKnowledgeBaseByIDOnly(context.Context, string) 
 	return s.kb, nil
 }
 
-func (s *wikiLookupKBService) GetKnowledgeBaseByID(context.Context, string) (*types.KnowledgeBase, error) {
+func (s *wikiLookupKBService) GetKnowledgeBaseByIDTrusted(context.Context, string, string) (*types.KnowledgeBase, error) {
 	return s.kb, nil
 }
 

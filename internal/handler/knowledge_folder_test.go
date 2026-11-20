@@ -19,7 +19,7 @@ type stubFolderKBService struct {
 	interfaces.KnowledgeBaseService
 }
 
-func (s *stubFolderKBService) GetKnowledgeBaseByID(_ context.Context, id string) (*types.KnowledgeBase, error) {
+func (s *stubFolderKBService) GetKnowledgeBaseByIDTrusted(_ context.Context, id string, reason string) (*types.KnowledgeBase, error) {
 	if id != "kb-1" {
 		return nil, errors.New("kb not found")
 	}

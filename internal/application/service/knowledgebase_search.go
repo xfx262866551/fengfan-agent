@@ -25,7 +25,7 @@ const maxRetrievalPoolSize = 500
 // the result across multiple KBs that share the same embedding model and
 // configured vector dimension to avoid redundant embedding API calls.
 func (s *knowledgeBaseService) GetQueryEmbedding(ctx context.Context, kbID string, queryText string) ([]float32, error) {
-	kb, err := s.repo.GetKnowledgeBaseByID(ctx, kbID)
+	kb, err := s.repo.GetKnowledgeBaseByIDTrusted(ctx, kbID, "knowledgebase_search.go: internal service worker path")
 	if err != nil {
 		return nil, err
 	}
@@ -65,7 +65,7 @@ func (s *knowledgeBaseService) GetQueryImageEmbedding(
 	if len(img) == 0 {
 		return nil, fmt.Errorf("query image is empty")
 	}
-	kb, err := s.repo.GetKnowledgeBaseByID(ctx, kbID)
+	kb, err := s.repo.GetKnowledgeBaseByIDTrusted(ctx, kbID, "knowledgebase_search.go: internal service worker path")
 	if err != nil {
 		return nil, err
 	}

@@ -1663,7 +1663,7 @@ func (h *KnowledgeBaseHandler) DuplicateKnowledgeBase(c *gin.Context) {
 	}
 
 	callerTenantID := c.GetUint64(types.TenantIDContextKey.String())
-	sourceKB, err := h.service.GetKnowledgeBaseByID(ctx, sourceID)
+	sourceKB, err := h.service.GetKnowledgeBaseByIDTrusted(ctx, sourceID, "knowledgebase.go: handler entry authorized upstream (RBAC/KBAccess/OwnedKB)")
 	if err != nil {
 		if stderrors.Is(err, repository.ErrKnowledgeBaseNotFound) {
 			c.Error(errors.NewNotFoundError("Source knowledge base not found"))
@@ -1859,7 +1859,7 @@ func (h *KnowledgeBaseHandler) ListMoveTargets(c *gin.Context) {
 	}
 
 	// Get source knowledge base
-	sourceKB, err := h.service.GetKnowledgeBaseByID(ctx, sourceKBID)
+	sourceKB, err := h.service.GetKnowledgeBaseByIDTrusted(ctx, sourceKBID, "knowledgebase.go: handler entry authorized upstream (RBAC/KBAccess/OwnedKB)")
 	if err != nil {
 		if stderrors.Is(err, repository.ErrKnowledgeBaseNotFound) {
 			c.Error(errors.NewNotFoundError("Source knowledge base not found"))

@@ -73,7 +73,7 @@ type cleanupKBFailure struct {
 	err   error
 }
 
-func (s *cleanupKBFailure) GetKnowledgeBaseByID(context.Context, string) (*types.KnowledgeBase, error) {
+func (s *cleanupKBFailure) GetKnowledgeBaseByIDTrusted(context.Context, string, string) (*types.KnowledgeBase, error) {
 	return s.value, s.err
 }
 

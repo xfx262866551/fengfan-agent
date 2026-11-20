@@ -48,7 +48,7 @@ func (m imageEditModels) GetEmbeddingModel(context.Context, string) (embedding.E
 
 type imageEditKB struct{ editableChunkKBRepo }
 
-func (imageEditKB) GetKnowledgeBaseByID(context.Context, string) (*types.KnowledgeBase, error) {
+func (imageEditKB) GetKnowledgeBaseByIDTrusted(context.Context, string, string) (*types.KnowledgeBase, error) {
 	return &types.KnowledgeBase{ID: "kb", TenantID: 1, IndexingStrategy: types.DefaultIndexingStrategy()}, nil
 }
 

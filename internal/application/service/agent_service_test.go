@@ -27,7 +27,7 @@ type fakeAgentKnowledgeBaseService struct {
 	kb *types.KnowledgeBase
 }
 
-func (s *fakeAgentKnowledgeBaseService) GetKnowledgeBaseByID(context.Context, string) (*types.KnowledgeBase, error) {
+func (s *fakeAgentKnowledgeBaseService) GetKnowledgeBaseByIDTrusted(context.Context, string, string) (*types.KnowledgeBase, error) {
 	if s.kb == nil {
 		return nil, errors.New("knowledge base not found")
 	}

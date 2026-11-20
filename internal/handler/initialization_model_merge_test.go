@@ -139,7 +139,7 @@ type stubInitKBService struct {
 	kb *types.KnowledgeBase
 }
 
-func (s *stubInitKBService) GetKnowledgeBaseByID(context.Context, string) (*types.KnowledgeBase, error) {
+func (s *stubInitKBService) GetKnowledgeBaseByIDTrusted(context.Context, string, string) (*types.KnowledgeBase, error) {
 	return s.kb, nil
 }
 

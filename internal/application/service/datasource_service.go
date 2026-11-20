@@ -76,7 +76,7 @@ func (s *DataSourceService) CreateDataSource(ctx context.Context, ds *types.Data
 	}
 
 	// Validate knowledge base exists
-	kb, err := s.kbService.GetKnowledgeBaseByID(ctx, ds.KnowledgeBaseID)
+	kb, err := s.kbService.GetKnowledgeBaseByIDTrusted(ctx, ds.KnowledgeBaseID, "datasource_service.go: internal service worker path")
 	if err != nil || kb == nil {
 		return nil, datasource.ErrKnowledgeBaseNotFound
 	}
@@ -663,7 +663,7 @@ func (s *DataSourceService) ProcessSync(ctx context.Context, task *asynq.Task) e
 		return nil
 	}
 
-	kb, kbErr := s.kbService.GetKnowledgeBaseByID(ctx, ds.KnowledgeBaseID)
+	kb, kbErr := s.kbService.GetKnowledgeBaseByIDTrusted(ctx, ds.KnowledgeBaseID, "datasource_service.go: internal service worker path")
 	if kbErr != nil {
 		if !errors.Is(kbErr, apprepo.ErrKnowledgeBaseNotFound) {
 			return fmt.Errorf("read knowledge base for sync: %w", kbErr)

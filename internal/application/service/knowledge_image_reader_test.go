@@ -18,7 +18,7 @@ type imageReaderKBRepo struct {
 	kb *types.KnowledgeBase
 }
 
-func (r *imageReaderKBRepo) GetKnowledgeBaseByID(context.Context, string) (*types.KnowledgeBase, error) {
+func (r *imageReaderKBRepo) GetKnowledgeBaseByIDTrusted(context.Context, string, string) (*types.KnowledgeBase, error) {
 	return r.kb, nil
 }
 

@@ -46,7 +46,7 @@ func (h *DataSourceHandler) getOwnedKnowledgeBase(
 		return nil, http.StatusBadRequest, "kb_id is required"
 	}
 
-	kb, err := h.kbService.GetKnowledgeBaseByID(ctx, kbID)
+	kb, err := h.kbService.GetKnowledgeBaseByIDTrusted(ctx, kbID, "datasource.go: handler entry authorized upstream (RBAC/KBAccess/OwnedKB)")
 	if err != nil || kb == nil {
 		return nil, http.StatusNotFound, "knowledge base not found"
 	}

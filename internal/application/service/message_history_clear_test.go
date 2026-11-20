@@ -61,7 +61,7 @@ type historyClearKBService struct {
 	created []*types.KnowledgeBase
 }
 
-func (s *historyClearKBService) GetKnowledgeBaseByID(context.Context, string) (*types.KnowledgeBase, error) {
+func (s *historyClearKBService) GetKnowledgeBaseByIDTrusted(context.Context, string, string) (*types.KnowledgeBase, error) {
 	copyOfKB := *s.kb
 	return &copyOfKB, nil
 }

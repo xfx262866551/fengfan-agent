@@ -41,7 +41,7 @@ type stubKBOnlyService struct {
 	fillKnowledgeBaseCounts func(ctx context.Context, kb *types.KnowledgeBase) error
 }
 
-func (s *stubKBOnlyService) GetKnowledgeBaseByID(ctx context.Context, id string) (*types.KnowledgeBase, error) {
+func (s *stubKBOnlyService) GetKnowledgeBaseByIDTrusted(ctx context.Context, id string, reason string) (*types.KnowledgeBase, error) {
 	return s.getByID(ctx, id)
 }
 

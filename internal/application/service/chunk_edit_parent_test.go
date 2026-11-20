@@ -55,7 +55,7 @@ type editableChunkKBRepo struct {
 	interfaces.KnowledgeBaseRepository
 }
 
-func (editableChunkKBRepo) GetKnowledgeBaseByID(context.Context, string) (*types.KnowledgeBase, error) {
+func (editableChunkKBRepo) GetKnowledgeBaseByIDTrusted(context.Context, string, string) (*types.KnowledgeBase, error) {
 	return &types.KnowledgeBase{ID: "kb", TenantID: 1}, nil
 }
 

@@ -263,7 +263,7 @@ func (h *InitializationHandler) UpdateKBConfig(c *gin.Context) {
 	}
 
 	// 获取知识库信息
-	kb, err := h.kbService.GetKnowledgeBaseByID(ctx, kbIdStr)
+	kb, err := h.kbService.GetKnowledgeBaseByIDTrusted(ctx, kbIdStr, "initialization.go: handler entry authorized upstream (RBAC/KBAccess/OwnedKB)")
 	if err != nil || kb == nil {
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{"kbId": utils.SanitizeForLog(kbIdStr)})
 		c.Error(errors.NewNotFoundError("知识库不存在"))
@@ -700,7 +700,7 @@ func (h *InitializationHandler) bindInitializationRequest(ctx context.Context, c
 }
 
 func (h *InitializationHandler) getKnowledgeBaseForInitialization(ctx context.Context, kbIdStr string) (*types.KnowledgeBase, error) {
-	kb, err := h.kbService.GetKnowledgeBaseByID(ctx, kbIdStr)
+	kb, err := h.kbService.GetKnowledgeBaseByIDTrusted(ctx, kbIdStr, "initialization.go: handler entry authorized upstream (RBAC/KBAccess/OwnedKB)")
 	if err != nil {
 		// The repo's not-found sentinel must surface as 404, not 500.
 		// Without this, every probe of a stale kb id from the
@@ -1563,7 +1563,7 @@ func (h *InitializationHandler) GetCurrentConfigByKB(c *gin.Context) {
 	logger.Info(ctx, "Getting configuration for knowledge base")
 
 	// 获取指定知识库信息
-	kb, err := h.kbService.GetKnowledgeBaseByID(ctx, kbIdStr)
+	kb, err := h.kbService.GetKnowledgeBaseByIDTrusted(ctx, kbIdStr, "initialization.go: handler entry authorized upstream (RBAC/KBAccess/OwnedKB)")
 	if err != nil {
 		// Mirror getKnowledgeBaseForInitialization above: missing /
 		// cross-tenant kb ids are 404, not 500.

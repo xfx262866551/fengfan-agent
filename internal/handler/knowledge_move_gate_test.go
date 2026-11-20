@@ -31,7 +31,7 @@ type stubMoveKBService struct {
 	byID func(ctx context.Context, id string) (*types.KnowledgeBase, error)
 }
 
-func (s *stubMoveKBService) GetKnowledgeBaseByID(ctx context.Context, id string) (*types.KnowledgeBase, error) {
+func (s *stubMoveKBService) GetKnowledgeBaseByIDTrusted(ctx context.Context, id string, reason string) (*types.KnowledgeBase, error) {
 	return s.byID(ctx, id)
 }
 

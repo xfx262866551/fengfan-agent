@@ -645,7 +645,7 @@ func (s *knowledgeService) GetOwningKBCreatorID(ctx context.Context, knowledgeID
 	if err != nil {
 		return "", err
 	}
-	kb, err := s.kbService.GetKnowledgeBaseByID(ctx, knowledge.KnowledgeBaseID)
+	kb, err := s.kbService.GetKnowledgeBaseByIDTrusted(ctx, knowledge.KnowledgeBaseID, "knowledge.go: internal service worker path")
 	if err != nil {
 		return "", err
 	}
@@ -767,7 +767,7 @@ func (s *knowledgeService) RenameKnowledgeFolder(ctx context.Context,
 		return 0, werrors.NewBadRequestError("不能将文件夹移动到它自己的子目录下")
 	}
 
-	kb, err := s.kbService.GetKnowledgeBaseByID(ctx, kbID)
+	kb, err := s.kbService.GetKnowledgeBaseByIDTrusted(ctx, kbID, "knowledge.go: internal service worker path")
 	if err != nil {
 		return 0, err
 	}
@@ -830,7 +830,7 @@ func (s *knowledgeService) GetKnowledgeFile(ctx context.Context, id string) (io.
 	}
 
 	// Resolve KB-level file service with FilePath fallback protection
-	kb, _ := s.kbService.GetKnowledgeBaseByID(ctx, knowledge.KnowledgeBaseID)
+	kb, _ := s.kbService.GetKnowledgeBaseByIDTrusted(ctx, knowledge.KnowledgeBaseID, "knowledge.go: internal service worker path")
 	file, err := s.resolveFileServiceForPath(ctx, kb, knowledge.FilePath).GetFile(ctx, knowledge.FilePath)
 	if err != nil {
 		return nil, "", err

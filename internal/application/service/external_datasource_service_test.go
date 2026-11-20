@@ -29,6 +29,7 @@ func newExternalDSService(t *testing.T) (ExternalDataSourceService, *gorm.DB) {
 		repository.NewExternalDataSourceRepository(db),
 		repository.NewExternalDBSchemaRepository(db),
 		nil, // audit：本文件测业务规则，审计另测
+		nil, // tenantService=nil：保持既有单租户行为
 	)
 	return svc, db
 }

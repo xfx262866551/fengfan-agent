@@ -14,7 +14,7 @@ import (
 )
 
 type summaryKnowledgeBaseReader interface {
-	GetKnowledgeBaseByID(ctx context.Context, id string) (*types.KnowledgeBase, error)
+	GetKnowledgeBaseByIDTrusted(ctx context.Context, id string, reason string) (*types.KnowledgeBase, error)
 }
 
 // ErrSummaryRefreshStale means the source chunks or metadata changed while a
@@ -100,7 +100,7 @@ func enqueueSummaryRefresh(
 		markFailed()
 		return fmt.Errorf("summary refresh dependencies are unavailable")
 	}
-	kb, err := kbReader.GetKnowledgeBaseByID(ctx, knowledge.KnowledgeBaseID)
+	kb, err := kbReader.GetKnowledgeBaseByIDTrusted(ctx, knowledge.KnowledgeBaseID, "knowledge_summary_refresh.go: internal service worker path")
 	if err != nil {
 		markFailed()
 		return err

@@ -69,8 +69,14 @@ func (s *processSyncKBService) CreateKnowledgeBase(context.Context, *types.Knowl
 	return nil, nil
 }
 
-func (s *processSyncKBService) GetKnowledgeBaseByID(context.Context, string) (*types.KnowledgeBase, error) {
+func (s *processSyncKBService) GetKnowledgeBaseByIDTrusted(context.Context, string, string) (*types.KnowledgeBase, error) {
 	return s.kb, s.getErr
+}
+
+func (s *processSyncKBService) GetKnowledgeBaseByIDForCaller(
+	ctx context.Context, id string,
+) (*types.KnowledgeBase, error) {
+	return s.GetKnowledgeBaseByIDTrusted(ctx, id, "test stub: ForCaller forwards Trusted")
 }
 
 func (s *processSyncKBService) GetKnowledgeBaseByIDOnly(context.Context, string) (*types.KnowledgeBase, error) {
