@@ -135,17 +135,37 @@ func TestEffectiveTenantSkillsInjectsNothingWithoutAnImage(t *testing.T) {
 	require.ElementsMatch(t, officeSkillNames(), skillRowNames(fx.derive(context.Background())))
 }
 
-func TestEffectiveTenantSkillsInjectsNothingWithoutASelectedConfig(t *testing.T) {
+func TestEffectiveTenantSkillsOffersBuiltinsWithoutASelectedConfig(t *testing.T) {
 	fx := newEffectiveFixture(t)
 
+	// 任务108：configID 为空（标准构建下 tenant_sandbox_configs 可整表为空）
+	// 不等于没有技能——内置指令包照样要提供，只是没有装在 config 上的技能。
+	require.ElementsMatch(t, officeSkillNames(), skillRowNames(effectiveTenantSkills(
+		context.Background(), fx.configs, fx.skills, 7, "")))
+	// config 不存在或属于别的 workspace：装在该 config 上的技能不可见，
+	// 内置技能仍按该 workspace 自己的行提供（无跨库泄漏——行是现生成的）。
+	require.ElementsMatch(t, officeSkillNames(), skillRowNames(effectiveTenantSkills(
+		context.Background(), fx.configs, fx.skills, 7, "cfg-other")),
+		"a config that does not exist for this workspace has no installed skills")
+	require.ElementsMatch(t, officeSkillNames(), skillRowNames(effectiveTenantSkills(
+		context.Background(), fx.configs, fx.skills, 9, "cfg-1")),
+		"another workspace must not see these installed skills")
+
+	rows := effectiveTenantSkills(context.Background(), fx.configs, fx.skills, 9, "cfg-1")
+	for _, row := range rows {
+		require.Equal(t, uint64(9), row.TenantID, "builtin rows must belong to the caller's workspace")
+	}
+	require.NotContains(t, skillRowNames(rows), "agent-browser")
+}
+
+func TestEffectiveTenantSkillsWithoutATenantOffersNothing(t *testing.T) {
+	fx := newEffectiveFixture(t)
+
+	// tenant 0：连工作区都没有，无从提供任何技能。
 	require.Empty(t, effectiveTenantSkills(
-		context.Background(), fx.configs, fx.skills, 7, ""))
+		context.Background(), fx.configs, fx.skills, 0, "cfg-1"))
 	require.Empty(t, effectiveTenantSkills(
-		context.Background(), fx.configs, fx.skills, 7, "cfg-other"),
-		"a config that does not exist for this workspace has no skills")
-	require.Empty(t, effectiveTenantSkills(
-		context.Background(), fx.configs, fx.skills, 9, "cfg-1"),
-		"another workspace must not see these skills")
+		context.Background(), fx.configs, fx.skills, 0, ""))
 }
 
 // failingConfigRepo is the config read erroring the way the gorm repository
@@ -166,8 +186,9 @@ func (r failingConfigRepo) GetByID(
 }
 
 // Without the config we cannot tell whether the image sessions boot carries
-// these skills, so the derivation must stop there rather than list rows and
-// offer them.
+// the installed skills, so the derivation must stop there rather than list
+// rows and offer them. The built-in instruction packs do not come from the
+// image, so they survive (任务108).
 func TestEffectiveTenantSkillsInjectsNothingWhenTheConfigLookupFails(t *testing.T) {
 	fx := newEffectiveFixture(t)
 
@@ -176,8 +197,8 @@ func TestEffectiveTenantSkillsInjectsNothingWhenTheConfigLookupFails(t *testing.
 		err:    errors.New("connection refused"),
 	}
 
-	require.Empty(t, effectiveTenantSkills(
-		context.Background(), failing, fx.skills, 7, "cfg-1"))
+	require.ElementsMatch(t, officeSkillNames(), skillRowNames(effectiveTenantSkills(
+		context.Background(), failing, fx.skills, 7, "cfg-1")))
 	require.Zero(t, fx.skills.listCalls,
 		"a config we could not read says nothing about which skills are usable")
 }
@@ -278,11 +299,15 @@ func TestSkillsForRunOffersNothingWhenThePinCannotBeRead(t *testing.T) {
 	require.Zero(t, skills.listCalls)
 }
 
+// 缺依赖（configs/skills 任一为 nil）时已安装技能无从谈起；内置指令包
+// 不吃这两个依赖，照样提供（任务108）。
 func TestEffectiveTenantSkillsToleratesMissingDependencies(t *testing.T) {
 	fx := newEffectiveFixture(t)
 
-	require.Empty(t, effectiveTenantSkills(context.Background(), nil, fx.skills, 7, "cfg-1"))
-	require.Empty(t, effectiveTenantSkills(context.Background(), fx.configs, nil, 7, "cfg-1"))
+	require.ElementsMatch(t, officeSkillNames(), skillRowNames(
+		effectiveTenantSkills(context.Background(), nil, fx.skills, 7, "cfg-1")))
+	require.ElementsMatch(t, officeSkillNames(), skillRowNames(
+		effectiveTenantSkills(context.Background(), fx.configs, nil, 7, "cfg-1")))
 }
 
 type listerFunc func(context.Context, uint64, string) ([]*types.TenantSkillEntity, error)
@@ -477,7 +502,17 @@ func TestListUsableSkillsOnHostUsesDiskNotSnapshot(t *testing.T) {
 	// be offered, while the builtins beside it are.
 	require.NotContains(t, skillNames(got), "docx")
 
+	// 非 desktop（标准构建）：没有 host 技能树，装在本机的三行都不可见；
+	// 内置指令包不依赖技能树，照常提供（任务108）。
 	web := &TenantSkillService{skills: repo}
-	require.Empty(t, web.ListUsableSkills(context.Background(), 7, sandbox.HostSkillTargetID))
-	require.Empty(t, desktop.ListUsableSkills(context.Background(), 7, "cfg-1"))
+	webGot := web.ListUsableSkills(context.Background(), 7, sandbox.HostSkillTargetID)
+	require.ElementsMatch(t, officeSkillNames(), skillNames(webGot))
+	require.NotContains(t, skillNames(webGot), "pdf", "an installed row must stay invisible without the host tree")
+	require.NotContains(t, skillNames(webGot), "docx")
+	require.NotContains(t, skillNames(webGot), "xlsx")
+
+	// 名义 config（desktop 下也走 effectiveTenantSkills）：configs 未接入，
+	// 只提供内置包，DB 里的已安装行仍不可见。
+	require.ElementsMatch(t, officeSkillNames(),
+		skillNames(desktop.ListUsableSkills(context.Background(), 7, "cfg-1")))
 }

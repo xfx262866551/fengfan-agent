@@ -62,23 +62,30 @@ func skillsForRun(
 // effectiveTenantSkills returns the installed skills this run can actually
 // invoke, which is the only set worth telling a model about.
 //
-// Two conditions have to hold, and both are about the same thing - whether the
-// files exist where the call would look for them:
+// Two conditions have to hold for an INSTALLED skill, and both are about the
+// same thing - whether the files exist where the call would look for them:
 //
 //   - The stored snapshot must be the image sessions boot. When the backend
 //     cannot snapshot, or the credentials no longer resolve the recorded
 //     snapshot, sessions boot the BASE template, which carries none of these
 //     skills. Announcing them then costs the model several turns on calls that
-//     can only fail, so ZERO skills are returned - not a degraded subset.
+//     can only fail, so ZERO installed skills are returned - not a degraded
+//     subset.
 //   - The row must be enabled and the image must serve a version of it: the
 //     row itself when ready, or the version kept while a newer install is in
 //     flight or has failed (see TenantSkillEntity.ServedView). Anything else is
 //     either not in the image yet, not in it any more, or deliberately hidden
 //     by an administrator.
 //
-// Every failure returns nothing, except that server-provided skills for a
-// desktop config survive them: they describe tools in the base template, not
-// in a skill image.
+// The built-in office instruction packs are a different class: their body is
+// the row's Instructions column (go:embed), served by
+// TenantSkillSource.LoadSkillInstructions without touching the filesystem. They
+// depend on neither a sandbox config nor a skill image, so every failure below
+// - a missing config reader, an unreadable config, a config-less agent - still
+// offers them (任务108: the standard build has no sandbox config rows at all,
+// and gating the built-ins behind one left it with no skills whatsoever). What
+// every failure path still refuses is agent-browser: it teaches a CLI that
+// lives in the Desktop base image, which requires reading the config to know.
 func effectiveTenantSkills(
 	ctx context.Context,
 	configs skillImageConfigReader,
@@ -86,18 +93,25 @@ func effectiveTenantSkills(
 	tenantID uint64,
 	configID string,
 ) []*types.TenantSkillEntity {
-	if configs == nil || skills == nil || configID == "" || tenantID == 0 {
+	if tenantID == 0 {
 		return nil
+	}
+	// 内置技能是 go:embed 指令包，正文在 row.Instructions，不依赖 sandbox
+	// config 存在，也不依赖技能镜像。没有 config 时只少了「装到该 config 上的
+	// 技能」，内置的照样要提供（任务108：标准构建下 tenant_sandbox_configs
+	// 可以整表为空，configID 为空不等于没有技能）。
+	if configs == nil || skills == nil || configID == "" {
+		return builtinOfficeSkillRows(ctx, tenantID, configID)
 	}
 
 	cfgEntity, err := configs.GetByID(ctx, tenantID, configID)
 	if err != nil {
 		logger.Warnf(ctx, "[skill] load sandbox config %s for skill injection failed: %v",
 			configID, err)
-		return nil
+		return builtinOfficeSkillRows(ctx, tenantID, configID)
 	}
 	if cfgEntity == nil || cfgEntity.Config == nil {
-		return nil
+		return builtinOfficeSkillRows(ctx, tenantID, configID)
 	}
 	// Server-provided skills do not depend on the skill image: they describe
 	// tools that are in the base template itself.
