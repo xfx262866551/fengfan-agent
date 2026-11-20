@@ -42,6 +42,11 @@ type CitationTraceChecker struct {
 	grantLookup func(ctx context.Context, userID string, kbID string) (bool, error)
 	// rootTenantID 是公司根租户 ID（A65① 公司库可见性判定用）。0 = 未知。
 	rootTenantID uint64
+	// companyMemberCheck 判定「调用者租户是否属于本公司」（任务100/A72，
+	// 方案 A）：caller 租户 == 根租户，或其 parent_id == 根租户且状态 active。
+	// A65① 的公司库放行必须先过这道闸——否则任何外部租户引用公司库都会被
+	// 判可溯源。nil 时跳过该判定（保持既有行为，仅供既有单测使用）。
+	companyMemberCheck func(ctx context.Context, callerTenantID uint64) bool
 }
 
 // NewCitationTraceChecker constructs the checker.
@@ -70,8 +75,12 @@ func (c *CitationTraceChecker) CheckTraceability(
 		// 任务98：A65① 公司库可见性与检索列表聚合同口径——根租户的
 		// enterprise 库对全公司可见（检索层分支①直接广播），跨租户引用
 		// 不因此判不可溯源。
+		// 任务100/A72（方案 A）：这条捷径只对「本公司」的调用者成立。
+		// 检索层的公司库广播以调用者已在该公司租户树内为前提；溯源判定
+		// 不能比检索层更宽——外部租户的调用者引用公司库必须落回
+		// CheckReadableForKB 常规判定（拒绝并记 Untraceable）。
 		if c.rootTenantID != 0 && meta.TenantID == c.rootTenantID &&
-			meta.Hierarchy == types.KBHierarchyEnterprise {
+			meta.Hierarchy == types.KBHierarchyEnterprise && c.callerIsCompanyMember(ctx) {
 			report.Traceable++
 			continue
 		}
@@ -98,6 +107,20 @@ func (c *CitationTraceChecker) CheckTraceability(
 		report.Rate = float64(report.Traceable) / float64(report.Total)
 	}
 	return report
+}
+
+// callerIsCompanyMember 判定当前调用者是否属于本公司租户树（任务100/A72）。
+// 没有 caller（跨会话批量判定等场景）或校验回调未注入时按 fail-closed 处理：
+// 不走 A65① 捷径，落入常规 CheckReadableForKB 判定。
+func (c *CitationTraceChecker) callerIsCompanyMember(ctx context.Context) bool {
+	if c.companyMemberCheck == nil {
+		return false
+	}
+	caller := types.CallerFromContext(ctx)
+	if caller == (types.Caller{}) || caller.TenantID == 0 {
+		return false
+	}
+	return c.companyMemberCheck(ctx, caller.TenantID)
 }
 
 // staticMetaLookup 单条元数据的桩（避免一次批量查询）。
@@ -151,6 +174,23 @@ func NewDBCitationTraceChecker(
 		rootTenantID = root.ID
 	}
 	checker.rootTenantID = rootTenantID
+	// 任务100/A72（方案 A）：A65① 放行前校验调用者属于本公司——
+	// caller 租户是根租户本身，或其 parent_id 指向根租户且状态 active。
+	// 查询在构造时装配（判定循环外），回调每次只做内存比对。
+	rootID := rootTenantID
+	checker.companyMemberCheck = func(ctx context.Context, callerTenantID uint64) bool {
+		if callerTenantID == rootID {
+			return true
+		}
+		var dept types.Tenant
+		if err := db.WithContext(ctx).
+			Where("id = ? AND parent_id = ? AND status = 'active' AND deleted_at IS NULL",
+				callerTenantID, rootID).
+			First(&dept).Error; err != nil {
+			return false
+		}
+		return true
+	}
 	// A3 借调授权只读查询：审批仓储的 HasApprovedGrant（approved 且未过期）。
 	grantRepo := repository.NewKBAccessRequestRepository(db)
 	checker.WithApprovedGrants(grantRepo.HasApprovedGrant)

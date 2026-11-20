@@ -198,3 +198,111 @@ func TestTraceabilityExpiredGrantStillUntraceable(t *testing.T) {
 	report := checker.CheckTraceability(caller, citations)
 	assert.Equal(t, 0, report.Traceable)
 }
+
+// ---- 任务100/A72：A65① 公司库放行必须先确认调用者属于本公司（方案 A） ----
+
+// newCompanyKBHarness 在标准底座上挂公司库（root=100, enterprise）并注入
+// rootTenantID + 内存版 companyMemberCheck，返回 checker 与成员集合（可改）。
+func newCompanyKBHarness(t *testing.T) (*CitationTraceChecker, *gorm.DB, map[uint64]bool) {
+	t.Helper()
+	checker, db := newGrantAwareHarness(t)
+	checker.rootTenantID = 100
+	members := map[uint64]bool{100: true, 200: true} // 100=根租户, 200=active 子租户
+	checker.companyMemberCheck = func(_ context.Context, callerTenantID uint64) bool {
+		return members[callerTenantID]
+	}
+	return checker, db, members
+}
+
+// 本公司根租户的调用者引用公司库 → A65① 捷径放行，可溯源。
+func TestTraceabilityCompanyRootCallerTraceable(t *testing.T) {
+	checker, _, _ := newCompanyKBHarness(t)
+	caller := callerCtx(t, 100, "root-admin")
+	report := checker.CheckTraceability(caller, []CitationRef{
+		{ChunkID: "c1", KnowledgeBaseID: "kb-company", KnowledgeBaseTenantID: 100},
+	})
+	assert.Equal(t, 1, report.Traceable)
+	assert.Empty(t, report.Untraceable)
+}
+
+// 本公司 active 子租户（部门）的调用者 → 同样走捷径，可溯源。
+func TestTraceabilityCompanyDeptCallerTraceable(t *testing.T) {
+	checker, _, _ := newCompanyKBHarness(t)
+	caller := callerCtx(t, 200, "dept-member")
+	report := checker.CheckTraceability(caller, []CitationRef{
+		{ChunkID: "c1", KnowledgeBaseID: "kb-company", KnowledgeBaseTenantID: 100},
+	})
+	assert.Equal(t, 1, report.Traceable)
+	assert.Empty(t, report.Untraceable)
+}
+
+// 负对照：外部租户（不在公司租户树内）引用公司库 → 不走捷径，落回
+// 常规判定后拒绝，记 Untraceable。
+func TestTraceabilityForeignCallerCompanyKBUntraceable(t *testing.T) {
+	checker, _, members := newCompanyKBHarness(t)
+	delete(members, 300) // 300 从未在集合里，显式表达「外部」
+	caller := callerCtx(t, 300, "outsider")
+	report := checker.CheckTraceability(caller, []CitationRef{
+		{ChunkID: "c-outsider", KnowledgeBaseID: "kb-company", KnowledgeBaseTenantID: 100},
+	})
+	assert.Equal(t, 0, report.Traceable)
+	require.Len(t, report.Untraceable, 1)
+	assert.Equal(t, "c-outsider", report.Untraceable[0])
+}
+
+// 负对照：成员集合收回后（子租户被移出/停用），同一条引用立即变红。
+func TestTraceabilityRevokedMemberCallerUntraceable(t *testing.T) {
+	checker, _, members := newCompanyKBHarness(t)
+	delete(members, 200)
+	caller := callerCtx(t, 200, "former-member")
+	report := checker.CheckTraceability(caller, []CitationRef{
+		{ChunkID: "c1", KnowledgeBaseID: "kb-company", KnowledgeBaseTenantID: 100},
+	})
+	assert.Equal(t, 0, report.Traceable)
+	require.Len(t, report.Untraceable, 1)
+}
+
+// 负对照：无 caller 的 ctx（批量场景）fail-closed，不走捷径。
+func TestTraceabilityNoCallerFailsClosed(t *testing.T) {
+	checker, _, _ := newCompanyKBHarness(t)
+	report := checker.CheckTraceability(context.Background(), []CitationRef{
+		{ChunkID: "c1", KnowledgeBaseID: "kb-company", KnowledgeBaseTenantID: 100},
+	})
+	assert.Equal(t, 0, report.Traceable)
+}
+
+// NewDBCitationTraceChecker 注入的 companyMemberCheck 与租户表的真实口径：
+// 根租户 ✓、active 子租户 ✓、无父租户的外部租户 ✗、inactive 子租户 ✗、
+// 已软删的子租户 ✗。
+func TestDBCheckerCompanyMemberCheckMatchesTenantTable(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(
+		&types.Tenant{}, &types.EnterprisePlatformSettings{}, &types.EnterpriseKBColumns{},
+		&types.KBAccessRequest{},
+	))
+	root := uint64(100)
+	require.NoError(t, db.Create(&types.Tenant{ID: 100, Name: "root", Status: "active"}).Error)
+	dept := uint64(200)
+	require.NoError(t, db.Create(&types.Tenant{ID: dept, Name: "dept", ParentID: &root,
+		Status: "active"}).Error)
+	outside := uint64(300)
+	require.NoError(t, db.Create(&types.Tenant{ID: outside, Name: "outside", Status: "active"}).Error)
+	inactive := uint64(400)
+	require.NoError(t, db.Create(&types.Tenant{ID: inactive, Name: "inactive-dept", ParentID: &root,
+		Status: "inactive"}).Error)
+	deleted := uint64(500)
+	require.NoError(t, db.Create(&types.Tenant{ID: deleted, Name: "deleted-dept", ParentID: &root,
+		Status: "active", DeletedAt: gorm.DeletedAt{Time: time.Now(), Valid: true}}).Error)
+
+	checker := NewDBCitationTraceChecker(db, nil)
+	require.Equal(t, root, checker.rootTenantID, "root tenant must be resolved at construction")
+	require.NotNil(t, checker.companyMemberCheck, "company member check must be wired")
+	ctx := context.Background()
+	require.True(t, checker.companyMemberCheck(ctx, 100), "root tenant is a company member")
+	require.True(t, checker.companyMemberCheck(ctx, 200), "active child tenant is a company member")
+	require.False(t, checker.companyMemberCheck(ctx, 300), "tenant without parent is foreign")
+	require.False(t, checker.companyMemberCheck(ctx, 400), "inactive child tenant is not a member")
+	require.False(t, checker.companyMemberCheck(ctx, 500), "soft-deleted child tenant is not a member")
+	require.False(t, checker.companyMemberCheck(ctx, 0), "zero tenant is never a member")
+}
