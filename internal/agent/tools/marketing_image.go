@@ -73,7 +73,7 @@ type MarketingImageGenerator interface {
 type MarketingImageTool struct {
 	BaseTool
 	generator MarketingImageGenerator
-	last      *lastImageCache
+	last      *LastImageCache
 }
 
 // NewMarketingImageTool constructs the tool. generator 为 nil 时不注册
@@ -83,17 +83,27 @@ func NewMarketingImageTool(generator MarketingImageGenerator) *MarketingImageToo
 	return &MarketingImageTool{
 		BaseTool:  marketingImageTool,
 		generator: generator,
-		last:      newLastImageCache(),
+		last:      NewLastImageCache(),
 	}
+}
+
+// WithLastCache 共享「上一张」缓存。registerTools 每次运行都会重新注册工具，
+// 若各用独立缓存，reference_image="last" 只在同一回合内有效——画布「继续改」
+// 和下一回合的改图都会落空，所以由 service 层持有一份跨回合共享的缓存。
+func (t *MarketingImageTool) WithLastCache(c *LastImageCache) *MarketingImageTool {
+	if c != nil {
+		t.last = c
+	}
+	return t
 }
 
 // referenceLast 是「上一张」的魔法值：Skill 与画布「继续改」都靠它走图生图。
 const referenceLast = "last"
 
-// lastImageCache 记住每个会话最近一次生成的图（data URI），
+// LastImageCache 记住每个会话最近一次生成的图（data URI），
 // 供 reference_image="last" 引用。进程内存级：重启即失，与画布版本
 // （前端内存）同一生命周期，不落库。
-type lastImageCache struct {
+type LastImageCache struct {
 	mu       sync.Mutex
 	bySess   map[string]lastImageEntry
 	order    []string // FIFO 淘汰，防止长驻进程会话数无界
@@ -107,11 +117,12 @@ type lastImageEntry struct {
 
 const lastImageCacheMaxSessions = 512
 
-func newLastImageCache() *lastImageCache {
-	return &lastImageCache{bySess: make(map[string]lastImageEntry), maxEntry: lastImageCacheMaxSessions}
+// NewLastImageCache 构造跨回合共享的「上一张」缓存（service 层持有）。
+func NewLastImageCache() *LastImageCache {
+	return &LastImageCache{bySess: make(map[string]lastImageEntry), maxEntry: lastImageCacheMaxSessions}
 }
 
-func (c *lastImageCache) put(sessionID, dataURI, size string) {
+func (c *LastImageCache) put(sessionID, dataURI, size string) {
 	// sessionID 允许为空（无执行上下文的调用共享一个桶）：工具只经引擎调用，
 	// 引擎总会带 meta；这里只是不因缺上下文而丢掉「上一张」。
 	if c == nil || dataURI == "" {
@@ -130,7 +141,7 @@ func (c *lastImageCache) put(sessionID, dataURI, size string) {
 	c.bySess[sessionID] = lastImageEntry{dataURI: dataURI, size: size}
 }
 
-func (c *lastImageCache) get(sessionID string) (lastImageEntry, bool) {
+func (c *LastImageCache) get(sessionID string) (lastImageEntry, bool) {
 	if c == nil {
 		return lastImageEntry{}, false
 	}

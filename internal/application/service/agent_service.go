@@ -152,6 +152,8 @@ type agentService struct {
 	externalDB tools.ExternalDBQueryRunner
 	// marketingImage 营销出图服务（阶段2a 任务77）。nil = 不注册该工具。
 	marketingImage tools.MarketingImageGenerator
+	// marketingImageLast 跨回合共享的「上一张」缓存（任务76⑤ 图生图）。
+	marketingImageLast *tools.LastImageCache
 }
 
 // WireExternalDBQuery 注入外部库查询能力（阶段3 任务40）。
@@ -1692,7 +1694,12 @@ func (s *agentService) registerTools(
 			if s.marketingImage == nil {
 				continue
 			}
-			toolToRegister = tools.NewMarketingImageTool(s.marketingImage)
+			// 「上一张」缓存必须跨回合共享（registerTools 每回合重跑，
+			// 每次新建实例会让 reference_image="last" 只在当回合有效）。
+			if s.marketingImageLast == nil {
+				s.marketingImageLast = tools.NewLastImageCache()
+			}
+			toolToRegister = tools.NewMarketingImageTool(s.marketingImage).WithLastCache(s.marketingImageLast)
 			logger.Infof(ctx, "Registered generate_marketing_image tool for session: %s", sessionID)
 		case tools.ToolSearchMemory:
 			// Reaching this case means the memory switches were already

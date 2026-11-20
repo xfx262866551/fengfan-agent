@@ -182,3 +182,49 @@ func TestMarketingImageToolErrors(t *testing.T) {
 		t.Fatalf("empty prompt must be rejected: %v / %+v", err, res)
 	}
 }
+
+// registerTools 每回合重新注册工具：「上一张」缓存必须跨实例（跨回合）共享，
+// 否则画布「继续改」和下一回合的改图（reference_image="last"）都会落空。
+func TestMarketingImageToolSharedLastCacheAcrossInstances(t *testing.T) {
+	gen := &fakeImageGenerator{res: &types.MarketingImageResult{
+		ImageBase64: fakePNGBase64, MediaType: "image/png", Model: "m", Size: "1K",
+	}}
+	shared := NewLastImageCache()
+	ctx := WithToolExecContext(context.Background(), &ToolExecContext{SessionID: "sess-shared"})
+
+	// 回合 1：自己的实例出图。
+	turn1 := NewMarketingImageTool(gen).WithLastCache(shared)
+	res, err := turn1.Execute(ctx, marketingToolArgs(t, MarketingImageToolInput{Prompt: "poster"}))
+	if err != nil || !res.Success {
+		t.Fatalf("turn1: %v / %v", err, res)
+	}
+	firstURI, _ := res.Data["image_data_uri"].(string)
+
+	// 回合 2：registerTools 新建了另一个实例——「last」仍须命中回合 1 的图。
+	turn2 := NewMarketingImageTool(gen).WithLastCache(shared)
+	res, err = turn2.Execute(ctx, marketingToolArgs(t, MarketingImageToolInput{
+		Prompt: "make it orange", ReferenceImage: "last",
+	}))
+	if err != nil || !res.Success {
+		t.Fatalf("turn2: %v / %v", err, res)
+	}
+	if len(gen.gotInput.ReferenceImages) != 1 || gen.gotInput.ReferenceImages[0] != firstURI {
+		t.Fatalf("shared cache must carry last image across instances, got %v", gen.gotInput.ReferenceImages)
+	}
+}
+
+// WithLastCache(nil) 保持默认缓存，不 panic。
+func TestMarketingImageToolWithLastCacheNilKeepsDefault(t *testing.T) {
+	gen := &fakeImageGenerator{res: &types.MarketingImageResult{
+		ImageBase64: fakePNGBase64, MediaType: "image/png", Model: "m", Size: "1K",
+	}}
+	tool := NewMarketingImageTool(gen).WithLastCache(nil)
+	ctx := WithToolExecContext(context.Background(), &ToolExecContext{SessionID: "sess-nil"})
+	res, err := tool.Execute(ctx, marketingToolArgs(t, MarketingImageToolInput{Prompt: "a"}))
+	if err != nil || !res.Success {
+		t.Fatalf("first: %v / %v", err, res)
+	}
+	if res, err = tool.Execute(ctx, marketingToolArgs(t, MarketingImageToolInput{Prompt: "b", ReferenceImage: "last"})); err != nil || !res.Success {
+		t.Fatalf("second: %v / %v", err, res)
+	}
+}
