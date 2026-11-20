@@ -94,6 +94,9 @@ func TestOfficeSkillsParseAndCarryTheirCoreRules(t *testing.T) {
 		"office-report":  {"结论先行", "现状与数据", "下一步"},
 		"office-ppt":     {"口播", "一句话结论", "一页一个信息点"},
 		"office-email":   {"主题行", "需要的行动", "全文 ≤ 200 字"},
+		// 营销出图（任务76/A68②③⑤）：问尺寸用 ask_user、品牌规范自己查、
+		// 改图走 reference_image="last" 图生图、出图后自检。
+		"marketing-image": {"ask_user", "search_knowledge", "reference_image", "自检"},
 	}
 	seen := map[string]bool{}
 	for _, source := range officeSkillSources {

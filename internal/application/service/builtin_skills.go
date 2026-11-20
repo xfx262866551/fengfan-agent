@@ -19,16 +19,19 @@ import (
 //go:embed builtin_skills/agent-browser/SKILL.md
 var agentBrowserSkillMD string
 
-// officeSkillSources 是阶段2「办公写作技能组」：纯指令型技能包，不依赖沙箱
-// 镜像或脚本，因此对**所有** sandbox config 提供，而不只是 Desktop。
-// 每份 SKILL.md 是唯一事实来源；安装同名技能即可覆盖内置版本
-// （见 mergeBuiltinSkills）。
+// officeSkillSources 是阶段2「办公写作技能组」+ 阶段2a「营销出图」：
+// 纯指令型技能包，不依赖沙箱镜像或脚本，因此对**所有** sandbox config 提供，
+// 而不只是 Desktop。每份 SKILL.md 是唯一事实来源；安装同名技能即可覆盖
+// 内置版本（见 mergeBuiltinSkills）。
 var officeSkillSources = []string{
 	"builtin_skills/office-gongwen/SKILL.md",
 	"builtin_skills/office-weekly/SKILL.md",
 	"builtin_skills/office-report/SKILL.md",
 	"builtin_skills/office-ppt/SKILL.md",
 	"builtin_skills/office-email/SKILL.md",
+	// 营销出图（阶段2a 任务76/A68②③⑤）：问尺寸用 ask_user、品牌规范自己查、
+	// 改图走 generate_marketing_image 的图生图（reference_image="last"）。
+	"builtin_skills/marketing-image/SKILL.md",
 }
 
 //go:embed builtin_skills/office-gongwen/SKILL.md
@@ -36,6 +39,7 @@ var officeSkillSources = []string{
 //go:embed builtin_skills/office-report/SKILL.md
 //go:embed builtin_skills/office-ppt/SKILL.md
 //go:embed builtin_skills/office-email/SKILL.md
+//go:embed builtin_skills/marketing-image/SKILL.md
 var officeSkillFS embed.FS
 
 // builtinSkillRows returns the skills the backend itself offers on a sandbox
