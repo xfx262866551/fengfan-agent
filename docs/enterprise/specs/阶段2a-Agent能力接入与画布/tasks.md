@@ -35,6 +35,10 @@
 | 104 | **修复：host/Lite 后端内置 Skill 不可达**。`hostSkillsForRun` 末尾合并 `builtinOfficeSkillRows`；确认 host 后端 `offerSkills` 判定 | `read_file(skill://marketing-image/SKILL.md)` 返回内容 | A67④ |
 | 105 | **补验：品牌库自查**（依赖 104）。绑含品牌规范的部门库复跑「做张新品海报」 | 工具序列含 `search_knowledge`，且 `ask_user` 不问品牌色/字体 | A68③ |
 | 106 | ✅ **补验：画布版本与切回**（依赖 101/102）。连续出两张图 | v6b CDP 联跑：画布 5 个版本 chip（文生图 + 图生图自检链），切回 v1 内容真切换（createdAt 变化），对话多张图可见 | A68④ |
+| 108 | ✅ 已修并双构建验收（2026-11-21，`9ca1ba4`） **修：标准构建下内置 Skill 仍不可达**（104 只覆盖了 desktop/Lite 分支）。`effectiveTenantSkills` 在 `configID == ""` 时第一行 return nil，内置技能一起被挡；参照 104 思路先返回 `builtinOfficeSkillRows`（不吃 cfg）而非 nil | 标准构建（`-tags sqlite_fts5 ./cmd/server`）下 `read_file(skill://marketing-image/SKILL.md)` 返回正文；有 sandbox config 的 remote 路径行为不变；负对照同 104 ④⑤ | A68③④ |
+| 109 | ✅ 已修（2026-11-21，`9bfd9d1`；`generate_marketing_image` 策略登记 + 四语言 key 归位，check-i18n 16/16） **修：2a 引入的两处自动化测试红灯**。①`internal/agent/modelcontext` 为 `generate_marketing_image` 补齐 `toolHandlePolicies`（修 `TestAvailableToolDefinitionsDeclareModelHandlePolicies`）；②`zh-CN`/`zh-TW`/`ko-KR`/`ru-RU` 四个语言包把 `generateMarketingImage` 从 `agentEditor.tools.*` 移回 `tools.*`，与 `en-US`/`ja-JP` 对齐（修 `npm run check-i18n`） | `go test -tags sqlite_fts5 ./internal/agent/tools -run TestAvailableToolDefinitionsDeclareModelHandlePolicies` 通过；`npm run check-i18n` 16/16 全绿 | A68① |
+| 115 | ⬜ **产品界面与旁路收敛（PM 拍板）**：①侧栏 `frontend/src/stores/menu.ts` 隐藏早期遗留的独立按钮页「营销工具（`/platform/marketing`）」（出图统一走对话+画布，后端 `/marketing/*` 保留兼容 A68③）；②侧栏「外部数据源」「运营统计」收紧为仅公司管理员可见；③废弃的 `/tenants/:id/kb-access-requests`（PRD 7.2-55）在 `enterprise.org_structure=true` 时关闭写入口（返回 410），`citation_trace.go` 统一对齐 `kb_access_grants` | 浏览器实测侧栏无「营销工具」旧页、部门管理员看不到「外部数据源/运营统计」；组织模式下 POST `/kb-access-requests` 返回 410 | A67⑤ |
+| 116 | ⬜ **文档工作流接入 Agent 对话 + 跨部门审批**：①将已写的文档工作流封装为内置 tool（支持在对话/画布起草后直接由 Agent 创建或提交人审单），符合 PRD 7.2-53 能力三分法；②允许公司管理员（根租户 Admin/Owner）跨子租户审批下属部门提交的文档，解决「单管理者部门禁止自批」的死锁 | 对话中要求起草公文并提交审批 → Agent 调工具建单入审；未审导出仍 409；部门唯一管理者提交后公司管理员可审批通过 | A67①② |
 
 ## 3 风险与开关
 

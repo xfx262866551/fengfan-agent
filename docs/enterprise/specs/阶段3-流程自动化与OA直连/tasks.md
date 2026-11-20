@@ -36,6 +36,10 @@
 | 41 | 迁移 `automation_tasks` / `automation_runs` + 实体 + 仓储 | 单测：CRUD + 跨租户隔离 | A27 | 3 |
 | 42 | 定时执行：复用 `datasource.Scheduler`，cron 触发 → 走任务 40 的查询链路 → 落 `automation_runs` | 现场：cron 到点执行，runs 表有记录 | A27 | 3 |
 | 43 | 结果推送（钉钉/飞书/企微，复用阶段1 IM sender）+ 阈值条件（满足才推）+ 失败告警 | 现场：阈值满足时推送成功；不满足时不推；失败有审计 | A27 | 3 |
+| 111 | ⬜ **（安全审计修复）PostgreSQL 外部数据源 SSRF 防护与只读探测补洞**：①`openPostgres` 接入 `utils.SSRFSafeDialContext`（自定义 `pq` Dialer），堵死 PG 数据源直连 `169.254.169.254`/内网端口绕过 A22；②`checkPostgresPrivileges` 拼 `quote_ident(nspname)\|\|'.'\|\|quote_ident(relname)` 并对列举失败/0 表做显式告警或拒绝；③前端隐藏未启用驱动的 `sqlserver` 选项 | 单测：`Driver=postgres` + `169.254.169.254` 主动拦截（非超时）；非 `public` schema 写权限可检出 | A22 | 1 |
+| 112 | ⬜ **（安全审计修复）外部数据源 `Update` 变更连接目标强制重置只读认证**：`external_datasource_service.go:178-196` 将 `Enabled=false` / `LastTestOK=nil` 移出 `if in.Password != ""`，任一连接参数（Driver/Host/Port/Database/Username/TLSMode/Password）变化均失效原只读结论 | 单测：已启用数据源调用 `Update` 仅改 `Host`（密码留空）→ `Enabled` 自动变 `false`、`LastTestOK` 变 `nil`，未重测前 `Enable` 拒绝 | A21 | 1 |
+| 113 | ⬜ **（安全审计修复）NL2SQL 静态检查器三类绕过封堵**：①`extractTables` 与 `checkSensitiveColumns` 同时检查 `segQuotedIdent`（堵死 ``SELECT `salary` FROM `forbidden` ``）；②`extractTables` 解析 `FROM a, b` 逗号连接的所有表（或直接拒绝逗号隐式 JOIN）；③当配置了敏感列时拒绝 `SELECT *` / `table.*` | 单测：引号包裹未授权表名被拒、引号包裹敏感列名被拒、`FROM users, salaries` 被拒、含敏感列时 `SELECT *` 被拒 | A23, A24 | 2 |
+| 114 | ⬜ **（架构对齐）外部数据源适配「公司→部门」组织模型**：对齐任务72 模型归属口径——外部 OA 数据源统一挂在公司根租户（仅公司管理员可增删改测与配白名单，部门管理员写操作 403）；全公司员工调 `query_external_db` 时自动解析公司根租户下已启用的数据源 | 单测+实测：公司管理员在租户 1 配数据源 → 研发部员工（租户 11）可调用 `query_external_db` 查询；部门管理员调 `POST /external-data-sources` 返回 403 | A21, A25 | 2 |
 
 （43 个任务，超过 40，但本阶段已按批次拆分 spec，不再细化。）
 
