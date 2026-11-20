@@ -37,6 +37,9 @@ var clientStripFieldsByTool = map[string][]string{
 	LegacyToolReadSandboxFile: {"content", "content_base64"},
 	ToolWriteSandboxFile:      {"content", "content_base64"},
 	ToolEditSandboxFile:       {"content", "content_base64"},
+	// 营销出图（任务78）：活流必须带 image_data_uri——对话卡片渲染和画布推送
+	// 都靠它（空切片表示活流不剥任何字段）。历史仍走 persist 列表剥掉 blob。
+	ToolGenerateMarketingImage: {},
 }
 
 const historicalSandboxOutputChars = 4 * 1024

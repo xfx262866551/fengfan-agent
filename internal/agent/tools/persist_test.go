@@ -439,3 +439,36 @@ func TestCompactShellExecHeadlineKeepsMultiByteCharactersWhole(t *testing.T) {
 		t.Fatalf("short headline = %q", short)
 	}
 }
+
+// 任务101（A68④）回归：营销出图的图必须活在实时 SSE（前端卡片渲染 + 画布推送
+// 都靠它），但落库（agent_steps / SSE replay）不重复存这份大 blob。两个方向
+// 任何一个回退，都会复现「对话卡片走 stale 分支、画布永远为空」或「历史行膨胀」。
+func TestMarketingImageClientKeepsBlobButPersistStripsIt(t *testing.T) {
+	data := map[string]interface{}{
+		"display_type":    "marketing_image",
+		"image_data_uri":  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==",
+		"size":            "2K",
+		"ratio":           "16:9",
+		"model":           "agnes-image-2.5-flash",
+		"media_type":      "image/png",
+		"bytes":           883901,
+		"reference_count": 0,
+	}
+	result := &types.ToolResult{Success: true, Data: data}
+
+	client := SanitizeToolResultForClient(ToolGenerateMarketingImage, result)
+	if client["image_data_uri"] != data["image_data_uri"] {
+		t.Fatalf("live SSE must keep image_data_uri for card/canvas, got %v", client["image_data_uri"])
+	}
+	if client["size"] != "2K" || client["model"] != "agnes-image-2.5-flash" {
+		t.Fatalf("live SSE must keep metadata, got %#v", client)
+	}
+
+	persist := SanitizeToolDataForPersist(ToolGenerateMarketingImage, data)
+	if _, ok := persist["image_data_uri"]; ok {
+		t.Fatal("persisted agent_steps must not carry the blob")
+	}
+	if persist["size"] != "2K" || persist["reference_count"] != 0 {
+		t.Fatalf("persist must keep the summary fields, got %#v", persist)
+	}
+}

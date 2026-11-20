@@ -29,16 +29,21 @@ const DATA_CHANGE_TOOLS = new Set([
  * pinia store 惰性获取：事件回调运行时应用早已初始化。
  */
 function pushMarketingImageToCanvas(dataPayload: Record<string, unknown>) {
-  const data = dataPayload.data as Record<string, unknown> | undefined
-  const dataURI = typeof data?.image_data_uri === 'string' ? data.image_data_uri : ''
-  if (!dataURI.startsWith('data:image/')) return
+  // SSE 事件把 Data 平铺在顶层（handleToolResult 的 metadata 展开）；重放路径
+  // （历史/continue-stream）则在 data 子对象下——两处都兜住。
+  const nested = dataPayload.data as Record<string, unknown> | undefined
+  const candidates = [dataPayload, nested]
+  const dataURI = candidates.reduce<string>((found, src) => {
+    if (found) return found
+    const v = src?.image_data_uri
+    return typeof v === 'string' && v.startsWith('data:image/') ? v : found
+  }, '')
+  if (!dataURI) return
+  const source = candidates.find((src) => src && src.image_data_uri === dataURI) || dataPayload
+  const pick = (k: string) => (typeof source[k] === 'string' ? (source[k] as string) : '')
+  const title = [pick('model'), pick('size'), pick('ratio')].filter(Boolean).join(' · ') || 'marketing image'
   // store 在事件回调里才激活使用（此时 pinia 已初始化）。
-  const canvas = useChatCanvasStore()
-  const size = typeof data?.size === 'string' ? data.size : ''
-  const ratio = typeof data?.ratio === 'string' ? data.ratio : ''
-  const model = typeof data?.model === 'string' ? data.model : ''
-  const title = [model, size, ratio].filter(Boolean).join(' · ') || 'marketing image'
-  canvas.openWith({ kind: 'image', title, data: dataURI })
+  useChatCanvasStore().openWith({ kind: 'image', title, data: dataURI })
 }
 
 export interface UseChatStreamHandlerOptions {
