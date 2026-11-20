@@ -7357,7 +7357,9 @@ export default {
     think: '深い思考',
     todoWrite: '計画の作成',
     askUser: 'ユーザーに質問',
-    generateMarketingImage: 'マーケティング画像を生成'
+    generateMarketingImage: 'マーケティング画像を生成',
+    submitDocumentWorkflow: 'ドキュメントを承認依頼',
+    submitDocumentWorkflowDesc: 'この会話で作成したドキュメントをレビューワークフローに提出'
   },
   vectorStoreBadge: {
     systemDefault: 'システムデフォルト',

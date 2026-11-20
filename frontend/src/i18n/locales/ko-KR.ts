@@ -2778,7 +2778,9 @@ export default {
     think: '깊이 생각하기',
     todoWrite: '계획 수립',
     askUser: '사용자에게 질문',
-    generateMarketingImage: '마케팅 이미지 생성'
+    generateMarketingImage: '마케팅 이미지 생성',
+    submitDocumentWorkflow: '문서 검토 제출',
+    submitDocumentWorkflowDesc: '이 대화에서 작성한 문서를 검토 워크플로에 제출'
   },
   assistant: {
     title: '펑판 어시스턴트',

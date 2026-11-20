@@ -14,6 +14,8 @@ const (
 	// ToolAskUser asks the user a question through a card and waits for the
 	// answer; the run may suspend until it arrives.
 	ToolAskUser = "ask_user"
+	// ToolSubmitDocumentWorkflow 文档工作流进对话（任务116/A67①②）。
+	ToolSubmitDocumentWorkflow = "submit_document_workflow"
 	// ToolGenerateMarketingImage 生成营销/产品图（阶段2a 任务77/A68①）。
 	// 文生图 + reference_image 图生图；结果实时展示并推入右侧画布。
 	ToolGenerateMarketingImage = "generate_marketing_image"
@@ -132,6 +134,12 @@ func AvailableToolDefinitions() []AvailableTool {
 			Name:        ToolGenerateMarketingImage,
 			Label:       "生成营销图片",
 			Description: "生成海报/社媒配图等产品图，支持图生图（基于上一张修改）；结果展示在对话并推入画布",
+			Group:       ToolGroupBase,
+		},
+		{
+			Name:        ToolSubmitDocumentWorkflow,
+			Label:       "提交文档审批",
+			Description: "把对话里起草的公文/周报等落库建单并提交进入人审（审批由管理员在文档工作流页完成）",
 			Group:       ToolGroupBase,
 		},
 		{

@@ -631,6 +631,11 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(repository.NewDocumentWorkflowRepository))
 	must(container.Provide(service.NewDocumentWorkflowService))
 	must(container.Provide(handler.NewDocumentWorkflowHandler))
+	// 任务116/A67①②：submit_document_workflow 工具接到 agent（服务为 nil
+	// 或功能未注入时工具不注册）。
+	must(container.Invoke(func(svc interfaces.AgentService, dw service.DocumentWorkflowService) {
+		service.WireDocumentWorkflows(svc, dw)
+	}))
 	// 营销工具组（阶段2）：提示词增强 + 出图（图像端点走环境变量）。
 	// 品牌规范检索复用 KB 服务的混合检索（窄接口，省得 handler 依赖整个 KB 服务）。
 	must(container.Provide(func(kb interfaces.KnowledgeBaseService) service.MarketingBrandSearcher {

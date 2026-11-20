@@ -7357,7 +7357,9 @@ export default {
     think: 'Deep Thinking',
     todoWrite: 'Make Plan',
     askUser: 'Ask User',
-    generateMarketingImage: 'Generate marketing image'
+    generateMarketingImage: 'Generate marketing image',
+    submitDocumentWorkflow: 'Submit document for review',
+    submitDocumentWorkflowDesc: 'Submit a document drafted in this conversation into the review workflow'
   },
   vectorStoreBadge: {
     systemDefault: 'System default',

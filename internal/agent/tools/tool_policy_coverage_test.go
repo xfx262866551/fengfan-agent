@@ -51,6 +51,7 @@ func TestEveryBuiltInToolDeclaresAModelHandlePolicy(t *testing.T) {
 		ToolFindOperations,
 		ToolRunOperation,
 		ToolGenerateMarketingImage,
+		ToolSubmitDocumentWorkflow,
 		"spawn_agent", "list_agents", "send_message", "followup_task", "interrupt_agent", "wait_agent",
 		ToolReadPage,
 		ToolSelectTab,

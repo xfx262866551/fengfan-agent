@@ -41,6 +41,10 @@ func ToolTierCatalog() map[string]ToolTier {
 		// 营销出图（阶段2a 任务77）：不改存储状态；消耗的是出图配额。
 		// 交付单定为 read，不叠加二次确认。
 		ToolGenerateMarketingImage: ToolTierRead,
+		// 文档工作流进对话（任务116/A67①②）：落库建单（可恢复的增量写），
+		// 定为 write。审批本身不是工具——职责分离（作者不能自批）由 service
+		// 强制，审批是管理员的人工决策。
+		ToolSubmitDocumentWorkflow: ToolTierWrite,
 		// 可写
 		ToolTodoWrite:       ToolTierWrite,
 		ToolDataAnalysis:    ToolTierWrite,

@@ -2,11 +2,15 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"testing"
 
+	"github.com/Tencent/WeKnora/internal/agent/tools"
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -25,7 +29,7 @@ func TestDocumentWorkflowReviewGate(t *testing.T) {
 	t.Cleanup(func() { _ = raw.Close() })
 	require.NoError(t, db.AutoMigrate(&types.DocumentWorkflow{}, &types.DocumentWorkflowVersion{}))
 
-	svc := NewDocumentWorkflowService(repository.NewDocumentWorkflowRepository(db), nil, nil)
+	svc := NewDocumentWorkflowService(repository.NewDocumentWorkflowRepository(db), nil, nil, nil)
 	ctxFor := func(user string, role types.TenantRole) context.Context {
 		ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(7))
 		return types.WithCaller(ctx, types.Caller{TenantID: 7, UserID: user, Role: role})
@@ -104,5 +108,118 @@ func TestDocumentWorkflowReviewGate(t *testing.T) {
 
 	// 跨用户可见性：非作者非管理员看不到（返回 not found，防枚举）。
 	_, err = svc.Get(viewer, id)
+	require.ErrorIs(t, err, ErrDocNotFound)
+}
+
+// ---- 任务116/A67①②：文档工作流进对话 + 公司管理员跨部门审批 ----
+
+// fakeDocTenants 提供根租户/部门租户表（GetCompanyRootTenant + ListTenants）。
+type fakeDocTenants struct {
+	interfaces.TenantService
+	root       *types.Tenant
+	tenantRows []*types.Tenant
+}
+
+func (f *fakeDocTenants) GetCompanyRootTenant(context.Context) (*types.Tenant, error) {
+	return f.root, nil
+}
+
+func (f *fakeDocTenants) ListTenants(context.Context) ([]*types.Tenant, error) {
+	return f.tenantRows, nil
+}
+
+func docCtx(tenant uint64, user string, role types.TenantRole) context.Context {
+	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, tenant)
+	return types.WithCaller(ctx, types.Caller{TenantID: tenant, UserID: user, Role: role})
+}
+
+func argsJSON(raw string) json.RawMessage { return json.RawMessage(raw) }
+
+// 工具链路：Create + SubmitForReview 一步到位 → status=in_review；
+// submit_for_review=false → 留草稿；缺 content → 拒绝。
+func TestSubmitDocumentWorkflowToolCreatesAndSubmits(t *testing.T) {
+	db, err := gorm.Open(
+		sqlite.Open(filepath.Join(t.TempDir(), "docwf-tool.db")),
+		&gorm.Config{Logger: gormlogger.Default.LogMode(gormlogger.Silent)},
+	)
+	require.NoError(t, err)
+	rawDB, _ := db.DB()
+	t.Cleanup(func() { _ = rawDB.Close() })
+	require.NoError(t, db.AutoMigrate(&types.DocumentWorkflow{}, &types.DocumentWorkflowVersion{}))
+	svc := NewDocumentWorkflowService(repository.NewDocumentWorkflowRepository(db), nil, nil, nil)
+	tool := tools.NewDocumentWorkflowTool(svc)
+	ctx := docCtx(7, "agent-author", types.TenantRoleContributor)
+
+	res, err := tool.Execute(ctx, argsJSON(
+		`{"title":"周报第48周","doc_type":"weekly","content":"本周完成服务端联调。","submit_for_review":true}`))
+	require.NoError(t, err)
+	require.True(t, res.Success, res.Error)
+	require.NotNil(t, res.Data)
+	assert.Equal(t, types.DocWorkflowInReview, res.Data["status"])
+
+	// 不提交 → 留草稿
+	res2, err := tool.Execute(ctx, argsJSON(`{"title":"仅存稿","content":"草稿正文"}`))
+	require.NoError(t, err)
+	require.True(t, res2.Success)
+	assert.Equal(t, types.DocWorkflowDraft, res2.Data["status"])
+
+	// 缺 content → 拒绝
+	res3, err := tool.Execute(ctx, argsJSON(`{"title":"无正文"}`))
+	require.NoError(t, err)
+	assert.False(t, res3.Success)
+}
+
+// 公司根租户 admin 跨部门审批：研发部（11）作者提交的稿，公司管理员（根租户
+// 100 的 admin）批准成功；职责分离铁律保持——作者（哪怕公司管理员自己）
+// 不能批自己的稿；其他部门 admin 看不到（跨租户枚举仍然不可能）。
+func TestDocumentWorkflowCompanyAdminReviewsAcrossDepartments(t *testing.T) {
+	db, err := gorm.Open(
+		sqlite.Open(filepath.Join(t.TempDir(), "docwf-cross.db")),
+		&gorm.Config{Logger: gormlogger.Default.LogMode(gormlogger.Silent)},
+	)
+	require.NoError(t, err)
+	rawCross, _ := db.DB()
+	t.Cleanup(func() { _ = rawCross.Close() })
+	require.NoError(t, db.AutoMigrate(&types.DocumentWorkflow{}, &types.DocumentWorkflowVersion{}))
+	root := uint64(100)
+	tenants := &fakeDocTenants{
+		root: &types.Tenant{ID: 100},
+		tenantRows: []*types.Tenant{
+			{ID: 100, Name: "root"},
+			{ID: 11, Name: "研发部", ParentID: &root},
+			{ID: 12, Name: "市场部", ParentID: &root},
+		},
+	}
+	svc := NewDocumentWorkflowService(repository.NewDocumentWorkflowRepository(db), nil, nil, tenants)
+
+	// 研发部作者起草并提交
+	deptAuthor := docCtx(11, "zhangsan", types.TenantRoleOwner)
+	detail, err := svc.Create(deptAuthor, types.DocumentWorkflowDraftInput{
+		Title: "研发部周报", DocType: "weekly", Content: "本周完成联调。",
+	})
+	require.NoError(t, err)
+	id := detail.Workflow.ID
+	_, err = svc.Submit(deptAuthor, id)
+	require.NoError(t, err)
+
+	// 公司管理员（根租户 100 的 admin）跨部门批准 → 成功
+	companyAdmin := docCtx(100, "admin", types.TenantRoleAdmin)
+	got, err := svc.Review(companyAdmin, id, true, "通过")
+	require.NoError(t, err, "公司管理员必须能跨部门审批")
+	assert.Equal(t, types.DocWorkflowApproved, got.Workflow.Status)
+
+	// 职责分离仍生效：公司管理员自己提交的稿，自己不能批
+	d2, err := svc.Create(companyAdmin, types.DocumentWorkflowDraftInput{
+		Title: "公司周报", DocType: "weekly", Content: "公司侧内容。",
+	})
+	require.NoError(t, err)
+	_, err = svc.Submit(companyAdmin, d2.Workflow.ID)
+	require.NoError(t, err)
+	_, err = svc.Review(companyAdmin, d2.Workflow.ID, true, "自己批")
+	require.ErrorIs(t, err, ErrDocForbidden)
+
+	// 负对照：市场部 admin 看不到研发部的稿（非本公司树外/部门隔离不变）
+	marketAdmin := docCtx(12, "wangwu", types.TenantRoleAdmin)
+	_, err = svc.Review(marketAdmin, id, true, "越权审批")
 	require.ErrorIs(t, err, ErrDocNotFound)
 }

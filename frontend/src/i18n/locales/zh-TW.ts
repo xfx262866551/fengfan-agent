@@ -2780,7 +2780,9 @@ export default {
     think: '深度思考',
     todoWrite: '制定計劃',
     askUser: '向使用者提問',
-    generateMarketingImage: '產生行銷圖片'
+    generateMarketingImage: '產生行銷圖片',
+    submitDocumentWorkflow: '提交文件審批',
+    submitDocumentWorkflowDesc: '將本對話中起草的文件落庫建單並提交進入人審'
   },
   assistant: {
     title: '風帆助手',

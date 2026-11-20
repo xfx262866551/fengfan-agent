@@ -154,6 +154,8 @@ type agentService struct {
 	marketingImage tools.MarketingImageGenerator
 	// marketingImageLast 跨回合共享的「上一张」缓存（任务76⑤ 图生图）。
 	marketingImageLast *tools.LastImageCache
+	// docWorkflows 文档工作流服务（任务116/A67①②）。nil = 不注册该工具。
+	docWorkflows tools.DocumentWorkflowCreator
 }
 
 // WireExternalDBQuery 注入外部库查询能力（阶段3 任务40）。
@@ -167,6 +169,13 @@ func (s *agentService) WireExternalDBQuery(runner tools.ExternalDBQueryRunner) {
 // WireMarketingImage 注入营销出图能力（阶段2a 任务77/A68①）。
 func (s *agentService) WireMarketingImage(generator tools.MarketingImageGenerator) {
 	s.marketingImage = generator
+}
+
+// WireDocumentWorkflows 注入文档工作流能力（任务116/A67①②）。
+// svc 为 nil 时 submit_document_workflow 不会出现在工具列表里——
+// 工作流功能不可用的部署看不到这个工具，而不是看到一个调用必失败的工具。
+func (s *agentService) WireDocumentWorkflows(svc tools.DocumentWorkflowCreator) {
+	s.docWorkflows = svc
 }
 
 // WireAgentAudit 注入工具调用审计（nil 时静默跳过）。
@@ -197,6 +206,18 @@ func WireExternalDBQuery(svc interfaces.AgentService, runner tools.ExternalDBQue
 	}
 	if w, ok := svc.(wirable); ok {
 		w.WireExternalDBQuery(runner)
+	}
+}
+
+// WireDocumentWorkflows 把文档工作流服务接到 agent（任务116/A67①②）。
+// 与 WireExternalDBQuery 同风格：容器装好依赖后调用一次，未实现注入点的
+// 实现（测试替身）会被安全跳过。svc 为 nil 时工具不注册。
+func WireDocumentWorkflows(svc interfaces.AgentService, w tools.DocumentWorkflowCreator) {
+	type wirable interface {
+		WireDocumentWorkflows(tools.DocumentWorkflowCreator)
+	}
+	if ww, ok := svc.(wirable); ok {
+		ww.WireDocumentWorkflows(w)
 	}
 }
 
@@ -1701,6 +1722,13 @@ func (s *agentService) registerTools(
 			}
 			toolToRegister = tools.NewMarketingImageTool(s.marketingImage).WithLastCache(s.marketingImageLast)
 			logger.Infof(ctx, "Registered generate_marketing_image tool for session: %s", sessionID)
+		case tools.ToolSubmitDocumentWorkflow:
+			// 文档工作流进对话（任务116/A67①②）：未注入工作流服务时不注册。
+			if s.docWorkflows == nil {
+				continue
+			}
+			toolToRegister = tools.NewDocumentWorkflowTool(s.docWorkflows)
+			logger.Infof(ctx, "Registered submit_document_workflow tool for session: %s", sessionID)
 		case tools.ToolSearchMemory:
 			// Reaching this case means the memory switches were already
 			// checked above, where the tool is injected. Which memory space is

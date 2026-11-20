@@ -2778,7 +2778,9 @@ export default {
     think: 'Глубокое размышление',
     todoWrite: 'Составить план',
     askUser: 'Вопрос пользователю',
-    generateMarketingImage: 'Сгенерировать маркетинговое изображение'
+    generateMarketingImage: 'Сгенерировать маркетинговое изображение',
+    submitDocumentWorkflow: 'Отправить документ на проверку',
+    submitDocumentWorkflowDesc: 'Передать документ, составленный в этом диалоге, в процесс согласования'
   },
   assistant: {
     title: 'Ассистент Фэнфань',

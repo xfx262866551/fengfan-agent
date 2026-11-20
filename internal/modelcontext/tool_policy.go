@@ -216,6 +216,10 @@ var toolHandlePolicies = map[string]toolHandlePolicy{
 	// 参数是纯文本 prompt/size/ratio，输出摘要不带任何工作区标识符，
 	// 与 thinking/todo_write 同类的直通策略即可。
 	"generate_marketing_image": {},
+	// submit_document_workflow（任务116/A67①②）：参数是 agent 自己起草的
+	// 纯文本标题/正文，返回工作流 ID 与状态——不携带任何工作区标识符，
+	// 与 thinking/todo_write 同类的直通策略。
+	"submit_document_workflow": {},
 	// The page tools quote the user's screen and echo the text they typed
 	// into it: compact any durable ID shown there, mine nothing structured.
 	"read_page":  {},

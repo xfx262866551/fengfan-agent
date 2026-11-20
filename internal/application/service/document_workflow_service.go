@@ -56,14 +56,54 @@ func NewDocumentWorkflowService(
 	repo repository.DocumentWorkflowRepository,
 	models interfaces.ModelService,
 	audit interfaces.AuditLogService,
+	tenants interfaces.TenantService,
 ) DocumentWorkflowService {
-	return &documentWorkflowService{repo: repo, models: models, audit: audit}
+	return &documentWorkflowService{repo: repo, models: models, audit: audit, tenants: tenants}
 }
 
 type documentWorkflowService struct {
-	repo   repository.DocumentWorkflowRepository
-	models interfaces.ModelService
-	audit  interfaces.AuditLogService
+	repo    repository.DocumentWorkflowRepository
+	models  interfaces.ModelService
+	audit   interfaces.AuditLogService
+	tenants interfaces.TenantService
+}
+
+// companyRootTenantID 返回公司根租户 ID（任务116/A67②）；无根租户回退 0。
+func (s *documentWorkflowService) companyRootTenantID(ctx context.Context) uint64 {
+	if s.tenants == nil {
+		return 0
+	}
+	if root, err := s.tenants.GetCompanyRootTenant(ctx); err == nil && root != nil {
+		return root.ID
+	}
+	return 0
+}
+
+// reviewScopes 返回审批人可用的租户范围（任务116/A67②）：公司根租户的
+// Admin/Owner 可以跨本公司下属部门子租户读取与审批（部门唯一管理者写的稿
+// 由公司管理员批，解开「自己不能批自己」的死锁）；其他调用者只能在本租户内。
+// 系统管理员同样放行（与模型配置/外部数据源的公司级写路径同口径）。
+func (s *documentWorkflowService) reviewScopes(
+	ctx context.Context, caller types.Caller,
+) []uint64 {
+	scopes := []uint64{caller.TenantID}
+	if !docIsAdmin(caller.Role) && !types.IsSystemAdminFromContext(ctx) {
+		return scopes
+	}
+	if s.tenants == nil {
+		return scopes
+	}
+	tenants, err := s.tenants.ListTenants(ctx)
+	if err != nil {
+		return scopes
+	}
+	for _, t := range tenants {
+		if t == nil || t.ParentID == nil || *t.ParentID != caller.TenantID {
+			continue
+		}
+		scopes = append(scopes, t.ID)
+	}
+	return scopes
 }
 
 func docCaller(ctx context.Context) (types.Caller, error) {
@@ -138,18 +178,17 @@ func (s *documentWorkflowService) Get(
 	if err != nil {
 		return nil, err
 	}
-	w, err := s.repo.Get(ctx, caller.TenantID, id)
+	// 任务116/A67②：公司管理员按 reviewScopes 读（审批前要看下属部门的稿）。
+	w, latest, err := s.loadLatestInScopes(ctx, s.reviewScopes(ctx, caller), id)
 	if err != nil {
 		return nil, err
 	}
-	if w == nil {
-		return nil, ErrDocNotFound
-	}
+	_ = latest
 	if w.OwnerUserID != caller.UserID && !docIsAdmin(caller.Role) {
 		// 不区分「不存在」与「不属于你」，避免枚举他人文档。
 		return nil, ErrDocNotFound
 	}
-	versions, err := s.repo.ListVersions(ctx, caller.TenantID, id)
+	versions, err := s.repo.ListVersions(ctx, w.TenantID, id)
 	if err != nil {
 		return nil, err
 	}
@@ -278,7 +317,10 @@ func (s *documentWorkflowService) Review(
 	if !docIsAdmin(caller.Role) {
 		return nil, ErrDocForbidden
 	}
-	w, latest, err := s.loadLatest(ctx, caller, id)
+	// 任务116/A67②：公司根租户 Admin/Owner 可跨本公司下属部门子租户审批
+	// （部门唯一管理者写的稿由公司管理员批）；普通部门 Admin 仍只限本部门。
+	scopes := s.reviewScopes(ctx, caller)
+	w, latest, err := s.loadLatestInScopes(ctx, scopes, id)
 	if err != nil {
 		return nil, err
 	}
@@ -297,7 +339,7 @@ func (s *documentWorkflowService) Review(
 		action = types.AuditActionDocApproved
 		w.Status = types.DocWorkflowApproved
 	}
-	ok, err := s.repo.ReviewVersion(ctx, caller.TenantID, latest.ID, status,
+	ok, err := s.repo.ReviewVersion(ctx, w.TenantID, latest.ID, status,
 		caller.UserID, strings.TrimSpace(comment), time.Now())
 	if err != nil {
 		return nil, err
@@ -367,21 +409,27 @@ func (s *documentWorkflowService) Export(
 func (s *documentWorkflowService) loadLatest(
 	ctx context.Context, caller types.Caller, id string,
 ) (*types.DocumentWorkflow, *types.DocumentWorkflowVersion, error) {
-	w, err := s.repo.Get(ctx, caller.TenantID, id)
-	if err != nil {
-		return nil, nil, err
+	return s.loadLatestInScopes(ctx, []uint64{caller.TenantID}, id)
+}
+
+// loadLatestInScopes 按 scopes 依次找（任务116/A67②）：普通调用者只有本
+// 租户一个 scope；公司管理员追加下属部门子租户。租户外的 id 一律
+// ErrDocNotFound——跨租户枚举仍然不可能。
+func (s *documentWorkflowService) loadLatestInScopes(
+	ctx context.Context, scopes []uint64, id string,
+) (*types.DocumentWorkflow, *types.DocumentWorkflowVersion, error) {
+	for _, tenantID := range scopes {
+		w, err := s.repo.Get(ctx, tenantID, id)
+		if err != nil || w == nil {
+			continue
+		}
+		versions, err := s.repo.ListVersions(ctx, tenantID, id)
+		if err != nil || len(versions) == 0 {
+			continue
+		}
+		return w, versions[0], nil
 	}
-	if w == nil {
-		return nil, nil, ErrDocNotFound
-	}
-	versions, err := s.repo.ListVersions(ctx, caller.TenantID, id)
-	if err != nil {
-		return nil, nil, err
-	}
-	if len(versions) == 0 {
-		return nil, nil, fmt.Errorf("%w: no versions", ErrDocInvalid)
-	}
-	return w, versions[0], nil
+	return nil, nil, ErrDocNotFound
 }
 
 func (s *documentWorkflowService) detail(
