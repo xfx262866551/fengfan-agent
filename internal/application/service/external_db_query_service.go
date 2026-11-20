@@ -124,29 +124,46 @@ func stripSQLFences(raw string) string {
 
 // ExternalDBQueryService 实现 tools.ExternalDBQueryRunner。
 type ExternalDBQueryService struct {
-	dataSources repository.ExternalDataSourceRepository
-	schemaRepo  repository.ExternalDBSchemaRepository
-	generator   SQLGenerator
-	checker     SQLChecker
-	executor    ExternalDBQueryExecutor
-	connector   ExternalDBConnector
-	audit       interfaces.AuditLogService
+	dataSources   repository.ExternalDataSourceRepository
+	schemaRepo    repository.ExternalDBSchemaRepository
+	generator     SQLGenerator
+	checker       SQLChecker
+	executor      ExternalDBQueryExecutor
+	connector     ExternalDBConnector
+	audit         interfaces.AuditLogService
+	tenantService interfaces.TenantService
 }
 
 // NewExternalDBQueryService constructs the service.
+// tenantService 用于把数据源与白名单解析到公司根租户名下（任务114/A25）；
+// nil 时回退调用者租户（单租户/旧部署与既有单测的兼容行为）。
 func NewExternalDBQueryService(
 	dataSources repository.ExternalDataSourceRepository,
 	schemaRepo repository.ExternalDBSchemaRepository,
 	generator SQLGenerator,
 	audit interfaces.AuditLogService,
+	tenantService interfaces.TenantService,
 ) *ExternalDBQueryService {
 	return &ExternalDBQueryService{
 		dataSources: dataSources, schemaRepo: schemaRepo,
 		generator: generator, checker: NewSQLChecker(),
-		executor:  NewExternalDBQueryExecutor(),
-		connector: NewExternalDBConnector(),
-		audit:     audit,
+		executor:      NewExternalDBQueryExecutor(),
+		connector:     NewExternalDBConnector(),
+		audit:         audit,
+		tenantService: tenantService,
 	}
+}
+
+// scopeTenantForQuery 把查询所用的数据源与白名单解析到公司根租户名下
+// （任务114/A25）：公司管理员在根租户配置一次，全公司部门员工都能查。
+// 审计（logQueryAudit）仍记调用者真实租户与 userID——按部门审计谁查了 OA。
+func (s *ExternalDBQueryService) scopeTenantForQuery(ctx context.Context, tenantID uint64) uint64 {
+	if s.tenantService != nil {
+		if root, err := s.tenantService.GetCompanyRootTenant(ctx); err == nil && root != nil {
+			return root.ID
+		}
+	}
+	return tenantID
 }
 
 // RunQuery 执行一次"自然语言 → 数据"的完整链路。
@@ -197,12 +214,15 @@ func (s *ExternalDBQueryService) run(
 	if tenantID == 0 {
 		return nil, nil, errors.New("external database: missing tenant")
 	}
-	ds, err := s.resolveDataSource(ctx, tenantID, dataSourceID)
+	// 任务114/A25：数据源与白名单在公司根租户名下，查询按公司 scope 解析；
+	// 下面的 logQueryAudit 全部仍用调用者真实 tenantID。
+	scopeTenantID := s.scopeTenantForQuery(ctx, tenantID)
+	ds, err := s.resolveDataSource(ctx, scopeTenantID, dataSourceID)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	allow, err := s.schemaRepo.EnabledTables(ctx, tenantID, ds.ID)
+	allow, err := s.schemaRepo.EnabledTables(ctx, scopeTenantID, ds.ID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -210,12 +230,12 @@ func (s *ExternalDBQueryService) run(
 		// 没有任何表被启用：直接告知，不去调用模型浪费一次请求。
 		return nil, nil, fmt.Errorf("%w: no tables enabled for datasource %q", ErrExternalDBNotReady, ds.Name)
 	}
-	sensitive, err := s.schemaRepo.SensitiveColumns(ctx, tenantID, ds.ID)
+	sensitive, err := s.schemaRepo.SensitiveColumns(ctx, scopeTenantID, ds.ID)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	schemaText, err := s.buildSchemaPrompt(ctx, tenantID, ds.ID, allow, sensitive)
+	schemaText, err := s.buildSchemaPrompt(ctx, scopeTenantID, ds.ID, allow, sensitive)
 	if err != nil {
 		return nil, nil, err
 	}

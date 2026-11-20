@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/application/repository"
+	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -69,26 +70,72 @@ type ExternalDataSourceService interface {
 }
 
 // NewExternalDataSourceService constructs the service.
+// tenantService 用于把数据源收归公司根租户名下（任务114/A25）：nil 时回退
+// 调用者租户（单租户/旧部署与既有单测的兼容行为）。
 func NewExternalDataSourceService(
 	repo repository.ExternalDataSourceRepository,
 	schemaRepo repository.ExternalDBSchemaRepository,
 	audit interfaces.AuditLogService,
+	tenantService interfaces.TenantService,
 ) ExternalDataSourceService {
 	return &externalDataSourceService{
 		repo: repo, schemaRepo: schemaRepo, audit: audit,
-		connector: NewExternalDBConnector(),
-		verifier:  NewExternalDBReadOnlyVerifier(),
-		scanner:   NewExternalDBSchemaScanner(),
+		tenantService: tenantService,
+		connector:     NewExternalDBConnector(),
+		verifier:      NewExternalDBReadOnlyVerifier(),
+		scanner:       NewExternalDBSchemaScanner(),
 	}
 }
 
 type externalDataSourceService struct {
-	repo       repository.ExternalDataSourceRepository
-	schemaRepo repository.ExternalDBSchemaRepository
-	audit      interfaces.AuditLogService
-	connector  ExternalDBConnector
-	verifier   ExternalDBReadOnlyVerifier
-	scanner    ExternalDBSchemaScanner
+	repo          repository.ExternalDataSourceRepository
+	schemaRepo    repository.ExternalDBSchemaRepository
+	audit         interfaces.AuditLogService
+	tenantService interfaces.TenantService
+	connector     ExternalDBConnector
+	verifier      ExternalDBReadOnlyVerifier
+	scanner       ExternalDBSchemaScanner
+}
+
+// companyScopeTenantID 返回数据源的归属租户（任务114/A25）：外部数据源是
+// 公司级资产，统一挂在公司根租户名下。无根租户（单租户/旧部署）回退
+// current——与 modelService.modelScopeTenantID 完全同构。
+func (s *externalDataSourceService) companyScopeTenantID(
+	ctx context.Context, tenantID uint64,
+) uint64 {
+	if s.tenantService != nil {
+		if root, err := s.tenantService.GetCompanyRootTenant(ctx); err == nil && root != nil {
+			return root.ID
+		}
+	}
+	return tenantID
+}
+
+// requireCompanyWrite 保证外部数据源的写与管理路径只能从公司根租户发起
+// （任务114/A25，与 modelService.requireCompanyModelWrite 同构）。部门
+// 子租户的 Admin 返回 403 而不是悄悄写出一行本部门可见的数据源——
+// 部门私有外部库正是被绕过审计的入口。返回数据源应归属的租户 ID。
+func (s *externalDataSourceService) requireCompanyWrite(
+	ctx context.Context, tenantID uint64,
+) (uint64, error) {
+	current := tenantID
+	if current == 0 {
+		current = types.MustTenantIDFromContext(ctx)
+	}
+	if s.tenantService == nil {
+		return current, nil
+	}
+	root, err := s.tenantService.GetCompanyRootTenant(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if root == nil {
+		return current, nil
+	}
+	if current == root.ID || types.IsSystemAdminFromContext(ctx) {
+		return root.ID, nil
+	}
+	return 0, apperrors.NewForbiddenError("仅公司管理员可配置外部数据源")
 }
 
 // validateInput 检查必填与格式。
@@ -121,6 +168,12 @@ func (s *externalDataSourceService) Create(
 	if tenantID == 0 {
 		return nil, fmt.Errorf("%w: tenant is required", ErrExternalDSInvalid)
 	}
+	// 任务114/A25：数据源统一归公司根租户名下；部门子租户写路径 403。
+	scope, err := s.requireCompanyWrite(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	tenantID = scope
 	if err := validateInput(in); err != nil {
 		return nil, err
 	}
@@ -152,6 +205,8 @@ func (s *externalDataSourceService) Create(
 func (s *externalDataSourceService) Get(
 	ctx context.Context, tenantID uint64, id string,
 ) (*types.ExternalDataSource, error) {
+	// 任务114/A25：数据源是公司级资产，读取也按公司 scope 解析。
+	tenantID = s.companyScopeTenantID(ctx, tenantID)
 	ds, err := s.repo.Get(ctx, tenantID, id)
 	if err != nil {
 		return nil, ErrExternalDSNotFound
@@ -162,7 +217,8 @@ func (s *externalDataSourceService) Get(
 func (s *externalDataSourceService) List(
 	ctx context.Context, tenantID uint64,
 ) ([]*types.ExternalDataSource, error) {
-	return s.repo.List(ctx, tenantID)
+	// 任务114/A25：按公司 scope 列表。
+	return s.repo.List(ctx, s.companyScopeTenantID(ctx, tenantID))
 }
 
 func (s *externalDataSourceService) Update(
@@ -171,6 +227,12 @@ func (s *externalDataSourceService) Update(
 	if err := validateInput(in); err != nil {
 		return nil, err
 	}
+	// 任务114/A25：写路径只允许公司根租户。
+	scope, err := s.requireCompanyWrite(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	tenantID = scope
 	existing, err := s.repo.Get(ctx, tenantID, id)
 	if err != nil {
 		return nil, ErrExternalDSNotFound
@@ -230,6 +292,12 @@ func (s *externalDataSourceService) Update(
 func (s *externalDataSourceService) Delete(
 	ctx context.Context, tenantID uint64, id string,
 ) error {
+	// 任务114/A25：写路径只允许公司根租户。
+	scope, err := s.requireCompanyWrite(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	tenantID = scope
 	ok, err := s.repo.SoftDelete(ctx, tenantID, id)
 	if err != nil {
 		return err
@@ -245,6 +313,12 @@ func (s *externalDataSourceService) Delete(
 func (s *externalDataSourceService) Test(
 	ctx context.Context, tenantID uint64, id string,
 ) (*ReadOnlyCheckResult, error) {
+	// 任务114/A25：写路径只允许公司根租户。
+	scope, err := s.requireCompanyWrite(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	tenantID = scope
 	ds, err := s.repo.Get(ctx, tenantID, id)
 	if err != nil {
 		return nil, ErrExternalDSNotFound
@@ -302,6 +376,12 @@ func (s *externalDataSourceService) Test(
 func (s *externalDataSourceService) Enable(
 	ctx context.Context, tenantID uint64, id string,
 ) error {
+	// 任务114/A25：写路径只允许公司根租户。
+	scope, err := s.requireCompanyWrite(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	tenantID = scope
 	ds, err := s.repo.Get(ctx, tenantID, id)
 	if err != nil {
 		return ErrExternalDSNotFound
@@ -337,6 +417,12 @@ func (s *externalDataSourceService) Disable(
 func (s *externalDataSourceService) ScanSchema(
 	ctx context.Context, tenantID uint64, id string,
 ) (*types.ExternalDBSchema, error) {
+	// 任务114/A25：写路径只允许公司根租户。
+	scope, err := s.requireCompanyWrite(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	tenantID = scope
 	ds, err := s.repo.Get(ctx, tenantID, id)
 	if err != nil {
 		return nil, ErrExternalDSNotFound
@@ -429,6 +515,12 @@ func (s *externalDataSourceService) ListColumns(
 func (s *externalDataSourceService) SetTableEnabled(
 	ctx context.Context, tenantID uint64, id, tableName string, enabled bool,
 ) error {
+	// 任务114/A25：白名单配置只允许公司根租户。
+	scope, err := s.requireCompanyWrite(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	tenantID = scope
 	if _, err := s.repo.Get(ctx, tenantID, id); err != nil {
 		return ErrExternalDSNotFound
 	}
@@ -454,6 +546,12 @@ func (s *externalDataSourceService) UpdateColumnMeta(
 	ctx context.Context, tenantID uint64, id, tableName, columnName string,
 	businessName string, sensitive bool,
 ) error {
+	// 任务114/A25：敏感标记只允许公司根租户改。
+	scope, err := s.requireCompanyWrite(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	tenantID = scope
 	if _, err := s.repo.Get(ctx, tenantID, id); err != nil {
 		return ErrExternalDSNotFound
 	}

@@ -2,15 +2,45 @@ package service
 
 import (
 	"context"
+	"database/sql"
 	"testing"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
+
+// fakeCompanyTenants 提供公司根租户解析（任务114/A25）。root 为 nil 时
+// 模拟"尚无根租户"的单租户部署。
+type fakeCompanyTenants struct {
+	interfaces.TenantService
+	root *types.Tenant
+}
+
+func (f *fakeCompanyTenants) GetCompanyRootTenant(
+	context.Context,
+) (*types.Tenant, error) {
+	return f.root, nil
+}
+
+// fakeExecutor 返回预设结果集（不真连数据库）。
+type fakeExecutor struct {
+	res *ExternalQueryResult
+}
+
+func (f *fakeExecutor) Execute(
+	context.Context, *sql.DB, string, int, time.Duration,
+) (*ExternalQueryResult, error) {
+	if f.res != nil {
+		return f.res, nil
+	}
+	return &ExternalQueryResult{Columns: []string{"id"}, Rows: [][]any{{int64(1)}}}, nil
+}
 
 // fakeGenerator 记录收到的 schema 文本，并返回预设 SQL。
 type fakeGenerator struct {
@@ -38,7 +68,7 @@ func newQueryService(t *testing.T) (*ExternalDBQueryService, *fakeGenerator, *go
 	svc := NewExternalDBQueryService(
 		repository.NewExternalDataSourceRepository(db),
 		repository.NewExternalDBSchemaRepository(db),
-		gen, nil,
+		gen, nil, nil, // tenantService=nil：保持既有单租户行为
 	)
 	return svc, gen, db
 }
@@ -56,7 +86,7 @@ func seedDatasource(
 	ctx := context.Background()
 	dsSvc := NewExternalDataSourceService(
 		repository.NewExternalDataSourceRepository(db),
-		repository.NewExternalDBSchemaRepository(db), nil)
+		repository.NewExternalDBSchemaRepository(db), nil, nil)
 	ds, err := dsSvc.Create(ctx, 100, CreateExternalDataSourceInput{
 		Name: "OA", Driver: "postgres", Host: "127.0.0.1", Port: 5432,
 		Database: "oa", Username: "reader", Password: testDSNPassword(),
@@ -162,7 +192,7 @@ func TestRunQueryRequiresExplicitDatasourceWhenAmbiguous(t *testing.T) {
 	ctx := context.Background()
 	dsSvc := NewExternalDataSourceService(
 		repository.NewExternalDataSourceRepository(db),
-		repository.NewExternalDBSchemaRepository(db), nil)
+		repository.NewExternalDBSchemaRepository(db), nil, nil)
 	ds2, err := dsSvc.Create(ctx, 100, CreateExternalDataSourceInput{
 		Name: "OA2", Driver: "postgres", Host: "127.0.0.1", Port: 5432,
 		Database: "oa2", Username: "r2", Password: testDSNPassword(),
@@ -233,4 +263,107 @@ func TestStripSQLFences(t *testing.T) {
 	for in, want := range cases {
 		assert.Equal(t, want, stripSQLFences(in), "input=%q", in)
 	}
+}
+
+// 任务114/A25：数据源挂在公司根租户（100）名下，研发部（200）员工的
+// RunQuery 按公司 scope 命中该数据源与白名单；审计仍记调用者真实租户。
+func TestRunQueryResolvesCompanyScopeFromDept(t *testing.T) {
+	t.Setenv("SYSTEM_AES_KEY", "0123456789abcdef0123456789abcdef")
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(
+		&types.ExternalDataSource{}, &types.ExternalDBTable{}, &types.ExternalDBColumn{}))
+	gen := &fakeGenerator{sql: "SELECT id FROM approvals"}
+	svc := NewExternalDBQueryService(
+		repository.NewExternalDataSourceRepository(db),
+		repository.NewExternalDBSchemaRepository(db),
+		gen, nil,
+		&fakeCompanyTenants{root: &types.Tenant{ID: 100}},
+	)
+	// 数据源与白名单都建在根租户 100 名下
+	svc.executor = &fakeExecutor{}
+	dsSvc := NewExternalDataSourceService(
+		repository.NewExternalDataSourceRepository(db),
+		repository.NewExternalDBSchemaRepository(db), nil,
+		&fakeCompanyTenants{root: &types.Tenant{ID: 100}})
+	ctx := context.Background()
+	ds, err := dsSvc.Create(ctx, 100, CreateExternalDataSourceInput{
+		Name: "OA", Driver: "postgres", Host: "127.0.0.1", Port: 5432,
+		Database: "oa", Username: "reader", Password: testDSNPassword(),
+	})
+	require.NoError(t, err)
+	// 直接标记启用（绕过连接测试：本文件测 runner 逻辑，不测连接）
+	ds.Enabled = true
+	require.NoError(t, db.Save(ds).Error)
+	require.NoError(t, db.Create(&types.ExternalDBTable{
+		TenantID: 100, DataSourceID: ds.ID, Name: "approvals", Enabled: true,
+	}).Error)
+	require.NoError(t, db.Create(&types.ExternalDBColumn{
+		ID: "c-approvals-id", TenantID: 100, DataSourceID: ds.ID,
+		Table: "approvals", ColumnName: "id", DataType: "int",
+	}).Error)
+
+	// 研发部（租户 200）调用：query 路径按公司 scope 解析数据源与白名单。
+	// （RunQuery 全链路需要真实数据库连接，这里直接测 run 的两个私有接线点——
+	// scope 解析与 resolveDataSource，网络层由任务111 的真库探针覆盖。）
+	scope := svc.scopeTenantForQuery(ctx, 200)
+	require.Equal(t, uint64(100), scope, "部门调用必须解析到公司根租户")
+
+	// 不指定数据源 ID：按 scope 从根租户名下列出
+	ds2, err := svc.resolveDataSource(ctx, scope, "")
+	require.NoError(t, err, "部门员工必须能按公司 scope 解析到数据源")
+	assert.Equal(t, ds.ID, ds2.ID)
+
+	// 指定数据源 ID（跨租户引用根租户数据源）同样命中
+	ds3, err := svc.resolveDataSource(ctx, scope, ds.ID)
+	require.NoError(t, err)
+	assert.Equal(t, ds.ID, ds3.ID)
+
+	// 负对照：不做 scope 解析，部门租户直接查不到（这就是任务114 修的 bug 形态）
+	_, err = svc.resolveDataSource(ctx, 200, ds.ID)
+	require.Error(t, err, "无 scope 解析时部门租户查不到根租户数据源")
+}
+
+// 任务114/A25：部门子租户的写路径一律 403（Create/Update/Delete/
+// SetTableEnabled），数据源只能由公司根租户配置。
+func TestExternalDSDeptAdminWriteForbidden(t *testing.T) {
+	t.Setenv("SYSTEM_AES_KEY", "0123456789abcdef0123456789abcdef")
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(
+		&types.ExternalDataSource{}, &types.ExternalDBTable{}, &types.ExternalDBColumn{}))
+	root := &types.Tenant{ID: 100}
+	dsSvc := NewExternalDataSourceService(
+		repository.NewExternalDataSourceRepository(db),
+		repository.NewExternalDBSchemaRepository(db), nil,
+		&fakeCompanyTenants{root: root})
+	ctx := context.Background()
+
+	in := CreateExternalDataSourceInput{
+		Name: "OA", Driver: "postgres", Host: "127.0.0.1", Port: 5432,
+		Database: "oa", Username: "reader", Password: testDSNPassword(),
+	}
+	_, err = dsSvc.Create(ctx, 200, in) // 200 = 部门子租户的 admin
+	require.Error(t, err, "部门 admin 不得创建外部数据源")
+	assert.Contains(t, err.Error(), "仅公司管理员")
+
+	// 根租户正常创建
+	ds, err := dsSvc.Create(ctx, 100, in)
+	require.NoError(t, err)
+
+	// 部门 admin 改/删/配白名单 → 全部 403
+	_, err = dsSvc.Update(ctx, 200, ds.ID, in)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "仅公司管理员")
+	err = dsSvc.Delete(ctx, 200, ds.ID)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "仅公司管理员")
+	err = dsSvc.SetTableEnabled(ctx, 200, ds.ID, "approvals", true)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "仅公司管理员")
+
+	// 系统管理员即便在子租户上下文也可以写（与 modelService 同口径）
+	sysAdminCtx := context.WithValue(ctx, types.SystemAdminContextKey, true)
+	_, err = dsSvc.Create(sysAdminCtx, 200, in)
+	require.NoError(t, err, "系统管理员跨租户写放行")
 }

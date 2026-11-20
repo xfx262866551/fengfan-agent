@@ -666,11 +666,13 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		schemaRepo repository.ExternalDBSchemaRepository,
 		models interfaces.ModelService,
 		audit interfaces.AuditLogService,
+		tenants interfaces.TenantService,
 	) *service.ExternalDBQueryService {
 		// 模型在每次调用时按本次运行的 modelID 解析（见 NewTenantLLMSQLGenerator）：
 		// 多租户下没有"全局默认模型"这回事。
+		// 任务114/A25：tenants 用于把数据源/白名单解析到公司根租户名下。
 		return service.NewExternalDBQueryService(
-			dsRepo, schemaRepo, service.NewTenantLLMSQLGenerator(models), audit)
+			dsRepo, schemaRepo, service.NewTenantLLMSQLGenerator(models), audit, tenants)
 	}))
 	must(container.Invoke(func(svc interfaces.AgentService, q *service.ExternalDBQueryService) {
 		service.WireExternalDBQuery(svc, q)
