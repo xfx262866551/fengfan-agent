@@ -1834,6 +1834,7 @@ export default {
       todoWriteDesc: '建立結構化的研究計劃',
       askUser: '向使用者提問',
       askUserDesc: '在缺少關鍵資訊時向使用者提問，並等待回答後繼續',
+      generateMarketingImage: '產生行銷圖片',
       searchKnowledge: '檢索知識庫',
       searchKnowledgeDesc: '語義、關鍵字或混合檢索知識庫切塊',
       readDocument: '閱讀文件',
@@ -2253,6 +2254,9 @@ export default {
       imageLabel: '圖片 #{n}',
       noDescription: '未能生成描述',
       remaining: '還有 {count} 張未查看'
+    },
+    marketingImage: {
+      stale: '出圖結果的歷史預覽已清理（即時會話中可看圖與畫布）'
     },
     sandboxFiles: {
       found: '找到 {count} 個檔案',
@@ -5276,6 +5280,13 @@ export default {
         label: '版本歷史',
         cleared: '內容已清理',
         backToLatest: '回到最新',
+      },
+      continueEdit: '繼續改這張圖（描述要改什麼，走圖生圖）',
+      continueEditDisabled: '目前模型不支援圖生圖，無法基於原圖修改',
+      continueEditPrompt: '請基於畫布裡這張圖繼續修改：',
+      marketingImage: {
+        pushedToCanvas: '已推入畫布',
+        image2image: '圖生圖',
       },
       kind: {
         text: '文字',

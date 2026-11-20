@@ -42,7 +42,14 @@ function base(tenantId: number | string) {
 }
 
 export function getMarketingConfig(tenantId: number | string) {
-  return get<{ success: boolean; data: { image_enabled: boolean } }>(`${base(tenantId)}/config`)
+  return get<{
+    success: boolean
+    data: {
+      image_enabled: boolean
+      /** 任务81/A70：能力声明（text2image/image2image/multi_image），画布「继续改」按 image2image 门控。 */
+      capabilities?: string[]
+    }
+  }>(`${base(tenantId)}/config`)
 }
 
 export function enhanceMarketingPrompt(tenantId: number | string, input: MarketingPromptInput) {

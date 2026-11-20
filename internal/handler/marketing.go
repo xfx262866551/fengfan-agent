@@ -35,6 +35,9 @@ func (h *MarketingHandler) Config(c *gin.Context) {
 		"success": true,
 		"data": gin.H{
 			"image_enabled": h.svc.ImageConfigured(),
+			// 任务81/A70：模型能力声明（text2image/image2image/multi_image）。
+			// 画布「继续改」按 image2image 门控。
+			"capabilities": h.svc.ImageCapabilities(),
 		},
 	})
 }

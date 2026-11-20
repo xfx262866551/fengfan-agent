@@ -19,6 +19,16 @@
               </svg>
             </span>
             <span class="canvas-header__title" :title="title">{{ title || t('chat.canvas.panelTitle') }}</span>
+            <!-- 任务81/A70：「继续改」按 image2image 能力门控——没声明该能力时
+                 禁用并说明原因（配置了也只在图片内容时出现）。 -->
+            <t-tooltip v-if="canvas.content?.kind === 'image'" :content="continueEditTitle"
+                :disabled="!continueEditDisabled">
+              <t-button variant="text" shape="square" size="small"
+                  :disabled="continueEditDisabled"
+                  :aria-label="continueEditTitle" @click="canvas.requestEdit()">
+                <template #icon><t-icon name="edit-1" size="16px" /></template>
+              </t-button>
+            </t-tooltip>
             <t-button v-if="canvas.content" variant="text" shape="square" size="small"
                 :title="t('chat.canvas.download')" :aria-label="t('chat.canvas.download')" @click="download">
               <template #icon><t-icon name="download" size="16px" /></template>
@@ -93,9 +103,47 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useChatCanvasStore, type CanvasPayloadKind } from '@/stores/chatCanvas'
+import { useAuthStore } from '@/stores/auth'
+import { getMarketingConfig } from '@/api/marketing'
 
 const { t } = useI18n()
 const canvas = useChatCanvasStore()
+const authStore = useAuthStore()
+
+// ---- 任务81/A70：画布「继续改」按 image2image 能力门控 ----
+// null = 还没查到能力声明（此时按禁用处理，不给错误承诺）。
+const image2imageReady = ref<boolean | null>(null)
+let capabilitiesFetched = false
+
+async function fetchImageCapabilities() {
+  if (capabilitiesFetched) return
+  const tenantId = authStore.currentTenantId
+  if (!tenantId) return
+  capabilitiesFetched = true
+  try {
+    const resp = await getMarketingConfig(tenantId)
+    const caps: string[] = resp.data?.capabilities || []
+    image2imageReady.value = caps.includes('image2image')
+  } catch {
+    // 配置接口失败按「能力未知 → 禁用 + 提示」处理，不阻塞画布本身。
+    image2imageReady.value = false
+  }
+}
+
+watch(
+  () => canvas.content?.kind,
+  (kind) => {
+    if (kind === 'image') void fetchImageCapabilities()
+  },
+  { immediate: true },
+)
+
+const continueEditDisabled = computed(() => image2imageReady.value !== true)
+const continueEditTitle = computed(() =>
+  continueEditDisabled.value
+    ? t('chat.canvas.continueEditDisabled')
+    : t('chat.canvas.continueEdit'),
+)
 
 const imageReady = ref(false)
 watch(() => canvas.content?.data, () => { imageReady.value = false })

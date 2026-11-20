@@ -1834,6 +1834,7 @@ export default {
       todoWriteDesc: '创建结构化的研究计划',
       askUser: '向用户提问',
       askUserDesc: '在缺少关键信息时向用户提问，并等待回答后继续',
+      generateMarketingImage: '生成营销图片',
       searchKnowledge: '检索知识库',
       searchKnowledgeDesc: '语义、关键词或混合检索知识库分块',
       readDocument: '阅读文档',
@@ -2253,6 +2254,9 @@ export default {
       imageLabel: '图片 #{n}',
       noDescription: '未能生成描述',
       remaining: '还有 {count} 张未查看'
+    },
+    marketingImage: {
+      stale: '出图结果的历史预览已清理（实时会话中可看图与画布）'
     },
     sandboxFiles: {
       found: '找到 {count} 个文件',
@@ -5276,6 +5280,13 @@ export default {
         label: '版本历史',
         cleared: '内容已清理',
         backToLatest: '回到最新',
+      },
+      continueEdit: '继续改这张图（描述要改什么，走图生图）',
+      continueEditDisabled: '当前模型不支持图生图，无法基于原图修改',
+      continueEditPrompt: '请基于画布里这张图继续修改：',
+      marketingImage: {
+        pushedToCanvas: '已推入画布',
+        image2image: '图生图',
       },
       kind: {
         text: '文本',

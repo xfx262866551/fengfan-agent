@@ -51,6 +51,43 @@ type MarketingService interface {
 	GenerateImage(ctx context.Context, in types.MarketingImageInput) (*types.MarketingImageResult, error)
 	// ImageConfigured reports whether the image API is configured.
 	ImageConfigured() bool
+	// ImageCapabilities reports the declared model capabilities
+	// (text2image / image2image / multi_image). 任务81/A70。
+	ImageCapabilities() []string
+}
+
+// Marketing image capability names（任务81/A70）。
+const (
+	MarketingCapabilityText2Image  = "text2image"
+	MarketingCapabilityImage2Image = "image2image"
+	MarketingCapabilityMultiImage  = "multi_image"
+)
+
+// parseMarketingCapabilities 读取 MARKETING_IMAGE_CAPABILITIES（逗号分隔）。
+// 未配置时默认只有 text2image（最保守，A70③）：「继续改」这类依赖图生图的
+// 入口默认禁用，部署方显式声明后才打开。
+func parseMarketingCapabilities(raw string) []string {
+	defaultCaps := []string{MarketingCapabilityText2Image}
+	if strings.TrimSpace(raw) == "" {
+		return defaultCaps
+	}
+	seen := make(map[string]bool)
+	out := make([]string, 0, 3)
+	for _, part := range strings.Split(raw, ",") {
+		name := strings.ToLower(strings.TrimSpace(part))
+		if name == "" || seen[name] {
+			continue
+		}
+		switch name {
+		case MarketingCapabilityText2Image, MarketingCapabilityImage2Image, MarketingCapabilityMultiImage:
+			seen[name] = true
+			out = append(out, name)
+		}
+	}
+	if len(out) == 0 {
+		return defaultCaps
+	}
+	return out
 }
 
 // NewMarketingService constructs the service.
@@ -69,6 +106,8 @@ func NewMarketingService(
 		apiKey:  strings.TrimSpace(os.Getenv("MARKETING_IMAGE_API_KEY")),
 		model:   firstNonEmpty(os.Getenv("MARKETING_IMAGE_MODEL"), "gpt-image-1"),
 		size:    firstNonEmpty(os.Getenv("MARKETING_IMAGE_SIZE"), "1024x1024"),
+		// 任务81/A70：能力声明（逗号分隔），默认 text2image。
+		capabilities: parseMarketingCapabilities(os.Getenv("MARKETING_IMAGE_CAPABILITIES")),
 	}
 }
 
@@ -81,6 +120,8 @@ type marketingService struct {
 	apiKey  string
 	model   string
 	size    string
+	// capabilities 是声明出的模型能力（任务81/A70）；未配置 = 仅 text2image。
+	capabilities []string
 }
 
 func firstNonEmpty(v, fallback string) string {
@@ -93,6 +134,24 @@ func firstNonEmpty(v, fallback string) string {
 func (s *marketingService) ImageConfigured() bool {
 	// 自建/兼容网关可能不需要 key：只要配了 base_url 就认为可用。
 	return s.baseURL != ""
+}
+
+// ImageCapabilities returns the declared capability list (任务81/A70)。
+func (s *marketingService) ImageCapabilities() []string {
+	if len(s.capabilities) == 0 {
+		return []string{MarketingCapabilityText2Image}
+	}
+	return append([]string(nil), s.capabilities...)
+}
+
+// HasImageCapability reports whether a capability is declared.
+func (s *marketingService) HasImageCapability(name string) bool {
+	for _, c := range s.ImageCapabilities() {
+		if c == name {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *marketingService) EnhancePrompt(

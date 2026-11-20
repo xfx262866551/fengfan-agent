@@ -4668,6 +4668,13 @@ export default {
         cleared: '内容は削除済み',
         backToLatest: '最新に戻る',
       },
+      continueEdit: 'この画像を続けて編集（変更内容を入力。画像生成 AI で加工）',
+      continueEditDisabled: '現在のモデルは画像入力での生成に対応していないため、元画像を編集できません',
+      continueEditPrompt: 'キャンバスのこの画像を続けて編集してください：',
+      marketingImage: {
+        pushedToCanvas: 'キャンバスに送信済み',
+        image2image: '画像から画像',
+      },
       kind: {
         text: 'テキスト',
         webpage: 'Webページ',
@@ -7349,7 +7356,8 @@ export default {
     queryKnowledgeGraph: 'ナレッジグラフの照会',
     think: '深い思考',
     todoWrite: '計画の作成',
-    askUser: 'ユーザーに質問'
+    askUser: 'ユーザーに質問',
+    generateMarketingImage: 'マーケティング画像を生成'
   },
   vectorStoreBadge: {
     systemDefault: 'システムデフォルト',
@@ -7758,6 +7766,9 @@ export default {
       imageLabel: '画像 #{n}',
       noDescription: '説明を生成できませんでした',
       remaining: '未確認の画像があと {count} 枚あります'
+    },
+    marketingImage: {
+      stale: 'この生成画像の履歴プレビューは削除済みです（ライブセッションでは画像とキャンバスを表示）'
     },
     sandboxFiles: {
       found: '{count}件のファイルが見つかりました',

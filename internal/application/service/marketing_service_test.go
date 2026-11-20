@@ -162,6 +162,38 @@ func TestMarketingImageNotConfigured(t *testing.T) {
 	}
 }
 
+// 任务81/A70③：能力声明——未配置默认仅 text2image（最保守）；
+// 大小写/空白容错；未知项忽略。
+func TestMarketingCapabilities(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want []string
+	}{
+		{"", []string{"text2image"}},
+		{"text2image,image2image,multi_image", []string{"text2image", "image2image", "multi_image"}},
+		{" Text2Image , image2image ,", []string{"text2image", "image2image"}},
+		{"text2image,bogus", []string{"text2image"}},
+		{"bogus", []string{"text2image"}},
+	}
+	for _, tc := range cases {
+		got := parseMarketingCapabilities(tc.raw)
+		if strings.Join(got, ",") != strings.Join(tc.want, ",") {
+			t.Fatalf("parse(%q) = %v, want %v", tc.raw, got, tc.want)
+		}
+	}
+	s := &marketingService{}
+	if !s.HasImageCapability("text2image") {
+		t.Fatal("default must include text2image")
+	}
+	if s.HasImageCapability("image2image") {
+		t.Fatal("default must NOT include image2image (A70③)")
+	}
+	s2 := &marketingService{capabilities: []string{"text2image", "image2image"}}
+	if !s2.HasImageCapability(MarketingCapabilityImage2Image) {
+		t.Fatal("declared image2image must be reported")
+	}
+}
+
 func TestMarketingPromptValidation(t *testing.T) {
 	in := types.MarketingPromptInput{Brief: "  "}
 	if err := in.Validate(); err == nil {

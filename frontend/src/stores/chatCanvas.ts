@@ -77,6 +77,12 @@ export const useChatCanvasStore = defineStore('chatCanvas', () => {
   const versions = ref<CanvasVersion[]>([])
   /** 当前展示的版本 id；null = 最新内容（未在回看历史）。 */
   const currentVersionId = ref<string | null>(null)
+  /**
+   * 「继续改」请求计数（任务81/A70）：画布按钮点击后自增，
+   * 对话页 watch 到就在输入框预填改图提示（图生图由 agent 用
+   * reference_image="last" 接住）。
+   */
+  const editRequest = ref(0)
   let versionSeq = 0
 
   const kindLabelReady = computed(() => content.value != null)
@@ -172,6 +178,11 @@ export const useChatCanvasStore = defineStore('chatCanvas', () => {
     content.value = null
   }
 
+  /** 任务81/A70：画布「继续改」→ 请求对话页把改图提示填进输入框。 */
+  function requestEdit() {
+    editRequest.value++
+  }
+
   return {
     visible,
     width,
@@ -181,6 +192,7 @@ export const useChatCanvasStore = defineStore('chatCanvas', () => {
     versions,
     currentVersionId,
     hasVersions,
+    editRequest,
     open,
     close,
     toggle,
@@ -189,5 +201,6 @@ export const useChatCanvasStore = defineStore('chatCanvas', () => {
     switchVersion,
     switchToLatest,
     clear,
+    requestEdit,
   }
 })

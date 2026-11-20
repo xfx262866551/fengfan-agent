@@ -1831,6 +1831,7 @@ export default {
       todoWrite: '계획 수립',
       todoWriteDesc: '구조화된 연구 계획 생성',
       askUser: '사용자에게 질문',
+      generateMarketingImage: '마케팅 이미지 생성',
       askUserDesc: '필요한 정보가 부족할 때 사용자에게 질문하고 답변을 기다린 후 계속합니다',
       searchKnowledge: '지식베이스 검색',
       searchKnowledgeDesc: '의미, 키워드 또는 하이브리드 방식으로 지식베이스 청크 검색',
@@ -2251,6 +2252,9 @@ export default {
       imageLabel: '이미지 #{n}',
       noDescription: '설명을 생성하지 못했습니다',
       remaining: '확인하지 않은 이미지 {count}장 남음'
+    },
+    marketingImage: {
+      stale: '생성 이미지의 기록 미리보기는 정리되었습니다 (실시간 세션에서는 이미지와 캔버스 표시)'
     },
     sandboxFiles: {
       found: '파일 {count}개 발견',
@@ -5274,6 +5278,13 @@ export default {
         label: '버전 기록',
         cleared: '내용 정리됨',
         backToLatest: '최신으로',
+      },
+      continueEdit: '이 이미지를 이어서 편집 (변경 내용을 입력, 이미지 기반 생성 사용)',
+      continueEditDisabled: '현재 모델은 이미지 기반 생성을 지원하지 않아 원본 이미지를 수정할 수 없습니다',
+      continueEditPrompt: '캔버스의 이 이미지를 이어서 수정해 주세요: ',
+      marketingImage: {
+        pushedToCanvas: '캔버스에 전달됨',
+        image2image: '이미지→이미지',
       },
       kind: {
         text: '텍스트',

@@ -4668,6 +4668,13 @@ export default {
         cleared: 'Content cleared',
         backToLatest: 'Back to latest',
       },
+      continueEdit: 'Keep editing this image (describe the change; image-to-image)',
+      continueEditDisabled: 'The current model does not support image-to-image, so the original image cannot be edited',
+      continueEditPrompt: 'Please keep editing the image on the canvas: ',
+      marketingImage: {
+        pushedToCanvas: 'Pushed to canvas',
+        image2image: 'image-to-image',
+      },
       kind: {
         text: 'Text',
         webpage: 'Webpage',
@@ -7349,7 +7356,8 @@ export default {
     queryKnowledgeGraph: 'Query Knowledge Graph',
     think: 'Deep Thinking',
     todoWrite: 'Make Plan',
-    askUser: 'Ask User'
+    askUser: 'Ask User',
+    generateMarketingImage: 'Generate marketing image'
   },
   vectorStoreBadge: {
     systemDefault: 'System default',
@@ -7758,6 +7766,9 @@ export default {
       imageLabel: 'Image #{n}',
       noDescription: 'Could not be described',
       remaining: '{count} more not viewed'
+    },
+    marketingImage: {
+      stale: 'The historical preview of this generated image was cleared (live sessions show the image and the canvas)'
     },
     sandboxFiles: {
       found: 'Found {count} file(s)',

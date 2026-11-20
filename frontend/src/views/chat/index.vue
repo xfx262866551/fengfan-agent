@@ -341,6 +341,17 @@ function openCanvas() {
     canvas.open();
 }
 
+// 任务81/A70：画布「继续改」→ 在输入框预填改图提示，由 agent 用
+// reference_image="last" 接住走图生图（能力门控在 CanvasPanel）。
+watch(
+    () => canvas.editRequest,
+    (n) => {
+        if (!n) return;
+        inputFieldRef.value?.prefill?.(t('chat.canvas.continueEditPrompt'));
+        inputFieldRef.value?.focusInput?.();
+    },
+);
+
 const props = defineProps({
     session_id: { type: String, default: '' },
     agentId: { type: String, default: '' },
