@@ -90,6 +90,12 @@
       :data="toolData as ImageViewData"
     />
 
+    <!-- 任务78/A68④：营销出图结果（图 + 元信息；画布推送在 useChatStreamHandler）。 -->
+    <MarketingImageResult
+      v-else-if="displayType === 'marketing_image'"
+      :data="toolData as MarketingImageData"
+    />
+
     <McpToolResult
       v-else-if="displayType === 'mcp_discovery' || displayType === 'mcp_call'"
       :discovery="displayType === 'mcp_discovery'" :data="toolData"
@@ -151,7 +157,8 @@ import type {
   ListSandboxFilesData,
   WriteSandboxFileData,
   ReadSkillData,
-  ImageViewData
+  ImageViewData,
+  MarketingImageData
 } from '@/types/tool-results';
 
 import SearchResults from './tool-results/SearchResults.vue';
@@ -174,6 +181,7 @@ import WriteSandboxFileResult from './tool-results/WriteSandboxFileResult.vue';
 import ReadSkillResult from './tool-results/ReadSkillResult.vue';
 import McpToolResult from './tool-results/McpToolResult.vue';
 import ImageViewResult from './tool-results/ImageViewResult.vue';
+import MarketingImageResult from './tool-results/MarketingImageResult.vue';
 import OperationsResult from './tool-results/OperationsResult.vue';
 import WeKnoraDocResult from './tool-results/WeKnoraDocResult.vue';
 

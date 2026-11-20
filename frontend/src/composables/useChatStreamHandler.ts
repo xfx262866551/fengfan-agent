@@ -8,6 +8,7 @@ import { ensureRagPipelineHistoryStream } from '@/utils/rag-pipeline-history'
 import { applyMessageCreatedAt, bindServerTurnTimestamps, ensureMessageCreatedAt } from '@/utils/messageTimestamp'
 import { expandSteerForksInHistory, forkAfterInjectedUser, persistedAssistantId, steerStepEvents, resetSteerTurnForReplay } from '@/utils/steerStreamFork'
 import type { CollaborationStatus, CollaborationTaskStatus } from '@/api/chat/streamTypes'
+import { useChatCanvasStore } from '@/stores/chatCanvas'
 
 export type { CollaborationStatus, CollaborationTaskStatus } from '@/api/chat/streamTypes'
 export type ChatMessage = Record<string, unknown> & {
@@ -22,6 +23,23 @@ const TERMINAL_COLLABORATION_STATES = new Set(['succeeded', 'completed', 'failed
 const DATA_CHANGE_TOOLS = new Set([
   'run_operation', 'wiki_write_page', 'wiki_replace_text', 'wiki_rename_page', 'wiki_delete_page', 'wiki_update_issue',
 ])
+
+/**
+ * 任务78/A68④：出图工具结果推入右侧画布（作为新版本）。
+ * pinia store 惰性获取：事件回调运行时应用早已初始化。
+ */
+function pushMarketingImageToCanvas(dataPayload: Record<string, unknown>) {
+  const data = dataPayload.data as Record<string, unknown> | undefined
+  const dataURI = typeof data?.image_data_uri === 'string' ? data.image_data_uri : ''
+  if (!dataURI.startsWith('data:image/')) return
+  // store 在事件回调里才激活使用（此时 pinia 已初始化）。
+  const canvas = useChatCanvasStore()
+  const size = typeof data?.size === 'string' ? data.size : ''
+  const ratio = typeof data?.ratio === 'string' ? data.ratio : ''
+  const model = typeof data?.model === 'string' ? data.model : ''
+  const title = [model, size, ratio].filter(Boolean).join(' · ') || 'marketing image'
+  canvas.openWith({ kind: 'image', title, data: dataURI })
+}
 
 export interface UseChatStreamHandlerOptions {
   messagesList: ChatMessage[]
@@ -1319,6 +1337,12 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
           if (responseType === 'tool_result' && dataPayload.success === true && toolName
             && DATA_CHANGE_TOOLS.has(toolName)) {
             emitAssistantDataChange(dataPayload.data_change)
+          }
+          // 任务78/A68④：出图结果实时推入右侧画布（作为新版本）。
+          // 对话里的图片卡片由 AgentStreamDisplay 渲染；这里只负责画布。
+          if (responseType === 'tool_result' && dataPayload.success === true
+            && toolName === 'generate_marketing_image') {
+            pushMarketingImageToCanvas(dataPayload)
           }
           log('[Tool Result]', {
             tool_call_id: toolCallId,

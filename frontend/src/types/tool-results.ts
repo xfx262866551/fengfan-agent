@@ -38,7 +38,9 @@ export type DisplayType =
     | 'run_operation'
     | 'search_weknora_docs'
     | 'read_weknora_doc'
-    | 'work_wait';
+    | 'work_wait'
+    // 营销出图（任务78/A68④）：generate_marketing_image 的结果卡片。
+    | 'marketing_image';
 
 // Search result item
 export interface SearchResultItem {
@@ -473,6 +475,21 @@ export interface ImageViewData {
 // Union type for all wiki edit data
 export type WikiEditData = WikiWritePageData | WikiReplaceTextData | WikiRenamePageData | WikiDeletePageData;
 
+/** 营销出图（任务78/A68④）：generate_marketing_image 的 Data。 */
+export interface MarketingImageData {
+    display_type?: 'marketing_image';
+    /** data:<media>;base64,<...> 实时结果才有（历史消息已清理该字段）。 */
+    image_data_uri?: string;
+    size?: string;
+    ratio?: string;
+    model?: string;
+    media_type?: string;
+    bytes?: number;
+    /** >0 表示本次是图生图（基于上一张修改）。 */
+    reference_count?: number;
+    revised_prompt?: string;
+}
+
 // Union type for all tool result data
 export type ToolResultData =
     | SearchResultsData
@@ -495,7 +512,8 @@ export type ToolResultData =
     | ShellExecData
     | ListSandboxFilesData
     | ReadSkillData
-    | ImageViewData;
+    | ImageViewData
+    | MarketingImageData;
 
 // Action data (from index.vue)
 export interface ActionData {

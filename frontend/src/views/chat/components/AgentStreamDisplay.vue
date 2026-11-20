@@ -944,6 +944,7 @@ const TOOL_NAME_KEYS: Record<string, string> = {
   wiki_update_issue: 'agentEditor.tools.wikiUpdateIssue',
   todo_write: 'agentStream.tools.todoWrite',
   ask_user: 'agentStream.tools.askUser',
+  generate_marketing_image: 'agentStream.tools.generateMarketingImage',
   request_secure_form: 'agentStream.tools.requestSecureForm',
   browser_fill_secret: 'agentStream.tools.browserFillSecret',
   knowledge_graph_extract: 'agentStream.tools.knowledgeGraphExtract',
@@ -1499,6 +1500,10 @@ const resolveToolDisplayType = (event: any): DisplayType | undefined => {
   }
   if (event?.tool_name === 'read_skill' && event?.success !== false) {
     return 'read_skill'
+  }
+  // 任务78/A68④：营销出图结果卡片（图 + 元信息；画布推送在 useChatStreamHandler）。
+  if (event?.tool_name === 'generate_marketing_image' && event?.success !== false) {
+    return 'marketing_image'
   }
   return undefined
 };
