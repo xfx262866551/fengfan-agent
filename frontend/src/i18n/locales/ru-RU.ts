@@ -9684,6 +9684,7 @@ export default {
     driverMysql: 'MySQL',
     driverPostgres: 'PostgreSQL',
     driverSqlServer: 'SQL Server',
+    driverSqlServerDisabled: 'Драйвер SQL Server не включён в этой сборке (включите по необходимости)',
     host: 'Хост',
     port: 'Порт',
     database: 'База данных',

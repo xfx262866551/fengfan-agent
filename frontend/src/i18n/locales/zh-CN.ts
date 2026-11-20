@@ -9683,6 +9683,7 @@ export default {
     driverMysql: 'MySQL',
     driverPostgres: 'PostgreSQL',
     driverSqlServer: 'SQL Server',
+    driverSqlServerDisabled: 'SQL Server 驱动未在本构建中启用（按需启用）',
     host: '主机',
     port: '端口',
     database: '数据库名',

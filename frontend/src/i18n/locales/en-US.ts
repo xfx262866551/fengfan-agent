@@ -9690,6 +9690,7 @@ export default {
     driverMysql: 'MySQL',
     driverPostgres: 'PostgreSQL',
     driverSqlServer: 'SQL Server',
+    driverSqlServerDisabled: 'SQL Server driver is not enabled in this build (configure on demand)',
     host: 'Host',
     port: 'Port',
     database: 'Database',

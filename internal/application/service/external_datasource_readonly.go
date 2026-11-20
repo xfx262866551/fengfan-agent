@@ -144,19 +144,73 @@ func onlyTemporaryCreate(upperGrants string) bool {
 
 // checkPostgresPrivileges 用 has_table_privilege 探测当前用户对任一业务表的写权限。
 // PG 没有 MySQL 那样的一行式 GRANTS 输出，最可靠的是针对具体表询问。
+//
+// 任务111/A22 的判定次序（fail-closed 贯穿始终）：
+//  1. 超级用户直接拒绝——表清单可能不全，超级用户天然可写任何表；
+//  2. 表名必须带 schema（schema-qualified）——否则非 public schema 下的表传给
+//     has_table_privilege 会因歧义报错，原先 `continue` 跳过等于把那张表从
+//     探测名单里漏掉（现在还纳入 relkind='p' 分区表）；
+//  3. 任何探测查询失败一律 fail-closed（拒绝判定为只读），绝不放行；
+//  4. 探测不到任何用户表时（原先直接放行），必须有库级只读保证兜底：
+//     备机恢复态（pg_is_in_recovery）或 default_transaction_read_only=on，
+//     否则拒绝——空库 + 可写主库是「先接入后建表写入」的敞口。
+//     有用户表时以表级探测为准，主库可写不再一票否决（SELECT-only 账号
+//     接客户主库是合法形态）。
 func checkPostgresPrivileges(ctx context.Context, db *sql.DB, res *ReadOnlyCheckResult) bool {
-	// 找出当前用户可见的普通表；若无表则跳过（空库无法判断）。
+	failClosed := func(reason, evidence string) bool {
+		res.ReadOnly = false
+		res.Reason = reason
+		res.Evidence = append(res.Evidence, evidence)
+		return false
+	}
+
+	// 账号级检查先行：超级用户等于全库可写，无须再探测。
+	var isSuper bool
+	if err := db.QueryRowContext(ctx,
+		`SELECT rolsuper FROM pg_roles WHERE rolname = current_user`).
+		Scan(&isSuper); err != nil {
+		return failClosed("postgres: role privilege probe failed (fail-closed)",
+			"postgres: pg_roles query error: "+err.Error())
+	}
+	if isSuper {
+		res.Evidence = append(res.Evidence, "postgres: current user is superuser")
+		return failClosed("postgres: superuser account cannot be verified read-only",
+			"postgres: superuser detected")
+	}
+
+	// 库级只读保证（备用：仅当表级探测没有对象时作为兜底依据）。
+	var inRecovery bool
+	if err := db.QueryRowContext(ctx, `SELECT pg_is_in_recovery()`).Scan(&inRecovery); err != nil {
+		return failClosed("postgres: recovery-state probe failed (fail-closed)",
+			"postgres: pg_is_in_recovery error: "+err.Error())
+	}
+	sessionReadOnly := inRecovery
+	if !inRecovery {
+		var txnReadOnly bool
+		if err := db.QueryRowContext(ctx,
+			`SELECT setting = 'on' FROM pg_settings WHERE name = 'default_transaction_read_only'`).
+			Scan(&txnReadOnly); err == nil && txnReadOnly {
+			sessionReadOnly = true
+			res.Evidence = append(res.Evidence,
+				"postgres: default_transaction_read_only=on (cluster-level read-only)")
+		}
+	}
+
+	// 找出当前用户可见的普通/分区表，带 schema 限定（任务111：非 public
+	// schema 的表此前会因表名歧义在探测时报错并被跳过）。
 	const q = `
-		SELECT c.relname
+		SELECT quote_ident(n.nspname) || '.' || quote_ident(c.relname)
 		FROM pg_class c
 		JOIN pg_namespace n ON n.oid = c.relnamespace
-		WHERE c.relkind = 'r'
+		WHERE c.relkind IN ('r','p')
 		  AND n.nspname NOT IN ('pg_catalog','information_schema')
+		  AND n.nspname NOT LIKE 'pg_toast%'
 		LIMIT 50`
 	rows, err := db.QueryContext(ctx, q)
 	if err != nil {
-		res.Evidence = append(res.Evidence, "postgres: table listing unavailable, skipped")
-		return true
+		// fail-closed（任务111）：查不到表清单就不能宣称只读。
+		return failClosed("postgres: table listing failed (fail-closed)",
+			"postgres: table listing error: "+err.Error())
 	}
 	var tables []string
 	for rows.Next() {
@@ -166,10 +220,21 @@ func checkPostgresPrivileges(ctx context.Context, db *sql.DB, res *ReadOnlyCheck
 		}
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return failClosed("postgres: table listing failed (fail-closed)",
+			"postgres: table rows error: "+err.Error())
+	}
 
 	if len(tables) == 0 {
-		res.Evidence = append(res.Evidence, "postgres: no user tables to probe, skipped")
-		return true
+		// 任务111：原先"空库跳过"直接放行——空库 + 可写主库是「先接入后建表
+		// 写入」的敞口。没有探测对象时必须有库级只读保证兜底。
+		if sessionReadOnly {
+			res.Evidence = append(res.Evidence,
+				"postgres: no user tables, but cluster-level read-only guarantee present")
+			return true
+		}
+		return failClosed("postgres: no user tables and no read-only guarantee (fail-closed)",
+			"postgres: empty schema on a writable primary cannot be verified read-only")
 	}
 
 	for _, table := range tables {
@@ -180,7 +245,18 @@ func checkPostgresPrivileges(ctx context.Context, db *sql.DB, res *ReadOnlyCheck
 			        has_table_privilege($1,'DELETE')`, table).
 			Scan(&canInsert, &canUpdate, &canDelete)
 		if err != nil {
-			continue
+			// PG 语义：对 schema 无 USAGE 时 has_table_privilege 报
+			// "permission denied for schema X"——该表对这个账号根本不可达，
+			// 不可达的表不可能被写。记录证据后跳过（错误消息由服务端产生，
+			// 只有账号真无 USAGE 才会出现，无法被客户端伪造）。
+			// 其余错误（连接断开等）一律 fail-closed（任务111）。
+			if strings.Contains(err.Error(), "permission denied for schema") {
+				res.Evidence = append(res.Evidence,
+					fmt.Sprintf("postgres: %s unreachable for this account (no schema USAGE), skipped", table))
+				continue
+			}
+			return failClosed(fmt.Sprintf("postgres: privilege probe on %s failed (fail-closed)", table),
+				fmt.Sprintf("postgres: has_table_privilege(%s) error: %v", table, err))
 		}
 		if canInsert || canUpdate || canDelete {
 			var which string
@@ -193,7 +269,7 @@ func checkPostgresPrivileges(ctx context.Context, db *sql.DB, res *ReadOnlyCheck
 				which = "DELETE"
 			}
 			res.ReadOnly = false
-			res.Reason = fmt.Sprintf("postgres: table %q grants %s", table, which)
+			res.Reason = fmt.Sprintf("postgres: table %s grants %s", table, which)
 			res.Evidence = append(res.Evidence,
 				fmt.Sprintf("postgres: %s on %s", which, table))
 			return false

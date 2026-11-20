@@ -123,10 +123,15 @@
           <t-input v-model="form.name" :placeholder="t('externalDataSources.namePlaceholder')" />
         </t-form-item>
         <t-form-item :label="t('externalDataSources.driver')" required-mark>
+          <!-- 任务111/A22：sqlserver 驱动未在 Go 构建中引入（后端必返
+               "sqlserver driver is not enabled in this build"），提供该选项只会
+               让管理员配出一个必败数据源。置灰并标注「按需启用」，等后端引入
+               驱动后再放开（需同步移除 openSQLServer 的显式报错）。 -->
           <t-select v-model="form.driver">
             <t-option value="mysql" :label="t('externalDataSources.driverMysql')" />
             <t-option value="postgres" :label="t('externalDataSources.driverPostgres')" />
-            <t-option value="sqlserver" :label="t('externalDataSources.driverSqlServer')" />
+            <t-option value="sqlserver" :label="t('externalDataSources.driverSqlServer')" disabled
+              :help="t('externalDataSources.driverSqlServerDisabled')" />
           </t-select>
         </t-form-item>
         <div class="ext-ds-form-row">

@@ -89,6 +89,20 @@ func TestConnectorBlocksLinkLocalMetadataAddress(t *testing.T) {
 		"应被主动拦截，而不是坐等超时")
 }
 
+// 任务111/A22：PostgreSQL 建连此前走 lib/pq 默认 net.Dial，完全绕过 SSRF
+// 检查——修后必须与 MySQL 同口径：云元数据地址被主动拦截（非超时）。
+func TestConnectorBlocksLinkLocalMetadataAddressForPostgres(t *testing.T) {
+	ds := &types.ExternalDataSource{
+		Driver: types.ExternalDBPostgres, Host: "169.254.169.254", Port: 5432,
+		Database: "d", Username: "u",
+	}
+	_, err := NewExternalDBConnector().Open(context.Background(), ds, "pw")
+	require.Error(t, err, "PG 元数据地址必须连接失败")
+	lower := strings.ToLower(err.Error())
+	assert.NotContains(t, lower, "deadline exceeded",
+		"应被主动拦截，而不是坐等超时")
+}
+
 // 连接错误绝不能把密码带出来（lib/pq 与会话错误可能回显 DSN）。
 func TestSanitizeConnErrRemovesPassword(t *testing.T) {
 	const pw = "sup3r-s3cret!"

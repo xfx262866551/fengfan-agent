@@ -9684,6 +9684,7 @@ export default {
     driverMysql: 'MySQL',
     driverPostgres: 'PostgreSQL',
     driverSqlServer: 'SQL Server',
+    driverSqlServerDisabled: 'SQL Server ドライバーはこのビルドでは無効です（必要に応じて有効化）',
     host: 'ホスト',
     port: 'ポート',
     database: 'データベース名',

@@ -15,10 +15,10 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/utils"
 	"github.com/go-sql-driver/mysql"
-	// 注册 postgres 驱动。这里显式 blank-import 而不是依赖 container 的
-	// 副作用：本文件是外部库连接的唯一入口，离开它 sql.Open("postgres")
-	// 会报 unknown driver（现场踩过）。
-	_ "github.com/lib/pq"
+	// postgres 驱动。这里显式 import 而不是 blank-import：任务111/A22 起建连
+	// 要经 pq.NewConnector + 自定义 Dialer 注入 SSRF 安全拨号器（sql.Open("postgres")
+	// 的默认拨号会完全绕过 SSRF 检查），blank-import 拿不到 Connector 类型。
+	"github.com/lib/pq"
 )
 
 // 外部数据源连接管理（阶段3 任务32/A22）。
@@ -143,6 +143,27 @@ func openMySQL(ds *types.ExternalDataSource, password string) (*sql.DB, error) {
 	return sql.Open("mysql", cfg.FormatDSN())
 }
 
+// ssrfPQDialer 把 lib/pq 的建连拨号收进 SSRF 安全拨号器（任务111/A22）。
+// lib/pq 默认用 net.Dial，完全绕过 SSRF 检查——管理员把数据源配成云元数据
+// 地址或内网地址时会被直接放行。经 Connector.Dialer 注入后，每次建连都过
+// utils.SSRFSafeDialContext 的内网 CIDR / 云元数据 / 受限端口检查；pq 内部
+// 优先识别 DialerContext 接口，Dial/DialTimeout 仅为满足接口签名保留。
+type ssrfPQDialer struct{}
+
+func (ssrfPQDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	return utils.SSRFSafeDialContext(ctx, network, address)
+}
+
+func (ssrfPQDialer) Dial(network, address string) (net.Conn, error) {
+	return utils.SSRFSafeDialContext(context.Background(), network, address)
+}
+
+func (ssrfPQDialer) DialTimeout(network, address string, timeout time.Duration) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	return utils.SSRFSafeDialContext(ctx, network, address)
+}
+
 func openPostgres(ds *types.ExternalDataSource, password string) (*sql.DB, error) {
 	// lib/pq 的 DSN 用 URL 形式，必须正确转义密码里的特殊字符。
 	u := &url.URL{
@@ -163,7 +184,14 @@ func openPostgres(ds *types.ExternalDataSource, password string) (*sql.DB, error
 		q.Set("sslmode", "require")
 	}
 	u.RawQuery = q.Encode()
-	return sql.Open("postgres", u.String())
+	// 任务111/A22：不用 sql.Open（默认 net.Dial 绕过 SSRF），改经 Connector
+	// 注入 SSRF 安全拨号器——每一条新建连接（含连接池补连）都会被检查。
+	connector, err := pq.NewConnector(u.String())
+	if err != nil {
+		return nil, fmt.Errorf("%w: invalid postgres DSN: %v", ErrExternalDBConnect, err)
+	}
+	connector.Dialer(ssrfPQDialer{})
+	return sql.OpenDB(connector), nil
 }
 
 func openSQLServer(ds *types.ExternalDataSource, password string) (*sql.DB, error) {
