@@ -1834,7 +1834,6 @@ export default {
       todoWriteDesc: '建立結構化的研究計劃',
       askUser: '向使用者提問',
       askUserDesc: '在缺少關鍵資訊時向使用者提問，並等待回答後繼續',
-      generateMarketingImage: '產生行銷圖片',
       searchKnowledge: '檢索知識庫',
       searchKnowledgeDesc: '語義、關鍵字或混合檢索知識庫切塊',
       readDocument: '閱讀文件',
@@ -2780,7 +2779,8 @@ export default {
     queryKnowledgeGraph: '查詢知識圖譜',
     think: '深度思考',
     todoWrite: '制定計劃',
-    askUser: '向使用者提問'
+    askUser: '向使用者提問',
+    generateMarketingImage: '產生行銷圖片'
   },
   assistant: {
     title: '風帆助手',

@@ -1834,7 +1834,6 @@ export default {
       todoWriteDesc: '创建结构化的研究计划',
       askUser: '向用户提问',
       askUserDesc: '在缺少关键信息时向用户提问，并等待回答后继续',
-      generateMarketingImage: '生成营销图片',
       searchKnowledge: '检索知识库',
       searchKnowledgeDesc: '语义、关键词或混合检索知识库分块',
       readDocument: '阅读文档',
@@ -2780,7 +2779,8 @@ export default {
     queryKnowledgeGraph: '查询知识图谱',
     think: '深度思考',
     todoWrite: '制定计划',
-    askUser: '向用户提问'
+    askUser: '向用户提问',
+    generateMarketingImage: '生成营销图片'
   },
   assistant: {
     title: '风帆助手',

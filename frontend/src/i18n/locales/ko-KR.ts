@@ -1831,7 +1831,6 @@ export default {
       todoWrite: '계획 수립',
       todoWriteDesc: '구조화된 연구 계획 생성',
       askUser: '사용자에게 질문',
-      generateMarketingImage: '마케팅 이미지 생성',
       askUserDesc: '필요한 정보가 부족할 때 사용자에게 질문하고 답변을 기다린 후 계속합니다',
       searchKnowledge: '지식베이스 검색',
       searchKnowledgeDesc: '의미, 키워드 또는 하이브리드 방식으로 지식베이스 청크 검색',
@@ -2778,7 +2777,8 @@ export default {
     queryKnowledgeGraph: '지식 그래프 쿼리',
     think: '깊이 생각하기',
     todoWrite: '계획 수립',
-    askUser: '사용자에게 질문'
+    askUser: '사용자에게 질문',
+    generateMarketingImage: '마케팅 이미지 생성'
   },
   assistant: {
     title: '펑판 어시스턴트',

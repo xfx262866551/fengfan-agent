@@ -210,6 +210,12 @@ var toolHandlePolicies = map[string]toolHandlePolicy{
 	"thinking":   {},
 	"todo_write": {},
 	"ask_user":   {},
+	// generate_marketing_image（任务77/A68①，任务109 登记）：出图载荷
+	// （image_data_uri）不走 model handle——活流走 continue-stream 的顶层字段
+	// 直达前端画布，落库时由 clientStripFieldsByTool 剥离（persist.go）。
+	// 参数是纯文本 prompt/size/ratio，输出摘要不带任何工作区标识符，
+	// 与 thinking/todo_write 同类的直通策略即可。
+	"generate_marketing_image": {},
 	// The page tools quote the user's screen and echo the text they typed
 	// into it: compact any durable ID shown there, mine nothing structured.
 	"read_page":  {},
