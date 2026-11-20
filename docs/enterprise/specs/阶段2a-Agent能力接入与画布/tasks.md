@@ -29,6 +29,12 @@
 | 80 | **画布版本历史**：每次改写新增版本，可回看切换；保留最近 N 个（默认 10） | 连改 3 次后第 1 版仍能找回；超出上限删最旧 blob 但保留元数据 | A69③④⑥ |
 | 81 | **出图模型能力声明与校验**：配置项 `MARKETING_IMAGE_CAPABILITIES`（逗号分隔的能力列表）；模型不支持 `image2image`/`edit` 时，画布的「继续改」禁用并说明原因 | 配一个只有文生图的模型 → 「继续改」按钮禁用且有提示；换成支持图生图的 → 可用 | A70 |
 | 82 | **OA 的 MCP 通道**：保留现有 `query_external_db` tool（双轨），新增 MCP 接入方式，企业可自写 server；提供一份 MCP server 示例 | 内置 tool 仍可用；按示例写的 MCP server 能被 agent 发现并调用 | A67③ |
+| 101 | ✅ **修复：实时 SSE 把出图结果删空**。`clientStripFieldsByTool` 补 `ToolGenerateMarketingImage: {}`（空条目避免 nil 回落到落库表；活流保留 blob，落库仍剥） | 回归测试 `TestMarketingImageClientKeepsBlobButPersistStripsIt`：client 含 `image_data_uri`、persist 不含 | A68④ |
+| 102 | ✅ **修复：前端读错 SSE 载荷层级**。`pushMarketingImageToCanvas` 改为顶层读 `image_data_uri`，保留 `data` 子对象兼容（重放/历史路径）；`MarketingImageResult.vue` 本就取顶层，无需改 | 浏览器实测：出图后画布出新版本、对话卡片渲染图片（v6b 联跑） | A68④ |
+| 103 | ✅ **修复：图生图「上一张」跨轮丢失**。`LastImageCache` 导出，`agentService.marketingImageLast` 持有共享实例，`NewMarketingImageTool(...).WithLastCache(...)` 注入 | `TestMarketingImageToolSharedLastCacheAcrossInstances`（两实例模拟两回合）；实弹两回合 `reference_image="last"` 均命中（审计 refs=1） | A68⑤ |
+| 104 | **修复：host/Lite 后端内置 Skill 不可达**。`hostSkillsForRun` 末尾合并 `builtinOfficeSkillRows`；确认 host 后端 `offerSkills` 判定 | `read_file(skill://marketing-image/SKILL.md)` 返回内容 | A67④ |
+| 105 | **补验：品牌库自查**（依赖 104）。绑含品牌规范的部门库复跑「做张新品海报」 | 工具序列含 `search_knowledge`，且 `ask_user` 不问品牌色/字体 | A68③ |
+| 106 | ✅ **补验：画布版本与切回**（依赖 101/102）。连续出两张图 | v6b CDP 联跑：画布 5 个版本 chip（文生图 + 图生图自检链），切回 v1 内容真切换（createdAt 变化），对话多张图可见 | A68④ |
 
 ## 3 风险与开关
 
@@ -55,3 +61,5 @@
 |:----|:--|:----|
 | 2026-11-17 | 人+agent | 从用户「营销/OA/ERP 搞错方向了」的质疑建立本 spec。查证：营销出图是 HTTP 端点（agent 调不到），OA 查询已是 tool（方向正确），三条通道（tool/skill/MCP）基础设施均已存在但营销走错。PRD 记 7.2-53/7.2-54 |
 | 2026-11-20 | 人+agent | **阶段 2a 第一批交付（75/79/80/82）**：75 AGENTS.md 三分法（fa62126）；79 CanvasPanel 画布面板（CDP 8/8）；80 画布版本历史（CDP 4/4）；82 `examples/mcp-oa-server/` 可运行 OA MCP 示例——WeKnora `/mcp-services/:id/test` 发现 5 工具、MCP client 实测调用 `query_leave_balance` 返回剩余 10 天，`query_external_db` 零改动。76/77/78/81 未做（等出图模型） |
+| 2026-11-20 | 人（复核） | **2a 第二批复核（76/77/78/81）：77 与 81 通过，76/78 不通过**。复核方式：自建 HEAD(`0d7c97d`) + 三实例对照（18080 全能力 / 18082 未配置 / 18083 仅 text2image）+ bsk 实测，未采信开发会话汇报。**通过**：77①-⑤ 全过（真实出图 2K/3:4 18.5s；`/marketing/images` 负对照 1024×1024 12.5s；未配置 503；审计不含 key；catalog 可见）；81 三验收全过（缺 `image2image` → 按钮 `[disabled]` + 提示）。**不通过 4 项**，登记为新任务：101 实时 SSE 删掉 `image_data_uri`、102 前端读错载荷层级（两者叠加使出图进不了对话/画布）、103 `lastImageCache` 每轮重建致图生图跨轮必失败、104 host 后端不合并内置 Skill 致 Skill 不可达；105/106 为随之无法验证的两条验收。**开发会话汇报与实测的差距**：汇报里「78 完成」实际是「代码写了但图片从没显示过」，其单测 `TestMarketingImageToolLastReference` 因在同一 tool 实例内连调而恒绿，掩盖了跨轮缺陷 |
+| 2026-11-20 | 人+agent | **修复 101/102/103，补验 106（104/105 仍开放）**：101 `persist.go` 空剥除条目 + 回归测试；102 前端顶层读取 + 嵌套兼容；103 `LastImageCache` 提升到 `agentService` 跨回合共享 + 两实例单测。**v6b 页面自发起联跑（全程不重载）4/4**：文生图→画布 v1 + 对话卡片 2624px；「改成暖橙色」→ 图生图自检链把画布推到 5 chips（审计 refs 0→1→…全命中，跨回合 `last` 生效）；chip 切回 v1 内容真切换；「继续改」预填正常。curl 复核 continue-stream 线格式 `data.image_data_uri` 顶层在（3.4MB 流）。**104 未修**：v6b 两轮 `read_file skill://` 仍报 `skills are not enabled for this reader`，agent 靠 system_prompt 完成出图；105 随之仍未验到 |
