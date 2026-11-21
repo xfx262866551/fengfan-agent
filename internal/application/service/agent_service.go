@@ -142,6 +142,9 @@ type agentService struct {
 
 	// secretHandles backs browser_fill_secret; nil without Redis.
 	secretHandles tools.SecretHandles
+	// mcpRevalidator re-lists saved MCP tool directories that may be out of
+	// date. It is shared by every agent engine so its cooldown spans turns.
+	mcpRevalidator *tools.MCPDirectoryRevalidator
 	// audit 记录工具调用审计（任务20/A10）。nil = 不记录。
 	// 通过 WireAgentAudit 注入，避免再扩 NewAgentService 的参数列表。
 	audit interfaces.AuditLogService
@@ -368,6 +371,7 @@ func NewAgentService(
 		userRepo:             userRepo,
 		graphRepo:            graphRepo,
 		cfg:                  cfg,
+		mcpRevalidator:       newMCPDirectoryRevalidator(cfg),
 		modelService:         modelService,
 		knowledgeBaseService: knowledgeBaseService,
 		knowledgeService:     knowledgeService,
@@ -638,7 +642,11 @@ func (s *agentService) registerMCPTools(
 	selectedIDs := append([]string(nil), config.MCPServices...)
 	config.MCPServices = nil
 	if mcpMode == "" {
-		mcpMode = "all"
+		// An unset mode means "none": an agent that never configured MCP
+		// services must not reach every enabled service in the tenant.
+		// This matches the frontend's normalizeSelectionMode and the share
+		// scope guard, both of which treat an empty mode as "none".
+		mcpMode = "none"
 	}
 	if mcpMode == "none" {
 		logger.Infof(ctx, "MCP services disabled by agent config (mode: none)")
@@ -683,7 +691,11 @@ func (s *agentService) registerMCPTools(
 		registered, err := tools.RegisterMCPTools(
 			ctx, toolRegistry, enabledServices, s.mcpManager, s.toolApprovalGate,
 			config.MCPAuthWaitTimeout, s.mcpServiceService.GetMCPServiceByID,
-			&tools.MCPMetadataIO{Get: metadataService.GetMCPMetadata, Put: metadataService.PersistMCPMetadata},
+			&tools.MCPMetadataIO{
+				Get:         metadataService.GetMCPMetadata,
+				Put:         metadataService.PersistMCPMetadata,
+				Revalidator: s.mcpRevalidator,
+			},
 		)
 		if err != nil {
 			logger.Warnf(ctx, "Failed to register MCP directory: %v", err)
@@ -691,6 +703,14 @@ func (s *agentService) registerMCPTools(
 			logger.Infof(ctx, "Registered %d MCP service(s) for on-demand discovery", registered)
 		}
 	}
+}
+
+func newMCPDirectoryRevalidator(cfg *config.Config) *tools.MCPDirectoryRevalidator {
+	var agent *config.AgentConfig
+	if cfg != nil {
+		agent = cfg.Agent
+	}
+	return tools.NewMCPDirectoryRevalidator(agent.MCPDirectoryMaxAge())
 }
 
 // resolveKBAndDocInfos loads knowledge base metadata and selected document info for prompt.
