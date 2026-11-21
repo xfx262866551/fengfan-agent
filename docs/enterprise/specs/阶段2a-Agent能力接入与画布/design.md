@@ -143,6 +143,15 @@ MARKETING_IMAGE_CAPABILITIES=text2image,image2image,edit
 
 配置里声明支持哪些能力，画布按声明决定是否启用"继续改"。
 
+### D5 会话产物持久化与画布按会话隔离回放（A68④、A69⑦，2026-11-22 审计新增）
+
+**背景与根因**：2026-11-22 上线前审计发现，会话二次打开后图片/公文草稿/问数透视表丢失，且「产物」独立页（`/platform/artifacts`）和会话产物抽屉为空——因为 `ListArtifactLibrary` 仅查 `message_artifacts` 表，此前只有沙箱 `ArtifactCollector` 写入该表，而内置工具 `generate_marketing_image` 与 `submit_document_workflow` 在 `persist.go` 落库前剥离了 `image_data_uri`/`content` 却未写入 `message_artifacts`，前端 `chatCanvas` 也仅存内存且切换会话不重置、不回放。
+
+**决策**：不新建冗余业务表，统一复用现有 `FileService` + `ResourceCatalog` + `message_artifacts` 链路：
+1. **图片持久落盘与跨重启改图**：`generate_marketing_image` 生成成功后将图片字节存入当前租户 `FileService`、绑定受鉴权保护的 `resource://<handle>` 并写入 `message_artifacts`（`tool_result.data` 保留轻量引用而非大 Base64）；进程重启导致 `LastImageCache` 未命中时，自动回退读取本会话最近一条图片 artifact 供图生图使用；同时在 `NewAgentService` 构造函数中一次性初始化 `marketingImageLast`，消除请求路径懒加载的并发 Data Race。
+2. **文档产物入表与专属回放卡片**：`submit_document_workflow` 建单时同步生成 `.md` 只读快照写入 `message_artifacts`（自动进入会话产物抽屉与 `/platform/artifacts`），并在 `ToolResultRenderer.vue` 新增文档工作流专属回放卡片，支持按 `workflow_id` 拉取最新正文与审批状态并在右侧画布重新打开。
+3. **画布按会话隔离与历史回放**：在 `frontend/src/views/chat/index.vue` 切换会话时立即重置 `useChatCanvasStore`，历史消息加载完成后遍历历史工具结果/产物记录自动回填本会话产生过的图片、文档与 `query_external_db` 透视表到画布版本栈。
+
 ## 3 分期与回滚
 
 | 批 | 内容 | 可独立验证 |
