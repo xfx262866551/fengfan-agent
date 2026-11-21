@@ -93,6 +93,9 @@ const PLATFORM_OVERRIDES: LocaleOverrides = {
     settings: {
       workspaceSettings: '组织与空间设置',
     },
+    auth: {
+      subtitle: '企业制度问答、部门知识库与智能办公协作平台',
+    },
   },
   'zh-TW': {
     platform: {
@@ -126,6 +129,9 @@ const PLATFORM_OVERRIDES: LocaleOverrides = {
     },
     settings: {
       workspaceSettings: '組織與空間設定',
+    },
+    auth: {
+      subtitle: '企業制度問答、部門知識庫與智能辦公協作平台',
     },
   },
   'en-US': {
@@ -161,6 +167,9 @@ const PLATFORM_OVERRIDES: LocaleOverrides = {
     settings: {
       workspaceSettings: 'Organization Settings',
     },
+    auth: {
+      subtitle: 'Enterprise policy Q&A, department knowledge bases & smart office collaboration',
+    },
   },
   'ja-JP': {
     platform: {
@@ -194,6 +203,9 @@ const PLATFORM_OVERRIDES: LocaleOverrides = {
     },
     settings: {
       workspaceSettings: '組織・スペース設定',
+    },
+    auth: {
+      subtitle: '社内規程Q&A、部門別ナレッジベース＆スマート業務協働プラットフォーム',
     },
   },
   'ko-KR': {
@@ -229,6 +241,9 @@ const PLATFORM_OVERRIDES: LocaleOverrides = {
     settings: {
       workspaceSettings: '조직 및 공간 설정',
     },
+    auth: {
+      subtitle: '사내 규정 Q&A, 부서별 지식 베이스 및 스마트 오피스 협업 플랫폼',
+    },
   },
   'ru-RU': {
     platform: {
@@ -262,6 +277,9 @@ const PLATFORM_OVERRIDES: LocaleOverrides = {
     },
     settings: {
       workspaceSettings: 'Настройки организации',
+    },
+    auth: {
+      subtitle: 'Вопросы по регламентам, базы знаний отделов и умная корпоративная платформа',
     },
   },
 }
