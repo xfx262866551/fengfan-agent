@@ -133,9 +133,35 @@ func (s *knowledgeService) createKnowledgeFromFile(ctx context.Context,
 		return existingKnowledge, types.NewDuplicateFileError(existingKnowledge)
 	}
 
+	// 任务129/A36：补齐 PRD 7.2-36 的三层额度。
+	//   第一层 单知识库容量上限（kb.storage_quota，此前只存不判）
+	//   第二层 部门级额度（department 层级库 + 部门租户 storage_quota）
+	//   第三层 个人额度（下方 checkPersonalStorageQuota，既有逻辑不动）
+	incomingBytes, replacementBytes := int64(0), int64(0)
+	if file != nil {
+		incomingBytes = file.Size
+	}
+	if replacement != nil && replacement.previous != nil {
+		replacementBytes = replacement.previous.FileSize
+	}
+	if err := s.checkKnowledgeBaseStorageQuota(ctx, kb, incomingBytes, replacementBytes); err != nil {
+		return nil, err
+	}
+	if err := s.checkDepartmentStorageQuota(ctx, kb, incomingBytes, replacementBytes); err != nil {
+		return nil, err
+	}
+
 	// Check storage quota
+	//
+	// A36：department 库的总额度已由上一层用实时 SUM(file_size) 判过，这里
+	// 不再重复——两者读同一个 tenants.storage_quota，但本处用的是
+	// storage_used 缓存列，口径滞后；若两层都跑，缓存先命中就会把提示退化成
+	// 笼统的「Storage quota exceeded」，用户看不出是部门额度满了。
+	// 非部门库沿用既有行为。
 	tenantInfo := ctx.Value(types.TenantInfoContextKey).(*types.Tenant)
-	if tenantInfo.StorageQuota > 0 && knowledgeCreationStorageUsed(tenantInfo, replacement) >= tenantInfo.StorageQuota {
+	isDepartmentKB := kb != nil && kb.Hierarchy == types.KBHierarchyDepartment
+	if !isDepartmentKB && tenantInfo.StorageQuota > 0 &&
+		knowledgeCreationStorageUsed(tenantInfo, replacement) >= tenantInfo.StorageQuota {
 		logger.Error(ctx, "Storage quota exceeded")
 		return nil, types.NewStorageQuotaExceededError()
 	}
@@ -404,9 +430,19 @@ func (s *knowledgeService) createKnowledgeFromURL(ctx context.Context,
 		return existingKnowledge, types.NewDuplicateURLError(existingKnowledge)
 	}
 
-	// Check storage quota
+	// 任务129/A36：单库/部门两层额度（URL 导入拿不到精确字节，按 0 计——
+	// 只拦「已经超额」的库，不因估算误差误拒）。
+	if err := s.checkKnowledgeBaseStorageQuota(ctx, kb, 0, 0); err != nil {
+		return nil, err
+	}
+	if err := s.checkDepartmentStorageQuota(ctx, kb, 0, 0); err != nil {
+		return nil, err
+	}
+	// Check storage quota（部门库已在上一层按实时聚合判过，同 createKnowledgeFromFile）
 	tenantInfo := ctx.Value(types.TenantInfoContextKey).(*types.Tenant)
-	if tenantInfo.StorageQuota > 0 && knowledgeCreationStorageUsed(tenantInfo, replacement) >= tenantInfo.StorageQuota {
+	isDepartmentKB := kb != nil && kb.Hierarchy == types.KBHierarchyDepartment
+	if !isDepartmentKB && tenantInfo.StorageQuota > 0 &&
+		knowledgeCreationStorageUsed(tenantInfo, replacement) >= tenantInfo.StorageQuota {
 		logger.Error(ctx, "Storage quota exceeded")
 		return nil, types.NewStorageQuotaExceededError()
 	}
@@ -647,9 +683,18 @@ func (s *knowledgeService) createKnowledgeFromFileURLWithReplacement(
 		return existingKnowledge, types.NewDuplicateURLError(existingKnowledge)
 	}
 
-	// Check storage quota
+	// 任务129/A36：file_url 导入同 URL 路径，单库/部门两层先判。
+	if err := s.checkKnowledgeBaseStorageQuota(ctx, kb, 0, 0); err != nil {
+		return nil, err
+	}
+	if err := s.checkDepartmentStorageQuota(ctx, kb, 0, 0); err != nil {
+		return nil, err
+	}
+	// Check storage quota（部门库已在上一层按实时聚合判过）
 	tenantInfo := ctx.Value(types.TenantInfoContextKey).(*types.Tenant)
-	if tenantInfo.StorageQuota > 0 && knowledgeCreationStorageUsed(tenantInfo, replacement) >= tenantInfo.StorageQuota {
+	isDepartmentKB := kb != nil && kb.Hierarchy == types.KBHierarchyDepartment
+	if !isDepartmentKB && tenantInfo.StorageQuota > 0 &&
+		knowledgeCreationStorageUsed(tenantInfo, replacement) >= tenantInfo.StorageQuota {
 		logger.Error(ctx, "Storage quota exceeded")
 		return nil, types.NewStorageQuotaExceededError()
 	}
@@ -936,6 +981,17 @@ func (s *knowledgeService) createKnowledgeFromPassageInternal(ctx context.Contex
 	kb, err := s.kbService.GetKnowledgeBaseByIDTrusted(ctx, kbID, "knowledge_create.go: internal service worker path")
 	if err != nil {
 		logger.Errorf(ctx, "Failed to get knowledge base: %v", err)
+		return nil, err
+	}
+	// 任务129/A36：手工/段落写入同样受三层额度约束（字节按段落长度估）。
+	manualBytes := int64(0)
+	for _, passage := range safePassages {
+		manualBytes += int64(len(passage))
+	}
+	if err := s.checkKnowledgeBaseStorageQuota(ctx, kb, manualBytes, 0); err != nil {
+		return nil, err
+	}
+	if err := s.checkDepartmentStorageQuota(ctx, kb, manualBytes, 0); err != nil {
 		return nil, err
 	}
 	// A36：手工/段落写入同样计入个人额度。

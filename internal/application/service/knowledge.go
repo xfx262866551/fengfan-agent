@@ -86,6 +86,10 @@ type knowledgeService struct {
 	audit       interfaces.AuditLogService
 	// userQuotaSvc 个人库按人额度（任务36/A36）；nil = 不做个人记账。
 	userQuotaSvc UserStorageQuotaService
+
+	// In-memory transfer progress fallbacks for Lite / Desktop mode (no Redis)
+	memKBCloneProgress       sync.Map // taskID -> memProgressEntry[types.KBCloneProgress]
+	memKnowledgeMoveProgress sync.Map // taskID -> memProgressEntry[types.KnowledgeMoveProgress]
 }
 
 const (

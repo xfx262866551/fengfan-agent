@@ -402,6 +402,42 @@ func (r *knowledgeRepository) GetKnowledgeBatch(
 	return knowledge, nil
 }
 
+// SumFileSizeByKnowledgeBase 返回一个知识库的文档字节总量（软删不计）。
+// 任务129/A36：单知识库容量上限的上传前判定用。
+func (r *knowledgeRepository) SumFileSizeByKnowledgeBase(
+	ctx context.Context, kbID string,
+) (int64, error) {
+	var total int64
+	if err := r.db.WithContext(ctx).
+		Model(&types.Knowledge{}).
+		Select("COALESCE(SUM(file_size), 0)").
+		Where("knowledge_base_id = ? AND deleted_at IS NULL", kbID).
+		Scan(&total).Error; err != nil {
+		return 0, err
+	}
+	return total, nil
+}
+
+// SumFileSizeByDepartmentKBs 返回某租户名下「部门库」的文档字节总量。
+// 任务129/A36：部门级存储额度的上传前判定用（个人库走按人额度，公司库走租户总额）。
+func (r *knowledgeRepository) SumFileSizeByDepartmentKBs(
+	ctx context.Context, tenantID uint64,
+) (int64, error) {
+	var total int64
+	if err := r.db.WithContext(ctx).
+		Model(&types.Knowledge{}).
+		Select("COALESCE(SUM(knowledges.file_size), 0)").
+		Joins("JOIN knowledge_bases ON knowledge_bases.id = knowledges.knowledge_base_id").
+		Where("knowledges.deleted_at IS NULL").
+		Where("knowledge_bases.deleted_at IS NULL").
+		Where("knowledge_bases.tenant_id = ?", tenantID).
+		Where("knowledge_bases.hierarchy = ?", types.KBHierarchyDepartment).
+		Scan(&total).Error; err != nil {
+		return 0, err
+	}
+	return total, nil
+}
+
 // GetKnowledgeBatchByIDOnly gets knowledge in batch without a tenant filter.
 func (r *knowledgeRepository) GetKnowledgeBatchByIDOnly(
 	ctx context.Context, ids []string,

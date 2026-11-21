@@ -253,6 +253,12 @@ type KnowledgeRepository interface {
 	ReplaceKnowledge(ctx context.Context, before, after *types.Knowledge, tagIDs []string) error
 
 	CreateKnowledge(ctx context.Context, knowledge *types.Knowledge) error
+	// SumFileSizeByKnowledgeBase 返回一个知识库的文档字节总量（软删不计）。
+	// 任务129/A36：单知识库容量上限判定。
+	SumFileSizeByKnowledgeBase(ctx context.Context, kbID string) (int64, error)
+	// SumFileSizeByDepartmentKBs 返回某租户名下部门层级知识库的文档字节总量。
+	// 任务129/A36：部门级存储额度判定。
+	SumFileSizeByDepartmentKBs(ctx context.Context, tenantID uint64) (int64, error)
 	GetKnowledgeByID(ctx context.Context, tenantID uint64, id string) (*types.Knowledge, error)
 	// GetKnowledgeByIDOnly returns knowledge by ID without tenant filter (for permission resolution).
 	GetKnowledgeByIDOnly(ctx context.Context, id string) (*types.Knowledge, error)

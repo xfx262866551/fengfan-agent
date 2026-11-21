@@ -30,21 +30,36 @@ func newUserQuotaHarness(t *testing.T) (UserStorageQuotaService, *gorm.DB, *type
 	return svc, db, &types.KnowledgeBase{ID: "kb-personal", TenantID: 7, CreatorID: "u1"}
 }
 
-// A36⑤：库级 storage_quota 本期只存不判——即使设为 0，上传门也只按个人
-// 额度判定，不会因库级字段拦截（拦截逻辑属二期）。
-func TestKBStorageQuotaIsStoredButNotEnforced(t *testing.T) {
+// 任务129/A36：库级 storage_quota 在阶段 2 由 knowledgeService 的
+// checkKnowledgeBaseStorageQuota 正向拦截（阶段 1b 时只存不判，本用例
+// 是当年那条反向断言的升级版）。这里落在真实 sqlite 上，验证「已用字节
+// 从文档表汇总」的口径：超额拒绝、未超额放行、替换先抵扣、软删释放。
+func TestKBStorageQuotaIsEnforcedOnUpload(t *testing.T) {
 	svc, db, personal := newUserQuotaHarness(t)
-	zero := int64(0)
+	ctx := context.Background()
+	knowledgeSvc := &knowledgeService{repo: repository.NewKnowledgeRepository(db)}
+	quota := int64(100)
 	require.NoError(t, db.Model(&types.EnterpriseKBColumns{}).
-		Where("id = ?", "kb-personal").Update("storage_quota", zero).Error)
-	personal.StorageQuota = &zero
+		Where("id = ?", "kb-personal").Update("storage_quota", quota).Error)
+	require.NoError(t, db.Create(&types.Knowledge{
+		ID: "kn-used", TenantID: 7, KnowledgeBaseID: "kb-personal",
+		Title: "used", FileSize: 90,
+	}).Error)
+	personal.StorageQuota = &quota
 
-	require.NoError(t, svc.CheckUpload(context.Background(), personal),
-		"KB-level quota must not gate uploads in stage 1b")
-	var stored types.EnterpriseKBColumns
-	require.NoError(t, db.Where("id = ?", "kb-personal").First(&stored).Error)
-	require.NotNil(t, stored.StorageQuota)
-	assert.Equal(t, zero, *stored.StorageQuota)
+	require.Error(t, knowledgeSvc.checkKnowledgeBaseStorageQuota(ctx, personal, 20, 0),
+		"used 90 + incoming 20 > quota 100 must be rejected")
+	require.NoError(t, knowledgeSvc.checkKnowledgeBaseStorageQuota(ctx, personal, 10, 0),
+		"used 90 + incoming 10 == quota 100 still fits")
+	require.NoError(t, knowledgeSvc.checkKnowledgeBaseStorageQuota(ctx, personal, 20, 20),
+		"replacing a 20-byte document frees its bytes first")
+
+	// 软删掉的文档不再计入已用，库内又有空间。
+	require.NoError(t, db.Where("id = ?", "kn-used").Delete(&types.Knowledge{}).Error)
+	require.NoError(t, knowledgeSvc.checkKnowledgeBaseStorageQuota(ctx, personal, 100, 0))
+
+	// 库级额度不进个人台账：个人门只看 user_storage_quotas。
+	require.NoError(t, svc.CheckUpload(ctx, personal))
 }
 
 // A36②：个人额度耗尽只拦个人库；部门库不受影响。

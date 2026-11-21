@@ -301,6 +301,10 @@ func (h *KnowledgeHandler) enqueueKnowledgeListReparse(
 
 // handleStorageQuotaError maps the service-level quota error to a 400 with
 // the current usage and cap in the message (A36④). Returns true when handled.
+//
+// 任务129/A36：三层额度共用这一个出口——个人库报「个人存储空间不足」，
+// 单库上限报库名，部门额度报部门名。服务层 message 已带可读字节数，
+// scope 未知时直接透出，避免退化成笼统的「存储空间不足」。
 func handleStorageQuotaError(c *gin.Context, err error) bool {
 	var quotaErr *types.StorageQuotaExceededError
 	if !goerrors.As(err, &quotaErr) {
@@ -310,6 +314,10 @@ func handleStorageQuotaError(c *gin.Context, err error) bool {
 		c.Error(errors.NewBadRequestError(fmt.Sprintf(
 			"个人存储空间不足：已用 %d 字节，上限 %d 字节",
 			quotaErr.UsedBytes, quotaErr.QuotaBytes)))
+		return true
+	}
+	if quotaErr.Message != "" {
+		c.Error(errors.NewBadRequestError(quotaErr.Message))
 		return true
 	}
 	c.Error(errors.NewBadRequestError("存储空间不足"))

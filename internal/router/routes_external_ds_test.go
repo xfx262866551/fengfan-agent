@@ -37,7 +37,7 @@ func newExternalDSHarness(t *testing.T) (*enterpriseHarness, string) {
 	// 追加一个独立分组（路径与生产一致），避免与 harness 既有路由冲突
 	g := &rbacGuards{}
 	api := h.r.Group("/api/v1/tenants/:id/external-data-sources")
-	ext := handler.NewExternalDataSourceHandler(svc)
+	ext := handler.NewExternalDataSourceHandler(svc, nil)
 	api.POST("", ext.Create)
 	api.GET("", ext.List)
 	api.GET("/:ds_id", ext.Get)
