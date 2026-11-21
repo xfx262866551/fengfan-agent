@@ -903,9 +903,12 @@ func (h *AgentStreamHandler) handleComplete(ctx context.Context, evt event.Event
 
 		h.assistantMessage.Content += data.FinalAnswer
 
-		// Update agent steps if provided
+		// Update agent steps if provided. Extract tool-produced artifacts before
+		// SanitizeAgentStepsForStorage strips the transient tool_artifact field.
+		var toolArtifacts types.MessageArtifacts
 		if data.AgentSteps != nil {
 			if steps, ok := data.AgentSteps.([]types.AgentStep); ok {
+				toolArtifacts = agenttools.ExtractToolArtifactsFromSteps(steps)
 				steps = attachToolApprovals(steps, h.toolApprovals)
 				h.assistantMessage.AgentSteps = agenttools.SanitizeAgentStepsForStorage(steps)
 			}
@@ -937,10 +940,11 @@ func (h *AgentStreamHandler) handleComplete(ctx context.Context, evt event.Event
 			}
 		}
 
-		// Child files already exist in storage. Attach them through the same
-		// message-owned artifact path as local files, even without a sandbox.
+		// Child files and built-in tool artifacts already exist in storage. Attach
+		// them through the same message-owned artifact path as local files, even
+		// without a sandbox.
 		delegated, _ := data.Artifacts.(types.MessageArtifacts)
-		delegated = delegated.Live()
+		delegated = mergeArtifactLists(delegated.Live(), toolArtifacts.Live())
 		h.assistantMessage.Artifacts = mergeArtifactLists(h.assistantMessage.Artifacts, delegated)
 		h.artifactCollector.BindArtifactsToMessage(context.WithoutCancel(h.ctx), h.assistantMessageID, delegated)
 

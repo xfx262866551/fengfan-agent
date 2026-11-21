@@ -40,7 +40,9 @@ export type DisplayType =
     | 'read_weknora_doc'
     | 'work_wait'
     // 营销出图（任务78/A68④）：generate_marketing_image 的结果卡片。
-    | 'marketing_image';
+    | 'marketing_image'
+    // 文档工作流（任务136/A69⑦）：submit_document_workflow 的回放卡片。
+    | 'document_workflow';
 
 // Search result item
 export interface SearchResultItem {
@@ -475,11 +477,18 @@ export interface ImageViewData {
 // Union type for all wiki edit data
 export type WikiEditData = WikiWritePageData | WikiReplaceTextData | WikiRenamePageData | WikiDeletePageData;
 
-/** 营销出图（任务78/A68④）：generate_marketing_image 的 Data。 */
+/** 营销出图（任务78/136/A68④）：generate_marketing_image 的 Data。 */
 export interface MarketingImageData {
     display_type?: 'marketing_image';
     /** data:<media>;base64,<...> 实时结果才有（历史消息已清理该字段）。 */
     image_data_uri?: string;
+    /** 任务136：持久化存储引用（resource:// 或 local:// 等），二次打开会话据此加载图片。 */
+    image_url?: string;
+    artifact_file_name?: string;
+    artifact_source_path?: string;
+    session_id?: string;
+    message_id?: string;
+    artifact_index?: number;
     size?: string;
     ratio?: string;
     model?: string;
@@ -488,6 +497,21 @@ export interface MarketingImageData {
     /** >0 表示本次是图生图（基于上一张修改）。 */
     reference_count?: number;
     revised_prompt?: string;
+}
+
+/** 文档工作流（任务136/A69⑦）：submit_document_workflow 的 Data。 */
+export interface DocumentWorkflowResultData {
+    display_type?: 'document_workflow';
+    workflow_id?: string;
+    title?: string;
+    doc_type?: string;
+    status?: string;
+    version?: number;
+    content?: string;
+    summary?: string;
+    artifact_url?: string;
+    artifact_file_name?: string;
+    artifact_source_path?: string;
 }
 
 // Union type for all tool result data
@@ -513,7 +537,8 @@ export type ToolResultData =
     | ListSandboxFilesData
     | ReadSkillData
     | ImageViewData
-    | MarketingImageData;
+    | MarketingImageData
+    | DocumentWorkflowResultData;
 
 // Action data (from index.vue)
 export interface ActionData {

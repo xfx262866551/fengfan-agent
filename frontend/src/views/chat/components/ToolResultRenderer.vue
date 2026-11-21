@@ -96,6 +96,12 @@
       :data="toolData as MarketingImageData"
     />
 
+    <!-- 任务136/A69⑦：文档工作流（submit_document_workflow）专属回放卡片。 -->
+    <DocumentWorkflowResult
+      v-else-if="displayType === 'document_workflow'"
+      :data="toolData as DocumentWorkflowResultData"
+    />
+
     <McpToolResult
       v-else-if="displayType === 'mcp_discovery' || displayType === 'mcp_call'"
       :discovery="displayType === 'mcp_discovery'" :data="toolData"
@@ -158,7 +164,8 @@ import type {
   WriteSandboxFileData,
   ReadSkillData,
   ImageViewData,
-  MarketingImageData
+  MarketingImageData,
+  DocumentWorkflowResultData
 } from '@/types/tool-results';
 
 import SearchResults from './tool-results/SearchResults.vue';
@@ -182,6 +189,7 @@ import ReadSkillResult from './tool-results/ReadSkillResult.vue';
 import McpToolResult from './tool-results/McpToolResult.vue';
 import ImageViewResult from './tool-results/ImageViewResult.vue';
 import MarketingImageResult from './tool-results/MarketingImageResult.vue';
+import DocumentWorkflowResult from './tool-results/DocumentWorkflowResult.vue';
 import OperationsResult from './tool-results/OperationsResult.vue';
 import WeKnoraDocResult from './tool-results/WeKnoraDocResult.vue';
 

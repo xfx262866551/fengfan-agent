@@ -9,6 +9,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/Tencent/WeKnora/internal/agent"
 	"github.com/Tencent/WeKnora/internal/agent/approval"
@@ -155,12 +156,33 @@ type agentService struct {
 	externalDB tools.ExternalDBQueryRunner
 	// marketingImage 营销出图服务（阶段2a 任务77）。nil = 不注册该工具。
 	marketingImage tools.MarketingImageGenerator
-	// marketingImageLast 跨回合共享的「上一张」缓存（任务76⑤ 图生图）。
-	marketingImageLast *tools.LastImageCache
+	// marketingImageLast 跨回合共享的「上一张」缓存（任务76⑤ 图生图 / 任务136 并发安全初始化）。
+	marketingImageLast     *tools.LastImageCache
+	marketingImageLastOnce sync.Once
 	// docWorkflows 文档工作流服务（任务116/A67①②）。nil = 不注册该工具。
 	docWorkflows tools.DocumentWorkflowCreator
 	// trajectories 任务130/A72②：Agent 回合轨迹记录器。nil = 不记录。
 	trajectories *AgentTrajectoryRecorder
+}
+
+// lastImageCache 线程安全地返回跨回合共享的「上一张」图片缓存（任务136/审计#7）。
+// NewAgentService 构造时已预初始化；若单测直接构造 &agentService{} 未走构造函数，
+// sync.Once 亦保证并发调用 registerTools 时零 Data Race。
+func (s *agentService) lastImageCache() *tools.LastImageCache {
+	s.marketingImageLastOnce.Do(func() {
+		if s.marketingImageLast == nil {
+			s.marketingImageLast = tools.NewLastImageCache()
+		}
+	})
+	return s.marketingImageLast
+}
+
+// toolArtifactPersister 构造内置工具（生图、公文工作流）共用的产物落盘器（任务136/A68④/A69⑦）。
+func (s *agentService) toolArtifactPersister() tools.ToolArtifactPersister {
+	if s.fileService == nil {
+		return nil
+	}
+	return tools.NewDBToolArtifactPersister(s.fileService, s.db)
 }
 
 // WireAgentTrajectory 注入回合轨迹记录器（任务130/A72②）。
@@ -425,6 +447,7 @@ func NewAgentService(
 	if collaboration != nil {
 		collaboration.artifactFiles = svc.collaborationArtifactFiles
 	}
+	_ = svc.lastImageCache()
 	return svc
 }
 
@@ -1757,19 +1780,19 @@ func (s *agentService) registerTools(
 			if s.marketingImage == nil {
 				continue
 			}
-			// 「上一张」缓存必须跨回合共享（registerTools 每回合重跑，
-			// 每次新建实例会让 reference_image="last" 只在当回合有效）。
-			if s.marketingImageLast == nil {
-				s.marketingImageLast = tools.NewLastImageCache()
-			}
-			toolToRegister = tools.NewMarketingImageTool(s.marketingImage).WithLastCache(s.marketingImageLast)
+			// 「上一张」缓存必须跨回合共享（任务136：通过 lastImageCache 线程安全获取，
+			// 并注入产物落盘器使图片写入 FileService + message_artifacts 表）。
+			toolToRegister = tools.NewMarketingImageTool(s.marketingImage).
+				WithLastCache(s.lastImageCache()).
+				WithArtifactPersister(s.toolArtifactPersister())
 			logger.Infof(ctx, "Registered generate_marketing_image tool for session: %s", sessionID)
 		case tools.ToolSubmitDocumentWorkflow:
-			// 文档工作流进对话（任务116/A67①②）：未注入工作流服务时不注册。
+			// 文档工作流进对话（任务116/A67①② & 任务136/A69⑦）：未注入工作流服务时不注册。
 			if s.docWorkflows == nil {
 				continue
 			}
-			toolToRegister = tools.NewDocumentWorkflowTool(s.docWorkflows)
+			toolToRegister = tools.NewDocumentWorkflowTool(s.docWorkflows).
+				WithArtifactPersister(s.toolArtifactPersister())
 			logger.Infof(ctx, "Registered submit_document_workflow tool for session: %s", sessionID)
 		case tools.ToolSearchMemory:
 			// Reaching this case means the memory switches were already

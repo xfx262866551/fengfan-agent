@@ -1,0 +1,273 @@
+package tools
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"mime/multipart"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/stretchr/testify/require"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+)
+
+type memFileService struct {
+	mu    sync.Mutex
+	files map[string][]byte
+}
+
+func newMemFileService() *memFileService {
+	return &memFileService{files: make(map[string][]byte)}
+}
+
+func (m *memFileService) CheckConnectivity(_ context.Context) error { return nil }
+
+func (m *memFileService) SaveFile(
+	_ context.Context, _ *multipart.FileHeader, _ uint64, _ string,
+) (string, error) {
+	return "", fmt.Errorf("not implemented")
+}
+
+func (m *memFileService) SaveBytes(
+	_ context.Context, data []byte, tenantID uint64, fileName string, _ bool,
+) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	url := fmt.Sprintf("local://%d/%s", tenantID, fileName)
+	cp := make([]byte, len(data))
+	copy(cp, data)
+	m.files[url] = cp
+	return url, nil
+}
+
+func (m *memFileService) GetFile(_ context.Context, filePath string) (io.ReadCloser, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	b, ok := m.files[filePath]
+	if !ok {
+		return nil, fmt.Errorf("file not found: %s", filePath)
+	}
+	return io.NopCloser(bytes.NewReader(b)), nil
+}
+
+func (m *memFileService) DeleteFile(_ context.Context, filePath string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.files, filePath)
+	return nil
+}
+
+func (m *memFileService) GetFileURL(_ context.Context, filePath string) (string, error) {
+	return filePath, nil
+}
+
+func (m *memFileService) CopyFile(_ context.Context, src string, _ uint64, _ string) (string, error) {
+	return src, nil
+}
+
+func setupArtifactTestDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&types.MessageArtifactRecord{}))
+	return db
+}
+
+// TestMarketingImageToolPersistsArtifactAndFallbacksAcrossRestart 验证任务 136 核心要求 2：
+// 1. generate_marketing_image 生成图片后，图片字节落入 FileService 并写入 message_artifacts 表；
+// 2. tool_result.data 中保留 image_url 与 artifact_file_name（经 SanitizeToolDataForPersist 剥离 image_data_uri 后仍保留）；
+// 3. 进程重启（全新 LastImageCache，内存未命中）后，reference_image="last" 自动回退从 message_artifacts + FileService 读取上一张图片字节转 Base64 data URI 供图生图使用。
+func TestMarketingImageToolPersistsArtifactAndFallbacksAcrossRestart(t *testing.T) {
+	db := setupArtifactTestDB(t)
+	fs := newMemFileService()
+	persister := NewDBToolArtifactPersister(fs, db)
+
+	gen := &fakeImageGenerator{res: &types.MarketingImageResult{
+		ImageBase64:   fakePNGBase64,
+		MediaType:     "image/png",
+		Model:         "agnes-image-2.5-flash",
+		Size:          "2K",
+		Ratio:         "16:9",
+		RevisedPrompt: "enterprise blue poster",
+	}}
+
+	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(42))
+	ctx = WithToolExecContext(ctx, &ToolExecContext{
+		SessionID:          "sess-persist-1",
+		AssistantMessageID: "msg-persist-1",
+	})
+
+	// 第一轮：生图并落盘 + 入 message_artifacts 表
+	toolBeforeRestart := NewMarketingImageTool(gen).WithArtifactPersister(persister)
+	res, err := toolBeforeRestart.Execute(ctx, marketingToolArgs(t, MarketingImageToolInput{
+		Prompt: "draw an enterprise poster",
+		Size:   "2K",
+		Ratio:  "16:9",
+	}))
+	require.NoError(t, err)
+	require.True(t, res.Success)
+
+	imageURL, _ := res.Data["image_url"].(string)
+	artifactFileName, _ := res.Data["artifact_file_name"].(string)
+	require.NotEmpty(t, imageURL, "tool_result.data must include persisted image_url")
+	require.True(t, strings.HasSuffix(artifactFileName, ".png"))
+
+	// 验证 message_artifacts 表已写入记录
+	var rows []types.MessageArtifactRecord
+	require.NoError(t, db.Where("session_id = ? AND message_id = ?", "sess-persist-1", "msg-persist-1").Find(&rows).Error)
+	require.Len(t, rows, 1)
+	require.Equal(t, imageURL, rows[0].URL)
+	require.Equal(t, ".png", rows[0].FileType)
+	require.Greater(t, rows[0].FileSize, int64(0))
+
+	// 验证 ExtractToolArtifactsFromSteps 能提取出该产物供回合结束汇聚
+	extracted := ExtractToolArtifactsFromSteps([]types.AgentStep{{
+		ToolCalls: []types.ToolCall{{
+			Name:   ToolGenerateMarketingImage,
+			Result: res,
+		}},
+	}})
+	require.Len(t, extracted, 1)
+	require.Equal(t, imageURL, extracted[0].URL)
+
+	// 验证 SanitizeToolDataForPersist 剥离 image_data_uri 但保留 image_url 与 artifact_file_name
+	persistedData := SanitizeToolDataForPersist(ToolGenerateMarketingImage, res.Data)
+	_, hasBase64 := persistedData["image_data_uri"]
+	require.False(t, hasBase64, "image_data_uri must be stripped before DB persist")
+	_, hasInternalArt := persistedData["tool_artifact"]
+	require.False(t, hasInternalArt, "internal tool_artifact struct must be stripped")
+	require.Equal(t, imageURL, persistedData["image_url"], "persisted tool_result.data must keep image_url")
+	require.Equal(t, artifactFileName, persistedData["artifact_file_name"])
+
+	// 模拟进程重启：新建 MarketingImageTool（内存 LastImageCache 为空），调用 reference_image="last"
+	toolAfterRestart := NewMarketingImageTool(gen).WithArtifactPersister(persister)
+	ctxTurn2 := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(42))
+	ctxTurn2 = WithToolExecContext(ctxTurn2, &ToolExecContext{
+		SessionID:          "sess-persist-1",
+		AssistantMessageID: "msg-persist-2",
+	})
+	res2, err := toolAfterRestart.Execute(ctxTurn2, marketingToolArgs(t, MarketingImageToolInput{
+		Prompt:         "change background to warm orange",
+		ReferenceImage: "last",
+	}))
+	require.NoError(t, err)
+	require.True(t, res2.Success, "reference_image=last must succeed after process restart via DB+FileService fallback")
+	require.Len(t, gen.gotInput.ReferenceImages, 1)
+	require.Equal(t, "data:image/png;base64,"+fakePNGBase64, gen.gotInput.ReferenceImages[0])
+}
+
+type stubDocWorkflowService struct{}
+
+func (stubDocWorkflowService) Create(
+	_ context.Context, in types.DocumentWorkflowDraftInput,
+) (*types.DocumentWorkflowDetail, error) {
+	return &types.DocumentWorkflowDetail{
+		Workflow: &types.DocumentWorkflow{
+			ID:             "wf-1001",
+			TenantID:       42,
+			Title:          in.Title,
+			DocType:        in.DocType,
+			Status:         types.DocWorkflowDraft,
+			CurrentVersion: 1,
+		},
+	}, nil
+}
+
+func (stubDocWorkflowService) Submit(
+	_ context.Context, id string,
+) (*types.DocumentWorkflowDetail, error) {
+	return &types.DocumentWorkflowDetail{
+		Workflow: &types.DocumentWorkflow{
+			ID:             id,
+			TenantID:       42,
+			Title:          "关于2026年国庆节放假安排的通知",
+			DocType:        "gongwen",
+			Status:         types.DocWorkflowInReview,
+			CurrentVersion: 1,
+		},
+	}, nil
+}
+
+// TestDocumentWorkflowToolPersistsMarkdownArtifactAndReplayMeta 验证任务 136 核心要求 3：
+// 1. submit_document_workflow 建单/提审后同步将正文保存为 .md 文件并写入 message_artifacts 表；
+// 2. tool_result.data 包含 display_type="document_workflow"、summary、artifact_url、workflow_id、status 等；
+// 3. SanitizeToolDataForPersist 剥离完整 content，但保留回放卡片所需的全部元数据。
+func TestDocumentWorkflowToolPersistsMarkdownArtifactAndReplayMeta(t *testing.T) {
+	db := setupArtifactTestDB(t)
+	fs := newMemFileService()
+	persister := NewDBToolArtifactPersister(fs, db)
+
+	tool := NewDocumentWorkflowTool(stubDocWorkflowService{}).WithArtifactPersister(persister)
+	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(42))
+	ctx = WithToolExecContext(ctx, &ToolExecContext{
+		SessionID:          "sess-doc-1",
+		AssistantMessageID: "msg-doc-1",
+	})
+
+	bodyContent := "# 关于2026年国庆节放假安排的通知\n\n各部门：\n根据国务院办公厅通知精神，现将放假安排通知如下。"
+	rawArgs, err := json.Marshal(DocumentWorkflowToolInput{
+		Title:           "关于2026年国庆节放假安排的通知",
+		DocType:         "gongwen",
+		Content:         bodyContent,
+		SubmitForReview: true,
+	})
+	require.NoError(t, err)
+
+	res, err := tool.Execute(ctx, rawArgs)
+	require.NoError(t, err)
+	require.True(t, res.Success)
+	require.Equal(t, "document_workflow", res.Data["display_type"])
+	require.Equal(t, "wf-1001", res.Data["workflow_id"])
+	require.Equal(t, types.DocWorkflowInReview, res.Data["status"])
+	require.NotEmpty(t, res.Data["summary"])
+	require.NotEmpty(t, res.Data["artifact_url"])
+
+	// 验证 message_artifacts 表已写入 .md 记录
+	var rows []types.MessageArtifactRecord
+	require.NoError(t, db.Where("session_id = ? AND message_id = ?", "sess-doc-1", "msg-doc-1").Find(&rows).Error)
+	require.Len(t, rows, 1)
+	require.Equal(t, ".md", rows[0].FileType)
+	require.Equal(t, "关于2026年国庆节放假安排的通知.md", rows[0].FileName)
+
+	// 验证 FileService 中能读回完整正文
+	rc, err := fs.GetFile(ctx, rows[0].URL)
+	require.NoError(t, err)
+	savedBytes, err := io.ReadAll(rc)
+	_ = rc.Close()
+	require.NoError(t, err)
+	require.Equal(t, bodyContent, string(savedBytes))
+
+	// 验证持久化消毒后保留回放卡片所需字段，剥离大体积 content
+	persisted := SanitizeToolDataForPersist(ToolSubmitDocumentWorkflow, res.Data)
+	_, hasContent := persisted["content"]
+	require.False(t, hasContent, "full content should be stripped on persist")
+	require.Equal(t, "document_workflow", persisted["display_type"])
+	require.Equal(t, "wf-1001", persisted["workflow_id"])
+	require.Equal(t, "关于2026年国庆节放假安排的通知", persisted["title"])
+	require.NotEmpty(t, persisted["summary"])
+	require.Equal(t, rows[0].URL, persisted["artifact_url"])
+}
+
+// TestQueryExternalDBPersistsColumnsAndRowsForCanvasReplay 验证任务 136 核心要求 4：
+// query_external_db 的 columns/rows 在 SanitizeToolDataForPersist 后完整保留，供二次打开会话时画布恢复数据透视表。
+func TestQueryExternalDBPersistsColumnsAndRowsForCanvasReplay(t *testing.T) {
+	data := externalDBResultData(&ExternalDBRunResult{
+		DataSourceName: "OA 只读库",
+		Tables:         []string{"oa_attendance_records"},
+		SQLDigest:      "sha256:123456",
+		RowCount:       2,
+		Columns:        []string{"dept_name", "late_count"},
+		Rows:           [][]string{{"研发部", "1"}, {"市场部", "0"}},
+	}, "各部门迟到统计")
+
+	persisted := SanitizeToolDataForPersist(ToolQueryExternalDB, data)
+	require.Equal(t, []string{"dept_name", "late_count"}, persisted["columns"])
+	require.Equal(t, [][]string{{"研发部", "1"}, {"市场部", "0"}}, persisted["rows"])
+	require.Equal(t, "OA 只读库", persisted["data_source_name"])
+}

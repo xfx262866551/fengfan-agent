@@ -107,6 +107,7 @@ import { useI18n } from 'vue-i18n';
 import KnowledgeBaseEditorModal from '@/views/knowledge/KnowledgeBaseEditorModal.vue';
 import { useKnowledgeBaseCreationNavigation } from '@/hooks/useKnowledgeBaseCreationNavigation';
 import { getEnterpriseCopy } from '@/i18n/enterpriseOverrides';
+import { useChatCanvasStore } from '@/stores/chatCanvas';
 
 const router = useRouter();
 const route = useRoute();
@@ -250,6 +251,7 @@ watch(
 );
 
 onMounted(() => {
+    useChatCanvasStore().resetForSession('');
     fetchSuggestedQuestions();
 });
 

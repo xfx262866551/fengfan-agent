@@ -3,13 +3,20 @@
     <template v-if="imageSrc">
       <img class="marketing-image" :src="imageSrc" :alt="altText" @click="previewVisible = true" />
       <div class="marketing-image-meta">
-        <span class="meta-badge">{{ summary }}</span>
+        <span v-if="summary" class="meta-badge">{{ summary }}</span>
         <span v-if="isImage2Image" class="meta-badge meta-badge--i2i">{{ t('chat.canvas.marketingImage.image2image') }}</span>
         <span class="meta-badge meta-badge--canvas">{{ t('chat.canvas.marketingImage.pushedToCanvas') }}</span>
+        <t-button size="small" variant="outline" class="open-canvas-btn" @click="openInCanvas">
+          {{ canvasCopy.openInCanvas }}
+        </t-button>
       </div>
       <t-image-viewer :visible="previewVisible" close-on-overlay close-on-esc-keydown
           :images="[imageSrc]" @close="previewVisible = false" />
     </template>
+    <div v-else-if="resolving" class="marketing-image-stale">
+      <t-loading size="small" />
+      <span v-if="summary" class="meta-badge">{{ summary }}</span>
+    </div>
     <div v-else class="marketing-image-stale">
       {{ t('agentStream.marketingImage.stale') }}
       <span v-if="summary" class="meta-badge">{{ summary }}</span>
@@ -18,27 +25,77 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { MarketingImageData } from '@/types/tool-results'
+import { useChatCanvasStore } from '@/stores/chatCanvas'
+import { getEnterpriseCopy } from '@/i18n/enterpriseOverrides'
+import { isDirectDisplayImageUrl, resolveCanvasImageUrl } from '@/utils/protectedImageLoader'
 
-// 任务78/A68④：出图结果在对话里的展示——图直接渲染，画布推送由
-// useChatStreamHandler 在收到 tool_result 时完成（这里只负责展示）。
-// 历史消息（重载后）不带 image_data_uri（落库时清理大 blob），给文字说明。
+// 任务78/136/A68④：出图结果在对话里的展示——实时流优先用 image_data_uri，
+// 历史会话二次打开时通过持久化 image_url（resource:// / local://）或消息 artifact
+// 自动拉取受鉴权 Blob 显示图片，并支持一键在右侧画布重新打开。
 
 const props = defineProps<{
   data: MarketingImageData | Record<string, unknown>
 }>()
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const canvas = useChatCanvasStore()
+const canvasCopy = computed(() => getEnterpriseCopy(locale.value).canvas)
 const previewVisible = ref(false)
+const resolvedPersistedSrc = ref('')
+const resolving = ref(false)
 
 const record = computed(() => (props.data || {}) as MarketingImageData)
 
-const imageSrc = computed(() => {
-  const uri = String(record.value.image_data_uri || '')
-  return uri.startsWith('data:image/') ? uri : ''
+const inlineDataUri = computed(() => {
+  const uri = String(record.value.image_data_uri || '').trim()
+  return isDirectDisplayImageUrl(uri) ? uri : ''
 })
+
+watch(
+  () => [
+    record.value.image_data_uri,
+    record.value.image_url,
+    record.value.session_id,
+    record.value.message_id,
+    record.value.artifact_index,
+  ],
+  async () => {
+    if (inlineDataUri.value) {
+      resolvedPersistedSrc.value = ''
+      resolving.value = false
+      return
+    }
+    const rawUrl = String(record.value.image_url || '').trim()
+    const hasArtifact =
+      typeof record.value.artifact_index === 'number' && record.value.artifact_index >= 0
+    if (!rawUrl && !hasArtifact) {
+      resolvedPersistedSrc.value = ''
+      resolving.value = false
+      return
+    }
+    if (isDirectDisplayImageUrl(rawUrl)) {
+      resolvedPersistedSrc.value = rawUrl
+      resolving.value = false
+      return
+    }
+    resolving.value = true
+    try {
+      resolvedPersistedSrc.value = await resolveCanvasImageUrl(rawUrl, {
+        sessionId: record.value.session_id,
+        messageId: record.value.message_id,
+        artifactIndex: record.value.artifact_index,
+      })
+    } finally {
+      resolving.value = false
+    }
+  },
+  { immediate: true },
+)
+
+const imageSrc = computed(() => inlineDataUri.value || resolvedPersistedSrc.value)
 
 const summary = computed(() => {
   const parts = [record.value.model, record.value.size, record.value.ratio]
@@ -53,6 +110,16 @@ const altText = computed(() => {
   const revised = String(record.value.revised_prompt || '').trim()
   return revised || t('agentStream.tools.generateMarketingImage')
 })
+
+function openInCanvas() {
+  const src = imageSrc.value || String(record.value.image_url || '').trim()
+  if (!src) return
+  canvas.openWith({
+    kind: 'image',
+    title: summary.value || altText.value,
+    data: src,
+  })
+}
 </script>
 
 <style lang="less" scoped>

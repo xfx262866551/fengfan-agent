@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/utils"
 )
@@ -67,13 +68,23 @@ type DocumentWorkflowCreator interface {
 // DocumentWorkflowTool 是 submit_document_workflow 的实现。
 type DocumentWorkflowTool struct {
 	BaseTool
-	svc DocumentWorkflowCreator
+	svc       DocumentWorkflowCreator
+	persister ToolArtifactPersister
 }
 
 // NewDocumentWorkflowTool constructs the tool. svc 为 nil 时不注册
 // （见 registerTools）：工作流功能关闭的部署看不到这个工具。
 func NewDocumentWorkflowTool(svc DocumentWorkflowCreator) *DocumentWorkflowTool {
 	return &DocumentWorkflowTool{BaseTool: documentWorkflowTool, svc: svc}
+}
+
+// WithArtifactPersister 注入文档快照产物持久化器（任务136/A69⑦）：
+// 建单/提审成功后同步保存 .md 只读快照到 FileService 并写入 message_artifacts 表。
+func (t *DocumentWorkflowTool) WithArtifactPersister(p ToolArtifactPersister) *DocumentWorkflowTool {
+	if p != nil {
+		t.persister = p
+	}
+	return t
 }
 
 // Execute 落库建单，可选立即提交人审。
@@ -117,25 +128,74 @@ func (t *DocumentWorkflowTool) Execute(ctx context.Context, args json.RawMessage
 		status = submitted.Workflow.Status
 		version = submitted.Workflow.CurrentVersion
 	}
+	summary := summarizeDocumentContent(in.Content, 160)
 	data, _ := json.Marshal(map[string]any{
 		"workflow_id": created.Workflow.ID,
 		"title":       created.Workflow.Title,
 		"doc_type":    created.Workflow.DocType,
 		"version":     version,
 		"status":      status,
+		"summary":     summary,
 	})
+	resultData := map[string]any{
+		"display_type": "document_workflow",
+		"workflow_id":  created.Workflow.ID,
+		"title":        created.Workflow.Title,
+		"doc_type":     created.Workflow.DocType,
+		"content":      in.Content,
+		"summary":      summary,
+		"version":      version,
+		"status":       status,
+		"payload":      string(data),
+	}
+
+	if t.persister != nil {
+		meta, _ := ToolExecFromContext(ctx)
+		sessionID := ""
+		assistantMessageID := ""
+		if meta != nil {
+			sessionID = meta.SessionID
+			assistantMessageID = meta.AssistantMessageID
+		}
+		fileName := sanitizeArtifactFileName(created.Workflow.Title) + ".md"
+		sourcePath := fmt.Sprintf("%ssubmit_document_workflow/%s.md", ToolArtifactSourcePrefix, created.Workflow.ID)
+		art, persistErr := t.persister.PersistArtifact(ctx, ToolArtifactPersistInput{
+			SessionID:          sessionID,
+			AssistantMessageID: assistantMessageID,
+			TenantID:           created.Workflow.TenantID,
+			FileName:           fileName,
+			FileType:           ".md",
+			SourcePath:         sourcePath,
+			Data:               []byte(in.Content),
+		})
+		if persistErr != nil {
+			logger.Warnf(ctx, "[DocumentWorkflowTool] persist markdown artifact failed: workflow=%s err=%v",
+				created.Workflow.ID, persistErr)
+		} else if art != nil {
+			resultData["artifact_url"] = art.URL
+			resultData["artifact_file_name"] = art.FileName
+			resultData["artifact_source_path"] = art.SourcePath
+			resultData["tool_artifact"] = art
+		}
+	}
+
 	return &types.ToolResult{
 		Success: true,
 		Output: fmt.Sprintf("document workflow created: id=%s status=%s version=%d",
 			created.Workflow.ID, status, version),
-		Data: map[string]any{
-			"workflow_id": created.Workflow.ID,
-			"title":       created.Workflow.Title,
-			"doc_type":    created.Workflow.DocType,
-			"content":     in.Content,
-			"version":     version,
-			"status":      status,
-			"payload":     string(data),
-		},
+		Data: resultData,
 	}, nil
+}
+
+func summarizeDocumentContent(content string, maxRunes int) string {
+	trimmed := strings.TrimSpace(content)
+	if trimmed == "" || maxRunes <= 0 {
+		return ""
+	}
+	compact := strings.Join(strings.Fields(trimmed), " ")
+	runes := []rune(compact)
+	if len(runes) <= maxRunes {
+		return compact
+	}
+	return string(runes[:maxRunes]) + "..."
 }

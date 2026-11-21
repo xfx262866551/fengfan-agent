@@ -22,13 +22,13 @@ var persistStripFieldsByTool = map[string][]string{
 	LegacyToolReadSandboxFile: {"content", "content_base64"},
 	ToolWriteSandboxFile:      {"content", "content_base64"},
 	ToolEditSandboxFile:       {"content", "content_base64"},
-	// 营销出图（任务77/78）：image_data_uri 是几百 KB 到几 MB 的 base64。
-	// 实时 SSE 需要它（对话卡片渲染 + 推画布），但会话历史不重复存一份
-	// 大 blob——重载后的历史卡片显示文字摘要即可。
-	ToolGenerateMarketingImage: {"image_data_uri"},
-	// 公文流转（任务122）：实时 SSE 需要 content 推入右侧画布供一键提交审批，
-	// 会话历史不重复存完整正文，减少持久化体积。
-	ToolSubmitDocumentWorkflow: {"content"},
+	// 营销出图（任务77/78/136）：image_data_uri 是几百 KB 到几 MB 的 base64。
+	// 实时 SSE 需要它（对话卡片渲染 + 推画布），会话历史不重复存大 blob，
+	// 但保留持久化后的 image_url / artifact_file_name 供二次打开会话时加载。
+	ToolGenerateMarketingImage: {"image_data_uri", "tool_artifact"},
+	// 公文流转（任务122/136）：实时 SSE 需要 content 推入右侧画布供一键提交审批，
+	// 会话历史不重复存完整正文，保留 workflow_id / title / status / summary 等回放元数据。
+	ToolSubmitDocumentWorkflow: {"content", "tool_artifact"},
 }
 
 // clientStripFieldsByTool is the lighter omit list for live SSE. The UI
@@ -40,11 +40,11 @@ var clientStripFieldsByTool = map[string][]string{
 	LegacyToolReadSandboxFile: {"content", "content_base64"},
 	ToolWriteSandboxFile:      {"content", "content_base64"},
 	ToolEditSandboxFile:       {"content", "content_base64"},
-	// 营销出图（任务78）：活流必须带 image_data_uri——对话卡片渲染和画布推送
-	// 都靠它（空切片表示活流不剥任何字段）。历史仍走 persist 列表剥掉 blob。
-	ToolGenerateMarketingImage: {},
-	// 公文流转（任务122）：活流保留 content 推入画布与一键提审。
-	ToolSubmitDocumentWorkflow: {},
+	// 营销出图（任务78/136）：活流必须带 image_data_uri——对话卡片渲染和画布推送
+	// 都靠它；仅剥离服务端内部 artifact 对象（避免把内部物理 URL 泄露到 SSE 元数据）。
+	ToolGenerateMarketingImage: {"tool_artifact"},
+	// 公文流转（任务122/136）：活流保留 content 推入画布与一键提审，仅剥离内部 artifact 对象。
+	ToolSubmitDocumentWorkflow: {"tool_artifact"},
 }
 
 const historicalSandboxOutputChars = 4 * 1024
@@ -419,6 +419,22 @@ func compactToolSummary(success bool, errMsg string, data map[string]interface{}
 		return compactSecureFormSummary(data)
 	case "browser_fill_secret":
 		return compactFillSecretSummary(data)
+	case "marketing_image":
+		model := stringField(data, "model")
+		size := stringField(data, "size")
+		fileName := stringField(data, "artifact_file_name")
+		if fileName != "" {
+			return fmt.Sprintf("Generated marketing image %s (%s %s)", fileName, model, size)
+		}
+		return fmt.Sprintf("Generated marketing image (%s %s)", model, size)
+	case "document_workflow":
+		title := stringField(data, "title")
+		wfID := stringField(data, "workflow_id")
+		status := stringField(data, "status")
+		if title != "" {
+			return fmt.Sprintf("Document workflow %q (id=%s, status=%s)", title, wfID, status)
+		}
+		return fmt.Sprintf("Document workflow created (id=%s, status=%s)", wfID, status)
 	}
 	if displayType := stringField(data, "display_type"); displayType != "" {
 		return fmt.Sprintf("Tool completed (%s; payload omitted from history)", displayType)

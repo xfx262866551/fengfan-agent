@@ -48,10 +48,18 @@ export interface EnterpriseCopyBundle {
     submitting: string
     pendingReview: string
     approved: string
+    rejected: string
+    draft: string
+    published: string
     submitSuccess: string
     submitFailed: string
     defaultDocTitle: string
     defaultDocRequirements: string
+    openInCanvas: string
+    openingCanvas: string
+    goToApprovalPage: string
+    loadWorkflowFailed: string
+    docTypes: Record<string, string>
   }
 }
 
@@ -349,10 +357,24 @@ const ENTERPRISE_COPY: Record<BrandLocale, EnterpriseCopyBundle> = {
       submitting: '提交中…',
       pendingReview: '待领导审批',
       approved: '已审批',
+      rejected: '已驳回',
+      draft: '草稿',
+      published: '已发布',
       submitSuccess: '已提交至文档工作流，等待领导审批',
       submitFailed: '提交审批失败',
       defaultDocTitle: '画布起草文稿',
       defaultDocRequirements: '从对话画布一键提交领导审批',
+      openInCanvas: '在画布中打开',
+      openingCanvas: '加载正文中…',
+      goToApprovalPage: '前往审批页',
+      loadWorkflowFailed: '拉取文档正文失败',
+      docTypes: {
+        gongwen: '公文',
+        weekly: '周报',
+        report: '汇报',
+        contract: '合同',
+        general: '通用文档',
+      },
     },
   },
   'zh-TW': {
@@ -419,10 +441,24 @@ const ENTERPRISE_COPY: Record<BrandLocale, EnterpriseCopyBundle> = {
       submitting: '提交中…',
       pendingReview: '待主管審批',
       approved: '已審批',
+      rejected: '已駁回',
+      draft: '草稿',
+      published: '已發佈',
       submitSuccess: '已提交至文件工作流，等待主管審批',
       submitFailed: '提交審批失敗',
       defaultDocTitle: '畫布起草文稿',
       defaultDocRequirements: '從對話畫布一鍵提交主管審批',
+      openInCanvas: '在畫布中打開',
+      openingCanvas: '載入正文中…',
+      goToApprovalPage: '前往審批頁',
+      loadWorkflowFailed: '讀取文件正文失敗',
+      docTypes: {
+        gongwen: '公文',
+        weekly: '週報',
+        report: '匯報',
+        contract: '合約',
+        general: '通用文件',
+      },
     },
   },
   'en-US': {
@@ -489,10 +525,24 @@ const ENTERPRISE_COPY: Record<BrandLocale, EnterpriseCopyBundle> = {
       submitting: 'Submitting…',
       pendingReview: 'In Review',
       approved: 'Approved',
+      rejected: 'Rejected',
+      draft: 'Draft',
+      published: 'Published',
       submitSuccess: 'Submitted to document workflow for manager review',
       submitFailed: 'Failed to submit for review',
       defaultDocTitle: 'Canvas Draft Document',
       defaultDocRequirements: 'Submitted directly from chat canvas',
+      openInCanvas: 'Open in Canvas',
+      openingCanvas: 'Loading…',
+      goToApprovalPage: 'Go to Approvals',
+      loadWorkflowFailed: 'Failed to load document content',
+      docTypes: {
+        gongwen: 'Official Notice',
+        weekly: 'Weekly Report',
+        report: 'Report',
+        contract: 'Contract',
+        general: 'General',
+      },
     },
   },
   'ja-JP': {
@@ -559,10 +609,24 @@ const ENTERPRISE_COPY: Record<BrandLocale, EnterpriseCopyBundle> = {
       submitting: '送信中…',
       pendingReview: '承認待ち',
       approved: '承認済み',
+      rejected: '差し戻し',
+      draft: '下書き',
+      published: '公開済み',
       submitSuccess: '文書ワークフローへ提出し承認待ちになりました',
       submitFailed: '承認提出に失敗しました',
       defaultDocTitle: 'キャンバス起案文書',
       defaultDocRequirements: 'チャットキャンバスからワンクリック承認提出',
+      openInCanvas: 'キャンバスで開く',
+      openingCanvas: '読み込み中…',
+      goToApprovalPage: '承認ページへ',
+      loadWorkflowFailed: '文書本文の取得に失敗しました',
+      docTypes: {
+        gongwen: '公文書',
+        weekly: '週報',
+        report: '報告書',
+        contract: '契約書',
+        general: '一般文書',
+      },
     },
   },
   'ko-KR': {
@@ -629,10 +693,24 @@ const ENTERPRISE_COPY: Record<BrandLocale, EnterpriseCopyBundle> = {
       submitting: '상신 중…',
       pendingReview: '결재 대기',
       approved: '승인 완료',
+      rejected: '반려됨',
+      draft: '초안',
+      published: '게시됨',
       submitSuccess: '문서 워크플로우로 결재 상신되었습니다',
       submitFailed: '결재 상신에 실패했습니다',
       defaultDocTitle: '캔버스 초안 문서',
       defaultDocRequirements: '채팅 캔버스에서 원클릭 결재 상신',
+      openInCanvas: '캔버스에서 열기',
+      openingCanvas: '불러오는 중…',
+      goToApprovalPage: '결재 페이지로 이동',
+      loadWorkflowFailed: '문서 본문을 불러오지 못했습니다',
+      docTypes: {
+        gongwen: '공문',
+        weekly: '주간보고',
+        report: '보고서',
+        contract: '계약서',
+        general: '일반 문서',
+      },
     },
   },
   'ru-RU': {
@@ -699,10 +777,24 @@ const ENTERPRISE_COPY: Record<BrandLocale, EnterpriseCopyBundle> = {
       submitting: 'Отправка…',
       pendingReview: 'На согласовании',
       approved: 'Согласовано',
+      rejected: 'Отклонено',
+      draft: 'Черновик',
+      published: 'Опубликовано',
       submitSuccess: 'Отправлено на согласование руководителю',
       submitFailed: 'Ошибка отправки на согласование',
       defaultDocTitle: 'Черновик из холста',
       defaultDocRequirements: 'Отправлено с правого холста чата',
+      openInCanvas: 'Открыть на холсте',
+      openingCanvas: 'Загрузка…',
+      goToApprovalPage: 'К согласованию',
+      loadWorkflowFailed: 'Не удалось загрузить текст документа',
+      docTypes: {
+        gongwen: 'Официальный документ',
+        weekly: 'Еженедельный отчёт',
+        report: 'Отчёт',
+        contract: 'Договор',
+        general: 'Документ',
+      },
     },
   },
 }

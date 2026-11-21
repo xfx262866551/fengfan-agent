@@ -66,7 +66,7 @@ import {
   isWorkflowCanvasPayload,
   isWorkflowDownloadBlocked,
   stripKbTags,
-} from '@/utils/canvasGate'
+} from '../utils/canvasGate'
 export { isWorkflowCanvasPayload, isWorkflowDownloadBlocked, stripKbTags }
 
 export const CANVAS_PANEL_MIN_WIDTH = 360
@@ -101,6 +101,8 @@ export const useChatCanvasStore = defineStore('chatCanvas', () => {
   const visible = ref(initialVisible())
   const width = ref(initialWidth())
   const content = ref<CanvasPayload | null>(null)
+  /** 当前画布绑定的会话 ID（任务136/A69⑦：按会话隔离与回放）。 */
+  const activeSessionId = ref<string>('')
   /** 面板收到新内容时自增，消息入口用它判断「这条消息的产物已在画布」。 */
   const contentNonce = ref(0)
   /** 版本历史（任务80）：最新在末尾。超过 CANVAS_MAX_VERSIONS 清最旧内容。 */
@@ -228,6 +230,123 @@ export const useChatCanvasStore = defineStore('chatCanvas', () => {
     content.value = null
   }
 
+  /**
+   * 任务136/A69⑦：切换会话或进入新对话时，立即清空上一会话残留的画布内容与版本栈，
+   * 严禁跨会话串画面。
+   */
+  function resetForSession(sessionId = '') {
+    activeSessionId.value = String(sessionId || '')
+    content.value = null
+    versions.value = []
+    currentVersionId.value = null
+    versionSeq = 0
+    contentNonce.value++
+  }
+
+  /**
+   * 任务136/A69⑦：当历史会话消息加载完成时，按时间顺序把本会话的历史产物
+   * （营销图片、公文/周报草稿、数据中台问数透视表）重构回填到画布版本栈。
+   */
+  function restoreSessionVersions(
+    sessionId: string,
+    payloads: Array<Omit<CanvasPayload, 'createdAt'> & { createdAt?: number }>,
+  ) {
+    resetForSession(sessionId)
+    if (!Array.isArray(payloads) || payloads.length === 0) {
+      return
+    }
+    const baseNow = Date.now()
+    for (let i = 0; i < payloads.length; i++) {
+      let item = payloads[i]
+      if (item.kind === 'text' && item.data.includes('<kb')) {
+        item = { ...item, data: stripKbTags(item.data) }
+      }
+      const ts = typeof item.createdAt === 'number' && item.createdAt > 0
+        ? item.createdAt
+        : baseNow - (payloads.length - i) * 1000
+      versionSeq += 1
+      versions.value.push({
+        id: `v${versionSeq}`,
+        kind: item.kind,
+        title: item.title,
+        data: item.data,
+        createdAt: ts,
+        contentCleared: false,
+        workflowId: item.workflowId,
+        workflowStatus: item.workflowStatus,
+        docType: item.docType,
+        dataView: item.dataView,
+      })
+    }
+    let active = versions.value.filter((v) => !v.contentCleared).length
+    for (const v of versions.value) {
+      if (active <= CANVAS_MAX_VERSIONS) break
+      if (v.contentCleared) continue
+      v.data = ''
+      v.dataView = undefined
+      v.contentCleared = true
+      active -= 1
+    }
+    const activeVersions = versions.value.filter((v) => !v.contentCleared)
+    const latest = activeVersions[activeVersions.length - 1]
+    if (latest) {
+      currentVersionId.value = latest.id
+      content.value = {
+        kind: latest.kind,
+        title: latest.title,
+        data: latest.data,
+        createdAt: latest.createdAt,
+        workflowId: latest.workflowId,
+        workflowStatus: latest.workflowStatus,
+        docType: latest.docType,
+        dataView: latest.dataView,
+      }
+      contentNonce.value++
+    }
+  }
+
+  /**
+   * 任务136/A69⑦：历史会话中 submit_document_workflow 的 content 在落库时被剥离，
+   * 按 workflow_id 异步拉取最新完整正文与审批状态后，原地回填对应版本与当前画布。
+   */
+  function hydrateWorkflowContent(
+    workflowId: string,
+    patch: { data?: string; workflowStatus?: string; title?: string },
+  ) {
+    if (!workflowId) return
+    const cleanData =
+      typeof patch.data === 'string' && patch.data.includes('<kb')
+        ? stripKbTags(patch.data)
+        : patch.data
+    for (const v of versions.value) {
+      if (v.contentCleared || v.workflowId !== workflowId) continue
+      if (typeof cleanData === 'string' && cleanData.trim()) {
+        v.data = cleanData
+      }
+      if (typeof patch.workflowStatus === 'string' && patch.workflowStatus.trim()) {
+        v.workflowStatus = patch.workflowStatus
+      }
+      if (typeof patch.title === 'string' && patch.title.trim()) {
+        v.title = patch.title
+      }
+    }
+    if (content.value && content.value.workflowId === workflowId) {
+      content.value = {
+        ...content.value,
+        data: typeof cleanData === 'string' && cleanData.trim() ? cleanData : content.value.data,
+        workflowStatus:
+          typeof patch.workflowStatus === 'string' && patch.workflowStatus.trim()
+            ? patch.workflowStatus
+            : content.value.workflowStatus,
+        title:
+          typeof patch.title === 'string' && patch.title.trim()
+            ? patch.title
+            : content.value.title,
+      }
+      contentNonce.value++
+    }
+  }
+
   /** 任务122/A69：同步当前画布文本产物的工作流 ID 与审批状态。 */
   function updateWorkflowMeta(workflowId: string, workflowStatus: string) {
     if (content.value) {
@@ -255,6 +374,7 @@ export const useChatCanvasStore = defineStore('chatCanvas', () => {
     visible,
     width,
     content,
+    activeSessionId,
     contentNonce,
     kindLabelReady,
     versions,
@@ -269,6 +389,9 @@ export const useChatCanvasStore = defineStore('chatCanvas', () => {
     switchVersion,
     switchToLatest,
     clear,
+    resetForSession,
+    restoreSessionVersions,
+    hydrateWorkflowContent,
     updateWorkflowMeta,
     requestEdit,
   }

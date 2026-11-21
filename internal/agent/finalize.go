@@ -301,8 +301,13 @@ func (e *AgentEngine) emitCompletionEvent(
 		knowledgeRefsInterface = append(knowledgeRefsInterface, ref)
 	}
 
+	artifacts := e.collaborationArtifacts()
+	if toolArts := agenttools.ExtractToolArtifactsFromSteps(steps); len(toolArts) > 0 {
+		artifacts = append(artifacts, toolArts...)
+	}
+
 	data := event.AgentCompleteData{
-		Artifacts:       e.collaborationArtifacts(),
+		Artifacts:       artifacts,
 		FinalAnswer:     state.FinalAnswer,
 		KnowledgeRefs:   knowledgeRefsInterface,
 		AgentSteps:      steps,

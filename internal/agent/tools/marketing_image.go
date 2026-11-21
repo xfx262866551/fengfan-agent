@@ -2,13 +2,17 @@ package tools
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/utils"
+	"github.com/google/uuid"
 )
 
 // generate_marketing_image 工具（阶段2a 任务77/A68①）。
@@ -74,6 +78,7 @@ type MarketingImageTool struct {
 	BaseTool
 	generator MarketingImageGenerator
 	last      *LastImageCache
+	persister ToolArtifactPersister
 }
 
 // NewMarketingImageTool constructs the tool. generator 为 nil 时不注册
@@ -93,6 +98,16 @@ func NewMarketingImageTool(generator MarketingImageGenerator) *MarketingImageToo
 func (t *MarketingImageTool) WithLastCache(c *LastImageCache) *MarketingImageTool {
 	if c != nil {
 		t.last = c
+	}
+	return t
+}
+
+// WithArtifactPersister 注入图片产物持久化器（任务136/A68④）：
+// 生图成功后将图片字节保存到 FileService 并写入 message_artifacts 表；
+// 进程重启导致内存 LastImageCache 未命中时，从本会话最近一条图片 artifact 回退读取。
+func (t *MarketingImageTool) WithArtifactPersister(p ToolArtifactPersister) *MarketingImageTool {
+	if p != nil {
+		t.persister = p
 	}
 	return t
 }
@@ -166,8 +181,10 @@ func (t *MarketingImageTool) Execute(ctx context.Context, args json.RawMessage) 
 	}
 	meta, _ := ToolExecFromContext(ctx)
 	sessionID := ""
+	assistantMessageID := ""
 	if meta != nil {
 		sessionID = meta.SessionID
+		assistantMessageID = meta.AssistantMessageID
 	}
 
 	svcIn := types.MarketingImageInput{
@@ -179,6 +196,13 @@ func (t *MarketingImageTool) Execute(ctx context.Context, args json.RawMessage) 
 		// 纯文生图。
 	case strings.EqualFold(reference, referenceLast):
 		entry, ok := t.last.get(sessionID)
+		if !ok && t.persister != nil && sessionID != "" {
+			if dataURI, size, loadErr := t.persister.LoadLastSessionImage(ctx, sessionID); loadErr == nil && dataURI != "" {
+				t.last.put(sessionID, dataURI, size)
+				entry = lastImageEntry{dataURI: dataURI, size: size}
+				ok = true
+			}
+		}
 		if !ok {
 			return &types.ToolResult{
 				Success: false,
@@ -203,13 +227,19 @@ func (t *MarketingImageTool) Execute(ctx context.Context, args json.RawMessage) 
 	dataURI := "data:" + mediaType + ";base64," + res.ImageBase64
 	t.last.put(sessionID, dataURI, res.Size)
 
+	rawBytes := decodeBase64ImageBytes(res.ImageBase64)
+	byteLen := len(rawBytes)
+	if byteLen == 0 {
+		byteLen = len(res.ImageBase64) * 3 / 4
+	}
+
 	data := map[string]interface{}{
 		"display_type":    "marketing_image",
 		"image_data_uri":  dataURI,
 		"size":            res.Size,
 		"model":           res.Model,
 		"media_type":      mediaType,
-		"bytes":           len(res.ImageBase64) * 3 / 4,
+		"bytes":           byteLen,
 		"reference_count": len(svcIn.ReferenceImages),
 	}
 	if res.Ratio != "" {
@@ -218,6 +248,36 @@ func (t *MarketingImageTool) Execute(ctx context.Context, args json.RawMessage) 
 	if res.RevisedPrompt != "" {
 		data["revised_prompt"] = res.RevisedPrompt
 	}
+	if sessionID != "" {
+		data["session_id"] = sessionID
+	}
+	if assistantMessageID != "" {
+		data["message_id"] = assistantMessageID
+	}
+
+	if t.persister != nil && len(rawBytes) > 0 {
+		ext := extFromMediaType(mediaType)
+		shortID := strings.Split(uuid.NewString(), "-")[0]
+		fileName := fmt.Sprintf("marketing_image_%s_%s%s", time.Now().UTC().Format("20060102_150405"), shortID, ext)
+		sourcePath := ToolArtifactSourcePrefix + "generate_marketing_image/" + fileName
+		art, persistErr := t.persister.PersistArtifact(ctx, ToolArtifactPersistInput{
+			SessionID:          sessionID,
+			AssistantMessageID: assistantMessageID,
+			FileName:           fileName,
+			FileType:           ext,
+			SourcePath:         sourcePath,
+			Data:               rawBytes,
+		})
+		if persistErr != nil {
+			logger.Warnf(ctx, "[MarketingImageTool] persist image artifact failed: session=%s err=%v", sessionID, persistErr)
+		} else if art != nil {
+			data["image_url"] = art.URL
+			data["artifact_file_name"] = art.FileName
+			data["artifact_source_path"] = art.SourcePath
+			data["tool_artifact"] = art
+		}
+	}
+
 	return &types.ToolResult{
 		Success: true,
 		Output:  formatMarketingImageOutput(res, len(svcIn.ReferenceImages)),
@@ -246,4 +306,21 @@ func formatMarketingImageOutput(res *types.MarketingImageResult, referenceCount 
 		fmt.Fprintf(&b, "\nProvider revised prompt: %s", res.RevisedPrompt)
 	}
 	return b.String()
+}
+
+func decodeBase64ImageBytes(raw string) []byte {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	if idx := strings.Index(trimmed, ";base64,"); idx >= 0 {
+		trimmed = trimmed[idx+len(";base64,"):]
+	}
+	if b, err := base64.StdEncoding.DecodeString(trimmed); err == nil {
+		return b
+	}
+	if b, err := base64.RawStdEncoding.DecodeString(trimmed); err == nil {
+		return b
+	}
+	return nil
 }

@@ -317,6 +317,8 @@ import { provideChatSandboxPanel } from '@/composables/useChatSandboxPanel';
 import SandboxSidePanel from '@/components/chat/SandboxSidePanel.vue';
 import CanvasPanel from '@/components/chat/CanvasPanel.vue';
 import { useChatCanvasStore } from '@/stores/chatCanvas';
+import { restoreCanvasFromSessionMessages } from '@/utils/canvasHistoryRestore';
+import { useAuthStore } from '@/stores/auth';
 import BrowserTaskPreview from './components/BrowserTaskPreview.vue';
 import PendingPromptDock from './components/PendingPromptDock.vue';
 import BackgroundWorkChip from './components/BackgroundWorkChip.vue';
@@ -334,6 +336,7 @@ provideChatAttachmentPreviewDrawer();
 const sandboxPanel = provideChatSandboxPanel();
 const { visible: referencesDrawerVisible, panelWidth: referencesPanelWidth } = referencesDrawer;
 const canvas = useChatCanvasStore();
+const authStore = useAuthStore();
 
 // 任务79/A69⑤：打开画布时收起沙箱面板——两者都贴右侧，避免互相遮挡。
 function openCanvas() {
@@ -1031,6 +1034,7 @@ watch([() => route.params], async (newvalue) => {
         messagesList.splice(0);
         steerQueue.value = [];
         session_id.value = newvalue[0].chatid;
+        canvas.resetForSession(String(newvalue[0].chatid || ''));
         currentSession.value = null;
         const version = ++chatLoadVersion;
         const sid = session_id.value;
@@ -1165,6 +1169,14 @@ const {
     onAfterMsgList: async () => {
         const version = chatLoadVersion;
         activitySessionId.value = String(session_id.value);
+        if (!props.embeddedMode && !isReplying.value) {
+            void restoreCanvasFromSessionMessages({
+                sessionId: String(session_id.value || ''),
+                messages: messagesList,
+                tenantId: authStore.effectiveTenantId || authStore.currentTenantId || authStore.tenant?.id || 1,
+                canvasStore: canvas,
+            });
+        }
         for (const message of messagesList) {
             if (message.role === 'assistant' && message.is_completed && message.suggestionSet === undefined) {
                 void loadFollowUpSuggestions(message, false);
@@ -1971,6 +1983,9 @@ const handleSessionMutation = (event) => {
         historyLoading.value = false;
         messagesList.splice(0);
         steerQueue.value = [];
+        if (!props.embeddedMode) {
+            canvas.resetForSession(String(session_id.value || ''));
+        }
         created_at.value = '';
         hasMoreHistory.value = true;
         historyLoadingMore.value = false;
@@ -1998,6 +2013,9 @@ onMounted(async () => {
     window.addEventListener(SESSION_MUTATION_EVENT, handleSessionMutation);
     messagesList.splice(0);
     steerQueue.value = [];
+    if (!props.embeddedMode) {
+        canvas.resetForSession(String(session_id.value || ''));
+    }
 
     // 初始化状态：加载历史消息时不应显示loading
     loading.value = false;

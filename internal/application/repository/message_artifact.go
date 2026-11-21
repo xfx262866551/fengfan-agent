@@ -39,11 +39,39 @@ func writeMessageArtifacts(tx *gorm.DB, message *types.Message) error {
 	if err != nil {
 		return err
 	}
+	// Preserve any live built-in tool artifacts (source_path LIKE 'tool://%')
+	// that were persisted directly during tool execution when the caller did
+	// not merge them into message.Artifacts yet.
+	var existingToolRows []types.MessageArtifactRecord
+	if err := tx.Where("message_id = ? AND source_path LIKE ? AND deleted_at IS NULL", message.ID, "tool://%").
+		Order("position ASC").
+		Find(&existingToolRows).Error; err != nil {
+		return err
+	}
+	artifacts := message.Artifacts
+	if len(existingToolRows) > 0 {
+		seenURLs := make(map[string]struct{}, len(artifacts))
+		for _, a := range artifacts {
+			if a.URL != "" {
+				seenURLs[a.URL] = struct{}{}
+			}
+		}
+		for _, row := range existingToolRows {
+			if row.URL != "" {
+				if _, ok := seenURLs[row.URL]; ok {
+					continue
+				}
+				seenURLs[row.URL] = struct{}{}
+			}
+			artifacts = append(artifacts, row.Artifact())
+		}
+		message.Artifacts = artifacts
+	}
 	if err := tx.Where("message_id = ?", message.ID).
 		Delete(&types.MessageArtifactRecord{}).Error; err != nil {
 		return err
 	}
-	rows := types.NewMessageArtifactRecords(message.SessionID, message.ID, message.Artifacts)
+	rows := types.NewMessageArtifactRecords(message.SessionID, message.ID, artifacts)
 	if len(rows) == 0 {
 		return nil
 	}

@@ -1505,6 +1505,10 @@ const resolveToolDisplayType = (event: any): DisplayType | undefined => {
   if (event?.tool_name === 'generate_marketing_image' && event?.success !== false) {
     return 'marketing_image'
   }
+  // 任务136/A69⑦：文档工作流专属回放卡片。
+  if (event?.tool_name === 'submit_document_workflow' && event?.success !== false) {
+    return 'document_workflow'
+  }
   return undefined
 };
 

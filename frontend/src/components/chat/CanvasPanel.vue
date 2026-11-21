@@ -132,7 +132,7 @@
                 :src="canvas.content.data" :title="canvas.content.title"
                 referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-forms" />
             <div v-else-if="canvas.content.kind === 'image'" class="canvas-image-wrap">
-              <img class="canvas-image" :src="canvas.content.data" :alt="canvas.content.title"
+              <img v-if="resolvedImageSrc" class="canvas-image" :src="resolvedImageSrc" :alt="canvas.content.title"
                   referrerpolicy="no-referrer" @load="imageReady = true" />
               <t-loading v-if="!imageReady" size="small" class="canvas-image-loading" />
             </div>
@@ -169,6 +169,7 @@ import { getMarketingConfig } from '@/api/marketing'
 import { createDocumentWorkflow, exportDocumentWorkflow, submitDocumentWorkflow, type DocumentType } from '@/api/document-workflow'
 import { getEnterpriseCopy } from '@/i18n/enterpriseOverrides'
 import { shouldShowWorkflowGate } from '@/utils/canvasGate'
+import { isDirectDisplayImageUrl, resolveCanvasImageUrl } from '@/utils/protectedImageLoader'
 
 const { t, locale } = useI18n()
 const canvas = useChatCanvasStore()
@@ -298,7 +299,24 @@ const continueEditTitle = computed(() =>
 )
 
 const imageReady = ref(false)
-watch(() => canvas.content?.data, () => { imageReady.value = false })
+const resolvedImageSrc = ref('')
+watch(
+  () => [canvas.content?.kind, canvas.content?.data],
+  async ([kind, rawData]) => {
+    imageReady.value = false
+    if (kind !== 'image' || !rawData) {
+      resolvedImageSrc.value = ''
+      return
+    }
+    const raw = String(rawData).trim()
+    if (isDirectDisplayImageUrl(raw)) {
+      resolvedImageSrc.value = raw
+      return
+    }
+    resolvedImageSrc.value = await resolveCanvasImageUrl(raw)
+  },
+  { immediate: true },
+)
 
 const title = computed(() => canvas.content?.title ?? '')
 
@@ -419,7 +437,8 @@ async function download() {
     }
     if (payload.kind === 'image') {
       // 图片优先取真实字节（跨域失败时降级为新窗口打开，让用户手动保存）。
-      const resp = await fetch(payload.data, { mode: 'cors' })
+      const targetUrl = resolvedImageSrc.value || payload.data
+      const resp = await fetch(targetUrl, { mode: 'cors' })
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
       saveBlob(await resp.blob(), filename)
       return
