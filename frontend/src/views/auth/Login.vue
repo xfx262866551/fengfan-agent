@@ -633,14 +633,15 @@ const handleDingTalkLogin = async () => {
     dingtalkLoading.value = true
     const redirectURI = `${window.location.origin}${window.location.pathname}`
     const response = await getDingTalkAuthorizeURL(redirectURI)
-    if (!response.success || !response.authorization_url) {
+    const authorizeURL = response.authorize_url || response.authorization_url
+    if (!response.success || !authorizeURL) {
       MessagePlugin.error(response.message || enterpriseLoginCopy.value.dingtalkFailed)
       return
     }
     if (inviteToken.value) {
       sessionStorage.setItem('weknora_pending_invite_token', inviteToken.value)
     }
-    window.location.href = response.authorization_url
+    window.location.href = authorizeURL
   } catch (error: any) {
     MessagePlugin.error(error?.message || enterpriseLoginCopy.value.dingtalkFailed)
   } finally {

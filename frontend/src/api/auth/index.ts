@@ -262,6 +262,14 @@ export interface DingTalkConfigResponse {
   enabled: boolean
 }
 
+export interface DingTalkAuthURLResponse {
+  success: boolean
+  authorize_url?: string
+  authorization_url?: string
+  state?: string
+  message?: string
+}
+
 export async function getDingTalkConfig(): Promise<DingTalkConfigResponse> {
   try {
     const response = await get('/api/v1/auth/dingtalk/config')
@@ -271,10 +279,10 @@ export async function getDingTalkConfig(): Promise<DingTalkConfigResponse> {
   }
 }
 
-export async function getDingTalkAuthorizeURL(redirectURI: string): Promise<OIDCAuthURLResponse> {
+export async function getDingTalkAuthorizeURL(redirectURI: string): Promise<DingTalkAuthURLResponse> {
   try {
     const response = await get(`/api/v1/auth/dingtalk/url?redirect_uri=${encodeURIComponent(redirectURI)}`)
-    return response as unknown as OIDCAuthURLResponse
+    return response as unknown as DingTalkAuthURLResponse
   } catch (error: any) {
     return {
       success: false,
