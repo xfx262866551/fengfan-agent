@@ -1,85 +1,63 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600">
   <defs>
-    <linearGradient id="bg2" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#F0FDF4"/>
-      <stop offset="100%" stop-color="#D1FAE5"/>
+    <linearGradient id="ff_bg2" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#EFF6FF"/>
+      <stop offset="100%" stop-color="#DBEAFE"/>
     </linearGradient>
-    <linearGradient id="brand2" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#059669"/>
-      <stop offset="100%" stop-color="#10B981"/>
+    <linearGradient id="ff_brand2" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0B2545"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
     </linearGradient>
-    <filter id="soft2" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="0" dy="8" stdDeviation="16" flood-color="#065F46" flood-opacity="0.12"/>
+    <filter id="ff_soft2" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="10" stdDeviation="16" flood-color="#0B2545" flood-opacity="0.14"/>
     </filter>
   </defs>
 
-  <rect width="800" height="600" fill="url(#bg2)"/>
-  <circle cx="120" cy="90" r="120" fill="#10B981" opacity="0.05"/>
-  <circle cx="700" cy="520" r="140" fill="#34D399" opacity="0.06"/>
+  <rect width="800" height="600" fill="url(#ff_bg2)"/>
+  <circle cx="690" cy="88" r="115" fill="#2563EB" opacity="0.08"/>
+  <circle cx="110" cy="520" r="130" fill="#38BDF8" opacity="0.09"/>
 
-  <text x="64" y="84" font-family="Arial, sans-serif" font-size="32" font-weight="700" fill="#065F46">Hybrid Search Strategy</text>
-  <text x="64" y="116" font-family="Arial, sans-serif" font-size="15" fill="#059669">Keyword + vector semantics + knowledge graph, fused for the best result</text>
+  <text x="64" y="76" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="30" font-weight="700" fill="#0B2545">公司 · 部门 · 个人分级知识架构</text>
+  <text x="64" y="108" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="15" fill="#1D4ED8">一家公司一套组织树 · 跨部门限时借调 · 个人库安全点对点分享</text>
 
-  <g filter="url(#soft2)">
-    <rect x="64" y="148" width="672" height="396" rx="20" fill="#FFFFFF"/>
+  <g filter="url(#ff_soft2)">
+    <rect x="64" y="138" width="672" height="414" rx="20" fill="#FFFFFF"/>
+  </g>
+  <rect x="64" y="138" width="672" height="48" rx="20" fill="url(#ff_brand2)"/>
+  <rect x="64" y="166" width="672" height="20" fill="url(#ff_brand2)"/>
+  <text x="400" y="167" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="600" fill="#FFFFFF" text-anchor="middle">风帆 · 组织架构与知识库分级授权</text>
+
+  <!-- 层级 1：公司级 -->
+  <g transform="translate(96, 206)">
+    <rect width="608" height="92" rx="14" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.5"/>
+    <rect x="18" y="18" width="56" height="56" rx="12" fill="#1D4ED8"/>
+    <text x="46" y="53" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="22" font-weight="700" fill="#FFFFFF" text-anchor="middle">企</text>
+    <text x="90" y="39" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="16" font-weight="700" fill="#0B2545">公司知识库（风帆科技总公司）</text>
+    <text x="90" y="65" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="13" fill="#334155">公司管理员维护 · 全公司所有部门员工自动可读，共享只读锁定</text>
+    <rect x="498" y="30" width="92" height="30" rx="15" fill="#1D4ED8"/>
+    <text x="544" y="50" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#FFFFFF" text-anchor="middle">全员可读</text>
   </g>
 
-  <!-- BM25 -->
-  <g transform="translate(96, 184)">
-    <rect width="184" height="220" rx="14" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.5"/>
-    <rect width="184" height="48" rx="14" fill="#FEF3C7"/>
-    <rect y="34" width="184" height="14" fill="#FEF3C7"/>
-    <text x="92" y="31" font-family="Arial, sans-serif" font-size="16" font-weight="700" fill="#92400E" text-anchor="middle">BM25 Keyword</text>
-    <g font-family="Arial, sans-serif" font-size="12.5" fill="#78350F">
-      <rect x="20" y="70" width="144" height="30" rx="8" fill="#FFFFFF" stroke="#FDE68A"/><text x="92" y="90" text-anchor="middle">TF-IDF weights</text>
-      <rect x="20" y="110" width="144" height="30" rx="8" fill="#FFFFFF" stroke="#FDE68A"/><text x="92" y="130" text-anchor="middle">Term frequency</text>
-      <rect x="20" y="150" width="144" height="30" rx="8" fill="#FFFFFF" stroke="#FDE68A"/><text x="92" y="170" text-anchor="middle">Exact match</text>
-    </g>
-    <text x="92" y="206" font-family="Arial, sans-serif" font-size="13" font-weight="600" fill="#B45309" text-anchor="middle">Strong on terms</text>
+  <!-- 层级 2：部门级 -->
+  <g transform="translate(96, 314)">
+    <rect width="608" height="106" rx="14" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+    <rect x="18" y="22" width="56" height="56" rx="12" fill="#0284C7"/>
+    <text x="46" y="57" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="22" font-weight="700" fill="#FFFFFF" text-anchor="middle">部</text>
+    <text x="90" y="38" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="16" font-weight="700" fill="#0B2545">部门知识库（研发部 / 市场部 / 财务部）</text>
+    <text x="90" y="64" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="13" fill="#334155">本部门严密隔离 · 其他部门仅见目录，按需发起审批借调</text>
+    <text x="90" y="88" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#0369A1">停用部门自动冻结成员权限 · 新员工实名申请加入所属部门</text>
+    <rect x="478" y="24" width="112" height="28" rx="14" fill="#E0F2FE"/>
+    <text x="534" y="42" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#0369A1" text-anchor="middle">跨部门借调 · 7天</text>
   </g>
 
-  <!-- Vector -->
-  <g transform="translate(308, 184)">
-    <rect width="184" height="220" rx="14" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.5"/>
-    <rect width="184" height="48" rx="14" fill="#DBEAFE"/>
-    <rect y="34" width="184" height="14" fill="#DBEAFE"/>
-    <text x="92" y="31" font-family="Arial, sans-serif" font-size="16" font-weight="700" fill="#1E40AF" text-anchor="middle">Vector Semantic</text>
-    <g font-family="Arial, sans-serif" font-size="12.5" fill="#1E3A8A">
-      <rect x="20" y="70" width="144" height="30" rx="8" fill="#FFFFFF" stroke="#BFDBFE"/><text x="92" y="90" text-anchor="middle">Embedding</text>
-      <rect x="20" y="110" width="144" height="30" rx="8" fill="#FFFFFF" stroke="#BFDBFE"/><text x="92" y="130" text-anchor="middle">Cosine similarity</text>
-      <rect x="20" y="150" width="144" height="30" rx="8" fill="#FFFFFF" stroke="#BFDBFE"/><text x="92" y="170" text-anchor="middle">ANN search</text>
-    </g>
-    <text x="92" y="206" font-family="Arial, sans-serif" font-size="13" font-weight="600" fill="#2563EB" text-anchor="middle">Understands meaning</text>
+  <!-- 层级 3：个人级 -->
+  <g transform="translate(96, 436)">
+    <rect width="608" height="92" rx="14" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.5"/>
+    <rect x="18" y="18" width="56" height="56" rx="12" fill="#0B2545"/>
+    <text x="46" y="53" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="22" font-weight="700" fill="#38BDF8" text-anchor="middle">私</text>
+    <text x="90" y="39" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="16" font-weight="700" fill="#0B2545">个人知识库（入部即建个人空间）</text>
+    <text x="90" y="65" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="13" fill="#334155">3 GiB 个人配额防越界 · 支持点对点分享给同事并禁止二次转授</text>
+    <rect x="498" y="30" width="92" height="30" rx="15" fill="#F1F5F9"/>
+    <text x="544" y="50" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#0B2545" text-anchor="middle">禁止转授 ✓</text>
   </g>
-
-  <!-- Graph -->
-  <g transform="translate(520, 184)">
-    <rect width="184" height="220" rx="14" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.5"/>
-    <rect width="184" height="48" rx="14" fill="#D1FAE5"/>
-    <rect y="34" width="184" height="14" fill="#D1FAE5"/>
-    <text x="92" y="31" font-family="Arial, sans-serif" font-size="16" font-weight="700" fill="#065F46" text-anchor="middle">Knowledge Graph</text>
-    <g font-family="Arial, sans-serif" font-size="12.5" fill="#064E3B">
-      <rect x="20" y="70" width="144" height="30" rx="8" fill="#FFFFFF" stroke="#A7F3D0"/><text x="92" y="90" text-anchor="middle">Entity recognition</text>
-      <rect x="20" y="110" width="144" height="30" rx="8" fill="#FFFFFF" stroke="#A7F3D0"/><text x="92" y="130" text-anchor="middle">Relation paths</text>
-      <rect x="20" y="150" width="144" height="30" rx="8" fill="#FFFFFF" stroke="#A7F3D0"/><text x="92" y="170" text-anchor="middle">Subgraph match</text>
-    </g>
-    <text x="92" y="206" font-family="Arial, sans-serif" font-size="13" font-weight="600" fill="#059669" text-anchor="middle">Reasons over links</text>
-  </g>
-
-  <g stroke="#10B981" stroke-width="2.5" fill="none" stroke-linecap="round">
-    <path d="M188 412 V446 H400 V470" marker-end="url(#arr2)"/>
-    <path d="M400 412 V470" marker-end="url(#arr2)"/>
-    <path d="M612 412 V446 H400" />
-  </g>
-
-  <g transform="translate(220, 478)">
-    <rect width="360" height="50" rx="14" fill="url(#brand2)" filter="url(#soft2)"/>
-    <text x="180" y="31" font-family="Arial, sans-serif" font-size="16" font-weight="700" fill="#FFFFFF" text-anchor="middle">RRF fusion ranking -&gt; best result</text>
-  </g>
-
-  <defs>
-    <marker id="arr2" markerWidth="9" markerHeight="9" refX="8" refY="3" orient="auto">
-      <polygon points="0 0, 9 3, 0 6" fill="#10B981"/>
-    </marker>
-  </defs>
 </svg>

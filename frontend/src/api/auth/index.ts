@@ -257,6 +257,44 @@ export async function getOIDCConfig(): Promise<OIDCConfigResponse> {
   }
 }
 
+export interface DingTalkConfigResponse {
+  success: boolean
+  enabled: boolean
+}
+
+export async function getDingTalkConfig(): Promise<DingTalkConfigResponse> {
+  try {
+    const response = await get('/api/v1/auth/dingtalk/config')
+    return response as unknown as DingTalkConfigResponse
+  } catch {
+    return { success: false, enabled: false }
+  }
+}
+
+export async function getDingTalkAuthorizeURL(redirectURI: string): Promise<OIDCAuthURLResponse> {
+  try {
+    const response = await get(`/api/v1/auth/dingtalk/url?redirect_uri=${encodeURIComponent(redirectURI)}`)
+    return response as unknown as OIDCAuthURLResponse
+  } catch (error: any) {
+    return {
+      success: false,
+      message: error.message || t('error.auth.loginFailed')
+    }
+  }
+}
+
+export async function dingTalkCallback(data: { auth_code: string; state: string }): Promise<LoginResponse> {
+  try {
+    const response = await post('/api/v1/auth/dingtalk/callback', data)
+    return response as unknown as LoginResponse
+  } catch (error: any) {
+    return {
+      success: false,
+      message: error.message || t('error.auth.loginFailed')
+    }
+  }
+}
+
 /**
  * 获取认证配置（仅返回前端渲染需要的公开字段，例如注册模式）。
  *

@@ -201,6 +201,24 @@
                 {{ loading ? $t('auth.loggingIn') : $t('auth.login') }}
               </t-button>
 
+              <!-- 任务121：接入钉钉扫码登录按钮（后端 /api/v1/auth/dingtalk/*） -->
+              <div class="oidc-divider">
+                <span>{{ $t('auth.orContinueWith') }}</span>
+              </div>
+
+              <t-button theme="default" variant="outline" size="large" block :loading="dingtalkLoading"
+                :disabled="loading" class="oidc-button dingtalk-button" @click="handleDingTalkLogin">
+                <span class="dingtalk-button__content">
+                  <img :src="dingtalkLogo" alt="" class="dingtalk-button__icon" />
+                  <span>{{ dingtalkLoading ? enterpriseLoginCopy.dingtalkRedirecting : enterpriseLoginCopy.dingtalkLogin }}</span>
+                </span>
+              </t-button>
+
+              <t-button v-if="oidcEnabled" theme="default" size="large" block :loading="oidcLoading" :disabled="loading"
+                class="oidc-button oidc-button--spaced" @click="handleOIDCLogin">
+                {{ oidcLoading ? $t('auth.redirectingToOIDC') : oidcLoginText }}
+              </t-button>
+
               <div class="register-cta" v-if="registrationEnabled">
                 <div class="register-cta__divider">
                   <span>{{ $t('auth.firstTime') }}</span>
@@ -210,15 +228,6 @@
                   {{ $t('auth.createAccount') }}
                 </t-button>
               </div>
-
-              <div v-if="oidcEnabled" class="oidc-divider">
-                <span>{{ $t('auth.orContinueWith') }}</span>
-              </div>
-
-              <t-button v-if="oidcEnabled" theme="default" size="large" block :loading="oidcLoading" :disabled="loading"
-                class="oidc-button" @click="handleOIDCLogin">
-                {{ oidcLoading ? $t('auth.redirectingToOIDC') : oidcLoginText }}
-              </t-button>
             </t-form>
 
             <!-- Features list -->
@@ -340,6 +349,9 @@ import {
   register,
   getOIDCAuthorizationURL,
   getOIDCConfig,
+  getDingTalkConfig,
+  getDingTalkAuthorizeURL,
+  dingTalkCallback,
   autoSetup,
   getAuthConfig,
   userInfoFromApi,
@@ -350,6 +362,8 @@ import {
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
 import { getApiBaseUrl } from '@/utils/api-base'
+import { getEnterpriseCopy } from '@/i18n/enterpriseOverrides'
+import dingtalkLogo from '@/assets/img/im/dingtalk.svg'
 
 // Import screenshot images
 import screenshot1 from '@/assets/img/screenshot-1.svg'
@@ -364,14 +378,15 @@ const basePath = import.meta.env.BASE_URL || '/'
 const authStore = useAuthStore()
 const { t, tm, locale } = useI18n()
 const { formatRole, roleIcon } = useRoleLabel()
+const enterpriseLoginCopy = computed(() => getEnterpriseCopy(locale.value).login)
 
 // Swiper modules
 const modules = [Autoplay, EffectFade, Pagination]
 
-// Carousel slides data
-const slides = [
+// Carousel slides data (任务121：风帆四大企业场景插画)
+const slides = computed(() => [
   {
-    image: screenshot4,
+    image: screenshot1,
     title: t('platform.carousel.agenticRagTitle'),
     description: t('platform.carousel.agenticRagDesc')
   },
@@ -386,11 +401,11 @@ const slides = [
     description: t('platform.carousel.wikiDesc')
   },
   {
-    image: screenshot1,
+    image: screenshot4,
     title: t('platform.carousel.smartDocRetrievalTitle'),
     description: t('platform.carousel.smartDocRetrievalDesc')
   }
-]
+])
 
 // Form references
 const formRef = ref()
@@ -399,9 +414,11 @@ const registerFormRef = ref()
 // State management
 const loading = ref(false)
 const oidcLoading = ref(false)
+const dingtalkLoading = ref(false)
 const isRegisterMode = ref(false)
 const showLanguageMenu = ref(false)
 const oidcEnabled = ref(false)
+const dingtalkEnabled = ref(false)
 const oidcProviderName = ref('')
 // Wait for configuration before showing a registration entry.
 const registrationMode = ref('')
@@ -595,6 +612,39 @@ const loadOIDCConfig = async () => {
   } catch {
     oidcEnabled.value = false
     oidcProviderName.value = ''
+  }
+}
+
+const loadDingTalkConfig = async () => {
+  try {
+    const response = await getDingTalkConfig()
+    dingtalkEnabled.value = !!response.success && !!response.enabled
+  } catch {
+    dingtalkEnabled.value = false
+  }
+}
+
+const handleDingTalkLogin = async () => {
+  if (!dingtalkEnabled.value) {
+    MessagePlugin.info(enterpriseLoginCopy.value.dingtalkNotConfigured)
+    return
+  }
+  try {
+    dingtalkLoading.value = true
+    const redirectURI = `${window.location.origin}${window.location.pathname}`
+    const response = await getDingTalkAuthorizeURL(redirectURI)
+    if (!response.success || !response.authorization_url) {
+      MessagePlugin.error(response.message || enterpriseLoginCopy.value.dingtalkFailed)
+      return
+    }
+    if (inviteToken.value) {
+      sessionStorage.setItem('weknora_pending_invite_token', inviteToken.value)
+    }
+    window.location.href = response.authorization_url
+  } catch (error: any) {
+    MessagePlugin.error(error?.message || enterpriseLoginCopy.value.dingtalkFailed)
+  } finally {
+    dingtalkLoading.value = false
   }
 }
 
@@ -792,6 +842,32 @@ onMounted(async () => {
     return
   }
 
+  const dtCode = String(route.query.authCode || route.query.code || '').trim()
+  const dtState = String(route.query.state || '').trim()
+  if (dtCode && dtState) {
+    try {
+      dingtalkLoading.value = true
+      const resp = await dingTalkCallback({ auth_code: dtCode, state: dtState })
+      if (resp.success) {
+        const pendingInvite = sessionStorage.getItem('weknora_pending_invite_token') || ''
+        sessionStorage.removeItem('weknora_pending_invite_token')
+        if (pendingInvite) {
+          await persistLoginResponse(resp, true)
+          await acceptAndEnter(pendingInvite)
+          return
+        }
+        await persistLoginResponse(resp)
+        notifyLoginSuccess(resp, t, tm, formatRole, roleIcon)
+        return
+      }
+      MessagePlugin.error(resp.message || enterpriseLoginCopy.value.dingtalkFailed)
+    } catch (error: any) {
+      MessagePlugin.error(error?.message || enterpriseLoginCopy.value.dingtalkFailed)
+    } finally {
+      dingtalkLoading.value = false
+    }
+  }
+
   if (authStore.isLoggedIn) {
     router.replace('/platform/knowledge-bases')
     return
@@ -810,6 +886,7 @@ onMounted(async () => {
   }
 
   loadOIDCConfig()
+  loadDingTalkConfig()
   loadAuthConfig()
 })
 </script>
@@ -821,7 +898,13 @@ onMounted(async () => {
   min-height: 100%;
   overflow: hidden;
   position: relative;
-  background: linear-gradient(225deg, #022c22 0%, #064e3b 15%, #065f46 25%, #047857 38%, #059669 50%, #07C05F 65%, #10B981 78%, #34D399 90%, #6EE7B7 100%);
+  --td-brand-color: #1D4ED8;
+  --td-brand-color-hover: #2563EB;
+  --td-brand-color-active: #1E40AF;
+  --td-brand-color-light: #EFF6FF;
+  --td-brand-color-focus: rgba(29, 78, 216, 0.2);
+  /* 任务121：风帆深海蓝主视觉，与领航双帆 Logo 保持一致 */
+  background: linear-gradient(225deg, #061326 0%, #0B2545 18%, #13315C 34%, #1E3A8A 50%, #1D4ED8 66%, #2563EB 80%, #3B82F6 92%, #38BDF8 100%);
 
   &::before {
     content: '';
@@ -857,7 +940,7 @@ onMounted(async () => {
   border: 2px solid rgba(255, 255, 255, 0.3);
   box-shadow:
     0 0 15px rgba(255, 255, 255, 0.35),
-    0 0 30px rgba(16, 185, 129, 0.2),
+    0 0 30px rgba(56, 189, 248, 0.28),
     inset 0 0 8px rgba(255, 255, 255, 0.1);
   display: flex;
   align-items: center;
@@ -1406,7 +1489,7 @@ onMounted(async () => {
   margin: 10px 0 0;
   padding: 8px 12px;
   border-radius: var(--app-radius-md);
-  background: var(--td-success-color-light);
+  background: var(--td-brand-color-light);
   color: var(--td-brand-color-active);
   font-size: 12.5px;
   line-height: 1.5;
@@ -1454,7 +1537,7 @@ onMounted(async () => {
     &:hover {
       border-color: var(--td-brand-color-active);
       color: var(--td-brand-color-active);
-      background: var(--td-success-color-light);
+      background: var(--td-brand-color-light);
     }
   }
 }
@@ -1566,6 +1649,33 @@ onMounted(async () => {
   font-weight: 500;
 }
 
+.oidc-button--spaced {
+  margin-top: 10px;
+}
+
+.dingtalk-button {
+  border-color: rgba(22, 119, 255, 0.35);
+  color: var(--td-text-color-primary);
+
+  &:hover {
+    border-color: #1677ff;
+    background: rgba(22, 119, 255, 0.06);
+  }
+
+  &__content {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+  }
+
+  &__icon {
+    width: 18px;
+    height: 18px;
+    display: block;
+  }
+}
+
 .form-footer {
   text-align: center;
   font-size: var(--app-text-base);
@@ -1615,8 +1725,8 @@ onMounted(async () => {
       width: 20px;
       height: 20px;
       border-radius: 50%;
-      background: var(--td-success-color-light);
-      color: var(--td-brand-color-active);
+      background: rgba(59, 130, 246, 0.12);
+      color: #1D4ED8;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -1809,7 +1919,7 @@ onMounted(async () => {
 <style lang="less">
 html[theme-mode="dark"] {
   .login-layout {
-    background: linear-gradient(225deg, #011a14 0%, #032e22 15%, #043a2c 25%, #05503d 38%, #046647 50%, #038a56 65%, #049b60 78%, #06a06a 90%, #07b074 100%);
+    background: linear-gradient(225deg, #030914 0%, #07162c 20%, #0B2545 45%, #13315C 70%, #1E3A8A 100%);
   }
 
   .knowledge-node {
@@ -1877,7 +1987,7 @@ html[theme-mode="dark"] {
   }
 
   .login-features .feature-icon {
-    background: rgba(6, 176, 77, 0.15);
+    background: rgba(59, 130, 246, 0.2);
   }
 }
 </style>

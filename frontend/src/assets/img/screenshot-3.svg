@@ -1,108 +1,77 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600">
   <defs>
-    <linearGradient id="bg3" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#F0FDF4"/>
-      <stop offset="100%" stop-color="#D1FAE5"/>
+    <linearGradient id="ff_bg3" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#EFF6FF"/>
+      <stop offset="100%" stop-color="#DBEAFE"/>
     </linearGradient>
-    <filter id="soft3" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="0" dy="8" stdDeviation="16" flood-color="#065F46" flood-opacity="0.12"/>
+    <linearGradient id="ff_poster3" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B2545"/>
+      <stop offset="55%" stop-color="#1D4ED8"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+    <filter id="ff_soft3" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="10" stdDeviation="16" flood-color="#0B2545" flood-opacity="0.14"/>
     </filter>
   </defs>
 
-  <rect width="800" height="600" fill="url(#bg3)"/>
-  <circle cx="120" cy="90" r="120" fill="#10B981" opacity="0.05"/>
-  <circle cx="700" cy="520" r="140" fill="#34D399" opacity="0.06"/>
+  <rect width="800" height="600" fill="url(#ff_bg3)"/>
+  <circle cx="130" cy="90" r="120" fill="#38BDF8" opacity="0.10"/>
+  <circle cx="690" cy="520" r="130" fill="#1D4ED8" opacity="0.08"/>
 
-  <text x="64" y="84" font-family="PingFang SC, sans-serif" font-size="32" font-weight="700" fill="#065F46">Wiki Knowledge Base</text>
-  <text x="64" y="116" font-family="PingFang SC, sans-serif" font-size="15" fill="#059669">Distill scattered documents into structured, interlinked pages and a knowledge graph</text>
+  <text x="64" y="76" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="30" font-weight="700" fill="#0B2545">对话式品牌海报与右侧多版本画布</text>
+  <text x="64" y="108" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="15" fill="#1D4ED8">自动检索部门品牌规范 · 一句话生图 · 支持画布多轮连续修改</text>
 
-  <g filter="url(#soft3)">
-    <rect x="64" y="148" width="672" height="396" rx="20" fill="#FFFFFF"/>
+  <g filter="url(#ff_soft3)">
+    <rect x="64" y="138" width="672" height="414" rx="20" fill="#FFFFFF"/>
   </g>
+  <rect x="64" y="138" width="672" height="48" rx="20" fill="#0B2545"/>
+  <rect x="64" y="166" width="672" height="20" fill="#0B2545"/>
+  <text x="235" y="167" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="600" fill="#E0F2FE" text-anchor="middle">智能推理对话</text>
+  <line x1="408" y1="138" x2="408" y2="552" stroke="#E2E8F0" stroke-width="1.5"/>
+  <text x="572" y="167" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="600" fill="#38BDF8" text-anchor="middle">右侧产物画布 · 版本对比</text>
 
-  <g transform="translate(104, 232)">
-    <rect x="16" y="16" width="120" height="156" rx="10" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="1.5"/>
-    <rect x="8" y="8" width="120" height="156" rx="10" fill="#F0FDF4" stroke="#6EE7B7" stroke-width="1.5"/>
-    <rect x="0" y="0" width="120" height="156" rx="10" fill="#FFFFFF" stroke="#10B981" stroke-width="1.5"/>
-    <g stroke="#9CA3AF" stroke-width="2" stroke-linecap="round">
-      <line x1="20" y1="28" x2="100" y2="28"/>
-      <line x1="20" y1="44" x2="100" y2="44"/>
-      <line x1="20" y1="60" x2="84" y2="60"/>
-      <line x1="20" y1="84" x2="100" y2="84"/>
-      <line x1="20" y1="100" x2="100" y2="100"/>
-      <line x1="20" y1="116" x2="72" y2="116"/>
-    </g>
-    <text x="64" y="184" font-family="PingFang SC, sans-serif" font-size="13" font-weight="600" fill="#059669" text-anchor="middle">Source Docs</text>
+  <!-- 左侧对话步骤 -->
+  <g transform="translate(86, 204)">
+    <rect width="300" height="58" rx="12" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1"/>
+    <text x="16" y="25" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="700" fill="#0B2545">“帮我做张智能门锁 S3 新品海报”</text>
+    <text x="16" y="45" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" fill="#1D4ED8">已启用：品牌海报内置技能 + 智能生图工具</text>
   </g>
 
-  <g transform="translate(258, 300)">
-    <path d="M0 12 H56" stroke="#10B981" stroke-width="3" marker-end="url(#arr3)"/>
-    <text x="30" y="-2" font-family="PingFang SC, sans-serif" font-size="12.5" font-weight="600" fill="#059669" text-anchor="middle">LLM Distill</text>
+  <g transform="translate(86, 278)">
+    <rect width="300" height="78" rx="12" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
+    <text x="16" y="24" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12.5" font-weight="700" fill="#0B2545">1. 自动检索市场部品牌规范库</text>
+    <text x="16" y="46" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" fill="#475569">主色 #0B2545 / #3B82F6 · 思源黑体</text>
+    <text x="16" y="64" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" fill="#0369A1">只向用户确认投放尺寸，绝不重复追问</text>
   </g>
 
-  <g transform="translate(336, 196)">
-    <rect width="180" height="64" rx="12" fill="#FFFFFF" stroke="#10B981" stroke-width="1.5"/>
-    <rect x="14" y="14" width="28" height="10" rx="5" fill="#10B981"/>
-    <text x="54" y="24" font-family="PingFang SC, sans-serif" font-size="13" font-weight="600" fill="#111827">Overview</text>
-    <line x1="14" y1="40" x2="166" y2="40" stroke="#E5E7EB" stroke-width="1.5"/>
-    <line x1="14" y1="52" x2="120" y2="52" stroke="#E5E7EB" stroke-width="1.5"/>
-  </g>
-  <g transform="translate(336, 276)">
-    <rect width="180" height="64" rx="12" fill="#FFFFFF" stroke="#34D399" stroke-width="1.5"/>
-    <rect x="14" y="14" width="28" height="10" rx="5" fill="#34D399"/>
-    <text x="54" y="24" font-family="PingFang SC, sans-serif" font-size="13" font-weight="600" fill="#111827">Architecture</text>
-    <line x1="14" y1="40" x2="166" y2="40" stroke="#E5E7EB" stroke-width="1.5"/>
-    <line x1="14" y1="52" x2="100" y2="52" stroke="#E5E7EB" stroke-width="1.5"/>
-  </g>
-  <g transform="translate(336, 356)">
-    <rect width="180" height="64" rx="12" fill="#FFFFFF" stroke="#6EE7B7" stroke-width="1.5"/>
-    <rect x="14" y="14" width="28" height="10" rx="5" fill="#6EE7B7"/>
-    <text x="54" y="24" font-family="PingFang SC, sans-serif" font-size="13" font-weight="600" fill="#111827">FAQ</text>
-    <line x1="14" y1="40" x2="166" y2="40" stroke="#E5E7EB" stroke-width="1.5"/>
-    <line x1="14" y1="52" x2="130" y2="52" stroke="#E5E7EB" stroke-width="1.5"/>
-  </g>
-  <g stroke="#10B981" stroke-width="1.5" stroke-dasharray="4,3">
-    <path d="M426 260 V276" fill="none"/>
-    <path d="M426 340 V356" fill="none"/>
+  <g transform="translate(86, 372)">
+    <rect width="300" height="78" rx="12" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
+    <text x="16" y="24" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12.5" font-weight="700" fill="#0B2545">2. 生成后自检与跨轮微调</text>
+    <text x="16" y="46" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" fill="#475569">支持直接说“把主标题放大并改深蓝背景”</text>
+    <text x="16" y="64" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" fill="#1D4ED8">自动引用画布上一张底图重绘 ✓</text>
   </g>
 
-  <g transform="translate(560, 196)">
-    <rect width="148" height="224" rx="14" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.5"/>
-    <text x="74" y="30" font-family="PingFang SC, sans-serif" font-size="14" font-weight="700" fill="#065F46" text-anchor="middle">Graph</text>
-    <g stroke="#10B981" stroke-width="2">
-      <line x1="40" y1="80" x2="100" y2="70"/>
-      <line x1="40" y1="80" x2="62" y2="140"/>
-      <line x1="100" y1="70" x2="110" y2="150"/>
-      <line x1="62" y1="140" x2="110" y2="150"/>
-      <line x1="62" y1="140" x2="40" y2="190"/>
-      <line x1="110" y1="150" x2="100" y2="196"/>
-    </g>
-    <g fill="#10B981">
-      <circle cx="40" cy="80" r="10"/>
-      <circle cx="100" cy="70" r="10"/>
-      <circle cx="62" cy="140" r="11"/>
-      <circle cx="110" cy="150" r="10"/>
-      <circle cx="40" cy="190" r="8"/>
-      <circle cx="100" cy="196" r="8"/>
-    </g>
-    <g fill="#A7F3D0">
-      <circle cx="40" cy="80" r="4"/>
-      <circle cx="100" cy="70" r="4"/>
-      <circle cx="62" cy="140" r="4"/>
-      <circle cx="110" cy="150" r="4"/>
-    </g>
-  </g>
+  <rect x="86" y="472" width="300" height="50" rx="12" fill="#F1F5F9"/>
+  <text x="104" y="502" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#64748B">继续改图：把角落的 Logo 留白放大一点…</text>
 
-  <g transform="translate(104, 470)" font-family="PingFang SC, sans-serif" font-size="12.5" fill="#065F46" text-anchor="middle">
-    <rect x="0" y="0" width="120" height="30" rx="15" fill="#ECFDF5"/><text x="60" y="20">Structured</text>
-    <rect x="134" y="0" width="120" height="30" rx="15" fill="#ECFDF5"/><text x="194" y="20">Auto-linked</text>
-    <rect x="268" y="0" width="120" height="30" rx="15" fill="#ECFDF5"/><text x="328" y="20">Graph</text>
-    <rect x="402" y="0" width="120" height="30" rx="15" fill="#ECFDF5"/><text x="462" y="20">Auto-sync</text>
-  </g>
+  <!-- 右侧画布 -->
+  <g transform="translate(430, 204)">
+    <rect x="0" y="0" width="76" height="28" rx="8" fill="#F1F5F9"/>
+    <text x="38" y="18" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5" fill="#64748B" text-anchor="middle">#1 初稿</text>
+    <rect x="84" y="0" width="84" height="28" rx="8" fill="#F1F5F9"/>
+    <text x="126" y="18" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5" fill="#64748B" text-anchor="middle">#2 自检版</text>
+    <rect x="176" y="0" width="108" height="28" rx="8" fill="#1D4ED8"/>
+    <text x="230" y="18" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5" font-weight="600" fill="#FFFFFF" text-anchor="middle">#3 当前版本</text>
 
-  <defs>
-    <marker id="arr3" markerWidth="9" markerHeight="9" refX="8" refY="3" orient="auto">
-      <polygon points="0 0, 9 3, 0 6" fill="#10B981"/>
-    </marker>
-  </defs>
+    <rect x="0" y="44" width="284" height="236" rx="16" fill="url(#ff_poster3)"/>
+    <circle cx="220" cy="110" r="55" fill="#FFFFFF" opacity="0.10"/>
+    <rect x="24" y="68" width="90" height="22" rx="11" fill="rgba(255,255,255,0.2)"/>
+    <text x="69" y="83" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11" fill="#FFFFFF" text-anchor="middle">2026 新品上市</text>
+    <text x="24" y="130" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="24" font-weight="700" fill="#FFFFFF">智能门锁 S3</text>
+    <text x="24" y="158" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="13" fill="#E0F2FE">全维安全防护 · 一眼归家</text>
+    <rect x="24" y="218" width="112" height="32" rx="16" fill="#FFFFFF"/>
+    <text x="80" y="239" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="700" fill="#1D4ED8" text-anchor="middle">下载高清大图</text>
+
+    <text x="142" y="308" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" fill="#475569" text-anchor="middle">保留最近 10 个版本 · 支持随时切回对照</text>
+  </g>
 </svg>
