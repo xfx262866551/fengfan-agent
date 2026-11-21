@@ -76,6 +76,9 @@
 | 73 | **知识库列表不包含公司库** | `service/knowledgebase.go:415-418` 的 `ListKnowledgeBases` 只做 `repo.ListKnowledgeBasesByTenantID(ctx, 当前租户)`，**完全不经过权限门**。所以张三（租户 11）的列表只有 `tenant_id=11` 的库，看不到 `tenant_id=1` 的公司库。<br>**注意**：**权限门本身是对的** —— `kb_tier_gate.go:276-283` 已有「公司库全公司可见」分支，实测张三按 ID 直读公司库返回 **200**。只是列表不给，用户无从知道库存在。 | 🔴 产品主线不可用 | 张三列表只有「研发部知识库/我的知识库」；`GET /api/v1/knowledge-bases/{公司库id}` → 200 | A65 |
 | 74 | **分享个人库仍要填同事 UUID** | `views/knowledge/DepartmentCatalogPanel.vue:80` 用 `<t-input placeholder="同事用户 ID">`。与任务 70 修掉的是同一类问题（管理员/用户不可能知道别人的 UUID），只是出现在另一个面板。 | 🟡 功能难用 | 浏览器实测：张三的知识库页有「分享个人库」区块，输入框提示「同事用户 ID」 | A66 |
 | 90 | **`internal/middleware` 测试编译失败（既有缺陷）** | 任务 73 给 `interfaces.TenantService` 加了 `GetCompanyRootTenant`（`types/interfaces/tenant.go:23`），但测试假实现 `fakeTenantService`（`middleware/embed_auth_test.go:136`）没同步补，导致 6 个测试文件 `build failed`、整包测试跑不了：`auth_internal_dispatch_test.go:43`、`auth_platform_api_key_test.go:75`、`auth_role_test.go:290,306`、`auth_tenantless_test.go:49`、`embed_auth_test.go:393`。<br>**与 2026-11-19 的 gofmt 批量格式化无关**——`git show HEAD:internal/middleware/auth_role_test.go \| grep -c GetCompanyRootTenant` 为 0，格式化前后一致。 | 🟡 测试不可用 | `go test ./internal/middleware/` → `FAIL ... [build failed]`；同批 18 个包都是 `ok ... [no tests to run]`，只有这一个挂 | 任务90 文内 §4 三条 + 全仓库 `go test -run '^$' ./...` 体检无新 `build failed`。详见 `任务90-修复middleware测试编译.md` |
+| 119 | **彻底消除原版多空间冲突、重做新人入司选部门页、精简侧栏菜单与清理乱码数据** | ①组织架构开启时 `resolveTenantSelfServiceCreationEnabled` 未返回 `false`，导致普通用户仍能点「创建工作空间」造孤岛租户；②`WorkspaceOnboarding.vue` 仍渲染原版「创建工作空间/查看空间邀请」；③侧栏仍暴露「共享空间（`organizations`）」且普通员工看到「产物/自动化/工具箱」；④根租户名仍为 `admin's Workspace`，库中存在 2 个 GBK 乱码知识库名与测试残留 | 🔴 业务主线冲突 | `/api/v1/auth/me` 返回 `can_create_tenant: true`；PostgreSQL `knowledge_bases` 含 2 个乱码库名 | A51 |
+
+
 
 ### A65 / A66 判定
 
