@@ -1,106 +1,144 @@
 <template>
   <main class="workspace-onboarding">
     <section class="workspace-card">
-      <div class="workspace-mark" aria-hidden="true">
-        <t-icon name="system-sum" size="30px" />
-      </div>
-      <h1 v-if="authStore.canCreateTenant">{{ $t('auth.workspaceOnboarding.title') }}</h1>
-      <h1 v-else>{{ $t('auth.workspaceOnboarding.inviteOnlyTitle') }}</h1>
-      <p v-if="authStore.canCreateTenant" class="workspace-description">
-        {{ $t('auth.workspaceOnboarding.description') }}
-      </p>
-      <p v-else class="workspace-description">
-        {{ $t('auth.workspaceOnboarding.inviteOnlyDescription') }}
-      </p>
-
-      <div v-if="policyLoading" class="policy-loading">
-        <t-loading size="small" />
-        <span>{{ $t('auth.workspaceOnboarding.loadingPolicy') }}</span>
-      </div>
-      <div v-else-if="policyLoadFailed" class="policy-error" role="alert">
-        <t-icon name="error-circle" size="20px" aria-hidden="true" />
-        <span>{{ $t('auth.workspaceOnboarding.policyLoadFailed') }}</span>
-        <t-button size="small" variant="text" @click="loadPolicy">
-          {{ $t('auth.workspaceOnboarding.retry') }}
-        </t-button>
+      <div class="workspace-mark" :class="{ 'workspace-mark--brand': orgModeEnabled }" aria-hidden="true">
+        <img v-if="orgModeEnabled" :src="`${basePath}logo/icon.svg`" alt="风帆" class="org-brand-mark" width="52"
+          height="52" />
+        <t-icon v-else name="system-sum" size="30px" />
       </div>
 
-      <template v-else>
-        <div v-if="!authStore.canCreateTenant" class="invite-only-notice">
-          <t-icon name="lock-on" size="20px" aria-hidden="true" />
-          <span>{{ $t('auth.workspaceOnboarding.inviteOnlyNotice') }}</span>
+      <!-- 任务119/A51：组织架构开启时彻底屏蔽原版「创建工作空间 / 查看空间邀请」入口，
+           新用户无部门仅见「欢迎加入公司，请申请加入所属部门」纯净界面。 -->
+      <template v-if="orgModeEnabled">
+        <h1>{{ copy.title }}</h1>
+        <p class="workspace-description">{{ copy.subtitle }}</p>
+
+        <div v-if="policyLoading" class="policy-loading">
+          <t-loading size="small" />
+          <span>{{ $t('auth.workspaceOnboarding.loadingPolicy') }}</span>
+        </div>
+        <div v-else-if="policyLoadFailed" class="policy-error" role="alert">
+          <t-icon name="error-circle" size="20px" aria-hidden="true" />
+          <span>{{ $t('auth.workspaceOnboarding.policyLoadFailed') }}</span>
+          <t-button size="small" variant="text" @click="loadPolicy">
+            {{ $t('auth.workspaceOnboarding.retry') }}
+          </t-button>
         </div>
 
-        <div class="workspace-actions" :class="{ 'workspace-actions--single': !authStore.canCreateTenant }">
-          <t-button v-if="authStore.canCreateTenant" theme="primary" size="large" @click="createVisible = true">
-            <template #icon><t-icon name="add" /></template>
-            {{ $t('auth.workspaceOnboarding.create') }}
-          </t-button>
-          <t-button
-            :theme="authStore.canCreateTenant ? 'default' : 'primary'"
-            :variant="authStore.canCreateTenant ? 'outline' : 'base'"
-            size="large"
-            @click="invitationsVisible = true"
-          >
-            <template #icon><t-icon name="mail" /></template>
-            {{ $t('auth.workspaceOnboarding.invitations') }}
-            <template v-if="authStore.pendingInvitationCount > 0">
-              ({{ authStore.pendingInvitationCount }})
-            </template>
-          </t-button>
+        <div v-else class="join-section join-section--primary">
+          <div v-if="departments.length > 0" class="join-form">
+            <t-select v-model="selectedDepartmentId" :options="departmentOptions" :placeholder="copy.selectDept"
+              size="large" class="join-select-full" />
+            <t-input v-model="joinReason" :placeholder="copy.reasonPlaceholder" size="large" />
+            <div class="join-btn-row">
+              <t-button theme="primary" size="large" block :loading="submittingJoin" @click="submitJoin">
+                {{ copy.submit }}
+              </t-button>
+              <t-button theme="default" variant="outline" size="large" :loading="checkingStatus"
+                @click="refreshApprovalStatus">
+                <template #icon><t-icon name="refresh" /></template>
+                {{ copy.refreshBtn }}
+              </t-button>
+            </div>
+          </div>
+          <div v-else class="invite-only-notice">
+            <t-icon name="info-circle" size="20px" aria-hidden="true" />
+            <span>{{ copy.noDepts }}</span>
+          </div>
+
+          <div v-if="myRequests.length > 0" class="join-status">
+            <div class="join-status__title">{{ copy.myRequestsTitle }}</div>
+            <div v-for="r in myRequests" :key="r.id" class="join-status-row">
+              <span>{{ departmentName(r.dept_tenant_id) }}</span>
+              <t-tag
+                :theme="r.status === 'pending' ? 'warning' : r.status === 'approved' ? 'success' : 'default'"
+                size="small"
+                variant="light"
+              >
+                {{ statusLabel(r.status) }}
+              </t-tag>
+            </div>
+          </div>
         </div>
       </template>
 
-      <p v-if="!policyLoading && !policyLoadFailed && authStore.canCreateTenant" class="workspace-help">
-        {{ $t('auth.workspaceOnboarding.help') }}
-      </p>
-      <p v-else-if="!policyLoading && !policyLoadFailed" class="workspace-help">
-        {{ $t('auth.workspaceOnboarding.inviteOnlyHelp') }}
-      </p>
+      <template v-else>
+        <h1 v-if="authStore.canCreateTenant">{{ $t('auth.workspaceOnboarding.title') }}</h1>
+        <h1 v-else>{{ $t('auth.workspaceOnboarding.inviteOnlyTitle') }}</h1>
+        <p v-if="authStore.canCreateTenant" class="workspace-description">
+          {{ $t('auth.workspaceOnboarding.description') }}
+        </p>
+        <p v-else class="workspace-description">
+          {{ $t('auth.workspaceOnboarding.inviteOnlyDescription') }}
+        </p>
 
-      <!-- 阶段 1d（任务67/A51②③）：无部门用户在这里提交加入申请。
-           组织架构开启时新用户没有独立空间，只能看到申请入口（A51①）。 -->
-      <div v-if="departments.length" class="join-section">
-        <h3 class="join-title">申请加入部门</h3>
-        <p class="join-desc">组织架构已启用：选择部门提交加入申请，审批通过后即可使用知识库。</p>
-        <div class="join-row">
-          <t-select v-model="selectedDepartmentId" :options="departmentOptions" placeholder="选择部门" class="join-select" />
-          <t-input v-model="joinReason" placeholder="申请理由（可选）" class="join-reason" />
-          <t-button theme="primary" :loading="submittingJoin" @click="submitJoin">提交申请</t-button>
+        <div v-if="policyLoading" class="policy-loading">
+          <t-loading size="small" />
+          <span>{{ $t('auth.workspaceOnboarding.loadingPolicy') }}</span>
         </div>
-        <div v-if="myRequests.length" class="join-status">
-          <div v-for="r in myRequests" :key="r.id" class="join-status-row">
-            <span>{{ departmentName(r.dept_tenant_id) }}</span>
-            <t-tag
-              :theme="r.status === 'pending' ? 'warning' : r.status === 'approved' ? 'success' : 'default'"
-              size="small"
-              variant="light"
-            >
-              {{ r.status === 'pending' ? '待审批' : r.status === 'approved' ? '已批准（请刷新）' : '已拒绝，可重新申请' }}
-            </t-tag>
+        <div v-else-if="policyLoadFailed" class="policy-error" role="alert">
+          <t-icon name="error-circle" size="20px" aria-hidden="true" />
+          <span>{{ $t('auth.workspaceOnboarding.policyLoadFailed') }}</span>
+          <t-button size="small" variant="text" @click="loadPolicy">
+            {{ $t('auth.workspaceOnboarding.retry') }}
+          </t-button>
+        </div>
+
+        <template v-else>
+          <div v-if="!authStore.canCreateTenant" class="invite-only-notice">
+            <t-icon name="lock-on" size="20px" aria-hidden="true" />
+            <span>{{ $t('auth.workspaceOnboarding.inviteOnlyNotice') }}</span>
           </div>
-        </div>
-      </div>
+
+          <div class="workspace-actions" :class="{ 'workspace-actions--single': !authStore.canCreateTenant }">
+            <t-button v-if="authStore.canCreateTenant" theme="primary" size="large" @click="createVisible = true">
+              <template #icon><t-icon name="add" /></template>
+              {{ $t('auth.workspaceOnboarding.create') }}
+            </t-button>
+            <t-button
+              :theme="authStore.canCreateTenant ? 'default' : 'primary'"
+              :variant="authStore.canCreateTenant ? 'outline' : 'base'"
+              size="large"
+              @click="invitationsVisible = true"
+            >
+              <template #icon><t-icon name="mail" /></template>
+              {{ $t('auth.workspaceOnboarding.invitations') }}
+              <template v-if="authStore.pendingInvitationCount > 0">
+                ({{ authStore.pendingInvitationCount }})
+              </template>
+            </t-button>
+          </div>
+        </template>
+
+        <p v-if="!policyLoading && !policyLoadFailed && authStore.canCreateTenant" class="workspace-help">
+          {{ $t('auth.workspaceOnboarding.help') }}
+        </p>
+        <p v-else-if="!policyLoading && !policyLoadFailed" class="workspace-help">
+          {{ $t('auth.workspaceOnboarding.inviteOnlyHelp') }}
+        </p>
+      </template>
 
       <button class="logout-link" type="button" @click="handleLogout">
         {{ $t('auth.logout') }}
       </button>
     </section>
 
-    <CreateTenantDialog v-model:visible="createVisible" @created="onTenantCreated" />
-    <MyInvitationsDialog v-model:visible="invitationsVisible" />
+    <CreateTenantDialog v-if="!orgModeEnabled" v-model:visible="createVisible" @created="onTenantCreated" />
+    <MyInvitationsDialog v-if="!orgModeEnabled" v-model:visible="invitationsVisible" />
   </main>
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import CreateTenantDialog from '@/components/CreateTenantDialog.vue'
 import MyInvitationsDialog from '@/components/MyInvitationsDialog.vue'
 import { logout as logoutApi } from '@/api/auth'
 import type { TenantInfo } from '@/api/tenant'
 import { useAuthStore } from '@/stores/auth'
+import { getEnterpriseCopy } from '@/i18n/enterpriseOverrides'
 import {
   createJoinRequest,
   listDepartments,
@@ -110,13 +148,19 @@ import {
 } from '@/api/organization/departments'
 
 const router = useRouter()
+const { locale } = useI18n()
 const authStore = useAuthStore()
+const basePath = import.meta.env.BASE_URL || '/'
+const copy = computed(() => getEnterpriseCopy(locale.value).onboarding)
+
+const orgModeEnabled = ref(true)
 const createVisible = ref(false)
 const invitationsVisible = ref(false)
 const policyLoading = ref(true)
 const policyLoadFailed = ref(false)
+const checkingStatus = ref(false)
 
-// 阶段 1d（任务67/A51②③）：无部门用户的加入申请。
+// 阶段 1d（任务67/119/A51）：无部门用户的加入申请。
 const departments = ref<Department[]>([])
 const myRequests = ref<DepartmentJoinRequest[]>([])
 const selectedDepartmentId = ref<number | null>(null)
@@ -128,13 +172,14 @@ const departmentOptions = ref<Array<{ value: number; label: string }>>([])
 async function loadJoinContext() {
   try {
     const [deptResp, mineResp] = await Promise.all([listDepartments(), listMyJoinRequests()])
+    orgModeEnabled.value = true
     const list: Department[] = deptResp?.data?.departments || deptResp?.departments || []
-    // 只允许申请启用中的部门。
     departments.value = list.filter((d) => d.status === 'active')
     departmentOptions.value = departments.value.map((d) => ({ value: d.id, label: d.name }))
     myRequests.value = mineResp?.data?.requests || mineResp?.requests || []
   } catch {
-    // 组织架构未开启（403）或网络失败：静默——此区块不显示。
+    // 组织架构明确未启用时回退到原版多空间引导
+    orgModeEnabled.value = false
     departments.value = []
     myRequests.value = []
   }
@@ -144,21 +189,43 @@ function departmentName(id: number) {
   return departments.value.find((d) => d.id === id)?.name || `#${id}`
 }
 
+function statusLabel(status: string) {
+  if (status === 'pending') return copy.value.statusPending
+  if (status === 'approved') return copy.value.statusApproved
+  return copy.value.statusRejected
+}
+
 async function submitJoin() {
   if (!selectedDepartmentId.value) {
-    MessagePlugin.warning('请选择部门')
+    MessagePlugin.warning(copy.value.selectWarning)
     return
   }
   submittingJoin.value = true
   try {
     await createJoinRequest(selectedDepartmentId.value, joinReason.value.trim())
-    MessagePlugin.success('申请已提交，等待公司管理员审批')
+    MessagePlugin.success(copy.value.submitSuccess)
     joinReason.value = ''
     await loadJoinContext()
   } catch (err: any) {
-    MessagePlugin.error(err?.message || '提交申请失败')
+    MessagePlugin.error(err?.message || copy.value.submitError)
   } finally {
     submittingJoin.value = false
+  }
+}
+
+async function refreshApprovalStatus() {
+  checkingStatus.value = true
+  try {
+    await authStore.refreshFromAuthMe()
+    await loadJoinContext()
+    if (authStore.hasValidTenant) {
+      MessagePlugin.success(copy.value.approvedRedirectNotice)
+      await router.replace('/platform/creatChat')
+    } else {
+      MessagePlugin.info(copy.value.pendingNotice)
+    }
+  } finally {
+    checkingStatus.value = false
   }
 }
 
@@ -171,28 +238,30 @@ async function loadPolicy() {
       policyLoadFailed.value = true
       return
     }
-    await authStore.fetchPendingInvitationCount()
+    if (!orgModeEnabled.value) {
+      await authStore.fetchPendingInvitationCount()
+    }
   } finally {
     policyLoading.value = false
   }
 }
 
 onMounted(async () => {
-  await loadPolicy()
   await loadJoinContext()
+  await loadPolicy()
 })
 
 watch(
   () => authStore.hasValidTenant,
   (ready) => {
-    if (ready) router.replace('/platform/knowledge-bases')
+    if (ready) router.replace('/platform/creatChat')
   },
 )
 
 async function onTenantCreated(tenant: TenantInfo) {
   await authStore.refreshFromAuthMe()
   authStore.setSelectedTenant(tenant.id, tenant.name)
-  await router.replace('/platform/knowledge-bases')
+  await router.replace('/platform/creatChat')
 }
 
 async function handleLogout() {
@@ -209,13 +278,14 @@ async function handleLogout() {
   place-items: center;
   padding: 32px 20px;
   background:
-    radial-gradient(circle at 20% 10%, color-mix(in srgb, var(--td-brand-color) 12%, transparent), transparent 38%),
+    radial-gradient(circle at 20% 10%, rgba(29, 78, 216, 0.14), transparent 42%),
+    radial-gradient(circle at 80% 90%, rgba(56, 189, 248, 0.12), transparent 40%),
     var(--td-bg-color-page);
 }
 
 .workspace-card {
-  width: min(520px, 100%);
-  padding: 44px;
+  width: min(540px, 100%);
+  padding: 42px;
   border: 1px solid var(--td-component-stroke);
   border-radius: 20px;
   background: var(--td-bg-color-container);
@@ -234,11 +304,20 @@ async function handleLogout() {
   background: var(--td-brand-color-light);
 }
 
+.workspace-mark--brand {
+  background: rgba(29, 78, 216, 0.08);
+}
+
+.org-brand-mark {
+  display: block;
+  object-fit: contain;
+}
+
 h1 {
   margin: 0;
   color: var(--td-text-color-primary);
-  font-size: 26px;
-  line-height: 1.3;
+  font-size: 24px;
+  line-height: 1.35;
 }
 
 .workspace-description,
@@ -248,7 +327,8 @@ h1 {
 }
 
 .workspace-description {
-  margin: 14px 0 28px;
+  margin: 12px 0 24px;
+  font-size: var(--app-text-base);
 }
 
 .workspace-actions {
@@ -302,6 +382,7 @@ h1 {
 }
 
 .logout-link {
+  margin-top: 20px;
   border: 0;
   padding: 6px 10px;
   color: var(--td-text-color-secondary);
@@ -313,46 +394,46 @@ h1 {
   color: var(--td-brand-color);
 }
 
-/* 阶段 1d：加入申请区块 */
+/* 阶段 1d：纯净入部申请表单 */
 .join-section {
-  margin-top: 20px;
-  padding-top: 16px;
-  border-top: 1px dashed var(--td-component-stroke);
+  margin-top: 8px;
   text-align: left;
 }
 
-.join-title {
-  margin: 0 0 4px;
-  font-size: var(--app-text-lg);
-  font-weight: 600;
+.join-section--primary {
+  padding-top: 8px;
 }
 
-.join-desc {
-  margin: 0 0 12px;
-  color: var(--td-text-color-secondary);
-  font-size: var(--app-text-sm);
-}
-
-.join-row {
+.join-form {
   display: flex;
-  gap: 8px;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.join-select-full {
+  width: 100%;
+}
+
+.join-btn-row {
+  display: flex;
+  gap: 10px;
   align-items: center;
-}
-
-.join-select {
-  width: 180px;
-  flex-shrink: 0;
-}
-
-.join-reason {
-  flex: 1;
+  margin-top: 4px;
 }
 
 .join-status {
-  margin-top: 10px;
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--td-component-stroke);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
+}
+
+.join-status__title {
+  font-size: var(--app-text-sm);
+  font-weight: 600;
+  color: var(--td-text-color-primary);
 }
 
 .join-status-row {
@@ -368,8 +449,10 @@ h1 {
     padding: 32px 22px;
   }
 
-  .workspace-actions {
+  .workspace-actions,
+  .join-btn-row {
     grid-template-columns: 1fr;
+    flex-direction: column;
   }
 }
 </style>

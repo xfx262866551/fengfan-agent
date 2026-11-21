@@ -98,7 +98,15 @@ export const useMenuStore = defineStore('menuStore', () => {
       if (item.path === 'marketing') {
         return false
       }
-      if (item.path === 'organizations' && !authStore.hasRole('admin')) {
+      // 任务119/A51：企业单公司组织架构模式下，跨部门访问统一走「部门借调/分享」，
+      // 彻底隐藏原版「共享空间 (organizations)」，避免与部门概念冲突或形成旁路。
+      if (item.path === 'organizations') {
+        return false
+      }
+      // 任务119/A51：精简普通员工侧栏，开发者/运维类入口（产物、自动化、工具箱）
+      // 仅向管理员以上角色展示，普通员工保留「新对话、知识库、智能体、文档工作流」。
+      if ((item.path === 'artifacts' || item.path === 'automations' || item.path === 'toolbox') &&
+          !authStore.hasRole('admin') && !authStore.isCompanyAdmin) {
         return false
       }
       // 运营统计与外部数据源仅公司管理员可见（部门管理员与普通员工不展示）。

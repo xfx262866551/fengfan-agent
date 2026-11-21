@@ -24,27 +24,9 @@
             <div class="user-email">{{ userEmail }}</div>
           </template>
         </div>
+    <!-- 用户名与角色信息 -->
     </div>
-    <GlobalInvitationBell v-if="!uiStore.sidebarCollapsed" v-slot="{ count, open }">
-      <t-tooltip :content="t('notifications.title')" placement="top">
-        <button type="button" class="user-notify" :class="{ 'is-open': open }"
-          :aria-label="t('notifications.title')" @click.stop>
-          <t-badge :count="count" :max-count="99" size="small" :offset="[2, -2]">
-            <t-icon name="notification" size="16px" />
-          </t-badge>
-        </button>
-      </t-tooltip>
-    </GlobalInvitationBell>
-    </div>
-    <GlobalInvitationBell v-if="uiStore.sidebarCollapsed" v-slot="{ count, open }">
-      <t-tooltip :content="t('notifications.title')" placement="right">
-        <button type="button" class="user-notify" :class="{ 'is-open': open }"
-          :aria-label="t('notifications.title')" @click.stop>
-          <t-icon name="notification" size="16px" />
-          <i v-if="count > 0" class="user-notify__dot" aria-hidden="true" />
-        </button>
-      </t-tooltip>
-    </GlobalInvitationBell>
+    <!-- 任务119/A51：组织架构下员工通过部门审批入司，隐藏原版空间邀请铃铛 -->
 
     <!-- 下拉菜单 -->
     <Transition name="dropdown">
@@ -190,16 +172,8 @@
             {{ $t('tenant.switcher.empty') }}
           </div>
         </div>
-        <!-- 自助创建入口与 /auth/me 返回的后端能力保持一致。 -->
-        <div v-if="authStore.canCreateTenant" class="tenant-submenu-create" @click="openCreateTenantDialog">
-          <t-icon name="add" class="tenant-submenu-create-icon" />
-          <span class="tenant-submenu-create-label">{{ $t('tenant.create.action') }}</span>
-        </div>
       </div>
     </Teleport>
-
-    <!-- 创建工作区弹窗 -->
-    <CreateTenantDialog v-model:visible="createTenantDialogVisible" @created="onTenantCreated" />
   </div>
 </template>
 
@@ -211,14 +185,11 @@ import { useAuthStore } from '@/stores/auth'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { logout as logoutApi } from '@/api/auth'
 import { useI18n } from 'vue-i18n'
-import CreateTenantDialog from '@/components/CreateTenantDialog.vue'
-import GlobalInvitationBell from '@/components/GlobalInvitationBell.vue'
 import {
   navigateAfterTenantSwitch,
   persistLastActiveTenantPreference,
   stashTenantSwitchToast,
 } from '@/utils/tenantSwitch'
-import type { TenantInfo } from '@/api/tenant'
 import { useRoleLabel, useHomeTenant } from '@/composables/useRoleLabel'
 import { getRootZoom, rectToCssPx, cssViewportSize } from '@/utils/zoom'
 import { openNewUserGuide } from '@/config/contextualGuides'
@@ -235,23 +206,27 @@ const { homeTenantId, isHomeTenantActive, isHomeTenant } = useHomeTenant()
 // 顶部用户卡片展示的空间名 / 当前角色：跟着 tenant 切换器实时变。
 // activeTenantName 优先用切换器选中的名字（含 fallback 到 home tenant 名字），
 // 单空间用户也能正常显示自己的 home tenant 名。
+const normalizeCompanyDisplayName = (name?: string) => {
+  const trimmed = (name || '').trim()
+  if (trimmed === "admin's Workspace") return '风帆科技（总公司）'
+  return trimmed
+}
+
 const activeTenantName = computed(() => {
   return (
-    authStore.selectedTenantName ||
-    authStore.tenant?.name ||
+    normalizeCompanyDisplayName(authStore.selectedTenantName || undefined) ||
+    normalizeCompanyDisplayName(authStore.tenant?.name) ||
     ''
   )
 })
 const currentRoleLabel = computed(() => formatRole(authStore.currentTenantRole))
 const currentRoleIcon = computed(() => roleIcon(authStore.currentTenantRole))
 
-// 单空间用户（memberships <= 1 且非 superuser）= 永远 home + owner，第三
-// 行就是 user-email 信息的重复，没必要占视觉空间；只对多空间 / superuser
-// 渲染。Lite 模式下没有 RBAC 概念，统一隐藏。
+// 任务119/A51：显示公司/所属部门名称与用户名·角色（不再仅对多空间才显示）。
+// Lite 模式下无组织概念，保持隐藏。
 const showTenantIdentityLine = computed(() => {
   if (authStore.isLiteMode) return false
-  if (authStore.canAccessAllTenants) return true
-  return (authStore.memberships ?? []).length > 1
+  return Boolean(activeTenantName.value)
 })
 
 // 快捷入口使用“管理能力”而不是页面最低可见角色：成员名册和模型列表允许
@@ -319,30 +294,6 @@ const closeAll = () => {
   menuVisible.value = false
 }
 
-// ---------- Create new tenant ----------
-// 普通用户在空间子菜单底部点 "+ 创建新工作区" → 弹 CreateTenantDialog →
-// 后端写一行 owner 的 tenant_members → 直接切到新空间。复用 switchToTenant
-// 同款的 setSelectedTenant + navigateAfterTenantSwitch 链路，避免 token
-// 依然指向旧空间带来的 SSE / store 不一致。
-const createTenantDialogVisible = ref(false)
-
-const openCreateTenantDialog = () => {
-  closeAll()
-  if (!authStore.canCreateTenant) {
-    MessagePlugin.info(t('tenant.create.disabled'))
-    return
-  }
-  createTenantDialogVisible.value = true
-}
-
-const onTenantCreated = async (newTenant: TenantInfo) => {
-  await authStore.refreshFromAuthMe()
-  authStore.setSelectedTenant(newTenant.id, newTenant.name)
-  const persist = persistLastActiveTenantPreference(newTenant.id)
-  Promise.race([persist, new Promise((r) => setTimeout(r, 300))])
-    .finally(() => navigateAfterTenantSwitch())
-}
-
 // ---------- Tenant switcher submenu ----------
 //
 // Same hover-driven submenu pattern; data comes from
@@ -372,7 +323,7 @@ const switchableMemberships = computed<Membership[]>(() => {
 // TenantSelector for the "any tenant in the system" case, so we don't
 // double-show that here.
 const showTenantSwitcher = computed(() => {
-  return switchableMemberships.value.length >= 1
+  return authStore.canCreateTenant ? switchableMemberships.value.length >= 1 : switchableMemberships.value.length > 1
 })
 
 const isCurrentTenant = (id: number) => {
@@ -380,8 +331,10 @@ const isCurrentTenant = (id: number) => {
   return active != null && Number(active) === Number(id)
 }
 
-const tenantDisplayName = (m: Membership) =>
-  m.tenant_name && m.tenant_name.trim() !== '' ? m.tenant_name : `#${m.tenant_id}`
+const tenantDisplayName = (m: Membership) => {
+  const normalized = normalizeCompanyDisplayName(m.tenant_name)
+  return normalized !== '' ? normalized : `#${m.tenant_id}`
+}
 
 const tenantInitial = (m: Membership) => {
   const name = tenantDisplayName(m).trim()
