@@ -429,6 +429,20 @@ const invalidIdentPlaceholder = "__weknora_invalid_ident__"
 //
 // 这样 `FROM "forbidden"`、“SELECT `salary` FROM t“ 与不写引号的同形 SQL
 // 走完全相同的分析路径，引号不再是一条绕过通道。
+func unquoteSQLIdent(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	switch raw[0] {
+	case '"', '`':
+		return strings.Trim(raw, string(raw[0]))
+	case '[':
+		return strings.TrimSuffix(strings.TrimPrefix(raw, "["), "]")
+	default:
+		return raw
+	}
+}
+
 func sqlAnalysisText(segs []sqlSeg) string {
 	var b strings.Builder
 	for _, s := range segs {
@@ -437,13 +451,7 @@ func sqlAnalysisText(segs []sqlSeg) string {
 			b.WriteString(s.text)
 			b.WriteByte(' ')
 		case segQuotedIdent:
-			cleaned := s.text
-			switch cleaned[0] {
-			case '"', '`':
-				cleaned = strings.Trim(cleaned, string(cleaned[0]))
-			case '[':
-				cleaned = strings.TrimSuffix(strings.TrimPrefix(cleaned, "["), "]")
-			}
+			cleaned := unquoteSQLIdent(s.text)
 			if tableNameRe.MatchString(cleaned) {
 				b.WriteString(" " + cleaned + " ")
 			} else {
@@ -573,17 +581,8 @@ func extractTables(segs []sqlSeg) []string {
 
 // normalizeTableName 去掉引号/反引号/方括号并小写；非法形态返回空（由白名单拒绝）。
 func normalizeTableName(raw string) string {
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return ""
-	}
-	switch s[0] {
-	case '"', '`':
-		s = strings.Trim(s, string(s[0]))
-	case '[':
-		s = strings.TrimSuffix(strings.TrimPrefix(s, "["), "]")
-	}
-	if !tableNameRe.MatchString(s) {
+	s := unquoteSQLIdent(strings.TrimSpace(raw))
+	if s == "" || !tableNameRe.MatchString(s) {
 		return ""
 	}
 	return strings.ToLower(s)
@@ -596,11 +595,33 @@ func normalizeTableName(raw string) string {
 // （SELECT * / SELECT DISTINCT * / 列表中的 ,* / t.*）一律拒绝——
 // SELECT * 的结果集里根本没有列名字样，不拦的话敏感列会被原样带出。
 func checkSensitiveColumns(segs []sqlSeg, sensitive map[string]struct{}) error {
-	analysis := sqlAnalysisText(segs)
 	if len(sensitive) == 0 {
 		// 未配置敏感列时通配投影合法，直接放行。
 		return nil
 	}
+	// 任务118/A24：引号内容含空格/特殊字符等不满足 tableNameRe 时，sqlAnalysisText 会把
+	// 整段替换为 invalidIdentPlaceholder，导致敏感列名文本从分析流消失。在替换前先直接
+	// 扫一遍 segQuotedIdent 原文，命中即拦截。
+	for _, s := range segs {
+		if s.kind != segQuotedIdent {
+			continue
+		}
+		unquoted := unquoteSQLIdent(s.text)
+		lowerTrimmed := strings.ToLower(strings.TrimSpace(unquoted))
+		if _, bad := sensitive[lowerTrimmed]; bad {
+			return &SQLCheckError{
+				Rule: "sensitive-column", Detail: "column is marked sensitive: " + lowerTrimmed,
+			}
+		}
+		for _, ident := range sqlCodeIdentifiers(unquoted) {
+			if _, bad := sensitive[ident]; bad {
+				return &SQLCheckError{
+					Rule: "sensitive-column", Detail: "column is marked sensitive: " + ident,
+				}
+			}
+		}
+	}
+	analysis := sqlAnalysisText(segs)
 	for _, ident := range sqlCodeIdentifiers(analysis) {
 		if _, bad := sensitive[ident]; bad {
 			return &SQLCheckError{

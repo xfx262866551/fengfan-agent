@@ -307,12 +307,18 @@ func TestSQLCheckerQuotedIdentCannotBypass(t *testing.T) {
 		})
 	}
 
-	// 引号包裹的敏感列 → sensitive-column
+	// 引号包裹的敏感列 → sensitive-column（含任务118 含空格等非法引号标识符）
 	for _, sql := range []string{
 		"SELECT `salary` FROM employees",
 		"SELECT \"salary\" FROM employees",
 		"SELECT [salary] FROM employees",
 		"SELECT e.\"id_card\" FROM employees e",
+		"SELECT \"salary \" FROM employees",
+		"SELECT \" salary\" FROM employees",
+		"SELECT \"x salary\" FROM employees",
+		"SELECT `salary ` FROM employees",
+		"SELECT [salary ] FROM employees",
+		"SELECT \"SALARY \" FROM employees",
 	} {
 		t.Run("column:"+sql, func(t *testing.T) {
 			_, err := c.Check(sql, allowed, sensitive, 10)
