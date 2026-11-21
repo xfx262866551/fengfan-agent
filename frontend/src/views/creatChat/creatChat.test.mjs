@@ -22,3 +22,9 @@ test('new-session page has a single project button flush above the composer', ()
   assert.doesNotMatch(source, /t-select/)
   assert.doesNotMatch(source, /project-dir-picker/)
 })
+
+test('enterprise scenario cards auto-enable builtin smart reasoning when on quick answer', () => {
+  assert.match(source, /BUILTIN_SMART_REASONING_ID/)
+  assert.match(source, /selectScenarioCard/)
+  assert.match(source, /settingsStore\.selectAgent\(BUILTIN_SMART_REASONING_ID,\s*null\)/)
+})

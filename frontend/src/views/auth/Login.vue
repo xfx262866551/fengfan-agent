@@ -1202,6 +1202,17 @@ onMounted(async () => {
     transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
   }
 
+  :deep(.swiper-slide) {
+    opacity: 0 !important;
+    pointer-events: none;
+    transition: opacity var(--app-motion-slow) ease;
+  }
+
+  :deep(.swiper-slide-active) {
+    opacity: 1 !important;
+    pointer-events: auto;
+  }
+
   :deep(.swiper-pagination) {
     bottom: 15px !important;
     z-index: 10;

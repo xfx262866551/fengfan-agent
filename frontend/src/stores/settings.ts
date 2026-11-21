@@ -76,7 +76,7 @@ const defaultSettings: Settings = {
   endpoint: getApiBaseUrl(),
   apiKey: "",
   knowledgeBaseId: "",
-  isAgentEnabled: false,
+  isAgentEnabled: true,
   agentConfig: {
     maxIterations: 5,
     temperature: 0.7,
@@ -106,7 +106,7 @@ const defaultSettings: Settings = {
     rerankModelId: "",
     selectedChatModelId: "",  // 用户当前选择的对话模型ID
   },
-  selectedAgentId: BUILTIN_QUICK_ANSWER_ID,  // 默认选中快速问答模式
+  selectedAgentId: BUILTIN_SMART_REASONING_ID,  // 默认选中智能推理模式（任务122：企业场景与内置技能开箱即用）
   selectedAgentSourceTenantId: null as string | null,  // 共享智能体来源空间 ID
   autoCheckUpdate: true,
 };

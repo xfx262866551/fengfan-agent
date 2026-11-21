@@ -94,7 +94,7 @@ import InputField from '@/components/Input-field.vue';
 import { createSessions } from "@/api/chat/index";
 import { pickHostProjectDir } from '@/utils/desktopProjectDir';
 import { projectDirBasename, shouldRenderHostProjectSettings, withOptionalProjectDir } from '@/utils/hostWorkspace';
-import { getSuggestedQuestions } from "@/api/agent/index";
+import { getSuggestedQuestions, BUILTIN_QUICK_ANSWER_ID, BUILTIN_SMART_REASONING_ID } from "@/api/agent/index";
 import type { SuggestedQuestion } from "@/api/agent/index";
 import { questionOriginFromSuggestion, type SendMessageOptions } from '@/utils/questionOrigin';
 import { useMenuStore } from '@/stores/menu';
@@ -262,6 +262,9 @@ const handleSuggestedQuestionClick = (item: SuggestedQuestion) => {
 };
 
 const selectScenarioCard = (prompt: string) => {
+    if (settingsStore.selectedAgentId === BUILTIN_QUICK_ANSWER_ID) {
+        settingsStore.selectAgent(BUILTIN_SMART_REASONING_ID, null);
+    }
     inputFieldRef.value?.prefill(prompt);
     inputFieldRef.value?.focusInput();
 };
