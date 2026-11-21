@@ -1,9 +1,2 @@
--- 回滚：移除演练只读角色与 Schema（任务124）。
-DO $$
-BEGIN
-	IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'oa_readonly') THEN
-		DROP ROLE IF EXISTS oa_readonly;
-	END IF;
-END $$;
-
-DROP SCHEMA IF EXISTS oa_center CASCADE;
+-- 任务137/#3：演练角色与 Schema 已剥离至 scripts/seed-oa-datacenter.sql
+SELECT 1; -- moved to scripts/seed-oa-datacenter.sql for cloud RDS compatibility

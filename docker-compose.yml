@@ -1,6 +1,6 @@
 services:
   frontend:
-    image: wechatopenai/weknora-ui:${WEKNORA_VERSION:-latest}
+    image: fengfan-ui:${WEKNORA_VERSION:-latest}
     # Multi-stage Dockerfile builds dist inside the image (no host npm required).
     # Optional: NPM_REGISTRY=https://registry.npmmirror.com docker compose build frontend
     # VITE_FRONTEND_COMMIT: start_all.sh / make docker-build-frontend inject git;
@@ -34,7 +34,7 @@ services:
     restart: unless-stopped
 
   app:
-    image: wechatopenai/weknora-app:${WEKNORA_VERSION:-latest}
+    image: fengfan-app:${WEKNORA_VERSION:-latest}
     build:
       context: .
       dockerfile: docker/Dockerfile.app
@@ -86,8 +86,8 @@ services:
       - .env
     environment:
       # ========== 日志 ==========
-      # 日志级别，默认debug
-      - LOG_LEVEL=${LOG_LEVEL:-debug}
+      # 日志级别，生产默认 info
+      - LOG_LEVEL=${LOG_LEVEL:-info}
       # 日志文件路径（留空则只输出 stdout）；LLM_DEBUG_LOG 开启时同目录写 llm_debug.log
       - LOG_PATH=${LOG_PATH:-}
       # 自定义日志格式模板，必须包含 %msg；显式留空用默认格式，未设置时兼容旧变量
@@ -119,6 +119,8 @@ services:
       # - APP_EXTERNAL_URL=${APP_EXTERNAL_URL:-}
       # 前端外部 origin，用于邀请链接等绝对 URL（留空走 host-relative）
       - FRONTEND_BASE_URL=${FRONTEND_BASE_URL:-}
+      # 跨域允许的 Origin 白名单（逗号分隔，生产建议显式指定正式域名）
+      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-}
       # ========== 对象存储 - 腾讯云 COS ==========
       - COS_SECRET_ID=${COS_SECRET_ID:-}
       - COS_SECRET_KEY=${COS_SECRET_KEY:-}
@@ -130,10 +132,10 @@ services:
       - COS_TEMP_REGION=${COS_TEMP_REGION:-}
 
       # 认证 / 空间 / RBAC / 审计
-      # 禁止新用户注册（生产建议 true）
-      - DISABLE_REGISTRATION=${DISABLE_REGISTRATION:-false}
+      # 禁止新用户注册（生产默认 true，防公网任意注册）
+      - DISABLE_REGISTRATION=${DISABLE_REGISTRATION:-true}
       # 开启后密码必须包含大小写字母、数字和特殊字符，特殊字符包含：!@#$%^&*()_+-=[]{}|;:,.<>?
-      - WEKNORA_AUTH_COMPLEX_PASSWORD_ENABLED=${WEKNORA_AUTH_COMPLEX_PASSWORD_ENABLED:-false}
+      - WEKNORA_AUTH_COMPLEX_PASSWORD_ENABLED=${WEKNORA_AUTH_COMPLEX_PASSWORD_ENABLED:-true}
       # 公开注册后的默认空间策略：create_personal（默认，自动创建个人空间）/ tenantless
       - WEKNORA_AUTH_DEFAULT_TENANT_MODE=${WEKNORA_AUTH_DEFAULT_TENANT_MODE:-create_personal}
       # 启用跨空间访问（需配合用户的 CanAccessAllTenants 权限；默认 false
@@ -145,8 +147,9 @@ services:
       - WEKNORA_INVITATION_TTL=${WEKNORA_INVITATION_TTL:-168h}
       # 审计日志保留天数（0 禁用清理，默认 90）
       - WEKNORA_AUDIT_RETENTION_DAYS=${WEKNORA_AUDIT_RETENTION_DAYS:-180}
-      # ── 风帆企业版出厂基线（任务117/A43；均为安全默认值，见 .env.example）──
+      # ── 风帆企业版出厂基线（任务117/137/A17/A43；均为安全默认值，见 .env.example）──
       - ENTERPRISE_ORG_STRUCTURE=${ENTERPRISE_ORG_STRUCTURE:-true}
+      - ENTERPRISE_ORG_STRUCTURE_ENABLED=${ENTERPRISE_ORG_STRUCTURE_ENABLED:-true}
       - WEKNORA_TENANT_SELF_SERVICE_CREATION_ENABLED=${WEKNORA_TENANT_SELF_SERVICE_CREATION_ENABLED:-false}
       - ENTERPRISE_TIER_WRITE_GATE=${ENTERPRISE_TIER_WRITE_GATE:-true}
       - ENTERPRISE_AGENT_SCOPE_BY_PERMISSION=${ENTERPRISE_AGENT_SCOPE_BY_PERMISSION:-true}
@@ -155,6 +158,7 @@ services:
       - ENTERPRISE_AGENT_TOOL_WHITELIST=${ENTERPRISE_AGENT_TOOL_WHITELIST:-true}
       - ENTERPRISE_AGENT_CONFIRM_RISKY=${ENTERPRISE_AGENT_CONFIRM_RISKY:-true}
       - ENTERPRISE_EVAL_CONSOLE=${ENTERPRISE_EVAL_CONSOLE:-false}
+      - ENABLE_DEMO_SEED=${ENABLE_DEMO_SEED:-false}
       # 营销出图（阶段2a）：不配 BASE_URL 时出图工具不注册，其余能力不受影响
       - MARKETING_IMAGE_BASE_URL=${MARKETING_IMAGE_BASE_URL:-}
       - MARKETING_IMAGE_API_KEY=${MARKETING_IMAGE_API_KEY:-}
@@ -172,6 +176,7 @@ services:
       - DB_USER=${DB_USER:-}
       - DB_PASSWORD=${DB_PASSWORD:-}
       - DB_NAME=${DB_NAME:-}
+      - DB_SSLMODE=${DB_SSLMODE:-disable}
       - DB_MAX_OPEN_CONNS=${DB_MAX_OPEN_CONNS:-}
       # SQLite 驱动时使用（DB_DRIVER=sqlite）；postgres 驱动忽略
       # - DB_PATH=${DB_PATH:-}

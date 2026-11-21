@@ -27,6 +27,7 @@ func (f *fakeSSOExchanger) ExchangeUser(ctx context.Context, authCode string) (*
 type fakeUserGateway struct {
 	byID         map[string]*types.User
 	provisioned  int
+	lastMode     types.TenantProvisioningMode
 	tokensIssued int
 }
 
@@ -41,6 +42,7 @@ func (g *fakeUserGateway) ProvisionUser(
 	ctx context.Context, info *types.OIDCUserInfo, mode types.TenantProvisioningMode,
 ) (*types.User, error) {
 	g.provisioned++
+	g.lastMode = mode
 	return &types.User{ID: "user-new-" + info.Email, IsActive: true}, nil
 }
 
@@ -235,4 +237,59 @@ func TestResolveUserRejectsSplitIdentityConflict(t *testing.T) {
 
 	_, err := svc.LoginWithDingTalk(context.Background(), "code-conflict", types.TenantProvisioningCreatePersonal)
 	require.ErrorIs(t, err, ErrIdentityAlreadyBound)
+}
+
+// 任务138/#9：① LoginWithDingTalk 透传 provisioning 参数到 resolveUser -> gateway.ProvisionUser，
+// 默认空值时兜底为 TenantProvisioningTenantless（不再硬编码 TenantProvisioningCreatePersonal）。
+func TestLoginWithDingTalkPropagatesProvisioningMode(t *testing.T) {
+	t.Run("explicit tenantless mode is propagated", func(t *testing.T) {
+		ex := &fakeSSOExchanger{info: &types.DingTalkUserInfo{
+			UserID: "dt-prov-1", UnionID: "un-prov-1", Name: "新员工甲",
+		}}
+		svc, gateway, _ := newSSOHarness(t, ex)
+		resp, err := svc.LoginWithDingTalk(context.Background(), "code-1", types.TenantProvisioningTenantless)
+		require.NoError(t, err)
+		assert.True(t, resp.Success)
+		assert.Equal(t, 1, gateway.provisioned)
+		assert.Equal(t, types.TenantProvisioningTenantless, gateway.lastMode)
+	})
+
+	t.Run("empty provisioning defaults to tenantless", func(t *testing.T) {
+		ex := &fakeSSOExchanger{info: &types.DingTalkUserInfo{
+			UserID: "dt-prov-2", UnionID: "un-prov-2", Name: "新员工乙",
+		}}
+		svc, gateway, _ := newSSOHarness(t, ex)
+		resp, err := svc.LoginWithDingTalk(context.Background(), "code-2", "")
+		require.NoError(t, err)
+		assert.True(t, resp.Success)
+		assert.Equal(t, 1, gateway.provisioned)
+		assert.Equal(t, types.TenantProvisioningTenantless, gateway.lastMode)
+	})
+
+	t.Run("explicit create_personal mode is honored", func(t *testing.T) {
+		ex := &fakeSSOExchanger{info: &types.DingTalkUserInfo{
+			UserID: "dt-prov-3", UnionID: "un-prov-3", Name: "新员工丙",
+		}}
+		svc, gateway, _ := newSSOHarness(t, ex)
+		resp, err := svc.LoginWithDingTalk(context.Background(), "code-3", types.TenantProvisioningCreatePersonal)
+		require.NoError(t, err)
+		assert.True(t, resp.Success)
+		assert.Equal(t, 1, gateway.provisioned)
+		assert.Equal(t, types.TenantProvisioningCreatePersonal, gateway.lastMode)
+	})
+}
+
+// 任务138/#9：③ GetAuthorizeURLWithMode 将 state_mode 签入 HMAC state 载荷。
+func TestGetAuthorizeURLWithModeSignsMode(t *testing.T) {
+	t.Setenv(DingTalkAppKeyEnv, "test-app-key")
+	svc := &DingTalkSSOService{}
+
+	_, bindState, bindNonce, err := svc.GetAuthorizeURLWithMode(
+		context.Background(), "https://app.example/cb", "bind",
+	)
+	require.NoError(t, err)
+	payload, err := secutils.VerifyOIDCState(bindState)
+	require.NoError(t, err)
+	assert.Equal(t, bindNonce, payload.Nonce)
+	assert.Equal(t, "bind", payload.Mode)
 }

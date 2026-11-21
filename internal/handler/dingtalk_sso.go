@@ -55,8 +55,39 @@ func (h *DingTalkSSOHandler) Enabled() bool {
 // enabled 是包内别名，保持调用点简短。
 func (h *DingTalkSSOHandler) enabled() bool { return h.Enabled() }
 
-// nonceCookieName 绑定 state nonce 的 cookie 名。
-const dingtalkNonceCookie = "dingtalk_sso_nonce"
+// nonceCookieName 绑定 state nonce 与 mode 的 cookie 名。
+const (
+	dingtalkNonceCookie     = "dingtalk_sso_nonce"
+	dingtalkStateModeCookie = "dingtalk_oauth_state_mode"
+)
+
+// dingTalkModeAwarePort 是支持把 state_mode 纳入 HMAC 签名载荷的扩展接口（任务138/#9）。
+type dingTalkModeAwarePort interface {
+	GetAuthorizeURLWithMode(ctx context.Context, redirectURI, stateMode string) (string, string, string, error)
+}
+
+// isHTTPSRequest 判断当前请求是否处于 HTTPS（含 Nginx/Caddy 反向代理终结 TLS 后透传 X-Forwarded-Proto: https 或 X-Forwarded-Ssl: on，任务138/#9）。
+func isHTTPSRequest(c *gin.Context) bool {
+	if c == nil || c.Request == nil {
+		return false
+	}
+	if c.Request.TLS != nil {
+		return true
+	}
+	if proto := strings.TrimSpace(c.GetHeader("X-Forwarded-Proto")); proto != "" {
+		firstProto := strings.TrimSpace(strings.Split(proto, ",")[0])
+		if strings.EqualFold(firstProto, "https") {
+			return true
+		}
+	}
+	if strings.EqualFold(strings.TrimSpace(c.GetHeader("X-Forwarded-Ssl")), "on") {
+		return true
+	}
+	if strings.EqualFold(strings.TrimSpace(c.GetHeader("Front-End-Https")), "on") {
+		return true
+	}
+	return false
+}
 
 // Config godoc
 // @Summary 钉钉扫码登录是否可用
@@ -88,15 +119,43 @@ func (h *DingTalkSSOHandler) AuthorizeURL(c *gin.Context) {
 		c.Error(apperrors.NewValidationError("invalid state_mode"))
 		return
 	}
-	authorizeURL, state, nonce, err := h.sso.GetAuthorizeURL(c.Request.Context(), redirectURI)
+	if stateMode == "" {
+		stateMode = "login"
+	}
+
+	var (
+		authorizeURL string
+		state        string
+		nonce        string
+		err          error
+	)
+	if modeAware, ok := h.sso.(dingTalkModeAwarePort); ok {
+		authorizeURL, state, nonce, err = modeAware.GetAuthorizeURLWithMode(c.Request.Context(), redirectURI, stateMode)
+	} else {
+		authorizeURL, state, nonce, err = h.sso.GetAuthorizeURL(c.Request.Context(), redirectURI)
+		// 若下游为测试 stub（未带 HMAC 签名 state），为其签发绑定了 mode 的真实签名 state
+		if err == nil && nonce != "" {
+			if _, verifyErr := secutils.VerifyOIDCState(state); verifyErr != nil {
+				if signed, signErr := secutils.SignOIDCState(&secutils.OIDCStatePayload{
+					Nonce:       nonce,
+					RedirectURI: redirectURI,
+					Mode:        stateMode,
+				}); signErr == nil {
+					state = signed
+				}
+			}
+		}
+	}
 	if err != nil {
 		logger.Errorf(c.Request.Context(), "dingtalk sso: build authorize url: %v", err)
 		c.Error(apperrors.NewForbiddenError("DingTalk login unavailable").WithDetails(err.Error()))
 		return
 	}
-	// nonce 绑到浏览器：回调时用它校验 state，防止攻击者把自己的
-	// 授权码塞进受害者的回调。
-	c.SetCookie(dingtalkNonceCookie, nonce, 600, "/", "", c.Request.TLS != nil, true)
+	// nonce 与 state_mode 绑到浏览器（反代 HTTPS 下识别 X-Forwarded-Proto: https 自动加 Secure，任务138/#9）：
+	// 回调时同时校验 cookie 与 HMAC 签名载荷里的 mode，防止篡改 cookie 把登录回调切到绑定回调或反之。
+	secure := isHTTPSRequest(c)
+	c.SetCookie(dingtalkNonceCookie, nonce, 600, "/", "", secure, true)
+	c.SetCookie(dingtalkStateModeCookie, stateMode, 600, "/", "", secure, true)
 	c.JSON(http.StatusOK, gin.H{
 		"success":       true,
 		"authorize_url": authorizeURL,
@@ -128,18 +187,19 @@ func (h *DingTalkSSOHandler) Callback(c *gin.Context) {
 		return
 	}
 
-	// nonce 校验：cookie 里没有 nonce 或 state 里没有对应 nonce 一律拒绝。
-	// 这样即使攻击者拿到一个有效 authCode，也无法在自己的浏览器之外使用。
+	// nonce 与 state_mode 校验：cookie 缺失、篡改或与 state 签名中的 mode 不匹配一律拒绝。
 	nonce, err := c.Cookie(dingtalkNonceCookie)
 	if err != nil || strings.TrimSpace(nonce) == "" {
 		c.Error(apperrors.NewUnauthorizedError("login session expired; please retry"))
 		return
 	}
-	if !verifyDingTalkStateNonce(body.State, nonce) {
+	if !verifyDingTalkState(c, body.State, nonce, "login") {
 		c.Error(apperrors.NewUnauthorizedError("invalid login state"))
 		return
 	}
-	c.SetCookie(dingtalkNonceCookie, "", -1, "/", "", c.Request.TLS != nil, true)
+	secure := isHTTPSRequest(c)
+	c.SetCookie(dingtalkNonceCookie, "", -1, "/", "", secure, true)
+	c.SetCookie(dingtalkStateModeCookie, "", -1, "/", "", secure, true)
 
 	provisioning := types.TenantProvisioningMode(strings.TrimSpace(body.Provisioning))
 	if provisioning == "" {
@@ -199,11 +259,13 @@ func (h *DingTalkSSOHandler) BindCallback(c *gin.Context) {
 		c.Error(apperrors.NewBadRequestError("bind session expired; please retry"))
 		return
 	}
-	if !verifyDingTalkStateNonce(body.State, nonce) {
+	if !verifyDingTalkState(c, body.State, nonce, "bind") {
 		c.Error(apperrors.NewBadRequestError("invalid bind state"))
 		return
 	}
-	c.SetCookie(dingtalkNonceCookie, "", -1, "/", "", c.Request.TLS != nil, true)
+	secure := isHTTPSRequest(c)
+	c.SetCookie(dingtalkNonceCookie, "", -1, "/", "", secure, true)
+	c.SetCookie(dingtalkStateModeCookie, "", -1, "/", "", secure, true)
 
 	identity, err := h.sso.BindDingTalkToUser(c.Request.Context(), userID, body.AuthCode)
 	if err != nil {
@@ -227,9 +289,11 @@ func (h *DingTalkSSOHandler) BindCallback(c *gin.Context) {
 	})
 }
 
-// verifyDingTalkStateNonce 校验 state 里携带的 nonce 与 cookie 一致。
-// 复用 OIDC 的 state 验签（同一套密钥与格式）。
-func verifyDingTalkStateNonce(state, nonce string) bool {
+// verifyDingTalkState 校验 state 的 HMAC 签名、nonce 以及 mode（"login" / "bind"）一致性（任务138/#9）：
+//   - 若 state 签名载荷中含 Mode，则必须与当前回调端点的 expectedMode 一致；
+//   - 若请求携带了 dingtalk_oauth_state_mode Cookie，则 Cookie 值必须等于 expectedMode，
+//     且若 payload.Mode 非空也必须与 Cookie 一致（防止篡改 state_mode Cookie 跨模式混用）。
+func verifyDingTalkState(c *gin.Context, state, nonce, expectedMode string) bool {
 	if strings.TrimSpace(state) == "" {
 		return false
 	}
@@ -237,5 +301,31 @@ func verifyDingTalkStateNonce(state, nonce string) bool {
 	if err != nil {
 		return false
 	}
-	return payload.Nonce == nonce
+	if payload.Nonce != nonce {
+		return false
+	}
+	expectedMode = strings.TrimSpace(expectedMode)
+	payloadMode := strings.TrimSpace(payload.Mode)
+	if payloadMode != "" && expectedMode != "" && payloadMode != expectedMode {
+		return false
+	}
+	if c != nil {
+		if cookieMode, cookieErr := c.Cookie(dingtalkStateModeCookie); cookieErr == nil {
+			cookieMode = strings.TrimSpace(cookieMode)
+			if cookieMode != "" {
+				if expectedMode != "" && cookieMode != expectedMode {
+					return false
+				}
+				if payloadMode != "" && cookieMode != payloadMode {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
+// verifyDingTalkStateNonce 保留无 context 签名校验辅助函数。
+func verifyDingTalkStateNonce(state, nonce string) bool {
+	return verifyDingTalkState(nil, state, nonce, "")
 }

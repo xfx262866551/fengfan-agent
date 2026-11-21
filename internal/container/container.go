@@ -123,12 +123,15 @@ import (
 // Returns:
 //   - Configured container with all application dependencies registered
 func BuildContainer(container *dig.Container) *dig.Container {
+	ctx := context.Background()
+	if err := ValidateStartupSecurityFromEnv(); err != nil {
+		logger.Fatalf(ctx, "Production security baseline check failed: %v", err)
+	}
 	// Deployment-level model catalog overlay (config/models.json, optional).
 	// Register providers explicitly, then validate and publish one catalog generation.
 	if err := modelruntime.Initialize(config.ConfigDir()); err != nil {
 		logger.Warnf(context.Background(), "Load models catalog overlay failed: %v", err)
 	}
-	ctx := context.Background()
 	logger.Debugf(ctx, "[Container] Starting container initialization...")
 
 	// Register resource cleaner for proper cleanup of resources
@@ -1272,6 +1275,103 @@ func initRedisClient() (*redis.Client, error) {
 	return client, nil
 }
 
+// ValidateStartupSecurity 校验生产模式（GIN_MODE=release）启动期必填安全密钥（任务137/#6）：
+//   - JWT_SECRET 不能为空、不能是示例占位弱口令，且长度 >= 16 字节；
+//   - SYSTEM_AES_KEY 必须配置且长度严格等于 32 字节（AES-256 要求）。
+func ValidateStartupSecurity(ginMode, jwtSecret, aesKey string) error {
+	return service.ValidateProductionSecrets(ginMode, jwtSecret, aesKey)
+}
+
+// ValidateStartupSecurityFromEnv 从当前进程环境变量执行启动安全基线校验。
+func ValidateStartupSecurityFromEnv() error {
+	return ValidateStartupSecurity(
+		os.Getenv("GIN_MODE"),
+		os.Getenv("JWT_SECRET"),
+		os.Getenv("SYSTEM_AES_KEY"),
+	)
+}
+
+// resolvePostgresSSLMode 读取 DB_SSLMODE 环境变量，未设置或为空时默认 disable（兼容本地容器），
+// 云托管 PostgreSQL（阿里云/腾讯云 RDS）可配置 require / verify-ca / verify-full（任务137/#4）。
+func resolvePostgresSSLMode() string {
+	if mode := strings.TrimSpace(os.Getenv("DB_SSLMODE")); mode != "" {
+		return mode
+	}
+	return "disable"
+}
+
+// buildPostgresGormDSN 构建 GORM PostgreSQL 连接串（key-value 格式）。
+func buildPostgresGormDSN(host, port, user, password, dbName, sslMode string) string {
+	sslMode = strings.TrimSpace(sslMode)
+	if sslMode == "" {
+		sslMode = "disable"
+	}
+	return fmt.Sprintf(
+		"host=%s port=%s user=%s password=%s dbname=%s sslmode=%s TimeZone=UTC",
+		host,
+		port,
+		user,
+		password,
+		dbName,
+		sslMode,
+	)
+}
+
+// buildPostgresMigrateDSN 构建 golang-migrate PostgreSQL URL 连接串（对密码与 sslmode 做 URL 安全转义）。
+func buildPostgresMigrateDSN(
+	host, port, user, password, dbName, sslMode, retrieveDriverRaw string,
+) (migrateDSN string, skipEmbedding string) {
+	sslMode = strings.TrimSpace(sslMode)
+	if sslMode == "" {
+		sslMode = "disable"
+	}
+	encodedPassword := url.QueryEscape(password)
+	encodedSSLMode := url.QueryEscape(sslMode)
+
+	retrieveDriver := strings.Split(retrieveDriverRaw, ",")
+	skipEmbedding = "true"
+	if slices.Contains(retrieveDriver, "postgres") {
+		skipEmbedding = "false"
+	}
+
+	migrateDSN = fmt.Sprintf(
+		"postgres://%s:%s@%s:%s/%s?sslmode=%s&options=-c%%20app.skip_embedding=%s",
+		user,
+		encodedPassword,
+		host,
+		port,
+		dbName,
+		encodedSSLMode,
+		skipEmbedding,
+	)
+	return migrateDSN, skipEmbedding
+}
+
+// isStrictAutoMigrate 判断自动迁移失败时是否应当 fail-fast 终止启动（任务137/#3）：
+// 当 GIN_MODE=release 或 AUTO_MIGRATE_STRICT=true 时启用严格模式。
+func isStrictAutoMigrate() bool {
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("AUTO_MIGRATE_STRICT")), "true") {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(os.Getenv("GIN_MODE")), "release")
+}
+
+// handleAutoMigrateError 根据 strict 标志决定迁移失败时返回致命错误还是仅打印警告。
+func handleAutoMigrateError(ctx context.Context, err error, strict bool) error {
+	if err == nil {
+		return nil
+	}
+	if strict {
+		return fmt.Errorf("database migration failed in strict/release mode: %w", err)
+	}
+	logger.Warnf(ctx, "Database migration failed: %v", err)
+	logger.Warnf(
+		ctx,
+		"Continuing with application startup. Please run migrations manually if needed.",
+	)
+	return nil
+}
+
 // initDatabase initializes database connection
 // Creates and configures database connection based on environment configuration
 // Supports multiple database backends (PostgreSQL)
@@ -1287,47 +1387,36 @@ func initDatabase(cfg *config.Config) (*gorm.DB, error) {
 	var sqliteDBPath string
 	switch os.Getenv("DB_DRIVER") {
 	case "postgres":
-		// DSN for GORM (key-value format)
-		gormDSN := fmt.Sprintf(
-			"host=%s port=%s user=%s password=%s dbname=%s sslmode=%s TimeZone=UTC",
+		sslMode := resolvePostgresSSLMode()
+		gormDSN := buildPostgresGormDSN(
 			os.Getenv("DB_HOST"),
 			os.Getenv("DB_PORT"),
 			os.Getenv("DB_USER"),
 			os.Getenv("DB_PASSWORD"),
 			os.Getenv("DB_NAME"),
-			"disable",
+			sslMode,
 		)
 		dialector = postgres.Open(gormDSN)
 
-		// DSN for golang-migrate (URL format)
-		// URL-encode password to handle special characters like !@#
-		dbPassword := os.Getenv("DB_PASSWORD")
-		encodedPassword := url.QueryEscape(dbPassword)
-
-		// Check if postgres is in RETRIEVE_DRIVER to determine skip_embedding
-		retrieveDriver := strings.Split(os.Getenv("RETRIEVE_DRIVER"), ",")
-		skipEmbedding := "true"
-		if slices.Contains(retrieveDriver, "postgres") {
-			skipEmbedding = "false"
-		}
+		var skipEmbedding string
+		migrateDSN, skipEmbedding = buildPostgresMigrateDSN(
+			os.Getenv("DB_HOST"),
+			os.Getenv("DB_PORT"),
+			os.Getenv("DB_USER"),
+			os.Getenv("DB_PASSWORD"),
+			os.Getenv("DB_NAME"),
+			sslMode,
+			os.Getenv("RETRIEVE_DRIVER"),
+		)
 		logger.Infof(context.Background(), "Skip embedding: %s", skipEmbedding)
 
-		migrateDSN = fmt.Sprintf(
-			"postgres://%s:%s@%s:%s/%s?sslmode=disable&options=-c%%20app.skip_embedding=%s",
-			os.Getenv("DB_USER"),
-			encodedPassword, // Use encoded password
-			os.Getenv("DB_HOST"),
-			os.Getenv("DB_PORT"),
-			os.Getenv("DB_NAME"),
-			skipEmbedding,
-		)
-
 		// Debug log (don't log password)
-		logger.Infof(context.Background(), "DB Config: user=%s host=%s port=%s dbname=%s",
+		logger.Infof(context.Background(), "DB Config: user=%s host=%s port=%s dbname=%s sslmode=%s",
 			os.Getenv("DB_USER"),
 			os.Getenv("DB_HOST"),
 			os.Getenv("DB_PORT"),
 			os.Getenv("DB_NAME"),
+			sslMode,
 		)
 	case "sqlite":
 		dbPath := os.Getenv("DB_PATH")
@@ -1395,12 +1484,9 @@ func initDatabase(cfg *config.Config) (*gorm.DB, error) {
 		// Run base migrations (all versioned migrations including embeddings)
 		// The embeddings migration will be conditionally executed based on skip_embedding parameter in DSN
 		if err := database.RunMigrationsWithOptions(migrateDSN, migrationOpts); err != nil {
-			// Log warning but don't fail startup - migrations might be handled externally
-			logger.Warnf(context.Background(), "Database migration failed: %v", err)
-			logger.Warnf(
-				context.Background(),
-				"Continuing with application startup. Please run migrations manually if needed.",
-			)
+			if fatalErr := handleAutoMigrateError(context.Background(), err, isStrictAutoMigrate()); fatalErr != nil {
+				return nil, fatalErr
+			}
 		}
 
 		// Post-migration: resolve __pending_env__ storage provider markers for historical KBs.

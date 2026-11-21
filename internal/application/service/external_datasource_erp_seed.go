@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/lib/pq"
@@ -110,6 +111,9 @@ var erpSchemaEnsurer = ensureERPDataCenterSchemaPG
 func (s *externalDataSourceService) SeedDemoERPDataCenter(
 	ctx context.Context, tenantID uint64,
 ) (*types.ExternalDataSource, error) {
+	if !IsDemoSeedEnabled() {
+		return nil, apperrors.NewForbiddenError(ErrDemoSeedDisabled.Error())
+	}
 	tenantID, err := s.requireCompanyWrite(ctx, tenantID)
 	if err != nil {
 		return nil, err

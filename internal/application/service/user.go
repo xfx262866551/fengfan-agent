@@ -78,23 +78,108 @@ const (
 	DetailSamePassword       = "same_password"
 )
 
-// getJwtSecret retrieves the JWT secret from the environment, falling back to a securely generated random secret.
-func getJwtSecret() string {
-	jwtSecretOnce.Do(func() {
-		envSecret := strings.TrimSpace(os.Getenv("JWT_SECRET"))
-		if envSecret != "" && envSecret != "weknora-jwt-secret" && envSecret != "CHANGE-ME-jwt-secret" {
-			jwtSecret = envSecret
-			return
-		}
+// MinJWTSecretLength 是生产模式（GIN_MODE=release）下 JWT_SECRET 的最小字节长度。
+const MinJWTSecretLength = 16
 
+// weakJWTSecrets 是禁止在生产模式使用的示例占位弱口令集合（统一转小写匹配）。
+var weakJWTSecrets = map[string]struct{}{
+	"your-jwt-secret-key":  {},
+	"your_jwt_secret":      {},
+	"your_jwt_secret_key":  {},
+	"changeme":             {},
+	"change-me":            {},
+	"change-me-jwt-secret": {},
+	"weknora-jwt-secret":   {},
+	"fengfan-jwt-secret":   {},
+	"secret":               {},
+	"jwt-secret":           {},
+	"jwt_secret":           {},
+	"default-jwt-secret":   {},
+	"1234567890123456":     {},
+}
+
+func isWeakJWTSecret(secret string) bool {
+	_, weak := weakJWTSecrets[strings.ToLower(strings.TrimSpace(secret))]
+	return weak
+}
+
+// ValidateJWTSecret 校验 JWT_SECRET（任务137/#6）：
+//   - 在 GIN_MODE=release 下，JWT_SECRET 不能为空、不能是示例占位弱口令，且字节长度 >= 16；
+//   - 在非 release 开发/测试模式下保持向后兼容（若显式配置了弱口令仍不推荐，但允许回退随机密钥）。
+func ValidateJWTSecret(ginMode, rawSecret string) error {
+	if !strings.EqualFold(strings.TrimSpace(ginMode), "release") {
+		return nil
+	}
+	secret := strings.TrimSpace(rawSecret)
+	if secret == "" {
+		return errors.New("JWT_SECRET is required in production (GIN_MODE=release)")
+	}
+	if isWeakJWTSecret(secret) {
+		return errors.New("JWT_SECRET must not be a weak or placeholder value in production (GIN_MODE=release)")
+	}
+	if len(secret) < MinJWTSecretLength {
+		return fmt.Errorf(
+			"JWT_SECRET must be at least %d bytes in production (GIN_MODE=release), got %d bytes",
+			MinJWTSecretLength, len(secret),
+		)
+	}
+	return nil
+}
+
+// ValidateProductionSecrets 在 GIN_MODE=release 启动期执行密钥强校验（fail-fast）：
+//   - 校验 JWT_SECRET 非空、非弱口令且长度 >= 16 字节；
+//   - 校验 SYSTEM_AES_KEY 非空且长度严格等于 32 字节（AES-256 要求）。
+func ValidateProductionSecrets(ginMode, rawJWTSecret, rawAESKey string) error {
+	if !strings.EqualFold(strings.TrimSpace(ginMode), "release") {
+		return nil
+	}
+	if err := ValidateJWTSecret(ginMode, rawJWTSecret); err != nil {
+		return err
+	}
+	if strings.TrimSpace(rawAESKey) == "" {
+		return errors.New("SYSTEM_AES_KEY is required in production (GIN_MODE=release)")
+	}
+	if len(rawAESKey) != 32 {
+		return fmt.Errorf(
+			"SYSTEM_AES_KEY must be exactly 32 bytes for AES-256 in production (GIN_MODE=release), got %d bytes",
+			len(rawAESKey),
+		)
+	}
+	return nil
+}
+
+// resolveJwtSecretFromEnv 解析当前 JWT 签名密钥：
+//   - 当 GIN_MODE=release 时，必须通过 ValidateJWTSecret 强校验，无效时直接返回错误拒绝；
+//   - 当非 release 时，若配置了有效环境变量则使用之，否则回退至进程内一次性生成的安全随机密钥。
+func resolveJwtSecretFromEnv() (string, error) {
+	ginMode := strings.TrimSpace(os.Getenv("GIN_MODE"))
+	envSecret := strings.TrimSpace(os.Getenv("JWT_SECRET"))
+	if strings.EqualFold(ginMode, "release") {
+		if err := ValidateJWTSecret(ginMode, envSecret); err != nil {
+			return "", err
+		}
+		return envSecret, nil
+	}
+	if envSecret != "" && !isWeakJWTSecret(envSecret) {
+		return envSecret, nil
+	}
+	jwtSecretOnce.Do(func() {
 		randomBytes := make([]byte, 32)
 		if _, err := rand.Read(randomBytes); err != nil {
 			panic(fmt.Sprintf("failed to generate JWT secret: %v", err))
 		}
 		jwtSecret = base64.StdEncoding.EncodeToString(randomBytes)
 	})
+	return jwtSecret, nil
+}
 
-	return jwtSecret
+// getJwtSecret retrieves the JWT secret from the environment, falling back to a securely generated random secret in non-release mode.
+func getJwtSecret() string {
+	secret, err := resolveJwtSecretFromEnv()
+	if err != nil {
+		return ""
+	}
+	return secret
 }
 
 // userService implements the UserService interface
@@ -1309,6 +1394,11 @@ func (s *userService) generateTokensForTenant(
 	user *types.User,
 	activeTenantID uint64,
 ) (accessToken, refreshToken string, err error) {
+	secret, err := resolveJwtSecretFromEnv()
+	if err != nil {
+		return "", "", err
+	}
+
 	// Generate access token (expires in 24 hours)
 	accessClaims := jwt.MapClaims{
 		"user_id":   user.ID,
@@ -1320,7 +1410,7 @@ func (s *userService) generateTokensForTenant(
 	}
 
 	accessTokenObj := jwt.NewWithClaims(jwt.SigningMethodHS256, accessClaims)
-	accessToken, err = accessTokenObj.SignedString([]byte(getJwtSecret()))
+	accessToken, err = accessTokenObj.SignedString([]byte(secret))
 	if err != nil {
 		return "", "", err
 	}
@@ -1334,7 +1424,7 @@ func (s *userService) generateTokensForTenant(
 	}
 
 	refreshTokenObj := jwt.NewWithClaims(jwt.SigningMethodHS256, refreshClaims)
-	refreshToken, err = refreshTokenObj.SignedString([]byte(getJwtSecret()))
+	refreshToken, err = refreshTokenObj.SignedString([]byte(secret))
 	if err != nil {
 		return "", "", err
 	}
@@ -1485,11 +1575,15 @@ func (s *userService) recordLastActiveTenant(ctx context.Context, user *types.Us
 // call. Tokens minted before tenant-level RBAC don't carry the claim;
 // in that case we fall back to user.TenantID for backward compatibility.
 func (s *userService) ValidateToken(ctx context.Context, tokenString string) (*types.User, uint64, error) {
+	secret, err := resolveJwtSecretFromEnv()
+	if err != nil {
+		return nil, 0, err
+	}
 	token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
 		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
 			return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
 		}
-		return []byte(getJwtSecret()), nil
+		return []byte(secret), nil
 	})
 
 	if err != nil || !token.Valid {
@@ -1594,11 +1688,15 @@ func isSandboxTerminalTicketClaims(claims jwt.MapClaims) bool {
 }
 
 func userIDFromSignedToken(tokenString string) (string, error) {
+	secret, err := resolveJwtSecretFromEnv()
+	if err != nil {
+		return "", err
+	}
 	token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
 		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
 			return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
 		}
-		return []byte(getJwtSecret()), nil
+		return []byte(secret), nil
 	}, jwt.WithoutClaimsValidation())
 	if err != nil || token == nil || !token.Valid {
 		return "", errors.New("invalid token")
@@ -1651,11 +1749,15 @@ func (s *userService) RefreshToken(
 	ctx context.Context,
 	refreshTokenString string,
 ) (accessToken, newRefreshToken string, err error) {
+	secret, err := resolveJwtSecretFromEnv()
+	if err != nil {
+		return "", "", err
+	}
 	token, err := jwt.Parse(refreshTokenString, func(token *jwt.Token) (interface{}, error) {
 		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
 			return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
 		}
-		return []byte(getJwtSecret()), nil
+		return []byte(secret), nil
 	})
 
 	if err != nil || !token.Valid {

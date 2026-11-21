@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -105,10 +106,17 @@ func (s *dingTalkDirectorySync) Sync(ctx context.Context) (*DingTalkSyncResult, 
 
 	result := &DingTalkSyncResult{}
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// 1) 部门 → 子租户 + external_org_nodes
+		// 1) 锚定唯一公司根租户（parent_id IS NULL AND deleted_at IS NULL），
+		// 避免首次同步批量插入 ParentID = nil 触发 PostgreSQL uq_tenants_single_root (23505) 唯一约束冲突（任务138/#5）。
+		rootTenantID, err := s.ensureSingleRootTenant(tx, depts, result)
+		if err != nil {
+			return fmt.Errorf("ensure single root tenant: %w", err)
+		}
+
+		// 1a) 部门 → 子租户 + external_org_nodes（所有非根新部门租户创建时均携带非空 ParentID）
 		tenantByDept := map[string]uint64{}
 		for _, d := range depts {
-			node, err := s.upsertDeptTenant(tx, d, result)
+			node, err := s.upsertDeptTenant(tx, d, rootTenantID, tenantByDept, result)
 			if err != nil {
 				return fmt.Errorf("upsert dept tenant %s: %w", d.DeptID, err)
 			}
@@ -117,8 +125,9 @@ func (s *dingTalkDirectorySync) Sync(ctx context.Context) (*DingTalkSyncResult, 
 
 		// 1b) 回填 tenants.parent_id。
 		// 必须等所有部门都建好再统一写：钉钉的部门列表不保证父级先返回，
-		// 边建边写会让子部门的父级查不到而丢掉层级。
-		if err := s.linkDepartmentParents(tx, depts, tenantByDept); err != nil {
+		// 边建边写会让子部门的父级查不到而先暂挂在 rootTenantID 下；
+		// 此处按完整映射精确调整层级，且保证全表只有 rootTenantID 的 ParentID 为 nil。
+		if err := s.linkDepartmentParents(tx, depts, tenantByDept, rootTenantID); err != nil {
 			return fmt.Errorf("link department parents: %w", err)
 		}
 
@@ -179,9 +188,76 @@ func (s *dingTalkDirectorySync) Sync(ctx context.Context) (*DingTalkSyncResult, 
 	return result, nil
 }
 
+// isDingTalkRootDept 判断是否为钉钉根部门（ParentID 为空或 "0"，或 DeptID=="1" 且无有效上级）。
+func isDingTalkRootDept(d DirectoryDepartment) bool {
+	p := strings.TrimSpace(d.ParentID)
+	return p == "" || p == "0"
+}
+
+// ensureSingleRootTenant 查找（或在空库首次同步时创建）全表唯一的公司根租户（parent_id IS NULL AND deleted_at IS NULL）。
+// 返回 rootTenantID，供后续新建子部门租户时作为默认父级锚点，杜绝插入第二个 ParentID == nil 的行（任务138/#5）。
+func (s *dingTalkDirectorySync) ensureSingleRootTenant(
+	tx *gorm.DB, depts []DirectoryDepartment, result *DingTalkSyncResult,
+) (uint64, error) {
+	var existingRoot types.Tenant
+	err := tx.Where("parent_id IS NULL AND deleted_at IS NULL").Order("id ASC").First(&existingRoot).Error
+	if err == nil {
+		return existingRoot.ID, nil
+	}
+	if !isRecordNotFound(err) {
+		return 0, err
+	}
+
+	if len(depts) == 0 {
+		return 0, nil
+	}
+
+	// 空库首次同步：优先选取快照中的钉钉根部门创建唯一根租户
+	var rootDept *DirectoryDepartment
+	for i := range depts {
+		if isDingTalkRootDept(depts[i]) {
+			rootDept = &depts[i]
+			break
+		}
+	}
+
+	if rootDept != nil {
+		rootTenant := types.Tenant{Name: rootDept.Name, Status: "active", ParentID: nil}
+		if err := tx.Create(&rootTenant).Error; err != nil {
+			return 0, err
+		}
+		node := types.ExternalOrgNode{
+			ID:                   uuid.NewString(),
+			Source:               DirectorySourceDingtalk,
+			ExternalDeptID:       rootDept.DeptID,
+			ParentExternalDeptID: rootDept.ParentID,
+			Name:                 rootDept.Name,
+			TenantID:             rootTenant.ID,
+			IsRoot:               true,
+			SyncedAt:             timeNowPtr(),
+		}
+		if err := tx.Create(&node).Error; err != nil {
+			return 0, err
+		}
+		result.TenantsCreated++
+		return rootTenant.ID, nil
+	}
+
+	// 快照中仅包含子部门且库内尚无根租户：创建一个兜底公司根租户占位
+	rootTenant := types.Tenant{Name: "总公司", Status: "active", ParentID: nil}
+	if err := tx.Create(&rootTenant).Error; err != nil {
+		return 0, err
+	}
+	return rootTenant.ID, nil
+}
+
 // upsertDeptTenant 确保部门对应的子租户与映射节点存在。
+// 当创建新子部门租户时，绝不插入第二个 ParentID == nil 的行：
+//   - 若为钉钉根部门且库内已有尚未绑定外部节点的唯一公司根租户，则直接绑定到 rootTenantID；
+//   - 若为子部门，创建时直接将 ParentID 设为已解析的父部门租户 ID（若父部门尚未创建则先挂在 rootTenantID 下）。
 func (s *dingTalkDirectorySync) upsertDeptTenant(
-	tx *gorm.DB, d DirectoryDepartment, result *DingTalkSyncResult,
+	tx *gorm.DB, d DirectoryDepartment, rootTenantID uint64,
+	tenantByDept map[string]uint64, result *DingTalkSyncResult,
 ) (*types.ExternalOrgNode, error) {
 	var node types.ExternalOrgNode
 	err := tx.Where("source = ? AND external_dept_id = ?", DirectorySourceDingtalk, d.DeptID).First(&node).Error
@@ -200,16 +276,63 @@ func (s *dingTalkDirectorySync) upsertDeptTenant(
 	if !isRecordNotFound(err) {
 		return nil, err
 	}
-	tenant := types.Tenant{Name: d.Name, Status: "active"}
+
+	// 若当前是钉钉根部门，且库内已有公司根租户尚未绑定任何钉钉部门节点，则直接复用该根租户
+	if isDingTalkRootDept(d) && rootTenantID != 0 {
+		var boundCount int64
+		if err := tx.Model(&types.ExternalOrgNode{}).
+			Where("source = ? AND tenant_id = ?", DirectorySourceDingtalk, rootTenantID).
+			Count(&boundCount).Error; err != nil {
+			return nil, err
+		}
+		if boundCount == 0 {
+			node = types.ExternalOrgNode{
+				ID:                   uuid.NewString(),
+				Source:               DirectorySourceDingtalk,
+				ExternalDeptID:       d.DeptID,
+				ParentExternalDeptID: d.ParentID,
+				Name:                 d.Name,
+				TenantID:             rootTenantID,
+				IsRoot:               true,
+				SyncedAt:             timeNowPtr(),
+			}
+			if err := tx.Create(&node).Error; err != nil {
+				return nil, err
+			}
+			return &node, nil
+		}
+	}
+
+	// 解析初始父租户 ID：优先取已创建的父部门租户 ID，否则先挂在唯一公司根租户 rootTenantID 下
+	var initialParentID *uint64
+	if pKey := strings.TrimSpace(d.ParentID); pKey != "" && pKey != "0" {
+		if pid, ok := tenantByDept[pKey]; ok && pid != 0 {
+			pidCopy := pid
+			initialParentID = &pidCopy
+		}
+	}
+	if initialParentID == nil && rootTenantID != 0 {
+		rootCopy := rootTenantID
+		initialParentID = &rootCopy
+	}
+
+	tenant := types.Tenant{
+		Name:     d.Name,
+		Status:   "active",
+		ParentID: initialParentID,
+	}
 	if err := tx.Create(&tenant).Error; err != nil {
 		return nil, err
 	}
 	node = types.ExternalOrgNode{
-		ID:     uuid.NewString(),
-		Source: DirectorySourceDingtalk, ExternalDeptID: d.DeptID,
-		ParentExternalDeptID: d.ParentID, Name: d.Name,
-		TenantID: tenant.ID, IsRoot: d.ParentID == "",
-		SyncedAt: timeNowPtr(),
+		ID:                   uuid.NewString(),
+		Source:               DirectorySourceDingtalk,
+		ExternalDeptID:       d.DeptID,
+		ParentExternalDeptID: d.ParentID,
+		Name:                 d.Name,
+		TenantID:             tenant.ID,
+		IsRoot:               isDingTalkRootDept(d) && tenant.ID == rootTenantID,
+		SyncedAt:             timeNowPtr(),
 	}
 	if err := tx.Create(&node).Error; err != nil {
 		return nil, err
@@ -222,10 +345,10 @@ func (s *dingTalkDirectorySync) upsertDeptTenant(
 //
 // 与 external_org_nodes.parent_external_dept_id 保持一致，但落在租户表上，
 // 这样"按部门汇总用量"等报表不必反查组织映射表（非钉钉场景也能用）。
-// 父级找不到（不在本次同步列表里，例如已被删除）时置 NULL 而不是瞎猜：
-// 错误的父子关系比没有更糟——会让汇总把小部门算到不相干的大部门下。
+// 为满足 uq_tenants_single_root 单根唯一索引，仅公司根租户（tenantID == rootTenantID）的
+// ParentID 为 nil；其余子部门若父级不在本次快照中，则回退挂在 rootTenantID 下。
 func (s *dingTalkDirectorySync) linkDepartmentParents(
-	tx *gorm.DB, depts []DirectoryDepartment, tenantByDept map[string]uint64,
+	tx *gorm.DB, depts []DirectoryDepartment, tenantByDept map[string]uint64, rootTenantID uint64,
 ) error {
 	for _, d := range depts {
 		tenantID, ok := tenantByDept[d.DeptID]
@@ -233,13 +356,19 @@ func (s *dingTalkDirectorySync) linkDepartmentParents(
 			continue
 		}
 		var parent *uint64
-		if d.ParentID != "" {
-			if pid, ok := tenantByDept[d.ParentID]; ok {
-				parent = &pid
+		if tenantID != rootTenantID {
+			if pKey := strings.TrimSpace(d.ParentID); pKey != "" && pKey != "0" {
+				if pid, ok := tenantByDept[pKey]; ok && pid != tenantID {
+					pidCopy := pid
+					parent = &pidCopy
+				}
+			}
+			if parent == nil && rootTenantID != 0 {
+				rootCopy := rootTenantID
+				parent = &rootCopy
 			}
 		}
 		// 先读后比：只在真的变化时写，避免每次全量同步 UPDATE 所有租户。
-		// （用一条复杂 WHERE 表达"NULL 与值都算变化"容易写错，可读性也差。）
 		var current *uint64
 		if err := tx.Model(&types.Tenant{}).Select("parent_id").
 			Where("id = ?", tenantID).Scan(&current).Error; err != nil {

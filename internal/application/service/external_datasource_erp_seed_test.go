@@ -293,3 +293,57 @@ func TestSeedERPDataCenter_IdempotentSelfHealAndA24Enforcement(t *testing.T) {
 	}
 	assert.Equal(t, 2, sensitiveCount)
 }
+
+// 任务137/#6：演练数据源装载受 ENABLE_DEMO_SEED 控制（GIN_MODE=release 默认禁用返回 403），
+// 以及 user.go 在 GIN_MODE=release 下对缺失/弱 JWT_SECRET 直接拒绝。
+func TestDemoSeedDisabledInReleaseUnlessExplicitlyEnabled(t *testing.T) {
+	svc, _ := newERPSeedTestService(t, 1)
+	t.Setenv("OA_DEMO_READONLY_PASSWORD", "oa_readonly_2026")
+	t.Setenv("ERP_DEMO_READONLY_PASSWORD", "erp_readonly_2026")
+
+	// 1. GIN_MODE=release 且未设 ENABLE_DEMO_SEED -> 默认禁用 (403)
+	t.Setenv("GIN_MODE", "release")
+	t.Setenv("ENABLE_DEMO_SEED", "")
+	assert.False(t, IsDemoSeedEnabled())
+
+	_, err := svc.SeedDemoOADataCenter(context.Background(), 1)
+	require.Error(t, err)
+	var appErr *apperrors.AppError
+	require.True(t, errors.As(err, &appErr))
+	assert.Equal(t, 403, appErr.HTTPCode)
+	assert.Contains(t, appErr.Message, "ENABLE_DEMO_SEED=true")
+
+	_, err = svc.SeedDemoERPDataCenter(context.Background(), 1)
+	require.Error(t, err)
+	require.True(t, errors.As(err, &appErr))
+	assert.Equal(t, 403, appErr.HTTPCode)
+
+	// 2. 显式设置 ENABLE_DEMO_SEED=false（即便在 debug 模式）-> 禁用 (403)
+	t.Setenv("GIN_MODE", "debug")
+	t.Setenv("ENABLE_DEMO_SEED", "false")
+	assert.False(t, IsDemoSeedEnabled())
+	_, err = svc.SeedDemoERPDataCenter(context.Background(), 1)
+	require.Error(t, err)
+
+	// 3. 显式设置 ENABLE_DEMO_SEED=true（即便在 release 模式）-> 允许
+	t.Setenv("GIN_MODE", "release")
+	t.Setenv("ENABLE_DEMO_SEED", "true")
+	assert.True(t, IsDemoSeedEnabled())
+	ds, err := svc.SeedDemoERPDataCenter(context.Background(), 1)
+	require.NoError(t, err)
+	require.NotNil(t, ds)
+}
+
+func TestUserServiceJWTSecretRejectedInReleaseMode(t *testing.T) {
+	t.Setenv("GIN_MODE", "release")
+	t.Setenv("JWT_SECRET", "changeme")
+
+	_, err := resolveJwtSecretFromEnv()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "JWT_SECRET")
+
+	uSvc := &userService{}
+	_, _, err = uSvc.generateTokensForTenant(context.Background(), &types.User{ID: "u1", Email: "a@b.c"}, 1)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "JWT_SECRET")
+}

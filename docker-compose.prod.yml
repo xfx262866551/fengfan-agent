@@ -1,0 +1,35 @@
+# 风帆企业智能助手平台 · 生产公网叠加编排（任务137 / A17 / D10）
+#
+# 用法：
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#
+# 作用：
+#   1. 锁定自有镜像名 fengfan-ui / fengfan-app 并禁用 pull 官方上游镜像（pull_policy: build）；
+#   2. 前端与后端端口仅绑定宿主机回环 127.0.0.1，统一由宿主机 Nginx / Caddy 终结公网 HTTPS(443)；
+#   3. 强制生产安全基线：GIN_MODE=release、LOG_LEVEL=info、DISABLE_REGISTRATION=true、
+#      WEKNORA_AUTH_COMPLEX_PASSWORD_ENABLED=true、ENABLE_DEMO_SEED=false。
+
+services:
+  frontend:
+    image: fengfan-ui:${WEKNORA_VERSION:-latest}
+    pull_policy: build
+    ports: !override
+      - "${FRONTEND_BIND:-127.0.0.1}:${FRONTEND_PORT:-8081}:80"
+
+  app:
+    image: fengfan-app:${WEKNORA_VERSION:-latest}
+    pull_policy: build
+    ports: !override
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-8080}:8080"
+    environment:
+      - GIN_MODE=release
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+      - AUTO_MIGRATE=${AUTO_MIGRATE:-true}
+      - AUTO_MIGRATE_STRICT=true
+      - DB_SSLMODE=${DB_SSLMODE:-disable}
+      - DISABLE_REGISTRATION=${DISABLE_REGISTRATION:-true}
+      - WEKNORA_AUTH_COMPLEX_PASSWORD_ENABLED=${WEKNORA_AUTH_COMPLEX_PASSWORD_ENABLED:-true}
+      - ENTERPRISE_ORG_STRUCTURE=${ENTERPRISE_ORG_STRUCTURE:-true}
+      - ENTERPRISE_ORG_STRUCTURE_ENABLED=${ENTERPRISE_ORG_STRUCTURE_ENABLED:-true}
+      - ENABLE_DEMO_SEED=${ENABLE_DEMO_SEED:-false}
+      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-}

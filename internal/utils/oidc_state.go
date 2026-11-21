@@ -21,6 +21,7 @@ const oidcStateMaxAge = 10 * time.Minute
 type OIDCStatePayload struct {
 	Nonce       string `json:"nonce"`
 	RedirectURI string `json:"redirect_uri,omitempty"`
+	Mode        string `json:"mode,omitempty"`
 	IssuedAt    int64  `json:"iat"`
 	PKCEEnabled bool   `json:"pkce,omitempty"`
 }

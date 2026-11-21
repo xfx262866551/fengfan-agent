@@ -1,0 +1,131 @@
+# =============================================================================
+# 风帆企业智能助手平台 · 生产公网 Nginx HTTPS 反向代理配置模板（任务137 / #10 / A17）
+# =============================================================================
+# 适用场景：
+#   单台 Linux 云服务器 / 物理机通过 docker-compose.yml + docker-compose.prod.yml 部署，
+#   宿主机 Nginx 在 443 端口终结公网 TLS，反代至本机 frontend (127.0.0.1:8081) 与 app (127.0.0.1:8080)。
+#
+# 使用步骤：
+#   1. 将 ai.your-company.com 替换为企业真实公网域名；
+#   2. 将 ssl_certificate / ssl_certificate_key 指向正式证书与私钥路径（如 Let's Encrypt 或企业证书）；
+#   3. 复制到 /etc/nginx/conf.d/fengfan-ssl.conf，执行 nginx -t && systemctl reload nginx；
+#   4. 在 .env 中设置：
+#        FRONTEND_BASE_URL=https://ai.your-company.com
+#        APP_EXTERNAL_URL=https://ai.your-company.com
+#        CORS_ALLOWED_ORIGINS=https://ai.your-company.com
+# =============================================================================
+
+# HTTP (80) 强制跳转 HTTPS (443)
+server {
+    listen 80;
+    listen [::]:80;
+    server_name ai.your-company.com;
+
+    # ACME HTTP-01 证书续期挑战目录（可选）
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/letsencrypt;
+    }
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+# HTTPS (443) 主站点
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name ai.your-company.com;
+
+    # ── TLS 1.2 / 1.3 证书与现代加密套件 ──────────────────────────────────
+    ssl_certificate     /etc/nginx/ssl/ai.your-company.com.fullchain.pem;
+    ssl_certificate_key /etc/nginx/ssl/ai.your-company.com.key.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_ciphers         ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;
+    ssl_prefer_server_ciphers off;
+    ssl_session_cache   shared:SSL:10m;
+    ssl_session_timeout 1d;
+    ssl_session_tickets off;
+
+    # ── 安全响应头 ────────────────────────────────────────────────────────
+    add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "SAMEORIGIN" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+
+    # 上传大小上限（须 >= .env 中的 MAX_FILE_SIZE_MB / MAX_SKILL_BUNDLE_SIZE_MB）
+    client_max_body_size 256m;
+
+    # ── Gzip 压缩配置（加速大型前端 JS/CSS/SVG 资源首屏加载）─────────────
+    gzip on;
+    gzip_vary on;
+    gzip_proxied any;
+    gzip_comp_level 6;
+    gzip_min_length 1024;
+    gzip_types
+        text/plain
+        text/css
+        text/javascript
+        application/javascript
+        application/json
+        application/xml
+        image/svg+xml;
+
+    # ── API 与 SSE 流式对话反向代理（直连后端或经 frontend 容器转发）──────
+    location /api/ {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+
+        # 关键：透传真实协议与客户端 IP，确保钉钉/OIDC OAuth 状态 Cookie 自动标记 Secure
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Host  $host;
+        proxy_set_header Connection        "";
+
+        # 关键：关闭代理缓冲以保障 Agent SSE 流式问答实时逐字输出
+        proxy_buffering off;
+        proxy_cache off;
+        chunked_transfer_encoding on;
+
+        # 长耗时大模型推理与文件上传超时
+        proxy_connect_timeout 60s;
+        proxy_send_timeout    600s;
+        proxy_read_timeout    600s;
+    }
+
+    # ── 外部资源短链与 MCP 端点 ───────────────────────────────────────────
+    location /r/ {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+
+    location /health {
+        proxy_pass http://127.0.0.1:8080/health;
+        access_log off;
+    }
+
+    # ── 前端带哈希静态资源长期强缓存 ──────────────────────────────────────
+    location ~* ^/assets/.*\.(js|css|woff2?|ttf|eot|svg|png|jpg|jpeg|gif|ico|webp)$ {
+        proxy_pass http://127.0.0.1:8081;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Forwarded-Proto https;
+        expires 365d;
+        add_header Cache-Control "public, max-age=31536000, immutable";
+    }
+
+    # ── 前端 SPA 入口 ─────────────────────────────────────────────────────
+    location / {
+        proxy_pass http://127.0.0.1:8081;
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_buffering off;
+    }
+}

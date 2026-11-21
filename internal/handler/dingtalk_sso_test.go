@@ -20,7 +20,8 @@ import (
 // ssoStub 让 handler 层测试不触发真实钉钉网络调用。
 // 只验证前置校验（nonce/state/auth_code）及错误映射。
 type ssoStub struct {
-	bindFn func(ctx context.Context, userID, authCode string) (*types.ExternalIdentity, error)
+	bindFn        func(ctx context.Context, userID, authCode string) (*types.ExternalIdentity, error)
+	lastProvision types.TenantProvisioningMode
 }
 
 func (s *ssoStub) GetAuthorizeURL(
@@ -32,6 +33,7 @@ func (s *ssoStub) GetAuthorizeURL(
 func (s *ssoStub) LoginWithDingTalk(
 	ctx context.Context, authCode string, provisioning types.TenantProvisioningMode,
 ) (*types.OIDCCallbackResponse, error) {
+	s.lastProvision = provisioning
 	return &types.OIDCCallbackResponse{Success: true, Message: "ok"}, nil
 }
 
@@ -217,4 +219,130 @@ func TestDingTalkAuthorizeURLStateMode(t *testing.T) {
 	w = httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/auth/dingtalk/url?redirect_uri=http://x/cb&state_mode=evil", nil))
 	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+// 任务138/#9：② Nginx/Caddy 反代 HTTPS（X-Forwarded-Proto: https 或 X-Forwarded-Ssl: on）下，
+// OAuth 状态 Cookie 必须正确标记 Secure=true 与 HttpOnly=true。
+func TestDingTalkAuthorizeURL_ProxiedHTTPSSetsSecureCookies(t *testing.T) {
+	r := newSSORouter(NewDingTalkSSOHandler(&ssoStub{}))
+
+	// 1. 普通 HTTP 请求 -> Secure=false, HttpOnly=true
+	wHTTP := httptest.NewRecorder()
+	reqHTTP := httptest.NewRequest(http.MethodGet, "/auth/dingtalk/url?redirect_uri=http://x/cb&state_mode=login", nil)
+	r.ServeHTTP(wHTTP, reqHTTP)
+	require.Equal(t, http.StatusOK, wHTTP.Code)
+	cookiesHTTP := wHTTP.Result().Cookies()
+	require.NotEmpty(t, cookiesHTTP)
+	for _, ck := range cookiesHTTP {
+		assert.False(t, ck.Secure, "plain HTTP cookie %s should not set Secure", ck.Name)
+		assert.True(t, ck.HttpOnly, "cookie %s must be HttpOnly", ck.Name)
+	}
+
+	// 2. X-Forwarded-Proto: https -> Secure=true, HttpOnly=true
+	wHTTPS := httptest.NewRecorder()
+	reqHTTPS := httptest.NewRequest(http.MethodGet, "/auth/dingtalk/url?redirect_uri=https://x/cb&state_mode=bind", nil)
+	reqHTTPS.Header.Set("X-Forwarded-Proto", "https")
+	r.ServeHTTP(wHTTPS, reqHTTPS)
+	require.Equal(t, http.StatusOK, wHTTPS.Code)
+	cookiesHTTPS := wHTTPS.Result().Cookies()
+	var foundNonce, foundMode bool
+	for _, ck := range cookiesHTTPS {
+		if ck.Name == dingtalkNonceCookie {
+			foundNonce = true
+			assert.True(t, ck.Secure, "X-Forwarded-Proto: https must set Secure=true on nonce cookie")
+			assert.True(t, ck.HttpOnly)
+		}
+		if ck.Name == dingtalkStateModeCookie {
+			foundMode = true
+			assert.Equal(t, "bind", ck.Value)
+			assert.True(t, ck.Secure, "X-Forwarded-Proto: https must set Secure=true on state_mode cookie")
+			assert.True(t, ck.HttpOnly)
+		}
+	}
+	assert.True(t, foundNonce, "must set dingtalk_sso_nonce cookie")
+	assert.True(t, foundMode, "must set dingtalk_oauth_state_mode cookie")
+
+	// 3. X-Forwarded-Ssl: on -> Secure=true
+	wSSL := httptest.NewRecorder()
+	reqSSL := httptest.NewRequest(http.MethodGet, "/auth/dingtalk/url?redirect_uri=https://x/cb", nil)
+	reqSSL.Header.Set("X-Forwarded-Ssl", "on")
+	r.ServeHTTP(wSSL, reqSSL)
+	require.Equal(t, http.StatusOK, wSSL.Code)
+	for _, ck := range wSSL.Result().Cookies() {
+		assert.True(t, ck.Secure, "X-Forwarded-Ssl: on must set Secure=true on %s", ck.Name)
+	}
+}
+
+// 任务138/#9：③ 篡改 dingtalk_oauth_state_mode Cookie 或跨模式混用签名 state 时验签失败拒绝。
+func TestDingTalkCallback_RejectsTamperedStateModeCookieAndCrossModeState(t *testing.T) {
+	stub := &ssoStub{}
+	r := newSSORouter(NewDingTalkSSOHandler(stub))
+
+	loginState, err := secutils.SignOIDCState(&secutils.OIDCStatePayload{
+		Nonce:       "n-login",
+		RedirectURI: "https://x/cb",
+		Mode:        "login",
+	})
+	require.NoError(t, err)
+
+	bindState, err := secutils.SignOIDCState(&secutils.OIDCStatePayload{
+		Nonce:       "n-bind",
+		RedirectURI: "https://x/cb",
+		Mode:        "bind",
+	})
+	require.NoError(t, err)
+
+	// 1. 篡改 dingtalk_oauth_state_mode Cookie 为 "bind" 后调用登录 Callback -> 401 拒绝
+	req1 := httptest.NewRequest(
+		http.MethodPost,
+		"/auth/dingtalk/callback",
+		bytes.NewReader([]byte(`{"auth_code":"c1","state":"`+loginState+`"}`)),
+	)
+	req1.Header.Set("Content-Type", "application/json")
+	req1.AddCookie(&http.Cookie{Name: dingtalkNonceCookie, Value: "n-login"})
+	req1.AddCookie(&http.Cookie{Name: dingtalkStateModeCookie, Value: "bind"}) // 篡改!
+	w1 := httptest.NewRecorder()
+	r.ServeHTTP(w1, req1)
+	assert.Equal(t, http.StatusUnauthorized, w1.Code, "篡改 state_mode cookie 必须被登录回调拒绝")
+
+	// 2. 用 bind 模式签发的 state 去调登录 Callback（即使把 cookie 改成 login）-> 401 拒绝
+	req2 := httptest.NewRequest(
+		http.MethodPost,
+		"/auth/dingtalk/callback",
+		bytes.NewReader([]byte(`{"auth_code":"c2","state":"`+bindState+`"}`)),
+	)
+	req2.Header.Set("Content-Type", "application/json")
+	req2.AddCookie(&http.Cookie{Name: dingtalkNonceCookie, Value: "n-bind"})
+	req2.AddCookie(&http.Cookie{Name: dingtalkStateModeCookie, Value: "login"})
+	w2 := httptest.NewRecorder()
+	r.ServeHTTP(w2, req2)
+	assert.Equal(t, http.StatusUnauthorized, w2.Code, "bind 签名 state 不得用于 login 回调")
+
+	// 3. 用 login 模式签发的 state 去调绑定 BindCallback（即使篡改 cookie 为 bind）-> 400 拒绝
+	req3 := httptest.NewRequest(
+		http.MethodPost,
+		"/auth/dingtalk/bind",
+		bytes.NewReader([]byte(`{"auth_code":"c3","state":"`+loginState+`"}`)),
+	)
+	req3.Header.Set("Content-Type", "application/json")
+	req3.Header.Set("X-Test-User-ID", "user-1")
+	req3.AddCookie(&http.Cookie{Name: dingtalkNonceCookie, Value: "n-login"})
+	req3.AddCookie(&http.Cookie{Name: dingtalkStateModeCookie, Value: "bind"})
+	w3 := httptest.NewRecorder()
+	r.ServeHTTP(w3, req3)
+	assert.Equal(t, http.StatusBadRequest, w3.Code, "login 签名 state 不得用于 bind 回调")
+
+	// 4. 正对照：login 签名 state + 正确的 state_mode=login Cookie + provisioning 透传 -> 200
+	req4 := httptest.NewRequest(
+		http.MethodPost,
+		"/auth/dingtalk/callback",
+		bytes.NewReader([]byte(`{"auth_code":"c4","state":"`+loginState+`"}`)),
+	)
+	req4.Header.Set("Content-Type", "application/json")
+	req4.AddCookie(&http.Cookie{Name: dingtalkNonceCookie, Value: "n-login"})
+	req4.AddCookie(&http.Cookie{Name: dingtalkStateModeCookie, Value: "login"})
+	w4 := httptest.NewRecorder()
+	r.ServeHTTP(w4, req4)
+	assert.Equal(t, http.StatusOK, w4.Code)
+	assert.Equal(t, types.TenantProvisioningTenantless, stub.lastProvision, "默认 provisioning 应为 tenantless")
 }

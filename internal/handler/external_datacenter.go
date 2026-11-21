@@ -29,6 +29,13 @@ func (h *ExternalDataSourceHandler) SeedDemoOADataCenter(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"success": false, "error": "tenant required"})
 		return
 	}
+	if !service.IsDemoSeedEnabled() {
+		c.JSON(http.StatusForbidden, gin.H{
+			"success": false,
+			"error":   service.ErrDemoSeedDisabled.Error(),
+		})
+		return
+	}
 	ds, err := h.svc.SeedDemoOADataCenter(c.Request.Context(), tenantID)
 	if err != nil {
 		writeExternalDSError(c, err)

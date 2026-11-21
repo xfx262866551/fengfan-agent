@@ -72,6 +72,11 @@ func newSyncDB(t *testing.T) *gorm.DB {
 		&types.Tenant{}, &types.TenantMember{},
 		&types.ExternalOrgNode{}, &types.ExternalIdentity{},
 	))
+	// 任务138/#5：显式建立与 PostgreSQL 000154_org_structure 完全一致的单根租户部分唯一索引，
+	// 确保任何插入第二个 parent_id IS NULL 的行为在单测阶段即报错。
+	require.NoError(t, db.Exec(
+		`CREATE UNIQUE INDEX uq_tenants_single_root ON tenants ((1)) WHERE parent_id IS NULL AND deleted_at IS NULL;`,
+	).Error)
 	return db
 }
 
@@ -242,7 +247,7 @@ func TestSyncHandlesOutOfOrderDepartments(t *testing.T) {
 	assert.Equal(t, dev.ID, *team.ParentID, "后端组应挂在研发部下")
 }
 
-// 父级在本次快照中无法解析 → parent_id 置空，而不是保留错误层级。
+// 父级在本次快照中无法解析 → 回退挂在唯一的公司根租户下（严守 uq_tenants_single_root 单根约束）。
 func TestSyncClearsParentWhenParentMissing(t *testing.T) {
 	db := newSyncDB(t)
 	dir, prov := baseSnapshot()
@@ -250,11 +255,12 @@ func TestSyncClearsParentWhenParentMissing(t *testing.T) {
 	_, err := s.Sync(context.Background())
 	require.NoError(t, err)
 
-	var dev types.Tenant
+	var root, dev types.Tenant
+	require.NoError(t, db.Where("name = '总公司'").First(&root).Error)
 	require.NoError(t, db.Where("name = '研发部'").First(&dev).Error)
 	require.NotNil(t, dev.ParentID)
 
-	// 第二轮：总公司消失，研发部的父级 999 不在快照里
+	// 第二轮：研发部的父级 999 不在快照里
 	dir.depts = []DirectoryDepartment{
 		{DeptID: "10", ParentID: "999", Name: "研发部"},
 	}
@@ -263,5 +269,63 @@ func TestSyncClearsParentWhenParentMissing(t *testing.T) {
 
 	var after types.Tenant
 	require.NoError(t, db.Where("name = '研发部'").First(&after).Error)
-	assert.Nil(t, after.ParentID, "父级无法解析时应置空而不是瞎猜")
+	require.NotNil(t, after.ParentID, "单根约束下子部门不可变为第二个 NULL 根租户")
+	assert.Equal(t, root.ID, *after.ParentID, "父级无法解析时应回退挂在唯一公司根租户下")
+
+	var rootCount int64
+	require.NoError(t, db.Model(&types.Tenant{}).Where("parent_id IS NULL AND deleted_at IS NULL").Count(&rootCount).Error)
+	assert.Equal(t, int64(1), rootCount, "全表必须始终只有 1 行 parent_id IS NULL")
+}
+
+// 任务138/#5：库内已有公司根租户 + 首次同步多个父子钉钉部门（含 ParentID="0" 钉钉根与三级子部门），
+// 全流程不触发 uq_tenants_single_root 冲突，且全表始终只有 1 行 parent_id IS NULL。
+func TestSyncWithExistingCompanyRootAndMultipleDepartmentsHonorsSingleRootIndex(t *testing.T) {
+	db := newSyncDB(t)
+
+	// 预先存在平台初始化的公司根租户（parent_id IS NULL）
+	existingRoot := types.Tenant{Name: "风帆科技（总公司）", Status: "active", ParentID: nil}
+	require.NoError(t, db.Create(&existingRoot).Error)
+	require.NotZero(t, existingRoot.ID)
+
+	dir := &fakeDirectory{
+		depts: []DirectoryDepartment{
+			{DeptID: "1", ParentID: "0", Name: "风帆科技"},
+			{DeptID: "10", ParentID: "1", Name: "研发中心"},
+			{DeptID: "20", ParentID: "1", Name: "市场营销部"},
+			{DeptID: "101", ParentID: "10", Name: "AI平台组"},
+		},
+		users: []DirectoryUser{
+			{ExternalUserID: "u-ceo", UnionID: "un-ceo", Name: "总经理", DeptIDs: []string{"1"}, Leader: true},
+			{ExternalUserID: "u-dev", UnionID: "un-dev", Name: "研发骨干", DeptIDs: []string{"10", "101"}, Leader: false},
+			{ExternalUserID: "u-mkt", UnionID: "un-mkt", Name: "市场总监", DeptIDs: []string{"20"}, Leader: true},
+		},
+	}
+	prov := &fakeProvisioner{ids: map[string]string{}}
+	sink := &fakeChangeSink{}
+	s := newDingTalkDirectorySync(db, dir, prov, sink)
+
+	res, err := s.Sync(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 3, res.TenantsCreated, "根部门复用已有公司根租户，仅新建 3 个子部门租户")
+	assert.Equal(t, 3, res.UsersCreated)
+	assert.Equal(t, 4, res.MembershipsAdded)
+
+	// 验证全表始终只有 1 行 parent_id IS NULL
+	var rootTenants []types.Tenant
+	require.NoError(t, db.Where("parent_id IS NULL AND deleted_at IS NULL").Find(&rootTenants).Error)
+	require.Len(t, rootTenants, 1)
+	assert.Equal(t, existingRoot.ID, rootTenants[0].ID)
+
+	// 验证层级链：AI平台组(101) -> 研发中心(10) -> 公司根租户(existingRoot.ID)
+	var devTenant, aiGroupTenant, mktTenant types.Tenant
+	require.NoError(t, db.Where("name = '研发中心'").First(&devTenant).Error)
+	require.NoError(t, db.Where("name = 'AI平台组'").First(&aiGroupTenant).Error)
+	require.NoError(t, db.Where("name = '市场营销部'").First(&mktTenant).Error)
+
+	require.NotNil(t, devTenant.ParentID)
+	assert.Equal(t, existingRoot.ID, *devTenant.ParentID)
+	require.NotNil(t, mktTenant.ParentID)
+	assert.Equal(t, existingRoot.ID, *mktTenant.ParentID)
+	require.NotNil(t, aiGroupTenant.ParentID)
+	assert.Equal(t, devTenant.ID, *aiGroupTenant.ParentID)
 }

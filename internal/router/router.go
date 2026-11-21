@@ -143,26 +143,12 @@ func NewRouter(params RouterParams) *gin.Engine {
 		logger.Errorf(context.Background(), "[Router] failed to set trusted proxies: %v", err)
 	}
 
-	// CORS 中间件应放在最前面。
-	// 注意：通配符 AllowOrigins 下浏览器会拒绝一切带凭据（cookie）的跨域
-	// 请求（CORS 规范禁止 "*" 与 credentials 组合），因此 AllowCredentials
-	// 实际只对未来改为回显具体 Origin 时才生效；当前认证全部走显式的
-	// Authorization / X-API-Key 头，不依赖 ambient 凭据。若引入 cookie
-	// 认证，必须先把 AllowOrigins 换成受控清单。
-	r.Use(cors.New(cors.Config{
-		AllowOrigins: []string{"*"},
-		AllowMethods: []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
-		AllowHeaders: []string{
-			"Origin", "Content-Type", "Accept", "Authorization", "X-API-Key", "X-Request-ID", "X-Tenant-ID",
-			"X-Embed-Session", "X-External-User-ID", "X-External-User-Token", "X-WeKnora-Desktop-Token",
-			// Streamable HTTP MCP clients running in a browser send these on
-			// the /mcp/:endpoint_id surface.
-			"MCP-Protocol-Version", "Mcp-Method", "Mcp-Name", "Mcp-Session-Id", "Last-Event-ID",
-		},
-		ExposeHeaders:    []string{"Content-Length", "Access-Control-Allow-Origin", "Mcp-Session-Id"},
-		AllowCredentials: true,
-		MaxAge:           12 * time.Hour,
-	}))
+	// CORS 中间件应放在最前面（任务137/#10）：
+	// 读取环境变量 CORS_ALLOWED_ORIGINS（逗号分隔的域名白名单）：
+	//   - 当配置了非空且非 "*" 的白名单时，只允许白名单内的 Origin 并开启 AllowCredentials: true；
+	//   - 当 GIN_MODE=release 且未配白名单时，采用同源/安全校验函数（不再将 AllowOrigins: ["*"]
+	//     与 AllowCredentials: true 同时硬编码暴露在生产公网）。
+	r.Use(cors.New(buildCORSConfigFromEnv(os.Getenv("CORS_ALLOWED_ORIGINS"), gin.Mode())))
 
 	// 基础中间件（不需要认证）
 	r.Use(middleware.RequestID())
@@ -423,4 +409,78 @@ func trustedProxies() []string {
 		}
 	}
 	return proxies
+}
+
+// parseCORSAllowedOrigins 解析逗号分隔的 CORS_ALLOWED_ORIGINS 域名白名单（任务137/#10）。
+func parseCORSAllowedOrigins(raw string) (origins []string, hasWildcard bool) {
+	seen := make(map[string]struct{})
+	for _, item := range strings.Split(raw, ",") {
+		origin := strings.TrimSpace(item)
+		if origin == "" {
+			continue
+		}
+		if origin == "*" {
+			hasWildcard = true
+			continue
+		}
+		origin = strings.TrimRight(origin, "/")
+		if origin == "" {
+			continue
+		}
+		if _, exists := seen[origin]; !exists {
+			seen[origin] = struct{}{}
+			origins = append(origins, origin)
+		}
+	}
+	return origins, hasWildcard
+}
+
+// buildCORSConfigFromEnv 根据 CORS_ALLOWED_ORIGINS 与运行模式构造 gin-contrib/cors 配置（任务137/#10）：
+//   - 配置了非空且不含 "*" 的白名单时，只放行白名单内的 Origin 并开启 AllowCredentials: true；
+//   - GIN_MODE=release 且未配置白名单（或误配 "*"）时，使用安全校验函数（同源策略，不放行任意第三方跨域 Origin，
+//     也不将 AllowOrigins: ["*"] 与 AllowCredentials: true 同时硬编码暴露）；
+//   - 非 release 开发/测试模式且未配置白名单时，保持本地跨域调试兼容。
+func buildCORSConfigFromEnv(rawOrigins, ginMode string) cors.Config {
+	cfg := cors.Config{
+		AllowMethods: []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
+		AllowHeaders: []string{
+			"Origin", "Content-Type", "Accept", "Authorization", "X-API-Key", "X-Request-ID", "X-Tenant-ID",
+			"X-Embed-Session", "X-External-User-ID", "X-External-User-Token", "X-WeKnora-Desktop-Token",
+			"MCP-Protocol-Version", "Mcp-Method", "Mcp-Name", "Mcp-Session-Id", "Last-Event-ID",
+		},
+		ExposeHeaders: []string{"Content-Length", "Access-Control-Allow-Origin", "Mcp-Session-Id"},
+		MaxAge:        12 * time.Hour,
+	}
+
+	origins, hasWildcard := parseCORSAllowedOrigins(rawOrigins)
+	if len(origins) > 0 && !hasWildcard {
+		cfg.AllowOrigins = origins
+		cfg.AllowCredentials = true
+		return cfg
+	}
+
+	isRelease := strings.EqualFold(strings.TrimSpace(ginMode), gin.ReleaseMode) ||
+		strings.EqualFold(strings.TrimSpace(os.Getenv("GIN_MODE")), gin.ReleaseMode)
+	if isRelease {
+		// 生产模式未配有效白名单：采用同源/安全校验函数，拒绝跨站携带凭据。
+		allowedSet := make(map[string]struct{}, len(origins))
+		for _, o := range origins {
+			allowedSet[strings.ToLower(o)] = struct{}{}
+		}
+		cfg.AllowCredentials = false
+		cfg.AllowOriginFunc = func(origin string) bool {
+			origin = strings.ToLower(strings.TrimRight(strings.TrimSpace(origin), "/"))
+			if origin == "" {
+				return false
+			}
+			_, ok := allowedSet[origin]
+			return ok
+		}
+		return cfg
+	}
+
+	// 开发/测试模式默认回退
+	cfg.AllowOrigins = []string{"*"}
+	cfg.AllowCredentials = true
+	return cfg
 }

@@ -150,4 +150,11 @@ func TestSeedDemoERPDataCenterHandler_Errors(t *testing.T) {
 	}
 	w = callSeedERPHandler(NewExternalDataSourceHandler(&nonERPSvc{}, nil), 1)
 	assert.Equal(t, http.StatusNotImplemented, w.Code)
+
+	// 5. 任务137/#6：生产环境禁用演练装载（ENABLE_DEMO_SEED=false 或 GIN_MODE=release 未开启）-> 403
+	t.Setenv("GIN_MODE", "release")
+	t.Setenv("ENABLE_DEMO_SEED", "")
+	w = callSeedERPHandler(NewExternalDataSourceHandler(&stubERPDataSourceService{}, nil), 1)
+	assert.Equal(t, http.StatusForbidden, w.Code)
+	assert.Contains(t, w.Body.String(), "ENABLE_DEMO_SEED=true")
 }

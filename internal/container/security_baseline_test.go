@@ -1,0 +1,123 @@
+package container
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// 任务137/#4：测试 PostgreSQL GORM 与 golang-migrate DSN 支持 DB_SSLMODE（默认 disable 与云 RDS require/verify-full）。
+func TestPostgresDSNBuilderSupportsSSLMode(t *testing.T) {
+	t.Run("default sslmode is disable when DB_SSLMODE is unset or blank", func(t *testing.T) {
+		t.Setenv("DB_SSLMODE", "")
+		assert.Equal(t, "disable", resolvePostgresSSLMode())
+
+		gormDSN := buildPostgresGormDSN("127.0.0.1", "5432", "postgres", "pw123", "WeKnora", resolvePostgresSSLMode())
+		assert.Contains(t, gormDSN, "sslmode=disable")
+		assert.Contains(t, gormDSN, "host=127.0.0.1 port=5432 user=postgres")
+
+		migrateDSN, skipEmb := buildPostgresMigrateDSN(
+			"127.0.0.1", "5432", "postgres", "pw!@#", "WeKnora", resolvePostgresSSLMode(), "postgres",
+		)
+		assert.Equal(t, "false", skipEmb)
+		assert.Equal(t, "postgres://postgres:pw%21%40%23@127.0.0.1:5432/WeKnora?sslmode=disable&options=-c%20app.skip_embedding=false", migrateDSN)
+	})
+
+	t.Run("custom DB_SSLMODE=require and verify-full for cloud RDS", func(t *testing.T) {
+		t.Setenv("DB_SSLMODE", "require")
+		assert.Equal(t, "require", resolvePostgresSSLMode())
+
+		gormDSN := buildPostgresGormDSN("rds.aliyuncs.com", "5432", "ff_user", "secret", "fengfan", resolvePostgresSSLMode())
+		assert.Contains(t, gormDSN, "sslmode=require")
+
+		migrateDSN, skipEmb := buildPostgresMigrateDSN(
+			"rds.aliyuncs.com", "5432", "ff_user", "secret", "fengfan", resolvePostgresSSLMode(), "qdrant",
+		)
+		assert.Equal(t, "true", skipEmb)
+		assert.Contains(t, migrateDSN, "sslmode=require&options=-c%20app.skip_embedding=true")
+
+		t.Setenv("DB_SSLMODE", "verify-full")
+		migrateFull, _ := buildPostgresMigrateDSN(
+			"rds.tencentcloud.com", "5432", "ff_user", "secret", "fengfan", resolvePostgresSSLMode(), "postgres",
+		)
+		assert.Contains(t, migrateFull, "sslmode=verify-full")
+	})
+}
+
+// 任务137/#6：测试 GIN_MODE=release 启动期密钥强校验（JWT_SECRET 与 32 字节 SYSTEM_AES_KEY）。
+func TestValidateStartupSecurity(t *testing.T) {
+	validJWT := "prod-strong-jwt-secret-key-2026-fengfan"
+	validAES := "0123456789abcdef0123456789abcdef" // 32 bytes
+
+	t.Run("release mode rejects missing or weak JWT_SECRET", func(t *testing.T) {
+		err := ValidateStartupSecurity("release", "", validAES)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "JWT_SECRET is required")
+
+		for _, weak := range []string{
+			"your-jwt-secret-key",
+			"changeme",
+			"secret",
+			"weknora-jwt-secret",
+			"CHANGE-ME-jwt-secret",
+		} {
+			err = ValidateStartupSecurity("release", weak, validAES)
+			require.Error(t, err, "weak secret %q must be rejected", weak)
+			assert.Contains(t, err.Error(), "JWT_SECRET")
+		}
+
+		// < 16 bytes
+		err = ValidateStartupSecurity("release", "short-12byte", validAES)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "at least 16 bytes")
+	})
+
+	t.Run("release mode rejects missing or non-32-byte SYSTEM_AES_KEY", func(t *testing.T) {
+		err := ValidateStartupSecurity("release", validJWT, "")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "SYSTEM_AES_KEY is required")
+
+		err = ValidateStartupSecurity("release", validJWT, "too-short-16byte")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "exactly 32 bytes")
+
+		err = ValidateStartupSecurity("release", validJWT, validAES+"extra")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "exactly 32 bytes")
+	})
+
+	t.Run("release mode passes with strong JWT_SECRET and 32-byte SYSTEM_AES_KEY", func(t *testing.T) {
+		require.NoError(t, ValidateStartupSecurity("release", validJWT, validAES))
+	})
+
+	t.Run("non-release development mode remains compatible when secrets are omitted", func(t *testing.T) {
+		require.NoError(t, ValidateStartupSecurity("debug", "", ""))
+		require.NoError(t, ValidateStartupSecurity("test", "changeme", "short"))
+	})
+}
+
+// 任务137/#3：测试 GIN_MODE=release 或 AUTO_MIGRATE_STRICT=true 时数据库迁移失败 fail-fast。
+func TestAutoMigrateStrictFailFast(t *testing.T) {
+	simErr := errors.New("pq: permission denied to create role")
+
+	t.Setenv("GIN_MODE", "release")
+	t.Setenv("AUTO_MIGRATE_STRICT", "")
+	assert.True(t, isStrictAutoMigrate())
+	err := handleAutoMigrateError(context.Background(), simErr, isStrictAutoMigrate())
+	require.Error(t, err)
+	assert.ErrorIs(t, err, simErr)
+
+	t.Setenv("GIN_MODE", "debug")
+	t.Setenv("AUTO_MIGRATE_STRICT", "true")
+	assert.True(t, isStrictAutoMigrate())
+	err = handleAutoMigrateError(context.Background(), simErr, isStrictAutoMigrate())
+	require.Error(t, err)
+
+	t.Setenv("GIN_MODE", "debug")
+	t.Setenv("AUTO_MIGRATE_STRICT", "false")
+	assert.False(t, isStrictAutoMigrate())
+	assert.NoError(t, handleAutoMigrateError(context.Background(), simErr, isStrictAutoMigrate()))
+}

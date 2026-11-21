@@ -72,7 +72,7 @@ function base(tenantId: number | string) {
 }
 
 export function listExternalDataSources(tenantId: number | string) {
-  return get<{ success: boolean; data: ExternalDataSource[] }>(base(tenantId))
+  return get<{ success: boolean; data: ExternalDataSource[]; demo_seed_enabled?: boolean }>(base(tenantId))
 }
 
 export function getExternalDataSource(tenantId: number | string, id: string) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/Tencent/WeKnora/internal/application/service"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/gin-gonic/gin"
@@ -29,6 +30,13 @@ func (h *ExternalDataSourceHandler) SeedDemoERPDataCenter(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
 	if tenantID == 0 {
 		c.JSON(http.StatusUnauthorized, gin.H{"success": false, "error": "tenant required"})
+		return
+	}
+	if !service.IsDemoSeedEnabled() {
+		c.JSON(http.StatusForbidden, gin.H{
+			"success": false,
+			"error":   service.ErrDemoSeedDisabled.Error(),
+		})
 		return
 	}
 	seeder, ok := h.svc.(erpDemoSeeder)

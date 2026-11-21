@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/Tencent/WeKnora/internal/application/service"
+	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/gin-gonic/gin"
@@ -129,7 +130,11 @@ func (h *ExternalDataSourceHandler) List(c *gin.Context) {
 	for _, ds := range rows {
 		views = append(views, ds.View())
 	}
-	c.JSON(http.StatusOK, gin.H{"success": true, "data": views})
+	c.JSON(http.StatusOK, gin.H{
+		"success":           true,
+		"data":              views,
+		"demo_seed_enabled": service.IsDemoSeedEnabled(),
+	})
 }
 
 // Get godoc
@@ -321,7 +326,18 @@ func (h *ExternalDataSourceHandler) UpdateColumnMeta(c *gin.Context) {
 // writeExternalDSError 把服务层错误映射成 HTTP 状态码。
 // NotFound 不区分"不存在"与"不属于你"——防枚举。
 func writeExternalDSError(c *gin.Context, err error) {
+	var appErr *apperrors.AppError
+	if errors.As(err, &appErr) && appErr != nil {
+		status := appErr.HTTPCode
+		if status == 0 {
+			status = http.StatusInternalServerError
+		}
+		c.JSON(status, gin.H{"success": false, "error": appErr.Message})
+		return
+	}
 	switch {
+	case errors.Is(err, service.ErrDemoSeedDisabled):
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "error": err.Error()})
 	case errors.Is(err, service.ErrExternalDSNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"success": false, "error": "datasource not found"})
 	case errors.Is(err, service.ErrExternalDSInvalid):

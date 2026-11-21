@@ -1,0 +1,50 @@
+# =============================================================================
+# 风帆企业智能助手平台 · 生产公网 Caddy 自动 HTTPS 反向代理配置模板（任务137 / #10 / A17）
+# =============================================================================
+# 适用场景：
+#   Caddy 自动申请并续期 Let's Encrypt / ZeroSSL TLS 证书（默认启用 TLS 1.2/1.3 与 HTTP/2、HTTP/3），
+#   自动附加 X-Forwarded-Proto: https 与 X-Forwarded-For，且对 text/event-stream (SSE) 自动禁用缓冲。
+#
+# 使用步骤：
+#   1. 将 ai.your-company.com 替换为企业公网域名（确保 DNS A 记录已指向本服务器公网 IP 且开放 80/443）；
+#   2. 复制为 /etc/caddy/Caddyfile 并执行：systemctl reload caddy
+# =============================================================================
+
+ai.your-company.com {
+    # 开启 Gzip / Zstd 压缩
+    encode zstd gzip
+
+    # 请求体上限（对齐 MAX_SKILL_BUNDLE_SIZE_MB=256）
+    request_body {
+        max_size 256MB
+    }
+
+    # 安全响应头
+    header {
+        Strict-Transport-Security "max-age=63072000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "SAMEORIGIN"
+        Referrer-Policy "strict-origin-when-cross-origin"
+    }
+
+    # 前端 Vite 带哈希静态资源长期强缓存
+    @hashed_assets path_regexp \.(js|css|woff2?|ttf|svg|png|jpg|jpeg|gif|ico|webp)$
+    header @hashed_assets Cache-Control "public, max-age=31536000, immutable"
+
+    # 后端 API、健康检查与短链直通 app 容器（关闭缓冲以支持 SSE 流式问答）
+    @backend_paths path /api/* /r/* /health
+    handle @backend_paths {
+        reverse_proxy 127.0.0.1:8080 {
+            flush_interval -1
+            header_up X-Forwarded-Proto https
+        }
+    }
+
+    # 其余路径转发至 frontend 容器
+    handle {
+        reverse_proxy 127.0.0.1:8081 {
+            flush_interval -1
+            header_up X-Forwarded-Proto https
+        }
+    }
+}

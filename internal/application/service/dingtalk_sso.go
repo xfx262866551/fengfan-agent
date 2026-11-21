@@ -216,12 +216,23 @@ func (s *DingTalkSSOService) resolveIdentityBinder() *ExternalIdentityService {
 	return nil
 }
 
-// GetAuthorizeURL 构造钉钉扫码授权 URL。state 签名防篡改（复用 OIDC state
+// GetAuthorizeURL 构造钉钉扫码授权 URL（默认 mode="login"）。state 签名防篡改（复用 OIDC state
 // 机制），nonce 由 handler 写 HttpOnly cookie，回调时校验。
 func (s *DingTalkSSOService) GetAuthorizeURL(ctx context.Context, redirectURI string) (string, string, string, error) {
+	return s.GetAuthorizeURLWithMode(ctx, redirectURI, "login")
+}
+
+// GetAuthorizeURLWithMode 构造钉钉扫码授权 URL，并将 mode（"login" / "bind"）绑定进 HMAC 签名 state 载荷（任务138/#9）。
+func (s *DingTalkSSOService) GetAuthorizeURLWithMode(
+	ctx context.Context, redirectURI, stateMode string,
+) (string, string, string, error) {
 	appKey := strings.TrimSpace(os.Getenv(DingTalkAppKeyEnv))
 	if appKey == "" {
 		return "", "", "", fmt.Errorf("dingtalk sso: %s is required", DingTalkAppKeyEnv)
+	}
+	stateMode = strings.TrimSpace(stateMode)
+	if stateMode == "" {
+		stateMode = "login"
 	}
 	nonce, err := generateRandomString(24)
 	if err != nil {
@@ -230,6 +241,7 @@ func (s *DingTalkSSOService) GetAuthorizeURL(ctx context.Context, redirectURI st
 	state, err := secutils.SignOIDCState(&secutils.OIDCStatePayload{
 		Nonce:       nonce,
 		RedirectURI: redirectURI,
+		Mode:        stateMode,
 	})
 	if err != nil {
 		return "", "", "", err
@@ -240,13 +252,16 @@ func (s *DingTalkSSOService) GetAuthorizeURL(ctx context.Context, redirectURI st
 }
 
 // LoginWithDingTalk 用授权码完成登录：换取用户信息 → unionid/userid 查身份映射
-// → 未映射则自动建号（占位邮箱 + 随机密码，OidcOnlyLogin）并建映射 →
+// → 未映射则自动建号（占位邮箱 + 随机密码，OidcOnlyLogin，透传 provisioning）并建映射 →
 // 签发本地 token。流程对齐 LoginWithOIDC（同包复用其私有方法）。
 func (s *DingTalkSSOService) LoginWithDingTalk(
 	ctx context.Context, authCode string, provisioning types.TenantProvisioningMode,
 ) (*types.OIDCCallbackResponse, error) {
 	if strings.TrimSpace(authCode) == "" {
 		return nil, errors.New("authCode is required")
+	}
+	if strings.TrimSpace(string(provisioning)) == "" {
+		provisioning = types.TenantProvisioningTenantless
 	}
 	info, err := s.exchanger.ExchangeUser(ctx, authCode)
 	if err != nil {
@@ -256,7 +271,7 @@ func (s *DingTalkSSOService) LoginWithDingTalk(
 		return nil, errors.New("dingtalk sso: user info missing both unionid and userid")
 	}
 
-	user, err := s.resolveUser(ctx, info)
+	user, err := s.resolveUser(ctx, info, provisioning)
 	if err != nil {
 		return nil, err
 	}
@@ -370,7 +385,12 @@ func (s *DingTalkSSOService) BindDingTalkToUser(
 
 // resolveUser 按 unionid → userid 顺序解析身份映射并校验 1 对 1 一致性；
 // 未映射的用户自动建号并落 external_identities（同步引擎与 SSO 共用这张表——唯一真源）。
-func (s *DingTalkSSOService) resolveUser(ctx context.Context, info *types.DingTalkUserInfo) (*types.User, error) {
+func (s *DingTalkSSOService) resolveUser(
+	ctx context.Context, info *types.DingTalkUserInfo, provisioning types.TenantProvisioningMode,
+) (*types.User, error) {
+	if strings.TrimSpace(string(provisioning)) == "" {
+		provisioning = types.TenantProvisioningTenantless
+	}
 	unionID := strings.TrimSpace(info.UnionID)
 	extUserID := strings.TrimSpace(info.UserID)
 
@@ -408,7 +428,7 @@ func (s *DingTalkSSOService) resolveUser(ctx context.Context, info *types.DingTa
 		extUserID = unionID
 	}
 
-	// 未映射：自动建号（占位邮箱，随机密码；用户登录方式=SSO）
+	// 未映射：自动建号（占位邮箱，随机密码；用户登录方式=SSO，透传 provisioning 参数，任务138/#9）
 	email := info.Email
 	if strings.TrimSpace(email) == "" {
 		email = fmt.Sprintf("dingtalk_%s@dingtalk.local", extUserID)
@@ -416,7 +436,7 @@ func (s *DingTalkSSOService) resolveUser(ctx context.Context, info *types.DingTa
 	user, err := s.gateway.ProvisionUser(ctx, &types.OIDCUserInfo{
 		Username: info.Name,
 		Email:    email, Claims: map[string]interface{}{},
-	}, types.TenantProvisioningCreatePersonal)
+	}, provisioning)
 	if err != nil {
 		return nil, err
 	}

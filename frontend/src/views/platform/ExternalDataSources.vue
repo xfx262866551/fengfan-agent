@@ -6,13 +6,13 @@
         <p class="ext-ds-desc">{{ t('datacenter.description') }}</p>
       </div>
       <div class="ext-ds-header__actions">
-        <!-- 任务124/A21：一键装载本地只读 OA 演练库（幂等） -->
-        <t-button variant="outline" :loading="seeding" @click="handleSeedDemo">
+        <!-- 任务124/137/A21：一键装载本地只读 OA 演练库（受后端 ENABLE_DEMO_SEED 控制，生产默认隐藏） -->
+        <t-button v-if="demoSeedEnabled" variant="outline" :loading="seeding" @click="handleSeedDemo">
           <template #icon><t-icon name="flash" /></template>
           {{ t('datacenter.seedDemo') }}
         </t-button>
-        <!-- 任务134/A21,A24,A25：一键装载本地只读 ERP 演练库（金蝶/用友口径） -->
-        <t-button variant="outline" :loading="seedingErp" @click="handleSeedErpDemo">
+        <!-- 任务134/137/A21,A24,A25：一键装载本地只读 ERP 演练库（受后端 ENABLE_DEMO_SEED 控制，生产默认隐藏） -->
+        <t-button v-if="demoSeedEnabled" variant="outline" :loading="seedingErp" @click="handleSeedErpDemo">
           <template #icon><t-icon name="flash" /></template>
           {{ t('datacenter.seedErpDemo') }}
         </t-button>
@@ -397,7 +397,8 @@ const tenantId = computed(() => authStore.currentTenantId || 0)
 const loading = ref(false)
 const rows = ref<ExternalDataSource[]>([])
 
-// ---------------------------------------------------- 任务124/134：数据中台
+// ---------------------------------------------------- 任务124/134/137：数据中台
+const demoSeedEnabled = ref(false)
 const seeding = ref(false)
 const seedingErp = ref(false)
 const stats = reactive({
@@ -578,6 +579,9 @@ async function load() {
   try {
     const resp = await listExternalDataSources(tenantId.value)
     rows.value = resp.data || []
+    if (typeof resp.demo_seed_enabled === 'boolean') {
+      demoSeedEnabled.value = resp.demo_seed_enabled
+    }
     await refreshStats()
   } catch (err: any) {
     MessagePlugin.error(err?.message || t('externalDataSources.loadFailed'))

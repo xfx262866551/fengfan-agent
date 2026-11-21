@@ -288,22 +288,22 @@ grep -nE 'panic|fatal|signal|ERROR' /e/tmp/fengfan-server.log | tail -30
 | SSO 登录失败 | 钉钉 app 凭据缺失/过期 | 1) 检查 DINGTALK_APP_KEY/SECRET 环境变量；2) 查钉钉开发者后台 |
 | 成本突增 | 某用户大量搜索调用 | 1) 查 llm_usage 按 user 聚合；2) 确认是否正常业务；3) 必要时限流 |
 
-## 数据中台演练库（oa_center / oa_readonly）的生产清理（任务124 返工 P1-4）
+## 数据中台演练库（oa_center / oa_readonly）的生产清理（任务124 返工 P1-4 / 任务137 云 RDS 剥离）
 
-迁移 `000160_oa_datacenter_role` 与 `000161_oa_datacenter_data` 会在主库内建一个
-**演练专用**的隔离 Schema `oa_center`（4 张 OA 业务表 + 示例数据）和一个只读角色
-`oa_readonly`（非 superuser、`public` 全 REVOKE、仅 `oa_center` SELECT）。
-它是「一键装载」演示用的，**生产客户若不需要这库，必须在交付后清理**：
+为兼容云托管 PostgreSQL（阿里云/腾讯云 RDS，通常无 `CREATEROLE` 超级权限），迁移 `000160_oa_datacenter_role` 与 `000161_oa_datacenter_tables` 已从自动主迁移链中剥离为无害空迁移（`SELECT 1`），完整演练建表与角色脚本保留在 `scripts/seed-oa-datacenter.sql`（ERP 演练对应 `scripts/seed-erp-datacenter.sql`）。
+生产环境（`GIN_MODE=release`）下演练装载开关 `ENABLE_DEMO_SEED` 默认关闭（`false`），前端隐藏「一键装载 OA 演练 / ERP 演练」按钮且接口返回 `403 Forbidden`。若在测试/演示环境确需启用演练装载，请在 `.env` 设置 `ENABLE_DEMO_SEED=true`（若为无 `CREATEROLE` 权限的云 RDS，先由高权限账号手工执行 `psql -f scripts/seed-oa-datacenter.sql`）。
+
+若存量演练环境转正生产且不需要演练库，可在交付后清理：
 
 ```sql
 -- 1) 先在「数据中台」页面删除/禁用演练数据源，再执行：
 DROP SCHEMA IF EXISTS oa_center CASCADE;
 DROP ROLE IF EXISTS oa_readonly;
+DROP SCHEMA IF EXISTS erp_center CASCADE;
+DROP ROLE IF EXISTS erp_readonly;
 ```
 
-清理后同步清空 `.env` 里的 `OA_DEMO_READONLY_PASSWORD` / `OA_DEMO_DB_HOST`，
-否则管理员误点「一键装载」会得到一个连不上的半成品数据源（服务端会明确报
-`OA_DEMO_READONLY_PASSWORD is required`，而不是静默失败）。
+清理后同步清空 `.env` 里的 `OA_DEMO_READONLY_PASSWORD` / `OA_DEMO_DB_HOST` / `ERP_DEMO_READONLY_PASSWORD` 并保持 `ENABLE_DEMO_SEED=false`。
 
 **Docker Compose 部署**：Postgres 容器名通常是 `postgres`，回环地址连不到，
 需设 `OA_DEMO_DB_HOST=postgres`；同机二进制部署保持默认 `127.0.0.1`
@@ -312,3 +312,57 @@ DROP ROLE IF EXISTS oa_readonly;
 **一键装载的自愈语义**：只有「已启用且上次只读校验通过」的同名数据源会被快速
 跳过；半成品行（首次装载烧断、密码/主机变更、被停用）会在再次点击时自动
 补跑 Update → Test → Enable → ScanSchema → 白名单，不需要手工删行重建。
+
+---
+
+## 生产通用部署基线：云托管 RDS (`DB_SSLMODE`)、公网 HTTPS 与自动化备份巡检（任务137 / A17 / D10）
+
+### 1. 云托管 PostgreSQL（阿里云 / 腾讯云 RDS）接入与 `DB_SSLMODE`
+
+主数据库连接（GORM）与自动迁移（`golang-migrate`）均通过环境变量 `DB_SSLMODE` 控制 TLS 握手策略：
+
+- **本地自建容器 PostgreSQL**：默认 `DB_SSLMODE=disable`；
+- **云托管 RDS（开启 SSL 强制加密）**：在 `.env` 中设置：
+  ```dotenv
+  DB_HOST=pgm-xxxxxx.pg.rds.aliyuncs.com
+  DB_PORT=5432
+  DB_USER=fengfan_prod
+  DB_PASSWORD=YourStrongProdPassword!
+  DB_NAME=fengfan
+  DB_SSLMODE=require   # 或 verify-ca / verify-full
+  ```
+- **迁移失败 fail-fast**：当 `GIN_MODE=release`（或 `AUTO_MIGRATE_STRICT=true`）时，若启动期数据库迁移执行报错，服务将直接返回致命错误终止启动，不再带残缺表结构静默运行。
+
+### 2. 公网安全基线与 HTTPS 反向代理部署步骤
+
+1. **必填密钥强校验（启动期 fail-fast）**：
+   `GIN_MODE=release` 下启动强制校验：
+   - `JWT_SECRET`：非空、非示例弱口令（禁止 `your-jwt-secret-key` / `changeme` / `secret` 等），且长度 ≥ 16 字节（推荐 `openssl rand -hex 32`）；
+   - `SYSTEM_AES_KEY`：非空且长度**严格等于 32 字节**（推荐 `openssl rand -hex 16`）。
+2. **默认公网安全开关**：
+   - `LOG_LEVEL=info`、`DISABLE_REGISTRATION=true`（关闭公网自助注册）、`WEKNORA_AUTH_COMPLEX_PASSWORD_ENABLED=true`、`ENTERPRISE_ORG_STRUCTURE=true`、`ENABLE_DEMO_SEED=false`；
+   - `CORS_ALLOWED_ORIGINS=https://ai.your-company.com`（逗号分隔的正式域名白名单；`GIN_MODE=release` 下未配白名单时拒绝跨站携带凭据）。
+3. **启动生产容器与配置 Nginx / Caddy HTTPS**：
+   - 使用叠加编排启动（前端绑定 `127.0.0.1:8081`，后端绑定 `127.0.0.1:8080`，禁用拉取上游原版镜像）：
+     ```bash
+     docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+     ```
+   - **方案 A（Nginx SSL）**：参考 `deploy/nginx-ssl.conf.example`，配置 TLS 1.2/1.3 证书、`X-Forwarded-Proto https`（确保钉钉/OIDC OAuth Cookie 自动标记 `Secure`）、`/api/` 路由 `proxy_buffering off`（保障 SSE 流式问答实时输出）及 `/assets/` 365 天静态强缓存；
+   - **方案 B（Caddy 自动证书）**：参考 `deploy/Caddyfile.example`，由 Caddy 自动签发并续期 Let's Encrypt 证书。
+
+### 3. 宿主机 Crontab 自动化备份与健康巡检挂载说明
+
+仓库在 `scripts/` 下提供开箱即用的生产备份与探活告警脚本：
+
+- **`scripts/prod-backup.sh`**：每日执行 `pg_dump -Fc -Z 6` 压缩备份（自动识别本地 `fengfan-postgres` 容器或云 RDS `DB_HOST` + `DB_SSLMODE`），校验备份文件非空（> 0 字节），自动清理超过 `RETENTION_DAYS`（默认 14 天）的历史备份，失败（或开启 `NOTIFY_ON_SUCCESS=true`）时推送 `DINGTALK_WEBHOOK_URL` 钉钉群机器人通知。
+- **`scripts/prod-healthcheck.sh`**：巡检 `http://127.0.0.1:8080/health` 与宿主机磁盘水位（默认阈值 `DISK_THRESHOLD=85`%），任一异常立即通过 `DINGTALK_WEBHOOK_URL` 发送钉钉告警。
+
+在 Linux 宿主机执行 `crontab -e` 挂载定时任务：
+
+```cron
+# 每日凌晨 02:30 自动备份 PostgreSQL 数据库并清理 14 天前旧备份
+30 2 * * * cd /opt/fengfan && /bin/bash scripts/prod-backup.sh >> /var/log/fengfan-backup.log 2>&1
+
+# 每 5 分钟巡检一次服务 /health 端点与磁盘水位（>85% 钉钉告警）
+*/5 * * * * cd /opt/fengfan && /bin/bash scripts/prod-healthcheck.sh >> /var/log/fengfan-healthcheck.log 2>&1
+```
