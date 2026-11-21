@@ -20,6 +20,11 @@
           <!-- 0 = 全公司（总公司 + 全部下属部门聚合），总公司管理员默认视角 -->
           <t-option :value="0" :label="t('documentWorkflows.scopeCompany')" />
           <t-option
+            v-if="tenantId && !departments.some((d) => d.id === tenantId)"
+            :value="tenantId"
+            :label="t('documentWorkflows.scopeAll')"
+          />
+          <t-option
             v-for="dept in departments"
             :key="dept.id"
             :value="dept.id"
@@ -237,7 +242,7 @@ async function loadDepartments() {
   if (!authStore.isCompanyAdmin) return
   try {
     const resp = await listDepartments()
-    const list = (resp?.data ?? resp ?? []) as any[]
+    const list = (resp?.data?.departments ?? resp?.departments ?? resp?.data ?? resp ?? []) as any[]
     departments.value = (Array.isArray(list) ? list : [])
       .filter((d) => d && (!d.status || d.status === 'active'))
       .map((d) => ({ id: Number(d.id), name: String(d.name ?? d.id) }))
