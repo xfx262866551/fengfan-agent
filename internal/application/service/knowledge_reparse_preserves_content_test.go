@@ -180,6 +180,18 @@ func (s *reparseLiveKBService) GetKnowledgeBaseByID(ctx context.Context, id stri
 	return &kb, nil
 }
 
+func (s *reparseLiveKBService) GetKnowledgeBaseByIDForCaller(ctx context.Context, id string) (*types.KnowledgeBase, error) {
+	return s.GetKnowledgeBaseByID(ctx, id)
+}
+
+func (s *reparseLiveKBService) GetKnowledgeBaseByIDTrusted(ctx context.Context, id, _ string) (*types.KnowledgeBase, error) {
+	return s.GetKnowledgeBaseByID(ctx, id)
+}
+
+func (s *reparseLiveKBService) GetKnowledgeBaseByIDOnly(ctx context.Context, id string) (*types.KnowledgeBase, error) {
+	return s.GetKnowledgeBaseByID(ctx, id)
+}
+
 type reparseE2EHarness struct {
 	t           *testing.T
 	db          *gorm.DB

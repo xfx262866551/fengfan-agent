@@ -50,6 +50,18 @@ func (s cancelAckKBService) GetKnowledgeBaseByID(context.Context, string) (*type
 	return nil, s.err
 }
 
+func (s cancelAckKBService) GetKnowledgeBaseByIDForCaller(ctx context.Context, id string) (*types.KnowledgeBase, error) {
+	return s.GetKnowledgeBaseByID(ctx, id)
+}
+
+func (s cancelAckKBService) GetKnowledgeBaseByIDTrusted(ctx context.Context, id, _ string) (*types.KnowledgeBase, error) {
+	return s.GetKnowledgeBaseByID(ctx, id)
+}
+
+func (s cancelAckKBService) GetKnowledgeBaseByIDOnly(ctx context.Context, id string) (*types.KnowledgeBase, error) {
+	return s.GetKnowledgeBaseByID(ctx, id)
+}
+
 // A deleted data source or knowledge base cancels the running sync log. If
 // writing that terminal state fails, the task must retry instead of
 // acknowledging a round whose log still says "running".

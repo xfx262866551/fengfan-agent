@@ -26,6 +26,18 @@ func (s *sharedKBDataAnalysisKBService) GetKnowledgeBaseByID(context.Context, st
 	return s.kb, nil
 }
 
+func (s *sharedKBDataAnalysisKBService) GetKnowledgeBaseByIDForCaller(ctx context.Context, id string) (*types.KnowledgeBase, error) {
+	return s.GetKnowledgeBaseByID(ctx, id)
+}
+
+func (s *sharedKBDataAnalysisKBService) GetKnowledgeBaseByIDTrusted(ctx context.Context, id, _ string) (*types.KnowledgeBase, error) {
+	return s.GetKnowledgeBaseByID(ctx, id)
+}
+
+func (s *sharedKBDataAnalysisKBService) GetKnowledgeBaseByIDOnly(ctx context.Context, id string) (*types.KnowledgeBase, error) {
+	return s.GetKnowledgeBaseByID(ctx, id)
+}
+
 type sharedKBDataAnalysisKnowledgeService struct {
 	interfaces.KnowledgeService
 	knowledge *types.Knowledge

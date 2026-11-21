@@ -25,6 +25,18 @@ func (s baseReadKBService) GetKnowledgeBaseByID(context.Context, string) (*types
 	return s.kb, s.err
 }
 
+func (s baseReadKBService) GetKnowledgeBaseByIDForCaller(ctx context.Context, id string) (*types.KnowledgeBase, error) {
+	return s.GetKnowledgeBaseByID(ctx, id)
+}
+
+func (s baseReadKBService) GetKnowledgeBaseByIDTrusted(ctx context.Context, id, _ string) (*types.KnowledgeBase, error) {
+	return s.GetKnowledgeBaseByID(ctx, id)
+}
+
+func (s baseReadKBService) GetKnowledgeBaseByIDOnly(ctx context.Context, id string) (*types.KnowledgeBase, error) {
+	return s.GetKnowledgeBaseByID(ctx, id)
+}
+
 // baseReadKnowledgeRepo records the terminal-state write the helper performs
 // only when the knowledge base is actually gone.
 type baseReadKnowledgeRepo struct {
