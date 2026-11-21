@@ -658,6 +658,11 @@ func (a *CustomAgent) EnsureDefaults() {
 	if a.Config.AgentMode == AgentModeSmartReasoning {
 		a.Config.MultiTurnEnabled = true
 	}
+	// 任务120/A67：内置默认「智能推理」智能体若数据库历史行未填技能选择模式，
+	// 兜底开启全部内置技能（与 config/builtin_agents.yaml 对齐），显式 "none" 保留。
+	if a.IsBuiltin && a.ID == BuiltinSmartReasoningID && a.Config.SkillsSelectionMode == "" {
+		a.Config.SkillsSelectionMode = "all"
+	}
 	// Keep the legacy boolean consistent with the graded level. ReasoningEffort
 	// wins wherever both are read (api.Options.Reasoning), but everything that
 	// still reads only Thinking — the agent editor, the pipeline logs, the

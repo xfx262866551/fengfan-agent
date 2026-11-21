@@ -32,3 +32,23 @@ func TestUsesWorkspaceModelFallbackRejectsCustomAgents(t *testing.T) {
 	assert.False(t, UsesWorkspaceModelFallback(&CustomAgent{ID: "agent-1", IsBuiltin: false}))
 	assert.False(t, UsesWorkspaceModelFallback(nil))
 }
+
+// 任务120/A67：EnsureDefaults 对内置智能推理（builtin-smart-reasoning）空 SkillsSelectionMode 兜底 "all"，
+// 但显式设为 "none" 或自定义智能体不得被改写。
+func TestBuiltinSmartReasoningDefaultsToAllSkills(t *testing.T) {
+	builtin := &CustomAgent{ID: BuiltinSmartReasoningID, IsBuiltin: true}
+	builtin.EnsureDefaults()
+	assert.Equal(t, "all", builtin.Config.SkillsSelectionMode)
+
+	explicitNone := &CustomAgent{
+		ID:        BuiltinSmartReasoningID,
+		IsBuiltin: true,
+		Config:    CustomAgentConfig{SkillsSelectionMode: "none"},
+	}
+	explicitNone.EnsureDefaults()
+	assert.Equal(t, "none", explicitNone.Config.SkillsSelectionMode)
+
+	custom := &CustomAgent{ID: "custom-1", IsBuiltin: false}
+	custom.EnsureDefaults()
+	assert.Equal(t, "", custom.Config.SkillsSelectionMode)
+}

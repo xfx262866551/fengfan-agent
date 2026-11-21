@@ -56,6 +56,10 @@ export const TOOL_CAPABILITY_REQUIREMENTS: Record<string, ToolRequirement> = {
   ask_user: {},
   // 营销出图（阶段2a 任务77）：不依赖 KB；输入图由参数自带。
   generate_marketing_image: {},
+  // 文档工作流（阶段2/任务116）：不依赖 KB；正文由对话起草传参。
+  submit_document_workflow: {},
+  // 外部 OA 库只读查询（阶段3/任务40）：不依赖 KB。
+  query_external_db: {},
 
   // ---- RAG / chunk retrieval (need at least one chunk-indexed KB) ----
   // We use vector|keyword as the canonical "has RAG chunks" signal. FAQ KBs
