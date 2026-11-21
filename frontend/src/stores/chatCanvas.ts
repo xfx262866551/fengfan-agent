@@ -14,6 +14,17 @@ import { ref, computed } from 'vue'
 
 export type CanvasPayloadKind = 'text' | 'webpage' | 'image'
 
+/** 任务125/A69：数据中台问数结果（query_external_db）的画布透视表载荷。 */
+export type CanvasDataView = {
+  dataSourceName?: string
+  tables?: string[]
+  sqlDigest?: string
+  columns?: string[]
+  rows?: string[][]
+  rowCount?: number
+  truncated?: boolean
+}
+
 export type CanvasPayload = {
   kind: CanvasPayloadKind
   title: string
@@ -24,6 +35,8 @@ export type CanvasPayload = {
   workflowId?: string
   workflowStatus?: string
   docType?: string
+  /** 任务125：数据中台问数透视表（kind='text' 时可与 data=Markdown 共存）。 */
+  dataView?: CanvasDataView
 }
 
 /**
@@ -42,9 +55,16 @@ export type CanvasVersion = {
   workflowId?: string
   workflowStatus?: string
   docType?: string
+  dataView?: CanvasDataView
 }
 
 export const CANVAS_MAX_VERSIONS = 10
+
+// 任务126/A69：知识问答引用占位标签（<kb doc="..." chunk_id="..." />）在对话
+// 气泡里渲染成角标，推入画布前剥离——画布正文是给用户阅读的文稿，不是协议流。
+function stripKbTags(text: string): string {
+  return text.replace(/<kb\b[^>]*\/\?>/gi, '')
+}
 
 export const CANVAS_PANEL_MIN_WIDTH = 360
 export const CANVAS_PANEL_MAX_WIDTH = 1200
@@ -123,13 +143,17 @@ export const useChatCanvasStore = defineStore('chatCanvas', () => {
    * 相同内容（kind+data 都一致）重复推送不重复计数、不产生新版本。
    */
   function openWith(payload: Omit<CanvasPayload, 'createdAt'>) {
+    if (payload.kind === 'text' && payload.data.includes('<kb')) {
+      payload = { ...payload, data: stripKbTags(payload.data) }
+    }
     const same =
       content.value &&
       content.value.kind === payload.kind &&
       content.value.data === payload.data &&
       content.value.title === payload.title &&
       content.value.workflowId === payload.workflowId &&
-      content.value.workflowStatus === payload.workflowStatus
+      content.value.workflowStatus === payload.workflowStatus &&
+      content.value.dataView === payload.dataView
     if (!same) {
       content.value = { ...payload, createdAt: Date.now() }
       contentNonce.value++
@@ -155,6 +179,7 @@ export const useChatCanvasStore = defineStore('chatCanvas', () => {
       workflowId: payload.workflowId,
       workflowStatus: payload.workflowStatus,
       docType: payload.docType,
+      dataView: payload.dataView,
     })
     currentVersionId.value = `v${versionSeq}`
     let active = versions.value.filter((v) => !v.contentCleared).length
@@ -162,6 +187,7 @@ export const useChatCanvasStore = defineStore('chatCanvas', () => {
       if (active <= CANVAS_MAX_VERSIONS) break
       if (v.contentCleared) continue
       v.data = ''
+      v.dataView = undefined
       v.contentCleared = true
       active -= 1
     }
@@ -182,6 +208,7 @@ export const useChatCanvasStore = defineStore('chatCanvas', () => {
       workflowId: v.workflowId,
       workflowStatus: v.workflowStatus,
       docType: v.docType,
+      dataView: v.dataView,
     }
     currentVersionId.value = id
     contentNonce.value++

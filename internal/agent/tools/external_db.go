@@ -62,6 +62,10 @@ type ExternalDBRunResult struct {
 	Truncated bool
 	// TruncateReason rows / bytes。
 	TruncateReason string
+	// Columns / Rows 是结构化结果（任务125/A69：前端画布透视表与
+	// Query Playground 直接渲染；同时保留 Data（TSV）供模型读取）。
+	Columns []string   `json:"columns,omitempty"`
+	Rows    [][]string `json:"rows,omitempty"`
 }
 
 // ExternalDBQueryRunner 由 service 层实现（NL2SQL + 静态检查 + 执行）。

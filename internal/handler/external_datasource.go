@@ -6,6 +6,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/gin-gonic/gin"
 )
 
@@ -20,11 +21,29 @@ import (
 // ExternalDataSourceHandler 外部数据源管理。
 type ExternalDataSourceHandler struct {
 	svc service.ExternalDataSourceService
+	// query 供 Query Playground 端到端问数（任务124/A25）。nil 时 Playground
+	// 返回 503（功能未装配）。
+	query *service.ExternalDBQueryService
+	// models 用于给 Playground 解析可用 chat 模型（NL2SQL 需要）。nil 时
+	// Playground 会给出「未配模型」的可操作错误。
+	models interfaces.ModelService
 }
 
 // NewExternalDataSourceHandler constructs the handler.
-func NewExternalDataSourceHandler(svc service.ExternalDataSourceService) *ExternalDataSourceHandler {
-	return &ExternalDataSourceHandler{svc: svc}
+func NewExternalDataSourceHandler(
+	svc service.ExternalDataSourceService, query *service.ExternalDBQueryService,
+) *ExternalDataSourceHandler {
+	return &ExternalDataSourceHandler{svc: svc, query: query}
+}
+
+// WireQuery 注入 Playground 问数服务（任务124；nil 时 Playground 返回 503）。
+func (h *ExternalDataSourceHandler) WireQuery(q *service.ExternalDBQueryService) {
+	h.query = q
+}
+
+// WireModels 注入模型目录（Playground 的 NL2SQL 模型解析用）。
+func (h *ExternalDataSourceHandler) WireModels(m interfaces.ModelService) {
+	h.models = m
 }
 
 // externalDSCreateRequest 创建/更新请求体。

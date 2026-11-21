@@ -2,13 +2,45 @@
   <div class="ext-ds-page">
     <div class="ext-ds-header">
       <div>
-        <h2 class="ext-ds-title">{{ t('externalDataSources.title') }}</h2>
-        <p class="ext-ds-desc">{{ t('externalDataSources.description') }}</p>
+        <h2 class="ext-ds-title">{{ t('datacenter.title') }}</h2>
+        <p class="ext-ds-desc">{{ t('datacenter.description') }}</p>
       </div>
-      <t-button theme="primary" @click="openCreate">
-        <template #icon><t-icon name="add" /></template>
-        {{ t('externalDataSources.create') }}
-      </t-button>
+      <div class="ext-ds-header__actions">
+        <!-- 任务124/A21：一键装载本地只读 OA 演练库（幂等） -->
+        <t-button variant="outline" :loading="seeding" @click="handleSeedDemo">
+          <template #icon><t-icon name="flash" /></template>
+          {{ t('datacenter.seedDemo') }}
+        </t-button>
+        <!-- 任务124/A25：在线问数试运行（Query Playground） -->
+        <t-button variant="outline" @click="openPlayground">
+          <template #icon><t-icon name="search" /></template>
+          {{ t('datacenter.playground') }}
+        </t-button>
+        <t-button theme="primary" @click="openCreate">
+          <template #icon><t-icon name="add" /></template>
+          {{ t('externalDataSources.create') }}
+        </t-button>
+      </div>
+    </div>
+
+    <!-- 数据中台概览指标（任务124） -->
+    <div class="ext-ds-stats">
+      <div class="ext-ds-stat">
+        <span class="ext-ds-stat__value">{{ stats.enabledSources }}</span>
+        <span class="ext-ds-stat__label">{{ t('datacenter.statSources') }}</span>
+      </div>
+      <div class="ext-ds-stat">
+        <span class="ext-ds-stat__value">{{ stats.enabledTables }}</span>
+        <span class="ext-ds-stat__label">{{ t('datacenter.statTables') }}</span>
+      </div>
+      <div class="ext-ds-stat">
+        <span class="ext-ds-stat__value">{{ stats.dictFields }}</span>
+        <span class="ext-ds-stat__label">{{ t('datacenter.statDict') }}</span>
+      </div>
+      <div class="ext-ds-stat">
+        <span class="ext-ds-stat__value">{{ stats.sensitiveColumns }}</span>
+        <span class="ext-ds-stat__label">{{ t('datacenter.statSensitive') }}</span>
+      </div>
     </div>
 
     <!-- 只读准入说明：这条规则是安全边界，页面上必须讲清楚 -->
@@ -259,6 +291,56 @@
         </t-table>
       </t-loading>
     </t-drawer>
+    <!-- 任务124/A25：在线问数试运行抽屉。正对照展示结构化结果，
+         负对照（索要敏感列/平台表）直接展示安全拦截原因。 -->
+    <t-drawer v-model:visible="playgroundVisible" size="720px"
+        :header="t('datacenter.playground')" :footer="false">
+      <div class="pg-wrap">
+        <p class="pg-hint">{{ t('datacenter.playgroundHint') }}</p>
+        <div class="pg-samples">
+          <t-button
+            v-for="(sample, idx) in playgroundSamples"
+            :key="idx"
+            size="small"
+            variant="outline"
+            @click="runSample(sample)"
+          >{{ sample }}</t-button>
+        </div>
+        <div class="pg-input">
+          <t-input
+            v-model="pgQuestion"
+            :placeholder="t('datacenter.playgroundPlaceholder')"
+            @enter="runQuestion"
+          />
+          <t-button theme="primary" :loading="pgLoading" @click="runQuestion">
+            {{ t('datacenter.run') }}
+          </t-button>
+        </div>
+
+        <t-alert v-if="pgError" theme="error" class="pg-error" :message="pgError" />
+
+        <div v-if="pgResult" class="pg-result">
+          <div class="pg-meta">
+            <span>{{ t('datacenter.source') }}: {{ pgResult.data_source_name }}</span>
+            <span>{{ t('datacenter.tables') }}: {{ pgResult.tables.join(', ') }}</span>
+            <span>{{ t('datacenter.digest') }}: <code>{{ pgResult.sql_digest }}</code></span>
+            <span>{{ t('datacenter.rows') }}: {{ pgResult.row_count }}</span>
+          </div>
+          <div class="pg-table-wrap">
+            <table class="pg-table">
+              <thead>
+                <tr><th v-for="col in pgResult.columns" :key="col">{{ col }}</th></tr>
+              </thead>
+              <tbody>
+                <tr v-for="(row, ri) in pgResult.rows" :key="ri">
+                  <td v-for="(cell, ci) in row" :key="ci">{{ cell }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </t-drawer>
   </div>
 </template>
 
@@ -272,9 +354,9 @@ import {
   deleteExternalDataSource,
   disableExternalDataSource,
   enableExternalDataSource,
+  listExternalDataSources,
   listExternalDBColumns,
   listExternalDBTables,
-  listExternalDataSources,
   scanExternalDBSchema,
   setExternalDBTableEnabled,
   testExternalDataSource,
@@ -286,6 +368,11 @@ import {
   type ExternalDataSource,
   type ExternalDataSourceInput
 } from '@/api/external-datasource'
+import {
+  runPlayground,
+  seedDemoOADataCenter,
+  type PlaygroundResult
+} from '@/api/datacenter'
 
 const { t } = useI18n()
 const authStore = useAuthStore()
@@ -295,6 +382,101 @@ const tenantId = computed(() => authStore.currentTenantId || 0)
 
 const loading = ref(false)
 const rows = ref<ExternalDataSource[]>([])
+
+// ---------------------------------------------------- 任务124：数据中台
+const seeding = ref(false)
+const stats = reactive({
+  enabledSources: 0,
+  enabledTables: 0,
+  dictFields: 0,
+  sensitiveColumns: 0,
+})
+
+/** 只读问数试运行状态（Query Playground）。 */
+const playgroundVisible = ref(false)
+const pgQuestion = ref('')
+const pgLoading = ref(false)
+const pgError = ref('')
+const pgResult = ref<PlaygroundResult | null>(null)
+
+// 三个快捷样例：两个正对照 + 一个 A24 敏感列负对照。
+const playgroundSamples = computed(() => [
+  t('datacenter.sampleOvertime'),
+  t('datacenter.sampleExpense'),
+  t('datacenter.sampleSensitive'),
+])
+
+/** 概览指标：数据源启用数来自列表，语义层计数按当前选中源实时统计。 */
+async function refreshStats() {
+  const enabled = rows.value.filter((r) => r.enabled)
+  stats.enabledSources = enabled.length
+  stats.enabledTables = 0
+  stats.dictFields = 0
+  stats.sensitiveColumns = 0
+  for (const ds of enabled) {
+    try {
+      const tables = await listExternalDBTables(tenantId.value, ds.id)
+      stats.enabledTables += (tables.data || []).filter((x) => x.enabled).length
+      const cols = await listExternalDBColumns(tenantId.value, ds.id)
+      for (const c of cols.data || []) {
+        if (c.business_name) stats.dictFields += 1
+        if (c.sensitive) stats.sensitiveColumns += 1
+      }
+    } catch {
+      // 单个源统计失败不影响概览
+    }
+  }
+}
+
+/** 一键装载本地只读 OA 演练数据中台（幂等；仅公司管理员）。 */
+async function handleSeedDemo() {
+  if (!tenantId.value) return
+  seeding.value = true
+  try {
+    const resp = await seedDemoOADataCenter(tenantId.value)
+    const data = (resp as unknown as { data: typeof resp }).data ?? resp
+    MessagePlugin.success(
+      t('datacenter.seedSuccess', {
+        name: data.datasource.name,
+        tables: data.enabled_tables,
+        sensitive: data.sensitive_columns,
+      }),
+    )
+    await load()
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || t('datacenter.seedFailed'))
+  } finally {
+    seeding.value = false
+  }
+}
+
+function openPlayground() {
+  playgroundVisible.value = true
+  pgError.value = ''
+}
+
+function runSample(sample: string) {
+  pgQuestion.value = sample
+  void runQuestion()
+}
+
+/** 端到端问数：命中白名单才返回结构化结果，否则展示安全拦截原因。 */
+async function runQuestion() {
+  const question = pgQuestion.value.trim()
+  if (!question || !tenantId.value) return
+  pgLoading.value = true
+  pgError.value = ''
+  pgResult.value = null
+  try {
+    const resp = await runPlayground(tenantId.value, { question })
+    pgResult.value = (resp as unknown as { data: PlaygroundResult }).data ?? resp
+  } catch (err: any) {
+    // 静态检查器 / 问题守卫的拒绝原因要原样给管理员看（A23/A24 的可见证据）。
+    pgError.value = err?.message || t('datacenter.runFailed')
+  } finally {
+    pgLoading.value = false
+  }
+}
 
 const columns = computed(() => [
   { colKey: 'name', title: t('externalDataSources.name'), width: 180 },
@@ -318,6 +500,7 @@ async function load() {
   try {
     const resp = await listExternalDataSources(tenantId.value)
     rows.value = resp.data || []
+    await refreshStats()
   } catch (err: any) {
     MessagePlugin.error(err?.message || t('externalDataSources.loadFailed'))
   } finally {
@@ -561,6 +744,90 @@ onMounted(load)
   justify-content: space-between;
   gap: 16px;
   margin-bottom: 12px;
+}
+.ext-ds-header__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+/* 任务124：数据中台概览指标卡 */
+.ext-ds-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.ext-ds-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 16px;
+  border: 1px solid var(--td-component-stroke);
+  border-radius: var(--app-radius-md);
+  background: var(--td-bg-color-container);
+}
+.ext-ds-stat__value {
+  font-size: var(--app-text-xl);
+  font-weight: 600;
+  color: var(--td-brand-color);
+}
+.ext-ds-stat__label {
+  font-size: var(--app-text-xs);
+  color: var(--td-text-color-secondary);
+}
+/* 任务124：问数试运行抽屉 */
+.pg-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.pg-hint {
+  margin: 0;
+  font-size: var(--app-text-sm);
+  color: var(--td-text-color-secondary);
+}
+.pg-samples {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.pg-input {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.pg-error {
+  margin-top: 8px;
+}
+.pg-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: var(--app-text-xs);
+  color: var(--td-text-color-secondary);
+  margin-bottom: 8px;
+}
+.pg-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--td-component-stroke);
+  border-radius: var(--app-radius-sm);
+}
+.pg-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--app-text-sm);
+}
+.pg-table th,
+.pg-table td {
+  padding: 8px 12px;
+  text-align: left;
+  border-bottom: 1px solid var(--td-component-stroke);
+  white-space: nowrap;
+}
+.pg-table tbody tr:nth-child(even) {
+  background: var(--td-bg-color-secondarycontainer);
 }
 .ext-ds-title {
   margin: 0 0 4px;

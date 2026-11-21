@@ -76,6 +76,76 @@ function pushDocumentWorkflowToCanvas(dataPayload: Record<string, unknown>) {
   })
 }
 
+/**
+ * 任务125/A69：数据中台问数结果（query_external_db）自动推入右侧画布。
+ * 提取 columns/rows/summary/数据源/命中表/SQL 指纹，kind='text'（data 存
+ * Markdown 兼容后备），dataView 携带结构化表格供 CanvasPanel 渲染透视表。
+ */
+function pushExternalDBResultToCanvas(dataPayload: Record<string, unknown>) {
+  const nested = (dataPayload.data as Record<string, unknown> | undefined) || {}
+  const candidates = [dataPayload, nested]
+  const pick = (key: string): unknown => {
+    for (const src of candidates) {
+      const val = src?.[key]
+      if (val !== undefined && val !== null && val !== '') return val
+    }
+    return undefined
+  }
+  const pickStr = (key: string): string => {
+    const v = pick(key)
+    return typeof v === 'string' ? v : ''
+  }
+  const columns = pick('columns')
+  const rows = pick('rows')
+  if (!Array.isArray(columns) || columns.length === 0) return
+  const dataView = {
+    dataSourceName: pickStr('data_source_name') || undefined,
+    tables: Array.isArray(pick('tables'))
+      ? (pick('tables') as string[]).map(String)
+      : undefined,
+    sqlDigest: pickStr('sql_digest') || undefined,
+    columns: columns.map(String),
+    rows: Array.isArray(rows)
+      ? (rows as unknown[]).map((r) =>
+          Array.isArray(r) ? r.map((c) => (c == null ? '' : String(c))) : [],
+        )
+      : undefined,
+    rowCount: Number(pick('row_count')) || 0,
+    truncated: Boolean(pick('truncated')),
+  }
+  const title =
+    pickStr('title') || `数据中台查询：${pickStr('question').slice(0, 28)}` || '数据中台查询'
+  // Markdown 兼容后备：文本视图（画布在 text 分支渲染 data；有 dataView 时
+  // CanvasPanel 优先渲染结构化表格）。
+  let md = ''
+  if (dataView.columns?.length) {
+    md += `| ${dataView.columns.join(' | ')} |\n`
+    md += `| ${dataView.columns.map(() => '---').join(' | ')} |\n`
+    for (const row of dataView.rows || []) {
+      md += `| ${row.join(' | ')} |\n`
+    }
+  }
+  const dataSource = dataView.dataSourceName
+    ? `\n\n数据源：${dataView.dataSourceName}`
+    : ''
+  const tables = dataView.tables?.length
+    ? `\n\n命中白名单表：${dataView.tables.join(', ')}`
+    : ''
+  const digest = dataView.sqlDigest
+    ? `\n\nSQL 审计指纹：\`${dataView.sqlDigest}\``
+    : ''
+  const provenance = `${dataSource}${tables}${digest}`
+  useChatCanvasStore().openWith({
+    kind: 'text',
+    title,
+    data: (md || pickStr('summary') || '（空结果）') + provenance,
+    dataView,
+    workflowStatus: undefined,
+    docType: undefined,
+    workflowId: undefined,
+  })
+}
+
 export interface UseChatStreamHandlerOptions {
   messagesList: ChatMessage[]
   loading: Ref<boolean>
@@ -1383,6 +1453,11 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
           if (responseType === 'tool_result' && dataPayload.success === true
             && toolName === 'submit_document_workflow') {
             pushDocumentWorkflowToCanvas(dataPayload)
+          }
+          // 任务125/A69：数据中台问数结果自动推入右侧画布透视表。
+          if (responseType === 'tool_result' && dataPayload.success === true
+            && toolName === 'query_external_db') {
+            pushExternalDBResultToCanvas(dataPayload)
           }
           log('[Tool Result]', {
             tool_call_id: toolCallId,

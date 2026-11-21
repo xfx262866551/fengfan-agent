@@ -70,7 +70,9 @@ func newColumnRow(
 	}
 }
 
-// scanPostgresSchema 读 public（及非系统 schema）的表与列。
+// scanPostgresSchema 读「连接角色当前 schema」（current_schema()）的表与列。
+// 任务124：演练只读角色 search_path=oa_center → 只扫 4 张 OA 表；
+// 默认 postgres 用户 current_schema()=public → 行为与历史一致。
 func scanPostgresSchema(
 	ctx context.Context, db *sql.DB, ds *types.ExternalDataSource,
 ) (*types.ExternalDBSchema, error) {
@@ -83,7 +85,7 @@ func scanPostgresSchema(
 		FROM pg_class c
 		JOIN pg_namespace n ON n.oid = c.relnamespace
 		WHERE c.relkind = 'r'
-		  AND n.nspname NOT IN ('pg_catalog','information_schema')
+		  AND n.nspname = current_schema()
 		ORDER BY n.nspname, c.relname
 		LIMIT $1`
 
@@ -126,7 +128,7 @@ func scanPostgresSchema(
 		JOIN pg_class c ON c.oid = a.attrelid
 		JOIN pg_namespace n ON n.oid = c.relnamespace
 		WHERE c.relkind = 'r'
-		  AND n.nspname NOT IN ('pg_catalog','information_schema')
+		  AND n.nspname = current_schema()
 		  AND a.attnum > 0
 		  AND NOT a.attisdropped
 		ORDER BY n.nspname, c.relname, a.attnum`

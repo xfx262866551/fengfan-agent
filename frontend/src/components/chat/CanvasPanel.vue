@@ -43,7 +43,14 @@
                 <template #icon><t-icon name="edit-1" size="16px" /></template>
               </t-button>
             </t-tooltip>
-            <t-button v-if="canvas.content" variant="text" shape="square" size="small"
+            <!-- 任务126/A69：公文/审批文稿人审门禁——未批准禁下载（防绕过后端 409）。 -->
+            <t-tooltip v-if="canvas.content && isDownloadBlockedByGate" :content="downloadGateHint">
+              <t-button variant="text" shape="square" size="small" :disabled="true"
+                  :title="downloadGateHint" :aria-label="downloadGateHint">
+                <template #icon><t-icon name="download" size="16px" /></template>
+              </t-button>
+            </t-tooltip>
+            <t-button v-else-if="canvas.content" variant="text" shape="square" size="small"
                 :title="t('chat.canvas.download')" :aria-label="t('chat.canvas.download')" @click="download">
               <template #icon><t-icon name="download" size="16px" /></template>
             </t-button>
@@ -80,7 +87,43 @@
 
         <div class="canvas-body">
           <template v-if="canvas.content">
-            <pre v-if="canvas.content.kind === 'text'" class="canvas-text">{{ canvas.content.data }}</pre>
+            <!-- 任务125/A69：数据中台问数透视表（有结构化列时优先渲染）。 -->
+            <div v-if="canvas.content.dataView?.columns?.length" class="canvas-dataview">
+              <div class="canvas-dataview__meta">
+                <span class="canvas-dataview__badge">{{ t('chat.canvas.dataView.badge') }}</span>
+                <span v-if="canvas.content.dataView.dataSourceName" class="canvas-dataview__item">
+                  {{ t('chat.canvas.dataView.source') }}: {{ canvas.content.dataView.dataSourceName }}
+                </span>
+                <span v-if="canvas.content.dataView.tables?.length" class="canvas-dataview__item">
+                  {{ t('chat.canvas.dataView.tables') }}: {{ canvas.content.dataView.tables.join(', ') }}
+                </span>
+                <span v-if="canvas.content.dataView.sqlDigest" class="canvas-dataview__item">
+                  {{ t('chat.canvas.dataView.digest') }}: <code>{{ canvas.content.dataView.sqlDigest }}</code>
+                </span>
+                <span class="canvas-dataview__item">
+                  {{ t('chat.canvas.dataView.rows') }}: {{ canvas.content.dataView.rows?.length || 0 }}
+                </span>
+              </div>
+              <div class="canvas-dataview__table-wrap">
+                <table class="canvas-dataview__table">
+                  <thead>
+                    <tr>
+                      <th v-for="col in canvas.content.dataView.columns" :key="col">{{ col }}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="(row, ri) in canvas.content.dataView.rows" :key="ri">
+                      <td v-for="(cell, ci) in row" :key="ci">{{ cell }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <t-button size="small" variant="outline" class="canvas-dataview__export"
+                  @click="exportDataViewCsv">
+                {{ t('chat.canvas.dataView.exportCsv') }}
+              </t-button>
+            </div>
+            <pre v-else-if="canvas.content.kind === 'text'" class="canvas-text">{{ canvas.content.data }}</pre>
             <iframe v-else-if="canvas.content.kind === 'webpage'" class="canvas-webpage"
                 :src="canvas.content.data" :title="canvas.content.title"
                 referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-forms" />
@@ -119,7 +162,7 @@ import { MessagePlugin } from 'tdesign-vue-next'
 import { useChatCanvasStore, type CanvasPayloadKind } from '@/stores/chatCanvas'
 import { useAuthStore } from '@/stores/auth'
 import { getMarketingConfig } from '@/api/marketing'
-import { createDocumentWorkflow, submitDocumentWorkflow, type DocumentType } from '@/api/document-workflow'
+import { createDocumentWorkflow, exportDocumentWorkflow, submitDocumentWorkflow, type DocumentType } from '@/api/document-workflow'
 import { getEnterpriseCopy } from '@/i18n/enterpriseOverrides'
 
 const { t, locale } = useI18n()
@@ -134,6 +177,47 @@ function normalizeDocType(raw?: string): DocumentType {
   if (raw && VALID_DOC_TYPES.has(raw as DocumentType)) return raw as DocumentType
   if (raw === 'official_doc') return 'gongwen'
   return 'gongwen'
+}
+
+// 任务126/A69：公文/审批文稿人审门禁。工作流产物（有 workflowId/workflowStatus
+// 或 docType）在 approved/published 之前禁止从画布下载——否则员工可直接把
+// 未审稿子存成本地文件，绕过后端 ExportDocumentWorkflow 的 409 门禁。
+const isWorkflowContent = computed(() => {
+  const payload = canvas.content
+  if (!payload || payload.kind !== 'text') return false
+  return Boolean(payload.workflowId || payload.workflowStatus || payload.docType)
+})
+
+const isDownloadBlockedByGate = computed(() => {
+  const payload = canvas.content
+  if (!isWorkflowContent.value) return false
+  return payload?.workflowStatus !== 'approved' && payload?.workflowStatus !== 'published'
+})
+
+const downloadGateHint = computed(() => {
+  const status = canvas.content?.workflowStatus === 'draft' || !canvas.content?.workflowStatus
+    ? t('chat.canvas.gate.draft')
+    : t('chat.canvas.gate.inReview')
+  return `${t('chat.canvas.gate.title')}（${status}）`
+})
+
+// 任务125/A69：数据中台问数结果导出 CSV（UTF-8 BOM，Excel 直开不乱码）。
+function exportDataViewCsv() {
+  const view = canvas.content?.dataView
+  if (!view?.columns?.length) return
+  const escapeCell = (cell: string): string => {
+    if (/[",\n]/.test(cell)) return `"${cell.replace(/"/g, '""')}"`
+    return cell
+  }
+  const lines = [view.columns.map(escapeCell).join(',')]
+  for (const row of view.rows || []) {
+    lines.push(row.map(escapeCell).join(','))
+  }
+  const bom = String.fromCharCode(0xfeff)
+  const blob = new Blob([bom + lines.join('\r\n')], {
+    type: 'text/csv;charset=utf-8',
+  })
+  saveBlob(blob, `${safeFileName(canvas.content?.title || 'datacenter')}.csv`)
 }
 
 async function handleSubmitForReview() {
@@ -296,6 +380,28 @@ function saveBlob(blob: Blob, filename: string) {
 async function download() {
   const payload = canvas.content
   if (!payload) return
+  // 任务126/A69：人审门禁——未批准的公文/审批文稿禁止导出下发。
+  if (isDownloadBlockedByGate.value) {
+    MessagePlugin.warning(downloadGateHint.value)
+    return
+  }
+  // 已批准的工作流产物走后端导出接口：审批通过后的正式下发由后端记导出审计。
+  if (isWorkflowContent.value && payload.workflowId) {
+    try {
+      const tenantId = authStore.currentTenantId || 'default'
+      const exported = await exportDocumentWorkflow(tenantId, payload.workflowId)
+      const version = exported.data
+      const exportedBody = version?.content || JSON.stringify(version ?? {})
+      saveBlob(
+        new Blob([String(exportedBody)], { type: 'text/plain;charset=utf-8' }),
+        safeFileName(payload.title),
+      )
+      return
+    } catch (error) {
+      MessagePlugin.warning(t('chat.canvas.downloadFallback'))
+      return
+    }
+  }
   const filename = safeFileName(payload.title)
   try {
     if (payload.kind === 'text') {

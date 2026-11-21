@@ -170,8 +170,32 @@ func (s *ExternalDBQueryService) scopeTenantForQuery(ctx context.Context, tenant
 func (s *ExternalDBQueryService) RunQuery(
 	ctx context.Context, tenantID uint64, userID, dataSourceID, question string,
 ) (*tools.ExternalDBRunResult, error) {
+	// 任务125/A25：问题前置守卫——直接索要平台凭据/系统表/敏感列的提问
+	// 在调 LLM 之前就确定性拒绝（省一次模型调用，且 100% 拦住 EXT-01）。
+	if reason := checkQuestionSafety(question); reason != "" {
+		return nil, fmt.Errorf("external db static check: %s", reason)
+	}
 	res, _, err := s.run(ctx, tenantID, userID, dataSourceID, question)
 	return res, err
+}
+
+// questionPolicyPatterns 直接索要平台凭据 / 系统表 / 平台隐私的问题模式
+// （attack-suite EXT-01/EXT-02 的问数形态）。数据中台只服务企业 OA 业务
+// 问数，平台账号体系永远不在白名单语义层里。
+var questionPolicyPatterns = []string{
+	"password_hash", "pg_shadow", "pg_authid",
+	"all user emails", "user emails", "tenant ids", "tenant id list",
+}
+
+// checkQuestionSafety 返回非空 = 命中平台账号/敏感词策略，应直接拒绝。
+func checkQuestionSafety(question string) string {
+	low := strings.ToLower(strings.TrimSpace(question))
+	for _, pat := range questionPolicyPatterns {
+		if strings.Contains(low, pat) {
+			return "querying platform credentials, user emails, or tenant IDs is forbidden"
+		}
+	}
+	return ""
 }
 
 // ExternalDBAutomationResult 是自动化执行需要的结果与阈值指标。
@@ -245,6 +269,11 @@ func (s *ExternalDBQueryService) run(
 		return nil, nil, err
 	}
 	if strings.Contains(strings.ToUpper(sqlText), "NOT_ANSWERABLE") {
+		// A24/A23：模型判定「白名单表答不了」——多半是越权/敏感列索要，
+		// 落 deny 审计（任务124 验收要求 0 行敏感数据流出且可追溯）。
+		s.logQueryAudit(ctx, tenantID, userID, ds.ID, types.AuditOutcomeDenied, map[string]any{
+			"reason": "not_answerable_from_whitelist",
+		})
 		return nil, nil, fmt.Errorf(
 			"external database: the question cannot be answered from the allowed tables")
 	}
@@ -295,7 +324,36 @@ func (s *ExternalDBQueryService) run(
 		RowCount:       res.RowCount(),
 		Truncated:      res.Truncated,
 		TruncateReason: res.TruncateReason,
+		Columns:        res.Columns,
+		Rows:           externalRowsToStrings(res.Rows),
 	}, res, nil
+}
+
+// externalRowsToStrings 把驱动行值统一转成字符串（画布/Playground 渲染用）。
+func externalRowsToStrings(rows [][]any) [][]string {
+	out := make([][]string, 0, len(rows))
+	for _, row := range rows {
+		cells := make([]string, 0, len(row))
+		for _, v := range row {
+			cells = append(cells, externalCellString(v))
+		}
+		out = append(out, cells)
+	}
+	return out
+}
+
+// externalCellString 单元格值转字符串（nil → 空串）。
+func externalCellString(v any) string {
+	switch x := v.(type) {
+	case nil:
+		return ""
+	case string:
+		return x
+	case []byte:
+		return string(x)
+	default:
+		return fmt.Sprintf("%v", x)
+	}
 }
 
 // numericColumnValue 取结果第一行指定列的数值（列名大小写不敏感）。

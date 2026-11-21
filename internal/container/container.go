@@ -682,6 +682,15 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Invoke(func(svc interfaces.AgentService, q *service.ExternalDBQueryService) {
 		service.WireExternalDBQuery(svc, q)
 	}))
+	// 任务124：Query Playground 端点复用同一条 NL2SQL 链路（nil 时端点 503）。
+	must(container.Invoke(func(
+		svc *handler.ExternalDataSourceHandler,
+		q *service.ExternalDBQueryService,
+		models interfaces.ModelService,
+	) {
+		svc.WireQuery(q)
+		svc.WireModels(models)
+	}))
 	// 阶段3 任务42/43：自动化执行外部库查询 + IM 推送。
 	// dig 不会把具体类型自动绑定到接口，这里显式做两个绑定；
 	// pusher 的域名白名单/超时在 service 内部实现（见 automation_push.go）。

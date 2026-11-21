@@ -106,6 +106,9 @@ func RegisterEnterpriseRoutes(
 		ext.GET("/:ds_id/columns", g.Admin(), h.ExternalDB.ListColumns)
 		ext.PUT("/:ds_id/tables/:table", g.Admin(), h.ExternalDB.SetTableEnabled)
 		ext.PUT("/:ds_id/tables/:table/columns/:column", g.Admin(), h.ExternalDB.UpdateColumnMeta)
+		// 数据中台（任务124/A21,A24,A25）：一键装载演练库 + 在线问数试运行。
+		ext.POST("/seed-demo", g.Admin(), h.ExternalDB.SeedDemoOADataCenter)
+		ext.POST("/playground", g.Admin(), h.ExternalDB.Playground)
 	}
 
 	// 文档工作流（阶段2）：成员起草，管理员人审。

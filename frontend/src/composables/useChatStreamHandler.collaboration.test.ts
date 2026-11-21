@@ -26,6 +26,8 @@ const modules: Record<string, unknown> = {
   '@/utils/assistantDataChange': dataChange,
   '@/utils/thinkBlocks': thinkBlocks,
   '@/views/chat/components/hostApproval': hostApproval,
+  // 任务125：数据中台问数结果推画布（openWith 经 pinia store）。
+  '@/stores/chatCanvas': { useChatCanvasStore: () => ({ openWith: () => {} }) },
 }
 const exports: { useChatStreamHandler?: typeof StreamHandler } = {}
 vm.runInNewContext(compiled, {

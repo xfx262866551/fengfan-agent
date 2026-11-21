@@ -67,6 +67,10 @@ type ExternalDataSourceService interface {
 		ctx context.Context, tenantID uint64, id, tableName, columnName string,
 		businessName string, sensitive bool,
 	) error
+	// SeedDemoOADataCenter 一键装载风帆数据中台演练库（任务124）：幂等创建
+	// 数据源（迁移 000160/000161 供给 oa_center 角色与表）→ 只读认证 →
+	// 启用 → Schema 扫描 → 语义层白名单。仅公司根租户可调。
+	SeedDemoOADataCenter(ctx context.Context, tenantID uint64) (*types.ExternalDataSource, error)
 }
 
 // NewExternalDataSourceService constructs the service.
