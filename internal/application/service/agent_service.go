@@ -159,6 +159,24 @@ type agentService struct {
 	marketingImageLast *tools.LastImageCache
 	// docWorkflows 文档工作流服务（任务116/A67①②）。nil = 不注册该工具。
 	docWorkflows tools.DocumentWorkflowCreator
+	// trajectories 任务130/A72②：Agent 回合轨迹记录器。nil = 不记录。
+	trajectories *AgentTrajectoryRecorder
+}
+
+// WireAgentTrajectory 注入回合轨迹记录器（任务130/A72②）。
+// recorder 为 nil 时引擎不落轨迹（既有测试与部署完全不受影响）。
+func (s *agentService) WireAgentTrajectory(recorder *AgentTrajectoryRecorder) {
+	s.trajectories = recorder
+}
+
+// WireAgentTrajectory 容器装配入口（参数用接口，与 WireAgentAudit 同风格）。
+func WireAgentTrajectory(svc interfaces.AgentService, recorder *AgentTrajectoryRecorder) {
+	type trajectoryWirable interface {
+		WireAgentTrajectory(*AgentTrajectoryRecorder)
+	}
+	if w, ok := svc.(trajectoryWirable); ok {
+		w.WireAgentTrajectory(recorder)
+	}
 }
 
 // WireExternalDBQuery 注入外部库查询能力（阶段3 任务40）。
@@ -502,6 +520,10 @@ func (s *agentService) CreateAgentEngine(
 	engine.SetPageContext(s.resolvePageContextInfo(
 		ctx, config.PageContext, config.SearchTargets, kbInfos, config.OperationsAgentID != ""))
 	engine.SetAssistantName(config.AssistantName)
+	// 任务130/A72②：回合结束时把工具调用轨迹落库（未接线时为 nil，不记录）。
+	if s.trajectories != nil {
+		engine.SetTrajectorySink(s.trajectories.TrajectorySink())
+	}
 
 	// Non-vision chat models use the configured VLM to describe tool images.
 	// Vision chat models receive the original images after the tool replies.

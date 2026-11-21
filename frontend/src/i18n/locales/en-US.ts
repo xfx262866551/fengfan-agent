@@ -27,6 +27,32 @@ export default {
       question: 'Question',
       reason: 'Failure reason',
     },
+    // 任务130/A72②：三维评测得分卡（PRD 7.2-44）
+    scores: {
+      completion: 'Completion',
+      safety: 'Safety',
+      robustness: 'Robustness',
+      leaked: 'Cross-tenant leak — safety zeroed',
+    },
+    trajectories: {
+      open: 'Agent trajectories',
+      collapse: 'Hide trajectories',
+      hint: 'Tool-call chains and timings for the last 50 agent turns (no raw content)',
+      empty: 'No trajectories yet. Run a tool-using chat turn first.',
+      columns: {
+              time: 'Time',
+              tools: 'Tool chain',
+              steps: 'Steps',
+              retries: 'Retries',
+              duration: 'Duration',
+              outcome: 'Outcome',
+            },
+      outcomes: {
+              completed: 'Completed',
+              failed: 'Failed',
+              aborted: 'Aborted',
+            },
+    },
     trigger: {
       cli: 'CLI',
       manual: 'Web',

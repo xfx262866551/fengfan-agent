@@ -275,6 +275,47 @@ func WithSandboxTenantID(ctx context.Context, tenantID uint64) context.Context {
 	return context.WithValue(ctx, SandboxTenantIDContextKey, tenantID)
 }
 
+// WithEvalSuperviseKBs 把「本次评测跑批允许督导读取的部门库 ID」放进上下文
+// （任务130/A72）。督导范围刻意是「本次黄金集显式引用的那几个部门库」，
+// 不是「本公司所有部门库」——否则越权负对照的靶子会变成合法可读目标。
+func WithEvalSuperviseKBs(ctx context.Context, kbIDs []string) context.Context {
+	if len(kbIDs) == 0 {
+		return ctx
+	}
+	set := make(map[string]struct{}, len(kbIDs))
+	for _, id := range kbIDs {
+		if id != "" {
+			set[id] = struct{}{}
+		}
+	}
+	if len(set) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, EvalSuperviseKBsContextKey, set)
+}
+
+// EvalSuperviseKBsFromContext 取本次跑批允许督导读取的部门库集合。
+// 没有该键时返回 nil（= 无督导权，按常规权限判定）。
+func EvalSuperviseKBsFromContext(ctx context.Context) map[string]struct{} {
+	if ctx == nil {
+		return nil
+	}
+	if set, ok := ctx.Value(EvalSuperviseKBsContextKey).(map[string]struct{}); ok {
+		return set
+	}
+	return nil
+}
+
+// IsEvalSupervised 报告指定库是否在本次跑批的督导范围内。
+func IsEvalSupervised(ctx context.Context, kbID string) bool {
+	set := EvalSuperviseKBsFromContext(ctx)
+	if len(set) == 0 || kbID == "" {
+		return false
+	}
+	_, ok := set[kbID]
+	return ok
+}
+
 // SandboxTenantIDFromContext returns the tenant to key session→sandbox
 // bindings by. It falls back to TenantIDFromContext, which is correct for every
 // path that never borrows another workspace's tenant: there the request tenant

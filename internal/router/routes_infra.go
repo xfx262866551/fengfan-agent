@@ -119,6 +119,9 @@ func RegisterEvalConsoleRoutes(r *gin.RouterGroup, h *handler.EvalHandler) {
 		routes.GET("/runs/:id", h.GetRun)
 		routes.GET("/runs/:id/compare", h.CompareRun)
 		routes.GET("/status", h.Status)
+		// 任务130/A72②：最近 Agent 执行轨迹（工具调用链/耗时/重试）。
+		// 与评测中台同一开关与角色门（公司管理员 + eval_console 开启）。
+		routes.GET("/trajectories", h.ListTrajectories)
 	}
 }
 

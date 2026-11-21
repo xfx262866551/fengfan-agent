@@ -3871,6 +3871,32 @@ export default {
       question: '문항',
       reason: '실패 사유',
     },
+    // 任务130/A72②：三维评测得分卡（PRD 7.2-44）
+    scores: {
+      completion: '완수도',
+      safety: '안전성',
+      robustness: '견고성',
+      leaked: '권한 유출로 안전성 0점',
+    },
+    trajectories: {
+      open: 'Agent 실행 궤적',
+      collapse: '궤적 접기',
+      hint: '최근 50회 Agent 턴의 도구 호출 체인과 소요 시간(원문 미포함)',
+      empty: '아직 궤적이 없습니다. 도구를 쓰는 질문을 한 번 실행하세요.',
+      columns: {
+              time: '시간',
+              tools: '도구 호출 체인',
+              steps: '단계',
+              retries: '재시도',
+              duration: '소요 시간',
+              outcome: '결과',
+            },
+      outcomes: {
+              completed: '완료',
+              failed: '실패',
+              aborted: '중단',
+            },
+    },
     trigger: {
       cli: '명령줄',
       manual: '화면',

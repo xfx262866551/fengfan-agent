@@ -107,6 +107,24 @@ type AgentEngine struct {
 	progress turnProgress
 	// Hold speculative parent prose until delegated work has been reviewed.
 	holdCollaborationAnswer bool
+	// trajectorySink 任务130/A72②：回合结束时把工具调用轨迹交给外部持久化。
+	// nil = 不记录（既有测试与未接线部署完全不受影响）。
+	// 只写工具名/耗时/重试/成功，不写参数原文或回答正文（隐私红线）。
+	trajectorySink TrajectorySink
+}
+
+// TrajectorySink 接收一次 Agent 回合的工具调用轨迹（任务130/A72②）。
+//
+// 放在 agent 包而不是 service 包，是为了不让引擎依赖仓储层：装配层把
+// service 的记录器包成这个接口注入。
+type TrajectorySink interface {
+	// RecordTurn 在回合结束时被调用。outcome 取 completed/failed/aborted。
+	RecordTurn(ctx context.Context, sessionID, messageID string, state *types.AgentState, outcome string)
+}
+
+// SetTrajectorySink 注入轨迹记录器（nil = 不记录）。
+func (e *AgentEngine) SetTrajectorySink(sink TrajectorySink) {
+	e.trajectorySink = sink
 }
 
 // maxSteerOverruns caps loop-end injects past MaxIterations. One extra round
@@ -489,6 +507,8 @@ func (e *AgentEngine) Execute(
 			},
 		})
 		finishAgentSpan(agentSpan, state, err)
+		// 任务130/A72②：失败的回合同样记轨迹——工具序列与耗时是排查依据。
+		e.recordTrajectory(ctx, sessionID, messageID, state, types.AgentTrajectoryFailed)
 		return nil, err
 	}
 
@@ -501,7 +521,31 @@ func (e *AgentEngine) Execute(
 		"complete":   state.IsComplete,
 	})
 	finishAgentSpan(agentSpan, state, nil)
+	// 任务130/A72②：回合结束落一条轨迹（fire-and-forget，失败不影响回答）。
+	outcome := types.AgentTrajectoryCompleted
+	if !state.IsComplete {
+		outcome = types.AgentTrajectoryAborted
+	}
+	e.recordTrajectory(ctx, sessionID, messageID, state, outcome)
 	return state, nil
+}
+
+// recordTrajectory 把本回合的工具调用序列交给注入的 sink（任务130/A72②）。
+// sink 未接线时直接返回；sink 内部负责异步落库与失败降级。
+func (e *AgentEngine) recordTrajectory(
+	ctx context.Context, sessionID, messageID string,
+	state *types.AgentState, outcome string,
+) {
+	if e.trajectorySink == nil {
+		logger.Debugf(ctx, "[Agent] trajectory sink not wired (session=%s)", sessionID)
+		return
+	}
+	if state == nil {
+		return
+	}
+	logger.Infof(ctx, "[Agent] recording trajectory: session=%s rounds=%d outcome=%s",
+		sessionID, len(state.RoundSteps), outcome)
+	e.trajectorySink.RecordTurn(ctx, sessionID, messageID, state, outcome)
 }
 
 // finishAgentSpan records the final outcome of an agent execution onto the

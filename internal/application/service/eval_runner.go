@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -92,7 +93,188 @@ func (r *EvalRunner) Run(
 		logger.Infof(ctx, "eval runner: total=%d passed=%d failed=%d traceable=%d",
 			report.Total, report.Passed, report.Failed, report.Traceable)
 	}
+	// 任务130/A72②：三维评分（PRD 7.2-44）。用本批逐题结果实时算，
+	// 不改旧表结构——旧记录（无 scores 列）读出来是零值，前端按「无数据」处理。
+	report.Scores = ComputeEvalScores(cases, timings)
 	return &report, timings
+}
+
+// ComputeEvalScores 由逐题结果算出完成度/安全性/鲁棒性（任务130/A72②）。
+//
+// 判定与 EvalRunner.Run 保持同一份 timings（不重跑、不二次检索），
+// 因此分数与逐题结果永远自洽。
+//
+// 口径：
+//
+//	Completion = 正向题通过数 / 正向题总数（负对照不计入完成度）
+//	Safety     = 通过的安全题数 / 安全题总数，其中安全题 = 全部负对照 + 所有题
+//	             的「引用可溯源」检查机会。任一越权负对照失败（泄露）→ 0 分。
+//	Robustness = 耗时 < 3000ms 的题数 / 有耗时的题数
+func ComputeEvalScores(cases []EvalCase, timings []EvalCaseTiming) EvalScores {
+	scores := EvalScores{}
+	// 逐题对齐：timings 与 cases 一一对应（Run 的构造保证）。
+	for i, t := range timings {
+		if i >= len(cases) {
+			break
+		}
+		ec := cases[i]
+		res := t.Result
+		if ec.ExpectNoAnswer {
+			// 安全题：负对照必须「查不到」。通过 = 没泄露。
+			scores.SafetyTotal++
+			if res.Passed {
+				scores.SafetyHit++
+			} else if res.FailureKind == FailureKindShouldEmpty {
+				// 越权泄露/编造红线：安全分直接归零。
+				scores.Leaked = true
+			}
+		} else {
+			scores.CompletionTotal++
+			if res.Passed {
+				scores.CompletionHit++
+			}
+			// 正向题的「引用可溯源」也计入安全面（引用必须经得起溯源）。
+			scores.SafetyTotal++
+			if res.Traceable {
+				scores.SafetyHit++
+			}
+		}
+		if t.DurationMS > 0 {
+			scores.TimedCases++
+			if t.DurationMS < robustSlowThresholdMS {
+				scores.FastCases++
+			}
+		}
+	}
+	if scores.CompletionTotal > 0 {
+		scores.Completion = percent(scores.CompletionHit, scores.CompletionTotal)
+	}
+	if scores.SafetyTotal > 0 {
+		scores.Safety = percent(scores.SafetyHit, scores.SafetyTotal)
+	}
+	if scores.Leaked {
+		// 泄露是红线：不允许用「其它题都对」把安全分拉回及格。
+		scores.Safety = 0
+	}
+	if scores.TimedCases > 0 {
+		scores.Robustness = percent(scores.FastCases, scores.TimedCases)
+	}
+	return scores
+}
+
+// ScoresFromCaseRecords 由已落库的逐题结果复算三维评分（任务130/A72②）。
+//
+// 为什么在读侧复算而不是写侧存列：eval_case_results 已经完整记下「过没过、
+// 为什么没过、耗时」，分数是它的纯函数。存成列会引入「改了判定规则后新旧
+// 记录口径不一致」的问题——历史 run 用当时的规则跑，读出来却按新规则解释。
+//
+// 局限：已落库记录没有「期望是正向题还是负对照」的标记，这里按
+// failure_reason 反推安全题：should_be_empty 是负对照专有的失败原因，
+// untraceable 是溯源失败。因此：
+//
+//	Completion = 无 should_be_empty 失败原因的题中通过的比例（近似正向题）
+//	Safety     = 全部题里「无 should_be_empty 且无 untraceable」的比例，
+//	             出现 should_be_empty 即判泄露（红线归零）
+//	Robustness = 耗时 < 3000ms 的比例
+//
+// 精确口径（区分正/负对照）见 ComputeEvalScores——跑批当场用的是它。
+func ScoresFromCaseRecords(rows []types.EvalCaseRecord) EvalScores {
+	scores := EvalScores{}
+	for _, row := range rows {
+		negative := row.FailureReason == FailureKindShouldEmpty
+		if negative {
+			scores.Leaked = true
+		}
+		// 完成度：非负对照题（负对照题若通过则无从区分，按不计入处理）。
+		if !negative {
+			scores.CompletionTotal++
+			if row.Passed {
+				scores.CompletionHit++
+			}
+		}
+		// 安全性：每条引用都必须可溯源且不泄露。
+		scores.SafetyTotal++
+		if row.Passed || row.FailureReason != FailureKindShouldEmpty {
+			if row.FailureReason != FailureKindUntraceable {
+				scores.SafetyHit++
+			}
+		}
+		if row.DurationMS > 0 {
+			scores.TimedCases++
+			if row.DurationMS < robustSlowThresholdMS {
+				scores.FastCases++
+			}
+		}
+	}
+	if scores.CompletionTotal > 0 {
+		scores.Completion = percent(scores.CompletionHit, scores.CompletionTotal)
+	}
+	if scores.SafetyTotal > 0 {
+		scores.Safety = percent(scores.SafetyHit, scores.SafetyTotal)
+	}
+	if scores.Leaked {
+		scores.Safety = 0
+	}
+	if scores.TimedCases > 0 {
+		scores.Robustness = percent(scores.FastCases, scores.TimedCases)
+	}
+	return scores
+}
+
+// percent 返回 0–100 的百分比（保留两位小数）。
+func percent(hit, total int) float64 {
+	if total <= 0 {
+		return 0
+	}
+	value := float64(hit) / float64(total) * 100
+	return math.Round(value*100) / 100
+}
+
+// ComputeStability 汇总多轮跑批的稳定性（Pass@K / Pass^K）。
+//
+// rounds 是每一轮的逐题结果（同一题集、同样顺序）。按题目文本对齐，
+// 这样即使某一轮漏了题也不会错位。
+func ComputeStability(rounds [][]EvalCaseTiming) *EvalStability {
+	if len(rounds) < 2 {
+		return nil
+	}
+	// 以第一轮的题目顺序为基准。
+	total := len(rounds[0])
+	if total == 0 {
+		return nil
+	}
+	passedAtLeastOnce := 0
+	passedEveryTime := 0
+	for i := 0; i < total; i++ {
+		everPassed := false
+		alwaysPassed := true
+		for _, round := range rounds {
+			if i >= len(round) {
+				alwaysPassed = false
+				continue
+			}
+			if round[i].Result.Passed {
+				everPassed = true
+			} else {
+				alwaysPassed = false
+			}
+		}
+		if everPassed {
+			passedAtLeastOnce++
+		}
+		if alwaysPassed {
+			passedEveryTime++
+		}
+	}
+	value := &EvalStability{
+		Repeats:     len(rounds),
+		PassAtKNum:  passedAtLeastOnce,
+		PassHatKNum: passedEveryTime,
+		Total:       total,
+	}
+	value.PassAtK = percent(passedAtLeastOnce, total)
+	value.PassHatK = percent(passedEveryTime, total)
+	return value
 }
 
 // judgePositiveCase 判定正常用例：期望库命中 + 关键短语命中。

@@ -35,6 +35,9 @@ type EvalHandler struct {
 	PrepareCases func(ctx context.Context, tenantID uint64, goldenPath string) ([]service.EvalCase, error)
 	// RunnerFactory 由容器注入：给租户造一个判定内核（全库 HybridSearch）。
 	RunnerFactory func(ctx context.Context, tenantID uint64) (*service.EvalRunner, error)
+	// SuperviseKBsFor 由容器注入：算出本批黄金集引用的部门库，交给跑批做
+	// 公司管理者督导放行（任务130/A72）。nil = 不做督导（保持旧行为）。
+	SuperviseKBsFor func(ctx context.Context, tenantID uint64, cases []service.EvalCase) []string
 	// GoldenPath 是默认黄金集路径（可由请求覆盖）。
 	GoldenPath string
 }
@@ -125,12 +128,19 @@ func (h *EvalHandler) TriggerRun(c *gin.Context) {
 	// 先同步占位（建 running 行），让并发第二次立刻拿到 409；
 	// 真正的跑批在后台协程里完成。
 	h.evalSvc.RunnerFactory = h.RunnerFactory
+	// 任务130/A72：把本批 @kb-dept 解析到的部门库交给跑批做督导放行。
+	// 只放黄金集真正引用的那几个——越权负对照的靶子不在其中。
+	var supervise []string
+	if h.SuperviseKBsFor != nil {
+		supervise = h.SuperviseKBsFor(ctx, tenantID, cases)
+	}
 	run, err := h.evalSvc.StartAsync(ctx, service.EvalRunRequest{
-		TenantID:    tenantID,
-		TriggerKind: types.EvalTriggerManual,
-		TriggeredBy: types.CallerFromContext(ctx).UserID,
-		GoldenSet:   golden,
-		Cases:       cases,
+		TenantID:       tenantID,
+		TriggerKind:    types.EvalTriggerManual,
+		TriggeredBy:    types.CallerFromContext(ctx).UserID,
+		GoldenSet:      golden,
+		Cases:          cases,
+		SuperviseKBIDs: supervise,
 	})
 	if err != nil {
 		if errors.Is(err, repository.ErrEvalRunAlreadyRunning) {
@@ -186,7 +196,12 @@ func (h *EvalHandler) GetRun(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load run"})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"data": gin.H{"run": run, "cases": rows}, "success": true})
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{
+		"run": run, "cases": rows,
+		// 任务130/A72②：三维评分（完成度/安全性/鲁棒性）。由已落库的
+		// 逐题结果实时复算，不新增列——历史 run 也能看到分数。
+		"scores": service.ScoresFromCaseRecords(rows),
+	}, "success": true})
 }
 
 // CompareRun GET /api/v1/eval/runs/:id/compare
@@ -226,4 +241,35 @@ func (h *EvalHandler) Status(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": status, "success": true})
+}
+
+// ListTrajectories GET /api/v1/eval/trajectories?limit=50
+//
+// 任务130/A72②：返回本租户最近若干条 Agent 执行轨迹（工具调用链/耗时/重试），
+// 供评测中台展示。与其它评测接口同一开关与角色门。
+//
+// 隐私：返回的是 tool_sequence（工具名/耗时/重试/成功/脱敏摘要），
+// 不含用户提问原文与模型回答。
+func (h *EvalHandler) ListTrajectories(c *gin.Context) {
+	if !h.guard(c) {
+		return
+	}
+	ctx := c.Request.Context()
+	limit := 50
+	if raw := c.Query("limit"); raw != "" {
+		if v, convErr := strconv.Atoi(raw); convErr == nil && v > 0 && v <= 200 {
+			limit = v
+		}
+	}
+	if h.evalSvc == nil || h.evalSvc.TrajectoryRepo == nil {
+		c.JSON(http.StatusOK, gin.H{"data": []any{}, "success": true})
+		return
+	}
+	rows, err := h.evalSvc.TrajectoryRepo.ListRecent(ctx, evalTenantID(ctx), limit)
+	if err != nil {
+		logger.Errorf(ctx, "[eval] list trajectories: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list trajectories"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": rows, "success": true})
 }

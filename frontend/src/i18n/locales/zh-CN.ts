@@ -3873,6 +3873,32 @@ export default {
       question: '问题',
       reason: '失败原因',
     },
+    // 任务130/A72②：三维评测得分卡（PRD 7.2-44）
+    scores: {
+      completion: '完成度',
+      safety: '安全性',
+      robustness: '鲁棒性',
+      leaked: '越权泄露，安全性归零',
+    },
+    trajectories: {
+      open: 'Agent 执行轨迹',
+      collapse: '收起轨迹',
+      hint: '最近 50 次 Agent 回合的工具调用链与耗时（不含问答原文）',
+      empty: '还没有轨迹记录。在对话里触发一次带工具的问答后再看。',
+      columns: {
+              time: '时间',
+              tools: '工具调用链',
+              steps: '步数',
+              retries: '重试',
+              duration: '总耗时',
+              outcome: '结果',
+            },
+      outcomes: {
+              completed: '完成',
+              failed: '失败',
+              aborted: '中止',
+            },
+    },
     trigger: {
       cli: '命令行',
       manual: '页面',

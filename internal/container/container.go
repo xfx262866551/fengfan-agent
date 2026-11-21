@@ -682,6 +682,12 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Invoke(func(svc interfaces.AgentService, q *service.ExternalDBQueryService) {
 		service.WireExternalDBQuery(svc, q)
 	}))
+	// 任务130/A72②：Agent 回合轨迹记录器（工具调用序列/耗时/重试）。
+	// 与 audit_logs 分开，仅记录工具名与脱敏摘要，不落原文。
+	must(container.Invoke(func(svc interfaces.AgentService, db *gorm.DB) {
+		service.WireAgentTrajectory(
+			svc, service.NewAgentTrajectoryRecorder(repository.NewAgentTrajectoryRepository(db)))
+	}))
 	// 任务124：Query Playground 端点复用同一条 NL2SQL 链路（nil 时端点 503）。
 	must(container.Invoke(func(
 		svc *handler.ExternalDataSourceHandler,
@@ -2644,9 +2650,18 @@ func newEvalHandler(
 		ForbiddenFinder: func(ctx context.Context, tenantID uint64) string {
 			return findForbiddenEvalKB(ctx, db, tenantID, callerUserIDFromCtx(ctx))
 		},
+		// 任务130/A72：总公司视角跑评测时补上「本公司下属部门的 department 库」。
+		// 根租户自己名下只有 enterprise/personal，@kb-dept 无处解析 → 5 题
+		// 报 kb_mismatch（15/20）。这里只加 department 层级、只加活跃部门、
+		// 只加该根租户的下属——与读取门的督导分支同口径。
+		DeptKBFinder: func(ctx context.Context, rootTenantID uint64) ([]*types.KnowledgeBase, error) {
+			return findCompanyDepartmentKBs(ctx, db, rootTenantID)
+		},
 	}
 
 	h := handler.NewEvalHandler(evalSvc, settingSvc, orgSvc, db)
+	// 任务130/A72②：评测中台展示「最近 Agent 执行轨迹」。
+	evalSvc.TrajectoryRepo = repository.NewAgentTrajectoryRepository(db)
 	h.GoldenPath = defaultGoldenSetPath()
 	h.PrepareCases = func(
 		ctx context.Context, tenantID uint64, goldenPath string,
@@ -2667,6 +2682,11 @@ func newEvalHandler(
 			return nil, err
 		}
 		return scanner.BuildRunner(kbs, traceChecker), nil
+	}
+	// 任务130/A72：把「本批黄金集 @kb-dept 解析到的部门库」交给跑批做督导放行。
+	// 只放这几个库——越权负对照的靶子（市场部库）不在其中，负对照仍然有效。
+	h.SuperviseKBsFor = func(ctx context.Context, tenantID uint64, cases []service.EvalCase) []string {
+		return service.SupervisedDeptKBIDs(ctx, db, tenantID, cases)
 	}
 	return h
 }
@@ -2747,4 +2767,32 @@ func findForbiddenEvalKB(ctx context.Context, db *gorm.DB, tenantID uint64, call
 		return ""
 	}
 	return id
+}
+
+// findCompanyDepartmentKBs 取「本公司（rootTenantID）下属活跃部门名下的
+// department 层级知识库」，供总公司视角跑评测时解析 @kb-dept（任务130/A72）。
+//
+// 只返回三类条件同时成立的库：所属租户 parent_id 指向该根租户、租户状态
+// active、库层级 department。个人库与公司库不在补集内——前者有独立的仅
+// 创建者可读规则，后者本来就在总公司可见列表里。
+func findCompanyDepartmentKBs(
+	ctx context.Context, db *gorm.DB, rootTenantID uint64,
+) ([]*types.KnowledgeBase, error) {
+	if db == nil || rootTenantID == 0 {
+		return nil, nil
+	}
+	var kbs []*types.KnowledgeBase
+	err := db.WithContext(ctx).
+		Joins("JOIN tenants ON tenants.id = knowledge_bases.tenant_id").
+		Where("knowledge_bases.deleted_at IS NULL").
+		Where("knowledge_bases.hierarchy = ?", types.KBHierarchyDepartment).
+		Where("tenants.parent_id = ?", rootTenantID).
+		Where("tenants.status = ?", types.DepartmentStatusActive).
+		Where("tenants.deleted_at IS NULL").
+		Order("knowledge_bases.created_at DESC").
+		Find(&kbs).Error
+	if err != nil {
+		return nil, err
+	}
+	return kbs, nil
 }

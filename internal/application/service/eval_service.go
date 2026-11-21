@@ -24,6 +24,9 @@ type EvalService struct {
 	// RunnerFactory 由装配层注入：给定租户与题目上下文，造一个可用的内核。
 	// 这样 Service 不依赖具体的检索实现（CLI 用全库 HybridSearch，HTTP 同样）。
 	RunnerFactory func(ctx context.Context, tenantID uint64) (*EvalRunner, error)
+	// TrajectoryRepo 提供「最近 Agent 执行轨迹」列表（任务130/A72②）。
+	// nil = 未接线，接口返回空列表。
+	TrajectoryRepo *repository.AgentTrajectoryRepository
 	// KeepRuns 保留最近多少次跑批（R2.4，默认 50）。
 	KeepRuns int
 }
@@ -40,6 +43,19 @@ type EvalRunRequest struct {
 	TriggeredBy string
 	GoldenSet   string
 	Cases       []EvalCase
+	// SuperviseKBIDs 是本次跑批允许「公司管理者督导读取」的部门库 ID
+	// （任务130/A72）。由装配层在解析 @kb-dept 后填入——只包含黄金集
+	// 真正引用的部门库，所以越权负对照的靶子不会被顺带变成可读目标。
+	SuperviseKBIDs []string
+}
+
+// superviseContext 把本批的督导白名单放进上下文（任务130/A72）。
+// 空列表时原样返回——不设键 = 无督导权，走常规权限判定。
+func superviseContext(ctx context.Context, kbIDs []string) context.Context {
+	if len(kbIDs) == 0 {
+		return ctx
+	}
+	return types.WithEvalSuperviseKBs(ctx, kbIDs)
 }
 
 // StartAsync 建 running 行后立即返回，跑批在后台完成（任务93 POST /eval/runs）。
@@ -86,8 +102,10 @@ func (s *EvalService) execute(ctx context.Context, run *types.EvalRun, req EvalR
 		s.finishFailed(ctx, run, fmt.Sprintf("build runner: %v", err))
 		return
 	}
+	// 任务130/A72：本批黄金集引用的部门库允许公司管理者督导读取。
+	runCtx := superviseContext(ctx, req.SuperviseKBIDs)
 	startedAt := time.Now()
-	report, timings := runner.Run(ctx, req.TenantID, req.Cases)
+	report, timings := runner.Run(runCtx, req.TenantID, req.Cases)
 	durationMS := time.Since(startedAt).Milliseconds()
 
 	if saveErr := s.repo.SaveCaseResults(ctx, ToCaseRecords(run.ID, timings)); saveErr != nil {
@@ -137,8 +155,10 @@ func (s *EvalService) RunSync(
 		return run, nil, err
 	}
 
+	// 任务130/A72：本批督导白名单（见 EvalRunRequest.SuperviseKBIDs）。
+	runCtx := superviseContext(ctx, req.SuperviseKBIDs)
 	startedAt := time.Now()
-	report, timings := runner.Run(ctx, req.TenantID, req.Cases)
+	report, timings := runner.Run(runCtx, req.TenantID, req.Cases)
 	durationMS := time.Since(startedAt).Milliseconds()
 
 	if err := s.repo.SaveCaseResults(ctx, ToCaseRecords(run.ID, timings)); err != nil {

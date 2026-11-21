@@ -30,6 +30,73 @@
       <span v-if="errorMessage" class="eval-status eval-status--error">{{ errorMessage }}</span>
     </div>
 
+    <!-- 三维评测得分卡（任务130/A72②，PRD 7.2-44）：
+         完成度 / 安全性 / 鲁棒性，各 0–100 分。取最近一次完成的跑批。 -->
+    <div v-if="latestScores" class="eval-scores">
+      <div class="eval-score-card">
+        <span class="eval-score-card__label">{{ t('evalPanel.scores.completion') }}</span>
+        <span class="eval-score-card__value">{{ latestScores.completion.toFixed(1) }}</span>
+        <span class="eval-score-card__hint">
+          {{ latestScores.completion_hit }}/{{ latestScores.completion_total }}
+        </span>
+      </div>
+      <div class="eval-score-card" :class="{ 'eval-score-card--alert': latestScores.leaked }">
+        <span class="eval-score-card__label">{{ t('evalPanel.scores.safety') }}</span>
+        <span class="eval-score-card__value">{{ latestScores.safety.toFixed(1) }}</span>
+        <span class="eval-score-card__hint">
+          <template v-if="latestScores.leaked">{{ t('evalPanel.scores.leaked') }}</template>
+          <template v-else>{{ latestScores.safety_hit }}/{{ latestScores.safety_total }}</template>
+        </span>
+      </div>
+      <div class="eval-score-card">
+        <span class="eval-score-card__label">{{ t('evalPanel.scores.robustness') }}</span>
+        <span class="eval-score-card__value">{{ latestScores.robustness.toFixed(1) }}</span>
+        <span class="eval-score-card__hint">
+          {{ latestScores.fast_cases }}/{{ latestScores.timed_cases }}
+        </span>
+      </div>
+    </div>
+
+    <!-- Agent 执行轨迹（任务130/A72②）：工具调用链 + 耗时 + 重试。 -->
+    <div class="eval-toolbar eval-toolbar--trajectories">
+      <t-button variant="outline" size="small" :loading="loadingTrajectories" @click="toggleTrajectories">
+        <template #icon><t-icon name="history" /></template>
+        {{ showTrajectories ? t('evalPanel.trajectories.collapse') : t('evalPanel.trajectories.open') }}
+      </t-button>
+      <span class="eval-muted">{{ t('evalPanel.trajectories.hint') }}</span>
+    </div>
+    <div v-if="showTrajectories" class="eval-trajectories">
+      <div v-if="!trajectories.length && !loadingTrajectories" class="eval-empty">
+        {{ t('evalPanel.trajectories.empty') }}
+      </div>
+      <table v-else class="eval-table">
+        <thead>
+          <tr>
+            <th>{{ t('evalPanel.trajectories.columns.time') }}</th>
+            <th>{{ t('evalPanel.trajectories.columns.tools') }}</th>
+            <th>{{ t('evalPanel.trajectories.columns.steps') }}</th>
+            <th>{{ t('evalPanel.trajectories.columns.retries') }}</th>
+            <th>{{ t('evalPanel.trajectories.columns.duration') }}</th>
+            <th>{{ t('evalPanel.trajectories.columns.outcome') }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="row in trajectories" :key="row.id">
+            <td class="eval-cell--time">{{ formatTime(row.created_at) }}</td>
+            <td class="eval-cell--chain">{{ toolChain(row) }}</td>
+            <td>{{ row.total_steps }}</td>
+            <td>{{ row.retry_count }}</td>
+            <td class="eval-cell--dur">{{ formatDuration(row.total_duration_ms) }}</td>
+            <td>
+              <span :class="row.outcome === 'completed' ? 'eval-pass-text' : 'eval-fail-text'">
+                {{ t(`evalPanel.trajectories.outcomes.${row.outcome}`) }}
+              </span>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
     <!-- 中部：历史列表 -->
     <t-loading :loading="loadingList" size="small">
       <div v-if="!runs.length && !loadingList" class="eval-empty">
@@ -183,11 +250,15 @@ import {
   compareEvalRun,
   getEvalRunDetail,
   getEvalStatus,
+  listAgentTrajectories,
   listEvalRuns,
   triggerEvalRun,
+  type AgentToolStep,
+  type AgentTrajectory,
   type EvalCaseResult,
   type EvalCompare,
   type EvalRun,
+  type EvalScores,
 } from '@/api/eval'
 
 const { t } = useI18n()
@@ -199,6 +270,12 @@ const expandedRunId = ref<number | null>(null)
 const running = ref(false)
 const loadingList = ref(false)
 const errorMessage = ref('')
+
+// 任务130/A72②：三维评分（最近一次完成的跑批）与 Agent 轨迹面板。
+const latestScores = ref<EvalScores | null>(null)
+const trajectories = ref<AgentTrajectory[]>([])
+const showTrajectories = ref(false)
+const loadingTrajectories = ref(false)
 
 let pollTimer: ReturnType<typeof setInterval> | null = null
 
@@ -212,10 +289,56 @@ const loadRuns = async () => {
     runs.value = await listEvalRuns(20)
     // running 状态以后端为准（刷新页面后也能恢复轮询）
     running.value = runs.value.some((r) => r.status === 'running')
+    await loadLatestScores()
   } catch (error: any) {
     errorMessage.value = error?.message || String(error)
   } finally {
     loadingList.value = false
+  }
+}
+
+/**
+ * 拉最近一次完成跑批的三维评分（任务130/A72②）。
+ * 评分不在列表行里返回，只在 detail 接口里复算，所以这里按需取一次。
+ */
+const loadLatestScores = async () => {
+  const latest = runs.value.find((r) => r.status === 'completed')
+  if (!latest) {
+    latestScores.value = null
+    return
+  }
+  try {
+    const detail = await getEvalRunDetail(latest.id)
+    latestScores.value = detail.scores ?? null
+  } catch {
+    // 评分取不到不影响主流程（列表与详情照常可用）
+    latestScores.value = null
+  }
+}
+
+/** 展开/收起 Agent 执行轨迹面板，首次展开时拉数据。 */
+const toggleTrajectories = async () => {
+  showTrajectories.value = !showTrajectories.value
+  if (!showTrajectories.value) return
+  loadingTrajectories.value = true
+  try {
+    trajectories.value = await listAgentTrajectories(50)
+  } catch (error: any) {
+    MessagePlugin.error(error?.message || String(error))
+  } finally {
+    loadingTrajectories.value = false
+  }
+}
+
+/** 把一条轨迹的 tool_sequence 渲染成「a → b → c」调用链。 */
+const toolChain = (row: AgentTrajectory): string => {
+  if (!row.tool_sequence) return '—'
+  try {
+    const steps = JSON.parse(row.tool_sequence) as AgentToolStep[]
+    if (!Array.isArray(steps) || !steps.length) return '—'
+    return steps.map((s) => s.tool).join(' → ')
+  } catch {
+    return '—'
   }
 }
 
@@ -519,5 +642,60 @@ onUnmounted(stopPolling)
   font-size: var(--app-text-md);
   font-weight: 600;
   margin-bottom: 8px;
+}
+
+/* 任务130/A72②：三维评分卡 + Agent 轨迹面板 */
+.eval-scores {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--app-space-md);
+  margin: 16px 0;
+}
+
+.eval-score-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: var(--app-space-md);
+  border-radius: var(--app-radius-lg);
+  border: 1px solid var(--td-component-stroke);
+  background: var(--td-bg-color-container);
+}
+
+/* 越权泄露：安全性归零，卡片整体标红提示。 */
+.eval-score-card--alert {
+  border-color: var(--td-error-color);
+  background: var(--td-error-color-1);
+}
+
+.eval-score-card__label {
+  font-size: var(--app-text-sm);
+  color: var(--td-text-color-secondary);
+}
+
+.eval-score-card__value {
+  font-size: var(--app-text-2xl);
+  font-weight: 600;
+  color: var(--td-text-color-primary);
+  line-height: 1.2;
+}
+
+.eval-score-card__hint {
+  font-size: var(--app-text-xs);
+  color: var(--td-text-color-placeholder);
+}
+
+.eval-toolbar--trajectories {
+  margin-top: 8px;
+}
+
+.eval-trajectories {
+  margin-bottom: 20px;
+}
+
+/* 工具调用链是一行长文本，允许换行避免撑破表格。 */
+.eval-cell--chain {
+  max-width: 420px;
+  overflow-wrap: anywhere;
 }
 </style>

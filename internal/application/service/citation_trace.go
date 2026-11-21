@@ -47,6 +47,14 @@ type CitationTraceChecker struct {
 	// A65① 的公司库放行必须先过这道闸——否则任何外部租户引用公司库都会被
 	// 判可溯源。nil 时跳过该判定（保持既有行为，仅供既有单测使用）。
 	companyMemberCheck func(ctx context.Context, callerTenantID uint64) bool
+	// superviseCheck 判定「调用者是否对本库行使公司管理者督导权」（任务130/A72）：
+	// 调用者是根租户 owner/admin、库属于 parent_id 指向该根租户的活跃部门、
+	// 且库层级是 department。nil 时跳过（保持既有行为）。
+	//
+	// 这是 A60 定案「仅公司管理者对下属部门库仍有督导权限」在溯源上的落地：
+	// 评测中台只有总公司管理员能进，跑 @kb-dept 题会真的检索到部门库，
+	// 溯源若不认这条权限，那些引用会全部被判不可溯源（fail-closed 全红）。
+	superviseCheck func(ctx context.Context, kbID string, kbTenantID uint64) bool
 }
 
 // NewCitationTraceChecker constructs the checker.
@@ -87,6 +95,13 @@ func (c *CitationTraceChecker) CheckTraceability(
 		allowed, gateErr := gates.CheckReadableForKB(ctx, ref.KnowledgeBaseID,
 			meta.TenantID, types.OrgRoleViewer)
 		if gateErr != nil || !allowed {
+			// 任务130/A72：公司管理者对下属部门库的督导读取（A60）。
+			// 与 kb_tier_gate 的督导分支同口径——两条路径必须给同一个
+			// 答案，否则检索到了、溯源判红，评测分数会凭空下降。
+			if c.superviseCheck != nil && c.superviseCheck(ctx, ref.KnowledgeBaseID, meta.TenantID) {
+				report.Traceable++
+				continue
+			}
 			// 任务98：A3 借调授权与检索层同口径——共享判定不通过时，
 			// 持有已批准借调授权（approved 且未过期）的调用者仍可溯源。
 			if c.grantLookup != nil {
@@ -194,6 +209,40 @@ func NewDBCitationTraceChecker(
 	// A3 借调授权只读查询：审批仓储的 HasApprovedGrant（approved 且未过期）。
 	grantRepo := repository.NewKBAccessRequestRepository(db)
 	checker.WithApprovedGrants(grantRepo.HasApprovedGrant)
+	// 任务130/A72：公司管理者对下属部门库的督导溯源（A60）。
+	// 与 kb_tier_gate 的督导分支同口径：只认本次跑批上下文里显式放行的
+	// 部门库（types.IsEvalSupervised），且要求根租户 owner/admin + 库所属
+	// 部门 active。两条路径给同一个答案，否则「检索到了但溯源判红」。
+	checker.superviseCheck = func(ctx context.Context, kbID string, kbTenantID uint64) bool {
+		if !types.IsEvalSupervised(ctx, kbID) {
+			return false
+		}
+		caller := types.CallerFromContext(ctx)
+		if caller == (types.Caller{}) || caller.TenantID == 0 {
+			return false
+		}
+		if caller.Role != types.TenantRoleAdmin && caller.Role != types.TenantRoleOwner {
+			return false
+		}
+		var callerTenant types.Tenant
+		if err := db.WithContext(ctx).
+			Where("id = ? AND parent_id IS NULL AND deleted_at IS NULL", caller.TenantID).
+			First(&callerTenant).Error; err != nil {
+			return false
+		}
+		var kbTenant types.Tenant
+		if err := db.WithContext(ctx).
+			Where("id = ? AND parent_id = ? AND status = ? AND deleted_at IS NULL",
+				kbTenantID, callerTenant.ID, types.DepartmentStatusActive).
+			First(&kbTenant).Error; err != nil {
+			return false
+		}
+		meta, ok, err := meta.GetKBTierMeta(ctx, kbID)
+		if err != nil || !ok {
+			return false
+		}
+		return meta.Hierarchy == types.KBHierarchyDepartment
+	}
 	// 任务115/A67⑤：评测与真实检索的授权源 100% 同源——除兼容旧表外，
 	// 接入 1d 的 kb_access_grants 生效授权（直接借调/部门分配/个人库分享，
 	// 检索层的可读范围就含它们）。溯源不认 grants 时，借调用户的引用会全红。

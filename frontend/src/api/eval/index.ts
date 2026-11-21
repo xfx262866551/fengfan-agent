@@ -51,6 +51,48 @@ export interface EvalCompare {
   removed_cases: EvalCaseDiff[]
 }
 
+/** 三维评分（任务130/A72②，PRD 7.2-44）。各 0–100 分。 */
+export interface EvalScores {
+  completion: number
+  safety: number
+  robustness: number
+  /** 出现越权泄露时为 true（安全性归零的红线标记）。 */
+  leaked: boolean
+  completion_hit: number
+  completion_total: number
+  safety_hit: number
+  safety_total: number
+  fast_cases: number
+  timed_cases: number
+}
+
+/** Agent 轨迹里的一步工具调用（只有工具名/耗时/重试/脱敏摘要）。 */
+export interface AgentToolStep {
+  step: number
+  tool: string
+  duration_ms: number
+  retry_attempt: number
+  success: boolean
+  args_digest?: string
+}
+
+/** 一次 Agent 回合的执行轨迹（任务130/A72②）。 */
+export interface AgentTrajectory {
+  id: number
+  tenant_id: number
+  session_id?: string
+  message_id?: string
+  user_id?: string
+  agent_id?: string
+  total_steps: number
+  /** JSON 字符串：AgentToolStep[] */
+  tool_sequence?: string
+  retry_count: number
+  total_duration_ms: number
+  outcome: 'completed' | 'failed' | 'aborted'
+  created_at: string
+}
+
 export interface EvalStatus {
   running: boolean
   run?: EvalRun
@@ -76,9 +118,15 @@ export async function listEvalRuns(limit = 20): Promise<EvalRun[]> {
 /** 某次跑批的详情：run + 逐题结果。 */
 export async function getEvalRunDetail(
   runId: number,
-): Promise<{ run: EvalRun; cases: EvalCaseResult[] }> {
+): Promise<{ run: EvalRun; cases: EvalCaseResult[]; scores?: EvalScores }> {
   const resp: any = await get(`/api/v1/eval/runs/${runId}`)
   return resp?.data ?? { run: null, cases: [] }
+}
+
+/** 最近 Agent 执行轨迹（工具调用链/耗时/重试）。 */
+export async function listAgentTrajectories(limit = 50): Promise<AgentTrajectory[]> {
+  const resp: any = await get(`/api/v1/eval/trajectories?limit=${limit}`)
+  return resp?.data ?? []
 }
 
 /** 与上一次的对比。首次运行时 previous_run_id 为 0。 */

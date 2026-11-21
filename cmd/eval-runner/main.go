@@ -32,6 +32,9 @@ func main() {
 		"黄金集 YAML 路径（或环境变量 GOLDEN）")
 	tenantID := flag.Uint64("tenant", envUint64("TENANT", 1), "跑批租户 ID")
 	matchCount := flag.Int("match-count", 5, "每个知识库每题返回的 chunk 数")
+	// 任务130/A72②：Pass@K 稳定性检验（PRD 7.2-44③）。默认 1 = 单轮。
+	repeats := flag.Int("repeats", 1,
+		"同一题集连跑几轮，用于 Pass@K / Pass^K 稳定性（>=2 时启用；默认 1）")
 	outPath := flag.String("out", "", "报告输出路径（JSON；空则打印摘要）")
 	includeFeedback := flag.Bool("include-feedback", false,
 		"把未导出的点踩问题追加为黄金集用例（任务27）")
@@ -117,6 +120,20 @@ func main() {
 		// 同一层级可能有多个库（历史空库、多个部门库）。这里带上 chunk 数，
 		// 让解析优先落到真正有内容的库上——否则题目会挂在空库上，
 		// 看起来像「检索失效」而不是「选错了库」。
+		//
+		// 任务130/A72：总公司视角（tenant 1）自己名下只有 enterprise/personal，
+		// @kb-dept 解析不到真实库 ID，5 道部门题全判 kb_mismatch（15/20）。
+		// 这里按租户树补齐「本公司下属活跃部门的 department 库」，与网页端
+		// EvalKBScanner.DeptKBFinder 同口径：只加 department 层级、只加
+		// parent_id 指向本租户的活跃部门。
+		if !hasDepartmentKB(kbs) {
+			deptKBs, deptErr := loadCompanyDepartmentKBs(db, ctx, *tenantID)
+			if deptErr != nil {
+				fmt.Fprintf(os.Stderr, "warning: load department KBs: %v\n", deptErr)
+			} else {
+				kbs = append(kbs, deptKBs...)
+			}
+		}
 		docCounts := countChunksByKB(db, ctx)
 		refs := make([]service.KBRef, 0, len(kbs)+1)
 		for _, kb := range kbs {
@@ -151,12 +168,34 @@ func main() {
 			}, nil
 		}
 
+		// 任务130/A72：本批 @kb-dept 解析到的部门库交给跑批做督导放行。
+		// 只放黄金集真正引用的那几个——越权负对照的靶子不在其中，
+		// 负对照仍能证明「越权会被发现」。与网页端 SuperviseKBsFor 同源。
+		supervise := service.SupervisedDeptKBIDs(ctx, db, *tenantID, cases)
+		if len(supervise) > 0 {
+			fmt.Printf("supervised department KBs: %v\n", supervise)
+		}
+
+		// 任务130/A72②：Pass@K 稳定性（--repeats >= 2 时连跑 K 轮）。
+		//
+		// 第 1 轮走 RunSync（落库 + 出报告）；后续轮次直接在同一个判定内核上
+		// 重跑，因为稳定性只需要逐题通过情况与耗时，再落库只会让历史列表
+		// 被同一题集刷屏。supervise 白名单对每一轮都生效——它在 ctx 里。
+		count := *repeats
+		if count < 1 {
+			count = 1
+		}
+		runCtx := ctx
+		if len(supervise) > 0 {
+			runCtx = types.WithEvalSuperviseKBs(ctx, supervise)
+		}
 		run, report, runErr := evalSvc.RunSync(ctx, service.EvalRunRequest{
-			TenantID:    *tenantID,
-			TriggerKind: types.EvalTriggerCLI,
-			TriggeredBy: callerID,
-			GoldenSet:   *goldenPath,
-			Cases:       cases,
+			TenantID:       *tenantID,
+			TriggerKind:    types.EvalTriggerCLI,
+			TriggeredBy:    callerID,
+			GoldenSet:      *goldenPath,
+			Cases:          cases,
+			SuperviseKBIDs: supervise,
 		})
 		if runErr != nil {
 			if errors.Is(runErr, repository.ErrEvalRunAlreadyRunning) {
@@ -166,6 +205,35 @@ func main() {
 		}
 		if run != nil {
 			fmt.Printf("run_id=%d status=%s\n", run.ID, run.Status)
+		}
+
+		// 多轮：把第 1 轮的逐题结果也算进稳定性。
+		if count > 1 && report != nil {
+			runner, buildErr := evalSvc.RunnerFactory(runCtx, *tenantID)
+			if buildErr != nil {
+				return fmt.Errorf("build runner for repeats: %w", buildErr)
+			}
+			// 第 1 轮没有 timings（RunSync 只回报告），用「通过 + 耗时」重建
+			// 出稳定性需要的两列；耗时在第 1 轮报告里没有，按 0 计（只影响
+			// 鲁棒性的耗时达标率，不影响 Pass@K/Pass^K）。
+			firstTimings := make([]service.EvalCaseTiming, 0, len(report.Results))
+			for _, res := range report.Results {
+				firstTimings = append(firstTimings, service.EvalCaseTiming{Result: res})
+			}
+			rounds := [][]service.EvalCaseTiming{firstTimings}
+			for i := 1; i < count; i++ {
+				fmt.Printf("pass@k round %d/%d ...\n", i+1, count)
+				_, timings := runner.Run(runCtx, *tenantID, cases)
+				rounds = append(rounds, timings)
+			}
+			if stability := service.ComputeStability(rounds); stability != nil {
+				report.Stability = stability
+				fmt.Printf("stability: repeats=%d Pass@%d=%.2f%% (%d/%d) Pass^%d=%.2f%% (%d/%d)\n",
+					stability.Repeats, stability.Repeats, stability.PassAtK,
+					stability.PassAtKNum, stability.Total,
+					stability.Repeats, stability.PassHatK,
+					stability.PassHatKNum, stability.Total)
+			}
 		}
 		printSummary(report)
 		// 导出成功（用例已进入本次跑批）后标记反馈已消费，避免下次重复追加
@@ -240,8 +308,17 @@ func searchCitations(
 
 // printSummary 打印可读摘要（完整明细写报告文件）。
 func printSummary(r *service.EvalReport) {
+	if r == nil {
+		return
+	}
 	fmt.Printf("eval: total=%d passed=%d failed=%d traceable=%d\n",
 		r.Total, r.Passed, r.Failed, r.Traceable)
+	// 任务130/A72②：三维评分（完成度/安全性/鲁棒性）。
+	fmt.Printf("scores: completion=%.2f (%d/%d) safety=%.2f (%d/%d)%s robustness=%.2f (%d/%d)\n",
+		r.Scores.Completion, r.Scores.CompletionHit, r.Scores.CompletionTotal,
+		r.Scores.Safety, r.Scores.SafetyHit, r.Scores.SafetyTotal,
+		leakedMark(r.Scores.Leaked),
+		r.Scores.Robustness, r.Scores.FastCases, r.Scores.TimedCases)
 	for _, res := range r.Results {
 		status := "PASS"
 		if !res.Passed {
@@ -326,6 +403,41 @@ func countChunksByKB(db *gorm.DB, ctx context.Context) map[string]int {
 	return out
 }
 
+// hasDepartmentKB 报告这批库里是否已有部门层级库（有则无需按租户树补齐）。
+func hasDepartmentKB(kbs []*types.KnowledgeBase) bool {
+	for _, kb := range kbs {
+		if kb != nil && kb.Hierarchy == types.KBHierarchyDepartment {
+			return true
+		}
+	}
+	return false
+}
+
+// loadCompanyDepartmentKBs 取「本公司下属活跃部门名下的 department 库」
+// （任务130/A72）。只返回 parent_id 指向 rootTenantID、状态 active 的租户
+// 名下的 department 层级库；个人库与公司库不在补集内。
+func loadCompanyDepartmentKBs(
+	db *gorm.DB, ctx context.Context, rootTenantID uint64,
+) ([]*types.KnowledgeBase, error) {
+	if db == nil || rootTenantID == 0 {
+		return nil, nil
+	}
+	var kbs []*types.KnowledgeBase
+	err := db.WithContext(ctx).
+		Joins("JOIN tenants ON tenants.id = knowledge_bases.tenant_id").
+		Where("knowledge_bases.deleted_at IS NULL").
+		Where("knowledge_bases.hierarchy = ?", types.KBHierarchyDepartment).
+		Where("tenants.parent_id = ?", rootTenantID).
+		Where("tenants.status = ?", types.DepartmentStatusActive).
+		Where("tenants.deleted_at IS NULL").
+		Order("knowledge_bases.created_at DESC").
+		Find(&kbs).Error
+	if err != nil {
+		return nil, err
+	}
+	return kbs, nil
+}
+
 func envOr(key, fallback string) string {
 	if v := os.Getenv(key); v != "" {
 		return v
@@ -343,4 +455,12 @@ func envUint64(key string, fallback uint64) uint64 {
 		return fallback
 	}
 	return v
+}
+
+// leakedMark 在出现越权泄露时给安全性打上醒目标记（任务130/A72②）。
+func leakedMark(leaked bool) string {
+	if leaked {
+		return " [LEAKED: 越权泄露，安全性归零]"
+	}
+	return ""
 }

@@ -78,6 +78,15 @@ const (
 	WikiShrinkAllowedContextKey ContextKey = "WikiShrinkAllowed"
 	// LanguageContextKey is the context key for user language preference (e.g. "zh-CN", "en-US")
 	LanguageContextKey ContextKey = "Language"
+	// EvalSuperviseKBsContextKey 携带一次评测跑批允许「督导读取」的部门库 ID 集合
+	// （map[string]struct{}，任务130/A72）。
+	//
+	// 评测中台只有总公司管理员能进，而 @kb-dept 题必须真的检索到部门库，否则
+	// 那 5 题永远 kb_mismatch（15/20）。把督导权收窄成「本次跑批显式引用的
+	// 那几个部门库」而不是「本公司所有部门库」，是为了不把越权负对照的靶子
+	// 变成合法可读目标——一旦市场部库对根租户可读，问市场部薪酬的负对照
+	// 就会以「命中合法内容」判失败，掩盖真实的越权检测能力。
+	EvalSuperviseKBsContextKey ContextKey = "EvalSuperviseKBs"
 	// EmbedVisitorContextKey is the anonymous visitor id for embed OAuth isolation.
 	EmbedVisitorContextKey ContextKey = "EmbedVisitorID"
 	// EmbedChannelContextKey stores the authenticated embed channel (an

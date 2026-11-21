@@ -27,6 +27,32 @@ export default {
       question: '設問',
       reason: '失敗理由',
     },
+    // 任务130/A72②：三维评测得分卡（PRD 7.2-44）
+    scores: {
+      completion: '完了度',
+      safety: '安全性',
+      robustness: '堅牢性',
+      leaked: '越権漏洩のため安全性は0',
+    },
+    trajectories: {
+      open: 'Agent 実行軌跡',
+      collapse: '軌跡を閉じる',
+      hint: '直近 50 回の Agent ターンのツール呼び出し鎖と所要時間（原文は含みません）',
+      empty: '軌跡はまだありません。ツールを使う質問を一度実行してください。',
+      columns: {
+              time: '時刻',
+              tools: 'ツール呼び出し鎖',
+              steps: 'ステップ',
+              retries: '再試行',
+              duration: '所要時間',
+              outcome: '結果',
+            },
+      outcomes: {
+              completed: '完了',
+              failed: '失敗',
+              aborted: '中止',
+            },
+    },
     trigger: {
       cli: 'コマンドライン',
       manual: '画面',

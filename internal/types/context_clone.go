@@ -75,6 +75,12 @@ var contextCloneAcrossDetach = map[ContextKey]bool{
 	EmbedQueryContextKey:   true,
 	EmbedVisitorContextKey: true,
 
+	// 任务130/A72：评测督导白名单。评测跑批用的是 WithoutCancel 派生上下文，
+	// 但若中途经过 CloneContext（例如后台协程/事件派发），丢了这个键会让
+	// 督导放行静默失效——@kb-dept 题重新变红。属于「本次跑批的授权范围」，
+	// 与 SandboxTenantID 同性质，必须保留。
+	EvalSuperviseKBsContextKey: true,
+
 	// Diagnostics and presentation that background work is expected to keep.
 	// The Langfuse trace in particular must stay alive so the LLM / embedder /
 	// reranker / VLM / ASR wrappers attach their generations to the trace

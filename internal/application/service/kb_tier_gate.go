@@ -281,6 +281,32 @@ func WireEnterpriseTierGate(
 					return true, nil
 				}
 			}
+			// 任务130/A72：评测督导读取——公司管理者（根租户 owner/admin）
+			// 跑评测时可读黄金集显式引用的部门库。
+			//
+			// 为什么要有这层：评测中台只有总公司管理员能进，而 @kb-dept 题
+			// 必须真的检索到部门库，否则那 5 题永远 kb_mismatch（15/20）。
+			//
+			// 为什么收窄到上下文白名单而不是「本公司所有部门库」：越权负
+			// 对照问的是市场部薪酬，若市场部库对根租户变成合法可读，那两条
+			// 负对照会以「命中合法内容」判失败，越权检测能力被自己关掉。
+			// 所以只放行本次跑批黄金集里 @kb-dept 解析出来的那几个库；
+			// 日常检索与其它场景完全不受影响。
+			if types.IsEvalSupervised(ctx, kbID) {
+				if meta, ok, mErr := metaLookup.GetKBTierMeta(ctx, kbID); mErr == nil && ok &&
+					meta.Hierarchy == types.KBHierarchyDepartment &&
+					(caller.Role == types.TenantRoleAdmin || caller.Role == types.TenantRoleOwner) {
+					if callerTenant, tErr := companyTenantRepo.GetTenantByID(ctx, caller.TenantID); tErr == nil &&
+						callerTenant != nil && callerTenant.ParentID == nil && !freeze.frozen(ctx, kbTenantID) {
+						if kbTenant, kErr := companyTenantRepo.GetTenantByID(ctx, kbTenantID); kErr == nil &&
+							kbTenant != nil && kbTenant.ParentID != nil &&
+							*kbTenant.ParentID == callerTenant.ID &&
+							kbTenant.Status == types.DepartmentStatusActive {
+							return true, nil
+						}
+					}
+				}
+			}
 			// 跨租户 → 走 kb_shares 组织共享判定（NotFound = 无权限）
 			if err := access.AuthorizeKBAccess(ctx, kbShareService,
 				[]*types.KnowledgeBase{{ID: kbID, TenantID: kbTenantID}}); err == nil {
