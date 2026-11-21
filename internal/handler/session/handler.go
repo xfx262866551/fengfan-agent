@@ -4,6 +4,8 @@ import (
 	"context"
 	stderrors "errors"
 	"net/http"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/Tencent/WeKnora/internal/agent/hitl"
 	"github.com/Tencent/WeKnora/internal/application/service"
@@ -205,6 +207,11 @@ func (h *Handler) CreateSession(c *gin.Context) {
 
 	if !types.IsValidSessionKind(request.Kind) {
 		_ = c.Error(errors.NewBadRequestError("invalid session kind"))
+		return
+	}
+
+	if err := validateSessionTitle(request.Title); err != nil {
+		_ = c.Error(err)
 		return
 	}
 
@@ -418,6 +425,11 @@ func (h *Handler) UpdateSession(c *gin.Context) {
 	if err := c.ShouldBindJSON(&session); err != nil {
 		logger.Error(ctx, "Failed to parse session data", err)
 		c.Error(errors.NewBadRequestError(err.Error()))
+		return
+	}
+
+	if err := validateSessionTitle(session.Title); err != nil {
+		_ = c.Error(err)
 		return
 	}
 
@@ -689,4 +701,14 @@ func (h *Handler) setSessionPinned(c *gin.Context, pinned bool) {
 // SetCollaborationStopper persists stops independently of the live stream owner.
 func (h *Handler) SetCollaborationStopper(stop func(context.Context, string, string) error) {
 	h.stopCollaboration = stop
+}
+
+func validateSessionTitle(title string) error {
+	if title == "" {
+		return nil
+	}
+	if !utf8.ValidString(title) || strings.ContainsRune(title, '\uFFFD') {
+		return errors.NewValidationError("会话标题包含无效编码或乱码字符，请使用 UTF-8 编码重试")
+	}
+	return nil
 }

@@ -71,13 +71,18 @@ type KBAccssReminderStore interface {
 // mappings (shared by the directory sync engine, the SSO resolver and the
 // channel identity bridge).
 type ExternalIdentityRepository interface {
+	FindByID(ctx context.Context, id string) (*types.ExternalIdentity, error)
 	FindByExternalUserID(ctx context.Context, source, externalUserID string) (*types.ExternalIdentity, error)
 	FindByUnionID(ctx context.Context, source, unionID string) (*types.ExternalIdentity, error)
+	FindByUserAndSource(ctx context.Context, userID, source string) (*types.ExternalIdentity, error)
+	ListByUser(ctx context.Context, userID string) ([]*types.ExternalIdentity, error)
 	Create(ctx context.Context, identity *types.ExternalIdentity) error
-	// Upsert creates or updates the mapping for (source, external_user_id).
+	// Upsert creates or updates the mapping for (source, external_user_id) for the same user.
 	Upsert(ctx context.Context, identity *types.ExternalIdentity) error
 	// ListBySource lists mappings of one source, newest first.
 	ListBySource(ctx context.Context, source string, limit int) ([]*types.ExternalIdentity, error)
+	DeleteByID(ctx context.Context, id string) error
+	DeleteByUserAndSource(ctx context.Context, userID, source string) (int64, error)
 }
 
 // NoAnswerRecordRepository persists「查不到就说查不到」的登记记录

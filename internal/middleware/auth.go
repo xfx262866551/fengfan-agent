@@ -113,6 +113,12 @@ func isTenantOptionalAPI(path, method string) bool {
 		return true
 	case strings.HasPrefix(path, "/api/v1/me/invitations"):
 		return true
+	case path == "/api/v1/auth/external-identities/mine" && method == http.MethodGet:
+		return true
+	case strings.HasPrefix(path, "/api/v1/auth/external-identities/mine/") && method == http.MethodDelete:
+		return true
+	case path == "/api/v1/auth/dingtalk/bind" && method == http.MethodPost:
+		return true
 	default:
 		return false
 	}

@@ -54,6 +54,7 @@
 | 29 | DeepSeek 限流降级 + 指数退避 + 渠道兜底文案 | 模拟限流走兜底文案 | 4 |
 | 30 | 收尾：A1–A20 验收自查对照表全绿 + 完工验收（派未参与执行的审查员） | 自查表 + 重跑证据附于本文件记录节 | 4 |
 | 123 | ✅ 已交付并验收（2026-11-21，`539ef3b`+`88a318d`+`e6bf251`+`066f34d`） 上游 `Tencent/WeKnora` 108 个核心功能与修复提交安全合入（`git merge --no-ff 23ed881` 合入前 106 个提交 + cherry-pick `0831c18`/`fb2afd4` 重解析不断线修复） | 双构建、全套前后端单测、`attack-suite` 12/12、黄金集 20/20 溯源（`passed=15/20`，5 道空部门库既往差异）回归通过 | 4 |
+| 132 | ✅ 已交付（2026-11-21）外部登录账号（钉钉/飞书/企微）严格 1 对 1 绑定 + 自助/管理员解绑 + 纯 SSO 用户防锁死（迁移 `000163`/`sqlite 000069`/`mysql 000068`、409 冲突拦截、`/auth/external-identities/mine*`、`/auth/dingtalk/bind`、`UserProfile.vue` 解绑卡片） | 三库迁移与防重、`ExternalIdentityService` 单测 17 例、DingTalk bind handler 7 例、router 409/DELETE/再绑集成测与真实浏览器实测 | 4 |
 
 （30 条 ≤40，符合 TierSpec 上限。每任务一个提交，提交说明带四行。）
 

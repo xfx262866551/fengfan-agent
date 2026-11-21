@@ -2,20 +2,20 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 
+	"github.com/Tencent/WeKnora/internal/application/service"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	secutils "github.com/Tencent/WeKnora/internal/utils"
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
-// 钉钉扫码登录 HTTP 层（M1 任务10 / A6）。
-//
-// 此前 DingTalkSSOService 只被单测构造过，没有容器装配也没有路由——
-// 等于"钉钉扫码登录"从未上线。本文件把这条链路接出来。
+// 钉钉扫码登录 HTTP 层（M1 任务10 / A6 / 任务132）。
 //
 // 安全模型与 OIDC 一致：state 由服务端签名（防篡改），nonce 绑到浏览器
 // HttpOnly cookie（防授权码重放），回调时校验两者。
@@ -28,9 +28,10 @@ type DingTalkSSOServicePort interface {
 	LoginWithDingTalk(
 		ctx context.Context, authCode string, provisioning types.TenantProvisioningMode,
 	) (*types.OIDCCallbackResponse, error)
+	BindDingTalkToUser(ctx context.Context, userID, authCode string) (*types.ExternalIdentity, error)
 }
 
-// DingTalkSSOHandler 钉钉扫码登录。
+// DingTalkSSOHandler 钉钉扫码登录与扫码绑定。
 type DingTalkSSOHandler struct {
 	sso DingTalkSSOServicePort
 }
@@ -69,7 +70,7 @@ func (h *DingTalkSSOHandler) Config(c *gin.Context) {
 }
 
 // AuthorizeURL godoc
-// @Summary 取钉钉扫码授权 URL
+// @Summary 取钉钉扫码授权 URL（登录或绑定共用）
 // @Tags 认证
 // @Router /auth/dingtalk/url [get]
 func (h *DingTalkSSOHandler) AuthorizeURL(c *gin.Context) {
@@ -82,13 +83,17 @@ func (h *DingTalkSSOHandler) AuthorizeURL(c *gin.Context) {
 		c.Error(apperrors.NewValidationError("redirect_uri is required"))
 		return
 	}
+	stateMode := strings.TrimSpace(c.Query("state_mode"))
+	if stateMode != "" && stateMode != "login" && stateMode != "bind" {
+		c.Error(apperrors.NewValidationError("invalid state_mode"))
+		return
+	}
 	authorizeURL, state, nonce, err := h.sso.GetAuthorizeURL(c.Request.Context(), redirectURI)
 	if err != nil {
 		logger.Errorf(c.Request.Context(), "dingtalk sso: build authorize url: %v", err)
 		c.Error(apperrors.NewForbiddenError("DingTalk login unavailable").WithDetails(err.Error()))
 		return
 	}
-	_ = state
 	// nonce 绑到浏览器：回调时用它校验 state，防止攻击者把自己的
 	// 授权码塞进受害者的回调。
 	c.SetCookie(dingtalkNonceCookie, nonce, 600, "/", "", c.Request.TLS != nil, true)
@@ -158,6 +163,67 @@ func (h *DingTalkSSOHandler) Callback(c *gin.Context) {
 		"memberships":   resp.Memberships,
 		"token":         resp.Token,
 		"refresh_token": resp.RefreshToken,
+	})
+}
+
+// BindCallback godoc
+// @Summary 已登录用户扫码绑定钉钉账号
+// @Description 校验 auth_code + state + nonce cookie 后为当前登录用户 1 对 1 绑定钉钉账号
+// @Tags 认证
+// @Router /auth/dingtalk/bind [post]
+func (h *DingTalkSSOHandler) BindCallback(c *gin.Context) {
+	if !h.enabled() {
+		c.JSON(http.StatusNotFound, gin.H{"success": false, "message": "dingtalk sso not configured"})
+		return
+	}
+	userID, ok := types.UserIDFromContext(c.Request.Context())
+	if !ok || strings.TrimSpace(userID) == "" {
+		c.Error(apperrors.NewUnauthorizedError("unauthorized"))
+		return
+	}
+	var body struct {
+		AuthCode string `json:"auth_code"`
+		State    string `json:"state"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.Error(apperrors.NewValidationError("Invalid request").WithDetails(err.Error()))
+		return
+	}
+	if strings.TrimSpace(body.AuthCode) == "" {
+		c.Error(apperrors.NewValidationError("auth_code is required"))
+		return
+	}
+
+	nonce, err := c.Cookie(dingtalkNonceCookie)
+	if err != nil || strings.TrimSpace(nonce) == "" {
+		c.Error(apperrors.NewBadRequestError("bind session expired; please retry"))
+		return
+	}
+	if !verifyDingTalkStateNonce(body.State, nonce) {
+		c.Error(apperrors.NewBadRequestError("invalid bind state"))
+		return
+	}
+	c.SetCookie(dingtalkNonceCookie, "", -1, "/", "", c.Request.TLS != nil, true)
+
+	identity, err := h.sso.BindDingTalkToUser(c.Request.Context(), userID, body.AuthCode)
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrIdentityAlreadyBound),
+			errors.Is(err, service.ErrUserAlreadyBound):
+			c.Error(apperrors.NewConflictError(err.Error()))
+		case errors.Is(err, service.ErrInvalidIdentity):
+			c.Error(apperrors.NewBadRequestError(err.Error()))
+		case errors.Is(err, gorm.ErrRecordNotFound):
+			c.Error(apperrors.NewNotFoundError("user not found"))
+		default:
+			logger.Errorf(c.Request.Context(), "dingtalk sso: bind failed: %v", err)
+			c.Error(apperrors.NewBadRequestError("DingTalk bind failed"))
+		}
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"success":  true,
+		"identity": identity,
 	})
 }
 

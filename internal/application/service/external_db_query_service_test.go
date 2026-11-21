@@ -180,32 +180,45 @@ func TestRunQueryRefusesWhenNoTablesEnabled(t *testing.T) {
 	assert.Empty(t, gen.gotQ, "不应调用模型")
 }
 
-// 多数据源启用且未指定 → 要求显式指定，避免问错库。
+// 多数据源启用且未指定 → 要求显式指定，并提示各源 ID 与启用表，且支持按名称解析。
 func TestRunQueryRequiresExplicitDatasourceWhenAmbiguous(t *testing.T) {
 	svc, _, db := newQueryService(t)
-	seedDatasource(t, svc, db,
+	ds1 := seedDatasource(t, svc, db,
 		[]struct {
 			Name    string
 			Enabled bool
-		}{{"a", true}}, nil)
+		}{{"oa_approvals", true}}, nil)
 	// 第二个数据源
 	ctx := context.Background()
 	dsSvc := NewExternalDataSourceService(
 		repository.NewExternalDataSourceRepository(db),
 		repository.NewExternalDBSchemaRepository(db), nil, nil)
 	ds2, err := dsSvc.Create(ctx, 100, CreateExternalDataSourceInput{
-		Name: "OA2", Driver: "postgres", Host: "127.0.0.1", Port: 5432,
-		Database: "oa2", Username: "r2", Password: testDSNPassword(),
+		Name: "ERP", Driver: "postgres", Host: "127.0.0.1", Port: 5432,
+		Database: "erp", Username: "r2", Password: testDSNPassword(),
 	})
 	require.NoError(t, err)
 	yes := true
 	ds2.Enabled = true
 	ds2.LastTestOK = &yes
 	require.NoError(t, svc.dataSources.Update(ctx, ds2))
+	require.NoError(t, db.Create(&types.ExternalDBTable{
+		ID: "t-erp_inventory", TenantID: 100, DataSourceID: ds2.ID,
+		Name: "erp_inventory", Enabled: true,
+	}).Error)
 
 	_, err = svc.RunQuery(ctx, 100, "u", "", "q")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "multiple datasources")
+	assert.Contains(t, err.Error(), ds1.ID)
+	assert.Contains(t, err.Error(), ds2.ID)
+	assert.Contains(t, err.Error(), "oa_approvals")
+	assert.Contains(t, err.Error(), "erp_inventory")
+
+	// 支持按名称（大小写不敏感）精确解析数据源
+	resolved, err := svc.resolveDataSource(ctx, 100, "erp")
+	require.NoError(t, err)
+	assert.Equal(t, ds2.ID, resolved.ID)
 }
 
 // 模型回答 NOT_ANSWERABLE → 明确告知问不出来，不去执行。

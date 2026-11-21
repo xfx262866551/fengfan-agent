@@ -1,16 +1,20 @@
 package handler
 
 import (
+	"errors"
+	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/Tencent/WeKnora/internal/application/service"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/gin-gonic/gin"
 )
 
-// ExternalIdentityHandler 渠道外部身份映射 API（任务10/16）：
-// 钉钉/飞书/企微的外部账号 → 内部用户，渠道消息按映射解析真实权限。
+// ExternalIdentityHandler 渠道外部身份映射 API（任务10/16/132）：
+// 钉钉/飞书/企微的外部账号 ↔ 内部用户（严格 1 对 1），支持管理员管理与用户自助查询/解绑。
 type ExternalIdentityHandler struct {
 	svc *service.ExternalIdentityService
 }
@@ -20,9 +24,48 @@ func NewExternalIdentityHandler(svc *service.ExternalIdentityService) *ExternalI
 	return &ExternalIdentityHandler{svc: svc}
 }
 
+func mapIdentityError(c *gin.Context, err error) bool {
+	if err == nil {
+		return false
+	}
+	switch {
+	case errors.Is(err, service.ErrForbidden):
+		c.JSON(http.StatusForbidden, apperrors.NewForbiddenError("forbidden"))
+	case errors.Is(err, service.ErrInvalidIdentity):
+		c.JSON(http.StatusBadRequest, apperrors.NewBadRequestError(err.Error()))
+	case errors.Is(err, service.ErrIdentityNotFound):
+		c.JSON(http.StatusNotFound, apperrors.NewNotFoundError(err.Error()))
+	case errors.Is(err, service.ErrIdentityAlreadyBound),
+		errors.Is(err, service.ErrUserAlreadyBound),
+		errors.Is(err, service.ErrCannotUnbindOnlyLogin):
+		c.JSON(http.StatusConflict, apperrors.NewConflictError(err.Error()))
+	default:
+		logger.Errorf(c.Request.Context(), "external identity error: %v", err)
+		c.JSON(http.StatusInternalServerError, apperrors.NewInternalServerError("external identity operation failed"))
+	}
+	return true
+}
+
+func serializeExternalIdentities(rows []*types.ExternalIdentity) []gin.H {
+	items := make([]gin.H, 0, len(rows))
+	for _, row := range rows {
+		items = append(items, gin.H{
+			"id":                   row.ID,
+			"source":               row.Source,
+			"external_user_id":     row.ExternalUserID,
+			"external_union_id":    row.ExternalUnionID,
+			"user_id":              row.UserID,
+			"org_node_external_id": row.OrgNodeExternalID,
+			"created_at":           row.CreatedAt,
+			"updated_at":           row.UpdatedAt,
+		})
+	}
+	return items
+}
+
 // Upsert godoc
-// @Summary      建立/修正外部身份映射
-// @Description  source=dingtalk|feishu|wecom；同一 (source, external_user_id) 幂等覆盖
+// @Summary      建立/刷新外部身份映射
+// @Description  source=dingtalk|feishu|wecom；严格 1 对 1，冲突返回 409
 // @Tags         企业平台
 // @Accept       json
 // @Produce      json
@@ -39,25 +82,15 @@ func (h *ExternalIdentityHandler) Upsert(c *gin.Context) {
 		OrgNodeExternalID string `json:"org_node_external_id"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
-		c.JSON(400, apperrors.NewBadRequestError(err.Error()))
+		c.JSON(http.StatusBadRequest, apperrors.NewBadRequestError(err.Error()))
 		return
 	}
 	identity, err := h.svc.Upsert(c.Request.Context(), callerFromContext(c),
 		body.Source, body.ExternalUserID, body.ExternalUnionID, body.UserID, body.OrgNodeExternalID)
-	if err != nil {
-		if err == service.ErrForbidden {
-			c.JSON(403, apperrors.NewForbiddenError("forbidden"))
-			return
-		}
-		if err == service.ErrInvalidIdentity {
-			c.JSON(400, apperrors.NewBadRequestError(err.Error()))
-			return
-		}
-		logger.Errorf(c.Request.Context(), "failed to save identity mapping: %v", err)
-		c.JSON(500, apperrors.NewInternalServerError("failed to save identity mapping"))
+	if mapIdentityError(c, err) {
 		return
 	}
-	c.JSON(200, gin.H{"success": true, "identity": identity})
+	c.JSON(http.StatusOK, gin.H{"success": true, "identity": identity})
 }
 
 // List godoc
@@ -78,28 +111,63 @@ func (h *ExternalIdentityHandler) List(c *gin.Context) {
 		}
 	}
 	rows, err := h.svc.List(c.Request.Context(), callerFromContext(c), source, limit)
-	if err != nil {
-		if err == service.ErrForbidden {
-			c.JSON(403, apperrors.NewForbiddenError("forbidden"))
-			return
-		}
-		if err == service.ErrInvalidIdentity {
-			c.JSON(400, apperrors.NewBadRequestError(err.Error()))
-			return
-		}
-		c.JSON(500, apperrors.NewInternalServerError("failed to list identity mappings"))
+	if mapIdentityError(c, err) {
 		return
 	}
-	items := make([]gin.H, 0, len(rows))
-	for _, row := range rows {
-		items = append(items, gin.H{
-			"id": row.ID, "source": row.Source,
-			"external_user_id":     row.ExternalUserID,
-			"external_union_id":    row.ExternalUnionID,
-			"user_id":              row.UserID,
-			"org_node_external_id": row.OrgNodeExternalID,
-			"updated_at":           row.UpdatedAt,
-		})
+	c.JSON(http.StatusOK, gin.H{"success": true, "identities": serializeExternalIdentities(rows)})
+}
+
+// ListMine godoc
+// @Summary      查看我绑定的外部账号列表
+// @Tags         认证
+// @Produce      json
+// @Success      200 {object} map[string]any
+// @Router       /auth/external-identities/mine [get]
+func (h *ExternalIdentityHandler) ListMine(c *gin.Context) {
+	userID, ok := types.UserIDFromContext(c.Request.Context())
+	if !ok || strings.TrimSpace(userID) == "" {
+		c.JSON(http.StatusUnauthorized, apperrors.NewUnauthorizedError("unauthorized"))
+		return
 	}
-	c.JSON(200, gin.H{"success": true, "identities": items})
+	rows, err := h.svc.ListMine(c.Request.Context(), userID)
+	if mapIdentityError(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "identities": serializeExternalIdentities(rows)})
+}
+
+// UnbindMine godoc
+// @Summary      自助解绑指定渠道外部账号
+// @Tags         认证
+// @Produce      json
+// @Param        source path string true "dingtalk|feishu|wecom"
+// @Success      200 {object} map[string]any
+// @Router       /auth/external-identities/mine/{source} [delete]
+func (h *ExternalIdentityHandler) UnbindMine(c *gin.Context) {
+	userID, ok := types.UserIDFromContext(c.Request.Context())
+	if !ok || strings.TrimSpace(userID) == "" {
+		c.JSON(http.StatusUnauthorized, apperrors.NewUnauthorizedError("unauthorized"))
+		return
+	}
+	source := c.Param("source")
+	if err := h.svc.UnbindMine(c.Request.Context(), userID, source); mapIdentityError(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true})
+}
+
+// DeleteByAdmin godoc
+// @Summary      管理员解除指定外部身份绑定
+// @Tags         企业平台
+// @Produce      json
+// @Param        id           path string true "空间ID"
+// @Param        identity_id  path string true "绑定记录ID"
+// @Success      200 {object} map[string]any
+// @Router       /tenants/{id}/external-identities/{identity_id} [delete]
+func (h *ExternalIdentityHandler) DeleteByAdmin(c *gin.Context) {
+	identityID := c.Param("identity_id")
+	if err := h.svc.UnbindByAdmin(c.Request.Context(), callerFromContext(c), identityID); mapIdentityError(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true})
 }

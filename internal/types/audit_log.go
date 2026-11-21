@@ -323,6 +323,10 @@ const (
 	// 登录失败时还没有工作区上下文，TenantID 记 0（属于系统身份层面）。
 	AuditActionLoginSucceeded AuditAction = "auth.login_succeeded"
 	AuditActionLoginFailed    AuditAction = "auth.login_failed"
+
+	// 外部账号绑定（任务132）：严格 1 对 1 绑定与解绑审计。
+	AuditActionIdentityBound   AuditAction = "identity.bound"
+	AuditActionIdentityUnbound AuditAction = "identity.unbound"
 )
 
 // AuditOutcome separates asynchronous acceptance from terminal business

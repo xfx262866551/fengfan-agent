@@ -95,6 +95,7 @@ func newEnterpriseHarness(t *testing.T) *enterpriseHarness {
 	cfg := &config.Config{Tenant: &config.TenantConfig{}}
 	g := &rbacGuards{cfg: cfg, apiKeyAuthorizer: middleware.NewAPIKeyRouteAuthorizer()}
 	api := r.Group("/api/v1", g.apiKeyAuthorizer.Middleware())
+	RegisterMyExternalIdentityRoutes(api, identities)
 	RegisterEnterpriseRoutes(api, EnterpriseHandlers{
 		KBTier:         handler.NewKBTierAdminHandler(svc, nil),
 		Stats:          stats,
@@ -240,17 +241,32 @@ func TestFeedbackGoldenCandidates(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "年假怎么算")
 }
 
-// 任务10/16：外部身份映射（飞书/企微/钉钉），Admin 管理、幂等覆盖
+// 任务10/16/132：外部身份映射（飞书/企微/钉钉），严格 1 对 1（冲突 409），支持解绑后再改绑与用户自查解绑
 func TestExternalIdentityMapping(t *testing.T) {
 	h := newEnterpriseHarness(t)
 	admin := enterpriseCtx(t, 100, "admin-100", types.TenantRoleAdmin)
 	member := enterpriseCtx(t, 100, "user-1", types.TenantRoleContributor)
 
+	wPut := h.do(admin, t, "PUT", "/tenants/100/external-identities",
+		`{"source":"feishu","external_user_id":"ou_abc","external_union_id":"union_abc","user_id":"user-feishu-1"}`, 200)
+	var putResp struct {
+		Success  bool `json:"success"`
+		Identity struct {
+			ID string `json:"id"`
+		} `json:"identity"`
+	}
+	require.NoError(t, json.Unmarshal(wPut.Body.Bytes(), &putResp))
+	require.NotEmpty(t, putResp.Identity.ID)
+
+	// 严格 1 对 1（任务132）：同一外部账号不可直接抢绑到另一个平台用户 → 409 Conflict
 	h.do(admin, t, "PUT", "/tenants/100/external-identities",
-		`{"source":"feishu","external_user_id":"ou_abc","user_id":"user-feishu-1"}`, 200)
-	// 幂等覆盖：同一 (source, external_user_id) 更新 user_id
+		`{"source":"feishu","external_user_id":"ou_abc","user_id":"user-feishu-2"}`, 409)
+	// 先由管理员解绑 → 200
+	h.do(admin, t, "DELETE", "/tenants/100/external-identities/"+putResp.Identity.ID, "", 200)
+	// 解绑后可重新绑定到 user-feishu-2 → 200
 	h.do(admin, t, "PUT", "/tenants/100/external-identities",
-		`{"source":"feishu","external_user_id":"ou_abc","user_id":"user-feishu-2"}`, 200)
+		`{"source":"feishu","external_user_id":"ou_abc","external_union_id":"union_abc","user_id":"user-feishu-2"}`, 200)
+
 	// 企微映射
 	h.do(admin, t, "PUT", "/tenants/100/external-identities",
 		`{"source":"wecom","external_user_id":"wx_userid_1","user_id":"user-wecom-1"}`, 200)
@@ -266,11 +282,19 @@ func TestExternalIdentityMapping(t *testing.T) {
 	w2 := h.do(admin, t, "GET", "/tenants/100/external-identities?source=wecom", "", 200)
 	assert.Contains(t, w2.Body.String(), "wx_userid_1")
 
-	// 仓储解析：桥按 (source, external_user_id) 取到覆盖后的 user
+	// 仓储解析：桥按 (source, external_user_id) 取到解绑再绑后的 user-feishu-2
 	repo := repository.NewExternalIdentityRepository(h.db)
 	identity, err := repo.FindByExternalUserID(t.Context(), "feishu", "ou_abc")
 	require.NoError(t, err)
 	assert.Equal(t, "user-feishu-2", identity.UserID)
+
+	// 自助查询与自助解绑路由（/auth/external-identities/mine*）
+	selfUser := enterpriseCtx(t, 100, "user-feishu-2", types.TenantRoleContributor)
+	wMine := h.do(selfUser, t, "GET", "/auth/external-identities/mine", "", 200)
+	assert.Contains(t, wMine.Body.String(), "ou_abc")
+	h.do(selfUser, t, "DELETE", "/auth/external-identities/mine/feishu", "", 200)
+	wMineAfter := h.do(selfUser, t, "GET", "/auth/external-identities/mine", "", 200)
+	assert.NotContains(t, wMineAfter.Body.String(), "ou_abc")
 }
 
 // 任务25/A15：会话历史自助导出（owner 可导出 JSON/Markdown；非 owner 404）

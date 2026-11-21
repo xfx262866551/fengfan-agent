@@ -43,6 +43,7 @@
 | 122 | ✅ 已交付并验收（2026-11-21，`ece9df7`+`d88bce6`） **新对话首页（`creatChat.vue`）四大企业高频场景卡片 + 公文起草联动右侧画布（`CanvasPanel.vue`）一键送审**：①`settings.ts` 默认选 `builtin-smart-reasoning`，`creatChat.vue` 增 4 张场景卡（点击切换智能推理并填入提问）；②`document_workflow.go` 返回 `content` 并在 `persist.go` 活流保留/落库剥离，`useChatStreamHandler.ts` 自动推入画布；③`CanvasPanel.vue` 新增「提交审批」按钮与状态徽标 | 前端 52 用例、后端单测全绿；Chrome(`bsk`) 实测 `verify_creatchat.png`、`verify_canvas.png`（点击送审变「待领导审批」）、`verify_canvas_live.png`（对话调 `submit_document_workflow` 自动开画布） | A69①② |
 | 126 | ⬜ **修复右侧画布（`CanvasPanel.vue`）公文未审可下载绕过人审门禁漏洞 + 剥离 `<kb>` 原始标签 + 补齐阶段 2 正式验收规范（消灭断点 #3）**：①当画布承载公文工作流且状态非 `approved`/`published` 时禁用下载按钮并提示人审门禁，已批准时走后端 `exportDocumentWorkflow` 接口记导出审计；②文本推入 `chatCanvas` 前剥离 `<kb\b[^>]*\/?>` 引用占位标签；③在阶段 2a requirements 与自查表中补齐早期三模块正式验收条款并关闭矩阵断点 #3 | 单测 3 例（未审禁下/已审调接口/剥离 `<kb>`）+ Chrome(`bsk`) 实测未审公文在画布无法下载 | A69①② |
 | 127 | ⬜ **补齐「文档工作流（`DocumentWorkflows.vue`）」总公司管理员跨部门审批前端切换与操作视图**：①`isAdmin` 扩展包含 `authStore.isCompanyAdmin`；②为总公司管理员新增「所属部门 / 全公司」视角切换器（或支持全公司列表聚合），使总公司管理员可在网页端直接查看并跨部门批准/驳回下属部门提交的待审公文，闭合任务 116 前端链路 | Chrome(`bsk`) 实测研发部张三提交公文后，总公司 `admin` 在文档工作流页面直接看到并跨部门批准、导出 | A67①② |
+| 135 | ✅ 已交付（2026-11-21）**金蝶 K3Cloud / 用友 YonBIP 双适配器 ERP MCP Server + 内置 `erp-analysis` Skill**：新增 `examples/mcp-erp-server/`（实现金蝶 WebAPI Cookie 会话/`ExecuteBillQuery`/`Save` 草稿、用友 YonBIP HMAC-SHA256 `selfAppAuth` 与 OpenAPI 及 `mock` 模式，提供 6 个 ERP 工具）；新增并内嵌 `erp-analysis` Skill | `examples/mcp-erp-server/test_tools.py` 10/10、`TestBuiltin*`/`TestOfficeSkill*` 单测、实时 `:8021/mcp` 握手发现 6 工具 | A67③④ |
 
 ## 3 风险与开关
 

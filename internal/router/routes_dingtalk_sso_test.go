@@ -31,7 +31,7 @@ func TestRegisterDingTalkSSORoutesRegistersOnlyConfigWhenNil(t *testing.T) {
 	assert.Equal(t, "/api/v1/auth/dingtalk/config", routes[0].Path)
 }
 
-// 可用时应注册三个端点。
+// 可用时应注册四个端点（含已登录扫码绑定 bind）。
 func TestRegisterDingTalkSSORoutesRegistersEndpoints(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
@@ -43,6 +43,7 @@ func TestRegisterDingTalkSSORoutesRegistersEndpoints(t *testing.T) {
 	assert.True(t, paths["GET /api/v1/auth/dingtalk/config"], "缺 config: %v", paths)
 	assert.True(t, paths["GET /api/v1/auth/dingtalk/url"], "缺 url: %v", paths)
 	assert.True(t, paths["POST /api/v1/auth/dingtalk/callback"], "缺 callback: %v", paths)
+	assert.True(t, paths["POST /api/v1/auth/dingtalk/bind"], "缺 bind: %v", paths)
 }
 
 // noopSSO 只用于路由注册测试。
@@ -57,5 +58,11 @@ func (n *noopSSO) GetAuthorizeURL(
 func (n *noopSSO) LoginWithDingTalk(
 	ctx context.Context, authCode string, provisioning types.TenantProvisioningMode,
 ) (*types.OIDCCallbackResponse, error) {
+	return nil, nil
+}
+
+func (n *noopSSO) BindDingTalkToUser(
+	ctx context.Context, userID, authCode string,
+) (*types.ExternalIdentity, error) {
 	return nil, nil
 }

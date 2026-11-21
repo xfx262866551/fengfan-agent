@@ -34,6 +34,11 @@ export function seedDemoOADataCenter(tenantId: number | string) {
   return post<SeedDemoResult>(`${base(tenantId)}/seed-demo`, {})
 }
 
+/** 一键装载 ERP 产供销与财务演练数据中台（金蝶/用友口径，幂等；仅公司管理员）。 */
+export function seedDemoERPDataCenter(tenantId: number | string) {
+  return post<SeedDemoResult>(`${base(tenantId)}/seed-erp-demo`, {})
+}
+
 /** 在线问数试运行：端到端 NL2SQL + 静态安全校验 + 只读执行。 */
 export function runPlayground(
   tenantId: number | string,

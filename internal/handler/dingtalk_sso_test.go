@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/middleware"
 	"github.com/Tencent/WeKnora/internal/types"
 	secutils "github.com/Tencent/WeKnora/internal/utils"
@@ -17,8 +18,10 @@ import (
 )
 
 // ssoStub 让 handler 层测试不触发真实钉钉网络调用。
-// 只验证前置校验（nonce/state/auth_code），这些发生在调用服务之前。
-type ssoStub struct{}
+// 只验证前置校验（nonce/state/auth_code）及错误映射。
+type ssoStub struct {
+	bindFn func(ctx context.Context, userID, authCode string) (*types.ExternalIdentity, error)
+}
 
 func (s *ssoStub) GetAuthorizeURL(
 	ctx context.Context, redirectURI string,
@@ -32,6 +35,21 @@ func (s *ssoStub) LoginWithDingTalk(
 	return &types.OIDCCallbackResponse{Success: true, Message: "ok"}, nil
 }
 
+func (s *ssoStub) BindDingTalkToUser(
+	ctx context.Context, userID, authCode string,
+) (*types.ExternalIdentity, error) {
+	if s.bindFn != nil {
+		return s.bindFn(ctx, userID, authCode)
+	}
+	return &types.ExternalIdentity{
+		ID:              "id-1",
+		UserID:          userID,
+		Source:          "dingtalk",
+		ExternalUserID:  "dt-1",
+		ExternalUnionID: "union-1",
+	}, nil
+}
+
 func newSSORouter(h *DingTalkSSOHandler) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
@@ -41,6 +59,12 @@ func newSSORouter(h *DingTalkSSOHandler) *gin.Engine {
 	r.GET("/auth/dingtalk/config", h.Config)
 	r.GET("/auth/dingtalk/url", h.AuthorizeURL)
 	r.POST("/auth/dingtalk/callback", h.Callback)
+	r.POST("/auth/dingtalk/bind", func(c *gin.Context) {
+		if uid := c.GetHeader("X-Test-User-ID"); uid != "" {
+			c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), types.UserIDContextKey, uid))
+		}
+		h.BindCallback(c)
+	})
 	return r
 }
 
@@ -128,5 +152,69 @@ func TestDingTalkCallbackRequiresAuthCode(t *testing.T) {
 	require.NoError(t, err)
 	cookie := &http.Cookie{Name: "dingtalk_sso_nonce", Value: "n1"}
 	w := postCallback(t, r, `{"state":"`+state+`"}`, cookie)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func postBind(
+	t *testing.T, r *gin.Engine, userID, body string, cookie *http.Cookie,
+) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/auth/dingtalk/bind", bytes.NewReader([]byte(body)))
+	req.Header.Set("Content-Type", "application/json")
+	if userID != "" {
+		req.Header.Set("X-Test-User-ID", userID)
+	}
+	if cookie != nil {
+		req.AddCookie(cookie)
+	}
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	return w
+}
+
+func TestDingTalkBindCallback_GuardsAndResponses(t *testing.T) {
+	state, err := secutils.SignOIDCState(&secutils.OIDCStatePayload{
+		Nonce: "bind-n1", RedirectURI: "http://x/platform/settings?section=userprofile",
+	})
+	require.NoError(t, err)
+	cookie := &http.Cookie{Name: "dingtalk_sso_nonce", Value: "bind-n1"}
+
+	// 1. 未启用 → 404
+	w := postBind(t, newSSORouter(NewDingTalkSSOHandler(nil)), "user-1", `{"auth_code":"c","state":"`+state+`"}`, cookie)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+
+	// 2. 未登录 → 401
+	r := newSSORouter(NewDingTalkSSOHandler(&ssoStub{}))
+	w = postBind(t, r, "", `{"auth_code":"c","state":"`+state+`"}`, cookie)
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+
+	// 3. 缺 nonce cookie → 400（不返回 401 避免前端拦截器误触发刷新 token）
+	w = postBind(t, r, "user-1", `{"auth_code":"c","state":"`+state+`"}`, nil)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+
+	// 4. 冲突 → 409
+	conflictRouter := newSSORouter(NewDingTalkSSOHandler(&ssoStub{
+		bindFn: func(ctx context.Context, userID, authCode string) (*types.ExternalIdentity, error) {
+			return nil, service.ErrIdentityAlreadyBound
+		},
+	}))
+	w = postBind(t, conflictRouter, "user-1", `{"auth_code":"c","state":"`+state+`"}`, cookie)
+	assert.Equal(t, http.StatusConflict, w.Code)
+
+	// 5. 成功 → 200 返回绑定记录
+	w = postBind(t, r, "user-1", `{"auth_code":"c","state":"`+state+`"}`, cookie)
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), `"dt-1"`)
+}
+
+func TestDingTalkAuthorizeURLStateMode(t *testing.T) {
+	r := newSSORouter(NewDingTalkSSOHandler(&ssoStub{}))
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/auth/dingtalk/url?redirect_uri=http://x/cb&state_mode=bind", nil))
+	assert.Equal(t, http.StatusOK, w.Code)
+
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/auth/dingtalk/url?redirect_uri=http://x/cb&state_mode=evil", nil))
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }

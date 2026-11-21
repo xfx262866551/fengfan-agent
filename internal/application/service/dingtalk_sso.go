@@ -187,9 +187,10 @@ func (g *UserServiceDingTalkGateway) GetTenantByID(ctx context.Context, id uint6
 // DingTalkSSOService 钉钉扫码登录：授权码 → 用户信息 → 身份映射 →
 // （必要时）自动建号 → 签发本地 token。流程对齐 LoginWithOIDC。
 type DingTalkSSOService struct {
-	gateway    DingTalkUserGateway
-	identities DingTalkIdentityStore
-	exchanger  DingTalkSSOCodeExchanger
+	gateway     DingTalkUserGateway
+	identities  DingTalkIdentityStore
+	exchanger   DingTalkSSOCodeExchanger
+	identitySvc *ExternalIdentityService
 }
 
 // NewDingTalkSSOService constructs the SSO service.
@@ -197,6 +198,22 @@ func NewDingTalkSSOService(gateway DingTalkUserGateway,
 	identities DingTalkIdentityStore, exchanger DingTalkSSOCodeExchanger,
 ) *DingTalkSSOService {
 	return &DingTalkSSOService{gateway: gateway, identities: identities, exchanger: exchanger}
+}
+
+// WithExternalIdentityService injects ExternalIdentityService for strict 1-to-1 binding and audit logging.
+func (s *DingTalkSSOService) WithExternalIdentityService(svc *ExternalIdentityService) *DingTalkSSOService {
+	s.identitySvc = svc
+	return s
+}
+
+func (s *DingTalkSSOService) resolveIdentityBinder() *ExternalIdentityService {
+	if s.identitySvc != nil {
+		return s.identitySvc
+	}
+	if store, ok := s.identities.(*externalIdentityStore); ok && store != nil && store.repo != nil {
+		return NewExternalIdentityService(store.repo)
+	}
+	return nil
 }
 
 // GetAuthorizeURL 构造钉钉扫码授权 URL。state 签名防篡改（复用 OIDC state
@@ -274,32 +291,127 @@ func (s *DingTalkSSOService) LoginWithDingTalk(
 	}, nil
 }
 
-// resolveUser 按 unionid → userid 顺序解析身份映射；未映射的用户自动建号
-// 并落 external_identities（同步引擎与 SSO 共用这张表——唯一真源）。
-func (s *DingTalkSSOService) resolveUser(ctx context.Context, info *types.DingTalkUserInfo) (*types.User, error) {
-	if info.UnionID != "" {
-		identity, err := s.identities.FindByUnionID(ctx, DirectorySourceDingtalk, info.UnionID)
-		if err == nil {
-			return s.gateway.GetUserByID(ctx, identity.UserID)
-		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
+// BindDingTalkToUser 为已登录的平台账号扫码绑定钉钉账号，严格执行双向 1 对 1。
+func (s *DingTalkSSOService) BindDingTalkToUser(
+	ctx context.Context, userID, authCode string,
+) (*types.ExternalIdentity, error) {
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return nil, ErrInvalidIdentity
+	}
+	authCode = strings.TrimSpace(authCode)
+	if authCode == "" {
+		return nil, errors.New("authCode is required")
+	}
+	if s.exchanger == nil {
+		return nil, errors.New("dingtalk sso: exchanger not configured")
+	}
+	info, err := s.exchanger.ExchangeUser(ctx, authCode)
+	if err != nil {
+		return nil, err
+	}
+	if info == nil || (strings.TrimSpace(info.UnionID) == "" && strings.TrimSpace(info.UserID) == "") {
+		return nil, errors.New("dingtalk sso: user info missing both unionid and userid")
+	}
+
+	externalUserID := strings.TrimSpace(info.UserID)
+	unionID := strings.TrimSpace(info.UnionID)
+	if externalUserID == "" {
+		externalUserID = unionID
+	}
+
+	if binder := s.resolveIdentityBinder(); binder != nil {
+		return binder.BindForUser(ctx, userID, DirectorySourceDingtalk, externalUserID, unionID, "")
+	}
+
+	// Fallback for narrow DingTalkIdentityStore test doubles without full ExternalIdentityRepository.
+	if unionID != "" {
+		existing, err := s.identities.FindByUnionID(ctx, DirectorySourceDingtalk, unionID)
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, err
+		}
+		if existing != nil {
+			if existing.UserID != userID {
+				return nil, ErrIdentityAlreadyBound
+			}
+			if existing.ExternalUserID != externalUserID {
+				return nil, ErrUserAlreadyBound
+			}
+			return existing, nil
 		}
 	}
-	if info.UserID != "" {
-		identity, err := s.identities.FindByExternalUserID(ctx, DirectorySourceDingtalk, info.UserID)
-		if err == nil {
-			return s.gateway.GetUserByID(ctx, identity.UserID)
+	existingExt, err := s.identities.FindByExternalUserID(ctx, DirectorySourceDingtalk, externalUserID)
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
+	if existingExt != nil {
+		if existingExt.UserID != userID {
+			return nil, ErrIdentityAlreadyBound
 		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
+		if unionID != "" && existingExt.ExternalUnionID != "" && existingExt.ExternalUnionID != unionID {
+			return nil, ErrUserAlreadyBound
+		}
+		return existingExt, nil
+	}
+
+	identity := &types.ExternalIdentity{
+		ID:              uuid.NewString(),
+		UserID:          userID,
+		Source:          DirectorySourceDingtalk,
+		ExternalUserID:  externalUserID,
+		ExternalUnionID: unionID,
+		SyncedAt:        timeNowPtr(),
+	}
+	if err := s.identities.Create(ctx, identity); err != nil {
+		return nil, err
+	}
+	return identity, nil
+}
+
+// resolveUser 按 unionid → userid 顺序解析身份映射并校验 1 对 1 一致性；
+// 未映射的用户自动建号并落 external_identities（同步引擎与 SSO 共用这张表——唯一真源）。
+func (s *DingTalkSSOService) resolveUser(ctx context.Context, info *types.DingTalkUserInfo) (*types.User, error) {
+	unionID := strings.TrimSpace(info.UnionID)
+	extUserID := strings.TrimSpace(info.UserID)
+
+	var byUnion *types.ExternalIdentity
+	if unionID != "" {
+		identity, err := s.identities.FindByUnionID(ctx, DirectorySourceDingtalk, unionID)
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, err
 		}
+		byUnion = identity
+	}
+	var byExt *types.ExternalIdentity
+	if extUserID != "" {
+		identity, err := s.identities.FindByExternalUserID(ctx, DirectorySourceDingtalk, extUserID)
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, err
+		}
+		byExt = identity
+	}
+
+	if byUnion != nil && byExt != nil && byUnion.UserID != byExt.UserID {
+		return nil, ErrIdentityAlreadyBound
+	}
+	if byUnion != nil {
+		return s.gateway.GetUserByID(ctx, byUnion.UserID)
+	}
+	if byExt != nil {
+		if unionID != "" && byExt.ExternalUnionID != "" && byExt.ExternalUnionID != unionID {
+			return nil, ErrIdentityAlreadyBound
+		}
+		return s.gateway.GetUserByID(ctx, byExt.UserID)
+	}
+
+	if extUserID == "" {
+		extUserID = unionID
 	}
 
 	// 未映射：自动建号（占位邮箱，随机密码；用户登录方式=SSO）
 	email := info.Email
 	if strings.TrimSpace(email) == "" {
-		email = fmt.Sprintf("dingtalk_%s@dingtalk.local", info.UserID)
+		email = fmt.Sprintf("dingtalk_%s@dingtalk.local", extUserID)
 	}
 	user, err := s.gateway.ProvisionUser(ctx, &types.OIDCUserInfo{
 		Username: info.Name,
@@ -310,12 +422,12 @@ func (s *DingTalkSSOService) resolveUser(ctx context.Context, info *types.DingTa
 	}
 	identity := &types.ExternalIdentity{
 		ID: uuid.NewString(), UserID: user.ID, Source: DirectorySourceDingtalk,
-		ExternalUserID: info.UserID, ExternalUnionID: info.UnionID,
+		ExternalUserID: extUserID, ExternalUnionID: unionID,
 		OrgNodeExternalID: "", SyncedAt: timeNowPtr(),
 	}
 	if err := s.identities.Create(ctx, identity); err != nil {
 		return nil, err
 	}
-	logger.Infof(ctx, "dingtalk sso: provisioned user %s for external %s", user.ID, info.UserID)
+	logger.Infof(ctx, "dingtalk sso: provisioned user %s for external %s", user.ID, extUserID)
 	return user, nil
 }

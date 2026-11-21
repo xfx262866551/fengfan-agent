@@ -107,9 +107,8 @@ var versionedSQLiteColumns = map[string][]string{
 }
 
 // expectedSQLiteMigrationVersion 必须等于 migrations/sqlite/ 下最大的编号。
-// 任务130 新增 000068_agent_trajectories → 67 升到 68（任务130 返工 P1-3：
-// 加迁移时忘改这里会让三个 SQLite 升级测试一起挂）。
-const expectedSQLiteMigrationVersion = 68
+// 任务132 新增 000069_external_identity_union_unique → 68 升到 69。
+const expectedSQLiteMigrationVersion = 69
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)
@@ -153,6 +152,7 @@ func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 
 	assertSQLiteShareLinkInvitationsWork(t, db)
 	assertSQLiteMCPOAuthPrincipalUpsertWorks(t, db)
+	assertSQLiteExternalIdentityUnionUniqueWorks(t, db)
 	require.False(t, sqliteColumnExists(t, db, "knowledges", "tag_id"),
 		"SQLite migrations must drop legacy knowledges.tag_id after multi-tag migration")
 }
@@ -452,6 +452,35 @@ func assertSQLiteMCPOAuthPrincipalUpsertWorks(t *testing.T, db *sql.DB) {
 		"SELECT COUNT(*) FROM mcp_oauth_tokens WHERE tenant_id = 1 AND service_id = 'svc-migration-1'",
 	).Scan(&rowCount))
 	require.Equal(t, 1, rowCount)
+}
+
+func assertSQLiteExternalIdentityUnionUniqueWorks(t *testing.T, db *sql.DB) {
+	t.Helper()
+	require.True(t, sqliteIndexExists(t, db, "uq_external_identities_source_union"),
+		"SQLite migrations must add uq_external_identities_source_union")
+
+	// Empty / NULL external_union_id rows are excluded from the partial index.
+	_, err := db.Exec(`INSERT INTO external_identities (id, user_id, source, external_user_id, external_union_id)
+		VALUES ('ei-empty-1', 'u-empty-1', 'dingtalk', 'dt-empty-1', '')`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO external_identities (id, user_id, source, external_user_id, external_union_id)
+		VALUES ('ei-empty-2', 'u-empty-2', 'dingtalk', 'dt-empty-2', '')`)
+	require.NoError(t, err)
+
+	// Non-empty external_union_id is strictly 1-to-1 per source for live rows.
+	_, err = db.Exec(`INSERT INTO external_identities (id, user_id, source, external_user_id, external_union_id)
+		VALUES ('ei-u-1', 'u-1', 'dingtalk', 'dt-u-1', 'union-shared')`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO external_identities (id, user_id, source, external_user_id, external_union_id)
+		VALUES ('ei-u-2', 'u-2', 'dingtalk', 'dt-u-2', 'union-shared')`)
+	require.Error(t, err, "duplicate live (source, external_union_id) must fail")
+
+	// Soft-deleted row must not block rebinding the same union_id.
+	_, err = db.Exec(`UPDATE external_identities SET deleted_at = CURRENT_TIMESTAMP WHERE id = 'ei-u-1'`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO external_identities (id, user_id, source, external_user_id, external_union_id)
+		VALUES ('ei-u-3', 'u-2', 'dingtalk', 'dt-u-2', 'union-shared')`)
+	require.NoError(t, err)
 }
 
 func copySQLiteMigrationsV4(t *testing.T, repoRoot string) string {

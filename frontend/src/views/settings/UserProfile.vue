@@ -165,13 +165,162 @@
           </template>
         </div>
       </div>
+
+      <!-- 外部账号绑定（钉钉 / 飞书 / 企微） -->
+      <div class="external-identities-section">
+        <div class="external-identities-header">
+          <div class="external-identities-title">
+            {{ tt('userProfile.externalIdentities.title', '外部账号绑定（钉钉 / 飞书 / 企微）') }}
+          </div>
+          <p class="external-identities-desc">
+            {{
+              tt(
+                'userProfile.externalIdentities.description',
+                '每个外部渠道与平台账号严格 1 对 1 绑定；已绑定的外部账号可用于扫码登录或渠道身份映射。',
+              )
+            }}
+          </p>
+        </div>
+
+        <div v-if="identitiesLoading" class="external-identities-loading">
+          <t-loading size="small" />
+          <span>{{ tt('userProfile.externalIdentities.loading', '正在加载绑定状态…') }}</span>
+        </div>
+
+        <t-alert
+          v-else-if="identitiesError"
+          theme="warning"
+          :message="identitiesError"
+          class="external-identities-alert"
+        >
+          <template #operation>
+            <t-button size="small" @click="loadIdentities">{{ $t('tenant.retry') }}</t-button>
+          </template>
+        </t-alert>
+
+        <div v-else class="external-identities-list">
+          <div
+            v-for="row in identityRows"
+            :key="row.source"
+            class="identity-card"
+          >
+            <div class="identity-card__main">
+              <div class="identity-card__title-row">
+                <span class="identity-card__name">{{ row.label }}</span>
+                <t-tag
+                  size="small"
+                  variant="light"
+                  :theme="row.binding ? 'success' : 'default'"
+                >
+                  {{
+                    row.binding
+                      ? tt('userProfile.externalIdentities.boundBadge', '已绑定')
+                      : tt('userProfile.externalIdentities.unboundBadge', '未绑定')
+                  }}
+                </t-tag>
+              </div>
+              <div v-if="row.binding" class="identity-card__meta">
+                <span>
+                  {{ tt('userProfile.externalIdentities.externalUserIdLabel', '外部账号 ID') }}:
+                  <code class="identity-code">{{ row.binding.external_user_id }}</code>
+                </span>
+                <span v-if="row.binding.external_union_id">
+                  UnionID:
+                  <code class="identity-code">{{ maskUnionId(row.binding.external_union_id) }}</code>
+                </span>
+                <span v-if="row.binding.updated_at || row.binding.created_at">
+                  {{ tt('userProfile.externalIdentities.updatedAtLabel', '更新于') }}
+                  {{ formatDate(row.binding.updated_at || row.binding.created_at) }}
+                </span>
+              </div>
+              <div v-else class="identity-card__hint">
+                <template v-if="row.source === 'dingtalk' && dingtalkEnabled">
+                  {{ tt('userProfile.externalIdentities.dingtalkBindHint', '绑定后可使用钉钉扫码直接登录当前账号。') }}
+                </template>
+                <template v-else-if="row.source === 'dingtalk'">
+                  {{
+                    tt(
+                      'userProfile.externalIdentities.dingtalkNotConfigured',
+                      '暂未开启钉钉扫码配置（请联系管理员或由后台绑定）',
+                    )
+                  }}
+                </template>
+                <template v-else>
+                  {{
+                    tt(
+                      'userProfile.externalIdentities.adminManagedHint',
+                      '请由管理员在企业后台或通讯录同步中建立绑定关系',
+                    )
+                  }}
+                </template>
+              </div>
+            </div>
+
+            <div class="identity-card__actions">
+              <template v-if="row.binding">
+                <t-tooltip
+                  v-if="onlyLoginLocked"
+                  :content="
+                    tt(
+                      'userProfile.externalIdentities.onlyLoginLockoutHint',
+                      '您当前尚未设置本地登录密码，无法解绑唯一的外部登录账号；请先设置密码后再解绑',
+                    )
+                  "
+                >
+                  <span>
+                    <t-button
+                      size="small"
+                      variant="outline"
+                      theme="danger"
+                      disabled
+                    >
+                      {{ tt('userProfile.externalIdentities.unbind', '解除绑定') }}
+                    </t-button>
+                  </span>
+                </t-tooltip>
+                <t-popconfirm
+                  v-else
+                  theme="warning"
+                  :content="
+                    tt(
+                      'userProfile.externalIdentities.unbindConfirm',
+                      '解除绑定后，该外部账号将无法继续登录或映射当前平台账号，确认解除？',
+                    )
+                  "
+                  @confirm="handleUnbind(row.source)"
+                >
+                  <t-button
+                    size="small"
+                    variant="outline"
+                    theme="danger"
+                    :loading="unbindingSource === row.source"
+                  >
+                    {{ tt('userProfile.externalIdentities.unbind', '解除绑定') }}
+                  </t-button>
+                </t-popconfirm>
+              </template>
+              <template v-else-if="row.source === 'dingtalk' && dingtalkEnabled">
+                <t-button
+                  size="small"
+                  theme="primary"
+                  variant="outline"
+                  :loading="dingtalkBinding"
+                  @click="handleBindDingTalk"
+                >
+                  {{ tt('userProfile.externalIdentities.bindDingTalk', '绑定钉钉') }}
+                </t-button>
+              </template>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { MessagePlugin } from 'tdesign-vue-next'
 import type { FormInstanceFunctions, FormRule } from 'tdesign-vue-next'
 import {
@@ -181,13 +330,27 @@ import {
   logout as logoutApi,
   type UserInfo,
 } from '@/api/auth'
+import {
+  listMyExternalIdentities,
+  unbindMyExternalIdentity,
+  getDingTalkConfig,
+  getDingTalkAuthorizeUrl,
+  bindDingTalkCallback,
+  type ExternalIdentityItem,
+  type ExternalIdentitySource,
+} from '@/api/external-identities'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
 import { newPasswordRules } from '@/utils/passwordPolicy'
 
-const { t, locale } = useI18n()
+const DINGTALK_BIND_PENDING_KEY = 'weknora_dingtalk_bind'
+
+const { t, te, locale } = useI18n()
+const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
+
+const tt = (key: string, fallback: string) => (te(key) ? t(key) : fallback)
 
 const userInfo = ref<UserInfo | null>(null)
 const complexPasswordEnabled = ref(false)
@@ -203,6 +366,22 @@ const passwordForm = reactive({
   confirmPassword: '',
 })
 
+const identitiesLoading = ref(false)
+const identitiesError = ref('')
+const identities = ref<ExternalIdentityItem[]>([])
+const dingtalkEnabled = ref(false)
+const dingtalkBinding = ref(false)
+const unbindingSource = ref('')
+
+const extractErrorMessage = (err: any, fallback: string): string =>
+  err?.response?.data?.error?.message || err?.error?.message || err?.message || fallback
+
+const maskUnionId = (unionId?: string): string => {
+  if (!unionId) return ''
+  if (unionId.length <= 12) return unionId
+  return `${unionId.slice(0, 6)}...${unionId.slice(-4)}`
+}
+
 const loadPasswordPolicy = async () => {
   try {
     const resp = await getAuthConfig()
@@ -215,6 +394,32 @@ const loadPasswordPolicy = async () => {
 const oidcOnlyLogin = computed(
   () => userInfo.value?.preferences?.oidc_only_login === true,
 )
+
+const boundCount = computed(() => identities.value.length)
+const onlyLoginLocked = computed(() => oidcOnlyLogin.value && boundCount.value <= 1)
+
+const identityRows = computed<Array<{
+  source: ExternalIdentitySource
+  label: string
+  binding: ExternalIdentityItem | null
+}>>(() => {
+  const bySource = new Map<string, ExternalIdentityItem>()
+  for (const item of identities.value) {
+    if (item?.source) {
+      bySource.set(item.source.toLowerCase(), item)
+    }
+  }
+  const defs: Array<{ source: ExternalIdentitySource; labelKey: string; fallback: string }> = [
+    { source: 'dingtalk', labelKey: 'userProfile.externalIdentities.sources.dingtalk', fallback: '钉钉' },
+    { source: 'feishu', labelKey: 'userProfile.externalIdentities.sources.feishu', fallback: '飞书' },
+    { source: 'wecom', labelKey: 'userProfile.externalIdentities.sources.wecom', fallback: '企业微信' },
+  ]
+  return defs.map((d) => ({
+    source: d.source,
+    label: tt(d.labelKey, d.fallback),
+    binding: bySource.get(d.source) ?? null,
+  }))
+})
 
 watch(passwordPopupVisible, (open) => {
   if (!open) {
@@ -247,6 +452,35 @@ const passwordRules = computed<Record<string, FormRule[]>>(() => ({
   ],
 }))
 
+const loadIdentities = async () => {
+  identitiesLoading.value = true
+  identitiesError.value = ''
+  try {
+    const [mineRes, dtConfigRes] = await Promise.allSettled([
+      listMyExternalIdentities(),
+      getDingTalkConfig(),
+    ])
+    if (mineRes.status === 'fulfilled' && mineRes.value?.success) {
+      identities.value = Array.isArray(mineRes.value.identities) ? mineRes.value.identities : []
+    } else if (mineRes.status === 'fulfilled') {
+      identitiesError.value =
+        mineRes.value?.message || tt('userProfile.externalIdentities.loadFailed', '加载外部账号绑定失败')
+    } else {
+      identitiesError.value = extractErrorMessage(
+        mineRes.reason,
+        tt('userProfile.externalIdentities.loadFailed', '加载外部账号绑定失败'),
+      )
+    }
+    if (dtConfigRes.status === 'fulfilled') {
+      dingtalkEnabled.value = !!dtConfigRes.value?.success && !!dtConfigRes.value?.enabled
+    } else {
+      dingtalkEnabled.value = false
+    }
+  } finally {
+    identitiesLoading.value = false
+  }
+}
+
 const loadInfo = async () => {
   try {
     loading.value = true
@@ -254,6 +488,7 @@ const loadInfo = async () => {
     const resp = await getCurrentUser()
     if ((resp as any).success && resp.data) {
       userInfo.value = resp.data.user
+      await loadIdentities()
     } else {
       error.value = resp.message || t('tenant.messages.fetchFailed')
     }
@@ -261,6 +496,105 @@ const loadInfo = async () => {
     error.value = err?.message || t('tenant.messages.networkError')
   } finally {
     loading.value = false
+  }
+}
+
+const handleDingTalkBindReturn = async () => {
+  if (typeof window === 'undefined') return
+  const pendingBind = sessionStorage.getItem(DINGTALK_BIND_PENDING_KEY) === '1'
+  if (!pendingBind) return
+
+  const searchParams = new URLSearchParams(window.location.search)
+  const dtCode = String(
+    route.query.authCode || route.query.code || searchParams.get('authCode') || searchParams.get('code') || '',
+  ).trim()
+  const dtState = String(route.query.state || searchParams.get('state') || '').trim()
+  const dtError = String(route.query.error || searchParams.get('error') || '').trim()
+
+  if (!dtCode && !dtError) return
+
+  sessionStorage.removeItem(DINGTALK_BIND_PENDING_KEY)
+
+  const cleanedQuery = { ...route.query }
+  delete cleanedQuery.code
+  delete cleanedQuery.authCode
+  delete cleanedQuery.state
+  delete cleanedQuery.error
+  if (!cleanedQuery.section) {
+    cleanedQuery.section = 'userprofile'
+  }
+  void router.replace({ path: route.path, query: cleanedQuery })
+
+  if (dtError) {
+    MessagePlugin.error(tt('userProfile.externalIdentities.bindFailed', '钉钉账号绑定失败，请重试'))
+    return
+  }
+  if (!dtCode || !dtState) return
+
+  try {
+    dingtalkBinding.value = true
+    const resp = await bindDingTalkCallback({ auth_code: dtCode, state: dtState })
+    if (resp?.success) {
+      MessagePlugin.success(tt('userProfile.externalIdentities.bindSuccess', '钉钉账号绑定成功'))
+      await loadIdentities()
+    } else {
+      MessagePlugin.error(
+        resp?.message || tt('userProfile.externalIdentities.bindFailed', '钉钉账号绑定失败'),
+      )
+    }
+  } catch (err: any) {
+    MessagePlugin.error(
+      extractErrorMessage(err, tt('userProfile.externalIdentities.bindFailed', '钉钉账号绑定失败')),
+    )
+  } finally {
+    dingtalkBinding.value = false
+  }
+}
+
+const handleBindDingTalk = async () => {
+  if (dingtalkBinding.value) return
+  try {
+    dingtalkBinding.value = true
+    const redirectUri = `${window.location.origin}/platform/settings?section=userprofile`
+    const resp = await getDingTalkAuthorizeUrl(redirectUri, 'bind')
+    const authorizeUrl = resp?.authorize_url || resp?.authorization_url
+    if (!resp?.success || !authorizeUrl) {
+      MessagePlugin.error(
+        resp?.message || tt('userProfile.externalIdentities.authorizeFailed', '获取钉钉授权链接失败'),
+      )
+      return
+    }
+    sessionStorage.setItem(DINGTALK_BIND_PENDING_KEY, '1')
+    window.location.href = authorizeUrl
+  } catch (err: any) {
+    sessionStorage.removeItem(DINGTALK_BIND_PENDING_KEY)
+    MessagePlugin.error(
+      extractErrorMessage(err, tt('userProfile.externalIdentities.authorizeFailed', '获取钉钉授权链接失败')),
+    )
+  } finally {
+    dingtalkBinding.value = false
+  }
+}
+
+const handleUnbind = async (source: ExternalIdentitySource) => {
+  if (unbindingSource.value) return
+  unbindingSource.value = source
+  try {
+    const resp = await unbindMyExternalIdentity(source)
+    if (resp?.success) {
+      MessagePlugin.success(tt('userProfile.externalIdentities.unbindSuccess', '已解除外部账号绑定'))
+      await loadIdentities()
+    } else {
+      MessagePlugin.error(
+        resp?.message || tt('userProfile.externalIdentities.unbindFailed', '解绑外部账号失败'),
+      )
+    }
+  } catch (err: any) {
+    MessagePlugin.error(
+      extractErrorMessage(err, tt('userProfile.externalIdentities.unbindFailed', '解绑外部账号失败')),
+    )
+  } finally {
+    unbindingSource.value = ''
   }
 }
 
@@ -330,7 +664,10 @@ const submitPasswordChange = async () => {
   }
 }
 
-onMounted(loadInfo)
+onMounted(async () => {
+  await loadInfo()
+  await handleDingTalkBindReturn()
+})
 </script>
 
 <style lang="less" scoped>
@@ -431,13 +768,113 @@ onMounted(loadInfo)
   gap: 8px;
   margin-top: 16px;
 }
+
+.external-identities-section {
+  margin-top: 24px;
+  padding-top: 24px;
+  border-top: 1px solid var(--td-component-stroke);
+}
+
+.external-identities-header {
+  margin-bottom: 16px;
+}
+
+.external-identities-title {
+  font-size: var(--app-text-lg);
+  font-weight: 500;
+  color: var(--td-text-color-primary);
+  line-height: 1.4;
+  margin-bottom: 4px;
+}
+
+.external-identities-desc {
+  margin: 0;
+  font-size: var(--app-text-md);
+  color: var(--td-text-color-secondary);
+  line-height: 1.5;
+}
+
+.external-identities-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 16px 0;
+  color: var(--td-text-color-secondary);
+  font-size: var(--app-text-md);
+}
+
+.external-identities-alert {
+  margin-top: 8px;
+}
+
+.external-identities-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.identity-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--td-component-stroke);
+  border-radius: var(--app-radius-md);
+  background: var(--td-bg-color-container);
+}
+
+.identity-card__main {
+  flex: 1;
+  min-width: 0;
+}
+
+.identity-card__title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.identity-card__name {
+  font-size: var(--app-text-base);
+  font-weight: 500;
+  color: var(--td-text-color-primary);
+}
+
+.identity-card__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: var(--app-text-sm);
+  color: var(--td-text-color-secondary);
+  line-height: 1.5;
+}
+
+.identity-card__hint {
+  font-size: var(--app-text-sm);
+  color: var(--td-text-color-placeholder);
+  line-height: 1.5;
+}
+
+.identity-code {
+  font-family: var(--app-font-family-mono);
+  font-size: var(--app-text-xs);
+  color: var(--td-text-color-primary);
+}
+
+.identity-card__actions {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 </style>
 
 <style lang="less">
 /* t-popup 挂到 body，需全局样式；z-index 需高于设置全屏遮罩（2000）。 */
 .user-profile-password-popup-overlay {
   z-index: 3050 !important;
-
 }
 
 :root[theme-mode='dark'] .user-profile-password-popup-overlay .t-popup__content {

@@ -97,6 +97,8 @@ func TestOfficeSkillsParseAndCarryTheirCoreRules(t *testing.T) {
 		// 营销出图（任务76/A68②③⑤）：问尺寸用 ask_user、品牌规范自己查、
 		// 改图走 reference_image="last" 图生图、出图后自检。
 		"marketing-image": {"ask_user", "search_knowledge", "reference_image", "自检"},
+		// ERP 产供销与财务分析（任务134/135）：双轨路由 + A24 屏蔽 + 采购申请草稿确认。
+		"erp-analysis": {"query_external_db", "erp_create_purchase_requisition", "unit_cost_yuan", "contract_discount_rate", "ask_user"},
 	}
 	seen := map[string]bool{}
 	for _, source := range officeSkillSources {
@@ -159,4 +161,10 @@ func TestBuiltinOfficeSkillsAreLoadableByTheAgentSource(t *testing.T) {
 	loaded, err = src.LoadSkillInstructions("office-ppt")
 	require.NoError(t, err)
 	require.Contains(t, loaded.Instructions, "口播")
+
+	loaded, err = src.LoadSkillInstructions("erp-analysis")
+	require.NoError(t, err)
+	require.Equal(t, "erp-analysis", loaded.Name)
+	require.Contains(t, loaded.Instructions, "query_external_db")
+	require.Contains(t, loaded.Instructions, "erp_create_purchase_requisition")
 }

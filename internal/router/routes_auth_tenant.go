@@ -292,6 +292,17 @@ func RegisterDingTalkSSORoutes(r *gin.RouterGroup, h *handler.DingTalkSSOHandler
 	rl := middleware.PublicAuthRateLimit()
 	r.GET("/auth/dingtalk/url", rl, h.AuthorizeURL)
 	r.POST("/auth/dingtalk/callback", rl, h.Callback)
+	// 已登录用户扫码绑定：挂载在全局 Auth 中间件之后，校验当前登录态后执行 1 对 1 绑定。
+	r.POST("/auth/dingtalk/bind", h.BindCallback)
+}
+
+// RegisterMyExternalIdentityRoutes 注册当前登录用户的外部账号绑定自管理路由（任务132）。
+func RegisterMyExternalIdentityRoutes(r *gin.RouterGroup, h *handler.ExternalIdentityHandler) {
+	if h == nil {
+		return
+	}
+	r.GET("/auth/external-identities/mine", h.ListMine)
+	r.DELETE("/auth/external-identities/mine/:source", h.UnbindMine)
 }
 
 func RegisterAuthRoutes(r *gin.RouterGroup, handler *handler.AuthHandler, g *rbacGuards) {

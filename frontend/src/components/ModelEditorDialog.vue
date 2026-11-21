@@ -548,6 +548,37 @@
           <p class="form-desc">{{ $t('model.editor.maxConcurrencyDesc') }}</p>
         </div>
 
+        <!-- Chat / VLM: 思考协议与思考强度配置（无需手写 compat JSON） -->
+        <template v-if="showThinkingConfig">
+          <div v-if="isOpenAICompletionsProtocol" class="form-item">
+            <label class="form-label">思考协议格式</label>
+            <t-select :model-value="selectedThinkingFormat" @update:model-value="handleThinkingFormatChange">
+              <t-option v-for="opt in THINKING_FORMAT_OPTIONS" :key="opt.value" :value="opt.value" :label="opt.label" />
+            </t-select>
+            <p class="form-desc">
+              控制向模型接口传递思考开关与强度的协议格式；选择「自动识别」则沿用厂商或内置目录默认规则。
+            </p>
+          </div>
+
+          <div class="form-item">
+            <div class="thinking-levels-header">
+              <label class="form-label" style="margin-bottom: 0;">{{ $t('modelCatalog.thinkingLevels') }}</label>
+              <t-button v-if="hasCustomThinkingLevels" variant="text" size="small" theme="primary"
+                @click="resetThinkingLevels">
+                恢复目录默认
+              </t-button>
+            </div>
+            <p v-if="selectedThinkingFormat === 'none'" class="form-desc">
+              已禁用思考参数，对话中不展示思考强度选择器。
+            </p>
+            <template v-else>
+              <t-checkbox-group :model-value="selectedThinkingLevels" :options="thinkingLevelOptions"
+                class="thinking-levels-group" @update:model-value="handleThinkingLevelsChange" />
+              <p class="form-desc">{{ $t('modelCatalog.thinkingLevelsDesc') }}</p>
+            </template>
+          </div>
+        </template>
+
         <!--
           高级：协议覆盖 / 远端模型名 / 目录 compat 覆盖，以及仅旧数据才显示的
           thinking_control 兼容选择。默认折叠，绝大多数用户无需触碰。
@@ -646,7 +677,13 @@ import {
   providerIcon,
   providerLabel,
 } from '@/stores/modelProvidersState'
-import { levelLabelKey, supportedLevels } from '@/utils/reasoningEffort'
+import {
+  REASONING_LEVELS,
+  canonicalLevels,
+  levelLabelKey,
+  supportedLevels,
+  type ReasoningLevel,
+} from '@/utils/reasoningEffort'
 import { DEFAULT_MODEL_CONTEXT_WINDOW, formatTokenCount } from '@/utils/contextWindow'
 import { copyWithToast } from '@/utils/clipboard'
 import SettingDrawer from '@/components/settings/SettingDrawer.vue'
@@ -722,6 +759,19 @@ const LEGACY_THINKING_CONTROL_VALUES = ['none', 'enable_thinking', 'thinking_typ
 
 /** Keys of extra_config that are edited by dedicated controls, not the generic renderer. */
 const RESERVED_EXTRA_CONFIG_KEYS = new Set(['thinking_control'])
+
+/** OpenAI-compatible thinking protocol options persisted in parameters.spec.compat.thinking_format. */
+const THINKING_FORMAT_OPTIONS = [
+  { value: '', label: '自动识别（沿用目录/厂商默认）' },
+  { value: 'openai', label: 'OpenAI reasoning_effort（GPT / o 系列 / OpenAI 兼容网关）' },
+  { value: 'thinking-type', label: 'thinking.type + reasoning_effort（GLM / DeepSeek / 火山方舟等）' },
+  { value: 'enable-thinking', label: 'enable_thinking + thinking_budget（Qwen / DashScope）' },
+  { value: 'chat-template-kwargs', label: 'chat_template_kwargs.enable_thinking（vLLM / SGLang 私有化部署）' },
+  { value: 'openrouter', label: 'OpenRouter reasoning' },
+  { value: 'none', label: '禁用思考参数' },
+] as const
+
+const GRADED_THINKING_LEVELS = new Set<string>(['minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
 
 type EditorModelType = 'chat' | 'embedding' | 'rerank' | 'vllm' | 'asr'
 
@@ -1055,6 +1105,193 @@ const showResolvedPanel = computed(() =>
 )
 
 const resolvedThinkingLevels = computed(() => supportedLevels(resolved.value?.capabilities))
+
+const showThinkingConfig = computed(() =>
+  isChatLike.value
+  && formData.value.source === 'remote'
+  && formData.value.provider !== 'weknoracloud',
+)
+
+const effectiveProtocol = computed(() => {
+  const forced = (formData.value.extraConfig?.api || '').trim()
+  if (forced) return forced
+  if (resolved.value?.api) return resolved.value.api
+  return selectedProvider.value?.api || 'openai-completions'
+})
+
+const isOpenAICompletionsProtocol = computed(() => effectiveProtocol.value === 'openai-completions')
+
+const parseSpecCompatObject = (text?: string): Record<string, unknown> | null => {
+  const trimmed = (text ?? '').trim()
+  if (!trimmed) return {}
+  try {
+    const parsed = JSON.parse(trimmed)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+    return { ...(parsed as Record<string, unknown>) }
+  } catch {
+    return null
+  }
+}
+
+const writeSpecCompatObject = (compat: Record<string, unknown>) => {
+  const hasKeys = Object.keys(compat).length > 0
+  formData.value.specCompat = hasKeys ? JSON.stringify(compat, null, 2) : ''
+  if (formData.value.spec) {
+    const nextSpec: ModelSpecOverride = { ...formData.value.spec }
+    if (hasKeys) nextSpec.compat = compat
+    else delete nextSpec.compat
+    formData.value.spec = Object.keys(nextSpec).length > 0 ? nextSpec : null
+  }
+}
+
+const selectedThinkingFormat = computed<string>(() => {
+  const compat = parseSpecCompatObject(formData.value.specCompat)
+  if (!compat) return ''
+  return typeof compat.thinking_format === 'string' ? compat.thinking_format : ''
+})
+
+const hasCustomThinkingLevels = computed(() => {
+  const map = formData.value.spec?.thinking_levels
+  return !!map && typeof map === 'object' && Object.keys(map).length > 0
+})
+
+const selectedThinkingLevels = computed<ReasoningLevel[]>(() => {
+  if (selectedThinkingFormat.value === 'none') return []
+  const map = formData.value.spec?.thinking_levels
+  if (map && typeof map === 'object' && Object.keys(map).length > 0) {
+    const enabled = REASONING_LEVELS.filter(level => typeof map[level] === 'string')
+    if (enabled.length > 0 || Object.keys(map).length >= REASONING_LEVELS.length) {
+      return enabled
+    }
+    return resolvedThinkingLevels.value.length > 0
+      ? resolvedThinkingLevels.value
+      : REASONING_LEVELS.filter(level => map[level] !== null && level !== 'xhigh' && level !== 'max')
+  }
+  return resolvedThinkingLevels.value
+})
+
+const thinkingLevelOptions = computed(() =>
+  REASONING_LEVELS.map(level => ({
+    label: t(levelLabelKey(level)),
+    value: level,
+  })),
+)
+
+const ensureCatalogReasoningOverride = (
+  nextSpec: ModelSpecOverride,
+  enableReasoning: boolean,
+) => {
+  const catalogEntry = findCatalogEntry((formData.value.modelName || '').trim())
+  const catalogedNonReasoning =
+    (catalogEntry && !catalogEntry.reasoning)
+    || (!!resolved.value?.cataloged && !resolved.value?.capabilities?.reasoning)
+  if (enableReasoning && catalogedNonReasoning) {
+    nextSpec.reasoning = true
+  } else if (!enableReasoning && nextSpec.reasoning === true && catalogedNonReasoning) {
+    delete nextSpec.reasoning
+  }
+}
+
+const handleThinkingFormatChange = (value: unknown) => {
+  const nextFormat = typeof value === 'string' ? value.trim() : ''
+  const compat = parseSpecCompatObject(formData.value.specCompat)
+  if (!compat) {
+    advancedOpen.value = true
+    MessagePlugin.warning(`${t('model.editor.advanced.compat.invalid')}: ${specCompatError.value}`)
+    return
+  }
+  if (nextFormat) {
+    compat.thinking_format = nextFormat
+    if (nextFormat === 'none') {
+      delete compat.supports_reasoning_effort
+    } else {
+      const hasGraded = hasCustomThinkingLevels.value
+        ? selectedThinkingLevels.value.some(l => GRADED_THINKING_LEVELS.has(l))
+        : nextFormat === 'openai' || nextFormat === 'openrouter'
+      if (hasGraded) {
+        compat.supports_reasoning_effort = true
+      }
+    }
+  } else {
+    delete compat.thinking_format
+    if (!hasCustomThinkingLevels.value || !selectedThinkingLevels.value.some(l => GRADED_THINKING_LEVELS.has(l))) {
+      if (compat.supports_reasoning_effort === true) {
+        delete compat.supports_reasoning_effort
+      }
+    }
+  }
+  writeSpecCompatObject(compat)
+
+  if (nextFormat && nextFormat !== 'none') {
+    const nextSpec: ModelSpecOverride = { ...(formData.value.spec || {}) }
+    ensureCatalogReasoningOverride(nextSpec, true)
+    formData.value.spec = Object.keys(nextSpec).length > 0 ? nextSpec : null
+  } else if (formData.value.spec?.reasoning === true) {
+    const nextSpec: ModelSpecOverride = { ...formData.value.spec }
+    ensureCatalogReasoningOverride(nextSpec, hasCustomThinkingLevels.value && selectedThinkingLevels.value.length > 0)
+    formData.value.spec = Object.keys(nextSpec).length > 0 ? nextSpec : null
+  }
+}
+
+const handleThinkingLevelsChange = (values: unknown) => {
+  const rawList = Array.isArray(values) ? values.map(String) : []
+  const nextLevels = canonicalLevels(rawList)
+  const prevMap = formData.value.spec?.thinking_levels
+  const nextMap: Record<string, string | null> = {}
+  for (const level of REASONING_LEVELS) {
+    if (nextLevels.includes(level)) {
+      if (typeof prevMap?.[level] === 'string') nextMap[level] = prevMap[level]!
+      else nextMap[level] = level === 'off' ? '' : level
+    } else {
+      nextMap[level] = null
+    }
+  }
+  const nextSpec: ModelSpecOverride = {
+    ...(formData.value.spec || {}),
+    thinking_levels: nextMap,
+  }
+  ensureCatalogReasoningOverride(nextSpec, nextLevels.length > 0)
+  formData.value.spec = nextSpec
+
+  if (isOpenAICompletionsProtocol.value && selectedThinkingFormat.value !== 'none') {
+    const compat = parseSpecCompatObject(formData.value.specCompat)
+    if (!compat) {
+      advancedOpen.value = true
+      MessagePlugin.warning(`${t('model.editor.advanced.compat.invalid')}: ${specCompatError.value}`)
+      return
+    }
+    const hasGraded = nextLevels.some(l => GRADED_THINKING_LEVELS.has(l))
+    if (hasGraded) {
+      compat.supports_reasoning_effort = true
+    } else if (compat.supports_reasoning_effort === true) {
+      delete compat.supports_reasoning_effort
+    }
+    writeSpecCompatObject(compat)
+  }
+}
+
+const resetThinkingLevels = () => {
+  if (formData.value.spec) {
+    const nextSpec: ModelSpecOverride = { ...formData.value.spec }
+    delete nextSpec.thinking_levels
+    if (!selectedThinkingFormat.value || selectedThinkingFormat.value === 'none') {
+      ensureCatalogReasoningOverride(nextSpec, false)
+    }
+    formData.value.spec = Object.keys(nextSpec).length > 0 ? nextSpec : null
+  }
+  if (isOpenAICompletionsProtocol.value) {
+    const compat = parseSpecCompatObject(formData.value.specCompat)
+    if (
+      compat
+      && compat.supports_reasoning_effort === true
+      && selectedThinkingFormat.value !== 'openai'
+      && selectedThinkingFormat.value !== 'openrouter'
+    ) {
+      delete compat.supports_reasoning_effort
+      writeSpecCompatObject(compat)
+    }
+  }
+}
 
 const runResolve = async () => {
   const revision = ++resolveRevision
@@ -1534,6 +1771,9 @@ const initializeVisibleForm = (val: boolean) => {
       } else if (props.draft) {
         resetForm()
         Object.assign(formData.value, props.draft)
+        if (!formData.value.specCompat && formData.value.spec?.compat) {
+          formData.value.specCompat = JSON.stringify(formData.value.spec.compat, null, 2)
+        }
       } else if (typeChanged || lastOpenedModelId.value !== null || !formData.value.id) {
         // 切换类型、上次是编辑某个模型，或第一次新增 → 重置成空白
         resetForm()
@@ -2915,6 +3155,19 @@ const handleCancel = () => {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.thinking-levels-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.thinking-levels-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
 }
 
 // Ollama不可用提示样式

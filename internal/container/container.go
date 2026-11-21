@@ -655,6 +655,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		users interfaces.UserService,
 		tenants interfaces.TenantService,
 		identities interfaces.ExternalIdentityRepository,
+		extSvc *service.ExternalIdentityService,
 	) *handler.DingTalkSSOHandler {
 		sso := service.NewDingTalkSSOServiceFromDeps(users, tenants, identities)
 		if sso == nil {
@@ -662,6 +663,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 				"[dingtalk-sso] DINGTALK_APP_KEY/SECRET not configured; scan-code login disabled")
 			return nil
 		}
+		sso.WithExternalIdentityService(extSvc)
 		return handler.NewDingTalkSSOHandler(sso)
 	}))
 	// 外部库 NL2SQL 查询（阶段3 任务40）：需要 chat 模型生成 SQL。
@@ -1018,6 +1020,13 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(service.NewMemoryArbitrationService))
 	must(container.Provide(service.NewFeedbackService))
 	must(container.Provide(service.NewExternalIdentityService))
+	must(container.Invoke(func(
+		svc *service.ExternalIdentityService,
+		users interfaces.UserRepository,
+		audit interfaces.AuditLogService,
+	) {
+		svc.WithUserRepository(users).WithAuditService(audit)
+	}))
 	must(container.Provide(service.NewUsageDepartmentService))
 	must(container.Provide(handler.NewKBTierAdminHandler))
 	must(container.Provide(handler.NewOperationsStatsHandler))

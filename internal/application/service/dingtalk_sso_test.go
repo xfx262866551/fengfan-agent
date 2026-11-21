@@ -185,3 +185,54 @@ func TestEmptyAuthCodeRejected(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, strings.Contains(err.Error(), "authCode"))
 }
+
+// 任务132：已登录用户扫码绑定钉钉（1 对 1 绑定与冲突拦截）
+func TestBindDingTalkToUser_StrictOneToOne(t *testing.T) {
+	ex := &fakeSSOExchanger{info: &types.DingTalkUserInfo{
+		UserID: "dt-bind-1", UnionID: "union-bind-1", Name: "张三",
+	}}
+	svc, _, store := newSSOHarness(t, ex)
+	svc.WithExternalIdentityService(NewExternalIdentityService(store.repo()))
+
+	// 1. 绑定成功
+	ident, err := svc.BindDingTalkToUser(context.Background(), "user-1", "auth-1")
+	require.NoError(t, err)
+	assert.Equal(t, "user-1", ident.UserID)
+	assert.Equal(t, "dt-bind-1", ident.ExternalUserID)
+	assert.Equal(t, "union-bind-1", ident.ExternalUnionID)
+
+	// 2. 同一用户再次扫码同一钉钉账号：幂等成功
+	again, err := svc.BindDingTalkToUser(context.Background(), "user-1", "auth-2")
+	require.NoError(t, err)
+	assert.Equal(t, ident.ID, again.ID)
+
+	// 3. 其他平台账号扫码绑定同一钉钉账号 -> ErrIdentityAlreadyBound
+	_, err = svc.BindDingTalkToUser(context.Background(), "user-2", "auth-3")
+	require.ErrorIs(t, err, ErrIdentityAlreadyBound)
+
+	// 4. user-1 试图再绑另一个钉钉账号 -> ErrUserAlreadyBound
+	ex.info = &types.DingTalkUserInfo{
+		UserID: "dt-bind-2", UnionID: "union-bind-2", Name: "张三小号",
+	}
+	_, err = svc.BindDingTalkToUser(context.Background(), "user-1", "auth-4")
+	require.ErrorIs(t, err, ErrUserAlreadyBound)
+}
+
+// resolveUser：同一用户的 unionid 与 userid 指向不同账号时拒绝
+func TestResolveUserRejectsSplitIdentityConflict(t *testing.T) {
+	ex := &fakeSSOExchanger{info: &types.DingTalkUserInfo{
+		UserID: "dt-ext", UnionID: "union-other", Name: "冲突用户",
+	}}
+	svc, _, store := newSSOHarness(t, ex)
+	require.NoError(t, store.Create(context.Background(), &types.ExternalIdentity{
+		ID: "e-u", UserID: "user-1", Source: DirectorySourceDingtalk,
+		ExternalUserID: "dt-u", ExternalUnionID: "union-other",
+	}))
+	require.NoError(t, store.Create(context.Background(), &types.ExternalIdentity{
+		ID: "e-x", UserID: "user-2", Source: DirectorySourceDingtalk,
+		ExternalUserID: "dt-ext", ExternalUnionID: "union-x",
+	}))
+
+	_, err := svc.LoginWithDingTalk(context.Background(), "code-conflict", types.TenantProvisioningCreatePersonal)
+	require.ErrorIs(t, err, ErrIdentityAlreadyBound)
+}

@@ -292,6 +292,8 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterAuthRoutes(v1, params.AuthHandler, rbacGuards)
 		// 钉钉扫码登录（M1 任务10 / A6）；未配凭据时 handler 为 nil，跳过。
 		RegisterDingTalkSSORoutes(v1, params.DingTalkSSOHandler)
+		// 当前登录用户外部账号绑定自管理（任务132）
+		RegisterMyExternalIdentityRoutes(v1, params.ExternalIdentityHandler)
 		RegisterTenantRoutes(v1, params.TenantHandler, params.TenantMemberHandler, params.TenantInvitationHandler, params.AuditLogHandler, params.OrgStructureHandler, params.OrgBorrowHandler, rbacGuards)
 		RegisterMyInvitationRoutes(v1, params.TenantInvitationHandler)
 		RegisterKnowledgeBaseRoutes(v1, params.KBHandler, rbacGuards)

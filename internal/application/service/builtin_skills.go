@@ -32,6 +32,9 @@ var officeSkillSources = []string{
 	// 营销出图（阶段2a 任务76/A68②③⑤）：问尺寸用 ask_user、品牌规范自己查、
 	// 改图走 generate_marketing_image 的图生图（reference_image="last"）。
 	"builtin_skills/marketing-image/SKILL.md",
+	// ERP 产供销与财务分析（任务134/135）：金蝶/用友 MCP 实时查询 + erp_center 中台问数
+	// （Canvas 透视表/CSV）+ A24 敏感列屏蔽 + 采购申请草稿 ask_user 确认。
+	"builtin_skills/erp-analysis/SKILL.md",
 }
 
 //go:embed builtin_skills/office-gongwen/SKILL.md
@@ -40,6 +43,7 @@ var officeSkillSources = []string{
 //go:embed builtin_skills/office-ppt/SKILL.md
 //go:embed builtin_skills/office-email/SKILL.md
 //go:embed builtin_skills/marketing-image/SKILL.md
+//go:embed builtin_skills/erp-analysis/SKILL.md
 var officeSkillFS embed.FS
 
 // builtinSkillRows returns the skills the backend itself offers on a sandbox

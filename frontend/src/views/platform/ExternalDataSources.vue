@@ -11,6 +11,11 @@
           <template #icon><t-icon name="flash" /></template>
           {{ t('datacenter.seedDemo') }}
         </t-button>
+        <!-- 任务134/A21,A24,A25：一键装载本地只读 ERP 演练库（金蝶/用友口径） -->
+        <t-button variant="outline" :loading="seedingErp" @click="handleSeedErpDemo">
+          <template #icon><t-icon name="flash" /></template>
+          {{ t('datacenter.seedErpDemo') }}
+        </t-button>
         <!-- 任务124/A25：在线问数试运行（Query Playground） -->
         <t-button variant="outline" @click="openPlayground">
           <template #icon><t-icon name="search" /></template>
@@ -297,6 +302,14 @@
         :header="t('datacenter.playground')" :footer="false">
       <div class="pg-wrap">
         <p class="pg-hint">{{ t('datacenter.playgroundHint') }}</p>
+        <div class="pg-source">
+          <t-select
+            v-model="pgDataSourceId"
+            clearable
+            :options="enabledDatasourceOptions"
+            :placeholder="t('datacenter.selectDatasource')"
+          />
+        </div>
         <div class="pg-samples">
           <t-button
             v-for="(sample, idx) in playgroundSamples"
@@ -304,7 +317,7 @@
             size="small"
             variant="outline"
             @click="runSample(sample)"
-          >{{ sample }}</t-button>
+          >{{ sample.label }}</t-button>
         </div>
         <div class="pg-input">
           <t-input
@@ -322,7 +335,7 @@
         <div v-if="pgResult" class="pg-result">
           <div class="pg-meta">
             <span>{{ t('datacenter.source') }}: {{ pgResult.data_source_name }}</span>
-            <span>{{ t('datacenter.tables') }}: {{ pgResult.tables.join(', ') }}</span>
+            <span>{{ t('datacenter.tables') }}: {{ (pgResult.tables || []).join(', ') }}</span>
             <span>{{ t('datacenter.digest') }}: <code>{{ pgResult.sql_digest }}</code></span>
             <span>{{ t('datacenter.rows') }}: {{ pgResult.row_count }}</span>
           </div>
@@ -370,6 +383,7 @@ import {
 } from '@/api/external-datasource'
 import {
   runPlayground,
+  seedDemoERPDataCenter,
   seedDemoOADataCenter,
   type PlaygroundResult
 } from '@/api/datacenter'
@@ -383,8 +397,9 @@ const tenantId = computed(() => authStore.currentTenantId || 0)
 const loading = ref(false)
 const rows = ref<ExternalDataSource[]>([])
 
-// ---------------------------------------------------- 任务124：数据中台
+// ---------------------------------------------------- 任务124/134：数据中台
 const seeding = ref(false)
+const seedingErp = ref(false)
 const stats = reactive({
   enabledSources: 0,
   enabledTables: 0,
@@ -394,16 +409,25 @@ const stats = reactive({
 
 /** 只读问数试运行状态（Query Playground）。 */
 const playgroundVisible = ref(false)
+const pgDataSourceId = ref('')
 const pgQuestion = ref('')
 const pgLoading = ref(false)
 const pgError = ref('')
 const pgResult = ref<PlaygroundResult | null>(null)
 
-// 三个快捷样例：两个正对照 + 一个 A24 敏感列负对照。
+const enabledDatasourceOptions = computed(() =>
+  rows.value
+    .filter((r) => r.enabled)
+    .map((r) => ({ label: r.name, value: r.id })),
+)
+
+// 五个快捷样例：OA 两个正对照 + A24 敏感列负对照；ERP 缺货正对照 + A24 成本敏感列负对照。
 const playgroundSamples = computed(() => [
-  t('datacenter.sampleOvertime'),
-  t('datacenter.sampleExpense'),
-  t('datacenter.sampleSensitive'),
+  { label: t('datacenter.sampleOvertime'), target: 'OA' as const },
+  { label: t('datacenter.sampleExpense'), target: 'OA' as const },
+  { label: t('datacenter.sampleSensitive'), target: 'OA' as const },
+  { label: t('datacenter.sampleErpStock'), target: 'ERP' as const },
+  { label: t('datacenter.sampleErpSensitive'), target: 'ERP' as const },
 ])
 
 /** 概览指标：数据源启用数来自列表，语义层计数按当前选中源实时统计。 */
@@ -450,13 +474,44 @@ async function handleSeedDemo() {
   }
 }
 
+/** 一键装载本地只读 ERP 演练数据中台（金蝶/用友口径，幂等；仅公司管理员）。 */
+async function handleSeedErpDemo() {
+  if (!tenantId.value) return
+  seedingErp.value = true
+  try {
+    const resp = await seedDemoERPDataCenter(tenantId.value)
+    const data = (resp as unknown as { data: typeof resp }).data ?? resp
+    MessagePlugin.success(
+      t('datacenter.seedSuccess', {
+        name: data.datasource.name,
+        tables: data.enabled_tables,
+        sensitive: data.sensitive_columns,
+      }),
+    )
+    await load()
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || t('datacenter.seedFailed'))
+  } finally {
+    seedingErp.value = false
+  }
+}
+
 function openPlayground() {
   playgroundVisible.value = true
   pgError.value = ''
+  if (!pgDataSourceId.value && enabledDatasourceOptions.value.length > 0) {
+    pgDataSourceId.value = enabledDatasourceOptions.value[0].value
+  }
 }
 
-function runSample(sample: string) {
-  pgQuestion.value = sample
+function runSample(sample: { label: string; target: 'OA' | 'ERP' }) {
+  const matched = rows.value.find(
+    (r) => r.enabled && r.name.toUpperCase().includes(sample.target),
+  )
+  if (matched) {
+    pgDataSourceId.value = matched.id
+  }
+  pgQuestion.value = sample.label
   void runQuestion()
 }
 
@@ -468,11 +523,34 @@ async function runQuestion() {
   pgError.value = ''
   pgResult.value = null
   try {
-    const resp = await runPlayground(tenantId.value, { question })
-    pgResult.value = (resp as unknown as { data: PlaygroundResult }).data ?? resp
+    const resp = await runPlayground(tenantId.value, {
+      question,
+      data_source_id: pgDataSourceId.value || undefined,
+    })
+    const raw = resp as unknown as {
+      success?: boolean
+      error?: string
+      message?: string
+      data?: PlaygroundResult
+    }
+    if (raw?.success === false) {
+      pgError.value = raw.error || raw.message || t('datacenter.runFailed')
+      return
+    }
+    const payload = raw?.data ?? (resp as unknown as PlaygroundResult)
+    if (!payload || !Array.isArray(payload.columns)) {
+      pgError.value = raw?.error || raw?.message || t('datacenter.runFailed')
+      return
+    }
+    pgResult.value = {
+      ...payload,
+      tables: Array.isArray(payload.tables) ? payload.tables : [],
+      columns: Array.isArray(payload.columns) ? payload.columns : [],
+      rows: Array.isArray(payload.rows) ? payload.rows : [],
+    }
   } catch (err: any) {
     // 静态检查器 / 问题守卫的拒绝原因要原样给管理员看（A23/A24 的可见证据）。
-    pgError.value = err?.message || t('datacenter.runFailed')
+    pgError.value = err?.message || err?.error || t('datacenter.runFailed')
   } finally {
     pgLoading.value = false
   }

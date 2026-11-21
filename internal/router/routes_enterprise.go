@@ -67,10 +67,11 @@ func RegisterEnterpriseRoutes(
 	feedback.POST("", h.Feedback.Submit)
 	feedback.GET("/golden-candidates", g.Admin(), h.Feedback.GoldenCandidates)
 
-	// 外部身份映射（任务10/16）：钉钉/飞书/企微 → 内部用户；仅 Admin 管理
+	// 外部身份映射（任务10/16/132）：钉钉/飞书/企微 → 内部用户；仅 Admin 管理
 	identities := tenants.Group("/external-identities")
 	identities.GET("", g.Admin(), h.Identities.List)
 	identities.PUT("", g.Admin(), h.Identities.Upsert)
+	identities.DELETE("/:identity_id", g.Admin(), h.Identities.DeleteByAdmin)
 
 	// 会话历史自助导出（任务25 / A15）：挂在租户作用域下的会话路径，
 	// handler 内按 caller.UserID 做 owner 校验（与上游 /sessions/:id 删除同源）。
@@ -106,8 +107,9 @@ func RegisterEnterpriseRoutes(
 		ext.GET("/:ds_id/columns", g.Admin(), h.ExternalDB.ListColumns)
 		ext.PUT("/:ds_id/tables/:table", g.Admin(), h.ExternalDB.SetTableEnabled)
 		ext.PUT("/:ds_id/tables/:table/columns/:column", g.Admin(), h.ExternalDB.UpdateColumnMeta)
-		// 数据中台（任务124/A21,A24,A25）：一键装载演练库 + 在线问数试运行。
+		// 数据中台（任务124/134/A21,A24,A25）：一键装载 OA/ERP 演练库 + 在线问数试运行。
 		ext.POST("/seed-demo", g.Admin(), h.ExternalDB.SeedDemoOADataCenter)
+		ext.POST("/seed-erp-demo", g.Admin(), h.ExternalDB.SeedDemoERPDataCenter)
 		ext.POST("/playground", g.Admin(), h.ExternalDB.Playground)
 	}
 

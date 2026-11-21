@@ -421,13 +421,28 @@ func parseNumericString(s string) (float64, bool) {
 	return f, true
 }
 
-// resolveDataSource 选数据源：显式 id 优先，否则取本租户唯一启用的那个。
+// resolveDataSource 选数据源：显式 id（或精确名称）优先，否则取本租户唯一启用的那个。
 func (s *ExternalDBQueryService) resolveDataSource(
 	ctx context.Context, tenantID uint64, id string,
 ) (*types.ExternalDataSource, error) {
+	id = strings.TrimSpace(id)
 	if id != "" {
 		ds, err := s.dataSources.Get(ctx, tenantID, id)
 		if err != nil {
+			// 支持按数据源名称精确匹配（大小写不敏感），便于 Agent 按名称或报错提示回退选库。
+			if rows, listErr := s.dataSources.List(ctx, tenantID); listErr == nil {
+				for _, cand := range rows {
+					if cand != nil && strings.EqualFold(strings.TrimSpace(cand.Name), id) {
+						ds = cand
+						err = nil
+						if ds.Enabled {
+							break
+						}
+					}
+				}
+			}
+		}
+		if err != nil || ds == nil {
 			return nil, fmt.Errorf("external database: datasource not found")
 		}
 		if !ds.Enabled {
@@ -441,7 +456,7 @@ func (s *ExternalDBQueryService) resolveDataSource(
 	}
 	var enabled []*types.ExternalDataSource
 	for _, ds := range rows {
-		if ds.Enabled {
+		if ds != nil && ds.Enabled {
 			enabled = append(enabled, ds)
 		}
 	}
@@ -451,15 +466,38 @@ func (s *ExternalDBQueryService) resolveDataSource(
 	case 1:
 		return enabled[0], nil
 	default:
-		// 多个启用：要求显式指定，避免问错库。
-		names := make([]string, 0, len(enabled))
+		// 多个启用：要求显式指定，并在错误里列出 ID 与启用表清单，避免 Agent/调用方问错库。
+		sort.Slice(enabled, func(i, j int) bool {
+			if enabled[i].Name != enabled[j].Name {
+				return enabled[i].Name < enabled[j].Name
+			}
+			return enabled[i].ID < enabled[j].ID
+		})
+		descs := make([]string, 0, len(enabled))
 		for _, ds := range enabled {
-			names = append(names, ds.Name)
+			tableSummary := "-"
+			if s.schemaRepo != nil {
+				if tables, tErr := s.schemaRepo.ListTables(ctx, tenantID, ds.ID); tErr == nil {
+					var enabledTables []string
+					for _, tb := range tables {
+						if tb != nil && tb.Enabled {
+							enabledTables = append(enabledTables, tb.Name)
+						}
+					}
+					sort.Strings(enabledTables)
+					if len(enabledTables) > 8 {
+						enabledTables = append(enabledTables[:8], "...")
+					}
+					if len(enabledTables) > 0 {
+						tableSummary = strings.Join(enabledTables, "/")
+					}
+				}
+			}
+			descs = append(descs, fmt.Sprintf("%s [id=%s, tables=%s]", ds.Name, ds.ID, tableSummary))
 		}
-		sort.Strings(names)
 		return nil, fmt.Errorf(
 			"external database: multiple datasources are enabled (%s); specify data_source_id",
-			strings.Join(names, ", "))
+			strings.Join(descs, "; "))
 	}
 }
 

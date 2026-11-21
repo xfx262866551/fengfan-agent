@@ -169,8 +169,9 @@
             </div>
             <div class="drawer-row__control">
               <template v-if="field.kind === 'levels'">
-                <p v-if="!form.reasoning" class="drawer-row__inherited">{{ t('modelCatalog.levelsNeedReasoning') }}</p>
-                <p v-else-if="!levelsAvailable" class="drawer-row__inherited">{{ t('modelCatalog.levelsUnsupported') }}</p>
+                <p v-if="!form.reasoning && !(form.thinking_levels?.length)" class="drawer-row__inherited">
+                  {{ t('modelCatalog.levelsNeedReasoning') }}
+                </p>
                 <template v-else>
                   <t-checkbox-group v-model="form.thinking_levels" :options="levelOptions" class="drawer-levels" />
                   <p v-if="selectedInherited" class="drawer-row__inherited">
@@ -240,13 +241,20 @@
       </section>
       <section class="setting-drawer__section">
         <h4 class="setting-drawer__section-title">{{ t('modelCatalog.fieldsSection') }}</h4>
-        <div v-for="field in addFields" :key="field.key" class="drawer-row">
+        <div v-for="field in addFields" :key="field.key" class="drawer-row"
+          :class="{ 'drawer-row--stacked': field.kind === 'levels' }">
           <div class="drawer-row__info">
             <div class="drawer-row__label">{{ field.label }}</div>
             <p class="drawer-row__desc">{{ field.desc }}</p>
           </div>
           <div class="drawer-row__control">
-            <FieldControl :kind="field.kind" :model-value="addForm[field.key]" :placeholder="t('modelCatalog.optional')"
+            <template v-if="field.kind === 'levels'">
+              <p v-if="!addForm.reasoning && !(addForm.thinking_levels?.length)" class="drawer-row__inherited">
+                {{ t('modelCatalog.levelsNeedReasoning') }}
+              </p>
+              <t-checkbox-group v-else v-model="addForm.thinking_levels" :options="levelOptions" class="drawer-levels" />
+            </template>
+            <FieldControl v-else :kind="field.kind" :model-value="addForm[field.key]" :placeholder="t('modelCatalog.optional')"
               @update:model-value="addForm[field.key] = $event" />
           </div>
         </div>
@@ -533,13 +541,6 @@ function fieldValue(layer: Layer, row: CatalogRow, key: FieldKey) {
   return normalize(kindOf(key), model[key])
 }
 
-const levelsAvailable = computed(() => {
-  const row = selected.value
-  if (!row) return false
-  return ((fieldValue('effective', row, 'thinking_levels') as string[] | undefined)?.length || 0) > 0
-    || (providerIn('effective', row.provider)?.vendor_thinking_levels?.length || 0) > 0
-})
-
 const editDirty = computed(() => {
   const row = selected.value
   return !!row && editFields.value.some(({ key, kind }) =>
@@ -563,8 +564,8 @@ async function saveEdit() {
     const value = normalize(kind, form[key])
     if (sameValue(kind, value, fieldValue('effective', row, key))) continue
     if (key === 'thinking_levels') {
-      // Levels only matter while reasoning is on; leave them alone otherwise.
-      if (!form.reasoning) continue
+      // Levels only matter while reasoning is on; leave them alone otherwise unless explicitly set.
+      if (!form.reasoning && !(value as string[]).length) continue
       const base = inherited ? fieldValue('deployment', row, key) as string[] : vendor?.vendor_thinking_levels || []
       patch[key] = thinkingLevelsPatch(value as string[], base,
         selectedOverride.value.thinking_levels as Record<string, string | null> | undefined,
@@ -612,11 +613,11 @@ function layerValue(layer: Layer, field: FieldDef) {
 const addVisible = ref(false)
 const emptyAddForm = () => ({
   provider: providerFilter.value || '', type: typeFilter.value || 'KnowledgeQA', id: '', name: '',
-  context_window: undefined, max_output_tokens: undefined, dimension: undefined, input: [] as string[], reasoning: false,
+  context_window: undefined, max_output_tokens: undefined, dimension: undefined, input: [] as string[],
+  reasoning: false, thinking_levels: [] as string[],
 })
 const addForm = reactive<Record<string, any>>(emptyAddForm())
-// Levels start from the vendor defaults and are tuned after the model exists.
-const addFields = computed(() => fieldsFor(addForm.type).filter(field => field.key !== 'deprecated' && field.key !== 'thinking_levels'))
+const addFields = computed(() => fieldsFor(addForm.type).filter(field => field.key !== 'deprecated'))
 // VLM eligibility is derived from a chat model's input modalities, so the
 // catalog has no separate VLLM entries to add.
 const addTypeOptions = computed(() => {
@@ -626,7 +627,15 @@ const addTypeOptions = computed(() => {
 })
 watch(() => addForm.provider, () => {
   if (!addTypeOptions.value.some(option => option.value === addForm.type)) addForm.type = addTypeOptions.value[0]?.value || 'KnowledgeQA'
-})
+  addForm.thinking_levels = addForm.reasoning
+    ? [...(providerIn('effective', addForm.provider)?.vendor_thinking_levels || [])]
+    : []
+}, { flush: 'sync' })
+watch(() => addForm.reasoning, (enabled) => {
+  if (enabled && addForm.thinking_levels.length === 0) {
+    addForm.thinking_levels = [...(providerIn('effective', addForm.provider)?.vendor_thinking_levels || [])]
+  }
+}, { flush: 'sync' })
 
 function openAdd() {
   Object.assign(addForm, emptyAddForm())
@@ -645,8 +654,15 @@ async function saveAdd() {
     return
   }
   const fields: Record<string, unknown> = { deprecated: false }
+  const vendor = providerIn('effective', addForm.provider)
   for (const { key, kind } of addFields.value) {
     const value = normalize(kind, addForm[key])
+    if (key === 'thinking_levels') {
+      if (!addForm.reasoning && !(value as string[]).length) continue
+      fields[key] = thinkingLevelsPatch(value as string[], vendor?.vendor_thinking_levels || [],
+        undefined, vendor?.settings?.thinking_levels as Record<string, string | null> | undefined)
+      continue
+    }
     fields[key] = key === 'input' ? ((value as string[]).length ? composeInput(undefined, value as string[]) : undefined) : value
   }
   const overlay = patchCatalogModel(state.value.overlay, addForm.provider, { id, type: addForm.type }, fields)
