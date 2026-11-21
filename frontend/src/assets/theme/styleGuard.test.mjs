@@ -42,13 +42,13 @@ const RULES = [
     name: 'radius-literal',
     why: '圆角请用 var(--app-radius-xs|sm|md|lg|xl|pill)（4/6/8/10/12/999px）',
     pattern: /border(?:-[a-z]+)*-radius\s*:\s*\d+(?:\.\d+)?px/g,
-    baseline: 160,
+    baseline: 137,
   },
   {
     name: 'font-size-literal',
     why: '字号请用 var(--app-text-2xs … 4xl)（10~24px），简写写成 font: var(--app-text-sm)/1.5 …；图标尺寸用 t-icon 的 size 属性',
     pattern: /\bfont(?:-size)?\s*:\s*\d+(?:\.\d+)?px/g,
-    baseline: 33,
+    baseline: 25,
   },
   {
     name: 'motion-literal',
@@ -60,7 +60,7 @@ const RULES = [
     name: 'transition-all',
     why: 'transition: all 会让无关属性也参与动画（含 layout 属性），请列出具体属性',
     pattern: /transition\s*:\s*all\b/g,
-    baseline: 59,
+    baseline: 58,
   },
   {
     name: 'important',

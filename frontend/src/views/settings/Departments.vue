@@ -477,7 +477,7 @@ onMounted(refreshAll)
 .section-desc {
   margin: 4px 0 0;
   color: var(--td-text-color-secondary);
-  font-size: 13px;
+  font-size: var(--app-text-md);
 }
 
 .departments-header-actions {
@@ -487,7 +487,7 @@ onMounted(refreshAll)
 
 .org-card {
   border: 1px solid var(--td-component-stroke);
-  border-radius: 8px;
+  border-radius: var(--app-radius-md);
   padding: 12px 16px;
   background: var(--td-bg-color-container);
 }
@@ -501,17 +501,17 @@ onMounted(refreshAll)
 
 .org-card-title {
   font-weight: 600;
-  font-size: 14px;
+  font-size: var(--app-text-base);
 }
 
 .org-card-count {
   color: var(--td-text-color-secondary);
-  font-size: 12px;
+  font-size: var(--app-text-sm);
 }
 
 .org-empty {
   color: var(--td-text-color-placeholder);
-  font-size: 13px;
+  font-size: var(--app-text-md);
   padding: 12px 0;
 }
 

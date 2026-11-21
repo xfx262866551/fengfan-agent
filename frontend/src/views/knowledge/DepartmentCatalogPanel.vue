@@ -360,7 +360,7 @@ onMounted(() => {
 
 .catalog-section {
   border: 1px solid var(--td-component-stroke);
-  border-radius: 8px;
+  border-radius: var(--app-radius-md);
   padding: 10px 14px;
   background: var(--td-bg-color-container);
 }
@@ -373,12 +373,12 @@ onMounted(() => {
 
 .catalog-title {
   font-weight: 600;
-  font-size: 14px;
+  font-size: var(--app-text-base);
 }
 
 .catalog-sub {
   color: var(--td-text-color-placeholder);
-  font-size: 12px;
+  font-size: var(--app-text-sm);
   flex: 1;
 }
 
@@ -399,7 +399,7 @@ onMounted(() => {
 
 .catalog-name {
   flex: 1;
-  font-size: 13px;
+  font-size: var(--app-text-md);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -407,12 +407,12 @@ onMounted(() => {
 
 .catalog-count {
   color: var(--td-text-color-secondary);
-  font-size: 12px;
+  font-size: var(--app-text-sm);
 }
 
 .catalog-own-hint {
   color: var(--td-text-color-placeholder);
-  font-size: 12px;
+  font-size: var(--app-text-sm);
 }
 
 .grant-list {
@@ -451,7 +451,7 @@ onMounted(() => {
 /* 任务39/A34：申请记录里的审批意见，稍暗以区别于主字段。 */
 .borrow-comment {
   color: var(--td-text-color-secondary);
-  font-size: 12px;
+  font-size: var(--app-text-sm);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

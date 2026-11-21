@@ -9570,7 +9570,7 @@ export default {
     apiChats: 'API 会话',
     noSessions: '暂无对话'
   ,
-    externalDataSources: '外部数据源',
+    externalDataSources: '数据中台',
     documentWorkflows: '文档工作流',
     marketing: '营销工具',
   },
@@ -9806,6 +9806,10 @@ export default {
     brandKbHint: '选择后由服务端按关键词检索品牌规范（最多 5 段、约 4000 字），与手动文本合并。',
   },
   documentWorkflows: {
+    scopeLabel: '审批部门视角',
+    scopeAll: '总公司（当前空间）',
+    ownerDept: '所属部门',
+
     title: '文档工作流',
     description: '起草 → 人审 → 下发。审批通过前不能下发；改出新版本会重新进入审核。',
     create: '新建文档',

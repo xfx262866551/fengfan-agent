@@ -523,7 +523,7 @@ watch(
       var(--embed-primary, var(--td-brand-color)) 14%,
       var(--td-component-stroke)
     );
-    border-radius: 4px 14px 14px 14px;
+    border-radius: var(--app-radius-xs) 14px 14px 14px;
     box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
   }
 }

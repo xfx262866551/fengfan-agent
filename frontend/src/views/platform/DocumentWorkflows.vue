@@ -12,6 +12,21 @@
         </t-button>
       </div>
 
+      <!-- 任务127/A67：总公司管理员的审批部门视角（任务116 后端的跨子租户审批
+           在页面的入口）。部门管理员/成员看不到这个选择器。 -->
+      <div v-if="authStore.isCompanyAdmin && departments.length" class="docwf-scope">
+        <span class="docwf-scope__label">{{ t('documentWorkflows.scopeLabel') }}</span>
+        <t-select v-model="selectedTenantId" size="small" class="docwf-scope__select">
+          <t-option :value="0" :label="t('documentWorkflows.scopeAll')" />
+          <t-option
+            v-for="dept in departments"
+            :key="dept.id"
+            :value="dept.id"
+            :label="dept.name"
+          />
+        </t-select>
+      </div>
+
       <div v-if="!loading && !rows.length" class="docwf-empty">
         <t-icon name="file" size="40px" />
         <p>{{ t('documentWorkflows.empty') }}</p>
@@ -35,6 +50,7 @@
         <template #doc_type="{ row }">
           {{ t(`documentWorkflows.types.${row.doc_type}`) }}
         </template>
+        <template #tenant_id="{ row }">{{ tenantLabel(row.tenant_id) }}</template>
         <template #version="{ row }">v{{ row.current_version }}</template>
         <template #updated_at="{ row }">{{ formatDate(row.updated_at) }}</template>
         <template #actions="{ row }">
@@ -169,7 +185,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useAuthStore } from '@/stores/auth'
@@ -188,6 +204,7 @@ import {
   type DocumentWorkflowDetail,
   type DocumentWorkflowVersion,
 } from '@/api/document-workflow'
+import { listDepartments } from '@/api/organization/departments'
 
 const { t } = useI18n()
 const authStore = useAuthStore()
@@ -198,7 +215,31 @@ const rows = ref<DocumentWorkflow[]>([])
 const loading = ref(false)
 const tenantId = computed(() => authStore.currentTenantId || 0)
 
+// 任务127/A67：总公司管理员的「审批部门视角」。
+// 总公司管理员在根租户下只有公司库/个人库的业务，下属部门（租户）的待审公文
+// 需要显式切视角才看得到；部门管理员/成员没有这个选择器，行为不变。
+const selectedTenantId = ref<number | 0>(0)
+const departments = ref<Array<{ id: number; name: string }>>([])
+/** 实际查询用的租户：选中部门则用它，否则用当前空间。 */
+const activeTenantId = computed(() => selectedTenantId.value || tenantId.value)
+
+async function loadDepartments() {
+  if (!authStore.isCompanyAdmin) return
+  try {
+    const resp = await listDepartments()
+    const list = (resp?.data ?? resp ?? []) as any[]
+    departments.value = (Array.isArray(list) ? list : [])
+      .filter((d) => d && (!d.status || d.status === 'active'))
+      .map((d) => ({ id: Number(d.id), name: String(d.name ?? d.id) }))
+  } catch {
+    // 部门列表拉不到不影响本部门视角
+  }
+}
+
 const columns = computed(() => [
+  ...(authStore.isCompanyAdmin
+    ? [{ colKey: 'tenant_id', title: t('documentWorkflows.ownerDept'), width: 140 }]
+    : []),
   { colKey: 'title', title: t('documentWorkflows.name'), width: 260 },
   { colKey: 'doc_type', title: t('documentWorkflows.docType'), width: 120 },
   { colKey: 'status', title: t('documentWorkflows.statusLabel'), width: 130 },
@@ -206,6 +247,14 @@ const columns = computed(() => [
   { colKey: 'updated_at', title: t('documentWorkflows.updatedAt'), width: 180 },
   { colKey: 'actions', title: t('documentWorkflows.actions'), width: 100 },
 ])
+
+/** 任务127：把文档归属租户显示成部门名（总公司显示「总公司」）。 */
+function tenantLabel(rowTenantId?: number) {
+  if (!rowTenantId) return '-'
+  if (rowTenantId === tenantId.value) return t('documentWorkflows.scopeAll')
+  const dept = departments.value.find((d) => d.id === rowTenantId)
+  return dept?.name || `#${rowTenantId}`
+}
 
 function statusTheme(status: string) {
   switch (status) {
@@ -228,10 +277,10 @@ function formatDate(value?: string) {
 }
 
 async function load() {
-  if (!tenantId.value) return
+  if (!activeTenantId.value) return
   loading.value = true
   try {
-    const resp = await listDocumentWorkflows(tenantId.value)
+    const resp = await listDocumentWorkflows(activeTenantId.value)
     rows.value = resp.data || []
   } catch (err: any) {
     MessagePlugin.error(err?.message || t('documentWorkflows.loadFailed'))
@@ -240,7 +289,15 @@ async function load() {
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  void loadDepartments()
+  void load()
+})
+
+// 切换审批视角后重新拉列表。
+watch(activeTenantId, () => {
+  void load()
+})
 
 // ---------------------------------------------------------------- 新建
 
@@ -309,7 +366,11 @@ const displayContent = computed(() => {
 
 const latest = computed<DocumentWorkflowVersion | null>(() => detail.value?.versions[0] || null)
 
-const isAdmin = computed(() => authStore.hasRole('admin'))
+// 任务127/A67：总公司管理员（公司根租户 owner/admin 成员）也是审批人——
+// 任务116 后端已放开跨子租户审批，前端判定必须同口径，否则按钮不出现。
+const isAdmin = computed(
+  () => authStore.hasRole('admin') || authStore.hasRole('owner') || authStore.isCompanyAdmin,
+)
 const currentUserId = computed(() => authStore.user?.id || '')
 const canEdit = computed(() => {
   const status = detail.value?.workflow.status
@@ -503,7 +564,7 @@ async function copyExport() {
 .docwf-desc {
   margin: 0;
   color: var(--td-text-color-secondary);
-  font-size: 13px;
+  font-size: var(--app-text-md);
 }
 
 .docwf-empty {
@@ -518,12 +579,12 @@ async function copyExport() {
   gap: 12px;
   margin-bottom: 12px;
   color: var(--td-text-color-secondary);
-  font-size: 13px;
+  font-size: var(--app-text-md);
 }
 
 .docwf-muted {
   color: var(--td-text-color-placeholder);
-  font-size: 12px;
+  font-size: var(--app-text-sm);
 }
 
 .docwf-actions {
@@ -539,7 +600,7 @@ async function copyExport() {
 
 .docwf-hint {
   margin: -4px 0 12px;
-  font-size: 12px;
+  font-size: var(--app-text-sm);
   color: var(--td-warning-color);
 }
 
@@ -548,7 +609,7 @@ async function copyExport() {
   overflow: auto;
   padding: 14px 16px;
   border: 1px solid var(--td-component-stroke);
-  border-radius: 8px;
+  border-radius: var(--app-radius-md);
   background: var(--td-bg-color-container);
 }
 
@@ -557,13 +618,13 @@ async function copyExport() {
   white-space: pre-wrap;
   word-break: break-word;
   font-family: inherit;
-  font-size: 13px;
+  font-size: var(--app-text-md);
   line-height: 1.7;
 }
 
 .docwf-subtitle {
   margin: 20px 0 10px;
-  font-size: 15px;
+  font-size: var(--app-text-lg);
 }
 
 .docwf-versions {
@@ -574,7 +635,7 @@ async function copyExport() {
 
 .docwf-version {
   padding: 10px 12px;
-  border-radius: 6px;
+  border-radius: var(--app-radius-sm);
   cursor: pointer;
 }
 
@@ -587,12 +648,12 @@ async function copyExport() {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: var(--app-text-md);
 }
 
 .docwf-comment-line {
   margin: 6px 0 0;
-  font-size: 12px;
+  font-size: var(--app-text-sm);
   color: var(--td-text-color-secondary);
 }
 </style>

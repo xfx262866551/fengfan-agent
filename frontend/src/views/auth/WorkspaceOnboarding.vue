@@ -316,7 +316,7 @@ async function handleLogout() {
 h1 {
   margin: 0;
   color: var(--td-text-color-primary);
-  font-size: 24px;
+  font-size: var(--app-text-4xl);
   line-height: 1.35;
 }
 

@@ -6734,7 +6734,7 @@ const handleSave = async () => {
 
   // Document KB
   &.doc-icon {
-    background: rgba(16, 185, 129, 0.1);
+    background: color-mix(in srgb, var(--td-brand-color) 10%, transparent);
     color: var(--td-success-color);
   }
 
@@ -6832,7 +6832,7 @@ const handleSave = async () => {
   .t-select-option {
     height: auto !important;
     padding: 6px 10px;
-    border-radius: 6px;
+    border-radius: var(--app-radius-sm);
     margin: 2px 0;
     white-space: normal;
   }

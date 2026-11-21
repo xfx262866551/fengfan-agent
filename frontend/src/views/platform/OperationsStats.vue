@@ -148,7 +148,7 @@ onMounted(load)
   align-items: center;
   gap: 8px;
   margin: 0;
-  font-size: 20px;
+  font-size: var(--app-text-3xl);
   font-weight: 600;
 }
 
@@ -166,7 +166,7 @@ onMounted(load)
 .header-subtitle {
   margin: 8px 0 0;
   color: var(--td-text-color-secondary);
-  font-size: 13px;
+  font-size: var(--app-text-md);
 }
 
 .stats-grid {
@@ -184,7 +184,7 @@ onMounted(load)
 
 .stat-label {
   color: var(--td-text-color-secondary);
-  font-size: 13px;
+  font-size: var(--app-text-md);
 }
 
 .stat-value {

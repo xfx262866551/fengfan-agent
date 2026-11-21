@@ -3391,7 +3391,7 @@ const getImgSrc = (url: string) => {
   background: var(--td-bg-color-secondarycontainer);
   border: 1px solid var(--td-component-stroke);
   border-bottom: 0;
-  border-radius: 10px 10px 0 0;
+  border-radius: var(--app-radius-lg) 10px 0 0;
 }
 
 .steer-queue-item {

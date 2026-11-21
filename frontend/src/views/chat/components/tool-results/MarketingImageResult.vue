@@ -84,8 +84,8 @@ const altText = computed(() => {
   display: inline-flex;
   align-items: center;
   padding: 1px 8px;
-  border-radius: 10px;
-  font-size: 12px;
+  border-radius: var(--app-radius-lg);
+  font-size: var(--app-text-sm);
   color: var(--td-text-color-secondary);
   background: var(--td-bg-color-secondarycontainer);
   border: 1px solid var(--td-component-stroke);

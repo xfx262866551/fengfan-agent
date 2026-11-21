@@ -60,11 +60,14 @@ export type CanvasVersion = {
 
 export const CANVAS_MAX_VERSIONS = 10
 
-// 任务126/A69：知识问答引用占位标签（<kb doc="..." chunk_id="..." />）在对话
-// 气泡里渲染成角标，推入画布前剥离——画布正文是给用户阅读的文稿，不是协议流。
-function stripKbTags(text: string): string {
-  return text.replace(/<kb\b[^>]*\/\?>/gi, '')
-}
+// 任务126/A69：画布清洗与门禁判定在 utils/canvasGate（纯函数），
+// 这里重新导出以保持既有调用面（组件只从 store 取）。
+import {
+  isWorkflowCanvasPayload,
+  isWorkflowDownloadBlocked,
+  stripKbTags,
+} from '@/utils/canvasGate'
+export { isWorkflowCanvasPayload, isWorkflowDownloadBlocked, stripKbTags }
 
 export const CANVAS_PANEL_MIN_WIDTH = 360
 export const CANVAS_PANEL_MAX_WIDTH = 1200

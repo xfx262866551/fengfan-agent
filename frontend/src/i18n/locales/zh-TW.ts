@@ -9570,7 +9570,7 @@ export default {
     apiChats: 'API 會話',
     noSessions: '暫無對話'
   ,
-    externalDataSources: '外部資料源',
+    externalDataSources: '數據中台',
     documentWorkflows: '文件工作流',
     marketing: '行銷工具',
   },
@@ -9803,6 +9803,10 @@ export default {
     brandKbHint: '選擇後由伺服器按關鍵詞檢索品牌規範（最多 5 段、約 4000 字），與手動文字合併。',
   },
   documentWorkflows: {
+    scopeLabel: '審批部門視角',
+    scopeAll: '總公司（當前空間）',
+    ownerDept: '所屬部門',
+
     title: '文件工作流',
     description: '起草 → 人審 → 下發。審批通過前不能下發；改出新版本會重新進入審核。',
     create: '新增文件',

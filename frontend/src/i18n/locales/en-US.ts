@@ -716,7 +716,7 @@ export default {
     apiChats: 'API sessions',
     noSessions: 'No conversations yet'
   ,
-    externalDataSources: 'External data sources',
+    externalDataSources: 'Data Platform',
     documentWorkflows: 'Document workflows',
     marketing: 'Marketing tools',
   },
@@ -9813,6 +9813,10 @@ export default {
     brandKbHint: 'The server runs a keyword search on the selected KB (up to 5 chunks, ~4000 chars) and merges it with the text below.',
   },
   documentWorkflows: {
+    scopeLabel: 'Approval scope',
+    scopeAll: 'Company (current workspace)',
+    ownerDept: 'Department',
+
     title: 'Document workflows',
     description: 'Draft → human review → release. Nothing can be released before approval; a new revision goes back to review.',
     create: 'New document',

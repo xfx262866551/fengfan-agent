@@ -716,7 +716,7 @@ export default {
     apiChats: 'APIセッション',
     noSessions: '会話はまだありません'
   ,
-    externalDataSources: '外部データソース',
+    externalDataSources: 'データプラットフォーム',
     documentWorkflows: '文書ワークフロー',
     marketing: 'マーケティングツール',
   },
@@ -9807,6 +9807,10 @@ export default {
     brandKbHint: '選択した知識ベースをキーワード検索し（最大 5 件・約 4000 文字）、下のテキストと結合します。',
   },
   documentWorkflows: {
+    scopeLabel: '承認スコープ',
+    scopeAll: '本社（現在のワークスペース）',
+    ownerDept: '所属部門',
+
     title: '文書ワークフロー',
     description: '起草 → 人によるレビュー → 配布。承認前に配布できません。新しい版にすると再レビューになります。',
     create: '文書を作成',

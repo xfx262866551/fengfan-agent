@@ -219,7 +219,7 @@ function download() {
 .mk-desc {
   margin: 0 0 20px;
   color: var(--td-text-color-secondary);
-  font-size: 13px;
+  font-size: var(--app-text-md);
 }
 
 .mk-grid {
@@ -237,13 +237,13 @@ function download() {
 .mk-card {
   padding: 18px 20px;
   border: 1px solid var(--td-component-stroke);
-  border-radius: 10px;
+  border-radius: var(--app-radius-lg);
   background: var(--td-bg-color-container);
 }
 
 .mk-card h3 {
   margin: 0 0 14px;
-  font-size: 15px;
+  font-size: var(--app-text-lg);
 }
 
 .mk-field {
@@ -253,19 +253,19 @@ function download() {
 .mk-field label {
   display: block;
   margin-bottom: 6px;
-  font-size: 13px;
+  font-size: var(--app-text-md);
   color: var(--td-text-color-primary);
 }
 
 .mk-hint {
   margin: 6px 0 0;
-  font-size: 12px;
+  font-size: var(--app-text-sm);
   color: var(--td-text-color-placeholder);
 }
 
 .mk-warn {
   margin: 10px 0 0;
-  font-size: 12px;
+  font-size: var(--app-text-sm);
   color: var(--td-warning-color);
 }
 
@@ -282,7 +282,7 @@ function download() {
 .mk-size label {
   display: block;
   margin-bottom: 6px;
-  font-size: 13px;
+  font-size: var(--app-text-md);
 }
 
 .mk-preview {
@@ -293,7 +293,7 @@ function download() {
   width: 100%;
   max-height: 460px;
   object-fit: contain;
-  border-radius: 8px;
+  border-radius: var(--app-radius-md);
   background: var(--td-bg-color-component);
 }
 
@@ -303,7 +303,7 @@ function download() {
   justify-content: space-between;
   gap: 12px;
   margin-top: 8px;
-  font-size: 12px;
+  font-size: var(--app-text-sm);
   color: var(--td-text-color-placeholder);
 }
 </style>

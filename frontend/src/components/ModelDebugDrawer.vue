@@ -888,7 +888,7 @@ onBeforeUnmount(() => {
   border-radius: var(--app-radius-md);
   background: var(--td-bg-color-secondarycontainer);
   color: var(--td-text-color-primary);
-  font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font: var(--app-text-sm)/1.6 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -908,7 +908,7 @@ onBeforeUnmount(() => {
   .t-select-option {
     height: auto !important;
     padding: 6px 10px;
-    border-radius: 6px;
+    border-radius: var(--app-radius-sm);
     margin: 2px 0;
     white-space: normal;
   }

@@ -9569,7 +9569,7 @@ export default {
     apiChats: 'API 세션',
     noSessions: '대화가 없습니다'
   ,
-    externalDataSources: '외부 데이터 소스',
+    externalDataSources: '데이터 플랫폼',
     documentWorkflows: '문서 워크플로',
     marketing: '마케팅 도구',
   },
@@ -9807,6 +9807,10 @@ export default {
     brandKbHint: '선택한 지식 베이스를 키워드로 검색해(최대 5개, 약 4000자) 아래 텍스트와 합칩니다.',
   },
   documentWorkflows: {
+    scopeLabel: '승인 범위',
+    scopeAll: '본사(현재 워크스페이스)',
+    ownerDept: '소속 부서',
+
     title: '문서 워크플로',
     description: '초안 → 사람 검토 → 배포. 승인 전에는 배포할 수 없고, 새 버전을 만들면 다시 검토합니다.',
     create: '문서 만들기',

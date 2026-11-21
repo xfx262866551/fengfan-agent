@@ -831,13 +831,13 @@ onMounted(load)
 }
 .ext-ds-title {
   margin: 0 0 4px;
-  font-size: 20px;
+  font-size: var(--app-text-3xl);
   font-weight: 600;
 }
 .ext-ds-desc {
   margin: 0;
   color: var(--td-text-color-secondary);
-  font-size: 13px;
+  font-size: var(--app-text-md);
 }
 .ext-ds-alert {
   margin-bottom: 16px;
@@ -851,12 +851,12 @@ onMounted(load)
   font-weight: 500;
 }
 .ext-ds-driver {
-  font-size: 12px;
+  font-size: var(--app-text-sm);
   color: var(--td-text-color-placeholder);
   text-transform: uppercase;
 }
 .ext-ds-target {
-  font-size: 12px;
+  font-size: var(--app-text-sm);
   color: var(--td-text-color-secondary);
   word-break: break-all;
 }
@@ -867,16 +867,16 @@ onMounted(load)
 }
 .ext-ds-error {
   margin-top: 4px;
-  font-size: 12px;
+  font-size: var(--app-text-sm);
   color: var(--td-error-color);
   word-break: break-all;
 }
 .ext-ds-muted {
   color: var(--td-text-color-placeholder);
-  font-size: 13px;
+  font-size: var(--app-text-md);
 }
 .ext-ds-scanned {
-  font-size: 12px;
+  font-size: var(--app-text-sm);
   color: var(--td-text-color-secondary);
 }
 .ext-ds-actions {
@@ -897,7 +897,7 @@ onMounted(load)
 .ext-ds-evidence {
   margin: 12px 0 0;
   padding-left: 20px;
-  font-size: 12px;
+  font-size: var(--app-text-sm);
   color: var(--td-text-color-secondary);
 }
 .ext-ds-cols {
@@ -914,11 +914,11 @@ onMounted(load)
 }
 .ext-ds-col-name {
   min-width: 110px;
-  font-size: 12px;
+  font-size: var(--app-text-sm);
 }
 .ext-ds-col-type {
   min-width: 70px;
-  font-size: 11px;
+  font-size: var(--app-text-xs);
   color: var(--td-text-color-placeholder);
 }
 .ext-ds-col-business {

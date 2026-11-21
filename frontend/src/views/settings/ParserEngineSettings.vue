@@ -834,7 +834,7 @@ onMounted(loadAll)
 // 解析引擎徽章配色 —— 内置/官方系绿，外部工具按性质各取一色。
 .engine-card--builtin .engine-card__badge,
 .engine-card--weknoracloud .engine-card__badge {
-  .provider-card-badge-color(#07c05f);
+  .provider-card-badge-color(var(--td-brand-color));
 }
 .engine-card--simple .engine-card__badge {
   .provider-card-badge-color(#464646);

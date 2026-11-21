@@ -325,7 +325,7 @@ onUnmounted(stopPolling)
   align-items: center;
   gap: 6px;
   margin-top: 8px;
-  font-size: 12px;
+  font-size: var(--app-text-sm);
   color: var(--td-text-color-secondary);
 }
 
@@ -338,7 +338,7 @@ onUnmounted(stopPolling)
 }
 
 .eval-status {
-  font-size: 13px;
+  font-size: var(--app-text-md);
   color: var(--td-text-color-secondary);
   display: inline-flex;
   align-items: center;
@@ -366,13 +366,13 @@ onUnmounted(stopPolling)
   padding: 32px;
   text-align: center;
   color: var(--td-text-color-placeholder);
-  font-size: 13px;
+  font-size: var(--app-text-md);
 }
 
 .eval-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13px;
+  font-size: var(--app-text-md);
 }
 
 .eval-table th {
@@ -416,7 +416,7 @@ onUnmounted(stopPolling)
 
 .eval-cell--reason {
   color: var(--td-text-color-secondary);
-  font-size: 12px;
+  font-size: var(--app-text-sm);
 }
 
 .eval-cell--action {
@@ -453,12 +453,12 @@ onUnmounted(stopPolling)
 }
 
 .eval-compare__none {
-  font-size: 13px;
+  font-size: var(--app-text-md);
   color: var(--td-text-color-placeholder);
 }
 
 .eval-compare__summary {
-  font-size: 13px;
+  font-size: var(--app-text-md);
   margin-bottom: 10px;
 }
 
@@ -476,7 +476,7 @@ onUnmounted(stopPolling)
 .eval-diff {
   margin-bottom: 12px;
   padding: 10px 12px;
-  border-radius: 6px;
+  border-radius: var(--app-radius-sm);
   background: var(--td-bg-color-container);
   border: 1px solid var(--td-component-stroke);
 }
@@ -495,7 +495,7 @@ onUnmounted(stopPolling)
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 13px;
+  font-size: var(--app-text-md);
   font-weight: 600;
   margin-bottom: 6px;
 }
@@ -503,7 +503,7 @@ onUnmounted(stopPolling)
 .eval-diff ul {
   margin: 0;
   padding-left: 20px;
-  font-size: 12px;
+  font-size: var(--app-text-sm);
   line-height: 1.8;
 }
 
@@ -516,7 +516,7 @@ onUnmounted(stopPolling)
 }
 
 .eval-cases__title {
-  font-size: 13px;
+  font-size: var(--app-text-md);
   font-weight: 600;
   margin-bottom: 8px;
 }

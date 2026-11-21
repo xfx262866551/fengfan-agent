@@ -508,9 +508,9 @@ function stopResize() {
   gap: 5px;
   padding: 3px 9px;
   border: 1px solid var(--td-component-stroke);
-  border-radius: 12px;
+  border-radius: var(--app-radius-xl);
   background: var(--td-bg-color-secondarycontainer);
-  font-size: 12px;
+  font-size: var(--app-text-sm);
   color: var(--td-text-color-secondary);
   cursor: pointer;
   white-space: nowrap;
@@ -541,7 +541,7 @@ function stopResize() {
 .canvas-header__title {
   flex: 1;
   min-width: 0;
-  font-size: 14px;
+  font-size: var(--app-text-base);
   font-weight: 600;
   color: var(--td-text-color-primary);
   overflow: hidden;
@@ -564,7 +564,7 @@ function stopResize() {
   overflow: auto;
   white-space: pre-wrap;
   word-break: break-word;
-  font-size: 13px;
+  font-size: var(--app-text-md);
   line-height: 1.7;
   font-family: inherit;
   color: var(--td-text-color-primary);
@@ -590,7 +590,7 @@ function stopResize() {
 .canvas-image {
   max-width: 100%;
   height: auto;
-  border-radius: 4px;
+  border-radius: var(--app-radius-xs);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
 }
 
@@ -607,9 +607,9 @@ function stopResize() {
   color: var(--td-text-color-placeholder);
   text-align: center;
 
-  p { margin: 0; font-size: 13px; }
+  p { margin: 0; font-size: var(--app-text-md); }
 
-  &__hint { font-size: 12px; }
+  &__hint { font-size: var(--app-text-sm); }
 
   &__samples {
     display: flex;
