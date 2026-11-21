@@ -13,6 +13,8 @@ export const AUDIT_ACTION_I18N_ROOTS = {
   tenantMember: 'tenantMember.audit.action',
   systemGlobal: 'system.globalSettings.audit.action',
   kbActivity: 'knowledgeEditor.activity.actions',
+  // 文档工作流（任务127 返工）：起草/提交/审批/下发/导出。
+  docWorkflow: 'documentWorkflows.audit.action',
 } as const
 
 /** Workspace membership / invitation audit events (tenantMember drawer). */
@@ -120,11 +122,25 @@ export const KB_ACTIVITY_I18N_ROOTS = {
   detailValues: 'knowledgeEditor.activity.detailValues',
 } as const
 
+/** 文档工作流审计事件（任务127 返工）——与 internal/types/audit_log.go 的
+ * AuditActionDoc* 常量一一对应。新加导出事件时必须同时进这个列表，
+ * `npm run check-i18n` 才会强制六个语言包补齐扁平键。 */
+export const DOC_WORKFLOW_AUDIT_ACTIONS = [
+  'doc.workflow_created',
+  'doc.draft_generated',
+  'doc.submitted',
+  'doc.approved',
+  'doc.rejected',
+  'doc.published',
+  'doc.exported',
+] as const
+
 /** Locale object paths whose children use flat keys containing dots. */
 export const FLAT_KEY_BAG_PATHS = [
   AUDIT_ACTION_I18N_ROOTS.tenantMember,
   AUDIT_ACTION_I18N_ROOTS.systemGlobal,
   AUDIT_ACTION_I18N_ROOTS.kbActivity,
+  AUDIT_ACTION_I18N_ROOTS.docWorkflow,
 ] as const
 
 export type FlatKeyBagPath = (typeof FLAT_KEY_BAG_PATHS)[number]
@@ -136,4 +152,5 @@ export const REGISTERED_AUDIT_ACTION_ENTRIES: ReadonlyArray<{
   { root: AUDIT_ACTION_I18N_ROOTS.tenantMember, actions: TENANT_MEMBER_AUDIT_ACTIONS },
   { root: AUDIT_ACTION_I18N_ROOTS.systemGlobal, actions: SYSTEM_GLOBAL_AUDIT_ACTIONS },
   { root: AUDIT_ACTION_I18N_ROOTS.kbActivity, actions: KB_ACTIVITY_ACTIONS },
+  { root: AUDIT_ACTION_I18N_ROOTS.docWorkflow, actions: DOC_WORKFLOW_AUDIT_ACTIONS },
 ]

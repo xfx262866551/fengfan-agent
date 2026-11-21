@@ -12,6 +12,23 @@ export type WorkflowGateShape = {
   workflowId?: string
   workflowStatus?: string
   docType?: string
+  /** 数据中台问数结果挂在这里（任务125）；有列即结构化透视表，不是公文。 */
+  dataView?: { columns?: string[] }
+}
+
+/**
+ * 顶部「提交审批 / 待审批」状态条是否显示（任务124/125 返工 P1-4）。
+ *
+ * 数据中台问数推上来的画布内容同样是 `kind: 'text'`（`data` 存 Markdown
+ * 兼容后备，`dataView` 携带结构化表格）。若仍按 kind 判定，用户会在 OA
+ * 透视表上方看到莫名其妙的「提交审批」公文按钮——点下去会凭空建一份
+ * 公文工作流。所以有结构化列时一律不显示公文门禁。
+ */
+export function shouldShowWorkflowGate(
+  payload: WorkflowGateShape | null | undefined,
+): boolean {
+  if (!payload || payload.kind !== 'text') return false
+  return !(payload.dataView?.columns?.length)
 }
 
 /**

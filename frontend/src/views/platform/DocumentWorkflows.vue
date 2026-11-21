@@ -17,7 +17,8 @@
       <div v-if="authStore.isCompanyAdmin && departments.length" class="docwf-scope">
         <span class="docwf-scope__label">{{ t('documentWorkflows.scopeLabel') }}</span>
         <t-select v-model="selectedTenantId" size="small" class="docwf-scope__select">
-          <t-option :value="0" :label="t('documentWorkflows.scopeAll')" />
+          <!-- 0 = 全公司（总公司 + 全部下属部门聚合），总公司管理员默认视角 -->
+          <t-option :value="0" :label="t('documentWorkflows.scopeCompany')" />
           <t-option
             v-for="dept in departments"
             :key="dept.id"
@@ -40,7 +41,7 @@
         :loading="loading"
         :hover="true"
         table-layout="auto"
-        @row-click="(ctx: any) => openDetail(ctx.row.id)"
+        @row-click="(ctx: any) => openDetail(ctx.row.id, ctx.row.tenant_id)"
       >
         <template #status="{ row }">
           <t-tag :theme="statusTheme(row.status)" variant="light">
@@ -54,7 +55,7 @@
         <template #version="{ row }">v{{ row.current_version }}</template>
         <template #updated_at="{ row }">{{ formatDate(row.updated_at) }}</template>
         <template #actions="{ row }">
-          <t-button size="small" variant="text" @click.stop="openDetail(row.id)">
+          <t-button size="small" variant="text" @click.stop="openDetail(row.id, row.tenant_id)">
             {{ t('documentWorkflows.open') }}
           </t-button>
         </template>
@@ -194,7 +195,7 @@ import {
   exportDocumentWorkflow,
   generateDocumentDraft,
   getDocumentWorkflow,
-  listDocumentWorkflows,
+  listDocumentWorkflowsForScope,
   publishDocumentWorkflow,
   reviewDocumentWorkflow,
   saveDocumentDraft,
@@ -213,15 +214,24 @@ const DOC_TYPES: DocumentType[] = ['general', 'gongwen', 'weekly', 'report', 'co
 
 const rows = ref<DocumentWorkflow[]>([])
 const loading = ref(false)
-const tenantId = computed(() => authStore.currentTenantId || 0)
+const tenantId = computed<number>(() => Number(authStore.currentTenantId) || 0)
 
 // 任务127/A67：总公司管理员的「审批部门视角」。
 // 总公司管理员在根租户下只有公司库/个人库的业务，下属部门（租户）的待审公文
 // 需要显式切视角才看得到；部门管理员/成员没有这个选择器，行为不变。
+// 0 = 全公司聚合（后端 ?scope=all），是总公司管理员默认视角。
 const selectedTenantId = ref<number | 0>(0)
 const departments = ref<Array<{ id: number; name: string }>>([])
-/** 实际查询用的租户：选中部门则用它，否则用当前空间。 */
-const activeTenantId = computed(() => selectedTenantId.value || tenantId.value)
+/** 实际查询用的租户：0 表示全公司聚合；选中部门则用该部门 ID。 */
+const activeTenantId = computed<number>(() => {
+  if (!authStore.isCompanyAdmin) return tenantId.value
+  return selectedTenantId.value
+})
+
+/** 文档操作必须打到「文档所属租户」而不是当前视角租户（任务127 返工）。 */
+function scopeTenantId(detailTenantId?: number): number {
+  return Number(detailTenantId) || activeTenantId.value || tenantId.value
+}
 
 async function loadDepartments() {
   if (!authStore.isCompanyAdmin) return
@@ -277,10 +287,10 @@ function formatDate(value?: string) {
 }
 
 async function load() {
-  if (!activeTenantId.value) return
+  if (!authStore.isCompanyAdmin && !tenantId.value) return
   loading.value = true
   try {
-    const resp = await listDocumentWorkflows(activeTenantId.value)
+    const resp = await listDocumentWorkflowsForScope(activeTenantId.value)
     rows.value = resp.data || []
   } catch (err: any) {
     MessagePlugin.error(err?.message || t('documentWorkflows.loadFailed'))
@@ -334,7 +344,7 @@ async function create() {
     MessagePlugin.success(t('documentWorkflows.created'))
     createVisible.value = false
     await load()
-    if (resp.data?.workflow) await openDetail(resp.data.workflow.id)
+    if (resp.data?.workflow) await openDetail(resp.data.workflow.id, resp.data.workflow.tenant_id)
   } catch (err: any) {
     MessagePlugin.error(err?.message || t('documentWorkflows.actionFailed'))
   } finally {
@@ -392,14 +402,14 @@ const canExport = computed(
   () => detail.value?.workflow.status === 'approved' || detail.value?.workflow.status === 'published',
 )
 
-async function openDetail(id: string) {
+async function openDetail(id: string, rowTenantId?: number) {
   detailVisible.value = true
   detailLoading.value = true
   editing.value = false
   exported.value = null
   reviewComment.value = ''
   try {
-    const resp = await getDocumentWorkflow(tenantId.value, id)
+    const resp = await getDocumentWorkflow(scopeTenantId(rowTenantId), id)
     detail.value = resp.data
     selectedVersionId.value = resp.data.versions[0]?.id || ''
   } catch (err: any) {
@@ -422,10 +432,15 @@ function startEdit() {
 }
 
 async function refresh(id: string) {
-  const resp = await getDocumentWorkflow(tenantId.value, id)
+  const resp = await getDocumentWorkflow(scopeTenantId(detail.value?.workflow.tenant_id), id)
   detail.value = resp.data
   selectedVersionId.value = resp.data.versions[0]?.id || ''
   await load()
+}
+
+/** 当前文档所属租户：所有详情操作都打到这里，而不是当前筛选视角（任务127 返工）。 */
+function currentDocTenantId(): number {
+  return scopeTenantId(detail.value?.workflow.tenant_id)
 }
 
 async function saveDraft() {
@@ -433,7 +448,7 @@ async function saveDraft() {
   if (!id) return
   busy.value = 'save'
   try {
-    await saveDocumentDraft(tenantId.value, id, { content: draftText.value, note: 'manual edit' })
+    await saveDocumentDraft(currentDocTenantId(), id, { content: draftText.value, note: 'manual edit' })
     editing.value = false
     MessagePlugin.success(t('documentWorkflows.saved'))
     await refresh(id)
@@ -449,7 +464,7 @@ async function generate() {
   if (!id) return
   busy.value = 'generate'
   try {
-    await generateDocumentDraft(tenantId.value, id, {})
+    await generateDocumentDraft(currentDocTenantId(), id, {})
     MessagePlugin.success(t('documentWorkflows.generated'))
     await refresh(id)
   } catch (err: any) {
@@ -464,7 +479,7 @@ async function submit() {
   if (!id) return
   busy.value = 'submit'
   try {
-    await submitDocumentWorkflow(tenantId.value, id)
+    await submitDocumentWorkflow(currentDocTenantId(), id)
     MessagePlugin.success(t('documentWorkflows.submitted'))
     await refresh(id)
   } catch (err: any) {
@@ -479,7 +494,7 @@ async function review(approve: boolean) {
   if (!id) return
   busy.value = approve ? 'approve' : 'reject'
   try {
-    await reviewDocumentWorkflow(tenantId.value, id, approve, reviewComment.value.trim())
+    await reviewDocumentWorkflow(currentDocTenantId(), id, approve, reviewComment.value.trim())
     MessagePlugin.success(
       approve ? t('documentWorkflows.approved') : t('documentWorkflows.rejected'),
     )
@@ -497,7 +512,7 @@ async function publish() {
   if (!id) return
   busy.value = 'publish'
   try {
-    await publishDocumentWorkflow(tenantId.value, id)
+    await publishDocumentWorkflow(currentDocTenantId(), id)
     MessagePlugin.success(t('documentWorkflows.published'))
     await refresh(id)
   } catch (err: any) {
@@ -512,7 +527,7 @@ async function exportDoc() {
   if (!id) return
   busy.value = 'export'
   try {
-    const resp = await exportDocumentWorkflow(tenantId.value, id)
+    const resp = await exportDocumentWorkflow(currentDocTenantId(), id)
     exported.value = resp.data
     editing.value = false
     MessagePlugin.success(t('documentWorkflows.exported'))

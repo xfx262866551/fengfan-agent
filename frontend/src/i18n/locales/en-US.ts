@@ -9841,7 +9841,22 @@ export default {
   documentWorkflows: {
     scopeLabel: 'Approval scope',
     scopeAll: 'Company (current workspace)',
+    scopeCompany: 'Whole company (all departments)',
     ownerDept: 'Department',
+
+    // 任务127 返工：document workflow audit labels (flat keys keyed by
+    // audit_logs.action, mirroring internal/types/audit_log.go).
+    audit: {
+      action: {
+        'doc.workflow_created': 'Document created',
+        'doc.draft_generated': 'AI draft generated',
+        'doc.submitted': 'Submitted for review',
+        'doc.approved': 'Approved',
+        'doc.rejected': 'Rejected',
+        'doc.published': 'Published',
+        'doc.exported': 'Approved text exported',
+      },
+    },
 
     title: 'Document workflows',
     description: 'Draft → human review → release. Nothing can be released before approval; a new revision goes back to review.',

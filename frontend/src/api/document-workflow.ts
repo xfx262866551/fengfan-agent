@@ -61,6 +61,30 @@ export function listDocumentWorkflows(tenantId: number | string, limit = 100) {
   return get<{ success: boolean; data: DocumentWorkflow[] }>(`${base(tenantId)}?limit=${limit}`)
 }
 
+/**
+ * 任务127 返工：审批部门视角列表。
+ *
+ * - `tenantId > 0`：按指定租户（部门）视角列举；后端在 reviewScopes 外
+ *   直接 403（ErrDocForbidden），所以跨部门偷看不可能。
+ * - `tenantId === 0`：携带 `scope=all`，总公司管理员聚合总公司 + 全部
+ *   下属部门（非管理员退化为只看自己租户）。
+ */
+export function listDocumentWorkflowsForScope(
+  tenantId: number | string,
+  limit = 100,
+): Promise<{ success: boolean; data: DocumentWorkflow[] }> {
+  const id = Number(tenantId) || 0
+  if (id <= 0) {
+    // 路径里的 :id 是路由参数位，用 0 占位并明确要求聚合视角。
+    return get<{ success: boolean; data: DocumentWorkflow[] }>(
+      `${base(0)}?scope=all&limit=${limit}`,
+    )
+  }
+  return get<{ success: boolean; data: DocumentWorkflow[] }>(
+    `${base(id)}?limit=${limit}`,
+  )
+}
+
 export function getDocumentWorkflow(tenantId: number | string, id: string) {
   return get<{ success: boolean; data: DocumentWorkflowDetail }>(`${base(tenantId)}/${enc(id)}`)
 }

@@ -287,3 +287,28 @@ grep -nE 'panic|fatal|signal|ERROR' /e/tmp/fengfan-server.log | tail -30
 | 检索结果偏少/关键词召回为 0 | 日志出现 `Keywords retrieval failed: Unsupported query shape` | ParadeDB 版本对该查询形状不支持（2026-11-19 登记，vector 检索不受影响）；升级 ParadeDB 或改写查询 |
 | SSO 登录失败 | 钉钉 app 凭据缺失/过期 | 1) 检查 DINGTALK_APP_KEY/SECRET 环境变量；2) 查钉钉开发者后台 |
 | 成本突增 | 某用户大量搜索调用 | 1) 查 llm_usage 按 user 聚合；2) 确认是否正常业务；3) 必要时限流 |
+
+## 数据中台演练库（oa_center / oa_readonly）的生产清理（任务124 返工 P1-4）
+
+迁移 `000160_oa_datacenter_role` 与 `000161_oa_datacenter_data` 会在主库内建一个
+**演练专用**的隔离 Schema `oa_center`（4 张 OA 业务表 + 示例数据）和一个只读角色
+`oa_readonly`（非 superuser、`public` 全 REVOKE、仅 `oa_center` SELECT）。
+它是「一键装载」演示用的，**生产客户若不需要这库，必须在交付后清理**：
+
+```sql
+-- 1) 先在「数据中台」页面删除/禁用演练数据源，再执行：
+DROP SCHEMA IF EXISTS oa_center CASCADE;
+DROP ROLE IF EXISTS oa_readonly;
+```
+
+清理后同步清空 `.env` 里的 `OA_DEMO_READONLY_PASSWORD` / `OA_DEMO_DB_HOST`，
+否则管理员误点「一键装载」会得到一个连不上的半成品数据源（服务端会明确报
+`OA_DEMO_READONLY_PASSWORD is required`，而不是静默失败）。
+
+**Docker Compose 部署**：Postgres 容器名通常是 `postgres`，回环地址连不到，
+需设 `OA_DEMO_DB_HOST=postgres`；同机二进制部署保持默认 `127.0.0.1`
+（SSRF 白名单只放行这个字面量，写 `localhost` 会被受限端口拦截）。
+
+**一键装载的自愈语义**：只有「已启用且上次只读校验通过」的同名数据源会被快速
+跳过；半成品行（首次装载烧断、密码/主机变更、被停用）会在再次点击时自动
+补跑 Update → Test → Enable → ScanSchema → 白名单，不需要手工删行重建。

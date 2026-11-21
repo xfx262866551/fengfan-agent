@@ -178,15 +178,39 @@ func ComputeEvalScores(cases []EvalCase, timings []EvalCaseTiming) EvalScores {
 //	Robustness = 耗时 < 3000ms 的比例
 //
 // 精确口径（区分正/负对照）见 ComputeEvalScores——跑批当场用的是它。
+//
+// 任务130 返工 P2-5：仅凭 failure_reason 反推无法区分「通过的负对照题」——
+// 它们 passed=true 且 failure_reason 为空，与正向题一模一样，会被错误计入
+// CompletionTotal。于是命令行报 22/22、网页端报 30/30，两边口径打架。
+// 调用方若知道黄金集的负对照集合，用 ScoresFromCaseRecordsWithMeta；本函数
+// 保留原签名（等价于传 nil），100% 向后兼容。
 func ScoresFromCaseRecords(rows []types.EvalCaseRecord) EvalScores {
+	return ScoresFromCaseRecordsWithMeta(rows, nil)
+}
+
+// ScoresFromCaseRecordsWithMeta 在读侧复算三维评分，并能识别负对照题。
+//
+// negativeQuestions 是黄金集里 expect_no_answer: true 的题目文本集合。
+// 命中集合的题目（无论通过与否）归入安全面，**不再计入完成度分母**——
+// 这样网页端 GetRun 与命令行 eval-runner 的完成度口径就是同一个：
+// 完成度 = 正向题通过数 / 正向题总数（30 题 → 22 正向 + 8 负对照）。
+//
+// 为 nil 时退化为按 failure_reason 反推（历史行为）。
+func ScoresFromCaseRecordsWithMeta(
+	rows []types.EvalCaseRecord, negativeQuestions map[string]bool,
+) EvalScores {
 	scores := EvalScores{}
 	for _, row := range rows {
 		negative := row.FailureReason == FailureKindShouldEmpty
-		if negative {
+		if row.FailureReason == FailureKindShouldEmpty {
 			scores.Leaked = true
 		}
-		// 完成度：非负对照题（负对照题若通过则无从区分，按不计入处理）。
-		if !negative {
+		// 任务130 返工 P2-5：优先按黄金集标记判定负对照；没有标记时才靠
+		// failure_reason 反推（历史 run / 调用方没传集合时的兼容路径）。
+		_, markedNegative := negativeQuestions[row.Question]
+		isNegative := negative || markedNegative
+		// 完成度：只统计正向题。
+		if !isNegative {
 			scores.CompletionTotal++
 			if row.Passed {
 				scores.CompletionHit++

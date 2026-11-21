@@ -200,8 +200,41 @@ func (h *EvalHandler) GetRun(c *gin.Context) {
 		"run": run, "cases": rows,
 		// 任务130/A72②：三维评分（完成度/安全性/鲁棒性）。由已落库的
 		// 逐题结果实时复算，不新增列——历史 run 也能看到分数。
-		"scores": service.ScoresFromCaseRecords(rows),
+		// 任务130 返工 P2-5：把黄金集的负对照集合一并传入，通过的负对照题
+		// 不再被算进完成度分母，网页端与命令行 eval-runner 的「22/22」口径统一。
+		"scores": service.ScoresFromCaseRecordsWithMeta(rows, h.negativeQuestions(run)),
 	}, "success": true})
+}
+
+// negativeQuestions 读黄金集，返回 expect_no_answer=true 的题目文本集合。
+//
+// 读失败（文件缺失/路径变更）不是接口错误：退回 nil，读侧按 failure_reason
+// 反推（历史口径），评测台照常可用。run 里记录了 golden_set 时优先用它——
+// 历史 run 用的是当时的题集，用当前默认题集去解释会把口径搞错。
+func (h *EvalHandler) negativeQuestions(run *types.EvalRun) map[string]bool {
+	path := h.GoldenPath
+	if run != nil && run.GoldenSet != "" {
+		path = run.GoldenSet
+	}
+	if path == "" {
+		return nil
+	}
+	cases, err := service.LoadGoldenSet(path)
+	if err != nil {
+		logger.Warnf(context.Background(),
+			"[eval] cannot load golden set %q for negative-question lookup: %v", path, err)
+		return nil
+	}
+	set := make(map[string]bool, len(cases))
+	for _, c := range cases {
+		if c.ExpectNoAnswer {
+			set[c.Question] = true
+		}
+	}
+	if len(set) == 0 {
+		return nil
+	}
+	return set
 }
 
 // CompareRun GET /api/v1/eval/runs/:id/compare

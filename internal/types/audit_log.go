@@ -306,6 +306,10 @@ const (
 	AuditActionDocApproved        AuditAction = "doc.approved"
 	AuditActionDocRejected        AuditAction = "doc.rejected"
 	AuditActionDocPublished       AuditAction = "doc.published"
+	// AuditActionDocExported 记录每一次「已审批正文被取走」（任务127 返工）：
+	// 谁在什么时候导出了哪一版是审计链的最后一环——缺这一条，就无法证明
+	// 批过的稿子只在审批范围内流转。
+	AuditActionDocExported AuditAction = "doc.exported"
 
 	// 营销工具组（阶段2）：提示词增强与出图。
 	// 审计只记渠道/尺寸/模型/长度，不记提示词与品牌规范原文（可能含业务信息）。

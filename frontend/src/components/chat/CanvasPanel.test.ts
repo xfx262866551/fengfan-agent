@@ -3,6 +3,7 @@ import test from 'node:test'
 import {
   isWorkflowCanvasPayload,
   isWorkflowDownloadBlocked,
+  shouldShowWorkflowGate,
   stripKbTags,
 } from '../../utils/canvasGate'
 
@@ -73,4 +74,32 @@ test('plain canvas content is never gated', () => {
     isWorkflowDownloadBlocked({ kind: 'image', workflowId: 'wf-3', workflowStatus: 'draft' } as any),
     false,
   )
+})
+
+/**
+ * 任务124/125 返工 P1-4：数据中台问数结果也是 kind='text'（带 dataView），
+ * 顶部绝不能出现公文「提交审批 / 待审批」状态条。
+ */
+test('structured OA data view suppresses the submit-for-review header', () => {
+  const oaView = {
+    kind: 'text' as const,
+    data: '| 部门 | 人数 |\n| --- | --- |\n| 研发部 | 12 |',
+    dataView: { columns: ['部门', '人数'], rows: [['研发部', '12']] },
+  }
+  assert.equal(
+    shouldShowWorkflowGate(oaView),
+    false,
+    '透视表顶部不得出现「提交审批」按钮',
+  )
+
+  // 公文稿（无 dataView）仍要显示门禁。
+  assert.equal(shouldShowWorkflowGate({ kind: 'text', workflowId: 'wf-1', docType: 'gongwen' }), true)
+  // 普通文本画布也显示（与返工前行为一致：可一键把任意文本提审批）。
+  assert.equal(shouldShowWorkflowGate({ kind: 'text' }), true)
+  // 空 dataView（columns 为空数组）不算结构化表格。
+  assert.equal(shouldShowWorkflowGate({ kind: 'text', dataView: { columns: [] } }), true)
+  // 图片/网页不走公文门禁。
+  assert.equal(shouldShowWorkflowGate({ kind: 'image' }), false)
+  assert.equal(shouldShowWorkflowGate({ kind: 'webpage' }), false)
+  assert.equal(shouldShowWorkflowGate(null), false)
 })

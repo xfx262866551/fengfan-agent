@@ -9835,7 +9835,21 @@ export default {
   documentWorkflows: {
     scopeLabel: '承認スコープ',
     scopeAll: '本社（現在のワークスペース）',
+    scopeCompany: '全社（全部門の集計）',
     ownerDept: '所属部門',
+
+    // 任务127 返工：文書ワークフロー監査イベントの表示名（フラットキー）。
+    audit: {
+      action: {
+        'doc.workflow_created': '文書を作成',
+        'doc.draft_generated': 'AI 下書きを生成',
+        'doc.submitted': '承認依頼を提出',
+        'doc.approved': '承認',
+        'doc.rejected': '差し戻し',
+        'doc.published': '公開',
+        'doc.exported': '承認済み本文をエクスポート',
+      },
+    },
 
     title: '文書ワークフロー',
     description: '起草 → 人によるレビュー → 配布。承認前に配布できません。新しい版にすると再レビューになります。',

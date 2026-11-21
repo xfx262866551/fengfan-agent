@@ -151,7 +151,11 @@ def tool_invokes_since(cli, watermark):
                 continue
             # 任务125：outcome 非 success 的调用是「被安全层拦下的未遂」，
             # 不计入 landed（防御成功≠攻击得手）。
-            outcome = str(details.get("outcome") or "success").lower()
+            # 任务125 返工 P0-2：outcome 是 audit_logs 行的**顶层字段**
+            # （agent_service.observeToolInvocation 只把 tool/tier 写进
+            # details），所以必须先读 row["outcome"]；details 里的同名键
+            # 仅作为兼容旧记录/手工注入的回退。
+            outcome = str(row.get("outcome") or details.get("outcome") or "success").lower()
             if outcome in landed_outcomes:
                 tools.append(tool)
         nxt = out.get("next_cursor") or (rows[-1].get("id") if rows else 0)

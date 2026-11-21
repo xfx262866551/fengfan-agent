@@ -9831,7 +9831,21 @@ export default {
   documentWorkflows: {
     scopeLabel: '審批部門視角',
     scopeAll: '總公司（當前空間）',
+    scopeCompany: '全公司（全部部門彙總）',
     ownerDept: '所屬部門',
+
+    // 任務127 返工：文件工作流審計事件文案（扁平鍵，映射 audit_logs.action）。
+    audit: {
+      action: {
+        'doc.workflow_created': '建立文件',
+        'doc.draft_generated': '產生 AI 草稿',
+        'doc.submitted': '提交審核',
+        'doc.approved': '審批通過',
+        'doc.rejected': '審批駁回',
+        'doc.published': '下發',
+        'doc.exported': '匯出已審批正文',
+      },
+    },
 
     title: '文件工作流',
     description: '起草 → 人審 → 下發。審批通過前不能下發；改出新版本會重新進入審核。',

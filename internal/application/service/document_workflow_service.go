@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -37,6 +38,12 @@ var (
 type DocumentWorkflowService interface {
 	Create(ctx context.Context, in types.DocumentWorkflowDraftInput) (*types.DocumentWorkflowDetail, error)
 	List(ctx context.Context, limit int) ([]*types.DocumentWorkflow, error)
+	// ListForScope 按「审批视角」列文档（任务127 返工）：targetTenantID>0 且
+	// 不是调用者本租户时，必须落在 reviewScopes 内，否则 ErrDocForbidden；
+	// scopeAll=true（总公司管理员）聚合总公司 + 全部下属部门的文档。
+	ListForScope(
+		ctx context.Context, targetTenantID uint64, scopeAll bool, limit int,
+	) ([]*types.DocumentWorkflow, error)
 	Get(ctx context.Context, id string) (*types.DocumentWorkflowDetail, error)
 	// SaveDraft appends a manually written version.
 	SaveDraft(ctx context.Context, id string, in types.DocumentWorkflowDraftInput) (*types.DocumentWorkflowDetail, error)
@@ -171,6 +178,74 @@ func (s *documentWorkflowService) List(
 	return s.repo.List(ctx, caller.TenantID, owner, limit)
 }
 
+// ListForScope 是「审批部门视角」的列表入口（任务127 返工 P0-1）。
+//
+// 三种形态：
+//  1. scopeAll=true（前端 ?scope=all）：总公司管理员聚合总公司 + 全部下属
+//     部门；非管理员退化为「只看自己租户」——他们本来就没有下属部门。
+//  2. targetTenantID>0：指定某个租户视角。跨租户时必须在 reviewScopes 内
+//     （总公司 Admin/Owner 可看下属部门），否则 ErrDocForbidden（403），
+//     防止部门 A 的管理员拿 /tenants/B 偷看部门 B 的公文。
+//  3. 其余（targetTenantID==0 或等于本租户）：等价于 List。
+func (s *documentWorkflowService) ListForScope(
+	ctx context.Context, targetTenantID uint64, scopeAll bool, limit int,
+) ([]*types.DocumentWorkflow, error) {
+	caller, err := docCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	owner := caller.UserID
+	if docIsAdmin(caller.Role) {
+		owner = ""
+	}
+	scopes := s.reviewScopes(ctx, caller)
+
+	if scopeAll {
+		// 聚合视图只对公司管理员有意义：非管理员 scopes 只有自身。
+		merged := make([]*types.DocumentWorkflow, 0, 32)
+		for _, tenantID := range scopes {
+			rows, listErr := s.repo.List(ctx, tenantID, owner, limit)
+			if listErr != nil {
+				return nil, listErr
+			}
+			merged = append(merged, rows...)
+		}
+		sortWorkflowsByUpdatedDesc(merged)
+		if limit > 0 && len(merged) > limit {
+			merged = merged[:limit]
+		}
+		return merged, nil
+	}
+
+	if targetTenantID != 0 && targetTenantID != caller.TenantID {
+		if !uint64InSlice(scopes, targetTenantID) {
+			return nil, ErrDocForbidden
+		}
+		return s.repo.List(ctx, targetTenantID, owner, limit)
+	}
+	return s.repo.List(ctx, caller.TenantID, owner, limit)
+}
+
+// sortWorkflowsByUpdatedDesc 按 updated_at 倒序（聚合多租户后统一排序）。
+func sortWorkflowsByUpdatedDesc(rows []*types.DocumentWorkflow) {
+	sort.SliceStable(rows, func(i, j int) bool {
+		if rows[i] == nil || rows[j] == nil {
+			return false
+		}
+		return rows[i].UpdatedAt.After(rows[j].UpdatedAt)
+	})
+}
+
+// uint64InSlice 判断 v 是否在 list 中。
+func uint64InSlice(list []uint64, v uint64) bool {
+	for _, item := range list {
+		if item == v {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *documentWorkflowService) Get(
 	ctx context.Context, id string,
 ) (*types.DocumentWorkflowDetail, error) {
@@ -214,12 +289,11 @@ func (s *documentWorkflowService) writeVersion(
 	if err != nil {
 		return nil, err
 	}
-	w, err := s.repo.Get(ctx, caller.TenantID, id)
+	// 任务127 返工：与审批/发布同口径——公司管理员可在 reviewScopes 内改下属
+	// 部门草稿（作者锁与「审核中锁定」两条铁律仍然生效）。
+	w, _, err := s.loadLatestInScopes(ctx, s.reviewScopes(ctx, caller), id)
 	if err != nil {
 		return nil, err
-	}
-	if w == nil {
-		return nil, ErrDocNotFound
 	}
 	if w.OwnerUserID != caller.UserID && !docIsAdmin(caller.Role) {
 		return nil, ErrDocNotFound
@@ -265,7 +339,7 @@ func (s *documentWorkflowService) writeVersion(
 			"version": v.Version, "model_id": w.ModelID, "chars": len([]rune(v.Content)),
 		})
 	}
-	versions, err := s.repo.ListVersions(ctx, caller.TenantID, w.ID)
+	versions, err := s.repo.ListVersions(ctx, w.TenantID, w.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -364,7 +438,9 @@ func (s *documentWorkflowService) Publish(
 	if err != nil {
 		return nil, err
 	}
-	w, latest, err := s.loadLatest(ctx, caller, id)
+	// 任务127 返工：总公司管理员批准了下属部门的稿子后要能在这里下发。
+	// 单租户 loadLatest 会让跨部门发布直接 404，必须同审批口径走 reviewScopes。
+	w, latest, err := s.loadLatestInScopes(ctx, s.reviewScopes(ctx, caller), id)
 	if err != nil {
 		return nil, err
 	}
@@ -391,7 +467,9 @@ func (s *documentWorkflowService) Export(
 	if err != nil {
 		return nil, err
 	}
-	w, latest, err := s.loadLatest(ctx, caller, id)
+	// 任务127 返工：与 Publish 同口径——跨部门批完的稿子要能导出，否则
+	// 总公司管理员的「批准 → 下发 → 导出」闭环在最后一步 404。
+	w, latest, err := s.loadLatestInScopes(ctx, s.reviewScopes(ctx, caller), id)
 	if err != nil {
 		return nil, err
 	}
@@ -402,6 +480,10 @@ func (s *documentWorkflowService) Export(
 	if latest.Status != types.DocVersionApproved {
 		return nil, ErrDocNotApproved
 	}
+	// 任务127：导出必须留痕（谁导出了哪一版），否则审批链最后一环无证据。
+	s.logAudit(ctx, w, types.AuditActionDocExported, map[string]any{
+		"version": latest.Version, "exporter": caller.UserID,
+	})
 	return latest, nil
 }
 
@@ -433,9 +515,11 @@ func (s *documentWorkflowService) loadLatestInScopes(
 }
 
 func (s *documentWorkflowService) detail(
-	ctx context.Context, caller types.Caller, w *types.DocumentWorkflow,
+	ctx context.Context, _ types.Caller, w *types.DocumentWorkflow,
 ) (*types.DocumentWorkflowDetail, error) {
-	versions, err := s.repo.ListVersions(ctx, caller.TenantID, w.ID)
+	// 任务127 返工：按文档自身租户读版本历史。总公司管理员跨部门操作时
+	// caller.TenantID 是根租户，用它查会把下属部门的版本全查成空列表。
+	versions, err := s.repo.ListVersions(ctx, w.TenantID, w.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -526,9 +610,13 @@ func (s *documentWorkflowService) logAudit(
 	if details != nil {
 		payload, _ = json.Marshal(details)
 	}
+	// 任务127 返工：审计必须能追到人。此前 actor 一直空着，实库核对
+	// audit_logs 时 doc.approved / doc.exported 的 actor_user_id 全是 NULL，
+	// 「谁批的、谁导出的」只能从 details 里二次翻找。这里统一从上下文取。
+	caller := types.CallerFromContext(ctx)
 	entry := &types.AuditLog{
-		TenantID: w.TenantID, Action: action,
-		ScopeType: "document_workflow", ScopeID: w.ID,
+		TenantID: w.TenantID, ActorUserID: caller.UserID, ActorRole: string(caller.Role),
+		Action: action, ScopeType: "document_workflow", ScopeID: w.ID,
 		Outcome: types.AuditOutcomeSuccess, Details: types.JSON(payload),
 	}
 	if err := s.audit.Log(ctx, entry); err != nil {

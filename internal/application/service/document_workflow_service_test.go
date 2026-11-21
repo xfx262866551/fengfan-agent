@@ -226,3 +226,130 @@ func TestDocumentWorkflowCompanyAdminReviewsAcrossDepartments(t *testing.T) {
 	_, err = svc.Review(marketAdmin, id, true, "越权审批")
 	require.ErrorIs(t, err, ErrDocNotFound)
 }
+
+// ---- 任务127 返工 P0-1：总公司管理员跨部门「列表 → 审批 → 发布 → 导出」全链路 ----
+
+// 返工单要求 4 条用例：
+//
+//	① 总公司管理员切研发部视角列出研发部公文（reviewScopes 内）；
+//	② 跨部门批准后 Publish / Export 成功，且写 doc.exported 审计；
+//	③ 未审批导出仍 409（ErrDocNotApproved）；
+//	④ 负对照：研发部管理员请求市场部租户 12 返回 ErrDocForbidden。
+func TestDocumentWorkflowCompanyAdminCrossDeptScope(t *testing.T) {
+	db, err := gorm.Open(
+		sqlite.Open(filepath.Join(t.TempDir(), "docwf-scope.db")),
+		&gorm.Config{Logger: gormlogger.Default.LogMode(gormlogger.Silent)},
+	)
+	require.NoError(t, err)
+	rawDB, _ := db.DB()
+	t.Cleanup(func() { _ = rawDB.Close() })
+	require.NoError(t, db.AutoMigrate(&types.DocumentWorkflow{}, &types.DocumentWorkflowVersion{}))
+
+	root := uint64(100)
+	tenants := &fakeDocTenants{
+		root: &types.Tenant{ID: 100},
+		tenantRows: []*types.Tenant{
+			{ID: 100, Name: "root"},
+			{ID: 11, Name: "研发部", ParentID: &root},
+			{ID: 12, Name: "市场部", ParentID: &root},
+		},
+	}
+	sink := &fakeAuditSink{}
+	svc := NewDocumentWorkflowService(
+		repository.NewDocumentWorkflowRepository(db), nil, sink, tenants)
+
+	companyAdmin := docCtx(100, "admin", types.TenantRoleAdmin)
+	deptAuthor := docCtx(11, "zhangsan", types.TenantRoleOwner)
+
+	// 研发部作者起草并提交。
+	detail, err := svc.Create(deptAuthor, types.DocumentWorkflowDraftInput{
+		Title: "研发部关于季度知识库盘点的通知", DocType: "gongwen",
+		Content: "各部门：按公司统一部署开展季度知识库盘点。",
+	})
+	require.NoError(t, err)
+	deptDocID := detail.Workflow.ID
+	_, err = svc.Submit(deptAuthor, deptDocID)
+	require.NoError(t, err)
+
+	// ① 总公司管理员切「研发部视角」列出研发部公文。
+	deptRows, err := svc.ListForScope(companyAdmin, 11, false, 100)
+	require.NoError(t, err, "总公司管理员切研发部视角必须可读")
+	require.Len(t, deptRows, 1)
+	assert.Equal(t, deptDocID, deptRows[0].ID)
+	assert.Equal(t, uint64(11), deptRows[0].TenantID)
+
+	// ①' 聚合视图（全公司）也把下属部门的公文带出来。
+	allRows, err := svc.ListForScope(companyAdmin, 0, true, 100)
+	require.NoError(t, err)
+	require.Len(t, allRows, 1)
+	assert.Equal(t, deptDocID, allRows[0].ID)
+
+	// ③ 未审批导出必须仍然被拒（审批门禁没有被跨部门口径削弱）。
+	_, err = svc.Export(companyAdmin, deptDocID)
+	require.ErrorIs(t, err, ErrDocNotApproved)
+
+	// ② 跨部门批准 → 发布 → 导出 全链路。
+	got, err := svc.Review(companyAdmin, deptDocID, true, "同意")
+	require.NoError(t, err)
+	require.Equal(t, types.DocWorkflowApproved, got.Workflow.Status)
+	require.NotEmpty(t, got.Versions, "跨部门审批返回的版本历史不能为空")
+
+	published, err := svc.Publish(companyAdmin, deptDocID)
+	require.NoError(t, err, "跨部门批准后总公司管理员必须能下发")
+	assert.Equal(t, types.DocWorkflowPublished, published.Workflow.Status)
+	assert.Equal(t, uint64(11), published.Workflow.TenantID)
+
+	exported, err := svc.Export(companyAdmin, deptDocID)
+	require.NoError(t, err, "跨部门批准后总公司管理员必须能导出")
+	assert.Contains(t, exported.Content, "知识库盘点")
+
+	// ②' 导出必须留下 doc.exported 审计（含版本号与导出人）。
+	var exportEntries []*types.AuditLog
+	for _, e := range sink.entries {
+		if e.Action == types.AuditActionDocExported {
+			exportEntries = append(exportEntries, e)
+		}
+	}
+	require.Len(t, exportEntries, 1, "每次成功导出写一条 doc.exported")
+	assert.Equal(t, uint64(11), exportEntries[0].TenantID, "审计记录归到文档所属租户")
+	assert.Equal(t, deptDocID, exportEntries[0].ScopeID)
+	var details map[string]any
+	require.NoError(t, json.Unmarshal(exportEntries[0].Details, &details))
+	assert.Equal(t, "admin", details["exporter"])
+	assert.EqualValues(t, 1, details["version"])
+
+	// ④ 负对照：研发部管理员请求市场部（12）→ 403，不能偷看别的部门。
+	devAdmin := docCtx(11, "zhangsan", types.TenantRoleAdmin)
+	_, err = svc.ListForScope(devAdmin, 12, false, 100)
+	require.ErrorIs(t, err, ErrDocForbidden, "部门管理员不得越权读其它部门公文列表")
+	// 部门管理员也没有「全公司聚合」视角：只能看到自己的一个 scope。
+	ownRows, err := svc.ListForScope(devAdmin, 0, true, 100)
+	require.NoError(t, err)
+	for _, row := range ownRows {
+		assert.Equal(t, uint64(11), row.TenantID, "非总公司管理员聚合视图只能含自身租户")
+	}
+}
+
+// 返工单 ③ 的负对照单独钉住：审核中的版本任何人导出都是 409。
+func TestDocumentWorkflowExportBlockedWhileInReview(t *testing.T) {
+	db, err := gorm.Open(
+		sqlite.Open(filepath.Join(t.TempDir(), "docwf-blocked.db")),
+		&gorm.Config{Logger: gormlogger.Default.LogMode(gormlogger.Silent)},
+	)
+	require.NoError(t, err)
+	rawDB, _ := db.DB()
+	t.Cleanup(func() { _ = rawDB.Close() })
+	require.NoError(t, db.AutoMigrate(&types.DocumentWorkflow{}, &types.DocumentWorkflowVersion{}))
+	svc := NewDocumentWorkflowService(repository.NewDocumentWorkflowRepository(db), nil, nil, nil)
+
+	author := docCtx(7, "author", types.TenantRoleOwner)
+	admin := docCtx(7, "admin", types.TenantRoleAdmin)
+	detail, err := svc.Create(author, types.DocumentWorkflowDraftInput{
+		Title: "合同", DocType: "contract", Content: "第一条 标的。",
+	})
+	require.NoError(t, err)
+	_, err = svc.Submit(author, detail.Workflow.ID)
+	require.NoError(t, err)
+	_, err = svc.Export(admin, detail.Workflow.ID)
+	require.ErrorIs(t, err, ErrDocNotApproved)
+}

@@ -9835,7 +9835,21 @@ export default {
   documentWorkflows: {
     scopeLabel: '승인 범위',
     scopeAll: '본사(현재 워크스페이스)',
+    scopeCompany: '전사(모든 부서 집계)',
     ownerDept: '소속 부서',
+
+    // 任务127 返工：문서 워크플로 감사 이벤트 라벨(평면 키).
+    audit: {
+      action: {
+        'doc.workflow_created': '문서 생성',
+        'doc.draft_generated': 'AI 초안 생성',
+        'doc.submitted': '검토 요청',
+        'doc.approved': '승인',
+        'doc.rejected': '반려',
+        'doc.published': '게시',
+        'doc.exported': '승인된 본문 내보내기',
+      },
+    },
 
     title: '문서 워크플로',
     description: '초안 → 사람 검토 → 배포. 승인 전에는 배포할 수 없고, 새 버전을 만들면 다시 검토합니다.',

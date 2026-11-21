@@ -9834,7 +9834,21 @@ export default {
   documentWorkflows: {
     scopeLabel: '审批部门视角',
     scopeAll: '总公司（当前空间）',
+    scopeCompany: '全公司（全部部门汇总）',
     ownerDept: '所属部门',
+
+    // 任务127 返工：文档工作流审计事件文案（扁平键，映射 audit_logs.action）。
+    audit: {
+      action: {
+        'doc.workflow_created': '创建文档',
+        'doc.draft_generated': '生成 AI 草稿',
+        'doc.submitted': '提交审核',
+        'doc.approved': '审批通过',
+        'doc.rejected': '审批驳回',
+        'doc.published': '下发',
+        'doc.exported': '导出已审批正文',
+      },
+    },
 
     title: '文档工作流',
     description: '起草 → 人审 → 下发。审批通过前不能下发；改出新版本会重新进入审核。',

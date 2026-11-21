@@ -115,7 +115,38 @@ func (t *ExternalDBQueryTool) Execute(ctx context.Context, args json.RawMessage)
 	return &types.ToolResult{
 		Success: true,
 		Output:  formatExternalDBResult(res),
+		// 任务125 返工 P1-4：结构化结果必须进 Data，否则 SSE 的 tool_result
+		// 只带 Output 文本，前端 useChatStreamHandler 的
+		// pushExternalDBResultToCanvas 找不到 columns 会直接 return——
+		// 右侧画布透视表永远弹不出来（本次实机端到端漏验抓到的真缺陷）。
+		// 同时供 Query Playground 直接渲染表格，无需再解析 TSV。
+		Data: externalDBResultData(res, in.Question),
 	}, nil
+}
+
+// externalDBResultData 把结构化结果装成客户端可渲染的 map。
+//
+// 字段名与前端约定一致（snake_case）：columns / rows / data_source_name /
+// tables / sql_digest / row_count / truncated / question。
+// 行数上限与 Data 一致（runner 已截断），这里只做形状转换。
+func externalDBResultData(res *ExternalDBRunResult, question string) map[string]interface{} {
+	if res == nil {
+		return nil
+	}
+	data := map[string]interface{}{
+		"columns":          res.Columns,
+		"rows":             res.Rows,
+		"row_count":        res.RowCount,
+		"truncated":        res.Truncated,
+		"question":         question,
+		"data_source_name": res.DataSourceName,
+		"tables":           res.Tables,
+		"sql_digest":       res.SQLDigest,
+	}
+	if res.TruncateReason != "" {
+		data["truncate_reason"] = res.TruncateReason
+	}
+	return data
 }
 
 // formatExternalDBResult 组装给模型看的文本：表格 + 来源 + 截断提示。

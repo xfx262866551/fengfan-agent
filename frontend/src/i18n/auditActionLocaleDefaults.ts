@@ -105,6 +105,18 @@ const KB_ACTIVITY_DETAIL_VALUE_LABELS_EN: Record<string, string> = {
   replace: 'Replace',
 }
 
+// 文档工作流审计事件（任务127 返工）：与 internal/types/audit_log.go 的
+// AuditActionDoc* 常量对齐，是六个语言包缺键时的英文兜底。
+const DOC_WORKFLOW_AUDIT_ACTION_LABELS_EN: Record<string, string> = {
+  'doc.workflow_created': 'Document created',
+  'doc.draft_generated': 'AI draft generated',
+  'doc.submitted': 'Document submitted for review',
+  'doc.approved': 'Document approved',
+  'doc.rejected': 'Document rejected',
+  'doc.published': 'Document published',
+  'doc.exported': 'Document exported',
+}
+
 function flattenBag(root: string, labels: Record<string, string>): Record<string, string> {
   const flat: Record<string, string> = {}
   for (const [key, value] of Object.entries(labels)) {
@@ -117,6 +129,7 @@ export const AUDIT_ACTION_LOCALE_DEFAULTS: Readonly<Record<string, string>> = {
   ...flattenBag(AUDIT_ACTION_I18N_ROOTS.tenantMember, TENANT_MEMBER_AUDIT_ACTION_LABELS_EN),
   ...flattenBag(AUDIT_ACTION_I18N_ROOTS.systemGlobal, SYSTEM_GLOBAL_AUDIT_ACTION_LABELS_EN),
   ...flattenBag(AUDIT_ACTION_I18N_ROOTS.kbActivity, KB_ACTIVITY_ACTION_LABELS_EN),
+  ...flattenBag(AUDIT_ACTION_I18N_ROOTS.docWorkflow, DOC_WORKFLOW_AUDIT_ACTION_LABELS_EN),
   ...flattenBag(KB_ACTIVITY_I18N_ROOTS.outcomes, KB_ACTIVITY_OUTCOME_LABELS_EN),
   ...flattenBag(KB_ACTIVITY_I18N_ROOTS.detailValues, KB_ACTIVITY_DETAIL_VALUE_LABELS_EN),
 }

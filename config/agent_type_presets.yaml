@@ -61,6 +61,12 @@ agent_type_presets:
         - "ask_user"
         - "generate_marketing_image"
         - "submit_document_workflow"
+        # 任务124/125：数据中台问数（外部 OA 只读库）。必须与
+        # config/builtin_agents.yaml 的「智能推理」一致——两处口径不同步，
+        # 用户建自定义 agent 时会莫名其妙少一个工具。
+        # 该工具在 TOOL_CAPABILITY_REQUIREMENTS 里没有 KB 依赖，因此不会
+        # 改变下面注释所述的 kb_filter 推导结果（any_of = [vector, keyword]）。
+        - "query_external_db"
       skills_selection_mode: "all"
       retain_retrieval_history: false
       faq_priority_enabled: true

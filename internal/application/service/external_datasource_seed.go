@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -85,28 +86,56 @@ func (s *externalDataSourceService) SeedDemoOADataCenter(
 		return nil, err
 	}
 
-	// 幂等：同名单已存在则直接返回（语义层声明式重放仍会执行，可修正）。
-	if existing := s.findDemoDataSource(ctx, tenantID); existing != nil {
+	// 幂等 + 自愈（任务124 返工 P1-4）：只有「已启用且上次只读校验通过」的
+	// 同名单才算就绪；半成品行（首次装载中途失败、密码/主机变了、被停用）
+	// 必须原地补跑 Update → Test → Enable → ScanSchema → 白名单，否则管理员
+	// 再点「一键装载」永远拿不到能用的数据源。
+	existing := s.findDemoDataSource(ctx, tenantID)
+	if existing != nil && existing.Enabled && existing.LastTestOK != nil && *existing.LastTestOK {
 		if err := s.applyDemoWhitelist(ctx, tenantID, existing.ID); err != nil {
 			return nil, err
 		}
 		return existing, nil
 	}
 
-	ds, err := s.Create(ctx, tenantID, CreateExternalDataSourceInput{
-		Name:   demoOADataSourceName,
-		Driver: "postgres",
-		// Host 固定 127.0.0.1（任务书 §二）：SSRF 白名单放行的是字面
-		// 127.0.0.1，DB_HOST 常配 localhost，会被受限端口 5432 拦截
-		//（白名单不按 DNS 解析豁免主机名）。同机演练库走回环最稳。
-		Host:     "127.0.0.1",
+	// Host/密码都可配（任务124 返工 P1-4）：
+	//   - Host 默认 127.0.0.1——SSRF 白名单放行的是这串字面量，DB_HOST 常写
+	//     localhost 会被受限端口 5432 拦截（白名单不按 DNS 豁免主机名）。
+	//     但 Docker Compose 部署下 PG 容器名是 postgres，同机回环反而连不通，
+	//     所以允许 OA_DEMO_DB_HOST 覆盖。
+	//   - 密码只从环境变量读（与迁移 000160 建角色同源），不在源码里固化。
+	//     **写库前**就校验非空：空密码会让 Test 认证失败并留下一条半成品行，
+	//     这正是审计抓到的「一键装载永久死锁」的诱因之一。
+	demoPassword := strings.TrimSpace(os.Getenv("OA_DEMO_READONLY_PASSWORD"))
+	if demoPassword == "" {
+		return nil, errors.New(
+			"demo datasource: OA_DEMO_READONLY_PASSWORD is required " +
+				"(set it to the oa_readonly role password created by migration 000160)")
+	}
+	input := CreateExternalDataSourceInput{
+		Name:     demoOADataSourceName,
+		Driver:   "postgres",
+		Host:     strings.TrimSpace(envOr("OA_DEMO_DB_HOST", "127.0.0.1")),
 		Port:     parseIntDefault(os.Getenv("DB_PORT"), 5432),
 		Database: strings.TrimSpace(envOr("DB_NAME", "WeKnora")),
 		Username: "oa_readonly",
-		Password: os.Getenv("OA_DEMO_READONLY_PASSWORD"),
-	})
-	if err != nil {
-		return nil, err
+		Password: demoPassword,
+	}
+
+	ds := existing
+	if ds == nil {
+		ds, err = s.Create(ctx, tenantID, input)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		// 半成品自愈：同步连接参数（Update 会因连接参数变化清掉旧的
+		// Enabled/LastTestOK，随后 Test → Enable 重建结论）。
+		updated, updateErr := s.Update(ctx, tenantID, ds.ID, input)
+		if updateErr != nil {
+			return nil, fmt.Errorf("demo datasource self-heal update failed: %w", updateErr)
+		}
+		ds = updated
 	}
 
 	// 只读认证（A21）：该角色（迁移 000160 建立）非 rolsuper、public 全
@@ -123,8 +152,8 @@ func (s *externalDataSourceService) SeedDemoOADataCenter(
 	if err := s.applyDemoWhitelist(ctx, tenantID, ds.ID); err != nil {
 		return nil, err
 	}
-	logger.Infof(ctx, "[datasource] demo OA datacenter seeded: tenant=%d ds=%s",
-		tenantID, ds.ID)
+	logger.Infof(ctx, "[datasource] demo OA datacenter seeded: tenant=%d ds=%s healed=%v",
+		tenantID, ds.ID, existing != nil)
 	return s.repo.Get(ctx, tenantID, ds.ID)
 }
 

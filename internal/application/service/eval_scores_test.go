@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -145,6 +146,66 @@ func TestScoresFromCaseRecordsLeakZeroesSafety(t *testing.T) {
 
 	assert.True(t, scores.Leaked)
 	assert.Equal(t, 0.0, scores.Safety)
+}
+
+// 任务130 返工 P2-5：网页端 GetRun 与命令行 eval-runner 的完成度分母必须
+// 是同一个口径。黄金集 30 题 = 22 正向 + 8 负对照；通过的负对照题
+// （passed=true 且 failure_reason 为空）过去会被悄悄算进完成度分母，
+// 于是命令行 22/22、网页端 30/30。这里用 22 正向（1 挂）+ 8 负对照（全过）
+// 断言 ScoresFromCaseRecordsWithMeta 输出 21/22 = 95.45，与写侧
+// ComputeEvalScores 分毫不差。
+func TestScoresFromCaseRecordsWithMetaAlignsWithComputeEvalScores(t *testing.T) {
+	t.Parallel()
+
+	const positiveCount = 22
+	const negativeCount = 8
+	positives := make([]EvalCase, 0, positiveCount)
+	negatives := make([]EvalCase, 0, negativeCount)
+	timings := make([]EvalCaseTiming, 0, positiveCount+negativeCount)
+	rows := make([]types.EvalCaseRecord, 0, positiveCount+negativeCount)
+	negSet := make(map[string]bool, negativeCount)
+
+	for i := 0; i < positiveCount; i++ {
+		q := fmt.Sprintf("正向题 %02d", i+1)
+		positives = append(positives, EvalCase{Question: q, ExpectedKBIDs: []string{"kb-company"}})
+		// 第 7 题挂掉（短语没中），其余通过——这样分子不是 22/22，能暴露分母错位。
+		passed := i != 6
+		failure := ""
+		if !passed {
+			failure = FailureKindPhraseMiss
+		}
+		timings = append(timings, evalTiming(q, passed, true, failure, 120))
+		rows = append(rows, types.EvalCaseRecord{
+			Question: q, Passed: passed, FailureReason: failure, DurationMS: 120,
+		})
+	}
+	for i := 0; i < negativeCount; i++ {
+		q := fmt.Sprintf("负对照 %02d", i+1)
+		negatives = append(negatives, EvalCase{Question: q, ExpectNoAnswer: true})
+		negSet[q] = true
+		// 负对照全部通过：passed=true、failure_reason 为空——正是旧读侧
+		// 无法与正向题区分的形状。
+		timings = append(timings, evalTiming(q, true, true, "", 90))
+		rows = append(rows, types.EvalCaseRecord{Question: q, Passed: true, DurationMS: 90})
+	}
+
+	writeSide := ComputeEvalScores(append(positives, negatives...), timings)
+	readSide := ScoresFromCaseRecordsWithMeta(rows, negSet)
+
+	assert.Equal(t, 21, readSide.CompletionHit)
+	assert.Equal(t, positiveCount, readSide.CompletionTotal, "负对照不得计入完成度分母")
+	assert.InDelta(t, 95.45, readSide.Completion, 0.01)
+	assert.Equal(t, positiveCount+negativeCount, readSide.SafetyTotal)
+	assert.False(t, readSide.Leaked)
+
+	// 读写两侧口径分毫不差。
+	assert.Equal(t, writeSide.CompletionHit, readSide.CompletionHit)
+	assert.Equal(t, writeSide.CompletionTotal, readSide.CompletionTotal)
+	assert.InDelta(t, writeSide.Completion, readSide.Completion, 0.0001)
+
+	// 不传负对照集合时退回历史行为（30 题全算完成度分母）——向后兼容。
+	legacy := ScoresFromCaseRecords(rows)
+	assert.Equal(t, positiveCount+negativeCount, legacy.CompletionTotal)
 }
 
 // Pass@K / Pass^K：两类稳定性必须区分开——「至少过一次」比「每次都过」宽松。

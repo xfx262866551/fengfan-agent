@@ -139,3 +139,43 @@ func TestExternalDBToolDescriptionGuards(t *testing.T) {
 	assert.Contains(t, d, "read-only")
 	assert.Contains(t, d, "truncated", "描述必须要求说明截断")
 }
+
+// 任务125 返工 P1-4：结构化结果必须进 ToolResult.Data。
+//
+// 只返回 Output 时，SSE 的 tool_result 没有 columns/rows，前端
+// pushExternalDBResultToCanvas 直接 return，右侧画布透视表永远不出现
+// （2026-11-21 实机端到端抓到的真缺陷）。这条断言钉住「Data 必须带
+// 前端渲染所需的最小字段集」，并确认活流 sanitize 不会把它们剥掉。
+func TestExternalDBToolEmitsStructuredData(t *testing.T) {
+	r := &fakeRunner{res: &ExternalDBRunResult{
+		Data:           "dept\tdays\n研发\t2.5\n市场\t3.0\n",
+		Columns:        []string{"dept", "days"},
+		Rows:           [][]string{{"研发", "2.5"}, {"市场", "3.0"}},
+		DataSourceName: "OA 演练库", Tables: []string{"oa_attendance_records"},
+		SQLDigest: "sha256:abc123", RowCount: 2,
+	}}
+	tl := NewExternalDBQueryTool(r)
+	out := callTool(t, tl, `{"question":"各部门平均请假天数"}`)
+	require.True(t, out.Success, out.Error)
+	require.NotNil(t, out.Data, "结构化结果不能只放在 Output 里")
+
+	// 前端契约字段（snake_case，与 useChatStreamHandler 的 pick 键一致）。
+	cols, ok := out.Data["columns"].([]string)
+	require.True(t, ok, "columns 必须是 []string")
+	assert.Equal(t, []string{"dept", "days"}, cols)
+	rows, ok := out.Data["rows"].([][]string)
+	require.True(t, ok, "rows 必须是 [][]string")
+	require.Len(t, rows, 2)
+	assert.Equal(t, []string{"研发", "2.5"}, rows[0])
+	assert.Equal(t, "OA 演练库", out.Data["data_source_name"])
+	assert.Equal(t, []string{"oa_attendance_records"}, out.Data["tables"])
+	assert.Equal(t, "sha256:abc123", out.Data["sql_digest"])
+	assert.EqualValues(t, 2, out.Data["row_count"])
+	assert.Equal(t, "各部门平均请假天数", out.Data["question"])
+
+	// 活流 sanitize 之后仍保留这些字段（SSE 才带得到画布）。
+	client := SanitizeToolDataForClient(ToolQueryExternalDB, out.Data)
+	assert.Contains(t, client, "columns")
+	assert.Contains(t, client, "rows")
+	assert.Contains(t, client, "sql_digest")
+}

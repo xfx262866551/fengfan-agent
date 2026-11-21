@@ -19,12 +19,16 @@
               </svg>
             </span>
             <span class="canvas-header__title" :title="title">{{ title || t('chat.canvas.panelTitle') }}</span>
-            <!-- 任务122/A69：文本产物展示审批状态或一键提交领导审批 -->
-            <template v-if="canvas.content?.kind === 'text'">
-              <t-tag v-if="canvas.content.workflowStatus === 'in_review'" size="small" theme="warning" variant="light">
+            <!-- 任务122/A69：文本产物展示审批状态或一键提交领导审批。
+                 任务124/125 返工 P1-4：数据中台问数推上来的结果也是
+                 kind='text'（带 dataView），但它不是公文——顶部绝不能出现
+                 「提交审批 / 待审批」状态条，否则用户会把数据透视表当成
+                 待批文稿。判定抽到 canvasGate.ts（showWorkflowGate）。 -->
+            <template v-if="showWorkflowGate">
+              <t-tag v-if="canvas.content?.workflowStatus === 'in_review'" size="small" theme="warning" variant="light">
                 {{ canvasCopy.pendingReview }}
               </t-tag>
-              <t-tag v-else-if="canvas.content.workflowStatus === 'approved' || canvas.content.workflowStatus === 'published'"
+              <t-tag v-else-if="canvas.content?.workflowStatus === 'approved' || canvas.content?.workflowStatus === 'published'"
                   size="small" theme="success" variant="light">
                 {{ canvasCopy.approved }}
               </t-tag>
@@ -164,11 +168,16 @@ import { useAuthStore } from '@/stores/auth'
 import { getMarketingConfig } from '@/api/marketing'
 import { createDocumentWorkflow, exportDocumentWorkflow, submitDocumentWorkflow, type DocumentType } from '@/api/document-workflow'
 import { getEnterpriseCopy } from '@/i18n/enterpriseOverrides'
+import { shouldShowWorkflowGate } from '@/utils/canvasGate'
 
 const { t, locale } = useI18n()
 const canvas = useChatCanvasStore()
 const authStore = useAuthStore()
 const canvasCopy = computed(() => getEnterpriseCopy(locale.value).canvas)
+
+// 任务124/125 返工 P1-4：数据中台透视表（dataView 有列）不是公文，
+// 顶部不显示「提交审批 / 待审批」。判定与下载门禁同源，抽在 canvasGate.ts。
+const showWorkflowGate = computed(() => shouldShowWorkflowGate(canvas.content))
 
 const submittingReview = ref(false)
 const VALID_DOC_TYPES = new Set<DocumentType>(['general', 'gongwen', 'weekly', 'report', 'contract'])

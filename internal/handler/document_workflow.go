@@ -45,7 +45,7 @@ func (h *DocumentWorkflowHandler) Create(c *gin.Context) {
 }
 
 // List godoc
-// @Summary 列出文档工作流
+// @Summary 列出文档工作流（支持审批部门视角）
 // @Tags 企业平台-文档工作流
 // @Router /tenants/{id}/document-workflows [get]
 func (h *DocumentWorkflowHandler) List(c *gin.Context) {
@@ -55,7 +55,17 @@ func (h *DocumentWorkflowHandler) List(c *gin.Context) {
 			limit = n
 		}
 	}
-	rows, err := h.svc.List(c.Request.Context(), limit)
+	// 任务127 返工：路径里的租户 ID 就是页面上的「审批部门视角」。
+	// 没有路径 ID 时按 0 处理（= 调用者本租户）；?scope=all 是总公司
+	// 管理员的聚合视图。越权判定在 service 层（reviewScopes + 403）。
+	var targetTenantID uint64
+	if raw := c.Param("id"); raw != "" {
+		if n, err := strconv.ParseUint(raw, 10, 64); err == nil {
+			targetTenantID = n
+		}
+	}
+	scopeAll := c.Query("scope") == "all"
+	rows, err := h.svc.ListForScope(c.Request.Context(), targetTenantID, scopeAll, limit)
 	if err != nil {
 		writeDocumentWorkflowError(c, err)
 		return

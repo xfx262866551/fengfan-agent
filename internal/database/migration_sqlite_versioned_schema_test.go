@@ -106,7 +106,10 @@ var versionedSQLiteColumns = map[string][]string{
 	}, // 000028
 }
 
-const expectedSQLiteMigrationVersion = 67
+// expectedSQLiteMigrationVersion 必须等于 migrations/sqlite/ 下最大的编号。
+// 任务130 新增 000068_agent_trajectories → 67 升到 68（任务130 返工 P1-3：
+// 加迁移时忘改这里会让三个 SQLite 升级测试一起挂）。
+const expectedSQLiteMigrationVersion = 68
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)
