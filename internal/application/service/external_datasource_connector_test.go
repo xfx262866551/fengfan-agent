@@ -63,14 +63,36 @@ func TestConnectorRejectsUnknownDriver(t *testing.T) {
 	assert.Contains(t, err.Error(), "unsupported driver")
 }
 
-// SQL Server 驱动未引入时给可操作的错误，而不是 panic 或空指针。
-func TestConnectorSQLServerNotEnabled(t *testing.T) {
-	ds := &types.ExternalDataSource{
-		Driver: types.ExternalDBSQLServer, Host: "h", Port: 1433, Database: "d", Username: "u",
+// 任务139/A22：SQL Server（go-mssqldb）建连必须经 HostDialer 走 SSRF 安全拨号器，
+// 云元数据地址（169.254.169.254:1433）与非白名单内网地址必须被主动拦截（非连接超时）。
+func TestConnectorBlocksLinkLocalMetadataAddressForSQLServer(t *testing.T) {
+	for _, host := range []string{"169.254.169.254", "10.250.1.10"} {
+		ds := &types.ExternalDataSource{
+			Driver: types.ExternalDBSQLServer, Host: host, Port: 1433,
+			Database: "AIS2026_K3Cloud", Username: "k3_reader",
+		}
+		_, err := NewExternalDBConnector().Open(context.Background(), ds, "pw!@#")
+		require.Error(t, err, "SQL Server 目标 %s 必须被 SSRF 拨号器拦截", host)
+		assert.ErrorIs(t, err, ErrExternalDBConnect)
+		lower := strings.ToLower(err.Error())
+		assert.NotContains(t, lower, "deadline exceeded",
+			"应被 SSRF 拨号器主动拦截，而不是坐等超时: %s", err.Error())
+		assert.NotContains(t, err.Error(), "pw!@#", "连接错误不得泄漏明文密码")
 	}
-	_, err := NewExternalDBConnector().Open(context.Background(), ds, "pw")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "not enabled in this build")
+}
+
+// 任务139/A21,A22：验证 openSQLServer 支持各 TLS 模式并成功构造绑定了 ssrfMSSQLDialer 的 *sql.DB。
+func TestOpenSQLServerConstructsDBWithSSRFDialer(t *testing.T) {
+	for _, tlsMode := range []string{"", "disable", "require", "verify-ca", "verify-full"} {
+		ds := &types.ExternalDataSource{
+			Driver: types.ExternalDBSQLServer, Host: "erp-sql.example.com", Port: 1433,
+			Database: "AIS2026", Username: "k3_ro", TLSMode: tlsMode,
+		}
+		db, err := openSQLServer(ds, "p@ss:w/rd?123")
+		require.NoError(t, err, "tlsMode=%q", tlsMode)
+		require.NotNil(t, db)
+		_ = db.Close()
+	}
 }
 
 // 任务32/A22：内网地址必须被 SSRF 拨号器拦下（不是连接超时，而是明确拒绝）。

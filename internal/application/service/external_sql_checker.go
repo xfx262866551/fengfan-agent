@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/Tencent/WeKnora/internal/types"
 )
 
 // SQL 静态检查（阶段3 任务38/A23）。
@@ -476,6 +478,7 @@ var sqlKeywords = map[string]bool{
 	"full": true, "cross": true, "on": true, "union": true, "set": true,
 	"using": true, "by": true, "as": true, "select": true, "from": true,
 	"with": true, "distinct": true, "except": true, "intersect": true,
+	"fetch": true, "top": true, "rows": true, "next": true, "only": true,
 }
 
 func sqlTokens(analysis string) []sqlTok {
@@ -767,4 +770,109 @@ func enforceLimit(sqlText string, maxRows int) (string, bool, []string) {
 
 	// 无 LIMIT：追加
 	return trimmed + " LIMIT " + strconv.Itoa(maxRows), true, warnings
+}
+
+var (
+	tsqlFetchTailRe  = regexp.MustCompile(`(?is)\bfetch\s+(?:next|first)\s+(\d+)\s+rows?\s+only\s*$`)
+	tsqlSelectTopRe  = regexp.MustCompile(`(?is)\bselect(\s+distinct)?\s+top\s*(?:\(\s*(\d+)\s*\)|(\d+))`)
+	tsqlSelectHeadRe = regexp.MustCompile(`(?is)\bselect(\s+distinct)?\b`)
+)
+
+// AdaptCheckedSQLForDriver 将通过静态检查的 SQL 按数据源驱动方言做行数上限适配（任务139）。
+//
+//   - MySQL / PostgreSQL：保留 Check 注入的末尾 LIMIT N；
+//   - SQL Server（T-SQL 不支持 LIMIT 语法）：剥离末尾 LIMIT N，若语句已含
+//     FETCH NEXT M ROWS ONLY 或 SELECT TOP M 则在 M > maxRows 时收紧为 maxRows，
+//     否则在主 SELECT [DISTINCT] 后注入 TOP maxRows。
+func AdaptCheckedSQLForDriver(checkedSQL string, driver types.ExternalDBDriver, maxRows int) string {
+	if driver != types.ExternalDBSQLServer {
+		return checkedSQL
+	}
+	if maxRows <= 0 {
+		maxRows = defaultMaxRows
+	}
+	s := strings.TrimSpace(checkedSQL)
+	if m := limitTailRe.FindStringSubmatchIndex(s); m != nil {
+		s = strings.TrimSpace(s[:m[0]])
+	}
+
+	// 1. 末尾已带 OFFSET ... FETCH NEXT M ROWS ONLY
+	if fm := tsqlFetchTailRe.FindStringSubmatch(s); fm != nil {
+		count, err := strconv.Atoi(fm[1])
+		if err == nil && count <= maxRows {
+			return s
+		}
+		return tsqlFetchTailRe.ReplaceAllString(s, fmt.Sprintf("FETCH NEXT %d ROWS ONLY", maxRows))
+	}
+
+	// 2. 已带 SELECT [DISTINCT] TOP (M) / TOP M
+	if tm := tsqlSelectTopRe.FindStringSubmatchIndex(s); tm != nil {
+		numStr := ""
+		if tm[4] >= 0 && tm[5] >= 0 {
+			numStr = s[tm[4]:tm[5]]
+		} else if tm[6] >= 0 && tm[7] >= 0 {
+			numStr = s[tm[6]:tm[7]]
+		}
+		count, err := strconv.Atoi(numStr)
+		if err == nil && count <= maxRows {
+			return s
+		}
+		distinctPart := ""
+		if tm[2] >= 0 && tm[3] >= 0 {
+			distinctPart = s[tm[2]:tm[3]]
+		}
+		replacement := fmt.Sprintf("SELECT%s TOP %d", distinctPart, maxRows)
+		return s[:tm[0]] + replacement + s[tm[1]:]
+	}
+
+	// 3. 在主 SELECT（对于 WITH CTE AS (...) SELECT ... 取最后一个主顶层或首个主 SELECT）注入 TOP N
+	loc := findMainSelectForTop(s)
+	if loc != nil {
+		distinctPart := ""
+		if loc[2] >= 0 && loc[3] >= 0 {
+			distinctPart = s[loc[2]:loc[3]]
+		}
+		replacement := fmt.Sprintf("SELECT%s TOP %d", distinctPart, maxRows)
+		return s[:loc[0]] + replacement + s[loc[1]:]
+	}
+	return s
+}
+
+// findMainSelectForTop 找到最外层主查询的 SELECT [DISTINCT] 位置（跳过 CTE 括号内的 SELECT）。
+func findMainSelectForTop(s string) []int {
+	depth := 0
+	inSingleQuote := false
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if ch == '\'' {
+			inSingleQuote = !inSingleQuote
+			continue
+		}
+		if inSingleQuote {
+			continue
+		}
+		switch ch {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		default:
+			if depth == 0 && (i == 0 || !isIdentChar(s[i-1])) {
+				if loc := tsqlSelectHeadRe.FindStringSubmatchIndex(s[i:]); loc != nil && loc[0] == 0 {
+					adjusted := make([]int, len(loc))
+					for k, v := range loc {
+						if v >= 0 {
+							adjusted[k] = i + v
+						} else {
+							adjusted[k] = -1
+						}
+					}
+					return adjusted
+				}
+			}
+		}
+	}
+	return tsqlSelectHeadRe.FindStringSubmatchIndex(s)
 }

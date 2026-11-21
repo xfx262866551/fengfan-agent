@@ -19,6 +19,9 @@ import (
 	// 要经 pq.NewConnector + 自定义 Dialer 注入 SSRF 安全拨号器（sql.Open("postgres")
 	// 的默认拨号会完全绕过 SSRF 检查），blank-import 拿不到 Connector 类型。
 	"github.com/lib/pq"
+	// sqlserver 驱动（任务139/A21,A22）：显式 import 以使用 mssql.NewConnector
+	// 并注入实现 HostDialer 的 SSRF 安全拨号器，严禁裸 sql.Open("sqlserver") 绕过 SSRF。
+	mssql "github.com/microsoft/go-mssqldb"
 )
 
 // 外部数据源连接管理（阶段3 任务32/A22）。
@@ -194,11 +197,57 @@ func openPostgres(ds *types.ExternalDataSource, password string) (*sql.DB, error
 	return sql.OpenDB(connector), nil
 }
 
+// ssrfMSSQLDialer 把 go-mssqldb 的建连拨号收进 SSRF 安全拨号器（任务139/A22）。
+// 同时实现 mssql.HostDialer（提供 HostName()），使 go-mssqldb 不在驱动层提前调
+// net.LookupIP，而是直接把 host:port 交给 utils.SSRFSafeDialContext 统一做
+// 域名白名单、内网 CIDR、云元数据地址与受限端口检查。
+type ssrfMSSQLDialer struct {
+	host string
+}
+
+func (d ssrfMSSQLDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	return utils.SSRFSafeDialContext(ctx, network, address)
+}
+
+func (d ssrfMSSQLDialer) HostName() string {
+	return d.host
+}
+
 func openSQLServer(ds *types.ExternalDataSource, password string) (*sql.DB, error) {
-	// SQL Server 驱动未在 go.mod 中引入（客户确认需要后再加，见 design §2）。
-	// 这里显式报"驱动未启用"，而不是给出一个运行时才暴露的 panic。
-	return nil, fmt.Errorf(
-		"%w: sqlserver driver is not enabled in this build", ErrExternalDBConnect)
+	u := &url.URL{
+		Scheme: "sqlserver",
+		User:   url.UserPassword(ds.Username, password),
+		Host:   net.JoinHostPort(ds.Host, strconv.Itoa(ds.Port)),
+	}
+	q := url.Values{}
+	if strings.TrimSpace(ds.Database) != "" {
+		q.Set("database", ds.Database)
+	}
+	q.Set("connection timeout", "8")
+	q.Set("dial timeout", "8")
+	q.Set("app name", "FengfanReadOnlyConnector")
+	q.Set("ApplicationIntent", "ReadOnly")
+	switch strings.TrimSpace(ds.TLSMode) {
+	case "", "disable":
+		q.Set("encrypt", "disable")
+	case "require":
+		q.Set("encrypt", "true")
+		q.Set("TrustServerCertificate", "true")
+	case "verify-ca", "verify-full":
+		q.Set("encrypt", "true")
+		q.Set("TrustServerCertificate", "false")
+	default:
+		q.Set("encrypt", "true")
+		q.Set("TrustServerCertificate", "false")
+	}
+	u.RawQuery = q.Encode()
+
+	connector, err := mssql.NewConnector(u.String())
+	if err != nil {
+		return nil, fmt.Errorf("%w: invalid sqlserver DSN: %v", ErrExternalDBConnect, err)
+	}
+	connector.Dialer = ssrfMSSQLDialer{host: ds.Host}
+	return sql.OpenDB(connector), nil
 }
 
 // sanitizeConnErr 从驱动错误里抹掉密码。

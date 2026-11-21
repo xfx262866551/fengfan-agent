@@ -5,9 +5,7 @@ export const CHROME_EXTENSION_URL =
 
 export const CLAWHUB_SKILL_URL = 'https://clawhub.ai/lyingbug/weknora'
 
-// 任务88：'cli' 页签已从界面摘除（CliIntegrationLanding.vue 文件保留，
-// CLI 功能本身不动，以后单独交付文档时再挂回）。类型里也一并移除，
-// 防止其它地方再把 cli 当成合法页签。
+// 任务88/140：设置页的集成页签列表（已移除历史遗留的 'cli' 页签与废弃落地页组件引用）。
 export type IntegrationTab = 'im' | 'embed' | 'api' | 'mcpserver' | 'chrome' | 'claw'
 
 export const INTEGRATION_TABS: IntegrationTab[] = ['im', 'embed', 'api', 'mcpserver', 'chrome', 'claw']

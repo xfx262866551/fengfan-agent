@@ -352,7 +352,7 @@ services:
       # DB host would skip the 5432 port block.)
       # doris-be: Stream Load follows FE→BE redirects that must receive Basic
       # credentials on whitelisted BE hosts.
-      - SSRF_WHITELIST_EXTRA=${SSRF_WHITELIST_EXTRA:-searxng,qdrant,milvus,weaviate,doris-fe,doris-be,minio}
+      - SSRF_WHITELIST_EXTRA=${SSRF_WHITELIST_EXTRA:-searxng,qdrant,milvus,weaviate,doris-fe,doris-be,minio,mcp-erp-server,mcp-oa-server}
       # 仅允许白名单出站（默认关闭）。开启前请把所有需要访问的地址加入白名单，
       # 见 website-docs/01-getting-started/04-configuration.md「开启 SSRF_DNS_WHITELIST_ONLY 之前」。
       - SSRF_DNS_WHITELIST_ONLY=${SSRF_DNS_WHITELIST_ONLY:-}
@@ -1117,6 +1117,97 @@ services:
       - WeKnora-network
     restart: unless-stopped
     profiles:
+      - full
+
+  # ---------------------------------------------------------------------------
+  # 金蝶 K3Cloud / 用友 YonBIP & U8+ 标准 ERP MCP Server（任务135/139，--profile erp）
+  #
+  # 一键启动：
+  #   docker compose --profile erp up -d --build
+  #
+  # WeKnora 容器内接入地址：
+  #   传输：HTTP Streamable
+  #   URL ：http://mcp-erp-server:8021/mcp（宿主机调试可用 http://127.0.0.1:8021/mcp）
+  #   认证：Bearer，令牌同 ERP_MCP_API_KEY（或 MCP_SERVER_AUTH_TOKEN）
+  # ---------------------------------------------------------------------------
+  mcp-erp-server:
+    image: fengfan-mcp-erp:${WEKNORA_VERSION:-latest}
+    build:
+      context: ./examples/mcp-erp-server
+      dockerfile: Dockerfile
+    container_name: fengfan-mcp-erp
+    ports:
+      - "${ERP_MCP_BIND:-127.0.0.1}:${ERP_MCP_PORT:-8021}:8021"
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - MCP_HOST=0.0.0.0
+      - MCP_SERVER_PORT=8021
+      - MCP_TRANSPORT=${ERP_MCP_TRANSPORT:-http}
+      - ERP_ADAPTER=${ERP_ADAPTER:-mock}
+      - ERP_MCP_API_KEY=${ERP_MCP_API_KEY:-${MCP_SERVER_AUTH_TOKEN:-erp-demo-token}}
+      - MCP_SERVER_AUTH_TOKEN=${ERP_MCP_API_KEY:-${MCP_SERVER_AUTH_TOKEN:-erp-demo-token}}
+      # 金蝶云星空 K3Cloud WebAPI（ERP_ADAPTER=kingdee 时必填）
+      - KINGDEE_BASE_URL=${KINGDEE_BASE_URL:-}
+      - KINGDEE_ACCT_ID=${KINGDEE_ACCT_ID:-}
+      - KINGDEE_USERNAME=${KINGDEE_USERNAME:-}
+      - KINGDEE_APP_ID=${KINGDEE_APP_ID:-}
+      - KINGDEE_APP_SECRET=${KINGDEE_APP_SECRET:-}
+      - KINGDEE_LCID=${KINGDEE_LCID:-2052}
+      - KINGDEE_TIMEOUT_SECONDS=${KINGDEE_TIMEOUT_SECONDS:-15}
+      # 用友 YonBIP / U8+ OpenAPI（ERP_ADAPTER=yonyou 时必填）
+      - YONYOU_BASE_URL=${YONYOU_BASE_URL:-}
+      - YONYOU_APP_KEY=${YONYOU_APP_KEY:-}
+      - YONYOU_APP_SECRET=${YONYOU_APP_SECRET:-}
+      - YONYOU_DATA_CENTER=${YONYOU_DATA_CENTER:-}
+      - YONYOU_TIMEOUT_SECONDS=${YONYOU_TIMEOUT_SECONDS:-15}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8021/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - WeKnora-network
+    restart: unless-stopped
+    profiles:
+      - erp
+      - full
+
+  # ---------------------------------------------------------------------------
+  # 企业 OA 审批流与考勤报销 MCP Server（任务82/139，--profile erp 或 --profile oa）
+  #
+  # WeKnora 容器内接入地址：
+  #   传输：HTTP Streamable
+  #   URL ：http://mcp-oa-server:8020/mcp（宿主机调试可用 http://127.0.0.1:8020/mcp）
+  #   认证：Bearer，令牌同 OA_MCP_API_KEY（或 MCP_SERVER_AUTH_TOKEN）
+  # ---------------------------------------------------------------------------
+  mcp-oa-server:
+    image: fengfan-mcp-oa:${WEKNORA_VERSION:-latest}
+    build:
+      context: ./examples/mcp-oa-server
+      dockerfile: Dockerfile
+    container_name: fengfan-mcp-oa
+    ports:
+      - "${OA_MCP_BIND:-127.0.0.1}:${OA_MCP_PORT:-8020}:8020"
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - MCP_HOST=0.0.0.0
+      - MCP_PORT=8020
+      - MCP_TRANSPORT=${OA_MCP_TRANSPORT:-http}
+      - OA_MCP_API_KEY=${OA_MCP_API_KEY:-${MCP_SERVER_AUTH_TOKEN:-oa-demo-token}}
+      - MCP_SERVER_AUTH_TOKEN=${OA_MCP_API_KEY:-${MCP_SERVER_AUTH_TOKEN:-oa-demo-token}}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8020/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - WeKnora-network
+    restart: unless-stopped
+    profiles:
+      - erp
+      - oa
       - full
 
 networks:

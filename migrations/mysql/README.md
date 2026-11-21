@@ -1,27 +1,18 @@
-# migrations/mysql —— 未接线的 MySQL 建表脚本
+# migrations/mysql —— 已归档清理（主库仅支持 PostgreSQL 与 SQLite）
 
-⚠️ **这里的 SQL 不会被任何代码或脚本执行。MySQL 目前不是 WeKnora 的主库选项。**
+> **状态（任务 140 / 2026-11-22 生产部署审计 #16）**：本目录下历史遗留且从未接线的 19 个 `.sql` 文件已清理归档。
 
-## 现状
+## 为什么清理
 
-`internal/container/container.go` 的 `initDatabase()` 中，`DB_DRIVER` 的 switch 只有两个分支：
+1. **WeKnora / 风帆主数据库仅支持 PostgreSQL 与 SQLite**：
+   `internal/container/container.go` 的 `initDatabase()` 中，`DB_DRIVER` 仅支持：
+   - `postgres` → `migrations/versioned/`（生产主库，含 pgvector 与 ParadeDB BM25 全文检索）
+   - `sqlite` → `migrations/sqlite/`（桌面 Lite 模式，含 FTS5）
 
-| `DB_DRIVER` | 迁移来源 |
-| --- | --- |
-| `postgres` | `migrations/versioned/`（golang-migrate 增量迁移） |
-| `sqlite` | `migrations/sqlite/`（golang-migrate 增量迁移，Lite 模式） |
+   配置 `DB_DRIVER=mysql` 会在启动期直接返回 `unsupported database driver`。
 
-其余取值一律返回 `unsupported database driver`，因此配置 `DB_DRIVER=mysql` 会导致服务启动失败。
+2. **避免维护误导与静态审计噪音**：
+   原先保留的 `00-init-db.sql`（仅 10 张早期表）与零散的 `000060..000068` 脚本既无 `000001..000059` 基础表迁移，也无任何 Go 代码、测试或构建脚本引用。清理后后续新增表结构变更只需维护 `migrations/versioned/`（PostgreSQL）与 `migrations/sqlite/`（SQLite）。
 
-本目录下的 `00-init-db.sql` 是一份一次性建表脚本，覆盖 10 张核心表（`tenants`、`models`、`knowledge_bases`、`knowledges`、`sessions`、`messages`、`message_suggestion_sets`、`message_suggestion_events`、`chunks`、`chunk_revisions`）。它会在有人改动这些基础表时被顺带更新，但**没有任何 Go 代码、Makefile 目标或 compose 配置引用它**。
-
-## 要真正支持 MySQL 还差什么
-
-仅有这份建表脚本是不够的——它只对应初始 schema，缺少与 `migrations/versioned/`（Postgres 侧已有 100+ 个增量迁移）对等的增量迁移集。完整接线至少需要：
-
-1. 在 `initDatabase()` 中增加 `case "mysql"`，接上 `gorm.io/driver/mysql` 与 golang-migrate 的 MySQL DSN；
-2. 建立 `migrations/mysql/` 的增量迁移序列，并与 `versioned/` 的 schema 演进保持同步；
-3. 处理 Postgres 专有用法（`JSONB`、数组类型、`ON CONFLICT`、ParadeDB 的 BM25 索引等）在 MySQL 侧的等价实现或降级方案；
-4. 明确向量检索的落地方式——MySQL 本身不提供向量索引，需要依赖外部向量库（`RETRIEVE_DRIVER`）。
-
-相关讨论见 [#1418](https://github.com/Tencent/WeKnora/issues/1418)。在上述工作完成之前，请勿在文档或配置注释中声称支持 `DB_DRIVER=mysql`。
+3. **与数据中台外部数据源（`query_external_db`）的区别**：
+   本目录仅针对**平台自身主库**。企业数据中台的外源只读直连（`internal/application/service/external_datasource_connector.go`）完整支持直连客户侧的 **MySQL**、**PostgreSQL** 与 **SQL Server（金蝶 K/3 Cloud 等）** 业务只读库，无需也不使用本目录迁移脚本。

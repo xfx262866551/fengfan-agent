@@ -53,14 +53,17 @@ def load_data() -> dict[str, Any]:
 
 
 def network_transport_auth_token() -> str:
-    return os.getenv("MCP_SERVER_AUTH_TOKEN", "").strip()
+    return (
+        os.getenv("OA_MCP_API_KEY", "").strip()
+        or os.getenv("MCP_SERVER_AUTH_TOKEN", "").strip()
+    )
 
 
 def require_network_transport_auth(transport: str) -> str:
     token = network_transport_auth_token()
     if transport in ("sse", "http") and not token:
         logger.error(
-            "MCP_SERVER_AUTH_TOKEN is required for %s transport. "
+            "OA_MCP_API_KEY or MCP_SERVER_AUTH_TOKEN is required for %s transport. "
             "Example: export MCP_SERVER_AUTH_TOKEN=oa-demo-token",
             transport,
         )
@@ -69,7 +72,7 @@ def require_network_transport_auth(transport: str) -> str:
 
 
 class MCPAuthMiddleware:
-    """SSE / HTTP 传输的 Bearer 鉴权中间件。"""
+    """SSE / HTTP 传输的 Bearer 鉴权中间件（提供只读 /healthz 供容器探活）。"""
 
     def __init__(self, app, token: str):
         self.app = app
@@ -78,6 +81,17 @@ class MCPAuthMiddleware:
     async def __call__(self, scope, receive, send):
         if scope.get("type") != "http":
             await self.app(scope, receive, send)
+            return
+
+        if scope.get("path") in ("/healthz", "/health"):
+            await send(
+                {
+                    "type": "http.response.start",
+                    "status": 200,
+                    "headers": [[b"content-type", b"application/json"]],
+                }
+            )
+            await send({"type": "http.response.body", "body": b'{"status":"ok"}'})
             return
 
         headers = {

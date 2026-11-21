@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -453,4 +454,70 @@ func TestSQLCheckerKeywordWordBoundaryTradeoff(t *testing.T) {
 	res, err = c.Check("SELECT id FROM users WHERE note = 'delay on hold'", allowed, nil, 10)
 	require.NoError(t, err, "字符串字面量里的词不应被检查")
 	assert.NotNil(t, res)
+}
+
+// 任务139：SQL Server（T-SQL）方言行数上限适配——将末尾 LIMIT 转换为 SELECT TOP N 或收紧 TOP / FETCH NEXT。
+func TestAdaptCheckedSQLForSQLServer(t *testing.T) {
+	c := NewSQLChecker()
+	allowed := allow("t_sal_order", "t_stk_inventory")
+
+	cases := []struct {
+		name    string
+		rawSQL  string
+		maxRows int
+		wantSQL string
+	}{
+		{
+			name:    "plain select gets TOP injected",
+			rawSQL:  "SELECT FBillNo, FAllAmount FROM t_sal_order WHERE FDocumentStatus = 'C'",
+			maxRows: 200,
+			wantSQL: "SELECT TOP 200 FBillNo, FAllAmount FROM t_sal_order WHERE FDocumentStatus = 'C'",
+		},
+		{
+			name:    "select distinct gets DISTINCT TOP injected",
+			rawSQL:  "SELECT DISTINCT FCustId FROM t_sal_order",
+			maxRows: 100,
+			wantSQL: "SELECT DISTINCT TOP 100 FCustId FROM t_sal_order",
+		},
+		{
+			name:    "existing smaller TOP is preserved",
+			rawSQL:  "SELECT TOP 10 FBillNo FROM t_sal_order ORDER BY FAllAmount DESC",
+			maxRows: 200,
+			wantSQL: "SELECT TOP 10 FBillNo FROM t_sal_order ORDER BY FAllAmount DESC",
+		},
+		{
+			name:    "existing oversized TOP is tightened",
+			rawSQL:  "SELECT TOP (5000) FBillNo FROM t_sal_order",
+			maxRows: 200,
+			wantSQL: "SELECT TOP 200 FBillNo FROM t_sal_order",
+		},
+		{
+			name:    "CTE query injects TOP on main outer SELECT",
+			rawSQL:  "WITH s AS (SELECT FBillNo FROM t_sal_order) SELECT FBillNo FROM s",
+			maxRows: 50,
+			wantSQL: "WITH s AS (SELECT FBillNo FROM t_sal_order) SELECT TOP 50 FBillNo FROM s",
+		},
+		{
+			name:    "OFFSET FETCH NEXT oversized is tightened",
+			rawSQL:  "SELECT FBillNo FROM t_sal_order ORDER BY FBillNo OFFSET 0 ROWS FETCH NEXT 500 ROWS ONLY",
+			maxRows: 100,
+			wantSQL: "SELECT FBillNo FROM t_sal_order ORDER BY FBillNo OFFSET 0 ROWS FETCH NEXT 100 ROWS ONLY",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			checked, err := c.Check(tc.rawSQL, allowed, nil, tc.maxRows)
+			require.NoError(t, err)
+			adapted := AdaptCheckedSQLForDriver(checked.SQL, types.ExternalDBSQLServer, tc.maxRows)
+			assert.Equal(t, tc.wantSQL, adapted)
+			assert.NotContains(t, strings.ToUpper(adapted), "LIMIT")
+		})
+	}
+
+	// MySQL 与 Postgres 驱动保持原样（保留末尾 LIMIT）
+	checked, err := c.Check("SELECT FBillNo FROM t_sal_order", allowed, nil, 50)
+	require.NoError(t, err)
+	assert.Equal(t, "SELECT FBillNo FROM t_sal_order LIMIT 50",
+		AdaptCheckedSQLForDriver(checked.SQL, types.ExternalDBPostgres, 50))
 }

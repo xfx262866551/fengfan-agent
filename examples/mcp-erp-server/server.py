@@ -61,14 +61,17 @@ def set_adapter(adapter: ERPAdapter | None) -> None:
 
 
 def network_transport_auth_token() -> str:
-    return os.getenv("MCP_SERVER_AUTH_TOKEN", "").strip()
+    return (
+        os.getenv("ERP_MCP_API_KEY", "").strip()
+        or os.getenv("MCP_SERVER_AUTH_TOKEN", "").strip()
+    )
 
 
 def require_network_transport_auth(transport: str) -> str:
     token = network_transport_auth_token()
     if transport in ("sse", "http") and not token:
         logger.error(
-            "MCP_SERVER_AUTH_TOKEN is required for %s transport. "
+            "ERP_MCP_API_KEY or MCP_SERVER_AUTH_TOKEN is required for %s transport. "
             "Set it in the environment before starting the server.",
             transport,
         )
@@ -77,7 +80,7 @@ def require_network_transport_auth(transport: str) -> str:
 
 
 class MCPAuthMiddleware:
-    """SSE / HTTP 传输的 Bearer 鉴权中间件。"""
+    """SSE / HTTP 传输的 Bearer 鉴权中间件（提供只读 /healthz 供容器探活）。"""
 
     def __init__(self, app: Any, token: str) -> None:
         self.app = app
@@ -86,6 +89,17 @@ class MCPAuthMiddleware:
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
         if scope.get("type") != "http":
             await self.app(scope, receive, send)
+            return
+
+        if scope.get("path") in ("/healthz", "/health"):
+            await send(
+                {
+                    "type": "http.response.start",
+                    "status": 200,
+                    "headers": [[b"content-type", b"application/json"]],
+                }
+            )
+            await send({"type": "http.response.body", "body": b'{"status":"ok"}'})
             return
 
         headers = {

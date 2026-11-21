@@ -439,6 +439,57 @@ class TestMCPServerRegistrationAndAuth(unittest.TestCase):
         self.assertEqual(asyncio.run(_call(b"Bearer wrong")), 401)
         self.assertEqual(asyncio.run(_call(b"Bearer secret-token-123")), 200)
 
+    def test_healthz_bypasses_auth_and_env_token_precedence(self) -> None:
+        import os
+
+        seen: list[tuple[int, bytes]] = []
+
+        async def downstream(scope, receive, send):
+            await send({"type": "http.response.start", "status": 500, "headers": []})
+            await send({"type": "http.response.body", "body": b"should-not-reach"})
+
+        mw = erp_server.MCPAuthMiddleware(downstream, "secret-token-123")
+
+        async def _call_health(path: str) -> tuple[int, bytes]:
+            seen.clear()
+            status_code = 0
+            body_bytes = b""
+
+            async def receive():
+                return {"type": "http.request", "body": b""}
+
+            async def send(msg):
+                nonlocal status_code, body_bytes
+                if msg["type"] == "http.response.start":
+                    status_code = msg["status"]
+                elif msg["type"] == "http.response.body":
+                    body_bytes += msg.get("body", b"")
+
+            await mw({"type": "http", "path": path, "headers": []}, receive, send)
+            return status_code, body_bytes
+
+        code, body = asyncio.run(_call_health("/healthz"))
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(body.decode("utf-8")), {"status": "ok"})
+
+        old_erp = os.environ.get("ERP_MCP_API_KEY")
+        old_mcp = os.environ.get("MCP_SERVER_AUTH_TOKEN")
+        try:
+            os.environ["ERP_MCP_API_KEY"] = "erp-key-priority"
+            os.environ["MCP_SERVER_AUTH_TOKEN"] = "fallback-token"
+            self.assertEqual(erp_server.network_transport_auth_token(), "erp-key-priority")
+            os.environ.pop("ERP_MCP_API_KEY", None)
+            self.assertEqual(erp_server.network_transport_auth_token(), "fallback-token")
+        finally:
+            if old_erp is None:
+                os.environ.pop("ERP_MCP_API_KEY", None)
+            else:
+                os.environ["ERP_MCP_API_KEY"] = old_erp
+            if old_mcp is None:
+                os.environ.pop("MCP_SERVER_AUTH_TOKEN", None)
+            else:
+                os.environ["MCP_SERVER_AUTH_TOKEN"] = old_mcp
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

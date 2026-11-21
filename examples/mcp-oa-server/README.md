@@ -31,6 +31,22 @@ Mock 数据覆盖：李四的年假申请（待王经理审批）、赵六的差
 
 ## 1. 启动
 
+### 1.1 Docker Compose 容器化一键启动（推荐）
+
+`mcp-oa-server` 已纳入项目根目录 `docker-compose.yml` 的 `erp` / `oa` profile（非 root 运行 + `/healthz` 探活）：
+
+```bash
+# 同时启动 ERP + OA MCP Server
+docker compose --profile erp up -d --build
+
+# 或仅启动 OA MCP Server
+docker compose --profile oa up -d --build
+```
+
+容器网络内 WeKnora 接入地址：`http://mcp-oa-server:8020/mcp`（宿主机映射 `http://127.0.0.1:8020/mcp`），鉴权令牌由 `OA_MCP_API_KEY`（或 `MCP_SERVER_AUTH_TOKEN`）指定。
+
+### 1.2 本地虚拟环境启动
+
 ```bash
 cd examples/mcp-oa-server
 chmod +x start.sh

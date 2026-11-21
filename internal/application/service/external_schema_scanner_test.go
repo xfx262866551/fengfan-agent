@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"testing"
 
+	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -61,10 +62,51 @@ func TestSchemaScannerPostgres(t *testing.T) {
 
 // 探测不支持的驱动时明确报错，而不是返回空结果让调用方以为"这库没表"。
 func TestSchemaScannerUnsupportedDriver(t *testing.T) {
-	ds := &types.ExternalDataSource{Driver: types.ExternalDBSQLServer}
+	ds := &types.ExternalDataSource{Driver: "oracle"}
 	_, err := NewExternalDBSchemaScanner().Scan(context.Background(), &sql.DB{}, ds)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not supported")
+}
+
+// 任务139/A24：SQL Server Schema 扫描（INFORMATION_SCHEMA + sys.extended_properties 注释）必须默认 enabled=false、sensitive=false。
+func TestSchemaScannerSQLServer(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer db.Close()
+
+	mock.ExpectQuery("FROM INFORMATION_SCHEMA.TABLES").
+		WillReturnRows(sqlmock.NewRows([]string{"TABLE_SCHEMA", "TABLE_NAME", "table_comment", "row_estimate"}).
+			AddRow("dbo", "T_SAL_ORDER", "金蝶销售订单主表", 1280).
+			AddRow("dbo", "T_STK_INVENTORY", "即时库存表", 450))
+
+	mock.ExpectQuery("FROM INFORMATION_SCHEMA.COLUMNS").
+		WillReturnRows(sqlmock.NewRows([]string{"TABLE_SCHEMA", "TABLE_NAME", "COLUMN_NAME", "DATA_TYPE", "column_comment"}).
+			AddRow("dbo", "T_SAL_ORDER", "FBillNo", "NVARCHAR(80)", "单据编号").
+			AddRow("dbo", "T_SAL_ORDER", "FAllAmount", "DECIMAL(18,2)", "价税合计").
+			AddRow("dbo", "T_STK_INVENTORY", "FBaseQty", "DECIMAL(18,4)", "库存基本数量"))
+
+	ds := &types.ExternalDataSource{
+		ID: "ds-mssql-1", TenantID: 1,
+		Driver: types.ExternalDBSQLServer, Host: "k3-db.example.com", Port: 1433,
+		Database: "AIS2026", Username: "k3_reader",
+	}
+
+	schema, err := NewExternalDBSchemaScanner().Scan(context.Background(), db, ds)
+	require.NoError(t, err)
+	require.Len(t, schema.Tables, 2)
+	require.Len(t, schema.Columns, 3)
+
+	assert.Equal(t, "T_SAL_ORDER", schema.Tables[0].Name)
+	assert.Equal(t, "dbo", schema.Tables[0].SchemaName)
+	assert.Equal(t, "金蝶销售订单主表", schema.Tables[0].TableComment)
+	assert.Equal(t, int64(1280), schema.Tables[0].RowEstimate)
+	assert.False(t, schema.Tables[0].Enabled, "扫描出的表默认必须不可问")
+
+	assert.Equal(t, "FBillNo", schema.Columns[0].ColumnName)
+	assert.Equal(t, "nvarchar", schema.Columns[0].DataType)
+	assert.Equal(t, "单据编号", schema.Columns[0].ColumnComment)
+	assert.False(t, schema.Columns[0].Sensitive)
+	require.NoError(t, mock.ExpectationsWereMet())
 }
 
 // nil 连接必须报错。

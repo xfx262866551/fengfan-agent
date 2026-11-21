@@ -45,6 +45,8 @@ func (s *externalDBSchemaScanner) Scan(
 		return scanMySQLSchema(ctx, db, ds)
 	case types.ExternalDBPostgres:
 		return scanPostgresSchema(ctx, db, ds)
+	case types.ExternalDBSQLServer:
+		return scanSQLServerSchema(ctx, db, ds)
 	default:
 		return nil, fmt.Errorf("external schema: driver %q not supported", ds.Driver)
 	}
@@ -200,6 +202,95 @@ func scanMySQLSchema(
 	for colRows.Next() {
 		var table, col, dataType, comment string
 		if err := colRows.Scan(&table, &col, &dataType, &comment); err != nil {
+			return nil, err
+		}
+		out.Columns = append(out.Columns,
+			newColumnRow(ds, table, col, normalizeDataType(dataType), comment))
+	}
+	if err := colRows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// scanSQLServerSchema 读取 SQL Server（金蝶 K/3 Cloud 常用）当前库的表与列（含 MS_Description 注释，任务139/A24）。
+func scanSQLServerSchema(
+	ctx context.Context, db *sql.DB, ds *types.ExternalDataSource,
+) (*types.ExternalDBSchema, error) {
+	const tableQ = `
+		SELECT
+			t.TABLE_SCHEMA,
+			t.TABLE_NAME,
+			COALESCE(CAST(ep.value AS NVARCHAR(4000)), '') AS table_comment,
+			COALESCE(p.row_count, 0) AS row_estimate
+		FROM INFORMATION_SCHEMA.TABLES t
+		LEFT JOIN sys.tables st
+			ON st.name = t.TABLE_NAME AND SCHEMA_NAME(st.schema_id) = t.TABLE_SCHEMA
+		LEFT JOIN sys.extended_properties ep
+			ON ep.major_id = st.object_id AND ep.minor_id = 0 AND ep.name = 'MS_Description'
+		LEFT JOIN (
+			SELECT object_id, SUM(rows) AS row_count
+			FROM sys.partitions
+			WHERE index_id IN (0, 1)
+			GROUP BY object_id
+		) p ON p.object_id = st.object_id
+		WHERE t.TABLE_TYPE = 'BASE TABLE'
+		ORDER BY t.TABLE_SCHEMA, t.TABLE_NAME`
+
+	rows, err := db.QueryContext(ctx, tableQ)
+	if err != nil {
+		return nil, fmt.Errorf("external schema (sqlserver tables): %w", err)
+	}
+	out := &types.ExternalDBSchema{}
+	for rows.Next() {
+		var schema, table, comment string
+		var estimate int64
+		if err := rows.Scan(&schema, &table, &comment, &estimate); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if len(out.Tables) >= maxTablesPerScan {
+			break
+		}
+		if estimate < 0 {
+			estimate = 0
+		}
+		t := newSchemaRow(ds, table, schema)
+		t.TableComment = comment
+		t.RowEstimate = estimate
+		out.Tables = append(out.Tables, t)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	const colQ = `
+		SELECT
+			c.TABLE_SCHEMA,
+			c.TABLE_NAME,
+			c.COLUMN_NAME,
+			COALESCE(c.DATA_TYPE, ''),
+			COALESCE(CAST(ep.value AS NVARCHAR(4000)), '') AS column_comment
+		FROM INFORMATION_SCHEMA.COLUMNS c
+		INNER JOIN INFORMATION_SCHEMA.TABLES t
+			ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME AND t.TABLE_TYPE = 'BASE TABLE'
+		LEFT JOIN sys.tables st
+			ON st.name = c.TABLE_NAME AND SCHEMA_NAME(st.schema_id) = t.TABLE_SCHEMA
+		LEFT JOIN sys.columns sc
+			ON sc.object_id = st.object_id AND sc.name = c.COLUMN_NAME
+		LEFT JOIN sys.extended_properties ep
+			ON ep.major_id = st.object_id AND ep.minor_id = sc.column_id AND ep.name = 'MS_Description'
+		ORDER BY c.TABLE_SCHEMA, c.TABLE_NAME, c.ORDINAL_POSITION`
+
+	colRows, err := db.QueryContext(ctx, colQ)
+	if err != nil {
+		return nil, fmt.Errorf("external schema (sqlserver columns): %w", err)
+	}
+	defer colRows.Close()
+	for colRows.Next() {
+		var schema, table, col, dataType, comment string
+		if err := colRows.Scan(&schema, &table, &col, &dataType, &comment); err != nil {
 			return nil, err
 		}
 		out.Columns = append(out.Columns,

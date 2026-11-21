@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/golang-migrate/migrate/v4"
-	_ "github.com/golang-migrate/migrate/v4/database/sqlite3"
+	sqlite3migrate "github.com/golang-migrate/migrate/v4/database/sqlite3"
 	_ "github.com/golang-migrate/migrate/v4/source/file"
 	"github.com/stretchr/testify/require"
 )
@@ -117,9 +117,14 @@ func TestOrgStructureSQLiteSingleRootConstraint(t *testing.T) {
 func TestOrgStructureSQLiteMigrationUpDown(t *testing.T) {
 	db, dbPath := orgStructureMigrationDB(t)
 
-	m, err := migrate.New("file://migrations/sqlite", "sqlite3://"+dbPath)
+	sqlDB, err := sql.Open("sqlite3", dbPath)
 	require.NoError(t, err)
-	defer func() { _, _ = m.Close() }()
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	driver, err := sqlite3migrate.WithInstance(sqlDB, &sqlite3migrate.Config{})
+	require.NoError(t, err)
+	m, err := migrate.NewWithDatabaseInstance("file://migrations/sqlite", "sqlite3", driver)
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = m.Close() })
 
 	// 000062 不再是链顶（后续迁移如 000063 借调队列落在其上），显式定位
 	// 到 000062 再 down/up，而不是从顶部 Steps(-1)。

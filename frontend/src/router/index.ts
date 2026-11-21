@@ -173,11 +173,10 @@ const router = createRouter({
           meta: { requiresInit: true, requiresAuth: true }
         },
         {
-          // 营销工具组（阶段2）：提示词增强 + 出图。
+          // 营销出图已统一走 Agent 对话 + 右侧画布（任务115/140，PRD 7.2-53 / A67⑤），
+          // 下线历史独立填表按钮页路由，URL 直达重定向至对话页。
           path: "marketing",
-          name: "marketingTools",
-          component: () => import("../views/platform/MarketingTools.vue"),
-          meta: { requiresInit: true, requiresAuth: true }
+          redirect: "/platform/creatChat",
         },
         {
           path: "agents",

@@ -160,15 +160,12 @@
           <t-input v-model="form.name" :placeholder="t('externalDataSources.namePlaceholder')" />
         </t-form-item>
         <t-form-item :label="t('externalDataSources.driver')" required-mark>
-          <!-- 任务111/A22：sqlserver 驱动未在 Go 构建中引入（后端必返
-               "sqlserver driver is not enabled in this build"），提供该选项只会
-               让管理员配出一个必败数据源。置灰并标注「按需启用」，等后端引入
-               驱动后再放开（需同步移除 openSQLServer 的显式报错）。 -->
-          <t-select v-model="form.driver">
+          <!-- 任务139/A21,A22：后端已接入 go-mssqldb + SSRF 安全拨号器 + SQL Server 只读权限探测，
+               正式解锁 SQL Server（金蝶 K/3 Cloud 常用）选项，切换驱动时自动联动默认端口 1433。 -->
+          <t-select v-model="form.driver" @change="handleDriverChange">
             <t-option value="mysql" :label="t('externalDataSources.driverMysql')" />
             <t-option value="postgres" :label="t('externalDataSources.driverPostgres')" />
-            <t-option value="sqlserver" :label="t('externalDataSources.driverSqlServer')" disabled
-              :help="t('externalDataSources.driverSqlServerDisabled')" />
+            <t-option value="sqlserver" :label="t('externalDataSources.driverSqlServer')" />
           </t-select>
         </t-form-item>
         <div class="ext-ds-form-row">
@@ -597,6 +594,12 @@ const editing = ref<ExternalDataSource | null>(null)
 const saving = ref(false)
 const form = ref<ExternalDataSourceInput>(emptyForm())
 
+const DEFAULT_PORT_BY_DRIVER: Record<string, number> = {
+  mysql: 3306,
+  postgres: 5432,
+  sqlserver: 1433,
+}
+
 function emptyForm(): ExternalDataSourceInput {
   return {
     name: '',
@@ -607,6 +610,14 @@ function emptyForm(): ExternalDataSourceInput {
     username: '',
     password: '',
     tls_mode: ''
+  }
+}
+
+function handleDriverChange(nextDriver: unknown) {
+  const driverKey = String(nextDriver || 'mysql')
+  const defaultPorts = new Set(Object.values(DEFAULT_PORT_BY_DRIVER))
+  if (!form.value.port || defaultPorts.has(Number(form.value.port))) {
+    form.value.port = DEFAULT_PORT_BY_DRIVER[driverKey] || 3306
   }
 }
 

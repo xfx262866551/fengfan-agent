@@ -263,6 +263,9 @@ func (s *ExternalDBQueryService) run(
 	if err != nil {
 		return nil, nil, err
 	}
+	if ds.Driver == types.ExternalDBSQLServer {
+		schemaText = "Dialect: Microsoft SQL Server (T-SQL)\n" + schemaText
+	}
 
 	sqlText, err := s.generator.GenerateSQL(ctx, question, schemaText)
 	if err != nil {
@@ -299,7 +302,8 @@ func (s *ExternalDBQueryService) run(
 	}
 	defer db.Close()
 
-	res, err := s.executor.Execute(ctx, db, checked.SQL, DefaultMaxRows, DefaultQueryTimeout)
+	execSQL := AdaptCheckedSQLForDriver(checked.SQL, ds.Driver, DefaultMaxRows)
+	res, err := s.executor.Execute(ctx, db, execSQL, DefaultMaxRows, DefaultQueryTimeout)
 	if err != nil {
 		s.logQueryAudit(ctx, tenantID, userID, ds.ID, types.AuditOutcomeFailed, map[string]any{
 			"error": clampErr(err.Error()), "tables": checked.Tables,
@@ -313,14 +317,14 @@ func (s *ExternalDBQueryService) run(
 		"row_count":   res.RowCount(),
 		"truncated":   res.Truncated,
 		"duration_ms": res.Duration.Milliseconds(),
-		"sql_digest":  sqlDigest(checked.SQL),
+		"sql_digest":  sqlDigest(execSQL),
 	})
 
 	return &tools.ExternalDBRunResult{
 		Data:           res.FormatForModel(),
 		DataSourceName: ds.Name,
 		Tables:         checked.Tables,
-		SQLDigest:      sqlDigest(checked.SQL),
+		SQLDigest:      sqlDigest(execSQL),
 		RowCount:       res.RowCount(),
 		Truncated:      res.Truncated,
 		TruncateReason: res.TruncateReason,

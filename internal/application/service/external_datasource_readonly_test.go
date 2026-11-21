@@ -1,9 +1,14 @@
 package service
 
 import (
+	"context"
+	"errors"
 	"testing"
 
+	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // 任务33/A21：MySQL GRANTS 解析的核心判定。
@@ -43,4 +48,145 @@ func TestReadOnlyCheckResultDefaultsToSafe(t *testing.T) {
 	// 零值 ReadOnly=false 是安全默认：忘记赋值时不会误判为"只读"。
 	var res ReadOnlyCheckResult
 	assert.False(t, res.ReadOnly)
+}
+
+// 任务139/A21：SQL Server 只读权限探测的完整正负对照（角色检查、库级权限、表级权限、空库 fail-closed、事务建表探测）。
+func TestSQLServerReadOnlyVerifier(t *testing.T) {
+	ds := &types.ExternalDataSource{
+		Driver: types.ExternalDBSQLServer, Host: "k3-db.example.com", Port: 1433,
+		Database: "AIS2026", Username: "k3_reader",
+	}
+	roleCols := []string{"sysadmin", "securityadmin", "serveradmin", "db_owner", "db_datawriter", "db_ddladmin", "db_securityadmin"}
+	tableCols := []string{"full_name", "can_insert", "can_update", "can_delete", "can_alter"}
+
+	t.Run("strictly read-only account passes", func(t *testing.T) {
+		db, mock, err := sqlmock.New()
+		require.NoError(t, err)
+		defer db.Close()
+
+		mock.ExpectQuery("IS_SRVROLEMEMBER").
+			WillReturnRows(sqlmock.NewRows(roleCols).AddRow(0, 0, 0, 0, 0, 0, 0))
+		mock.ExpectQuery("fn_my_permissions").
+			WillReturnRows(sqlmock.NewRows([]string{"permission_name"}).AddRow("CONNECT").AddRow("SELECT"))
+		mock.ExpectQuery("DATABASEPROPERTYEX").
+			WillReturnRows(sqlmock.NewRows([]string{"updateability"}).AddRow("READ_WRITE"))
+		mock.ExpectQuery("FROM sys.tables").
+			WillReturnRows(sqlmock.NewRows(tableCols).
+				AddRow("[dbo].[T_SAL_ORDER]", 0, 0, 0, 0).
+				AddRow("[dbo].[T_STK_INVENTORY]", 0, 0, 0, 0))
+		mock.ExpectBegin()
+		mock.ExpectExec("CREATE TABLE _weknora_ro_probe").
+			WillReturnError(errors.New("CREATE TABLE permission denied in database 'AIS2026'"))
+		mock.ExpectExec("CREATE TABLE #weknora_ro_probe").
+			WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectRollback()
+
+		res, err := NewExternalDBReadOnlyVerifier().Verify(context.Background(), db, ds)
+		require.NoError(t, err)
+		assert.True(t, res.ReadOnly)
+		assert.Empty(t, res.Reason)
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("privileged role member is rejected", func(t *testing.T) {
+		db, mock, err := sqlmock.New()
+		require.NoError(t, err)
+		defer db.Close()
+
+		// db_datawriter = 1
+		mock.ExpectQuery("IS_SRVROLEMEMBER").
+			WillReturnRows(sqlmock.NewRows(roleCols).AddRow(0, 0, 0, 0, 1, 0, 0))
+
+		res, err := NewExternalDBReadOnlyVerifier().Verify(context.Background(), db, ds)
+		require.NoError(t, err)
+		assert.False(t, res.ReadOnly)
+		assert.Contains(t, res.Reason, "db_datawriter")
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("database-level write permission is rejected", func(t *testing.T) {
+		db, mock, err := sqlmock.New()
+		require.NoError(t, err)
+		defer db.Close()
+
+		mock.ExpectQuery("IS_SRVROLEMEMBER").
+			WillReturnRows(sqlmock.NewRows(roleCols).AddRow(0, 0, 0, 0, 0, 0, 0))
+		mock.ExpectQuery("fn_my_permissions").
+			WillReturnRows(sqlmock.NewRows([]string{"permission_name"}).AddRow("SELECT").AddRow("INSERT"))
+
+		res, err := NewExternalDBReadOnlyVerifier().Verify(context.Background(), db, ds)
+		require.NoError(t, err)
+		assert.False(t, res.ReadOnly)
+		assert.Contains(t, res.Reason, "INSERT")
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("table-level write permission is rejected", func(t *testing.T) {
+		db, mock, err := sqlmock.New()
+		require.NoError(t, err)
+		defer db.Close()
+
+		mock.ExpectQuery("IS_SRVROLEMEMBER").
+			WillReturnRows(sqlmock.NewRows(roleCols).AddRow(0, 0, 0, 0, 0, 0, 0))
+		mock.ExpectQuery("fn_my_permissions").
+			WillReturnRows(sqlmock.NewRows([]string{"permission_name"}).AddRow("SELECT"))
+		mock.ExpectQuery("DATABASEPROPERTYEX").
+			WillReturnRows(sqlmock.NewRows([]string{"updateability"}).AddRow("READ_WRITE"))
+		mock.ExpectQuery("FROM sys.tables").
+			WillReturnRows(sqlmock.NewRows(tableCols).
+				AddRow("[dbo].[T_SAL_ORDER]", 0, 1, 0, 0))
+
+		res, err := NewExternalDBReadOnlyVerifier().Verify(context.Background(), db, ds)
+		require.NoError(t, err)
+		assert.False(t, res.ReadOnly)
+		assert.Contains(t, res.Reason, "[dbo].[T_SAL_ORDER]")
+		assert.Contains(t, res.Reason, "UPDATE")
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("zero user tables on writable database is fail-closed rejected", func(t *testing.T) {
+		db, mock, err := sqlmock.New()
+		require.NoError(t, err)
+		defer db.Close()
+
+		mock.ExpectQuery("IS_SRVROLEMEMBER").
+			WillReturnRows(sqlmock.NewRows(roleCols).AddRow(0, 0, 0, 0, 0, 0, 0))
+		mock.ExpectQuery("fn_my_permissions").
+			WillReturnRows(sqlmock.NewRows([]string{"permission_name"}).AddRow("SELECT"))
+		mock.ExpectQuery("DATABASEPROPERTYEX").
+			WillReturnRows(sqlmock.NewRows([]string{"updateability"}).AddRow("READ_WRITE"))
+		mock.ExpectQuery("FROM sys.tables").
+			WillReturnRows(sqlmock.NewRows(tableCols))
+
+		res, err := NewExternalDBReadOnlyVerifier().Verify(context.Background(), db, ds)
+		require.NoError(t, err)
+		assert.False(t, res.ReadOnly)
+		assert.Contains(t, res.Reason, "no user tables")
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("behavioral CREATE TABLE in target database is rolled back and rejected", func(t *testing.T) {
+		db, mock, err := sqlmock.New()
+		require.NoError(t, err)
+		defer db.Close()
+
+		mock.ExpectQuery("IS_SRVROLEMEMBER").
+			WillReturnRows(sqlmock.NewRows(roleCols).AddRow(0, 0, 0, 0, 0, 0, 0))
+		mock.ExpectQuery("fn_my_permissions").
+			WillReturnRows(sqlmock.NewRows([]string{"permission_name"}).AddRow("SELECT"))
+		mock.ExpectQuery("DATABASEPROPERTYEX").
+			WillReturnRows(sqlmock.NewRows([]string{"updateability"}).AddRow("READ_WRITE"))
+		mock.ExpectQuery("FROM sys.tables").
+			WillReturnRows(sqlmock.NewRows(tableCols).AddRow("[dbo].[T_SAL_ORDER]", 0, 0, 0, 0))
+		mock.ExpectBegin()
+		mock.ExpectExec("CREATE TABLE _weknora_ro_probe").
+			WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectRollback()
+
+		res, err := NewExternalDBReadOnlyVerifier().Verify(context.Background(), db, ds)
+		require.NoError(t, err)
+		assert.False(t, res.ReadOnly)
+		assert.Contains(t, res.Reason, "_weknora_ro_probe")
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
 }

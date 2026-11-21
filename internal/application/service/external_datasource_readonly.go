@@ -74,8 +74,9 @@ func (v *externalDBReadOnlyVerifier) Verify(
 			return res, nil
 		}
 	case types.ExternalDBSQLServer:
-		// 驱动未启用，连接阶段已经失败，这里不会到达。
-		res.Evidence = append(res.Evidence, "sqlserver: skipped (driver not enabled)")
+		if !checkSQLServerPrivileges(ctx, db, res) {
+			return res, nil
+		}
 	}
 
 	// 行为式检查：临时表
@@ -280,6 +281,193 @@ func checkPostgresPrivileges(ctx context.Context, db *sql.DB, res *ReadOnlyCheck
 	return true
 }
 
+// checkSQLServerPrivileges 校验 SQL Server（金蝶 K/3 Cloud 常用）账号是否为严格只读（任务139/A21）。
+//
+// 判定次序（全程 fail-closed）：
+//  1. 服务器级与数据库级高危角色检查：sysadmin / securityadmin / serveradmin /
+//     db_owner / db_datawriter / db_ddladmin / db_securityadmin 任一为 1 即拒绝；
+//  2. 数据库级权限检查：fn_my_permissions(NULL, 'DATABASE') 出现 INSERT/UPDATE/DELETE/
+//     ALTER/CONTROL/CREATE TABLE 等写或 DDL 权限即拒绝；
+//  3. 用户表级写权限探测：查询 sys.tables（排除 is_ms_shipped=1 系统表）并用
+//     HAS_PERMS_BY_NAME 检查 INSERT/UPDATE/DELETE/ALTER；若用户表数为 0 且数据库
+//     非 READ_ONLY 状态，同样 fail-closed 拒绝。
+func checkSQLServerPrivileges(ctx context.Context, db *sql.DB, res *ReadOnlyCheckResult) bool {
+	failClosed := func(reason, evidence string) bool {
+		res.ReadOnly = false
+		res.Reason = reason
+		res.Evidence = append(res.Evidence, evidence)
+		return false
+	}
+
+	const roleQuery = `
+		SELECT
+			COALESCE(IS_SRVROLEMEMBER('sysadmin'), 0),
+			COALESCE(IS_SRVROLEMEMBER('securityadmin'), 0),
+			COALESCE(IS_SRVROLEMEMBER('serveradmin'), 0),
+			COALESCE(IS_MEMBER('db_owner'), 0),
+			COALESCE(IS_MEMBER('db_datawriter'), 0),
+			COALESCE(IS_MEMBER('db_ddladmin'), 0),
+			COALESCE(IS_MEMBER('db_securityadmin'), 0)`
+	var (
+		isSysAdmin, isSecAdmin, isSrvAdmin             int
+		isDBOwner, isDataWriter, isDDLAdmin, isDBSecAd int
+	)
+	if err := db.QueryRowContext(ctx, roleQuery).Scan(
+		&isSysAdmin, &isSecAdmin, &isSrvAdmin,
+		&isDBOwner, &isDataWriter, &isDDLAdmin, &isDBSecAd,
+	); err != nil {
+		return failClosed("sqlserver: role privilege probe failed (fail-closed)",
+			"sqlserver: role membership query error: "+err.Error())
+	}
+
+	roleChecks := []struct {
+		name string
+		val  int
+	}{
+		{"sysadmin", isSysAdmin},
+		{"securityadmin", isSecAdmin},
+		{"serveradmin", isSrvAdmin},
+		{"db_owner", isDBOwner},
+		{"db_datawriter", isDataWriter},
+		{"db_ddladmin", isDDLAdmin},
+		{"db_securityadmin", isDBSecAd},
+	}
+	for _, rc := range roleChecks {
+		if rc.val == 1 {
+			return failClosed(
+				fmt.Sprintf("sqlserver: account is member of privileged role %q", rc.name),
+				"sqlserver: privileged role detected: "+rc.name,
+			)
+		}
+	}
+
+	// 数据库级声明权限检查
+	permRows, err := db.QueryContext(ctx, `SELECT permission_name FROM fn_my_permissions(NULL, 'DATABASE')`)
+	if err != nil {
+		return failClosed("sqlserver: database permission probe failed (fail-closed)",
+			"sqlserver: fn_my_permissions error: "+err.Error())
+	}
+	forbiddenDBPerms := map[string]bool{
+		"CONTROL":             true,
+		"ALTER":               true,
+		"INSERT":              true,
+		"UPDATE":              true,
+		"DELETE":              true,
+		"CREATE TABLE":        true,
+		"CREATE VIEW":         true,
+		"CREATE PROCEDURE":    true,
+		"CREATE FUNCTION":     true,
+		"ALTER ANY SCHEMA":    true,
+		"TAKE OWNERSHIP":      true,
+		"ALTER ANY DATASPACE": true,
+		"CREATE DATABASE":     true,
+		"BACKUP DATABASE":     true,
+		"BACKUP LOG":          true,
+	}
+	for permRows.Next() {
+		var perm string
+		if err := permRows.Scan(&perm); err != nil {
+			permRows.Close()
+			return failClosed("sqlserver: database permission scan failed (fail-closed)",
+				"sqlserver: fn_my_permissions scan error: "+err.Error())
+		}
+		upperPerm := strings.ToUpper(strings.TrimSpace(perm))
+		if forbiddenDBPerms[upperPerm] {
+			permRows.Close()
+			return failClosed(
+				fmt.Sprintf("sqlserver: database grants write/DDL permission %q", upperPerm),
+				"sqlserver: database write permission detected: "+upperPerm,
+			)
+		}
+	}
+	permRows.Close()
+	if err := permRows.Err(); err != nil {
+		return failClosed("sqlserver: database permission rows error (fail-closed)",
+			"sqlserver: fn_my_permissions rows error: "+err.Error())
+	}
+
+	// 库级只读属性（空库时的兜底判据）
+	var updateability string
+	if err := db.QueryRowContext(ctx,
+		`SELECT COALESCE(CAST(DATABASEPROPERTYEX(DB_NAME(), 'Updateability') AS NVARCHAR(64)), 'READ_WRITE')`,
+	).Scan(&updateability); err != nil {
+		return failClosed("sqlserver: database updateability probe failed (fail-closed)",
+			"sqlserver: DATABASEPROPERTYEX error: "+err.Error())
+	}
+	dbReadOnly := strings.EqualFold(strings.TrimSpace(updateability), "READ_ONLY")
+	if dbReadOnly {
+		res.Evidence = append(res.Evidence, "sqlserver: DATABASEPROPERTYEX Updateability=READ_ONLY")
+	}
+
+	// 用户表级写权限探测
+	const tablePermQuery = `
+		SELECT TOP (50)
+			QUOTENAME(s.name) + '.' + QUOTENAME(t.name) AS full_name,
+			COALESCE(HAS_PERMS_BY_NAME(QUOTENAME(s.name) + '.' + QUOTENAME(t.name), 'OBJECT', 'INSERT'), 0),
+			COALESCE(HAS_PERMS_BY_NAME(QUOTENAME(s.name) + '.' + QUOTENAME(t.name), 'OBJECT', 'UPDATE'), 0),
+			COALESCE(HAS_PERMS_BY_NAME(QUOTENAME(s.name) + '.' + QUOTENAME(t.name), 'OBJECT', 'DELETE'), 0),
+			COALESCE(HAS_PERMS_BY_NAME(QUOTENAME(s.name) + '.' + QUOTENAME(t.name), 'OBJECT', 'ALTER'), 0)
+		FROM sys.tables t
+		JOIN sys.schemas s ON s.schema_id = t.schema_id
+		WHERE t.is_ms_shipped = 0
+		ORDER BY s.name, t.name`
+	tRows, err := db.QueryContext(ctx, tablePermQuery)
+	if err != nil {
+		return failClosed("sqlserver: table listing failed (fail-closed)",
+			"sqlserver: sys.tables query error: "+err.Error())
+	}
+	tableCount := 0
+	for tRows.Next() {
+		var (
+			tableName                          string
+			canInsert, canUpdate, canDel, canA int
+		)
+		if err := tRows.Scan(&tableName, &canInsert, &canUpdate, &canDel, &canA); err != nil {
+			tRows.Close()
+			return failClosed("sqlserver: table permission scan failed (fail-closed)",
+				"sqlserver: table permission scan error: "+err.Error())
+		}
+		tableCount++
+		if canInsert != 0 || canUpdate != 0 || canDel != 0 || canA != 0 {
+			tRows.Close()
+			var which string
+			switch {
+			case canInsert != 0:
+				which = "INSERT"
+			case canUpdate != 0:
+				which = "UPDATE"
+			case canDel != 0:
+				which = "DELETE"
+			default:
+				which = "ALTER"
+			}
+			return failClosed(
+				fmt.Sprintf("sqlserver: table %s grants %s", tableName, which),
+				fmt.Sprintf("sqlserver: %s on %s", which, tableName),
+			)
+		}
+	}
+	tRows.Close()
+	if err := tRows.Err(); err != nil {
+		return failClosed("sqlserver: table rows iteration failed (fail-closed)",
+			"sqlserver: table rows error: "+err.Error())
+	}
+
+	if tableCount == 0 {
+		if dbReadOnly {
+			res.Evidence = append(res.Evidence,
+				"sqlserver: no user tables, but database is in READ_ONLY mode")
+			return true
+		}
+		return failClosed("sqlserver: no user tables and no read-only guarantee (fail-closed)",
+			"sqlserver: empty database on a writable instance cannot be verified read-only")
+	}
+
+	res.Evidence = append(res.Evidence,
+		fmt.Sprintf("sqlserver: no write privilege on %d table(s)", tableCount))
+	return true
+}
+
 // checkTempTableWrite 尝试建一个会话级临时表并插入一行。
 //
 // 用临时表而不是业务表：临时对象在连接关闭时自动消失，绝不会污染客户数据。
@@ -297,6 +485,8 @@ func checkTempTableWrite(
 	case types.ExternalDBPostgres:
 		ddl = "CREATE TEMPORARY TABLE _weknora_ro_probe (id INT)"
 		insert = "INSERT INTO _weknora_ro_probe (id) VALUES (1)"
+	case types.ExternalDBSQLServer:
+		return checkSQLServerTempAndTransactionProbe(ctx, db, res)
 	default:
 		return true
 	}
@@ -318,5 +508,41 @@ func checkTempTableWrite(
 	// 临时表可写：记录证据但不单独否定（CREATE TEMPORARY 是只读账号的常见授权）。
 	res.Evidence = append(res.Evidence,
 		"behavioral: temporary table writable (session-scoped, does not affect business tables)")
+	return true
+}
+
+// checkSQLServerTempAndTransactionProbe 在事务内对 SQL Server 执行回滚式写探测（任务139/A21）：
+//  1. 尝试在当前目标库开启事务创建普通表 _weknora_ro_probe 并立即 ROLLBACK：
+//     若建表成功，说明账号在目标库具备 CREATE TABLE 实质写权限，立即拒绝（ReadOnly=false）；
+//  2. 在事务内尝试创建会话级局部临时表 #weknora_ro_probe 并回滚（记录行为证据，绝不落盘任何数据）。
+func checkSQLServerTempAndTransactionProbe(
+	ctx context.Context, db *sql.DB, res *ReadOnlyCheckResult,
+) bool {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		res.Evidence = append(res.Evidence,
+			"behavioral(sqlserver): cannot begin write transaction (consistent with read-only)")
+		return true
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(ctx, "CREATE TABLE _weknora_ro_probe (id INT)"); err == nil {
+		_ = tx.Rollback()
+		res.ReadOnly = false
+		res.Reason = "sqlserver: behavioral probe succeeded in creating user table _weknora_ro_probe"
+		res.Evidence = append(res.Evidence,
+			"behavioral(sqlserver): CREATE TABLE _weknora_ro_probe succeeded (writable account rejected)")
+		return false
+	}
+	res.Evidence = append(res.Evidence,
+		"behavioral(sqlserver): cannot create user table in target database (consistent with read-only)")
+
+	if _, err := tx.ExecContext(ctx, "CREATE TABLE #weknora_ro_probe (id INT)"); err != nil {
+		res.Evidence = append(res.Evidence,
+			"behavioral(sqlserver): cannot create #weknora_ro_probe temp table")
+		return true
+	}
+	res.Evidence = append(res.Evidence,
+		"behavioral(sqlserver): #weknora_ro_probe temp table probed inside rolled-back transaction")
 	return true
 }
