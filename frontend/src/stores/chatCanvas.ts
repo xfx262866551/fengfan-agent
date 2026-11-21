@@ -20,6 +20,10 @@ export type CanvasPayload = {
   /** text: 正文文本；webpage: 页面 URL（iframe 渲染）；image: 图片 URL / dataURL / blobURL */
   data: string
   createdAt: number
+  /** 任务122：关联文档工作流元数据，用于画布内一键提交领导审批与状态显示。 */
+  workflowId?: string
+  workflowStatus?: string
+  docType?: string
 }
 
 /**
@@ -35,6 +39,9 @@ export type CanvasVersion = {
   data: string
   createdAt: number
   contentCleared: boolean
+  workflowId?: string
+  workflowStatus?: string
+  docType?: string
 }
 
 export const CANVAS_MAX_VERSIONS = 10
@@ -120,7 +127,9 @@ export const useChatCanvasStore = defineStore('chatCanvas', () => {
       content.value &&
       content.value.kind === payload.kind &&
       content.value.data === payload.data &&
-      content.value.title === payload.title
+      content.value.title === payload.title &&
+      content.value.workflowId === payload.workflowId &&
+      content.value.workflowStatus === payload.workflowStatus
     if (!same) {
       content.value = { ...payload, createdAt: Date.now() }
       contentNonce.value++
@@ -143,6 +152,9 @@ export const useChatCanvasStore = defineStore('chatCanvas', () => {
       data: payload.data,
       createdAt: Date.now(),
       contentCleared: false,
+      workflowId: payload.workflowId,
+      workflowStatus: payload.workflowStatus,
+      docType: payload.docType,
     })
     currentVersionId.value = `v${versionSeq}`
     let active = versions.value.filter((v) => !v.contentCleared).length
@@ -162,7 +174,15 @@ export const useChatCanvasStore = defineStore('chatCanvas', () => {
   function switchVersion(id: string) {
     const v = versions.value.find((item) => item.id === id)
     if (!v || v.contentCleared) return
-    content.value = { kind: v.kind, title: v.title, data: v.data, createdAt: v.createdAt }
+    content.value = {
+      kind: v.kind,
+      title: v.title,
+      data: v.data,
+      createdAt: v.createdAt,
+      workflowId: v.workflowId,
+      workflowStatus: v.workflowStatus,
+      docType: v.docType,
+    }
     currentVersionId.value = id
     contentNonce.value++
   }
@@ -176,6 +196,24 @@ export const useChatCanvasStore = defineStore('chatCanvas', () => {
 
   function clear() {
     content.value = null
+  }
+
+  /** 任务122/A69：同步当前画布文本产物的工作流 ID 与审批状态。 */
+  function updateWorkflowMeta(workflowId: string, workflowStatus: string) {
+    if (content.value) {
+      content.value = {
+        ...content.value,
+        workflowId,
+        workflowStatus,
+      }
+    }
+    const target = versions.value.find(
+      (item) => !item.contentCleared && (item.id === currentVersionId.value || (workflowId && item.workflowId === workflowId)),
+    )
+    if (target) {
+      target.workflowId = workflowId
+      target.workflowStatus = workflowStatus
+    }
   }
 
   /** 任务81/A70：画布「继续改」→ 请求对话页把改图提示填进输入框。 */
@@ -201,6 +239,7 @@ export const useChatCanvasStore = defineStore('chatCanvas', () => {
     switchVersion,
     switchToLatest,
     clear,
+    updateWorkflowMeta,
     requestEdit,
   }
 })

@@ -132,6 +132,7 @@ func (t *DocumentWorkflowTool) Execute(ctx context.Context, args json.RawMessage
 			"workflow_id": created.Workflow.ID,
 			"title":       created.Workflow.Title,
 			"doc_type":    created.Workflow.DocType,
+			"content":     in.Content,
 			"version":     version,
 			"status":      status,
 			"payload":     string(data),

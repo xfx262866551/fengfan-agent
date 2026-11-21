@@ -58,6 +58,24 @@
                         :aria-label="$t('createChat.clearProject')" @click="clearProjectDir">×</button>
                 </div>
                 <InputField ref="inputFieldRef" @send-msg="sendMsg"></InputField>
+                <!-- 任务122：企业四大高频场景快捷入口 -->
+                <section v-if="enterpriseCards.cards.length" class="enterprise-scenarios"
+                    :aria-label="enterpriseCards.sectionTitle">
+                    <div class="enterprise-scenarios__header">
+                        <span class="enterprise-scenarios__title">{{ enterpriseCards.sectionTitle }}</span>
+                        <span class="enterprise-scenarios__hint">{{ enterpriseCards.sectionHint }}</span>
+                    </div>
+                    <div class="enterprise-scenarios__grid">
+                        <button v-for="card in enterpriseCards.cards" :key="card.id" type="button"
+                            class="enterprise-scenario-card" @click="selectScenarioCard(card.prompt)">
+                            <div class="enterprise-scenario-card__head">
+                                <span class="enterprise-scenario-card__emoji" aria-hidden="true">{{ card.emoji }}</span>
+                                <span class="enterprise-scenario-card__title">{{ card.title }}</span>
+                            </div>
+                            <p class="enterprise-scenario-card__desc">{{ card.desc }}</p>
+                        </button>
+                    </div>
+                </section>
             </div>
         </div>
     </div>
@@ -88,6 +106,7 @@ import { MessagePlugin } from 'tdesign-vue-next';
 import { useI18n } from 'vue-i18n';
 import KnowledgeBaseEditorModal from '@/views/knowledge/KnowledgeBaseEditorModal.vue';
 import { useKnowledgeBaseCreationNavigation } from '@/hooks/useKnowledgeBaseCreationNavigation';
+import { getEnterpriseCopy } from '@/i18n/enterpriseOverrides';
 
 const router = useRouter();
 const route = useRoute();
@@ -102,7 +121,8 @@ onBeforeRouteLeave((to) => {
 });
 const uiStore = useUIStore();
 const deploymentCapabilities = useDeploymentCapabilitiesStore();
-const { t } = useI18n();
+const { t, locale } = useI18n();
+const enterpriseCards = computed(() => getEnterpriseCopy(locale.value).creatChat);
 const { navigateToKnowledgeBaseList } = useKnowledgeBaseCreationNavigation();
 
 const hostSandboxEnabled = computed(() =>
@@ -241,6 +261,11 @@ const handleSuggestedQuestionClick = (item: SuggestedQuestion) => {
     inputFieldRef.value?.triggerSend(item.question, { questionOrigin: questionOriginFromSuggestion(item) });
 };
 
+const selectScenarioCard = (prompt: string) => {
+    inputFieldRef.value?.prefill(prompt);
+    inputFieldRef.value?.focusInput();
+};
+
 const sendMsg = (value: string, modelId: string, mentionedItems: any[], imageFiles: any[] = [], attachmentFiles: any[] = [], options: SendMessageOptions = {}) => {
     createNewSession(value, modelId, mentionedItems, imageFiles, attachmentFiles, options);
 }
@@ -344,6 +369,94 @@ async function openProjectDir() {
     align-items: stretch;
     gap: 8px;
     width: 100%;
+}
+
+.enterprise-scenarios {
+    width: 100%;
+    max-width: 960px;
+    margin-top: 8px;
+}
+
+.enterprise-scenarios__header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 10px;
+    flex-wrap: wrap;
+}
+
+.enterprise-scenarios__title {
+    font-size: var(--app-text-sm);
+    font-weight: 600;
+    color: var(--td-text-color-primary);
+}
+
+.enterprise-scenarios__hint {
+    font-size: var(--app-text-xs);
+    color: var(--td-text-color-placeholder);
+}
+
+.enterprise-scenarios__grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+
+    @media (max-width: 720px) {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+.enterprise-scenario-card {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    padding: 12px 14px;
+    text-align: left;
+    border-radius: var(--app-radius-lg);
+    border: 1px solid var(--td-component-border);
+    background: var(--td-bg-color-container);
+    cursor: pointer;
+    transition:
+        border-color var(--app-motion-fast) ease,
+        background var(--app-motion-fast) ease,
+        transform var(--app-motion-fast) ease;
+
+    &:hover {
+        border-color: var(--td-brand-color);
+        background: var(--td-bg-color-container-hover);
+        transform: translateY(-1px);
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--td-brand-color);
+        outline-offset: 2px;
+    }
+}
+
+.enterprise-scenario-card__head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.enterprise-scenario-card__emoji {
+    font-size: var(--app-text-base);
+    line-height: 1;
+}
+
+.enterprise-scenario-card__title {
+    font-size: var(--app-text-md);
+    font-weight: 600;
+    color: var(--td-text-color-primary);
+}
+
+.enterprise-scenario-card__desc {
+    margin: 0;
+    font-size: var(--app-text-sm);
+    line-height: 1.45;
+    color: var(--td-text-color-secondary);
 }
 
 .project-dir-bar {

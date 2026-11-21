@@ -46,6 +46,36 @@ function pushMarketingImageToCanvas(dataPayload: Record<string, unknown>) {
   useChatCanvasStore().openWith({ kind: 'image', title, data: dataURI })
 }
 
+/**
+ * 任务122/A69：公文/周报起草工具结果自动推入右侧画布，并保留 workflow 元数据，
+ * 让员工无需复制粘贴就能直接在画布顶部查看状态或一键提交领导审批。
+ */
+function pushDocumentWorkflowToCanvas(dataPayload: Record<string, unknown>) {
+  const nested = dataPayload.data as Record<string, unknown> | undefined
+  const candidates = [dataPayload, nested]
+  const pickField = (key: string): string => {
+    for (const src of candidates) {
+      const val = src?.[key]
+      if (typeof val === 'string' && val.trim()) return val
+    }
+    return ''
+  }
+  const content = pickField('content')
+  if (!content) return
+  const title = pickField('title') || 'document workflow'
+  const workflowId = pickField('workflow_id') || undefined
+  const workflowStatus = pickField('status') || undefined
+  const docType = pickField('doc_type') || undefined
+  useChatCanvasStore().openWith({
+    kind: 'text',
+    title,
+    data: content,
+    workflowId,
+    workflowStatus,
+    docType,
+  })
+}
+
 export interface UseChatStreamHandlerOptions {
   messagesList: ChatMessage[]
   loading: Ref<boolean>
@@ -1348,6 +1378,11 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
           if (responseType === 'tool_result' && dataPayload.success === true
             && toolName === 'generate_marketing_image') {
             pushMarketingImageToCanvas(dataPayload)
+          }
+          // 任务122/A69：公文工作流成稿同步推入右侧画布并关联 workflow_id/status。
+          if (responseType === 'tool_result' && dataPayload.success === true
+            && toolName === 'submit_document_workflow') {
+            pushDocumentWorkflowToCanvas(dataPayload)
           }
           log('[Tool Result]', {
             tool_call_id: toolCallId,

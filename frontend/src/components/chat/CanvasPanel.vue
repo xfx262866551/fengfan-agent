@@ -19,6 +19,20 @@
               </svg>
             </span>
             <span class="canvas-header__title" :title="title">{{ title || t('chat.canvas.panelTitle') }}</span>
+            <!-- 任务122/A69：文本产物展示审批状态或一键提交领导审批 -->
+            <template v-if="canvas.content?.kind === 'text'">
+              <t-tag v-if="canvas.content.workflowStatus === 'in_review'" size="small" theme="warning" variant="light">
+                {{ canvasCopy.pendingReview }}
+              </t-tag>
+              <t-tag v-else-if="canvas.content.workflowStatus === 'approved' || canvas.content.workflowStatus === 'published'"
+                  size="small" theme="success" variant="light">
+                {{ canvasCopy.approved }}
+              </t-tag>
+              <t-button v-else theme="primary" variant="outline" size="small"
+                  :loading="submittingReview" @click="handleSubmitForReview">
+                {{ submittingReview ? canvasCopy.submitting : canvasCopy.submitReview }}
+              </t-button>
+            </template>
             <!-- 任务81/A70：「继续改」按 image2image 能力门控——没声明该能力时
                  禁用并说明原因（配置了也只在图片内容时出现）。 -->
             <t-tooltip v-if="canvas.content?.kind === 'image'" :content="continueEditTitle"
@@ -105,10 +119,55 @@ import { MessagePlugin } from 'tdesign-vue-next'
 import { useChatCanvasStore, type CanvasPayloadKind } from '@/stores/chatCanvas'
 import { useAuthStore } from '@/stores/auth'
 import { getMarketingConfig } from '@/api/marketing'
+import { createDocumentWorkflow, submitDocumentWorkflow, type DocumentType } from '@/api/document-workflow'
+import { getEnterpriseCopy } from '@/i18n/enterpriseOverrides'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const canvas = useChatCanvasStore()
 const authStore = useAuthStore()
+const canvasCopy = computed(() => getEnterpriseCopy(locale.value).canvas)
+
+const submittingReview = ref(false)
+const VALID_DOC_TYPES = new Set<DocumentType>(['general', 'gongwen', 'weekly', 'report', 'contract'])
+
+function normalizeDocType(raw?: string): DocumentType {
+  if (raw && VALID_DOC_TYPES.has(raw as DocumentType)) return raw as DocumentType
+  if (raw === 'official_doc') return 'gongwen'
+  return 'gongwen'
+}
+
+async function handleSubmitForReview() {
+  const payload = canvas.content
+  if (submittingReview.value || !payload || payload.kind !== 'text') return
+  const tenantId = Number(authStore.effectiveTenantId || authStore.currentTenantId || authStore.tenant?.id || 0)
+  if (!tenantId) {
+    MessagePlugin.error(canvasCopy.value.submitFailed)
+    return
+  }
+  submittingReview.value = true
+  try {
+    let workflowId = payload.workflowId
+    if (!workflowId) {
+      const created = await createDocumentWorkflow(tenantId, {
+        doc_type: normalizeDocType(payload.docType),
+        title: payload.title || canvasCopy.value.defaultDocTitle,
+        requirements: canvasCopy.value.defaultDocRequirements,
+        content: payload.data,
+      })
+      workflowId = created?.data?.workflow?.id
+      if (!workflowId) {
+        throw new Error(canvasCopy.value.submitFailed)
+      }
+    }
+    await submitDocumentWorkflow(tenantId, workflowId)
+    canvas.updateWorkflowMeta(workflowId, 'in_review')
+    MessagePlugin.success(canvasCopy.value.submitSuccess)
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || canvasCopy.value.submitFailed)
+  } finally {
+    submittingReview.value = false
+  }
+}
 
 // ---- 任务81/A70：画布「继续改」按 image2image 能力门控 ----
 // null = 还没查到能力声明（此时按禁用处理，不给错误承诺）。

@@ -156,6 +156,9 @@ func TestSubmitDocumentWorkflowToolCreatesAndSubmits(t *testing.T) {
 	require.True(t, res.Success, res.Error)
 	require.NotNil(t, res.Data)
 	assert.Equal(t, types.DocWorkflowInReview, res.Data["status"])
+	assert.Equal(t, "本周完成服务端联调。", res.Data["content"])
+	clientData := tools.SanitizeToolDataForClient(tools.ToolSubmitDocumentWorkflow, res.Data)
+	assert.Equal(t, "本周完成服务端联调。", clientData["content"])
 
 	// 不提交 → 留草稿
 	res2, err := tool.Execute(ctx, argsJSON(`{"title":"仅存稿","content":"草稿正文"}`))

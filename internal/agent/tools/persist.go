@@ -26,6 +26,9 @@ var persistStripFieldsByTool = map[string][]string{
 	// 实时 SSE 需要它（对话卡片渲染 + 推画布），但会话历史不重复存一份
 	// 大 blob——重载后的历史卡片显示文字摘要即可。
 	ToolGenerateMarketingImage: {"image_data_uri"},
+	// 公文流转（任务122）：实时 SSE 需要 content 推入右侧画布供一键提交审批，
+	// 会话历史不重复存完整正文，减少持久化体积。
+	ToolSubmitDocumentWorkflow: {"content"},
 }
 
 // clientStripFieldsByTool is the lighter omit list for live SSE. The UI
@@ -40,6 +43,8 @@ var clientStripFieldsByTool = map[string][]string{
 	// 营销出图（任务78）：活流必须带 image_data_uri——对话卡片渲染和画布推送
 	// 都靠它（空切片表示活流不剥任何字段）。历史仍走 persist 列表剥掉 blob。
 	ToolGenerateMarketingImage: {},
+	// 公文流转（任务122）：活流保留 content 推入画布与一键提审。
+	ToolSubmitDocumentWorkflow: {},
 }
 
 const historicalSandboxOutputChars = 4 * 1024
