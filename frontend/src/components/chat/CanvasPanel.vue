@@ -1,6 +1,5 @@
 <template>
-  <Transition name="canvas-panel" :duration="{ enter: 240, leave: 300 }">
-    <div v-if="canvas.visible" class="chat-canvas-panel-clip">
+  <div v-if="canvas.visible" class="chat-canvas-panel-clip">
       <aside
         class="chat-canvas-panel"
         role="complementary"
@@ -160,8 +159,7 @@
           </div>
         </div>
       </aside>
-    </div>
-  </Transition>
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -629,6 +627,105 @@ function stopResize() {
   color: var(--td-text-color-primary);
 }
 
+.canvas-dataview {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  overflow: hidden;
+}
+
+.canvas-dataview__meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 8px 10px;
+  border-radius: var(--app-radius-sm);
+  border: 1px solid var(--td-component-stroke);
+  background: var(--td-bg-color-secondarycontainer);
+  font-size: var(--app-text-xs);
+  line-height: 1.5;
+  color: var(--td-text-color-secondary);
+}
+
+.canvas-dataview__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--app-radius-lg);
+  font-size: var(--app-text-xs);
+  font-weight: 600;
+  color: var(--td-brand-color);
+  background: var(--td-brand-color-light);
+}
+
+.canvas-dataview__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  word-break: break-word;
+
+  code {
+    padding: 1px 6px;
+    border-radius: var(--app-radius-xs);
+    background: var(--td-bg-color-container);
+    border: 1px solid var(--td-component-stroke);
+    font-family: var(--td-font-family-code, monospace);
+    font-size: var(--app-text-xs);
+    color: var(--td-text-color-primary);
+  }
+}
+
+.canvas-dataview__table-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--td-component-stroke);
+  border-radius: var(--app-radius-sm);
+  background: var(--td-bg-color-container);
+}
+
+.canvas-dataview__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--app-text-xs);
+  color: var(--td-text-color-primary);
+
+  th,
+  td {
+    padding: 7px 10px;
+    text-align: left;
+    border-bottom: 1px solid var(--td-component-stroke);
+    white-space: nowrap;
+  }
+
+  th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    font-weight: 600;
+    color: var(--td-text-color-secondary);
+    background: var(--td-bg-color-secondarycontainer);
+  }
+
+  tbody tr:hover td {
+    background: var(--td-bg-color-container-hover);
+  }
+
+  tbody tr:last-child td {
+    border-bottom: 0;
+  }
+}
+
+.canvas-dataview__export {
+  align-self: flex-start;
+  flex-shrink: 0;
+}
+
 .canvas-webpage {
   flex: 1;
   width: 100%;
@@ -693,17 +790,5 @@ function stopResize() {
     flex-wrap: wrap;
     justify-content: center;
   }
-}
-
-.canvas-panel-enter-active .chat-canvas-panel,
-.canvas-panel-leave-active .chat-canvas-panel {
-  transition:
-    transform 0.24s cubic-bezier(0.22, 0.61, 0.36, 1),
-    opacity 0.24s cubic-bezier(0.22, 0.61, 0.36, 1);
-}
-.canvas-panel-enter-from .chat-canvas-panel,
-.canvas-panel-leave-to .chat-canvas-panel {
-  transform: translateX(100%);
-  opacity: 0.6;
 }
 </style>

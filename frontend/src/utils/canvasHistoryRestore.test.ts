@@ -470,4 +470,12 @@ test('restoreSessionVersions auto-expands non-empty artifacts, collapses empty s
   assert.equal(canvas.visible, false, 'empty session must auto-collapse canvas')
   assert.equal(canvas.content, null)
   assert.equal(globalThis.localStorage.getItem('chat_canvas_visible'), 'false')
+
+  // Even when localStorage remembers chat_canvas_visible === 'true', switching sessions must start collapsed
+  globalThis.localStorage.setItem('chat_canvas_visible', 'true')
+  canvas.open()
+  assert.equal(canvas.visible, true)
+  canvas.resetForSession('sess-switch-empty')
+  assert.equal(canvas.visible, false, 'resetForSession must collapse empty/transient canvas without waiting')
+  assert.equal(globalThis.localStorage.getItem('chat_canvas_visible'), 'true', 'resetForSession must not mutate localStorage')
 })

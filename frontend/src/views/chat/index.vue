@@ -1277,6 +1277,9 @@ const getmsgList = (data, isScrollType = false, scrollHeight) => {
         }
         const batch = res?.data;
         if (!batch?.length) {
+            if (!isScrollType && !props.embeddedMode && !isReplying.value) {
+                canvas.restoreSessionVersions(sid, []);
+            }
             if (isScrollType) {
                 hasMoreHistory.value = historyHasMoreAfterAttempt(hasMoreHistory.value, {
                     status: 'loaded',

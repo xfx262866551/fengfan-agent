@@ -252,7 +252,9 @@ export const useChatCanvasStore = defineStore('chatCanvas', () => {
    */
   function resetForSession(sessionId = '') {
     activeSessionId.value = String(sessionId || '')
-    visible.value = initialVisible()
+    // 切换会话或进入空会话时先收起画布，避免残留「画布还是空的」占位栏；
+    // 若历史消息含产物，随后由 restoreSessionVersions 自动展开。
+    visible.value = false
     content.value = null
     versions.value = []
     currentVersionId.value = null

@@ -284,6 +284,9 @@ test('CanvasPanel, ExternalDBResult, AgentStreamDisplay and chat view wire task 
   const canvasVue = readFileSync(join(import.meta.dirname, 'CanvasPanel.vue'), 'utf8')
   assert.ok(canvasVue.includes('buildCanvasImageTarget'), 'CanvasPanel must gate loading via buildCanvasImageTarget')
   assert.ok(canvasVue.includes('canvas.visible'), 'CanvasPanel must watch canvas.visible for image & workflow loading')
+  assert.ok(canvasVue.includes('.canvas-dataview {'), 'CanvasPanel must define .canvas-dataview styles')
+  assert.ok(canvasVue.includes('.canvas-dataview__meta {'), 'CanvasPanel must define .canvas-dataview__meta styles')
+  assert.ok(canvasVue.includes('.canvas-dataview__table {'), 'CanvasPanel must define .canvas-dataview__table styles')
 
   const externalDbVue = readFileSync(
     join(import.meta.dirname, '../../views/chat/components/tool-results/ExternalDBResult.vue'),
