@@ -366,3 +366,54 @@ DROP ROLE IF EXISTS erp_readonly;
 # 每 5 分钟巡检一次服务 /health 端点与磁盘水位（>85% 钉钉告警）
 */5 * * * * cd /opt/fengfan && /bin/bash scripts/prod-healthcheck.sh >> /var/log/fengfan-healthcheck.log 2>&1
 ```
+
+---
+
+## 生产镜像来源表与版本变量隔离（任务143 / A17）
+
+### 1. 上游基线核查结论（`23ed881..HEAD`）
+
+执行以下只读比对核实自上游基线 `23ed881` 合入后的容器与扩展服务改动：
+
+```bash
+git diff --stat 23ed881..HEAD -- docreader/ mcp-server/ docker/ services/ deploy/ internal/sandbox/
+git log -n 5 --oneline -- docreader/ docker/Dockerfile.sandbox docker/Dockerfile.docreader
+```
+
+实查结果：
+- 仅 `docker/Dockerfile.app`（`5 +-`，二进制名由 `WeKnora` 改为 `fengfan` 并留兼容软链）、`deploy/Caddyfile.example`、`deploy/nginx-ssl.conf.example` 存在二开改动；
+- **`docreader/`、`docker/Dockerfile.docreader`、`docker/Dockerfile.sandbox`、`docker/Dockerfile.odl-hybrid`、`mcp-server/`、`internal/sandbox/` 均为 0 二开改动**（`git log` 仅含上游提交 `f852cfa`、`cbdceba`）。
+- **结论**：`sandbox` 与 `docreader` **无需自建企业业务镜像**，继续沿用上游镜像；但必须将版本变量拆分为 `FENGFAN_VERSION`（我方自有镜像）与 `UPSTREAM_WEKNORA_VERSION`（上游沿用镜像），避免我方发版打 tag 时连带让 `wechatopenai/weknora-*` 找不到对应 tag 而 `pull` 失败。
+
+### 2. 版本变量拆分与上游脚本边界说明
+
+- **我方自有镜像**：`FENGFAN_VERSION`（默认 `latest`），控制 `fengfan-ui`、`fengfan-app`、`fengfan-mcp-erp`、`fengfan-mcp-oa`；已与 `WEKNORA_VERSION` 彻底解耦。
+- **上游沿用镜像**：`UPSTREAM_WEKNORA_VERSION`（默认回退 `${WEKNORA_VERSION:-latest}`），控制 `wechatopenai/weknora-sandbox` 与 `wechatopenai/weknora-docreader`。在 `docker-compose.yml` 中两服务均已标注「相对上游基准 `23ed881` 无二开改动，有意沿用上游镜像」中文注释。
+- **未改动上游脚本边界**：仓库内 `scripts/start_all.sh`（第 332/591 行检查 `wechatopenai/weknora-sandbox`）、`docker-compose.dev.yml`（第 229/246 行 `sandbox`/`docreader`）、`scripts/cloud-image/prepare.sh` / `firstboot.sh` 以及 `Makefile`（`DOCKER_IMAGE=wechatopenai/weknora-app` 等构建目标）均刻意保持上游原状未改动；其中 `start_all.sh` 与 `docker-compose.dev.yml` 仍读取 `WEKNORA_VERSION`（生产环境推荐直接按本 runbook 使用 `docker compose -f docker-compose.yml -f docker-compose.prod.yml` 并配置 `.env` 中的 `FENGFAN_VERSION` 与 `UPSTREAM_WEKNORA_VERSION`）。
+
+### 3. 生产镜像来源表（以 `docker-compose.yml` + `docker-compose.prod.yml` 为准）
+
+#### 3.1 应用与扩展服务
+
+| 服务名 | 镜像 | 是否二开 | 版本变量 | 更新与构建策略 |
+| :--- | :--- | :--- | :--- | :--- |
+| `frontend` | `fengfan-ui:${FENGFAN_VERSION:-latest}` | **是**（企业主题/导航/登录/画布/产物等） | `FENGFAN_VERSION`（默认 `latest`） | 源码多阶段构建（`./frontend/Dockerfile`）；`docker-compose.prod.yml` 设为 `pull_policy: build`，禁用拉取上游 `weknora-ui`，发版时随源码 `--build` 或推内网私有仓 |
+| `app` | `fengfan-app:${FENGFAN_VERSION:-latest}` | **是**（三层库/组织架构/数据中台/产物持久化/安全基线等） | `FENGFAN_VERSION`（默认 `latest`） | 源码构建（`docker/Dockerfile.app`，产出 `/app/fengfan`）；`docker-compose.prod.yml` 设为 `pull_policy: build`，禁用拉取上游 `weknora-app`，发版时随源码 `--build` 或推内网私有仓 |
+| `mcp-erp-server` | `fengfan-mcp-erp:${FENGFAN_VERSION:-latest}` | **是**（金蝶/用友双适配器 ERP MCP，`--profile erp` / `full`） | `FENGFAN_VERSION`（默认 `latest`） | 源码构建（`./examples/mcp-erp-server/Dockerfile`，非 root `mcpuser`）；随我方版本同步构建发布 |
+| `mcp-oa-server` | `fengfan-mcp-oa:${FENGFAN_VERSION:-latest}` | **是**（企业 OA 审批/考勤 MCP，`--profile erp` / `oa` / `full`） | `FENGFAN_VERSION`（默认 `latest`） | 源码构建（`./examples/mcp-oa-server/Dockerfile`，非 root `mcpuser`）；随我方版本同步构建发布 |
+| `sandbox` | `wechatopenai/weknora-sandbox:${UPSTREAM_WEKNORA_VERSION:-${WEKNORA_VERSION:-latest}}` | **否**（相对 `23ed881` 0 二开） | `UPSTREAM_WEKNORA_VERSION`（兼容回退 `WEKNORA_VERSION`，默认 `latest`） | 有意沿用上游镜像（`--profile full` 仅用于 pre-pull/build，非常驻，开启 `WEKNORA_SANDBOX_DOCKER_ENABLED=true` 时由 `app` 按需创建容器）；锁版时仅修改 `UPSTREAM_WEKNORA_VERSION`，离线环境可用 `docker/Dockerfile.sandbox` 本地构建 |
+| `docreader` | `wechatopenai/weknora-docreader:${UPSTREAM_WEKNORA_VERSION:-${WEKNORA_VERSION:-latest}}` | **否**（相对 `23ed881` 0 二开） | `UPSTREAM_WEKNORA_VERSION`（兼容回退 `WEKNORA_VERSION`，默认 `latest`） | 有意沿用上游镜像（独立 gRPC 50051 解析服务，仅内网可达）；日常直接拉取上游镜像，锁版调 `UPSTREAM_WEKNORA_VERSION`；国内/离线环境可通过 `docker/Dockerfile.docreader` 本地构建 |
+| `odl-hybrid` | `weknora-odl-hybrid:local` | **否**（相对 `23ed881` 0 二开） | 固定 `:local`（本地构建标签） | 可选 PDF 混合解析服务（`--profile odl-hybrid`）；上游不发布 Docker Hub，启用时必须本地 `--build`（`docker/Dockerfile.odl-hybrid`） |
+| `mcp` (`mcp-server`) | 无 `image:` 字段（Compose 本地构建，容器名 `fengfan-mcp`） | **否**（相对 `23ed881` 0 二开） | 由 Compose 按工程/目录名自动生成本地镜像标签 | 可选标准 MCP 网关（`--profile full`）；仅源码构建（`./mcp-server/Dockerfile`），不依赖外部镜像仓拉取 |
+
+#### 3.2 核心基础设施与可选扩展组件镜像
+
+| 服务名 | 镜像 | 是否二开 | 版本变量 | 更新与构建策略 |
+| :--- | :--- | :--- | :--- | :--- |
+| `postgres` | `paradedb/paradedb:v0.25.11-pg17` | 否（上游官方镜像） | 固定 tag `v0.25.11-pg17` | **核心常驻**（主库 + BM25 + pgvector）；锁死小版本禁止随 `latest` 漂移，升级前须先 `scripts/prod-backup.sh` 备份；云托管 RDS 场景可外置不用本容器 |
+| `redis` | `redis:7.0-alpine` | 否（上游官方镜像） | 固定 tag `7.0-alpine` | **核心常驻**（流式状态 + Asynq 队列 + 登录失败计数）；开启 AOF 与 `--requirepass`，按常规补丁窗口小步升级 |
+| `minio` | `pgsty/minio:RELEASE.2026-08-04T00-00-00Z` | 否（上游官方镜像） | 固定 release tag `RELEASE.2026-08-04T00-00-00Z` | **可选常驻对象存储**（`--profile minio` / `full`）；`docker-compose.prod.yml` 强制回环绑定并要求非默认 `MINIO_ACCESS_KEY_ID`/`MINIO_SECRET_ACCESS_KEY`，生产亦可用云对象存储替代 |
+| `searxng-init` / `searxng` | `busybox:1.36` / `searxng/searxng:latest` | 否（上游官方镜像） | `busybox:1.36` 固定 / `searxng:latest` | 可选联网搜索（`--profile searxng` / `full`）；默认绑定 `127.0.0.1:8888`，对外暴露前须轮换 `SEARXNG_SECRET` |
+| `neo4j` / `qdrant` / `milvus` / `weaviate` / `doris-fe` / `doris-be` | `neo4j:2025.10.1` / `qdrant/qdrant:v1.16.2` / `milvusdb/milvus:v2.6.11` / `semitechnologies/weaviate:1.28.4` / `apache/doris:fe-4.1.0` / `apache/doris:be-4.1.0` | 否（上游官方镜像） | 均为固定版本 tag | 按需启用的知识图谱 / 外部向量库 / Doris 引擎（各自对应 `--profile`）；均锁死版本号，按官方升级指南变更 |
+| `dex` | `dexidp/dex:latest` | 否（上游官方镜像） | `:latest`（仅开发/测试 OIDC） | 可选 OIDC 测试桩（`--profile dex` / `full`）；生产正式 SSO 请对接企业钉钉/飞书/自建 IdP |
+| `langfuse-db-init` / `langfuse-clickhouse` / `langfuse-minio` / `langfuse-worker` / `langfuse-web` | `paradedb/paradedb:v0.25.11-pg17` / `clickhouse/clickhouse-server:24.8` / `pgsty/minio:RELEASE.2026-08-04T00-00-00Z` / `langfuse/langfuse-worker:3` / `langfuse/langfuse:3` | 否（上游官方镜像） | 均固定主版本或精确 tag | 可选可观测栈（`--profile langfuse` / `full`）；启用前须替换 `.env` 中 `LANGFUSE_SALT`、`NEXTAUTH_SECRET` 与默认密码 |
