@@ -1,17 +1,59 @@
 #!/bin/bash
-# pre-push: block force-push and delete of remote main (TierSpec ch.2)
+# pre-push:
+#   1. block force-push and delete of remote main (TierSpec ch.2)
+#   2. run enterprise fast anti-regression gate (scripts/verify-enterprise.py --fast --skip-go)
 # enable: git config core.hooksPath .githooks
-# verify: a hook without +x is silently ignored by git -- deliberately force-push once to confirm
+# verify: a hook without +x is silently ignored by git -- test with a local bare remote
+set -u
+
+ZERO_SHA="0000000000000000000000000000000000000000"
+has_non_delete_push=0
+
 while read -r local_ref local_sha remote_ref remote_sha; do
+  remote_sha="${remote_sha%$'\r'}"
+  [ -z "${local_ref:-}" ] && continue
   if [ "$remote_ref" = "refs/heads/main" ]; then
-    if [ "$local_sha" = "0000000000000000000000000000000000000000" ]; then
+    if [ "$local_sha" = "$ZERO_SHA" ]; then
       echo "forbidden: delete remote main" >&2
       exit 1
     fi
-    if [ "$remote_sha" != "0000000000000000000000000000000000000000" ] \
+    if [ "$remote_sha" != "$ZERO_SHA" ] \
        && ! git merge-base --is-ancestor "$remote_sha" "$local_sha"; then
       echo "forbidden: force-push main" >&2
       exit 1
     fi
   fi
+  if [ "$local_sha" != "$ZERO_SHA" ]; then
+    has_non_delete_push=1
+  fi
 done
+
+if [ "$has_non_delete_push" -eq 0 ]; then
+  exit 0
+fi
+
+REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+GATE_SCRIPT="$REPO_ROOT/scripts/verify-enterprise.py"
+if [ ! -f "$GATE_SCRIPT" ]; then
+  exit 0
+fi
+
+PYTHON_BIN=""
+if command -v python >/dev/null 2>&1 && python -c "import sys; assert sys.version_info >= (3, 10)" >/dev/null 2>&1; then
+  PYTHON_BIN="python"
+elif command -v python3 >/dev/null 2>&1 && python3 -c "import sys; assert sys.version_info >= (3, 10)" >/dev/null 2>&1; then
+  PYTHON_BIN="python3"
+else
+  echo "pre-push: python >= 3.10 not found on PATH; cannot run scripts/verify-enterprise.py" >&2
+  exit 1
+fi
+
+echo "pre-push: running scripts/verify-enterprise.py --fast --skip-go ..." >&2
+"$PYTHON_BIN" "$GATE_SCRIPT" --fast --skip-go
+rc=$?
+if [ "$rc" -ne 0 ]; then
+  echo "pre-push: enterprise gate failed (exit $rc). Fix errors before pushing." >&2
+  exit "$rc"
+fi
+
+exit 0

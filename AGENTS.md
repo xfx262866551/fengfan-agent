@@ -10,7 +10,7 @@
 | 按需读规则 | 动作前 / 按需 | `python scripts/read-rules.py <topic>`（topic：git / prod-data / honesty） |
 | 先读后做门槛 | 第一次提交/推送/合并、第一次查线上数据前自动拦 | `.zcode/config.json` 的 hooks + `scripts/hooks/read-gate.py` |
 | 多步流程技能 | agent 判断需要或人点名 | `.zcode/skills/`：tierspec（定档）、tierspec-spec、tierspec-prd、tierspec-review |
-| 硬门槛 | 任何工具的提交/推送 | `.githooks/`（pre-push 拦强推/删远端 main） |
+| 硬门槛 | 任何工具的提交/推送 | `.githooks/`（pre-commit 格式化 Go；pre-push 拦强推/删远端 main 并跑 `verify-enterprise.py --fast --skip-go`） |
 
 注：ZCode 没有「按路径自动送达」机制；路径相关约定走下面的指路表 + 按需读。
 
@@ -29,6 +29,8 @@
 | **不知道某个功能做没做 / 做到哪** | 读 `docs/enterprise/需求追踪矩阵.md`（唯一进度口径） |
 | **要加需求或改需求** | 走 `/tierspec` 定档；C 档先 `/tierspec-prd` 更新 `docs/enterprise/prd/` 再 `/tierspec-spec`；**新需求必须先在追踪矩阵加一行** |
 | **改完任何文档** | 跑 `python scripts/check-trace.py`，退出码必须为 0 |
+| **宣布任何功能/修复完工或准备合并之前** | 必跑全量 `python scripts/verify-enterprise.py`（10 项门禁必须 0 FAIL）；门禁未跑通不得宣称完工 |
+| **改动前端 UI / 登录页 / 对话画布 / 工作台后** | 构建并同步 `frontend/dist` → `web/`，本地启服务实跑 `python scripts/e2e-bsk-smoke.py` 真机冒烟（`1440×900` + `1280×720` 及鉴权会话），零生肉 i18n Key、零控制台报错后再交付 |
 
 ## 路径指路表
 
@@ -175,6 +177,14 @@ PRD 与 spec 冲突时以 **PRD 定案速查**为准，并在同一次提交内�
 | 2 | 我用的数据和它用的是同一套吗（账号、库、题集）？ |
 | 3 | 负对照我验了吗（该失败的真的失败了吗）？ |
 | 4 | 有没有"看起来通过但其实是空转"的地方（如账号不存在、库是空的）？ |
+
+## 交付硬性完成标准（DoD，防止无限修 BUG）
+
+**2026-11-22 用户定（方案 A）**：杜绝“静态单测绿了真机是坏的 / 改一处回退一处 / 前端改完忘同步 `web/`”。
+
+1. **全量门禁必过（AI 完工与合并前）**：必须执行 `python scripts/verify-enterprise.py`，确保 10 项门禁（Windows CGO 双端 Go 构建、Go 企业回归与 `-race` 且禁止 `[no tests to run]`、`npm ci --dry-run`、前端 `type-check` + 32 组件 i18n 死键直检、样式与画布单测、`frontend/dist` 与 `web/` SHA256 及新鲜度校验、登录页 SVG 包围盒/禁用词契约、Deploy/Compose 3 环境安全契约、MCP ERP 单测、`check-trace.py`）全部 `PASS`（退出码 `0`）方可宣称完工。
+2. **UI 改动必过本地真机冒烟**：凡修改前端页面、登录页插图、对话画布、流式展示或工作台弹窗，必须先构建并同步 `web/`，本地启服务后运行 `python scripts/e2e-bsk-smoke.py`（覆盖登录页 4 图 `1440×900` & `1280×720` 与 `--skip-login --authenticated --session-url ...` 鉴权页面）并经 `bsk` 截图目检，确认无生肉 i18n Key、无排版遮挡、控制台 0 报错。
+3. **推送自动拦截**：`.githooks/pre-push` 在保留 `main` 防强推/防删规则的基础上，自动执行 `python scripts/verify-enterprise.py --fast --skip-go`（约 40 秒），任一检查失败即阻断 `git push`；禁止用 `--no-verify` 绕过。
 
 ## 浏览器操作一律走 browser-skill（bsk）
 
