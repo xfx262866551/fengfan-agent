@@ -231,3 +231,109 @@ func TestPatchKnowledgeBaseParserRoutingForbiddenForDepartmentAdmin(t *testing.T
 
 // 确保 middleware 包被引用（本文件用其错误处理约定做负对照判定）。
 var _ = middleware.ErrorHandler
+
+// ---------------------------------------------------------------------------
+// 任务147 返工（复核者独立审计）
+// ---------------------------------------------------------------------------
+
+// P0-1：`PUT /initialization/config/:kbId` 曾无条件写入 parser_engine_rules，
+// 成为绕过 Patch 403 的后门（复核者实测部门管理员 200 持久化）。
+//
+// 现在的语义：**只有公司管理员能改**；其余调用者静默保留库内现值——不报错
+// （正常配置保存不被中断），但请求里的规则不生效。
+func TestApplyParserRulesUpdateRequiresCompanyAdmin(t *testing.T) {
+	stored := []types.ParserEngineRule{{FileTypes: []string{"pdf"}, Engine: "company-engine"}}
+	incoming := []types.ParserEngineRule{{FileTypes: []string{"pdf"}, Engine: "sneaky-engine"}}
+
+	t.Run("非公司管理员静默保留库内现值", func(t *testing.T) {
+		kb := &types.KnowledgeBase{
+			ChunkingConfig: types.ChunkingConfig{ChunkSize: 512, ParserEngineRules: stored},
+		}
+		applyParserRulesUpdate(kb, &incoming, false)
+
+		require.Len(t, kb.ChunkingConfig.ParserEngineRules, 1)
+		assert.Equal(t, "company-engine", kb.ChunkingConfig.ParserEngineRules[0].Engine,
+			"非公司管理员不得通过本接口改写解析引擎规则")
+		assert.Equal(t, 512, kb.ChunkingConfig.ChunkSize, "同一次保存里的业务参数不受影响")
+	})
+
+	t.Run("公司管理员允许更新", func(t *testing.T) {
+		kb := &types.KnowledgeBase{
+			ChunkingConfig: types.ChunkingConfig{ParserEngineRules: stored},
+		}
+		applyParserRulesUpdate(kb, &incoming, true)
+
+		require.Len(t, kb.ChunkingConfig.ParserEngineRules, 1)
+		assert.Equal(t, "sneaky-engine", kb.ChunkingConfig.ParserEngineRules[0].Engine)
+	})
+
+	t.Run("未携带规则时不改动（nil 语义）", func(t *testing.T) {
+		kb := &types.KnowledgeBase{
+			ChunkingConfig: types.ChunkingConfig{ParserEngineRules: stored},
+		}
+		applyParserRulesUpdate(kb, nil, true)
+		require.Len(t, kb.ChunkingConfig.ParserEngineRules, 1)
+		assert.Equal(t, "company-engine", kb.ChunkingConfig.ParserEngineRules[0].Engine)
+	})
+
+	t.Run("nil kb 不 panic", func(t *testing.T) {
+		applyParserRulesUpdate(nil, &incoming, true)
+	})
+}
+
+// P0-2：上传/重解析的 chunking_config 内部还带一份 parser_engine_rules，
+// 而 service.mergeChunkingConfig 会直接采用它。只清顶层等于留了后门。
+func TestSanitizeProcessOverridesAlsoClearsNestedChunkingRules(t *testing.T) {
+	nested := types.ChunkingConfig{
+		ChunkSize:         888,
+		ParserEngineRules: []types.ParserEngineRule{{FileTypes: []string{"pdf"}, Engine: "nested-engine"}},
+	}
+
+	t.Run("非公司管理员顶层与嵌套都要被剥离", func(t *testing.T) {
+		own := nested
+		overrides := &types.KnowledgeProcessOverrides{
+			ParserEngineRules: []types.ParserEngineRule{{FileTypes: []string{"pdf"}, Engine: "top-engine"}},
+			ChunkingConfig:    &own,
+		}
+		sanitizeProcessOverridesForCaller(overrides, false)
+
+		assert.Empty(t, overrides.ParserEngineRules, "顶层解析路由必须被剥离")
+		require.NotNil(t, overrides.ChunkingConfig)
+		assert.Empty(t, overrides.ChunkingConfig.ParserEngineRules,
+			"嵌套 chunking_config 里的解析路由必须一并剥离（mergeChunkingConfig 会采用它）")
+		assert.Equal(t, 888, overrides.ChunkingConfig.ChunkSize, "嵌套的业务分块参数不受影响")
+	})
+
+	t.Run("公司管理员两处都保留", func(t *testing.T) {
+		own := nested
+		overrides := &types.KnowledgeProcessOverrides{
+			ParserEngineRules: []types.ParserEngineRule{{FileTypes: []string{"pdf"}, Engine: "top-engine"}},
+			ChunkingConfig:    &own,
+		}
+		sanitizeProcessOverridesForCaller(overrides, true)
+
+		require.Len(t, overrides.ParserEngineRules, 1)
+		require.NotNil(t, overrides.ChunkingConfig)
+		require.Len(t, overrides.ChunkingConfig.ParserEngineRules, 1)
+		assert.Equal(t, "nested-engine", overrides.ChunkingConfig.ParserEngineRules[0].Engine)
+	})
+
+	t.Run("剥离后嵌套规则为空，mergeChunkingConfig 无从覆盖库级规则", func(t *testing.T) {
+		// mergeChunkingConfig 只在 len(override.ParserEngineRules) > 0 时才覆盖
+		// （knowledge_process_config.go L332-334）。因此「剥离到空」正是阻断
+		// 覆盖的充分条件；合并本身的语义由
+		// internal/application/service/knowledge_process_config_test.go 覆盖。
+		overrides := &types.KnowledgeProcessOverrides{
+			ChunkingConfig: &types.ChunkingConfig{
+				ChunkSize:         888,
+				ParserEngineRules: []types.ParserEngineRule{{FileTypes: []string{"pdf"}, Engine: "nested-engine"}},
+			},
+		}
+		sanitizeProcessOverridesForCaller(overrides, false)
+		require.NotNil(t, overrides.ChunkingConfig)
+		assert.Empty(t, overrides.ChunkingConfig.ParserEngineRules,
+			"嵌套规则被清空后，mergeChunkingConfig 不会覆盖库级规则")
+		assert.Equal(t, 888, overrides.ChunkingConfig.ChunkSize,
+			"业务分块参数照常生效，收口只针对解析引擎")
+	})
+}

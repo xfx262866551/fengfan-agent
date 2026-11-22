@@ -468,6 +468,13 @@ func (h *SystemHandler) ListParserEngines(c *gin.Context) {
 // @Success      200
 // @Router       /system/docreader/reconnect [post]
 func (h *SystemHandler) ReconnectDocReader(c *gin.Context) {
+	// 任务147 返工 P0-3（复核者实测）：本接口会调用 documentReader.Reconnect
+	// 改写全局 DocReader 地址，属于公司级基础设施动作。原先只要求部门 admin，
+	// 与 CheckParserEngines 的口径不一致，等于留了改解析后端的旁路。
+	if !callerIsCompanyAdmin(c.Request.Context(), h.orgService) {
+		c.JSON(http.StatusForbidden, gin.H{"code": 1, "msg": "解析引擎配置仅公司管理员可操作"})
+		return
+	}
 	var req struct {
 		Addr string `json:"addr" binding:"required"`
 	}

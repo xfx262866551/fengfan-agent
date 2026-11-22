@@ -88,12 +88,34 @@ func sanitizeUploadParserOverrides(overrides map[string]string, companyAdmin boo
 	return cleaned
 }
 
+// applyParserRulesUpdate 决定一次「配置写入」是否真的改写解析引擎规则。
+//
+// 任务147 返工 P0-1：`PUT /initialization/config/:kbId` 原先无条件写
+// `kb.ChunkingConfig.ParserEngineRules`，成了绕过 Patch 403 的后门。这里把判断
+// 收敛成一处纯函数，便于单测直接验证「非公司管理员拿不到写入权」。
+//
+// 语义与非公司管理员的其他入口一致：**静默保留库内现值**——不报错（不打断正常
+// 配置保存），但请求里的规则不生效。
+func applyParserRulesUpdate(
+	kb *types.KnowledgeBase, incoming *[]types.ParserEngineRule, companyAdmin bool,
+) {
+	if kb == nil || incoming == nil || !companyAdmin {
+		return
+	}
+	kb.ChunkingConfig.ParserEngineRules = *incoming
+}
+
 // sanitizeProcessOverridesForCaller 是上传/重解析链路的统一入口：非公司管理员
 // 时把解析引擎相关字段从 KnowledgeProcessOverrides 中剥掉。
 //
 // 注意这里清的是「覆盖参数」而不是「库配置」：库级规则已由建库/改库入口收口，
-// 上传时的这两条是另一条可以绕过公司策略的路径——parser_engine_rules 会整组
+// 上传时的这几条是另一条可以绕过公司策略的路径——parser_engine_rules 会整组
 // 覆盖解析路由，parser_engine_overrides 会把自定义端点/密钥塞进 docreader。
+//
+// 任务147 返工 P0-2（复核者实测嵌套绕过）：顶层 ParserEngineRules 之外，
+// chunking_config 内部还带一份 ParserEngineRules，而
+// service.mergeChunkingConfig 会直接采用它（knowledge_process_config.go
+// L332-334）。只清顶层等于留了后门，两处必须一起清。
 func sanitizeProcessOverridesForCaller(
 	overrides *types.KnowledgeProcessOverrides, companyAdmin bool,
 ) *types.KnowledgeProcessOverrides {
@@ -101,6 +123,9 @@ func sanitizeProcessOverridesForCaller(
 		return overrides
 	}
 	overrides.ParserEngineRules = nil
+	if overrides.ChunkingConfig != nil {
+		overrides.ChunkingConfig.ParserEngineRules = nil
+	}
 	overrides.ParserEngineOverrides = sanitizeUploadParserOverrides(overrides.ParserEngineOverrides, false)
 	return overrides
 }

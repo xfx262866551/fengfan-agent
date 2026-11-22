@@ -66,6 +66,10 @@ type InitializationHandler struct {
 	documentReader   interfaces.DocumentReader
 	pooler           embedding.EmbedderPooler
 	storageResolver  interfaces.StorageBackendResolver
+	// orgService 判定「公司管理员」：任务147 返工 P0-1 起，解析引擎规则只由
+	// 公司管理员写入，本接口不得成为绕过 Patch 403 的后门。
+	// Nil 时退回 callerIsCompanyAdmin 的上下文判定（单测/旧装配）。
+	orgService interfaces.OrgStructureService
 }
 
 // NewInitializationHandler 创建初始化处理器
@@ -80,6 +84,7 @@ func NewInitializationHandler(
 	documentReader interfaces.DocumentReader,
 	pooler embedding.EmbedderPooler,
 	storageResolver interfaces.StorageBackendResolver,
+	orgService interfaces.OrgStructureService,
 ) *InitializationHandler {
 	return &InitializationHandler{
 		config:           config,
@@ -92,6 +97,7 @@ func NewInitializationHandler(
 		documentReader:   documentReader,
 		pooler:           pooler,
 		storageResolver:  storageResolver,
+		orgService:       orgService,
 	}
 }
 
@@ -401,9 +407,10 @@ func (h *InitializationHandler) UpdateKBConfig(c *gin.Context) {
 	if req.DocumentSplitting.Separators != nil {
 		kb.ChunkingConfig.Separators = *req.DocumentSplitting.Separators
 	}
-	if req.DocumentSplitting.ParserEngineRules != nil {
-		kb.ChunkingConfig.ParserEngineRules = *req.DocumentSplitting.ParserEngineRules
-	}
+	// 任务147 返工 P0-1（复核者实测 200 持久化）：本接口原先无条件写入
+	// parser_engine_rules，绕过了 Patch 接口的 403。解析引擎属基础设施配置，
+	// 只允许公司管理员改动；其余调用者静默保留库内现值（不报错、不生效）。
+	applyParserRulesUpdate(kb, req.DocumentSplitting.ParserEngineRules, callerIsCompanyAdmin(ctx, h.orgService))
 	if req.DocumentSplitting.EnableParentChild != nil {
 		kb.ChunkingConfig.EnableParentChild = *req.DocumentSplitting.EnableParentChild
 	}
