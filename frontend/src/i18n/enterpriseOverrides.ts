@@ -61,6 +61,17 @@ export interface EnterpriseCopyBundle {
     loadWorkflowFailed: string
     docTypes: Record<string, string>
   }
+  externalDb: {
+    badge: string
+    tablesLabel: string
+    rowCountLabel: string
+    rowCountUnit: string
+    truncatedHint: string
+    sqlDigestLabel: string
+    previewHint: string
+    emptyRows: string
+    openPivotCanvas: string
+  }
 }
 
 const ENTERPRISE_LOCALES = BRAND_LOCALES
@@ -376,6 +387,17 @@ const ENTERPRISE_COPY: Record<BrandLocale, EnterpriseCopyBundle> = {
         general: '通用文档',
       },
     },
+    externalDb: {
+      badge: '数据中台问数',
+      tablesLabel: '命中白名单表',
+      rowCountLabel: '结果行数',
+      rowCountUnit: '行',
+      truncatedHint: '结果已截断（仅返回前部数据）',
+      sqlDigestLabel: 'SQL 审计指纹',
+      previewHint: '仅预览前 {count} 行（共 {total} 行），完整数据与 CSV 导出请前往右侧画布',
+      emptyRows: '查询成功，但没有符合条件的记录',
+      openPivotCanvas: '在画布中查看透视表',
+    },
   },
   'zh-TW': {
     onboarding: {
@@ -459,6 +481,17 @@ const ENTERPRISE_COPY: Record<BrandLocale, EnterpriseCopyBundle> = {
         contract: '合約',
         general: '通用文件',
       },
+    },
+    externalDb: {
+      badge: '數據中台問數',
+      tablesLabel: '命中白名單表',
+      rowCountLabel: '結果行數',
+      rowCountUnit: '行',
+      truncatedHint: '結果已截斷（僅返回前部數據）',
+      sqlDigestLabel: 'SQL 審計指紋',
+      previewHint: '僅預覽前 {count} 行（共 {total} 行），完整資料與 CSV 匯出請前往右側畫布',
+      emptyRows: '查詢成功，但沒有符合條件的記錄',
+      openPivotCanvas: '在畫布中查看透視表',
     },
   },
   'en-US': {
@@ -544,6 +577,17 @@ const ENTERPRISE_COPY: Record<BrandLocale, EnterpriseCopyBundle> = {
         general: 'General',
       },
     },
+    externalDb: {
+      badge: 'Data Platform Query',
+      tablesLabel: 'Allowlisted tables',
+      rowCountLabel: 'Rows',
+      rowCountUnit: 'rows',
+      truncatedHint: 'Truncated (showing leading rows)',
+      sqlDigestLabel: 'SQL audit digest',
+      previewHint: 'Showing first {count} of {total} rows. Open canvas for full pivot table & CSV export.',
+      emptyRows: 'Query succeeded with no matching records',
+      openPivotCanvas: 'View Pivot Table in Canvas',
+    },
   },
   'ja-JP': {
     onboarding: {
@@ -627,6 +671,17 @@ const ENTERPRISE_COPY: Record<BrandLocale, EnterpriseCopyBundle> = {
         contract: '契約書',
         general: '一般文書',
       },
+    },
+    externalDb: {
+      badge: 'データ照会',
+      tablesLabel: '対象テーブル',
+      rowCountLabel: '取得行数',
+      rowCountUnit: '行',
+      truncatedHint: '上限により一部のみ表示',
+      sqlDigestLabel: 'SQL 監査ダイジェスト',
+      previewHint: '先頭 {count} 行（全 {total} 行）を表示中。全件と CSV 出力はキャンバスで確認できます。',
+      emptyRows: '照会は成功しましたが、該当するレコードはありません',
+      openPivotCanvas: 'キャンバスでピボット表を開く',
     },
   },
   'ko-KR': {
@@ -712,6 +767,17 @@ const ENTERPRISE_COPY: Record<BrandLocale, EnterpriseCopyBundle> = {
         general: '일반 문서',
       },
     },
+    externalDb: {
+      badge: '데이터 플랫폼 조회',
+      tablesLabel: '허용 테이블',
+      rowCountLabel: '결과 행 수',
+      rowCountUnit: '행',
+      truncatedHint: '행 제한으로 일부만 표시됨',
+      sqlDigestLabel: 'SQL 감사 다이제스트',
+      previewHint: '상위 {count}행(전체 {total}행)만 미리 보기 합니다. 전체 피벗 테이블과 CSV 내보내기는 캔버스에서 확인하세요.',
+      emptyRows: '조회에 성공했지만 조건에 맞는 기록이 없습니다',
+      openPivotCanvas: '캔버스에서 피벗 테이블 보기',
+    },
   },
   'ru-RU': {
     onboarding: {
@@ -795,6 +861,17 @@ const ENTERPRISE_COPY: Record<BrandLocale, EnterpriseCopyBundle> = {
         contract: 'Договор',
         general: 'Документ',
       },
+    },
+    externalDb: {
+      badge: 'Запрос к данным',
+      tablesLabel: 'Таблицы',
+      rowCountLabel: 'Строк',
+      rowCountUnit: 'строк',
+      truncatedHint: 'Вывод усечён (показаны первые строки)',
+      sqlDigestLabel: 'Дайджест SQL-аудита',
+      previewHint: 'Показаны первые {count} из {total} строк. Откройте холст для полной сводной таблицы и экспорта CSV.',
+      emptyRows: 'Запрос выполнен, но подходящих записей не найдено',
+      openPivotCanvas: 'Открыть сводную таблицу на холсте',
     },
   },
 }

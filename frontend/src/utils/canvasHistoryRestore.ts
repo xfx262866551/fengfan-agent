@@ -6,6 +6,20 @@ export interface ExtractedCanvasHistoryItem {
   needsWorkflowHydration?: boolean
 }
 
+export interface LiveImageArtifact {
+  index: number
+  record: AnyRecord
+}
+
+export interface MarketingImageEnrichOptions {
+  sessionId?: string
+  messageId?: string
+  liveImageArtifacts?: LiveImageArtifact[]
+  usedArtifactIndices?: Set<number>
+}
+
+export type CanvasPayloadInput = Omit<CanvasPayload, 'createdAt'> & { createdAt?: number }
+
 type AnyRecord = Record<string, unknown>
 
 function asRecord(val: unknown): AnyRecord | null {
@@ -24,7 +38,21 @@ function pickStr(candidates: Array<AnyRecord | null | undefined>, key: string): 
 function pickVal(candidates: Array<AnyRecord | null | undefined>, key: string): unknown {
   for (const src of candidates) {
     const v = src?.[key]
-    if (v !== undefined && v !== null && v !== '') return v
+    if (v !== undefined && valNotEmpty(v)) return v
+  }
+  return undefined
+}
+
+function valNotEmpty(v: unknown): boolean {
+  return v !== null && v !== ''
+}
+
+function pickNonNegInt(candidates: Array<AnyRecord | null | undefined>, key: string): number | undefined {
+  for (const src of candidates) {
+    const v = src?.[key]
+    if (typeof v === 'number' && Number.isInteger(v) && v >= 0) {
+      return v
+    }
   }
   return undefined
 }
@@ -50,10 +78,342 @@ function parseTimestamp(raw: unknown): number | undefined {
   return undefined
 }
 
-function buildExternalDBPayload(
-  candidates: Array<AnyRecord | null | undefined>,
+/**
+ * 从消息的 `artifacts` 数组提取未软删的图片产物列表（保留原始下标）。
+ */
+export function collectLiveImageArtifacts(rawArtifacts: unknown): LiveImageArtifact[] {
+  if (!Array.isArray(rawArtifacts)) return []
+  const live: LiveImageArtifact[] = []
+  for (let idx = 0; idx < rawArtifacts.length; idx++) {
+    const art = asRecord(rawArtifacts[idx])
+    if (!art || art.deleted_at) continue
+    const artIndex = typeof art.index === 'number' ? art.index : idx
+    if (isImageArtifact(art)) {
+      live.push({ index: artIndex, record: art })
+    }
+  }
+  return live
+}
+
+/**
+ * 任务141/A68④：纯函数补全 `generate_marketing_image` 工具载荷的展示与鉴权引用字段
+ * （`display_type`、`image_url`、`session_id`、`message_id`、`artifact_index`），
+ * 供 `useChatStreamHandler.handleMsgList` 在 `markRaw` 之前调用，也供画布历史恢复复用。
+ * 不原地修改传入对象，确保 Vue 响应式与原始快照纯净。
+ */
+export function enrichMarketingImageToolData(
+  rawToolData: unknown,
+  options: MarketingImageEnrichOptions = {},
+): AnyRecord {
+  const td = asRecord(rawToolData)
+  const nested = asRecord(td?.data)
+  const candidates = [td, nested]
+  const out: AnyRecord = {
+    ...(nested || {}),
+    ...(td || {}),
+  }
+
+  const liveImageArtifacts = options.liveImageArtifacts || []
+  const usedIndices = options.usedArtifactIndices
+  const fileNameHint = pickStr(candidates, 'artifact_file_name')
+  const sourcePathHint = pickStr(candidates, 'artifact_source_path')
+
+  let matchedArtifact: LiveImageArtifact | undefined
+  if (fileNameHint || sourcePathHint) {
+    matchedArtifact = liveImageArtifacts.find(
+      (item) =>
+        (!usedIndices || !usedIndices.has(item.index)) &&
+        ((fileNameHint && String(item.record.file_name || '') === fileNameHint) ||
+          (sourcePathHint && String(item.record.source_path || '') === sourcePathHint)),
+    )
+    if (!matchedArtifact) {
+      matchedArtifact = liveImageArtifacts.find(
+        (item) =>
+          (fileNameHint && String(item.record.file_name || '') === fileNameHint) ||
+          (sourcePathHint && String(item.record.source_path || '') === sourcePathHint),
+      )
+    }
+  }
+  if (!matchedArtifact && liveImageArtifacts.length > 0) {
+    matchedArtifact = usedIndices
+      ? liveImageArtifacts.find((item) => !usedIndices.has(item.index))
+      : liveImageArtifacts[0]
+  }
+  if (matchedArtifact && usedIndices) {
+    usedIndices.add(matchedArtifact.index)
+  }
+
+  const existingImageUrl = pickStr(candidates, 'image_url')
+  if (!existingImageUrl && matchedArtifact) {
+    const artUrl = String(matchedArtifact.record.url || matchedArtifact.record.handle || '').trim()
+    if (artUrl) {
+      out.image_url = artUrl
+    }
+  } else if (existingImageUrl) {
+    out.image_url = existingImageUrl
+  }
+
+  const existingIndex = pickNonNegInt(candidates, 'artifact_index')
+  if (existingIndex !== undefined) {
+    out.artifact_index = existingIndex
+  } else if (matchedArtifact) {
+    out.artifact_index = matchedArtifact.index
+  }
+
+  const resolvedSessionId = pickStr(candidates, 'session_id') || String(options.sessionId || '').trim()
+  if (resolvedSessionId) {
+    out.session_id = resolvedSessionId
+  }
+  const resolvedMessageId = pickStr(candidates, 'message_id') || String(options.messageId || '').trim()
+  if (resolvedMessageId) {
+    out.message_id = resolvedMessageId
+  }
+
+  out.display_type = pickStr(candidates, 'display_type') || 'marketing_image'
+  return out
+}
+
+/**
+ * 从 `generate_marketing_image` 载荷构造画布图片入参（支持 `image_data_uri`、`image_url` 及 `artifactRef` 回退）。
+ */
+export function buildMarketingImageCanvasPayload(
+  rawToolData: unknown,
+  fallback?: { sessionId?: string; messageId?: string; createdAt?: number },
+): CanvasPayloadInput | null {
+  const td = asRecord(rawToolData)
+  const nested = asRecord(td?.data)
+  const candidates = [td, nested]
+
+  let dataURI = ''
+  for (const src of candidates) {
+    const v = src?.image_data_uri
+    if (typeof v === 'string' && v.startsWith('data:image/')) {
+      dataURI = v
+      break
+    }
+  }
+  const imageUrl = pickStr(candidates, 'image_url')
+  const imgSrc = dataURI || imageUrl
+
+  const sessionId = pickStr(candidates, 'session_id') || String(fallback?.sessionId || '').trim()
+  const messageId = pickStr(candidates, 'message_id') || String(fallback?.messageId || '').trim()
+  const artifactIndex = pickNonNegInt(candidates, 'artifact_index')
+  const hasArtifactRef = Boolean(sessionId && messageId && artifactIndex !== undefined)
+
+  if (!imgSrc && !hasArtifactRef) {
+    return null
+  }
+
+  const title =
+    [
+      pickStr(candidates, 'model'),
+      pickStr(candidates, 'size'),
+      pickStr(candidates, 'ratio'),
+    ]
+      .filter(Boolean)
+      .join(' · ') || 'marketing image'
+
+  const artifactRef =
+    sessionId || messageId || artifactIndex !== undefined
+      ? {
+          ...(sessionId ? { sessionId } : {}),
+          ...(messageId ? { messageId } : {}),
+          ...(artifactIndex !== undefined ? { artifactIndex } : {}),
+        }
+      : undefined
+
+  return {
+    kind: 'image',
+    title,
+    data: imgSrc,
+    ...(fallback?.createdAt !== undefined ? { createdAt: fallback.createdAt } : {}),
+    ...(artifactRef ? { artifactRef } : {}),
+  }
+}
+
+const ARTIFACT_TOOL_DISPLAY_TYPES: Record<string, string> = {
+  generate_marketing_image: 'marketing_image',
+  submit_document_workflow: 'document_workflow',
+  query_external_db: 'external_db_query',
+}
+
+/**
+ * 判断一条事件是否为已完成且成功的企业产物工具调用（营销出图 / 公文工作流 / 数据中台问数）。
+ * 失败（`success === false`）或执行中（`pending === true`）绝不作为成功产物钉出。
+ */
+export function isPinnedArtifactToolEvent(rawEvt: unknown): boolean {
+  const evt = asRecord(rawEvt)
+  if (!evt || evt.type !== 'tool_call') return false
+  const toolName = String(evt.tool_name || '').trim()
+  if (!(toolName in ARTIFACT_TOOL_DISPLAY_TYPES)) return false
+  if (evt.pending) return false
+  if (evt.success === false) return false
+  return true
+}
+
+/**
+ * 提取回答下方应当直接钉出的成功产物工具调用列表。
+ */
+export function collectPinnedArtifactToolCalls<T>(stream: T[] | null | undefined, isDone: boolean): T[] {
+  if (!isDone || !Array.isArray(stream) || stream.length === 0) return []
+  return stream.filter((evt) => isPinnedArtifactToolEvent(evt))
+}
+
+/**
+ * 为 `AgentStreamDisplay.vue` 的「在画布中查看」构建最新产物画布载荷：
+ * 优先打开图片（含 `artifactRef`）、公文工作流（支持按 `workflow_id` 异步补齐正文）或数据透视表。
+ */
+export async function resolveArtifactCanvasPayload(
+  rawArtifactEvent: unknown,
+  options: {
+    sessionId?: string
+    messageId?: string
+    tenantId?: number | string
+    fetchWorkflow?: (
+      tenantId: number | string,
+      id: string,
+    ) => Promise<{ success: boolean; data: DocumentWorkflowDetail }>
+  } = {},
+): Promise<CanvasPayloadInput | null> {
+  if (!isPinnedArtifactToolEvent(rawArtifactEvent)) return null
+  const evt = asRecord(rawArtifactEvent)!
+  const toolName = String(evt.tool_name || '').trim()
+  const td = asRecord(evt.tool_data) || {}
+  const nested = asRecord(td.data)
+  const candidates = [td, nested]
+
+  if (toolName === 'generate_marketing_image') {
+    return buildMarketingImageCanvasPayload(td, {
+      sessionId: options.sessionId,
+      messageId: options.messageId,
+    })
+  }
+
+  if (toolName === 'submit_document_workflow') {
+    const workflowId = pickStr(candidates, 'workflow_id')
+    let title = pickStr(candidates, 'title') || 'document workflow'
+    let workflowStatus = pickStr(candidates, 'status') || 'draft'
+    const docType = pickStr(candidates, 'doc_type') || 'general'
+    let body = pickStr(candidates, 'content')
+    const summary = pickStr(candidates, 'summary')
+
+    if (!body && workflowId) {
+      try {
+        const fetcher =
+          options.fetchWorkflow ||
+          (await import('../api/document-workflow')).getDocumentWorkflow
+        const res = await fetcher(options.tenantId || 1, workflowId)
+        const detail = res?.data
+        if (detail?.workflow?.status) workflowStatus = detail.workflow.status
+        if (detail?.workflow?.title) title = detail.workflow.title
+        const versions = Array.isArray(detail?.versions) ? detail.versions : []
+        if (versions.length > 0 && typeof versions[0]?.content === 'string' && versions[0].content.trim()) {
+          body = versions[0].content
+        }
+      } catch {
+        // 异步补全失败时回退摘要或标题，保证用户仍可打开画布
+      }
+    }
+
+    const finalBody = body || summary || title
+    if (!finalBody) return null
+    return {
+      kind: 'text',
+      title,
+      data: finalBody,
+      workflowId: workflowId || undefined,
+      workflowStatus,
+      docType,
+    }
+  }
+
+  if (toolName === 'query_external_db') {
+    return buildExternalDBPayload(candidates)
+  }
+
+  return null
+}
+
+/**
+ * 任务141：在 `handleMsgList` 对消息事件执行 `markRaw` 之前，统一补全历史工具调用事件的
+ * `display_type` 与营销图片 `tool_data`（无论来源是 `agent_steps` 重建还是已持久化的 `agentEventStream`）。
+ * 失败的工具调用（`success === false`）绝不作为成功产物补全，避免渲染破图或虚假成功卡片。
+ */
+export function enrichAgentEventsForHistory<T extends AnyRecord>(
+  events: T[],
+  context: { sessionId?: string; messageId?: string; artifacts?: unknown } = {},
+): T[] {
+  if (!Array.isArray(events) || events.length === 0) return events
+  const liveImageArtifacts = collectLiveImageArtifacts(context.artifacts)
+  const usedArtifactIndices = new Set<number>()
+
+  return events.map((rawEvt) => {
+    const evt = asRecord(rawEvt)
+    if (!evt || evt.type !== 'tool_call') return rawEvt
+    const toolName = String(evt.tool_name || '').trim()
+    const succeeded = evt.success !== false
+
+    if (!succeeded) {
+      if (toolName in ARTIFACT_TOOL_DISPLAY_TYPES) {
+        return {
+          ...evt,
+          display_type: undefined,
+        } as unknown as T
+      }
+      return rawEvt
+    }
+
+    if (toolName === 'generate_marketing_image') {
+      const enrichedData = enrichMarketingImageToolData(evt.tool_data, {
+        sessionId: context.sessionId,
+        messageId: context.messageId,
+        liveImageArtifacts,
+        usedArtifactIndices,
+      })
+      return {
+        ...evt,
+        display_type: String(enrichedData.display_type || 'marketing_image'),
+        tool_data: enrichedData,
+      } as unknown as T
+    }
+
+    if (toolName === 'submit_document_workflow') {
+      const td = asRecord(evt.tool_data)
+      const displayType = String(evt.display_type || td?.display_type || 'document_workflow')
+      return {
+        ...evt,
+        display_type: displayType,
+      } as unknown as T
+    }
+
+    if (toolName === 'query_external_db') {
+      const td = asRecord(evt.tool_data)
+      const displayType = String(evt.display_type || td?.display_type || 'external_db_query')
+      return {
+        ...evt,
+        display_type: displayType,
+      } as unknown as T
+    }
+
+    return rawEvt
+  })
+}
+
+/**
+ * 任务125/141/A69：数据中台问数结果（query_external_db）转换为右侧画布透视表载荷。
+ * 与实时推画布（useChatStreamHandler）及卡片按钮（ExternalDBResult）共享同一数据视图契约。
+ */
+export function buildExternalDBPayload(
+  input: unknown,
   createdAt?: number,
-): (Omit<CanvasPayload, 'createdAt'> & { createdAt?: number }) | null {
+): CanvasPayloadInput | null {
+  const candidates: Array<AnyRecord | null | undefined> = Array.isArray(input)
+    ? (input as Array<AnyRecord | null | undefined>)
+    : (() => {
+        const rec = asRecord(input)
+        return [rec, asRecord(rec?.data)]
+      })()
+
   const columns = pickVal(candidates, 'columns')
   const rows = pickVal(candidates, 'rows')
   if (!Array.isArray(columns) || columns.length === 0) return null
@@ -96,7 +456,7 @@ function buildExternalDBPayload(
     title,
     data: (md || pickStr(candidates, 'summary') || '（空结果）') + provenance,
     dataView,
-    createdAt,
+    ...(createdAt !== undefined ? { createdAt } : {}),
   }
 }
 
@@ -115,13 +475,10 @@ function collectMessageToolCalls(msg: AnyRecord): NormalizedToolCall[] {
     if (!evt || evt.type !== 'tool_call') continue
     const toolName = String(evt.tool_name || '').trim()
     if (!toolName) continue
-    if (!evt.tool_data || typeof evt.tool_data !== 'object') {
-      evt.tool_data = {}
-    }
     fromStream.push({
       toolName,
       success: evt.success !== false,
-      toolData: evt.tool_data as AnyRecord,
+      toolData: asRecord(evt.tool_data) || {},
       timestamp: parseTimestamp(evt.timestamp),
     })
   }
@@ -152,7 +509,7 @@ function collectMessageToolCalls(msg: AnyRecord): NormalizedToolCall[] {
 }
 
 /**
- * 任务136/A69⑦：遍历会话历史消息中的工具调用结果（generate_marketing_image、
+ * 任务136/141/A69⑦：遍历会话历史消息中的工具调用结果（generate_marketing_image、
  * submit_document_workflow、query_external_db）与 artifacts，按时间顺序提取画布产物。
  */
 export function extractCanvasPayloadsFromMessages(
@@ -165,22 +522,11 @@ export function extractCanvasPayloadsFromMessages(
   for (const rawMsg of messages) {
     const msg = asRecord(rawMsg)
     if (!msg || msg.role !== 'assistant') continue
-    const msgId = String(msg.id || msg.request_id || '').trim()
+    const msgId = String(msg.id || msg.assistant_message_id || msg.request_id || '').trim()
     const effectiveSessionId = String(sessionId || msg.session_id || '').trim()
     const msgCreatedAt = parseTimestamp(msg.created_at)
-    const rawArtifacts = Array.isArray(msg.artifacts) ? msg.artifacts : []
-    const liveImageArtifacts: Array<{ index: number; record: AnyRecord }> = []
-
-    for (let idx = 0; idx < rawArtifacts.length; idx++) {
-      const art = asRecord(rawArtifacts[idx])
-      if (!art || art.deleted_at) continue
-      const artIndex = typeof art.index === 'number' ? art.index : idx
-      if (isImageArtifact(art)) {
-        liveImageArtifacts.push({ index: artIndex, record: art })
-      }
-    }
-
-    let consumedImageArtCursor = 0
+    const liveImageArtifacts = collectLiveImageArtifacts(msg.artifacts)
+    const usedArtifactIndices = new Set<number>()
     const toolCalls = collectMessageToolCalls(msg)
 
     for (const call of toolCalls) {
@@ -191,74 +537,19 @@ export function extractCanvasPayloadsFromMessages(
       const ts = call.timestamp || msgCreatedAt
 
       if (call.toolName === 'generate_marketing_image') {
-        let imgSrc = pickStr(candidates, 'image_data_uri') || pickStr(candidates, 'image_url')
-        let matchedArtifact: { index: number; record: AnyRecord } | undefined
-        const fileNameHint = pickStr(candidates, 'artifact_file_name')
-        const sourcePathHint = pickStr(candidates, 'artifact_source_path')
-
-        if (fileNameHint || sourcePathHint) {
-          matchedArtifact = liveImageArtifacts.find(
-            (item) =>
-              (fileNameHint && String(item.record.file_name || '') === fileNameHint) ||
-              (sourcePathHint && String(item.record.source_path || '') === sourcePathHint),
-          )
-        }
-        if (!matchedArtifact && consumedImageArtCursor < liveImageArtifacts.length) {
-          matchedArtifact = liveImageArtifacts[consumedImageArtCursor]
-          consumedImageArtCursor++
-        } else if (matchedArtifact) {
-          consumedImageArtCursor++
-        }
-
-        if (matchedArtifact) {
-          const artUrl = String(
-            matchedArtifact.record.url || matchedArtifact.record.handle || '',
-          ).trim()
-          if (!imgSrc && artUrl) {
-            imgSrc = artUrl
-          }
-          if (!td.image_url && artUrl) td.image_url = artUrl
-          if (td.artifact_index === undefined) td.artifact_index = matchedArtifact.index
-        }
-        if (effectiveSessionId && !td.session_id) td.session_id = effectiveSessionId
-        if (msgId && !td.message_id) td.message_id = msgId
-
-        const artifactIndex =
-          typeof td.artifact_index === 'number' &&
-          Number.isInteger(td.artifact_index) &&
-          td.artifact_index >= 0
-            ? td.artifact_index
-            : matchedArtifact?.index
-        const refSessionId = pickStr([td], 'session_id') || effectiveSessionId
-        const refMsgId = pickStr([td], 'message_id') || msgId
-        const hasArtifactRef = Boolean(refSessionId && refMsgId && artifactIndex !== undefined)
-
-        if (!imgSrc && !hasArtifactRef) continue
-        const title =
-          [
-            pickStr(candidates, 'model'),
-            pickStr(candidates, 'size'),
-            pickStr(candidates, 'ratio'),
-          ]
-            .filter(Boolean)
-            .join(' · ') || 'marketing image'
-        const artifactRef =
-          refSessionId || refMsgId || artifactIndex !== undefined
-            ? {
-                ...(refSessionId ? { sessionId: refSessionId } : {}),
-                ...(refMsgId ? { messageId: refMsgId } : {}),
-                ...(artifactIndex !== undefined ? { artifactIndex } : {}),
-              }
-            : undefined
-        out.push({
-          payload: {
-            kind: 'image',
-            title,
-            data: imgSrc,
-            createdAt: ts,
-            ...(artifactRef ? { artifactRef } : {}),
-          },
+        const enriched = enrichMarketingImageToolData(td, {
+          sessionId: effectiveSessionId,
+          messageId: msgId,
+          liveImageArtifacts,
+          usedArtifactIndices,
         })
+        const imgPayload = buildMarketingImageCanvasPayload(enriched, {
+          sessionId: effectiveSessionId,
+          messageId: msgId,
+          createdAt: ts,
+        })
+        if (!imgPayload) continue
+        out.push({ payload: imgPayload })
       } else if (call.toolName === 'submit_document_workflow') {
         const workflowId = pickStr(candidates, 'workflow_id')
         const title = pickStr(candidates, 'title') || 'document workflow'

@@ -9,6 +9,11 @@ import { applyMessageCreatedAt, bindServerTurnTimestamps, ensureMessageCreatedAt
 import { expandSteerForksInHistory, forkAfterInjectedUser, persistedAssistantId, steerStepEvents, resetSteerTurnForReplay } from '@/utils/steerStreamFork'
 import type { CollaborationStatus, CollaborationTaskStatus } from '@/api/chat/streamTypes'
 import { useChatCanvasStore } from '@/stores/chatCanvas'
+import {
+  buildExternalDBPayload,
+  buildMarketingImageCanvasPayload,
+  enrichAgentEventsForHistory,
+} from '@/utils/canvasHistoryRestore'
 
 export type { CollaborationStatus, CollaborationTaskStatus } from '@/api/chat/streamTypes'
 export type ChatMessage = Record<string, unknown> & {
@@ -25,44 +30,22 @@ const DATA_CHANGE_TOOLS = new Set([
 ])
 
 /**
- * 任务78/A68④：出图工具结果推入右侧画布（作为新版本）。
+ * 任务78/141/A68④：出图工具结果推入右侧画布（作为新版本）。
+ * 同时支持实时 `image_data_uri` 与断点续流/持久化的 `image_url` / `artifactRef`。
  * pinia store 惰性获取：事件回调运行时应用早已初始化。
  */
-function pushMarketingImageToCanvas(dataPayload: Record<string, unknown>) {
-  // SSE 事件把 Data 平铺在顶层（handleToolResult 的 metadata 展开）；重放路径
-  // （历史/continue-stream）则在 data 子对象下——两处都兜住。
-  const nested = dataPayload.data as Record<string, unknown> | undefined
-  const candidates = [dataPayload, nested]
-  const dataURI = candidates.reduce<string>((found, src) => {
-    if (found) return found
-    const v = src?.image_data_uri
-    return typeof v === 'string' && v.startsWith('data:image/') ? v : found
-  }, '')
-  if (!dataURI) return
-  const source = candidates.find((src) => src && src.image_data_uri === dataURI) || dataPayload
-  const pick = (k: string) => (typeof source[k] === 'string' ? (source[k] as string) : '')
-  const title = [pick('model'), pick('size'), pick('ratio')].filter(Boolean).join(' · ') || 'marketing image'
-  const sessionId = pick('session_id') || undefined
-  const messageId = pick('message_id') || undefined
-  const rawIndex = source.artifact_index
-  const artifactIndex =
-    typeof rawIndex === 'number' && Number.isInteger(rawIndex) && rawIndex >= 0
-      ? rawIndex
-      : undefined
+function pushMarketingImageToCanvas(
+  dataPayload: Record<string, unknown>,
+  fallback?: { sessionId?: string; messageId?: string },
+) {
+  const payload = buildMarketingImageCanvasPayload(dataPayload, fallback)
+  if (!payload) return
   // store 在事件回调里才激活使用（此时 pinia 已初始化）。
   useChatCanvasStore().openWith({
-    kind: 'image',
-    title,
-    data: dataURI,
-    ...(sessionId || messageId || artifactIndex !== undefined
-      ? {
-          artifactRef: {
-            ...(sessionId ? { sessionId } : {}),
-            ...(messageId ? { messageId } : {}),
-            ...(artifactIndex !== undefined ? { artifactIndex } : {}),
-          },
-        }
-      : {}),
+    kind: payload.kind,
+    title: payload.title,
+    data: payload.data,
+    ...(payload.artifactRef ? { artifactRef: payload.artifactRef } : {}),
   })
 }
 
@@ -97,69 +80,17 @@ function pushDocumentWorkflowToCanvas(dataPayload: Record<string, unknown>) {
 }
 
 /**
- * 任务125/A69：数据中台问数结果（query_external_db）自动推入右侧画布。
- * 提取 columns/rows/summary/数据源/命中表/SQL 指纹，kind='text'（data 存
- * Markdown 兼容后备），dataView 携带结构化表格供 CanvasPanel 渲染透视表。
+ * 任务125/141/A69：数据中台问数结果（query_external_db）自动推入右侧画布。
+ * 复用 `buildExternalDBPayload` 保持与历史恢复及结果卡片一致的数据视图契约。
  */
 function pushExternalDBResultToCanvas(dataPayload: Record<string, unknown>) {
-  const nested = (dataPayload.data as Record<string, unknown> | undefined) || {}
-  const candidates = [dataPayload, nested]
-  const pick = (key: string): unknown => {
-    for (const src of candidates) {
-      const val = src?.[key]
-      if (val !== undefined && val !== null && val !== '') return val
-    }
-    return undefined
-  }
-  const pickStr = (key: string): string => {
-    const v = pick(key)
-    return typeof v === 'string' ? v : ''
-  }
-  const columns = pick('columns')
-  const rows = pick('rows')
-  if (!Array.isArray(columns) || columns.length === 0) return
-  const dataView = {
-    dataSourceName: pickStr('data_source_name') || undefined,
-    tables: Array.isArray(pick('tables'))
-      ? (pick('tables') as string[]).map(String)
-      : undefined,
-    sqlDigest: pickStr('sql_digest') || undefined,
-    columns: columns.map(String),
-    rows: Array.isArray(rows)
-      ? (rows as unknown[]).map((r) =>
-          Array.isArray(r) ? r.map((c) => (c == null ? '' : String(c))) : [],
-        )
-      : undefined,
-    rowCount: Number(pick('row_count')) || 0,
-    truncated: Boolean(pick('truncated')),
-  }
-  const title =
-    pickStr('title') || `数据中台查询：${pickStr('question').slice(0, 28)}` || '数据中台查询'
-  // Markdown 兼容后备：文本视图（画布在 text 分支渲染 data；有 dataView 时
-  // CanvasPanel 优先渲染结构化表格）。
-  let md = ''
-  if (dataView.columns?.length) {
-    md += `| ${dataView.columns.join(' | ')} |\n`
-    md += `| ${dataView.columns.map(() => '---').join(' | ')} |\n`
-    for (const row of dataView.rows || []) {
-      md += `| ${row.join(' | ')} |\n`
-    }
-  }
-  const dataSource = dataView.dataSourceName
-    ? `\n\n数据源：${dataView.dataSourceName}`
-    : ''
-  const tables = dataView.tables?.length
-    ? `\n\n命中白名单表：${dataView.tables.join(', ')}`
-    : ''
-  const digest = dataView.sqlDigest
-    ? `\n\nSQL 审计指纹：\`${dataView.sqlDigest}\``
-    : ''
-  const provenance = `${dataSource}${tables}${digest}`
+  const payload = buildExternalDBPayload(dataPayload)
+  if (!payload) return
   useChatCanvasStore().openWith({
-    kind: 'text',
-    title,
-    data: (md || pickStr('summary') || '（空结果）') + provenance,
-    dataView,
+    kind: payload.kind,
+    title: payload.title,
+    data: payload.data,
+    dataView: payload.dataView,
     workflowStatus: undefined,
     docType: undefined,
     workflowId: undefined,
@@ -179,9 +110,10 @@ export interface UseChatStreamHandlerOptions {
   onError?: (message: string) => void
   /** Main chat: keep the last incomplete message reactive for continue-stream. */
   preserveIncompleteStreamReactive?: boolean
+  getSessionId?: () => string
   isFirstEnter?: Ref<boolean>
   scrollContainer?: Ref<HTMLElement | null>
-  onAfterMsgList?: () => void | Promise<void>
+  onAfterMsgList?: (meta?: { isScrollType?: boolean }) => void | Promise<void>
   onAgentQuery?: (
     data: ChatMessage,
     existingMessage: ChatMessage | undefined,
@@ -344,6 +276,7 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
     onTurnComplete,
     onError,
     preserveIncompleteStreamReactive = false,
+    getSessionId,
     isFirstEnter,
     scrollContainer,
     onAfterMsgList,
@@ -820,26 +753,41 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
       // prompt is answered, so it renders as settled.
       const awaiting = isAwaitingInput(item)
       const willContinueStream = preserveIncompleteStreamReactive && (!item.is_completed || awaiting)
+      const msgId = String(item.id || item.assistant_message_id || item.request_id || '').trim()
+      const msgSessionId = String(item.session_id || getSessionId?.() || '').trim()
+      const artifactEnrichCtx = {
+        sessionId: msgSessionId,
+        messageId: msgId,
+        artifacts: item.artifacts,
+      }
       if (willContinueStream) {
-        item.agentEventStream = item.agentEventStream || []
+        item.agentEventStream = Array.isArray(item.agentEventStream)
+          ? enrichAgentEventsForHistory(item.agentEventStream as ChatMessage[], artifactEnrichCtx)
+          : []
         item._eventMap = new Map()
         item._pendingToolCalls = new Map()
       } else {
         item.agent_steps = item.agent_steps ? markRaw(item.agent_steps as object) : item.agent_steps
-        item.agentEventStream = markRaw((item.agentEventStream as unknown[]) || [])
+        const existingStream = Array.isArray(item.agentEventStream)
+          ? enrichAgentEventsForHistory(item.agentEventStream as ChatMessage[], artifactEnrichCtx)
+          : []
+        item.agentEventStream = markRaw(existingStream)
         item._eventMap = markRaw(new Map())
         item._pendingToolCalls = markRaw(new Map())
       }
 
       if (item.agent_steps && Array.isArray(item.agent_steps) && item.agent_steps.length > 0) {
         item.isAgentMode = true
-        const restoredEvents = reconstructEventStreamFromSteps(
-          item.agent_steps as unknown[],
-          String(item.content || ''),
-          Boolean(item.is_completed),
-          Boolean(item.is_fallback),
-          Number(item.agent_duration_ms) || 0,
-          item.usage,
+        const restoredEvents = enrichAgentEventsForHistory(
+          reconstructEventStreamFromSteps(
+            item.agent_steps as unknown[],
+            String(item.content || ''),
+            Boolean(item.is_completed),
+            Boolean(item.is_fallback),
+            Number(item.agent_duration_ms) || 0,
+            item.usage,
+          ),
+          artifactEnrichCtx,
         )
         item.agentEventStream = willContinueStream ? restoredEvents : markRaw(restoredEvents)
         item.hideContent = true
@@ -929,7 +877,7 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
     }
 
     if (onAfterMsgList) {
-      await onAfterMsgList()
+      await onAfterMsgList({ isScrollType })
     }
   }
 
@@ -1467,7 +1415,10 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
           // 对话里的图片卡片由 AgentStreamDisplay 渲染；这里只负责画布。
           if (responseType === 'tool_result' && dataPayload.success === true
             && toolName === 'generate_marketing_image') {
-            pushMarketingImageToCanvas(dataPayload)
+            pushMarketingImageToCanvas(dataPayload, {
+              sessionId: String(data.session_id || getSessionId?.() || ''),
+              messageId: String(data.assistant_message_id || message.assistant_message_id || message.id || ''),
+            })
           }
           // 任务122/A69：公文工作流成稿同步推入右侧画布并关联 workflow_id/status。
           if (responseType === 'tool_result' && dataPayload.success === true

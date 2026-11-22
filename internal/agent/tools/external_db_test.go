@@ -160,6 +160,7 @@ func TestExternalDBToolEmitsStructuredData(t *testing.T) {
 	require.NotNil(t, out.Data, "结构化结果不能只放在 Output 里")
 
 	// 前端契约字段（snake_case，与 useChatStreamHandler 的 pick 键一致）。
+	assert.Equal(t, "external_db_query", out.Data["display_type"])
 	cols, ok := out.Data["columns"].([]string)
 	require.True(t, ok, "columns 必须是 []string")
 	assert.Equal(t, []string{"dept", "days"}, cols)
@@ -175,6 +176,7 @@ func TestExternalDBToolEmitsStructuredData(t *testing.T) {
 
 	// 活流 sanitize 之后仍保留这些字段（SSE 才带得到画布）。
 	client := SanitizeToolDataForClient(ToolQueryExternalDB, out.Data)
+	assert.Equal(t, "external_db_query", client["display_type"])
 	assert.Contains(t, client, "columns")
 	assert.Contains(t, client, "rows")
 	assert.Contains(t, client, "sql_digest")

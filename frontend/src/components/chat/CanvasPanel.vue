@@ -174,7 +174,7 @@ import { getMarketingConfig } from '@/api/marketing'
 import { createDocumentWorkflow, exportDocumentWorkflow, submitDocumentWorkflow, type DocumentType } from '@/api/document-workflow'
 import { getEnterpriseCopy } from '@/i18n/enterpriseOverrides'
 import { shouldShowWorkflowGate } from '@/utils/canvasGate'
-import { createCanvasImageLoader, isDirectDisplayImageUrl, resolveCanvasImageUrl } from '@/utils/protectedImageLoader'
+import { buildCanvasImageTarget, createCanvasImageLoader, isDirectDisplayImageUrl, resolveCanvasImageUrl } from '@/utils/protectedImageLoader'
 
 const { t, locale } = useI18n()
 const canvas = useChatCanvasStore()
@@ -289,9 +289,9 @@ async function fetchImageCapabilities() {
 }
 
 watch(
-  () => canvas.content?.kind,
-  (kind) => {
-    if (kind === 'image') void fetchImageCapabilities()
+  () => [canvas.visible, canvas.content?.kind] as const,
+  ([visible, kind]) => {
+    if (visible && kind === 'image') void fetchImageCapabilities()
   },
   { immediate: true },
 )
@@ -314,6 +314,7 @@ const imageLoader = createCanvasImageLoader(resolveCanvasImageUrl, (state) => {
 
 watch(
   () => [
+    canvas.visible,
     canvas.content?.kind,
     canvas.content?.data,
     canvas.content?.artifactRef?.sessionId,
@@ -321,33 +322,13 @@ watch(
     canvas.content?.artifactRef?.artifactIndex,
     canvas.activeSessionId,
   ],
-  async ([kind, rawData, refSessionId, refMessageId, refArtifactIndex, activeSessionId]) => {
-    if (kind !== 'image') {
-      await imageLoader.load(null)
-      return
-    }
-    const sessionId =
-      (typeof refSessionId === 'string' && refSessionId) ||
-      (typeof activeSessionId === 'string' && activeSessionId) ||
-      undefined
-    const messageId = typeof refMessageId === 'string' && refMessageId ? refMessageId : undefined
-    const artifactIndex =
-      typeof refArtifactIndex === 'number' && Number.isInteger(refArtifactIndex) && refArtifactIndex >= 0
-        ? refArtifactIndex
-        : undefined
-    await imageLoader.load({
-      kind: 'image',
-      data: rawData ? String(rawData) : '',
-      ...(sessionId || messageId || artifactIndex !== undefined
-        ? {
-            artifactRef: {
-              ...(sessionId ? { sessionId } : {}),
-              ...(messageId ? { messageId } : {}),
-              ...(artifactIndex !== undefined ? { artifactIndex } : {}),
-            },
-          }
-        : {}),
-    })
+  async ([visible, _kind, _rawData, _refSessionId, _refMessageId, _refArtifactIndex, activeSessionId]) => {
+    const target = buildCanvasImageTarget(
+      Boolean(visible),
+      canvas.content,
+      typeof activeSessionId === 'string' ? activeSessionId : undefined,
+    )
+    await imageLoader.load(target)
   },
   { immediate: true },
 )

@@ -2214,7 +2214,10 @@ export default {
       readWeKnoraDoc: '阅读产品文档',
       readPage: '查看当前页面',
       selectTab: '切换标签',
-      fillPage: '填写页面'
+      fillPage: '填写页面',
+      generateMarketingImage: '生成营销图片',
+      submitDocumentWorkflow: '提交文档审批',
+      queryExternalDb: '查询外部数据源'
     },
     collaboration: {
       tabs: '任务标签页',
@@ -6960,6 +6963,7 @@ export default {
     deleteFailed: '删除失败',
     updateSuccess: '已更新',
     saveSuccess: '已保存',
+    saved: '已保存',
     saveFailed: '保存失败',
     operationFailed: '操作失败',
     file: '文件',
@@ -9779,6 +9783,7 @@ export default {
     description: '接入客户 OA 系统的只读数据库，让业务数据可以直接被提问。',
     readOnlyNotice: '接入前会校验账号是否真的只读。可写账号无法启用 —— 这是防止误改客户生产数据的最后一道保证。',
     create: '接入数据源',
+    edit: '编辑数据源',
     name: '名称',
     namePlaceholder: '例如：OA 生产库',
     driver: '数据库类型',

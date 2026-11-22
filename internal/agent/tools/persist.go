@@ -435,6 +435,17 @@ func compactToolSummary(success bool, errMsg string, data map[string]interface{}
 			return fmt.Sprintf("Document workflow %q (id=%s, status=%s)", title, wfID, status)
 		}
 		return fmt.Sprintf("Document workflow created (id=%s, status=%s)", wfID, status)
+	case "external_db_query":
+		source := stringField(data, "data_source_name")
+		rows := intField(data, "row_count")
+		digest := stringField(data, "sql_digest")
+		if source != "" && digest != "" {
+			return fmt.Sprintf("External database query returned %d row(s) from %s (sql_digest=%s)", rows, source, digest)
+		}
+		if source != "" {
+			return fmt.Sprintf("External database query returned %d row(s) from %s", rows, source)
+		}
+		return fmt.Sprintf("External database query returned %d row(s)", rows)
 	}
 	if displayType := stringField(data, "display_type"); displayType != "" {
 		return fmt.Sprintf("Tool completed (%s; payload omitted from history)", displayType)

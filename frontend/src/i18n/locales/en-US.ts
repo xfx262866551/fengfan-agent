@@ -3352,6 +3352,7 @@ export default {
     deleteFailed: 'Delete failed',
     updateSuccess: 'Updated successfully',
     saveSuccess: 'Saved successfully',
+    saved: 'Saved',
     saveFailed: 'Save failed',
     operationFailed: 'Operation failed',
     file: 'File',
@@ -7744,7 +7745,10 @@ export default {
       readWeKnoraDoc: 'Read product doc',
       readPage: 'View page',
       selectTab: 'Select tab',
-      fillPage: 'Fill page'
+      fillPage: 'Fill page',
+      generateMarketingImage: 'Generate marketing image',
+      submitDocumentWorkflow: 'Submit document for review',
+      queryExternalDb: 'Query external database'
     },
     collaboration: {
       tabs: 'Task tabs',
@@ -9786,6 +9790,7 @@ export default {
     description: 'Connect read-only customer OA databases so business data can be asked about directly.',
     readOnlyNotice: 'Every datasource is verified to be read-only before it can be enabled. A writable credential cannot be enabled — this is the last line of defence against modifying the customer’s production data.',
     create: 'Add datasource',
+    edit: 'Edit datasource',
     name: 'Name',
     namePlaceholder: 'e.g. OA production',
     driver: 'Database type',

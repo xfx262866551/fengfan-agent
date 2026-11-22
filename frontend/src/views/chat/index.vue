@@ -1163,13 +1163,14 @@ const {
         { current: () => router.currentRoute.value.fullPath, push: (location) => router.push(location) },
     ),
     preserveIncompleteStreamReactive: true,
+    getSessionId: () => String(session_id.value || ''),
     isFirstEnter,
     scrollContainer,
     debug: import.meta.env.DEV,
-    onAfterMsgList: async () => {
+    onAfterMsgList: async (meta) => {
         const version = chatLoadVersion;
         activitySessionId.value = String(session_id.value);
-        if (!props.embeddedMode && !isReplying.value) {
+        if (!props.embeddedMode && !isReplying.value && !meta?.isScrollType) {
             void restoreCanvasFromSessionMessages({
                 sessionId: String(session_id.value || ''),
                 messages: messagesList,

@@ -28,7 +28,7 @@ test('resume and stop address the persisted assistant id, not a fork id', () => 
   const fork = readFileSync(new URL('../../utils/steerStreamFork.ts', import.meta.url), 'utf8')
   assert.match(fork, /export function persistedAssistantId/)
 
-  const start = source.indexOf('onAfterMsgList: async ()')
+  const start = source.indexOf('onAfterMsgList: async (')
   const end = source.indexOf('onAgentQuery:', start)
   assert.notEqual(start, -1)
   assert.notEqual(end, -1)

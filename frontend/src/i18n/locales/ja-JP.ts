@@ -3352,6 +3352,7 @@ export default {
     deleteFailed: '削除に失敗しました',
     updateSuccess: '更新しました',
     saveSuccess: '保存しました',
+    saved: '保存済み',
     saveFailed: '保存に失敗しました',
     operationFailed: '操作に失敗しました',
     file: 'ファイル',
@@ -7744,7 +7745,10 @@ export default {
       readWeKnoraDoc: '製品ドキュメントを読む',
       readPage: 'ページを確認',
       selectTab: 'タブを選択',
-      fillPage: 'ページに入力'
+      fillPage: 'ページに入力',
+      generateMarketingImage: 'マーケティング画像を生成',
+      submitDocumentWorkflow: 'ドキュメントを承認依頼',
+      queryExternalDb: '外部データソース照会'
     },
     collaboration: {
       tabs: 'タスクタブ',
@@ -9780,6 +9784,7 @@ export default {
     description: '顧客 OA の読み取り専用データベースを接続し、業務データへ直接問い合わせできるようにします。',
     readOnlyNotice: '接続前にアカウントが本当に読み取り専用か検証します。書き込み可能なアカウントは有効化できません。顧客の本番データを誤って変更しないための最後の砦です。',
     create: 'データソースを追加',
+    edit: 'データソースを編集',
     name: '名前',
     namePlaceholder: '例：OA 本番DB',
     driver: 'データベース種別',

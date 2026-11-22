@@ -42,7 +42,9 @@ export type DisplayType =
     // 营销出图（任务78/A68④）：generate_marketing_image 的结果卡片。
     | 'marketing_image'
     // 文档工作流（任务136/A69⑦）：submit_document_workflow 的回放卡片。
-    | 'document_workflow';
+    | 'document_workflow'
+    // 数据中台问数（任务141/A69）：query_external_db 的结果卡片。
+    | 'external_db_query';
 
 // Search result item
 export interface SearchResultItem {
@@ -514,6 +516,22 @@ export interface DocumentWorkflowResultData {
     artifact_source_path?: string;
 }
 
+/** 数据中台问数（任务125/141/A69）：query_external_db 的 Data。 */
+export interface ExternalDBQueryData {
+    display_type?: 'external_db_query';
+    columns?: string[];
+    rows?: Array<Array<string | number | boolean | null>>;
+    row_count?: number;
+    truncated?: boolean;
+    truncate_reason?: string;
+    question?: string;
+    title?: string;
+    data_source_name?: string;
+    tables?: string[];
+    sql_digest?: string;
+    summary?: string;
+}
+
 // Union type for all tool result data
 export type ToolResultData =
     | SearchResultsData
@@ -538,7 +556,8 @@ export type ToolResultData =
     | ReadSkillData
     | ImageViewData
     | MarketingImageData
-    | DocumentWorkflowResultData;
+    | DocumentWorkflowResultData
+    | ExternalDBQueryData;
 
 // Action data (from index.vue)
 export interface ActionData {

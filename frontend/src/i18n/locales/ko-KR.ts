@@ -2212,7 +2212,10 @@ export default {
       readWeKnoraDoc: '제품 문서 읽기',
       readPage: '페이지 보기',
       selectTab: '탭 선택',
-      fillPage: '페이지 입력'
+      fillPage: '페이지 입력',
+      generateMarketingImage: '마케팅 이미지 생성',
+      submitDocumentWorkflow: '문서 검토 제출',
+      queryExternalDb: '외부 데이터 소스 조회'
     },
     collaboration: {
       tabs: '작업 탭',
@@ -6959,6 +6962,7 @@ export default {
     deleteFailed: '삭제 실패',
     updateSuccess: '업데이트 성공',
     saveSuccess: '저장 성공',
+    saved: '저장되었습니다',
     saveFailed: '저장 실패',
     operationFailed: '작업 실패',
     file: '파일',
@@ -9780,6 +9784,7 @@ export default {
     description: '고객 OA의 읽기 전용 데이터베이스를 연결해 업무 데이터를 직접 질의할 수 있게 합니다.',
     readOnlyNotice: '연결 전에 계정이 실제로 읽기 전용인지 검증합니다. 쓰기 가능한 계정은 활성화할 수 없습니다. 고객 운영 데이터를 실수로 변경하지 않기 위한 마지막 방어선입니다.',
     create: '데이터 소스 추가',
+    edit: '데이터 소스 편집',
     name: '이름',
     namePlaceholder: '예: OA 운영 DB',
     driver: '데이터베이스 종류',

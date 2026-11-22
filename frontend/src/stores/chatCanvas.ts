@@ -252,6 +252,7 @@ export const useChatCanvasStore = defineStore('chatCanvas', () => {
    */
   function resetForSession(sessionId = '') {
     activeSessionId.value = String(sessionId || '')
+    visible.value = initialVisible()
     content.value = null
     versions.value = []
     currentVersionId.value = null
@@ -260,8 +261,9 @@ export const useChatCanvasStore = defineStore('chatCanvas', () => {
   }
 
   /**
-   * 任务136/A69⑦：当历史会话消息加载完成时，按时间顺序把本会话的历史产物
+   * 任务136/141/A69⑦：当历史会话消息加载完成时，按时间顺序把本会话的历史产物
    * （营销图片、公文/周报草稿、数据中台问数透视表）重构回填到画布版本栈。
+   * 有产物自动展开右侧画布，无产物自动收起空白画布——且不篡改 localStorage 中用户手动开关记录。
    */
   function restoreSessionVersions(
     sessionId: string,
@@ -269,6 +271,7 @@ export const useChatCanvasStore = defineStore('chatCanvas', () => {
   ) {
     resetForSession(sessionId)
     if (!Array.isArray(payloads) || payloads.length === 0) {
+      visible.value = false
       return
     }
     const baseNow = Date.now()
@@ -319,7 +322,10 @@ export const useChatCanvasStore = defineStore('chatCanvas', () => {
         dataView: latest.dataView,
         artifactRef: latest.artifactRef,
       }
+      visible.value = true
       contentNonce.value++
+    } else {
+      visible.value = false
     }
   }
 

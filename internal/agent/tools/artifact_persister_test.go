@@ -268,6 +268,7 @@ func TestQueryExternalDBPersistsColumnsAndRowsForCanvasReplay(t *testing.T) {
 	}, "各部门迟到统计")
 
 	persisted := SanitizeToolDataForPersist(ToolQueryExternalDB, data)
+	require.Equal(t, "external_db_query", persisted["display_type"])
 	require.Equal(t, []string{"dept_name", "late_count"}, persisted["columns"])
 	require.Equal(t, [][]string{{"研发部", "1"}, {"市场部", "0"}}, persisted["rows"])
 	require.Equal(t, "OA 只读库", persisted["data_source_name"])

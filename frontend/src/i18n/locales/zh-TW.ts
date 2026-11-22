@@ -2214,7 +2214,10 @@ export default {
       readWeKnoraDoc: '閱讀產品文件',
       readPage: '查看目前頁面',
       selectTab: '切換標籤',
-      fillPage: '填寫頁面'
+      fillPage: '填寫頁面',
+      generateMarketingImage: '產生行銷圖片',
+      submitDocumentWorkflow: '提交文件審批',
+      queryExternalDb: '查詢外部資料源'
     },
     collaboration: {
       tabs: '任務分頁',
@@ -6960,6 +6963,7 @@ export default {
     deleteFailed: '刪除失敗',
     updateSuccess: '已更新',
     saveSuccess: '已儲存',
+    saved: '已儲存',
     saveFailed: '儲存失敗',
     operationFailed: '操作失敗',
     file: '檔案',
@@ -9776,6 +9780,7 @@ export default {
     description: '接入客戶 OA 系統的唯讀資料庫，讓業務資料可以直接被提問。',
     readOnlyNotice: '接入前會驗證帳號是否真的唯讀。可寫帳號無法啟用 —— 這是防止誤改客戶生產資料的最後一道保證。',
     create: '接入資料源',
+    edit: '編輯資料源',
     name: '名稱',
     namePlaceholder: '例如：OA 生產庫',
     driver: '資料庫類型',

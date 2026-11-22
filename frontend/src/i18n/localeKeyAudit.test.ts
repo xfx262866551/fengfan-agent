@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { before, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 
 import { findAuditActionDefaultRegistryMismatches } from './auditActionLocaleDefaults.ts'
 import { REGISTERED_AUDIT_ACTION_ENTRIES, KB_ACTIVITY_DETAIL_VALUES, KB_ACTIVITY_I18N_ROOTS, KB_ACTIVITY_OUTCOMES } from './auditActionRegistry.ts'
@@ -354,4 +357,64 @@ test('DingTalk configuration and sync failures remain localized after pruning', 
       assert.equal(typeof getLocaleValueAtPath(bundle, key), 'string', `${locale}: missing ${key}`)
     }
   }
+})
+
+test('AgentStreamDisplay TOOL_NAME_KEYS resolve directly in en-US and all locales', () => {
+  const srcRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
+  const streamDisplay = readFileSync(join(srcRoot, 'views/chat/components/AgentStreamDisplay.vue'), 'utf8')
+  const mapMatch = streamDisplay.match(/const TOOL_NAME_KEYS:\s*Record<string,\s*string>\s*=\s*\{[\s\S]*?\};/)
+  assert.ok(mapMatch, 'TOOL_NAME_KEYS block not found in AgentStreamDisplay.vue')
+
+  const strippedBlock = mapMatch[0].replace(/(^|[ \t])\/\/[^\n]*/gm, '')
+  const mappedKeys: string[] = []
+  for (const m of strippedBlock.matchAll(/:\s*['"]([^'"]+)['"]/g)) {
+    mappedKeys.push(m[1])
+  }
+  assert.ok(mappedKeys.length > 0, 'TOOL_NAME_KEYS must declare mapped i18n keys')
+  assert.ok(mappedKeys.includes('agentStream.tools.generateMarketingImage'))
+  assert.ok(mappedKeys.includes('agentStream.tools.submitDocumentWorkflow'))
+  assert.ok(mappedKeys.includes('agentStream.tools.queryExternalDb'))
+
+  const failures: string[] = []
+  for (const key of mappedKeys) {
+    for (const [locale, bundle] of Object.entries(LOCALE_BUNDLES) as Array<[LocaleName, unknown]>) {
+      const value = getLocaleValueAtPath(bundle, key)
+      if (typeof value !== 'string' || !value.trim()) {
+        failures.push(`${locale}: missing TOOL_NAME_KEYS target ${key}`)
+      }
+    }
+  }
+  assert.deepEqual(failures, [], failures.join('\n'))
+})
+
+test('enterprise components contain no dead literal t() or $t() keys across all locales', () => {
+  const srcRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
+  const enterpriseComponents = [
+    'views/chat/components/tool-results/MarketingImageResult.vue',
+    'views/chat/components/tool-results/DocumentWorkflowResult.vue',
+    'views/chat/components/tool-results/ExternalDBResult.vue',
+    'views/platform/ExternalDataSources.vue',
+    'components/chat/CanvasPanel.vue',
+  ]
+  const literalKeyRe = /(?:\$t|i18n\.global\.t|(?<![.\w])t)\(\s*['"]([a-zA-Z0-9_.-]+)['"]/g
+  const failures: string[] = []
+
+  for (const relPath of enterpriseComponents) {
+    const content = readFileSync(join(srcRoot, relPath), 'utf8')
+    const keys = new Set<string>()
+    for (const m of content.matchAll(literalKeyRe)) {
+      keys.add(m[1])
+    }
+    for (const key of keys) {
+      // 不先与 en-US 取交集，直接校验在 en-US 与全部 6 个语言包真实存在非空字符串
+      for (const [locale, bundle] of Object.entries(LOCALE_BUNDLES) as Array<[LocaleName, unknown]>) {
+        const value = getLocaleValueAtPath(bundle, key)
+        if (typeof value !== 'string' || !value.trim()) {
+          failures.push(`${relPath} -> ${locale}: missing literal i18n key ${key}`)
+        }
+      }
+    }
+  }
+
+  assert.deepEqual(failures, [], failures.join('\n'))
 })

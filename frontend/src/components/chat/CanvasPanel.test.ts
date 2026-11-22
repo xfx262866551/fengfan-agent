@@ -9,7 +9,7 @@ import {
   stripKbTags,
 } from '../../utils/canvasGate'
 import { extractCanvasPayloadsFromMessages } from '../../utils/canvasHistoryRestore'
-import { createCanvasImageLoader } from '../../utils/protectedImageLoader'
+import { buildCanvasImageTarget, createCanvasImageLoader } from '../../utils/protectedImageLoader'
 
 /**
  * 任务126/A69：右侧画布的人审门禁与 <kb> 标签剥离（纯函数级断言）。
@@ -247,4 +247,71 @@ test('CanvasPanel template wires createCanvasImageLoader, error fallback, and @e
     'loading spinner must stop when imageLoadFailed is true',
   )
   assert.ok(vueSrc.includes('canvas-image-error'), 'must render explicit error placeholder')
+})
+
+test('buildCanvasImageTarget suppresses protected image fetch when canvas is hidden and fetches once visible', async () => {
+  let resolveCalls = 0
+  const loadedUrls: string[] = []
+  const loader = createCanvasImageLoader(async () => {
+    resolveCalls += 1
+    return 'blob:protected-ok'
+  })
+
+  const imgContent = {
+    kind: 'image',
+    data: 'resource://protected-img-token',
+    artifactRef: { sessionId: 's-vis', messageId: 'm-vis', artifactIndex: 0 },
+  }
+
+  const hiddenTarget = buildCanvasImageTarget(false, imgContent, 's-vis')
+  assert.equal(hiddenTarget, null, 'hidden canvas must not schedule protected image fetch')
+  const hiddenRes = await loader.load(hiddenTarget)
+  assert.equal(hiddenRes.resolvedSrc, '')
+  assert.equal(hiddenRes.loading, false)
+  assert.equal(hiddenRes.error, false)
+  assert.equal(resolveCalls, 0)
+
+  const visibleTarget = buildCanvasImageTarget(true, imgContent, 's-vis')
+  assert.ok(visibleTarget)
+  const visibleRes = await loader.load(visibleTarget)
+  assert.equal(visibleRes.resolvedSrc, 'blob:protected-ok')
+  if (visibleRes.resolvedSrc) loadedUrls.push(visibleRes.resolvedSrc)
+  assert.equal(resolveCalls, 1)
+  assert.deepEqual(loadedUrls, ['blob:protected-ok'])
+})
+
+test('CanvasPanel, ExternalDBResult, AgentStreamDisplay and chat view wire task 141 requirements', () => {
+  const canvasVue = readFileSync(join(import.meta.dirname, 'CanvasPanel.vue'), 'utf8')
+  assert.ok(canvasVue.includes('buildCanvasImageTarget'), 'CanvasPanel must gate loading via buildCanvasImageTarget')
+  assert.ok(canvasVue.includes('canvas.visible'), 'CanvasPanel must watch canvas.visible for image & workflow loading')
+
+  const externalDbVue = readFileSync(
+    join(import.meta.dirname, '../../views/chat/components/tool-results/ExternalDBResult.vue'),
+    'utf8',
+  )
+  assert.ok(externalDbVue.includes('buildExternalDBPayload'), 'ExternalDBResult must share buildExternalDBPayload contract')
+  assert.ok(externalDbVue.includes('canvas.openWith'), 'ExternalDBResult must open canvas pivot table on click')
+
+  const rendererVue = readFileSync(
+    join(import.meta.dirname, '../../views/chat/components/ToolResultRenderer.vue'),
+    'utf8',
+  )
+  assert.ok(rendererVue.includes('ExternalDBResult'), 'ToolResultRenderer must register ExternalDBResult')
+  assert.ok(rendererVue.includes("displayType === 'external_db_query'"), 'ToolResultRenderer must render external_db_query')
+
+  const streamVue = readFileSync(
+    join(import.meta.dirname, '../../views/chat/components/AgentStreamDisplay.vue'),
+    'utf8',
+  )
+  assert.ok(streamVue.includes('pinnedArtifactToolCalls'), 'AgentStreamDisplay must compute pinnedArtifactToolCalls')
+  assert.ok(streamVue.includes('answer-pinned-artifacts'), 'AgentStreamDisplay must render pinned artifact cards')
+  assert.ok(streamVue.includes('answer-pinned-artifacts--standalone'), 'AgentStreamDisplay must render standalone cards when no answer event exists')
+  assert.ok(streamVue.includes('resolveArtifactCanvasPayload'), 'handleViewInCanvas must resolve latest artifact payload first')
+  assert.ok(streamVue.includes("event?.tool_name === 'query_external_db'"), 'resolveToolDisplayType must map query_external_db')
+
+  const chatIndexVue = readFileSync(
+    join(import.meta.dirname, '../../views/chat/index.vue'),
+    'utf8',
+  )
+  assert.ok(chatIndexVue.includes('!meta?.isScrollType'), 'chat view must skip canvas reset on scroll pagination')
 })

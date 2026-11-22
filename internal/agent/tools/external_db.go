@@ -134,6 +134,7 @@ func externalDBResultData(res *ExternalDBRunResult, question string) map[string]
 		return nil
 	}
 	data := map[string]interface{}{
+		"display_type":     "external_db_query",
 		"columns":          res.Columns,
 		"rows":             res.Rows,
 		"row_count":        res.RowCount,

@@ -161,6 +161,55 @@ function hasUsableArtifactRef(ref?: ResolveCanvasImageOptions): boolean {
 }
 
 /**
+ * 任务141：根据画布当前是否可见，构造传给 `createCanvasImageLoader` 的目标。
+ * 当 `!visible`（或当前不是图片产物）时返回 `null`，避免隐藏态 `<CanvasPanel>` 后台白拉受保护图片。
+ */
+export function buildCanvasImageTarget(
+  visible: boolean,
+  content:
+    | {
+        kind?: string
+        data?: string
+        artifactRef?: ResolveCanvasImageOptions
+      }
+    | null
+    | undefined,
+  activeSessionId?: string,
+): CanvasImageTarget | null {
+  if (!visible || !content || content.kind !== 'image') {
+    return null
+  }
+  const sessionId =
+    (typeof content.artifactRef?.sessionId === 'string' && content.artifactRef.sessionId) ||
+    (typeof activeSessionId === 'string' && activeSessionId) ||
+    undefined
+  const messageId =
+    typeof content.artifactRef?.messageId === 'string' && content.artifactRef.messageId
+      ? content.artifactRef.messageId
+      : undefined
+  const artifactIndex =
+    typeof content.artifactRef?.artifactIndex === 'number' &&
+    Number.isInteger(content.artifactRef.artifactIndex) &&
+    content.artifactRef.artifactIndex >= 0
+      ? content.artifactRef.artifactIndex
+      : undefined
+
+  return {
+    kind: 'image',
+    data: content.data ? String(content.data) : '',
+    ...(sessionId || messageId || artifactIndex !== undefined
+      ? {
+          artifactRef: {
+            ...(sessionId ? { sessionId } : {}),
+            ...(messageId ? { messageId } : {}),
+            ...(artifactIndex !== undefined ? { artifactIndex } : {}),
+          },
+        }
+      : {}),
+  }
+}
+
+/**
  * 画布图片加载控制器：提供递增 seq 竞态保护、artifactRef 透传、以及解析失败 / <img> 报错时的
  * loading 终止与错误态切换，抽离为纯 TS 便于节点单测直接验证。
  */

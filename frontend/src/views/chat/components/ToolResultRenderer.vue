@@ -102,6 +102,12 @@
       :data="toolData as DocumentWorkflowResultData"
     />
 
+    <!-- 任务141/A69：数据中台问数（query_external_db）专属回放卡片。 -->
+    <ExternalDBResult
+      v-else-if="displayType === 'external_db_query'"
+      :data="toolData as ExternalDBQueryData"
+    />
+
     <McpToolResult
       v-else-if="displayType === 'mcp_discovery' || displayType === 'mcp_call'"
       :discovery="displayType === 'mcp_discovery'" :data="toolData"
@@ -165,7 +171,8 @@ import type {
   ReadSkillData,
   ImageViewData,
   MarketingImageData,
-  DocumentWorkflowResultData
+  DocumentWorkflowResultData,
+  ExternalDBQueryData
 } from '@/types/tool-results';
 
 import SearchResults from './tool-results/SearchResults.vue';
@@ -190,6 +197,7 @@ import McpToolResult from './tool-results/McpToolResult.vue';
 import ImageViewResult from './tool-results/ImageViewResult.vue';
 import MarketingImageResult from './tool-results/MarketingImageResult.vue';
 import DocumentWorkflowResult from './tool-results/DocumentWorkflowResult.vue';
+import ExternalDBResult from './tool-results/ExternalDBResult.vue';
 import OperationsResult from './tool-results/OperationsResult.vue';
 import WeKnoraDocResult from './tool-results/WeKnoraDocResult.vue';
 

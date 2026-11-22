@@ -4,7 +4,12 @@ import { readFileSync } from 'node:fs'
 import { createPinia, setActivePinia } from 'pinia'
 import { useChatCanvasStore, isWorkflowDownloadBlocked } from '../stores/chatCanvas'
 import {
+  buildExternalDBPayload,
+  buildMarketingImageCanvasPayload,
+  collectPinnedArtifactToolCalls,
+  enrichAgentEventsForHistory,
   extractCanvasPayloadsFromMessages,
+  resolveArtifactCanvasPayload,
   restoreCanvasFromSessionMessages,
 } from './canvasHistoryRestore'
 
@@ -271,4 +276,198 @@ test('DocumentWorkflowResult card is registered in ToolResultRenderer and AgentS
   assert.equal(extracted.length, 1)
   assert.equal(extracted[0].needsWorkflowHydration, true)
   assert.equal(isWorkflowDownloadBlocked(extracted[0].payload as any), true, 'draft workflow must remain gated by task 126 review gate')
+})
+
+test('failed artifact tool calls (success: false) never restore into canvas or pin as cards', () => {
+  const failedMsg = {
+    id: 'msg-fail-1',
+    session_id: 'sess-fail-1',
+    role: 'assistant',
+    artifacts: [
+      { index: 0, file_name: 'bad.png', file_type: '.png', url: 'resource://should-not-pin' },
+    ],
+    agentEventStream: [
+      {
+        type: 'tool_call',
+        tool_name: 'generate_marketing_image',
+        pending: false,
+        success: false,
+        display_type: 'marketing_image',
+        tool_data: { image_url: 'resource://should-not-pin', artifact_index: 0 },
+      },
+      {
+        type: 'tool_call',
+        tool_name: 'submit_document_workflow',
+        pending: false,
+        success: false,
+        display_type: 'document_workflow',
+        tool_data: { workflow_id: 'wf-fail-1', title: '失败公文' },
+      },
+      {
+        type: 'tool_call',
+        tool_name: 'query_external_db',
+        pending: false,
+        success: false,
+        display_type: 'external_db_query',
+        tool_data: { data_source_name: 'ERP', columns: ['id'], rows: [['1']] },
+      },
+    ],
+  }
+
+  assert.deepEqual(extractCanvasPayloadsFromMessages([failedMsg], 'sess-fail-1'), [])
+  assert.deepEqual(collectPinnedArtifactToolCalls(failedMsg.agentEventStream, true), [])
+
+  const enriched = enrichAgentEventsForHistory(failedMsg.agentEventStream, {
+    sessionId: 'sess-fail-1',
+    messageId: 'msg-fail-1',
+    artifacts: failedMsg.artifacts,
+  })
+  for (const evt of enriched) {
+    assert.equal(evt.display_type, undefined, 'failed artifact event must not carry artifact display_type')
+  }
+})
+
+test('enrichAgentEventsForHistory enriches marketing_image without mutating source objects', () => {
+  const rawToolData = { artifact_file_name: 'hero.png', model: 'seedream', size: '1024x1024' }
+  const rawEvt: Record<string, unknown> = {
+    type: 'tool_call',
+    tool_name: 'generate_marketing_image',
+    pending: false,
+    success: true,
+    tool_data: rawToolData,
+  }
+  const enriched = enrichAgentEventsForHistory([rawEvt], {
+    sessionId: 'sess-e1',
+    messageId: 'msg-e1',
+    artifacts: [
+      { index: 0, file_name: 'readme.txt', file_type: '.txt', url: 'resource://txt0' },
+      { index: 2, file_name: 'hero.png', file_type: '.png', url: 'resource://img2' },
+    ],
+  })
+
+  assert.equal(enriched.length, 1)
+  assert.equal(enriched[0].display_type, 'marketing_image')
+  assert.deepEqual(enriched[0].tool_data, {
+    artifact_file_name: 'hero.png',
+    model: 'seedream',
+    size: '1024x1024',
+    image_url: 'resource://img2',
+    artifact_index: 2,
+    session_id: 'sess-e1',
+    message_id: 'msg-e1',
+    display_type: 'marketing_image',
+  })
+  assert.equal((rawToolData as Record<string, unknown>).display_type, undefined, 'must not mutate source tool_data')
+})
+
+test('collectPinnedArtifactToolCalls and resolveArtifactCanvasPayload support all 3 enterprise artifacts', async () => {
+  const stream = [
+    { type: 'tool_call', tool_name: 'search', pending: false, success: true, tool_data: {} },
+    {
+      type: 'tool_call',
+      tool_name: 'generate_marketing_image',
+      pending: true,
+      success: true,
+      tool_data: { image_url: 'resource://pending-img' },
+    },
+    {
+      type: 'tool_call',
+      tool_name: 'generate_marketing_image',
+      pending: false,
+      success: true,
+      tool_data: { image_url: 'resource://img-ok', artifact_index: 1, model: 'flux' },
+    },
+    {
+      type: 'tool_call',
+      tool_name: 'submit_document_workflow',
+      pending: false,
+      success: true,
+      tool_data: { workflow_id: 'wf-99', title: '通知', doc_type: 'notice', status: 'draft', summary: '摘要' },
+    },
+    {
+      type: 'tool_call',
+      tool_name: 'query_external_db',
+      pending: false,
+      success: true,
+      tool_data: {
+        data_source_name: 'MES生产库',
+        tables: ['orders'],
+        sql_digest: 'sha256:abcd',
+        question: '各产线产量',
+        columns: ['line', 'qty'],
+        rows: [['L1', '120']],
+        row_count: 1,
+        truncated: false,
+      },
+    },
+  ]
+
+  assert.deepEqual(collectPinnedArtifactToolCalls(stream, false), [])
+  const pinned = collectPinnedArtifactToolCalls(stream, true)
+  assert.equal(pinned.length, 3)
+  assert.deepEqual(
+    pinned.map((e) => e.tool_name),
+    ['generate_marketing_image', 'submit_document_workflow', 'query_external_db'],
+  )
+
+  const imgPayload = await resolveArtifactCanvasPayload(pinned[0], {
+    sessionId: 'sess-pin',
+    messageId: 'msg-pin',
+  })
+  assert.equal(imgPayload?.kind, 'image')
+  assert.equal(imgPayload?.data, 'resource://img-ok')
+  assert.deepEqual(imgPayload?.artifactRef, {
+    sessionId: 'sess-pin',
+    messageId: 'msg-pin',
+    artifactIndex: 1,
+  })
+
+  const wfPayload = await resolveArtifactCanvasPayload(pinned[1], {
+    tenantId: 1,
+    fetchWorkflow: async (_tid, wfId) => ({
+      success: true,
+      data: {
+        workflow: { id: wfId, title: '最新通知', status: 'in_review' } as any,
+        versions: [{ content: '# 最新通知\n正文内容' } as any],
+      } as any,
+    }),
+  })
+  assert.equal(wfPayload?.kind, 'text')
+  assert.equal(wfPayload?.title, '最新通知')
+  assert.equal(wfPayload?.data, '# 最新通知\n正文内容')
+  assert.equal(wfPayload?.workflowId, 'wf-99')
+  assert.equal(wfPayload?.workflowStatus, 'in_review')
+
+  const dbPayload = await resolveArtifactCanvasPayload(pinned[2])
+  assert.deepEqual(dbPayload, buildExternalDBPayload(pinned[2].tool_data))
+  assert.equal(dbPayload?.kind, 'text')
+  assert.equal(dbPayload?.dataView?.dataSourceName, 'MES生产库')
+  assert.deepEqual(dbPayload?.dataView?.columns, ['line', 'qty'])
+  assert.deepEqual(dbPayload?.dataView?.rows, [['L1', '120']])
+})
+
+test('restoreSessionVersions auto-expands non-empty artifacts, collapses empty sessions, and preserves localStorage', () => {
+  ensureLocalStorageMock()
+  globalThis.localStorage.setItem('chat_canvas_visible', 'false')
+  setActivePinia(createPinia())
+  const canvas = useChatCanvasStore()
+  assert.equal(canvas.visible, false)
+
+  const img = buildMarketingImageCanvasPayload({
+    image_url: 'resource://hist-img',
+    session_id: 'sess-with-art',
+    message_id: 'msg-1',
+    artifact_index: 0,
+    model: 'sdxl',
+  })!
+
+  canvas.restoreSessionVersions('sess-with-art', [img])
+  assert.equal(canvas.visible, true, 'non-empty restored artifacts should auto-open canvas')
+  assert.equal(canvas.content?.kind, 'image')
+  assert.equal(globalThis.localStorage.getItem('chat_canvas_visible'), 'false', 'must not mutate user localStorage preference')
+
+  canvas.restoreSessionVersions('sess-no-art', [])
+  assert.equal(canvas.visible, false, 'empty session must auto-collapse canvas')
+  assert.equal(canvas.content, null)
+  assert.equal(globalThis.localStorage.getItem('chat_canvas_visible'), 'false')
 })

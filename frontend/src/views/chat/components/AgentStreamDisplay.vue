@@ -285,12 +285,12 @@
                       <ToolResultRenderer :display-type="resolveToolDisplayType(event)" :tool-data="event.tool_data"
                         :output="toolResultOutput(event)" :arguments="event.arguments" :success="event.success" />
                     </div>
-                    <div v-else-if="event.output" class="tool-output-wrapper">
+                    <div v-else-if="event.output || event.error" class="tool-output-wrapper">
                       <div class="fallback-header">
                         <span class="fallback-label">{{ $t('chat.rawOutputLabel') }}</span>
                       </div>
                       <div class="detail-output-wrapper">
-                        <div class="detail-output">{{ event.output }}</div>
+                        <div class="detail-output">{{ event.output || event.error }}</div>
                       </div>
                     </div>
                     <!-- Raw arguments hidden for user-friendly display -->
@@ -516,6 +516,19 @@
                 <PageEditCard v-for="edit in pinnedPageEdits" :key="edit.tool_call_id" :fill="edit.tool_data"
                   :tool-call-id="edit.tool_call_id" />
               </div>
+              <!-- 任务141/A68④/A69：回答下方直接钉出成功产物卡片（营销出图 / 公文工作流 / 数据中台问数） -->
+              <div v-if="event === pinnedAnswerEvent && pinnedArtifactToolCalls.length > 0"
+                class="answer-pinned-artifacts">
+                <ToolResultRenderer
+                  v-for="(artifactEvent, artifactIdx) in pinnedArtifactToolCalls"
+                  :key="artifactEvent.tool_call_id || `pinned-artifact-${artifactIdx}`"
+                  :display-type="resolveToolDisplayType(artifactEvent)"
+                  :tool-data="artifactEvent.tool_data"
+                  :output="toolResultOutput(artifactEvent)"
+                  :arguments="artifactEvent.arguments"
+                  :success="artifactEvent.success"
+                />
+              </div>
               <div v-if="answerFullyRendered && event.done && event.content && event.content.trim()"
                 class="answer-toolbar" :class="{ 'answer-toolbar--persistent': hasArtifacts || artifactsCollecting }">
                 <t-tooltip v-if="canFork" :content="forkTooltip">
@@ -703,12 +716,12 @@
                       :output="toolResultOutput(event)" :arguments="event.arguments" :success="event.success" />
                   </div>
 
-                  <div v-else-if="event.output" class="tool-output-wrapper">
+                  <div v-else-if="event.output || event.error" class="tool-output-wrapper">
                     <div class="fallback-header">
                       <span class="fallback-label">{{ $t('chat.rawOutputLabel') }}</span>
                     </div>
                     <div class="detail-output-wrapper">
-                      <div class="detail-output">{{ event.output }}</div>
+                      <div class="detail-output">{{ event.output || event.error }}</div>
                     </div>
                   </div>
 
@@ -736,6 +749,20 @@
           </div>
         </div>
       </div>
+    </div>
+
+    <!-- 任务141：若完成回合没有 answer 文本事件但有成功产物工具调用，直接在主视图兜底渲染 -->
+    <div v-if="isConversationDone && !pinnedAnswerEvent && pinnedArtifactToolCalls.length > 0"
+      class="answer-pinned-artifacts answer-pinned-artifacts--standalone">
+      <ToolResultRenderer
+        v-for="(artifactEvent, artifactIdx) in pinnedArtifactToolCalls"
+        :key="artifactEvent.tool_call_id || `standalone-artifact-${artifactIdx}`"
+        :display-type="resolveToolDisplayType(artifactEvent)"
+        :tool-data="artifactEvent.tool_data"
+        :output="toolResultOutput(artifactEvent)"
+        :arguments="artifactEvent.arguments"
+        :success="artifactEvent.success"
+      />
     </div>
 
   </div>
@@ -843,6 +870,11 @@ import { useUIStore } from '@/stores/ui';
 import { useSettingsStore } from '@/stores/settings';
 import { useAuthStore } from '@/stores/auth';
 import { useChatCanvasStore } from '@/stores/chatCanvas';
+import {
+  collectPinnedArtifactToolCalls,
+  isPinnedArtifactToolEvent,
+  resolveArtifactCanvasPayload,
+} from '@/utils/canvasHistoryRestore';
 import { useI18n } from 'vue-i18n';
 import i18n from '@/i18n';
 import { hydrateProtectedFileImages, sanitizeMarkdownHTML } from '@/utils/security';
@@ -945,6 +977,8 @@ const TOOL_NAME_KEYS: Record<string, string> = {
   todo_write: 'agentStream.tools.todoWrite',
   ask_user: 'agentStream.tools.askUser',
   generate_marketing_image: 'agentStream.tools.generateMarketingImage',
+  submit_document_workflow: 'agentStream.tools.submitDocumentWorkflow',
+  query_external_db: 'agentStream.tools.queryExternalDb',
   request_secure_form: 'agentStream.tools.requestSecureForm',
   browser_fill_secret: 'agentStream.tools.browserFillSecret',
   knowledge_graph_extract: 'agentStream.tools.knowledgeGraphExtract',
@@ -1479,11 +1513,31 @@ const toolResultOutput = (event: any): string | undefined => {
 }
 
 const resolveToolDisplayType = (event: any): DisplayType | undefined => {
+  // 产物工具仅在成功时渲染专属结果卡片；失败调用绝不渲染破图或虚假成功卡，交由错误输出兜底。
+  if (event?.tool_name === 'generate_marketing_image') {
+    return event?.success !== false ? 'marketing_image' : undefined
+  }
+  if (event?.tool_name === 'submit_document_workflow') {
+    return event?.success !== false ? 'document_workflow' : undefined
+  }
+  if (event?.tool_name === 'query_external_db') {
+    return event?.success !== false ? 'external_db_query' : undefined
+  }
   const mcpType = getMcpToolDisplayType(event?.tool_name)
   if (mcpType) return mcpType
   const catalogType = getCatalogToolDisplayType(event?.tool_name)
   if (catalogType) return catalogType
-  if (event?.display_type) return event.display_type as DisplayType
+  if (event?.display_type) {
+    if (
+      event?.success === false &&
+      (event.display_type === 'marketing_image' ||
+        event.display_type === 'document_workflow' ||
+        event.display_type === 'external_db_query')
+    ) {
+      return undefined
+    }
+    return event.display_type as DisplayType
+  }
   if (event?.tool_name === 'shell_exec' || event?.tool_name === 'shell_exec_async' ||
       event?.tool_name === 'execute_skill_script') {
     return 'shell_exec'
@@ -1500,14 +1554,6 @@ const resolveToolDisplayType = (event: any): DisplayType | undefined => {
   }
   if (event?.tool_name === 'read_skill' && event?.success !== false) {
     return 'read_skill'
-  }
-  // 任务78/A68④：营销出图结果卡片（图 + 元信息；画布推送在 useChatStreamHandler）。
-  if (event?.tool_name === 'generate_marketing_image' && event?.success !== false) {
-    return 'marketing_image'
-  }
-  // 任务136/A69⑦：文档工作流专属回放卡片。
-  if (event?.tool_name === 'submit_document_workflow' && event?.success !== false) {
-    return 'document_workflow'
   }
   return undefined
 };
@@ -2472,6 +2518,18 @@ const pinnedPageEdits = computed(() => {
 const showPageEditInStep = (event: any): boolean =>
   isPageEditEvent(event) && pinnedPageEdits.value.length === 0;
 
+// 任务141/A68④/A69：完成后把成功的产物工具卡片直接钉出到回答下方（或主视图兜底），
+// 避免被折叠在步骤树内部且防止在展开步骤树时重复渲染造成交互错乱。
+const pinnedArtifactToolCalls = computed(() =>
+  collectPinnedArtifactToolCalls(eventStream.value, isConversationDone.value),
+);
+
+const isPinnedArtifactRenderedInMainView = (event: any): boolean =>
+  isPinnedArtifactToolEvent(event) &&
+  pinnedArtifactToolCalls.value.some((pinned: any) =>
+    (event?.tool_call_id && pinned?.tool_call_id === event.tool_call_id) || pinned === event,
+  );
+
 const isPageReadEvent = (event: any): boolean =>
   event?.type === 'tool_call' && (event.tool_name === 'read_page' || event.tool_name === 'select_tab') &&
   !event.pending && event.success !== false && !!event.tool_data?.location;
@@ -2576,6 +2634,7 @@ const isReferenceDrawerTool = (toolName?: string | null): boolean =>
 
 const hasExpandableResults = (event: any): boolean => {
   if (isReferenceDrawerTool(event?.tool_name)) return false;
+  if (isPinnedArtifactRenderedInMainView(event)) return false;
   // Its card is the result.
   if ((event?.tool_name === 'open_page' || event?.tool_name === 'view_page') && event.success !== false) return false;
   if (event?.tool_name === 'fill_page' && event.success !== false) return false;
@@ -3524,9 +3583,34 @@ const handleCopyAnswer = async (answerEvent: any) => {
   await copyWithToast(content, 'agentStream.copy.success', 'agentStream.copy.failed');
 };
 
-// 任务79/A69⑤：agent 回复推到右侧画布。画布关闭时此按钮即重开入口
-// （agent 流式消息的工具栏，与 botmsg 的普通问答消息共用同一画布 store）。
-const handleViewInCanvas = (answerEvent: any) => {
+// 任务79/141/A69⑤：优先把当前消息的最新成功产物（图片/公文工作流/数据透视表）
+// 重开进右侧画布；普通无产物回答维持纯文本打开。
+const handleViewInCanvas = async (answerEvent: any) => {
+  if (pinnedArtifactToolCalls.value.length > 0) {
+    const tenantId =
+      authStore.effectiveTenantId || authStore.currentTenantId || authStore.tenant?.id || 1;
+    const messageId = resolveAssistantMessageId(props.session);
+    for (let i = pinnedArtifactToolCalls.value.length - 1; i >= 0; i--) {
+      const payload = await resolveArtifactCanvasPayload(pinnedArtifactToolCalls.value[i], {
+        sessionId: props.sessionId,
+        messageId,
+        tenantId,
+      });
+      if (payload) {
+        canvas.openWith({
+          kind: payload.kind,
+          title: payload.title,
+          data: payload.data,
+          ...(payload.workflowId ? { workflowId: payload.workflowId } : {}),
+          ...(payload.workflowStatus ? { workflowStatus: payload.workflowStatus } : {}),
+          ...(payload.docType ? { docType: payload.docType } : {}),
+          ...(payload.dataView ? { dataView: payload.dataView } : {}),
+          ...(payload.artifactRef ? { artifactRef: payload.artifactRef } : {}),
+        });
+        return;
+      }
+    }
+  }
   const content = getActualContent(answerEvent);
   if (!content) {
     MessagePlugin.warning(t('agentStream.copy.emptyContent'));
@@ -3756,6 +3840,20 @@ const handleAddToKnowledge = (answerEvent: any) => {
       margin-top: 0;
     }
   }
+
+  .answer-pinned-artifacts {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 12px;
+  }
+}
+
+.answer-pinned-artifacts--standalone {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
 }
 
 // Tool Event
