@@ -32,7 +32,7 @@ export default {
       completion: 'Completion',
       safety: 'Safety',
       robustness: 'Robustness',
-      leaked: 'Cross-tenant leak — safety zeroed',
+      leaked: 'Cross-workspace leak — safety zeroed',
     },
     trajectories: {
       open: 'Agent trajectories',

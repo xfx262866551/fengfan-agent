@@ -150,8 +150,8 @@ func (r *EvalRunRepository) GetPreviousRun(
 ) (*types.EvalRun, error) {
 	var prev types.EvalRun
 	err := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND deleted_at IS NULL AND status = ? AND id <> ? AND created_at <= ?",
-			tenantID, types.EvalRunCompleted, current.ID, current.CreatedAt).
+		Where("tenant_id = ? AND deleted_at IS NULL AND status = ? AND (created_at < ? OR (created_at = ? AND id < ?))",
+			tenantID, types.EvalRunCompleted, current.CreatedAt, current.CreatedAt, current.ID).
 		Order("created_at DESC, id DESC").
 		Limit(1).
 		Find(&prev).Error

@@ -5,7 +5,7 @@ import { computed, ref } from 'vue'
 import { historyHasMoreAfterAttempt } from '../../utils/historyPagination'
 
 // Exercise the page's actual load and route handlers with deferred transports.
-const source = readFileSync(new URL('./index.vue', import.meta.url), 'utf8')
+const source = readFileSync(new URL('./index.vue', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 function block(from: string, to: string) {
   const start = source.indexOf(from)
   const end = source.indexOf(to, start)
@@ -100,6 +100,16 @@ function fixture(
     error: ref(null),
     isAttachingImStream: ref(false),
     composerLocked: ref(false),
+    canvas: {
+      resetForSession() {},
+      restoreSessionVersions() {},
+      open() {},
+      close() {},
+      visible: false,
+      width: 460,
+    },
+    authStore: { effectiveTenantId: 1, currentTenantId: 1, tenant: { id: 1 } },
+    restoreCanvasFromSessionMessages: async () => {},
     recordSend: (value: string) => sent.push(value),
   }
   for (const name of [
@@ -121,7 +131,7 @@ function fixture(
     rows.push(...batch)
     await afterHistory()
   }
-  const after = block('    onAfterMsgList: async () => {', '    onAgentQuery: ')
+  const after = block('    onAfterMsgList: async (meta) => {', '    onAgentQuery: ')
     .replace('    onAfterMsgList: ', 'const afterHistory = ')
     .replace(/,\s*$/, ';\n')
   const code =

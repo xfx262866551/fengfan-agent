@@ -12,6 +12,7 @@ import * as steering from '../utils/steerStreamFork.ts'
 import * as dataChange from '../utils/assistantDataChange.ts'
 import * as thinkBlocks from '../utils/thinkBlocks.ts'
 import * as hostApproval from '../views/chat/components/hostApproval.ts'
+import * as canvasHistoryRestore from '../utils/canvasHistoryRestore.ts'
 import type { useChatStreamHandler as StreamHandler } from './useChatStreamHandler.ts'
 
 const source = readFileSync(new URL('./useChatStreamHandler.ts', import.meta.url), 'utf8')
@@ -27,6 +28,8 @@ const modules: Record<string, unknown> = {
   '@/utils/assistantDataChange': dataChange,
   '@/utils/thinkBlocks': thinkBlocks,
   '@/views/chat/components/hostApproval': hostApproval,
+  '@/utils/canvasHistoryRestore': canvasHistoryRestore,
+  '@/stores/chatCanvas': { useChatCanvasStore: () => ({ openWith() {} }) },
 }
 const exports: { useChatStreamHandler?: typeof StreamHandler } = {}
 vm.runInNewContext(compiled, {

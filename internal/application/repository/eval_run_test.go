@@ -181,6 +181,36 @@ func TestGetPreviousRun(t *testing.T) {
 	assert.Nil(t, none, "首次跑批应无历史可对比")
 }
 
+// 两次跑批 CreatedAt 完全相同时，必须按 id < current.ID 严格区分先后（任务145）。
+func TestGetPreviousRun_SameTimestampTieBreak(t *testing.T) {
+	repo := newEvalRepo(t)
+	ctx := context.Background()
+	ts := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
+
+	first := newRun(1)
+	first.Status = types.EvalRunCompleted
+	first.StartedAt = ts
+	first.FinishedAt = &ts
+	first.CreatedAt = ts
+	require.NoError(t, repo.db.WithContext(ctx).Create(first).Error)
+
+	second := newRun(1)
+	second.Status = types.EvalRunCompleted
+	second.StartedAt = ts
+	second.FinishedAt = &ts
+	second.CreatedAt = ts
+	require.NoError(t, repo.db.WithContext(ctx).Create(second).Error)
+
+	prev, err := repo.GetPreviousRun(ctx, 1, second)
+	require.NoError(t, err)
+	require.NotNil(t, prev)
+	assert.Equal(t, first.ID, prev.ID)
+
+	none, err := repo.GetPreviousRun(ctx, 1, first)
+	require.NoError(t, err)
+	assert.Nil(t, none, "同时间戳更早 ID 不应反向匹配到后续跑批")
+}
+
 // HasRunning 反映当前是否有进行中的跑批（GET /eval/status 用）。
 func TestHasRunning(t *testing.T) {
 	repo := newEvalRepo(t)

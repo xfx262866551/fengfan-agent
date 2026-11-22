@@ -8,6 +8,7 @@ import * as timestamps from '../utils/messageTimestamp.ts'
 import * as steering from '../utils/steerStreamFork.ts'
 import * as hostApproval from '../views/chat/components/hostApproval.ts'
 import * as thinkBlocks from '../utils/thinkBlocks.ts'
+import * as canvasHistoryRestore from '../utils/canvasHistoryRestore.ts'
 import { change, fixture } from '../test-utils/vueFixture.ts'
 
 function setup(t: TestContext) {
@@ -23,6 +24,8 @@ function setup(t: TestContext) {
     '@/utils/assistantDataChange': f.dataChange,
     '@/utils/thinkBlocks': thinkBlocks,
     '@/views/chat/components/hostApproval': hostApproval,
+    '@/utils/canvasHistoryRestore': canvasHistoryRestore,
+    '@/stores/chatCanvas': { useChatCanvasStore: () => ({ openWith() {} }) },
   })
   const handler = useChatStreamHandler({
     messagesList: vue.reactive([]), loading: vue.ref(false), isReplying: vue.ref(false),

@@ -25,7 +25,14 @@ func servedSkillZip(t *testing.T, version, body, script string) []byte {
 
 func (f *installFixture) usableSkills(t *testing.T) []*types.TenantSkillEntity {
 	t.Helper()
-	return effectiveTenantSkills(context.Background(), f.configRepo, f.skillRepo, 7, "cfg-1")
+	all := effectiveTenantSkills(context.Background(), f.configRepo, f.skillRepo, 7, "cfg-1")
+	out := make([]*types.TenantSkillEntity, 0, len(all))
+	for _, row := range all {
+		if row != nil && !row.Builtin {
+			out = append(out, row)
+		}
+	}
+	return out
 }
 
 func (f *installFixture) installReady(t *testing.T, archive []byte) string {

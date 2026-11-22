@@ -400,7 +400,10 @@ def main() -> int:
             cmds = [
                 ("agent/tools", 'go test -tags sqlite_fts5 ./internal/agent/tools -run "TestMarketingImage|TestDocumentWorkflow|TestQueryExternalDB|TestPersistArtifact|TestExternalDB|TestAvailableToolDefinitionsDeclareModelHandlePolicies" -count=1'),
                 ("container", 'go test -tags sqlite_fts5 ./internal/container -run "TestPostgresDSNBuilderSupportsSSLMode|TestValidateStartupSecurity|TestAutoMigrateStrictFailFast" -count=1'),
-                ("service(-race)", 'go test -tags sqlite_fts5 -race ./internal/application/service -run "TestAgentServiceMarketingImageLastConcurrentNoRace|TestDemoSeedDisabledInReleaseUnlessExplicitlyEnabled|TestUserServiceJWTSecretRejectedInReleaseMode|TestSQLChecker|TestUpdateConnectionTargetInvalidatesReadOnlyStatus|TestExternalDSDeptAdminWriteForbidden|TestRunQueryResolvesCompanyScopeFromDept|TestDingTalk|TestDocumentWorkflow" -count=1'),
+                ("service(-race)", 'go test -tags sqlite_fts5 -race ./internal/application/service -run "TestAgentServiceMarketingImageLastConcurrentNoRace|TestDemoSeedDisabledInReleaseUnlessExplicitlyEnabled|TestUserServiceJWTSecretRejectedInReleaseMode|TestSQLChecker|TestUpdateConnectionTargetInvalidatesReadOnlyStatus|TestExternalDSDeptAdminWriteForbidden|TestRunQueryResolvesCompanyScopeFromDept|TestDingTalk|TestDocumentWorkflow|TestDeleteStore_Guard" -count=1'),
+                ("service(skills)", 'go test -tags sqlite_fts5 ./internal/application/service -run "TestUpgradeKeepsThePreviousVersionServingWhileItRuns|TestFailedUpgradeLeavesThePreviousVersionServing|TestFirstInstallServesNothingUntilItIsReady" -count=1'),
+                ("repository", 'go test -tags sqlite_fts5 ./internal/application/repository -run "TestGetPreviousRun|TestKnowledgeBase_VectorStoreID|TestCountByVectorStoreID|TestListModelUsages_KnowledgeBase|TestCountByModelID_KnowledgeBase|TestQuestionModelUsageBlocksDeletionUntilUnbound|TestCreateWikiPageRequiresActiveKnowledgeBase" -count=1'),
+                ("handler", 'go test -tags sqlite_fts5 ./internal/handler -run "TestDeploymentCapabilityKeysMatchFrontend|TestBatchDownloadKnowledge" -count=1'),
                 ("database", 'go test -tags sqlite_fts5 ./internal/database/... -count=1'),
                 ("router", 'go test -tags sqlite_fts5 ./internal/router -run "TestBuildCORSConfigFromEnv|TestRegisterDingTalkSSORoutes|TestExternalDSEndToEnd" -count=1'),
             ]
@@ -442,9 +445,18 @@ def main() -> int:
         tests = [
             "src/assets/theme/styleGuard.test.mjs",
             "src/i18n/brand.test.ts",
+            "src/i18n/locales/workspaceTerminology.test.ts",
             "src/utils/canvasHistoryRestore.test.ts",
             "src/components/chat/CanvasPanel.test.ts",
             "src/composables/useChatStreamHandler.historyRestore.test.ts",
+            "src/composables/useChatStreamHandler.dataChange.test.ts",
+            "src/composables/useChatStreamHandler.pageButton.test.ts",
+            "src/composables/useChatStreamHandler.integration.test.ts",
+            "src/composables/useChatStreamHandler.suspend.test.ts",
+            "src/composables/useChatStreamHandler.thinkBlocks.test.ts",
+            "src/composables/useChildAgentStream.test.ts",
+            "src/views/chat/sessionLoad.test.ts",
+            "src/views/automation/automationEditorLifecycle.test.ts",
         ]
         for glob_pat in ["AgentStreamDisplay.*.test.*"]:
             for m in sorted((fe_dir / "src" / "views" / "chat" / "components").glob(glob_pat)):
