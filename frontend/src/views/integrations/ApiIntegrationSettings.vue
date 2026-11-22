@@ -738,6 +738,7 @@ const showDesktopBindPublicSetting = ref(false)
 const desktopPortInput = ref<number | undefined>(0)
 const desktopBindPublicInput = ref(false)
 const desktopListenPublicActive = ref(false)
+let unmounted = false
 
 const form = reactive({
   mode: 'tenant' as APIPrincipalMode,
@@ -1310,6 +1311,7 @@ async function copy(text: string) {
 async function tryLoadWailsApiBaseURL() {
   const win = window as WeKnoraDesktopWindow
   for (let i = 0; i < 40; i++) {
+    if (unmounted) return
     const injected = win.__WEKNORA_API_BASE__
     if (typeof injected === 'string' && injected.trim()) {
       wailsApiBaseURL.value = injected.trim().replace(/\/$/, '')
@@ -1320,17 +1322,20 @@ async function tryLoadWailsApiBaseURL() {
     if (typeof fn === 'function') {
       try {
         const raw = await Promise.resolve(fn())
+        if (unmounted) return
         if (typeof raw === 'string' && raw.trim()) {
           wailsApiBaseURL.value = raw.trim().replace(/\/$/, '')
         }
       } catch {
         /* binding error */
       }
+      if (unmounted) return
       await tryLoadWailsLanHints(win)
       return
     }
     await new Promise((resolve) => setTimeout(resolve, 50))
   }
+  if (unmounted) return
   await tryLoadWailsLanHints(win)
 }
 
@@ -1730,12 +1735,16 @@ function stopPlayground() {
   playgroundController.value?.abort()
 }
 
-onMounted(async () => {
-  await tryLoadWailsApiBaseURL()
-  await loadDesktopApiPrefs()
-  await load()
+onMounted(() => {
+  void load()
+  void tryLoadWailsApiBaseURL().then(() => {
+    if (!unmounted) return loadDesktopApiPrefs()
+  })
 })
-onBeforeUnmount(stopPlayground)
+onBeforeUnmount(() => {
+  unmounted = true
+  stopPlayground()
+})
 </script>
 
 <style scoped lang="less">

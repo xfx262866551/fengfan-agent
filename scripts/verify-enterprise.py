@@ -457,6 +457,7 @@ def main() -> int:
             "src/composables/useChildAgentStream.test.ts",
             "src/views/chat/sessionLoad.test.ts",
             "src/views/automation/automationEditorLifecycle.test.ts",
+            "src/views/integrations/apiIntegrationMount.test.ts",
         ]
         for glob_pat in ["AgentStreamDisplay.*.test.*"]:
             for m in sorted((fe_dir / "src" / "views" / "chat" / "components").glob(glob_pat)):

@@ -19,7 +19,11 @@ import time
 import urllib.request
 from pathlib import Path
 
-RAW_I18N_RE = r"(?:agentStream\.tools\.|externalDataSources\.|common\.saved|marketingImage\.)"
+RAW_I18N_RE = (
+    r"(?:agentStream\.tools\.|externalDataSources\.|common\.saved|marketingImage\."
+    r"|organization\.|automation\.|documentWorkflows?\.|operations\.|evalPanel\."
+    r"|toolbox\.|integrations\.|chat\.canvas\.)"
+)
 
 
 def _bsk(*args: str, timeout: int = 45) -> subprocess.CompletedProcess[str]:
@@ -151,7 +155,13 @@ def _verify_login_smoke(base_url: str, browser_id: str, out_dir: Path) -> None:
         _bsk("close", "--session", sid)
 
 
-def _verify_authenticated_smoke(base_url: str, browser_id: str, session_url: str, out_dir: Path) -> None:
+def _verify_authenticated_smoke(
+    base_url: str,
+    browser_id: str,
+    session_url: str,
+    out_dir: Path,
+    workbench: bool = False,
+) -> None:
     base = base_url.rstrip("/")
     sid = _open_session(f"{base}/platform/creatChat", browser_id, 1440, 900)
     try:
@@ -210,6 +220,48 @@ def _verify_authenticated_smoke(base_url: str, browser_id: str, session_url: str
         if ds.get("rawKeys"):
             raise AssertionError(f"ExternalDataSources raw i18n keys: {ds['rawKeys']}")
 
+        if workbench:
+            workbench_routes = [
+                ("organizations", f"{base}/platform/organizations", ["/platform/organizations"]),
+                ("automations", f"{base}/platform/automations", ["/platform/automations"]),
+                ("document_workflows", f"{base}/platform/document-workflows", ["/platform/document-workflows"]),
+                ("marketing_redirect", f"{base}/platform/marketing", ["/platform/creatChat"]),
+                ("operations", f"{base}/platform/operations", ["/platform/operations"]),
+                ("toolbox", f"{base}/platform/toolbox", ["/platform/toolbox", "/platform/toolbox/skills"]),
+                ("settings_api_integration", f"{base}/platform/settings?section=integration-api", ["/platform/settings"]),
+            ]
+            for slug, route_url, expected_paths in workbench_routes:
+                obs = _sync_obs(sid)
+                p = _bsk("navigate", "--session", sid, "--observation", obs, route_url)
+                if p.returncode != 0:
+                    raise RuntimeError(f"Navigate to {route_url} failed: {p.stderr}")
+                time.sleep(1.5 if slug == "settings_api_integration" else 2.0)
+                _sync_obs(sid)
+                res = _eval_json(
+                    sid,
+                    """(() => {
+                      const txt = (document.body.innerText || '').trim();
+                      return {
+                        path: location.pathname,
+                        search: location.search,
+                        textLen: txt.length,
+                        stuckApiLoading: txt.includes('正在加载 API 集成设置'),
+                        rawKeys: txt.match(/"""
+                    + RAW_I18N_RE
+                    + """/g) || []
+                      };
+                    })()""",
+                )
+                _bsk("screenshot", "--session", sid, "--out", str(out_dir / f"workbench_{slug}.png"))
+                if res.get("path") not in expected_paths:
+                    raise AssertionError(f"Workbench {slug} landed on {res.get('path')}, expected {expected_paths}")
+                if (res.get("textLen") or 0) < 20:
+                    raise AssertionError(f"Workbench {slug} rendered empty body: {res}")
+                if res.get("stuckApiLoading"):
+                    raise AssertionError(f"Workbench {slug} still stuck on API integration loading state: {res}")
+                if res.get("rawKeys"):
+                    raise AssertionError(f"Workbench {slug} raw i18n keys: {res['rawKeys']}")
+
         if session_url:
             sess = nav_and_check(
                 session_url,
@@ -251,11 +303,17 @@ def main() -> int:
     ap.add_argument("--out-dir", default="", help="Directory for smoke screenshots.")
     ap.add_argument("--skip-login", action="store_true", help="Skip /login carousel check.")
     ap.add_argument("--authenticated", action="store_true", help="Run authenticated /platform/* smoke checks.")
+    ap.add_argument(
+        "--workbench",
+        action="store_true",
+        help="Sweep enterprise workbench routes (organizations, automations, document-workflows, marketing redirect, operations, toolbox, settings/API integration) when --authenticated is set.",
+    )
     ap.add_argument("--session-url", default="", help="Optional image session URL to verify canvas + card replay.")
     args = ap.parse_args()
 
     try:
-        health = urllib.request.urlopen(f"{args.base_url.rstrip('/')}/health", timeout=4).read().decode().strip()
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        health = opener.open(f"{args.base_url.rstrip('/')}/health", timeout=4).read().decode().strip()
         print(f"[INFO] /health -> {health}")
     except Exception as exc:
         print(f"[FAIL] {args.base_url}/health unreachable: {exc}", file=sys.stderr)
@@ -268,7 +326,13 @@ def main() -> int:
     if not args.skip_login:
         _verify_login_smoke(args.base_url, browser_id, out_dir)
     if args.authenticated:
-        _verify_authenticated_smoke(args.base_url, browser_id, args.session_url, out_dir)
+        _verify_authenticated_smoke(
+            args.base_url,
+            browser_id,
+            args.session_url,
+            out_dir,
+            workbench=args.workbench,
+        )
     return 0
 
 
