@@ -52,7 +52,7 @@
   </g>
 
   <rect x="86" y="472" width="300" height="50" rx="12" fill="#F1F5F9"/>
-  <text x="104" y="502" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#64748B">继续改图：把角落的 Logo 留白放大一点…</text>
+  <text x="104" y="501" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#64748B">继续改图：把角落的 Logo 留白放大一点…</text>
 
   <!-- 右侧画布 -->
   <g transform="translate(430, 204)">
@@ -65,8 +65,8 @@
 
     <rect x="0" y="44" width="284" height="236" rx="16" fill="url(#ff_poster3)"/>
     <circle cx="220" cy="110" r="55" fill="#FFFFFF" opacity="0.10"/>
-    <rect x="24" y="68" width="90" height="22" rx="11" fill="rgba(255,255,255,0.2)"/>
-    <text x="69" y="83" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11" fill="#FFFFFF" text-anchor="middle">2026 新品上市</text>
+    <rect x="24" y="67" width="98" height="24" rx="12" fill="#FFFFFF" fill-opacity="0.2"/>
+    <text x="73" y="83" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11" fill="#FFFFFF" text-anchor="middle">2026 新品上市</text>
     <text x="24" y="130" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="24" font-weight="700" fill="#FFFFFF">智能门锁 S3</text>
     <text x="24" y="158" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="13" fill="#E0F2FE">全维安全防护 · 一眼归家</text>
     <rect x="24" y="218" width="112" height="32" rx="16" fill="#FFFFFF"/>
