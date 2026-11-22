@@ -6665,6 +6665,11 @@ export default {
   },
   input: {
     addModel: '모델 추가',
+    // 작업147/A73①: 「깊이 생각하기 · <상태>」 자기 설명 컨트롤 문구.
+    reasoningEffort: '깊이 생각하기',
+    reasoningState: '깊이 생각하기 · {state}',
+    reasoningEffortHint: '답변 전에 얼마나 깊이 생각할지 선택합니다',
+    reasoningAlwaysOnHint: '현재 기본 모델은 항상 사고하며 강도만 조정할 수 있습니다',
     placeholder: '질문이나 작업 내용을 입력하세요…',
     agentMode: 'Agent 모드',
     normalMode: '일반 모드',

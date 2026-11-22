@@ -239,6 +239,12 @@ func (h *Handler) parseQARequest(c *gin.Context, logPrefix string) (*qaRequestCo
 	}
 	request.ReasoningEffort = string(level)
 
+	// 任务147/A73②：对话使用端已全员去选模，Web 入口不再接受客户端指定的
+	// 模型。这里无条件清空，既不按角色分支，也不多查一次库；权威模型由
+	// sessionService.resolveChatModelID 在服务端按默认链解析。内部评测
+	// eval-runner 走服务层、不经此入口，故不受影响。
+	request.SummaryModelID = ""
+
 	// Validate syntax before session lookup or QA work, preserving the original
 	// query text. KnowledgeQA applies its XSS-pattern check later in the chat
 	// pipeline; AgentQA must allow frontend code in conversation text.
@@ -327,13 +333,9 @@ func (h *Handler) parseQARequest(c *gin.Context, logPrefix string) (*qaRequestCo
 		}
 	}
 
-	// A per-request model override resolves in the workspace the run executes
-	// in. For a shared agent, or the wiki fixer moved into a shared KB's
-	// workspace, that is the owner's, where it could select any of the owner's
-	// models; it would also be stored as the message's model for follow-ups.
-	if effectiveTenantID != 0 && effectiveTenantID != c.GetUint64(types.TenantIDContextKey.String()) {
-		request.SummaryModelID = ""
-	}
+	// 任务147/A73②：SummaryModelID 已在解析请求体后无条件清空（见上方），
+	// 因此这里不再需要按执行空间是否跨租户做二次清理。保留此注释以说明
+	// 原「共享智能体/共享 KB 工作区」分支的语义已被全局清空覆盖。
 
 	if request.LocalBrowserEnabled && (customAgent == nil || !customAgent.IsAgentMode()) {
 		return nil, nil, errors.NewBadRequestError("Local browser requires an agent with tool calling enabled")

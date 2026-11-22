@@ -39,6 +39,9 @@ type TenantHandler struct {
 	systemSettingSvc interfaces.SystemSettingService
 	// modelService validates the models chosen as workspace defaults.
 	modelService interfaces.ModelService
+	// orgService 判定「公司管理员」：任务147/A73⑧ 起租户解析引擎配置只允许
+	// 公司管理员写入（部门 admin 不再具备基础设施配置权）。Nil 时退回上下文 heuristic。
+	orgService interfaces.OrgStructureService
 }
 
 // NewTenantHandler creates a new tenant handler instance with the provided service
@@ -68,6 +71,7 @@ func NewTenantHandler(
 	config *config.Config,
 	systemSettingSvc interfaces.SystemSettingService,
 	modelService interfaces.ModelService,
+	orgService interfaces.OrgStructureService,
 ) *TenantHandler {
 	return &TenantHandler{
 		service:          service,
@@ -79,6 +83,7 @@ func NewTenantHandler(
 		config:           config,
 		systemSettingSvc: systemSettingSvc,
 		modelService:     modelService,
+		orgService:       orgService,
 	}
 }
 
@@ -1355,6 +1360,13 @@ func (h *TenantHandler) UpdateTenantKV(c *gin.Context) {
 			c.Error(errors.NewForbiddenError("integration configuration requires admin access"))
 			return
 		}
+	}
+	// 任务147/A73⑧：解析引擎是公司级基础设施配置，只允许公司管理员写入。
+	// 部门 admin 原先可以进来改自己租户的 parser_engine_config，收口后拒绝——
+	// 否则部门可以自配 MinerU/PaddleOCR 端点绕过公司策略。
+	if key == "parser-engine-config" && !callerIsCompanyAdmin(ctx, h.orgService) {
+		c.Error(errors.NewForbiddenError("解析引擎配置仅公司管理员可修改"))
+		return
 	}
 
 	switch key {

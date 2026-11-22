@@ -176,7 +176,9 @@ func (s *temporaryDocumentService) supportsExtension(ctx context.Context, tenant
 	}
 	var overrides map[string]string
 	if tenant, err := s.tenantService.GetTenantByID(ctx, tenantID); err == nil && tenant != nil {
-		overrides = tenant.ParserEngineConfig.ToOverridesMap()
+		// 任务147/A73⑤：引擎可用性探测同样以公司根租户配置为准，否则部门与
+		// 个人库会按「本租户未配置」判定为不支持该格式，而公司级其实配好了。
+		overrides = companyParserEngineOverrides(ctx, s.tenantService, tenant)
 	}
 	engines, err := s.documentReader.ListEngines(ctx, overrides)
 	if err != nil {

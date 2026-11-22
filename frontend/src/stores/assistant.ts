@@ -216,8 +216,11 @@ export const useAssistantStore = defineStore('assistant', () => {
   const contextAttached = computed(() =>
     (!!pageContext.value || !!pageTitle.value || !!pageView.value) && dismissedKey.value !== attachKey.value)
 
-  // '' leaves the choice to the run: the knowledge base's chat model, then
-  // the system default.
+  // 任务147/A73④（设计 D1）：侧边 AI 助手与主对话一致，全员不再选模。
+  //
+  // 这两个值保留为「空串 = 交给服务端默认链」，不再由用户选择写入；`setModel`
+  // 与 localStorage 个人选模一并退役，仅保留清理旧 key 的动作（老浏览器里存着
+  // 的模型 id 在后台换默认后会指向失效渠道）。
   const modelId = ref('')
 
   // The conversation and whether the panel is open survive reloads within
@@ -249,7 +252,9 @@ export const useAssistantStore = defineStore('assistant', () => {
     try {
       sessionId.value = sessionStorage.getItem(storageKey(SESSION_KEY_PREFIX)) || ''
       visible.value = sessionStorage.getItem(storageKey(VISIBLE_KEY_PREFIX)) === '1'
-      modelId.value = localStorage.getItem(storageKey(MODEL_KEY_PREFIX)) || ''
+      // 任务147/A73④：个人选模退役，恢复时清掉历史 key 并保持空串。
+      localStorage.removeItem(storageKey(MODEL_KEY_PREFIX))
+      modelId.value = ''
       const level = localStorage.getItem(storageKey(ACCESS_KEY_PREFIX))
       accessLevel.value = isAssistantAccessLevel(level) ? level : DEFAULT_ASSISTANT_ACCESS_LEVEL
       pageAccess.value = localStorage.getItem(storageKey(PAGE_ACCESS_KEY_PREFIX)) !== '0'
@@ -309,13 +314,15 @@ export const useAssistantStore = defineStore('assistant', () => {
     }
   }
   const setModel = (id: string) => {
-    modelId.value = id
+    // 任务147/A73④：个人选模已退役。这里只清历史残留 key，不再接受新值——
+    // 保留函数签名是为了让仍有 v-model 绑定的调用点不炸，且写入恒为空串。
+    modelId.value = ''
     try {
-      if (id) localStorage.setItem(storageKey(MODEL_KEY_PREFIX), id)
-      else localStorage.removeItem(storageKey(MODEL_KEY_PREFIX))
+      localStorage.removeItem(storageKey(MODEL_KEY_PREFIX))
     } catch {
       // See setSession.
     }
+    void id
   }
   // Entry, layout and width are this browser's preference, shared by every
   // account.

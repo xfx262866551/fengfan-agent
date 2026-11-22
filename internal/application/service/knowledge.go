@@ -447,13 +447,25 @@ func (s *knowledgeService) failPostprocessSubspan(
 
 // getParserEngineOverridesFromContext returns parser engine overrides from tenant in context (e.g. MinerU endpoint, API key).
 // Used when building document ReadRequest so UI-configured values take precedence over env.
+//
+// 任务147/A73⑤（设计 §3.3③ / 风险 R4）：解析引擎配置已收归公司管理员，存在
+// 公司根租户上。部门库与员工个人库必须继承根租户配置，否则管理员在总公司
+// 配好 MinerU/PaddleOCR 后，部门与个人传文档时读不到地址与密钥。
+//
+// 取值顺序与 modelService.modelScopeTenantID 完全同构：
+//  1. 公司根租户的 ParserEngineConfig（非空时）；
+//  2. 当前请求租户的 ParserEngineConfig（无根租户 / 根租户未配置 / 查询失败）。
+//
+// 凭证安全：两份配置都是 DB 里的密文经 ToOverridesMap() 输出解密后的值，
+// 继承根租户不绕过解密路径，也不得把密文当明文下发。
 func (s *knowledgeService) getParserEngineOverridesFromContext(ctx context.Context) map[string]string {
+	var current *types.Tenant
 	if v := ctx.Value(types.TenantInfoContextKey); v != nil {
-		if tenant, ok := v.(*types.Tenant); ok && tenant != nil {
-			return tenant.ParserEngineConfig.ToOverridesMap()
+		if tenant, ok := v.(*types.Tenant); ok {
+			current = tenant
 		}
 	}
-	return nil
+	return companyParserEngineOverrides(ctx, s.tenantService, current)
 }
 
 // GetRepository gets the knowledge repository

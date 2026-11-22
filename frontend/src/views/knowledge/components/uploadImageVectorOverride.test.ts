@@ -29,6 +29,9 @@ function fixture(kbInfo: any) {
       if (name === '@/stores/chatResources') return { useChatResourcesStore: () => ({}) }
       if (name === '@/stores/editorResources') return { useEditorResourcesStore: () => ({}) }
       if (name === '@/stores/ui') return { useUIStore: () => ({}) }
+      // 任务147/A73③：UploadConfirmDialog 现在按公司管理员身份决定是否渲染
+      // parser 页签。本组用例只关心上传/重解析的覆盖参数，按公司管理员构造。
+      if (name === '@/stores/auth') return { useAuthStore: () => ({ isCompanyAdmin: true }) }
       if (name === '@/api/knowledge-base') return { mergeImageActions: () => ({ ocr: { on: [] } }) }
       if (name === '@/utils/imageProcessingConfig') return imageProcessingConfig
       return { default: {} }

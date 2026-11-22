@@ -3529,6 +3529,11 @@ export default {
   },
   input: {
     addModel: 'Add Model',
+    // 任务147/A73①：「深度思考 · <状态>」自解释控件文案。
+    reasoningEffort: 'Deep thinking',
+    reasoningState: 'Deep thinking · {state}',
+    reasoningEffortHint: 'Choose how hard the assistant thinks before answering',
+    reasoningAlwaysOnHint: 'The current default model always thinks; only the intensity can change',
     placeholder: 'Ask a question or describe a task…',
     agentMode: 'Smart Reasoning',
     normalMode: 'Quick Answer',

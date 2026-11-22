@@ -672,6 +672,7 @@ async function loadImageAttrSchema(kbId: string) {
 import { updateKBConfig, type KBModelConfigRequest } from '@/api/initialization'
 import { useChatResourcesStore } from '@/stores/chatResources'
 import { selectInitialModelId } from '@/utils/modelDefaults'
+import { firstVisibleSection } from '@/utils/knowledgeSections'
 import { copyWithToast } from '@/utils/clipboard'
 import { useEditorResourcesStore } from '@/stores/editorResources'
 import { useUIStore } from '@/stores/ui'
@@ -842,27 +843,43 @@ const DEFAULT_CHUNKING_PRESET = {
 const INSTANT_SECTIONS = new Set(['datasource', 'share', 'activity'])
 const isInstantSection = computed(() => INSTANT_SECTIONS.has(currentSection.value))
 
+// 任务147/A73③（设计 §3.2 / D4）：解析引擎、向量库、存储引擎、嵌入模型都是
+// 基础设施配置，收归公司管理员。非公司管理员只看到业务配置：
+// 基本信息 / 分块策略 / 多模态 / 语音 / 图谱 / 高级 / 标签问答等。
+//
+// 后端对非公司管理员的写入同样会过滤（建库丢弃自定义解析规则、改库保留库内
+// 现值、专属 Patch 403），所以隐藏入口只是体验层，不是安全边界。
+const canConfigureInfrastructure = computed(() => authStore.isCompanyAdmin)
+
 const navItems = computed(() => {
   const items: { key: string; icon: string; label: string; badge?: number }[] = [
     { key: 'basic', icon: 'info-circle', label: t('knowledgeEditor.sidebar.basic') },
-    { key: 'models', icon: 'control-platform', label: t('knowledgeEditor.sidebar.models') },
-    // VectorStore binding section — present in both create and edit
-    // modes. Create mode shows a dropdown; edit mode shows the bound
-    // store read-only with an immutability hint.
-    { key: 'vectorStore', icon: 'data-base', label: t('knowledgeEditor.sidebar.vectorStore') }
   ]
+  if (canConfigureInfrastructure.value) {
+    items.push(
+      { key: 'models', icon: 'control-platform', label: t('knowledgeEditor.sidebar.models') },
+      // VectorStore binding section — present in both create and edit
+      // modes. Create mode shows a dropdown; edit mode shows the bound
+      // store read-only with an immutability hint.
+      { key: 'vectorStore', icon: 'data-base', label: t('knowledgeEditor.sidebar.vectorStore') }
+    )
+  }
   if (formData.value?.type === 'faq') {
     items.push({ key: 'faq', icon: 'help-circle', label: t('knowledgeEditor.sidebar.faq') })
   } else {
+    if (canConfigureInfrastructure.value) {
+      items.push({ key: 'parser', icon: 'file-search', label: t('settings.parserEngine') })
+    }
     items.push(
-      { key: 'parser', icon: 'file-search', label: t('settings.parserEngine') },
       { key: 'multimodal', icon: 'image', label: t('knowledgeEditor.sidebar.multimodal') },
       { key: 'asr', icon: 'sound', label: t('knowledgeEditor.sidebar.asr') },
-      { key: 'storage', icon: 'cloud', label: t('knowledgeEditor.sidebar.storage') },
       { key: 'chunking', icon: 'file-copy', label: t('knowledgeEditor.sidebar.chunking') },
       { key: 'graph', icon: 'chart-bubble', label: t('knowledgeEditor.sidebar.graph') },
       { key: 'advanced', icon: 'setting', label: t('knowledgeEditor.sidebar.advanced') }
     )
+    if (canConfigureInfrastructure.value) {
+      items.push({ key: 'storage', icon: 'cloud', label: t('knowledgeEditor.sidebar.storage') })
+    }
     if (editorMode.value === 'edit' && activeKbId.value) {
       items.push({ key: 'datasource', icon: 'cloud-download', label: t('knowledgeEditor.sidebar.datasource'), badge: dsCount.value || undefined })
     }
@@ -2039,6 +2056,14 @@ watch(() => props.visible, async (newVal) => {
     if (uiStore.kbEditorInitialSection) {
       currentSection.value = uiStore.kbEditorInitialSection
     }
+    // 任务147/A73③：非公司管理员看不到 parser/models/vectorStore/storage，
+    // 若深链或设置页把初始 section 指向这些技术页签，回退到首个可见页签，
+    // 避免打开弹窗后右侧空白（设计风险 R3 同思路）。
+    currentSection.value = firstVisibleSection(
+      currentSection.value,
+      navItems.value.map((i) => i.key),
+      ['basic', 'chunking', 'multimodal'],
+    )
     
     // 加载模型列表与空间默认存储引擎（创建 KB 时即使用，不依赖是否打开「存储引擎」Tab）
     await Promise.all([loadAllModels(), loadTenantDefaultStorageProvider(), loadHierarchyIdentity()])

@@ -56,9 +56,12 @@ for (const mode of ['normal', 'embedded', 'after', 'inject']) {
     const send = vm.runInNewContext(ts.transpile(`${focusCode}\n${sendCode}\ncreateSession`), context)
     await send('hello', mode === 'inject' ? 'inject' : 'after')
     assert.deepEqual(effects, [[context.props.isReplying ? 'steer-msg' : 'send-msg'], ['clear']])
-    // Embedded, the host's model goes out, never the main chat's pick.
-    if (mode === 'embedded') assert.equal(sentModel, 'host-model')
-    if (mode === 'normal') assert.equal(sentModel, 'model')
+    // 任务147/A73②（设计 D1）：对话使用端全员去选模，send-msg 不再携带模型；
+    // 宿主与智能体只作为「能力来源」，权威模型由服务端默认链解析。
+    // （after/inject 走 steer-msg，其第二参数是投递时机，不是模型。）
+    if (!context.props.isReplying) {
+      assert.equal(sentModel, '', 'the composer must not send a model')
+    }
     for (const resolve of ticks) resolve()
     await new Promise(setImmediate)
     assert.deepEqual(effects.at(-1), ['focus', true])

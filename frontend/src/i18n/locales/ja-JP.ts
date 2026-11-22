@@ -3529,6 +3529,11 @@ export default {
   },
   input: {
     addModel: 'モデルを追加',
+    // 任務147/A73①：「深く考える · ＜状態＞」自己説明コントロールの文言。
+    reasoningEffort: '深く考える',
+    reasoningState: '深く考える · {state}',
+    reasoningEffortHint: '回答前にどれだけ深く考えるかを選びます',
+    reasoningAlwaysOnHint: '現在の既定モデルは常に思考します。強度のみ変更できます',
     placeholder: '質問や依頼内容を入力…',
     agentMode: 'スマート推論',
     normalMode: 'クイック回答',

@@ -191,25 +191,15 @@
                     </div>
                   </div>
 
-                  <div v-show="activeSection === 'parser'" class="section">
+                  <!-- 任务147/A73③：引擎选择器只给公司管理员；下方「扫描件增强识别」
+                       是纯业务开关（后端白名单键 pdf_force_scanned），已移到分块页签，
+                       对所有人生效。 -->
+                  <div v-show="activeSection === 'parser' && canConfigureParser" class="section">
                     <KBParserSettings
                       :relevant-extensions="batchFileExts"
                       :parser-engine-rules="uiState.chunkingConfig.parserEngineRules"
                       @update:parser-engine-rules="handleParserEngineRulesUpdate"
                     />
-                    <div v-if="hasPdf" class="kb-settings-block">
-                      <div class="settings-group">
-                        <div class="setting-row">
-                          <div class="setting-info">
-                            <label>{{ t('uploadConfirm.pdfForceScanned.label') }}</label>
-                            <p class="desc">{{ t('uploadConfirm.pdfForceScanned.description') }}</p>
-                          </div>
-                          <div class="setting-control">
-                            <t-switch v-model="uiState.pdfForceScanned" size="medium" />
-                          </div>
-                        </div>
-                      </div>
-                    </div>
                   </div>
 
                   <div v-show="activeSection === 'chunking'" class="section">
@@ -217,6 +207,21 @@
                       <div class="section-header">
                         <h2 class="section-title">{{ t('knowledgeEditor.chunking.title') }}</h2>
                         <p class="section-desc">{{ t('knowledgeEditor.chunking.description') }}</p>
+                      </div>
+                      <!-- 任务147/A73③（设计 §3.2③）：扫描件识别不佳是真实业务诉求，
+                           保留一个通俗开关，内部只映射 pdf_force_scanned，不暴露引擎品牌。 -->
+                      <div v-if="hasPdf" class="kb-settings-block">
+                        <div class="settings-group">
+                          <div class="setting-row">
+                            <div class="setting-info">
+                              <label>{{ t('uploadConfirm.pdfForceScanned.label') }}</label>
+                              <p class="desc">{{ t('uploadConfirm.pdfForceScanned.description') }}</p>
+                            </div>
+                            <div class="setting-control">
+                              <t-switch v-model="uiState.pdfForceScanned" size="medium" />
+                            </div>
+                          </div>
+                        </div>
                       </div>
                       <div class="settings-group">
                         <div class="setting-row">
@@ -674,6 +679,7 @@ import GraphSettings from '../settings/GraphSettings.vue'
 import { useChatResourcesStore } from '@/stores/chatResources'
 import { useEditorResourcesStore } from '@/stores/editorResources'
 import { useUIStore } from '@/stores/ui'
+import { useAuthStore } from '@/stores/auth'
 import { formatFileSize, getFileIcon } from '@/utils/files'
 import { getUploadFileKey } from '../utils/uploadSources'
 import { listKnowledgeTags, mergeImageActions, fetchImageAttrSchema, FALLBACK_IMAGE_ATTR_SCHEMA, type ImageActionsConfig, type ImageAttrSchema } from '@/api/knowledge-base'
@@ -813,6 +819,12 @@ const imageAttrConditionDisplays = computed(() =>
 const chatResources = useChatResourcesStore()
 const editorResources = useEditorResourcesStore()
 const uiStore = useUIStore()
+const authStore = useAuthStore()
+
+// 任务147/A73③（设计 §3.2② / D4）：解析引擎属于公司级基础设施配置。
+// 非公司管理员不渲染 parser 页签，上传/重解析直接继承公司配置；后端对
+// 其请求体中的自定义解析参数同样会剥离，前端隐藏只是体验层。
+const canConfigureParser = computed(() => authStore.isCompanyAdmin)
 
 const allModels = ref<any[]>([])
 const embeddingTakesImages = computed(() => {
@@ -1087,7 +1099,12 @@ const navItems = computed(() => {
   if (props.mode !== 'reparse') {
     push('tags', 'tag', t('uploadConfirm.tabTags'))
   }
-  push('parser', 'file-search', t('settings.parserEngine'))
+  // 任务147/A73③（设计 §3.2②）：解析引擎页签只对公司管理员可见。
+  // 非公司管理员的文档上传/重解析直接继承公司级解析配置，不再暴露
+  // DocReader / MinerU / PaddleOCR 等引擎品牌与参数。
+  if (canConfigureParser.value) {
+    push('parser', 'file-search', t('settings.parserEngine'))
+  }
   push('chunking', 'file-copy', t('knowledgeEditor.sidebar.chunking'))
   push(
     'multimodal',
@@ -1211,10 +1228,19 @@ const canConfirm = computed(() => {
 })
 
 function getDefaultSection(): ConfigSectionKey {
-  if (props.mode === 'reparse') return 'parser'
-  if (issueSectionKeys.value.has('multimodal')) return 'multimodal'
-  if (issueSectionKeys.value.has('asr')) return 'asr'
-  return 'tags'
+  // 任务147/A73③（设计 §3.2② / 风险 R3 必修）：`reparse` 原先无条件返回
+  // 'parser'。parser 页签对非公司管理员不可见后，这会打开弹窗即落在不存在
+  // 的页签上 → 右侧空白且无激活项。改为：优先 parser（管理员习惯不变），
+  // 否则动态回退到首个可见的业务页签。
+  const visible = new Set(navItems.value.map(item => item.key))
+  if (props.mode === 'reparse' && visible.has('parser')) return 'parser'
+  if (issueSectionKeys.value.has('multimodal') && visible.has('multimodal')) return 'multimodal'
+  if (issueSectionKeys.value.has('asr') && visible.has('asr')) return 'asr'
+  // 按业务优先级回退：分块 → 多模态 → 语音 → 标签 → 摘要 → 问答 → 图谱。
+  for (const key of ['chunking', 'multimodal', 'asr', 'tags', 'summary', 'question', 'graph'] as ConfigSectionKey[]) {
+    if (visible.has(key)) return key
+  }
+  return 'chunking'
 }
 
 function goToSection(key: ConfigSectionKey) {

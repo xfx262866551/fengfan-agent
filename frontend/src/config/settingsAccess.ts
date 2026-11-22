@@ -62,9 +62,14 @@ export const SYSTEM_ADMIN_SETTINGS_SECTIONS = new Set([
 ])
 
 /**
- * 公司级模型配置：PRD 7.2-52 / A64 —— 只有公司管理员（公司根租户的
- * owner/admin）能看模型相关入口；部门管理员与普通员工看不到。
- * 后端模型写接口会再次校验当前租户是否为根租户。
+ * 公司级配置：PRD 7.2-52 / A64 / 任务147（A73③）。
+ *
+ * - 模型相关（`models` / `ollama` / `weknoracloud` / `defaults`）：只有公司管理员
+ *   （公司根租户的 owner/admin）能看模型相关入口；部门管理员与普通员工看不到。
+ *   后端模型写接口会再次校验当前租户是否为根租户。
+ * - 知识库底层基础设施（`parser` / `vectorstore` / `storage`）：自任务147 起同样
+ *   收归公司管理员。普通员工与部门管理员不再面对「解析引擎 / 向量库 / 存储引擎」
+ *   这类技术配置，建库与上传自动继承公司默认值（设计 §3.2 / §3.3）。
  */
 export const COMPANY_ADMIN_SETTINGS_SECTIONS = new Set([
   'models',
@@ -73,4 +78,8 @@ export const COMPANY_ADMIN_SETTINGS_SECTIONS = new Set([
   'defaults',
   // 评测中台（任务93/A72⑤）：公司级运维动作，只有公司管理员能看。
   'eval',
+  // 任务147/A73③：知识库解析引擎 / 向量库 / 对象存储统一收口为基础设施配置。
+  'parser',
+  'vectorstore',
+  'storage',
 ])

@@ -210,8 +210,7 @@
                         @stop-confirmed="handleStopConfirmed"
                         @stop-failed="handleStopFailed" :isReplying="isReplying" :composer-locked="composerLocked" :sessionId="session_id"
                         :assistantMessageId="currentAssistantMessageId" :embeddedMode="embeddedMode"
-                        :model-id="modelId" :default-model-id="defaultModelId"
-                        @update:model-id="(id) => emit('update:modelId', id)"
+                        :default-model-id="defaultModelId"
                         :queuedSteers="steerQueue.filter(item => item.delivery === 'after')" :canSteer="isAgentStreamSession()">
                         <template v-if="$slots['composer-chips']" #chips>
                             <slot name="composer-chips" />
@@ -386,7 +385,9 @@ const isAgentStreamSession = () => {
 const uiStore = useUIStore();
 const { navigateToKnowledgeBaseList } = useKnowledgeBaseCreationNavigation();
 const { t } = useI18n();
-const { firstQuery, firstMentionedItems, firstModelId, firstImageFiles, firstAttachmentFiles, firstQuestionOrigin } = storeToRefs(usemenuStore);
+// 任务147/A73②：firstModelId 不再参与发送或恢复（对话使用端已去选模），
+// 故此处不再解构；新建页仍按原签名写入，但值恒为空串。
+const { firstQuery, firstMentionedItems, firstImageFiles, firstAttachmentFiles, firstQuestionOrigin } = storeToRefs(usemenuStore);
 // Capture before the initial send consumes firstQuery; the child focuses after mounting.
 const focusComposerOnMount = Boolean(props.embeddedMode ? props.initialQuery : firstQuery.value);
 const { onChunk, error, isStreaming, startStream, stopStream, lastStreamRequest } = useStream();
@@ -1637,7 +1638,9 @@ const sendMsg = async (value, modelId = '', mentionedItems = [], imageFiles = []
         if (version !== chatLoadVersion || !currentSession.value) return;
     }
     if (composerLocked.value) return
-    const reasoningEffort = props.embeddedMode ? undefined : (useSettingsStoreInstance.reasoningEffortOverride || undefined);
+    // 任务147/A73④（设计 D3）：解除 embeddedMode 对思考强度的屏蔽，
+    // 侧边 AI 助手同样下发用户选择的深度思考档位。
+    const reasoningEffort = useSettingsStoreInstance.reasoningEffortOverride || undefined;
     stopStream();
     prepareForNewOutgoingMessage();
     activitySessionId.value = String(session_id.value);
@@ -1808,7 +1811,8 @@ const sendMsg = async (value, modelId = '', mentionedItems = [], imageFiles = []
         agent_source_tenant_id: selectedAgentSourceTenantId,
         web_search_enabled: webSearchEnabled,
         local_browser_enabled: !props.embeddedMode && agentEnabled && useSettingsStoreInstance.isLocalBrowserEnabled && !useBrowserConnectionStore().knownOffline,
-        summary_model_id: modelId,
+        // 任务147/A73②：对话使用端已全员去选模，前端不再上送 summary_model_id。
+        // 后端 qa.go 亦无条件清空该字段；模型由服务端默认链解析。
         reasoning_effort: reasoningEffort,
         mcp_service_ids: requestMcpServiceIds,
         skill_names: requestSkillNames,
@@ -1926,7 +1930,7 @@ if (props.embeddedMode) {
             inputFieldRef.value?.prefill?.(message.query);
             return;
         }
-        sendMsg(message.query, inputFieldRef.value?.getComposerModelId?.() || props.modelId);
+        sendMsg(message.query, '', []);
     }, { immediate: true });
     watch(() => assistant.focusRequest, () => {
         inputFieldRef.value?.focusInput?.();
@@ -2029,18 +2033,13 @@ onMounted(async () => {
     if (props.embeddedMode && props.initialQuery) {
         scrollLock.value = true;
         historyLoading.value = false;
-        sendMsg(props.initialQuery, inputFieldRef.value?.getComposerModelId?.() || props.modelId);
+        sendMsg(props.initialQuery, '', []);
     } else if (!props.embeddedMode && firstQuery.value) {
         scrollLock.value = true;
         historyLoading.value = false;
-        if (firstModelId.value) {
-            useSettingsStoreInstance.updateConversationModels({
-                summaryModelId: firstModelId.value,
-                selectedChatModelId: firstModelId.value,
-                rerankModelId: '',
-            });
-        }
-        sendMsg(firstQuery.value, firstModelId.value || '', firstMentionedItems.value || [], firstImageFiles.value || [], firstAttachmentFiles.value || [], { questionOrigin: firstQuestionOrigin.value || undefined });
+        // 任务147/A73②：首条消息不再继承新建页传过来的模型选择——
+        // 该选择自本任务起恒为空（creatChat 已改为传空串），这里也不再写回 store。
+        sendMsg(firstQuery.value, '', firstMentionedItems.value || [], firstImageFiles.value || [], firstAttachmentFiles.value || [], { questionOrigin: firstQuestionOrigin.value || undefined });
         usemenuStore.changeFirstQuery('', [], '', [], []);
     } else {
         scrollLock.value = false;

@@ -15,7 +15,7 @@ import { listMCPServices, type MCPService } from '@/api/mcp-service';
 import { stopSession, transcribeVoice } from '@/api/chat';
 import type { SteerQueueItem } from '@/api/chat/steer';
 import { chatSubmitShortcut } from '@/utils/chatSubmitShortcut';
-import { loadPreference, savePreference, safeRemoveItem, userKey } from '@/composables/preferenceStorage';
+import { safeRemoveItem, userKey } from '@/composables/preferenceStorage';
 import { useOrganizationStore } from '@/stores/organization';
 import KnowledgeBaseSelector from './KnowledgeBaseSelector.vue';
 import MentionSelector from './MentionSelector.vue';
@@ -26,11 +26,6 @@ import HostApprovalModeSelect from './HostApprovalModeSelect.vue';
 import { getCaretCoordinates } from '@/utils/caret';
 import { getRootZoom, rectToCssPx, cssViewportSize } from '@/utils/zoom';
 import { type ModelConfig } from '@/api/model';
-import {
-  formatContextWindow,
-  isDefaultContextWindow,
-  effectiveContextWindow,
-} from '@/utils/contextWindow';
 import { type CustomAgent, BUILTIN_QUICK_ANSWER_ID, BUILTIN_SMART_REASONING_ID } from '@/api/agent';
 import { useChatResourcesStore } from '@/stores/chatResources';
 import { useEditorResourcesStore } from '@/stores/editorResources';
@@ -59,7 +54,7 @@ import {
 import { formatLocalizedList } from '@/utils/format-list';
 import { SKILL_ICON, type MentionItem, type MentionItemType, type MentionRequestItem } from '@/types/mention';
 import { toolboxLocation } from '@/config/toolbox';
-import { supportedLevels, levelLabelKey, levelFromLegacy, clampLevel, type ReasoningLevel } from '@/utils/reasoningEffort';
+import { supportedLevels, levelLabelKey, levelFromLegacy, clampLevel, modelCannotDisableThinking, type ReasoningLevel } from '@/utils/reasoningEffort';
 import { customAgentStreamMode } from '@/utils/agent-mode';
 import { isVoiceInputSupported, useVoiceInput, type VoiceInputError } from '@/composables/useVoiceInput';
 import { createHoldToTalk, voiceHotkeyLabel } from '@/utils/voiceHotkey';
@@ -594,11 +589,6 @@ const onVoiceButtonPointerDown = (e: PointerEvent) => {
 };
 const onVoiceButtonPointerUp = () => stopVoiceInput();
 
-// 模型选择是否被智能体锁定 - 已移除锁定逻辑，允许用户自由切换模型
-const isModelLockedByAgent = computed(() => {
-  return false;
-});
-
 // Mention related state
 const showMention = ref(false);
 const mentionQuery = ref("");
@@ -865,9 +855,6 @@ const selectedModelId = computed({
   set: (val: string) => settingsStore.updateConversationModels({ selectedChatModelId: val })
 });
 const modelsLoading = ref(false);
-const showModelSelector = ref(false);
-const modelButtonRef = ref<HTMLElement>();
-const modelDropdownStyle = ref<Record<string, string>>({});
 
 // 显示的知识库标签（最多显示2个）
 const displayedKbs = computed(() => selectedKbs.value.slice(0, 2));
@@ -1019,7 +1006,6 @@ const openBrowserConnectionSettings = () => {
 
 const toggleBrowserSource = () => {
   showMention.value = false;
-  showModelSelector.value = false;
   showAgentModeSelector.value = false;
   if (browserConnection.knownOffline) {
     openBrowserConnectionSettings();
@@ -1112,44 +1098,50 @@ const enabledAgents = computed(() =>
   agents.value.filter(a => !disabledOwnAgentIds.value.includes(a.id))
 );
 
-// The "last selected chat model" lives in localStorage so it survives
-// reloads without a KV round-trip. localStorage is per-browser, not
-// per-user, so the key is namespaced by the active user id via
-// preferenceStorage — otherwise two accounts sharing a browser inherit
-// each other's pick (logout and tenant-switch never cover session-expiry
-// or crash recovery). The un-namespaced legacy key from before this
-// scoping is removed on write so other readers cannot resurrect it.
+// ---------------------------------------------------------------------------
+// 任务147/A73①（设计 D1/D2）：对话使用端全员去选模。
+//
+// 过去这里维护「上次选中的对话模型」localStorage 个人选模（`last_chat_model`
+// 与上游遗留的 `weknora_last_chat_model_id`），并在智能体切换时回填。现在：
+//
+//   1. 个人选模读写全部停用，挂载时清除历史残留 key（老浏览器里存着的旧模型
+//      会在后台换默认后继续把人钉在失效渠道上，见设计风险 R2）；
+//   2. 内部 `selectedModelId` 不再来自用户点击，而由默认链推导——对齐后端
+//      `types.PickDefaultModel` 的 DefaultFor → is_default → 首个可用顺序；
+//   3. 该推导只服务两件事：思考档位能力（reasoningLevels）与视觉判断，
+//      不再参与上送（发送时 modelId 传空串，见 createSession）。
+// ---------------------------------------------------------------------------
 const LAST_CHAT_MODEL_LEGACY_KEY = 'weknora_last_chat_model_id'
 
-const readLastChatModelID = (): string => loadPreference('last_chat_model') || ''
-
-const writeLastChatModelID = (id: string) => {
-  if (id) {
-    savePreference('last_chat_model', id)
-  } else {
-    safeRemoveItem(userKey('last_chat_model'))
-  }
+// 清理历史个人选模残留。老版本在这里存过具体 models.id，后台换默认模型后
+// 这些值可能指向已删除/停用的渠道；不清掉会让 UI 能力判断继续读旧模型。
+const clearLegacyChatModelPreference = () => {
+  safeRemoveItem(userKey('last_chat_model'))
   safeRemoveItem(LAST_CHAT_MODEL_LEGACY_KEY)
 }
 
-// Initial chat-model selection priority: per-user last pick
-// (localStorage) > current store value (e.g. carried over from
-// settings page) > first available model. The tenant-level
-// conversation-config used to feed summary_model_id/rerank_model_id
-// into the dropdown, but those fields were removed: per-user last pick
-// belongs in localStorage, agent-level model belongs on the agent.
+// pickDefaultChatModel 对齐后端 types.PickDefaultModel 的取舍顺序：
+//   DefaultFor 命中 → is_default → 列表中第一个可用项。
+// 这里选的是「能力来源」（决定思考档位与视觉判断），不是发送目标。
+const pickDefaultChatModel = (): ModelConfig | undefined => {
+  const models = availableModels.value;
+  if (models.length === 0) return undefined;
+  const purposeHit = models.find(m => m.default_for?.includes('KnowledgeQA'));
+  if (purposeHit) return purposeHit;
+  const deploymentDefault = models.find(m => m.is_default);
+  if (deploymentDefault) return deploymentDefault;
+  return models[0];
+}
+
 const initChatModelSelection = () => {
-  const lastPick = readLastChatModelID();
-  const currentSelectedModel = settingsStore.conversationModels.selectedChatModelId;
-  const initialSelection = lastPick || currentSelectedModel || '';
+  // 个人选模已退役：只清残留，不再写入任何用户级模型偏好。
+  clearLegacyChatModelPreference();
   settingsStore.updateConversationModels({
-    summaryModelId: initialSelection,
-    selectedChatModelId: initialSelection,
+    summaryModelId: '',
+    selectedChatModelId: '',
     rerankModelId: '',
   });
-  if (!selectedModelId.value) {
-    selectedModelId.value = initialSelection;
-  }
+  selectedModelId.value = '';
   ensureModelSelection();
 };
 
@@ -1158,7 +1150,7 @@ const loadChatModels = async (force = false) => {
   modelsLoading.value = true;
   try {
     await chatResources.ensureChatModels(force);
-    if (!props.embeddedMode) ensureModelSelection();
+    ensureModelSelection();
   } catch (error) {
     console.error('Failed to load chat models:', error);
     chatResources.invalidate('models');
@@ -1167,43 +1159,26 @@ const loadChatModels = async (force = false) => {
   }
 };
 
+// 能力来源推导：智能体显式配置的 model_id 优先（那是能力事实），
+// 其次是服务端默认链。用户不再有选择权，所以不存在「用户手动覆盖」分支。
 const ensureModelSelection = () => {
-  if (selectedModelId.value) {
+  const agentModel = agentModelId.value?.trim();
+  if (agentModel) {
+    if (selectedModelId.value !== agentModel) selectedModelId.value = agentModel;
     return;
   }
-  const lastPick = readLastChatModelID();
-  if (lastPick) {
-    selectedModelId.value = lastPick;
-    return;
-  }
-  if (availableModels.value.length > 0) {
-    selectedModelId.value = availableModels.value[0].id || '';
-  }
+  const fallback = pickDefaultChatModel()?.id || '';
+  if (selectedModelId.value !== fallback) selectedModelId.value = fallback;
 };
 
-// 智能体身份或其数据到位时，把对话模型同步到智能体配置的 model_id。
-// 修复场景：导航离开再返回时，initChatModelSelection 会用 localStorage 的 lastPick
-// 覆盖共享智能体绑定的源空间 model_id，UI 显示「未配置」——此时需要拉回 agent 模型。
-// 但若用户在本页手动改过模型（lastPick 与 agent 默认不同且当前选中即为 lastPick），
-// 则保留用户选择，避免 creatChat → chat 跳转后把模型 B 冲回智能体默认 A。
+// 智能体身份到位时，把「能力来源」同步到智能体配置的 model_id。
+//
+// 任务147/A73①：用户已无个人选模，原先「用户手动选过就保留 lastPick」的分支
+// 随之消失——模型能力来源只有两个权威：智能体显式配置，或服务端默认链。
 watch(
   [selectedAgentId, () => settingsStore.selectedAgentSourceTenantId, agentModelId],
-  ([, sourceTenantId, newModelId]) => {
-    if (props.embeddedMode || !newModelId || newModelId.trim() === '') return;
-
-    const lastPick = readLastChatModelID();
-    const isSharedAgent = !!sourceTenantId;
-    const agentModelInList = availableModels.value.some(m => m.id === newModelId);
-
-    if (
-      lastPick &&
-      selectedModelId.value === lastPick &&
-      lastPick !== newModelId &&
-      (!isSharedAgent || agentModelInList)
-    ) {
-      return;
-    }
-
+  ([, , newModelId]) => {
+    if (!newModelId || newModelId.trim() === '') return;
     if (newModelId !== selectedModelId.value) {
       selectedModelId.value = newModelId;
     }
@@ -1212,7 +1187,6 @@ watch(
 );
 
 const handleGoToConversationModels = () => {
-  showModelSelector.value = false;
   router.push('/platform/settings');
   setTimeout(() => {
     const event = new CustomEvent('settings-nav', {
@@ -1222,61 +1196,19 @@ const handleGoToConversationModels = () => {
   }, 100);
 };
 
-const handleModelChange = (value: string | number | Array<string | number> | undefined) => {
-  const normalized = Array.isArray(value) ? value[0] : value;
-  const val = normalized !== undefined && normalized !== null ? String(normalized) : '';
-
-  if (!val) {
-    selectedModelId.value = '';
-    return;
-  }
-  if (val === '__add_model__') {
-    if (!props.embeddedMode) selectedModelId.value = readLastChatModelID();
-    handleGoToConversationModels();
-    return;
-  }
-  if (props.embeddedMode) {
-    emit('update:modelId', val === EMBEDDED_AUTO_MODEL ? '' : val);
-    showModelSelector.value = false;
-    return;
-  }
-
-  // The chat-level model picker now persists per-user-per-browser via
-  // localStorage instead of writing to the tenant-shared KV. This is what
-  // "remember my last pick" should always have meant — the previous PUT
-  // /tenants/kv/conversation-config required Admin+, so a Viewer or
-  // Contributor switching models from the chat input got a 403.
-  writeLastChatModelID(val);
-  selectedModelId.value = val;
-  showModelSelector.value = false;
-
-  settingsStore.updateConversationModels({
-    summaryModelId: val,
-    selectedChatModelId: val,
-    rerankModelId: '',
-  });
-};
-
 const selectedModel = computed(() => {
   return availableModels.value.find(model => model.id === selectedModelId.value);
 });
 
-// What the composer shows and sends. Embedded, an empty or no longer
-// available pick follows the default, which is resolved to a concrete model
-// here so the label always names the model that will answer.
-const EMBEDDED_AUTO_MODEL = '__auto__';
+// 嵌入宿主（侧边助手 / 公开嵌入）传入的模型只作为**能力来源**：
+// 它决定思考档位与视觉判断，不再是一个用户可切换的选择。
 const embeddedPickedModel = computed(() => props.modelId
   ? availableModels.value.find(model => model.id === props.modelId) : undefined);
 const embeddedDefaultModel = computed(() =>
   availableModels.value.find(model => model.id === props.defaultModelId) || availableModels.value[0]);
-const followsDefaultModel = computed(() => props.embeddedMode && !embeddedPickedModel.value);
 const composerModel = computed(() => {
   if (!props.embeddedMode) return selectedModel.value;
   return embeddedPickedModel.value || embeddedDefaultModel.value;
-});
-const composerModelId = computed(() => {
-  if (!props.embeddedMode) return selectedModelId.value;
-  return composerModel.value?.id || '';
 });
 
 const reasoningLevels = computed(() => supportedLevels(selectedModel.value?.capabilities));
@@ -1301,156 +1233,27 @@ watch([selectedModel, reasoningLevels, () => settingsStore.reasoningEffortOverri
   }
 }, { immediate: true, flush: 'sync' });
 
+// ---------------------------------------------------------------------------
+// 「深度思考 · <状态>」自解释控件（任务147/A73①，设计 D3）
+//
+// 去掉相邻模型名之后，控件必须自己说清是什么：
+//   - 基础文案「深度思考」，状态由当前生效档位给出（关闭 / 自动 / 低 / 中 / 高…）；
+//   - 模型有 thinking_levels 但不含 off 时，提示「当前默认模型固定开启深度思考」，
+//     而不是虚设一个点不动的「关闭」；
+//   - thinking_levels 为空时整个控件不渲染（reasoningLevels.length === 0）。
+// ---------------------------------------------------------------------------
 // 模型展示名：本空间列表中有则用名称；若为共享智能体且其 model_id 不在本空间列表中则显示“共享智能体配置的模型”
-const selectedModelDisplayName = computed(() => {
-  if (composerModel.value) return modelDisplayName(composerModel.value);
-  if (!selectedModelId.value || props.embeddedMode) return t('input.notConfigured');
-  const isSharedAgent = !!settingsStore.selectedAgentSourceTenantId;
-  const modelFromAgent = agentModelId.value && agentModelId.value === selectedModelId.value;
-  if (isSharedAgent && modelFromAgent) return t('input.sharedAgentModelLabel');
-  return t('input.notConfigured');
-});
+const reasoningAlwaysOn = computed(() => modelCannotDisableThinking(composerModel.value?.capabilities));
+const reasoningTriggerLabel = computed(() => t('input.reasoningState', {
+  state: t(levelLabelKey(displayedReasoningLevel.value)),
+}));
+const reasoningTriggerAriaLabel = computed(() => reasoningLevels.value.length > 0
+  ? `${t('input.reasoningEffort')}: ${t(levelLabelKey(displayedReasoningLevel.value))}`
+  : t('input.reasoningEffort'));
+const reasoningTriggerTooltip = computed(() => reasoningAlwaysOn.value
+  ? t('input.reasoningAlwaysOnHint')
+  : t('input.reasoningEffortHint'));
 
-const modelTriggerTooltip = computed(() => {
-  if (isModelLockedByAgent.value) return t('input.modelLockedByAgent');
-  if (followsDefaultModel.value) return t('input.modelAutoHint');
-  return '';
-});
-
-const modelDisplayName = (model: ModelConfig) => {
-  const displayName = model.display_name?.trim();
-  return displayName || model.name;
-};
-
-const contextWindowTitle = (tokens?: number) => {
-  if (isDefaultContextWindow(tokens)) {
-    return t('model.editor.contextWindowDefaultHint', { value: formatContextWindow(tokens) });
-  }
-  return t('model.editor.contextWindowTokens', { count: effectiveContextWindow(tokens) });
-};
-
-const selectedModelContextLabel = computed(() => {
-  if (!composerModel.value) return '';
-  return formatContextWindow(composerModel.value.parameters?.context_window);
-});
-
-const selectedModelContextIsDefault = computed(() => {
-  return isDefaultContextWindow(composerModel.value?.parameters?.context_window);
-});
-
-const selectedModelContextTitle = computed(() => {
-  if (!composerModel.value) return '';
-  return contextWindowTitle(composerModel.value.parameters?.context_window);
-});
-
-const updateModelDropdownPosition = () => {
-  const anchor = modelButtonRef.value;
-  if (!anchor) {
-    modelDropdownStyle.value = {
-      position: 'fixed',
-      top: '50%',
-      left: '50%',
-      transform: 'translate(-50%, -50%)',
-    };
-    return;
-  }
-
-  // Normalize coordinates to CSS pixels so they are interpreted the same way
-  // the browser will render them under the root `zoom` (see utils/zoom.ts).
-  const zoom = getRootZoom();
-  const rect = rectToCssPx(anchor.getBoundingClientRect(), zoom);
-  console.log('[Model Dropdown] Button rect:', {
-    top: rect.top,
-    bottom: rect.bottom,
-    left: rect.left,
-    right: rect.right,
-    width: rect.width,
-    height: rect.height
-  });
-
-  const dropdownWidth = 320;
-  const offsetY = 8;
-  const { width: vw, height: vh } = cssViewportSize(zoom);
-
-  // 左对齐到触发元素的左边缘
-  // 使用 Math.floor 而不是 Math.round，避免像素对齐问题
-  let left = Math.floor(rect.left);
-
-  // 边界处理：不超出视口左右（留 16px margin）
-  const minLeft = 16;
-  const maxLeft = Math.max(16, vw - dropdownWidth - 16);
-  left = Math.max(minLeft, Math.min(maxLeft, left));
-
-  // 垂直定位：紧贴按钮，使用合理的高度避免空白
-  const preferredDropdownHeight = 280; // 优选高度（紧凑且够用）
-  const maxDropdownHeight = 360; // 最大高度
-  const minDropdownHeight = 200; // 最小高度
-  const topMargin = 20; // 顶部留白
-  const spaceBelow = vh - rect.bottom; // 下方剩余空间
-  const spaceAbove = rect.top; // 上方剩余空间
-
-  console.log('[Model Dropdown] Space check:', {
-    spaceBelow,
-    spaceAbove,
-    windowHeight: vh
-  });
-
-  let actualHeight: number;
-  let shouldOpenBelow: boolean;
-
-  // 优先考虑下方空间
-  if (spaceBelow >= minDropdownHeight + offsetY) {
-    // 下方有足够空间，向下弹出
-    actualHeight = Math.min(preferredDropdownHeight, spaceBelow - offsetY - 16);
-    shouldOpenBelow = true;
-    console.log('[Model Dropdown] Position: below button', { actualHeight });
-  } else {
-    // 向上弹出，优先使用 preferredHeight，必要时才扩展到 maxHeight
-    const availableHeight = spaceAbove - offsetY - topMargin;
-    if (availableHeight >= preferredDropdownHeight) {
-      // 有足够空间显示优选高度
-      actualHeight = preferredDropdownHeight;
-    } else {
-      // 空间不够，使用可用空间（但不小于最小高度）
-      actualHeight = Math.max(minDropdownHeight, availableHeight);
-    }
-    shouldOpenBelow = false;
-    console.log('[Model Dropdown] Position: above button', { actualHeight });
-  }
-
-  // 根据弹出方向使用不同的定位方式
-  if (shouldOpenBelow) {
-    // 向下弹出：使用 top 定位，左对齐
-    const top = Math.floor(rect.bottom + offsetY);
-    console.log('[Model Dropdown] Opening below, top:', top);
-    modelDropdownStyle.value = {
-      position: 'fixed !important',
-      width: `${dropdownWidth}px`,
-      left: `${left}px`,
-      top: `${top}px`,
-      maxHeight: `${actualHeight}px`,
-      transform: 'none !important',
-      margin: '0 !important',
-      padding: '0 !important'
-    };
-  } else {
-    // 向上弹出：使用 bottom 定位，左对齐
-    const bottom = vh - rect.top + offsetY;
-    console.log('[Model Dropdown] Opening above, bottom:', bottom);
-    modelDropdownStyle.value = {
-      position: 'fixed !important',
-      width: `${dropdownWidth}px`,
-      left: `${left}px`,
-      bottom: `${bottom}px`,
-      maxHeight: `${actualHeight}px`,
-      transform: 'none !important',
-      margin: '0 !important',
-      padding: '0 !important'
-    };
-  }
-
-  console.log('[Model Dropdown] Applied style:', modelDropdownStyle.value);
-};
 
 // Mention Logic
 let lastMentionQuery = '';
@@ -1961,7 +1764,6 @@ const triggerMention = () => {
 
   // 关闭其他选择器
   showAgentModeSelector.value = false;
-  showModelSelector.value = false;
 
   textarea.focus();
 
@@ -2066,45 +1868,9 @@ const removeFile = (id: string) => {
   delete fileIdToKbId.value[id];
 };
 
-const toggleModelSelector = () => {
-  showReasoningSelector.value = false;
-  // 如果智能体锁定了模型，不允许打开选择器
-  if (isModelLockedByAgent.value) {
-    MessagePlugin.warning(t('input.modelLockedByAgent'));
-    return;
-  }
-
-  // 互斥：关闭其他
-  showMention.value = false;
-  showAgentModeSelector.value = false;
-
-  showModelSelector.value = !showModelSelector.value;
-  if (showModelSelector.value) {
-    if (!availableModels.value.length) {
-      loadChatModels();
-    }
-    // 多次更新位置确保准确
-    nextTick(() => {
-      updateModelDropdownPosition();
-      requestAnimationFrame(() => {
-        updateModelDropdownPosition();
-        setTimeout(() => {
-          updateModelDropdownPosition();
-          document.querySelector('.model-selector-content .model-option.selected')
-            ?.scrollIntoView({ block: 'nearest' });
-        }, 50);
-      });
-    });
-  }
-};
-
-const closeModelSelector = () => {
-  showModelSelector.value = false;
-};
 
 const handleReasoningVisibleChange = (visible: boolean) => {
   if (!visible) return;
-  closeModelSelector();
   showMention.value = false;
   showAgentModeSelector.value = false;
 };
@@ -2181,22 +1947,15 @@ onMounted(() => {
 
   // 监听点击外部关闭下拉菜单
   document.addEventListener('click', closeAgentModeSelector);
-  document.addEventListener('click', closeModelSelector);
   document.addEventListener('click', closeMentionSelector);
 
   // 监听窗口大小变化和滚动，重新计算位置
   resizeHandler = () => {
-    if (showModelSelector.value) {
-      updateModelDropdownPosition();
-    }
     if (showAgentModeSelector.value) {
       updateAgentModeDropdownPosition();
     }
   };
   scrollHandler = () => {
-    if (showModelSelector.value) {
-      updateModelDropdownPosition();
-    }
     if (showAgentModeSelector.value) {
       updateAgentModeDropdownPosition();
     }
@@ -2220,7 +1979,6 @@ onUnmounted(() => {
   if (!props.embeddedMode) browserConnection.unwatchStatus();
   window.removeEventListener(CHAT_FILE_DROP_EVENT, handleChatFileDrop as EventListener);
   document.removeEventListener('click', closeAgentModeSelector);
-  document.removeEventListener('click', closeModelSelector);
   document.removeEventListener('click', closeMentionSelector);
   if (mentionSearchTimer) clearTimeout(mentionSearchTimer);
   if (resizeHandler) {
@@ -2247,12 +2005,6 @@ watch(() => uiStore.showSettingsModal, (visible, prevVisible) => {
     void browserConnection.refresh();
   }
 });
-
-watch([selectedKbIds, selectedFileIds], ([kbIds, fileIds]) => {
-  if (!kbIds.length && !fileIds.length) {
-    closeModelSelector();
-  }
-}, { deep: true });
 
 const emit = defineEmits<{
   (e: 'send-msg', query: string, modelId: string, mentionedItems: MentionRequestItem[], imageFiles: File[], attachmentFiles: AttachmentFile[], options: SendMessageOptions): void;
@@ -2336,7 +2088,7 @@ const createSession = async (
   // 嵌入时 agent/KB 由宿主注入，勿走平台侧 agent 列表与就绪校验。
   // 模型只用宿主的选择，不能把主对话里选的模型带进来。
   if (props.embeddedMode) {
-    emit('send-msg', val, composerModelId.value, [], [], [], options);
+    emit('send-msg', val, '', [], [], [], options);
     clearvalue();
     void focusInput();
     return;
@@ -2399,7 +2151,10 @@ const createSession = async (
   const imageFiles = uploadedImages.value.map(img => img.file);
   const attachmentFiles = uploadedAttachments.value;
 
-  emit('send-msg', val, selectedModelId.value, mentionedItems, imageFiles, attachmentFiles, options);
+  // 任务147/A73②（设计 D1）：对话使用端全员去选模，发送时模型恒传空串。
+  // selectedModelId 只作内部「能力来源」（思考档位 / 视觉判断），不是发送目标；
+  // 权威模型由服务端 sessionService.resolveChatModelID 按默认链解析。
+  emit('send-msg', val, '', mentionedItems, imageFiles, attachmentFiles, options);
 
   // Clean up image previews
   uploadedImages.value.forEach(img => URL.revokeObjectURL(img.preview));
@@ -2500,7 +2255,6 @@ const updateAgentModeDropdownPosition = () => {
 const toggleAgentModeSelector = () => {
   // 互斥
   showMention.value = false;
-  showModelSelector.value = false;
 
   showAgentModeSelector.value = !showAgentModeSelector.value;
   if (showAgentModeSelector.value) {
@@ -2588,16 +2342,16 @@ const handleSelectAgent = async (agent: CustomAgent, sourceTenantId?: string) =>
   settingsStore.selectAgent(agent.id, sourceTenantId);
   settingsStore.toggleAgent(!!isAgentType);
 
-  // 同步模型（选中的对话模型随智能体切换，含共享智能体）。
+  // 同步「能力来源」（决定思考档位与视觉判断，不参与上送）。
   // 网络搜索已由 selectAgent 重置为关闭，智能体配置只控制该开关是否可用。
+  //
+  // 任务147/A73①：用户已无个人选模，若智能体未绑定模型则直接走服务端默认链
+  // （pickDefaultChatModel），不再回填任何历史个人选择。
   const agentModel = agent.config?.model_id;
   if (agentModel && agentModel.trim() !== '') {
     selectedModelId.value = agentModel;
   } else {
-    const lastPick = readLastChatModelID();
-    if (lastPick) {
-      selectedModelId.value = lastPick;
-    }
+    selectedModelId.value = pickDefaultChatModel()?.id || '';
   }
 
   showAgentModeSelector.value = false;
@@ -2853,7 +2607,6 @@ const showAgentNotReadyMessage = (
 const toggleWebSearch = () => {
   // 互斥：虽然不是弹出层，但操作时关闭其他弹出层体验更好
   showMention.value = false;
-  showModelSelector.value = false;
   showAgentModeSelector.value = false;
 
   // 如果智能体禁用了网络搜索，不允许开启
@@ -2940,7 +2693,9 @@ onBeforeRouteUpdate((to, from, next) => {
 
 defineExpose({
   focusInput,
-  getComposerModelId: () => composerModelId.value,
+  // 任务147/A73①：对话使用端已无选模，宿主/父页面取到的模型恒为空串，
+  // 由服务端按默认链解析（sentinel 不再参与任何能力判断）。
+  getComposerModelId: () => '',
   triggerSend(text: string, options: SendMessageOptions = {}) {
     if (!text.trim()) return;
     query.value = text;
@@ -3210,108 +2965,46 @@ defineExpose({
 
           <slot name="controls" />
 
-          <!-- 模型显示 -->
-          <t-tooltip :content="modelTriggerTooltip" :disabled="!modelTriggerTooltip">
-            <div class="model-display" :class="{ 'agent-controlled': isModelLockedByAgent }">
-              <div ref="modelButtonRef" class="model-selector-trigger" @click.stop="toggleModelSelector">
-                <span class="model-selector-name">
-                  {{ selectedModelDisplayName }}
-                </span>
-                <span v-if="followsDefaultModel && composerModel" class="model-selector-default">
-                  {{ $t('input.modelAuto') }}
-                </span>
-                <span
-                  v-else-if="selectedModelContextLabel"
-                  class="model-selector-ctx"
-                  :class="{ 'is-default': selectedModelContextIsDefault }"
-                  :title="selectedModelContextTitle"
-                >{{ selectedModelContextLabel }}</span>
-                <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" class="model-dropdown-arrow"
-                  :class="{ 'rotate': showModelSelector }">
-                  <path d="M2.5 4.5L6 8L9.5 4.5H2.5Z" />
-                </svg>
-              </div>
-            </div>
-          </t-tooltip>
-          <t-popup v-if="!embeddedMode && reasoningLevels.length > 0" v-model:visible="showReasoningSelector"
+          <!--
+            任务147/A73①（设计 D1/D3）：对话使用端全员去选模。
+            原先这里渲染 .model-display（模型名 + 上下文窗口 + 下拉）与
+            「+ 添加模型」弹层；现在一律移除，只保留自解释的「深度思考 · 状态」
+            控件。模型由服务端按默认链解析，公司管理员改用
+            「设置 → 模型管理 → 调试抽屉」验证单个渠道。
+          -->
+          <t-popup v-if="reasoningLevels.length > 0" v-model:visible="showReasoningSelector"
             trigger="click" placement="top-right" :disabled="composerLocked"
             :overlay-inner-style="{ padding: '4px', borderRadius: 'var(--app-radius-lg)' }"
             @visible-change="handleReasoningVisibleChange">
             <button type="button" class="model-selector-trigger reasoning-effort-trigger"
               :disabled="composerLocked" :class="{ disabled: composerLocked }"
-              :aria-label="`${$t('modelSettings.debug.reasoningEffort')}: ${$t(levelLabelKey(displayedReasoningLevel))}`"
-              :title="$t('modelSettings.debug.reasoningEffort')" aria-haspopup="menu" :aria-expanded="showReasoningSelector"
+              :aria-label="reasoningTriggerAriaLabel" :title="reasoningTriggerTooltip"
+              aria-haspopup="menu" :aria-expanded="showReasoningSelector"
               @keydown.esc="showReasoningSelector = false">
-              <span class="model-selector-name">{{ $t(levelLabelKey(displayedReasoningLevel)) }}</span>
+              <t-icon name="gesture-pray" size="14px" class="reasoning-effort-icon" />
+              <span class="model-selector-name">{{ reasoningTriggerLabel }}</span>
               <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" class="model-dropdown-arrow"
                 :class="{ rotate: showReasoningSelector }">
                 <path d="M2.5 4.5L6 8L9.5 4.5H2.5Z" />
               </svg>
             </button>
             <template #content>
-              <div class="reasoning-effort-menu" role="menu" :aria-label="$t('modelSettings.debug.reasoningEffort')"
+              <div class="reasoning-effort-menu" role="menu" :aria-label="$t('input.reasoningEffort')"
                 @keydown.esc="showReasoningSelector = false">
-                <div class="reasoning-effort-title" role="presentation">{{ $t('modelSettings.debug.reasoningEffort') }}</div>
+                <div class="reasoning-effort-title" role="presentation">{{ $t('input.reasoningEffort') }}</div>
                 <button v-for="level in reasoningLevels" :key="level" type="button" role="menuitemradio"
                   class="reasoning-effort-option" :class="{ selected: level === displayedReasoningLevel }"
                   :aria-checked="level === displayedReasoningLevel" @click="selectReasoningLevel(level)">
                   <span>{{ $t(levelLabelKey(level)) }}</span>
                   <t-icon v-if="level === displayedReasoningLevel" name="check" size="14px" />
                 </button>
+                <div v-if="reasoningAlwaysOn" class="reasoning-effort-note" role="presentation">
+                  {{ $t('input.reasoningAlwaysOnHint') }}
+                </div>
               </div>
             </template>
           </t-popup>
         </div>
-
-        <Teleport to="body">
-          <div v-if="showModelSelector" class="model-selector-overlay" @click="closeModelSelector">
-            <div class="model-selector-dropdown" :style="modelDropdownStyle" @click.stop>
-              <div class="model-selector-header">
-                <span>{{ $t('conversationSettings.models.chatGroupLabel') }}</span>
-                <button class="model-selector-add" type="button" @click="handleModelChange('__add_model__')">
-                  <span class="add-icon">+</span>
-                  <span class="add-text">{{ $t('input.addModel') }}</span>
-                </button>
-              </div>
-              <div class="model-selector-content">
-                <div v-if="embeddedMode && embeddedDefaultModel" class="model-option"
-                  :class="{ selected: followsDefaultModel }"
-                  :title="$t('input.modelAutoHint')" @click="handleModelChange(EMBEDDED_AUTO_MODEL)">
-                  <div class="model-option-left">
-                    <div class="model-option-name-wrap">
-                      <span class="model-option-name">{{ $t('input.modelFollowDefault') }}</span>
-                      <span class="model-option-raw-name">{{ modelDisplayName(embeddedDefaultModel) }}</span>
-                    </div>
-                  </div>
-                  <span class="model-option-check">
-                    <t-icon v-if="followsDefaultModel" name="check" size="14px" />
-                  </span>
-                </div>
-                <div v-for="model in availableModels" :key="model.id" class="model-option"
-                  :class="{ selected: !followsDefaultModel && model.id === composerModelId }"
-                  @click="handleModelChange(model.id || '')">
-                  <div class="model-option-left">
-                    <div class="model-option-name-wrap">
-                      <span class="model-option-name">{{ modelDisplayName(model) }}</span>
-                      <span v-if="model.display_name" class="model-option-raw-name">{{ model.name }}</span>
-                    </div>
-                  </div>
-                  <span
-                    class="model-option-ctx"
-                    :class="{ 'is-default': isDefaultContextWindow(model.parameters?.context_window) }"
-                    :title="contextWindowTitle(model.parameters?.context_window)"
-                  >{{ formatContextWindow(model.parameters?.context_window) }}</span>
-                  <span class="model-option-check">
-                    <t-icon v-if="model.id === composerModelId" name="check" size="14px" />
-                  </span>
-                </div>
-                <div v-if="availableModels.length === 0" class="model-option empty">
-                  {{ $t('input.noModel') }}
-                </div>
-              </div>
-            </div>
-          </div>
-        </Teleport>
 
         <!-- 右侧控制：回复中且输入为空是停止，一旦输入新内容同一位置变成发送 -->
         <div class="control-right">
@@ -3684,12 +3377,7 @@ const getImgSrc = (url: string) => {
       flex-wrap: nowrap;
     }
 
-    // Let long model names shrink before the fixed controls wrap or move.
-    .model-display {
-      flex-shrink: 1;
-      min-width: 0;
-    }
-
+    // Long names shrink before the fixed controls wrap or move.
     .model-selector-trigger {
       min-width: 0;
       max-width: 100%;
@@ -4190,11 +3878,32 @@ const getImgSrc = (url: string) => {
   font: inherit;
 }
 
+/* 任务147/A73①：「深度思考 · <状态>」——图标与状态文案同排，语义自解释。 */
+.reasoning-effort-icon {
+  flex-shrink: 0;
+  margin-right: 4px;
+  color: var(--td-text-color-placeholder);
+}
+
+.reasoning-effort-note {
+  padding: 6px 8px 4px;
+  margin-top: 2px;
+  border-top: .5px solid var(--td-component-stroke);
+  color: var(--td-text-color-placeholder);
+  font-size: var(--app-text-sm);
+  line-height: 18px;
+  max-width: 220px;
+}
+
 .reasoning-effort-menu {
   min-width: 120px;
   display: flex;
   flex-direction: column;
   gap: 2px;
+  /* 任务147 真机走查修复：侧边助手（embeddedMode）里弹层的容器背景为透明，
+     菜单在浮层内会透出下方面板文字。显式给不透明底色与内边距，两个模式一致。 */
+  background: var(--td-bg-color-container);
+  border-radius: var(--app-radius-sm);
 }
 
 .reasoning-effort-title {
@@ -4239,13 +3948,6 @@ const getImgSrc = (url: string) => {
   align-items: center;
   margin-left: auto;
   flex-shrink: 0;
-
-  &.agent-controlled {
-    .model-selector-trigger {
-      cursor: not-allowed;
-      opacity: 0.5;
-    }
-  }
 }
 
 .model-selector-trigger {
@@ -4317,180 +4019,6 @@ const getImgSrc = (url: string) => {
 
 .model-selector-trigger.disabled .model-dropdown-arrow {
   color: var(--td-text-color-placeholder);
-}
-
-.model-selector-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 9999;
-  background: transparent;
-  touch-action: none;
-}
-
-.model-selector-dropdown {
-  position: fixed !important;
-  z-index: 10000;
-  background: var(--td-bg-color-container);
-  border: .5px solid var(--td-component-border);
-  border-radius: var(--app-radius-lg);
-  box-shadow: var(--td-shadow-2);
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  margin: 0 !important;
-  padding: 0 !important;
-  transform: none !important;
-  transform-origin: top left;
-  animation: modelSelectorFadeIn 0.15s ease-out;
-}
-
-@keyframes modelSelectorFadeIn {
-  from {
-    opacity: 0;
-    transform: scale(0.98);
-  }
-
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-
-.model-selector-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 8px 8px 16px;
-  border-bottom: .5px solid var(--td-component-stroke);
-  background: var(--td-bg-color-container);
-  font-size: var(--app-text-sm);
-  font-weight: 500;
-  color: var(--td-text-color-secondary);
-}
-
-.model-selector-content {
-  flex: 1;
-  min-height: 0;
-  max-height: 260px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  -webkit-overflow-scrolling: touch;
-  padding: 6px 8px;
-}
-
-.model-selector-add {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  border-radius: var(--app-radius-sm);
-  border: .5px solid transparent;
-  background: transparent;
-  color: var(--td-brand-color);
-  font-size: var(--app-text-sm);
-  font-weight: 500;
-  cursor: pointer;
-  transition: all var(--app-motion-instant);
-
-  .add-icon {
-    font-size: var(--app-text-base);
-    line-height: 1;
-    font-weight: 400;
-  }
-
-  &:hover {
-    color: var(--td-brand-color-hover);
-    background: var(--td-bg-color-secondarycontainer);
-  }
-}
-
-.model-option {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 8px;
-  cursor: pointer;
-  transition: background var(--app-motion-instant);
-  border-radius: var(--app-radius-sm);
-  margin-bottom: 2px;
-
-  &:last-child {
-    margin-bottom: 0;
-  }
-
-  &:hover {
-    background: var(--td-bg-color-secondarycontainer);
-  }
-
-  &.selected .model-option-name,
-  &.selected .model-option-check {
-    color: var(--td-brand-color);
-    font-weight: 500;
-  }
-
-  &.empty {
-    color: var(--td-text-color-placeholder);
-    cursor: default;
-    text-align: center;
-    padding: 20px 8px;
-
-    &:hover {
-      background: transparent;
-    }
-  }
-}
-
-.model-option-left {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  flex: 1;
-}
-
-.model-option-check {
-  width: 14px;
-  height: 14px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.model-option-name-wrap {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  flex: 1;
-}
-
-.model-option-name {
-  font-size: var(--app-text-sm);
-  color: var(--td-text-color-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  line-height: 1.4;
-}
-
-.model-option-raw-name {
-  font-size: var(--app-text-xs);
-  color: var(--td-text-color-placeholder);
-  flex-shrink: 0;
-}
-
-.model-option-ctx {
-  flex-shrink: 0;
-  font-size: var(--app-text-xs);
-  font-variant-numeric: tabular-nums;
-  color: var(--td-text-color-placeholder);
-  line-height: 18px;
-
-  &.is-default {
-    color: var(--td-text-color-placeholder);
-  }
 }
 
 /* Agent 模式选择下拉菜单 */

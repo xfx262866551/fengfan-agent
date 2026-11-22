@@ -271,8 +271,11 @@ const selectScenarioCard = (prompt: string) => {
     inputFieldRef.value?.focusInput();
 };
 
-const sendMsg = (value: string, modelId: string, mentionedItems: any[], imageFiles: any[] = [], attachmentFiles: any[] = [], options: SendMessageOptions = {}) => {
-    createNewSession(value, modelId, mentionedItems, imageFiles, attachmentFiles, options);
+// 任务147/A73②：对话使用端已全员去选模。首次发送不再携带模型选择——
+// modelId 形参保留（InputField 的 send-msg 签名未变），但一律以空串向后传递，
+// 权威模型由服务端默认链解析。
+const sendMsg = (value: string, _modelId: string, mentionedItems: any[], imageFiles: any[] = [], attachmentFiles: any[] = [], options: SendMessageOptions = {}) => {
+    createNewSession(value, '', mentionedItems, imageFiles, attachmentFiles, options);
 }
 
 async function createNewSession(value: string, modelId: string, mentionedItems: any[] = [], imageFiles: any[] = [], attachmentFiles: any[] = [], options: SendMessageOptions = {}) {

@@ -71,6 +71,9 @@ type SystemHandler struct {
 	userQuotaSvc service.UserStorageQuotaService
 	// startup snapshot for GET /system/capabilities; bound in router.NewRouter.
 	deploymentCapabilities DeploymentCapabilitiesData
+	// orgService 用于判定「公司管理员」：任务147/A73⑧ 起解析引擎检测与租户
+	// parser_engine_config 写入只允许公司管理员。Nil 时退回上下文 heuristic。
+	orgService interfaces.OrgStructureService
 }
 
 // NewSystemHandler creates a new system handler
@@ -89,6 +92,7 @@ func NewSystemHandler(cfg *config.Config,
 	sandboxConfigSvc *service.TenantSandboxConfigService,
 	documentProgress *service.DocumentProgressService,
 	userQuotaSvc service.UserStorageQuotaService,
+	orgService interfaces.OrgStructureService,
 ) *SystemHandler {
 	return &SystemHandler{
 		documentProgress:   documentProgress,
@@ -106,6 +110,7 @@ func NewSystemHandler(cfg *config.Config,
 		storageBackendRepo: storageBackendRepo,
 		sandboxConfigSvc:   sandboxConfigSvc,
 		userQuotaSvc:       userQuotaSvc,
+		orgService:         orgService,
 	}
 }
 
@@ -525,6 +530,12 @@ func (h *SystemHandler) ReconnectDocReader(c *gin.Context) {
 // @Success      200
 // @Router       /system/parser-engines/check [post]
 func (h *SystemHandler) CheckParserEngines(c *gin.Context) {
+	// 任务147/A73⑧：解析引擎检测会带自定义端点/密钥发起网络探测，属基础设施
+	// 配置动作，只允许公司管理员（原先只要求部门 admin）。
+	if !callerIsCompanyAdmin(c.Request.Context(), h.orgService) {
+		c.JSON(http.StatusForbidden, gin.H{"code": 1, "msg": "解析引擎配置仅公司管理员可操作"})
+		return
+	}
 	var body types.ParserEngineConfig
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(400, gin.H{"code": 1, "msg": "请求体格式错误"})

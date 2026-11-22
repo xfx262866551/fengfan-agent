@@ -6666,6 +6666,11 @@ export default {
   },
   input: {
     addModel: '添加模型',
+    // 任务147/A73①：「深度思考 · <状态>」自解释控件文案。
+    reasoningEffort: '深度思考',
+    reasoningState: '深度思考 · {state}',
+    reasoningEffortHint: '选择回答前的思考程度',
+    reasoningAlwaysOnHint: '当前默认模型固定开启深度思考，只能调整强度',
     placeholder: '输入问题或描述任务…',
     agentMode: '智能推理',
     normalMode: '快速问答',

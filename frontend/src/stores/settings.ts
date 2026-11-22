@@ -571,9 +571,15 @@ export const useSettingsStore = defineStore("settings", {
           // 与 selectAgent() 不同，这里**不**重置 KB/文件选择 —— 因为我们紧接着
           // 就要用 state 里的 KB/文件覆盖，不需要先清空再写。
         }
+        // 任务147/A73①（设计 D2 / 风险 R2）：不再用历史会话的
+        // `last_request_state.model_id` 覆写 selectedChatModelId。
+        //
+        // 原因：后台换默认模型后，老会话里存着的是当时的 models.id，恢复它等于
+        // 把界面能力判断（思考档位、视觉）拉回一个可能已删除/停用的旧模型。
+        // 模型能力来源现在只有两个权威：智能体显式配置与服务端默认链。
         if (state.model_id !== undefined) {
           const current = this.settings.conversationModels || defaultSettings.conversationModels;
-          this.settings.conversationModels = { ...current, selectedChatModelId: state.model_id || "" };
+          this.settings.conversationModels = { ...current, selectedChatModelId: "" };
         }
         // 后端会用 omitempty 省略空列表，所以缺失值表示“本会话没有 KB 范围”，
         // 而不是“保留上一个会话的选择”。后者会把过期的 @KB 继续发给服务端。

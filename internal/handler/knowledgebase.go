@@ -52,6 +52,10 @@ type KnowledgeBaseHandler struct {
 	// the editor option for enterprise KBs (A32③). Nil = no tier metadata
 	// (tests / old assembly); the response then omits the field.
 	tierMeta repository.EnterpriseTierMetaRepository
+	// orgService 用于判定「公司管理员」：任务147/A73④ 起 parser/vectorstore/
+	// storage 等基础设施配置只允许公司管理员修改。Nil 时退回上下文里的
+	// 租户信息 heuristic（见 callerIsCompanyAdmin）。
+	orgService interfaces.OrgStructureService
 }
 
 // NewKnowledgeBaseHandler creates a new knowledge base handler instance
@@ -68,6 +72,7 @@ func NewKnowledgeBaseHandler(
 	storageResolver interfaces.StorageBackendResolver,
 	profileService interfaces.KnowledgeBaseProfileService,
 	tierMeta repository.EnterpriseTierMetaRepository,
+	orgService interfaces.OrgStructureService,
 ) *KnowledgeBaseHandler {
 	return &KnowledgeBaseHandler{
 		cfg:                cfg,
@@ -82,6 +87,7 @@ func NewKnowledgeBaseHandler(
 		fileService:        fileService,
 		storageResolver:    storageResolver,
 		tierMeta:           tierMeta,
+		orgService:         orgService,
 	}
 }
 
@@ -519,6 +525,9 @@ func (h *KnowledgeBaseHandler) CreateKnowledgeBase(c *gin.Context) {
 		c.Error(err)
 		return
 	}
+	// 任务147/A73④：解析引擎规则只由公司管理员配置。非公司管理员建库时丢弃
+	// 请求体里的自定义规则，走公司默认——不报错（不打扰正常建库），但也不生效。
+	stripCompanyOnlyParserRulesOnCreate(&req, isCompanyAdminCallerForKB(c, h.orgService))
 	provider := strings.ToLower(strings.TrimSpace(req.GetStorageProvider()))
 	if provider != "" && !isStorageProviderAllowed(provider) {
 		c.Error(apperrors.NewBadRequestError("Storage provider is not allowed by STORAGE_ALLOW_LIST"))
@@ -916,6 +925,9 @@ func (h *KnowledgeBaseHandler) UpdateKnowledgeBase(c *gin.Context) {
 		_ = c.Error(err)
 		return
 	}
+	// 任务147/A73④：非公司管理员改库时解析引擎规则保持库内现值——既不能用
+	// 请求体覆盖成自定义引擎，也不能用空值把公司下发的规则清掉。
+	keepStoredParserRulesOnUpdate(currentKB, req.Config, isCompanyAdminCallerForKB(c, h.orgService))
 	if req.Config != nil {
 		probe := &types.KnowledgeBase{
 			ChunkingConfig: req.Config.ChunkingConfig,
@@ -1313,11 +1325,21 @@ func (h *KnowledgeBaseHandler) PatchKnowledgeBase(c *gin.Context) {
 		_ = c.Error(apperrors.NewBadRequestError("Invalid request parameters").WithDetails(err.Error()))
 		return
 	}
+	// 任务147/A73④：解析路由 Patch 是「改解析引擎」的专属动作，只有公司管理员
+	// 可以做。这里按「是否携带解析路由字段」判定，只在真的要改时才鉴权——纯业务
+	// 字段的 Patch 不受影响。
+	companyAdmin := isCompanyAdminCallerForKB(c, h.orgService)
+	if parserRoutingPatchRequested(patch) && !companyAdmin {
+		_ = c.Error(apperrors.NewForbiddenError("解析引擎配置仅公司管理员可修改"))
+		return
+	}
 	update, err := applyKnowledgeBasePatch(currentKB, patch, sections)
 	if err != nil {
 		_ = c.Error(err)
 		return
 	}
+	// 非公司管理员即便从 chunking_config 里塞入解析规则，也保持库内现值。
+	keepStoredParserRulesOnUpdate(currentKB, update.Config, companyAdmin)
 	if err := validateKnowledgeBaseSettingsUpdate(c, currentKB, update.Config, update.VLM); err != nil {
 		_ = c.Error(err)
 		return

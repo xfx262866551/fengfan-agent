@@ -493,23 +493,30 @@ func clampErr(s string) string {
 func flagPtr(v bool) *bool { return &v }
 
 // ListTables 返回某数据源探测到的表（含未启用的，管理页要展示全部）。
+//
+// 任务147 真机走查修复：数据源是公司级资产（任务114/A25），但这里原先用
+// `s.repo.Get(tenantID, id)` 直接查调用者租户——部门管理员（如市场部）打开
+// 管理页时列表能看到数据源（List 已按公司 scope），点进白名单却报
+// "datasource not found"。改为走 s.Get，与 List 同口径解析公司根租户。
 func (s *externalDataSourceService) ListTables(
 	ctx context.Context, tenantID uint64, id string,
 ) ([]*types.ExternalDBTable, error) {
-	if _, err := s.repo.Get(ctx, tenantID, id); err != nil {
-		return nil, ErrExternalDSNotFound
+	ds, err := s.Get(ctx, tenantID, id)
+	if err != nil {
+		return nil, err
 	}
-	return s.schemaRepo.ListTables(ctx, tenantID, id)
+	return s.schemaRepo.ListTables(ctx, ds.TenantID, ds.ID)
 }
 
-// ListColumns 返回某数据源探测到的列。
+// ListColumns 返回某数据源探测到的列。与 ListTables 同口径（见上）。
 func (s *externalDataSourceService) ListColumns(
 	ctx context.Context, tenantID uint64, id string,
 ) ([]*types.ExternalDBColumn, error) {
-	if _, err := s.repo.Get(ctx, tenantID, id); err != nil {
-		return nil, ErrExternalDSNotFound
+	ds, err := s.Get(ctx, tenantID, id)
+	if err != nil {
+		return nil, err
 	}
-	return s.schemaRepo.ListColumns(ctx, tenantID, id)
+	return s.schemaRepo.ListColumns(ctx, ds.TenantID, ds.ID)
 }
 
 // SetTableEnabled 勾选/取消一张表。

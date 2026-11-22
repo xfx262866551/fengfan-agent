@@ -165,10 +165,10 @@ func (s *temporaryDocumentService) parse(
 	ext := document.FileType
 	var options types.TemporaryDocumentCreateOptions
 	_ = json.Unmarshal(document.ProcessingOptions, &options)
+	currentTenant, _ := ctx.Value(types.TenantInfoContextKey).(*types.Tenant)
 	if options.ParserEngine == "" || options.ParserEngine == "auto" {
-		if tenant, ok := ctx.Value(types.TenantInfoContextKey).(*types.Tenant); ok && tenant != nil {
-			options.ParserEngine = tenant.ParserEngineConfig.ResolveChatParserEngine(ext)
-		}
+		// 任务147/A73⑤：优先公司根租户的会话解析规则（解析引擎已收归公司管理员）。
+		options.ParserEngine = companyChatParserEngine(ctx, s.tenantService, currentTenant, ext)
 	}
 	if _, ok := temporaryTextExtensions[ext]; ok && (options.ParserEngine == "" || options.ParserEngine == "auto") {
 		return string(data), nil, map[string]string{"parser": "plain_text"}, nil
@@ -196,10 +196,9 @@ func (s *temporaryDocumentService) parse(
 		FileContent: data, FileName: document.FileName, FileType: strings.TrimPrefix(ext, "."),
 		ParserEngine: parserEngine,
 	}
-	if tenant, ok := ctx.Value(types.TenantInfoContextKey).(*types.Tenant); ok && tenant != nil &&
-		tenant.ParserEngineConfig != nil {
-		request.ParserEngineOverrides = tenant.ParserEngineConfig.ToOverridesMap()
-	}
+	// 任务147/A73⑤：解析引擎覆盖参数同样优先公司根租户，部门/个人库才能用上
+	// 管理员配置的 MinerU/PaddleOCR 地址与密钥。
+	request.ParserEngineOverrides = companyParserEngineOverrides(ctx, s.tenantService, currentTenant)
 	deps := docparser.ReaderDeps{Overrides: request.ParserEngineOverrides, Remote: s.documentReader}
 	if s.tenantService != nil {
 		deps.WeKnoraCloudCredentials = s.tenantService.GetWeKnoraCloudCredentials

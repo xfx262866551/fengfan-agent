@@ -41,6 +41,9 @@ type KnowledgeHandler struct {
 	asynqClient       interfaces.TaskEnqueuer
 	spanRepo          repository.KnowledgeSpanRepository
 	backlog           backlogProbe
+	// orgService 用于判定「公司管理员」：任务147/A73④ 起上传/重解析时的
+	// 解析引擎覆盖只对公司管理员生效。Nil 时退回上下文 heuristic。
+	orgService interfaces.OrgStructureService
 }
 
 // backlogProbe tells a backlogged document (work still queued) from a stuck
@@ -97,6 +100,7 @@ func NewKnowledgeHandler(
 	asynqClient interfaces.TaskEnqueuer,
 	spanRepo repository.KnowledgeSpanRepository,
 	housekeeping *service.HousekeepingService,
+	orgService interfaces.OrgStructureService,
 ) *KnowledgeHandler {
 	var backlog backlogProbe
 	if housekeeping != nil {
@@ -114,6 +118,7 @@ func NewKnowledgeHandler(
 		userSvc:           userSvc,
 		asynqClient:       asynqClient,
 		spanRepo:          spanRepo,
+		orgService:        orgService,
 	}
 }
 
@@ -444,6 +449,10 @@ func (h *KnowledgeHandler) CreateKnowledgeFromFile(c *gin.Context) {
 			processOverrides.EnableMultimodel = enableMultimodel
 		}
 	}
+	// 任务147/A73④：上传时的解析引擎覆盖是绕过公司策略的另一条路径。
+	// 非公司管理员的自定义规则/参数在这里被剥离，白名单只留 pdf_force_scanned。
+	processOverrides = sanitizeProcessOverridesForCaller(
+		processOverrides, callerIsCompanyAdmin(ctx, h.orgService))
 
 	// 获取分类ID列表（如果提供），逗号分隔，用于知识多标签分类管理
 	tagIDs := parseCommaSeparatedTagIDs(c.PostForm("tag_ids"))
@@ -572,6 +581,9 @@ func (h *KnowledgeHandler) CreateKnowledgeFromURL(c *gin.Context) {
 	)
 
 	// Create knowledge entry from the URL
+	// 任务147/A73④：URL 导入同样可携带解析覆盖参数，非公司管理员一并剥离。
+	req.ProcessConfig = sanitizeProcessOverridesForCaller(
+		req.ProcessConfig, callerIsCompanyAdmin(ctx, h.orgService))
 	knowledge, err := h.kgService.CreateKnowledgeFromURL(
 		ctx, kbID, req.URL, req.FileName, req.FileType, req.EnableMultimodel, req.Title, req.TagIDs, req.Channel, req.ProcessConfig,
 	)
@@ -2628,6 +2640,10 @@ func (h *KnowledgeHandler) ReparseKnowledge(c *gin.Context) {
 		}
 		processOverrides = req.ProcessConfig
 	}
+	// 任务147/A73④：重解析同样是文档解析入口，非公司管理员的自定义解析参数
+	// 在这里被剥离（白名单只留 pdf_force_scanned）。
+	processOverrides = sanitizeProcessOverridesForCaller(
+		processOverrides, callerIsCompanyAdmin(ctx, h.orgService))
 
 	// Call service to reparse knowledge
 	knowledge, err := h.kgService.ReparseKnowledge(effCtx, id, processOverrides)
@@ -3462,6 +3478,9 @@ func (h *KnowledgeHandler) BatchReparseKnowledge(c *gin.Context) {
 		}
 	}
 
+	// 任务147/A73④：批量重解析与单条重解析同口径，剥离非公司管理员的解析覆盖。
+	req.ProcessConfig = sanitizeProcessOverridesForCaller(
+		req.ProcessConfig, callerIsCompanyAdmin(ctx, h.orgService))
 	taskID, err := h.enqueueKnowledgeListReparse(ctx, effectiveTenantID, kbID, ids, req.ProcessConfig)
 	if err != nil {
 		logger.Errorf(ctx, "Failed to enqueue batch knowledge reparse task: %v", err)

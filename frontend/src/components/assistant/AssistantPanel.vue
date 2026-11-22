@@ -104,8 +104,7 @@
         <ChatView v-if="assistant.sessionId && readySessionId === assistant.sessionId"
           :key="assistant.sessionId" :session_id="assistant.sessionId"
           :agent-id="BUILTIN_WEKNORA_ASSISTANT_ID" :embedded-mode="true" :initial-query="initialQuery"
-          :host-scope="hostScope" :model-id="assistant.modelId" :default-model-id="defaultModelId"
-          @update:model-id="assistant.setModel">
+          :host-scope="hostScope" :default-model-id="defaultModelId">
           <template v-if="assistant.pageSelection" #composer-chips>
             <div class="assistant-composer-context">
               <AssistantSelectionChip />
@@ -145,7 +144,7 @@
           </div>
           <div class="assistant-welcome-composer">
             <InputField ref="welcomeInput" :embedded-mode="true" compact :auto-focus="assistant.visible"
-              :model-id="assistant.modelId" :default-model-id="defaultModelId" @update:model-id="assistant.setModel"
+              :default-model-id="defaultModelId"
               @send-msg="(query) => startConversation(query)">
               <template v-if="assistant.pageSelection" #chips>
                 <div class="assistant-composer-context">
