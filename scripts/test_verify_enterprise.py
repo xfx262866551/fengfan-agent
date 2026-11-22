@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""
+Negative + positive contract tests for scripts/verify-enterprise.py (Task 144).
+
+Ensures that real regressions (overlapping SVG pill/text, forbidden WeKnora/BM25 terms,
+stale or mismatched web/ build, hardcoded minioadmin in prod compose) strictly FAIL the gate.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+_VERIFY_PATH = Path(__file__).resolve().parent / "verify-enterprise.py"
+_SPEC = importlib.util.spec_from_file_location("verify_enterprise", _VERIFY_PATH)
+assert _SPEC and _SPEC.loader
+_MOD = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(_MOD)
+
+REPO_ROOT = _MOD.REPO_ROOT
+check_deploy_contract = _MOD.check_deploy_contract
+check_svg_contract = _MOD.check_svg_contract
+check_web_parity = _MOD.check_web_parity
+
+
+class VerifyEnterpriseGateTests(unittest.TestCase):
+    def test_svg_overlap_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "screenshot-2.svg"
+            p.write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600">'
+                '<g transform="translate(96, 314)">'
+                '<rect x="466" y="45" width="124" height="26" rx="13" fill="#E0F2FE"/>'
+                '<text x="528" y="62" font-size="12" text-anchor="middle">跨部门借调</text>'
+                '<text x="90" y="65" font-size="13">这是一个故意超长碰撞到右侧胶囊徽章的正文说明文本片段用于验证</text>'
+                "</g></svg>",
+                encoding="utf-8",
+            )
+            ok, errs = check_svg_contract([p])
+            self.assertFalse(ok)
+            self.assertTrue(any("overlaps" in e for e in errs), errs)
+
+    def test_svg_forbidden_terms_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "screenshot-1.svg"
+            p.write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600">'
+                '<text x="64" y="76" font-size="18">WeKnora BM25 Engine</text>'
+                "</svg>",
+                encoding="utf-8",
+            )
+            ok, errs = check_svg_contract([p])
+            self.assertFalse(ok)
+            self.assertTrue(any("forbidden terms" in e for e in errs), errs)
+
+    def test_svg_malformed_xml_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "screenshot-broken.svg"
+            p.write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600"><rect></svg>', encoding="utf-8")
+            ok, errs = check_svg_contract([p])
+            self.assertFalse(ok)
+            self.assertTrue(any("invalid XML" in e for e in errs), errs)
+
+    def test_web_parity_hash_mismatch_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            dist = root / "dist"
+            web = root / "web"
+            dist.mkdir()
+            web.mkdir()
+            (dist / "index.html").write_text('<script src="/assets/app-111.js"></script>', encoding="utf-8")
+            (dist / "assets").mkdir()
+            (dist / "assets" / "app-111.js").write_text("console.log('new')", encoding="utf-8")
+            (web / "index.html").write_text('<script src="/assets/app-old.js"></script>', encoding="utf-8")
+            ok, errs = check_web_parity(dist, web)
+            self.assertFalse(ok)
+            self.assertTrue(any("mismatch" in e for e in errs), errs)
+
+    def test_web_parity_stale_mtime_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            dist = root / "dist"
+            web = root / "web"
+            src = root / "src"
+            for d in (dist, web, src):
+                d.mkdir()
+            (dist / "index.html").write_text("<html>v1</html>", encoding="utf-8")
+            (web / "index.html").write_text("<html>v1</html>", encoding="utf-8")
+            import os, time
+
+            old_ts = time.time() - 120
+            os.utime(web / "index.html", (old_ts, old_ts))
+            (src / "App.vue").write_text("<template>updated</template>", encoding="utf-8")
+            ok, errs = check_web_parity(dist, web, src)
+            self.assertFalse(ok)
+            self.assertTrue(any("stale web/index.html" in e for e in errs), errs)
+
+    def test_deploy_contract_minioadmin_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            shutil.copytree(REPO_ROOT / "docker", root / "docker")
+            shutil.copytree(REPO_ROOT / "deploy", root / "deploy")
+            prod = root / "docker-compose.prod.yml"
+            prod.write_text("services:\n  minio:\n    environment:\n      - MINIO_ROOT_USER=minioadmin\n", encoding="utf-8")
+            ok, errs = check_deploy_contract(root, run_compose=False)
+            self.assertFalse(ok)
+            self.assertTrue(any("minioadmin" in e for e in errs), errs)
+
+    def test_current_repo_contracts_pass(self) -> None:
+        svgs = sorted((REPO_ROOT / "frontend" / "src" / "assets" / "img").glob("screenshot-*.svg"))
+        ok_svg, err_svg = check_svg_contract(svgs, REPO_ROOT / "web" / "assets")
+        self.assertTrue(ok_svg, err_svg)
+
+        ok_web, err_web = check_web_parity(REPO_ROOT / "frontend" / "dist", REPO_ROOT / "web", REPO_ROOT / "frontend" / "src")
+        self.assertTrue(ok_web, err_web)
+
+        ok_dep, err_dep = check_deploy_contract(REPO_ROOT, run_compose=False)
+        self.assertTrue(ok_dep, err_dep)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

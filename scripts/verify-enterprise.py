@@ -1,0 +1,507 @@
+#!/usr/bin/env python3
+"""
+企业平台统一防回归验证门禁（任务144 / A17 / A48 / A68 / A69）。
+
+用法：
+  python scripts/verify-enterprise.py                  # 全量验证（含双端 Go 构建 + 全套单测 + 部署契约）
+  python scripts/verify-enterprise.py --fast           # 快速门禁（跳过 Go 二进制重编、npm ci 与 docker compose config）
+  python scripts/verify-enterprise.py --skip-go-build  # 运行全部单测与前端构建校验，仅跳过 cmd/server 二进制编出
+  python scripts/verify-enterprise.py --json-report report.json
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from typing import Any
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+FORBIDDEN_SVG_RE = re.compile(r"weknora|bm25|tf-idf", re.IGNORECASE)
+TRANSLATE_RE = re.compile(r"translate\(\s*([+-]?\d+(?:\.\d+)?)\s*(?:,\s*([+-]?\d+(?:\.\d+)?))?\s*\)")
+VIEWBOX_RE = re.compile(r"^\s*([+-]?\d+(?:\.\d+)?)\s+([+-]?\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)\s*$")
+ASSET_HREF_RE = re.compile(r'(?:src|href)=["\'](/assets/[^"\']+)["\']')
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _npm_bin() -> str:
+    if os.name == "nt":
+        return shutil.which("npm.cmd") or "npm.cmd"
+    return shutil.which("npm") or "npm"
+
+
+def _npx_bin() -> str:
+    if os.name == "nt":
+        return shutil.which("npx.cmd") or "npx.cmd"
+    return shutil.which("npx") or "npx"
+
+
+def _find_git_bash() -> str:
+    git_exe = shutil.which("git")
+    if git_exe:
+        candidate = Path(git_exe).resolve().parent.parent / "bin" / "bash.exe"
+        if candidate.is_file():
+            return str(candidate)
+    fallback = Path(r"C:\Program Files\Git\bin\bash.exe")
+    if fallback.is_file():
+        return str(fallback)
+    return shutil.which("bash") or "bash"
+
+
+def _posix_path(p: Path) -> str:
+    s = str(p.resolve())
+    if os.name == "nt" and len(s) >= 2 and s[1] == ":":
+        drive = s[0].lower()
+        rest = s[2:].replace("\\", "/")
+        return f"/{drive}{rest}"
+    return s.replace("\\", "/")
+
+
+def _run_cmd(cmd: list[str], cwd: Path, env: dict[str, str] | None = None, timeout: int = 300) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        cmd,
+        cwd=str(cwd),
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+    )
+
+
+def _run_go_bash(bash_cmd: str, repo_root: Path, timeout: int = 300) -> subprocess.CompletedProcess[str]:
+    repo_posix = _posix_path(repo_root)
+    wrapped = f'cd "{repo_posix}" && source scripts/dev-env.sh && {bash_cmd}'
+    if os.name == "nt":
+        bash = _find_git_bash()
+        return _run_cmd([bash, "-lc", wrapped], cwd=repo_root, timeout=timeout)
+    return _run_cmd(["bash", "-lc", f'cd "{repo_root}" && {bash_cmd}'], cwd=repo_root, timeout=timeout)
+
+
+def check_web_parity(
+    dist_dir: Path,
+    web_dir: Path,
+    src_dir: Path | None = None,
+) -> tuple[bool, list[str]]:
+    """Verify frontend/dist and web/ match by SHA256 and web/ is not older than frontend/src."""
+    errors: list[str] = []
+    dist_idx = dist_dir / "index.html"
+    web_idx = web_dir / "index.html"
+    if not dist_idx.is_file():
+        errors.append(f"missing dist index.html: {dist_idx}")
+        return False, errors
+    if not web_idx.is_file():
+        errors.append(f"missing web index.html: {web_idx}")
+        return False, errors
+
+    dist_html = dist_idx.read_text(encoding="utf-8", errors="replace")
+    if _sha256(dist_idx) != _sha256(web_idx):
+        errors.append("index.html SHA256 mismatch between frontend/dist and web/ (run clean dist->web sync)")
+
+    for rel_asset in sorted(set(ASSET_HREF_RE.findall(dist_html))):
+        rel = rel_asset.lstrip("/")
+        d_file = dist_dir / rel
+        w_file = web_dir / rel
+        if not d_file.is_file():
+            errors.append(f"dist missing referenced asset: {rel}")
+            continue
+        if not w_file.is_file():
+            errors.append(f"web/ missing referenced asset: {rel}")
+            continue
+        if _sha256(d_file) != _sha256(w_file):
+            errors.append(f"asset SHA256 mismatch between dist and web/: {rel}")
+
+    if src_dir is not None and src_dir.is_dir():
+        newest_src = 0.0
+        newest_path = ""
+        watched_exts = {".vue", ".ts", ".js", ".mjs", ".css", ".less", ".svg"}
+        for p in src_dir.rglob("*"):
+            if not p.is_file() or p.suffix not in watched_exts:
+                continue
+            name = p.name
+            if ".test." in name or ".spec." in name:
+                continue
+            mt = p.stat().st_mtime
+            if mt > newest_src:
+                newest_src = mt
+                newest_path = str(p)
+        web_mtime = web_idx.stat().st_mtime
+        if newest_src > web_mtime + 2.0:
+            errors.append(
+                f"stale web/index.html: source file newer than web build ({newest_path})"
+            )
+
+    return len(errors) == 0, errors
+
+
+def _char_width(ch: str, fs: float) -> float:
+    return fs * 1.05 if ord(ch) > 127 else fs * 0.62
+
+
+def _text_bbox(el: ET.Element, ox: float, oy: float) -> tuple[float, float, float, float]:
+    content = "".join(el.itertext()).strip()
+    fs = float(el.attrib.get("font-size", "12") or 12)
+    width = sum(_char_width(c, fs) for c in content)
+    x = ox + float(el.attrib.get("x", "0") or 0)
+    y = oy + float(el.attrib.get("y", "0") or 0)
+    anchor = el.attrib.get("text-anchor", "start")
+    if anchor == "middle":
+        x0, x1 = x - width / 2.0, x + width / 2.0
+    elif anchor == "end":
+        x0, x1 = x - width, x
+    else:
+        x0, x1 = x, x + width
+    return x0, y - fs * 0.85, x1, y + fs * 0.25
+
+
+def _boxes_overlap(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> bool:
+    return min(a[2], b[2]) > max(a[0], b[0]) + 1.0 and min(a[3], b[3]) > max(a[1], b[1]) + 1.0
+
+
+def _collect_svg_elements(
+    node: ET.Element,
+    ox: float,
+    oy: float,
+    rects: list[tuple[tuple[float, float, float, float], dict[str, str]]],
+    texts: list[tuple[tuple[float, float, float, float], str]],
+) -> None:
+    tx, ty = 0.0, 0.0
+    m = TRANSLATE_RE.search(node.attrib.get("transform", ""))
+    if m:
+        tx = float(m.group(1))
+        ty = float(m.group(2) or 0.0)
+    cx, cy = ox + tx, oy + ty
+
+    tag = node.tag.split("}")[-1]
+    if tag == "rect":
+        x = cx + float(node.attrib.get("x", "0") or 0)
+        y = cy + float(node.attrib.get("y", "0") or 0)
+        w = float(node.attrib.get("width", "0") or 0)
+        h = float(node.attrib.get("height", "0") or 0)
+        if w > 0 and h > 0:
+            rects.append(((x, y, x + w, y + h), node.attrib))
+    elif tag == "text":
+        txt = "".join(node.itertext()).strip()
+        if txt:
+            texts.append((_text_bbox(node, cx, cy), txt))
+
+    for child in node:
+        _collect_svg_elements(child, cx, cy, rects, texts)
+
+
+def check_svg_contract(svg_paths: list[Path], web_assets_dir: Path | None = None) -> tuple[bool, list[str]]:
+    """Validate XML integrity, zero forbidden strings, CJK text/pill geometry, and web/assets parity."""
+    errors: list[str] = []
+    if not svg_paths:
+        return False, ["no SVG files provided"]
+
+    for svg in svg_paths:
+        if not svg.is_file():
+            errors.append(f"missing SVG: {svg}")
+            continue
+        raw = svg.read_text(encoding="utf-8", errors="replace")
+        bad = FORBIDDEN_SVG_RE.findall(raw)
+        if bad:
+            errors.append(f"{svg.name}: contains forbidden terms {sorted(set(bad))}")
+
+        try:
+            root = ET.fromstring(raw)
+        except ET.ParseError as exc:
+            errors.append(f"{svg.name}: invalid XML ({exc})")
+            continue
+
+        vb = VIEWBOX_RE.match(root.attrib.get("viewBox", ""))
+        if not vb:
+            errors.append(f"{svg.name}: missing or invalid viewBox")
+            continue
+        vx0, vy0, vw, vh = map(float, vb.groups())
+        vx1, vy1 = vx0 + vw, vy0 + vh
+
+        rects: list[tuple[tuple[float, float, float, float], dict[str, str]]] = []
+        texts: list[tuple[tuple[float, float, float, float], str]] = []
+        _collect_svg_elements(root, 0.0, 0.0, rects, texts)
+
+        # Out-of-bounds text check
+        for tb, label in texts:
+            if tb[0] < vx0 - 2.0 or tb[1] < vy0 - 2.0 or tb[2] > vx1 + 2.0 or tb[3] > vy1 + 2.0:
+                errors.append(f"{svg.name}: text out of viewBox bounds: {label!r} box={tb}")
+
+        # Pill-badge vs unrelated text overlap check
+        pills = [
+            rb
+            for rb, attr in rects
+            if float(attr.get("rx", "0") or 0) >= 6.0
+            and (rb[2] - rb[0]) <= 260.0
+            and (rb[3] - rb[1]) <= 36.0
+        ]
+        for pill in pills:
+            for tb, label in texts:
+                if not _boxes_overlap(pill, tb):
+                    continue
+                t_cx = (tb[0] + tb[2]) / 2.0
+                t_cy = (tb[1] + tb[3]) / 2.0
+                center_inside = pill[0] <= t_cx <= pill[2] and pill[1] <= t_cy <= pill[3]
+                fits_inside = tb[0] >= pill[0] - 2.0 and tb[2] <= pill[2] + 2.0
+                if not (center_inside and fits_inside):
+                    errors.append(f"{svg.name}: pill {pill} overlaps/clips text {label!r} box={tb}")
+
+        if web_assets_dir is not None and web_assets_dir.is_dir():
+            src_hash = _sha256(svg)
+            built = list(web_assets_dir.glob(f"{svg.stem}-*{svg.suffix}"))
+            if not built:
+                errors.append(f"{svg.name}: missing built asset in {web_assets_dir}")
+            elif not any(_sha256(b) == src_hash for b in built):
+                errors.append(f"{svg.name}: built asset SHA256 mismatch in {web_assets_dir}")
+
+    return len(errors) == 0, errors
+
+
+def check_deploy_contract(repo_root: Path, run_compose: bool = True) -> tuple[bool, list[str]]:
+    """Verify Dockerfile.app binary entrypoint, prod compose secret hygiene, reverse proxy routes, and 3-env version split."""
+    errors: list[str] = []
+
+    dockerfile = repo_root / "docker" / "Dockerfile.app"
+    if not dockerfile.is_file():
+        errors.append("missing docker/Dockerfile.app")
+    else:
+        df_txt = dockerfile.read_text(encoding="utf-8", errors="replace")
+        for needle in ("/app/fengfan", "ln -sf /app/fengfan /app/WeKnora", 'CMD ["./fengfan"]'):
+            if needle not in df_txt:
+                errors.append(f"docker/Dockerfile.app missing contract token: {needle}")
+
+    prod_compose = repo_root / "docker-compose.prod.yml"
+    if not prod_compose.is_file():
+        errors.append("missing docker-compose.prod.yml")
+    else:
+        non_comment = [
+            line for line in prod_compose.read_text(encoding="utf-8", errors="replace").splitlines()
+            if not line.lstrip().startswith("#")
+        ]
+        if any("minioadmin" in line for line in non_comment):
+            errors.append("docker-compose.prod.yml must not contain non-comment 'minioadmin'")
+
+    caddy = repo_root / "deploy" / "Caddyfile.example"
+    if not caddy.is_file():
+        errors.append("missing deploy/Caddyfile.example")
+    else:
+        c_txt = caddy.read_text(encoding="utf-8", errors="replace")
+        for tok in ("/api/*", "/files", "/mcp/*", "/health", "flush_interval -1"):
+            if tok not in c_txt:
+                errors.append(f"deploy/Caddyfile.example missing route/stream directive: {tok}")
+
+    nginx = repo_root / "deploy" / "nginx-ssl.conf.example"
+    if not nginx.is_file():
+        errors.append("missing deploy/nginx-ssl.conf.example")
+    else:
+        n_txt = nginx.read_text(encoding="utf-8", errors="replace")
+        for tok in ("location /api/", "location = /files", "location ^~ /mcp/", "proxy_set_header Upgrade", "proxy_buffering off"):
+            if tok not in n_txt:
+                errors.append(f"deploy/nginx-ssl.conf.example missing route/WS/SSE directive: {tok}")
+
+    if run_compose:
+        base_env = os.environ.copy()
+        base_env.update({
+            "DB_PASSWORD": "verify-dummy-db-pw",
+            "REDIS_PASSWORD": "verify-dummy-redis-pw",
+            "JWT_SECRET": "verify-dummy-jwt-secret-at-least-32-chars",
+            "SYSTEM_AES_KEY": "verify-dummy-aes-key-32bytes-ok!",
+        })
+        cases = [
+            (
+                "fengfan_only",
+                {"FENGFAN_VERSION": "v1.0.0-test"},
+                ("fengfan-app:v1.0.0-test", "fengfan-ui:v1.0.0-test", "wechatopenai/weknora-sandbox:latest", "wechatopenai/weknora-docreader:latest"),
+            ),
+            (
+                "split",
+                {"FENGFAN_VERSION": "v1.0.0-test", "UPSTREAM_WEKNORA_VERSION": "v0.2.0-up"},
+                ("fengfan-app:v1.0.0-test", "wechatopenai/weknora-sandbox:v0.2.0-up", "wechatopenai/weknora-docreader:v0.2.0-up"),
+            ),
+            (
+                "legacy_fallback",
+                {"WEKNORA_VERSION": "v0.1.9-legacy"},
+                ("fengfan-app:latest", "wechatopenai/weknora-sandbox:v0.1.9-legacy", "wechatopenai/weknora-docreader:v0.1.9-legacy"),
+            ),
+        ]
+        for label, extra, expected in cases:
+            env = base_env.copy()
+            for k in ("FENGFAN_VERSION", "UPSTREAM_WEKNORA_VERSION", "WEKNORA_VERSION"):
+                env.pop(k, None)
+            env.update(extra)
+            p = _run_cmd(
+                ["docker", "compose", "-f", "docker-compose.yml", "-f", "docker-compose.prod.yml", "--profile", "erp", "--profile", "full", "config"],
+                cwd=repo_root,
+                env=env,
+                timeout=60,
+            )
+            if p.returncode != 0:
+                errors.append(f"docker compose ({label}) failed rc={p.returncode}: {p.stderr.strip()}")
+                continue
+            for exp in expected:
+                if exp not in p.stdout:
+                    errors.append(f"docker compose ({label}) missing resolved image: {exp}")
+
+    return len(errors) == 0, errors
+
+
+def _run_gate(name: str, fn: Any) -> dict[str, Any]:
+    t0 = time.perf_counter()
+    ok, details = fn()
+    dur = round(time.perf_counter() - t0, 2)
+    status = "PASS" if ok else "FAIL"
+    print(f"[{status}] {name} ({dur:.2f}s)")
+    if not ok:
+        for d in details[:12]:
+            print(f"       - {d}")
+    return {"name": name, "ok": ok, "status": status, "duration_s": dur, "details": details}
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Run unified enterprise verification gates.")
+    ap.add_argument("--fast", action="store_true", help="Skip slow Go builds, npm ci --dry-run, and docker compose config checks.")
+    ap.add_argument("--skip-go-build", action="store_true", help="Skip cmd/server binary compilation.")
+    ap.add_argument("--skip-go", action="store_true", help="Skip Go build and Go tests.")
+    ap.add_argument("--json-report", type=str, default="", help="Optional JSON summary output path.")
+    args = ap.parse_args()
+
+    results: list[dict[str, Any]] = []
+    fe_dir = REPO_ROOT / "frontend"
+
+    if not args.skip_go and not args.fast and not args.skip_go_build:
+        def g_go_build() -> tuple[bool, list[str]]:
+            errs: list[str] = []
+            suffix = ".exe" if os.name == "nt" else ""
+            with tempfile.TemporaryDirectory() as tmpdir:
+                tmp = Path(tmpdir)
+                for label, tags in [("standard", "sqlite_fts5"), ("desktop", "sqlite_fts5 desktop")]:
+                    out_bin = _posix_path(tmp / f"server-{label}{suffix}")
+                    p = _run_go_bash(f'go build -o "{out_bin}" -tags "{tags}" ./cmd/server', REPO_ROOT, timeout=300)
+                    if p.returncode != 0:
+                        errs.append(f"{label} build failed: {(p.stderr or p.stdout).strip()[:800]}")
+            return len(errs) == 0, errs
+
+        results.append(_run_gate("Go dual build (sqlite_fts5 + desktop)", g_go_build))
+
+    if not args.skip_go:
+        def g_go_tests() -> tuple[bool, list[str]]:
+            cmds = [
+                ("agent/tools", 'go test -tags sqlite_fts5 ./internal/agent/tools -run "TestMarketingImage|TestDocumentWorkflow|TestQueryExternalDB|TestPersistArtifact|TestExternalDB|TestAvailableToolDefinitionsDeclareModelHandlePolicies" -count=1'),
+                ("container", 'go test -tags sqlite_fts5 ./internal/container -run "TestPostgresDSNBuilderSupportsSSLMode|TestValidateStartupSecurity|TestAutoMigrateStrictFailFast" -count=1'),
+                ("service(-race)", 'go test -tags sqlite_fts5 -race ./internal/application/service -run "TestAgentServiceMarketingImageLastConcurrentNoRace|TestDemoSeedDisabledInReleaseUnlessExplicitlyEnabled|TestUserServiceJWTSecretRejectedInReleaseMode|TestSQLChecker|TestUpdateConnectionTargetInvalidatesReadOnlyStatus|TestExternalDSDeptAdminWriteForbidden|TestRunQueryResolvesCompanyScopeFromDept|TestDingTalk|TestDocumentWorkflow" -count=1'),
+                ("database", 'go test -tags sqlite_fts5 ./internal/database/... -count=1'),
+                ("router", 'go test -tags sqlite_fts5 ./internal/router -run "TestBuildCORSConfigFromEnv|TestRegisterDingTalkSSORoutes|TestExternalDSEndToEnd" -count=1'),
+            ]
+            errs: list[str] = []
+            for label, cmd in cmds:
+                p = _run_go_bash(cmd, REPO_ROOT, timeout=300)
+                combined = (p.stdout or "") + "\n" + (p.stderr or "")
+                if p.returncode != 0:
+                    errs.append(f"{label} failed rc={p.returncode}: {combined.strip()[-1000:]}")
+                elif "[no tests to run]" in combined:
+                    errs.append(f"{label} matched [no tests to run] — filter drifted")
+            return len(errs) == 0, errs
+
+        results.append(_run_gate("Go enterprise regression & -race suites", g_go_tests))
+
+    if not args.fast:
+        def g_npm_ci() -> tuple[bool, list[str]]:
+            p = _run_cmd([_npm_bin(), "ci", "--dry-run"], cwd=fe_dir, timeout=120)
+            if p.returncode != 0:
+                return False, [(p.stderr or p.stdout).strip()[:800]]
+            return True, []
+
+        results.append(_run_gate("Frontend lockfile parity (npm ci --dry-run)", g_npm_ci))
+
+    def g_fe_type_and_i18n() -> tuple[bool, list[str]]:
+        errs: list[str] = []
+        for label, cmd in [
+            ("type-check", [_npm_bin(), "run", "type-check"]),
+            ("check-i18n", [_npm_bin(), "run", "check-i18n"]),
+        ]:
+            p = _run_cmd(cmd, cwd=fe_dir, timeout=180)
+            if p.returncode != 0:
+                errs.append(f"{label} failed: {(p.stderr or p.stdout).strip()[-1000:]}")
+        return len(errs) == 0, errs
+
+    results.append(_run_gate("Frontend type-check + expanded i18n guard", g_fe_type_and_i18n))
+
+    def g_fe_tests() -> tuple[bool, list[str]]:
+        tests = [
+            "src/assets/theme/styleGuard.test.mjs",
+            "src/i18n/brand.test.ts",
+            "src/utils/canvasHistoryRestore.test.ts",
+            "src/components/chat/CanvasPanel.test.ts",
+            "src/composables/useChatStreamHandler.historyRestore.test.ts",
+        ]
+        for glob_pat in ["AgentStreamDisplay.*.test.*"]:
+            for m in sorted((fe_dir / "src" / "views" / "chat" / "components").glob(glob_pat)):
+                tests.append(str(m.relative_to(fe_dir)).replace("\\", "/"))
+        p = _run_cmd([_npx_bin(), "tsx", "--test", *tests], cwd=fe_dir, timeout=120)
+        if p.returncode != 0:
+            return False, [(p.stderr or p.stdout).strip()[-1200:]]
+        return True, []
+
+    results.append(_run_gate("Frontend enterprise unit & styleGuard tests", g_fe_tests))
+
+    results.append(
+        _run_gate(
+            "Frontend dist/ vs web/ SHA256 & freshness parity",
+            lambda: check_web_parity(fe_dir / "dist", REPO_ROOT / "web", fe_dir / "src"),
+        )
+    )
+
+    svgs = sorted((fe_dir / "src" / "assets" / "img").glob("screenshot-*.svg"))
+    results.append(
+        _run_gate(
+            "Login SVG geometry, XML & branding contract",
+            lambda: check_svg_contract(svgs, REPO_ROOT / "web" / "assets"),
+        )
+    )
+
+    results.append(
+        _run_gate(
+            "Deploy, Compose 3-env & proxy security contract",
+            lambda: check_deploy_contract(REPO_ROOT, run_compose=not args.fast),
+        )
+    )
+
+    def g_mcp_erp() -> tuple[bool, list[str]]:
+        p = _run_cmd([sys.executable, "examples/mcp-erp-server/test_tools.py"], cwd=REPO_ROOT, timeout=60)
+        if p.returncode != 0:
+            return False, [(p.stderr or p.stdout).strip()[-800:]]
+        return True, []
+
+    results.append(_run_gate("MCP ERP server unit tests", g_mcp_erp))
+
+    def g_trace() -> tuple[bool, list[str]]:
+        p = _run_cmd([sys.executable, "scripts/check-trace.py", "--git-days", "7"], cwd=REPO_ROOT, timeout=60)
+        if p.returncode != 0:
+            return False, [(p.stderr or p.stdout).strip()[-800:]]
+        return True, []
+
+    results.append(_run_gate("Traceability matrix consistency (check-trace)", g_trace))
+
+    if args.json_report:
+        Path(args.json_report).write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    passed = sum(1 for r in results if r["ok"])
+    failed = len(results) - passed
+    print(f"\n=== verify-enterprise summary: {passed}/{len(results)} PASS, {failed} FAIL ===")
+    return 0 if failed == 0 else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
