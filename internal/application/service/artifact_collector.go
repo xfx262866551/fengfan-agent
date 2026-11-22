@@ -644,6 +644,11 @@ func (c *ArtifactCollector) BindArtifactsToMessage(
 	}
 }
 
+// HasCatalog reports whether the collector holds a non-nil ResourceCatalog.
+func (c *ArtifactCollector) HasCatalog() bool {
+	return c != nil && c.catalog != nil
+}
+
 // artifactKey is the string form of the (source_path, mtime) tuple used to
 // de-duplicate artifacts across messages. mtime is normalised to UTC + RFC3339
 // nano so equality is stable across time-zone or precision differences

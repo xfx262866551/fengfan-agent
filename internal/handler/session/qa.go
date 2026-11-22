@@ -2556,6 +2556,7 @@ func (h *Handler) completeAssistantMessage(
 		logger.Errorf(ctx, "Failed to persist assistant message %s: %v", assistantMessage.ID, err)
 		return err
 	}
+	bindArtifactResourcesToMessage(context.WithoutCancel(ctx), h.resourceCatalog, assistantMessage.ID, assistantMessage.Artifacts.Live())
 	h.ackBackgroundNotices(ctx, assistantMessage)
 
 	// Asynchronously index the Q&A pair into the chat history knowledge base for vector search.

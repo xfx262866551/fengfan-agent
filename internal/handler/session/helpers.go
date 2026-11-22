@@ -311,7 +311,7 @@ func (h *Handler) setupStreamHandler(
 		ctx, sessionID, assistantMessageID, requestID, tenantID, receivedAt,
 		assistantMessage, h.streamManager, eventBus, h.artifactCollector,
 		h.workspaceCheckpointer, h.sandboxIDLookup,
-	)
+	).WithResourceCatalog(h.resourceCatalog)
 	streamHandler.Subscribe()
 	return streamHandler
 }

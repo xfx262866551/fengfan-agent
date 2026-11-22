@@ -164,17 +164,15 @@ func TestCompletionAttachesDelegatedFilesWithoutParentSandbox(t *testing.T) {
 			h := NewAgentStreamHandler(
 				context.Background(), "parent", message.ID, "req", 1, time.Now(),
 				message, stream, nil, collector, nil, nil,
-			)
+			).WithResourceCatalog(catalog)
 			answer := "[A](" + files[0].URL + ")\n\n[B](" + files[1].URL + ")"
 			require.NoError(t, h.handleComplete(context.Background(), event.Event{
 				Data: event.AgentCompleteData{MessageID: message.ID, FinalAnswer: answer, Artifacts: files},
 			}))
 			require.Equal(t, files, message.Artifacts, "persist both children even when their filenames coincide")
 			require.Equal(t, answer, message.Content, "keep each exact reference and the model's prose")
-			if withCollector {
-				for _, f := range files {
-					require.Equal(t, message.ID, catalog.owners[f.URL])
-				}
+			for _, f := range files {
+				require.Equal(t, message.ID, catalog.owners[f.URL])
 			}
 			require.NoError(t, h.publishCompletion(context.Background()))
 			last := stream.events[len(stream.events)-1]
@@ -182,4 +180,47 @@ func TestCompletionAttachesDelegatedFilesWithoutParentSandbox(t *testing.T) {
 			require.Equal(t, publicArtifactViews(files), last.Data["artifacts"])
 		})
 	}
+}
+
+func TestCompletionBindsToolArtifactsViaSetupStreamHandlerWithoutCollector(t *testing.T) {
+	catalog := &delegatedArtifactCatalog{owners: map[string]string{}}
+	stream := &completionEventRecorder{}
+	bus := event.NewEventBus()
+	msg := &types.Message{ID: "assistant-msg-1", SessionID: "sess-1", Role: "assistant"}
+	handler := &Handler{
+		streamManager:   stream,
+		resourceCatalog: catalog,
+	}
+	sh := handler.setupStreamHandler(context.Background(), "sess-1", msg.ID, "req-1", 1, time.Now(), msg, bus)
+
+	artRef := "resource://" + strings.Repeat("t", types.ResourceHandleLength)
+	err := sh.handleComplete(context.Background(), event.Event{
+		Data: event.AgentCompleteData{
+			MessageID:   msg.ID,
+			FinalAnswer: "已生成海报",
+			AgentSteps: []types.AgentStep{{
+				ToolCalls: []types.ToolCall{{
+					Name: "generate_marketing_image",
+					Result: &types.ToolResult{
+						Success: true,
+						Output:  "ok",
+						Data: map[string]any{
+							"display_type": "marketing_image",
+							"image_url":    artRef,
+							"tool_artifact": types.MessageArtifact{
+								URL:        artRef,
+								FileName:   "poster.png",
+								FileType:   ".png",
+								SourcePath: "tool://poster.png",
+							},
+						},
+					},
+				}},
+			}},
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, msg.ID, catalog.owners[artRef])
+	require.Len(t, msg.Artifacts, 1)
+	require.Equal(t, artRef, msg.Artifacts[0].URL)
 }

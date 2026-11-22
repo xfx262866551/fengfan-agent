@@ -161,6 +161,8 @@ type agentService struct {
 	marketingImageLastOnce sync.Once
 	// docWorkflows 文档工作流服务（任务116/A67①②）。nil = 不注册该工具。
 	docWorkflows tools.DocumentWorkflowCreator
+	// resourceCatalog 任务136/P1-1：工具产物资源目录，用于在无沙箱部署下登记与绑定产物消息归属。
+	resourceCatalog interfaces.ResourceCatalog
 	// trajectories 任务130/A72②：Agent 回合轨迹记录器。nil = 不记录。
 	trajectories *AgentTrajectoryRecorder
 }
@@ -182,7 +184,20 @@ func (s *agentService) toolArtifactPersister() tools.ToolArtifactPersister {
 	if s.fileService == nil {
 		return nil
 	}
-	return tools.NewDBToolArtifactPersister(s.fileService, s.db)
+	return tools.NewDBToolArtifactPersister(s.fileService, s.db).WithResourceCatalog(s.resourceCatalog)
+}
+
+// WithResourceCatalog 挂载资源目录以在无沙箱/工具持久化路径登记与绑定消息产物归属。
+func (s *agentService) WithResourceCatalog(catalog interfaces.ResourceCatalog) *agentService {
+	if s != nil {
+		s.resourceCatalog = catalog
+	}
+	return s
+}
+
+// WireResourceCatalog 注入资源目录服务（nil 时静默跳过）。
+func (s *agentService) WireResourceCatalog(catalog interfaces.ResourceCatalog) {
+	s.resourceCatalog = catalog
 }
 
 // WireAgentTrajectory 注入回合轨迹记录器（任务130/A72②）。
@@ -274,6 +289,16 @@ func WireMarketingImage(svc interfaces.AgentService, generator tools.MarketingIm
 	}
 	if w, ok := svc.(wirable); ok {
 		w.WireMarketingImage(generator)
+	}
+}
+
+// WireAgentResourceCatalog 把资源目录注入 agent，用于在工具产物持久化时注册/绑定消息归属。
+func WireAgentResourceCatalog(svc interfaces.AgentService, catalog interfaces.ResourceCatalog) {
+	type resourceCatalogWirable interface {
+		WireResourceCatalog(interfaces.ResourceCatalog)
+	}
+	if w, ok := svc.(resourceCatalogWirable); ok {
+		w.WireResourceCatalog(catalog)
 	}
 }
 

@@ -635,7 +635,8 @@ func checkSensitiveColumns(segs []sqlSeg, sensitive map[string]struct{}) error {
 	return checkWildcardProjection(sqlTokens(analysis))
 }
 
-// checkWildcardProjection 拒绝除 COUNT(*) 外的一切通配投影（漏洞 3）。
+// checkWildcardProjection 拒绝除 COUNT(*) 外的一切通配投影（漏洞 3），
+// 包括 SQL Server 的 SELECT [DISTINCT|ALL] TOP ... [PERCENT] [WITH TIES] * 形式。
 func checkWildcardProjection(toks []sqlTok) error {
 	for i, tk := range toks {
 		if tk.text != "*" {
@@ -649,7 +650,9 @@ func checkWildcardProjection(toks []sqlTok) error {
 		if allowed {
 			continue
 		}
-		if prev == "." || prev == "select" || prev == "distinct" || prev == "," {
+		if prev == "." || prev == "select" || prev == "distinct" || prev == "," ||
+			(prev == "all" && i >= 2 && toks[i-2].text == "select") ||
+			isSelectTopWildcardPrefix(toks, i) {
 			return &SQLCheckError{
 				Rule: "sensitive-column",
 				Detail: "wildcard SELECT * is not allowed when sensitive columns are configured; " +
@@ -659,6 +662,64 @@ func checkWildcardProjection(toks []sqlTok) error {
 		// 其余位置的 *（乘法等）不是投影，放行。
 	}
 	return nil
+}
+
+// isSelectTopWildcardPrefix 判断 toks[starIdx] 之前是否紧接
+// SELECT [DISTINCT|ALL] TOP (<expr>)|<num> [PERCENT] [WITH TIES]。
+func isSelectTopWildcardPrefix(toks []sqlTok, starIdx int) bool {
+	j := starIdx - 1
+	if j >= 1 && toks[j].text == "ties" && toks[j-1].text == "with" {
+		j -= 2
+	}
+	if j >= 0 && toks[j].text == "percent" {
+		j--
+	}
+	if j < 0 {
+		return false
+	}
+	if toks[j].text == ")" {
+		depth := 1
+		j--
+		for j >= 0 && depth > 0 {
+			switch toks[j].text {
+			case ")":
+				depth++
+			case "(":
+				depth--
+			}
+			j--
+		}
+		if depth != 0 {
+			return false
+		}
+	} else if isAllDigits(toks[j].text) {
+		j--
+		if j >= 1 && toks[j].text == "." && isAllDigits(toks[j-1].text) {
+			j -= 2
+		}
+	} else {
+		return false
+	}
+	if j < 0 || toks[j].text != "top" {
+		return false
+	}
+	j--
+	if j >= 0 && (toks[j].text == "distinct" || toks[j].text == "all") {
+		j--
+	}
+	return j >= 0 && toks[j].text == "select"
+}
+
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // sqlCodeIdentifiers 从代码段里切出标识符（小写）。
@@ -774,16 +835,17 @@ func enforceLimit(sqlText string, maxRows int) (string, bool, []string) {
 
 var (
 	tsqlFetchTailRe  = regexp.MustCompile(`(?is)\bfetch\s+(?:next|first)\s+(\d+)\s+rows?\s+only\s*$`)
-	tsqlSelectTopRe  = regexp.MustCompile(`(?is)\bselect(\s+distinct)?\s+top\s*(?:\(\s*(\d+)\s*\)|(\d+))`)
-	tsqlSelectHeadRe = regexp.MustCompile(`(?is)\bselect(\s+distinct)?\b`)
+	tsqlSelectHeadRe = regexp.MustCompile(`(?is)\bselect(?:\s+(?:distinct|all))?\b`)
 )
 
 // AdaptCheckedSQLForDriver 将通过静态检查的 SQL 按数据源驱动方言做行数上限适配（任务139）。
 //
 //   - MySQL / PostgreSQL：保留 Check 注入的末尾 LIMIT N；
 //   - SQL Server（T-SQL 不支持 LIMIT 语法）：剥离末尾 LIMIT N，若语句已含
-//     FETCH NEXT M ROWS ONLY 或 SELECT TOP M 则在 M > maxRows 时收紧为 maxRows，
-//     否则在主 SELECT [DISTINCT] 后注入 TOP maxRows。
+//     FETCH NEXT M ROWS ONLY 则在 M > maxRows 时收紧为 maxRows；否则定位最外层主
+//     SELECT [DISTINCT|ALL]，若其已带 TOP M（非 PERCENT、非 WITH TIES 且 M <= maxRows）
+//     则保留，若带 PERCENT / WITH TIES / 表达式 / M > maxRows 则改写为严格受 maxRows
+//     约束的 TOP，未带 TOP 时在主 SELECT 后注入 TOP maxRows。
 func AdaptCheckedSQLForDriver(checkedSQL string, driver types.ExternalDBDriver, maxRows int) string {
 	if driver != types.ExternalDBSQLServer {
 		return checkedSQL
@@ -805,59 +867,217 @@ func AdaptCheckedSQLForDriver(checkedSQL string, driver types.ExternalDBDriver, 
 		return tsqlFetchTailRe.ReplaceAllString(s, fmt.Sprintf("FETCH NEXT %d ROWS ONLY", maxRows))
 	}
 
-	// 2. 已带 SELECT [DISTINCT] TOP (M) / TOP M
-	if tm := tsqlSelectTopRe.FindStringSubmatchIndex(s); tm != nil {
-		numStr := ""
-		if tm[4] >= 0 && tm[5] >= 0 {
-			numStr = s[tm[4]:tm[5]]
-		} else if tm[6] >= 0 && tm[7] >= 0 {
-			numStr = s[tm[6]:tm[7]]
-		}
-		count, err := strconv.Atoi(numStr)
-		if err == nil && count <= maxRows {
+	// 2. 定位主 SELECT [DISTINCT|ALL]（跳过 CTE / 子查询括号内 SELECT）
+	loc := findMainSelectForTop(s)
+	if loc == nil {
+		return s
+	}
+
+	// 3. 若主 SELECT 已带 TOP ...，按严格受 maxRows 约束规则校验/改写
+	if top, ok := parseSelectTopClause(s, loc[1]); ok {
+		if !top.hasPercent && !top.hasWithTies && top.isPlainInt && top.count <= maxRows {
 			return s
 		}
-		distinctPart := ""
-		if tm[2] >= 0 && tm[3] >= 0 {
-			distinctPart = s[tm[2]:tm[3]]
+		target := maxRows
+		if !top.hasPercent && top.isPlainInt && top.count <= maxRows {
+			target = top.count
 		}
-		replacement := fmt.Sprintf("SELECT%s TOP %d", distinctPart, maxRows)
-		return s[:tm[0]] + replacement + s[tm[1]:]
+		tailSpace := ""
+		if top.end < len(s) && !isSQLSpaceByte(s[top.end]) {
+			tailSpace = " "
+		}
+		return s[:top.start] + fmt.Sprintf("TOP %d", target) + tailSpace + s[top.end:]
 	}
 
-	// 3. 在主 SELECT（对于 WITH CTE AS (...) SELECT ... 取最后一个主顶层或首个主 SELECT）注入 TOP N
-	loc := findMainSelectForTop(s)
-	if loc != nil {
-		distinctPart := ""
-		if loc[2] >= 0 && loc[3] >= 0 {
-			distinctPart = s[loc[2]:loc[3]]
-		}
-		replacement := fmt.Sprintf("SELECT%s TOP %d", distinctPart, maxRows)
-		return s[:loc[0]] + replacement + s[loc[1]:]
+	// 4. 主 SELECT 未带 TOP：在其后注入 TOP maxRows
+	tailSpace := ""
+	if loc[1] < len(s) && !isSQLSpaceByte(s[loc[1]]) {
+		tailSpace = " "
 	}
-	return s
+	return s[:loc[1]] + fmt.Sprintf(" TOP %d", maxRows) + tailSpace + s[loc[1]:]
 }
 
-// findMainSelectForTop 找到最外层主查询的 SELECT [DISTINCT] 位置（跳过 CTE 括号内的 SELECT）。
+type tsqlTopClause struct {
+	start       int
+	end         int
+	hasPercent  bool
+	hasWithTies bool
+	isPlainInt  bool
+	count       int
+}
+
+func isSQLSpaceByte(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\r' || b == '\n'
+}
+
+func skipSQLSpaces(s string, i int) int {
+	for i < len(s) && isSQLSpaceByte(s[i]) {
+		i++
+	}
+	return i
+}
+
+func matchSQLWordCI(s string, i int, word string) bool {
+	if i < 0 || i+len(word) > len(s) {
+		return false
+	}
+	if !strings.EqualFold(s[i:i+len(word)], word) {
+		return false
+	}
+	if i > 0 && isIdentChar(s[i-1]) {
+		return false
+	}
+	after := i + len(word)
+	return after == len(s) || !isIdentChar(s[after])
+}
+
+// parseSelectTopClause 在主 SELECT [DISTINCT|ALL] 结尾位置之后解析可选的
+// TOP (<expr>)|<num> [PERCENT] [WITH TIES] 子句。
+func parseSelectTopClause(s string, afterSelectIdx int) (tsqlTopClause, bool) {
+	i := skipSQLSpaces(s, afterSelectIdx)
+	if !matchSQLWordCI(s, i, "top") {
+		return tsqlTopClause{}, false
+	}
+	topStart := i
+	i = skipSQLSpaces(s, i+3)
+	if i >= len(s) {
+		return tsqlTopClause{}, false
+	}
+
+	var isPlainInt bool
+	var count int
+	if s[i] == '(' {
+		depth := 1
+		openIdx := i
+		i++
+		inQuote := false
+		for i < len(s) && depth > 0 {
+			ch := s[i]
+			if inQuote {
+				if ch == '\'' {
+					if i+1 < len(s) && s[i+1] == '\'' {
+						i += 2
+						continue
+					}
+					inQuote = false
+				} else if ch == '\\' && i+1 < len(s) {
+					i += 2
+					continue
+				}
+				i++
+				continue
+			}
+			switch ch {
+			case '\'':
+				inQuote = true
+			case '(':
+				depth++
+			case ')':
+				depth--
+				if depth == 0 {
+					expr := strings.TrimSpace(s[openIdx+1 : i])
+					if isAllDigits(expr) {
+						if n, err := strconv.Atoi(expr); err == nil {
+							isPlainInt = true
+							count = n
+						}
+					}
+				}
+			}
+			i++
+		}
+		if depth != 0 {
+			return tsqlTopClause{}, false
+		}
+	} else {
+		tokStart := i
+		for i < len(s) && !isSQLSpaceByte(s[i]) && s[i] != '(' && s[i] != ',' && s[i] != '*' && s[i] != ';' {
+			i++
+		}
+		tok := s[tokStart:i]
+		if tok == "" {
+			return tsqlTopClause{}, false
+		}
+		if isAllDigits(tok) {
+			if n, err := strconv.Atoi(tok); err == nil {
+				isPlainInt = true
+				count = n
+			}
+		}
+	}
+
+	topEnd := i
+	hasPercent := false
+	hasWithTies := false
+	j := skipSQLSpaces(s, i)
+	if matchSQLWordCI(s, j, "percent") {
+		hasPercent = true
+		j += len("percent")
+		topEnd = j
+		j = skipSQLSpaces(s, j)
+	}
+	if matchSQLWordCI(s, j, "with") {
+		k := skipSQLSpaces(s, j+len("with"))
+		if matchSQLWordCI(s, k, "ties") {
+			hasWithTies = true
+			topEnd = k + len("ties")
+		}
+	}
+
+	return tsqlTopClause{
+		start:       topStart,
+		end:         topEnd,
+		hasPercent:  hasPercent,
+		hasWithTies: hasWithTies,
+		isPlainInt:  isPlainInt,
+		count:       count,
+	}, true
+}
+
+// findMainSelectForTop 找到最外层主查询的 SELECT [DISTINCT|ALL] 位置
+// （跳过引号/方括号标识符、字符串字面量与 CTE/子查询括号内的 SELECT）。
 func findMainSelectForTop(s string) []int {
 	depth := 0
-	inSingleQuote := false
-	for i := 0; i < len(s); i++ {
+	for i := 0; i < len(s); {
 		ch := s[i]
-		if ch == '\'' {
-			inSingleQuote = !inSingleQuote
-			continue
-		}
-		if inSingleQuote {
-			continue
-		}
-		switch ch {
-		case '(':
+		switch {
+		case ch == '\'':
+			i++
+			for i < len(s) {
+				if s[i] == '\'' {
+					if i+1 < len(s) && s[i+1] == '\'' {
+						i += 2
+						continue
+					}
+					i++
+					break
+				}
+				if s[i] == '\\' && i+1 < len(s) {
+					i += 2
+					continue
+				}
+				i++
+			}
+		case ch == '"' || ch == '`' || ch == '[':
+			closer := ch
+			if ch == '[' {
+				closer = ']'
+			}
+			i++
+			for i < len(s) && s[i] != closer {
+				i++
+			}
+			if i < len(s) {
+				i++
+			}
+		case ch == '(':
 			depth++
-		case ')':
+			i++
+		case ch == ')':
 			if depth > 0 {
 				depth--
 			}
+			i++
 		default:
 			if depth == 0 && (i == 0 || !isIdentChar(s[i-1])) {
 				if loc := tsqlSelectHeadRe.FindStringSubmatchIndex(s[i:]); loc != nil && loc[0] == 0 {
@@ -872,6 +1092,7 @@ func findMainSelectForTop(s string) []int {
 					return adjusted
 				}
 			}
+			i++
 		}
 	}
 	return tsqlSelectHeadRe.FindStringSubmatchIndex(s)

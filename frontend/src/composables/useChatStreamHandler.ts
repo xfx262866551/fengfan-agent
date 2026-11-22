@@ -42,8 +42,28 @@ function pushMarketingImageToCanvas(dataPayload: Record<string, unknown>) {
   const source = candidates.find((src) => src && src.image_data_uri === dataURI) || dataPayload
   const pick = (k: string) => (typeof source[k] === 'string' ? (source[k] as string) : '')
   const title = [pick('model'), pick('size'), pick('ratio')].filter(Boolean).join(' · ') || 'marketing image'
+  const sessionId = pick('session_id') || undefined
+  const messageId = pick('message_id') || undefined
+  const rawIndex = source.artifact_index
+  const artifactIndex =
+    typeof rawIndex === 'number' && Number.isInteger(rawIndex) && rawIndex >= 0
+      ? rawIndex
+      : undefined
   // store 在事件回调里才激活使用（此时 pinia 已初始化）。
-  useChatCanvasStore().openWith({ kind: 'image', title, data: dataURI })
+  useChatCanvasStore().openWith({
+    kind: 'image',
+    title,
+    data: dataURI,
+    ...(sessionId || messageId || artifactIndex !== undefined
+      ? {
+          artifactRef: {
+            ...(sessionId ? { sessionId } : {}),
+            ...(messageId ? { messageId } : {}),
+            ...(artifactIndex !== undefined ? { artifactIndex } : {}),
+          },
+        }
+      : {}),
+  })
 }
 
 /**

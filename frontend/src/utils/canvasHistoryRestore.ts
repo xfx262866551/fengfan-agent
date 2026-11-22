@@ -166,6 +166,7 @@ export function extractCanvasPayloadsFromMessages(
     const msg = asRecord(rawMsg)
     if (!msg || msg.role !== 'assistant') continue
     const msgId = String(msg.id || msg.request_id || '').trim()
+    const effectiveSessionId = String(sessionId || msg.session_id || '').trim()
     const msgCreatedAt = parseTimestamp(msg.created_at)
     const rawArtifacts = Array.isArray(msg.artifacts) ? msg.artifacts : []
     const liveImageArtifacts: Array<{ index: number; record: AnyRecord }> = []
@@ -219,10 +220,20 @@ export function extractCanvasPayloadsFromMessages(
           if (!td.image_url && artUrl) td.image_url = artUrl
           if (td.artifact_index === undefined) td.artifact_index = matchedArtifact.index
         }
-        if (sessionId && !td.session_id) td.session_id = sessionId
+        if (effectiveSessionId && !td.session_id) td.session_id = effectiveSessionId
         if (msgId && !td.message_id) td.message_id = msgId
 
-        if (!imgSrc) continue
+        const artifactIndex =
+          typeof td.artifact_index === 'number' &&
+          Number.isInteger(td.artifact_index) &&
+          td.artifact_index >= 0
+            ? td.artifact_index
+            : matchedArtifact?.index
+        const refSessionId = pickStr([td], 'session_id') || effectiveSessionId
+        const refMsgId = pickStr([td], 'message_id') || msgId
+        const hasArtifactRef = Boolean(refSessionId && refMsgId && artifactIndex !== undefined)
+
+        if (!imgSrc && !hasArtifactRef) continue
         const title =
           [
             pickStr(candidates, 'model'),
@@ -231,12 +242,21 @@ export function extractCanvasPayloadsFromMessages(
           ]
             .filter(Boolean)
             .join(' · ') || 'marketing image'
+        const artifactRef =
+          refSessionId || refMsgId || artifactIndex !== undefined
+            ? {
+                ...(refSessionId ? { sessionId: refSessionId } : {}),
+                ...(refMsgId ? { messageId: refMsgId } : {}),
+                ...(artifactIndex !== undefined ? { artifactIndex } : {}),
+              }
+            : undefined
         out.push({
           payload: {
             kind: 'image',
             title,
             data: imgSrc,
             createdAt: ts,
+            ...(artifactRef ? { artifactRef } : {}),
           },
         })
       } else if (call.toolName === 'submit_document_workflow') {

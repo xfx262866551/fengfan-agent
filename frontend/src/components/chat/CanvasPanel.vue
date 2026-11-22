@@ -132,9 +132,14 @@
                 :src="canvas.content.data" :title="canvas.content.title"
                 referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-forms" />
             <div v-else-if="canvas.content.kind === 'image'" class="canvas-image-wrap">
-              <img v-if="resolvedImageSrc" class="canvas-image" :src="resolvedImageSrc" :alt="canvas.content.title"
-                  referrerpolicy="no-referrer" @load="imageReady = true" />
-              <t-loading v-if="!imageReady" size="small" class="canvas-image-loading" />
+              <img v-if="resolvedImageSrc && !imageLoadFailed" :key="resolvedImageSrc" class="canvas-image"
+                  :src="resolvedImageSrc" :alt="canvas.content.title" referrerpolicy="no-referrer"
+                  @load="handleImageLoad" @error="handleImageError" />
+              <div v-else-if="imageLoadFailed" class="canvas-image-error">
+                <t-icon name="error-circle" size="28px" />
+                <p>{{ t('agentStream.marketingImage.stale') }}</p>
+              </div>
+              <t-loading v-if="!imageReady && !imageLoadFailed" size="small" class="canvas-image-loading" />
             </div>
           </template>
           <div v-else class="canvas-empty">
@@ -169,7 +174,7 @@ import { getMarketingConfig } from '@/api/marketing'
 import { createDocumentWorkflow, exportDocumentWorkflow, submitDocumentWorkflow, type DocumentType } from '@/api/document-workflow'
 import { getEnterpriseCopy } from '@/i18n/enterpriseOverrides'
 import { shouldShowWorkflowGate } from '@/utils/canvasGate'
-import { isDirectDisplayImageUrl, resolveCanvasImageUrl } from '@/utils/protectedImageLoader'
+import { createCanvasImageLoader, isDirectDisplayImageUrl, resolveCanvasImageUrl } from '@/utils/protectedImageLoader'
 
 const { t, locale } = useI18n()
 const canvas = useChatCanvasStore()
@@ -299,24 +304,61 @@ const continueEditTitle = computed(() =>
 )
 
 const imageReady = ref(false)
+const imageLoadFailed = ref(false)
 const resolvedImageSrc = ref('')
+const imageLoader = createCanvasImageLoader(resolveCanvasImageUrl, (state) => {
+  resolvedImageSrc.value = state.resolvedSrc
+  imageReady.value = !state.loading && !state.error && Boolean(state.resolvedSrc)
+  imageLoadFailed.value = state.error
+})
+
 watch(
-  () => [canvas.content?.kind, canvas.content?.data],
-  async ([kind, rawData]) => {
-    imageReady.value = false
-    if (kind !== 'image' || !rawData) {
-      resolvedImageSrc.value = ''
+  () => [
+    canvas.content?.kind,
+    canvas.content?.data,
+    canvas.content?.artifactRef?.sessionId,
+    canvas.content?.artifactRef?.messageId,
+    canvas.content?.artifactRef?.artifactIndex,
+    canvas.activeSessionId,
+  ],
+  async ([kind, rawData, refSessionId, refMessageId, refArtifactIndex, activeSessionId]) => {
+    if (kind !== 'image') {
+      await imageLoader.load(null)
       return
     }
-    const raw = String(rawData).trim()
-    if (isDirectDisplayImageUrl(raw)) {
-      resolvedImageSrc.value = raw
-      return
-    }
-    resolvedImageSrc.value = await resolveCanvasImageUrl(raw)
+    const sessionId =
+      (typeof refSessionId === 'string' && refSessionId) ||
+      (typeof activeSessionId === 'string' && activeSessionId) ||
+      undefined
+    const messageId = typeof refMessageId === 'string' && refMessageId ? refMessageId : undefined
+    const artifactIndex =
+      typeof refArtifactIndex === 'number' && Number.isInteger(refArtifactIndex) && refArtifactIndex >= 0
+        ? refArtifactIndex
+        : undefined
+    await imageLoader.load({
+      kind: 'image',
+      data: rawData ? String(rawData) : '',
+      ...(sessionId || messageId || artifactIndex !== undefined
+        ? {
+            artifactRef: {
+              ...(sessionId ? { sessionId } : {}),
+              ...(messageId ? { messageId } : {}),
+              ...(artifactIndex !== undefined ? { artifactIndex } : {}),
+            },
+          }
+        : {}),
+    })
   },
   { immediate: true },
 )
+
+function handleImageLoad() {
+  imageLoader.markLoaded()
+}
+
+function handleImageError() {
+  imageLoader.markError()
+}
 
 const title = computed(() => canvas.content?.title ?? '')
 
@@ -436,8 +478,16 @@ async function download() {
       return
     }
     if (payload.kind === 'image') {
-      // 图片优先取真实字节（跨域失败时降级为新窗口打开，让用户手动保存）。
-      const targetUrl = resolvedImageSrc.value || payload.data
+      // 图片优先取真实字节（跨域或未解析完成时补传 artifactRef 拉取，失败后不直接跳转非 HTTP 协议地址）。
+      const fallbackSessionId = payload.artifactRef?.sessionId || canvas.activeSessionId || undefined
+      const targetUrl =
+        resolvedImageSrc.value ||
+        (await resolveCanvasImageUrl(payload.data, {
+          sessionId: fallbackSessionId,
+          messageId: payload.artifactRef?.messageId,
+          artifactIndex: payload.artifactRef?.artifactIndex,
+        }))
+      if (!targetUrl) throw new Error('image unavailable')
       const resp = await fetch(targetUrl, { mode: 'cors' })
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
       saveBlob(await resp.blob(), filename)
@@ -450,7 +500,7 @@ async function download() {
     )
   } catch (error) {
     MessagePlugin.warning(t('chat.canvas.downloadFallback'))
-    if (payload.kind !== 'text') {
+    if (payload.kind === 'webpage' || (payload.kind === 'image' && isDirectDisplayImageUrl(payload.data))) {
       window.open(payload.data, '_blank', 'noopener')
     }
   }
@@ -623,6 +673,22 @@ function stopResize() {
 }
 
 .canvas-image-loading { margin: 24px auto; }
+
+.canvas-image-error {
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  max-width: 320px;
+  text-align: center;
+  color: var(--td-text-color-secondary);
+  font-size: var(--app-text-sm);
+
+  p { margin: 0; }
+}
 
 .canvas-empty {
   flex: 1;

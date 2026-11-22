@@ -11,6 +11,23 @@ export interface ResolveCanvasImageOptions {
   artifactIndex?: number
 }
 
+export interface CanvasImageTarget {
+  kind?: string
+  data?: string
+  artifactRef?: ResolveCanvasImageOptions
+}
+
+export interface CanvasImageState {
+  resolvedSrc: string
+  loading: boolean
+  error: boolean
+}
+
+export type CanvasImageResolver = (
+  rawUrl: string | undefined | null,
+  options?: ResolveCanvasImageOptions,
+) => Promise<string>
+
 const blobUrlCache = new Map<string, string>()
 const inflightLoads = new Map<string, Promise<string>>()
 
@@ -130,4 +147,95 @@ export async function resolveCanvasImageUrl(
 
   inflightLoads.set(cacheKey, task)
   return task
+}
+
+function hasUsableArtifactRef(ref?: ResolveCanvasImageOptions): boolean {
+  if (!ref) return false
+  return Boolean(
+    String(ref.sessionId || '').trim() &&
+      String(ref.messageId || '').trim() &&
+      typeof ref.artifactIndex === 'number' &&
+      Number.isInteger(ref.artifactIndex) &&
+      ref.artifactIndex >= 0,
+  )
+}
+
+/**
+ * 画布图片加载控制器：提供递增 seq 竞态保护、artifactRef 透传、以及解析失败 / <img> 报错时的
+ * loading 终止与错误态切换，抽离为纯 TS 便于节点单测直接验证。
+ */
+export function createCanvasImageLoader(
+  resolver: CanvasImageResolver = resolveCanvasImageUrl,
+  onStateChange?: (state: CanvasImageState) => void,
+) {
+  let requestSeq = 0
+  let state: CanvasImageState = {
+    resolvedSrc: '',
+    loading: false,
+    error: false,
+  }
+
+  const updateState = (next: CanvasImageState): CanvasImageState => {
+    state = next
+    onStateChange?.(state)
+    return state
+  }
+
+  async function load(target: CanvasImageTarget | null | undefined): Promise<CanvasImageState> {
+    const seq = ++requestSeq
+    if (!target || target.kind !== 'image') {
+      return updateState({ resolvedSrc: '', loading: false, error: false })
+    }
+
+    const raw = String(target.data || '').trim()
+    const artifactRef = target.artifactRef
+    if (!raw && !hasUsableArtifactRef(artifactRef)) {
+      return updateState({ resolvedSrc: '', loading: false, error: true })
+    }
+
+    if (isDirectDisplayImageUrl(raw)) {
+      if (state.resolvedSrc === raw && !state.error) {
+        return state
+      }
+      return updateState({ resolvedSrc: raw, loading: true, error: false })
+    }
+
+    updateState({ resolvedSrc: '', loading: true, error: false })
+    let resolved = ''
+    try {
+      resolved = String((await resolver(raw, artifactRef)) || '').trim()
+    } catch {
+      resolved = ''
+    }
+
+    if (seq !== requestSeq) {
+      return state
+    }
+    if (!resolved) {
+      return updateState({ resolvedSrc: '', loading: false, error: true })
+    }
+    return updateState({ resolvedSrc: resolved, loading: true, error: false })
+  }
+
+  function markLoaded(seq = requestSeq): CanvasImageState {
+    if (seq !== requestSeq || !state.resolvedSrc) {
+      return state
+    }
+    return updateState({ ...state, loading: false, error: false })
+  }
+
+  function markError(seq = requestSeq): CanvasImageState {
+    if (seq !== requestSeq) {
+      return state
+    }
+    return updateState({ resolvedSrc: '', loading: false, error: true })
+  }
+
+  return {
+    load,
+    markLoaded,
+    markError,
+    getState: (): CanvasImageState => state,
+    currentSeq: (): number => requestSeq,
+  }
 }

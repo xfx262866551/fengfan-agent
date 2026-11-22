@@ -615,6 +615,10 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Invoke(func(svc interfaces.AgentService, audit interfaces.AuditLogService) {
 		service.WireAgentAudit(svc, audit)
 	}))
+	// P1-1：无沙箱或内置工具直接落盘产物时，确保 ResourceCatalog 接入以绑定消息归属。
+	must(container.Invoke(func(svc interfaces.AgentService, catalog interfaces.ResourceCatalog) {
+		service.WireAgentResourceCatalog(svc, catalog)
+	}))
 	must(container.Provide(service.NewHousekeepingService))
 	must(container.Invoke(startHousekeepingService))
 	logger.Debugf(ctx, "[Container] Knowledge housekeeping runner registered")
@@ -1275,9 +1279,10 @@ func initRedisClient() (*redis.Client, error) {
 	return client, nil
 }
 
-// ValidateStartupSecurity 校验生产模式（GIN_MODE=release）启动期必填安全密钥（任务137/#6）：
+// ValidateStartupSecurity 校验生产模式（GIN_MODE=release）启动期必填安全密钥与对象存储凭据（任务137/#6）：
 //   - JWT_SECRET 不能为空、不能是示例占位弱口令，且长度 >= 16 字节；
-//   - SYSTEM_AES_KEY 必须配置且长度严格等于 32 字节（AES-256 要求）。
+//   - SYSTEM_AES_KEY 必须配置且长度严格等于 32 字节（AES-256 要求）；
+//   - 当 STORAGE_TYPE=minio 时，禁止空或默认 minioadmin 凭据。
 func ValidateStartupSecurity(ginMode, jwtSecret, aesKey string) error {
 	return service.ValidateProductionSecrets(ginMode, jwtSecret, aesKey)
 }

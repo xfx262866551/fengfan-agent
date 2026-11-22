@@ -54,6 +54,8 @@ const inlineDataUri = computed(() => {
   return isDirectDisplayImageUrl(uri) ? uri : ''
 })
 
+let imageResolveSeq = 0
+
 watch(
   () => [
     record.value.image_data_uri,
@@ -63,6 +65,7 @@ watch(
     record.value.artifact_index,
   ],
   async () => {
+    const seq = ++imageResolveSeq
     if (inlineDataUri.value) {
       resolvedPersistedSrc.value = ''
       resolving.value = false
@@ -83,13 +86,18 @@ watch(
     }
     resolving.value = true
     try {
-      resolvedPersistedSrc.value = await resolveCanvasImageUrl(rawUrl, {
+      const resolved = await resolveCanvasImageUrl(rawUrl, {
         sessionId: record.value.session_id,
         messageId: record.value.message_id,
         artifactIndex: record.value.artifact_index,
       })
+      if (seq === imageResolveSeq) {
+        resolvedPersistedSrc.value = resolved
+      }
     } finally {
-      resolving.value = false
+      if (seq === imageResolveSeq) {
+        resolving.value = false
+      }
     }
   },
   { immediate: true },
@@ -112,12 +120,30 @@ const altText = computed(() => {
 })
 
 function openInCanvas() {
-  const src = imageSrc.value || String(record.value.image_url || '').trim()
-  if (!src) return
+  const rawUrl = String(record.value.image_url || '').trim()
+  const sessionId = String(record.value.session_id || '').trim() || undefined
+  const messageId = String(record.value.message_id || '').trim() || undefined
+  const artifactIndex =
+    typeof record.value.artifact_index === 'number' &&
+    Number.isInteger(record.value.artifact_index) &&
+    record.value.artifact_index >= 0
+      ? record.value.artifact_index
+      : undefined
+  const src = imageSrc.value || rawUrl
+  if (!src && !(sessionId && messageId && artifactIndex !== undefined)) return
   canvas.openWith({
     kind: 'image',
     title: summary.value || altText.value,
     data: src,
+    ...(sessionId || messageId || artifactIndex !== undefined
+      ? {
+          artifactRef: {
+            ...(sessionId ? { sessionId } : {}),
+            ...(messageId ? { messageId } : {}),
+            ...(artifactIndex !== undefined ? { artifactIndex } : {}),
+          },
+        }
+      : {}),
   })
 }
 </script>

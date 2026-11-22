@@ -97,6 +97,36 @@ func TestValidateStartupSecurity(t *testing.T) {
 		require.NoError(t, ValidateStartupSecurity("debug", "", ""))
 		require.NoError(t, ValidateStartupSecurity("test", "changeme", "short"))
 	})
+
+	t.Run("release mode with STORAGE_TYPE=minio rejects empty or minioadmin credentials", func(t *testing.T) {
+		t.Setenv("STORAGE_TYPE", "minio")
+		t.Setenv("MINIO_ACCESS_KEY_ID", "minioadmin")
+		t.Setenv("MINIO_SECRET_ACCESS_KEY", "prod-minio-secret-key-123")
+		err := ValidateStartupSecurity("release", validJWT, validAES)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "MINIO_ACCESS_KEY_ID")
+
+		t.Setenv("MINIO_ACCESS_KEY_ID", "prod-minio-access-key")
+		t.Setenv("MINIO_SECRET_ACCESS_KEY", "minioadmin")
+		err = ValidateStartupSecurity("release", validJWT, validAES)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "MINIO_SECRET_ACCESS_KEY")
+
+		t.Setenv("MINIO_ACCESS_KEY_ID", "")
+		t.Setenv("MINIO_SECRET_ACCESS_KEY", "prod-minio-secret-key-123")
+		err = ValidateStartupSecurity("release", validJWT, validAES)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "MINIO_ACCESS_KEY_ID")
+
+		t.Setenv("MINIO_ACCESS_KEY_ID", "prod-minio-access-key")
+		t.Setenv("MINIO_SECRET_ACCESS_KEY", "prod-minio-secret-key-123")
+		require.NoError(t, ValidateStartupSecurity("release", validJWT, validAES))
+
+		t.Setenv("GIN_MODE", "release")
+		t.Setenv("JWT_SECRET", validJWT)
+		t.Setenv("SYSTEM_AES_KEY", validAES)
+		require.NoError(t, ValidateStartupSecurityFromEnv())
+	})
 }
 
 // 任务137/#3：测试 GIN_MODE=release 或 AUTO_MIGRATE_STRICT=true 时数据库迁移失败 fail-fast。

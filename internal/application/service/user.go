@@ -126,9 +126,10 @@ func ValidateJWTSecret(ginMode, rawSecret string) error {
 	return nil
 }
 
-// ValidateProductionSecrets 在 GIN_MODE=release 启动期执行密钥强校验（fail-fast）：
+// ValidateProductionSecrets 在 GIN_MODE=release 启动期执行密钥与存储凭据强校验（fail-fast）：
 //   - 校验 JWT_SECRET 非空、非弱口令且长度 >= 16 字节；
-//   - 校验 SYSTEM_AES_KEY 非空且长度严格等于 32 字节（AES-256 要求）。
+//   - 校验 SYSTEM_AES_KEY 非空且长度严格等于 32 字节（AES-256 要求）；
+//   - 当 STORAGE_TYPE=minio 时，禁止使用空值或默认 minioadmin 凭据。
 func ValidateProductionSecrets(ginMode, rawJWTSecret, rawAESKey string) error {
 	if !strings.EqualFold(strings.TrimSpace(ginMode), "release") {
 		return nil
@@ -145,7 +146,39 @@ func ValidateProductionSecrets(ginMode, rawJWTSecret, rawAESKey string) error {
 			len(rawAESKey),
 		)
 	}
+	return ValidateProductionStorageSecrets(
+		ginMode,
+		os.Getenv("STORAGE_TYPE"),
+		os.Getenv("MINIO_ACCESS_KEY_ID"),
+		os.Getenv("MINIO_SECRET_ACCESS_KEY"),
+	)
+}
+
+// ValidateProductionStorageSecrets 校验生产模式对象存储凭据：
+// 当 GIN_MODE=release 且 STORAGE_TYPE=minio 时，拒绝空凭据或默认 minioadmin 口令。
+func ValidateProductionStorageSecrets(ginMode, storageType, minioAccessKey, minioSecretKey string) error {
+	if !strings.EqualFold(strings.TrimSpace(ginMode), "release") {
+		return nil
+	}
+	if !strings.EqualFold(strings.TrimSpace(storageType), "minio") {
+		return nil
+	}
+	if isWeakOrDefaultMinIOCredential(minioAccessKey) {
+		return errors.New("MINIO_ACCESS_KEY_ID must be configured and must not use default minioadmin in production (GIN_MODE=release, STORAGE_TYPE=minio)")
+	}
+	if isWeakOrDefaultMinIOCredential(minioSecretKey) {
+		return errors.New("MINIO_SECRET_ACCESS_KEY must be configured and must not use default minioadmin in production (GIN_MODE=release, STORAGE_TYPE=minio)")
+	}
 	return nil
+}
+
+func isWeakOrDefaultMinIOCredential(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return true
+	}
+	lower := strings.ToLower(trimmed)
+	return lower == "minioadmin" || strings.Contains(lower, "changeme") || strings.Contains(lower, "your-minio")
 }
 
 // resolveJwtSecretFromEnv 解析当前 JWT 签名密钥：

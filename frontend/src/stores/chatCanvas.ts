@@ -25,6 +25,12 @@ export type CanvasDataView = {
   truncated?: boolean
 }
 
+export type CanvasArtifactRef = {
+  sessionId?: string
+  messageId?: string
+  artifactIndex?: number
+}
+
 export type CanvasPayload = {
   kind: CanvasPayloadKind
   title: string
@@ -37,6 +43,8 @@ export type CanvasPayload = {
   docType?: string
   /** 任务125：数据中台问数透视表（kind='text' 时可与 data=Markdown 共存）。 */
   dataView?: CanvasDataView
+  /** 受保护图片 / 会话产物解析所需的消息上下文索引。 */
+  artifactRef?: CanvasArtifactRef
 }
 
 /**
@@ -56,6 +64,7 @@ export type CanvasVersion = {
   workflowStatus?: string
   docType?: string
   dataView?: CanvasDataView
+  artifactRef?: CanvasArtifactRef
 }
 
 export const CANVAS_MAX_VERSIONS = 10
@@ -151,6 +160,10 @@ export const useChatCanvasStore = defineStore('chatCanvas', () => {
     if (payload.kind === 'text' && payload.data.includes('<kb')) {
       payload = { ...payload, data: stripKbTags(payload.data) }
     }
+    const sameArtifactRef =
+      content.value?.artifactRef?.sessionId === payload.artifactRef?.sessionId &&
+      content.value?.artifactRef?.messageId === payload.artifactRef?.messageId &&
+      content.value?.artifactRef?.artifactIndex === payload.artifactRef?.artifactIndex
     const same =
       content.value &&
       content.value.kind === payload.kind &&
@@ -158,7 +171,8 @@ export const useChatCanvasStore = defineStore('chatCanvas', () => {
       content.value.title === payload.title &&
       content.value.workflowId === payload.workflowId &&
       content.value.workflowStatus === payload.workflowStatus &&
-      content.value.dataView === payload.dataView
+      content.value.dataView === payload.dataView &&
+      sameArtifactRef
     if (!same) {
       content.value = { ...payload, createdAt: Date.now() }
       contentNonce.value++
@@ -185,6 +199,7 @@ export const useChatCanvasStore = defineStore('chatCanvas', () => {
       workflowStatus: payload.workflowStatus,
       docType: payload.docType,
       dataView: payload.dataView,
+      artifactRef: payload.artifactRef,
     })
     currentVersionId.value = `v${versionSeq}`
     let active = versions.value.filter((v) => !v.contentCleared).length
@@ -214,6 +229,7 @@ export const useChatCanvasStore = defineStore('chatCanvas', () => {
       workflowStatus: v.workflowStatus,
       docType: v.docType,
       dataView: v.dataView,
+      artifactRef: v.artifactRef,
     }
     currentVersionId.value = id
     contentNonce.value++
@@ -276,6 +292,7 @@ export const useChatCanvasStore = defineStore('chatCanvas', () => {
         workflowStatus: item.workflowStatus,
         docType: item.docType,
         dataView: item.dataView,
+        artifactRef: item.artifactRef,
       })
     }
     let active = versions.value.filter((v) => !v.contentCleared).length
@@ -300,6 +317,7 @@ export const useChatCanvasStore = defineStore('chatCanvas', () => {
         workflowStatus: latest.workflowStatus,
         docType: latest.docType,
         dataView: latest.dataView,
+        artifactRef: latest.artifactRef,
       }
       contentNonce.value++
     }

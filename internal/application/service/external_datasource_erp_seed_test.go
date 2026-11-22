@@ -347,3 +347,32 @@ func TestUserServiceJWTSecretRejectedInReleaseMode(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "JWT_SECRET")
 }
+
+func TestValidateProductionSecretsRejectsMinIODefaultsInReleaseMode(t *testing.T) {
+	validJWT := "prod-strong-jwt-secret-key-2026-fengfan"
+	validAES := "0123456789abcdef0123456789abcdef"
+
+	t.Setenv("STORAGE_TYPE", "minio")
+	t.Setenv("MINIO_ACCESS_KEY_ID", "minioadmin")
+	t.Setenv("MINIO_SECRET_ACCESS_KEY", "minioadmin")
+	err := ValidateProductionSecrets("release", validJWT, validAES)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "MINIO_ACCESS_KEY_ID")
+
+	t.Setenv("MINIO_ACCESS_KEY_ID", "ff-prod-ak")
+	t.Setenv("MINIO_SECRET_ACCESS_KEY", "MinIOAdmin")
+	err = ValidateProductionSecrets("release", validJWT, validAES)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "MINIO_SECRET_ACCESS_KEY")
+
+	t.Setenv("MINIO_SECRET_ACCESS_KEY", "ff-prod-sk-strong")
+	require.NoError(t, ValidateProductionSecrets("release", validJWT, validAES))
+
+	// 非 minio 存储后端或非 release 模式不拦截
+	t.Setenv("STORAGE_TYPE", "local")
+	t.Setenv("MINIO_ACCESS_KEY_ID", "minioadmin")
+	t.Setenv("MINIO_SECRET_ACCESS_KEY", "minioadmin")
+	require.NoError(t, ValidateProductionSecrets("release", validJWT, validAES))
+	t.Setenv("STORAGE_TYPE", "minio")
+	require.NoError(t, ValidateProductionSecrets("debug", "", ""))
+}

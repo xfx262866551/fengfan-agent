@@ -385,6 +385,17 @@ func TestSQLCheckerWildcardProjectionWithSensitiveColumns(t *testing.T) {
 		"SELECT e.* FROM employees e",
 		"SELECT id, * FROM employees",
 		"SELECT *, 1 FROM employees",
+		// SQL Server TOP 通配投影变体（P0-1）
+		"SELECT TOP 10 * FROM employees",
+		"SELECT TOP (10) * FROM employees",
+		"SELECT DISTINCT TOP 10 * FROM employees",
+		"SELECT DISTINCT TOP (10) * FROM employees",
+		"SELECT TOP 10 PERCENT * FROM employees",
+		"SELECT TOP (10) PERCENT * FROM employees",
+		"SELECT TOP 10 WITH TIES * FROM employees ORDER BY emp_no",
+		"SELECT TOP (10) WITH TIES * FROM employees ORDER BY emp_no",
+		"SELECT TOP 10 PERCENT WITH TIES * FROM employees ORDER BY emp_no",
+		"WITH c AS (SELECT TOP 10 * FROM employees) SELECT emp_no FROM c",
 	} {
 		t.Run("reject:"+sql, func(t *testing.T) {
 			_, err := c.Check(sql, allowed, sensitive, 10)
@@ -395,11 +406,19 @@ func TestSQLCheckerWildcardProjectionWithSensitiveColumns(t *testing.T) {
 		})
 	}
 
-	// COUNT(*) 不受影响；未配置敏感列时通配投影照常合法
-	res, err := c.Check("SELECT COUNT(*) FROM employees", allowed, sensitive, 10)
-	require.NoError(t, err, "COUNT(*) 必须放行")
-	require.NotNil(t, res)
-	_, err = c.Check("SELECT * FROM employees", allowed, nil, 10)
+	// COUNT(*) 与合法算术乘法/别名用法不受影响；未配置敏感列时通配投影照常合法
+	for _, sql := range []string{
+		"SELECT COUNT(*) FROM employees",
+		"SELECT TOP 10 emp_no, COUNT(*) AS cnt FROM employees GROUP BY emp_no",
+		"SELECT TOP 10 bonus * 2 AS doubled FROM employees",
+		"SELECT TOP (10) (bonus + 1) * 2 AS calc FROM employees",
+		"SELECT TOP (2 * 5) emp_no FROM employees",
+	} {
+		res, err := c.Check(sql, allowed, sensitive, 10)
+		require.NoError(t, err, "合法模式必须放行: %s", sql)
+		require.NotNil(t, res)
+	}
+	_, err := c.Check("SELECT * FROM employees", allowed, nil, 10)
 	require.NoError(t, err, "未配置敏感列时 SELECT * 合法")
 }
 
@@ -496,6 +515,42 @@ func TestAdaptCheckedSQLForSQLServer(t *testing.T) {
 			rawSQL:  "WITH s AS (SELECT FBillNo FROM t_sal_order) SELECT FBillNo FROM s",
 			maxRows: 50,
 			wantSQL: "WITH s AS (SELECT FBillNo FROM t_sal_order) SELECT TOP 50 FBillNo FROM s",
+		},
+		{
+			name:    "CTE with inner TOP must still inject TOP on main outer SELECT",
+			rawSQL:  "WITH c AS (SELECT TOP 5 FBillNo FROM t_sal_order) SELECT FBillNo FROM c",
+			maxRows: 200,
+			wantSQL: "WITH c AS (SELECT TOP 5 FBillNo FROM t_sal_order) SELECT TOP 200 FBillNo FROM c",
+		},
+		{
+			name:    "CTE with inner TOP and outer oversized TOP tightens outer only",
+			rawSQL:  "WITH c AS (SELECT TOP 5 FBillNo FROM t_sal_order) SELECT TOP 500 FBillNo FROM c",
+			maxRows: 200,
+			wantSQL: "WITH c AS (SELECT TOP 5 FBillNo FROM t_sal_order) SELECT TOP 200 FBillNo FROM c",
+		},
+		{
+			name:    "TOP PERCENT is rewritten to absolute maxRows even when percent <= maxRows",
+			rawSQL:  "SELECT TOP 50 PERCENT FBillNo FROM t_sal_order",
+			maxRows: 200,
+			wantSQL: "SELECT TOP 200 FBillNo FROM t_sal_order",
+		},
+		{
+			name:    "DISTINCT TOP PERCENT WITH TIES is rewritten to DISTINCT TOP maxRows",
+			rawSQL:  "SELECT DISTINCT TOP (10) PERCENT WITH TIES FCustId FROM t_sal_order ORDER BY FCustId",
+			maxRows: 100,
+			wantSQL: "SELECT DISTINCT TOP 100 FCustId FROM t_sal_order ORDER BY FCustId",
+		},
+		{
+			name:    "TOP WITH TIES strips WITH TIES and respects maxRows",
+			rawSQL:  "SELECT TOP 10 WITH TIES FBillNo FROM t_sal_order ORDER BY FBillNo",
+			maxRows: 200,
+			wantSQL: "SELECT TOP 10 FBillNo FROM t_sal_order ORDER BY FBillNo",
+		},
+		{
+			name:    "TOP oversized WITH TIES strips WITH TIES and tightens to maxRows",
+			rawSQL:  "SELECT TOP 500 WITH TIES FBillNo FROM t_sal_order ORDER BY FBillNo",
+			maxRows: 200,
+			wantSQL: "SELECT TOP 200 FBillNo FROM t_sal_order ORDER BY FBillNo",
 		},
 		{
 			name:    "OFFSET FETCH NEXT oversized is tightened",

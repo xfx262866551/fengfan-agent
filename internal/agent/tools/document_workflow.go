@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -104,10 +105,14 @@ func (t *DocumentWorkflowTool) Execute(ctx context.Context, args json.RawMessage
 	if strings.TrimSpace(in.Content) == "" {
 		return &types.ToolResult{Success: false, Error: "content is required"}, nil
 	}
+	cleanContent := stripKBTags(in.Content)
+	if strings.TrimSpace(cleanContent) == "" {
+		return &types.ToolResult{Success: false, Error: "content is required"}, nil
+	}
 	created, err := t.svc.Create(ctx, types.DocumentWorkflowDraftInput{
 		Title:   strings.TrimSpace(in.Title),
 		DocType: strings.TrimSpace(in.DocType),
-		Content: in.Content,
+		Content: cleanContent,
 		Note:    "submitted via agent conversation",
 	})
 	if err != nil {
@@ -128,7 +133,7 @@ func (t *DocumentWorkflowTool) Execute(ctx context.Context, args json.RawMessage
 		status = submitted.Workflow.Status
 		version = submitted.Workflow.CurrentVersion
 	}
-	summary := summarizeDocumentContent(in.Content, 160)
+	summary := summarizeDocumentContent(cleanContent, 160)
 	data, _ := json.Marshal(map[string]any{
 		"workflow_id": created.Workflow.ID,
 		"title":       created.Workflow.Title,
@@ -142,7 +147,7 @@ func (t *DocumentWorkflowTool) Execute(ctx context.Context, args json.RawMessage
 		"workflow_id":  created.Workflow.ID,
 		"title":        created.Workflow.Title,
 		"doc_type":     created.Workflow.DocType,
-		"content":      in.Content,
+		"content":      cleanContent,
 		"summary":      summary,
 		"version":      version,
 		"status":       status,
@@ -166,7 +171,7 @@ func (t *DocumentWorkflowTool) Execute(ctx context.Context, args json.RawMessage
 			FileName:           fileName,
 			FileType:           ".md",
 			SourcePath:         sourcePath,
-			Data:               []byte(in.Content),
+			Data:               []byte(cleanContent),
 		})
 		if persistErr != nil {
 			logger.Warnf(ctx, "[DocumentWorkflowTool] persist markdown artifact failed: workflow=%s err=%v",
@@ -185,6 +190,21 @@ func (t *DocumentWorkflowTool) Execute(ctx context.Context, args json.RawMessage
 			created.Workflow.ID, status, version),
 		Data: resultData,
 	}, nil
+}
+
+var (
+	kbOpenOrSelfCloseTagRe = regexp.MustCompile(`(?is)<kb\b[^>]*\/?>`)
+	kbCloseTagRe           = regexp.MustCompile(`(?is)</kb\s*>`)
+)
+
+// stripKBTags removes inline knowledge-base citation tags (<kb ...>, <kb .../>, </kb>)
+// while preserving surrounding Markdown structure and non-kb tags like <kbd>.
+func stripKBTags(content string) string {
+	if content == "" {
+		return ""
+	}
+	cleaned := kbOpenOrSelfCloseTagRe.ReplaceAllString(content, "")
+	return kbCloseTagRe.ReplaceAllString(cleaned, "")
 }
 
 func summarizeDocumentContent(content string, maxRunes int) string {

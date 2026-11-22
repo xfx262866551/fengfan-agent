@@ -64,6 +64,10 @@ type AgentStreamHandler struct {
 	// within one sandbox's git repository.
 	sandboxIDLookup SandboxIDLookup
 
+	// resourceCatalog directly binds artifact resources to the assistant message
+	// even when artifactCollector is nil (e.g. deployments without a sandbox).
+	resourceCatalog interfaces.ResourceCatalog
+
 	// State tracking
 	toolApprovals   []types.ToolApprovalRecord
 	knowledgeRefs   []*types.SearchResult
@@ -151,6 +155,15 @@ func NewAgentStreamHandler(
 		knowledgeRefs:      make([]*types.SearchResult, 0),
 		eventStartTimes:    make(map[string]time.Time),
 	}
+}
+
+// WithResourceCatalog attaches a ResourceCatalog to bind delegated and built-in
+// tool artifacts even when no sandbox collector is wired.
+func (h *AgentStreamHandler) WithResourceCatalog(catalog interfaces.ResourceCatalog) *AgentStreamHandler {
+	if h != nil {
+		h.resourceCatalog = catalog
+	}
+	return h
 }
 
 // Subscribe subscribes to all agent streaming events on the dedicated EventBus
@@ -946,7 +959,7 @@ func (h *AgentStreamHandler) handleComplete(ctx context.Context, evt event.Event
 		delegated, _ := data.Artifacts.(types.MessageArtifacts)
 		delegated = mergeArtifactLists(delegated.Live(), toolArtifacts.Live())
 		h.assistantMessage.Artifacts = mergeArtifactLists(h.assistantMessage.Artifacts, delegated)
-		h.artifactCollector.BindArtifactsToMessage(context.WithoutCancel(h.ctx), h.assistantMessageID, delegated)
+		h.bindArtifactsToMessage(context.WithoutCancel(h.ctx), h.assistantMessageID, delegated)
 
 		// Drain skill-generated files from the sandbox into persistent
 		// storage. Best-effort: any failure is logged and the turn is
@@ -1020,7 +1033,7 @@ func (h *AgentStreamHandler) handleComplete(ctx context.Context, evt event.Event
 			}
 			// A reused reference is owned by this message too, so deleting the
 			// message that first produced the file cannot invalidate it.
-			h.artifactCollector.BindArtifactsToMessage(collectCtx, h.assistantMessageID, previous)
+			h.bindArtifactsToMessage(collectCtx, h.assistantMessageID, previous)
 		}
 		h.assistantMessage.Content = rewriteArtifactReferences(h.assistantMessage.Content, h.assistantMessage.Artifacts)
 		h.assistantMessage.Content = types.ClarifyArtifactVersions(h.assistantMessage.Content,
@@ -1206,4 +1219,39 @@ func (h *AgentStreamHandler) handleCommandOutput(_ context.Context, evt event.Ev
 			"started_at": data.StartedAt, "output": data.Output, "done": data.Done,
 		},
 	})
+}
+
+func (h *AgentStreamHandler) bindArtifactsToMessage(
+	ctx context.Context, messageID string, artifacts types.MessageArtifacts,
+) {
+	if messageID == "" || len(artifacts) == 0 {
+		return
+	}
+	if h.artifactCollector != nil && h.artifactCollector.HasCatalog() {
+		h.artifactCollector.BindArtifactsToMessage(ctx, messageID, artifacts)
+		return
+	}
+	bindArtifactResourcesToMessage(ctx, h.resourceCatalog, messageID, artifacts)
+}
+
+func bindArtifactResourcesToMessage(
+	ctx context.Context,
+	catalog interfaces.ResourceCatalog,
+	messageID string,
+	artifacts types.MessageArtifacts,
+) {
+	if catalog == nil || messageID == "" || len(artifacts) == 0 {
+		return
+	}
+	for _, artifact := range artifacts {
+		if _, ok := types.ParseResourcePath(artifact.URL); !ok {
+			continue
+		}
+		if err := catalog.Bind(
+			ctx, artifact.URL, types.ResourceOwnerMessage, messageID, types.ResourceRelationArtifact,
+		); err != nil {
+			logger.Warnf(ctx, "[SessionArtifacts] bind artifact resource failed: message=%s ref=%s err=%v",
+				messageID, artifact.URL, err)
+		}
+	}
 }

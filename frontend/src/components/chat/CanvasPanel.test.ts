@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import test from 'node:test'
 import {
   isWorkflowCanvasPayload,
@@ -6,6 +8,8 @@ import {
   shouldShowWorkflowGate,
   stripKbTags,
 } from '../../utils/canvasGate'
+import { extractCanvasPayloadsFromMessages } from '../../utils/canvasHistoryRestore'
+import { createCanvasImageLoader } from '../../utils/protectedImageLoader'
 
 /**
  * 任务126/A69：右侧画布的人审门禁与 <kb> 标签剥离（纯函数级断言）。
@@ -102,4 +106,145 @@ test('structured OA data view suppresses the submit-for-review header', () => {
   assert.equal(shouldShowWorkflowGate({ kind: 'image' }), false)
   assert.equal(shouldShowWorkflowGate({ kind: 'webpage' }), false)
   assert.equal(shouldShowWorkflowGate(null), false)
+})
+
+test('canvas image loader preserves seq ordering, forwards artifactRef, and terminates loading on error', async () => {
+  const states: Array<{ resolvedSrc: string; loading: boolean; error: boolean }> = []
+  let resolveFirst!: (val: string) => void
+  let callCount = 0
+  const receivedRefs: Array<unknown> = []
+
+  const loader = createCanvasImageLoader(
+    (rawUrl, options) => {
+      callCount += 1
+      receivedRefs.push({ rawUrl, options })
+      if (callCount === 1) {
+        return new Promise<string>((resolve) => {
+          resolveFirst = resolve
+        })
+      }
+      if (rawUrl === 'resource://empty-case') {
+        return Promise.resolve('')
+      }
+      return Promise.resolve('blob:https://example.invalid/newer-image')
+    },
+    (s) => states.push({ ...s }),
+  )
+
+  const pendingFirst = loader.load({
+    kind: 'image',
+    data: 'resource://old-slow-image',
+    artifactRef: { sessionId: 'sess-1', messageId: 'msg-1', artifactIndex: 0 },
+  })
+  assert.equal(loader.getState().loading, true)
+  assert.equal(loader.getState().error, false)
+
+  // 切换到第二张图片时，旧图慢响应不能覆盖新图
+  const secondState = await loader.load({
+    kind: 'image',
+    data: 'resource://fast-new-image',
+    artifactRef: { sessionId: 'sess-1', messageId: 'msg-2', artifactIndex: 1 },
+  })
+  assert.equal(secondState.resolvedSrc, 'blob:https://example.invalid/newer-image')
+  assert.equal(secondState.loading, true)
+  assert.equal(secondState.error, false)
+
+  resolveFirst('blob:https://example.invalid/stale-old-image')
+  await pendingFirst
+  assert.equal(loader.getState().resolvedSrc, 'blob:https://example.invalid/newer-image')
+
+  // artifactRef 正确透传（含空 rawUrl 仅靠 artifactRef 兜底的路径）
+  assert.deepEqual(receivedRefs[0], {
+    rawUrl: 'resource://old-slow-image',
+    options: { sessionId: 'sess-1', messageId: 'msg-1', artifactIndex: 0 },
+  })
+  await loader.load({
+    kind: 'image',
+    data: '',
+    artifactRef: { sessionId: 'sess-1', messageId: 'msg-3', artifactIndex: 2 },
+  })
+  assert.deepEqual(receivedRefs[2], {
+    rawUrl: '',
+    options: { sessionId: 'sess-1', messageId: 'msg-3', artifactIndex: 2 },
+  })
+
+  // 解析返回空串时，立刻停止 loading 并切到失败态
+  const emptyState = await loader.load({
+    kind: 'image',
+    data: 'resource://empty-case',
+    artifactRef: { sessionId: 'sess-1', messageId: 'msg-4', artifactIndex: 0 },
+  })
+  assert.equal(emptyState.resolvedSrc, '')
+  assert.equal(emptyState.loading, false)
+  assert.equal(emptyState.error, true)
+
+  // <img> @error 时也停止 loading 并进入失败态
+  await loader.load({ kind: 'image', data: 'https://example.invalid/broken.png' })
+  assert.equal(loader.getState().loading, true)
+  const failedAfterImgError = loader.markError()
+  assert.equal(failedAfterImgError.resolvedSrc, '')
+  assert.equal(failedAfterImgError.loading, false)
+  assert.equal(failedAfterImgError.error, true)
+
+  // 解析器抛错且缺乏有效 URL 时同样安全进入失败态
+  const missingRefState = await loader.load({ kind: 'image', data: '' })
+  assert.equal(missingRefState.loading, false)
+  assert.equal(missingRefState.error, true)
+  assert.ok(states.length > 0)
+})
+
+test('extractCanvasPayloadsFromMessages attaches artifactRef for historical image restore', () => {
+  const restored = extractCanvasPayloadsFromMessages([
+    {
+      id: 'msg-img-hist-1',
+      session_id: 'sess-hist-1',
+      role: 'assistant',
+      created_at: '2026-11-22T01:00:00Z',
+      artifacts: [
+        {
+          url: 'resource://abcdefghijklmnopqrstuv',
+          file_name: 'poster.png',
+          file_type: '.png',
+        },
+      ],
+      agent_steps: [
+        {
+          tool_calls: [
+            {
+              name: 'generate_marketing_image',
+              result: {
+                success: true,
+                data: {
+                  display_type: 'marketing_image',
+                  model: 'agnes-image-2.5-flash',
+                  size: '2K',
+                  ratio: '16:9',
+                },
+              },
+            },
+          ],
+        },
+      ],
+    },
+  ], 'sess-hist-1')
+  assert.equal(restored.length, 1)
+  assert.equal(restored[0].payload.kind, 'image')
+  assert.equal(restored[0].payload.data, 'resource://abcdefghijklmnopqrstuv')
+  assert.deepEqual(restored[0].payload.artifactRef, {
+    sessionId: 'sess-hist-1',
+    messageId: 'msg-img-hist-1',
+    artifactIndex: 0,
+  })
+})
+
+test('CanvasPanel template wires createCanvasImageLoader, error fallback, and @error termination', () => {
+  const vueSrc = readFileSync(join(import.meta.dirname, 'CanvasPanel.vue'), 'utf8')
+  assert.ok(vueSrc.includes('createCanvasImageLoader'), 'must use createCanvasImageLoader')
+  assert.ok(vueSrc.includes('artifactRef'), 'must forward artifactRef')
+  assert.ok(vueSrc.includes('@error="handleImageError"'), '<img> must handle @error')
+  assert.ok(
+    vueSrc.includes('v-if="!imageReady && !imageLoadFailed"'),
+    'loading spinner must stop when imageLoadFailed is true',
+  )
+  assert.ok(vueSrc.includes('canvas-image-error'), 'must render explicit error placeholder')
 })

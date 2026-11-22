@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"mime"
 	"path/filepath"
 	"strings"
 	"time"
@@ -41,8 +42,9 @@ type ToolArtifactPersister interface {
 
 // DBToolArtifactPersister 是基于 FileService 与 GORM message_artifacts 表的默认实现。
 type DBToolArtifactPersister struct {
-	fileService interfaces.FileService
-	db          *gorm.DB
+	fileService     interfaces.FileService
+	db              *gorm.DB
+	resourceCatalog interfaces.ResourceCatalog
 }
 
 // NewDBToolArtifactPersister 构造工具产物持久化器。fileService 为 nil 时返回 nil。
@@ -54,6 +56,14 @@ func NewDBToolArtifactPersister(fileService interfaces.FileService, db *gorm.DB)
 		fileService: fileService,
 		db:          db,
 	}
+}
+
+// WithResourceCatalog 注入 ResourceCatalog，用于在持久化产物时登记资源并绑定消息归属。
+func (p *DBToolArtifactPersister) WithResourceCatalog(catalog interfaces.ResourceCatalog) *DBToolArtifactPersister {
+	if p != nil {
+		p.resourceCatalog = catalog
+	}
+	return p
 }
 
 // PersistArtifact 将字节写入 FileService，并在有会话/消息上下文时同步写入 message_artifacts 表。
@@ -106,6 +116,7 @@ func (p *DBToolArtifactPersister) PersistArtifact(
 
 	sum := sha256.Sum256(in.Data)
 	hash := hex.EncodeToString(sum[:])
+	storageURL = p.ensureResourceBinding(ctx, storageURL, tenantID, messageID, fileName, ext, hash, int64(len(in.Data)))
 	now := time.Now().UTC()
 	sourcePath := strings.TrimSpace(in.SourcePath)
 	if sourcePath == "" {
@@ -131,6 +142,65 @@ func (p *DBToolArtifactPersister) PersistArtifact(
 	}
 
 	return art, nil
+}
+
+func (p *DBToolArtifactPersister) ensureResourceBinding(
+	ctx context.Context,
+	storageURL string,
+	tenantID uint64,
+	messageID, fileName, ext, contentHash string,
+	size int64,
+) string {
+	if p == nil || p.resourceCatalog == nil || strings.TrimSpace(storageURL) == "" {
+		return storageURL
+	}
+	if _, isHandle := types.ParseResourcePath(storageURL); !isHandle && tenantID != 0 {
+		ref, err := p.resourceCatalog.Register(
+			ctx, tenantID, storageURL, toolArtifactResourceMeta(fileName, ext, contentHash, size),
+		)
+		if err != nil {
+			logger.Warnf(ctx, "[ToolArtifactPersister] register resource failed: path=%s err=%v", storageURL, err)
+		} else if ref != "" {
+			storageURL = ref
+		}
+	}
+	if messageID != "" {
+		if _, isHandle := types.ParseResourcePath(storageURL); isHandle {
+			if err := p.resourceCatalog.Bind(
+				ctx, storageURL, types.ResourceOwnerMessage, messageID, types.ResourceRelationArtifact,
+			); err != nil {
+				logger.Warnf(ctx, "[ToolArtifactPersister] bind artifact resource failed: message=%s ref=%s err=%v",
+					messageID, storageURL, err)
+			}
+		}
+	}
+	return storageURL
+}
+
+func toolArtifactResourceMeta(
+	fileName, ext, contentHash string, size int64,
+) interfaces.ResourceRegistration {
+	mimeType := mime.TypeByExtension(strings.ToLower(ext))
+	if mimeType == "" {
+		mimeType = mime.TypeByExtension(strings.ToLower(filepath.Ext(fileName)))
+	}
+	kind := "file"
+	switch {
+	case strings.HasPrefix(mimeType, "image/"):
+		kind = "image"
+	case strings.HasPrefix(mimeType, "audio/"):
+		kind = "audio"
+	case strings.HasPrefix(mimeType, "video/"):
+		kind = "video"
+	}
+	return interfaces.ResourceRegistration{
+		Kind:         kind,
+		MimeType:     mimeType,
+		OriginalName: filepath.Base(fileName),
+		Size:         size,
+		ContentHash:  contentHash,
+		Temporary:    false,
+	}
 }
 
 func (p *DBToolArtifactPersister) insertArtifactRow(
@@ -208,6 +278,14 @@ func (p *DBToolArtifactPersister) LoadLastSessionImage(
 	}
 
 	reader, err := p.fileService.GetFile(ctx, row.URL)
+	if err != nil && p.resourceCatalog != nil {
+		if _, ok := types.ParseResourcePath(row.URL); ok {
+			if physical, _, resolveErr := p.resourceCatalog.ResolvePath(ctx, row.URL); resolveErr == nil &&
+				physical != "" && physical != row.URL {
+				reader, err = p.fileService.GetFile(ctx, physical)
+			}
+		}
+	}
 	if err != nil {
 		return "", "", fmt.Errorf("read artifact file %s: %w", row.URL, err)
 	}

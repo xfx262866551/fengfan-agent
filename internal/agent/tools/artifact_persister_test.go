@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -270,4 +271,123 @@ func TestQueryExternalDBPersistsColumnsAndRowsForCanvasReplay(t *testing.T) {
 	require.Equal(t, []string{"dept_name", "late_count"}, persisted["columns"])
 	require.Equal(t, [][]string{{"研发部", "1"}, {"市场部", "0"}}, persisted["rows"])
 	require.Equal(t, "OA 只读库", persisted["data_source_name"])
+}
+
+type stubToolArtifactCatalog struct {
+	interfaces.ResourceCatalog
+	registered map[string]string
+	bound      []struct {
+		ref      string
+		ownerTyp string
+		ownerID  string
+		relation string
+	}
+}
+
+func (c *stubToolArtifactCatalog) Register(
+	_ context.Context, _ uint64, physicalPath string, _ interfaces.ResourceRegistration,
+) (string, error) {
+	if c.registered == nil {
+		c.registered = make(map[string]string)
+	}
+	ref := types.BuildResourcePath(strings.Repeat("c", types.ResourceHandleLength))
+	c.registered[ref] = physicalPath
+	return ref, nil
+}
+
+func (c *stubToolArtifactCatalog) ResolvePath(
+	_ context.Context, value string,
+) (string, *types.StoredResource, error) {
+	if physical, ok := c.registered[value]; ok {
+		return physical, &types.StoredResource{Handle: strings.TrimPrefix(value, "resource://"), PhysicalPath: physical}, nil
+	}
+	return value, nil, nil
+}
+
+func (c *stubToolArtifactCatalog) Bind(
+	_ context.Context, ref, ownerType, ownerID, relation string,
+) error {
+	c.bound = append(c.bound, struct {
+		ref      string
+		ownerTyp string
+		ownerID  string
+		relation string
+	}{ref: ref, ownerTyp: ownerType, ownerID: ownerID, relation: relation})
+	return nil
+}
+
+func TestPersistArtifactWithResourceCatalogRegistersBindsAndReloads(t *testing.T) {
+	db := setupArtifactTestDB(t)
+	fs := newMemFileService()
+	catalog := &stubToolArtifactCatalog{}
+	persister := NewDBToolArtifactPersister(fs, db).WithResourceCatalog(catalog)
+
+	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(42))
+	ctx = WithToolExecContext(ctx, &ToolExecContext{
+		SessionID:          "sess-cat-1",
+		AssistantMessageID: "msg-cat-1",
+	})
+
+	art, err := persister.PersistArtifact(ctx, ToolArtifactPersistInput{
+		FileName: "poster.png",
+		FileType: ".png",
+		Data:     []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A},
+	})
+	require.NoError(t, err)
+	require.True(t, strings.HasPrefix(art.URL, "resource://"))
+	require.Len(t, catalog.bound, 1)
+	require.Equal(t, art.URL, catalog.bound[0].ref)
+	require.Equal(t, types.ResourceOwnerMessage, catalog.bound[0].ownerTyp)
+	require.Equal(t, "msg-cat-1", catalog.bound[0].ownerID)
+	require.Equal(t, types.ResourceRelationArtifact, catalog.bound[0].relation)
+
+	var row types.MessageArtifactRecord
+	require.NoError(t, db.Where("message_id = ?", "msg-cat-1").Take(&row).Error)
+	require.Equal(t, art.URL, row.URL)
+
+	dataURI, _, err := persister.LoadLastSessionImage(ctx, "sess-cat-1")
+	require.NoError(t, err)
+	require.True(t, strings.HasPrefix(dataURI, "data:image/png;base64,"))
+}
+
+func TestDocumentWorkflowToolStripsKBTagsPreservingMarkdownAndKbd(t *testing.T) {
+	db := setupArtifactTestDB(t)
+	fs := newMemFileService()
+	persister := NewDBToolArtifactPersister(fs, db)
+
+	tool := NewDocumentWorkflowTool(stubDocWorkflowService{}).WithArtifactPersister(persister)
+	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(42))
+	ctx = WithToolExecContext(ctx, &ToolExecContext{
+		SessionID:          "sess-kb-strip",
+		AssistantMessageID: "msg-kb-strip",
+	})
+
+	rawBody := "# 审批制度说明\n\n- 依据条款：<kb doc=\"doc-1\" chunk_id=\"c1\" />第三条执行\n- 快捷键：<kbd>Ctrl+S</kbd> 保存<kb id=\"c2\">引用内容</kb>\n\n| 项目 | 说明 |\n| --- | --- |\n| 状态 | 正常<KB /> |\n"
+	expectedClean := "# 审批制度说明\n\n- 依据条款：第三条执行\n- 快捷键：<kbd>Ctrl+S</kbd> 保存引用内容\n\n| 项目 | 说明 |\n| --- | --- |\n| 状态 | 正常 |\n"
+
+	rawArgs, err := json.Marshal(DocumentWorkflowToolInput{
+		Title:   "审批制度说明",
+		DocType: "report",
+		Content: rawBody,
+	})
+	require.NoError(t, err)
+
+	res, err := tool.Execute(ctx, rawArgs)
+	require.NoError(t, err)
+	require.True(t, res.Success)
+
+	summary, _ := res.Data["summary"].(string)
+	require.NotRegexp(t, `(?i)<kb\b`, summary)
+	require.NotContains(t, strings.ToLower(summary), "</kb>")
+	require.Contains(t, summary, "<kbd>Ctrl+S</kbd>")
+	require.Contains(t, summary, "引用内容")
+
+	artifactURL, _ := res.Data["artifact_url"].(string)
+	require.NotEmpty(t, artifactURL)
+	rc, err := fs.GetFile(ctx, artifactURL)
+	require.NoError(t, err)
+	savedBytes, err := io.ReadAll(rc)
+	_ = rc.Close()
+	require.NoError(t, err)
+	require.Equal(t, expectedClean, string(savedBytes))
 }

@@ -306,15 +306,15 @@ async def run_sse(host: str, port: int) -> None:
 
 
 def parse_args() -> argparse.Namespace:
-    default_port = os.getenv("MCP_SERVER_PORT") or os.getenv("MCP_PORT") or "8021"
+    default_port = os.getenv("PORT") or os.getenv("MCP_SERVER_PORT") or os.getenv("MCP_PORT") or "8021"
     parser = argparse.ArgumentParser(description="WeKnora 标准 ERP MCP Server（金蝶/用友/Mock）")
     parser.add_argument(
         "--transport",
         choices=["http", "sse"],
-        default=os.getenv("MCP_TRANSPORT", "http"),
+        default=os.getenv("MCP_TRANSPORT") or "http",
         help="Network transport (default: http / Streamable HTTP)",
     )
-    parser.add_argument("--host", default=os.getenv("MCP_HOST", "127.0.0.1"))
+    parser.add_argument("--host", default=os.getenv("MCP_HOST") or "127.0.0.1")
     parser.add_argument("--port", type=int, default=int(default_port))
     return parser.parse_args()
 

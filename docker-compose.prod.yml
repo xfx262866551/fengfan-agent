@@ -33,3 +33,14 @@ services:
       - ENTERPRISE_ORG_STRUCTURE_ENABLED=${ENTERPRISE_ORG_STRUCTURE_ENABLED:-true}
       - ENABLE_DEMO_SEED=${ENABLE_DEMO_SEED:-false}
       - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-}
+      # 覆盖基础编排中的 minioadmin 默认值：若启用 STORAGE_TYPE=minio 必须在 .env 配置非默认凭据，否则后端启动 fail-fast 拒绝
+      - MINIO_ACCESS_KEY_ID=${MINIO_ACCESS_KEY_ID:-}
+      - MINIO_SECRET_ACCESS_KEY=${MINIO_SECRET_ACCESS_KEY:-}
+
+  minio:
+    ports: !override
+      - "${MINIO_BIND:-127.0.0.1}:${MINIO_PORT:-9000}:9000"
+      - "${MINIO_BIND:-127.0.0.1}:${MINIO_CONSOLE_PORT:-9001}:9001"
+    environment:
+      - MINIO_ROOT_USER=${MINIO_ACCESS_KEY_ID:-}
+      - MINIO_ROOT_PASSWORD=${MINIO_SECRET_ACCESS_KEY:-}

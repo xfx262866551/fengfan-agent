@@ -18,9 +18,11 @@ from datetime import date
 import hashlib
 import hmac
 import json
+import os
 from pathlib import Path
 import sys
 import unittest
+from unittest import mock
 import urllib.parse
 
 # 确保直接 `python examples/mcp-erp-server/test_tools.py` 时可导入同目录模块
@@ -489,6 +491,46 @@ class TestMCPServerRegistrationAndAuth(unittest.TestCase):
                 os.environ.pop("MCP_SERVER_AUTH_TOKEN", None)
             else:
                 os.environ["MCP_SERVER_AUTH_TOKEN"] = old_mcp
+
+    def test_env_port_and_transport_passthrough_and_dockerfiles(self) -> None:
+        env_keys = ("PORT", "MCP_SERVER_PORT", "MCP_PORT", "MCP_TRANSPORT", "MCP_HOST")
+        backup = {k: os.environ.get(k) for k in env_keys}
+        try:
+            for k in env_keys:
+                os.environ.pop(k, None)
+            with mock.patch.object(sys, "argv", ["server.py"]):
+                args = erp_server.parse_args()
+                self.assertEqual(args.port, 8021)
+                self.assertEqual(args.transport, "http")
+
+                os.environ["MCP_PORT"] = "9120"
+                self.assertEqual(erp_server.parse_args().port, 9120)
+
+                os.environ["MCP_SERVER_PORT"] = "9221"
+                self.assertEqual(erp_server.parse_args().port, 9221)
+
+                os.environ["PORT"] = "9333"
+                os.environ["MCP_TRANSPORT"] = "sse"
+                os.environ["MCP_HOST"] = "0.0.0.0"
+                overridden = erp_server.parse_args()
+                self.assertEqual(overridden.port, 9333)
+                self.assertEqual(overridden.transport, "sse")
+                self.assertEqual(overridden.host, "0.0.0.0")
+        finally:
+            for k, val in backup.items():
+                if val is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = val
+
+        for rel_path, default_port in (
+            ("Dockerfile", "8021"),
+            ("../mcp-oa-server/Dockerfile", "8020"),
+        ):
+            content = (SERVER_DIR / rel_path).read_text(encoding="utf-8")
+            self.assertNotIn(f'"--port", "{default_port}"', content)
+            self.assertIn("${PORT:-", content)
+            self.assertIn("${MCP_TRANSPORT:-http}", content)
 
 
 if __name__ == "__main__":
