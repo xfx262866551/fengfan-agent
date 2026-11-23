@@ -29,8 +29,16 @@ type ModelPoolHandler struct {
 }
 
 // NewModelPoolHandler builds the handler.
-func NewModelPoolHandler(repo repository.ModelPoolRepository, models interfaces.ModelRepository) *ModelPoolHandler {
-	return &ModelPoolHandler{repo: repo, models: models, health: pool.NewMemoryHealth()}
+//
+// health 由容器注入，与发送路径共用同一份——否则「切备发生了但面板全绿」。
+// 传 nil（单测）时回退到进程内实例。
+func NewModelPoolHandler(
+	repo repository.ModelPoolRepository, models interfaces.ModelRepository, health pool.HealthStore,
+) *ModelPoolHandler {
+	if health == nil {
+		health = pool.NewMemoryHealth()
+	}
+	return &ModelPoolHandler{repo: repo, models: models, health: health}
 }
 
 // poolWriteTenant 复用模型配置的归属口径：只有公司根租户可以改池。

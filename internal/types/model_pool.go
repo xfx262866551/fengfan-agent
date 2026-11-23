@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"time"
+
+	"gorm.io/gorm"
 )
 
 // 任务148（PRD 7.2-59 / A74）：同类多供应商容灾模型池。
@@ -64,11 +66,11 @@ type ModelPoolMember struct {
 	// Priority 降序分组：10 = 主力渠道组，1 = 备用渠道组。
 	Priority int `json:"priority" gorm:"default:10"`
 	// Weight 同 priority 组内的加权（按比例分摊负载）。
-	Weight    int        `json:"weight" gorm:"default:1"`
-	Enabled   bool       `json:"enabled" gorm:"default:true"`
-	CreatedAt time.Time  `json:"created_at"`
-	UpdatedAt time.Time  `json:"updated_at"`
-	DeletedAt *time.Time `json:"deleted_at,omitempty" gorm:"index"`
+	Weight    int            `json:"weight" gorm:"default:1"`
+	Enabled   bool           `json:"enabled" gorm:"default:true"`
+	CreatedAt time.Time      `json:"created_at"`
+	UpdatedAt time.Time      `json:"updated_at"`
+	DeletedAt gorm.DeletedAt `json:"deleted_at,omitempty" gorm:"index"`
 }
 
 func (ModelPoolMember) TableName() string { return "model_pool_members" }
@@ -113,6 +115,29 @@ func WithPreferModelID(ctx context.Context, modelID string) context.Context {
 		return ctx
 	}
 	return context.WithValue(ctx, preferModelContextKey, modelID)
+}
+
+// directModelPinningKey marks a context that must bypass the default pool.
+type directModelPinningKeyType struct{}
+
+var directModelPinningKey = directModelPinningKeyType{}
+
+// WithDirectModelPinning pins the caller to the concrete model id it resolved
+// instead of letting the default pool take over. Used by the admin model
+// debug drawer and by single-channel verification: those callers must reach
+// exactly the row they asked for.
+func WithDirectModelPinning(ctx context.Context) context.Context {
+	return context.WithValue(ctx, directModelPinningKey, true)
+}
+
+// DirectModelPinningFromContext reports whether the default pool must be
+// bypassed for this call.
+func DirectModelPinningFromContext(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(directModelPinningKey).(bool)
+	return v
 }
 
 // PreferModelIDFromContext returns the soft-affinity preference, or "".

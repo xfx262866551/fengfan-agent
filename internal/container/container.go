@@ -98,6 +98,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/models/api"
 	"github.com/Tencent/WeKnora/internal/models/embedding"
 	"github.com/Tencent/WeKnora/internal/models/limiter" // register built-in vendors
+	"github.com/Tencent/WeKnora/internal/models/pool"
 	"github.com/Tencent/WeKnora/internal/models/utils/ollama"
 	"github.com/Tencent/WeKnora/internal/router"
 	"github.com/Tencent/WeKnora/internal/sandbox"
@@ -297,8 +298,23 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(service.NewUserStorageQuotaService))
 	must(container.Provide(embedding.NewBatchEmbedder))
 	must(container.Provide(repository.NewModelPoolRepository))
+	// 任务148：冷却状态必须全进程一份——发送路径与池管理面看到同一份健康态，
+	// 否则会出现「切备已发生但面板全绿」（真机实测抓到）。
+	must(container.Provide(func() pool.HealthStore { return pool.NewMemoryHealth() }))
 	must(container.Provide(handler.NewModelPoolHandler))
-	must(container.Provide(service.NewModelService))
+	must(container.Provide(func(
+		repo interfaces.ModelRepository,
+		kbRepo interfaces.KnowledgeBaseRepository,
+		agentRepo interfaces.CustomAgentRepository,
+		ollamaSvc *ollama.OllamaService,
+		pooler embedding.EmbedderPooler,
+		tenants interfaces.TenantService,
+		health pool.HealthStore,
+		poolRepo repository.ModelPoolRepository,
+	) interfaces.ModelService {
+		return service.NewModelServiceWithHealth(
+			repo, kbRepo, agentRepo, ollamaSvc, pooler, tenants, health, poolRepo)
+	}))
 	must(container.Provide(service.NewDatasetService))
 	must(container.Provide(service.NewEvaluationService))
 	must(container.Provide(service.NewUserService))
@@ -651,7 +667,6 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		return kb
 	}))
 	must(container.Provide(service.NewMarketingService))
-	must(container.Provide(service.NewMarketingService))
 	must(container.Invoke(func(
 		mkt service.MarketingService,
 		pools repository.ModelPoolRepository,
@@ -672,13 +687,17 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		if !ok {
 			return
 		}
-		rootID := types.MustTenantIDFromContext(context.Background())
-		if tenants != nil {
-			if root, err := tenants.GetCompanyRootTenant(context.Background()); err == nil && root != nil {
-				rootID = root.ID
-			}
+		// 装配期没有请求上下文，必须走根租户查询而不是 MustTenantIDFromContext
+		// （后者在键缺失时会 panic——启动阶段 `verify-enterprise` 抓不到，
+		// 只有真机启动才暴露）。
+		if tenants == nil {
+			return
 		}
-		pool, err := pools.GetDefault(context.Background(), rootID, types.ModelTypeImageGen)
+		root, err := tenants.GetCompanyRootTenant(context.Background())
+		if err != nil || root == nil {
+			return
+		}
+		pool, err := pools.GetDefault(context.Background(), root.ID, types.ModelTypeImageGen)
 		if err != nil || pool == nil {
 			return
 		}
@@ -708,9 +727,6 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		}
 		setter.SetImagePoolChannels(nil, channels)
 	}))
-	must(container.Provide(handler.NewMarketingHandler))
-	// 营销出图 tool（阶段2a 任务77/A68①）：把出图服务接到 agent 工具注册表。
-	// 未配 MARKETING_IMAGE_BASE_URL 的部署，agent 里勾了也不会注册。
 	must(container.Provide(handler.NewMarketingHandler))
 	// 营销出图 tool（阶段2a 任务77/A68①）：把出图服务接到 agent 工具注册表。
 	// 未配 MARKETING_IMAGE_BASE_URL 的部署，agent 里勾了也不会注册。

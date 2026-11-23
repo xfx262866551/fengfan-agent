@@ -52,11 +52,15 @@ func newChatPoolResolver(
 	models interfaces.ModelRepository,
 	recorder pool.UsageRecorder,
 	newChat func(cfg *chat.ChatConfig) (chat.Chat, error),
+	health pool.HealthStore,
 ) *chatPoolResolver {
+	if health == nil {
+		health = pool.NewMemoryHealth()
+	}
 	r := &chatPoolResolver{
 		repo: repo, models: models, recorder: recorder,
 		mu:     sync.Mutex{},
-		health: pool.NewMemoryHealth(),
+		health: health,
 	}
 	if newChat != nil {
 		r.ollama = &ollamaChatFactory{newChat: newChat}
@@ -94,9 +98,11 @@ func (r *chatPoolResolver) poolFor(
 		}
 		return p, nil
 	}
-	// Explicit single-model reference keeps priority over the default pool so an
-	// operator can always pin one channel (e.g. while debugging).
-	if ref != "" {
+	// 单模型引用是否让位给默认池，由调用方决定（见 preferDefaultPool）。
+	// 默认策略：既然管理员显式配了该类型的默认池，就应当生效——否则
+	// `selectChatModelID` 总会返回某个具体模型 ID，默认池永远走不到，
+	// 池等于配了不生效（真机实测抓到）。
+	if !preferDefaultPool(ctx) {
 		return nil, nil
 	}
 	p, err := r.repo.GetDefault(ctx, tenantID, types.ModelTypeKnowledgeQA)
@@ -177,6 +183,14 @@ func (r *chatPoolResolver) buildPool(ctx context.Context, p *types.ModelPool) (c
 		Health:           r.healthStore(),
 	})
 	return pool.NewFailoverChat(scheduler, instances, r.recorder)
+}
+
+// preferDefaultPool 判断本次调用是否应让默认池接管单模型引用。
+//
+// 默认 true：只要该类型存在启用的默认池，就用池调度。设置
+// `types.WithDirectModelPinning(ctx)` 可临时钉住单个渠道（排障用）。
+func preferDefaultPool(ctx context.Context) bool {
+	return !types.DirectModelPinningFromContext(ctx)
 }
 
 // ErrModelPoolNotFound is returned when a pool reference cannot be served.

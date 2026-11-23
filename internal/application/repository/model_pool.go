@@ -5,7 +5,9 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
@@ -98,6 +100,20 @@ func (r *modelPoolRepository) GetDefault(
 }
 
 func (r *modelPoolRepository) Create(ctx context.Context, pool *types.ModelPool) error {
+	// 主键由这里生成：handler 只填业务字段。缺 ID 时 Postgres 会插入空串，
+	// 第二个池就撞 pkey（真机实测 23505）。
+	if pool.ID == "" {
+		pool.ID = uuid.New().String()
+	}
+	// 历史脏行清理：早期版本未生成主键，Postgres 允许插入 id='' 的行，这些行
+	// 会一直占着 (tenant_id, model_type, lower(name)) 唯一索引且无法按 id 删除。
+	// 它们只可能来自本功能自身的缺陷，因此按「id 为空」这个不可能合法出现的
+	// 条件物理删除是安全的。
+	if err := r.db.WithContext(ctx).Unscoped().
+		Where("id = '' AND tenant_id = ? AND model_type = ?", pool.TenantID, string(pool.ModelType)).
+		Delete(&types.ModelPool{}).Error; err != nil {
+		logger.Warnf(ctx, "model pool: purge legacy empty-id rows failed: %v", err)
+	}
 	return r.db.WithContext(ctx).Create(pool).Error
 }
 
@@ -149,6 +165,10 @@ func (r *modelPoolRepository) AddMember(
 		if err := validateEmbeddingHomogeneous(model, existing); err != nil {
 			return err
 		}
+	}
+	// 同 Create：成员主键也在这里生成，否则第二个成员撞 pkey。
+	if member.ID == "" {
+		member.ID = uuid.New().String()
 	}
 	return r.db.WithContext(ctx).Create(member).Error
 }

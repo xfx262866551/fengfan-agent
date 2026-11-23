@@ -15,6 +15,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/models/asr"
 	"github.com/Tencent/WeKnora/internal/models/chat"
 	"github.com/Tencent/WeKnora/internal/models/embedding"
+	"github.com/Tencent/WeKnora/internal/models/pool"
 	"github.com/Tencent/WeKnora/internal/models/providers"
 	"github.com/Tencent/WeKnora/internal/models/rerank"
 	"github.com/Tencent/WeKnora/internal/models/utils/ollama"
@@ -52,6 +53,20 @@ func NewModelService(repo interfaces.ModelRepository,
 	tenantService interfaces.TenantService,
 	poolRepos ...repository.ModelPoolRepository,
 ) interfaces.ModelService {
+	return NewModelServiceWithHealth(repo, kbRepo, agentRepo, ollamaService, pooler, tenantService, nil, poolRepos...)
+}
+
+// NewModelServiceWithHealth 与 NewModelService 相同，但允许注入共享的
+// 健康状态存储（任务148：池管理面与发送路径必须看到同一份冷却状态）。
+func NewModelServiceWithHealth(repo interfaces.ModelRepository,
+	kbRepo interfaces.KnowledgeBaseRepository,
+	agentRepo interfaces.CustomAgentRepository,
+	ollamaService *ollama.OllamaService,
+	pooler embedding.EmbedderPooler,
+	tenantService interfaces.TenantService,
+	health pool.HealthStore,
+	poolRepos ...repository.ModelPoolRepository,
+) interfaces.ModelService {
 	svc := &modelService{
 		repo:          repo,
 		kbRepo:        kbRepo,
@@ -61,9 +76,11 @@ func NewModelService(repo interfaces.ModelRepository,
 		tenantService: tenantService,
 	}
 	if len(poolRepos) > 0 && poolRepos[0] != nil {
+		// 冷却状态必须与池管理接口共用同一份——否则「切备发生了但面板显示
+		// 全绿」，管理员看不到真实健康态（真机实测抓到）。
 		svc.pools = newChatPoolResolver(poolRepos[0], repo, nil, func(cfg *chat.ChatConfig) (chat.Chat, error) {
 			return chat.NewChat(cfg, ollamaService)
-		})
+		}, health)
 	}
 	return svc
 }
