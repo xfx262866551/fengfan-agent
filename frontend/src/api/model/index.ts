@@ -76,6 +76,18 @@ export interface ModelConfig {
     // 后台任务（入库/富化）对该模型的并发上限，按模型 ID 全副本共享。
     // 0 或不填表示沿用全局默认（model.max_concurrency）；仅对 chat/embedding/vllm 生效。
     max_concurrency?: number;
+    // 任务148：发给厂商的真实型号。渠道名（name）在租户+类型内唯一，
+    // 同一上游模型配多家供应商时靠它区分。空 = 沿用 name。
+    upstream_model?: string;
+    // 任务149：单价表，用于落库时冻结估算成本（可空）。
+    pricing?: {
+      currency?: string;
+      input_per_million?: number;
+      output_per_million?: number;
+      cache_read_per_million?: number;
+      per_image?: number;
+      per_minute?: number;
+    };
     app_id?: string;
     // Secret fields (api_key, app_secret) are never returned by the server in
     // this shape — they live behind the /credentials subresource. They are

@@ -348,6 +348,9 @@
       :draft="modelDraft" :save-model="handleModelSave" />
     <ModelDebugDrawer v-model:visible="showDebugDrawer" :models="allModels" />
 
+    <!-- 任务148/A74：容灾模型池。仅公司管理员可见（与模型配置同档）。 -->
+    <ModelPoolSettings v-if="authStore.isCompanyAdmin" :models="allModels" />
+
   </div>
 </template>
 
@@ -361,6 +364,7 @@ import { useAssistantPageContext } from '@/composables/useAssistantPageContext'
 import { useAssistantStore, type AssistantModelDraft } from '@/stores/assistant'
 import ModelEditorDialog from '@/components/ModelEditorDialog.vue'
 import ModelDebugDrawer from '@/components/ModelDebugDrawer.vue'
+import ModelPoolSettings from './ModelPoolSettings.vue'
 import {
   listModels,
   createModel,
@@ -476,6 +480,8 @@ function convertToLegacyFormat(model: ModelConfig) {
     contextWindow: model.parameters.context_window || undefined,
     maxConcurrency: model.parameters.max_concurrency,
     maxOutputTokens: model.parameters.max_output_tokens || undefined,
+    // 任务148：回填上游模型名，编辑时不至于把已有配置清空。
+    upstreamModel: model.parameters.upstream_model || '',
     customHeaders: model.parameters.custom_headers
       ? Object.entries(model.parameters.custom_headers).map(([key, value]) => ({ key, value: String(value) }))
       : [],
@@ -828,6 +834,11 @@ const handleModelSave = async (modelData: any) => {
         ...((saveType === 'chat' || saveType === 'vllm')
           && Number(modelData.maxOutputTokens) > 0
           ? { max_output_tokens: Math.round(Number(modelData.maxOutputTokens)) }
+          : {}),
+        // 任务148：跨供应商共用同一上游模型时，渠道名（name）必须租户+类型内唯一，
+        // 真实型号走 upstream_model。留空即沿用渠道名（老记录行为不变）。
+        ...(String(modelData.upstreamModel ?? '').trim()
+          ? { upstream_model: String(modelData.upstreamModel).trim() }
           : {}),
         ...specFields,
         // 后台并发上限：仅 chat/embedding/vllm 受治理，>0 才写入（0/空沿用全局默认）。

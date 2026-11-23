@@ -519,6 +519,18 @@
           <p class="form-desc">{{ $t('model.editor.contextWindowDesc') }}</p>
         </div>
 
+        <!--
+          任务148：上游模型名。渠道名（本对话框的「模型名」）在租户+类型内必须唯一，
+          同一上游模型要配多家供应商时只能换渠道名；这个字段保存真正发给厂商的
+          型号，留空则沿用渠道名（老记录 100% 兼容）。
+        -->
+        <div class="form-item">
+          <label class="form-label">{{ $t('model.editor.upstreamModelLabel') }}</label>
+          <t-input v-model="formData.upstreamModel"
+            :placeholder="$t('model.editor.upstreamModelPlaceholder')" />
+          <p class="form-desc">{{ $t('model.editor.upstreamModelDesc') }}</p>
+        </div>
+
         <!-- Chat: supports vision toggle (VLLM models are inherently multimodal) -->
         <div v-if="activeModelType === 'chat'" class="form-item">
           <label class="form-label">{{ $t('model.editor.supportsVisionLabel') }}</label>
@@ -721,6 +733,11 @@ interface ModelFormData {
   maxConcurrency?: number
   /** 对话/VLM 单次输出上限（token）。空/0 表示使用目录默认。 */
   maxOutputTokens?: number
+  /**
+   * 任务148：发给厂商的真实模型名。渠道名（modelName）在租户+类型内必须唯一，
+   * 同一上游模型配多家供应商时靠它区分；空 = 沿用 modelName。
+   */
+  upstreamModel?: string
   /**
    * Legacy extra_config.thinking_control (none | enable_thinking | thinking_type
    * | chat_template_kwargs). Only rows saved by older UIs carry it; the catalog
@@ -1566,6 +1583,7 @@ const formData = ref<ModelFormData>({
   contextWindow: undefined,
   maxConcurrency: undefined,
   maxOutputTokens: undefined,
+  upstreamModel: '',
   thinkingControl: '',
   extraConfig: {},
   specCompat: '',
@@ -1854,6 +1872,7 @@ const resetForm = () => {
     contextWindow: undefined,
     maxConcurrency: undefined,
     maxOutputTokens: undefined,
+    upstreamModel: '',
     thinkingControl: '',
     extraConfig: {},
     specCompat: '',
