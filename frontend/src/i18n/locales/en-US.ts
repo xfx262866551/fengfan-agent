@@ -9522,7 +9522,7 @@ export default {
       owner: 'Owner',
       admin: 'Admin',
       contributor: 'Contributor',
-      viewer: 'Viewer'
+      viewer: 'Employee'
     },
     add: {
       button: 'Add Member',

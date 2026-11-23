@@ -652,6 +652,7 @@ onUnmounted(() => {
 
     .user-tenant-meta-role {
       flex-shrink: 0;
+      white-space: nowrap;
     }
   }
 }

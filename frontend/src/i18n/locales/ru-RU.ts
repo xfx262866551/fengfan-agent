@@ -777,7 +777,7 @@ export default {
       owner: 'Владелец',
       admin: 'Администратор',
       contributor: 'Участник',
-      viewer: 'Наблюдатель'
+      viewer: 'Штатный сотрудник'
     },
     columns: {
       member: 'Имя и email',

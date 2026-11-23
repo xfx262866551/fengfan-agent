@@ -777,7 +777,7 @@ export default {
       owner: '所有者',
       admin: '管理員',
       contributor: '編輯',
-      viewer: '訪客'
+      viewer: '正式員工'
     },
     columns: {
       member: '姓名與電子信箱',
