@@ -109,9 +109,13 @@ export const useMenuStore = defineStore('menuStore', () => {
           !authStore.hasRole('admin') && !authStore.isCompanyAdmin) {
         return false
       }
-      // 运营统计与外部数据源仅公司管理员可见（部门管理员与普通员工不展示）。
-      if ((item.path === 'operations' || item.path === 'external-data-sources') &&
-          !authStore.isCompanyAdmin) {
+      // 运营统计对公司管理员与部门管理员开放（部门管理员仅能看自己管理的部门，越权后端 403）；
+      // 外部数据源管理维持仅公司管理员可见。
+      if (item.path === 'operations' &&
+          !authStore.isCompanyAdmin && !authStore.isDepartmentAdmin) {
+        return false
+      }
+      if (item.path === 'external-data-sources' && !authStore.isCompanyAdmin) {
         return false
       }
       if (!deploymentCapabilities.isSupported(item.requiredCapability)) {

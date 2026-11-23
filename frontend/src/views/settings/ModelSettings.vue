@@ -482,6 +482,7 @@ function convertToLegacyFormat(model: ModelConfig) {
     maxOutputTokens: model.parameters.max_output_tokens || undefined,
     // 任务148：回填上游模型名，编辑时不至于把已有配置清空。
     upstreamModel: model.parameters.upstream_model || '',
+    pricing: model.parameters.pricing ? { ...model.parameters.pricing } : {},
     customHeaders: model.parameters.custom_headers
       ? Object.entries(model.parameters.custom_headers).map(([key, value]) => ({ key, value: String(value) }))
       : [],
@@ -840,6 +841,19 @@ const handleModelSave = async (modelData: any) => {
         ...(String(modelData.upstreamModel ?? '').trim()
           ? { upstream_model: String(modelData.upstreamModel).trim() }
           : {}),
+        // 任务149/152：单价表（只写 >0 项，留空不覆盖或保持未配置）
+        ...(() => {
+          const raw = modelData.pricing && typeof modelData.pricing === 'object' ? modelData.pricing : null
+          if (!raw) return {}
+          const cleaned: Record<string, any> = {}
+          for (const k of ['input_per_million', 'output_per_million', 'cache_read_per_million', 'per_image', 'per_minute']) {
+            const num = Number(raw[k])
+            if (Number.isFinite(num) && num > 0) cleaned[k] = num
+          }
+          if (Object.keys(cleaned).length === 0) return {}
+          cleaned.currency = String(raw.currency || 'CNY').trim() || 'CNY'
+          return { pricing: cleaned }
+        })(),
         ...specFields,
         // 后台并发上限：仅 chat/embedding/vllm 受治理，>0 才写入（0/空沿用全局默认）。
         ...(['chat', 'embedding', 'vllm'].includes(saveType)

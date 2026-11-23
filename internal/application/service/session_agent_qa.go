@@ -465,6 +465,16 @@ func (s *sessionService) AgentQA(
 
 	// Execute agent with streaming (asynchronously)
 	// Events will be emitted to EventBus and handled by the Handler layer
+	if req.CustomAgent != nil {
+		ctx = types.WithUsageAgent(ctx, req.CustomAgent.ID, req.CustomAgent.Name)
+	}
+	effectiveEffort := strings.TrimSpace(agentConfig.ReasoningEffort)
+	if effectiveEffort == "" && agentConfig.Thinking != nil && *agentConfig.Thinking {
+		effectiveEffort = "auto"
+	}
+	if effectiveEffort != "" {
+		ctx = types.WithUsageReasoningEffort(ctx, effectiveEffort)
+	}
 	logger.Info(ctx, "Executing agent with streaming")
 	if req.Resume != nil {
 		_, err = engine.Resume(ctx, sessionID, req.AssistantMessageID, llmContext,

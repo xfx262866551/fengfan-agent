@@ -531,6 +531,42 @@
           <p class="form-desc">{{ $t('model.editor.upstreamModelDesc') }}</p>
         </div>
 
+        <!-- 任务152/P0-1：模型单价配置（元，落库冻结成本；留空或 0 表示未定价） -->
+        <div class="form-item">
+          <button type="button" class="advanced-toggle" :aria-expanded="pricingOpen" @click="pricingOpen = !pricingOpen">
+            <t-icon name="chevron-right" class="toggle-arrow" :class="{ open: pricingOpen }" />
+            <span>{{ $t('model.editor.pricing.toggle') }}</span>
+          </button>
+          <template v-if="pricingOpen">
+            <div v-if="activeModelType === 'chat' || activeModelType === 'vllm' || activeModelType === 'embedding' || activeModelType === 'rerank'" class="form-item">
+              <label class="form-label">{{ $t('model.editor.pricing.inputPerMillion') }}</label>
+              <t-input v-model.number="formData.pricing!.input_per_million" type="number" :min="0" step="any"
+                :placeholder="$t('model.editor.pricing.placeholder')" />
+            </div>
+            <div v-if="activeModelType === 'chat' || activeModelType === 'vllm'" class="form-item">
+              <label class="form-label">{{ $t('model.editor.pricing.outputPerMillion') }}</label>
+              <t-input v-model.number="formData.pricing!.output_per_million" type="number" :min="0" step="any"
+                :placeholder="$t('model.editor.pricing.placeholder')" />
+            </div>
+            <div v-if="activeModelType === 'chat' || activeModelType === 'vllm'" class="form-item">
+              <label class="form-label">{{ $t('model.editor.pricing.cacheReadPerMillion') }}</label>
+              <t-input v-model.number="formData.pricing!.cache_read_per_million" type="number" :min="0" step="any"
+                :placeholder="$t('model.editor.pricing.placeholder')" />
+            </div>
+            <div v-if="activeModelType === 'asr'" class="form-item">
+              <label class="form-label">{{ $t('model.editor.pricing.perMinute') }}</label>
+              <t-input v-model.number="formData.pricing!.per_minute" type="number" :min="0" step="any"
+                :placeholder="$t('model.editor.pricing.placeholder')" />
+            </div>
+            <div v-if="showPerImagePricing" class="form-item">
+              <label class="form-label">{{ $t('model.editor.pricing.perImage') }}</label>
+              <t-input v-model.number="formData.pricing!.per_image" type="number" :min="0" step="any"
+                :placeholder="$t('model.editor.pricing.placeholder')" />
+            </div>
+            <p class="form-desc">{{ $t('model.editor.pricing.desc') }}</p>
+          </template>
+        </div>
+
         <!-- Chat: supports vision toggle (VLLM models are inherently multimodal) -->
         <div v-if="activeModelType === 'chat'" class="form-item">
           <label class="form-label">{{ $t('model.editor.supportsVisionLabel') }}</label>
@@ -738,6 +774,15 @@ interface ModelFormData {
    * 同一上游模型配多家供应商时靠它区分；空 = 沿用 modelName。
    */
   upstreamModel?: string
+  /** 任务149/152：单价表（元），用于落库冻结估算成本。 */
+  pricing?: {
+    currency?: string
+    input_per_million?: number
+    output_per_million?: number
+    cache_read_per_million?: number
+    per_image?: number
+    per_minute?: number
+  }
   /**
    * Legacy extra_config.thinking_control (none | enable_thinking | thinking_type
    * | chat_template_kwargs). Only rows saved by older UIs carry it; the catalog
@@ -822,6 +867,15 @@ const isEdit = computed(() => !!props.modelData)
 const activeModelType = computed(() => (
   isEdit.value ? props.modelType : draftModelType.value
 ))
+
+const showPerImagePricing = computed(() => {
+  const raw = String(
+    (props.modelData as Record<string, unknown> | null)?.modelType
+    ?? (props.modelData as Record<string, unknown> | null)?.type
+    ?? activeModelType.value
+  )
+  return raw === 'image' || raw === 'imageGen' || raw === 'ImageGen'
+})
 
 const modelTypeChoices = computed(() => ([
   { value: 'chat' as const, label: t('modelSettings.typeShort.chat'), icon: 'chat' },
@@ -1369,7 +1423,8 @@ const scheduleResolve = () => {
   }, 400)
 }
 
-// 高级折叠区
+// 单价折叠区 & 高级折叠区
+const pricingOpen = ref(false)
 const advancedOpen = ref(false)
 /** Set when the loaded row carried thinking_control, so the select stays visible after clearing it. */
 const legacyThinkingControlLoaded = ref(false)
@@ -1584,6 +1639,7 @@ const formData = ref<ModelFormData>({
   maxConcurrency: undefined,
   maxOutputTokens: undefined,
   upstreamModel: '',
+  pricing: {},
   thinkingControl: '',
   extraConfig: {},
   specCompat: '',
@@ -1772,10 +1828,14 @@ const initializeVisibleForm = (val: boolean) => {
           if (value != null && String(value) !== '') loadedExtra[key] = String(value)
         }
         const loadedSpec = props.modelData.spec || null
+        const loadedPricing = props.modelData.pricing && typeof props.modelData.pricing === 'object'
+          ? { ...props.modelData.pricing }
+          : {}
         formData.value = {
           ...props.modelData,
           apiKey: '',
           appSecret: '',
+          pricing: loadedPricing,
           extraConfig: loadedExtra,
           thinkingControl: props.modelData.thinkingControl || '',
           spec: loadedSpec,
@@ -1785,10 +1845,16 @@ const initializeVisibleForm = (val: boolean) => {
             ? props.modelData.customHeaders.map(h => ({ key: h.key, value: h.value }))
             : [],
         }
+        pricingOpen.value = Object.values(loadedPricing).some(v => typeof v === 'number' && v > 0)
         legacyThinkingControlLoaded.value = !!props.modelData.thinkingControl
       } else if (props.draft) {
         resetForm()
         Object.assign(formData.value, props.draft)
+        const draftPricing = props.draft.pricing && typeof props.draft.pricing === 'object'
+          ? { ...props.draft.pricing }
+          : {}
+        formData.value.pricing = draftPricing
+        pricingOpen.value = Object.values(draftPricing).some(v => typeof v === 'number' && v > 0)
         if (!formData.value.specCompat && formData.value.spec?.compat) {
           formData.value.specCompat = JSON.stringify(formData.value.spec.compat, null, 2)
         }
@@ -1873,6 +1939,7 @@ const resetForm = () => {
     maxConcurrency: undefined,
     maxOutputTokens: undefined,
     upstreamModel: '',
+    pricing: {},
     thinkingControl: '',
     extraConfig: {},
     specCompat: '',
@@ -1881,6 +1948,7 @@ const resetForm = () => {
     appSecret: '',
   }
   catalogFilled.value = {}
+  pricingOpen.value = false
   advancedOpen.value = false
   saveError.value = ''
   searchKeyword.value = ''

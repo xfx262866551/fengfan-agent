@@ -92,8 +92,8 @@ func (p *PluginChatCompletion) OnEvent(
 		"completion_tokens": chatResponse.Usage.CompletionTokens,
 		"prompt_tokens":     chatResponse.Usage.PromptTokens,
 	})
-	// A9：计量落库（best-effort，零 usage 跳过）
-	recordUsage(p.recorder, ctx, chatManage, chatModel.GetModelName(), chatResponse.Usage)
+	// A9：计量落库（容灾池内部已完成下沉计量，此处只记录非池直连调用，绝不双记）
+	recordUsageWithMeta(p.recorder, ctx, chatManage, chatModel.GetModelID(), chatModel.GetModelName(), chatResponse.Usage, time.Since(qaStarted))
 	// 任务20/A10：问答审计（只记元数据：会话/命中数/模型/耗时，不记正文）
 	recordQAAudit(p.recorder, ctx, chatManage, chatModel.GetModelName(), qaOutcomeSuccess, qaStarted)
 	chatManage.ChatResponse = chatResponse

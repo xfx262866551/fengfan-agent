@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/application/repository"
@@ -82,7 +83,23 @@ func (s *OpsService) ResolveScope(ctx context.Context, caller *types.Caller) (*O
 	}
 
 	isCompanyAdmin := types.IsSystemAdminFromContext(ctx)
+	var allTenants []*types.Tenant
+	if s.tenants != nil {
+		if listed, listErr := s.tenants.ListTenants(ctx); listErr == nil {
+			allTenants = listed
+		} else {
+			return nil, listErr
+		}
+	}
+	tenantByID := make(map[uint64]*types.Tenant, len(allTenants))
+	for _, t := range allTenants {
+		if t != nil {
+			tenantByID[t.ID] = t
+		}
+	}
+
 	var managedDepartments []uint64
+	seenDept := make(map[uint64]bool)
 	for _, m := range memberships {
 		if m.Role != types.TenantRoleOwner && m.Role != types.TenantRoleAdmin {
 			continue
@@ -91,7 +108,20 @@ func (s *OpsService) ResolveScope(ctx context.Context, caller *types.Caller) (*O
 			isCompanyAdmin = true
 			continue
 		}
-		managedDepartments = append(managedDepartments, m.TenantID)
+		if root == nil {
+			continue
+		}
+		dept := tenantByID[m.TenantID]
+		if dept == nil || dept.ParentID == nil || *dept.ParentID != root.ID {
+			continue
+		}
+		if dept.Status == types.DepartmentStatusDisabled || dept.DeletedAt.Valid {
+			continue
+		}
+		if !seenDept[m.TenantID] {
+			seenDept[m.TenantID] = true
+			managedDepartments = append(managedDepartments, m.TenantID)
+		}
 	}
 
 	if isCompanyAdmin {
@@ -181,12 +211,34 @@ func (s *OpsService) Users(
 	if err := s.RequireDepartmentAccess(scope, departmentTenantID); err != nil {
 		return nil, err
 	}
+	trimmedSearch := strings.TrimSpace(search)
+	fetchLimit := limit
+	repoSearch := ""
+	if trimmedSearch != "" {
+		// 先拉榜再用用户表姓名/邮箱做不区分大小写匹配，不在 llm_usage 存姓名。
+		fetchLimit = 1000
+	}
 	rows, err := s.ops.Users(
-		ctx, scope.TenantIDs, since, until, limit, orderBy, search, departmentTenantID)
+		ctx, scope.TenantIDs, since, until, fetchLimit, orderBy, repoSearch, departmentTenantID)
 	if err != nil {
 		return nil, err
 	}
-	s.decorateUsers(ctx, rows)
+	emailByID := s.decorateUsers(ctx, rows)
+	if trimmedSearch != "" {
+		needle := strings.ToLower(trimmedSearch)
+		filtered := make([]*repository.OpsUserRow, 0, len(rows))
+		for _, row := range rows {
+			if strings.Contains(strings.ToLower(row.UserName), needle) ||
+				strings.Contains(strings.ToLower(emailByID[row.UserID]), needle) ||
+				strings.Contains(strings.ToLower(row.UserID), needle) {
+				filtered = append(filtered, row)
+			}
+		}
+		if limit > 0 && len(filtered) > limit {
+			filtered = filtered[:limit]
+		}
+		rows = filtered
+	}
 	return rows, nil
 }
 
@@ -226,10 +278,11 @@ func (s *OpsService) userInScope(ctx context.Context, scope *OpsScope, userID st
 	return false
 }
 
-// decorateUsers 补姓名与部门名（查不到就留空，不阻塞）。
-func (s *OpsService) decorateUsers(ctx context.Context, rows []*repository.OpsUserRow) {
+// decorateUsers 补姓名与部门名并返回 userID -> email 映射（查不到就留空，不阻塞）。
+func (s *OpsService) decorateUsers(ctx context.Context, rows []*repository.OpsUserRow) map[string]string {
+	emailByID := make(map[string]string, len(rows))
 	if len(rows) == 0 || s.users == nil {
-		return
+		return emailByID
 	}
 	ids := make([]string, 0, len(rows))
 	for _, row := range rows {
@@ -238,16 +291,17 @@ func (s *OpsService) decorateUsers(ctx context.Context, rows []*repository.OpsUs
 		}
 	}
 	if len(ids) == 0 {
-		return
+		return emailByID
 	}
 	byID, err := s.users.GetUsersByIDs(ctx, ids)
 	if err != nil || len(byID) == 0 {
-		return
+		return emailByID
 	}
 	root, _ := s.tenants.GetCompanyRootTenant(ctx)
 	deptNames := s.departmentNames(ctx, root)
 	for _, row := range rows {
 		if u, ok := byID[row.UserID]; ok && u != nil {
+			emailByID[row.UserID] = u.Email
 			row.UserName = u.Username
 			if row.UserName == "" {
 				row.UserName = u.Email
@@ -255,6 +309,7 @@ func (s *OpsService) decorateUsers(ctx context.Context, rows []*repository.OpsUs
 		}
 		row.DepartmentName = deptNames[row.TenantID]
 	}
+	return emailByID
 }
 
 func (s *OpsService) departmentNames(ctx context.Context, root *types.Tenant) map[uint64]string {

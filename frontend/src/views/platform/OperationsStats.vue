@@ -14,7 +14,7 @@
                 <t-radio-button :value="30">{{ $t('operations.days30') }}</t-radio-button>
                 <t-radio-button :value="90">{{ $t('operations.days90') }}</t-radio-button>
               </t-radio-group>
-              <t-button variant="outline" size="small" :loading="loading" @click="load">
+              <t-button variant="outline" size="small" :loading="loading" @click="refreshAll">
                 <template #icon><t-icon name="refresh" size="16px" /></template>
                 {{ $t('operations.refresh') }}
               </t-button>
@@ -36,7 +36,7 @@
 
         <!-- 任务149/A75：运营看板三视图（总览 / 员工榜 / 模型统计 + 行为抽屉）。
              权限由后端决定：部门管理员只看到本部门，越权 403。 -->
-        <OperationsDashboard :days="days" />
+        <OperationsDashboard ref="dashboardRef" :days="days" />
 
         <t-card class="reason-card" :title="$t('operations.noAnswerTitle')" :bordered="true">
           <t-table
@@ -71,6 +71,7 @@ const authStore = useAuthStore()
 const days = ref(30)
 const loading = ref(false)
 const stats = ref<OperationsStats | null>(null)
+const dashboardRef = ref<InstanceType<typeof OperationsDashboard> | null>(null)
 
 const formatNumber = (value: number | undefined): string =>
   typeof value === 'number' ? value.toLocaleString() : '0'
@@ -119,6 +120,10 @@ const load = async () => {
   } finally {
     loading.value = false
   }
+}
+
+const refreshAll = async () => {
+  await Promise.all([load(), dashboardRef.value?.reload?.()])
 }
 
 onMounted(load)

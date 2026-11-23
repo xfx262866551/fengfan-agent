@@ -65,17 +65,18 @@ func (h *OpsHandler) scopeOrAbort(c *gin.Context) (*service.OpsScope, bool) {
 	return scope, true
 }
 
-// parseDepartment 解析 department_tenant_id；0 = 不过滤（仅公司管理员允许）。
-func parseDepartment(c *gin.Context) uint64 {
+// parseDepartment 解析 department_tenant_id；(0, false, true) = 参数缺失，(val, true, true) = 显式传参。
+func parseDepartment(c *gin.Context) (uint64, bool, bool) {
 	raw := c.Query("department_tenant_id")
 	if raw == "" {
-		return 0
+		return 0, false, true
 	}
 	id, err := strconv.ParseUint(raw, 10, 64)
 	if err != nil {
-		return 0
+		_ = c.Error(apperrors.NewBadRequestError("invalid department_tenant_id"))
+		return 0, true, false
 	}
-	return id
+	return id, true, true
 }
 
 // Overview GET /tenants/:id/operations/overview
@@ -106,11 +107,13 @@ func (h *OpsHandler) Users(c *gin.Context) {
 	if !ok {
 		return
 	}
-	dept := parseDepartment(c)
-	// 部门管理员没传 department_tenant_id 时，默认看「自己管理的部门」而不是
-	// 当成「请求全公司」——前者是他本来就该看到的默认视图，后者才应 403。
-	// 传了别的部门则仍然越权（下面的 RequireDepartmentAccess 会拒）。
-	if dept == 0 && !scope.IsCompanyAdmin && len(scope.ManagedDepartmentIDs) > 0 {
+	dept, provided, valid := parseDepartment(c)
+	if !valid {
+		return
+	}
+	// 部门管理员未传 department_tenant_id 时默认看「自己管理的部门」；
+	// 显式传 department_tenant_id=0 请求全公司汇总时必须交由 RequireDepartmentAccess 返回 403。
+	if !provided && !scope.IsCompanyAdmin && len(scope.ManagedDepartmentIDs) > 0 {
 		dept = scope.ManagedDepartmentIDs[0]
 	}
 	if err := h.ops.RequireDepartmentAccess(scope, dept); err != nil {

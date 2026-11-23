@@ -2,6 +2,7 @@ package chatpipeline
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
@@ -71,6 +72,24 @@ const noAnswerReasonNoResults = "no_results"
 func newLLMUsage(
 	chatManage *types.ChatManage, modelName string, usage types.TokenUsage,
 ) *types.LLMUsage {
+	return newLLMUsageWithCtx(context.Background(), chatManage, "", modelName, usage, 0)
+}
+
+func newLLMUsageWithCtx(
+	ctx context.Context,
+	chatManage *types.ChatManage,
+	resolvedModelID string,
+	modelName string,
+	usage types.TokenUsage,
+	duration time.Duration,
+) *types.LLMUsage {
+	modelID := strings.TrimSpace(resolvedModelID)
+	if modelID == "" && chatManage != nil {
+		modelID = strings.TrimSpace(chatManage.ChatModelID)
+	}
+	if types.IsPoolRef(modelID) {
+		modelID = ""
+	}
 	return &types.LLMUsage{
 		ID:                  uuid.NewString(),
 		TenantID:            chatManage.TenantID,
@@ -83,10 +102,13 @@ func newLLMUsage(
 		Scene:               meteringScene,
 		SessionID:           chatManage.SessionID,
 		// 任务149/A75：真实命中的 models.id 与类型。
-		// 没有 model_id 的话，运营看板只能按「上游型号」聚合，无法区分
-		// 同一型号的不同渠道（火山 DS vs 百炼 DS），也就看不出容灾切备。
-		ModelID:   chatManage.ChatModelID,
-		ModelType: string(types.ModelTypeKnowledgeQA),
+		ModelID:         modelID,
+		ModelType:       string(types.ModelTypeKnowledgeQA),
+		DurationMS:      duration.Milliseconds(),
+		AgentID:         types.AgentIDFromContext(ctx),
+		AgentName:       types.AgentNameFromContext(ctx),
+		ReasoningEffort: types.ReasoningEffortFromContext(ctx),
+		ToolsUsed:       types.ToolsUsedFromContext(ctx),
 	}
 }
 
@@ -114,14 +136,26 @@ func recordUsage(
 	recorder RecordingPort, ctx context.Context, chatManage *types.ChatManage,
 	modelName string, usage types.TokenUsage,
 ) {
-	if recorder == nil || chatManage == nil {
+	recordUsageWithMeta(recorder, ctx, chatManage, "", modelName, usage, 0)
+}
+
+// recordUsageWithMeta 记录非池直连 LLM 调用的计量；若模型来自容灾池（modelID 带 pool: 前缀），
+// 池内部已经记录过真实成员，此处必须跳过，防止双记或写入 pool:<id>。
+func recordUsageWithMeta(
+	recorder RecordingPort, ctx context.Context, chatManage *types.ChatManage,
+	modelID, modelName string, usage types.TokenUsage, duration time.Duration,
+) {
+	if recorder == nil || chatManage == nil || types.IsPoolRef(modelID) {
 		return
 	}
 	if usage.PromptTokens == 0 && usage.CompletionTokens == 0 {
 		return
 	}
 	// 流式场景下调用方可能已取消 ctx；计量仍需落库，用去取消的上下文。
-	recorder.RecordLLMUsage(context.WithoutCancel(ctx), newLLMUsage(chatManage, modelName, usage))
+	recorder.RecordLLMUsage(
+		context.WithoutCancel(ctx),
+		newLLMUsageWithCtx(ctx, chatManage, modelID, modelName, usage, duration),
+	)
 }
 
 // recordQAAudit 落一条问答审计。与计量一样用去取消的上下文：

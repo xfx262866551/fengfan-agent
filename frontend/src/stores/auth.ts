@@ -178,6 +178,14 @@ export const useAuthStore = defineStore('auth', () => {
     )
   })
 
+  // isDepartmentAdmin answers "is the user an admin/owner of any non-root department?"
+  const isDepartmentAdmin = computed(() => {
+    if (isCompanyAdmin.value) return false
+    return memberships.value.some(
+      (m) => m.is_company_root !== true && (m.role === 'owner' || m.role === 'admin'),
+    )
+  })
+
   // hasRole answers "is the current tenant role at least <min>?", used by
   // role-aware UI gating across KB / Agent / settings views. The numeric
   // ordering (viewer < contributor < admin < owner) mirrors the server-side
@@ -616,6 +624,7 @@ export const useAuthStore = defineStore('auth', () => {
     canAccessAllTenants,
     isSystemAdmin,
     isCompanyAdmin,
+    isDepartmentAdmin,
     currentTenantRole,
     hasRole,
     effectiveTenantId,

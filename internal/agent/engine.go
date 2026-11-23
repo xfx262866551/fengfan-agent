@@ -1015,7 +1015,11 @@ func (e *AgentEngine) runReActIteration(
 	e.lastSentMsgCount = len(*messagesPtr)
 	runtimeNotice := guards.pendingRuntimeNotice
 	guards.pendingRuntimeNotice = ""
-	resp, err := e.callLLMWithRetry(ctx, messagesPtr, tools, state, query, state.CurrentRound, sessionID, runtimeNotice)
+	callCtx := ctx
+	if executed := collectExecutedToolNames(state); len(executed) > 0 {
+		callCtx = types.WithUsageTools(ctx, executed)
+	}
+	resp, err := e.callLLMWithRetry(callCtx, messagesPtr, tools, state, query, state.CurrentRound, sessionID, runtimeNotice)
 	if err != nil {
 		retErr = err
 		return iterOutcomeNext, err
@@ -1037,7 +1041,7 @@ func (e *AgentEngine) runReActIteration(
 		*messagesPtr = e.forceCompaction(ctx, *messagesPtr, round)
 		e.lastSentMsgCount = len(*messagesPtr)
 		resp, err = e.callLLMWithRetry(
-			ctx,
+			callCtx,
 			messagesPtr,
 			tools,
 			state,
@@ -1514,6 +1518,28 @@ func answersWithPageButtons(response *types.ChatResponse) bool {
 		}
 	}
 	return true
+}
+
+func collectExecutedToolNames(state *types.AgentState) []string {
+	if state == nil || len(state.RoundSteps) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	var out []string
+	for _, step := range state.RoundSteps {
+		for _, tc := range step.ToolCalls {
+			name := strings.TrimSpace(tc.Name)
+			if name == "" {
+				continue
+			}
+			if _, ok := seen[name]; ok {
+				continue
+			}
+			seen[name] = struct{}{}
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 func toolCallsSucceeded(calls []types.ToolCall) bool {

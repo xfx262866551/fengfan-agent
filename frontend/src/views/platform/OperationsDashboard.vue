@@ -20,6 +20,17 @@
       <div class="ops-section__head">
         <h3 class="ops-section__title">{{ t('operations.users.title') }}</h3>
         <div class="ops-section__actions">
+          <t-select
+            v-if="authStore.isCompanyAdmin && departments.length > 0"
+            v-model="departmentFilter"
+            size="small"
+            clearable
+            :placeholder="t('operations.users.allDepartments')"
+            class="ops-dept"
+            @change="loadUsers"
+          >
+            <t-option v-for="dept in departments" :key="dept.id" :value="dept.id" :label="dept.name" />
+          </t-select>
           <t-input v-model="userSearch" size="small" clearable
             :placeholder="t('operations.users.searchPlaceholder')"
             class="ops-search" @change="loadUsers" />
@@ -59,7 +70,10 @@
           <span v-if="row.failover_in_calls > 0" class="ops-badge ops-badge--warn">
             {{ t('operations.models.failoverIn', { count: row.failover_in_calls }) }}
           </span>
-          <span v-else class="ops-muted">-</span>
+          <span v-if="row.failover_out_calls > 0" class="ops-badge ops-badge--warn">
+            {{ t('operations.models.failoverOut', { count: row.failover_out_calls }) }}
+          </span>
+          <span v-if="!row.failover_in_calls && !row.failover_out_calls" class="ops-muted">-</span>
         </template>
         <template #empty>
           <span class="ops-empty">{{ t('operations.empty') }}</span>
@@ -71,7 +85,7 @@
     <t-drawer v-model:visible="activitiesVisible" size="900px"
       :header="activityHeader" :footer="false">
       <p class="ops-drawer__note">{{ t('operations.activities.privacyNote') }}</p>
-      <t-table row-key="createdAt" size="small" :data="activities"
+      <t-table row-key="created_at" size="small" :data="activities"
         :columns="activityColumns" :loading="activitiesLoading">
         <template #time="{ row }">{{ formatTime(row.created_at) }}</template>
         <template #scene="{ row }">{{ sceneLabel(row.scene) }}</template>
@@ -92,10 +106,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
+import { listDepartments, type Department } from '@/api/organization/departments'
 import {
   buildCsv,
   downloadCsv,
@@ -134,6 +149,8 @@ const activeUser = ref<OpsUserRow | null>(null)
 
 const userSearch = ref('')
 const userOrder = ref('cost')
+const departmentFilter = ref<number | undefined>(undefined)
+const departments = ref<Department[]>([])
 
 const formatNumber = (value: number | undefined): string =>
   typeof value === 'number' ? value.toLocaleString() : '0'
@@ -289,6 +306,7 @@ async function loadUsers() {
       days: props.days,
       orderBy: userOrder.value,
       search: userSearch.value.trim() || undefined,
+      departmentTenantId: authStore.isCompanyAdmin ? departmentFilter.value : undefined,
     })
     users.value = resp.data || []
   } catch (error: any) {
@@ -355,13 +373,32 @@ function exportUsers() {
   downloadCsv(`operations-users-${props.days}d.csv`, buildCsv(headers, rows))
 }
 
+async function loadDepartments() {
+  if (!authStore.isCompanyAdmin) return
+  try {
+    const resp = await listDepartments()
+    departments.value = Array.isArray(resp?.departments)
+      ? resp.departments
+      : (Array.isArray(resp?.data) ? resp.data : (Array.isArray(resp) ? resp : []))
+  } catch {
+    departments.value = []
+  }
+}
+
 async function reloadAll() {
   await Promise.all([loadOverview(), loadUsers(), loadModels()])
 }
 
 defineExpose({ reload: reloadAll })
 
-onMounted(reloadAll)
+watch(() => props.days, () => {
+  reloadAll()
+})
+
+onMounted(() => {
+  loadDepartments()
+  reloadAll()
+})
 </script>
 
 <style scoped>
@@ -402,6 +439,10 @@ onMounted(reloadAll)
 
 .ops-search {
   width: 180px;
+}
+
+.ops-dept {
+  width: 150px;
 }
 
 .ops-order {

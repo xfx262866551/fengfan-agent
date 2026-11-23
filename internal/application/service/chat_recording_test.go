@@ -113,3 +113,55 @@ func TestRecordRetrievalAuditNilAudit(t *testing.T) {
 		svc.RecordRetrievalAudit(context.Background(), chatpipeline.RetrievalAuditEvent{TenantID: 1})
 	})
 }
+
+type stubDirectPricingSource struct{ m *types.Model }
+
+func (s *stubDirectPricingSource) GetModelByID(_ context.Context, _ string) (*types.Model, error) {
+	return s.m, nil
+}
+
+func TestChatRecordingRejectsPoolRefAndEnrichesDirectPricing(t *testing.T) {
+	svc, db := newRecordingHarness(t)
+	svc.SetPricingSource(&stubDirectPricingSource{m: &types.Model{
+		ID: "m-ds", Name: "火山-DS",
+		Parameters: types.ModelParameters{
+			Provider:      "openai",
+			UpstreamModel: "deepseek-chat",
+			Pricing: &types.ModelPricing{
+				InputPerMillion:  2,
+				OutputPerMillion: 8,
+			},
+		},
+	}})
+
+	// 1. pool:<id> 路由标识绝不允许写入 llm_usage
+	svc.RecordLLMUsage(context.Background(), &types.LLMUsage{
+		TenantID: 100, UserID: "user-1", ModelID: "pool:default-chat", InputTokens: 500, OutputTokens: 200,
+	})
+	var count int64
+	require.NoError(t, db.Model(&types.LLMUsage{}).Count(&count).Error)
+	assert.Zero(t, count, "pool:<id> 绝不得直接落库")
+
+	// 2. 直连调用补齐真实 Provider / UpstreamModel / 单价冻结成本
+	svc.RecordLLMUsage(context.Background(), &types.LLMUsage{
+		ID:              "u-direct-1",
+		TenantID:        100,
+		UserID:          "user-1",
+		ModelID:         "m-ds",
+		Model:           "火山-DS",
+		InputTokens:     1_000_000,
+		OutputTokens:    500_000,
+		AgentID:         "agent-1",
+		AgentName:       "智能助手",
+		ReasoningEffort: "high",
+		ToolsUsed:       `["search_knowledge"]`,
+	})
+	var row types.LLMUsage
+	require.NoError(t, db.First(&row, "id = ?", "u-direct-1").Error)
+	assert.Equal(t, "openai", row.Provider)
+	assert.Equal(t, "deepseek-chat", row.Model)
+	assert.Equal(t, int64(6_000_000), row.EstimatedCostMicros)
+	assert.Equal(t, "智能助手", row.AgentName)
+	assert.Equal(t, "high", row.ReasoningEffort)
+	assert.Equal(t, `["search_knowledge"]`, row.ToolsUsed)
+}

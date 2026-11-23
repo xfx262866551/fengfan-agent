@@ -145,7 +145,7 @@ func (p *PluginChatCompletionStream) OnEvent(ctx context.Context,
 			if lastUsage == nil {
 				return
 			}
-			recordUsage(p.recorder, ctx, chatManage, chatModel.GetModelName(), *lastUsage)
+			recordUsageWithMeta(p.recorder, ctx, chatManage, chatModel.GetModelID(), chatModel.GetModelName(), *lastUsage, time.Since(qaStarted))
 			lastUsage = nil
 		}
 		// 任务20/A10：流式问答审计。放 defer 是因为这个 goroutine 有多条

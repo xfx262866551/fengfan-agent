@@ -153,25 +153,7 @@ export function getOpsModels(tenantId: number | string, params: WindowParams) {
   )
 }
 
-/** 微元 → 元，保留 4 位（估算值，不需要更多精度）。 */
-export function microsToYuan(micros: number): string {
-  return (micros / 1_000_000).toFixed(4)
-}
-
-/**
- * 生成 CSV 文本（带 UTF-8 BOM，Excel 打开不乱码）。
- *
- * 只导出计量字段；调用方负责传表头与行数据。
- */
-export function buildCsv(headers: string[], rows: Array<Array<string | number>>): string {
-  const escape = (v: string | number): string => {
-    const s = String(v ?? '')
-    // CSV 转义：含逗号/引号/换行时用双引号包裹，内部引号翻倍。
-    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
-  }
-  const lines = [headers.map(escape).join(','), ...rows.map((row) => row.map(escape).join(','))]
-  return '\uFEFF' + lines.join('\r\n')
-}
+export { buildCsv, microsToYuan } from './operationsCsv'
 
 /** 触发浏览器下载。 */
 export function downloadCsv(filename: string, csv: string): void {

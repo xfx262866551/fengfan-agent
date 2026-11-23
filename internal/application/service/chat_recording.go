@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"sync"
 
 	"github.com/Tencent/WeKnora/internal/application/service/chat_pipeline"
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -21,6 +22,8 @@ type ChatRecordingService struct {
 	usageRepo    interfaces.LLMUsageRepository
 	noAnswerRepo interfaces.NoAnswerRecordRepository
 	audit        interfaces.AuditLogService
+	pricingMu    sync.RWMutex
+	pricing      PricingSource
 }
 
 // NewChatRecordingService constructs the recording service.
@@ -33,9 +36,65 @@ func NewChatRecordingService(
 	return &ChatRecordingService{usageRepo: usageRepo, noAnswerRepo: noAnswerRepo, audit: audit}
 }
 
+// SetPricingSource attaches model metadata/pricing lookup for direct RAG metering (任务152/P0-2).
+func (s *ChatRecordingService) SetPricingSource(src PricingSource) {
+	if s == nil {
+		return
+	}
+	s.pricingMu.Lock()
+	s.pricing = src
+	s.pricingMu.Unlock()
+}
+
+func (s *ChatRecordingService) pricingSource() PricingSource {
+	if s == nil {
+		return nil
+	}
+	s.pricingMu.RLock()
+	defer s.pricingMu.RUnlock()
+	return s.pricing
+}
+
 // RecordLLMUsage 落一条 LLM 调用计量（A9 判定面）。
-// usage 由 chat pipeline 在收到 DeepSeek 响应后构造（usage 块直接透传）。
+// 防御式兜底：若误传入 pool:<id> 路由标识，直接拒绝写入；直连路径补齐真实 Provider/Model/单价冻结成本。
 func (s *ChatRecordingService) RecordLLMUsage(ctx context.Context, usage *types.LLMUsage) {
+	if usage != nil && types.IsPoolRef(usage.ModelID) {
+		logger.Warnf(ctx, "skip direct llm_usage write with pool ref %q", usage.ModelID)
+		return
+	}
+	if usage != nil && usage.ModelID != "" {
+		if src := s.pricingSource(); src != nil {
+			lookupCtx := ctx
+			if _, ok := types.TenantIDFromContext(lookupCtx); !ok && usage.TenantID != 0 {
+				lookupCtx = context.WithValue(lookupCtx, types.TenantIDContextKey, usage.TenantID)
+			}
+			if m, err := src.GetModelByID(lookupCtx, usage.ModelID); err == nil && m != nil {
+				if usage.Provider == "" {
+					usage.Provider = m.Parameters.Provider
+				}
+				if um := m.EffectiveUpstreamModel(); um != "" {
+					usage.Model = um
+				}
+				if usage.EstimatedCostMicros == 0 && m.Parameters.Pricing != nil {
+					mt := types.ModelType(usage.ModelType)
+					if mt == "" {
+						mt = types.ModelTypeKnowledgeQA
+					}
+					usage.EstimatedCostMicros = EstimateCostMicros(
+						m.Parameters.Pricing,
+						types.TokenUsage{
+							PromptTokens:     int(usage.InputTokens),
+							CompletionTokens: int(usage.OutputTokens),
+							CacheReadTokens:  int(usage.CacheReadTokens),
+							CacheWriteTokens: int(usage.CacheCreationTokens),
+						},
+						usage.UnitCount,
+						mt,
+					)
+				}
+			}
+		}
+	}
 	if err := s.usageRepo.Create(ctx, usage); err != nil {
 		logger.Errorf(ctx, "llm_usage recording failed: %v", err)
 	}

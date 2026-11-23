@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
@@ -146,7 +147,7 @@ func (r *opsRepository) Users(
 		limit = 100
 	}
 	// orderBy 只允许白名单，避免把用户输入拼进 ORDER BY。
-	order := "cost DESC"
+	order := "estimated_cost_micros DESC"
 	switch orderBy {
 	case "tokens":
 		order = "tokens DESC"
@@ -169,10 +170,10 @@ SELECT
   COALESCE(SUM(cache_read_tokens), 0) AS cache_read_tokens,
   COALESCE(SUM(CASE WHEN scene = ? THEN unit_count ELSE 0 END), 0) AS image_count,
   COALESCE(SUM(web_search_requests), 0) AS web_searches,
-  COALESCE(SUM(estimated_cost_micros), 0) AS cost,
-  COALESCE(SUM(CASE WHEN reasoning_effort <> '' AND reasoning_effort <> 'off' THEN 1 ELSE 0 END), 0) AS reasoning_on,
+  COALESCE(SUM(estimated_cost_micros), 0) AS estimated_cost_micros,
+  COALESCE(SUM(CASE WHEN reasoning_effort <> '' AND reasoning_effort <> 'off' THEN 1 ELSE 0 END), 0) AS reasoning_on_calls,
   COALESCE(SUM(input_tokens + output_tokens), 0) AS tokens,
-  MAX(created_at) AS last_active_at
+  MAX(created_at) AS last_active_raw
 FROM llm_usage
 WHERE tenant_id IN ? AND created_at >= ? AND created_at <= ? AND user_id <> ''`
 	args := []any{types.SceneMarketingImage, tenantIDs, since, until}
@@ -189,11 +190,106 @@ WHERE tenant_id IN ? AND created_at >= ? AND created_at <= ? AND user_id <> ''`
 	q += " GROUP BY user_id ORDER BY " + order + " LIMIT ?"
 	args = append(args, limit)
 
-	var rows []*OpsUserRow
-	if err := r.db.WithContext(ctx).Raw(q, args...).Scan(&rows).Error; err != nil {
+	type rawOpsUserRow struct {
+		OpsUserRow
+		LastActiveRaw string `gorm:"column:last_active_raw"`
+	}
+	var rawRows []rawOpsUserRow
+	if err := r.db.WithContext(ctx).Raw(q, args...).Scan(&rawRows).Error; err != nil {
 		return nil, err
 	}
+	rows := make([]*OpsUserRow, 0, len(rawRows))
+	userIDs := make([]string, 0, len(rawRows))
+	for i := range rawRows {
+		rCopy := rawRows[i].OpsUserRow
+		rCopy.LastActiveAt = parseOpsTimestamp(rawRows[i].LastActiveRaw)
+		rows = append(rows, &rCopy)
+		if rCopy.UserID != "" {
+			userIDs = append(userIDs, rCopy.UserID)
+		}
+	}
+	if len(userIDs) > 0 {
+		topScenes, err := r.topColumnByUser(ctx, "scene", tenantIDs, userIDs, since, until, departmentTenantID, 3)
+		if err != nil {
+			return nil, err
+		}
+		topAgents, err := r.topColumnByUser(ctx, "agent_name", tenantIDs, userIDs, since, until, departmentTenantID, 3)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			row.TopScenes = topScenes[row.UserID]
+			row.TopAgents = topAgents[row.UserID]
+		}
+	}
 	return rows, nil
+}
+
+func parseOpsTimestamp(raw string) time.Time {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return time.Time{}
+	}
+	for _, layout := range []string{
+		time.RFC3339Nano,
+		time.RFC3339,
+		"2006-01-02 15:04:05.999999999-07:00",
+		"2006-01-02 15:04:05.999999999Z07:00",
+		"2006-01-02 15:04:05-07:00",
+		"2006-01-02 15:04:05.999999999",
+		"2006-01-02 15:04:05",
+	} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t
+		}
+	}
+	return time.Time{}
+}
+
+func (r *opsRepository) topColumnByUser(
+	ctx context.Context,
+	col string,
+	tenantIDs []uint64,
+	userIDs []string,
+	since, until time.Time,
+	departmentTenantID uint64,
+	topN int,
+) (map[string]string, error) {
+	if col != "scene" && col != "agent_name" {
+		return nil, nil
+	}
+	q := `
+SELECT user_id, ` + col + ` AS val, COUNT(*) AS n
+FROM llm_usage
+WHERE tenant_id IN ? AND user_id IN ? AND created_at >= ? AND created_at <= ? AND ` + col + ` <> ''`
+	args := []any{tenantIDs, userIDs, since, until}
+	if departmentTenantID != 0 {
+		q += " AND tenant_id = ?"
+		args = append(args, departmentTenantID)
+	}
+	q += " GROUP BY user_id, " + col + " ORDER BY user_id, n DESC, " + col + " ASC"
+
+	var pairs []struct {
+		UserID string
+		Val    string
+		N      int64
+	}
+	if err := r.db.WithContext(ctx).Raw(q, args...).Scan(&pairs).Error; err != nil {
+		return nil, err
+	}
+	grouped := make(map[string][]string, len(userIDs))
+	for _, p := range pairs {
+		v := strings.TrimSpace(p.Val)
+		if v == "" || len(grouped[p.UserID]) >= topN {
+			continue
+		}
+		grouped[p.UserID] = append(grouped[p.UserID], v)
+	}
+	out := make(map[string]string, len(grouped))
+	for uid, vals := range grouped {
+		out[uid] = strings.Join(vals, ",")
+	}
+	return out, nil
 }
 
 func (r *opsRepository) UserActivities(
@@ -253,8 +349,48 @@ ORDER BY calls DESC`, tenantIDs, since, until).Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}
+	assigned := make(map[string]bool, len(out))
 	for _, row := range rows {
-		row.FailoverOutCalls = out[row.ModelID]
+		if row.ModelID == "" || assigned[row.ModelID] {
+			continue
+		}
+		if cnt := out[row.ModelID]; cnt > 0 {
+			row.FailoverOutCalls = cnt
+			assigned[row.ModelID] = true
+		}
+	}
+	// 仅出现在 failover_from_model_id 而本窗内 0 次直接记录的源渠道，也须在模型表中可见。
+	var missingIDs []string
+	for modelID := range out {
+		if !assigned[modelID] {
+			missingIDs = append(missingIDs, modelID)
+		}
+	}
+	if len(missingIDs) > 0 {
+		modelMeta := make(map[string]*types.Model, len(missingIDs))
+		var models []*types.Model
+		if mErr := r.db.WithContext(ctx).
+			Where("id IN ? AND deleted_at IS NULL", missingIDs).
+			Find(&models).Error; mErr == nil {
+			for _, m := range models {
+				modelMeta[m.ID] = m
+			}
+		}
+		for _, modelID := range missingIDs {
+			synth := &OpsModelRow{
+				ModelID:          modelID,
+				Model:            modelID,
+				FailoverOutCalls: out[modelID],
+			}
+			if m := modelMeta[modelID]; m != nil {
+				if um := m.EffectiveUpstreamModel(); um != "" {
+					synth.Model = um
+				}
+				synth.Provider = m.Parameters.Provider
+				synth.ModelType = string(m.Type)
+			}
+			rows = append(rows, synth)
+		}
 	}
 	return rows, nil
 }

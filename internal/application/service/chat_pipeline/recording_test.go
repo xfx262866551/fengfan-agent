@@ -219,3 +219,74 @@ func TestIntoChatMessageInjectsEphemeralBlock(t *testing.T) {
 	errPlugin := &PluginIntoChatMessage{ephemeral: fakeEphemeralSource{err: context.Canceled}}
 	require.Equal(t, "问题", errPlugin.appendEphemeralContext(context.Background(), cm, "问题"))
 }
+
+// TestPipelineSkipsSecondUsageWhenServedByPoolAndCapturesBehaviorMeta 验证：
+//  1. ChatModel 返回 pool:<id> 时管线跳过二次 recordUsage（防双记/防 pool: 泄漏）；
+//  2. 非池直连调用透传 Agent/ReasoningEffort/ToolsUsed 行为上下文。
+func TestPipelineSkipsSecondUsageWhenServedByPoolAndCapturesBehaviorMeta(t *testing.T) {
+	t.Run("pool ref skips second write", func(t *testing.T) {
+		rec := &fakeRecorder{}
+		pooled := &openStreamChat{
+			closeStream: true,
+			chunks: []types.StreamResponse{
+				{ResponseType: types.ResponseTypeAnswer, Content: "hi", Done: true, Usage: &types.TokenUsage{
+					PromptTokens: 20, CompletionTokens: 10,
+				}},
+			},
+		}
+		// openStreamChat wraps a pool id via a small wrapper below.
+		cm := streamChatManage([]*types.SearchResult{{ID: "c1"}})
+		cm.ChatModelID = "pool:chat-default"
+		plugin := &PluginChatCompletionStream{
+			modelService: &stubModelService{model: &poolMarkedStreamChat{openStreamChat: pooled, modelID: "pool:chat-default"}},
+			recorder:     rec,
+		}
+		require.Nil(t, plugin.OnEvent(context.Background(), types.CHAT_COMPLETION_STREAM, cm, func() *PluginError { return nil }))
+		require.Eventually(t, func() bool {
+			return len(cm.EventBus.(*syncEventBus).finalAnswerEvents()) == 1
+		}, 2*time.Second, 5*time.Millisecond)
+		usages, _ := rec.snapshot()
+		require.Empty(t, usages, "走默认对话池或 pool:<id> 时管线不得再写第二条 llm_usage")
+	})
+
+	t.Run("direct call preserves behavior metadata", func(t *testing.T) {
+		rec := &fakeRecorder{}
+		direct := &openStreamChat{
+			closeStream: true,
+			chunks: []types.StreamResponse{
+				{ResponseType: types.ResponseTypeAnswer, Content: "ok", Done: true, Usage: &types.TokenUsage{
+					PromptTokens: 30, CompletionTokens: 12,
+				}},
+			},
+		}
+		cm := streamChatManage([]*types.SearchResult{{ID: "c1"}})
+		cm.ChatModelID = "m-direct"
+		ctx := types.WithUsageAgent(context.Background(), "agent-qa", "知识助手")
+		ctx = types.WithUsageReasoningEffort(ctx, "medium")
+		ctx = types.WithUsageTools(ctx, []string{"search_knowledge"})
+
+		plugin := &PluginChatCompletionStream{
+			modelService: &stubModelService{model: &poolMarkedStreamChat{openStreamChat: direct, modelID: "m-direct"}},
+			recorder:     rec,
+		}
+		require.Nil(t, plugin.OnEvent(ctx, types.CHAT_COMPLETION_STREAM, cm, func() *PluginError { return nil }))
+		require.Eventually(t, func() bool {
+			usages, _ := rec.snapshot()
+			return len(usages) == 1
+		}, 2*time.Second, 5*time.Millisecond)
+		usages, _ := rec.snapshot()
+		u := usages[0]
+		require.Equal(t, "m-direct", u.ModelID)
+		require.Equal(t, "agent-qa", u.AgentID)
+		require.Equal(t, "知识助手", u.AgentName)
+		require.Equal(t, "medium", u.ReasoningEffort)
+		require.Equal(t, `["search_knowledge"]`, u.ToolsUsed)
+	})
+}
+
+type poolMarkedStreamChat struct {
+	*openStreamChat
+	modelID string
+}
+
+func (p *poolMarkedStreamChat) GetModelID() string { return p.modelID }

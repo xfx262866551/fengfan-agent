@@ -13,6 +13,9 @@ import (
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 )
 
 // 任务149/A75：运营看板的权限边界（设计 §5.5 / 风险 R8）。
@@ -305,3 +308,135 @@ func TestOpsRepositorySQLNeverSelectsBodyText(t *testing.T) {
 // 保证 stub 满足接口（编译期断言）。
 var _ repository.OpsRepository = (*opsRepoStub)(nil)
 var _ = errors.Is
+
+func TestResolveScopeRejectsForeignPersonalAndDisabledTenants(t *testing.T) {
+	parent := uint64(1)
+	otherParent := uint64(2)
+	svc := NewOpsService(
+		&opsRepoStub{},
+		&opsTenantsStub{
+			root: &types.Tenant{ID: 1, Name: "公司"},
+			all: []*types.Tenant{
+				{ID: 11, Name: "研发部", ParentID: &parent},
+				{ID: 13, Name: "停用部", ParentID: &parent, Status: types.DepartmentStatusDisabled},
+				{ID: 2, Name: "外部公司"},
+				{ID: 21, Name: "外部部门", ParentID: &otherParent},
+				{ID: 99, Name: "个人空间", ParentID: nil},
+			},
+		},
+		&opsMembersStub{byUser: map[string][]*types.TenantMember{
+			"attacker": {
+				{UserID: "attacker", TenantID: 13, Role: types.TenantRoleAdmin},
+				{UserID: "attacker", TenantID: 2, Role: types.TenantRoleOwner},
+				{UserID: "attacker", TenantID: 21, Role: types.TenantRoleAdmin},
+				{UserID: "attacker", TenantID: 99, Role: types.TenantRoleOwner},
+			},
+			"mixed": {
+				{UserID: "mixed", TenantID: 11, Role: types.TenantRoleAdmin},
+				{UserID: "mixed", TenantID: 99, Role: types.TenantRoleOwner},
+			},
+		}},
+		&opsUsersStub{},
+	)
+
+	_, err := svc.ResolveScope(context.Background(), caller("attacker", 99))
+	require.ErrorIs(t, err, ErrOpsForbidden, "外部/个人/停用租户的管理员不得算作本公司部门管理员")
+
+	scope, err := svc.ResolveScope(context.Background(), caller("mixed", 11))
+	require.NoError(t, err)
+	assert.Equal(t, []uint64{11}, scope.TenantIDs, "个人空间 ID 不得混入授权范围")
+	assert.Equal(t, []uint64{11}, scope.ManagedDepartmentIDs)
+}
+
+func TestOpsRepositoryAliasesTopTagsFailoverAndChineseSearch(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: gormlogger.Discard})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&types.LLMUsage{}, &types.Model{}))
+
+	now := time.Now()
+	require.NoError(t, db.Create(&types.Model{
+		ID: "primary-dead", TenantID: 1, Name: "PrimaryDS", Type: types.ModelTypeKnowledgeQA,
+		Source:     types.ModelSourceRemote,
+		Parameters: types.ModelParameters{Provider: "openai", UpstreamModel: "deepseek-chat"},
+	}).Error)
+
+	rows := []*types.LLMUsage{
+		{
+			ID: "u1", TenantID: 11, UserID: "user-lisi",
+			Provider: "dashscope", Model: "deepseek-chat", ModelID: "backup-ok", ModelType: "KnowledgeQA",
+			FailoverFromModelID: "primary-dead",
+			Scene:               types.SceneChatAgent, AgentID: "a1", AgentName: "智能助手",
+			ToolsUsed: "search_knowledge", ReasoningEffort: "medium",
+			InputTokens: 100, OutputTokens: 50, EstimatedCostMicros: 2500, CreatedAt: now.Add(-time.Minute),
+		},
+		{
+			ID: "u2", TenantID: 11, UserID: "user-lisi",
+			Provider: "dashscope", Model: "deepseek-chat", ModelID: "backup-ok", ModelType: "KnowledgeQA",
+			Scene: types.SceneChatRAG, AgentID: "a1", AgentName: "智能助手",
+			ReasoningEffort: "off",
+			InputTokens:     50, OutputTokens: 25, EstimatedCostMicros: 1500, CreatedAt: now,
+		},
+		{
+			ID: "u3", TenantID: 11, UserID: "user-zhangsan",
+			Provider: "dashscope", Model: "deepseek-chat", ModelID: "backup-ok", ModelType: "KnowledgeQA",
+			Scene: types.SceneChatRAG, EstimatedCostMicros: 500, CreatedAt: now,
+		},
+	}
+	for _, r := range rows {
+		require.NoError(t, db.Create(r).Error)
+	}
+
+	parent := uint64(1)
+	repo := repository.NewOpsRepository(db)
+	svc := NewOpsService(
+		repo,
+		&opsTenantsStub{
+			root: &types.Tenant{ID: 1, Name: "风帆"},
+			all:  []*types.Tenant{{ID: 11, Name: "研发部", ParentID: &parent}},
+		},
+		&opsMembersStub{byUser: map[string][]*types.TenantMember{
+			"admin": {{UserID: "admin", TenantID: 1, Role: types.TenantRoleAdmin}},
+		}},
+		&opsUsersStub{byID: map[string]*types.User{
+			"user-lisi":     {ID: "user-lisi", Username: "李四", Email: "lisi@fengfan.local"},
+			"user-zhangsan": {ID: "user-zhangsan", Username: "张三", Email: "zhangsan@fengfan.local"},
+		}},
+	)
+
+	scope, err := svc.ResolveScope(context.Background(), caller("admin", 1))
+	require.NoError(t, err)
+
+	// 1. 费用别名、思考率、TopScenes / TopAgents 与中文姓名/邮箱搜索
+	users, err := svc.Users(context.Background(), scope, now.Add(-time.Hour), now.Add(time.Minute), 10, "cost", "李四", 0)
+	require.NoError(t, err)
+	require.Len(t, users, 1)
+	assert.Equal(t, "李四", users[0].UserName)
+	assert.Equal(t, int64(4000), users[0].EstimatedCostMicros)
+	assert.Equal(t, int64(1), users[0].ReasoningOnCalls)
+	assert.Contains(t, users[0].TopScenes, types.SceneChatAgent)
+	assert.Contains(t, users[0].TopScenes, types.SceneChatRAG)
+	assert.Equal(t, "智能助手", users[0].TopAgents)
+	assert.False(t, users[0].LastActiveAt.IsZero())
+
+	byEmail, err := svc.Users(context.Background(), scope, now.Add(-time.Hour), now.Add(time.Minute), 10, "cost", "ZHANGSAN@", 0)
+	require.NoError(t, err)
+	require.Len(t, byEmail, 1)
+	assert.Equal(t, "张三", byEmail[0].UserName)
+
+	// 2. 0 成功切出主渠道不失踪且 failover_out_calls 正确
+	models, err := svc.Models(context.Background(), scope, now.Add(-time.Hour), now.Add(time.Minute))
+	require.NoError(t, err)
+	var deadRow, okRow *repository.OpsModelRow
+	for _, m := range models {
+		switch m.ModelID {
+		case "primary-dead":
+			deadRow = m
+		case "backup-ok":
+			okRow = m
+		}
+	}
+	require.NotNil(t, deadRow, "0 成功被切走的主渠道仍必须出现在模型统计表中")
+	assert.Equal(t, int64(1), deadRow.FailoverOutCalls)
+	require.NotNil(t, okRow)
+	assert.Equal(t, int64(1), okRow.FailoverInCalls)
+}

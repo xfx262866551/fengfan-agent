@@ -179,6 +179,16 @@ func (s *sessionService) KnowledgeQA(
 	applyRequestReasoningEffort(
 		req.ReasoningEffort, &chatManage.SummaryConfig.Thinking, &chatManage.SummaryConfig.ReasoningEffort,
 	)
+	if req.CustomAgent != nil {
+		ctx = types.WithUsageAgent(ctx, req.CustomAgent.ID, req.CustomAgent.Name)
+	}
+	effectiveEffort := strings.TrimSpace(chatManage.SummaryConfig.ReasoningEffort)
+	if effectiveEffort == "" && chatManage.SummaryConfig.Thinking != nil && *chatManage.SummaryConfig.Thinking {
+		effectiveEffort = "auto"
+	}
+	if effectiveEffort != "" {
+		ctx = types.WithUsageReasoningEffort(ctx, effectiveEffort)
+	}
 
 	// Fill the rerank model the same way the retrieval API path does when the
 	// overrides left it empty (issue #1800): the rerank stage otherwise skips
