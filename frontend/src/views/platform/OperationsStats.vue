@@ -34,6 +34,10 @@
           </t-card>
         </div>
 
+        <!-- 任务149/A75：运营看板三视图（总览 / 员工榜 / 模型统计 + 行为抽屉）。
+             权限由后端决定：部门管理员只看到本部门，越权 403。 -->
+        <OperationsDashboard :days="days" />
+
         <t-card class="reason-card" :title="$t('operations.noAnswerTitle')" :bordered="true">
           <t-table
             row-key="reason"
@@ -59,6 +63,7 @@ import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
 import { getOperationsStats, type OperationsStats } from '@/api/operations'
 import operationsIcon from '@/assets/img/operations-green.svg'
+import OperationsDashboard from './OperationsDashboard.vue'
 
 const { t } = useI18n()
 const authStore = useAuthStore()

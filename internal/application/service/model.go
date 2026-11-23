@@ -90,6 +90,19 @@ func NewModelServiceWithHealth(repo interfaces.ModelRepository,
 	return svc
 }
 
+// SetPricingSource 把本服务自身注册为池计量 recorder 的单价源。
+//
+// 为什么用回填而不是构造参数：recorder 需要 ModelService 查单价，而 ModelService
+// 又需要 recorder 来归因——直接注入会成环。构造完成后再回填即可。
+func (s *modelService) SetPricingSource(src PricingSource) {
+	if s == nil || s.pools == nil || s.pools.recorder == nil {
+		return
+	}
+	if r, ok := s.pools.recorder.(*poolUsageRecorder); ok {
+		r.WithPricingSource(src)
+	}
+}
+
 // modelScopeTenantID returns the tenant that owns company-wide model rows
 // (PRD 7.2-52 / design D11): the company root tenant. Falls back to the
 // active tenant when no root exists yet (single-tenant/legacy deployments).

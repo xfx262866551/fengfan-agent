@@ -78,8 +78,19 @@ func newLLMUsage(
 		CacheCreationTokens: int64(usage.CacheWriteTokens),
 		Scene:               meteringScene,
 		SessionID:           chatManage.SessionID,
+		// 任务149/A75：真实命中的 models.id 与类型。
+		// 没有 model_id 的话，运营看板只能按「上游型号」聚合，无法区分
+		// 同一型号的不同渠道（火山 DS vs 百炼 DS），也就看不出容灾切备。
+		ModelID:   chatManage.ChatModelID,
+		ModelType: string(types.ModelTypeKnowledgeQA),
 	}
 }
+
+// meteringScene 是普通问答管线的场景标签（任务149 标准枚举）。
+//
+// 这里是 quick-answer 的 RAG 管线；Agent 多轮由池内 recorder 以 chat_agent
+// 记录，文档入库/重排/看图/语音/出图各有自己的场景。
+const usageSceneTag = "knowledge_qa"
 
 // recordNoAnswerIfEmpty 在检索阶段结束后调用：需要检索但引用集为空时登记 no_results。
 // 一次回合只调一次（两个 completion 插件各在模型调用前调用一次，二者互斥）。

@@ -105,6 +105,7 @@ type RouterParams struct {
 	AutomationHandler            *handler.AutomationHandler
 	KBTierAdminHandler           *handler.KBTierAdminHandler
 	OperationsStatsHandler       *handler.OperationsStatsHandler
+	OpsHandler                   *handler.OpsHandler
 	EphemeralFileHandler         *handler.EphemeralFileHandler
 	MemoryArbitrationHandler     *handler.MemoryArbitrationHandler
 	FeedbackHandler              *handler.FeedbackHandler
@@ -360,6 +361,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterEnterpriseRoutes(v1, EnterpriseHandlers{
 			KBTier:         params.KBTierAdminHandler,
 			Stats:          params.OperationsStatsHandler,
+			Ops:            params.OpsHandler,
 			Files:          params.EphemeralFileHandler,
 			Memory:         params.MemoryArbitrationHandler,
 			Feedback:       params.FeedbackHandler,

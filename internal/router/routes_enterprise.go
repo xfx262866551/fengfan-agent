@@ -8,8 +8,10 @@ import (
 // EnterpriseHandlers bundles the enterprise-platform handlers so the route
 // registration signature stays stable as features grow (任务8/15/18/21/27/10/16/25).
 type EnterpriseHandlers struct {
-	KBTier         *handler.KBTierAdminHandler
-	Stats          *handler.OperationsStatsHandler
+	KBTier *handler.KBTierAdminHandler
+	Stats  *handler.OperationsStatsHandler
+	// Ops 运营看板 4 视图（任务149）；nil 时不注册该组路由
+	Ops            *handler.OpsHandler
 	Files          *handler.EphemeralFileHandler
 	Memory         *handler.MemoryArbitrationHandler
 	Feedback       *handler.FeedbackHandler
@@ -50,6 +52,16 @@ func RegisterEnterpriseRoutes(
 	operations.GET("/stats", g.Admin(), h.Stats.GetStats)
 	// 部门维度归因（任务19）：按部门子租户分组汇总
 	operations.GET("/departments", g.Admin(), h.Stats.GetDepartmentStats)
+
+	// 任务149/A75：运营看板 4 视图。
+	// 路由不按 Admin 拦——部门管理员需要能看自己的部门；具体可见范围由
+	// service.OpsService.ResolveScope 决定，越权返回 403。
+	if h.Ops != nil {
+		operations.GET("/overview", h.Ops.Overview)
+		operations.GET("/users", h.Ops.Users)
+		operations.GET("/users/:user_id/activities", h.Ops.UserActivities)
+		operations.GET("/models", h.Ops.Models)
+	}
 
 	// 会话级临时文件（任务15 / A20）：成员即可上传/查看（会话内问答用）
 	sessions := tenants.Group("/sessions")

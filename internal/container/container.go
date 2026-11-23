@@ -319,9 +319,19 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		alerter pool.Alerter,
 	) interfaces.ModelService {
 		// 池内下沉计量：与任务 149 的全链路统计共用一个 recorder。
+		//
+		// 单价源不能在这里注入：它本身就是 ModelService（ogran 图会成环）。
+		// 改用延迟解析——recorder 构造时不查价，等第一次写入时再拿一次实例。
 		recorder := service.NewPoolUsageRecorder(usageRepo, 1024)
-		return service.NewModelServiceWithHealth(
+		svc := service.NewModelServiceWithHealth(
 			repo, kbRepo, agentRepo, ollamaSvc, pooler, tenants, health, recorder, alerter, poolRepo)
+		// 构造完成后把自身作为单价源回填，避免 DI 图成环。
+		if p, ok := svc.(interface {
+			SetPricingSource(service.PricingSource)
+		}); ok {
+			p.SetPricingSource(svc)
+		}
+		return svc
 	}))
 	// 池告警：401/402/403 进入长冷却时推 IM（未配置环境变量时为 noop）。
 	// 复用 automation_push 的 webhook 发送器：域名白名单 / https 强制 / SSRF
@@ -1138,6 +1148,10 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(service.NewUsageDepartmentService))
 	must(container.Provide(handler.NewKBTierAdminHandler))
 	must(container.Provide(handler.NewOperationsStatsHandler))
+	// 任务149/A75：运营看板（4 视图 + 部门隔离）。
+	must(container.Provide(repository.NewOpsRepository))
+	must(container.Provide(service.NewOpsService))
+	must(container.Provide(handler.NewOpsHandler))
 	must(container.Provide(handler.NewEphemeralFileHandler))
 	must(container.Provide(handler.NewMemoryArbitrationHandler))
 	must(container.Provide(handler.NewFeedbackHandler))

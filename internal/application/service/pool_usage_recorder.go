@@ -32,6 +32,8 @@ type poolUsageRecorder struct {
 	dropped syncAtomicInt64
 	// closeOnce 让 Close 幂等：优雅停机与测试的 defer 可能都调一次。
 	closeOnce sync.Once
+	// models 用于落库前查单价并冻结成本（任务149）。nil 时成本恒为 0。
+	models pricingSource
 }
 
 // syncAtomicInt64 避免额外依赖，同时保持字段可读。
@@ -77,6 +79,9 @@ func (r *poolUsageRecorder) RecordUsage(ctx context.Context, rec pool.UsageRecor
 	if row == nil {
 		return
 	}
+	// 任务149：单价快照**在入队前**冻结——用落库瞬间的价格，避免管理员后续
+	// 调价改写历史月份报表。
+	r.freezeCostMicros(ctx, r.models, row)
 	// context.WithoutCancel：请求结束时仍要落账（用户断开不该丢账）。
 	select {
 	case r.queue <- row:
