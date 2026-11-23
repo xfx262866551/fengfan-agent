@@ -39,6 +39,14 @@
 |:--|:--|:--|:--|:--|
 | 149 | **全链路计量与运营看板**（详单见任务清单 §3）。①`llm_usage` PG/SQLite 增量扩 11 列（`model_id`/`model_type`/`pool_id`/`failover_from_model_id`/`agent_id`/`agent_name`/`tools_used`/`reasoning_effort`/`unit_count`/`duration_ms`/`estimated_cost_micros`）+ 3 个联合索引，同步 `expectedSQLiteMigrationVersion`；②统一 `UsageRecorder` 出口，覆盖 Agent 多轮 / Embedding / Rerank / VLM / ASR / 出图 / 自动化，10 个标准 `scene`；`context.WithoutCancel` + 有界异步，DB 抖动只 `Warnf`；③`estimated_cost_micros` 落库瞬间按单价快照冻结；④`model_id` 写真实成员 ID（绝无 `pool:<id>`）、`model` 写 `EffectiveUpstreamModel()`；⑤`/platform/operations` 四视图 + CSV 导出；⑥三个新接口与后端 RBAC（公司管理员全量 / 部门管理员本部门 / 员工 403） | 单价冻结（改价后历史不变）；部门 B 查部门 A 与全公司 403、员工查他人 403；隐私负对照（库与接口零正文）；慢写/失败注入不阻塞首字；真实端到端：员工跑检索+工具+看图+生图+语音后，管理员在看板逐一核对含切备标记与真实 `models.id` | A75 | 3 |
 
+## 批次 5：角色文案纠正（任务 151）
+
+> 详单见 [`交付单-任务151-viewer角色显示.md`](../../交付单-任务151-viewer角色显示.md)（复核者 2026-11-23 用户反馈产出）。
+
+| # | 任务 | 验证 | 覆盖 | 阶段 |
+|:--|:--|:--|:--|:--|
+| 151 | **viewer 角色中文显示「访客」易误解**。`viewer` 是系统内置只读员工角色，但中文显示「访客」在企业语境里等于「外部人员」，员工（如 `lisi@fengfan.local`）看到会以为账号异常。改为 `正式员工` / `正式員工` / `정식 직원` / `Штатный сотрудник`；**en-US `Read-only` 与 ja-JP `読み取り専用` 语义已准确不改**。**只改 `tenantMember.role.viewer`（各语言包行 780 附近）**，另两处已是「只读」的 `detail.role.viewer`（约 3590）、`activity.detailValues.viewer`（约 6351）以及 `embed.ts`/`brand.ts` 里指外部访问者的「访客」**均不动**。改动经 `useRoleLabel.ts:22` 一次生效于侧栏 `UserMenu.vue:19/67`、成员管理 `TenantMembers.vue:23/237`、邀请列表 `MyInvitationsDialog.vue:37` | ⑥条：①侧栏显示「正式员工」；②成员管理页同；③权限详情与审计详情仍「只读」；④英文/日文未变；⑤嵌入文案「访客」未变；⑥`check-i18n` 18/18、`verify-enterprise.py` 全绿。另注意「正式员工」比「访客」长，窄侧栏若换行需加 `nowrap`，**不得回退到「访客」** | A77 | 5 |
+
 ## 批次 4：知识库「未初始化」误报治理（任务 150）
 
 > 详单见 [`方案计划书-知识库未初始化误报治理.md`](../../方案计划书-知识库未初始化误报治理.md)（复核者 2026-11-23 审计产出）。
