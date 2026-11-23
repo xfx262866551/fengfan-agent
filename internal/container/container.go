@@ -651,6 +651,66 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		return kb
 	}))
 	must(container.Provide(service.NewMarketingService))
+	must(container.Provide(service.NewMarketingService))
+	must(container.Invoke(func(
+		mkt service.MarketingService,
+		pools repository.ModelPoolRepository,
+		models interfaces.ModelRepository,
+		tenants interfaces.TenantService,
+	) {
+		// 任务148/A74③：把 ImageGen 池成员装进出图通道列表。
+		//
+		// 装配期做一次：出图是低频操作，不值得每次请求查库。池成员带上自己的
+		// base_url/api_key（来自 models.parameters），因此切备后仍直连该厂商的
+		// 官方公网地址——不需要也无法通过池共享同一把凭据。
+		//
+		// 池未配置时这里什么都不做，出图退回 MARKETING_IMAGE_* 单通道，
+		// 与改动前行为完全一致。
+		setter, ok := mkt.(interface {
+			SetImagePoolChannels(envFallback, poolMembers []service.ImageChannel)
+		})
+		if !ok {
+			return
+		}
+		rootID := types.MustTenantIDFromContext(context.Background())
+		if tenants != nil {
+			if root, err := tenants.GetCompanyRootTenant(context.Background()); err == nil && root != nil {
+				rootID = root.ID
+			}
+		}
+		pool, err := pools.GetDefault(context.Background(), rootID, types.ModelTypeImageGen)
+		if err != nil || pool == nil {
+			return
+		}
+		members, err := pools.Members(context.Background(), pool.ID)
+		if err != nil {
+			return
+		}
+		channels := make([]service.ImageChannel, 0, len(members))
+		for _, member := range members {
+			if !member.Enabled {
+				continue
+			}
+			model, err := models.GetByID(context.Background(), pool.TenantID, member.ModelID)
+			if err != nil || model == nil || model.Parameters.BaseURL == "" {
+				continue
+			}
+			channels = append(channels, service.ImageChannel{
+				ModelID:  model.ID,
+				Name:     model.Name,
+				Provider: model.Parameters.Provider,
+				BaseURL:  model.Parameters.BaseURL,
+				APIKey:   model.Parameters.APIKey,
+				Upstream: model.EffectiveUpstreamModel(),
+				Priority: member.Priority,
+				Weight:   member.Weight,
+			})
+		}
+		setter.SetImagePoolChannels(nil, channels)
+	}))
+	must(container.Provide(handler.NewMarketingHandler))
+	// 营销出图 tool（阶段2a 任务77/A68①）：把出图服务接到 agent 工具注册表。
+	// 未配 MARKETING_IMAGE_BASE_URL 的部署，agent 里勾了也不会注册。
 	must(container.Provide(handler.NewMarketingHandler))
 	// 营销出图 tool（阶段2a 任务77/A68①）：把出图服务接到 agent 工具注册表。
 	// 未配 MARKETING_IMAGE_BASE_URL 的部署，agent 里勾了也不会注册。
