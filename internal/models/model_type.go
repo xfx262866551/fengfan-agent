@@ -23,7 +23,7 @@ func ParseModelType(s string) (types.ModelType, bool) {
 	}
 	switch types.ModelType(s) {
 	case types.ModelTypeKnowledgeQA, types.ModelTypeEmbedding, types.ModelTypeRerank,
-		types.ModelTypeVLLM, types.ModelTypeASR:
+		types.ModelTypeVLLM, types.ModelTypeASR, types.ModelTypeImageGen:
 		return types.ModelType(s), true
 	}
 	return "", false

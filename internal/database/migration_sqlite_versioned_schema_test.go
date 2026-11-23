@@ -108,7 +108,8 @@ var versionedSQLiteColumns = map[string][]string{
 
 // expectedSQLiteMigrationVersion 必须等于 migrations/sqlite/ 下最大的编号。
 // 任务132 新增 000069_external_identity_union_unique → 68 升到 69。
-const expectedSQLiteMigrationVersion = 69
+// 任务148 新增 000070_model_pools → 69 升到 70。
+const expectedSQLiteMigrationVersion = 70
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)

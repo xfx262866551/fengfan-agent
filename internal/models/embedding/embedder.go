@@ -126,7 +126,7 @@ func ConfigFromModel(m *types.Model, appID, appSecret string) Config {
 		BaseURL:                   m.Parameters.BaseURL,
 		APIKey:                    m.Parameters.APIKey,
 		ModelID:                   m.ID,
-		ModelName:                 m.Name,
+		ModelName:                 m.EffectiveUpstreamModel(),
 		Dimensions:                m.Parameters.EmbeddingParameters.Dimension,
 		SupportsDimensionOverride: m.Parameters.EmbeddingParameters.SupportsDimensionOverride,
 		TruncatePromptTokens:      m.Parameters.EmbeddingParameters.TruncatePromptTokens,

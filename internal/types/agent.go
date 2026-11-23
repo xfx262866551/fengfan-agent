@@ -596,6 +596,14 @@ type AgentState struct {
 	// that finished before the blocked one, kept for display.
 	Suspended     *PromptSuspension `json:"-"`
 	SuspendedStep *AgentStep        `json:"-"`
+	// 任务148 铁律 2/3：本轮真实命中的模型渠道（容灾池在末帧回传）。
+	// ResolvedModelID 是 models.id，不是 "pool:<id>"；ResolvedPoolID 是调度它
+	// 的池。二者共同支撑两件事——把真实成员写进消息（而不是池标识），以及
+	// HITL resume 时按上一轮渠道做软亲和。
+	ResolvedModelID     string `json:"resolved_model_id,omitempty"`
+	ResolvedModelName   string `json:"resolved_model_name,omitempty"`
+	ResolvedPoolID      string `json:"resolved_pool_id,omitempty"`
+	FailoverFromModelID string `json:"failover_from_model_id,omitempty"`
 }
 
 // FunctionDefinition represents a function definition for LLM function calling

@@ -232,6 +232,7 @@ var validBuiltinModelTypes = map[ModelType]struct{}{
 	ModelTypeRerank:      {},
 	ModelTypeVLLM:        {},
 	ModelTypeASR:         {},
+	ModelTypeImageGen:    {},
 }
 
 // validBuiltinModelStatuses is the set of statuses the loader accepts.

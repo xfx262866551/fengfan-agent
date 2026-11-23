@@ -191,6 +191,11 @@ type ResumableAgentRequest struct {
 	AssistantAccess AssistantAccessLevel `json:"assistant_access,omitempty"`
 	UserMessageID   string               `json:"user_message_id,omitempty"`
 	Language        string               `json:"language,omitempty"`
+	// ResolvedModelID / ResolvedModelFamily 是上一轮**服务端实际命中**的渠道
+	// （任务148 铁律 3，B+ 软亲和）。由服务端在快照时写入，恢复时只读；
+	// 客户端提交的同名字段一律忽略，否则调用方可以把自己钉在任意渠道上。
+	ResolvedModelID     string `json:"resolved_model_id,omitempty"`
+	ResolvedModelFamily string `json:"resolved_model_family,omitempty"`
 }
 
 // ToolApprovalPromptRequest is the Request of an AgentPromptKindToolApproval.

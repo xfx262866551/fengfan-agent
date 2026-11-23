@@ -30,8 +30,11 @@ func modelMaxOutputTokens(m *types.Model) int {
 	if m.Source != types.ModelSourceRemote {
 		return 0
 	}
+	// 任务148：目录/能力推算必须用 EffectiveUpstreamModel()，与 resolve.go:92
+	// 和 5 类 ConfigFromModel 同一口径。否则渠道名（如 deepseek-chat-火山）
+	// 会匹配不到能力目录，思考档位与上下文窗口全部退化为保守默认值。
 	resolved, err := modelruntime.Resolve(modelruntime.Ref{
-		Provider: m.Parameters.Provider, Model: m.Name, BaseURL: m.Parameters.BaseURL,
+		Provider: m.Parameters.Provider, Model: m.EffectiveUpstreamModel(), BaseURL: m.Parameters.BaseURL,
 		ModelType: types.ModelTypeKnowledgeQA, Extra: m.Parameters.ExtraConfig, Override: m.Parameters.Spec,
 	})
 	if err != nil {

@@ -4,6 +4,7 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/utils"
@@ -20,6 +21,10 @@ const (
 	ModelTypeKnowledgeQA ModelType = "KnowledgeQA" // KnowledgeQA model
 	ModelTypeVLLM        ModelType = "VLLM"        // VLLM model
 	ModelTypeASR         ModelType = "ASR"         // ASR (Automatic Speech Recognition) model
+	// ModelTypeImageGen registers a text-to-image / image-to-image channel so
+	// drawing can join the same pool and metering as every other model type
+	// (任务148/149). MARKETING_IMAGE_* stays as the no-row fallback.
+	ModelTypeImageGen ModelType = "ImageGen"
 )
 
 // ModelStatus represents the status of the model
@@ -151,6 +156,15 @@ type ModelParameters struct {
 	// process-wide model.max_concurrency". Interactive user-facing calls are
 	// never gated. Only chat / vlm / embedding honour this (see limiter.Gate).
 	MaxConcurrency int `yaml:"max_concurrency,omitempty" json:"max_concurrency,omitempty"`
+	// UpstreamModel is the name the vendor itself expects on the wire, when it
+	// differs from Model.Name. It exists so the same upstream model can be
+	// registered as several channels in one workspace — Model.Name stays the
+	// unique channel name enforced by 000157 `(tenant_id, type, lower(name))`,
+	// while every channel still sends the vendor's real model id.
+	//
+	// Empty = fall back to Model.Name, so every existing row keeps working
+	// unchanged (任务148，见 types.Model.EffectiveUpstreamModel).
+	UpstreamModel string `yaml:"upstream_model,omitempty" json:"upstream_model,omitempty"`
 	// WeKnoraCloud 厂商专用凭证
 	AppID     string `yaml:"app_id,omitempty"     json:"app_id,omitempty"`
 	AppSecret string `yaml:"app_secret,omitempty" json:"app_secret,omitempty"` // AES-256 加密存储，实际承载上游 API Key
@@ -158,6 +172,27 @@ type ModelParameters struct {
 	// flags and the flat protocol compat object. Everything omitted is
 	// inherited from the vendor catalog (see internal/models/catalog).
 	Spec *ModelSpecOverride `yaml:"spec,omitempty" json:"spec,omitempty"`
+	// Pricing feeds the estimated-cost column of llm_usage (任务149). All
+	// values are optional; a zero price leaves estimated_cost_micros at 0
+	// rather than inventing a number. Token prices are per 1,000,000 tokens.
+	Pricing *ModelPricing `yaml:"pricing,omitempty" json:"pricing,omitempty"`
+}
+
+// ModelPricing is the optional per-model price sheet used to freeze an
+// estimated cost at write time. Currency is informational: the platform
+// compares numbers, it does not convert them.
+type ModelPricing struct {
+	// Currency is an ISO-ish code shown in the UI ("CNY", "USD"). Default CNY.
+	Currency string `yaml:"currency,omitempty" json:"currency,omitempty"`
+	// InputPerMillion / OutputPerMillion / CacheReadPerMillion are token
+	// prices for chat-like models.
+	InputPerMillion     float64 `yaml:"input_per_million,omitempty"     json:"input_per_million,omitempty"`
+	OutputPerMillion    float64 `yaml:"output_per_million,omitempty"    json:"output_per_million,omitempty"`
+	CacheReadPerMillion float64 `yaml:"cache_read_per_million,omitempty" json:"cache_read_per_million,omitempty"`
+	// PerImage prices image generation by the picture; PerMinute prices
+	// speech recognition by the minute of audio.
+	PerImage  float64 `yaml:"per_image,omitempty"  json:"per_image,omitempty"`
+	PerMinute float64 `yaml:"per_minute,omitempty" json:"per_minute,omitempty"`
 }
 
 // ModelSpecOverride is the per-row slice of a catalog model entry that an
@@ -316,4 +351,25 @@ func (m *Model) BeforeCreate(tx *gorm.DB) (err error) {
 		m.ID = uuid.New().String()
 	}
 	return nil
+}
+
+// EffectiveUpstreamModel is the model name to send to the vendor: the explicit
+// Parameters.UpstreamModel when set, otherwise Name.
+//
+// Why it exists (任务148): the 000157 migration makes (tenant_id, type,
+// lower(name)) unique, so one upstream model cannot be registered as several
+// channels under the same name ("火山 DS" + "百炼 DS"). Renaming the row keeps
+// the index happy but breaks the wire call and the capability-catalog lookup.
+// Splitting the two names — Name is the channel, UpstreamModel is the vendor
+// id — keeps both working. Every ConfigFromModel and the catalog resolver must
+// read this method instead of Name; a missed site silently sends a channel
+// name as a model id.
+func (m *Model) EffectiveUpstreamModel() string {
+	if m == nil {
+		return ""
+	}
+	if name := strings.TrimSpace(m.Parameters.UpstreamModel); name != "" {
+		return name
+	}
+	return strings.TrimSpace(m.Name)
 }

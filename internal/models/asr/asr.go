@@ -77,7 +77,7 @@ func ConfigFromModel(m *types.Model) *Config {
 		ModelID:       m.ID,
 		APIKey:        m.Parameters.APIKey,
 		BaseURL:       m.Parameters.BaseURL,
-		ModelName:     m.Name,
+		ModelName:     m.EffectiveUpstreamModel(),
 		Source:        m.Source,
 		Provider:      m.Parameters.Provider,
 		Spec:          m.Parameters.Spec,

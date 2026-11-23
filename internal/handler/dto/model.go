@@ -314,8 +314,10 @@ func NewModelResponse(ctx context.Context, m *types.Model) *ModelResponse {
 	var caps *modelruntime.Capabilities
 	switch m.Type {
 	case types.ModelTypeKnowledgeQA, types.ModelTypeVLLM, types.ModelTypeEmbedding, types.ModelTypeRerank:
+		// 任务148：能力推算走 EffectiveUpstreamModel()，与 5 类 ConfigFromModel
+		// 及 resolve.go 的目录匹配同一口径——渠道名不是上游模型名。
 		if resolved, err := modelruntime.Resolve(modelruntime.Ref{
-			Provider: m.Parameters.Provider, Model: m.Name, BaseURL: m.Parameters.BaseURL,
+			Provider: m.Parameters.Provider, Model: m.EffectiveUpstreamModel(), BaseURL: m.Parameters.BaseURL,
 			ModelType: m.Type, Extra: m.Parameters.ExtraConfig, Override: m.Parameters.Spec,
 		}); err == nil && m.Source == types.ModelSourceRemote {
 			c := resolved.Capabilities()

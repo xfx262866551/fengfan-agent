@@ -226,6 +226,19 @@ type ChatResponse struct {
 	// chunks were streamed, so the natural-stop branch can close the same
 	// stream with a Done marker. Empty when AnswerStreamed is false.
 	AnswerEventID string `json:"-"`
+	// ResolvedModelID is the concrete models.id that answered this call.
+	// Set by the failover pool (任务148 铁律 2，辅通道). It is the ONLY value
+	// that may be written to llm_usage.model_id when a pool was involved:
+	// the pool's own GetModelID() returns "pool:<id>", which is a routing
+	// marker and must never be metered.
+	ResolvedModelID string `json:"resolved_model_id,omitempty"`
+	// ResolvedModelName is the answering channel's display name.
+	ResolvedModelName string `json:"resolved_model_name,omitempty"`
+	// PoolID is the pool that scheduled this call ("" for a direct model).
+	PoolID string `json:"pool_id,omitempty"`
+	// FailoverFromModelID is the first member that failed before the call
+	// succeeded elsewhere; "" when no switch happened.
+	FailoverFromModelID string `json:"failover_from_model_id,omitempty"`
 }
 
 // Response type
@@ -350,6 +363,14 @@ type StreamResponse struct {
 	Data                map[string]interface{} `json:"data,omitempty"`
 	Usage               *TokenUsage            `json:"usage,omitempty"`
 	FinishReason        string                 `json:"finish_reason,omitempty"`
+	// 任务148 铁律 2（辅通道）：池内真实成员归因，随最后一帧回传。
+	// 与 ChatResponse 同名字段语义一致：ResolvedModelID 是 models.id，
+	// PoolID 是调度它的池，FailoverFromModelID 是首包前失守的原成员。
+	// 三者都只读，供消息落库与排障展示——计量主通道仍是池内 UsageRecorder。
+	ResolvedModelID     string `json:"resolved_model_id,omitempty"`
+	ResolvedModelName   string `json:"resolved_model_name,omitempty"`
+	PoolID              string `json:"pool_id,omitempty"`
+	FailoverFromModelID string `json:"failover_from_model_id,omitempty"`
 }
 
 // References references

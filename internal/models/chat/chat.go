@@ -105,7 +105,7 @@ func ConfigFromModel(m *types.Model, appID, appSecret string) *ChatConfig {
 		ModelID:        m.ID,
 		APIKey:         m.Parameters.APIKey,
 		BaseURL:        m.Parameters.BaseURL,
-		ModelName:      m.Name,
+		ModelName:      m.EffectiveUpstreamModel(),
 		Source:         m.Source,
 		Provider:       m.Parameters.Provider,
 		MaxConcurrency: m.Parameters.MaxConcurrency,

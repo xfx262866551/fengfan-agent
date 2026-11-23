@@ -168,4 +168,8 @@ type MarketingImageResult struct {
 	// ReferenceCount 是本次图生图使用的输入图数量（0 = 纯文生图）。
 	ReferenceCount int    `json:"reference_count,omitempty"`
 	RevisedPrompt  string `json:"revised_prompt,omitempty"`
+	// 任务148（辅通道）：实际命中的出图通道。走 ImageGen 池时是成员 models.id，
+	// 走环境变量单通道时为空——池标识永远不会出现在这里。
+	ResolvedModelID   string `json:"resolved_model_id,omitempty"`
+	ResolvedModelName string `json:"resolved_model_name,omitempty"`
 }
