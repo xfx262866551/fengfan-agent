@@ -6592,7 +6592,7 @@ export default {
     sharedToOrgs: '{count} 스페이스에 공유됨',
     uninitializedBanner: '일부 지식베이스가 아직 초기화되지 않았습니다. 지식 문서를 추가하려면 먼저 설정에서 모델 정보를 구성해야 합니다',
     uninitializedBannerAdmin: '일부 지식베이스가 아직 초기화되지 않았습니다. 모델은 회사 관리자가 구성합니다. 관리자에게 문의한 후 지식 문서를 추가하세요.',
-    bannerChatFallback: '{count}개의 지식베이스에 전용 대화 모델이 없습니다: 답변에는 회사 기본 모델이 사용되며, 문서 업로드 전에 모델을 연결해야 합니다.',
+    bannerChatFallback: '{count}개의 지식베이스에 상위 모델이 부족합니다: 답변에는 회사 기본 모델이 사용되며, 문서 업로드 전에 대화 모델과 벡터 모델이 모두 필요합니다.',
     bannerIngestBlocked: '{count}개의 지식베이스에 사용 가능한 대화 모델이 없어 아직 답변과 업로드를 할 수 없습니다: {names}',
     bannerBindModel: '모델 연결',
     features: {

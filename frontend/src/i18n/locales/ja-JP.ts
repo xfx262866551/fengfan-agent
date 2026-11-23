@@ -3710,7 +3710,7 @@ export default {
     sharedToOrgs: '{count}件の共有スペースに共有中',
     uninitializedBanner: '一部のナレッジベースが初期化されていません。ドキュメントを追加する前に、設定でモデル情報を設定してください。',
     uninitializedBannerAdmin: '一部のナレッジベースが初期化されていません。モデルは会社の管理者が設定します。管理者に連絡してからドキュメントを追加してください。',
-    bannerChatFallback: '{count}件のナレッジベースには専用の対話モデルがありません：回答には会社の既定モデルが使われ、アップロード前にモデルの紐付けが必要です。',
+    bannerChatFallback: '{count}件のナレッジベースに上流モデルが不足しています：回答には会社の既定モデルが使われ、アップロード前に対話モデルとベクトルモデルの両方が必要です。',
     bannerIngestBlocked: '{count}件のナレッジベースには利用可能な対話モデルがないため、回答もアップロードもできません：{names}',
     bannerBindModel: 'モデルを紐付ける',
     empty: {

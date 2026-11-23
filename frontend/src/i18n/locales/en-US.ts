@@ -3710,7 +3710,7 @@ export default {
     sharedToOrgs: 'Shared to {count} space(s)',
     uninitializedBanner: 'Some knowledge bases are not initialized. Configure model information in settings before adding documents.',
     uninitializedBannerAdmin: 'Some knowledge bases are not initialized. Models are configured by your company administrator; please contact them before adding documents.',
-    bannerChatFallback: '{count} knowledge base(s) have no chat model of their own: answers use the company default, and a model must be bound before documents can be uploaded.',
+    bannerChatFallback: '{count} knowledge base(s) are missing upstream models: answers use the company default, and both a chat and an embedding model must be bound before documents can be uploaded.',
     bannerIngestBlocked: '{count} knowledge base(s) have no usable chat model, so neither answers nor uploads are available yet: {names}',
     bannerBindModel: 'Bind model',
     empty: {

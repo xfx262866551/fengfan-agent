@@ -1887,6 +1887,21 @@ const handleReasoningVisibleChange = (visible: boolean) => {
 // 任务150/A76 改动 G：菜单展开方向由宿主页面决定（见 props.reasoningMenuPlacement）。
 const reasoningMenuPlacement = computed(() => props.reasoningMenuPlacement || 'top-right');
 
+// 任务150 复验修正：显式关闭 popper 的 flip。
+//
+// tdesign 的 Popup 只把 popperOptions 展开覆盖到它自己的 placement/onFirstUpdate
+// 之上，从不设置任何 modifiers，因此 @popperjs 的默认 flip 一直生效——当指定方向
+// 空间不足时它会自动把弹层翻到另一侧，把页面决定的展开方向悄悄改掉。新对话页
+// 输入框在下半页，bottom-start 经常被判「下方不够」而翻回上方，正好压住欢迎标题。
+//
+// 关掉 flip 后方向完全由命名 placement 决定；仍保留 preventOverflow 让它不要
+// 溢出视口，以及 tdesign 自己的 onFirstUpdate → updatePopper（weknora 侧不改）。
+const reasoningPopperOptions = computed(() => ({
+  modifiers: [
+    { name: 'flip', enabled: false },
+  ],
+}));
+
 // 关闭 Agent 模式选择器（点击外部）
 const closeAgentModeSelector = () => {
   showAgentModeSelector.value = false;
@@ -2990,9 +3005,16 @@ defineExpose({
             原先固定的 top-right 会让菜单向上展开压住「Hi，我是风帆…」。
             默认仍是 top-right（普通会话页输入框贴底，向上展开才不会被裁），
             新对话页传 bottom-start 向下展开。
+
+            任务150 复验修正：只传 placement 不够。@popperjs 默认启用 flip
+            modifier，新对话页输入框在下半页、下方空间不足时它会**自动翻回上方**，
+            于是传参正确却被翻转抵消（首轮真机未复现是因为那个视口刚好够高）。
+            这里显式关掉 flip，让布局方向由页面决定：菜单要么按指定方向展开，
+            要么允许溢出容器（preventOverflow 仍兜住视口边界）。
           -->
           <t-popup v-if="reasoningLevels.length > 0" v-model:visible="showReasoningSelector"
             trigger="click" :placement="reasoningMenuPlacement" :disabled="composerLocked"
+            :popper-options="reasoningPopperOptions"
             :overlay-inner-style="{ padding: '4px', borderRadius: 'var(--app-radius-lg)' }"
             @visible-change="handleReasoningVisibleChange">
             <button type="button" class="model-selector-trigger reasoning-effort-trigger"

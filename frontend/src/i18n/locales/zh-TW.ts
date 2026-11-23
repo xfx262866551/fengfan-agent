@@ -6593,7 +6593,7 @@ export default {
     sharedToOrgs: '已共享給 {count} 個空間',
     uninitializedBanner: '部分知識庫尚未初始化，需要先在設定中設定模型資訊才能新增知識文件',
     uninitializedBannerAdmin: '部分知識庫尚未初始化。模型由公司管理員統一設定，請聯絡管理員設定模型後再新增知識文件。',
-    bannerChatFallback: '{count} 個知識庫未個別綁定對話模型：問答將使用公司預設模型，上傳文件前需為其綁定模型',
+    bannerChatFallback: '{count} 個知識庫缺少上游模型：問答將使用公司預設模型，上傳文件前需補齊對話模型與向量模型',
     bannerIngestBlocked: '{count} 個知識庫尚無可用對話模型，暫時無法問答與上傳文件：{names}',
     bannerBindModel: '去綁定',
     features: {

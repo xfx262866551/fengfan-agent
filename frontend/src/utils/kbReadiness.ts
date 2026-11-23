@@ -157,11 +157,18 @@ export function fallbackFromModels(
  *
  * 返回一个库应归入哪一级：
  *   - `blocked`：连问答都不成立（库无模型且公司无默认），需要红色警告；
- *   - `fallback`：问答能走公司默认，仅缺上传能力，属于非阻断信息；
- *   - `none`：完全就绪。
+ *   - `fallback`：问答能走公司默认，但仍有能力缺口（缺上游模型或缺向量模型），
+ *     属于**非阻断**信息提示；
+ *   - `none`：三项能力齐备，不需要任何提示。
  *
  * 抽成纯函数是为了让「分级口径」被单测锁定——分级若退回「只要 canIngest
  * 为假就报警」，等于把本任务要消灭的误导横幅换个颜色。
+ *
+ * 任务150 复验修正：**必须把 canEmbed 也算进来**。此前只看 canChat/canIngest，
+ * 「公司没配 Embedding + 库也没配」时前两项都为真、canEmbed 为假 → 返回 none，
+ * 列表页毫无提示；可用户点进库、点上传才被 KnowledgeBase.vue 拦下，等于把
+ * 「提前告知」退化成「试了才知道」。缺向量模型与缺对话模型一样是上传前的硬
+ * 前置条件，都应归入 fallback（能聊、暂时不能传），而不是静默 none。
  */
 export type KbBannerLevel = 'blocked' | 'fallback' | 'none'
 
@@ -171,7 +178,9 @@ export function kbBannerLevel(
 ): KbBannerLevel {
   const r = evaluateKbReadiness(kb, fallback)
   if (!r.canChat && !r.canIngest) return 'blocked'
-  if (r.canChat && !r.canIngest) return 'fallback'
+  // 任一能力缺口都值得提示：canIngest 是「摘要不回退」，canEmbed 是「索引建不了」，
+  // 两者都是上传前的硬阻塞，而 canChat 已由上面的 blocked 分支处理。
+  if (!r.canIngest || !r.canEmbed) return 'fallback'
   return 'none'
 }
 

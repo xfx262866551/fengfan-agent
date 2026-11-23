@@ -164,3 +164,41 @@ test('横幅分级：真机 4 库组合只统计那 1 个未绑模型的库', ()
     '公司有默认模型时不得出现红色阻断——那正是本任务要消灭的误导')
   assert.equal(levels.filter((l) => l === 'fallback').length, 1)
 })
+
+// —— 复验修正：canEmbed 必须参与分级 ——
+//
+// 缺口：公司没配 Embedding + 库也没配时，canChat/canIngest 都为真、canEmbed 为假。
+// 旧分级只看前两项 → 返回 none，列表页毫无提示，用户点进库、点上传才被
+// KnowledgeBase.vue 拦住。缺向量模型和缺对话模型一样是上传前的硬前置条件。
+test('复验回归：有对话模型但缺向量模型（公司也没有）→ fallback，不是 none', () => {
+  const kb = {
+    summary_model_id: 'kb-chat',
+    embedding_model_id: '',
+    indexing_strategy: { vector_enabled: true, keyword_enabled: true },
+  }
+  assert.equal(kbBannerLevel(kb, { chatModelId: 'kb-chat' }), 'fallback',
+    '能聊但建不了索引，必须在列表页提前提示，不能等用户点上传')
+  assert.equal(isKbFullyReady(kb, { chatModelId: 'kb-chat' }), false)
+})
+
+test('复验回归：缺向量模型同样计入真机 4 库组合', () => {
+  // 假设公司没配 Embedding：3 个已绑向量模型的库仍就绪，第 4 个双重缺口
+  const fallback = { chatModelId: '062356d6-70bc-4f14-ae73-c8882673a764' }
+  const levels = [
+    { summary_model_id: fallback.chatModelId, embedding_model_id: 'e1', indexing_strategy: { vector_enabled: true, keyword_enabled: true } },
+    { summary_model_id: fallback.chatModelId, embedding_model_id: 'e1', indexing_strategy: { vector_enabled: true, keyword_enabled: true } },
+    { summary_model_id: fallback.chatModelId, embedding_model_id: 'e1', indexing_strategy: { vector_enabled: true, keyword_enabled: true } },
+    { summary_model_id: '', embedding_model_id: '', indexing_strategy: { vector_enabled: true, keyword_enabled: true } },
+  ].map((kb) => kbBannerLevel(kb, fallback))
+  assert.deepEqual(levels, ['none', 'none', 'none', 'fallback'])
+})
+
+test('复验回归：不走向量/关键词检索的库不因缺 Embedding 被提示', () => {
+  const kb = {
+    summary_model_id: 'kb-chat',
+    embedding_model_id: '',
+    indexing_strategy: { vector_enabled: false, keyword_enabled: false },
+  }
+  assert.equal(kbBannerLevel(kb, {}), 'none',
+    '纯 wiki 型库不需要向量模型，不应出现提示')
+})
