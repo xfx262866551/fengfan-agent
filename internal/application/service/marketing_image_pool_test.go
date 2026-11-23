@@ -1,10 +1,19 @@
 package service
 
 import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"sync"
 	"testing"
 
+	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/models/pool"
+	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -121,4 +130,119 @@ func TestSetImagePoolChannelsPutsPoolFirst(t *testing.T) {
 	svc2.SetImagePoolChannels(env, nil)
 	require.Len(t, svc2.channels, 1)
 	assert.Equal(t, "https://env.example", svc2.channels[0].baseURL)
+}
+
+func TestClassifyImageErrorFatalAndCancel(t *testing.T) {
+	assert.Equal(t, pool.OutcomeFatal, classifyImageError(context.Canceled))
+	assert.Equal(t, pool.OutcomeFatal, classifyImageError(errors.New("image endpoint returned HTTP 400: bad prompt")))
+	assert.Equal(t, pool.OutcomeFatal, classifyImageError(errors.New("image endpoint returned HTTP 404: missing route")))
+	assert.Equal(t, pool.OutcomeFatal, classifyImageError(errors.New("image endpoint returned HTTP 422: unprocessable")))
+}
+
+type stubImageModelRepo struct {
+	interfaces.ModelRepository
+	byID map[string]*types.Model
+}
+
+func (r *stubImageModelRepo) GetByID(_ context.Context, _ uint64, id string) (*types.Model, error) {
+	return r.byID[id], nil
+}
+
+type stubImageTenantSvc struct {
+	interfaces.TenantService
+	rootID uint64
+}
+
+func (s *stubImageTenantSvc) GetCompanyRootTenant(context.Context) (*types.Tenant, error) {
+	return &types.Tenant{ID: s.rootID}, nil
+}
+
+type captureImageRecorder struct {
+	mu   sync.Mutex
+	recs []pool.UsageRecord
+}
+
+func (c *captureImageRecorder) RecordUsage(_ context.Context, r pool.UsageRecord) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.recs = append(c.recs, r)
+}
+
+func TestMarketingLiveImageGenPoolConfiguredAndFailover(t *testing.T) {
+	db := poolTestDBForService(t)
+	require.NoError(t, db.AutoMigrate(&types.Model{}))
+	poolRepo := repository.NewModelPoolRepository(db)
+	ctx := context.Background()
+
+	// 1x1 PNG bytes
+	pngB64 := base64.StdEncoding.EncodeToString([]byte{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a})
+	failSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"error":"rate limited"}`))
+	}))
+	defer failSrv.Close()
+	okSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]string{{"b64_json": pngB64}},
+		})
+	}))
+	defer okSrv.Close()
+
+	require.NoError(t, db.Create(&types.Model{
+		ID: "img-primary", TenantID: 1, Name: "PrimaryImg", Type: types.ModelTypeImageGen, Source: types.ModelSourceRemote,
+	}).Error)
+	require.NoError(t, db.Create(&types.Model{
+		ID: "img-backup", TenantID: 1, Name: "BackupImg", Type: types.ModelTypeImageGen, Source: types.ModelSourceRemote,
+	}).Error)
+
+	p := &types.ModelPool{
+		TenantID: 1, Name: "出图池", ModelType: types.ModelTypeImageGen,
+		IsDefault: true, Strategy: types.ModelPoolStrategyPriorityWeighted,
+		FailureThreshold: 1, CooldownSeconds: 60, Enabled: true,
+	}
+	require.NoError(t, poolRepo.Create(ctx, p))
+	require.NoError(t, poolRepo.AddMember(ctx, p, &types.ModelPoolMember{
+		PoolID: p.ID, ModelID: "img-primary", Priority: 10, Weight: 1, Enabled: true,
+	}))
+	require.NoError(t, poolRepo.AddMember(ctx, p, &types.ModelPoolMember{
+		PoolID: p.ID, ModelID: "img-backup", Priority: 1, Weight: 1, Enabled: true,
+	}))
+
+	modelRepo := &stubImageModelRepo{byID: map[string]*types.Model{
+		"img-primary": {
+			ID: "img-primary", Name: "PrimaryImg",
+			Parameters: types.ModelParameters{BaseURL: failSrv.URL, Provider: "openai", UpstreamModel: "gpt-image-1"},
+		},
+		"img-backup": {
+			ID: "img-backup", Name: "BackupImg",
+			Parameters: types.ModelParameters{BaseURL: okSrv.URL, Provider: "openai", UpstreamModel: "gpt-image-1"},
+		},
+	}}
+
+	health := pool.NewMemoryHealth()
+	rec := &captureImageRecorder{}
+	svc := &marketingService{
+		client:        http.DefaultClient,
+		poolRepo:      poolRepo,
+		modelRepo:     modelRepo,
+		tenantService: &stubImageTenantSvc{rootID: 1},
+		health:        health,
+		alerter:       pool.NoopAlerter{},
+		metering:      rec,
+	}
+
+	assert.True(t, svc.ImageConfigured(), "live ImageGen default pool must make ImageConfigured() true even without env")
+	res, err := svc.GenerateImage(ctx, types.MarketingImageInput{Prompt: "a red sailboat"})
+	require.NoError(t, err)
+	assert.Equal(t, "img-backup", res.ResolvedModelID)
+	assert.True(t, health.Snapshot(ctx, []string{"img-primary"})["img-primary"].Cooling,
+		"shared HealthStore must reflect primary cooldown")
+
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	require.Len(t, rec.recs, 2)
+	assert.Equal(t, "img-primary", rec.recs[0].MemberID)
+	assert.Equal(t, p.ID, rec.recs[0].PoolID)
+	assert.Equal(t, "img-backup", rec.recs[1].MemberID)
+	assert.Equal(t, "img-primary", rec.recs[1].FailoverFrom)
 }

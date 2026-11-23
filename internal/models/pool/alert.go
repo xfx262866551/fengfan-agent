@@ -35,7 +35,7 @@ func (NoopAlerter) AlertMemberUnusable(context.Context, string, string, Member, 
 type webhookAlerter struct {
 	// push 是 IM 推送入口（可为 nil：只记日志）。
 	push func(ctx context.Context, channel, target, title, body string) error
-	// channel / target 来自环境变量（POOL_ALERT_CHANNEL / POOL_ALERT_WEBHOOK）。
+	// channel / target 来自环境变量（MODEL_POOL_ALERT_CHANNEL / MODEL_POOL_ALERT_WEBHOOK）。
 	channel string
 	target  string
 	// dedupe 防止同一条渠道在冷却期内反复告警（默认 30 分钟一次）。

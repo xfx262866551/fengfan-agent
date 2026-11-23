@@ -124,7 +124,7 @@ func (r *RedisHealth) RecordFailure(
 	}
 	failures := int(incrCmd.Val())
 	until := time.Time{}
-	if failures >= threshold {
+	if outcome == OutcomeUnauthorized || failures >= threshold {
 		until = time.Now().Add(CooldownFor(outcome, base, failures))
 		if err := r.client.HSet(ctx, key, map[string]any{
 			redisUntilField:   strconv.FormatInt(until.Unix(), 10),

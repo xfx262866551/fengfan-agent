@@ -309,8 +309,15 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// 任务149：全链路计量的唯一 recorder（有界队列 + 单写协程 + 单价快照冻结）。
 	// 池内下沉计量、非聊天模型装饰器、出图计量全部复用它——一份队列、一个写
 	// 协程，既避免并发灌库，也保证所有行的成本口径一致。
-	must(container.Provide(func(usageRepo interfaces.LLMUsageRepository) pool.UsageRecorder {
-		return service.NewPoolUsageRecorder(usageRepo, 1024)
+	must(container.Provide(func(usageRepo interfaces.LLMUsageRepository, cleaner interfaces.ResourceCleaner) pool.UsageRecorder {
+		rec := service.NewPoolUsageRecorder(usageRepo, 1024)
+		if cleaner != nil {
+			cleaner.RegisterWithName("PoolUsageRecorder", func() error {
+				rec.Close()
+				return nil
+			})
+		}
+		return rec
 	}))
 	must(container.Provide(func(
 		repo interfaces.ModelRepository,
@@ -708,6 +715,11 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		audit interfaces.AuditLogService,
 		brand service.MarketingBrandSearcher,
 		usageRecorder pool.UsageRecorder,
+		pools repository.ModelPoolRepository,
+		modelRepo interfaces.ModelRepository,
+		tenants interfaces.TenantService,
+		health pool.HealthStore,
+		alerter pool.Alerter,
 	) service.MarketingService {
 		svc := service.NewMarketingService(models, audit, brand)
 		// 任务149：出图计量（marketing_image，unit_count = 张数）复用同一个 recorder，
@@ -715,67 +727,19 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		if p, ok := svc.(interface{ SetMetering(pool.UsageRecorder) }); ok {
 			p.SetMetering(usageRecorder)
 		}
+		// 任务152/P0-4：注入共享 HealthStore、Alerter 与实时池仓储，避免启动一次性快照后与库脱节。
+		if p, ok := svc.(interface {
+			SetImagePoolSupport(
+				repository.ModelPoolRepository,
+				interfaces.ModelRepository,
+				interfaces.TenantService,
+				pool.HealthStore,
+				pool.Alerter,
+			)
+		}); ok {
+			p.SetImagePoolSupport(pools, modelRepo, tenants, health, alerter)
+		}
 		return svc
-	}))
-	must(container.Invoke(func(
-		mkt service.MarketingService,
-		pools repository.ModelPoolRepository,
-		models interfaces.ModelRepository,
-		tenants interfaces.TenantService,
-	) {
-		// 任务148/A74③：把 ImageGen 池成员装进出图通道列表。
-		//
-		// 装配期做一次：出图是低频操作，不值得每次请求查库。池成员带上自己的
-		// base_url/api_key（来自 models.parameters），因此切备后仍直连该厂商的
-		// 官方公网地址——不需要也无法通过池共享同一把凭据。
-		//
-		// 池未配置时这里什么都不做，出图退回 MARKETING_IMAGE_* 单通道，
-		// 与改动前行为完全一致。
-		setter, ok := mkt.(interface {
-			SetImagePoolChannels(envFallback, poolMembers []service.ImageChannel)
-		})
-		if !ok {
-			return
-		}
-		// 装配期没有请求上下文，必须走根租户查询而不是 MustTenantIDFromContext
-		// （后者在键缺失时会 panic——启动阶段 `verify-enterprise` 抓不到，
-		// 只有真机启动才暴露）。
-		if tenants == nil {
-			return
-		}
-		root, err := tenants.GetCompanyRootTenant(context.Background())
-		if err != nil || root == nil {
-			return
-		}
-		pool, err := pools.GetDefault(context.Background(), root.ID, types.ModelTypeImageGen)
-		if err != nil || pool == nil {
-			return
-		}
-		members, err := pools.Members(context.Background(), pool.ID)
-		if err != nil {
-			return
-		}
-		channels := make([]service.ImageChannel, 0, len(members))
-		for _, member := range members {
-			if !member.Enabled {
-				continue
-			}
-			model, err := models.GetByID(context.Background(), pool.TenantID, member.ModelID)
-			if err != nil || model == nil || model.Parameters.BaseURL == "" {
-				continue
-			}
-			channels = append(channels, service.ImageChannel{
-				ModelID:  model.ID,
-				Name:     model.Name,
-				Provider: model.Parameters.Provider,
-				BaseURL:  model.Parameters.BaseURL,
-				APIKey:   model.Parameters.APIKey,
-				Upstream: model.EffectiveUpstreamModel(),
-				Priority: member.Priority,
-				Weight:   member.Weight,
-			})
-		}
-		setter.SetImagePoolChannels(nil, channels)
 	}))
 	must(container.Provide(handler.NewMarketingHandler))
 	// 营销出图 tool（阶段2a 任务77/A68①）：把出图服务接到 agent 工具注册表。

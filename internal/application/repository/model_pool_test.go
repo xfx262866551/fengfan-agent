@@ -245,3 +245,52 @@ func TestPoolMembersOrderedByPriorityThenWeight(t *testing.T) {
 	require.Equal(t, "primary-light", members[1].ModelID)
 	require.Equal(t, "backup", members[2].ModelID)
 }
+
+func TestPoolSingleDefaultAtomicityAndUpdateMember(t *testing.T) {
+	db := poolTestDB(t)
+	repo := NewModelPoolRepository(db)
+	ctx := context.Background()
+
+	p1 := &types.ModelPool{
+		TenantID: 1, Name: "pool-1", ModelType: types.ModelTypeKnowledgeQA,
+		IsDefault: true, Strategy: types.ModelPoolStrategyPriorityWeighted,
+		FailureThreshold: 2, CooldownSeconds: 60, Enabled: true,
+	}
+	require.NoError(t, repo.Create(ctx, p1))
+	p2 := &types.ModelPool{
+		TenantID: 1, Name: "pool-2", ModelType: types.ModelTypeKnowledgeQA,
+		IsDefault: true, Strategy: types.ModelPoolStrategyPriorityWeighted,
+		FailureThreshold: 2, CooldownSeconds: 60, Enabled: true,
+	}
+	require.NoError(t, repo.Create(ctx, p2))
+
+	reloaded1, err := repo.Get(ctx, 1, p1.ID)
+	require.NoError(t, err)
+	require.False(t, reloaded1.IsDefault, "setting new default on Create must clear prior default")
+
+	reloaded1.IsDefault = true
+	require.NoError(t, repo.Update(ctx, reloaded1))
+	reloaded2, err := repo.Get(ctx, 1, p2.ID)
+	require.NoError(t, err)
+	require.False(t, reloaded2.IsDefault, "setting default on Update must clear prior default")
+
+	seedModel(t, db, 1, "m1", "ds-1", "deepseek-chat", types.ModelTypeKnowledgeQA, 0)
+	mem := &types.ModelPoolMember{
+		ID: "mem-1", PoolID: p1.ID, ModelID: "m1", Priority: 10, Weight: 1, Enabled: true,
+	}
+	require.NoError(t, repo.AddMember(ctx, p1, mem))
+
+	mem.Priority = 20
+	mem.Weight = 5
+	mem.Enabled = false
+	require.NoError(t, repo.UpdateMember(ctx, p1.ID, mem))
+
+	gotMem, err := repo.GetMember(ctx, p1.ID, mem.ID)
+	require.NoError(t, err)
+	require.Equal(t, 20, gotMem.Priority)
+	require.Equal(t, 5, gotMem.Weight)
+	require.False(t, gotMem.Enabled)
+
+	err = repo.UpdateMember(ctx, p1.ID, &types.ModelPoolMember{ID: "missing-mem"})
+	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+}

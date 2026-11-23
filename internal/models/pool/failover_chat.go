@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/models/api"
 	"github.com/Tencent/WeKnora/internal/models/chat"
 	"github.com/Tencent/WeKnora/internal/types"
 )
@@ -131,7 +134,8 @@ func (p *FailoverChat) Chat(
 
 		if err == nil {
 			p.scheduler.RecordSuccess(ctx, member.Key())
-			p.record(ctx, member, firstFailure, elapsed, usageOf(resp), nil)
+			recCtx := enrichUsageContext(context.WithoutCancel(ctx), opts, respToolNames(resp), nil)
+			p.record(recCtx, member, firstFailure, elapsed, usageOf(resp), nil)
 			if resp != nil {
 				resp.ResolvedModelID = member.ID
 				resp.ResolvedModelName = member.Name
@@ -142,7 +146,8 @@ func (p *FailoverChat) Chat(
 		}
 
 		outcome := ClassifyError(err)
-		p.record(ctx, member, firstFailure, elapsed, types.TokenUsage{}, err)
+		p.record(enrichUsageContext(context.WithoutCancel(ctx), opts, nil, nil),
+			member, firstFailure, elapsed, types.TokenUsage{}, err)
 		if outcome == OutcomeFatal {
 			// The request itself is wrong: another vendor would fail the same way.
 			return nil, fmt.Errorf("%w: %v", ErrFatal, err)
@@ -189,7 +194,8 @@ func (p *FailoverChat) ChatStream(
 		src, err := instance.ChatStream(ctx, messages, opts)
 		if err != nil {
 			outcome := ClassifyError(err)
-			p.record(ctx, member, firstFailure, time.Since(started), types.TokenUsage{}, err)
+			p.record(enrichUsageContext(context.WithoutCancel(ctx), opts, nil, nil),
+				member, firstFailure, time.Since(started), types.TokenUsage{}, err)
 			if outcome == OutcomeFatal {
 				return nil, fmt.Errorf("%w: %v", ErrFatal, err)
 			}
@@ -209,7 +215,8 @@ func (p *FailoverChat) ChatStream(
 		first, ok, broke := p.awaitFirstChunk(ctx, src)
 		if broke != nil {
 			outcome := ClassifyError(broke)
-			p.record(ctx, member, firstFailure, time.Since(started), types.TokenUsage{}, broke)
+			p.record(enrichUsageContext(context.WithoutCancel(ctx), opts, nil, nil),
+				member, firstFailure, time.Since(started), types.TokenUsage{}, broke)
 			if outcome == OutcomeFatal {
 				return nil, fmt.Errorf("%w: %v", ErrFatal, broke)
 			}
@@ -225,7 +232,7 @@ func (p *FailoverChat) ChatStream(
 
 		// Committed: this member serves the rest of the stream.
 		p.scheduler.RecordSuccess(ctx, member.Key())
-		go p.relayStream(ctx, member, firstFailure, src, out, ok, first, started)
+		go p.relayStream(ctx, member, firstFailure, opts, src, out, ok, first, started)
 		return out, nil
 	}
 	return nil, lastErr
@@ -238,10 +245,15 @@ func (p *FailoverChat) awaitFirstChunk(
 ) (types.StreamResponse, bool, error) {
 	select {
 	case <-ctx.Done():
+		go drainStream(src)
 		return types.StreamResponse{}, false, ctx.Err()
 	case resp, ok := <-src:
 		if !ok {
 			return types.StreamResponse{}, false, errors.New("model pool: stream closed before first chunk")
+		}
+		if resp.ResponseType == types.ResponseTypeError {
+			go drainStream(src)
+			return types.StreamResponse{}, false, errorFromErrorFrame(resp)
 		}
 		return resp, true, nil
 	}
@@ -253,37 +265,161 @@ func (p *FailoverChat) relayStream(
 	ctx context.Context,
 	member Member,
 	failoverFrom string,
+	opts *chat.ChatOptions,
 	src <-chan types.StreamResponse,
 	out chan<- types.StreamResponse,
 	hasFirst bool,
 	first types.StreamResponse,
 	started time.Time,
 ) {
-	defer close(out)
-	if hasFirst {
-		if !p.forward(ctx, out, stamp(p, member, failoverFrom, first, false)) {
-			return
-		}
-	}
 	var usage types.TokenUsage
 	var streamErr error
-	for resp := range src {
-		if resp.Usage != nil {
-			usage = *resp.Usage
+	var toolNames []string
+
+	defer func() {
+		emitCtx := enrichUsageContext(context.WithoutCancel(ctx), opts, toolNames, nil)
+		p.record(emitCtx, member, failoverFrom, time.Since(started), usage, streamErr)
+		if streamErr != nil {
+			// After the first byte there is no switch: cool the member down so the
+			// NEXT turn avoids it, and surface the error to the caller.
+			p.scheduler.RecordFailure(emitCtx, member.Key(), ClassifyError(streamErr), streamErr.Error())
 		}
-		if resp.ResponseType == types.ResponseTypeError {
-			streamErr = errors.New(resp.Content)
+		close(out)
+	}()
+
+	if hasFirst {
+		if first.Usage != nil {
+			usage = *first.Usage
 		}
-		if !p.forward(ctx, out, stamp(p, member, failoverFrom, resp, resp.Done)) {
+		toolNames = appendStreamToolNames(toolNames, first)
+		if !p.forward(ctx, out, stamp(p, member, failoverFrom, first, first.Done)) {
+			go drainStream(src)
 			return
 		}
 	}
-	p.record(ctx, member, failoverFrom, time.Since(started), usage, streamErr)
-	if streamErr != nil {
-		// After the first byte there is no switch: cool the member down so the
-		// NEXT turn avoids it, and surface the error to the caller.
-		p.scheduler.RecordFailure(ctx, member.Key(), OutcomeUnavailable, streamErr.Error())
+	for {
+		select {
+		case <-ctx.Done():
+			go drainStream(src)
+			return
+		case resp, ok := <-src:
+			if !ok {
+				return
+			}
+			if resp.Usage != nil {
+				usage = *resp.Usage
+			}
+			toolNames = appendStreamToolNames(toolNames, resp)
+			if resp.ResponseType == types.ResponseTypeError {
+				streamErr = errorFromErrorFrame(resp)
+			}
+			if !p.forward(ctx, out, stamp(p, member, failoverFrom, resp, resp.Done)) {
+				go drainStream(src)
+				return
+			}
+		}
 	}
+}
+
+func drainStream(src <-chan types.StreamResponse) {
+	if src == nil {
+		return
+	}
+	for range src {
+	}
+}
+
+var httpStatusRe = regexp.MustCompile(`\b(400|401|402|403|404|408|422|425|429|500|502|503|504)\b`)
+
+func errorFromErrorFrame(resp types.StreamResponse) error {
+	msg := strings.TrimSpace(resp.Content)
+	if msg == "" {
+		msg = "model pool: upstream returned error frame"
+	}
+	for _, key := range []string{"status_code", "status", "code"} {
+		if v, ok := resp.Data[key]; ok {
+			var code int
+			switch n := v.(type) {
+			case int:
+				code = n
+			case int64:
+				code = int(n)
+			case float64:
+				code = int(n)
+			case string:
+				code, _ = strconv.Atoi(strings.TrimSpace(n))
+			}
+			if code >= 400 && code <= 599 {
+				return &api.HTTPError{StatusCode: code, Body: msg}
+			}
+		}
+	}
+	if m := httpStatusRe.FindString(msg); m != "" {
+		if code, err := strconv.Atoi(m); err == nil && code >= 400 && code <= 599 {
+			return &api.HTTPError{StatusCode: code, Body: msg}
+		}
+	}
+	return errors.New(msg)
+}
+
+func respToolNames(resp *types.ChatResponse) []string {
+	if resp == nil || len(resp.ToolCalls) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(resp.ToolCalls))
+	for _, tc := range resp.ToolCalls {
+		if name := strings.TrimSpace(tc.Function.Name); name != "" {
+			out = append(out, name)
+		}
+	}
+	return dedupeToolNames(out)
+}
+
+func appendStreamToolNames(dst []string, resp types.StreamResponse) []string {
+	for _, tc := range resp.ToolCalls {
+		if name := strings.TrimSpace(tc.Function.Name); name != "" {
+			dst = append(dst, name)
+		}
+	}
+	if resp.Data != nil {
+		if name, ok := resp.Data["tool_name"].(string); ok && strings.TrimSpace(name) != "" {
+			dst = append(dst, strings.TrimSpace(name))
+		}
+	}
+	return dedupeToolNames(dst)
+}
+
+func dedupeToolNames(names []string) []string {
+	if len(names) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(names))
+	out := make([]string, 0, len(names))
+	for _, n := range names {
+		if n == "" {
+			continue
+		}
+		if _, exists := seen[n]; exists {
+			continue
+		}
+		seen[n] = struct{}{}
+		out = append(out, n)
+	}
+	return out
+}
+
+func enrichUsageContext(
+	ctx context.Context, opts *chat.ChatOptions, toolNames []string, _ *types.TokenUsage,
+) context.Context {
+	if types.ReasoningEffortFromContext(ctx) == "" && opts != nil {
+		if level, ok := opts.Reasoning(); ok && level != "" {
+			ctx = types.WithUsageReasoningEffort(ctx, string(level))
+		}
+	}
+	if types.ToolsUsedFromContext(ctx) == "" && len(toolNames) > 0 {
+		ctx = types.WithUsageTools(ctx, toolNames)
+	}
+	return ctx
 }
 
 func (p *FailoverChat) forward(

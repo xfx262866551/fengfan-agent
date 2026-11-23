@@ -1,4 +1,4 @@
-import { get, post, del } from '@/utils/request'
+import { get, post, patch, del } from '@/utils/request'
 
 /**
  * 任务148/A74：容灾模型池管理接口。
@@ -73,6 +73,31 @@ export function createModelPool(payload: {
 
 export function deleteModelPool(id: string) {
   return del<{ success: boolean }>(`/api/v1/model-pools/${id}`)
+}
+
+export function updateModelPool(
+  id: string,
+  payload: {
+    name?: string
+    is_default?: boolean
+    default_for?: string
+    enabled?: boolean
+    failure_threshold?: number
+    cooldown_seconds?: number
+  },
+) {
+  return patch<{ success: boolean; data: ModelPool }>(`/api/v1/model-pools/${id}`, payload)
+}
+
+export function updatePoolMember(
+  poolId: string,
+  memberId: string,
+  payload: { priority?: number; weight?: number; enabled?: boolean },
+) {
+  return patch<{ success: boolean; data: ModelPoolMember }>(
+    `/api/v1/model-pools/${poolId}/members/${memberId}`,
+    payload,
+  )
 }
 
 export function listPoolMembers(poolId: string) {

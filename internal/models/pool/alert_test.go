@@ -56,10 +56,55 @@ func TestAlertOnlyForCredentialFailures(t *testing.T) {
 			a := &recordingAlerter{}
 			s := newAlertScheduler(a)
 			s.RecordFailure(context.Background(), "m-primary", tc.outcome, "boom")
-			assert.Equal(t, tc.want, a.count(),
-				"只有凭据类失败需要告警（会自愈的失败不应该报警）")
+			if tc.want > 0 {
+				require.Eventually(t, func() bool { return a.count() == tc.want },
+					time.Second, 5*time.Millisecond,
+					"只有凭据类失败需要告警（会自愈的失败不应该报警）")
+			} else {
+				time.Sleep(25 * time.Millisecond)
+				assert.Equal(t, 0, a.count())
+			}
 		})
 	}
+}
+
+func TestUnauthorizedEntersLongCooldownOnFirstHitEvenWhenThresholdHigher(t *testing.T) {
+	a := &recordingAlerter{}
+	s := NewScheduler(Config{
+		PoolID: "pool-1", PoolName: "企业对话池", Members: twoMembers(),
+		FailureThreshold: 2, CooldownSeconds: 60, Alerter: a,
+	})
+	h := s.RecordFailure(context.Background(), "m-primary", OutcomeUnauthorized, "HTTP 401 bad key")
+	assert.True(t, h.Cooling, "401/402/403 必须在第 1 次失败即进入长冷却，不能与阈值=2冲突")
+	assert.GreaterOrEqual(t, time.Until(h.Until), 14*time.Minute)
+	require.Eventually(t, func() bool { return a.count() == 1 }, time.Second, 5*time.Millisecond)
+}
+
+type blockingAlerter struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (b *blockingAlerter) AlertMemberUnusable(context.Context, string, string, Member, string) {
+	close(b.started)
+	<-b.release
+}
+
+func TestSchedulerAlertDispatchDoesNotBlockFailover(t *testing.T) {
+	b := &blockingAlerter{started: make(chan struct{}), release: make(chan struct{})}
+	s := newAlertScheduler(b)
+	done := make(chan struct{})
+	go func() {
+		s.RecordFailure(context.Background(), "m-primary", OutcomeUnauthorized, "401 bad key")
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(200 * time.Millisecond):
+		t.Fatal("RecordFailure blocked on slow webhook alerter")
+	}
+	<-b.started
+	close(b.release)
 }
 
 // TestSchedulerAlertsEveryCredentialFailure 说明职责边界：
@@ -73,11 +118,12 @@ func TestSchedulerAlertsEveryCredentialFailure(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		s.RecordFailure(ctx, "m-primary", OutcomeUnauthorized, "401 bad key")
 	}
-	assert.Equal(t, 3, a.count(), "Scheduler 每次都上报，去重由 Alerter 实现")
+	require.Eventually(t, func() bool { return a.count() == 3 }, time.Second, 5*time.Millisecond,
+		"Scheduler 每次都上报，去重由 Alerter 实现")
 
 	// 另一渠道是独立事件
 	s.RecordFailure(ctx, "m-backup", OutcomeUnauthorized, "402 unpaid")
-	assert.Equal(t, 4, a.count())
+	require.Eventually(t, func() bool { return a.count() == 4 }, time.Second, 5*time.Millisecond)
 }
 
 func TestWebhookAlerterSendsAndDedupes(t *testing.T) {

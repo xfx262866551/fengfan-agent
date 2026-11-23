@@ -495,3 +495,147 @@ func TestClassifyStatusMatrix(t *testing.T) {
 	require.Equal(t, OutcomeFatal, ClassifyError(context.Canceled), "用户主动取消不算渠道故障")
 	require.Equal(t, OutcomeUnavailable, ClassifyError(context.DeadlineExceeded))
 }
+
+func TestFailoverChatSwitchesOnFirstChunkResponseTypeError(t *testing.T) {
+	members := twoMembers()
+	clock := newFakeClock()
+	health := NewMemoryHealth().WithClock(clock.Now)
+	sched := NewScheduler(Config{
+		PoolID: "pool-err-frame", PoolName: "企业对话池", Members: members,
+		FailureThreshold: 1, CooldownSeconds: 60, Health: health,
+		Rand: rand.New(rand.NewSource(1)), Now: clock.Now,
+	})
+	primary := &fakeChat{
+		id: "m-primary", name: "火山-DS",
+		chunks: []types.StreamResponse{{
+			ResponseType: types.ResponseTypeError,
+			Content:      "HTTP 429 rate limited",
+			Done:         true,
+		}},
+	}
+	backup := &fakeChat{
+		id: "m-backup", name: "智谱-GLM",
+		chunks: []types.StreamResponse{textChunk("ok-from-backup"), doneChunk(19)},
+	}
+	rec := &capturingRecorder{}
+	p, err := NewFailoverChat(sched, []chat.Chat{primary, backup}, rec)
+	require.NoError(t, err)
+
+	stream, err := p.ChatStream(context.Background(), nil, nil)
+	require.NoError(t, err)
+	frames := drain(t, stream)
+	require.Len(t, frames, 2)
+	require.Equal(t, "ok-from-backup", frames[0].Content)
+	require.Equal(t, "m-backup", frames[1].ResolvedModelID)
+	require.Equal(t, "m-primary", frames[1].FailoverFromModelID)
+	require.True(t, health.Snapshot(context.Background(), []string{"m-primary"})["m-primary"].Cooling,
+		"首帧 ResponseTypeError 必须让主成员进入冷却，严禁误标健康")
+	recs := rec.all()
+	require.Len(t, recs, 2)
+	require.Error(t, recs[0].Err)
+	require.NoError(t, recs[1].Err)
+}
+
+func TestFailoverChatSingleFrameDonePreservesUsageAndAttribution(t *testing.T) {
+	members := twoMembers()
+	sched := NewScheduler(Config{PoolID: "pool-single", PoolName: "单帧池", Members: members})
+	primary := &fakeChat{
+		id: "m-primary", name: "火山-DS",
+		chunks: []types.StreamResponse{{
+			ResponseType: types.ResponseTypeAnswer,
+			Content:      "one-shot",
+			Done:         true,
+			Usage:        &types.TokenUsage{PromptTokens: 4, CompletionTokens: 9, TotalTokens: 13},
+			ToolCalls:    []types.LLMToolCall{{Function: types.FunctionCall{Name: "search_knowledge"}}},
+		}},
+	}
+	backup := &fakeChat{id: "m-backup", name: "智谱-GLM"}
+	rec := &capturingRecorder{}
+	p, err := NewFailoverChat(sched, []chat.Chat{primary, backup}, rec)
+	require.NoError(t, err)
+
+	stream, err := p.ChatStream(context.Background(), nil, &chat.ChatOptions{ReasoningEffort: api.ReasoningHigh})
+	require.NoError(t, err)
+	frames := drain(t, stream)
+	require.Len(t, frames, 1)
+	require.Equal(t, "m-primary", frames[0].ResolvedModelID)
+	require.Equal(t, "pool-single", frames[0].PoolID)
+
+	recs := rec.all()
+	require.Len(t, recs, 1)
+	require.Equal(t, 4, recs[0].Usage.PromptTokens)
+	require.Equal(t, 9, recs[0].Usage.CompletionTokens)
+}
+
+func TestFailoverChatEarlyCancelRecordsUsageWithoutLeak(t *testing.T) {
+	members := twoMembers()
+	sched := NewScheduler(Config{PoolID: "pool-cancel", Members: members})
+	srcDone := make(chan struct{})
+	primary := &fakeChat{id: "m-primary", name: "火山-DS"}
+	// Use a custom chat that emits 1st frame with usage, then blocks until ctx/drain
+	blocking := &slowStreamChat{
+		id: "m-primary", name: "火山-DS",
+		first: types.StreamResponse{
+			ResponseType: types.ResponseTypeAnswer,
+			Content:      "hello",
+			Usage:        &types.TokenUsage{PromptTokens: 5, CompletionTokens: 3, TotalTokens: 8},
+		},
+		drained: srcDone,
+	}
+	_ = primary
+	rec := &capturingRecorder{}
+	p, err := NewFailoverChat(sched, []chat.Chat{blocking, &fakeChat{id: "m-backup"}}, rec)
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	stream, err := p.ChatStream(ctx, nil, nil)
+	require.NoError(t, err)
+	<-stream // read first frame
+	cancel()
+	for range stream {
+	}
+	require.Eventually(t, func() bool { return len(rec.all()) == 1 }, time.Second, 5*time.Millisecond)
+	<-srcDone
+}
+
+type slowStreamChat struct {
+	id, name string
+	first    types.StreamResponse
+	drained  chan struct{}
+}
+
+func (s *slowStreamChat) Chat(context.Context, []chat.Message, *chat.ChatOptions) (*types.ChatResponse, error) {
+	return nil, nil
+}
+func (s *slowStreamChat) ChatStream(context.Context, []chat.Message, *chat.ChatOptions) (<-chan types.StreamResponse, error) {
+	ch := make(chan types.StreamResponse, 3)
+	go func() {
+		defer close(ch)
+		defer close(s.drained)
+		ch <- s.first
+		ch <- types.StreamResponse{ResponseType: types.ResponseTypeAnswer, Content: "more"}
+	}()
+	return ch, nil
+}
+func (s *slowStreamChat) GetModelName() string { return s.name }
+func (s *slowStreamChat) GetModelID() string   { return s.id }
+
+func TestSchedulerPrefersSameUpstreamFamilyEvenWhenPreferredCoolingAndLowerPriority(t *testing.T) {
+	members := []Member{
+		{ID: "huoshan-ds", Priority: 10, Weight: 1, UpstreamModel: "deepseek-chat"},
+		{ID: "zhipu-glm", Priority: 10, Weight: 1, UpstreamModel: "glm-4"},
+		{ID: "bailian-ds", Priority: 1, Weight: 1, UpstreamModel: "deepseek-chat"},
+	}
+	clock := newFakeClock()
+	health := NewMemoryHealth().WithClock(clock.Now)
+	sched := NewScheduler(Config{
+		PoolID: "pool-fam", Members: members, FailureThreshold: 1, CooldownSeconds: 60,
+		Health: health, Rand: rand.New(rand.NewSource(1)), Now: clock.Now,
+	})
+	ctx := context.Background()
+	sched.RecordFailure(ctx, "huoshan-ds", OutcomeRateLimited, "429")
+	order := sched.Order(ctx, "huoshan-ds")
+	require.Len(t, order, 2)
+	require.Equal(t, "bailian-ds", order[0].ID, "首选成员冷却后必须仍优先选同 UpstreamModel 家族的成员")
+	require.Equal(t, "zhipu-glm", order[1].ID)
+}

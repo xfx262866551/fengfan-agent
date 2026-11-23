@@ -41,6 +41,7 @@ type ModelPoolRepository interface {
 	Delete(ctx context.Context, tenantID uint64, id string) error
 
 	Members(ctx context.Context, poolID string) ([]*types.ModelPoolMember, error)
+	GetMember(ctx context.Context, poolID string, memberID string) (*types.ModelPoolMember, error)
 	// AddMember 在写入前校验类型一致性与 Embedding 同款同维。
 	AddMember(ctx context.Context, pool *types.ModelPool, member *types.ModelPoolMember) error
 	UpdateMember(ctx context.Context, poolID string, member *types.ModelPoolMember) error
@@ -114,11 +115,31 @@ func (r *modelPoolRepository) Create(ctx context.Context, pool *types.ModelPool)
 		Delete(&types.ModelPool{}).Error; err != nil {
 		logger.Warnf(ctx, "model pool: purge legacy empty-id rows failed: %v", err)
 	}
-	return r.db.WithContext(ctx).Create(pool).Error
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if pool.IsDefault {
+			if err := tx.Model(&types.ModelPool{}).
+				Where("tenant_id = ? AND model_type = ? AND id <> ? AND deleted_at IS NULL",
+					pool.TenantID, string(pool.ModelType), pool.ID).
+				Update("is_default", false).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Create(pool).Error
+	})
 }
 
 func (r *modelPoolRepository) Update(ctx context.Context, pool *types.ModelPool) error {
-	return r.db.WithContext(ctx).Save(pool).Error
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if pool.IsDefault {
+			if err := tx.Model(&types.ModelPool{}).
+				Where("tenant_id = ? AND model_type = ? AND id <> ? AND deleted_at IS NULL",
+					pool.TenantID, string(pool.ModelType), pool.ID).
+				Update("is_default", false).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Save(pool).Error
+	})
 }
 
 // Delete 软删除池并连带软删其成员：成员孤儿化后既不会被选路读到，
@@ -170,20 +191,43 @@ func (r *modelPoolRepository) AddMember(
 	if member.ID == "" {
 		member.ID = uuid.New().String()
 	}
+	if member.PoolID == "" {
+		member.PoolID = pool.ID
+	}
 	return r.db.WithContext(ctx).Create(member).Error
+}
+
+func (r *modelPoolRepository) GetMember(
+	ctx context.Context, poolID string, memberID string,
+) (*types.ModelPoolMember, error) {
+	var row types.ModelPoolMember
+	err := r.db.WithContext(ctx).
+		Where("pool_id = ? AND id = ? AND deleted_at IS NULL", poolID, memberID).
+		First(&row).Error
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
 }
 
 func (r *modelPoolRepository) UpdateMember(
 	ctx context.Context, poolID string, member *types.ModelPoolMember,
 ) error {
-	return r.db.WithContext(ctx).
+	res := r.db.WithContext(ctx).
 		Model(&types.ModelPoolMember{}).
-		Where("id = ? AND pool_id = ?", member.ID, poolID).
+		Where("id = ? AND pool_id = ? AND deleted_at IS NULL", member.ID, poolID).
 		Updates(map[string]any{
 			"priority": member.Priority,
 			"weight":   member.Weight,
 			"enabled":  member.Enabled,
-		}).Error
+		})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
 }
 
 func (r *modelPoolRepository) RemoveMember(ctx context.Context, poolID string, memberID string) error {

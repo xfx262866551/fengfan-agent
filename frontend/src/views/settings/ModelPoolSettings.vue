@@ -33,9 +33,26 @@
             <t-tag v-if="pool.is_default" theme="success" variant="light" size="small">
               {{ t('modelPool.defaultBadge') }}
             </t-tag>
+            <t-tag v-if="!pool.enabled" theme="warning" variant="light" size="small">
+              {{ t('modelPool.disabledBadge') }}
+            </t-tag>
             <t-tag theme="primary" variant="outline" size="small">{{ pool.model_type }}</t-tag>
           </div>
           <div class="pool-card__actions">
+            <t-button
+              v-if="!pool.is_default"
+              size="small"
+              variant="text"
+              @click="setDefaultPool(pool)"
+            >
+              {{ t('modelPool.setDefault') }}
+            </t-button>
+            <t-button size="small" variant="text" @click="togglePoolEnabled(pool)">
+              {{ pool.enabled ? t('modelPool.disablePool') : t('modelPool.enablePool') }}
+            </t-button>
+            <t-button size="small" variant="text" @click="openEdit(pool)">
+              {{ t('common.edit') }}
+            </t-button>
             <t-button size="small" variant="text" :loading="healthLoading[pool.id]" @click="refreshHealth(pool.id)">
               {{ t('modelPool.refreshHealth') }}
             </t-button>
@@ -60,6 +77,7 @@
               <th>{{ t('modelPool.columnModel') }}</th>
               <th class="num">{{ t('modelPool.columnPriority') }}</th>
               <th class="num">{{ t('modelPool.columnWeight') }}</th>
+              <th>{{ t('modelPool.columnEnabled') }}</th>
               <th>{{ t('modelPool.columnHealth') }}</th>
               <th />
             </tr>
@@ -70,8 +88,35 @@
                 <span class="pool-member__name">{{ modelLabel(member.model_id) }}</span>
                 <span class="pool-member__id">{{ member.model_id }}</span>
               </td>
-              <td class="num">{{ member.priority }}</td>
-              <td class="num">{{ member.weight }}</td>
+              <td class="num">
+                <t-input-number
+                  :model-value="member.priority"
+                  :min="0"
+                  :max="100"
+                  :step="1"
+                  size="small"
+                  class="pool-add-row__num"
+                  @change="(val: any) => saveMemberField(pool.id, member, { priority: Number(val) })"
+                />
+              </td>
+              <td class="num">
+                <t-input-number
+                  :model-value="member.weight"
+                  :min="1"
+                  :max="100"
+                  :step="1"
+                  size="small"
+                  class="pool-add-row__num"
+                  @change="(val: any) => saveMemberField(pool.id, member, { weight: Number(val) })"
+                />
+              </td>
+              <td>
+                <t-switch
+                  :value="member.enabled"
+                  size="small"
+                  @change="(val: any) => saveMemberField(pool.id, member, { enabled: Boolean(val) })"
+                />
+              </td>
               <td>
                 <span class="health-badge" :class="healthClass(pool.id, member.model_id)">
                   {{ healthLabel(pool.id, member.model_id) }}
@@ -95,7 +140,7 @@
               </td>
             </tr>
             <tr v-if="memberRows(pool.id).length === 0">
-              <td colspan="5" class="pool-members__empty">{{ t('modelPool.noMembers') }}</td>
+              <td colspan="6" class="pool-members__empty">{{ t('modelPool.noMembers') }}</td>
             </tr>
           </tbody>
         </table>
@@ -177,6 +222,43 @@
         </div>
       </div>
     </t-dialog>
+
+    <!-- 编辑池 -->
+    <t-dialog
+      v-model:visible="editVisible"
+      :header="t('modelPool.editPool')"
+      :confirm-btn="t('common.confirm')"
+      :cancel-btn="t('common.cancel')"
+      :confirm-loading="updatingPool"
+      @confirm="submitEdit"
+    >
+      <div class="pool-form">
+        <div class="pool-form__row">
+          <label>{{ t('modelPool.formName') }}</label>
+          <t-input v-model="editForm.name" :placeholder="t('modelPool.formNamePlaceholder')" />
+        </div>
+        <div class="pool-form__row">
+          <label>{{ t('modelPool.formDefaultFor') }}</label>
+          <t-input v-model="editForm.defaultFor" :placeholder="t('modelPool.formDefaultForPlaceholder')" />
+        </div>
+        <div class="pool-form__row">
+          <label>{{ t('modelPool.formDefault') }}</label>
+          <t-switch v-model="editForm.isDefault" />
+        </div>
+        <div class="pool-form__row">
+          <label>{{ t('modelPool.formEnabled') }}</label>
+          <t-switch v-model="editForm.enabled" />
+        </div>
+        <div class="pool-form__row">
+          <label>{{ t('modelPool.formThreshold') }}</label>
+          <t-input-number v-model="editForm.failureThreshold" :min="1" :max="10" />
+        </div>
+        <div class="pool-form__row">
+          <label>{{ t('modelPool.formCooldown') }}</label>
+          <t-input-number v-model="editForm.cooldownSeconds" :min="5" :max="900" :step="5" />
+        </div>
+      </div>
+    </t-dialog>
   </div>
 </template>
 
@@ -194,6 +276,8 @@ import {
   listModelPools,
   listPoolMembers,
   removePoolMember,
+  updateModelPool,
+  updatePoolMember,
   type ModelPool,
   type ModelPoolMember,
   type ModelPoolMemberHealth,
@@ -208,14 +292,14 @@ const props = defineProps<{
 
 const { t } = useI18n()
 
-const typeOptions: Array<{ value: ModelPoolType; label: string }> = [
+const typeOptions = computed<Array<{ value: ModelPoolType; label: string }>>(() => [
   { value: 'KnowledgeQA', label: t('modelPool.types.chat') },
   { value: 'Embedding', label: t('modelPool.types.embedding') },
   { value: 'Rerank', label: t('modelPool.types.rerank') },
   { value: 'VLLM', label: t('modelPool.types.vllm') },
   { value: 'ASR', label: t('modelPool.types.asr') },
   { value: 'ImageGen', label: t('modelPool.types.imageGen') },
-]
+])
 
 const activeType = ref<ModelPoolType>('KnowledgeQA')
 const loading = ref(false)
@@ -232,6 +316,18 @@ const createForm = reactive({
   name: '',
   modelType: 'KnowledgeQA' as ModelPoolType,
   isDefault: false,
+  failureThreshold: 2,
+  cooldownSeconds: 60,
+})
+
+const editVisible = ref(false)
+const updatingPool = ref(false)
+const editForm = reactive({
+  id: '',
+  name: '',
+  defaultFor: '',
+  isDefault: false,
+  enabled: true,
   failureThreshold: 2,
   cooldownSeconds: 60,
 })
@@ -360,6 +456,89 @@ async function removePool(poolId: string) {
     await loadPools()
   } catch (err: any) {
     MessagePlugin.error(err?.message || t('modelPool.deleteFailed'))
+  }
+}
+
+function openEdit(pool: ModelPool) {
+  editForm.id = pool.id
+  editForm.name = pool.name
+  editForm.defaultFor = pool.default_for || ''
+  editForm.isDefault = pool.is_default
+  editForm.enabled = pool.enabled
+  editForm.failureThreshold = pool.failure_threshold
+  editForm.cooldownSeconds = pool.cooldown_seconds
+  editVisible.value = true
+}
+
+async function submitEdit() {
+  if (!editForm.name.trim()) {
+    MessagePlugin.warning(t('modelPool.formNameRequired'))
+    return
+  }
+  updatingPool.value = true
+  try {
+    await updateModelPool(editForm.id, {
+      name: editForm.name.trim(),
+      is_default: editForm.isDefault,
+      default_for: editForm.defaultFor.trim(),
+      enabled: editForm.enabled,
+      failure_threshold: editForm.failureThreshold,
+      cooldown_seconds: editForm.cooldownSeconds,
+    })
+    MessagePlugin.success(t('modelPool.updated'))
+    editVisible.value = false
+    await loadPools()
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || t('modelPool.updateFailed'))
+  } finally {
+    updatingPool.value = false
+  }
+}
+
+async function setDefaultPool(pool: ModelPool) {
+  try {
+    await updateModelPool(pool.id, { is_default: true })
+    MessagePlugin.success(t('modelPool.updated'))
+    await loadPools()
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || t('modelPool.updateFailed'))
+  }
+}
+
+async function togglePoolEnabled(pool: ModelPool) {
+  try {
+    await updateModelPool(pool.id, { enabled: !pool.enabled })
+    MessagePlugin.success(t('modelPool.updated'))
+    await loadPools()
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || t('modelPool.updateFailed'))
+  }
+}
+
+async function saveMemberField(
+  poolId: string,
+  member: ModelPoolMember,
+  patchFields: { priority?: number; weight?: number; enabled?: boolean },
+) {
+  try {
+    const nextPriority = patchFields.priority ?? member.priority
+    const nextWeight = patchFields.weight ?? member.weight
+    const nextEnabled = patchFields.enabled ?? member.enabled
+    if (
+      nextPriority === member.priority &&
+      nextWeight === member.weight &&
+      nextEnabled === member.enabled
+    ) {
+      return
+    }
+    await updatePoolMember(poolId, member.id, patchFields)
+    member.priority = nextPriority
+    member.weight = nextWeight
+    member.enabled = nextEnabled
+    MessagePlugin.success(t('modelPool.memberUpdated'))
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || t('modelPool.memberUpdateFailed'))
+    await loadPools()
   }
 }
 

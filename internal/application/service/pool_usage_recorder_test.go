@@ -186,3 +186,118 @@ func TestPoolUsageRecorderNilRepoIsSafe(t *testing.T) {
 	rec.Close()
 	assert.Zero(t, rec.Dropped())
 }
+
+type slowTenantCheckedPricing struct {
+	mu       sync.Mutex
+	calls    int
+	tenantID uint64
+	delay    time.Duration
+	price    *types.ModelPricing
+}
+
+func (s *slowTenantCheckedPricing) GetModelByID(ctx context.Context, id string) (*types.Model, error) {
+	if s.delay > 0 {
+		time.Sleep(s.delay)
+	}
+	s.mu.Lock()
+	s.calls++
+	if tid, ok := types.TenantIDFromContext(ctx); ok {
+		s.tenantID = tid
+	}
+	cp := *s.price
+	s.mu.Unlock()
+	return &types.Model{ID: id, Parameters: types.ModelParameters{Pricing: &cp}}, nil
+}
+
+func TestPoolUsageRecorderAsyncPricingDoesNotBlockAndCaches(t *testing.T) {
+	repo := &fakeUsageRepo{}
+	pricing := &slowTenantCheckedPricing{
+		delay: 120 * time.Millisecond,
+		price: &types.ModelPricing{InputPerMillion: 10, OutputPerMillion: 20},
+	}
+	rec := NewPoolUsageRecorder(repo, 16).WithPricingSource(pricing)
+
+	start := time.Now()
+	rec.RecordUsage(usageCtx(), pool.UsageRecord{
+		MemberID: "m-slow", Provider: "openai", UpstreamModel: "gpt-4o",
+		Usage: types.TokenUsage{PromptTokens: 1_000_000, CompletionTokens: 500_000},
+	})
+	assert.Less(t, time.Since(start), 50*time.Millisecond, "cache miss pricing lookup must happen in worker goroutine")
+
+	// Wait for first row to be written so cache is warmed.
+	require.Eventually(t, func() bool { return len(repo.snapshot()) == 1 }, 2*time.Second, 10*time.Millisecond)
+	pricing.mu.Lock()
+	assert.Equal(t, uint64(7), pricing.tenantID, "worker must propagate TenantIDContextKey for model lookup")
+	assert.Equal(t, 1, pricing.calls)
+	pricing.mu.Unlock()
+
+	// Second call hits 30s TTL cache: PricingSource must not be hit again.
+	rec.RecordUsage(usageCtx(), pool.UsageRecord{
+		MemberID: "m-slow", Provider: "openai", UpstreamModel: "gpt-4o",
+		Usage: types.TokenUsage{PromptTokens: 1_000_000, CompletionTokens: 500_000},
+	})
+	// Invalidate forces re-fetch on next call.
+	rec.InvalidatePriceCache("m-slow")
+	rec.RecordUsage(usageCtx(), pool.UsageRecord{
+		MemberID: "m-slow", Provider: "openai", UpstreamModel: "gpt-4o",
+		Usage: types.TokenUsage{PromptTokens: 1_000_000, CompletionTokens: 500_000},
+	})
+	rec.Close()
+
+	rows := repo.snapshot()
+	require.Len(t, rows, 3)
+	for _, r := range rows {
+		assert.Equal(t, int64(20_000_000), r.EstimatedCostMicros)
+	}
+	pricing.mu.Lock()
+	assert.Equal(t, 2, pricing.calls)
+	pricing.mu.Unlock()
+}
+
+func TestPoolUsageRecorderConcurrentCloseAndRecordUsageRaceFree(t *testing.T) {
+	repo := &fakeUsageRepo{}
+	pricing := &slowTenantCheckedPricing{price: &types.ModelPricing{InputPerMillion: 1}}
+	rec := NewPoolUsageRecorder(repo, 32).WithPricingSource(pricing)
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 30; j++ {
+				rec.RecordUsage(usageCtx(), pool.UsageRecord{
+					MemberID: "m-race", Provider: "openai", UpstreamModel: "x",
+					Usage: types.TokenUsage{PromptTokens: 100},
+				})
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		time.Sleep(2 * time.Millisecond)
+		rec.Close()
+	}()
+	wg.Wait()
+}
+
+func TestPoolUsageRecorderZerosCacheTokensOnError(t *testing.T) {
+	repo := &fakeUsageRepo{}
+	rec := NewPoolUsageRecorder(repo, 4)
+	rec.RecordUsage(usageCtx(), pool.UsageRecord{
+		MemberID: "m-err",
+		Usage: types.TokenUsage{
+			PromptTokens: 10, CompletionTokens: 5, CacheReadTokens: 20, CacheWriteTokens: 8,
+		},
+		Err: errors.New("upstream 429"),
+	})
+	rec.Close()
+
+	rows := repo.snapshot()
+	require.Len(t, rows, 1)
+	assert.Zero(t, rows[0].InputTokens)
+	assert.Zero(t, rows[0].OutputTokens)
+	assert.Zero(t, rows[0].CacheReadTokens)
+	assert.Zero(t, rows[0].CacheCreationTokens)
+	assert.Zero(t, rows[0].EstimatedCostMicros)
+}

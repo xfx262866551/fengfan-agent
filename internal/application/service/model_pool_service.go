@@ -4,12 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/models/asr"
 	"github.com/Tencent/WeKnora/internal/models/chat"
+	"github.com/Tencent/WeKnora/internal/models/embedding"
 	"github.com/Tencent/WeKnora/internal/models/pool"
+	"github.com/Tencent/WeKnora/internal/models/rerank"
+	"github.com/Tencent/WeKnora/internal/models/utils/ollama"
+	"github.com/Tencent/WeKnora/internal/models/vlm"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 )
@@ -35,16 +41,40 @@ type chatPoolResolver struct {
 	recorder pool.UsageRecorder
 	ollama   *ollamaChatFactory
 
+	ollamaSvc *ollama.OllamaService
+	pooler    embedding.EmbedderPooler
+	credsFn   func(ctx context.Context, params *types.ModelParameters) (string, string)
+
 	// mu guards health so one process shares cooldown state across calls.
 	mu     sync.Mutex
 	health pool.HealthStore
-	// alerter 在 401/402 长冷却时推 IM 告警（未配置时为 noop）。
+	// alerter 在 401/402/403 长冷却时推 IM 告警（未配置时为 noop）。
 	alerter pool.Alerter
 }
 
 // ollamaChatFactory 是构造单个成员实例所需的最小依赖。
 type ollamaChatFactory struct {
 	newChat func(cfg *chat.ChatConfig) (chat.Chat, error)
+}
+
+func (r *chatPoolResolver) setFactories(
+	ollamaSvc *ollama.OllamaService,
+	pooler embedding.EmbedderPooler,
+	credsFn func(ctx context.Context, params *types.ModelParameters) (string, string),
+) {
+	if r == nil {
+		return
+	}
+	r.ollamaSvc = ollamaSvc
+	r.pooler = pooler
+	r.credsFn = credsFn
+}
+
+func (r *chatPoolResolver) creds(ctx context.Context, params *types.ModelParameters) (string, string) {
+	if r != nil && r.credsFn != nil {
+		return r.credsFn(ctx, params)
+	}
+	return "", ""
 }
 
 // newChatPoolResolver builds the resolver. models/ollama/factory may be nil in
@@ -86,13 +116,20 @@ func (r *chatPoolResolver) healthStore() pool.HealthStore {
 	return r.health
 }
 
-// poolFor resolves which pool (if any) should serve a chat request.
-//
-// Returns (nil, "") when the caller should use the concrete model directly.
+// poolFor resolves which pool (if any) should serve a KnowledgeQA request.
 func (r *chatPoolResolver) poolFor(
 	ctx context.Context, tenantID uint64, ref string,
 ) (*types.ModelPool, error) {
-	if r.repo == nil {
+	return r.poolForType(ctx, tenantID, types.ModelTypeKnowledgeQA, ref)
+}
+
+// poolForType resolves which pool (if any) should serve a request of expectedType.
+//
+// Returns (nil, nil) when the caller should use the concrete single-model path.
+func (r *chatPoolResolver) poolForType(
+	ctx context.Context, tenantID uint64, expectedType types.ModelType, ref string,
+) (*types.ModelPool, error) {
+	if r == nil || r.repo == nil {
 		return nil, nil
 	}
 	if poolID := types.PoolIDFromRef(ref); poolID != "" {
@@ -103,6 +140,9 @@ func (r *chatPoolResolver) poolFor(
 		if !p.Enabled {
 			return nil, fmt.Errorf("%w: pool %s is disabled", ErrModelPoolNotFound, poolID)
 		}
+		if expectedType != "" && p.ModelType != expectedType {
+			return nil, fmt.Errorf("%w: pool %s is type %s, want %s", ErrModelPoolNotFound, poolID, p.ModelType, expectedType)
+		}
 		return p, nil
 	}
 	// 单模型引用是否让位给默认池，由调用方决定（见 preferDefaultPool）。
@@ -112,7 +152,7 @@ func (r *chatPoolResolver) poolFor(
 	if !preferDefaultPool(ctx) {
 		return nil, nil
 	}
-	p, err := r.repo.GetDefault(ctx, tenantID, types.ModelTypeKnowledgeQA)
+	p, err := r.repo.GetDefault(ctx, tenantID, expectedType)
 	if err != nil {
 		return nil, err
 	}
@@ -124,33 +164,149 @@ func (r *chatPoolResolver) poolFor(
 func (r *chatPoolResolver) chatForRef(
 	ctx context.Context, tenantID uint64, ref string,
 ) (chat.Chat, error) {
-	p, err := r.poolFor(ctx, tenantID, ref)
-	if err != nil {
+	p, err := r.poolForType(ctx, tenantID, types.ModelTypeKnowledgeQA, ref)
+	if err != nil || p == nil {
 		return nil, err
-	}
-	if p == nil {
-		return nil, nil // caller falls back to the direct single-model path
 	}
 	return r.buildPool(ctx, p)
 }
 
-// buildPool constructs the outermost FailoverChat with one chat instance per
-// enabled member. Each member instance is built independently, so each keeps its
-// own concurrency wrapper — the pool never shares a limit key.
-func (r *chatPoolResolver) buildPool(ctx context.Context, p *types.ModelPool) (chat.Chat, error) {
-	members, err := r.repo.Members(ctx, p.ID)
+func (r *chatPoolResolver) embedderForRef(
+	ctx context.Context, scopeTenantID, altTenantID uint64, ref string,
+) (embedding.Embedder, error) {
+	p, err := r.poolForType(ctx, scopeTenantID, types.ModelTypeEmbedding, ref)
+	if err != nil || p == nil {
+		return nil, err
+	}
+	members, instances, modelsLoaded, err := buildPoolInstances(ctx, r, p, func(m *types.Model, appID, appSecret string) (embedding.Embedder, error) {
+		return embedding.NewEmbedder(embedding.ConfigFromModel(m, appID, appSecret), r.pooler, r.ollamaSvc)
+	})
 	if err != nil {
 		return nil, err
 	}
-	if len(members) == 0 {
-		return nil, fmt.Errorf("%w: pool %s has no members", ErrModelPoolNotFound, p.ID)
+	// 非 pool:<id> 引用仅当与默认向量池同家族/同维度时接管，避免不同 KB 向量空间错维。
+	if !types.IsPoolRef(ref) && ref != "" && !r.embedderCompatibleWithPool(ctx, scopeTenantID, altTenantID, ref, modelsLoaded) {
+		return nil, nil
 	}
-	if r.ollama == nil || r.models == nil {
-		return nil, errors.New("model pool: member factory is not configured")
+	return pool.NewFailoverEmbedder(r.newScheduler(p, members), instances, r.recorder, r.pooler)
+}
+
+func (r *chatPoolResolver) embedderCompatibleWithPool(
+	ctx context.Context, scopeTenantID, altTenantID uint64, ref string, poolModels []*types.Model,
+) bool {
+	for _, pm := range poolModels {
+		if pm != nil && pm.ID == ref {
+			return true
+		}
+	}
+	if r.models == nil {
+		return true
+	}
+	target, err := r.models.GetByID(ctx, scopeTenantID, ref)
+	if (err != nil || target == nil) && altTenantID != 0 && altTenantID != scopeTenantID {
+		target, _ = r.models.GetByID(ctx, altTenantID, ref)
+	}
+	if target == nil {
+		return true
+	}
+	targetUpstream := strings.TrimSpace(target.EffectiveUpstreamModel())
+	targetDim := target.Parameters.EmbeddingParameters.Dimension
+	for _, pm := range poolModels {
+		if pm == nil {
+			continue
+		}
+		if targetUpstream != "" && !strings.EqualFold(strings.TrimSpace(pm.EffectiveUpstreamModel()), targetUpstream) {
+			continue
+		}
+		pmDim := pm.Parameters.EmbeddingParameters.Dimension
+		if targetDim > 0 && pmDim > 0 && targetDim != pmDim {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+func (r *chatPoolResolver) rerankerForRef(
+	ctx context.Context, tenantID uint64, ref string,
+) (rerank.Reranker, error) {
+	p, err := r.poolForType(ctx, tenantID, types.ModelTypeRerank, ref)
+	if err != nil || p == nil {
+		return nil, err
+	}
+	members, instances, _, err := buildPoolInstances(ctx, r, p, func(m *types.Model, appID, appSecret string) (rerank.Reranker, error) {
+		return rerank.NewReranker(rerank.ConfigFromModel(m, appID, appSecret))
+	})
+	if err != nil {
+		return nil, err
+	}
+	return pool.NewFailoverReranker(r.newScheduler(p, members), instances, r.recorder)
+}
+
+func (r *chatPoolResolver) vlmForRef(
+	ctx context.Context, tenantID uint64, ref string,
+) (vlm.VLM, error) {
+	p, err := r.poolForType(ctx, tenantID, types.ModelTypeVLLM, ref)
+	if err != nil || p == nil {
+		return nil, err
+	}
+	members, instances, _, err := buildPoolInstances(ctx, r, p, func(m *types.Model, appID, appSecret string) (vlm.VLM, error) {
+		return vlm.NewVLM(vlm.ConfigFromModel(m, appID, appSecret), r.ollamaSvc)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return pool.NewFailoverVLM(r.newScheduler(p, members), instances, r.recorder)
+}
+
+func (r *chatPoolResolver) asrForRef(
+	ctx context.Context, tenantID uint64, ref string,
+) (asr.ASR, error) {
+	p, err := r.poolForType(ctx, tenantID, types.ModelTypeASR, ref)
+	if err != nil || p == nil {
+		return nil, err
+	}
+	members, instances, _, err := buildPoolInstances(ctx, r, p, func(m *types.Model, _ string, _ string) (asr.ASR, error) {
+		return asr.NewASR(asr.ConfigFromModel(m))
+	})
+	if err != nil {
+		return nil, err
+	}
+	return pool.NewFailoverASR(r.newScheduler(p, members), instances, r.recorder)
+}
+
+func (r *chatPoolResolver) newScheduler(p *types.ModelPool, members []pool.Member) *pool.Scheduler {
+	return pool.NewScheduler(pool.Config{
+		PoolID:           p.ID,
+		PoolName:         p.Name,
+		Members:          members,
+		FailureThreshold: p.FailureThreshold,
+		CooldownSeconds:  p.CooldownSeconds,
+		Health:           r.healthStore(),
+		Alerter:          r.alerter,
+	})
+}
+
+func buildPoolInstances[T any](
+	ctx context.Context,
+	r *chatPoolResolver,
+	p *types.ModelPool,
+	buildFn func(model *types.Model, appID, appSecret string) (T, error),
+) ([]pool.Member, []T, []*types.Model, error) {
+	members, err := r.repo.Members(ctx, p.ID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if len(members) == 0 {
+		return nil, nil, nil, fmt.Errorf("%w: pool %s has no members", ErrModelPoolNotFound, p.ID)
+	}
+	if r.models == nil {
+		return nil, nil, nil, errors.New("model pool: member factory is not configured")
 	}
 
 	poolMembers := make([]pool.Member, 0, len(members))
-	instances := make([]chat.Chat, 0, len(members))
+	instances := make([]T, 0, len(members))
+	loadedModels := make([]*types.Model, 0, len(members))
 	for _, member := range members {
 		if !member.Enabled {
 			continue
@@ -162,12 +318,18 @@ func (r *chatPoolResolver) buildPool(ctx context.Context, p *types.ModelPool) (c
 			logger.Warnf(ctx, "model pool %s: skip member %s (model unavailable)", p.ID, member.ModelID)
 			continue
 		}
-		instance, err := r.ollama.newChat(chat.ConfigFromModel(model, "", ""))
+		if p.ModelType != "" && model.Type != "" && model.Type != p.ModelType {
+			logger.Warnf(ctx, "model pool %s: skip member %s (type %s != %s)", p.ID, member.ModelID, model.Type, p.ModelType)
+			continue
+		}
+		appID, appSecret := r.creds(ctx, &model.Parameters)
+		instance, err := buildFn(model, appID, appSecret)
 		if err != nil {
 			logger.Warnf(ctx, "model pool %s: skip member %s (%v)", p.ID, member.ModelID, err)
 			continue
 		}
 		instances = append(instances, instance)
+		loadedModels = append(loadedModels, model)
 		poolMembers = append(poolMembers, pool.Member{
 			ID:            model.ID,
 			Name:          model.Name,
@@ -178,19 +340,29 @@ func (r *chatPoolResolver) buildPool(ctx context.Context, p *types.ModelPool) (c
 		})
 	}
 	if len(instances) == 0 {
-		return nil, fmt.Errorf("%w: pool %s has no usable member", ErrModelPoolNotFound, p.ID)
+		return nil, nil, nil, fmt.Errorf("%w: pool %s has no usable member", ErrModelPoolNotFound, p.ID)
 	}
+	return poolMembers, instances, loadedModels, nil
+}
 
-	scheduler := pool.NewScheduler(pool.Config{
-		PoolID:           p.ID,
-		PoolName:         p.Name,
-		Members:          poolMembers,
-		FailureThreshold: p.FailureThreshold,
-		CooldownSeconds:  p.CooldownSeconds,
-		Health:           r.healthStore(),
-		Alerter:          r.alerter,
+// buildPool constructs the outermost FailoverChat with one chat instance per
+// enabled member. Each member instance is built independently, so each keeps its
+// own concurrency wrapper — the pool never shares a limit key.
+func (r *chatPoolResolver) buildPool(ctx context.Context, p *types.ModelPool) (chat.Chat, error) {
+	if r.ollama == nil && r.ollamaSvc == nil {
+		return nil, errors.New("model pool: member factory is not configured")
+	}
+	poolMembers, instances, _, err := buildPoolInstances(ctx, r, p, func(model *types.Model, appID, appSecret string) (chat.Chat, error) {
+		cfg := chat.ConfigFromModel(model, appID, appSecret)
+		if r.ollama != nil && r.ollama.newChat != nil {
+			return r.ollama.newChat(cfg)
+		}
+		return chat.NewChat(cfg, r.ollamaSvc)
 	})
-	return pool.NewFailoverChat(scheduler, instances, r.recorder)
+	if err != nil {
+		return nil, err
+	}
+	return pool.NewFailoverChat(r.newScheduler(p, poolMembers), instances, r.recorder)
 }
 
 // preferDefaultPool 判断本次调用是否应让默认池接管单模型引用。

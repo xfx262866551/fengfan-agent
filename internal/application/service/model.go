@@ -96,6 +96,7 @@ func NewModelServiceWithHealth(repo interfaces.ModelRepository,
 		svc.pools = newChatPoolResolver(poolRepos[0], repo, recorder, func(cfg *chat.ChatConfig) (chat.Chat, error) {
 			return chat.NewChat(cfg, ollamaService)
 		}, health, alerter)
+		svc.pools.setFactories(ollamaService, pooler, svc.resolveWeKnoraCloudCredentials)
 	}
 	return svc
 }
@@ -105,10 +106,15 @@ func NewModelServiceWithHealth(repo interfaces.ModelRepository,
 // 为什么用回填而不是构造参数：recorder 需要 ModelService 查单价，而 ModelService
 // 又需要 recorder 来归因——直接注入会成环。构造完成后再回填即可。
 func (s *modelService) SetPricingSource(src PricingSource) {
-	if s == nil || s.pools == nil || s.pools.recorder == nil {
+	if s == nil {
 		return
 	}
-	if r, ok := s.pools.recorder.(*poolUsageRecorder); ok {
+	if s.pools != nil {
+		if r, ok := s.pools.recorder.(*poolUsageRecorder); ok {
+			r.WithPricingSource(src)
+		}
+	}
+	if r, ok := s.meteringSink.(*poolUsageRecorder); ok {
 		r.WithPricingSource(src)
 	}
 }
@@ -590,9 +596,24 @@ func (s *modelService) UpdateModel(ctx context.Context, model *types.Model) erro
 		})
 		return err
 	}
+	s.invalidatePricingCache(model.ID)
 
 	logger.Infof(ctx, "Model updated successfully: %s", model.ID)
 	return nil
+}
+
+func (s *modelService) invalidatePricingCache(modelID string) {
+	if s == nil {
+		return
+	}
+	if s.pools != nil {
+		if inv, ok := s.pools.recorder.(interface{ InvalidatePriceCache(string) }); ok {
+			inv.InvalidatePriceCache(modelID)
+		}
+	}
+	if inv, ok := s.meteringSink.(interface{ InvalidatePriceCache(string) }); ok {
+		inv.InvalidatePriceCache(modelID)
+	}
 }
 
 // modelDefaultPurposesOrder fixes the purpose order so projections and audit
@@ -1064,6 +1085,16 @@ func (s *modelService) getModelUsageDetails(
 // GetEmbeddingModel retrieves and initializes an embedding model instance
 // Takes a model ID and returns an Embedder interface implementation
 func (s *modelService) GetEmbeddingModel(ctx context.Context, modelId string) (embedding.Embedder, error) {
+	if s.pools != nil {
+		scopeTenantID := s.modelScopeTenantID(ctx)
+		if pooled, err := s.pools.embedderForRef(ctx, scopeTenantID, 0, modelId); err != nil {
+			return nil, err
+		} else if pooled != nil {
+			logger.Infof(ctx, "Serving embedding through model pool for ref=%q tenant=%d", modelId, scopeTenantID)
+			return pooled, nil
+		}
+	}
+
 	// Get the model details
 	model, err := s.GetModelByID(ctx, modelId)
 	if err != nil {
@@ -1107,6 +1138,14 @@ func (s *modelService) GetEmbeddingModelForTenant(ctx context.Context, modelId s
 	// 公司级模型归公司根租户；先按公司范围查，兼容历史部门自持模型
 	// 的旧部署时再回退到调用方指定的 tenant。
 	scopeTenantID := s.modelScopeTenantID(ctx)
+	if s.pools != nil {
+		if pooled, err := s.pools.embedderForRef(ctx, scopeTenantID, tenantID, modelId); err != nil {
+			return nil, err
+		} else if pooled != nil {
+			logger.Infof(ctx, "Serving cross-tenant embedding through model pool for ref=%q scope=%d tenant=%d", modelId, scopeTenantID, tenantID)
+			return pooled, nil
+		}
+	}
 	model, err := s.repo.GetByID(ctx, scopeTenantID, modelId)
 	if err != nil {
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{
@@ -1160,6 +1199,16 @@ func (s *modelService) GetEmbeddingModelForTenant(ctx context.Context, modelId s
 // GetRerankModel retrieves and initializes a reranking model instance
 // Takes a model ID and returns a Reranker interface implementation
 func (s *modelService) GetRerankModel(ctx context.Context, modelId string) (rerank.Reranker, error) {
+	if s.pools != nil && modelId != "" {
+		tenantID := s.modelScopeTenantID(ctx)
+		if pooled, err := s.pools.rerankerForRef(ctx, tenantID, modelId); err != nil {
+			return nil, err
+		} else if pooled != nil {
+			logger.Infof(ctx, "Serving rerank through model pool for ref=%q tenant=%d", modelId, tenantID)
+			return pooled, nil
+		}
+	}
+
 	// Get the model details
 	model, err := s.GetModelByID(ctx, modelId)
 	if err != nil {
@@ -1262,6 +1311,14 @@ func (s *modelService) GetVLMModel(ctx context.Context, modelId string) (vlm.VLM
 	}
 
 	tenantID := s.modelScopeTenantID(ctx)
+	if s.pools != nil {
+		if pooled, err := s.pools.vlmForRef(ctx, tenantID, modelId); err != nil {
+			return nil, err
+		} else if pooled != nil {
+			logger.Infof(ctx, "Serving VLM through model pool for ref=%q tenant=%d", modelId, tenantID)
+			return pooled, nil
+		}
+	}
 
 	model, err := s.repo.GetByID(ctx, tenantID, modelId)
 	if err != nil {
@@ -1300,6 +1357,14 @@ func (s *modelService) GetASRModel(ctx context.Context, modelId string) (asr.ASR
 	}
 
 	tenantID := s.modelScopeTenantID(ctx)
+	if s.pools != nil {
+		if pooled, err := s.pools.asrForRef(ctx, tenantID, modelId); err != nil {
+			return nil, err
+		} else if pooled != nil {
+			logger.Infof(ctx, "Serving ASR through model pool for ref=%q tenant=%d", modelId, tenantID)
+			return pooled, nil
+		}
+	}
 
 	model, err := s.repo.GetByID(ctx, tenantID, modelId)
 	if err != nil {

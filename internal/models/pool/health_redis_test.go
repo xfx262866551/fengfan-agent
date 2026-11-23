@@ -107,3 +107,17 @@ func TestNewRedisHealthWithoutClientFallsBackToMemory(t *testing.T) {
 	store := NewRedisHealth(nil, "x")
 	assert.IsType(t, &MemoryHealth{}, store)
 }
+
+func TestUnauthorizedFastLongCooldownEvenWithHighThreshold(t *testing.T) {
+	ctx := context.Background()
+	mem := NewMemoryHealth()
+	hMem := mem.RecordFailure(ctx, "m-mem", OutcomeUnauthorized, "HTTP 401", 3, 60*time.Second)
+	assert.True(t, hMem.Cooling, "401/402/403 首次即应进入长冷却")
+	assert.GreaterOrEqual(t, time.Until(hMem.Until), 9*time.Minute)
+
+	replicaA, replicaB, _ := newRedisHealthForTest(t)
+	hRed := replicaA.RecordFailure(ctx, "m-red", OutcomeUnauthorized, "HTTP 403", 3, 60*time.Second)
+	assert.True(t, hRed.Cooling, "Redis 401/402/403 首次即应进入冷却")
+	assert.GreaterOrEqual(t, time.Until(hRed.Until), 9*time.Minute)
+	assert.True(t, replicaB.Snapshot(ctx, []string{"m-red"})["m-red"].Cooling)
+}

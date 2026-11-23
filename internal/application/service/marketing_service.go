@@ -12,8 +12,10 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/models/chat"
 	"github.com/Tencent/WeKnora/internal/models/pool"
@@ -111,38 +113,66 @@ func NewMarketingService(
 		// 任务81/A70：能力声明（逗号分隔），默认 text2image。
 		capabilities: parseMarketingCapabilities(os.Getenv("MARKETING_IMAGE_CAPABILITIES")),
 		health:       pool.NewMemoryHealth(),
+		alerter:      pool.NoopAlerter{},
 	}
-	// 任务148：环境变量通道始终是第一候选。它不对应 models 行，因此不参与
-	// 计量归因——保留它是为了「没配 ImageGen 池时行为与改动前完全一致」。
+	// 任务148：环境变量通道作为兜底通道；未配 ImageGen 池时作为唯一通道，保持与改动前一致。
 	if svc.baseURL != "" {
-		svc.channels = []imageChannel{{
+		envCh := imageChannel{
 			baseURL: svc.baseURL, apiKey: svc.apiKey, model: svc.model,
 			priority: 10, weight: 1, name: "env:MARKETING_IMAGE",
-		}}
+		}
+		svc.envChannels = []imageChannel{envCh}
+		svc.channels = []imageChannel{envCh}
 	}
 	return svc
 }
 
 type marketingService struct {
-	models  interfaces.ModelService
-	audit   interfaces.AuditLogService
-	brand   MarketingBrandSearcher
-	client  *http.Client
-	baseURL string
-	apiKey  string
-	model   string
-	size    string
+	models        interfaces.ModelService
+	audit         interfaces.AuditLogService
+	brand         MarketingBrandSearcher
+	poolRepo      repository.ModelPoolRepository
+	modelRepo     interfaces.ModelRepository
+	tenantService interfaces.TenantService
+	client        *http.Client
+	baseURL       string
+	apiKey        string
+	model         string
+	size          string
 	// capabilities 是声明出的模型能力（任务81/A70）；未配置 = 仅 text2image。
 	capabilities []string
-	// channels 是任务148 的出图通道列表：第一个是环境变量配置（或池内主成员），
-	// 其余是 ImageGen 池成员。仅 1 个时行为与改动前完全一致。
-	channels []imageChannel
-	// health 记录各通道的连续失败与冷却（与聊天池同一套语义）。
-	health *pool.MemoryHealth
+	// mu guards channels & envChannels.
+	mu sync.RWMutex
+	// channels 是静态回退/单测注入通道列表；有 poolRepo 时运行时实时读库组装。
+	channels    []imageChannel
+	envChannels []imageChannel
+	// health 记录各通道的连续失败与冷却（容器装配期注入共享 HealthStore）。
+	health  pool.HealthStore
+	alerter pool.Alerter
 	// metering 是任务149 的出图计量出口。nil = 不计量（单测/旧装配）。
-	// 用 pool.UsageRecorder 这个与 metering.Sink 同形的接口，容器可以直接
-	// 传入池 recorder，不必再引一层包。
 	metering pool.UsageRecorder
+}
+
+// SetImagePoolSupport injects shared live ImageGen pool dependencies (任务152/P0-4).
+func (s *marketingService) SetImagePoolSupport(
+	poolRepo repository.ModelPoolRepository,
+	modelRepo interfaces.ModelRepository,
+	tenantService interfaces.TenantService,
+	health pool.HealthStore,
+	alerter pool.Alerter,
+) {
+	if s == nil {
+		return
+	}
+	s.poolRepo = poolRepo
+	s.modelRepo = modelRepo
+	s.tenantService = tenantService
+	if health != nil {
+		s.health = health
+	}
+	if alerter != nil {
+		s.alerter = alerter
+	}
 }
 
 // SetMetering attaches the usage sink for image generation (任务149).
@@ -168,6 +198,7 @@ func (s *marketingService) SetMetering(sink pool.UsageRecorder) {
 // provider 配置，而不是别名——切备后仍然直连该厂商的官方公网地址。
 func (s *marketingService) SetImagePoolChannels(envFallback []ImageChannel, poolMembers []ImageChannel) {
 	channels := make([]imageChannel, 0, len(poolMembers)+len(envFallback))
+	envCopy := make([]imageChannel, 0, len(envFallback))
 	for _, ch := range poolMembers {
 		channels = append(channels, imageChannel{
 			modelID: ch.ModelID, name: ch.Name, provider: ch.Provider,
@@ -176,13 +207,20 @@ func (s *marketingService) SetImagePoolChannels(envFallback []ImageChannel, pool
 		})
 	}
 	for _, ch := range envFallback {
-		channels = append(channels, imageChannel{
+		envCh := imageChannel{
 			modelID: ch.ModelID, name: ch.Name, provider: ch.Provider,
 			baseURL: ch.BaseURL, apiKey: ch.APIKey, model: ch.Upstream,
 			priority: ch.Priority, weight: ch.Weight, upstream: ch.Upstream,
-		})
+		}
+		channels = append(channels, envCh)
+		envCopy = append(envCopy, envCh)
 	}
+	s.mu.Lock()
 	s.channels = channels
+	if len(envCopy) > 0 {
+		s.envChannels = envCopy
+	}
+	s.mu.Unlock()
 }
 
 // ImageChannel 是一个可出图的上游通道（base_url + key + 模型名）。
@@ -224,8 +262,27 @@ func firstNonEmpty(v, fallback string) string {
 }
 
 func (s *marketingService) ImageConfigured() bool {
+	if s == nil {
+		return false
+	}
 	// 自建/兼容网关可能不需要 key：只要配了 base_url 就认为可用。
-	return s.baseURL != ""
+	if s.baseURL != "" {
+		return true
+	}
+	s.mu.RLock()
+	hasStatic := len(s.channels) > 0
+	s.mu.RUnlock()
+	if hasStatic {
+		return true
+	}
+	if s.poolRepo != nil && s.modelRepo != nil && s.tenantService != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if chans, _, _, _, _, ok := s.livePoolConfig(ctx); ok && len(chans) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // ImageCapabilities returns the declared capability list (任务81/A70)。
@@ -347,45 +404,158 @@ func (s *marketingService) brandGuidelines(ctx context.Context, kbID string) (st
 	return strings.Join(parts, "\n---\n"), nil
 }
 
+func (s *marketingService) livePoolConfig(ctx context.Context) (
+	channels []imageChannel,
+	poolID string,
+	poolName string,
+	failureThreshold int,
+	cooldown time.Duration,
+	ok bool,
+) {
+	if s == nil || s.poolRepo == nil || s.modelRepo == nil || s.tenantService == nil {
+		return nil, "", "", 0, 0, false
+	}
+	root, err := s.tenantService.GetCompanyRootTenant(ctx)
+	if err != nil || root == nil {
+		return nil, "", "", 0, 0, false
+	}
+	p, err := s.poolRepo.GetDefault(ctx, root.ID, types.ModelTypeImageGen)
+	if err != nil || p == nil || !p.Enabled {
+		return nil, "", "", 0, 0, false
+	}
+	members, err := s.poolRepo.Members(ctx, p.ID)
+	if err != nil || len(members) == 0 {
+		return nil, "", "", 0, 0, false
+	}
+	for _, member := range members {
+		if !member.Enabled {
+			continue
+		}
+		model, err := s.modelRepo.GetByID(ctx, p.TenantID, member.ModelID)
+		if err != nil || model == nil || strings.TrimSpace(model.Parameters.BaseURL) == "" {
+			continue
+		}
+		channels = append(channels, imageChannel{
+			modelID:  model.ID,
+			name:     model.Name,
+			provider: model.Parameters.Provider,
+			baseURL:  strings.TrimRight(strings.TrimSpace(model.Parameters.BaseURL), "/"),
+			apiKey:   strings.TrimSpace(model.Parameters.APIKey),
+			model:    model.EffectiveUpstreamModel(),
+			upstream: model.EffectiveUpstreamModel(),
+			priority: member.Priority,
+			weight:   member.Weight,
+		})
+	}
+	if len(channels) == 0 {
+		return nil, "", "", 0, 0, false
+	}
+	threshold := p.FailureThreshold
+	if threshold <= 0 {
+		threshold = 2
+	}
+	cooldownSec := p.CooldownSeconds
+	if cooldownSec <= 0 {
+		cooldownSec = 60
+	}
+	return channels, p.ID, p.Name, threshold, time.Duration(cooldownSec) * time.Second, true
+}
+
 func (s *marketingService) GenerateImage(
 	ctx context.Context, in types.MarketingImageInput,
 ) (*types.MarketingImageResult, error) {
 	if err := in.Validate(); err != nil {
 		return nil, fmt.Errorf("%w: %s", ErrMarketingInvalid, err.Error())
 	}
-	if !s.ImageConfigured() {
-		return nil, fmt.Errorf("%w: set MARKETING_IMAGE_BASE_URL and MARKETING_IMAGE_API_KEY",
-			ErrMarketingUnavailable)
+	// 实时解析 ImageGen 默认池；无池/无可用成员时退回静态/环境变量通道。
+	var (
+		poolID      string
+		poolName    string
+		threshold   = 2
+		cooldown    = 60 * time.Second
+		ordered     []imageChannel
+		sched       *pool.Scheduler
+		liveEnabled bool
+	)
+	if liveChans, pID, pName, th, cd, ok := s.livePoolConfig(ctx); ok && len(liveChans) > 0 {
+		liveEnabled = true
+		poolID, poolName, threshold, cooldown = pID, pName, th, cd
+		s.mu.RLock()
+		envFallback := append([]imageChannel(nil), s.envChannels...)
+		s.mu.RUnlock()
+		combined := make([]imageChannel, 0, len(liveChans)+len(envFallback))
+		combined = append(combined, liveChans...)
+		for _, envCh := range envFallback {
+			// 环境变量兜底排在所有池成员之后
+			envCh.priority = -1
+			combined = append(combined, envCh)
+		}
+		poolMembers := make([]pool.Member, 0, len(combined))
+		byKey := make(map[string]imageChannel, len(combined))
+		for _, ch := range combined {
+			key := ch.healthKey()
+			byKey[key] = ch
+			poolMembers = append(poolMembers, pool.Member{
+				ID:            key,
+				Name:          ch.name,
+				Provider:      ch.provider,
+				UpstreamModel: firstNonEmpty(ch.upstream, ch.model),
+				Priority:      ch.priority,
+				Weight:        ch.weight,
+			})
+		}
+		sched = pool.NewScheduler(pool.Config{
+			PoolID:           poolID,
+			PoolName:         poolName,
+			Members:          poolMembers,
+			FailureThreshold: threshold,
+			CooldownSeconds:  int(cooldown / time.Second),
+			Health:           s.health,
+			Alerter:          s.alerter,
+		})
+		for _, m := range sched.Order(ctx, "") {
+			if ch, exists := byKey[m.ID]; exists {
+				ordered = append(ordered, ch)
+			}
+		}
+	} else {
+		if !s.ImageConfigured() {
+			return nil, fmt.Errorf("%w: set MARKETING_IMAGE_BASE_URL and MARKETING_IMAGE_API_KEY",
+				ErrMarketingUnavailable)
+		}
+		ordered = s.orderedChannels(ctx)
 	}
-	// 任务148：出图也走容灾池。通道顺序与聊天池同一套语义——
-	// priority 降序分组、组内按 weight、冷却中的通道跳过。
-	//
-	// 关键纪律（与聊天池一致）：出图是**一次性请求**，没有 SSE 首包概念，
-	// 因此不存在「首包后不得切换」的约束——只要当前通道还没有返回可用图片
-	// 字节，就允许换下一家。一旦拿到字节就直接返回，绝不会把两张图拼在一起。
-	var lastErr error
-	for _, ch := range s.orderedChannels(ctx) {
+
+	var (
+		lastErr      error
+		failoverFrom string
+	)
+	for _, ch := range ordered {
 		started := time.Now()
 		result, err := s.generateOnChannel(ctx, ch, in)
 		// 任务149：每次真实出图尝试都记一行（失败也记），unit_count 记张数。
-		// 环境变量通道不对应 models 行（modelID 为空），计量函数会跳过它——
-		// 那条路没有 models.id，硬记只会编造归因。
-		s.recordImageUsage(ctx, ch, time.Since(started), err)
+		s.recordImageUsage(ctx, ch, poolID, failoverFrom, time.Since(started), err)
 		if err == nil {
-			if s.health != nil {
+			if liveEnabled && sched != nil {
+				sched.RecordSuccess(ctx, ch.healthKey())
+			} else if s.health != nil {
 				s.health.RecordSuccess(ctx, ch.healthKey())
 			}
 			return result, nil
 		}
 		lastErr = err
-		if s.health != nil {
-			// 与聊天池同口径的分类：429 短冷却、5xx 退避、401/402 长冷却。
-			s.health.RecordFailure(
-				ctx, ch.healthKey(), classifyImageError(err), err.Error(), 2, 60*time.Second)
-		}
-		if errors.Is(err, ErrMarketingInvalid) {
-			// 请求本身不合法（尺寸/提示词），换通道也不会成功。
+		outcome := classifyImageError(err)
+		if outcome == pool.OutcomeFatal {
+			// 调用方参数错或请求取消：不触发冷却也不切备
 			return nil, err
+		}
+		if liveEnabled && sched != nil {
+			sched.RecordFailure(ctx, ch.healthKey(), outcome, err.Error())
+		} else if s.health != nil {
+			s.health.RecordFailure(ctx, ch.healthKey(), outcome, err.Error(), threshold, cooldown)
+		}
+		if failoverFrom == "" && ch.modelID != "" {
+			failoverFrom = ch.modelID
 		}
 	}
 	if lastErr == nil {
@@ -408,7 +578,7 @@ func (c imageChannel) healthKey() string {
 // 环境变量兜底通道不对应 models 行（modelID 为空），跳过——没有 models.id
 // 的归因等于编造。池成员的归属与成本按成员自己的单价计算。
 func (s *marketingService) recordImageUsage(
-	ctx context.Context, ch imageChannel, duration time.Duration, err error,
+	ctx context.Context, ch imageChannel, poolID, failoverFrom string, duration time.Duration, err error,
 ) {
 	if s == nil || s.metering == nil || ch.modelID == "" {
 		return
@@ -425,6 +595,8 @@ func (s *marketingService) recordImageUsage(
 		MemberName:    ch.name,
 		Provider:      ch.provider,
 		UpstreamModel: firstNonEmpty(ch.upstream, ch.model),
+		PoolID:        poolID,
+		FailoverFrom:  failoverFrom,
 		Duration:      duration,
 		ModelType:     types.ModelTypeImageGen,
 		UnitCount:     units,
@@ -432,15 +604,12 @@ func (s *marketingService) recordImageUsage(
 	})
 }
 
-// orderedChannels 返回本轮应尝试的通道顺序。
-//
-// 单通道（只有环境变量配置）时原样返回，行为与改动前完全一致；
-// 有 ImageGen 池时按 priority/weight 排序并跳过冷却中的成员。
+// orderedChannels 返回本轮应尝试的通道顺序（用于静态注入/测试）。
 func (s *marketingService) orderedChannels(ctx context.Context) []imageChannel {
-	if len(s.channels) == 0 {
-		// 兜底：构造时只配了环境变量、未走 NewMarketingService（或装配期尚未
-		// 调用 SetImagePoolChannels）时 channels 为空但 baseURL 可用。不补这一条
-		// 就会出现「配了 MARKETING_IMAGE_BASE_URL 却报 no image channel」。
+	s.mu.RLock()
+	channels := append([]imageChannel(nil), s.channels...)
+	s.mu.RUnlock()
+	if len(channels) == 0 {
 		if s.baseURL != "" {
 			return []imageChannel{{
 				baseURL: s.baseURL, apiKey: s.apiKey, model: s.model,
@@ -449,20 +618,20 @@ func (s *marketingService) orderedChannels(ctx context.Context) []imageChannel {
 		}
 		return nil
 	}
-	if len(s.channels) == 1 {
-		return s.channels
+	if len(channels) == 1 {
+		return channels
 	}
-	healthy := make([]imageChannel, 0, len(s.channels))
+	healthy := make([]imageChannel, 0, len(channels))
 	var cooling []imageChannel
 	var snapshot map[string]pool.Health
 	if s.health != nil {
-		ids := make([]string, 0, len(s.channels))
-		for _, ch := range s.channels {
+		ids := make([]string, 0, len(channels))
+		for _, ch := range channels {
 			ids = append(ids, ch.healthKey())
 		}
 		snapshot = s.health.Snapshot(ctx, ids)
 	}
-	for _, ch := range s.channels {
+	for _, ch := range channels {
 		if snapshot != nil && snapshot[ch.healthKey()].Cooling {
 			cooling = append(cooling, ch)
 			continue
@@ -528,6 +697,9 @@ func (s *marketingService) generateOnChannel(
 	resp, err := s.client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return nil, fmt.Errorf("%w: %w", ErrMarketingUnavailable, context.Canceled)
+			}
 			return nil, fmt.Errorf("%w: image request timed out", ErrMarketingUnavailable)
 		}
 		// 不回显 URL/密钥。
@@ -586,8 +758,16 @@ func (s *marketingService) generateOnChannel(
 // 出图接口返回的错误文本里带 "HTTP 429"/"HTTP 5xx"/"HTTP 401"，这里按前缀
 // 判定即可——不引入新的错误类型，避免与既有 ErrMarketingUnavailable 语义冲突。
 func classifyImageError(err error) pool.Outcome {
+	if err == nil {
+		return pool.OutcomeSuccess
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, ErrMarketingInvalid) {
+		return pool.OutcomeFatal
+	}
 	msg := err.Error()
 	switch {
+	case strings.Contains(msg, "HTTP 400"), strings.Contains(msg, "HTTP 404"), strings.Contains(msg, "HTTP 422"):
+		return pool.OutcomeFatal
 	case strings.Contains(msg, "HTTP 429"), strings.Contains(msg, "HTTP 408"):
 		return pool.OutcomeRateLimited
 	case strings.Contains(msg, "HTTP 401"), strings.Contains(msg, "HTTP 402"),
@@ -595,9 +775,6 @@ func classifyImageError(err error) pool.Outcome {
 		return pool.OutcomeUnauthorized
 	case strings.Contains(msg, "HTTP 5"):
 		return pool.OutcomeUnavailable
-	}
-	if errors.Is(err, ErrMarketingInvalid) {
-		return pool.OutcomeFatal
 	}
 	return pool.OutcomeUnavailable
 }

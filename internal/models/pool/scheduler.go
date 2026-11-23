@@ -285,7 +285,7 @@ func (m *MemoryHealth) RecordFailure(
 	}
 	st.failures++
 	st.lastErr = message
-	if st.failures >= threshold {
+	if outcome == OutcomeUnauthorized || st.failures >= threshold {
 		st.until = m.now().Add(CooldownFor(outcome, base, st.failures))
 	}
 	return Health{
@@ -364,10 +364,11 @@ type Candidate struct {
 // Scheduler owns member ordering, weighted selection and cooldown filtering.
 // It is pure data + randomness: no network, so it unit-tests deterministically.
 type Scheduler struct {
-	cfg    Config
-	health HealthStore
-	rand   *rand.Rand
-	mu     sync.Mutex
+	cfg      Config
+	health   HealthStore
+	rand     *rand.Rand
+	mu       sync.Mutex
+	alertSem chan struct{}
 }
 
 // NewScheduler builds a scheduler for one pool.
@@ -380,7 +381,7 @@ func NewScheduler(cfg Config) *Scheduler {
 	if r == nil {
 		r = rand.New(rand.NewSource(time.Now().UnixNano()))
 	}
-	return &Scheduler{cfg: cfg, health: health, rand: r}
+	return &Scheduler{cfg: cfg, health: health, rand: r, alertSem: make(chan struct{}, 16)}
 }
 
 // PoolID is the routing marker value (without the "pool:" prefix).
@@ -438,7 +439,7 @@ func (s *Scheduler) Order(ctx context.Context, preferModelID string) []Member {
 		}
 		return []Member{soonest}
 	}
-	return applyPreference(ordered, preferModelID)
+	return applyPreference(ordered, s.cfg.Members, preferModelID)
 }
 
 // orderedByPriority groups by priority desc and weight-shuffles inside a group.
@@ -501,32 +502,54 @@ func (s *Scheduler) weightedShuffle(group []Member) []Member {
 }
 
 // applyPreference implements the B+ soft affinity: exact member first, then
-// same upstream model, then the given order.
-func applyPreference(ordered []Member, preferModelID string) []Member {
+// same upstream model (even when the preferred member itself is cooling), then
+// the given order.
+func applyPreference(ordered []Member, allMembers []Member, preferModelID string) []Member {
 	preferModelID = strings.TrimSpace(preferModelID)
 	if preferModelID == "" || len(ordered) <= 1 {
 		return ordered
 	}
-	var preferred *Member
-	for i := range ordered {
-		if ordered[i].ID == preferModelID {
-			preferred = &ordered[i]
+	var preferredUpstream string
+	for _, m := range allMembers {
+		if m.ID == preferModelID {
+			preferredUpstream = strings.TrimSpace(m.UpstreamModel)
 			break
 		}
 	}
-	if preferred == nil {
+	if preferredUpstream == "" {
+		for _, m := range ordered {
+			if m.ID == preferModelID {
+				preferredUpstream = strings.TrimSpace(m.UpstreamModel)
+				break
+			}
+		}
+	}
+	var exact *Member
+	for i := range ordered {
+		if ordered[i].ID == preferModelID {
+			exact = &ordered[i]
+			break
+		}
+	}
+	if exact == nil && preferredUpstream == "" {
 		return ordered
 	}
+
 	out := make([]Member, 0, len(ordered))
-	out = append(out, *preferred)
-	// Same family (same upstream model) keeps the answer style identical.
-	for _, m := range ordered {
-		if m.ID != preferred.ID && m.UpstreamModel == preferred.UpstreamModel {
-			out = append(out, m)
+	if exact != nil {
+		out = append(out, *exact)
+	}
+	// Same family (same upstream model) keeps the answer style identical even
+	// when the exact preferred channel is cooling.
+	if preferredUpstream != "" {
+		for _, m := range ordered {
+			if m.ID != preferModelID && strings.EqualFold(strings.TrimSpace(m.UpstreamModel), preferredUpstream) {
+				out = append(out, m)
+			}
 		}
 	}
 	for _, m := range ordered {
-		if m.ID == preferred.ID || m.UpstreamModel == preferred.UpstreamModel {
+		if m.ID == preferModelID || (preferredUpstream != "" && strings.EqualFold(strings.TrimSpace(m.UpstreamModel), preferredUpstream)) {
 			continue
 		}
 		out = append(out, m)
@@ -544,22 +567,51 @@ func (s *Scheduler) RecordFailure(
 	ctx context.Context, memberID string, outcome Outcome, message string,
 ) Health {
 	h := s.health.RecordFailure(ctx, memberID, outcome, message, s.cfg.failureThreshold(), s.cfg.cooldown())
-	if outcome == OutcomeUnauthorized {
-		// 401/402/403 不会自愈（Key 失效 / 欠费），必须叫人处理。先记错误日志，
-		// 再按配置推 IM 告警（同一渠道有去重窗口）。
+	if outcome == OutcomeUnauthorized && h.Cooling {
+		// 401/402/403 不会自愈（Key 失效 / 欠费），首次即进入长冷却，异步推 IM 告警
+		// 绝不阻塞切备热路径（同一渠道在 Alerter 内有去重窗口）。
 		logger.Errorf(ctx,
 			"model pool %s: member %s unauthorized (%s); put into long cooldown and alert",
 			s.cfg.PoolID, memberID, message)
 		if s.cfg.Alerter != nil {
 			for _, m := range s.cfg.Members {
 				if m.ID == memberID {
-					s.cfg.Alerter.AlertMemberUnusable(ctx, s.cfg.PoolID, s.cfg.PoolName, m, message)
+					s.dispatchAlert(ctx, m, message)
 					break
 				}
 			}
 		}
 	}
 	return h
+}
+
+func (s *Scheduler) dispatchAlert(ctx context.Context, member Member, message string) {
+	alerter := s.cfg.Alerter
+	if alerter == nil {
+		return
+	}
+	if _, ok := alerter.(NoopAlerter); ok {
+		return
+	}
+	poolID, poolName := s.cfg.PoolID, s.cfg.PoolName
+	run := func() {
+		alertCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		alerter.AlertMemberUnusable(alertCtx, poolID, poolName, member, message)
+	}
+	if s.alertSem == nil {
+		go run()
+		return
+	}
+	select {
+	case s.alertSem <- struct{}{}:
+		go func() {
+			defer func() { <-s.alertSem }()
+			run()
+		}()
+	default:
+		logger.Warnf(ctx, "model pool %s: alert queue full, skipped alert for member %s", poolID, member.ID)
+	}
 }
 
 // Snapshot exposes health for the admin dashboard.

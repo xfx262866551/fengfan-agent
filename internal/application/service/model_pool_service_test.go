@@ -105,4 +105,56 @@ func TestPoolForResolvesPoolRefAndDefault(t *testing.T) {
 		_, err := resolver.poolFor(ctx, 1, types.PoolRefPrefix+"no-such-pool")
 		require.ErrorIs(t, err, ErrModelPoolNotFound)
 	})
+
+	t.Run("显式指定错类型池引用拒绝绑定", func(t *testing.T) {
+		_, err := resolver.poolForType(ctx, 1, types.ModelTypeEmbedding, types.PoolRefPrefix+def.ID)
+		require.ErrorIs(t, err, ErrModelPoolNotFound)
+	})
+
+	t.Run("非对话默认池各自独立解析不串台", func(t *testing.T) {
+		for _, mt := range []types.ModelType{
+			types.ModelTypeEmbedding, types.ModelTypeRerank, types.ModelTypeVLLM, types.ModelTypeASR,
+		} {
+			mp := &types.ModelPool{
+				TenantID: 1, Name: "池-" + string(mt), ModelType: mt,
+				IsDefault: true, Strategy: types.ModelPoolStrategyPriorityWeighted,
+				FailureThreshold: 2, CooldownSeconds: 60, Enabled: true,
+			}
+			require.NoError(t, repo.Create(ctx, mp))
+			resolved, err := resolver.poolForType(ctx, 1, mt, "concrete-id")
+			require.NoError(t, err)
+			require.NotNil(t, resolved)
+			assert.Equal(t, mp.ID, resolved.ID)
+		}
+	})
+
+	t.Run("Embedding 默认池仅对同家族同维度模型接管", func(t *testing.T) {
+		modelRepo := &stubImageModelRepo{byID: map[string]*types.Model{
+			"emb-same": {
+				ID: "emb-same", Type: types.ModelTypeEmbedding,
+				Parameters: types.ModelParameters{
+					UpstreamModel:       "bge-m3",
+					EmbeddingParameters: types.EmbeddingParameters{Dimension: 1024},
+				},
+			},
+			"emb-diff-dim": {
+				ID: "emb-diff-dim", Type: types.ModelTypeEmbedding,
+				Parameters: types.ModelParameters{
+					UpstreamModel:       "text-embedding-3-small",
+					EmbeddingParameters: types.EmbeddingParameters{Dimension: 1536},
+				},
+			},
+		}}
+		r := newChatPoolResolver(repo, modelRepo, nil, nil, pool.NewMemoryHealth(), nil)
+		poolModels := []*types.Model{{
+			ID: "emb-pool-m1", Type: types.ModelTypeEmbedding,
+			Parameters: types.ModelParameters{
+				UpstreamModel:       "bge-m3",
+				EmbeddingParameters: types.EmbeddingParameters{Dimension: 1024},
+			},
+		}}
+		assert.True(t, r.embedderCompatibleWithPool(ctx, 1, 0, "emb-pool-m1", poolModels))
+		assert.True(t, r.embedderCompatibleWithPool(ctx, 1, 0, "emb-same", poolModels))
+		assert.False(t, r.embedderCompatibleWithPool(ctx, 1, 0, "emb-diff-dim", poolModels))
+	})
 }

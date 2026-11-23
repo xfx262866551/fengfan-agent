@@ -2,6 +2,8 @@ package metering
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/models/chat"
@@ -48,10 +50,17 @@ func (w *Chat) Chat(
 	started := time.Now()
 	resp, err := w.inner.Chat(ctx, messages, opts)
 	usage := types.TokenUsage{}
+	var toolNames []string
 	if resp != nil {
 		usage = resp.Usage
+		for _, tc := range resp.ToolCalls {
+			if name := strings.TrimSpace(tc.Function.Name); name != "" {
+				toolNames = append(toolNames, name)
+			}
+		}
 	}
-	w.emitter.Emit(w.ctx(ctx), time.Since(started), usage, 0, err)
+	emitCtx := enrichChatContext(w.ctx(context.WithoutCancel(ctx)), opts, toolNames)
+	w.emitter.Emit(emitCtx, time.Since(started), usage, 0, err)
 	return resp, err
 }
 
@@ -65,7 +74,7 @@ func (w *Chat) ChatStream(
 	started := time.Now()
 	stream, err := w.inner.ChatStream(ctx, messages, opts)
 	if err != nil {
-		w.emitter.Emit(w.ctx(ctx), time.Since(started), types.TokenUsage{}, 0, err)
+		w.emitter.Emit(enrichChatContext(w.ctx(context.WithoutCancel(ctx)), opts, nil), time.Since(started), types.TokenUsage{}, 0, err)
 		return nil, err
 	}
 	if stream == nil {
@@ -73,21 +82,86 @@ func (w *Chat) ChatStream(
 	}
 	out := make(chan types.StreamResponse)
 	// 用去取消的 ctx 上报：用户断开连接后账仍要记完。
-	emitCtx := w.ctx(context.WithoutCancel(ctx))
+	emitBase := w.ctx(context.WithoutCancel(ctx))
 	go func() {
-		defer close(out)
 		var last *types.TokenUsage
-		for chunk := range stream {
-			if chunk.Usage != nil {
-				last = chunk.Usage
+		var streamErr error
+		var toolNames []string
+
+		defer func() {
+			usage := types.TokenUsage{}
+			if last != nil {
+				usage = *last
 			}
-			out <- chunk
+			w.emitter.Emit(enrichChatContext(emitBase, opts, toolNames), time.Since(started), usage, 0, streamErr)
+			close(out)
+		}()
+
+		for {
+			select {
+			case <-ctx.Done():
+				go drainChatStream(stream)
+				return
+			case chunk, ok := <-stream:
+				if !ok {
+					return
+				}
+				if chunk.Usage != nil {
+					last = chunk.Usage
+				}
+				for _, tc := range chunk.ToolCalls {
+					if name := strings.TrimSpace(tc.Function.Name); name != "" {
+						toolNames = append(toolNames, name)
+					}
+				}
+				if chunk.Data != nil {
+					if name, ok := chunk.Data["tool_name"].(string); ok && strings.TrimSpace(name) != "" {
+						toolNames = append(toolNames, strings.TrimSpace(name))
+					}
+				}
+				if chunk.ResponseType == types.ResponseTypeError && streamErr == nil {
+					msg := strings.TrimSpace(chunk.Content)
+					if msg == "" {
+						msg = "chat stream error"
+					}
+					streamErr = errors.New(msg)
+				}
+				select {
+				case out <- chunk:
+				case <-ctx.Done():
+					go drainChatStream(stream)
+					return
+				}
+			}
 		}
-		usage := types.TokenUsage{}
-		if last != nil {
-			usage = *last
-		}
-		w.emitter.Emit(emitCtx, time.Since(started), usage, 0, nil)
 	}()
 	return out, nil
+}
+
+func drainChatStream(stream <-chan types.StreamResponse) {
+	if stream == nil {
+		return
+	}
+	for range stream {
+	}
+}
+
+func enrichChatContext(ctx context.Context, opts *chat.ChatOptions, toolNames []string) context.Context {
+	if types.ReasoningEffortFromContext(ctx) == "" && opts != nil {
+		if level, ok := opts.Reasoning(); ok && level != "" {
+			ctx = types.WithUsageReasoningEffort(ctx, string(level))
+		}
+	}
+	if types.ToolsUsedFromContext(ctx) == "" && len(toolNames) > 0 {
+		seen := make(map[string]struct{}, len(toolNames))
+		deduped := make([]string, 0, len(toolNames))
+		for _, n := range toolNames {
+			if _, ok := seen[n]; !ok {
+				seen[n] = struct{}{}
+				deduped = append(deduped, n)
+			}
+		}
+		ctx = types.WithUsageTools(ctx, deduped)
+	}
+	return ctx
 }

@@ -22,9 +22,18 @@ import (
 //   - `context.WithoutCancel`：用户断开连接后账仍要记完，否则请求一断就丢账；
 //   - 失败只打警告：统计是旁路，它的失败不能让用户看不到答案。
 
+// cachedPricing holds a short-lived model pricing entry so RecordUsage stays non-blocking.
+type cachedPricing struct {
+	pricing   *types.ModelPricing
+	expiresAt time.Time
+}
+
 // poolUsageRecorder 把池的调用记录写进 llm_usage。
 type poolUsageRecorder struct {
 	repo interfaces.LLMUsageRepository
+	// mu 保护 closed / models / queue 并发收尾，杜绝 RecordUsage 与 Close() 并发 send on closed channel panic。
+	mu     sync.RWMutex
+	closed bool
 	// queue 有界：满了就丢弃并计数，绝不阻塞调用方。
 	queue chan *types.LLMUsage
 	wg    sync.WaitGroup
@@ -32,8 +41,12 @@ type poolUsageRecorder struct {
 	dropped syncAtomicInt64
 	// closeOnce 让 Close 幂等：优雅停机与测试的 defer 可能都调一次。
 	closeOnce sync.Once
-	// models 用于落库前查单价并冻结成本（任务149）。nil 时成本恒为 0。
+	// models 用于异步写协程兜底查单价并冻结成本（任务149）。nil 时成本恒为 0。
 	models pricingSource
+	// priceMu / priceCache 为 30s TTL 单价缓存，热路径零 DB 阻塞。
+	priceMu    sync.RWMutex
+	priceCache map[string]cachedPricing
+	priceTTL   time.Duration
 }
 
 // syncAtomicInt64 避免额外依赖，同时保持字段可读。
@@ -62,7 +75,12 @@ func NewPoolUsageRecorder(repo interfaces.LLMUsageRepository, buffer int) *poolU
 	if buffer <= 0 {
 		buffer = 1024
 	}
-	r := &poolUsageRecorder{repo: repo, queue: make(chan *types.LLMUsage, buffer)}
+	r := &poolUsageRecorder{
+		repo:       repo,
+		queue:      make(chan *types.LLMUsage, buffer),
+		priceCache: make(map[string]cachedPricing),
+		priceTTL:   30 * time.Second,
+	}
 	if repo != nil {
 		r.wg.Add(1)
 		go r.run()
@@ -79,10 +97,14 @@ func (r *poolUsageRecorder) RecordUsage(ctx context.Context, rec pool.UsageRecor
 	if row == nil {
 		return
 	}
-	// 任务149：单价快照**在入队前**冻结——用落库瞬间的价格，避免管理员后续
-	// 调价改写历史月份报表。
-	r.freezeCostMicros(ctx, r.models, row)
-	// context.WithoutCancel：请求结束时仍要落账（用户断开不该丢账）。
+	// 热路径只查内存价格缓存，绝不阻塞在同步 DB 查询；缓存未命中交由异步写协程查价冻结。
+	r.freezeCostFromCache(row)
+
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if r.closed {
+		return
+	}
 	select {
 	case r.queue <- row:
 	default:
@@ -144,9 +166,11 @@ func (r *poolUsageRecorder) toRow(ctx context.Context, rec pool.UsageRecord) *ty
 		ToolsUsed:           types.ToolsUsedFromContext(ctx),
 	}
 	if rec.Err != nil {
-		// 失败尝试 tokens 通常为 0，但仍要留一行，让「渠道频繁 429」可见。
+		// 失败尝试 tokens/cache/unit 均清零，但仍保留一行让故障率统计可见。
 		row.OutputTokens = 0
 		row.InputTokens = 0
+		row.CacheReadTokens = 0
+		row.CacheCreationTokens = 0
 		row.UnitCount = 0
 	}
 	return row
@@ -158,6 +182,13 @@ func (r *poolUsageRecorder) run() {
 	for row := range r.queue {
 		// 每行独立设置超时，单行慢写不拖住后续。
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if row.EstimatedCostMicros == 0 && (row.InputTokens > 0 || row.OutputTokens > 0 || row.CacheReadTokens > 0 || row.UnitCount > 0) {
+			lookupCtx := ctx
+			if row.TenantID != 0 {
+				lookupCtx = context.WithValue(ctx, types.TenantIDContextKey, row.TenantID)
+			}
+			r.freezeCostMicros(lookupCtx, r.pricingSource(), row)
+		}
 		if err := r.repo.Create(ctx, row); err != nil {
 			logger.Warnf(ctx, "pool usage: write failed (member=%s): %v", row.ModelID, err)
 		}
@@ -171,7 +202,10 @@ func (r *poolUsageRecorder) Close() {
 		return
 	}
 	r.closeOnce.Do(func() {
+		r.mu.Lock()
+		r.closed = true
 		close(r.queue)
+		r.mu.Unlock()
 		r.wg.Wait()
 	})
 }

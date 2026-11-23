@@ -3,6 +3,7 @@ package handler
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
@@ -11,6 +12,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 // 任务148/A74：容灾模型池管理接口（仅公司管理员）。
@@ -22,9 +24,11 @@ import (
 
 // ModelPoolHandler 暴露池管理面。
 type ModelPoolHandler struct {
-	repo   repository.ModelPoolRepository
-	models interfaces.ModelRepository
-	// health 与发送路径共用同一个冷却状态存储（单机内存；Redis 版本后续接入）。
+	repo       repository.ModelPoolRepository
+	models     interfaces.ModelRepository
+	tenants    interfaces.TenantService
+	orgService interfaces.OrgStructureService
+	// health 与发送路径共用同一个冷却状态存储。
 	health pool.HealthStore
 }
 
@@ -33,36 +37,46 @@ type ModelPoolHandler struct {
 // health 由容器注入，与发送路径共用同一份——否则「切备发生了但面板全绿」。
 // 传 nil（单测）时回退到进程内实例。
 func NewModelPoolHandler(
-	repo repository.ModelPoolRepository, models interfaces.ModelRepository, health pool.HealthStore,
+	repo repository.ModelPoolRepository,
+	models interfaces.ModelRepository,
+	health pool.HealthStore,
+	tenants interfaces.TenantService,
+	orgService interfaces.OrgStructureService,
 ) *ModelPoolHandler {
 	if health == nil {
 		health = pool.NewMemoryHealth()
 	}
-	return &ModelPoolHandler{repo: repo, models: models, health: health}
+	return &ModelPoolHandler{
+		repo:       repo,
+		models:     models,
+		tenants:    tenants,
+		orgService: orgService,
+		health:     health,
+	}
 }
 
-// poolWriteTenant 复用模型配置的归属口径：只有公司根租户可以改池。
-func (h *ModelPoolHandler) poolWriteTenant(c *gin.Context) (uint64, bool) {
+// poolCompanyTenant 校验调用方为公司管理员或平台系统管理员，并解析池所属公司根租户 ID。
+func (h *ModelPoolHandler) poolCompanyTenant(c *gin.Context) (uint64, bool) {
 	ctx := c.Request.Context()
-	tenant := types.MustTenantIDFromContext(ctx)
-	if types.IsSystemAdminFromContext(ctx) {
-		return tenant, true
+	if !callerIsCompanyAdmin(ctx, h.orgService) {
+		_ = c.Error(apperrors.NewForbiddenError("仅公司管理员可配置容灾模型池"))
+		return 0, false
 	}
-	// 公司管理员 = 根租户的 owner/admin。用上下文里的租户信息判断（0 额外查库）。
-	if t, ok := types.TenantInfoFromContext(ctx); ok && t != nil && t.ParentID == nil {
-		role := types.TenantRoleFromContext(ctx)
-		if role == types.TenantRoleOwner || role == types.TenantRoleAdmin {
-			return tenant, true
+	if h.tenants != nil {
+		if root, err := h.tenants.GetCompanyRootTenant(ctx); err == nil && root != nil {
+			return root.ID, true
 		}
 	}
-	_ = c.Error(apperrors.NewForbiddenError("仅公司管理员可配置容灾模型池"))
-	return 0, false
+	return types.MustTenantIDFromContext(ctx), true
 }
 
 // ListPools GET /model-pools?model_type=
 func (h *ModelPoolHandler) ListPools(c *gin.Context) {
 	ctx := c.Request.Context()
-	tenantID := types.MustTenantIDFromContext(ctx)
+	tenantID, ok := h.poolCompanyTenant(c)
+	if !ok {
+		return
+	}
 	modelType := types.ModelType(c.Query("model_type"))
 	pools, err := h.repo.List(ctx, tenantID, modelType)
 	if err != nil {
@@ -85,7 +99,7 @@ type createPoolRequest struct {
 // CreatePool POST /model-pools
 func (h *ModelPoolHandler) CreatePool(c *gin.Context) {
 	ctx := c.Request.Context()
-	tenantID, ok := h.poolWriteTenant(c)
+	tenantID, ok := h.poolCompanyTenant(c)
 	if !ok {
 		return
 	}
@@ -101,14 +115,18 @@ func (h *ModelPoolHandler) CreatePool(c *gin.Context) {
 	}
 	p := &types.ModelPool{
 		TenantID:         tenantID,
-		Name:             req.Name,
+		Name:             strings.TrimSpace(req.Name),
 		ModelType:        modelType,
 		IsDefault:        req.IsDefault,
-		DefaultFor:       req.DefaultFor,
+		DefaultFor:       strings.TrimSpace(req.DefaultFor),
 		Strategy:         types.ModelPoolStrategyPriorityWeighted,
 		FailureThreshold: req.FailureThreshold,
 		CooldownSeconds:  req.CooldownSeconds,
 		Enabled:          true,
+	}
+	if p.Name == "" {
+		_ = c.Error(apperrors.NewBadRequestError("invalid pool name"))
+		return
 	}
 	if p.FailureThreshold <= 0 {
 		p.FailureThreshold = 2
@@ -123,6 +141,70 @@ func (h *ModelPoolHandler) CreatePool(c *gin.Context) {
 	c.JSON(http.StatusCreated, gin.H{"success": true, "data": p})
 }
 
+type updatePoolRequest struct {
+	Name             *string `json:"name"`
+	IsDefault        *bool   `json:"is_default"`
+	DefaultFor       *string `json:"default_for"`
+	Enabled          *bool   `json:"enabled"`
+	FailureThreshold *int    `json:"failure_threshold"`
+	CooldownSeconds  *int    `json:"cooldown_seconds"`
+}
+
+// UpdatePool PATCH /model-pools/:id
+func (h *ModelPoolHandler) UpdatePool(c *gin.Context) {
+	ctx := c.Request.Context()
+	tenantID, ok := h.poolCompanyTenant(c)
+	if !ok {
+		return
+	}
+	p, err := h.repo.Get(ctx, tenantID, c.Param("id"))
+	if err != nil {
+		_ = c.Error(apperrors.NewNotFoundError("model pool not found"))
+		return
+	}
+	var req updatePoolRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		_ = c.Error(apperrors.NewBadRequestError("invalid model pool payload").WithDetails(err.Error()))
+		return
+	}
+	if req.Name != nil {
+		trimmed := strings.TrimSpace(*req.Name)
+		if trimmed == "" {
+			_ = c.Error(apperrors.NewBadRequestError("pool name cannot be empty"))
+			return
+		}
+		p.Name = trimmed
+	}
+	if req.IsDefault != nil {
+		p.IsDefault = *req.IsDefault
+	}
+	if req.DefaultFor != nil {
+		p.DefaultFor = strings.TrimSpace(*req.DefaultFor)
+	}
+	if req.Enabled != nil {
+		p.Enabled = *req.Enabled
+	}
+	if req.FailureThreshold != nil {
+		if *req.FailureThreshold < 1 {
+			_ = c.Error(apperrors.NewBadRequestError("failure_threshold must be >= 1"))
+			return
+		}
+		p.FailureThreshold = *req.FailureThreshold
+	}
+	if req.CooldownSeconds != nil {
+		if *req.CooldownSeconds < 5 {
+			_ = c.Error(apperrors.NewBadRequestError("cooldown_seconds must be >= 5"))
+			return
+		}
+		p.CooldownSeconds = *req.CooldownSeconds
+	}
+	if err := h.repo.Update(ctx, p); err != nil {
+		_ = c.Error(mapPoolError(err))
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": p})
+}
+
 type addPoolMemberRequest struct {
 	ModelID  string `json:"model_id" binding:"required"`
 	Priority int    `json:"priority"`
@@ -135,7 +217,7 @@ type addPoolMemberRequest struct {
 // 这是配置错误，不是权限或服务器问题。
 func (h *ModelPoolHandler) AddMember(c *gin.Context) {
 	ctx := c.Request.Context()
-	tenantID, ok := h.poolWriteTenant(c)
+	tenantID, ok := h.poolCompanyTenant(c)
 	if !ok {
 		return
 	}
@@ -169,10 +251,73 @@ func (h *ModelPoolHandler) AddMember(c *gin.Context) {
 	c.JSON(http.StatusCreated, gin.H{"success": true, "data": member})
 }
 
+type updatePoolMemberRequest struct {
+	Priority *int  `json:"priority"`
+	Weight   *int  `json:"weight"`
+	Enabled  *bool `json:"enabled"`
+}
+
+// UpdateMember PATCH /model-pools/:id/members/:member_id
+func (h *ModelPoolHandler) UpdateMember(c *gin.Context) {
+	ctx := c.Request.Context()
+	tenantID, ok := h.poolCompanyTenant(c)
+	if !ok {
+		return
+	}
+	poolID := c.Param("id")
+	if _, err := h.repo.Get(ctx, tenantID, poolID); err != nil {
+		_ = c.Error(apperrors.NewNotFoundError("model pool not found"))
+		return
+	}
+	member, err := h.repo.GetMember(ctx, poolID, c.Param("member_id"))
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			_ = c.Error(apperrors.NewNotFoundError("model pool member not found"))
+			return
+		}
+		_ = c.Error(apperrors.NewInternalServerError(err.Error()))
+		return
+	}
+	var req updatePoolMemberRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		_ = c.Error(apperrors.NewBadRequestError("invalid member payload").WithDetails(err.Error()))
+		return
+	}
+	if req.Priority != nil {
+		if *req.Priority < 0 {
+			_ = c.Error(apperrors.NewBadRequestError("priority must be >= 0"))
+			return
+		}
+		member.Priority = *req.Priority
+	}
+	if req.Weight != nil {
+		if *req.Weight < 1 {
+			_ = c.Error(apperrors.NewBadRequestError("weight must be >= 1"))
+			return
+		}
+		member.Weight = *req.Weight
+	}
+	if req.Enabled != nil {
+		member.Enabled = *req.Enabled
+	}
+	if err := h.repo.UpdateMember(ctx, poolID, member); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			_ = c.Error(apperrors.NewNotFoundError("model pool member not found"))
+			return
+		}
+		_ = c.Error(apperrors.NewInternalServerError(err.Error()))
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": member})
+}
+
 // Members GET /model-pools/:id/members
 func (h *ModelPoolHandler) Members(c *gin.Context) {
 	ctx := c.Request.Context()
-	tenantID := types.MustTenantIDFromContext(ctx)
+	tenantID, ok := h.poolCompanyTenant(c)
+	if !ok {
+		return
+	}
 	if _, err := h.repo.Get(ctx, tenantID, c.Param("id")); err != nil {
 		_ = c.Error(apperrors.NewNotFoundError("model pool not found"))
 		return
@@ -188,7 +333,7 @@ func (h *ModelPoolHandler) Members(c *gin.Context) {
 // RemoveMember DELETE /model-pools/:id/members/:member_id
 func (h *ModelPoolHandler) RemoveMember(c *gin.Context) {
 	ctx := c.Request.Context()
-	tenantID, ok := h.poolWriteTenant(c)
+	tenantID, ok := h.poolCompanyTenant(c)
 	if !ok {
 		return
 	}
@@ -206,7 +351,7 @@ func (h *ModelPoolHandler) RemoveMember(c *gin.Context) {
 // DeletePool DELETE /model-pools/:id
 func (h *ModelPoolHandler) DeletePool(c *gin.Context) {
 	ctx := c.Request.Context()
-	tenantID, ok := h.poolWriteTenant(c)
+	tenantID, ok := h.poolCompanyTenant(c)
 	if !ok {
 		return
 	}
@@ -222,7 +367,10 @@ func (h *ModelPoolHandler) DeletePool(c *gin.Context) {
 // 展示每个成员的冷却状态与最后报错，供管理端绿/黄/红徽标与「手动解除冷却」。
 func (h *ModelPoolHandler) Health(c *gin.Context) {
 	ctx := c.Request.Context()
-	tenantID := types.MustTenantIDFromContext(ctx)
+	tenantID, ok := h.poolCompanyTenant(c)
+	if !ok {
+		return
+	}
 	p, err := h.repo.Get(ctx, tenantID, c.Param("id"))
 	if err != nil {
 		_ = c.Error(apperrors.NewNotFoundError("model pool not found"))
@@ -259,15 +407,33 @@ func (h *ModelPoolHandler) Health(c *gin.Context) {
 // ClearCooldown POST /model-pools/:id/members/:model_id/clear-cooldown
 func (h *ModelPoolHandler) ClearCooldown(c *gin.Context) {
 	ctx := c.Request.Context()
-	tenantID, ok := h.poolWriteTenant(c)
+	tenantID, ok := h.poolCompanyTenant(c)
 	if !ok {
 		return
 	}
-	if _, err := h.repo.Get(ctx, tenantID, c.Param("id")); err != nil {
+	poolID := c.Param("id")
+	if _, err := h.repo.Get(ctx, tenantID, poolID); err != nil {
 		_ = c.Error(apperrors.NewNotFoundError("model pool not found"))
 		return
 	}
-	h.health.ClearCooldown(ctx, c.Param("model_id"))
+	members, err := h.repo.Members(ctx, poolID)
+	if err != nil {
+		_ = c.Error(apperrors.NewInternalServerError(err.Error()))
+		return
+	}
+	modelID := c.Param("model_id")
+	belongs := false
+	for _, m := range members {
+		if m != nil && m.ModelID == modelID {
+			belongs = true
+			break
+		}
+	}
+	if !belongs {
+		_ = c.Error(apperrors.NewNotFoundError("model is not a member of this pool"))
+		return
+	}
+	h.health.ClearCooldown(ctx, modelID)
 	c.JSON(http.StatusOK, gin.H{"success": true})
 }
 

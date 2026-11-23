@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/models/api"
+	"github.com/Tencent/WeKnora/internal/models/chat"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -135,4 +137,47 @@ func TestChatStreamErrorReportsFailure(t *testing.T) {
 	require.Len(t, recs, 1)
 	assert.Error(t, recs[0].Err)
 	_ = time.Second
+}
+
+type blockingStreamChat struct {
+	stubChat
+	drained chan struct{}
+}
+
+func (b *blockingStreamChat) ChatStream(context.Context, []chat.Message, *chat.ChatOptions) (<-chan types.StreamResponse, error) {
+	ch := make(chan types.StreamResponse, 2)
+	go func() {
+		defer close(ch)
+		defer close(b.drained)
+		ch <- types.StreamResponse{
+			ResponseType: types.ResponseTypeAnswer,
+			Content:      "first",
+			Usage:        &types.TokenUsage{PromptTokens: 4, CompletionTokens: 2},
+		}
+		ch <- types.StreamResponse{ResponseType: types.ResponseTypeAnswer, Content: "second"}
+	}()
+	return ch, nil
+}
+
+func TestChatStreamEarlyCancelDoesNotLeakAndStillEmits(t *testing.T) {
+	sink := &recorded{}
+	inner := &blockingStreamChat{drained: make(chan struct{})}
+	wrapped := WrapChat(inner, New(sink, testModel(), types.ModelTypeKnowledgeQA))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	ch, err := wrapped.ChatStream(ctx, nil, &chat.ChatOptions{ReasoningEffort: api.ReasoningMedium})
+	require.NoError(t, err)
+	<-ch
+	cancel()
+	for range ch {
+	}
+
+	require.Eventually(t, func() bool { return len(sink.snapshot()) == 1 }, time.Second, 5*time.Millisecond)
+	select {
+	case <-inner.drained:
+	case <-time.After(time.Second):
+		t.Fatal("upstream stream goroutine leaked after early ctx cancellation")
+	}
+	recs := sink.snapshot()
+	assert.Equal(t, 4, recs[0].Usage.PromptTokens)
 }

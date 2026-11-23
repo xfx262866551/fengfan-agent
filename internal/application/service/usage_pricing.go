@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
 )
@@ -63,15 +64,101 @@ func EstimateCostMicros(
 	return micros
 }
 
-// freezeCostMicros 查模型单价并把成本冻结进行内。
+func cloneModelPricing(p *types.ModelPricing) *types.ModelPricing {
+	if p == nil {
+		return nil
+	}
+	cp := *p
+	return &cp
+}
+
+func (r *poolUsageRecorder) cachedPricing(modelID string) (*types.ModelPricing, bool) {
+	if r == nil || modelID == "" {
+		return nil, false
+	}
+	now := time.Now()
+	r.priceMu.RLock()
+	entry, ok := r.priceCache[modelID]
+	r.priceMu.RUnlock()
+	if !ok || now.After(entry.expiresAt) {
+		return nil, false
+	}
+	return cloneModelPricing(entry.pricing), true
+}
+
+func (r *poolUsageRecorder) setCachedPricing(modelID string, p *types.ModelPricing) {
+	if r == nil || modelID == "" {
+		return
+	}
+	ttl := r.priceTTL
+	if ttl <= 0 {
+		ttl = 30 * time.Second
+	}
+	r.priceMu.Lock()
+	if r.priceCache == nil {
+		r.priceCache = make(map[string]cachedPricing)
+	}
+	r.priceCache[modelID] = cachedPricing{
+		pricing:   cloneModelPricing(p),
+		expiresAt: time.Now().Add(ttl),
+	}
+	r.priceMu.Unlock()
+}
+
+// InvalidatePriceCache drops cached pricing for one model (or all when modelID == "").
+func (r *poolUsageRecorder) InvalidatePriceCache(modelID string) {
+	if r == nil {
+		return
+	}
+	r.priceMu.Lock()
+	if modelID == "" {
+		clear(r.priceCache)
+	} else {
+		delete(r.priceCache, modelID)
+	}
+	r.priceMu.Unlock()
+}
+
+func (r *poolUsageRecorder) freezeCostFromCache(row *types.LLMUsage) {
+	if r == nil || row == nil || row.ModelID == "" {
+		return
+	}
+	if row.InputTokens == 0 && row.OutputTokens == 0 && row.CacheReadTokens == 0 && row.UnitCount == 0 {
+		return
+	}
+	pricing, ok := r.cachedPricing(row.ModelID)
+	if !ok || pricing == nil {
+		return
+	}
+	usage := types.TokenUsage{
+		PromptTokens:     int(row.InputTokens),
+		CompletionTokens: int(row.OutputTokens),
+		CacheReadTokens:  int(row.CacheReadTokens),
+		CacheWriteTokens: int(row.CacheCreationTokens),
+	}
+	row.EstimatedCostMicros = EstimateCostMicros(pricing, usage, row.UnitCount, types.ModelType(row.ModelType))
+}
+
+// freezeCostMicros 查模型单价并把成本冻结进行内（先读缓存，未命中再查 PricingSource）。
 //
 // 查不到模型 / 没有单价时保持 0——这一行仍然是有效的用量记录，只是没有金额。
 func (r *poolUsageRecorder) freezeCostMicros(ctx context.Context, models pricingSource, row *types.LLMUsage) {
-	if models == nil || row == nil || row.ModelID == "" {
+	if row == nil || row.ModelID == "" {
 		return
 	}
-	model, err := models.GetModelByID(ctx, row.ModelID)
-	if err != nil || model == nil || model.Parameters.Pricing == nil {
+	pricing, hit := r.cachedPricing(row.ModelID)
+	if !hit {
+		if models == nil {
+			return
+		}
+		model, err := models.GetModelByID(ctx, row.ModelID)
+		if err != nil || model == nil {
+			return
+		}
+		pricing = model.Parameters.Pricing
+		r.setCachedPricing(row.ModelID, pricing)
+	}
+	if pricing == nil {
 		return
 	}
 	usage := types.TokenUsage{
@@ -81,7 +168,7 @@ func (r *poolUsageRecorder) freezeCostMicros(ctx context.Context, models pricing
 		CacheWriteTokens: int(row.CacheCreationTokens),
 	}
 	row.EstimatedCostMicros = EstimateCostMicros(
-		model.Parameters.Pricing, usage, row.UnitCount, types.ModelType(row.ModelType))
+		pricing, usage, row.UnitCount, types.ModelType(row.ModelType))
 }
 
 // WithPricingSource 注入单价查询能力（容器装配时调用）。
@@ -89,6 +176,17 @@ func (r *poolUsageRecorder) WithPricingSource(models pricingSource) *poolUsageRe
 	if r == nil {
 		return r
 	}
+	r.mu.Lock()
 	r.models = models
+	r.mu.Unlock()
 	return r
+}
+
+func (r *poolUsageRecorder) pricingSource() pricingSource {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.models
 }
