@@ -85,6 +85,8 @@ type Config struct {
 	// Health shares cooldown state across the process (and, when backed by
 	// Redis, across replicas).
 	Health HealthStore
+	// Alerter receives long-cooldown (credential) failures. nil = 只记日志。
+	Alerter Alerter
 	// Rand is injectable for deterministic weighted selection in tests.
 	Rand *rand.Rand
 	// Now is injectable for cooldown tests.
@@ -543,10 +545,19 @@ func (s *Scheduler) RecordFailure(
 ) Health {
 	h := s.health.RecordFailure(ctx, memberID, outcome, message, s.cfg.failureThreshold(), s.cfg.cooldown())
 	if outcome == OutcomeUnauthorized {
-		// A bad key / empty account cannot self-heal; make it visible.
+		// 401/402/403 不会自愈（Key 失效 / 欠费），必须叫人处理。先记错误日志，
+		// 再按配置推 IM 告警（同一渠道有去重窗口）。
 		logger.Errorf(ctx,
 			"model pool %s: member %s unauthorized (%s); put into long cooldown and alert",
 			s.cfg.PoolID, memberID, message)
+		if s.cfg.Alerter != nil {
+			for _, m := range s.cfg.Members {
+				if m.ID == memberID {
+					s.cfg.Alerter.AlertMemberUnusable(ctx, s.cfg.PoolID, s.cfg.PoolName, m, message)
+					break
+				}
+			}
+		}
 	}
 	return h
 }

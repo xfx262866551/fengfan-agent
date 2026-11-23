@@ -38,6 +38,8 @@ type chatPoolResolver struct {
 	// mu guards health so one process shares cooldown state across calls.
 	mu     sync.Mutex
 	health pool.HealthStore
+	// alerter 在 401/402 长冷却时推 IM 告警（未配置时为 noop）。
+	alerter pool.Alerter
 }
 
 // ollamaChatFactory 是构造单个成员实例所需的最小依赖。
@@ -53,14 +55,19 @@ func newChatPoolResolver(
 	recorder pool.UsageRecorder,
 	newChat func(cfg *chat.ChatConfig) (chat.Chat, error),
 	health pool.HealthStore,
+	alerter pool.Alerter,
 ) *chatPoolResolver {
 	if health == nil {
 		health = pool.NewMemoryHealth()
 	}
+	if alerter == nil {
+		alerter = pool.NoopAlerter{}
+	}
 	r := &chatPoolResolver{
 		repo: repo, models: models, recorder: recorder,
-		mu:     sync.Mutex{},
-		health: health,
+		mu:      sync.Mutex{},
+		health:  health,
+		alerter: alerter,
 	}
 	if newChat != nil {
 		r.ollama = &ollamaChatFactory{newChat: newChat}
@@ -181,6 +188,7 @@ func (r *chatPoolResolver) buildPool(ctx context.Context, p *types.ModelPool) (c
 		FailureThreshold: p.FailureThreshold,
 		CooldownSeconds:  p.CooldownSeconds,
 		Health:           r.healthStore(),
+		Alerter:          r.alerter,
 	})
 	return pool.NewFailoverChat(scheduler, instances, r.recorder)
 }

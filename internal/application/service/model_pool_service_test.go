@@ -33,7 +33,7 @@ func poolTestDBForService(t *testing.T) *gorm.DB {
 // TestChatResolverUsesInjectedHealthStore 验证注入的 health 就是实际使用的实例。
 func TestChatResolverUsesInjectedHealthStore(t *testing.T) {
 	shared := pool.NewMemoryHealth()
-	resolver := newChatPoolResolver(nil, nil, nil, nil, shared)
+	resolver := newChatPoolResolver(nil, nil, nil, nil, shared, nil)
 
 	require.Same(t, shared, resolver.healthStore(),
 		"resolver 必须直接持有注入的 health，而不是自己新建一个")
@@ -48,7 +48,7 @@ func TestChatResolverUsesInjectedHealthStore(t *testing.T) {
 }
 
 func TestChatResolverFallsBackWhenHealthIsNil(t *testing.T) {
-	resolver := newChatPoolResolver(nil, nil, nil, nil, nil)
+	resolver := newChatPoolResolver(nil, nil, nil, nil, nil, nil)
 	require.NotNil(t, resolver.healthStore(),
 		"未注入时必须自建一个，不能 panic")
 }
@@ -70,7 +70,7 @@ func TestPreferDefaultPoolDefaultsToOn(t *testing.T) {
 func TestPoolForResolvesPoolRefAndDefault(t *testing.T) {
 	db := poolTestDBForService(t)
 	repo := repository.NewModelPoolRepository(db)
-	resolver := newChatPoolResolver(repo, nil, nil, nil, pool.NewMemoryHealth())
+	resolver := newChatPoolResolver(repo, nil, nil, nil, pool.NewMemoryHealth(), nil)
 	ctx := context.Background()
 
 	// 建一个默认池

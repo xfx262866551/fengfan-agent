@@ -1,0 +1,169 @@
+package service
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/models/pool"
+	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/types/interfaces"
+)
+
+// 任务148/A74 缺口①：池内下沉计量（设计 §4.3 铁律 2 的**主通道**）。
+//
+// 为什么必须由池自己上报：调用方事后只能拿到 `chat.GetModelID()`，而池的实现
+// 只能回答 `pool:<id>`——把它写进 llm_usage 等于把「哪个池」记成「哪个模型」。
+// 唯一知道真实成员的地方是池内部刚选定并完成调用的那一刻。
+//
+// 可靠性契约（与任务 149 共用）：
+//   - 写入异步、有界：计量永远不阻塞对话首字，也不无限堆积；
+//   - `context.WithoutCancel`：用户断开连接后账仍要记完，否则请求一断就丢账；
+//   - 失败只打警告：统计是旁路，它的失败不能让用户看不到答案。
+
+// poolUsageRecorder 把池的调用记录写进 llm_usage。
+type poolUsageRecorder struct {
+	repo interfaces.LLMUsageRepository
+	// queue 有界：满了就丢弃并计数，绝不阻塞调用方。
+	queue chan *types.LLMUsage
+	wg    sync.WaitGroup
+	// dropped 记录因队列满而丢弃的条数，供运维观测。
+	dropped syncAtomicInt64
+	// closeOnce 让 Close 幂等：优雅停机与测试的 defer 可能都调一次。
+	closeOnce sync.Once
+}
+
+// syncAtomicInt64 避免额外依赖，同时保持字段可读。
+type syncAtomicInt64 struct {
+	mu sync.Mutex
+	v  int64
+}
+
+func (s *syncAtomicInt64) Add(delta int64) int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.v += delta
+	return s.v
+}
+
+func (s *syncAtomicInt64) Load() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.v
+}
+
+// NewPoolUsageRecorder builds the recorder and starts its single writer.
+//
+// buffer 为 0 时用默认 1024：够吸收一次高峰，又不会让内存随故障膨胀。
+func NewPoolUsageRecorder(repo interfaces.LLMUsageRepository, buffer int) *poolUsageRecorder {
+	if buffer <= 0 {
+		buffer = 1024
+	}
+	r := &poolUsageRecorder{repo: repo, queue: make(chan *types.LLMUsage, buffer)}
+	if repo != nil {
+		r.wg.Add(1)
+		go r.run()
+	}
+	return r
+}
+
+// RecordUsage implements pool.UsageRecorder.
+func (r *poolUsageRecorder) RecordUsage(ctx context.Context, rec pool.UsageRecord) {
+	if r == nil || r.repo == nil {
+		return
+	}
+	row := r.toRow(ctx, rec)
+	if row == nil {
+		return
+	}
+	// context.WithoutCancel：请求结束时仍要落账（用户断开不该丢账）。
+	select {
+	case r.queue <- row:
+	default:
+		// 队列满 = 数据库跟不上；丢弃并计数，绝不阻塞对话。
+		if n := r.dropped.Add(1); n == 1 || n%100 == 0 {
+			logger.Warnf(ctx, "pool usage: queue full, dropped %d record(s) so far", n)
+		}
+	}
+}
+
+// toRow 把一次池调用转换成一行为 llm_usage。
+//
+// 失败尝试也记（Err != nil）：只有成功调用才计数会让「主渠道一直 429」在报表上
+// 完全隐身——而这正是管理员最需要看到的信号。
+func (r *poolUsageRecorder) toRow(ctx context.Context, rec pool.UsageRecord) *types.LLMUsage {
+	tenantID, _ := types.TenantIDFromContext(ctx)
+	if tenantID == 0 {
+		return nil
+	}
+	userID, _ := types.UserIDFromContext(ctx)
+	scene := types.SceneFromContext(ctx)
+	if scene == "" {
+		scene = types.SceneChatRAG
+	}
+	sessionID, _ := types.SessionIDFromContext(ctx)
+	row := &types.LLMUsage{
+		TenantID: tenantID,
+		UserID:   userID,
+		// Provider / Model 是**真实成员**的值：渠道名不是上游模型名，
+		// 所以 Model 用 UpstreamModel 而不是 MemberName。
+		Provider:            rec.Provider,
+		Model:               rec.UpstreamModel,
+		InputTokens:         int64(rec.Usage.PromptTokens),
+		OutputTokens:        int64(rec.Usage.CompletionTokens),
+		CacheReadTokens:     int64(rec.Usage.CacheReadTokens),
+		CacheCreationTokens: int64(rec.Usage.CacheWriteTokens),
+		Scene:               scene,
+		SessionID:           sessionID,
+		CreatedAt:           time.Now(),
+		// 任务148 新增：真实成员归因（绝不含 pool:<id>）。
+		ModelID:             rec.MemberID,
+		ModelType:           string(types.ModelTypeKnowledgeQA),
+		PoolID:              rec.PoolID,
+		FailoverFromModelID: rec.FailoverFrom,
+		DurationMS:          rec.Duration.Milliseconds(),
+		AgentID:             types.AgentIDFromContext(ctx),
+		AgentName:           types.AgentNameFromContext(ctx),
+		ReasoningEffort:     types.ReasoningEffortFromContext(ctx),
+		ToolsUsed:           types.ToolsUsedFromContext(ctx),
+	}
+	if rec.Err != nil {
+		// 失败尝试 tokens 通常为 0，但仍要留一行，让「渠道频繁 429」可见。
+		row.OutputTokens = 0
+		row.InputTokens = 0
+	}
+	return row
+}
+
+// run 是唯一的写协程：串行写入避免并发灌库。
+func (r *poolUsageRecorder) run() {
+	defer r.wg.Done()
+	for row := range r.queue {
+		// 每行独立设置超时，单行慢写不拖住后续。
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if err := r.repo.Create(ctx, row); err != nil {
+			logger.Warnf(ctx, "pool usage: write failed (member=%s): %v", row.ModelID, err)
+		}
+		cancel()
+	}
+}
+
+// Close 停止写协程并等待队列排空（测试与优雅停机用）。
+func (r *poolUsageRecorder) Close() {
+	if r == nil {
+		return
+	}
+	r.closeOnce.Do(func() {
+		close(r.queue)
+		r.wg.Wait()
+	})
+}
+
+// Dropped reports how many rows were dropped because the queue was full.
+func (r *poolUsageRecorder) Dropped() int64 {
+	if r == nil {
+		return 0
+	}
+	return r.dropped.Load()
+}

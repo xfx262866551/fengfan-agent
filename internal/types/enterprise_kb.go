@@ -235,6 +235,30 @@ type LLMUsage struct {
 	Scene               string    `json:"scene"      gorm:"type:varchar(64);index"`
 	SessionID           string    `json:"session_id" gorm:"type:varchar(64)"`
 	CreatedAt           time.Time `json:"created_at" gorm:"index:idx_llm_usage_tenant_time,priority:2"`
+
+	// 任务148/149 增量列（全部可空/默认 0，历史数据不破）。
+	//
+	// ModelID 是**真实命中的 models.id**：走容灾池时由池内 UsageRecorder 直接
+	// 写入成员 ID，绝不写 "pool:<id>"——那只是路由标记。
+	ModelID   string `json:"model_id,omitempty"   gorm:"type:varchar(64);index:idx_llm_usage_model_time,priority:1"`
+	ModelType string `json:"model_type,omitempty" gorm:"type:varchar(24)"`
+	// PoolID 记录经过哪个池调度（直连单模型时为空），FailoverFromModelID
+	// 记录首包前失守的原成员，用于统计容灾切备率。
+	PoolID              string `json:"pool_id,omitempty"              gorm:"type:varchar(64)"`
+	FailoverFromModelID string `json:"failover_from_model_id,omitempty" gorm:"type:varchar(64)"`
+	AgentID             string `json:"agent_id,omitempty"   gorm:"type:varchar(64)"`
+	AgentName           string `json:"agent_name,omitempty" gorm:"type:varchar(128)"`
+	// ToolsUsed 是本回合工具名列表的 JSON（如 ["knowledge_search"]），
+	// 只存名字，不存参数值。
+	ToolsUsed       string `json:"tools_used,omitempty"       gorm:"type:text"`
+	ReasoningEffort string `json:"reasoning_effort,omitempty" gorm:"type:varchar(16)"`
+	// UnitCount 是非 Token 计量：画图张数 / ASR 秒数 / 重排片数。
+	UnitCount int64 `json:"unit_count,omitempty" gorm:"not null;default:0"`
+	// DurationMS 是真实模型调用耗时。
+	DurationMS int64 `json:"duration_ms,omitempty" gorm:"not null;default:0"`
+	// EstimatedCostMicros 是**落库瞬间**按当时单价算好并冻结的估算成本
+	// （微元，1 元 = 1,000,000）。管理员后续改价不会改写历史报表。
+	EstimatedCostMicros int64 `json:"estimated_cost_micros,omitempty" gorm:"not null;default:0"`
 }
 
 // TableName pins the usage metering table name.

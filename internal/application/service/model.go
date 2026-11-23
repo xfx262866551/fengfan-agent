@@ -53,7 +53,8 @@ func NewModelService(repo interfaces.ModelRepository,
 	tenantService interfaces.TenantService,
 	poolRepos ...repository.ModelPoolRepository,
 ) interfaces.ModelService {
-	return NewModelServiceWithHealth(repo, kbRepo, agentRepo, ollamaService, pooler, tenantService, nil, poolRepos...)
+	return NewModelServiceWithHealth(
+		repo, kbRepo, agentRepo, ollamaService, pooler, tenantService, nil, nil, nil, poolRepos...)
 }
 
 // NewModelServiceWithHealth 与 NewModelService 相同，但允许注入共享的
@@ -65,6 +66,8 @@ func NewModelServiceWithHealth(repo interfaces.ModelRepository,
 	pooler embedding.EmbedderPooler,
 	tenantService interfaces.TenantService,
 	health pool.HealthStore,
+	recorder pool.UsageRecorder,
+	alerter pool.Alerter,
 	poolRepos ...repository.ModelPoolRepository,
 ) interfaces.ModelService {
 	svc := &modelService{
@@ -78,9 +81,11 @@ func NewModelServiceWithHealth(repo interfaces.ModelRepository,
 	if len(poolRepos) > 0 && poolRepos[0] != nil {
 		// 冷却状态必须与池管理接口共用同一份——否则「切备发生了但面板显示
 		// 全绿」，管理员看不到真实健康态（真机实测抓到）。
-		svc.pools = newChatPoolResolver(poolRepos[0], repo, nil, func(cfg *chat.ChatConfig) (chat.Chat, error) {
+		// recorder 是池内下沉计量的主通道：必须由池自己上报真实成员，
+		// 否则调用方只能拿到 pool:<id>（任务148 铁律 2）。
+		svc.pools = newChatPoolResolver(poolRepos[0], repo, recorder, func(cfg *chat.ChatConfig) (chat.Chat, error) {
 			return chat.NewChat(cfg, ollamaService)
-		}, health)
+		}, health, alerter)
 	}
 	return svc
 }

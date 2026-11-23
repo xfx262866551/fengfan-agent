@@ -300,7 +300,11 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(repository.NewModelPoolRepository))
 	// 任务148：冷却状态必须全进程一份——发送路径与池管理面看到同一份健康态，
 	// 否则会出现「切备已发生但面板全绿」（真机实测抓到）。
-	must(container.Provide(func() pool.HealthStore { return pool.NewMemoryHealth() }))
+	// 多副本用 Redis 共享冷却；无 Redis（Lite）自动降级为进程内。
+	// Redis 出错时 RedisHealth 内部再降级到内存，熔断不会成为新的故障点。
+	must(container.Provide(func(redisClient *redis.Client) pool.HealthStore {
+		return pool.NewRedisHealth(redisClient, "modelpool:health")
+	}))
 	must(container.Provide(handler.NewModelPoolHandler))
 	must(container.Provide(func(
 		repo interfaces.ModelRepository,
@@ -311,9 +315,25 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		tenants interfaces.TenantService,
 		health pool.HealthStore,
 		poolRepo repository.ModelPoolRepository,
+		usageRepo interfaces.LLMUsageRepository,
+		alerter pool.Alerter,
 	) interfaces.ModelService {
+		// 池内下沉计量：与任务 149 的全链路统计共用一个 recorder。
+		recorder := service.NewPoolUsageRecorder(usageRepo, 1024)
 		return service.NewModelServiceWithHealth(
-			repo, kbRepo, agentRepo, ollamaSvc, pooler, tenants, health, poolRepo)
+			repo, kbRepo, agentRepo, ollamaSvc, pooler, tenants, health, recorder, alerter, poolRepo)
+	}))
+	// 池告警：401/402/403 进入长冷却时推 IM（未配置环境变量时为 noop）。
+	// 复用 automation_push 的 webhook 发送器：域名白名单 / https 强制 / SSRF
+	// 安全 client 都已在那里做好，不为池再写一套。
+	must(container.Provide(func(pusher *service.AutomationWebhookPusher) pool.Alerter {
+		return pool.NewWebhookAlerter(
+			func(ctx context.Context, channel, target, title, body string) error {
+				return pusher.Push(ctx, channel, target, service.AutomationPushMessage{Title: title, Body: body})
+			},
+			os.Getenv("MODEL_POOL_ALERT_CHANNEL"),
+			os.Getenv("MODEL_POOL_ALERT_WEBHOOK"),
+		)
 	}))
 	must(container.Provide(service.NewDatasetService))
 	must(container.Provide(service.NewEvaluationService))
