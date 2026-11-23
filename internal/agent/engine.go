@@ -1055,6 +1055,16 @@ func (e *AgentEngine) runReActIteration(
 		}
 	}
 	response = resp
+	// 任务148 铁律 2/3：把本轮真实命中的渠道记到 state，供两处使用——
+	//   1) finalize 写消息时用真实 member.ID（而不是 pool:<id>）；
+	//   2) HITL resume 时把上一轮渠道作为软亲和偏好。
+	// 多轮 ReAct 以**最后一次**命中为准：续跑要延续的是最后说话的那个渠道。
+	if resp.ResolvedModelID != "" {
+		state.ResolvedModelID = resp.ResolvedModelID
+		state.ResolvedModelName = resp.ResolvedModelName
+		state.ResolvedPoolID = resp.PoolID
+		state.FailoverFromModelID = resp.FailoverFromModelID
+	}
 	e.logContextDrift(ctx, round, currentTokens, response.Usage)
 	// Calibration needs only a prompt count; some providers report no total.
 	e.calibrateEstimator(ctx, round, *messagesPtr, tools, response.Usage, state)

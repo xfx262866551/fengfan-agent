@@ -278,7 +278,7 @@ func (e *AgentEngine) snapshot(blocked int) (*RunSnapshot, error) {
 		CollaborationCursor:     e.collaborationCursor(),
 		Version:                 RunSnapshotVersion,
 		MCPToolRefs:             e.toolRegistry.MCPExposureSnapshot(),
-		Request:                 e.suspendRequest,
+		Request:                 snapshotRequestWithResolvedModel(e.suspendRequest, p.state),
 		Query:                   p.query,
 		ImageURLs:               p.imageURLs,
 		UserMessages:            maps.Clone(p.userMessages),
@@ -288,6 +288,31 @@ func (e *AgentEngine) snapshot(blocked int) (*RunSnapshot, error) {
 		TurnUsage:               p.state.TurnUsage,
 		PendingRound:            PendingRound{Step: step, Calls: calls, BlockedIndex: blocked},
 	}, nil
+}
+
+// snapshotRequestWithResolvedModel stamps the turn's REAL member onto the saved
+// request so a resumed run can prefer it (任务148 铁律 3，B+ 软亲和).
+//
+// 为什么必须在快照时写：真实成员只有回合跑过才知道；恢复时若没有这个值，
+// 就只剩「重新按池优先级选」一条路，渠道风格可能突变。写入的是服务端读到的
+// models.id，不是客户端提交值，因此恢复端可以无条件信任它。
+func snapshotRequestWithResolvedModel(raw json.RawMessage, state *types.AgentState) json.RawMessage {
+	if state == nil || state.ResolvedModelID == "" || len(raw) == 0 {
+		return raw
+	}
+	var req types.ResumableAgentRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
+		// 快照结构异常时宁可放弃软亲和，也不要写坏请求。
+		return raw
+	}
+	req.ResolvedModelID = state.ResolvedModelID
+	// 家族取渠道显示名，供「同家族优先」在同上游的不同渠道间切换。
+	req.ResolvedModelFamily = state.ResolvedModelName
+	encoded, err := json.Marshal(req)
+	if err != nil {
+		return raw
+	}
+	return encoded
 }
 
 // suspensionOf reports whether a finished call is in fact waiting on a prompt.

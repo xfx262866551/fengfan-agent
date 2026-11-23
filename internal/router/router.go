@@ -63,6 +63,7 @@ type RouterParams struct {
 	MessageSuggestionHandler *handler.MessageSuggestionHandler
 	ModelHandler             *handler.ModelHandler
 	ModelCredentialsHandler  *handler.ModelCredentialsHandler
+	ModelPoolHandler         *handler.ModelPoolHandler
 	SandboxConfigHandler     *handler.SandboxConfigHandler
 	SandboxSkillHandler      *handler.SandboxSkillHandler
 	MeEnvVarHandler          *handler.MeEnvVarHandler
@@ -324,6 +325,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterChatRoutes(v1, params.SessionHandler, rbacGuards)
 		RegisterMessageRoutes(v1, params.MessageHandler, rbacGuards)
 		RegisterModelRoutes(v1, params.ModelHandler, params.ModelCredentialsHandler, rbacGuards)
+		RegisterModelPoolRoutes(v1, params.ModelPoolHandler, rbacGuards)
 		RegisterSandboxConfigRoutes(v1, params.SandboxConfigHandler, params.SandboxSkillHandler, rbacGuards)
 		RegisterMyEnvVarRoutes(v1, params.MeEnvVarHandler)
 		RegisterMyCredentialVaultRoutes(v1, params.CredentialVaultHandler)

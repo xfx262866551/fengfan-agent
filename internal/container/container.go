@@ -296,6 +296,8 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// 任务36/A36：个人存储额度台账（个人库上传/删除记账，后台按人调控）。
 	must(container.Provide(service.NewUserStorageQuotaService))
 	must(container.Provide(embedding.NewBatchEmbedder))
+	must(container.Provide(repository.NewModelPoolRepository))
+	must(container.Provide(handler.NewModelPoolHandler))
 	must(container.Provide(service.NewModelService))
 	must(container.Provide(service.NewDatasetService))
 	must(container.Provide(service.NewEvaluationService))

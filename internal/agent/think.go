@@ -32,6 +32,13 @@ type streamLLMResult struct {
 	Usage              *types.TokenUsage
 	FinishReason       string // actual finish_reason from LLM (captured from last stream chunk)
 	StreamError        string // error message from stream (e.g., timeout), kept separate from Content
+	// 任务148 铁律 2（辅通道）：容灾池在末帧回传真实命中成员。
+	// 池的 GetModelID() 只会返回 "pool:<id>"，不能用来记账，
+	// 因此这里捕获 ResolvedModelID 供落库与续跑软亲和使用。
+	ResolvedModelID     string
+	ResolvedModelName   string
+	PoolID              string
+	FailoverFromModelID string
 }
 
 // streamLLMToEventBus streams LLM response through EventBus (generic method)
@@ -89,6 +96,12 @@ func (e *AgentEngine) streamLLMToEventBus(
 	for chunk := range stream {
 		lastChunkAt.Store(time.Now().UnixNano())
 		chunkCount++
+		if chunk.ResolvedModelID != "" {
+			result.ResolvedModelID = chunk.ResolvedModelID
+			result.ResolvedModelName = chunk.ResolvedModelName
+			result.PoolID = chunk.PoolID
+			result.FailoverFromModelID = chunk.FailoverFromModelID
+		}
 		if chunkCount == 1 {
 			firstChunkTime = time.Now()
 		}
@@ -549,6 +562,11 @@ func (e *AgentEngine) streamThinkingToEventBus(
 		ToolCalls:          llmResult.ToolCalls,
 		FinishReason:       finishReason,
 		AnswerStreamed:     answerStreamed,
+		// 任务148：把池内真实成员一路带到 state（见 finalize 的 ModelID 选择）。
+		ResolvedModelID:     llmResult.ResolvedModelID,
+		ResolvedModelName:   llmResult.ResolvedModelName,
+		PoolID:              llmResult.PoolID,
+		FailoverFromModelID: llmResult.FailoverFromModelID,
 	}
 	if answerStreamed {
 		resp.AnswerEventID = answerID

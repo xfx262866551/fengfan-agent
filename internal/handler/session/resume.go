@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/agent"
@@ -13,6 +14,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	secutils "github.com/Tencent/WeKnora/internal/utils"
 	"github.com/gin-gonic/gin"
 )
 
@@ -168,6 +170,16 @@ func (h *Handler) buildResumeRequest(
 	}
 	if req.Language != "" {
 		ctx = context.WithValue(ctx, types.LanguageContextKey, req.Language)
+	}
+	// 任务148 铁律 3（B+ 软亲和）：HITL 恢复属于**全新一轮** LLM 请求，因此
+	// 允许按上一轮渠道做偏好——preferModelID → 同家族 → 备用。
+	//
+	// 取值只信服务端：req 来自 Suspension 快照（SavedModelID 由服务端写入），
+	// 即便快照被篡改，池调度仍会以「成员是否健康」为准回退。
+	if prefer := strings.TrimSpace(req.ResolvedModelID); prefer != "" {
+		ctx = types.WithPreferModelID(ctx, prefer)
+		logger.Infof(ctx, "Resume soft affinity: prefer model %s (family=%s)",
+			secutils.SanitizeForLog(prefer), secutils.SanitizeForLog(req.ResolvedModelFamily))
 	}
 
 	session, err := h.sessionService.GetSession(ctx, prompt.SessionID)

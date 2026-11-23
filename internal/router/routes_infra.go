@@ -48,6 +48,31 @@ func RegisterModelRoutes(
 	}
 }
 
+// RegisterModelPoolRoutes 注册容灾模型池管理路由（任务148/A74）。
+//
+// 全部要求 Owner（与「谁能改模型配置」同档）：池决定「谁来回答」，属于公司级
+// 基础设施决策，部门管理员与普通员工不得触及。API key 同样走完全访问门禁，
+// 避免一把只读 key 改写全公司的模型路径。
+func RegisterModelPoolRoutes(
+	r *gin.RouterGroup,
+	h *handler.ModelPoolHandler,
+	g *rbacGuards,
+) {
+	pools := g.apiKeyGroup(r.Group("/model-pools"), apiKeyManageModels(apiKeyFullAccess()))
+	{
+		// 读：列表 / 成员 / 健康状态
+		pools.GET("", g.Owner(), h.ListPools)
+		pools.GET("/:id/members", g.Owner(), h.Members)
+		pools.GET("/:id/health", g.Owner(), h.Health)
+		// 写：建池 / 删池 / 加成员 / 移成员 / 手动解除冷却
+		pools.POST("", g.Owner(), h.CreatePool)
+		pools.DELETE("/:id", g.Owner(), h.DeletePool)
+		pools.POST("/:id/members", g.Owner(), h.AddMember)
+		pools.DELETE("/:id/members/:member_id", g.Owner(), h.RemoveMember)
+		pools.POST("/:id/members/:model_id/clear-cooldown", g.Owner(), h.ClearCooldown)
+	}
+}
+
 // Sandbox configs are workspace infrastructure that hold provider credentials.
 // Scoped API keys cannot safely receive partial authority over them yet because
 // mutation can strand remote sandboxes.

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/Tencent/WeKnora/internal/application/repository"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/models"
@@ -34,17 +35,24 @@ type modelService struct {
 	ollamaService *ollama.OllamaService
 	pooler        embedding.EmbedderPooler
 	tenantService interfaces.TenantService
+	// pools 解析「同类多供应商容灾池」（任务148）。nil = 未装配（单测/旧装配），
+	// 全部走单模型路径，行为与升级前完全一致。
+	pools *chatPoolResolver
 }
 
 // NewModelService creates a new model service instance
+//
+// poolRepos 是任务148 的容灾池仓储，用变长参数接收以便既有单测（6 参数调用）
+// 零改动。省略或传 nil 时 modelService 完全不看池，行为与升级前一致。
 func NewModelService(repo interfaces.ModelRepository,
 	kbRepo interfaces.KnowledgeBaseRepository,
 	agentRepo interfaces.CustomAgentRepository,
 	ollamaService *ollama.OllamaService,
 	pooler embedding.EmbedderPooler,
 	tenantService interfaces.TenantService,
+	poolRepos ...repository.ModelPoolRepository,
 ) interfaces.ModelService {
-	return &modelService{
+	svc := &modelService{
 		repo:          repo,
 		kbRepo:        kbRepo,
 		agentRepo:     agentRepo,
@@ -52,6 +60,12 @@ func NewModelService(repo interfaces.ModelRepository,
 		pooler:        pooler,
 		tenantService: tenantService,
 	}
+	if len(poolRepos) > 0 && poolRepos[0] != nil {
+		svc.pools = newChatPoolResolver(poolRepos[0], repo, nil, func(cfg *chat.ChatConfig) (chat.Chat, error) {
+			return chat.NewChat(cfg, ollamaService)
+		})
+	}
+	return svc
 }
 
 // modelScopeTenantID returns the tenant that owns company-wide model rows
@@ -1130,6 +1144,20 @@ func (s *modelService) GetChatModel(ctx context.Context, modelId string) (chat.C
 	}
 
 	tenantID := s.modelScopeTenantID(ctx)
+
+	// 任务148/A74（设计 §4.2③）：先看这一轮是否该走容灾池。
+	//   - "pool:<id>" 显式指定池；
+	//   - 空引用时使用该类型的默认池；
+	//   - 单模型 ID 优先级高于默认池（管理员可随时钉住某个渠道排障）。
+	// 池未装配 / 未配置时返回 nil，落到下面的单模型路径，老部署零迁移。
+	if s.pools != nil {
+		if pooled, err := s.pools.chatForRef(ctx, tenantID, modelId); err != nil {
+			return nil, err
+		} else if pooled != nil {
+			logger.Infof(ctx, "Serving chat through model pool for ref=%q tenant=%d", modelId, tenantID)
+			return pooled, nil
+		}
+	}
 
 	// Get the model directly from repository to avoid status checks
 	model, err := s.repo.GetByID(ctx, tenantID, modelId)

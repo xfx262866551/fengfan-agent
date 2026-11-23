@@ -320,7 +320,14 @@ func (e *AgentEngine) emitCompletionEvent(
 	// model (each round and the final answer), so it is the model the usage
 	// belongs to. The message row keeps the requested binding, which can differ
 	// when a request override falls back to the agent's model.
-	if e.chatModel != nil {
+	//
+	// 任务148 铁律 2：走容灾池时 GetModelID() 只能回答 "pool:<id>"，把它写进
+	// 消息等于把「哪个池」当成「哪个模型」记下来。池在末帧回传的
+	// ResolvedModelID 才是真实成员，因此优先采用；直连单模型时该字段为空，
+	// 行为与改动前完全一致。
+	if resolved := state.ResolvedModelID; resolved != "" {
+		data.ModelID = resolved
+	} else if e.chatModel != nil {
 		data.ModelID = e.chatModel.GetModelID()
 	}
 	if state.Suspended != nil {
