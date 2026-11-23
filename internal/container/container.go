@@ -326,7 +326,10 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// 池告警：401/402/403 进入长冷却时推 IM（未配置环境变量时为 noop）。
 	// 复用 automation_push 的 webhook 发送器：域名白名单 / https 强制 / SSRF
 	// 安全 client 都已在那里做好，不为池再写一套。
-	must(container.Provide(func(pusher *service.AutomationWebhookPusher) pool.Alerter {
+	must(container.Provide(func() pool.Alerter {
+		// 直接构造而不是从 DI 取：AutomationWebhookPusher 只在自动化链路里
+		// 局部 new，未注册为 provider；这里独立实例也避免与自动化共享客户端。
+		pusher := service.NewAutomationWebhookPusher()
 		return pool.NewWebhookAlerter(
 			func(ctx context.Context, channel, target, title, body string) error {
 				return pusher.Push(ctx, channel, target, service.AutomationPushMessage{Title: title, Body: body})
