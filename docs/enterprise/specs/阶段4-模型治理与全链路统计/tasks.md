@@ -38,3 +38,11 @@
 | # | 任务 | 验证 | 覆盖 | 阶段 |
 |:--|:--|:--|:--|:--|
 | 149 | **全链路计量与运营看板**（详单见任务清单 §3）。①`llm_usage` PG/SQLite 增量扩 11 列（`model_id`/`model_type`/`pool_id`/`failover_from_model_id`/`agent_id`/`agent_name`/`tools_used`/`reasoning_effort`/`unit_count`/`duration_ms`/`estimated_cost_micros`）+ 3 个联合索引，同步 `expectedSQLiteMigrationVersion`；②统一 `UsageRecorder` 出口，覆盖 Agent 多轮 / Embedding / Rerank / VLM / ASR / 出图 / 自动化，10 个标准 `scene`；`context.WithoutCancel` + 有界异步，DB 抖动只 `Warnf`；③`estimated_cost_micros` 落库瞬间按单价快照冻结；④`model_id` 写真实成员 ID（绝无 `pool:<id>`）、`model` 写 `EffectiveUpstreamModel()`；⑤`/platform/operations` 四视图 + CSV 导出；⑥三个新接口与后端 RBAC（公司管理员全量 / 部门管理员本部门 / 员工 403） | 单价冻结（改价后历史不变）；部门 B 查部门 A 与全公司 403、员工查他人 403；隐私负对照（库与接口零正文）；慢写/失败注入不阻塞首字；真实端到端：员工跑检索+工具+看图+生图+语音后，管理员在看板逐一核对含切备标记与真实 `models.id` | A75 | 3 |
+
+## 批次 4：知识库「未初始化」误报治理（任务 150）
+
+> 详单见 [`方案计划书-知识库未初始化误报治理.md`](../../方案计划书-知识库未初始化误报治理.md)（复核者 2026-11-23 审计产出）。
+
+| # | 任务 | 验证 | 覆盖 | 阶段 |
+|:--|:--|:--|:--|:--|
+| 150 | **知识库「未初始化」误报治理**。根因三层：①判定看每库 `summary_model_id`，但任务147 已把模型收归公司统一配置 → 管理员照提示操作无效、横幅永挂；②同一判定散落 5 处（`KnowledgeBaseList.vue`×3、`chatResources.ts`、`platform/index.vue`）且**前后端打架**——后端问答跳过空模型库并回退公司默认（`session_knowledge_qa.go:310`）实际能答，前端却拦截不让进（`KnowledgeBaseList.vue:1569`）；③文案不精确且员工无法自助。改法：A 抽 `frontend/src/utils/kbReadiness.ts` 统一判定，区分 `canChat`（库有模型**或**公司有默认）/ `canIngest`（必须库自身有模型，因 `knowledge_process.go:1697` 摘要不回退）/ `canEmbed`；B 横幅分级（信息条不阻断 vs 警告条列出库名）；C **取消「未初始化禁止进入」拦截**；D `chatResources.isKbModelReady` 对齐新口径让库回到可问答列表；E 建库时 `config.SummaryModelID` 为空则自动绑公司默认（`knowledgebase.go` ~942 落点）+ 清理存量空壳库；F 六语言文案精确化 | 负对照三条：**无公司默认+库无模型 → 仍显示阻断警告**（证明没一刀切放行）；库有模型公司无默认 → 正常无警告；库无模型公司有默认 → 信息提示且可聊不可传；`check-i18n` 全绿；`verify-enterprise.py` 全绿；真机 `bsk` 双角色验证 | A76 | 4 |
