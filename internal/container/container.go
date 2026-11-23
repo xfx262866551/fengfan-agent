@@ -1063,7 +1063,9 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		collaboration *service.AgentCollaboration, automations *service.AutomationService,
 		sessionService interfaces.SessionService,
 		messages *handler.MessageHandler, gate *approval.Gate, streams interfaces.StreamManager,
+		orgSvc interfaces.OrgStructureService,
 	) {
+		sessions.SetOrgService(orgSvc)
 		rewind.SetSuspendedRuns(runs)
 		sessions.SetSuspendedRuns(broker, runs)
 		sessions.SetCollaborationStopper(collaboration.Stop)

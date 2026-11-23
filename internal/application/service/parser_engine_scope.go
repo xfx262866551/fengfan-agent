@@ -22,6 +22,16 @@ func companyParserEngineOverrides(
 	tenantService interfaces.TenantService,
 	current *types.Tenant,
 ) map[string]string {
+	return CompanyParserEngineOverrides(ctx, tenantService, current)
+}
+
+// CompanyParserEngineOverrides 解析文档解析引擎覆盖参数，取值顺序为：
+// 1. 公司根租户 ParserEngineConfig（非空时）；2. 当前请求租户 ParserEngineConfig。
+func CompanyParserEngineOverrides(
+	ctx context.Context,
+	tenantService interfaces.TenantService,
+	current *types.Tenant,
+) map[string]string {
 	if tenantService != nil {
 		if root, err := tenantService.GetCompanyRootTenant(ctx); err == nil &&
 			root != nil && root.ParserEngineConfig != nil {
@@ -40,6 +50,16 @@ func companyParserEngineOverrides(
 // companyParserEngineOverrides：先公司根租户的 ChatParserEngineRules，
 // 无匹配再回退当前租户。
 func companyChatParserEngine(
+	ctx context.Context,
+	tenantService interfaces.TenantService,
+	current *types.Tenant,
+	fileType string,
+) string {
+	return CompanyChatParserEngine(ctx, tenantService, current, fileType)
+}
+
+// CompanyChatParserEngine 解析会话级文档的解析引擎选择。
+func CompanyChatParserEngine(
 	ctx context.Context,
 	tenantService interfaces.TenantService,
 	current *types.Tenant,

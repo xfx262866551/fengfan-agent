@@ -33,7 +33,7 @@ func (d *engineTestDocuments) Create(
 	return &types.TemporaryDocument{ID: "doc-1"}, nil
 }
 
-func uploadWithEngine(t *testing.T, h *Handler, agentID string) {
+func uploadWithEngine(t *testing.T, h *Handler, agentID string, setupCtx func(ctx context.Context) context.Context) {
 	t.Helper()
 	body := &bytes.Buffer{}
 	form := multipart.NewWriter(body)
@@ -45,6 +45,9 @@ func uploadWithEngine(t *testing.T, h *Handler, agentID string) {
 	require.NoError(t, form.Close())
 
 	c, ctx := newResolveAgentTestContext(7)
+	if setupCtx != nil {
+		ctx = setupCtx(ctx)
+	}
 	c.Params = gin.Params{{Key: "session_id", Value: "session-1"}}
 	req := httptest.NewRequest(http.MethodPost, "/", body).WithContext(ctx)
 	req.Header.Set("Content-Type", form.FormDataContentType())
@@ -53,8 +56,20 @@ func uploadWithEngine(t *testing.T, h *Handler, agentID string) {
 	require.Empty(t, c.Errors)
 }
 
-// A shared agent parses in its owner's workspace; the caller must not pick
-// which of the owner's parser engines (and credentials) runs.
+func companyRootAdminCtx(ctx context.Context) context.Context {
+	ctx = context.WithValue(ctx, types.TenantInfoContextKey, &types.Tenant{ID: 7, ParentID: nil})
+	return context.WithValue(ctx, types.TenantRoleContextKey, types.TenantRoleAdmin)
+}
+
+func deptAdminCtx(ctx context.Context) context.Context {
+	parentID := uint64(1)
+	ctx = context.WithValue(ctx, types.TenantInfoContextKey, &types.Tenant{ID: 7, ParentID: &parentID})
+	return context.WithValue(ctx, types.TenantRoleContextKey, types.TenantRoleAdmin)
+}
+
+// A shared agent parses in its owner's workspace; even a company admin must not
+// override the owner's parser engine for a shared agent. Meanwhile non-company-admins
+// are also stripped from selecting arbitrary parser engines in their own workspace.
 func TestUploadTemporaryDocumentIgnoresCallerEngineForSharedAgents(t *testing.T) {
 	shared := &engineTestDocuments{}
 	h := &Handler{
@@ -63,13 +78,18 @@ func TestUploadTemporaryDocumentIgnoresCallerEngineForSharedAgents(t *testing.T)
 		agentShareService:  &resolveAgentShareStub{agent: &types.CustomAgent{ID: "shared-agent", TenantID: 84}},
 		customAgentService: &resolveOwnAgentStub{err: context.Canceled},
 	}
-	uploadWithEngine(t, h, "shared-agent")
+	uploadWithEngine(t, h, "shared-agent", companyRootAdminCtx)
 	require.Equal(t, uint64(84), shared.options.ResourceTenantID)
 	require.Empty(t, shared.options.ParserEngine)
 
-	own := &engineTestDocuments{}
-	h.temporaryDocuments = own
+	ownAdmin := &engineTestDocuments{}
+	h.temporaryDocuments = ownAdmin
 	h.customAgentService = &resolveOwnAgentStub{agent: &types.CustomAgent{ID: "own-agent", TenantID: 7}}
-	uploadWithEngine(t, h, "own-agent")
-	require.Equal(t, "mineru_cloud", own.options.ParserEngine, "the caller's own workspace keeps its choice")
+	uploadWithEngine(t, h, "own-agent", companyRootAdminCtx)
+	require.Equal(t, "mineru_cloud", ownAdmin.options.ParserEngine, "company admin in own workspace keeps explicit parser engine")
+
+	ownDeptAdmin := &engineTestDocuments{}
+	h.temporaryDocuments = ownDeptAdmin
+	uploadWithEngine(t, h, "own-agent", deptAdminCtx)
+	require.Empty(t, ownDeptAdmin.options.ParserEngine, "non-company-admin cannot specify custom parser_engine on temporary document upload")
 }

@@ -88,3 +88,76 @@ func TestCreateKnowledgeBaseIgnoresInactiveDefault(t *testing.T) {
 	assert.Equal(t, "model-live", kb.SummaryModelID,
 		"停用模型不可作默认；应落到第一个可用模型")
 }
+
+func activeEmbeddingModel(id string, isDefault bool) *types.Model {
+	return &types.Model{
+		ID:        id,
+		TenantID:  1,
+		Name:      "embed-" + id,
+		Type:      types.ModelTypeEmbedding,
+		Status:    types.ModelStatusActive,
+		IsDefault: isDefault,
+	}
+}
+
+func TestCreateKnowledgeBaseBindsDefaultEmbeddingModelForRAG(t *testing.T) {
+	repo := newFakeKBRepo()
+	svc := newKBServiceWithModels(repo,
+		activeChatModel("chat-def", true),
+		activeEmbeddingModel("embed-def", true),
+		activeEmbeddingModel("embed-other", false),
+	)
+
+	kb, err := svc.CreateKnowledgeBase(ctxWithTenant(1), &types.KnowledgeBase{
+		Name:             "rag-kb",
+		IndexingStrategy: types.IndexingStrategy{VectorEnabled: true, KeywordEnabled: true},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "embed-def", kb.EmbeddingModelID,
+		"RAG 知识库未显式传入 EmbeddingModelID 时必须自动绑定公司默认 Embedding 模型")
+	assert.Equal(t, "embed-def", repo.rows[kb.ID].EmbeddingModelID)
+}
+
+func TestCreateKnowledgeBaseKeepsExplicitEmbeddingModel(t *testing.T) {
+	repo := newFakeKBRepo()
+	svc := newKBServiceWithModels(repo,
+		activeChatModel("chat-def", true),
+		activeEmbeddingModel("embed-def", true),
+		activeEmbeddingModel("embed-explicit", false),
+	)
+
+	kb, err := svc.CreateKnowledgeBase(ctxWithTenant(1), &types.KnowledgeBase{
+		Name:             "rag-kb",
+		EmbeddingModelID: "embed-explicit",
+		IndexingStrategy: types.IndexingStrategy{VectorEnabled: true},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "embed-explicit", kb.EmbeddingModelID)
+}
+
+func TestCreateKnowledgeBaseSkipsEmbeddingForWikiOnlyKB(t *testing.T) {
+	repo := newFakeKBRepo()
+	svc := newKBServiceWithModels(repo,
+		activeChatModel("chat-def", true),
+		activeEmbeddingModel("embed-def", true),
+	)
+
+	kb, err := svc.CreateKnowledgeBase(ctxWithTenant(1), &types.KnowledgeBase{
+		Name:             "wiki-kb",
+		IndexingStrategy: types.IndexingStrategy{WikiEnabled: true},
+	})
+	require.NoError(t, err)
+	assert.Empty(t, kb.EmbeddingModelID, "纯 Wiki 知识库不需要 Embedding 模型，不应强制绑定")
+}
+
+func TestCreateKnowledgeBaseWithoutEmbeddingModelStaysEmpty(t *testing.T) {
+	repo := newFakeKBRepo()
+	svc := newKBServiceWithModels(repo, activeChatModel("chat-def", true))
+
+	kb, err := svc.CreateKnowledgeBase(ctxWithTenant(1), &types.KnowledgeBase{
+		Name:             "rag-no-embed",
+		IndexingStrategy: types.IndexingStrategy{VectorEnabled: true},
+	})
+	require.NoError(t, err)
+	assert.Empty(t, kb.EmbeddingModelID)
+}

@@ -55,6 +55,7 @@ type Handler struct {
 	// handshake (browser WebSocket upgrades cannot send Authorization).
 	userService   interfaces.UserService
 	memberService interfaces.TenantMemberService
+	orgService    interfaces.OrgStructureService
 	// systemSettings feeds the org-structure gate inside the shared
 	// authenticateJWTUser path (阶段 1d，任务58/A52)。Nil-safe.
 	systemSettings interfaces.SystemSettingService
@@ -172,6 +173,9 @@ func NewHandler(
 			imageResolver,
 			modelService,
 		),
+	}
+	if h.attachmentProcessor != nil && tenantService != nil {
+		h.attachmentProcessor.SetTenantService(tenantService)
 	}
 	if forkService != nil {
 		h.forkService = forkService
@@ -701,6 +705,30 @@ func (h *Handler) setSessionPinned(c *gin.Context, pinned bool) {
 // SetCollaborationStopper persists stops independently of the live stream owner.
 func (h *Handler) SetCollaborationStopper(stop func(context.Context, string, string) error) {
 	h.stopCollaboration = stop
+}
+
+// SetOrgService wires OrgStructureService for company-admin privilege checks in session endpoints.
+func (h *Handler) SetOrgService(orgSvc interfaces.OrgStructureService) {
+	h.orgService = orgSvc
+}
+
+func (h *Handler) callerIsCompanyAdmin(ctx context.Context) bool {
+	if types.IsSystemAdminFromContext(ctx) {
+		return true
+	}
+	if h.orgService != nil {
+		if userID, ok := types.UserIDFromContext(ctx); ok && userID != "" {
+			if isAdmin, err := h.orgService.IsCompanyAdmin(ctx, userID); err == nil {
+				return isAdmin
+			}
+		}
+	}
+	tenant, ok := types.TenantInfoFromContext(ctx)
+	if !ok || tenant == nil || tenant.ParentID != nil {
+		return false
+	}
+	role := types.TenantRoleFromContext(ctx)
+	return role == types.TenantRoleOwner || role == types.TenantRoleAdmin
 }
 
 func validateSessionTitle(title string) error {

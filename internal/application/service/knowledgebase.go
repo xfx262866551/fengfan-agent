@@ -245,6 +245,14 @@ func (s *knowledgeBaseService) CreateKnowledgeBase(ctx context.Context,
 			logger.Infof(ctx, "Knowledge base %s auto-bound to workspace default chat model %s", kb.ID, modelID)
 		}
 	}
+	// 任务152/P1-5：启用检索索引（RAG）或 FAQ 的新建知识库若未指定 EmbeddingModelID，
+	// 同步自动绑定公司默认 Embedding 模型，避免创建后立即触发列表页缺向量模型提示。
+	if strings.TrimSpace(kb.EmbeddingModelID) == "" && (kb.NeedsEmbeddingModel() || kb.Type == types.KnowledgeBaseTypeFAQ) {
+		if modelID := s.defaultEmbeddingModelID(ctx); modelID != "" {
+			kb.EmbeddingModelID = modelID
+			logger.Infof(ctx, "Knowledge base %s auto-bound to workspace default embedding model %s", kb.ID, modelID)
+		}
+	}
 
 	logger.Infof(ctx, "Creating knowledge base, ID: %s, tenant ID: %d, name: %s", kb.ID, kb.TenantID, kb.Name)
 
@@ -270,6 +278,14 @@ func (s *knowledgeBaseService) CreateKnowledgeBase(ctx context.Context,
 // 与后端问答回退、前端就绪判定是同一口径——三处必须一致，否则又会出现
 // 「前端说没配、后端却能答」的矛盾。
 func (s *knowledgeBaseService) defaultChatModelID(ctx context.Context) string {
+	return s.defaultModelIDByType(ctx, types.ModelTypeKnowledgeQA)
+}
+
+func (s *knowledgeBaseService) defaultEmbeddingModelID(ctx context.Context) string {
+	return s.defaultModelIDByType(ctx, types.ModelTypeEmbedding)
+}
+
+func (s *knowledgeBaseService) defaultModelIDByType(ctx context.Context, modelType types.ModelType) string {
 	if s.modelService == nil {
 		return ""
 	}
@@ -277,7 +293,7 @@ func (s *knowledgeBaseService) defaultChatModelID(ctx context.Context) string {
 	if err != nil || len(models) == 0 {
 		return ""
 	}
-	if model := types.PickDefaultModel(models, types.ModelTypeKnowledgeQA); model != nil {
+	if model := types.PickDefaultModel(models, modelType); model != nil {
 		return model.ID
 	}
 	return ""

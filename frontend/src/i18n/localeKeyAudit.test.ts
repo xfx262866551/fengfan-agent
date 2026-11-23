@@ -397,6 +397,8 @@ test('enterprise components contain no dead literal t() or $t() keys across all 
     'views/platform/ExternalDataSources.vue',
     'views/platform/MarketingTools.vue',
     'views/platform/OperationsStats.vue',
+    'views/platform/OperationsDashboard.vue',
+    'views/settings/ModelPoolSettings.vue',
     'views/chat/components/tool-results/MarketingImageResult.vue',
     'views/chat/components/tool-results/DocumentWorkflowResult.vue',
     'views/chat/components/tool-results/ExternalDBResult.vue',

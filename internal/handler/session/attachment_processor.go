@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/common"
 	"github.com/Tencent/WeKnora/internal/infrastructure/docparser"
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -35,6 +36,12 @@ type AttachmentProcessor struct {
 	documentReader interfaces.DocumentReader
 	imageResolver  *docparser.ImageResolver
 	modelService   interfaces.ModelService // used to obtain the ASR model
+	tenantService  interfaces.TenantService
+}
+
+// SetTenantService wires TenantService so department workspaces inherit the company root parser overrides.
+func (p *AttachmentProcessor) SetTenantService(ts interfaces.TenantService) {
+	p.tenantService = ts
 }
 
 // NewAttachmentProcessor creates an AttachmentProcessor with the given dependencies.
@@ -250,7 +257,7 @@ func (p *AttachmentProcessor) processWithDocumentReader(
 			parserEngine = s
 		}
 	}
-	overrides := getParserEngineOverridesFromContext(ctx)
+	overrides := p.parserEngineOverridesFromContext(ctx)
 
 	// Engines that parse in this process (anydoc, MinerU, ...) are resolved
 	// through the registry so a chat attachment honours the same engine rules
@@ -336,14 +343,16 @@ func isValidFileType(fileName string) bool {
 	return false
 }
 
-// getParserEngineOverridesFromContext returns parser engine overrides from tenant in context.
-func getParserEngineOverridesFromContext(ctx context.Context) map[string]string {
+// parserEngineOverridesFromContext resolves parser engine overrides via CompanyParserEngineOverrides
+// (root tenant overrides first, current tenant fallback).
+func (p *AttachmentProcessor) parserEngineOverridesFromContext(ctx context.Context) map[string]string {
+	var current *types.Tenant
 	if v := ctx.Value(types.TenantInfoContextKey); v != nil {
-		if tenant, ok := v.(*types.Tenant); ok && tenant != nil && tenant.ParserEngineConfig != nil {
-			return tenant.ParserEngineConfig.ToOverridesMap()
+		if tenant, ok := v.(*types.Tenant); ok {
+			current = tenant
 		}
 	}
-	return nil
+	return service.CompanyParserEngineOverrides(ctx, p.tenantService, current)
 }
 
 // DecodeBase64Attachment decodes a base64 attachment payload, stripping any data URI prefix.

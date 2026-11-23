@@ -2529,18 +2529,18 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
             </div>
           </div>
           <p v-if="kbInfo?.description" class="document-subtitle">{{ kbInfo.description }}</p>
-          <p v-if="canEdit && unsupportedFileTypes.length" class="parser-hint" @click="goToParserSettings">
+          <p v-if="canEdit && unsupportedFileTypes.length" class="parser-hint" :class="{ 'is-readonly': !authStore.isCompanyAdmin }" @click="authStore.isCompanyAdmin ? goToParserSettings() : undefined">
             <t-icon name="info-circle" class="parser-hint-icon" />
             <span>{{$t('knowledgeBase.unsupportedTypesHint', {
               types: unsupportedFileTypes.map(t => '.' + t).join('、')
             })
               }}</span>
-            <span class="parser-hint-link">{{ $t('knowledgeBase.goToParserSettings') }} →</span>
+            <span v-if="authStore.isCompanyAdmin" class="parser-hint-link">{{ $t('knowledgeBase.goToParserSettings') }} →</span>
           </p>
-          <p v-if="missingStorageEngine" class="storage-engine-warning" @click="handleOpenKBSettings">
+          <p v-if="missingStorageEngine" class="storage-engine-warning" :class="{ 'is-readonly': !authStore.isCompanyAdmin }" @click="authStore.isCompanyAdmin ? handleOpenKBSettings() : undefined">
             <t-icon name="info-circle" class="warning-icon" />
             <span>{{ $t('knowledgeBase.missingStorageEngine') }}</span>
-            <span class="warning-link">{{ $t('knowledgeBase.goToStorageSettings') }} →</span>
+            <span v-if="authStore.isCompanyAdmin" class="warning-link">{{ $t('knowledgeBase.goToStorageSettings') }} →</span>
           </p>
         </div>
       </div>
@@ -3466,12 +3466,16 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
     cursor: pointer;
     transition: color var(--app-motion-fast) ease;
 
-    &:hover {
+    &:hover:not(.is-readonly) {
       color: var(--td-warning-color-active);
 
       .parser-hint-link {
         text-decoration: underline;
       }
+    }
+
+    &.is-readonly {
+      cursor: default;
     }
 
     .parser-hint-icon {
@@ -3497,12 +3501,16 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
     cursor: pointer;
     transition: color var(--app-motion-fast) ease;
 
-    &:hover {
+    &:hover:not(.is-readonly) {
       color: var(--td-warning-color-active);
 
       .warning-link {
         text-decoration: underline;
       }
+    }
+
+    &.is-readonly {
+      cursor: default;
     }
 
     .warning-icon {

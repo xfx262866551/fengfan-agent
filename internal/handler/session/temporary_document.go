@@ -69,7 +69,11 @@ func (h *Handler) UploadTemporaryDocument(c *gin.Context) {
 		return
 	}
 	ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(fileHeader.Filename)), ".")
-	options := types.TemporaryDocumentCreateOptions{ParserEngine: strings.TrimSpace(c.PostForm("parser_engine"))}
+	requestedEngine := strings.TrimSpace(c.PostForm("parser_engine"))
+	if !h.callerIsCompanyAdmin(ctx) {
+		requestedEngine = ""
+	}
+	options := types.TemporaryDocumentCreateOptions{ParserEngine: requestedEngine}
 	if agent != nil {
 		options.ResourceTenantID = resourceTenantID
 		// A shared agent parses in its owner's workspace, with the parser

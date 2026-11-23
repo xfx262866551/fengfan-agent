@@ -437,19 +437,29 @@ func (h *SystemHandler) getDocReaderConnInfo() (addr, transport string) {
 // @x-agent-hint "Lists parser engine names, supported file extensions and availability. Choose an available engine supporting every requested file type before setting parser_engine in knowledge_base.update. Never guess an engine name."
 // @Router       /system/parser-engines [get]
 func (h *SystemHandler) ListParserEngines(c *gin.Context) {
-	var overrides map[string]string
+	var currentTenant *types.Tenant
 	if v, exists := c.Get(types.TenantInfoContextKey.String()); exists {
 		if tenant, ok := v.(*types.Tenant); ok && tenant != nil {
-			if tenant.ParserEngineConfig != nil {
-				overrides = tenant.ParserEngineConfig.ToOverridesMap()
-			}
-			if creds := tenant.Credentials.GetWeKnoraCloud(); creds != nil {
-				if overrides == nil {
-					overrides = make(map[string]string)
-				}
-				overrides["weknoracloud_app_id"] = creds.AppID
-			}
+			currentTenant = tenant
 		}
+	}
+	overrides := service.CompanyParserEngineOverrides(c.Request.Context(), h.tenantSvc, currentTenant)
+	var weKnoraCreds *types.WeKnoraCloudCredentials
+	if h.tenantSvc != nil {
+		if root, err := h.tenantSvc.GetCompanyRootTenant(c.Request.Context()); err == nil && root != nil {
+			weKnoraCreds = root.Credentials.GetWeKnoraCloud()
+		}
+	}
+	if weKnoraCreds == nil && currentTenant != nil {
+		weKnoraCreds = currentTenant.Credentials.GetWeKnoraCloud()
+	}
+	if weKnoraCreds != nil {
+		copied := make(map[string]string, len(overrides)+1)
+		for k, v := range overrides {
+			copied[k] = v
+		}
+		copied["weknoracloud_app_id"] = weKnoraCreds.AppID
+		overrides = copied
 	}
 
 	reader, docreaderAddr, docreaderTransport := h.resolveDocReader(c.Request.Context(), overrides)
@@ -964,6 +974,10 @@ type StorageCheckResponse struct {
 // @Success      200   {object}  StorageCheckResponse
 // @Router       /system/storage-engine-check [post]
 func (h *SystemHandler) CheckStorageEngine(c *gin.Context) {
+	if !callerIsCompanyAdmin(c.Request.Context(), h.orgService) {
+		c.JSON(http.StatusForbidden, gin.H{"code": 1, "msg": "存储引擎配置仅公司管理员可操作"})
+		return
+	}
 	ctx := logger.CloneContext(c.Request.Context())
 
 	var req StorageCheckRequest

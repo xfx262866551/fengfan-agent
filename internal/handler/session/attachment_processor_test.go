@@ -9,9 +9,38 @@ import (
 	"unicode/utf8"
 
 	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+type attachmentScopeTenantService struct {
+	interfaces.TenantService
+	root *types.Tenant
+}
+
+func (s *attachmentScopeTenantService) GetCompanyRootTenant(context.Context) (*types.Tenant, error) {
+	return s.root, nil
+}
+
+func TestAttachmentProcessorInheritsCompanyRootParserOverrides(t *testing.T) {
+	p := &AttachmentProcessor{}
+	p.SetTenantService(&attachmentScopeTenantService{
+		root: &types.Tenant{
+			ID: 1,
+			ParserEngineConfig: &types.ParserEngineConfig{
+				MinerUEndpoint: "https://mineru.company.example",
+				MinerUAPIKey:   "root-mineru-key",
+			},
+		},
+	})
+	parentID := uint64(1)
+	dept := &types.Tenant{ID: 11, ParentID: &parentID}
+	ctx := context.WithValue(context.Background(), types.TenantInfoContextKey, dept)
+	overrides := p.parserEngineOverridesFromContext(ctx)
+	require.Equal(t, "https://mineru.company.example", overrides["mineru_endpoint"])
+	require.Equal(t, "root-mineru-key", overrides["mineru_api_key"])
+}
 
 func TestProcessTextFileKeepsSmallFilesWhole(t *testing.T) {
 	attachment := &types.MessageAttachment{}

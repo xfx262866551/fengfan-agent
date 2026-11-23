@@ -1361,11 +1361,14 @@ func (h *TenantHandler) UpdateTenantKV(c *gin.Context) {
 			return
 		}
 	}
-	// 任务147/A73⑧：解析引擎是公司级基础设施配置，只允许公司管理员写入。
-	// 部门 admin 原先可以进来改自己租户的 parser_engine_config，收口后拒绝——
-	// 否则部门可以自配 MinerU/PaddleOCR 端点绕过公司策略。
-	if key == "parser-engine-config" && !callerIsCompanyAdmin(ctx, h.orgService) {
-		c.Error(errors.NewForbiddenError("解析引擎配置仅公司管理员可修改"))
+	// 任务147/A73⑧ + 任务152/P1-4：解析引擎与存储引擎属于公司级基础设施配置，
+	// 只允许公司管理员写入；部门 admin 无权改写本部门的存储或解析策略。
+	if (key == "parser-engine-config" || key == "storage-engine-config") && !callerIsCompanyAdmin(ctx, h.orgService) {
+		msg := "解析引擎配置仅公司管理员可修改"
+		if key == "storage-engine-config" {
+			msg = "存储引擎配置仅公司管理员可修改"
+		}
+		c.Error(errors.NewForbiddenError(msg))
 		return
 	}
 

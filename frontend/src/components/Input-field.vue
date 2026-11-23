@@ -1187,7 +1187,13 @@ const ensureModelSelection = () => {
 watch(
   [selectedAgentId, () => settingsStore.selectedAgentSourceTenantId, agentModelId],
   ([, , newModelId]) => {
-    if (!newModelId || newModelId.trim() === '') return;
+    if (!newModelId || newModelId.trim() === '') {
+      const fallback = pickDefaultChatModel()?.id || '';
+      if (selectedModelId.value !== fallback) {
+        selectedModelId.value = fallback;
+      }
+      return;
+    }
     if (newModelId !== selectedModelId.value) {
       selectedModelId.value = newModelId;
     }
@@ -1195,32 +1201,22 @@ watch(
   { immediate: true }
 );
 
-const handleGoToConversationModels = () => {
-  router.push('/platform/settings');
-  setTimeout(() => {
-    const event = new CustomEvent('settings-nav', {
-      detail: { section: 'models', subsection: 'chat' },
-    });
-    window.dispatchEvent(event);
-  }, 100);
-};
-
 const selectedModel = computed(() => {
   return availableModels.value.find(model => model.id === selectedModelId.value);
 });
 
 // 嵌入宿主（侧边助手 / 公开嵌入）传入的模型只作为**能力来源**：
 // 它决定思考档位与视觉判断，不再是一个用户可切换的选择。
-const embeddedPickedModel = computed(() => props.modelId
+const embeddedPickedModel = computed(() => (typeof props !== 'undefined' && props.modelId)
   ? availableModels.value.find(model => model.id === props.modelId) : undefined);
 const embeddedDefaultModel = computed(() =>
-  availableModels.value.find(model => model.id === props.defaultModelId) || availableModels.value[0]);
+  availableModels.value.find(model => model.id === (typeof props !== 'undefined' ? props.defaultModelId : undefined)) || availableModels.value[0]);
 const composerModel = computed(() => {
-  if (!props.embeddedMode) return selectedModel.value;
+  if (typeof props === 'undefined' || !props.embeddedMode) return selectedModel.value;
   return embeddedPickedModel.value || embeddedDefaultModel.value;
 });
 
-const reasoningLevels = computed(() => supportedLevels(selectedModel.value?.capabilities));
+const reasoningLevels = computed(() => supportedLevels(composerModel.value?.capabilities));
 const agentReasoningLevel = computed(() => clampLevel(
   levelFromLegacy(currentAgentConfig.value?.thinking, currentAgentConfig.value?.reasoning_effort),
   reasoningLevels.value,
@@ -1233,10 +1229,10 @@ const selectReasoningLevel = (level: ReasoningLevel) => {
   settingsStore.reasoningEffortOverride = level === agentReasoningLevel.value ? '' : level;
   showReasoningSelector.value = false;
 };
-watch([selectedModel, reasoningLevels, () => settingsStore.reasoningEffortOverride, () => settingsStore._isApplyingSessionState], () => {
+watch([composerModel, reasoningLevels, () => settingsStore.reasoningEffortOverride, () => settingsStore._isApplyingSessionState], () => {
   // Wait for model resources during session restoration. Once known, an
   // unsupported override returns to inheritance instead of inventing a level.
-  if (!settingsStore._isApplyingSessionState && selectedModel.value && settingsStore.reasoningEffortOverride
+  if (!settingsStore._isApplyingSessionState && composerModel.value && settingsStore.reasoningEffortOverride
     && !reasoningLevels.value.includes(settingsStore.reasoningEffortOverride)) {
     settingsStore.reasoningEffortOverride = '';
   }

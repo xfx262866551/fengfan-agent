@@ -265,7 +265,7 @@
       </div>
 
       <!-- 模型配置 -->
-      <div v-show="currentSection === 'models'" class="section">
+      <div v-if="canConfigureInfrastructure" v-show="currentSection === 'models'" class="section">
         <KBModelConfig
           ref="modelConfigRef"
           v-if="formData"
@@ -279,7 +279,7 @@
       </div>
 
       <!-- VectorStore 绑定 -->
-      <div v-show="currentSection === 'vectorStore'" class="section">
+      <div v-if="canConfigureInfrastructure" v-show="currentSection === 'vectorStore'" class="section">
         <KBVectorStoreSettings
           v-if="formData"
           :mode="editorMode"
@@ -328,7 +328,7 @@
       </div>
 
       <!-- 解析引擎 -->
-      <div v-if="!isFAQ && formData && currentSection === 'parser'" class="section">
+      <div v-if="canConfigureInfrastructure && !isFAQ && formData && currentSection === 'parser'" class="section">
         <KBParserSettings
           :parser-engine-rules="formData.chunkingConfig.parserEngineRules"
           @update:parser-engine-rules="handleParserEngineRulesUpdate"
@@ -336,7 +336,7 @@
       </div>
 
       <!-- 存储引擎 -->
-      <div v-if="!isFAQ && formData && currentSection === 'storage'" class="section">
+      <div v-if="canConfigureInfrastructure && !isFAQ && formData && currentSection === 'storage'" class="section">
         <KBStorageSettings
           :storage-backend-id="formData.storageBackendId"
           :storage-provider="formData.storageProvider"
@@ -1593,13 +1593,17 @@ const validateForm = (): boolean => {
   const needsEmbedding = formData.value.indexingStrategy?.vectorEnabled || formData.value.indexingStrategy?.keywordEnabled
   if (needsEmbedding && !formData.value.modelConfig.embeddingModelId) {
     MessagePlugin.warning(t('knowledgeEditor.indexing.embeddingRequired'))
-    currentSection.value = 'models'
+    if (canConfigureInfrastructure.value) {
+      currentSection.value = 'models'
+    }
     return false
   }
 
   if (!formData.value.modelConfig.llmModelId) {
     MessagePlugin.warning(t('knowledgeEditor.messages.summaryRequired'))
-    currentSection.value = 'models'
+    if (canConfigureInfrastructure.value) {
+      currentSection.value = 'models'
+    }
     return false
   }
 
@@ -1998,10 +2002,14 @@ const doSubmit = async () => {
     const code = error?.response?.data?.error?.code ?? error?.code
     if (code === 2200) {
       MessagePlugin.error(t('knowledgeEditor.errors.vectorStoreBindingInvalid'))
-      currentSection.value = 'vectorStore'
+      if (canConfigureInfrastructure.value) {
+        currentSection.value = 'vectorStore'
+      }
     } else if (code === 2201) {
       MessagePlugin.error(t('knowledgeEditor.errors.vectorStoreUnavailable'))
-      currentSection.value = 'vectorStore'
+      if (canConfigureInfrastructure.value) {
+        currentSection.value = 'vectorStore'
+      }
     } else {
       MessagePlugin.error(error?.message || t('common.operationFailed'))
     }

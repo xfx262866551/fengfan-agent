@@ -399,11 +399,15 @@ def main() -> int:
         def g_go_tests() -> tuple[bool, list[str]]:
             cmds = [
                 ("agent/tools", 'go test -tags sqlite_fts5 ./internal/agent/tools -run "TestMarketingImage|TestDocumentWorkflow|TestQueryExternalDB|TestPersistArtifact|TestExternalDB|TestAvailableToolDefinitionsDeclareModelHandlePolicies" -count=1'),
+                ("pool(-race)", 'go test -tags sqlite_fts5 -race ./internal/models/pool -count=1'),
+                ("metering(-race)", 'go test -tags sqlite_fts5 -race ./internal/models/metering -count=1'),
                 ("container", 'go test -tags sqlite_fts5 ./internal/container -run "TestPostgresDSNBuilderSupportsSSLMode|TestValidateStartupSecurity|TestAutoMigrateStrictFailFast" -count=1'),
-                ("service(-race)", 'go test -tags sqlite_fts5 -race ./internal/application/service -run "TestAgentServiceMarketingImageLastConcurrentNoRace|TestDemoSeedDisabledInReleaseUnlessExplicitlyEnabled|TestUserServiceJWTSecretRejectedInReleaseMode|TestSQLChecker|TestUpdateConnectionTargetInvalidatesReadOnlyStatus|TestExternalDSDeptAdminWriteForbidden|TestRunQueryResolvesCompanyScopeFromDept|TestDingTalk|TestDocumentWorkflow|TestDeleteStore_Guard" -count=1'),
+                ("service(-race)", 'go test -tags sqlite_fts5 -race ./internal/application/service -run "TestAgentServiceMarketingImageLastConcurrentNoRace|TestDemoSeedDisabledInReleaseUnlessExplicitlyEnabled|TestUserServiceJWTSecretRejectedInReleaseMode|TestSQLChecker|TestUpdateConnectionTargetInvalidatesReadOnlyStatus|TestExternalDSDeptAdminWriteForbidden|TestRunQueryResolvesCompanyScopeFromDept|TestDingTalk|TestDocumentWorkflow|TestDeleteStore_Guard|TestCompanyParserEngineOverridesInheritsRootTenant|TestOps|TestResolveScope|TestPoolUsageRecorder|TestEstimateCost|TestEstimatedCost|TestChatRecording|TestChatResolver|TestPreferDefaultPool|TestPoolFor|TestMarketingLiveImageGen|TestCreateKnowledgeBaseBindsDefault|TestCreateKnowledgeBaseKeepsExplicit|TestCreateKnowledgeBaseSkipsEmbedding|TestCreateKnowledgeBaseWithout" -count=1'),
+                ("chat_pipeline(-race)", 'go test -tags sqlite_fts5 -race ./internal/application/service/chat_pipeline -run "TestRecording|TestPipelineSkipsSecondUsage" -count=1'),
                 ("service(skills)", 'go test -tags sqlite_fts5 ./internal/application/service -run "TestUpgradeKeepsThePreviousVersionServingWhileItRuns|TestFailedUpgradeLeavesThePreviousVersionServing|TestFirstInstallServesNothingUntilItIsReady" -count=1'),
-                ("repository", 'go test -tags sqlite_fts5 ./internal/application/repository -run "TestGetPreviousRun|TestKnowledgeBase_VectorStoreID|TestCountByVectorStoreID|TestListModelUsages_KnowledgeBase|TestCountByModelID_KnowledgeBase|TestQuestionModelUsageBlocksDeletionUntilUnbound|TestCreateWikiPageRequiresActiveKnowledgeBase" -count=1'),
-                ("handler", 'go test -tags sqlite_fts5 ./internal/handler -run "TestDeploymentCapabilityKeysMatchFrontend|TestBatchDownloadKnowledge" -count=1'),
+                ("repository", 'go test -tags sqlite_fts5 ./internal/application/repository -run "TestGetPreviousRun|TestKnowledgeBase_VectorStoreID|TestCountByVectorStoreID|TestListModelUsages_KnowledgeBase|TestCountByModelID_KnowledgeBase|TestQuestionModelUsageBlocksDeletionUntilUnbound|TestCreateWikiPageRequiresActiveKnowledgeBase|TestPool|TestEmbeddingPool|TestGetDefaultPool" -count=1'),
+                ("handler", 'go test -tags sqlite_fts5 ./internal/handler -run "TestDeploymentCapabilityKeysMatchFrontend|TestBatchDownloadKnowledge|TestPool|TestCheckStorageEngine|TestUpdateTenantKV|TestListParserEngines" -count=1'),
+                ("handler/session", 'go test -tags sqlite_fts5 ./internal/handler/session -run "TestParseQARequestClearsClientSummaryModelID|TestUploadTemporaryDocument|TestAttachmentProcessor" -count=1'),
                 ("database", 'go test -tags sqlite_fts5 ./internal/database/... -count=1'),
                 ("router", 'go test -tags sqlite_fts5 ./internal/router -run "TestBuildCORSConfigFromEnv|TestRegisterDingTalkSSORoutes|TestExternalDSEndToEnd" -count=1'),
             ]
@@ -458,6 +462,15 @@ def main() -> int:
             "src/views/chat/sessionLoad.test.ts",
             "src/views/automation/automationEditorLifecycle.test.ts",
             "src/views/integrations/apiIntegrationMount.test.ts",
+            "src/utils/kbReadiness.test.ts",
+            "src/components/Input-field.reasoningPlacement.test.ts",
+            "src/components/Input-field.focus.test.mjs",
+            "src/components/Input-field.reasoning.test.ts",
+            "src/utils/knowledgeSections.test.ts",
+            "src/config/settingsAccess.test.ts",
+            "src/api/operations.test.ts",
+            "src/components/modelEditorFlow.test.ts",
+            "src/views/knowledge/KnowledgeBaseParserHint.test.ts",
         ]
         for glob_pat in ["AgentStreamDisplay.*.test.*"]:
             for m in sorted((fe_dir / "src" / "views" / "chat" / "components").glob(glob_pat)):
