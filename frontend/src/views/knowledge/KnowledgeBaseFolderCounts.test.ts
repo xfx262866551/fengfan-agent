@@ -80,6 +80,11 @@ async function setup(t: TestContext, tree: unknown) {
     '@/hooks/useMarqueeSelect': { useMarqueeSelect: () => ({}) },
     '@/composables/useAssistantPageContext': { useAssistantPageContext() {} },
     '@/utils/kbPermission': {}, '@/utils/knowledgeDeletion': {}, '@/utils/knowledgeTrace': {},
+    // 任务150/A76：上传前置校验改用共享就绪判定（本测试只关心文件夹计数）。
+    '@/utils/kbReadiness': {
+      evaluateKbReadiness: () => ({ canChat: true, canIngest: true, canEmbed: true }),
+      fallbackFromModels: () => ({}),
+    },
     '@/utils/knowledgeProcessingStall': stall, '@/api/wiki': {}, '@/api/knowledge-base': {},
     '@/api/knowledge-base/index': { listKnowledgeFolders, listKnowledgeTags: async () => ({ data: { data: [], total: 0 } }) },
   })

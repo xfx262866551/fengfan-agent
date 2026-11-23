@@ -83,6 +83,12 @@ async function setup(t: TestContext, kbsByCall: any[][]) {
     '@/utils/resourceSorting': { sortResourcesWithinGroups: (items: any[]) => items },
     '@/utils/card-list-badge': { shouldShowResourceOriginBadge: () => false },
     '@/utils/kbPermission': { permissionCanManageKB: () => true },
+    // 任务150/A76：列表页就绪判定改用共享模块（本测试只关心最近访问计数）。
+    '@/utils/kbReadiness': {
+      evaluateKbReadiness: () => ({ canChat: true, canIngest: true, canEmbed: true }),
+      fallbackFromModels: () => ({}),
+      isKbFullyReady: () => true,
+    },
     '@/config/contextualGuides': { isContextualGuideDone: () => true, markContextualGuideDone() {} },
     '@/composables/useTenantModelReadiness': { useTenantModelReadiness: () => ({
       loaded: vue.ref(true), isReadyForDocumentKb: vue.computed(() => true),

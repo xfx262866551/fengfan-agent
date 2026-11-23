@@ -6593,6 +6593,12 @@ export default {
     sharedToOrgs: '已共享给 {count} 个空间',
     uninitializedBanner: '部分知识库尚未初始化，需要先在设置中配置模型信息才能添加知识文档',
     uninitializedBannerAdmin: '部分知识库尚未初始化。模型由公司管理员统一配置，请联系管理员配置模型后再添加知识文档。',
+    // 任务150/A76：横幅分级——缺对话模型（公司默认会兜底）与缺上传能力分开说。
+    // 信息条：问答有公司默认兜底，只是暂时不能上传（不阻断）
+    bannerChatFallback: '{count} 个知识库未单独绑定对话模型：问答将使用公司默认模型，上传文档前需为其绑定模型',
+    // 警告条：连问答都没有可用模型（公司也没配默认），完全不可用
+    bannerIngestBlocked: '{count} 个知识库尚无可用对话模型，暂时无法问答与上传文档：{names}',
+    bannerBindModel: '去绑定',
     features: {
       knowledgeGraph: '知识图谱',
       multimodal: '多模态',
@@ -9053,8 +9059,10 @@ export default {
     questionsRegenerated: '辅助召回问题已更新',
     staleGeneratedQuestions: '问题基于编辑前内容生成，可按需重新生成',
     noGeneratedQuestions: '暂无辅助召回问题',
-    notInitialized: '该知识库尚未完成初始化配置，请先前往设置页面配置模型信息后再上传文件',
-    notInitializedAdmin: '该知识库尚未完成初始化配置。模型由公司管理员统一配置，请联系管理员配置模型后再上传文件。',
+    notInitialized: '该知识库未绑定对话模型，问答将使用公司默认模型；上传文档前需由管理员为该库指定模型',
+    notInitializedAdmin: '该知识库未绑定对话模型。可在「设置 → 模型管理」验证模型后，回到库设置为其绑定',
+    notInitializedEmbedding: '该知识库未绑定向量模型，无法建立索引与检索；请联系管理员为该库指定向量模型',
+    notInitializedEmbeddingAdmin: '该知识库未绑定向量模型。请在「设置 → 模型管理」确认向量模型后，回到库设置为该库绑定',
     missingStorageEngine: '该知识库尚未选择存储引擎，请先前往设置页面配置存储引擎后再上传内容。',
     missingStorageEngineUpload: '请先配置存储引擎后再上传内容',
     goToStorageSettings: '前往配置',

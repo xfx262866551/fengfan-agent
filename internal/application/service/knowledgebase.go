@@ -233,6 +233,19 @@ func (s *knowledgeBaseService) CreateKnowledgeBase(ctx context.Context,
 		kb.QuestionGenerationConfig.ModelID = id
 	}
 
+	// 任务150/A76 改动 E1：建库时若未显式指定对话模型，自动绑定公司默认模型。
+	//
+	// 为什么必须在这里补：任务147 把模型配置收归公司管理员后，前端建库不再传
+	// summary_model_id（选模入口已移除），于是新库一律是空模型 → 列表页显示未就绪、
+	// 上传后摘要在 knowledge_process.go:1697 直接失败。
+	// 在建库这一处补上，新库从出生就是完整的；已有库不被覆盖（显式绑定优先）。
+	if strings.TrimSpace(kb.SummaryModelID) == "" {
+		if modelID := s.defaultChatModelID(ctx); modelID != "" {
+			kb.SummaryModelID = modelID
+			logger.Infof(ctx, "Knowledge base %s auto-bound to workspace default chat model %s", kb.ID, modelID)
+		}
+	}
+
 	logger.Infof(ctx, "Creating knowledge base, ID: %s, tenant ID: %d, name: %s", kb.ID, kb.TenantID, kb.Name)
 
 	if err := s.repo.CreateKnowledgeBase(ctx, kb); err != nil {
@@ -249,6 +262,25 @@ func (s *knowledgeBaseService) CreateKnowledgeBase(ctx context.Context,
 
 	logger.Infof(ctx, "Knowledge base created successfully, ID: %s, name: %s", kb.ID, kb.Name)
 	return kb, nil
+}
+
+// defaultChatModelID 返回本空间应作为「公司默认」的对话模型 id，没有则空串。
+//
+// 取法复用 types.PickDefaultModel（workspace 用途默认 → 部署默认 → 第一个可用），
+// 与后端问答回退、前端就绪判定是同一口径——三处必须一致，否则又会出现
+// 「前端说没配、后端却能答」的矛盾。
+func (s *knowledgeBaseService) defaultChatModelID(ctx context.Context) string {
+	if s.modelService == nil {
+		return ""
+	}
+	models, err := s.modelService.ListModels(ctx)
+	if err != nil || len(models) == 0 {
+		return ""
+	}
+	if model := types.PickDefaultModel(models, types.ModelTypeKnowledgeQA); model != nil {
+		return model.ID
+	}
+	return ""
 }
 
 func (s *knowledgeBaseService) applyAndValidateStorageBackend(ctx context.Context, kb *types.KnowledgeBase) error {

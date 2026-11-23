@@ -93,6 +93,11 @@ async function setup(t: TestContext, initialRows: Row[] = [row('doc')]) {
     '@/hooks/useMarqueeSelect': { useMarqueeSelect: () => ({}) },
     '@/composables/useAssistantPageContext': { useAssistantPageContext() {} },
     '@/utils/kbPermission': { permissionCanEditKB: () => true, permissionCanManageKB: () => true },
+    // 任务150/A76：上传前置校验改用共享就绪判定（本测试只关心批量重解析）。
+    '@/utils/kbReadiness': {
+      evaluateKbReadiness: () => ({ canChat: true, canIngest: true, canEmbed: true }),
+      fallbackFromModels: () => ({}),
+    },
     '@/utils/knowledgeDeletion': {}, '@/utils/knowledgeTrace': {},
     '@/utils/knowledgeProcessingStall': stall, '@/api/wiki': {}, '@/api/knowledge-base': {},
     '@/api/knowledge-base/index': {

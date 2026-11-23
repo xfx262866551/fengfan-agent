@@ -132,6 +132,13 @@ test('refreshes the mounted KB list with force for knowledge_base changes only',
     '@/composables/useResourcePins': { useResourcePins: () => ({ favorites: vue.ref([]), recents: vue.ref([]) }) },
     '@/api/knowledge-base': {}, '@/api/organization': {}, '@/config/contextualGuides': {},
     '@/utils/index': {}, '@/utils/kbPermission': {},
+    // 任务150/A76：列表页就绪判定改走共享模块；这里是刷新行为测试，
+    // 给「一切就绪」的桩即可，判定口径本身由 kbReadiness.test.ts 覆盖。
+    '@/utils/kbReadiness': {
+      evaluateKbReadiness: () => ({ canChat: true, canIngest: true, canEmbed: true }),
+      fallbackFromModels: () => ({}),
+      isKbFullyReady: () => true,
+    },
     '@/utils/resourceListSearch': {}, '@/utils/card-list-badge': {}, '@/utils/resourceSorting': sorting,
   })
   await flush()

@@ -676,6 +676,15 @@ const props = defineProps({
   canSteer: {
     type: Boolean,
     default: false
+  },
+  // 任务150/A76 改动 G：「深度思考」菜单的展开方向。
+  //
+  // 默认 top-right —— 普通会话页输入框贴底，向上展开才有空间。新对话页
+  // 输入框垂直居中且欢迎标题紧贴上方，必须向下展开（boundary 自动翻转不可靠：
+  // 它只看视口空间，看不出「按钮上方是一行大字」）。
+  reasoningMenuPlacement: {
+    type: String,
+    default: 'top-right'
   }
 });
 
@@ -1875,6 +1884,9 @@ const handleReasoningVisibleChange = (visible: boolean) => {
   showAgentModeSelector.value = false;
 };
 
+// 任务150/A76 改动 G：菜单展开方向由宿主页面决定（见 props.reasoningMenuPlacement）。
+const reasoningMenuPlacement = computed(() => props.reasoningMenuPlacement || 'top-right');
+
 // 关闭 Agent 模式选择器（点击外部）
 const closeAgentModeSelector = () => {
   showAgentModeSelector.value = false;
@@ -2972,8 +2984,15 @@ defineExpose({
             控件。模型由服务端按默认链解析，公司管理员改用
             「设置 → 模型管理 → 调试抽屉」验证单个渠道。
           -->
+          <!--
+            任务150/A76 改动 G：弹层方向必须可配。
+            新对话页（creatChat）的输入框在页面垂直居中、欢迎大标题紧贴其上方，
+            原先固定的 top-right 会让菜单向上展开压住「Hi，我是风帆…」。
+            默认仍是 top-right（普通会话页输入框贴底，向上展开才不会被裁），
+            新对话页传 bottom-start 向下展开。
+          -->
           <t-popup v-if="reasoningLevels.length > 0" v-model:visible="showReasoningSelector"
-            trigger="click" placement="top-right" :disabled="composerLocked"
+            trigger="click" :placement="reasoningMenuPlacement" :disabled="composerLocked"
             :overlay-inner-style="{ padding: '4px', borderRadius: 'var(--app-radius-lg)' }"
             @visible-change="handleReasoningVisibleChange">
             <button type="button" class="model-selector-trigger reasoning-effort-trigger"

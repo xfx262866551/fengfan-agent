@@ -39,6 +39,12 @@ async function setup(t: TestContext, translate = (key: string, _params?: unknown
     '@/hooks/useMarqueeSelect': { useMarqueeSelect: () => ({}) },
     '@/composables/useAssistantPageContext': { useAssistantPageContext() {} },
     '@/utils/kbPermission': { permissionCanEditKB: () => true, permissionCanManageKB: () => true },
+    // 任务150/A76：上传前置校验改用共享就绪判定；本测试关注列表/抽屉行为，
+    // 给「就绪」桩即可（判定口径由 kbReadiness.test.ts 覆盖）。
+    '@/utils/kbReadiness': {
+      evaluateKbReadiness: () => ({ canChat: true, canIngest: true, canEmbed: true }),
+      fallbackFromModels: () => ({}),
+    },
     '@/utils/knowledgeDeletion': { waitForKnowledgeDeletion }, '@/utils/knowledgeTrace': {},
     '@/utils/knowledgeProcessingStall': stall, '@/api/wiki': {}, '@/api/knowledge-base': {},
     '@/api/knowledge-base/index': {

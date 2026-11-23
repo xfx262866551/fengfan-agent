@@ -8,6 +8,11 @@ import { listWebSearchProviders, type WebSearchProviderEntity } from '@/api/web-
 import { isNamedSandboxBackend, listSandboxConfigs, type SandboxConfigRecord } from '@/api/system'
 import { useOrganizationStore } from '@/stores/organization'
 import { getCurrentLanguage } from '@/utils/request'
+import {
+  evaluateKbReadiness,
+  fallbackFromModels,
+  type KbReadinessFallback,
+} from '@/utils/kbReadiness'
 import { isLocalizedSnapshotUsable, shouldForceLocalizedRefetch } from './localizedResourceCache'
 import { createCachedResource, createKeyedSnapshotCache } from './resourceCache'
 
@@ -15,12 +20,17 @@ type ResourceKey = 'knowledgeBases' | 'agents' | 'models' | 'webSearchProviders'
 
 export type ListCreatorFilter = 'all' | 'mine' | 'others'
 
-function isKbModelReady(kb: any): boolean {
-  if (!kb.summary_model_id || kb.summary_model_id === '') return false
-  const strategy = kb.indexing_strategy
-  const needsEmbedding = !strategy || strategy.vector_enabled || strategy.keyword_enabled
-  if (needsEmbedding && (!kb.embedding_model_id || kb.embedding_model_id === '')) return false
-  return true
+/**
+ * 该库能否出现在「可问答」列表里（任务150/A76）。
+ *
+ * 旧实现要求库自身有 summary_model_id **且** 有 embedding_model_id，于是没绑
+ * 模型的库从聊天 @ 列表里彻底消失。但后端问答在库没模型时会跳过它并回退公司
+ * 默认模型（session_knowledge_qa.go:310），**实际能答**——前端把能用的库藏了。
+ *
+ * 现在改走统一判定：只要 canChat（库有模型 **或** 公司有默认），就让它出现。
+ */
+function isKbModelReady(kb: any, fallback: KbReadinessFallback): boolean {
+  return evaluateKbReadiness(kb, fallback).canChat
 }
 
 /**
@@ -38,7 +48,12 @@ export const useChatResourcesStore = defineStore('chatResources', () => {
   const webSearchProviders = ref<WebSearchProviderEntity[]>([])
   const sandboxConfigs = ref<SandboxConfigRecord[]>([])
 
-  const validKnowledgeBases = computed(() => rawKnowledgeBases.value.filter(isKbModelReady))
+  // 任务150/A76：判定要看公司默认模型能否兜底，所以 fallback 必须来自
+  // 同一份模型快照——模型一改，可问答列表随之重算。
+  const kbReadinessFallback = computed(() => fallbackFromModels(allModels.value))
+  const validKnowledgeBases = computed(() =>
+    rawKnowledgeBases.value.filter((kb) => isKbModelReady(kb, kbReadinessFallback.value)),
+  )
   const chatModels = computed(() => allModels.value.filter((m) => m.type === 'KnowledgeQA'))
 
   const knowledgeBasesResource = createCachedResource(

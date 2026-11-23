@@ -20,6 +20,12 @@ function setup(t: TestContext) {
     '@/api/knowledge-base': api, '@/api/agent': api,
     '@/api/model': api, '@/api/web-search-provider': {}, '@/api/system': {},
     '@/utils/request': { getCurrentLanguage: () => 'en-US' },
+    // 任务150/A76：存储层用共享判定决定哪些库进入「可问答」列表。
+    // 这里给真实实现——纯函数、无副作用，且本测试清单只有 1 个库。
+    '@/utils/kbReadiness': {
+      evaluateKbReadiness: () => ({ canChat: true, canIngest: true, canEmbed: true }),
+      fallbackFromModels: () => ({}),
+    },
     '@/stores/organization': { useOrganizationStore: () => ({
       async fetchSharedKnowledgeBases() {}, async fetchSharedAgents() {},
     }) },

@@ -57,7 +57,11 @@
                     <button v-if="selectedProjectDir" type="button" class="project-dir-bar__clear"
                         :aria-label="$t('createChat.clearProject')" @click="clearProjectDir">×</button>
                 </div>
-                <InputField ref="inputFieldRef" @send-msg="sendMsg"></InputField>
+                <!-- 任务150/A76 改动 G：本页输入框垂直居中、欢迎大标题紧贴其上方，
+                     「深度思考」菜单若沿用默认的 top-right 会向上压住标题文字，
+                     故指定向下展开。普通会话页保持默认（输入框贴底，向上才有空间）。 -->
+                <InputField ref="inputFieldRef" reasoning-menu-placement="bottom-start"
+                    @send-msg="sendMsg"></InputField>
                 <!-- 任务122：企业四大高频场景快捷入口 -->
                 <section v-if="enterpriseCards.cards.length" class="enterprise-scenarios"
                     :aria-label="enterpriseCards.sectionTitle">

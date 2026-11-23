@@ -13,6 +13,7 @@ import { useUIStore } from '@/stores/ui';
 import { useOrganizationStore } from '@/stores/organization';
 import { useAuthStore } from '@/stores/auth';
 import { permissionCanEditKB, permissionCanManageKB } from '@/utils/kbPermission';
+import { evaluateKbReadiness, fallbackFromModels } from '@/utils/kbReadiness';
 import { useChatResourcesStore } from '@/stores/chatResources';
 import { useEditorResourcesStore } from '@/stores/editorResources';
 import KnowledgeBaseEditorModal from './KnowledgeBaseEditorModal.vue';
@@ -1825,22 +1826,23 @@ const ensureDocumentKbReady = () => {
     MessagePlugin.warning(t('knowledgeEditor.messages.missingId'));
     return false;
   }
-  if (!kbInfo.value || !kbInfo.value.summary_model_id) {
+  // 任务150/A76：上传必须库自身有对话模型——后端摘要不回退公司默认
+  // （knowledge_process.go:1697 空模型直接标 failed），所以这里保持严格。
+  // 但不再用同一句笼统文案：明确区分「缺对话模型」与「缺向量模型」两种修补动作。
+  const readiness = evaluateKbReadiness(kbInfo.value, fallbackFromModels(chatResources.allModels))
+  if (!readiness.canIngest) {
     MessagePlugin.warning(
       authStore.isCompanyAdmin
-        ? t('knowledgeBase.notInitialized')
-        : t('knowledgeBase.notInitializedAdmin'),
+        ? t('knowledgeBase.notInitializedAdmin')
+        : t('knowledgeBase.notInitialized'),
     );
     return false;
   }
-  // Embedding model only required when RAG indexing is enabled
-  const strategy = (kbInfo.value as any).indexing_strategy
-  const needsEmbedding = !strategy || strategy.vector_enabled || strategy.keyword_enabled
-  if (needsEmbedding && !kbInfo.value.embedding_model_id) {
+  if (!readiness.canEmbed) {
     MessagePlugin.warning(
       authStore.isCompanyAdmin
-        ? t('knowledgeBase.notInitialized')
-        : t('knowledgeBase.notInitializedAdmin'),
+        ? t('knowledgeBase.notInitializedEmbeddingAdmin')
+        : t('knowledgeBase.notInitializedEmbedding'),
     );
     return false;
   }

@@ -40,14 +40,31 @@
              field are kept so a future "filter by member" entry point
              (e.g. clicking an avatar) can deep-link without re-plumbing. -->
 
-        <!-- 未初始化知识库提示 -->
-        <div v-if="hasUninitializedKbs" class="warning-banner">
+        <!-- 未就绪知识库提示（任务150/A76）：按能力分级，不再一条笼统横幅。
+             完全不可用（无模型且公司无默认）→ 红色警告并列出库名；
+             仅缺上传能力（问答由公司默认兜底）→ 蓝色信息条，不阻断。 -->
+        <div v-if="blockedKbs.length > 0" class="warning-banner warning-banner-blocking">
+          <t-icon name="error-circle" size="16px" />
+          <span class="banner-text">
+            {{ $t('knowledgeList.bannerIngestBlocked', {
+              count: blockedKbs.length,
+              names: blockedKbNames,
+            }) }}
+          </span>
+          <button
+            v-if="blockedKbs.length === 1"
+            type="button"
+            class="banner-link"
+            @click="goSettings(blockedKbs[0].id)"
+          >
+            {{ $t('knowledgeList.bannerBindModel') }}
+          </button>
+        </div>
+        <div v-else-if="chatFallbackKbs.length > 0" class="warning-banner warning-banner-info">
           <t-icon name="info-circle" size="16px" />
-          <span>{{
-            authStore.isCompanyAdmin
-              ? $t('knowledgeList.uninitializedBanner')
-              : $t('knowledgeList.uninitializedBannerAdmin')
-          }}</span>
+          <span class="banner-text">
+            {{ $t('knowledgeList.bannerChatFallback', { count: chatFallbackKbs.length }) }}
+          </span>
         </div>
 
         <!-- 骨架屏占位 -->
@@ -758,6 +775,12 @@ import ContextualGuide from '@/components/ContextualGuide.vue'
 import ResourceSortControl from '@/components/ResourceSortControl.vue'
 import { isContextualGuideDone, markContextualGuideDone } from '@/config/contextualGuides'
 import { useTenantModelReadiness } from '@/composables/useTenantModelReadiness'
+import {
+  evaluateKbReadiness,
+  fallbackFromModels,
+  isKbFullyReady,
+  kbBannerLevel,
+} from '@/utils/kbReadiness'
 import { useI18n } from 'vue-i18n'
 import { useListUrlState } from '@/composables/useListUrlState'
 import { useResourcePins } from '@/composables/useResourcePins'
@@ -1544,33 +1567,50 @@ const requestDelete = (kb: KB) => {
   })
 }
 
-const isInitialized = (kb: KB) => {
-  // LLM (summary) model is always required
-  if (!kb.summary_model_id || kb.summary_model_id === '') return false
-  // Embedding model only required when RAG indexing is enabled (vector or keyword)
-  const strategy = (kb as any).indexing_strategy
-  const needsEmbedding = !strategy || strategy.vector_enabled || strategy.keyword_enabled
-  if (needsEmbedding && (!kb.embedding_model_id || kb.embedding_model_id === '')) return false
-  return true
-}
+// 任务150/A76：就绪判定收口到 utils/kbReadiness.ts，不再在这里各写一遍。
+// 区分「能不能聊」与「能不能传」是关键：后端问答会回退公司默认模型，放松后
+// 卡片不再误标未初始化；但上传必须库自身有模型（摘要不回退），保持严格。
+const kbFallback = computed(() => fallbackFromModels(chatResources.allModels))
+
+const kbReadinessOf = (kb: KB) => evaluateKbReadiness(kb, kbFallback.value)
+
+// 卡片角标：只要有一项能力缺失就标注（内容不同，见下方 tooltip）。
+const isInitialized = (kb: KB) => isKbFullyReady(kb, kbFallback.value)
 
 const isWikiKb = (kb: unknown) =>
   !!(kb as { indexing_strategy?: { wiki_enabled?: boolean } } | null | undefined)?.indexing_strategy?.wiki_enabled
 
-// 计算是否有未初始化的知识库
-const hasUninitializedKbs = computed(() => {
-  return kbs.value.some(kb => !isInitialized(kb))
-})
+// 任务150/A76：横幅两级，分级口径由 kbReadiness.kbBannerLevel 统一定义。
+//
+//   blocked  —— canChat 与 canIngest 都不成立：既不能问答也没有公司默认兜底，
+//               这才是需要红色警告的情形（方案书 §5.3 第一条负对照）。
+//   fallback —— canChat 成立但 canIngest 不成立：问答能走公司默认模型，
+//               只是暂时不能上传。属正常状态，只做**非阻断**信息提示。
+//
+// 为什么不能把「canIngest 为假」直接当阻断：任务147 之后管理员只维护公司级
+// 默认模型，绝大多数「库没绑模型」正是被默认模型兜住的正常情况；把它们全标成
+// 红色警告，就是本任务要消灭的那条误导横幅换了个颜色而已。
+const blockedKbs = computed(() =>
+  kbs.value.filter((kb) => (isWikiKb(kb) ? false : kbBannerLevel(kb, kbFallback.value) === 'blocked')),
+)
+
+const blockedKbNames = computed(() => blockedKbs.value.map((kb) => kb.name).join('、'))
+
+// 能聊但不能传的库：公司默认兜底，属正常状态，只做信息提示。
+const chatFallbackKbs = computed(() =>
+  kbs.value.filter((kb) => (isWikiKb(kb) ? false : kbBannerLevel(kb, kbFallback.value) === 'fallback')),
+)
 
 const handleCardClick = (kb: KB) => {
   // Track this open in the per-user "recent" list before navigating —
   // matches the user mental model "this is what I last worked on".
   pins.touchRecent('kb', kb.id)
-  if (isInitialized(kb)) {
-    goDetail(kb.id)
-  } else {
-    goSettings(kb.id)
-  }
+  // 任务150/A76：不再因「未绑模型」把用户拦在门外。
+  //
+  // 旧实现在这里把 isInitialized=false 的库重定向到设置页，但后端问答其实会
+  // 回退公司默认模型——用户被挡住访问一个本来能用的库。现在一律进入详情页，
+  // 库内按 canIngest/canEmbed 禁用上传入口并说明原因（见 KnowledgeBase.vue）。
+  goDetail(kb.id)
 }
 
 // toggleFavoriteKb is the click handler for the star icon rendered on
@@ -1825,6 +1865,49 @@ watch(keyword, () => { collapsedKbSections.value = new Set() })
   .t-icon {
     color: var(--td-warning-color);
     flex-shrink: 0;
+  }
+}
+
+// 任务150/A76：横幅分级——警告（缺上传能力）与信息（走公司默认模型）视觉不同。
+// 两者都用既有的 warning 色变量，避免引入新色板；阻断态加粗边框与标题色。
+.warning-banner-blocking {
+  border-color: var(--td-error-color-focus);
+  color: var(--td-error-color);
+
+  .t-icon {
+    color: var(--td-error-color);
+  }
+}
+
+.warning-banner-info {
+  background: var(--td-brand-color-light);
+  border-color: color-mix(in srgb, var(--td-brand-color) 30%, transparent);
+  color: var(--td-brand-color);
+
+  .t-icon {
+    color: var(--td-brand-color);
+  }
+}
+
+.banner-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.banner-link {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border: 1px solid currentColor;
+  border-radius: var(--app-radius-xs);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--app-text-sm);
+  cursor: pointer;
+  white-space: nowrap;
+
+  &:hover {
+    background: color-mix(in srgb, currentColor 10%, transparent);
   }
 }
 

@@ -48,6 +48,11 @@ web/
 **/__pycache__
 /scripts/scale_dev_jobs.sh
 /server
+# Windows 本地构建产物（绝不入库）：desktop.exe 单个就 467MB，
+# 一次 git add -A 就会进历史，之后清理要 filter-branch。
+*.exe
+*.exe~
+bin/
 frontend/.vite
 frontend/chrome-extension/
 WeKnora-Chrome-Extension
