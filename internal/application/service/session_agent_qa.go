@@ -82,6 +82,14 @@ func (s *sessionService) AgentQA(
 	// bind script execution to a per-session MicroVM instance.
 	ctx = types.WithSessionID(ctx, sessionID)
 	ctx = types.WithRunMode(ctx, req.Mode)
+	// 任务149/A75：Agent 多轮统一记 chat_agent。
+	//
+	// 用 Ensure 而不是 With：定时自动化任务复用同一条 AgentQA 链路并已在
+	// 上游标了 automation，无条件的 With 会把自动化的账全部算进智能推理。
+	ctx = types.EnsureUsageScene(ctx, types.SceneChatAgent)
+	// Agent 多轮没有自己的记账点（chat_pipeline 那条覆盖的是普通问答），
+	// 由模型解析层套装饰器代记。see types.WithChatMetering。
+	ctx = types.WithChatMetering(ctx)
 	sessionJSON, err := json.Marshal(req.Session)
 	if err != nil {
 		logger.Errorf(ctx, "Failed to marshal session, session ID: %s, error: %v", sessionID, err)

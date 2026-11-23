@@ -541,6 +541,9 @@ func (s *documentWorkflowService) generateDraft(
 		return "", "", fmt.Errorf(
 			"%w: no chat model is available; configure one or pass model_id", ErrDocInvalid)
 	}
+	// 任务149/A75：公文起草记 doc_workflow，并让模型层代记用量。
+	ctx = types.WithUsageScene(ctx, types.SceneDocWorkflow)
+	ctx = types.WithChatMetering(ctx)
 	model, err := s.models.GetChatModel(ctx, modelID)
 	if err != nil || model == nil {
 		return "", "", fmt.Errorf("%w: cannot load chat model %q", ErrDocInvalid, modelID)

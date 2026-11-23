@@ -64,6 +64,10 @@ func (g *tenantLLMSQLGenerator) GenerateSQL(
 			"external database: no chat model for this run; " +
 				"select a chat model before asking about OA data")
 	}
+	// 任务149/A75：NL2SQL 查数记 external_db，并让模型层代记用量
+	// （这条链路没有自己的记账点）。
+	ctx = types.WithUsageScene(ctx, types.SceneExternalDB)
+	ctx = types.WithChatMetering(ctx)
 	model, err := g.models.GetChatModel(ctx, modelID)
 	if err != nil {
 		return "", fmt.Errorf("external database: cannot load chat model %q: %w", modelID, err)

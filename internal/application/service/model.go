@@ -15,6 +15,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/models/asr"
 	"github.com/Tencent/WeKnora/internal/models/chat"
 	"github.com/Tencent/WeKnora/internal/models/embedding"
+	"github.com/Tencent/WeKnora/internal/models/metering"
 	"github.com/Tencent/WeKnora/internal/models/pool"
 	"github.com/Tencent/WeKnora/internal/models/providers"
 	"github.com/Tencent/WeKnora/internal/models/rerank"
@@ -39,6 +40,10 @@ type modelService struct {
 	// pools 解析「同类多供应商容灾池」（任务148）。nil = 未装配（单测/旧装配），
 	// 全部走单模型路径，行为与升级前完全一致。
 	pools *chatPoolResolver
+	// meteringSink 是任务149 的全链路计量出口：Embedding / Rerank / VLM / ASR
+	// 在构造处套装饰器上报（与聊天池共用同一个异步 recorder）。
+	// nil = 不计量（单测/旧装配），行为与改动前一致。
+	meteringSink metering.Sink
 }
 
 // NewModelService creates a new model service instance
@@ -77,6 +82,11 @@ func NewModelServiceWithHealth(repo interfaces.ModelRepository,
 		ollamaService: ollamaService,
 		pooler:        pooler,
 		tenantService: tenantService,
+	}
+	// 任务149：非聊天模型（Embedding / Rerank / VLM / ASR）与聊天池共用同一个
+	// 异步 recorder。在这里一次性取出来，后面每个 Get*Model 都用它套装饰器。
+	if recorder != nil {
+		svc.meteringSink = recorder
 	}
 	if len(poolRepos) > 0 && poolRepos[0] != nil {
 		// 冷却状态必须与池管理接口共用同一份——否则「切备发生了但面板显示
@@ -1076,6 +1086,10 @@ func (s *modelService) GetEmbeddingModel(ctx context.Context, modelId string) (e
 		return nil, err
 	}
 
+	// 任务149：向量化计量（kb_ingest / 查询向量化）。装饰器套在最外层，
+	// 每次真实供应商请求记一行；nil sink 时 WrapEmbedder 原样返回。
+	embedder = metering.WrapEmbedder(embedder, metering.New(s.meteringSink, model, types.ModelTypeEmbedding))
+
 	logger.Info(ctx, "Embedding model initialized successfully")
 	return embedder, nil
 }
@@ -1136,6 +1150,9 @@ func (s *modelService) GetEmbeddingModelForTenant(ctx context.Context, modelId s
 		return nil, err
 	}
 
+	// 任务149：跨租户向量化同样计入计量（共享库的入库成本也算在用它的租户上）。
+	embedder = metering.WrapEmbedder(embedder, metering.New(s.meteringSink, model, types.ModelTypeEmbedding))
+
 	logger.Info(ctx, "Cross-tenant embedding model initialized successfully")
 	return embedder, nil
 }
@@ -1164,6 +1181,9 @@ func (s *modelService) GetRerankModel(ctx context.Context, modelId string) (rera
 		})
 		return nil, err
 	}
+
+	// 任务149：重排计量（kb_rerank，unit_count = 片数）。
+	reranker = metering.WrapReranker(reranker, metering.New(s.meteringSink, model, types.ModelTypeRerank))
 
 	logger.Info(ctx, "Rerank model initialized successfully")
 	return reranker, nil
@@ -1222,6 +1242,16 @@ func (s *modelService) GetChatModel(ctx context.Context, modelId string) (chat.C
 		return nil, err
 	}
 
+	// 任务149：直连（非池）chat 只在**调用方要求**时套计量。
+	//
+	// 为什么默认不套：普通问答管线自己调 RecordLLMUsage 落账，模型层再包一层
+	// 会让同一通调用记两行（成本翻倍）。Agent 多轮 / 公文起草 / NL2SQL 没有
+	// 自己的记账点，由入口用 types.WithChatMetering 显式声明。走池时由池内部
+	// 上报真实成员，这里同样不包，避免重复。
+	if types.ChatMeteringFromContext(ctx) {
+		chatModel = metering.WrapChat(chatModel, metering.New(s.meteringSink, model, types.ModelTypeKnowledgeQA))
+	}
+
 	return chatModel, nil
 }
 
@@ -1259,7 +1289,8 @@ func (s *modelService) GetVLMModel(ctx context.Context, modelId string) (vlm.VLM
 		return nil, err
 	}
 
-	return vlmModel, nil
+	// 任务149：看图理解计量（vlm_vision，unit_count = 图片张数）。
+	return metering.WrapVLM(vlmModel, metering.New(s.meteringSink, model, types.ModelTypeVLLM)), nil
 }
 
 // GetASRModel retrieves and initializes an automatic speech recognition model instance.
@@ -1294,7 +1325,8 @@ func (s *modelService) GetASRModel(ctx context.Context, modelId string) (asr.ASR
 		return nil, err
 	}
 
-	return sttModel, nil
+	// 任务149：语音转写计量（asr_voice，unit_count = 秒数）。
+	return metering.WrapASR(sttModel, metering.New(s.meteringSink, model, types.ModelTypeASR)), nil
 }
 
 func formatModelInUseMessage(kbCount, agentCount int64, memory bool) string {

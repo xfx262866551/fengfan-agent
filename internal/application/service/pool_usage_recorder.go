@@ -103,11 +103,20 @@ func (r *poolUsageRecorder) toRow(ctx context.Context, rec pool.UsageRecord) *ty
 		return nil
 	}
 	userID, _ := types.UserIDFromContext(ctx)
+	// 场景优先取上下文标注（Agent 多轮 / 出图 / 入库等各自标注），
+	// 未标注时按「普通问答」处理。这是新记录唯一写 scene 的地方，
+	// 保证枚举值只会是 types.AllScenes 里的标准值。
 	scene := types.SceneFromContext(ctx)
 	if scene == "" {
 		scene = types.SceneChatRAG
 	}
 	sessionID, _ := types.SessionIDFromContext(ctx)
+	// 任务149：模型类型与单位数由上报方给出。聊天池不填 → KnowledgeQA + 0，
+	// 与改动前完全一致；Embedding/Rerank/VLM/ASR 各填自己的类型与非 Token 单位。
+	modelType := rec.ModelType
+	if modelType == "" {
+		modelType = types.ModelTypeKnowledgeQA
+	}
 	row := &types.LLMUsage{
 		TenantID: tenantID,
 		UserID:   userID,
@@ -124,10 +133,11 @@ func (r *poolUsageRecorder) toRow(ctx context.Context, rec pool.UsageRecord) *ty
 		CreatedAt:           time.Now(),
 		// 任务148 新增：真实成员归因（绝不含 pool:<id>）。
 		ModelID:             rec.MemberID,
-		ModelType:           string(types.ModelTypeKnowledgeQA),
+		ModelType:           string(modelType),
 		PoolID:              rec.PoolID,
 		FailoverFromModelID: rec.FailoverFrom,
 		DurationMS:          rec.Duration.Milliseconds(),
+		UnitCount:           rec.UnitCount,
 		AgentID:             types.AgentIDFromContext(ctx),
 		AgentName:           types.AgentNameFromContext(ctx),
 		ReasoningEffort:     types.ReasoningEffortFromContext(ctx),
@@ -137,6 +147,7 @@ func (r *poolUsageRecorder) toRow(ctx context.Context, rec pool.UsageRecord) *ty
 		// 失败尝试 tokens 通常为 0，但仍要留一行，让「渠道频繁 429」可见。
 		row.OutputTokens = 0
 		row.InputTokens = 0
+		row.UnitCount = 0
 	}
 	return row
 }

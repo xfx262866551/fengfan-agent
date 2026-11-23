@@ -139,6 +139,22 @@ type marketingService struct {
 	channels []imageChannel
 	// health 记录各通道的连续失败与冷却（与聊天池同一套语义）。
 	health *pool.MemoryHealth
+	// metering 是任务149 的出图计量出口。nil = 不计量（单测/旧装配）。
+	// 用 pool.UsageRecorder 这个与 metering.Sink 同形的接口，容器可以直接
+	// 传入池 recorder，不必再引一层包。
+	metering pool.UsageRecorder
+}
+
+// SetMetering attaches the usage sink for image generation (任务149).
+//
+// 出图是非 Token 计量（unit_count = 张数），无法复用聊天的池内上报——那条
+// 路径的返回值只有 chat 响应。这里在通道调用前后计时上报，成本按 PerImage
+// 单价折算（见 service.EstimateCostMicros）。
+func (s *marketingService) SetMetering(sink pool.UsageRecorder) {
+	if s == nil {
+		return
+	}
+	s.metering = sink
 }
 
 // SetImagePoolChannels replaces the image channel list with the members of the
@@ -349,7 +365,12 @@ func (s *marketingService) GenerateImage(
 	// 字节，就允许换下一家。一旦拿到字节就直接返回，绝不会把两张图拼在一起。
 	var lastErr error
 	for _, ch := range s.orderedChannels(ctx) {
+		started := time.Now()
 		result, err := s.generateOnChannel(ctx, ch, in)
+		// 任务149：每次真实出图尝试都记一行（失败也记），unit_count 记张数。
+		// 环境变量通道不对应 models 行（modelID 为空），计量函数会跳过它——
+		// 那条路没有 models.id，硬记只会编造归因。
+		s.recordImageUsage(ctx, ch, time.Since(started), err)
 		if err == nil {
 			if s.health != nil {
 				s.health.RecordSuccess(ctx, ch.healthKey())
@@ -382,12 +403,53 @@ func (c imageChannel) healthKey() string {
 	return "env:" + c.baseURL
 }
 
+// recordImageUsage 上报一次出图尝试（任务149：marketing_image，unit_count = 张数）。
+//
+// 环境变量兜底通道不对应 models 行（modelID 为空），跳过——没有 models.id
+// 的归因等于编造。池成员的归属与成本按成员自己的单价计算。
+func (s *marketingService) recordImageUsage(
+	ctx context.Context, ch imageChannel, duration time.Duration, err error,
+) {
+	if s == nil || s.metering == nil || ch.modelID == "" {
+		return
+	}
+	units := int64(0)
+	if err == nil {
+		units = 1 // 一次成功调用出一张图（payload 里固定 n=1）
+	}
+	if types.SceneFromContext(ctx) == "" {
+		ctx = types.WithUsageScene(ctx, types.SceneMarketingImage)
+	}
+	s.metering.RecordUsage(ctx, pool.UsageRecord{
+		MemberID:      ch.modelID,
+		MemberName:    ch.name,
+		Provider:      ch.provider,
+		UpstreamModel: firstNonEmpty(ch.upstream, ch.model),
+		Duration:      duration,
+		ModelType:     types.ModelTypeImageGen,
+		UnitCount:     units,
+		Err:           err,
+	})
+}
+
 // orderedChannels 返回本轮应尝试的通道顺序。
 //
 // 单通道（只有环境变量配置）时原样返回，行为与改动前完全一致；
 // 有 ImageGen 池时按 priority/weight 排序并跳过冷却中的成员。
 func (s *marketingService) orderedChannels(ctx context.Context) []imageChannel {
-	if len(s.channels) <= 1 {
+	if len(s.channels) == 0 {
+		// 兜底：构造时只配了环境变量、未走 NewMarketingService（或装配期尚未
+		// 调用 SetImagePoolChannels）时 channels 为空但 baseURL 可用。不补这一条
+		// 就会出现「配了 MARKETING_IMAGE_BASE_URL 却报 no image channel」。
+		if s.baseURL != "" {
+			return []imageChannel{{
+				baseURL: s.baseURL, apiKey: s.apiKey, model: s.model,
+				priority: 10, weight: 1, name: "env:MARKETING_IMAGE",
+			}}
+		}
+		return nil
+	}
+	if len(s.channels) == 1 {
 		return s.channels
 	}
 	healthy := make([]imageChannel, 0, len(s.channels))

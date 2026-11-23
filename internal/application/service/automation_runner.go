@@ -217,6 +217,9 @@ func (s *AutomationService) ownerContext(ctx context.Context, a *types.Automatio
 	ctx = types.WithPrincipal(ctx, types.Principal{
 		Type: types.PrincipalWebUser, ID: a.OwnerUserID, ActingVia: types.AutomationActingVia(a.ID),
 	})
+	// 任务149/A75：定时自动化任务记 automation（不是 chat_agent）。
+	// AgentQA 入口用 EnsureUsageScene，因此这里先标的场景不会被它覆盖。
+	ctx = types.WithUsageScene(ctx, types.SceneAutomation)
 	return ctx, nil
 }
 

@@ -57,6 +57,13 @@ func (parserResultTenants) GetTenantByID(context.Context, uint64) (*types.Tenant
 	return nil, nil
 }
 
+// GetCompanyRootTenant 必须显式实现：任务147/A73⑤ 起临时文档解析会先读公司
+// 根租户的解析引擎配置（temporary_document_parse.go:201）。嵌入的 nil 接口会
+// 让那次调用直接 panic，而不是走 err != nil 分支。返回 (nil, nil) = 无根租户。
+func (parserResultTenants) GetCompanyRootTenant(context.Context) (*types.Tenant, error) {
+	return nil, nil
+}
+
 type parserResultReader struct {
 	interfaces.DocumentReader
 }

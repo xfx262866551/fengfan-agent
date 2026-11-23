@@ -306,6 +306,12 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		return pool.NewRedisHealth(redisClient, "modelpool:health")
 	}))
 	must(container.Provide(handler.NewModelPoolHandler))
+	// 任务149：全链路计量的唯一 recorder（有界队列 + 单写协程 + 单价快照冻结）。
+	// 池内下沉计量、非聊天模型装饰器、出图计量全部复用它——一份队列、一个写
+	// 协程，既避免并发灌库，也保证所有行的成本口径一致。
+	must(container.Provide(func(usageRepo interfaces.LLMUsageRepository) pool.UsageRecorder {
+		return service.NewPoolUsageRecorder(usageRepo, 1024)
+	}))
 	must(container.Provide(func(
 		repo interfaces.ModelRepository,
 		kbRepo interfaces.KnowledgeBaseRepository,
@@ -315,16 +321,14 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		tenants interfaces.TenantService,
 		health pool.HealthStore,
 		poolRepo repository.ModelPoolRepository,
-		usageRepo interfaces.LLMUsageRepository,
+		usageRecorder pool.UsageRecorder,
 		alerter pool.Alerter,
 	) interfaces.ModelService {
-		// 池内下沉计量：与任务 149 的全链路统计共用一个 recorder。
-		//
-		// 单价源不能在这里注入：它本身就是 ModelService（ogran 图会成环）。
-		// 改用延迟解析——recorder 构造时不查价，等第一次写入时再拿一次实例。
-		recorder := service.NewPoolUsageRecorder(usageRepo, 1024)
+		// 池内下沉计量与全链路计量共用**同一个** recorder（容器级单例）。
+		// 分开 new 会变成两个写协程、两份队列，且营销那一份拿不到单价源，
+		// 出图成本会永远记 0。
 		svc := service.NewModelServiceWithHealth(
-			repo, kbRepo, agentRepo, ollamaSvc, pooler, tenants, health, recorder, alerter, poolRepo)
+			repo, kbRepo, agentRepo, ollamaSvc, pooler, tenants, health, usageRecorder, alerter, poolRepo)
 		// 构造完成后把自身作为单价源回填，避免 DI 图成环。
 		if p, ok := svc.(interface {
 			SetPricingSource(service.PricingSource)
@@ -699,7 +703,20 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(func(kb interfaces.KnowledgeBaseService) service.MarketingBrandSearcher {
 		return kb
 	}))
-	must(container.Provide(service.NewMarketingService))
+	must(container.Provide(func(
+		models interfaces.ModelService,
+		audit interfaces.AuditLogService,
+		brand service.MarketingBrandSearcher,
+		usageRecorder pool.UsageRecorder,
+	) service.MarketingService {
+		svc := service.NewMarketingService(models, audit, brand)
+		// 任务149：出图计量（marketing_image，unit_count = 张数）复用同一个 recorder，
+		// 因此单价源已经由 ModelService 回填过。
+		if p, ok := svc.(interface{ SetMetering(pool.UsageRecorder) }); ok {
+			p.SetMetering(usageRecorder)
+		}
+		return svc
+	}))
 	must(container.Invoke(func(
 		mkt service.MarketingService,
 		pools repository.ModelPoolRepository,

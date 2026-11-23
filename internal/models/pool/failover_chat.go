@@ -27,6 +27,12 @@ type UsageRecorder interface {
 }
 
 // UsageRecord is one attributable model call.
+//
+// 任务149：这个结构不只服务聊天池。Embedding / Rerank / VLM / ASR 四类模型在
+// 构造处套了计量装饰器（internal/models/metering），复用同一个 Sink，避免每类
+// 模型各写一套异步落库。因此 ModelType / UnitCount 由上报方填写：聊天池永远是
+// KnowledgeQA + 0；非 Token 计量（ASR 秒数、重排片数、出图张数）走 UnitCount，
+// 成本按对应单价折算。
 type UsageRecord struct {
 	MemberID      string
 	MemberName    string
@@ -38,6 +44,10 @@ type UsageRecord struct {
 	// Duration is the wall-clock time of this single attempt.
 	Duration time.Duration
 	Usage    types.TokenUsage
+	// ModelType 归因用；零值按 KnowledgeQA（聊天）处理。
+	ModelType types.ModelType
+	// UnitCount 是非 Token 计量：ASR 秒数 / 重排片数 / 出图张数。
+	UnitCount int64
 	// Err is nil on success.
 	Err error
 }

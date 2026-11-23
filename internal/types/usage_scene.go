@@ -51,11 +51,43 @@ type (
 	usageAgentNameKey       struct{}
 	usageReasoningEffortKey struct{}
 	usageToolsUsedKey       struct{}
+	chatMeteringKey         struct{}
 )
+
+// WithChatMetering 要求模型解析层给返回的 chat 实例套上计量装饰器。
+//
+// 为什么需要这个开关，而不是让 GetChatModel 一律自动计量：普通知识库问答
+// 管线（chat_pipeline）已经自己调 RecordLLMUsage 落了账，若模型层再包一层
+// 就会**同一通调用记两行**，报表成本直接翻倍。Agent 多轮、公文起草、NL2SQL
+// 这三条路径没有自己的记账点，才需要模型层代劳——由它们显式声明。
+func WithChatMetering(ctx context.Context) context.Context {
+	return context.WithValue(ctx, chatMeteringKey{}, true)
+}
+
+// ChatMeteringFromContext reports whether the caller asked for metered chat.
+func ChatMeteringFromContext(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(chatMeteringKey{}).(bool)
+	return v
+}
 
 // WithUsageScene 标注本次调用所属的业务场景（见上方常量）。
 func WithUsageScene(ctx context.Context, scene string) context.Context {
 	return context.WithValue(ctx, usageSceneKey{}, scene)
+}
+
+// EnsureUsageScene 只在尚未标注时设置场景。
+//
+// 用途：Agent 入口默认标 chat_agent，但定时自动化任务会复用同一条 AgentQA
+// 链路且必须记成 automation。若入口无条件覆盖，自动化的账就会全部算进智能
+// 推理——外层更具体的场景不该被内层默认值冲掉。
+func EnsureUsageScene(ctx context.Context, scene string) context.Context {
+	if SceneFromContext(ctx) != "" {
+		return ctx
+	}
+	return WithUsageScene(ctx, scene)
 }
 
 // SceneFromContext 返回本次调用场景；未标注时返回空串（由调用方决定默认）。

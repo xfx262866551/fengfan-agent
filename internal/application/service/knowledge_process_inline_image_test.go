@@ -80,6 +80,14 @@ type inlineImageChunkRepo struct {
 
 type inlineImageTenantService struct{ interfaces.TenantService }
 
+// GetCompanyRootTenant 必须显式实现：任务147/A73⑤ 起解析引擎覆盖会先读公司
+// 根租户配置（knowledge.go → companyParserEngineOverrides）。嵌入的 nil 接口
+// 会让那次调用 panic，而不是被 err != nil 分支安全跳过——单测因此必崩。
+// 返回 (nil, nil) 表示「没有根租户」，走当前租户配置分支，正是本用例的意图。
+func (s *inlineImageTenantService) GetCompanyRootTenant(context.Context) (*types.Tenant, error) {
+	return nil, nil
+}
+
 type inlineImageModelService struct {
 	interfaces.ModelService
 	calls int

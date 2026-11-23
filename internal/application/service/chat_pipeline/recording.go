@@ -51,8 +51,12 @@ type QAAuditEvent struct {
 	DurationMillis    int64
 }
 
-// meteringScene 计量记录的场景标签（与 prompt cache 元数据的 "knowledge_qa" 对齐）。
-const meteringScene = "knowledge_qa"
+// meteringScene 计量记录的场景标签。
+//
+// 任务149/A75：统一到标准枚举 `chat_rag`（普通知识库问答）。历史数据里的
+// `knowledge_qa` 仍能被看板识别（前端保留了映射），但新记录只写标准值——
+// 否则报表会出现两个语义相同、名字不同的桶。
+const meteringScene = types.SceneChatRAG
 
 // noAnswerChannelWeb 管线内回答的默认渠道；IM 渠道经同一管线时仍标 web，
 // 渠道归因由 IM 侧后续补（不在本管线推断）。
@@ -85,12 +89,6 @@ func newLLMUsage(
 		ModelType: string(types.ModelTypeKnowledgeQA),
 	}
 }
-
-// meteringScene 是普通问答管线的场景标签（任务149 标准枚举）。
-//
-// 这里是 quick-answer 的 RAG 管线；Agent 多轮由池内 recorder 以 chat_agent
-// 记录，文档入库/重排/看图/语音/出图各有自己的场景。
-const usageSceneTag = "knowledge_qa"
 
 // recordNoAnswerIfEmpty 在检索阶段结束后调用：需要检索但引用集为空时登记 no_results。
 // 一次回合只调一次（两个 completion 插件各在模型调用前调用一次，二者互斥）。
