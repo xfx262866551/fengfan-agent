@@ -108,7 +108,7 @@ func TestPromptTemplateRoutePathTenantMatch(t *testing.T) {
 		c.Next()
 	})
 
-	ptSvc := service.NewPromptTemplateService(nil, nil, nil, nil)
+	ptSvc := service.NewPromptTemplateService(nil, nil, nil, nil, nil)
 	api := r.Group("/api/v1")
 	RegisterEnterpriseRoutes(api, EnterpriseHandlers{
 		KBTier:          &handler.KBTierAdminHandler{},

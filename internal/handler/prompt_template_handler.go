@@ -228,14 +228,14 @@ func (h *PromptTemplateHandler) ListScenarioCardsForAdmin(c *gin.Context) {
 		}
 		requested = &id
 	}
-	rows, err := h.svc.ListCardsForAdmin(c.Request.Context(), caller, requested)
+	rows, isCompanyRoot, err := h.svc.ListCardsForAdmin(c.Request.Context(), caller, requested)
 	if mapPromptTemplateError(c, err) {
 		return
 	}
 	if rows == nil {
 		rows = []*types.WorkspaceScenarioCardEntity{}
 	}
-	c.JSON(http.StatusOK, gin.H{"success": true, "data": rows})
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": rows, "is_company_root": isCompanyRoot})
 }
 
 // CreateScenarioCard 建场景卡。

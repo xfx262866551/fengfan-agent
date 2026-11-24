@@ -3413,7 +3413,8 @@ export default {
     loadFailed: 'シナリオカードの読み込みに失敗しました',
     saveFailed: 'シナリオカードの保存に失敗しました',
     titleRequired: 'タイトルを入力してください',
-    promptRequired: 'プロンプトを入力してください'
+    promptRequired: 'プロンプトを入力してください',
+    noManagePermission: '現在切り替え中のワークスペースでは部門管理者権限がありません。部門専用のシナリオカードは当該部門の管理者のみ編集できます。全社設定を行う場合は会社ルートワークスペースに戻ってください。'
   },
   auth: {
     login: 'ログイン',

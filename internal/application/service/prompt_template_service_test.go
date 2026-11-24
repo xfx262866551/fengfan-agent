@@ -266,6 +266,20 @@ func (f *fakeTenantRepo) GetTenantByID(_ context.Context, id uint64) (*types.Ten
 	return nil, errors.New("tenant not found")
 }
 
+// fakeMemberRepo 按 (userID, tenantID) 精确保存成员角色，用于验证公司管理员判定绑定 target rootID。
+type fakeMemberRepo struct {
+	members map[string]map[uint64]types.TenantRole
+}
+
+func (f *fakeMemberRepo) GetMembership(_ context.Context, userID string, tenantID uint64) (*types.TenantMember, error) {
+	if byTenant, ok := f.members[userID]; ok {
+		if role, ok := byTenant[tenantID]; ok {
+			return &types.TenantMember{UserID: userID, TenantID: tenantID, Role: role}, nil
+		}
+	}
+	return nil, nil
+}
+
 // --- 夹具 ---
 
 const (
@@ -296,6 +310,12 @@ func newPromptTemplateServiceWithFakes() (*PromptTemplateService, *fakePromptTem
 			testRootTenant:  {ID: testRootTenant},
 			testDeptATenant: {ID: testDeptATenant, ParentID: &rootID},
 			testDeptBTenant: {ID: testDeptBTenant, ParentID: &rootID},
+		}},
+		&fakeMemberRepo{members: map[string]map[uint64]types.TenantRole{
+			userCompanyAdmin: {testRootTenant: types.TenantRoleOwner},
+			userDeptAAdmin:   {testDeptATenant: types.TenantRoleAdmin},
+			userEmployeeA:    {testDeptATenant: types.TenantRoleViewer},
+			userEmployeeB:    {testDeptATenant: types.TenantRoleViewer},
 		}},
 	)
 	return svc, repo, cards
@@ -764,6 +784,10 @@ func TestPromptTemplateCompanyScopeMultiRootIsolation(t *testing.T) {
 			testDeptATenant:  {ID: testDeptATenant, ParentID: &root1},
 			secondRootTenant: {ID: secondRootTenant},
 		}},
+		&fakeMemberRepo{members: map[string]map[uint64]types.TenantRole{
+			userCompanyAdmin:   {testRootTenant: types.TenantRoleOwner},
+			secondCompanyAdmin: {secondRootTenant: types.TenantRoleOwner},
+		}},
 	)
 
 	callerOtherRoot := types.Caller{TenantID: secondRootTenant, UserID: secondCompanyAdmin}
@@ -773,6 +797,93 @@ func TestPromptTemplateCompanyScopeMultiRootIsolation(t *testing.T) {
 	require.Error(t, err)
 	require.True(t, isForbidden(err), "跨企业修改公司模板必须 403，实际: %v", err)
 	require.Equal(t, "企业1模板", repo.rows["tpl-root-1"].Title)
+}
+
+// 跨根 viewer 冒充公司管理员必须被 403 拦截：userRootBAdmin 是根 B 的 owner，但在根 A / 部门 A 仅为 viewer。
+func TestPromptTemplateMultiRootCrossAdminForbidden(t *testing.T) {
+	const rootA = uint64(1)
+	const deptA = uint64(11)
+	const rootB = uint64(2)
+	const deptB = uint64(21)
+	const crossAdmin = "u-root-b-admin"
+
+	repo := newFakePromptTemplateRepo()
+	cards := newFakeScenarioCardRepo()
+	repo.rows["tpl-a-company"] = &types.PromptTemplateEntity{
+		ID: "tpl-a-company", TenantID: rootA,
+		Scope: string(types.PromptTemplateScopeCompany), Title: "公司A模板", Body: "正文", Enabled: true,
+	}
+	cards.rows["card-a-company"] = &types.WorkspaceScenarioCardEntity{
+		ID: "card-a-company", TenantID: rootA, Title: "公司A场景卡", Prompt: "p", Enabled: true,
+	}
+	cards.rows["card-b-dept"] = &types.WorkspaceScenarioCardEntity{
+		ID: "card-b-dept", TenantID: deptB, Title: "公司B部门卡", Prompt: "p", Enabled: true,
+	}
+
+	svc := newPromptTemplateServiceForTest(
+		repo,
+		cards,
+		&fakeOrgService{
+			// 历史上 orgSvc.IsCompanyAdmin 不分根租户返回 true；加固后必须校验目标 rootID 成员角色。
+			companyAdmins: map[string]bool{crossAdmin: true},
+			departmentAdmins: map[string]map[uint64]bool{
+				crossAdmin: {deptB: true},
+			},
+		},
+		&fakeTenantRepo{tenants: map[uint64]*types.Tenant{
+			rootA: {ID: rootA},
+			deptA: {ID: deptA, ParentID: &[]uint64{rootA}[0]},
+			rootB: {ID: rootB},
+			deptB: {ID: deptB, ParentID: &[]uint64{rootB}[0]},
+		}},
+		&fakeMemberRepo{members: map[string]map[uint64]types.TenantRole{
+			crossAdmin: {
+				rootB: types.TenantRoleOwner,
+				rootA: types.TenantRoleViewer,
+				deptA: types.TenantRoleViewer,
+				deptB: types.TenantRoleAdmin,
+			},
+		}},
+	)
+
+	for _, caller := range []types.Caller{
+		{TenantID: rootA, UserID: crossAdmin},
+		{TenantID: deptA, UserID: crossAdmin},
+	} {
+		_, err := svc.Create(context.Background(), caller, PromptTemplateInput{
+			Scope: string(types.PromptTemplateScopeCompany), Title: "冒充创建", Body: "正文",
+		})
+		require.True(t, isForbidden(err), "跨根 viewer 在 tenant=%d 创建公司模板必须 403，实际: %v", caller.TenantID, err)
+
+		_, err = svc.Update(context.Background(), caller, "tpl-a-company", PromptTemplateUpdateInput{Title: strPtr("篡改")})
+		require.True(t, isForbidden(err), "跨根 viewer 修改公司模板必须 403，实际: %v", err)
+
+		err = svc.Delete(context.Background(), caller, "tpl-a-company")
+		require.True(t, isForbidden(err), "跨根 viewer 删除公司模板必须 403，实际: %v", err)
+
+		res, err := svc.ListManageable(context.Background(), caller)
+		require.NoError(t, err)
+		require.False(t, res.Permissions.CanManageCompany, "跨根 viewer 的 CanManageCompany 必须为 false")
+
+		_, err = svc.CreateCard(context.Background(), caller, ScenarioCardInput{Title: "冒充公司卡", Prompt: "p"})
+		require.True(t, isForbidden(err), "跨根 viewer 创建公司场景卡必须 403，实际: %v", err)
+
+		_, err = svc.UpdateCard(context.Background(), caller, "card-a-company", ScenarioCardUpdateInput{Title: strPtr("篡改卡")})
+		require.True(t, isForbidden(err), "跨根 viewer 修改公司场景卡必须 403，实际: %v", err)
+
+		err = svc.DeleteCard(context.Background(), caller, "card-a-company")
+		require.True(t, isForbidden(err), "跨根 viewer 删除公司场景卡必须 403，实际: %v", err)
+
+		_, _, err = svc.ListCardsForAdmin(context.Background(), caller, nil)
+		require.True(t, isForbidden(err), "跨根 viewer 管理读取公司场景卡必须 403，实际: %v", err)
+
+		reqDeptB := deptB
+		_, _, err = svc.ListCardsForAdmin(context.Background(), caller, &reqDeptB)
+		require.True(t, isForbidden(err), "跨根携带 RootB 部门 ?tenant_id 查询必须 403，实际: %v", err)
+
+		err = svc.DeleteCard(context.Background(), caller, "card-b-dept")
+		require.True(t, isForbidden(err), "跨根删 RootB 部门场景卡必须 403，实际: %v", err)
+	}
 }
 
 func TestPromptTemplateTenantIDZeroReturnsBadRequest(t *testing.T) {

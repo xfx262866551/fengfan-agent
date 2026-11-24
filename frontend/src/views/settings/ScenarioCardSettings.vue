@@ -16,12 +16,17 @@
             <template #icon><t-icon name="refresh" /></template>
             {{ t('scenarioCardSettings.refreshBtn') }}
           </t-button>
-          <t-button theme="primary" size="small" @click="openCreateDialog">
+          <t-button theme="primary" size="small" :disabled="!canManage" @click="openCreateDialog">
             <template #icon><t-icon name="add" /></template>
             {{ t('scenarioCardSettings.createBtn') }}
           </t-button>
         </div>
       </div>
+    </div>
+
+    <div v-if="permissionDenied" class="permission-banner">
+      <t-icon name="error-circle" size="16px" />
+      <span>{{ t('scenarioCardSettings.noManagePermission') }}</span>
     </div>
 
     <div class="fallback-banner">
@@ -56,7 +61,7 @@
           </t-tag>
         </template>
         <template #actions="{ row }">
-          <t-space size="6px">
+          <t-space v-if="canManage" size="6px">
             <t-button variant="text" size="small" @click="openEditDialog(row)">
               {{ t('scenarioCardSettings.editBtn') }}
             </t-button>
@@ -78,7 +83,7 @@
         </template>
       </t-table>
 
-      <div v-else-if="!loading" class="empty-state">
+      <div v-else-if="!loading && !permissionDenied" class="empty-state">
         {{ t('scenarioCardSettings.empty') }}
       </div>
     </div>
@@ -168,18 +173,39 @@ const activeTenantId = computed(
   () => authStore.selectedTenantId ?? authStore.user?.tenant_id ?? authStore.tenant?.id ?? null,
 )
 
-const isRootWorkspace = computed(() => {
+const currentMembership = computed(() => {
   const tid = activeTenantId.value
-  if (tid) {
-    const match = authStore.memberships.find((m) => String(m.tenant_id) === String(tid))
-    if (match) return match.is_company_root === true
-  }
-  return authStore.isCompanyAdmin
+  if (!tid) return undefined
+  return authStore.memberships.find((m) => String(m.tenant_id) === String(tid))
+})
+
+const hasLocalManageMembership = computed(() => {
+  const m = currentMembership.value
+  return !!m && (m.role === 'owner' || m.role === 'admin')
 })
 
 const loading = ref(false)
 const saving = ref(false)
 const cards = ref<ScenarioCard[]>([])
+const serverIsRoot = ref<boolean | null>(null)
+const permissionDenied = ref(false)
+let loadSeq = 0
+
+// 严禁在找不到 membership 时回退成 authStore.isCompanyAdmin：
+// 公司管理员切入无 tenant_members 记录的部门视角时，应判定为非根/无写权限部门视角。
+const isRootWorkspace = computed(() => {
+  if (serverIsRoot.value !== null) {
+    return serverIsRoot.value
+  }
+  if (currentMembership.value) {
+    return currentMembership.value.is_company_root === true
+  }
+  return false
+})
+
+const canManage = computed(
+  () => !permissionDenied.value && (authStore.memberships.length === 0 || hasLocalManageMembership.value),
+)
 
 const columns = computed(() => [
   { colKey: 'emoji', title: t('scenarioCardSettings.colEmoji'), width: 64 },
@@ -206,22 +232,57 @@ function previewText(text: string): string {
   return flat.length > 64 ? `${flat.slice(0, 64)}…` : flat
 }
 
+function isForbiddenError(err: any): boolean {
+  return (
+    err?.status === 403 ||
+    err?.statusCode === 403 ||
+    err?.code === 403 ||
+    err?.response?.status === 403
+  )
+}
+
 async function loadCards() {
+  const seq = ++loadSeq
+  cards.value = []
+  serverIsRoot.value = null
+  permissionDenied.value = false
+
   const tid = activeTenantId.value
   if (!tid) return
+
+  // 在已掌握清晰 memberships 列表的前提下，切入无管理权限的部门视角直接提示无权，避免一进页弹 403。
+  if (authStore.memberships.length > 0 && !hasLocalManageMembership.value) {
+    permissionDenied.value = true
+    loading.value = false
+    return
+  }
+
   loading.value = true
   try {
     // 务必显式传递 targetTenantId（第二个参数），否则部门管理员拉取时会被当成根租户返回 403。
     const resp = await listScenarioCardsForAdmin(tid, Number(tid))
+    if (seq !== loadSeq) return
     cards.value = resp?.data ?? []
+    if (typeof resp?.is_company_root === 'boolean') {
+      serverIsRoot.value = resp.is_company_root
+    }
   } catch (err: any) {
-    MessagePlugin.error(err?.message || t('scenarioCardSettings.loadFailed'))
+    if (seq !== loadSeq) return
+    cards.value = []
+    if (isForbiddenError(err)) {
+      permissionDenied.value = true
+    } else {
+      MessagePlugin.error(err?.message || t('scenarioCardSettings.loadFailed'))
+    }
   } finally {
-    loading.value = false
+    if (seq === loadSeq) {
+      loading.value = false
+    }
   }
 }
 
 function openCreateDialog() {
+  if (!canManage.value) return
   editingId.value = ''
   form.emoji = ''
   form.title = ''
@@ -233,6 +294,7 @@ function openCreateDialog() {
 }
 
 function openEditDialog(row: ScenarioCard) {
+  if (!canManage.value) return
   editingId.value = row.id
   form.emoji = row.emoji ?? ''
   form.title = row.title
@@ -244,6 +306,7 @@ function openEditDialog(row: ScenarioCard) {
 }
 
 async function handleSubmit() {
+  if (!canManage.value) return
   const tid = activeTenantId.value
   if (!tid) return
   if (!form.title.trim()) {
@@ -283,6 +346,11 @@ async function handleSubmit() {
     notifyScenarioCardsChanged()
     await loadCards()
   } catch (err: any) {
+    if (isForbiddenError(err)) {
+      permissionDenied.value = true
+      cards.value = []
+      dialogVisible.value = false
+    }
     MessagePlugin.error(err?.message || t('scenarioCardSettings.saveFailed'))
   } finally {
     saving.value = false
@@ -290,6 +358,7 @@ async function handleSubmit() {
 }
 
 async function toggleEnabled(row: ScenarioCard) {
+  if (!canManage.value) return
   const tid = activeTenantId.value
   if (!tid) return
   try {
@@ -298,11 +367,16 @@ async function toggleEnabled(row: ScenarioCard) {
     notifyScenarioCardsChanged()
     await loadCards()
   } catch (err: any) {
+    if (isForbiddenError(err)) {
+      permissionDenied.value = true
+      cards.value = []
+    }
     MessagePlugin.error(err?.message || t('scenarioCardSettings.saveFailed'))
   }
 }
 
 async function handleDelete(row: ScenarioCard) {
+  if (!canManage.value) return
   const tid = activeTenantId.value
   if (!tid) return
   try {
@@ -311,6 +385,10 @@ async function handleDelete(row: ScenarioCard) {
     notifyScenarioCardsChanged()
     await loadCards()
   } catch (err: any) {
+    if (isForbiddenError(err)) {
+      permissionDenied.value = true
+      cards.value = []
+    }
     MessagePlugin.error(err?.message || t('scenarioCardSettings.saveFailed'))
   }
 }
@@ -371,6 +449,19 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.permission-banner {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--app-radius-sm);
+  border: 1px solid var(--td-warning-color);
+  background: var(--td-warning-color-light);
+  color: var(--td-text-color-primary);
+  font-size: var(--app-text-sm);
 }
 
 .fallback-banner {

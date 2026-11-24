@@ -163,3 +163,45 @@ test('stop waits for the API before confirming discard', () => {
     'queue discard must wait for stop API success',
   )
 })
+
+test('agent mode and reasoning popups close active slash menu before opening', () => {
+  const reasoningStart = inputField.indexOf('const handleReasoningVisibleChange =')
+  const reasoningEnd = inputField.indexOf('const reasoningMenuPlacement =', reasoningStart)
+  const agentStart = inputField.indexOf('const toggleAgentModeSelector =')
+  const agentEnd = inputField.indexOf('const selectAgentMode =', agentStart)
+  assert.notEqual(reasoningStart, -1)
+  assert.ok(reasoningEnd > reasoningStart)
+  assert.notEqual(agentStart, -1)
+  assert.ok(agentEnd > agentStart)
+  const reasoningFn = inputField.slice(reasoningStart, reasoningEnd)
+  const agentFn = inputField.slice(agentStart, agentEnd)
+  assert.match(reasoningFn, /closeSlash\(\)/)
+  assert.match(agentFn, /closeSlash\(\)/)
+})
+
+test('positionSlashMenu clamps maxHeight with 8px margin when 720p space is tight on both sides', () => {
+  const posStart = inputField.indexOf('const positionSlashMenu =')
+  const posEnd = inputField.indexOf('const onSlashSelect =', posStart)
+  assert.notEqual(posStart, -1)
+  assert.ok(posEnd > posStart)
+  const posFn = inputField.slice(posStart, posEnd)
+  const slashStyle = ref({})
+  const { positionSlashMenu } = vm.runInNewContext(ts.transpile(`${posFn}\n({ positionSlashMenu })`), {
+    getCaretCoordinates: () => ({ left: 20, top: 0, height: 20 }),
+    getRootZoom: () => 1,
+    rectToCssPx: r => r,
+    cssViewportSize: () => ({ width: 1280, height: 720 }),
+    slashStyle,
+  })
+  const fakeTextarea = {
+    scrollTop: 0,
+    getBoundingClientRect: () => ({ left: 100, top: 360 }),
+  }
+  positionSlashMenu(fakeTextarea, 1)
+  assert.ok(slashStyle.value.maxHeight, 'tight 720p viewport must emit explicit maxHeight')
+  const maxH = parseInt(slashStyle.value.maxHeight, 10)
+  const bottom = parseInt(slashStyle.value.bottom, 10)
+  assert.ok(maxH < 380 && maxH >= 120, `expected clamped maxHeight < 380, got ${maxH}`)
+  assert.ok(720 - bottom - maxH >= 8, 'menu top edge must keep at least 8px margin from viewport top')
+})
+

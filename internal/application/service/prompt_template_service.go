@@ -62,6 +62,10 @@ type tenantLookup interface {
 	GetTenantByID(ctx context.Context, id uint64) (*types.Tenant, error)
 }
 
+type tenantMemberLookup interface {
+	GetMembership(ctx context.Context, userID string, tenantID uint64) (*types.TenantMember, error)
+}
+
 // PromptTemplateService 维护三级提示词模板与首页场景卡（任务154/A80）。
 //
 // 权限模型（越权一律 403，不做静默降级）：
@@ -77,19 +81,20 @@ type PromptTemplateService struct {
 	cardRepo   scenarioCardStore
 	orgSvc     orgGate
 	tenantRepo tenantLookup
+	memberSvc  tenantMemberLookup
 }
 
 // NewPromptTemplateService wires the service.
 //
-// 构造签名必须收 interfaces.OrgStructureService / interfaces.TenantRepository 这两个
-// 具体接口（而不是下面那两个小切面）：dig 只能注入它知道类型的东西，未导出的小
-// 接口它不认识，装配期会直接 panic。为了让单测不必实现二十个空方法，这里把
-// 大接口收起来、只把用到的两个方法暴露给 service 自己的字段。
+// 构造签名必须收 interfaces.OrgStructureService / interfaces.TenantRepository /
+// interfaces.TenantMemberService 这些具体接口（而不是下面那几个小切面）：dig 只能
+// 注入它知道类型的东西，未导出的小接口它不认识，装配期会直接 panic。
 func NewPromptTemplateService(
 	repo *repository.PromptTemplateRepository,
 	cardRepo *repository.WorkspaceScenarioCardRepository,
 	orgSvc interfaces.OrgStructureService,
 	tenantRepo interfaces.TenantRepository,
+	memberSvc interfaces.TenantMemberService,
 ) *PromptTemplateService {
 	svc := &PromptTemplateService{}
 	// 显式判 nil 再包：把 typed-nil 指针塞进接口字段会得到非 nil 接口，
@@ -106,6 +111,9 @@ func NewPromptTemplateService(
 	if tenantRepo != nil {
 		svc.tenantRepo = tenantRepo
 	}
+	if memberSvc != nil {
+		svc.memberSvc = memberSvc
+	}
 	return svc
 }
 
@@ -113,13 +121,14 @@ func NewPromptTemplateService(
 // interfaces.* 那二十个方法。只在本包的 _test.go 里使用。
 func newPromptTemplateServiceForTest(
 	repo promptTemplateStore, cardRepo scenarioCardStore,
-	orgSvc orgGate, tenantRepo tenantLookup,
+	orgSvc orgGate, tenantRepo tenantLookup, memberSvc tenantMemberLookup,
 ) *PromptTemplateService {
 	return &PromptTemplateService{
 		repo:       repo,
 		cardRepo:   cardRepo,
 		orgSvc:     orgSvc,
 		tenantRepo: tenantRepo,
+		memberSvc:  memberSvc,
 	}
 }
 
@@ -222,13 +231,29 @@ func (s *PromptTemplateService) companyRootTenantID(ctx context.Context, callerT
 	return *tenant.ParentID, nil
 }
 
-// isCompanyAdmin 是公司管理员判定的唯一入口；orgSvc 未装配时一律拒绝（fail-closed），
-// 不能因为依赖缺失就把权限放开。
-func (s *PromptTemplateService) isCompanyAdmin(ctx context.Context, userID string) (bool, error) {
-	if s.orgSvc == nil || userID == "" {
+// isCompanyAdmin 是公司管理员判定的唯一入口，绑定当前目标 rootID：
+// 必须核验 rootID 确为公司根租户（ParentID == nil）且调用者在该 rootID 持有
+// owner/admin 成员资格；绝不因为用户在另一套根租户是管理员而放行（防跨根越权）。
+// orgSvc/memberSvc/tenantRepo 未装配时一律拒绝（fail-closed）。
+func (s *PromptTemplateService) isCompanyAdmin(ctx context.Context, userID string, rootID uint64) (bool, error) {
+	if s.orgSvc == nil || s.memberSvc == nil || s.tenantRepo == nil || userID == "" || rootID == 0 {
 		return false, nil
 	}
-	return s.orgSvc.IsCompanyAdmin(ctx, userID)
+	rootTenant, err := s.tenantRepo.GetTenantByID(ctx, rootID)
+	if err != nil {
+		return false, err
+	}
+	if rootTenant == nil || rootTenant.ParentID != nil {
+		return false, nil
+	}
+	member, err := s.memberSvc.GetMembership(ctx, userID, rootID)
+	if err != nil {
+		return false, err
+	}
+	if member == nil {
+		return false, nil
+	}
+	return member.Role == types.TenantRoleOwner || member.Role == types.TenantRoleAdmin, nil
 }
 
 // isDepartmentManager 校验调用者是否为指定部门的管理员。
@@ -292,20 +317,20 @@ func (s *PromptTemplateService) Create(
 
 	switch scope {
 	case types.PromptTemplateScopeCompany:
-		// 公司级：必须公司管理员，且归属根租户（不是调用者当前所在部门）。
-		ok, err := s.isCompanyAdmin(ctx, caller.UserID)
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
-			return nil, werrors.NewForbiddenError("仅公司管理员可维护公司级模板")
-		}
+		// 公司级：必须先绑定当前公司根租户，再校验调用者确为该 rootID 的公司管理员。
 		rootID, err := s.companyRootTenantID(ctx, caller.TenantID)
 		if err != nil {
 			return nil, err
 		}
 		if rootID == 0 {
 			return nil, werrors.NewValidationError("未找到公司根租户")
+		}
+		ok, err := s.isCompanyAdmin(ctx, caller.UserID, rootID)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, werrors.NewForbiddenError("仅公司管理员可维护公司级模板")
 		}
 		row.TenantID = rootID
 
@@ -412,19 +437,19 @@ func (s *PromptTemplateService) loadMutable(
 	}
 	switch types.PromptTemplateScope(row.Scope) {
 	case types.PromptTemplateScopeCompany:
-		ok, err := s.isCompanyAdmin(ctx, caller.UserID)
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
-			return nil, werrors.NewForbiddenError("仅公司管理员可" + action + "公司级模板")
-		}
 		rootID, err := s.companyRootTenantID(ctx, caller.TenantID)
 		if err != nil {
 			return nil, err
 		}
 		if rootID == 0 || row.TenantID != rootID {
 			return nil, werrors.NewForbiddenError("无权" + action + "其他企业的公司级模板")
+		}
+		ok, err := s.isCompanyAdmin(ctx, caller.UserID, rootID)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, werrors.NewForbiddenError("仅公司管理员可" + action + "公司级模板")
 		}
 	case types.PromptTemplateScopeDepartment:
 		if row.DepartmentTenantID == nil {
@@ -485,7 +510,7 @@ func (s *PromptTemplateService) ListManageable(
 	if rootID == 0 {
 		rootID = caller.TenantID
 	}
-	canCompany, err := s.isCompanyAdmin(ctx, caller.UserID)
+	canCompany, err := s.isCompanyAdmin(ctx, caller.UserID, rootID)
 	if err != nil {
 		return nil, err
 	}
@@ -530,7 +555,7 @@ func (s *PromptTemplateService) resolveCardTenantID(
 		rootID = caller.TenantID
 	}
 	if requested == nil || *requested == 0 || *requested == rootID {
-		ok, err := s.isCompanyAdmin(ctx, caller.UserID)
+		ok, err := s.isCompanyAdmin(ctx, caller.UserID, rootID)
 		if err != nil {
 			return 0, err
 		}
@@ -538,6 +563,15 @@ func (s *PromptTemplateService) resolveCardTenantID(
 			return 0, werrors.NewForbiddenError("仅公司管理员可维护公司首页场景卡")
 		}
 		return rootID, nil
+	}
+	if s.tenantRepo != nil && rootID != 0 {
+		targetTenant, err := s.tenantRepo.GetTenantByID(ctx, *requested)
+		if err != nil {
+			return 0, err
+		}
+		if targetTenant == nil || targetTenant.ParentID == nil || *targetTenant.ParentID != rootID {
+			return 0, werrors.NewForbiddenError("无权操作其他企业的场景卡")
+		}
 	}
 	ok, err := s.isDepartmentManager(ctx, caller.UserID, *requested)
 	if err != nil {
@@ -689,7 +723,7 @@ func (s *PromptTemplateService) loadMutableCard(
 		rootID = caller.TenantID
 	}
 	if row.TenantID == rootID {
-		ok, err := s.isCompanyAdmin(ctx, caller.UserID)
+		ok, err := s.isCompanyAdmin(ctx, caller.UserID, rootID)
 		if err != nil {
 			return nil, err
 		}
@@ -697,6 +731,15 @@ func (s *PromptTemplateService) loadMutableCard(
 			return nil, werrors.NewForbiddenError("仅公司管理员可" + action + "公司首页场景卡")
 		}
 		return row, nil
+	}
+	if s.tenantRepo != nil && rootID != 0 {
+		targetTenant, err := s.tenantRepo.GetTenantByID(ctx, row.TenantID)
+		if err != nil {
+			return nil, err
+		}
+		if targetTenant == nil || targetTenant.ParentID == nil || *targetTenant.ParentID != rootID {
+			return nil, werrors.NewForbiddenError("无权" + action + "其他企业的场景卡")
+		}
 	}
 	ok, err := s.isDepartmentManager(ctx, caller.UserID, row.TenantID)
 	if err != nil {
@@ -748,16 +791,27 @@ func (s *PromptTemplateService) ListEffectiveCards(
 	return nil, "default", nil
 }
 
-// ListCardsForAdmin 返回管理界面用的卡片列表（含停用）。
+// ListCardsForAdmin 返回管理界面用的卡片列表（含停用）及目标工作空间是否为公司根。
 func (s *PromptTemplateService) ListCardsForAdmin(
 	ctx context.Context, caller types.Caller, requested *uint64,
-) ([]*types.WorkspaceScenarioCardEntity, error) {
+) ([]*types.WorkspaceScenarioCardEntity, bool, error) {
 	if caller.UserID == "" {
-		return nil, werrors.NewUnauthorizedError("未登录")
+		return nil, false, werrors.NewUnauthorizedError("未登录")
+	}
+	rootID, err := s.companyRootTenantID(ctx, caller.TenantID)
+	if err != nil {
+		return nil, false, err
+	}
+	if rootID == 0 {
+		rootID = caller.TenantID
 	}
 	tenantID, err := s.resolveCardTenantID(ctx, caller, requested)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return s.cardRepo.ListByTenant(ctx, tenantID)
+	rows, err := s.cardRepo.ListByTenant(ctx, tenantID)
+	if err != nil {
+		return nil, false, err
+	}
+	return rows, tenantID == rootID, nil
 }

@@ -1717,14 +1717,18 @@ const positionSlashMenu = (textarea: HTMLTextAreaElement, cursor: number) => {
 
     const cursorTop = rect.top + coords.top - scrollTop;
     const lineHeight = coords.height || 20;
-    const spaceBelow = vh - (cursorTop + lineHeight);
-    // 下方放不下且上方够放时翻到光标上方，使用 bottom 贴齐光标顶部。
-    if (spaceBelow < menuHeight && cursorTop > menuHeight) {
+    const spaceBelow = Math.max(0, vh - (cursorTop + lineHeight + 4) - 8);
+    const spaceAbove = Math.max(0, cursorTop - 6 - 8);
+    // 下方放不下且上方空间更大时翻到光标上方；无论向上或向下都透传可用 maxHeight，
+    // 防止 1280×720 等视口下上下均不足 380px 时 `.slash-menu__foot` 被视口边缘裁切。
+    if (spaceBelow < menuHeight && spaceAbove > spaceBelow) {
       const bottom = Math.max(8, vh - cursorTop + 6);
-      slashStyle.value = { left: `${left}px`, bottom: `${bottom}px`, top: 'auto' };
+      const maxHeight = Math.max(120, Math.min(menuHeight, Math.floor(vh - bottom - 8)));
+      slashStyle.value = { left: `${left}px`, bottom: `${bottom}px`, top: 'auto', maxHeight: `${maxHeight}px` };
     } else {
       const top = Math.max(8, cursorTop + lineHeight + 4);
-      slashStyle.value = { left: `${left}px`, top: `${top}px`, bottom: 'auto' };
+      const maxHeight = Math.max(120, Math.min(menuHeight, Math.floor(vh - top - 8)));
+      slashStyle.value = { left: `${left}px`, top: `${top}px`, bottom: 'auto', maxHeight: `${maxHeight}px` };
     }
   } catch {
     slashStyle.value = {};
@@ -2061,6 +2065,7 @@ const removeFile = (id: string) => {
 
 const handleReasoningVisibleChange = (visible: boolean) => {
   if (!visible) return;
+  closeSlash();
   showMention.value = false;
   showAgentModeSelector.value = false;
 };
@@ -2476,6 +2481,7 @@ const updateAgentModeDropdownPosition = () => {
 
 const toggleAgentModeSelector = () => {
   // 互斥
+  closeSlash();
   showMention.value = false;
 
   showAgentModeSelector.value = !showAgentModeSelector.value;

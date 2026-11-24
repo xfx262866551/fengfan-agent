@@ -3413,7 +3413,8 @@ export default {
     loadFailed: 'Failed to load scenario cards',
     saveFailed: 'Failed to save scenario card',
     titleRequired: 'Card title is required',
-    promptRequired: 'Prefill prompt is required'
+    promptRequired: 'Prefill prompt is required',
+    noManagePermission: 'You are viewing this workspace without department manager membership. Only its department admins can edit cards here; switch back to the company root workspace to manage company-wide cards.'
   },
   auth: {
     login: 'Login',

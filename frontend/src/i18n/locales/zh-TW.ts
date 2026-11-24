@@ -7123,7 +7123,8 @@ export default {
     loadFailed: '載入場景卡失敗',
     saveFailed: '儲存場景卡失敗',
     titleRequired: '請輸入卡片標題',
-    promptRequired: '請輸入預填提示詞'
+    promptRequired: '請輸入預填提示詞',
+    noManagePermission: '目前切換的工作空間為非管理員視角，僅該部門管理員可維護本部門場景卡；如需維護全公司場景卡，請切換回公司根工作空間。'
   },
   auth: {
     login: '登入',

@@ -7122,7 +7122,8 @@ export default {
     loadFailed: '시나리오 카드를 불러오지 못했습니다',
     saveFailed: '시나리오 카드를 저장하지 못했습니다',
     titleRequired: '카드 제목을 입력하세요',
-    promptRequired: '미리 채울 프롬프트를 입력하세요'
+    promptRequired: '미리 채울 프롬프트를 입력하세요',
+    noManagePermission: '현재 전환된 워크스페이스에 부서 관리자 권한이 없습니다. 해당 부서의 관리자만 부서 카드를 편집할 수 있으며, 전사 카드를 관리하려면 회사 루트 워크스페이스로 전환하세요.'
   },
   auth: {
     login: '로그인',

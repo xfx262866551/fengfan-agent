@@ -7126,7 +7126,8 @@ export default {
     loadFailed: '加载场景卡失败',
     saveFailed: '保存场景卡失败',
     titleRequired: '请输入卡片标题',
-    promptRequired: '请输入预填提示词'
+    promptRequired: '请输入预填提示词',
+    noManagePermission: '当前切换的工作空间为您非管理员视角，仅该部门管理员可维护本部门场景卡；如需维护全公司场景卡，请切换回公司根工作空间。'
   },
   auth: {
     login: '登录',

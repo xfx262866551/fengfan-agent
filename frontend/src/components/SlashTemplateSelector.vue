@@ -1,7 +1,7 @@
 <template>
   <div v-if="visible" ref="menuRef" class="slash-menu" :style="style" @click.stop>
     <div class="slash-menu__head">
-      <t-icon name="format-strikethrough" />
+      <t-icon name="slash" />
       <span class="slash-menu__title">{{ $t('slashTemplates.title') }}</span>
       <span v-if="query" class="slash-menu__query">/{{ query }}</span>
     </div>
@@ -121,6 +121,7 @@ function varsLabel(item: PromptTemplate): string {
 }
 
 .slash-menu__head {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -145,6 +146,8 @@ function varsLabel(item: PromptTemplate): string {
 }
 
 .slash-menu__list {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   padding: 4px 0;
 }
@@ -191,6 +194,7 @@ function varsLabel(item: PromptTemplate): string {
 }
 
 .slash-menu__foot {
+  flex-shrink: 0;
   padding: 6px 12px;
   border-top: 1px solid var(--td-component-border);
   font-size: var(--app-text-sm);

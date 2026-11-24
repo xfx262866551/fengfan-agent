@@ -127,7 +127,7 @@ export function listScenarioCards(tenantId: number | string) {
 
 // listScenarioCardsForAdmin 取管理用卡片列表（含停用）。
 export function listScenarioCardsForAdmin(tenantId: number | string, targetTenantId?: number) {
-  return get<{ success: boolean; data: ScenarioCard[] }>(
+  return get<{ success: boolean; data: ScenarioCard[]; is_company_root?: boolean }>(
     `/api/v1/tenants/${tenantId}/scenario-cards/manage`,
     targetTenantId ? { params: { tenant_id: targetTenantId } } : undefined,
   )
