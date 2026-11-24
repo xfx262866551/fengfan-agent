@@ -118,6 +118,8 @@ type RouterParams struct {
 	DocumentWorkflowHandler *handler.DocumentWorkflowHandler
 	// MarketingHandler 营销工具组（阶段2）。
 	MarketingHandler *handler.MarketingHandler
+	// PromptTemplateHandler 三级提示词模板与首页场景卡（任务154/A80）。
+	PromptTemplateHandler *handler.PromptTemplateHandler
 	// DingTalkSSOHandler 钉钉扫码登录（M1 任务10）；未配凭据时为 nil。
 	DingTalkSSOHandler *handler.DingTalkSSOHandler
 	// DingTalkDirectoryWebhookHandler 钉钉通讯录事件回调（未配置凭据时为 nil）。
@@ -359,18 +361,19 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterMemoryRoutes(v1, params.MemoryHandler, rbacGuards)
 		RegisterAutomationRoutes(v1, params.AutomationHandler, rbacGuards)
 		RegisterEnterpriseRoutes(v1, EnterpriseHandlers{
-			KBTier:         params.KBTierAdminHandler,
-			Stats:          params.OperationsStatsHandler,
-			Ops:            params.OpsHandler,
-			Files:          params.EphemeralFileHandler,
-			Memory:         params.MemoryArbitrationHandler,
-			Feedback:       params.FeedbackHandler,
-			Identities:     params.ExternalIdentityHandler,
-			SessionHistory: params.SessionHistoryHandler,
-			ToolTiers:      params.ToolTierHandler,
-			ExternalDB:     params.ExternalDataSourceHandler,
-			DocWorkflows:   params.DocumentWorkflowHandler,
-			Marketing:      params.MarketingHandler,
+			KBTier:          params.KBTierAdminHandler,
+			Stats:           params.OperationsStatsHandler,
+			Ops:             params.OpsHandler,
+			Files:           params.EphemeralFileHandler,
+			Memory:          params.MemoryArbitrationHandler,
+			Feedback:        params.FeedbackHandler,
+			Identities:      params.ExternalIdentityHandler,
+			SessionHistory:  params.SessionHistoryHandler,
+			ToolTiers:       params.ToolTierHandler,
+			ExternalDB:      params.ExternalDataSourceHandler,
+			DocWorkflows:    params.DocumentWorkflowHandler,
+			Marketing:       params.MarketingHandler,
+			PromptTemplates: params.PromptTemplateHandler,
 		}, rbacGuards)
 		RegisterChunkerDebugRoutes(v1, rbacGuards)
 

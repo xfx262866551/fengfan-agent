@@ -1144,6 +1144,13 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(handler.NewExternalIdentityHandler))
 	must(container.Provide(handler.NewSessionHistoryHandler))
 	must(container.Provide(handler.NewToolTierHandler))
+	// 任务154/A80：三级提示词模板库与部门可配首页场景卡（双库迁移 000166/000072）。
+	// 权限不能只靠路由层角色守卫：同一端点下公司级要公司管理员、部门级要该部门
+	// 管理员、个人级任何员工都行，真正的 403 由 service 按 scope 判定。
+	must(container.Provide(repository.NewPromptTemplateRepository))
+	must(container.Provide(repository.NewWorkspaceScenarioCardRepository))
+	must(container.Provide(service.NewPromptTemplateService))
+	must(container.Provide(handler.NewPromptTemplateHandler))
 
 	// Data source handler
 	must(container.Provide(handler.NewDataSourceHandler))

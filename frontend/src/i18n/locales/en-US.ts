@@ -3303,6 +3303,17 @@ export default {
     passwordTooShort: 'Password must be at least 6 characters',
     passwordMismatch: 'Passwords do not match'
   },
+  // Task 154/A80: `/` opens the three-tier prompt templates; {{variables}} get filled in.
+  slashTemplates: {
+    title: 'Pick a prompt template',
+    empty: 'No matching templates',
+    hint: '↑↓ select · Enter insert · Esc close',
+    fillHeader: 'Fill in template variables',
+    fillHint: 'These placeholders are replaced by what you type. Anything left blank keeps its placeholder so a missed field is visible.',
+    fillPlaceholder: 'Enter "{name}"',
+    fillConfirm: 'Insert',
+    preview: 'Preview'
+  },
   auth: {
     login: 'Login',
     logout: 'Logout',

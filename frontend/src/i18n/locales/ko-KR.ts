@@ -7006,6 +7006,17 @@ export default {
       parseCurrentKnowledgeBaseFailed: '현재 지식베이스 파싱 실패'
     }
   },
+  // 작업154/A80：`/` 단축키로 3단계 프롬프트 템플릿 호출 및 {{변수}} 채우기.
+  slashTemplates: {
+    title: '프롬프트 템플릿 선택',
+    empty: '일치하는 템플릿이 없습니다',
+    hint: '↑↓ 선택 · Enter 입력 · Esc 닫기',
+    fillHeader: '템플릿 변수 입력',
+    fillHint: '아래 자리표시자가 입력한 내용으로 바뀝니다. 비워 두면 자리표시자가 그대로 남아 누락을 알아챌 수 있습니다.',
+    fillPlaceholder: '「{name}」을(를) 입력하세요',
+    fillConfirm: '입력',
+    preview: '미리보기'
+  },
   auth: {
     login: '로그인',
     logout: '로그아웃',

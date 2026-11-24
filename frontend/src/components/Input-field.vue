@@ -58,6 +58,11 @@ import { supportedLevels, levelLabelKey, levelFromLegacy, clampLevel, modelCanno
 import { customAgentStreamMode } from '@/utils/agent-mode';
 import { isVoiceInputSupported, useVoiceInput, type VoiceInputError } from '@/composables/useVoiceInput';
 import { createHoldToTalk, voiceHotkeyLabel } from '@/utils/voiceHotkey';
+// 任务154/A80：`/` 快捷唤出三级提示词模板 + {{变量}} 填空。
+import SlashTemplateSelector from '@/components/SlashTemplateSelector.vue';
+import SlashVariableFillDialog from '@/components/SlashVariableFillDialog.vue';
+import { detectSlashCommand, useSlashTemplates } from '@/composables/slashTemplates';
+import { listPromptTemplates, type PromptTemplate } from '@/api/prompt-template';
 
 const route = useRoute();
 const router = useRouter();
@@ -605,6 +610,26 @@ const isComposing = ref(false);
 const isMentionTriggeredByButton = ref(false);
 const mentionHasMore = ref(false);
 const mentionGroupCounts = ref<Partial<Record<MentionItemType, number>>>({});
+// ---------------------------------------------------------------------------
+// 任务154/A80：`/` 快捷唤出提示词模板。
+//
+// 与 @ mention 并存但互斥：@ 选知识库/文件，/ 选提示词模板。两者都由 onInput
+// 触发，谁先命中谁接管；同一时刻只允许一个面板打开，否则两个浮层会叠在一起。
+// ---------------------------------------------------------------------------
+const slashTemplates = ref<PromptTemplate[]>([]);
+const slashTemplatesLoaded = ref(false);
+const slashFillVisible = ref(false);
+const slashFillTemplate = ref<PromptTemplate | null>(null);
+const slashStyle = ref<Record<string, string>>({});
+const {
+  open: showSlash,
+  query: slashQuery,
+  activeIndex: slashActiveIndex,
+  filtered: slashFiltered,
+  openAt: openSlash,
+  close: closeSlash,
+  move: moveSlash,
+} = useSlashTemplates(slashTemplates);
 // 当前 @ 会话可见的 KB ID 集合（含工具兼容性过滤），分页加载文件时复用，
 // 避免 append 请求把不兼容 KB 的文件漏进来。`null` 表示"不受限制"（非智能体场景）
 const mentionAllowedKbIds = ref<Set<string> | null>(null);
@@ -1632,6 +1657,110 @@ const getTextareaEl = () => {
   return el.querySelector('textarea');
 };
 
+// ---------------------------------------------------------------------------
+// 任务154/A80：`/` 模板面板的取数、定位与选中处理。
+// ---------------------------------------------------------------------------
+
+/**
+ * ensureSlashTemplatesLoaded 懒加载模板列表：只在第一次敲 `/` 时请求一次。
+ * 进对话页就拉一次是浪费——大多数会话根本不选模板。
+ */
+const ensureSlashTemplatesLoaded = async () => {
+  if (slashTemplatesLoaded.value) return;
+  // 用当前生效租户（可能是租户切换后的），而不是用户注册时的 home 租户：
+  // 公司管理员切到部门视角时，`/` 面板应该按那个部门的可见范围取模板。
+  const tenantId =
+    mentionAuth?.selectedTenantId ?? mentionAuth?.user?.tenant_id ?? mentionAuth?.tenant?.id;
+  if (!tenantId) return;
+  try {
+    const resp = await listPromptTemplates(tenantId);
+    slashTemplates.value = resp?.data ?? [];
+  } catch {
+    // 取失败不阻塞输入：用户仍然可以直接手打问题。
+    slashTemplates.value = [];
+  } finally {
+    slashTemplatesLoaded.value = true;
+  }
+};
+
+/** positionSlashMenu 把面板贴到光标下方，逻辑与 @ 面板一致（含缩放归一）。 */
+const positionSlashMenu = (textarea: HTMLTextAreaElement, cursor: number) => {
+  try {
+    const coords = getCaretCoordinates(textarea, cursor);
+    const zoom = getRootZoom();
+    const rect = rectToCssPx(textarea.getBoundingClientRect(), zoom);
+    const { width: vw, height: vh } = cssViewportSize(zoom);
+    const menuWidth = 420;
+    const menuHeight = 380;
+    let left = rect.left + coords.left;
+    if (left + menuWidth > vw) left = Math.max(8, vw - menuWidth - 8);
+    let top = rect.top + coords.top + 20;
+    // 下方放不下就翻到光标上方，别让面板跑出屏幕。
+    if (top + menuHeight > vh) top = Math.max(8, rect.top - menuHeight - 8);
+    slashStyle.value = { left: `${left}px`, top: `${top}px` };
+  } catch {
+    slashStyle.value = {};
+  }
+};
+
+/**
+ * onSlashSelect 选中一条模板：
+ *   - 有 {{变量}} → 弹出填空小窗，填完再插入；
+ *   - 没有变量   → 直接把正文替换掉 `/关键词`。
+ */
+const onSlashSelect = (item: PromptTemplate) => {
+  const textarea = getTextareaEl();
+  const cursor = textarea?.selectionStart ?? query.value.length;
+  const start = slashStartRef.value;
+  closeSlash();
+  if (item.variables && item.variables.length > 0) {
+    slashFillTemplate.value = item;
+    // 记住待替换区间，填空完成后按这个区间替换。
+    slashReplaceRange.value = { start, end: cursor };
+    slashFillVisible.value = true;
+    return;
+  }
+  slashReplaceRange.value = { start, end: cursor };
+  applySlashTemplate(item.body);
+};
+
+/** 记录触发 `/` 的位置：closeSlash() 会清掉 query，区间要自己留住。 */
+const slashStartRef = ref(0);
+
+const slashReplaceRange = ref<{ start: number; end: number }>({ start: 0, end: 0 });
+
+/**
+ * applySlashTemplate 用模板正文替换输入框里的 `/关键词` 片段，并把光标放到末尾。
+ * 替换而不是追加：用户敲 `/周报` 的意图是"用这个模板"，保留 `/周报` 字面量
+ * 会让模型收到一句莫名其妙的前缀。
+ */
+const applySlashTemplate = (text: string) => {
+  const textarea = getTextareaEl();
+  const current = query.value ?? '';
+  const range = slashReplaceRange.value;
+  let next: string;
+  if (textarea && range.end > range.start) {
+    next = current.slice(0, range.start) + text + current.slice(range.end);
+  } else {
+    next = text;
+  }
+  query.value = next;
+  slashReplaceRange.value = { start: 0, end: 0 };
+  nextTick(() => {
+    const el = getTextareaEl();
+    if (!el) return;
+    const pos = next.length;
+    el.focus();
+    el.setSelectionRange(pos, pos);
+  });
+};
+
+/** onSlashFillApply 填空小窗确认后回填。 */
+const onSlashFillApply = (text: string) => {
+  applySlashTemplate(text);
+  slashFillTemplate.value = null;
+};
+
 const focusInput = async () => {
   await nextTick();
   const textarea = getTextareaEl();
@@ -1653,6 +1782,20 @@ const onInput = (val: string | InputEvent) => {
 
   const cursor = textarea.selectionStart;
   const textBeforeCursor = inputVal.slice(0, cursor);
+
+  // 任务154/A80：先判 `/`。命中就把模板面板打开，并收起 @ 面板（两者互斥）。
+  // 只在面板未打开时才检测，避免用户已经在面板里打字时反复重开。
+  if (!showSlash.value && !showMention.value) {
+    const slash = detectSlashCommand(inputVal, cursor);
+    if (slash) {
+      showMention.value = false;
+      void ensureSlashTemplatesLoaded();
+      positionSlashMenu(textarea, cursor);
+      slashStartRef.value = slash.start;
+      openSlash(slash.start, slash.query);
+      return;
+    }
+  }
 
   console.log('[Mention] onInput called', { inputVal, cursor, textBeforeCursor, showMention: showMention.value });
 
@@ -2423,6 +2566,35 @@ const injectCurrentInput = () => {
 
 const onKeydown = (val: string, event: { e: KeyboardEvent }) => {
   if (isComposing.value || event.e.isComposing || event.e.keyCode === 229) return;
+
+  // 任务154/A80：`/` 模板面板打开时接管方向键/回车/Tab/Esc，
+  // 否则回车会把 `/周报` 直接发出去，而不是选中模板。
+  if (showSlash.value) {
+    if (event.e.keyCode === 38) { // Up
+      event.e.preventDefault();
+      moveSlash(-1);
+      return;
+    }
+    if (event.e.keyCode === 40) { // Down
+      event.e.preventDefault();
+      moveSlash(1);
+      return;
+    }
+    if (event.e.keyCode === 13 || (event.e.keyCode === 9 && !event.e.shiftKey)) { // Enter/Tab
+      const picked = slashFiltered.value[slashActiveIndex.value];
+      if (picked) {
+        event.e.preventDefault();
+        onSlashSelect(picked);
+        return;
+      }
+    }
+    if (event.e.keyCode === 27) { // Esc
+      event.e.preventDefault();
+      closeSlash();
+      return;
+    }
+  }
+
   if (showMention.value) {
     if (event.e.keyCode === 38) { // Up
       event.e.preventDefault();
@@ -3071,6 +3243,24 @@ defineExpose({
         :browser-whole-kb-ids="settingsStore.getSelectedKnowledgeBases()" :browser-tag-kb-ids="selectedTags.map(tag => tag.kbId)"
         @update:query="onMentionSearchInput" @close="closeMentionFromPopup" @focus-input="getTextareaEl()?.focus()"
         @select="onMentionSelect" @loadMore="loadMoreMentionItems" />
+    </Teleport>
+
+    <!-- 任务154/A80：`/` 提示词模板选择器 + {{变量}} 填空小窗 -->
+    <Teleport to="body">
+      <SlashTemplateSelector
+        :visible="showSlash"
+        :style="slashStyle"
+        :items="slashFiltered"
+        :query="slashQuery"
+        :active-index="slashActiveIndex"
+        @select="onSlashSelect"
+        @hover="(id) => { const i = slashFiltered.findIndex(t => t.id === id); if (i >= 0) slashActiveIndex = i; }"
+      />
+      <SlashVariableFillDialog
+        v-model:visible="slashFillVisible"
+        :template="slashFillTemplate"
+        @apply="onSlashFillApply"
+      />
     </Teleport>
 
     <!-- 知识库选择下拉（使用 Teleport 传送到 body，避免父容器定位影响） -->

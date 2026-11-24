@@ -209,6 +209,205 @@ agent_type_presets:
   # --------------------------------------------------------------------------
   # Custom — no preset; user configures everything by hand.
   # --------------------------------------------------------------------------
+
+  # --------------------------------------------------------------------------
+  # 任务154/A80：6 套企业岗位样板。
+  #
+  # 这些预设只「预填」system_prompt_id + 推荐工具 + 温度，用户仍可改任何一项。
+  # 工具集刻意保守：一律只给检索类（search_knowledge / read_document /
+  # list_documents）+ ask_user，不默认授予 shell / 写沙箱 / 外部库等敏感写域，
+  # 管理员按需自己勾（与任务45 的默认最小白名单一致）。
+  # --------------------------------------------------------------------------
+  - id: "job-legal"
+    i18n:
+      default:
+        label: "Legal Review"
+        description: "First-pass contract review with a red-yellow-green risk table. Cite clauses; never invent them."
+      zh-CN:
+        label: "法务审查"
+        description: "合同初审，输出红黄绿灯风险对照表；条款必须引用原文，不编造。"
+      zh-TW:
+        label: "法務審查"
+        description: "合約初審，輸出紅黃綠燈風險對照表；條款必須引用原文，不編造。"
+      ko-KR:
+        label: "법무 검토"
+        description: "계약 1차 검토, 적/황/녹 리스크 표 제공. 조항은 반드시 원문 인용, 창작 금지."
+      ja-JP:
+        label: "法務レビュー"
+        description: "契約の一次レビュー、赤黄緑のリスク対照表を出力。条項は原文を引用し、創作しない。"
+    config:
+      system_prompt_id: "job_legal_reviewer"
+      temperature: 0.2
+      max_iterations: 30
+      allowed_tools:
+        - "search_knowledge"
+        - "read_document"
+        - "list_documents"
+        - "ask_user"
+      retain_retrieval_history: false
+      faq_priority_enabled: false
+      kb_selection_mode: "all"
+      skills_selection_mode: "all"
+
+  - id: "job-hr"
+    i18n:
+      default:
+        label: "HR Policy Advisor"
+        description: "HR policy Q&A grounded in company rules, plus onboarding/transfer/offboarding checklists."
+      zh-CN:
+        label: "HR 制度顾问"
+        description: "基于公司制度的 HR 问答，并给出入职/转正/调岗/离职办理清单。"
+      zh-TW:
+        label: "HR 制度顧問"
+        description: "基於公司制度的 HR 問答，並提供入職/轉正/調崗/離職辦理清單。"
+      ko-KR:
+        label: "HR 제도 상담"
+        description: "사내 제도에 근거한 HR Q&A 및 입사/전환/전보/퇴사 처리 체크리스트."
+      ja-JP:
+        label: "HR 制度アドバイザー"
+        description: "社内制度に基づくHRのQ&Aと、入社/試用期間終了/異動/退職の手続きチェックリスト。"
+    config:
+      system_prompt_id: "job_hr_advisor"
+      temperature: 0.3
+      max_iterations: 30
+      allowed_tools:
+        - "search_knowledge"
+        - "read_document"
+        - "list_documents"
+        - "ask_user"
+      retain_retrieval_history: false
+      faq_priority_enabled: true
+      kb_selection_mode: "all"
+      skills_selection_mode: "all"
+
+  - id: "job-finance"
+    i18n:
+      default:
+        label: "Finance Compliance"
+        description: "Pre-audit expense, travel and purchase payments against policy; lists missing documents."
+      zh-CN:
+        label: "财务合规"
+        description: "报销、差旅与采购付款的合规预审，逐项列出缺什么材料。"
+      zh-TW:
+        label: "財務合規"
+        description: "報銷、差旅與採購付款的合規預審，逐項列出缺什麼材料。"
+      ko-KR:
+        label: "재무 컴플라이언스"
+        description: "경비/출장/구매 지급의 규정 대비 사전 검토, 누락 서류를 항목별로 제시."
+      ja-JP:
+        label: "財務コンプライアンス"
+        description: "経費・出張・購買支払の規程対比による事前チェック、不足書類を項目ごとに提示。"
+    config:
+      system_prompt_id: "job_finance_compliance"
+      temperature: 0.2
+      max_iterations: 30
+      allowed_tools:
+        - "search_knowledge"
+        - "read_document"
+        - "list_documents"
+        - "query_external_db"
+        - "ask_user"
+      retain_retrieval_history: false
+      faq_priority_enabled: true
+      kb_selection_mode: "all"
+      skills_selection_mode: "all"
+
+  - id: "job-admin"
+    i18n:
+      default:
+        label: "Administrative Writing"
+        description: "Draft official documents in GB/T 9704 style and submit them for approval."
+      zh-CN:
+        label: "行政公文"
+        description: "按国标格式起草公文并推入画布送审。"
+      zh-TW:
+        label: "行政公文"
+        description: "依國標格式起草公文並推入畫布送審。"
+      ko-KR:
+        label: "행정 문서"
+        description: "국가 표준 형식으로 공문을 작성하고 캔버스로 보내 결재 상신."
+      ja-JP:
+        label: "行政文書"
+        description: "国家標準の様式で公文を起案し、キャンバスに送って稟議提出します。"
+    config:
+      system_prompt_id: "job_admin_writing"
+      temperature: 0.4
+      max_iterations: 30
+      allowed_tools:
+        - "search_knowledge"
+        - "read_document"
+        - "list_documents"
+        - "submit_document_workflow"
+        - "ask_user"
+      retain_retrieval_history: false
+      faq_priority_enabled: true
+      kb_selection_mode: "all"
+      skills_selection_mode: "all"
+
+  - id: "job-marketing"
+    i18n:
+      default:
+        label: "Marketing Planner"
+        description: "Multi-channel campaign planning and copy, with brand-guideline and taboo self-check."
+      zh-CN:
+        label: "营销策划"
+        description: "多渠道宣发策划与文案矩阵，自带品牌规范与禁忌自查。"
+      zh-TW:
+        label: "行銷企劃"
+        description: "多渠道宣發策劃與文案矩陣，自帶品牌規範與禁忌自查。"
+      ko-KR:
+        label: "마케팅 기획"
+        description: "멀티채널 캠페인 기획과 카피 매트릭스, 브랜드 가이드 및 금기 자체 점검 포함."
+      ja-JP:
+        label: "マーケティング企画"
+        description: "マルチチャネルの販促企画とコピーマトリクス、ブランドガイドラインと禁忌の自己点検付き。"
+    config:
+      system_prompt_id: "job_marketing_planner"
+      temperature: 0.7
+      max_iterations: 30
+      allowed_tools:
+        - "search_knowledge"
+        - "read_document"
+        - "list_documents"
+        - "generate_marketing_image"
+        - "ask_user"
+      retain_retrieval_history: false
+      faq_priority_enabled: true
+      kb_selection_mode: "all"
+      skills_selection_mode: "all"
+
+  - id: "job-support"
+    i18n:
+      default:
+        label: "Customer Support"
+        description: "Answer customer questions from the docs; escalate refunds, security and legal issues to a human."
+      zh-CN:
+        label: "客户支持"
+        description: "基于产品文档答复客户；退款、安全与法务类问题转人工。"
+      zh-TW:
+        label: "客戶支援"
+        description: "基於產品文件回覆客戶；退款、安全與法務類問題轉人工。"
+      ko-KR:
+        label: "고객 지원"
+        description: "제품 문서 기반 고객 응대. 환불/보안/법무 사안은 담당자에게 이관."
+      ja-JP:
+        label: "カスタマーサポート"
+        description: "製品ドキュメントに基づく顧客対応。返金・セキュリティ・法務案件は担当者へ引き継ぎ。"
+    config:
+      system_prompt_id: "job_customer_support"
+      temperature: 0.5
+      max_iterations: 30
+      # 不给任何写类工具：客服不该替客户改数据或提交审批。
+      allowed_tools:
+        - "search_knowledge"
+        - "read_document"
+        - "list_documents"
+        - "ask_user"
+      retain_retrieval_history: false
+      faq_priority_enabled: true
+      kb_selection_mode: "all"
+      skills_selection_mode: "all"
+
   - id: "custom"
     i18n:
       default:

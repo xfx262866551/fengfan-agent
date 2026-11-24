@@ -7010,6 +7010,17 @@ export default {
       parseCurrentKnowledgeBaseFailed: '解析当前知识库失败'
     }
   },
+  // 任务154/A80：`/` 快捷唤出三级提示词模板与 {{变量}} 填空。
+  slashTemplates: {
+    title: '选择提示词模板',
+    empty: '没有匹配的模板',
+    hint: '↑↓ 选择 · Enter 填入 · Esc 关闭',
+    fillHeader: '填写模板变量',
+    fillHint: '下面这些占位符会被替换成你填的内容；留空的会原样保留占位符，方便发现漏填。',
+    fillPlaceholder: '请输入「{name}」',
+    fillConfirm: '填入',
+    preview: '预览'
+  },
   auth: {
     login: '登录',
     logout: '退出',

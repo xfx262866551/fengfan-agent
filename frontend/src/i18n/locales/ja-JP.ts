@@ -3303,6 +3303,17 @@ export default {
     passwordTooShort: 'パスワードは6文字以上で入力してください',
     passwordMismatch: 'パスワードが一致しません'
   },
+  // タスク154/A80：`/` で 3 階層のプロンプトテンプレートを呼び出し、{{変数}} を埋める。
+  slashTemplates: {
+    title: 'プロンプトテンプレートを選択',
+    empty: '一致するテンプレートがありません',
+    hint: '↑↓ 選択 · Enter 挿入 · Esc 閉じる',
+    fillHeader: 'テンプレート変数を入力',
+    fillHint: '以下のプレースホルダーが入力内容に置き換わります。空欄のままにするとプレースホルダーが残り、未入力に気づけます。',
+    fillPlaceholder: '「{name}」を入力',
+    fillConfirm: '挿入',
+    preview: 'プレビュー'
+  },
   auth: {
     login: 'ログイン',
     logout: 'ログアウト',

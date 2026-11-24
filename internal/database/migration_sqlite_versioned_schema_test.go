@@ -65,6 +65,9 @@ var versionedSQLiteTables = []string{
 	"department_join_requests",
 	// 000063 borrow requests (versioned 000155, 任务63)
 	"kb_borrow_requests",
+	// 000072 prompt templates library + scenario cards (versioned 000166, 任务154)
+	"prompt_templates_library",
+	"workspace_scenario_cards",
 }
 
 // versionedSQLiteColumns maps each existing table to the columns that the
@@ -110,7 +113,8 @@ var versionedSQLiteColumns = map[string][]string{
 // 任务132 新增 000069_external_identity_union_unique → 68 升到 69。
 // 任务148 新增 000070_model_pools → 69 升到 70。
 // 任务148 新增 000071_llm_usage_metering_columns → 70 升到 71。
-const expectedSQLiteMigrationVersion = 71
+// 任务154 新增 000072_prompt_templates_library → 71 升到 72。
+const expectedSQLiteMigrationVersion = 72
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)

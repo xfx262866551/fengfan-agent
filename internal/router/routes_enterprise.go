@@ -24,6 +24,10 @@ type EnterpriseHandlers struct {
 	DocWorkflows *handler.DocumentWorkflowHandler
 	// Marketing 营销工具组（阶段2）；nil 时不注册
 	Marketing *handler.MarketingHandler
+	// PromptTemplates 三级提示词模板与首页场景卡（任务154）；nil 时不注册。
+	// 只挂 Viewer() 认证下限：公司级/部门级/个人级三种作用域的 403 由 service
+	// 按调用者身份判定，路由层角色守卫表达不了「同一端点三种口径」。
+	PromptTemplates *handler.PromptTemplateHandler
 }
 
 // RegisterEnterpriseRoutes 企业平台管理后台 API。
@@ -156,5 +160,26 @@ func RegisterEnterpriseRoutes(
 		kbMarketing := tenants.Group("/knowledge-bases/:kb_id/marketing")
 		kbMarketing.POST("/prompt/enhance",
 			g.Contributor(), g.KBAccessRead("kb_id"), h.Marketing.EnhancePromptFromKB)
+	}
+
+	// 任务154/A80：三级提示词模板与首页场景卡。
+	// 统一挂 Viewer() 作认证下限；真正的权限判定按 scope 在 service 内完成
+	// （公司级→公司管理员、部门级→该部门管理员、个人级→本人），越权返回 403。
+	if h.PromptTemplates != nil {
+		templates := tenants.Group("/prompt-templates")
+		templates.GET("", g.Viewer(), h.PromptTemplates.ListPromptTemplates)
+		templates.POST("", g.Viewer(), h.PromptTemplates.CreatePromptTemplate)
+		// 参数名必须是 template_id 而不是 id：父组是 /tenants/:id，再挂 /:id 会
+		// 与父组的 :id 撞名，gin 取值时拿到的是租户号（实测 DeleteCard 收到 id="1"）。
+		templates.PUT("/:template_id", g.Viewer(), h.PromptTemplates.UpdatePromptTemplate)
+		templates.DELETE("/:template_id", g.Viewer(), h.PromptTemplates.DeletePromptTemplate)
+
+		cards := tenants.Group("/scenario-cards")
+		// 首页读：任何登录员工都要能拿到自己生效的那套卡（含 default 回退信号）。
+		cards.GET("", g.Viewer(), h.PromptTemplates.ListScenarioCards)
+		cards.GET("/manage", g.Viewer(), h.PromptTemplates.ListScenarioCardsForAdmin)
+		cards.POST("", g.Viewer(), h.PromptTemplates.CreateScenarioCard)
+		cards.PUT("/:card_id", g.Viewer(), h.PromptTemplates.UpdateScenarioCard)
+		cards.DELETE("/:card_id", g.Viewer(), h.PromptTemplates.DeleteScenarioCard)
 	}
 }

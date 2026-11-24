@@ -7007,6 +7007,17 @@ export default {
       parseCurrentKnowledgeBaseFailed: '解析當前知識庫失敗'
     }
   },
+  // 任務154/A80：`/` 快捷喚出三級提示詞範本與 {{變數}} 填空。
+  slashTemplates: {
+    title: '選擇提示詞範本',
+    empty: '沒有符合的範本',
+    hint: '↑↓ 選擇 · Enter 填入 · Esc 關閉',
+    fillHeader: '填寫範本變數',
+    fillHint: '下面這些佔位符會被替換成你填的內容；留空的會原樣保留佔位符，方便發現漏填。',
+    fillPlaceholder: '請輸入「{name}」',
+    fillConfirm: '填入',
+    preview: '預覽'
+  },
   auth: {
     login: '登入',
     logout: '退出',

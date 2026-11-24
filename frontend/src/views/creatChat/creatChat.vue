@@ -111,6 +111,9 @@ import { useI18n } from 'vue-i18n';
 import KnowledgeBaseEditorModal from '@/views/knowledge/KnowledgeBaseEditorModal.vue';
 import { useKnowledgeBaseCreationNavigation } from '@/hooks/useKnowledgeBaseCreationNavigation';
 import { getEnterpriseCopy } from '@/i18n/enterpriseOverrides';
+import { useAuthStore } from '@/stores/auth';
+// 任务154/A80：首页场景卡改为后台可配，未配置时回退 enterpriseOverrides 的默认 4 卡。
+import { listScenarioCards, type ScenarioCard } from '@/api/prompt-template';
 import { useChatCanvasStore } from '@/stores/chatCanvas';
 
 const router = useRouter();
@@ -127,7 +130,62 @@ onBeforeRouteLeave((to) => {
 const uiStore = useUIStore();
 const deploymentCapabilities = useDeploymentCapabilitiesStore();
 const { t, locale } = useI18n();
-const enterpriseCards = computed(() => getEnterpriseCopy(locale.value).creatChat);
+const authStore = useAuthStore();
+
+// ---------------------------------------------------------------------------
+// 任务154/A80：首页场景卡改为后台可配。
+//
+// 回退规则（R2.3 定案）：
+//   1. 本部门配了卡 → 用部门的；
+//   2. 否则用公司的；
+//   3. 都没有（source === 'default'）→ 回退 enterpriseOverrides.ts 的默认 4 卡。
+// 后端已把「部门覆盖公司、不合并」的逻辑做在 service 里，前端只认 source。
+// 请求失败也走默认 4 卡：首页不能因为一个配置接口挂了就变空白。
+// ---------------------------------------------------------------------------
+const remoteScenarioCards = ref<ScenarioCard[]>([])
+const scenarioCardsLoaded = ref(false)
+
+const loadScenarioCards = async () => {
+    const tenantId =
+        authStore?.selectedTenantId ?? authStore?.user?.tenant_id ?? authStore?.tenant?.id
+    if (!tenantId) {
+        scenarioCardsLoaded.value = true
+        return
+    }
+    try {
+        const resp = await listScenarioCards(tenantId)
+        remoteScenarioCards.value = resp?.source === 'default' ? [] : (resp?.data ?? [])
+    } catch {
+        remoteScenarioCards.value = []
+    } finally {
+        scenarioCardsLoaded.value = true
+    }
+}
+
+onMounted(() => { void loadScenarioCards() })
+
+const staticEnterpriseCards = computed(() => getEnterpriseCopy(locale.value).creatChat)
+
+/**
+ * enterpriseCards 优先用后台配置的卡，否则回退静态 4 卡。
+ * 映射成与静态卡同形的 {id, emoji, title, desc, prompt}，模板不用维护两套。
+ */
+const enterpriseCards = computed(() => {
+    if (!scenarioCardsLoaded.value || remoteScenarioCards.value.length === 0) {
+        return staticEnterpriseCards.value
+    }
+    return {
+        sectionTitle: staticEnterpriseCards.value.sectionTitle,
+        sectionHint: staticEnterpriseCards.value.sectionHint,
+        cards: remoteScenarioCards.value.map((card) => ({
+            id: card.id,
+            emoji: card.emoji || '💡',
+            title: card.title,
+            desc: card.description,
+            prompt: card.prompt,
+        })),
+    }
+})
 const { navigateToKnowledgeBaseList } = useKnowledgeBaseCreationNavigation();
 
 const hostSandboxEnabled = computed(() =>
