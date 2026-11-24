@@ -35,6 +35,17 @@ var officeSkillSources = []string{
 	// ERP 产供销与财务分析（任务134/135）：金蝶/用友 MCP 实时查询 + erp_center 中台问数
 	// （Canvas 透视表/CSV）+ A24 敏感列屏蔽 + 采购申请草稿 ask_user 确认。
 	"builtin_skills/erp-analysis/SKILL.md",
+	// 阶段5 任务153/A79 企业高频 8 个内置 Skill：法务、比对、纪要、HR、财务、
+	// 营销、经营简报、复盘。全部纯指令包，不依赖沙箱镜像与脚本，因此对所有
+	// sandbox config 可用；描述按 ≤45 词控制，避免目录注入膨胀输入 Token。
+	"builtin_skills/legal-contract-review/SKILL.md",
+	"builtin_skills/doc-diff-compare/SKILL.md",
+	"builtin_skills/office-meeting-minutes/SKILL.md",
+	"builtin_skills/hr-policy-advisor/SKILL.md",
+	"builtin_skills/finance-expense-check/SKILL.md",
+	"builtin_skills/marketing-copywriting/SKILL.md",
+	"builtin_skills/biz-data-briefing/SKILL.md",
+	"builtin_skills/project-postmortem/SKILL.md",
 }
 
 //go:embed builtin_skills/office-gongwen/SKILL.md
@@ -44,6 +55,14 @@ var officeSkillSources = []string{
 //go:embed builtin_skills/office-email/SKILL.md
 //go:embed builtin_skills/marketing-image/SKILL.md
 //go:embed builtin_skills/erp-analysis/SKILL.md
+//go:embed builtin_skills/legal-contract-review/SKILL.md
+//go:embed builtin_skills/doc-diff-compare/SKILL.md
+//go:embed builtin_skills/office-meeting-minutes/SKILL.md
+//go:embed builtin_skills/hr-policy-advisor/SKILL.md
+//go:embed builtin_skills/finance-expense-check/SKILL.md
+//go:embed builtin_skills/marketing-copywriting/SKILL.md
+//go:embed builtin_skills/biz-data-briefing/SKILL.md
+//go:embed builtin_skills/project-postmortem/SKILL.md
 var officeSkillFS embed.FS
 
 // builtinSkillRows returns the skills the backend itself offers on a sandbox

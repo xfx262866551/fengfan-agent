@@ -1,6 +1,7 @@
 package service
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/Tencent/WeKnora/internal/agent/skills"
@@ -89,16 +90,25 @@ func TestBuiltinSkillRowsIncludeOfficeSkillsOnEveryConfig(t *testing.T) {
 
 func TestOfficeSkillsParseAndCarryTheirCoreRules(t *testing.T) {
 	expectations := map[string][]string{
-		"office-gongwen": {"GB/T 9704", "请示", "特此通知"},
-		"office-weekly":  {"本期完成", "下期计划", "问题与风险"},
-		"office-report":  {"结论先行", "现状与数据", "下一步"},
-		"office-ppt":     {"口播", "一句话结论", "一页一个信息点"},
-		"office-email":   {"主题行", "需要的行动", "全文 ≤ 200 字"},
+		"office-gongwen": {"GB/T 9704", "请示", "特此通知", "submit_document_workflow", "python-docx"},
+		"office-weekly":  {"本期完成", "下期计划", "问题与风险", "submit_document_workflow", "python-docx"},
+		"office-report":  {"结论先行", "现状与数据", "下一步", "submit_document_workflow", "python-docx"},
+		"office-ppt":     {"口播", "一句话结论", "一页一个信息点", "submit_document_workflow", "python-pptx"},
+		"office-email":   {"主题行", "需要的行动", "全文 ≤ 200 字", "submit_document_workflow"},
 		// 营销出图（任务76/A68②③⑤）：问尺寸用 ask_user、品牌规范自己查、
 		// 改图走 reference_image="last" 图生图、出图后自检。
 		"marketing-image": {"ask_user", "search_knowledge", "reference_image", "自检"},
 		// ERP 产供销与财务分析（任务134/135）：双轨路由 + A24 屏蔽 + 采购申请草稿确认。
 		"erp-analysis": {"query_external_db", "erp_create_purchase_requisition", "unit_cost_yuan", "contract_discount_rate", "ask_user"},
+		// 任务153/A79 新增 8 个高频内置 Skill：各自必须保留其判定骨架与红线。
+		"legal-contract-review":  {"🔴", "🟡", "🟢", "未见原文", "search_knowledge"},
+		"doc-diff-compare":       {"新增", "删除", "修改", "结构调整", "search_knowledge"},
+		"office-meeting-minutes": {"【待指派】", "责任人", "截止时间", "待决事项"},
+		"hr-policy-advisor":      {"search_knowledge", "未收录该规定", "离职", "调岗", "授权回收"},
+		"finance-expense-check":  {"search_knowledge", "不予报销", "需补材料", "超标"},
+		"marketing-copywriting":  {"search_knowledge", "绝对化用语", "待补", "渠道"},
+		"biz-data-briefing":      {"query_external_db", "data_analysis", "假设", "证据"},
+		"project-postmortem":     {"5-Why", "系统性原因", "改进项", "不做人身评价"},
 	}
 	seen := map[string]bool{}
 	for _, source := range officeSkillSources {
@@ -119,6 +129,83 @@ func TestOfficeSkillsParseAndCarryTheirCoreRules(t *testing.T) {
 		}
 	}
 	require.Len(t, seen, len(officeSkillSources))
+}
+
+// 任务153/A79：内置 Skill 总数必须达到 15（13 个纯指令包 + agent-browser 仅在
+// 桌面配置追加），且新增 8 个名字逐个到位。这是「扩了 8 个」的直接断言，
+// 防止有人只改 officeSkillSources 却漏改 embed 指令导致编译期静默漏项。
+func TestStage5BuiltinSkillCountAndNames(t *testing.T) {
+	expected := []string{
+		"legal-contract-review", "doc-diff-compare", "office-meeting-minutes",
+		"hr-policy-advisor", "finance-expense-check", "marketing-copywriting",
+		"biz-data-briefing", "project-postmortem",
+	}
+	names := officeSkillNames()
+	for _, want := range expected {
+		require.Contains(t, names, want, "新增内置 Skill 未加载: %s", want)
+	}
+	require.Len(t, names, 15, "纯指令内置 Skill 应为 15 个（原 7 + 新增 8）")
+
+	// 负对照：既有 7 个不能被改名，否则租户同名覆盖与老用户习惯一起断。
+	for _, keep := range []string{
+		"office-gongwen", "office-weekly", "office-report", "office-ppt",
+		"office-email", "marketing-image", "erp-analysis",
+	} {
+		require.Contains(t, names, keep, "既有内置 Skill 被改名: %s", keep)
+	}
+}
+
+// 任务153/A79：描述长度按 spec 要求控在 ≤45 词，避免目录注入膨胀输入 Token。
+func TestStage5NewSkillDescriptionsStayShort(t *testing.T) {
+	shortOnes := map[string]bool{
+		"legal-contract-review": true, "doc-diff-compare": true,
+		"office-meeting-minutes": true, "hr-policy-advisor": true,
+		"finance-expense-check": true, "marketing-copywriting": true,
+		"biz-data-briefing": true, "project-postmortem": true,
+	}
+	for _, source := range officeSkillSources {
+		raw, err := officeSkillFS.ReadFile(source)
+		require.NoError(t, err)
+		parsed, err := skills.ParseSkillFile(string(raw))
+		require.NoError(t, err, source)
+		if !shortOnes[parsed.Name] {
+			continue
+		}
+		words := len(strings.Fields(parsed.Description))
+		require.LessOrEqual(t, words, 45,
+			"%s 的 description 有 %d 词，超过 45 词上限", parsed.Name, words)
+	}
+}
+
+// 任务153/A79③：办公 5 件套必须把「沙箱开源库导出」的指引写实，
+// 且不能教模型编造下载链接（负对照）。
+func TestStage5OfficeSkillsRouteRealFilesToSandboxLibraries(t *testing.T) {
+	cases := map[string][]string{
+		"office-gongwen": {"python-docx", "docx"},
+		"office-weekly":  {"python-docx"},
+		"office-report":  {"python-docx", "openpyxl"},
+		"office-ppt":     {"python-pptx", "pptx"},
+		"office-email":   {"python-docx"},
+	}
+	for _, source := range officeSkillSources {
+		raw, err := officeSkillFS.ReadFile(source)
+		require.NoError(t, err)
+		parsed, err := skills.ParseSkillFile(string(raw))
+		require.NoError(t, err, source)
+		wants, ok := cases[parsed.Name]
+		if !ok {
+			continue
+		}
+		for _, want := range wants {
+			require.Contains(t, parsed.Instructions, want,
+				"%s 必须指明沙箱开源库 %s", parsed.Name, want)
+		}
+		require.Contains(t, parsed.Instructions, "submit_document_workflow",
+			"%s 必须引导送审", parsed.Name)
+		// 负对照：不许教模型说「点击下载」这类没有文件的假链接。
+		require.NotContains(t, parsed.Instructions, "点击下载",
+			"%s 不得编造下载链接", parsed.Name)
+	}
 }
 
 func TestBuiltinOfficeSkillCanBeReplacedByAnInstalledOne(t *testing.T) {
