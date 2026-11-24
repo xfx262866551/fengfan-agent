@@ -62,9 +62,18 @@ export function useStream() {
   const isStreaming = ref(false)      // 流状态
   const isLoading = ref(false)        // 初始加载
   const error = ref<string | null>(null)// 错误信息
+  const budgetWarning = ref<string | null>(null) // FinOps 预算超限但放行/降级警告
   const lastStreamRequest = ref<StreamRequestMeta | null>(null)
   let controller = new AbortController()
   let streamGeneration = 0
+
+  class StreamFatalError extends Error {
+    readonly fatal = true
+    constructor(message: string) {
+      super(message)
+      this.name = 'StreamFatalError'
+    }
+  }
 
   // 流式渲染缓冲
   let buffer: string[] = []
@@ -77,6 +86,7 @@ export function useStream() {
     // 重置状态
     output.value = '';
     error.value = null;
+    budgetWarning.value = null;
     isStreaming.value = true;
     isLoading.value = true;
 
@@ -254,7 +264,32 @@ export function useStream() {
         onopen: async (res) => {
           // 401 is recoverable (refresh + replay); everything else is not.
           if (res.status === 401) throw new StreamAuthError(res.status);
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          if (!res.ok) {
+            let detail = `HTTP ${res.status}`;
+            if (typeof res.json === 'function') {
+              try {
+                const payload = await res.json();
+                const extracted =
+                  typeof payload?.error === 'string'
+                    ? payload.error
+                    : payload?.error?.message || payload?.message;
+                if (typeof extracted === 'string' && extracted.trim()) {
+                  detail = extracted.trim();
+                }
+              } catch {
+                // fall back to status code when response body is not JSON
+              }
+            }
+            throw new StreamFatalError(detail);
+          }
+          const rawBudgetWarn = res.headers?.get?.('X-Budget-Warning');
+          if (rawBudgetWarn && myGeneration === streamGeneration) {
+            try {
+              budgetWarning.value = decodeURIComponent(rawBudgetWarn);
+            } catch {
+              budgetWarning.value = rawBudgetWarn;
+            }
+          }
           // A reopened turn already knows its persisted message ID. Arm
           // recovery before the first replay event can be interrupted.
           if (params.method === 'GET' && params.url === '/api/v1/sessions/continue-stream') {
@@ -272,7 +307,12 @@ export function useStream() {
           if (parsed?.response_type === 'agent_query' && typeof parsed.assistant_message_id === 'string') {
             receivedAssistantId = parsed.assistant_message_id;
           }
-          if (['complete', 'stop', 'error'].includes(parsed?.response_type)) receivedTerminal = true;
+          if (['complete', 'stop', 'error'].includes(parsed?.response_type)) {
+            receivedTerminal = true;
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent('weknora:budget-updated'));
+            }
+          }
           armIdle();
           if (parsed?.response_type === 'heartbeat') return;
           // Log first answer chunk for end-to-end TTFB measurement.
@@ -290,7 +330,7 @@ export function useStream() {
         },
 
         onerror: (err) => {
-          if (isStreamAuthError(err)) throw err;
+          if (isStreamAuthError(err) || err instanceof StreamFatalError) throw err;
           throw new Error(`${i18n.global.t('error.streamFailed')}: ${err}`);
         },
 
@@ -380,6 +420,7 @@ export function useStream() {
     isStreaming,     // 是否在流式传输中
     isLoading,       // 初始连接状态
     error,
+    budgetWarning,
     lastStreamRequest,
     onChunk,
     startStream,     // 启动流

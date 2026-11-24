@@ -428,6 +428,8 @@ test('enterprise components contain no dead literal t() or $t() keys across all 
     'components/SlashVariableFillDialog.vue',
     'views/settings/PromptTemplateSettings.vue',
     'views/settings/ScenarioCardSettings.vue',
+    'views/platform/BudgetQuotaPanel.vue',
+    'components/MyBudgetQuotaBar.vue',
   ]
   const literalKeyRe = /(?:\$t|i18n\.global\.t|(?<![.\w])t)\(\s*['"]([a-zA-Z0-9_.-]+)['"]/g
   const failures: string[] = []

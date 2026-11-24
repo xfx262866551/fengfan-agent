@@ -1152,6 +1152,44 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(service.NewPromptTemplateService))
 	must(container.Provide(handler.NewPromptTemplateHandler))
 
+	// 任务155/A81：FinOps 月度预算配额、80% 一次性预警与 100% 告警/降级/阻断（双库迁移 000168/000074）。
+	must(container.Provide(repository.NewBudgetQuotaRepository))
+	must(container.Provide(service.NewBudgetQuotaService))
+	must(container.Provide(handler.NewBudgetQuotaHandler))
+	must(container.Invoke(func(
+		budgetSvc *service.BudgetQuotaService,
+		recorder pool.UsageRecorder,
+		chatRec *service.ChatRecordingService,
+		models interfaces.ModelService,
+		sessions interfaces.SessionService,
+		sessHandler *session.Handler,
+		cleaner interfaces.ResourceCleaner,
+	) {
+		if budgetSvc == nil {
+			return
+		}
+		if hook, ok := recorder.(interface{ SetOnRecorded(func(*types.LLMUsage)) }); ok {
+			hook.SetOnRecorded(budgetSvc.RecordUsageDelta)
+		}
+		chatRec.SetOnRecorded(budgetSvc.RecordUsageDelta)
+		if p, ok := models.(interface {
+			SetBudgetService(*service.BudgetQuotaService)
+		}); ok {
+			p.SetBudgetService(budgetSvc)
+		}
+		if p, ok := sessions.(interface {
+			SetBudgetService(*service.BudgetQuotaService)
+		}); ok {
+			p.SetBudgetService(budgetSvc)
+		}
+		if sessHandler != nil {
+			sessHandler.SetBudgetService(budgetSvc)
+		}
+		if cleaner != nil {
+			cleaner.RegisterWithName("BudgetQuotaService", budgetSvc.Close)
+		}
+	}))
+
 	// Data source handler
 	must(container.Provide(handler.NewDataSourceHandler))
 	// Wiki page handler

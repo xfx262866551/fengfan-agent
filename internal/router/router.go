@@ -120,6 +120,8 @@ type RouterParams struct {
 	MarketingHandler *handler.MarketingHandler
 	// PromptTemplateHandler 三级提示词模板与首页场景卡（任务154/A80）。
 	PromptTemplateHandler *handler.PromptTemplateHandler
+	// BudgetQuotaHandler FinOps 月度预算配额与「我的本月配额」（任务155/A81）。
+	BudgetQuotaHandler *handler.BudgetQuotaHandler
 	// DingTalkSSOHandler 钉钉扫码登录（M1 任务10）；未配凭据时为 nil。
 	DingTalkSSOHandler *handler.DingTalkSSOHandler
 	// DingTalkDirectoryWebhookHandler 钉钉通讯录事件回调（未配置凭据时为 nil）。
@@ -374,6 +376,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 			DocWorkflows:    params.DocumentWorkflowHandler,
 			Marketing:       params.MarketingHandler,
 			PromptTemplates: params.PromptTemplateHandler,
+			BudgetQuotas:    params.BudgetQuotaHandler,
 		}, rbacGuards)
 		RegisterChunkerDebugRoutes(v1, rbacGuards)
 
@@ -455,8 +458,12 @@ func buildCORSConfigFromEnv(rawOrigins, ginMode string) cors.Config {
 			"X-Embed-Session", "X-External-User-ID", "X-External-User-Token", "X-WeKnora-Desktop-Token",
 			"MCP-Protocol-Version", "Mcp-Method", "Mcp-Name", "Mcp-Session-Id", "Last-Event-ID",
 		},
-		ExposeHeaders: []string{"Content-Length", "Access-Control-Allow-Origin", "Mcp-Session-Id"},
-		MaxAge:        12 * time.Hour,
+		ExposeHeaders: []string{
+			"Content-Length", "Access-Control-Allow-Origin", "Mcp-Session-Id",
+			"X-Budget-Action", "X-Budget-Warning", "X-Budget-Downgrade-Pool",
+			"X-Budget-Scope", "X-Budget-Usage-Percent",
+		},
+		MaxAge: 12 * time.Hour,
 	}
 
 	origins, hasWildcard := parseCORSAllowedOrigins(rawOrigins)

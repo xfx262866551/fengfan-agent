@@ -1538,11 +1538,54 @@ func (h *Handler) holdQATurn(ctx context.Context, reqCtx *qaRequestContext) (con
 	return turnCtx, func() { once.Do(release) }, true
 }
 
+// evaluateBudgetBeforeQA 在消息落库和开启 SSE 前执行 FinOps 预算评估（任务155/A81）：
+//   - block 策略直接以 HTTP 429 返回可读中文错误，不产生任何消息行；
+//   - warn_only / downgrade_pool 策略写入非阻塞提示响应头并把 Decision 存入 ctx。
+func (h *Handler) evaluateBudgetBeforeQA(ctx context.Context, reqCtx *qaRequestContext) (context.Context, bool) {
+	if h == nil || h.budgetService == nil || reqCtx == nil || reqCtx.resume != nil {
+		return ctx, true
+	}
+	caller := types.CallerFromContext(ctx)
+	if caller.UserID == "" || caller.TenantID == 0 {
+		return ctx, true
+	}
+	dec, err := h.budgetService.Evaluate(ctx, caller)
+	if err != nil || dec == nil {
+		return ctx, true
+	}
+	ctx = types.WithBudgetDecision(ctx, dec)
+	reqCtx.ctx = ctx
+	if dec.Blocked {
+		if reqCtx.c != nil && !reqCtx.skipSSE {
+			_ = reqCtx.c.Error(errors.NewTooManyRequestsError(dec.Message))
+		}
+		return ctx, false
+	}
+	if reqCtx.c != nil && !reqCtx.skipSSE && dec.Action != "" {
+		reqCtx.c.Header("X-Budget-Action", string(dec.Action))
+		reqCtx.c.Header("X-Budget-Scope", string(dec.ScopeType))
+		reqCtx.c.Header("X-Budget-Usage-Percent", fmt.Sprintf("%d", dec.UsagePercent))
+		if dec.WarningHeader != "" {
+			reqCtx.c.Header("X-Budget-Warning", dec.WarningHeader)
+		}
+		if dec.DowngradePoolID != "" {
+			reqCtx.c.Header("X-Budget-Downgrade-Pool", dec.DowngradePoolID)
+		}
+	}
+	return ctx, true
+}
+
 // executeQA is the unified execution flow for both KnowledgeQA and AgentQA modes.
 // It handles message creation, SSE setup, VLM analysis, service invocation, and error handling.
 func (h *Handler) executeQA(reqCtx *qaRequestContext, mode qaMode, generateTitle bool) {
 	ctx := reqCtx.ctx
 	sessionID := reqCtx.sessionID
+
+	var allowed bool
+	ctx, allowed = h.evaluateBudgetBeforeQA(ctx, reqCtx)
+	if !allowed {
+		return
+	}
 
 	// Persist the input-bar state used for this request so reopening the
 	// session can rehydrate agent / model / KB / web-search / MCP selections.

@@ -31,6 +31,9 @@ export const TENANT_MEMBER_AUDIT_ACTIONS = [
   'rbac.invitation_expired',
   'identity.bound',
   'identity.unbound',
+  'finops.budget_quota_created',
+  'finops.budget_quota_updated',
+  'finops.budget_quota_deleted',
 ] as const
 
 /** Platform control-plane audit events (system settings → audit tab). */

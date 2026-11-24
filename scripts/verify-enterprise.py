@@ -402,15 +402,15 @@ def main() -> int:
                 ("pool(-race)", 'go test -tags sqlite_fts5 -race ./internal/models/pool -count=1'),
                 ("metering(-race)", 'go test -tags sqlite_fts5 -race ./internal/models/metering -count=1'),
                 ("container", 'go test -tags sqlite_fts5 ./internal/container -run "TestPostgresDSNBuilderSupportsSSLMode|TestValidateStartupSecurity|TestAutoMigrateStrictFailFast" -count=1'),
-                ("service(-race)", 'go test -tags sqlite_fts5 -race ./internal/application/service -run "TestAgentServiceMarketingImageLastConcurrentNoRace|TestDemoSeedDisabledInReleaseUnlessExplicitlyEnabled|TestUserServiceJWTSecretRejectedInReleaseMode|TestSQLChecker|TestUpdateConnectionTargetInvalidatesReadOnlyStatus|TestExternalDSDeptAdminWriteForbidden|TestRunQueryResolvesCompanyScopeFromDept|TestDingTalk|TestDocumentWorkflow|TestDeleteStore_Guard|TestCompanyParserEngineOverridesInheritsRootTenant|TestOps|TestResolveScope|TestPoolUsageRecorder|TestEstimateCost|TestEstimatedCost|TestChatRecording|TestChatResolver|TestPreferDefaultPool|TestPoolFor|TestMarketingLiveImageGen|TestCreateKnowledgeBaseBindsDefault|TestCreateKnowledgeBaseKeepsExplicit|TestCreateKnowledgeBaseSkipsEmbedding|TestCreateKnowledgeBaseWithout|TestPromptTemplate|TestExtractPromptTemplate|TestRenderPromptTemplate|TestScenarioCard" -count=1'),
+                ("service(-race)", 'go test -tags sqlite_fts5 -race ./internal/application/service -run "TestAgentServiceMarketingImageLastConcurrentNoRace|TestDemoSeedDisabledInReleaseUnlessExplicitlyEnabled|TestUserServiceJWTSecretRejectedInReleaseMode|TestSQLChecker|TestUpdateConnectionTargetInvalidatesReadOnlyStatus|TestExternalDSDeptAdminWriteForbidden|TestRunQueryResolvesCompanyScopeFromDept|TestDingTalk|TestDocumentWorkflow|TestDeleteStore_Guard|TestCompanyParserEngineOverridesInheritsRootTenant|TestOps|TestResolveScope|TestPoolUsageRecorder|TestEstimateCost|TestEstimatedCost|TestChatRecording|TestChatResolver|TestPreferDefaultPool|TestPoolFor|TestMarketingLiveImageGen|TestCreateKnowledgeBaseBindsDefault|TestCreateKnowledgeBaseKeepsExplicit|TestCreateKnowledgeBaseSkipsEmbedding|TestCreateKnowledgeBaseWithout|TestPromptTemplate|TestExtractPromptTemplate|TestRenderPromptTemplate|TestScenarioCard|TestBudgetQuota|TestSessionApplyBudgetGuard" -count=1'),
                 ("chat_pipeline(-race)", 'go test -tags sqlite_fts5 -race ./internal/application/service/chat_pipeline -run "TestRecording|TestPipelineSkipsSecondUsage" -count=1'),
                 ("service(skills)", 'go test -tags sqlite_fts5 ./internal/application/service -run "TestUpgradeKeepsThePreviousVersionServingWhileItRuns|TestFailedUpgradeLeavesThePreviousVersionServing|TestFirstInstallServesNothingUntilItIsReady|TestAgentBrowserSkill|TestBuiltin|TestOfficeSkills|TestStage5" -count=1'),
-                ("repository", 'go test -tags sqlite_fts5 ./internal/application/repository -run "TestGetPreviousRun|TestKnowledgeBase_VectorStoreID|TestCountByVectorStoreID|TestListModelUsages_KnowledgeBase|TestCountByModelID_KnowledgeBase|TestQuestionModelUsageBlocksDeletionUntilUnbound|TestCreateWikiPageRequiresActiveKnowledgeBase|TestPool|TestEmbeddingPool|TestGetDefaultPool" -count=1'),
-                ("handler", 'go test -tags sqlite_fts5 ./internal/handler -run "TestDeploymentCapabilityKeysMatchFrontend|TestBatchDownloadKnowledge|TestPool|TestCheckStorageEngine|TestUpdateTenantKV|TestListParserEngines" -count=1'),
+                ("repository", 'go test -tags sqlite_fts5 -race ./internal/application/repository -run "TestGetPreviousRun|TestKnowledgeBase_VectorStoreID|TestCountByVectorStoreID|TestListModelUsages_KnowledgeBase|TestCountByModelID_KnowledgeBase|TestQuestionModelUsageBlocksDeletionUntilUnbound|TestCreateWikiPageRequiresActiveKnowledgeBase|TestPool|TestEmbeddingPool|TestGetDefaultPool|TestBudgetQuota" -count=1'),
+                ("handler", 'go test -tags sqlite_fts5 -race ./internal/handler -run "TestDeploymentCapabilityKeysMatchFrontend|TestBatchDownloadKnowledge|TestPool|TestCheckStorageEngine|TestUpdateTenantKV|TestListParserEngines|TestBudgetQuota" -count=1'),
                 ("handler/session", 'go test -tags sqlite_fts5 ./internal/handler/session -run "TestParseQARequestClearsClientSummaryModelID|TestUploadTemporaryDocument|TestAttachmentProcessor" -count=1'),
                 ("database", 'go test -tags sqlite_fts5 ./internal/database/... -count=1'),
                 ("types", 'go test -tags sqlite_fts5 ./internal/types -run "TestAgentTypePreset" -count=1'),
-                ("router", 'go test -tags sqlite_fts5 ./internal/router -run "TestBuildCORSConfigFromEnv|TestRegisterDingTalkSSORoutes|TestExternalDSEndToEnd|TestEnterpriseSubRoutes|TestSubRouteReusing|TestPromptTemplateRoute" -count=1'),
+                ("router", 'go test -tags sqlite_fts5 ./internal/router -run "TestBuildCORSConfigFromEnv|TestRegisterDingTalkSSORoutes|TestExternalDSEndToEnd|TestEnterpriseSubRoutes|TestSubRouteReusing|TestPromptTemplateRoute|TestBudgetQuotaRoute" -count=1'),
             ]
             errs: list[str] = []
             for label, cmd in cmds:
@@ -474,6 +474,7 @@ def main() -> int:
             "src/views/knowledge/KnowledgeBaseParserHint.test.ts",
             "src/composables/slashTemplates.test.ts",
             "src/components/Input-field.agent-switch.test.mjs",
+            "src/api/budget-quota.test.ts",
         ]
         for glob_pat in ["AgentStreamDisplay.*.test.*"]:
             for m in sorted((fe_dir / "src" / "views" / "chat" / "components").glob(glob_pat)):

@@ -68,6 +68,9 @@ var versionedSQLiteTables = []string{
 	// 000072 prompt templates library + scenario cards (versioned 000166, 任务154)
 	"prompt_templates_library",
 	"workspace_scenario_cards",
+	// 000074 finops budget quotas + alert events (versioned 000168, 任务155)
+	"budget_quotas",
+	"budget_alert_events",
 }
 
 // versionedSQLiteColumns maps each existing table to the columns that the
@@ -115,7 +118,8 @@ var versionedSQLiteColumns = map[string][]string{
 // 任务148 新增 000071_llm_usage_metering_columns → 70 升到 71。
 // 任务154 新增 000072_prompt_templates_library → 71 升到 72。
 // 任务154返工新增 000073_prompt_templates_unique_tenant → 72 升到 73。
-const expectedSQLiteMigrationVersion = 73
+// 任务155 新增 000074_finops_budget_quotas → 73 升到 74。
+const expectedSQLiteMigrationVersion = 74
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)
@@ -161,6 +165,7 @@ func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	assertSQLiteMCPOAuthPrincipalUpsertWorks(t, db)
 	assertSQLiteExternalIdentityUnionUniqueWorks(t, db)
 	assertSQLitePromptTemplateTenantUniqueWorks(t, db)
+	assertSQLiteBudgetQuotasWork(t, db)
 	require.False(t, sqliteColumnExists(t, db, "knowledges", "tag_id"),
 		"SQLite migrations must drop legacy knowledges.tag_id after multi-tag migration")
 }
@@ -580,4 +585,28 @@ func assertSQLitePromptTemplateTenantUniqueWorks(t *testing.T, db *sql.DB) {
 	_, err = db.Exec(`INSERT INTO prompt_templates_library (id, tenant_id, scope, title, body)
 		VALUES ('tpl-t1-dup', 1, 'company', '合同审查', 'body-dup')`)
 	require.Error(t, err, "duplicate (tenant_id, scope, title) on live row must fail")
+}
+
+func assertSQLiteBudgetQuotasWork(t *testing.T, db *sql.DB) {
+	t.Helper()
+	require.True(t, sqliteIndexExists(t, db, "uq_budget_quotas_scope"),
+		"SQLite migrations must create uq_budget_quotas_scope")
+	require.True(t, sqliteIndexExists(t, db, "uq_budget_alert_events_once_per_month"),
+		"SQLite migrations must create uq_budget_alert_events_once_per_month")
+	require.True(t, sqliteIndexExists(t, db, "idx_llm_usage_user_time"),
+		"SQLite migrations must ensure idx_llm_usage_user_time")
+
+	_, err := db.Exec(`INSERT INTO budget_quotas (id, root_tenant_id, scope_type, scope_id, monthly_token_limit, over_limit_action)
+		VALUES ('bq-1', 1, 'company', '1', 100000, 'warn_only')`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO budget_quotas (id, root_tenant_id, scope_type, scope_id, monthly_token_limit, over_limit_action)
+		VALUES ('bq-dup', 1, 'company', '1', 200000, 'block')`)
+	require.Error(t, err, "duplicate live budget_quotas scope must fail")
+
+	_, err = db.Exec(`INSERT INTO budget_alert_events (id, quota_id, root_tenant_id, scope_type, scope_id, month_key, threshold)
+		VALUES ('bae-1', 'bq-1', 1, 'company', '1', '2026-11', 80)`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO budget_alert_events (id, quota_id, root_tenant_id, scope_type, scope_id, month_key, threshold)
+		VALUES ('bae-dup', 'bq-1', 1, 'company', '1', '2026-11', 80)`)
+	require.Error(t, err, "duplicate monthly budget alert event must fail")
 }

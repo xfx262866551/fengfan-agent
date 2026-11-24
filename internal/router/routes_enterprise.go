@@ -28,6 +28,8 @@ type EnterpriseHandlers struct {
 	// 只挂 Viewer() 认证下限：公司级/部门级/个人级三种作用域的 403 由 service
 	// 按调用者身份判定，路由层角色守卫表达不了「同一端点三种口径」。
 	PromptTemplates *handler.PromptTemplateHandler
+	// BudgetQuotas FinOps 月度预算配额与「我的本月配额」（任务155/A81）；nil 时不注册。
+	BudgetQuotas *handler.BudgetQuotaHandler
 }
 
 // RegisterEnterpriseRoutes 企业平台管理后台 API。
@@ -182,5 +184,16 @@ func RegisterEnterpriseRoutes(
 		cards.POST("", g.Viewer(), h.PromptTemplates.CreateScenarioCard)
 		cards.PUT("/:card_id", g.Viewer(), h.PromptTemplates.UpdateScenarioCard)
 		cards.DELETE("/:card_id", g.Viewer(), h.PromptTemplates.DeleteScenarioCard)
+	}
+
+	// 任务155/A81：FinOps 月度预算配额与「我的本月配额」。
+	if h.BudgetQuotas != nil {
+		quotas := tenants.Group("/budget-quotas", g.PathTenantMatch())
+		quotas.GET("/my", g.Viewer(), h.BudgetQuotas.GetMyStatus)
+		quotas.GET("/downgrade-pools", g.Viewer(), h.BudgetQuotas.ListDowngradePools)
+		quotas.GET("", g.Viewer(), h.BudgetQuotas.List)
+		quotas.POST("", g.Viewer(), h.BudgetQuotas.Create)
+		quotas.PUT("/:quota_id", g.Viewer(), h.BudgetQuotas.Update)
+		quotas.DELETE("/:quota_id", g.Viewer(), h.BudgetQuotas.Delete)
 	}
 }

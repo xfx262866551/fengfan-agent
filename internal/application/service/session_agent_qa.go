@@ -170,6 +170,10 @@ func (s *sessionService) AgentQA(
 	if err != nil {
 		return err
 	}
+	ctx, effectiveModelID, modelTenantID, err = s.applyBudgetGuard(ctx, effectiveModelID, modelTenantID)
+	if err != nil {
+		return err
+	}
 	// 任务83/A64⑦：内置智能体（builtin-*）没有自己的 model_id 时，
 	// resolveChatModelID 已按「DefaultFor → is_default → 第一个可用」兜底，
 	// 这里只补一条日志，便于排查「为什么用的是这个模型」。

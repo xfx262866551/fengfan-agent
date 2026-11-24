@@ -92,7 +92,8 @@ type Handler struct {
 	// audit 记录问答回合审计（任务20/A10）。可为 nil：未接入审计的部署
 	// 静默跳过。挂在这一层而不是 chat pipeline 插件里，是因为回合可能在
 	// 模型调用之前就失败（例如未配置聊天模型），那也要留下"有人尝试过"的痕迹。
-	audit interfaces.AuditLogService
+	audit         interfaces.AuditLogService
+	budgetService *service.BudgetQuotaService
 }
 
 // NewHandler creates a new instance of Handler with all necessary dependencies
@@ -710,6 +711,11 @@ func (h *Handler) SetCollaborationStopper(stop func(context.Context, string, str
 // SetOrgService wires OrgStructureService for company-admin privilege checks in session endpoints.
 func (h *Handler) SetOrgService(orgSvc interfaces.OrgStructureService) {
 	h.orgService = orgSvc
+}
+
+// SetBudgetService wires FinOps BudgetQuotaService for early QA guard & response headers.
+func (h *Handler) SetBudgetService(b *service.BudgetQuotaService) {
+	h.budgetService = b
 }
 
 func (h *Handler) callerIsCompanyAdmin(ctx context.Context) bool {

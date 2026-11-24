@@ -183,6 +183,7 @@ type sessionService struct {
 	// allocation rows.
 	workspaceCleaner *sandboxalloc.WorkspaceCleaner
 	background       *BackgroundWork
+	budgetService    *BudgetQuotaService
 }
 
 // NewSessionService creates a new session service instance with all required dependencies
@@ -239,6 +240,42 @@ func NewSessionService(cfg *config.Config,
 		busyGate:              busyGate,
 		background:            backgroundWork,
 	}
+}
+
+// SetBudgetService attaches FinOps BudgetQuotaService for QA entry evaluation and downgrade routing.
+func (s *sessionService) SetBudgetService(b *BudgetQuotaService) {
+	if s != nil {
+		s.budgetService = b
+	}
+}
+
+// applyBudgetGuard 统一在 KnowledgeQA / AgentQA 解析出基础模型后执行预算检查：
+//   - 若 block：返回 429 结构化中文错误；
+//   - 若 downgrade_pool：保留原 modelTenantID 不变，将 modelID 覆写为 "pool:<downgradePoolID>"，
+//     由容灾池调度落库真实备池成员 ID 且归属调用者部门。
+func (s *sessionService) applyBudgetGuard(
+	ctx context.Context, modelID string, modelTenantID uint64,
+) (context.Context, string, uint64, error) {
+	dec := types.BudgetDecisionFromContext(ctx)
+	if dec == nil && s != nil && s.budgetService != nil {
+		caller := types.CallerFromContext(ctx)
+		if caller.UserID != "" && caller.TenantID != 0 {
+			if evalDec, err := s.budgetService.Evaluate(ctx, caller); err == nil && evalDec != nil {
+				dec = evalDec
+				ctx = types.WithBudgetDecision(ctx, dec)
+			}
+		}
+	}
+	if dec == nil {
+		return ctx, modelID, modelTenantID, nil
+	}
+	if dec.Blocked {
+		return ctx, modelID, modelTenantID, apperrors.NewTooManyRequestsError(dec.Message)
+	}
+	if dec.DowngradePoolID != "" {
+		return ctx, types.PoolRefPrefix + dec.DowngradePoolID, modelTenantID, nil
+	}
+	return ctx, modelID, modelTenantID, nil
 }
 
 // CreateSession creates a new conversation session

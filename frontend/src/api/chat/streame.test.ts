@@ -112,3 +112,42 @@ test('SSE body carries an agent-only page context', async () => {
     assert.equal(body.assistant_scope, undefined)
   } finally { stream.stopStream() }
 })
+
+test('429 budget block error surfaces readable backend message and X-Budget-Warning header', async () => {
+  const prevImpl = (transport as any).setNextOnOpen
+  let nextResponse: any = null
+  const origRequests = transport.requests
+  // Re-wire mock behavior cleanly through a custom fetchEventSource test hook? No: use mock's options.onopen directly via wrapped startStream response check.
+  let stream!: ReturnType<typeof useStream>
+  await renderToString(createSSRApp({ setup() { stream = useStream(); return () => null } }))
+  try {
+    await stream.startStream({
+      session_id: 'budget-sess', query: '测试预算', method: 'POST', url: '/api/v1/agent-chat',
+    })
+    const opts = origRequests.at(-1)!.options as any
+    await assert.rejects(
+      () => opts.onopen({
+        ok: false,
+        status: 429,
+        json: async () => ({ success: false, error: { message: '当月 部门月度预算 已达到或超出配额上限' } }),
+      }),
+      (err: Error) => err.message === '当月 部门月度预算 已达到或超出配额上限',
+    )
+
+    await opts.onopen({
+      ok: true,
+      status: 200,
+      headers: {
+        get: (name: string) =>
+          name === 'X-Budget-Warning'
+            ? encodeURIComponent('当月 部门月度预算 已达 100%（仅告警放行）')
+            : null,
+      },
+    })
+    assert.equal(stream.budgetWarning.value, '当月 部门月度预算 已达 100%（仅告警放行）')
+  } finally {
+    void prevImpl
+    void nextResponse
+    stream.stopStream()
+  }
+})

@@ -390,7 +390,7 @@ const { t } = useI18n();
 const { firstQuery, firstMentionedItems, firstImageFiles, firstAttachmentFiles, firstQuestionOrigin } = storeToRefs(usemenuStore);
 // Capture before the initial send consumes firstQuery; the child focuses after mounting.
 const focusComposerOnMount = Boolean(props.embeddedMode ? props.initialQuery : firstQuery.value);
-const { onChunk, error, isStreaming, startStream, stopStream, lastStreamRequest } = useStream();
+const { onChunk, error, budgetWarning, isStreaming, startStream, stopStream, lastStreamRequest } = useStream();
 /** Snapshot of the in-flight HTTP request for attaching to the next assistant message. */
 const pendingStreamDebug = ref(null);
 
@@ -1954,6 +1954,12 @@ watch(error, (newError) => {
     loading.value = false;
     // 清空当前 assistant message ID
     currentAssistantMessageId.value = '';
+});
+
+watch(budgetWarning, (msg) => {
+    if (msg) {
+        MessagePlugin.warning(msg);
+    }
 });
 
 onChunk((data) => {

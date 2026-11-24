@@ -47,6 +47,9 @@ type poolUsageRecorder struct {
 	priceMu    sync.RWMutex
 	priceCache map[string]cachedPricing
 	priceTTL   time.Duration
+	// onRecorded 落库成功后异步通知 FinOps 预算缓存递增。
+	onRecordedMu sync.RWMutex
+	onRecorded   func(*types.LLMUsage)
 }
 
 // syncAtomicInt64 避免额外依赖，同时保持字段可读。
@@ -191,9 +194,26 @@ func (r *poolUsageRecorder) run() {
 		}
 		if err := r.repo.Create(ctx, row); err != nil {
 			logger.Warnf(ctx, "pool usage: write failed (member=%s): %v", row.ModelID, err)
+		} else {
+			r.onRecordedMu.RLock()
+			cb := r.onRecorded
+			r.onRecordedMu.RUnlock()
+			if cb != nil {
+				cb(row)
+			}
 		}
 		cancel()
 	}
+}
+
+// SetOnRecorded attaches a callback invoked after a usage row is committed to DB.
+func (r *poolUsageRecorder) SetOnRecorded(fn func(*types.LLMUsage)) {
+	if r == nil {
+		return
+	}
+	r.onRecordedMu.Lock()
+	r.onRecorded = fn
+	r.onRecordedMu.Unlock()
 }
 
 // Close 停止写协程并等待队列排空（测试与优雅停机用）。

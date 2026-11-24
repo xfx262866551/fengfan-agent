@@ -24,6 +24,8 @@ type ChatRecordingService struct {
 	audit        interfaces.AuditLogService
 	pricingMu    sync.RWMutex
 	pricing      PricingSource
+	onRecordedMu sync.RWMutex
+	onRecorded   func(*types.LLMUsage)
 }
 
 // NewChatRecordingService constructs the recording service.
@@ -44,6 +46,16 @@ func (s *ChatRecordingService) SetPricingSource(src PricingSource) {
 	s.pricingMu.Lock()
 	s.pricing = src
 	s.pricingMu.Unlock()
+}
+
+// SetOnRecorded attaches a callback fired after direct llm_usage persistence succeeds.
+func (s *ChatRecordingService) SetOnRecorded(fn func(*types.LLMUsage)) {
+	if s == nil {
+		return
+	}
+	s.onRecordedMu.Lock()
+	s.onRecorded = fn
+	s.onRecordedMu.Unlock()
 }
 
 func (s *ChatRecordingService) pricingSource() PricingSource {
@@ -97,6 +109,13 @@ func (s *ChatRecordingService) RecordLLMUsage(ctx context.Context, usage *types.
 	}
 	if err := s.usageRepo.Create(ctx, usage); err != nil {
 		logger.Errorf(ctx, "llm_usage recording failed: %v", err)
+		return
+	}
+	s.onRecordedMu.RLock()
+	cb := s.onRecorded
+	s.onRecordedMu.RUnlock()
+	if cb != nil {
+		cb(usage)
 	}
 }
 

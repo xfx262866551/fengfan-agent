@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/Tencent/WeKnora/internal/application/repository"
@@ -43,7 +44,9 @@ type modelService struct {
 	// meteringSink 是任务149 的全链路计量出口：Embedding / Rerank / VLM / ASR
 	// 在构造处套装饰器上报（与聊天池共用同一个异步 recorder）。
 	// nil = 不计量（单测/旧装配），行为与改动前一致。
-	meteringSink metering.Sink
+	meteringSink  metering.Sink
+	budgetMu      sync.RWMutex
+	budgetService *BudgetQuotaService
 }
 
 // NewModelService creates a new model service instance
@@ -117,6 +120,25 @@ func (s *modelService) SetPricingSource(src PricingSource) {
 	if r, ok := s.meteringSink.(*poolUsageRecorder); ok {
 		r.WithPricingSource(src)
 	}
+}
+
+// SetBudgetService attaches FinOps BudgetQuotaService for fallback guard at GetChatModel.
+func (s *modelService) SetBudgetService(b *BudgetQuotaService) {
+	if s == nil {
+		return
+	}
+	s.budgetMu.Lock()
+	s.budgetService = b
+	s.budgetMu.Unlock()
+}
+
+func (s *modelService) getBudgetService() *BudgetQuotaService {
+	if s == nil {
+		return nil
+	}
+	s.budgetMu.RLock()
+	defer s.budgetMu.RUnlock()
+	return s.budgetService
 }
 
 // modelScopeTenantID returns the tenant that owns company-wide model rows
@@ -1245,6 +1267,22 @@ func (s *modelService) GetChatModel(ctx context.Context, modelId string) (chat.C
 	if modelId == "" {
 		logger.Error(ctx, "Model ID is empty")
 		return nil, errors.New("model ID cannot be empty")
+	}
+
+	// 任务155/A81：若上游尚未完成预算判定（非 DirectModelPinning），在此兜底拦截或切换降级备池。
+	if b := s.getBudgetService(); b != nil && types.BudgetDecisionFromContext(ctx) == nil && !types.DirectModelPinningFromContext(ctx) {
+		caller := types.CallerFromContext(ctx)
+		if caller.UserID != "" && caller.TenantID != 0 {
+			if dec, evalErr := b.Evaluate(ctx, caller); evalErr == nil && dec != nil {
+				ctx = types.WithBudgetDecision(ctx, dec)
+				if dec.Blocked {
+					return nil, apperrors.NewTooManyRequestsError(dec.Message)
+				}
+				if dec.DowngradePoolID != "" && !types.IsPoolRef(modelId) {
+					modelId = types.PoolRefPrefix + dec.DowngradePoolID
+				}
+			}
+		}
 	}
 
 	tenantID := s.modelScopeTenantID(ctx)

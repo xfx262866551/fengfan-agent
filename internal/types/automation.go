@@ -343,6 +343,7 @@ const (
 	NotificationAutomationFailed           = "automation.failed"
 	NotificationAutomationAwaitingApproval = "automation.awaiting_approval"
 	NotificationAutomationPaused           = "automation.paused"
+	NotificationBudgetWarning              = "finops.budget_warning"
 )
 
 // Notification is an in-app message for one user.

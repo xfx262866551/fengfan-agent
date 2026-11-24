@@ -327,6 +327,11 @@ const (
 	// 外部账号绑定（任务132）：严格 1 对 1 绑定与解绑审计。
 	AuditActionIdentityBound   AuditAction = "identity.bound"
 	AuditActionIdentityUnbound AuditAction = "identity.unbound"
+
+	// FinOps 月度预算配额变更审计（任务155/A81）：Details 必含 before / after / operator_user_id。
+	AuditActionBudgetQuotaCreated AuditAction = "finops.budget_quota_created"
+	AuditActionBudgetQuotaUpdated AuditAction = "finops.budget_quota_updated"
+	AuditActionBudgetQuotaDeleted AuditAction = "finops.budget_quota_deleted"
 )
 
 // AuditOutcome separates asynchronous acceptance from terminal business

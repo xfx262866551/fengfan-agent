@@ -38,6 +38,9 @@
              权限由后端决定：部门管理员只看到本部门，越权 403。 -->
         <OperationsDashboard ref="dashboardRef" :days="days" />
 
+        <!-- 任务155/A81：FinOps 三层月度预算配额与超限调控策略管理 -->
+        <BudgetQuotaPanel ref="budgetPanelRef" />
+
         <t-card class="reason-card" :title="$t('operations.noAnswerTitle')" :bordered="true">
           <t-table
             row-key="reason"
@@ -64,6 +67,7 @@ import { useAuthStore } from '@/stores/auth'
 import { getOperationsStats, type OperationsStats } from '@/api/operations'
 import operationsIcon from '@/assets/img/operations-green.svg'
 import OperationsDashboard from './OperationsDashboard.vue'
+import BudgetQuotaPanel from './BudgetQuotaPanel.vue'
 
 const { t } = useI18n()
 const authStore = useAuthStore()
@@ -72,6 +76,7 @@ const days = ref(30)
 const loading = ref(false)
 const stats = ref<OperationsStats | null>(null)
 const dashboardRef = ref<InstanceType<typeof OperationsDashboard> | null>(null)
+const budgetPanelRef = ref<InstanceType<typeof BudgetQuotaPanel> | null>(null)
 
 const formatNumber = (value: number | undefined): string =>
   typeof value === 'number' ? value.toLocaleString() : '0'
@@ -123,7 +128,7 @@ const load = async () => {
 }
 
 const refreshAll = async () => {
-  await Promise.all([load(), dashboardRef.value?.reload?.()])
+  await Promise.all([load(), dashboardRef.value?.reload?.(), budgetPanelRef.value?.reload?.()])
 }
 
 onMounted(load)

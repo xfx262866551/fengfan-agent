@@ -57,6 +57,8 @@
                     <button v-if="selectedProjectDir" type="button" class="project-dir-bar__clear"
                         :aria-label="$t('createChat.clearProject')" @click="clearProjectDir">×</button>
                 </div>
+                <!-- 任务155/A81：员工「我的本月配额」只读状态条（未配置时自动隐藏） -->
+                <MyBudgetQuotaBar />
                 <!-- 任务150/A76 改动 G：本页输入框垂直居中、欢迎大标题紧贴其上方，
                      「深度思考」菜单若沿用默认的 top-right 会向上压住标题文字，
                      故指定向下展开。普通会话页保持默认（输入框贴底，向上才有空间）。 -->
@@ -95,6 +97,7 @@
 import { ref, watch, onMounted, nextTick, computed } from 'vue';
 import ContextualGuide from '@/components/ContextualGuide.vue';
 import InputField from '@/components/Input-field.vue';
+import MyBudgetQuotaBar from '@/components/MyBudgetQuotaBar.vue';
 import { createSessions } from "@/api/chat/index";
 import { pickHostProjectDir } from '@/utils/desktopProjectDir';
 import { projectDirBasename, shouldRenderHostProjectSettings, withOptionalProjectDir } from '@/utils/hostWorkspace';

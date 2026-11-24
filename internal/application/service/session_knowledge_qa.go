@@ -76,6 +76,10 @@ func (s *sessionService) KnowledgeQA(
 	if err != nil {
 		return err
 	}
+	ctx, chatModelID, chatModelTenantID, err = s.applyBudgetGuard(ctx, chatModelID, chatModelTenantID)
+	if err != nil {
+		return err
+	}
 
 	// Initialize ChatManage defaults from config.yaml
 	summaryConfig := types.SummaryConfig{
