@@ -87,7 +87,7 @@
 |:--|:--|:--|
 | R4.1 | `llm_usage` PG/SQLite 增量扩列（11 列）并建 3 个联合索引，历史数据不破 | P0 |
 | R4.2 | 全 6 类模型（Chat/VLM/Embedding/Rerank/ASR/ImageGen）统一落库，覆盖 Agent 多轮、入库、重排、看图、语音、出图、自动化 | P0 |
-| R4.3 | `estmated_cost_micros`（微元）在落库瞬间按当前单价快照冻结，后续改价不篡改历史 | P0 |
+| R4.3 | `estimated_cost_micros`（微元）在落库瞬间按当前单价快照冻结，后续改价不篡改历史 | P0 |
 | R4.4 | 写入走 `context.WithoutCancel` + 有界异步，DB 抖动只打警告，绝不阻塞首字响应 | P0 |
 | R4.5 | `llm_usage.model_id` 写真实成员 `models.id`（严禁 `pool:<id>`），`model` 写 `EffectiveUpstreamModel()` | P0 |
 | R4.6 | 10 个标准 `scene` 枚举统一：`chat_rag`/`chat_agent`/`doc_workflow`/`external_db`/`marketing_image`/`automation`/`kb_ingest`/`kb_rerank`/`vlm_vision`/`asr_voice` | P0 |
@@ -107,7 +107,7 @@
 
 ## 6 验收
 
-> **编号说明**：A1–A20 属阶段 1a；A21–A27 属阶段 3；A30–A39 属阶段 1b；A40–A45 属阶段 1c；A46–A48 属阶段 1b 跨阶段；A49–A71 属阶段 1d；A67–A70 属阶段 2a；A72 属阶段 2b。本 spec 使用 **A73–A77**（A76/A77 为复核者补登：A76 任务 150 知识库未初始化误报、A77 任务 151 viewer 角色文案）。
+> **编号说明**：A1–A20 属阶段 1a；A21–A27 属阶段 3；A30–A39 属阶段 1b；A40–A45 属阶段 1c；A46–A48 属阶段 1b 跨阶段；A49–A71 属阶段 1d；A67–A70 属阶段 2a；A72 属阶段 2b。本 spec 使用 **A73–A78**（A76 任务 150 知识库未初始化误报、A77 任务 151 viewer 角色文案、A78 任务 152 阶段 4 审计收口返工）。
 
 | 编号 | 验收标准 | 判定方式 |
 |:--|:--|:--|
@@ -115,7 +115,8 @@
 | A74 | **内置容灾模型池（任务 148）**：①同一 `upstream_model`（如 `deepseek-chat`、`BAAI/bge-m3`）的多供应商渠道合法共存于 `models` 且目录能力识别准确，任务 84 唯一索引测试全绿；②Embedding 跨型号/跨维度入池被 `400` 拦截；③3 条 `MaxConcurrency=2` 成员入池可并发 6 而不互卡（`FailoverPool` 外层无共享限流锁）；④主渠道断网/超时/`429`/`5xx` 时首包前自动切到健康 DS 或 GLM 正常回答，页面无报错；⑤首包后断流与 `continue-stream` 绝不跨模型拼接；⑥HITL `resume` 按 `preferModelID` → 同家族 → 备用软亲和；⑦冷却窗可看状态、可手动解除、`401`/`402` 触发钉钉告警；⑧`SSRF_WHITELIST` 保持全空，画图池 `1K`/`ratio`/图生图切备验通，真实 `member.ID` 与 `EffectiveUpstreamModel()` 完整回传 | 故障注入单测 + `-race` 并发测试 + 真实断网/429 实测 + 浏览器实测 + 环境变量核对 |
 | A75 | **全链路消耗统计（任务 149）**：①员工一次涵盖检索/工具/看图/生图/语音的操作后，`/platform/operations` 人员榜与行为抽屉能查到：谁、部门、智能体、场景、工具列表、思考档位、真实供应商与 `models.id`（绝无 `pool:<id>`，切备有标记）、Input/Output/Cache Token、画图张数、耗时、快照冻结费用；②部门管理员查其他部门或全公司 `403`，普通员工查他人 `403`；③库与接口零对话正文原文；④修改模型单价后历史 `estimated_cost_micros` 不变；⑤高并发异步写不阻塞首字响应；⑥`verify-enterprise.py`、`test_verify_enterprise.py`、`e2e-bsk-smoke.py`、`:18080` 真机、`check-trace.py` 全过 | 单价冻结单测 + 部门隔离与员工越权负对照 + 隐私负对照（SQL 扫描 + 接口字段）+ 慢写注入 + 多角色端到端浏览器实测 |
 | A76 | **知识库「未初始化」误报治理（任务 150）**：①判定口径贴合真实能力——有公司默认模型时知识库**可正常问答**，不再被前端判定为「未初始化」而拦截进入；②`canIngest`（上传/摘要）仍严格要求库自身绑定模型，与后端 `knowledge_process.go` 不回退的行为一致，不得因放松 `canChat` 而让用户上传后才失败；③横幅分级：仅缺对话模型时显示**非阻断**信息条，缺上传能力时显示警告并**列出具体库名**；④判定逻辑收敛到单一共享模块，不得在 5 处各写一份；⑤建库未指定模型时自动绑定公司默认对话模型；⑥**负对照三条**：无公司默认且库无模型 → 仍显示阻断警告（证明未一刀切放行）；库有模型且公司无默认 → 正常无警告；库无模型且公司有默认 → 信息提示且可聊不可传；⑦六语言文案精确化，`check-i18n`、`verify-enterprise.py`、`check-trace.py` 全绿 | 判定单测 + 三负对照 + `bsk` 双角色真机 + 六语言键名一致性审计 |
-| A77 | **viewer 角色文案纠正（任务 151）**：①`viewer` 角色在中文界面显示「正式员工」而非「访客」（企业语境下「访客」= 外部人员，会导致员工误判账号异常）；②zh-TW/ko-KR/ru-RU 同步对齐，en-US `Read-only` 与 ja-JP `読み取り専用` 语义已准确不改；③**只改 `tenantMember.role.viewer`**，`detail.role.viewer` 与 `activity.detailValues.viewer`（已是「只读」）以及嵌入/分享场景里指外部访问者的「访客」文案均不得改动（负对照）；④侧栏、成员管理、邀请列表三处一次生效；⑤`check-i18n`、`verify-enterprise.py`、`check-trace.py` 全绿 | 多语言键名与值审计 + 三处 UI 真机截图 + 负对照 grep（另两处 viewer 未变） |
+| A77 | **viewer 角色文案纠正（任务 151）**：①`tenantMember.role.viewer` 在六语言同步改为企业内部员工语义——zh-CN `正式员工`、zh-TW `正式員工`、en-US `Employee`（L9525）、ja-JP `正社員`（L9525）、ko-KR `정식 직원`、ru-RU `Штатный сотрудник`，彻底消除中英日语义分裂与「访客=外部人员」误解；②**只改 `tenantMember.role.viewer`**，共享空间 `role.viewer`、审计详情 `activity.detailValues.viewer`（已是「只读」/`Read-only`/`読み取り専用`）及嵌入/分享场景外部访问者「访客」均不得改动（负对照）；③`UserMenu.vue` `.user-tenant-meta-role` 补 `white-space: nowrap;` 防窄屏折行，侧栏/成员管理/邀请列表一次生效；④后端权限枚举保持 `viewer` 不变，无 DB 迁移；⑤`check-i18n`、`verify-enterprise.py`、`check-trace.py` 全绿 | 六语言键路径审计 + 三处 UI 真机截图（含英文/日文对照 + 1280×720 不折行）+ 负对照 grep |
+| A78 | **阶段 4 审计收口返工（任务 152）**：①`ops_stats.go` SQL 别名对齐 `estimated_cost_micros`/`reasoning_on_calls` 且 `WithUsageAgent`/`WithUsageReasoningEffort`/`WithUsageTools` 接入真实生产链路，`ModelEditorDialog.vue` 补齐 `pricing` 与 `upstream_model` 表单，员工榜费用与思考率不再恒为 0；②默认池生效时 `chat_pipeline` 不再双记（全库零 `pool:<id>`），直连补全 `Provider` 与单价冻结；③`FailoverChat` 识别流式首包 `ResponseTypeError` 切备不标健康，修复 `metering/chat.go` 早退 goroutine 泄漏；④`Embedding`/`Rerank`/`VLM`/`ASR`/`ImageGen` 五类非 Chat 池全面打通运行时并共用 `HealthStore`；⑤运营看板 7/30/90 刷新联动、部门管理员侧栏入口、姓名搜索、`failover_out_calls`、部门筛选、CSV 公式注入中和、`ResolveScope` 严校；⑥`/model-pools` 公司 Admin/SystemAdmin 鉴权 + 成员编辑端点 + `ClearCooldown` 归属校验 + 异步计量/告警防竞态与环境变量对齐；⑦收口任务 147 解析/存储权限残留与任务 150 `EmbeddingModelID` 自动绑定，并将 147–152 回归单测纳入 `verify-enterprise.py` | 故障注入/并发 `-race` 单测 + SQL/隐私/CSV 注入负对照 + 三角色端到端真机 `bsk` 复验 + `verify-enterprise.py` 全绿 |
 
 ## 7 风险与开关
 

@@ -45,7 +45,7 @@
 
 | # | 任务 | 验证 | 覆盖 | 阶段 |
 |:--|:--|:--|:--|:--|
-| 151 | **viewer 角色中文显示「访客」易误解**。`viewer` 是系统内置只读员工角色，但中文显示「访客」在企业语境里等于「外部人员」，员工（如 `lisi@fengfan.local`）看到会以为账号异常。改为 `正式员工` / `正式員工` / `정식 직원` / `Штатный сотрудник`；**en-US `Read-only` 与 ja-JP `読み取り専用` 语义已准确不改**。**只改 `tenantMember.role.viewer`（各语言包行 780 附近）**，另两处已是「只读」的 `detail.role.viewer`（约 3590）、`activity.detailValues.viewer`（约 6351）以及 `embed.ts`/`brand.ts` 里指外部访问者的「访客」**均不动**。改动经 `useRoleLabel.ts:22` 一次生效于侧栏 `UserMenu.vue:19/67`、成员管理 `TenantMembers.vue:23/237`、邀请列表 `MyInvitationsDialog.vue:37` | ⑥条：①侧栏显示「正式员工」；②成员管理页同；③权限详情与审计详情仍「只读」；④英文/日文未变；⑤嵌入文案「访客」未变；⑥`check-i18n` 18/18、`verify-enterprise.py` 全绿。另注意「正式员工」比「访客」长，窄侧栏若换行需加 `nowrap`，**不得回退到「访客」** | A77 | 5 |
+| 151 | **viewer 角色六语言统一纠正为正式员工**。`viewer` 是系统内置只读员工角色，当前中文显示「访客」、en-US 第 9525 行显示 `Viewer`、ja-JP 第 9525 行显示 `閲覧者`，企业语境易误判为外部人员且中英日语义分裂。**只改 `tenantMember.role.viewer`**：zh-CN L780 `正式员工` / zh-TW L780 `正式員工` / ko-KR L780 `정식 직원` / ru-RU L780 `Штатный сотрудник` / en-US L9525 `Employee` / ja-JP L9525 `正社員`。另两类已是「只读」的共享空间 `role.viewer`（L3588–3590 / L6760）、审计详情 `activity.detailValues.viewer`（L4045 / L6350–6351）及 `embed.*`/`brand.ts` 外部访问者「访客」**均不动**；同时在 `UserMenu.vue:653` `.user-tenant-meta-role` 补 `white-space: nowrap;` 防窄侧栏折行，后端 `viewer` 枚举不变 | ⑥条：①侧栏 `1280×720` 显示「正式员工」不折行；②成员管理/邀请列表同；③共享空间权限与审计详情仍「只读」；④英文显示 `Employee`、日文显示 `正社員`（审计详情仍 `Read-only`/`読み取り専用`）；⑤嵌入文案「访客」未变；⑥`check-i18n` 18/18、`verify-enterprise.py` 全绿且 `web/` 已同步 | A77 | 5 |
 
 ## 批次 4：知识库「未初始化」误报治理（任务 150）
 
@@ -54,3 +54,11 @@
 | # | 任务 | 验证 | 覆盖 | 阶段 |
 |:--|:--|:--|:--|:--|
 | 150 | **知识库「未初始化」误报治理**。根因三层：①判定看每库 `summary_model_id`，但任务147 已把模型收归公司统一配置 → 管理员照提示操作无效、横幅永挂；②同一判定散落 5 处（`KnowledgeBaseList.vue`×3、`chatResources.ts`、`platform/index.vue`）且**前后端打架**——后端问答跳过空模型库并回退公司默认（`session_knowledge_qa.go:310`）实际能答，前端却拦截不让进（`KnowledgeBaseList.vue:1569`）；③文案不精确且员工无法自助。改法：A 抽 `frontend/src/utils/kbReadiness.ts` 统一判定，区分 `canChat`（库有模型**或**公司有默认）/ `canIngest`（必须库自身有模型，因 `knowledge_process.go:1697` 摘要不回退）/ `canEmbed`；B 横幅分级（信息条不阻断 vs 警告条列出库名）；C **取消「未初始化禁止进入」拦截**；D `chatResources.isKbModelReady` 对齐新口径让库回到可问答列表；E 建库时 `config.SummaryModelID` 为空则自动绑公司默认（`knowledgebase.go` ~942 落点）+ 清理存量空壳库；F 六语言文案精确化 | 负对照三条：**无公司默认+库无模型 → 仍显示阻断警告**（证明没一刀切放行）；库有模型公司无默认 → 正常无警告；库无模型公司有默认 → 信息提示且可聊不可传；`check-i18n` 全绿；`verify-enterprise.py` 全绿；真机 `bsk` 双角色验证 | A76 | 4 |
+
+## 批次 6：阶段 4 审计收口返工（任务 152）
+
+> 详单见 [`交付单-任务152-阶段4审计收口返工.md`](../../交付单-任务152-阶段4审计收口返工.md)（复核者 2026-11-23 对 `e80785e` 全盘审计产出）。
+
+| # | 任务 | 验证 | 覆盖 | 阶段 |
+| :-- | :-- | :-- | :-- | :-- |
+| 152 | **阶段 4 审计 P0×4 + P1×5 + P2 全面收口返工**。①**P0-1**：修 `ops_stats.go:172-173` SQL 别名（`estimated_cost_micros`/`reasoning_on_calls`）并填充 `TopScenes`/`TopAgents`；`WithUsageAgent`/`WithUsageReasoningEffort`/`WithUsageTools` 接入真实问答与工具链路；`frontend/src/components/ModelEditorDialog.vue` 补 `pricing` 与 `upstream_model` 表单（6 语言）；②**P0-2**：默认对话池生效时 `chat_pipeline` 跳过二次计量，杜绝双记与 `pool:<id>` 泄漏，直连补全 `Provider` 与单价冻结；③**P0-3**：`FailoverChat.awaitFirstChunk` 识别 `ResponseTypeError` 触发切备、修复 `first.Usage`/`ctx.Done()` 与 `metering/chat.go` 早退 goroutine 泄漏；④**P0-4**：`ImageGen` 实时读池 + 共享 `HealthStore` + `ImageConfigured()` 修正，补齐 `FailoverEmbedder`/`FailoverReranker`/`FailoverVLM`/`FailoverASR` 打通全部 6 类池运行时；⑤**P1**：`OperationsStats.vue` 刷新与 `days` 联动、`menu.ts` 开放部门管理员入口、中文姓名搜索、模型表 `failover_out_calls`、部门筛选、CSV 公式注入中和、`ResolveScope` 验部门归属；`/model-pools` 允许公司 Admin/SystemAdmin 并增补 `PATCH` 更新池与成员端点及 `ClearCooldown` 校验；`poolUsageRecorder` 去热路径同步查库与 `Close()` 竞态、告警异步化、401 首次即长冷却、同家族亲和、补 env 与修正注释；收口任务 147 解析/存储接口与弹窗边界及任务 150 `EmbeddingModelID` 自动绑定；⑥**P2**：将 147–152 核心回归单测纳入 `verify-enterprise.py` | 4 项 P0 各自负对照与故障注入 + `-race` 并发收尾测试；CSV 公式中和与部门越权 403 单测；`:18080` + `bsk` 三角色真机全链路核对 `llm_usage`（1 条/无 `pool:`/费用>0/行为字段齐全）与 `/platform/operations` 四视图；`verify-enterprise.py` 与 `check-trace.py` 全绿 | A78 | 6 |
