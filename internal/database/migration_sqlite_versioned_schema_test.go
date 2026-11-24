@@ -114,7 +114,8 @@ var versionedSQLiteColumns = map[string][]string{
 // 任务148 新增 000070_model_pools → 69 升到 70。
 // 任务148 新增 000071_llm_usage_metering_columns → 70 升到 71。
 // 任务154 新增 000072_prompt_templates_library → 71 升到 72。
-const expectedSQLiteMigrationVersion = 72
+// 任务154返工新增 000073_prompt_templates_unique_tenant → 72 升到 73。
+const expectedSQLiteMigrationVersion = 73
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)
@@ -159,6 +160,7 @@ func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	assertSQLiteShareLinkInvitationsWork(t, db)
 	assertSQLiteMCPOAuthPrincipalUpsertWorks(t, db)
 	assertSQLiteExternalIdentityUnionUniqueWorks(t, db)
+	assertSQLitePromptTemplateTenantUniqueWorks(t, db)
 	require.False(t, sqliteColumnExists(t, db, "knowledges", "tag_id"),
 		"SQLite migrations must drop legacy knowledges.tag_id after multi-tag migration")
 }
@@ -559,4 +561,23 @@ func TestSQLiteSessionKindBackfillAndRollback(t *testing.T) {
 	var count int
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM sessions").Scan(&count))
 	require.Equal(t, len(configs), count)
+}
+
+func assertSQLitePromptTemplateTenantUniqueWorks(t *testing.T, db *sql.DB) {
+	t.Helper()
+	require.True(t, sqliteIndexExists(t, db, "uq_prompt_templates_library_title"),
+		"SQLite migrations must preserve uq_prompt_templates_library_title")
+
+	// 不同 tenant_id 的同标题 company 模板允许共存（000073 修复多根租户冲突）。
+	_, err := db.Exec(`INSERT INTO prompt_templates_library (id, tenant_id, scope, title, body)
+		VALUES ('tpl-t1', 1, 'company', '合同审查', 'body-1')`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO prompt_templates_library (id, tenant_id, scope, title, body)
+		VALUES ('tpl-t2', 2, 'company', '合同审查', 'body-2')`)
+	require.NoError(t, err)
+
+	// 同一 tenant_id 同作用域大小写等价标题必须冲突失败。
+	_, err = db.Exec(`INSERT INTO prompt_templates_library (id, tenant_id, scope, title, body)
+		VALUES ('tpl-t1-dup', 1, 'company', '合同审查', 'body-dup')`)
+	require.Error(t, err, "duplicate (tenant_id, scope, title) on live row must fail")
 }

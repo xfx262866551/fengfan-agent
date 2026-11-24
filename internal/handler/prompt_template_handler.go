@@ -26,18 +26,29 @@ func NewPromptTemplateHandler(svc *service.PromptTemplateService) *PromptTemplat
 	return &PromptTemplateHandler{svc: svc}
 }
 
+func writePromptTemplateError(c *gin.Context, appErr *apperrors.AppError) {
+	c.JSON(appErr.HTTPCode, gin.H{
+		"success": false,
+		"error": gin.H{
+			"code":    appErr.Code,
+			"message": appErr.Message,
+			"details": appErr.Details,
+		},
+	})
+}
+
 // mapPromptTemplateError 把 service 错误映射成 HTTP 状态。
-// 403/401/404/400 各自的语义必须保留：前端靠这些码区分「没权限」与「不存在」。
+// 403/401/404/409/400 各自的语义必须保留：前端靠这些码区分「没权限」「重名」与「不存在」。
 func mapPromptTemplateError(c *gin.Context, err error) bool {
 	if err == nil {
 		return false
 	}
 	var appErr *apperrors.AppError
 	if errors.As(err, &appErr) {
-		c.JSON(appErr.HTTPCode, appErr)
+		writePromptTemplateError(c, appErr)
 		return true
 	}
-	c.JSON(http.StatusInternalServerError, apperrors.NewInternalServerError("服务内部错误"))
+	writePromptTemplateError(c, apperrors.NewInternalServerError("服务内部错误"))
 	return true
 }
 
@@ -59,6 +70,7 @@ type promptTemplateResponse struct {
 	Variables          []string `json:"variables"`
 	SortOrder          int      `json:"sort_order"`
 	Enabled            bool     `json:"enabled"`
+	Editable           *bool    `json:"editable,omitempty"`
 	CreatedByUserID    string   `json:"created_by_user_id"`
 	CreatedAt          string   `json:"created_at"`
 	UpdatedAt          string   `json:"updated_at"`
@@ -109,11 +121,43 @@ func (h *PromptTemplateHandler) ListPromptTemplates(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": toPromptTemplateResponses(rows)})
 }
 
+// ListPromptTemplatesForManage 返回管理页面用的全部可见模板（含授权范围的停用项）与操作权限。
+func (h *PromptTemplateHandler) ListPromptTemplatesForManage(c *gin.Context) {
+	caller := types.CallerFromContext(c.Request.Context())
+	res, err := h.svc.ListManageable(c.Request.Context(), caller)
+	if mapPromptTemplateError(c, err) {
+		return
+	}
+	out := make([]promptTemplateResponse, 0, len(res.Items))
+	for _, row := range res.Items {
+		if row == nil {
+			continue
+		}
+		dto := toPromptTemplateResponse(row)
+		editable := false
+		switch types.PromptTemplateScope(row.Scope) {
+		case types.PromptTemplateScopeCompany:
+			editable = res.Permissions.CanManageCompany
+		case types.PromptTemplateScopeDepartment:
+			editable = res.Permissions.CanManageDepartment
+		case types.PromptTemplateScopePersonal:
+			editable = row.OwnerUserID == caller.UserID
+		}
+		dto.Editable = &editable
+		out = append(out, dto)
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"success":     true,
+		"data":        out,
+		"permissions": res.Permissions,
+	})
+}
+
 // CreatePromptTemplate 建模板。
 func (h *PromptTemplateHandler) CreatePromptTemplate(c *gin.Context) {
 	var in service.PromptTemplateInput
 	if err := c.ShouldBindJSON(&in); err != nil {
-		c.JSON(http.StatusBadRequest, apperrors.NewBadRequestError("请求参数格式错误"))
+		writePromptTemplateError(c, apperrors.NewBadRequestError("请求参数格式错误"))
 		return
 	}
 	caller := types.CallerFromContext(c.Request.Context())
@@ -130,12 +174,12 @@ func (h *PromptTemplateHandler) UpdatePromptTemplate(c *gin.Context) {
 	// 同名参数会让这里拿到租户号而不是模板 ID。
 	id := c.Param("template_id")
 	if id == "" {
-		c.JSON(http.StatusBadRequest, apperrors.NewBadRequestError("缺少模板 ID"))
+		writePromptTemplateError(c, apperrors.NewBadRequestError("缺少模板 ID"))
 		return
 	}
-	var in service.PromptTemplateInput
+	var in service.PromptTemplateUpdateInput
 	if err := c.ShouldBindJSON(&in); err != nil {
-		c.JSON(http.StatusBadRequest, apperrors.NewBadRequestError("请求参数格式错误"))
+		writePromptTemplateError(c, apperrors.NewBadRequestError("请求参数格式错误"))
 		return
 	}
 	caller := types.CallerFromContext(c.Request.Context())
@@ -150,7 +194,7 @@ func (h *PromptTemplateHandler) UpdatePromptTemplate(c *gin.Context) {
 func (h *PromptTemplateHandler) DeletePromptTemplate(c *gin.Context) {
 	id := c.Param("template_id")
 	if id == "" {
-		c.JSON(http.StatusBadRequest, apperrors.NewBadRequestError("缺少模板 ID"))
+		writePromptTemplateError(c, apperrors.NewBadRequestError("缺少模板 ID"))
 		return
 	}
 	caller := types.CallerFromContext(c.Request.Context())
@@ -177,13 +221,19 @@ func (h *PromptTemplateHandler) ListScenarioCardsForAdmin(c *gin.Context) {
 	caller := types.CallerFromContext(c.Request.Context())
 	var requested *uint64
 	if raw := c.Query("tenant_id"); raw != "" {
-		if id, err := strconv.ParseUint(raw, 10, 64); err == nil {
-			requested = &id
+		id, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil || id == 0 {
+			writePromptTemplateError(c, apperrors.NewBadRequestError("tenant_id 参数必须是正整数"))
+			return
 		}
+		requested = &id
 	}
 	rows, err := h.svc.ListCardsForAdmin(c.Request.Context(), caller, requested)
 	if mapPromptTemplateError(c, err) {
 		return
+	}
+	if rows == nil {
+		rows = []*types.WorkspaceScenarioCardEntity{}
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": rows})
 }
@@ -192,7 +242,7 @@ func (h *PromptTemplateHandler) ListScenarioCardsForAdmin(c *gin.Context) {
 func (h *PromptTemplateHandler) CreateScenarioCard(c *gin.Context) {
 	var in service.ScenarioCardInput
 	if err := c.ShouldBindJSON(&in); err != nil {
-		c.JSON(http.StatusBadRequest, apperrors.NewBadRequestError("请求参数格式错误"))
+		writePromptTemplateError(c, apperrors.NewBadRequestError("请求参数格式错误"))
 		return
 	}
 	caller := types.CallerFromContext(c.Request.Context())
@@ -207,12 +257,12 @@ func (h *PromptTemplateHandler) CreateScenarioCard(c *gin.Context) {
 func (h *PromptTemplateHandler) UpdateScenarioCard(c *gin.Context) {
 	id := c.Param("card_id")
 	if id == "" {
-		c.JSON(http.StatusBadRequest, apperrors.NewBadRequestError("缺少卡片 ID"))
+		writePromptTemplateError(c, apperrors.NewBadRequestError("缺少卡片 ID"))
 		return
 	}
-	var in service.ScenarioCardInput
+	var in service.ScenarioCardUpdateInput
 	if err := c.ShouldBindJSON(&in); err != nil {
-		c.JSON(http.StatusBadRequest, apperrors.NewBadRequestError("请求参数格式错误"))
+		writePromptTemplateError(c, apperrors.NewBadRequestError("请求参数格式错误"))
 		return
 	}
 	caller := types.CallerFromContext(c.Request.Context())
@@ -227,7 +277,7 @@ func (h *PromptTemplateHandler) UpdateScenarioCard(c *gin.Context) {
 func (h *PromptTemplateHandler) DeleteScenarioCard(c *gin.Context) {
 	id := c.Param("card_id")
 	if id == "" {
-		c.JSON(http.StatusBadRequest, apperrors.NewBadRequestError("缺少卡片 ID"))
+		writePromptTemplateError(c, apperrors.NewBadRequestError("缺少卡片 ID"))
 		return
 	}
 	caller := types.CallerFromContext(c.Request.Context())

@@ -517,10 +517,6 @@ func (s *agentService) CreateAgentEngine(
 	s.registerMCPTools(ctx, toolRegistry, config)
 	s.registerOperationTools(ctx, toolRegistry, config)
 	registerProductDocTools(ctx, toolRegistry, config)
-	// 阶段3 任务40：外部 OA 库查询（只读）。runner 未注入时不注册。
-	if s.externalDB != nil {
-		toolRegistry.RegisterTool(tools.NewExternalDBQueryTool(s.externalDB))
-	}
 
 	// Register the shell first: file discovery needs a separate tool only
 	// when no shell is available. File access still follows the sandbox
@@ -1819,6 +1815,13 @@ func (s *agentService) registerTools(
 			toolToRegister = tools.NewDocumentWorkflowTool(s.docWorkflows).
 				WithArtifactPersister(s.toolArtifactPersister())
 			logger.Infof(ctx, "Registered submit_document_workflow tool for session: %s", sessionID)
+		case tools.ToolQueryExternalDB:
+			// 阶段3 任务40 / 任务154返工：通过 AllowedTools 白名单控制，仅勾选且注入 runner 时注册。
+			if s.externalDB == nil {
+				continue
+			}
+			toolToRegister = tools.NewExternalDBQueryTool(s.externalDB)
+			logger.Infof(ctx, "Registered query_external_db tool for session: %s", sessionID)
 		case tools.ToolSearchMemory:
 			// Reaching this case means the memory switches were already
 			// checked above, where the tool is injected. Which memory space is

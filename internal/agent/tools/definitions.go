@@ -193,6 +193,12 @@ func AvailableToolDefinitions() []AvailableTool {
 		{Name: ToolWikiUpdateIssue, Label: "更新Wiki问题状态", Description: "更新特定的Wiki页面问题状态", Group: ToolGroupWikiIssue},
 		{Name: ToolDataAnalysis, Label: "数据分析", Description: "理解数据文件并进行数据分析", Group: ToolGroupData},
 		{Name: ToolDataSchema, Label: "查看数据元信息", Description: "获取表格文件的元信息", Group: ToolGroupData},
+		{
+			Name:        ToolQueryExternalDB,
+			Label:       "查询外部数据源",
+			Description: "以只读模式查询已授权的外部业务数据库（OA / ERP 等）",
+			Group:       ToolGroupData,
+		},
 	}
 }
 

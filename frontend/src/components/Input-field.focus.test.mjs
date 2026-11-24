@@ -17,6 +17,7 @@ test('host page navigation preserves the assistant draft and uploads but clears 
     vm.runInNewContext(ts.transpile(routeCode), {
       props: { embeddedMode },
       onBeforeRouteUpdate: callback => { beforeUpdate = callback },
+      closeSlash: () => {},
       clearvalue: () => { state.draft = '' },
       clearPendingUploads: () => { state.uploads = [] },
     })
@@ -49,6 +50,7 @@ for (const mode of ['normal', 'embedded', 'after', 'inject']) {
         effects.push([name])
         if (name === 'send-msg') sentModel = model
       },
+      closeSlash: () => {},
       clearvalue: () => effects.push(['clear']),
       getTextareaEl: () => textarea,
       nextTick: () => new Promise(resolve => ticks.push(resolve)),
@@ -97,6 +99,7 @@ for (const embeddedMode of [false, true]) {
         uploadedAttachments: { value: [] }, uploadedImages: { value: [] },
         allSelectedItems: { value: selected },
         emit: (...args) => { emitted = args },
+        closeSlash: () => {},
         clearvalue() {}, focusInput: async () => {},
       })
       await send(' continue ', delivery)
@@ -140,7 +143,11 @@ test('new-session focus survives consumption of the first query and runs on chil
   const mountStart = source.slice(source.indexOf('onMounted(() => {'), source.indexOf('// 嵌入时 agent/KB 由宿主注入，只需'))
   let mounted, focused = false
   vm.runInNewContext(`${mountStart}\n});`, {
-    props: { autoFocus }, onMounted: fn => { mounted = fn }, focusInput: () => { focused = true },
+    props: { autoFocus },
+    document: { addEventListener: () => {} },
+    closeSlashSelector: () => {},
+    onMounted: fn => { mounted = fn },
+    focusInput: () => { focused = true },
   })
   assert.equal(focused, false)
   mounted()

@@ -62,7 +62,7 @@ test('model settings keep their company-admin gate', () => {
 
 test('business settings are not dragged into the company-admin gate', () => {
   // 这些是员工/部门管理者的正当业务配置，收口不应波及。
-  const businessSections = ['general', 'chathistory', 'websearch', 'departments', 'members', 'mymemory']
+  const businessSections = ['general', 'chathistory', 'websearch', 'departments', 'members', 'mymemory', 'prompt-templates', 'scenario-cards']
   for (const section of businessSections) {
     assert.equal(
       COMPANY_ADMIN_SETTINGS_SECTIONS.has(section),
@@ -70,4 +70,11 @@ test('business settings are not dragged into the company-admin gate', () => {
       `${section} must remain available outside the company-admin gate`,
     )
   }
+})
+
+test('prompt-templates is viewer-accessible and scenario-cards is admin-gated', () => {
+  assert.equal(SETTINGS_SECTION_MIN_ROLE['prompt-templates'], 'viewer')
+  assert.equal(SETTINGS_SECTION_MIN_ROLE['scenario-cards'], 'admin')
+  assert.equal(COMPANY_ADMIN_SETTINGS_SECTIONS.has('prompt-templates'), false)
+  assert.equal(COMPANY_ADMIN_SETTINGS_SECTIONS.has('scenario-cards'), false)
 })

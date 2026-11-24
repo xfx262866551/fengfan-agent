@@ -114,6 +114,7 @@ import { getEnterpriseCopy } from '@/i18n/enterpriseOverrides';
 import { useAuthStore } from '@/stores/auth';
 // 任务154/A80：首页场景卡改为后台可配，未配置时回退 enterpriseOverrides 的默认 4 卡。
 import { listScenarioCards, type ScenarioCard } from '@/api/prompt-template';
+import { scenarioCardsVersion } from '@/composables/slashTemplates';
 import { useChatCanvasStore } from '@/stores/chatCanvas';
 
 const router = useRouter();
@@ -145,9 +146,12 @@ const authStore = useAuthStore();
 const remoteScenarioCards = ref<ScenarioCard[]>([])
 const scenarioCardsLoaded = ref(false)
 
+const activeScenarioTenantId = computed(
+    () => authStore?.selectedTenantId ?? authStore?.user?.tenant_id ?? authStore?.tenant?.id ?? null,
+)
+
 const loadScenarioCards = async () => {
-    const tenantId =
-        authStore?.selectedTenantId ?? authStore?.user?.tenant_id ?? authStore?.tenant?.id
+    const tenantId = activeScenarioTenantId.value
     if (!tenantId) {
         scenarioCardsLoaded.value = true
         return
@@ -163,6 +167,7 @@ const loadScenarioCards = async () => {
 }
 
 onMounted(() => { void loadScenarioCards() })
+watch([activeScenarioTenantId, scenarioCardsVersion], () => { void loadScenarioCards() })
 
 const staticEnterpriseCards = computed(() => getEnterpriseCopy(locale.value).creatChat)
 

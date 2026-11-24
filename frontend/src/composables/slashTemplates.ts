@@ -95,6 +95,16 @@ export function groupTemplates(templates: PromptTemplate[]): Array<{
     .map((scope) => ({ scope, items: buckets.get(scope) ?? [] }))
 }
 
+export const promptTemplatesVersion = ref(0)
+export function notifyPromptTemplatesChanged() {
+  promptTemplatesVersion.value += 1
+}
+
+export const scenarioCardsVersion = ref(0)
+export function notifyScenarioCardsChanged() {
+  scenarioCardsVersion.value += 1
+}
+
 /**
  * useSlashTemplates 把「模板列表 + 当前触发状态」收成一个组合式函数，
  * 供输入框挂菜单用。
@@ -105,14 +115,20 @@ export function useSlashTemplates(source: Ref<PromptTemplate[]>) {
   const start = ref(0)
   const activeIndex = ref(0)
 
-  const filtered = computed(() => filterTemplates(source.value, query.value))
-  const groups = computed(() => groupTemplates(filtered.value))
+  const rawFiltered = computed(() => filterTemplates(source.value, query.value))
+  const groups = computed(() => groupTemplates(rawFiltered.value))
+  // 扁平列表与分组顺序（company → department → personal）100% 对齐，
+  // 保证 ArrowUp / ArrowDown / Enter 命中的是视觉上对应的条目。
+  const filtered = computed(() => groups.value.flatMap((g) => g.items))
 
   function openAt(pos: number, q: string) {
+    const queryChanged = query.value !== q
     open.value = true
     start.value = pos
     query.value = q
-    activeIndex.value = 0
+    if (queryChanged || activeIndex.value >= filtered.value.length) {
+      activeIndex.value = 0
+    }
   }
 
   function close() {

@@ -34,9 +34,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import type { PromptTemplate } from '@/api/prompt-template'
 import { groupTemplates } from '@/composables/slashTemplates'
+
+const { t } = useI18n()
 
 const props = defineProps<{
   visible: boolean
@@ -59,14 +62,24 @@ const grouped = computed(() => groupTemplates(props.items))
 /** 把扁平索引映射成「当前高亮的是哪一个模板」——分组展示后索引不能直接用。 */
 const activeId = computed(() => props.items[props.activeIndex]?.id ?? '')
 
+watch(
+  [() => props.visible, activeId],
+  async ([vis, id]) => {
+    if (!vis || !id) return
+    await nextTick()
+    const activeEl = menuRef.value?.querySelector<HTMLElement>('.slash-menu__item.is-active')
+    activeEl?.scrollIntoView({ block: 'nearest' })
+  },
+)
+
 function scopeLabel(scope: string): string {
   switch (scope) {
     case 'company':
-      return '公司'
+      return t('slashTemplates.scopeCompany')
     case 'department':
-      return '本部门'
+      return t('slashTemplates.scopeDepartment')
     case 'personal':
-      return '我的'
+      return t('slashTemplates.scopePersonal')
     default:
       return scope
   }
@@ -94,6 +107,7 @@ function varsLabel(item: PromptTemplate): string {
   position: fixed;
   z-index: 3000;
   width: 420px;
+  max-width: calc(100vw - 16px);
   max-height: 380px;
   display: flex;
   flex-direction: column;

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"unicode/utf8"
 
@@ -13,9 +14,11 @@ import (
 
 const (
 	promptTemplateTitleMaxRunes = 128
+	promptTemplateGroupMaxRunes = 64
 	promptTemplateBodyMaxRunes  = 20000
 	scenarioCardTitleMaxRunes   = 64
 	scenarioCardDescMaxRunes    = 255
+	scenarioCardEmojiMaxRunes   = 32
 )
 
 // 两个仓储只以最小接口出现在 service 里。
@@ -30,6 +33,12 @@ type promptTemplateStore interface {
 	GetByID(ctx context.Context, id string) (*types.PromptTemplateEntity, error)
 	ListVisible(
 		ctx context.Context, companyTenantID, departmentTenantID uint64, userID string,
+	) ([]*types.PromptTemplateEntity, error)
+	ListManageable(
+		ctx context.Context,
+		companyTenantID, departmentTenantID uint64,
+		userID string,
+		includeDisabledCompany, includeDisabledDepartment bool,
 	) ([]*types.PromptTemplateEntity, error)
 }
 
@@ -114,7 +123,7 @@ func newPromptTemplateServiceForTest(
 	}
 }
 
-// PromptTemplateInput 是创建/更新模板的入参。
+// PromptTemplateInput 是创建模板的入参。
 // DepartmentTenantID 只在 scope=department 时有意义，且必须由调用者显式给出；
 // 服务端会校验调用者确实是该部门的管理员。
 type PromptTemplateInput struct {
@@ -123,11 +132,21 @@ type PromptTemplateInput struct {
 	Title              string  `json:"title"`
 	GroupName          string  `json:"group_name"`
 	Body               string  `json:"body"`
-	SortOrder          int     `json:"sort_order"`
+	SortOrder          *int    `json:"sort_order"`
 	Enabled            *bool   `json:"enabled"`
 }
 
-// ScenarioCardInput 是创建/更新场景卡的入参。
+// PromptTemplateUpdateInput 是更新模板的入参：指针字段区分「未传」与「显式置空/置零」，
+// 从而支持清空 group_name 或将 sort_order 重置为 0。
+type PromptTemplateUpdateInput struct {
+	Title     *string `json:"title"`
+	GroupName *string `json:"group_name"`
+	Body      *string `json:"body"`
+	SortOrder *int    `json:"sort_order"`
+	Enabled   *bool   `json:"enabled"`
+}
+
+// ScenarioCardInput 是创建场景卡的入参。
 // TenantID 由服务端按调用者权限推导：公司管理员→根租户，部门管理员→其部门。
 type ScenarioCardInput struct {
 	TenantID    *uint64 `json:"tenant_id"`
@@ -135,13 +154,61 @@ type ScenarioCardInput struct {
 	Emoji       string  `json:"emoji"`
 	Title       string  `json:"title"`
 	Description string  `json:"description"`
-	SortOrder   int     `json:"sort_order"`
+	SortOrder   *int    `json:"sort_order"`
 	Enabled     *bool   `json:"enabled"`
+}
+
+// ScenarioCardUpdateInput 是更新场景卡的入参：指针字段允许显式清空 emoji/description 与置 sort_order=0。
+type ScenarioCardUpdateInput struct {
+	Title       *string `json:"title"`
+	Prompt      *string `json:"prompt"`
+	Emoji       *string `json:"emoji"`
+	Description *string `json:"description"`
+	SortOrder   *int    `json:"sort_order"`
+	Enabled     *bool   `json:"enabled"`
+}
+
+// PromptTemplateManagePermissions 描述当前会话在模板管理页的操作权限。
+type PromptTemplateManagePermissions struct {
+	CanManageCompany    bool   `json:"can_manage_company"`
+	CanManageDepartment bool   `json:"can_manage_department"`
+	CanManagePersonal   bool   `json:"can_manage_personal"`
+	DepartmentTenantID  uint64 `json:"department_tenant_id,omitempty"`
+	IsCompanyRoot       bool   `json:"is_company_root"`
+}
+
+// PromptTemplateManageResult 是管理视图返回的模板全集（含权限可管的停用项）与权限信号。
+type PromptTemplateManageResult struct {
+	Items       []*types.PromptTemplateEntity   `json:"items"`
+	Permissions PromptTemplateManagePermissions `json:"permissions"`
+}
+
+func mapPromptTemplateRepoErr(err error) error {
+	if errors.Is(err, repository.ErrPromptTemplateDuplicateTitle) {
+		return werrors.NewConflictError("同级下已存在同名模板")
+	}
+	if errors.Is(err, repository.ErrPromptTemplateNotFound) {
+		return werrors.NewNotFoundError("模板不存在")
+	}
+	return err
+}
+
+func mapScenarioCardRepoErr(err error) error {
+	if errors.Is(err, repository.ErrScenarioCardDuplicateTitle) {
+		return werrors.NewConflictError("同级下已存在同名场景卡")
+	}
+	if errors.Is(err, repository.ErrScenarioCardNotFound) {
+		return werrors.NewNotFoundError("场景卡不存在")
+	}
+	return err
 }
 
 // companyRootTenantID 返回公司根租户 ID。根租户 = ParentID 为空的那一个。
 // 找不到就返回 0，由调用方决定是 400 还是空列表。
 func (s *PromptTemplateService) companyRootTenantID(ctx context.Context, callerTenantID uint64) (uint64, error) {
+	if callerTenantID == 0 {
+		return 0, werrors.NewBadRequestError("缺少有效的工作空间上下文")
+	}
 	if s.tenantRepo == nil {
 		return 0, nil
 	}
@@ -192,6 +259,10 @@ func (s *PromptTemplateService) Create(
 	if utf8.RuneCountInString(title) > promptTemplateTitleMaxRunes {
 		return nil, werrors.NewValidationError("模板标题最长 128 个字符")
 	}
+	groupName := strings.TrimSpace(in.GroupName)
+	if utf8.RuneCountInString(groupName) > promptTemplateGroupMaxRunes {
+		return nil, werrors.NewValidationError("模板分组最长 64 个字符")
+	}
 	body := strings.TrimSpace(in.Body)
 	if body == "" {
 		return nil, werrors.NewValidationError("模板正文不能为空")
@@ -200,14 +271,18 @@ func (s *PromptTemplateService) Create(
 		return nil, werrors.NewValidationError("模板正文最长 20000 个字符")
 	}
 
+	sortOrder := 100
+	if in.SortOrder != nil {
+		sortOrder = *in.SortOrder
+	}
 	row := &types.PromptTemplateEntity{
 		TenantID:        caller.TenantID,
 		Scope:           string(scope),
 		Title:           title,
-		GroupName:       strings.TrimSpace(in.GroupName),
+		GroupName:       groupName,
 		Body:            body,
 		Variables:       EncodePromptTemplateVariables(ExtractPromptTemplateVariables(body)),
-		SortOrder:       in.SortOrder,
+		SortOrder:       sortOrder,
 		Enabled:         true,
 		CreatedByUserID: caller.UserID,
 	}
@@ -250,50 +325,64 @@ func (s *PromptTemplateService) Create(
 		row.TenantID = deptID
 
 	case types.PromptTemplateScopePersonal:
+		if caller.TenantID == 0 {
+			return nil, werrors.NewBadRequestError("缺少有效的工作空间上下文")
+		}
 		// 个人级：任何登录员工都能建，归属自己，忽略请求体里的部门。
 		row.OwnerUserID = caller.UserID
 		row.DepartmentTenantID = nil
 	}
 
 	if err := s.repo.Create(ctx, row); err != nil {
-		return nil, err
+		return nil, mapPromptTemplateRepoErr(err)
 	}
 	return row, nil
 }
 
 // Update 改模板。作用域与归属不可变，所以这里只允许「有权改这一行」的人改。
 func (s *PromptTemplateService) Update(
-	ctx context.Context, caller types.Caller, id string, in PromptTemplateInput,
+	ctx context.Context, caller types.Caller, id string, in PromptTemplateUpdateInput,
 ) (*types.PromptTemplateEntity, error) {
 	row, err := s.loadMutable(ctx, caller, id, "修改")
 	if err != nil {
 		return nil, err
 	}
-	title := strings.TrimSpace(in.Title)
-	if title != "" {
+	if in.Title != nil {
+		title := strings.TrimSpace(*in.Title)
+		if title == "" {
+			return nil, werrors.NewValidationError("模板标题不能为空")
+		}
 		if utf8.RuneCountInString(title) > promptTemplateTitleMaxRunes {
 			return nil, werrors.NewValidationError("模板标题最长 128 个字符")
 		}
 		row.Title = title
 	}
-	if body := strings.TrimSpace(in.Body); body != "" {
+	if in.Body != nil {
+		body := strings.TrimSpace(*in.Body)
+		if body == "" {
+			return nil, werrors.NewValidationError("模板正文不能为空")
+		}
 		if utf8.RuneCountInString(body) > promptTemplateBodyMaxRunes {
 			return nil, werrors.NewValidationError("模板正文最长 20000 个字符")
 		}
 		row.Body = body
 		row.Variables = EncodePromptTemplateVariables(ExtractPromptTemplateVariables(body))
 	}
-	if in.GroupName != "" {
-		row.GroupName = strings.TrimSpace(in.GroupName)
+	if in.GroupName != nil {
+		groupName := strings.TrimSpace(*in.GroupName)
+		if utf8.RuneCountInString(groupName) > promptTemplateGroupMaxRunes {
+			return nil, werrors.NewValidationError("模板分组最长 64 个字符")
+		}
+		row.GroupName = groupName
 	}
-	if in.SortOrder != 0 {
-		row.SortOrder = in.SortOrder
+	if in.SortOrder != nil {
+		row.SortOrder = *in.SortOrder
 	}
 	if in.Enabled != nil {
 		row.Enabled = *in.Enabled
 	}
 	if err := s.repo.Update(ctx, row); err != nil {
-		return nil, err
+		return nil, mapPromptTemplateRepoErr(err)
 	}
 	return row, nil
 }
@@ -303,7 +392,7 @@ func (s *PromptTemplateService) Delete(ctx context.Context, caller types.Caller,
 	if _, err := s.loadMutable(ctx, caller, id, "删除"); err != nil {
 		return err
 	}
-	return s.repo.SoftDelete(ctx, id)
+	return mapPromptTemplateRepoErr(s.repo.SoftDelete(ctx, id))
 }
 
 // loadMutable 取模板并校验调用者有权改它。三类作用域各按各的口径判定：
@@ -329,6 +418,13 @@ func (s *PromptTemplateService) loadMutable(
 		}
 		if !ok {
 			return nil, werrors.NewForbiddenError("仅公司管理员可" + action + "公司级模板")
+		}
+		rootID, err := s.companyRootTenantID(ctx, caller.TenantID)
+		if err != nil {
+			return nil, err
+		}
+		if rootID == 0 || row.TenantID != rootID {
+			return nil, werrors.NewForbiddenError("无权" + action + "其他企业的公司级模板")
 		}
 	case types.PromptTemplateScopeDepartment:
 		if row.DepartmentTenantID == nil {
@@ -373,6 +469,49 @@ func (s *PromptTemplateService) ListVisible(
 		deptID = caller.TenantID
 	}
 	return s.repo.ListVisible(ctx, rootID, deptID, caller.UserID)
+}
+
+// ListManageable 返回模板管理后台视图所需列表（按调用者权限包含已停用项）及操作权限。
+func (s *PromptTemplateService) ListManageable(
+	ctx context.Context, caller types.Caller,
+) (*PromptTemplateManageResult, error) {
+	if caller.UserID == "" {
+		return nil, werrors.NewUnauthorizedError("未登录")
+	}
+	rootID, err := s.companyRootTenantID(ctx, caller.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	if rootID == 0 {
+		rootID = caller.TenantID
+	}
+	canCompany, err := s.isCompanyAdmin(ctx, caller.UserID)
+	if err != nil {
+		return nil, err
+	}
+	deptID := uint64(0)
+	canDept := false
+	if caller.TenantID != 0 && caller.TenantID != rootID {
+		deptID = caller.TenantID
+		canDept, err = s.isDepartmentManager(ctx, caller.UserID, deptID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	rows, err := s.repo.ListManageable(ctx, rootID, deptID, caller.UserID, canCompany, canDept)
+	if err != nil {
+		return nil, err
+	}
+	return &PromptTemplateManageResult{
+		Items: rows,
+		Permissions: PromptTemplateManagePermissions{
+			CanManageCompany:    canCompany,
+			CanManageDepartment: canDept,
+			CanManagePersonal:   true,
+			DepartmentTenantID:  deptID,
+			IsCompanyRoot:       caller.TenantID == rootID,
+		},
+	}, nil
 }
 
 // --- 场景卡 ---
@@ -432,17 +571,28 @@ func (s *PromptTemplateService) CreateCard(
 	if prompt == "" {
 		return nil, werrors.NewValidationError("场景卡提示词不能为空")
 	}
+	if utf8.RuneCountInString(prompt) > promptTemplateBodyMaxRunes {
+		return nil, werrors.NewValidationError("场景卡提示词最长 20000 个字符")
+	}
+	emoji := strings.TrimSpace(in.Emoji)
+	if utf8.RuneCountInString(emoji) > scenarioCardEmojiMaxRunes {
+		return nil, werrors.NewValidationError("场景卡图标最长 32 个字符")
+	}
 	desc := strings.TrimSpace(in.Description)
 	if utf8.RuneCountInString(desc) > scenarioCardDescMaxRunes {
 		return nil, werrors.NewValidationError("场景卡描述最长 255 个字符")
 	}
+	sortOrder := 100
+	if in.SortOrder != nil {
+		sortOrder = *in.SortOrder
+	}
 	row := &types.WorkspaceScenarioCardEntity{
 		TenantID:        tenantID,
 		Prompt:          prompt,
-		Emoji:           strings.TrimSpace(in.Emoji),
+		Emoji:           emoji,
 		Title:           title,
 		Description:     desc,
-		SortOrder:       in.SortOrder,
+		SortOrder:       sortOrder,
 		Enabled:         true,
 		CreatedByUserID: caller.UserID,
 	}
@@ -450,39 +600,61 @@ func (s *PromptTemplateService) CreateCard(
 		row.Enabled = *in.Enabled
 	}
 	if err := s.cardRepo.Create(ctx, row); err != nil {
-		return nil, err
+		return nil, mapScenarioCardRepoErr(err)
 	}
 	return row, nil
 }
 
 // UpdateCard 改场景卡。
 func (s *PromptTemplateService) UpdateCard(
-	ctx context.Context, caller types.Caller, id string, in ScenarioCardInput,
+	ctx context.Context, caller types.Caller, id string, in ScenarioCardUpdateInput,
 ) (*types.WorkspaceScenarioCardEntity, error) {
 	row, err := s.loadMutableCard(ctx, caller, id, "修改")
 	if err != nil {
 		return nil, err
 	}
-	if title := strings.TrimSpace(in.Title); title != "" {
+	if in.Title != nil {
+		title := strings.TrimSpace(*in.Title)
+		if title == "" {
+			return nil, werrors.NewValidationError("场景卡标题不能为空")
+		}
+		if utf8.RuneCountInString(title) > scenarioCardTitleMaxRunes {
+			return nil, werrors.NewValidationError("场景卡标题最长 64 个字符")
+		}
 		row.Title = title
 	}
-	if prompt := strings.TrimSpace(in.Prompt); prompt != "" {
+	if in.Prompt != nil {
+		prompt := strings.TrimSpace(*in.Prompt)
+		if prompt == "" {
+			return nil, werrors.NewValidationError("场景卡提示词不能为空")
+		}
+		if utf8.RuneCountInString(prompt) > promptTemplateBodyMaxRunes {
+			return nil, werrors.NewValidationError("场景卡提示词最长 20000 个字符")
+		}
 		row.Prompt = prompt
 	}
-	if in.Emoji != "" {
-		row.Emoji = strings.TrimSpace(in.Emoji)
+	if in.Emoji != nil {
+		emoji := strings.TrimSpace(*in.Emoji)
+		if utf8.RuneCountInString(emoji) > scenarioCardEmojiMaxRunes {
+			return nil, werrors.NewValidationError("场景卡图标最长 32 个字符")
+		}
+		row.Emoji = emoji
 	}
-	if in.Description != "" {
-		row.Description = strings.TrimSpace(in.Description)
+	if in.Description != nil {
+		desc := strings.TrimSpace(*in.Description)
+		if utf8.RuneCountInString(desc) > scenarioCardDescMaxRunes {
+			return nil, werrors.NewValidationError("场景卡描述最长 255 个字符")
+		}
+		row.Description = desc
 	}
-	if in.SortOrder != 0 {
-		row.SortOrder = in.SortOrder
+	if in.SortOrder != nil {
+		row.SortOrder = *in.SortOrder
 	}
 	if in.Enabled != nil {
 		row.Enabled = *in.Enabled
 	}
 	if err := s.cardRepo.Update(ctx, row); err != nil {
-		return nil, err
+		return nil, mapScenarioCardRepoErr(err)
 	}
 	return row, nil
 }
@@ -492,7 +664,7 @@ func (s *PromptTemplateService) DeleteCard(ctx context.Context, caller types.Cal
 	if _, err := s.loadMutableCard(ctx, caller, id, "删除"); err != nil {
 		return err
 	}
-	return s.cardRepo.SoftDelete(ctx, id)
+	return mapScenarioCardRepoErr(s.cardRepo.SoftDelete(ctx, id))
 }
 
 // loadMutableCard 取卡片并校验调用者是该卡所属租户（或根租户）的管理员。
@@ -580,6 +752,9 @@ func (s *PromptTemplateService) ListEffectiveCards(
 func (s *PromptTemplateService) ListCardsForAdmin(
 	ctx context.Context, caller types.Caller, requested *uint64,
 ) ([]*types.WorkspaceScenarioCardEntity, error) {
+	if caller.UserID == "" {
+		return nil, werrors.NewUnauthorizedError("未登录")
+	}
 	tenantID, err := s.resolveCardTenantID(ctx, caller, requested)
 	if err != nil {
 		return nil, err

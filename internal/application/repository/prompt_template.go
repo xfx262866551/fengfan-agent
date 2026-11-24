@@ -3,18 +3,43 @@ package repository
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 )
 
 // ErrPromptTemplateNotFound 表示模板不存在或已被软删。
 var ErrPromptTemplateNotFound = errors.New("prompt template not found")
 
+// ErrPromptTemplateDuplicateTitle 表示同租户同作用域下已存在同名模板。
+var ErrPromptTemplateDuplicateTitle = errors.New("prompt template duplicate title")
+
 // ErrScenarioCardNotFound 表示场景卡不存在或已被软删。
 var ErrScenarioCardNotFound = errors.New("workspace scenario card not found")
+
+// ErrScenarioCardDuplicateTitle 表示同租户下已存在同名场景卡。
+var ErrScenarioCardDuplicateTitle = errors.New("workspace scenario card duplicate title")
+
+func isUniqueViolation(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		return true
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "unique constraint failed") ||
+		strings.Contains(msg, "duplicate key value violates unique constraint") ||
+		strings.Contains(msg, "sqlstate 23505")
+}
 
 // PromptTemplateRepository 读写 prompt_templates_library（迁移 000166，任务154）。
 //
@@ -37,7 +62,13 @@ func (r *PromptTemplateRepository) Create(ctx context.Context, row *types.Prompt
 	now := time.Now()
 	row.CreatedAt = now
 	row.UpdatedAt = now
-	return r.db.WithContext(ctx).Create(row).Error
+	if err := r.db.WithContext(ctx).Create(row).Error; err != nil {
+		if isUniqueViolation(err) {
+			return ErrPromptTemplateDuplicateTitle
+		}
+		return err
+	}
+	return nil
 }
 
 // Update 更新可变字段（标题/分组/正文/变量/排序/启用）。作用域与归属不在此处改：
@@ -56,6 +87,9 @@ func (r *PromptTemplateRepository) Update(ctx context.Context, row *types.Prompt
 			"updated_at": row.UpdatedAt,
 		})
 	if res.Error != nil {
+		if isUniqueViolation(res.Error) {
+			return ErrPromptTemplateDuplicateTitle
+		}
 		return res.Error
 	}
 	if res.RowsAffected == 0 {
@@ -118,7 +152,59 @@ func (r *PromptTemplateRepository) ListVisible(
 	q = q.Where("("+scopeCond+")", args...)
 
 	var rows []*types.PromptTemplateEntity
-	if err := q.Order("sort_order ASC, created_at ASC").Find(&rows).Error; err != nil {
+	orderSQL := "CASE scope WHEN 'company' THEN 0 WHEN 'department' THEN 1 ELSE 2 END ASC, sort_order ASC, created_at ASC"
+	if err := q.Order(orderSQL).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+// ListManageable 返回管理后台视角可见的模板：
+//   - 有权限管理公司/部门级时包含该级的停用模板，否则仅返回启用中；
+//   - 本人个人级模板始终包含停用模板；
+//   - 严禁返回其他部门或他人个人模板。
+func (r *PromptTemplateRepository) ListManageable(
+	ctx context.Context,
+	companyTenantID uint64,
+	departmentTenantID uint64,
+	userID string,
+	includeDisabledCompany bool,
+	includeDisabledDepartment bool,
+) ([]*types.PromptTemplateEntity, error) {
+	q := r.db.WithContext(ctx).Model(&types.PromptTemplateEntity{}).
+		Where("deleted_at IS NULL")
+
+	var conds []string
+	var args []interface{}
+
+	if includeDisabledCompany {
+		conds = append(conds, "(scope = ? AND tenant_id = ?)")
+		args = append(args, types.PromptTemplateScopeCompany, companyTenantID)
+	} else {
+		conds = append(conds, "(scope = ? AND tenant_id = ? AND enabled = ?)")
+		args = append(args, types.PromptTemplateScopeCompany, companyTenantID, true)
+	}
+
+	if departmentTenantID != 0 {
+		if includeDisabledDepartment {
+			conds = append(conds, "(scope = ? AND department_tenant_id = ?)")
+			args = append(args, types.PromptTemplateScopeDepartment, departmentTenantID)
+		} else {
+			conds = append(conds, "(scope = ? AND department_tenant_id = ? AND enabled = ?)")
+			args = append(args, types.PromptTemplateScopeDepartment, departmentTenantID, true)
+		}
+	}
+
+	if userID != "" {
+		conds = append(conds, "(scope = ? AND owner_user_id = ?)")
+		args = append(args, types.PromptTemplateScopePersonal, userID)
+	}
+
+	q = q.Where("("+strings.Join(conds, " OR ")+")", args...)
+
+	var rows []*types.PromptTemplateEntity
+	orderSQL := "CASE scope WHEN 'company' THEN 0 WHEN 'department' THEN 1 ELSE 2 END ASC, sort_order ASC, created_at ASC"
+	if err := q.Order(orderSQL).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	return rows, nil
@@ -127,7 +213,11 @@ func (r *PromptTemplateRepository) ListVisible(
 // ListByScope 取某一作用域下的全部模板（管理界面用），不分页——模板量级小，
 // 分页反而让管理员看不到全貌。
 func (r *PromptTemplateRepository) ListByScope(
-	ctx context.Context, scope types.PromptTemplateScope, tenantID uint64, departmentTenantID uint64,
+	ctx context.Context,
+	scope types.PromptTemplateScope,
+	tenantID uint64,
+	departmentTenantID uint64,
+	ownerUserID string,
 ) ([]*types.PromptTemplateEntity, error) {
 	q := r.db.WithContext(ctx).Model(&types.PromptTemplateEntity{}).
 		Where("deleted_at IS NULL AND scope = ?", scope)
@@ -137,7 +227,10 @@ func (r *PromptTemplateRepository) ListByScope(
 	case types.PromptTemplateScopeDepartment:
 		q = q.Where("department_tenant_id = ?", departmentTenantID)
 	case types.PromptTemplateScopePersonal:
-		q = q.Where("tenant_id = ?", tenantID)
+		if ownerUserID == "" {
+			return []*types.PromptTemplateEntity{}, nil
+		}
+		q = q.Where("owner_user_id = ?", ownerUserID)
 	}
 	var rows []*types.PromptTemplateEntity
 	if err := q.Order("sort_order ASC, created_at ASC").Find(&rows).Error; err != nil {
@@ -166,7 +259,13 @@ func (r *WorkspaceScenarioCardRepository) Create(
 	now := time.Now()
 	row.CreatedAt = now
 	row.UpdatedAt = now
-	return r.db.WithContext(ctx).Create(row).Error
+	if err := r.db.WithContext(ctx).Create(row).Error; err != nil {
+		if isUniqueViolation(err) {
+			return ErrScenarioCardDuplicateTitle
+		}
+		return err
+	}
+	return nil
 }
 
 // Update 更新可变字段。
@@ -186,6 +285,9 @@ func (r *WorkspaceScenarioCardRepository) Update(
 			"updated_at":  row.UpdatedAt,
 		})
 	if res.Error != nil {
+		if isUniqueViolation(res.Error) {
+			return ErrScenarioCardDuplicateTitle
+		}
 		return res.Error
 	}
 	if res.RowsAffected == 0 {

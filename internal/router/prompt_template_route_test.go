@@ -1,10 +1,17 @@
 package router
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
+	"github.com/Tencent/WeKnora/internal/application/service"
+	"github.com/Tencent/WeKnora/internal/config"
+	"github.com/Tencent/WeKnora/internal/handler"
+	"github.com/Tencent/WeKnora/internal/middleware"
+	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
@@ -73,4 +80,77 @@ func TestSubRouteReusingParentIDParamCollides(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 	require.Equal(t, "11", got,
 		"同名参数会取到先绑定的父组值（这就是 404 的根因）；本断言是负对照说明，不是期望行为")
+}
+
+// TestPromptTemplateRoutePathTenantMatch 验证 /prompt-templates 与 /scenario-cards
+// 挂载 PathTenantMatch 与参数/错误信封契约：
+//   - 租户 11 访问 /tenants/12/... → 403
+//   - 访问 /tenants/abc/... → 400
+//   - /scenario-cards/manage?tenant_id=abc → 400 + {success: false, error: {...}}
+func TestPromptTemplateRoutePathTenantMatch(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	enforceRBAC := true
+	cfg := &config.Config{Tenant: &config.TenantConfig{EnableRBAC: &enforceRBAC}}
+	g := &rbacGuards{
+		cfg:              cfg,
+		apiKeyAuthorizer: middleware.NewAPIKeyRouteAuthorizer(),
+	}
+
+	r := gin.New()
+	r.Use(middleware.ErrorHandler())
+	r.Use(func(c *gin.Context) {
+		ctx := c.Request.Context()
+		ctx = context.WithValue(ctx, types.TenantIDContextKey, uint64(11))
+		ctx = context.WithValue(ctx, types.UserIDContextKey, "u-dept-11")
+		ctx = context.WithValue(ctx, types.TenantRoleContextKey, types.TenantRoleAdmin)
+		c.Request = c.Request.WithContext(ctx)
+		c.Next()
+	})
+
+	ptSvc := service.NewPromptTemplateService(nil, nil, nil, nil)
+	api := r.Group("/api/v1")
+	RegisterEnterpriseRoutes(api, EnterpriseHandlers{
+		KBTier:          &handler.KBTierAdminHandler{},
+		Stats:           &handler.OperationsStatsHandler{},
+		Files:           &handler.EphemeralFileHandler{},
+		Memory:          &handler.MemoryArbitrationHandler{},
+		Feedback:        &handler.FeedbackHandler{},
+		Identities:      &handler.ExternalIdentityHandler{},
+		PromptTemplates: handler.NewPromptTemplateHandler(ptSvc),
+	}, g)
+
+	cases := []struct {
+		name       string
+		path       string
+		wantStatus int
+	}{
+		{"cross-tenant prompt-templates forbidden", "/api/v1/tenants/12/prompt-templates", http.StatusForbidden},
+		{"cross-tenant scenario-cards forbidden", "/api/v1/tenants/12/scenario-cards", http.StatusForbidden},
+		{"non-numeric tenant prompt-templates", "/api/v1/tenants/abc/prompt-templates", http.StatusBadRequest},
+		{"non-numeric tenant scenario-cards", "/api/v1/tenants/abc/scenario-cards", http.StatusBadRequest},
+		{"invalid query tenant_id on manage", "/api/v1/tenants/11/scenario-cards/manage?tenant_id=abc", http.StatusBadRequest},
+		{"zero query tenant_id on manage", "/api/v1/tenants/11/scenario-cards/manage?tenant_id=0", http.StatusBadRequest},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			r.ServeHTTP(w, req)
+			require.Equal(t, tc.wantStatus, w.Code, "body=%s", w.Body.String())
+
+			var body struct {
+				Success bool `json:"success"`
+				Error   *struct {
+					Code    int    `json:"code"`
+					Message string `json:"message"`
+				} `json:"error"`
+			}
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body), "响应必须是标准 JSON 信封: %s", w.Body.String())
+			require.False(t, body.Success)
+			require.NotNil(t, body.Error)
+			require.NotEmpty(t, body.Error.Message)
+		})
+	}
 }

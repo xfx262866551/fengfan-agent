@@ -166,15 +166,16 @@ func RegisterEnterpriseRoutes(
 	// 统一挂 Viewer() 作认证下限；真正的权限判定按 scope 在 service 内完成
 	// （公司级→公司管理员、部门级→该部门管理员、个人级→本人），越权返回 403。
 	if h.PromptTemplates != nil {
-		templates := tenants.Group("/prompt-templates")
+		templates := tenants.Group("/prompt-templates", g.PathTenantMatch())
 		templates.GET("", g.Viewer(), h.PromptTemplates.ListPromptTemplates)
+		templates.GET("/manage", g.Viewer(), h.PromptTemplates.ListPromptTemplatesForManage)
 		templates.POST("", g.Viewer(), h.PromptTemplates.CreatePromptTemplate)
 		// 参数名必须是 template_id 而不是 id：父组是 /tenants/:id，再挂 /:id 会
 		// 与父组的 :id 撞名，gin 取值时拿到的是租户号（实测 DeleteCard 收到 id="1"）。
 		templates.PUT("/:template_id", g.Viewer(), h.PromptTemplates.UpdatePromptTemplate)
 		templates.DELETE("/:template_id", g.Viewer(), h.PromptTemplates.DeletePromptTemplate)
 
-		cards := tenants.Group("/scenario-cards")
+		cards := tenants.Group("/scenario-cards", g.PathTenantMatch())
 		// 首页读：任何登录员工都要能拿到自己生效的那套卡（含 default 回退信号）。
 		cards.GET("", g.Viewer(), h.PromptTemplates.ListScenarioCards)
 		cards.GET("/manage", g.Viewer(), h.PromptTemplates.ListScenarioCardsForAdmin)

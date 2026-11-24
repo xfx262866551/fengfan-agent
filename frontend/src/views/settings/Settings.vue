@@ -62,7 +62,7 @@
     </template>
     <div class="content-wrapper" :class="{
       'content-wrapper--wide': currentSection === 'members',
-      'content-wrapper--resource-list': ['models', 'mymemory', 'platform-api-keys', 'model-catalog', 'members', 'sandbox'].includes(currentSection),
+      'content-wrapper--resource-list': ['models', 'mymemory', 'prompt-templates', 'scenario-cards', 'platform-api-keys', 'model-catalog', 'members', 'sandbox'].includes(currentSection),
       'content-wrapper--full': SYSTEM_ADMIN_SECTIONS.has(currentSection) || isIntegrationSection(currentSection),
     }">
       <!-- 角色不允许访问当前 section（deep-link 进来 / 跨空间切换后角色降级）—— 优先于具体 section 渲染。
@@ -129,6 +129,16 @@
         <!-- 我的记忆（个人记忆管理） -->
         <div v-if="currentSection === 'mymemory'" class="section">
           <MemorySettings />
+        </div>
+
+        <!-- 提示词模板库（任务154/A80） -->
+        <div v-if="currentSection === 'prompt-templates'" class="section">
+          <PromptTemplateSettings />
+        </div>
+
+        <!-- 首页场景卡（任务154/A80） -->
+        <div v-if="currentSection === 'scenario-cards'" class="section">
+          <ScenarioCardSettings />
         </div>
 
         <!-- 沙箱密钥（成员自己的技能 / 沙箱密钥） -->
@@ -254,6 +264,8 @@ import SandboxSettings from './SandboxSettings.vue'
 import WeKnoraCloudSettings from './WeKnoraCloudSettings.vue'
 import TenantMembers from './TenantMembers.vue'
 import Departments from './Departments.vue'
+import PromptTemplateSettings from './PromptTemplateSettings.vue'
+import ScenarioCardSettings from './ScenarioCardSettings.vue'
 import SystemSettings from '@/views/system/SystemSettings.vue'
 import RuntimeQueues from '@/views/system/RuntimeQueues.vue'
 import PlatformAPIKeys from '@/views/system/PlatformAPIKeys.vue'
@@ -438,6 +450,7 @@ const navItems = computed(() => {
     { key: 'system-audit-log', icon: 'history', label: t('system.globalSettings.audit.tabLabel') },
     { key: 'userprofile', icon: 'user', label: t('userProfile.title') },
     { key: 'mymemory', icon: 'bookmark', label: t('memorySettings.title') },
+    { key: 'prompt-templates', icon: 'format-strikethrough', label: t('promptTemplateSettings.navTitle') },
     { key: 'assistant', icon: 'assistant', label: t('assistantSettings.title') },
     { key: 'envvars', icon: 'key', label: envNavLabel() },
     { key: 'credentialvault', icon: 'lock-on', label: t('credentialVault.title') },
@@ -445,6 +458,7 @@ const navItems = computed(() => {
     { key: 'members', icon: 'usergroup', label: t('tenantMember.title') },
     // 阶段 1d（任务66/A49③）：部门管理。入口仅 admin/owner 可见（后端权威）。
     { key: 'departments', icon: 'usergroup-add', label: '部门管理' },
+    { key: 'scenario-cards', icon: 'view-module', label: t('scenarioCardSettings.navTitle') },
     ...integrationItems,
   ]
   // currentTenantRole 为空表示「membership 还没加载」—— 比起渲染整套
@@ -467,12 +481,12 @@ const navGroups = computed<NavGroup[]>(() => {
     {
       key: 'account',
       label: t('settings.navGroups.account'),
-      items: pickItems(['general', 'userprofile', 'assistant', 'mymemory', 'envvars', 'credentialvault']),
+      items: pickItems(['general', 'userprofile', 'assistant', 'mymemory', 'prompt-templates', 'envvars', 'credentialvault']),
     },
     {
       key: 'workspace',
       label: t('settings.navGroups.workspace'),
-      items: pickItems(['tenant', 'members', 'departments', 'defaults', 'chathistory', 'memory']),
+      items: pickItems(['tenant', 'members', 'departments', 'scenario-cards', 'defaults', 'chathistory', 'memory']),
     },
     {
       key: 'models_runtime',

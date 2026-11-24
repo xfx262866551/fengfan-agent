@@ -21,6 +21,8 @@ test('composer shortcuts queue Enter, inject drafts, and promote the first queue
   const { onKeydown } = vm.runInNewContext(ts.transpile(`${code}\n({ onKeydown })`), {
     navigator: { platform: 'MacIntel' }, computed, props, query, chatSubmitShortcut,
     isComposing: composing, showMention: ref(false),
+    showSlash: ref(false), moveSlash: () => {}, closeSlash: () => {},
+    slashFiltered: ref([]), slashActiveIndex: ref(0), onSlashSelect: () => {},
     createSession: (...args) => sends.push(args), emit: (...args) => promotes.push(args),
   })
   const enter = { key: 'Enter', keyCode: 13, preventDefault() {}, shiftKey: false, ctrlKey: false, altKey: false }
@@ -34,6 +36,26 @@ test('composer shortcuts queue Enter, inject drafts, and promote the first queue
   composing.value = true
   onKeydown('', { e: { ...enter, altKey: true } })
   assert.equal(promotes.length, 1, 'IME confirmation must not promote a message')
+})
+
+test('slash panel blocks Enter even when no template matches', () => {
+  const code = inputField.slice(inputField.indexOf('const steerShortcutLabel ='), inputField.indexOf('const onPaste ='))
+  const sends = []
+  let prevented = false
+  const query = ref('/不存在')
+  const props = reactive({ isReplying: false, canSteer: true, queuedSteers: [] })
+  const { onKeydown } = vm.runInNewContext(ts.transpile(`${code}\n({ onKeydown })`), {
+    navigator: { platform: 'MacIntel' }, computed, props, query, chatSubmitShortcut,
+    isComposing: ref(false), showMention: ref(false),
+    showSlash: ref(true), moveSlash: () => {}, closeSlash: () => {},
+    slashFiltered: ref([]), slashActiveIndex: ref(0), onSlashSelect: () => {},
+    createSession: (...args) => sends.push(args), emit: () => {},
+  })
+  onKeydown(query.value, {
+    e: { key: 'Enter', keyCode: 13, preventDefault() { prevented = true }, shiftKey: false, ctrlKey: false, altKey: false },
+  })
+  assert.equal(prevented, true, 'empty slash menu must still swallow Enter')
+  assert.equal(sends.length, 0, 'empty slash menu must not send literal "/"')
 })
 
 test('selecting an agent leaves web search off until the user enables it', () => {

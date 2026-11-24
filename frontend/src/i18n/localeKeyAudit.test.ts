@@ -424,6 +424,10 @@ test('enterprise components contain no dead literal t() or $t() keys across all 
     'views/automation/AutomationEditor.vue',
     'views/system/ModelCatalog.vue',
     'views/agent/AgentEditorModal.vue',
+    'components/SlashTemplateSelector.vue',
+    'components/SlashVariableFillDialog.vue',
+    'views/settings/PromptTemplateSettings.vue',
+    'views/settings/ScenarioCardSettings.vue',
   ]
   const literalKeyRe = /(?:\$t|i18n\.global\.t|(?<![.\w])t)\(\s*['"]([a-zA-Z0-9_.-]+)['"]/g
   const failures: string[] = []

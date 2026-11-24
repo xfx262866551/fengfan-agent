@@ -27,9 +27,18 @@ export interface PromptTemplate {
   variables: string[]
   sort_order: number
   enabled: boolean
+  editable?: boolean
   created_by_user_id: string
   created_at: string
   updated_at: string
+}
+
+export interface PromptTemplateManagePermissions {
+  can_manage_company: boolean
+  can_manage_department: boolean
+  can_manage_personal: boolean
+  department_tenant_id?: number
+  is_company_root: boolean
 }
 
 export interface PromptTemplateInput {
@@ -78,6 +87,15 @@ export function listPromptTemplates(tenantId: number | string) {
   return get<{ success: boolean; data: PromptTemplate[] }>(
     `/api/v1/tenants/${tenantId}/prompt-templates`,
   )
+}
+
+// listPromptTemplatesForManage 返回管理页面可见的模板（含可管范围的停用项）与权威操作权限。
+export function listPromptTemplatesForManage(tenantId: number | string) {
+  return get<{
+    success: boolean
+    data: PromptTemplate[]
+    permissions?: PromptTemplateManagePermissions
+  }>(`/api/v1/tenants/${tenantId}/prompt-templates/manage`)
 }
 
 export function createPromptTemplate(tenantId: number | string, input: PromptTemplateInput) {

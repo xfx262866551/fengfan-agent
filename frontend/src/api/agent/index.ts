@@ -7,7 +7,19 @@ import type { AssistantAccessLevel } from "../assistant";
 // 'wiki-qa'      : Wiki 图谱导航问答
 // 'hybrid-rag-wiki': Wiki + 分块混合检索
 // 'custom'       : 完全自定义（不应用预设）
-export type AgentType = 'rag-qa' | 'wiki-qa' | 'hybrid-rag-wiki' | 'data-analysis' | 'custom';
+// 'job-*'        : 企业岗位样板（任务154/A80）
+export type AgentType =
+  | 'rag-qa'
+  | 'wiki-qa'
+  | 'hybrid-rag-wiki'
+  | 'data-analysis'
+  | 'job-legal'
+  | 'job-hr'
+  | 'job-finance'
+  | 'job-admin'
+  | 'job-marketing'
+  | 'job-support'
+  | 'custom';
 
 export interface QuestionSuggestionConfig {
   starters: {
@@ -290,6 +302,7 @@ export interface AgentTypePresetConfig {
   temperature?: number;
   max_iterations?: number;
   allowed_tools?: string[];
+  skills_selection_mode?: 'all' | 'selected' | 'none';
   retain_retrieval_history?: boolean;
   faq_priority_enabled?: boolean;
   web_search_enabled?: boolean;

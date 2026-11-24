@@ -1,6 +1,8 @@
 <template>
   <t-dialog
     v-model:visible="visibleModel"
+    attach="body"
+    :destroy-on-close="true"
     :header="$t('slashTemplates.fillHeader')"
     :confirm-btn="$t('slashTemplates.fillConfirm')"
     :cancel-btn="$t('common.cancel')"
@@ -27,7 +29,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, reactive, watch } from 'vue'
 import type { PromptTemplate } from '@/api/prompt-template'
 import { renderTemplate } from '@/composables/slashTemplates'
 
@@ -55,18 +57,19 @@ const rendered = computed(() => {
   return renderTemplate(props.template.body, { ...values })
 })
 
-// 换模板时清空上一次的取值：留着旧值会让人以为已经填过，
-// 而旧值往往属于另一份模板的语义（「部门」在两个模板里未必同义）。
+// 换模板与关闭/取消弹窗时清空上一次的取值：留着旧值会让人以为已经填过，
+// 再次打开同一模板也不应残留上次取消时写的内容。
+function clearValues() {
+  for (const key of Object.keys(values)) delete values[key]
+}
+
 watch(
   () => props.template?.id,
-  () => {
-    for (const key of Object.keys(values)) delete values[key]
-  },
+  clearValues,
 )
 
-const ready = ref(false)
-watch(visibleModel, (v) => {
-  if (v) ready.value = true
+watch(visibleModel, () => {
+  clearValues()
 })
 
 function onConfirm() {

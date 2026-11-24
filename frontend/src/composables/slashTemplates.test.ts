@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { ref } from 'vue'
 
 import {
   detectSlashCommand,
@@ -7,6 +8,7 @@ import {
   filterTemplates,
   groupTemplates,
   renderTemplate,
+  useSlashTemplates,
 } from './slashTemplates'
 import type { PromptTemplate } from '@/api/prompt-template'
 
@@ -174,5 +176,33 @@ describe('groupTemplates', () => {
       tpl({ id: 'b', scope: 'company' }),
     ])
     assert.deepEqual(groups[0].items.map((t) => t.id), ['a', 'b'])
+  })
+})
+
+describe('useSlashTemplates', () => {
+  it('filtered 顺序与 company → department → personal 分组展示完全一致', () => {
+    const list = ref([
+      tpl({ id: 'p1', scope: 'personal', title: '个人' }),
+      tpl({ id: 'c1', scope: 'company', title: '公司' }),
+      tpl({ id: 'd1', scope: 'department', title: '部门' }),
+    ])
+    const slash = useSlashTemplates(list)
+    slash.openAt(0, '')
+    assert.deepEqual(
+      slash.filtered.value.map((t) => t.id),
+      slash.groups.value.flatMap((g) => g.items).map((t) => t.id),
+    )
+    assert.deepEqual(slash.filtered.value.map((t) => t.id), ['c1', 'd1', 'p1'])
+
+    slash.move(1)
+    assert.equal(slash.activeIndex.value, 1)
+    slash.openAt(0, '部门')
+    assert.equal(slash.activeIndex.value, 0)
+    assert.deepEqual(slash.filtered.value.map((t) => t.id), ['d1'])
+
+    slash.openAt(0, '不存在')
+    assert.equal(slash.filtered.value.length, 0)
+    slash.move(1)
+    assert.equal(slash.activeIndex.value, 0)
   })
 })

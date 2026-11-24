@@ -2550,6 +2550,8 @@ const toolTexts = computed<Record<string, ToolText>>(() => ({
   thinking: { label: t('agentEditor.tools.thinking'), description: t('agentEditor.tools.thinkingDesc') },
   todo_write: { label: t('agentEditor.tools.todoWrite'), description: t('agentEditor.tools.todoWriteDesc') },
   ask_user: { label: t('agentEditor.tools.askUser'), description: t('agentEditor.tools.askUserDesc') },
+  generate_marketing_image: { label: t('agentEditor.tools.generateMarketingImage'), description: t('agentEditor.tools.generateMarketingImageDesc') },
+  submit_document_workflow: { label: t('agentEditor.tools.submitDocumentWorkflow'), description: t('agentEditor.tools.submitDocumentWorkflowDesc') },
   search_conversations: { label: t('agentEditor.tools.searchConversations'), description: t('agentEditor.tools.searchConversationsDesc') },
   search_knowledge: { label: t('agentEditor.tools.searchKnowledge'), description: t('agentEditor.tools.searchKnowledgeDesc') },
   read_document: { label: t('agentEditor.tools.readDocument'), description: t('agentEditor.tools.readDocumentDesc') },
@@ -2567,6 +2569,7 @@ const toolTexts = computed<Record<string, ToolText>>(() => ({
   wiki_update_issue: { label: t('agentEditor.tools.wikiUpdateIssue'), description: t('agentEditor.tools.wikiUpdateIssueDesc') },
   data_analysis: { label: t('agentEditor.tools.dataAnalysis'), description: t('agentEditor.tools.dataAnalysisDesc') },
   data_schema: { label: t('agentEditor.tools.dataSchema'), description: t('agentEditor.tools.dataSchemaDesc') },
+  query_external_db: { label: t('agentEditor.tools.queryExternalDb'), description: t('agentEditor.tools.queryExternalDbDesc') },
 }));
 
 // 工具分组元信息
@@ -3519,6 +3522,10 @@ const applyAgentTypePreset = (preset: AgentTypePreset | null) => {
     target.kb_selection_mode = c.kb_selection_mode;
     kbSelectionMode.value = c.kb_selection_mode;
   }
+  // skills_selection_mode 采用强同步（与 supported_file_types 同理），防止切到无此字段的预设时残留上次配置
+  const nextSkillsMode = c.skills_selection_mode ?? 'none';
+  target.skills_selection_mode = nextSkillsMode;
+  skillsSelectionMode.value = nextSkillsMode;
 };
 
 // 用户手动切换类型 → 应用预设

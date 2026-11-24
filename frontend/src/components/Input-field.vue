@@ -61,7 +61,7 @@ import { createHoldToTalk, voiceHotkeyLabel } from '@/utils/voiceHotkey';
 // 任务154/A80：`/` 快捷唤出三级提示词模板 + {{变量}} 填空。
 import SlashTemplateSelector from '@/components/SlashTemplateSelector.vue';
 import SlashVariableFillDialog from '@/components/SlashVariableFillDialog.vue';
-import { detectSlashCommand, useSlashTemplates } from '@/composables/slashTemplates';
+import { detectSlashCommand, useSlashTemplates, promptTemplatesVersion } from '@/composables/slashTemplates';
 import { listPromptTemplates, type PromptTemplate } from '@/api/prompt-template';
 
 const route = useRoute();
@@ -618,9 +618,14 @@ const mentionGroupCounts = ref<Partial<Record<MentionItemType, number>>>({});
 // ---------------------------------------------------------------------------
 const slashTemplates = ref<PromptTemplate[]>([]);
 const slashTemplatesLoaded = ref(false);
+const slashTemplatesLoading = ref(false);
 const slashFillVisible = ref(false);
 const slashFillTemplate = ref<PromptTemplate | null>(null);
 const slashStyle = ref<Record<string, string>>({});
+const richInputContainerRef = ref<HTMLElement | null>(null);
+const activeSlashTenantId = computed(
+  () => mentionAuth?.selectedTenantId ?? mentionAuth?.tenant?.id ?? mentionAuth?.user?.tenant_id ?? null,
+);
 const {
   open: showSlash,
   query: slashQuery,
@@ -630,6 +635,16 @@ const {
   close: closeSlash,
   move: moveSlash,
 } = useSlashTemplates(slashTemplates);
+watch([activeSlashTenantId, promptTemplatesVersion], () => {
+  slashTemplatesLoaded.value = false;
+  slashTemplates.value = [];
+});
+watch(slashFillVisible, (v) => {
+  if (!v) {
+    slashFillTemplate.value = null;
+    slashReplaceRange.value = { start: -1, end: -1 };
+  }
+});
 // 当前 @ 会话可见的 KB ID 集合（含工具兼容性过滤），分页加载文件时复用，
 // 避免 append 请求把不兼容 KB 的文件漏进来。`null` 表示"不受限制"（非智能体场景）
 const mentionAllowedKbIds = ref<Set<string> | null>(null);
@@ -1666,38 +1681,51 @@ const getTextareaEl = () => {
  * 进对话页就拉一次是浪费——大多数会话根本不选模板。
  */
 const ensureSlashTemplatesLoaded = async () => {
-  if (slashTemplatesLoaded.value) return;
+  if (slashTemplatesLoaded.value || slashTemplatesLoading.value) return;
   // 用当前生效租户（可能是租户切换后的），而不是用户注册时的 home 租户：
   // 公司管理员切到部门视角时，`/` 面板应该按那个部门的可见范围取模板。
-  const tenantId =
-    mentionAuth?.selectedTenantId ?? mentionAuth?.user?.tenant_id ?? mentionAuth?.tenant?.id;
+  const tenantId = activeSlashTenantId.value;
   if (!tenantId) return;
+  slashTemplatesLoading.value = true;
   try {
     const resp = await listPromptTemplates(tenantId);
-    slashTemplates.value = resp?.data ?? [];
+    if (activeSlashTenantId.value === tenantId) {
+      slashTemplates.value = resp?.data ?? [];
+      slashTemplatesLoaded.value = true;
+    }
   } catch {
-    // 取失败不阻塞输入：用户仍然可以直接手打问题。
+    // 取失败不阻塞输入，且不锁死缓存以便下次输入 `/` 时重试。
     slashTemplates.value = [];
   } finally {
-    slashTemplatesLoaded.value = true;
+    slashTemplatesLoading.value = false;
   }
 };
 
-/** positionSlashMenu 把面板贴到光标下方，逻辑与 @ 面板一致（含缩放归一）。 */
+/** positionSlashMenu 把面板贴到光标下方，逻辑与 @ 面板一致（含缩放归一与 scrollTop 扣减）。 */
 const positionSlashMenu = (textarea: HTMLTextAreaElement, cursor: number) => {
   try {
     const coords = getCaretCoordinates(textarea, cursor);
     const zoom = getRootZoom();
     const rect = rectToCssPx(textarea.getBoundingClientRect(), zoom);
     const { width: vw, height: vh } = cssViewportSize(zoom);
-    const menuWidth = 420;
+    const scrollTop = textarea.scrollTop;
+    const menuWidth = Math.min(420, Math.max(240, vw - 16));
     const menuHeight = 380;
     let left = rect.left + coords.left;
-    if (left + menuWidth > vw) left = Math.max(8, vw - menuWidth - 8);
-    let top = rect.top + coords.top + 20;
-    // 下方放不下就翻到光标上方，别让面板跑出屏幕。
-    if (top + menuHeight > vh) top = Math.max(8, rect.top - menuHeight - 8);
-    slashStyle.value = { left: `${left}px`, top: `${top}px` };
+    if (left + menuWidth > vw - 8) left = Math.max(8, vw - menuWidth - 8);
+    if (left < 8) left = 8;
+
+    const cursorTop = rect.top + coords.top - scrollTop;
+    const lineHeight = coords.height || 20;
+    const spaceBelow = vh - (cursorTop + lineHeight);
+    // 下方放不下且上方够放时翻到光标上方，使用 bottom 贴齐光标顶部。
+    if (spaceBelow < menuHeight && cursorTop > menuHeight) {
+      const bottom = Math.max(8, vh - cursorTop + 6);
+      slashStyle.value = { left: `${left}px`, bottom: `${bottom}px`, top: 'auto' };
+    } else {
+      const top = Math.max(8, cursorTop + lineHeight + 4);
+      slashStyle.value = { left: `${left}px`, top: `${top}px`, bottom: 'auto' };
+    }
   } catch {
     slashStyle.value = {};
   }
@@ -1727,10 +1755,10 @@ const onSlashSelect = (item: PromptTemplate) => {
 /** 记录触发 `/` 的位置：closeSlash() 会清掉 query，区间要自己留住。 */
 const slashStartRef = ref(0);
 
-const slashReplaceRange = ref<{ start: number; end: number }>({ start: 0, end: 0 });
+const slashReplaceRange = ref<{ start: number; end: number }>({ start: -1, end: -1 });
 
 /**
- * applySlashTemplate 用模板正文替换输入框里的 `/关键词` 片段，并把光标放到末尾。
+ * applySlashTemplate 用模板正文替换输入框里的 `/关键词` 片段，并把光标放到刚插入的正文后。
  * 替换而不是追加：用户敲 `/周报` 的意图是"用这个模板"，保留 `/周报` 字面量
  * 会让模型收到一句莫名其妙的前缀。
  */
@@ -1739,19 +1767,28 @@ const applySlashTemplate = (text: string) => {
   const current = query.value ?? '';
   const range = slashReplaceRange.value;
   let next: string;
-  if (textarea && range.end > range.start) {
+  let insertStart = 0;
+  if (
+    textarea &&
+    range.start >= 0 &&
+    range.end > range.start &&
+    range.end <= current.length
+  ) {
+    insertStart = range.start;
     next = current.slice(0, range.start) + text + current.slice(range.end);
   } else {
-    next = text;
+    const cursor = Math.min(textarea?.selectionStart ?? current.length, current.length);
+    insertStart = cursor;
+    next = current.slice(0, cursor) + text + current.slice(cursor);
   }
   query.value = next;
-  slashReplaceRange.value = { start: 0, end: 0 };
+  slashReplaceRange.value = { start: -1, end: -1 };
+  const caretPos = insertStart + text.length;
   nextTick(() => {
     const el = getTextareaEl();
     if (!el) return;
-    const pos = next.length;
     el.focus();
-    el.setSelectionRange(pos, pos);
+    el.setSelectionRange(caretPos, caretPos);
   });
 };
 
@@ -1783,9 +1820,9 @@ const onInput = (val: string | InputEvent) => {
   const cursor = textarea.selectionStart;
   const textBeforeCursor = inputVal.slice(0, cursor);
 
-  // 任务154/A80：先判 `/`。命中就把模板面板打开，并收起 @ 面板（两者互斥）。
-  // 只在面板未打开时才检测，避免用户已经在面板里打字时反复重开。
-  if (!showSlash.value && !showMention.value) {
+  // 任务154/A80：只要 @ 面板未打开，每次输入都实时重算 `/`：
+  // 命中则打开/刷新筛选；未命中（打了空格、删掉 /、光标移出）则立刻关闭 `/` 面板。
+  if (!showMention.value) {
     const slash = detectSlashCommand(inputVal, cursor);
     if (slash) {
       showMention.value = false;
@@ -1794,6 +1831,9 @@ const onInput = (val: string | InputEvent) => {
       slashStartRef.value = slash.start;
       openSlash(slash.start, slash.query);
       return;
+    }
+    if (showSlash.value) {
+      closeSlash();
     }
   }
 
@@ -1835,6 +1875,7 @@ const onInput = (val: string | InputEvent) => {
       }
 
       console.log('[Mention] @ detected, opening menu');
+      closeSlash();
       isMentionTriggeredByButton.value = false;
       mentionStartPos.value = cursor - 1;
       showMention.value = true;
@@ -1912,6 +1953,7 @@ const triggerMention = () => {
 
   // 关闭其他选择器
   showAgentModeSelector.value = false;
+  closeSlash();
 
   textarea.focus();
 
@@ -2055,12 +2097,24 @@ const closeMentionSelector = (e: MouseEvent) => {
   showMention.value = false;
 };
 
+const closeSlashSelector = (e: MouseEvent) => {
+  if (!showSlash.value) return;
+  const target = e.target as HTMLElement | null;
+  if (!target) return;
+  if (target.closest('.slash-menu')) return;
+  if (richInputContainerRef.value?.contains(target) || target.closest('.rich-input-container')) {
+    return;
+  }
+  closeSlash();
+};
+
 // 窗口事件处理器
 let resizeHandler: (() => void) | null = null;
 let scrollHandler: (() => void) | null = null;
 
 onMounted(() => {
   if (props.autoFocus) void focusInput();
+  document.addEventListener('click', closeSlashSelector);
   // 嵌入时 agent/KB 由宿主注入，只需模型列表供宿主选择
   if (props.embeddedMode) {
     void loadChatModels();
@@ -2146,6 +2200,7 @@ onUnmounted(() => {
   window.removeEventListener(CHAT_FILE_DROP_EVENT, handleChatFileDrop as EventListener);
   document.removeEventListener('click', closeAgentModeSelector);
   document.removeEventListener('click', closeMentionSelector);
+  document.removeEventListener('click', closeSlashSelector);
   if (mentionSearchTimer) clearTimeout(mentionSearchTimer);
   if (resizeHandler) {
     window.removeEventListener('resize', resizeHandler);
@@ -2193,6 +2248,7 @@ const createSession = async (
   delivery: 'inject' | 'after' = 'after',
   options: SendMessageOptions = {},
 ) => {
+  closeSlash();
   if (props.composerLocked) {
     return;
   }
@@ -2537,6 +2593,7 @@ const handleSelectAgent = async (agent: CustomAgent, sourceTenantId?: string) =>
 }
 
 const clearvalue = () => {
+  closeSlash();
   // Guard: only clear when the textarea DOM element is still mounted,
   // otherwise TDesign's autosize will call getComputedStyle on a non-Element.
   if (!getTextareaEl()) return;
@@ -2580,13 +2637,13 @@ const onKeydown = (val: string, event: { e: KeyboardEvent }) => {
       moveSlash(1);
       return;
     }
-    if (event.e.keyCode === 13 || (event.e.keyCode === 9 && !event.e.shiftKey)) { // Enter/Tab
+    if ((event.e.keyCode === 13 && !event.e.shiftKey) || (event.e.keyCode === 9 && !event.e.shiftKey)) { // Enter/Tab
+      event.e.preventDefault();
       const picked = slashFiltered.value[slashActiveIndex.value];
       if (picked) {
-        event.e.preventDefault();
         onSlashSelect(picked);
-        return;
       }
+      return;
     }
     if (event.e.keyCode === 27) { // Esc
       event.e.preventDefault();
@@ -2880,6 +2937,7 @@ onBeforeRouteUpdate((to, from, next) => {
   // The route belongs to the page behind an embedded assistant. Its draft
   // and uploads belong to the assistant session, which the host manages.
   if (!props.embeddedMode) {
+    closeSlash()
     clearvalue()
     clearPendingUploads()
   }
@@ -2937,7 +2995,7 @@ defineExpose({
         </div>
       </div>
     </div>
-    <div class="rich-input-container" data-guide="chat-input">
+    <div ref="richInputContainerRef" class="rich-input-container" data-guide="chat-input">
       <!-- 图片预览区域 -->
       <div v-if="uploadedImages.length > 0" class="image-preview-bar">
         <div v-for="(img, idx) in uploadedImages" :key="idx" class="image-preview-item">

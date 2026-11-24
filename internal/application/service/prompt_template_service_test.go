@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/Tencent/WeKnora/internal/application/repository"
@@ -26,10 +27,38 @@ func newFakePromptTemplateRepo() *fakePromptTemplateRepo {
 	return &fakePromptTemplateRepo{rows: map[string]*types.PromptTemplateEntity{}}
 }
 
+func (f *fakePromptTemplateRepo) hasDuplicate(row *types.PromptTemplateEntity) bool {
+	deptA := uint64(0)
+	if row.DepartmentTenantID != nil {
+		deptA = *row.DepartmentTenantID
+	}
+	for id, existing := range f.rows {
+		if id == row.ID {
+			continue
+		}
+		deptB := uint64(0)
+		if existing.DepartmentTenantID != nil {
+			deptB = *existing.DepartmentTenantID
+		}
+		if existing.TenantID == row.TenantID &&
+			existing.Scope == row.Scope &&
+			deptB == deptA &&
+			existing.OwnerUserID == row.OwnerUserID &&
+			strings.EqualFold(existing.Title, row.Title) {
+			return true
+		}
+	}
+	return false
+}
+
 func (f *fakePromptTemplateRepo) Create(_ context.Context, row *types.PromptTemplateEntity) error {
+	if f.hasDuplicate(row) {
+		return repository.ErrPromptTemplateDuplicateTitle
+	}
 	f.seq++
 	row.ID = "tpl-" + string(rune('a'+f.seq))
-	f.rows[row.ID] = row
+	copyRow := *row
+	f.rows[row.ID] = &copyRow
 	return nil
 }
 
@@ -37,7 +66,11 @@ func (f *fakePromptTemplateRepo) Update(_ context.Context, row *types.PromptTemp
 	if _, ok := f.rows[row.ID]; !ok {
 		return repository.ErrPromptTemplateNotFound
 	}
-	f.rows[row.ID] = row
+	if f.hasDuplicate(row) {
+		return repository.ErrPromptTemplateDuplicateTitle
+	}
+	copyRow := *row
+	f.rows[row.ID] = &copyRow
 	return nil
 }
 
@@ -84,8 +117,36 @@ func (f *fakePromptTemplateRepo) ListVisible(
 	return out, nil
 }
 
+func (f *fakePromptTemplateRepo) ListManageable(
+	_ context.Context,
+	companyTenantID, departmentTenantID uint64,
+	userID string,
+	includeDisabledCompany, includeDisabledDepartment bool,
+) ([]*types.PromptTemplateEntity, error) {
+	out := make([]*types.PromptTemplateEntity, 0, len(f.rows))
+	for _, row := range f.rows {
+		switch types.PromptTemplateScope(row.Scope) {
+		case types.PromptTemplateScopeCompany:
+			if row.TenantID == companyTenantID && (includeDisabledCompany || row.Enabled) {
+				out = append(out, row)
+			}
+		case types.PromptTemplateScopeDepartment:
+			if departmentTenantID != 0 && row.DepartmentTenantID != nil &&
+				*row.DepartmentTenantID == departmentTenantID &&
+				(includeDisabledDepartment || row.Enabled) {
+				out = append(out, row)
+			}
+		case types.PromptTemplateScopePersonal:
+			if row.OwnerUserID == userID {
+				out = append(out, row)
+			}
+		}
+	}
+	return out, nil
+}
+
 func (f *fakePromptTemplateRepo) ListByScope(
-	_ context.Context, _ types.PromptTemplateScope, _, _ uint64,
+	_ context.Context, _ types.PromptTemplateScope, _, _ uint64, _ string,
 ) ([]*types.PromptTemplateEntity, error) {
 	return nil, nil
 }
@@ -100,10 +161,26 @@ func newFakeScenarioCardRepo() *fakeScenarioCardRepo {
 	return &fakeScenarioCardRepo{rows: map[string]*types.WorkspaceScenarioCardEntity{}}
 }
 
+func (f *fakeScenarioCardRepo) hasDuplicate(row *types.WorkspaceScenarioCardEntity) bool {
+	for id, existing := range f.rows {
+		if id == row.ID {
+			continue
+		}
+		if existing.TenantID == row.TenantID && strings.EqualFold(existing.Title, row.Title) {
+			return true
+		}
+	}
+	return false
+}
+
 func (f *fakeScenarioCardRepo) Create(_ context.Context, row *types.WorkspaceScenarioCardEntity) error {
+	if f.hasDuplicate(row) {
+		return repository.ErrScenarioCardDuplicateTitle
+	}
 	f.seq++
 	row.ID = "card-" + string(rune('a'+f.seq))
-	f.rows[row.ID] = row
+	copyRow := *row
+	f.rows[row.ID] = &copyRow
 	return nil
 }
 
@@ -111,7 +188,11 @@ func (f *fakeScenarioCardRepo) Update(_ context.Context, row *types.WorkspaceSce
 	if _, ok := f.rows[row.ID]; !ok {
 		return repository.ErrScenarioCardNotFound
 	}
-	f.rows[row.ID] = row
+	if f.hasDuplicate(row) {
+		return repository.ErrScenarioCardDuplicateTitle
+	}
+	copyRow := *row
+	f.rows[row.ID] = &copyRow
 	return nil
 }
 
@@ -244,6 +325,14 @@ func isValidation(err error) bool {
 	return false
 }
 
+func isConflict(err error) bool {
+	var appErr *apperrors.AppError
+	if errors.As(err, &appErr) {
+		return appErr.HTTPCode == 409
+	}
+	return false
+}
+
 // --- 负对照：越权一律 403 ---
 
 // 员工建公司级模板必须 403：否则任何人一次 POST 就能向全公司注入提示词。
@@ -303,8 +392,8 @@ func TestPromptTemplateDeptAdminCannotUpdateCompanyTemplate(t *testing.T) {
 	repo.rows[companyRow.ID] = companyRow
 
 	caller := types.Caller{TenantID: testDeptATenant, UserID: userDeptAAdmin}
-	_, err := svc.Update(context.Background(), caller, "tpl-company", PromptTemplateInput{
-		Title: "篡改后的标题",
+	_, err := svc.Update(context.Background(), caller, "tpl-company", PromptTemplateUpdateInput{
+		Title: strPtr("篡改后的标题"),
 	})
 	require.Error(t, err)
 	require.True(t, isForbidden(err), "部门管理员改公司级模板必须 403，实际: %v", err)
@@ -325,8 +414,8 @@ func TestPromptTemplateEmployeeCannotUpdateOthersPersonalTemplate(t *testing.T) 
 	repo.rows[personal.ID] = personal
 
 	caller := types.Caller{TenantID: testDeptATenant, UserID: userEmployeeA}
-	_, err := svc.Update(context.Background(), caller, "tpl-personal", PromptTemplateInput{
-		Title: "A 想改 B 的",
+	_, err := svc.Update(context.Background(), caller, "tpl-personal", PromptTemplateUpdateInput{
+		Title: strPtr("A 想改 B 的"),
 	})
 	require.Error(t, err)
 	require.True(t, isForbidden(err), "改他人个人模板必须 403，实际: %v", err)
@@ -549,7 +638,7 @@ func TestScenarioCardDeptACannotUpdateDeptBCard(t *testing.T) {
 		ID: "b-card", TenantID: testDeptBTenant, Title: "B 的卡", Prompt: "B 提示", Enabled: true,
 	}
 	caller := types.Caller{TenantID: testDeptATenant, UserID: userDeptAAdmin}
-	_, err := svc.UpdateCard(context.Background(), caller, "b-card", ScenarioCardInput{Title: "A 想改"})
+	_, err := svc.UpdateCard(context.Background(), caller, "b-card", ScenarioCardUpdateInput{Title: strPtr("A 想改")})
 	require.Error(t, err)
 	require.True(t, isForbidden(err), "跨部门改卡必须 403，实际: %v", err)
 	require.Equal(t, "B 的卡", cards.rows["b-card"].Title, "越权失败后原值必须不变")
@@ -565,4 +654,294 @@ func TestScenarioCardCompanyAdminCanCreateCompanyCard(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, testRootTenant, row.TenantID)
 	require.Contains(t, cards.rows, row.ID)
+}
+
+func TestPromptTemplateManageablePermissionsAndDisabledVisibility(t *testing.T) {
+	svc, repo, _ := newPromptTemplateServiceWithFakes()
+	deptA := testDeptATenant
+	deptB := testDeptBTenant
+	repo.rows["c-on"] = &types.PromptTemplateEntity{
+		ID: "c-on", TenantID: testRootTenant, Scope: string(types.PromptTemplateScopeCompany),
+		Title: "公司启用", Body: "b", Enabled: true,
+	}
+	repo.rows["c-off"] = &types.PromptTemplateEntity{
+		ID: "c-off", TenantID: testRootTenant, Scope: string(types.PromptTemplateScopeCompany),
+		Title: "公司停用", Body: "b", Enabled: false,
+	}
+	repo.rows["da-on"] = &types.PromptTemplateEntity{
+		ID: "da-on", TenantID: testDeptATenant, DepartmentTenantID: &deptA,
+		Scope: string(types.PromptTemplateScopeDepartment), Title: "A启用", Body: "b", Enabled: true,
+	}
+	repo.rows["da-off"] = &types.PromptTemplateEntity{
+		ID: "da-off", TenantID: testDeptATenant, DepartmentTenantID: &deptA,
+		Scope: string(types.PromptTemplateScopeDepartment), Title: "A停用", Body: "b", Enabled: false,
+	}
+	repo.rows["db-on"] = &types.PromptTemplateEntity{
+		ID: "db-on", TenantID: testDeptBTenant, DepartmentTenantID: &deptB,
+		Scope: string(types.PromptTemplateScopeDepartment), Title: "B启用", Body: "b", Enabled: true,
+	}
+	repo.rows["pa-on"] = &types.PromptTemplateEntity{
+		ID: "pa-on", TenantID: testDeptATenant, OwnerUserID: userEmployeeA,
+		Scope: string(types.PromptTemplateScopePersonal), Title: "A个人启用", Body: "b", Enabled: true,
+	}
+	repo.rows["pa-off"] = &types.PromptTemplateEntity{
+		ID: "pa-off", TenantID: testDeptATenant, OwnerUserID: userEmployeeA,
+		Scope: string(types.PromptTemplateScopePersonal), Title: "A个人停用", Body: "b", Enabled: false,
+	}
+	repo.rows["pb-on"] = &types.PromptTemplateEntity{
+		ID: "pb-on", TenantID: testDeptATenant, OwnerUserID: userEmployeeB,
+		Scope: string(types.PromptTemplateScopePersonal), Title: "B个人启用", Body: "b", Enabled: true,
+	}
+
+	// 1) 普通员工：个人停用可见，公司/部门停用与 B 部门/他人个人不可见。
+	empRes, err := svc.ListManageable(context.Background(), types.Caller{
+		TenantID: testDeptATenant, UserID: userEmployeeA,
+	})
+	require.NoError(t, err)
+	require.False(t, empRes.Permissions.CanManageCompany)
+	require.False(t, empRes.Permissions.CanManageDepartment)
+	require.True(t, empRes.Permissions.CanManagePersonal)
+	empIDs := map[string]bool{}
+	for _, r := range empRes.Items {
+		empIDs[r.ID] = true
+	}
+	require.Equal(t, map[string]bool{
+		"c-on": true, "da-on": true, "pa-on": true, "pa-off": true,
+	}, empIDs)
+
+	// 2) 部门 A 管理员：可见本部门停用项，不可见公司停用与 B 部门/他人个人。
+	deptRes, err := svc.ListManageable(context.Background(), types.Caller{
+		TenantID: testDeptATenant, UserID: userDeptAAdmin,
+	})
+	require.NoError(t, err)
+	require.False(t, deptRes.Permissions.CanManageCompany)
+	require.True(t, deptRes.Permissions.CanManageDepartment)
+	deptIDs := map[string]bool{}
+	for _, r := range deptRes.Items {
+		deptIDs[r.ID] = true
+	}
+	require.Equal(t, map[string]bool{
+		"c-on": true, "da-on": true, "da-off": true,
+	}, deptIDs)
+
+	// 3) 公司管理员（根租户）：可见公司停用项，不含部门模板。
+	compRes, err := svc.ListManageable(context.Background(), types.Caller{
+		TenantID: testRootTenant, UserID: userCompanyAdmin,
+	})
+	require.NoError(t, err)
+	require.True(t, compRes.Permissions.CanManageCompany)
+	require.False(t, compRes.Permissions.CanManageDepartment)
+	require.True(t, compRes.Permissions.IsCompanyRoot)
+	compIDs := map[string]bool{}
+	for _, r := range compRes.Items {
+		compIDs[r.ID] = true
+	}
+	require.Equal(t, map[string]bool{
+		"c-on": true, "c-off": true,
+	}, compIDs)
+}
+
+func TestPromptTemplateCompanyScopeMultiRootIsolation(t *testing.T) {
+	const secondRootTenant = uint64(2)
+	const secondCompanyAdmin = "u-company-2-admin"
+	root1 := testRootTenant
+	repo := newFakePromptTemplateRepo()
+	repo.rows["tpl-root-1"] = &types.PromptTemplateEntity{
+		ID: "tpl-root-1", TenantID: testRootTenant,
+		Scope: string(types.PromptTemplateScopeCompany), Title: "企业1模板", Body: "b", Enabled: true,
+	}
+	svc := newPromptTemplateServiceForTest(
+		repo,
+		newFakeScenarioCardRepo(),
+		&fakeOrgService{
+			companyAdmins: map[string]bool{
+				userCompanyAdmin:   true,
+				secondCompanyAdmin: true,
+			},
+		},
+		&fakeTenantRepo{tenants: map[uint64]*types.Tenant{
+			testRootTenant:   {ID: testRootTenant},
+			testDeptATenant:  {ID: testDeptATenant, ParentID: &root1},
+			secondRootTenant: {ID: secondRootTenant},
+		}},
+	)
+
+	callerOtherRoot := types.Caller{TenantID: secondRootTenant, UserID: secondCompanyAdmin}
+	_, err := svc.Update(context.Background(), callerOtherRoot, "tpl-root-1", PromptTemplateUpdateInput{
+		Title: strPtr("跨根租户篡改"),
+	})
+	require.Error(t, err)
+	require.True(t, isForbidden(err), "跨企业修改公司模板必须 403，实际: %v", err)
+	require.Equal(t, "企业1模板", repo.rows["tpl-root-1"].Title)
+}
+
+func TestPromptTemplateTenantIDZeroReturnsBadRequest(t *testing.T) {
+	svc, _, _ := newPromptTemplateServiceWithFakes()
+	caller := types.Caller{TenantID: 0, UserID: userEmployeeA}
+
+	_, err := svc.ListVisible(context.Background(), caller)
+	require.True(t, isValidation(err), "TenantID=0 必须返 400，实际: %v", err)
+
+	_, err = svc.ListManageable(context.Background(), caller)
+	require.True(t, isValidation(err), "ListManageable TenantID=0 必须返 400，实际: %v", err)
+
+	_, _, err = svc.ListEffectiveCards(context.Background(), caller)
+	require.True(t, isValidation(err), "ListEffectiveCards TenantID=0 必须返 400，实际: %v", err)
+
+	_, err = svc.Create(context.Background(), caller, PromptTemplateInput{
+		Scope: string(types.PromptTemplateScopePersonal),
+		Title: "无租户", Body: "正文",
+	})
+	require.True(t, isValidation(err), "Create personal TenantID=0 必须返 400，实际: %v", err)
+}
+
+func TestPromptTemplateAndCardDuplicateTitleReturnsConflict(t *testing.T) {
+	svc, _, _ := newPromptTemplateServiceWithFakes()
+	admin := types.Caller{TenantID: testRootTenant, UserID: userCompanyAdmin}
+
+	first, err := svc.Create(context.Background(), admin, PromptTemplateInput{
+		Scope: string(types.PromptTemplateScopeCompany),
+		Title: "周报助手", Body: "正文1",
+	})
+	require.NoError(t, err)
+	_, err = svc.Create(context.Background(), admin, PromptTemplateInput{
+		Scope: string(types.PromptTemplateScopeCompany),
+		Title: "周报助手", Body: "正文2",
+	})
+	require.True(t, isConflict(err), "同名模板创建必须返 409，实际: %v", err)
+
+	second, err := svc.Create(context.Background(), admin, PromptTemplateInput{
+		Scope: string(types.PromptTemplateScopeCompany),
+		Title: "日报助手", Body: "正文3",
+	})
+	require.NoError(t, err)
+	_, err = svc.Update(context.Background(), admin, second.ID, PromptTemplateUpdateInput{
+		Title: strPtr(first.Title),
+	})
+	require.True(t, isConflict(err), "同名模板更新必须返 409，实际: %v", err)
+
+	cardA, err := svc.CreateCard(context.Background(), admin, ScenarioCardInput{
+		Title: "卡A", Prompt: "p1",
+	})
+	require.NoError(t, err)
+	_, err = svc.CreateCard(context.Background(), admin, ScenarioCardInput{
+		Title: "卡A", Prompt: "p2",
+	})
+	require.True(t, isConflict(err), "同名场景卡创建必须返 409，实际: %v", err)
+
+	cardB, err := svc.CreateCard(context.Background(), admin, ScenarioCardInput{
+		Title: "卡B", Prompt: "p3",
+	})
+	require.NoError(t, err)
+	_, err = svc.UpdateCard(context.Background(), admin, cardB.ID, ScenarioCardUpdateInput{
+		Title: strPtr(cardA.Title),
+	})
+	require.True(t, isConflict(err), "同名场景卡更新必须返 409，实际: %v", err)
+}
+
+func TestPromptTemplateAndCardLengthValidation(t *testing.T) {
+	svc, _, _ := newPromptTemplateServiceWithFakes()
+	admin := types.Caller{TenantID: testRootTenant, UserID: userCompanyAdmin}
+	longTitle := strings.Repeat("题", 129)
+	longGroup := strings.Repeat("组", 65)
+	longBody := strings.Repeat("文", 20001)
+
+	_, err := svc.Create(context.Background(), admin, PromptTemplateInput{
+		Scope: string(types.PromptTemplateScopeCompany), Title: longTitle, Body: "b",
+	})
+	require.True(t, isValidation(err))
+	_, err = svc.Create(context.Background(), admin, PromptTemplateInput{
+		Scope: string(types.PromptTemplateScopeCompany), Title: "t", GroupName: longGroup, Body: "b",
+	})
+	require.True(t, isValidation(err))
+	_, err = svc.Create(context.Background(), admin, PromptTemplateInput{
+		Scope: string(types.PromptTemplateScopeCompany), Title: "t", Body: longBody,
+	})
+	require.True(t, isValidation(err))
+
+	tpl, err := svc.Create(context.Background(), admin, PromptTemplateInput{
+		Scope: string(types.PromptTemplateScopeCompany), Title: "正常", Body: "正文",
+	})
+	require.NoError(t, err)
+	_, err = svc.Update(context.Background(), admin, tpl.ID, PromptTemplateUpdateInput{Title: strPtr(longTitle)})
+	require.True(t, isValidation(err))
+	_, err = svc.Update(context.Background(), admin, tpl.ID, PromptTemplateUpdateInput{GroupName: strPtr(longGroup)})
+	require.True(t, isValidation(err))
+	_, err = svc.Update(context.Background(), admin, tpl.ID, PromptTemplateUpdateInput{Body: strPtr(longBody)})
+	require.True(t, isValidation(err))
+
+	longCardTitle := strings.Repeat("卡", 65)
+	longCardDesc := strings.Repeat("述", 256)
+	longCardEmoji := strings.Repeat("x", 33)
+
+	_, err = svc.CreateCard(context.Background(), admin, ScenarioCardInput{
+		Title: longCardTitle, Prompt: "p",
+	})
+	require.True(t, isValidation(err))
+	_, err = svc.CreateCard(context.Background(), admin, ScenarioCardInput{
+		Title: "卡", Prompt: "p", Description: longCardDesc,
+	})
+	require.True(t, isValidation(err))
+	_, err = svc.CreateCard(context.Background(), admin, ScenarioCardInput{
+		Title: "卡", Prompt: "p", Emoji: longCardEmoji,
+	})
+	require.True(t, isValidation(err))
+
+	card, err := svc.CreateCard(context.Background(), admin, ScenarioCardInput{
+		Title: "正常卡", Prompt: "p",
+	})
+	require.NoError(t, err)
+	_, err = svc.UpdateCard(context.Background(), admin, card.ID, ScenarioCardUpdateInput{Title: strPtr(longCardTitle)})
+	require.True(t, isValidation(err))
+	_, err = svc.UpdateCard(context.Background(), admin, card.ID, ScenarioCardUpdateInput{Description: strPtr(longCardDesc)})
+	require.True(t, isValidation(err))
+	_, err = svc.UpdateCard(context.Background(), admin, card.ID, ScenarioCardUpdateInput{Emoji: strPtr(longCardEmoji)})
+	require.True(t, isValidation(err))
+}
+
+func TestPromptTemplateAndCardUpdateClearsOptionalFieldsAndZerosSortOrder(t *testing.T) {
+	svc, _, _ := newPromptTemplateServiceWithFakes()
+	admin := types.Caller{TenantID: testRootTenant, UserID: userCompanyAdmin}
+
+	tpl, err := svc.Create(context.Background(), admin, PromptTemplateInput{
+		Scope:     string(types.PromptTemplateScopeCompany),
+		Title:     "原模板",
+		GroupName: "原分组",
+		Body:      "原正文",
+		SortOrder: intPtr(50),
+	})
+	require.NoError(t, err)
+	require.Equal(t, 50, tpl.SortOrder)
+
+	updatedTpl, err := svc.Update(context.Background(), admin, tpl.ID, PromptTemplateUpdateInput{
+		GroupName: strPtr(""),
+		SortOrder: intPtr(0),
+		Enabled:   boolPtr(false),
+	})
+	require.NoError(t, err)
+	require.Equal(t, "", updatedTpl.GroupName)
+	require.Equal(t, 0, updatedTpl.SortOrder)
+	require.False(t, updatedTpl.Enabled)
+
+	card, err := svc.CreateCard(context.Background(), admin, ScenarioCardInput{
+		Title:       "原卡",
+		Prompt:      "原提示",
+		Emoji:       "📘",
+		Description: "原描述",
+		SortOrder:   intPtr(50),
+	})
+	require.NoError(t, err)
+	require.Equal(t, 50, card.SortOrder)
+
+	updatedCard, err := svc.UpdateCard(context.Background(), admin, card.ID, ScenarioCardUpdateInput{
+		Emoji:       strPtr(""),
+		Description: strPtr(""),
+		SortOrder:   intPtr(0),
+		Enabled:     boolPtr(false),
+	})
+	require.NoError(t, err)
+	require.Equal(t, "", updatedCard.Emoji)
+	require.Equal(t, "", updatedCard.Description)
+	require.Equal(t, 0, updatedCard.SortOrder)
+	require.False(t, updatedCard.Enabled)
 }
