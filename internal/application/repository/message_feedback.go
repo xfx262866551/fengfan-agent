@@ -65,6 +65,50 @@ func (r *messageFeedbackRepository) MarkUsedInGolden(ctx context.Context, tenant
 		Update("used_in_golden", true).Error
 }
 
+// GetByUserAndMessage returns the caller's existing feedback for one message.
+//
+// messageID == "" returns (nil, nil): an empty id carries no "same message"
+// meaning, and the unique index (000170/000076) deliberately excludes empty ids.
+func (r *messageFeedbackRepository) GetByUserAndMessage(
+	ctx context.Context, tenantID uint64, userID, messageID string,
+) (*types.MessageFeedback, error) {
+	if tenantID == 0 || userID == "" || messageID == "" {
+		return nil, nil
+	}
+	var row types.MessageFeedback
+	err := r.db.WithContext(ctx).
+		Where("tenant_id = ? AND user_id = ? AND message_id = ?", tenantID, userID, messageID).
+		Order("created_at DESC").
+		First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+// Update rewrites only the judgement columns.
+//
+// used_in_golden and created_at are intentionally absent from the SET clause:
+//   - used_in_golden marks "already exported to the golden set"; re-voting must
+//     not reset it, or the same question gets exported twice.
+//   - created_at is the first feedback time, which stays authoritative.
+func (r *messageFeedbackRepository) Update(ctx context.Context, fb *types.MessageFeedback) error {
+	if fb == nil || fb.ID == "" || fb.TenantID == 0 {
+		return errors.New("message_feedback: id and tenant_id are required for update")
+	}
+	return r.db.WithContext(ctx).Model(&types.MessageFeedback{}).
+		Where("id = ? AND tenant_id = ?", fb.ID, fb.TenantID).
+		Updates(map[string]interface{}{
+			"rating":   fb.Rating,
+			"reason":   fb.Reason,
+			"comment":  fb.Comment,
+			"question": fb.Question,
+		}).Error
+}
+
 // GetByID loads one feedback row scoped to its tenant (nil, nil when absent).
 func (r *messageFeedbackRepository) GetByID(
 	ctx context.Context, tenantID uint64, id string,

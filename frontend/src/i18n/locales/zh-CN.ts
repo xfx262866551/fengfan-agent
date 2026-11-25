@@ -6417,6 +6417,7 @@ export default {
         'tag.created': '创建标签',
         'tag.updated': '更新标签',
         'tag.deleted': '删除标签',
+        'feedback.promote_faq': '点踩转 FAQ',
         'datasource.created': '创建数据源',
         'datasource.updated': '更新数据源',
         'datasource.deleted': '删除数据源',

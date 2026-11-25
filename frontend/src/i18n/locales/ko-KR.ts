@@ -6416,6 +6416,7 @@ export default {
         'tag.created': '태그 생성',
         'tag.updated': '태그 업데이트',
         'tag.deleted': '태그 삭제',
+        'feedback.promote_faq': '피드백을 FAQ로 승격',
         'datasource.created': '데이터 소스 생성',
         'datasource.updated': '데이터 소스 업데이트',
         'datasource.deleted': '데이터 소스 삭제',

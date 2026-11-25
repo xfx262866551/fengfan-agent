@@ -73,6 +73,9 @@ export const KB_ACTIVITY_ACTIONS = [
   'tag.created',
   'tag.updated',
   'tag.deleted',
+  // 任务156/A82：点踩一键转 FAQ。审计行的 ScopeType 是 knowledge_base，
+  // 所以它出现在知识库活动流里，而不是成员/系统分组。
+  'feedback.promote_faq',
   'datasource.created',
   'datasource.updated',
   'datasource.deleted',

@@ -4185,6 +4185,7 @@ export default {
         'tag.created': 'タグを作成',
         'tag.updated': 'タグを更新',
         'tag.deleted': 'タグを削除',
+        'feedback.promote_faq': 'フィードバックをFAQ化',
         'datasource.created': 'データソースを作成',
         'datasource.updated': 'データソースを更新',
         'datasource.deleted': 'データソースを削除',

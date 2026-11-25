@@ -1,29 +1,36 @@
 <template>
   <span class="answer-feedback">
-    <t-tooltip :content="tooltip" placement="top">
-      <t-button
-        size="small"
-        variant="outline"
-        shape="round"
-        :class="{ 'is-submitted': submitted }"
-        :disabled="submitted || submitting"
-        :aria-label="tooltip"
-        @click.stop="openPanel"
-      >
-        <t-icon v-if="submitting" name="loading" />
-        <ChatActionIcon v-else name="thumb-down" />
-      </t-button>
-    </t-tooltip>
+    <!--
+      受控 popup：不用 trigger（TDesign 的合法取值只有 hover/click/focus/
+      mousedown/context-menu，没有 manual），完全由 panelOpen 决定开关。
 
-    <!-- 原因选择：点开后才渲染，避免每条消息常驻一个 popup。 -->
+      早先的写法是「按钮 @click.stop + popup trigger="click"」两套机制并存：
+      .stop 挡住了 popup 自己的 click 监听，而 openPanel() 又把 panelOpen
+      置真、与 popup 内部状态打架，净效果是面板永远打不开（复核者 bsk 实测
+      @layers 始终为 1）。现在只有一个开关来源。
+    -->
     <t-popup
       v-model="panelOpen"
-      trigger="click"
       placement="top"
       :show-arrow="false"
       overlay-class-name="answer-feedback-panel"
       @visible-change="onPanelVisibleChange"
     >
+      <t-tooltip :content="tooltip" placement="top">
+        <t-button
+          size="small"
+          variant="outline"
+          shape="round"
+          :class="{ 'is-submitted': submitted }"
+          :disabled="submitted || submitting"
+          :aria-label="tooltip"
+          @click.stop="togglePanel"
+        >
+          <t-icon v-if="submitting" name="loading" />
+          <ChatActionIcon v-else name="thumb-down" />
+        </t-button>
+      </t-tooltip>
+
       <template #content>
         <div class="answer-feedback-panel__body" role="group" :aria-label="t('chat.feedback.reasonTitle')">
           <div class="answer-feedback-panel__title">{{ t('chat.feedback.reasonTitle') }}</div>
@@ -39,7 +46,6 @@
           </button>
         </div>
       </template>
-      <span class="answer-feedback__anchor" aria-hidden="true"></span>
     </t-popup>
   </span>
 </template>
@@ -61,7 +67,8 @@ import {
 // 设计要点：
 //   - 原因为空是合法的（旧客户端语义），但这里必须让用户选一个，运营队列才有分类；
 //   - 提交成功即置为"已反馈"态并禁用按钮，避免同一消息重复写行（§4 ②）；
-//   - 提交失败保持面板打开，让用户重试而不是以为已经反馈过。
+//   - 提交失败保持面板打开，让用户重试而不是以为已经反馈过；
+//   - 跨标签页/换设备的重复由服务端 upsert 兜底（P1-1），前端不做跨端同步。
 
 const props = defineProps({
   /** 用户提问原文，作为黄金集候选的题目。 */
@@ -87,16 +94,17 @@ const tooltip = computed(() =>
   submitted.value ? t('chat.feedback.submitted') : t('chat.feedback.dislike'),
 )
 
-// 预置好的面板内容每次打开都重置提交中状态（上次可能失败）。
+// 唯一的开关入口：按钮点击。已反馈/提交中一律不响应。
+const togglePanel = () => {
+  if (submitted.value || submitting.value) return
+  panelOpen.value = !panelOpen.value
+}
+
+// 面板每次打开都清掉上次的高亮（上次可能失败重试过）。
 const onPanelVisibleChange = (visible: boolean) => {
   if (visible) {
     selectedReason.value = ''
   }
-}
-
-const openPanel = () => {
-  if (submitted.value || submitting.value) return
-  panelOpen.value = true
 }
 
 const submit = async (reason: FeedbackReason) => {
@@ -138,12 +146,6 @@ const submit = async (reason: FeedbackReason) => {
 
 .answer-feedback .is-submitted {
   opacity: 0.55;
-}
-
-.answer-feedback__anchor {
-  display: block;
-  width: 0;
-  height: 0;
 }
 </style>
 

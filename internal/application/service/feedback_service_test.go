@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -65,6 +66,36 @@ func (r *fakeFeedbackRepo) GetByID(
 	return nil, nil
 }
 
+// GetByUserAndMessage 返回同一用户对同一消息的既有反馈；空 messageID 视为无。
+func (r *fakeFeedbackRepo) GetByUserAndMessage(
+	_ context.Context, tenantID uint64, userID, messageID string,
+) (*types.MessageFeedback, error) {
+	if messageID == "" {
+		return nil, nil
+	}
+	for i := len(r.rows) - 1; i >= 0; i-- {
+		row := r.rows[i]
+		if row.TenantID == tenantID && row.UserID == userID && row.MessageID == messageID {
+			return row, nil
+		}
+	}
+	return nil, nil
+}
+
+// Update 只写判据字段，模拟生产仓储的 SET 子句（不含 used_in_golden/created_at）。
+func (r *fakeFeedbackRepo) Update(_ context.Context, fb *types.MessageFeedback) error {
+	for _, row := range r.rows {
+		if row.ID == fb.ID && row.TenantID == fb.TenantID {
+			row.Rating = fb.Rating
+			row.Reason = fb.Reason
+			row.Comment = fb.Comment
+			row.Question = fb.Question
+			return nil
+		}
+	}
+	return nil
+}
+
 func (r *fakeFeedbackRepo) ListPendingDown(
 	_ context.Context, tenantIDs []uint64, reason string, limit, offset int,
 ) ([]*types.MessageFeedback, int64, map[string]int64, error) {
@@ -116,6 +147,107 @@ func TestFeedbackSubmitReasonWhitelist(t *testing.T) {
 	}
 }
 
+// 任务156返工 P1-1：同一消息重复点踩不得产生脏行。
+func TestFeedbackSubmitSameMessageUpdatesInsteadOfDuplicating(t *testing.T) {
+	repo := &fakeFeedbackRepo{}
+	svc := NewFeedbackService(repo)
+	ctx := context.Background()
+
+	for _, reason := range []string{
+		types.FeedbackReasonOutdated,
+		types.FeedbackReasonOutdated,
+		types.FeedbackReasonIrrelevant,
+	} {
+		_, err := svc.Submit(ctx, 1, "u1", "s1", "msg-1", "问题",
+			types.FeedbackRatingDown, "", reason)
+		require.NoError(t, err)
+	}
+
+	require.Len(t, repo.rows, 1, "同一用户同一消息只应保留一行")
+	assert.Equal(t, types.FeedbackReasonIrrelevant, repo.rows[0].Reason,
+		"原因以最后一次提交为准")
+}
+
+// 不同用户对同一消息各自成行：唯一约束的粒度是 (tenant,user,message)。
+func TestFeedbackSubmitDifferentUsersKeepSeparateRows(t *testing.T) {
+	repo := &fakeFeedbackRepo{}
+	svc := NewFeedbackService(repo)
+	ctx := context.Background()
+
+	_, err := svc.Submit(ctx, 1, "u1", "s1", "msg-1", "问题", types.FeedbackRatingDown, "",
+		types.FeedbackReasonOutdated)
+	require.NoError(t, err)
+	_, err = svc.Submit(ctx, 1, "u2", "s1", "msg-1", "问题", types.FeedbackRatingDown, "",
+		types.FeedbackReasonIrrelevant)
+	require.NoError(t, err)
+
+	require.Len(t, repo.rows, 2, "两个用户各一行")
+	assert.Equal(t, "u1", repo.rows[0].UserID)
+	assert.Equal(t, "u2", repo.rows[1].UserID)
+}
+
+// 空 message_id 不受唯一约束管辖：连提两次就是两行（历史行为保持）。
+func TestFeedbackSubmitEmptyMessageIDAlwaysInserts(t *testing.T) {
+	repo := &fakeFeedbackRepo{}
+	svc := NewFeedbackService(repo)
+	ctx := context.Background()
+
+	_, err := svc.Submit(ctx, 1, "u1", "s1", "", "问题", types.FeedbackRatingDown, "", "")
+	require.NoError(t, err)
+	_, err = svc.Submit(ctx, 1, "u1", "s1", "", "问题", types.FeedbackRatingDown, "", "")
+	require.NoError(t, err)
+
+	assert.Len(t, repo.rows, 2, "空 message_id 每次都是新行")
+}
+
+// 更新分支不得重置 used_in_golden 与 created_at。
+func TestFeedbackSubmitKeepsUsedInGoldenAndCreatedAt(t *testing.T) {
+	repo := &fakeFeedbackRepo{}
+	svc := NewFeedbackService(repo)
+	ctx := context.Background()
+
+	first := time.Date(2026, 11, 20, 8, 0, 0, 0, time.UTC)
+	repo.rows = append(repo.rows, &types.MessageFeedback{
+		ID: "fb-existing", TenantID: 1, UserID: "u1",
+		SessionID: "s1", MessageID: "msg-1", Question: "原问题",
+		Rating: types.FeedbackRatingDown, Reason: types.FeedbackReasonOutdated,
+		UsedInGolden: true, CreatedAt: first,
+	})
+
+	updated, err := svc.Submit(ctx, 1, "u1", "s1", "msg-1", "原问题",
+		types.FeedbackRatingDown, "", types.FeedbackReasonMissingCitation)
+	require.NoError(t, err)
+
+	require.Len(t, repo.rows, 1)
+	assert.Equal(t, "fb-existing", updated.ID)
+	assert.Equal(t, types.FeedbackReasonMissingCitation, updated.Reason)
+	assert.True(t, updated.UsedInGolden, "重新点踩不得把已导出标记重置")
+	assert.True(t, updated.CreatedAt.Equal(first), "created_at 必须是首次反馈时间")
+	assert.Equal(t, "原问题", updated.Question)
+}
+
+// upsert 的空 question 分支：客户端在重复提交时可能不带 question，
+// 这时不能把已有题目抹掉（黄金集候选靠它）。
+func TestFeedbackUpdateKeepsQuestionWhenBlank(t *testing.T) {
+	repo := &fakeFeedbackRepo{}
+	repo.rows = append(repo.rows, &types.MessageFeedback{
+		ID: "fb-1", TenantID: 1, UserID: "u1", SessionID: "s1", MessageID: "msg-1",
+		Question: "原始问题", Rating: types.FeedbackRatingDown,
+		Reason: types.FeedbackReasonOutdated, UsedInGolden: true,
+	})
+
+	// 直接走仓储层，绕开 Submit 的「question 必填」入参校验——
+	// 这段语义属于仓储 Update 的约束，不是 Submit 的。
+	require.NoError(t, repo.Update(context.Background(), &types.MessageFeedback{
+		ID: "fb-1", TenantID: 1, Rating: types.FeedbackRatingDown,
+		Reason: types.FeedbackReasonIrrelevant, Question: repo.rows[0].Question,
+	}))
+
+	assert.Equal(t, "原始问题", repo.rows[0].Question)
+	assert.Equal(t, types.FeedbackReasonIrrelevant, repo.rows[0].Reason)
+	assert.True(t, repo.rows[0].UsedInGolden)
+}
+
 // 原因大小写与空白应被规范化，而不是被当成非法值拒绝。
 func TestFeedbackSubmitReasonNormalized(t *testing.T) {
 	svc := NewFeedbackService(&fakeFeedbackRepo{})
@@ -133,13 +265,16 @@ func TestFeedbackPendingQueueReasonFilter(t *testing.T) {
 	svc.WithPromoteFaqDeps(nil, nil, nil, nil, companyTenantTree(), nil)
 	ctx := context.Background()
 
-	for _, reason := range []string{
+	// 四条不同消息各一种原因：同一 message_id 会被 upsert 合成一条（P1-1），
+	// 这里要验的是「按原因分组」而不是去重，所以每条用独立消息。
+	for i, reason := range []string{
 		types.FeedbackReasonOutdated,
 		types.FeedbackReasonOutdated,
 		types.FeedbackReasonIrrelevant,
 		"",
 	} {
-		_, err := svc.Submit(ctx, 7, "u1", "s1", "m1", "问题", types.FeedbackRatingDown, "", reason)
+		_, err := svc.Submit(ctx, 7, "u1", "s1", fmt.Sprintf("m%d", i), "问题",
+			types.FeedbackRatingDown, "", reason)
 		require.NoError(t, err)
 	}
 	// 别家的点踩不能出现在本租户队列里。

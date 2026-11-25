@@ -109,10 +109,77 @@ func (s *FeedbackService) Submit(
 		SessionID: sessionID, MessageID: messageID,
 		Question: question, Rating: rating, Comment: comment, Reason: reason,
 	}
+
+	// 同一 (tenant,user,message) 只保留一条：已存在则就地更新判据，避免运营
+	// 队列被重复提交放大（任务156返工 P1-1）。
+	//
+	// 唯一索引 uq_message_feedback_user_message 是并发下的最终防线，这里的
+	// 先查只是让常见路径少一次唯一冲突异常。
+	//
+	// messageID == "" 时跳过先查后写：空串没有「同一条消息」的语义，且不受
+	// 唯一约束管辖（历史数据里就有空串行）。
+	if messageID != "" {
+		existing, err := s.repo.GetByUserAndMessage(ctx, tenantID, userID, messageID)
+		if err != nil {
+			return nil, err
+		}
+		if existing != nil {
+			existing.Rating = rating
+			existing.Reason = reason
+			existing.Comment = comment
+			// 空 question 不覆盖已有值：有些客户端只在首次提交时带 question。
+			if question != "" {
+				existing.Question = question
+			}
+			// Update 只写 rating/reason/comment/question，不会重置
+			// used_in_golden（否则同一条会被重复导出黄金集）也不会改
+			// created_at（首次反馈时间保持权威）。
+			if err := s.repo.Update(ctx, existing); err != nil {
+				return nil, err
+			}
+			return existing, nil
+		}
+	}
+
 	if err := s.repo.Create(ctx, fb); err != nil {
+		// 并发下两个请求可能同时通过上面的先查：唯一索引会让后者失败。
+		// 此时退化为更新，把用户这次的判断落到已存在的那一行上。
+		if messageID != "" && isDuplicateKeyError(err) {
+			existing, getErr := s.repo.GetByUserAndMessage(ctx, tenantID, userID, messageID)
+			if getErr != nil {
+				return nil, getErr
+			}
+			if existing != nil {
+				existing.Rating = rating
+				existing.Reason = reason
+				existing.Comment = comment
+				if question != "" {
+					existing.Question = question
+				}
+				if updateErr := s.repo.Update(ctx, existing); updateErr != nil {
+					return nil, updateErr
+				}
+				return existing, nil
+			}
+		}
 		return nil, err
 	}
 	return fb, nil
+}
+
+// isDuplicateKeyError 判断错误是否为唯一约束冲突。
+//
+// 用字符串匹配而不是驱动错误码：PostgreSQL（pq/pgx）与 SQLite 的错误类型
+// 不同，而这条路径只做「冲突则退化为更新」，误判成 false 也只是把错误原样
+// 返回给调用方，不会造成错误写入。
+func isDuplicateKeyError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "duplicate key") ||
+		strings.Contains(msg, "unique constraint") ||
+		strings.Contains(msg, "sqlite_constraint_unique")
 }
 
 // GoldenCandidates returns the tenant's not-yet-exported disliked questions.

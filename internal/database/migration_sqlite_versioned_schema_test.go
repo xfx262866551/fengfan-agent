@@ -121,7 +121,8 @@ var versionedSQLiteColumns = map[string][]string{
 // 任务154返工新增 000073_prompt_templates_unique_tenant → 72 升到 73。
 // 任务155 新增 000074_finops_budget_quotas → 73 升到 74。
 // 任务156 新增 000075_feedback_reasons_and_expiry → 74 升到 75。
-const expectedSQLiteMigrationVersion = 75
+// 任务156返工新增 000076_feedback_unique_user_message → 75 升到 76。
+const expectedSQLiteMigrationVersion = 76
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)
@@ -154,6 +155,9 @@ func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 		"SQLite migrations must add the session/created_at index") // 000106
 	require.True(t, sqliteIndexExists(t, db, "idx_messages_live_attachments"),
 		"SQLite migrations must index live user message references")
+	// 000076：同用户同消息唯一（任务156返工 P1-1）。空串 message_id 不纳入约束。
+	require.True(t, sqliteIndexExists(t, db, "uq_message_feedback_user_message"),
+		"SQLite migrations must add the per-user-per-message feedback unique index")
 	assertSQLiteAgentHistoryQueriesUseTheIndex(t, db)
 
 	var catalogVersion int

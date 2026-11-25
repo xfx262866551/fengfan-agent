@@ -63,6 +63,7 @@ const KB_ACTIVITY_ACTION_LABELS_EN: Record<string, string> = {
   'tag.created': 'Tag created',
   'tag.updated': 'Tag updated',
   'tag.deleted': 'Tag deleted',
+  'feedback.promote_faq': 'Promoted feedback to FAQ',
   'datasource.created': 'Data source created',
   'datasource.updated': 'Data source updated',
   'datasource.deleted': 'Data source deleted',

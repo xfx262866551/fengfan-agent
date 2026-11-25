@@ -6416,6 +6416,7 @@ export default {
         'tag.created': 'Тег создан',
         'tag.updated': 'Тег обновлён',
         'tag.deleted': 'Тег удалён',
+        'feedback.promote_faq': 'Преобразование отзыва в FAQ',
         'datasource.created': 'Источник данных создан',
         'datasource.updated': 'Источник данных обновлён',
         'datasource.deleted': 'Источник данных удалён',

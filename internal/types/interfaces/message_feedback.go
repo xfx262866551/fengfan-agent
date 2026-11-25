@@ -20,6 +20,17 @@ type MessageFeedbackRepository interface {
 	// GetByID loads one feedback row scoped to its tenant. Returns (nil, nil)
 	// when the row does not exist in that workspace.
 	GetByID(ctx context.Context, tenantID uint64, id string) (*types.MessageFeedback, error)
+	// GetByUserAndMessage returns the caller's existing feedback for one message
+	// (任务156返工 P1-1, used by the upsert path in Submit). messageID == ""
+	// has no "same message" semantics and returns (nil, nil).
+	GetByUserAndMessage(
+		ctx context.Context, tenantID uint64, userID, messageID string,
+	) (*types.MessageFeedback, error)
+	// Update rewrites the judgement columns only (rating / reason / comment /
+	// question). It deliberately never touches used_in_golden or created_at:
+	// re-voting must not un-export a row from the golden set, and the first
+	// feedback time stays authoritative.
+	Update(ctx context.Context, fb *types.MessageFeedback) error
 	// ListPendingDown returns unprocessed down votes for the operations queue,
 	// optionally filtered by reason. Newest first; total is the untruncated
 	// match count. reasonCounts always covers every reason among the
