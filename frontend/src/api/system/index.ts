@@ -1,4 +1,4 @@
-import { get, post, put, del, patch, postUpload } from '@/utils/request'
+import { get, getDown, post, put, del, patch, postUpload } from '@/utils/request'
 import type { CreatedTenantAPIKey, TenantAPIKey, TenantAPIKeyCapability } from '@/api/tenant'
 import { isHiddenParserEngine } from '@/config/hiddenUpstream'
 
@@ -596,6 +596,24 @@ export async function listSystemAuditLog(
   const tail = qs.toString()
   const url = `/api/v1/system/admin/audit-log${tail ? '?' + tail : ''}`
   return (await get(url)) as unknown as ListAuditLogResponse
+}
+
+export async function exportSystemAuditLog(
+  format: 'csv' | 'jsonl',
+  params: Omit<ListAuditLogParams, 'after_id' | 'limit'> = {},
+): Promise<Blob> {
+  const qs = new URLSearchParams()
+  qs.append('format', format)
+  if (params.action) qs.append('action', params.action)
+  if (params.outcome) qs.append('outcome', params.outcome)
+  if (params.actor) qs.append('actor', params.actor)
+  return getDown(`/api/v1/system/admin/audit-log/export?${qs.toString()}`)
+}
+
+export async function purgeSystemAuditLog(
+  retentionDays?: number,
+): Promise<{ success: boolean; data?: { retention_days: number; deleted_count: number }; message?: string }> {
+  return (await post('/api/v1/system/admin/audit-log/purge', retentionDays ? { retention_days: retentionDays } : {})) as any
 }
 
 // ---- Runtime queue observability (system-scope) ----

@@ -735,7 +735,9 @@ export default {
         'finops.budget_quota_updated': 'Квота бюджета обновлена',
         'finops.budget_quota_deleted': 'Квота бюджета удалена',
         'org.member_offboarded': 'Сотрудник уволен и заблокирован',
-        'org.member_department_transferred': 'Сотрудник переведён в другой отдел'
+        'org.member_department_transferred': 'Сотрудник переведён в другой отдел',
+        'audit.exported': 'Экспорт журнала аудита',
+        'audit.purged': 'Очистка устаревшего аудита'
       },
       columns: {
         time: 'Время',
@@ -4755,8 +4757,23 @@ export default {
           'system.queue_task_deleted': 'Удалена запись о сбойной задаче',
           'system.queue_task_run_now': 'Задача очереди запущена сейчас',
           'system.queue_task_cancelled': 'Задача очереди отменена',
-          'system.queue_archived_purged': 'Очищены все сбойные задачи'
+          'system.queue_archived_purged': 'Очищены все сбойные задачи',
+          'audit.exported': 'Экспорт журнала аудита',
+          'audit.purged': 'Очистка устаревшего аудита'
         },
+        scopeTenant: 'Аудит пространства',
+        scopeSystem: 'Системный аудит',
+        exportCsv: 'Экспорт CSV',
+        exportJsonl: 'Экспорт JSONL',
+        exportSuccess: 'Журнал аудита экспортирован',
+        exportFailed: 'Ошибка экспорта журнала аудита',
+        purgeButton: 'Очистить старые',
+        purgeDialogTitle: 'Очистка устаревших записей аудита',
+        purgeDescription: 'Удаляет исторические записи аудита старше указанного срока хранения.',
+        purgeDaysLabel: 'Срок хранения (дней)',
+        purgeConfirm: 'Подтвердить очистку',
+        purgeSuccess: 'Удалено устаревших записей: {count}',
+        purgeFailed: 'Ошибка очистки журнала аудита',
         columns: {
           time: 'Время',
           actor: 'Кто',
@@ -5270,6 +5287,13 @@ export default {
     messages: {
       fetchFailed: 'Не удалось получить информацию о пространстве',
       networkError: 'Ошибка сети, попробуйте позже'
+    },
+    watermark: {
+      label: 'Динамический водяной знак',
+      description: 'Отображает имя сотрудника и текущее время поверх ответов чата, холста и предпросмотра документов',
+      enabledToast: 'Водяной знак безопасности включён',
+      disabledToast: 'Водяной знак безопасности выключен',
+      updateFailed: 'Не удалось обновить настройку водяного знака'
     },
     deleteDangerZone: {
       title: 'Delete this workspace',

@@ -166,6 +166,13 @@ const router = createRouter({
           meta: { requiresInit: true, requiresAuth: true }
         },
         {
+          // 任务158/A84：平台审计日志与安全导出/保留清理入口。
+          path: "audit",
+          name: "auditLog",
+          component: () => import("../views/system/SystemAuditLog.vue"),
+          meta: { requiresInit: true, requiresAuth: true }
+        },
+        {
           // 外部数据源管理（阶段3）：客户 OA 库只读接入。
           // 后端全部端点要求 Admin，这里只做前端入口。
           path: "external-data-sources",

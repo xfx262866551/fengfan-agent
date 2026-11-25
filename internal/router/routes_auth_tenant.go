@@ -113,7 +113,7 @@ func RegisterTenantRoutes(
 
 			// 借调/分享/再分配（任务63/64）：员工申请、管理者审批与分配、
 			// 授权方取消。真正的 403 在 service 层（部门管理者/库主判定）。
-			tenantRoutes.POST("/kb-borrow-requests", g.Viewer(), orgBorrowHandler.CreateBorrowRequest)
+			tenantRoutes.POST("/kb-borrow-requests", g.Viewer(), middleware.BorrowSubmitRateLimit(), orgBorrowHandler.CreateBorrowRequest)
 			tenantRoutes.GET("/kb-borrow-requests/pending", g.Viewer(), orgBorrowHandler.ListPendingBorrowRequests)
 			tenantRoutes.GET("/kb-borrow-requests/mine", g.Viewer(), orgBorrowHandler.ListMyBorrowRequests)
 			tenantRoutes.POST("/kb-borrow-requests/:id/review", g.Viewer(), orgBorrowHandler.ReviewBorrowRequest)
@@ -188,6 +188,8 @@ func RegisterTenantRoutes(
 			if auditLogHandler != nil {
 				// 审计查看门槛（任务20）：auditor 及以上（viewer/contributor 不可见）。
 				tenantByID.GET("/audit-log", g.Auditor(), auditLogHandler.ListTenantAuditLog)
+				tenantByID.GET("/audit-log/export", g.Auditor(), middleware.ExportDownloadRateLimit(), auditLogHandler.ExportTenantAuditLog)
+				tenantByID.POST("/audit-log/purge", g.Admin(), auditLogHandler.PurgeTenantAuditLog)
 			}
 		}
 	}
@@ -306,13 +308,13 @@ func RegisterMyExternalIdentityRoutes(r *gin.RouterGroup, h *handler.ExternalIde
 }
 
 func RegisterAuthRoutes(r *gin.RouterGroup, handler *handler.AuthHandler, g *rbacGuards) {
-	r.POST("/auth/register", handler.Register)
+	publicAuthRL := middleware.PublicAuthRateLimit()
+	r.POST("/auth/register", publicAuthRL, handler.Register)
 	// Share-link surfaces are unauthenticated and accept a plaintext
 	// token from the caller; rate-limit by IP to bound brute-force /
 	// enumeration / abuse traffic. Limiter is shared across both
 	// endpoints (see middleware/auth_public_ratelimit.go) so total
 	// budget per IP is intuitive.
-	publicAuthRL := middleware.PublicAuthRateLimit()
 	r.POST("/auth/register-by-invite", publicAuthRL, handler.RegisterByInvite)
 	r.POST("/auth/invitations/lookup", publicAuthRL, handler.LookupInvitationByToken)
 	// 账号系统 P0：login 加来源 IP 限流（此前完全没有 limiter）。
@@ -334,7 +336,7 @@ func RegisterAuthRoutes(r *gin.RouterGroup, handler *handler.AuthHandler, g *rba
 	// leaving it default-deny was why scoped keys got a 403 here.
 	g.apiKeyRoute(r, http.MethodGet, "/auth/me", apiKeyAny(), handler.GetCurrentUser)
 	r.PUT("/auth/me/preferences", handler.UpdateMyPreferences)
-	r.POST("/auth/change-password", handler.ChangePassword)
+	r.POST("/auth/change-password", publicAuthRL, handler.ChangePassword)
 }
 
 // RegisterSystemRoutes registers system information routes
@@ -469,6 +471,10 @@ func RegisterSystemAdminRoutes(
 		if auditLogHandler != nil {
 			g.apiKeyRoute(adminRoutes, http.MethodGet, "/audit-log",
 				apiKeyPlatform(types.APIKeyCapabilitySystemAuditRead), auditLogHandler.ListSystemAuditLog)
+			g.apiKeyRoute(adminRoutes, http.MethodGet, "/audit-log/export",
+				apiKeyPlatform(types.APIKeyCapabilitySystemAuditRead),
+				middleware.ExportDownloadRateLimit(), auditLogHandler.ExportSystemAuditLog)
+			adminRoutes.POST("/audit-log/purge", auditLogHandler.PurgeSystemAuditLog)
 		}
 	}
 }

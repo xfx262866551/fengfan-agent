@@ -735,7 +735,9 @@ export default {
         'finops.budget_quota_updated': '更新預算配額',
         'finops.budget_quota_deleted': '刪除預算配額',
         'org.member_offboarded': '員工離職凍結',
-        'org.member_department_transferred': '員工跨部門調崗'
+        'org.member_department_transferred': '員工跨部門調崗',
+        'audit.exported': '匯出稽核日誌',
+        'audit.purged': '清理過期稽核日誌'
       },
       columns: {
         time: '時間',
@@ -4757,8 +4759,23 @@ export default {
           'system.queue_task_deleted': '清除失敗任務記錄',
           'system.queue_task_run_now': '立即執行佇列任務',
           'system.queue_task_cancelled': '終止佇列任務',
-          'system.queue_archived_purged': '清除全部失敗任務'
+          'system.queue_archived_purged': '清除全部失敗任務',
+          'audit.exported': '匯出稽核日誌',
+          'audit.purged': '清理過期稽核日誌'
         },
+        scopeTenant: '公司空間稽核',
+        scopeSystem: '平台系統稽核',
+        exportCsv: '匯出 CSV',
+        exportJsonl: '匯出 JSONL',
+        exportSuccess: '稽核日誌已匯出',
+        exportFailed: '匯出稽核日誌失敗',
+        purgeButton: '清理過期日誌',
+        purgeDialogTitle: '清理過期稽核日誌',
+        purgeDescription: '將刪除早於指定保留天數的歷史稽核日誌，保留天數內的記錄不受影響。',
+        purgeDaysLabel: '保留天數',
+        purgeConfirm: '確認清理',
+        purgeSuccess: '已清理 {count} 條過期稽核日誌',
+        purgeFailed: '清理稽核日誌失敗',
         columns: {
           time: '時間',
           actor: '操作人',
@@ -5272,6 +5289,13 @@ export default {
     messages: {
       fetchFailed: '獲取空間資訊失敗',
       networkError: '網路錯誤，請稍後重試'
+    },
+    watermark: {
+      label: '安全防截圖浮水印',
+      description: '開啟後在主對話回答區、右側畫布與文件預覽疊加員工姓名與當前時間平鋪浮水印',
+      enabledToast: '已開啟安全防截圖浮水印',
+      disabledToast: '已關閉安全防截圖浮水印',
+      updateFailed: '更新安全浮水印設定失敗'
     },
     deleteDangerZone: {
       title: '刪除當前空間',

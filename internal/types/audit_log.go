@@ -341,6 +341,10 @@ const (
 	// 人员离职冻结与跨部门调岗审计（任务157/A83）。
 	AuditActionMemberOffboarded            AuditAction = "org.member_offboarded"
 	AuditActionMemberDepartmentTransferred AuditAction = "org.member_department_transferred"
+
+	// 审计安全导出与保留清理审计（任务158/A84）。
+	AuditActionAuditExported AuditAction = "audit.exported"
+	AuditActionAuditPurged   AuditAction = "audit.purged"
 )
 
 // AuditOutcome separates asynchronous acceptance from terminal business

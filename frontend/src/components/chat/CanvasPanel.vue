@@ -89,6 +89,7 @@
         </div>
 
         <div class="canvas-body">
+          <WatermarkOverlay />
           <template v-if="canvas.content">
             <!-- 任务125/A69：数据中台问数透视表（有结构化列时优先渲染）。 -->
             <div v-if="canvas.content.dataView?.columns?.length" class="canvas-dataview">
@@ -164,6 +165,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import WatermarkOverlay from '@/components/WatermarkOverlay.vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useChatCanvasStore, type CanvasPayloadKind } from '@/stores/chatCanvas'
@@ -607,6 +609,7 @@ function stopResize() {
 }
 
 .canvas-body {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;

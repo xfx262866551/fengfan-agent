@@ -57,6 +57,7 @@ type RouterParams struct {
 	OrgStructureHandler      *handler.OrgStructureHandler
 	OrgBorrowHandler         *handler.OrgBorrowHandler
 	OrgLifecycleHandler      *handler.OrgLifecycleHandler
+	SecurityWatermarkHandler *handler.SecurityWatermarkHandler
 	TokenRevocationStore     *authrevocation.Store
 	AuditLogHandler          *handler.AuditLogHandler
 	AuditLogService          interfaces.AuditLogService
@@ -234,6 +235,9 @@ func NewRouter(params RouterParams) *gin.Engine {
 	r.POST("/api/v1/local-browser/internal", params.SessionHandler.BrowserSkillInternal)
 
 	// 认证中间件（任务157/A83：接入用户令牌吊销水位检查）
+	if params.RedisClient != nil {
+		middleware.SetDefaultRateLimitRedis(params.RedisClient)
+	}
 	if params.TokenRevocationStore != nil {
 		middleware.SetDefaultTokenRevocationStore(params.TokenRevocationStore)
 	}
@@ -307,6 +311,11 @@ func NewRouter(params RouterParams) *gin.Engine {
 			companyMembers := v1.Group("/company/members", rbacGuards.Viewer())
 			companyMembers.POST("/:user_id/offboard", params.OrgLifecycleHandler.OffboardMember)
 			companyMembers.POST("/:user_id/transfer-department", params.OrgLifecycleHandler.TransferDepartment)
+		}
+		if params.SecurityWatermarkHandler != nil {
+			securityGroup := v1.Group("/security", rbacGuards.Viewer())
+			securityGroup.GET("/watermark", params.SecurityWatermarkHandler.GetWatermarkSetting)
+			securityGroup.PUT("/watermark", params.SecurityWatermarkHandler.UpdateWatermarkSetting)
 		}
 		RegisterMyInvitationRoutes(v1, params.TenantInvitationHandler)
 		RegisterKnowledgeBaseRoutes(v1, params.KBHandler, rbacGuards)
@@ -482,6 +491,7 @@ func buildCORSConfigFromEnv(rawOrigins, ginMode string) cors.Config {
 		},
 		ExposeHeaders: []string{
 			"Content-Length", "Access-Control-Allow-Origin", "Mcp-Session-Id",
+			"Retry-After",
 			"X-Budget-Action", "X-Budget-Warning", "X-Budget-Downgrade-Pool",
 			"X-Budget-Scope", "X-Budget-Usage-Percent",
 		},

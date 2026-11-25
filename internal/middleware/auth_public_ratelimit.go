@@ -1,166 +1,235 @@
 package middleware
 
 import (
+	"math"
 	"net/http"
+	"os"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/ratelimit"
+	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
 )
 
-// auth_public_ratelimit.go — sliding-window IP rate limiter for the
-// unauthenticated share-link endpoints (/auth/invitations/lookup and
-// /auth/register-by-invite). Both surfaces accept a plaintext token
-// from the request and either reveal tenant context (lookup) or
-// create an account (register-by-invite); without a limiter an
-// attacker can brute-force token guesses and hammer registration.
-//
-// The token is 256-bit so guessing the space is infeasible regardless,
-// but the limiter still narrows the abuse window for partial-token
-// leaks (e.g. via referrer / clipboard managers / accidental commits)
-// and bounds the noise this endpoint can add to the user-create path.
-//
-// Local in-memory only — fine for typical deployments since both
-// endpoints handle low absolute volumes; if/when WeKnora horizontally
-// scales the auth surface, swap to the Redis-backed limiter in
-// internal/ratelimit (shared with IM + embed surfaces).
+const (
+	publicAuthRateLimitWindow = 60 * time.Second
+	publicAuthRateLimitMax    = 30
+	loginRateLimitWindow      = 60 * time.Second
+	loginRateLimitMax         = 60
+	borrowRateLimitWindow     = 60 * time.Second
+	borrowRateLimitMax        = 30
+	exportRateLimitWindow     = 60 * time.Second
+	exportRateLimitMax        = 30
+)
 
-// publicAuthRateLimitWindow is the rolling window length per IP.
-const publicAuthRateLimitWindow = 60 * time.Second
+var (
+	rateLimitRedisMu     sync.RWMutex
+	rateLimitRedisClient *redis.Client
+	registeredLimiters   []*ratelimit.Limiter
+)
 
-// publicAuthRateLimitMax is the request budget per IP per window for
-// each endpoint instance. 30/min comfortably covers a real user
-// retrying a failed registration while clamping enumeration
-// throughput to ~half a request per second.
-const publicAuthRateLimitMax = 30
-
-// publicAuthRateLimitCleanupInterval bounds map growth from one-off
-// IPs that never come back.
-const publicAuthRateLimitCleanupInterval = 2 * time.Minute
-
-type ipBucket struct {
-	mu         sync.Mutex
-	timestamps []time.Time
-}
-
-type ipRateLimiter struct {
-	window  time.Duration
-	max     int
-	buckets sync.Map // string (IP) -> *ipBucket
-}
-
-func newIPRateLimiter(window time.Duration, max int) *ipRateLimiter {
-	l := &ipRateLimiter{window: window, max: max}
-	go l.cleanupLoop()
-	return l
-}
-
-// allow returns true if the IP is within budget for the current
-// window. Empty IP (proxy stripped X-Forwarded-For) is treated as a
-// shared bucket — slightly over-restrictive vs. dropping the limit
-// entirely, which would let a misconfigured proxy bypass the gate.
-func (l *ipRateLimiter) allow(ip string) bool {
-	if ip == "" {
-		ip = "_unknown_"
-	}
-	now := time.Now()
-	cutoff := now.Add(-l.window)
-
-	val, _ := l.buckets.LoadOrStore(ip, &ipBucket{})
-	b := val.(*ipBucket)
-	b.mu.Lock()
-	defer b.mu.Unlock()
-
-	kept := b.timestamps[:0]
-	for _, t := range b.timestamps {
-		if t.After(cutoff) {
-			kept = append(kept, t)
+// SetDefaultRateLimitRedis attaches the live Redis client to all package-level
+// sliding-window limiters so Redis + mutex local fallback work across instances.
+func SetDefaultRateLimitRedis(rdb *redis.Client) {
+	rateLimitRedisMu.Lock()
+	rateLimitRedisClient = rdb
+	snapshot := append([]*ratelimit.Limiter(nil), registeredLimiters...)
+	rateLimitRedisMu.Unlock()
+	for _, l := range snapshot {
+		if l != nil {
+			l.SetRedis(rdb)
 		}
 	}
-	b.timestamps = kept
-	if len(b.timestamps) >= l.max {
-		return false
-	}
-	b.timestamps = append(b.timestamps, now)
-	return true
 }
 
-func (l *ipRateLimiter) cleanupLoop() {
-	t := time.NewTicker(publicAuthRateLimitCleanupInterval)
-	defer t.Stop()
-	for range t.C {
-		cutoff := time.Now().Add(-l.window)
-		l.buckets.Range(func(k, v any) bool {
-			b := v.(*ipBucket)
-			b.mu.Lock()
-			drop := len(b.timestamps) == 0 ||
-				b.timestamps[len(b.timestamps)-1].Before(cutoff)
-			b.mu.Unlock()
-			if drop {
-				l.buckets.Delete(k)
+func envIntOrDefault(name string, def int) int {
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return def
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil || v <= 0 {
+		return def
+	}
+	return v
+}
+
+func envWindowOrDefault(name string, def time.Duration) time.Duration {
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return def
+	}
+	sec, err := strconv.Atoi(raw)
+	if err != nil || sec <= 0 {
+		return def
+	}
+	return time.Duration(sec) * time.Second
+}
+
+func registerRateLimiter(prefix string, window time.Duration) *ratelimit.Limiter {
+	rateLimitRedisMu.Lock()
+	rdb := rateLimitRedisClient
+	lim := ratelimit.New(rdb, prefix, window, "")
+	registeredLimiters = append(registeredLimiters, lim)
+	rateLimitRedisMu.Unlock()
+	stopCh := make(chan struct{})
+	go lim.StartCleanup(stopCh)
+	return lim
+}
+
+// NewSlidingWindowRateLimit builds a sliding-window middleware backed by Redis
+// with an in-memory sync.Mutex fallback. Exceeding max requests returns HTTP 429
+// with a Retry-After header (in seconds).
+func NewSlidingWindowRateLimit(
+	limiter *ratelimit.Limiter,
+	maxFn func() int,
+	keyFn func(*gin.Context) string,
+	denyMessage string,
+) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		key := "_unknown_"
+		if keyFn != nil {
+			if k := strings.TrimSpace(keyFn(c)); k != "" {
+				key = k
 			}
-			return true
-		})
+		}
+		maxReq := 0
+		if maxFn != nil {
+			maxReq = maxFn()
+		}
+		allowed, retryAfter := limiter.AllowWithRetry(c.Request.Context(), key, maxReq)
+		if !allowed {
+			secs := int(math.Ceil(retryAfter.Seconds()))
+			if secs < 1 {
+				secs = 1
+			}
+			c.Header("Retry-After", strconv.Itoa(secs))
+			c.Error(&apperrors.AppError{
+				Code:     apperrors.ErrTooManyRequests,
+				Message:  denyMessage,
+				HTTPCode: http.StatusTooManyRequests,
+			})
+			c.Abort()
+			return
+		}
+		c.Next()
 	}
 }
 
-// publicAuthLimiter — package-singleton so each route registration
-// shares a single bucket map per process. Each route still gets its
-// own Gin handler that calls into this same limiter; per-route
-// isolation isn't important here (real users don't hit both
-// endpoints in the same window) but the shared state makes total
-// budget per IP intuitive: 30/min across all share-link surfaces.
-var publicAuthLimiter = newIPRateLimiter(
-	publicAuthRateLimitWindow, publicAuthRateLimitMax)
+func clientIPKey(c *gin.Context) string {
+	if c == nil {
+		return "_unknown_"
+	}
+	if ip := strings.TrimSpace(c.ClientIP()); ip != "" {
+		return ip
+	}
+	return "_unknown_"
+}
 
-// PublicAuthRateLimit returns a Gin middleware that rate-limits the
-// unauthenticated share-link endpoints by client IP. 429 is mapped
-// through the project's AppError type so it flows through the same
-// error middleware as the rest of the auth surface.
+func userOrIPKey(c *gin.Context) string {
+	ip := clientIPKey(c)
+	if c == nil || c.Request == nil {
+		return ip
+	}
+	if uid, ok := types.UserIDFromContext(c.Request.Context()); ok && uid != "" {
+		return uid + ":" + ip
+	}
+	return ip
+}
+
+var (
+	publicAuthLimiterOnce sync.Once
+	publicAuthLimiterInst *ratelimit.Limiter
+
+	loginLimiterOnce sync.Once
+	loginLimiterInst *ratelimit.Limiter
+
+	borrowLimiterOnce sync.Once
+	borrowLimiterInst *ratelimit.Limiter
+
+	exportLimiterOnce sync.Once
+	exportLimiterInst *ratelimit.Limiter
+)
+
+func getPublicAuthLimiter() *ratelimit.Limiter {
+	publicAuthLimiterOnce.Do(func() {
+		win := envWindowOrDefault("RATE_LIMIT_AUTH_PUBLIC_WINDOW_SEC", publicAuthRateLimitWindow)
+		publicAuthLimiterInst = registerRateLimiter("weknora:rl:auth_public:", win)
+	})
+	return publicAuthLimiterInst
+}
+
+func getLoginLimiter() *ratelimit.Limiter {
+	loginLimiterOnce.Do(func() {
+		win := envWindowOrDefault("RATE_LIMIT_LOGIN_WINDOW_SEC", loginRateLimitWindow)
+		loginLimiterInst = registerRateLimiter("weknora:rl:login:", win)
+	})
+	return loginLimiterInst
+}
+
+func getBorrowLimiter() *ratelimit.Limiter {
+	borrowLimiterOnce.Do(func() {
+		win := envWindowOrDefault("RATE_LIMIT_BORROW_WINDOW_SEC", borrowRateLimitWindow)
+		borrowLimiterInst = registerRateLimiter("weknora:rl:borrow:", win)
+	})
+	return borrowLimiterInst
+}
+
+func getExportLimiter() *ratelimit.Limiter {
+	exportLimiterOnce.Do(func() {
+		win := envWindowOrDefault("RATE_LIMIT_EXPORT_WINDOW_SEC", exportRateLimitWindow)
+		exportLimiterInst = registerRateLimiter("weknora:rl:export:", win)
+	})
+	return exportLimiterInst
+}
+
+// PublicAuthRateLimit limits unauthenticated / account-recovery / invite-register
+// endpoints per client IP and responds with 429 + Retry-After when exceeded.
 func PublicAuthRateLimit() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		ip := c.ClientIP()
-		if !publicAuthLimiter.allow(ip) {
-			c.Error(&apperrors.AppError{
-				Code:     apperrors.ErrTooManyRequests,
-				Message:  "too many requests; please retry shortly",
-				HTTPCode: http.StatusTooManyRequests,
-			})
-			c.Abort()
-			return
-		}
-		c.Next()
-	}
+	lim := getPublicAuthLimiter()
+	return NewSlidingWindowRateLimit(
+		lim,
+		func() int { return envIntOrDefault("RATE_LIMIT_AUTH_PUBLIC_MAX", publicAuthRateLimitMax) },
+		clientIPKey,
+		"too many requests; please retry shortly",
+	)
 }
 
-// ---------------------------------------------------------------- 登录限流
-
-// loginRateLimitMax 每个来源 IP 每分钟的登录尝试上限。
-//
-// 为什么比分享链接端点宽松（60 而非 30）：企业办公楼整层常共用一两个
-// 出口 IP，按人头的登录高峰会被误伤（1000 人的早高峰约 30+ 次/分钟）。
-// 真正挡定向爆破的是账号级失败锁定（service.LoginGuard，5 次/15 分钟），
-// 这里只负责压住单 IP 的洪水式请求。
-const loginRateLimitMax = 60
-
-var loginLimiter = newIPRateLimiter(time.Minute, loginRateLimitMax)
-
-// LoginRateLimit 按来源 IP 限制 /auth/login 的尝试频率。
-//
-// 此前 login 路由上没有任何 limiter（register-by-invite 与
-// invitations/lookup 都有），口令爆破只受 bcrypt 的 ~50–100ms 延迟约束。
+// LoginRateLimit limits /auth/login per client IP with sliding-window enforcement
+// and returns HTTP 429 + Retry-After when exceeded.
 func LoginRateLimit() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		if !loginLimiter.allow(c.ClientIP()) {
-			c.Error(&apperrors.AppError{
-				Code:     apperrors.ErrTooManyRequests,
-				Message:  "too many login attempts; please retry shortly",
-				HTTPCode: http.StatusTooManyRequests,
-			})
-			c.Abort()
-			return
-		}
-		c.Next()
-	}
+	lim := getLoginLimiter()
+	return NewSlidingWindowRateLimit(
+		lim,
+		func() int { return envIntOrDefault("RATE_LIMIT_LOGIN_MAX", loginRateLimitMax) },
+		clientIPKey,
+		"too many login attempts; please retry shortly",
+	)
+}
+
+// BorrowSubmitRateLimit limits cross-department KB borrow submission requests.
+func BorrowSubmitRateLimit() gin.HandlerFunc {
+	lim := getBorrowLimiter()
+	return NewSlidingWindowRateLimit(
+		lim,
+		func() int { return envIntOrDefault("RATE_LIMIT_BORROW_MAX", borrowRateLimitMax) },
+		userOrIPKey,
+		"too many borrow requests; please retry shortly",
+	)
+}
+
+// ExportDownloadRateLimit limits high-risk file download and audit-log export endpoints.
+func ExportDownloadRateLimit() gin.HandlerFunc {
+	lim := getExportLimiter()
+	return NewSlidingWindowRateLimit(
+		lim,
+		func() int { return envIntOrDefault("RATE_LIMIT_EXPORT_MAX", exportRateLimitMax) },
+		userOrIPKey,
+		"too many export or download requests; please retry shortly",
+	)
 }

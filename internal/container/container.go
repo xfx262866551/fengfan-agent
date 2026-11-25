@@ -1022,6 +1022,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(handler.NewOrgStructureHandler))
 	must(container.Provide(handler.NewOrgBorrowHandler))
 	must(container.Provide(handler.NewOrgLifecycleHandler))
+	must(container.Provide(handler.NewSecurityWatermarkHandler))
 	must(container.Provide(service.NewKBBorrowService))
 	must(container.Provide(handler.NewTenantInvitationHandler))
 	must(container.Provide(handler.NewAuditLogHandler))
@@ -1312,11 +1313,15 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Invoke(func(
 		svc interfaces.UserService, rdb *redis.Client, audit interfaces.AuditLogService,
 		personalKB service.PersonalKBProvisioner, revocationStore *authrevocation.Store,
+		auditHandler *handler.AuditLogHandler, orgSvc interfaces.OrgStructureService,
+		retentionRunner *service.AuditLogRetentionRunner,
 	) {
 		service.WireUserLoginGuard(svc, service.NewLoginGuard(rdb))
 		service.WireUserLoginAudit(svc, audit)
 		service.WireUserPersonalKBProvisioner(svc, personalKB)
 		service.WireUserTokenRevocationStore(svc, revocationStore)
+		auditHandler.SetOrgService(orgSvc)
+		auditHandler.SetRetentionRunner(retentionRunner)
 	}))
 
 	logger.Infof(ctx, "[Container] Container initialization completed successfully")

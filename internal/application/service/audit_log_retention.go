@@ -180,3 +180,26 @@ func (r *AuditLogRetentionRunner) runOnce() {
 			r.retentionDays)
 	}
 }
+
+// RetentionDays returns the configured audit retention period in days.
+func (r *AuditLogRetentionRunner) RetentionDays() int {
+	if r == nil {
+		return 0
+	}
+	return r.retentionDays
+}
+
+// PurgeNow runs an on-demand retention purge. When days <= 0, the configured
+// retentionDays is used; if still <= 0, (0, nil) is returned.
+func (r *AuditLogRetentionRunner) PurgeNow(ctx context.Context, days int) (int64, error) {
+	if r == nil || r.svc == nil {
+		return 0, nil
+	}
+	if days <= 0 {
+		days = r.retentionDays
+	}
+	if days <= 0 {
+		return 0, nil
+	}
+	return r.svc.Purge(ctx, days)
+}

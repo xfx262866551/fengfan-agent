@@ -1,29 +1,49 @@
 package handler
 
 import (
+	"bytes"
+	"encoding/csv"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
+	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/middleware"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"github.com/Tencent/WeKnora/internal/utils"
 	"github.com/gin-gonic/gin"
 )
 
-// AuditLogHandler exposes the per-tenant audit-log feed (PR 6, #1303).
-// The route group lives under /tenants/:id/audit-log, gated by
-// PathTenantMatch (URL :id == active tenant) plus an Admin role
-// requirement — leaks of denied-action histories should not surface
-// to ordinary members.
+// AuditLogHandler exposes the per-tenant audit-log feed (PR 6, #1303) as
+// well as secure export and retention purge endpoints (Task 158 / A84).
 type AuditLogHandler struct {
-	auditService interfaces.AuditLogService
+	auditService    interfaces.AuditLogService
+	orgService      interfaces.OrgStructureService
+	retentionRunner *service.AuditLogRetentionRunner
 }
 
 // NewAuditLogHandler constructs the handler.
 func NewAuditLogHandler(auditService interfaces.AuditLogService) *AuditLogHandler {
 	return &AuditLogHandler{auditService: auditService}
+}
+
+// SetOrgService attaches OrgStructureService for company-root-admin checks on export/purge.
+func (h *AuditLogHandler) SetOrgService(org interfaces.OrgStructureService) {
+	if h != nil {
+		h.orgService = org
+	}
+}
+
+// SetRetentionRunner attaches AuditLogRetentionRunner for manual retention purge triggers.
+func (h *AuditLogHandler) SetRetentionRunner(r *service.AuditLogRetentionRunner) {
+	if h != nil {
+		h.retentionRunner = r
+	}
 }
 
 // auditLogListResponse is the response envelope for ListTenantAuditLog. The
@@ -258,5 +278,228 @@ func (h *AuditLogHandler) ListSystemAuditLog(c *gin.Context) {
 		Success:    true,
 		Data:       entries,
 		NextCursor: nextCursor,
+	})
+}
+
+const maxAuditExportRows = 5000
+
+type auditPurgeRequest struct {
+	RetentionDays int `json:"retention_days"`
+}
+
+// ExportTenantAuditLog exports a tenant's audit log as CSV (Excel formula-injection sanitized) or JSONL.
+// Strictly restricted to company root administrators (non-company-admin -> 403).
+func (h *AuditLogHandler) ExportTenantAuditLog(c *gin.Context) {
+	tenantID, ok := parseTenantIDFromPath(c)
+	if !ok {
+		return
+	}
+	h.exportAuditLog(c, tenantID, false, fmt.Sprintf("tenant-%d", tenantID))
+}
+
+// ExportSystemAuditLog exports system-scope (tenant_id=0) audit logs as CSV or JSONL.
+// Strictly restricted to company root administrators.
+func (h *AuditLogHandler) ExportSystemAuditLog(c *gin.Context) {
+	h.exportAuditLog(c, 0, false, "system")
+}
+
+// PurgeTenantAuditLog triggers audit retention cleanup for a company root admin.
+func (h *AuditLogHandler) PurgeTenantAuditLog(c *gin.Context) {
+	tenantID, ok := parseTenantIDFromPath(c)
+	if !ok {
+		return
+	}
+	h.purgeAuditLog(c, tenantID)
+}
+
+// PurgeSystemAuditLog triggers audit retention cleanup from the system-admin audit view.
+func (h *AuditLogHandler) PurgeSystemAuditLog(c *gin.Context) {
+	h.purgeAuditLog(c, 0)
+}
+
+func (h *AuditLogHandler) exportAuditLog(c *gin.Context, tenantID uint64, unscopedOnly bool, label string) {
+	ctx := c.Request.Context()
+	if !callerIsCompanyAdmin(ctx, h.orgService) {
+		c.Error(errors.NewForbiddenError("仅公司管理员可导出审计日志"))
+		return
+	}
+	format := strings.ToLower(strings.TrimSpace(c.DefaultQuery("format", "csv")))
+	if format != "csv" && format != "jsonl" {
+		c.Error(errors.NewBadRequestError("不支持的导出格式，仅支持 csv 或 jsonl"))
+		return
+	}
+
+	entries := make([]*types.AuditLog, 0, 100)
+	var afterID uint64
+	for len(entries) < maxAuditExportRows {
+		q := &interfaces.AuditLogQuery{
+			AfterID:      afterID,
+			Limit:        100,
+			Action:       types.AuditAction(c.Query("action")),
+			Outcome:      types.AuditOutcome(c.Query("outcome")),
+			ActorUserID:  c.Query("actor"),
+			UnscopedOnly: unscopedOnly,
+		}
+		batch, err := h.auditService.List(ctx, tenantID, q)
+		if err != nil {
+			logger.ErrorWithFields(ctx, err, map[string]interface{}{"tenant_id": tenantID, "format": format})
+			c.Error(errors.NewInternalServerError(err.Error()))
+			return
+		}
+		if len(batch) == 0 {
+			break
+		}
+		entries = append(entries, batch...)
+		afterID = batch[len(batch)-1].ID
+		if len(batch) < 100 {
+			break
+		}
+	}
+	if len(entries) > maxAuditExportRows {
+		entries = entries[:maxAuditExportRows]
+	}
+
+	var payload []byte
+	var contentType string
+	var filename string
+	if format == "csv" {
+		var buf bytes.Buffer
+		w := csv.NewWriter(&buf)
+		_ = w.Write([]string{
+			"id", "tenant_id", "actor_user_id", "actor_role", "action",
+			"scope_type", "scope_id", "target_type", "target_id", "target_user_id",
+			"request_path", "request_method", "outcome", "details", "created_at",
+		})
+		for _, row := range entries {
+			if row == nil {
+				continue
+			}
+			record := []string{
+				utils.SanitizeCSVCell(strconv.FormatUint(row.ID, 10)),
+				utils.SanitizeCSVCell(strconv.FormatUint(row.TenantID, 10)),
+				utils.SanitizeCSVCell(row.ActorUserID),
+				utils.SanitizeCSVCell(row.ActorRole),
+				utils.SanitizeCSVCell(string(row.Action)),
+				utils.SanitizeCSVCell(row.ScopeType),
+				utils.SanitizeCSVCell(row.ScopeID),
+				utils.SanitizeCSVCell(row.TargetType),
+				utils.SanitizeCSVCell(row.TargetID),
+				utils.SanitizeCSVCell(row.TargetUserID),
+				utils.SanitizeCSVCell(row.RequestPath),
+				utils.SanitizeCSVCell(row.RequestMethod),
+				utils.SanitizeCSVCell(string(row.Outcome)),
+				utils.SanitizeCSVCell(string(row.Details)),
+				utils.SanitizeCSVCell(row.CreatedAt.UTC().Format("2006-01-02T15:04:05Z07:00")),
+			}
+			_ = w.Write(record)
+		}
+		w.Flush()
+		if err := w.Error(); err != nil {
+			c.Error(errors.NewInternalServerError(err.Error()))
+			return
+		}
+		payload = buf.Bytes()
+		contentType = "text/csv; charset=utf-8"
+		filename = fmt.Sprintf("audit-logs-%s.csv", label)
+	} else {
+		var buf bytes.Buffer
+		for _, row := range entries {
+			if row == nil {
+				continue
+			}
+			line, err := json.Marshal(row)
+			if err != nil {
+				c.Error(errors.NewInternalServerError(err.Error()))
+				return
+			}
+			buf.Write(line)
+			buf.WriteByte('\n')
+		}
+		payload = buf.Bytes()
+		contentType = "application/x-ndjson; charset=utf-8"
+		filename = fmt.Sprintf("audit-logs-%s.jsonl", label)
+	}
+
+	actorID, _ := types.UserIDFromContext(ctx)
+	exportDetails, _ := json.Marshal(map[string]any{
+		"format": format,
+		"count":  len(entries),
+	})
+	_ = h.auditService.Log(ctx, &types.AuditLog{
+		TenantID:      tenantID,
+		ActorUserID:   actorID,
+		ActorRole:     string(types.TenantRoleFromContext(ctx)),
+		Action:        types.AuditActionAuditExported,
+		ScopeType:     "audit_log",
+		ScopeID:       label,
+		RequestPath:   c.FullPath(),
+		RequestMethod: c.Request.Method,
+		Outcome:       types.AuditOutcomeSuccess,
+		Details:       types.JSON(exportDetails),
+	})
+
+	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+	c.Data(http.StatusOK, contentType, payload)
+}
+
+func (h *AuditLogHandler) purgeAuditLog(c *gin.Context, tenantID uint64) {
+	ctx := c.Request.Context()
+	if !callerIsCompanyAdmin(ctx, h.orgService) {
+		c.Error(errors.NewForbiddenError("仅公司管理员可执行审计日志保留清理"))
+		return
+	}
+	var req auditPurgeRequest
+	if c.Request.Body != nil && c.Request.ContentLength > 0 {
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.Error(errors.NewBadRequestError("请求体格式错误"))
+			return
+		}
+	}
+	days := req.RetentionDays
+	if days <= 0 && h.retentionRunner != nil {
+		days = h.retentionRunner.RetentionDays()
+	}
+	if days <= 0 || days > 3650 {
+		c.Error(errors.NewBadRequestError("请提供有效的保留天数（1-3650）或配置全局审计保留天数"))
+		return
+	}
+
+	var deleted int64
+	var err error
+	if h.retentionRunner != nil {
+		deleted, err = h.retentionRunner.PurgeNow(ctx, days)
+	} else {
+		deleted, err = h.auditService.Purge(ctx, days)
+	}
+	if err != nil {
+		logger.ErrorWithFields(ctx, err, map[string]interface{}{"retention_days": days})
+		c.Error(errors.NewInternalServerError(err.Error()))
+		return
+	}
+
+	actorID, _ := types.UserIDFromContext(ctx)
+	purgeDetails, _ := json.Marshal(map[string]any{
+		"retention_days": days,
+		"deleted_count":  deleted,
+	})
+	_ = h.auditService.Log(ctx, &types.AuditLog{
+		TenantID:      tenantID,
+		ActorUserID:   actorID,
+		ActorRole:     string(types.TenantRoleFromContext(ctx)),
+		Action:        types.AuditActionAuditPurged,
+		ScopeType:     "audit_log",
+		ScopeID:       strconv.Itoa(days),
+		RequestPath:   c.FullPath(),
+		RequestMethod: c.Request.Method,
+		Outcome:       types.AuditOutcomeSuccess,
+		Details:       types.JSON(purgeDetails),
+	})
+
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data": gin.H{
+			"retention_days": days,
+			"deleted_count":  deleted,
+		},
 	})
 }

@@ -74,6 +74,10 @@
         :columns="joinRequestColumns"
         :bordered="false"
       >
+        <template #applicant="{ row }">
+          <span>{{ row.username || row.email || row.user_id }}</span>
+          <span v-if="row.email && row.username" class="org-member-email"> ({{ row.email }})</span>
+        </template>
         <template #dept="{ row }">{{ departmentName(row.dept_tenant_id) }}</template>
         <template #actions="{ row }">
           <t-space size="8px">
@@ -305,7 +309,7 @@ const departmentColumns = [
 ]
 
 const joinRequestColumns = [
-  { colKey: 'user_id', title: '申请人', ellipsis: true },
+  { colKey: 'applicant', title: '申请人', ellipsis: true },
   { colKey: 'dept', title: '申请部门', width: 140 },
   { colKey: 'reason', title: '理由', ellipsis: true },
   { colKey: 'actions', title: '操作', width: 140 },

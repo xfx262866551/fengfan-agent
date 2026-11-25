@@ -1,4 +1,4 @@
-import { get } from '@/utils/request'
+import { get, getDown, post } from '@/utils/request'
 
 // AuditAction mirrors internal/types/audit_log.go's namespaced action
 // enum. The dot prefix (`rbac.`) is deliberate — future PRs will add
@@ -78,4 +78,26 @@ export async function listAuditLog(
   const tail = qs.toString()
   const url = `/api/v1/tenants/${tenantId}/audit-log${tail ? '?' + tail : ''}`
   return (await get(url)) as unknown as ListAuditLogResponse
+}
+
+export type AuditExportFormat = 'csv' | 'jsonl'
+
+export async function exportTenantAuditLog(
+  tenantId: number,
+  format: AuditExportFormat,
+  params: Omit<ListAuditLogParams, 'after_id' | 'limit'> = {},
+): Promise<Blob> {
+  const qs = new URLSearchParams()
+  qs.append('format', format)
+  if (params.action) qs.append('action', params.action)
+  if (params.outcome) qs.append('outcome', params.outcome)
+  if (params.actor) qs.append('actor', params.actor)
+  return getDown(`/api/v1/tenants/${tenantId}/audit-log/export?${qs.toString()}`)
+}
+
+export async function purgeTenantAuditLog(
+  tenantId: number,
+  retentionDays?: number,
+): Promise<{ success: boolean; data?: { retention_days: number; deleted_count: number }; message?: string }> {
+  return (await post(`/api/v1/tenants/${tenantId}/audit-log/purge`, retentionDays ? { retention_days: retentionDays } : {})) as any
 }

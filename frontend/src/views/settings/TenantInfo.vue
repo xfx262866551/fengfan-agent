@@ -183,6 +183,22 @@
           </div>
         </div>
 
+        <!-- 动态员工水印开关（任务158/A84：仅公司管理员可配置） -->
+        <div v-if="authStore.isCompanyAdmin" class="setting-row" data-testid="security-watermark-row">
+          <div class="setting-info">
+            <label>{{ $t('tenant.watermark.label') }}</label>
+            <p class="desc">{{ $t('tenant.watermark.description') }}</p>
+          </div>
+          <div class="setting-control">
+            <t-switch
+              :value="watermarkState.enabled"
+              :loading="watermarkSaving"
+              data-testid="security-watermark-switch"
+              @change="handleToggleWatermark"
+            />
+          </div>
+        </div>
+
       </div>
 
       <aside v-if="showLeaveDangerZone" class="leave-space-panel" :aria-label="$t('tenant.leaveDangerZone.title')">
@@ -251,6 +267,7 @@ import {
   type TenantRole,
 } from '@/api/tenant/members'
 import { useAuthStore } from '@/stores/auth'
+import { useWatermark } from '@/composables/useWatermark'
 import { redirectToLogin } from '@/utils/authRefresh'
 import { useI18n } from 'vue-i18n'
 import { useRoleLabel, useHomeTenant } from '@/composables/useRoleLabel'
@@ -264,6 +281,21 @@ const { t, locale } = useI18n()
 const { formatRole } = useRoleLabel()
 const { homeTenantId } = useHomeTenant()
 const authStore = useAuthStore()
+const { state: watermarkState, loadWatermarkSetting, setWatermarkEnabled } = useWatermark()
+const watermarkSaving = ref(false)
+
+const handleToggleWatermark = async (val: string | number | boolean) => {
+  const next = Boolean(val)
+  try {
+    watermarkSaving.value = true
+    await setWatermarkEnabled(next)
+    MessagePlugin.success(next ? t('tenant.watermark.enabledToast') : t('tenant.watermark.disabledToast'))
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || t('tenant.watermark.updateFailed'))
+  } finally {
+    watermarkSaving.value = false
+  }
+}
 
 // Reactive state
 const tenantInfo = ref<TenantInfo | null>(null)
@@ -675,6 +707,9 @@ useAssistantDataChange(() => { void loadInfo() }, { areas: ['workspace'] })
 
 onMounted(() => {
   loadInfo()
+  if (authStore.isCompanyAdmin) {
+    void loadWatermarkSetting(true)
+  }
 })
 </script>
 

@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -15,7 +16,7 @@ import (
 const localCleanupInterval = time.Minute
 
 // rateLimitScript atomically prunes expired ZSET members, checks the count,
-// and conditionally records a new hit.
+// and conditionally records a new hit. Returns {allowed (1|0), retryAfterMs}.
 var rateLimitScript = redis.NewScript(`
 local key     = KEYS[1]
 local now     = tonumber(ARGV[1])
@@ -28,20 +29,33 @@ local count = redis.call('ZCARD', key)
 if count < maxReq then
     redis.call('ZADD', key, now, member)
     redis.call('PEXPIRE', key, window + 1000)
-    return 1
+    return {1, 0}
 end
-return 0
+local oldest = redis.call('ZRANGE', key, 0, 0, 'WITHSCORES')
+local retryMs = window
+if oldest ~= nil and #oldest >= 2 then
+    local oldestTs = tonumber(oldest[2])
+    if oldestTs ~= nil then
+        retryMs = window - (now - oldestTs)
+    end
+end
+if retryMs < 1000 then
+    retryMs = 1000
+end
+return {0, retryMs}
 `)
 
 // Limiter enforces per-key sliding-window limits. max is evaluated per Allow
 // call so callers (e.g. embed channels) can vary budgets without rebuilding
 // the limiter.
 type Limiter struct {
+	mu         sync.RWMutex
 	redis      *redis.Client
 	local      *localLimiter
 	keyPrefix  string
 	window     time.Duration
 	instanceID string
+	seq        atomic.Uint64
 }
 
 // New constructs a limiter. keyPrefix should include a trailing delimiter
@@ -62,34 +76,69 @@ func New(redisClient *redis.Client, keyPrefix string, window time.Duration, inst
 	}
 }
 
-// Allow reports whether key is within budget for the current window.
-func (l *Limiter) Allow(ctx context.Context, key string, max int) bool {
-	if max <= 0 {
-		return true
+// SetRedis swaps or clears the backing Redis client safely under concurrent load.
+func (l *Limiter) SetRedis(redisClient *redis.Client) {
+	if l == nil {
+		return
 	}
-	if l.redis != nil {
-		allowed, err := l.redisAllow(ctx, key, max)
-		if err == nil {
-			return allowed
-		}
-	}
-	return l.local.allow(key, l.window, max)
+	l.mu.Lock()
+	l.redis = redisClient
+	l.mu.Unlock()
 }
 
-func (l *Limiter) redisAllow(ctx context.Context, key string, max int) (bool, error) {
+func (l *Limiter) getRedis() *redis.Client {
+	l.mu.RLock()
+	r := l.redis
+	l.mu.RUnlock()
+	return r
+}
+
+// Allow reports whether key is within budget for the current window.
+func (l *Limiter) Allow(ctx context.Context, key string, max int) bool {
+	allowed, _ := l.AllowWithRetry(ctx, key, max)
+	return allowed
+}
+
+// AllowWithRetry reports whether key is within budget for the current window and,
+// when rejected, returns a positive Retry-After duration rounded up cleanly.
+func (l *Limiter) AllowWithRetry(ctx context.Context, key string, max int) (bool, time.Duration) {
+	if max <= 0 {
+		return true, 0
+	}
+	if rdb := l.getRedis(); rdb != nil {
+		allowed, retryAfter, err := l.redisAllow(ctx, rdb, key, max)
+		if err == nil {
+			return allowed, retryAfter
+		}
+	}
+	return l.local.allowWithRetry(key, l.window, max)
+}
+
+func (l *Limiter) redisAllow(ctx context.Context, rdb *redis.Client, key string, max int) (bool, time.Duration, error) {
 	redisKey := l.keyPrefix + key
 	nowMs := time.Now().UnixMilli()
 	windowMs := l.window.Milliseconds()
-	member := fmt.Sprintf("%s:%d", l.instanceID, nowMs)
+	seq := l.seq.Add(1)
+	member := fmt.Sprintf("%s:%d:%d", l.instanceID, nowMs, seq)
 
-	result, err := rateLimitScript.Run(ctx, l.redis,
+	vals, err := rateLimitScript.Run(ctx, rdb,
 		[]string{redisKey},
 		nowMs, windowMs, max, member,
-	).Int64()
+	).Int64Slice()
 	if err != nil {
-		return false, err
+		return false, 0, err
 	}
-	return result == 1, nil
+	if len(vals) == 0 {
+		return false, time.Second, nil
+	}
+	if vals[0] == 1 {
+		return true, 0, nil
+	}
+	retryMs := int64(1000)
+	if len(vals) >= 2 && vals[1] > retryMs {
+		retryMs = vals[1]
+	}
+	return false, time.Duration(retryMs) * time.Millisecond, nil
 }
 
 // StartCleanup runs periodic eviction for the local fallback map. No-op when
@@ -113,6 +162,11 @@ func newLocalLimiter() *localLimiter {
 }
 
 func (l *localLimiter) allow(key string, window time.Duration, max int) bool {
+	allowed, _ := l.allowWithRetry(key, window, max)
+	return allowed
+}
+
+func (l *localLimiter) allowWithRetry(key string, window time.Duration, max int) (bool, time.Duration) {
 	now := time.Now()
 	cutoff := now.Add(-window)
 
@@ -136,12 +190,17 @@ func (l *localLimiter) allow(key string, window time.Duration, max int) bool {
 		entry.timestamps = valid
 
 		if len(entry.timestamps) >= max {
+			oldest := entry.timestamps[0]
+			retryAfter := window - now.Sub(oldest)
+			if retryAfter < time.Second {
+				retryAfter = time.Second
+			}
 			entry.mu.Unlock()
-			return false
+			return false, retryAfter
 		}
 		entry.timestamps = append(entry.timestamps, now)
 		entry.mu.Unlock()
-		return true
+		return true, 0
 	}
 }
 
@@ -154,8 +213,6 @@ func (l *localLimiter) startCleanup(window time.Duration, stopCh <-chan struct{}
 	for {
 		select {
 		case <-ticker.C:
-			// Evict against the limiter's own window, not a hardcoded minute,
-			// so non-minute limiters (e.g. a per-day cap) are not dropped early.
 			cutoff := time.Now().Add(-window)
 			l.entries.Range(func(key, val any) bool {
 				entry := val.(*localEntry)

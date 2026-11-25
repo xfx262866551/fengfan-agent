@@ -89,6 +89,9 @@ type DepartmentJoinRequest struct {
 	ReviewedAt *time.Time `json:"reviewed_at,omitempty"`
 	// CreatedAt 提交时间。
 	CreatedAt time.Time `json:"created_at"`
+	// Username / Email 申请人真实姓名与邮箱（非持久化列，由联表查询填充，任务158/A84）。
+	Username string `json:"username,omitempty" gorm:"-"`
+	Email    string `json:"email,omitempty" gorm:"-"`
 }
 
 // KBBorrowGrant 阶段 1d 统一授权行（迁移 000154 的 kb_access_grants 表，design D5）。
@@ -172,6 +175,9 @@ type KBBorrowRequest struct {
 	GrantID *string `json:"grant_id,omitempty" gorm:"type:varchar(36)"`
 	// CreatedAt 提交时间。
 	CreatedAt time.Time `json:"created_at"`
+	// Username / Email 申请人真实姓名与邮箱（非持久化列，由联表查询填充，任务158/A84）。
+	Username string `json:"username,omitempty" gorm:"-"`
+	Email    string `json:"email,omitempty" gorm:"-"`
 }
 
 // KBBorrowRequestView 借调申请视图：申请行 + 库名 + 授权有效期

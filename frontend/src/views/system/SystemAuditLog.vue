@@ -5,19 +5,60 @@
         <h2>{{ t('system.globalSettings.audit.tabLabel') }}</h2>
         <p class="section-description">{{ t('system.globalSettings.audit.description') }}</p>
       </div>
-      <button
-        type="button"
-        class="rq-refresh"
-        :disabled="auditLoading"
-        :title="t('system.globalSettings.audit.refresh')"
-        :aria-label="t('system.globalSettings.audit.refresh')"
-        @click="reloadAuditLog"
-      >
-        <t-icon
-          :name="auditLoading ? 'loading' : 'refresh'"
-          :class="{ 'rq-refresh-spin': auditLoading }"
-        />
-      </button>
+      <div class="audit-page-actions">
+        <t-radio-group
+          v-if="authStore.isSystemAdmin && activeTenantId > 0"
+          v-model="auditScope"
+          variant="default-filled"
+          size="small"
+          @change="reloadAuditLog"
+        >
+          <t-radio-button value="tenant">{{ t('system.globalSettings.audit.scopeTenant') }}</t-radio-button>
+          <t-radio-button value="system">{{ t('system.globalSettings.audit.scopeSystem') }}</t-radio-button>
+        </t-radio-group>
+        <template v-if="authStore.isCompanyAdmin">
+          <t-button
+            size="small"
+            variant="outline"
+            :loading="exportingFormat === 'csv'"
+            data-testid="audit-export-csv"
+            @click="handleExport('csv')"
+          >
+            {{ t('system.globalSettings.audit.exportCsv') }}
+          </t-button>
+          <t-button
+            size="small"
+            variant="outline"
+            :loading="exportingFormat === 'jsonl'"
+            data-testid="audit-export-jsonl"
+            @click="handleExport('jsonl')"
+          >
+            {{ t('system.globalSettings.audit.exportJsonl') }}
+          </t-button>
+          <t-button
+            size="small"
+            variant="outline"
+            theme="danger"
+            data-testid="audit-open-purge"
+            @click="purgeDialogVisible = true"
+          >
+            {{ t('system.globalSettings.audit.purgeButton') }}
+          </t-button>
+        </template>
+        <button
+          type="button"
+          class="rq-refresh"
+          :disabled="auditLoading"
+          :title="t('system.globalSettings.audit.refresh')"
+          :aria-label="t('system.globalSettings.audit.refresh')"
+          @click="reloadAuditLog"
+        >
+          <t-icon
+            :name="auditLoading ? 'loading' : 'refresh'"
+            :class="{ 'rq-refresh-spin': auditLoading }"
+          />
+        </button>
+      </div>
     </header>
 
     <div class="audit-page-body">
@@ -79,7 +120,7 @@
             </template>
             <template #outcome="{ row }">
               <t-tag :theme="auditOutcomeTheme(row.outcome)" size="small" variant="light">
-                {{ t('system.globalSettings.audit.outcome.' + row.outcome) }}
+                {{ t(`system.globalSettings.audit.outcome.${row.outcome}`) }}
               </t-tag>
             </template>
           </t-table>
@@ -167,18 +208,45 @@
         </section>
       </template>
     </SettingDrawer>
+
+    <t-dialog
+      v-model:visible="purgeDialogVisible"
+      :header="t('system.globalSettings.audit.purgeDialogTitle')"
+      :confirm-btn="{ content: t('system.globalSettings.audit.purgeConfirm'), theme: 'danger', loading: purging }"
+      :cancel-btn="t('common.cancel')"
+      placement="center"
+      @confirm="handlePurge"
+    >
+      <div class="audit-purge-body">
+        <p class="audit-purge-desc">{{ t('system.globalSettings.audit.purgeDescription') }}</p>
+        <t-form label-width="110px">
+          <t-form-item :label="t('system.globalSettings.audit.purgeDaysLabel')">
+            <t-input-number v-model="purgeRetentionDays" :min="1" :max="3650" />
+          </t-form-item>
+        </t-form>
+      </div>
+    </t-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import { MessagePlugin } from 'tdesign-vue-next'
 import {
+  exportSystemAuditLog,
   listSystemAuditLog,
+  purgeSystemAuditLog,
   type AuditAction,
   type AuditLog,
   type AuditOutcome,
 } from '@/api/system'
+import {
+  exportTenantAuditLog,
+  listAuditLog as listTenantAuditLog,
+  purgeTenantAuditLog,
+} from '@/api/tenant/audit-log'
 import SettingDrawer from '@/components/settings/SettingDrawer.vue'
 import { AUDIT_ACTION_I18N_ROOTS } from '@/i18n/auditActionRegistry'
 import { auditActionLabel } from '@/i18n/auditActionLabel'
@@ -191,7 +259,21 @@ interface AuditDetailField {
 }
 
 const authStore = useAuthStore()
+const route = useRoute()
 const { t, tm, te, locale } = useI18n()
+
+const activeTenantId = computed(() => Number(authStore.effectiveTenantId ?? authStore.currentTenantId ?? 0))
+const auditScope = ref<'tenant' | 'system'>(
+  route.path === '/platform/audit' && activeTenantId.value > 0
+    ? 'tenant'
+    : authStore.isSystemAdmin
+      ? 'system'
+      : 'tenant',
+)
+const exportingFormat = ref<'csv' | 'jsonl' | null>(null)
+const purgeDialogVisible = ref(false)
+const purgeRetentionDays = ref(90)
+const purging = ref(false)
 
 const auditEntries = ref<AuditLog[]>([])
 const auditLoading = ref(false)
@@ -433,7 +515,7 @@ function auditSummaryFields(row: AuditLog): AuditDetailField[] {
     {
       key: 'outcome',
       label: t('system.globalSettings.audit.columns.outcome'),
-      value: t('system.globalSettings.audit.outcome.' + row.outcome),
+      value: t(`system.globalSettings.audit.outcome.${row.outcome}`),
     },
   ]
 
@@ -540,10 +622,14 @@ async function loadAuditLog(reset: boolean) {
   auditLoading.value = true
   auditError.value = ''
   try {
-    const resp = await listSystemAuditLog({
+    const query = {
       after_id: reset ? undefined : auditCursor.value || undefined,
       limit: AUDIT_PAGE_SIZE,
-    })
+    }
+    const resp =
+      auditScope.value === 'tenant' && activeTenantId.value > 0
+        ? await listTenantAuditLog(activeTenantId.value, query)
+        : await listSystemAuditLog(query)
     if (resp.success) {
       const rows = resp.data || []
       auditEntries.value = reset ? rows : [...auditEntries.value, ...rows]
@@ -553,7 +639,7 @@ async function loadAuditLog(reset: boolean) {
       auditError.value = resp.message || t('system.globalSettings.audit.errors.generic')
     }
   } catch (err: any) {
-    const status = err?.status
+    const status = err?.status ?? err?.response?.status
     if (status === 403) {
       auditError.value = t('system.globalSettings.audit.forbidden')
     } else {
@@ -561,6 +647,54 @@ async function loadAuditLog(reset: boolean) {
     }
   } finally {
     auditLoading.value = false
+  }
+}
+
+async function handleExport(format: 'csv' | 'jsonl') {
+  if (exportingFormat.value) return
+  try {
+    exportingFormat.value = format
+    const blob =
+      auditScope.value === 'tenant' && activeTenantId.value > 0
+        ? await exportTenantAuditLog(activeTenantId.value, format)
+        : await exportSystemAuditLog(format)
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `audit-logs-${auditScope.value}.${format}`
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    URL.revokeObjectURL(url)
+    MessagePlugin.success(t('system.globalSettings.audit.exportSuccess'))
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || t('system.globalSettings.audit.exportFailed'))
+  } finally {
+    exportingFormat.value = null
+  }
+}
+
+async function handlePurge() {
+  if (purging.value) return
+  try {
+    purging.value = true
+    const resp =
+      auditScope.value === 'tenant' && activeTenantId.value > 0
+        ? await purgeTenantAuditLog(activeTenantId.value, purgeRetentionDays.value)
+        : await purgeSystemAuditLog(purgeRetentionDays.value)
+    if (!resp?.success) {
+      MessagePlugin.error(resp?.message || t('system.globalSettings.audit.purgeFailed'))
+      return
+    }
+    purgeDialogVisible.value = false
+    MessagePlugin.success(
+      t('system.globalSettings.audit.purgeSuccess', { count: resp.data?.deleted_count ?? 0 }),
+    )
+    reloadAuditLog()
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || t('system.globalSettings.audit.purgeFailed'))
+  } finally {
+    purging.value = false
   }
 }
 
@@ -635,6 +769,19 @@ onUnmounted(() => {
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
+}
+
+.audit-page-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.audit-purge-desc {
+  margin: 0 0 12px;
+  font-size: var(--app-text-sm);
+  color: var(--td-text-color-secondary);
 }
 
 .audit-page-header h2 {

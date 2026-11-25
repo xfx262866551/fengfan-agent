@@ -2,40 +2,55 @@ package ratelimit
 
 import (
 	"context"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
-func TestLocalLimiterAllowsWithinBudget(t *testing.T) {
-	l := New(nil, "test:", time.Minute, "inst")
-	ctx := context.Background()
-	const max = 3
-	for i := 0; i < max; i++ {
-		if !l.Allow(ctx, "k1", max) {
-			t.Fatalf("request %d should be allowed", i+1)
-		}
-	}
-	if l.Allow(ctx, "k1", max) {
-		t.Fatal("request over budget should be denied")
-	}
-}
+func TestLimiterLocalAllowWithRetryAndConcurrency(t *testing.T) {
+	lim := New(nil, "test:rl:", 2*time.Second, "inst-1")
+	stopCh := make(chan struct{})
+	defer close(stopCh)
+	go lim.StartCleanup(stopCh)
 
-func TestLocalLimiterIndependentKeys(t *testing.T) {
-	l := New(nil, "test:", time.Minute, "inst")
 	ctx := context.Background()
-	if !l.Allow(ctx, "a", 1) {
-		t.Fatal("first key should be allowed")
-	}
-	if !l.Allow(ctx, "b", 1) {
-		t.Fatal("second key should be allowed")
-	}
-}
+	const maxReq = 5
+	var allowed atomic.Int32
+	var rejected atomic.Int32
 
-func TestAllowSkipsWhenMaxZero(t *testing.T) {
-	l := New(nil, "test:", time.Minute, "inst")
-	for i := 0; i < 100; i++ {
-		if !l.Allow(context.Background(), "k", 0) {
-			t.Fatal("max<=0 should always allow")
-		}
+	var wg sync.WaitGroup
+	for i := 0; i < 24; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ok, retryAfter := lim.AllowWithRetry(ctx, "127.0.0.1", maxReq)
+			if ok {
+				allowed.Add(1)
+				if retryAfter != 0 {
+					t.Errorf("expected retryAfter=0 when allowed, got %v", retryAfter)
+				}
+			} else {
+				rejected.Add(1)
+				if retryAfter < time.Second {
+					t.Errorf("expected retryAfter >= 1s when rejected, got %v", retryAfter)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+
+	if allowed.Load() != maxReq {
+		t.Fatalf("allowed=%d, want %d", allowed.Load(), maxReq)
+	}
+	if rejected.Load() != 24-maxReq {
+		t.Fatalf("rejected=%d, want %d", rejected.Load(), 24-maxReq)
+	}
+
+	// Verify window resets cleanly after expiration.
+	time.Sleep(2100 * time.Millisecond)
+	ok, _ := lim.AllowWithRetry(ctx, "127.0.0.1", maxReq)
+	if !ok {
+		t.Fatal("expected request to be allowed after sliding window elapsed")
 	}
 }

@@ -774,7 +774,41 @@ func (s *orgStructureService) ListPendingJoinRequests(
 	for _, d := range departments {
 		ids = append(ids, d.ID)
 	}
-	return s.joinRepo.ListPendingByDepartments(ctx, ids)
+	rows, err := s.joinRepo.ListPendingByDepartments(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	// Fallback enrichment when a join request comes from an in-memory/mock repo or missing join column.
+	if s.userService != nil && len(rows) > 0 {
+		missingIDs := make([]string, 0, len(rows))
+		seen := make(map[string]struct{}, len(rows))
+		for _, r := range rows {
+			if r != nil && r.UserID != "" && (r.Username == "" || r.Email == "") {
+				if _, ok := seen[r.UserID]; !ok {
+					seen[r.UserID] = struct{}{}
+					missingIDs = append(missingIDs, r.UserID)
+				}
+			}
+		}
+		if len(missingIDs) > 0 {
+			if users, err := s.userService.GetUsersByIDs(ctx, missingIDs); err == nil {
+				for _, r := range rows {
+					if r == nil {
+						continue
+					}
+					if u := users[r.UserID]; u != nil {
+						if r.Username == "" {
+							r.Username = u.Username
+						}
+						if r.Email == "" {
+							r.Email = u.Email
+						}
+					}
+				}
+			}
+		}
+	}
+	return rows, nil
 }
 
 // ReviewJoinRequest approves or rejects a pending request (A51③④⑤).

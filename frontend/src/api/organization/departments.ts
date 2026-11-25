@@ -42,6 +42,8 @@ export interface CompanyMember {
 export interface DepartmentJoinRequest {
   id: string
   user_id: string
+  username?: string
+  email?: string
   dept_tenant_id: number
   reason?: string
   status: string

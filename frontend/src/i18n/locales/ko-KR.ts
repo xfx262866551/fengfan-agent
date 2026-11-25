@@ -735,7 +735,9 @@ export default {
         'finops.budget_quota_updated': '예산 할당량 수정',
         'finops.budget_quota_deleted': '예산 할당량 삭제',
         'org.member_offboarded': '직원 퇴사 동결',
-        'org.member_department_transferred': '부서 이동 처리'
+        'org.member_department_transferred': '부서 이동 처리',
+        'audit.exported': '감사 로그 내보내기',
+        'audit.purged': '만료 감사 로그 정리'
       },
       columns: {
         time: '시간',
@@ -4755,8 +4757,23 @@ export default {
           'system.queue_task_deleted': '실패 작업 기록 삭제',
           'system.queue_task_run_now': '큐 작업 즉시 실행',
           'system.queue_task_cancelled': '큐 작업 취소',
-          'system.queue_archived_purged': '실패 작업 모두 지우기'
+          'system.queue_archived_purged': '실패 작업 모두 지우기',
+          'audit.exported': '감사 로그 내보내기',
+          'audit.purged': '만료 감사 로그 정리'
         },
+        scopeTenant: '워크스페이스 감사',
+        scopeSystem: '플랫폼 시스템 감사',
+        exportCsv: 'CSV 내보내기',
+        exportJsonl: 'JSONL 내보내기',
+        exportSuccess: '감사 로그를 내보냈습니다',
+        exportFailed: '감사 로그 내보내기에 실패했습니다',
+        purgeButton: '만료 로그 정리',
+        purgeDialogTitle: '만료 감사 로그 정리',
+        purgeDescription: '지정한 보관 기간이 지난 이전 감사 로그를 삭제합니다.',
+        purgeDaysLabel: '보관 일수',
+        purgeConfirm: '정리 확인',
+        purgeSuccess: '만료된 감사 로그 {count}건을 정리했습니다',
+        purgeFailed: '감사 로그 정리에 실패했습니다',
         columns: {
           time: '시간',
           actor: '작업자',
@@ -5270,6 +5287,13 @@ export default {
     messages: {
       fetchFailed: '워크스페이스 정보 가져오기 실패',
       networkError: '네트워크 오류, 나중에 다시 시도해주세요'
+    },
+    watermark: {
+      label: '동적 보안 워터마크',
+      description: '활성화하면 대화 답변, 캔버스 및 문서 미리보기에 직원 이름과 현재 시각 워터마크를 표시합니다',
+      enabledToast: '보안 워터마크를 활성화했습니다',
+      disabledToast: '보안 워터마크를 비활성화했습니다',
+      updateFailed: '보안 워터마크 설정 업데이트에 실패했습니다'
     },
     deleteDangerZone: {
       title: 'Delete this workspace',

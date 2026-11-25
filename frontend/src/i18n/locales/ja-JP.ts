@@ -5318,6 +5318,13 @@ export default {
       desc: 'このワークスペースのメンバーから外れます。ナレッジベースやエージェントにアクセスできなくなります。後から再度招待を受けることは可能です。',
       button: 'ワークスペースから退出'
     },
+    watermark: {
+      label: '動的セキュリティ透かし',
+      description: '有効にするとチャット回答、キャンバス、ドキュメントプレビューに社員名と時刻の透かしを表示します',
+      enabledToast: 'セキュリティ透かしを有効にしました',
+      disabledToast: 'セキュリティ透かしを無効にしました',
+      updateFailed: 'セキュリティ透かし設定の更新に失敗しました'
+    },
     deleteDangerZone: {
       title: 'このワークスペースを削除',
       desc: 'ワークスペース全体とその設定を削除します。メンバーはナレッジベース、エージェント、APIキーにアクセスできなくなります。',
@@ -5907,8 +5914,23 @@ export default {
           'system.queue_task_deleted': '失敗タスクのレコード削除',
           'system.queue_task_run_now': 'キュータスクの即時実行',
           'system.queue_task_cancelled': 'キュータスクの中止',
-          'system.queue_archived_purged': '失敗タスクの一括削除'
+          'system.queue_archived_purged': '失敗タスクの一括削除',
+          'audit.exported': '監査ログをエクスポート',
+          'audit.purged': '期限切れ監査ログを削除'
         },
+        scopeTenant: 'ワークスペース監査',
+        scopeSystem: 'プラットフォーム監査',
+        exportCsv: 'CSV エクスポート',
+        exportJsonl: 'JSONL エクスポート',
+        exportSuccess: '監査ログをエクスポートしました',
+        exportFailed: '監査ログのエクスポートに失敗しました',
+        purgeButton: '期限切れ削除',
+        purgeDialogTitle: '期限切れ監査ログの削除',
+        purgeDescription: '指定した保持日数を超えた過去の監査ログを削除します。',
+        purgeDaysLabel: '保持日数',
+        purgeConfirm: '削除を実行',
+        purgeSuccess: '{count} 件の期限切れ監査ログを削除しました',
+        purgeFailed: '監査ログの削除に失敗しました',
         outcome: {
           success: '成功',
           denied: '拒否'
@@ -9805,7 +9827,9 @@ export default {
         'finops.budget_quota_updated': '予算クォータを更新',
         'finops.budget_quota_deleted': '予算クォータを削除',
         'org.member_offboarded': '従業員を退職凍結',
-        'org.member_department_transferred': '部署異動を実行'
+        'org.member_department_transferred': '部署異動を実行',
+        'audit.exported': '監査ログをエクスポート',
+        'audit.purged': '期限切れ監査ログを削除'
       },
       outcome: {
         success: '成功',

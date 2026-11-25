@@ -61,18 +61,35 @@ func (r *DepartmentJoinRequestRepository) ListByUser(ctx context.Context, userID
 
 // ListPendingByDepartments returns pending requests of the given departments,
 // oldest first (审批队列按提交顺序处理).
+type departmentJoinRequestWithUserRow struct {
+	types.DepartmentJoinRequest
+	ApplicantUsername string `gorm:"column:applicant_username"`
+	ApplicantEmail    string `gorm:"column:applicant_email"`
+}
+
 func (r *DepartmentJoinRequestRepository) ListPendingByDepartments(ctx context.Context, departmentIDs []uint64) ([]*types.DepartmentJoinRequest, error) {
 	if len(departmentIDs) == 0 {
 		return nil, nil
 	}
-	var rows []*types.DepartmentJoinRequest
+	var rows []departmentJoinRequestWithUserRow
 	if err := r.db.WithContext(ctx).
-		Where("dept_tenant_id IN ? AND status = ?", departmentIDs, types.DepartmentJoinStatusPending).
-		Order("created_at ASC").
+		Table("department_join_requests").
+		Select("department_join_requests.*, COALESCE(users.username, '') AS applicant_username, COALESCE(users.email, '') AS applicant_email").
+		Joins("LEFT JOIN users ON users.id = department_join_requests.user_id").
+		Where("department_join_requests.dept_tenant_id IN ? AND department_join_requests.status = ?",
+			departmentIDs, types.DepartmentJoinStatusPending).
+		Order("department_join_requests.created_at ASC").
 		Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	return rows, nil
+	out := make([]*types.DepartmentJoinRequest, 0, len(rows))
+	for i := range rows {
+		item := rows[i].DepartmentJoinRequest
+		item.Username = rows[i].ApplicantUsername
+		item.Email = rows[i].ApplicantEmail
+		out = append(out, &item)
+	}
+	return out, nil
 }
 
 // SetReviewed marks the request approved or rejected. Returns

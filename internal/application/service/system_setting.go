@@ -444,6 +444,14 @@ var registry = map[string]settingSpec{
 			"每次调用实时读取，修改后立即生效、无需重启。0 或负数表示关闭默认限制" +
 			"（各模型仍会尊重自身在模型管理里配置的上限）。仅影响后台任务，不影响交互式对话。",
 	},
+	"enterprise.security_watermark_enabled": {
+		Type:     "bool",
+		EnvName:  "WEKNORA_SECURITY_WATERMARK_ENABLED",
+		Default:  false,
+		Category: "security",
+		Description: "动态员工水印开关（任务158/A84）：开启后在主对话回答区、右侧画布与文档预览叠加" +
+			"含当前员工姓名/账号与时间的平铺防截图水印，仅公司管理员可配置。",
+	},
 }
 
 // systemSettingService wires the repository, audit log, and (P2)

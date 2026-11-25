@@ -36,6 +36,8 @@ export const TENANT_MEMBER_AUDIT_ACTIONS = [
   'finops.budget_quota_deleted',
   'org.member_offboarded',
   'org.member_department_transferred',
+  'audit.exported',
+  'audit.purged',
 ] as const
 
 /** Platform control-plane audit events (system settings → audit tab). */
@@ -52,6 +54,8 @@ export const SYSTEM_GLOBAL_AUDIT_ACTIONS = [
   'system.queue_task_run_now',
   'system.queue_task_cancelled',
   'system.queue_archived_purged',
+  'audit.exported',
+  'audit.purged',
 ] as const
 
 /** Knowledge-base activity feed (KB settings → activity). */

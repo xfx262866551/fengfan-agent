@@ -28,6 +28,8 @@ const TENANT_MEMBER_AUDIT_ACTION_LABELS_EN: Record<string, string> = {
   'finops.budget_quota_deleted': 'Budget quota deleted',
   'org.member_offboarded': 'Member offboarded',
   'org.member_department_transferred': 'Member transferred department',
+  'audit.exported': 'Audit log exported',
+  'audit.purged': 'Audit log purged',
 }
 
 const SYSTEM_GLOBAL_AUDIT_ACTION_LABELS_EN: Record<string, string> = {
@@ -43,6 +45,8 @@ const SYSTEM_GLOBAL_AUDIT_ACTION_LABELS_EN: Record<string, string> = {
   'system.queue_task_run_now': 'Queue task run now',
   'system.queue_task_cancelled': 'Queue task cancelled',
   'system.queue_archived_purged': 'All failed tasks cleared',
+  'audit.exported': 'Audit log exported',
+  'audit.purged': 'Audit log purged',
 }
 
 const KB_ACTIVITY_ACTION_LABELS_EN: Record<string, string> = {

@@ -735,7 +735,9 @@ export default {
         'finops.budget_quota_updated': '更新预算配额',
         'finops.budget_quota_deleted': '删除预算配额',
         'org.member_offboarded': '员工离职冻结',
-        'org.member_department_transferred': '员工跨部门调岗'
+        'org.member_department_transferred': '员工跨部门调岗',
+        'audit.exported': '导出审计日志',
+        'audit.purged': '清理过期审计日志'
       },
       columns: {
         time: '时间',
@@ -4757,8 +4759,23 @@ export default {
           'system.queue_task_deleted': '清除失败任务记录',
           'system.queue_task_run_now': '立即执行队列任务',
           'system.queue_task_cancelled': '终止队列任务',
-          'system.queue_archived_purged': '清除全部失败任务'
+          'system.queue_archived_purged': '清除全部失败任务',
+          'audit.exported': '导出审计日志',
+          'audit.purged': '清理过期审计日志'
         },
+        scopeTenant: '公司空间审计',
+        scopeSystem: '平台系统审计',
+        exportCsv: '导出 CSV',
+        exportJsonl: '导出 JSONL',
+        exportSuccess: '审计日志已导出',
+        exportFailed: '导出审计日志失败',
+        purgeButton: '清理过期日志',
+        purgeDialogTitle: '清理过期审计日志',
+        purgeDescription: '将删除早于指定保留天数的历史审计日志，保留周期内的记录不受影响。',
+        purgeDaysLabel: '保留天数',
+        purgeConfirm: '确认清理',
+        purgeSuccess: '已清理 {count} 条过期审计日志',
+        purgeFailed: '清理审计日志失败',
         columns: {
           time: '时间',
           actor: '操作人',
@@ -5272,6 +5289,13 @@ export default {
     messages: {
       fetchFailed: '获取空间信息失败',
       networkError: '网络错误，请稍后重试'
+    },
+    watermark: {
+      label: '安全防截屏水印',
+      description: '开启后在主对话回答区、右侧画布与文档预览叠加员工姓名与当前时间平铺水印',
+      enabledToast: '已开启安全防截屏水印',
+      disabledToast: '已关闭安全防截屏水印',
+      updateFailed: '更新安全水印设置失败'
     },
     deleteDangerZone: {
       title: '删除当前空间',

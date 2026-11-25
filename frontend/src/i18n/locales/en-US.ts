@@ -5318,6 +5318,13 @@ export default {
       desc: 'Ends your membership in this workspace. You will lose access to its knowledge bases and agents. You can be invited again later.',
       button: 'Leave workspace'
     },
+    watermark: {
+      label: 'Dynamic Security Watermark',
+      description: 'Tiles employee name and timestamp over chat replies, canvas, and document previews',
+      enabledToast: 'Security watermark enabled',
+      disabledToast: 'Security watermark disabled',
+      updateFailed: 'Failed to update security watermark setting'
+    },
     deleteDangerZone: {
       title: 'Delete this workspace',
       desc: 'Delete the whole workspace and its configuration. Members will no longer be able to access its knowledge bases, agents, or API key.',
@@ -5907,8 +5914,23 @@ export default {
           'system.queue_task_deleted': 'Failed task record cleared',
           'system.queue_task_run_now': 'Queue task run now',
           'system.queue_task_cancelled': 'Queue task cancelled',
-          'system.queue_archived_purged': 'All failed tasks cleared'
+          'system.queue_archived_purged': 'All failed tasks cleared',
+          'audit.exported': 'Audit log exported',
+          'audit.purged': 'Audit log purged'
         },
+        scopeTenant: 'Workspace Audit',
+        scopeSystem: 'Platform Audit',
+        exportCsv: 'Export CSV',
+        exportJsonl: 'Export JSONL',
+        exportSuccess: 'Audit log exported',
+        exportFailed: 'Failed to export audit log',
+        purgeButton: 'Purge Expired',
+        purgeDialogTitle: 'Purge Expired Audit Logs',
+        purgeDescription: 'Deletes historical audit records older than the selected retention period.',
+        purgeDaysLabel: 'Retention days',
+        purgeConfirm: 'Purge',
+        purgeSuccess: 'Purged {count} expired audit records',
+        purgeFailed: 'Failed to purge audit logs',
         outcome: {
           success: 'Success',
           denied: 'Denied'
@@ -9805,7 +9827,9 @@ export default {
         'finops.budget_quota_updated': 'Budget quota updated',
         'finops.budget_quota_deleted': 'Budget quota deleted',
         'org.member_offboarded': 'Member offboarded',
-        'org.member_department_transferred': 'Member transferred department'
+        'org.member_department_transferred': 'Member transferred department',
+        'audit.exported': 'Audit log exported',
+        'audit.purged': 'Audit log purged'
       },
       outcome: {
         success: 'Success',
