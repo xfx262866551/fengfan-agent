@@ -2459,27 +2459,59 @@ const expirySaving = ref(false);
 const expiryTarget = ref<{ id: string; file_name?: string; expires_at?: string | null } | null>(null);
 const expiryDate = ref('');
 
+const formatLocalDateYMD = (raw?: string | null): string => {
+  if (!raw) return '';
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return '';
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
+
+const parseLocalEndOfDayISO = (ymd: string): string | null => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd.trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const localEnd = new Date(year, month - 1, day, 23, 59, 59);
+  if (
+    Number.isNaN(localEnd.getTime()) ||
+    localEnd.getFullYear() !== year ||
+    localEnd.getMonth() !== month - 1 ||
+    localEnd.getDate() !== day
+  ) {
+    return null;
+  }
+  return localEnd.toISOString();
+};
+
 const openExpiryDialog = (item: KnowledgeCard) => {
   expiryTarget.value = {
     id: item.id,
     file_name: item.file_name,
     expires_at: (item as any).expires_at ?? null,
   };
-  expiryDate.value = (item as any).expires_at
-    ? String((item as any).expires_at).slice(0, 10)
-    : '';
+  expiryDate.value = formatLocalDateYMD((item as any).expires_at ?? null);
   expiryDialogVisible.value = true;
 };
 
 const saveExpiry = async () => {
   const target = expiryTarget.value;
   if (!target?.id) return;
+  // 空日期 = 清除有效期（后端把 null 解释为永不过期）；非空日期先按本地日历校验避免时区偏移或 RangeError。
+  let iso: string | null = null;
+  const trimmed = expiryDate.value.trim();
+  if (trimmed) {
+    iso = parseLocalEndOfDayISO(trimmed);
+    if (!iso) {
+      MessagePlugin.warning(t('knowledgeBase.expiryInvalidDate'));
+      return;
+    }
+  }
   expirySaving.value = true;
   try {
-    // 空日期 = 清除有效期（后端把 null 解释为永不过期）。
-    const iso = expiryDate.value
-      ? new Date(`${expiryDate.value}T23:59:59`).toISOString()
-      : null;
     await updateKnowledgeExpiry(target.id, iso);
     MessagePlugin.success(t('knowledgeBase.expirySaved'));
     expiryDialogVisible.value = false;

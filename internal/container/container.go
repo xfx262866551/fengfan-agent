@@ -842,17 +842,22 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	}))
 	must(container.Invoke(startKBAccessReminder))
 	// 任务156/A82：文档有效期每日扫描（过期 + 7 天内到期，只提醒不删除）。
-	// 复用审批提醒的收件人解析与日志投递：未接入 IM 渠道时 deliver=false。
+	// 注入真实 NotificationService 与可选 IM 告警通道（任务156 审计 P1-2）。
 	must(container.Provide(repository.NewKnowledgeExpiryRepository))
 	must(container.Provide(func(
 		repo interfaces.KnowledgeExpiryRepository,
 		members interfaces.TenantMemberService,
+		notices *service.NotificationService,
+		tenants interfaces.TenantRepository,
 	) *service.KnowledgeExpiryRunner {
-		return service.NewKnowledgeExpiryRunner(
-			repo,
-			service.LogExpiryNotifier{},
-			service.NewMemberApproverResolver(members),
+		resolver := service.NewMemberApproverResolver(members)
+		notifier := service.NewNotificationExpiryNotifier(
+			notices,
+			resolver,
+			tenants,
+			service.NewDefaultExpiryIMAlerter(),
 		)
+		return service.NewKnowledgeExpiryRunner(repo, notifier, resolver)
 	}))
 	must(container.Invoke(startKnowledgeExpiryScan))
 	// 钉钉通讯录同步（任务6）：每日全量对账 + 事件订阅增量触发。

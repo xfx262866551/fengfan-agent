@@ -296,6 +296,12 @@ func (s *FeedbackService) PromoteToFAQ(
 	if feedback == nil {
 		return nil, werrors.NewNotFoundError("反馈记录不存在")
 	}
+	if feedback.Rating != types.FeedbackRatingDown {
+		return nil, werrors.NewBadRequestError("仅点踩反馈支持转为 FAQ")
+	}
+	if feedback.UsedInGolden {
+		return nil, werrors.NewConflictError("该反馈已处理，请勿重复转为 FAQ")
+	}
 
 	kb, err := s.kbService.GetKnowledgeBaseByIDForCaller(ctx, kbID)
 	if err != nil {
@@ -352,8 +358,9 @@ func (s *FeedbackService) PromoteToFAQ(
 		return nil, err
 	}
 
-	// 审计记到反馈所属租户：它才是这次治理动作的对象。
-	s.recordPromoteAudit(ctx, feedback.TenantID, caller.UserID, feedback, kb, question)
+	// 审计必须归属目标知识库所属租户，保证跨部门点踩转入公司 FAQ 库后，
+	// 目标知识库活动流（GET /knowledge-bases/{kb.ID}/activity）准确可见，同时保留 source_tenant_id 溯源。
+	s.recordPromoteAudit(ctx, kb.TenantID, caller.UserID, feedback, kb, question)
 
 	result := &PromoteFAQResult{
 		FeedbackID:      feedback.ID,
@@ -397,11 +404,12 @@ func (s *FeedbackService) recordPromoteAudit(
 		return
 	}
 	details, marshalErr := json.Marshal(map[string]interface{}{
-		"feedback_id":    feedback.ID,
-		"source_rating":  feedback.Rating,
-		"source_reason":  feedback.Reason,
-		"knowledge_base": kb.ID,
-		"question_len":   len(question),
+		"feedback_id":      feedback.ID,
+		"source_tenant_id": feedback.TenantID,
+		"source_rating":    feedback.Rating,
+		"source_reason":    feedback.Reason,
+		"knowledge_base":   kb.ID,
+		"question_len":     len(question),
 	})
 	if marshalErr != nil {
 		logger.ErrorWithFields(ctx, marshalErr, map[string]interface{}{"feedback_id": feedback.ID})

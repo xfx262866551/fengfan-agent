@@ -2,12 +2,15 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
 
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -471,4 +474,103 @@ func TestPromoteToFAQUnwiredDeps(t *testing.T) {
 	var appErr *apperrors.AppError
 	require.ErrorAs(t, err, &appErr)
 	assert.Equal(t, 503, appErr.HTTPCode)
+}
+
+type fakeFeedbackAuditService struct {
+	entries []*types.AuditLog
+}
+
+func (a *fakeFeedbackAuditService) Log(_ context.Context, entry *types.AuditLog) error {
+	a.entries = append(a.entries, entry)
+	return nil
+}
+
+func (a *fakeFeedbackAuditService) LogDenied(
+	_ context.Context, _ *gin.Context, _ uint64, _, _ string, _ types.TenantRole,
+) error {
+	return nil
+}
+
+func (a *fakeFeedbackAuditService) List(_ context.Context, _ uint64, _ *interfaces.AuditLogQuery) ([]*types.AuditLog, error) {
+	return a.entries, nil
+}
+
+func (a *fakeFeedbackAuditService) Purge(_ context.Context, _ int) (int64, error) {
+	return 0, nil
+}
+
+// 任务156 审计 P1-4：跨部门点踩转入公司 FAQ 库后，审计行必须写入 kb.TenantID（1），
+// 且 Details 保留 source_tenant_id（7）以便溯源。
+func TestPromoteToFAQCrossDeptAuditUsesKBTenant(t *testing.T) {
+	repo := &fakeFeedbackRepo{}
+	svc := NewFeedbackService(repo)
+	ctx := context.Background()
+
+	fb, err := svc.Submit(ctx, 7, "u-dept", "s1", "m1", "部门问题", types.FeedbackRatingDown, "",
+		types.FeedbackReasonOutdated)
+	require.NoError(t, err)
+
+	faq := &fakeFAQWriter{}
+	audit := &fakeFeedbackAuditService{}
+	svc.WithPromoteFaqDeps(
+		&fakeKBLookup{kbs: map[string]*types.KnowledgeBase{
+			"kb-company": {ID: "kb-company", TenantID: 1, Type: types.KnowledgeBaseTypeFAQ},
+		}},
+		faq, &fakeKBWriteTier{allowed: map[string]bool{"kb-company": true}}, audit, companyTenantTree(), nil,
+	)
+
+	_, err = svc.PromoteToFAQ(ctx, companyAdminCaller(), fb.ID, PromoteFAQInput{
+		KBID: "kb-company", Question: "部门问题", Answer: "公司标准答案",
+	})
+	require.NoError(t, err)
+	require.Len(t, audit.entries, 1)
+	entry := audit.entries[0]
+	assert.Equal(t, uint64(1), entry.TenantID, "审计行 TenantID 必须归属目标知识库所属租户")
+	assert.Equal(t, types.AuditActionFeedbackPromoteFAQ, entry.Action)
+	assert.Equal(t, "knowledge_base", entry.ScopeType)
+	assert.Equal(t, "kb-company", entry.ScopeID)
+
+	var details map[string]any
+	require.NoError(t, json.Unmarshal(entry.Details, &details))
+	assert.EqualValues(t, 7, details["source_tenant_id"])
+}
+
+// 任务156 审计 P2-2：已处理的反馈（used_in_golden=true）不得重复转 FAQ（409），非点踩行不得转 FAQ（400）。
+func TestPromoteToFAQRejectsAlreadyProcessedConflictAndNonDown(t *testing.T) {
+	repo := &fakeFeedbackRepo{}
+	svc := NewFeedbackService(repo)
+	ctx := context.Background()
+
+	fbDown, err := svc.Submit(ctx, 1, "u1", "s1", "m1", "已处理问题", types.FeedbackRatingDown, "", types.FeedbackReasonOutdated)
+	require.NoError(t, err)
+	fbDown.ID = "fb-processed-1"
+	fbDown.UsedInGolden = true
+
+	fbUp, err := svc.Submit(ctx, 1, "u1", "s1", "m2", "点赞问题", types.FeedbackRatingUp, "", "")
+	require.NoError(t, err)
+	fbUp.ID = "fb-up-2"
+
+	faq := &fakeFAQWriter{}
+	svc.WithPromoteFaqDeps(
+		&fakeKBLookup{kbs: map[string]*types.KnowledgeBase{
+			"kb-company": {ID: "kb-company", TenantID: 1, Type: types.KnowledgeBaseTypeFAQ},
+		}},
+		faq, &fakeKBWriteTier{allowed: map[string]bool{"kb-company": true}}, nil, companyTenantTree(), nil,
+	)
+
+	_, err = svc.PromoteToFAQ(ctx, companyAdminCaller(), fbDown.ID, PromoteFAQInput{
+		KBID: "kb-company", Question: "已处理问题", Answer: "答案",
+	})
+	require.Error(t, err)
+	var appErr *apperrors.AppError
+	require.ErrorAs(t, err, &appErr)
+	assert.Equal(t, 409, appErr.HTTPCode)
+
+	_, err = svc.PromoteToFAQ(ctx, companyAdminCaller(), fbUp.ID, PromoteFAQInput{
+		KBID: "kb-company", Question: "点赞问题", Answer: "答案",
+	})
+	require.Error(t, err)
+	require.ErrorAs(t, err, &appErr)
+	assert.Equal(t, 400, appErr.HTTPCode)
+	assert.Empty(t, faq.created)
 }

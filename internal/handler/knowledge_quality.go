@@ -40,8 +40,9 @@ func (h *KnowledgeQualityHandler) WithExpiryRunner(r *service.KnowledgeExpiryRun
 // @Router       /tenants/{id}/analytics/expiry-scan [post]
 func (h *KnowledgeQualityHandler) TriggerExpiryScan(c *gin.Context) {
 	caller := types.CallerFromContext(c.Request.Context())
-	// 手动扫描与巡检同一权限口径：只有公司管理员可以触发。
-	if _, err := h.svc.CompanyScopeTenants(c.Request.Context(), caller); err != nil {
+	// 手动扫描与巡检同一权限口径：只有公司管理员可以触发，且只扫本公司作用域（任务156 审计 P1-3）。
+	scopeTenantIDs, err := h.svc.CompanyScopeTenants(c.Request.Context(), caller)
+	if err != nil {
 		var appErr *apperrors.AppError
 		if goerrors.As(err, &appErr) {
 			c.JSON(appErr.HTTPCode, gin.H{"success": false, "error": gin.H{
@@ -58,7 +59,7 @@ func (h *KnowledgeQualityHandler) TriggerExpiryScan(c *gin.Context) {
 			apperrors.NewServiceUnavailableError("有效期扫描未接线"))
 		return
 	}
-	res := h.expiry.Sweep(c.Request.Context())
+	res := h.expiry.SweepTenants(c.Request.Context(), scopeTenantIDs)
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{
 		"expired":   res.Expired,
 		"upcoming":  res.Upcoming,

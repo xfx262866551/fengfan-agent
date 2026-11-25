@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"strings"
 	"time"
@@ -34,6 +35,16 @@ func (s *NotificationService) Notify(ctx context.Context, n *types.Notification)
 	if s == nil || n == nil || n.TenantID == 0 || n.UserID == "" {
 		return
 	}
+	_ = s.NotifyWithError(ctx, n)
+}
+
+// NotifyWithError persists n to the notifications table and returns any write
+// error so callers that maintain delivery checkpoints (e.g. expiry sweeps) do
+// not mark items as notified on persistence failure.
+func (s *NotificationService) NotifyWithError(ctx context.Context, n *types.Notification) error {
+	if s == nil || s.db == nil || n == nil || n.TenantID == 0 || n.UserID == "" {
+		return fmt.Errorf("notification target incomplete")
+	}
 	if r := []rune(n.Title); len(r) > 250 {
 		n.Title = string(r[:250]) + "…"
 	}
@@ -42,7 +53,9 @@ func (s *NotificationService) Notify(ctx context.Context, n *types.Notification)
 	}
 	if err := s.db.WithContext(context.WithoutCancel(ctx)).Create(n).Error; err != nil {
 		logger.Warnf(ctx, "Record notification %s: %v", n.Kind, err)
+		return err
 	}
+	return nil
 }
 
 // PendingNotification is actionable state, independent of notification read state.

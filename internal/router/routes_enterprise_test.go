@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"mime/multipart"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -491,4 +492,65 @@ func TestOperationsStatsIntegration(t *testing.T) {
 	// 非法 days → 400
 	h.do(admin, t, "GET", "/tenants/100/operations/stats?days=0", "", 400)
 	h.do(admin, t, "GET", "/tenants/100/operations/stats?days=abc", "", 400)
+}
+
+// 任务156 审计 P2-4：/feedback 与 /analytics 路由组必须挂 PathTenantMatch()，
+// 跨租户访问直接被路由守卫 403 拦截。
+func TestFeedbackAndAnalyticsPathTenantMatch(t *testing.T) {
+	previousMode := gin.Mode()
+	gin.SetMode(gin.TestMode)
+	t.Cleanup(func() { gin.SetMode(previousMode) })
+
+	enforceRBAC := true
+	cfg := &config.Config{Tenant: &config.TenantConfig{EnableRBAC: &enforceRBAC}}
+	g := &rbacGuards{
+		cfg:              cfg,
+		apiKeyAuthorizer: middleware.NewAPIKeyRouteAuthorizer(),
+	}
+
+	r := gin.New()
+	r.Use(middleware.ErrorHandler())
+	r.Use(func(c *gin.Context) {
+		ctx := c.Request.Context()
+		ctx = context.WithValue(ctx, types.TenantIDContextKey, uint64(11))
+		ctx = context.WithValue(ctx, types.UserIDContextKey, "admin-11")
+		ctx = context.WithValue(ctx, types.TenantRoleContextKey, types.TenantRoleAdmin)
+		c.Request = c.Request.WithContext(ctx)
+		c.Next()
+	})
+	api := r.Group("/api/v1")
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: gormlogger.Discard})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+
+	feedbackHandler := handler.NewFeedbackHandler(service.NewFeedbackService(nil))
+	qualityHandler := handler.NewKnowledgeQualityHandler(service.NewKnowledgeQualityService(nil, nil))
+	tenants := api.Group("/tenants/:id")
+	feedback := tenants.Group("/feedback", g.PathTenantMatch())
+	feedback.POST("", feedbackHandler.Submit)
+	feedback.GET("/pending", g.AdminOrSystemAdmin(), feedbackHandler.Pending)
+	analytics := tenants.Group("/analytics", g.PathTenantMatch())
+	analytics.GET("/zero-hit-docs", g.AdminOrSystemAdmin(), qualityHandler.ZeroHitDocs)
+	analytics.POST("/expiry-scan", g.AdminOrSystemAdmin(), qualityHandler.TriggerExpiryScan)
+
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPost, "/api/v1/tenants/12/feedback", `{"question":"q","rating":"down"}`},
+		{http.MethodGet, "/api/v1/tenants/12/feedback/pending", ""},
+		{http.MethodGet, "/api/v1/tenants/12/analytics/zero-hit-docs", ""},
+		{http.MethodPost, "/api/v1/tenants/12/analytics/expiry-scan", ""},
+	} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		if tc.body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		r.ServeHTTP(w, req)
+		assert.Equal(t, http.StatusForbidden, w.Code, "%s %s 跨租户必须被 PathTenantMatch 拦成 403", tc.method, tc.path)
+	}
 }

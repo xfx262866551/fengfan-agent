@@ -46,7 +46,7 @@ func TestExpiryRepoListsDueDocuments(t *testing.T) {
 		ID: "never", TenantID: 1, KnowledgeBaseID: "kb", Type: "file", Title: "never",
 	}).Error)
 
-	rows, err := r.ListDueExpiry(ctx, now, types.KnowledgeExpiryWarningWindow, true, 100)
+	rows, err := r.ListDueExpiry(ctx, nil, now, types.KnowledgeExpiryWarningWindow, true, 100)
 	require.NoError(t, err)
 	ids := make([]string, 0, len(rows))
 	for _, row := range rows {
@@ -71,12 +71,12 @@ func TestExpiryRepoDoesNotRepeatNotifiedRows(t *testing.T) {
 		ExpiresAt: &soon, ExpiryNotifiedAt: &notifiedAt,
 	}).Error)
 
-	rows, err := r.ListDueExpiry(ctx, now, types.KnowledgeExpiryWarningWindow, false, 100)
+	rows, err := r.ListDueExpiry(ctx, nil, now, types.KnowledgeExpiryWarningWindow, false, 100)
 	require.NoError(t, err)
 	assert.Empty(t, rows, "未过期且已提醒过的文档不得重复进入扫描结果")
 
 	// includeReminded=true 时仍能看到它（人工巡检用）。
-	all, err := r.ListDueExpiry(ctx, now, types.KnowledgeExpiryWarningWindow, true, 100)
+	all, err := r.ListDueExpiry(ctx, nil, now, types.KnowledgeExpiryWarningWindow, true, 100)
 	require.NoError(t, err)
 	assert.Len(t, all, 1)
 }
@@ -95,7 +95,7 @@ func TestExpiryRepoRearmsAfterDeadlineChange(t *testing.T) {
 	require.NoError(t, r.db.Create(doc).Error)
 	require.NoError(t, r.MarkExpiryNotified(ctx, "renewed", now))
 
-	rows, err := r.ListDueExpiry(ctx, now, types.KnowledgeExpiryWarningWindow, false, 100)
+	rows, err := r.ListDueExpiry(ctx, nil, now, types.KnowledgeExpiryWarningWindow, false, 100)
 	require.NoError(t, err)
 	assert.Empty(t, rows, "已提醒过")
 
@@ -104,7 +104,64 @@ func TestExpiryRepoRearmsAfterDeadlineChange(t *testing.T) {
 	require.NoError(t, r.db.Model(&types.Knowledge{}).Where("id = ?", "renewed").
 		Updates(map[string]interface{}{"expires_at": later, "expiry_notified_at": nil}).Error)
 
-	rows, err = r.ListDueExpiry(ctx, now, types.KnowledgeExpiryWarningWindow, false, 100)
+	rows, err = r.ListDueExpiry(ctx, nil, now, types.KnowledgeExpiryWarningWindow, false, 100)
 	require.NoError(t, err)
 	assert.Len(t, rows, 1, "续期后应重新进入提醒范围")
+}
+
+// 任务156 审计 P1-3：按 tenantIDs 过滤，禁止跨公司串台。
+func TestExpiryRepoFiltersByTenantIDs(t *testing.T) {
+	r := newExpiryRepo(t)
+	ctx := context.Background()
+	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
+	expired := now.Add(-12 * time.Hour)
+
+	require.NoError(t, r.db.Create(&types.Knowledge{
+		ID: "doc-a1", TenantID: 1, KnowledgeBaseID: "kb-a", Type: "file", Title: "A1", ExpiresAt: &expired,
+	}).Error)
+	require.NoError(t, r.db.Create(&types.Knowledge{
+		ID: "doc-a2", TenantID: 11, KnowledgeBaseID: "kb-a2", Type: "file", Title: "A2", ExpiresAt: &expired,
+	}).Error)
+	require.NoError(t, r.db.Create(&types.Knowledge{
+		ID: "doc-b1", TenantID: 2, KnowledgeBaseID: "kb-b", Type: "file", Title: "B1", ExpiresAt: &expired,
+	}).Error)
+
+	rows, err := r.ListDueExpiry(ctx, []uint64{1, 11}, now, types.KnowledgeExpiryWarningWindow, false, 100)
+	require.NoError(t, err)
+	ids := make([]string, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.ID)
+	}
+	assert.ElementsMatch(t, []string{"doc-a1", "doc-a2"}, ids)
+}
+
+// 任务156 审计 P2-3：临期提醒之后真正过期时，允许再发一次「已过期」升级提醒，随后不再刷屏。
+func TestExpiryRepoEscalatesUpcomingToExpiredOnce(t *testing.T) {
+	r := newExpiryRepo(t)
+	ctx := context.Background()
+	base := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
+	deadline := base.Add(2 * 24 * time.Hour)
+
+	require.NoError(t, r.db.Create(&types.Knowledge{
+		ID: "doc-esc", TenantID: 1, KnowledgeBaseID: "kb", Type: "file", Title: "升级测试", ExpiresAt: &deadline,
+	}).Error)
+
+	// 1. 临期提醒后、尚未过期前，不重复提醒
+	require.NoError(t, r.MarkExpiryNotified(ctx, "doc-esc", base))
+	rows, err := r.ListDueExpiry(ctx, nil, base.Add(24*time.Hour), types.KnowledgeExpiryWarningWindow, false, 100)
+	require.NoError(t, err)
+	assert.Empty(t, rows, "临期阶段不得重复提醒")
+
+	// 2. 跨过到期时间，允许补发一次「已过期」升级提醒
+	afterExpiry := base.Add(3 * 24 * time.Hour)
+	rows, err = r.ListDueExpiry(ctx, nil, afterExpiry, types.KnowledgeExpiryWarningWindow, false, 100)
+	require.NoError(t, err)
+	require.Len(t, rows, 1, "已过期且上次通知早于到期时间时应触发一次升级提醒")
+	assert.Equal(t, "doc-esc", rows[0].ID)
+
+	// 3. 写回过期阶段标记后，下一轮不再重复提醒
+	require.NoError(t, r.MarkExpiryNotified(ctx, "doc-esc", afterExpiry))
+	rows, err = r.ListDueExpiry(ctx, nil, base.Add(4*24*time.Hour), types.KnowledgeExpiryWarningWindow, false, 100)
+	require.NoError(t, err)
+	assert.Empty(t, rows, "已过期提醒完成后不得继续刷屏")
 }

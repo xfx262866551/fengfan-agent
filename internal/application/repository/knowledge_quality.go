@@ -55,12 +55,16 @@ func (r *knowledgeQualityRepository) ZeroHitDocs(
 		return nil, err
 	}
 
-	rows := make([]*types.Knowledge, 0, limit)
+	// 必须关联 knowledge_bases 排除个人私密库与 FAQ 虚拟文档行；
+	// 且严禁在命中过滤前对数据库 LIMIT，否则最新 N 篇均有命中时会漏掉更早的零命中文档（任务156 审计 P1-1）。
+	rows := make([]*types.Knowledge, 0)
 	query := r.db.WithContext(ctx).Model(&types.Knowledge{}).
-		Where("tenant_id IN ? AND deleted_at IS NULL", scopeTenantIDs).
-		Where("enable_status = ?", "enabled").
-		Order("created_at DESC").
-		Limit(limit)
+		Select("knowledges.*").
+		Joins("JOIN knowledge_bases kb ON kb.id = knowledges.knowledge_base_id AND kb.deleted_at IS NULL").
+		Where("knowledges.tenant_id IN ? AND knowledges.deleted_at IS NULL", scopeTenantIDs).
+		Where("knowledges.enable_status = ?", "enabled").
+		Where("COALESCE(kb.hierarchy, '') <> ?", string(types.KBHierarchyPersonal)).
+		Where("COALESCE(kb.type, '') <> ? AND COALESCE(knowledges.type, '') <> ?", types.KnowledgeBaseTypeFAQ, types.KnowledgeBaseTypeFAQ)
 	if err := query.Find(&rows).Error; err != nil {
 		return nil, err
 	}
@@ -87,13 +91,16 @@ func (r *knowledgeQualityRepository) ZeroHitDocs(
 		out = append(out, row)
 	}
 
-	// 零命中优先，其次命中少的，最后按最近创建。
+	// 零命中优先，其次命中少的，最后按最近创建，排序过滤后再按 limit 截断。
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].HitCount != out[j].HitCount {
 			return out[i].HitCount < out[j].HitCount
 		}
 		return out[i].CreatedAt.After(out[j].CreatedAt)
 	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
 	return out, nil
 }
 

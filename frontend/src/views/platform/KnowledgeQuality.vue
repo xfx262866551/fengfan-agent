@@ -11,11 +11,17 @@
       </t-button>
     </div>
 
-    <t-tabs v-model="activeTab" class="knowledge-quality__tabs">
+    <div v-if="forbidden" class="knowledge-quality__forbidden">
+      <t-icon name="error-circle" size="36px" class="knowledge-quality__forbidden-icon" />
+      <h3 class="knowledge-quality__forbidden-title">{{ t('knowledgeQuality.forbiddenTitle') }}</h3>
+      <p class="knowledge-quality__forbidden-desc">{{ t('knowledgeQuality.forbiddenDesc') }}</p>
+    </div>
+
+    <t-tabs v-else v-model="activeTab" class="knowledge-quality__tabs">
       <!-- 待处理点踩队列 -->
       <t-tab-panel value="queue" :label="t('knowledgeQuality.tabs.queue')">
         <div class="knowledge-quality__filters">
-          <t-radio-group v-model="reasonFilter" variant="default-filled" size="small" @change="loadQueue">
+          <t-radio-group v-model="reasonFilter" variant="default-filled" size="small" @change="onReasonFilterChange">
             <t-radio-button value="">{{ t('knowledgeQuality.filterAll') }}</t-radio-button>
             <t-radio-button v-for="reason in reasons" :key="reason" :value="reason">
               {{ reasonLabel(reason) }} ({{ reasonCount(reason) }})
@@ -32,8 +38,6 @@
           :data="queue.items"
           :columns="queueColumns"
           :loading="loadingQueue"
-          :pagination="pagination"
-          @page-change="onPageChange"
         >
           <template #question="{ row }">
             <div class="knowledge-quality__question">{{ row.question }}</div>
@@ -64,7 +68,7 @@
             :total="queue.total"
             :page-size="pageSize"
             :total-content="t('knowledgeQuality.totalItems', { count: queue.total })"
-            @change="loadQueue"
+            @change="onPageChange"
           />
         </div>
       </t-tab-panel>
@@ -115,7 +119,11 @@
     <t-dialog
       v-model:visible="promoteVisible"
       :header="t('knowledgeQuality.promoteTitle')"
-      :confirm-btn="{ content: t('knowledgeQuality.promoteConfirm'), loading: promoting }"
+      :confirm-btn="{
+        content: t('knowledgeQuality.promoteConfirm'),
+        loading: promoting,
+        disabled: kbsLoaded && kbOptions.length === 0,
+      }"
       :cancel-btn="{ content: t('knowledgeQuality.cancel') }"
       width="560px"
       @confirm="submitPromote"
@@ -138,6 +146,12 @@
             :loading="loadingKBs"
             :placeholder="t('knowledgeQuality.promoteTargetKBPlaceholder')"
             filterable
+          />
+          <t-alert
+            v-if="kbsLoaded && kbOptions.length === 0"
+            theme="warning"
+            :message="t('knowledgeQuality.promoteNoFaqKB')"
+            class="knowledge-quality__form-alert"
           />
           <p class="knowledge-quality__form-hint">{{ t('knowledgeQuality.promoteTargetKBHint') }}</p>
         </t-form-item>
@@ -172,6 +186,10 @@ const authStore = useAuthStore()
 
 const reasons = FEEDBACK_REASONS
 const activeTab = ref<'queue' | 'zero-hit'>('queue')
+const forbidden = ref(false)
+
+const isForbiddenError = (error: any): boolean =>
+  (error?.response?.status ?? error?.$httpStatus ?? error?.status) === 403
 
 // ---- 队列 ----
 const loadingQueue = ref(false)
@@ -206,12 +224,6 @@ const queueColumns = computed(() => [
   { colKey: 'op', title: t('knowledgeQuality.colAction'), width: 140 },
 ])
 
-const pagination = computed(() => ({
-  current: page.value,
-  pageSize,
-  total: queue.value.total,
-}))
-
 const loadQueue = async () => {
   const tenantId = authStore.effectiveTenantId
   if (!tenantId) return
@@ -222,19 +234,31 @@ const loadQueue = async () => {
       limit: pageSize,
       offset: (page.value - 1) * pageSize,
     })
+    forbidden.value = false
     queue.value = resp.data
   } catch (error) {
-    // 403 是预期内的负对照情形：给出明确提示而不是空表。
     console.error('[knowledge-quality] load queue failed', error)
-    MessagePlugin.error(t('knowledgeQuality.loadFailed'))
     queue.value = { items: [], total: 0, limit: pageSize, offset: 0, reason_counts: {} }
+    if (isForbiddenError(error)) {
+      forbidden.value = true
+    } else {
+      MessagePlugin.error(t('knowledgeQuality.loadFailed'))
+    }
   } finally {
     loadingQueue.value = false
   }
 }
 
-const onPageChange = (next: { current: number }) => {
-  page.value = next.current
+const onReasonFilterChange = () => {
+  page.value = 1
+  loadQueue()
+}
+
+const onPageChange = (next: { current?: number } | number) => {
+  const nextPage = typeof next === 'number' ? next : next?.current
+  if (typeof nextPage === 'number' && nextPage > 0) {
+    page.value = nextPage
+  }
   loadQueue()
 }
 
@@ -262,11 +286,16 @@ const loadZeroHit = async () => {
   loadingZeroHit.value = true
   try {
     const resp = await listZeroHitDocs(tenantId, { max_hits: maxHits.value, limit: 200 })
+    forbidden.value = false
     zeroHit.value = resp.data
   } catch (error) {
     console.error('[knowledge-quality] load zero-hit docs failed', error)
-    MessagePlugin.error(t('knowledgeQuality.loadFailed'))
     zeroHit.value = { items: [], days: 30, max_hits: maxHits.value, total: 0, scope_tenant_count: 0 }
+    if (isForbiddenError(error)) {
+      forbidden.value = true
+    } else {
+      MessagePlugin.error(t('knowledgeQuality.loadFailed'))
+    }
   } finally {
     loadingZeroHit.value = false
   }
@@ -276,6 +305,7 @@ const loadZeroHit = async () => {
 const promoteVisible = ref(false)
 const promoting = ref(false)
 const loadingKBs = ref(false)
+const kbsLoaded = ref(false)
 const kbOptions = ref<{ label: string; value: string }[]>([])
 const promoteForm = ref<{ feedbackId: string; question: string; answer: string; kb_id: string }>({
   feedbackId: '',
@@ -285,15 +315,19 @@ const promoteForm = ref<{ feedbackId: string; question: string; answer: string; 
 })
 
 const loadKnowledgeBases = async () => {
-  if (kbOptions.value.length > 0) return
+  if (kbsLoaded.value) return
   loadingKBs.value = true
   try {
     const resp = await listKnowledgeBases()
     const rows = (resp as any)?.data || []
-    kbOptions.value = (Array.isArray(rows) ? rows : []).map((kb: any) => ({
-      label: kb.name || kb.id,
-      value: kb.id,
-    }))
+    // 转 FAQ 目标必须过滤为 faq 类型库，避免列出文档/Wiki 库导致提交 400（任务156 审计 P2-1）。
+    kbOptions.value = (Array.isArray(rows) ? rows : [])
+      .filter((kb: any) => kb?.type === 'faq')
+      .map((kb: any) => ({
+        label: kb.name || kb.id,
+        value: kb.id,
+      }))
+    kbsLoaded.value = true
   } catch (error) {
     console.error('[knowledge-quality] load knowledge bases failed', error)
   } finally {
@@ -443,9 +477,43 @@ onMounted(reloadAll)
   margin-top: 12px;
 }
 
+.knowledge-quality__form-alert {
+  margin-top: 8px;
+}
+
 .knowledge-quality__form-hint {
   margin: 4px 0 0;
   font-size: var(--app-text-sm);
+  color: var(--td-text-color-secondary);
+}
+
+.knowledge-quality__forbidden {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 56px 24px;
+  text-align: center;
+  border: 1px solid var(--td-border-level-1-color);
+  border-radius: var(--app-radius-md);
+  background: var(--td-bg-color-container);
+}
+
+.knowledge-quality__forbidden-icon {
+  color: var(--td-warning-color);
+  margin-bottom: 12px;
+}
+
+.knowledge-quality__forbidden-title {
+  margin: 0;
+  font-size: var(--app-text-xl);
+  font-weight: 600;
+  color: var(--td-text-color-primary);
+}
+
+.knowledge-quality__forbidden-desc {
+  margin: 8px 0 0;
+  font-size: var(--app-text-md);
   color: var(--td-text-color-secondary);
 }
 

@@ -285,7 +285,8 @@ export function useStream() {
           const rawBudgetWarn = res.headers?.get?.('X-Budget-Warning');
           if (rawBudgetWarn && myGeneration === streamGeneration) {
             try {
-              budgetWarning.value = decodeURIComponent(rawBudgetWarn);
+              // 兼容服务端历史 QueryEscape（'+' 代表空格）与 PathEscape（'%20'）。
+              budgetWarning.value = decodeURIComponent(rawBudgetWarn.replace(/\+/g, ' '));
             } catch {
               budgetWarning.value = rawBudgetWarn;
             }

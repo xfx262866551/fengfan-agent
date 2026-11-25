@@ -28,7 +28,7 @@ func NewKnowledgeExpiryRepository(db *gorm.DB) interfaces.KnowledgeExpiryReposit
 // deadline, which is what the daily scan uses to avoid paging admins about the
 // same document every day (防坑 #10).
 func (r *knowledgeExpiryRepository) ListDueExpiry(
-	ctx context.Context, now time.Time, within time.Duration, includeReminded bool, limit int,
+	ctx context.Context, tenantIDs []uint64, now time.Time, within time.Duration, includeReminded bool, limit int,
 ) ([]*types.Knowledge, error) {
 	if limit <= 0 {
 		limit = 500
@@ -39,16 +39,19 @@ func (r *knowledgeExpiryRepository) ListDueExpiry(
 		Where("deleted_at IS NULL").
 		Order("expires_at ASC").
 		Limit(limit)
+	if len(tenantIDs) > 0 {
+		query = query.Where("tenant_id IN ?", tenantIDs)
+	}
 	if !includeReminded {
-		// 只提醒"这一轮到期还没提醒过"的行。
-		//
-		// 谓词只能是 expiry_notified_at IS NULL：曾经写成
-		// `expiry_notified_at < expires_at`，本意是"改了到期时间就重新提醒"，
-		// 但它对**尚未过期**的文档永远为真（通知时间必然早于到期时间），
-		// 于是「7 天内到期」那类每轮都会重发，正好把防坑 #10 的刷屏问题
-		// 又造了回来。续期后重新提醒由写入路径负责——UpdateKnowledge 改了
-		// expires_at 就把 expiry_notified_at 清空。
-		query = query.Where("expiry_notified_at IS NULL")
+		// 区分「临期提醒」与「已过期升级提醒」（任务156 审计 P2-3）：
+		// - 未提醒过：expiry_notified_at IS NULL；
+		// - 此前仅在过期前发过临期提醒，现已真正到期：expires_at <= now AND expiry_notified_at < expires_at；
+		// - 尚未到期且已提醒过的文档两项皆不满足，不会重复刷屏；
+		// - 已过期阶段被标记（notifiedAt >= expires_at）后，两项皆不满足，也不会重复刷屏。
+		query = query.Where(
+			"expiry_notified_at IS NULL OR (expires_at <= ? AND expiry_notified_at < expires_at)",
+			now,
+		)
 	}
 	var rows []*types.Knowledge
 	if err := query.Find(&rows).Error; err != nil {

@@ -1,16 +1,18 @@
 <template>
   <span class="answer-feedback">
     <!--
-      受控 popup：不用 trigger（TDesign 的合法取值只有 hover/click/focus/
-      mousedown/context-menu，没有 manual），完全由 panelOpen 决定开关。
-
-      早先的写法是「按钮 @click.stop + popup trigger="click"」两套机制并存：
-      .stop 挡住了 popup 自己的 click 监听，而 openPanel() 又把 panelOpen
-      置真、与 popup 内部状态打架，净效果是面板永远打不开（复核者 bsk 实测
-      @layers 始终为 1）。现在只有一个开关来源。
+      受控 click popup（任务156 审计 P1-5）：
+      1) 必须显式传 trigger="click"（TDesign 省略 trigger 默认是 hover，悬停即弹窗）；
+      2) 移除按钮上的 @click.stop，避免拦截 popup 自身的点击触发器并避免与悬停冲突；
+      3) 绑定 :disabled="submitted || submitting"，提交后 hover 与 click 均不再弹出面板，
+         鼠标悬停只保留外层 t-tooltip 的文字提示。
     -->
     <t-popup
       v-model="panelOpen"
+      trigger="click"
+      :disabled="submitted || submitting"
+      destroy-on-close
+      hide-empty-popup
       placement="top"
       :show-arrow="false"
       overlay-class-name="answer-feedback-panel"
@@ -24,7 +26,6 @@
           :class="{ 'is-submitted': submitted }"
           :disabled="submitted || submitting"
           :aria-label="tooltip"
-          @click.stop="togglePanel"
         >
           <t-icon v-if="submitting" name="loading" />
           <ChatActionIcon v-else name="thumb-down" />
@@ -32,7 +33,12 @@
       </t-tooltip>
 
       <template #content>
-        <div class="answer-feedback-panel__body" role="group" :aria-label="t('chat.feedback.reasonTitle')">
+        <div
+          v-if="panelOpen && !submitted"
+          class="answer-feedback-panel__body"
+          role="group"
+          :aria-label="t('chat.feedback.reasonTitle')"
+        >
           <div class="answer-feedback-panel__title">{{ t('chat.feedback.reasonTitle') }}</div>
           <button
             v-for="reason in reasons"
@@ -94,14 +100,13 @@ const tooltip = computed(() =>
   submitted.value ? t('chat.feedback.submitted') : t('chat.feedback.dislike'),
 )
 
-// 唯一的开关入口：按钮点击。已反馈/提交中一律不响应。
-const togglePanel = () => {
-  if (submitted.value || submitting.value) return
-  panelOpen.value = !panelOpen.value
-}
-
-// 面板每次打开都清掉上次的高亮（上次可能失败重试过）。
+// 受控开关回调：已提交或提交中绝不允许打开面板；每次打开清空上次高亮。
 const onPanelVisibleChange = (visible: boolean) => {
+  if (visible && (submitted.value || submitting.value)) {
+    panelOpen.value = false
+    return
+  }
+  panelOpen.value = visible
   if (visible) {
     selectedReason.value = ''
   }
@@ -150,7 +155,17 @@ const submit = async (reason: FeedbackReason) => {
 </style>
 
 <style>
-/* popup 内容渲染在 body 下，不能用 scoped。 */
+/* popup 内容渲染在 body 下，不能用 scoped；禁用进出过渡避免非交互浏览器节流动画帧导致半透明或滞留。 */
+.answer-feedback-panel.t-popup--animation-enter-active,
+.answer-feedback-panel.t-popup--animation-leave-active {
+  transition: none;
+}
+
+.answer-feedback-panel.t-popup--animation-leave-from,
+.answer-feedback-panel.t-popup--animation-leave-active {
+  display: none;
+}
+
 .answer-feedback-panel .answer-feedback-panel__body {
   display: flex;
   flex-direction: column;

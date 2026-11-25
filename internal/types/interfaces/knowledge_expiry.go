@@ -13,10 +13,12 @@ import (
 // （防坑 #2：自动删除 = 数据丢失）。
 type KnowledgeExpiryRepository interface {
 	// ListDueExpiry 返回已过期或将在 within 内到期的文档（按到期时间升序）。
-	// includeReminded=false 时只返回还没提醒过的行，供一轮扫描避免刷屏。
+	// tenantIDs 为空时扫描全库，非空时仅限于给定租户集合。
+	// includeReminded=false 时过滤已提醒的行，但已过期且上次仅在过期前提醒过
+	// 的文档允许再次进入队列发送一次性「已过期」升级提醒。
 	ListDueExpiry(
-		ctx context.Context, now time.Time, within time.Duration, includeReminded bool, limit int,
+		ctx context.Context, tenantIDs []uint64, now time.Time, within time.Duration, includeReminded bool, limit int,
 	) ([]*types.Knowledge, error)
-	// MarkExpiryNotified 写入提醒标记，使同一文档同一到期时间只提醒一次。
+	// MarkExpiryNotified 写入提醒标记，使同一文档同一到期阶段只提醒一次。
 	MarkExpiryNotified(ctx context.Context, knowledgeID string, notifiedAt time.Time) error
 }

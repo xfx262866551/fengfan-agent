@@ -7,15 +7,12 @@ import * as vue from 'vue'
 import ts from 'typescript'
 
 /**
- * 任务156返工 P1-2：点踩原因面板必须能打开。
+ * 任务156 审计 P1-5：点踩原因面板必须严格受控且仅由 click 触发。
  *
- * 复核者 bsk 实测：点「这条回答没帮助」后 @layers 始终为 1，5 个原因一个都
- * 看不见。根因是按钮的 @click.stop 挡住了 t-popup 的 trigger="click" 监听，
- * 同时 openPanel() 又把 panelOpen 置真、与 popup 内部状态打架。
- *
- * 这些用例锁住修复后的行为：单一开关来源（togglePanel），以及已反馈态的
- * 三种拒绝路径。组件模板依赖 TDesign，所以这里测的是编译后的 setup 逻辑，
- * 与同目录 OpenPageCard.test.ts 的做法一致。
+ * - 模板必须显式声明 trigger="click" 与 :disabled="submitted || submitting"，
+ *   不得省略 trigger（TDesign 默认 hover 会导致悬停误弹）且不得在触发按钮上
+ *   写 @click.stop 挡住 popup 监听；
+ * - 已反馈或提交中状态下即使收到 visible-change(true) 也必须强制关闭。
  */
 
 const source = readFileSync(new URL('./AnswerFeedbackButton.vue', import.meta.url), 'utf8')
@@ -62,13 +59,20 @@ function setup(props = {}) {
   return { state, calls, toasts, auth }
 }
 
-test('clicking the button opens the reason panel', () => {
+test('template enforces explicit trigger="click", disabled guard, and no @click.stop', () => {
+  const tpl = (descriptor.template?.content || '').replace(/<!--[\s\S]*?-->/g, '')
+  assert.match(tpl, /<t-popup[\s\S]*trigger="click"/)
+  assert.match(tpl, /<t-popup[\s\S]*:disabled="submitted \|\| submitting"/)
+  assert.doesNotMatch(tpl, /@click\.stop/)
+})
+
+test('clicking the button opens and closes the reason panel via onPanelVisibleChange', () => {
   const { state } = setup()
   assert.equal(state.panelOpen.value, false, '默认关闭')
-  state.togglePanel()
-  assert.equal(state.panelOpen.value, true, '点一次必须打开（P1-2 的核心回归点）')
-  state.togglePanel()
-  assert.equal(state.panelOpen.value, false, '再点一次关闭')
+  state.onPanelVisibleChange(true)
+  assert.equal(state.panelOpen.value, true, '点击触发打开')
+  state.onPanelVisibleChange(false)
+  assert.equal(state.panelOpen.value, false, '再次点击/外部点击关闭')
 })
 
 test('all five reasons are offered', () => {
@@ -81,7 +85,7 @@ test('all five reasons are offered', () => {
 
 test('submitting a reason posts rating=down with that reason', async () => {
   const { state, calls } = setup()
-  state.togglePanel()
+  state.onPanelVisibleChange(true)
   await state.submit('wrong_scope')
 
   assert.equal(calls.length, 1)
@@ -94,11 +98,11 @@ test('submitting a reason posts rating=down with that reason', async () => {
   assert.equal(state.panelOpen.value, false, '提交成功应关闭面板')
 })
 
-test('a submitted message cannot be voted again', async () => {
+test('a submitted message cannot be opened or voted again', async () => {
   const { state, calls } = setup()
   await state.submit('outdated')
-  state.togglePanel()
-  assert.equal(state.panelOpen.value, false, '已反馈态点按钮不得再打开面板')
+  state.onPanelVisibleChange(true)
+  assert.equal(state.panelOpen.value, false, '已反馈态不得再打开面板')
   await state.submit('irrelevant')
   assert.equal(calls.length, 1, '已反馈态不得重复提交')
 })
@@ -106,7 +110,7 @@ test('a submitted message cannot be voted again', async () => {
 test('a failed submit keeps the panel open for retry', async () => {
   const { state, calls, toasts, auth } = setup()
   auth.__reject = true
-  state.togglePanel()
+  state.onPanelVisibleChange(true)
   await state.submit('outdated')
 
   assert.equal(calls.length, 1, '提交确实被调用')
@@ -117,13 +121,13 @@ test('a failed submit keeps the panel open for retry', async () => {
 
 test('missing question or tenant is refused without calling the API', async () => {
   const noQuestion = setup({ question: '   ' })
-  noQuestion.state.togglePanel()
+  noQuestion.state.onPanelVisibleChange(true)
   await noQuestion.state.submit('outdated')
   assert.equal(noQuestion.calls.length, 0)
   assert.equal(noQuestion.toasts.at(-1)[0], 'warning')
 
   const noTenant = setup({ __tenantId: '' })
-  noTenant.state.togglePanel()
+  noTenant.state.onPanelVisibleChange(true)
   await noTenant.state.submit('outdated')
   assert.equal(noTenant.calls.length, 0)
   assert.equal(noTenant.toasts.at(-1)[0], 'warning')
@@ -131,7 +135,6 @@ test('missing question or tenant is refused without calling the API', async () =
 
 test('opening the panel clears the previous highlight', () => {
   const { state } = setup()
-  state.togglePanel()
   state.selectedReason.value = 'other'
   state.onPanelVisibleChange(true)
   assert.equal(state.selectedReason.value, '', '重新打开应清掉上次的高亮')

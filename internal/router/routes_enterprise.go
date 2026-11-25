@@ -83,7 +83,7 @@ func RegisterEnterpriseRoutes(
 	memories.DELETE("/:key", h.Memory.Delete)
 
 	// 答案反馈（任务27）：成员提交点踩；黄金集候选列表仅 Admin 查看
-	feedback := tenants.Group("/feedback")
+	feedback := tenants.Group("/feedback", g.PathTenantMatch())
 	feedback.POST("", h.Feedback.Submit)
 	feedback.GET("/golden-candidates", g.Admin(), h.Feedback.GoldenCandidates)
 	// 任务156/A82：知识质量运营闭环。待处理队列与转 FAQ 只对公司管理员开放
@@ -94,7 +94,7 @@ func RegisterEnterpriseRoutes(
 
 	// 任务156/A82：零命中/低命中文档巡检。与队列同一权限口径。
 	if h.KnowledgeQuality != nil {
-		analytics := tenants.Group("/analytics")
+		analytics := tenants.Group("/analytics", g.PathTenantMatch())
 		analytics.GET("/zero-hit-docs", g.AdminOrSystemAdmin(), h.KnowledgeQuality.ZeroHitDocs)
 		// 手动触发一轮有效期扫描（部署后立即验证 / 验收用；生产由每日
 		// ticker 驱动）。只提醒，绝不删除文档。

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/url"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -489,6 +491,10 @@ func TestBudgetQuotaEvaluate80PercentOnceAndThreeOverLimitActions(t *testing.T) 
 	require.False(t, d.Blocked)
 	require.Equal(t, types.BudgetActionWarnOnly, d.Action)
 	require.NotEmpty(t, d.WarningHeader)
+	require.False(t, strings.Contains(d.WarningHeader, "+"), "WarningHeader 必须用 PathEscape（空格编码为 %%20，不得出现字面 +）")
+	decodedWarn, decErr := url.PathUnescape(d.WarningHeader)
+	require.NoError(t, decErr)
+	require.Contains(t, decodedWarn, "当月 部门月度预算 已达")
 
 	// 100% 策略 2：downgrade_pool
 	actPool := string(types.BudgetActionDowngradePool)

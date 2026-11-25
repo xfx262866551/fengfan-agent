@@ -1289,11 +1289,11 @@ func (s *BudgetQuotaService) Evaluate(
 				)
 			case types.BudgetActionDowngradePool:
 				d.DowngradePoolID = q.DowngradePoolID
-				d.WarningHeader = url.QueryEscape(
+				d.WarningHeader = url.PathEscape(
 					fmt.Sprintf("当月 %s 已达 %d%%，已自动切换至轻量备用模型池继续服务。", label, pct),
 				)
 			case types.BudgetActionWarnOnly:
-				d.WarningHeader = url.QueryEscape(
+				d.WarningHeader = url.PathEscape(
 					fmt.Sprintf("当月 %s 已达 %d%%（仅告警放行），请注意控制用量。", label, pct),
 				)
 			}

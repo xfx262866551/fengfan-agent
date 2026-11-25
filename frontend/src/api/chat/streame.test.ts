@@ -145,6 +145,19 @@ test('429 budget block error surfaces readable backend message and X-Budget-Warn
       },
     })
     assert.equal(stream.budgetWarning.value, '当月 部门月度预算 已达 100%（仅告警放行）')
+
+    // QueryEscape 兼容回归：即使头部出现 '+' 也必须还原为空格而非字面 '+'。
+    await opts.onopen({
+      ok: true,
+      status: 200,
+      headers: {
+        get: (name: string) =>
+          name === 'X-Budget-Warning'
+            ? `当月+${encodeURIComponent('部门月度预算')}+已达+100%25`
+            : null,
+      },
+    })
+    assert.equal(stream.budgetWarning.value, '当月 部门月度预算 已达 100%')
   } finally {
     void prevImpl
     void nextResponse
