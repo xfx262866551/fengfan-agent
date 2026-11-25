@@ -4743,7 +4743,11 @@ export default {
         },
         outcome: {
           success: 'Успешно',
-          denied: 'Отказано'
+          denied: 'Отказано',
+          failed: 'Ошибка',
+          accepted: 'Принято',
+          partial: 'Частично',
+          canceled: 'Отменено'
         },
         action: {
           'system.setting_changed': 'Изменена системная настройка',

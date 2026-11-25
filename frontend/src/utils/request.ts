@@ -151,12 +151,14 @@ instance.interceptors.response.use(
         const text = (await error.response.data.text()).trim();
         if (text.startsWith('{') || text.startsWith('[') || error.response.data.type.includes('json')) {
           error.response.data = JSON.parse(text);
+        } else if (text) {
+          error.response.data = text;
         }
       } catch {
         // 非法 JSON 继续使用原有错误处理。
       }
     }
-    
+
     // 公开接口（auto-setup / login / register / oidc）的 401 不走 refresh 逻辑，直接返回错误
     if ((error.response.status === 401 || error.response.status === 403) && isPublicAuthRequest(originalRequest?.url)) {
       const { status, data } = error.response;

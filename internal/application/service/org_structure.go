@@ -649,12 +649,18 @@ func (s *orgStructureService) ListCompanyMembers(
 			logger.Warnf(ctx, "ListCompanyMembers batch user lookup failed: %v", err)
 		}
 	}
+	activeMembers := make([]*types.CompanyMemberInfo, 0, len(raw))
 	for _, info := range raw {
 		if user, ok := usersByID[info.UserID]; ok && user != nil {
+			if !user.IsActive {
+				continue
+			}
 			info.Username = user.Username
 			info.Email = user.Email
 		}
+		activeMembers = append(activeMembers, info)
 	}
+	raw = activeMembers
 	sort.SliceStable(raw, func(i, j int) bool {
 		left := strings.ToLower(raw[i].Username + "\x00" + raw[i].Email)
 		right := strings.ToLower(raw[j].Username + "\x00" + raw[j].Email)

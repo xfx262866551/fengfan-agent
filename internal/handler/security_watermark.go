@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"encoding/json"
 	"net/http"
 
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
@@ -89,28 +88,6 @@ func (h *SecurityWatermarkHandler) UpdateWatermarkSetting(c *gin.Context) {
 		logger.Errorf(ctx, "[security-watermark] update failed: %v", err)
 		c.Error(apperrors.NewInternalServerError(err.Error()))
 		return
-	}
-	if h.auditSvc != nil {
-		actorID, _ := types.UserIDFromContext(ctx)
-		tenantID := uint64(0)
-		if t, ok := types.TenantInfoFromContext(ctx); ok && t != nil {
-			tenantID = t.ID
-		}
-		detailsBytes, _ := json.Marshal(map[string]any{"enabled": req.Enabled})
-		_ = h.auditSvc.Log(ctx, &types.AuditLog{
-			TenantID:      tenantID,
-			ActorUserID:   actorID,
-			ActorRole:     string(types.TenantRoleFromContext(ctx)),
-			Action:        types.AuditActionSystemSettingChanged,
-			ScopeType:     "security",
-			ScopeID:       securityWatermarkSettingKey,
-			TargetType:    "system_setting",
-			TargetID:      securityWatermarkSettingKey,
-			RequestPath:   c.FullPath(),
-			RequestMethod: c.Request.Method,
-			Outcome:       types.AuditOutcomeSuccess,
-			Details:       types.JSON(detailsBytes),
-		})
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,

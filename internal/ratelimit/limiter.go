@@ -13,7 +13,10 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-const localCleanupInterval = time.Minute
+const (
+	localCleanupInterval   = time.Minute
+	defaultLocalMaxEntries = 50000
+)
 
 // rateLimitScript atomically prunes expired ZSET members, checks the count,
 // and conditionally records a new hit. Returns {allowed (1|0), retryAfterMs}.
@@ -150,15 +153,65 @@ func (l *Limiter) StartCleanup(stopCh <-chan struct{}) {
 type localEntry struct {
 	mu         sync.Mutex
 	timestamps []time.Time
+	lastAccess time.Time
 	deleted    bool
 }
 
 type localLimiter struct {
-	entries sync.Map // key -> *localEntry
+	entries    sync.Map // key -> *localEntry
+	entryCount atomic.Int64
+	maxEntries int64
 }
 
 func newLocalLimiter() *localLimiter {
-	return &localLimiter{}
+	return &localLimiter{maxEntries: defaultLocalMaxEntries}
+}
+
+func (l *localLimiter) evictForCapacityLocked(window time.Duration) {
+	cutoff := time.Now().Add(-window)
+	l.entries.Range(func(key, val any) bool {
+		entry := val.(*localEntry)
+		entry.mu.Lock()
+		allExpired := len(entry.timestamps) == 0
+		if !allExpired {
+			allExpired = true
+			for _, t := range entry.timestamps {
+				if t.After(cutoff) {
+					allExpired = false
+					break
+				}
+			}
+		}
+		if allExpired && !entry.deleted {
+			entry.deleted = true
+			if l.entries.CompareAndDelete(key, entry) {
+				l.entryCount.Add(-1)
+			}
+		}
+		entry.mu.Unlock()
+		return true
+	})
+
+	maxCap := l.maxEntries
+	if maxCap <= 0 || l.entryCount.Load() < maxCap {
+		return
+	}
+	// If still at/above capacity with non-expired entries, evict oldest buckets to bound memory.
+	l.entries.Range(func(key, val any) bool {
+		if l.entryCount.Load() < maxCap {
+			return false
+		}
+		entry := val.(*localEntry)
+		entry.mu.Lock()
+		if !entry.deleted {
+			entry.deleted = true
+			if l.entries.CompareAndDelete(key, entry) {
+				l.entryCount.Add(-1)
+			}
+		}
+		entry.mu.Unlock()
+		return true
+	})
 }
 
 func (l *localLimiter) allow(key string, window time.Duration, max int) bool {
@@ -171,13 +224,26 @@ func (l *localLimiter) allowWithRetry(key string, window time.Duration, max int)
 	cutoff := now.Add(-window)
 
 	for {
-		val, _ := l.entries.LoadOrStore(key, &localEntry{})
+		val, loaded := l.entries.Load(key)
+		if !loaded {
+			if l.maxEntries > 0 && l.entryCount.Load() >= l.maxEntries {
+				l.evictForCapacityLocked(window)
+			}
+			fresh := &localEntry{lastAccess: now}
+			var stored bool
+			val, stored = l.entries.LoadOrStore(key, fresh)
+			if !stored {
+				l.entryCount.Add(1)
+			}
+		}
 		entry := val.(*localEntry)
 
 		entry.mu.Lock()
 		if entry.deleted {
 			entry.mu.Unlock()
-			l.entries.Delete(key)
+			if l.entries.CompareAndDelete(key, entry) {
+				l.entryCount.Add(-1)
+			}
 			continue
 		}
 
@@ -188,6 +254,7 @@ func (l *localLimiter) allowWithRetry(key string, window time.Duration, max int)
 			}
 		}
 		entry.timestamps = valid
+		entry.lastAccess = now
 
 		if len(entry.timestamps) >= max {
 			oldest := entry.timestamps[0]
@@ -224,9 +291,11 @@ func (l *localLimiter) startCleanup(window time.Duration, stopCh <-chan struct{}
 						break
 					}
 				}
-				if allExpired {
+				if allExpired && !entry.deleted {
 					entry.deleted = true
-					l.entries.Delete(key)
+					if l.entries.CompareAndDelete(key, entry) {
+						l.entryCount.Add(-1)
+					}
 				}
 				entry.mu.Unlock()
 				return true

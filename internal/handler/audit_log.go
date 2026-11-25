@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -284,17 +285,18 @@ func (h *AuditLogHandler) ListSystemAuditLog(c *gin.Context) {
 const maxAuditExportRows = 5000
 
 type auditPurgeRequest struct {
-	RetentionDays int `json:"retention_days"`
+	RetentionDays *int `json:"retention_days"`
 }
 
 // ExportTenantAuditLog exports a tenant's audit log as CSV (Excel formula-injection sanitized) or JSONL.
 // Strictly restricted to company root administrators (non-company-admin -> 403).
+// Filter (UnscopedOnly=true) matches ListTenantAuditLog so both views stay consistent.
 func (h *AuditLogHandler) ExportTenantAuditLog(c *gin.Context) {
 	tenantID, ok := parseTenantIDFromPath(c)
 	if !ok {
 		return
 	}
-	h.exportAuditLog(c, tenantID, false, fmt.Sprintf("tenant-%d", tenantID))
+	h.exportAuditLog(c, tenantID, true, fmt.Sprintf("tenant-%d", tenantID))
 }
 
 // ExportSystemAuditLog exports system-scope (tenant_id=0) audit logs as CSV or JSONL.
@@ -303,18 +305,19 @@ func (h *AuditLogHandler) ExportSystemAuditLog(c *gin.Context) {
 	h.exportAuditLog(c, 0, false, "system")
 }
 
-// PurgeTenantAuditLog triggers audit retention cleanup for a company root admin.
+// PurgeTenantAuditLog triggers tenant-scoped audit retention cleanup for a company root admin.
+// Strictly deletes only rows belonging to the target tenant (never touches tenant_id=0 or other tenants).
 func (h *AuditLogHandler) PurgeTenantAuditLog(c *gin.Context) {
 	tenantID, ok := parseTenantIDFromPath(c)
 	if !ok {
 		return
 	}
-	h.purgeAuditLog(c, tenantID)
+	h.purgeAuditLog(c, tenantID, true)
 }
 
-// PurgeSystemAuditLog triggers audit retention cleanup from the system-admin audit view.
+// PurgeSystemAuditLog triggers platform-wide audit retention cleanup from the system-admin audit view.
 func (h *AuditLogHandler) PurgeSystemAuditLog(c *gin.Context) {
-	h.purgeAuditLog(c, 0)
+	h.purgeAuditLog(c, 0, false)
 }
 
 func (h *AuditLogHandler) exportAuditLog(c *gin.Context, tenantID uint64, unscopedOnly bool, label string) {
@@ -398,7 +401,7 @@ func (h *AuditLogHandler) exportAuditLog(c *gin.Context, tenantID uint64, unscop
 			c.Error(errors.NewInternalServerError(err.Error()))
 			return
 		}
-		payload = buf.Bytes()
+		payload = append([]byte{0xEF, 0xBB, 0xBF}, buf.Bytes()...)
 		contentType = "text/csv; charset=utf-8"
 		filename = fmt.Sprintf("audit-logs-%s.csv", label)
 	} else {
@@ -430,7 +433,7 @@ func (h *AuditLogHandler) exportAuditLog(c *gin.Context, tenantID uint64, unscop
 		ActorUserID:   actorID,
 		ActorRole:     string(types.TenantRoleFromContext(ctx)),
 		Action:        types.AuditActionAuditExported,
-		ScopeType:     "audit_log",
+		ScopeType:     "",
 		ScopeID:       label,
 		RequestPath:   c.FullPath(),
 		RequestMethod: c.Request.Method,
@@ -442,34 +445,52 @@ func (h *AuditLogHandler) exportAuditLog(c *gin.Context, tenantID uint64, unscop
 	c.Data(http.StatusOK, contentType, payload)
 }
 
-func (h *AuditLogHandler) purgeAuditLog(c *gin.Context, tenantID uint64) {
+func (h *AuditLogHandler) purgeAuditLog(c *gin.Context, tenantID uint64, tenantScoped bool) {
 	ctx := c.Request.Context()
 	if !callerIsCompanyAdmin(ctx, h.orgService) {
 		c.Error(errors.NewForbiddenError("仅公司管理员可执行审计日志保留清理"))
 		return
 	}
 	var req auditPurgeRequest
-	if c.Request.Body != nil && c.Request.ContentLength > 0 {
-		if err := c.ShouldBindJSON(&req); err != nil {
+	if c.Request.Body != nil {
+		dec := json.NewDecoder(c.Request.Body)
+		if err := dec.Decode(&req); err != nil && err != io.EOF {
 			c.Error(errors.NewBadRequestError("请求体格式错误"))
 			return
 		}
 	}
-	days := req.RetentionDays
-	if days <= 0 && h.retentionRunner != nil {
-		days = h.retentionRunner.RetentionDays()
-	}
-	if days <= 0 || days > 3650 {
-		c.Error(errors.NewBadRequestError("请提供有效的保留天数（1-3650）或配置全局审计保留天数"))
-		return
+	var days int
+	if req.RetentionDays != nil {
+		days = *req.RetentionDays
+		if days < 1 || days > 3650 {
+			c.Error(errors.NewBadRequestError("保留天数必须在 1-3650 之间"))
+			return
+		}
+	} else {
+		if h.retentionRunner != nil {
+			days = h.retentionRunner.RetentionDays()
+		}
+		if days < 1 || days > 3650 {
+			c.Error(errors.NewBadRequestError("请提供有效的保留天数（1-3650）或配置全局审计保留天数"))
+			return
+		}
 	}
 
 	var deleted int64
 	var err error
-	if h.retentionRunner != nil {
-		deleted, err = h.retentionRunner.PurgeNow(ctx, days)
+	if tenantScoped {
+		tenantIDs := []uint64{tenantID}
+		if h.retentionRunner != nil {
+			deleted, err = h.retentionRunner.PurgeForTenantsNow(ctx, tenantIDs, days)
+		} else {
+			deleted, err = h.auditService.PurgeForTenants(ctx, tenantIDs, days)
+		}
 	} else {
-		deleted, err = h.auditService.Purge(ctx, days)
+		if h.retentionRunner != nil {
+			deleted, err = h.retentionRunner.PurgeNow(ctx, days)
+		} else {
+			deleted, err = h.auditService.Purge(ctx, days)
+		}
 	}
 	if err != nil {
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{"retention_days": days})
@@ -487,7 +508,7 @@ func (h *AuditLogHandler) purgeAuditLog(c *gin.Context, tenantID uint64) {
 		ActorUserID:   actorID,
 		ActorRole:     string(types.TenantRoleFromContext(ctx)),
 		Action:        types.AuditActionAuditPurged,
-		ScopeType:     "audit_log",
+		ScopeType:     "",
 		ScopeID:       strconv.Itoa(days),
 		RequestPath:   c.FullPath(),
 		RequestMethod: c.Request.Method,

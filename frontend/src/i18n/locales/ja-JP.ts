@@ -5933,7 +5933,11 @@ export default {
         purgeFailed: '監査ログの削除に失敗しました',
         outcome: {
           success: '成功',
-          denied: '拒否'
+          denied: '拒否',
+          failed: '失敗',
+          accepted: '受付済み',
+          partial: '一部成功',
+          canceled: 'キャンセル済み'
         },
         target: {
           bulkQuota: '一括同期: デフォルトのストレージクォータ',

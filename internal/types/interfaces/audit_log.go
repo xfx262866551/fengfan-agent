@@ -48,6 +48,9 @@ type AuditLogRepository interface {
 	// Implementations should delete in a single statement (no per-row
 	// fetch) so the long-tail cost stays at "one DELETE per sweep".
 	DeleteOlderThan(ctx context.Context, cutoff time.Time) (int64, error)
+	// DeleteOlderThanForTenants removes audit rows older than cutoff only within
+	// the specified non-zero tenant IDs (never touching tenant_id=0).
+	DeleteOlderThanForTenants(ctx context.Context, tenantIDs []uint64, cutoff time.Time) (int64, error)
 }
 
 // AuditLogService is the high-level audit API the rest of the codebase
@@ -74,4 +77,7 @@ type AuditLogService interface {
 	// which keeps the daily sweep cheap when retention is disabled.
 	// Returns rows deleted; transient repo errors propagate.
 	Purge(ctx context.Context, retentionDays int) (int64, error)
+	// PurgeForTenants deletes rows older than retentionDays only within the
+	// given non-zero tenant IDs (never touching system-scope tenant_id=0).
+	PurgeForTenants(ctx context.Context, tenantIDs []uint64, retentionDays int) (int64, error)
 }

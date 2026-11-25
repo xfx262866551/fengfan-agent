@@ -106,6 +106,7 @@ func (s *customAgentService) CreateAgent(ctx context.Context, agent *types.Custo
 	agent.IsBuiltin = false
 
 	// Set defaults
+	agent.Config.ArchivedReadOnly = false
 	agent.EnsureCreationDefaults()
 	if err := agent.Config.QuestionSuggestions.Validate(); err != nil {
 		return nil, err
@@ -310,6 +311,7 @@ func (s *customAgentService) UpdateAgent(
 		return nil, err
 	}
 	existingAgent.Config = agent.Config
+	existingAgent.Config.ArchivedReadOnly = false
 	existingAgent.UpdatedAt = time.Now()
 
 	// Ensure defaults
@@ -517,6 +519,7 @@ func (s *customAgentService) CopyAgent(ctx context.Context, id string) (*types.C
 	}
 
 	// Ensure defaults
+	newAgent.Config.ArchivedReadOnly = false
 	newAgent.EnsureDefaults()
 
 	logger.Infof(ctx, "Copying agent, source ID: %s, new ID: %s", id, newAgent.ID)

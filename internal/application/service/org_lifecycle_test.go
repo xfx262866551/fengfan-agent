@@ -346,6 +346,207 @@ func TestOrgLifecycleTransferDepartmentRevokesOrKeepsGrants(t *testing.T) {
 	assert.Equal(t, types.KBGrantStatusActive, keptGrant.Status)
 }
 
+func TestOrgLifecycleTransferDepartmentSQLiteUniqueIndexRoundTripAndInactiveRevival(t *testing.T) {
+	h := newLifecycleHarness(t)
+	ctx := context.Background()
+	adminCaller := types.Caller{TenantID: 1, UserID: "admin-1", Role: types.TenantRoleOwner}
+
+	// Simulate SQLite production unique index on (user_id, tenant_id) without partial WHERE clause.
+	require.NoError(t, h.db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_tenant_members_user_tenant_unique ON tenant_members(user_id, tenant_id)").Error)
+
+	// 11 -> 12 -> 11 round-trip must succeed by reviving the soft-deleted row.
+	_, err := h.svc.TransferDepartment(ctx, adminCaller, "emp-a", &types.TransferDepartmentRequest{
+		TargetDepartmentID: 12,
+		Role:               "contributor",
+	})
+	require.NoError(t, err)
+
+	resBack, err := h.svc.TransferDepartment(ctx, adminCaller, "emp-a", &types.TransferDepartmentRequest{
+		TargetDepartmentID: 11,
+		Role:               "admin",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, uint64(11), resBack.TargetDepartmentID)
+
+	// Inactive historical row in target department (dept 12) must also revive to active instead of failing UNIQUE constraint.
+	require.NoError(t, h.db.Model(&types.TenantMember{}).
+		Where("user_id = ? AND tenant_id = ?", "emp-a", uint64(12)).
+		Update("status", "suspended").Error)
+	resRevive, err := h.svc.TransferDepartment(ctx, adminCaller, "emp-a", &types.TransferDepartmentRequest{
+		TargetDepartmentID: 12,
+		Role:               "viewer",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, uint64(12), resRevive.TargetDepartmentID)
+
+	var revived types.TenantMember
+	require.NoError(t, h.db.Where("user_id = ? AND tenant_id = ?", "emp-a", uint64(12)).First(&revived).Error)
+	assert.Equal(t, types.TenantMemberStatusActive, revived.Status)
+	assert.Equal(t, types.TenantRoleViewer, revived.Role)
+}
+
+func TestOrgLifecycleOffboardPreventsPrivilegeEscalation(t *testing.T) {
+	h := newLifecycleHarness(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	// Create second root Owner (who is also a SystemAdmin) and a plain root Admin.
+	require.NoError(t, h.db.Create(&types.User{
+		ID: "owner-2", Username: "RootOwner2", Email: "owner2@fengfan.local", PasswordHash: "x", TenantID: 1, IsActive: true, IsSystemAdmin: true,
+	}).Error)
+	require.NoError(t, h.db.Create(&types.User{
+		ID: "root-admin-plain", Username: "RootAdmin", Email: "radmin@fengfan.local", PasswordHash: "x", TenantID: 1, IsActive: true, IsSystemAdmin: false,
+	}).Error)
+	require.NoError(t, h.db.Create(&types.User{
+		ID: "sysadmin-2", Username: "SysAdmin2", Email: "sys2@fengfan.local", PasswordHash: "x", TenantID: 11, IsActive: true, IsSystemAdmin: true,
+	}).Error)
+	require.NoError(t, h.db.Create(&types.TenantMember{
+		UserID: "owner-2", TenantID: 1, Role: types.TenantRoleOwner, Status: types.TenantMemberStatusActive, JoinedAt: now,
+	}).Error)
+	require.NoError(t, h.db.Create(&types.TenantMember{
+		UserID: "root-admin-plain", TenantID: 1, Role: types.TenantRoleAdmin, Status: types.TenantMemberStatusActive, JoinedAt: now,
+	}).Error)
+	require.NoError(t, h.db.Create(&types.TenantMember{
+		UserID: "sysadmin-2", TenantID: 11, Role: types.TenantRoleContributor, Status: types.TenantMemberStatusActive, JoinedAt: now,
+	}).Error)
+
+	plainAdminCaller := types.Caller{TenantID: 1, UserID: "root-admin-plain", Role: types.TenantRoleAdmin}
+
+	// Root Admin trying to offboard root Owner (even with 2 active root Owners) -> 403 Forbidden.
+	_, err := h.svc.OffboardMember(ctx, plainAdminCaller, "owner-2", &types.OffboardMemberRequest{
+		AssetStrategy: types.OffboardAssetStrategyArchive,
+	})
+	requireForbiddenError(t, err)
+
+	// Root Admin (non-SystemAdmin) trying to offboard a SystemAdmin (even with 2+ SystemAdmins) -> 403 Forbidden.
+	_, err = h.svc.OffboardMember(ctx, plainAdminCaller, "sysadmin-2", &types.OffboardMemberRequest{
+		AssetStrategy: types.OffboardAssetStrategyArchive,
+	})
+	requireForbiddenError(t, err)
+}
+
+func TestOrgLifecycleTransferDepartmentRevokesOldTokenAndRelocatesToNewDept(t *testing.T) {
+	h := newLifecycleHarness(t)
+	ctx := context.Background()
+	adminCaller := types.Caller{TenantID: 1, UserID: "admin-1", Role: types.TenantRoleOwner}
+
+	var empBefore types.User
+	require.NoError(t, h.db.Where("id = ?", "emp-a").First(&empBefore).Error)
+	oldAccess, oldRefresh, err := h.userSvc.GenerateTokens(ctx, &empBefore)
+	require.NoError(t, err)
+	require.NoError(t, h.db.Create(&types.AuthToken{
+		ID: "tok-tr-1", UserID: "emp-a", Token: oldAccess, TokenType: "access_token", ExpiresAt: time.Now().Add(time.Hour),
+	}).Error)
+	require.NoError(t, h.db.Create(&types.AuthToken{
+		ID: "tok-tr-ref", UserID: "emp-a", Token: oldRefresh, TokenType: "refresh_token", ExpiresAt: time.Now().Add(time.Hour),
+	}).Error)
+
+	res, err := h.svc.TransferDepartment(ctx, adminCaller, "emp-a", &types.TransferDepartmentRequest{
+		TargetDepartmentID: 12,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, uint64(12), res.TargetDepartmentID)
+
+	// Old JWT issued before transfer must be rejected with revocation watermark (401 on middleware, not 403 loop).
+	_, _, valErr := h.userSvc.ValidateToken(ctx, oldAccess)
+	require.Error(t, valErr)
+	_, _, refErr := h.userSvc.RefreshToken(ctx, oldRefresh)
+	require.Error(t, refErr)
+
+	// User now belongs to target department 12.
+	var empAfter types.User
+	require.NoError(t, h.db.Where("id = ?", "emp-a").First(&empAfter).Error)
+	assert.Equal(t, uint64(12), empAfter.TenantID)
+	require.NotNil(t, empAfter.TokensRevokedAfter)
+}
+
+func TestOrgLifecyclePreservesSharedAgentsAndRelocatesWikiTables(t *testing.T) {
+	h := newLifecycleHarness(t)
+	ctx := context.Background()
+	adminCaller := types.Caller{TenantID: 1, UserID: "admin-1", Role: types.TenantRoleOwner}
+
+	require.NoError(t, h.db.Exec(`
+		CREATE TABLE IF NOT EXISTS agent_shares (
+			id TEXT PRIMARY KEY, agent_id TEXT, source_tenant_id INTEGER, organization_id TEXT,
+			shared_by_user_id TEXT, permission TEXT, deleted_at DATETIME
+		);
+		CREATE TABLE IF NOT EXISTS wiki_folders (
+			id TEXT PRIMARY KEY, tenant_id INTEGER, knowledge_base_id TEXT, name TEXT, updated_at DATETIME, deleted_at DATETIME
+		);
+		CREATE TABLE IF NOT EXISTS wiki_page_revisions (
+			id TEXT PRIMARY KEY, tenant_id INTEGER, knowledge_base_id TEXT, page_id TEXT, slug TEXT, version INTEGER
+		);
+	`).Error)
+	require.NoError(t, h.db.Create(&types.KnowledgeBase{
+		ID: "kb-wiki", Name: "Wiki库", Type: "wiki", TenantID: 11, CreatorID: "emp-a", Hierarchy: types.KBHierarchyPersonal,
+	}).Error)
+	require.NoError(t, h.db.Exec(`INSERT INTO wiki_folders (id, tenant_id, knowledge_base_id, name) VALUES ('wf-1', 11, 'kb-wiki', 'Docs')`).Error)
+	require.NoError(t, h.db.Exec(`INSERT INTO wiki_page_revisions (id, tenant_id, knowledge_base_id, page_id, slug, version) VALUES ('wpr-1', 11, 'kb-wiki', 'wp-1', 'home', 1)`).Error)
+
+	// Shared dept agent vs unshared personal agent
+	require.NoError(t, h.db.Create(&types.CustomAgent{
+		ID: "ag-shared", Name: "部门共享助手", TenantID: 11, CreatedBy: "emp-a",
+	}).Error)
+	require.NoError(t, h.db.Create(&types.CustomAgent{
+		ID: "ag-private", Name: "个人私有助手", TenantID: 11, CreatedBy: "emp-a",
+	}).Error)
+	require.NoError(t, h.db.Exec(`INSERT INTO agent_shares (id, agent_id, source_tenant_id, organization_id, shared_by_user_id, permission) VALUES ('sh-1', 'ag-shared', 11, 'org-1', 'emp-a', 'viewer')`).Error)
+
+	// Transfer emp-a 11 -> 12: shared agent stays at 11, private agent moves to 12, wiki child tables move to 12.
+	trRes, err := h.svc.TransferDepartment(ctx, adminCaller, "emp-a", &types.TransferDepartmentRequest{TargetDepartmentID: 12})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"ag-private"}, trRes.MovedCustomAgentIDs)
+	assert.Equal(t, []string{"ag-shared"}, trRes.PreservedAgentIDs)
+
+	var agShared, agPrivate types.CustomAgent
+	require.NoError(t, h.db.Where("id = ?", "ag-shared").First(&agShared).Error)
+	require.NoError(t, h.db.Where("id = ?", "ag-private").First(&agPrivate).Error)
+	assert.Equal(t, uint64(11), agShared.TenantID)
+	assert.Equal(t, uint64(12), agPrivate.TenantID)
+
+	var wfTenant, wprTenant uint64
+	require.NoError(t, h.db.Raw("SELECT tenant_id FROM wiki_folders WHERE id = 'wf-1'").Scan(&wfTenant).Error)
+	require.NoError(t, h.db.Raw("SELECT tenant_id FROM wiki_page_revisions WHERE id = 'wpr-1'").Scan(&wprTenant).Error)
+	assert.Equal(t, uint64(12), wfTenant)
+	assert.Equal(t, uint64(12), wprTenant)
+
+	// Now offboard emp-a (archive): shared agent at 11 keeps tenant_id=11, ArchivedReadOnly=false, agent_shares intact; private archived at root 1.
+	offRes, err := h.svc.OffboardMember(ctx, adminCaller, "emp-a", &types.OffboardMemberRequest{
+		AssetStrategy: types.OffboardAssetStrategyArchive,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"ag-shared"}, offRes.PreservedAgentIDs)
+	assert.Equal(t, []string{"ag-private"}, offRes.ArchivedAgentIDs)
+	require.NoError(t, h.db.Where("id = ?", "ag-shared").First(&agShared).Error)
+	assert.Equal(t, uint64(11), agShared.TenantID)
+	assert.False(t, agShared.Config.ArchivedReadOnly)
+	var shareCount int64
+	require.NoError(t, h.db.Raw("SELECT count(*) FROM agent_shares WHERE id = 'sh-1' AND deleted_at IS NULL").Scan(&shareCount).Error)
+	assert.Equal(t, int64(1), shareCount)
+
+	// ArchivedReadOnly flag is stripped on CreateAgent/CopyAgent.
+	agSvc := NewCustomAgentService(repository.NewCustomAgentRepository(h.db), nil, nil, nil, nil, nil, nil, nil)
+	ctx12 := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(12))
+	created, err := agSvc.CreateAgent(ctx12, &types.CustomAgent{
+		Name:   "测试新建",
+		Config: types.CustomAgentConfig{AgentMode: types.AgentModeQuickAnswer, ArchivedReadOnly: true},
+	})
+	require.NoError(t, err)
+	assert.False(t, created.Config.ArchivedReadOnly)
+
+	// ListCompanyMembers excludes inactive (offboarded) users.
+	orgSvc := NewOrgStructureService(
+		repository.NewTenantRepository(h.db), nil,
+		NewTenantMemberService(repository.NewTenantMemberRepository(h.db), nil, nil, nil),
+		&stubOrgEnabledSettings{}, nil, h.userSvc, nil, h.db,
+	)
+	members, err := orgSvc.ListCompanyMembers(ctx, adminCaller)
+	require.NoError(t, err)
+	for _, m := range members {
+		assert.NotEqual(t, "emp-a", m.UserID)
+	}
+}
+
 func requireForbiddenError(t *testing.T, err error) {
 	t.Helper()
 	requireAppCode(t, err, http.StatusForbidden)

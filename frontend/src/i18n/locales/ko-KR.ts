@@ -4743,7 +4743,11 @@ export default {
         },
         outcome: {
           success: '성공',
-          denied: '거부'
+          denied: '거부',
+          failed: '실패',
+          accepted: '접수됨',
+          partial: '부분 성공',
+          canceled: '취소됨'
         },
         action: {
           'system.setting_changed': '시스템 설정 변경',

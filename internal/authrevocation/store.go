@@ -22,6 +22,7 @@ const (
 type cacheEntry struct {
 	revokedUnix int64
 	expiresAt   time.Time
+	checkedAt   time.Time
 	isPositive  bool
 }
 
@@ -104,6 +105,7 @@ func (s *Store) MarkLocal(userID string, revokedAt time.Time) {
 	s.entries[userID] = cacheEntry{
 		revokedUnix: revUnix,
 		expiresAt:   now.Add(s.positiveTTL),
+		checkedAt:   now,
 		isPositive:  true,
 	}
 }
@@ -118,6 +120,23 @@ func (s *Store) ClearLocal(userID string) {
 	s.mu.Unlock()
 }
 
+// Clear 清除本地与 Redis 中的吊销缓存条目（用于账号重新启用时刷新缓存）。
+func (s *Store) Clear(ctx context.Context, userID string) error {
+	if s == nil || strings.TrimSpace(userID) == "" {
+		return nil
+	}
+	s.ClearLocal(userID)
+	if s.redis == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	rctx, cancel := context.WithTimeout(ctx, redisOpTimeout)
+	defer cancel()
+	return s.redis.Del(rctx, s.keyPrefix+userID).Err()
+}
+
 // IsRevoked 检查给定用户与 iatUnix 的令牌是否已被吊销。
 func (s *Store) IsRevoked(ctx context.Context, userID string, iatUnix int64) bool {
 	if s == nil || strings.TrimSpace(userID) == "" {
@@ -129,9 +148,16 @@ func (s *Store) IsRevoked(ctx context.Context, userID string, iatUnix int64) boo
 	s.mu.RUnlock()
 	if ok && now.Before(entry.expiresAt) {
 		if entry.isPositive {
-			return iatUnix <= 0 || iatUnix <= entry.revokedUnix
+			if iatUnix <= 0 || iatUnix <= entry.revokedUnix {
+				return true
+			}
+			// 账号重启用后再登录产生的新 JWT（iatUnix > revokedUnix）：若超过短效回查窗口则回查 Redis。
+			if s.redis == nil || now.Sub(entry.checkedAt) < s.negativeTTL {
+				return false
+			}
+		} else {
+			return false
 		}
-		return false
 	}
 
 	if s.redis == nil {
@@ -159,6 +185,7 @@ func (s *Store) IsRevoked(ctx context.Context, userID string, iatUnix int64) boo
 		}
 		s.entries[userID] = cacheEntry{
 			expiresAt:  now.Add(s.negativeTTL),
+			checkedAt:  now,
 			isPositive: false,
 		}
 		s.mu.Unlock()

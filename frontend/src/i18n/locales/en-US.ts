@@ -5933,7 +5933,11 @@ export default {
         purgeFailed: 'Failed to purge audit logs',
         outcome: {
           success: 'Success',
-          denied: 'Denied'
+          denied: 'Denied',
+          failed: 'Failed',
+          accepted: 'Accepted',
+          partial: 'Partial',
+          canceled: 'Canceled'
         },
         target: {
           bulkQuota: 'Bulk sync: default storage quota',

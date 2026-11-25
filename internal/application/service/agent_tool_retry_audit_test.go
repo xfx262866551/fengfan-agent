@@ -36,6 +36,9 @@ func (f *fakeAuditSink) List(
 }
 
 func (f *fakeAuditSink) Purge(context.Context, int) (int64, error) { return 0, nil }
+func (f *fakeAuditSink) PurgeForTenants(context.Context, []uint64, int) (int64, error) {
+	return 0, nil
+}
 
 func retryAuditContext() context.Context {
 	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(7))

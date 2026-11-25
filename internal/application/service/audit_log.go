@@ -168,3 +168,11 @@ func (s *auditLogService) Purge(ctx context.Context, retentionDays int) (int64, 
 	cutoff := s.now().Add(-time.Duration(retentionDays) * 24 * time.Hour)
 	return s.repo.DeleteOlderThan(ctx, cutoff)
 }
+
+func (s *auditLogService) PurgeForTenants(ctx context.Context, tenantIDs []uint64, retentionDays int) (int64, error) {
+	if retentionDays <= 0 || len(tenantIDs) == 0 {
+		return 0, nil
+	}
+	cutoff := s.now().Add(-time.Duration(retentionDays) * 24 * time.Hour)
+	return s.repo.DeleteOlderThanForTenants(ctx, tenantIDs, cutoff)
+}

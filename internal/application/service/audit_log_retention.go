@@ -203,3 +203,17 @@ func (r *AuditLogRetentionRunner) PurgeNow(ctx context.Context, days int) (int64
 	}
 	return r.svc.Purge(ctx, days)
 }
+
+// PurgeForTenantsNow purges expired audit logs scoped strictly to the given non-zero tenant IDs.
+func (r *AuditLogRetentionRunner) PurgeForTenantsNow(ctx context.Context, tenantIDs []uint64, days int) (int64, error) {
+	if r == nil || r.svc == nil || len(tenantIDs) == 0 {
+		return 0, nil
+	}
+	if days <= 0 {
+		days = r.retentionDays
+	}
+	if days <= 0 {
+		return 0, nil
+	}
+	return r.svc.PurgeForTenants(ctx, tenantIDs, days)
+}

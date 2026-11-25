@@ -120,7 +120,7 @@
             </template>
             <template #outcome="{ row }">
               <t-tag :theme="auditOutcomeTheme(row.outcome)" size="small" variant="light">
-                {{ t(`system.globalSettings.audit.outcome.${row.outcome}`) }}
+                {{ formatAuditOutcome(row.outcome) }}
               </t-tag>
             </template>
           </t-table>
@@ -351,14 +351,35 @@ function auditActionTheme(
   }
 }
 
-function auditOutcomeTheme(o: AuditOutcome): 'success' | 'danger' | 'default' {
-  if (o === 'denied') return 'danger'
+function auditOutcomeTheme(o: AuditOutcome): 'success' | 'danger' | 'warning' | 'default' {
+  if (o === 'denied' || o === 'failed') return 'danger'
+  if (o === 'partial') return 'warning'
   if (o === 'success') return 'success'
   return 'default'
 }
 
+function formatAuditOutcome(outcome: AuditOutcome | string): string {
+  const sysKey = `system.globalSettings.audit.outcome.${outcome}`
+  if (te(sysKey)) return t(sysKey)
+  const tenantKey = `tenantMember.audit.outcome.${outcome}`
+  if (te(tenantKey)) return t(tenantKey)
+  return String(outcome || '-')
+}
+
 function formatAuditAction(action: AuditAction): string {
-  return auditActionLabel({ tm }, AUDIT_ACTION_I18N_ROOTS.systemGlobal, action)
+  const primaryRoot =
+    auditScope.value === 'tenant' ? AUDIT_ACTION_I18N_ROOTS.tenantMember : AUDIT_ACTION_I18N_ROOTS.systemGlobal
+  const secondaryRoot =
+    auditScope.value === 'tenant' ? AUDIT_ACTION_I18N_ROOTS.systemGlobal : AUDIT_ACTION_I18N_ROOTS.tenantMember
+  const primaryLabel = auditActionLabel({ tm }, primaryRoot, action)
+  if (primaryLabel && primaryLabel !== action) {
+    return primaryLabel
+  }
+  const secondaryLabel = auditActionLabel({ tm }, secondaryRoot, action)
+  if (secondaryLabel && secondaryLabel !== action) {
+    return secondaryLabel
+  }
+  return primaryLabel || String(action)
 }
 
 function auditActorLabel(userId: string): string {
@@ -515,7 +536,7 @@ function auditSummaryFields(row: AuditLog): AuditDetailField[] {
     {
       key: 'outcome',
       label: t('system.globalSettings.audit.columns.outcome'),
-      value: t(`system.globalSettings.audit.outcome.${row.outcome}`),
+      value: formatAuditOutcome(row.outcome),
     },
   ]
 
@@ -737,6 +758,15 @@ watch(
     attachAuditInfiniteScroll()
   },
   { flush: 'post' },
+)
+
+watch(
+  activeTenantId,
+  (next, prev) => {
+    if (auditScope.value === 'tenant' && next !== prev && next > 0) {
+      reloadAuditLog()
+    }
+  },
 )
 
 onMounted(async () => {

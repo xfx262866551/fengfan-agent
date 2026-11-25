@@ -907,7 +907,14 @@ var (
 // SetUserActive changes status and revokes sessions atomically with the
 // repository's self-disable and last-active-admin guards.
 func (s *userService) SetUserActive(ctx context.Context, userID, actorID string, active bool) (*types.User, error) {
-	return s.userRepo.SetUserActive(ctx, userID, actorID, active)
+	u, err := s.userRepo.SetUserActive(ctx, userID, actorID, active)
+	if err != nil {
+		return nil, err
+	}
+	if active && s.revocationStore != nil {
+		_ = s.revocationStore.Clear(ctx, userID)
+	}
+	return u, nil
 }
 
 // ListAllUsers lists every platform user newest-first for the system-admin

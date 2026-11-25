@@ -246,6 +246,7 @@ type OffboardMemberResult struct {
 	ArchivedKBIDs       []string  `json:"archived_kb_ids"`
 	TransferredAgentIDs []string  `json:"transferred_agent_ids"`
 	ArchivedAgentIDs    []string  `json:"archived_agent_ids"`
+	PreservedAgentIDs   []string  `json:"preserved_agent_ids,omitempty"`
 	RemovedTenantIDs    []uint64  `json:"removed_tenant_ids"`
 }
 
@@ -270,4 +271,5 @@ type TransferDepartmentResult struct {
 	RevokedGrantsCount      int64    `json:"revoked_grants_count"`
 	MovedPersonalKBIDs      []string `json:"moved_personal_kb_ids"`
 	MovedCustomAgentIDs     []string `json:"moved_custom_agent_ids"`
+	PreservedAgentIDs       []string `json:"preserved_agent_ids,omitempty"`
 }

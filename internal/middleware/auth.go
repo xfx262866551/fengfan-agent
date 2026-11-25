@@ -227,17 +227,12 @@ func AuthWithRevocation(
 		bearerPresented := false
 		if token, ok := bearerToken(c); ok {
 			bearerPresented = true
-			uid, iatUnix, hasClaims := extractJWTSubjectAndIAT(token)
-			if hasClaims && store != nil && store.IsRevoked(c.Request.Context(), uid, iatUnix) {
-				logger.Warnf(c.Request.Context(), "[auth] bearer token rejected by revocation watermark: user=%s", uid)
-				c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized: token has been revoked"})
-				c.Abort()
-				return
-			}
 			user, jwtTenantID, err := userService.ValidateToken(c.Request.Context(), token)
 			if err == nil && user != nil {
-				if !user.IsActive {
-					c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized: account is disabled"})
+				_, iatUnix, hasClaims := extractJWTSubjectAndIAT(token)
+				if !user.IsActive ||
+					(store != nil && store.IsRevoked(c.Request.Context(), user.ID, iatUnix)) {
+					c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized: invalid or expired token"})
 					c.Abort()
 					return
 				}
@@ -245,7 +240,7 @@ func AuthWithRevocation(
 					if store != nil {
 						store.MarkLocal(user.ID, *user.TokensRevokedAfter)
 					}
-					c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized: token has been revoked"})
+					c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized: invalid or expired token"})
 					c.Abort()
 					return
 				}

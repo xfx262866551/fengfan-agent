@@ -50,33 +50,33 @@ func NewOrgLifecycleService(
 
 func (s *orgLifecycleService) requireCompanyRootAdmin(
 	ctx context.Context, caller types.Caller,
-) (*types.Tenant, []*types.Tenant, error) {
+) (*types.Tenant, []*types.Tenant, *types.TenantMember, error) {
 	if caller.UserID == "" {
-		return nil, nil, werrors.NewUnauthorizedError("未登录")
+		return nil, nil, nil, werrors.NewUnauthorizedError("未登录")
 	}
 	if s.tenantRepo == nil || s.memberSvc == nil || s.db == nil {
-		return nil, nil, werrors.NewInternalServerError("组织生命周期服务未初始化")
+		return nil, nil, nil, werrors.NewInternalServerError("组织生命周期服务未初始化")
 	}
 	root, err := s.tenantRepo.GetCompanyRootTenant(ctx)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if root == nil {
-		return nil, nil, werrors.NewForbiddenError("公司根租户不存在，仅公司管理员可执行此操作")
+		return nil, nil, nil, werrors.NewForbiddenError("公司根租户不存在，仅公司管理员可执行此操作")
 	}
 	membership, err := s.memberSvc.GetMembership(ctx, caller.UserID, root.ID)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if membership == nil || membership.Status != types.TenantMemberStatusActive ||
 		(membership.Role != types.TenantRoleOwner && membership.Role != types.TenantRoleAdmin) {
-		return nil, nil, werrors.NewForbiddenError("仅公司管理员可执行此操作")
+		return nil, nil, nil, werrors.NewForbiddenError("仅公司管理员可执行此操作")
 	}
 	children, err := s.tenantRepo.ListChildTenants(ctx, root.ID)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return root, children, nil
+	return root, children, membership, nil
 }
 
 func companyTenantIDSet(root *types.Tenant, children []*types.Tenant) ([]uint64, []uint64, map[uint64]*types.Tenant) {
@@ -180,16 +180,57 @@ func relocateKBChildTenants(tx *gorm.DB, kbID string, targetTenantID uint64, now
 		Updates(map[string]any{"tenant_id": targetTenantID, "updated_at": now}).Error; err != nil {
 		return err
 	}
-	for _, tbl := range []string{"knowledge_tags", "wiki_pages"} {
+	for _, tbl := range []string{"knowledge_tags", "wiki_pages", "wiki_folders", "wiki_page_revisions"} {
 		if !tx.Migrator().HasTable(tbl) {
 			continue
 		}
-		if err := tx.Table(tbl).Where("knowledge_base_id = ? AND deleted_at IS NULL", kbID).
-			Updates(map[string]any{"tenant_id": targetTenantID, "updated_at": now}).Error; err != nil {
+		q := tx.Table(tbl).Where("knowledge_base_id = ?", kbID)
+		if tx.Migrator().HasColumn(tbl, "deleted_at") {
+			q = q.Where("deleted_at IS NULL")
+		}
+		updates := map[string]any{"tenant_id": targetTenantID}
+		if tx.Migrator().HasColumn(tbl, "updated_at") {
+			updates["updated_at"] = now
+		}
+		if err := q.Updates(updates).Error; err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// isSharedOrPublicAgent 判断自定义智能体是否已被共享给部门/组织，或面向全员开放。
+// 调岗与离职不得把部门共享/公共智能体拖走改租户或设为只读归档，避免误伤部门存量业务。
+func isSharedOrPublicAgent(tx *gorm.DB, ag *types.CustomAgent) (bool, error) {
+	if ag == nil {
+		return false, nil
+	}
+	if tx.Migrator().HasTable("agent_shares") {
+		var shareCount int64
+		q := tx.Table("agent_shares").Where("agent_id = ? AND source_tenant_id = ?", ag.ID, ag.TenantID)
+		if tx.Migrator().HasColumn("agent_shares", "deleted_at") {
+			q = q.Where("deleted_at IS NULL")
+		}
+		if err := q.Count(&shareCount).Error; err != nil {
+			return false, err
+		}
+		if shareCount > 0 {
+			return true, nil
+		}
+	}
+	if tx.Migrator().HasColumn(&types.CustomAgent{}, "runnable_by_viewer") {
+		var runnable bool
+		if err := tx.Table("custom_agents").
+			Select("runnable_by_viewer").
+			Where("id = ? AND tenant_id = ?", ag.ID, ag.TenantID).
+			Scan(&runnable).Error; err != nil {
+			return false, err
+		}
+		if runnable {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // OffboardMember 离职冻结与资产交接：置非活跃、写入令牌吊销水位、撤销令牌与
@@ -197,7 +238,7 @@ func relocateKBChildTenants(tx *gorm.DB, kbID string, targetTenantID uint64, now
 func (s *orgLifecycleService) OffboardMember(
 	ctx context.Context, caller types.Caller, targetUserID string, req *types.OffboardMemberRequest,
 ) (*types.OffboardMemberResult, error) {
-	root, children, err := s.requireCompanyRootAdmin(ctx, caller)
+	root, children, callerMembership, err := s.requireCompanyRootAdmin(ctx, caller)
 	if err != nil {
 		return nil, err
 	}
@@ -239,6 +280,7 @@ func (s *orgLifecycleService) OffboardMember(
 		ArchivedKBIDs:       []string{},
 		TransferredAgentIDs: []string{},
 		ArchivedAgentIDs:    []string{},
+		PreservedAgentIDs:   []string{},
 		RemovedTenantIDs:    []uint64{},
 	}
 
@@ -292,6 +334,17 @@ func (s *orgLifecycleService) OffboardMember(
 		}
 		if target.IsSystemAdmin && countActiveSystemAdminsExclude(admins, target.ID) == 0 {
 			return werrors.NewConflictError("不能停用最后一个系统管理员")
+		}
+		// 垂直越权防线（P1）：普通根 Admin 不得离职冻结根 Owner；非 SystemAdmin 不得离职冻结 SystemAdmin。
+		if isTargetRootOwner && callerMembership.Role != types.TenantRoleOwner {
+			return werrors.NewForbiddenError("仅公司根租户所有者可执行根租户所有者的离职冻结")
+		}
+		var callerUser types.User
+		if cErr := tx.Select("id, is_system_admin").Where("id = ?", caller.UserID).First(&callerUser).Error; cErr != nil {
+			return cErr
+		}
+		if target.IsSystemAdmin && !callerUser.IsSystemAdmin {
+			return werrors.NewForbiddenError("仅系统管理员可执行系统管理员账号的离职冻结")
 		}
 
 		// 解析接收人（移交策略）。
@@ -415,7 +468,7 @@ func (s *orgLifecycleService) OffboardMember(
 			}
 		}
 
-		// 7. 处置名下自定义智能体。
+		// 7. 处置名下自定义智能体（共享/公共智能体保留在原部门且不破坏 agent_shares）。
 		var agents []*types.CustomAgent
 		if err := tx.Where("tenant_id IN ? AND is_builtin = ? AND created_by = ? AND deleted_at IS NULL",
 			companyTenantIDs, false, target.ID).
@@ -423,6 +476,35 @@ func (s *orgLifecycleService) OffboardMember(
 			return err
 		}
 		for _, ag := range agents {
+			shared, sErr := isSharedOrPublicAgent(tx, ag)
+			if sErr != nil {
+				return sErr
+			}
+			if shared {
+				newCreator := ""
+				if strategy == types.OffboardAssetStrategyTransfer && recipient != nil {
+					var cnt int64
+					if mErr := tx.Model(&types.TenantMember{}).
+						Where("user_id = ? AND tenant_id = ? AND status = ?", recipient.ID, ag.TenantID, types.TenantMemberStatusActive).
+						Count(&cnt).Error; mErr != nil {
+						return mErr
+					}
+					if cnt > 0 {
+						newCreator = recipient.ID
+					}
+				}
+				if err := tx.Model(&types.CustomAgent{}).
+					Where("id = ? AND tenant_id = ?", ag.ID, ag.TenantID).
+					Updates(map[string]any{
+						"created_by": newCreator,
+						"updated_at": now,
+					}).Error; err != nil {
+					return err
+				}
+				result.PreservedAgentIDs = append(result.PreservedAgentIDs, ag.ID)
+				continue
+			}
+
 			if strategy == types.OffboardAssetStrategyTransfer {
 				if err := tx.Model(&types.CustomAgent{}).
 					Where("id = ? AND tenant_id = ?", ag.ID, ag.TenantID).
@@ -477,6 +559,7 @@ func (s *orgLifecycleService) OffboardMember(
 		"archived_kb_ids":           result.ArchivedKBIDs,
 		"transferred_agent_ids":     result.TransferredAgentIDs,
 		"archived_agent_ids":        result.ArchivedAgentIDs,
+		"preserved_agent_ids":       result.PreservedAgentIDs,
 		"removed_tenant_ids":        result.RemovedTenantIDs,
 		"revoked_at":                now.Format(time.RFC3339Nano),
 		"reason":                    reason,
@@ -494,7 +577,7 @@ func (s *orgLifecycleService) OffboardMember(
 func (s *orgLifecycleService) TransferDepartment(
 	ctx context.Context, caller types.Caller, targetUserID string, req *types.TransferDepartmentRequest,
 ) (*types.TransferDepartmentResult, error) {
-	root, children, err := s.requireCompanyRootAdmin(ctx, caller)
+	root, children, _, err := s.requireCompanyRootAdmin(ctx, caller)
 	if err != nil {
 		return nil, err
 	}
@@ -537,8 +620,10 @@ func (s *orgLifecycleService) TransferDepartment(
 		KeepOldDepartmentGrants: req.KeepOldDepartmentGrants,
 		MovedPersonalKBIDs:      []string{},
 		MovedCustomAgentIDs:     []string{},
+		PreservedAgentIDs:       []string{},
 	}
 
+	transferredOut := false
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var target types.User
 		if err := lockRowsIfSupported(tx).Where("id = ?", targetUserID).First(&target).Error; err != nil {
@@ -579,6 +664,7 @@ func (s *orgLifecycleService) TransferDepartment(
 		result.FromDepartmentIDs = fromDeptIDs
 
 		if len(fromDeptIDs) > 0 {
+			transferredOut = true
 			if err := tx.Where("user_id = ? AND tenant_id IN ?", target.ID, fromDeptIDs).
 				Delete(&types.TenantMember{}).Error; err != nil {
 				return err
@@ -593,21 +679,51 @@ func (s *orgLifecycleService) TransferDepartment(
 			}
 		} else {
 			invitedBy := caller.UserID
-			member := &types.TenantMember{
-				UserID:    target.ID,
-				TenantID:  targetDept.ID,
-				Role:      targetRole,
-				Status:    types.TenantMemberStatusActive,
-				InvitedBy: &invitedBy,
-				JoinedAt:  now,
-			}
-			if err := tx.Create(member).Error; err != nil {
-				return err
+			var existing types.TenantMember
+			findErr := tx.Unscoped().
+				Where("user_id = ? AND tenant_id = ?", target.ID, targetDept.ID).
+				First(&existing).Error
+			switch {
+			case findErr == nil:
+				if err := tx.Unscoped().Model(&types.TenantMember{}).
+					Where("id = ?", existing.ID).
+					Updates(map[string]any{
+						"deleted_at": nil,
+						"status":     types.TenantMemberStatusActive,
+						"role":       targetRole,
+						"invited_by": &invitedBy,
+						"joined_at":  now,
+						"updated_at": now,
+					}).Error; err != nil {
+					return err
+				}
+			case errors.Is(findErr, gorm.ErrRecordNotFound):
+				member := &types.TenantMember{
+					UserID:    target.ID,
+					TenantID:  targetDept.ID,
+					Role:      targetRole,
+					Status:    types.TenantMemberStatusActive,
+					InvitedBy: &invitedBy,
+					JoinedAt:  now,
+				}
+				if err := tx.Create(member).Error; err != nil {
+					return err
+				}
+			default:
+				return findErr
 			}
 		}
 
-		// 同步用户归属部门租户与 last_active_tenant_id。
+		// 同步用户归属部门租户与 last_active_tenant_id；若移除原部门成员关系，推进吊销水位使旧 JWT 返回 401。
 		userUpdates := map[string]any{"updated_at": now}
+		if transferredOut {
+			userUpdates["tokens_revoked_after"] = now
+			if err := tx.Model(&types.AuthToken{}).
+				Where("user_id = ? AND is_revoked = ?", target.ID, false).
+				Updates(map[string]any{"is_revoked": true, "updated_at": now}).Error; err != nil {
+				return err
+			}
+		}
 		if target.TenantID == 0 || slices.Contains(fromDeptIDs, target.TenantID) {
 			userUpdates["tenant_id"] = targetDept.ID
 		}
@@ -621,7 +737,7 @@ func (s *orgLifecycleService) TransferDepartment(
 			return err
 		}
 
-		// 将员工在原部门的个人库与自定义智能体同步迁移到目标部门租户。
+		// 将员工在原部门的个人库与非共享私有自定义智能体同步迁移到目标部门租户。
 		if len(fromDeptIDs) > 0 {
 			var personalKBs []*types.KnowledgeBase
 			if err := tx.Where("tenant_id IN ? AND hierarchy = ? AND creator_id = ? AND deleted_at IS NULL",
@@ -648,6 +764,14 @@ func (s *orgLifecycleService) TransferDepartment(
 				return err
 			}
 			for _, ag := range agents {
+				shared, sErr := isSharedOrPublicAgent(tx, ag)
+				if sErr != nil {
+					return sErr
+				}
+				if shared {
+					result.PreservedAgentIDs = append(result.PreservedAgentIDs, ag.ID)
+					continue
+				}
 				if err := tx.Model(&types.CustomAgent{}).
 					Where("id = ? AND tenant_id = ?", ag.ID, ag.TenantID).
 					Updates(map[string]any{"tenant_id": targetDept.ID, "updated_at": now}).Error; err != nil {
@@ -689,6 +813,12 @@ func (s *orgLifecycleService) TransferDepartment(
 		return nil, err
 	}
 
+	if transferredOut && s.revocationStore != nil {
+		if rErr := s.revocationStore.MarkRevoked(ctx, targetUserID, now); rErr != nil {
+			logger.Warnf(ctx, "transfer MarkRevoked redis sync failed: user=%s err=%v", targetUserID, rErr)
+		}
+	}
+
 	s.emitLifecycleAudit(ctx, root.ID, caller, types.AuditActionMemberDepartmentTransferred, targetUserID, map[string]any{
 		"operator_user_id":           caller.UserID,
 		"target_user_id":             result.UserID,
@@ -702,6 +832,7 @@ func (s *orgLifecycleService) TransferDepartment(
 		"revoked_grants_count":       result.RevokedGrantsCount,
 		"moved_personal_kb_ids":      result.MovedPersonalKBIDs,
 		"moved_custom_agent_ids":     result.MovedCustomAgentIDs,
+		"preserved_agent_ids":        result.PreservedAgentIDs,
 		"reason":                     reason,
 	})
 

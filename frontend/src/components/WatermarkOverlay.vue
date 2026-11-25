@@ -10,7 +10,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useWatermark } from '@/composables/useWatermark'
 import { useAuthStore } from '@/stores/auth'
 
@@ -27,7 +27,7 @@ const props = withDefaults(
   },
 )
 
-const { state, loadWatermarkSetting } = useWatermark()
+const { state, loadWatermarkSetting, resetWatermarkState } = useWatermark()
 const authStore = useAuthStore()
 
 const now = ref(new Date())
@@ -56,14 +56,18 @@ const isVisible = computed(() => {
 
 const userLabel = computed(() => {
   if (props.userLabelOverride) return props.userLabelOverride
-  return (
-    state.displayName ||
-    state.email ||
+  // Prioritize the current logged-in auth user; only fall back to state cache when ownerUserId matches.
+  const activeIdentity =
     authStore.user?.username ||
     authStore.user?.email ||
-    authStore.currentUserId ||
-    'FengFan'
-  )
+    authStore.currentUserId
+  if (activeIdentity) {
+    return activeIdentity
+  }
+  if (!authStore.currentUserId || state.ownerUserId === authStore.currentUserId) {
+    return state.displayName || state.email || 'FengFan'
+  }
+  return 'FengFan'
 })
 
 const watermarkText = computed(() => {
@@ -84,9 +88,36 @@ const overlayStyle = computed(() => {
   }
 })
 
+function refreshOnFocusOrVisible() {
+  if (props.enabledOverride !== undefined) return
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+  const uid = authStore.currentUserId || ''
+  if (uid) {
+    void loadWatermarkSetting(false, uid)
+  }
+}
+
+watch(
+  () => authStore.currentUserId,
+  (nextUid, prevUid) => {
+    if (nextUid !== prevUid) {
+      resetWatermarkState()
+      if (props.enabledOverride === undefined && nextUid) {
+        void loadWatermarkSetting(true, nextUid)
+      }
+    }
+  },
+)
+
 onMounted(() => {
   if (props.enabledOverride === undefined) {
-    void loadWatermarkSetting()
+    void loadWatermarkSetting(false, authStore.currentUserId || '')
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('focus', refreshOnFocusOrVisible)
+  }
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', refreshOnFocusOrVisible)
   }
   timer = setInterval(() => {
     now.value = new Date()
@@ -94,6 +125,12 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+    window.removeEventListener('focus', refreshOnFocusOrVisible)
+  }
+  if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+    document.removeEventListener('visibilitychange', refreshOnFocusOrVisible)
+  }
   if (timer) {
     clearInterval(timer)
     timer = null

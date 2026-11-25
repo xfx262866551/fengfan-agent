@@ -92,6 +92,58 @@ func TestAuthWithRevocationRejectsWithinOneSecond(t *testing.T) {
 	require.Less(t, time.Since(start), time.Second)
 }
 
+type countingRejectUserService struct {
+	dispatchUserService
+}
+
+func (s *countingRejectUserService) ValidateToken(_ context.Context, _ string) (*types.User, uint64, error) {
+	return nil, 0, context.Canceled
+}
+
+func TestAuthWithRevocationIgnoresForgedTokensAndUnifies401Message(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	store := authrevocation.NewStore(nil)
+	members := newFakeMemberService()
+	members.seedActive("u-rev", 7, types.TenantRoleContributor)
+	revokedAt := time.Now().UTC()
+	users := map[string]*types.User{
+		"u-rev": {ID: "u-rev", TenantID: 7, IsActive: true},
+	}
+
+	// Forged token fails ValidateToken and receives the same 401 message without touching revocation state.
+	rForged := gin.New()
+	rForged.Use(AuthWithRevocation(
+		&fakeTenantService{tenant: &types.Tenant{ID: 7}},
+		&countingRejectUserService{dispatchUserService: dispatchUserService{t: t, users: users}},
+		members, nil, nil, cfgWithRBAC(true), store,
+	))
+	rForged.GET("/api/v1/knowledge-bases", func(c *gin.Context) { c.Status(http.StatusOK) })
+
+	forgedJWT := makeRawTestJWT("u-rev", revokedAt.Unix())
+	wForged := httptest.NewRecorder()
+	reqForged := httptest.NewRequest(http.MethodGet, "/api/v1/knowledge-bases", nil)
+	reqForged.Header.Set("Authorization", "Bearer "+forgedJWT)
+	rForged.ServeHTTP(wForged, reqForged)
+	require.Equal(t, http.StatusUnauthorized, wForged.Code)
+
+	// Revoked valid token also receives the unified invalid/expired token 401 message (no oracle).
+	require.NoError(t, store.MarkRevoked(context.Background(), "u-rev", revokedAt))
+	rValid := gin.New()
+	rValid.Use(AuthWithRevocation(
+		&fakeTenantService{tenant: &types.Tenant{ID: 7}},
+		&revocationTokenUserService{dispatchUserService: dispatchUserService{t: t, users: users}, tokenTenantID: 7},
+		members, nil, nil, cfgWithRBAC(true), store,
+	))
+	rValid.GET("/api/v1/knowledge-bases", func(c *gin.Context) { c.Status(http.StatusOK) })
+
+	wValid := httptest.NewRecorder()
+	reqValid := httptest.NewRequest(http.MethodGet, "/api/v1/knowledge-bases", nil)
+	reqValid.Header.Set("Authorization", "Bearer "+forgedJWT)
+	rValid.ServeHTTP(wValid, reqValid)
+	require.Equal(t, http.StatusUnauthorized, wValid.Code)
+	require.Equal(t, wForged.Body.String(), wValid.Body.String())
+}
+
 func TestAuthWithRevocationFallsBackToDBWatermarkWhenCacheCold(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	store := authrevocation.NewStore(nil)

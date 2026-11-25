@@ -4745,7 +4745,11 @@ export default {
         },
         outcome: {
           success: '成功',
-          denied: '拒绝'
+          denied: '拒绝',
+          failed: '失败',
+          accepted: '已受理',
+          partial: '部分成功',
+          canceled: '已取消'
         },
         action: {
           'system.setting_changed': '系统设置变更',

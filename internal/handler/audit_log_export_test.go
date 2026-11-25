@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -18,9 +19,10 @@ import (
 )
 
 type stubAuditLogService struct {
-	entries    []*types.AuditLog
-	logged     []*types.AuditLog
-	purgedDays []int
+	entries         []*types.AuditLog
+	logged          []*types.AuditLog
+	purgedDays      []int
+	purgedTenantIDs [][]uint64
 }
 
 func (s *stubAuditLogService) Log(_ context.Context, entry *types.AuditLog) error {
@@ -38,6 +40,9 @@ func (s *stubAuditLogService) List(_ context.Context, tenantID uint64, q *interf
 		if e.TenantID != tenantID {
 			continue
 		}
+		if q != nil && q.UnscopedOnly && e.ScopeType != "" {
+			continue
+		}
 		if q != nil && q.AfterID > 0 && e.ID >= q.AfterID {
 			continue
 		}
@@ -49,6 +54,30 @@ func (s *stubAuditLogService) List(_ context.Context, tenantID uint64, q *interf
 func (s *stubAuditLogService) Purge(_ context.Context, retentionDays int) (int64, error) {
 	s.purgedDays = append(s.purgedDays, retentionDays)
 	return 3, nil
+}
+
+func (s *stubAuditLogService) PurgeForTenants(_ context.Context, tenantIDs []uint64, retentionDays int) (int64, error) {
+	s.purgedDays = append(s.purgedDays, retentionDays)
+	s.purgedTenantIDs = append(s.purgedTenantIDs, append([]uint64(nil), tenantIDs...))
+	cutoff := time.Now().UTC().Add(-time.Duration(retentionDays) * 24 * time.Hour)
+	var kept []*types.AuditLog
+	var deleted int64
+	for _, e := range s.entries {
+		inScope := false
+		for _, id := range tenantIDs {
+			if id > 0 && e.TenantID == id {
+				inScope = true
+				break
+			}
+		}
+		if inScope && e.CreatedAt.Before(cutoff) {
+			deleted++
+			continue
+		}
+		kept = append(kept, e)
+	}
+	s.entries = kept
+	return deleted, nil
 }
 
 func attachTestAuditAuth(r *gin.Engine, userID string, tenant *types.Tenant, role types.TenantRole, isSysAdmin bool) {
@@ -86,15 +115,30 @@ func TestAuditLogExportCSVSanitizationJSONLPurgeAndRBAC(t *testing.T) {
 				ActorUserID:   "=CMD('calc')",
 				ActorRole:     "+admin",
 				Action:        types.AuditAction("-2+3"),
-				ScopeType:     "@SUM(A1:A2)",
+				ScopeType:     "",
 				ScopeID:       "\t=evil",
 				TargetType:    "\r=evil",
 				TargetID:      "   =leading_space",
+				TargetUserID:  "@SUM(A1:A2)",
 				RequestPath:   "/api/v1/test",
 				RequestMethod: "POST",
 				Outcome:       types.AuditOutcomeSuccess,
 				Details:       types.JSON(`{"note":"=HYPERLINK(\"http://bad\")"}`),
-				CreatedAt:     now,
+				CreatedAt:     now.Add(-400 * 24 * time.Hour),
+			},
+			{
+				ID:          11,
+				TenantID:    0, // system-scope row must survive tenant purge
+				ActorUserID: "sys-1",
+				Action:      types.AuditActionSystemSettingChanged,
+				CreatedAt:   now.Add(-400 * 24 * time.Hour),
+			},
+			{
+				ID:          12,
+				TenantID:    99, // foreign tenant row must survive tenant 1 purge
+				ActorUserID: "other-1",
+				Action:      types.AuditActionMemberAdded,
+				CreatedAt:   now.Add(-400 * 24 * time.Hour),
 			},
 		},
 	}
@@ -142,13 +186,17 @@ func TestAuditLogExportCSVSanitizationJSONLPurgeAndRBAC(t *testing.T) {
 	if wCSV.Code != http.StatusOK {
 		t.Fatalf("CSV export status=%d body=%s", wCSV.Code, wCSV.Body.String())
 	}
-	records, err := csv.NewReader(bytes.NewReader(wCSV.Body.Bytes())).ReadAll()
+	csvBytes := wCSV.Body.Bytes()
+	if !bytes.HasPrefix(csvBytes, []byte{0xEF, 0xBB, 0xBF}) {
+		t.Fatalf("CSV export must start with UTF-8 BOM")
+	}
+	records, err := csv.NewReader(bytes.NewReader(bytes.TrimPrefix(csvBytes, []byte{0xEF, 0xBB, 0xBF}))).ReadAll()
 	if err != nil || len(records) != 2 {
 		t.Fatalf("csv parse err=%v records=%d", err, len(records))
 	}
 	row := records[1]
-	// columns: 2=actor_user_id, 3=actor_role, 4=action, 5=scope_type, 6=scope_id, 7=target_type, 8=target_id
-	for _, idx := range []int{2, 3, 4, 5, 6, 7, 8} {
+	// columns: 2=actor_user_id, 3=actor_role, 4=action, 6=scope_id, 7=target_type, 8=target_id, 9=target_user_id
+	for _, idx := range []int{2, 3, 4, 6, 7, 8, 9} {
 		if !strings.HasPrefix(row[idx], "'") {
 			t.Fatalf("col %d = %q was NOT neutralized with leading single quote", idx, row[idx])
 		}
@@ -172,9 +220,21 @@ func TestAuditLogExportCSVSanitizationJSONLPurgeAndRBAC(t *testing.T) {
 		t.Fatalf("JSONL should preserve raw ActorUserID without CSV quoting, got %q", parsed.ActorUserID)
 	}
 
-	// 4. Retention purge succeeds and forwards retention_days
+	// 4. Invalid retention_days (negative & zero) must reject with 400 (never silently default)
+	for _, body := range []string{`{"retention_days":-5}`, `{"retention_days":0}`, `{"retention_days":4000}`} {
+		wBad := httptest.NewRecorder()
+		reqBad := httptest.NewRequest(http.MethodPost, "/tenants/1/audit-log/purge", bytes.NewBufferString(body))
+		reqBad.Header.Set("Content-Type", "application/json")
+		rAdm.ServeHTTP(wBad, reqBad)
+		if wBad.Code != http.StatusBadRequest {
+			t.Fatalf("purge body %s expected 400, got %d (%s)", body, wBad.Code, wBad.Body.String())
+		}
+	}
+
+	// 5. Retention purge with chunked request (ContentLength = -1) succeeds and isolates to tenant 1 only
 	wPurge := httptest.NewRecorder()
-	reqPurge := httptest.NewRequest(http.MethodPost, "/tenants/1/audit-log/purge", bytes.NewBufferString(`{"retention_days":90}`))
+	reqPurge := httptest.NewRequest(http.MethodPost, "/tenants/1/audit-log/purge", io.NopCloser(strings.NewReader(`{"retention_days":90}`)))
+	reqPurge.ContentLength = -1
 	reqPurge.Header.Set("Content-Type", "application/json")
 	rAdm.ServeHTTP(wPurge, reqPurge)
 	if wPurge.Code != http.StatusOK {
@@ -182,5 +242,16 @@ func TestAuditLogExportCSVSanitizationJSONLPurgeAndRBAC(t *testing.T) {
 	}
 	if len(auditSvc.purgedDays) != 1 || auditSvc.purgedDays[0] != 90 {
 		t.Fatalf("expected purge called with 90 days, got %v", auditSvc.purgedDays)
+	}
+	if len(auditSvc.purgedTenantIDs) != 1 || len(auditSvc.purgedTenantIDs[0]) != 1 || auditSvc.purgedTenantIDs[0][0] != 1 {
+		t.Fatalf("expected tenant-scoped purge for [1], got %v", auditSvc.purgedTenantIDs)
+	}
+	if len(auditSvc.entries) != 2 || auditSvc.entries[0].TenantID != 0 || auditSvc.entries[1].TenantID != 99 {
+		t.Fatalf("tenant purge must preserve tenant_id=0 and tenant_id=99 rows, remaining=%+v", auditSvc.entries)
+	}
+	for _, lg := range auditSvc.logged {
+		if lg.ScopeType != "" {
+			t.Fatalf("exported/purged audit event %s must have empty ScopeType for tenant visibility, got %q", lg.Action, lg.ScopeType)
+		}
 	}
 }

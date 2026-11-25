@@ -135,3 +135,26 @@ func (r *auditLogRepository) DeleteOlderThan(ctx context.Context, cutoff time.Ti
 	}
 	return res.RowsAffected, nil
 }
+
+func (r *auditLogRepository) DeleteOlderThanForTenants(
+	ctx context.Context,
+	tenantIDs []uint64,
+	cutoff time.Time,
+) (int64, error) {
+	validIDs := make([]uint64, 0, len(tenantIDs))
+	for _, id := range tenantIDs {
+		if id > 0 {
+			validIDs = append(validIDs, id)
+		}
+	}
+	if len(validIDs) == 0 {
+		return 0, nil
+	}
+	res := r.db.WithContext(ctx).
+		Where("tenant_id IN ? AND created_at < ?", validIDs, cutoff).
+		Delete(&types.AuditLog{})
+	if res.Error != nil {
+		return 0, res.Error
+	}
+	return res.RowsAffected, nil
+}

@@ -135,6 +135,7 @@
           <span>{{ row.username || row.email || row.user_id }}</span>
           <span v-if="row.email && row.username" class="org-member-email"> ({{ row.email }})</span>
         </template>
+        <template #role="{ row }">{{ memberRoleLabel(row.role) }}</template>
         <template #actions="{ row }">
           <t-space v-if="row.user_id !== currentUserId" size="8px">
             <t-button variant="text" size="small" @click="openLifecycle('transfer', row)">
@@ -265,7 +266,7 @@ import {
 } from '@/api/organization/departments'
 
 const loading = ref(false)
-const { t } = useI18n()
+const { t, te } = useI18n()
 const authStore = useAuthStore()
 const isCompanyAdmin = computed(() => authStore.isCompanyAdmin === true)
 const currentUserId = computed(() => authStore.user?.id || '')
@@ -327,8 +328,14 @@ const companyMemberColumns = computed(() => [
   { colKey: 'employee', title: t('orgLifecycle.columns.employee'), ellipsis: true },
   { colKey: 'department_name', title: t('orgLifecycle.columns.department'), width: 140 },
   { colKey: 'role', title: t('orgLifecycle.columns.role'), width: 110 },
-  { colKey: 'actions', title: t('orgLifecycle.columns.actions'), width: 176 },
+  { colKey: 'actions', title: t('orgLifecycle.columns.actions'), width: 220 },
 ])
+
+function memberRoleLabel(role?: string): string {
+  if (!role) return '-'
+  const key = `tenantMember.role.${role}`
+  return te(key) ? t(key) : role
+}
 
 const departmentName = (id: number) =>
   departments.value.find((d) => d.id === id)?.name || `#${id}`

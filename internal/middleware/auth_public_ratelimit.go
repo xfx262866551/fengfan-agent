@@ -17,14 +17,16 @@ import (
 )
 
 const (
-	publicAuthRateLimitWindow = 60 * time.Second
-	publicAuthRateLimitMax    = 30
-	loginRateLimitWindow      = 60 * time.Second
-	loginRateLimitMax         = 60
-	borrowRateLimitWindow     = 60 * time.Second
-	borrowRateLimitMax        = 30
-	exportRateLimitWindow     = 60 * time.Second
-	exportRateLimitMax        = 30
+	publicAuthRateLimitWindow     = 60 * time.Second
+	publicAuthRateLimitMax        = 30
+	loginRateLimitWindow          = 60 * time.Second
+	loginRateLimitMax             = 60
+	changePasswordRateLimitWindow = 60 * time.Second
+	changePasswordRateLimitMax    = 10
+	borrowRateLimitWindow         = 60 * time.Second
+	borrowRateLimitMax            = 30
+	exportRateLimitWindow         = 60 * time.Second
+	exportRateLimitMax            = 30
 )
 
 var (
@@ -149,6 +151,9 @@ var (
 	loginLimiterOnce sync.Once
 	loginLimiterInst *ratelimit.Limiter
 
+	changePasswordLimiterOnce sync.Once
+	changePasswordLimiterInst *ratelimit.Limiter
+
 	borrowLimiterOnce sync.Once
 	borrowLimiterInst *ratelimit.Limiter
 
@@ -170,6 +175,14 @@ func getLoginLimiter() *ratelimit.Limiter {
 		loginLimiterInst = registerRateLimiter("weknora:rl:login:", win)
 	})
 	return loginLimiterInst
+}
+
+func getChangePasswordLimiter() *ratelimit.Limiter {
+	changePasswordLimiterOnce.Do(func() {
+		win := envWindowOrDefault("RATE_LIMIT_CHANGE_PASSWORD_WINDOW_SEC", changePasswordRateLimitWindow)
+		changePasswordLimiterInst = registerRateLimiter("weknora:rl:change_password:", win)
+	})
+	return changePasswordLimiterInst
 }
 
 func getBorrowLimiter() *ratelimit.Limiter {
@@ -209,6 +222,18 @@ func LoginRateLimit() gin.HandlerFunc {
 		func() int { return envIntOrDefault("RATE_LIMIT_LOGIN_MAX", loginRateLimitMax) },
 		clientIPKey,
 		"too many login attempts; please retry shortly",
+	)
+}
+
+// ChangePasswordRateLimit limits authenticated password changes using user+IP keys
+// so authenticated users don't share quota with unauthenticated public auth endpoints.
+func ChangePasswordRateLimit() gin.HandlerFunc {
+	lim := getChangePasswordLimiter()
+	return NewSlidingWindowRateLimit(
+		lim,
+		func() int { return envIntOrDefault("RATE_LIMIT_CHANGE_PASSWORD_MAX", changePasswordRateLimitMax) },
+		userOrIPKey,
+		"too many password change attempts; please retry shortly",
 	)
 }
 

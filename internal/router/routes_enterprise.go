@@ -2,6 +2,7 @@ package router
 
 import (
 	"github.com/Tencent/WeKnora/internal/handler"
+	"github.com/Tencent/WeKnora/internal/middleware"
 	"github.com/gin-gonic/gin"
 )
 
@@ -111,7 +112,7 @@ func RegisterEnterpriseRoutes(
 	// handler 内按 caller.UserID 做 owner 校验（与上游 /sessions/:id 删除同源）。
 	// 通配符名沿用本组既有的 :session_id（gin 同一路径段只允许一个名字）。
 	if h.SessionHistory != nil {
-		sessions.GET("/:session_id/export", h.SessionHistory.Export)
+		sessions.GET("/:session_id/export", middleware.ExportDownloadRateLimit(), h.SessionHistory.Export)
 	}
 
 	// 工具分级目录（任务22 / A13）：编辑器按级展示与开关（成员可读）
@@ -162,7 +163,7 @@ func RegisterEnterpriseRoutes(
 		docs.POST("/:wf_id/approve", g.Admin(), h.DocWorkflows.Approve)
 		docs.POST("/:wf_id/reject", g.Admin(), h.DocWorkflows.Reject)
 		docs.POST("/:wf_id/publish", g.Contributor(), h.DocWorkflows.Publish)
-		docs.GET("/:wf_id/export", h.DocWorkflows.Export)
+		docs.GET("/:wf_id/export", middleware.ExportDownloadRateLimit(), h.DocWorkflows.Export)
 	}
 
 	// 营销工具组（阶段2）：提示词增强 + 出图。

@@ -219,7 +219,7 @@ func RegisterMyInvitationRoutes(r *gin.RouterGroup, invitationHandler *handler.T
 		me.POST("/invitations/:inv_id/accept", invitationHandler.AcceptMyInvitation)
 		me.POST("/invitations/:inv_id/decline", invitationHandler.DeclineMyInvitation)
 		// 已登录用户用共享链接 token 加入空间（对应 register-by-invite，但不建新账号）。
-		me.POST("/invitations/accept-by-token", invitationHandler.AcceptMyInvitationByToken)
+		me.POST("/invitations/accept-by-token", middleware.PublicAuthRateLimit(), invitationHandler.AcceptMyInvitationByToken)
 	}
 }
 
@@ -336,7 +336,7 @@ func RegisterAuthRoutes(r *gin.RouterGroup, handler *handler.AuthHandler, g *rba
 	// leaving it default-deny was why scoped keys got a 403 here.
 	g.apiKeyRoute(r, http.MethodGet, "/auth/me", apiKeyAny(), handler.GetCurrentUser)
 	r.PUT("/auth/me/preferences", handler.UpdateMyPreferences)
-	r.POST("/auth/change-password", publicAuthRL, handler.ChangePassword)
+	r.POST("/auth/change-password", middleware.ChangePasswordRateLimit(), handler.ChangePassword)
 }
 
 // RegisterSystemRoutes registers system information routes

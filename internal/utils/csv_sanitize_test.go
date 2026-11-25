@@ -23,6 +23,8 @@ func TestSanitizeCSVCell(t *testing.T) {
 		{name: "leading_spaces_at", in: "  @SUM(A1:A2)", want: "'  @SUM(A1:A2)"},
 		{name: "leading_spaces_plus", in: " +cmd", want: "' +cmd"},
 		{name: "leading_spaces_minus", in: " -cmd", want: "' -cmd"},
+		{name: "fullwidth_space_equals", in: "\u3000=CMD()", want: "'\u3000=CMD()"},
+		{name: "nbsp_space_at", in: "\u00a0@SUM(1)", want: "'\u00a0@SUM(1)"},
 		{name: "safe_with_spaces", in: "  hello world", want: "  hello world"},
 		{name: "middle_equals_safe", in: "key=value+1", want: "key=value+1"},
 	}

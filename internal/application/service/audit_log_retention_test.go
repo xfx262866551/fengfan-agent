@@ -35,6 +35,10 @@ func (s *stubAuditRepoForRetention) DeleteOlderThan(_ context.Context, cutoff ti
 	return s.deleted, nil
 }
 
+func (s *stubAuditRepoForRetention) DeleteOlderThanForTenants(_ context.Context, _ []uint64, cutoff time.Time) (int64, error) {
+	return s.DeleteOlderThan(context.Background(), cutoff)
+}
+
 func TestAuditLog_Purge_NoOpWhenRetentionDisabled(t *testing.T) {
 	// retention_days <= 0 must short-circuit before hitting the repo.
 	// Otherwise an "off" config would still issue a daily DELETE on
@@ -105,6 +109,11 @@ type purgeCountingService struct {
 }
 
 func (p *purgeCountingService) Purge(_ context.Context, _ int) (int64, error) {
+	p.calls.Add(1)
+	return 0, nil
+}
+
+func (p *purgeCountingService) PurgeForTenants(_ context.Context, _ []uint64, _ int) (int64, error) {
 	p.calls.Add(1)
 	return 0, nil
 }

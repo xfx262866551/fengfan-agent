@@ -350,6 +350,7 @@
                   <t-tooltip v-if="isCompanyAdmin && row.user_id !== currentUserId"
                     :content="$t('orgLifecycle.transfer.actionTooltip')" placement="top">
                     <t-button theme="default" shape="square" variant="text" size="small"
+                      :aria-label="$t('orgLifecycle.transfer.actionTooltip')"
                       @click.stop="openLifecycleDialog('transfer', row)">
                       <template #icon><t-icon name="swap" /></template>
                     </t-button>
@@ -357,6 +358,7 @@
                   <t-tooltip v-if="isCompanyAdmin && row.user_id !== currentUserId"
                     :content="$t('orgLifecycle.offboard.actionTooltip')" placement="top">
                     <t-button theme="danger" shape="square" variant="text" size="small"
+                      :aria-label="$t('orgLifecycle.offboard.actionTooltip')"
                       @click.stop="openLifecycleDialog('offboard', row)">
                       <template #icon><t-icon name="lock-on" /></template>
                     </t-button>
@@ -696,14 +698,21 @@ const lifecycleVisible = ref(false)
 const lifecycleMode = ref<'offboard' | 'transfer'>('offboard')
 const lifecycleTarget = ref<LifecycleMemberTarget | null>(null)
 
+const isActiveTenantCompanyRoot = computed(() => {
+  const tid = activeTenantId.value
+  if (!tid) return false
+  return authStore.memberships.some((m) => Number(m.tenant_id) === tid && m.is_company_root === true)
+})
+
 function openLifecycleDialog(mode: 'offboard' | 'transfer', row: TenantMember) {
   lifecycleMode.value = mode
+  const deptId = isActiveTenantCompanyRoot.value ? undefined : (activeTenantId.value || undefined)
   lifecycleTarget.value = {
     user_id: row.user_id,
     username: row.username,
     email: row.email,
-    department_id: activeTenantId.value || undefined,
-    department_name: authStore.currentTenantName || undefined,
+    department_id: deptId,
+    department_name: deptId ? (authStore.currentTenantName || undefined) : undefined,
   }
   lifecycleVisible.value = true
 }

@@ -499,6 +499,10 @@ func (a *fakeFeedbackAuditService) Purge(_ context.Context, _ int) (int64, error
 	return 0, nil
 }
 
+func (a *fakeFeedbackAuditService) PurgeForTenants(_ context.Context, _ []uint64, _ int) (int64, error) {
+	return 0, nil
+}
+
 // 任务156 审计 P1-4：跨部门点踩转入公司 FAQ 库后，审计行必须写入 kb.TenantID（1），
 // 且 Details 保留 source_tenant_id（7）以便溯源。
 func TestPromoteToFAQCrossDeptAuditUsesKBTenant(t *testing.T) {
