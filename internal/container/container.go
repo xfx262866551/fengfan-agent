@@ -59,6 +59,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/application/service/memory"
 	"github.com/Tencent/WeKnora/internal/application/service/retriever"
 	"github.com/Tencent/WeKnora/internal/application/service/sandboxalloc"
+	"github.com/Tencent/WeKnora/internal/authrevocation"
 	"github.com/Tencent/WeKnora/internal/browserskill"
 	"github.com/Tencent/WeKnora/internal/common"
 	"github.com/Tencent/WeKnora/internal/config"
@@ -281,6 +282,8 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(service.NewTenantMemberService))
 	must(container.Provide(service.NewTenantInvitationService))
 	must(container.Provide(service.NewOrgStructureService))
+	must(container.Provide(authrevocation.NewStore))
+	must(container.Provide(service.NewOrgLifecycleService))
 	must(container.Provide(service.NewAuditLogService))
 	must(container.Provide(service.NewAuditLogRetentionRunner))
 	must(container.Provide(service.NewKnowledgeBaseService))
@@ -1018,6 +1021,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(handler.NewTenantMemberHandler))
 	must(container.Provide(handler.NewOrgStructureHandler))
 	must(container.Provide(handler.NewOrgBorrowHandler))
+	must(container.Provide(handler.NewOrgLifecycleHandler))
 	must(container.Provide(service.NewKBBorrowService))
 	must(container.Provide(handler.NewTenantInvitationHandler))
 	must(container.Provide(handler.NewAuditLogHandler))
@@ -1307,11 +1311,12 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// Redis 可用时跨实例一致（多副本部署必须）；nil 时退化为进程内计数。
 	must(container.Invoke(func(
 		svc interfaces.UserService, rdb *redis.Client, audit interfaces.AuditLogService,
-		personalKB service.PersonalKBProvisioner,
+		personalKB service.PersonalKBProvisioner, revocationStore *authrevocation.Store,
 	) {
 		service.WireUserLoginGuard(svc, service.NewLoginGuard(rdb))
 		service.WireUserLoginAudit(svc, audit)
 		service.WireUserPersonalKBProvisioner(svc, personalKB)
+		service.WireUserTokenRevocationStore(svc, revocationStore)
 	}))
 
 	logger.Infof(ctx, "[Container] Container initialization completed successfully")

@@ -20,13 +20,13 @@
                     :class="['perm-role-block', r, { 'is-me': currentRole === r }]">
                     <div class="perm-role-tag">
                       <t-icon :name="roleMatrixIcon(r)" size="12px" />
-                      <span>{{ $t('tenantMember.role.' + r) }}</span>
+                      <span>{{ $t(`tenantMember.role.${r}`) }}</span>
                       <span v-if="currentRole === r" class="me-badge">{{ $t('common.me') }}</span>
                     </div>
                     <div class="perm-items">
                       <span v-for="(perm, i) in roleMatrix[r]" :key="i" :class="['perm-item', perm.has ? 'has' : 'no']">
                         <t-icon :name="perm.has ? 'check' : 'close'" size="12px" />
-                        {{ $t('tenantMember.permissions.' + perm.key) }}
+                        {{ $t(`tenantMember.permissions.${perm.key}`) }}
                       </span>
                     </div>
                   </div>
@@ -234,7 +234,7 @@
               </template>
               <template #role="{ row }">
                 <t-tag :theme="roleTagTheme(row.role)" size="small">
-                  {{ $t('tenantMember.role.' + row.role) }}
+                  {{ $t(`tenantMember.role.${row.role}`) }}
                 </t-tag>
               </template>
               <template #inviter="{ row }">
@@ -245,7 +245,7 @@
                 <t-tag :theme="invitationStatusTheme(row.status)" size="small">
                   {{ row.is_share_link && row.status === 'pending'
                     ? $t('tenantInvitation.status.shareLinkActive')
-                    : $t('tenantInvitation.status.' + row.status) }}
+                    : $t(`tenantInvitation.status.${row.status}`) }}
                 </t-tag>
               </template>
               <template #actions="{ row }">
@@ -340,25 +340,41 @@
                   </t-select>
                   <span v-else class="member-role-label">
                     <t-icon :name="roleIcon(row.role)" size="14px" />
-                    {{ $t('tenantMember.role.' + row.role) }}
+                    {{ $t(`tenantMember.role.${row.role}`) }}
                   </span>
                 </div>
               </template>
               <template #joined_at="{ row }">{{ formatDate(row.joined_at) }}</template>
               <template #actions="{ row }">
-                <t-popconfirm
-                  v-if="canManage && row.user_id !== currentUserId"
-                  :content="$t('tenantMember.remove.confirmBody', { name: row.username || row.email })"
-                  :confirm-btn="{ content: $t('tenantMember.remove.confirm'), theme: 'danger' }"
-                  :cancel-btn="{ content: $t('common.cancel') }"
-                  placement="left"
-                  @confirm="removeRow(row)">
-                  <t-tooltip :content="$t('tenantMember.remove.button')" placement="top">
-                    <t-button theme="danger" shape="square" variant="text" size="small" @click.stop>
-                      <template #icon><t-icon name="user-clear" /></template>
+                <div class="member-actions-cell">
+                  <t-tooltip v-if="isCompanyAdmin && row.user_id !== currentUserId"
+                    :content="$t('orgLifecycle.transfer.actionTooltip')" placement="top">
+                    <t-button theme="default" shape="square" variant="text" size="small"
+                      @click.stop="openLifecycleDialog('transfer', row)">
+                      <template #icon><t-icon name="swap" /></template>
                     </t-button>
                   </t-tooltip>
-                </t-popconfirm>
+                  <t-tooltip v-if="isCompanyAdmin && row.user_id !== currentUserId"
+                    :content="$t('orgLifecycle.offboard.actionTooltip')" placement="top">
+                    <t-button theme="danger" shape="square" variant="text" size="small"
+                      @click.stop="openLifecycleDialog('offboard', row)">
+                      <template #icon><t-icon name="lock-on" /></template>
+                    </t-button>
+                  </t-tooltip>
+                  <t-popconfirm
+                    v-if="canManage && row.user_id !== currentUserId"
+                    :content="$t('tenantMember.remove.confirmBody', { name: row.username || row.email })"
+                    :confirm-btn="{ content: $t('tenantMember.remove.confirm'), theme: 'danger' }"
+                    :cancel-btn="{ content: $t('common.cancel') }"
+                    placement="left"
+                    @confirm="removeRow(row)">
+                    <t-tooltip :content="$t('tenantMember.remove.button')" placement="top">
+                      <t-button theme="danger" shape="square" variant="text" size="small" @click.stop>
+                        <template #icon><t-icon name="user-clear" /></template>
+                      </t-button>
+                    </t-tooltip>
+                  </t-popconfirm>
+                </div>
               </template>
             </t-table>
           </div>
@@ -432,7 +448,7 @@
                         $t('tenantMember.audit.systemActor') }}
                     </span>
                     <span v-if="row.actor_role" class="audit-actor-role">
-                      {{ $t('tenantMember.role.' + row.actor_role) }}
+                      {{ $t(`tenantMember.role.${row.actor_role}`) }}
                     </span>
                   </div>
                 </template>
@@ -457,7 +473,7 @@
                 </template>
                 <template #outcome="{ row }">
                   <t-tag :theme="auditOutcomeTheme(row.outcome)" size="small" variant="light">
-                    {{ $t('tenantMember.audit.outcome.' + row.outcome) }}
+                    {{ $t(`tenantMember.audit.outcome.${row.outcome}`) }}
                   </t-tag>
                 </template>
                 <template #expandedRow="{ row }">
@@ -504,6 +520,13 @@
         </div>
       </div>
     </SettingDrawer>
+
+    <MemberLifecycleDialog
+      v-model:visible="lifecycleVisible"
+      :mode="lifecycleMode"
+      :member="lifecycleTarget"
+      @completed="handleLifecycleCompleted"
+    />
   </div>
 </template>
 
@@ -512,6 +535,7 @@ import { computed, nextTick, onBeforeUnmount, onUnmounted, reactive, ref, watch 
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import SettingDrawer from '@/components/settings/SettingDrawer.vue'
+import MemberLifecycleDialog, { type LifecycleMemberTarget } from '@/components/settings/MemberLifecycleDialog.vue'
 import { copyWithToast } from '@/utils/clipboard'
 import { useAuthStore } from '@/stores/auth'
 import { AUDIT_ACTION_I18N_ROOTS } from '@/i18n/auditActionRegistry'
@@ -665,7 +689,28 @@ const canViewAudit = computed(
     currentRole.value === 'admin' ||
     authStore.canAccessAllTenants === true,
 )
+const isCompanyAdmin = computed(() => authStore.isCompanyAdmin === true)
 const currentUserId = computed(() => authStore.user?.id ?? '')
+
+const lifecycleVisible = ref(false)
+const lifecycleMode = ref<'offboard' | 'transfer'>('offboard')
+const lifecycleTarget = ref<LifecycleMemberTarget | null>(null)
+
+function openLifecycleDialog(mode: 'offboard' | 'transfer', row: TenantMember) {
+  lifecycleMode.value = mode
+  lifecycleTarget.value = {
+    user_id: row.user_id,
+    username: row.username,
+    email: row.email,
+    department_id: activeTenantId.value || undefined,
+    department_name: authStore.currentTenantName || undefined,
+  }
+  lifecycleVisible.value = true
+}
+
+function handleLifecycleCompleted() {
+  void loadMembers()
+}
 
 // Use the active tenant id from the auth store; the route only allows
 // :id == active tenant (auth middleware enforces membership), so we
@@ -740,7 +785,7 @@ const columns = computed(() => [
   { colKey: 'member', title: t('tenantMember.columns.member'), ellipsis: true, minWidth: 230 },
   { colKey: 'role', title: t('tenantMember.columns.role'), width: 168 },
   { colKey: 'joined_at', title: t('tenantMember.columns.joinedAt'), width: 154 },
-  { colKey: 'actions', title: t('tenantMember.columns.operations'), width: 88, align: 'left' },
+  { colKey: 'actions', title: t('tenantMember.columns.operations'), width: isCompanyAdmin.value ? 136 : 88, align: 'left' },
 ])
 
 function memberPrimary(row: { username?: string; email?: string }) {
@@ -1353,7 +1398,7 @@ async function submitShareLink() {
 // every time the user goes Back, tweaks the form, and re-advances —
 // the summary always mirrors the current form state.
 const addConfirmEmail = computed(() => addForm.email.trim())
-const addConfirmRoleLabel = computed(() => t('tenantMember.role.' + addForm.role))
+const addConfirmRoleLabel = computed(() => t(`tenantMember.role.${addForm.role}`))
 
 // submitAdd is wired to the popup footer primary CTA. On step='form' it
 // validates and swaps to summary; on step='confirm' it fires the API.
@@ -1554,6 +1599,12 @@ watch(
 .tenant-members {
   .settings-list-page();
   container-type: inline-size;
+}
+
+.member-actions-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--app-space-1);
 }
 
 .member-cell {

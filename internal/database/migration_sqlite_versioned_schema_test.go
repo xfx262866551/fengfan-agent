@@ -82,7 +82,7 @@ var versionedSQLiteColumns = map[string][]string{
 	"memory_subjects":       {"extraction_state"},                                                                // 000094
 	"memory_items":          {"replaces_id"},                                                                     // 000094
 	"tenants":               {"api_principal_config", "parent_id"},                                               // 000064, versioned 000149
-	"users":                 {"is_system_admin"},                                                                 // 000053
+	"users":                 {"is_system_admin", "tokens_revoked_after"},                                         // 000053, 000171
 	"knowledges":            {"pending_subtasks_count", "profile", "expires_at", "expiry_notified_at"},           // 000056, 000101, 000169
 	"knowledge_bases":       {"profile_config", "generated_profile", "hierarchy", "data_level", "storage_quota"}, // 000101, 000137, 000061
 	// 000034/085/097/105/119
@@ -122,7 +122,8 @@ var versionedSQLiteColumns = map[string][]string{
 // 任务155 新增 000074_finops_budget_quotas → 73 升到 74。
 // 任务156 新增 000075_feedback_reasons_and_expiry → 74 升到 75。
 // 任务156返工新增 000076_feedback_unique_user_message → 75 升到 76。
-const expectedSQLiteMigrationVersion = 76
+// 任务157 新增 000077_user_tokens_revoked_after → 76 升到 77。
+const expectedSQLiteMigrationVersion = 77
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)

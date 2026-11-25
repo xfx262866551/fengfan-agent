@@ -212,3 +212,56 @@ const (
 func (DepartmentJoinRequest) TableName() string {
 	return "department_join_requests"
 }
+
+// 人员离职冻结资产处置策略（任务157/A83）。
+const (
+	OffboardAssetStrategyTransfer = "transfer"
+	OffboardAssetStrategyArchive  = "archive"
+)
+
+// OffboardMemberRequest 人员离职冻结与资产交接请求（任务157/A83）。
+type OffboardMemberRequest struct {
+	AssetStrategy string `json:"asset_strategy" binding:"required"`
+	TargetUserID  string `json:"target_user_id"`
+	Reason        string `json:"reason"`
+}
+
+// OffboardMemberResult 离职冻结与交接明细。
+type OffboardMemberResult struct {
+	UserID              string    `json:"user_id"`
+	Username            string    `json:"username"`
+	Email               string    `json:"email"`
+	AssetStrategy       string    `json:"asset_strategy"`
+	TargetUserID        string    `json:"target_user_id,omitempty"`
+	TargetUsername      string    `json:"target_username,omitempty"`
+	RevokedAt           time.Time `json:"revoked_at"`
+	RevokedGrantsCount  int64     `json:"revoked_grants_count"`
+	TransferredKBIDs    []string  `json:"transferred_kb_ids"`
+	ArchivedKBIDs       []string  `json:"archived_kb_ids"`
+	TransferredAgentIDs []string  `json:"transferred_agent_ids"`
+	ArchivedAgentIDs    []string  `json:"archived_agent_ids"`
+	RemovedTenantIDs    []uint64  `json:"removed_tenant_ids"`
+}
+
+// TransferDepartmentRequest 跨部门调岗请求（任务157/A83）。
+type TransferDepartmentRequest struct {
+	TargetDepartmentID      uint64 `json:"target_department_id" binding:"required"`
+	KeepOldDepartmentGrants bool   `json:"keep_old_department_grants"`
+	Role                    string `json:"role"`
+	Reason                  string `json:"reason"`
+}
+
+// TransferDepartmentResult 跨部门调岗结果明细。
+type TransferDepartmentResult struct {
+	UserID                  string   `json:"user_id"`
+	Username                string   `json:"username"`
+	Email                   string   `json:"email"`
+	FromDepartmentIDs       []uint64 `json:"from_department_ids"`
+	TargetDepartmentID      uint64   `json:"target_department_id"`
+	TargetDepartmentName    string   `json:"target_department_name"`
+	Role                    string   `json:"role"`
+	KeepOldDepartmentGrants bool     `json:"keep_old_department_grants"`
+	RevokedGrantsCount      int64    `json:"revoked_grants_count"`
+	MovedPersonalKBIDs      []string `json:"moved_personal_kb_ids"`
+	MovedCustomAgentIDs     []string `json:"moved_custom_agent_ids"`
+}

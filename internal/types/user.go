@@ -121,6 +121,9 @@ type User struct {
 	TenantID uint64 `json:"tenant_id"  gorm:"index"`
 	// Whether the user is active
 	IsActive bool `json:"is_active"  gorm:"default:true"`
+	// TokensRevokedAfter 令牌吊销水位时间（任务157/A83）。
+	// 签发时间 iat <= TokensRevokedAfter 的 JWT/RefreshToken 将立即失效。
+	TokensRevokedAfter *time.Time `json:"tokens_revoked_after,omitempty" gorm:"column:tokens_revoked_after"`
 	// Whether the user can access all workspaces (cross-workspace access)
 	CanAccessAllTenants bool `json:"can_access_all_tenants" gorm:"default:false"`
 	// Whether the user is a system administrator (independent of workspace roles)

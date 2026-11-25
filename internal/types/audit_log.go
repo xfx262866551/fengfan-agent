@@ -337,6 +337,10 @@ const (
 	AuditActionBudgetQuotaCreated AuditAction = "finops.budget_quota_created"
 	AuditActionBudgetQuotaUpdated AuditAction = "finops.budget_quota_updated"
 	AuditActionBudgetQuotaDeleted AuditAction = "finops.budget_quota_deleted"
+
+	// 人员离职冻结与跨部门调岗审计（任务157/A83）。
+	AuditActionMemberOffboarded            AuditAction = "org.member_offboarded"
+	AuditActionMemberDepartmentTransferred AuditAction = "org.member_department_transferred"
 )
 
 // AuditOutcome separates asynchronous acceptance from terminal business

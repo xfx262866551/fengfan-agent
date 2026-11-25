@@ -23,6 +23,8 @@ async function membersFixture(t: TestContext, tenantId = 7, initialRole = 'owner
     currentTenantId: tenantId,
     currentTenantRole: initialRole,
     canAccessAllTenants: false,
+    isCompanyAdmin: false,
+    currentTenantName: '',
     user: { id: 'current-user' },
   })
   const { vm, close } = f.component(new URL('./TenantMembers.vue', import.meta.url), {
@@ -33,6 +35,7 @@ async function membersFixture(t: TestContext, tenantId = 7, initialRole = 'owner
     '@/utils/docsUrl': { docsUrl: () => '' },
     '@/i18n/auditActionRegistry': { AUDIT_ACTION_I18N_ROOTS: { tenantMember: '' } },
     '@/i18n/auditActionLabel': { auditActionLabel: () => '' },
+    '@/components/settings/MemberLifecycleDialog.vue': { default: { name: 'MemberLifecycleDialog' } },
     '@/api/tenant/members': {
       listMembers: (id: number, params: ListMembersParams) => new Promise<ListMembersResponse>((resolve, reject) => {
         requests.push({ tenantId: id, params: { ...params }, resolve, reject })

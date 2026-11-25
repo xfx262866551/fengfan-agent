@@ -34,6 +34,8 @@ export const TENANT_MEMBER_AUDIT_ACTIONS = [
   'finops.budget_quota_created',
   'finops.budget_quota_updated',
   'finops.budget_quota_deleted',
+  'org.member_offboarded',
+  'org.member_department_transferred',
 ] as const
 
 /** Platform control-plane audit events (system settings → audit tab). */

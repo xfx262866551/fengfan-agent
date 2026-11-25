@@ -167,3 +167,62 @@ export const sharePersonalKB = (
   targetUserId: string,
   days: number | null,
 ): Promise<any> => post('/api/v1/tenants/kb-shares-personal', { kb_id: kbId, target_user_id: targetUserId, days })
+
+// ---- 人员离职冻结与跨部门调岗（任务157/A83） ----
+
+export type OffboardAssetStrategy = 'transfer' | 'archive'
+
+export interface OffboardMemberPayload {
+  asset_strategy: OffboardAssetStrategy
+  target_user_id?: string
+  reason?: string
+}
+
+export interface OffboardMemberResult {
+  user_id: string
+  username: string
+  email: string
+  asset_strategy: OffboardAssetStrategy
+  target_user_id?: string
+  target_username?: string
+  revoked_at: string
+  revoked_grants_count: number
+  transferred_kb_ids: string[]
+  archived_kb_ids: string[]
+  transferred_agent_ids: string[]
+  archived_agent_ids: string[]
+  removed_tenant_ids: number[]
+}
+
+export interface TransferDepartmentPayload {
+  target_department_id: number
+  keep_old_department_grants?: boolean
+  role?: 'viewer' | 'contributor' | 'admin'
+  reason?: string
+}
+
+export interface TransferDepartmentResult {
+  user_id: string
+  username: string
+  email: string
+  from_department_ids: number[]
+  target_department_id: number
+  target_department_name: string
+  role: string
+  keep_old_department_grants: boolean
+  revoked_grants_count: number
+  moved_personal_kb_ids: string[]
+  moved_custom_agent_ids: string[]
+}
+
+export const offboardCompanyMember = (
+  userId: string,
+  payload: OffboardMemberPayload,
+): Promise<{ success: boolean; data?: OffboardMemberResult; message?: string }> =>
+  post(`/api/v1/company/members/${encodeURIComponent(userId)}/offboard`, payload)
+
+export const transferCompanyMemberDepartment = (
+  userId: string,
+  payload: TransferDepartmentPayload,
+): Promise<{ success: boolean; data?: TransferDepartmentResult; message?: string }> =>
+  post(`/api/v1/company/members/${encodeURIComponent(userId)}/transfer-department`, payload)

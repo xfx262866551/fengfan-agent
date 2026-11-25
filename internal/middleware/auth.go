@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,8 +10,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/authrevocation"
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -18,6 +21,25 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
 )
+
+var defaultRevocationStore atomic.Pointer[authrevocation.Store]
+
+func init() {
+	defaultRevocationStore.Store(authrevocation.NewStore(nil))
+}
+
+// SetDefaultTokenRevocationStore sets the package-level revocation store used
+// by Auth(...) when no store is passed explicitly.
+func SetDefaultTokenRevocationStore(store *authrevocation.Store) {
+	if store == nil {
+		store = authrevocation.NewStore(nil)
+	}
+	defaultRevocationStore.Store(store)
+}
+
+func getDefaultTokenRevocationStore() *authrevocation.Store {
+	return defaultRevocationStore.Load()
+}
 
 const (
 	defaultExternalUserIDHeader    = "X-External-User-ID"
@@ -152,7 +174,33 @@ func Auth(
 	systemSettings interfaces.SystemSettingService,
 	cfg *config.Config,
 ) gin.HandlerFunc {
+	return AuthWithRevocation(
+		tenantService,
+		userService,
+		memberService,
+		apiKeyService,
+		systemSettings,
+		cfg,
+		nil,
+	)
+}
+
+// AuthWithRevocation 在 Auth 基础上接入用户令牌吊销水位检查（任务157/A83）。
+func AuthWithRevocation(
+	tenantService interfaces.TenantService,
+	userService interfaces.UserService,
+	memberService interfaces.TenantMemberService,
+	apiKeyService interfaces.TenantAPIKeyService,
+	systemSettings interfaces.SystemSettingService,
+	cfg *config.Config,
+	revocationStore *authrevocation.Store,
+) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		store := revocationStore
+		if store == nil {
+			store = getDefaultTokenRevocationStore()
+		}
+
 		// ignore OPTIONS request
 		if c.Request.Method == http.MethodOptions {
 			c.Next()
@@ -179,8 +227,28 @@ func Auth(
 		bearerPresented := false
 		if token, ok := bearerToken(c); ok {
 			bearerPresented = true
+			uid, iatUnix, hasClaims := extractJWTSubjectAndIAT(token)
+			if hasClaims && store != nil && store.IsRevoked(c.Request.Context(), uid, iatUnix) {
+				logger.Warnf(c.Request.Context(), "[auth] bearer token rejected by revocation watermark: user=%s", uid)
+				c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized: token has been revoked"})
+				c.Abort()
+				return
+			}
 			user, jwtTenantID, err := userService.ValidateToken(c.Request.Context(), token)
 			if err == nil && user != nil {
+				if !user.IsActive {
+					c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized: account is disabled"})
+					c.Abort()
+					return
+				}
+				if user.TokensRevokedAfter != nil && (!hasClaims || authrevocation.IsIssuedBeforeRevocation(iatUnix, *user.TokensRevokedAfter)) {
+					if store != nil {
+						store.MarkLocal(user.ID, *user.TokensRevokedAfter)
+					}
+					c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized: token has been revoked"})
+					c.Abort()
+					return
+				}
 				if authenticateJWTUser(c, tenantService, memberService, systemSettings, cfg, user, jwtTenantID) {
 					c.Next()
 				}
@@ -248,6 +316,36 @@ func bearerToken(c *gin.Context) (string, bool) {
 		return "", false
 	}
 	return strings.TrimPrefix(authHeader, "Bearer "), true
+}
+
+// extractJWTSubjectAndIAT reads user_id and iat from a JWT payload without verifying
+// signature; it is used solely for fail-fast revocation watermark checks before
+// or alongside full signature validation.
+func extractJWTSubjectAndIAT(tokenString string) (userID string, iatUnix int64, ok bool) {
+	parts := strings.Split(strings.TrimSpace(tokenString), ".")
+	if len(parts) != 3 || parts[1] == "" {
+		return "", 0, false
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return "", 0, false
+	}
+	var claims map[string]any
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		return "", 0, false
+	}
+	uid, _ := claims["user_id"].(string)
+	uid = strings.TrimSpace(uid)
+	if uid == "" {
+		return "", 0, false
+	}
+	switch v := claims["iat"].(type) {
+	case float64:
+		iatUnix = int64(v)
+	case int64:
+		iatUnix = v
+	}
+	return uid, iatUnix, true
 }
 
 // authenticateJWTUser finishes authentication for a validated JWT user:

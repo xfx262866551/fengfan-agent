@@ -26,6 +26,8 @@ const TENANT_MEMBER_AUDIT_ACTION_LABELS_EN: Record<string, string> = {
   'finops.budget_quota_created': 'Budget quota created',
   'finops.budget_quota_updated': 'Budget quota updated',
   'finops.budget_quota_deleted': 'Budget quota deleted',
+  'org.member_offboarded': 'Member offboarded',
+  'org.member_department_transferred': 'Member transferred department',
 }
 
 const SYSTEM_GLOBAL_AUDIT_ACTION_LABELS_EN: Record<string, string> = {

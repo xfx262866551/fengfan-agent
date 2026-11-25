@@ -130,3 +130,10 @@ type KBBorrowService interface {
 	// （A58②⑥：1 天~永久；被分享人不能再转授，A58⑤）。
 	SharePersonalKB(ctx context.Context, caller types.Caller, kbID, targetUserID string, days *int) (*types.KBBorrowGrant, error)
 }
+
+// OrgLifecycleService 公司级人员离职冻结与跨部门调岗事务接口（任务157/A83）。
+// 仅公司根租户 owner/admin 可调用，部门管理员与普通员工一律 403。
+type OrgLifecycleService interface {
+	OffboardMember(ctx context.Context, caller types.Caller, targetUserID string, req *types.OffboardMemberRequest) (*types.OffboardMemberResult, error)
+	TransferDepartment(ctx context.Context, caller types.Caller, targetUserID string, req *types.TransferDepartmentRequest) (*types.TransferDepartmentResult, error)
+}

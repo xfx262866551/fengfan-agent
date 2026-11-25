@@ -414,6 +414,8 @@ test('enterprise components contain no dead literal t() or $t() keys across all 
     'views/auth/WorkspaceOnboarding.vue',
     'views/creatChat/creatChat.vue',
     'views/settings/Departments.vue',
+    'views/settings/TenantMembers.vue',
+    'components/settings/MemberLifecycleDialog.vue',
     'views/settings/EvalPanel.vue',
     'views/settings/UserProfile.vue',
     'views/settings/SystemInfo.vue',

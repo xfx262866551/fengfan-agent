@@ -113,6 +113,38 @@
       <div v-else class="org-empty">暂无待审批的借调申请。</div>
     </section>
 
+    <!-- 员工异动管理（任务157/A83：仅公司管理员可见调岗与离职冻结） -->
+    <section v-if="isCompanyAdmin" class="org-card">
+      <header class="org-card-header">
+        <span class="org-card-title">{{ t('orgLifecycle.sectionTitle') }}</span>
+        <span class="org-card-count">{{ companyMembers.length }}</span>
+      </header>
+      <t-table
+        v-if="companyMembers.length"
+        size="small"
+        row-key="user_id"
+        :data="companyMembers"
+        :columns="companyMemberColumns"
+        :bordered="false"
+      >
+        <template #employee="{ row }">
+          <span>{{ row.username || row.email || row.user_id }}</span>
+          <span v-if="row.email && row.username" class="org-member-email"> ({{ row.email }})</span>
+        </template>
+        <template #actions="{ row }">
+          <t-space v-if="row.user_id !== currentUserId" size="8px">
+            <t-button variant="text" size="small" @click="openLifecycle('transfer', row)">
+              {{ t('orgLifecycle.transfer.button') }}
+            </t-button>
+            <t-button theme="danger" variant="text" size="small" @click="openLifecycle('offboard', row)">
+              {{ t('orgLifecycle.offboard.button') }}
+            </t-button>
+          </t-space>
+        </template>
+      </t-table>
+      <div v-else class="org-empty">{{ t('orgLifecycle.emptyMembers') }}</div>
+    </section>
+
     <!-- 新建部门 -->
     <t-dialog
       v-model:visible="createVisible"
@@ -189,6 +221,13 @@
         </t-form-item>
       </t-form>
     </t-dialog>
+
+    <MemberLifecycleDialog
+      v-model:visible="lifecycleVisible"
+      :mode="lifecycleMode"
+      :member="lifecycleTarget"
+      @completed="handleLifecycleCompleted"
+    />
   </div>
 </template>
 
@@ -197,7 +236,10 @@
 // 说明：本组件文案暂用中文直写（本仓 i18n 六语言键位审计成本高，界面文案
 // 后续统一迁移）；权限判定以后端为准，这里只做入口可见性。
 import { computed, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
+import { useAuthStore } from '@/stores/auth'
+import MemberLifecycleDialog, { type LifecycleMemberTarget } from '@/components/settings/MemberLifecycleDialog.vue'
 import {
   createDepartment,
   listCompanyMembers,
@@ -219,6 +261,13 @@ import {
 } from '@/api/organization/departments'
 
 const loading = ref(false)
+const { t } = useI18n()
+const authStore = useAuthStore()
+const isCompanyAdmin = computed(() => authStore.isCompanyAdmin === true)
+const currentUserId = computed(() => authStore.user?.id || '')
+const lifecycleVisible = ref(false)
+const lifecycleMode = ref<'offboard' | 'transfer'>('offboard')
+const lifecycleTarget = ref<LifecycleMemberTarget | null>(null)
 const departments = ref<Department[]>([])
 const pendingJoinRequests = ref<DepartmentJoinRequest[]>([])
 const pendingBorrowRequests = ref<BorrowRequest[]>([])
@@ -270,6 +319,13 @@ const borrowRequestColumns = [
   { colKey: 'actions', title: '操作', width: 140 },
 ]
 
+const companyMemberColumns = computed(() => [
+  { colKey: 'employee', title: t('orgLifecycle.columns.employee'), ellipsis: true },
+  { colKey: 'department_name', title: t('orgLifecycle.columns.department'), width: 140 },
+  { colKey: 'role', title: t('orgLifecycle.columns.role'), width: 110 },
+  { colKey: 'actions', title: t('orgLifecycle.columns.actions'), width: 176 },
+])
+
 const departmentName = (id: number) =>
   departments.value.find((d) => d.id === id)?.name || `#${id}`
 
@@ -303,6 +359,10 @@ async function refreshAll() {
     const map: Record<string, string> = {}
     for (const entry of entries) map[entry.kb_id] = `${entry.kb_name}（${entry.department_name}）`
     departmentKBMap.value = map
+    if (isCompanyAdmin.value) {
+      const membersResp = await listCompanyMembers().catch(() => null)
+      companyMembers.value = membersResp?.data?.members || membersResp?.members || []
+    }
   } catch (err: any) {
     MessagePlugin.error(err?.message || '加载组织架构数据失败（组织架构开关可能未开启）')
   } finally {
@@ -464,6 +524,23 @@ async function submitBorrowReject() {
   }
 }
 
+function openLifecycle(mode: 'offboard' | 'transfer', row: CompanyMember) {
+  lifecycleMode.value = mode
+  lifecycleTarget.value = {
+    user_id: row.user_id,
+    username: row.username,
+    email: row.email,
+    department_id: row.department_id,
+    department_name: row.department_name,
+  }
+  lifecycleVisible.value = true
+}
+
+function handleLifecycleCompleted() {
+  companyMembers.value = []
+  void refreshAll()
+}
+
 onMounted(refreshAll)
 </script>
 
@@ -542,5 +619,10 @@ onMounted(refreshAll)
 .manager-picker {
   flex: 1;
   min-width: 0;
+}
+
+.org-member-email {
+  color: var(--td-text-color-secondary);
+  font-size: var(--app-text-sm);
 }
 </style>

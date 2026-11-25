@@ -74,7 +74,13 @@ func readableByTier(g EnterpriseGates, ctx context.Context, meta KBMeta, kbTenan
 		// D1 修订三④：个人库仅创建者可读——同租户 Admin 捷径对个人库不生效，
 		// 管理员也不例外（隐私 fail-closed）。
 		caller := types.CallerFromContext(ctx)
-		if caller.UserID != "" && caller.UserID == meta.CreatorID {
+		if caller.UserID != "" && meta.CreatorID != "" && caller.UserID == meta.CreatorID {
+			return true, ""
+		}
+		// 任务157/A83：离职员工个人库选择「归档只读」后 CreatorID 清空并移入公司根租户，
+		// 仅允许所属租户管理员只读查阅。
+		if meta.CreatorID == "" && caller.TenantID == kbTenantID &&
+			(caller.Role == types.TenantRoleOwner || caller.Role == types.TenantRoleAdmin) {
 			return true, ""
 		}
 		// 阶段 1d（任务64/A58③）：库主主动分享（kb_access_grants）后，

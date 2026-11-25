@@ -15,6 +15,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/agent/operations"
 	"github.com/Tencent/WeKnora/internal/application/service"
+	"github.com/Tencent/WeKnora/internal/authrevocation"
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/handler"
 	"github.com/Tencent/WeKnora/internal/handler/session"
@@ -55,6 +56,8 @@ type RouterParams struct {
 	TenantInvitationHandler  *handler.TenantInvitationHandler
 	OrgStructureHandler      *handler.OrgStructureHandler
 	OrgBorrowHandler         *handler.OrgBorrowHandler
+	OrgLifecycleHandler      *handler.OrgLifecycleHandler
+	TokenRevocationStore     *authrevocation.Store
 	AuditLogHandler          *handler.AuditLogHandler
 	AuditLogService          interfaces.AuditLogService
 	ChunkHandler             *handler.ChunkHandler
@@ -230,8 +233,19 @@ func NewRouter(params RouterParams) *gin.Engine {
 	r.POST("/api/v1/local-browser/extension/authorize", params.SessionHandler.BrowserSkillAuthorize)
 	r.POST("/api/v1/local-browser/internal", params.SessionHandler.BrowserSkillInternal)
 
-	// 认证中间件
-	r.Use(middleware.Auth(params.TenantService, params.UserService, params.TenantMemberService, params.TenantAPIKeyService, params.SystemSettingService, params.Config))
+	// 认证中间件（任务157/A83：接入用户令牌吊销水位检查）
+	if params.TokenRevocationStore != nil {
+		middleware.SetDefaultTokenRevocationStore(params.TokenRevocationStore)
+	}
+	r.Use(middleware.AuthWithRevocation(
+		params.TenantService,
+		params.UserService,
+		params.TenantMemberService,
+		params.TenantAPIKeyService,
+		params.SystemSettingService,
+		params.Config,
+		params.TokenRevocationStore,
+	))
 
 	// 文件服务：统一代理本地/MinIO/COS/TOS存储后端（需要认证）
 	serveFilesWithResources(r, params.FileService, params.StorageBackendResolver, params.ResourceCatalog)
@@ -289,6 +303,11 @@ func NewRouter(params RouterParams) *gin.Engine {
 		// 当前登录用户外部账号绑定自管理（任务132）
 		RegisterMyExternalIdentityRoutes(v1, params.ExternalIdentityHandler)
 		RegisterTenantRoutes(v1, params.TenantHandler, params.TenantMemberHandler, params.TenantInvitationHandler, params.AuditLogHandler, params.OrgStructureHandler, params.OrgBorrowHandler, rbacGuards)
+		if params.OrgLifecycleHandler != nil {
+			companyMembers := v1.Group("/company/members", rbacGuards.Viewer())
+			companyMembers.POST("/:user_id/offboard", params.OrgLifecycleHandler.OffboardMember)
+			companyMembers.POST("/:user_id/transfer-department", params.OrgLifecycleHandler.TransferDepartment)
+		}
 		RegisterMyInvitationRoutes(v1, params.TenantInvitationHandler)
 		RegisterKnowledgeBaseRoutes(v1, params.KBHandler, rbacGuards)
 		RegisterImageAttrRoutes(v1, params.KBHandler, rbacGuards)

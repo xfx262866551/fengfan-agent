@@ -230,6 +230,8 @@ type CustomAgentConfig struct {
 	// means auto_write. The WeKnora assistant uses the workspace's assistant
 	// ceiling instead.
 	AccessLevel AssistantAccessLevel `yaml:"access_level,omitempty" json:"access_level,omitempty"`
+	// ArchivedReadOnly 为 true 表示该智能体因员工离职已归档为只读资产（任务157/A83），禁止修改/删除。
+	ArchivedReadOnly bool `yaml:"archived_read_only,omitempty" json:"archived_read_only,omitempty"`
 
 	// ===== Skills Settings (only for smart-reasoning mode) =====
 	// Skills selection mode: "all" = all installed skills, "selected" = specific skills, "none" = no skills

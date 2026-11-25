@@ -24,6 +24,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	apprepo "github.com/Tencent/WeKnora/internal/application/repository"
+	"github.com/Tencent/WeKnora/internal/authrevocation"
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -232,6 +233,8 @@ type userService struct {
 	// personalKB 新用户个人空间的默认个人库（任务31/A30）。nil = 不启用。
 	// 与 loginGuard/audit 一样用 setter 注入，避免再扩 NewUserService 参数。
 	personalKB PersonalKBProvisioner
+	// revocationStore 用户令牌吊销水位检查（任务157/A83）。nil = 仅依赖 DB。
+	revocationStore *authrevocation.Store
 }
 
 // WireLoginGuard 注入登录失败保护。
@@ -242,6 +245,21 @@ func (s *userService) WireLoginAudit(audit interfaces.AuditLogService) { s.audit
 
 // WirePersonalKBProvisioner 注入个人库自动创建（任务31/A30）。
 func (s *userService) WirePersonalKBProvisioner(p PersonalKBProvisioner) { s.personalKB = p }
+
+// WireTokenRevocationStore 注入令牌吊销水位存储（任务157/A83）。
+func (s *userService) WireTokenRevocationStore(store *authrevocation.Store) {
+	s.revocationStore = store
+}
+
+// WireUserTokenRevocationStore 是容器装配入口。
+func WireUserTokenRevocationStore(svc interfaces.UserService, store *authrevocation.Store) {
+	type wirable interface {
+		WireTokenRevocationStore(*authrevocation.Store)
+	}
+	if w, ok := svc.(wirable); ok {
+		w.WireTokenRevocationStore(store)
+	}
+}
 
 // WireUserLoginGuard 是容器装配入口（参数用接口以适配 interfaces.UserService）。
 func WireUserLoginGuard(svc interfaces.UserService, guard LoginGuard) {
@@ -1639,6 +1657,10 @@ func (s *userService) ValidateToken(ctx context.Context, tokenString string) (*t
 	if isSandboxTerminalTicketClaims(claims) {
 		return nil, 0, errors.New("terminal ticket cannot be used as access token")
 	}
+	iatUnix := jwtIATFromClaims(claims)
+	if s.revocationStore != nil && s.revocationStore.IsRevoked(ctx, userID, iatUnix) {
+		return nil, 0, errors.New("token is revoked")
+	}
 
 	// Check if token is revoked. A failed lookup is an infrastructure error and
 	// is reported as such: collapsing it into "token is revoked" claims a
@@ -1664,6 +1686,12 @@ func (s *userService) ValidateToken(ctx context.Context, tokenString string) (*t
 	// accounts, but long-lived access tokens are checked here per request.
 	if !user.IsActive {
 		return nil, 0, errors.New("account is disabled")
+	}
+	if user.TokensRevokedAfter != nil && authrevocation.IsIssuedBeforeRevocation(iatUnix, *user.TokensRevokedAfter) {
+		if s.revocationStore != nil {
+			s.revocationStore.MarkLocal(user.ID, *user.TokensRevokedAfter)
+		}
+		return nil, 0, errors.New("token is revoked")
 	}
 
 	// Extract active tenant from the JWT. Anything missing or unparseable
@@ -1777,6 +1805,23 @@ func tenantIDFromClaims(claims jwt.MapClaims, fallback uint64) uint64 {
 	return fallback
 }
 
+func jwtIATFromClaims(claims jwt.MapClaims) int64 {
+	raw, ok := claims["iat"]
+	if !ok {
+		return 0
+	}
+	switch v := raw.(type) {
+	case float64:
+		return int64(v)
+	case int64:
+		return v
+	case uint64:
+		return int64(v)
+	default:
+		return 0
+	}
+}
+
 // RefreshToken refreshes access token using refresh token
 func (s *userService) RefreshToken(
 	ctx context.Context,
@@ -1811,6 +1856,10 @@ func (s *userService) RefreshToken(
 	if !ok {
 		return "", "", errors.New("invalid user ID in token")
 	}
+	iatUnix := jwtIATFromClaims(claims)
+	if s.revocationStore != nil && s.revocationStore.IsRevoked(ctx, userID, iatUnix) {
+		return "", "", errors.New("refresh token is revoked")
+	}
 
 	// Check if token is revoked. See ValidateToken: a lookup failure must not be
 	// reported as a revocation.
@@ -1829,6 +1878,15 @@ func (s *userService) RefreshToken(
 	user, err := s.userRepo.GetUserByID(ctx, userID)
 	if err != nil {
 		return "", "", err
+	}
+	if !user.IsActive {
+		return "", "", errors.New("account is disabled")
+	}
+	if user.TokensRevokedAfter != nil && authrevocation.IsIssuedBeforeRevocation(iatUnix, *user.TokensRevokedAfter) {
+		if s.revocationStore != nil {
+			s.revocationStore.MarkLocal(user.ID, *user.TokensRevokedAfter)
+		}
+		return "", "", errors.New("refresh token is revoked")
 	}
 
 	// Revoke old refresh token

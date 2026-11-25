@@ -399,10 +399,12 @@ def main() -> int:
         def g_go_tests() -> tuple[bool, list[str]]:
             cmds = [
                 ("agent/tools", 'go test -tags sqlite_fts5 ./internal/agent/tools -run "TestMarketingImage|TestDocumentWorkflow|TestQueryExternalDB|TestPersistArtifact|TestExternalDB|TestAvailableToolDefinitionsDeclareModelHandlePolicies" -count=1'),
+                ("authrevocation(-race)", 'go test -tags sqlite_fts5 -race ./internal/authrevocation -count=1'),
+                ("middleware(-race)", 'go test -tags sqlite_fts5 -race ./internal/middleware -run "TestAuthWithRevocation|TestInternalDispatch" -count=1'),
                 ("pool(-race)", 'go test -tags sqlite_fts5 -race ./internal/models/pool -count=1'),
                 ("metering(-race)", 'go test -tags sqlite_fts5 -race ./internal/models/metering -count=1'),
                 ("container", 'go test -tags sqlite_fts5 ./internal/container -run "TestPostgresDSNBuilderSupportsSSLMode|TestValidateStartupSecurity|TestAutoMigrateStrictFailFast" -count=1'),
-                ("service(-race)", 'go test -tags sqlite_fts5 -race ./internal/application/service -run "TestAgentServiceMarketingImageLastConcurrentNoRace|TestDemoSeedDisabledInReleaseUnlessExplicitlyEnabled|TestUserServiceJWTSecretRejectedInReleaseMode|TestSQLChecker|TestUpdateConnectionTargetInvalidatesReadOnlyStatus|TestExternalDSDeptAdminWriteForbidden|TestRunQueryResolvesCompanyScopeFromDept|TestDingTalk|TestDocumentWorkflow|TestDeleteStore_Guard|TestCompanyParserEngineOverridesInheritsRootTenant|TestOps|TestResolveScope|TestPoolUsageRecorder|TestEstimateCost|TestEstimatedCost|TestChatRecording|TestChatResolver|TestPreferDefaultPool|TestPoolFor|TestMarketingLiveImageGen|TestCreateKnowledgeBaseBindsDefault|TestCreateKnowledgeBaseKeepsExplicit|TestCreateKnowledgeBaseSkipsEmbedding|TestCreateKnowledgeBaseWithout|TestPromptTemplate|TestExtractPromptTemplate|TestRenderPromptTemplate|TestScenarioCard|TestBudgetQuota|TestSessionApplyBudgetGuard|TestFeedback|TestPromoteToFAQ|TestZeroHitDocs|TestExpiry" -count=1'),
+                ("service(-race)", 'go test -tags sqlite_fts5 -race ./internal/application/service -run "TestAgentServiceMarketingImageLastConcurrentNoRace|TestDemoSeedDisabledInReleaseUnlessExplicitlyEnabled|TestUserServiceJWTSecretRejectedInReleaseMode|TestSQLChecker|TestUpdateConnectionTargetInvalidatesReadOnlyStatus|TestExternalDSDeptAdminWriteForbidden|TestRunQueryResolvesCompanyScopeFromDept|TestDingTalk|TestDocumentWorkflow|TestDeleteStore_Guard|TestCompanyParserEngineOverridesInheritsRootTenant|TestOps|TestResolveScope|TestPoolUsageRecorder|TestEstimateCost|TestEstimatedCost|TestChatRecording|TestChatResolver|TestPreferDefaultPool|TestPoolFor|TestMarketingLiveImageGen|TestCreateKnowledgeBaseBindsDefault|TestCreateKnowledgeBaseKeepsExplicit|TestCreateKnowledgeBaseSkipsEmbedding|TestCreateKnowledgeBaseWithout|TestPromptTemplate|TestExtractPromptTemplate|TestRenderPromptTemplate|TestScenarioCard|TestBudgetQuota|TestSessionApplyBudgetGuard|TestFeedback|TestPromoteToFAQ|TestZeroHitDocs|TestExpiry|TestOrgLifecycle" -count=1'),
                 ("chat_pipeline(-race)", 'go test -tags sqlite_fts5 -race ./internal/application/service/chat_pipeline -run "TestRecording|TestPipelineSkipsSecondUsage" -count=1'),
                 ("service(skills)", 'go test -tags sqlite_fts5 ./internal/application/service -run "TestUpgradeKeepsThePreviousVersionServingWhileItRuns|TestFailedUpgradeLeavesThePreviousVersionServing|TestFirstInstallServesNothingUntilItIsReady|TestAgentBrowserSkill|TestBuiltin|TestOfficeSkills|TestStage5" -count=1'),
                 ("repository", 'go test -tags sqlite_fts5 -race ./internal/application/repository -run "TestGetPreviousRun|TestKnowledgeBase_VectorStoreID|TestCountByVectorStoreID|TestListModelUsages_KnowledgeBase|TestCountByModelID_KnowledgeBase|TestQuestionModelUsageBlocksDeletionUntilUnbound|TestCreateWikiPageRequiresActiveKnowledgeBase|TestPool|TestEmbeddingPool|TestGetDefaultPool|TestBudgetQuota|TestExpiryRepo|TestZeroHitDocs" -count=1'),
@@ -410,7 +412,7 @@ def main() -> int:
                 ("handler/session", 'go test -tags sqlite_fts5 ./internal/handler/session -run "TestParseQARequestClearsClientSummaryModelID|TestUploadTemporaryDocument|TestAttachmentProcessor" -count=1'),
                 ("database", 'go test -tags sqlite_fts5 ./internal/database/... -count=1'),
                 ("types", 'go test -tags sqlite_fts5 ./internal/types -run "TestAgentTypePreset" -count=1'),
-                ("router", 'go test -tags sqlite_fts5 ./internal/router -run "TestBuildCORSConfigFromEnv|TestRegisterDingTalkSSORoutes|TestExternalDSEndToEnd|TestEnterpriseSubRoutes|TestSubRouteReusing|TestPromptTemplateRoute|TestBudgetQuotaRoute" -count=1'),
+                ("router", 'go test -tags sqlite_fts5 ./internal/router -run "TestBuildCORSConfigFromEnv|TestRegisterDingTalkSSORoutes|TestExternalDSEndToEnd|TestEnterpriseSubRoutes|TestSubRouteReusing|TestPromptTemplateRoute|TestBudgetQuotaRoute|TestOrgLifecycleRoute" -count=1'),
             ]
             errs: list[str] = []
             for label, cmd in cmds:
@@ -477,6 +479,8 @@ def main() -> int:
             "src/api/budget-quota.test.ts",
             "src/api/chat/streame.test.ts",
             "src/views/chat/components/AnswerFeedbackButton.test.mjs",
+            "src/views/settings/TenantMembers.test.ts",
+            "src/components/settings/MemberLifecycleDialog.test.ts",
         ]
         for glob_pat in ["AgentStreamDisplay.*.test.*"]:
             for m in sorted((fe_dir / "src" / "views" / "chat" / "components").glob(glob_pat)):

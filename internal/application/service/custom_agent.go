@@ -10,6 +10,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/agent/tools"
 	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/application/repository"
+	werrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -283,6 +284,9 @@ func (s *customAgentService) UpdateAgent(
 	if existingAgent.IsBuiltin {
 		return nil, ErrCannotModifyBuiltin
 	}
+	if existingAgent.Config.ArchivedReadOnly {
+		return nil, werrors.NewForbiddenError("该智能体已归档为只读，无法修改")
+	}
 
 	// Validate name
 	if strings.TrimSpace(agent.Name) == "" {
@@ -456,6 +460,9 @@ func (s *customAgentService) DeleteAgent(ctx context.Context, id string) error {
 	// Cannot delete built-in agents
 	if existingAgent.IsBuiltin {
 		return ErrCannotDeleteBuiltin
+	}
+	if existingAgent.Config.ArchivedReadOnly {
+		return werrors.NewForbiddenError("该智能体已归档为只读，无法删除")
 	}
 
 	logger.Infof(ctx, "Deleting custom agent, ID: %s", id)

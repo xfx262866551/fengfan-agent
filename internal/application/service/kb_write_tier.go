@@ -34,6 +34,13 @@ func (s *knowledgeBaseService) CheckWritableForKB(
 	if s == nil || kbID == "" || kbTenantID == 0 {
 		return false, nil
 	}
+	// 任务157/A83：已归档为只读的离职个人库（CreatorID 清空）在任何开关状态下均不可写。
+	if s.enterpriseGates.Meta != nil {
+		if meta, ok, err := s.enterpriseGates.Meta.GetKBTierMeta(ctx, kbID); err == nil && ok &&
+			types.KBHierarchy(meta.Hierarchy) == types.KBHierarchyPersonal && meta.CreatorID == "" {
+			return false, nil
+		}
+	}
 	// Switch off or gate unwired: keep the previous "creator OR Admin+" path.
 	if s.enterpriseTierWriteGate == nil || !s.enterpriseTierWriteGate(ctx) ||
 		s.enterpriseGates.Meta == nil {
