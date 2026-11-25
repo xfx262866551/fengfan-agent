@@ -83,7 +83,7 @@ var versionedSQLiteColumns = map[string][]string{
 	"memory_items":          {"replaces_id"},                                                                     // 000094
 	"tenants":               {"api_principal_config", "parent_id"},                                               // 000064, versioned 000149
 	"users":                 {"is_system_admin"},                                                                 // 000053
-	"knowledges":            {"pending_subtasks_count", "profile"},                                               // 000056, 000101
+	"knowledges":            {"pending_subtasks_count", "profile", "expires_at", "expiry_notified_at"},           // 000056, 000101, 000169
 	"knowledge_bases":       {"profile_config", "generated_profile", "hierarchy", "data_level", "storage_quota"}, // 000101, 000137, 000061
 	// 000034/085/097/105/119
 	"messages": {"attachments", "usage", "sandbox_checkpoint", "context_checkpoint", "run_state"},
@@ -100,6 +100,7 @@ var versionedSQLiteColumns = map[string][]string{
 	"im_channels":                 {"locale"},                           // 000030
 	"chunks":                      {"source_locators"},                  // 000033
 	"mcp_oauth_tokens":            {"principal_type", "principal_id"},   // 000064
+	"message_feedback":            {"reason"},                           // 000169
 	"mcp_tool_approvals":          {"enabled", "risk", "observed_risk"}, // 000091, 000126
 	"mcp_services":                {"usage_instructions"},               // 000092
 	"message_artifacts":           {"deleted_at"},                       // 000107
@@ -119,7 +120,8 @@ var versionedSQLiteColumns = map[string][]string{
 // 任务154 新增 000072_prompt_templates_library → 71 升到 72。
 // 任务154返工新增 000073_prompt_templates_unique_tenant → 72 升到 73。
 // 任务155 新增 000074_finops_budget_quotas → 73 升到 74。
-const expectedSQLiteMigrationVersion = 74
+// 任务156 新增 000075_feedback_reasons_and_expiry → 74 升到 75。
+const expectedSQLiteMigrationVersion = 75
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)

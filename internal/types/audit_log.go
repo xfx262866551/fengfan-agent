@@ -233,6 +233,11 @@ const (
 	AuditActionFAQImportCompleted AuditAction = "faq.import_completed"
 	AuditActionFAQImportFailed    AuditAction = "faq.import_failed"
 
+	// 任务156/A82：知识质量运营闭环——点踩一键转 FAQ。
+	// Details: {feedback_id, source_rating, source_reason, knowledge_base, question_len}。
+	// 只记元数据：问题原文已在 message_feedback 里，审计表不复制正文。
+	AuditActionFeedbackPromoteFAQ AuditAction = "feedback.promote_faq"
+
 	// 企业平台场景事件（tasks.md 任务20 / A10）。
 	//
 	// 上游的审计动作覆盖「管理类」变更（RBAC、知识库、配置、数据源），

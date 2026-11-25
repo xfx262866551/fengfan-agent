@@ -841,6 +841,20 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		return service.NewKBAccssReminderRunner(repo, notifier)
 	}))
 	must(container.Invoke(startKBAccessReminder))
+	// 任务156/A82：文档有效期每日扫描（过期 + 7 天内到期，只提醒不删除）。
+	// 复用审批提醒的收件人解析与日志投递：未接入 IM 渠道时 deliver=false。
+	must(container.Provide(repository.NewKnowledgeExpiryRepository))
+	must(container.Provide(func(
+		repo interfaces.KnowledgeExpiryRepository,
+		members interfaces.TenantMemberService,
+	) *service.KnowledgeExpiryRunner {
+		return service.NewKnowledgeExpiryRunner(
+			repo,
+			service.LogExpiryNotifier{},
+			service.NewMemberApproverResolver(members),
+		)
+	}))
+	must(container.Invoke(startKnowledgeExpiryScan))
 	// 钉钉通讯录同步（任务6）：每日全量对账 + 事件订阅增量触发。
 	// 未配置 DINGTALK_APP_KEY/SECRET 时 syncer 为 nil，runner 与回调都沉默。
 	must(container.Provide(func(
@@ -1188,6 +1202,38 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		if cleaner != nil {
 			cleaner.RegisterWithName("BudgetQuotaService", budgetSvc.Close)
 		}
+	}))
+
+	// 任务156/A82：知识质量运营治理——零命中巡检与点踩转 FAQ 的依赖接线。
+	must(container.Provide(repository.NewKnowledgeQualityRepository))
+	must(container.Provide(service.NewKnowledgeQualityService))
+	must(container.Provide(handler.NewKnowledgeQualityHandler))
+	must(container.Invoke(func(
+		h *handler.KnowledgeQualityHandler,
+		runner *service.KnowledgeExpiryRunner,
+	) {
+		// 手动触发端点复用同一个 runner（每日 ticker 与手动触发共享去重标记）。
+		h.WithExpiryRunner(runner)
+	}))
+	must(container.Invoke(func(
+		feedbackSvc *service.FeedbackService,
+		kbs interfaces.KnowledgeBaseService,
+		knowledges interfaces.KnowledgeService,
+		audit interfaces.AuditLogService,
+		tenants interfaces.TenantRepository,
+	) {
+		// 写权限校验用知识库服务自己实现的 A32 层级判定（kb_write_tier.go），
+		// 保证「转 FAQ」与 HTTP 写路由走同一把尺子。
+		var writeTier service.KBTierWriteChecker
+		if checker, ok := kbs.(service.KBTierWriteChecker); ok {
+			writeTier = checker
+		}
+		// tenants 用于判定公司根管理员：治理队列/转 FAQ 只对公司管理员开放，
+		// 部门管理员在自己的子租户里也是 admin，路由守卫挡不住。
+		// grantWriter 让 CreateFAQEntry 的 RequireKBWrite 拿到写 grant（转 FAQ
+		// 是服务层直调，不经过 KBAccess 中间件）。
+		feedbackSvc.WithPromoteFaqDeps(kbs, knowledges, writeTier, audit, tenants,
+			service.NewKBTaskWriteGranter())
 	}))
 
 	// Data source handler
@@ -2854,6 +2900,18 @@ func startKBAccessReminder(
 ) {
 	runner.Start()
 	cleaner.RegisterWithName("KBAccessReminderRunner", func() error {
+		runner.Stop()
+		return nil
+	})
+}
+
+// startKnowledgeExpiryScan spins up the daily document-expiry sweep
+// (任务156/A82) and registers shutdown cleanup. 扫描只提醒，绝不删文档。
+func startKnowledgeExpiryScan(
+	runner *service.KnowledgeExpiryRunner, cleaner interfaces.ResourceCleaner,
+) {
+	runner.Start()
+	cleaner.RegisterWithName("KnowledgeExpiryRunner", func() error {
 		runner.Stop()
 		return nil
 	})

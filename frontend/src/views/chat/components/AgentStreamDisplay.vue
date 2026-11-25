@@ -560,6 +560,10 @@
                   :title="$t('agent.copy')" :aria-label="$t('agent.copy')">
                   <ChatActionIcon name="copy" />
                 </t-button>
+                <!-- 任务156/A82：点踩 + 结构化原因（Agent 模式的答案工具栏）。
+                     嵌入模式不渲染：那里没有可写的空间上下文。 -->
+                <AnswerFeedbackButton v-if="!embeddedMode" :question="userQuery"
+                  :message-id="answerFeedbackMessageId" :session-id="sessionId" />
                 <!-- 任务79/A69⑤：画布入口，画布关闭时即重开入口。 -->
                 <t-button size="small" variant="outline" shape="round" @click.stop="handleViewInCanvas(event)"
                   :title="$t('chat.canvas.viewInCanvas')" :aria-label="$t('chat.canvas.viewInCanvas')">
@@ -842,6 +846,7 @@ import { isAssistantPageLink } from '@/utils/assistantPageLink';
 import AskUserCard from './AskUserCard.vue';
 import SecureFormCard from './SecureFormCard.vue';
 import ChatActionIcon from '@/components/ChatActionIcon.vue';
+import AnswerFeedbackButton from './AnswerFeedbackButton.vue';
 import ChatTimelineIcon from '@/components/ChatTimelineIcon.vue';
 import HostApprovalCard from './HostApprovalCard.vue';
 import HostReviewRecord from './HostReviewRecord.vue';
@@ -1395,6 +1400,8 @@ const sessionIdForArtifacts = computed(() => props.sessionId ?? '');
 const messageIdForArtifacts = computed(() =>
   persistedAssistantId(props.session) || String(props.session?.request_id || ''),
 );
+// 任务156/A82：点踩反馈要写"哪条回答"。与产物抽屉用同一个已落库消息 ID。
+const answerFeedbackMessageId = computed(() => messageIdForArtifacts.value);
 // Set when the drawer is opened from an inline artifact card in the answer, so
 // it lands on that file's preview instead of the list.
 const artifactPreviewIndex = ref<number | null>(null);

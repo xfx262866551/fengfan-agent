@@ -64,3 +64,91 @@ func (r *messageFeedbackRepository) MarkUsedInGolden(ctx context.Context, tenant
 		Where("tenant_id = ? AND id IN ?", tenantID, ids).
 		Update("used_in_golden", true).Error
 }
+
+// GetByID loads one feedback row scoped to its tenant (nil, nil when absent).
+func (r *messageFeedbackRepository) GetByID(
+	ctx context.Context, tenantID uint64, id string,
+) (*types.MessageFeedback, error) {
+	if tenantID == 0 || id == "" {
+		return nil, nil
+	}
+	var row types.MessageFeedback
+	err := r.db.WithContext(ctx).
+		Where("tenant_id = ? AND id = ?", tenantID, id).
+		First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+// pendingDownFilter is the shared predicate for the operations queue:
+// unprocessed down votes with a question to promote.
+const pendingDownFilter = "rating = ? AND used_in_golden = ? AND question <> ''"
+
+// ListPendingDown returns unprocessed down votes plus the per-reason counts
+// the queue UI needs for its filter tabs.
+//
+// Two queries instead of one window function: the aggregate must ignore the
+// active reason filter (the tabs always show every bucket), while the page
+// query must apply it. Keeping them separate also keeps this portable across
+// PostgreSQL and SQLite.
+func (r *messageFeedbackRepository) ListPendingDown(
+	ctx context.Context, tenantIDs []uint64, reason string, limit, offset int,
+) ([]*types.MessageFeedback, int64, map[string]int64, error) {
+	if len(tenantIDs) == 0 {
+		return nil, 0, nil, nil
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	if offset < 0 {
+		offset = 0
+	}
+
+	type reasonCount struct {
+		Reason string
+		Count  int64
+	}
+	var counts []reasonCount
+	if err := r.db.WithContext(ctx).Model(&types.MessageFeedback{}).
+		Select("reason, count(*) AS count").
+		Where("tenant_id IN ?", tenantIDs).
+		Where(pendingDownFilter, types.FeedbackRatingDown, false).
+		Group("reason").
+		Scan(&counts).Error; err != nil {
+		return nil, 0, nil, err
+	}
+	reasonCounts := make(map[string]int64, len(counts)+1)
+	for _, row := range counts {
+		reasonCounts[row.Reason] = row.Count
+	}
+
+	pageQuery := r.db.WithContext(ctx).Model(&types.MessageFeedback{}).
+		Where("tenant_id IN ?", tenantIDs).
+		Where(pendingDownFilter, types.FeedbackRatingDown, false)
+	if reason != "" {
+		pageQuery = pageQuery.Where("reason = ?", reason)
+	}
+
+	var total int64
+	if err := pageQuery.Count(&total).Error; err != nil {
+		return nil, 0, nil, err
+	}
+
+	var rows []*types.MessageFeedback
+	if err := pageQuery.
+		Order("created_at DESC").
+		Limit(limit).
+		Offset(offset).
+		Find(&rows).Error; err != nil {
+		return nil, 0, nil, err
+	}
+	return rows, total, reasonCounts, nil
+}

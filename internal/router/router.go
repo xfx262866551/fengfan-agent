@@ -122,6 +122,8 @@ type RouterParams struct {
 	PromptTemplateHandler *handler.PromptTemplateHandler
 	// BudgetQuotaHandler FinOps 月度预算配额与「我的本月配额」（任务155/A81）。
 	BudgetQuotaHandler *handler.BudgetQuotaHandler
+	// KnowledgeQualityHandler 知识质量运营治理：零命中巡检（任务156/A82）。
+	KnowledgeQualityHandler *handler.KnowledgeQualityHandler
 	// DingTalkSSOHandler 钉钉扫码登录（M1 任务10）；未配凭据时为 nil。
 	DingTalkSSOHandler *handler.DingTalkSSOHandler
 	// DingTalkDirectoryWebhookHandler 钉钉通讯录事件回调（未配置凭据时为 nil）。
@@ -363,20 +365,21 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterMemoryRoutes(v1, params.MemoryHandler, rbacGuards)
 		RegisterAutomationRoutes(v1, params.AutomationHandler, rbacGuards)
 		RegisterEnterpriseRoutes(v1, EnterpriseHandlers{
-			KBTier:          params.KBTierAdminHandler,
-			Stats:           params.OperationsStatsHandler,
-			Ops:             params.OpsHandler,
-			Files:           params.EphemeralFileHandler,
-			Memory:          params.MemoryArbitrationHandler,
-			Feedback:        params.FeedbackHandler,
-			Identities:      params.ExternalIdentityHandler,
-			SessionHistory:  params.SessionHistoryHandler,
-			ToolTiers:       params.ToolTierHandler,
-			ExternalDB:      params.ExternalDataSourceHandler,
-			DocWorkflows:    params.DocumentWorkflowHandler,
-			Marketing:       params.MarketingHandler,
-			PromptTemplates: params.PromptTemplateHandler,
-			BudgetQuotas:    params.BudgetQuotaHandler,
+			KBTier:           params.KBTierAdminHandler,
+			Stats:            params.OperationsStatsHandler,
+			Ops:              params.OpsHandler,
+			Files:            params.EphemeralFileHandler,
+			Memory:           params.MemoryArbitrationHandler,
+			Feedback:         params.FeedbackHandler,
+			Identities:       params.ExternalIdentityHandler,
+			SessionHistory:   params.SessionHistoryHandler,
+			ToolTiers:        params.ToolTierHandler,
+			ExternalDB:       params.ExternalDataSourceHandler,
+			DocWorkflows:     params.DocumentWorkflowHandler,
+			Marketing:        params.MarketingHandler,
+			PromptTemplates:  params.PromptTemplateHandler,
+			BudgetQuotas:     params.BudgetQuotaHandler,
+			KnowledgeQuality: params.KnowledgeQualityHandler,
 		}, rbacGuards)
 		RegisterChunkerDebugRoutes(v1, rbacGuards)
 

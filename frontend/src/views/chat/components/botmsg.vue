@@ -86,6 +86,11 @@
                     :title="$t('agent.copy')">
                     <ChatActionIcon name="copy" />
                 </t-button>
+                <!-- 任务156/A82：点踩 + 结构化原因。嵌入模式没有空间上下文，
+                     不渲染（后端也拿不到可写的 tenant）。 -->
+                <AnswerFeedbackButton v-if="!embeddedMode" :question="userQuery"
+                    :message-id="persistedAssistantId(session) || session?.id"
+                    :session-id="sessionId" />
                 <!-- 任务79/A69⑤：画布入口。画布关闭时这条按钮就是重新打开的
                      常驻入口（消息随对话滚动，回看时始终可点）。 -->
                 <t-button size="small" variant="outline" shape="round" @click.stop="handleViewInCanvas"
@@ -164,6 +169,7 @@ import ChatRequestInfoButton from '@/components/ChatRequestInfoButton.vue';
 import ChatCitationFloat from '@/components/ChatCitationFloat.vue';
 import picturePreview from '@/components/picture-preview.vue';
 import ChatArtifactsDrawer from './ChatArtifactsDrawer.vue';
+import AnswerFeedbackButton from './AnswerFeedbackButton.vue';
 import { isCollectingSkillArtifacts } from '@/utils/skillArtifacts';
 import { useArtifactArriveMotion } from '@/composables/useArtifactArriveMotion';
 import { useChatSandboxPanel } from '@/composables/useChatSandboxPanel';

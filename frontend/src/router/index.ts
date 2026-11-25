@@ -157,6 +157,15 @@ const router = createRouter({
           meta: { requiresInit: true, requiresAuth: true }
         },
         {
+          // 任务156/A82：知识质量运营治理（点踩队列 + 零命中巡检）。
+          // 前端只做菜单隐藏；真正的 403 由后端 AdminOrSystemAdmin 与
+          // service 的公司根管理员判定给出。
+          path: "knowledge-quality",
+          name: "knowledgeQuality",
+          component: () => import("../views/platform/KnowledgeQuality.vue"),
+          meta: { requiresInit: true, requiresAuth: true }
+        },
+        {
           // 外部数据源管理（阶段3）：客户 OA 库只读接入。
           // 后端全部端点要求 Admin，这里只做前端入口。
           path: "external-data-sources",

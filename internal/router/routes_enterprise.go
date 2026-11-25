@@ -30,6 +30,8 @@ type EnterpriseHandlers struct {
 	PromptTemplates *handler.PromptTemplateHandler
 	// BudgetQuotas FinOps 月度预算配额与「我的本月配额」（任务155/A81）；nil 时不注册。
 	BudgetQuotas *handler.BudgetQuotaHandler
+	// KnowledgeQuality 知识质量运营治理：零命中巡检（任务156/A82）；nil 时不注册。
+	KnowledgeQuality *handler.KnowledgeQualityHandler
 }
 
 // RegisterEnterpriseRoutes 企业平台管理后台 API。
@@ -84,6 +86,20 @@ func RegisterEnterpriseRoutes(
 	feedback := tenants.Group("/feedback")
 	feedback.POST("", h.Feedback.Submit)
 	feedback.GET("/golden-candidates", g.Admin(), h.Feedback.GoldenCandidates)
+	// 任务156/A82：知识质量运营闭环。待处理队列与转 FAQ 只对公司管理员开放
+	// （AdminOrSystemAdmin），部门管理员与员工一律 403 —— 队列里是全公司的
+	// 点踩原文，越权可见等于把员工提问内容泄露给部门管理者。
+	feedback.GET("/pending", g.AdminOrSystemAdmin(), h.Feedback.Pending)
+	feedback.POST("/:feedback_id/promote-faq", g.AdminOrSystemAdmin(), h.Feedback.PromoteFAQ)
+
+	// 任务156/A82：零命中/低命中文档巡检。与队列同一权限口径。
+	if h.KnowledgeQuality != nil {
+		analytics := tenants.Group("/analytics")
+		analytics.GET("/zero-hit-docs", g.AdminOrSystemAdmin(), h.KnowledgeQuality.ZeroHitDocs)
+		// 手动触发一轮有效期扫描（部署后立即验证 / 验收用；生产由每日
+		// ticker 驱动）。只提醒，绝不删除文档。
+		analytics.POST("/expiry-scan", g.AdminOrSystemAdmin(), h.KnowledgeQuality.TriggerExpiryScan)
+	}
 
 	// 外部身份映射（任务10/16/132）：钉钉/飞书/企微 → 内部用户；仅 Admin 管理
 	identities := tenants.Group("/external-identities")

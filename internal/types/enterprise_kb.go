@@ -277,7 +277,10 @@ type MessageFeedback struct {
 	// Rating：up / down。
 	Rating  string `json:"rating"  gorm:"type:varchar(8);not null;default:'down'"`
 	Comment string `json:"comment" gorm:"type:text;not null;default:''"`
-	// UsedInGolden：已被 eval-runner 导出为黄金集用例。
+	// Reason：点踩的结构化原因（任务156/A82）。空串 = 未分类，保证旧客户端
+	// 不传该字段也能落库。
+	Reason string `json:"reason" gorm:"type:varchar(32);not null;default:''"`
+	// UsedInGolden：已被 eval-runner 导出为黄金集用例，或已被运营「转 FAQ」处理。
 	UsedInGolden bool      `json:"used_in_golden" gorm:"not null;default:false"`
 	CreatedAt    time.Time `json:"created_at"`
 }
@@ -290,3 +293,35 @@ const (
 	FeedbackRatingUp   = "up"
 	FeedbackRatingDown = "down"
 )
+
+// 点踩结构化原因白名单（任务156/A82）。空串表示未分类，属合法取值。
+const (
+	FeedbackReasonOutdated        = "outdated"
+	FeedbackReasonMissingCitation = "missing_citation"
+	FeedbackReasonWrongScope      = "wrong_scope"
+	FeedbackReasonIrrelevant      = "irrelevant"
+	FeedbackReasonOther           = "other"
+)
+
+// FeedbackReasons 是运营页筛选项与入参校验共用的白名单（不含空串）。
+var FeedbackReasons = []string{
+	FeedbackReasonOutdated,
+	FeedbackReasonMissingCitation,
+	FeedbackReasonWrongScope,
+	FeedbackReasonIrrelevant,
+	FeedbackReasonOther,
+}
+
+// IsValidFeedbackReason 报告 reason 是否为合法点踩原因。
+// 空串合法（旧客户端未分类），其余必须命中白名单。
+func IsValidFeedbackReason(reason string) bool {
+	if reason == "" {
+		return true
+	}
+	for _, allowed := range FeedbackReasons {
+		if reason == allowed {
+			return true
+		}
+	}
+	return false
+}

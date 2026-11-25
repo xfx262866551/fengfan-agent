@@ -1,10 +1,13 @@
 package handler
 
 import (
+	goerrors "errors"
 	"strconv"
 
 	"github.com/Tencent/WeKnora/internal/application/service"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/gin-gonic/gin"
 )
 
@@ -36,6 +39,9 @@ func (h *FeedbackHandler) Submit(c *gin.Context) {
 		SessionID string `json:"session_id"`
 		MessageID string `json:"message_id"`
 		Comment   string `json:"comment"`
+		// Reason 仅点踩时有意义（outdated/missing_citation/wrong_scope/
+		// irrelevant/other）。缺省空串 = 未分类，旧客户端不受影响。
+		Reason string `json:"reason"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(400, apperrors.NewBadRequestError(err.Error()))
@@ -43,16 +49,16 @@ func (h *FeedbackHandler) Submit(c *gin.Context) {
 	}
 	caller := callerFromContext(c)
 	fb, err := h.svc.Submit(c.Request.Context(), caller.TenantID, caller.UserID,
-		body.SessionID, body.MessageID, body.Question, body.Rating, body.Comment)
+		body.SessionID, body.MessageID, body.Question, body.Rating, body.Comment, body.Reason)
 	if err != nil {
-		if err == service.ErrInvalidFeedback {
+		if err == service.ErrInvalidFeedback || err == service.ErrInvalidFeedbackReason {
 			c.JSON(400, apperrors.NewBadRequestError(err.Error()))
 			return
 		}
 		c.JSON(500, apperrors.NewInternalServerError("failed to record feedback"))
 		return
 	}
-	c.JSON(200, gin.H{"success": true, "id": fb.ID})
+	c.JSON(200, gin.H{"success": true, "id": fb.ID, "reason": fb.Reason})
 }
 
 // GoldenCandidates godoc
@@ -86,4 +92,97 @@ func (h *FeedbackHandler) GoldenCandidates(c *gin.Context) {
 		})
 	}
 	c.JSON(200, gin.H{"success": true, "candidates": items})
+}
+
+// Pending godoc
+// @Summary      待处理点踩队列
+// @Description  运营治理页的待处理队列：按原因筛选、分页、倒序；reason_counts 给出全部原因桶
+// @Tags         运营统计
+// @Produce      json
+// @Param        id      path  string true  "空间ID"
+// @Param        reason  query string false "outdated/missing_citation/wrong_scope/irrelevant/other"
+// @Param        limit   query int    false "条数（默认 50，上限 200）"
+// @Param        offset  query int    false "偏移（默认 0）"
+// @Success      200 {object} map[string]any
+// @Router       /tenants/{id}/feedback/pending [get]
+func (h *FeedbackHandler) Pending(c *gin.Context) {
+	limit := 50
+	if raw := c.Query("limit"); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 && parsed <= 200 {
+			limit = parsed
+		}
+	}
+	offset := 0
+	if raw := c.Query("offset"); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed >= 0 {
+			offset = parsed
+		}
+	}
+	caller := types.CallerFromContext(c.Request.Context())
+	queue, err := h.svc.PendingDown(c.Request.Context(), caller, c.Query("reason"), limit, offset)
+	if err != nil {
+		if err == service.ErrInvalidFeedbackReason {
+			c.JSON(400, apperrors.NewBadRequestError(err.Error()))
+			return
+		}
+		writeAppErrorOrInternal(c, err, "failed to list pending feedback")
+		return
+	}
+	c.JSON(200, gin.H{"success": true, "data": queue})
+}
+
+// PromoteFAQ godoc
+// @Summary      点踩一键转 FAQ
+// @Description  把一条待处理点踩写成目标库的 FAQ 条目；目标库无写权限返回 403
+// @Tags         运营统计
+// @Accept       json
+// @Produce      json
+// @Param        id           path string true "空间ID"
+// @Param        feedback_id  path string true "反馈ID"
+// @Param        body         body   object true "{kb_id, question, answer}"
+// @Success      200 {object} map[string]any
+// @Router       /tenants/{id}/feedback/{feedback_id}/promote-faq [post]
+func (h *FeedbackHandler) PromoteFAQ(c *gin.Context) {
+	feedbackID := c.Param("feedback_id")
+	if feedbackID == "" {
+		c.JSON(400, apperrors.NewBadRequestError("feedback_id is required"))
+		return
+	}
+	var body struct {
+		KBID     string `json:"kb_id" binding:"required"`
+		Question string `json:"question" binding:"required"`
+		Answer   string `json:"answer" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(400, apperrors.NewBadRequestError(err.Error()))
+		return
+	}
+	caller := types.CallerFromContext(c.Request.Context())
+	result, err := h.svc.PromoteToFAQ(c.Request.Context(), caller, feedbackID,
+		service.PromoteFAQInput{KBID: body.KBID, Question: body.Question, Answer: body.Answer})
+	if err != nil {
+		writeAppErrorOrInternal(c, err, "failed to promote feedback to FAQ")
+		return
+	}
+	c.JSON(200, gin.H{"success": true, "data": result})
+}
+
+// writeAppErrorOrInternal 把 *AppError 按其 HTTPCode 输出，其余落到 500。
+// 抽出来是为了让 Pending / PromoteFAQ 两个端点共用同一套错误映射：
+// 403（只读库、非公司管理员）与 404（反馈不存在）必须原样透出，
+// 不能被统一压成 500。
+func writeAppErrorOrInternal(c *gin.Context, err error, fallback string) {
+	var appErr *apperrors.AppError
+	if goerrors.As(err, &appErr) {
+		c.JSON(appErr.HTTPCode, gin.H{"success": false, "error": gin.H{
+			"code": appErr.Code, "message": appErr.Message, "details": appErr.Details,
+		}})
+		return
+	}
+	// 非 AppError（底层存储/索引错误）在响应里保持通用文案，但必须把真实
+	// 原因写进日志——否则 500 只剩一句"失败"，排障时无从下手。
+	logger.ErrorWithFields(c.Request.Context(), err, map[string]interface{}{
+		"handler": fallback,
+	})
+	c.JSON(500, apperrors.NewInternalServerError(fallback))
 }

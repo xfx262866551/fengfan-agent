@@ -50,11 +50,16 @@
       <path d="M3 12h18" />
       <path d="M12 12v9" />
     </template>
+    <!-- 任务156/A82：点踩反馈图标。 -->
+    <template v-else-if="name === 'thumb-down'">
+      <path d="M17 3h2a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-2" />
+      <path d="M17 3H8.5a2 2 0 0 0-2 1.6L5 13h4v5a3 3 0 0 0 3 3l3-8" />
+    </template>
   </svg>
 </template>
 
 <script setup lang="ts">
 defineProps<{
-  name: 'copy' | 'git-branch' | 'rollback' | 'bookmark-add' | 'folder' | 'info-circle' | 'play' | 'resume' | 'pause' | 'edit' | 'delete' | 'view-column'
+  name: 'copy' | 'git-branch' | 'rollback' | 'bookmark-add' | 'folder' | 'info-circle' | 'play' | 'resume' | 'pause' | 'edit' | 'delete' | 'view-column' | 'thumb-down'
 }>()
 </script>
