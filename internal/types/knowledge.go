@@ -119,10 +119,40 @@ type KnowledgeListFilter struct {
 	// FolderScope selects whether FolderPath matches exactly or includes
 	// descendant folders. FolderScopeAny (the default) ignores folders.
 	FolderScope KnowledgeFolderScope
+	// Expiry filters by document validity (任务156/A82). Empty ignores it;
+	// "expired" keeps rows whose deadline has passed, "soon" keeps rows that
+	// expire within the reminder window. Rows without a deadline match neither.
+	Expiry KnowledgeExpiryFilter
 	// SortBy 指定列表排序字段；公开列表接口会显式提供默认值。
 	SortBy KnowledgeListSortField
 	// SortOrder 指定升序或降序；零值与 desc 等价。
 	SortOrder KnowledgeListSortOrder
+}
+
+// KnowledgeExpiryWarningWindow 是「即将到期」的提前量（7 天，任务156/A82）。
+// 列表筛选、扫描任务与前端标黄口径共用这一个值。
+const KnowledgeExpiryWarningWindow = 7 * 24 * time.Hour
+
+// KnowledgeExpiryFilter 是文档有效期的筛选口径（任务156/A82）。
+type KnowledgeExpiryFilter string
+
+const (
+	// KnowledgeExpiryFilterAny 不按有效期筛选（零值）。
+	KnowledgeExpiryFilterAny KnowledgeExpiryFilter = ""
+	// KnowledgeExpiryFilterExpired 只保留已过有效期的文档。
+	KnowledgeExpiryFilterExpired KnowledgeExpiryFilter = "expired"
+	// KnowledgeExpiryFilterSoon 只保留在提醒窗口内即将到期的文档。
+	KnowledgeExpiryFilterSoon KnowledgeExpiryFilter = "soon"
+)
+
+// Valid 报告筛选值是否被允许。
+func (f KnowledgeExpiryFilter) Valid() bool {
+	switch f {
+	case KnowledgeExpiryFilterAny, KnowledgeExpiryFilterExpired, KnowledgeExpiryFilterSoon:
+		return true
+	default:
+		return false
+	}
 }
 
 // KnowledgeListSortField 是知识文件列表允许使用的排序字段。
@@ -235,6 +265,17 @@ type Knowledge struct {
 	UpdatedAt time.Time `json:"updated_at" extensions:"x-agent"`
 	// Processed time of the knowledge
 	ProcessedAt *time.Time `json:"processed_at" extensions:"x-agent"`
+	// ExpiresAt is the document validity deadline (任务156/A82). nil = never
+	// expires. Reaching it only triggers an admin reminder — nothing deletes
+	// the document automatically.
+	ExpiresAt *time.Time `json:"expires_at,omitempty" extensions:"x-agent"`
+	// ExpiryNotifiedAt records when the expiry reminder last fired, so the
+	// daily scan does not page admins about the same document every day.
+	// Cleared whenever ExpiresAt changes.
+	ExpiryNotifiedAt *time.Time `json:"expiry_notified_at,omitempty"`
+	// ExpiresAtSpecified distinguishes "clear the deadline" (field present as
+	// null) from "leave it alone" (field omitted) in partial updates. Not stored.
+	ExpiresAtSpecified bool `json:"-" gorm:"-"`
 	// Error message of the knowledge
 	ErrorMessage string `json:"error_message" extensions:"x-agent"`
 	// Deletion time of the knowledge

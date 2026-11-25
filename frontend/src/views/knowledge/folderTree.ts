@@ -226,6 +226,8 @@ export function isFilteringDocuments(filters: {
   parseStatus?: string
   source?: string
   timeRange?: string[]
+  /** 任务156/A82：有效期筛选（expired / soon）。 */
+  expiry?: string
 }): boolean {
   return !!(
     filters.keyword?.trim() ||
@@ -233,6 +235,7 @@ export function isFilteringDocuments(filters: {
     filters.fileType ||
     filters.parseStatus ||
     filters.source ||
+    filters.expiry ||
     filters.timeRange?.filter(Boolean).length
   )
 }

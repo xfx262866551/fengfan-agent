@@ -711,6 +711,16 @@ export function updateKnowledgeSummary(knowledgeId: string, description: string)
   return put(`/api/v1/knowledge/${knowledgeId}`, { description });
 }
 
+/**
+ * 任务156/A82：设置或清除文档有效期。
+ *
+ * `null` 表示清除（永不过期）。字段必须显式出现：后端用 RawMessage 区分
+ * 「没传」与「传了 null」，所以这里不能省略 expiresAt 键。
+ */
+export function updateKnowledgeExpiry(knowledgeId: string, expiresAt: string | null) {
+  return put(`/api/v1/knowledge/${knowledgeId}`, { expires_at: expiresAt });
+}
+
 export function regenerateKnowledgeSummary(knowledgeId: string) {
   return post(`/api/v1/knowledge/${knowledgeId}/regenerate-summary`, {});
 }

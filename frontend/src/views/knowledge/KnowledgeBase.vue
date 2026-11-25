@@ -40,6 +40,7 @@ import {
   moveKnowledgeToFolder,
   renameKnowledgeFolder,
   downKnowledgeDetails,
+  updateKnowledgeExpiry,
   type KnowledgeFolderTree,
 } from "@/api/knowledge-base/index";
 import { isBatchDownloadableKnowledge } from './knowledgeDownloadFileName';
@@ -712,6 +713,13 @@ const fileTypeOptions = computed(() => [
   { label: 'OGG', value: 'ogg' },
 ]);
 const selectedParseStatus = ref('');
+// 任务156/A82：有效期筛选。空 = 不筛；expired = 已过期；soon = 7 天内到期。
+const selectedExpiry = ref('');
+const expiryFilterOptions = computed(() => [
+  { label: t('knowledgeBase.expiryFilterAll'), value: '' },
+  { label: t('knowledgeBase.expiryFilterSoon'), value: 'soon' },
+  { label: t('knowledgeBase.expiryFilterExpired'), value: 'expired' },
+]);
 const parseStatusOptions = computed(() => [
   { label: t('knowledgeBase.allParseStatuses'), value: '' },
   { label: t('knowledgeBase.parseStatusPending'), value: 'pending' },
@@ -751,13 +759,14 @@ const sourceOptions = computed(() => [
 const updatedTimeRange = ref<string[]>([]);
 const filtersExpanded = ref(false);
 const activeFilterCount = computed(() =>
-  [selectedFileType.value, selectedParseStatus.value, selectedSource.value,
+  [selectedFileType.value, selectedParseStatus.value, selectedSource.value, selectedExpiry.value,
     updatedTimeRange.value?.some(Boolean)].filter(Boolean).length + selectedTagIds.value.length,
 );
 const clearDocumentFilters = () => {
   selectedFileType.value = '';
   selectedParseStatus.value = '';
   selectedSource.value = '';
+  selectedExpiry.value = '';
   updatedTimeRange.value = [];
   handleTagFilterChange([]);
 };
@@ -848,6 +857,7 @@ const isFiltering = computed(() =>
     fileType: selectedFileType.value,
     parseStatus: selectedParseStatus.value,
     source: selectedSource.value,
+    expiry: selectedExpiry.value,
     timeRange: updatedTimeRange.value,
   }),
 );
@@ -908,6 +918,7 @@ const filterParams = computed(() => {
     file_type: selectedFileType.value || undefined,
     parse_status: selectedParseStatus.value || undefined,
     source: selectedSource.value || undefined,
+    expiry: selectedExpiry.value || undefined,
     start_time: start ? `${start} 00:00:00` : undefined,
     end_time: end ? `${end} 23:59:59` : undefined,
     ...getDocumentSortParams(selectedDocumentSort.value),
@@ -1293,8 +1304,8 @@ watch(selectedFileType, (newVal, oldVal) => {
   }
 });
 
-// 监听解析状态/来源/更新时间范围筛选变化（与文件类型行为一致）
-watch([selectedParseStatus, selectedSource, updatedTimeRange], () => {
+// 监听解析状态/来源/有效期/更新时间范围筛选变化（与文件类型行为一致）
+watch([selectedParseStatus, selectedSource, selectedExpiry, updatedTimeRange], () => {
   if (kbId.value) {
     resetPage();
     loadKnowledgeFiles(kbId.value);
@@ -2404,7 +2415,7 @@ const downloadKnowledge = async (item: KnowledgeCard) => {
 
 // Bridge card-view actions back to existing per-card handlers.
 const handleCardAction = (
-  action: 'download' | 'edit' | 'reparse' | 'cancel-parse' | 'move' | 'move-folder' | 'delete' | 'view-trace' | 'batch-manage',
+  action: 'download' | 'edit' | 'reparse' | 'cancel-parse' | 'move' | 'move-folder' | 'delete' | 'view-trace' | 'batch-manage' | 'set-expiry',
   item: KnowledgeCard,
 ) => {
   const idx = (cardList.value || []).findIndex((i: KnowledgeCard) => i.id === item.id);
@@ -2419,11 +2430,13 @@ const handleCardAction = (
   if (action === 'delete') return confirmDeleteKnowledge(idx, item);
   if (action === 'view-trace') return handleViewTrace(idx, item);
   if (action === 'batch-manage') return handleEnterBatchFromCard(item);
+  // 任务156/A82：设置文档有效期。
+  if (action === 'set-expiry') return openExpiryDialog(item);
 };
 
 // Bridge list-view actions back to existing per-card handlers.
 const handleListAction = (
-  action: 'download' | 'edit' | 'reparse' | 'cancel-parse' | 'move' | 'move-folder' | 'delete' | 'view-trace' | 'batch-manage',
+  action: 'download' | 'edit' | 'reparse' | 'cancel-parse' | 'move' | 'move-folder' | 'delete' | 'view-trace' | 'batch-manage' | 'set-expiry',
   item: KnowledgeCard,
 ) => {
   const idx = (cardList.value || []).findIndex((i: KnowledgeCard) => i.id === item.id);
@@ -2435,6 +2448,48 @@ const handleListAction = (
   if (action === 'delete') return confirmDeleteKnowledge(idx, item);
   if (action === 'view-trace') return handleViewTrace(idx, item);
   if (action === 'batch-manage') return handleEnterBatchFromCard(item);
+  if (action === 'set-expiry') return openExpiryDialog(item);
+};
+
+// ---- 任务156/A82：文档有效期设置 ----
+// 一个独立弹窗而不是塞进手工文档编辑器：有效期适用于所有文档类型
+// （上传件/URL/手工稿），而那个编辑器只在 manual 类型下可编辑正文。
+const expiryDialogVisible = ref(false);
+const expirySaving = ref(false);
+const expiryTarget = ref<{ id: string; file_name?: string; expires_at?: string | null } | null>(null);
+const expiryDate = ref('');
+
+const openExpiryDialog = (item: KnowledgeCard) => {
+  expiryTarget.value = {
+    id: item.id,
+    file_name: item.file_name,
+    expires_at: (item as any).expires_at ?? null,
+  };
+  expiryDate.value = (item as any).expires_at
+    ? String((item as any).expires_at).slice(0, 10)
+    : '';
+  expiryDialogVisible.value = true;
+};
+
+const saveExpiry = async () => {
+  const target = expiryTarget.value;
+  if (!target?.id) return;
+  expirySaving.value = true;
+  try {
+    // 空日期 = 清除有效期（后端把 null 解释为永不过期）。
+    const iso = expiryDate.value
+      ? new Date(`${expiryDate.value}T23:59:59`).toISOString()
+      : null;
+    await updateKnowledgeExpiry(target.id, iso);
+    MessagePlugin.success(t('knowledgeBase.expirySaved'));
+    expiryDialogVisible.value = false;
+    if (kbId.value) await loadKnowledgeFiles(kbId.value);
+  } catch (error) {
+    console.error('[knowledge] save expiry failed', error);
+    MessagePlugin.error(t('knowledgeBase.expirySaveFailed'));
+  } finally {
+    expirySaving.value = false;
+  }
 };
 
 // Clear selection on filter/tag/kb change to avoid acting on hidden items.
@@ -2625,6 +2680,11 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
                           <div class="doc-filter-field">
                             <span>{{ $t('knowledgeBase.sourceFilter') }}</span>
                             <t-select v-model="selectedSource" :options="sourceOptions" :placeholder="$t('knowledgeBase.sourceFilter')" clearable />
+                          </div>
+                          <div class="doc-filter-field">
+                            <span>{{ $t('knowledgeBase.expiryFilterLabel') }}</span>
+                            <t-select v-model="selectedExpiry" :options="expiryFilterOptions"
+                              :placeholder="$t('knowledgeBase.expiryFilterLabel')" clearable />
                           </div>
                           <div class="doc-filter-field">
                             <span>{{ $t('knowledgeBase.columnUpdatedAt') }}</span>
@@ -2865,6 +2925,16 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
     :pre-selected-tag-ids="batchTagPreSelectedIds"
     :confirm-loading="batchTagging"
     @update:visible="batchTagDialogVisible = $event" @confirm="onBatchTagConfirm" />
+
+  <!-- 任务156/A82：文档有效期。到期只提醒管理员，绝不自动删除文档。 -->
+  <t-dialog v-model:visible="expiryDialogVisible" :header="$t('knowledgeBase.expirySetTitle')"
+    :confirm-btn="{ content: $t('knowledgeBase.expirySave'), loading: expirySaving }"
+    :cancel-btn="{ content: $t('common.cancel') }" width="440px" @confirm="saveExpiry">
+    <p class="doc-expiry-target">{{ expiryTarget?.file_name || expiryTarget?.id }}</p>
+    <t-date-picker v-model="expiryDate" :placeholder="$t('knowledgeBase.expirySetPlaceholder')"
+      clearable allow-input style="width: 100%" />
+    <p class="doc-expiry-hint">{{ $t('knowledgeBase.expiryHint') }}</p>
+  </t-dialog>
 
 </template>
 <style>
@@ -3680,6 +3750,19 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
 
 .knowledge-card:hover {
   background: var(--td-bg-color-container-hover);
+}
+
+// 任务156/A82：有效期弹窗内的文件名与提示。
+.doc-expiry-target {
+  margin: 0 0 10px;
+  font-weight: 500;
+  word-break: break-all;
+}
+
+.doc-expiry-hint {
+  margin: 10px 0 0;
+  font-size: var(--app-text-sm);
+  color: var(--td-text-color-secondary);
 }
 
 </style>

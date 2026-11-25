@@ -30,6 +30,8 @@ interface KnowledgeItem {
   source?: string;
   description?: string;
   channel?: string;
+  /** 任务156/A82：文档有效期；null/缺省 = 永不过期。 */
+  expires_at?: string | null;
   isMore?: boolean;
   stalled_minutes?: number;
   stall_state?: string;
@@ -71,7 +73,7 @@ const emit = defineEmits<{
   (e: 'open', item: KnowledgeItem): void;
   (e: 'toggle-row', id: string, checked: boolean, shiftKey: boolean): void;
   (e: 'toggle-all', checked: boolean): void;
-  (e: 'action', action: 'download' | 'edit' | 'reparse' | 'cancel-parse' | 'move' | 'move-folder' | 'delete' | 'view-trace' | 'batch-manage', item: KnowledgeItem): void;
+  (e: 'action', action: 'download' | 'edit' | 'reparse' | 'cancel-parse' | 'move' | 'move-folder' | 'delete' | 'view-trace' | 'batch-manage' | 'set-expiry', item: KnowledgeItem): void;
   (e: 'probe-trace', item: KnowledgeItem): void;
   (e: 'tags-changed', payload?: { deletedTagId?: string }): void;
   (e: 'open-folder', path: string): void;
@@ -99,6 +101,34 @@ const formatTime = (time?: string) => {
   const hh = String(d.getHours()).padStart(2, '0');
   const mm = String(d.getMinutes()).padStart(2, '0');
   return `${yy}-${MM}-${dd} ${hh}:${mm}`;
+};
+
+// 任务156/A82：有效期的三个展示状态。7 天内到期视为「即将到期」，
+// 与后端扫描任务的提前量保持一致。
+const EXPIRY_WARNING_DAYS = 7;
+
+const expiryState = (value?: string | null): 'none' | 'expired' | 'soon' | 'ok' => {
+  if (!value) return 'none';
+  const deadline = new Date(value).getTime();
+  if (Number.isNaN(deadline)) return 'none';
+  const now = Date.now();
+  if (deadline <= now) return 'expired';
+  if (deadline - now <= EXPIRY_WARNING_DAYS * 24 * 60 * 60 * 1000) return 'soon';
+  return 'ok';
+};
+
+const expiryStateClass = (value?: string | null) => `is-${expiryState(value)}`;
+
+const expiryLabel = (value?: string | null) => {
+  const state = expiryState(value);
+  if (state === 'none') return t('knowledgeBase.expiryNever');
+  if (state === 'expired') return t('knowledgeBase.expiryExpired');
+  return formatTime(value as string);
+};
+
+const expiryTitle = (value?: string | null) => {
+  if (!value) return t('knowledgeBase.expiryNeverHint');
+  return `${t('knowledgeBase.columnExpiresAt')}: ${formatTime(value)}`;
 };
 
 const getSourceInfo = (item: KnowledgeItem): { icon: string; label: string } => {
@@ -257,7 +287,7 @@ const onFolderPicked = (item: KnowledgeItem, path: string) => {
   emit('move-to-folder', item, path);
 };
 
-const handleAction = (action: 'download' | 'edit' | 'reparse' | 'cancel-parse' | 'move' | 'move-folder' | 'delete' | 'view-trace' | 'batch-manage', item: KnowledgeItem) => {
+const handleAction = (action: 'download' | 'edit' | 'reparse' | 'cancel-parse' | 'move' | 'move-folder' | 'delete' | 'view-trace' | 'batch-manage' | 'set-expiry', item: KnowledgeItem) => {
   // The folder picker opens inside this same popup, so keep the menu open.
   if (action === 'move-folder') {
     folderPickerItemId.value = item.id;
@@ -313,6 +343,7 @@ const handleAction = (action: 'download' | 'edit' | 'reparse' | 'cancel-parse' |
       </div>
       <div class="cell cell-name" role="columnheader">{{ t('knowledgeBase.columnName') }}</div>
       <div class="cell cell-tags" role="columnheader">{{ t('knowledgeBase.columnTag') }}</div>
+      <div class="cell cell-expires" role="columnheader">{{ t('knowledgeBase.columnExpiresAt') }}</div>
       <div class="cell cell-status" role="columnheader">{{ t('knowledgeBase.columnStatus') }}</div>
       <div class="cell cell-actions" role="columnheader" v-if="canEdit"></div>
     </div>
@@ -371,6 +402,14 @@ const handleAction = (action: 'download' | 'edit' | 'reparse' | 'cancel-parse' |
           </KnowledgeTagPopover>
         </div>
 
+        <!-- 任务156/A82：文档有效期。过期标红、7 天内到期标黄；
+             未设置显示「永不过期」——到期只提醒，不自动下架。 -->
+        <div class="cell cell-expires" role="cell">
+          <span class="row-expiry" :class="expiryStateClass(item.expires_at)" :title="expiryTitle(item.expires_at)">
+            {{ expiryLabel(item.expires_at) }}
+          </span>
+        </div>
+
         <div class="cell cell-status" role="cell">
           <template v-if="statusByRow.get(item.id) as StatusInfo | undefined">
             <t-tag v-if="statusByRow.get(item.id)!.label !== '--'" size="small" :theme="statusByRow.get(item.id)!.theme"
@@ -424,6 +463,7 @@ const handleAction = (action: 'download' | 'edit' | 'reparse' | 'cancel-parse' |
                   @move="handleAction('move', item)"
                   @move-folder="handleAction('move-folder', item)"
                   @batch-manage="handleAction('batch-manage', item)"
+                  @set-expiry="handleAction('set-expiry', item)"
                   @delete="handleAction('delete', item)"
                 />
               </div>
@@ -522,7 +562,7 @@ const handleAction = (action: 'download' | 'edit' | 'reparse' | 'cancel-parse' |
 .doc-list-header,
 .doc-list-row {
   display: grid;
-  grid-template-columns: 24px minmax(0, 1fr) minmax(180px, 24%) 100px 28px;
+  grid-template-columns: 24px minmax(0, 1fr) minmax(180px, 24%) 108px 100px 28px;
   align-items: center;
   column-gap: 12px;
   padding: 0 8px;
@@ -811,6 +851,31 @@ const handleAction = (action: 'download' | 'edit' | 'reparse' | 'cancel-parse' |
   color: var(--td-text-color-disabled);
 }
 
+// 任务156/A82：有效期列。过期标红（需处置），7 天内标黄（提醒），
+// 永不过期用弱化色，避免整列都是强调色。
+.row-expiry {
+  font-size: var(--app-text-sm);
+  white-space: nowrap;
+
+  &.is-none {
+    color: var(--td-text-color-placeholder);
+  }
+
+  &.is-ok {
+    color: var(--td-text-color-secondary);
+  }
+
+  &.is-soon {
+    color: var(--td-warning-color);
+    font-weight: 500;
+  }
+
+  &.is-expired {
+    color: var(--td-error-color);
+    font-weight: 600;
+  }
+}
+
 .row-status-tag {
   background: transparent;
   border: 0;
@@ -928,6 +993,9 @@ const handleAction = (action: 'download' | 'edit' | 'reparse' | 'cancel-parse' |
   }
   .doc-list-header .cell-tags { display: none; }
   .doc-list-row .cell-tags { grid-column: 2; grid-row: 2; padding-left: 44px; }
+  /* 窄屏省掉有效期列：它属于低频运维信息，隐藏后不丢操作入口。 */
+  .doc-list-header .cell-expires { display: none; }
+  .doc-list-row .cell-expires { display: none; }
   .row-tags { padding-top: 6px; }
   .row-tag-add { margin-top: 6px; }
   .cell-status { grid-column: 3; grid-row: 1; }

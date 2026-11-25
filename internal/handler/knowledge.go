@@ -1158,12 +1158,18 @@ func (h *KnowledgeHandler) ListKnowledge(c *gin.Context) {
 		FileType:    c.Query("file_type"),
 		ParseStatus: c.Query("parse_status"),
 		Source:      c.Query("source"),
+		// 任务156/A82：有效期筛选（expired / soon；缺省不筛）。
+		Expiry: types.KnowledgeExpiryFilter(c.Query("expiry")),
 		SortBy: types.KnowledgeListSortField(
 			c.DefaultQuery("sort_by", string(types.KnowledgeListSortByCreatedAt)),
 		),
 		SortOrder: types.KnowledgeListSortOrder(
 			c.DefaultQuery("sort_order", string(types.KnowledgeListSortDescending)),
 		),
+	}
+	if !filter.Expiry.Valid() {
+		_ = c.Error(errors.NewBadRequestError("invalid expiry: must be expired or soon"))
+		return
 	}
 	if !filter.SortBy.Valid() {
 		_ = c.Error(errors.NewBadRequestError("invalid sort_by: must be updated_at, created_at, or file_name"))
@@ -2412,6 +2418,11 @@ type UpdateKnowledgeRequest struct {
 	// New summary; omit to keep it, empty clears it.
 	Description    *string         `json:"description" extensions:"x-agent"`
 	CustomMetadata json.RawMessage `json:"custom_metadata"`
+	// ExpiresAt sets the document validity deadline (RFC3339). Send null to
+	// clear it (document never expires); omit the field to leave it unchanged.
+	// RawMessage is used instead of *string precisely so "omitted" and
+	// "explicit null" stay distinguishable.
+	ExpiresAt json.RawMessage `json:"expires_at"`
 }
 
 // UpdateKnowledge godoc
@@ -2458,6 +2469,32 @@ func (h *KnowledgeHandler) UpdateKnowledge(c *gin.Context) {
 	if req.Description != nil {
 		knowledge.Description = *req.Description
 		knowledge.DescriptionSpecified = true
+	}
+	if len(req.ExpiresAt) > 0 {
+		// 任务156/A82：null = 清空（永不过期），时间串 = 设置有效期。
+		if string(req.ExpiresAt) == "null" {
+			knowledge.ExpiresAt = nil
+			knowledge.ExpiresAtSpecified = true
+		} else {
+			var raw string
+			if err := json.Unmarshal(req.ExpiresAt, &raw); err != nil {
+				_ = c.Error(errors.NewBadRequestError("expires_at must be an RFC3339 timestamp or null"))
+				return
+			}
+			raw = strings.TrimSpace(raw)
+			if raw == "" {
+				knowledge.ExpiresAt = nil
+				knowledge.ExpiresAtSpecified = true
+			} else {
+				parsed, parseErr := time.Parse(time.RFC3339, raw)
+				if parseErr != nil {
+					_ = c.Error(errors.NewBadRequestError("expires_at must be an RFC3339 timestamp or null"))
+					return
+				}
+				knowledge.ExpiresAt = &parsed
+				knowledge.ExpiresAtSpecified = true
+			}
+		}
 	}
 
 	if err := h.kgService.UpdateKnowledge(effCtx, &knowledge); err != nil {

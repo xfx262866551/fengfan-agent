@@ -181,6 +181,18 @@ func applyKnowledgeListFilter(query *gorm.DB, filter types.KnowledgeListFilter) 
 	if !filter.UpdatedTo.IsZero() {
 		query = query.Where("updated_at <= ?", filter.UpdatedTo)
 	}
+	// 任务156/A82：有效期筛选。没有 expires_at 的行（永不过期）两类都不命中——
+	// 运维关心的是"有期限且需要处置"的文档。
+	switch filter.Expiry {
+	case types.KnowledgeExpiryFilterExpired:
+		query = query.Where("expires_at IS NOT NULL AND expires_at <= ?", time.Now())
+	case types.KnowledgeExpiryFilterSoon:
+		now := time.Now()
+		query = query.Where(
+			"expires_at IS NOT NULL AND expires_at > ? AND expires_at <= ?",
+			now, now.Add(types.KnowledgeExpiryWarningWindow),
+		)
+	}
 	switch filter.FolderScope {
 	case types.FolderScopeExact:
 		query = query.Where("folder_path = ?", filter.FolderPath)

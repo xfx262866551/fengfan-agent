@@ -881,6 +881,15 @@ func (s *knowledgeService) UpdateKnowledge(ctx context.Context, knowledge *types
 	} else if knowledge.Description != "" {
 		record.Description = knowledge.Description
 	}
+	// 任务156/A82：文档有效期。ExpiresAtSpecified 为真时显式写入（含清空），
+	// 否则保持原值——partial update 不能把没传 expires_at 的请求当成"清空"。
+	// 到期时间一变就把提醒标记清零：续期后再次到期应当重新提醒。
+	if knowledge.ExpiresAtSpecified {
+		if !sameExpiry(record.ExpiresAt, knowledge.ExpiresAt) {
+			record.ExpiryNotifiedAt = nil
+		}
+		record.ExpiresAt = knowledge.ExpiresAt
+	}
 	metadataChanged := false
 	if knowledge.CustomMetadata != nil {
 		var custom map[string]interface{}
@@ -922,6 +931,15 @@ func (s *knowledgeService) UpdateKnowledge(ctx context.Context, knowledge *types
 	}
 	logger.Infof(ctx, "Knowledge updated successfully, ID: %s", knowledge.ID)
 	return nil
+}
+
+// sameExpiry reports whether two optional deadlines are equal to the second.
+// Used to decide whether a deadline edit invalidates the reminder stamp.
+func sameExpiry(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.Truncate(time.Second).Equal(b.Truncate(time.Second))
 }
 
 // GetKnowledgeBatch retrieves multiple knowledge entries by their IDs
