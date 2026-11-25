@@ -256,6 +256,43 @@ curl --data-binary @/tmp/q.json -H "Content-Type: application/json" ...
 **判定方法**：写完后用 `python -c "print(open('/tmp/q.json','rb').read().decode('utf-8'))"` 读回来，
 能正常打印才是对的。
 
+## Git Bash 还会篡改「裸 /」参数（2026-11-24 实测）
+
+同一个病根的第二种表现：**Git Bash 会把命令行里裸的 `/` 转换成 Git 安装目录的 Windows 路径**，
+然后原样传给原生 Windows 程序（`docker.exe` 就是）。
+
+**实测证据**（同一份 Dockerfile，只改传法）：
+```
+docker build --build-arg TESTVAL=/ ...
+  → 容器内 echo 得到 [C:/Users/Administrator/AppData/Local/Programs/Git/]
+
+MSYS_NO_PATHCONV=1 docker build --build-arg TESTVAL=/ ...
+  → 容器内 echo 得到 [/]
+```
+
+**踩坑后果**：给前端镜像传 `--build-arg VITE_BASE_PATH=/` 指定站点根路径，
+Vite 的 `base` 变成 `C:/Users/.../Git/`，构建产物 `index.html` 里所有资源 URL 写成
+`/Users/Administrator/AppData/Local/Programs/Git/assets/main-xxx.js`，
+浏览器加载 404 → **整站白屏**，而 HTML 本身返回 200、标题正常，极易误判成运行时 bug。
+
+### 规矩
+
+传任何可能以 `/` 开头或本身就是 `/` 的值给原生程序时，**加 `MSYS_NO_PATHCONV=1`**：
+
+```bash
+# ❌ 错：/ 被改成 C:/Users/.../Git/
+docker build --build-arg VITE_BASE_PATH=/ ...
+
+# ✅ 对：关掉路径转换
+MSYS_NO_PATHCONV=1 docker build --build-arg VITE_BASE_PATH=/ ...
+
+# ✅ 更好：该参数有默认值 / 时干脆不传，从源头避开
+docker build ...
+```
+
+**自检**：拿不准时，先用 `docker build --build-arg X=<值>` 配一个 `RUN echo "X=[$X]"`
+的临时 Dockerfile 打一遍，看容器内回显的值是不是你想要的。
+
 ## 认识诚实底线
 
 没有可信依据时不产出：数据类结论查线上，查不到就说查不到，不编。全文：`python scripts/read-rules.py honesty`
