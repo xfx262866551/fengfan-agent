@@ -209,6 +209,10 @@ func NewRouter(params RouterParams) *gin.Engine {
 	RegisterDingTalkDirectoryRoutes(r, params.DingTalkDirectoryWebhookHandler)
 	// 任务159/A85：钉钉/飞书/企微交互式审批卡片统一零信任回调（四步门禁，认证前注册 + 滑窗限流）。
 	if params.IMApprovalCallbackHandler != nil {
+		r.GET("/api/v1/im/callbacks/:channel/approval",
+			middleware.IMApprovalCallbackRateLimit(),
+			params.IMApprovalCallbackHandler.HandleApprovalCallback,
+		)
 		r.POST("/api/v1/im/callbacks/:channel/approval",
 			middleware.IMApprovalCallbackRateLimit(),
 			params.IMApprovalCallbackHandler.HandleApprovalCallback,
@@ -329,7 +333,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 			securityGroup.PUT("/watermark", params.SecurityWatermarkHandler.UpdateWatermarkSetting)
 		}
 		if params.HealthOverviewHandler != nil {
-			v1.GET("/system/health-overview", rbacGuards.Viewer(), params.HealthOverviewHandler.GetHealthOverview)
+			v1.GET("/system/health-overview", rbacGuards.Viewer(), middleware.HealthProbeRateLimit(), params.HealthOverviewHandler.GetHealthOverview)
 			v1.POST("/system/health-overview/probe", rbacGuards.Viewer(), middleware.HealthProbeRateLimit(), params.HealthOverviewHandler.ProbeHealthOverview)
 		}
 		RegisterMyInvitationRoutes(v1, params.TenantInvitationHandler)

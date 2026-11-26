@@ -5,7 +5,7 @@
         <h2 class="health-overview__title">{{ t('healthOverview.title') }}</h2>
         <p class="health-overview__subtitle">{{ t('healthOverview.subtitle') }}</p>
       </div>
-      <div v-if="!forbidden" class="health-overview__actions">
+      <div v-if="!forbidden && overview" class="health-overview__actions">
         <t-tag
           v-if="overview"
           size="medium"
@@ -34,6 +34,22 @@
       <t-icon name="error-circle" size="36px" class="health-overview__forbidden-icon" />
       <h3 class="health-overview__forbidden-title">{{ t('healthOverview.forbiddenTitle') }}</h3>
       <p class="health-overview__forbidden-desc">{{ t('healthOverview.forbiddenDesc') }}</p>
+    </div>
+
+    <div v-else-if="loadError" class="health-overview__error" role="alert">
+      <t-icon name="close-circle" size="36px" class="health-overview__error-icon" />
+      <h3 class="health-overview__forbidden-title">{{ loadError }}</h3>
+      <t-button
+        theme="primary"
+        variant="outline"
+        size="small"
+        :loading="loading"
+        class="health-overview__retry-btn"
+        @click="loadOverview"
+      >
+        <template #icon><t-icon name="refresh" /></template>
+        {{ t('healthOverview.reprobeBtn') }}
+      </t-button>
     </div>
 
     <div v-else class="health-overview__body">
@@ -105,8 +121,17 @@
               </div>
             </div>
 
-            <p v-if="item.message" class="health-overview__message">{{ item.message }}</p>
-            <p v-else class="health-overview__message health-overview__message--ok">
+            <p
+              v-if="item.message"
+              class="health-overview__message"
+              :class="{ 'health-overview__message--muted': item.status === 'unconfigured' }"
+            >
+              {{ item.message }}
+            </p>
+            <p v-else-if="item.status === 'unconfigured'" class="health-overview__message health-overview__message--muted">
+              {{ t('healthOverview.notConfigured') }}
+            </p>
+            <p v-else-if="item.status === 'healthy'" class="health-overview__message health-overview__message--ok">
               {{ t('healthOverview.noIssues') }}
             </p>
           </div>
@@ -133,6 +158,7 @@ const { t, te } = useI18n()
 const loading = ref(false)
 const probing = ref(false)
 const forbidden = ref(false)
+const loadError = ref<string | null>(null)
 const overview = ref<HealthOverviewData | null>(null)
 
 const components = computed<HealthComponentItem[]>(() => overview.value?.components ?? [])
@@ -172,6 +198,7 @@ function formatTime(iso?: string): string {
 async function loadOverview() {
   loading.value = true
   forbidden.value = false
+  loadError.value = null
   try {
     const res = await getHealthOverview()
     overview.value = res?.data ?? null
@@ -179,6 +206,7 @@ async function loadOverview() {
     if (isForbiddenError(err)) {
       forbidden.value = true
     } else {
+      loadError.value = t('healthOverview.loadFailed')
       MessagePlugin.error(t('healthOverview.loadFailed'))
     }
   } finally {
@@ -188,6 +216,7 @@ async function loadOverview() {
 
 async function runProbe() {
   probing.value = true
+  loadError.value = null
   try {
     const res = await probeHealthOverview()
     overview.value = res?.data ?? null
@@ -261,6 +290,7 @@ onMounted(loadOverview)
   display: flex;
   flex-direction: column;
   gap: var(--app-space-3);
+  min-width: 0;
   padding: var(--app-space-4);
   border: 1px solid var(--td-border-level-1-color);
   border-radius: var(--app-radius-md);
@@ -315,8 +345,30 @@ onMounted(loadOverview)
   word-break: break-word;
 }
 
-.health-overview__message--ok {
+.health-overview__message--ok,
+.health-overview__message--muted {
   color: var(--td-text-color-placeholder);
+}
+
+.health-overview__error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--app-space-3);
+  padding: var(--app-space-8) var(--app-space-6);
+  text-align: center;
+  border: 1px solid var(--td-border-level-1-color);
+  border-radius: var(--app-radius-md);
+  background: var(--td-bg-color-container);
+}
+
+.health-overview__error-icon {
+  color: var(--td-error-color);
+}
+
+.health-overview__retry-btn {
+  margin-top: var(--app-space-1);
 }
 
 .health-overview__forbidden {

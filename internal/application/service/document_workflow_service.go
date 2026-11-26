@@ -73,7 +73,13 @@ type documentWorkflowService struct {
 	models             interfaces.ModelService
 	audit              interfaces.AuditLogService
 	tenants            interfaces.TenantService
+	userRepo           interfaces.UserRepository
 	approvalDispatcher IMApprovalCardDispatcher
+}
+
+// SetUserRepository 注入用户仓储以解析申请人真实姓名（任务159/A85）。
+func (s *documentWorkflowService) SetUserRepository(r interfaces.UserRepository) {
+	s.userRepo = r
 }
 
 // SetApprovalCardDispatcher 注入交互式审批卡片分发器（任务159/A85，best-effort）。
@@ -385,6 +391,7 @@ func (s *documentWorkflowService) Submit(
 		"version": latest.Version, "author": latest.AuthorUserID,
 	})
 	if s.approvalDispatcher != nil {
+		applicantName := resolveApprovalApplicantName(ctx, latest.AuthorUserID, s.userRepo)
 		summary := fmt.Sprintf("公文《%s》v%d 已送审，请审批", w.Title, latest.Version)
 		if dErr := s.approvalDispatcher.DispatchApprovalCard(ctx, DispatchApprovalCardRequest{
 			ApprovalType:  types.IMApprovalTypeDocumentWorkflow,
@@ -392,7 +399,7 @@ func (s *documentWorkflowService) Submit(
 			TenantID:      w.TenantID,
 			Title:         "公文审批提醒",
 			Summary:       summary,
-			ApplicantName: latest.AuthorUserID,
+			ApplicantName: applicantName,
 		}); dErr != nil {
 			logger.Warnf(ctx, "Document workflow card dispatch failed (non-blocking): id=%s err=%v", w.ID, dErr)
 		}

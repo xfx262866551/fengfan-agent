@@ -1,6 +1,7 @@
 package approvalcard
 
 import (
+	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hmac"
@@ -14,6 +15,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"sort"
 	"strconv"
@@ -33,6 +35,9 @@ var (
 // ApprovalChannelSecrets holds per-channel verification secrets resolved from DB/env.
 type ApprovalChannelSecrets struct {
 	DingTalkSecret          string
+	DingTalkToken           string
+	DingTalkEncodingAESKey  string
+	DingTalkCorpID          string
 	FeishuEncryptKey        string
 	FeishuVerificationToken string
 	WeComToken              string
@@ -75,15 +80,15 @@ func BuildApprovalCardPayload(spec types.IMApprovalCardSpec) (map[string]any, er
 	summary := strings.TrimSpace(spec.Summary)
 	applicant := strings.TrimSpace(spec.ApplicantName)
 
-	bodyMD := fmt.Sprintf("### %s\n", title)
+	bodyMD := fmt.Sprintf("### %s\n", escapeCardMarkdown(title))
 	if applicant != "" {
-		bodyMD += fmt.Sprintf("- 申请人：%s\n", applicant)
+		bodyMD += fmt.Sprintf("- 申请人：%s\n", escapeCardMarkdown(applicant))
 	}
 	if summary != "" {
-		bodyMD += fmt.Sprintf("- 说明：%s\n", summary)
+		bodyMD += fmt.Sprintf("- 说明：%s\n", escapeCardMarkdown(summary))
 	}
 	if spec.BusinessID != "" {
-		bodyMD += fmt.Sprintf("- 申请单号：%s\n", spec.BusinessID)
+		bodyMD += fmt.Sprintf("- 申请单号：%s\n", escapeCardMarkdown(spec.BusinessID))
 	}
 
 	approveActionURL := buildCardActionURL(spec.CallbackURL, spec.Channel, spec.ActionNonce, types.IMApprovalDecisionApprove)
@@ -206,6 +211,33 @@ func BuildApprovalCardPayload(spec types.IMApprovalCardSpec) (map[string]any, er
 	}
 }
 
+func escapeCardMarkdown(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	s = strings.ReplaceAll(s, "\r\n", " ")
+	s = strings.ReplaceAll(s, "\r", " ")
+	s = strings.ReplaceAll(s, "\n", " ")
+	replacer := strings.NewReplacer(
+		`\`, `\\`,
+		`*`, `\*`,
+		`_`, `\_`,
+		"`", "\\`",
+		`[`, `\[`,
+		`]`, `\]`,
+		`(`, `\(`,
+		`)`, `\)`,
+		`~`, `\~`,
+		`#`, `\#`,
+		`>`, `\>`,
+		`<`, `\<`,
+		`!`, `\!`,
+		`|`, `\|`,
+	)
+	return replacer.Replace(s)
+}
+
 func buildCardActionURL(baseURL, channel, nonce, decision string) string {
 	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	if base == "" {
@@ -279,17 +311,70 @@ func headerOrQuery(req *ApprovalCallbackRawRequest, keys ...string) string {
 
 func parseFlexibleTimestamp(raw string) (time.Time, error) {
 	raw = strings.TrimSpace(raw)
-	if raw == "" {
+	if raw == "" || raw == "<nil>" {
 		return time.Time{}, errors.New("empty timestamp")
 	}
-	n, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil {
-		return time.Time{}, err
+	if n, err := strconv.ParseInt(raw, 10, 64); err == nil {
+		if n >= 1_000_000_000_000 {
+			return time.UnixMilli(n), nil
+		}
+		return time.Unix(n, 0), nil
 	}
+	f, err := strconv.ParseFloat(raw, 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || f != math.Trunc(f) {
+		return time.Time{}, errors.New("invalid timestamp")
+	}
+	if f < float64(math.MinInt64) || f > float64(math.MaxInt64) {
+		return time.Time{}, errors.New("timestamp out of range")
+	}
+	n := int64(f)
 	if n >= 1_000_000_000_000 {
 		return time.UnixMilli(n), nil
 	}
 	return time.Unix(n, 0), nil
+}
+
+func decodeJSONMap(raw []byte) (map[string]any, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var doc map[string]any
+	if err := dec.Decode(&doc); err != nil || doc == nil {
+		return nil, ErrApprovalCallbackBadRequest
+	}
+	return doc, nil
+}
+
+func extractTimestampString(v any) string {
+	switch tv := v.(type) {
+	case string:
+		return strings.TrimSpace(tv)
+	case json.Number:
+		return strings.TrimSpace(tv.String())
+	case float64:
+		if math.IsNaN(tv) || math.IsInf(tv, 0) || tv != math.Trunc(tv) {
+			return ""
+		}
+		return strconv.FormatInt(int64(tv), 10)
+	case int64:
+		return strconv.FormatInt(tv, 10)
+	default:
+		return ""
+	}
+}
+
+func decodeCallbackAESKey(aesKeyRaw string) ([]byte, error) {
+	aesKeyRaw = strings.TrimSpace(aesKeyRaw)
+	if aesKeyRaw == "" {
+		return nil, errors.New("empty aes key")
+	}
+	aesKey, err := base64.StdEncoding.DecodeString(aesKeyRaw + "=")
+	if err != nil {
+		aesKey, err = base64.StdEncoding.DecodeString(aesKeyRaw)
+	}
+	if err != nil || len(aesKey) != 32 {
+		return nil, errors.New("invalid aes key")
+	}
+	return aesKey, nil
 }
 
 func timestampWithinWindow(ts time.Time, now time.Time) bool {
@@ -303,13 +388,70 @@ func timestampWithinWindow(ts time.Time, now time.Time) bool {
 func verifyAndParseDingTalkApprovalCallback(
 	req *ApprovalCallbackRawRequest, secrets ApprovalChannelSecrets, now time.Time,
 ) (*ParsedApprovalCallback, error) {
+	var encEnv struct {
+		Encrypt      string `json:"encrypt"`
+		MsgSignature string `json:"msg_signature"`
+		TimeStamp    string `json:"timeStamp"`
+		Timestamp    string `json:"timestamp"`
+		Nonce        string `json:"nonce"`
+	}
+	if len(req.Body) > 0 {
+		_ = json.Unmarshal(req.Body, &encEnv)
+	}
+	encryptStr := strings.TrimSpace(encEnv.Encrypt)
+	hasEncEnvelope := encryptStr != "" || headerOrQuery(req, "msg_signature", "signature", "X-DingTalk-Msg-Signature") != ""
+
+	// Path A: DingTalk encrypted callback envelope (msg_signature SHA1 + AES-CBC + optional corp_id).
+	if hasEncEnvelope && (strings.TrimSpace(secrets.DingTalkToken) != "" || strings.TrimSpace(secrets.DingTalkEncodingAESKey) != "" || encryptStr != "") {
+		token := strings.TrimSpace(secrets.DingTalkToken)
+		aesKey, err := decodeCallbackAESKey(secrets.DingTalkEncodingAESKey)
+		if token == "" || err != nil || encryptStr == "" {
+			return nil, ErrApprovalCallbackUnauthorized
+		}
+		msgSig := firstNonEmpty(
+			headerOrQuery(req, "msg_signature", "signature", "X-DingTalk-Msg-Signature"),
+			encEnv.MsgSignature,
+		)
+		tsStr := firstNonEmpty(
+			headerOrQuery(req, "timestamp", "timeStamp", "X-DingTalk-Timestamp"),
+			encEnv.TimeStamp,
+			encEnv.Timestamp,
+		)
+		nonceStr := firstNonEmpty(
+			headerOrQuery(req, "nonce", "X-DingTalk-Nonce"),
+			encEnv.Nonce,
+		)
+		if msgSig == "" || tsStr == "" || nonceStr == "" {
+			return nil, ErrApprovalCallbackUnauthorized
+		}
+		ts, err := parseFlexibleTimestamp(tsStr)
+		if err != nil || !timestampWithinWindow(ts, now) {
+			return nil, ErrApprovalCallbackUnauthorized
+		}
+		parts := []string{token, tsStr, nonceStr, encryptStr}
+		sort.Strings(parts)
+		h := sha1.New()
+		h.Write([]byte(strings.Join(parts, "")))
+		computedSig := hex.EncodeToString(h.Sum(nil))
+		if subtle.ConstantTimeCompare([]byte(strings.ToLower(msgSig)), []byte(computedSig)) != 1 {
+			return nil, ErrApprovalCallbackUnauthorized
+		}
+		plaintext, err := decryptCorpCBCPayload(aesKey, encryptStr, strings.TrimSpace(secrets.DingTalkCorpID), false)
+		if err != nil {
+			return nil, ErrApprovalCallbackUnauthorized
+		}
+		return parseJSONApprovalBody(types.IMApprovalChannelDingTalk, plaintext)
+	}
+
+	// Path B: DingTalk timestamp+sign MUST also authenticate the request body via X-DingTalk-Body-Sign.
 	secret := strings.TrimSpace(secrets.DingTalkSecret)
 	if secret == "" {
 		return nil, ErrApprovalCallbackUnauthorized
 	}
 	tsStr := headerOrQuery(req, "timestamp", "X-DingTalk-Timestamp")
 	sign := headerOrQuery(req, "sign", "X-DingTalk-Sign")
-	if tsStr == "" || sign == "" {
+	bodySign := headerOrQuery(req, "X-DingTalk-Body-Sign")
+	if tsStr == "" || sign == "" || bodySign == "" {
 		return nil, ErrApprovalCallbackUnauthorized
 	}
 	ts, err := parseFlexibleTimestamp(tsStr)
@@ -324,14 +466,12 @@ func verifyAndParseDingTalkApprovalCallback(
 		return nil, ErrApprovalCallbackUnauthorized
 	}
 
-	if bodySign := headerOrQuery(req, "X-DingTalk-Body-Sign"); bodySign != "" {
-		bmac := hmac.New(sha256.New, []byte(secret))
-		bmac.Write([]byte(tsStr + "\n"))
-		bmac.Write(req.Body)
-		expBodySign := base64.StdEncoding.EncodeToString(bmac.Sum(nil))
-		if subtle.ConstantTimeCompare([]byte(bodySign), []byte(expBodySign)) != 1 {
-			return nil, ErrApprovalCallbackUnauthorized
-		}
+	bmac := hmac.New(sha256.New, []byte(secret))
+	bmac.Write([]byte(tsStr + "\n"))
+	bmac.Write(req.Body)
+	expBodySign := base64.StdEncoding.EncodeToString(bmac.Sum(nil))
+	if subtle.ConstantTimeCompare([]byte(bodySign), []byte(expBodySign)) != 1 {
+		return nil, ErrApprovalCallbackUnauthorized
 	}
 
 	return parseJSONApprovalBody(types.IMApprovalChannelDingTalk, req.Body)
@@ -382,8 +522,8 @@ func verifyAndParseFeishuApprovalCallback(
 		raw = decrypted
 	}
 
-	var doc map[string]any
-	if err := json.Unmarshal(raw, &doc); err != nil {
+	doc, err := decodeJSONMap(raw)
+	if err != nil {
 		return nil, ErrApprovalCallbackBadRequest
 	}
 
@@ -391,10 +531,10 @@ func verifyAndParseFeishuApprovalCallback(
 		tsRaw := tsHeader
 		if tsRaw == "" {
 			if hdr, ok := doc["header"].(map[string]any); ok {
-				tsRaw = fmt.Sprint(hdr["create_time"])
+				tsRaw = extractTimestampString(hdr["create_time"])
 			}
-			if tsRaw == "" || tsRaw == "<nil>" {
-				tsRaw = fmt.Sprint(doc["timestamp"])
+			if tsRaw == "" {
+				tsRaw = extractTimestampString(doc["timestamp"])
 			}
 		}
 		ts, err := parseFlexibleTimestamp(tsRaw)
@@ -468,7 +608,8 @@ func verifyAndParseWeComApprovalCallback(
 ) (*ParsedApprovalCallback, error) {
 	token := strings.TrimSpace(secrets.WeComToken)
 	aesKeyRaw := strings.TrimSpace(secrets.WeComEncodingAESKey)
-	if token == "" || aesKeyRaw == "" {
+	corpID := strings.TrimSpace(secrets.WeComCorpID)
+	if token == "" || aesKeyRaw == "" || corpID == "" {
 		return nil, ErrApprovalCallbackUnauthorized
 	}
 	msgSig := headerOrQuery(req, "msg_signature", "X-WeCom-Signature")
@@ -482,16 +623,21 @@ func verifyAndParseWeComApprovalCallback(
 		return nil, ErrApprovalCallbackUnauthorized
 	}
 
+	isEchoHandshake := strings.EqualFold(strings.TrimSpace(req.HTTPMethod), http.MethodGet)
 	var encryptStr string
-	var xmlEnv wecomEncryptedEnvelope
-	if xmlErr := xml.Unmarshal(req.Body, &xmlEnv); xmlErr == nil && strings.TrimSpace(xmlEnv.Encrypt) != "" {
-		encryptStr = strings.TrimSpace(xmlEnv.Encrypt)
+	if isEchoHandshake {
+		encryptStr = headerOrQuery(req, "echostr")
 	} else {
-		var jsonEnv struct {
-			Encrypt string `json:"encrypt"`
-		}
-		if jErr := json.Unmarshal(req.Body, &jsonEnv); jErr == nil && strings.TrimSpace(jsonEnv.Encrypt) != "" {
-			encryptStr = strings.TrimSpace(jsonEnv.Encrypt)
+		var xmlEnv wecomEncryptedEnvelope
+		if xmlErr := xml.Unmarshal(req.Body, &xmlEnv); xmlErr == nil && strings.TrimSpace(xmlEnv.Encrypt) != "" {
+			encryptStr = strings.TrimSpace(xmlEnv.Encrypt)
+		} else {
+			var jsonEnv struct {
+				Encrypt string `json:"encrypt"`
+			}
+			if jErr := json.Unmarshal(req.Body, &jsonEnv); jErr == nil && strings.TrimSpace(jsonEnv.Encrypt) != "" {
+				encryptStr = strings.TrimSpace(jsonEnv.Encrypt)
+			}
 		}
 	}
 	if encryptStr == "" {
@@ -507,13 +653,20 @@ func verifyAndParseWeComApprovalCallback(
 		return nil, ErrApprovalCallbackUnauthorized
 	}
 
-	aesKey, err := base64.StdEncoding.DecodeString(aesKeyRaw + "=")
-	if err != nil || len(aesKey) != 32 {
-		return nil, ErrApprovalCallbackUnauthorized
-	}
-	plaintext, err := decryptWeComPayload(aesKey, encryptStr, strings.TrimSpace(secrets.WeComCorpID))
+	aesKey, err := decodeCallbackAESKey(aesKeyRaw)
 	if err != nil {
 		return nil, ErrApprovalCallbackUnauthorized
+	}
+	plaintext, err := decryptWeComPayload(aesKey, encryptStr, corpID)
+	if err != nil {
+		return nil, ErrApprovalCallbackUnauthorized
+	}
+	if isEchoHandshake {
+		return &ParsedApprovalCallback{
+			Channel:     types.IMApprovalChannelWeCom,
+			IsChallenge: true,
+			Challenge:   string(plaintext),
+		}, nil
 	}
 
 	var xmlEv wecomDecryptedEventXML
@@ -535,6 +688,14 @@ func verifyAndParseWeComApprovalCallback(
 }
 
 func decryptWeComPayload(aesKey []byte, encrypted, expectedCorpID string) ([]byte, error) {
+	return decryptCorpCBCPayload(aesKey, encrypted, expectedCorpID, true)
+}
+
+func decryptCorpCBCPayload(aesKey []byte, encrypted, expectedCorpID string, requireCorpID bool) ([]byte, error) {
+	expectedCorpID = strings.TrimSpace(expectedCorpID)
+	if requireCorpID && expectedCorpID == "" {
+		return nil, errors.New("corp_id is required")
+	}
 	cipherBytes, err := base64.StdEncoding.DecodeString(encrypted)
 	if err != nil {
 		return nil, err
@@ -556,12 +717,13 @@ func decryptWeComPayload(aesKey []byte, encrypted, expectedCorpID string) ([]byt
 		return nil, errors.New("plaintext too short")
 	}
 	msgLen := binary.BigEndian.Uint32(unpadded[16:20])
-	if uint32(len(unpadded)) < 20+msgLen {
+	if uint64(msgLen) > uint64(len(unpadded)-20) {
 		return nil, errors.New("message length mismatch")
 	}
-	msgBytes := unpadded[20 : 20+msgLen]
-	corpID := string(unpadded[20+msgLen:])
-	if expectedCorpID != "" && subtle.ConstantTimeCompare([]byte(corpID), []byte(expectedCorpID)) != 1 {
+	end := 20 + int(msgLen)
+	msgBytes := unpadded[20:end]
+	corpID := strings.TrimSpace(string(unpadded[end:]))
+	if (requireCorpID || expectedCorpID != "") && subtle.ConstantTimeCompare([]byte(corpID), []byte(expectedCorpID)) != 1 {
 		return nil, errors.New("corp_id mismatch")
 	}
 	return msgBytes, nil
@@ -596,8 +758,8 @@ func splitWeComDecisionKey(eventKey, taskID string) (nonce string, decision stri
 }
 
 func parseJSONApprovalBody(channel string, raw []byte) (*ParsedApprovalCallback, error) {
-	var doc map[string]any
-	if err := json.Unmarshal(raw, &doc); err != nil {
+	doc, err := decodeJSONMap(raw)
+	if err != nil {
 		return nil, ErrApprovalCallbackBadRequest
 	}
 	return extractParsedApprovalFromMap(channel, doc)

@@ -13,11 +13,13 @@ var (
 	ErrIMApprovalCardNotFound = errors.New("im approval card: not found")
 )
 
+const DefaultApprovalClaimLeaseTTL = 60 * time.Second
+
 // IMApprovalCardRepository persists and atomically consumes interactive IM approval cards (任务159/A85).
 type IMApprovalCardRepository interface {
 	Create(ctx context.Context, card *types.IMApprovalCard) error
 	GetByNonce(ctx context.Context, nonce string) (*types.IMApprovalCard, error)
-	ClaimPending(ctx context.Context, nonce string, now time.Time) (bool, error)
+	ClaimPending(ctx context.Context, nonce, channel string, now time.Time) (bool, error)
 	MarkConsumed(ctx context.Context, nonce, decision, consumedBy string, now time.Time) error
 	ReleaseClaim(ctx context.Context, nonce string, now time.Time) error
 	MarkExpired(ctx context.Context, nonce string, now time.Time) error
@@ -54,14 +56,21 @@ func (r *imApprovalCardRepository) GetByNonce(ctx context.Context, nonce string)
 	return &card, nil
 }
 
-// ClaimPending atomically transitions a pending, non-expired card to processing so
+// ClaimPending atomically transitions a pending, non-expired card (or an expired
+// processing lease older than DefaultApprovalClaimLeaseTTL) to processing so
 // concurrent replays cannot double-execute business state transitions.
-func (r *imApprovalCardRepository) ClaimPending(ctx context.Context, nonce string, now time.Time) (bool, error) {
-	if r == nil || r.db == nil || nonce == "" {
+func (r *imApprovalCardRepository) ClaimPending(ctx context.Context, nonce, channel string, now time.Time) (bool, error) {
+	if r == nil || r.db == nil || nonce == "" || channel == "" {
 		return false, nil
 	}
+	leaseCutoff := now.Add(-DefaultApprovalClaimLeaseTTL)
 	res := r.db.WithContext(ctx).Model(&types.IMApprovalCard{}).
-		Where("action_nonce = ? AND status = ? AND expires_at > ?", nonce, types.IMApprovalStatusPending, now).
+		Where(
+			"action_nonce = ? AND channel = ? AND expires_at > ? AND (status = ? OR (status = ? AND updated_at <= ?))",
+			nonce, channel, now,
+			types.IMApprovalStatusPending,
+			types.IMApprovalStatusProcessing, leaseCutoff,
+		).
 		Updates(map[string]any{
 			"status":     types.IMApprovalStatusProcessing,
 			"updated_at": now,

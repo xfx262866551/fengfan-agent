@@ -36,13 +36,13 @@ func (h *HealthOverviewHandler) ProbeHealthOverview(c *gin.Context) {
 }
 
 func (h *HealthOverviewHandler) handleProbe(c *gin.Context) {
+	if h == nil || h.svc == nil {
+		c.Error(apperrors.NewInternalServerError("health overview service unavailable"))
+		return
+	}
 	ctx := c.Request.Context()
 	if !callerIsCompanyAdmin(ctx, h.orgSvc) {
 		c.Error(apperrors.NewForbiddenError("仅公司管理员可查看平台健康体检面板"))
-		return
-	}
-	if h == nil || h.svc == nil {
-		c.Error(apperrors.NewInternalServerError("health overview service unavailable"))
 		return
 	}
 	caller := types.CallerFromContext(ctx)

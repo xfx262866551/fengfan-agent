@@ -760,6 +760,9 @@ func (s *orgStructureService) CreateJoinRequest(
 				applicantName = u.Username
 			}
 		}
+		if applicantName == caller.UserID {
+			applicantName = resolveApprovalApplicantName(ctx, caller.UserID, nil)
+		}
 		summary := req.Reason
 		if summary == "" {
 			summary = "申请加入部门"

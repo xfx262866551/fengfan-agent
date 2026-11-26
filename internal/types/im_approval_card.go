@@ -16,8 +16,9 @@ const (
 	IMApprovalStatusConsumed   = "consumed"
 	IMApprovalStatusExpired    = "expired"
 
-	IMApprovalDecisionApprove = "approve"
-	IMApprovalDecisionReject  = "reject"
+	IMApprovalDecisionApprove        = "approve"
+	IMApprovalDecisionReject         = "reject"
+	IMApprovalDecisionAlreadyHandled = "already_handled"
 )
 
 // IMApprovalCard persists a one-time interactive approval card token bound to

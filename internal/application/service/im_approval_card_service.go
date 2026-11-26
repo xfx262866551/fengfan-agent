@@ -8,9 +8,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/application/repository"
@@ -24,15 +26,21 @@ import (
 	"gorm.io/gorm"
 )
 
-const defaultApprovalCardTTL = 7 * 24 * time.Hour
+const (
+	defaultApprovalCardTTL     = 7 * 24 * time.Hour
+	approvalFinalizeTimeout    = 5 * time.Second
+	approvalAsyncDeliveryTime  = 10 * time.Second
+	approvalResponsePreviewCap = 64 * 1024
+)
 
 var (
-	ErrApprovalUnauthorized    = errors.New("im approval: unauthorized callback")
-	ErrApprovalForbidden       = errors.New("im approval: forbidden approver")
-	ErrApprovalCardNotFound    = errors.New("im approval: card not found")
-	ErrApprovalAlreadyConsumed = errors.New("im approval: card already consumed")
-	ErrApprovalCardExpired     = errors.New("im approval: card expired")
-	ErrApprovalBadRequest      = errors.New("im approval: invalid callback payload")
+	ErrApprovalUnauthorized     = errors.New("im approval: unauthorized callback")
+	ErrApprovalForbidden        = errors.New("im approval: forbidden approver")
+	ErrApprovalCardNotFound     = errors.New("im approval: card not found")
+	ErrApprovalAlreadyConsumed  = errors.New("im approval: card already consumed")
+	ErrApprovalCardExpired      = errors.New("im approval: card expired")
+	ErrApprovalBadRequest       = errors.New("im approval: invalid callback payload")
+	ErrApprovalBusinessConflict = errors.New("im approval: business state conflict")
 )
 
 type imChannelRow struct {
@@ -84,6 +92,7 @@ type IMApprovalCardService struct {
 	auditSvc       interfaces.AuditLogService
 	secretResolver ApprovalSecretResolver
 	cardSender     ApprovalCardSender
+	deliverWG      sync.WaitGroup
 }
 
 // NewIMApprovalCardService constructs IMApprovalCardService.
@@ -99,6 +108,8 @@ func NewIMApprovalCardService(
 	docWorkflowSvc DocumentWorkflowService,
 	auditSvc interfaces.AuditLogService,
 ) *IMApprovalCardService {
+	cfg := secutils.DefaultSSRFSafeHTTPClientConfig()
+	cfg.Timeout = 5 * time.Second
 	svc := &IMApprovalCardService{
 		db:             db,
 		cardRepo:       cardRepo,
@@ -112,8 +123,20 @@ func NewIMApprovalCardService(
 		auditSvc:       auditSvc,
 	}
 	svc.secretResolver = svc.defaultResolveSecrets
-	svc.cardSender = &defaultApprovalCardSender{db: db}
+	svc.cardSender = &defaultApprovalCardSender{
+		db:         db,
+		tenantRepo: tenantRepo,
+		httpClient: secutils.NewSSRFSafeHTTPClient(cfg),
+	}
 	return svc
+}
+
+// WaitDeliveries waits for all background async card/fallback deliveries to complete (for tests).
+func (s *IMApprovalCardService) WaitDeliveries() {
+	if s == nil {
+		return
+	}
+	s.deliverWG.Wait()
 }
 
 // WithSecretResolver overrides the channel secret resolver (for unit tests).
@@ -132,9 +155,9 @@ func (s *IMApprovalCardService) WithCardSender(sender ApprovalCardSender) *IMApp
 	return s
 }
 
-// DispatchApprovalCard generates high-entropy action_nonce(s), stores im_approval_cards rows,
-// and dispatches interactive cards to active channels, falling back cleanly to plain text
-// without failing or rolling back the business request.
+// DispatchApprovalCard generates high-entropy action_nonce(s), stores im_approval_cards rows
+// synchronously, and dispatches interactive cards asynchronously (with plain-text fallback)
+// using a detached bounded-timeout goroutine so business requests are never blocked.
 func (s *IMApprovalCardService) DispatchApprovalCard(ctx context.Context, req DispatchApprovalCardRequest) error {
 	if s == nil || s.cardRepo == nil || strings.TrimSpace(req.BusinessID) == "" || strings.TrimSpace(req.ApprovalType) == "" {
 		return nil
@@ -158,7 +181,7 @@ func (s *IMApprovalCardService) DispatchApprovalCard(ctx context.Context, req Di
 			DetailURL:     req.DetailURL,
 		}
 		if s.cardSender != nil {
-			_ = s.cardSender.SendPlainTextFallback(ctx, "", fallbackSpec, approvalcard.BuildApprovalPlainTextFallback(fallbackSpec))
+			s.launchAsyncDelivery(ctx, "", fallbackSpec, nil)
 		}
 		return nil
 	}
@@ -211,18 +234,50 @@ func (s *IMApprovalCardService) DispatchApprovalCard(ctx context.Context, req Di
 		if err != nil {
 			logger.Warnf(ctx, "[im-approval] build card payload failed channel=%s err=%v", ch, err)
 			if s.cardSender != nil {
-				_ = s.cardSender.SendPlainTextFallback(ctx, ch, spec, approvalcard.BuildApprovalPlainTextFallback(spec))
+				s.launchAsyncDelivery(ctx, ch, spec, nil)
 			}
 			continue
 		}
 		if s.cardSender != nil {
-			if err := s.cardSender.SendInteractiveCard(ctx, ch, spec, payload); err != nil {
-				logger.Warnf(ctx, "[im-approval] card push failed channel=%s biz=%s (falling back to plain text): %v", ch, req.BusinessID, err)
-				_ = s.cardSender.SendPlainTextFallback(ctx, ch, spec, approvalcard.BuildApprovalPlainTextFallback(spec))
-			}
+			s.launchAsyncDelivery(ctx, ch, spec, payload)
 		}
 	}
 	return nil
+}
+
+func (s *IMApprovalCardService) launchAsyncDelivery(
+	parentCtx context.Context, channel string, spec types.IMApprovalCardSpec, payload map[string]any,
+) {
+	sender := s.cardSender
+	if sender == nil {
+		return
+	}
+	baseCtx := context.Background()
+	if parentCtx != nil {
+		baseCtx = context.WithoutCancel(parentCtx)
+	}
+	s.deliverWG.Add(1)
+	go func() {
+		defer s.deliverWG.Done()
+		deliveryCtx, cancel := context.WithTimeout(baseCtx, approvalAsyncDeliveryTime)
+		defer cancel()
+		defer func() {
+			if r := recover(); r != nil {
+				logger.Errorf(deliveryCtx, "[im-approval] async delivery panic recovered channel=%s biz=%s panic=%v",
+					channel, spec.BusinessID, r)
+			}
+		}()
+
+		if payload != nil {
+			if err := sender.SendInteractiveCard(deliveryCtx, channel, spec, payload); err == nil {
+				return
+			} else {
+				logger.Warnf(deliveryCtx, "[im-approval] card push failed channel=%s biz=%s (falling back to plain text): %v",
+					channel, spec.BusinessID, err)
+			}
+		}
+		_ = sender.SendPlainTextFallback(deliveryCtx, channel, spec, approvalcard.BuildApprovalPlainTextFallback(spec))
+	}()
 }
 
 // HandleCallback executes the strict 4-step zero-trust approval callback pipeline.
@@ -279,11 +334,14 @@ func (s *IMApprovalCardService) HandleCallback(
 	if !strings.EqualFold(card.Channel, ch) {
 		return nil, ErrApprovalForbidden
 	}
-	if card.Status == types.IMApprovalStatusConsumed || card.Status == types.IMApprovalStatusProcessing {
+	if card.Status == types.IMApprovalStatusConsumed ||
+		(card.Status == types.IMApprovalStatusProcessing && card.UpdatedAt.After(now.Add(-repository.DefaultApprovalClaimLeaseTTL))) {
 		return nil, ErrApprovalAlreadyConsumed
 	}
 	if card.Status == types.IMApprovalStatusExpired || !card.ExpiresAt.After(now) {
-		_ = s.cardRepo.MarkExpired(ctx, card.ActionNonce, now)
+		finCtx, finCancel := detachedFinalizeContext(ctx)
+		_ = s.cardRepo.MarkExpired(finCtx, card.ActionNonce, now)
+		finCancel()
 		return nil, ErrApprovalCardExpired
 	}
 
@@ -292,7 +350,7 @@ func (s *IMApprovalCardService) HandleCallback(
 		return nil, err
 	}
 
-	claimed, err := s.cardRepo.ClaimPending(ctx, card.ActionNonce, now)
+	claimed, err := s.cardRepo.ClaimPending(ctx, card.ActionNonce, ch, now)
 	if err != nil {
 		return nil, err
 	}
@@ -303,19 +361,23 @@ func (s *IMApprovalCardService) HandleCallback(
 	approve := parsed.Decision == types.IMApprovalDecisionApprove
 	execErr := s.executeBusinessApproval(bizCtx, caller, card, approve)
 	if execErr != nil {
+		finCtx, finCancel := detachedFinalizeContext(ctx)
+		defer finCancel()
 		if isAlreadyHandledBusinessError(execErr) {
-			_ = s.cardRepo.MarkConsumed(ctx, card.ActionNonce, parsed.Decision, user.ID, time.Now())
+			_ = s.cardRepo.MarkConsumed(finCtx, card.ActionNonce, types.IMApprovalDecisionAlreadyHandled, user.ID, time.Now())
 			return nil, ErrApprovalAlreadyConsumed
 		}
-		_ = s.cardRepo.ReleaseClaim(ctx, card.ActionNonce, time.Now())
+		_ = s.cardRepo.ReleaseClaim(finCtx, card.ActionNonce, time.Now())
 		return nil, mapBusinessExecutionError(execErr)
 	}
 
-	if err := s.cardRepo.MarkConsumed(ctx, card.ActionNonce, parsed.Decision, user.ID, now); err != nil {
+	finCtx, finCancel := detachedFinalizeContext(ctx)
+	defer finCancel()
+	if err := s.cardRepo.MarkConsumed(finCtx, card.ActionNonce, parsed.Decision, user.ID, now); err != nil {
 		return nil, err
 	}
 
-	s.recordCallbackAudit(ctx, caller, card, parsed.Decision)
+	s.recordCallbackAudit(finCtx, caller, card, parsed.Decision)
 
 	return &types.IMApprovalCallbackResult{
 		Channel:      ch,
@@ -501,17 +563,26 @@ func (s *IMApprovalCardService) executeBusinessApproval(
 	}
 }
 
+func detachedFinalizeContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	base := context.Background()
+	if ctx != nil {
+		base = context.WithoutCancel(ctx)
+	}
+	return context.WithTimeout(base, approvalFinalizeTimeout)
+}
+
 func isAlreadyHandledBusinessError(err error) bool {
 	if err == nil {
 		return false
 	}
-	if appErr, ok := werrors.IsAppError(err); ok && appErr.Code == werrors.ErrConflict {
-		return true
-	}
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "not under review") ||
+		strings.Contains(msg, "version changed meanwhile") ||
+		strings.Contains(msg, "该申请已处理过") ||
 		strings.Contains(msg, "已处理") ||
-		strings.Contains(msg, "已审批")
+		strings.Contains(msg, "已审批") ||
+		strings.Contains(msg, "already handled") ||
+		strings.Contains(msg, "already reviewed")
 }
 
 func mapBusinessExecutionError(err error) error {
@@ -528,7 +599,7 @@ func mapBusinessExecutionError(err error) error {
 		case werrors.ErrNotFound:
 			return ErrApprovalCardNotFound
 		case werrors.ErrConflict:
-			return ErrApprovalAlreadyConsumed
+			return fmt.Errorf("%w: %s", ErrApprovalBusinessConflict, appErr.Message)
 		}
 	}
 	return err
@@ -541,8 +612,10 @@ func (s *IMApprovalCardService) recordCallbackAudit(
 		return
 	}
 	auditTenantID := card.TenantID
-	if auditTenantID == 0 {
-		auditTenantID = caller.TenantID
+	if card.ApprovalType == types.IMApprovalTypeJoinRequest || auditTenantID == 0 {
+		if caller.TenantID > 0 {
+			auditTenantID = caller.TenantID
+		}
 	}
 	detailsBytes, _ := json.Marshal(map[string]any{
 		"via":           "im_card",
@@ -557,8 +630,8 @@ func (s *IMApprovalCardService) recordCallbackAudit(
 		ActorUserID:   caller.UserID,
 		ActorRole:     string(caller.Role),
 		Action:        types.AuditActionIMApprovalCardActed,
-		ScopeType:     "im_approval",
-		ScopeID:       card.BusinessID,
+		ScopeType:     "",
+		ScopeID:       "",
 		TargetType:    card.ApprovalType,
 		TargetID:      card.BusinessID,
 		RequestPath:   "/api/v1/im/callbacks/" + card.Channel + "/approval",
@@ -580,20 +653,32 @@ func (s *IMApprovalCardService) detectTargetChannels(ctx context.Context, tenant
 	}
 
 	if s.db != nil {
-		var rows []imChannelRow
-		q := s.db.WithContext(ctx).Table("im_channels").Where("enabled = ? AND deleted_at IS NULL", true)
-		if tenantID > 0 {
-			q = q.Where("tenant_id = ?", tenantID)
+		queryTenant := func(tid uint64) int {
+			var rows []imChannelRow
+			q := s.db.WithContext(ctx).Table("im_channels").Where("enabled = ? AND deleted_at IS NULL", true)
+			if tid > 0 {
+				q = q.Where("tenant_id = ?", tid)
+			}
+			if err := q.Find(&rows).Error; err == nil {
+				for _, r := range rows {
+					add(r.Platform)
+				}
+				return len(rows)
+			}
+			return 0
 		}
-		if err := q.Find(&rows).Error; err == nil {
-			for _, r := range rows {
-				add(r.Platform)
+		matched := queryTenant(tenantID)
+		if matched == 0 && tenantID > 0 && s.tenantRepo != nil {
+			if root, err := s.tenantRepo.GetCompanyRootTenant(ctx); err == nil && root != nil && root.ID > 0 && root.ID != tenantID {
+				queryTenant(root.ID)
 			}
 		}
 	}
 
 	if strings.TrimSpace(os.Getenv("DINGTALK_APPROVAL_WEBHOOK_URL")) != "" ||
-		strings.TrimSpace(os.Getenv("DINGTALK_APPROVAL_CALLBACK_SECRET")) != "" {
+		strings.TrimSpace(os.Getenv("DINGTALK_APPROVAL_CALLBACK_SECRET")) != "" ||
+		(firstNonEmptyStr(os.Getenv("DINGTALK_APPROVAL_CALLBACK_TOKEN"), os.Getenv("DINGTALK_CALLBACK_TOKEN")) != "" &&
+			firstNonEmptyStr(os.Getenv("DINGTALK_APPROVAL_ENCODING_AES_KEY"), os.Getenv("DINGTALK_CALLBACK_AES_KEY")) != "") {
 		add(types.IMApprovalChannelDingTalk)
 	}
 	if strings.TrimSpace(os.Getenv("FEISHU_APPROVAL_WEBHOOK_URL")) != "" ||
@@ -608,66 +693,100 @@ func (s *IMApprovalCardService) detectTargetChannels(ctx context.Context, tenant
 	return out
 }
 
+func isCompleteChannelSecrets(channel string, secrets approvalcard.ApprovalChannelSecrets) bool {
+	switch channel {
+	case types.IMApprovalChannelDingTalk:
+		return strings.TrimSpace(secrets.DingTalkSecret) != "" ||
+			(strings.TrimSpace(secrets.DingTalkToken) != "" && strings.TrimSpace(secrets.DingTalkEncodingAESKey) != "")
+	case types.IMApprovalChannelFeishu:
+		return strings.TrimSpace(secrets.FeishuEncryptKey) != "" || strings.TrimSpace(secrets.FeishuVerificationToken) != ""
+	case types.IMApprovalChannelWeCom:
+		return strings.TrimSpace(secrets.WeComToken) != "" &&
+			strings.TrimSpace(secrets.WeComEncodingAESKey) != "" &&
+			strings.TrimSpace(secrets.WeComCorpID) != ""
+	default:
+		return false
+	}
+}
+
 func (s *IMApprovalCardService) defaultResolveSecrets(
 	ctx context.Context, channel string,
 ) (approvalcard.ApprovalChannelSecrets, error) {
-	secrets := approvalcard.ApprovalChannelSecrets{
+	envSecrets := approvalcard.ApprovalChannelSecrets{
 		DingTalkSecret: firstNonEmptyStr(
 			os.Getenv("DINGTALK_APPROVAL_CALLBACK_SECRET"),
 			os.Getenv("DINGTALK_APP_SECRET"),
-			os.Getenv("DINGTALK_SSO_CLIENT_SECRET"),
 		),
+		DingTalkToken: firstNonEmptyStr(
+			os.Getenv("DINGTALK_APPROVAL_CALLBACK_TOKEN"),
+			os.Getenv("DINGTALK_CALLBACK_TOKEN"),
+		),
+		DingTalkEncodingAESKey: firstNonEmptyStr(
+			os.Getenv("DINGTALK_APPROVAL_ENCODING_AES_KEY"),
+			os.Getenv("DINGTALK_CALLBACK_AES_KEY"),
+		),
+		DingTalkCorpID:          strings.TrimSpace(os.Getenv("DINGTALK_CORP_ID")),
 		FeishuEncryptKey:        strings.TrimSpace(os.Getenv("FEISHU_ENCRYPT_KEY")),
 		FeishuVerificationToken: strings.TrimSpace(os.Getenv("FEISHU_VERIFICATION_TOKEN")),
 		WeComToken:              strings.TrimSpace(os.Getenv("WECOM_TOKEN")),
 		WeComEncodingAESKey:     strings.TrimSpace(os.Getenv("WECOM_ENCODING_AES_KEY")),
 		WeComCorpID:             strings.TrimSpace(os.Getenv("WECOM_CORP_ID")),
 	}
+	if isCompleteChannelSecrets(channel, envSecrets) {
+		return envSecrets, nil
+	}
 	if s.db == nil {
-		return secrets, nil
+		return approvalcard.ApprovalChannelSecrets{}, nil
 	}
 	var rows []imChannelRow
 	if err := s.db.WithContext(ctx).Table("im_channels").
 		Where("platform = ? AND enabled = ? AND deleted_at IS NULL", channel, true).
 		Order("updated_at DESC").
-		Limit(5).
+		Limit(20).
 		Find(&rows).Error; err != nil {
-		return secrets, nil
+		return approvalcard.ApprovalChannelSecrets{}, nil
 	}
 	for _, row := range rows {
 		var creds map[string]any
 		if len(row.Credentials) == 0 || json.Unmarshal([]byte(row.Credentials), &creds) != nil {
 			continue
 		}
+		var candidate approvalcard.ApprovalChannelSecrets
 		switch channel {
 		case types.IMApprovalChannelDingTalk:
-			if secrets.DingTalkSecret == "" {
-				secrets.DingTalkSecret = firstNonEmptyStr(
+			candidate = approvalcard.ApprovalChannelSecrets{
+				DingTalkSecret: firstNonEmptyStr(
 					credString(creds, "callback_secret"),
 					credString(creds, "app_secret"),
 					credString(creds, "client_secret"),
-				)
+				),
+				DingTalkToken: firstNonEmptyStr(
+					credString(creds, "callback_token"),
+					credString(creds, "token"),
+				),
+				DingTalkEncodingAESKey: firstNonEmptyStr(
+					credString(creds, "encoding_aes_key"),
+					credString(creds, "aes_key"),
+				),
+				DingTalkCorpID: credString(creds, "corp_id"),
 			}
 		case types.IMApprovalChannelFeishu:
-			if secrets.FeishuEncryptKey == "" {
-				secrets.FeishuEncryptKey = credString(creds, "encrypt_key")
-			}
-			if secrets.FeishuVerificationToken == "" {
-				secrets.FeishuVerificationToken = credString(creds, "verification_token")
+			candidate = approvalcard.ApprovalChannelSecrets{
+				FeishuEncryptKey:        credString(creds, "encrypt_key"),
+				FeishuVerificationToken: credString(creds, "verification_token"),
 			}
 		case types.IMApprovalChannelWeCom:
-			if secrets.WeComToken == "" {
-				secrets.WeComToken = credString(creds, "token")
-			}
-			if secrets.WeComEncodingAESKey == "" {
-				secrets.WeComEncodingAESKey = credString(creds, "encoding_aes_key")
-			}
-			if secrets.WeComCorpID == "" {
-				secrets.WeComCorpID = credString(creds, "corp_id")
+			candidate = approvalcard.ApprovalChannelSecrets{
+				WeComToken:          credString(creds, "token"),
+				WeComEncodingAESKey: credString(creds, "encoding_aes_key"),
+				WeComCorpID:         credString(creds, "corp_id"),
 			}
 		}
+		if isCompleteChannelSecrets(channel, candidate) {
+			return candidate, nil
+		}
 	}
-	return secrets, nil
+	return approvalcard.ApprovalChannelSecrets{}, nil
 }
 
 func credString(creds map[string]any, key string) string {
@@ -699,8 +818,38 @@ func firstNonEmptyStr(vals ...string) string {
 	return ""
 }
 
+func resolveApprovalApplicantName(ctx context.Context, userID string, userRepo interfaces.UserRepository) string {
+	userID = strings.TrimSpace(userID)
+	if userRepo != nil && userID != "" {
+		if u, err := userRepo.GetUserByID(ctx, userID); err == nil && u != nil {
+			if name := firstNonEmptyStr(u.Username, u.Email); name != "" {
+				return name
+			}
+		}
+	}
+	if ctx != nil {
+		if u, ok := ctx.Value(types.UserContextKey).(*types.User); ok && u != nil && (userID == "" || u.ID == userID) {
+			if name := firstNonEmptyStr(u.Username, u.Email); name != "" {
+				return name
+			}
+		}
+	}
+	return userID
+}
+
 type defaultApprovalCardSender struct {
-	db *gorm.DB
+	db         *gorm.DB
+	tenantRepo interfaces.TenantRepository
+	httpClient *http.Client
+}
+
+func (d *defaultApprovalCardSender) client() *http.Client {
+	if d != nil && d.httpClient != nil {
+		return d.httpClient
+	}
+	cfg := secutils.DefaultSSRFSafeHTTPClientConfig()
+	cfg.Timeout = 5 * time.Second
+	return secutils.NewSSRFSafeHTTPClient(cfg)
 }
 
 func (d *defaultApprovalCardSender) resolveWebhookURL(ctx context.Context, channel string, tenantID uint64) string {
@@ -721,24 +870,35 @@ func (d *defaultApprovalCardSender) resolveWebhookURL(ctx context.Context, chann
 	if d.db == nil {
 		return ""
 	}
-	var rows []imChannelRow
-	q := d.db.WithContext(ctx).Table("im_channels").Where("platform = ? AND enabled = ? AND deleted_at IS NULL", channel, true)
-	if tenantID > 0 {
-		q = q.Where("tenant_id = ?", tenantID)
-	}
-	if err := q.Order("updated_at DESC").Limit(5).Find(&rows).Error; err != nil {
+	lookup := func(tid uint64) string {
+		var rows []imChannelRow
+		q := d.db.WithContext(ctx).Table("im_channels").Where("platform = ? AND enabled = ? AND deleted_at IS NULL", channel, true)
+		if tid > 0 {
+			q = q.Where("tenant_id = ?", tid)
+		}
+		if err := q.Order("updated_at DESC").Limit(5).Find(&rows).Error; err != nil {
+			return ""
+		}
+		for _, r := range rows {
+			var creds map[string]any
+			if len(r.Credentials) == 0 || json.Unmarshal([]byte(r.Credentials), &creds) != nil {
+				continue
+			}
+			if u := firstNonEmptyStr(
+				credString(creds, "approval_webhook_url"),
+				credString(creds, "webhook_url"),
+			); u != "" {
+				return u
+			}
+		}
 		return ""
 	}
-	for _, r := range rows {
-		var creds map[string]any
-		if len(r.Credentials) == 0 || json.Unmarshal([]byte(r.Credentials), &creds) != nil {
-			continue
-		}
-		if u := firstNonEmptyStr(
-			credString(creds, "approval_webhook_url"),
-			credString(creds, "webhook_url"),
-		); u != "" {
-			return u
+	if u := lookup(tenantID); u != "" {
+		return u
+	}
+	if tenantID > 0 && d.tenantRepo != nil {
+		if root, err := d.tenantRepo.GetCompanyRootTenant(ctx); err == nil && root != nil && root.ID > 0 && root.ID != tenantID {
+			return lookup(root.ID)
 		}
 	}
 	return ""
@@ -760,15 +920,34 @@ func (d *defaultApprovalCardSender) SendInteractiveCard(
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json; charset=utf-8")
-	cfg := secutils.DefaultSSRFSafeHTTPClientConfig()
-	cfg.Timeout = 5 * time.Second
-	resp, err := secutils.NewSSRFSafeHTTPClient(cfg).Do(req)
+	resp, err := d.client().Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
+	respBytes, _ := io.ReadAll(io.LimitReader(resp.Body, approvalResponsePreviewCap))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("im webhook returned status %d", resp.StatusCode)
+	}
+	if len(bytes.TrimSpace(respBytes)) > 0 {
+		var apiResp struct {
+			ErrCode    *int   `json:"errcode"`
+			ErrMsg     string `json:"errmsg"`
+			Code       *int   `json:"code"`
+			Msg        string `json:"msg"`
+			StatusCode *int   `json:"StatusCode"`
+		}
+		if json.Unmarshal(respBytes, &apiResp) == nil {
+			if apiResp.ErrCode != nil && *apiResp.ErrCode != 0 {
+				return fmt.Errorf("im webhook errcode=%d errmsg=%s", *apiResp.ErrCode, apiResp.ErrMsg)
+			}
+			if apiResp.Code != nil && *apiResp.Code != 0 {
+				return fmt.Errorf("im webhook code=%d msg=%s", *apiResp.Code, apiResp.Msg)
+			}
+			if apiResp.StatusCode != nil && *apiResp.StatusCode != 0 {
+				return fmt.Errorf("im webhook StatusCode=%d msg=%s", *apiResp.StatusCode, apiResp.Msg)
+			}
+		}
 	}
 	return nil
 }
@@ -782,22 +961,30 @@ func (d *defaultApprovalCardSender) SendPlainTextFallback(
 			channel, spec.ApprovalType, spec.BusinessID, strings.ReplaceAll(text, "\n", " | "))
 		return nil
 	}
-	body, _ := json.Marshal(map[string]any{
-		"msgtype": "text",
-		"text":    map[string]any{"content": text},
-	})
+	var payload map[string]any
+	if strings.EqualFold(strings.TrimSpace(channel), types.IMApprovalChannelFeishu) {
+		payload = map[string]any{
+			"msg_type": "text",
+			"content":  map[string]any{"text": text},
+		}
+	} else {
+		payload = map[string]any{
+			"msgtype": "text",
+			"text":    map[string]any{"content": text},
+		}
+	}
+	body, _ := json.Marshal(payload)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, webhookURL, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json; charset=utf-8")
-	cfg := secutils.DefaultSSRFSafeHTTPClientConfig()
-	cfg.Timeout = 5 * time.Second
-	resp, err := secutils.NewSSRFSafeHTTPClient(cfg).Do(req)
+	resp, err := d.client().Do(req)
 	if err != nil {
 		logger.Warnf(ctx, "[im-approval-fallback] plain text send failed channel=%s err=%v", channel, err)
 		return nil
 	}
-	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, approvalResponsePreviewCap))
+	_ = resp.Body.Close()
 	return nil
 }

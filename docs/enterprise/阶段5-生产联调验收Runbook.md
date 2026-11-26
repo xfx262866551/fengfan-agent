@@ -45,13 +45,13 @@
 
 所有渠道统一对接同一个零信任回调入口（挂于全局 JWT 之前，受渠道原生验签与滑窗限流保护）：
 
-`POST https://<WEKNORA_PUBLIC_BASE_URL>/api/v1/im/callbacks/:channel/approval`
+`GET / POST https://<WEKNORA_PUBLIC_BASE_URL>/api/v1/im/callbacks/:channel/approval`
 
 | 渠道 (`:channel`) | 必填凭据（DB `im_channels.credentials` 或环境变量） | 验签 / 加解密要点 |
 | :-- | :-- | :-- |
-| `dingtalk` | `callback_secret`（或 `DINGTALK_APPROVAL_CALLBACK_SECRET` / `DINGTALK_APP_SECRET`） | 校验 `timestamp`（±5 分钟）与 `sign = base64(HMAC_SHA256(secret, ts + "\n" + secret))`，支持可选 `X-DingTalk-Body-Sign` |
-| `feishu` | `encrypt_key` / `verification_token`（或 `FEISHU_ENCRYPT_KEY` / `FEISHU_VERIFICATION_TOKEN`） | 校验 `X-Lark-Request-Timestamp`（±5 分钟）+ `X-Lark-Signature` + AES-256-CBC 解密及 `token`；通过后支持 `url_verification` |
-| `wecom` | `token`、`encoding_aes_key`、`corp_id`（或 `WECOM_TOKEN` / `WECOM_ENCODING_AES_KEY` / `WECOM_CORP_ID`） | 校验 URL 参数 `msg_signature` SHA1 + `timestamp`（±5 分钟）+ AES 解密及尾部 `corp_id` 校验 |
+| `dingtalk` | `callback_token` + `encoding_aes_key`（加密信封）或 `callback_secret`（或 `DINGTALK_APPROVAL_CALLBACK_SECRET` / `DINGTALK_APP_SECRET`） | 加密信封校验 `msg_signature` SHA1 + `timestamp`（±5 分钟）+ `nonce` + AES-CBC 解密（可选 `corp_id`）；签名模式强制校验 `timestamp`（±5 分钟）、`sign` 与覆盖请求体的 `X-DingTalk-Body-Sign`（缺失即返 `401`） |
+| `feishu` | `encrypt_key` / `verification_token`（或 `FEISHU_ENCRYPT_KEY` / `FEISHU_VERIFICATION_TOKEN`） | 校验 `X-Lark-Request-Timestamp`（±5 分钟）+ `X-Lark-Request-Nonce` + `X-Lark-Signature` + AES-256-CBC 解密及 `token`；通过后支持 `url_verification` |
+| `wecom` | `token`、`encoding_aes_key`、`corp_id`（三者均必填；或 `WECOM_TOKEN` / `WECOM_ENCODING_AES_KEY` / `WECOM_CORP_ID`） | 校验 URL 参数 `msg_signature` SHA1 + `timestamp`（±5 分钟）+ `nonce` + AES 解密及强制尾部 `corp_id` 校验；支持 `GET` `echostr` 握手明文回显 |
 
 ### 2.2 四步零信任门禁状态码与排障对照
 
@@ -66,7 +66,7 @@
 
 ### 3.1 权限与脱敏契约
 
-- `/platform/health` 与后台接口 `GET /api/v1/system/health-overview`、`POST /api/v1/system/health-overview/probe` 严格限定**公司根管理员 / 系统管理员**访问；部门管理员与普通员工访问一律返回 `403`。
+- `/platform/health` 与后台接口 `GET /api/v1/system/health-overview`、`POST /api/v1/system/health-overview/probe` 严格限定**公司根管理员 / 系统管理员**访问（均受 `HealthProbeRateLimit()` 滑窗限流保护）；部门管理员与普通员工访问一律返回 `403`。
 - 服务端内建 `SanitizeHealthError`：所有数据库连接串 `://user:pass@`、`password=`、`api_key=`、`token=`、`Bearer ...` 均强制替换成 `***`，前端响应体零明文凭据。
 
 ### 3.2 七大组件状态排查与回滚指引

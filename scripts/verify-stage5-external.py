@@ -23,17 +23,56 @@ import shutil
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any
 
+_SEC_KEY_PAT = (
+    r"[a-z0-9_-]*(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|"
+    r"private[_-]?key|encrypt[_-]?key|aes[_-]?key|authorization|credential|dsn)[a-z0-9_-]*"
+)
+
 SECRET_LEAK_RE = re.compile(
-    r"(?:password\s*[:=]\s*[^\s*\"']+|"
-    r"[a-zA-Z0-9+.-]+://[^/\s:@]+:[^/\s@*]+@|"
-    r"sk-[A-Za-z0-9]{12,}|"
-    r"ghp_[A-Za-z0-9]{12,}|"
-    r"Bearer\s+[A-Za-z0-9._-]{20,})",
+    rf'(?:"{_SEC_KEY_PAT}"\s*:\s*"(?!\*\*\*")(?:[^"\\]|\\.)+"|'
+    rf"\b{_SEC_KEY_PAT}\s*[=:]\s*'(?!\*\*\*')(?:[^'\\]|\\.)+'|"
+    rf'\b{_SEC_KEY_PAT}\s*[=:]\s*"(?!\*\*\*")(?:[^"\\]|\\.)+"|'
+    rf"\b{_SEC_KEY_PAT}\s*[=:]\s*(?!\*\*\*(?:\s|$|,|;|\"|'|}}|\])|Bearer\b|Basic\b)[^\s,;\"'}}\]]+|"
+    r"[a-zA-Z][a-zA-Z0-9+.-]*://(?:[^\s@\"']*):(?!\*\*\*@)[^\s\"']+@(?:[A-Za-z0-9._-]+(?::\d+)?|\[[0-9a-fA-F:]+\](?::\d+)?)|"
+    r"(?:^|[\s\"',;(])(?:[^\s\"',;():]*):(?!\*\*\*@)[^\s\"']+@[a-zA-Z][a-zA-Z0-9_-]*\([^)]*\)|"
+    r"\b(?:sk|pk|rk|ghp|xoxb|xoxp|eyJ)[A-Za-z0-9._-]{6,}\b|"
+    r"\b(?:Bearer|Basic)\s+(?!\*\*\*(?:\s|$))[A-Za-z0-9._~+/=-]{6,})",
     re.IGNORECASE,
 )
+
+_SANITIZE_JSON_RE = re.compile(rf'(?i)("{_SEC_KEY_PAT}"\s*:\s*)"(?:[^"\\]|\\.)*"')
+_SANITIZE_SQ_RE = re.compile(rf"(?i)\b({_SEC_KEY_PAT}\s*[=:]\s*)'(?:[^'\\]|\\.)*'")
+_SANITIZE_DQ_RE = re.compile(rf'(?i)\b({_SEC_KEY_PAT}\s*[=:]\s*)"(?:[^"\\]|\\.)*"')
+_SANITIZE_URL_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://)([^\s'\"`]*):([^\s'\"`]+)@([A-Za-z0-9._-]+(?::\d+)?|\[[0-9a-fA-F:]+\](?::\d+)?)")
+_SANITIZE_MYSQL_RE = re.compile(r"(?i)(^|[\s'\"`,;(])([^\s'\"`,;():]*):([^\s'\"`]+)@([a-zA-Z][a-zA-Z0-9_-]*\([^)]*\))")
+_SANITIZE_AUTH_RE = re.compile(r"(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+")
+_SANITIZE_KV_RE = re.compile(rf"(?i)\b({_SEC_KEY_PAT}\s*[=:]\s*)([^\s,;'\"}}\]]+)")
+
+
+def sanitize_secret_text(text: str, extra_secrets: list[str] | None = None) -> str:
+    s = text or ""
+    for sec in extra_secrets or ():
+        if sec:
+            s = s.replace(sec, "***")
+            s = s.replace(urllib.parse.quote(sec, safe=""), "***")
+            s = s.replace(urllib.parse.quote_plus(sec), "***")
+    s = _SANITIZE_JSON_RE.sub(r'\1"***"', s)
+    s = _SANITIZE_SQ_RE.sub(r"\1'***'", s)
+    s = _SANITIZE_DQ_RE.sub(r'\1"***"', s)
+    s = _SANITIZE_URL_RE.sub(r"\1***:***@\4", s)
+    s = _SANITIZE_MYSQL_RE.sub(r"\1***:***@\4", s)
+    s = _SANITIZE_AUTH_RE.sub(r"\1 ***", s)
+    s = _SANITIZE_KV_RE.sub(r"\1***", s)
+    return s
+
+
+def _is_loopback_host(url: str) -> bool:
+    host = (urllib.parse.urlparse(url).hostname or "").lower()
+    return host in ("127.0.0.1", "localhost", "::1")
 
 
 def http_json(
@@ -49,8 +88,13 @@ def http_json(
         req.add_header("Content-Type", "application/json; charset=utf-8")
     for k, v in (headers or {}).items():
         req.add_header(k, v)
+    opener = (
+        urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        if _is_loopback_host(url)
+        else urllib.request.build_opener()
+    )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with opener.open(req, timeout=timeout) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
             try:
                 return resp.status, json.loads(raw), raw
@@ -79,24 +123,50 @@ def probe_external_db() -> dict[str, Any]:
             ),
         }
 
-    results: list[str] = []
+    notes: list[str] = []
+    verified_count = 0
     if pg_dsn:
+        pg_secrets: list[str] = []
+        try:
+            parsed_pg = urllib.parse.urlparse(pg_dsn)
+            pg_secrets = [s for s in (parsed_pg.password, urllib.parse.unquote(parsed_pg.password or "")) if s]
+        except ValueError:
+            pass
         psql = shutil.which("psql")
         if not psql:
-            results.append("PG: psql CLI 未在 PATH，跳过直连")
+            notes.append("PG: psql CLI 未在 PATH，跳过直连")
         else:
-            p = subprocess.run(
-                [psql, pg_dsn, "-v", "ON_ERROR_STOP=1", "-c", "SELECT 1 AS ok;"],
-                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10,
-            )
+            try:
+                p = subprocess.run(
+                    [psql, pg_dsn, "-v", "ON_ERROR_STOP=1", "-c", "SELECT 1 AS ok;"],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10,
+                )
+            except subprocess.TimeoutExpired:
+                return {
+                    "name": "external_oa_erp_readonly_probe",
+                    "status": "FAIL",
+                    "detail": "PG 只读探测超时（>10s）",
+                }
             if p.returncode != 0:
-                return {"name": "external_oa_erp_readonly_probe", "status": "FAIL", "detail": f"PG 只读探测失败: {p.stderr.strip()[:240]}"}
-            results.append("PG SELECT 1 OK")
+                err_msg = sanitize_secret_text((p.stderr or p.stdout or "").strip(), pg_secrets)[:240]
+                return {
+                    "name": "external_oa_erp_readonly_probe",
+                    "status": "FAIL",
+                    "detail": f"PG 只读探测失败: {err_msg}",
+                }
+            verified_count += 1
+            notes.append("PG SELECT 1 OK")
 
     if mysql_dsn:
-        results.append("MySQL DSN 已检出（请配合系统 DataSources 页面点击「连接测试」验证只读认证）")
+        notes.append("MySQL DSN 已检出（脚本未内置 mysql CLI 直连探测，请配合系统 DataSources 页面点击「连接测试」验证只读认证）")
 
-    return {"name": "external_oa_erp_readonly_probe", "status": "PASS", "detail": "; ".join(results)}
+    if verified_count == 0:
+        return {
+            "name": "external_oa_erp_readonly_probe",
+            "status": "SKIP",
+            "detail": "; ".join(notes),
+        }
+    return {"name": "external_oa_erp_readonly_probe", "status": "PASS", "detail": "; ".join(notes)}
 
 
 def probe_im_callbacks_fail_closed(base_url: str) -> dict[str, Any]:

@@ -288,8 +288,10 @@ func IMApprovalCallbackRateLimit() gin.HandlerFunc {
 			if c != nil {
 				ch = strings.ToLower(strings.TrimSpace(c.Param("channel")))
 			}
-			if ch == "" {
-				ch = "_"
+			switch ch {
+			case types.IMApprovalChannelDingTalk, types.IMApprovalChannelFeishu, types.IMApprovalChannelWeCom:
+			default:
+				ch = "_invalid_"
 			}
 			return ch + ":" + clientIPKey(c)
 		},

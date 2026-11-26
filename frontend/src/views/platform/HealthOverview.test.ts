@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test, { type TestContext } from 'node:test'
 import { ref } from 'vue'
 import { createI18n } from 'vue-i18n'
@@ -56,6 +57,7 @@ test('HealthOverview loads 7 subsystems for company admin and supports re-probe'
 
   await flush()
   assert.equal((vm as any).forbidden, false)
+  assert.equal((vm as any).loadError, null)
   assert.equal((vm as any).components.length, 7)
 
   await (vm as any).runProbe()
@@ -65,12 +67,17 @@ test('HealthOverview loads 7 subsystems for company admin and supports re-probe'
   close()
 })
 
-test('HealthOverview renders explicit 403 forbidden state for non-company-admin', async (t: TestContext) => {
+test('HealthOverview renders explicit 403 forbidden state without action button flicker', async (t: TestContext) => {
   const f = fixture(t)
   const i18n = createI18n({
     legacy: false,
     locale: 'zh-CN',
     messages: { 'zh-CN': zhCN },
+  })
+
+  let rejectLoad!: (err: any) => void
+  const pendingPromise = new Promise((_, reject) => {
+    rejectLoad = reject
   })
 
   const { vm, close } = f.component(new URL('./HealthOverview.vue', import.meta.url), {
@@ -88,17 +95,80 @@ test('HealthOverview renders explicit 403 forbidden state for non-company-admin'
       },
     },
     '@/api/system/health': {
-      getHealthOverview: async () => {
-        const err: any = new Error('Request failed with status code 403')
-        err.status = 403
-        throw err
-      },
+      getHealthOverview: () => pendingPromise,
       probeHealthOverview: async () => ({ success: false, data: null }),
     },
   })
 
+  // Before response arrives: overview is null so v-if="!forbidden && overview" hides action buttons
+  assert.equal((vm as any).overview, null)
+  assert.equal((vm as any).forbidden, false)
+
+  const err: any = new Error('Request failed with status code 403')
+  err.status = 403
+  rejectLoad(err)
   await flush()
   assert.equal((vm as any).forbidden, true)
   assert.equal((vm as any).components.length, 0)
   close()
+})
+
+test('HealthOverview renders readable error state on 500 and recovers on retry', async (t: TestContext) => {
+  const f = fixture(t)
+  const i18n = createI18n({
+    legacy: false,
+    locale: 'zh-CN',
+    messages: { 'zh-CN': zhCN },
+  })
+
+  let attempt = 0
+  const { vm, close } = f.component(new URL('./HealthOverview.vue', import.meta.url), {
+    'vue-i18n': {
+      useI18n: () => ({
+        t: i18n.global.t,
+        te: i18n.global.te,
+        locale: ref('zh-CN'),
+      }),
+    },
+    'tdesign-vue-next': {
+      MessagePlugin: {
+        success: () => {},
+        error: () => {},
+      },
+    },
+    '@/api/system/health': {
+      getHealthOverview: async () => {
+        attempt++
+        if (attempt === 1) {
+          const err: any = new Error('Internal Server Error')
+          err.status = 500
+          throw err
+        }
+        return {
+          success: true,
+          data: { overall_status: 'healthy', checked_at: '2026-11-26T12:00:00Z', components: [] },
+        }
+      },
+      probeHealthOverview: async () => ({ success: true, data: { overall_status: 'healthy', checked_at: '2026-11-26T12:00:00Z', components: [] } }),
+    },
+  })
+
+  await flush()
+  assert.equal((vm as any).forbidden, false)
+  assert.equal((vm as any).loadError, zhCN.healthOverview.loadFailed)
+
+  await (vm as any).loadOverview()
+  await flush()
+  assert.equal((vm as any).loadError, null)
+  close()
+})
+
+test('HealthOverview template enforces unconfigured copy, non-flicker actions, error block, and min-width: 0', () => {
+  const sfc = readFileSync(new URL('./HealthOverview.vue', import.meta.url), 'utf8')
+  assert.match(sfc, /v-if="!forbidden && overview"/)
+  assert.match(sfc, /v-else-if="item\.status === 'unconfigured'"/)
+  assert.match(sfc, /healthOverview\.notConfigured/)
+  assert.match(sfc, /v-else-if="item\.status === 'healthy'"/)
+  assert.match(sfc, /v-else-if="loadError"/)
+  assert.match(sfc, /min-width:\s*0;/)
 })

@@ -1337,6 +1337,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		orgSvc interfaces.OrgStructureService,
 		borrowSvc interfaces.KBBorrowService,
 		docSvc service.DocumentWorkflowService,
+		userRepo interfaces.UserRepository,
 	) {
 		if cardSvc == nil {
 			return
@@ -1350,6 +1351,11 @@ func BuildContainer(container *dig.Container) *dig.Container {
 			SetApprovalCardDispatcher(service.IMApprovalCardDispatcher)
 		}); ok {
 			p.SetApprovalCardDispatcher(cardSvc)
+		}
+		if p, ok := docSvc.(interface {
+			SetUserRepository(interfaces.UserRepository)
+		}); ok && userRepo != nil {
+			p.SetUserRepository(userRepo)
 		}
 		if p, ok := docSvc.(interface {
 			SetApprovalCardDispatcher(service.IMApprovalCardDispatcher)

@@ -8,8 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,26 +28,37 @@ import (
 type approvalTestSender struct {
 	mu            sync.Mutex
 	failCard      bool
+	panicCard     bool
+	gateCh        chan struct{}
 	cardCalls     int
 	fallbackCalls int
 	lastChannels  []string
+	lastSpecs     []types.IMApprovalCardSpec
 }
 
-func (s *approvalTestSender) SendInteractiveCard(_ context.Context, ch string, _ types.IMApprovalCardSpec, _ map[string]any) error {
+func (s *approvalTestSender) SendInteractiveCard(_ context.Context, ch string, spec types.IMApprovalCardSpec, _ map[string]any) error {
+	if s.gateCh != nil {
+		<-s.gateCh
+	}
+	if s.panicCard {
+		panic("simulated sender panic")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.cardCalls++
 	s.lastChannels = append(s.lastChannels, ch)
+	s.lastSpecs = append(s.lastSpecs, spec)
 	if s.failCard {
 		return errors.New("simulated im webhook failure")
 	}
 	return nil
 }
 
-func (s *approvalTestSender) SendPlainTextFallback(_ context.Context, _ string, _ types.IMApprovalCardSpec, _ string) error {
+func (s *approvalTestSender) SendPlainTextFallback(_ context.Context, _ string, spec types.IMApprovalCardSpec, _ string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.fallbackCalls++
+	s.lastSpecs = append(s.lastSpecs, spec)
 	return nil
 }
 
@@ -177,6 +190,9 @@ func newApprovalTestHarness(t *testing.T) *approvalTestHarness {
 		SetApprovalCardDispatcher(IMApprovalCardDispatcher)
 	}).SetApprovalCardDispatcher(svc)
 	docSvc.(interface {
+		SetUserRepository(interfaces.UserRepository)
+	}).SetUserRepository(userRepo)
+	docSvc.(interface {
 		SetApprovalCardDispatcher(IMApprovalCardDispatcher)
 	}).SetApprovalCardDispatcher(svc)
 
@@ -194,18 +210,23 @@ func newApprovalTestHarness(t *testing.T) *approvalTestHarness {
 }
 
 func makeSignedDingTalkReq(secret, extUserID, nonce, decision string, now time.Time) *approvalcard.ApprovalCallbackRawRequest {
-	tsStr := strconv.FormatInt(now.UnixMilli(), 10)
-	m := hmac.New(sha256.New, []byte(secret))
-	m.Write([]byte(tsStr + "\n" + secret))
-	sig := base64.StdEncoding.EncodeToString(m.Sum(nil))
-	hdr := http.Header{}
-	hdr.Set("timestamp", tsStr)
-	hdr.Set("sign", sig)
 	body, _ := json.Marshal(map[string]string{
 		"external_user_id": extUserID,
 		"action_nonce":     nonce,
 		"decision":         decision,
 	})
+	tsStr := strconv.FormatInt(now.UnixMilli(), 10)
+	m := hmac.New(sha256.New, []byte(secret))
+	m.Write([]byte(tsStr + "\n" + secret))
+	sig := base64.StdEncoding.EncodeToString(m.Sum(nil))
+	bm := hmac.New(sha256.New, []byte(secret))
+	bm.Write([]byte(tsStr + "\n"))
+	bm.Write(body)
+	bodySig := base64.StdEncoding.EncodeToString(bm.Sum(nil))
+	hdr := http.Header{}
+	hdr.Set("timestamp", tsStr)
+	hdr.Set("sign", sig)
+	hdr.Set("X-DingTalk-Body-Sign", bodySig)
 	return &approvalcard.ApprovalCallbackRawRequest{
 		Channel: types.IMApprovalChannelDingTalk,
 		Headers: hdr,
@@ -222,11 +243,15 @@ func TestIMApprovalThreeBusinessFlowsZeroTrustAndFallback(t *testing.T) {
 	// Configure env channel so DispatchApprovalCard sends to dingtalk
 	t.Setenv("DINGTALK_APPROVAL_CALLBACK_SECRET", h.secret)
 
-	// 1. Join Request flow + non-blocking plain-text fallback when webhook fails
+	// 1. Join Request flow + non-blocking async plain-text fallback when webhook fails
 	h.sender.failCard = true
 	joinReq, err := h.orgSvc.CreateJoinRequest(ctx, types.Caller{UserID: "newbie-1", TenantID: 1}, 11, "加入研发部")
 	require.NoError(t, err, "primary CreateJoinRequest must succeed even when card webhook fails")
-	require.GreaterOrEqual(t, h.sender.fallbackCalls, 1, "plain-text fallback must run on card push failure")
+	h.svc.WaitDeliveries()
+	h.sender.mu.Lock()
+	fbCount := h.sender.fallbackCalls
+	h.sender.mu.Unlock()
+	require.GreaterOrEqual(t, fbCount, 1, "plain-text fallback must run on card push failure")
 	h.sender.failCard = false
 
 	var joinCard types.IMApprovalCard
@@ -270,6 +295,7 @@ func TestIMApprovalThreeBusinessFlowsZeroTrustAndFallback(t *testing.T) {
 	borrowReqs, err := h.borrowSvc.CreateBorrowRequest(ctx, types.Caller{UserID: "emp-2", TenantID: 12, Role: types.TenantRoleContributor}, []string{"kb-dept11"}, &days, "项目协作")
 	require.NoError(t, err)
 	require.Len(t, borrowReqs, 1)
+	h.svc.WaitDeliveries()
 
 	var borrowCard types.IMApprovalCard
 	require.NoError(t, h.db.Where("approval_type = ? AND business_id = ?", types.IMApprovalTypeBorrowRequest, borrowReqs[0].ID).First(&borrowCard).Error)
@@ -287,14 +313,28 @@ func TestIMApprovalThreeBusinessFlowsZeroTrustAndFallback(t *testing.T) {
 	require.Equal(t, types.KBBorrowStatusApproved, updatedBorrow.Status)
 	require.NotNil(t, updatedBorrow.GrantID)
 
-	// 3. Document Workflow flow (four-eyes separation + reject via IM card)
+	// 3. Document Workflow flow (four-eyes separation + reject via IM card + real applicant name)
 	empCtx := context.WithValue(ctx, types.UserIDContextKey, "emp-1")
 	empCtx = context.WithValue(empCtx, types.TenantIDContextKey, uint64(11))
 	empCtx = context.WithValue(empCtx, types.TenantRoleContextKey, types.TenantRoleContributor)
 	docDetail, err := h.docWorkflowSvc.Create(empCtx, types.DocumentWorkflowDraftInput{Title: "制度修订", Content: "正文内容"})
 	require.NoError(t, err)
+	h.sender.mu.Lock()
+	h.sender.lastSpecs = nil
+	h.sender.mu.Unlock()
 	_, err = h.docWorkflowSvc.Submit(empCtx, docDetail.Workflow.ID)
 	require.NoError(t, err)
+	h.svc.WaitDeliveries()
+
+	h.sender.mu.Lock()
+	var docSpec types.IMApprovalCardSpec
+	for _, sp := range h.sender.lastSpecs {
+		if sp.BusinessID == docDetail.Workflow.ID {
+			docSpec = sp
+		}
+	}
+	h.sender.mu.Unlock()
+	require.Equal(t, "员工张三", docSpec.ApplicantName, "document workflow card must resolve applicant real username instead of UUID")
 
 	var docCard types.IMApprovalCard
 	require.NoError(t, h.db.Where("approval_type = ? AND business_id = ?", types.IMApprovalTypeDocumentWorkflow, docDetail.Workflow.ID).First(&docCard).Error)
@@ -307,19 +347,38 @@ func TestIMApprovalThreeBusinessFlowsZeroTrustAndFallback(t *testing.T) {
 	require.NoError(t, h.db.Where("id = ?", docDetail.Workflow.ID).First(&updatedDoc).Error)
 	require.Equal(t, types.DocWorkflowRejected, updatedDoc.Status)
 
-	// Verify real internal actor_user_id + via=im_card in audit_logs
+	// Verify real internal actor_user_id + via=im_card + ScopeType=="" (visible in /platform/audit)
 	h.auditStub.mu.Lock()
 	logs := append([]*types.AuditLog(nil), h.auditStub.logs...)
 	h.auditStub.mu.Unlock()
 	imCardAuditActors := map[string]int{}
 	for _, entry := range logs {
 		if entry != nil && entry.Action == types.AuditActionIMApprovalCardActed {
+			require.Equal(t, "", entry.ScopeType, "ScopeType must be empty so UnscopedOnly /platform/audit sees it")
+			require.Equal(t, "", entry.ScopeID)
+			if entry.TargetType == types.IMApprovalTypeJoinRequest {
+				require.Equal(t, uint64(1), entry.TenantID, "join request audit log must land in company root tenant")
+			}
 			require.Contains(t, string(entry.Details), `"via":"im_card"`)
 			imCardAuditActors[entry.ActorUserID]++
 		}
 	}
 	require.Equal(t, 1, imCardAuditActors["admin-1"])
 	require.Equal(t, 2, imCardAuditActors["dept11-mgr"])
+
+	// Verify UnscopedOnly AuditLogRepository query (/platform/audit) returns im.approval_card_acted
+	auditRepo := repository.NewAuditLogRepository(h.db)
+	for _, entry := range logs {
+		if entry != nil && entry.Action == types.AuditActionIMApprovalCardActed && entry.TenantID == 1 {
+			require.NoError(t, auditRepo.Create(ctx, entry))
+		}
+	}
+	unscopedRows, err := auditRepo.List(ctx, 1, &interfaces.AuditLogQuery{
+		Action:       types.AuditActionIMApprovalCardActed,
+		UnscopedOnly: true,
+	})
+	require.NoError(t, err)
+	require.Len(t, unscopedRows, 1)
 }
 
 func TestIMApprovalConcurrentReplaySingleExecutionRace(t *testing.T) {
@@ -364,4 +423,183 @@ func TestIMApprovalConcurrentReplaySingleExecutionRace(t *testing.T) {
 
 	require.Equal(t, 1, successCount, "exactly one goroutine may consume action_nonce")
 	require.Equal(t, workers-1, conflictCount, "all concurrent replays must be rejected idempotently")
+	h.svc.WaitDeliveries()
+}
+
+func TestIMApprovalStateMachineAsyncDeliveryProtocolAndSecrets(t *testing.T) {
+	h := newApprovalTestHarness(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	t.Setenv("DINGTALK_APPROVAL_CALLBACK_SECRET", h.secret)
+
+	// 1. Async non-blocking delivery + panic recovery
+	gate := make(chan struct{})
+	h.sender.gateCh = gate
+	start := time.Now()
+	err := h.svc.DispatchApprovalCard(ctx, DispatchApprovalCardRequest{
+		ApprovalType:  types.IMApprovalTypeJoinRequest,
+		BusinessID:    "async-biz-1",
+		TenantID:      11,
+		Title:         "异步测试",
+		ApplicantName: "张三",
+		Channels:      []string{types.IMApprovalChannelDingTalk},
+		Now:           now,
+	})
+	require.NoError(t, err)
+	require.Less(t, time.Since(start), 200*time.Millisecond, "DispatchApprovalCard must return without waiting for HTTP sender")
+	close(gate)
+	h.svc.WaitDeliveries()
+	h.sender.gateCh = nil
+
+	h.sender.panicCard = true
+	require.NotPanics(t, func() {
+		_ = h.svc.DispatchApprovalCard(ctx, DispatchApprovalCardRequest{
+			ApprovalType: types.IMApprovalTypeJoinRequest,
+			BusinessID:   "async-panic-1",
+			TenantID:     11,
+			Title:        "Panic恢复测试",
+			Channels:     []string{types.IMApprovalChannelDingTalk},
+			Now:          now,
+		})
+		h.svc.WaitDeliveries()
+	})
+	h.sender.panicCard = false
+
+	// 2. Recoverable conflict (disabled dept) releases claim back to pending, allowing retry after restore
+	joinReq, err := h.orgSvc.CreateJoinRequest(ctx, types.Caller{UserID: "newbie-1", TenantID: 1}, 11, "部门停用可恢复冲突")
+	require.NoError(t, err)
+	h.svc.WaitDeliveries()
+	var joinCard types.IMApprovalCard
+	require.NoError(t, h.db.Where("business_id = ?", joinReq.ID).First(&joinCard).Error)
+
+	require.NoError(t, h.db.Model(&types.Tenant{}).Where("id = ?", 11).Update("status", types.DepartmentStatusDisabled).Error)
+	_, err = h.svc.HandleCallback(ctx, types.IMApprovalChannelDingTalk,
+		makeSignedDingTalkReq(h.secret, "dt-admin", joinCard.ActionNonce, "approve", now))
+	require.ErrorIs(t, err, ErrApprovalBusinessConflict)
+	reloaded, err := h.cardRepo.GetByNonce(ctx, joinCard.ActionNonce)
+	require.NoError(t, err)
+	require.Equal(t, types.IMApprovalStatusPending, reloaded.Status, "recoverable conflict must NOT consume the card")
+
+	require.NoError(t, h.db.Model(&types.Tenant{}).Where("id = ?", 11).Update("status", types.DepartmentStatusActive).Error)
+	resOK, err := h.svc.HandleCallback(ctx, types.IMApprovalChannelDingTalk,
+		makeSignedDingTalkReq(h.secret, "dt-admin", joinCard.ActionNonce, "approve", now))
+	require.NoError(t, err)
+	require.Equal(t, types.IMApprovalDecisionApprove, resOK.Decision)
+
+	// 3. Terminal already-handled business item records decision="already_handled" instead of late clicker's opposite decision
+	require.NoError(t, h.db.Create(&types.User{ID: "newbie-2", Username: "待入部新人2", Email: "newbie2@ff.local", PasswordHash: "x", TenantID: 1, IsActive: true}).Error)
+	joinReq2, err := h.orgSvc.CreateJoinRequest(ctx, types.Caller{UserID: "newbie-2", TenantID: 1}, 11, "终态补标测试")
+	require.NoError(t, err)
+	h.svc.WaitDeliveries()
+	var joinCard2 types.IMApprovalCard
+	require.NoError(t, h.db.Where("business_id = ?", joinReq2.ID).First(&joinCard2).Error)
+	// Approve via internal web API first
+	_, err = h.orgSvc.ReviewJoinRequest(ctx, types.Caller{UserID: "admin-1", TenantID: 1, Role: types.TenantRoleOwner}, joinReq2.ID, true)
+	require.NoError(t, err)
+	// Late IM reject click -> ErrApprovalAlreadyConsumed and card records decision=already_handled
+	_, err = h.svc.HandleCallback(ctx, types.IMApprovalChannelDingTalk,
+		makeSignedDingTalkReq(h.secret, "dt-admin", joinCard2.ActionNonce, "reject", now))
+	require.ErrorIs(t, err, ErrApprovalAlreadyConsumed)
+	reloaded2, err := h.cardRepo.GetByNonce(ctx, joinCard2.ActionNonce)
+	require.NoError(t, err)
+	require.Equal(t, types.IMApprovalStatusConsumed, reloaded2.Status)
+	require.Equal(t, types.IMApprovalDecisionAlreadyHandled, reloaded2.Decision)
+
+	// 4. ClaimPending channel isolation + stale processing lease recovery (>60s)
+	okOtherChan, err := h.cardRepo.ClaimPending(ctx, joinCard2.ActionNonce, types.IMApprovalChannelFeishu, now)
+	require.NoError(t, err)
+	require.False(t, okOtherChan)
+	staleCard := &types.IMApprovalCard{
+		ID:           "stale-card-1",
+		ActionNonce:  "stale-nonce-1",
+		Channel:      types.IMApprovalChannelDingTalk,
+		ApprovalType: types.IMApprovalTypeJoinRequest,
+		BusinessID:   "stale-biz",
+		TenantID:     11,
+		Status:       types.IMApprovalStatusProcessing,
+		ExpiresAt:    now.Add(24 * time.Hour),
+	}
+	require.NoError(t, h.cardRepo.Create(ctx, staleCard))
+	require.NoError(t, h.db.Model(&types.IMApprovalCard{}).Where("id = ?", staleCard.ID).Update("updated_at", now.Add(-65*time.Second)).Error)
+	wrongChanClaim, err := h.cardRepo.ClaimPending(ctx, staleCard.ActionNonce, types.IMApprovalChannelWeCom, now)
+	require.NoError(t, err)
+	require.False(t, wrongChanClaim)
+	reclaimed, err := h.cardRepo.ClaimPending(ctx, staleCard.ActionNonce, types.IMApprovalChannelDingTalk, now)
+	require.NoError(t, err)
+	require.True(t, reclaimed, "expired processing lease (>60s) must be reclaimable")
+
+	// 5. defaultResolveSecrets: no DINGTALK_SSO_CLIENT_SECRET fallback & no cross-row mixing
+	t.Setenv("DINGTALK_APPROVAL_CALLBACK_SECRET", "")
+	t.Setenv("DINGTALK_APP_SECRET", "")
+	t.Setenv("DINGTALK_SSO_CLIENT_SECRET", "sso-secret-must-not-be-used")
+	require.NoError(t, h.db.Exec(`CREATE TABLE IF NOT EXISTS im_channels (
+		id VARCHAR(36) PRIMARY KEY,
+		tenant_id INTEGER NOT NULL,
+		platform VARCHAR(20) NOT NULL,
+		enabled BOOLEAN NOT NULL DEFAULT 1,
+		credentials TEXT NOT NULL DEFAULT '{}',
+		updated_at DATETIME,
+		deleted_at DATETIME
+	)`).Error)
+	dtSecrets, err := h.svc.defaultResolveSecrets(ctx, types.IMApprovalChannelDingTalk)
+	require.NoError(t, err)
+	require.Empty(t, dtSecrets.DingTalkSecret)
+
+	// Two incomplete WeCom rows must NOT be mixed together across rows
+	require.NoError(t, h.db.Exec(`INSERT INTO im_channels (id, tenant_id, platform, enabled, credentials, updated_at) VALUES
+		('wc-row-1', 1, 'wecom', 1, '{"token":"tok-row1"}', ?),
+		('wc-row-2', 1, 'wecom', 1, '{"encoding_aes_key":"aes-row2","corp_id":"corp-row2"}', ?)`,
+		now, now.Add(-time.Second)).Error)
+	wcMixed, err := h.svc.defaultResolveSecrets(ctx, types.IMApprovalChannelWeCom)
+	require.NoError(t, err)
+	require.Empty(t, wcMixed.WeComToken)
+	require.Empty(t, wcMixed.WeComCorpID)
+
+	// 6. Root tenant fallback & non-zero IM API errcode fallback + Feishu msg_type=text
+	var gotPayloads []map[string]any
+	var srvCalls int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var p map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&p)
+		gotPayloads = append(gotPayloads, p)
+		callIdx := atomic.AddInt32(&srvCalls, 1)
+		w.Header().Set("Content-Type", "application/json")
+		if callIdx == 1 {
+			_, _ = w.Write([]byte(`{"code":99991,"msg":"bad card payload"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"code":0,"msg":"ok"}`))
+	}))
+	defer srv.Close()
+
+	require.NoError(t, h.db.Exec(`INSERT INTO im_channels (id, tenant_id, platform, enabled, credentials, updated_at) VALUES
+		('fs-root-1', 1, 'feishu', 1, ?, ?)`,
+		`{"encrypt_key":"fs-enc","webhook_url":"`+srv.URL+`"}`, now).Error)
+	// Dept 11 has no im_channels row, should fall back to root tenant 1
+	channels := h.svc.detectTargetChannels(ctx, 11)
+	require.Contains(t, channels, types.IMApprovalChannelFeishu)
+
+	realSender := &defaultApprovalCardSender{
+		db:         h.db,
+		tenantRepo: repository.NewTenantRepository(h.db),
+		httpClient: srv.Client(),
+	}
+	spec := types.IMApprovalCardSpec{
+		ActionNonce:  "fs-n1",
+		Channel:      types.IMApprovalChannelFeishu,
+		ApprovalType: types.IMApprovalTypeJoinRequest,
+		BusinessID:   "fs-b1",
+		TenantID:     11,
+		Title:        "飞书回退测试",
+	}
+	cardPayload, err := approvalcard.BuildApprovalCardPayload(spec)
+	require.NoError(t, err)
+	err = realSender.SendInteractiveCard(ctx, types.IMApprovalChannelFeishu, spec, cardPayload)
+	require.Error(t, err, "non-zero Feishu code must be treated as failure")
+	require.NoError(t, realSender.SendPlainTextFallback(ctx, types.IMApprovalChannelFeishu, spec, "回退文本"))
+	require.Len(t, gotPayloads, 2)
+	require.Equal(t, "text", gotPayloads[1]["msg_type"])
+	contentMap, ok := gotPayloads[1]["content"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "回退文本", contentMap["text"])
 }

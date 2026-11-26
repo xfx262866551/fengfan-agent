@@ -100,4 +100,39 @@ func TestHealthOverviewHandlerRBACAndProbe(t *testing.T) {
 	require.NoError(t, json.Unmarshal(wAdm.Body.Bytes(), &body))
 	require.True(t, body.Success)
 	require.Len(t, body.Data.Components, 7)
+
+	// Nil handler MUST return 500 without panicking
+	rNil := gin.New()
+	rNil.Use(middleware.ErrorHandler())
+	var nilHandler *HealthOverviewHandler
+	rNil.GET("/api/v1/system/health-overview", nilHandler.GetHealthOverview)
+	wNil := httptest.NewRecorder()
+	require.NotPanics(t, func() {
+		rNil.ServeHTTP(wNil, httptest.NewRequest(http.MethodGet, "/api/v1/system/health-overview", nil))
+	})
+	require.Equal(t, http.StatusInternalServerError, wNil.Code)
+
+	// GET /system/health-overview also enforces HealthProbeRateLimit()
+	t.Setenv("RATE_LIMIT_HEALTH_PROBE_MAX", "2")
+	t.Setenv("RATE_LIMIT_HEALTH_PROBE_WINDOW_SEC", "60")
+	rRL := gin.New()
+	rRL.Use(middleware.ErrorHandler())
+	rRL.GET("/api/v1/system/health-overview", middleware.HealthProbeRateLimit(), func(c *gin.Context) {
+		ctx := context.WithValue(c.Request.Context(), types.UserIDContextKey, "company-admin")
+		ctx = types.WithCaller(ctx, types.Caller{TenantID: 1, UserID: "company-admin", Role: types.TenantRoleOwner})
+		c.Request = c.Request.WithContext(ctx)
+		h.GetHealthOverview(c)
+	})
+	for i := 0; i < 2; i++ {
+		wOK := httptest.NewRecorder()
+		reqOK := httptest.NewRequest(http.MethodGet, "/api/v1/system/health-overview", nil)
+		reqOK.RemoteAddr = "10.88.0.1:1234"
+		rRL.ServeHTTP(wOK, reqOK)
+		require.Equal(t, http.StatusOK, wOK.Code)
+	}
+	w429 := httptest.NewRecorder()
+	req429 := httptest.NewRequest(http.MethodGet, "/api/v1/system/health-overview", nil)
+	req429.RemoteAddr = "10.88.0.1:1234"
+	rRL.ServeHTTP(w429, req429)
+	require.Equal(t, http.StatusTooManyRequests, w429.Code)
 }

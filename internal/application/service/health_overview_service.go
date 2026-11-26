@@ -3,7 +3,10 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -22,29 +25,61 @@ import (
 
 const defaultHealthProbeTimeout = 2500 * time.Millisecond
 
+const healthSecretKeyPattern = `[a-z0-9_-]*(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|encrypt[_-]?key|aes[_-]?key|authorization|credential|dsn)[a-z0-9_-]*`
+
 var (
-	healthURLCredRe     = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s:@]+):([^/\s@]+)@`)
+	healthJSONSecretRe  = regexp.MustCompile(`(?i)("` + healthSecretKeyPattern + `"\s*:\s*)"(?:[^"\\]|\\.)*"`)
+	healthSingleQuoteRe = regexp.MustCompile(`(?i)\b(` + healthSecretKeyPattern + `\s*[=:]\s*)'(?:[^'\\]|\\.)*'`)
+	healthDoubleQuoteRe = regexp.MustCompile(`(?i)\b(` + healthSecretKeyPattern + `\s*[=:]\s*)"(?:[^"\\]|\\.)*"`)
+	healthURLCredRe     = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^\s'"` + "`" + `]*):([^\s'"` + "`" + `]+)@([A-Za-z0-9._-]+(?::\d+)?|\[[0-9a-fA-F:]+\](?::\d+)?)`)
+	healthURLUserOnlyRe = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s@]+)@`)
+	healthMySQLDSNRe    = regexp.MustCompile(`(?i)(^|[\s'"` + "`" + `,;(])([^\s'"` + "`" + `,;():]*):([^\s'"` + "`" + `]+)@([a-zA-Z][a-zA-Z0-9_-]*\([^)]*\))`)
 	healthAuthHeaderRe  = regexp.MustCompile(`(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+`)
-	healthKeyValueSecRe = regexp.MustCompile(`(?i)\b(password|passwd|pwd|secret|token|api_key|apikey|access_key|secret_key|app_secret|encrypt_key|encoding_aes_key|dsn|authorization)\s*([=:])\s*([^\s,;'"` + "`" + `]+)`)
+	healthKeyValueSecRe = regexp.MustCompile(`(?i)\b(` + healthSecretKeyPattern + `\s*[=:]\s*)([^\s,;'"` + "`" + `}\]]+)`)
 	healthPrefixedTokRe = regexp.MustCompile(`\b(?:sk|pk|rk|ghp|xoxb|xoxp|eyJ)[A-Za-z0-9._-]{6,}\b`)
 )
 
-// SanitizeHealthError strips URL credentials, key=value passwords/tokens, Bearer headers,
+// SanitizeHealthError strips URL credentials (including empty usernames and passwords with @ or /),
+// MySQL Go DSNs, quoted libpq passwords, JSON secret fields, key=value/header secrets,
 // and API key prefixes so diagnostics can be safely shown in /platform/health (任务160/A86).
 func SanitizeHealthError(raw string) string {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return ""
 	}
-	s = healthURLCredRe.ReplaceAllString(s, "${1}***:***@")
+	s = healthJSONSecretRe.ReplaceAllString(s, `${1}"***"`)
+	s = healthSingleQuoteRe.ReplaceAllString(s, `${1}'***'`)
+	s = healthDoubleQuoteRe.ReplaceAllString(s, `${1}"***"`)
+	s = healthURLCredRe.ReplaceAllString(s, "${1}***:***@${4}")
+	s = healthURLUserOnlyRe.ReplaceAllString(s, "${1}***@")
+	s = healthMySQLDSNRe.ReplaceAllString(s, "${1}***:***@${4}")
 	s = healthAuthHeaderRe.ReplaceAllString(s, "${1} ***")
-	s = healthKeyValueSecRe.ReplaceAllString(s, "${1}${2}***")
+	s = healthKeyValueSecRe.ReplaceAllString(s, "${1}***")
 	s = healthPrefixedTokRe.ReplaceAllString(s, "***")
 	runes := []rune(s)
 	if len(runes) > 200 {
 		s = string(runes[:200]) + "..."
 	}
 	return s
+}
+
+// SanitizeHealthErrorWithSecrets explicitly scrubs known plaintext secrets (raw and URL-escaped)
+// before running pattern-based SanitizeHealthError redaction.
+func SanitizeHealthErrorWithSecrets(raw string, secrets ...string) string {
+	s := raw
+	for _, sec := range secrets {
+		if sec == "" {
+			continue
+		}
+		s = strings.ReplaceAll(s, sec, "***")
+		if q := url.QueryEscape(sec); q != "" && q != sec {
+			s = strings.ReplaceAll(s, q, "***")
+		}
+		if p := url.PathEscape(sec); p != "" && p != sec {
+			s = strings.ReplaceAll(s, p, "***")
+		}
+	}
+	return SanitizeHealthError(s)
 }
 
 // HealthOverviewService runs concurrent, bounded-timeout diagnostics across the 7
@@ -142,7 +177,7 @@ func (s *HealthOverviewService) Probe(ctx context.Context, callerTenantID uint64
 	run(0, s.probeDatabase)
 	run(1, s.probeRedis)
 	run(2, func(c context.Context) types.HealthComponent { return s.probeVectorStore(c, scopeTenantID) })
-	run(3, s.probeDocParser)
+	run(3, func(c context.Context) types.HealthComponent { return s.probeDocParser(c, scopeTenantID) })
 	run(4, func(c context.Context) types.HealthComponent { return s.probeModelPools(c, scopeTenantID) })
 	run(5, s.probeIMChannels)
 	run(6, func(c context.Context) types.HealthComponent { return s.probeExternalDataSources(c, scopeTenantID) })
@@ -226,6 +261,28 @@ func (s *HealthOverviewService) probeRedis(ctx context.Context) types.HealthComp
 	return comp
 }
 
+func normalizeRetrieveDriversForEnv(raw string) string {
+	if strings.TrimSpace(raw) == "" {
+		return ""
+	}
+	var out []string
+	seen := make(map[string]bool)
+	for _, part := range strings.Split(raw, ",") {
+		d := strings.ToLower(strings.TrimSpace(part))
+		if d == "" {
+			continue
+		}
+		if d == "paradedb" || d == "pgvector" {
+			d = "postgres"
+		}
+		if !seen[d] {
+			seen[d] = true
+			out = append(out, d)
+		}
+	}
+	return strings.Join(out, ",")
+}
+
 func (s *HealthOverviewService) probeVectorStore(ctx context.Context, tenantID uint64) types.HealthComponent {
 	now := time.Now().UTC()
 	comp := types.HealthComponent{
@@ -233,11 +290,26 @@ func (s *HealthOverviewService) probeVectorStore(ctx context.Context, tenantID u
 		Name:      "Vector Engine",
 		CheckedAt: now,
 	}
+	start := time.Now()
 	driver := strings.ToLower(strings.TrimSpace(os.Getenv("RETRIEVE_DRIVER")))
 	var stores []*types.VectorStore
 	if s.vectorStoreRepo != nil && tenantID > 0 {
-		if rows, err := s.vectorStoreRepo.List(ctx, tenantID); err == nil {
-			stores = rows
+		rows, err := s.vectorStoreRepo.List(ctx, tenantID)
+		if err != nil {
+			comp.LatencyMs = time.Since(start).Milliseconds()
+			comp.Status = types.HealthStatusDown
+			comp.Message = SanitizeHealthError(err.Error())
+			comp.Details = map[string]any{"driver": driver, "store_count": 0}
+			return comp
+		}
+		stores = rows
+	}
+
+	if len(stores) == 0 && driver != "" {
+		envStores := types.BuildEnvVectorStores(normalizeRetrieveDriversForEnv(driver), os.Getenv)
+		for i := range envStores {
+			st := envStores[i]
+			stores = append(stores, &st)
 		}
 	}
 
@@ -246,54 +318,145 @@ func (s *HealthOverviewService) probeVectorStore(ctx context.Context, tenantID u
 		"store_count": len(stores),
 	}
 
-	start := time.Now()
-	if len(stores) > 0 && s.vectorStoreSvc != nil {
-		healthyCount := 0
-		var lastErr string
-		for _, st := range stores {
-			if st == nil {
-				continue
-			}
-			if _, err := s.vectorStoreSvc.TestConnection(ctx, st.EngineType, st.ConnectionConfig); err != nil {
-				lastErr = SanitizeHealthError(err.Error())
-			} else {
-				healthyCount++
-			}
-		}
+	if len(stores) == 0 {
 		comp.LatencyMs = time.Since(start).Milliseconds()
-		comp.Details["healthy_stores"] = healthyCount
-		switch {
-		case healthyCount == len(stores):
-			comp.Status = types.HealthStatusHealthy
-		case healthyCount > 0:
-			comp.Status = types.HealthStatusDegraded
-			comp.Message = lastErr
-		default:
-			comp.Status = types.HealthStatusDown
-			comp.Message = lastErr
+		if driver == "" {
+			comp.Status = types.HealthStatusUnconfigured
+			comp.Message = "RETRIEVE_DRIVER not set"
+			return comp
 		}
+		comp.Status = types.HealthStatusDegraded
+		comp.Message = "unsupported or unconfigured RETRIEVE_DRIVER"
 		return comp
 	}
 
-	if driver == "" {
+	healthyCount := 0
+	var lastErr string
+	for _, st := range stores {
+		if st == nil {
+			continue
+		}
+		if (st.EngineType == types.PostgresRetrieverEngineType && st.ConnectionConfig.UseDefaultConnection) ||
+			st.EngineType == types.SQLiteRetrieverEngineType {
+			if s.db == nil {
+				lastErr = "backing database unavailable"
+				continue
+			}
+			sqlDB, err := s.db.DB()
+			if err != nil {
+				lastErr = SanitizeHealthError(err.Error())
+				continue
+			}
+			if err := sqlDB.PingContext(ctx); err != nil {
+				lastErr = SanitizeHealthError(err.Error())
+				continue
+			}
+			healthyCount++
+			continue
+		}
+		if s.vectorStoreSvc == nil {
+			lastErr = "vector store service unavailable"
+			continue
+		}
+		if _, err := s.vectorStoreSvc.TestConnection(ctx, st.EngineType, st.ConnectionConfig); err != nil {
+			lastErr = SanitizeHealthError(err.Error())
+		} else {
+			healthyCount++
+		}
+	}
+	comp.LatencyMs = time.Since(start).Milliseconds()
+	comp.Details["healthy_stores"] = healthyCount
+	switch {
+	case healthyCount == len(stores):
+		comp.Status = types.HealthStatusHealthy
+	case healthyCount > 0:
+		comp.Status = types.HealthStatusDegraded
+		comp.Message = lastErr
+	default:
+		comp.Status = types.HealthStatusDown
+		comp.Message = lastErr
+	}
+	return comp
+}
+
+func (s *HealthOverviewService) resolveMineruEndpoint(ctx context.Context, tenantID uint64) string {
+	if ep := strings.TrimSpace(os.Getenv("MINERU_ENDPOINT")); ep != "" {
+		return ep
+	}
+	if s.tenantSvc == nil {
+		return ""
+	}
+	if root, err := s.tenantSvc.GetCompanyRootTenant(ctx); err == nil && root != nil && root.ParserEngineConfig != nil {
+		if ep := strings.TrimSpace(root.ParserEngineConfig.MinerUEndpoint); ep != "" {
+			return ep
+		}
+	}
+	if tenantID > 0 {
+		if t, err := s.tenantSvc.GetTenantByID(ctx, tenantID); err == nil && t != nil && t.ParserEngineConfig != nil {
+			if ep := strings.TrimSpace(t.ParserEngineConfig.MinerUEndpoint); ep != "" {
+				return ep
+			}
+		}
+	}
+	return ""
+}
+
+func (s *HealthOverviewService) probeHTTPEndpoint(ctx context.Context, rawURL string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return err
+	}
+	cfg := utils.DefaultSSRFSafeHTTPClientConfig()
+	if s.probeTimeout > 0 {
+		cfg.Timeout = s.probeTimeout
+	} else {
+		cfg.Timeout = defaultHealthProbeTimeout
+	}
+	resp, err := utils.NewSSRFSafeHTTPClient(cfg).Do(req)
+	if err != nil {
+		return err
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	_ = resp.Body.Close()
+	if resp.StatusCode >= 500 {
+		return &httpStatusError{code: resp.StatusCode}
+	}
+	return nil
+}
+
+type httpStatusError struct {
+	code int
+}
+
+func (e *httpStatusError) Error() string {
+	return http.StatusText(e.code)
+}
+
+func (s *HealthOverviewService) probeDocParser(ctx context.Context, tenantID uint64) types.HealthComponent {
+	now := time.Now().UTC()
+	comp := types.HealthComponent{
+		Key:       "doc_parser",
+		Name:      "Document Parser",
+		CheckedAt: now,
+	}
+	docReaderAddr := strings.TrimSpace(os.Getenv("DOCREADER_ADDR"))
+	mineruEndpoint := s.resolveMineruEndpoint(ctx, tenantID)
+	comp.Details = map[string]any{
+		"docreader_configured": docReaderAddr != "",
+		"mineru_configured":    mineruEndpoint != "",
+	}
+	if docReaderAddr == "" && mineruEndpoint == "" {
 		comp.Status = types.HealthStatusUnconfigured
-		comp.Message = "RETRIEVE_DRIVER not set"
+		comp.Message = "docreader and mineru not configured"
 		return comp
 	}
-	if driver == "postgres" || driver == "paradedb" || driver == "pgvector" || driver == "sqlite" {
-		if s.db == nil {
-			comp.Status = types.HealthStatusDown
-			comp.Message = "backing database unavailable"
-			return comp
-		}
-		sqlDB, err := s.db.DB()
-		if err != nil {
-			comp.Status = types.HealthStatusDown
-			comp.Message = SanitizeHealthError(err.Error())
-			return comp
-		}
-		err = sqlDB.PingContext(ctx)
+
+	start := time.Now()
+	if docReaderAddr != "" && s.docReader != nil {
+		engines, err := s.docReader.ListEngines(ctx, nil)
 		comp.LatencyMs = time.Since(start).Milliseconds()
+		comp.Details["engine_count"] = len(engines)
+		comp.Details["connected"] = err == nil
 		if err != nil {
 			comp.Status = types.HealthStatusDown
 			comp.Message = SanitizeHealthError(err.Error())
@@ -302,62 +465,38 @@ func (s *HealthOverviewService) probeVectorStore(ctx context.Context, tenantID u
 		comp.Status = types.HealthStatusHealthy
 		return comp
 	}
-
-	comp.Status = types.HealthStatusDegraded
-	comp.Message = "remote vector store unverified"
-	return comp
-}
-
-func (s *HealthOverviewService) probeDocParser(ctx context.Context) types.HealthComponent {
-	now := time.Now().UTC()
-	comp := types.HealthComponent{
-		Key:       "doc_parser",
-		Name:      "Document Parser",
-		CheckedAt: now,
-	}
-	docReaderAddr := strings.TrimSpace(os.Getenv("DOCREADER_ADDR"))
-	mineruEndpoint := strings.TrimSpace(os.Getenv("MINERU_ENDPOINT"))
-	start := time.Now()
-	if s.docReader != nil {
-		connected := s.docReader.IsConnected()
-		comp.LatencyMs = time.Since(start).Milliseconds()
-		comp.Details = map[string]any{
-			"docreader_configured": docReaderAddr != "",
-			"mineru_configured":    mineruEndpoint != "",
-			"connected":            connected,
-		}
-		if connected {
-			comp.Status = types.HealthStatusHealthy
-		} else {
-			comp.Status = types.HealthStatusDegraded
-			comp.Message = "docreader disconnected"
-		}
-		return comp
-	}
-	if docReaderAddr == "" && mineruEndpoint == "" {
-		comp.Status = types.HealthStatusUnconfigured
-		comp.Message = "docreader and mineru not configured"
-		return comp
-	}
-	if strings.HasPrefix(docReaderAddr, "http://") || strings.HasPrefix(docReaderAddr, "https://") {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, docReaderAddr, nil)
-		if err == nil {
-			cfg := utils.DefaultSSRFSafeHTTPClientConfig()
-			cfg.Timeout = s.probeTimeout
-			resp, err := utils.NewSSRFSafeHTTPClient(cfg).Do(req)
+	if docReaderAddr != "" {
+		if strings.HasPrefix(docReaderAddr, "http://") || strings.HasPrefix(docReaderAddr, "https://") {
+			err := s.probeHTTPEndpoint(ctx, docReaderAddr)
 			comp.LatencyMs = time.Since(start).Milliseconds()
 			if err != nil {
 				comp.Status = types.HealthStatusDown
 				comp.Message = SanitizeHealthError(err.Error())
 				return comp
 			}
-			_ = resp.Body.Close()
 			comp.Status = types.HealthStatusHealthy
 			return comp
 		}
+		conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", docReaderAddr)
+		comp.LatencyMs = time.Since(start).Milliseconds()
+		if err != nil {
+			comp.Status = types.HealthStatusDown
+			comp.Message = SanitizeHealthError(err.Error())
+			return comp
+		}
+		_ = conn.Close()
+		comp.Status = types.HealthStatusHealthy
+		return comp
 	}
-	comp.Status = types.HealthStatusDegraded
-	comp.Message = "docreader client unattached"
+
+	err := s.probeHTTPEndpoint(ctx, mineruEndpoint)
+	comp.LatencyMs = time.Since(start).Milliseconds()
+	if err != nil {
+		comp.Status = types.HealthStatusDown
+		comp.Message = SanitizeHealthError(err.Error())
+		return comp
+	}
+	comp.Status = types.HealthStatusHealthy
 	return comp
 }
 
@@ -401,26 +540,33 @@ func (s *HealthOverviewService) probeModelPools(ctx context.Context, tenantID ui
 		pool    *types.ModelPool
 		members []*types.ModelPoolMember
 	}
-	var allMemberIDs []string
+	var allModelIDs []string
+	seenModelID := make(map[string]bool)
 	var grouped []poolMembers
 	for _, p := range enabledPools {
 		ms, mErr := s.poolRepo.Members(ctx, p.ID)
 		if mErr != nil {
-			continue
+			comp.LatencyMs = time.Since(start).Milliseconds()
+			comp.Status = types.HealthStatusDown
+			comp.Message = SanitizeHealthError(mErr.Error())
+			return comp
 		}
 		var active []*types.ModelPoolMember
 		for _, m := range ms {
 			if m != nil && m.Enabled {
 				active = append(active, m)
-				allMemberIDs = append(allMemberIDs, m.ID)
+				if m.ModelID != "" && !seenModelID[m.ModelID] {
+					seenModelID[m.ModelID] = true
+					allModelIDs = append(allModelIDs, m.ModelID)
+				}
 			}
 		}
 		grouped = append(grouped, poolMembers{pool: p, members: active})
 	}
 
 	var snapshot map[string]pool.Health
-	if s.poolHealth != nil && len(allMemberIDs) > 0 {
-		snapshot = s.poolHealth.Snapshot(ctx, allMemberIDs)
+	if s.poolHealth != nil && len(allModelIDs) > 0 {
+		snapshot = s.poolHealth.Snapshot(ctx, allModelIDs)
 	}
 
 	totalMembers := 0
@@ -432,7 +578,7 @@ func (s *HealthOverviewService) probeModelPools(ctx context.Context, tenantID ui
 		pCooling := 0
 		for _, m := range g.members {
 			totalMembers++
-			h := snapshot[m.ID]
+			h := snapshot[m.ModelID]
 			if h.Cooling && h.Until.After(now) {
 				pCooling++
 				coolingMembers++
@@ -475,6 +621,32 @@ func (s *HealthOverviewService) probeModelPools(ctx context.Context, tenantID ui
 	return comp
 }
 
+func hasCompleteIMChannelCreds(platform string, creds map[string]any) bool {
+	if len(creds) == 0 {
+		return false
+	}
+	switch platform {
+	case types.IMApprovalChannelDingTalk:
+		return firstNonEmptyStr(
+			credString(creds, "callback_secret"),
+			credString(creds, "app_secret"),
+			credString(creds, "client_secret"),
+		) != "" || (firstNonEmptyStr(credString(creds, "callback_token"), credString(creds, "token")) != "" &&
+			firstNonEmptyStr(credString(creds, "encoding_aes_key"), credString(creds, "aes_key")) != "")
+	case types.IMApprovalChannelFeishu:
+		return firstNonEmptyStr(
+			credString(creds, "encrypt_key"),
+			credString(creds, "verification_token"),
+		) != ""
+	case types.IMApprovalChannelWeCom:
+		return credString(creds, "token") != "" &&
+			credString(creds, "encoding_aes_key") != "" &&
+			credString(creds, "corp_id") != ""
+	default:
+		return false
+	}
+}
+
 func (s *HealthOverviewService) probeIMChannels(ctx context.Context) types.HealthComponent {
 	now := time.Now().UTC()
 	comp := types.HealthComponent{
@@ -482,6 +654,7 @@ func (s *HealthOverviewService) probeIMChannels(ctx context.Context) types.Healt
 		Name:      "IM Channels",
 		CheckedAt: now,
 	}
+	start := time.Now()
 	counts := map[string]int{
 		types.IMApprovalChannelDingTalk: 0,
 		types.IMApprovalChannelFeishu:   0,
@@ -493,17 +666,21 @@ func (s *HealthOverviewService) probeIMChannels(ctx context.Context) types.Healt
 		if err := s.db.WithContext(ctx).Table("im_channels").
 			Select("platform, enabled, credentials").
 			Where("enabled = ? AND deleted_at IS NULL", true).
-			Find(&rows).Error; err == nil {
-			for _, r := range rows {
-				plat := strings.ToLower(strings.TrimSpace(r.Platform))
-				if _, ok := counts[plat]; !ok {
-					continue
-				}
-				counts[plat]++
-				var creds map[string]any
-				if len(r.Credentials) > 0 && json.Unmarshal([]byte(r.Credentials), &creds) == nil && len(creds) > 0 {
-					configuredByDB[plat] = true
-				}
+			Find(&rows).Error; err != nil {
+			comp.LatencyMs = time.Since(start).Milliseconds()
+			comp.Status = types.HealthStatusDown
+			comp.Message = SanitizeHealthError(err.Error())
+			return comp
+		}
+		for _, r := range rows {
+			plat := strings.ToLower(strings.TrimSpace(r.Platform))
+			if _, ok := counts[plat]; !ok {
+				continue
+			}
+			counts[plat]++
+			var creds map[string]any
+			if len(r.Credentials) > 0 && json.Unmarshal([]byte(r.Credentials), &creds) == nil && hasCompleteIMChannelCreds(plat, creds) {
+				configuredByDB[plat] = true
 			}
 		}
 	}
@@ -512,14 +689,15 @@ func (s *HealthOverviewService) probeIMChannels(ctx context.Context) types.Healt
 		types.IMApprovalChannelDingTalk: firstNonEmptyStr(
 			os.Getenv("DINGTALK_APPROVAL_CALLBACK_SECRET"),
 			os.Getenv("DINGTALK_APP_SECRET"),
-			os.Getenv("DINGTALK_SSO_CLIENT_SECRET"),
-		) != "",
+		) != "" || (firstNonEmptyStr(os.Getenv("DINGTALK_APPROVAL_CALLBACK_TOKEN"), os.Getenv("DINGTALK_CALLBACK_TOKEN")) != "" &&
+			firstNonEmptyStr(os.Getenv("DINGTALK_APPROVAL_ENCODING_AES_KEY"), os.Getenv("DINGTALK_CALLBACK_AES_KEY")) != ""),
 		types.IMApprovalChannelFeishu: firstNonEmptyStr(
 			os.Getenv("FEISHU_VERIFICATION_TOKEN"),
 			os.Getenv("FEISHU_ENCRYPT_KEY"),
 		) != "",
 		types.IMApprovalChannelWeCom: strings.TrimSpace(os.Getenv("WECOM_TOKEN")) != "" &&
-			strings.TrimSpace(os.Getenv("WECOM_ENCODING_AES_KEY")) != "",
+			strings.TrimSpace(os.Getenv("WECOM_ENCODING_AES_KEY")) != "" &&
+			strings.TrimSpace(os.Getenv("WECOM_CORP_ID")) != "",
 	}
 
 	platforms := make([]map[string]any, 0, 3)
@@ -531,7 +709,7 @@ func (s *HealthOverviewService) probeIMChannels(ctx context.Context) types.Healt
 		types.IMApprovalChannelWeCom,
 	} {
 		isCfg := configuredByDB[plat] || envConfigured[plat]
-		if isCfg || counts[plat] > 0 {
+		if isCfg {
 			anyConfigured = true
 		}
 		totalEnabled += counts[plat]
@@ -542,13 +720,18 @@ func (s *HealthOverviewService) probeIMChannels(ctx context.Context) types.Healt
 		})
 	}
 
+	comp.LatencyMs = time.Since(start).Milliseconds()
 	comp.Details = map[string]any{
 		"enabled_count": totalEnabled,
 		"platforms":     platforms,
 	}
-	if anyConfigured {
+	switch {
+	case anyConfigured:
 		comp.Status = types.HealthStatusHealthy
-	} else {
+	case totalEnabled > 0:
+		comp.Status = types.HealthStatusDegraded
+		comp.Message = "enabled IM channels missing credentials"
+	default:
 		comp.Status = types.HealthStatusUnconfigured
 		comp.Message = "no IM channel credentials configured"
 	}
@@ -562,12 +745,14 @@ func (s *HealthOverviewService) probeExternalDataSources(ctx context.Context, te
 		Name:      "External Data Sources",
 		CheckedAt: now,
 	}
+	overallStart := time.Now()
 	if s.externalDSRepo == nil || tenantID == 0 {
 		comp.Status = types.HealthStatusUnconfigured
 		return comp
 	}
 	rows, err := s.externalDSRepo.List(ctx, tenantID)
 	if err != nil {
+		comp.LatencyMs = time.Since(overallStart).Milliseconds()
 		comp.Status = types.HealthStatusDown
 		comp.Message = SanitizeHealthError(err.Error())
 		return comp
@@ -579,6 +764,7 @@ func (s *HealthOverviewService) probeExternalDataSources(ctx context.Context, te
 		}
 	}
 	if len(enabled) == 0 {
+		comp.LatencyMs = time.Since(overallStart).Milliseconds()
 		comp.Status = types.HealthStatusUnconfigured
 		comp.Details = map[string]any{"enabled_count": 0, "healthy_count": 0, "failed_count": 0}
 		return comp
@@ -609,12 +795,8 @@ func (s *HealthOverviewService) probeExternalDataSources(ctx context.Context, te
 				sqlDB, openErr := s.externalDSConnector.Open(ctx, src, password)
 				if openErr != nil {
 					st = types.HealthStatusDown
-					errMsg = SanitizeHealthError(openErr.Error())
-				} else {
-					if pingErr := sqlDB.PingContext(ctx); pingErr != nil {
-						st = types.HealthStatusDown
-						errMsg = SanitizeHealthError(pingErr.Error())
-					}
+					errMsg = SanitizeHealthErrorWithSecrets(openErr.Error(), password)
+				} else if sqlDB != nil {
 					_ = sqlDB.Close()
 				}
 			}
@@ -633,6 +815,7 @@ func (s *HealthOverviewService) probeExternalDataSources(ctx context.Context, te
 		}(i, ds)
 	}
 	wg.Wait()
+	comp.LatencyMs = time.Since(overallStart).Milliseconds()
 
 	healthyCount := 0
 	failedCount := 0

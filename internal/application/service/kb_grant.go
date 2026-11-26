@@ -211,6 +211,9 @@ func (s *kbBorrowService) CreateBorrowRequest(
 				applicantName = u.Username
 			}
 		}
+		if applicantName == caller.UserID {
+			applicantName = resolveApprovalApplicantName(ctx, caller.UserID, nil)
+		}
 		for _, r := range requests {
 			if r == nil {
 				continue
