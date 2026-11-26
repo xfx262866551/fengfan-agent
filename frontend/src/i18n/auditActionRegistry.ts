@@ -45,6 +45,7 @@ export const TENANT_MEMBER_AUDIT_ACTIONS = [
   'security.agent_tool_whitelist',
   'audit.exported',
   'audit.purged',
+  'im.approval_card_acted',
 ] as const
 
 /** Platform control-plane audit events (system settings → audit tab). */

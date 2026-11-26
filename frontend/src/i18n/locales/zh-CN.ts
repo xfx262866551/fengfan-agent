@@ -744,7 +744,8 @@ export default {
         'department.manager_unset': '移除部门管理者',
         'security.agent_tool_whitelist': '更新智能体工具白名单',
         'audit.exported': '导出审计日志',
-        'audit.purged': '清理过期审计日志'
+        'audit.purged': '清理过期审计日志',
+        'im.approval_card_acted': 'IM 审批卡片处理'
       },
       columns: {
         time: '时间',

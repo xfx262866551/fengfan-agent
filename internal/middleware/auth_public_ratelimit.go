@@ -27,6 +27,8 @@ const (
 	borrowRateLimitMax            = 30
 	exportRateLimitWindow         = 60 * time.Second
 	exportRateLimitMax            = 30
+	imApprovalRateLimitWindow     = 60 * time.Second
+	imApprovalRateLimitMax        = 60
 )
 
 var (
@@ -159,6 +161,9 @@ var (
 
 	exportLimiterOnce sync.Once
 	exportLimiterInst *ratelimit.Limiter
+
+	imApprovalLimiterOnce sync.Once
+	imApprovalLimiterInst *ratelimit.Limiter
 )
 
 func getPublicAuthLimiter() *ratelimit.Limiter {
@@ -256,5 +261,33 @@ func ExportDownloadRateLimit() gin.HandlerFunc {
 		func() int { return envIntOrDefault("RATE_LIMIT_EXPORT_MAX", exportRateLimitMax) },
 		userOrIPKey,
 		"too many export or download requests; please retry shortly",
+	)
+}
+
+func getIMApprovalLimiter() *ratelimit.Limiter {
+	imApprovalLimiterOnce.Do(func() {
+		win := envWindowOrDefault("RATE_LIMIT_IM_APPROVAL_WINDOW_SEC", imApprovalRateLimitWindow)
+		imApprovalLimiterInst = registerRateLimiter("weknora:rl:im_approval:", win)
+	})
+	return imApprovalLimiterInst
+}
+
+// IMApprovalCallbackRateLimit limits interactive IM approval callbacks per channel + client IP.
+func IMApprovalCallbackRateLimit() gin.HandlerFunc {
+	lim := getIMApprovalLimiter()
+	return NewSlidingWindowRateLimit(
+		lim,
+		func() int { return envIntOrDefault("RATE_LIMIT_IM_APPROVAL_MAX", imApprovalRateLimitMax) },
+		func(c *gin.Context) string {
+			ch := ""
+			if c != nil {
+				ch = strings.ToLower(strings.TrimSpace(c.Param("channel")))
+			}
+			if ch == "" {
+				ch = "_"
+			}
+			return ch + ":" + clientIPKey(c)
+		},
+		"too many im approval callbacks; please retry shortly",
 	)
 }

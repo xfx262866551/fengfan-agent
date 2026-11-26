@@ -37,6 +37,7 @@ const TENANT_MEMBER_AUDIT_ACTION_LABELS_EN: Record<string, string> = {
   'security.agent_tool_whitelist': 'Agent tool whitelist updated',
   'audit.exported': 'Audit log exported',
   'audit.purged': 'Audit log purged',
+  'im.approval_card_acted': 'IM approval card acted',
 }
 
 const SYSTEM_GLOBAL_AUDIT_ACTION_LABELS_EN: Record<string, string> = {

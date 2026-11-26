@@ -24,14 +24,20 @@ const (
 
 // kbBorrowService implements interfaces.KBBorrowService.
 type kbBorrowService struct {
-	db         *gorm.DB
-	grants     *repository.KBAccessGrantRepository
-	requests   *repository.KBBorrowRequestRepository
-	tenantRepo interfaces.TenantRepository
-	memberSvc  interfaces.TenantMemberService
-	settings   interfaces.SystemSettingService
-	audit      interfaces.AuditLogService
-	userSvc    interfaces.UserService
+	db                 *gorm.DB
+	grants             *repository.KBAccessGrantRepository
+	requests           *repository.KBBorrowRequestRepository
+	tenantRepo         interfaces.TenantRepository
+	memberSvc          interfaces.TenantMemberService
+	settings           interfaces.SystemSettingService
+	audit              interfaces.AuditLogService
+	userSvc            interfaces.UserService
+	approvalDispatcher IMApprovalCardDispatcher
+}
+
+// SetApprovalCardDispatcher 注入交互式审批卡片分发器（任务159/A85，best-effort）。
+func (s *kbBorrowService) SetApprovalCardDispatcher(d IMApprovalCardDispatcher) {
+	s.approvalDispatcher = d
 }
 
 // NewKBBorrowService wires the borrow/share service.
@@ -198,6 +204,33 @@ func (s *kbBorrowService) CreateBorrowRequest(
 	}
 	logger.Infof(ctx, "Borrow requests created: user=%s batch=%s count=%d",
 		caller.UserID, requests[0].BatchID, len(requests))
+	if s.approvalDispatcher != nil {
+		applicantName := caller.UserID
+		if s.userSvc != nil {
+			if u, uErr := s.userSvc.GetUserByID(ctx, caller.UserID); uErr == nil && u != nil && u.Username != "" {
+				applicantName = u.Username
+			}
+		}
+		for _, r := range requests {
+			if r == nil {
+				continue
+			}
+			summary := r.Reason
+			if summary == "" {
+				summary = fmt.Sprintf("申请借调知识库 %s", r.KBID)
+			}
+			if dErr := s.approvalDispatcher.DispatchApprovalCard(ctx, DispatchApprovalCardRequest{
+				ApprovalType:  types.IMApprovalTypeBorrowRequest,
+				BusinessID:    r.ID,
+				TenantID:      r.OwnerTenantID,
+				Title:         "知识库跨部门借调审批",
+				Summary:       summary,
+				ApplicantName: applicantName,
+			}); dErr != nil {
+				logger.Warnf(ctx, "Borrow request card dispatch failed (non-blocking): id=%s err=%v", r.ID, dErr)
+			}
+		}
+	}
 	return requests, nil
 }
 

@@ -41,6 +41,13 @@ type orgStructureService struct {
 	audit interfaces.AuditLogService
 	// db 任务62/A55：部门库目录的跨租户元数据查询（仅元数据，不经内容门）。
 	db *gorm.DB
+	// approvalDispatcher 任务159/A85：入部申请交互式审批卡片推送（可选）。
+	approvalDispatcher IMApprovalCardDispatcher
+}
+
+// SetApprovalCardDispatcher 注入交互式审批卡片分发器（best-effort）。
+func (s *orgStructureService) SetApprovalCardDispatcher(d IMApprovalCardDispatcher) {
+	s.approvalDispatcher = d
 }
 
 // NewOrgStructureService wires the org-structure service.
@@ -746,6 +753,28 @@ func (s *orgStructureService) CreateJoinRequest(
 		return nil, err
 	}
 	logger.Infof(ctx, "Join request created: user=%s dept=%d id=%s", caller.UserID, departmentID, req.ID)
+	if s.approvalDispatcher != nil {
+		applicantName := caller.UserID
+		if s.userService != nil {
+			if u, uErr := s.userService.GetUserByID(ctx, caller.UserID); uErr == nil && u != nil && u.Username != "" {
+				applicantName = u.Username
+			}
+		}
+		summary := req.Reason
+		if summary == "" {
+			summary = "申请加入部门"
+		}
+		if dErr := s.approvalDispatcher.DispatchApprovalCard(ctx, DispatchApprovalCardRequest{
+			ApprovalType:  types.IMApprovalTypeJoinRequest,
+			BusinessID:    req.ID,
+			TenantID:      departmentID,
+			Title:         "入部申请审批",
+			Summary:       summary,
+			ApplicantName: applicantName,
+		}); dErr != nil {
+			logger.Warnf(ctx, "Join request card dispatch failed (non-blocking): id=%s err=%v", req.ID, dErr)
+		}
+	}
 	return req, nil
 }
 

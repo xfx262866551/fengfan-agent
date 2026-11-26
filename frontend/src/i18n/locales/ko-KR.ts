@@ -744,7 +744,8 @@ export default {
         'department.manager_unset': '부서 관리자 해제',
         'security.agent_tool_whitelist': '에이전트 도구 허용 목록 업데이트',
         'audit.exported': '감사 로그 내보내기',
-        'audit.purged': '만료 감사 로그 정리'
+        'audit.purged': '만료 감사 로그 정리',
+        'im.approval_card_acted': 'IM 승인 카드 처리'
       },
       columns: {
         time: '시간',

@@ -69,10 +69,16 @@ func NewDocumentWorkflowService(
 }
 
 type documentWorkflowService struct {
-	repo    repository.DocumentWorkflowRepository
-	models  interfaces.ModelService
-	audit   interfaces.AuditLogService
-	tenants interfaces.TenantService
+	repo               repository.DocumentWorkflowRepository
+	models             interfaces.ModelService
+	audit              interfaces.AuditLogService
+	tenants            interfaces.TenantService
+	approvalDispatcher IMApprovalCardDispatcher
+}
+
+// SetApprovalCardDispatcher 注入交互式审批卡片分发器（任务159/A85，best-effort）。
+func (s *documentWorkflowService) SetApprovalCardDispatcher(d IMApprovalCardDispatcher) {
+	s.approvalDispatcher = d
 }
 
 // companyRootTenantID 返回公司根租户 ID（任务116/A67②）；无根租户回退 0。
@@ -378,6 +384,19 @@ func (s *documentWorkflowService) Submit(
 	s.logAudit(ctx, w, types.AuditActionDocSubmitted, map[string]any{
 		"version": latest.Version, "author": latest.AuthorUserID,
 	})
+	if s.approvalDispatcher != nil {
+		summary := fmt.Sprintf("公文《%s》v%d 已送审，请审批", w.Title, latest.Version)
+		if dErr := s.approvalDispatcher.DispatchApprovalCard(ctx, DispatchApprovalCardRequest{
+			ApprovalType:  types.IMApprovalTypeDocumentWorkflow,
+			BusinessID:    w.ID,
+			TenantID:      w.TenantID,
+			Title:         "公文审批提醒",
+			Summary:       summary,
+			ApplicantName: latest.AuthorUserID,
+		}); dErr != nil {
+			logger.Warnf(ctx, "Document workflow card dispatch failed (non-blocking): id=%s err=%v", w.ID, dErr)
+		}
+	}
 	return s.detail(ctx, caller, w)
 }
 

@@ -744,7 +744,8 @@ export default {
         'department.manager_unset': 'Снят руководитель отдела',
         'security.agent_tool_whitelist': 'Обновлён белый список инструментов агента',
         'audit.exported': 'Экспорт журнала аудита',
-        'audit.purged': 'Очистка устаревшего аудита'
+        'audit.purged': 'Очистка устаревшего аудита',
+        'im.approval_card_acted': 'Обработка карточки одобрения IM'
       },
       columns: {
         time: 'Время',

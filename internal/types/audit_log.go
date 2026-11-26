@@ -345,6 +345,9 @@ const (
 	// 审计安全导出与保留清理审计（任务158/A84）。
 	AuditActionAuditExported AuditAction = "audit.exported"
 	AuditActionAuditPurged   AuditAction = "audit.purged"
+
+	// IM 交互式审批卡片回调处理审计（任务159/A85）。
+	AuditActionIMApprovalCardActed AuditAction = "im.approval_card_acted"
 )
 
 // AuditOutcome separates asynchronous acceptance from terminal business

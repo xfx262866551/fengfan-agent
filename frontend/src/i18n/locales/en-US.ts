@@ -9840,7 +9840,8 @@ export default {
         'department.manager_unset': 'Department manager removed',
         'security.agent_tool_whitelist': 'Agent tool whitelist updated',
         'audit.exported': 'Audit log exported',
-        'audit.purged': 'Audit log purged'
+        'audit.purged': 'Audit log purged',
+        'im.approval_card_acted': 'IM approval card acted'
       },
       outcome: {
         success: 'Success',

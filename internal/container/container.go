@@ -1024,6 +1024,10 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(handler.NewOrgLifecycleHandler))
 	must(container.Provide(handler.NewSecurityWatermarkHandler))
 	must(container.Provide(service.NewKBBorrowService))
+	// 任务159/A85：钉钉/飞书/企微交互式审批卡片与零信任防重放回调。
+	must(container.Provide(repository.NewIMApprovalCardRepository))
+	must(container.Provide(service.NewIMApprovalCardService))
+	must(container.Provide(handler.NewIMApprovalCallbackHandler))
 	must(container.Provide(handler.NewTenantInvitationHandler))
 	must(container.Provide(handler.NewAuditLogHandler))
 	must(container.Provide(handler.NewKnowledgeBaseHandler))
@@ -1322,6 +1326,33 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		service.WireUserTokenRevocationStore(svc, revocationStore)
 		auditHandler.SetOrgService(orgSvc)
 		auditHandler.SetRetentionRunner(retentionRunner)
+	}))
+
+	// 延后挂载 IM 审批卡片分发器：等待全部服务 Provider 注册完毕后再 Invoke，避免 missing type。
+	must(container.Invoke(func(
+		cardSvc *service.IMApprovalCardService,
+		orgSvc interfaces.OrgStructureService,
+		borrowSvc interfaces.KBBorrowService,
+		docSvc service.DocumentWorkflowService,
+	) {
+		if cardSvc == nil {
+			return
+		}
+		if p, ok := orgSvc.(interface {
+			SetApprovalCardDispatcher(service.IMApprovalCardDispatcher)
+		}); ok {
+			p.SetApprovalCardDispatcher(cardSvc)
+		}
+		if p, ok := borrowSvc.(interface {
+			SetApprovalCardDispatcher(service.IMApprovalCardDispatcher)
+		}); ok {
+			p.SetApprovalCardDispatcher(cardSvc)
+		}
+		if p, ok := docSvc.(interface {
+			SetApprovalCardDispatcher(service.IMApprovalCardDispatcher)
+		}); ok {
+			p.SetApprovalCardDispatcher(cardSvc)
+		}
 	}))
 
 	logger.Infof(ctx, "[Container] Container initialization completed successfully")

@@ -71,6 +71,8 @@ var versionedSQLiteTables = []string{
 	// 000074 finops budget quotas + alert events (versioned 000168, 任务155)
 	"budget_quotas",
 	"budget_alert_events",
+	// 000078 im approval cards (versioned 000172, 任务159)
+	"im_approval_cards",
 }
 
 // versionedSQLiteColumns maps each existing table to the columns that the
@@ -123,7 +125,8 @@ var versionedSQLiteColumns = map[string][]string{
 // 任务156 新增 000075_feedback_reasons_and_expiry → 74 升到 75。
 // 任务156返工新增 000076_feedback_unique_user_message → 75 升到 76。
 // 任务157 新增 000077_user_tokens_revoked_after → 76 升到 77。
-const expectedSQLiteMigrationVersion = 77
+// 任务159 新增 000078_im_approval_cards → 77 升到 78。
+const expectedSQLiteMigrationVersion = 78
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)
@@ -173,6 +176,7 @@ func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	assertSQLiteExternalIdentityUnionUniqueWorks(t, db)
 	assertSQLitePromptTemplateTenantUniqueWorks(t, db)
 	assertSQLiteBudgetQuotasWork(t, db)
+	assertSQLiteIMApprovalCardsWork(t, db)
 	require.False(t, sqliteColumnExists(t, db, "knowledges", "tag_id"),
 		"SQLite migrations must drop legacy knowledges.tag_id after multi-tag migration")
 }
@@ -616,4 +620,16 @@ func assertSQLiteBudgetQuotasWork(t *testing.T, db *sql.DB) {
 	_, err = db.Exec(`INSERT INTO budget_alert_events (id, quota_id, root_tenant_id, scope_type, scope_id, month_key, threshold)
 		VALUES ('bae-dup', 'bq-1', 1, 'company', '1', '2026-11', 80)`)
 	require.Error(t, err, "duplicate monthly budget alert event must fail")
+}
+
+func assertSQLiteIMApprovalCardsWork(t *testing.T, db *sql.DB) {
+	t.Helper()
+	require.True(t, sqliteIndexExists(t, db, "uq_im_approval_cards_action_nonce"),
+		"SQLite migrations must create uq_im_approval_cards_action_nonce")
+	_, err := db.Exec(`INSERT INTO im_approval_cards (id, action_nonce, channel, approval_type, business_id, tenant_id, status, expires_at)
+		VALUES ('card-1', 'nonce-unique-1', 'dingtalk', 'join_request', 'req-1', 11, 'pending', '2099-01-01 00:00:00')`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO im_approval_cards (id, action_nonce, channel, approval_type, business_id, tenant_id, status, expires_at)
+		VALUES ('card-2', 'nonce-unique-1', 'dingtalk', 'join_request', 'req-1', 11, 'pending', '2099-01-01 00:00:00')`)
+	require.Error(t, err, "duplicate action_nonce must fail unique constraint")
 }

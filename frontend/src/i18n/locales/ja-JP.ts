@@ -9840,7 +9840,8 @@ export default {
         'department.manager_unset': '部署管理者を解除',
         'security.agent_tool_whitelist': 'エージェントツール許可リスト更新',
         'audit.exported': '監査ログをエクスポート',
-        'audit.purged': '期限切れ監査ログを削除'
+        'audit.purged': '期限切れ監査ログを削除',
+        'im.approval_card_acted': 'IM 承認カードを処理'
       },
       outcome: {
         success: '成功',
