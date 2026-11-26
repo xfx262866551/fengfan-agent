@@ -736,6 +736,13 @@ export default {
         'finops.budget_quota_deleted': '예산 할당량 삭제',
         'org.member_offboarded': '직원 퇴사 동결',
         'org.member_department_transferred': '부서 이동 처리',
+        'department.join_request_approved': '부서 가입 요청 승인',
+        'department.join_request_rejected': '부서 가입 요청 거절',
+        'department.disabled': '부서 비활성화',
+        'department.enabled': '부서 활성화',
+        'department.manager_set': '부서 관리자 지정',
+        'department.manager_unset': '부서 관리자 해제',
+        'security.agent_tool_whitelist': '에이전트 도구 허용 목록 업데이트',
         'audit.exported': '감사 로그 내보내기',
         'audit.purged': '만료 감사 로그 정리'
       },

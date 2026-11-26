@@ -36,6 +36,13 @@ export const TENANT_MEMBER_AUDIT_ACTIONS = [
   'finops.budget_quota_deleted',
   'org.member_offboarded',
   'org.member_department_transferred',
+  'department.join_request_approved',
+  'department.join_request_rejected',
+  'department.disabled',
+  'department.enabled',
+  'department.manager_set',
+  'department.manager_unset',
+  'security.agent_tool_whitelist',
   'audit.exported',
   'audit.purged',
 ] as const

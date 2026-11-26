@@ -220,8 +220,8 @@ func TestAuditLogExportCSVSanitizationJSONLPurgeAndRBAC(t *testing.T) {
 		t.Fatalf("JSONL should preserve raw ActorUserID without CSV quoting, got %q", parsed.ActorUserID)
 	}
 
-	// 4. Invalid retention_days (negative & zero) must reject with 400 (never silently default)
-	for _, body := range []string{`{"retention_days":-5}`, `{"retention_days":0}`, `{"retention_days":4000}`} {
+	// 4. Invalid retention_days (negative & zero) and trailing garbage must reject with 400
+	for _, body := range []string{`{"retention_days":-5}`, `{"retention_days":0}`, `{"retention_days":4000}`, `{"retention_days":90} trailing`} {
 		wBad := httptest.NewRecorder()
 		reqBad := httptest.NewRequest(http.MethodPost, "/tenants/1/audit-log/purge", bytes.NewBufferString(body))
 		reqBad.Header.Set("Content-Type", "application/json")

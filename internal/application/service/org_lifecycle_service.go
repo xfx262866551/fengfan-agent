@@ -199,8 +199,8 @@ func relocateKBChildTenants(tx *gorm.DB, kbID string, targetTenantID uint64, now
 	return nil
 }
 
-// isSharedOrPublicAgent 判断自定义智能体是否已被共享给部门/组织，或面向全员开放。
-// 调岗与离职不得把部门共享/公共智能体拖走改租户或设为只读归档，避免误伤部门存量业务。
+// isSharedOrPublicAgent 判断自定义智能体是否已被共享给部门/组织。
+// 调岗与离职不得把存在有效 agent_shares 记录的智能体拖走改租户或设为只读归档，避免误伤部门存量业务。
 func isSharedOrPublicAgent(tx *gorm.DB, ag *types.CustomAgent) (bool, error) {
 	if ag == nil {
 		return false, nil
@@ -218,19 +218,19 @@ func isSharedOrPublicAgent(tx *gorm.DB, ag *types.CustomAgent) (bool, error) {
 			return true, nil
 		}
 	}
-	if tx.Migrator().HasColumn(&types.CustomAgent{}, "runnable_by_viewer") {
-		var runnable bool
-		if err := tx.Table("custom_agents").
-			Select("runnable_by_viewer").
-			Where("id = ? AND tenant_id = ?", ag.ID, ag.TenantID).
-			Scan(&runnable).Error; err != nil {
-			return false, err
-		}
-		if runnable {
-			return true, nil
-		}
-	}
 	return false, nil
+}
+
+// purgeSoftDeletedAgentShares 在修改 custom_agents.tenant_id 之前清理已软删的历史 agent_shares 行，
+// 避免数据库外键约束（无 ON UPDATE CASCADE 时）因历史软删记录引用旧 source_tenant_id 报错。
+func purgeSoftDeletedAgentShares(tx *gorm.DB, agentID string, sourceTenantID uint64) error {
+	if !tx.Migrator().HasTable("agent_shares") || !tx.Migrator().HasColumn("agent_shares", "deleted_at") {
+		return nil
+	}
+	return tx.Unscoped().
+		Table("agent_shares").
+		Where("agent_id = ? AND source_tenant_id = ? AND deleted_at IS NOT NULL", agentID, sourceTenantID).
+		Delete(nil).Error
 }
 
 // OffboardMember 离职冻结与资产交接：置非活跃、写入令牌吊销水位、撤销令牌与
@@ -506,6 +506,11 @@ func (s *orgLifecycleService) OffboardMember(
 			}
 
 			if strategy == types.OffboardAssetStrategyTransfer {
+				if destTenantID != ag.TenantID {
+					if pErr := purgeSoftDeletedAgentShares(tx, ag.ID, ag.TenantID); pErr != nil {
+						return pErr
+					}
+				}
 				if err := tx.Model(&types.CustomAgent{}).
 					Where("id = ? AND tenant_id = ?", ag.ID, ag.TenantID).
 					Updates(map[string]any{
@@ -517,6 +522,11 @@ func (s *orgLifecycleService) OffboardMember(
 				}
 				result.TransferredAgentIDs = append(result.TransferredAgentIDs, ag.ID)
 			} else {
+				if root.ID != ag.TenantID {
+					if pErr := purgeSoftDeletedAgentShares(tx, ag.ID, ag.TenantID); pErr != nil {
+						return pErr
+					}
+				}
 				ag.Config.ArchivedReadOnly = true
 				if err := tx.Model(&types.CustomAgent{}).
 					Where("id = ? AND tenant_id = ?", ag.ID, ag.TenantID).
@@ -682,6 +692,7 @@ func (s *orgLifecycleService) TransferDepartment(
 			var existing types.TenantMember
 			findErr := tx.Unscoped().
 				Where("user_id = ? AND tenant_id = ?", target.ID, targetDept.ID).
+				Order("CASE WHEN deleted_at IS NULL THEN 0 ELSE 1 END, id DESC").
 				First(&existing).Error
 			switch {
 			case findErr == nil:
@@ -771,6 +782,11 @@ func (s *orgLifecycleService) TransferDepartment(
 				if shared {
 					result.PreservedAgentIDs = append(result.PreservedAgentIDs, ag.ID)
 					continue
+				}
+				if targetDept.ID != ag.TenantID {
+					if pErr := purgeSoftDeletedAgentShares(tx, ag.ID, ag.TenantID); pErr != nil {
+						return pErr
+					}
 				}
 				if err := tx.Model(&types.CustomAgent{}).
 					Where("id = ? AND tenant_id = ?", ag.ID, ag.TenantID).

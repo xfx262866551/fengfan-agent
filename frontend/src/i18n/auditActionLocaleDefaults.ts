@@ -28,6 +28,13 @@ const TENANT_MEMBER_AUDIT_ACTION_LABELS_EN: Record<string, string> = {
   'finops.budget_quota_deleted': 'Budget quota deleted',
   'org.member_offboarded': 'Member offboarded',
   'org.member_department_transferred': 'Member transferred department',
+  'department.join_request_approved': 'Department join request approved',
+  'department.join_request_rejected': 'Department join request rejected',
+  'department.disabled': 'Department disabled',
+  'department.enabled': 'Department enabled',
+  'department.manager_set': 'Department manager assigned',
+  'department.manager_unset': 'Department manager removed',
+  'security.agent_tool_whitelist': 'Agent tool whitelist updated',
   'audit.exported': 'Audit log exported',
   'audit.purged': 'Audit log purged',
 }

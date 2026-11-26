@@ -454,8 +454,13 @@ func (h *AuditLogHandler) purgeAuditLog(c *gin.Context, tenantID uint64, tenantS
 	var req auditPurgeRequest
 	if c.Request.Body != nil {
 		dec := json.NewDecoder(c.Request.Body)
-		if err := dec.Decode(&req); err != nil && err != io.EOF {
-			c.Error(errors.NewBadRequestError("请求体格式错误"))
+		if err := dec.Decode(&req); err != nil {
+			if err != io.EOF {
+				c.Error(errors.NewBadRequestError("请求体格式错误"))
+				return
+			}
+		} else if extraErr := dec.Decode(&struct{}{}); extraErr != io.EOF {
+			c.Error(errors.NewBadRequestError("请求体包含多余的非法字符"))
 			return
 		}
 	}

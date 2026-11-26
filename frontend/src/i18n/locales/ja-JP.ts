@@ -9832,6 +9832,13 @@ export default {
         'finops.budget_quota_deleted': '予算クォータを削除',
         'org.member_offboarded': '従業員を退職凍結',
         'org.member_department_transferred': '部署異動を実行',
+        'department.join_request_approved': '部署参加申請を承認',
+        'department.join_request_rejected': '部署参加申請を却下',
+        'department.disabled': '部署を無効化',
+        'department.enabled': '部署を有効化',
+        'department.manager_set': '部署管理者を指定',
+        'department.manager_unset': '部署管理者を解除',
+        'security.agent_tool_whitelist': 'エージェントツール許可リスト更新',
         'audit.exported': '監査ログをエクスポート',
         'audit.purged': '期限切れ監査ログを削除'
       },

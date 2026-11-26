@@ -62,6 +62,8 @@ test('SystemAuditLog translates tenant-scope audit actions and extended outcomes
   await flush()
   assert.equal((vm as any).auditScope, 'tenant')
   assert.equal((vm as any).formatAuditAction('org.member_offboarded'), '员工离职冻结')
+  assert.equal((vm as any).formatAuditAction('department.join_request_approved'), '批准入部申请')
+  assert.equal((vm as any).formatAuditAction('security.agent_tool_whitelist'), '更新智能体工具白名单')
   assert.equal((vm as any).formatAuditAction('audit.exported'), '导出审计日志')
   assert.equal((vm as any).formatAuditAction('rbac.member_added'), '新增成员')
   assert.equal((vm as any).formatAuditAction('system.setting_changed'), '系统设置变更')

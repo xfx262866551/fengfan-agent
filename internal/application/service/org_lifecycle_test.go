@@ -369,9 +369,11 @@ func TestOrgLifecycleTransferDepartmentSQLiteUniqueIndexRoundTripAndInactiveRevi
 	assert.Equal(t, uint64(11), resBack.TargetDepartmentID)
 
 	// Inactive historical row in target department (dept 12) must also revive to active instead of failing UNIQUE constraint.
-	require.NoError(t, h.db.Model(&types.TenantMember{}).
+	updRes := h.db.Unscoped().Model(&types.TenantMember{}).
 		Where("user_id = ? AND tenant_id = ?", "emp-a", uint64(12)).
-		Update("status", "suspended").Error)
+		Updates(map[string]any{"deleted_at": nil, "status": "suspended"})
+	require.NoError(t, updRes.Error)
+	assert.Equal(t, int64(1), updRes.RowsAffected)
 	resRevive, err := h.svc.TransferDepartment(ctx, adminCaller, "emp-a", &types.TransferDepartmentRequest{
 		TargetDepartmentID: 12,
 		Role:               "viewer",
@@ -545,6 +547,73 @@ func TestOrgLifecyclePreservesSharedAgentsAndRelocatesWikiTables(t *testing.T) {
 	for _, m := range members {
 		assert.NotEqual(t, "emp-a", m.UserID)
 	}
+}
+
+func TestOrgLifecycleCustomAgentWithDefaultRunnableByViewerAndSoftDeletedShare(t *testing.T) {
+	h := newLifecycleHarness(t)
+	ctx := context.Background()
+	adminCaller := types.Caller{TenantID: 1, UserID: "admin-1", Role: types.TenantRoleOwner}
+
+	// Match PG/SQLite production schema: runnable_by_viewer defaults to TRUE and agent_shares exists.
+	require.NoError(t, h.db.Exec(`
+		ALTER TABLE custom_agents ADD COLUMN runnable_by_viewer BOOLEAN NOT NULL DEFAULT 1;
+		CREATE TABLE IF NOT EXISTS agent_shares (
+			id TEXT PRIMARY KEY, agent_id TEXT, source_tenant_id INTEGER, organization_id TEXT,
+			shared_by_user_id TEXT, permission TEXT, deleted_at DATETIME
+		);
+	`).Error)
+
+	// Unshared custom agents with default runnable_by_viewer = 1 + a soft-deleted share row
+	require.NoError(t, h.db.Create(&types.CustomAgent{
+		ID: "ag-default-move", Name: "默认可运行迁移助手", TenantID: 11, CreatedBy: "emp-a",
+	}).Error)
+	require.NoError(t, h.db.Create(&types.CustomAgent{
+		ID: "ag-default-archive", Name: "默认可运行归档助手", TenantID: 11, CreatedBy: "emp-a",
+	}).Error)
+	require.NoError(t, h.db.Exec(`
+		INSERT INTO agent_shares (id, agent_id, source_tenant_id, organization_id, shared_by_user_id, permission, deleted_at)
+		VALUES
+			('sh-del-1', 'ag-default-move', 11, 'org-1', 'emp-a', 'viewer', CURRENT_TIMESTAMP),
+			('sh-del-2', 'ag-default-archive', 11, 'org-1', 'emp-a', 'viewer', CURRENT_TIMESTAMP)
+	`).Error)
+
+	// 1. Cross-department transfer moves both agents cleanly and purges soft-deleted share records.
+	trRes, err := h.svc.TransferDepartment(ctx, adminCaller, "emp-a", &types.TransferDepartmentRequest{
+		TargetDepartmentID: 12,
+	})
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"ag-default-move", "ag-default-archive"}, trRes.MovedCustomAgentIDs)
+	assert.Empty(t, trRes.PreservedAgentIDs)
+
+	var delCount int64
+	require.NoError(t, h.db.Raw("SELECT count(*) FROM agent_shares WHERE id IN ('sh-del-1', 'sh-del-2')").Scan(&delCount).Error)
+	assert.Equal(t, int64(0), delCount)
+
+	// 2. Offboard transfer hands ag-default-move cleanly to emp-b in dept 12.
+	require.NoError(t, h.db.Model(&types.CustomAgent{}).Where("id = ?", "ag-default-archive").Update("created_by", "other-owner").Error)
+	offTransfer, err := h.svc.OffboardMember(ctx, adminCaller, "emp-a", &types.OffboardMemberRequest{
+		AssetStrategy: types.OffboardAssetStrategyTransfer,
+		TargetUserID:  "emp-b",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"ag-default-move"}, offTransfer.TransferredAgentIDs)
+	assert.Empty(t, offTransfer.PreservedAgentIDs)
+
+	// 3. Offboard archive sets dept-mgr's default runnable_by_viewer=1 agent to read-only under root 1.
+	require.NoError(t, h.db.Create(&types.CustomAgent{
+		ID: "ag-mgr-archive", Name: "主管离职归档助手", TenantID: 11, CreatedBy: "dept-mgr",
+	}).Error)
+	offArchive, err := h.svc.OffboardMember(ctx, adminCaller, "dept-mgr", &types.OffboardMemberRequest{
+		AssetStrategy: types.OffboardAssetStrategyArchive,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"ag-mgr-archive"}, offArchive.ArchivedAgentIDs)
+	assert.Empty(t, offArchive.PreservedAgentIDs)
+
+	var archived types.CustomAgent
+	require.NoError(t, h.db.Where("id = ?", "ag-mgr-archive").First(&archived).Error)
+	assert.Equal(t, uint64(1), archived.TenantID)
+	assert.True(t, archived.Config.ArchivedReadOnly)
 }
 
 func requireForbiddenError(t *testing.T, err error) {

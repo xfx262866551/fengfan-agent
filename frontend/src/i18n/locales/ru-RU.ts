@@ -736,6 +736,13 @@ export default {
         'finops.budget_quota_deleted': 'Квота бюджета удалена',
         'org.member_offboarded': 'Сотрудник уволен и заблокирован',
         'org.member_department_transferred': 'Сотрудник переведён в другой отдел',
+        'department.join_request_approved': 'Заявка на вступление в отдел одобрена',
+        'department.join_request_rejected': 'Заявка на вступление в отдел отклонена',
+        'department.disabled': 'Отдел отключён',
+        'department.enabled': 'Отдел включён',
+        'department.manager_set': 'Назначен руководитель отдела',
+        'department.manager_unset': 'Снят руководитель отдела',
+        'security.agent_tool_whitelist': 'Обновлён белый список инструментов агента',
         'audit.exported': 'Экспорт журнала аудита',
         'audit.purged': 'Очистка устаревшего аудита'
       },

@@ -160,6 +160,7 @@ type localEntry struct {
 type localLimiter struct {
 	entries    sync.Map // key -> *localEntry
 	entryCount atomic.Int64
+	evicting   atomic.Bool
 	maxEntries int64
 }
 
@@ -168,6 +169,11 @@ func newLocalLimiter() *localLimiter {
 }
 
 func (l *localLimiter) evictForCapacityLocked(window time.Duration) {
+	if !l.evicting.CompareAndSwap(false, true) {
+		return
+	}
+	defer l.evicting.Store(false)
+
 	cutoff := time.Now().Add(-window)
 	l.entries.Range(func(key, val any) bool {
 		entry := val.(*localEntry)
@@ -196,9 +202,17 @@ func (l *localLimiter) evictForCapacityLocked(window time.Duration) {
 	if maxCap <= 0 || l.entryCount.Load() < maxCap {
 		return
 	}
-	// If still at/above capacity with non-expired entries, evict oldest buckets to bound memory.
+	// If still at/above capacity with active buckets, evict a 10% batch to avoid per-request thrash.
+	dropBatch := maxCap / 10
+	if dropBatch < 1 {
+		dropBatch = 1
+	}
+	targetCap := maxCap - dropBatch
+	if targetCap < 0 {
+		targetCap = 0
+	}
 	l.entries.Range(func(key, val any) bool {
-		if l.entryCount.Load() < maxCap {
+		if l.entryCount.Load() <= targetCap {
 			return false
 		}
 		entry := val.(*localEntry)

@@ -24,6 +24,7 @@ const watermarkState = reactive<WatermarkRuntimeState>({
 })
 
 let inflightLoad: Promise<WatermarkRuntimeState> | null = null
+let loadEpoch = 0
 
 export async function loadWatermarkSetting(
   force = false,
@@ -39,9 +40,13 @@ export async function loadWatermarkSetting(
   if (inflightLoad && !force) {
     return inflightLoad
   }
+  const epoch = ++loadEpoch
   watermarkState.loading = true
   inflightLoad = getSecurityWatermark()
     .then((resp) => {
+      if (epoch !== loadEpoch) {
+        return watermarkState
+      }
       if (resp?.success && resp.data) {
         watermarkState.enabled = Boolean(resp.data.enabled)
         watermarkState.displayName = resp.data.display_name || ''
@@ -54,24 +59,30 @@ export async function loadWatermarkSetting(
     })
     .catch(() => watermarkState)
     .finally(() => {
-      watermarkState.loading = false
-      inflightLoad = null
+      if (epoch === loadEpoch) {
+        watermarkState.loading = false
+        inflightLoad = null
+      }
     })
   return inflightLoad
 }
 
 export async function setWatermarkEnabled(enabled: boolean): Promise<boolean> {
+  const epoch = ++loadEpoch
   const resp = await updateSecurityWatermark(enabled)
   if (!resp?.success) {
     throw new Error(resp?.message || 'Failed to update watermark setting')
   }
-  watermarkState.enabled = Boolean(resp.data?.enabled ?? enabled)
-  watermarkState.loadedAt = Date.now()
-  watermarkState.loaded = true
+  if (epoch === loadEpoch) {
+    watermarkState.enabled = Boolean(resp.data?.enabled ?? enabled)
+    watermarkState.loadedAt = Date.now()
+    watermarkState.loaded = true
+  }
   return watermarkState.enabled
 }
 
 export function resetWatermarkState(): void {
+  loadEpoch++
   watermarkState.enabled = false
   watermarkState.displayName = ''
   watermarkState.email = ''

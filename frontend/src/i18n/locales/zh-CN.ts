@@ -736,6 +736,13 @@ export default {
         'finops.budget_quota_deleted': '删除预算配额',
         'org.member_offboarded': '员工离职冻结',
         'org.member_department_transferred': '员工跨部门调岗',
+        'department.join_request_approved': '批准入部申请',
+        'department.join_request_rejected': '拒绝入部申请',
+        'department.disabled': '停用部门',
+        'department.enabled': '恢复部门',
+        'department.manager_set': '指定部门管理者',
+        'department.manager_unset': '移除部门管理者',
+        'security.agent_tool_whitelist': '更新智能体工具白名单',
         'audit.exported': '导出审计日志',
         'audit.purged': '清理过期审计日志'
       },
