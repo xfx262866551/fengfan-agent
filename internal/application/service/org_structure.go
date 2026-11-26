@@ -767,10 +767,16 @@ func (s *orgStructureService) CreateJoinRequest(
 		if summary == "" {
 			summary = "申请加入部门"
 		}
+		dispatchTenantID := uint64(0)
+		if s.tenantRepo != nil {
+			if root, rErr := s.tenantRepo.GetCompanyRootTenant(ctx); rErr == nil && root != nil {
+				dispatchTenantID = root.ID
+			}
+		}
 		if dErr := s.approvalDispatcher.DispatchApprovalCard(ctx, DispatchApprovalCardRequest{
 			ApprovalType:  types.IMApprovalTypeJoinRequest,
 			BusinessID:    req.ID,
-			TenantID:      departmentID,
+			TenantID:      dispatchTenantID,
 			Title:         "入部申请审批",
 			Summary:       summary,
 			ApplicantName: applicantName,

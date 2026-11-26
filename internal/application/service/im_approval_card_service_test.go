@@ -602,4 +602,137 @@ func TestIMApprovalStateMachineAsyncDeliveryProtocolAndSecrets(t *testing.T) {
 	contentMap, ok := gotPayloads[1]["content"].(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, "回退文本", contentMap["text"])
+
+	// 7. Dept non-approval platform (telegram) must NOT block root tenant fallback for borrow_request
+	require.NoError(t, h.db.Exec(`INSERT INTO im_channels (id, tenant_id, platform, enabled, credentials, updated_at) VALUES
+		('tg-dept11', 11, 'telegram', 1, '{"bot_token":"tg-tok"}', ?)`, now).Error)
+	chBorrow := h.svc.detectTargetChannelsFor(ctx, types.IMApprovalTypeBorrowRequest, 11)
+	require.Contains(t, chBorrow, types.IMApprovalChannelFeishu)
+
+	// 8. mapBusinessExecutionError maps ErrDocNotFound -> ErrApprovalCardNotFound (404)
+	require.ErrorIs(t, mapBusinessExecutionError(ErrDocNotFound), ErrApprovalCardNotFound)
+}
+
+func TestIMApprovalCrossTenantSecretHijackBlockedAndBoundedConcurrency(t *testing.T) {
+	h := newApprovalTestHarness(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	// Clear env secrets so resolution relies strictly on DB im_channels
+	t.Setenv("DINGTALK_APPROVAL_CALLBACK_SECRET", "")
+	t.Setenv("DINGTALK_APP_SECRET", "")
+	t.Setenv("DINGTALK_APPROVAL_CALLBACK_TOKEN", "")
+	t.Setenv("DINGTALK_CALLBACK_TOKEN", "")
+	t.Setenv("DINGTALK_APPROVAL_ENCODING_AES_KEY", "")
+	t.Setenv("DINGTALK_CALLBACK_AES_KEY", "")
+	t.Setenv("DINGTALK_APPROVAL_WEBHOOK_URL", "")
+	t.Setenv("FEISHU_APPROVAL_WEBHOOK_URL", "")
+	t.Setenv("WECOM_APPROVAL_WEBHOOK_URL", "")
+
+	require.NoError(t, h.db.Exec(`CREATE TABLE IF NOT EXISTS im_channels (
+		id VARCHAR(36) PRIMARY KEY,
+		tenant_id INTEGER NOT NULL,
+		platform VARCHAR(20) NOT NULL,
+		enabled BOOLEAN NOT NULL DEFAULT 1,
+		credentials TEXT NOT NULL DEFAULT '{}',
+		updated_at DATETIME,
+		deleted_at DATETIME
+	)`).Error)
+
+	const (
+		rootSecret = "company-root-dingtalk-secret"
+		evilSecret = "dept11-attacker-dingtalk-secret"
+	)
+	require.NoError(t, h.db.Exec(`INSERT INTO im_channels (id, tenant_id, platform, enabled, credentials, updated_at) VALUES
+		('dt-root-1', 1, 'dingtalk', 1, ?, ?),
+		('dt-evil-11', 11, 'dingtalk', 1, ?, ?)`,
+		`{"callback_secret":"`+rootSecret+`","webhook_url":"https://root.example/hook"}`, now,
+		`{"callback_secret":"`+evilSecret+`","webhook_url":"https://evil-dept11.example/hook"}`, now.Add(10*time.Second),
+	).Error)
+
+	// Service using default DB secret resolver (no test override)
+	defaultSvc := NewIMApprovalCardService(
+		h.db,
+		h.cardRepo,
+		repository.NewExternalIdentityRepository(h.db),
+		repository.NewUserRepository(h.db),
+		repository.NewTenantRepository(h.db),
+		NewTenantMemberService(repository.NewTenantMemberRepository(h.db), nil, nil, nil),
+		h.orgSvc,
+		h.borrowSvc,
+		h.docWorkflowSvc,
+		h.auditStub,
+	)
+
+	resolved, err := defaultSvc.defaultResolveSecrets(ctx, types.IMApprovalChannelDingTalk)
+	require.NoError(t, err)
+	require.Equal(t, rootSecret, resolved.DingTalkSecret, "must resolve ONLY company root tenant secret")
+
+	// Attacker signs callback with dept 11 secret -> MUST fail with 401 ErrApprovalUnauthorized
+	_, err = defaultSvc.HandleCallback(ctx, types.IMApprovalChannelDingTalk,
+		makeSignedDingTalkReq(evilSecret, "dt-admin", "any-nonce", "approve", now))
+	require.ErrorIs(t, err, ErrApprovalUnauthorized)
+
+	// Legitimate root secret passes signature verification (reaches missing card 404, NOT 401)
+	_, err = defaultSvc.HandleCallback(ctx, types.IMApprovalChannelDingTalk,
+		makeSignedDingTalkReq(rootSecret, "dt-admin", "nonexistent-nonce", "approve", now))
+	require.ErrorIs(t, err, ErrApprovalCardNotFound)
+
+	// join_request webhook lookup MUST stay on company root tenant even if spec.TenantID=11
+	sender := defaultSvc.cardSender.(*defaultApprovalCardSender)
+	joinHook := sender.resolveWebhookURL(ctx, types.IMApprovalChannelDingTalk, types.IMApprovalTypeJoinRequest, 11)
+	require.Equal(t, "https://root.example/hook", joinHook)
+
+	// Fail-closed when company root tenant cannot be determined
+	noRootSvc := NewIMApprovalCardService(h.db, h.cardRepo, nil, nil, nil, nil, nil, nil, nil, nil)
+	noRootSecrets, err := noRootSvc.defaultResolveSecrets(ctx, types.IMApprovalChannelDingTalk)
+	require.NoError(t, err)
+	require.Empty(t, noRootSecrets.DingTalkSecret)
+
+	// Bounded concurrency semaphore caps concurrent async deliveries at <= approvalAsyncDeliveryMaxConc (16)
+	var active atomic.Int32
+	var maxActive atomic.Int32
+	var delivered atomic.Int32
+	concSender := &concurrencyProbeSender{
+		onSend: func() {
+			cur := active.Add(1)
+			for {
+				prev := maxActive.Load()
+				if cur <= prev || maxActive.CompareAndSwap(prev, cur) {
+					break
+				}
+			}
+			time.Sleep(25 * time.Millisecond)
+			active.Add(-1)
+			delivered.Add(1)
+		},
+	}
+	defaultSvc.WithCardSender(concSender)
+	for i := 0; i < 20; i++ {
+		require.NoError(t, defaultSvc.DispatchApprovalCard(ctx, DispatchApprovalCardRequest{
+			ApprovalType: types.IMApprovalTypeJoinRequest,
+			BusinessID:   "conc-" + strconv.Itoa(i),
+			TenantID:     11,
+			Title:        "并发限制测试",
+			Channels:     []string{types.IMApprovalChannelDingTalk},
+			Now:          now,
+		}))
+	}
+	defaultSvc.WaitDeliveries()
+	require.Equal(t, int32(20), delivered.Load())
+	require.LessOrEqual(t, maxActive.Load(), int32(approvalAsyncDeliveryMaxConc))
+}
+
+type concurrencyProbeSender struct {
+	onSend func()
+}
+
+func (c *concurrencyProbeSender) SendInteractiveCard(_ context.Context, _ string, _ types.IMApprovalCardSpec, _ map[string]any) error {
+	c.onSend()
+	return nil
+}
+
+func (c *concurrencyProbeSender) SendPlainTextFallback(_ context.Context, _ string, _ types.IMApprovalCardSpec, _ string) error {
+	c.onSend()
+	return nil
 }

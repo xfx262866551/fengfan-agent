@@ -27,10 +27,11 @@ import (
 )
 
 const (
-	defaultApprovalCardTTL     = 7 * 24 * time.Hour
-	approvalFinalizeTimeout    = 5 * time.Second
-	approvalAsyncDeliveryTime  = 10 * time.Second
-	approvalResponsePreviewCap = 64 * 1024
+	defaultApprovalCardTTL       = 7 * 24 * time.Hour
+	approvalFinalizeTimeout      = 5 * time.Second
+	approvalAsyncDeliveryTime    = 10 * time.Second
+	approvalAsyncDeliveryMaxConc = 16
+	approvalResponsePreviewCap   = 64 * 1024
 )
 
 var (
@@ -93,6 +94,7 @@ type IMApprovalCardService struct {
 	secretResolver ApprovalSecretResolver
 	cardSender     ApprovalCardSender
 	deliverWG      sync.WaitGroup
+	deliverSem     chan struct{}
 }
 
 // NewIMApprovalCardService constructs IMApprovalCardService.
@@ -121,6 +123,7 @@ func NewIMApprovalCardService(
 		borrowSvc:      borrowSvc,
 		docWorkflowSvc: docWorkflowSvc,
 		auditSvc:       auditSvc,
+		deliverSem:     make(chan struct{}, approvalAsyncDeliveryMaxConc),
 	}
 	svc.secretResolver = svc.defaultResolveSecrets
 	svc.cardSender = &defaultApprovalCardSender{
@@ -166,15 +169,19 @@ func (s *IMApprovalCardService) DispatchApprovalCard(ctx context.Context, req Di
 	if now.IsZero() {
 		now = time.Now()
 	}
+	targetTenantID := req.TenantID
+	if req.ApprovalType == types.IMApprovalTypeJoinRequest {
+		targetTenantID = s.companyRootTenantID(ctx)
+	}
 	channels := req.Channels
 	if len(channels) == 0 {
-		channels = s.detectTargetChannels(ctx, req.TenantID)
+		channels = s.detectTargetChannelsFor(ctx, req.ApprovalType, targetTenantID)
 	}
 	if len(channels) == 0 {
 		fallbackSpec := types.IMApprovalCardSpec{
 			ApprovalType:  req.ApprovalType,
 			BusinessID:    req.BusinessID,
-			TenantID:      req.TenantID,
+			TenantID:      targetTenantID,
 			Title:         req.Title,
 			Summary:       req.Summary,
 			ApplicantName: req.ApplicantName,
@@ -204,7 +211,7 @@ func (s *IMApprovalCardService) DispatchApprovalCard(ctx context.Context, req Di
 			Channel:      ch,
 			ApprovalType: req.ApprovalType,
 			BusinessID:   req.BusinessID,
-			TenantID:     req.TenantID,
+			TenantID:     targetTenantID,
 			Status:       types.IMApprovalStatusPending,
 			ExpiresAt:    expiresAt,
 		}
@@ -222,7 +229,7 @@ func (s *IMApprovalCardService) DispatchApprovalCard(ctx context.Context, req Di
 			Channel:       ch,
 			ApprovalType:  req.ApprovalType,
 			BusinessID:    req.BusinessID,
-			TenantID:      req.TenantID,
+			TenantID:      targetTenantID,
 			Title:         req.Title,
 			Summary:       req.Summary,
 			ApplicantName: req.ApplicantName,
@@ -261,6 +268,16 @@ func (s *IMApprovalCardService) launchAsyncDelivery(
 		defer s.deliverWG.Done()
 		deliveryCtx, cancel := context.WithTimeout(baseCtx, approvalAsyncDeliveryTime)
 		defer cancel()
+		if s.deliverSem != nil {
+			select {
+			case s.deliverSem <- struct{}{}:
+				defer func() { <-s.deliverSem }()
+			case <-deliveryCtx.Done():
+				logger.Warnf(deliveryCtx, "[im-approval] async delivery concurrency gate timed out channel=%s biz=%s",
+					channel, spec.BusinessID)
+				return
+			}
+		}
 		defer func() {
 			if r := recover(); r != nil {
 				logger.Errorf(deliveryCtx, "[im-approval] async delivery panic recovered channel=%s biz=%s panic=%v",
@@ -592,6 +609,9 @@ func mapBusinessExecutionError(err error) error {
 	if errors.Is(err, ErrDocForbidden) {
 		return ErrApprovalForbidden
 	}
+	if errors.Is(err, ErrDocNotFound) {
+		return ErrApprovalCardNotFound
+	}
 	if appErr, ok := werrors.IsAppError(err); ok {
 		switch appErr.Code {
 		case werrors.ErrForbidden:
@@ -641,7 +661,21 @@ func (s *IMApprovalCardService) recordCallbackAudit(
 	})
 }
 
+func (s *IMApprovalCardService) companyRootTenantID(ctx context.Context) uint64 {
+	if s == nil || s.tenantRepo == nil {
+		return 0
+	}
+	if root, err := s.tenantRepo.GetCompanyRootTenant(ctx); err == nil && root != nil && root.ID > 0 {
+		return root.ID
+	}
+	return 0
+}
+
 func (s *IMApprovalCardService) detectTargetChannels(ctx context.Context, tenantID uint64) []string {
+	return s.detectTargetChannelsFor(ctx, "", tenantID)
+}
+
+func (s *IMApprovalCardService) detectTargetChannelsFor(ctx context.Context, approvalType string, tenantID uint64) []string {
 	seen := make(map[string]bool)
 	var out []string
 	add := func(ch string) {
@@ -652,25 +686,37 @@ func (s *IMApprovalCardService) detectTargetChannels(ctx context.Context, tenant
 		}
 	}
 
+	approvalChannels := []string{
+		types.IMApprovalChannelDingTalk,
+		types.IMApprovalChannelFeishu,
+		types.IMApprovalChannelWeCom,
+	}
+
 	if s.db != nil {
 		queryTenant := func(tid uint64) int {
+			if tid == 0 {
+				return 0
+			}
 			var rows []imChannelRow
-			q := s.db.WithContext(ctx).Table("im_channels").Where("enabled = ? AND deleted_at IS NULL", true)
-			if tid > 0 {
-				q = q.Where("tenant_id = ?", tid)
+			err := s.db.WithContext(ctx).Table("im_channels").
+				Where("tenant_id = ? AND platform IN ? AND enabled = ? AND deleted_at IS NULL", tid, approvalChannels, true).
+				Find(&rows).Error
+			if err != nil {
+				return 0
 			}
-			if err := q.Find(&rows).Error; err == nil {
-				for _, r := range rows {
-					add(r.Platform)
-				}
-				return len(rows)
+			for _, r := range rows {
+				add(r.Platform)
 			}
-			return 0
+			return len(rows)
 		}
-		matched := queryTenant(tenantID)
-		if matched == 0 && tenantID > 0 && s.tenantRepo != nil {
-			if root, err := s.tenantRepo.GetCompanyRootTenant(ctx); err == nil && root != nil && root.ID > 0 && root.ID != tenantID {
-				queryTenant(root.ID)
+
+		rootID := s.companyRootTenantID(ctx)
+		if approvalType == types.IMApprovalTypeJoinRequest {
+			queryTenant(rootID)
+		} else {
+			matched := queryTenant(tenantID)
+			if matched == 0 && rootID > 0 && rootID != tenantID {
+				queryTenant(rootID)
 			}
 		}
 	}
@@ -735,12 +781,13 @@ func (s *IMApprovalCardService) defaultResolveSecrets(
 	if isCompleteChannelSecrets(channel, envSecrets) {
 		return envSecrets, nil
 	}
-	if s.db == nil {
+	rootID := s.companyRootTenantID(ctx)
+	if s.db == nil || rootID == 0 {
 		return approvalcard.ApprovalChannelSecrets{}, nil
 	}
 	var rows []imChannelRow
 	if err := s.db.WithContext(ctx).Table("im_channels").
-		Where("platform = ? AND enabled = ? AND deleted_at IS NULL", channel, true).
+		Where("tenant_id = ? AND platform = ? AND enabled = ? AND deleted_at IS NULL", rootID, channel, true).
 		Order("updated_at DESC").
 		Limit(20).
 		Find(&rows).Error; err != nil {
@@ -852,7 +899,7 @@ func (d *defaultApprovalCardSender) client() *http.Client {
 	return secutils.NewSSRFSafeHTTPClient(cfg)
 }
 
-func (d *defaultApprovalCardSender) resolveWebhookURL(ctx context.Context, channel string, tenantID uint64) string {
+func (d *defaultApprovalCardSender) resolveWebhookURL(ctx context.Context, channel, approvalType string, tenantID uint64) string {
 	switch channel {
 	case types.IMApprovalChannelDingTalk:
 		if u := strings.TrimSpace(os.Getenv("DINGTALK_APPROVAL_WEBHOOK_URL")); u != "" {
@@ -871,12 +918,16 @@ func (d *defaultApprovalCardSender) resolveWebhookURL(ctx context.Context, chann
 		return ""
 	}
 	lookup := func(tid uint64) string {
-		var rows []imChannelRow
-		q := d.db.WithContext(ctx).Table("im_channels").Where("platform = ? AND enabled = ? AND deleted_at IS NULL", channel, true)
-		if tid > 0 {
-			q = q.Where("tenant_id = ?", tid)
+		if tid == 0 {
+			return ""
 		}
-		if err := q.Order("updated_at DESC").Limit(5).Find(&rows).Error; err != nil {
+		var rows []imChannelRow
+		err := d.db.WithContext(ctx).Table("im_channels").
+			Where("tenant_id = ? AND platform = ? AND enabled = ? AND deleted_at IS NULL", tid, channel, true).
+			Order("updated_at DESC").
+			Limit(5).
+			Find(&rows).Error
+		if err != nil {
 			return ""
 		}
 		for _, r := range rows {
@@ -893,13 +944,21 @@ func (d *defaultApprovalCardSender) resolveWebhookURL(ctx context.Context, chann
 		}
 		return ""
 	}
+
+	var rootID uint64
+	if d.tenantRepo != nil {
+		if root, err := d.tenantRepo.GetCompanyRootTenant(ctx); err == nil && root != nil && root.ID > 0 {
+			rootID = root.ID
+		}
+	}
+	if approvalType == types.IMApprovalTypeJoinRequest {
+		return lookup(rootID)
+	}
 	if u := lookup(tenantID); u != "" {
 		return u
 	}
-	if tenantID > 0 && d.tenantRepo != nil {
-		if root, err := d.tenantRepo.GetCompanyRootTenant(ctx); err == nil && root != nil && root.ID > 0 && root.ID != tenantID {
-			return lookup(root.ID)
-		}
+	if rootID > 0 && rootID != tenantID {
+		return lookup(rootID)
 	}
 	return ""
 }
@@ -907,7 +966,7 @@ func (d *defaultApprovalCardSender) resolveWebhookURL(ctx context.Context, chann
 func (d *defaultApprovalCardSender) SendInteractiveCard(
 	ctx context.Context, channel string, spec types.IMApprovalCardSpec, payload map[string]any,
 ) error {
-	webhookURL := d.resolveWebhookURL(ctx, channel, spec.TenantID)
+	webhookURL := d.resolveWebhookURL(ctx, channel, spec.ApprovalType, spec.TenantID)
 	if webhookURL == "" {
 		return fmt.Errorf("no interactive webhook URL configured for channel %s", channel)
 	}
@@ -955,7 +1014,7 @@ func (d *defaultApprovalCardSender) SendInteractiveCard(
 func (d *defaultApprovalCardSender) SendPlainTextFallback(
 	ctx context.Context, channel string, spec types.IMApprovalCardSpec, text string,
 ) error {
-	webhookURL := d.resolveWebhookURL(ctx, channel, spec.TenantID)
+	webhookURL := d.resolveWebhookURL(ctx, channel, spec.ApprovalType, spec.TenantID)
 	if webhookURL == "" {
 		logger.Infof(ctx, "[im-approval-fallback] channel=%s type=%s biz=%s deliver=false (fallback log): %s",
 			channel, spec.ApprovalType, spec.BusinessID, strings.ReplaceAll(text, "\n", " | "))

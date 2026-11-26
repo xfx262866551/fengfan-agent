@@ -114,6 +114,22 @@ func TestSanitizeHealthErrorRedactsSecrets(t *testing.T) {
 			raw:       "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.secret",
 			forbidden: []string{"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"},
 		},
+		{
+			raw:       `{"api_key":"truncated_secret_999`,
+			forbidden: []string{"truncated_secret_999"},
+		},
+		{
+			raw:       `host=10.0.0.1 password='truncated_123`,
+			forbidden: []string{"truncated_123"},
+		},
+		{
+			raw:       `upstream returned {\"api_key\":\"escSec1\",\"password\":\"escSec2\",\"host\":\"10.0.0.1\"}`,
+			forbidden: []string{"escSec1", "escSec2"},
+		},
+		{
+			raw:       `{\"api_key\":\"escTrunc999`,
+			forbidden: []string{"escTrunc999"},
+		},
 	}
 	for _, tc := range cases {
 		sanitized := SanitizeHealthError(tc.raw)
@@ -121,6 +137,9 @@ func TestSanitizeHealthErrorRedactsSecrets(t *testing.T) {
 			require.NotContains(t, sanitized, f, "raw=%q", tc.raw)
 		}
 	}
+
+	preserved := SanitizeHealthError("skipping unhealthy skill_runner on primary_key")
+	require.Equal(t, "skipping unhealthy skill_runner on primary_key", preserved)
 
 	known := "s3cr3t!@#pass"
 	scrubbed := SanitizeHealthErrorWithSecrets("failed with "+known+" and escaped "+url.QueryEscape(known), known)

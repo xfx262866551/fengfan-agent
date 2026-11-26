@@ -33,24 +33,26 @@ _SEC_KEY_PAT = (
 )
 
 SECRET_LEAK_RE = re.compile(
-    rf'(?:"{_SEC_KEY_PAT}"\s*:\s*"(?!\*\*\*")(?:[^"\\]|\\.)+"|'
-    rf"\b{_SEC_KEY_PAT}\s*[=:]\s*'(?!\*\*\*')(?:[^'\\]|\\.)+'|"
-    rf'\b{_SEC_KEY_PAT}\s*[=:]\s*"(?!\*\*\*")(?:[^"\\]|\\.)+"|'
-    rf"\b{_SEC_KEY_PAT}\s*[=:]\s*(?!\*\*\*(?:\s|$|,|;|\"|'|}}|\])|Bearer\b|Basic\b)[^\s,;\"'}}\]]+|"
+    rf'(?i:"{_SEC_KEY_PAT}"\s*:\s*"(?!\*\*\*")(?:[^"\\]|\\.)+(?:"|\\?$))|'
+    rf'(?i:\\"{_SEC_KEY_PAT}\\"\s*:\s*\\"(?!\*\*\*\\")(?:[^"\\]|\\[^"])+(?:\\"|\\?$))|'
+    rf"(?i:\b{_SEC_KEY_PAT}\s*[=:]\s*'(?!\*\*\*')(?:[^'\\]|\\.)+(?:'|\\?$))|"
+    rf'(?i:\b{_SEC_KEY_PAT}\s*[=:]\s*"(?!\*\*\*")(?:[^"\\]|\\.)+(?:"|\\?$))|'
+    rf"(?i:\b{_SEC_KEY_PAT}\s*[=:]\s*(?!\*\*\*(?:\s|$|,|;|\"|'|}}|\])|Bearer\b|Basic\b)[^\s,;\"'}}\]]+)|"
     r"[a-zA-Z][a-zA-Z0-9+.-]*://(?:[^\s@\"']*):(?!\*\*\*@)[^\s\"']+@(?:[A-Za-z0-9._-]+(?::\d+)?|\[[0-9a-fA-F:]+\](?::\d+)?)|"
     r"(?:^|[\s\"',;(])(?:[^\s\"',;():]*):(?!\*\*\*@)[^\s\"']+@[a-zA-Z][a-zA-Z0-9_-]*\([^)]*\)|"
-    r"\b(?:sk|pk|rk|ghp|xoxb|xoxp|eyJ)[A-Za-z0-9._-]{6,}\b|"
-    r"\b(?:Bearer|Basic)\s+(?!\*\*\*(?:\s|$))[A-Za-z0-9._~+/=-]{6,})",
-    re.IGNORECASE,
+    r"\b(?:(?:sk|pk|rk)[-_]|ghp_|xox[bp]-|eyJ)[A-Za-z0-9._-]{6,}\b|"
+    r"(?i:\b(?:Bearer|Basic)\s+(?!\*\*\*(?:\s|$))[A-Za-z0-9._~+/=-]{6,})"
 )
 
-_SANITIZE_JSON_RE = re.compile(rf'(?i)("{_SEC_KEY_PAT}"\s*:\s*)"(?:[^"\\]|\\.)*"')
-_SANITIZE_SQ_RE = re.compile(rf"(?i)\b({_SEC_KEY_PAT}\s*[=:]\s*)'(?:[^'\\]|\\.)*'")
-_SANITIZE_DQ_RE = re.compile(rf'(?i)\b({_SEC_KEY_PAT}\s*[=:]\s*)"(?:[^"\\]|\\.)*"')
+_SANITIZE_ESC_JSON_RE = re.compile(rf'(?i)(\\"{_SEC_KEY_PAT}\\"\s*:\s*)\\"(?:[^"\\]|\\[^"])*(?:\\"|\\?$)')
+_SANITIZE_JSON_RE = re.compile(rf'(?i)("{_SEC_KEY_PAT}"\s*:\s*)"(?:[^"\\]|\\.)*(?:"|\\?$)')
+_SANITIZE_SQ_RE = re.compile(rf"(?i)\b({_SEC_KEY_PAT}\s*[=:]\s*)'(?:[^'\\]|\\.)*(?:'|\\?$)")
+_SANITIZE_DQ_RE = re.compile(rf'(?i)\b({_SEC_KEY_PAT}\s*[=:]\s*)"(?:[^"\\]|\\.)*(?:"|\\?$)')
 _SANITIZE_URL_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://)([^\s'\"`]*):([^\s'\"`]+)@([A-Za-z0-9._-]+(?::\d+)?|\[[0-9a-fA-F:]+\](?::\d+)?)")
 _SANITIZE_MYSQL_RE = re.compile(r"(?i)(^|[\s'\"`,;(])([^\s'\"`,;():]*):([^\s'\"`]+)@([a-zA-Z][a-zA-Z0-9_-]*\([^)]*\))")
 _SANITIZE_AUTH_RE = re.compile(r"(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+")
 _SANITIZE_KV_RE = re.compile(rf"(?i)\b({_SEC_KEY_PAT}\s*[=:]\s*)([^\s,;'\"}}\]]+)")
+_SANITIZE_PREFIX_RE = re.compile(r"\b(?:(?:sk|pk|rk)[-_]|ghp_|xox[bp]-|eyJ)[A-Za-z0-9._-]{6,}\b")
 
 
 def sanitize_secret_text(text: str, extra_secrets: list[str] | None = None) -> str:
@@ -60,6 +62,7 @@ def sanitize_secret_text(text: str, extra_secrets: list[str] | None = None) -> s
             s = s.replace(sec, "***")
             s = s.replace(urllib.parse.quote(sec, safe=""), "***")
             s = s.replace(urllib.parse.quote_plus(sec), "***")
+    s = _SANITIZE_ESC_JSON_RE.sub(r'\1\\"***\\"', s)
     s = _SANITIZE_JSON_RE.sub(r'\1"***"', s)
     s = _SANITIZE_SQ_RE.sub(r"\1'***'", s)
     s = _SANITIZE_DQ_RE.sub(r'\1"***"', s)
@@ -67,7 +70,58 @@ def sanitize_secret_text(text: str, extra_secrets: list[str] | None = None) -> s
     s = _SANITIZE_MYSQL_RE.sub(r"\1***:***@\4", s)
     s = _SANITIZE_AUTH_RE.sub(r"\1 ***", s)
     s = _SANITIZE_KV_RE.sub(r"\1***", s)
+    s = _SANITIZE_PREFIX_RE.sub("***", s)
     return s
+
+
+def _split_pg_dsn_password(pg_dsn: str) -> tuple[str, str, list[str]]:
+    """Strip password from PostgreSQL URI/libpq DSN so psql never receives plaintext in argv."""
+    secrets: list[str] = []
+    if "://" in pg_dsn:
+        try:
+            parts = urllib.parse.urlsplit(pg_dsn)
+            if parts.password is not None:
+                raw_pw = parts.password
+                dec_pw = urllib.parse.unquote(raw_pw)
+                secrets = [s for s in (raw_pw, dec_pw) if s]
+                user_part = parts.username or ""
+                host_part = parts.hostname or ""
+                if ":" in host_part and not host_part.startswith("["):
+                    host_part = f"[{host_part}]"
+                port_part = f":{parts.port}" if parts.port is not None else ""
+                auth_prefix = f"{user_part}@" if user_part else ""
+                netloc = f"{auth_prefix}{host_part}{port_part}"
+                safe_dsn = urllib.parse.urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
+                return safe_dsn, dec_pw, secrets
+            return pg_dsn, "", []
+        except ValueError:
+            m = re.match(r"^([a-zA-Z][a-zA-Z0-9+.-]*://)([^\s@:]*):([^\s@]+)@(.+)$", pg_dsn)
+            if m:
+                raw_pw = m.group(3)
+                dec_pw = urllib.parse.unquote(raw_pw)
+                secrets = [s for s in (raw_pw, dec_pw) if s]
+                user_prefix = f"{m.group(2)}@" if m.group(2) else ""
+                safe_dsn = f"{m.group(1)}{user_prefix}{m.group(4)}"
+                return safe_dsn, dec_pw, secrets
+            return pg_dsn, "", []
+
+    m = re.search(r"(?:^|\s)password\s*=\s*(?:'([^']*)'|\"([^\"]*)\"|([^\s]+))", pg_dsn, re.IGNORECASE)
+    if m:
+        pw = next((g for g in m.groups() if g is not None), "")
+        safe_dsn = re.sub(r"(?:^|\s)password\s*=\s*(?:'[^']*'|\"[^\"]*\"|[^\s]+)", "", pg_dsn, flags=re.IGNORECASE).strip()
+        return safe_dsn, pw, [pw] if pw else []
+    return pg_dsn, "", []
+
+
+def _iter_string_leaves(obj: Any):
+    if isinstance(obj, str):
+        yield obj
+    elif isinstance(obj, dict):
+        for v in obj.values():
+            yield from _iter_string_leaves(v)
+    elif isinstance(obj, (list, tuple)):
+        for item in obj:
+            yield from _iter_string_leaves(item)
 
 
 def _is_loopback_host(url: str) -> bool:
@@ -126,20 +180,18 @@ def probe_external_db() -> dict[str, Any]:
     notes: list[str] = []
     verified_count = 0
     if pg_dsn:
-        pg_secrets: list[str] = []
-        try:
-            parsed_pg = urllib.parse.urlparse(pg_dsn)
-            pg_secrets = [s for s in (parsed_pg.password, urllib.parse.unquote(parsed_pg.password or "")) if s]
-        except ValueError:
-            pass
+        safe_pg_dsn, pg_password, pg_secrets = _split_pg_dsn_password(pg_dsn)
         psql = shutil.which("psql")
         if not psql:
             notes.append("PG: psql CLI 未在 PATH，跳过直连")
         else:
+            run_env = os.environ.copy()
+            if pg_password:
+                run_env["PGPASSWORD"] = pg_password
             try:
                 p = subprocess.run(
-                    [psql, pg_dsn, "-v", "ON_ERROR_STOP=1", "-c", "SELECT 1 AS ok;"],
-                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10,
+                    [psql, safe_pg_dsn, "-v", "ON_ERROR_STOP=1", "-c", "SELECT 1 AS ok;"],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10, env=run_env,
                 )
             except subprocess.TimeoutExpired:
                 return {
@@ -179,7 +231,7 @@ def probe_im_callbacks_fail_closed(base_url: str) -> dict[str, Any]:
             payload={"external_user_id": "forged-user", "action_nonce": "nonexistent-nonce", "decision": "approve"},
         )
         if code not in (401, 403):
-            failures.append(f"{ch}: expected 401/403 on forged/unconfigured callback, got {code} ({raw[:120]})")
+            failures.append(f"{ch}: expected 401/403 on forged/unconfigured callback, got {code} ({sanitize_secret_text(raw)[:120]})")
     if failures:
         return {"name": "im_callbacks_fail_closed", "status": "FAIL", "detail": "; ".join(failures)}
     return {
@@ -199,7 +251,7 @@ def probe_health_overview(base_url: str, token: str, email: str, password: str) 
             payload={"email": email, "password": password},
         )
         if code != 200 or not isinstance(data, dict) or not data.get("token"):
-            return {"name": "health_overview_probe", "status": "FAIL", "detail": f"管理员登录失败 rc={code}: {raw[:200]}"}
+            return {"name": "health_overview_probe", "status": "FAIL", "detail": f"管理员登录失败 rc={code}: {sanitize_secret_text(raw, [password])[:200]}"}
         tok = data["token"]
 
     if not tok:
@@ -216,9 +268,9 @@ def probe_health_overview(base_url: str, token: str, email: str, password: str) 
         headers={"Authorization": f"Bearer {tok}"},
     )
     if code != 200 or not isinstance(data, dict):
-        return {"name": "health_overview_probe", "status": "FAIL", "detail": f"POST /system/health-overview/probe rc={code}: {raw[:240]}"}
+        return {"name": "health_overview_probe", "status": "FAIL", "detail": f"POST /system/health-overview/probe rc={code}: {sanitize_secret_text(raw, [tok])[:240]}"}
 
-    if SECRET_LEAK_RE.search(raw):
+    if any(SECRET_LEAK_RE.search(leaf) for leaf in _iter_string_leaves(data)):
         return {"name": "health_overview_probe", "status": "FAIL", "detail": "检测到健康体检响应存在疑似明文凭据/密钥泄漏！"}
 
     comps = (data.get("data") or {}).get("components") or []

@@ -28,25 +28,27 @@ const defaultHealthProbeTimeout = 2500 * time.Millisecond
 const healthSecretKeyPattern = `[a-z0-9_-]*(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|encrypt[_-]?key|aes[_-]?key|authorization|credential|dsn)[a-z0-9_-]*`
 
 var (
-	healthJSONSecretRe  = regexp.MustCompile(`(?i)("` + healthSecretKeyPattern + `"\s*:\s*)"(?:[^"\\]|\\.)*"`)
-	healthSingleQuoteRe = regexp.MustCompile(`(?i)\b(` + healthSecretKeyPattern + `\s*[=:]\s*)'(?:[^'\\]|\\.)*'`)
-	healthDoubleQuoteRe = regexp.MustCompile(`(?i)\b(` + healthSecretKeyPattern + `\s*[=:]\s*)"(?:[^"\\]|\\.)*"`)
-	healthURLCredRe     = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^\s'"` + "`" + `]*):([^\s'"` + "`" + `]+)@([A-Za-z0-9._-]+(?::\d+)?|\[[0-9a-fA-F:]+\](?::\d+)?)`)
-	healthURLUserOnlyRe = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s@]+)@`)
-	healthMySQLDSNRe    = regexp.MustCompile(`(?i)(^|[\s'"` + "`" + `,;(])([^\s'"` + "`" + `,;():]*):([^\s'"` + "`" + `]+)@([a-zA-Z][a-zA-Z0-9_-]*\([^)]*\))`)
-	healthAuthHeaderRe  = regexp.MustCompile(`(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+`)
-	healthKeyValueSecRe = regexp.MustCompile(`(?i)\b(` + healthSecretKeyPattern + `\s*[=:]\s*)([^\s,;'"` + "`" + `}\]]+)`)
-	healthPrefixedTokRe = regexp.MustCompile(`\b(?:sk|pk|rk|ghp|xoxb|xoxp|eyJ)[A-Za-z0-9._-]{6,}\b`)
+	healthEscapedJSONSecretRe = regexp.MustCompile(`(?i)(\\"` + healthSecretKeyPattern + `\\"\s*:\s*)\\"(?:[^"\\]|\\[^"])*(?:\\"|\\?$)`)
+	healthJSONSecretRe        = regexp.MustCompile(`(?i)("` + healthSecretKeyPattern + `"\s*:\s*)"(?:[^"\\]|\\.)*(?:"|\\?$)`)
+	healthSingleQuoteRe       = regexp.MustCompile(`(?i)\b(` + healthSecretKeyPattern + `\s*[=:]\s*)'(?:[^'\\]|\\.)*(?:'|\\?$)`)
+	healthDoubleQuoteRe       = regexp.MustCompile(`(?i)\b(` + healthSecretKeyPattern + `\s*[=:]\s*)"(?:[^"\\]|\\.)*(?:"|\\?$)`)
+	healthURLCredRe           = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^\s'"` + "`" + `]*):([^\s'"` + "`" + `]+)@([A-Za-z0-9._-]+(?::\d+)?|\[[0-9a-fA-F:]+\](?::\d+)?)`)
+	healthURLUserOnlyRe       = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s@]+)@`)
+	healthMySQLDSNRe          = regexp.MustCompile(`(?i)(^|[\s'"` + "`" + `,;(])([^\s'"` + "`" + `,;():]*):([^\s'"` + "`" + `]+)@([a-zA-Z][a-zA-Z0-9_-]*\([^)]*\))`)
+	healthAuthHeaderRe        = regexp.MustCompile(`(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+`)
+	healthKeyValueSecRe       = regexp.MustCompile(`(?i)\b(` + healthSecretKeyPattern + `\s*[=:]\s*)([^\s,;'"` + "`" + `}\]]+)`)
+	healthPrefixedTokRe       = regexp.MustCompile(`\b(?:(?:sk|pk|rk)[-_]|ghp_|xox[bp]-|eyJ)[A-Za-z0-9._-]{6,}\b`)
 )
 
 // SanitizeHealthError strips URL credentials (including empty usernames and passwords with @ or /),
-// MySQL Go DSNs, quoted libpq passwords, JSON secret fields, key=value/header secrets,
-// and API key prefixes so diagnostics can be safely shown in /platform/health (任务160/A86).
+// MySQL Go DSNs, quoted/truncated libpq passwords, escaped/truncated JSON secret fields,
+// key=value/header secrets, and API key prefixes so diagnostics can be safely shown in /platform/health (任务160/A86).
 func SanitizeHealthError(raw string) string {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return ""
 	}
+	s = healthEscapedJSONSecretRe.ReplaceAllString(s, `${1}\"***\"`)
 	s = healthJSONSecretRe.ReplaceAllString(s, `${1}"***"`)
 	s = healthSingleQuoteRe.ReplaceAllString(s, `${1}'***'`)
 	s = healthDoubleQuoteRe.ReplaceAllString(s, `${1}"***"`)
@@ -97,6 +99,7 @@ type HealthOverviewService struct {
 	externalDSConnector ExternalDBConnector
 	tenantSvc           interfaces.TenantService
 	probeTimeout        time.Duration
+	httpClient          *http.Client
 }
 
 // NewHealthOverviewService constructs HealthOverviewService.
@@ -112,6 +115,8 @@ func NewHealthOverviewService(
 	externalDSRepo repository.ExternalDataSourceRepository,
 	tenantSvc interfaces.TenantService,
 ) *HealthOverviewService {
+	httpCfg := utils.DefaultSSRFSafeHTTPClientConfig()
+	httpCfg.Timeout = defaultHealthProbeTimeout
 	return &HealthOverviewService{
 		db:                  db,
 		redisClient:         redisClient,
@@ -125,6 +130,7 @@ func NewHealthOverviewService(
 		externalDSConnector: NewExternalDBConnector(),
 		tenantSvc:           tenantSvc,
 		probeTimeout:        defaultHealthProbeTimeout,
+		httpClient:          utils.NewSSRFSafeHTTPClient(httpCfg),
 	}
 }
 
@@ -140,8 +146,24 @@ func (s *HealthOverviewService) WithExternalDBConnector(c ExternalDBConnector) *
 func (s *HealthOverviewService) WithProbeTimeout(d time.Duration) *HealthOverviewService {
 	if d > 0 {
 		s.probeTimeout = d
+		httpCfg := utils.DefaultSSRFSafeHTTPClientConfig()
+		httpCfg.Timeout = d
+		s.httpClient = utils.NewSSRFSafeHTTPClient(httpCfg)
 	}
 	return s
+}
+
+func (s *HealthOverviewService) sharedHTTPClient() *http.Client {
+	if s != nil && s.httpClient != nil {
+		return s.httpClient
+	}
+	httpCfg := utils.DefaultSSRFSafeHTTPClientConfig()
+	if s != nil && s.probeTimeout > 0 {
+		httpCfg.Timeout = s.probeTimeout
+	} else {
+		httpCfg.Timeout = defaultHealthProbeTimeout
+	}
+	return utils.NewSSRFSafeHTTPClient(httpCfg)
 }
 
 func (s *HealthOverviewService) companyRootTenantID(ctx context.Context, fallback uint64) uint64 {
@@ -406,13 +428,7 @@ func (s *HealthOverviewService) probeHTTPEndpoint(ctx context.Context, rawURL st
 	if err != nil {
 		return err
 	}
-	cfg := utils.DefaultSSRFSafeHTTPClientConfig()
-	if s.probeTimeout > 0 {
-		cfg.Timeout = s.probeTimeout
-	} else {
-		cfg.Timeout = defaultHealthProbeTimeout
-	}
-	resp, err := utils.NewSSRFSafeHTTPClient(cfg).Do(req)
+	resp, err := s.sharedHTTPClient().Do(req)
 	if err != nil {
 		return err
 	}
