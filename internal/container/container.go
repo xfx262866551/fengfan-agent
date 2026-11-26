@@ -1028,6 +1028,9 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(repository.NewIMApprovalCardRepository))
 	must(container.Provide(service.NewIMApprovalCardService))
 	must(container.Provide(handler.NewIMApprovalCallbackHandler))
+	// 任务160/A86：平台健康体检面板与 7 大组件探活。
+	must(container.Provide(service.NewHealthOverviewService))
+	must(container.Provide(handler.NewHealthOverviewHandler))
 	must(container.Provide(handler.NewTenantInvitationHandler))
 	must(container.Provide(handler.NewAuditLogHandler))
 	must(container.Provide(handler.NewKnowledgeBaseHandler))

@@ -474,6 +474,8 @@ const isMenuItemActive = (itemPath: string): boolean => {
             return currentRoute === 'automationList';
         case 'operations':
             return currentRoute === 'operationsStats';
+        case 'health':
+            return currentRoute === 'healthOverview';
         case 'organizations':
             return currentRoute === 'organizationList';
         case 'creatChat':
@@ -504,7 +506,7 @@ const getIconActiveState = (itemPath: string) => {
 // 分离上下两部分菜单（使用 visibleMenuArr 以便 lite 模式过滤 logout）
 // 注意：新增的顶层入口必须登记在这里，否则会被归到 bottomMenuItems
 // （头像下拉区），表现为"菜单明明加了却看不见"。
-const TOP_MENU_PATHS = new Set(['creatChat', 'knowledge-bases', 'artifacts', 'agents', 'automations', 'toolbox', 'operations', 'external-data-sources', 'document-workflows', 'marketing', 'organizations']);
+const TOP_MENU_PATHS = new Set(['creatChat', 'knowledge-bases', 'artifacts', 'agents', 'automations', 'toolbox', 'operations', 'health', 'external-data-sources', 'document-workflows', 'marketing', 'organizations']);
 
 const topMenuItems = computed<MenuItem[]>(() => {
     return (visibleMenuArr.value as unknown as MenuItem[]).filter((item: MenuItem) => TOP_MENU_PATHS.has(item.path));

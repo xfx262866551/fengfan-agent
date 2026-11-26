@@ -1,0 +1,351 @@
+<template>
+  <div class="health-overview">
+    <div class="health-overview__head">
+      <div>
+        <h2 class="health-overview__title">{{ t('healthOverview.title') }}</h2>
+        <p class="health-overview__subtitle">{{ t('healthOverview.subtitle') }}</p>
+      </div>
+      <div v-if="!forbidden" class="health-overview__actions">
+        <t-tag
+          v-if="overview"
+          size="medium"
+          variant="light"
+          :theme="statusTagTheme(overview.overall_status)"
+        >
+          {{ t(`healthOverview.status.${overview.overall_status}`) }}
+        </t-tag>
+        <span v-if="overview?.checked_at" class="health-overview__time">
+          {{ t('healthOverview.checkedAt', { time: formatTime(overview.checked_at) }) }}
+        </span>
+        <t-button
+          theme="primary"
+          variant="outline"
+          size="small"
+          :loading="probing"
+          @click="runProbe"
+        >
+          <template #icon><t-icon name="refresh" /></template>
+          {{ t('healthOverview.reprobeBtn') }}
+        </t-button>
+      </div>
+    </div>
+
+    <div v-if="forbidden" class="health-overview__forbidden">
+      <t-icon name="error-circle" size="36px" class="health-overview__forbidden-icon" />
+      <h3 class="health-overview__forbidden-title">{{ t('healthOverview.forbiddenTitle') }}</h3>
+      <p class="health-overview__forbidden-desc">{{ t('healthOverview.forbiddenDesc') }}</p>
+    </div>
+
+    <div v-else class="health-overview__body">
+      <t-alert
+        theme="info"
+        :message="t('healthOverview.redactionHint')"
+        class="health-overview__alert"
+      />
+
+      <t-loading :loading="loading && !overview">
+        <div class="health-overview__grid">
+          <div
+            v-for="item in components"
+            :key="item.key"
+            class="health-overview__card"
+            :data-component-key="item.key"
+          >
+            <div class="health-overview__card-head">
+              <div class="health-overview__card-title">{{ componentLabel(item.key, item.name) }}</div>
+              <t-tag size="small" variant="light" :theme="statusTagTheme(item.status)">
+                {{ t(`healthOverview.status.${item.status}`) }}
+              </t-tag>
+            </div>
+
+            <div class="health-overview__metrics">
+              <span class="health-overview__metric">
+                {{ t('healthOverview.latencyLabel', { ms: item.latency_ms ?? 0 }) }}
+              </span>
+              <span v-if="item.key === 'model_pool' && item.details" class="health-overview__metric">
+                {{
+                  t('healthOverview.modelPoolSummary', {
+                    pools: item.details.pool_count ?? 0,
+                    healthy: item.details.healthy_members ?? 0,
+                    cooling: item.details.cooling_members ?? 0,
+                  })
+                }}
+              </span>
+              <span v-if="item.key === 'vector_store' && item.details?.driver" class="health-overview__metric">
+                {{ t('healthOverview.vectorDriverLabel', { driver: item.details.driver }) }}
+              </span>
+              <span v-if="item.key === 'external_datasources' && item.details" class="health-overview__metric">
+                {{
+                  t('healthOverview.externalDSSummary', {
+                    healthy: item.details.healthy_count ?? 0,
+                    total: item.details.enabled_count ?? 0,
+                  })
+                }}
+              </span>
+            </div>
+
+            <div v-if="item.key === 'im_channels' && Array.isArray(item.details?.platforms)" class="health-overview__sublist">
+              <t-tag
+                v-for="plat in item.details.platforms"
+                :key="plat.platform"
+                size="small"
+                variant="light"
+                :theme="plat.configured ? 'success' : 'default'"
+              >
+                {{ plat.platform }} · {{ plat.configured ? t('healthOverview.configured') : t('healthOverview.notConfigured') }}
+              </t-tag>
+            </div>
+
+            <div v-if="item.key === 'external_datasources' && Array.isArray(item.details?.sources) && item.details.sources.length" class="health-overview__sublist">
+              <div v-for="src in item.details.sources" :key="src.id" class="health-overview__source-row">
+                <span class="health-overview__source-name">{{ src.name }} ({{ src.driver }})</span>
+                <t-tag size="small" variant="light" :theme="statusTagTheme(src.status)">
+                  {{ t(`healthOverview.status.${src.status}`) }}
+                </t-tag>
+              </div>
+            </div>
+
+            <p v-if="item.message" class="health-overview__message">{{ item.message }}</p>
+            <p v-else class="health-overview__message health-overview__message--ok">
+              {{ t('healthOverview.noIssues') }}
+            </p>
+          </div>
+        </div>
+      </t-loading>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { MessagePlugin } from 'tdesign-vue-next'
+import {
+  getHealthOverview,
+  probeHealthOverview,
+  type HealthComponentItem,
+  type HealthComponentStatus,
+  type HealthOverviewData,
+} from '@/api/system/health'
+
+const { t, te } = useI18n()
+
+const loading = ref(false)
+const probing = ref(false)
+const forbidden = ref(false)
+const overview = ref<HealthOverviewData | null>(null)
+
+const components = computed<HealthComponentItem[]>(() => overview.value?.components ?? [])
+
+function isForbiddenError(err: any): boolean {
+  const status = err?.status ?? err?.response?.status
+  return status === 403 || String(err?.message || '').includes('403')
+}
+
+function statusTagTheme(status: HealthComponentStatus): 'success' | 'warning' | 'danger' | 'default' {
+  switch (status) {
+    case 'healthy':
+      return 'success'
+    case 'degraded':
+      return 'warning'
+    case 'down':
+      return 'danger'
+    default:
+      return 'default'
+  }
+}
+
+function componentLabel(key: string, fallback: string): string {
+  const fullKey = `healthOverview.components.${key}`
+  return te(fullKey) ? t(fullKey) : fallback
+}
+
+function formatTime(iso?: string): string {
+  if (!iso) return ''
+  try {
+    return new Date(iso).toLocaleString()
+  } catch {
+    return iso
+  }
+}
+
+async function loadOverview() {
+  loading.value = true
+  forbidden.value = false
+  try {
+    const res = await getHealthOverview()
+    overview.value = res?.data ?? null
+  } catch (err: any) {
+    if (isForbiddenError(err)) {
+      forbidden.value = true
+    } else {
+      MessagePlugin.error(t('healthOverview.loadFailed'))
+    }
+  } finally {
+    loading.value = false
+  }
+}
+
+async function runProbe() {
+  probing.value = true
+  try {
+    const res = await probeHealthOverview()
+    overview.value = res?.data ?? null
+    MessagePlugin.success(t('healthOverview.probeSuccess'))
+  } catch (err: any) {
+    if (isForbiddenError(err)) {
+      forbidden.value = true
+    } else {
+      MessagePlugin.error(t('healthOverview.probeFailed'))
+    }
+  } finally {
+    probing.value = false
+  }
+}
+
+onMounted(loadOverview)
+</script>
+
+<style scoped>
+.health-overview {
+  height: 100%;
+  overflow-y: auto;
+  padding: var(--app-space-6);
+}
+
+.health-overview__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--app-space-4);
+  margin-bottom: var(--app-space-4);
+}
+
+.health-overview__title {
+  margin: 0;
+  font-size: var(--app-text-3xl);
+  font-weight: 600;
+  color: var(--td-text-color-primary);
+}
+
+.health-overview__subtitle {
+  margin: var(--app-space-2) 0 0;
+  font-size: var(--app-text-md);
+  color: var(--td-text-color-secondary);
+}
+
+.health-overview__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--app-space-3);
+}
+
+.health-overview__time {
+  font-size: var(--app-text-sm);
+  color: var(--td-text-color-secondary);
+}
+
+.health-overview__alert {
+  margin-bottom: var(--app-space-4);
+}
+
+.health-overview__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: var(--app-space-4);
+}
+
+.health-overview__card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--app-space-3);
+  padding: var(--app-space-4);
+  border: 1px solid var(--td-border-level-1-color);
+  border-radius: var(--app-radius-md);
+  background: var(--td-bg-color-container);
+}
+
+.health-overview__card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--app-space-2);
+}
+
+.health-overview__card-title {
+  font-size: var(--app-text-lg);
+  font-weight: 600;
+  color: var(--td-text-color-primary);
+}
+
+.health-overview__metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--app-space-3);
+  font-size: var(--app-text-sm);
+  color: var(--td-text-color-secondary);
+}
+
+.health-overview__sublist {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--app-space-2);
+}
+
+.health-overview__source-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: var(--app-space-2);
+  font-size: var(--app-text-sm);
+}
+
+.health-overview__source-name {
+  color: var(--td-text-color-primary);
+  word-break: break-word;
+}
+
+.health-overview__message {
+  margin: 0;
+  font-size: var(--app-text-sm);
+  color: var(--td-error-color);
+  word-break: break-word;
+}
+
+.health-overview__message--ok {
+  color: var(--td-text-color-placeholder);
+}
+
+.health-overview__forbidden {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: var(--app-space-8) var(--app-space-6);
+  text-align: center;
+  border: 1px solid var(--td-border-level-1-color);
+  border-radius: var(--app-radius-md);
+  background: var(--td-bg-color-container);
+}
+
+.health-overview__forbidden-icon {
+  color: var(--td-warning-color);
+  margin-bottom: var(--app-space-3);
+}
+
+.health-overview__forbidden-title {
+  margin: 0;
+  font-size: var(--app-text-xl);
+  font-weight: 600;
+  color: var(--td-text-color-primary);
+}
+
+.health-overview__forbidden-desc {
+  margin: var(--app-space-2) 0 0;
+  font-size: var(--app-text-md);
+  color: var(--td-text-color-secondary);
+}
+</style>

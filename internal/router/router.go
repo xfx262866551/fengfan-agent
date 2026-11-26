@@ -134,6 +134,8 @@ type RouterParams struct {
 	DingTalkDirectoryWebhookHandler *handler.DingTalkDirectoryWebhookHandler
 	// IMApprovalCallbackHandler 钉钉/飞书/企微交互式审批卡片回调（任务159/A85）。
 	IMApprovalCallbackHandler *handler.IMApprovalCallbackHandler
+	// HealthOverviewHandler 平台健康体检面板与探活接口（任务160/A86）。
+	HealthOverviewHandler *handler.HealthOverviewHandler
 	// EnterpriseGrants 企业审批放行判定（A3；由容器注入 kb_access_requests 仓储）。
 	EnterpriseGrants    middleware.EnterpriseGrantChecker
 	HostSandbox         service.HostSandboxManager
@@ -325,6 +327,10 @@ func NewRouter(params RouterParams) *gin.Engine {
 			securityGroup := v1.Group("/security", rbacGuards.Viewer())
 			securityGroup.GET("/watermark", params.SecurityWatermarkHandler.GetWatermarkSetting)
 			securityGroup.PUT("/watermark", params.SecurityWatermarkHandler.UpdateWatermarkSetting)
+		}
+		if params.HealthOverviewHandler != nil {
+			v1.GET("/system/health-overview", rbacGuards.Viewer(), params.HealthOverviewHandler.GetHealthOverview)
+			v1.POST("/system/health-overview/probe", rbacGuards.Viewer(), middleware.HealthProbeRateLimit(), params.HealthOverviewHandler.ProbeHealthOverview)
 		}
 		RegisterMyInvitationRoutes(v1, params.TenantInvitationHandler)
 		RegisterKnowledgeBaseRoutes(v1, params.KBHandler, rbacGuards)

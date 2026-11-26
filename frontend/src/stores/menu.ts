@@ -40,6 +40,8 @@ export const useMenuStore = defineStore('menuStore', () => {
     // 任务156/A82：知识质量运营治理（点踩队列 + 零命中巡检）。
     // 仅公司管理员可见：队列里是全公司的点踩原文，部门管理员不应看到。
     { title: '', titleKey: 'menu.knowledgeQuality', icon: 'operations', path: 'knowledge-quality' },
+    // 任务160/A86：平台健康体检面板（仅公司管理员可见）。
+    { title: '', titleKey: 'menu.healthOverview', icon: 'operations', path: 'health' },
     // 外部数据源（阶段3）：客户 OA 只读库接入，仅管理员可见。
     { title: '', titleKey: 'menu.externalDataSources', icon: 'database', path: 'external-data-sources' },
     // 文档工作流（阶段2）：起草/人审/下发，成员与管理员都可见。
@@ -124,6 +126,10 @@ export const useMenuStore = defineStore('menuStore', () => {
       // 任务156/A82：知识质量治理页只对公司管理员开放。部门管理员与员工
       // 即使直接访问 URL，后端也会 403（AdminOrSystemAdmin + service 判定）。
       if (item.path === 'knowledge-quality' && !authStore.isCompanyAdmin) {
+        return false
+      }
+      // 任务160/A86：平台健康体检面板仅对公司管理员开放（部门管理员与员工后端 403）。
+      if (item.path === 'health' && !authStore.isCompanyAdmin) {
         return false
       }
       if (!deploymentCapabilities.isSupported(item.requiredCapability)) {

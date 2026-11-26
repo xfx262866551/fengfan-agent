@@ -173,6 +173,13 @@ const router = createRouter({
           meta: { requiresInit: true, requiresAuth: true }
         },
         {
+          // 任务160/A86：平台健康体检面板（仅公司管理员可见，部门/员工后端 403）。
+          path: "health",
+          name: "healthOverview",
+          component: () => import("../views/platform/HealthOverview.vue"),
+          meta: { requiresInit: true, requiresAuth: true }
+        },
+        {
           // 外部数据源管理（阶段3）：客户 OA 库只读接入。
           // 后端全部端点要求 Admin，这里只做前端入口。
           path: "external-data-sources",

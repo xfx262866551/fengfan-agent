@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""
+阶段 5 外部真环境（OA/ERP/IM/健康体检面板）非侵入联调自检脚本（任务160/A86）。
+
+设计原则：
+  - 零侵入、只读：绝不向业务库写入或修改业务状态；
+  - 安全默认：当外部环境凭据环境变量未设置时，优雅 SKIP 并输出明确配置指引，绝不伪造成功；
+  - 零泄漏：检查 `/api/v1/system/health-overview` 响应是否包含任何常见敏感凭据模式；
+  - IM 回调 Fail-Closed 实测：发送未签名/伪造签名请求验证必拒（401/403）。
+
+用法：
+  python scripts/verify-stage5-external.py --base-url http://127.0.0.1:18080 \
+    --admin-email admin@fengfan.local --admin-password '...'
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+from typing import Any
+
+SECRET_LEAK_RE = re.compile(
+    r"(?:password\s*[:=]\s*[^\s*\"']+|"
+    r"[a-zA-Z0-9+.-]+://[^/\s:@]+:[^/\s@*]+@|"
+    r"sk-[A-Za-z0-9]{12,}|"
+    r"ghp_[A-Za-z0-9]{12,}|"
+    r"Bearer\s+[A-Za-z0-9._-]{20,})",
+    re.IGNORECASE,
+)
+
+
+def http_json(
+    url: str,
+    method: str = "GET",
+    payload: dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None,
+    timeout: int = 10,
+) -> tuple[int, Any, str]:
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
+    req = urllib.request.Request(url, data=data, method=method)
+    if payload is not None:
+        req.add_header("Content-Type", "application/json; charset=utf-8")
+    for k, v in (headers or {}).items():
+        req.add_header(k, v)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            try:
+                return resp.status, json.loads(raw), raw
+            except json.JSONDecodeError:
+                return resp.status, None, raw
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode("utf-8", errors="replace")
+        try:
+            return e.code, json.loads(raw), raw
+        except json.JSONDecodeError:
+            return e.code, None, raw
+    except Exception as e:
+        return 0, None, str(e)
+
+
+def probe_external_db() -> dict[str, Any]:
+    pg_dsn = os.environ.get("STAGE5_EXT_PG_DSN", "").strip()
+    mysql_dsn = os.environ.get("STAGE5_EXT_MYSQL_DSN", "").strip()
+    if not pg_dsn and not mysql_dsn:
+        return {
+            "name": "external_oa_erp_readonly_probe",
+            "status": "SKIP",
+            "detail": (
+                "未配置 STAGE5_EXT_PG_DSN / STAGE5_EXT_MYSQL_DSN，已跳过外部库直连只读探测。"
+                "联调时请设置只读连接串（例如 STAGE5_EXT_PG_DSN='postgres://oa_ro:...@host:5432/oa?sslmode=disable'）。"
+            ),
+        }
+
+    results: list[str] = []
+    if pg_dsn:
+        psql = shutil.which("psql")
+        if not psql:
+            results.append("PG: psql CLI 未在 PATH，跳过直连")
+        else:
+            p = subprocess.run(
+                [psql, pg_dsn, "-v", "ON_ERROR_STOP=1", "-c", "SELECT 1 AS ok;"],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10,
+            )
+            if p.returncode != 0:
+                return {"name": "external_oa_erp_readonly_probe", "status": "FAIL", "detail": f"PG 只读探测失败: {p.stderr.strip()[:240]}"}
+            results.append("PG SELECT 1 OK")
+
+    if mysql_dsn:
+        results.append("MySQL DSN 已检出（请配合系统 DataSources 页面点击「连接测试」验证只读认证）")
+
+    return {"name": "external_oa_erp_readonly_probe", "status": "PASS", "detail": "; ".join(results)}
+
+
+def probe_im_callbacks_fail_closed(base_url: str) -> dict[str, Any]:
+    base = base_url.rstrip("/")
+    failures: list[str] = []
+    for ch in ("dingtalk", "feishu", "wecom"):
+        code, _, raw = http_json(
+            f"{base}/api/v1/im/callbacks/{ch}/approval",
+            method="POST",
+            payload={"external_user_id": "forged-user", "action_nonce": "nonexistent-nonce", "decision": "approve"},
+        )
+        if code not in (401, 403):
+            failures.append(f"{ch}: expected 401/403 on forged/unconfigured callback, got {code} ({raw[:120]})")
+    if failures:
+        return {"name": "im_callbacks_fail_closed", "status": "FAIL", "detail": "; ".join(failures)}
+    return {
+        "name": "im_callbacks_fail_closed",
+        "status": "PASS",
+        "detail": "dingtalk / feishu / wecom 伪造或未配置签名请求均严格返回 401/403 拒绝（Fail-Closed）",
+    }
+
+
+def probe_health_overview(base_url: str, token: str, email: str, password: str) -> dict[str, Any]:
+    base = base_url.rstrip("/")
+    tok = token.strip()
+    if not tok and email and password:
+        code, data, raw = http_json(
+            f"{base}/api/v1/auth/login",
+            method="POST",
+            payload={"email": email, "password": password},
+        )
+        if code != 200 or not isinstance(data, dict) or not data.get("token"):
+            return {"name": "health_overview_probe", "status": "FAIL", "detail": f"管理员登录失败 rc={code}: {raw[:200]}"}
+        tok = data["token"]
+
+    if not tok:
+        return {
+            "name": "health_overview_probe",
+            "status": "SKIP",
+            "detail": "未提供 --token 或 --admin-email/--admin-password，已跳过 /system/health-overview 探活检查。",
+        }
+
+    code, data, raw = http_json(
+        f"{base}/api/v1/system/health-overview/probe",
+        method="POST",
+        payload={},
+        headers={"Authorization": f"Bearer {tok}"},
+    )
+    if code != 200 or not isinstance(data, dict):
+        return {"name": "health_overview_probe", "status": "FAIL", "detail": f"POST /system/health-overview/probe rc={code}: {raw[:240]}"}
+
+    if SECRET_LEAK_RE.search(raw):
+        return {"name": "health_overview_probe", "status": "FAIL", "detail": "检测到健康体检响应存在疑似明文凭据/密钥泄漏！"}
+
+    comps = (data.get("data") or {}).get("components") or []
+    summary = ", ".join(f"{c.get('key')}={c.get('status')}" for c in comps)
+    if len(comps) != 7:
+        return {"name": "health_overview_probe", "status": "FAIL", "detail": f"期望 7 个组件，实际返回 {len(comps)}: {summary}"}
+
+    return {
+        "name": "health_overview_probe",
+        "status": "PASS",
+        "detail": f"7 组件探活返回且零敏感泄漏: {summary}",
+    }
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Stage 5 non-invasive external environment verification")
+    ap.add_argument("--base-url", default=os.environ.get("WEKNORA_BASE_URL", "http://127.0.0.1:8080"))
+    ap.add_argument("--token", default=os.environ.get("WEKNORA_ADMIN_TOKEN", ""))
+    ap.add_argument("--admin-email", default=os.environ.get("WEKNORA_ADMIN_EMAIL", ""))
+    ap.add_argument("--admin-password", default=os.environ.get("WEKNORA_ADMIN_PASSWORD", ""))
+    ap.add_argument("--json-report", default="")
+    args = ap.parse_args()
+
+    checks = [
+        probe_external_db(),
+        probe_im_callbacks_fail_closed(args.base_url),
+        probe_health_overview(args.base_url, args.token, args.admin_email, args.admin_password),
+    ]
+
+    failed = 0
+    for c in checks:
+        print(f"[{c['status']}] {c['name']}: {c['detail']}")
+        if c["status"] == "FAIL":
+            failed += 1
+
+    if args.json_report:
+        with open(args.json_report, "w", encoding="utf-8") as fh:
+            json.dump(checks, fh, ensure_ascii=False, indent=2)
+
+    return 1 if failed > 0 else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -29,6 +29,8 @@ const (
 	exportRateLimitMax            = 30
 	imApprovalRateLimitWindow     = 60 * time.Second
 	imApprovalRateLimitMax        = 60
+	healthProbeRateLimitWindow    = 60 * time.Second
+	healthProbeRateLimitMax       = 12
 )
 
 var (
@@ -164,6 +166,9 @@ var (
 
 	imApprovalLimiterOnce sync.Once
 	imApprovalLimiterInst *ratelimit.Limiter
+
+	healthProbeLimiterOnce sync.Once
+	healthProbeLimiterInst *ratelimit.Limiter
 )
 
 func getPublicAuthLimiter() *ratelimit.Limiter {
@@ -289,5 +294,24 @@ func IMApprovalCallbackRateLimit() gin.HandlerFunc {
 			return ch + ":" + clientIPKey(c)
 		},
 		"too many im approval callbacks; please retry shortly",
+	)
+}
+
+func getHealthProbeLimiter() *ratelimit.Limiter {
+	healthProbeLimiterOnce.Do(func() {
+		win := envWindowOrDefault("RATE_LIMIT_HEALTH_PROBE_WINDOW_SEC", healthProbeRateLimitWindow)
+		healthProbeLimiterInst = registerRateLimiter("weknora:rl:health_probe:", win)
+	})
+	return healthProbeLimiterInst
+}
+
+// HealthProbeRateLimit limits manual platform health re-probes per user+IP.
+func HealthProbeRateLimit() gin.HandlerFunc {
+	lim := getHealthProbeLimiter()
+	return NewSlidingWindowRateLimit(
+		lim,
+		func() int { return envIntOrDefault("RATE_LIMIT_HEALTH_PROBE_MAX", healthProbeRateLimitMax) },
+		userOrIPKey,
+		"too many health probe requests; please retry shortly",
 	)
 }
