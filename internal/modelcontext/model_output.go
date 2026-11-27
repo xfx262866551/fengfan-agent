@@ -192,24 +192,27 @@ func (r *sourceRegistry) modelDocumentInfoOutput(data map[string]interface{}, fa
 }
 
 type modelChunk struct {
-	handle     string
-	docHandle  string
-	kbHandle   string
-	title      string
-	metadata   string
-	chunkType  string
-	index      int
-	view       string
-	role       string
-	match      string
-	content    string
-	question   string
-	answers    []string
-	images     []map[string]interface{}
-	docRealID  string
-	kbRealID   string
-	chunkReal  string
-	inputOrder int
+	handle         string
+	docHandle      string
+	kbHandle       string
+	title          string
+	metadata       string
+	docDescription string
+	chunkType      string
+	index          int
+	view           string
+	role           string
+	priority       string
+	faqMatch       string
+	match          string
+	content        string
+	question       string
+	answers        []string
+	images         []map[string]interface{}
+	docRealID      string
+	kbRealID       string
+	chunkReal      string
+	inputOrder     int
 }
 
 func (r *sourceRegistry) modelKnowledgeOutput(mode string, rows []map[string]interface{}, fallback string) string {
@@ -249,24 +252,27 @@ func (r *sourceRegistry) modelChunksFromRows(mode string, rows []map[string]inte
 			ChunkType:       chunkType,
 		})
 		chunks = append(chunks, modelChunk{
-			handle:     chunkHandle,
-			docHandle:  r.RegisterDocument(knowledgeID),
-			kbHandle:   r.RegisterKnowledgeBase(kbID),
-			title:      title,
-			metadata:   stringValue(row, "knowledge_metadata"),
-			chunkType:  chunkType,
-			index:      chunkIndex,
-			view:       viewForRow(row, mode),
-			role:       stringValue(row, "role"),
-			match:      firstNonEmpty(stringValue(row, "match_snippet"), stringValue(row, "matched_content")),
-			content:    stringValue(row, "content"),
-			question:   firstNonEmpty(stringValue(row, "faq_question"), stringValue(row, "faq_standard_question")),
-			answers:    stringSliceValue(row["faq_answers"]),
-			images:     mapsValue(row["images"]),
-			docRealID:  knowledgeID,
-			kbRealID:   kbID,
-			chunkReal:  chunkID,
-			inputOrder: idx,
+			handle:         chunkHandle,
+			docHandle:      r.RegisterDocument(knowledgeID),
+			kbHandle:       r.RegisterKnowledgeBase(kbID),
+			title:          title,
+			metadata:       stringValue(row, "knowledge_metadata"),
+			docDescription: stringValue(row, "knowledge_description"),
+			chunkType:      chunkType,
+			index:          chunkIndex,
+			view:           viewForRow(row, mode),
+			role:           stringValue(row, "role"),
+			priority:       stringValue(row, "priority"),
+			faqMatch:       firstNonEmpty(stringValue(row, "faq_match"), stringValue(row, "match_level")),
+			match:          firstNonEmpty(stringValue(row, "match_snippet"), stringValue(row, "matched_content")),
+			content:        stringValue(row, "content"),
+			question:       firstNonEmpty(stringValue(row, "faq_question"), stringValue(row, "faq_standard_question")),
+			answers:        stringSliceValue(row["faq_answers"]),
+			images:         mapsValue(row["images"]),
+			docRealID:      knowledgeID,
+			kbRealID:       kbID,
+			chunkReal:      chunkID,
+			inputOrder:     idx,
 		})
 	}
 	return chunks
@@ -587,13 +593,14 @@ func writeDocumentInfo(b *strings.Builder, info map[string]interface{}) {
 
 func renderKnowledgeChunks(mode string, chunks []modelChunk, info map[string]interface{}) string {
 	type docGroup struct {
-		handle   string
-		realID   string
-		kbHandle string
-		title    string
-		metadata string
-		chunks   []modelChunk
-		order    int
+		handle      string
+		realID      string
+		kbHandle    string
+		title       string
+		metadata    string
+		description string
+		chunks      []modelChunk
+		order       int
 	}
 	groupsByKey := make(map[string]*docGroup)
 	var groups []*docGroup
@@ -606,12 +613,17 @@ func renderKnowledgeChunks(mode string, chunks []modelChunk, info map[string]int
 		if group == nil {
 			group = &docGroup{
 				handle: chunk.docHandle, realID: chunk.docRealID, kbHandle: chunk.kbHandle, title: chunk.title,
-				metadata: chunk.metadata, order: chunk.inputOrder,
+				metadata: chunk.metadata, description: chunk.docDescription, order: chunk.inputOrder,
 			}
 			groupsByKey[key] = group
 			groups = append(groups, group)
-		} else if group.metadata == "" {
-			group.metadata = chunk.metadata
+		} else {
+			if group.metadata == "" {
+				group.metadata = chunk.metadata
+			}
+			if group.description == "" {
+				group.description = chunk.docDescription
+			}
 		}
 		group.chunks = append(group.chunks, chunk)
 	}
@@ -636,6 +648,8 @@ func renderKnowledgeChunks(mode string, chunks []modelChunk, info map[string]int
 		}
 		if info != nil && stringValue(info, "knowledge_id") == group.realID {
 			writeDocumentInfo(&b, info)
+		} else if group.description != "" {
+			fmt.Fprintf(&b, "    <description>%s</description>\n", escapeText(group.description))
 		}
 		for _, chunk := range group.chunks {
 			fmt.Fprintf(&b, "    <chunk id=\"%s\" index=\"%d\" view=\"%s\"", chunk.handle, chunk.index, chunk.view)
@@ -644,6 +658,12 @@ func renderKnowledgeChunks(mode string, chunks []modelChunk, info map[string]int
 			}
 			if chunk.role != "" {
 				fmt.Fprintf(&b, " role=\"%s\"", escapeAttr(chunk.role))
+			}
+			if chunk.priority != "" {
+				fmt.Fprintf(&b, " priority=\"%s\"", escapeAttr(chunk.priority))
+			}
+			if chunk.faqMatch != "" {
+				fmt.Fprintf(&b, " match=\"%s\"", escapeAttr(chunk.faqMatch))
 			}
 			b.WriteString(">\n")
 			if chunk.question != "" {

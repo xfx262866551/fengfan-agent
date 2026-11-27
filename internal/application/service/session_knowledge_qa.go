@@ -940,11 +940,9 @@ func (s *sessionService) SearchKnowledge(ctx context.Context,
 		return nil, fmt.Errorf("workspace ID not found in context")
 	}
 
-	// Load tenant-level retrieval config (nil is safe — GetEffective* methods handle nil receiver)
-	var rc *types.RetrievalConfig
-	if tenant, err2 := s.tenantService.GetTenantByID(ctx, tenantID); err2 == nil {
-		rc = tenant.RetrievalConfig
-	}
+	// Load tenant-level retrieval config, inheriting company root when department
+	// tenant leaves RetrievalConfig unset (nil is safe — GetEffective* methods handle nil receiver)
+	rc := s.effectiveRetrievalConfig(ctx)
 
 	// Resolve the rerank model before retrieving so a bad model_id costs
 	// nothing. No rerank object means "rerank with the tenant config", which
@@ -1282,13 +1280,31 @@ func (s *sessionService) renderFallbackPrompt(ctx context.Context, chatManage *t
 // associated with the current pipeline. This gives the LLM visibility into KB contents
 // when vector/keyword search returns empty (e.g., broad browse queries).
 func (s *sessionService) buildKBDocumentListing(ctx context.Context, chatManage *types.ChatManage) string {
-	// Collect unique KB IDs from search targets
-	kbIDs := make(map[string]struct{})
+	// Collect unique KB IDs and owning tenant IDs from search targets so cross-tenant
+	// shared KBs are listed under their owner execution tenant.
+	kbIDs := make([]string, 0, len(chatManage.SearchTargets)+len(chatManage.KnowledgeBaseIDs))
+	seen := make(map[string]struct{})
+	kbTenant := make(map[string]uint64)
 	for _, t := range chatManage.SearchTargets {
-		kbIDs[t.KnowledgeBaseID] = struct{}{}
+		if t == nil || t.KnowledgeBaseID == "" {
+			continue
+		}
+		if t.TenantID > 0 && kbTenant[t.KnowledgeBaseID] == 0 {
+			kbTenant[t.KnowledgeBaseID] = t.TenantID
+		}
+		if _, ok := seen[t.KnowledgeBaseID]; !ok {
+			seen[t.KnowledgeBaseID] = struct{}{}
+			kbIDs = append(kbIDs, t.KnowledgeBaseID)
+		}
 	}
 	for _, id := range chatManage.KnowledgeBaseIDs {
-		kbIDs[id] = struct{}{}
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; !ok {
+			seen[id] = struct{}{}
+			kbIDs = append(kbIDs, id)
+		}
 	}
 	if len(kbIDs) == 0 {
 		return ""
@@ -1298,11 +1314,15 @@ func (s *sessionService) buildKBDocumentListing(ctx context.Context, chatManage 
 	var b strings.Builder
 	total := 0
 
-	for kbID := range kbIDs {
+	for _, kbID := range kbIDs {
 		if total >= maxDocuments {
 			break
 		}
-		knowledges, err := s.knowledgeService.ListKnowledgeByKnowledgeBaseID(ctx, kbID)
+		listCtx := ctx
+		if tid := kbTenant[kbID]; tid > 0 {
+			listCtx = types.WithExecutionTenant(ctx, tid)
+		}
+		knowledges, err := s.knowledgeService.ListKnowledgeByKnowledgeBaseID(listCtx, kbID)
 		if err != nil {
 			logger.Warnf(ctx, "buildKBDocumentListing: failed to list knowledge for KB %s: %v", kbID, err)
 			continue

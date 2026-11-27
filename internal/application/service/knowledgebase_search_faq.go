@@ -113,10 +113,8 @@ func (s *knowledgeBaseService) iterativeRetrieveWithDeduplication(ctx context.Co
 
 	queryTextLower := strings.ToLower(strings.TrimSpace(queryText))
 	tenantID := types.MustTenantIDFromContext(ctx)
-	var retrievalCfg *types.RetrievalConfig
-	if tenantInfo, _ := types.TenantInfoFromContext(ctx); tenantInfo != nil {
-		retrievalCfg = tenantInfo.RetrievalConfig
-	}
+	tenantInfo, _ := types.TenantInfoFromContext(ctx)
+	retrievalCfg := s.effectiveRetrievalConfig(ctx, tenantInfo)
 
 	for i := 0; i < maxIterations; i++ {
 		// Bump only the per-group TopK. BaseParams is immutable and read
@@ -155,7 +153,7 @@ func (s *knowledgeBaseService) iterativeRetrieveWithDeduplication(ctx context.Co
 		// list is, searching deeper cannot find anything new.
 		exhausted := !slices.ContainsFunc(append(vectorLists, keywordLists...),
 			func(l []*types.IndexWithScore) bool { return len(l) >= currentTopK })
-		fused := fuseOrDeduplicate(ctx, vectorLists, keywordLists, retrievalCfg)
+		fused := fuseRetrievalResults(ctx, retrieveResults, retrievalCfg)
 
 		// Collect new chunk IDs that need to be fetched from DB
 		newChunkIDs := make([]string, 0)

@@ -638,16 +638,19 @@ func (a *CustomAgent) EnsureDefaults() {
 	}
 	// Retrieval strategy defaults
 	if a.Config.EmbeddingTopK == 0 {
-		a.Config.EmbeddingTopK = 10
+		a.Config.EmbeddingTopK = 30
 	}
 	if a.Config.KeywordThreshold == 0 {
 		a.Config.KeywordThreshold = 0.3
 	}
 	if a.Config.VectorThreshold == 0 {
-		a.Config.VectorThreshold = 0.5
+		a.Config.VectorThreshold = 0.25
 	}
 	if a.Config.RerankTopK == 0 {
-		a.Config.RerankTopK = 5
+		a.Config.RerankTopK = 8
+	}
+	if a.Config.RerankThreshold == 0 {
+		a.Config.RerankThreshold = 0.25
 	}
 	// Advanced settings defaults
 	if a.Config.FallbackStrategy == "" {

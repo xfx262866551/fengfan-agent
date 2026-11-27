@@ -304,11 +304,9 @@ func resolveChainWithProfile(text string, cfg SplitterConfig) ([]StrategyTier, *
 		// "recursive" is a public-API alias for "legacy": both invoke
 		// SplitText. Kept for backwards compatibility with stored configs.
 		return []StrategyTier{TierLegacy}, nil
-	case StrategyLegacy, "":
-		// Empty == legacy preserves backwards compatibility with stored
-		// ChunkingConfig rows that pre-date the Strategy field.
+	case StrategyLegacy:
 		return []StrategyTier{TierLegacy}, nil
-	case StrategyAuto:
+	case StrategyAuto, "":
 		fallthrough
 	default:
 		profile := ProfileDocument(text)

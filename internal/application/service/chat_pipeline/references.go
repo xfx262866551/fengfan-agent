@@ -7,6 +7,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/modelcontext"
 	"github.com/Tencent/WeKnora/internal/models/chat"
+	"github.com/Tencent/WeKnora/internal/reranking"
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
@@ -34,6 +35,7 @@ func prepareMessagesWithModelContext(
 	knowledgeResults := make([]*types.SearchResult, 0, len(ordered))
 	knowledgeRows := make([]map[string]interface{}, 0, len(ordered))
 	webRows := make([]map[string]interface{}, 0)
+	markedExactFAQ := false
 	for _, result := range ordered {
 		if result == nil {
 			continue
@@ -48,7 +50,7 @@ func prepareMessagesWithModelContext(
 			continue
 		}
 		knowledgeResults = append(knowledgeResults, result)
-		knowledgeRows = append(knowledgeRows, map[string]interface{}{
+		row := map[string]interface{}{
 			"chunk_id":          result.ID,
 			"knowledge_id":      result.KnowledgeID,
 			"knowledge_base_id": result.KnowledgeBaseID,
@@ -56,7 +58,22 @@ func prepareMessagesWithModelContext(
 			"chunk_index":       result.ChunkIndex,
 			"chunk_type":        result.ChunkType,
 			"content":           getEnrichedPassageForChat(ctx, result),
-		})
+		}
+		if desc := strings.TrimSpace(result.KnowledgeDescription); desc != "" {
+			if runes := []rune(desc); len(runes) > 200 {
+				desc = string(runes[:200]) + "..."
+			}
+			row["knowledge_description"] = desc
+		}
+		if chatManage.FAQPriorityEnabled && result.ChunkType == string(types.ChunkTypeFAQ) {
+			row["priority"] = "high"
+			if !markedExactFAQ && chatManage.FAQDirectAnswerThreshold > 0 &&
+				reranking.PreBoostScore(result) >= chatManage.FAQDirectAnswerThreshold {
+				row["faq_match"] = "exact"
+				markedExactFAQ = true
+			}
+		}
+		knowledgeRows = append(knowledgeRows, row)
 	}
 	registry.RegisterSearchResults(knowledgeResults)
 	var contextParts []string

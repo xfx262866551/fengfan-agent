@@ -37,11 +37,11 @@ builtin_agents:
       faq_priority_enabled: true
       faq_direct_answer_threshold: 0.9
       faq_score_boost: 1.2
-      embedding_top_k: 10
+      embedding_top_k: 30
       keyword_threshold: 0.3
-      vector_threshold: 0.5
+      vector_threshold: 0.25
       rerank_top_k: 10
-      rerank_threshold: 0.3
+      rerank_threshold: 0.25
       enable_query_expansion: true
       enable_rewrite: true
       fallback_strategy: "model"
@@ -91,11 +91,11 @@ builtin_agents:
       faq_priority_enabled: true
       faq_direct_answer_threshold: 0.9
       faq_score_boost: 1.2
-      embedding_top_k: 10
+      embedding_top_k: 30
       keyword_threshold: 0.3
-      vector_threshold: 0.5
+      vector_threshold: 0.25
       rerank_top_k: 10
-      rerank_threshold: 0.3
+      rerank_threshold: 0.25
 
   - id: "builtin-data-analyst"
     avatar: "📊"

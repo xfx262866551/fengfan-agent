@@ -294,3 +294,53 @@ func TestMergeFallbackTruncationReachesModelMessages(t *testing.T) {
 	messages, _ := prepareMessagesWithModelContext(context.Background(), manage)
 	require.Contains(t, messages[1].Content, `<subset shown="2" candidates="3">`)
 }
+
+func TestPrepareMessagesWithModelContextPreservesFAQPriorityAndDescription(t *testing.T) {
+	manage := &types.ChatManage{
+		PipelineRequest: types.PipelineRequest{
+			Query:                    "报销周期多长",
+			FAQPriorityEnabled:       true,
+			FAQDirectAnswerThreshold: 0.9,
+			SummaryConfig:            types.SummaryConfig{Prompt: "system"},
+		},
+		PipelineState: types.PipelineState{
+			UserContent: "question",
+			MergeResult: []*types.SearchResult{
+				{
+					ID:                   "chunk-doc-1",
+					KnowledgeID:          "doc-1",
+					KnowledgeBaseID:      "kb-1",
+					KnowledgeTitle:       "报销制度",
+					KnowledgeDescription: "公司差旅及日常费用报销操作指南",
+					ChunkIndex:           1,
+					ChunkType:            string(types.ChunkTypeText),
+					Content:              "一般五个工作日完成审批。",
+					Score:                0.75,
+				},
+				{
+					ID:              "chunk-faq-1",
+					KnowledgeID:     "faq-1",
+					KnowledgeBaseID: "kb-faq",
+					KnowledgeTitle:  "财务FAQ",
+					ChunkIndex:      0,
+					ChunkType:       string(types.ChunkTypeFAQ),
+					Content:         "提交报销单后 3 个工作日打款。",
+					Score:           1.0,
+					Metadata:        map[string]string{"composite_score": "0.9300"},
+				},
+			},
+		},
+	}
+
+	messages, _ := prepareMessagesWithModelContext(context.Background(), manage)
+	require.Len(t, messages, 2)
+	msg := messages[1].Content
+	require.Contains(t, msg, `<description>公司差旅及日常费用报销操作指南</description>`)
+	require.Contains(t, msg, `priority="high"`)
+	require.Contains(t, msg, `match="exact"`)
+	faqPos := strings.Index(msg, `type="faq"`)
+	docPos := strings.Index(msg, `type="text"`)
+	require.NotEqual(t, -1, faqPos)
+	require.NotEqual(t, -1, docPos)
+	require.Less(t, faqPos, docPos, "FAQ must appear before regular document chunk")
+}

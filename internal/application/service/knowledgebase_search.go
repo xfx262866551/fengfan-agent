@@ -359,11 +359,8 @@ func (s *knowledgeBaseService) hybridSearchCandidates(ctx context.Context,
 	logger.Infof(ctx, "Result count before fusion: vector=%d, keyword=%d",
 		len(vectorResults), len(keywordResults))
 
-	var retrievalCfg *types.RetrievalConfig
-	if tenantInfo != nil {
-		retrievalCfg = tenantInfo.RetrievalConfig
-	}
-	deduplicatedChunks := fuseOrDeduplicate(ctx, vectorLists, keywordLists, retrievalCfg)
+	retrievalCfg := s.effectiveRetrievalConfig(ctx, tenantInfo)
+	deduplicatedChunks := fuseRetrievalResults(ctx, retrieveResults, retrievalCfg)
 
 	kb.EnsureDefaults()
 
@@ -374,6 +371,24 @@ func (s *knowledgeBaseService) hybridSearchCandidates(ctx context.Context,
 	// caller rather than be silently converted to a truncated chunk list.
 	return s.applyFAQPostProcessing(
 		ctx, kb, kbs, deduplicatedChunks, vectorLists, groups, params, matchCount)
+}
+
+// effectiveRetrievalConfig returns the active tenant's RetrievalConfig, falling
+// back to the company root tenant's RetrievalConfig when the current workspace
+// (e.g. a department tenant) has none configured.
+func (s *knowledgeBaseService) effectiveRetrievalConfig(
+	ctx context.Context, tenantInfo *types.Tenant,
+) *types.RetrievalConfig {
+	if tenantInfo != nil && tenantInfo.RetrievalConfig != nil {
+		return tenantInfo.RetrievalConfig
+	}
+	if s == nil || s.tenantRepo == nil {
+		return nil
+	}
+	if root, err := s.tenantRepo.GetCompanyRootTenant(ctx); err == nil && root != nil {
+		return root.RetrievalConfig
+	}
+	return nil
 }
 
 // normalizedMatchCount resolves the effective primary-match cap for a search.

@@ -75,7 +75,7 @@ func TestRerank_thresholdKeepsPassingBestFirst(t *testing.T) {
 	if res.Results[0].Metadata["model_score"] != "0.9000" || res.Results[0].Metadata["base_score"] != "0.5000" {
 		t.Fatalf("metadata = %v", res.Results[0].Metadata)
 	}
-	if want := 0.6*0.9 + 0.3*0.5 + 0.1; math.Abs(res.Results[0].Score-want) > 1e-9 {
+	if want := 0.80*0.9 + 0.15*0.5 + 0.05; math.Abs(res.Results[0].Score-want) > 1e-9 {
 		t.Fatalf("composite = %v, want %v", res.Results[0].Score, want)
 	}
 	// Inputs are never modified.
@@ -108,10 +108,10 @@ func TestRerank_fallbackTop1AndEmpty(t *testing.T) {
 		t.Fatalf("expected best candidate fallback, got %s %+v", ids(res.Results), res.Diagnostics)
 	}
 
-	res = Rerank(ctx, &stubReranker{scores: []float64{0.10, 0.04}}, "q", rows("a", "b"),
+	res = Rerank(ctx, &stubReranker{scores: []float64{0.08, 0.04}}, "q", rows("a", "b"),
 		Options{Threshold: 0.3, FallbackMinScore: DefaultFallbackMinScore})
 	if len(res.Results) != 0 || res.Diagnostics.Outcome != types.RerankOutcomeAllBelowThreshold ||
-		res.Diagnostics.TopScore != 0.10 {
+		res.Diagnostics.TopScore != 0.08 {
 		t.Fatalf("expected empty result, got %s %+v", ids(res.Results), res.Diagnostics)
 	}
 
@@ -164,14 +164,14 @@ func TestRerank_topKAppliesMMRAndFAQBoost(t *testing.T) {
 	if len(res.Results) != 2 || len(res.Scored) != 3 {
 		t.Fatalf("results=%d scored=%d", len(res.Results), len(res.Scored))
 	}
-	// The FAQ entry is boosted from 0.67 to 1.005, capped at 1, and ranks
+	// The FAQ entry is boosted from 0.685 to 1.0275, capped at 1, and ranks
 	// first; its pre-boost score stays available for absolute thresholds.
 	top := res.Results[0]
 	if top.ID != "c3" || top.Metadata["faq_boosted"] != "true" || math.Abs(top.Score-1.0) > 1e-9 {
 		t.Fatalf("FAQ boost not applied: %+v", top)
 	}
-	if got := PreBoostScore(top); math.Abs(got-0.67) > 1e-9 {
-		t.Fatalf("pre-boost score = %v, want 0.67", got)
+	if got := PreBoostScore(top); math.Abs(got-0.685) > 1e-9 {
+		t.Fatalf("pre-boost score = %v, want 0.685", got)
 	}
 }
 
@@ -199,12 +199,37 @@ func TestRerank_boostedFAQsKeepRelevanceOrder(t *testing.T) {
 func TestCompositeScore_graphHitUsesModelScoreAsBase(t *testing.T) {
 	t.Parallel()
 	graph := &types.SearchResult{MatchType: types.MatchTypeGraph}
-	if got := CompositeScore(graph, 0.8, 0); math.Abs(got-(0.9*0.8+0.1)) > 1e-9 {
+	if got := CompositeScore(graph, 0.8, 0); math.Abs(got-(0.95*0.8+0.05)) > 1e-9 {
 		t.Fatalf("graph composite = %v", got)
 	}
 	vector := &types.SearchResult{MatchType: types.MatchTypeEmbedding}
-	if got := CompositeScore(vector, 0.8, 0); math.Abs(got-(0.6*0.8+0.1)) > 1e-9 {
+	if got := CompositeScore(vector, 0.8, 0); math.Abs(got-(0.80*0.8+0.05)) > 1e-9 {
 		t.Fatalf("vector composite = %v", got)
+	}
+}
+
+// Regression test: default thresholds (0.3 / 0.25) used to sit at or below the old
+// degradeFloor=0.3, leaving the 0.7x threshold-degrade branch unreachable dead code.
+func TestRerank_degradesDefaultThresholds030And025(t *testing.T) {
+	t.Parallel()
+	res30 := Rerank(context.Background(), &stubReranker{scores: []float64{0.22, 0.25}}, "q", rows("a", "b"),
+		Options{Threshold: 0.3, FallbackMinScore: DefaultFallbackMinScore})
+	if got := ids(res30.Results); got != "c2,c1" {
+		t.Fatalf("Threshold=0.3 degraded results = %s, want c2,c1", got)
+	}
+	if res30.Diagnostics.Outcome != types.RerankOutcomeThresholdDegraded ||
+		math.Abs(res30.Diagnostics.EffectiveThreshold-0.21) > 1e-9 {
+		t.Fatalf("Threshold=0.3 diagnostics = %+v", res30.Diagnostics)
+	}
+
+	res25 := Rerank(context.Background(), &stubReranker{scores: []float64{0.18}}, "q", rows("a"),
+		Options{Threshold: 0.25, FallbackMinScore: DefaultFallbackMinScore})
+	if got := ids(res25.Results); got != "c1" {
+		t.Fatalf("Threshold=0.25 degraded results = %s, want c1", got)
+	}
+	if res25.Diagnostics.Outcome != types.RerankOutcomeThresholdDegraded ||
+		math.Abs(res25.Diagnostics.EffectiveThreshold-0.175) > 1e-9 {
+		t.Fatalf("Threshold=0.25 diagnostics = %+v", res25.Diagnostics)
 	}
 }
 

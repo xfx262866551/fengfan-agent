@@ -277,9 +277,10 @@ func (g *pgRepository) KeywordsRetrieve(ctx context.Context,
 	}
 
 	// Use ParadeDB's ||| operator for matching any token
+	bm25Query := cleanKeywordsQueryForBM25(params.Query)
 	conds = append(conds, clause.Expr{
 		SQL:  "content ||| ?",
-		Vars: []interface{}{params.Query},
+		Vars: []interface{}{bm25Query},
 	})
 
 	// Filter by is_enabled = true or NULL (NULL means enabled for historical data)
@@ -859,7 +860,8 @@ const (
 //
 // 关键副作用：内层 LIMIT 在**过滤前**生效。生成问句行会先占掉内层配额，
 // 外层过滤后才剩真实内容——所以内层 LIMIT 必须远大于 TopK（见常量注释），
-// 否则报错消失了但召回悄悄变少，肉眼不可见，只有评测通过率会掉。
+// 且必须在 LIMIT 前执行 ORDER BY score DESC 确保 ParadeDB 按 BM25 Top-K 堆扫描，
+// 否则按任意索引序截断会让高分命中被悄悄丢掉。
 //
 // 复用 exclusion（generatedQuestionExclusionClause 的产物）作为外层过滤，
 // 保证排除语义只有一处定义；其 SQL 用 ? 占位符，由 GORM 按出现顺序绑定到
@@ -884,7 +886,7 @@ func buildKeywordsCTEQuery(
 	sb.WriteString("source_id, knowledge_id, tag_id, content, ")
 	sb.WriteString(scoreFunction)
 	sb.WriteString("(id) AS score FROM embeddings WHERE content ||| ?")
-	args = append(args, params.Query)
+	args = append(args, cleanKeywordsQueryForBM25(params.Query))
 
 	appendIN := func(column string, values []string) {
 		if len(values) == 0 {
@@ -904,7 +906,7 @@ func buildKeywordsCTEQuery(
 	sb.WriteString(" AND (is_enabled IS NULL OR is_enabled = ?)")
 	args = append(args, true)
 
-	sb.WriteString(" LIMIT ?) ")
+	sb.WriteString(" ORDER BY score DESC LIMIT ?) ")
 	args = append(args, innerLimit)
 
 	sb.WriteString("SELECT id, knowledge_base_id, source_type, chunk_id, source_id, ")
@@ -915,4 +917,65 @@ func buildKeywordsCTEQuery(
 	args = append(args, int(params.TopK))
 
 	return sb.String(), args
+}
+
+var (
+	bm25PunctReplacer = strings.NewReplacer(
+		"？", " ", "?", " ", "！", " ", "!", " ", "。", " ", "，", " ", ",", " ",
+		"、", " ", "：", " ", ":", " ", "；", " ", ";", " ", "（", " ", "）", " ",
+		"(", " ", ")", " ", "“", " ", "”", " ", "\"", " ", "‘", " ", "’", " ",
+		"【", " ", "】", " ", "[", " ", "]", " ", "《", " ", "》", " ", "…", " ", "—", " ",
+	)
+	bm25FillerReplacer = strings.NewReplacer(
+		"请问一下", " ", "帮我查一下", " ", "帮忙查一下", " ", "查一下", " ",
+		"请问", " ", "帮我", " ", "帮忙", " ", "告诉我", " ", "想知道", " ",
+		"能不能", " ", "是不是", " ", "有没有", " ", "可以吗", " ", "为什么", " ",
+		"怎么样", " ", "是什么", " ", "有多少", " ", "有哪些", " ", "是多少", " ",
+		"怎么", " ", "怎样", " ", "什么", " ", "哪些", " ", "哪个", " ", "多少", " ", "如何", " ",
+		"公司", " ", "员工", " ", "我们", " ", "咱们", " ", "目前", " ", "现在", " ",
+	)
+	bm25ProtectedDe = strings.NewReplacer("目的", "\x00MUDI\x00", "标的", "\x00BIAODI\x00", "的确", "\x00DIQUE\x00")
+	bm25RestoreDe   = strings.NewReplacer("\x00MUDI\x00", "目的", "\x00BIAODI\x00", "标的", "\x00DIQUE\x00", "的确")
+)
+
+// cleanKeywordsQueryForBM25 strips high-frequency Chinese conversational fillers
+// and punctuation before passing the query to ParadeDB's ||| OR-token matcher,
+// preventing generic terms ("公司", "请问", "的", "什么") from flooding the
+// candidate heap. When stripping leaves fewer than 2 non-space runes, the trimmed
+// original query is returned unchanged so short queries never become empty.
+func cleanKeywordsQueryForBM25(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	cleaned := bm25PunctReplacer.Replace(trimmed)
+	cleaned = bm25FillerReplacer.Replace(cleaned)
+	cleaned = bm25ProtectedDe.Replace(cleaned)
+	cleaned = strings.ReplaceAll(cleaned, "的", " ")
+	cleaned = bm25RestoreDe.Replace(cleaned)
+
+	parts := strings.Fields(cleaned)
+	kept := parts[:0]
+	for _, p := range parts {
+		p = strings.TrimRight(p, "吗呢啊吧呀了")
+		if p == "" || p == "是" || p == "在" || p == "有" {
+			continue
+		}
+		kept = append(kept, p)
+	}
+	joined := strings.Join(kept, " ")
+	if utf8RuneCountNoSpace(joined) < 2 {
+		return trimmed
+	}
+	return joined
+}
+
+func utf8RuneCountNoSpace(s string) int {
+	n := 0
+	for _, r := range s {
+		if r != ' ' && r != '\t' && r != '\n' && r != '\r' {
+			n++
+		}
+	}
+	return n
 }

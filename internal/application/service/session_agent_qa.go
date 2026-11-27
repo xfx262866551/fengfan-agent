@@ -609,6 +609,13 @@ func (s *sessionService) buildAgentConfig(
 		LLMCallTimeout:                customAgent.Config.LLMCallTimeout,
 		MaxCompletionTokens:           customAgent.Config.MaxCompletionTokens,
 		RetainRetrievalHistory:        customAgent.Config.RetainRetrievalHistory,
+		FAQPriorityEnabled:            customAgent.Config.FAQPriorityEnabled,
+		FAQScoreBoost:                 customAgent.Config.FAQScoreBoost,
+		FAQDirectAnswerThreshold:      customAgent.Config.FAQDirectAnswerThreshold,
+		EmbeddingTopK:                 customAgent.Config.EmbeddingTopK,
+		VectorThreshold:               customAgent.Config.VectorThreshold,
+		KeywordThreshold:              customAgent.Config.KeywordThreshold,
+		RerankThreshold:               customAgent.Config.RerankThreshold,
 		SharedAgentReadOnly:           req.SharedAgentReadOnly,
 		AssistantAccess:               types.CapAccessLevel(req.AssistantAccess, customAgent.Config.AccessLevel),
 		// The model is always told it may call tools in parallel; without

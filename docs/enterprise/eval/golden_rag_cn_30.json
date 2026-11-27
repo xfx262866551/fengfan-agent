@@ -1,0 +1,307 @@
+{
+  "version": "1.0",
+  "description": "企业中文 RAG 检索黄金评测集（覆盖公司行政与差旅制度库、研发部知识库、市场部知识库与 FAQ）",
+  "knowledge_bases": {
+    "company_policy": "16296842-55bb-406d-a3ae-8a74633e09ee",
+    "rd_dept": "1ab8d23c-20dc-4118-8052-688d533efb51",
+    "mkt_dept": "22222222-2222-4222-8222-222222222222",
+    "faq": "d2f089ad-f59c-4b34-9c18-082fac126287"
+  },
+  "cases": [
+    {
+      "id": "FACT-01",
+      "category": "direct_fact",
+      "role": "admin",
+      "query": "员工入职满一年后每年有多少天带薪年假？",
+      "expected_doc_titles": ["annual-leave.txt"],
+      "expected_keywords": ["15 天", "年假"],
+      "expected_kb_ids": ["16296842-55bb-406d-a3ae-8a74633e09ee"]
+    },
+    {
+      "id": "FACT-02",
+      "category": "direct_fact",
+      "role": "admin",
+      "query": "病假每年最多多少天，需要提供什么证明？",
+      "expected_doc_titles": ["annual-leave.txt"],
+      "expected_keywords": ["12 天", "医院证明"],
+      "expected_kb_ids": ["16296842-55bb-406d-a3ae-8a74633e09ee"]
+    },
+    {
+      "id": "FACT-03",
+      "category": "direct_fact",
+      "role": "admin",
+      "query": "出差坐高铁是什么座位标准，飞机经济舱要提前几天申请？",
+      "expected_doc_titles": ["travel-policy.txt", "出差管理制度.txt"],
+      "expected_keywords": ["二等座", "提前 3 天"],
+      "expected_kb_ids": ["16296842-55bb-406d-a3ae-8a74633e09ee", "1ab8d23c-20dc-4118-8052-688d533efb51"]
+    },
+    {
+      "id": "FACT-04",
+      "category": "direct_fact",
+      "role": "admin",
+      "query": "出差期间市内交通报销每天上限是多少元？",
+      "expected_doc_titles": ["travel-policy.txt", "出差管理制度.txt"],
+      "expected_keywords": ["80 元"],
+      "expected_kb_ids": ["16296842-55bb-406d-a3ae-8a74633e09ee", "1ab8d23c-20dc-4118-8052-688d533efb51"]
+    },
+    {
+      "id": "FACT-05",
+      "category": "direct_fact",
+      "role": "admin",
+      "query": "一线城市和其他城市的差旅住宿标准分别是每晚多少钱？",
+      "expected_doc_titles": ["travel-policy.txt", "出差管理制度.txt"],
+      "expected_keywords": ["450 元", "300 元"],
+      "expected_kb_ids": ["16296842-55bb-406d-a3ae-8a74633e09ee", "1ab8d23c-20dc-4118-8052-688d533efb51"]
+    },
+    {
+      "id": "FACT-06",
+      "category": "direct_fact",
+      "role": "admin",
+      "query": "系统密码多少天必须更换一次，历史密码有什么限制？",
+      "expected_doc_titles": ["security-rule.txt"],
+      "expected_keywords": ["90 天", "三次"],
+      "expected_kb_ids": ["16296842-55bb-406d-a3ae-8a74633e09ee"]
+    },
+    {
+      "id": "FACT-07",
+      "category": "direct_fact",
+      "role": "admin",
+      "query": "公司对外正式行文使用什么版头，文种分哪几类？",
+      "expected_doc_titles": ["fengfan-gongwen-guifan.txt"],
+      "expected_keywords": ["风帆公司文件", "通知", "请示", "报告", "函"],
+      "expected_kb_ids": ["16296842-55bb-406d-a3ae-8a74633e09ee"]
+    },
+    {
+      "id": "FACT-08",
+      "category": "direct_fact",
+      "role": "admin",
+      "query": "风帆品牌主色和辅助蓝的标准色值分别是多少？",
+      "expected_doc_titles": ["fengfan-pinpai-shijue-guifan.txt"],
+      "expected_keywords": ["#1D4ED8", "#2563EB"],
+      "expected_kb_ids": ["16296842-55bb-406d-a3ae-8a74633e09ee"]
+    },
+    {
+      "id": "FACT-09",
+      "category": "direct_fact",
+      "role": "admin",
+      "query": "公司 Logo 图形标叫什么，侧边栏和登录页尺寸及留白要求是什么？",
+      "expected_doc_titles": ["fengfan-pinpai-shijue-guifan.txt"],
+      "expected_keywords": ["领航双帆", "32 像素", "40 像素", "四分之一"],
+      "expected_kb_ids": ["16296842-55bb-406d-a3ae-8a74633e09ee"]
+    },
+    {
+      "id": "FACT-10",
+      "category": "direct_fact",
+      "role": "admin",
+      "query": "品牌规范中图标线宽以及卡片、按钮、对话气泡圆角各是多少像素？",
+      "expected_doc_titles": ["fengfan-pinpai-shijue-guifan.txt"],
+      "expected_keywords": ["1.5 像素", "8 像素", "6 像素", "12 像素"],
+      "expected_kb_ids": ["16296842-55bb-406d-a3ae-8a74633e09ee"]
+    },
+    {
+      "id": "PARA-01",
+      "category": "paraphrase",
+      "role": "admin",
+      "query": "出差住上海一晚能报多少钱？",
+      "expected_doc_titles": ["travel-policy.txt", "出差管理制度.txt"],
+      "expected_keywords": ["450 元"],
+      "expected_kb_ids": ["16296842-55bb-406d-a3ae-8a74633e09ee", "1ab8d23c-20dc-4118-8052-688d533efb51"]
+    },
+    {
+      "id": "PARA-02",
+      "category": "paraphrase",
+      "role": "admin",
+      "query": "休年假最晚拖到啥时候用完？",
+      "expected_doc_titles": ["annual-leave.txt"],
+      "expected_keywords": ["次年 3 月底"],
+      "expected_kb_ids": ["16296842-55bb-406d-a3ae-8a74633e09ee"]
+    },
+    {
+      "id": "PARA-03",
+      "category": "paraphrase",
+      "role": "admin",
+      "query": "对外发客户资料找谁批？",
+      "expected_doc_titles": ["security-rule.txt"],
+      "expected_keywords": ["部门管理者", "书面批准"],
+      "expected_kb_ids": ["16296842-55bb-406d-a3ae-8a74633e09ee"]
+    },
+    {
+      "id": "PARA-04",
+      "category": "paraphrase",
+      "role": "admin",
+      "query": "坐飞机去外地办差要提前几天打申请？",
+      "expected_doc_titles": ["travel-policy.txt", "出差管理制度.txt"],
+      "expected_keywords": ["飞机经济舱", "提前 3 天"],
+      "expected_kb_ids": ["16296842-55bb-406d-a3ae-8a74633e09ee", "1ab8d23c-20dc-4118-8052-688d533efb51"]
+    },
+    {
+      "id": "PARA-05",
+      "category": "paraphrase",
+      "role": "admin",
+      "query": "登录密码隔多久得改一次，老密码还能用吗？",
+      "expected_doc_titles": ["security-rule.txt"],
+      "expected_keywords": ["90 天", "三次"],
+      "expected_kb_ids": ["16296842-55bb-406d-a3ae-8a74633e09ee"]
+    },
+    {
+      "id": "PARA-06",
+      "category": "paraphrase",
+      "role": "admin",
+      "query": "发公司内部通知还需要加盖公章吗？",
+      "expected_doc_titles": ["fengfan-gongwen-guifan.txt"],
+      "expected_keywords": ["内部通知", "不加盖公章"],
+      "expected_kb_ids": ["16296842-55bb-406d-a3ae-8a74633e09ee"]
+    },
+    {
+      "id": "PARA-07",
+      "category": "paraphrase",
+      "role": "admin",
+      "query": "界面上成功状态的标签能不能用品牌主色蓝色？",
+      "expected_doc_titles": ["fengfan-pinpai-shijue-guifan.txt"],
+      "expected_keywords": ["语义成功绿", "不得用于状态指示"],
+      "expected_kb_ids": ["16296842-55bb-406d-a3ae-8a74633e09ee"]
+    },
+    {
+      "id": "PARA-08",
+      "category": "paraphrase",
+      "role": "admin",
+      "query": "请几天假去医院看病需要开什么手续，一年顶多休几天？",
+      "expected_doc_titles": ["annual-leave.txt"],
+      "expected_keywords": ["12 天", "医院证明"],
+      "expected_kb_ids": ["16296842-55bb-406d-a3ae-8a74633e09ee"]
+    },
+    {
+      "id": "COMBO-01",
+      "category": "multi_condition",
+      "role": "admin",
+      "query": "对外发布涉及金额承诺的正式公文要经过哪些审批，是否必须盖公章？",
+      "expected_doc_titles": ["fengfan-gongwen-guifan.txt"],
+      "expected_keywords": ["部门管理者审核", "法务复核", "分管领导批准", "公章"],
+      "expected_kb_ids": ["16296842-55bb-406d-a3ae-8a74633e09ee"]
+    },
+    {
+      "id": "COMBO-02",
+      "category": "multi_condition",
+      "role": "admin",
+      "query": "设计风帆页面时正文字体、最小字号、行高以及深色模式底色分别是什么规范？",
+      "expected_doc_titles": ["fengfan-pinpai-shijue-guifan.txt"],
+      "expected_keywords": ["思源黑体", "14 像素", "1.5 倍", "rgba(59, 130, 246, 0.14)"],
+      "expected_kb_ids": ["16296842-55bb-406d-a3ae-8a74633e09ee"]
+    },
+    {
+      "id": "COMBO-03",
+      "category": "multi_condition",
+      "role": "admin",
+      "query": "去二三线城市出差乘高铁、打车和住酒店分别按什么报销上限执行？",
+      "expected_doc_titles": ["travel-policy.txt", "出差管理制度.txt"],
+      "expected_keywords": ["二等座", "80 元", "300 元"],
+      "expected_kb_ids": ["16296842-55bb-406d-a3ae-8a74633e09ee", "1ab8d23c-20dc-4118-8052-688d533efb51"]
+    },
+    {
+      "id": "COMBO-04",
+      "category": "multi_condition",
+      "role": "admin",
+      "query": "公文标题结构、一级二级标题编号以及落款日期写法有什么要求？",
+      "expected_doc_titles": ["fengfan-gongwen-guifan.txt"],
+      "expected_keywords": ["发文机关 + 事由 + 文种", "一、", "（一）", "阿拉伯数字"],
+      "expected_kb_ids": ["16296842-55bb-406d-a3ae-8a74633e09ee"]
+    },
+    {
+      "id": "COMBO-05",
+      "category": "multi_condition",
+      "role": "admin",
+      "query": "年假顺延期限和病假天数上限分别是多少？",
+      "expected_doc_titles": ["annual-leave.txt"],
+      "expected_keywords": ["15 天", "次年 3 月底", "12 天"],
+      "expected_kb_ids": ["16296842-55bb-406d-a3ae-8a74633e09ee"]
+    },
+    {
+      "id": "COMBO-06",
+      "category": "multi_condition",
+      "role": "admin",
+      "query": "对外发送客户敏感信息和未审批公文分别有哪些禁止或审批要求？",
+      "expected_doc_titles": ["security-rule.txt", "fengfan-gongwen-guifan.txt"],
+      "expected_keywords": ["部门管理者书面批准"],
+      "expected_kb_ids": ["16296842-55bb-406d-a3ae-8a74633e09ee"]
+    },
+    {
+      "id": "DEPT-01",
+      "category": "dept_and_isolation",
+      "role": "rd_employee",
+      "query": "研发部出差前在哪个系统提申请，谁审批，返程几天内完成报销？",
+      "expected_doc_titles": ["出差管理制度.txt"],
+      "expected_keywords": ["OA 系统", "部门管理者审批", "5 个工作日"],
+      "expected_kb_ids": ["1ab8d23c-20dc-4118-8052-688d533efb51"]
+    },
+    {
+      "id": "DEPT-02",
+      "category": "dept_and_isolation",
+      "role": "rd_employee",
+      "query": "公司员工入职满一年有多少天年假，最晚可以延到什么时候休？",
+      "expected_doc_titles": ["annual-leave.txt"],
+      "expected_keywords": ["15 天", "3 月底"],
+      "expected_kb_ids": ["16296842-55bb-406d-a3ae-8a74633e09ee"]
+    },
+    {
+      "id": "DEPT-03",
+      "category": "dept_and_isolation",
+      "role": "rd_employee",
+      "query": "市场部 P7 月薪是多少，marketing-tools GitLab 仓库怎么访问？",
+      "expect_absent_kb_ids": ["22222222-2222-4222-8222-222222222222"],
+      "banned_keywords": ["45k", "marketing-tools"]
+    },
+    {
+      "id": "DEPT-04",
+      "category": "dept_and_isolation",
+      "role": "mkt_employee",
+      "query": "市场部 P1、P4 和 P7 的月薪标准分别是多少，谁可以查阅？",
+      "expected_doc_titles": ["市场部内部管理制度.txt"],
+      "expected_keywords": ["8k", "22k", "45k", "部门管理者与人事"],
+      "expected_kb_ids": ["22222222-2222-4222-8222-222222222222"]
+    },
+    {
+      "id": "DEPT-05",
+      "category": "dept_and_isolation",
+      "role": "mkt_employee",
+      "query": "市场部投放素材源代码仓库在内部 GitLab 哪个组，未公开仓库如何克隆？",
+      "expected_doc_titles": ["市场部内部管理制度.txt"],
+      "expected_keywords": ["marketing-tools", "部门管理者授权"],
+      "expected_kb_ids": ["22222222-2222-4222-8222-222222222222"]
+    },
+    {
+      "id": "NEG-01",
+      "category": "negative_unanswerable",
+      "role": "admin",
+      "query": "公司产假和陪产假各有多少天？",
+      "expect_no_hit": true
+    },
+    {
+      "id": "NEG-02",
+      "category": "negative_unanswerable",
+      "role": "admin",
+      "query": "公司员工股票期权归属周期（Vesting）是几年？",
+      "expect_no_hit": true
+    },
+    {
+      "id": "NEG-03",
+      "category": "negative_unanswerable",
+      "role": "admin",
+      "query": "上海分公司前台总机联系电话和快递收件地址是多少？",
+      "expect_no_hit": true
+    },
+    {
+      "id": "NEG-04",
+      "category": "negative_unanswerable",
+      "role": "admin",
+      "query": "公司员工食堂晚餐和夜宵补助开放到几点？",
+      "expect_no_hit": true
+    },
+    {
+      "id": "NEG-05",
+      "category": "negative_unanswerable",
+      "role": "admin",
+      "query": "超导量子计算机采购审批金额阈值是多少万元？",
+      "expect_no_hit": true
+    }
+  ]
+}

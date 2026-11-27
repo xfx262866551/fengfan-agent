@@ -10,6 +10,134 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
+// bm25RelativeNoiseFloor filters ultra-low tail keyword hits across a shared
+// engine when globalMax > 1, preventing weak small-KB BM25 hits (<10% of the
+// strongest same-engine BM25 hit) from polluting hybrid RRF or standalone scores.
+const bm25RelativeNoiseFloor = 0.1
+
+// fuseRetrievalResults is the engine-aware entry point for multi-store retrieval
+// fusion:
+//   - vector hits whose raw similarity sits on the shared [0, 1] cosine scale are
+//     merged globally before assigning RRF ranks (preventing small/personal KBs
+//     from claiming an independent Rank 1 with low-similarity noise);
+//   - keyword (BM25) lists from the same RetrieverEngineType are deduplicated and
+//     normalized against their shared globalMax (with bm25RelativeNoiseFloor
+//     filtering) instead of rescaling each tenant store group independently.
+func fuseRetrievalResults(
+	ctx context.Context, retrieveResults []*types.RetrieveResult, retrievalCfg *types.RetrievalConfig,
+) []*types.IndexWithScore {
+	var vectorLists [][]*types.IndexWithScore
+	keywordByEngine := make(map[types.RetrieverEngineType][][]*types.IndexWithScore)
+
+	for _, rr := range retrieveResults {
+		if rr == nil || len(rr.Results) == 0 {
+			continue
+		}
+		if rr.RetrieverType == types.VectorRetrieverType {
+			vectorLists = append(vectorLists, rr.Results)
+		} else {
+			keywordByEngine[rr.RetrieverEngineType] = append(keywordByEngine[rr.RetrieverEngineType], rr.Results)
+		}
+	}
+
+	engineKeys := make([]types.RetrieverEngineType, 0, len(keywordByEngine))
+	for eng := range keywordByEngine {
+		engineKeys = append(engineKeys, eng)
+	}
+	slices.Sort(engineKeys)
+
+	normalizedKeywordLists := make([][]*types.IndexWithScore, 0, len(engineKeys))
+	for _, eng := range engineKeys {
+		if rescaled := rescaleSameEngineBM25(keywordByEngine[eng]); len(rescaled) > 0 {
+			normalizedKeywordLists = append(normalizedKeywordLists, rescaled)
+		}
+	}
+
+	return fuseOrDeduplicate(ctx, vectorLists, normalizedKeywordLists, retrievalCfg)
+}
+
+// mergeUnitScaleVectorLists merges retrieval lists whose raw similarity scores
+// sit in [0, 1] into a single globally score-ordered list so distinct tenant
+// store groups cannot each grant Rank 1 to weak noise hits. Lists containing
+// out-of-range scores stay independent.
+func mergeUnitScaleVectorLists(vectorLists [][]*types.IndexWithScore) [][]*types.IndexWithScore {
+	if len(vectorLists) == 0 {
+		return nil
+	}
+	var unitPool []*types.IndexWithScore
+	var extra [][]*types.IndexWithScore
+	for _, list := range vectorLists {
+		if len(list) == 0 {
+			continue
+		}
+		if isUnitScaleList(list) {
+			unitPool = append(unitPool, list...)
+		} else {
+			extra = append(extra, list)
+		}
+	}
+	var out [][]*types.IndexWithScore
+	if len(unitPool) > 0 {
+		out = append(out, deduplicateByScore(unitPool))
+	}
+	out = append(out, extra...)
+	return out
+}
+
+func isUnitScaleList(list []*types.IndexWithScore) bool {
+	for _, r := range list {
+		if r == nil {
+			continue
+		}
+		if math.IsNaN(r.Score) || math.IsInf(r.Score, 0) || r.Score < 0 || r.Score > 1.0 {
+			return false
+		}
+	}
+	return true
+}
+
+// rescaleSameEngineBM25 merges raw keyword hits from multiple store groups that
+// share the same RetrieverEngineType, filters tail hits below
+// bm25RelativeNoiseFloor * globalMax when globalMax > 1, and divides by
+// globalMax so scores stay comparable across tenant groups.
+func rescaleSameEngineBM25(lists [][]*types.IndexWithScore) []*types.IndexWithScore {
+	merged := deduplicateByScore(flattenLists(lists))
+	if len(merged) == 0 {
+		return nil
+	}
+	globalMax := 0.0
+	for _, r := range merged {
+		if r == nil || math.IsNaN(r.Score) || math.IsInf(r.Score, 0) {
+			continue
+		}
+		if r.Score > globalMax {
+			globalMax = r.Score
+		}
+	}
+	if globalMax <= 1 {
+		return merged
+	}
+	cutoff := bm25RelativeNoiseFloor * globalMax
+	out := make([]*types.IndexWithScore, 0, len(merged))
+	for _, r := range merged {
+		if r == nil || math.IsNaN(r.Score) || math.IsInf(r.Score, -1) || r.Score <= 0 {
+			continue
+		}
+		if math.IsInf(r.Score, 1) {
+			r.Score = 1
+			out = append(out, r)
+			continue
+		}
+		if r.Score < cutoff {
+			continue
+		}
+		r.Score = r.Score / globalMax
+		out = append(out, r)
+	}
+	slices.SortFunc(out, sortByScoreDesc)
+	return out
+}
+
 // classifyRetrievalResults separates retrieval results by retriever type
 // (vector vs keyword). Each RetrieveResult stays its own list: they come from
 // different engines, store groups and parameter sets (document vs FAQ), are
@@ -68,7 +196,7 @@ func fuseOrDeduplicate(
 	if len(vectorLists) == 0 {
 		// Keyword-only: keep relative BM25 order, but fold unbounded
 		// scores into [0, 1] before they reach rerank/MMR. Raw BM25
-		// (often >10) saturates compositeScore's 0.3*base term. BM25 from
+		// (often >10) saturates compositeScore's base term. BM25 from
 		// different engines or indexes is not comparable, so each list is
 		// scaled by its own best score.
 		for _, list := range keywordLists {
@@ -175,12 +303,13 @@ func fuseWithRRF(
 	vectorWeight, keywordWeight := retrievalCfg.GetEffectiveRRFWeights()
 	maxRRF := (vectorWeight + keywordWeight) / float64(rrfK+1)
 
-	vectorRanks := bestRanks(vectorLists)
+	mergedVectors := mergeUnitScaleVectorLists(vectorLists)
+	vectorRanks := bestRanks(mergedVectors)
 	keywordRanks := bestRanks(keywordLists)
 
 	// Collect all unique chunks — prefer vector result's metadata for each chunk
 	chunkInfoMap := make(map[string]*types.IndexWithScore)
-	for _, r := range flattenLists(vectorLists) {
+	for _, r := range flattenLists(mergedVectors) {
 		if existing, exists := chunkInfoMap[r.ChunkID]; !exists || r.Score > existing.Score {
 			chunkInfoMap[r.ChunkID] = r
 		}

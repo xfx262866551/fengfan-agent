@@ -157,16 +157,16 @@ func TestFuseOrDeduplicate_HybridTopOfBothScoresOne(t *testing.T) {
 	require.InDelta(t, 1.0, got[0].Score, 1e-9)
 }
 
-// Lists are ranked on their own. The FAQ list arrives second (goroutine
-// completion order), but its best hit is still vector rank 1 — not rank 4
-// behind every document hit.
+// Unit-scale [0, 1] vector lists from distinct groups/sources are merged globally
+// by raw cosine similarity before assigning RRF ranks, so a low-score personal KB hit
+// cannot steal Rank 1 against stronger company KB hits, while arrival order still
+// has zero effect.
 func TestFuseOrDeduplicate_HybridRanksEachListOnItsOwn(t *testing.T) {
 	t.Parallel()
 
 	docList := []*types.IndexWithScore{
 		{ChunkID: "doc-1", Score: 0.81}, {ChunkID: "doc-2", Score: 0.8}, {ChunkID: "doc-3", Score: 0.79},
 	}
-	// Engines return lists sorted, but nothing guarantees it; ranks follow score.
 	faqList := []*types.IndexWithScore{{ChunkID: "faq-2", Score: 0.7}, {ChunkID: "faq-1", Score: 0.93}}
 	keywordList := []*types.IndexWithScore{{ChunkID: "faq-1", Score: 7}, {ChunkID: "doc-3", Score: 3}}
 
@@ -175,16 +175,17 @@ func TestFuseOrDeduplicate_HybridRanksEachListOnItsOwn(t *testing.T) {
 		[][]*types.IndexWithScore{keywordList},
 		nil,
 	)
-	require.Equal(t, "faq-1", got[0].ChunkID, "vector rank 1 in its list plus keyword rank 1")
+	require.Equal(t, "faq-1", got[0].ChunkID, "highest cosine similarity plus keyword rank 1")
 	require.InDelta(t, 1.0, got[0].Score, 1e-9)
 
 	scores := map[string]float64{}
 	for _, hit := range got {
 		scores[hit.ChunkID] = hit.Score
 	}
-	// doc-1 and faq-2 hold rank 1 and 2 of their own lists.
-	require.InDelta(t, 0.7, scores["doc-1"], 1e-9)
-	require.InDelta(t, 0.7*61.0/62.0, scores["faq-2"], 1e-9)
+	// Global vector ranks: faq-1(1, 0.93), doc-1(2, 0.81), doc-2(3, 0.80), doc-3(4, 0.79), faq-2(5, 0.70).
+	require.InDelta(t, 0.7*61.0/62.0, scores["doc-1"], 1e-9)
+	require.InDelta(t, 0.7*61.0/65.0, scores["faq-2"], 1e-9)
+	require.Greater(t, scores["doc-1"], scores["faq-2"])
 }
 
 func TestFuseOrDeduplicate_KeywordOnlyScalesEachList(t *testing.T) {
@@ -291,4 +292,89 @@ func TestFuseOrDeduplicate_HybridIgnoresArrivalOrder(t *testing.T) {
 	// fuseOrDeduplicate writes its RRF scores into the input hits, so each call
 	// builds its own fixtures.
 	require.Equal(t, fuse(false), fuse(true))
+}
+
+// Regression test for multi-tenant storeGroup fusion:
+// company KB hits (0.82 / 0.76) must both rank ahead of a weak personal KB noise hit (0.28),
+// and same-engine BM25 from a small personal KB must be scaled by globalMax and filtered below 10%.
+func TestFuseRetrievalResults_MultiTenantCompanyBeatsPersonalNoise(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	retrieveResults := []*types.RetrieveResult{
+		{
+			RetrieverEngineType: types.PostgresRetrieverEngineType,
+			RetrieverType:       types.VectorRetrieverType,
+			Results: []*types.IndexWithScore{
+				{ChunkID: "company-1", Score: 0.82},
+				{ChunkID: "company-2", Score: 0.76},
+			},
+		},
+		{
+			RetrieverEngineType: types.PostgresRetrieverEngineType,
+			RetrieverType:       types.VectorRetrieverType,
+			Results: []*types.IndexWithScore{
+				{ChunkID: "personal-noise", Score: 0.28},
+			},
+		},
+		{
+			RetrieverEngineType: types.PostgresRetrieverEngineType,
+			RetrieverType:       types.KeywordsRetrieverType,
+			Results: []*types.IndexWithScore{
+				{ChunkID: "company-1", Score: 18.0},
+				{ChunkID: "company-2", Score: 12.0},
+			},
+		},
+		{
+			RetrieverEngineType: types.PostgresRetrieverEngineType,
+			RetrieverType:       types.KeywordsRetrieverType,
+			Results: []*types.IndexWithScore{
+				{ChunkID: "personal-kw-mid", Score: 3.6},
+				{ChunkID: "personal-kw-tiny", Score: 1.2}, // < 0.1 * 18.0 -> filtered out
+			},
+		},
+	}
+
+	got := fuseRetrievalResults(ctx, retrieveResults, nil)
+	ids := make([]string, 0, len(got))
+	for _, item := range got {
+		ids = append(ids, item.ChunkID)
+	}
+	require.Contains(t, ids, "company-1")
+	require.Contains(t, ids, "company-2")
+	require.NotContains(t, ids, "personal-kw-tiny", "tail BM25 hit < 10% of globalMax should be filtered")
+
+	pos := map[string]int{}
+	for i, item := range got {
+		pos[item.ChunkID] = i
+	}
+	require.Less(t, pos["company-1"], pos["personal-noise"])
+	require.Less(t, pos["company-2"], pos["personal-noise"], "company-2 (0.76) must beat personal noise (0.28)")
+
+	// Same-engine keyword-only path scales against globalMax=18.0, not personal max=3.6.
+	kwOnly := fuseRetrievalResults(ctx, []*types.RetrieveResult{
+		{
+			RetrieverEngineType: types.PostgresRetrieverEngineType,
+			RetrieverType:       types.KeywordsRetrieverType,
+			Results: []*types.IndexWithScore{
+				{ChunkID: "company-1", Score: 18.0},
+				{ChunkID: "company-2", Score: 12.0},
+			},
+		},
+		{
+			RetrieverEngineType: types.PostgresRetrieverEngineType,
+			RetrieverType:       types.KeywordsRetrieverType,
+			Results: []*types.IndexWithScore{
+				{ChunkID: "personal-kw-mid", Score: 3.6},
+				{ChunkID: "personal-kw-tiny", Score: 1.2},
+			},
+		},
+	}, nil)
+	require.Len(t, kwOnly, 3)
+	require.Equal(t, "company-1", kwOnly[0].ChunkID)
+	require.InDelta(t, 1.0, kwOnly[0].Score, 1e-9)
+	require.Equal(t, "company-2", kwOnly[1].ChunkID)
+	require.InDelta(t, 12.0/18.0, kwOnly[1].Score, 1e-9)
+	require.Equal(t, "personal-kw-mid", kwOnly[2].ChunkID)
+	require.InDelta(t, 3.6/18.0, kwOnly[2].Score, 1e-9)
 }

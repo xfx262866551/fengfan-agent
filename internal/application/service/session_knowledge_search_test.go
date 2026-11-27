@@ -23,6 +23,10 @@ func (s *searchTenantService) GetTenantByID(context.Context, uint64) (*types.Ten
 	return &types.Tenant{ID: 1, RetrievalConfig: s.rc}, nil
 }
 
+func (s *searchTenantService) GetCompanyRootTenant(context.Context) (*types.Tenant, error) {
+	return &types.Tenant{ID: 1, RetrievalConfig: s.rc}, nil
+}
+
 type searchKBService struct {
 	interfaces.KnowledgeBaseService
 }

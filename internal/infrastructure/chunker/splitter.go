@@ -112,6 +112,7 @@ func DefaultConfig() SplitterConfig {
 		ChunkSize:    DefaultChunkSize,
 		ChunkOverlap: DefaultChunkOverlap,
 		Separators:   []string{"\n\n", "\n", "。"},
+		Strategy:     StrategyAuto,
 	}
 }
 

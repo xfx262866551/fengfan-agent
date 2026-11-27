@@ -168,7 +168,7 @@ func TestSearchKnowledgeRejectsOutOfScopeKnowledgeBase(t *testing.T) {
 func TestRetrievalParamsFallBackAndNeverUndercutLimit(t *testing.T) {
 	tool := &SearchKnowledgeTool{config: &config.Config{Conversation: &config.ConversationConfig{EmbeddingTopK: 5}}}
 	topK, v, k := tool.retrievalParams(12)
-	if topK != 12 || v != 0.6 || k != 0.5 {
+	if topK != 12 || v != 0.25 || k != 0.3 {
 		t.Fatalf("retrievalParams = %d %.2f %.2f", topK, v, k)
 	}
 	bare := &SearchKnowledgeTool{}

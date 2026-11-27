@@ -122,6 +122,33 @@ type SearchKnowledgeTool struct {
 	// contextImages attaches the images of results found by an image's own
 	// vector, for a model that can see them; see WithContextImages.
 	contextImages bool
+
+	faqPriorityEnabled       bool
+	faqScoreBoost            float64
+	embeddingTopKOverride    int
+	vectorThresholdOverride  float64
+	keywordThresholdOverride float64
+	rerankThresholdOverride  float64
+}
+
+// WithFAQPriority enables FAQ composite-score boosting during rerank.
+func (t *SearchKnowledgeTool) WithFAQPriority(enabled bool, boost float64) *SearchKnowledgeTool {
+	t.faqPriorityEnabled = enabled
+	t.faqScoreBoost = boost
+	return t
+}
+
+// WithRetrievalOverrides propagates agent-level retrieval thresholds and candidate
+// pool depth to SearchKnowledgeTool without changing NewSearchKnowledgeTool's signature.
+func (t *SearchKnowledgeTool) WithRetrievalOverrides(
+	embeddingTopK int,
+	vectorThreshold, keywordThreshold, rerankThreshold float64,
+) *SearchKnowledgeTool {
+	t.embeddingTopKOverride = embeddingTopK
+	t.vectorThresholdOverride = vectorThreshold
+	t.keywordThresholdOverride = keywordThreshold
+	t.rerankThresholdOverride = rerankThreshold
+	return t
 }
 
 // WithContextImages attaches to the result the images of the results that
@@ -295,6 +322,7 @@ func (t *SearchKnowledgeTool) Execute(ctx context.Context, args json.RawMessage)
 	}
 
 	final := t.deduplicateResults(ranked)
+	final = t.enrichParentChunkContext(ctx, final)
 	sort.Slice(final, func(i, j int) bool {
 		if final[i].Score != final[j].Score {
 			return final[i].Score > final[j].Score
@@ -555,12 +583,21 @@ func annotateModeFallback(data map[string]interface{}, requested string, kbModes
 }
 
 // retrievalParams resolves the candidate pool size and recall thresholds from
-// the global configuration, with hard-coded fallbacks.
+// agent overrides first, then global configuration, with calibrated fallbacks.
 func (t *SearchKnowledgeTool) retrievalParams(limit int) (topK int, vectorThreshold, keywordThreshold float64) {
 	if t.config != nil && t.config.Conversation != nil {
 		topK = t.config.Conversation.EmbeddingTopK
 		vectorThreshold = t.config.Conversation.VectorThreshold
 		keywordThreshold = t.config.Conversation.KeywordThreshold
+	}
+	if t.embeddingTopKOverride > 0 {
+		topK = t.embeddingTopKOverride
+	}
+	if t.vectorThresholdOverride > 0 {
+		vectorThreshold = t.vectorThresholdOverride
+	}
+	if t.keywordThresholdOverride > 0 {
+		keywordThreshold = t.keywordThresholdOverride
 	}
 	if topK <= 0 {
 		topK = searchKnowledgeMaxLimit
@@ -569,10 +606,10 @@ func (t *SearchKnowledgeTool) retrievalParams(limit int) (topK int, vectorThresh
 		topK = limit
 	}
 	if vectorThreshold == 0 {
-		vectorThreshold = 0.6
+		vectorThreshold = 0.25
 	}
 	if keywordThreshold == 0 {
-		keywordThreshold = 0.5
+		keywordThreshold = 0.3
 	}
 	return topK, vectorThreshold, keywordThreshold
 }
@@ -863,6 +900,9 @@ func (t *SearchKnowledgeTool) rerankResults(
 		MaxCandidates:    reranking.DefaultMaxCandidates,
 		ImageKeepScore:   reranking.ImageKeepScoreFor(vectorThreshold),
 	}
+	if t.faqPriorityEnabled && t.faqScoreBoost > 1.0 {
+		opts.FAQScoreBoost = t.faqScoreBoost
+	}
 	if t.knowledgeBaseService != nil {
 		opts.LoadImage = t.knowledgeBaseService.ReadChunkImage
 		if ids := types.SearchResultKnowledgeBaseIDs(rows); len(ids) > 0 {
@@ -905,10 +945,104 @@ func faqMetadataFromResult(result *types.SearchResult) (*types.FAQChunkMetadata,
 }
 
 func (t *SearchKnowledgeTool) rerankThreshold() float64 {
+	if t.rerankThresholdOverride > 0 {
+		return t.rerankThresholdOverride
+	}
 	if t.config != nil && t.config.Conversation != nil && t.config.Conversation.RerankThreshold > 0 {
 		return t.config.Conversation.RerankThreshold
 	}
 	return reranking.DefaultThreshold
+}
+
+const maxParentChunkContextRunes = 2000
+
+// enrichParentChunkContext promotes precision-matched child text chunks to
+// their enclosing parent chunk when the parent is enabled, longer than the
+// child, and within maxParentChunkContextRunes, deduplicating sibling children
+// that share the same promoted parent (keeping the highest-scored hit).
+func (t *SearchKnowledgeTool) enrichParentChunkContext(
+	ctx context.Context, results []*searchResultWithMeta,
+) []*searchResultWithMeta {
+	if t.chunkService == nil || len(results) == 0 {
+		return results
+	}
+	repo := t.chunkService.GetRepository()
+	if repo == nil {
+		return results
+	}
+
+	parentIDsByTenant := make(map[uint64][]string)
+	seenRequested := make(map[string]bool)
+	for _, r := range results {
+		if r == nil || r.SearchResult == nil || r.ParentChunkID == "" {
+			continue
+		}
+		isText := r.ChunkType == "" || r.ChunkType == string(types.ChunkTypeText)
+		if !isText || seenRequested[r.ParentChunkID] {
+			continue
+		}
+		seenRequested[r.ParentChunkID] = true
+		tid := t.searchTargets.GetTenantIDForKB(r.KnowledgeBaseID)
+		parentIDsByTenant[tid] = append(parentIDsByTenant[tid], r.ParentChunkID)
+	}
+	if len(parentIDsByTenant) == 0 {
+		return results
+	}
+
+	parentByID := make(map[string]*types.Chunk, len(seenRequested))
+	for tid, ids := range parentIDsByTenant {
+		var (
+			parents []*types.Chunk
+			err     error
+		)
+		if tid > 0 {
+			parents, err = repo.ListChunksByID(ctx, tid, ids)
+		} else {
+			parents, err = repo.ListChunksByIDOnly(ctx, ids)
+		}
+		if err != nil {
+			logger.Warnf(ctx, "[Tool][SearchKnowledge] Failed to load parent chunks (tenant=%d): %v", tid, err)
+			continue
+		}
+		for _, p := range parents {
+			if p != nil {
+				parentByID[p.ID] = p
+			}
+		}
+	}
+	if len(parentByID) == 0 {
+		return results
+	}
+
+	seenPromotedParent := make(map[string]bool, len(parentByID))
+	out := make([]*searchResultWithMeta, 0, len(results))
+	for _, r := range results {
+		if r == nil || r.SearchResult == nil || r.ParentChunkID == "" {
+			out = append(out, r)
+			continue
+		}
+		parent, ok := parentByID[r.ParentChunkID]
+		if !ok || parent == nil || !parent.IsEnabled || strings.TrimSpace(parent.Content) == "" {
+			out = append(out, r)
+			continue
+		}
+		parentRunes := utf8.RuneCountInString(parent.Content)
+		childRunes := utf8.RuneCountInString(r.Content)
+		if parentRunes <= childRunes || parentRunes > maxParentChunkContextRunes {
+			out = append(out, r)
+			continue
+		}
+		if seenPromotedParent[parent.ID] {
+			continue
+		}
+		seenPromotedParent[parent.ID] = true
+		srCopy := *r.SearchResult
+		srCopy.Content = parent.Content
+		metaCopy := *r
+		metaCopy.SearchResult = &srCopy
+		out = append(out, &metaCopy)
+	}
+	return out
 }
 
 // deduplicateResults removes duplicate chunks. Uses the chunk ID, the

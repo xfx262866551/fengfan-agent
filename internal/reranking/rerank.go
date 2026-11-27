@@ -25,11 +25,11 @@ const (
 	// DefaultFallbackMinScore is the score the best candidate needs to be kept
 	// when nothing passes the threshold. Below it, returning nothing beats
 	// forcing an irrelevant result on the caller.
-	DefaultFallbackMinScore = 0.15
+	DefaultFallbackMinScore = 0.10
 
 	// A threshold above degradeFloor that rejects every candidate is retried
 	// at degradeFactor times itself, but never below degradeFloor.
-	degradeFloor  = 0.3
+	degradeFloor  = 0.15
 	degradeFactor = 0.7
 
 	// DefaultMaxCandidates bounds how many candidates the chat pipeline and
@@ -369,7 +369,7 @@ func CompositeScore(r *types.SearchResult, modelScore, baseScore float64) float6
 	if r.MatchType == types.MatchTypeGraph {
 		baseScore = modelScore
 	}
-	composite := 0.6*modelScore + 0.3*baseScore + 0.1*sourceWeight
+	composite := 0.80*modelScore + 0.15*baseScore + 0.05*sourceWeight
 	return math.Min(math.Max(composite, 0), 1)
 }
 

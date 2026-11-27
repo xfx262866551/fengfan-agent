@@ -10,6 +10,7 @@
 package chunker
 
 import (
+	"regexp"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -21,8 +22,85 @@ func init() {
 
 // boundary marks a candidate split point in the document.
 type boundary struct {
-	runeStart int // rune offset where the next chunk should start
-	priority  int
+	runeStart    int // rune offset where the next chunk should start
+	priority     int
+	headingLevel int    // 1 = major chapter/section, 2 = clause/sub-section, 0 = non-heading
+	headingText  string // trimmed heading text (capped for ContextHeader breadcrumbs)
+}
+
+var chineseSubUnitRe = regexp.MustCompile(`第[ \t]*[一二三四五六七八九十百千零〇0-9]+[ \t]*(?:节|節|条|條)`)
+
+func classifyChapterHeading(line string) (int, string) {
+	text := truncateHeadingLine(line)
+	if text == "" {
+		return 0, ""
+	}
+	if ChineseSectionHeadingPattern.MatchString(line) {
+		return 2, text
+	}
+	if ChineseChapterPattern.MatchString(line) && chineseSubUnitRe.MatchString(text) {
+		return 2, text
+	}
+	return 1, text
+}
+
+func heuristicChapterPatterns(langs []string) []*regexp.Regexp {
+	patterns := ChapterPatternsForLangs(langs)
+	if len(langs) == 0 {
+		return append(patterns, ChineseSectionHeadingPattern)
+	}
+	hasKnown := false
+	hasChinese := false
+	for _, l := range langs {
+		switch l {
+		case LangChinese:
+			hasKnown = true
+			hasChinese = true
+		case LangGerman, LangEnglish:
+			hasKnown = true
+		}
+	}
+	if hasChinese || !hasKnown {
+		patterns = append(patterns, ChineseSectionHeadingPattern)
+	}
+	return patterns
+}
+
+func truncateHeadingLine(line string) string {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" {
+		return ""
+	}
+	if runes := []rune(trimmed); len(runes) > 80 {
+		return string(runes[:80])
+	}
+	return trimmed
+}
+
+func heuristicContextHeaderAt(bounds []boundary, chunkStart int) string {
+	var h1, h2 string
+	for _, b := range bounds {
+		if b.runeStart > chunkStart {
+			break
+		}
+		if b.headingText == "" {
+			continue
+		}
+		switch b.headingLevel {
+		case 1:
+			h1 = b.headingText
+			h2 = ""
+		case 2:
+			h2 = b.headingText
+		}
+	}
+	if h1 != "" && h2 != "" {
+		return h1 + " > " + h2
+	}
+	if h1 != "" {
+		return h1
+	}
+	return h2
 }
 
 // splitByHeuristicsImpl is the Tier-2 implementation. Falls through to the
@@ -38,7 +116,13 @@ func splitByHeuristicsImpl(text string, cfg SplitterConfig, _ *DocProfile) []Chu
 	runes := []rune(text)
 	totalRunes := len(runes)
 	if totalRunes <= cfg.ChunkSize {
-		return SplitText(text, cfg)
+		chunks := SplitText(text, cfg)
+		if bounds := findHeuristicBoundaries(text, cfg.Languages); len(bounds) > 0 {
+			for i := range chunks {
+				chunks[i].ContextHeader = heuristicContextHeaderAt(bounds, chunks[i].Start)
+			}
+		}
+		return chunks
 	}
 
 	bounds := findHeuristicBoundaries(text, cfg.Languages)
@@ -79,10 +163,10 @@ func splitByHeuristicsImpl(text string, cfg SplitterConfig, _ *DocProfile) []Chu
 			// large to fit in any chunk. Flush current accumulation, then
 			// recursively chunk the oversize block via the legacy splitter.
 			if curEnd-chunkStart > 0 {
-				out = appendChunk(out, runes, chunkStart, curEnd, &seq)
+				out = appendChunk(out, runes, chunkStart, curEnd, &seq, bounds)
 				chunkStart = curEnd
 			}
-			out = appendOversizeBlock(out, runes, curEnd, nextEnd, cfg, &seq)
+			out = appendOversizeBlock(out, runes, curEnd, nextEnd, cfg, &seq, bounds)
 			curEnd = nextEnd
 			chunkStart = nextEnd
 			continue
@@ -92,7 +176,7 @@ func splitByHeuristicsImpl(text string, cfg SplitterConfig, _ *DocProfile) []Chu
 		accumulated := nextEnd - chunkStart
 		if accumulated > cfg.ChunkSize && curEnd-chunkStart >= minChunkSize {
 			// Flush accumulated content as a chunk, restart at curEnd.
-			out = appendChunk(out, runes, chunkStart, curEnd, &seq)
+			out = appendChunk(out, runes, chunkStart, curEnd, &seq, bounds)
 			// Snap overlap start to the nearest semantic boundary or line
 			// break instead of slicing mid-line / mid-word.
 			chunkStart = applyOverlapAligned(runes, curEnd, cfg.ChunkOverlap, bounds)
@@ -102,7 +186,7 @@ func splitByHeuristicsImpl(text string, cfg SplitterConfig, _ *DocProfile) []Chu
 
 	// Flush remaining content.
 	if curEnd > chunkStart {
-		out = appendChunk(out, runes, chunkStart, curEnd, &seq)
+		out = appendChunk(out, runes, chunkStart, curEnd, &seq, bounds)
 	}
 	return out
 }
@@ -119,7 +203,7 @@ func findHeuristicBoundaries(text string, langs []string) []boundary {
 
 	// Per-line patterns walk the text once, line by line.
 	lines := strings.Split(text, "\n")
-	chapterPatterns := ChapterPatternsForLangs(langs)
+	chapterPatterns := heuristicChapterPatterns(langs)
 	pos := 0
 	inFence := false
 	for i, line := range lines {
@@ -131,17 +215,33 @@ func findHeuristicBoundaries(text string, langs []string) []boundary {
 			added := false
 			for _, pat := range chapterPatterns {
 				if pat.MatchString(line) {
-					bounds = append(bounds, boundary{runeStart: runeStart, priority: PrioChapterMarker})
+					lvl, hText := classifyChapterHeading(line)
+					bounds = append(bounds, boundary{
+						runeStart:    runeStart,
+						priority:     PrioChapterMarker,
+						headingLevel: lvl,
+						headingText:  hText,
+					})
 					added = true
 					break
 				}
 			}
 			if !added && NumberedSectionPattern.MatchString(line) {
-				bounds = append(bounds, boundary{runeStart: runeStart, priority: PrioNumberedHead})
+				bounds = append(bounds, boundary{
+					runeStart:    runeStart,
+					priority:     PrioNumberedHead,
+					headingLevel: 2,
+					headingText:  truncateHeadingLine(line),
+				})
 				added = true
 			}
 			if !added && AllCapsHeadingPattern.MatchString(line) {
-				bounds = append(bounds, boundary{runeStart: runeStart, priority: PrioAllCapsHeading})
+				bounds = append(bounds, boundary{
+					runeStart:    runeStart,
+					priority:     PrioAllCapsHeading,
+					headingLevel: 1,
+					headingText:  truncateHeadingLine(line),
+				})
 				added = true
 			}
 			if !added && VisualSeparatorPattern.MatchString(line) {
@@ -234,7 +334,7 @@ func allRuneIndices(text, needle string) []int {
 // offsets must match utf8.RuneCountInString(Content) for downstream
 // reconstruction code; whitespace stripping for embedding happens in
 // Chunk.EmbeddingContent.
-func appendChunk(out []Chunk, runes []rune, start, end int, seq *int) []Chunk {
+func appendChunk(out []Chunk, runes []rune, start, end int, seq *int, bounds []boundary) []Chunk {
 	if end <= start {
 		return out
 	}
@@ -242,7 +342,13 @@ func appendChunk(out []Chunk, runes []rune, start, end int, seq *int) []Chunk {
 	if strings.TrimSpace(raw) == "" {
 		return out
 	}
-	c := Chunk{Content: raw, Seq: *seq, Start: start, End: end}
+	c := Chunk{
+		Content:       raw,
+		ContextHeader: heuristicContextHeaderAt(bounds, start),
+		Seq:           *seq,
+		Start:         start,
+		End:           end,
+	}
 	*seq++
 	return append(out, c)
 }
@@ -250,18 +356,20 @@ func appendChunk(out []Chunk, runes []rune, start, end int, seq *int) []Chunk {
 // appendOversizeBlock recursively chunks a region that is itself larger than
 // cfg.ChunkSize, using the legacy splitter so internal length budgets and
 // protected patterns are still respected.
-func appendOversizeBlock(out []Chunk, runes []rune, start, end int, cfg SplitterConfig, seq *int) []Chunk {
+func appendOversizeBlock(out []Chunk, runes []rune, start, end int, cfg SplitterConfig, seq *int, bounds []boundary) []Chunk {
 	if end <= start {
 		return out
 	}
 	subText := string(runes[start:end])
 	subs := SplitText(subText, cfg)
 	for _, s := range subs {
+		absStart := start + s.Start
 		out = append(out, Chunk{
-			Content: s.Content,
-			Seq:     *seq,
-			Start:   start + s.Start,
-			End:     start + s.End,
+			Content:       s.Content,
+			ContextHeader: heuristicContextHeaderAt(bounds, absStart),
+			Seq:           *seq,
+			Start:         absStart,
+			End:           start + s.End,
 		})
 		*seq++
 	}

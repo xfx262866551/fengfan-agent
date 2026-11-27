@@ -549,20 +549,48 @@ func (s *modelService) ListModels(ctx context.Context) ([]*types.Model, error) {
 	return models, nil
 }
 
-// workspaceDefaultSettings prefers the tenant the request already loaded and
-// reads it from storage for background contexts that carry only the ID.
+// workspaceDefaultSettings prefers the tenant the request already loaded, reads
+// it from storage for background contexts, and falls back to the company root
+// tenant when a department workspace has no DefaultSettings (or leaves fields empty).
 func (s *modelService) workspaceDefaultSettings(ctx context.Context, tenantID uint64) *types.DefaultSettings {
-	if tenant, ok := types.TenantInfoFromContext(ctx); ok && tenant.ID == tenantID {
-		return tenant.DefaultSettings
+	var local *types.DefaultSettings
+	if tenant, ok := types.TenantInfoFromContext(ctx); ok && tenant != nil && tenant.ID == tenantID {
+		local = tenant.DefaultSettings
+	} else if s.tenantService != nil {
+		if tenant, err := s.tenantService.GetTenantByID(ctx, tenantID); err == nil && tenant != nil {
+			local = tenant.DefaultSettings
+		}
 	}
 	if s.tenantService == nil {
-		return nil
+		return local
 	}
-	tenant, err := s.tenantService.GetTenantByID(ctx, tenantID)
-	if err != nil || tenant == nil {
-		return nil
+	root, err := s.tenantService.GetCompanyRootTenant(ctx)
+	if err != nil || root == nil || root.DefaultSettings == nil || root.ID == tenantID {
+		return local
 	}
-	return tenant.DefaultSettings
+	if local == nil {
+		return root.DefaultSettings
+	}
+	merged := *local
+	if merged.ChatModelID == "" {
+		merged.ChatModelID = root.DefaultSettings.ChatModelID
+	}
+	if merged.UtilityModelID == "" {
+		merged.UtilityModelID = root.DefaultSettings.UtilityModelID
+	}
+	if merged.EmbeddingModelID == "" {
+		merged.EmbeddingModelID = root.DefaultSettings.EmbeddingModelID
+	}
+	if merged.RerankModelID == "" {
+		merged.RerankModelID = root.DefaultSettings.RerankModelID
+	}
+	if merged.VLMModelID == "" {
+		merged.VLMModelID = root.DefaultSettings.VLMModelID
+	}
+	if merged.ASRModelID == "" {
+		merged.ASRModelID = root.DefaultSettings.ASRModelID
+	}
+	return &merged
 }
 
 // UpdateModel updates an existing model in the repository

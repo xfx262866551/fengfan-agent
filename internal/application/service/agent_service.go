@@ -1776,7 +1776,14 @@ func (s *agentService) registerTools(
 				config.SearchTargets,
 				rerankModel,
 				s.cfg,
-			).WithContextImages(config.ChatModelSupportsVision)
+			).WithContextImages(config.ChatModelSupportsVision).
+				WithFAQPriority(config.FAQPriorityEnabled, config.FAQScoreBoost).
+				WithRetrievalOverrides(
+					config.EmbeddingTopK,
+					config.VectorThreshold,
+					config.KeywordThreshold,
+					config.RerankThreshold,
+				)
 		case tools.ToolReadDocument:
 			toolToRegister = tools.NewReadDocumentTool(s.knowledgeService, s.chunkService, config.SearchTargets)
 		case tools.ToolListDocuments:

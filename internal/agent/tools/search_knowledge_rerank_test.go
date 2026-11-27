@@ -11,6 +11,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/models/rerank"
 	"github.com/Tencent/WeKnora/internal/reranking"
 	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/types/interfaces"
 )
 
 // stubReranker returns canned scores (or an error) without any network call.
@@ -84,11 +85,11 @@ func TestRerankResults_modelErrorKeepsRawResults(t *testing.T) {
 	}
 }
 
-// Scores below agentRerankFallbackMinScore mean nothing is relevant; the tool
+// Scores below DefaultFallbackMinScore mean nothing is relevant; the tool
 // must return empty instead of resurrecting the candidates.
 func TestRerankResults_allBelowFallbackFloorReturnsEmpty(t *testing.T) {
 	t.Parallel()
-	tool := newRerankTestTool(&stubReranker{scores: []float64{0.10, 0.04}})
+	tool := newRerankTestTool(&stubReranker{scores: []float64{0.08, 0.04}})
 
 	out, err := tool.rerankResults(context.Background(), "query", newRerankTestResults(), false)
 	if err != nil {
@@ -130,7 +131,7 @@ func TestRerankResults_withoutModelIsPassthrough(t *testing.T) {
 // when the model scores every retrieved candidate below the fallback floor.
 func TestExecuteReportsRerankRejection(t *testing.T) {
 	t.Parallel()
-	model := &stubReranker{scores: []float64{0.10, 0.04}}
+	model := &stubReranker{scores: []float64{0.08, 0.04}}
 	svc := &stubKnowledgeBaseService{
 		results: []*types.SearchResult{
 			{
@@ -228,5 +229,115 @@ func TestEmptySearchStatementDoesNotSendKeywordModeBackToKeyword(t *testing.T) {
 	msg := emptySearchStatement("ERR_4012", map[string]interface{}{"mode": SearchModeKeyword}, 1)
 	if strings.Contains(msg, "retry with mode=keyword") {
 		t.Fatalf("keyword-mode statement suggests keyword mode: %q", msg)
+	}
+}
+
+type stubParentChunkRepo struct {
+	interfaces.ChunkRepository
+	chunks      map[string]*types.Chunk
+	calledWithT []uint64
+}
+
+func (r *stubParentChunkRepo) ListChunksByID(_ context.Context, tenantID uint64, ids []string) ([]*types.Chunk, error) {
+	r.calledWithT = append(r.calledWithT, tenantID)
+	var out []*types.Chunk
+	for _, id := range ids {
+		if c, ok := r.chunks[id]; ok {
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
+func (r *stubParentChunkRepo) ListChunksByIDOnly(ctx context.Context, ids []string) ([]*types.Chunk, error) {
+	return r.ListChunksByID(ctx, 0, ids)
+}
+
+type stubParentChunkService struct {
+	interfaces.ChunkService
+	repo interfaces.ChunkRepository
+}
+
+func (s *stubParentChunkService) GetRepository() interfaces.ChunkRepository {
+	return s.repo
+}
+
+func TestSearchKnowledgeTool_FAQPriorityAndRetrievalOverrides(t *testing.T) {
+	t.Parallel()
+
+	model := &stubReranker{scores: []float64{0.80, 0.72}}
+	tool := NewSearchKnowledgeTool(nil, nil, nil, nil, model, nil).
+		WithFAQPriority(true, 1.5).
+		WithRetrievalOverrides(25, 0.28, 0.35, 0.40)
+
+	topK, vThresh, kThresh := tool.retrievalParams(5)
+	if topK != 25 || vThresh != 0.28 || kThresh != 0.35 || tool.rerankThreshold() != 0.40 {
+		t.Fatalf("overrides not applied: topK=%d v=%.2f k=%.2f rr=%.2f",
+			topK, vThresh, kThresh, tool.rerankThreshold())
+	}
+
+	results := []*searchResultWithMeta{
+		{SearchResult: &types.SearchResult{ID: "doc-1", Content: "regular doc", ChunkType: string(types.ChunkTypeText), Score: 0.6}},
+		{SearchResult: &types.SearchResult{ID: "faq-1", Content: "faq answer", ChunkType: string(types.ChunkTypeFAQ), Score: 0.6}},
+	}
+	out, err := tool.rerankResults(context.Background(), "query", results, false)
+	if err != nil {
+		t.Fatalf("rerankResults: %v", err)
+	}
+	if len(out) != 2 || out[0].ID != "faq-1" || out[0].Metadata["faq_boosted"] != "true" {
+		t.Fatalf("expected FAQ boosted to top-1, got %+v", out)
+	}
+}
+
+func TestSearchKnowledgeTool_EnrichParentChunkContext(t *testing.T) {
+	t.Parallel()
+
+	repo := &stubParentChunkRepo{
+		chunks: map[string]*types.Chunk{
+			"p1": {ID: "p1", Content: "第一章 总则\n完整父块正文，包含完整审批规则与金额上限说明。", IsEnabled: true},
+			"p2": {ID: "p2", Content: strings.Repeat("超", 2001), IsEnabled: true},
+		},
+	}
+	tool := &SearchKnowledgeTool{
+		chunkService:  &stubParentChunkService{repo: repo},
+		searchTargets: types.SearchTargets{{KnowledgeBaseID: "kb-root", TenantID: 1}},
+	}
+	child1 := &searchResultWithMeta{
+		KnowledgeBaseID: "kb-root",
+		SearchResult: &types.SearchResult{
+			ID: "c1", KnowledgeBaseID: "kb-root", ChunkType: string(types.ChunkTypeText),
+			ParentChunkID: "p1", Content: "子块1", Score: 0.90,
+		},
+	}
+	child2Sibling := &searchResultWithMeta{
+		KnowledgeBaseID: "kb-root",
+		SearchResult: &types.SearchResult{
+			ID: "c2", KnowledgeBaseID: "kb-root", ChunkType: string(types.ChunkTypeText),
+			ParentChunkID: "p1", Content: "子块2", Score: 0.70,
+		},
+	}
+	childOversizedParent := &searchResultWithMeta{
+		KnowledgeBaseID: "kb-root",
+		SearchResult: &types.SearchResult{
+			ID: "c3", KnowledgeBaseID: "kb-root", ChunkType: string(types.ChunkTypeText),
+			ParentChunkID: "p2", Content: "子块3原内容", Score: 0.65,
+		},
+	}
+
+	got := tool.enrichParentChunkContext(context.Background(), []*searchResultWithMeta{child1, child2Sibling, childOversizedParent})
+	if len(got) != 2 {
+		t.Fatalf("expected 2 results (sibling deduplicated), got %d", len(got))
+	}
+	if got[0].ID != "c1" || got[0].Content != repo.chunks["p1"].Content {
+		t.Fatalf("expected c1 promoted to parent content, got %+v", got[0].SearchResult)
+	}
+	if child1.Content != "子块1" {
+		t.Fatalf("original child pointer must not be mutated, got %q", child1.Content)
+	}
+	if got[1].ID != "c3" || got[1].Content != "子块3原内容" {
+		t.Fatalf("oversized parent (>2000 runes) must not replace child content: %q", got[1].Content)
+	}
+	if len(repo.calledWithT) != 1 || repo.calledWithT[0] != 1 {
+		t.Fatalf("expected parent fetch under owning tenant 1, got %v", repo.calledWithT)
 	}
 }

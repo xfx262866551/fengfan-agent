@@ -90,7 +90,7 @@ func TestBuildKeywordsCTEQueryInnerLimitBounds(t *testing.T) {
 	sql, args := buildKeywordsCTEQuery(types.RetrieveParams{Query: "q", TopK: 5}, "paradedb.score", expr)
 	innerLimit := args[len(args)-3]
 	assert.Equal(t, 50, innerLimit, "inner limit = TopK×10")
-	assert.Contains(t, sql, "LIMIT ?) SELECT")
+	assert.Contains(t, sql, "ORDER BY score DESC LIMIT ?) SELECT")
 
 	// 中等 TopK：×10 触上限，cap 生效（2000 ≥ TopK=300，不影响拿满）
 	_, argsMid := buildKeywordsCTEQuery(types.RetrieveParams{Query: "q", TopK: 300}, "paradedb.score", expr)
@@ -107,4 +107,12 @@ func TestBuildKeywordsCTEQueryInnerLimitBounds(t *testing.T) {
 func TestGeneratedQuestionExclusionClauseNilWhenEmpty(t *testing.T) {
 	assert.Nil(t, generatedQuestionExclusionClause(nil))
 	assert.Nil(t, generatedQuestionExclusionClause([]string{}))
+}
+
+func TestCleanKeywordsQueryForBM25(t *testing.T) {
+	assert.Equal(t, "差旅住宿标准", cleanKeywordsQueryForBM25("请问公司员工的差旅住宿标准是什么？"))
+	assert.Equal(t, "出差目的 报销", cleanKeywordsQueryForBM25("出差目的是什么，如何报销？"))
+	assert.Equal(t, "年假", cleanKeywordsQueryForBM25("年假？"))
+	assert.Equal(t, "公司员工是什么？", cleanKeywordsQueryForBM25("公司员工是什么？"))
+	assert.Equal(t, "的", cleanKeywordsQueryForBM25("的"))
 }

@@ -89,10 +89,8 @@ func (s *knowledgeBaseService) HybridSearchWithRerank(ctx context.Context,
 	}
 	topK = min(topK, maxRetrievalPoolSize)
 
-	var rc *types.RetrievalConfig
-	if tenantInfo, ok := types.TenantInfoFromContext(ctx); ok && tenantInfo != nil {
-		rc = tenantInfo.RetrievalConfig
-	}
+	tenantInfo, _ := types.TenantInfoFromContext(ctx)
+	rc := s.effectiveRetrievalConfig(ctx, tenantInfo)
 	// Rerank models belong to the caller. A shared KB request executes in
 	// the owner's tenant, so resolve models back in the caller's.
 	modelCtx := ctx

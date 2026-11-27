@@ -176,3 +176,58 @@ func chunkLengths(chunks []Chunk) []int {
 	}
 	return out
 }
+
+func TestSplitByHeuristics_ChinesePolicyContextHeader(t *testing.T) {
+	pad := strings.Repeat("员工差旅应当提前在 OA 系统完成审批申请，严格遵守财务报销规定。", 6)
+	doc := "第一章 总则\n一、适用范围\n本制度适用于全体在职员工。" + pad + "\n" +
+		"第四条 住宿标准\n一线城市每人每天不超过 600 元，二线城市每人每天不超过 450 元。" + pad + "\n" +
+		"第二章 审批流程\n第八条 报销时限\n出差返程后需在 15 个工作日内提交发票及行程单。" + pad
+
+	profile := ProfileDocument(doc)
+	if profile.ChineseChapterCount < 4 {
+		t.Fatalf("expected ChineseChapterCount >= 4, got %d", profile.ChineseChapterCount)
+	}
+	tiers := SelectStrategy(profile)
+	if len(tiers) == 0 || tiers[0] != TierHeuristic {
+		t.Fatalf("expected TierHeuristic first, got %v", tiers)
+	}
+
+	cfg := SplitterConfig{
+		ChunkSize:    220,
+		ChunkOverlap: 20,
+		Separators:   []string{"\n\n", "\n", "。"},
+		Strategy:     StrategyAuto,
+		Languages:    []string{LangChinese},
+	}
+	chunks := Split(doc, cfg)
+	if len(chunks) < 3 {
+		t.Fatalf("expected multiple chunks, got %d", len(chunks))
+	}
+
+	runes := []rune(doc)
+	sawAccommodationHeader := false
+	sawReimburseHeader := false
+	for i, c := range chunks {
+		if c.End-c.Start != len([]rune(c.Content)) {
+			t.Fatalf("chunk[%d] violated End-Start == len(Content): %+v", i, c)
+		}
+		if string(runes[c.Start:c.End]) != c.Content {
+			t.Fatalf("chunk[%d] offset slice mismatch", i)
+		}
+		if strings.Contains(c.ContextHeader, "第一章 总则") && strings.Contains(c.ContextHeader, "第四条 住宿标准") {
+			sawAccommodationHeader = true
+			if !strings.Contains(c.EmbeddingContent(), c.ContextHeader) {
+				t.Errorf("EmbeddingContent missing ContextHeader %q", c.ContextHeader)
+			}
+		}
+		if strings.Contains(c.ContextHeader, "第二章 审批流程") && strings.Contains(c.ContextHeader, "第八条 报销时限") {
+			sawReimburseHeader = true
+		}
+	}
+	if !sawAccommodationHeader {
+		t.Errorf("expected a chunk carrying '第一章 总则 > 第四条 住宿标准' ContextHeader, chunks=%+v", chunks)
+	}
+	if !sawReimburseHeader {
+		t.Errorf("expected a chunk carrying '第二章 审批流程 > 第八条 报销时限' ContextHeader, chunks=%+v", chunks)
+	}
+}

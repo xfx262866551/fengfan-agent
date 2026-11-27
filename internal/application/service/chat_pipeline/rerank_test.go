@@ -71,7 +71,7 @@ func TestPluginRerankRecordsDiagnostics(t *testing.T) {
 // result instead of returning a bare [].
 func TestPluginRerankExplainsEmptyResult(t *testing.T) {
 	plugin := &PluginRerank{modelService: &rerankOnlyModelService{
-		reranker: &fixedReranker{scores: []float64{0.05, 0.1}},
+		reranker: &fixedReranker{scores: []float64{0.05, 0.08}},
 	}}
 	cm := rerankChatManage(0.3)
 
@@ -80,7 +80,7 @@ func TestPluginRerankExplainsEmptyResult(t *testing.T) {
 		t.Fatalf("expected ErrSearchNothing, got %v", err)
 	}
 	d := cm.RerankDiagnostics
-	if d == nil || d.Outcome != types.RerankOutcomeAllBelowThreshold || d.TopScore != 0.1 || d.CandidateCount != 2 {
+	if d == nil || d.Outcome != types.RerankOutcomeAllBelowThreshold || d.TopScore != 0.08 || d.CandidateCount != 2 {
 		t.Fatalf("diagnostics = %+v", d)
 	}
 }

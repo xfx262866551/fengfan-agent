@@ -208,6 +208,15 @@ type AgentConfig struct {
 	// or zero when unknown. It caps the round budget and is resolved per run.
 	ModelMaxOutputTokens int `json:"-"`
 
+	// Retrieval & FAQ overrides propagated from CustomAgentConfig into agent tools (runtime only).
+	FAQPriorityEnabled       bool    `json:"-"`
+	FAQScoreBoost            float64 `json:"-"`
+	FAQDirectAnswerThreshold float64 `json:"-"`
+	EmbeddingTopK            int     `json:"-"`
+	VectorThreshold          float64 `json:"-"`
+	KeywordThreshold         float64 `json:"-"`
+	RerankThreshold          float64 `json:"-"`
+
 	// Maximum character length for tool output (default: 16000).
 	// Outputs exceeding this limit are truncated with head + tail preservation.
 	MaxToolOutputChars int `json:"max_tool_output_chars,omitempty"`
