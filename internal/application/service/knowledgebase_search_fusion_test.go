@@ -377,4 +377,19 @@ func TestFuseRetrievalResults_MultiTenantCompanyBeatsPersonalNoise(t *testing.T)
 	require.InDelta(t, 12.0/18.0, kwOnly[1].Score, 1e-9)
 	require.Equal(t, "personal-kw-mid", kwOnly[2].ChunkID)
 	require.InDelta(t, 3.6/18.0, kwOnly[2].Score, 1e-9)
+
+	// Unit-bounded globalMax (<= 1.0) still filters <10% tail noise while keeping raw scores and input pointers untouched.
+	unitStrong := &types.IndexWithScore{ChunkID: "u-strong", Score: 0.8}
+	unitTail := &types.IndexWithScore{ChunkID: "u-tail", Score: 0.05} // < 0.1 * 0.8 = 0.08
+	bounded := rescaleSameEngineBM25([][]*types.IndexWithScore{{unitStrong, unitTail}})
+	require.Len(t, bounded, 1)
+	require.Equal(t, "u-strong", bounded[0].ChunkID)
+	require.InDelta(t, 0.8, bounded[0].Score, 1e-9)
+	require.NotSame(t, unitStrong, bounded[0], "must shallow-copy kept hits")
+
+	unboundedIn := &types.IndexWithScore{ChunkID: "raw-1", Score: 10.0}
+	rescaled := rescaleSameEngineBM25([][]*types.IndexWithScore{{unboundedIn}})
+	require.Len(t, rescaled, 1)
+	require.InDelta(t, 1.0, rescaled[0].Score, 1e-9)
+	require.InDelta(t, 10.0, unboundedIn.Score, 1e-9, "input pointer score must not be mutated")
 }

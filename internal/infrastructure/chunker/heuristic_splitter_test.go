@@ -231,3 +231,44 @@ func TestSplitByHeuristics_ChinesePolicyContextHeader(t *testing.T) {
 		t.Errorf("expected a chunk carrying '第二章 审批流程 > 第八条 报销时限' ContextHeader, chunks=%+v", chunks)
 	}
 }
+
+func TestSplitByHeuristics_ChineseOutlineHierarchyAndNonHeadingGuards(t *testing.T) {
+	if IsChineseSectionHeading("一、二线城市每人每天不超过 600 元。") {
+		t.Fatal("numeric enumeration '一、二...' must not match ChineseSectionHeading")
+	}
+	if IsChineseSectionHeading("三、四季度预算按部门核算；") {
+		t.Fatal("numeric enumeration '三、四...' must not match ChineseSectionHeading")
+	}
+
+	pad := strings.Repeat("出差住宿和交通发票必须在返程后及时发起报销流程并经过直属主管审核。", 4)
+	longFakeHeading := "1. 这是一条超过五十个字符且带有句号的普通列表说明文字不应该被当作文档章节面包屑晋升到上下文头部里面去。"
+	doc := "一、差旅标准\n" +
+		"（一）住宿上限\n" +
+		"一、二线城市每人每天不超过 600 元。\n" +
+		longFakeHeading + "\n" +
+		pad + pad
+
+	chunks := Split(doc, SplitterConfig{
+		ChunkSize:    160,
+		ChunkOverlap: 10,
+		Separators:   []string{"\n\n", "\n", "。"},
+		Strategy:     StrategyAuto,
+		Languages:    []string{LangChinese},
+	})
+	if len(chunks) < 2 {
+		t.Fatalf("expected >= 2 chunks, got %d", len(chunks))
+	}
+
+	sawNested := false
+	for _, c := range chunks {
+		if strings.Contains(c.ContextHeader, "一、二线") || strings.Contains(c.ContextHeader, "超过五十") {
+			t.Fatalf("non-heading sentence polluted ContextHeader: %q", c.ContextHeader)
+		}
+		if c.ContextHeader == "一、差旅标准 > （一）住宿上限" {
+			sawNested = true
+		}
+	}
+	if !sawNested {
+		t.Fatalf("expected nested breadcrumb '一、差旅标准 > （一）住宿上限', chunks=%+v", chunks)
+	}
+}

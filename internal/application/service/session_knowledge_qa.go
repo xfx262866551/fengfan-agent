@@ -1276,51 +1276,82 @@ func (s *sessionService) renderFallbackPrompt(ctx context.Context, chatManage *t
 	return result, nil
 }
 
-// buildKBDocumentListing returns a concise listing of documents in the knowledge bases
-// associated with the current pipeline. This gives the LLM visibility into KB contents
-// when vector/keyword search returns empty (e.g., broad browse queries).
+type kbListingScope struct {
+	kbID         string
+	tenantID     uint64
+	fullKB       bool
+	hasDocFilter bool
+	knowledgeIDs map[string]struct{}
+	tagIDs       map[string]struct{}
+}
+
+// buildKBDocumentListing returns a concise listing of documents in the authorized
+// search targets of the current pipeline. Only targets already validated by
+// buildSearchTargets (chatManage.SearchTargets) are enumerated so unvalidated or
+// private personal KBs on raw request fields can never be leaked.
 func (s *sessionService) buildKBDocumentListing(ctx context.Context, chatManage *types.ChatManage) string {
-	// Collect unique KB IDs and owning tenant IDs from search targets so cross-tenant
-	// shared KBs are listed under their owner execution tenant.
-	kbIDs := make([]string, 0, len(chatManage.SearchTargets)+len(chatManage.KnowledgeBaseIDs))
-	seen := make(map[string]struct{})
-	kbTenant := make(map[string]uint64)
+	if chatManage == nil || len(chatManage.SearchTargets) == 0 || s.knowledgeService == nil {
+		return ""
+	}
+
+	scopesByKB := make(map[string]*kbListingScope, len(chatManage.SearchTargets))
+	kbOrder := make([]string, 0, len(chatManage.SearchTargets))
 	for _, t := range chatManage.SearchTargets {
 		if t == nil || t.KnowledgeBaseID == "" {
 			continue
 		}
-		if t.TenantID > 0 && kbTenant[t.KnowledgeBaseID] == 0 {
-			kbTenant[t.KnowledgeBaseID] = t.TenantID
-		}
-		if _, ok := seen[t.KnowledgeBaseID]; !ok {
-			seen[t.KnowledgeBaseID] = struct{}{}
-			kbIDs = append(kbIDs, t.KnowledgeBaseID)
-		}
-	}
-	for _, id := range chatManage.KnowledgeBaseIDs {
-		if id == "" {
+		// An explicit SearchTargetTypeKnowledge target without document or tag IDs
+		// conveys no readable subset — fail closed.
+		if t.Type == types.SearchTargetTypeKnowledge && len(t.KnowledgeIDs) == 0 && len(t.TagIDs) == 0 {
 			continue
 		}
-		if _, ok := seen[id]; !ok {
-			seen[id] = struct{}{}
-			kbIDs = append(kbIDs, id)
+		sc, exists := scopesByKB[t.KnowledgeBaseID]
+		if !exists {
+			sc = &kbListingScope{
+				kbID:         t.KnowledgeBaseID,
+				tenantID:     t.TenantID,
+				knowledgeIDs: make(map[string]struct{}),
+				tagIDs:       make(map[string]struct{}),
+			}
+			scopesByKB[t.KnowledgeBaseID] = sc
+			kbOrder = append(kbOrder, t.KnowledgeBaseID)
+		} else if sc.tenantID == 0 && t.TenantID > 0 {
+			sc.tenantID = t.TenantID
+		}
+
+		if len(t.KnowledgeIDs) == 0 && len(t.TagIDs) == 0 {
+			sc.fullKB = true
+			continue
+		}
+		sc.hasDocFilter = true
+		for _, kid := range t.KnowledgeIDs {
+			if kid != "" {
+				sc.knowledgeIDs[kid] = struct{}{}
+			}
+		}
+		for _, tid := range t.TagIDs {
+			if tid != "" {
+				sc.tagIDs[tid] = struct{}{}
+			}
 		}
 	}
-	if len(kbIDs) == 0 {
+	if len(kbOrder) == 0 {
 		return ""
 	}
 
 	const maxDocuments = 50
 	var b strings.Builder
+	seenDoc := make(map[string]struct{})
 	total := 0
 
-	for _, kbID := range kbIDs {
+	for _, kbID := range kbOrder {
 		if total >= maxDocuments {
 			break
 		}
+		sc := scopesByKB[kbID]
 		listCtx := ctx
-		if tid := kbTenant[kbID]; tid > 0 {
-			listCtx = types.WithExecutionTenant(ctx, tid)
+		if sc.tenantID > 0 {
+			listCtx = types.WithExecutionTenant(ctx, sc.tenantID)
 		}
 		knowledges, err := s.knowledgeService.ListKnowledgeByKnowledgeBaseID(listCtx, kbID)
 		if err != nil {
@@ -1331,8 +1362,17 @@ func (s *sessionService) buildKBDocumentListing(ctx context.Context, chatManage 
 			if total >= maxDocuments {
 				break
 			}
-			if k.EnableStatus != "enabled" {
+			if k == nil || k.EnableStatus != "enabled" {
 				continue
+			}
+			if !matchesKBListingScope(k, sc) {
+				continue
+			}
+			if k.ID != "" {
+				if _, dup := seenDoc[k.ID]; dup {
+					continue
+				}
+				seenDoc[k.ID] = struct{}{}
 			}
 			title := k.Title
 			if title == "" {
@@ -1366,6 +1406,34 @@ func (s *sessionService) buildKBDocumentListing(ctx context.Context, chatManage 
 	}
 
 	return b.String()
+}
+
+func matchesKBListingScope(k *types.Knowledge, sc *kbListingScope) bool {
+	if sc == nil || sc.fullKB {
+		return true
+	}
+	if !sc.hasDocFilter {
+		return false
+	}
+	if len(sc.knowledgeIDs) > 0 {
+		if _, ok := sc.knowledgeIDs[k.ID]; !ok {
+			return false
+		}
+		if len(sc.tagIDs) == 0 || len(k.Tags) == 0 {
+			return true
+		}
+	}
+	if len(sc.tagIDs) > 0 {
+		for _, tag := range k.Tags {
+			if tag != nil {
+				if _, ok := sc.tagIDs[tag.ID]; ok {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return false
 }
 
 // consumeFallbackStream consumes the streaming response and emits events

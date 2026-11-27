@@ -98,8 +98,9 @@ func isUnitScaleList(list []*types.IndexWithScore) bool {
 
 // rescaleSameEngineBM25 merges raw keyword hits from multiple store groups that
 // share the same RetrieverEngineType, filters tail hits below
-// bm25RelativeNoiseFloor * globalMax when globalMax > 1, and divides by
-// globalMax so scores stay comparable across tenant groups.
+// bm25RelativeNoiseFloor * globalMax whenever globalMax > 0, and divides by
+// globalMax only when globalMax > 1.0 (shallow-copying kept rows so shared
+// caller pointers are never mutated).
 func rescaleSameEngineBM25(lists [][]*types.IndexWithScore) []*types.IndexWithScore {
 	merged := deduplicateByScore(flattenLists(lists))
 	if len(merged) == 0 {
@@ -114,8 +115,8 @@ func rescaleSameEngineBM25(lists [][]*types.IndexWithScore) []*types.IndexWithSc
 			globalMax = r.Score
 		}
 	}
-	if globalMax <= 1 {
-		return merged
+	if globalMax <= 0 {
+		return nil
 	}
 	cutoff := bm25RelativeNoiseFloor * globalMax
 	out := make([]*types.IndexWithScore, 0, len(merged))
@@ -124,15 +125,19 @@ func rescaleSameEngineBM25(lists [][]*types.IndexWithScore) []*types.IndexWithSc
 			continue
 		}
 		if math.IsInf(r.Score, 1) {
-			r.Score = 1
-			out = append(out, r)
+			cp := *r
+			cp.Score = 1
+			out = append(out, &cp)
 			continue
 		}
 		if r.Score < cutoff {
 			continue
 		}
-		r.Score = r.Score / globalMax
-		out = append(out, r)
+		cp := *r
+		if globalMax > 1.0 {
+			cp.Score = cp.Score / globalMax
+		}
+		out = append(out, &cp)
 	}
 	slices.SortFunc(out, sortByScoreDesc)
 	return out

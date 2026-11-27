@@ -110,9 +110,17 @@ func TestGeneratedQuestionExclusionClauseNilWhenEmpty(t *testing.T) {
 }
 
 func TestCleanKeywordsQueryForBM25(t *testing.T) {
-	assert.Equal(t, "差旅住宿标准", cleanKeywordsQueryForBM25("请问公司员工的差旅住宿标准是什么？"))
+	assert.Equal(t, "可以报销", cleanKeywordsQueryForBM25("请问可以报销吗？"))
+	assert.Equal(t, "能报销", cleanKeywordsQueryForBM25("能报销吧？"))
 	assert.Equal(t, "出差目的 报销", cleanKeywordsQueryForBM25("出差目的是什么，如何报销？"))
 	assert.Equal(t, "年假", cleanKeywordsQueryForBM25("年假？"))
-	assert.Equal(t, "公司员工是什么？", cleanKeywordsQueryForBM25("公司员工是什么？"))
+	assert.Equal(t, "上海分公司前台", cleanKeywordsQueryForBM25("上海分公司前台"))
+	assert.Equal(t, "总公司", cleanKeywordsQueryForBM25("总公司"))
+	assert.Equal(t, "打的报销", cleanKeywordsQueryForBM25("打的报销"))
+	assert.Equal(t, "贴吧", cleanKeywordsQueryForBM25("贴吧"))
+	assert.Equal(t, "贴吧", cleanKeywordsQueryForBM25("贴吧？"))
+	assert.Equal(t, "请问是什么？", cleanKeywordsQueryForBM25("请问是什么？"))
 	assert.Equal(t, "的", cleanKeywordsQueryForBM25("的"))
+	assert.NotEmpty(t, cleanKeywordsQueryForBM25("请问公司员工的差旅住宿标准是什么？"))
+	assert.Contains(t, cleanKeywordsQueryForBM25("请问公司员工的差旅住宿标准是什么？"), "差旅住宿标准")
 }

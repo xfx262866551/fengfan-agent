@@ -234,8 +234,9 @@ func TestEmptySearchStatementDoesNotSendKeywordModeBackToKeyword(t *testing.T) {
 
 type stubParentChunkRepo struct {
 	interfaces.ChunkRepository
-	chunks      map[string]*types.Chunk
-	calledWithT []uint64
+	chunks       map[string]*types.Chunk
+	calledWithT  []uint64
+	calledIDOnly bool
 }
 
 func (r *stubParentChunkRepo) ListChunksByID(_ context.Context, tenantID uint64, ids []string) ([]*types.Chunk, error) {
@@ -250,6 +251,7 @@ func (r *stubParentChunkRepo) ListChunksByID(_ context.Context, tenantID uint64,
 }
 
 func (r *stubParentChunkRepo) ListChunksByIDOnly(ctx context.Context, ids []string) ([]*types.Chunk, error) {
+	r.calledIDOnly = true
 	return r.ListChunksByID(ctx, 0, ids)
 }
 
@@ -294,8 +296,22 @@ func TestSearchKnowledgeTool_EnrichParentChunkContext(t *testing.T) {
 
 	repo := &stubParentChunkRepo{
 		chunks: map[string]*types.Chunk{
-			"p1": {ID: "p1", Content: "第一章 总则\n完整父块正文，包含完整审批规则与金额上限说明。", IsEnabled: true},
-			"p2": {ID: "p2", Content: strings.Repeat("超", 2001), IsEnabled: true},
+			"p1": {
+				ID: "p1", TenantID: 1, KnowledgeBaseID: "kb-root", KnowledgeID: "doc-1",
+				ChunkType: types.ChunkTypeParentText, Content: "第一章 总则\n完整父块正文，包含完整审批规则与金额上限说明。", IsEnabled: true,
+			},
+			"p2": {
+				ID: "p2", TenantID: 1, KnowledgeBaseID: "kb-root", KnowledgeID: "doc-1",
+				ChunkType: types.ChunkTypeParentText, Content: strings.Repeat("超", 2001), IsEnabled: true,
+			},
+			"p-foreign": {
+				ID: "p-foreign", TenantID: 1, KnowledgeBaseID: "kb-other", KnowledgeID: "doc-other",
+				ChunkType: types.ChunkTypeParentText, Content: "来自其他知识库的敏感父块正文内容不应替换子块", IsEnabled: true,
+			},
+			"p-wrongtype": {
+				ID: "p-wrongtype", TenantID: 1, KnowledgeBaseID: "kb-root", KnowledgeID: "doc-1",
+				ChunkType: types.ChunkTypeImageOCR, Content: "非文本父块类型内容不应替换文本子块正文", IsEnabled: true,
+			},
 		},
 	}
 	tool := &SearchKnowledgeTool{
@@ -305,28 +321,51 @@ func TestSearchKnowledgeTool_EnrichParentChunkContext(t *testing.T) {
 	child1 := &searchResultWithMeta{
 		KnowledgeBaseID: "kb-root",
 		SearchResult: &types.SearchResult{
-			ID: "c1", KnowledgeBaseID: "kb-root", ChunkType: string(types.ChunkTypeText),
+			ID: "c1", KnowledgeBaseID: "kb-root", KnowledgeID: "doc-1", ChunkType: string(types.ChunkTypeText),
 			ParentChunkID: "p1", Content: "子块1", Score: 0.90,
 		},
 	}
 	child2Sibling := &searchResultWithMeta{
 		KnowledgeBaseID: "kb-root",
 		SearchResult: &types.SearchResult{
-			ID: "c2", KnowledgeBaseID: "kb-root", ChunkType: string(types.ChunkTypeText),
+			ID: "c2", KnowledgeBaseID: "kb-root", KnowledgeID: "doc-1", ChunkType: string(types.ChunkTypeText),
 			ParentChunkID: "p1", Content: "子块2", Score: 0.70,
+		},
+	}
+	imgCaption := &searchResultWithMeta{
+		KnowledgeBaseID: "kb-root",
+		SearchResult: &types.SearchResult{
+			ID: "img-cap", KnowledgeBaseID: "kb-root", KnowledgeID: "doc-1", ChunkType: string(types.ChunkTypeImageCaption),
+			ParentChunkID: "p1", Content: "图片描述", Score: 0.68,
 		},
 	}
 	childOversizedParent := &searchResultWithMeta{
 		KnowledgeBaseID: "kb-root",
 		SearchResult: &types.SearchResult{
-			ID: "c3", KnowledgeBaseID: "kb-root", ChunkType: string(types.ChunkTypeText),
+			ID: "c3", KnowledgeBaseID: "kb-root", KnowledgeID: "doc-1", ChunkType: string(types.ChunkTypeText),
 			ParentChunkID: "p2", Content: "子块3原内容", Score: 0.65,
 		},
 	}
+	childForeignParent := &searchResultWithMeta{
+		KnowledgeBaseID: "kb-root",
+		SearchResult: &types.SearchResult{
+			ID: "c4", KnowledgeBaseID: "kb-root", KnowledgeID: "doc-1", ChunkType: string(types.ChunkTypeText),
+			ParentChunkID: "p-foreign", Content: "子块4原内容", Score: 0.60,
+		},
+	}
+	childWrongTypeParent := &searchResultWithMeta{
+		KnowledgeBaseID: "kb-root",
+		SearchResult: &types.SearchResult{
+			ID: "c5", KnowledgeBaseID: "kb-root", KnowledgeID: "doc-1", ChunkType: string(types.ChunkTypeText),
+			ParentChunkID: "p-wrongtype", Content: "子块5原内容", Score: 0.55,
+		},
+	}
 
-	got := tool.enrichParentChunkContext(context.Background(), []*searchResultWithMeta{child1, child2Sibling, childOversizedParent})
-	if len(got) != 2 {
-		t.Fatalf("expected 2 results (sibling deduplicated), got %d", len(got))
+	got := tool.enrichParentChunkContext(context.Background(), []*searchResultWithMeta{
+		child1, child2Sibling, imgCaption, childOversizedParent, childForeignParent, childWrongTypeParent,
+	})
+	if len(got) != 5 {
+		t.Fatalf("expected 5 results (only text sibling deduplicated; image_caption kept), got %d", len(got))
 	}
 	if got[0].ID != "c1" || got[0].Content != repo.chunks["p1"].Content {
 		t.Fatalf("expected c1 promoted to parent content, got %+v", got[0].SearchResult)
@@ -334,10 +373,33 @@ func TestSearchKnowledgeTool_EnrichParentChunkContext(t *testing.T) {
 	if child1.Content != "子块1" {
 		t.Fatalf("original child pointer must not be mutated, got %q", child1.Content)
 	}
-	if got[1].ID != "c3" || got[1].Content != "子块3原内容" {
-		t.Fatalf("oversized parent (>2000 runes) must not replace child content: %q", got[1].Content)
+	if got[1].ID != "img-cap" || got[1].Content != "图片描述" {
+		t.Fatalf("image_caption sharing p1 must be preserved intact, got %+v", got[1].SearchResult)
+	}
+	if got[2].ID != "c3" || got[2].Content != "子块3原内容" {
+		t.Fatalf("oversized parent (>2000 runes) must not replace child content: %q", got[2].Content)
+	}
+	if got[3].ID != "c4" || got[3].Content != "子块4原内容" {
+		t.Fatalf("cross-KB/doc parent must be rejected, got %q", got[3].Content)
+	}
+	if got[4].ID != "c5" || got[4].Content != "子块5原内容" {
+		t.Fatalf("non-text parent chunk type must be rejected, got %q", got[4].Content)
 	}
 	if len(repo.calledWithT) != 1 || repo.calledWithT[0] != 1 {
 		t.Fatalf("expected parent fetch under owning tenant 1, got %v", repo.calledWithT)
+	}
+
+	// Missing SearchTargets falls back to ctx tenant and never calls ListChunksByIDOnly.
+	toolNoTarget := &SearchKnowledgeTool{chunkService: &stubParentChunkService{repo: repo}}
+	ctxWithTenant := types.WithExecutionTenant(context.Background(), 1)
+	ctxOut := toolNoTarget.enrichParentChunkContext(ctxWithTenant, []*searchResultWithMeta{child1})
+	if len(ctxOut) != 1 || ctxOut[0].Content != repo.chunks["p1"].Content {
+		t.Fatalf("expected ctx tenant fallback to promote p1, got %+v", ctxOut)
+	}
+	if repo.calledIDOnly {
+		t.Fatalf("ListChunksByIDOnly must never be called")
+	}
+	if noTenantOut := toolNoTarget.enrichParentChunkContext(context.Background(), []*searchResultWithMeta{child1}); noTenantOut[0].Content != "子块1" || repo.calledIDOnly {
+		t.Fatalf("zero tenant must fail closed without ListChunksByIDOnly")
 	}
 }

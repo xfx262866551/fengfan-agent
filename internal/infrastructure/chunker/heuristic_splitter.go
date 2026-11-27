@@ -30,15 +30,18 @@ type boundary struct {
 
 var chineseSubUnitRe = regexp.MustCompile(`第[ \t]*[一二三四五六七八九十百千零〇0-9]+[ \t]*(?:节|節|条|條)`)
 
+const maxPromotedHeadingRunes = 50
+
 func classifyChapterHeading(line string) (int, string) {
-	text := truncateHeadingLine(line)
-	if text == "" {
-		return 0, ""
-	}
-	if ChineseSectionHeadingPattern.MatchString(line) {
+	text := promotableHeadingText(line)
+	if IsChineseSectionHeading(line) {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "（") || strings.HasPrefix(trimmed, "(") {
+			return 3, text
+		}
 		return 2, text
 	}
-	if ChineseChapterPattern.MatchString(line) && chineseSubUnitRe.MatchString(text) {
+	if ChineseChapterPattern.MatchString(line) && chineseSubUnitRe.MatchString(strings.TrimSpace(line)) {
 		return 2, text
 	}
 	return 1, text
@@ -66,19 +69,22 @@ func heuristicChapterPatterns(langs []string) []*regexp.Regexp {
 	return patterns
 }
 
-func truncateHeadingLine(line string) string {
+// promotableHeadingText returns the trimmed heading when it is concise (<= 50 runes)
+// and contains no sentence-ending punctuation; otherwise empty so body sentences are
+// never promoted into ContextHeader breadcrumbs.
+func promotableHeadingText(line string) string {
 	trimmed := strings.TrimSpace(line)
-	if trimmed == "" {
+	if trimmed == "" || utf8.RuneCountInString(trimmed) > maxPromotedHeadingRunes {
 		return ""
 	}
-	if runes := []rune(trimmed); len(runes) > 80 {
-		return string(runes[:80])
+	if strings.ContainsAny(trimmed, "。！？；!?;") {
+		return ""
 	}
 	return trimmed
 }
 
 func heuristicContextHeaderAt(bounds []boundary, chunkStart int) string {
-	var h1, h2 string
+	var h1, h2, h3 string
 	for _, b := range bounds {
 		if b.runeStart > chunkStart {
 			break
@@ -89,18 +95,21 @@ func heuristicContextHeaderAt(bounds []boundary, chunkStart int) string {
 		switch b.headingLevel {
 		case 1:
 			h1 = b.headingText
-			h2 = ""
+			h2, h3 = "", ""
 		case 2:
 			h2 = b.headingText
+			h3 = ""
+		case 3:
+			h3 = b.headingText
 		}
 	}
-	if h1 != "" && h2 != "" {
-		return h1 + " > " + h2
+	parts := make([]string, 0, 3)
+	for _, p := range []string{h1, h2, h3} {
+		if p != "" {
+			parts = append(parts, p)
+		}
 	}
-	if h1 != "" {
-		return h1
-	}
-	return h2
+	return strings.Join(parts, " > ")
 }
 
 // splitByHeuristicsImpl is the Tier-2 implementation. Falls through to the
@@ -214,6 +223,20 @@ func findHeuristicBoundaries(text string, langs []string) []boundary {
 			runeStart := pos
 			added := false
 			for _, pat := range chapterPatterns {
+				if pat == ChineseSectionHeadingPattern {
+					if IsChineseSectionHeading(line) {
+						lvl, hText := classifyChapterHeading(line)
+						bounds = append(bounds, boundary{
+							runeStart:    runeStart,
+							priority:     PrioChapterMarker,
+							headingLevel: lvl,
+							headingText:  hText,
+						})
+						added = true
+						break
+					}
+					continue
+				}
 				if pat.MatchString(line) {
 					lvl, hText := classifyChapterHeading(line)
 					bounds = append(bounds, boundary{
@@ -231,7 +254,7 @@ func findHeuristicBoundaries(text string, langs []string) []boundary {
 					runeStart:    runeStart,
 					priority:     PrioNumberedHead,
 					headingLevel: 2,
-					headingText:  truncateHeadingLine(line),
+					headingText:  promotableHeadingText(line),
 				})
 				added = true
 			}
@@ -240,7 +263,7 @@ func findHeuristicBoundaries(text string, langs []string) []boundary {
 					runeStart:    runeStart,
 					priority:     PrioAllCapsHeading,
 					headingLevel: 1,
-					headingText:  truncateHeadingLine(line),
+					headingText:  promotableHeadingText(line),
 				})
 				added = true
 			}

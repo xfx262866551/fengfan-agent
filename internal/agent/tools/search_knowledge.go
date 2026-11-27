@@ -956,10 +956,34 @@ func (t *SearchKnowledgeTool) rerankThreshold() float64 {
 
 const maxParentChunkContextRunes = 2000
 
+type tenantParentKey struct {
+	tenantID uint64
+	parentID string
+}
+
+func isTextChunkType(ct string) bool {
+	return ct == "" || ct == string(types.ChunkTypeText)
+}
+
+func isValidParentChunkType(ct string) bool {
+	return ct == string(types.ChunkTypeParentText) || ct == string(types.ChunkTypeText)
+}
+
+func (t *SearchKnowledgeTool) tenantForChunkResult(ctx context.Context, kbID string) uint64 {
+	if tid := t.searchTargets.GetTenantIDForKB(kbID); tid > 0 {
+		return tid
+	}
+	if tid, ok := types.TenantIDFromContext(ctx); ok && tid > 0 {
+		return tid
+	}
+	return 0
+}
+
 // enrichParentChunkContext promotes precision-matched child text chunks to
 // their enclosing parent chunk when the parent is enabled, longer than the
-// child, and within maxParentChunkContextRunes, deduplicating sibling children
-// that share the same promoted parent (keeping the highest-scored hit).
+// child, within maxParentChunkContextRunes, and passes strict tenant/KB/doc
+// ownership checks. Non-text chunks (image_caption/image_ocr/image_vector/FAQ)
+// are never modified or deduplicated.
 func (t *SearchKnowledgeTool) enrichParentChunkContext(
 	ctx context.Context, results []*searchResultWithMeta,
 ) []*searchResultWithMeta {
@@ -972,57 +996,63 @@ func (t *SearchKnowledgeTool) enrichParentChunkContext(
 	}
 
 	parentIDsByTenant := make(map[uint64][]string)
-	seenRequested := make(map[string]bool)
+	seenRequested := make(map[tenantParentKey]bool)
 	for _, r := range results {
-		if r == nil || r.SearchResult == nil || r.ParentChunkID == "" {
+		if r == nil || r.SearchResult == nil || r.ParentChunkID == "" || !isTextChunkType(r.ChunkType) {
 			continue
 		}
-		isText := r.ChunkType == "" || r.ChunkType == string(types.ChunkTypeText)
-		if !isText || seenRequested[r.ParentChunkID] {
+		tid := t.tenantForChunkResult(ctx, r.KnowledgeBaseID)
+		if tid == 0 {
 			continue
 		}
-		seenRequested[r.ParentChunkID] = true
-		tid := t.searchTargets.GetTenantIDForKB(r.KnowledgeBaseID)
+		key := tenantParentKey{tenantID: tid, parentID: r.ParentChunkID}
+		if seenRequested[key] {
+			continue
+		}
+		seenRequested[key] = true
 		parentIDsByTenant[tid] = append(parentIDsByTenant[tid], r.ParentChunkID)
 	}
 	if len(parentIDsByTenant) == 0 {
 		return results
 	}
 
-	parentByID := make(map[string]*types.Chunk, len(seenRequested))
+	parentByKey := make(map[tenantParentKey]*types.Chunk, len(seenRequested))
 	for tid, ids := range parentIDsByTenant {
-		var (
-			parents []*types.Chunk
-			err     error
-		)
-		if tid > 0 {
-			parents, err = repo.ListChunksByID(ctx, tid, ids)
-		} else {
-			parents, err = repo.ListChunksByIDOnly(ctx, ids)
-		}
+		parents, err := repo.ListChunksByID(ctx, tid, ids)
 		if err != nil {
 			logger.Warnf(ctx, "[Tool][SearchKnowledge] Failed to load parent chunks (tenant=%d): %v", tid, err)
 			continue
 		}
 		for _, p := range parents {
-			if p != nil {
-				parentByID[p.ID] = p
+			if p != nil && p.TenantID == tid {
+				parentByKey[tenantParentKey{tenantID: tid, parentID: p.ID}] = p
 			}
 		}
 	}
-	if len(parentByID) == 0 {
+	if len(parentByKey) == 0 {
 		return results
 	}
 
-	seenPromotedParent := make(map[string]bool, len(parentByID))
+	seenPromotedParent := make(map[tenantParentKey]bool, len(parentByKey))
 	out := make([]*searchResultWithMeta, 0, len(results))
 	for _, r := range results {
-		if r == nil || r.SearchResult == nil || r.ParentChunkID == "" {
+		if r == nil || r.SearchResult == nil || r.ParentChunkID == "" || !isTextChunkType(r.ChunkType) {
 			out = append(out, r)
 			continue
 		}
-		parent, ok := parentByID[r.ParentChunkID]
-		if !ok || parent == nil || !parent.IsEnabled || strings.TrimSpace(parent.Content) == "" {
+		tid := t.tenantForChunkResult(ctx, r.KnowledgeBaseID)
+		if tid == 0 {
+			out = append(out, r)
+			continue
+		}
+		key := tenantParentKey{tenantID: tid, parentID: r.ParentChunkID}
+		parent, ok := parentByKey[key]
+		if !ok || parent == nil || !parent.IsEnabled ||
+			strings.TrimSpace(parent.Content) == "" ||
+			parent.TenantID != tid ||
+			parent.KnowledgeBaseID != r.KnowledgeBaseID ||
+			parent.KnowledgeID != r.KnowledgeID ||
+			!isValidParentChunkType(parent.ChunkType) {
 			out = append(out, r)
 			continue
 		}
@@ -1032,10 +1062,10 @@ func (t *SearchKnowledgeTool) enrichParentChunkContext(
 			out = append(out, r)
 			continue
 		}
-		if seenPromotedParent[parent.ID] {
+		if seenPromotedParent[key] {
 			continue
 		}
-		seenPromotedParent[parent.ID] = true
+		seenPromotedParent[key] = true
 		srCopy := *r.SearchResult
 		srCopy.Content = parent.Content
 		metaCopy := *r

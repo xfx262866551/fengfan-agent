@@ -25,7 +25,7 @@ const (
 	// DefaultFallbackMinScore is the score the best candidate needs to be kept
 	// when nothing passes the threshold. Below it, returning nothing beats
 	// forcing an irrelevant result on the caller.
-	DefaultFallbackMinScore = 0.10
+	DefaultFallbackMinScore = 0.15
 
 	// A threshold above degradeFloor that rejects every candidate is retried
 	// at degradeFactor times itself, but never below degradeFloor.

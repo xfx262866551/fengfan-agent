@@ -108,11 +108,11 @@ func TestRerank_fallbackTop1AndEmpty(t *testing.T) {
 		t.Fatalf("expected best candidate fallback, got %s %+v", ids(res.Results), res.Diagnostics)
 	}
 
-	res = Rerank(ctx, &stubReranker{scores: []float64{0.08, 0.04}}, "q", rows("a", "b"),
+	res = Rerank(ctx, &stubReranker{scores: []float64{0.12, 0.04}}, "q", rows("a", "b"),
 		Options{Threshold: 0.3, FallbackMinScore: DefaultFallbackMinScore})
 	if len(res.Results) != 0 || res.Diagnostics.Outcome != types.RerankOutcomeAllBelowThreshold ||
-		res.Diagnostics.TopScore != 0.08 {
-		t.Fatalf("expected empty result, got %s %+v", ids(res.Results), res.Diagnostics)
+		res.Diagnostics.TopScore != 0.12 {
+		t.Fatalf("expected empty result below 0.15 fallback floor, got %s %+v", ids(res.Results), res.Diagnostics)
 	}
 
 	// An explicit scope keeps its best candidate even with a negative score.

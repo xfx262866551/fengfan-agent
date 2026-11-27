@@ -35,11 +35,17 @@ func (f *inheritanceTenantServiceFake) GetCompanyRootTenant(context.Context) (*t
 type inheritanceKnowledgeServiceFake struct {
 	interfaces.KnowledgeService
 	byTenant map[uint64][]*types.Knowledge
+	byKB     map[string][]*types.Knowledge
 }
 
 func (f *inheritanceKnowledgeServiceFake) ListKnowledgeByKnowledgeBaseID(
-	ctx context.Context, _ string,
+	ctx context.Context, kbID string,
 ) ([]*types.Knowledge, error) {
+	if f.byKB != nil {
+		if list, ok := f.byKB[kbID]; ok {
+			return list, nil
+		}
+	}
 	tid := types.MustTenantIDFromContext(ctx)
 	return f.byTenant[tid], nil
 }
@@ -126,4 +132,72 @@ func TestBuildKBDocumentListing_UsesTargetTenantExecutionContext(t *testing.T) {
 
 	listing := sessSvc.buildKBDocumentListing(callerCtx, chatManage)
 	require.Contains(t, listing, "风帆科技差旅住宿报销制度 (md)")
+}
+
+func TestBuildKBDocumentListing_ExcludesUnvalidatedKBIDsAndFiltersByTarget(t *testing.T) {
+	t.Parallel()
+
+	sessSvc := &sessionService{
+		knowledgeService: &inheritanceKnowledgeServiceFake{
+			byKB: map[string][]*types.Knowledge{
+				"kb-private-other": {{
+					ID:           "doc-secret",
+					Title:        "他人私有个人笔记",
+					FileType:     "md",
+					EnableStatus: "enabled",
+				}},
+				"kb-dept": {
+					{
+						ID:           "doc-allowed",
+						Title:        "允许读取的部门手册",
+						FileType:     "md",
+						EnableStatus: "enabled",
+						Tags:         []*types.KnowledgeTag{{ID: "tag-ok"}},
+					},
+					{
+						ID:           "doc-unmentioned",
+						Title:        "未授权的部门文档",
+						FileType:     "md",
+						EnableStatus: "enabled",
+						Tags:         []*types.KnowledgeTag{{ID: "tag-other"}},
+					},
+				},
+			},
+		},
+	}
+
+	callerCtx := types.WithExecutionTenant(context.Background(), 11)
+	chatManage := &types.ChatManage{
+		PipelineRequest: types.PipelineRequest{
+			// Unvalidated raw KnowledgeBaseIDs contains a private personal KB in the same tenant
+			// that was rejected / omitted from SearchTargets.
+			KnowledgeBaseIDs: []string{"kb-private-other", "kb-dept"},
+			SearchTargets: types.SearchTargets{{
+				Type:            types.SearchTargetTypeKnowledge,
+				KnowledgeBaseID: "kb-dept",
+				TenantID:        11,
+				KnowledgeIDs:    []string{"doc-allowed"},
+			}},
+		},
+	}
+
+	listing := sessSvc.buildKBDocumentListing(callerCtx, chatManage)
+	require.NotContains(t, listing, "他人私有个人笔记", "private personal KB not in SearchTargets must never leak")
+	require.NotContains(t, listing, "未授权的部门文档", "documents outside SearchTargetTypeKnowledge KnowledgeIDs must be excluded")
+	require.Contains(t, listing, "允许读取的部门手册 (md)")
+
+	// Tag-scoped Knowledge target also filters strictly by TagIDs.
+	tagManage := &types.ChatManage{
+		PipelineRequest: types.PipelineRequest{
+			SearchTargets: types.SearchTargets{{
+				Type:            types.SearchTargetTypeKnowledge,
+				KnowledgeBaseID: "kb-dept",
+				TenantID:        11,
+				TagIDs:          []string{"tag-ok"},
+			}},
+		},
+	}
+	tagListing := sessSvc.buildKBDocumentListing(callerCtx, tagManage)
+	require.Contains(t, tagListing, "允许读取的部门手册 (md)")
+	require.NotContains(t, tagListing, "未授权的部门文档")
 }

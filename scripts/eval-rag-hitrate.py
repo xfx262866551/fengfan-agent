@@ -242,15 +242,15 @@ def main() -> int:
             reason = f"http_{code}: {raw[:160]}"
         elif case.get("expect_no_hit"):
             neg_total += 1
-            # Negative case passes if 0 rows returned OR rerank outcome rejected/all_below_threshold OR top model_score < rerank_th
+            # Negative case must strictly return 0 rows (no false-positive leakage).
             outcome = rerank_meta.get("outcome", "")
             top_score = float(rerank_meta.get("top_score", 0.0) or 0.0)
-            if len(rows) == 0 or outcome == "all_below_threshold" or (rerank_meta.get("applied") and top_score < rerank_th):
+            if len(rows) == 0:
                 neg_reject += 1
                 passed = True
-                reason = f"rejected (rows={len(rows)}, outcome={outcome}, top_score={top_score:.3f})"
+                reason = f"rejected (rows=0, outcome={outcome}, top_score={top_score:.3f})"
             else:
-                reason = f"false_positive (rows={len(rows)}, top1={(rows[0].get('knowledge_title') if rows else '')}, top_score={top_score:.3f})"
+                reason = f"false_positive (rows={len(rows)}, outcome={outcome}, top1={(rows[0].get('knowledge_title') if rows else '')}, top_score={top_score:.3f})"
         elif case.get("expect_absent_kb_ids"):
             iso_total += 1
             banned_kbs = set(case["expect_absent_kb_ids"])

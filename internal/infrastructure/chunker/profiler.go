@@ -130,7 +130,7 @@ func ProfileDocument(text string) *DocProfile {
 		if EnglishChapterPattern.MatchString(line) {
 			p.EnglishChapterCount++
 		}
-		if ChineseChapterPattern.MatchString(line) || ChineseSectionHeadingPattern.MatchString(line) {
+		if ChineseChapterPattern.MatchString(line) || IsChineseSectionHeading(line) {
 			p.ChineseChapterCount++
 		}
 		if AllCapsHeadingPattern.MatchString(line) {

@@ -932,38 +932,51 @@ var (
 		"能不能", " ", "是不是", " ", "有没有", " ", "可以吗", " ", "为什么", " ",
 		"怎么样", " ", "是什么", " ", "有多少", " ", "有哪些", " ", "是多少", " ",
 		"怎么", " ", "怎样", " ", "什么", " ", "哪些", " ", "哪个", " ", "多少", " ", "如何", " ",
-		"公司", " ", "员工", " ", "我们", " ", "咱们", " ", "目前", " ", "现在", " ",
+		"我们", " ", "咱们", " ", "目前", " ", "现在", " ",
 	)
-	bm25ProtectedDe = strings.NewReplacer("目的", "\x00MUDI\x00", "标的", "\x00BIAODI\x00", "的确", "\x00DIQUE\x00")
-	bm25RestoreDe   = strings.NewReplacer("\x00MUDI\x00", "目的", "\x00BIAODI\x00", "标的", "\x00DIQUE\x00", "的确")
 )
 
-// cleanKeywordsQueryForBM25 strips high-frequency Chinese conversational fillers
-// and punctuation before passing the query to ParadeDB's ||| OR-token matcher,
-// preventing generic terms ("公司", "请问", "的", "什么") from flooding the
-// candidate heap. When stripping leaves fewer than 2 non-space runes, the trimmed
-// original query is returned unchanged so short queries never become empty.
+// cleanKeywordsQueryForBM25 strips high-frequency Chinese conversational filler
+// phrases and trailing question-ending particles before passing the query to
+// ParadeDB's ||| OR-token matcher, while leaving compound nouns (e.g.
+// "上海分公司前台", "总公司", "打的报销", "贴吧") untouched. When stripping leaves
+// fewer than 2 non-space runes, the trimmed original query is returned unchanged.
 func cleanKeywordsQueryForBM25(raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return ""
 	}
+	hasQuestionMark := strings.HasSuffix(trimmed, "？") || strings.HasSuffix(trimmed, "?")
 	cleaned := bm25PunctReplacer.Replace(trimmed)
 	cleaned = bm25FillerReplacer.Replace(cleaned)
-	cleaned = bm25ProtectedDe.Replace(cleaned)
-	cleaned = strings.ReplaceAll(cleaned, "的", " ")
-	cleaned = bm25RestoreDe.Replace(cleaned)
 
 	parts := strings.Fields(cleaned)
-	kept := parts[:0]
+	kept := make([]string, 0, len(parts))
 	for _, p := range parts {
-		p = strings.TrimRight(p, "吗呢啊吧呀了")
-		if p == "" || p == "是" || p == "在" || p == "有" {
+		if p == "" || p == "的" || p == "是" || p == "在" || p == "有" ||
+			p == "了" || p == "吗" || p == "呢" || p == "啊" || p == "吧" || p == "呀" {
 			continue
 		}
 		kept = append(kept, p)
 	}
-	joined := strings.Join(kept, " ")
+	if n := len(kept); n > 0 {
+		last := kept[n-1]
+		runes := []rune(last)
+		if rLen := len(runes); rLen >= 2 {
+			tail := runes[rLen-1]
+			switch {
+			case tail == '吗' || tail == '呢' || tail == '啊' || tail == '呀':
+				if hasQuestionMark || strings.HasSuffix(trimmed, string(tail)) {
+					kept[n-1] = string(runes[:rLen-1])
+				}
+			case tail == '吧':
+				if hasQuestionMark && rLen >= 3 {
+					kept[n-1] = string(runes[:rLen-1])
+				}
+			}
+		}
+	}
+	joined := strings.TrimSpace(strings.Join(kept, " "))
 	if utf8RuneCountNoSpace(joined) < 2 {
 		return trimmed
 	}

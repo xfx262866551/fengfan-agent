@@ -65,6 +65,20 @@ var ChineseChapterPattern = regexp.MustCompile(`(?m)^[ \t]*第[ \t]*[一二三�
 // or "（一）报销条件".
 var ChineseSectionHeadingPattern = regexp.MustCompile(`(?m)^[ \t]*(?:[一二三四五六七八九十百千]+[、.]|[（(][一二三四五六七八九十百千]+[）)])[ \t]*\S.{0,120}$`)
 
+// chineseNumericRangePattern matches enumeration phrases like "一、二线城市" or "三、四季度"
+// that look like an outline prefix only because of the Chinese enumeration comma "、".
+var chineseNumericRangePattern = regexp.MustCompile(`^[ \t]*[一二三四五六七八九十]+[、.][ \t]*[一二三四五六七八九十]`)
+
+// IsChineseSectionHeading reports whether line is a real Chinese outline heading
+// (e.g. "一、适用范围", "（一）住宿上限"), excluding numeric range enumerations such
+// as "一、二线城市" or "三、四季度".
+func IsChineseSectionHeading(line string) bool {
+	if !ChineseSectionHeadingPattern.MatchString(line) {
+		return false
+	}
+	return !chineseNumericRangePattern.MatchString(line)
+}
+
 // SentenceSeparators returns sentence-level separators tuned for the language.
 // Used for fine-grained sub-splitting when a section is still too large.
 func SentenceSeparators(lang string) []string {
