@@ -185,7 +185,9 @@ func (r *poolUsageRecorder) run() {
 	for row := range r.queue {
 		// 每行独立设置超时，单行慢写不拖住后续。
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		if row.EstimatedCostMicros == 0 && (row.InputTokens > 0 || row.OutputTokens > 0 || row.CacheReadTokens > 0 || row.UnitCount > 0) {
+		// CacheCreationTokens 单独 > 0（异常上游不报 PromptTokens 时）也要进
+		// 计价，否则该行的缓存写费用被静默丢掉。
+		if row.EstimatedCostMicros == 0 && (row.InputTokens > 0 || row.OutputTokens > 0 || row.CacheReadTokens > 0 || row.CacheCreationTokens > 0 || row.UnitCount > 0) {
 			lookupCtx := ctx
 			if row.TenantID != 0 {
 				lookupCtx = context.WithValue(ctx, types.TenantIDContextKey, row.TenantID)

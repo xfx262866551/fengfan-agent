@@ -2,6 +2,8 @@ package common
 
 import (
 	"container/list"
+	"context"
+	"fmt"
 	"sync"
 	"time"
 )
@@ -115,13 +117,29 @@ func (c *TTLLRU[V]) Len() int {
 	return len(c.items)
 }
 
+// inflightLoadTimeout bounds one leader's loader run. It is detached from the
+// caller's context (context.WithoutCancel) so a leader whose request is
+// abandoned cannot poison the waiters it represents: the shared load still
+// completes and lands in the cache for them. 30s covers every in-repo loader
+// (LLM calls, embedding calls) with headroom.
+const inflightLoadTimeout = 30 * time.Second
+
 // GetOrLoad returns a cached value or runs loader under singleflight per key.
 // The bool return indicates whether the value came from cache (or a shared
 // concurrent flight that succeeded).
-func (c *TTLLRU[V]) GetOrLoad(key string, loader func() (V, error)) (V, bool, error) {
+//
+// 并发契约：
+//   - 领跑者在与调用方取消解耦、带 30s 兜底超时的 context 上执行 loader，
+//     领跑者的取消/超时不波及共享同一 key 的等待方；
+//   - 等待方凭自身 ctx 独立退出（返回 ctx.Err()），也不影响领跑者继续装载；
+//   - loader panic 被回收为错误：defer 保证 inflight 表项被删除、done 被
+//     关闭，等待方拿到错误而不是永久死锁；失败的装载绝不落缓存。
+func (c *TTLLRU[V]) GetOrLoad(
+	ctx context.Context, key string, loader func(context.Context) (V, error),
+) (value V, shared bool, err error) {
 	if c == nil || c.capacity <= 0 || key == "" {
-		val, err := loader()
-		return val, false, err
+		value, err = loader(ctx)
+		return value, false, err
 	}
 
 	now := c.now()
@@ -139,24 +157,37 @@ func (c *TTLLRU[V]) GetOrLoad(key string, loader func() (V, error)) (V, bool, er
 	}
 	if call, ok := c.inflight[key]; ok {
 		c.mu.Unlock()
-		<-call.done
-		return call.value, call.err == nil, call.err
+		select {
+		case <-call.done:
+			return call.value, call.err == nil, call.err
+		case <-ctx.Done():
+			var zero V
+			return zero, false, ctx.Err()
+		}
 	}
 	call := &ttlInflight[V]{done: make(chan struct{})}
 	c.inflight[key] = call
 	c.mu.Unlock()
 
-	val, err := loader()
-
-	c.mu.Lock()
-	call.value = val
-	call.err = err
-	if err == nil {
-		c.setLocked(key, val, c.now())
-	}
-	delete(c.inflight, key)
-	close(call.done)
-	c.mu.Unlock()
-
-	return val, false, err
+	leaderCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), inflightLoadTimeout)
+	defer cancel()
+	// defer 顺序：清理先于 cancel 执行。recover 把 loader 的 panic 降级为
+	// 错误，使 call.done 必然被关闭、inflight 必然被清理——panic 不再能
+	// 把同 key 的等待方钉死在这里。
+	defer func() {
+		if r := recover(); r != nil {
+			var zero V
+			value, shared, err = zero, false, fmt.Errorf("ttl_lru: loader panicked: %v", r)
+		}
+		c.mu.Lock()
+		call.value, call.err = value, err
+		if err == nil {
+			c.setLocked(key, value, c.now())
+		}
+		delete(c.inflight, key)
+		close(call.done)
+		c.mu.Unlock()
+	}()
+	value, err = loader(leaderCtx)
+	return value, false, err
 }

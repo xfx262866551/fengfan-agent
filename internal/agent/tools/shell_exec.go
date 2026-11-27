@@ -169,8 +169,10 @@ The sandbox belongs to this session alone; nothing here runs on the host.`
 
 func shellExecDescription(l sandbox.WorkspaceLayout) string {
 	if l.IsHost() {
-		return fmt.Sprintf(hostShellExecDescription,
-			genericWorkspaceName, genericWorkspaceName, genericWorkspaceName)
+		// Session-independent copy: the real directory is published per turn
+		// in <runtime_context><workspace>, so the tools JSON stays
+		// byte-identical across host sessions.
+		return hostShellExecDescription
 	}
 	if l.IsSharedRemote() {
 		return sharedRemoteShellExecDescription
@@ -191,15 +193,16 @@ const sharedRemoteShellExecDescription = "This sandbox runs in a shared host env
 	"- Use ![description](sandbox:<file name>) with exact links from Output files, never stdout or temporary paths.\n" +
 	"- For anything that may run longer than a couple of minutes use `shell_exec_async` instead: short commands still return their result directly."
 
-const hostShellExecDescription = "Execute a command in %s. The process is OS-sandboxed on this machine.\n" +
-	"- CWD defaults to %s on every call; cd does not persist. " +
-	"work_dir may be that folder, a subdirectory, or a directory the user already approved for this session.\n" +
+const hostShellExecDescription = "Execute a command on the user's machine. The session workspace is " +
+	runtimeContextWorkspaceRoot + ". The process is OS-sandboxed on this machine.\n" +
+	"- CWD defaults to that workspace on every call; cd does not persist. " +
+	"work_dir may be the workspace, a subdirectory of it, or a directory the user already approved for this session.\n" +
 	"- Use ls/find to discover files, grep/awk to search, and cat/head/tail/sed to inspect text. " +
 	"Read known paths directly. " +
 	"A path outside the workspace can be tried; if the sandbox blocks it, access is approved before it is opened.\n" +
 	"- Use write_sandbox_file for scripts or large text; edit_sandbox_file for precise changes. " +
 	"Commands are limited to 8192 bytes. Execution is synchronous (no nohup or trailing &).\n" +
-	"- Edit files under %s when they belong there. Writing outside it can be attempted: " +
+	"- Edit files inside the workspace when they belong there. Writing outside it can be attempted: " +
 	"the sandbox blocks the path and it is approved before it is opened. " +
 	"Deletes (rm, rmdir, unlink, git rm, git clean, find -delete) may need approval; " +
 	"deleting / or the home directory is always refused.\n" +

@@ -8,6 +8,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/application/service"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/gin-gonic/gin"
 )
@@ -99,6 +100,12 @@ func (h *OperationsStatsHandler) GetStats(c *gin.Context) {
 	}); ok {
 		if r, w, cErr := cacheAgg.AggregateCacheByTenant(c.Request.Context(), tenantID, since, until); cErr == nil {
 			cacheRead, cacheCreation = r, w
+		} else {
+			// 缓存聚合并非所有实现都支持，但失败必须可见：静默吞错会把
+			// "0 缓存命中" 的假象当成真实报表数据。
+			logger.Warnf(c.Request.Context(),
+				"[OpsStats] aggregate cache usage failed, cache fields reported as 0: tenant=%d err=%v",
+				tenantID, cErr)
 		}
 	}
 	var cacheHitRate float64

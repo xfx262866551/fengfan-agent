@@ -18,6 +18,9 @@ type OllamaEmbedder struct {
 	dimensions                int
 	modelID                   string
 	supportsDimensionOverride bool
+	// baseURL is the Ollama server this embedder talks to, part of the
+	// embedder's identity for cache-key purposes.
+	baseURL string
 	EmbedderPooler
 }
 
@@ -57,6 +60,7 @@ func NewOllamaEmbedder(baseURL,
 		EmbedderPooler:       pooler,
 		dimensions:           dimensions,
 		modelID:              modelID,
+		baseURL:              baseURL,
 	}, nil
 }
 
@@ -69,6 +73,9 @@ func (e *OllamaEmbedder) ensureModelAvailable(ctx context.Context) error {
 func (e *OllamaEmbedder) SetSupportsDimensionOverride(supported bool) {
 	e.supportsDimensionOverride = supported
 }
+
+// GetBaseURL reports the Ollama server this embedder talks to.
+func (e *OllamaEmbedder) GetBaseURL() string { return e.baseURL }
 
 // Embed converts text to vector
 func (e *OllamaEmbedder) Embed(ctx context.Context, text string) ([]float32, error) {

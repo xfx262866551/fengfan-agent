@@ -63,6 +63,7 @@ func describeImages(images []Image) []string {
 func (d *debugEmbedder) GetModelName() string { return d.inner.GetModelName() }
 func (d *debugEmbedder) GetDimensions() int   { return d.inner.GetDimensions() }
 func (d *debugEmbedder) GetModelID() string   { return d.inner.GetModelID() }
+func (d *debugEmbedder) GetBaseURL() string   { return BaseURLOf(d.inner) }
 
 func singleToDouble(v []float32) [][]float32 {
 	if v == nil {

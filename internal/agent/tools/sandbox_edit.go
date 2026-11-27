@@ -127,14 +127,20 @@ func (t *EditSandboxFileTool) WithHostApprovals(h HostApprovals) *EditSandboxFil
 	return t
 }
 
-// Description is built from the session sandbox layout so host paths never
-// hard-code /workspace.
+// Description uses session-independent copy for Host and Shared-Remote
+// layouts: the real directories are named per turn in
+// <runtime_context><workspace>, keeping the tools JSON byte-identical across
+// sessions. A session-owned remote keeps its fixed /workspace wording.
 func (t *EditSandboxFileTool) Description() string {
 	layout := t.boundLayout()
-	if layout.IsHost() {
-		return fmt.Sprintf(hostEditSandboxFileDescription, layoutRootOrGeneric(layout))
+	switch {
+	case layout.IsHost():
+		return hostEditSandboxFileDescription
+	case layout.IsSharedRemote():
+		return staticRuntimeContextCopy(editSandboxFileTool.description, layout)
+	default:
+		return rewriteRemoteWorkspaceCopy(editSandboxFileTool.description, layout)
 	}
-	return rewriteRemoteWorkspaceCopy(editSandboxFileTool.description, layout)
 }
 
 // Parameters rewrites workspace paths in the schema to match the session layout.
@@ -149,7 +155,10 @@ func (t *EditSandboxFileTool) boundLayout() sandbox.WorkspaceLayout {
 	return t.describeLayout(t.editor)
 }
 
-const hostEditSandboxFileDescription = "Apply exact text replacements to an existing text file in %s, " +
+// Session-independent copy: the workspace is named per turn in
+// <runtime_context><workspace>, so the description never embeds a session path.
+const hostEditSandboxFileDescription = "Apply exact text replacements to an existing text file in the directory named " +
+	"in the current <runtime_context> <workspace> element, " +
 	"or in a directory already approved for this session. " +
 	"A file outside that can be edited once the change is approved; only that one file is opened.\n" +
 	"Read the relevant content first. Send edits as an array, even for one replacement. \n" +

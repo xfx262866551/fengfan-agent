@@ -34,6 +34,17 @@ type Embedder interface {
 	EmbedderPooler
 }
 
+// BaseURLOf returns the endpoint base URL of e (looking through decorators),
+// or "" when the embedder does not expose one. Cache keys that fingerprint a
+// model include it, so an operator re-pointing a model at a different
+// endpoint is not served vectors produced by the old one.
+func BaseURLOf(e Embedder) string {
+	if p, ok := e.(interface{ GetBaseURL() string }); ok {
+		return p.GetBaseURL()
+	}
+	return ""
+}
+
 // Image is one image to embed: its bytes and MIME type.
 type Image = api.EmbedImage
 

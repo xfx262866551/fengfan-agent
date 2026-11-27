@@ -74,14 +74,19 @@ func TestResumeRestoresFirstDeferredMCPCall(t *testing.T) {
 			require.True(t, readDefinition.Success)
 			var readTool map[string]any
 			require.NoError(t, json.Unmarshal([]byte(readDefinition.Output), &readTool))
-			name, args := definition["function_name"].(string), `{}`
+			name, args := tools.ToolCallMCPTool, `{}`
 			if proxy {
-				name = tools.ToolCallMCPTool
+				// 延迟模式下 describe 不再吐出未注册的 function_name
+				// （mcp_catalog.go 的 directExposure 修正），经 call_mcp_tool
+				// 携带 tool_ref 调用。
 				data, err := json.Marshal(map[string]any{
 					"tool_ref": definition["tool_ref"], "arguments": map[string]any{},
 				})
 				require.NoError(t, err)
 				args = string(data)
+			} else {
+				// 直接暴露模式下 describe 返回注册的 function_name。
+				name = definition["function_name"].(string)
 			}
 			snap := RunSnapshot{
 				MCPToolRefs: original.MCPExposureSnapshot(),

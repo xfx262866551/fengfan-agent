@@ -71,6 +71,7 @@ func (w *concurrencyEmbedder) BatchEmbedImages(ctx context.Context, images []Ima
 func (w *concurrencyEmbedder) GetModelName() string { return w.inner.GetModelName() }
 func (w *concurrencyEmbedder) GetDimensions() int   { return w.inner.GetDimensions() }
 func (w *concurrencyEmbedder) GetModelID() string   { return w.inner.GetModelID() }
+func (w *concurrencyEmbedder) GetBaseURL() string   { return BaseURLOf(w.inner) }
 
 // wrapEmbeddingConcurrency installs the background concurrency governor directly
 // around the real embedder. Always applied; a cheap passthrough when no limiter

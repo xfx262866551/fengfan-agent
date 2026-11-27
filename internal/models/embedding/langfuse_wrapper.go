@@ -124,6 +124,7 @@ func (l *langfuseEmbedder) BatchEmbedImages(ctx context.Context, images []Image)
 func (l *langfuseEmbedder) GetModelName() string { return l.inner.GetModelName() }
 func (l *langfuseEmbedder) GetDimensions() int   { return l.inner.GetDimensions() }
 func (l *langfuseEmbedder) GetModelID() string   { return l.inner.GetModelID() }
+func (l *langfuseEmbedder) GetBaseURL() string   { return BaseURLOf(l.inner) }
 
 // approxEmbeddingUsage estimates input tokens as ~rune_count / 4, matching the
 // rule of thumb OpenAI uses in their tokenizer docs. This is purely for cost

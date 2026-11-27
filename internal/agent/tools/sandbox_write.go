@@ -148,13 +148,23 @@ func (t *WriteSandboxFileTool) WithHostApprovals(h HostApprovals) *WriteSandboxF
 	return t
 }
 
-// Description is built from the session sandbox layout so host paths never
-// hard-code /workspace.
+// Description uses session-independent copy for Host and Shared-Remote
+// layouts (the real directories are named per turn in
+// <runtime_context><workspace>); a session-owned remote keeps its fixed
+// /workspace wording.
 func (t *WriteSandboxFileTool) Description() string {
 	if t == nil {
 		return ""
 	}
-	return writeSandboxDescription(t.boundLayout(), t.sizeGuidance)
+	layout := t.boundLayout()
+	switch {
+	case layout.IsHost():
+		return fmt.Sprintf(hostWriteSandboxFileDescription, t.sizeGuidance)
+	case layout.IsSharedRemote():
+		return fmt.Sprintf(staticRuntimeContextCopy(writeSandboxFileDescription, layout), t.sizeGuidance)
+	default:
+		return fmt.Sprintf(rewriteRemoteWorkspaceCopy(writeSandboxFileDescription, layout), t.sizeGuidance)
+	}
 }
 
 // Parameters rewrites workspace paths in the schema to match the session layout.
@@ -172,14 +182,10 @@ func (t *WriteSandboxFileTool) boundLayout() sandbox.WorkspaceLayout {
 	return t.describeLayout(t.sink)
 }
 
-func writeSandboxDescription(l sandbox.WorkspaceLayout, sizeGuidance string) string {
-	if l.IsHost() {
-		return fmt.Sprintf(hostWriteSandboxFileDescription, layoutRootOrGeneric(l), sizeGuidance)
-	}
-	return fmt.Sprintf(rewriteRemoteWorkspaceCopy(writeSandboxFileDescription, l), sizeGuidance)
-}
-
-const hostWriteSandboxFileDescription = "Create, overwrite, or append a text file in %s, " +
+// Session-independent copy: the workspace is named per turn in
+// <runtime_context><workspace>, so the description never embeds a session path.
+const hostWriteSandboxFileDescription = "Create, overwrite, or append a text file in the directory named in " +
+	"the current <runtime_context> <workspace> element, " +
 	"or in a directory already approved for this session. " +
 	"A file outside that can be written once the write is approved; only that one file is opened.\n" +
 	"Send both path and content (path first). Use edit_sandbox_file for small changes to an existing file. " +

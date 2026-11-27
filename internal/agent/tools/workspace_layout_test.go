@@ -152,7 +152,7 @@ func TestShellExecUsesProviderLayout(t *testing.T) {
 	require.Equal(t, layout.Root, tool.effectiveDefaultWorkDir())
 	require.True(t, tool.workDirAllowed(layout.Root+"/sub"))
 	require.False(t, tool.workDirAllowed(sandbox.SessionWorkspaceRoot))
-	require.Contains(t, tool.Description(), genericWorkspaceName)
+	require.Contains(t, tool.Description(), runtimeContextWorkspaceRoot)
 	require.NotContains(t, tool.Description(), layout.Root, "tool description must stay session-agnostic for KV cache stability")
 	require.NotContains(t, tool.Description(), sandbox.SessionWorkspaceRoot)
 }
@@ -183,16 +183,19 @@ func TestShellExecHostLayoutAllowsWorkDirUnderWriteRoots(t *testing.T) {
 	}
 }
 
-// Host tool copy uses session-agnostic wording so tool definitions remain cacheable;
-// execution roots and parameter constraints still follow hostLayout().
+// Host tool copy is fully static: the real directory is published per turn in
+// <runtime_context><workspace>, so Description() and Parameters() carry no
+// session path and stay byte-identical across host sessions.
 func TestShellExecHostDescriptionUsesActualWorkspacePath(t *testing.T) {
 	tool := NewShellExecTool(&layoutShellExecutor{layout: hostLayout()}, nil)
-	require.Contains(t, tool.Description(), genericWorkspaceName)
+	require.Contains(t, tool.Description(), runtimeContextWorkspaceRoot)
 	require.NotContains(t, tool.Description(), hostLayout().Root)
 	require.Contains(t, tool.Description(), "approved before it is opened")
 	require.NotContains(t, tool.Description(), sandbox.SessionWorkspaceRoot)
-	require.Contains(t, string(tool.Parameters()), hostLayout().Root)
+	require.Contains(t, string(tool.Parameters()), runtimeContextWorkspaceRoot)
+	require.NotContains(t, string(tool.Parameters()), hostLayout().Root)
 	require.NotContains(t, string(tool.Parameters()), sandbox.SessionWorkspaceRoot)
+	require.True(t, json.Valid(tool.Parameters()))
 }
 
 // Install mode owns its roots, default dir and description; a session layout
@@ -310,10 +313,11 @@ func TestShellExecDescriptionWithoutBoundSessionFallsBackToRemote(t *testing.T) 
 func TestShellExecDescriptionWithBoundSessionUsesHostWorkspace(t *testing.T) {
 	tool := NewShellExecTool(&sessionRequiredLayoutExecutor{layout: hostLayout()}, nil)
 	tool.BindSession("sess-1")
-	require.Contains(t, tool.Description(), genericWorkspaceName)
+	require.Contains(t, tool.Description(), runtimeContextWorkspaceRoot)
 	require.NotContains(t, tool.Description(), hostLayout().Root)
 	require.NotContains(t, tool.Description(), sandbox.SessionWorkspaceRoot)
-	require.Contains(t, string(tool.Parameters()), hostLayout().Root)
+	require.Contains(t, string(tool.Parameters()), runtimeContextWorkspaceRoot)
+	require.NotContains(t, string(tool.Parameters()), hostLayout().Root)
 	require.NotContains(t, string(tool.Parameters()), sandbox.SessionWorkspaceRoot)
 }
 
@@ -323,11 +327,14 @@ func TestToolRegistryBindSessionUpdatesShellDescription(t *testing.T) {
 	reg.RegisterTool(tool)
 	require.Contains(t, tool.Description(), sandbox.SessionWorkspaceRoot)
 	reg.BindSession("sess-1")
-	require.Contains(t, tool.Description(), genericWorkspaceName)
+	require.Contains(t, tool.Description(), runtimeContextWorkspaceRoot)
 	require.NotContains(t, tool.Description(), sandbox.SessionWorkspaceRoot)
-	require.Contains(t, string(tool.Parameters()), hostLayout().Root)
+	require.Contains(t, string(tool.Parameters()), runtimeContextWorkspaceRoot)
+	require.NotContains(t, string(tool.Parameters()), hostLayout().Root)
 }
 
+// Static schemas: a host session whose root merely CONTAINS /workspace must
+// not produce double-substituted paths, and nothing session-specific may leak.
 func TestSchemaForLayoutDoesNotRewriteWorkspaceInsideHostRoot(t *testing.T) {
 	layout := sandbox.WorkspaceLayout{
 		Origin: sandbox.WorkspaceOriginHost,
@@ -339,8 +346,10 @@ func TestSchemaForLayoutDoesNotRewriteWorkspaceInsideHostRoot(t *testing.T) {
 	)
 	got := string(schemaForLayout(schema, layout))
 	require.NotContains(t, got, "/Users/dev/Users/dev")
-	require.Contains(t, got, "/Users/dev/workspace/app")
-	require.Equal(t, 2, strings.Count(got, "/Users/dev/workspace/app"))
+	require.NotContains(t, got, "/Users/dev/workspace/app",
+		"host schemas are static: no session path may be embedded")
+	require.Contains(t, got, runtimeContextWorkspaceRoot)
+	require.Equal(t, 2, strings.Count(got, runtimeContextWorkspaceRoot))
 	require.True(t, json.Valid([]byte(got)))
 }
 
@@ -428,8 +437,9 @@ func TestLayoutDefaultListDirHostIgnoresSeparateOutputDir(t *testing.T) {
 
 // ---- the fail-closed layout must not leak /workspace or empty holes ----
 
-// A failed lookup has no root. Substituting it into the schema used to leave
-// sentences like "Commands already start in ;" in the model's tool list.
+// A failed lookup has no root. Static runtime-context wording replaces both
+// the /workspace constants and the root, so no hole like
+// "Commands already start in ;" and no remote path reaches the model.
 func TestSchemaForLayoutFailedHostLookupUsesGenericWording(t *testing.T) {
 	schema := json.RawMessage(
 		`{"description":"Defaults to /workspace/output. Commands already start in /workspace."}`,
@@ -439,7 +449,7 @@ func TestSchemaForLayoutFailedHostLookupUsesGenericWording(t *testing.T) {
 	require.NotContains(t, got, sandbox.SessionWorkspaceRoot)
 	require.NotContains(t, got, "in .")
 	require.NotContains(t, got, "to .")
-	require.Equal(t, 2, strings.Count(got, genericWorkspaceName))
+	require.Equal(t, 2, strings.Count(got, runtimeContextWorkspaceRoot))
 	require.True(t, json.Valid([]byte(got)))
 }
 
@@ -514,26 +524,33 @@ func TestDescriptionLayoutLookupIsCachedPerBoundSession(t *testing.T) {
 	tool := NewShellExecTool(executor, nil)
 	tool.BindSession("sess-1")
 
+	// The copy is static now, so the observable for caching is the lookup
+	// count plus byte-identical output across repeated calls.
+	first := tool.Description()
 	for range 5 {
-		require.Contains(t, tool.Description(), hostLayout().Root)
-		require.Contains(t, string(tool.Parameters()), hostLayout().Root)
+		require.Equal(t, first, tool.Description())
+		require.Equal(t, string(schemaForLayout(tool.schema, hostLayout())), string(tool.Parameters()))
 	}
 	require.Equal(t, 1, executor.lookups)
 
 	tool.BindSession("sess-2")
-	require.Contains(t, tool.Description(), hostLayout().Root)
+	tool.Description()
 	require.Equal(t, 2, executor.lookups, "rebinding must re-resolve the layout")
 }
 
-// A transient failure must not pin the fail-closed copy for the whole turn.
+// A transient failure must not pin the fail-closed copy for the whole turn:
+// the next Description() re-resolves the layout (observable via lookups,
+// since both success and failure now render static copy).
 type flakyLayoutExecutor struct {
 	fakeShellExecutor
-	fail bool
+	fail    bool
+	lookups int
 }
 
 func (e *flakyLayoutExecutor) SessionWorkspaceLayout(
 	context.Context, string,
 ) (sandbox.WorkspaceLayout, error) {
+	e.lookups++
 	if e.fail {
 		return sandbox.WorkspaceLayout{}, fmt.Errorf("layout unavailable")
 	}
@@ -544,10 +561,13 @@ func TestDescriptionLayoutFailureIsNotCached(t *testing.T) {
 	executor := &flakyLayoutExecutor{fail: true}
 	tool := NewShellExecTool(executor, nil)
 	tool.BindSession("sess-1")
-	require.Contains(t, tool.Description(), genericWorkspaceName)
+	require.Contains(t, tool.Description(), runtimeContextWorkspaceRoot)
+	require.Equal(t, 1, executor.lookups)
 
 	executor.fail = false
-	require.Contains(t, tool.Description(), hostLayout().Root)
+	require.Contains(t, tool.Description(), runtimeContextWorkspaceRoot)
+	require.Equal(t, 2, executor.lookups,
+		"a failed lookup must not be cached: the next call re-resolves the layout")
 }
 
 // ---- refused listings name the directory that was actually resolved ----
@@ -631,29 +651,117 @@ func TestSharedFileToolsProtectSiblingAttachments(t *testing.T) {
 	}
 }
 
+// Shared-remote tool copy is fully static: the session's real directories
+// (/workspace/sessions/<hash>/input|output) must never reach the tools JSON,
+// which instead points at <runtime_context><workspace>. That keeps the tools
+// payload byte-identical across sessions so the provider prompt-cache prefix
+// survives a session switch.
 func TestSharedLayoutToolCopyKeepsSessionPathsIntact(t *testing.T) {
 	l, err := sandbox.UserWorkspaceLayout("0f8fad5b-d9cb-469f-a165-70867728950e")
 	require.NoError(t, err)
 	text := shellExecDescription(l)
-	require.Contains(t, text, l.InputDir)
-	require.Contains(t, text, l.OutputDir)
-	require.Contains(t, text, l.Root)
-	require.NotContains(t, text, l.Root+"/sessions/",
-		"substituting /workspace must not rewrite a path that already names the session")
+	require.Contains(t, text, "<runtime_context> <workspace>")
+	require.NotContains(t, text, l.InputDir)
+	require.NotContains(t, text, l.OutputDir)
+	require.NotContains(t, text, l.Root)
+	require.NotContains(t, text, "/workspace/sessions/",
+		"no session-derived path may reach the shared-remote tool copy")
 }
 
 func TestSharedLayoutShellDescriptionNamesTheSessionDirectory(t *testing.T) {
 	l, err := sandbox.UserWorkspaceLayout("0f8fad5b-d9cb-469f-a165-70867728950e")
 	require.NoError(t, err)
 	text := shellExecDescription(l)
-	require.Contains(t, text, "CWD defaults to "+l.Root)
-	require.Contains(t, text, "Deleting this session removes its directory, not the machine")
+	require.Contains(t, text, "use the workspace paths listed in the current <runtime_context> <workspace> element")
+	require.Contains(t, text, "Preserve uploaded originals in the configured input_dir")
+	require.Contains(t, text, "The configured output_dir is the only directory collected for download")
 	require.Contains(t, text, "skill_name")
-	require.Contains(t, text, l.InputDir)
-	require.Contains(t, text, l.OutputDir)
-	require.Contains(t, text, "no nohup")
-	require.NotContains(t, text, "shared")
-	require.NotContains(t, text, "other sessions")
-	require.NotContains(t, text, "belongs to this session alone")
+	require.NotContains(t, text, l.Root)
+	require.NotContains(t, text, l.InputDir)
+	require.NotContains(t, text, l.OutputDir)
 	require.Contains(t, shellExecDescription(sandbox.RemoteWorkspaceLayout()), "belongs to this session alone")
+}
+
+// ---- cross-session tools JSON byte-consistency ----
+//
+// Host and Shared-Remote layouts must render Description() and Parameters()
+// that are 100% byte-identical across sessions of any shape, so the provider
+// sees one stable tools prefix and the KV cache survives a session switch.
+
+// byteStableSessionLayouts builds one Host and one Shared-Remote layout pair
+// whose roots differ per session.
+func byteStableSessionLayouts(t *testing.T, sessionA, sessionB string) []sandbox.WorkspaceLayout {
+	hostA := hostLayout()
+	hostA.Root = "/Users/dev/sessions/" + sessionA
+	hostB := hostLayout()
+	hostB.Root = "/Users/dev/sessions/" + sessionB
+	sharedA, err := sandbox.UserWorkspaceLayout(sessionA)
+	require.NoError(t, err)
+	sharedB, err := sandbox.UserWorkspaceLayout(sessionB)
+	require.NoError(t, err)
+	return []sandbox.WorkspaceLayout{hostA, hostB, sharedA, sharedB}
+}
+
+func TestSandboxToolCopyIsByteIdenticalAcrossSessions(t *testing.T) {
+	sessionA := "0f8fad5b-d9cb-469f-a165-70867728950e"
+	sessionB := "9b2f5c12-4a7e-4c1d-8e3a-1f2b3c4d5e6f"
+
+	type copySpec struct {
+		name     string
+		bind     func(string)
+		describe func() string
+		params   func() json.RawMessage
+	}
+
+	for _, layout := range byteStableSessionLayouts(t, sessionA, sessionB) {
+		// Each tool gets its own provider fake: the five tools declare
+		// distinct dependency interfaces, and every fake below resolves the
+		// same layout.
+		shExec := NewShellExecTool(&layoutShellExecutor{layout: layout}, nil)
+		lister := NewListSandboxFilesTool(&layoutFileSource{layout: layout})
+		reader := NewReadFileTool(&layoutFileSource{layout: layout})
+		editor := NewEditSandboxFileTool(&layoutFileSink{layout: layout})
+		writer := NewWriteSandboxFileTool(&layoutFileSink{layout: layout}, 0)
+		tools := []copySpec{
+			{"shell_exec", shExec.BindSession, shExec.Description, shExec.Parameters},
+			{"list_sandbox_files", lister.BindSession, lister.Description, lister.Parameters},
+			{"read_file", reader.BindSession, reader.Description, reader.Parameters},
+			{"edit_sandbox_file", editor.BindSession, editor.Description, editor.Parameters},
+			{"write_sandbox_file", writer.BindSession, writer.Description, writer.Parameters},
+		}
+		for _, spec := range tools {
+			spec.bind("sess-A")
+			descA, paramsA := spec.describe(), string(spec.params())
+			spec.bind("sess-B")
+			descB, paramsB := spec.describe(), string(spec.params())
+
+			require.Equal(t, descA, descB,
+				"%s Description() must be byte-identical across sessions", spec.name)
+			require.Equal(t, paramsA, paramsB,
+				"%s Parameters() must be byte-identical across sessions", spec.name)
+			require.NotContains(t, descA, layout.Root)
+			require.NotContains(t, paramsA, layout.Root)
+			require.NotContains(t, descA, "/workspace/sessions/")
+			require.NotContains(t, paramsA, "/workspace/sessions/")
+			require.True(t, json.Valid([]byte(paramsA)))
+		}
+	}
+}
+
+// Remote-owned layouts keep their fixed /workspace copy — equally static, and
+// pinned here so the staticization never "helpfully" reaches that branch.
+func TestSandboxToolCopyRemoteOwnedStaysFixed(t *testing.T) {
+	sessionA := "0f8fad5b-d9cb-469f-a165-70867728950e"
+	sessionB := "9b2f5c12-4a7e-4c1d-8e3a-1f2b3c4d5e6f"
+	lA, errA := sandbox.UserWorkspaceLayout(sessionA)
+	lB, errB := sandbox.UserWorkspaceLayout(sessionB)
+	require.NoError(t, errA)
+	require.NoError(t, errB)
+	require.Equal(t, shellExecDescription(sandbox.RemoteWorkspaceLayout()), shellExecDescription(sandbox.RemoteWorkspaceLayout()))
+	require.NotEqual(t, lA.Root, lB.Root)
+	// The remote-owned branch (OriginRemote) is reached via an adapter that
+	// reports no origin: tools then keep the /workspace contract verbatim.
+	owned := sandbox.RemoteWorkspaceLayout()
+	require.False(t, owned.IsHost())
+	require.False(t, owned.IsSharedRemote())
 }

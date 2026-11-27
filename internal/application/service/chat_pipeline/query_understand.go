@@ -5,8 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -27,6 +29,12 @@ type cachedRewriteResult struct {
 	RewriteQuery string
 	Intent       types.QueryIntent
 }
+
+// errRewriteOutputUnparseable marks a model reply whose structured fields the
+// parser could not recover. GetOrLoad treats it as a failed load: nothing is
+// cached, the turn keeps the original query, and the next request for the same
+// key retries a real model call instead of inheriting the garbage.
+var errRewriteOutputUnparseable = errors.New("query rewrite output is not parseable")
 
 // PluginQueryUnderstand performs query rewriting and intent classification.
 // It uses conversation history and an LLM to optimise the user's original query
@@ -168,30 +176,43 @@ func (p *PluginQueryUnderstand) OnEvent(ctx context.Context,
 	var rawOutput string
 	var cacheHit bool
 	if canCache {
-		cacheKey := buildRewriteCacheKey(rewriteModelID, chatManage.Language, fp, chatManage.Query)
 		cache := p.ensureRewriteCache()
-		if cached, ok := cache.Get(cacheKey); ok && cacheKey != "" {
-			if cached.RewriteQuery != "" {
-				chatManage.RewriteQuery = cached.RewriteQuery
-			}
-			chatManage.Intent = cached.Intent
-			cacheHit = true
-		} else {
-			modelCtx := types.WithLLMCallMetadata(ctx, "query_rewrite", fp)
-			response, err := rewriteModel.Chat(modelCtx, rewriteMsgs, rewriteOpts)
-			if err != nil {
+		cacheKey := buildRewriteCacheKey(chatManage.TenantID, rewriteModelID, chatManage.Language, fp,
+			p.rewriteUserPromptTemplate(chatManage), chatManage.Query, time.Now().Format("2006-01-02"))
+		if cacheKey != "" && cache != nil {
+			// GetOrLoad 单飞：同一键的并发请求只调一次 LLM，其余等待共享结果。
+			var loadErr error
+			var result cachedRewriteResult
+			result, cacheHit, loadErr = cache.GetOrLoad(ctx, cacheKey,
+				func(loadCtx context.Context) (cachedRewriteResult, error) {
+					modelCtx := types.WithLLMCallMetadata(loadCtx, "query_rewrite", fp)
+					response, err := rewriteModel.Chat(modelCtx, rewriteMsgs, rewriteOpts)
+					if err != nil {
+						return cachedRewriteResult{}, err
+					}
+					// 仅领跑者执行到此处；rawOutput 的写入通过 GetOrLoad 内部
+					// 的 done 通道握手对等待方可见，无数据竞争。
+					rawOutput = response.Content
+					parsed, ok := parseRewriteOutput(response.Content)
+					if !ok {
+						return cachedRewriteResult{}, errRewriteOutputUnparseable
+					}
+					return parsed, nil
+				})
+			switch {
+			case loadErr == nil:
+				if result.RewriteQuery != "" {
+					chatManage.RewriteQuery = result.RewriteQuery
+				}
+				chatManage.Intent = result.Intent
+			case errors.Is(loadErr, errRewriteOutputUnparseable):
+				// 与未缓存路径一致：保留原始 query/intent，继续走完本插件。
+			default:
 				pipelineError(ctx, "QueryUnderstand", "model_call", map[string]interface{}{
 					"session_id": chatManage.SessionID,
-					"error":      err.Error(),
+					"error":      loadErr.Error(),
 				})
 				return next()
-			}
-			rawOutput = response.Content
-			if p.parseOutput(chatManage, rawOutput) && cacheKey != "" {
-				cache.Set(cacheKey, cachedRewriteResult{
-					RewriteQuery: chatManage.RewriteQuery,
-					Intent:       chatManage.Intent,
-				})
 			}
 		}
 	} else {
@@ -376,17 +397,70 @@ func (p *PluginQueryUnderstand) ensureRewriteCache() *common.TTLLRU[cachedRewrit
 	return p.rewriteCache
 }
 
-func buildRewriteCacheKey(modelID, language, systemPromptFP, query string) string {
+// rewriteUserPromptTemplate returns the effective rewrite user-prompt template:
+// the agent's custom RewritePromptUser when set, otherwise the tenant/global
+// default. buildPromptsWithMemory renders it; buildRewriteCacheKey hashes the
+// raw template, which is sufficient because the rendered text is a pure
+// function of (template, query, language) in the cacheable zero-history path.
+func (p *PluginQueryUnderstand) rewriteUserPromptTemplate(chatManage *types.ChatManage) string {
+	if chatManage.RewritePromptUser != "" {
+		return chatManage.RewritePromptUser
+	}
+	if p.config != nil && p.config.Conversation != nil {
+		return p.config.Conversation.RewritePromptUser
+	}
+	return ""
+}
+
+// buildRewriteCacheKey fingerprints one zero-history rewrite cache entry.
+//
+// 除 modelID/language/query/systemPromptFP 外，键还必须纳入：
+//   - tenantID：缓存实例是进程级单例，缺租户维度会跨租户命中他人的改写结果；
+//   - 生效的 RewritePromptUser 模板：不同租户/Agent 可配置不同改写指令
+//     （例如"改写成英文"），键里没有模板就会把 A 模板的输出撞给 B；
+//   - 当前日期 YYYY-MM-DD：相对日期问句（"今天…"）在午夜前后不得跨天
+//     复用同一条改写。
+func buildRewriteCacheKey(tenantID uint64, modelID, language, systemPromptFP, userPromptTemplate, query, date string) string {
 	normalized := strings.TrimSpace(query)
 	if modelID == "" || normalized == "" {
 		return ""
 	}
 	h := sha256.New()
-	for _, part := range []string{modelID, language, systemPromptFP, normalized} {
+	for _, part := range []string{
+		strconv.FormatUint(tenantID, 10),
+		modelID,
+		language,
+		systemPromptFP,
+		userPromptTemplate,
+		date,
+		normalized,
+	} {
 		_, _ = h.Write([]byte(part))
 		_, _ = h.Write([]byte{0})
 	}
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+// parseRewriteOutput is the chatManage-free half of parseOutput: it recovers
+// the rewrite and intent from a structured reply without touching request
+// state, so a singleflight loader can run it safely on any goroutine.
+// Image handling is deliberately absent: the cacheable path excludes images.
+func parseRewriteOutput(raw string) (cachedRewriteResult, bool) {
+	content := strings.TrimSpace(raw)
+	if content == "" {
+		return cachedRewriteResult{}, false
+	}
+	output, ok := parseStructuredQueryOutput(content)
+	if !ok {
+		output, ok = salvageStructuredQueryOutput(content)
+	}
+	if !ok {
+		return cachedRewriteResult{}, false
+	}
+	return cachedRewriteResult{
+		RewriteQuery: strings.TrimSpace(output.RewriteQuery),
+		Intent:       output.Intent,
+	}, true
 }
 
 // buildPrompts constructs system and user prompts with placeholder replacement.
@@ -399,10 +473,7 @@ func (p *PluginQueryUnderstand) buildPrompts(
 func (p *PluginQueryUnderstand) buildPromptsWithMemory(
 	chatManage *types.ChatManage, historyList []*types.History, memBg string,
 ) (string, string) {
-	userPrompt := p.config.Conversation.RewritePromptUser
-	if chatManage.RewritePromptUser != "" {
-		userPrompt = chatManage.RewritePromptUser
-	}
+	userPrompt := p.rewriteUserPromptTemplate(chatManage)
 	systemPrompt := p.config.Conversation.RewritePromptSystem
 	if chatManage.RewritePromptSystem != "" {
 		systemPrompt = chatManage.RewritePromptSystem

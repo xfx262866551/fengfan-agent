@@ -16,6 +16,9 @@ type fakeQueryEmbedder struct {
 	dims      int
 	calls     atomic.Int32
 	vec       []float32
+	// baseURL, when non-empty, is exposed through GetBaseURL and therefore
+	// participates in the cache key (see embedding.BaseURLOf).
+	baseURL string
 }
 
 func (e *fakeQueryEmbedder) Embed(_ context.Context, _ string) ([]float32, error) {
@@ -30,6 +33,7 @@ func (e *fakeQueryEmbedder) Embed(_ context.Context, _ string) ([]float32, error
 
 func (e *fakeQueryEmbedder) GetModelName() string { return e.modelName }
 func (e *fakeQueryEmbedder) GetDimensions() int   { return e.dims }
+func (e *fakeQueryEmbedder) GetBaseURL() string   { return e.baseURL }
 
 func TestKnowledgeBaseService_EmbedQueryCachedSingleflightAndCopyIsolation(t *testing.T) {
 	t.Parallel()
@@ -75,4 +79,66 @@ func TestKnowledgeBaseService_EmbedQueryCachedSingleflightAndCopyIsolation(t *te
 	_, err = svc.embedQueryCached(context.Background(), "m-bad", badEmb, "bad dim")
 	require.Error(t, err)
 	require.EqualValues(t, 2, badEmb.calls.Load(), "dimension mismatch failure must never be cached")
+}
+
+// TestKnowledgeBaseService_EmptyEmbeddingNeverCached pins: an upstream that
+// returns an empty/nil vector is a failed load — the error propagates and
+// nothing is cached, so the same query retries a real embed call instead of
+// inheriting the empty vector for the whole TTL.
+func TestKnowledgeBaseService_EmptyEmbeddingNeverCached(t *testing.T) {
+	t.Parallel()
+
+	svc := &knowledgeBaseService{}
+	emb := &fakeQueryEmbedder{modelName: "empty-vec", dims: 3, vec: []float32{}}
+
+	_, err := svc.embedQueryCached(context.Background(), "m-empty", emb, "这条查询向量化失败了")
+	require.ErrorContains(t, err, "embedding model returned empty vector")
+	require.EqualValues(t, 1, emb.calls.Load())
+	require.Empty(t, svc.ensureQueryEmbedCache().Len(), "empty vector must not be cached")
+
+	// The next identical query re-runs the embedder (still empty, still
+	// uncached) rather than serving a cached empty result.
+	_, err = svc.embedQueryCached(context.Background(), "m-empty", emb, "这条查询向量化失败了")
+	require.ErrorContains(t, err, "embedding model returned empty vector")
+	require.EqualValues(t, 2, emb.calls.Load())
+}
+
+// TestKnowledgeBaseService_EmbedCacheKeyIncludesEndpoint pins the endpoint
+// half of the cache key: re-pointing a model at another BaseURL with the same
+// model ID/name/dimensions must NOT serve vectors the old endpoint produced.
+func TestKnowledgeBaseService_EmbedCacheKeyIncludesEndpoint(t *testing.T) {
+	t.Parallel()
+
+	svc := &knowledgeBaseService{}
+	oldEndpoint := &fakeQueryEmbedder{
+		modelName: "BAAI/bge-m3", dims: 3, baseURL: "https://old-endpoint.example.com/v1",
+		vec: []float32{0.11, 0.22, 0.33},
+	}
+	newEndpoint := &fakeQueryEmbedder{
+		modelName: "BAAI/bge-m3", dims: 3, baseURL: "https://new-endpoint.example.com/v1",
+		vec: []float32{0.44, 0.55, 0.66},
+	}
+	// Sanity: without the endpoint the keys would collide.
+	require.NotEqual(t,
+		buildQueryEmbedCacheKey("m1", oldEndpoint, "公司年假规定"),
+		buildQueryEmbedCacheKey("m1", newEndpoint, "公司年假规定"),
+	)
+
+	vecOld, err := svc.embedQueryCached(context.Background(), "m1", oldEndpoint, "公司年假规定")
+	require.NoError(t, err)
+	require.Equal(t, []float32{0.11, 0.22, 0.33}, vecOld)
+
+	// Same model ID/name/dims/query, different endpoint: a fresh embed, and
+	// the returned vector is the new endpoint's, not the cached old one.
+	vecNew, err := svc.embedQueryCached(context.Background(), "m1", newEndpoint, "公司年假规定")
+	require.NoError(t, err)
+	require.Equal(t, []float32{0.44, 0.55, 0.66}, vecNew)
+	require.EqualValues(t, 1, oldEndpoint.calls.Load())
+	require.EqualValues(t, 1, newEndpoint.calls.Load())
+
+	// The old endpoint's entry still hits its own key (no cross-talk).
+	vecOldAgain, err := svc.embedQueryCached(context.Background(), "m1", oldEndpoint, "公司年假规定")
+	require.NoError(t, err)
+	require.Equal(t, []float32{0.11, 0.22, 0.33}, vecOldAgain)
+	require.EqualValues(t, 1, oldEndpoint.calls.Load())
 }

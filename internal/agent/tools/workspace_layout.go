@@ -70,8 +70,6 @@ func (s *sessionBound) describeLayout(dep any) sandbox.WorkspaceLayout {
 	return layout
 }
 
-const layoutRootToken = "\x00WEKNORA_LAYOUT_ROOT\x00"
-
 // lookupWorkspaceLayout is the Execute-time lookup.
 //
 // No provider keeps the remote /workspace contract (Cube/E2B/Docker that do
@@ -248,14 +246,6 @@ func layoutRootOrGeneric(l sandbox.WorkspaceLayout) string {
 	return genericWorkspaceName
 }
 
-func jsonSafePath(p string) string {
-	encoded, err := json.Marshal(p)
-	if err != nil || len(encoded) < 2 {
-		return p
-	}
-	return string(encoded[1 : len(encoded)-1])
-}
-
 // layoutDefaultListDir is what list_sandbox_files scans when the model omits
 // path. Remote sessions keep the artifact output tree. Host sessions edit in
 // place: omitted path lists Root even when a separate collect OutputDir exists.
@@ -291,20 +281,62 @@ func rewriteRemoteWorkspaceCopy(text string, l sandbox.WorkspaceLayout) string {
 	return strings.ReplaceAll(text, rootSlot, hint)
 }
 
+// Static, session-independent workspace wording for Host and Shared-Remote
+// layouts. The real directories are published per turn in the
+// <runtime_context><workspace> block (see agent prompts), so tool copy can
+// point the model there instead of embedding a per-session path — which is
+// what keeps the tools JSON byte-identical across sessions and the provider
+// prompt-cache prefix intact.
+const (
+	runtimeContextWorkspaceRoot = "the directory named in the current <runtime_context> <workspace> element"
+	// runtimeContextWorkspacePaths is the plural form for layouts whose
+	// workspace spans several directories (root + configured input/output).
+	runtimeContextWorkspacePaths = "the workspace paths listed in the current <runtime_context> <workspace> element"
+)
+
+// staticWorkspaceWordings returns the session-independent stand-ins for the
+// attachment directory, artifact output directory and workspace root of a
+// Host or Shared-Remote layout.
+func staticWorkspaceWordings(l sandbox.WorkspaceLayout) (input, output, root string) {
+	if l.IsSharedRemote() {
+		return "the configured input_dir", "the configured output_dir", runtimeContextWorkspaceRoot
+	}
+	// Host: one workspace directory; attachments arrive via attachment://
+	// handles and there is no separate artifact collect tree.
+	return "attachments", runtimeContextWorkspaceRoot, runtimeContextWorkspaceRoot
+}
+
+// staticRuntimeContextCopy is the session-independent sibling of
+// rewriteRemoteWorkspaceCopy: the remote /workspace constants become the
+// static <runtime_context><workspace> wordings above instead of the
+// session's real directories.
+func staticRuntimeContextCopy(text string, l sandbox.WorkspaceLayout) string {
+	const (
+		inputSlot  = "\x00weknora-static-input\x00"
+		outputSlot = "\x00weknora-static-output\x00"
+		rootSlot   = "\x00weknora-static-root\x00"
+	)
+	text = strings.ReplaceAll(text, sandbox.SessionInputRoot, inputSlot)
+	text = strings.ReplaceAll(text, sandbox.SessionOutputRoot, outputSlot)
+	text = strings.ReplaceAll(text, sandbox.SessionWorkspaceRoot, rootSlot)
+	input, output, root := staticWorkspaceWordings(l)
+	text = strings.ReplaceAll(text, inputSlot, input)
+	text = strings.ReplaceAll(text, outputSlot, output)
+	return strings.ReplaceAll(text, rootSlot, root)
+}
+
 func schemaForLayout(schema json.RawMessage, l sandbox.WorkspaceLayout) json.RawMessage {
 	if len(schema) == 0 {
 		return schema
 	}
 	s := string(schema)
-	if l.IsHost() {
-		// layoutRootOrGeneric, not l.Root: a failed lookup has no root, and
-		// substituting "" leaves holes like "Commands already start in ;".
-		root := jsonSafePath(layoutRootOrGeneric(l))
-		s = strings.ReplaceAll(s, sandbox.SessionInputRoot, "attachments")
-		s = strings.ReplaceAll(s, sandbox.SessionOutputRoot, layoutRootToken)
-		s = strings.ReplaceAll(s, sandbox.SessionWorkspaceRoot, layoutRootToken)
-		s = strings.ReplaceAll(s, layoutRootToken, root)
-		return json.RawMessage(s)
+	if l.IsHost() || l.IsSharedRemote() {
+		// Host / Shared-Remote: the model learns the real directories from the
+		// per-turn <runtime_context><workspace> block, so the schema stays
+		// byte-identical across sessions and never embeds a per-session path.
+		// A failed host lookup (no root) takes the same static wording, which
+		// also means no empty holes like "Commands already start in ;".
+		return json.RawMessage(staticRuntimeContextCopy(s, l))
 	}
 	return json.RawMessage(rewriteRemoteWorkspaceCopy(s, l))
 }

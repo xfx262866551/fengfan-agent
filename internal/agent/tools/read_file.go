@@ -113,12 +113,24 @@ func (t *ReadFileTool) updateDescription() {
 	}
 	if t.workspace != nil {
 		layout := t.boundLayout()
-		if layout.IsHost() {
-			scopes = append(scopes, "Sandbox files: absolute or relative paths in "+layoutRootOrGeneric(layout)+
+		switch {
+		case layout.IsHost():
+			// Static, session-independent copy: the real directory is named
+			// per turn in <runtime_context><workspace>, keeping the tools
+			// JSON byte-identical across host sessions.
+			scopes = append(scopes, "Sandbox files: absolute or relative paths in "+
+				runtimeContextWorkspaceRoot+
 				", and in directories the user has approved for this session. "+
 				"Image files are returned as images for you to inspect. "+
 				"Other paths are refused. This does not publish files as user-visible artifacts.")
-		} else {
+		case layout.IsSharedRemote():
+			scopes = append(scopes, "Sandbox files: absolute or relative paths in "+
+				runtimeContextWorkspacePaths+", including /tmp; "+
+				"Image files are returned as images for you to inspect. "+
+				"This does not read host files or publish files as user-visible artifacts.")
+		default:
+			// A machine the session owns: the /workspace contract is fixed, so
+			// the wording is already session-independent.
 			scopes = append(scopes,
 				"Sandbox files: absolute paths inside the current session's sandbox, including /tmp; "+
 					"relative paths resolve from "+layoutHintOrRemote(layout)+". "+

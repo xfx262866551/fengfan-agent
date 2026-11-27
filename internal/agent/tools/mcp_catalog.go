@@ -762,7 +762,12 @@ func (t *MCPDiscoverTool) Execute(ctx context.Context, raw json.RawMessage) (*ty
 						Name:       tool.mcpTool.Name, Description: tool.mcpTool.Description,
 					},
 					FunctionName: func() string {
-						if t.advertiseSources {
+						// directExposure, not advertiseSources: in deferred
+						// (catalog-only) mode the mcp_* functions are not
+						// registered as model-visible tools, and telling the
+						// model a callable function_name exists sends it
+						// calling a function the runtime will refuse.
+						if t.directExposure {
 							return mcpRegisteredName(tool)
 						}
 						return ""

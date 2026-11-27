@@ -55,6 +55,7 @@ func EstimateCostMicros(
 		// uncached input tokens. Unset cache prices fall back to InputPerMillion.
 		cachedRead := max(0, usage.CacheReadTokens)
 		cachedWrite := max(0, usage.CacheWriteTokens)
+		cachedRead, cachedWrite = clampCachedTokens(usage.PromptTokens, cachedRead, cachedWrite)
 		uncached := max(0, usage.PromptTokens-cachedRead-cachedWrite)
 		readPrice := price.CacheReadPerMillion
 		if readPrice <= 0 {
@@ -77,6 +78,23 @@ func EstimateCostMicros(
 		return 0
 	}
 	return micros
+}
+
+// clampCachedTokens 封顶保护：正常上游的 PromptTokens 已包含缓存读/写子集，
+// 但异常上游可能把子集报得比总量还大（CacheRead+CacheWrite > PromptTokens）。
+// 若照单全收，缓存价（往往高于缓存读、且 uncached 侧被挤成 0）会放大成本。
+// 这里按缓存占比等比压缩两个子集，使它们的和恰好等于 PromptTokens；总量
+// 缺失（PromptTokens <= 0）时子集一律归 0——宁可没数字，也不给错数字。
+func clampCachedTokens(promptTokens, cachedRead, cachedWrite int) (int, int) {
+	sum := cachedRead + cachedWrite
+	if sum <= promptTokens {
+		return cachedRead, cachedWrite
+	}
+	if promptTokens <= 0 {
+		return 0, 0
+	}
+	scaledRead := cachedRead * promptTokens / sum
+	return scaledRead, promptTokens - scaledRead
 }
 
 func cloneModelPricing(p *types.ModelPricing) *types.ModelPricing {

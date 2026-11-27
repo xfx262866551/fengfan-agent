@@ -99,14 +99,20 @@ func NewListSandboxFilesTool(source SandboxFileSource) *ListSandboxFilesTool {
 	}
 }
 
-// Description is built from the session sandbox layout so host paths never
-// hard-code /workspace.
+// Description uses session-independent copy for Host and Shared-Remote
+// layouts (the real directories are named per turn in
+// <runtime_context><workspace>); a session-owned remote keeps its fixed
+// /workspace wording.
 func (t *ListSandboxFilesTool) Description() string {
 	layout := t.boundLayout()
-	if layout.IsHost() {
-		return fmt.Sprintf(hostListSandboxFilesDescription, layoutRootOrGeneric(layout))
+	switch {
+	case layout.IsHost():
+		return hostListSandboxFilesDescription
+	case layout.IsSharedRemote():
+		return staticRuntimeContextCopy(listSandboxFilesTool.description, layout)
+	default:
+		return rewriteRemoteWorkspaceCopy(listSandboxFilesTool.description, layout)
 	}
-	return rewriteRemoteWorkspaceCopy(listSandboxFilesTool.description, layout)
 }
 
 // Parameters rewrites workspace paths in the schema to match the session layout.
@@ -121,8 +127,10 @@ func (t *ListSandboxFilesTool) boundLayout() sandbox.WorkspaceLayout {
 	return t.describeLayout(t.source)
 }
 
-const hostListSandboxFilesDescription = "List files in %s. Relative paths resolve from that folder; " +
-	"omitted path lists it.\n" +
+// Session-independent copy: the workspace is named per turn in
+// <runtime_context><workspace>, so the description never embeds a session path.
+const hostListSandboxFilesDescription = "List files in the directory named in the current <runtime_context> <workspace> element. " +
+	"Relative paths resolve from that folder; omitted path lists it.\n" +
 	"Use known paths directly with read_file; list only to discover unknown files.\n" +
 	"Results are bounded by max_entries."
 

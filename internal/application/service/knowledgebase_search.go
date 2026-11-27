@@ -48,13 +48,18 @@ func buildQueryEmbedCacheKey(modelID string, model embedding.Embedder, queryText
 		return ""
 	}
 	h := sha256.New()
-	_, _ = h.Write([]byte(modelID))
-	_, _ = h.Write([]byte{0})
-	_, _ = h.Write([]byte(model.GetModelName()))
-	_, _ = h.Write([]byte{0})
-	_, _ = h.Write([]byte(strconv.Itoa(model.GetDimensions())))
-	_, _ = h.Write([]byte{0})
-	_, _ = h.Write([]byte(normalized))
+	for _, part := range []string{
+		modelID,
+		model.GetModelName(),
+		strconv.Itoa(model.GetDimensions()),
+		// 端点标识：运维把同一模型原地改指向另一个 BaseURL 后，旧端点的
+		// 向量不能继续命中，否则新端点的语义空间与旧向量混用。
+		embedding.BaseURLOf(model),
+		normalized,
+	} {
+		_, _ = h.Write([]byte(part))
+		_, _ = h.Write([]byte{0})
+	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 
@@ -71,15 +76,23 @@ func (s *knowledgeBaseService) embedQueryCached(
 		if err != nil {
 			return nil, err
 		}
+		if len(vec) == 0 {
+			return nil, fmt.Errorf("embedding model returned empty vector")
+		}
 		if err := validateQueryEmbeddingDimension(model, len(vec)); err != nil {
 			return nil, err
 		}
 		return vec, nil
 	}
-	vec, _, err := cache.GetOrLoad(key, func() ([]float32, error) {
-		raw, err := model.Embed(types.WithEmbedQuery(ctx), queryText)
+	vec, _, err := cache.GetOrLoad(ctx, key, func(loadCtx context.Context) ([]float32, error) {
+		raw, err := model.Embed(types.WithEmbedQuery(loadCtx), queryText)
 		if err != nil {
 			return nil, err
+		}
+		// 空/nil 向量绝不落缓存：缓存它会把一次上游异常放大成 TTL 内所有
+		// 同键查询的稳定失败。
+		if len(raw) == 0 {
+			return nil, fmt.Errorf("embedding model returned empty vector")
 		}
 		if err := validateQueryEmbeddingDimension(model, len(raw)); err != nil {
 			return nil, err

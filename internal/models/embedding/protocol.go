@@ -106,8 +106,19 @@ func newRemoteEmbedder(config Config, pooler EmbedderPooler) (Embedder, error) {
 		modelName:      config.ModelName,
 		modelID:        config.ModelID,
 		dimensions:     config.Dimensions,
+		baseURL:        firstNonEmpty(endpoint.URL, resolved.BaseURL),
 		EmbedderPooler: pooler,
 	}, nil
+}
+
+// firstNonEmpty returns the first value that is not blank, or "".
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 // protocolEmbedder adapts a protocol client to the Embedder interface and
@@ -122,12 +133,18 @@ type protocolEmbedder struct {
 	modelName  string
 	modelID    string
 	dimensions int
+	// baseURL is the resolved endpoint the model actually talks to. It is
+	// part of the embedder's identity: two models with the same name but
+	// different endpoints are different models (a query vector cached from
+	// one is not valid for the other).
+	baseURL string
 	EmbedderPooler
 }
 
 func (e *protocolEmbedder) GetModelName() string { return e.modelName }
 func (e *protocolEmbedder) GetModelID() string   { return e.modelID }
 func (e *protocolEmbedder) GetDimensions() int   { return e.dimensions }
+func (e *protocolEmbedder) GetBaseURL() string   { return e.baseURL }
 
 func (e *protocolEmbedder) Embed(ctx context.Context, text string) ([]float32, error) {
 	vectors, err := e.BatchEmbed(ctx, []string{text})

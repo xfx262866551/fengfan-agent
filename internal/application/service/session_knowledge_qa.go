@@ -1246,7 +1246,15 @@ func buildFallbackMessages(chatManage *types.ChatManage, promptContent string) [
 	if rq := strings.TrimSpace(chatManage.RewriteQuery); rq != "" {
 		query = rq
 	}
-	userMsg := chat.Message{Role: "user", Content: query}
+	// 与常规问答路径（chat_pipeline/common.go）一致：长期记忆信封拼进当轮
+	// user 消息，而不是挤进 system 前缀——fallback 的 system 是模板渲染的
+	// 静态前缀，把动态记忆放进去会破坏跨轮的 prompt 缓存对齐。
+	var userParts []string
+	if strings.TrimSpace(chatManage.MemoryPrompt) != "" {
+		userParts = append(userParts, strings.TrimSpace(chatManage.MemoryPrompt))
+	}
+	userParts = append(userParts, query)
+	userMsg := chat.Message{Role: "user", Content: strings.Join(userParts, "\n\n")}
 	if chatManage.ChatModelSupportsVision && len(chatManage.Images) > 0 {
 		userMsg.Images = chatManage.Images
 	}

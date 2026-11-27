@@ -302,6 +302,16 @@ func (c *Client) applyTools(body map[string]any, opts *api.Options) {
 	if len(opts.Tools) == 0 {
 		return
 	}
+	// A vendor whose tool_choice dialect rejects "none" (Zhipu, Mimo: only
+	// "auto" is accepted) would still receive tools with no instruction to
+	// decline them — some then force a call or fail the request outright,
+	// which turns a deliberate no-tool turn into a terminal failure. Withhold
+	// the tools entirely so the model finishes with a plain answer instead.
+	// Vendors that accept "none" keep tools + tool_choice:"none" so the prompt
+	// prefix stays KV-cache aligned.
+	if opts.ToolChoice == "none" && !s.AllowsToolChoice("none") {
+		return
+	}
 	tools := make([]map[string]any, 0, len(opts.Tools))
 	for _, tool := range opts.Tools {
 		fn := map[string]any{

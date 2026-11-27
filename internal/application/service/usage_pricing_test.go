@@ -173,7 +173,10 @@ func TestEstimateCostMicrosPromptCacheDoesNotDoubleBill(t *testing.T) {
 	}, 0, types.ModelTypeKnowledgeQA)
 	assert.Equal(t, int64(10_000_000), fallbackCost)
 
-	// Explicit cache write price and clamping when cached counters exceed PromptTokens.
+	// Explicit cache write price and cap protection when cached counters exceed
+	// PromptTokens (abnormal upstream): the two cached subsets are proportionally
+	// clamped so their sum equals PromptTokens and the bill never exceeds
+	// "all input at cache prices".
 	writePrice := &types.ModelPricing{
 		InputPerMillion:      10,
 		CacheReadPerMillion:  1,
@@ -182,10 +185,19 @@ func TestEstimateCostMicrosPromptCacheDoesNotDoubleBill(t *testing.T) {
 	writeCost := EstimateCostMicros(writePrice, types.TokenUsage{
 		PromptTokens:     1_000_000,
 		CacheReadTokens:  700_000,
-		CacheWriteTokens: 400_000, // sum > PromptTokens -> uncached clamped to 0
+		CacheWriteTokens: 400_000, // sum > PromptTokens -> 等比封顶到 1M
 	}, 0, types.ModelTypeKnowledgeQA)
-	// 0*10 + 0.7*1 + 0.4*12.5 = 5.7 元 = 5_700_000 微元
-	assert.Equal(t, int64(5_700_000), writeCost)
+	// read 700k*1M/1.1M = 636363, write = 363637, uncached 0。
+	// 0*10 + 636363*1 + 363637*12.5 (per million) ≈ 5.181825 元 = 5_181_825 微元
+	assert.Equal(t, int64(5_181_825), writeCost)
+
+	// PromptTokens = 0 with nonzero cache counters is the same abnormal shape:
+	// nothing may be billed for the un-totalled input.
+	zeroTotal := EstimateCostMicros(writePrice, types.TokenUsage{
+		CacheReadTokens:  700_000,
+		CacheWriteTokens: 400_000,
+	}, 0, types.ModelTypeKnowledgeQA)
+	assert.Equal(t, int64(0), zeroTotal)
 }
 
 type failingPricingSvc struct{}
