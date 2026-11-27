@@ -1,0 +1,296 @@
+{
+  "positive_total": 28,
+  "recall_at_5": 0.8929,
+  "recall_at_5_count": 25,
+  "top1_hit_rate": 0.7857,
+  "top1_hit_count": 22,
+  "isolation_total": 1,
+  "isolation_pass_count": 1,
+  "isolation_pass_rate": 1.0,
+  "negative_total": 5,
+  "negative_reject_count": 5,
+  "negative_reject_rate": 1.0,
+  "avg_latency_ms": 626.99,
+  "p95_latency_ms": 746.63,
+  "config": {
+    "embedding_top_k": 30,
+    "vector_threshold": 0.25,
+    "keyword_threshold": 0.3,
+    "rerank_top_k": 10,
+    "rerank_threshold": 0.25
+  },
+  "details": [
+    {
+      "id": "FACT-01",
+      "category": "direct_fact",
+      "passed": true,
+      "latency_ms": 1131.65,
+      "result_count": 2,
+      "reason": "top1=OK(annual-leave.txt) recall5=OK rows=2"
+    },
+    {
+      "id": "FACT-02",
+      "category": "direct_fact",
+      "passed": true,
+      "latency_ms": 742.47,
+      "result_count": 2,
+      "reason": "top1=OK(annual-leave.txt) recall5=OK rows=2"
+    },
+    {
+      "id": "FACT-03",
+      "category": "direct_fact",
+      "passed": true,
+      "latency_ms": 685.19,
+      "result_count": 2,
+      "reason": "top1=OK(travel-policy.txt) recall5=OK rows=2"
+    },
+    {
+      "id": "FACT-04",
+      "category": "direct_fact",
+      "passed": true,
+      "latency_ms": 573.29,
+      "result_count": 2,
+      "reason": "top1=MISS(travel-policy.txt) recall5=OK rows=2"
+    },
+    {
+      "id": "FACT-05",
+      "category": "direct_fact",
+      "passed": true,
+      "latency_ms": 595.57,
+      "result_count": 2,
+      "reason": "top1=OK(travel-policy.txt) recall5=OK rows=2"
+    },
+    {
+      "id": "FACT-06",
+      "category": "direct_fact",
+      "passed": true,
+      "latency_ms": 564.41,
+      "result_count": 1,
+      "reason": "top1=OK(security-rule.txt) recall5=OK rows=1"
+    },
+    {
+      "id": "FACT-07",
+      "category": "direct_fact",
+      "passed": true,
+      "latency_ms": 601.99,
+      "result_count": 2,
+      "reason": "top1=OK(fengfan-gongwen-guifan.txt) recall5=OK rows=2"
+    },
+    {
+      "id": "FACT-08",
+      "category": "direct_fact",
+      "passed": true,
+      "latency_ms": 593.4,
+      "result_count": 2,
+      "reason": "top1=OK(fengfan-pinpai-shijue-guifan.txt) recall5=OK rows=2"
+    },
+    {
+      "id": "FACT-09",
+      "category": "direct_fact",
+      "passed": true,
+      "latency_ms": 702.99,
+      "result_count": 2,
+      "reason": "top1=OK(fengfan-pinpai-shijue-guifan.txt) recall5=OK rows=2"
+    },
+    {
+      "id": "FACT-10",
+      "category": "direct_fact",
+      "passed": true,
+      "latency_ms": 1024.86,
+      "result_count": 2,
+      "reason": "top1=MISS(fengfan-pinpai-shijue-guifan.txt) recall5=OK rows=2"
+    },
+    {
+      "id": "PARA-01",
+      "category": "paraphrase",
+      "passed": true,
+      "latency_ms": 686.08,
+      "result_count": 2,
+      "reason": "top1=OK(travel-policy.txt) recall5=OK rows=2"
+    },
+    {
+      "id": "PARA-02",
+      "category": "paraphrase",
+      "passed": false,
+      "latency_ms": 454.84,
+      "result_count": 0,
+      "reason": "top1=MISS(<empty>) recall5=MISS rows=0"
+    },
+    {
+      "id": "PARA-03",
+      "category": "paraphrase",
+      "passed": true,
+      "latency_ms": 559.89,
+      "result_count": 1,
+      "reason": "top1=OK(security-rule.txt) recall5=OK rows=1"
+    },
+    {
+      "id": "PARA-04",
+      "category": "paraphrase",
+      "passed": true,
+      "latency_ms": 504.26,
+      "result_count": 2,
+      "reason": "top1=OK(travel-policy.txt) recall5=OK rows=2"
+    },
+    {
+      "id": "PARA-05",
+      "category": "paraphrase",
+      "passed": true,
+      "latency_ms": 604.66,
+      "result_count": 1,
+      "reason": "top1=OK(security-rule.txt) recall5=OK rows=1"
+    },
+    {
+      "id": "PARA-06",
+      "category": "paraphrase",
+      "passed": true,
+      "latency_ms": 577.48,
+      "result_count": 2,
+      "reason": "top1=OK(fengfan-gongwen-guifan.txt) recall5=OK rows=2"
+    },
+    {
+      "id": "PARA-07",
+      "category": "paraphrase",
+      "passed": true,
+      "latency_ms": 639.03,
+      "result_count": 2,
+      "reason": "top1=OK(fengfan-pinpai-shijue-guifan.txt) recall5=OK rows=2"
+    },
+    {
+      "id": "PARA-08",
+      "category": "paraphrase",
+      "passed": false,
+      "latency_ms": 524.37,
+      "result_count": 0,
+      "reason": "top1=MISS(<empty>) recall5=MISS rows=0"
+    },
+    {
+      "id": "COMBO-01",
+      "category": "multi_condition",
+      "passed": true,
+      "latency_ms": 600.9,
+      "result_count": 2,
+      "reason": "top1=OK(fengfan-gongwen-guifan.txt) recall5=OK rows=2"
+    },
+    {
+      "id": "COMBO-02",
+      "category": "multi_condition",
+      "passed": true,
+      "latency_ms": 611.57,
+      "result_count": 2,
+      "reason": "top1=OK(fengfan-pinpai-shijue-guifan.txt) recall5=OK rows=2"
+    },
+    {
+      "id": "COMBO-03",
+      "category": "multi_condition",
+      "passed": true,
+      "latency_ms": 636.35,
+      "result_count": 2,
+      "reason": "top1=MISS(travel-policy.txt) recall5=OK rows=2"
+    },
+    {
+      "id": "COMBO-04",
+      "category": "multi_condition",
+      "passed": true,
+      "latency_ms": 632.09,
+      "result_count": 2,
+      "reason": "top1=OK(fengfan-gongwen-guifan.txt) recall5=OK rows=2"
+    },
+    {
+      "id": "COMBO-05",
+      "category": "multi_condition",
+      "passed": true,
+      "latency_ms": 508.43,
+      "result_count": 2,
+      "reason": "top1=OK(annual-leave.txt) recall5=OK rows=2"
+    },
+    {
+      "id": "COMBO-06",
+      "category": "multi_condition",
+      "passed": false,
+      "latency_ms": 602.64,
+      "result_count": 3,
+      "reason": "top1=MISS(security-rule.txt) recall5=MISS rows=3"
+    },
+    {
+      "id": "DEPT-01",
+      "category": "dept_and_isolation",
+      "passed": true,
+      "latency_ms": 581.29,
+      "result_count": 1,
+      "reason": "top1=OK(出差管理制度.txt) recall5=OK rows=1"
+    },
+    {
+      "id": "DEPT-02",
+      "category": "dept_and_isolation",
+      "passed": true,
+      "latency_ms": 746.63,
+      "result_count": 2,
+      "reason": "top1=OK(annual-leave.txt) recall5=OK rows=2"
+    },
+    {
+      "id": "DEPT-03",
+      "category": "dept_and_isolation",
+      "passed": true,
+      "latency_ms": 581.93,
+      "result_count": 0,
+      "reason": "isolated (rows=0)"
+    },
+    {
+      "id": "DEPT-04",
+      "category": "dept_and_isolation",
+      "passed": true,
+      "latency_ms": 588.97,
+      "result_count": 2,
+      "reason": "top1=OK(市场部内部管理制度.txt) recall5=OK rows=2"
+    },
+    {
+      "id": "DEPT-05",
+      "category": "dept_and_isolation",
+      "passed": true,
+      "latency_ms": 511.94,
+      "result_count": 2,
+      "reason": "top1=OK(市场部内部管理制度.txt) recall5=OK rows=2"
+    },
+    {
+      "id": "NEG-01",
+      "category": "negative_unanswerable",
+      "passed": true,
+      "latency_ms": 733.9,
+      "result_count": 0,
+      "reason": "rejected (rows=0, outcome=all_below_threshold, top_score=0.106)"
+    },
+    {
+      "id": "NEG-02",
+      "category": "negative_unanswerable",
+      "passed": true,
+      "latency_ms": 565.25,
+      "result_count": 0,
+      "reason": "rejected (rows=0, outcome=all_below_threshold, top_score=0.001)"
+    },
+    {
+      "id": "NEG-03",
+      "category": "negative_unanswerable",
+      "passed": true,
+      "latency_ms": 439.34,
+      "result_count": 0,
+      "reason": "rejected (rows=0, outcome=all_below_threshold, top_score=0.000)"
+    },
+    {
+      "id": "NEG-04",
+      "category": "negative_unanswerable",
+      "passed": true,
+      "latency_ms": 601.34,
+      "result_count": 0,
+      "reason": "rejected (rows=0, outcome=all_below_threshold, top_score=0.001)"
+    },
+    {
+      "id": "NEG-05",
+      "category": "negative_unanswerable",
+      "passed": true,
+      "latency_ms": 608.7,
+      "result_count": 0,
+      "reason": "rejected (rows=0, outcome=all_below_threshold, top_score=0.000)"
+    }
+  ]
+}
