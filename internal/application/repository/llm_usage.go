@@ -65,12 +65,31 @@ func (r *llmUsageRepository) AggregateByTenants(
 		Select(`tenant_id,
 			COALESCE(SUM(input_tokens),0) as input_tokens,
 			COALESCE(SUM(output_tokens),0) as output_tokens,
+			COALESCE(SUM(cache_read_tokens),0) as cache_read_tokens,
+			COALESCE(SUM(cache_creation_tokens),0) as cache_creation_tokens,
 			COALESCE(SUM(web_search_requests),0) as web_search_requests`).
 		Where("tenant_id IN ? AND created_at >= ? AND created_at <= ?", tenantIDs, since, until).
 		Group("tenant_id").
 		Order("SUM(input_tokens + output_tokens) DESC").
 		Scan(&rows).Error
+	for i := range rows {
+		rows[i].CacheHitRate = calcCacheHitRate(rows[i].CacheReadTokens, rows[i].InputTokens)
+	}
 	return rows, err
+}
+
+func (r *llmUsageRepository) AggregateCacheByTenant(
+	ctx context.Context, tenantID uint64, since, until time.Time,
+) (cacheReadTokens, cacheCreationTokens int64, err error) {
+	var result struct {
+		CacheReadTokens     int64
+		CacheCreationTokens int64
+	}
+	err = r.db.WithContext(ctx).Model(&types.LLMUsage{}).
+		Select("COALESCE(SUM(cache_read_tokens),0) as cache_read_tokens, COALESCE(SUM(cache_creation_tokens),0) as cache_creation_tokens").
+		Where("tenant_id = ? AND created_at >= ? AND created_at <= ?", tenantID, since, until).
+		Scan(&result).Error
+	return result.CacheReadTokens, result.CacheCreationTokens, err
 }
 func (r *llmUsageRepository) AggregateByTenant(
 	ctx context.Context, tenantID uint64, since, until time.Time,

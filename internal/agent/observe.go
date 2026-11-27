@@ -16,6 +16,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/modelcontext"
 	"github.com/Tencent/WeKnora/internal/models/chat"
+	"github.com/Tencent/WeKnora/internal/sandbox"
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
@@ -600,6 +601,13 @@ func escapeXMLAttr(s string) string {
 	return s
 }
 
+type runtimeContextExtras struct {
+	MemoryPrompt   string
+	Workspace      *sandbox.WorkspaceLayout
+	DelegatedAgent string
+	DelegatedRunID string
+}
+
 // buildRuntimeContextBlock builds a metadata block with current time, session
 // info, and the *active retrieval scope for this turn only*. It is injected
 // into the current user message for the LLM call and is not persisted into
@@ -616,11 +624,38 @@ func buildRuntimeContextBlock(
 	origin *QuestionOriginInfo,
 	page *PageContextInfo,
 	assistantName string,
+	extras ...runtimeContextExtras,
 ) string {
+	var extra runtimeContextExtras
+	if len(extras) > 0 {
+		extra = extras[0]
+	}
 	var sb strings.Builder
 	sb.WriteString("<runtime_context scope=\"this_turn\">\n")
 	fmt.Fprintf(&sb, "  <current_time>%s</current_time>\n", time.Now().Format("2006-01-02"))
 	fmt.Fprintf(&sb, "  <session>%s</session>\n", escapeXMLAttr(sessionID))
+	if extra.DelegatedRunID != "" {
+		fmt.Fprintf(&sb, "  <delegated_run agent=\"%s\" run_id=\"%s\" />\n",
+			escapeXMLAttr(extra.DelegatedAgent), escapeXMLAttr(extra.DelegatedRunID))
+	}
+	if l := extra.Workspace; l != nil && (l.IsHost() || l.IsSharedRemote()) {
+		if root := sandbox.PromptSafePath(l.Root); root != "" {
+			if l.IsHost() {
+				fmt.Fprintf(&sb, "  <workspace origin=\"host\" root=\"%s\" />\n", escapeXMLAttr(root))
+			} else {
+				inputDir := sandbox.PromptSafePath(l.InputDir)
+				outputDir := sandbox.PromptSafePath(l.OutputDir)
+				fmt.Fprintf(&sb, "  <workspace origin=\"shared_remote\" root=\"%s\"", escapeXMLAttr(root))
+				if inputDir != "" {
+					fmt.Fprintf(&sb, " input_dir=\"%s\"", escapeXMLAttr(inputDir))
+				}
+				if outputDir != "" {
+					fmt.Fprintf(&sb, " output_dir=\"%s\"", escapeXMLAttr(outputDir))
+				}
+				sb.WriteString(" />\n")
+			}
+		}
+	}
 	if assistantName != "" {
 		// The workspace renamed the assistant; it is a label, not an instruction.
 		fmt.Fprintf(&sb, "  <assistant_name note=\"what this workspace calls you; use it when you refer to yourself\">"+
@@ -665,6 +700,11 @@ func buildRuntimeContextBlock(
 
 	writeQuestionOrigin(&sb, origin)
 	writePageContext(&sb, page)
+
+	if mem := strings.TrimSpace(extra.MemoryPrompt); mem != "" {
+		sb.WriteString(indentLines(mem, "  "))
+		sb.WriteByte('\n')
+	}
 
 	sb.WriteString("</runtime_context>")
 	return sb.String()
@@ -942,8 +982,16 @@ func commonStringPrefix(a, b string) string {
 // not written to rendered_content / history.
 func (e *AgentEngine) RenderUserTurnContent(sessionID, query string) string {
 	e.registerRuntimeReferences()
+	extras := runtimeContextExtras{
+		MemoryPrompt: e.memoryPrompt,
+		Workspace:    &e.workspaceLayout,
+	}
+	if e.collaboration != nil && e.collaboration.Child != nil {
+		extras.DelegatedAgent = "/root/" + e.collaboration.Child.Member.Name
+		extras.DelegatedRunID = e.collaboration.Child.Run.ID
+	}
 	runtimeCtx := buildRuntimeContextBlock(
-		sessionID, e.knowledgeBasesInfo, e.selectedDocs, e.questionOrigin, e.pageContext, e.assistantName)
+		sessionID, e.knowledgeBasesInfo, e.selectedDocs, e.questionOrigin, e.pageContext, e.assistantName, extras)
 	runtimeCtx = e.modelContext.EncodeKnownIssues(e.modelContext.CompactKnownText(runtimeCtx))
 	mustUse := buildMustUseBlock(e.pinnedMCPServices, e.pinnedSkills)
 	return composeUserTurnContent(runtimeCtx, mustUse, query)

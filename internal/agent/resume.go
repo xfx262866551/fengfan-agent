@@ -116,6 +116,7 @@ func (e *AgentEngine) Resume(
 		e.toolRegistry.RefreshMCPTools(ctx)
 	}
 	tools := e.buildToolsForLLM()
+	e.activeTools = tools
 
 	if wait && snap.BetweenRounds {
 		if err := e.collaboration.ClearWait(ctx); err != nil {

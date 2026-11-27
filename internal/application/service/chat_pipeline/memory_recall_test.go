@@ -65,13 +65,16 @@ func TestMemoryReachesTheMessagesSentToTheModel(t *testing.T) {
 	require.Equal(t, "帮我看看这个报错", memoryService.lastQuery)
 
 	messages := prepareMessagesWithHistory(chatManage)
-	require.NotEmpty(t, messages)
+	require.Len(t, messages, 2)
 	require.Equal(t, "system", messages[0].Role)
-	require.Contains(t, messages[0].Content, "回答请直接给结论",
-		"the recalled memory must be present in the system message")
-	require.Contains(t, messages[0].Content, "<user_memory>")
-	require.True(t, strings.HasPrefix(messages[0].Content, "你是一个助手。"),
-		"memory must be appended after the configured prompt, not replace it")
+	require.True(t, strings.HasPrefix(messages[0].Content, "你是一个助手。"))
+	require.NotContains(t, messages[0].Content, "<user_memory>",
+		"dynamic memory must stay out of system message to preserve KV cache prefix")
+	userMsg := messages[len(messages)-1]
+	require.Equal(t, "user", userMsg.Role)
+	require.Contains(t, userMsg.Content, "回答请直接给结论",
+		"the recalled memory must be present in the current user message")
+	require.Contains(t, userMsg.Content, "<user_memory>")
 }
 
 func TestMemoryIsAbsentWhenNothingRecalled(t *testing.T) {

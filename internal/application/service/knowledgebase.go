@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/application/service/retriever"
+	"github.com/Tencent/WeKnora/internal/common"
 	"github.com/Tencent/WeKnora/internal/datasource"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -97,13 +99,15 @@ type knowledgeBaseService struct {
 	// 以拦住"别人的个人库"。nil = 未接线，捷径保持旧行为。
 	tierMetaLookup access.KBMetaLookup
 	// userQuotaSvc 个人库按人额度（任务36/A36）；nil = 不做个人记账。
-	userQuotaSvc    UserStorageQuotaService
-	dsRepo          interfaces.DataSourceRepository
-	syncLogRepo     interfaces.SyncLogRepository
-	dsScheduler     *datasource.Scheduler
-	audit           interfaces.AuditLogService
-	resourceCatalog interfaces.ResourceCatalog
-	wikiRepo        interfaces.WikiPageRepository
+	userQuotaSvc        UserStorageQuotaService
+	dsRepo              interfaces.DataSourceRepository
+	syncLogRepo         interfaces.SyncLogRepository
+	dsScheduler         *datasource.Scheduler
+	audit               interfaces.AuditLogService
+	resourceCatalog     interfaces.ResourceCatalog
+	wikiRepo            interfaces.WikiPageRepository
+	queryEmbedCache     *common.TTLLRU[[]float32]
+	queryEmbedCacheOnce sync.Once
 }
 
 // NewKnowledgeBaseService creates a new knowledge base service

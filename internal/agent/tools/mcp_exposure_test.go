@@ -72,8 +72,9 @@ func TestMCPDirectExposurePreservesEveryDescriptionAndRawSchema(t *testing.T) {
 		require.JSONEq(t, string(schema), string(def.Parameters))
 	}
 	discovery, _ := r.GetTool(ToolDiscoverMCPTools)
-	require.Contains(t, discovery.Description(), "Use customer IDs")
-	require.Contains(t, discovery.Description(), `"status":"ready"`)
+	require.NotContains(t, discovery.Description(), `"status":"ready"`, "Description must stay static across async status changes")
+	require.NotContains(t, discovery.Description(), `"status":"not_loaded"`)
+	require.Contains(t, discovery.Description(), `"server_id":"orders"`)
 	before, _ := json.Marshal(defs)
 	r.RefreshMCPTools(ctx)
 	after, _ := json.Marshal(r.GetModelFunctionDefinitions())
@@ -232,9 +233,10 @@ func TestMCPDirectExposureRevalidatesIdentityPolicyAndSchema(t *testing.T) {
 	result, err = r.ExecuteTool(ctx, name, json.RawMessage(`{"id":"1"}`))
 	require.NoError(t, err)
 	require.False(t, result.Success)
+	// Disabled direct tool should be removed in direct-exposure mode, leaving [discover_mcp_tools, call_mcp_tool].
 	r.RefreshMCPTools(ctx)
 	require.Empty(t, MCPToolNamesByServiceID(r)[service.ID])
-	require.Len(t, r.GetModelFunctionDefinitions(), 1, "withdraw the proxy when no callable tools remain")
+	require.Len(t, r.GetModelFunctionDefinitions(), 2, "call_mcp_tool remains statically registered alongside discover_mcp_tools")
 	gate.disabled["s/get"] = false
 	current.UpdatedAt = current.UpdatedAt.Add(time.Second)
 	schema = json.RawMessage(`{"type":"object","properties":{"count":{"type":"number"}},"required":["count"]}`)
@@ -288,20 +290,21 @@ func TestMCPDeferredSourcesStaySmallAndOnlyDescribedToolsLoad(t *testing.T) {
 	r.PrepareMCPTools(ctx)
 	initial, err := json.Marshal(r.GetModelFunctionDefinitions())
 	require.NoError(t, err)
-	require.Len(t, r.GetModelFunctionDefinitions(), 1)
-	require.Equal(t, ToolDiscoverMCPTools, r.GetModelFunctionDefinitions()[0].Name)
+	require.Len(t, r.GetModelFunctionDefinitions(), 2, "deferred mode registers static [discover_mcp_tools, call_mcp_tool]")
+	require.Equal(t, ToolCallMCPTool, r.GetModelFunctionDefinitions()[0].Name)
+	require.Equal(t, ToolDiscoverMCPTools, r.GetModelFunctionDefinitions()[1].Name)
 	require.Less(t, len(initial), 8192)
 	require.Contains(t, string(initial), "Orders and shipping")
 	require.NotContains(t, string(initial), "DO-NOT-SEND-ALL-DESCRIPTIONS")
 	discoverPage(ctx, t, r, map[string]any{"mode": "list_tools", "server_id": "many"})
 	r.RefreshMCPTools(ctx)
-	require.Len(t, r.GetModelFunctionDefinitions(), 1, "listing must not expose the call proxy")
+	require.Len(t, r.GetModelFunctionDefinitions(), 2)
 	failed, err := r.ExecuteTool(ctx, ToolDiscoverMCPTools,
 		json.RawMessage(`{"mode":"describe","server_id":"many","tool_name":"guessed_tool"}`))
 	require.NoError(t, err)
 	require.False(t, failed.Success)
 	r.RefreshMCPTools(ctx)
-	require.Len(t, r.GetModelFunctionDefinitions(), 1, "a failed describe must not expose the call proxy")
+	require.Len(t, r.GetModelFunctionDefinitions(), 2)
 	failed, err = r.ExecuteTool(ctx, ToolCallMCPTool,
 		json.RawMessage(`{"tool_ref":"amap-maps__amap_geo","arguments":{}}`))
 	require.NoError(t, err)
@@ -314,33 +317,32 @@ func TestMCPDeferredSourcesStaySmallAndOnlyDescribedToolsLoad(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.True(t, result.Success)
-	require.Len(t, r.GetModelFunctionDefinitions(), 1, "a tool call must not mutate the registry")
 	r.RefreshMCPTools(ctx)
-	loaded := r.GetModelFunctionDefinitions()
-	require.Len(t, loaded, 3)
-	var described map[string]any
-	require.NoError(t, json.Unmarshal([]byte(result.Output), &described))
-	tool, err := r.GetTool(described["function_name"].(string))
+	afterDescribe, err := json.Marshal(r.GetModelFunctionDefinitions())
 	require.NoError(t, err)
-	require.Contains(t, tool.Description(), "DO-NOT-SEND-ALL-DESCRIPTIONS")
+	require.Equal(t, string(initial), string(afterDescribe), "describe + RefreshMCPTools must keep wire tool schemas 100% byte-identical")
 }
 
 func TestMCPHistoryRestoresAdvertisedFunctions(t *testing.T) {
-	restore := func(t *testing.T, history func(*MCPTool) chat.Message) {
+	restore := func(t *testing.T, direct bool, history func(*MCPTool) chat.Message) {
 		t.Helper()
 		ctx, r, c, _, _ := catalogFixture(t, 1)
 		snapshot, _, err := c.snapshot(ctx, "server-1", false)
 		require.NoError(t, err)
 		require.Len(t, snapshot, 1)
 		require.Len(t, r.GetModelFunctionDefinitions(), 2)
-		r.mcpPrepared = true
+		r.mcpPrepared, r.mcpDirect = true, direct
 		r.RememberMCPHistory([]chat.Message{history(snapshot[0])})
 		r.RefreshMCPTools(ctx)
-		_, err = r.GetTool(mcpRegisteredName(snapshot[0]))
-		require.NoError(t, err)
+		if direct {
+			_, err = r.GetTool(mcpRegisteredName(snapshot[0]))
+			require.NoError(t, err)
+		} else {
+			require.True(t, c.knownCallableRef(mcpToolRef(snapshot[0])), "deferred call_mcp_tool execution still accepts restored ref")
+		}
 	}
 
-	restore(t, func(tool *MCPTool) chat.Message {
+	restore(t, true, func(tool *MCPTool) chat.Message {
 		return chat.Message{
 			Role: "assistant",
 			ToolCalls: []chat.ToolCall{{
@@ -348,7 +350,7 @@ func TestMCPHistoryRestoresAdvertisedFunctions(t *testing.T) {
 			}},
 		}
 	})
-	restore(t, func(tool *MCPTool) chat.Message {
+	restore(t, false, func(tool *MCPTool) chat.Message {
 		return chat.Message{
 			Role: "assistant",
 			ToolCalls: []chat.ToolCall{{
@@ -385,14 +387,16 @@ func TestMCPExposureRestorePreservesUncalledDefinitionsAndCurrentPolicy(t *testi
 					`{"type":"object","properties":{"new":{"type":"string"}}}`,
 				)
 			}
-			r.mcpPrepared = true
+			r.mcpPrepared, r.mcpDirect = true, false
 			r.RestoreMCPExposure(refs)
 			r.RefreshMCPTools(ctx)
+			callPayload, _ := json.Marshal(map[string]any{"tool_ref": refs[0], "arguments": map[string]any{}})
+			callRes, callErr := r.ExecuteTool(ctx, ToolCallMCPTool, callPayload)
+			require.NoError(t, callErr)
 			if mode == "same" {
-				require.Len(t, MCPToolNamesByServiceID(r)["server-1"], 1)
-				require.Equal(t, refs, r.MCPExposureSnapshot())
+				require.True(t, c.knownCallableRef(refs[0]))
 			} else {
-				require.Empty(t, MCPToolNamesByServiceID(r)["server-1"])
+				require.False(t, callRes.Success, "disabled or schema-changed tool must fail live resolve validation")
 			}
 		})
 	}

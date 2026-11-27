@@ -184,11 +184,12 @@ type ModelParameters struct {
 type ModelPricing struct {
 	// Currency is an ISO-ish code shown in the UI ("CNY", "USD"). Default CNY.
 	Currency string `yaml:"currency,omitempty" json:"currency,omitempty"`
-	// InputPerMillion / OutputPerMillion / CacheReadPerMillion are token
-	// prices for chat-like models.
-	InputPerMillion     float64 `yaml:"input_per_million,omitempty"     json:"input_per_million,omitempty"`
-	OutputPerMillion    float64 `yaml:"output_per_million,omitempty"    json:"output_per_million,omitempty"`
-	CacheReadPerMillion float64 `yaml:"cache_read_per_million,omitempty" json:"cache_read_per_million,omitempty"`
+	// InputPerMillion / OutputPerMillion / CacheReadPerMillion / CacheWritePerMillion
+	// are token prices for chat-like models.
+	InputPerMillion      float64 `yaml:"input_per_million,omitempty"       json:"input_per_million,omitempty"`
+	OutputPerMillion     float64 `yaml:"output_per_million,omitempty"      json:"output_per_million,omitempty"`
+	CacheReadPerMillion  float64 `yaml:"cache_read_per_million,omitempty"  json:"cache_read_per_million,omitempty"`
+	CacheWritePerMillion float64 `yaml:"cache_write_per_million,omitempty" json:"cache_write_per_million,omitempty"`
 	// PerImage prices image generation by the picture; PerMinute prices
 	// speech recognition by the minute of audio.
 	PerImage  float64 `yaml:"per_image,omitempty"  json:"per_image,omitempty"`

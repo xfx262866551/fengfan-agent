@@ -395,8 +395,13 @@ func (r *sourceRegistry) registerToolArgumentValue(key string, value interface{}
 			r.registerToolArgumentValue(key, item, allowed)
 		}
 	case map[string]interface{}:
-		for childKey, item := range typed {
-			r.registerToolArgumentValue(childKey, item, allowed)
+		keys := make([]string, 0, len(typed))
+		for childKey := range typed {
+			keys = append(keys, childKey)
+		}
+		sort.Strings(keys)
+		for _, childKey := range keys {
+			r.registerToolArgumentValue(childKey, typed[childKey], allowed)
 		}
 	}
 }

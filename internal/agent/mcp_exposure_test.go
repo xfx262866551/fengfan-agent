@@ -116,6 +116,7 @@ func TestMCPExposureWithoutMentionReachesProviderAndExecutes(t *testing.T) {
 				registry.PrepareMCPToolsDirect(ctx)
 			}
 			var requests atomic.Int32
+			var firstDeferredTools string
 			modelServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				body, _ := io.ReadAll(r.Body)
 				assert.NotContains(t, string(body), "NEVER-IN-MODEL-CONTEXT")
@@ -124,6 +125,14 @@ func TestMCPExposureWithoutMentionReachesProviderAndExecutes(t *testing.T) {
 				if !assert.NoError(t, json.Unmarshal(body, &payload)) {
 					w.WriteHeader(500)
 					return
+				}
+				if deferred {
+					if firstDeferredTools == "" {
+						firstDeferredTools = string(payload["tools"])
+					} else {
+						assert.Equal(t, firstDeferredTools, string(payload["tools"]),
+							"deferred MCP wire tools must stay 100%% byte-identical across describe and call rounds")
+					}
 				}
 				var definitions []map[string]json.RawMessage
 				if !assert.NoError(t, json.Unmarshal(payload["tools"], &definitions)) {
@@ -143,10 +152,13 @@ func TestMCPExposureWithoutMentionReachesProviderAndExecutes(t *testing.T) {
 					_ = json.Unmarshal(definition["description"], &desc)
 					if name == agenttools.ToolCallMCPTool {
 						proxyVisible = true
-						assert.Contains(t, string(body), `"enum":["mt1"]`)
+						defBytes, _ := json.Marshal(definition)
+						assert.NotContains(t, string(defBytes), `"enum":["mt1"]`,
+							"call_mcp_tool must keep free-string tool_ref schema across rounds")
 					}
 					if name == agenttools.ToolDiscoverMCPTools {
 						assert.Contains(t, desc, `"server_id":"ms1"`)
+						assert.NotContains(t, desc, `"status":`)
 						assert.Contains(t, string(body), `"enum":["ms1"]`)
 					}
 					if strings.HasPrefix(name, "mcp_") {
@@ -162,7 +174,7 @@ func TestMCPExposureWithoutMentionReachesProviderAndExecutes(t *testing.T) {
 				call := requests.Add(1)
 				w.Header().Set("Content-Type", "text/event-stream")
 				if deferred && call <= 2 {
-					assert.False(t, proxyVisible, "providers must not offer a proxy before successful describe")
+					assert.True(t, proxyVisible, "call_mcp_tool stays statically registered in deferred mode")
 					assert.Zero(
 						t,
 						upstreamRequests.Load(),
@@ -185,14 +197,18 @@ func TestMCPExposureWithoutMentionReachesProviderAndExecutes(t *testing.T) {
 					)
 					return
 				}
-				if !assert.NotEmpty(t, toolName, "the call request must include the concrete MCP definition") {
-					w.WriteHeader(500)
-					return
+				assert.True(t, proxyVisible, "proxy tool must remain visible")
+				if deferred {
+					assert.Empty(t, toolName, "deferred mode must not mutate wire tools mid-turn after describe")
+				} else {
+					if !assert.NotEmpty(t, toolName, "direct mode must include the concrete MCP definition") {
+						w.WriteHeader(500)
+						return
+					}
+					assert.Contains(t, string(payload["tools"]), description)
 				}
-				assert.True(t, proxyVisible, "a loaded definition enables the compatibility proxy")
-				assert.Contains(t, string(payload["tools"]), "Order IDs belong to the external customer system.")
 				if (!deferred && call == 1) || (deferred && call == 3) {
-					if proxyCall {
+					if proxyCall || deferred {
 						arguments := `{"tool_ref":"mt1","arguments":{"id":"42"}}`
 						if strings.Contains(variant, "-string-") {
 							arguments = `{"tool_ref":"mt1","arguments":"{\"id\":\"42\"}"}`
@@ -256,7 +272,7 @@ func TestMCPExposureWithoutMentionReachesProviderAndExecutes(t *testing.T) {
 				require.Equal(t, serverID, state.RoundSteps[0].ToolCalls[0].Args["server_id"])
 				require.Equal(t, serverID, state.RoundSteps[1].ToolCalls[0].Args["server_id"])
 			}
-			if proxyCall {
+			if proxyCall || deferred {
 				require.Contains(t, state.RoundSteps[toolRound].ToolCalls[0].Args["tool_ref"], "mcpt_")
 			}
 			require.EqualValues(t, 2+toolRound, requests.Load())

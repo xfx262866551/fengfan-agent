@@ -214,6 +214,9 @@ type PipelineState struct {
 	ImageDescription     string        `json:"-"`
 	QuotedContext        string        `json:"-"` // Quoted message text, injected at LLM prompt stage
 	SystemPromptOverride string        `json:"-"`
+	// TurnGuidance carries intent-specific instructions rendered into the current user
+	// message instead of replacing messages[0], preserving prompt-cache prefixes.
+	TurnGuidance string `json:"-"`
 	// Truncation records the first ranked-list cut this turn: the stage that
 	// dropped candidates and the size of the candidate pool it cut. Nil when
 	// no stage dropped anything, so a prompt only carries the caveat when its
@@ -368,6 +371,7 @@ func (c *ChatManage) Clone() *ChatManage {
 			ImageDescription:     c.ImageDescription,
 			QuotedContext:        c.QuotedContext,
 			SystemPromptOverride: c.SystemPromptOverride,
+			TurnGuidance:         c.TurnGuidance,
 			MemoryPrompt:         c.MemoryPrompt,
 			UsedMemories:         append(UsedMemories(nil), c.UsedMemories...),
 			RenderedContexts:     c.RenderedContexts,

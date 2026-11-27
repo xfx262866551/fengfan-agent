@@ -411,41 +411,19 @@ func formatToolGuidanceWithDesktop(
 	}
 	if !skillInstallMode && (has("shell_exec") || has("write_sandbox_file")) {
 		if layout.IsHost() {
-			// A host root is a directory the user picked. PromptSafePath
-			// refuses names carrying newlines or markup rather than
-			// sanitizing them, so a forged instruction cannot reach the
-			// model and a real path is never shown altered. Without a
-			// usable root the workspace line is omitted entirely, which is
-			// the same fail-closed shape as a failed layout lookup.
-			if root := sandbox.PromptSafePath(layout.Root); root != "" {
-				b.WriteString("Session workspace: ")
-				b.WriteString(root)
-				b.WriteString(". That folder is the default place to edit, along with directories the user " +
-					"has already approved for this session. Commands start from ")
-				b.WriteString(root)
-				b.WriteString(" on every call unless work_dir names a subdirectory or an approved directory. " +
-					"shell_exec may try a path outside the workspace; it is approved before it is opened. " +
-					"Deletes may need approval. Files persist on the user's machine.\n")
-			}
+			// Per-session/user host paths live in <runtime_context><workspace> so the
+			// static system prompt prefix remains cacheable across workspaces.
+			b.WriteString("Session workspace: the directory named in the current <workspace> entry of <runtime_context>. " +
+				"That folder is the default place to edit, along with directories the user has already approved for this session. " +
+				"Commands start from that workspace on every call unless work_dir names a subdirectory or an approved directory. " +
+				"shell_exec may try a path outside the workspace; it is approved before it is opened. " +
+				"Deletes may need approval. Files persist on the user's machine.\n")
 		} else if layout.IsSharedRemote() {
-			root := sandbox.PromptSafePath(layout.Root)
-			input := sandbox.PromptSafePath(layout.InputDir)
-			output := sandbox.PromptSafePath(layout.OutputDir)
-			if root != "" && input != "" && output != "" {
-				b.WriteString("Session workspace: ")
-				b.WriteString(root)
-				b.WriteString(". Preserve uploaded originals in ")
-				b.WriteString(input)
-				b.WriteString(". ")
-				b.WriteString(output)
-				b.WriteString(" is the only directory collected for download, so it takes finished " +
-					"deliverables only; keep drafts and intermediate files in another directory under ")
-				b.WriteString(root)
-				b.WriteString(". Commands start from ")
-				b.WriteString(root)
-				b.WriteString(" unless work_dir names a subdirectory.\n")
-				b.WriteString(sandboxArtifactReferenceGuidance())
-			}
+			b.WriteString("Session workspace: the directory paths listed in the current <workspace> entry of <runtime_context>. " +
+				"Preserve uploaded originals in the configured input_dir. The configured output_dir is the only directory " +
+				"collected for download, so it takes finished deliverables only; keep drafts and intermediate files in another " +
+				"directory under root. Commands start from root unless work_dir names a subdirectory.\n")
+			b.WriteString(sandboxArtifactReferenceGuidance())
 		} else {
 			b.WriteString("Session workspace: /workspace. Preserve uploaded originals in /workspace/input. ")
 			b.WriteString(skills.ArtifactOutputDir())
@@ -667,8 +645,9 @@ func BuildSystemPromptSections(
 				"skills", formatSkillsMetadata(options.SkillsMetadata, options.ShellExecEnabled),
 			})
 		}
-		sections = append(sections, SystemPromptSection{"memory", options.MemoryPrompt},
-			SystemPromptSection{"protocol", options.ProtocolPrompt})
+		// Dynamic per-query long-term memory is injected into the turn's <runtime_context>
+		// (user message) so the system prompt prefix stays byte-stable across turns.
+		sections = append(sections, SystemPromptSection{"protocol", options.ProtocolPrompt})
 	}
 	return sections
 }

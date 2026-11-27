@@ -2,9 +2,16 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/application/service/retriever"
+	"github.com/Tencent/WeKnora/internal/common"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/models/embedding"
@@ -19,6 +26,71 @@ import (
 // path. Without it a caller-supplied MatchCount scales the vector-store query
 // depth without limit.
 const maxRetrievalPoolSize = 500
+
+const (
+	queryEmbedCacheCapacity = 4096
+	queryEmbedCacheTTL      = 15 * time.Minute
+)
+
+func (s *knowledgeBaseService) ensureQueryEmbedCache() *common.TTLLRU[[]float32] {
+	if s == nil {
+		return nil
+	}
+	s.queryEmbedCacheOnce.Do(func() {
+		s.queryEmbedCache = common.NewTTLLRU[[]float32](queryEmbedCacheCapacity, queryEmbedCacheTTL)
+	})
+	return s.queryEmbedCache
+}
+
+func buildQueryEmbedCacheKey(modelID string, model embedding.Embedder, queryText string) string {
+	normalized := strings.TrimSpace(queryText)
+	if model == nil || normalized == "" {
+		return ""
+	}
+	h := sha256.New()
+	_, _ = h.Write([]byte(modelID))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(model.GetModelName()))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(strconv.Itoa(model.GetDimensions())))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(normalized))
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func (s *knowledgeBaseService) embedQueryCached(
+	ctx context.Context, modelID string, model embedding.Embedder, queryText string,
+) ([]float32, error) {
+	if model == nil {
+		return nil, fmt.Errorf("embedding model is nil")
+	}
+	cache := s.ensureQueryEmbedCache()
+	key := buildQueryEmbedCacheKey(modelID, model, queryText)
+	if cache == nil || key == "" {
+		vec, err := model.Embed(types.WithEmbedQuery(ctx), queryText)
+		if err != nil {
+			return nil, err
+		}
+		if err := validateQueryEmbeddingDimension(model, len(vec)); err != nil {
+			return nil, err
+		}
+		return vec, nil
+	}
+	vec, _, err := cache.GetOrLoad(key, func() ([]float32, error) {
+		raw, err := model.Embed(types.WithEmbedQuery(ctx), queryText)
+		if err != nil {
+			return nil, err
+		}
+		if err := validateQueryEmbeddingDimension(model, len(raw)); err != nil {
+			return nil, err
+		}
+		return slices.Clone(raw), nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return slices.Clone(vec), nil
+}
 
 // GetQueryEmbedding computes the query embedding using the embedding model
 // associated with the given knowledge base. Callers can pre-compute and reuse
@@ -43,11 +115,8 @@ func (s *knowledgeBaseService) GetQueryEmbedding(ctx context.Context, kbID strin
 		return nil, err
 	}
 
-	vector, err := embeddingModel.Embed(types.WithEmbedQuery(ctx), queryText)
+	vector, err := s.embedQueryCached(ctx, kb.EmbeddingModelID, embeddingModel, queryText)
 	if err != nil {
-		return nil, err
-	}
-	if err := validateQueryEmbeddingDimension(embeddingModel, len(vector)); err != nil {
 		logger.Errorf(ctx, "GetQueryEmbedding: %v", err)
 		return nil, err
 	}
@@ -647,13 +716,9 @@ func (s *knowledgeBaseService) resolveQueryEmbedding(
 	logger.Infof(ctx, "Embedding model retrieved: %v", embeddingModel)
 
 	logger.Info(ctx, "Starting to generate query embedding")
-	queryEmbedding, err := embeddingModel.Embed(types.WithEmbedQuery(ctx), params.QueryText)
+	queryEmbedding, err := s.embedQueryCached(ctx, kb.EmbeddingModelID, embeddingModel, params.QueryText)
 	if err != nil {
 		logger.Errorf(ctx, "Failed to embed query text, query text: %s, error: %v", params.QueryText, err)
-		return nil, err
-	}
-	if err := validateQueryEmbeddingDimension(embeddingModel, len(queryEmbedding)); err != nil {
-		logger.Errorf(ctx, "resolveQueryEmbedding: %v", err)
 		return nil, err
 	}
 	logger.Infof(ctx, "Query embedding generated successfully, embedding vector length: %d", len(queryEmbedding))

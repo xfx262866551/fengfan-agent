@@ -50,9 +50,24 @@ func EstimateCostMicros(
 		// unitCount 对 ASR 是**秒数**，单价按分钟。
 		total = price.PerMinute * float64(unitCount) / 60.0
 	default:
-		total = price.InputPerMillion*float64(usage.PromptTokens)/1e6 +
-			price.OutputPerMillion*float64(usage.CompletionTokens)/1e6 +
-			price.CacheReadPerMillion*float64(usage.CacheReadTokens)/1e6
+		// usage.PromptTokens is normalized to total input tokens (including cached
+		// read and cache write tokens), so subtract cached subsets before billing
+		// uncached input tokens. Unset cache prices fall back to InputPerMillion.
+		cachedRead := max(0, usage.CacheReadTokens)
+		cachedWrite := max(0, usage.CacheWriteTokens)
+		uncached := max(0, usage.PromptTokens-cachedRead-cachedWrite)
+		readPrice := price.CacheReadPerMillion
+		if readPrice <= 0 {
+			readPrice = price.InputPerMillion
+		}
+		writePrice := price.CacheWritePerMillion
+		if writePrice <= 0 {
+			writePrice = price.InputPerMillion
+		}
+		total = price.InputPerMillion*float64(uncached)/1e6 +
+			readPrice*float64(cachedRead)/1e6 +
+			writePrice*float64(cachedWrite)/1e6 +
+			price.OutputPerMillion*float64(usage.CompletionTokens)/1e6
 	}
 	if total <= 0 {
 		return 0
@@ -123,7 +138,7 @@ func (r *poolUsageRecorder) freezeCostFromCache(row *types.LLMUsage) {
 	if r == nil || row == nil || row.ModelID == "" {
 		return
 	}
-	if row.InputTokens == 0 && row.OutputTokens == 0 && row.CacheReadTokens == 0 && row.UnitCount == 0 {
+	if row.InputTokens == 0 && row.OutputTokens == 0 && row.CacheReadTokens == 0 && row.CacheCreationTokens == 0 && row.UnitCount == 0 {
 		return
 	}
 	pricing, ok := r.cachedPricing(row.ModelID)

@@ -113,7 +113,7 @@ type finalSynthesisChat struct {
 func (m *finalSynthesisChat) ChatStream(
 	ctx context.Context, messages []chat.Message, opts *chat.ChatOptions,
 ) (<-chan types.StreamResponse, error) {
-	if len(opts.Tools) > 0 {
+	if len(opts.Tools) > 0 && opts.ToolChoice != "none" {
 		return m.mockChat.ChatStream(ctx, messages, opts)
 	}
 	if opts.RuntimeNotice == "" {
@@ -611,4 +611,29 @@ func TestMaxIterationsPropagatesSynthesisFailureAndStillCompletes(t *testing.T) 
 	require.Equal(t, state.FinalAnswer, completions[0].FinalAnswer)
 	require.Equal(t, state.RoundSteps, completions[0].AgentSteps)
 	require.Equal(t, "message", completions[0].MessageID)
+}
+
+func TestFinalSynthesisRetainsActiveToolsForPromptCache(t *testing.T) {
+	model := &finalSynthesisChat{}
+	engine := newTestEngine(t, model, withMaxContextTokens(24000), withMaxCompletionTokens(2048))
+	registry := agenttools.NewToolRegistry()
+	registry.RegisterTool(newCountingTool("search_knowledge"))
+	engine.toolRegistry = registry
+	engine.activeTools = engine.buildToolsForLLM()
+	require.NotEmpty(t, engine.activeTools)
+
+	model.synthesize = func(
+		_ context.Context, _ []chat.Message, opts *chat.ChatOptions,
+	) (<-chan types.StreamResponse, error) {
+		require.Equal(t, engine.activeTools, opts.Tools, "final synthesis must send the identical tools slice")
+		require.Equal(t, "none", opts.ToolChoice)
+		return finalSynthesisChunks(types.StreamResponse{
+			ResponseType: types.ResponseTypeAnswer, Content: "Final.", Done: true, FinishReason: "stop",
+		}), nil
+	}
+
+	state := &types.AgentState{}
+	require.NoError(t, engine.streamFinalAnswerToEventBus(
+		t.Context(), "Summarize", state, "session-finalize-cache", emptyMessages(),
+	))
 }

@@ -152,7 +152,8 @@ func TestShellExecUsesProviderLayout(t *testing.T) {
 	require.Equal(t, layout.Root, tool.effectiveDefaultWorkDir())
 	require.True(t, tool.workDirAllowed(layout.Root+"/sub"))
 	require.False(t, tool.workDirAllowed(sandbox.SessionWorkspaceRoot))
-	require.Contains(t, tool.Description(), layout.Root)
+	require.Contains(t, tool.Description(), genericWorkspaceName)
+	require.NotContains(t, tool.Description(), layout.Root, "tool description must stay session-agnostic for KV cache stability")
 	require.NotContains(t, tool.Description(), sandbox.SessionWorkspaceRoot)
 }
 
@@ -182,10 +183,12 @@ func TestShellExecHostLayoutAllowsWorkDirUnderWriteRoots(t *testing.T) {
 	}
 }
 
-// Host tool copy must name the real directory so Lite does not list /workspace.
+// Host tool copy uses session-agnostic wording so tool definitions remain cacheable;
+// execution roots and parameter constraints still follow hostLayout().
 func TestShellExecHostDescriptionUsesActualWorkspacePath(t *testing.T) {
 	tool := NewShellExecTool(&layoutShellExecutor{layout: hostLayout()}, nil)
-	require.Contains(t, tool.Description(), hostLayout().Root)
+	require.Contains(t, tool.Description(), genericWorkspaceName)
+	require.NotContains(t, tool.Description(), hostLayout().Root)
 	require.Contains(t, tool.Description(), "approved before it is opened")
 	require.NotContains(t, tool.Description(), sandbox.SessionWorkspaceRoot)
 	require.Contains(t, string(tool.Parameters()), hostLayout().Root)
@@ -307,7 +310,8 @@ func TestShellExecDescriptionWithoutBoundSessionFallsBackToRemote(t *testing.T) 
 func TestShellExecDescriptionWithBoundSessionUsesHostWorkspace(t *testing.T) {
 	tool := NewShellExecTool(&sessionRequiredLayoutExecutor{layout: hostLayout()}, nil)
 	tool.BindSession("sess-1")
-	require.Contains(t, tool.Description(), hostLayout().Root)
+	require.Contains(t, tool.Description(), genericWorkspaceName)
+	require.NotContains(t, tool.Description(), hostLayout().Root)
 	require.NotContains(t, tool.Description(), sandbox.SessionWorkspaceRoot)
 	require.Contains(t, string(tool.Parameters()), hostLayout().Root)
 	require.NotContains(t, string(tool.Parameters()), sandbox.SessionWorkspaceRoot)
@@ -319,7 +323,9 @@ func TestToolRegistryBindSessionUpdatesShellDescription(t *testing.T) {
 	reg.RegisterTool(tool)
 	require.Contains(t, tool.Description(), sandbox.SessionWorkspaceRoot)
 	reg.BindSession("sess-1")
-	require.Contains(t, tool.Description(), hostLayout().Root)
+	require.Contains(t, tool.Description(), genericWorkspaceName)
+	require.NotContains(t, tool.Description(), sandbox.SessionWorkspaceRoot)
+	require.Contains(t, string(tool.Parameters()), hostLayout().Root)
 }
 
 func TestSchemaForLayoutDoesNotRewriteWorkspaceInsideHostRoot(t *testing.T) {

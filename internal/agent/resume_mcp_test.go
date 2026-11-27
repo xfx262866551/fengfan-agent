@@ -51,7 +51,11 @@ func TestResumeRestoresFirstDeferredMCPCall(t *testing.T) {
 					},
 				})
 				require.NoError(t, err)
-				r.PrepareMCPTools(ctx)
+				if proxy {
+					r.PrepareMCPTools(ctx)
+				} else {
+					r.PrepareMCPToolsDirect(ctx)
+				}
 				return r
 			}
 			original := newRegistry()
@@ -93,11 +97,22 @@ func TestResumeRestoresFirstDeferredMCPCall(t *testing.T) {
 			e.toolRegistry = newRegistry()
 			_, err = e.Resume(ctx, "s", "m", nil, data, answeredPrompt("call"))
 			require.NoError(t, err)
-			_, err = e.toolRegistry.GetTool(readTool["function_name"].(string))
-			require.NoError(t, err, "described but uncalled tools must survive approval resume")
+			if proxy {
+				// Deferred mode keeps static [discover_mcp_tools, call_mcp_tool] schemas and
+				// preserves described-but-uncalled tool_refs across approval resume.
+				readCallArgs, _ := json.Marshal(map[string]any{
+					"tool_ref": readTool["tool_ref"], "arguments": map[string]any{},
+				})
+				target := e.toolRegistry.MCPCallTarget(ctx, tools.ToolCallMCPTool, readCallArgs)
+				require.NotNil(t, target, "described but uncalled tool_ref must remain resolvable across approval resume")
+				require.Equal(t, "read", target.ToolName)
+			} else {
+				_, err = e.toolRegistry.GetTool(readTool["function_name"].(string))
+				require.NoError(t, err, "direct mode must preserve described functions across approval resume")
+			}
 			proxyTool, err := e.toolRegistry.GetTool(tools.ToolCallMCPTool)
 			require.NoError(t, err)
-			require.Contains(t, string(proxyTool.Parameters()), readTool["tool_ref"].(string))
+			require.Contains(t, string(proxyTool.Parameters()), `"tool_ref"`)
 			require.True(t, gate.resumed, "must find the deferred tool and deliver the existing decision")
 		})
 	}

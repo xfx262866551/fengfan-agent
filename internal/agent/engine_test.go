@@ -781,9 +781,12 @@ func TestBuildSystemPromptUsesHostWorkspace(t *testing.T) {
 		Root:   "/Users/dev/My Project",
 	})
 	prompt := engine.buildSystemPrompt(context.Background())
-	require.Contains(t, prompt, "/Users/dev/My Project")
+	require.NotContains(t, prompt, "/Users/dev/My Project", "host workspace path must live in <runtime_context>, not system prompt")
 	require.NotContains(t, prompt, "Session workspace: /workspace")
 	require.NotContains(t, prompt, "There is no /workspace")
+
+	userTurn := engine.RenderUserTurnContent("s1", "hello")
+	require.Contains(t, userTurn, `<workspace origin="host" root="/Users/dev/My Project" />`)
 }
 
 func newTestEngine(t *testing.T, chatModel chat.Chat, opts ...testEngineOption) *AgentEngine {

@@ -143,6 +143,51 @@ func TestFreezeCostSurvivesLookupError(t *testing.T) {
 	_ = time.Now
 }
 
+func TestEstimateCostMicrosPromptCacheDoesNotDoubleBill(t *testing.T) {
+	t.Parallel()
+
+	price := &types.ModelPricing{
+		InputPerMillion:     10,
+		OutputPerMillion:    20,
+		CacheReadPerMillion: 1,
+	}
+	uncachedOnly := EstimateCostMicros(price, types.TokenUsage{
+		PromptTokens: 1_000_000,
+	}, 0, types.ModelTypeKnowledgeQA)
+	// 800k of 1M total prompt tokens hit read cache -> 200k*10 + 800k*1 = 2.8 元 = 2_800_000 微元
+	withCacheHit := EstimateCostMicros(price, types.TokenUsage{
+		PromptTokens:    1_000_000,
+		CacheReadTokens: 800_000,
+	}, 0, types.ModelTypeKnowledgeQA)
+	assert.Equal(t, int64(10_000_000), uncachedOnly)
+	assert.Equal(t, int64(2_800_000), withCacheHit)
+	assert.Less(t, withCacheHit, uncachedOnly, "cache hits must reduce input cost, never double-bill")
+
+	// When CacheReadPerMillion / CacheWritePerMillion are unset (0), cached subsets
+	// fall back to InputPerMillion instead of billing twice.
+	fallbackPrice := &types.ModelPricing{InputPerMillion: 10}
+	fallbackCost := EstimateCostMicros(fallbackPrice, types.TokenUsage{
+		PromptTokens:     1_000_000,
+		CacheReadTokens:  600_000,
+		CacheWriteTokens: 200_000,
+	}, 0, types.ModelTypeKnowledgeQA)
+	assert.Equal(t, int64(10_000_000), fallbackCost)
+
+	// Explicit cache write price and clamping when cached counters exceed PromptTokens.
+	writePrice := &types.ModelPricing{
+		InputPerMillion:      10,
+		CacheReadPerMillion:  1,
+		CacheWritePerMillion: 12.5,
+	}
+	writeCost := EstimateCostMicros(writePrice, types.TokenUsage{
+		PromptTokens:     1_000_000,
+		CacheReadTokens:  700_000,
+		CacheWriteTokens: 400_000, // sum > PromptTokens -> uncached clamped to 0
+	}, 0, types.ModelTypeKnowledgeQA)
+	// 0*10 + 0.7*1 + 0.4*12.5 = 5.7 元 = 5_700_000 微元
+	assert.Equal(t, int64(5_700_000), writeCost)
+}
+
 type failingPricingSvc struct{}
 
 func (failingPricingSvc) GetModelByID(context.Context, string) (*types.Model, error) {

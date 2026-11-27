@@ -169,15 +169,27 @@ The sandbox belongs to this session alone; nothing here runs on the host.`
 
 func shellExecDescription(l sandbox.WorkspaceLayout) string {
 	if l.IsHost() {
-		root := layoutRootOrGeneric(l)
-		return fmt.Sprintf(hostShellExecDescription, root, root, root)
+		return fmt.Sprintf(hostShellExecDescription,
+			genericWorkspaceName, genericWorkspaceName, genericWorkspaceName)
 	}
-	scope, lifetime := shellExecScopeOwned, shellExecLifetimeOwned
 	if l.IsSharedRemote() {
-		scope, lifetime = shellExecScopeShared, shellExecLifetimeShared
+		return sharedRemoteShellExecDescription
 	}
-	return rewriteRemoteWorkspaceCopy(fmt.Sprintf(shellExecBodyTemplate, scope, lifetime), l)
+	return fmt.Sprintf(shellExecBodyTemplate, shellExecScopeOwned, shellExecLifetimeOwned)
 }
+
+const sharedRemoteShellExecDescription = "This sandbox runs in a shared host environment for this session; use the workspace paths listed in the current <runtime_context> <workspace> element.\n" +
+	"- CWD defaults to the workspace root on every call; cd does not persist. " +
+	"work_dir selects a directory under the workspace root; missing directories are created as the same user.\n" +
+	"- Use ls/find to discover files, grep/awk to search, and cat/head/tail/sed to inspect text. Read known paths directly; no mandatory discovery call.\n" +
+	"- Use write_sandbox_file for scripts or large text; edit_sandbox_file for precise changes. Commands are limited to 8192 bytes. Execution is synchronous (no nohup or trailing &).\n" +
+	"- skill_name selects a listed skill for this call. Installed skills use their Python virtualenv and Node modules; " +
+	"host-staged resources use the system runtime until a local .venv exists. Scoped credentials apply to both.\n" +
+	"- Preserve uploaded originals in the configured input_dir. The configured output_dir is the only directory collected for download, so it takes finished deliverables only; keep scratch and intermediate files elsewhere under the workspace root.\n" +
+	"- Non-zero exit_code is a command result: inspect stderr before deciding whether a corrected call is useful. Transport failures/timeouts are tool failures. Changing tools does not change permissions; do not repeat a denied operation through another tool.\n" +
+	"- stdout/stderr have independent byte limits, preserving head and tail when truncated. Binary bytes are suppressed.\n" +
+	"- Use ![description](sandbox:<file name>) with exact links from Output files, never stdout or temporary paths.\n" +
+	"- For anything that may run longer than a couple of minutes use `shell_exec_async` instead: short commands still return their result directly."
 
 const hostShellExecDescription = "Execute a command in %s. The process is OS-sandboxed on this machine.\n" +
 	"- CWD defaults to %s on every call; cd does not persist. " +

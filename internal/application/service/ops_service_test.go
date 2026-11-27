@@ -252,14 +252,14 @@ func TestEstimateCostMicrosUsesFrozenPrices(t *testing.T) {
 	usage := types.TokenUsage{
 		PromptTokens: 1_000_000, CompletionTokens: 500_000, CacheReadTokens: 1_000_000,
 	}
-	// 2 + 4 + 0.5 = 6.5 元 → 6,500,000 微元
+	// uncached=0，缓存读 1M×0.5 + 输出 0.5M×8 = 4.5 元 → 4,500,000 微元
 	got := EstimateCostMicros(price, usage, 0, types.ModelTypeKnowledgeQA)
-	assert.Equal(t, int64(6_500_000), got)
+	assert.Equal(t, int64(4_500_000), got)
 
 	// 改价后同一条历史记录的数值不应由这里重算——这一步由「落库瞬间写入」保证：
 	// 记录里存的是当时的数字，本函数只服务写入路径。
 	price.InputPerMillion = 100
-	assert.Equal(t, int64(6_500_000), got, "同一份 price 指针被改不影响已算出的结果")
+	assert.Equal(t, int64(4_500_000), got, "同一份 price 指针被改不影响已算出的结果")
 }
 
 func TestEstimateCostMicrosUnitBased(t *testing.T) {

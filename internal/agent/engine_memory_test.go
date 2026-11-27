@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/Tencent/WeKnora/internal/models/chat"
@@ -9,49 +8,42 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestAgentMemoryLandsInTheSystemPrompt guards the reason memory rides in the
-// system prompt at all: buildMessagesWithLLMContext drops system messages that
-// arrive through history, so a memory injected as its own message would be
-// silently discarded from the second turn onward.
-func TestAgentMemoryLandsInTheSystemPrompt(t *testing.T) {
-	engine := newTestEngine(t, nil)
-	engine.SetMemoryPrompt(types.WrapMemoryForPrompt("Preferences:\n- 回答请用中文", ""))
+// TestAgentMemoryLandsInRuntimeContextNotSystemPrompt verifies that per-turn
+// dynamically recalled memories are placed in the current user turn's
+// <runtime_context> instead of messages[0], so the system prompt prefix stays
+// byte-identical across turns and queries.
+func TestAgentMemoryLandsInRuntimeContextNotSystemPrompt(t *testing.T) {
+	engineA := newTestEngine(t, nil)
+	engineA.SetMemoryPrompt(types.WrapMemoryForPrompt("Preferences:\n- 回答请用中文", ""))
 
-	systemPrompt := engine.buildSystemPrompt(t.Context())
-	require.Contains(t, systemPrompt, "回答请用中文")
-	require.Contains(t, systemPrompt, "<user_memory>")
+	engineB := newTestEngine(t, nil)
+	engineB.SetMemoryPrompt(types.WrapMemoryForPrompt("Preferences:\n- Answer in English with tables", ""))
+
+	sysA := engineA.buildSystemPrompt(t.Context())
+	sysB := engineB.buildSystemPrompt(t.Context())
+	require.Equal(t, sysA, sysB, "system prompt must remain 100% byte-identical across different per-query memories")
+	require.NotContains(t, sysA, "<user_memory>")
+	require.NotContains(t, sysA, "回答请用中文")
 
 	history := []chat.Message{
 		{Role: "user", Content: "上一轮的问题"},
 		{Role: "assistant", Content: "上一轮的回答"},
 	}
-	messages := engine.buildMessagesWithLLMContext(systemPrompt, "这一轮的问题", "test-session", history, nil)
-	require.NotEmpty(t, messages)
+	messages := engineA.buildMessagesWithLLMContext(sysA, "这一轮的问题", "test-session", history, nil)
+	require.Len(t, messages, 4)
 	require.Equal(t, "system", messages[0].Role)
-	require.Contains(t, messages[0].Content, "回答请用中文")
-
-	// And it appears exactly once, not once per history turn.
-	require.Equal(t, 1, strings.Count(messages[0].Content, "<user_memory>"))
-	for _, message := range messages[1:] {
-		require.NotContains(t, message.Content, "<user_memory>")
+	require.NotContains(t, messages[0].Content, "<user_memory>")
+	for i := 1; i < len(messages)-1; i++ {
+		require.NotContains(t, messages[i].Content, "<user_memory>")
 	}
+	last := messages[len(messages)-1]
+	require.Equal(t, "user", last.Role)
+	require.Contains(t, last.Content, "<runtime_context scope=\"this_turn\">")
+	require.Contains(t, last.Content, "<user_memory>")
+	require.Contains(t, last.Content, "回答请用中文")
 }
 
 func TestAgentWithoutMemoryPromptIsUnchanged(t *testing.T) {
 	engine := newTestEngine(t, nil)
 	require.NotContains(t, engine.buildSystemPrompt(t.Context()), "<user_memory>")
-}
-
-func TestAgentMemoryPromptIsAppendedNotSubstituted(t *testing.T) {
-	baseline := newTestEngine(t, nil).buildSystemPrompt(t.Context())
-
-	engine := newTestEngine(t, nil)
-	engine.SetMemoryPrompt(types.WrapMemoryForPrompt("About the user:\n- 在做医疗影像", ""))
-	withMemory := engine.buildSystemPrompt(t.Context())
-
-	require.Greater(t, len(withMemory), len(baseline))
-	require.Contains(t, withMemory, "在做医疗影像")
-	// The tool-protocol section must still be there: memory is inserted before
-	// it, so an appended block cannot push the protocol out of the prompt.
-	require.Contains(t, withMemory, strings.TrimSpace(baseline[len(baseline)-40:]))
 }

@@ -87,8 +87,13 @@ func (r *sourceRegistry) registerStructuredReferences(raw string) {
 				walk(key, item)
 			}
 		case map[string]interface{}:
-			for childKey, item := range typed {
-				walk(childKey, item)
+			keys := make([]string, 0, len(typed))
+			for childKey := range typed {
+				keys = append(keys, childKey)
+			}
+			sort.Strings(keys)
+			for _, childKey := range keys {
+				walk(childKey, typed[childKey])
 			}
 		}
 	}
@@ -97,8 +102,13 @@ func (r *sourceRegistry) registerStructuredReferences(raw string) {
 
 func (r *sourceRegistry) modelDatabaseQueryOutput(rows []map[string]interface{}, fallback string) string {
 	for _, row := range rows {
-		for key, raw := range row {
-			if value, ok := raw.(string); ok {
+		keys := make([]string, 0, len(row))
+		for key := range row {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			if value, ok := row[key].(string); ok {
 				r.registerSourceIDByKey(key, value, true)
 			}
 		}

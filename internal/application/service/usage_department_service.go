@@ -11,22 +11,28 @@ import (
 
 // DepartmentUsageRow 是部门维度报表的一行（任务19 / A9 部门归因）。
 type DepartmentUsageRow struct {
-	TenantID          uint64 `json:"tenant_id"`
-	DepartmentName    string `json:"department_name"`
-	IsRoot            bool   `json:"is_root"`
-	InputTokens       int64  `json:"input_tokens"`
-	OutputTokens      int64  `json:"output_tokens"`
-	WebSearchRequests int64  `json:"web_search_requests"`
+	TenantID            uint64  `json:"tenant_id"`
+	DepartmentName      string  `json:"department_name"`
+	IsRoot              bool    `json:"is_root"`
+	InputTokens         int64   `json:"input_tokens"`
+	OutputTokens        int64   `json:"output_tokens"`
+	CacheReadTokens     int64   `json:"cache_read_tokens"`
+	CacheCreationTokens int64   `json:"cache_creation_tokens"`
+	CacheHitRate        float64 `json:"cache_hit_rate"`
+	WebSearchRequests   int64   `json:"web_search_requests"`
 }
 
 // DepartmentUsageReport 是按部门分组的用量报表。
 type DepartmentUsageReport struct {
-	Period        string               `json:"period"`
-	Departments   []DepartmentUsageRow `json:"departments"`
-	InputTokens   int64                `json:"input_tokens"`
-	OutputTokens  int64                `json:"output_tokens"`
-	WebSearches   int64                `json:"web_search_requests"`
-	UnmappedCount int64                `json:"unmapped_tenants"`
+	Period              string               `json:"period"`
+	Departments         []DepartmentUsageRow `json:"departments"`
+	InputTokens         int64                `json:"input_tokens"`
+	OutputTokens        int64                `json:"output_tokens"`
+	CacheReadTokens     int64                `json:"cache_read_tokens"`
+	CacheCreationTokens int64                `json:"cache_creation_tokens"`
+	CacheHitRate        float64              `json:"cache_hit_rate"`
+	WebSearches         int64                `json:"web_search_requests"`
+	UnmappedCount       int64                `json:"unmapped_tenants"`
 }
 
 // UsageDepartmentService 把 llm_usage 按部门（子租户）分组汇总（任务19）。
@@ -85,11 +91,22 @@ func (s *UsageDepartmentService) ByDepartment(
 			TenantID: row.TenantID, DepartmentName: nameByTenant[row.TenantID],
 			IsRoot:      rootByTenant[row.TenantID],
 			InputTokens: row.InputTokens, OutputTokens: row.OutputTokens,
+			CacheReadTokens: row.CacheReadTokens, CacheCreationTokens: row.CacheCreationTokens,
+			CacheHitRate:      row.CacheHitRate,
 			WebSearchRequests: row.WebSearchRequests,
 		})
 		report.InputTokens += row.InputTokens
 		report.OutputTokens += row.OutputTokens
+		report.CacheReadTokens += row.CacheReadTokens
+		report.CacheCreationTokens += row.CacheCreationTokens
 		report.WebSearches += row.WebSearchRequests
+	}
+	if report.InputTokens > 0 && report.CacheReadTokens > 0 {
+		if report.CacheReadTokens >= report.InputTokens {
+			report.CacheHitRate = 1.0
+		} else {
+			report.CacheHitRate = float64(report.CacheReadTokens) / float64(report.InputTokens)
+		}
 	}
 	// 已映射但窗口内无用量的部门补 0 行：报表需要完整部门清单。
 	for _, tenantID := range tenantIDs {

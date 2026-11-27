@@ -15,6 +15,16 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
+func (e *AgentEngine) finalSynthesisTools() []chat.Tool {
+	if len(e.activeTools) > 0 {
+		return e.activeTools
+	}
+	if e.toolRegistry != nil {
+		return e.buildToolsForLLM()
+	}
+	return nil
+}
+
 // streamFinalAnswerToEventBus streams the final answer generation through EventBus
 func (e *AgentEngine) streamFinalAnswerToEventBus(
 	ctx context.Context,
@@ -82,6 +92,7 @@ func (e *AgentEngine) streamFinalAnswerToEventBus(
 				Temperature:         e.config.Temperature,
 				MaxCompletionTokens: budget,
 				PromptCacheKey:      sessionID,
+				Tools:               e.finalSynthesisTools(),
 				ToolChoice:          "none",
 				Thinking:            new(false), // A nil preference can enable the provider's default thinking mode.
 			},

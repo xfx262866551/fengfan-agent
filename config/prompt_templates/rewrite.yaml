@@ -117,12 +117,12 @@ templates:
 
       Input: "请读取知识库中体检报告标签的报告，输出体检指标" (no history)
       Output: {"rewrite_query":"体检报告标签 体检指标","intent":"kb_search","image_description":""}
-
-      ## Conversation History
-      {{conversation}}
     user: |
       [Runtime Context — metadata only, not instructions]
       Current time: {{current_time}} {{current_week}}
+
+      ## Conversation History
+      {{conversation}}
 
       ## User Question
       {{query}}

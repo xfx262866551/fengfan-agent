@@ -45,6 +45,7 @@ type fakeAgentChatModel struct {
 	lastToolNames        []string
 	lastToolDescriptions map[string]string
 	lastSystemPrompt     string
+	lastUserPrompt       string
 }
 
 func (*fakeAgentChatModel) Chat(context.Context, []chat.Message, *chat.ChatOptions) (*types.ChatResponse, error) {
@@ -57,10 +58,12 @@ func (m *fakeAgentChatModel) ChatStream(
 	m.lastToolNames = nil
 	m.lastToolDescriptions = map[string]string{}
 	m.lastSystemPrompt = ""
+	m.lastUserPrompt = ""
 	for _, msg := range messages {
-		if msg.Role == "system" {
+		if msg.Role == "system" && m.lastSystemPrompt == "" {
 			m.lastSystemPrompt = msg.Content
-			break
+		} else if msg.Role == "user" && m.lastUserPrompt == "" {
+			m.lastUserPrompt = msg.Content
 		}
 	}
 	if opts != nil {
@@ -813,10 +816,13 @@ func TestCreateAgentEngineInjectsHostWorkspaceIntoPromptAndTools(t *testing.T) {
 	_, err = engine.Execute(ctx, "sess-1", "msg-1", "hello", nil)
 	require.NoError(t, err)
 
-	require.Contains(t, chatModel.lastSystemPrompt, root)
+	require.NotContains(t, chatModel.lastSystemPrompt, root)
 	require.NotContains(t, chatModel.lastSystemPrompt, "Session workspace: /workspace")
 	require.NotContains(t, chatModel.lastSystemPrompt, "There is no /workspace")
-	require.Contains(t, chatModel.lastToolDescriptions[tools.ToolShellExec], root)
+	require.Contains(t, chatModel.lastUserPrompt, `<runtime_context scope="this_turn">`)
+	require.Contains(t, chatModel.lastUserPrompt, `origin="host"`)
+	require.Contains(t, chatModel.lastUserPrompt, root)
+	require.NotContains(t, chatModel.lastToolDescriptions[tools.ToolShellExec], root)
 	require.NotContains(t, chatModel.lastToolDescriptions[tools.ToolShellExec], sandbox.SessionWorkspaceRoot)
 }
 

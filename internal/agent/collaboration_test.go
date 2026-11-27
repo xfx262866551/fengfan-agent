@@ -54,6 +54,7 @@ func TestCollaborationPromptUsesBoundRoleAndRun(t *testing.T) {
 	require.Contains(t, parent, "reading them does not adopt its role")
 	require.Contains(t, parent, "Waiting, failure or an approval request does not transfer ownership to you")
 	require.NotContains(t, parent, "<delegated_task>")
+	var prevPrompt string
 	for _, runID := range []string{"initial-run", "followup-run"} {
 		child := newTestEngine(t, nil)
 		child.systemPromptTemplate = engine.systemPromptTemplate
@@ -62,15 +63,22 @@ func TestCollaborationPromptUsesBoundRoleAndRun(t *testing.T) {
 			Run:    collaboration.Run{ID: runID, Owner: "PRIVATE_OWNER"},
 		}})
 		prompt := child.buildSystemPrompt(t.Context())
+		if prevPrompt != "" {
+			require.Equal(t, prevPrompt, prompt, "child system prompt must stay identical across run IDs")
+		}
+		prevPrompt = prompt
 		require.Contains(t, prompt, baseline, "template instructions remain available")
 		require.Contains(t, prompt, `child agent "/root/research"`)
-		require.Contains(t, prompt, `run_id "`+runID+`"`)
+		require.NotContains(t, prompt, runID, "run_id must live in <runtime_context>, not system prompt")
 		require.Contains(t, prompt, "Execute the assigned work with the instructions, tools, skills")
 		require.NotContains(t, prompt, "You coordinate, inspect delivered artifacts")
 		require.NotContains(t, prompt, "<agent_coordination>")
 		require.NotContains(t, prompt, "Proactively delegate", "children cannot spawn nested tasks")
 		require.NotContains(t, prompt, "PRIVATE_CONFIG")
 		require.NotContains(t, prompt, "PRIVATE_OWNER")
+
+		userTurn := child.RenderUserTurnContent("s", "q")
+		require.Contains(t, userTurn, `<delegated_run agent="/root/research" run_id="`+runID+`" />`)
 	}
 }
 
@@ -122,10 +130,8 @@ func TestCollaborationResultAtNaturalStopRequiresAnotherModelRound(t *testing.T)
 	found := false
 	boundaryCount := 0
 	for _, m := range model.calls[1] {
-		if m.Content == collaborationDeliveryBoundary {
-			boundaryCount++
-		}
-		if strings.HasPrefix(m.Content, "<agent_message>\nMessage Type: FINAL_ANSWER\n") {
+		boundaryCount += strings.Count(m.Content, collaborationDeliveryBoundary)
+		if strings.Contains(m.Content, "<agent_message>\nMessage Type: FINAL_ANSWER\n") {
 			require.Equal(t, "user", m.Role)
 			require.Contains(t, m.Content, "research")
 			found = true
@@ -532,7 +538,7 @@ func TestCollaborationMultipartResultsWithoutRepeatedGuidance(t *testing.T) {
 	for _, msg := range model.calls[2] {
 		input.WriteString(msg.Content)
 		if msg.Content == collaborationDeliveryBoundary {
-			require.Equal(t, "system", msg.Role)
+			require.Equal(t, "user", msg.Role)
 			foundBoundary = true
 		}
 	}

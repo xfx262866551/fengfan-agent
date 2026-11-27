@@ -69,6 +69,8 @@ func prepareChatModel(ctx context.Context, modelService interfaces.ModelService,
 // prepareMessagesWithHistory prepare complete messages including history.
 // When SystemPromptOverride is set (e.g. by intent-specific prompt logic),
 // it takes precedence over the default SummaryConfig.Prompt.
+// Dynamic per-turn long-term memory and TurnGuidance live in the current user
+// message so the leading system prompt + history prefix stays KV-cacheable.
 func prepareMessagesWithHistory(chatManage *types.ChatManage) []chat.Message {
 	base := chatManage.SummaryConfig.Prompt
 	if chatManage.SystemPromptOverride != "" {
@@ -80,10 +82,6 @@ func prepareMessagesWithHistory(chatManage *types.ChatManage) []chat.Message {
 		"contexts": chatManage.RenderedContexts,
 	})
 	systemPrompt += "\n\n" + types.SourceDataBoundaryPrompt + "\n\n" + types.SourcedAnswerOutputPrompt
-	// Memory goes at the end of the system prompt, after the retrieved-context
-	// placeholders have been rendered, so a remembered sentence can never be
-	// substituted into prompt structure.
-	systemPrompt += chatManage.MemoryPrompt
 
 	chatMessages := []chat.Message{
 		{Role: "system", Content: systemPrompt},
@@ -91,9 +89,27 @@ func prepareMessagesWithHistory(chatManage *types.ChatManage) []chat.Message {
 
 	chatMessages = AppendHistoryMessages(chatMessages, chatManage.History)
 
+	var userParts []string
+	if strings.TrimSpace(chatManage.TurnGuidance) != "" {
+		renderedGuidance := types.RenderPromptPlaceholders(chatManage.TurnGuidance, types.PlaceholderValues{
+			"query":    chatManage.Query,
+			"language": chatManage.Language,
+			"contexts": chatManage.RenderedContexts,
+		})
+		if strings.TrimSpace(renderedGuidance) != "" {
+			userParts = append(userParts, "<turn_guidance>\n"+strings.TrimSpace(renderedGuidance)+"\n</turn_guidance>")
+		}
+	}
+	if strings.TrimSpace(chatManage.MemoryPrompt) != "" {
+		userParts = append(userParts, strings.TrimSpace(chatManage.MemoryPrompt))
+	}
+	if chatManage.UserContent != "" {
+		userParts = append(userParts, chatManage.UserContent)
+	}
+
 	// Add current user message. Only include images when the chat model supports
 	// vision; non-vision models rely on the text description in UserContent.
-	userMsg := chat.Message{Role: "user", Content: chatManage.UserContent}
+	userMsg := chat.Message{Role: "user", Content: strings.Join(userParts, "\n\n")}
 	if chatManage.ChatModelSupportsVision && len(chatManage.Images)+len(chatManage.ContextImages) > 0 {
 		// The user's own images first, then the retrieved ones the content
 		// says are attached.

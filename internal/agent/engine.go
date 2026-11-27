@@ -96,6 +96,7 @@ type AgentEngine struct {
 	backgroundRun   BackgroundRun
 	workspaceLayout sandbox.WorkspaceLayout
 	desktopEnabled  bool
+	activeTools     []chat.Tool // Frozen per-turn wire tool schemas for ReAct + finalize prompt-cache stability
 	// suspendable lets a user prompt end the run so it can be resumed later;
 	// suspendRequest is saved with the run for that (see EnableSuspension).
 	suspendable    bool
@@ -233,7 +234,6 @@ func (e *AgentEngine) systemPromptOptions(ctx context.Context) *BuildSystemPromp
 		Language:         types.LanguageNameFromContext(ctx),
 		Config:           e.appConfig,
 		SkillInstallMode: e.config.SkillInstallMode(),
-		MemoryPrompt:     e.memoryPrompt,
 		ProtocolPrompt:   e.modelContext.ProtocolPrompt(),
 		WorkspaceLayout:  e.workspaceLayout,
 		DesktopEnabled:   e.desktopEnabled,
@@ -482,8 +482,9 @@ func (e *AgentEngine) Execute(
 		e.toolRegistry.RefreshMCPTools(ctx)
 	}
 
-	// Get tool definitions for function calling
+	// Get tool definitions for function calling (frozen across ReAct rounds + final synthesis)
 	tools := e.buildToolsForLLM()
+	e.activeTools = tools
 	toolListStr := strings.Join(listToolNames(tools), ", ")
 	logger.Infof(ctx, "[Agent] Ready: %d messages, %d tools [%s], mcp_catalog=%d chars, %d images",
 		len(messages), len(tools), toolListStr, mcpCatalogDescriptionLen(tools), len(imgs))
@@ -836,13 +837,8 @@ loop:
 		default:
 		}
 
-		// A slow startup, OAuth discovery or explicit refresh may have produced
-		// new definitions since the previous response. Publish them only here,
-		// after all previous tool calls have finished, and rebuild the wire list.
-		if e.toolRegistry != nil {
-			e.toolRegistry.RefreshMCPTools(ctx)
-			tools = e.buildToolsForLLM()
-		}
+		// Keep the per-turn tool schema list frozen across ReAct rounds so late
+		// async MCP loading or describe calls never invalidate KV prompt caches.
 
 		// Each iteration runs inside an "agent.round.<N>" Langfuse span.
 		// We execute the body in a closure so `defer span.Finish()` fires at
@@ -1219,12 +1215,12 @@ func (e *AgentEngine) runReActIteration(
 				ReasoningMetadata:  response.ReasoningMetadata,
 			},
 			chat.Message{
-				Role: "system",
-				Content: "The delegated draft reached the output token limit and is incomplete. Produce " +
+				Role: "user",
+				Content: "<runtime_event type=\"delegated_revision\">The delegated draft reached the output token limit and is incomplete. Produce " +
 					"one shorter, self-contained final deliverable covering all requested sections " +
 					"using the evidence already collected. Do not repeat tool calls or claim missing " +
 					"sections are complete. Omit process narration and repeated source excerpts. If " +
-					"evidence is missing, say so explicitly. This is the only revision attempt.",
+					"evidence is missing, say so explicitly. This is the only revision attempt.</runtime_event>",
 			},
 		)
 		return iterOutcomeNext, nil

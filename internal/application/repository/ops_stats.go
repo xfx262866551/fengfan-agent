@@ -28,6 +28,8 @@ type OpsUserRow struct {
 	InputTokens         int64     `json:"input_tokens"`
 	OutputTokens        int64     `json:"output_tokens"`
 	CacheReadTokens     int64     `json:"cache_read_tokens"`
+	CacheCreationTokens int64     `json:"cache_creation_tokens"`
+	CacheHitRate        float64   `json:"cache_hit_rate"`
 	ImageCount          int64     `json:"image_count"`
 	WebSearches         int64     `json:"web_searches"`
 	EstimatedCostMicros int64     `json:"estimated_cost_micros"`
@@ -65,6 +67,9 @@ type OpsModelRow struct {
 	Calls               int64   `json:"calls"`
 	InputTokens         int64   `json:"input_tokens"`
 	OutputTokens        int64   `json:"output_tokens"`
+	CacheReadTokens     int64   `json:"cache_read_tokens"`
+	CacheCreationTokens int64   `json:"cache_creation_tokens"`
+	CacheHitRate        float64 `json:"cache_hit_rate"`
 	FailoverInCalls     int64   `json:"failover_in_calls"`  // 作为「切到」目标出现
 	FailoverOutCalls    int64   `json:"failover_out_calls"` // 作为「被切走」的源
 	AvgDurationMS       float64 `json:"avg_duration_ms"`
@@ -76,6 +81,8 @@ type OpsOverview struct {
 	InputTokens         int64   `json:"input_tokens"`
 	OutputTokens        int64   `json:"output_tokens"`
 	CacheReadTokens     int64   `json:"cache_read_tokens"`
+	CacheCreationTokens int64   `json:"cache_creation_tokens"`
+	CacheHitRate        float64 `json:"cache_hit_rate"`
 	ImageCount          int64   `json:"image_count"`
 	VoiceSeconds        int64   `json:"voice_seconds"`
 	ActiveUsers         int64   `json:"active_users"`
@@ -83,6 +90,16 @@ type OpsOverview struct {
 	FailoverCount       int64   `json:"failover_count"`
 	TotalCalls          int64   `json:"total_calls"`
 	AvgDurationMS       float64 `json:"avg_duration_ms"`
+}
+
+func calcCacheHitRate(cacheRead, input int64) float64 {
+	if input <= 0 || cacheRead <= 0 {
+		return 0
+	}
+	if cacheRead >= input {
+		return 1.0
+	}
+	return float64(cacheRead) / float64(input)
 }
 
 // OpsRepository 是运营看板的数据访问。
@@ -115,6 +132,7 @@ SELECT
   COALESCE(SUM(input_tokens), 0),
   COALESCE(SUM(output_tokens), 0),
   COALESCE(SUM(cache_read_tokens), 0),
+  COALESCE(SUM(cache_creation_tokens), 0),
   COALESCE(SUM(CASE WHEN scene = ? THEN unit_count ELSE 0 END), 0),
   COALESCE(SUM(CASE WHEN scene = ? THEN unit_count ELSE 0 END), 0),
   COUNT(DISTINCT NULLIF(user_id, '')),
@@ -126,13 +144,14 @@ FROM llm_usage
 WHERE tenant_id IN ? AND created_at >= ? AND created_at <= ?`,
 		types.SceneMarketingImage, types.SceneASRVoice, tenantIDs, since, until,
 	).Row().Scan(
-		&out.InputTokens, &out.OutputTokens, &out.CacheReadTokens,
+		&out.InputTokens, &out.OutputTokens, &out.CacheReadTokens, &out.CacheCreationTokens,
 		&out.ImageCount, &out.VoiceSeconds, &out.ActiveUsers,
 		&out.EstimatedCostMicros, &out.FailoverCount, &out.TotalCalls, &out.AvgDurationMS,
 	)
 	if err != nil {
 		return nil, err
 	}
+	out.CacheHitRate = calcCacheHitRate(out.CacheReadTokens, out.InputTokens)
 	return out, nil
 }
 
@@ -168,6 +187,7 @@ SELECT
   COALESCE(SUM(input_tokens), 0) AS input_tokens,
   COALESCE(SUM(output_tokens), 0) AS output_tokens,
   COALESCE(SUM(cache_read_tokens), 0) AS cache_read_tokens,
+  COALESCE(SUM(cache_creation_tokens), 0) AS cache_creation_tokens,
   COALESCE(SUM(CASE WHEN scene = ? THEN unit_count ELSE 0 END), 0) AS image_count,
   COALESCE(SUM(web_search_requests), 0) AS web_searches,
   COALESCE(SUM(estimated_cost_micros), 0) AS estimated_cost_micros,
@@ -202,6 +222,7 @@ WHERE tenant_id IN ? AND created_at >= ? AND created_at <= ? AND user_id <> ''`
 	userIDs := make([]string, 0, len(rawRows))
 	for i := range rawRows {
 		rCopy := rawRows[i].OpsUserRow
+		rCopy.CacheHitRate = calcCacheHitRate(rCopy.CacheReadTokens, rCopy.InputTokens)
 		rCopy.LastActiveAt = parseOpsTimestamp(rawRows[i].LastActiveRaw)
 		rows = append(rows, &rCopy)
 		if rCopy.UserID != "" {
@@ -333,6 +354,8 @@ SELECT
   COUNT(*) AS calls,
   COALESCE(SUM(input_tokens), 0) AS input_tokens,
   COALESCE(SUM(output_tokens), 0) AS output_tokens,
+  COALESCE(SUM(cache_read_tokens), 0) AS cache_read_tokens,
+  COALESCE(SUM(cache_creation_tokens), 0) AS cache_creation_tokens,
   COALESCE(SUM(CASE WHEN failover_from_model_id IS NOT NULL AND failover_from_model_id <> '' THEN 1 ELSE 0 END), 0) AS failover_in_calls,
   0 AS failover_out_calls,
   COALESCE(AVG(NULLIF(duration_ms, 0)), 0) AS avg_duration_ms,
@@ -343,6 +366,9 @@ GROUP BY model_id, model, provider, model_type
 ORDER BY calls DESC`, tenantIDs, since, until).Scan(&rows).Error
 	if err != nil {
 		return nil, err
+	}
+	for _, row := range rows {
+		row.CacheHitRate = calcCacheHitRate(row.CacheReadTokens, row.InputTokens)
 	}
 	// failover_out：某个 model_id 作为「被切走」的源出现了几次。
 	out, err := r.failoverOutCounts(ctx, tenantIDs, since, until)

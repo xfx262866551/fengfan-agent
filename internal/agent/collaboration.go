@@ -146,7 +146,8 @@ func (e *AgentEngine) collaborationGuidance() string {
 		return ""
 	}
 	if e.collaboration.Child != nil {
-		return fmt.Sprintf("\n<delegated_task>\nYou are child agent %q, executing run_id %q for parent /root. "+
+		return fmt.Sprintf("\n<delegated_task>\nYou are child agent %q executing a delegated assignment for parent /root. "+
+			"The active run_id is in the current <runtime_context>. "+
 			"Execute the assigned work with the instructions, tools, skills and authorized scope "+
 			"configured for this child. "+
 			"Report missing capabilities or approval blockers to the parent; do not ask it to bypass them. "+
@@ -158,8 +159,7 @@ func (e *AgentEngine) collaborationGuidance() string {
 			"delivered automatically: return the complete assigned deliverable, references "+
 			"and explicit gaps, not a progress report or a fragment that depends on earlier "+
 			"messages.\n</delegated_task>",
-			"/root/"+e.collaboration.Child.Member.Name,
-			e.collaboration.Child.Run.ID) + collaborationMessageGuidance
+			"/root/"+e.collaboration.Child.Member.Name) + collaborationMessageGuidance
 	}
 	return "\n<agent_coordination>\nYou are /root, responsible for the user's request through " +
 		"final delivery. Proactively delegate useful parallel work by default. Before starting substantive " +
@@ -220,7 +220,7 @@ func (e *AgentEngine) appendCollaborationDeliveryBoundary(messages []chat.Messag
 	if e.collaboration == nil || e.collaboration.Child != nil || content == "" {
 		return messages
 	}
-	return append(messages, chat.Message{Role: "system", Content: collaborationDeliveryBoundary})
+	return append(messages, chat.Message{Role: "user", Content: collaborationDeliveryBoundary})
 }
 
 // Record delivery before advancing to the next model round so both prompt and

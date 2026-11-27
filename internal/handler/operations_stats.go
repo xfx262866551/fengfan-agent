@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"time"
@@ -32,13 +33,16 @@ func NewOperationsStatsHandler(
 
 // opsStatsResponse 运营统计响应体。
 type opsStatsResponse struct {
-	Success           bool             `json:"success"`
-	Period            string           `json:"period"`
-	InputTokens       int64            `json:"input_tokens"`
-	OutputTokens      int64            `json:"output_tokens"`
-	WebSearchRequests int64            `json:"web_search_requests"`
-	NoAnswerCounts    map[string]int64 `json:"no_answer_counts"`
-	TotalNoAnswer     int64            `json:"total_no_answer"`
+	Success             bool             `json:"success"`
+	Period              string           `json:"period"`
+	InputTokens         int64            `json:"input_tokens"`
+	OutputTokens        int64            `json:"output_tokens"`
+	CacheReadTokens     int64            `json:"cache_read_tokens"`
+	CacheCreationTokens int64            `json:"cache_creation_tokens"`
+	CacheHitRate        float64          `json:"cache_hit_rate"`
+	WebSearchRequests   int64            `json:"web_search_requests"`
+	NoAnswerCounts      map[string]int64 `json:"no_answer_counts"`
+	TotalNoAnswer       int64            `json:"total_no_answer"`
 }
 
 // parseDays 解析 days 查询参数（1-365，默认 30）。
@@ -89,14 +93,33 @@ func (h *OperationsStatsHandler) GetStats(c *gin.Context) {
 	for _, v := range noAnswerCounts {
 		total += v
 	}
+	var cacheRead, cacheCreation int64
+	if cacheAgg, ok := h.usageRepo.(interface {
+		AggregateCacheByTenant(ctx context.Context, tenantID uint64, since, until time.Time) (int64, int64, error)
+	}); ok {
+		if r, w, cErr := cacheAgg.AggregateCacheByTenant(c.Request.Context(), tenantID, since, until); cErr == nil {
+			cacheRead, cacheCreation = r, w
+		}
+	}
+	var cacheHitRate float64
+	if input > 0 && cacheRead > 0 {
+		if cacheRead >= input {
+			cacheHitRate = 1.0
+		} else {
+			cacheHitRate = float64(cacheRead) / float64(input)
+		}
+	}
 	c.JSON(200, opsStatsResponse{
-		Success:           true,
-		Period:            fmt.Sprintf("%dd", days),
-		InputTokens:       input,
-		OutputTokens:      output,
-		WebSearchRequests: search,
-		NoAnswerCounts:    noAnswerCounts,
-		TotalNoAnswer:     total,
+		Success:             true,
+		Period:              fmt.Sprintf("%dd", days),
+		InputTokens:         input,
+		OutputTokens:        output,
+		CacheReadTokens:     cacheRead,
+		CacheCreationTokens: cacheCreation,
+		CacheHitRate:        cacheHitRate,
+		WebSearchRequests:   search,
+		NoAnswerCounts:      noAnswerCounts,
+		TotalNoAnswer:       total,
 	})
 }
 

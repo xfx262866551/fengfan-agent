@@ -31,8 +31,11 @@ type LLMUsageRepository interface {
 
 // DepartmentUsage is one tenant's (department sub-tenant's) usage totals.
 type DepartmentUsage struct {
-	TenantID          uint64 `json:"tenant_id"`
-	InputTokens       int64  `json:"input_tokens"`
-	OutputTokens      int64  `json:"output_tokens"`
-	WebSearchRequests int64  `json:"web_search_requests"`
+	TenantID            uint64  `json:"tenant_id"`
+	InputTokens         int64   `json:"input_tokens"`
+	OutputTokens        int64   `json:"output_tokens"`
+	CacheReadTokens     int64   `json:"cache_read_tokens"`
+	CacheCreationTokens int64   `json:"cache_creation_tokens"`
+	CacheHitRate        float64 `json:"cache_hit_rate"`
+	WebSearchRequests   int64   `json:"web_search_requests"`
 }

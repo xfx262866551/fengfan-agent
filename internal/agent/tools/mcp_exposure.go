@@ -236,10 +236,11 @@ func (r *ToolRegistry) RememberMCPHistory(messages []chat.Message) {
 	}
 }
 
-// RefreshMCPTools publishes ready definitions between model requests, including
-// catalogs loaded by discovery/OAuth or refreshed after the initial request.
-// No network discovery occurs here. Policy checks remain fresh even when the
-// metadata snapshot is cached. Call only when parallel tool execution is idle.
+// RefreshMCPTools publishes ready definitions between model requests in direct-exposure
+// mode. In default deferred mode (r.mcpDirect == false), the exposed tool list stays
+// frozen as [discover_mcp_tools, call_mcp_tool] so late async MCP loads or describe
+// calls never invalidate KV prompt caches mid-turn. Policy and schema checks still run
+// live on call_mcp_tool.Execute.
 func (r *ToolRegistry) RefreshMCPTools(ctx context.Context) {
 	if !r.mcpPrepared {
 		return
@@ -248,14 +249,16 @@ func (r *ToolRegistry) RefreshMCPTools(ctx context.Context) {
 	if c == nil {
 		return
 	}
-	// Keep the proxy executable for history, but do not offer an empty call
-	// surface to the model. Publish it only alongside a usable full definition.
-	r.deferred[ToolCallMCPTool] = true
+	// Always keep call_mcp_tool statically exposed alongside discover_mcp_tools.
+	r.deferred[ToolCallMCPTool] = false
 	for name, tool := range r.tools {
 		if _, ok := tool.(*MCPRegisteredTool); ok {
 			delete(r.tools, name)
 			delete(r.deferred, name)
 		}
+	}
+	if !r.mcpDirect {
+		return
 	}
 	if c.authorize(ctx) != nil {
 		return
@@ -285,15 +288,11 @@ func (r *ToolRegistry) RefreshMCPTools(ctx context.Context) {
 			continue
 		}
 		for _, tool := range visible {
-			if !r.mcpDirect && !c.advertised(tool) {
-				continue
-			}
 			c.rememberAdvertised(tool)
 			bound := NewMCPTool(tool.service, tool.mcpTool, tool.mcpManager, tool.gate, tool.authWaitTimeoutSeconds)
 			bound.registeredName = mcpRegisteredName(tool)
 			bound.serverInstructions = tool.serverInstructions
 			r.RegisterTool(&MCPRegisteredTool{MCPTool: bound, catalog: c, ref: mcpToolRef(tool)})
-			r.deferred[ToolCallMCPTool] = false
 		}
 	}
 }

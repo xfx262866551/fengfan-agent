@@ -2,25 +2,42 @@ package chatpipeline
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
+	"time"
 
+	"github.com/Tencent/WeKnora/internal/common"
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/models/chat"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 )
 
+const (
+	rewriteCacheCapacity = 2048
+	rewriteCacheTTL      = 15 * time.Minute
+)
+
+type cachedRewriteResult struct {
+	RewriteQuery string
+	Intent       types.QueryIntent
+}
+
 // PluginQueryUnderstand performs query rewriting and intent classification.
 // It uses conversation history and an LLM to optimise the user's original query
 // and determine the downstream pipeline behaviour.
 type PluginQueryUnderstand struct {
-	modelService   interfaces.ModelService
-	messageService interfaces.MessageService
-	memoryService  interfaces.MemoryService
-	config         *config.Config
+	modelService     interfaces.ModelService
+	messageService   interfaces.MessageService
+	memoryService    interfaces.MemoryService
+	config           *config.Config
+	rewriteCache     *common.TTLLRU[cachedRewriteResult]
+	rewriteCacheOnce sync.Once
 }
 
 var rewriteImageSepPattern = regexp.MustCompile(`(?s)^(.*?)\s*\n?---\n(.*)$`)
@@ -102,15 +119,18 @@ func (p *PluginQueryUnderstand) OnEvent(ctx context.Context,
 		return next()
 	}
 
+	memBg := p.memoryBackground(ctx, chatManage)
 	// --- Build prompts ---
-	systemContent, userContent := p.buildPrompts(ctx, chatManage, historyList)
+	systemContent, userContent := p.buildPromptsWithMemory(chatManage, historyList, memBg)
 
 	userMsg := chat.Message{Role: "user", Content: userContent}
 	if useImages {
 		userMsg.Images = chatManage.Images
 	}
 
-	maxTokens := 150
+	// Reasoning-capable models (e.g. glm-5.3-flash) can spend ~240 reasoning tokens
+	// before emitting JSON, so 512 avoids mid-JSON truncation without inflating normal outputs.
+	maxTokens := 512
 	if useImages {
 		// The image prompt asks for the full OCR text in image_description.
 		// At 500 tokens a text-heavy screenshot cut the JSON off, the parse
@@ -118,27 +138,77 @@ func (p *PluginQueryUnderstand) OnEvent(ctx context.Context,
 		maxTokens = 2048
 	}
 
-	// --- Call model ---
 	thinking := false
-	modelCtx := types.WithLLMCallMetadata(ctx, "query_rewrite", "")
-	response, err := rewriteModel.Chat(modelCtx, []chat.Message{
+	rewriteMsgs := []chat.Message{
 		{Role: "system", Content: systemContent},
 		userMsg,
-	}, &chat.ChatOptions{
+	}
+	rewriteOpts := &chat.ChatOptions{
 		Temperature:         0.3,
 		MaxCompletionTokens: maxTokens,
 		Thinking:            &thinking,
-	})
-	if err != nil {
-		pipelineError(ctx, "QueryUnderstand", "model_call", map[string]interface{}{
-			"session_id": chatManage.SessionID,
-			"error":      err.Error(),
-		})
-		return next()
+	}
+	fp := chat.PromptPrefixFingerprint(rewriteMsgs, rewriteOpts)
+	rewriteModelID := rewriteModel.GetModelID()
+	if rewriteModelID == "" {
+		if chatManage.QueryUnderstandModelID != "" {
+			rewriteModelID = chatManage.QueryUnderstandModelID
+		} else {
+			rewriteModelID = chatManage.ChatModelID
+		}
+	}
+	if rewriteModelID != "" && fp != "" {
+		rewriteOpts.PromptCacheKey = chat.BuildPromptCacheKey(
+			chatManage.TenantID, rewriteModelID, "query_rewrite", fp,
+		)
 	}
 
-	// --- Parse structured output ---
-	p.parseOutput(chatManage, response.Content)
+	canCache := chatManage.EnableRewrite && len(historyList) == 0 && !hasImages &&
+		len(chatManage.Attachments) == 0 && memBg == ""
+	var rawOutput string
+	var cacheHit bool
+	if canCache {
+		cacheKey := buildRewriteCacheKey(rewriteModelID, chatManage.Language, fp, chatManage.Query)
+		cache := p.ensureRewriteCache()
+		if cached, ok := cache.Get(cacheKey); ok && cacheKey != "" {
+			if cached.RewriteQuery != "" {
+				chatManage.RewriteQuery = cached.RewriteQuery
+			}
+			chatManage.Intent = cached.Intent
+			cacheHit = true
+		} else {
+			modelCtx := types.WithLLMCallMetadata(ctx, "query_rewrite", fp)
+			response, err := rewriteModel.Chat(modelCtx, rewriteMsgs, rewriteOpts)
+			if err != nil {
+				pipelineError(ctx, "QueryUnderstand", "model_call", map[string]interface{}{
+					"session_id": chatManage.SessionID,
+					"error":      err.Error(),
+				})
+				return next()
+			}
+			rawOutput = response.Content
+			if p.parseOutput(chatManage, rawOutput) && cacheKey != "" {
+				cache.Set(cacheKey, cachedRewriteResult{
+					RewriteQuery: chatManage.RewriteQuery,
+					Intent:       chatManage.Intent,
+				})
+			}
+		}
+	} else {
+		// --- Call model ---
+		modelCtx := types.WithLLMCallMetadata(ctx, "query_rewrite", fp)
+		response, err := rewriteModel.Chat(modelCtx, rewriteMsgs, rewriteOpts)
+		if err != nil {
+			pipelineError(ctx, "QueryUnderstand", "model_call", map[string]interface{}{
+				"session_id": chatManage.SessionID,
+				"error":      err.Error(),
+			})
+			return next()
+		}
+		rawOutput = response.Content
+		// --- Parse structured output ---
+		p.parseOutput(chatManage, rawOutput)
+	}
 
 	// Persist image description asynchronously — this DB write does not affect
 	// the current pipeline result, so it can run in the background.
@@ -146,9 +216,16 @@ func (p *PluginQueryUnderstand) OnEvent(ctx context.Context,
 		go p.updateUserMessageImageCaption(context.WithoutCancel(ctx), chatManage)
 	}
 
-	// --- Apply intent-specific system prompt override ---
-	if !chatManage.NeedsRetrieval() {
-		if applyIntentPromptOverride(chatManage, p.config.Conversation.IntentSystemPrompts) {
+	// --- Apply intent-specific prompt guidance or system prompt override ---
+	if !chatManage.NeedsRetrieval() && p.config != nil && p.config.Conversation != nil {
+		if chatManage.Intent == types.IntentFollowUp || chatManage.Intent == types.IntentSummarize {
+			if applyIntentTurnGuidance(chatManage, p.config.Conversation.IntentSystemPrompts) {
+				pipelineInfo(ctx, "QueryUnderstand", "turn_guidance", map[string]interface{}{
+					"session_id": chatManage.SessionID,
+					"intent":     chatManage.Intent,
+				})
+			}
+		} else if applyIntentPromptOverride(chatManage, p.config.Conversation.IntentSystemPrompts) {
 			pipelineInfo(ctx, "QueryUnderstand", "prompt_override", map[string]interface{}{
 				"session_id": chatManage.SessionID,
 				"intent":     chatManage.Intent,
@@ -160,9 +237,11 @@ func (p *PluginQueryUnderstand) OnEvent(ctx context.Context,
 		"session_id":          chatManage.SessionID,
 		"rewrite_query":       chatManage.RewriteQuery,
 		"intent":              chatManage.Intent,
+		"rewrite_cache_hit":   cacheHit,
 		"has_image_desc":      chatManage.ImageDescription != "",
 		"has_prompt_override": chatManage.SystemPromptOverride != "",
-		"original_output":     response.Content,
+		"has_turn_guidance":   chatManage.TurnGuidance != "",
+		"original_output":     rawOutput,
 	})
 	return next()
 }
@@ -290,9 +369,35 @@ func (p *PluginQueryUnderstand) selectModel(ctx context.Context, chatManage *typ
 	return m, false
 }
 
+func (p *PluginQueryUnderstand) ensureRewriteCache() *common.TTLLRU[cachedRewriteResult] {
+	p.rewriteCacheOnce.Do(func() {
+		p.rewriteCache = common.NewTTLLRU[cachedRewriteResult](rewriteCacheCapacity, rewriteCacheTTL)
+	})
+	return p.rewriteCache
+}
+
+func buildRewriteCacheKey(modelID, language, systemPromptFP, query string) string {
+	normalized := strings.TrimSpace(query)
+	if modelID == "" || normalized == "" {
+		return ""
+	}
+	h := sha256.New()
+	for _, part := range []string{modelID, language, systemPromptFP, normalized} {
+		_, _ = h.Write([]byte(part))
+		_, _ = h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
 // buildPrompts constructs system and user prompts with placeholder replacement.
 func (p *PluginQueryUnderstand) buildPrompts(
 	ctx context.Context, chatManage *types.ChatManage, historyList []*types.History,
+) (string, string) {
+	return p.buildPromptsWithMemory(chatManage, historyList, p.memoryBackground(ctx, chatManage))
+}
+
+func (p *PluginQueryUnderstand) buildPromptsWithMemory(
+	chatManage *types.ChatManage, historyList []*types.History, memBg string,
 ) (string, string) {
 	userPrompt := p.config.Conversation.RewritePromptUser
 	if chatManage.RewritePromptUser != "" {
@@ -316,7 +421,7 @@ func (p *PluginQueryUnderstand) buildPrompts(
 	} else {
 		queryContent += "\n<no_document_attached />"
 	}
-	queryContent += p.memoryBackground(ctx, chatManage)
+	queryContent += memBg
 
 	vals := types.PlaceholderValues{
 		"conversation": conversationText,
@@ -384,10 +489,10 @@ func (p *PluginQueryUnderstand) memoryBackground(ctx context.Context, chatManage
 // image description from the model's structured JSON output.
 //
 // Expected format: {"rewrite_query":"...","intent":"kb_search","image_description":"..."}
-func (p *PluginQueryUnderstand) parseOutput(chatManage *types.ChatManage, raw string) {
+func (p *PluginQueryUnderstand) parseOutput(chatManage *types.ChatManage, raw string) bool {
 	content := strings.TrimSpace(raw)
 	if content == "" {
-		return
+		return false
 	}
 
 	output, ok := parseStructuredQueryOutput(content)
@@ -402,10 +507,11 @@ func (p *PluginQueryUnderstand) parseOutput(chatManage *types.ChatManage, raw st
 		}
 		chatManage.Intent = output.Intent
 		chatManage.ImageDescription = strings.TrimSpace(output.ImageDescription)
-		return
+		return true
 	}
 
 	// On parse failure, keep the original query and intent.
+	return false
 }
 
 // salvageFieldPattern captures a JSON string field and its value, closed or
@@ -542,6 +648,19 @@ func applyIntentPromptOverride(chatManage *types.ChatManage, globalPrompts map[s
 		}
 	}
 	return chatManage.SystemPromptOverride != ""
+}
+
+func applyIntentTurnGuidance(chatManage *types.ChatManage, globalPrompts map[string]string) bool {
+	intentKey := string(chatManage.Intent)
+	if raw, ok := chatManage.IntentPromptOverrides[intentKey]; ok && strings.TrimSpace(raw) != "" {
+		chatManage.TurnGuidance = raw
+	}
+	if chatManage.TurnGuidance == "" {
+		if prompt, ok := globalPrompts[intentKey]; ok {
+			chatManage.TurnGuidance = prompt
+		}
+	}
+	return chatManage.TurnGuidance != ""
 }
 
 // formatConversationHistory formats conversation history for prompt template.
