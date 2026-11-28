@@ -120,6 +120,24 @@ class VerifyEnterpriseGateTests(unittest.TestCase):
         ok_dep, err_dep = check_deploy_contract(REPO_ROOT, run_compose=False)
         self.assertTrue(ok_dep, err_dep)
 
+    def test_go_and_fe_gates_cover_task162_163_167_regressions(self) -> None:
+        txt = _VERIFY_PATH.read_text(encoding="utf-8")
+        expected_tokens = (
+            "TestBuildKBDocumentListing",
+            "TestSearchKnowledgeTool_EnrichParentChunkContext",
+            "TestTTLLRU",
+            "TestCleanKeywordsQueryForBM25",
+            "TestPluginQueryUnderstand",
+            "TestOperationsPathTenantMatch",
+            "internal/reranking",
+            "TestApplyTools_",
+            "TestOpenAIUsage_ParsesDashScopeCacheCreationDetails",
+            "TestSandboxToolCopyIsByteIdenticalAcrossSessions",
+            "useMentionFileBrowser.test.ts",
+        )
+        for tok in expected_tokens:
+            self.assertIn(tok, txt, f"missing regression guard token in verify-enterprise.py: {tok}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
