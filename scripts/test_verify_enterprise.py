@@ -148,6 +148,39 @@ class VerifyEnterpriseGateTests(unittest.TestCase):
                 f"socket-only probe must be rejected: {errs}",
             )
 
+    def test_deploy_contract_dockerignore_websitedocs_rejected(self) -> None:
+        """任务170/A17 返工：.dockerignore 不得整行排除 website-docs/。
+
+        go list -deps 硬依赖 website-docs（go:embed 01-..07-*.md），
+        整目录排除会让生产镜像编译失败。负对照 + 正对照（只排除子目录）都要。
+        """
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            shutil.copytree(REPO_ROOT / "docker", root / "docker")
+            shutil.copytree(REPO_ROOT / "deploy", root / "deploy")
+            (root / "docker-compose.yml").write_text(
+                "services:\n  postgres:\n    image: paradedb/paradedb\n"
+                "    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -h 127.0.0.1 -U u -d d\"]\n",
+                encoding="utf-8",
+            )
+            di = root / ".dockerignore"
+
+            di.write_text("node_modules/\nwebsite-docs/\nweb/\n", encoding="utf-8")
+            ok, errs = check_deploy_contract(root, run_compose=False)
+            self.assertFalse(ok)
+            self.assertTrue(
+                any("website-docs" in e and "go:embed" in e for e in errs),
+                f"whole-tree website-docs/ exclusion must be rejected: {errs}",
+            )
+
+            # 正对照：只排除其下站点产物子目录应通过。
+            di.write_text("node_modules/\nwebsite-docs/public/\nwebsite-docs/homepage/\n", encoding="utf-8")
+            ok, errs = check_deploy_contract(root, run_compose=False)
+            self.assertTrue(
+                not any("website-docs" in e for e in errs),
+                f"subdirectory exclusion must pass: {errs}",
+            )
+
     def test_current_repo_contracts_pass(self) -> None:
         svgs = sorted((REPO_ROOT / "frontend" / "src" / "assets" / "img").glob("screenshot-*.svg"))
         ok_svg, err_svg = check_svg_contract(svgs, REPO_ROOT / "web" / "assets")
@@ -176,6 +209,10 @@ class VerifyEnterpriseGateTests(unittest.TestCase):
             # 任务165 返工：DI 装配顺序回归守卫（container 组）。曾因 Invoke
             # 早于 Provide(KBBorrowService) 导致服务 100% 起不来。
             "TestRouterWiring",
+            # 任务170 返工：.dockerignore 不得整行排除 website-docs（go:embed 硬依赖，
+            # 曾导致生产镜像编译失败），且 internal/mcp 必须整包纳入 -race 回归。
+            "must not exclude the whole website-docs/ tree",
+            "./internal/mcp/... -count=1",
         )
         for tok in expected_tokens:
             self.assertIn(tok, txt, f"missing regression guard token in verify-enterprise.py: {tok}")

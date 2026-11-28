@@ -305,6 +305,24 @@ def check_deploy_contract(repo_root: Path, run_compose: bool = True) -> tuple[bo
                 "Healthy during the ParadeDB first-boot bootstrap"
             )
 
+    # 任务170/A17 返工：.dockerignore 严禁整行排除 website-docs/。
+    # go list -deps -tags sqlite_fts5 ./cmd/server 硬依赖
+    # github.com/Tencent/WeKnora/website-docs（embed.go 的 //go:embed 01-..07-*.md），
+    # 整目录排除会让生产镜像 go:embed 编译失败；只能排除其下站点产物子目录。
+    dockerignore = repo_root / ".dockerignore"
+    if not dockerignore.is_file():
+        errors.append("missing .dockerignore")
+    else:
+        for raw in dockerignore.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = raw.strip()
+            if line.startswith("#"):
+                continue
+            if line in ("website-docs/", "/website-docs/", "website-docs", "website-docs/**"):
+                errors.append(
+                    f".dockerignore must not exclude the whole website-docs/ tree "
+                    f"(go:embed dependency of cmd/server); found: {line!r}"
+                )
+
     prod_compose = repo_root / "docker-compose.prod.yml"
     if not prod_compose.is_file():
         errors.append("missing docker-compose.prod.yml")
@@ -438,6 +456,10 @@ def main() -> int:
                 ("container", 'go test -tags sqlite_fts5 ./internal/container -run "TestPostgresDSNBuilderSupportsSSLMode|TestValidateStartupSecurity|TestAutoMigrateStrictFailFast|TestRouterWiring" -count=1'),
                 ("service(-race)", 'go test -tags sqlite_fts5 -race ./internal/application/service -run "TestAgentServiceMarketingImageLastConcurrentNoRace|TestDemoSeedDisabledInReleaseUnlessExplicitlyEnabled|TestUserServiceJWTSecretRejectedInReleaseMode|TestSQLChecker|TestUpdateConnectionTargetInvalidatesReadOnlyStatus|TestExternalDSDeptAdminWriteForbidden|TestRunQueryResolvesCompanyScopeFromDept|TestDingTalk|TestDocumentWorkflow|TestDeleteStore_Guard|TestCompanyParserEngineOverridesInheritsRootTenant|TestOps|TestResolveScope|TestPoolUsageRecorder|TestEstimateCost|TestEstimatedCost|TestChatRecording|TestChatResolver|TestPreferDefaultPool|TestPoolFor|TestMarketingLiveImageGen|TestCreateKnowledgeBaseBindsDefault|TestCreateKnowledgeBaseKeepsExplicit|TestCreateKnowledgeBaseSkipsEmbedding|TestCreateKnowledgeBaseWithout|TestPromptTemplate|TestExtractPromptTemplate|TestRenderPromptTemplate|TestScenarioCard|TestBudgetQuota|TestSessionApplyBudgetGuard|TestFeedback|TestPromoteToFAQ|TestZeroHitDocs|TestExpiry|TestOrgLifecycle|TestOrgJoinRequestListIncludesApplicantNameAndEmail|TestIMApproval|TestSanitizeHealthError|TestHealthOverview|TestBuildKBDocumentListing|TestDepartmentTenantInheritsCompanyRootSettings|TestKnowledgeBaseService_Embed|TestKnowledgeBaseService_EmptyEmbeddingNeverCached|TestFuseRetrievalResults_MultiTenantCompanyBeatsPersonalNoise" -count=1'),
                 ("chat_pipeline(-race)", 'go test -tags sqlite_fts5 -race ./internal/application/service/chat_pipeline -run "TestRecording|TestPipelineSkipsSecondUsage|TestPluginQueryUnderstand|TestBuildRewriteCacheKey|TestRAGSystemPromptStaysConstant|TestPrepareMessagesWithModelContextPreservesFAQPriority" -count=1'),
+                # 任务170/A17 返工：internal/mcp 整包 -race。此前 mcp-go 升级破坏
+                # OAuth/Session 语义导致该包 11 组测试失败却不在门禁内，回归被漏测；
+                # 现在整纳入（mcp-go 已回退 v1.1.1，实测 76 组全绿）。
+                ("mcp(-race)", 'go test -tags sqlite_fts5 -race ./internal/mcp/... -count=1'),
                 ("service(skills)", 'go test -tags sqlite_fts5 ./internal/application/service -run "TestUpgradeKeepsThePreviousVersionServingWhileItRuns|TestFailedUpgradeLeavesThePreviousVersionServing|TestFirstInstallServesNothingUntilItIsReady|TestAgentBrowserSkill|TestBuiltin|TestOfficeSkills|TestStage5" -count=1'),
                 ("repository", 'go test -tags sqlite_fts5 -race ./internal/application/repository -run "TestGetPreviousRun|TestKnowledgeBase_VectorStoreID|TestCountByVectorStoreID|TestListModelUsages_KnowledgeBase|TestCountByModelID_KnowledgeBase|TestQuestionModelUsageBlocksDeletionUntilUnbound|TestCreateWikiPageRequiresActiveKnowledgeBase|TestPool|TestEmbeddingPool|TestGetDefaultPool|TestBudgetQuota|TestExpiryRepo|TestZeroHitDocs|TestAuditLogRepositoryDeleteOlderThanForTenants|TestLLMUsageAndOpsStatsCacheTelemetry" -count=1'),
                 ("retriever/postgres(-race)", 'go test -tags sqlite_fts5 -race ./internal/application/repository/retriever/postgres -run "TestBuildKeywordsCTE|TestCleanKeywordsQueryForBM25" -count=1'),
