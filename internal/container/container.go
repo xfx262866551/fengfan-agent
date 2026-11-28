@@ -825,23 +825,33 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(func(s *service.EphemeralFileService) chatpipeline.EphemeralContextSource {
 		return s
 	}))
-	// 留存清理 runner（A15 会话消息 180 天 + A20 临时文件 TTL + A3 授权过期，每日一次）。
+	// 留存清理 runner（A15 会话消息 180 天 + A20 临时文件 TTL + A3 授权过期
+	// + 任务165/A56 借调/分享授权到期主动结算，每日一次）。
 	must(container.Provide(service.NewSessionHistoryService))
 	must(container.Provide(service.NewEnterpriseRetentionRunner))
+	must(container.Invoke(wireEnterpriseRetentionGrantSettler))
 	must(container.Invoke(startEnterpriseRetention))
 	// 审批提醒 runner（任务5：24h 提醒 / 72h 升级；30 分钟一轮）。
 	// 通知器会真的解析"KB 所属租户的 owner/admin"作为收件人；
 	// 渠道投递暂用日志实现（IM 企业应用未接入），日志里标明 deliver=false，
 	// 不假装已送达。接入渠道时只需替换 ChannelKBAccssNotifier 的 sender。
+	//
+	// 任务165/A56：该 runner 扫的 kb_access_requests 已按 PRD 8-47 停用，
+	// 组织架构开启后每 30 分钟只会查到空表并打 deliver=false 的空转日志。
+	// 注入 organization 开关后，组织架构模式下本轮直接跳过。
 	must(container.Provide(func(
 		repo interfaces.KBAccessRequestRepository,
 		members interfaces.TenantMemberService,
+		settings interfaces.SystemSettingService,
 	) *service.KBAccssReminderRunner {
 		notifier := service.NewChannelKBAccssNotifier(
 			service.NewMemberApproverResolver(members),
 			service.LogReminderSender{},
 		)
-		return service.NewKBAccssReminderRunner(repo, notifier)
+		return service.NewKBAccssReminderRunner(repo, notifier).
+			WithOrgStructureChecker(func(ctx context.Context) bool {
+				return service.OrgStructureEnabled(ctx, settings)
+			})
 	}))
 	must(container.Invoke(startKBAccessReminder))
 	// 任务156/A82：文档有效期每日扫描（过期 + 7 天内到期，只提醒不删除）。
@@ -2938,6 +2948,22 @@ func startAuditLogRetention(
 // startEnterpriseRetention spins up the daily enterprise sweep (session
 // messages past retention + expired ephemeral files) and registers
 // shutdown cleanup, mirroring startAuditLogRetention.
+// wireEnterpriseRetentionGrantSettler 把借调/分享授权到期结算接到每日留存清理
+// 上（任务165/A56）。用接口断言而不是新增 Provider：既不改 KBBorrowService
+// 公共接口（否则全仓测试 stub 编译失败），也不改留存 runner 的构造签名。
+func wireEnterpriseRetentionGrantSettler(
+	runner *service.EnterpriseRetentionRunner,
+	borrowSvc interfaces.KBBorrowService,
+) {
+	if p, ok := borrowSvc.(interface {
+		SettleExpiredGrants(ctx context.Context) (int, error)
+	}); ok {
+		runner.SetGrantExpirySettler(p)
+	}
+}
+
+// startEnterpriseRetention spins up the daily retention sweep and registers
+// shutdown cleanup.
 func startEnterpriseRetention(
 	runner *service.EnterpriseRetentionRunner, cleaner interfaces.ResourceCleaner,
 ) {

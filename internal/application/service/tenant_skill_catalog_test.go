@@ -168,14 +168,14 @@ func TestRemovingLastSandboxInstallKeepsTheCatalogArchive(t *testing.T) {
 	files, err := fx.svc.ListCatalogFiles(ctx, 7, cat.ID)
 	require.NoError(t, err)
 	require.NotEmpty(t, files)
-	require.Empty(t, fx.deletedBundles,
+	require.Empty(t, fx.deletedBundlesSnapshot(),
 		"uninstalling from the last sandbox must not delete the definition zip")
 	gone, err := fx.skillRepo.GetSkill(ctx, 7, "cfg-1", id)
 	require.NoError(t, err)
 	require.Nil(t, gone)
 
 	require.NoError(t, fx.svc.DeleteCatalog(ctx, 7, cat.ID))
-	require.Equal(t, []string{cat.BundleRef}, fx.deletedBundles,
+	require.Equal(t, []string{cat.BundleRef}, fx.deletedBundlesSnapshot(),
 		"only deleting the skill from the catalog drops the stored zip")
 }
 
@@ -239,7 +239,7 @@ func TestRegisterCatalogReplacesThePreviousZip(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 2, fx.savedBundles)
 	require.NotEqual(t, firstRef, cat.BundleRef)
-	require.Equal(t, []string{firstRef}, fx.deletedBundles,
+	require.Equal(t, []string{firstRef}, fx.deletedBundlesSnapshot(),
 		"replacing the definition zip must drop the previous object")
 }
 
@@ -266,7 +266,7 @@ func TestRegisterCatalogKeepsThePreviousZipWhenTheRowFailsToCommit(t *testing.T)
 	_, err = fx.svc.RegisterCatalogFromArchive(ctx, 7, second)
 
 	require.Error(t, err)
-	require.Empty(t, fx.deletedBundles,
+	require.Empty(t, fx.deletedBundlesSnapshot(),
 		"the stored definition still names the previous archive, so it must survive")
 
 	stored, err := fx.skillRepo.GetCatalog(ctx, 7, cat.ID)
@@ -298,7 +298,7 @@ func TestRegisterCatalogDropsTheObjectOfTheRowThatLostTheNameRace(t *testing.T) 
 	require.NoError(t, err)
 	require.Equal(t, "cat-winner", cat.ID)
 	require.Equal(t, 2, fx.savedBundles, "the retry stores the archive under the winner's key")
-	require.Equal(t, []string{"file://bundle-1.zip"}, fx.deletedBundles,
+	require.Equal(t, []string{"file://bundle-1.zip"}, fx.deletedBundlesSnapshot(),
 		"the object of the row that was never written is unreachable and must go")
 	require.NotEqual(t, "file://bundle-1.zip", cat.BundleRef)
 }
@@ -330,7 +330,7 @@ func TestRegisterCatalogKeepsTheReplacedZipForInstallsStillOnIt(t *testing.T) {
 	_, err = fx.svc.RegisterCatalogFromArchive(ctx, 7, second)
 	require.NoError(t, err)
 
-	require.Empty(t, fx.deletedBundles,
+	require.Empty(t, fx.deletedBundlesSnapshot(),
 		"an archive a live install was built from must survive the definition moving on")
 	installed, err = fx.skillRepo.GetSkill(ctx, 7, "cfg-1", skillID)
 	require.NoError(t, err)
@@ -365,9 +365,9 @@ func TestRegisterCatalogDoesNotMoveTheDefinitionWhenPinFails(t *testing.T) {
 	catalogID := installed.CatalogID
 	firstRef := fx.catalogRefFor(t, catalogID)
 
-	fx.skillRepo.updateFailsWhen = func(e *types.TenantSkillEntity) bool {
+	fx.skillRepo.setUpdateFailsWhen(func(e *types.TenantSkillEntity) bool {
 		return strings.TrimSpace(e.BundleRef) == firstRef
-	}
+	})
 
 	second := zipBundle(t, map[string]string{
 		"SKILL.md":           validSkillMD,
@@ -456,7 +456,7 @@ func TestRemovingThePinnedInstallReclaimsTheReplacedZip(t *testing.T) {
 
 	require.NoError(t, fx.svc.runRemove(ctx, 7, "cfg-1", skillID))
 
-	require.Equal(t, []string{firstRef}, fx.deletedBundles,
+	require.Equal(t, []string{firstRef}, fx.deletedBundlesSnapshot(),
 		"the pinned archive is reclaimed with its last reader, the definition's is not")
 }
 
@@ -514,8 +514,8 @@ func TestReinstallOfAnInstallStillOnTheReplacedArchiveLeavesTheCatalogAlone(t *t
 			require.NoError(t, err)
 			require.Equal(t, secondBundle.SHA256, cat.BundleSHA256, "the definition stays on v2")
 			require.Equal(t, secondRef, cat.BundleRef)
-			require.NotContains(t, fx.deletedBundles, secondRef, "v2's archive must survive a v1 retry")
-			require.NotContains(t, fx.deletedBundles, firstRef, "the retried install still reads v1's archive")
+			require.NotContains(t, fx.deletedBundlesSnapshot(), secondRef, "v2's archive must survive a v1 retry")
+			require.NotContains(t, fx.deletedBundlesSnapshot(), firstRef, "the retried install still reads v1's archive")
 
 			installed, err = fx.skillRepo.GetSkill(ctx, 7, "cfg-1", skillID)
 			require.NoError(t, err)
@@ -562,7 +562,7 @@ func TestInstallCatalogToConfigsUpgradesAnInstallStillOnTheReplacedArchive(t *te
 	require.Equal(t, secondBundle.SHA256, installed.BundleSHA256)
 	require.Empty(t, installed.BundleRef, "the upgraded install follows the definition again")
 	require.Equal(t, secondBundle.SHA256, fx.catalogSHAFor(t, cat.ID))
-	require.Contains(t, fx.deletedBundles, firstRef, "v1's archive lost its last reader")
+	require.Contains(t, fx.deletedBundlesSnapshot(), firstRef, "v1's archive lost its last reader")
 }
 
 // Installing a definition onto a sandbox reads it; it does not re-register it.

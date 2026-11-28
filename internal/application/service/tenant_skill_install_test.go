@@ -1576,9 +1576,9 @@ func TestRunInstallDoesNotFailASkillThatIsAlreadyServing(t *testing.T) {
 	fx := newInstallFixture(t)
 	// The pointer has moved: the skill is installed, snapshotted and serving
 	// every new session. Only the row that says so is missing.
-	fx.skillRepo.updateFailsWhen = func(e *types.TenantSkillEntity) bool {
+	fx.skillRepo.setUpdateFailsWhen(func(e *types.TenantSkillEntity) bool {
 		return e.Status == types.SkillStatusReady
-	}
+	})
 
 	err := fx.svc.runInstall(context.Background(), 7, "cfg-1", "sk-1", fx.bundle)
 
@@ -1983,6 +1983,10 @@ type installFixture struct {
 	sandboxMgr *installSandboxManager
 	agentSvc   *installAgentService
 	modelSvc   *installModelService
+	// bundleMu guards deletedBundles: installFileService.DeleteFile records
+	// from the background install goroutine while test goroutines read.
+	// 任务165：测试假仓的竞态同样会让 -race 门禁变红。
+	bundleMu sync.Mutex
 	// events are the coarse milestones the ordering tests read; commands is
 	// the full, ordered shell transcript so a new command can never hide
 	// behind an older substring match.
@@ -2236,11 +2240,22 @@ type installConfigRepo struct {
 	saved     *types.TenantSandboxConfigEntity
 	updateErr error
 	updates   int
-	reads     int
+	// mu guards reads for the same reason bundleMu exists (任务165): GetByID
+	// runs on the install goroutine and on the stale-mark sweep, and both
+	// increment reads.
+	mu    sync.Mutex
+	reads int
 	// editAfterFirstRead simulates an admin editing the config through the
 	// config service (which is serialised by its own cordon, not by the skill
 	// image lock) while the install is running.
 	editAfterFirstRead func(*types.TenantSandboxConfigEntity)
+}
+
+// readCount 是 reads 的并发安全读法。
+func (r *installConfigRepo) readCount() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.reads
 }
 
 func (r *installConfigRepo) Create(context.Context, *types.TenantSandboxConfigEntity) error {
@@ -2270,11 +2285,16 @@ func (r *installConfigRepo) GetByID(
 		}
 		cp.Config = &cfg
 	}
+	// Counter and the first-read hook fire under the same lock so a concurrent
+	// second GetByID cannot observe a half-incremented read count.
+	r.mu.Lock()
 	r.reads++
-	if r.reads == 1 && r.editAfterFirstRead != nil {
+	first := r.reads == 1
+	r.mu.Unlock()
+	if first && r.editAfterFirstRead != nil {
 		r.editAfterFirstRead(r.entity)
 	}
-	if r.reads == 1 && r.fx != nil && r.fx.cancelDuringConfigRead != nil {
+	if first && r.fx != nil && r.fx.cancelDuringConfigRead != nil {
 		r.fx.cancelDuringConfigRead()
 	}
 	return &cp, nil
@@ -2445,6 +2465,17 @@ func (r *installSkillRepo) ListSkillsByConfig(
 		}
 	}
 	return out, nil
+}
+
+// setUpdateFailsWhen 在锁内设置失败钩子。
+//
+// 任务165：UpdateSkill 在 r.mu 下读 updateFailsWhen，测试侧若裸写就会与
+// 后台上传 goroutine 形成读写竞态（-race 报点在测试文件上）。所有赋值改走
+// 这里，读侧本来就在锁内，配对成立。
+func (r *installSkillRepo) setUpdateFailsWhen(fn func(*types.TenantSkillEntity) bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.updateFailsWhen = fn
 }
 
 func (r *installSkillRepo) UpdateSkill(ctx context.Context, e *types.TenantSkillEntity) error {
@@ -3496,9 +3527,23 @@ func (s installFileService) GetFile(_ context.Context, ref string) (io.ReadClose
 func (installFileService) GetFileURL(context.Context, string) (string, error) { return "", nil }
 func (s installFileService) DeleteFile(_ context.Context, ref string) error {
 	if s.fx != nil {
-		s.fx.deletedBundles = append(s.fx.deletedBundles, ref)
+		s.fx.recordDeletedBundle(ref)
 	}
 	return nil
+}
+
+// recordDeletedBundle 在 bundleMu 下追加，后台 goroutine 安全。
+func (f *installFixture) recordDeletedBundle(ref string) {
+	f.bundleMu.Lock()
+	defer f.bundleMu.Unlock()
+	f.deletedBundles = append(f.deletedBundles, ref)
+}
+
+// deletedBundlesSnapshot 返回副本，供断言在锁外安全读取。
+func (f *installFixture) deletedBundlesSnapshot() []string {
+	f.bundleMu.Lock()
+	defer f.bundleMu.Unlock()
+	return append([]string(nil), f.deletedBundles...)
 }
 
 func (installFileService) CopyFile(context.Context, string, uint64, string) (string, error) {

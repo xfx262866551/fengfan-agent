@@ -43,7 +43,14 @@ func RegisterEnterpriseRoutes(
 	r *gin.RouterGroup, h EnterpriseHandlers, g *rbacGuards,
 ) {
 	tenants := r.Group("/tenants/:id")
-	kbs := tenants.Group("/kbs")
+	// 任务165/A56：路径租户守卫统一。除下面两处刻意例外，所有 /tenants/:id/*
+	// 子组一律挂 g.PathTenantMatch()——否则跨租户路径会静默回退到调用者自身
+	// 数据并返回 200，同一类端点在「越权」与「读自己」之间口径割裂。
+	//   1. /document-workflows：:id 表达总公司管理员的跨部门审批视角，鉴权在
+	//      service.ListForScope 内按身份收窄（见 handler/document_workflow.go）。
+	//   2. /kb-access-requests：PRD 8-47 已废弃（组织架构开启返回 410），
+	//      保持与既有契约兼容不动。
+	kbs := tenants.Group("/kbs", g.PathTenantMatch())
 	kbs.PATCH("/:kb_id/tier", g.Admin(), h.KBTier.PatchKBTier)
 
 	requests := tenants.Group("/kb-access-requests")
@@ -52,7 +59,7 @@ func RegisterEnterpriseRoutes(
 	requests.POST("/:req_id/approve", g.Admin(), h.KBTier.ApproveAccessRequest)
 	requests.POST("/:req_id/reject", g.Admin(), h.KBTier.RejectAccessRequest)
 
-	settings := tenants.Group("/settings")
+	settings := tenants.Group("/settings", g.PathTenantMatch())
 	settings.GET("/enterprise-agreement", h.KBTier.GetEnterpriseAgreement)
 	settings.PUT("/enterprise-agreement", g.Admin(), h.KBTier.SetEnterpriseAgreement)
 
@@ -73,12 +80,12 @@ func RegisterEnterpriseRoutes(
 	}
 
 	// 会话级临时文件（任务15 / A20）：成员即可上传/查看（会话内问答用）
-	sessions := tenants.Group("/sessions")
+	sessions := tenants.Group("/sessions", g.PathTenantMatch())
 	sessions.POST("/:session_id/files", h.Files.Upload)
 	sessions.GET("/:session_id/files", h.Files.List)
 
 	// 我的长期记忆（A14）：写入/确认/查询/删除，作用域为调用者本人
-	memories := tenants.Group("/memories")
+	memories := tenants.Group("/memories", g.PathTenantMatch())
 	memories.GET("", h.Memory.List)
 	memories.PUT("/:key", h.Memory.Put)
 	memories.DELETE("/:key", h.Memory.Delete)
@@ -103,7 +110,7 @@ func RegisterEnterpriseRoutes(
 	}
 
 	// 外部身份映射（任务10/16/132）：钉钉/飞书/企微 → 内部用户；仅 Admin 管理
-	identities := tenants.Group("/external-identities")
+	identities := tenants.Group("/external-identities", g.PathTenantMatch())
 	identities.GET("", g.Admin(), h.Identities.List)
 	identities.PUT("", g.Admin(), h.Identities.Upsert)
 	identities.DELETE("/:identity_id", g.Admin(), h.Identities.DeleteByAdmin)
@@ -123,7 +130,7 @@ func RegisterEnterpriseRoutes(
 	// 外部数据源（阶段3 任务34/35 / A21）：全部 Admin 级。
 	// 能配数据源就等于能决定"公司谁可以问哪些表"，不应开放给普通成员。
 	if h.ExternalDB != nil {
-		ext := tenants.Group("/external-data-sources")
+		ext := tenants.Group("/external-data-sources", g.PathTenantMatch())
 		ext.POST("", g.Admin(), h.ExternalDB.Create)
 		ext.GET("", g.Admin(), h.ExternalDB.List)
 		ext.GET("/:ds_id", g.Admin(), h.ExternalDB.Get)
@@ -169,14 +176,14 @@ func RegisterEnterpriseRoutes(
 	// 营销工具组（阶段2）：提示词增强 + 出图。
 	// 出图依赖服务端 MARKETING_IMAGE_* 配置；未配置时前端按 /config 隐藏入口。
 	if h.Marketing != nil {
-		marketing := tenants.Group("/marketing")
+		marketing := tenants.Group("/marketing", g.PathTenantMatch())
 		marketing.GET("/config", h.Marketing.Config)
 		marketing.POST("/prompt/enhance", g.Contributor(), h.Marketing.EnhancePrompt)
 		marketing.POST("/images", g.Contributor(), h.Marketing.GenerateImage)
 
 		// 品牌规范自动注入：KB 作用域端点，kb_id 只从路径取，
 		// 由 KBAccessRead 统一校验「可见即可读/共享/审批」这套授权。
-		kbMarketing := tenants.Group("/knowledge-bases/:kb_id/marketing")
+		kbMarketing := tenants.Group("/knowledge-bases/:kb_id/marketing", g.PathTenantMatch())
 		kbMarketing.POST("/prompt/enhance",
 			g.Contributor(), g.KBAccessRead("kb_id"), h.Marketing.EnhancePromptFromKB)
 	}

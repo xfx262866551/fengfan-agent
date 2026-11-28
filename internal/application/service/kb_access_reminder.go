@@ -52,6 +52,11 @@ type KBAccssReminderRunner struct {
 	escalateAfter time.Duration
 	interval      time.Duration
 	now           func() time.Time
+	// deprecated reports whether the table this runner sweeps is retired.
+	// PRD 8-47 停用 kb_access_requests 后，组织架构一旦开启，这里每 30 分钟
+	// 扫的就是一张永远没有新行的废弃表——只剩 deliver=false 的空转日志。
+	// nil（未注入）或返回 false 时保持原有扫描行为。
+	deprecated func(context.Context) bool
 
 	startOnce sync.Once
 	stopOnce  sync.Once
@@ -84,6 +89,23 @@ func (r *KBAccssReminderRunner) WithThresholds(remindAfter, escalateAfter time.D
 func (r *KBAccssReminderRunner) WithClock(now func() time.Time) *KBAccssReminderRunner {
 	r.now = now
 	return r
+}
+
+// WithOrgStructureChecker marks the swept table as retired once the org
+// structure switch is on (PRD 8-47：kb_access_requests 已停用，审批走
+// kb_access_grants)。返回 true 时本轮直接跳过——不再每 30 分钟查一次
+// 永远不会产生新行的废弃表、打 deliver=false 的空转日志。
+//
+// 未注入该 checker 时行为与改动前完全一致（老部署/单测不受影响）。
+func (r *KBAccssReminderRunner) WithOrgStructureChecker(deprecated func(context.Context) bool) *KBAccssReminderRunner {
+	r.deprecated = deprecated
+	return r
+}
+
+// sweepsDeprecatedTable reports whether this round should be skipped because
+// the underlying table is retired in the current deployment mode.
+func (r *KBAccssReminderRunner) sweepsDeprecatedTable(ctx context.Context) bool {
+	return r.deprecated != nil && r.deprecated(ctx)
 }
 
 // Start launches the sweep goroutine; Stop halts it and waits for exit.
@@ -135,7 +157,13 @@ func reminderDecision(req *types.KBAccessRequest, now time.Time, remindAfter, es
 
 // Sweep runs one pass: list candidates, push reminders, mark stages.
 // 通知失败的行不标记（下一轮重试）；标记失败的行记日志（下轮被守卫拦住，不会重复发送）。
+//
+// 组织架构开启时该表已废弃（PRD 8-47），直接返回 0/0 且**不查询仓储**——
+// 负对照单测据此断言查询次数为 0。
 func (r *KBAccssReminderRunner) Sweep(ctx context.Context) (reminded, escalated int) {
+	if r.sweepsDeprecatedTable(ctx) {
+		return 0, 0
+	}
 	now := r.now()
 	rows, err := r.store.ListPendingForReminder(ctx, now, r.remindAfter, r.escalateAfter)
 	if err != nil {

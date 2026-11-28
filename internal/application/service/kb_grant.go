@@ -609,14 +609,19 @@ func (s *kbBorrowService) AssignDepartmentGrant(
 	return created, nil
 }
 
-// settleExpirations 被动结算到期授权并发通知（A56⑦/A58⑦）。
-// 由"我的授权"查询触发——到期后可见列表消失、检索 403（门内 expires 过滤）。
-func (s *kbBorrowService) settleExpirations(ctx context.Context) {
+// SettleExpiredGrants 结算所有到期授权并发站内通知，返回本轮翻转为 expired 的条数
+// （A56⑦/A58⑦；任务165/A56 起由 EnterpriseRetentionRunner 每日主动调用）。
+//
+// 幂等性由 ExpireDue 的 active → expired 状态翻转保证：同一授权第二轮返回 0 条、
+// 不再发第二条通知。这正是「被动触发」升级为「主动结算」所依赖的性质。
+func (s *kbBorrowService) SettleExpiredGrants(ctx context.Context) (int, error) {
 	due, err := s.grants.ExpireDue(ctx)
-	if err != nil || len(due) == 0 {
-		return
+	if err != nil {
+		return 0, err
 	}
+	settled := 0
 	for _, g := range due {
+		settled++
 		if g.GranteeUserID == nil {
 			continue
 		}
@@ -626,6 +631,16 @@ func (s *kbBorrowService) settleExpirations(ctx context.Context) {
 			fmt.Sprintf("你对「%s」的访问授权已到期，如需继续使用请重新申请。", kbName),
 			"/knowledge", g.ID)
 	}
+	return settled, nil
+}
+
+// settleExpirations 被动结算到期授权并发通知（A56⑦/A58⑦）。
+// 由"我的授权"查询触发——到期后可见列表消失、检索 403（门内 expires 过滤）。
+//
+// 任务165：与后台主动结算共用同一份实现（SettleExpiredGrants），避免两处
+// 逻辑各自演进后对「什么时候算到期、通知文案是什么」产生分歧。
+func (s *kbBorrowService) settleExpirations(ctx context.Context) {
+	_, _ = s.SettleExpiredGrants(ctx)
 }
 
 // kbName 查库名（元数据展示用；best-effort）。

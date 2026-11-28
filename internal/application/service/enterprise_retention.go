@@ -11,10 +11,19 @@ import (
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 )
 
+// grantExpirySettler 是借调/分享授权到期结算的窄接口（任务165/A56）。
+// 定义在包内而非 interfaces 包：既避免改动 KBBorrowService 公共接口导致
+// 全仓测试 stub 编译失败，也让 EnterpriseRetentionRunner 只依赖它真正用到的
+// 那一个方法。
+type grantExpirySettler interface {
+	SettleExpiredGrants(ctx context.Context) (int, error)
+}
+
 // EnterpriseRetentionRunner 企业平台后台定期清理（runbook 定期任务）：
 //  1. 会话消息超 180 天清理（A15；审计表不受影响——业务与审计分离）；
 //  2. 会话级临时文件 TTL 到期清理（A20；ephemeral 为 nil 时跳过）；
-//  3. 审批授权过期翻转（A3；approved 且 expires_at 已过 → expired）。
+//  3. 审批授权过期翻转（A3；approved 且 expires_at 已过 → expired）；
+//  4. 借调/分享授权到期主动结算 + 站内通知（A56/A58；settler 为 nil 时跳过）。
 //
 // 结构与 AuditLogRetentionRunner 对齐：bare time.Ticker，无 cron/asynq；
 // 首轮延迟到启动后 10 分钟，避免与迁移/首批流量竞争。
@@ -23,6 +32,9 @@ type EnterpriseRetentionRunner struct {
 	ephemeral *EphemeralFileService
 	requests  interfaces.KBAccessRequestRepository
 	interval  time.Duration
+	// grants 是任务165 新增的可选装配项：不改 NewEnterpriseRetentionRunner
+	// 签名（既有单测不受影响），由 container 通过 SetGrantExpirySettler 注入。
+	grants grantExpirySettler
 
 	startOnce sync.Once
 	stopOnce  sync.Once
@@ -55,6 +67,15 @@ func NewEnterpriseRetentionRunner(
 		stopCh:    make(chan struct{}),
 		doneCh:    make(chan struct{}),
 	}
+}
+
+// SetGrantExpirySettler wires the borrow/share grant expiry sweep (任务165/A56).
+// Nil is a no-op, so callers can pass a bare interface assertion result.
+func (r *EnterpriseRetentionRunner) SetGrantExpirySettler(s grantExpirySettler) {
+	if r == nil {
+		return
+	}
+	r.grants = s
 }
 
 // Start spins up the background goroutine; multiple calls are a no-op.
@@ -139,6 +160,18 @@ func (r *EnterpriseRetentionRunner) runOnce() {
 			logger.Warnf(ctx, "[enterprise-retention] access grant expiry sweep failed: err=%v", err)
 		} else if expired > 0 {
 			logger.Infof(ctx, "[enterprise-retention] access grant expiry sweep done: expired=%d", expired)
+		}
+	}
+
+	// 借调/分享授权到期主动结算（任务165/A56）。此前只有用户打开「我的授权」
+	// 才会被动翻转并通知，不查询就永远停在 active——到期授权会一直被检索门
+	// 的 expires 过滤挡住，却始终没有一条到期提醒。结算幂等（ExpireDue 状态
+	// 翻转），因此每日重复调用只会让 expired=0。
+	if r.grants != nil {
+		if expired, err := r.grants.SettleExpiredGrants(ctx); err != nil {
+			logger.Warnf(ctx, "[enterprise-retention] borrow grant expiry sweep failed: err=%v", err)
+		} else if expired > 0 {
+			logger.Infof(ctx, "[enterprise-retention] borrow grant expiry sweep done: expired=%d", expired)
 		}
 	}
 }

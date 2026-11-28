@@ -422,7 +422,9 @@ def main() -> int:
                 ("handler/session", 'go test -tags sqlite_fts5 ./internal/handler/session -run "TestParseQARequestClearsClientSummaryModelID|TestUploadTemporaryDocument|TestAttachmentProcessor" -count=1'),
                 ("database", 'go test -tags sqlite_fts5 ./internal/database/... -count=1'),
                 ("types", 'go test -tags sqlite_fts5 ./internal/types -run "TestAgentTypePreset" -count=1'),
-                ("router", 'go test -tags sqlite_fts5 ./internal/router -run "TestBuildCORSConfigFromEnv|TestRegisterDingTalkSSORoutes|TestExternalDSEndToEnd|TestEnterpriseSubRoutes|TestSubRouteReusing|TestPromptTemplateRoute|TestBudgetQuotaRoute|TestOrgLifecycleRoute|TestOperationsPathTenantMatch|TestOperationsStatsIntegration" -count=1'),
+                ("router", 'go test -tags sqlite_fts5 ./internal/router -run "TestBuildCORSConfigFromEnv|TestRegisterDingTalkSSORoutes|TestExternalDSEndToEnd|TestEnterpriseSubRoutes|TestSubRouteReusing|TestPromptTemplateRoute|TestBudgetQuotaRoute|TestOrgLifecycleRoute|TestOperationsPathTenantMatch|TestOperationsStatsIntegration|TestEnterpriseRemainingRoutesPathTenantMatch" -count=1'),  # noqa: E501
+                # 任务165/A56,A58：借调/分享授权到期主动结算与废弃表停扫，另加 api-key 异步落库竞态。
+                ("service(org-grants/-race)", 'go test -race -tags sqlite_fts5 ./internal/application/service -run "TestEnterpriseRetentionSettlesExpiredBorrowGrantsAndNotifiesOnce|TestEnterpriseRetentionWithoutGrantSettlerIsNoop|TestKBAccessReminderSkipsDeprecatedTableWhenOrgStructureEnabled|TestTenantAPIKeyService" -count=1'),  # noqa: E501
             ]
             errs: list[str] = []
             for label, cmd in cmds:

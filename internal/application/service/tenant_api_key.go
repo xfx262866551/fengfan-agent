@@ -22,6 +22,12 @@ import (
 // every authenticated request under high QPS.
 const apiKeyLastUsedMinInterval = time.Minute
 
+// apiKeyLastUsedWriteTimeout bounds the detached last_used_at UPDATE
+// (任务165). The write is fire-and-forget on the auth hot path, so without a
+// deadline a blocked database leaks one goroutine (and one open connection)
+// per key, permanently.
+const apiKeyLastUsedWriteTimeout = 5 * time.Second
+
 type tenantAPIKeyService struct {
 	repo          interfaces.TenantAPIKeyRepository
 	lastUsedTouch sync.Map // key ID (uint64) -> time.Time of last persisted touch
@@ -115,8 +121,12 @@ func (s *tenantAPIKeyService) touchAPIKeyLastUsedAsync(keyID uint64) {
 	}
 	s.lastUsedTouch.Store(keyID, now)
 	go func(id uint64, at time.Time) {
-		if err := s.repo.UpdateAPIKeyLastUsed(context.Background(), id, at); err != nil {
-			logger.Warnf(context.Background(),
+		// 5s 上限：这次 UPDATE 走独立连接，DB 侧一旦阻塞，裸 Background 会让
+		// goroutine 永久悬挂（每把 key 都可能积一个），且日志也无法带出取消原因。
+		ctx, cancel := context.WithTimeout(context.Background(), apiKeyLastUsedWriteTimeout)
+		defer cancel()
+		if err := s.repo.UpdateAPIKeyLastUsed(ctx, id, at); err != nil {
+			logger.Warnf(ctx,
 				"failed to update tenant api key last_used_at (id=%d): %v", id, err)
 			s.lastUsedTouch.Delete(id)
 		}
