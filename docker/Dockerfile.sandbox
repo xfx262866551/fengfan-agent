@@ -85,6 +85,43 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
     && rm -rf /var/lib/apt/lists/* /var/cache/apt/*
 
+# LibreOffice headless, full suite: turns a generated .docx/.pptx/.xlsx/.odg into
+# a PDF the agent can rasterize and LOOK AT, which is the only way to catch the
+# failures a re-read assertion cannot see — text overflowing its box, elements
+# colliding, washed-out contrast, template decoration left behind. python-docx
+# et al. prove a paragraph exists; only a render proves it is readable.
+#
+# The `libreoffice` metapackage is used rather than the writer/impress/calc
+# trio on purpose. The trio is ~150MB smaller, but it omits Base (databases) and
+# Draw (diagrams) — and a flowchart or an org chart in a business deck is a
+# plausible next request. Adding those two modules later is a full image
+# rebuild for every backend; installing them now costs disk once. Splitting the
+# difference is not worth a second migration.
+#
+# --no-install-recommends still keeps out the X11/GUI stack because everything
+# runs via `soffice --headless`.
+#
+# fonts-noto-cjk is not optional. Without it every Chinese glyph in a rendered
+# document becomes a tofu box, so the render check would report a broken
+# deliverable for a file that is actually fine — a false failure worse than no
+# check at all. The desktop stage installs the same font package for the same
+# reason; this one covers the plain runtime that Cube and Docker run.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libreoffice \
+    poppler-utils \
+    fonts-noto-cjk \
+    fonts-dejavu-core \
+    && rm -rf /var/lib/apt/lists/* /var/cache/apt/*
+
+# Pin the profile directory so soffice never tries to create ~/.config on a
+# read-only or foreign-owned home, and so concurrent renders cannot collide on
+# the same lock file. Skills invoke: soffice --headless -env:UserInstallation=...
+ENV HOME=/root
+RUN mkdir -p /root/.config/libreoffice/4/user \
+    && soffice --headless --version 2>/dev/null | head -1 > /usr/local/share/libreoffice-version.txt \
+    && cat /usr/local/share/libreoffice-version.txt
+
+
 # Add packages here when installed skills actually need them:
 
 # Sandbox scripts run as root by default: each chat session owns its own

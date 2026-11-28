@@ -81,3 +81,25 @@ the window on their Desktop tab.
   Cookie and password database files are shared; history, cache and IndexedDB
   stay in each profile. Signing out may affect shared login state. Windows
   remain on this session's screen. Never print cookie, password or token files.
+
+## Before delivering (self-check)
+
+A browser result is only delivered after you have actually looked at it:
+
+- [ ] **The screen was read, not assumed.** Take a screenshot or read the
+      page text after the action. "The command returned success" is not proof
+      the page did what the user asked.
+- [ ] **Every requested step actually happened.** Re-run through the user's
+      list item by item (logged in, filled field, clicked submit, saw
+      confirmation). Any step you did not observe is reported as unverified.
+- [ ] **Login and challenge screens are reported, not bypassed.** If a code,
+      captcha or 2FA prompt appears, surface it to the user; do not guess
+      codes or try alternative accounts.
+- [ ] **No secrets in the answer.** Never echo cookie jars, passwords, tokens
+      or session files, not even truncated.
+- [ ] **Nothing left running.** Close with `agent-browser close` when the
+      task is finished; never `pkill` chrome or agent-browser, which would
+      kill other sessions.
+- [ ] **Failures are stated plainly.** If the page errored, timed out or
+      showed an unexpected state, say what you saw instead of reporting the
+      task as complete.
