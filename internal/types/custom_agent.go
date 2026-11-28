@@ -54,22 +54,24 @@ func GrantsProductDocs(agent *CustomAgent) bool {
 //
 // Built-in agents are product-provided entry points (任务49/任务83): a fresh
 // deployment ships them with an empty model_id, and a department member
-// cannot configure workspace infrastructure at all. Requiring an explicit
-// model_id would leave "智能推理" permanently "未就绪" even though the company
-// has configured models. Custom agents keep the strict check — there an empty
-// model_id is an explicit gap the owner must fill.
+// cannot configure workspace infrastructure at all.
 //
-// An explicit model_id on a built-in still wins; this only covers the empty
-// case. The run then resolves the chat model through the same
-// DefaultFor → is_default → first-active chain quick answer uses, and the
-// rerank model from the workspace.
+// 任务171/A67「去模型化」把同一待遇扩展到自定义智能体：模型自任务147 起已收归
+// 公司统一配置并带容灾池，要求每个自建智能体手选对话/重排/VLM/ASR 模型既选不动
+// 也不会选。因此自定义智能体的 model_id / rerank_model_id / vlm_model_id /
+// query_understand_model_id / asr_model_id 一律允许留空，空值语义 = 动态跟随
+// 公司默认模型与容灾池；运行时分别回退 selectChatModelID / pickWorkspaceRerankModelID
+// / 公司默认 VLM，仅当智能体与公司默认模型都不可用时才返回中文可读提示。
+//
+// 保留的边界：显式配置了 model_id 的智能体仍走严格校验（配置的模型不可用即报错），
+// 本函数只决定「空模型 ID」这一种情况能否回退。
 //
 // The marker is the row's IsBuiltin flag only. A stored record that merely
 // reuses a builtin ID with IsBuiltin=false is a custom agent (see
-// TestResolveChatModelIDFallbackIsLimitedToInternalBuiltins) and gets no
-// fallback.
+// TestResolveChatModelIDFallbackCoversBuiltinsAndCustomAgents) and — since
+// 任务171 — gets the fallback too.
 func UsesWorkspaceModelFallback(agent *CustomAgent) bool {
-	return agent != nil && agent.IsBuiltin
+	return agent != nil
 }
 
 // RunsInSharedKBWorkspace reports whether a built-in agent opened on one
@@ -87,6 +89,74 @@ const (
 	// AgentModeSmartReasoning is the ReAct mode for multi-step reasoning
 	AgentModeSmartReasoning = "smart-reasoning"
 )
+
+// 任务171/A67：自定义智能体可见性。
+//
+// 部门内自建智能体此前全部平铺在部门公共列表里，个人草稿与试验性智能体无处安放。
+// 现在每个自定义智能体都带一个可见性：
+//
+//	AgentVisibilityPrivate    —— 个人私密：仅创建者本人可见可改，同部门其他同事
+//	                            （含其他管理员）在常规列表看不到，直调详情/问答
+//	                            一律被拒。
+//	AgentVisibilityDepartment —— 部门共享：本部门成员可见（默认值，保证存量共享
+//	                            智能体不凭空消失）。
+//
+// 内置智能体（IsBuiltin=true）恒视为全局可见，不受 private 过滤。
+const (
+	// AgentVisibilityPrivate marks an agent only its creator may see and run.
+	AgentVisibilityPrivate = "private"
+	// AgentVisibilityDepartment marks an agent shared with the whole workspace.
+	AgentVisibilityDepartment = "department"
+)
+
+// DefaultAgentVisibility is what an unset visibility normalizes to. It matches
+// the column default so existing rows keep their current, department-wide
+// behaviour after the 任务171 migration.
+const DefaultAgentVisibility = AgentVisibilityDepartment
+
+// IsValidAgentVisibility reports whether v is one of the two legal values.
+// The empty string is NOT valid here: callers normalize it to
+// DefaultAgentVisibility first (see NormalizeAgentVisibility), so reaching this
+// function with "" means a caller that skipped normalization.
+func IsValidAgentVisibility(v string) bool {
+	switch v {
+	case AgentVisibilityPrivate, AgentVisibilityDepartment:
+		return true
+	}
+	return false
+}
+
+// NormalizeAgentVisibility maps an unset value onto the default and leaves the
+// two legal values untouched. Illegal non-empty values are returned as-is so
+// the caller can reject them with a 400 instead of silently coercing a typo
+// into a visibility the user never asked for.
+func NormalizeAgentVisibility(v string) string {
+	if strings.TrimSpace(v) == "" {
+		return DefaultAgentVisibility
+	}
+	return strings.TrimSpace(v)
+}
+
+// IsPrivateHiddenFrom reports whether this agent must be hidden from callerUserID.
+//
+// Three conditions must all hold:
+//   - not a built-in (built-ins are workspace fixtures, always visible),
+//   - visibility is private,
+//   - the caller is not the creator.
+//
+// A private agent with an empty CreatedBy is deliberately NOT hidden: that is
+// the X-API-Key / synthetic-system path, whose agents are tenant-owned rather
+// than personal (see CreateAgent). Hiding them would make them unreachable for
+// everyone, including the admins who currently manage them.
+func (a *CustomAgent) IsPrivateHiddenFrom(callerUserID string) bool {
+	if a == nil || a.IsBuiltin {
+		return false
+	}
+	if a.Visibility != AgentVisibilityPrivate {
+		return false
+	}
+	return a.CreatedBy != "" && a.CreatedBy != callerUserID
+}
 
 // AgentType constants for Smart-Reasoning agent presets.
 // These presets bundle a recommended system prompt template,
@@ -127,6 +197,11 @@ type CustomAgent struct {
 	TenantID uint64 `yaml:"tenant_id" json:"tenant_id" gorm:"primaryKey"`
 	// Created by user ID
 	CreatedBy string `yaml:"created_by" json:"created_by" gorm:"type:varchar(36)"`
+	// Visibility gates who may see and run this custom agent (任务171/A67):
+	// "private" (creator only) or "department" (whole workspace). Built-in
+	// agents ignore it — they are workspace fixtures. The column default is
+	// 'department' so pre-任务171 rows stay visible to their workspace.
+	Visibility string `yaml:"visibility" json:"visibility" gorm:"type:varchar(32);not null;default:'department'"`
 
 	// Agent configuration
 	Config CustomAgentConfig `yaml:"config" json:"config" gorm:"type:json" extensions:"x-agent"`
@@ -496,6 +571,7 @@ func (c *QuestionSuggestionConfig) Validate() error {
 	return nil
 }
 
+// oneOf reports whether value is one of the allowed candidates.
 func oneOf(value string, allowed ...string) bool {
 	for _, candidate := range allowed {
 		if value == candidate {
@@ -503,6 +579,52 @@ func oneOf(value string, allowed ...string) bool {
 		}
 	}
 	return false
+}
+
+// AgentModelOverrideFields are the config fields that pin an agent to a
+// specific model instead of following the company default + failover pool.
+// 任务171/A67 去模型化：these are the fields a normal employee may not set —
+// only Admin/Owner may override the company default. Listed here so the
+// service, the handler and the tests all clear the same set.
+var AgentModelOverrideFields = []string{
+	"model_id",
+	"rerank_model_id",
+	"vlm_model_id",
+	"query_understand_model_id",
+	"asr_model_id",
+	"question_suggestions.follow_ups.model_id",
+}
+
+// ClearAgentModelOverrides empties every model pin on the config so the agent
+// follows the company default model and its failover pool. Used for callers
+// that are not allowed to override models (任务171/A67): silently dropping the
+// field is safer than rejecting the whole write, and it keeps a stale override
+// from surviving an edit made through a surface that cannot show models.
+func (c *CustomAgentConfig) ClearAgentModelOverrides() {
+	if c == nil {
+		return
+	}
+	c.ModelID = ""
+	c.RerankModelID = ""
+	c.VLMModelID = ""
+	c.QueryUnderstandModelID = ""
+	c.ASRModelID = ""
+	if c.QuestionSuggestions != nil {
+		c.QuestionSuggestions.FollowUps.ModelID = ""
+	}
+}
+
+// HasAgentModelOverrides reports whether any model pin is set. Useful for
+// logging and for the editor's "advanced · model override" section state.
+func (c *CustomAgentConfig) HasAgentModelOverrides() bool {
+	if c == nil {
+		return false
+	}
+	if c.ModelID != "" || c.RerankModelID != "" || c.VLMModelID != "" ||
+		c.QueryUnderstandModelID != "" || c.ASRModelID != "" {
+		return true
+	}
+	return c.QuestionSuggestions != nil && c.QuestionSuggestions.FollowUps.ModelID != ""
 }
 
 // ResolveChatParserEngine returns the agent-configured parser engine for a
@@ -595,6 +717,9 @@ func (a *CustomAgent) EnsureDefaults() {
 	if a == nil {
 		return
 	}
+	// 任务171/A67：可见性归一。迁移给存量行填了 'department'，这里兜住空值
+	// （内置智能体与 API-key 直写路径都可能绕过服务层）。
+	a.Visibility = NormalizeAgentVisibility(a.Visibility)
 	if a.Config.QuestionSuggestions == nil {
 		a.Config.QuestionSuggestions = &QuestionSuggestionConfig{
 			Starters: StarterSuggestionConfig{

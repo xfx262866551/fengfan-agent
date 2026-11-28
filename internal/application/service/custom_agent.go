@@ -23,7 +23,116 @@ var (
 	ErrCannotModifyBuiltin = errors.New("cannot modify built-in agent basic info")
 	ErrCannotDeleteBuiltin = errors.New("cannot delete built-in agent")
 	ErrAgentNameRequired   = errors.New("agent name is required")
+	// ErrAgentVisibilityInvalid marks a visibility outside the
+	// private/department whitelist (任务171/A67).
+	ErrAgentVisibilityInvalid = errors.New("agent visibility must be private or department")
 )
+
+// 任务171/A67：可见性与模型覆盖的角色判定。
+//
+// 两条红线都只放行 Admin/Owner：
+//   - 把智能体共享到部门（否则任何员工都能往部门公共列表里刷屏）；
+//   - 给智能体钉一个具体模型（模型已收归公司统一配置并带容灾池，员工既选不动
+//     也不会选；放开等于让个人绕过公司的模型治理与配额）。
+//
+// CallerFromContext 归一化非法角色为 viewer，因此未登录/无角色的调用方天然落到
+// 「普通员工」分支，fail-closed。
+
+// callerMayShareAgentToDepartment reports whether the caller may publish an
+// agent to the whole workspace.
+func callerMayShareAgentToDepartment(ctx context.Context) bool {
+	return types.CallerFromContext(ctx).Role.HasPermission(types.TenantRoleAdmin)
+}
+
+// callerMayOverrideAgentModels reports whether the caller may pin an agent to
+// a specific model instead of following the company default + failover pool.
+func callerMayOverrideAgentModels(ctx context.Context) bool {
+	return types.CallerFromContext(ctx).Role.HasPermission(types.TenantRoleAdmin)
+}
+
+// resolveAgentVisibilityOnCreate applies the 任务171/A67 creation rules:
+//
+//   - unset → private (both employees and admins start private; publishing to
+//     the department is an explicit act);
+//   - a value outside the whitelist → ErrAgentVisibilityInvalid (400);
+//   - department from a non-admin → forbidden (403);
+//   - a synthetic API-key creator (CreatedBy == "") owns the agent at tenant
+//     level, so it stays department-visible — a private agent with no creator
+//     would be unreachable for everyone, including its admins.
+//
+// The raw string is inspected before normalization on purpose: Normalize-
+// AgentVisibility maps "" onto the department default, which would otherwise
+// turn "the caller sent nothing" into an explicit — and for a normal employee
+// forbidden — department request.
+func resolveAgentVisibilityOnCreate(ctx context.Context, requested string, createdBy string) (string, error) {
+	if createdBy == "" {
+		return types.AgentVisibilityDepartment, nil
+	}
+	raw := strings.TrimSpace(requested)
+	if raw == "" {
+		return types.AgentVisibilityPrivate, nil
+	}
+	if !types.IsValidAgentVisibility(raw) {
+		return "", ErrAgentVisibilityInvalid
+	}
+	if raw == types.AgentVisibilityDepartment && !callerMayShareAgentToDepartment(ctx) {
+		return "", werrors.NewForbiddenError("仅部门或公司管理员可将智能体共享到部门")
+	}
+	return raw, nil
+}
+
+// resolveAgentVisibilityOnUpdate applies the 任务171/A67 update rules. A nil
+// request keeps the stored value; an explicit one is validated, and moving an
+// agent into department visibility stays Admin/Owner-only. Dropping back to
+// private is always allowed — it is the safe direction.
+//
+// An explicitly empty string is treated as "keep" rather than as a department
+// request: NormalizeAgentVisibility maps "" onto the department default, and
+// honouring that here would let a caller widen visibility without meaning to.
+// The HTTP layer rejects "" outright, so this only affects direct callers.
+func resolveAgentVisibilityOnUpdate(
+	ctx context.Context, existing types.CustomAgent, requested *string,
+) (string, error) {
+	if requested == nil || strings.TrimSpace(*requested) == "" {
+		return existing.Visibility, nil
+	}
+	visibility := strings.TrimSpace(*requested)
+	if !types.IsValidAgentVisibility(visibility) {
+		return "", ErrAgentVisibilityInvalid
+	}
+	if visibility == types.AgentVisibilityDepartment && !callerMayShareAgentToDepartment(ctx) {
+		return "", werrors.NewForbiddenError("仅部门或公司管理员可将智能体共享到部门")
+	}
+	return visibility, nil
+}
+
+// ensureAgentVisibleToCaller blocks every read and write of somebody else's
+// private agent (任务171/A67). It answers ErrAgentNotFound rather than a 403
+// so the response never confirms that the agent exists — the same choice the
+// knowledge-base layer makes for a KB the caller cannot open.
+func ensureAgentVisibleToCaller(ctx context.Context, agent *types.CustomAgent) error {
+	if agent == nil {
+		return ErrAgentNotFound
+	}
+	userID, _ := types.UserIDFromContext(ctx)
+	if !agent.IsPrivateHiddenFrom(userID) {
+		return nil
+	}
+	logger.Warnf(ctx,
+		"Blocked access to private agent %s (tenant %d) by non-owner user %s",
+		agent.ID, agent.TenantID, userID)
+	return ErrAgentNotFound
+}
+
+// applyAgentModelOverridePolicy drops model pins for callers that may not set
+// them (任务171/A67 去模型化). Admins keep their explicit overrides; everyone
+// else follows the company default model and its failover pool.
+func applyAgentModelOverridePolicy(ctx context.Context, config *types.CustomAgentConfig) {
+	if config == nil || callerMayOverrideAgentModels(ctx) {
+		return
+	}
+	config.ClearAgentModelOverrides()
+}
 
 const (
 	// suggestionDefaultLimit is the fallback count when neither the caller nor
@@ -94,9 +203,22 @@ func (s *customAgentService) CreateAgent(ctx context.Context, agent *types.Custo
 	// agents. Synthetic system-{tenantID} users (X-API-Key path) leave
 	// the field empty via IsSyntheticUserID, which makes the agent
 	// tenant-owned (Admin+ only).
+	creatorID := ""
 	if uid, ok := types.UserIDFromContext(ctx); ok && !types.IsSyntheticUserID(uid) {
-		agent.CreatedBy = uid
+		creatorID = uid
 	}
+	agent.CreatedBy = creatorID
+
+	// 任务171/A67：可见性默认 private（员工草稿不再平铺进部门公共列表），
+	// 显式 department 仅 Admin/Owner 可批。
+	visibility, err := resolveAgentVisibilityOnCreate(ctx, agent.Visibility, creatorID)
+	if err != nil {
+		return nil, err
+	}
+	agent.Visibility = visibility
+
+	// 任务171/A67 去模型化：非 Admin/Owner 不允许钉具体模型，统一跟随公司默认。
+	applyAgentModelOverridePolicy(ctx, &agent.Config)
 
 	// Set timestamps
 	agent.CreatedAt = time.Now()
@@ -168,6 +290,12 @@ func (s *customAgentService) GetAgentByID(ctx context.Context, id string) (*type
 		return nil, err
 	}
 
+	// 任务171/A67：他人 private 智能体按不存在处理。这道门是问答执行入口的
+	// 唯一收口——session handler 的 resolveAgent 走的就是本方法。
+	if err := ensureAgentVisibleToCaller(ctx, agent); err != nil {
+		return nil, err
+	}
+
 	agent.EnsureDefaults()
 	return agent, nil
 }
@@ -183,6 +311,10 @@ func (s *customAgentService) GetAgentByIDAndTenant(ctx context.Context, id strin
 		if errors.Is(err, repository.ErrCustomAgentNotFound) {
 			return nil, ErrAgentNotFound
 		}
+		return nil, err
+	}
+	// 任务171/A67：private 智能体不允许跨租户/跨用户读取（含共享接收方）。
+	if err := ensureAgentVisibleToCaller(ctx, agent); err != nil {
 		return nil, err
 	}
 	agent.EnsureDefaults()
@@ -204,6 +336,17 @@ func (s *customAgentService) ListAgents(ctx context.Context) ([]*types.CustomAge
 		})
 		return nil, err
 	}
+
+	// 任务171/A67：他人 private 智能体不进列表。内置智能体恒可见。
+	callerUserID, _ := types.UserIDFromContext(ctx)
+	visible := make([]*types.CustomAgent, 0, len(allAgents))
+	for _, agent := range allAgents {
+		if agent.IsPrivateHiddenFrom(callerUserID) {
+			continue
+		}
+		visible = append(visible, agent)
+	}
+	allAgents = visible
 
 	// Track which built-in agents exist in database
 	builtinInDB := make(map[string]bool)
@@ -253,8 +396,12 @@ func (s *customAgentService) ListAgents(ctx context.Context) ([]*types.CustomAge
 // caller did not send an avatar and the stored one must survive, a pointer to
 // "" is an explicit clear. Assigning agent.Avatar unconditionally made every
 // config-only PUT erase the avatar while still answering 200.
+//
+// visibility carries the same kind of presence for 任务171/A67: nil keeps the
+// stored visibility, a non-nil value is validated and — for the department
+// value — restricted to Admin/Owner.
 func (s *customAgentService) UpdateAgent(
-	ctx context.Context, agent *types.CustomAgent, avatar *string,
+	ctx context.Context, agent *types.CustomAgent, avatar *string, visibility *string,
 ) (*types.CustomAgent, error) {
 	if agent.ID == "" {
 		logger.Error(ctx, "Agent ID is empty")
@@ -281,6 +428,11 @@ func (s *customAgentService) UpdateAgent(
 		return nil, err
 	}
 
+	// 任务171/A67：他人 private 智能体不可改（按不存在处理，不暴露存在性）。
+	if err := ensureAgentVisibleToCaller(ctx, existingAgent); err != nil {
+		return nil, err
+	}
+
 	// Cannot modify built-in status
 	if existingAgent.IsBuiltin {
 		return nil, ErrCannotModifyBuiltin
@@ -294,9 +446,16 @@ func (s *customAgentService) UpdateAgent(
 		return nil, ErrAgentNameRequired
 	}
 
+	// 任务171/A67：可见性变更（nil = 保持原值）。
+	resolvedVisibility, err := resolveAgentVisibilityOnUpdate(ctx, *existingAgent, visibility)
+	if err != nil {
+		return nil, err
+	}
+
 	// Update fields
 	existingAgent.Name = agent.Name
 	existingAgent.Description = agent.Description
+	existingAgent.Visibility = resolvedVisibility
 	// An absent avatar keeps the stored one; only a sent value replaces it.
 	if avatar != nil {
 		// Second length check, for non-HTTP callers that never pass through
@@ -312,6 +471,8 @@ func (s *customAgentService) UpdateAgent(
 	}
 	existingAgent.Config = agent.Config
 	existingAgent.Config.ArchivedReadOnly = false
+	// 任务171/A67 去模型化：非 Admin/Owner 的更新不得钉具体模型。
+	applyAgentModelOverridePolicy(ctx, &existingAgent.Config)
 	existingAgent.UpdatedAt = time.Now()
 
 	// Ensure defaults
@@ -459,6 +620,11 @@ func (s *customAgentService) DeleteAgent(ctx context.Context, id string) error {
 		return err
 	}
 
+	// 任务171/A67：他人 private 智能体不可删（按不存在处理）。
+	if err := ensureAgentVisibleToCaller(ctx, existingAgent); err != nil {
+		return err
+	}
+
 	// Cannot delete built-in agents
 	if existingAgent.IsBuiltin {
 		return ErrCannotDeleteBuiltin
@@ -507,9 +673,12 @@ func (s *customAgentService) CopyAgent(ctx context.Context, id string) (*types.C
 		Avatar:      sourceAgent.Avatar,
 		IsBuiltin:   false, // Copied agents are never built-in
 		TenantID:    tenantID,
-		Config:      sourceAgent.Config,
-		CreatedAt:   time.Now(),
-		UpdatedAt:   time.Now(),
+		// 任务171/A67：副本一律先归个人私密——即使复制的是部门共享智能体，
+		// 也不能让一次复制就往部门公共列表里塞一条。
+		Visibility: types.AgentVisibilityPrivate,
+		Config:     sourceAgent.Config,
+		CreatedAt:  time.Now(),
+		UpdatedAt:  time.Now(),
 	}
 	// The clone is owned by whoever ran the copy, not the original
 	// creator — same reasoning as CopyKnowledgeBase. Skip synthetic
@@ -520,7 +689,13 @@ func (s *customAgentService) CopyAgent(ctx context.Context, id string) (*types.C
 
 	// Ensure defaults
 	newAgent.Config.ArchivedReadOnly = false
+	// 任务171/A67 去模型化：非 Admin/Owner 复制出来的副本同样不钉具体模型。
+	applyAgentModelOverridePolicy(ctx, &newAgent.Config)
 	newAgent.EnsureDefaults()
+	newAgent.Visibility = types.AgentVisibilityPrivate
+	if newAgent.CreatedBy == "" {
+		newAgent.Visibility = types.AgentVisibilityDepartment
+	}
 
 	logger.Infof(ctx, "Copying agent, source ID: %s, new ID: %s", id, newAgent.ID)
 

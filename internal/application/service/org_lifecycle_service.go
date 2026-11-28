@@ -199,11 +199,19 @@ func relocateKBChildTenants(tx *gorm.DB, kbID string, targetTenantID uint64, now
 	return nil
 }
 
-// isSharedOrPublicAgent 判断自定义智能体是否已被共享给部门/组织。
+// isSharedOrPublicAgent 判断自定义智能体是否已被共享给部门/组织，或本身即部门公共资产。
 // 调岗与离职不得把存在有效 agent_shares 记录的智能体拖走改租户或设为只读归档，避免误伤部门存量业务。
+//
+// 任务171/A67 扩展：visibility == "department" 的智能体同样是部门公共资产——它按设计就是给
+// 全部门用的， creator 离职不该把它变成某个人的私产或拖去接收方租户，否则部门日常要用的
+// 智能体凭空消失。私人私密智能体（private）不在此列，按个人资产移交/归档。
 func isSharedOrPublicAgent(tx *gorm.DB, ag *types.CustomAgent) (bool, error) {
 	if ag == nil {
 		return false, nil
+	}
+	// 内置智能体恒为工作区资产；部门共享智能体按部门公共资产保留。
+	if ag.IsBuiltin || ag.Visibility == types.AgentVisibilityDepartment {
+		return true, nil
 	}
 	if tx.Migrator().HasTable("agent_shares") {
 		var shareCount int64

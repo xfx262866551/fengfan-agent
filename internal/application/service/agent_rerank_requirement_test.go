@@ -80,6 +80,71 @@ func TestWeKnoraAssistantTakesWorkspaceRerankModel(t *testing.T) {
 	assert.True(t, types.UsesWorkspaceModelFallback(agent))
 }
 
+// 任务171/A67 去模型化：自定义智能体同样享受空模型回退。
+// 此前这条断言的是「自定义智能体拿不到回退」——那条边界已被本任务有意移除，
+// 这里改成正反两方向：内置与自定义都能回退，唯一负对照是 nil。
+func TestUsesWorkspaceModelFallbackCoversCustomAgents(t *testing.T) {
+	require.NoError(t, types.LoadBuiltinAgentsConfig(filepath.Join("..", "..", "..", "config")))
+	builtin := types.GetBuiltinAgent(types.BuiltinSmartReasoningID, 1)
+	require.NotNil(t, builtin)
+	assert.True(t, types.UsesWorkspaceModelFallback(builtin), "built-in agents keep the fallback")
+
+	custom := &types.CustomAgent{ID: "agent-1", IsBuiltin: false}
+	assert.True(t, types.UsesWorkspaceModelFallback(custom),
+		"custom agents now inherit the workspace model defaults too (任务171/A67)")
+	assert.False(t, types.UsesWorkspaceModelFallback(nil))
+}
+
+// 任务171/A67：vlm_model_id 留空时回退公司默认 VLM，与重排模型同口径。
+func TestPickWorkspaceVLMModelID(t *testing.T) {
+	model := func(id string, typ types.ModelType, status types.ModelStatus, isDefault bool) *types.Model {
+		return &types.Model{ID: id, Type: typ, Status: status, IsDefault: isDefault}
+	}
+	active := types.ModelStatusActive
+	tests := []struct {
+		name   string
+		models []*types.Model
+		want   string
+	}{
+		{name: "no models", want: ""},
+		{
+			name: "default VLM wins over an earlier one",
+			models: []*types.Model{
+				model("first", types.ModelTypeVLLM, active, false),
+				model("default", types.ModelTypeVLLM, active, true),
+			},
+			want: "default",
+		},
+		{
+			name: "first active VLM when none is default",
+			models: []*types.Model{
+				model("vlm-a", types.ModelTypeVLLM, active, false),
+				model("vlm-b", types.ModelTypeVLLM, active, false),
+			},
+			want: "vlm-a",
+		},
+		{
+			name: "a rerank model is not a VLM",
+			models: []*types.Model{
+				model("rerank-only", types.ModelTypeRerank, active, true),
+			},
+			want: "",
+		},
+		{
+			name: "a non-active VLM is skipped",
+			models: []*types.Model{
+				model("downloading", types.ModelTypeVLLM, types.ModelStatusDownloading, true),
+			},
+			want: "",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, pickWorkspaceVLMModelID(tc.models))
+		})
+	}
+}
+
 func TestPickWorkspaceRerankModelID(t *testing.T) {
 	model := func(id string, typ types.ModelType, status types.ModelStatus, isDefault bool) *types.Model {
 		return &types.Model{ID: id, Type: typ, Status: status, IsDefault: isDefault}

@@ -136,6 +136,22 @@
             </div>
           </div>
 
+          <!-- 可见范围（任务171/A67）：仅自己可见 / 部门共享。内置智能体恒全局可见；
+               普通员工只能建私密智能体，后端对显式 department 返 403。 -->
+          <div v-if="!isBuiltinAgent" class="setting-row" data-agent-field="visibility">
+            <div class="setting-info">
+              <label>{{ $t('agentEditor.visibility.label') }}</label>
+              <p class="desc">{{ $t('agentEditor.visibility.desc') }}</p>
+            </div>
+            <div class="setting-control">
+              <t-select v-if="canShareAgentToDepartment" v-model="agentVisibility"
+                :options="agentVisibilityOptions" class="agent-visibility-select" />
+              <t-tag v-else theme="default" variant="light">
+                {{ $t('agentEditor.visibility.private') }}
+              </t-tag>
+            </div>
+          </div>
+
           <!-- 长期记忆。留在基础信息这一组而不是「多轮对话」，是因为它与
                多轮历史窗口无关，且智能推理恰恰是最需要这个开关的模式。
                这个开关只能"关"：空间或个人设置关闭时，这里打开也不生效。 -->
@@ -569,9 +585,37 @@
           <p class="section-description">{{ $t('agent.editor.modelConfigDesc') }}</p>
         </div>
 
+        <!-- 任务171/A67 去模型化：普通员工完全不选模型，跟随公司默认与容灾池。
+             后端同样会清空非 Admin/Owner 提交的模型 ID，这里只是不让用户做无用功。 -->
+        <t-alert v-if="!canOverrideAgentModels" theme="info" class="model-follow-company-alert">
+          <template #message>
+            <span data-agent-field="model_follow_company">
+              {{ $t('agentEditor.modelOverride.followCompanyNotice') }}
+            </span>
+          </template>
+        </t-alert>
+
+        <!-- 管理员才有的「高级 · 模型覆盖」：默认折叠，留空即跟随公司默认。 -->
+        <div v-else class="model-override-panel">
+          <button type="button" class="model-override-panel__toggle"
+            :aria-expanded="modelOverridePanelOpen" @click="modelOverridePanelOpen = !modelOverridePanelOpen">
+            <t-icon :name="modelOverridePanelOpen ? 'chevron-down' : 'chevron-right'" size="16px" />
+            <span class="model-override-panel__title">
+              {{ $t('agentEditor.modelOverride.title') }}
+            </span>
+            <span class="model-override-panel__hint">
+              {{ $t('agentEditor.modelOverride.followDefault') }}
+            </span>
+            <t-tag v-if="hasAgentModelOverrides" theme="warning" variant="light" size="small">
+              {{ $t('agentEditor.modelOverride.overridden') }}
+            </t-tag>
+          </button>
+        </div>
+
         <div class="settings-group">
           <!-- 模型选择 -->
           <div
+            v-if="canOverrideAgentModels && modelOverridePanelOpen"
             class="setting-row"
             data-guide="agent-create-model"
             data-agent-field="summary_model"
@@ -580,6 +624,7 @@
             <div class="setting-info">
               <label>{{ $t('agent.editor.model') }} <span class="required">*</span></label>
               <p class="desc">{{ $t('agentEditor.desc.model') }}</p>
+              <p class="desc">{{ $t('agentEditor.modelOverride.modelDesc') }}</p>
             </div>
             <div class="setting-control">
               <ModelSelector model-type="KnowledgeQA" :selected-model-id="formData.config.model_id"
@@ -665,7 +710,7 @@
 
           <!-- ReRank 模型（启用知识库或 search_knowledge 工具时显示） -->
           <div
-            v-if="showRerankModelField"
+            v-if="canOverrideAgentModels && modelOverridePanelOpen && showRerankModelField"
             class="setting-row"
             data-agent-field="rerank_model"
             :class="{ 'setting-row--field-highlight': highlightedField === 'rerank_model' }"
@@ -695,7 +740,7 @@
 
           <!-- 问题理解模型（多轮改写时，留空则复用主对话模型） -->
           <div
-            v-if="!isAgentMode && formData.config.multi_turn_enabled && formData.config.enable_rewrite"
+            v-if="canOverrideAgentModels && modelOverridePanelOpen && !isAgentMode && formData.config.multi_turn_enabled && formData.config.enable_rewrite"
             class="setting-row">
             <div class="setting-info">
               <label>{{ $t('agent.editor.queryUnderstandModel') }}</label>
@@ -763,9 +808,10 @@
           </div>
 
           <!-- VLM 模型（图片上传启用时） -->
-          <div v-if="formData.config.image_upload_enabled" class="setting-row">
+          <div v-if="canOverrideAgentModels && modelOverridePanelOpen && formData.config.image_upload_enabled"
+            class="setting-row">
             <div class="setting-info">
-              <label>{{ $t('agentEditor.imageUpload.vlmModel') }} <span class="required">*</span></label>
+              <label>{{ $t('agentEditor.imageUpload.vlmModel') }}</label>
               <p class="desc">{{ $t('agentEditor.imageUpload.vlmModelDesc') }}</p>
             </div>
             <div class="setting-control">
@@ -840,7 +886,8 @@
           </div>
 
           <!-- ASR 模型（音频上传启用时） -->
-          <div v-if="formData.config.audio_upload_enabled" class="setting-row">
+          <div v-if="canOverrideAgentModels && modelOverridePanelOpen && formData.config.audio_upload_enabled"
+            class="setting-row">
             <div class="setting-info">
               <label>{{ $t('agentEditor.audioUpload.asrModel') }}</label>
               <p class="desc">{{ $t('agentEditor.audioUpload.asrModelDesc') }}</p>
@@ -1057,7 +1104,7 @@
               </div>
             </div>
 
-            <div v-if="formData.config.question_suggestions.follow_ups.mode !== 'knowledge'"
+            <div v-if="canOverrideAgentModels && modelOverridePanelOpen && formData.config.question_suggestions.follow_ups.mode !== 'knowledge'"
               class="setting-row">
               <div class="setting-info">
                 <label>{{ $t('agentEditor.questionSuggestions.model') }}</label>
@@ -2198,6 +2245,41 @@ const canEnableSkills = computed(() =>
 );
 const canInstallSkills = computed(() => authStore.hasRole('admin'));
 
+// 任务171/A67：模型覆盖与「部门共享」可见性都只放行 Admin/Owner。
+// 模型自任务147 起收归公司统一配置并带容灾池，普通员工既选不动也不会选；
+// 部门共享列表同理——否则任何员工都能往公共列表里刷屏。
+// 与后端 custom_agent.go 的 callerMayOverrideAgentModels /
+// callerMayShareAgentToDepartment 同口径（后端才是最终判据）。
+const canOverrideAgentModels = computed(() =>
+  authStore.hasRole('admin') || authStore.isCompanyAdmin === true,
+);
+const canShareAgentToDepartment = computed(() => canOverrideAgentModels.value);
+
+// 「高级 · 模型覆盖」默认折叠；已有覆盖时自动展开，避免用户看不到自己
+// 已经钉上的模型而重复配置。
+const modelOverridePanelOpen = ref(false);
+const hasAgentModelOverrides = computed(() => {
+  const c = formData.value?.config;
+  if (!c) return false;
+  if (c.model_id || c.rerank_model_id || c.vlm_model_id || c.asr_model_id || c.query_understand_model_id) {
+    return true;
+  }
+  return !!c.question_suggestions?.follow_ups?.model_id;
+});
+
+// 可见范围：private = 仅自己可见；department = 部门共享。
+// 内置智能体不参与（恒全局可见），后端对非 Admin/Owner 传 department 返 403。
+const agentVisibility = computed({
+  get: () => (formData.value?.visibility || 'private') as 'private' | 'department',
+  set: (val: 'private' | 'department') => {
+    if (formData.value) formData.value.visibility = val;
+  },
+});
+const agentVisibilityOptions = computed(() => [
+  { value: 'private', label: t('agentEditor.visibility.private') },
+  { value: 'department', label: t('agentEditor.visibility.department') },
+]);
+
 type CatalogSkillRow = SkillCatalogItem & {
   installed: boolean
   selectable: boolean
@@ -2912,6 +2994,8 @@ const defaultFormData = {
   name: '',
   description: '',
   is_builtin: false,
+  // 任务171/A67：新建默认个人私密。共享到部门是显式动作，且仅 Admin/Owner 可选。
+  visibility: 'private' as 'private' | 'department',
   config: {
     // 基础设置
     agent_mode: 'smart-reasoning' as 'quick-answer' | 'smart-reasoning',
@@ -3051,6 +3135,10 @@ const removeStarterSuggestion = (index: number) => {
 
 const applyDefaultModelsIfEmpty = () => {
   if (props.mode !== 'create' || !formData.value) return
+  // 任务171/A67 去模型化：模型已收归公司统一配置并带容灾池。普通员工看不到
+  // 模型选择器，也不能在这里被偷偷填上具体模型 ID——必须原样留空落库，
+  // 让运行时跟随公司默认。只有 Admin/Owner 打开「高级 · 模型覆盖」时才预填。
+  if (!canOverrideAgentModels.value) return
   const chatModelId = selectInitialModelId(allModels.value, 'KnowledgeQA')
   const rerankModelId = selectInitialModelId(allModels.value, 'Rerank')
   const vlmModelId = selectInitialModelId(allModels.value, 'VLLM')
@@ -3729,6 +3817,15 @@ watch(() => props.visible, async (val) => {
       isInitializing.value = true;
       agentData.config = hydrateAgentPromptRefs(agentData.config, promptTemplates.value);
       formData.value = agentData;
+      // 任务171/A67：存量行（迁移写入的默认值）一定是 'department'；接口万一没回
+      // 这个字段时按 department 归一，与后端 EnsureDefaults 同口径。绝不能默认成
+      // private——那会让一个部门共享智能体在下次保存时静默变成个人私密。
+      if (!agentData.visibility) agentData.visibility = 'department';
+      // 没有共享权的人看到的是只读「仅自己可见」标签，保存时也就按 private 发，
+      // 与界面一致；否则后端会对 department 返 403，用户拿到一句看不懂的拒绝。
+      if (!canShareAgentToDepartment.value) agentData.visibility = 'private';
+      // 已有模型覆盖时展开「高级 · 模型覆盖」，避免用户看不到自己钉上的模型。
+      if (hasAgentModelOverrides.value) modelOverridePanelOpen.value = true;
       if (agentData.config.max_iterations > 1) {
         lastFiniteMaxIterations.value = agentData.config.max_iterations;
       }
@@ -5390,6 +5487,48 @@ const handleSave = async () => {
   &:last-child {
     border-bottom: none;
   }
+
+/* 任务171/A67 去模型化：普通员工看不到模型选择器时的一条清爽说明。 */
+.model-follow-company-alert {
+  margin: 0 0 16px;
+}
+
+/* 「高级 · 模型覆盖」折叠面板头（仅 Admin/Owner 可见）。 */
+.model-override-panel {
+  margin: 0 0 8px;
+
+  &__toggle {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid var(--td-component-stroke);
+    border-radius: var(--td-radius-default);
+    background: var(--td-bg-color-container);
+    color: var(--td-text-color-primary);
+    cursor: pointer;
+    font-size: var(--app-text-base);
+    text-align: left;
+
+    &:hover {
+      border-color: var(--td-brand-color);
+    }
+  }
+
+  &__title {
+    font-weight: 600;
+  }
+
+  &__hint {
+    color: var(--td-text-color-secondary);
+    font-size: var(--app-text-sm);
+  }
+}
+
+.agent-visibility-select {
+  width: 200px;
+}
 
   &.setting-row-vertical {
     flex-direction: column;

@@ -128,12 +128,15 @@ func TestOrgLifecycleOffboardTransferAndInstantRevocation(t *testing.T) {
 		Title:           "交接文档",
 		Source:          "upload",
 	}).Error)
+	// 任务171/A67：显式 private —— 存量/新建智能体现在默认 department（部门公共
+	// 资产，离职也留在原部门），要测「个人资产随离职移交」必须把可见性写明。
 	require.NoError(t, h.db.Create(&types.CustomAgent{
-		ID:        "agent-emp-a",
-		Name:      "A的助手",
-		TenantID:  11,
-		CreatedBy: "emp-a",
-		IsBuiltin: false,
+		ID:         "agent-emp-a",
+		Name:       "A的助手",
+		TenantID:   11,
+		CreatedBy:  "emp-a",
+		IsBuiltin:  false,
+		Visibility: types.AgentVisibilityPrivate,
 	}).Error)
 
 	uidA := "emp-a"
@@ -249,6 +252,8 @@ func TestOrgLifecycleOffboardArchiveReadOnlyAndGuards(t *testing.T) {
 	}).Error)
 	require.NoError(t, h.db.Create(&types.CustomAgent{
 		ID: "ag-archive", Name: "我的智能体", TenantID: 11, CreatedBy: "emp-a", IsBuiltin: false,
+		// 任务171/A67：个人私密资产才走归档；department 资产会留在部门里。
+		Visibility: types.AgentVisibilityPrivate,
 	}).Error)
 
 	res, err := h.svc.OffboardMember(ctx, adminCaller, "emp-a", &types.OffboardMemberRequest{
@@ -273,10 +278,53 @@ func TestOrgLifecycleOffboardArchiveReadOnlyAndGuards(t *testing.T) {
 	// 归档只读智能体禁止再修改或删除
 	agSvc := NewCustomAgentService(repository.NewCustomAgentRepository(h.db), nil, nil, nil, nil, nil, nil, nil)
 	rootCtx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(1))
-	_, updErr := agSvc.UpdateAgent(rootCtx, &types.CustomAgent{ID: "ag-archive", Name: "改名"}, nil)
+	_, updErr := agSvc.UpdateAgent(rootCtx, &types.CustomAgent{ID: "ag-archive", Name: "改名"}, nil, nil)
 	requireForbiddenError(t, updErr)
 	delErr := agSvc.DeleteAgent(rootCtx, "ag-archive")
 	requireForbiddenError(t, delErr)
+}
+
+// 任务171/A67：可见性决定离职时智能体的去向。
+//   - department（部门公共资产）：留在原部门，created_by 移交接收人，不进
+//     TransferredAgentIDs / ArchivedAgentIDs；
+//   - private（个人资产）：随策略移交或归档（由其它用例覆盖）。
+//
+// 这条是「存量智能体迁移后默认 department」的直接后果：一个全部门都在用的
+// 助手不该因为创建者离职就从部门里消失。
+func TestOrgLifecycleKeepsDepartmentAgentsInPlaceOnOffboard(t *testing.T) {
+	h := newLifecycleHarness(t)
+	ctx := context.Background()
+
+	require.NoError(t, h.db.Create(&types.CustomAgent{
+		ID: "ag-dept-asset", Name: "部门制度助手", TenantID: 11, CreatedBy: "emp-a",
+		Visibility: types.AgentVisibilityDepartment,
+	}).Error)
+	require.NoError(t, h.db.Create(&types.CustomAgent{
+		ID: "ag-personal", Name: "我的草稿助手", TenantID: 11, CreatedBy: "emp-a",
+		Visibility: types.AgentVisibilityPrivate,
+	}).Error)
+
+	caller := types.Caller{TenantID: 1, UserID: "admin-1", Role: types.TenantRoleOwner}
+	res, err := h.svc.OffboardMember(ctx, caller, "emp-a", &types.OffboardMemberRequest{
+		AssetStrategy: types.OffboardAssetStrategyTransfer,
+		TargetUserID:  "emp-b",
+		Reason:        "任务171验证",
+	})
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"ag-personal"}, res.TransferredAgentIDs,
+		"only the personal agent follows its owner")
+	assert.Contains(t, res.PreservedAgentIDs, "ag-dept-asset",
+		"a department agent is workspace property and stays put")
+
+	var kept types.CustomAgent
+	require.NoError(t, h.db.Where("id = ?", "ag-dept-asset").First(&kept).Error)
+	assert.Equal(t, uint64(11), kept.TenantID, "department agent must not be relocated")
+	// 接收人 emp-b 不在该智能体所属租户 11，按既有语义 created_by 置空（只把
+	// 所有权交给同部门的接收人）；关键是智能体本身留在部门、未被归档。
+	assert.Empty(t, kept.CreatedBy, "a cross-department recipient does not take ownership")
+	assert.False(t, kept.Config.ArchivedReadOnly, "a department agent is not archived on its creator's exit")
+	assert.Equal(t, types.AgentVisibilityDepartment, kept.Visibility)
 }
 
 func TestOrgLifecycleTransferDepartmentRevokesOrKeepsGrants(t *testing.T) {
@@ -486,11 +534,15 @@ func TestOrgLifecyclePreservesSharedAgentsAndRelocatesWikiTables(t *testing.T) {
 	require.NoError(t, h.db.Exec(`INSERT INTO wiki_page_revisions (id, tenant_id, knowledge_base_id, page_id, slug, version) VALUES ('wpr-1', 11, 'kb-wiki', 'wp-1', 'home', 1)`).Error)
 
 	// Shared dept agent vs unshared personal agent
+	// 任务171/A67：部门共享资产（有 agent_shares 行，且可见性就是 department）
+	// 与个人私密资产分道扬镳——前者留在原部门，后者随调岗搬走。
 	require.NoError(t, h.db.Create(&types.CustomAgent{
 		ID: "ag-shared", Name: "部门共享助手", TenantID: 11, CreatedBy: "emp-a",
+		Visibility: types.AgentVisibilityDepartment,
 	}).Error)
 	require.NoError(t, h.db.Create(&types.CustomAgent{
 		ID: "ag-private", Name: "个人私有助手", TenantID: 11, CreatedBy: "emp-a",
+		Visibility: types.AgentVisibilityPrivate,
 	}).Error)
 	require.NoError(t, h.db.Exec(`INSERT INTO agent_shares (id, agent_id, source_tenant_id, organization_id, shared_by_user_id, permission) VALUES ('sh-1', 'ag-shared', 11, 'org-1', 'emp-a', 'viewer')`).Error)
 
@@ -566,9 +618,11 @@ func TestOrgLifecycleCustomAgentWithDefaultRunnableByViewerAndSoftDeletedShare(t
 	// Unshared custom agents with default runnable_by_viewer = 1 + a soft-deleted share row
 	require.NoError(t, h.db.Create(&types.CustomAgent{
 		ID: "ag-default-move", Name: "默认可运行迁移助手", TenantID: 11, CreatedBy: "emp-a",
+		Visibility: types.AgentVisibilityPrivate,
 	}).Error)
 	require.NoError(t, h.db.Create(&types.CustomAgent{
 		ID: "ag-default-archive", Name: "默认可运行归档助手", TenantID: 11, CreatedBy: "emp-a",
+		Visibility: types.AgentVisibilityPrivate,
 	}).Error)
 	require.NoError(t, h.db.Exec(`
 		INSERT INTO agent_shares (id, agent_id, source_tenant_id, organization_id, shared_by_user_id, permission, deleted_at)
@@ -602,6 +656,7 @@ func TestOrgLifecycleCustomAgentWithDefaultRunnableByViewerAndSoftDeletedShare(t
 	// 3. Offboard archive sets dept-mgr's default runnable_by_viewer=1 agent to read-only under root 1.
 	require.NoError(t, h.db.Create(&types.CustomAgent{
 		ID: "ag-mgr-archive", Name: "主管离职归档助手", TenantID: 11, CreatedBy: "dept-mgr",
+		Visibility: types.AgentVisibilityPrivate,
 	}).Error)
 	offArchive, err := h.svc.OffboardMember(ctx, adminCaller, "dept-mgr", &types.OffboardMemberRequest{
 		AssetStrategy: types.OffboardAssetStrategyArchive,

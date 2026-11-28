@@ -1666,6 +1666,19 @@ export default {
   },
   agentEditor: {
     builtinHint: '這是內建智慧代理，名稱和描述不可修改，但可以調整設定參數',
+    visibility: {
+      label: '可見範圍',
+      desc: '「僅自己可見」的智慧代理不會出現在同事的列表裡；「部門共享」則全部門成員都能看到和使用',
+      private: '僅自己可見',
+      department: '部門共享',
+    },
+    modelOverride: {
+      title: '進階 · 模型覆寫',
+      followDefault: '留空跟隨公司預設',
+      overridden: '已覆寫',
+      modelDesc: '留空表示跟隨公司預設對話模型與容錯池；僅在需要為這個智慧代理單獨指定模型時填寫',
+      followCompanyNotice: '模型由公司統一設定並自動容錯，無需手動選擇',
+    },
     fileTypes: {
       label: '支援的檔案類型',
       desc: '限制可選擇的檔案類型，留空表示支援所有類型',

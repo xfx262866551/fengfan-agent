@@ -229,6 +229,15 @@
                     <t-tag v-if="!agent.isMine && agent.disabled_by_me" theme="default" size="small"
                       class="disabled-badge">{{
                         $t('agent.disabled') }}</t-tag>
+                    <!-- 任务171/A67：个人私密 / 部门共享徽标。内置智能体恒全局可见，不标。 -->
+                    <t-tag v-if="!agent.is_builtin && agent.visibility === 'private'" theme="warning"
+                      variant="light" size="small" class="visibility-badge">
+                      {{ $t('agentEditor.visibility.private') }}
+                    </t-tag>
+                    <t-tag v-else-if="!agent.is_builtin && agent.visibility === 'department'" theme="success"
+                      variant="light" size="small" class="visibility-badge">
+                      {{ $t('agentEditor.visibility.department') }}
+                    </t-tag>
                     <t-tooltip
                       :content="agent.config?.agent_mode === 'smart-reasoning' ? $t('agent.mode.agent') : $t('agent.mode.normal')"
                       placement="top">
@@ -394,6 +403,15 @@
                   <div class="feature-badges">
                     <t-tag v-if="agent.disabled_by_me" theme="default" size="small" class="disabled-badge">{{
                       $t('agent.disabled') }}</t-tag>
+                    <!-- 任务171/A67：个人私密 / 部门共享徽标。内置智能体恒全局可见，不标。 -->
+                    <t-tag v-if="!agent.is_builtin && agent.visibility === 'private'" theme="warning"
+                      variant="light" size="small" class="visibility-badge">
+                      {{ $t('agentEditor.visibility.private') }}
+                    </t-tag>
+                    <t-tag v-else-if="!agent.is_builtin && agent.visibility === 'department'" theme="success"
+                      variant="light" size="small" class="visibility-badge">
+                      {{ $t('agentEditor.visibility.department') }}
+                    </t-tag>
                     <t-tooltip
                       :content="agent.config?.agent_mode === 'smart-reasoning' ? $t('agent.mode.agent') : $t('agent.mode.normal')"
                       placement="top">
@@ -529,6 +547,11 @@
                   <div class="feature-badges">
                     <t-tag v-if="shared.disabled_by_me" theme="default" size="small" class="disabled-badge">{{
                       $t('agent.disabled') }}</t-tag>
+                    <!-- 任务171/A67：共享来的智能体必然是部门共享资产（private 禁止跨组织共享）。 -->
+                    <t-tag v-if="shared.agent && !shared.agent.is_builtin && shared.agent.visibility === 'department'"
+                      theme="success" variant="light" size="small" class="visibility-badge">
+                      {{ $t('agentEditor.visibility.department') }}
+                    </t-tag>
                     <t-tooltip
                       :content="shared.agent?.config?.agent_mode === 'smart-reasoning' ? $t('agent.mode.agent') : $t('agent.mode.normal')"
                       placement="top">

@@ -8485,6 +8485,19 @@ export default {
   },
   agentEditor: {
     builtinHint: 'This is a built-in agent. Name and description cannot be modified, but configuration parameters can be adjusted.',
+    visibility: {
+      label: 'Visibility',
+      desc: 'An "Only me" agent never shows up in the list of any other member; "Shared with workspace" makes it available to every workspace member.',
+      private: 'Only me',
+      department: 'Shared with workspace',
+    },
+    modelOverride: {
+      title: 'Advanced · Model override',
+      followDefault: 'Leave empty to follow the company default',
+      overridden: 'Overridden',
+      modelDesc: 'Empty means "follow the company default chat model and its failover pool". Fill it in only when this agent needs its own model.',
+      followCompanyNotice: 'Models are configured centrally by the company with automatic failover — no manual selection needed.',
+    },
     navGroups: {
       basic: 'Basics',
       knowledge: 'Knowledge & Retrieval',

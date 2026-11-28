@@ -159,8 +159,24 @@ func (s *sessionService) AgentQA(
 	}
 
 	// Set VLM model ID for tool result image analysis (runtime-only field)
-	if req.CustomAgent != nil && req.CustomAgent.Config.VLMModelID != "" {
-		agentConfig.VLMModelID = req.CustomAgent.Config.VLMModelID
+	//
+	// 任务171/A67 去模型化：vlm_model_id 留空时回退公司默认 VLM（与对话/重排
+	// 模型同一口径）。显式配置仍然优先；公司也没有默认 VLM 时保持为空，
+	// 由 agent_service 按「无识图能力」继续跑，不阻断问答。
+	if req.CustomAgent != nil {
+		if req.CustomAgent.Config.VLMModelID != "" {
+			agentConfig.VLMModelID = req.CustomAgent.Config.VLMModelID
+		} else if req.CustomAgent.Config.ImageUploadEnabled ||
+			req.CustomAgent.Config.AttachmentImageUnderstanding {
+			if vlmID, vlmErr := s.pickWorkspaceVLMModelID(ctx); vlmErr != nil {
+				logger.Warnf(ctx, "Failed to resolve workspace default VLM for agent %s: %v",
+					req.CustomAgent.ID, vlmErr)
+			} else if vlmID != "" {
+				agentConfig.VLMModelID = vlmID
+				logger.Infof(ctx, "Agent %s has no vlm_model_id, using workspace default VLM %s",
+					req.CustomAgent.ID, vlmID)
+			}
+		}
 	}
 
 	// Resolve model ID using shared helper (AgentQA requires a model, so error if not found)
@@ -174,19 +190,19 @@ func (s *sessionService) AgentQA(
 	if err != nil {
 		return err
 	}
-	// 任务83/A64⑦：内置智能体（builtin-*）没有自己的 model_id 时，
-	// resolveChatModelID 已按「DefaultFor → is_default → 第一个可用」兜底，
-	// 这里只补一条日志，便于排查「为什么用的是这个模型」。
+	// 任务83/A64⑦ + 任务171/A67：内置智能体与自定义智能体都可以没有自己的
+	// model_id——resolveChatModelID 已按「DefaultFor → is_default → 第一个可用」
+	// 兜底，这里只补一条日志，便于排查「为什么用的是这个模型」。
 	if rb := req.CustomAgent; types.UsesWorkspaceModelFallback(rb) && rb.Config.ModelID == "" {
-		logger.Infof(ctx, "Built-in agent %s has no model_id, using workspace default chat model %s",
+		logger.Infof(ctx, "Agent %s has no model_id, using workspace default chat model %s",
 			rb.ID, effectiveModelID)
 	}
 	if effectiveModelID == "" {
 		// 兜底链也拿不到模型（例如公司把模型全删了）。给用户一句可执行的提示，
 		// 而不是让 agent 带着空模型继续跑。
 		if types.UsesWorkspaceModelFallback(req.CustomAgent) {
-			logger.Warnf(ctx, "No usable chat model for built-in agent %s (workspace has no active chat model)", req.CustomAgent.ID)
-			return errors.New("no chat model is available for the built-in agent: 尚未配置可用的对话模型，请联系管理员配置模型")
+			logger.Warnf(ctx, "No usable chat model for agent %s (workspace has no active chat model)", req.CustomAgent.ID)
+			return errors.New("no chat model is available for the agent: 尚未配置可用的对话模型，请联系管理员配置模型")
 		}
 		logger.Warnf(ctx, "No summary model configured for custom agent %s", req.CustomAgent.ID)
 		return errors.New("summary model (model_id) is not configured in custom agent settings")
@@ -228,32 +244,27 @@ func (s *sessionService) AgentQA(
 	// must not force users to configure an otherwise-unused rerank model.
 	var rerankModel rerank.Reranker
 	if agentRequiresRerankModel(req.CustomAgent) {
-		// Rerank model is resolved purely from the agent config now.
-		// We used to fall back to ConversationConfig.RerankModelID at
-		// the tenant level, but that path encouraged "leave rerank
-		// blank on the agent and inherit silently" which made debugging
-		// retrieval quality a guessing game across tenant settings vs
-		// agent settings. Forcing the agent to declare its own rerank
-		// model puts the configuration where the user actually edits
-		// the agent. If a Wiki-only agent doesn't need reranking,
-		// agentRequiresRerankModel() below already lets it pass.
+		// Rerank model is resolved from the agent config first; an empty value
+		// now means "follow the workspace default" (任务171/A67 去模型化) rather
+		// than a hard error. The old strict behaviour — forcing every agent to
+		// declare its own rerank model — existed because "inherit silently" made
+		// retrieval quality a guessing game across tenant vs agent settings; that
+		// trade-off flipped once models became centrally managed with a failover
+		// pool. A Wiki-only agent that doesn't need reranking still passes via
+		// agentRequiresRerankModel() above.
 		rerankModelID := req.CustomAgent.Config.RerankModelID
-		if rerankModelID == "" && types.UsesWorkspaceModelFallback(req.CustomAgent) {
-			// Nobody can set a rerank model on an internal agent, so it takes
-			// the workspace's; search_knowledge keeps retrieval order without one.
+		if rerankModelID == "" {
 			models, listErr := s.modelService.ListModels(ctx)
 			if listErr != nil {
-				logger.Warnf(ctx, "Failed to list models for internal agent %s rerank fallback: %v",
+				logger.Warnf(ctx, "Failed to list models for agent %s rerank fallback: %v",
 					req.CustomAgent.ID, listErr)
 			}
 			rerankModelID = pickWorkspaceRerankModelID(models)
 			if rerankModelID == "" {
-				logger.Infof(ctx, "No rerank model in the workspace, internal agent %s searches without reranking",
+				// 公司也没有重排模型：不阻断问答，search_knowledge 会按检索序返回。
+				logger.Infof(ctx, "No rerank model in the workspace, agent %s searches without reranking",
 					req.CustomAgent.ID)
 			}
-		} else if rerankModelID == "" {
-			logger.Warnf(ctx, "No rerank model configured for custom agent %s, but knowledge_search tool is enabled", req.CustomAgent.ID)
-			return errors.New("rerank model is not configured: please set rerank_model_id on the agent")
 		}
 
 		if rerankModelID != "" {

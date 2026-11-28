@@ -8,6 +8,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/agent/tools"
 	"github.com/Tencent/WeKnora/internal/application/repository"
+	werrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -69,6 +70,16 @@ func pickWorkspaceRerankModelID(models []*types.Model) string {
 	return ""
 }
 
+// pickWorkspaceVLMModelID 任务171/A67：vlm_model_id 留空时选公司默认 VLM
+// （DefaultFor → is_default → 第一个可用）。与 pickWorkspaceRerankModelID 同口径；
+// 取不到时返回空串，由调用方按「无识图能力」继续，不阻断问答。
+func pickWorkspaceVLMModelID(models []*types.Model) string {
+	if model := types.PickDefaultModel(models, types.ModelTypeVLLM); model != nil {
+		return model.ID
+	}
+	return ""
+}
+
 // isBuiltinAgent guards sharing. Shares of built-in agents created before
 // ErrBuiltinAgentNotShareable are hidden from receivers and never resolved,
 // since the ID collides with the receiver's own built-in agent; the source
@@ -119,6 +130,9 @@ type agentShareService struct {
 	userRepo              interfaces.UserRepository
 	webSearchProviderRepo interfaces.WebSearchProviderRepository
 	kbRepo                interfaces.KnowledgeBaseRepository
+	// modelService 任务171/A67：共享前判断空模型 ID 的智能体能否在公司/空间
+	// 里解析到默认模型。nil 时跳过该判断（部分装配的测试）。
+	modelService interfaces.ModelService
 }
 
 // NewAgentShareService creates a new agent share service
@@ -130,6 +144,7 @@ func NewAgentShareService(
 	userRepo interfaces.UserRepository,
 	webSearchProviderRepo interfaces.WebSearchProviderRepository,
 	kbRepo interfaces.KnowledgeBaseRepository,
+	modelService interfaces.ModelService,
 ) interfaces.AgentShareService {
 	return &agentShareService{
 		shareRepo:             shareRepo,
@@ -139,7 +154,45 @@ func NewAgentShareService(
 		userRepo:              userRepo,
 		webSearchProviderRepo: webSearchProviderRepo,
 		kbRepo:                kbRepo,
+		modelService:          modelService,
 	}
+}
+
+// checkAgentModelsResolvableForShare 任务171/A67：智能体的模型 ID 可以为空
+// （去模型化，空值 = 跟随公司默认模型与容灾池）。共享给外部组织时，接收方跑在
+// 源租户的工作区里，所以只要源租户还解析得出默认对话模型（以及启用检索时的
+// 重排模型）就放行；两者皆无才报 ErrAgentNotConfigured——否则等于把一个跑不起来
+// 的智能体共享出去。
+func checkAgentModelsResolvableForShare(
+	ctx context.Context, modelService interfaces.ModelService, agent *types.CustomAgent,
+) error {
+	if agent == nil || modelService == nil {
+		return nil
+	}
+	chatModelID := agent.Config.ModelID
+	rerankModelID := agent.Config.RerankModelID
+	if chatModelID != "" && (!agentRequiresRerankModel(agent) || rerankModelID != "") {
+		// 两类模型都已显式钉好，无需再看公司默认。
+		return nil
+	}
+	// 模型的归属租户是智能体自己的租户（共享智能体跑在源工作区）。
+	modelCtx := types.WithExecutionTenant(ctx, agent.TenantID)
+	if chatModelID == "" {
+		model, err := modelService.GetChatModel(modelCtx, "")
+		if err != nil || model == nil {
+			return ErrAgentNotConfigured
+		}
+	}
+	if agentRequiresRerankModel(agent) && rerankModelID == "" {
+		models, err := modelService.ListModels(modelCtx)
+		if err != nil {
+			return ErrAgentNotConfigured
+		}
+		if pickWorkspaceRerankModelID(models) == "" {
+			return ErrAgentNotConfigured
+		}
+	}
+	return nil
 }
 
 func (s *agentShareService) sharedAgentInfo(
@@ -214,15 +267,21 @@ func (s *agentShareService) ShareAgent(ctx context.Context, agentID string, orgI
 	if isBuiltinAgent(agent) {
 		return nil, ErrBuiltinAgentNotShareable
 	}
+	// 任务171/A67：private 智能体是创建者的个人资产，不跨组织共享。想共享
+	// 必须先由 Admin/Owner 把它转成 department——那时它已经是部门共识资产，
+	// 共享决策由有权限的人做出，而不是由个人草稿的持有人做出。
+	if agent.Visibility == types.AgentVisibilityPrivate {
+		return nil, werrors.NewForbiddenError("个人私密智能体不可跨组织共享，请先转为部门共享")
+	}
 	if err := checkAgentKBScopeShareable(ctx, s.kbRepo.GetKnowledgeBaseByIDs, nil, agent, userID); err != nil {
 		return nil, err
 	}
 
-	if agent.Config.ModelID == "" {
-		return nil, ErrAgentNotConfigured
-	}
-	if agentRequiresRerankModel(agent) && agent.Config.RerankModelID == "" {
-		return nil, ErrAgentNotConfigured
+	// 任务171/A67 去模型化：空 model_id / rerank_model_id 不再是「未配置」——
+	// 智能体可以跟随公司默认模型与容灾池运行。只有公司/空间里连默认模型都没有
+	// 时，共享出去才会让接收方拿到一个跑不起来的智能体，那才拒绝。
+	if err := checkAgentModelsResolvableForShare(ctx, s.modelService, agent); err != nil {
+		return nil, err
 	}
 
 	_, err = s.orgRepo.GetByID(ctx, orgID)

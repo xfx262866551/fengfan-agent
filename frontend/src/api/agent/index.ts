@@ -169,6 +169,9 @@ export interface CustomAgent {
   created_by?: string;
   // creator_name 由后端 list 接口批量回填，仅用于列表卡片来源徽章。
   creator_name?: string;
+  // 任务171/A67 可见性：'private' = 仅创建者可见；'department' = 本工作区共享。
+  // 内置智能体不参与（恒全局可见）。存量行为等价于 'department'。
+  visibility?: 'private' | 'department';
   config: CustomAgentConfig;
   created_at?: string;
   updated_at?: string;
@@ -180,6 +183,8 @@ export interface CreateAgentRequest {
   description?: string;
   avatar?: string;
   config?: CustomAgentConfig;
+  // 任务171/A67：不传默认 private；传 department 仅 Admin/Owner 可通过（其他人 403）。
+  visibility?: 'private' | 'department';
 }
 
 // 更新智能体请求
@@ -188,6 +193,8 @@ export interface UpdateAgentRequest {
   description?: string;
   avatar?: string;
   config?: CustomAgentConfig;
+  // 任务171/A67：不传保持原值；传 department 仅 Admin/Owner 可通过（其他人 403）。
+  visibility?: 'private' | 'department';
 }
 
 // 内置智能体 ID（常用的保留常量，便于代码引用）

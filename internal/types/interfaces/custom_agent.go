@@ -49,7 +49,11 @@ type CustomAgentService interface {
 	// avatar carries field presence the agent struct cannot express: nil means
 	// the caller did not send an avatar and the stored one must survive, while
 	// a pointer to "" is an explicit clear.
-	UpdateAgent(ctx context.Context, agent *types.CustomAgent, avatar *string) (*types.CustomAgent, error)
+	//
+	// visibility (任务171/A67) carries the same kind of presence: nil keeps the
+	// stored visibility, a non-nil value is validated and — for "department" —
+	// restricted to Admin/Owner.
+	UpdateAgent(ctx context.Context, agent *types.CustomAgent, avatar *string, visibility *string) (*types.CustomAgent, error)
 
 	// DeleteAgent deletes an agent
 	// Parameters:

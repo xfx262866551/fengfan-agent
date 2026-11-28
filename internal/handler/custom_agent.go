@@ -75,6 +75,10 @@ type CreateAgentRequest struct {
 	Description string                  `json:"description" extensions:"x-agent"`
 	Avatar      string                  `json:"avatar"`
 	Config      types.CustomAgentConfig `json:"config"`
+	// Visibility (任务171/A67): "private" (creator only) or "department"
+	// (whole workspace). Unset defaults to private; "department" is rejected
+	// with 403 for non Admin/Owner callers.
+	Visibility string `json:"visibility" enums:"private,department" extensions:"x-agent"`
 }
 
 // PatchAgentRequest changes only the fields it carries; everything else in
@@ -114,6 +118,10 @@ type PatchAgentRequest struct {
 	WebSearchProviderID *string `json:"web_search_provider_id" extensions:"x-agent"`
 	// Whether earlier turns are kept in the conversation context
 	MultiTurnEnabled *bool `json:"multi_turn_enabled" extensions:"x-agent"`
+	// Visibility (任务171/A67): "private" (creator only) or "department"
+	// (whole workspace). Omitted keeps the stored value; "department" is
+	// rejected with 403 for non Admin/Owner callers.
+	Visibility *string `json:"visibility" enums:"private,department" extensions:"x-agent"`
 }
 
 // apply overlays the request onto an agent's current state, as an update
@@ -126,6 +134,8 @@ func (p PatchAgentRequest) apply(agent *types.CustomAgent) UpdateAgentRequest {
 	if p.Description != nil {
 		req.Description = *p.Description
 	}
+	// 任务171/A67：可见性随 PATCH 一起带过去（nil = 保持原值）。
+	req.Visibility = p.Visibility
 	cfg := &req.Config
 	if p.AgentMode != nil {
 		cfg.AgentMode = strings.TrimSpace(*p.AgentMode)
@@ -199,6 +209,16 @@ func validSelectionMode(mode *string) bool {
 	return false
 }
 
+// validAgentVisibility checks the 任务171/A67 visibility whitelist. The empty
+// string is rejected here because NormalizeAgentVisibility maps it onto the
+// default — a caller reaching the API with "" meant to send nothing at all.
+func validAgentVisibility(v *string) bool {
+	if v == nil {
+		return true
+	}
+	return types.IsValidAgentVisibility(*v)
+}
+
 // UpdateAgentRequest defines the request body for updating an agent
 type UpdateAgentRequest struct {
 	Name        string `json:"name"`
@@ -209,6 +229,9 @@ type UpdateAgentRequest struct {
 	// that PUT only a config silently zeroed the avatar and still got a 200.
 	Avatar *string                 `json:"avatar"`
 	Config types.CustomAgentConfig `json:"config"`
+	// Visibility (任务171/A67) travels as a pointer for the same reason as
+	// Avatar: nil keeps the stored value, a sent value is validated.
+	Visibility *string `json:"visibility" enums:"private,department" extensions:"x-agent"`
 }
 
 // CreateAgent godoc
@@ -241,6 +264,12 @@ func (h *CustomAgentHandler) CreateAgent(c *gin.Context) {
 		c.Error(err)
 		return
 	}
+	// 任务171/A67：可见性白名单在入口就拦，避免一个拼错的值走完整条创建链
+	// 才在服务层报错。空串合法（= 不传，落 private）。
+	if req.Visibility != "" && !types.IsValidAgentVisibility(req.Visibility) {
+		c.Error(errors.NewBadRequestError("visibility must be private or department"))
+		return
+	}
 	if err := h.validateAgentSandboxConfig(ctx, req.Config); err != nil {
 		c.Error(err)
 		return
@@ -261,8 +290,14 @@ func (h *CustomAgentHandler) CreateAgent(c *gin.Context) {
 		Description: req.Description,
 		Avatar:      req.Avatar,
 		Config:      req.Config,
+		Visibility:  req.Visibility,
 	}
 	agent.EnsureCreationDefaults()
+	// 任务171/A67：EnsureDefaults 会把空可见性归一成列默认值 'department'，
+	// 而服务层要靠「调用方到底传没传」来裁决（没传 → private；显式传
+	// department 且非 Admin/Owner → 403）。这里把原始请求值放回去，
+	// 否则一个不传可见性的普通员工会被误判成显式请求 department 而吃到 403。
+	agent.Visibility = req.Visibility
 	// The DB column (varchar(64)) has no application-level guard, so an
 	// oversized avatar used to reach postgres and come back as a raw driver
 	// 500. Reject it here with a 400 that names the limit.
@@ -284,6 +319,15 @@ func (h *CustomAgentHandler) CreateAgent(c *gin.Context) {
 		logger.ErrorWithFields(ctx, err, nil)
 		if err == service.ErrAgentNameRequired {
 			c.Error(errors.NewBadRequestError(err.Error()))
+			return
+		}
+		// 任务171/A67：非法可见性 → 400；普通员工传 department → 403。
+		if err == service.ErrAgentVisibilityInvalid {
+			c.Error(errors.NewBadRequestError(err.Error()))
+			return
+		}
+		if appErr, ok := err.(*errors.AppError); ok {
+			c.Error(appErr)
 			return
 		}
 		// Reached only after the typed sentinels and *errors.AppError
@@ -568,6 +612,10 @@ func (h *CustomAgentHandler) PatchAgent(c *gin.Context) {
 		_ = c.Error(errors.NewBadRequestError("selection mode must be all, selected or none"))
 		return
 	}
+	if !validAgentVisibility(patch.Visibility) {
+		_ = c.Error(errors.NewBadRequestError("visibility must be private or department"))
+		return
+	}
 	existing, err := h.service.GetAgentByID(ctx, id)
 	if err != nil {
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{"agent_id": id})
@@ -713,21 +761,31 @@ func (h *CustomAgentHandler) saveAgentUpdate(c *gin.Context, id string, req Upda
 		secutils.SanitizeForLog(id), secutils.SanitizeForLog(req.Name))
 
 	// Update the agent
-	updatedAgent, err := h.service.UpdateAgent(ctx, agent, req.Avatar)
+	updatedAgent, err := h.service.UpdateAgent(ctx, agent, req.Avatar, req.Visibility)
 	if err != nil {
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{
 			"agent_id": id,
 		})
 		switch err {
 		case service.ErrAgentNotFound:
+			// 任务171/A67：他人 private 智能体同样走这里——按不存在处理，
+			// 不向调用方确认该 ID 是否存在。
 			c.Error(errors.NewNotFoundError("Agent not found"))
 		case service.ErrCannotModifyBuiltin:
 			c.Error(errors.NewForbiddenError("Cannot modify built-in agent"))
 		case service.ErrAgentNameRequired:
 			c.Error(errors.NewBadRequestError(err.Error()))
+		case service.ErrAgentVisibilityInvalid:
+			c.Error(errors.NewBadRequestError(err.Error()))
 		case service.ErrAgentKBScopeNotShareable:
 			_ = c.Error(errors.NewForbiddenError(err.Error()))
 		default:
+			// 任务171/A67：普通员工把智能体改成 department 时服务层返回的
+			// 403 带中文原因，原样透出。
+			if appErr, ok := err.(*errors.AppError); ok {
+				c.Error(appErr)
+				return
+			}
 			// Reached only after the typed sentinels and *errors.AppError above, so
 			// whatever lands here is a raw repository/driver error. Its text
 			// (SQLSTATE, column names) must not reach the client; the full detail

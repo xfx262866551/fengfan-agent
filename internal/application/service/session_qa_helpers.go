@@ -190,6 +190,20 @@ func (s *sessionService) resolveChatModelID(
 	return s.selectChatModelID(ctx, knowledgeBaseIDs, knowledgeIDs)
 }
 
+// pickWorkspaceVLMModelID 任务171/A67：vlm_model_id 留空时解析公司默认 VLM
+// （DefaultFor → is_default → 第一个可用）。取不到返回空串，不报错——调用方按
+// 「无识图能力」继续跑，识图是增强而不是问答的前置条件。
+func (s *sessionService) pickWorkspaceVLMModelID(ctx context.Context) (string, error) {
+	if s.modelService == nil {
+		return "", nil
+	}
+	models, err := s.modelService.ListModels(ctx)
+	if err != nil {
+		return "", err
+	}
+	return pickWorkspaceVLMModelID(models), nil
+}
+
 // resolveRetrievalTenantID determines the tenant ID to use for retrieval scope.
 // Priority: agent's tenant > context tenant > session tenant.
 func (s *sessionService) resolveRetrievalTenantID(

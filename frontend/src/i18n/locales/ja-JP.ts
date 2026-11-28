@@ -8485,6 +8485,19 @@ export default {
   },
   agentEditor: {
     builtinHint: 'これは組み込みエージェントです。名前と説明は変更できませんが、設定パラメータは調整できます。',
+    visibility: {
+      label: '公開範囲',
+      desc: '「自分のみ」のエージェントは同僚のリストに表示されません。「ワークスペース共有」にすると全メンバーが利用できます。',
+      private: '自分のみ',
+      department: 'ワークスペース共有',
+    },
+    modelOverride: {
+      title: '詳細 · モデルオーバーライド',
+      followDefault: '空欄で会社のデフォルトに従います',
+      overridden: 'オーバーライド済み',
+      modelDesc: '空欄は会社のデフォルト対話モデルとフェイルオーバープールに従うことを意味します。このエージェント専用のモデルが必要な場合のみ入力してください。',
+      followCompanyNotice: 'モデルは会社で一元管理され自動フェイルオーバーします。手動選択は不要です。',
+    },
     navGroups: {
       basic: '基本',
       knowledge: 'ナレッジと検索',

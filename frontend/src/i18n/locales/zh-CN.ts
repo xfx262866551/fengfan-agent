@@ -1666,6 +1666,19 @@ export default {
   },
   agentEditor: {
     builtinHint: '这是内置智能体，名称和描述不可修改，但可以调整配置参数',
+    visibility: {
+      label: '可见范围',
+      desc: '「仅自己可见」的智能体不会出现在同事的列表里；「部门共享」则全部门成员都能看到和使用',
+      private: '仅自己可见',
+      department: '部门共享',
+    },
+    modelOverride: {
+      title: '高级 · 模型覆盖',
+      followDefault: '留空跟随公司默认',
+      overridden: '已覆盖',
+      modelDesc: '留空表示跟随公司默认对话模型与容灾池；仅在需要为这个智能体单独指定模型时填写',
+      followCompanyNotice: '模型由公司统一配置并自动容灾，无需手动选择',
+    },
     fileTypes: {
       label: '支持的文件类型',
       desc: '限制可选择的文件类型，留空表示支持所有类型',

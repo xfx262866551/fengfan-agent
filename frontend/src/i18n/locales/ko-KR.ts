@@ -1664,6 +1664,19 @@ export default {
   },
   agentEditor: {
     builtinHint: '내장 에이전트입니다. 이름과 설명은 수정할 수 없지만, 설정 매개변수는 조정할 수 있습니다.',
+    visibility: {
+      label: '공개 범위',
+      desc: '「나만 보기」 에이전트는 동료 목록에 표시되지 않습니다. 「워크스페이스 공유」는 모든 멤버가 사용할 수 있습니다.',
+      private: '나만 보기',
+      department: '워크스페이스 공유',
+    },
+    modelOverride: {
+      title: '고급 · 모델 오버라이드',
+      followDefault: '비워 두면 회사 기본값을 따릅니다',
+      overridden: '오버라이드됨',
+      modelDesc: '비워 두면 회사의 기본 대화 모델과 페일오버 풀을 따릅니다. 이 에이전트에 별도 모델이 필요한 경우에만 입력하세요.',
+      followCompanyNotice: '모델은 회사에서 통합 구성하고 자동 페일오버합니다. 수동 선택은 필요 없습니다.',
+    },
     fileTypes: {
       label: '지원 파일 유형',
       desc: '선택 가능한 파일 유형을 제한합니다. 비워두면 모든 유형을 지원합니다.',

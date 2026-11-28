@@ -9,14 +9,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestResolveChatModelIDRequiresConfiguredAgentModel(t *testing.T) {
+// 任务171/A67 去模型化：自定义智能体的空 model_id 不再是「未配置」——它意味着
+// 跟随公司默认模型与容灾池。此前这里断言「即使请求级模型合法，也要为空的
+// agent model_id 报错」；现在空值是合法状态，请求级覆盖正常生效。
+func TestResolveChatModelIDCustomAgentEmptyModelUsesOverrideOrFallback(t *testing.T) {
 	svc := &sessionService{
 		modelService: &stubModelService{
 			modelsByID: map[string]*types.Model{
-				"builtin-chat": {
-					ID:   "builtin-chat",
-					Type: types.ModelTypeKnowledgeQA,
-				},
+				"builtin-chat": {ID: "builtin-chat", Type: types.ModelTypeKnowledgeQA},
+			},
+			availableModels: []*types.Model{
+				{ID: "system-chat", Type: types.ModelTypeKnowledgeQA, Status: types.ModelStatusActive},
 			},
 		},
 	}
@@ -25,15 +28,39 @@ func TestResolveChatModelIDRequiresConfiguredAgentModel(t *testing.T) {
 		CustomAgent: &types.CustomAgent{
 			ID: "agent-1",
 		},
-		// Even a valid request-level model must not hide incomplete agent config.
 		SummaryModelID: "builtin-chat",
 	}
 
 	modelID, _, err := svc.resolveChatModelID(context.Background(), req, nil, nil)
 
-	require.Error(t, err)
-	assert.Empty(t, modelID)
-	assert.Contains(t, err.Error(), "model_id")
+	require.NoError(t, err)
+	assert.Equal(t, "builtin-chat", modelID,
+		"an empty agent model_id is a legitimate 'follow the default' state, not a config gap")
+}
+
+// 任务171/A67：自定义智能体不传请求级模型时，走公司默认对话模型兜底链，
+// 与内置智能体同一口径。
+func TestResolveChatModelIDCustomAgentFallsBackToWorkspaceDefault(t *testing.T) {
+	svc := &sessionService{
+		modelService: &stubModelService{
+			availableModels: []*types.Model{
+				{ID: "chat-first", Type: types.ModelTypeKnowledgeQA, Status: types.ModelStatusActive},
+				{
+					ID: "chat-default", Type: types.ModelTypeKnowledgeQA,
+					Status: types.ModelStatusActive, DefaultFor: []string{"KnowledgeQA"},
+				},
+			},
+		},
+	}
+	req := &types.QARequest{
+		Session:     &types.Session{},
+		CustomAgent: &types.CustomAgent{ID: "agent-1", IsBuiltin: false},
+	}
+
+	modelID, _, err := svc.resolveChatModelID(context.Background(), req, nil, nil)
+
+	require.NoError(t, err)
+	assert.Equal(t, "chat-default", modelID)
 }
 
 func TestResolveChatModelIDRejectsUnavailableConfiguredAgentModel(t *testing.T) {
@@ -207,7 +234,11 @@ func TestResolveChatModelIDWikiFixerFallsBackToAvailableModel(t *testing.T) {
 	assert.Equal(t, "system-chat", modelID)
 }
 
-func TestResolveChatModelIDFallbackIsLimitedToInternalBuiltins(t *testing.T) {
+// 任务171/A67 去模型化前，只有内置智能体享受空 model_id 兜底，复用内置 ID 但
+// IsBuiltin=false 的存库记录拿不到。现在自定义智能体同样享受——「仅限内置」
+// 这条边界本身被任务 171 有意移除，这里改成正反两方向都断言兜底生效，
+// 唯一的负对照是没有智能体（nil）。
+func TestResolveChatModelIDFallbackCoversBuiltinsAndCustomAgents(t *testing.T) {
 	svc := &sessionService{
 		modelService: &stubModelService{
 			availableModels: []*types.Model{
@@ -227,8 +258,21 @@ func TestResolveChatModelIDFallbackIsLimitedToInternalBuiltins(t *testing.T) {
 		Session:     &types.Session{},
 		CustomAgent: &types.CustomAgent{ID: types.BuiltinWeKnoraAssistantID},
 	}
-	_, _, err = svc.resolveChatModelID(context.Background(), stored, nil, nil)
-	assert.Error(t, err, "an agent record that only reuses the ID gets no fallback")
+	modelID, _, err = svc.resolveChatModelID(context.Background(), stored, nil, nil)
+	require.NoError(t, err, "a stored record reusing a builtin ID is a custom agent and now gets the fallback too")
+	assert.Equal(t, "system-chat", modelID)
+
+	custom := &types.QARequest{
+		Session:     &types.Session{},
+		CustomAgent: &types.CustomAgent{ID: "agent-1"},
+	}
+	modelID, _, err = svc.resolveChatModelID(context.Background(), custom, nil, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "system-chat", modelID)
+
+	// 唯一负对照：没有智能体就无从谈模型。
+	_, _, err = svc.resolveChatModelID(context.Background(), &types.QARequest{Session: &types.Session{}}, nil, nil)
+	require.NoError(t, err, "a plain quick-answer request has no agent and needs no agent model")
 }
 
 // A shared agent executes in its owner's workspace; the override would pick
