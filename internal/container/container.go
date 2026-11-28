@@ -829,8 +829,10 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// + 任务165/A56 借调/分享授权到期主动结算，每日一次）。
 	must(container.Provide(service.NewSessionHistoryService))
 	must(container.Provide(service.NewEnterpriseRetentionRunner))
-	must(container.Invoke(wireEnterpriseRetentionGrantSettler))
-	must(container.Invoke(startEnterpriseRetention))
+	// 注意：wireEnterpriseRetentionGrantSettler 依赖 interfaces.KBBorrowService，
+	// 而那一条 Provider 在本函数靠后（与 KBBorrowService 的其他消费者同处）。
+	// Invoke 必须排在它之后，否则 dig 解析期直接 panic（missing type），服务起不来。
+	// 因此 wire/start 两个 Invoke 都放在 NewKBBorrowService 注册之后。
 	// 审批提醒 runner（任务5：24h 提醒 / 72h 升级；30 分钟一轮）。
 	// 通知器会真的解析"KB 所属租户的 owner/admin"作为收件人；
 	// 渠道投递暂用日志实现（IM 企业应用未接入），日志里标明 deliver=false，
@@ -1034,6 +1036,11 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(handler.NewOrgLifecycleHandler))
 	must(container.Provide(handler.NewSecurityWatermarkHandler))
 	must(container.Provide(service.NewKBBorrowService))
+	// 任务165/A56：留存清理 runner 的借调到期结算装配与启动。
+	// 必须严格排在上面 NewKBBorrowService 之后（wire 依赖 interfaces.KBBorrowService），
+	// 且 wire 在 start 之前——runner 先拿到 settler，首轮 sweep 才会结算到期授权。
+	must(container.Invoke(wireEnterpriseRetentionGrantSettler))
+	must(container.Invoke(startEnterpriseRetention))
 	// 任务159/A85：钉钉/飞书/企微交互式审批卡片与零信任防重放回调。
 	must(container.Provide(repository.NewIMApprovalCardRepository))
 	must(container.Provide(service.NewIMApprovalCardService))
@@ -2945,9 +2952,6 @@ func startAuditLogRetention(
 	})
 }
 
-// startEnterpriseRetention spins up the daily enterprise sweep (session
-// messages past retention + expired ephemeral files) and registers
-// shutdown cleanup, mirroring startAuditLogRetention.
 // wireEnterpriseRetentionGrantSettler 把借调/分享授权到期结算接到每日留存清理
 // 上（任务165/A56）。用接口断言而不是新增 Provider：既不改 KBBorrowService
 // 公共接口（否则全仓测试 stub 编译失败），也不改留存 runner 的构造签名。

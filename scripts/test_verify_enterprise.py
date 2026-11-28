@@ -134,6 +134,9 @@ class VerifyEnterpriseGateTests(unittest.TestCase):
             "TestOpenAIUsage_ParsesDashScopeCacheCreationDetails",
             "TestSandboxToolCopyIsByteIdenticalAcrossSessions",
             "useMentionFileBrowser.test.ts",
+            # 任务165 返工：DI 装配顺序回归守卫（container 组）。曾因 Invoke
+            # 早于 Provide(KBBorrowService) 导致服务 100% 起不来。
+            "TestRouterWiring",
         )
         for tok in expected_tokens:
             self.assertIn(tok, txt, f"missing regression guard token in verify-enterprise.py: {tok}")
