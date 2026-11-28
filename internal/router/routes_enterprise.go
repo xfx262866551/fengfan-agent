@@ -56,8 +56,8 @@ func RegisterEnterpriseRoutes(
 	settings.GET("/enterprise-agreement", h.KBTier.GetEnterpriseAgreement)
 	settings.PUT("/enterprise-agreement", g.Admin(), h.KBTier.SetEnterpriseAgreement)
 
-	// 运营统计报表（任务18/19 / A18 判定面）：仅租户 Admin 可查
-	operations := tenants.Group("/operations")
+	// 运营统计报表（任务18/19 / A18 判定面）：强制 PathTenantMatch 防止跨租户路径静默回退到自身数据
+	operations := tenants.Group("/operations", g.PathTenantMatch())
 	operations.GET("/stats", g.Admin(), h.Stats.GetStats)
 	// 部门维度归因（任务19）：按部门子租户分组汇总
 	operations.GET("/departments", g.Admin(), h.Stats.GetDepartmentStats)

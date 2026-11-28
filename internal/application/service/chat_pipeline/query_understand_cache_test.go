@@ -16,10 +16,11 @@ import (
 )
 
 type recordingRewriteChat struct {
-	calls    atomic.Int32
-	modelID  string
-	lastOpts *chat.ChatOptions
-	response string
+	calls     atomic.Int32
+	modelID   string
+	lastOpts  *chat.ChatOptions
+	response  string
+	responses []string
 	// chatHook, when set, runs inside Chat: the singleflight test uses it to
 	// park the leader inside the loader and observe concurrent entry.
 	chatHook func()
@@ -30,12 +31,19 @@ func (c *recordingRewriteChat) GetModelID() string   { return c.modelID }
 func (c *recordingRewriteChat) Chat(
 	_ context.Context, _ []chat.Message, opts *chat.ChatOptions,
 ) (*types.ChatResponse, error) {
-	c.calls.Add(1)
+	idx := int(c.calls.Add(1)) - 1
 	c.lastOpts = opts
 	if c.chatHook != nil {
 		c.chatHook()
 	}
-	return &types.ChatResponse{Content: c.response, FinishReason: "stop"}, nil
+	content := c.response
+	if len(c.responses) > 0 {
+		if idx >= len(c.responses) {
+			idx = len(c.responses) - 1
+		}
+		content = c.responses[idx]
+	}
+	return &types.ChatResponse{Content: content, FinishReason: "stop"}, nil
 }
 func (c *recordingRewriteChat) ChatStream(
 	context.Context, []chat.Message, *chat.ChatOptions,
@@ -207,27 +215,30 @@ func TestBuildRewriteCacheKey_IsolatesTenantsAndTemplates(t *testing.T) {
 }
 
 // TestPluginQueryUnderstand_CacheIsolatesTenantAndTemplate pins the P0 fix at
-// the plugin level: two tenants with the same query, or one agent overriding
-// RewritePromptUser, must each get their own rewrite instead of another's.
+// the plugin level: on ONE shared PluginQueryUnderstand instance (shared cache),
+// two tenants with the same query, or one agent overriding RewritePromptUser,
+// must each miss the cache instead of reusing another's entry.
 func TestPluginQueryUnderstand_CacheIsolatesTenantAndTemplate(t *testing.T) {
 	t.Parallel()
 
-	newPlugin := func(response string) (*PluginQueryUnderstand, *recordingRewriteChat) {
-		model := &recordingRewriteChat{
-			modelID:  "chat-model-1",
-			response: `{"rewrite_query":"` + response + `","intent":"kb_search"}`,
-		}
-		return &PluginQueryUnderstand{
-			modelService:  &rewriteModelSvc{model: model},
-			memoryService: &backgroundMemorySvc{},
-			config: &config.Config{
-				Conversation: &config.ConversationConfig{
-					RewritePromptSystem: "Rewrite rules system prompt",
-					RewritePromptUser:   "Default rewrite template. Query: {{query}}",
-					IntentSystemPrompts: map[string]string{},
-				},
+	model := &recordingRewriteChat{
+		modelID: "chat-model-1",
+		responses: []string{
+			`{"rewrite_query":"tenant-one-rewrite","intent":"kb_search"}`,
+			`{"rewrite_query":"tenant-two-rewrite","intent":"kb_search"}`,
+			`{"rewrite_query":"custom-template-rewrite","intent":"kb_search"}`,
+		},
+	}
+	plugin := &PluginQueryUnderstand{
+		modelService:  &rewriteModelSvc{model: model},
+		memoryService: &backgroundMemorySvc{},
+		config: &config.Config{
+			Conversation: &config.ConversationConfig{
+				RewritePromptSystem: "Rewrite rules system prompt",
+				RewritePromptUser:   "Default rewrite template. Query: {{query}}",
+				IntentSystemPrompts: map[string]string{},
 			},
-		}, model
+		},
 	}
 
 	newCM := func(tenant uint64, customTemplate string) *types.ChatManage {
@@ -244,29 +255,29 @@ func TestPluginQueryUnderstand_CacheIsolatesTenantAndTemplate(t *testing.T) {
 		}
 	}
 
-	// 租户 2 与租户 1 同问句：不得命中租户 1 的条目。
-	plugin1, model1 := newPlugin("tenant-one-rewrite")
-	require.Nil(t, plugin1.OnEvent(context.Background(), types.QUERY_UNDERSTAND, newCM(1, ""), func() *PluginError { return nil }))
-	require.EqualValues(t, 1, model1.calls.Load())
+	// 1. 租户 1 首次请求：写入共享缓存。
+	cmTenant1 := newCM(1, "")
+	require.Nil(t, plugin.OnEvent(context.Background(), types.QUERY_UNDERSTAND, cmTenant1, func() *PluginError { return nil }))
+	require.EqualValues(t, 1, model.calls.Load())
+	require.Equal(t, "tenant-one-rewrite", cmTenant1.RewriteQuery)
 
-	plugin2, model2 := newPlugin("tenant-two-rewrite")
+	// 2. 同一共享缓存实例下，租户 2 同问句：绝不得命中租户 1 的条目。
 	cmTenant2 := newCM(2, "")
-	require.Nil(t, plugin2.OnEvent(context.Background(), types.QUERY_UNDERSTAND, cmTenant2, func() *PluginError { return nil }))
-	require.EqualValues(t, 1, model2.calls.Load(), "different tenant must not reuse tenant 1's cache entry")
+	require.Nil(t, plugin.OnEvent(context.Background(), types.QUERY_UNDERSTAND, cmTenant2, func() *PluginError { return nil }))
+	require.EqualValues(t, 2, model.calls.Load(), "different tenant must not reuse tenant 1's cache entry on shared plugin")
 	require.Equal(t, "tenant-two-rewrite", cmTenant2.RewriteQuery)
 
-	// 同租户但自定义 RewritePromptUser：不得命中默认模板的条目。
-	plugin3, model3 := newPlugin("custom-template-rewrite")
+	// 3. 同租户但自定义 RewritePromptUser（在同一共享缓存实例上）：绝不得命中默认模板条目。
 	cmCustom := newCM(1, "Custom rewrite rules for this agent")
-	require.Nil(t, plugin3.OnEvent(context.Background(), types.QUERY_UNDERSTAND, cmCustom, func() *PluginError { return nil }))
-	require.EqualValues(t, 1, model3.calls.Load(), "custom RewritePromptUser must not reuse the default template's cache entry")
+	require.Nil(t, plugin.OnEvent(context.Background(), types.QUERY_UNDERSTAND, cmCustom, func() *PluginError { return nil }))
+	require.EqualValues(t, 3, model.calls.Load(), "custom RewritePromptUser must not reuse default template's cache entry")
 	require.Equal(t, "custom-template-rewrite", cmCustom.RewriteQuery)
 
-	// 而同租户同模板的第二个会话仍然命中。
+	// 4. 同租户同模板的第二个会话在同一个共享缓存实例上必须命中（calls 仍为 3）。
 	cmSame := newCM(1, "Custom rewrite rules for this agent")
 	cmSame.SessionID = "sess-other"
-	require.Nil(t, plugin3.OnEvent(context.Background(), types.QUERY_UNDERSTAND, cmSame, func() *PluginError { return nil }))
-	require.EqualValues(t, 1, model3.calls.Load())
+	require.Nil(t, plugin.OnEvent(context.Background(), types.QUERY_UNDERSTAND, cmSame, func() *PluginError { return nil }))
+	require.EqualValues(t, 3, model.calls.Load(), "same tenant and template across sessions must hit shared cache")
 	require.Equal(t, "custom-template-rewrite", cmSame.RewriteQuery)
 }
 

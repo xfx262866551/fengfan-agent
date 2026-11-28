@@ -706,44 +706,66 @@ func TestSandboxToolCopyIsByteIdenticalAcrossSessions(t *testing.T) {
 	sessionA := "0f8fad5b-d9cb-469f-a165-70867728950e"
 	sessionB := "9b2f5c12-4a7e-4c1d-8e3a-1f2b3c4d5e6f"
 
-	type copySpec struct {
-		name     string
-		bind     func(string)
-		describe func() string
-		params   func() json.RawMessage
-	}
+	layouts := byteStableSessionLayouts(t, sessionA, sessionB)
+	hostA, hostB, sharedA, sharedB := layouts[0], layouts[1], layouts[2], layouts[3]
 
-	for _, layout := range byteStableSessionLayouts(t, sessionA, sessionB) {
-		// Each tool gets its own provider fake: the five tools declare
-		// distinct dependency interfaces, and every fake below resolves the
-		// same layout.
+	type renderedCopy struct {
+		name   string
+		desc   string
+		params string
+	}
+	renderFor := func(layout sandbox.WorkspaceLayout, sessionID string) []renderedCopy {
 		shExec := NewShellExecTool(&layoutShellExecutor{layout: layout}, nil)
 		lister := NewListSandboxFilesTool(&layoutFileSource{layout: layout})
 		reader := NewReadFileTool(&layoutFileSource{layout: layout})
 		editor := NewEditSandboxFileTool(&layoutFileSink{layout: layout})
 		writer := NewWriteSandboxFileTool(&layoutFileSink{layout: layout}, 0)
-		tools := []copySpec{
+
+		specs := []struct {
+			name     string
+			bind     func(string)
+			describe func() string
+			params   func() json.RawMessage
+		}{
 			{"shell_exec", shExec.BindSession, shExec.Description, shExec.Parameters},
 			{"list_sandbox_files", lister.BindSession, lister.Description, lister.Parameters},
 			{"read_file", reader.BindSession, reader.Description, reader.Parameters},
 			{"edit_sandbox_file", editor.BindSession, editor.Description, editor.Parameters},
 			{"write_sandbox_file", writer.BindSession, writer.Description, writer.Parameters},
 		}
-		for _, spec := range tools {
-			spec.bind("sess-A")
-			descA, paramsA := spec.describe(), string(spec.params())
-			spec.bind("sess-B")
-			descB, paramsB := spec.describe(), string(spec.params())
+		out := make([]renderedCopy, 0, len(specs))
+		for _, spec := range specs {
+			spec.bind(sessionID)
+			desc, params := spec.describe(), string(spec.params())
+			require.NotContains(t, desc, layout.Root)
+			require.NotContains(t, params, layout.Root)
+			require.NotContains(t, desc, "/workspace/sessions/")
+			require.NotContains(t, params, "/workspace/sessions/")
+			require.True(t, json.Valid([]byte(params)))
+			out = append(out, renderedCopy{name: spec.name, desc: desc, params: params})
+		}
+		return out
+	}
 
-			require.Equal(t, descA, descB,
-				"%s Description() must be byte-identical across sessions", spec.name)
-			require.Equal(t, paramsA, paramsB,
-				"%s Parameters() must be byte-identical across sessions", spec.name)
-			require.NotContains(t, descA, layout.Root)
-			require.NotContains(t, paramsA, layout.Root)
-			require.NotContains(t, descA, "/workspace/sessions/")
-			require.NotContains(t, paramsA, "/workspace/sessions/")
-			require.True(t, json.Valid([]byte(paramsA)))
+	for _, pair := range []struct {
+		kind    string
+		layoutA sandbox.WorkspaceLayout
+		layoutB sandbox.WorkspaceLayout
+	}{
+		{"host", hostA, hostB},
+		{"shared_remote", sharedA, sharedB},
+	} {
+		require.NotEqual(t, pair.layoutA.Root, pair.layoutB.Root)
+		copiesA := renderFor(pair.layoutA, sessionA)
+		copiesB := renderFor(pair.layoutB, sessionB)
+		require.Len(t, copiesB, len(copiesA))
+		for i := range copiesA {
+			require.Equal(t, copiesA[i].desc, copiesB[i].desc,
+				"%s %s Description() must be byte-identical across distinct session layouts",
+				pair.kind, copiesA[i].name)
+			require.Equal(t, copiesA[i].params, copiesB[i].params,
+				"%s %s Parameters() must be byte-identical across distinct session layouts",
+				pair.kind, copiesA[i].name)
 		}
 	}
 }

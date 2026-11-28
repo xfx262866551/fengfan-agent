@@ -257,3 +257,33 @@ func TestTTLLRU_WaiterContextIndependentExit(t *testing.T) {
 	require.True(t, hit)
 	require.Equal(t, "slow-value", val)
 }
+
+func TestTTLLRU_CanceledContextSkipsNewLoad(t *testing.T) {
+	t.Parallel()
+
+	cache := NewTTLLRU[string](64, time.Minute)
+	var loads atomic.Int32
+
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	// Cache miss with already-canceled ctx fails fast without invoking loader.
+	_, hit, err := cache.GetOrLoad(canceledCtx, "miss-key", func(context.Context) (string, error) {
+		loads.Add(1)
+		return "should-not-run", nil
+	})
+	require.ErrorIs(t, err, context.Canceled)
+	require.False(t, hit)
+	require.EqualValues(t, 0, loads.Load())
+
+	// Cached entry is still returned cleanly even if the caller passes a canceled ctx.
+	cache.Set("cached-key", "cached-value")
+	val, hit, err := cache.GetOrLoad(canceledCtx, "cached-key", func(context.Context) (string, error) {
+		loads.Add(1)
+		return "should-not-run", nil
+	})
+	require.NoError(t, err)
+	require.True(t, hit)
+	require.Equal(t, "cached-value", val)
+	require.EqualValues(t, 0, loads.Load())
+}

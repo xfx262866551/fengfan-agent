@@ -554,3 +554,71 @@ func TestFeedbackAndAnalyticsPathTenantMatch(t *testing.T) {
 		assert.Equal(t, http.StatusForbidden, w.Code, "%s %s 跨租户必须被 PathTenantMatch 拦成 403", tc.method, tc.path)
 	}
 }
+
+func TestOperationsPathTenantMatch(t *testing.T) {
+	previousMode := gin.Mode()
+	gin.SetMode(gin.TestMode)
+	t.Cleanup(func() { gin.SetMode(previousMode) })
+
+	enforceRBAC := true
+	cfg := &config.Config{Tenant: &config.TenantConfig{EnableRBAC: &enforceRBAC}}
+	g := &rbacGuards{
+		cfg:              cfg,
+		apiKeyAuthorizer: middleware.NewAPIKeyRouteAuthorizer(),
+	}
+
+	r := gin.New()
+	r.Use(middleware.ErrorHandler())
+	r.Use(func(c *gin.Context) {
+		ctx := types.WithCaller(c.Request.Context(), types.Caller{
+			TenantID: 200,
+			UserID:   "dept-admin-200",
+			Role:     types.TenantRoleAdmin,
+		})
+		ctx = context.WithValue(ctx, types.TenantIDContextKey, uint64(200))
+		ctx = context.WithValue(ctx, types.UserIDContextKey, "dept-admin-200")
+		ctx = context.WithValue(ctx, types.TenantRoleContextKey, types.TenantRoleAdmin)
+		c.Request = c.Request.WithContext(ctx)
+		c.Next()
+	})
+	api := r.Group("/api/v1")
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: gormlogger.Discard})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+
+	stats := handler.NewOperationsStatsHandler(
+		repository.NewLLMUsageRepository(db), repository.NewNoAnswerRecordRepository(db),
+		service.NewUsageDepartmentService(
+			repository.NewLLMUsageRepository(db), repository.NewExternalOrgNodeRepository(db)))
+	RegisterEnterpriseRoutes(api, EnterpriseHandlers{
+		KBTier:         handler.NewKBTierAdminHandler(service.NewKBTierAdminService(db, repository.NewKBAccessRequestRepository(db), &memoryAdminAudit{}), nil),
+		Stats:          stats,
+		Ops:            handler.NewOpsHandler(nil),
+		Files:          handler.NewEphemeralFileHandler(service.NewEphemeralFileService(repository.NewEphemeralFileStore(db), echoTextParser{})),
+		Memory:         handler.NewMemoryArbitrationHandler(service.NewMemoryArbitrationService(db)),
+		Feedback:       handler.NewFeedbackHandler(service.NewFeedbackService(repository.NewMessageFeedbackRepository(db))),
+		Identities:     handler.NewExternalIdentityHandler(service.NewExternalIdentityService(repository.NewExternalIdentityRepository(db))),
+		SessionHistory: handler.NewSessionHistoryHandler(service.NewSessionHistoryService(db)),
+		ToolTiers:      handler.NewToolTierHandler(),
+	}, g)
+
+	for _, path := range []string{
+		"/api/v1/tenants/100/operations/stats",
+		"/api/v1/tenants/100/operations/departments",
+		"/api/v1/tenants/100/operations/overview",
+		"/api/v1/tenants/100/operations/users",
+		"/api/v1/tenants/100/operations/models",
+	} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		r.ServeHTTP(w, req)
+		assert.Equal(t, http.StatusForbidden, w.Code, "GET %s 跨租户必须被 PathTenantMatch 拦成 403: %s", path, w.Body.String())
+	}
+
+	wBad := httptest.NewRecorder()
+	reqBad := httptest.NewRequest(http.MethodGet, "/api/v1/tenants/abc/operations/stats", nil)
+	r.ServeHTTP(wBad, reqBad)
+	assert.Equal(t, http.StatusBadRequest, wBad.Code)
+}

@@ -190,8 +190,7 @@ func (p *PluginQueryUnderstand) OnEvent(ctx context.Context,
 					if err != nil {
 						return cachedRewriteResult{}, err
 					}
-					// 仅领跑者执行到此处；rawOutput 的写入通过 GetOrLoad 内部
-					// 的 done 通道握手对等待方可见，无数据竞争。
+					// 仅领跑者执行到此处；rawOutput 为当前请求栈上局部变量，仅用于领跑者日志，无数据竞争。
 					rawOutput = response.Content
 					parsed, ok := parseRewriteOutput(response.Content)
 					if !ok {

@@ -165,6 +165,13 @@ func (c *TTLLRU[V]) GetOrLoad(
 			return zero, false, ctx.Err()
 		}
 	}
+	// If no cached or in-flight entry exists and caller's ctx is already canceled,
+	// fail fast rather than starting an unrequested background load under WithoutCancel.
+	if err := ctx.Err(); err != nil {
+		c.mu.Unlock()
+		var zero V
+		return zero, false, err
+	}
 	call := &ttlInflight[V]{done: make(chan struct{})}
 	c.inflight[key] = call
 	c.mu.Unlock()
