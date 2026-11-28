@@ -282,6 +282,29 @@ def check_deploy_contract(repo_root: Path, run_compose: bool = True) -> tuple[bo
             if needle not in df_txt:
                 errors.append(f"docker/Dockerfile.app missing contract token: {needle}")
 
+    # 任务170/A17：postgres healthcheck 的 pg_isready 必须显式走 TCP
+    # （-h 127.0.0.1 / -h localhost）。ParadeDB 首次冷启动执行 bootstrap 脚本
+    # 期间只挂 Unix socket，不带 -h 会误判 Healthy 导致 app 抢跑连接被拒。
+    compose = repo_root / "docker-compose.yml"
+    if not compose.is_file():
+        errors.append("missing docker-compose.yml")
+    else:
+        compose_txt = compose.read_text(encoding="utf-8", errors="replace")
+        isready_lines = [
+            line.strip() for line in compose_txt.splitlines()
+            if "pg_isready" in line and not line.lstrip().startswith("#")
+        ]
+        if not isready_lines:
+            errors.append("docker-compose.yml missing postgres pg_isready healthcheck")
+        elif not any(
+            "-h 127.0.0.1" in line or "-h localhost" in line for line in isready_lines
+        ):
+            errors.append(
+                "docker-compose.yml pg_isready must target TCP explicitly "
+                "(-h 127.0.0.1 or -h localhost); socket-only probes misreport "
+                "Healthy during the ParadeDB first-boot bootstrap"
+            )
+
     prod_compose = repo_root / "docker-compose.prod.yml"
     if not prod_compose.is_file():
         errors.append("missing docker-compose.prod.yml")

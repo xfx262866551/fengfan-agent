@@ -82,3 +82,53 @@
 | `external_datasources` | 并发轻探已启用外部数据源 `PingContext`（不改写库状态） | 部分不可用标黄 `degraded`、全部不可用标红 `down` |
 
 > 上线/变更前请先执行：`python scripts/verify-stage5-external.py --base-url https://your-domain.com --admin-email ... --admin-password ...`；若升级后出现数据库兼容异常，可通过只读降级开关停用新增外部数据源并回滚至上一稳定版本二进制。
+
+## 四、全新空库首次生产冷启动与建管 SOP（任务170/A17，已实测验证）
+
+> 适用场景：全新的 ParadeDB 卷（`docker-entrypoint-initdb.d` 将首次执行 `10_bootstrap_paradedb.sh`），
+> `users=0`、无任何租户。已跑通的任务 165/169 基线与本节步骤一一对应。
+
+### 1. Postgres 健康检查时序（冷启动竞态）
+
+- `docker-compose.yml` 的 postgres healthcheck **必须显式走 TCP**：
+  `pg_isready -h 127.0.0.1 -U ${DB_USER} -d ${DB_NAME}`。
+- 原因：ParadeDB 首次冷启动会先执行 `docker-entrypoint-initdb.d/10_bootstrap_paradedb.sh`，
+  脚本运行期间 Postgres **只挂 Unix socket**；不带 `-h` 的 `pg_isready` 走 socket 探测会
+  **误判 Healthy**，`app` 便抢跑连 TCP 5432 被拒，连带中断 `frontend` 依赖启动。
+- 该口径由 `scripts/verify-enterprise.py` `g_deploy()` 门禁守卫（缺 `-h 127.0.0.1/-h localhost`
+  即 FAIL），正负断言见 `scripts/test_verify_enterprise.py`
+  `test_deploy_contract_pg_isready_tcp_required`。
+
+### 2. 首次建管流程（`DISABLE_REGISTRATION` 两段式）
+
+生产 `docker-compose.prod.yml` 默认 `DISABLE_REGISTRATION=true`。全新空库 `users=0` 时直接首启，
+注册接口会因找不到任何系统管理员而返回 `403`，且 `WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_EMAIL`
+日志报 `user not found`。正确步骤：
+
+1. **首次启动前**临时置 `DISABLE_REGISTRATION=false`，并设
+   `WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_EMAIL=<管理员邮箱>`；
+2. 启动后打开 `/register` 注册该邮箱的**第一个用户**——首个用户会按
+   `BOOTSTRAP_SYSTEM_ADMIN_EMAIL` 自动提权为公司管理员；
+3. **立即改回** `DISABLE_REGISTRATION=true` 并 `docker compose up -d` 重启；
+4. 验证：`POST /api/v1/auth/register` 返回 **403**（注册入口已封死），
+   用该管理员账号登录 `/platform/settings` 检查成员管理、部门管理可用。
+
+### 3. 生产构建的 Go 版本基线
+
+- Linux 生产镜像构建**必须拉取最新的 `golang:1.26-bookworm` 基础镜像（go1.26.11+）**，
+  以清零 `go1.26.0` 标准库的全部已知安全公告（`GO-2025-****` 系列）。
+- 本机工具链（`scripts/dev-env.sh`）仍固定 `go1.26.0` + `GOTOOLCHAIN=local`，两者互不影响：
+  生产镜像在容器内构建，走基础镜像自带的工具链。
+
+### 4. 国内环境构建镜像与代理说明
+
+无外网代理时，以下资源需要配置镜像源 / HTTP 代理：
+
+| 资源 | 处理方式 |
+|:--|:--|
+| `node:24-bookworm-slim@sha256`（前端镜像基础层） | Docker 镜像源（如 `docker.m.daocloud.io`）拉取，或在 `~/.docker/config.json` 配 HTTP 代理 |
+| `BrowserSkill.git`（构建期 clone） | 配置 Git 代理，或提前把仓库放到构建上下文可达的镜像地址 |
+| Go 模块下载 | `--build-arg GOPROXY_ARG="https://goproxy.cn,direct"` |
+| npm 依赖 | `--build-arg NPM_REGISTRY="https://registry.npmmirror.com"` |
+
+> `scripts/dev-env.sh` 的本机构建走 `goproxy.cn`，与本节容器内构建参数互不冲突。

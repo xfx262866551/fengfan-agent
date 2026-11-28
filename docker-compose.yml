@@ -634,7 +634,11 @@ services:
     networks:
       - WeKnora-network
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
+      # 任务170/A17：显式走 TCP 127.0.0.1。ParadeDB 首次冷启动会先执行
+      # docker-entrypoint-initdb.d/10_bootstrap_paradedb.sh，该脚本期间 Postgres
+      # 只挂 Unix socket；不带 -h 时 pg_isready 走 socket 会误判 Healthy，
+      # app 便抢跑连 TCP 5432 被拒并中断 frontend 依赖启动。
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${DB_USER} -d ${DB_NAME}"]
       interval: 10s # 增加时间间隔
       timeout: 10s # 增加超时时间
       retries: 3 # 减少重试次数，让失败更快反馈

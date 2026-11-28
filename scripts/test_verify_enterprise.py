@@ -109,6 +109,45 @@ class VerifyEnterpriseGateTests(unittest.TestCase):
             self.assertFalse(ok)
             self.assertTrue(any("minioadmin" in e for e in errs), errs)
 
+    def test_deploy_contract_pg_isready_tcp_required(self) -> None:
+        """任务170/A17：postgres healthcheck 的 pg_isready 必须显式走 TCP。
+
+        正对照：带 -h 127.0.0.1 的完整 compose 通过；
+        负对照：仅 socket（无 -h）的 compose 被拦，报 TCP 指引。
+        """
+        compose_body = (
+            "services:\n"
+            "  postgres:\n"
+            "    image: paradedb/paradedb\n"
+            "    healthcheck:\n"
+            "      test: [\"CMD-SHELL\", \"{probe}\"]\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            shutil.copytree(REPO_ROOT / "docker", root / "docker")
+            shutil.copytree(REPO_ROOT / "deploy", root / "deploy")
+            compose = root / "docker-compose.yml"
+            compose.write_text(
+                compose_body.format(probe="pg_isready -h 127.0.0.1 -U weknora -d WeKnora"),
+                encoding="utf-8",
+            )
+            ok, errs = check_deploy_contract(root, run_compose=False)
+            self.assertTrue(
+                not any("pg_isready" in e for e in errs),
+                f"TCP probe must pass: {errs}",
+            )
+
+            compose.write_text(
+                compose_body.format(probe="pg_isready -U weknora -d WeKnora"),
+                encoding="utf-8",
+            )
+            ok, errs = check_deploy_contract(root, run_compose=False)
+            self.assertFalse(ok)
+            self.assertTrue(
+                any("pg_isready must target TCP" in e for e in errs),
+                f"socket-only probe must be rejected: {errs}",
+            )
+
     def test_current_repo_contracts_pass(self) -> None:
         svgs = sorted((REPO_ROOT / "frontend" / "src" / "assets" / "img").glob("screenshot-*.svg"))
         ok_svg, err_svg = check_svg_contract(svgs, REPO_ROOT / "web" / "assets")

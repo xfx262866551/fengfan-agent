@@ -75,3 +75,16 @@ fix-docker.sh
 
 # 注意:不要排除 docs/ —— 里面的 docs.go / swagger.json 是 Go 代码依赖的 swagger 包
 # 注意:不要用 *.md 通配排除 —— skills/preloaded/**/SKILL.md 会被打进镜像给 agent 用
+
+# 任务170/A17 构建上下文瘦身（逐项核对过 go:embed 与 Dockerfile COPY 引用）：
+# - .mimosa/ 本地安全扫描目录（未跟踪，实测 405MB），任何镜像构建都不引用；
+# - examples/ 仅上游示例服务器源码，不被 Dockerfile.app / go:embed 引用；
+# - website-docs/ 上游文档站源码，不被 go:embed 引用（docs/ 保留——
+#   docs.go/swagger.json 是 Go 代码依赖的 swagger 包，见上方注记）；
+# - web/ 是运行时静态资源镜像，由 frontend/dist 构建后清空同步（任务 145 起
+#   verify-enterprise 的 dist↔web parity 门禁核验），Dockerfile.app 不 COPY 它
+#   （build-ui 镜像的 context 是 ./frontend，根 .dockerignore 对其无效）。
+.mimosa/
+examples/
+website-docs/
+web/
