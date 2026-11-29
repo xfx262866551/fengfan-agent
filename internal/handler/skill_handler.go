@@ -64,7 +64,7 @@ type SkillInfoResponse struct {
 // ListSkills godoc
 // @Summary      获取当前沙箱配置上可执行的 Skills
 // @Description  返回指定沙箱配置镜像内、智能体实际能调用的已安装技能（ready 且启用）。
-// @Description  不传 sandbox_config_id 时列表为空。
+// @Description  不传 sandbox_config_id 时，本租户智能体仍返回内置指令技能 + 本人个人技能（任务172/A67）；跨组织共享智能体仍返回空。
 // @Tags         Skills
 // @Accept       json
 // @Produce      json
@@ -104,7 +104,7 @@ func (h *SkillHandler) ListSkills(c *gin.Context) {
 		allowed, anyAllowed = sharedAgentSkillScope(agent)
 	}
 
-	if configID == "" || tenantID == 0 || !anyAllowed || h.usableSkills == nil {
+	if !anyAllowed || h.usableSkills == nil || tenantID == 0 {
 		c.JSON(http.StatusOK, gin.H{
 			"success":          true,
 			"data":             []SkillInfoResponse{},
@@ -113,7 +113,30 @@ func (h *SkillHandler) ListSkills(c *gin.Context) {
 		return
 	}
 
-	rows := h.usableSkills.ListUsableSkills(c.Request.Context(), tenantID, configID)
+	// 任务172/A67：没有沙箱配置不等于没有技能。
+	//
+	// 标准构建（未配沙箱）下这里曾经直接返回空数组，于是 @技能 选择器对
+	// 内置的 15 个纯指令技能和员工自己的个人技能一律不可见——那些技能本来
+	// 就不依赖沙箱镜像：正文在 row.Instructions 里，由
+	// TenantSkillSource.LoadSkillInstructions 内存直供。
+	//
+	// 只对「本租户自己的智能体」放开：跨组织共享的智能体跑在源租户的沙箱
+	// 配置上，调用方那里没有那个配置，列出来的技能他一个也调不到，还会把
+	// 源租户有哪些沙箱技能这件事泄露出去。那种情况沿用旧的空数组。
+	lookupConfigID := configID
+	if lookupConfigID == "" {
+		if agent != nil {
+			c.JSON(http.StatusOK, gin.H{
+				"success":          true,
+				"data":             []SkillInfoResponse{},
+				"skills_available": false,
+			})
+			return
+		}
+		lookupConfigID = ""
+	}
+
+	rows := h.usableSkills.ListUsableSkills(c.Request.Context(), tenantID, lookupConfigID)
 	response := make([]SkillInfoResponse, 0, len(rows))
 	for _, row := range rows {
 		if row == nil {

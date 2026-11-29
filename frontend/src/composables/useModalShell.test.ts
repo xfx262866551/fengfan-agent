@@ -56,6 +56,10 @@ function fixture() {
     '@/api/assistant': { ASSISTANT_ACCESS_LEVELS: ['read_only', 'confirm', 'auto_write'] },
     '@/api/embed': { listEmbedChannels: async () => ({ data: [] }) },
     '@/api/skill': {},
+    // 任务172/A67：个人技能。编辑器启动时会拉一次「我的个人技能」，
+    // 沙箱里必须给出这个模块，否则 vm 的 require 落到真实解析上直接
+    // MODULE_NOT_FOUND，把整个文件的所有用例带崩。
+    '@/api/personalSkill': { listPersonalSkills: async () => ({ data: [] }) },
     '@/api/system': { isNamedSandboxBackend: () => true },
     '@/utils/clipboard': { copyWithToast() {} },
   }

@@ -45,6 +45,8 @@ func newLifecycleHarness(t *testing.T) *lifecycleHarness {
 		&types.KBBorrowGrant{},
 		&types.KBBorrowRequest{},
 		&types.DepartmentJoinRequest{},
+		// 任务172/A67：个人技能也走同一套离职/调岗事务。
+		&types.PersonalSkill{},
 	))
 
 	rootID := uint64(1)
@@ -669,6 +671,72 @@ func TestOrgLifecycleCustomAgentWithDefaultRunnableByViewerAndSoftDeletedShare(t
 	require.NoError(t, h.db.Where("id = ?", "ag-mgr-archive").First(&archived).Error)
 	assert.Equal(t, uint64(1), archived.TenantID)
 	assert.True(t, archived.Config.ArchivedReadOnly)
+}
+
+// 任务172/A67：离职时名下个人技能一律软删。两种资产策略结论相同——个人技能
+// 是某个人的工作笔记，不存在"交接给接收人"这回事。
+func TestOrgLifecycleOffboardClearsPersonalSkills(t *testing.T) {
+	for _, strategy := range []string{
+		types.OffboardAssetStrategyTransfer,
+		types.OffboardAssetStrategyArchive,
+	} {
+		t.Run(strategy, func(t *testing.T) {
+			h := newLifecycleHarness(t)
+			ctx := context.Background()
+
+			require.NoError(t, h.db.Create(&types.PersonalSkill{
+				ID: "ps-1", TenantID: 11, UserID: "emp-a",
+				Name: "my-flow", Instructions: "正文", Enabled: true,
+			}).Error)
+			// 别人的个人技能绝不能被这次离职带走。
+			require.NoError(t, h.db.Create(&types.PersonalSkill{
+				ID: "ps-other", TenantID: 11, UserID: "dept-mgr",
+				Name: "boss-flow", Instructions: "正文", Enabled: true,
+			}).Error)
+
+			caller := types.Caller{TenantID: 1, UserID: "admin-1", Role: types.TenantRoleOwner}
+			_, err := h.svc.OffboardMember(ctx, caller, "emp-a", &types.OffboardMemberRequest{
+				AssetStrategy: strategy,
+				TargetUserID:  "emp-b",
+				Reason:        "任务172验证",
+			})
+			require.NoError(t, err)
+
+			var gone types.PersonalSkill
+			require.NoError(t, h.db.Unscoped().Where("id = ?", "ps-1").First(&gone).Error)
+			assert.True(t, gone.DeletedAt.Valid, "the departing member's skill must be soft-deleted")
+
+			var kept types.PersonalSkill
+			require.NoError(t, h.db.Where("id = ?", "ps-other").First(&kept).Error)
+			assert.False(t, kept.DeletedAt.Valid, "another member's skill must survive")
+		})
+	}
+}
+
+// 任务172/A67：调岗时个人技能随人迁到目标部门租户——与个人库、私密智能体
+// 同一套语义。不迁的话新部门的上下文里查不到，旧部门的残留行又永远读不到。
+func TestOrgLifecycleTransferMovesPersonalSkills(t *testing.T) {
+	h := newLifecycleHarness(t)
+	ctx := context.Background()
+
+	require.NoError(t, h.db.Create(&types.PersonalSkill{
+		ID: "ps-move", TenantID: 11, UserID: "emp-a",
+		Name: "my-flow", Instructions: "正文", Enabled: true,
+	}).Error)
+
+	caller := types.Caller{TenantID: 1, UserID: "admin-1", Role: types.TenantRoleOwner}
+	res, err := h.svc.TransferDepartment(ctx, caller, "emp-a", &types.TransferDepartmentRequest{
+		TargetDepartmentID: 12,
+		Role:               string(types.TenantRoleContributor),
+		Reason:             "任务172验证",
+	})
+	require.NoError(t, err)
+	require.Contains(t, res.FromDepartmentIDs, uint64(11))
+
+	var moved types.PersonalSkill
+	require.NoError(t, h.db.Where("id = ?", "ps-move").First(&moved).Error)
+	assert.Equal(t, uint64(12), moved.TenantID, "the skill must follow its owner to the new department")
+	assert.Equal(t, "emp-a", moved.UserID, "ownership does not change on a department move")
 }
 
 func requireForbiddenError(t *testing.T, err error) {

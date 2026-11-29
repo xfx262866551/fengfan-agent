@@ -127,7 +127,8 @@ var versionedSQLiteColumns = map[string][]string{
 // 任务157 新增 000077_user_tokens_revoked_after → 76 升到 77。
 // 任务159 新增 000078_im_approval_cards → 77 升到 78。
 // 任务171 新增 000079_custom_agent_visibility → 78 升到 79。
-const expectedSQLiteMigrationVersion = 79
+// 任务172 新增 000080_personal_skills → 79 升到 80。
+const expectedSQLiteMigrationVersion = 80
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)

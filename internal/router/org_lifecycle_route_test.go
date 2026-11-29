@@ -35,6 +35,7 @@ func TestOrgLifecycleRouteRBACAndTransaction(t *testing.T) {
 		&types.Knowledge{},
 		&types.Chunk{},
 		&types.CustomAgent{},
+		&types.PersonalSkill{},
 		&types.KBBorrowGrant{},
 		&types.KBBorrowRequest{},
 		&types.DepartmentJoinRequest{},

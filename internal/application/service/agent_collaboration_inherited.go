@@ -167,10 +167,10 @@ func (s *sessionService) restoreInheritedConfig(
 	var skills []*types.TenantSkillEntity
 	if cfg.SkillsEnabled && len(snapshot.SkillNames) > 0 {
 		if s.hostDesktop {
-			_, skills = hostSkillsForRun(ctx, s.tenantSkillRepo, s.hostSkillTree, tenant.ID)
+			_, skills = hostSkillsForRun(ctx, s.tenantSkillRepo, s.hostSkillTree, s.personalSkills, tenant.ID)
 		} else {
 			sessionID, _ := types.SessionIDFromContext(ctx)
-			_, skills = skillsForRun(ctx, s.sandboxPinner, s.sandboxConfigRepo, s.tenantSkillRepo,
+			_, skills = skillsForRun(ctx, s.sandboxPinner, s.sandboxConfigRepo, s.tenantSkillRepo, s.personalSkills,
 				tenant.ID, sessionID, cfg.SandboxConfigID)
 		}
 	}

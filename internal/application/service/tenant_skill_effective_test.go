@@ -61,7 +61,7 @@ func newEffectiveFixture(t *testing.T) *effectiveFixture {
 }
 
 func (fx *effectiveFixture) derive(ctx context.Context) []*types.TenantSkillEntity {
-	return effectiveTenantSkills(ctx, fx.configs, fx.skills, 7, "cfg-1")
+	return effectiveTenantSkills(ctx, fx.configs, fx.skills, nil, 7, "cfg-1")
 }
 
 func skillNames(rows []*types.TenantSkillEntity) []string {
@@ -141,17 +141,17 @@ func TestEffectiveTenantSkillsOffersBuiltinsWithoutASelectedConfig(t *testing.T)
 	// 任务108：configID 为空（标准构建下 tenant_sandbox_configs 可整表为空）
 	// 不等于没有技能——内置指令包照样要提供，只是没有装在 config 上的技能。
 	require.ElementsMatch(t, officeSkillNames(), skillRowNames(effectiveTenantSkills(
-		context.Background(), fx.configs, fx.skills, 7, "")))
+		context.Background(), fx.configs, fx.skills, nil, 7, "")))
 	// config 不存在或属于别的 workspace：装在该 config 上的技能不可见，
 	// 内置技能仍按该 workspace 自己的行提供（无跨库泄漏——行是现生成的）。
 	require.ElementsMatch(t, officeSkillNames(), skillRowNames(effectiveTenantSkills(
-		context.Background(), fx.configs, fx.skills, 7, "cfg-other")),
+		context.Background(), fx.configs, fx.skills, nil, 7, "cfg-other")),
 		"a config that does not exist for this workspace has no installed skills")
 	require.ElementsMatch(t, officeSkillNames(), skillRowNames(effectiveTenantSkills(
-		context.Background(), fx.configs, fx.skills, 9, "cfg-1")),
+		context.Background(), fx.configs, fx.skills, nil, 9, "cfg-1")),
 		"another workspace must not see these installed skills")
 
-	rows := effectiveTenantSkills(context.Background(), fx.configs, fx.skills, 9, "cfg-1")
+	rows := effectiveTenantSkills(context.Background(), fx.configs, fx.skills, nil, 9, "cfg-1")
 	for _, row := range rows {
 		require.Equal(t, uint64(9), row.TenantID, "builtin rows must belong to the caller's workspace")
 	}
@@ -163,9 +163,9 @@ func TestEffectiveTenantSkillsWithoutATenantOffersNothing(t *testing.T) {
 
 	// tenant 0：连工作区都没有，无从提供任何技能。
 	require.Empty(t, effectiveTenantSkills(
-		context.Background(), fx.configs, fx.skills, 0, "cfg-1"))
+		context.Background(), fx.configs, fx.skills, nil, 0, "cfg-1"))
 	require.Empty(t, effectiveTenantSkills(
-		context.Background(), fx.configs, fx.skills, 0, ""))
+		context.Background(), fx.configs, fx.skills, nil, 0, ""))
 }
 
 // failingConfigRepo is the config read erroring the way the gorm repository
@@ -198,7 +198,7 @@ func TestEffectiveTenantSkillsInjectsNothingWhenTheConfigLookupFails(t *testing.
 	}
 
 	require.ElementsMatch(t, officeSkillNames(), skillRowNames(effectiveTenantSkills(
-		context.Background(), failing, fx.skills, 7, "cfg-1")))
+		context.Background(), failing, fx.skills, nil, 7, "cfg-1")))
 	require.Zero(t, fx.skills.listCalls,
 		"a config we could not read says nothing about which skills are usable")
 }
@@ -261,7 +261,7 @@ func TestSkillsForRunPrefersThePinnedConfigOverTheAgents(t *testing.T) {
 	require.NoError(t, err)
 	configs, skills := twoConfigFixture(t)
 
-	configID, rows := skillsForRun(ctx, pinner, configs, skills, 7, "s-1", "cfg-b")
+	configID, rows := skillsForRun(ctx, pinner, configs, skills, nil, 7, "s-1", "cfg-b")
 
 	require.Equal(t, "cfg-a", configID)
 	expected := append([]string{"skill-of-a"}, officeSkillNames()...)
@@ -275,7 +275,7 @@ func TestSkillsForRunFallsBackToTheAgentConfigWhenUnpinned(t *testing.T) {
 	configs, skills := twoConfigFixture(t)
 
 	configID, rows := skillsForRun(
-		context.Background(), pinner, configs, skills, 7, "s-1", "cfg-b")
+		context.Background(), pinner, configs, skills, nil, 7, "s-1", "cfg-b")
 
 	require.Equal(t, "cfg-b", configID)
 	expected := append([]string{"skill-of-b"}, officeSkillNames()...)
@@ -292,7 +292,7 @@ func TestSkillsForRunOffersNothingWhenThePinCannotBeRead(t *testing.T) {
 	configs, skills := twoConfigFixture(t)
 
 	configID, rows := skillsForRun(
-		context.Background(), pinner, configs, skills, 7, "s-1", "cfg-b")
+		context.Background(), pinner, configs, skills, nil, 7, "s-1", "cfg-b")
 
 	require.Empty(t, configID)
 	require.Empty(t, rows)
@@ -305,9 +305,9 @@ func TestEffectiveTenantSkillsToleratesMissingDependencies(t *testing.T) {
 	fx := newEffectiveFixture(t)
 
 	require.ElementsMatch(t, officeSkillNames(), skillRowNames(
-		effectiveTenantSkills(context.Background(), nil, fx.skills, 7, "cfg-1")))
+		effectiveTenantSkills(context.Background(), nil, fx.skills, nil, 7, "cfg-1")))
 	require.ElementsMatch(t, officeSkillNames(), skillRowNames(
-		effectiveTenantSkills(context.Background(), fx.configs, nil, 7, "cfg-1")))
+		effectiveTenantSkills(context.Background(), fx.configs, nil, nil, 7, "cfg-1")))
 }
 
 type listerFunc func(context.Context, uint64, string) ([]*types.TenantSkillEntity, error)
@@ -344,7 +344,7 @@ func hostSkillLister(t *testing.T, rows []*types.TenantSkillEntity) installedSki
 
 func TestHostSkillsForRunNeedsFilesOnDisk(t *testing.T) {
 	configID, got := hostSkillsForRun(context.Background(), hostSkillLister(t, hostSkillRows()),
-		installedTree{installed: map[string]bool{"pdf": true, "xlsx": true}}, 7)
+		installedTree{installed: map[string]bool{"pdf": true, "xlsx": true}}, nil, 7)
 	require.Equal(t, sandbox.HostSkillTargetID, configID)
 
 	// Only pdf is enabled, ready, and actually on disk; the builtin office
@@ -356,7 +356,7 @@ func TestHostSkillsForRunNeedsFilesOnDisk(t *testing.T) {
 // 负对照：tree == nil（本机没有 ~/.weknora）时，DB 里 enabled+ready 但磁盘没有
 // 文件的安装行仍然不可见；内置技能则不受影响。
 func TestHostSkillsForRunOffersBuiltinsWithoutAnySkillsRoot(t *testing.T) {
-	configID, got := hostSkillsForRun(context.Background(), hostSkillLister(t, hostSkillRows()), nil, 7)
+	configID, got := hostSkillsForRun(context.Background(), hostSkillLister(t, hostSkillRows()), nil, nil, 7)
 
 	require.Equal(t, sandbox.HostSkillTargetID, configID)
 	require.ElementsMatch(t, officeSkillNames(), skillNames(got))
@@ -377,7 +377,7 @@ func TestHostSkillsForRunOffersBuiltinsWhenTheListingFails(t *testing.T) {
 	})
 
 	_, got := hostSkillsForRun(context.Background(), lister,
-		installedTree{installed: map[string]bool{"pdf": true}}, 7)
+		installedTree{installed: map[string]bool{"pdf": true}}, nil, 7)
 
 	require.ElementsMatch(t, officeSkillNames(), skillNames(got))
 }
@@ -388,7 +388,7 @@ func TestHostSkillsForRunLetsAnInstalledSkillReplaceTheBuiltin(t *testing.T) {
 			Enabled: true, Status: types.SkillStatusReady, Instructions: "my own weekly"},
 	}
 	_, got := hostSkillsForRun(context.Background(), hostSkillLister(t, rows),
-		installedTree{installed: map[string]bool{"office-weekly": true}}, 7)
+		installedTree{installed: map[string]bool{"office-weekly": true}}, nil, 7)
 
 	count := 0
 	for _, row := range got {
@@ -404,7 +404,7 @@ func TestHostSkillsForRunLetsAnInstalledSkillReplaceTheBuiltin(t *testing.T) {
 
 func TestHostSkillsForRunWithoutATenantOffersNothing(t *testing.T) {
 	_, got := hostSkillsForRun(context.Background(), hostSkillLister(t, hostSkillRows()),
-		installedTree{installed: map[string]bool{"pdf": true}}, 0)
+		installedTree{installed: map[string]bool{"pdf": true}}, nil, 0)
 	require.Empty(t, got)
 }
 

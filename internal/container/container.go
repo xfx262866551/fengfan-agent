@@ -505,6 +505,10 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	logger.Debugf(ctx, "[Container] Registering session service...")
 	must(container.Provide(service.NewSessionService))
 	must(container.Provide(service.NewTenantSkillService))
+	// 任务172/A67：纯指令型个人 Skill。仓储按 (tenant_id, user_id) 限定，
+	// 服务层从认证上下文取这两个值，因此它天然只能读写调用者自己的行。
+	must(container.Provide(repository.NewPersonalSkillRepository))
+	must(container.Provide(service.NewPersonalSkillService))
 	// The member-facing half of env vars is its own service because its
 	// authority is different in kind: it derives the identity from the context
 	// and touches only that identity's rows.
@@ -942,6 +946,25 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		p.WithPlacer(a)
 		skills.WithPlacer(a)
 	}))
+	// 任务172/A67：把个人技能来源挂到 TenantSkillService。此后 @技能 选择器与
+	// 运行期技能注入都会带上「当前调用者本人」启用中的个人技能；不挂则行为与
+	// 本任务之前完全一致。
+	// 参数用具体类型：wire 按 Provide 的返回类型（*service.personalSkillService）
+	// 解析，写接口名它找不到。传给 WithPersonalSkills 时自动按 PersonalSkillLister
+	// 接口接收。
+	must(container.Invoke(func(skills *service.TenantSkillService, personal *service.PersonalSkillService) {
+		skills.WithPersonalSkills(personal)
+	}))
+	// 断言必须逐字匹配方法签名：写成 *service.PersonalSkillService 而方法收的是
+	// PersonalSkillLister 接口时，Go 的类型断言不认（接口方法集要求签名全等），
+	// ok 静默为 false，个人技能就只进了选择器、进不了运行期。
+	must(container.Invoke(func(sessions interfaces.SessionService, personal *service.PersonalSkillService) {
+		if svc, ok := sessions.(interface {
+			WithPersonalSkills(service.PersonalSkillLister)
+		}); ok {
+			svc.WithPersonalSkills(personal)
+		}
+	}))
 	// Tombstones are allocation rows. Wire the cleaner only where a remote
 	// sandbox config can be resolved. Lite and host stay unwired, so a delete
 	// there does not write one.
@@ -1163,6 +1186,16 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		s *service.TenantSkillService, agents interfaces.AgentShareService,
 	) *handler.SkillHandler {
 		return handler.NewSkillHandler(s, s, agents)
+	}))
+	// 任务172/A67：个人技能 handler。它只依赖 PersonalSkillService，
+	// 而那个服务自己按认证上下文限定归属。
+	//
+	// 这里包一层适配工厂：NewPersonalSkillHandler 收的是接口
+	// （service.PersonalSkillReader），而 wire 能提供的只有
+	// service.NewPersonalSkillService 返回的具体类型。显式适配比改签名
+	// 干净——handler 保持可测试（测试里塞 stub），容器也不用猜。
+	must(container.Provide(func(s *service.PersonalSkillService) *handler.PersonalSkillHandler {
+		return handler.NewPersonalSkillHandler(s)
 	}))
 	must(container.Provide(handler.NewOrganizationHandler))
 	must(container.Provide(handler.NewMemoryHandler))

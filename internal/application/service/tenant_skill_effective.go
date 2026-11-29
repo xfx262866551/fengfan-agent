@@ -37,6 +37,7 @@ func skillsForRun(
 	pinner *SessionSandboxPinner,
 	configs skillImageConfigReader,
 	skills installedSkillLister,
+	personal PersonalSkillLister,
 	tenantID uint64,
 	sessionID string,
 	agentConfigID string,
@@ -56,7 +57,7 @@ func skillsForRun(
 		// what keeps the two from drifting apart again.
 		tenantID = pinned.TenantOr(tenantID)
 	}
-	return configID, effectiveTenantSkills(ctx, configs, skills, tenantID, configID)
+	return configID, effectiveTenantSkills(ctx, configs, skills, personal, tenantID, configID)
 }
 
 // effectiveTenantSkills returns the installed skills this run can actually
@@ -90,6 +91,7 @@ func effectiveTenantSkills(
 	ctx context.Context,
 	configs skillImageConfigReader,
 	skills installedSkillLister,
+	personal PersonalSkillLister,
 	tenantID uint64,
 	configID string,
 ) []*types.TenantSkillEntity {
@@ -101,17 +103,26 @@ func effectiveTenantSkills(
 	// 技能」，内置的照样要提供（任务108：标准构建下 tenant_sandbox_configs
 	// 可以整表为空，configID 为空不等于没有技能）。
 	if configs == nil || skills == nil || configID == "" {
-		return builtinOfficeSkillRows(ctx, tenantID, configID)
+		return mergePersonalSkills(
+			builtinOfficeSkillRows(ctx, tenantID, configID),
+			callerPersonalSkillRows(ctx, personal),
+		)
 	}
 
 	cfgEntity, err := configs.GetByID(ctx, tenantID, configID)
 	if err != nil {
 		logger.Warnf(ctx, "[skill] load sandbox config %s for skill injection failed: %v",
 			configID, err)
-		return builtinOfficeSkillRows(ctx, tenantID, configID)
+		return mergePersonalSkills(
+			builtinOfficeSkillRows(ctx, tenantID, configID),
+			callerPersonalSkillRows(ctx, personal),
+		)
 	}
 	if cfgEntity == nil || cfgEntity.Config == nil {
-		return builtinOfficeSkillRows(ctx, tenantID, configID)
+		return mergePersonalSkills(
+			builtinOfficeSkillRows(ctx, tenantID, configID),
+			callerPersonalSkillRows(ctx, personal),
+		)
 	}
 	// Server-provided skills do not depend on the skill image: they describe
 	// tools that are in the base template itself.
@@ -123,13 +134,13 @@ func effectiveTenantSkills(
 					"no installed skills are offered to the agent",
 				configID, image.SnapshotID)
 		}
-		return builtin
+		return mergePersonalSkills(builtin, callerPersonalSkillRows(ctx, personal))
 	}
 
 	rows, err := skills.ListSkillsByConfig(ctx, tenantID, configID)
 	if err != nil {
 		logger.Warnf(ctx, "[skill] list skills of sandbox config %s failed: %v", configID, err)
-		return builtin
+		return mergePersonalSkills(builtin, callerPersonalSkillRows(ctx, personal))
 	}
 	usable := make([]*types.TenantSkillEntity, 0, len(rows)+len(builtin))
 	for _, row := range rows {
@@ -140,7 +151,7 @@ func effectiveTenantSkills(
 			usable = append(usable, served)
 		}
 	}
-	return mergeBuiltinSkills(usable, builtin)
+	return mergePersonalSkills(mergeBuiltinSkills(usable, builtin), callerPersonalSkillRows(ctx, personal))
 }
 
 // hostSkillsForRun is skillsForRun on Lite: skills installed on this machine,
@@ -160,19 +171,21 @@ func effectiveTenantSkills(
 // agent-browser is not included: it teaches a CLI that lives in the Desktop
 // base image, which the host backend does not necessarily carry.
 func hostSkillsForRun(
-	ctx context.Context, skills installedSkillLister, tree HostSkillTree, tenantID uint64,
+	ctx context.Context, skills installedSkillLister, tree HostSkillTree,
+	personal PersonalSkillLister, tenantID uint64,
 ) (string, []*types.TenantSkillEntity) {
 	if tenantID == 0 {
 		return sandbox.HostSkillTargetID, nil
 	}
 	builtin := builtinOfficeSkillRows(ctx, tenantID, sandbox.HostSkillTargetID)
+	personalRows := callerPersonalSkillRows(ctx, personal)
 	if skills == nil || tree == nil {
-		return sandbox.HostSkillTargetID, builtin
+		return sandbox.HostSkillTargetID, mergePersonalSkills(builtin, personalRows)
 	}
 	rows, err := skills.ListSkillsByConfig(ctx, tenantID, sandbox.HostSkillTargetID)
 	if err != nil {
 		logger.Warnf(ctx, "[skill] list local skills failed: %v", err)
-		return sandbox.HostSkillTargetID, builtin
+		return sandbox.HostSkillTargetID, mergePersonalSkills(builtin, personalRows)
 	}
 	usable := make([]*types.TenantSkillEntity, 0, len(rows)+len(builtin))
 	for _, row := range rows {
@@ -183,5 +196,6 @@ func hostSkillsForRun(
 			usable = append(usable, served)
 		}
 	}
-	return sandbox.HostSkillTargetID, mergeBuiltinSkills(usable, builtin)
+	return sandbox.HostSkillTargetID,
+		mergePersonalSkills(mergeBuiltinSkills(usable, builtin), personalRows)
 }

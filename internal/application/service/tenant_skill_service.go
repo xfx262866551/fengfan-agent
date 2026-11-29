@@ -81,6 +81,12 @@ type TenantSkillService struct {
 	// the remote-config path; Desktop plus SkillsAvailable accepts "host".
 	host HostSandboxManager
 
+	// personalSkills 任务172/A67：当前调用者启用中的个人技能来源。
+	// 每个读它的入口都从认证上下文取 (tenant_id, user_id)，所以它只会吐出
+	// 请求发起者自己的技能——同事运行他人共享智能体时拿不到创建者的个人技能。
+	// Nil 表示不注入个人技能（部分装配的测试、以及未接线的部署）。
+	personalSkills PersonalSkillLister
+
 	now func() time.Time
 
 	// sourceHTTP pulls remote skill archives. Nil means the package SSRF-safe
@@ -125,6 +131,13 @@ type TenantSkillService struct {
 
 // WithPlacer attaches the allocation service. Without one, maintenance
 // sessions keep today's behaviour.
+// WithPersonalSkills 任务172/A67：挂上个人技能来源。不挂则不注入个人技能，
+// 保持标准版与 Lite 的既有行为不变。
+func (s *TenantSkillService) WithPersonalSkills(l PersonalSkillLister) *TenantSkillService {
+	s.personalSkills = l
+	return s
+}
+
 func (s *TenantSkillService) WithPlacer(p SessionPlacer) *TenantSkillService {
 	s.placer = p
 	return s

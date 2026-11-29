@@ -21,10 +21,10 @@ func (s *TenantSkillService) ListUsableSkills(
 	ctx context.Context, tenantID uint64, configID string,
 ) []*types.TenantSkillEntity {
 	if s.host.Desktop && sandbox.IsHostSkillTarget(configID) {
-		_, rows := hostSkillsForRun(ctx, s.skills, s.host.SkillTree, tenantID)
+		_, rows := hostSkillsForRun(ctx, s.skills, s.host.SkillTree, s.personalSkills, tenantID)
 		return rows
 	}
-	return effectiveTenantSkills(ctx, s.configs, s.skills, tenantID, configID)
+	return effectiveTenantSkills(ctx, s.configs, s.skills, s.personalSkills, tenantID, configID)
 }
 
 // ListSkills returns the skills installed onto one sandbox config.

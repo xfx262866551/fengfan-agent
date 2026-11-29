@@ -46,6 +46,9 @@ export const SETTINGS_SECTION_MIN_ROLE: Record<string, SettingsRoleKey> = {
   // 首页场景卡（workspace 组，公司管理员/部门管理员按当前空间维护）。
   'prompt-templates': 'viewer',
   'scenario-cards': 'admin',
+  // 任务172/A67：个人技能按人隔离，与角色无关，全员可见。读 Viewer+、
+  // 写 Contributor+ 的口径在服务端路由上，这里只决定入口是否露出。
+  'personal-skills': 'viewer',
 }
 
 /**

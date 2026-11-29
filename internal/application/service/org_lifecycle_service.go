@@ -476,6 +476,18 @@ func (s *orgLifecycleService) OffboardMember(
 			}
 		}
 
+		// 6.5 任务172/A67：处置名下个人技能。
+		//
+		// 个人技能与个人库、私密智能体同属个人资产：离职后人没了，留着既无人
+		// 使用也没人能看见（服务层按 user_id 限定，别人的上下文里根本查不到），
+		// 只会变成永远读不到的残留行。两种策略一律软删——不存在"把个人技能
+		// 交接给接收人"这回事，那是某个人的工作笔记，不是部门资产。
+		if err := tx.Where("tenant_id IN ? AND user_id = ? AND deleted_at IS NULL",
+			companyTenantIDs, target.ID).
+			Delete(&types.PersonalSkill{}).Error; err != nil {
+			return err
+		}
+
 		// 7. 处置名下自定义智能体（共享/公共智能体保留在原部门且不破坏 agent_shares）。
 		var agents []*types.CustomAgent
 		if err := tx.Where("tenant_id IN ? AND is_builtin = ? AND created_by = ? AND deleted_at IS NULL",
@@ -774,6 +786,15 @@ func (s *orgLifecycleService) TransferDepartment(
 					return err
 				}
 				result.MovedPersonalKBIDs = append(result.MovedPersonalKBIDs, kb.ID)
+			}
+
+			// 任务172/A67：个人技能随人迁到目标部门租户。它与个人库、私密智能体
+			// 一样按 (tenant_id, user_id) 归属，tenant_id 变了技能必须跟着变，
+			// 否则新部门的上下文里查不到、旧部门的残留行又永远读不到。
+			if err := tx.Model(&types.PersonalSkill{}).
+				Where("tenant_id IN ? AND user_id = ? AND deleted_at IS NULL", fromDeptIDs, target.ID).
+				Updates(map[string]any{"tenant_id": targetDept.ID, "updated_at": now}).Error; err != nil {
+				return err
 			}
 
 			var agents []*types.CustomAgent

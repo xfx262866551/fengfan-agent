@@ -170,6 +170,10 @@ type sessionService struct {
 	// TenantSkillService because that service depends on this one.
 	sandboxConfigRepo repository.TenantSandboxConfigRepository
 	tenantSkillRepo   repository.TenantSkillRepository
+	// personalSkills 任务172/A67：当前调用者启用中的个人技能来源。读它的
+	// 入口都从认证上下文取 (tenant_id, user_id)，所以同事运行他人共享智能体时
+	// 只会拿到自己的个人技能，绝不混入创建者的。Nil 表示不注入。
+	personalSkills PersonalSkillLister
 	// forkSnapshots retires provider snapshots when a forked session is deleted
 	// before its sandbox is provisioned. Nil uses NewResolverForkSnapshotDeleter
 	// from sandboxResolver/sandboxMgr.
@@ -891,6 +895,12 @@ func (s *sessionService) DeleteAllSessions(ctx context.Context) (deleteErr error
 }
 
 // WithWorkspaceCleaner enables user-mode session teardown.
+// WithPersonalSkills 任务172/A67：挂上个人技能来源。不挂则不注入个人技能，
+// 行为与本任务之前一致。
+func (s *sessionService) WithPersonalSkills(l PersonalSkillLister) {
+	s.personalSkills = l
+}
+
 func (s *sessionService) WithWorkspaceCleaner(c *sandboxalloc.WorkspaceCleaner) {
 	s.workspaceCleaner = c
 }

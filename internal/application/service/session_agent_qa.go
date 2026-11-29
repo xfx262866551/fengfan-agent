@@ -649,10 +649,12 @@ func (s *sessionService) buildAgentConfig(
 		tenantSkills  []*types.TenantSkillEntity
 	)
 	if s.hostDesktop {
-		skillConfigID, tenantSkills = hostSkillsForRun(ctx, s.tenantSkillRepo, s.hostSkillTree, sandboxTenantID)
+		skillConfigID, tenantSkills = hostSkillsForRun(
+			ctx, s.tenantSkillRepo, s.hostSkillTree, s.personalSkills, sandboxTenantID,
+		)
 	} else {
 		skillConfigID, tenantSkills = skillsForRun(
-			ctx, s.sandboxPinner, s.sandboxConfigRepo, s.tenantSkillRepo,
+			ctx, s.sandboxPinner, s.sandboxConfigRepo, s.tenantSkillRepo, s.personalSkills,
 			sandboxTenantID, req.Session.ID, agentConfig.SandboxConfigID,
 		)
 	}

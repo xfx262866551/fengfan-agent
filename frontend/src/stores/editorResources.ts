@@ -130,13 +130,13 @@ export const useEditorResourcesStore = defineStore('editorResources', () => {
   const skillsResource = createCachedResource(
     async () => {
       const scope = skillsRequestScope
-      // No sandbox config means no skills, for a shared agent too: its config
-      // id is part of the agent config this caller already holds. The backend
-      // re-reads it from the agent, so what is sent here only has to be
-      // non-empty when the agent actually has one.
-      if (!scope.configId) {
-        return { key: scope.key, available: false, list: [] as SkillInfo[] }
-      }
+      // 任务172/A67：没有沙箱配置不再等于没有技能。
+      //
+      // 后端现在会在 configID 为空时返回「内置指令技能 + 本人个人技能」——
+      // 两者都不依赖沙箱镜像（正文在 row.Instructions 里内存直供）。前端原先
+      // 在这里直接短路，于是标准构建（未配沙箱）下 @技能 永远是空的。
+      // 跨组织共享智能体仍然传它自己的 config id；为空时后端自己会按共享
+      // 语义返回空列表，前端不需要替它决定。
       try {
         const skillsRes = await listSkills(scope.configId, scope.agent)
         return {

@@ -203,6 +203,11 @@
           <UserProfile />
         </div>
 
+        <!-- 我的个人技能（任务172/A67）：仅本人可见的纯指令技能 -->
+        <div v-if="currentSection === 'personal-skills'" class="section">
+          <PersonalSkillSettings />
+        </div>
+
         <!-- 空间信息 -->
         <div v-if="currentSection === 'tenant'" class="section">
           <TenantInfo />
@@ -244,6 +249,9 @@ import ResourceIcon from '@/components/icons/ResourceIcon.vue'
 import SystemInfo from './SystemInfo.vue'
 import TenantInfo from './TenantInfo.vue'
 import UserProfile from './UserProfile.vue'
+// 任务172/A67：纯指令型个人技能。放在账户区而不是工具箱——
+// 普通员工的侧栏看不到 toolbox，而这是他们日常最可能用到的入口。
+import PersonalSkillSettings from './PersonalSkillSettings.vue'
 import GeneralSettings from './GeneralSettings.vue'
 import ModelSettings from './ModelSettings.vue'
 import ModelCatalog from '../system/ModelCatalog.vue'
@@ -450,6 +458,9 @@ const navItems = computed(() => {
     { key: 'system-audit-log', icon: 'history', label: t('system.globalSettings.audit.tabLabel') },
     { key: 'userprofile', icon: 'user', label: t('userProfile.title') },
     { key: 'mymemory', icon: 'bookmark', label: t('memorySettings.title') },
+    // 任务172/A67：纯指令型个人技能。所有登录用户都该看见——它按人隔离，
+    // 与角色无关；读 Viewer+、写 Contributor+ 的口径在服务端。
+    { key: 'personal-skills', icon: 'folder-code', label: t('personalSkill.title') },
     { key: 'prompt-templates', icon: 'article', label: t('promptTemplateSettings.navTitle') },
     { key: 'assistant', icon: 'assistant', label: t('assistantSettings.title') },
     { key: 'envvars', icon: 'key', label: envNavLabel() },
@@ -481,7 +492,10 @@ const navGroups = computed<NavGroup[]>(() => {
     {
       key: 'account',
       label: t('settings.navGroups.account'),
-      items: pickItems(['general', 'userprofile', 'assistant', 'mymemory', 'prompt-templates', 'envvars', 'credentialvault']),
+      items: pickItems([
+        'general', 'userprofile', 'assistant', 'mymemory',
+        'prompt-templates', 'personal-skills', 'envvars', 'credentialvault',
+      ]),
     },
     {
       key: 'workspace',

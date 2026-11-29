@@ -1484,6 +1484,7 @@
                       'skill-pick--busy': isSkillBusy(skill),
                     }"
                   >
+                    <!-- 个人技能标记：与公共技能区分，避免误以为受沙箱/镜像治理 -->
                     <t-checkbox
                       v-if="skillsSelectionMode === 'selected'"
                       :value="skill.name"
@@ -1558,6 +1559,70 @@
                     >
                       {{ $t('agent.editor.viewInstallProgress') }}
                     </t-button>
+                  </article>
+                </section>
+              </t-checkbox-group>
+            </div>
+          </div>
+
+          <!-- 任务172/A67：个人技能。与上面那份公共技能分开列，因为可用范围和
+               治理方式都不同——不进沙箱镜像、只对本人生效。 -->
+          <div v-if="showPersonalSkillList" class="setting-row setting-row-vertical">
+            <div class="setting-control setting-control-full">
+              <t-checkbox-group
+                v-model="formData.config.selected_skills"
+                class="skill-pick-list"
+              >
+                <section
+                  v-for="group in personalSkillGroups"
+                  :key="group.key"
+                  class="skill-pick-group skill-pick-group--personal"
+                >
+                  <header class="skill-pick-group__header">
+                    <span class="skill-pick-group__bar" />
+                    <span class="skill-pick-group__title">{{ group.label }}</span>
+                    <span class="skill-pick-group__count">{{ group.skills.length }}</span>
+                    <a
+                      href="javascript:void(0)"
+                      class="go-settings-link"
+                      @click.prevent="uiStore.openSettings('personal-skills')"
+                    >
+                      {{ $t('personalSkill.goManage') }}
+                    </a>
+                  </header>
+                  <article
+                    v-for="skill in group.skills"
+                    :key="skill.id"
+                    class="skill-pick"
+                    :class="{
+                      'skill-pick--ready': skill.enabled,
+                      'skill-pick--pending': !skill.enabled,
+                    }"
+                  >
+                    <t-checkbox
+                      v-if="skillsSelectionMode === 'selected'"
+                      :value="skill.name"
+                      :disabled="!skill.enabled"
+                      class="skill-pick__check"
+                    />
+                    <div class="skill-pick__badge" aria-hidden="true">
+                      <t-icon :name="SKILL_ICON" size="16px" />
+                    </div>
+                    <div class="skill-pick__body">
+                      <div class="skill-pick__title-row">
+                        <span class="skill-name" :title="skill.name">{{ skill.name }}</span>
+                        <t-tag theme="warning" variant="light" size="small" class="skill-pick__personal-tag">
+                          {{ $t('personalSkill.personalTag') }}
+                        </t-tag>
+                        <span v-if="!skill.enabled" class="skill-pick__hint">
+                          <t-icon name="pause-circle" size="14px" />
+                          {{ $t('personalSkill.disabled') }}
+                        </span>
+                      </div>
+                      <p v-if="skill.description" class="skill-desc" :title="skill.description">
+                        {{ skill.description }}
+                      </p>
+                    </div>
                   </article>
                 </section>
               </t-checkbox-group>
@@ -1992,6 +2057,8 @@ import KBParserSettings, { type ParserEngineRule } from '@/views/knowledge/setti
 import AgentShareSettings from '@/components/AgentShareSettings.vue';
 import { SKILL_ICON } from '@/types/mention';
 import { listEmbedChannels } from '@/api/embed';
+// 任务172/A67：个人技能。它按人隔离，所以编辑器只列「当前登录者」自己的。
+import { listPersonalSkills, type PersonalSkill } from '@/api/personalSkill';
 import { ASSISTANT_ACCESS_LEVELS, type AssistantAccessLevel } from '@/api/assistant';
 import { getRootZoom, rectToCssPx } from '@/utils/zoom';
 import { selectInitialModelId } from '@/utils/modelDefaults';
@@ -2329,6 +2396,42 @@ const skillsSelectionHint = computed(() => {
   return t('agent.editor.skillsSelectionDesc')
 })
 
+// 任务172/A67：当前登录者自己的个人技能。编辑器的技能勾选区分两块——
+// 企业/租户公共技能（上面那份）与个人技能（这份），个人技能带「个人」标签，
+// 因为它们的可用范围与治理方式都不同：不进沙箱镜像，只对本人生效。
+const personalSkills = ref<PersonalSkill[]>([])
+
+const personalSkillGroups = computed(() => {
+  const enabled = personalSkills.value.filter((s) => s.enabled)
+  const disabled = personalSkills.value.filter((s) => !s.enabled)
+  const groups: { key: 'enabled' | 'disabled'; label: string; skills: PersonalSkill[] }[] = []
+  if (enabled.length) {
+    groups.push({ key: 'enabled', label: t('personalSkill.title'), skills: enabled })
+  }
+  if (disabled.length) {
+    groups.push({
+      key: 'disabled',
+      label: t('agent.editor.skillsGroupUnavailable'),
+      skills: disabled,
+    })
+  }
+  return groups
+})
+
+const showPersonalSkillList = computed(() =>
+  skillsSelectionMode.value !== 'none' && personalSkillGroups.value.length > 0,
+)
+
+async function loadPersonalSkills() {
+  try {
+    const res = await listPersonalSkills()
+    if (res.success) personalSkills.value = res.data || []
+  } catch {
+    // 个人技能是增强项：读不到不影响编辑器其余部分。
+    personalSkills.value = []
+  }
+}
+
 const catalogSkillGroups = computed(() => {
   const ready = catalogSkillRows.value.filter((skill) => skill.selectable)
   const pending = catalogSkillRows.value.filter((skill) => !skill.selectable)
@@ -2491,6 +2594,7 @@ async function syncInstalledSkills(force = false) {
   try {
     await editorResources.ensureSkillCatalog(force)
     skillCatalog.value = [...editorResources.skillCatalog]
+    void loadPersonalSkills()
     catalogReady.value = true
   } catch {
     catalogReady.value = false

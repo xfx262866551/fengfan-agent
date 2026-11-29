@@ -74,25 +74,28 @@ type RouterParams struct {
 	CredentialVaultHandler   *handler.CredentialVaultHandler
 	EvaluationHandler        *handler.EvaluationHandler
 	// EvalConsoleHandler 是评测中台接口（任务93）。可为 nil（未装配时跳过注册）。
-	EvalConsoleHandler           *handler.EvalHandler
-	AuthHandler                  *handler.AuthHandler
-	InitializationHandler        *handler.InitializationHandler
-	SystemHandler                *handler.SystemHandler
-	MCPServiceHandler            *handler.MCPServiceHandler
-	MCPCredentialsHandler        *handler.MCPCredentialsHandler
-	MCPOAuthHandler              *handler.MCPOAuthHandler
-	WebSearchHandler             *handler.WebSearchHandler
-	WebSearchProviderHandler     *handler.WebSearchProviderHandler
-	WebSearchCredentialsHandler  *handler.WebSearchProviderCredentialsHandler
-	VectorStoreHandler           *handler.VectorStoreHandler
-	StorageBackendHandler        *handler.StorageBackendHandler
-	StorageBackendResolver       interfaces.StorageBackendResolver
-	ResourceCatalog              interfaces.ResourceCatalog
-	FAQHandler                   *handler.FAQHandler
-	TagHandler                   *handler.TagHandler
-	CustomAgentHandler           *handler.CustomAgentHandler
-	UserFavoriteHandler          *handler.UserResourceFavoriteHandler
-	SkillHandler                 *handler.SkillHandler
+	EvalConsoleHandler          *handler.EvalHandler
+	AuthHandler                 *handler.AuthHandler
+	InitializationHandler       *handler.InitializationHandler
+	SystemHandler               *handler.SystemHandler
+	MCPServiceHandler           *handler.MCPServiceHandler
+	MCPCredentialsHandler       *handler.MCPCredentialsHandler
+	MCPOAuthHandler             *handler.MCPOAuthHandler
+	WebSearchHandler            *handler.WebSearchHandler
+	WebSearchProviderHandler    *handler.WebSearchProviderHandler
+	WebSearchCredentialsHandler *handler.WebSearchProviderCredentialsHandler
+	VectorStoreHandler          *handler.VectorStoreHandler
+	StorageBackendHandler       *handler.StorageBackendHandler
+	StorageBackendResolver      interfaces.StorageBackendResolver
+	ResourceCatalog             interfaces.ResourceCatalog
+	FAQHandler                  *handler.FAQHandler
+	TagHandler                  *handler.TagHandler
+	CustomAgentHandler          *handler.CustomAgentHandler
+	UserFavoriteHandler         *handler.UserResourceFavoriteHandler
+	SkillHandler                *handler.SkillHandler
+	// PersonalSkillHandler 任务172/A67：个人技能。nil 时路由不注册，
+	// 保持未接线部署的既有行为。
+	PersonalSkillHandler         *handler.PersonalSkillHandler
 	OrganizationHandler          *handler.OrganizationHandler
 	IMHandler                    *handler.IMHandler
 	EmbedChannelHandler          *handler.EmbedChannelHandler
@@ -402,6 +405,9 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterCustomAgentRoutes(v1, params.CustomAgentHandler, rbacGuards)
 		RegisterUserFavoriteRoutes(v1, params.UserFavoriteHandler, rbacGuards)
 		RegisterSkillRoutes(v1, params.SkillHandler, rbacGuards)
+		if params.PersonalSkillHandler != nil {
+			RegisterPersonalSkillRoutes(v1, params.PersonalSkillHandler, rbacGuards)
+		}
 		RegisterOrganizationRoutes(v1, params.OrganizationHandler, rbacGuards)
 		RegisterIMChannelRoutes(v1, params.IMHandler, rbacGuards)
 		RegisterEmbedChannelRoutes(v1, params.EmbedChannelHandler, rbacGuards)

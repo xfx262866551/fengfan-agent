@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"embed"
+	"strings"
 
 	"github.com/Tencent/WeKnora/internal/agent/skills"
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -165,4 +166,40 @@ func mergeBuiltinSkills(installed, builtin []*types.TenantSkillEntity) []*types.
 		return nil
 	}
 	return merged
+}
+
+// BuiltinSkillNames 返回企业内置技能名集合（16 个：15 个纯指令办公/营销/ERP
+// 技能 + desktop 专属 agent-browser）。
+//
+// 任务172/A67 用它做个人技能重名防护：员工若能建一个叫 office-gongwen 的
+// 个人技能，模型侧就出现了两个同名技能，注入优先级即便正确也会让使用者分不清
+// 自己调的是企业规范版还是个人改写版——那正是劫持企业技能的入口，因此在创建
+// 入口就按 409 挡掉。
+//
+// 名字从 go:embed 的 SKILL.md frontmatter 现场解析，不硬编码副本：新增一个
+// 内置技能时这道防护自动跟上，不会悄悄失效。
+func BuiltinSkillNames(ctx context.Context) map[string]bool {
+	names := make(map[string]bool, len(officeSkillSources)+1)
+	for _, source := range officeSkillSources {
+		raw, err := officeSkillFS.ReadFile(source)
+		if err != nil {
+			continue
+		}
+		parsed, err := skills.ParseSkillFile(string(raw))
+		if err != nil {
+			continue
+		}
+		if name := strings.TrimSpace(parsed.Name); name != "" {
+			names[name] = true
+		}
+	}
+	// agent-browser 只对 desktop config 提供，但名字占用是全局的：个人技能在
+	// 任何 config 下都看得到，若占用这个名字，desktop 用户侧就会出现两个
+	// agent-browser。因此一并计入。
+	if parsed, err := skills.ParseSkillFile(agentBrowserSkillMD); err == nil {
+		if name := strings.TrimSpace(parsed.Name); name != "" {
+			names[name] = true
+		}
+	}
+	return names
 }

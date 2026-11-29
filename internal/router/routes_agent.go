@@ -428,3 +428,30 @@ func embedFrameAncestorsMiddleware(svc interfaces.EmbedChannelService) gin.Handl
 		c.Next()
 	}
 }
+
+// RegisterPersonalSkillRoutes 任务172/A67：纯指令型个人 Skill。
+//
+// 读 Viewer+、写 Contributor+，与智能体本身同一套门槛：能建智能体的人就该能建
+// 自己的技能，只读员工也看得见自己有什么技能。
+//
+// 路由组上刻意**不挂** apiKeyFullAccess 之类的收窄：个人技能按
+// (tenant_id, user_id) 归属，而合成 API-key 用户没有 user 身份，服务层会直接
+// 以 401 拒绝——它背后没有"人"可拥有任何东西。
+func RegisterPersonalSkillRoutes(r *gin.RouterGroup, h *handler.PersonalSkillHandler, g *rbacGuards) {
+	skills := r.Group("/personal-skills")
+	{
+		// 我的个人技能列表 / 单条 — Viewer+
+		skills.GET("", g.Viewer(), h.ListPersonalSkills)
+		skills.GET("/:id", g.Viewer(), h.GetPersonalSkill)
+		// 粘贴 SKILL.md 解析（不落库）— Viewer+，只是帮用户拆字段
+		skills.POST("/import", g.Viewer(), h.ImportPersonalSkillMarkdown)
+	}
+	skillsWrite := r.Group("/personal-skills")
+	{
+		// 新建 / 整体更新 / 启停 / 删除 — Contributor+
+		skillsWrite.POST("", g.Contributor(), h.CreatePersonalSkill)
+		skillsWrite.PUT("/:id", g.Contributor(), h.UpdatePersonalSkill)
+		skillsWrite.PATCH("/:id", g.Contributor(), h.PatchPersonalSkill)
+		skillsWrite.DELETE("/:id", g.Contributor(), h.DeletePersonalSkill)
+	}
+}
