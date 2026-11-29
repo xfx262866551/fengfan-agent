@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -438,6 +438,7 @@ test('enterprise components contain no dead literal t() or $t() keys across all 
     'views/system/SystemAuditLog.vue',
     'views/platform/HealthOverview.vue',
     'views/settings/TenantInfo.vue',
+    'views/settings/PersonalSkillSettings.vue',
   ]
   const literalKeyRe = /(?:\$t|i18n\.global\.t|(?<![.\w])t)\(\s*['"]([a-zA-Z0-9_.-]+)['"]/g
   const failures: string[] = []
@@ -457,6 +458,25 @@ test('enterprise components contain no dead literal t() or $t() keys across all 
         }
       }
     }
+  }
+
+  assert.deepEqual(failures, [], failures.join('\n'))
+})
+
+test('Vue templates never pass literal $t() or t() without v-bind colon', () => {
+  const srcRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
+  const unboundAttrRe = /(?<![:\w@-])(?!v-)([a-zA-Z][\w-]*)="\s*\$?t\(/
+  const failures: string[] = []
+
+  for (const entry of readdirSync(srcRoot, { recursive: true })) {
+    const rel = String(entry).replace(/\\/g, '/')
+    if (!rel.endsWith('.vue')) continue
+    const lines = readFileSync(join(srcRoot, rel), 'utf8').split(/\r?\n/)
+    lines.forEach((line, index) => {
+      if (unboundAttrRe.test(line)) {
+        failures.push(`${rel}:${index + 1}: ${line.trim()}`)
+      }
+    })
   }
 
   assert.deepEqual(failures, [], failures.join('\n'))

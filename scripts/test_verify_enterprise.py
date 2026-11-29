@@ -213,6 +213,10 @@ class VerifyEnterpriseGateTests(unittest.TestCase):
             # 曾导致生产镜像编译失败），且 internal/mcp 必须整包纳入 -race 回归。
             "must not exclude the whole website-docs/ tree",
             "./internal/mcp/... -count=1",
+            # 任务171-173：无模型/私密智能体、个人指令型 Skill 与接口编译期装配守卫。
+            "TestSessionServiceWithPersonalSkillsStoresTheLister",
+            "TestPersonalSkillHandler",
+            "AgentEditorModal.test.mjs",
         )
         for tok in expected_tokens:
             self.assertIn(tok, txt, f"missing regression guard token in verify-enterprise.py: {tok}")

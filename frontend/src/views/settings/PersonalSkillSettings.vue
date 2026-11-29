@@ -80,13 +80,13 @@
     <!-- 新建 / 编辑 -->
     <t-dialog v-model:visible="editorVisible"
       :header="editing ? $t('personalSkill.editTitle') : $t('personalSkill.createTitle')"
-      :confirm-btn="$t('common.save')" cancel-btn="$t('common.cancel')" width="680px"
+      :confirm-btn="$t('common.save')" :cancel-btn="$t('common.cancel')" width="680px"
       :confirm-loading="saving" @confirm="save" @closed="resetEditor">
       <div class="editor">
         <div class="editor__row">
           <label class="editor__label">{{ $t('personalSkill.fieldName') }} <span class="required">*</span></label>
           <t-input v-model="form.name" :placeholder="$t('personalSkill.namePlaceholder')" :disabled="saving"
-            tips="$t('personalSkill.nameTips')" />
+            :tips="$t('personalSkill.nameTips')" />
         </div>
         <div class="editor__row">
           <label class="editor__label">{{ $t('personalSkill.fieldDescription') }}</label>
@@ -111,7 +111,7 @@
 
     <!-- 粘贴 SKILL.md 导入 -->
     <t-dialog v-model:visible="importVisible" :header="$t('personalSkill.importTitle')"
-      :confirm-btn="$t('personalSkill.importConfirm')" cancel-btn="$t('common.cancel')" width="680px"
+      :confirm-btn="$t('personalSkill.importConfirm')" :cancel-btn="$t('common.cancel')" width="680px"
       :confirm-loading="importing" @confirm="runImport" @closed="importRaw = ''">
       <t-textarea v-model="importRaw" :placeholder="$t('personalSkill.importPlaceholder')"
         :autosize="{ minRows: 12, maxRows: 24 }" />
