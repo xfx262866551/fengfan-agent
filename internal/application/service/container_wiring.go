@@ -1,15 +1,25 @@
 package service
 
 import (
+	"database/sql"
+
+	"github.com/Tencent/WeKnora/internal/agent/approval"
+	"github.com/Tencent/WeKnora/internal/agent/operations"
+	"github.com/Tencent/WeKnora/internal/agent/tools"
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	chatpipeline "github.com/Tencent/WeKnora/internal/application/service/chat_pipeline"
+	"github.com/Tencent/WeKnora/internal/application/service/sandboxalloc"
+	"github.com/Tencent/WeKnora/internal/browserskill"
 	"github.com/Tencent/WeKnora/internal/config"
+	"github.com/Tencent/WeKnora/internal/event"
+	"github.com/Tencent/WeKnora/internal/mcp"
 	"github.com/Tencent/WeKnora/internal/models/embedding"
 	"github.com/Tencent/WeKnora/internal/models/pool"
 	"github.com/Tencent/WeKnora/internal/models/utils/ollama"
 	"github.com/Tencent/WeKnora/internal/sandbox"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"gorm.io/gorm"
 )
 
 // 任务 174：容器装配期窄接口集合。
@@ -23,7 +33,7 @@ import (
 //   - 特别是 SetBudgetService（P1）静默失效会导致预算超限彻底不拦截且无任何日志；
 //   - 由容器构造器按同一底层指针同步暴露主接口与窄装配接口，signature 不匹配直接导致 go build ./internal/container 编译失败。
 
-// BudgetServiceAware 挂载 FinOps 月度预算配额守卫（任务 155 / 任务 174 P1）。
+// BudgetServiceAware 挂载 FinOps 月度预算配额守卫（任务 155 / 任务 174 批 1 P1）。
 type BudgetServiceAware interface {
 	SetBudgetService(b *BudgetQuotaService)
 }
@@ -50,10 +60,78 @@ type WiredUsageRecorder interface {
 	Close()
 }
 
+// PricingSourceAware 声明模型服务回填自身作为单价源的容器装配方法。
+type PricingSourceAware interface {
+	SetPricingSource(src PricingSource)
+}
+
+// ModelPricingTarget 区分 ModelService 的单价源装配目标，供构造后直接完成回填。
+type ModelPricingTarget interface {
+	PricingSourceAware
+}
+
+// WiredMarketingService 聚合营销服务对外接口与容器注入方法（计量及图像池实时支持）。
+type WiredMarketingService interface {
+	MarketingService
+	SetMetering(sink pool.UsageRecorder)
+	SetImagePoolSupport(
+		poolRepo repository.ModelPoolRepository,
+		modelRepo interfaces.ModelRepository,
+		tenantService interfaces.TenantService,
+		health pool.HealthStore,
+		alerter pool.Alerter,
+	)
+}
+
+// SessionWorkspaceCleanerTarget 挂载用户态沙箱工作区清理器（Lite/无 remote resolver 时由容器刻意跳过）。
+type SessionWorkspaceCleanerTarget interface {
+	WithWorkspaceCleaner(c *sandboxalloc.WorkspaceCleaner)
+}
+
+// UserSandboxReleaserTarget 挂载用户注销时的沙箱回收器（Lite/无 remote resolver 时由容器刻意跳过）。
+type UserSandboxReleaserTarget interface {
+	WithSandboxReleaser(r SandboxOwnerReleaser)
+}
+
+// AgentSecretHandlesTarget 挂载安全凭证句柄存储（credential.HandleStore 未启用时由容器跳过）。
+type AgentSecretHandlesTarget interface {
+	SetSecretHandles(h tools.SecretHandles)
+}
+
+// ApprovalCardAware 挂载钉钉/飞书/企微交互式审批卡片分发器（任务 159 / 任务 174 批 2）。
+type ApprovalCardAware interface {
+	SetApprovalCardDispatcher(d IMApprovalCardDispatcher)
+}
+
+// OrgApprovalCardTarget 为 OrgStructureService 的审批卡片注入提供独立 dig 类型键。
+type OrgApprovalCardTarget interface {
+	ApprovalCardAware
+}
+
+// BorrowApprovalCardTarget 为 KBBorrowService 的审批卡片注入提供独立 dig 类型键。
+type BorrowApprovalCardTarget interface {
+	ApprovalCardAware
+}
+
+// DocWorkflowWiringTarget 为 DocumentWorkflowService 聚合审批卡片注入与申请人姓名仓储解析。
+type DocWorkflowWiringTarget interface {
+	ApprovalCardAware
+	SetUserRepository(r interfaces.UserRepository)
+}
+
 var (
-	_ ModelBudgetTarget   = (*modelService)(nil)
-	_ SessionBudgetTarget = (*sessionService)(nil)
-	_ WiredUsageRecorder  = (*poolUsageRecorder)(nil)
+	_ ModelBudgetTarget             = (*modelService)(nil)
+	_ ModelPricingTarget            = (*modelService)(nil)
+	_ SessionBudgetTarget           = (*sessionService)(nil)
+	_ SessionWorkspaceCleanerTarget = (*sessionService)(nil)
+	_ WiredUsageRecorder            = (*poolUsageRecorder)(nil)
+	_ WiredMarketingService         = (*marketingService)(nil)
+	_ UserSandboxReleaserTarget     = (*userService)(nil)
+	_ AgentSecretHandlesTarget      = (*agentService)(nil)
+	_ OrgApprovalCardTarget         = (*orgStructureService)(nil)
+	_ BorrowApprovalCardTarget      = (*kbBorrowService)(nil)
+	_ GrantExpirySettler            = (*kbBorrowService)(nil)
+	_ DocWorkflowWiringTarget       = (*documentWorkflowService)(nil)
 )
 
 // NewWiredPoolUsageRecorder 创建异步池计量器并保留编译器检查后的窄装配面。
@@ -61,7 +139,7 @@ func NewWiredPoolUsageRecorder(repo interfaces.LLMUsageRepository, buffer int) W
 	return NewPoolUsageRecorder(repo, buffer)
 }
 
-// NewModelServiceWithHealthForContainer 创建 ModelService，并同时向容器暴露预算守卫装配目标，确保两处指向同一单例。
+// NewModelServiceWithHealthForContainer 创建 ModelService，并同时暴露预算守卫与单价回填窄接口。
 func NewModelServiceWithHealthForContainer(
 	repo interfaces.ModelRepository,
 	kbRepo interfaces.KnowledgeBaseRepository,
@@ -73,14 +151,21 @@ func NewModelServiceWithHealthForContainer(
 	recorder pool.UsageRecorder,
 	alerter pool.Alerter,
 	poolRepos ...repository.ModelPoolRepository,
-) (interfaces.ModelService, ModelBudgetTarget) {
+) (interfaces.ModelService, ModelBudgetTarget, ModelPricingTarget) {
 	svc := newModelServiceWithHealth(
 		repo, kbRepo, agentRepo, ollamaService, pooler, tenantService, health, recorder, alerter, poolRepos...,
 	)
-	return svc, svc
+	return svc, svc, svc
 }
 
-// NewSessionServiceForContainer 创建 SessionService，并同时向容器暴露预算守卫装配目标，确保两处指向同一单例。
+// NewWiredMarketingService 创建营销出图服务，返回带计量及实时池支持注入面的编译期契约。
+func NewWiredMarketingService(
+	models interfaces.ModelService, audit interfaces.AuditLogService, brand MarketingBrandSearcher,
+) WiredMarketingService {
+	return newMarketingService(models, audit, brand)
+}
+
+// NewSessionServiceForContainer 创建 SessionService，并同步向容器暴露预算守卫与沙箱工作区清理器目标。
 func NewSessionServiceForContainer(
 	cfg *config.Config,
 	sessionRepo interfaces.SessionRepository,
@@ -106,12 +191,111 @@ func NewSessionServiceForContainer(
 	tenantSkillRepo repository.TenantSkillRepository,
 	busyGate *SessionBusyGate,
 	backgroundWork *BackgroundWork,
-) (interfaces.SessionService, SessionBudgetTarget) {
+) (interfaces.SessionService, SessionBudgetTarget, SessionWorkspaceCleanerTarget) {
 	svc := newSessionService(
 		cfg, sessionRepo, messageRepo, knowledgeBaseService, knowledgeService, chunkService,
 		modelService, tenantService, eventManager, agentService, webSearchStateRepo, webSearchProviderRepo,
 		kbShareService, suggestionRepo, sandboxMgr, sandboxResolver, sandboxPinner, sandboxPolicy,
 		hostSandbox, memoryService, sandboxConfigRepo, tenantSkillRepo, busyGate, backgroundWork,
 	)
+	return svc, svc, svc
+}
+
+// NewUserServiceForContainer 创建 UserService，并向容器暴露注销沙箱回收注入目标。
+func NewUserServiceForContainer(
+	configInfo *config.Config,
+	userRepo interfaces.UserRepository,
+	tokenRepo interfaces.AuthTokenRepository,
+	tenantService interfaces.TenantService,
+	memberService interfaces.TenantMemberService,
+	systemSettingSvc interfaces.SystemSettingService,
+) (interfaces.UserService, UserSandboxReleaserTarget) {
+	svc := newUserService(configInfo, userRepo, tokenRepo, tenantService, memberService, systemSettingSvc)
+	return svc, svc
+}
+
+// NewAgentServiceForContainer 创建 AgentService，并向容器暴露安全凭证句柄注入目标。
+func NewAgentServiceForContainer(
+	cfg *config.Config,
+	modelService interfaces.ModelService,
+	knowledgeBaseService interfaces.KnowledgeBaseService,
+	knowledgeService interfaces.KnowledgeService,
+	fileService interfaces.FileService,
+	chunkService interfaces.ChunkService,
+	mcpServiceService interfaces.MCPServiceService,
+	mcpManager *mcp.MCPManager,
+	eventBus *event.EventBus,
+	db *gorm.DB,
+	webSearchService interfaces.WebSearchService,
+	duckdb *sql.DB,
+	wikiPageService interfaces.WikiPageService,
+	tenantService interfaces.TenantService,
+	messageService interfaces.MessageService,
+	memoryService interfaces.MemoryService,
+	storageResolver interfaces.StorageBackendResolver,
+	toolApprovalGate approval.MCPApproval,
+	sandboxMgr sandbox.Manager,
+	sandboxResolver sandbox.TenantSandboxResolver,
+	sandboxPinner *SessionSandboxPinner,
+	sandboxPolicy WorkspaceSandboxPolicy,
+	hostSandbox HostSandboxManager,
+	browserSkill *browserskill.Manager,
+	userRepo interfaces.UserRepository,
+	graphRepo interfaces.RetrieveGraphRepository,
+	backgroundWork *BackgroundWork,
+	shellJobs *ShellJobService,
+	operationDispatcher *operations.HandlerDispatcher,
+	customAgentService interfaces.CustomAgentService,
+	collaboration *AgentCollaboration,
+	settings interfaces.SystemSettingService,
+) (interfaces.AgentService, AgentSecretHandlesTarget) {
+	svc := newAgentService(
+		cfg, modelService, knowledgeBaseService, knowledgeService, fileService, chunkService,
+		mcpServiceService, mcpManager, eventBus, db, webSearchService, duckdb, wikiPageService,
+		tenantService, messageService, memoryService, storageResolver, toolApprovalGate, sandboxMgr,
+		sandboxResolver, sandboxPinner, sandboxPolicy, hostSandbox, browserSkill, userRepo, graphRepo,
+		backgroundWork, shellJobs, operationDispatcher, customAgentService, collaboration, settings,
+	)
+	return svc, svc
+}
+
+// NewOrgStructureServiceForContainer 创建 OrgStructureService 并暴露 IM 审批卡片注入目标。
+func NewOrgStructureServiceForContainer(
+	tenantRepo interfaces.TenantRepository,
+	tenantSvc interfaces.TenantService,
+	memberSvc interfaces.TenantMemberService,
+	settings interfaces.SystemSettingService,
+	personalKB PersonalKBProvisioner,
+	userService interfaces.UserService,
+	audit interfaces.AuditLogService,
+	db *gorm.DB,
+) (interfaces.OrgStructureService, OrgApprovalCardTarget) {
+	svc := newOrgStructureService(
+		tenantRepo, tenantSvc, memberSvc, settings, personalKB, userService, audit, db,
+	)
+	return svc, svc
+}
+
+// NewKBBorrowServiceForContainer 创建 KBBorrowService 并暴露审批卡片及借调到期结算窄接口。
+func NewKBBorrowServiceForContainer(
+	db *gorm.DB,
+	settings interfaces.SystemSettingService,
+	memberSvc interfaces.TenantMemberService,
+	tenantRepo interfaces.TenantRepository,
+	audit interfaces.AuditLogService,
+	userSvc interfaces.UserService,
+) (interfaces.KBBorrowService, BorrowApprovalCardTarget, GrantExpirySettler) {
+	svc := newKBBorrowService(db, settings, memberSvc, tenantRepo, audit, userSvc)
+	return svc, svc, svc
+}
+
+// NewDocumentWorkflowServiceForContainer 创建 DocumentWorkflowService 并暴露卡片及用户仓储注入目标。
+func NewDocumentWorkflowServiceForContainer(
+	repo repository.DocumentWorkflowRepository,
+	models interfaces.ModelService,
+	audit interfaces.AuditLogService,
+	tenants interfaces.TenantService,
+) (DocumentWorkflowService, DocWorkflowWiringTarget) {
+	svc := newDocumentWorkflowService(repo, models, audit, tenants)
 	return svc, svc
 }

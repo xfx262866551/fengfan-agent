@@ -98,6 +98,12 @@ func parseMarketingCapabilities(raw string) []string {
 func NewMarketingService(
 	models interfaces.ModelService, audit interfaces.AuditLogService, brand MarketingBrandSearcher,
 ) MarketingService {
+	return newMarketingService(models, audit, brand)
+}
+
+func newMarketingService(
+	models interfaces.ModelService, audit interfaces.AuditLogService, brand MarketingBrandSearcher,
+) *marketingService {
 	config := utils.DefaultSSRFSafeHTTPClientConfig()
 	// 出图耗时实测 1K 约 10-30s，官方说最长 60-360s（4K 更慢）——
 	// 90s 会把正常请求掐死（交付单风险表）。放宽到 6 分钟。

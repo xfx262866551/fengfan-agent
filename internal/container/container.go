@@ -39,7 +39,6 @@ import (
 	"github.com/Tencent/WeKnora/internal/agent/approval"
 	"github.com/Tencent/WeKnora/internal/agent/hitl"
 	"github.com/Tencent/WeKnora/internal/agent/operations"
-	"github.com/Tencent/WeKnora/internal/agent/tools"
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	dorisRepo "github.com/Tencent/WeKnora/internal/application/repository/retriever/doris"
 	elasticsearchRepoV7 "github.com/Tencent/WeKnora/internal/application/repository/retriever/elasticsearch/v7"
@@ -281,7 +280,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(service.NewTenantAPIKeyService))
 	must(container.Provide(service.NewTenantMemberService))
 	must(container.Provide(service.NewTenantInvitationService))
-	must(container.Provide(service.NewOrgStructureService))
+	must(container.Provide(service.NewOrgStructureServiceForContainer))
 	must(container.Provide(authrevocation.NewStore))
 	must(container.Provide(service.NewOrgLifecycleService))
 	must(container.Provide(service.NewAuditLogService))
@@ -339,14 +338,10 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		// 池内下沉计量与全链路计量共用**同一个** recorder（容器级单例）。
 		// 分开 new 会变成两个写协程、两份队列，且营销那一份拿不到单价源，
 		// 出图成本会永远记 0。
-		svc, budgetTarget := service.NewModelServiceWithHealthForContainer(
+		svc, budgetTarget, pricingTarget := service.NewModelServiceWithHealthForContainer(
 			repo, kbRepo, agentRepo, ollamaSvc, pooler, tenants, health, usageRecorder, alerter, poolRepo)
-		// 构造完成后把自身作为单价源回填，避免 DI 图成环。
-		if p, ok := svc.(interface {
-			SetPricingSource(service.PricingSource)
-		}); ok {
-			p.SetPricingSource(svc)
-		}
+		// 构造完成后把自身作为单价源回填，避免 DI 图成环；直调编译期强约束接口。
+		pricingTarget.SetPricingSource(svc)
 		return svc, budgetTarget
 	}))
 	// 池告警：401/402/403 进入长冷却时推 IM（未配置环境变量时为 noop）。
@@ -366,7 +361,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	}))
 	must(container.Provide(service.NewDatasetService))
 	must(container.Provide(service.NewEvaluationService))
-	must(container.Provide(service.NewUserService))
+	must(container.Provide(service.NewUserServiceForContainer))
 	// 任务31/A30：新用户个人空间默认个人库（依赖 KnowledgeBaseService 与 DB）。
 	must(container.Provide(service.NewPersonalKBProvisioner))
 	must(container.Provide(service.NewSystemSettingService))
@@ -497,7 +492,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(service.NewAgentCollaboration))
 	must(container.Provide(service.NewNotificationService))
 	must(container.Provide(service.NewAutomationService))
-	must(container.Provide(service.NewAgentService))
+	must(container.Provide(service.NewAgentServiceForContainer))
 
 	// Session service (depends on agent service)
 	// SessionService is created after AgentService and passes itself to AgentService.CreateAgentEngine when needed
@@ -710,7 +705,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(handler.NewExternalDataSourceHandler))
 	// 文档工作流（阶段2）：起草/人审/下发。「未审不得下发」由 service 强制。
 	must(container.Provide(repository.NewDocumentWorkflowRepository))
-	must(container.Provide(service.NewDocumentWorkflowService))
+	must(container.Provide(service.NewDocumentWorkflowServiceForContainer))
 	must(container.Provide(handler.NewDocumentWorkflowHandler))
 	// 任务116/A67①②：submit_document_workflow 工具接到 agent（服务为 nil
 	// 或功能未注入时工具不注册）。
@@ -733,24 +728,12 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		health pool.HealthStore,
 		alerter pool.Alerter,
 	) service.MarketingService {
-		svc := service.NewMarketingService(models, audit, brand)
+		svc := service.NewWiredMarketingService(models, audit, brand)
 		// 任务149：出图计量（marketing_image，unit_count = 张数）复用同一个 recorder，
 		// 因此单价源已经由 ModelService 回填过。
-		if p, ok := svc.(interface{ SetMetering(pool.UsageRecorder) }); ok {
-			p.SetMetering(usageRecorder)
-		}
+		svc.SetMetering(usageRecorder)
 		// 任务152/P0-4：注入共享 HealthStore、Alerter 与实时池仓储，避免启动一次性快照后与库脱节。
-		if p, ok := svc.(interface {
-			SetImagePoolSupport(
-				repository.ModelPoolRepository,
-				interfaces.ModelRepository,
-				interfaces.TenantService,
-				pool.HealthStore,
-				pool.Alerter,
-			)
-		}); ok {
-			p.SetImagePoolSupport(pools, modelRepo, tenants, health, alerter)
-		}
+		svc.SetImagePoolSupport(pools, modelRepo, tenants, health, alerter)
 		return svc
 	}))
 	must(container.Provide(handler.NewMarketingHandler))
@@ -973,35 +956,27 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// there does not write one.
 	must(container.Provide(sandboxalloc.NewWorkspaceCleaner))
 	must(container.Invoke(func(
-		s interfaces.SessionService,
+		cleanerTarget service.SessionWorkspaceCleanerTarget,
 		c *sandboxalloc.WorkspaceCleaner,
 		resolver sandbox.TenantSandboxResolver,
 	) {
 		if handler.Edition == "lite" || resolver == nil {
 			return
 		}
-		if svc, ok := s.(interface {
-			WithWorkspaceCleaner(*sandboxalloc.WorkspaceCleaner)
-		}); ok {
-			svc.WithWorkspaceCleaner(c)
-		}
+		cleanerTarget.WithWorkspaceCleaner(c)
 	}))
 	// Deleting a Web account retires that account's sessions before the user
 	// row goes. Lite and host stay unwired, same as session deletion, so a
 	// delete there does not write allocation rows.
 	must(container.Invoke(func(
-		u interfaces.UserService,
+		releaserTarget service.UserSandboxReleaserTarget,
 		c *sandboxalloc.WorkspaceCleaner,
 		resolver sandbox.TenantSandboxResolver,
 	) {
 		if handler.Edition == "lite" || resolver == nil {
 			return
 		}
-		if svc, ok := u.(interface {
-			WithSandboxReleaser(service.SandboxOwnerReleaser)
-		}); ok {
-			svc.WithSandboxReleaser(c)
-		}
+		releaserTarget.WithSandboxReleaser(c)
 	}))
 	// Admin release uses the same cleaner. Lite and host stay unwired, so
 	// those editions do not gain a path that writes allocation rows.
@@ -1061,7 +1036,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(handler.NewOrgBorrowHandler))
 	must(container.Provide(handler.NewOrgLifecycleHandler))
 	must(container.Provide(handler.NewSecurityWatermarkHandler))
-	must(container.Provide(service.NewKBBorrowService))
+	must(container.Provide(service.NewKBBorrowServiceForContainer))
 	// 任务165/A56：留存清理 runner 的借调到期结算装配与启动。
 	// 必须严格排在上面 NewKBBorrowService 之后（wire 依赖 interfaces.KBBorrowService），
 	// 且 wire 在 start 之前——runner 先拿到 settler，首轮 sweep 才会结算到期授权。
@@ -1123,13 +1098,11 @@ func BuildContainer(container *dig.Container) *dig.Container {
 			WithGrants(grants).WithSecureForms(secureForms)
 	}))
 	must(container.Provide(handler.NewCredentialVaultHandler))
-	must(container.Invoke(func(agents interfaces.AgentService, handles *credential.HandleStore) {
+	must(container.Invoke(func(secretTarget service.AgentSecretHandlesTarget, handles *credential.HandleStore) {
 		if handles == nil {
 			return
 		}
-		if s, ok := agents.(interface{ SetSecretHandles(tools.SecretHandles) }); ok {
-			s.SetSecretHandles(handles)
-		}
+		secretTarget.SetSecretHandles(handles)
 	}))
 	must(container.Invoke(func(
 		sessions *session.Handler, mcp *handler.MCPServiceHandler,
@@ -1379,34 +1352,20 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// 延后挂载 IM 审批卡片分发器：等待全部服务 Provider 注册完毕后再 Invoke，避免 missing type。
 	must(container.Invoke(func(
 		cardSvc *service.IMApprovalCardService,
-		orgSvc interfaces.OrgStructureService,
-		borrowSvc interfaces.KBBorrowService,
-		docSvc service.DocumentWorkflowService,
+		orgCards service.OrgApprovalCardTarget,
+		borrowCards service.BorrowApprovalCardTarget,
+		docWiring service.DocWorkflowWiringTarget,
 		userRepo interfaces.UserRepository,
 	) {
 		if cardSvc == nil {
 			return
 		}
-		if p, ok := orgSvc.(interface {
-			SetApprovalCardDispatcher(service.IMApprovalCardDispatcher)
-		}); ok {
-			p.SetApprovalCardDispatcher(cardSvc)
+		orgCards.SetApprovalCardDispatcher(cardSvc)
+		borrowCards.SetApprovalCardDispatcher(cardSvc)
+		if userRepo != nil {
+			docWiring.SetUserRepository(userRepo)
 		}
-		if p, ok := borrowSvc.(interface {
-			SetApprovalCardDispatcher(service.IMApprovalCardDispatcher)
-		}); ok {
-			p.SetApprovalCardDispatcher(cardSvc)
-		}
-		if p, ok := docSvc.(interface {
-			SetUserRepository(interfaces.UserRepository)
-		}); ok && userRepo != nil {
-			p.SetUserRepository(userRepo)
-		}
-		if p, ok := docSvc.(interface {
-			SetApprovalCardDispatcher(service.IMApprovalCardDispatcher)
-		}); ok {
-			p.SetApprovalCardDispatcher(cardSvc)
-		}
+		docWiring.SetApprovalCardDispatcher(cardSvc)
 	}))
 
 	logger.Infof(ctx, "[Container] Container initialization completed successfully")
@@ -2981,17 +2940,12 @@ func startAuditLogRetention(
 }
 
 // wireEnterpriseRetentionGrantSettler 把借调/分享授权到期结算接到每日留存清理
-// 上（任务165/A56）。用接口断言而不是新增 Provider：既不改 KBBorrowService
-// 公共接口（否则全仓测试 stub 编译失败），也不改留存 runner 的构造签名。
+// 上（任务165/A56 / 任务174 批 2）。用命名窄接口替代匿名断言，避免签名偏移静默失效。
 func wireEnterpriseRetentionGrantSettler(
 	runner *service.EnterpriseRetentionRunner,
-	borrowSvc interfaces.KBBorrowService,
+	settler service.GrantExpirySettler,
 ) {
-	if p, ok := borrowSvc.(interface {
-		SettleExpiredGrants(ctx context.Context) (int, error)
-	}); ok {
-		runner.SetGrantExpirySettler(p)
-	}
+	runner.SetGrantExpirySettler(settler)
 }
 
 // startEnterpriseRetention spins up the daily retention sweep and registers

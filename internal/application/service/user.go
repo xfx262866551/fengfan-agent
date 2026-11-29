@@ -352,6 +352,17 @@ func NewUserService(
 	memberService interfaces.TenantMemberService,
 	systemSettingSvc interfaces.SystemSettingService,
 ) interfaces.UserService {
+	return newUserService(configInfo, userRepo, tokenRepo, tenantService, memberService, systemSettingSvc)
+}
+
+func newUserService(
+	configInfo *config.Config,
+	userRepo interfaces.UserRepository,
+	tokenRepo interfaces.AuthTokenRepository,
+	tenantService interfaces.TenantService,
+	memberService interfaces.TenantMemberService,
+	systemSettingSvc interfaces.SystemSettingService,
+) *userService {
 	return &userService{
 		userRepo:         userRepo,
 		tokenRepo:        tokenRepo,

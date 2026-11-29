@@ -217,6 +217,9 @@ class VerifyEnterpriseGateTests(unittest.TestCase):
             "TestSessionServiceWithPersonalSkillsStoresTheLister",
             "TestPersonalSkillHandler",
             "AgentEditorModal.test.mjs",
+            # 任务174：AST 守卫锁死 container.go 不回流匿名接口断言 + 窄接口单例契约。
+            "TestContainerHasZeroAnonymousInterfaceTypeAssertions",
+            "TestContainerNarrowTargetsShareSingletonInstances",
         )
         for tok in expected_tokens:
             self.assertIn(tok, txt, f"missing regression guard token in verify-enterprise.py: {tok}")

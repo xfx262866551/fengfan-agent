@@ -49,6 +49,17 @@ func NewKBBorrowService(
 	audit interfaces.AuditLogService,
 	userSvc interfaces.UserService,
 ) interfaces.KBBorrowService {
+	return newKBBorrowService(db, settings, memberSvc, tenantRepo, audit, userSvc)
+}
+
+func newKBBorrowService(
+	db *gorm.DB,
+	settings interfaces.SystemSettingService,
+	memberSvc interfaces.TenantMemberService,
+	tenantRepo interfaces.TenantRepository,
+	audit interfaces.AuditLogService,
+	userSvc interfaces.UserService,
+) *kbBorrowService {
 	return &kbBorrowService{
 		db:         db,
 		grants:     repository.NewKBAccessGrantRepository(db),

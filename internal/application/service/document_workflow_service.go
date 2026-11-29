@@ -65,6 +65,15 @@ func NewDocumentWorkflowService(
 	audit interfaces.AuditLogService,
 	tenants interfaces.TenantService,
 ) DocumentWorkflowService {
+	return newDocumentWorkflowService(repo, models, audit, tenants)
+}
+
+func newDocumentWorkflowService(
+	repo repository.DocumentWorkflowRepository,
+	models interfaces.ModelService,
+	audit interfaces.AuditLogService,
+	tenants interfaces.TenantService,
+) *documentWorkflowService {
 	return &documentWorkflowService{repo: repo, models: models, audit: audit, tenants: tenants}
 }
 

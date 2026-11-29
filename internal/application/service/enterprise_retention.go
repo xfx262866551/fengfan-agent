@@ -11,13 +11,14 @@ import (
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 )
 
-// grantExpirySettler 是借调/分享授权到期结算的窄接口（任务165/A56）。
-// 定义在包内而非 interfaces 包：既避免改动 KBBorrowService 公共接口导致
-// 全仓测试 stub 编译失败，也让 EnterpriseRetentionRunner 只依赖它真正用到的
-// 那一个方法。
-type grantExpirySettler interface {
+// GrantExpirySettler 是借调/分享授权到期结算的窄接口（任务165/A56 / 任务174）。
+// 独立成窄接口：既避免改动 KBBorrowService 公共接口导致全仓测试 stub 编译失败，
+// 也让容器装配期走强类型直接调用而不是匿名断言。
+type GrantExpirySettler interface {
 	SettleExpiredGrants(ctx context.Context) (int, error)
 }
+
+type grantExpirySettler = GrantExpirySettler
 
 // EnterpriseRetentionRunner 企业平台后台定期清理（runbook 定期任务）：
 //  1. 会话消息超 180 天清理（A15；审计表不受影响——业务与审计分离）；

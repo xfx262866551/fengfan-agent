@@ -63,6 +63,21 @@ func NewOrgStructureService(
 	audit interfaces.AuditLogService,
 	db *gorm.DB,
 ) interfaces.OrgStructureService {
+	return newOrgStructureService(
+		tenantRepo, tenantSvc, memberSvc, settings, personalKB, userService, audit, db,
+	)
+}
+
+func newOrgStructureService(
+	tenantRepo interfaces.TenantRepository,
+	tenantSvc interfaces.TenantService,
+	memberSvc interfaces.TenantMemberService,
+	settings interfaces.SystemSettingService,
+	personalKB PersonalKBProvisioner,
+	userService interfaces.UserService,
+	audit interfaces.AuditLogService,
+	db *gorm.DB,
+) *orgStructureService {
 	return &orgStructureService{
 		tenantRepo:  tenantRepo,
 		tenantSvc:   tenantSvc,
