@@ -622,7 +622,7 @@
             :class="{ 'setting-row--field-highlight': highlightedField === 'summary_model' }"
           >
             <div class="setting-info">
-              <label>{{ $t('agent.editor.model') }} <span class="required">*</span></label>
+              <label>{{ $t('agent.editor.model') }}</label>
               <p class="desc">{{ $t('agentEditor.desc.model') }}</p>
               <p class="desc">{{ $t('agentEditor.modelOverride.modelDesc') }}</p>
             </div>
@@ -1943,7 +1943,6 @@ import {
   markContextualGuideDone,
 } from '@/config/contextualGuides';
 import { useI18n } from 'vue-i18n';
-import { selectInitialModelId } from '@/utils/modelDefaults';
 import { hydrateAgentPromptRefs, serializeAgentPrompts } from '@/utils/agentPromptTemplates';
 import { copyWithToast } from '@/utils/clipboard';
 import { MessagePlugin } from 'tdesign-vue-next';
@@ -1995,6 +1994,7 @@ import { SKILL_ICON } from '@/types/mention';
 import { listEmbedChannels } from '@/api/embed';
 import { ASSISTANT_ACCESS_LEVELS, type AssistantAccessLevel } from '@/api/assistant';
 import { getRootZoom, rectToCssPx } from '@/utils/zoom';
+import { selectInitialModelId } from '@/utils/modelDefaults';
 import { integrationSectionKey } from '@/config/settingsRoute';
 import { toolboxLocation } from '@/config/toolbox';
 import {
@@ -3133,27 +3133,33 @@ const removeStarterSuggestion = (index: number) => {
   formData.value.config.question_suggestions.starters.items.splice(index, 1);
 };
 
+// 任务171/A67 返工（P0-2）：新建智能体不预填任何模型 ID。
+//
+// 曾经这里会把公司默认的对话/重排/VLM/ASR 模型 ID 直接写进表单，带来三个问题：
+//   1. 表单看起来「已经配好了」，用户不知道自己其实什么都没选；
+//   2. 落库的智能体被钉死在当下的公司默认模型上，公司日后换默认模型它不跟着走，
+//      与「去模型化」的初衷相反；
+//   3. 管理员「高级 · 模型覆盖」会因为检测到覆盖而自动展开并亮「已覆盖」徽标。
+// 现在新建一律 6 个模型 ID 全空（语义 = 跟随公司默认与容灾池）；管理员真要覆盖，
+// 自己展开面板显式选择。
+//
+// 一次性生效：本函数在初始化链路里被调用，而 models 是异步加载的，谁都能再触发
+// 它一次。若无条件清空，管理员刚在「高级 · 模型覆盖」里选好的模型会被一次刷新
+// 抹掉——那比预填更糟。用一次性开关保证只有「新建表单初始构建」那一次会清空
+// （那一刻字段本来就是空的，实际是道护栏），之后写进去的值一律保留。
+let agentModelPrefillConsumed = false
 const applyDefaultModelsIfEmpty = () => {
   if (props.mode !== 'create' || !formData.value) return
-  // 任务171/A67 去模型化：模型已收归公司统一配置并带容灾池。普通员工看不到
-  // 模型选择器，也不能在这里被偷偷填上具体模型 ID——必须原样留空落库，
-  // 让运行时跟随公司默认。只有 Admin/Owner 打开「高级 · 模型覆盖」时才预填。
-  if (!canOverrideAgentModels.value) return
-  const chatModelId = selectInitialModelId(allModels.value, 'KnowledgeQA')
-  const rerankModelId = selectInitialModelId(allModels.value, 'Rerank')
-  const vlmModelId = selectInitialModelId(allModels.value, 'VLLM')
-  const asrModelId = selectInitialModelId(allModels.value, 'ASR')
-  if (!formData.value.config.model_id && chatModelId) {
-    formData.value.config.model_id = chatModelId
-  }
-  if (!formData.value.config.rerank_model_id && rerankModelId) {
-    formData.value.config.rerank_model_id = rerankModelId
-  }
-  if (!formData.value.config.vlm_model_id && vlmModelId) {
-    formData.value.config.vlm_model_id = vlmModelId
-  }
-  if (!formData.value.config.asr_model_id && asrModelId) {
-    formData.value.config.asr_model_id = asrModelId
+  if (agentModelPrefillConsumed) return
+  agentModelPrefillConsumed = true
+  const cfg = formData.value.config
+  cfg.model_id = ''
+  cfg.rerank_model_id = ''
+  cfg.vlm_model_id = ''
+  cfg.asr_model_id = ''
+  cfg.query_understand_model_id = ''
+  if (cfg.question_suggestions?.follow_ups) {
+    cfg.question_suggestions.follow_ups.model_id = ''
   }
 }
 
@@ -3648,8 +3654,18 @@ const onAgentTypeChange = (val: AgentType) => {
 
 // 思考强度：reasoning_effort 为准，旧数据只有 thinking 布尔时按 true→auto / false→off 推导。
 // 写入时同步维护 thinking 布尔，保证旧后端 / 旧读取路径继续工作。
+// 任务171/A67 去模型化：model_id 留空的智能体实际会跑在公司默认对话模型上，
+// 所以「当前生效的对话模型」= 钉了的模型，否则公司默认。下面这批 computed
+// （能否思考 / 是否永远思考 / 思考强度可选档位）都必须按生效模型算——否则空
+// model_id 的新建智能体会因为找不到模型而退回通用梯度，把已保存的 max/xhigh
+// 误降级，也判断不出「这个模型关不掉思考」。
+const effectiveChatModelId = computed(() => {
+  const pinned = formData.value.config.model_id?.trim()
+  if (pinned) return pinned
+  return selectInitialModelId(allModels.value, 'KnowledgeQA') ?? ''
+});
 const selectedChatModel = computed(() =>
-  allModels.value.find(model => model.id === formData.value.config.model_id),
+  allModels.value.find(model => model.id === effectiveChatModelId.value),
 );
 const selectedChatModelCanThink = computed(() => modelCanThink(selectedChatModel.value?.capabilities));
 // 所选模型无法关闭思考（deepseek-reasoner / qwq-plus / gemini-3 等）时给出提示，
@@ -3821,9 +3837,10 @@ watch(() => props.visible, async (val) => {
       // 这个字段时按 department 归一，与后端 EnsureDefaults 同口径。绝不能默认成
       // private——那会让一个部门共享智能体在下次保存时静默变成个人私密。
       if (!agentData.visibility) agentData.visibility = 'department';
-      // 没有共享权的人看到的是只读「仅自己可见」标签，保存时也就按 private 发，
-      // 与界面一致；否则后端会对 department 返 403，用户拿到一句看不懂的拒绝。
-      if (!canShareAgentToDepartment.value) agentData.visibility = 'private';
+      // 任务171/A67 返工（P1-2）：不再按权限把可见性强改成 private。
+      // 那样会让一个普通员工编辑存量「部门共享」智能体时，把它静默降级成个人
+      // 私密——同事列表里凭空少一个助手，而保存界面还显示着成功。只读标签现在
+      // 显示真实可见性；保存时的字段省略见 handleSave。
       // 已有模型覆盖时展开「高级 · 模型覆盖」，避免用户看不到自己钉上的模型。
       if (hasAgentModelOverrides.value) modelOverridePanelOpen.value = true;
       if (agentData.config.max_iterations > 1) {
@@ -3844,6 +3861,8 @@ watch(() => props.visible, async (val) => {
       // 创建新智能体，使用系统默认值
       storedToolNames.value = [];
       keepAllowedToolsUnset.value = false;
+      // 每次打开新建弹窗都是一张新表单，重置「模型预填一次性开关」。
+      agentModelPrefillConsumed = false;
       const newFormData = JSON.parse(JSON.stringify(defaultFormData));
       // 应用系统默认检索参数
       newFormData.config.embedding_top_k = defaultEmbeddingTopK.value;
@@ -5207,18 +5226,10 @@ const handleSave = async () => {
     }
   }
 
-  if (!formData.value.config.model_id) {
-    MessagePlugin.error(t('agent.editor.modelRequired'));
-    currentSection.value = 'model';
-    return;
-  }
-
-  // 校验 VLM 模型（当图片上传启用时必填）
-  if (formData.value.config.image_upload_enabled && !formData.value.config.vlm_model_id) {
-    MessagePlugin.error(t('agentEditor.imageUpload.vlmModelRequired'));
-    currentSection.value = 'multimodal';
-    return;
-  }
+  // 任务171/A67 返工：模型不再是必填。model_id / vlm_model_id 留空的语义是
+  // 「跟随公司默认模型与容灾池」，后端已在运行时回退；这里再拦一道会让普通员工
+  // 根本存不下私密智能体，也让管理员无法「清空模型恢复默认」。原先的
+  // agent.editor.modelRequired / imageUpload.vlmModelRequired 两条拦截删除。
 
   // ReRank 模型按运行范围按需使用：知识库范围为 none，或未启用
   // search_knowledge 时不需要；其余情况由对话入口在使用前给出明确提示。
@@ -5237,6 +5248,13 @@ const handleSave = async () => {
   if (hostOnly.value) formData.value.config.sandbox_config_id = ''
 
   const payload = { ...formData.value, config: serializeAgentPrompts({ ...formData.value.config, allowed_tools: allowedToolsToSave() }, promptTemplates.value) };
+  // 任务171/A67 返工（P1-2）：没有共享权的人保存时省略 visibility 字段，让后端
+  // 按「nil = 保持原值」处理。早期版本这里会按表单里的值原样发出，而表单又被
+  // 强改成了 private，等于每次编辑都把部门共享智能体降级。新建态仍默认 private
+  // （defaultFormData.visibility），不受影响。
+  if (!canShareAgentToDepartment.value) {
+    delete (payload as { visibility?: string }).visibility;
+  }
   saving.value = true;
   try {
     if (editorMode.value === 'create') {

@@ -56,7 +56,15 @@ func servePatchWith(
 	router.PATCH("/agents/:id", h.PatchAgent)
 	req := httptest.NewRequest(http.MethodPatch, "/agents/custom-1", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	req = req.WithContext(context.WithValue(req.Context(), types.TenantIDContextKey, uint64(1)))
+	// 任务171/A67 返工（P1-1）：补上管理员角色上下文。这批用例测的是「PATCH 的
+	// 全量字段语义」——不带角色时 CallerFromContext 归一出 viewer，可见性与模型
+	// 覆盖的角色红线会把请求判成 403，测的就不是本来要测的东西了。
+	// 非管理员的 PATCH 负对照由 custom_agent_visibility_test.go 覆盖。
+	ctx := context.WithValue(req.Context(), types.TenantIDContextKey, uint64(1))
+	ctx = types.WithCaller(ctx, types.Caller{
+		TenantID: 1, UserID: "owner-1", Role: types.TenantRoleOwner,
+	})
+	req = req.WithContext(ctx)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 	return rec

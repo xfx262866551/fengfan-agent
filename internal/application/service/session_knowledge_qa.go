@@ -106,9 +106,11 @@ func (s *sessionService) KnowledgeQA(
 			chatModelSupportsVision = chatModelInfo.Parameters.SupportsVision
 		}
 	}
-	if req.CustomAgent != nil {
-		vlmModelID = req.CustomAgent.Config.VLMModelID
-	}
+	// 任务171/A67 返工（P1-3）：普通问答路径补齐 VLM 回退。
+	// AgentQA 路径（session_agent_qa.go）首批交付就补了，KnowledgeQA 漏了——同一条
+	// 「去模型化」承诺在两条入口上行为不一致，配了识图的快速问答智能体换到公司默认
+	// VLM 时会静默失去识图能力。两条入口共用 resolveAgentVLMModelID。
+	vlmModelID = s.resolveAgentVLMModelID(ctx, req.CustomAgent)
 
 	// Resolve retrieval tenant scope using shared helper
 	retrievalTenantID := s.resolveRetrievalTenantID(ctx, req)

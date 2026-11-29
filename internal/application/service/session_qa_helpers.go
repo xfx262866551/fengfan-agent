@@ -204,6 +204,38 @@ func (s *sessionService) pickWorkspaceVLMModelID(ctx context.Context) (string, e
 	return pickWorkspaceVLMModelID(models), nil
 }
 
+// resolveAgentVLMModelID 任务171/A67 去模型化：解析一次运行实际使用的 VLM。
+//
+//   - 智能体显式钉了 vlm_model_id → 用它；
+//   - 留空且这次运行真的要用识图（开了图片上传或附件图片理解）→ 回退公司默认；
+//   - 留空且不需要识图 → 空串（不为一个用不上的模型多查一次）；
+//   - 公司也没有默认 VLM → 空串，由调用方按「无识图能力」继续，不阻断问答。
+//
+// AgentQA（session_agent_qa.go）与 KnowledgeQA（session_knowledge_qa.go）两条
+// 入口共用它——首批交付只给 AgentQA 补了回退，普通问答路径被漏掉，导致同一条
+// 「去模型化」承诺在两条入口上行为不一致。
+func (s *sessionService) resolveAgentVLMModelID(ctx context.Context, agent *types.CustomAgent) string {
+	if agent == nil {
+		return ""
+	}
+	if agent.Config.VLMModelID != "" {
+		return agent.Config.VLMModelID
+	}
+	if !agent.Config.ImageUploadEnabled && !agent.Config.AttachmentImageUnderstanding {
+		return ""
+	}
+	resolved, err := s.pickWorkspaceVLMModelID(ctx)
+	if err != nil {
+		logger.Warnf(ctx, "Failed to resolve workspace default VLM for agent %s: %v", agent.ID, err)
+		return ""
+	}
+	if resolved == "" {
+		return ""
+	}
+	logger.Infof(ctx, "Agent %s has no vlm_model_id, using workspace default VLM %s", agent.ID, resolved)
+	return resolved
+}
+
 // resolveRetrievalTenantID determines the tenant ID to use for retrieval scope.
 // Priority: agent's tenant > context tenant > session tenant.
 func (s *sessionService) resolveRetrievalTenantID(

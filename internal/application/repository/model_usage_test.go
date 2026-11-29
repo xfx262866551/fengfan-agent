@@ -21,6 +21,9 @@ CREATE TABLE IF NOT EXISTS custom_agents (
     is_builtin BOOLEAN NOT NULL DEFAULT 0,
     tenant_id INTEGER NOT NULL,
     created_by VARCHAR(36),
+    -- 任务171/A67：custom_agents.visibility。仓库的模型引用扫描会 SELECT 这一列
+    -- （IsPrivateHiddenFrom / 可见性过滤），测试 DDL 漏了它就会 column not found。
+    visibility VARCHAR(32) NOT NULL DEFAULT 'department',
     config TEXT NOT NULL DEFAULT '{}',
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,

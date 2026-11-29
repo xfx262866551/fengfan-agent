@@ -161,23 +161,8 @@ func (s *sessionService) AgentQA(
 	// Set VLM model ID for tool result image analysis (runtime-only field)
 	//
 	// 任务171/A67 去模型化：vlm_model_id 留空时回退公司默认 VLM（与对话/重排
-	// 模型同一口径）。显式配置仍然优先；公司也没有默认 VLM 时保持为空，
-	// 由 agent_service 按「无识图能力」继续跑，不阻断问答。
-	if req.CustomAgent != nil {
-		if req.CustomAgent.Config.VLMModelID != "" {
-			agentConfig.VLMModelID = req.CustomAgent.Config.VLMModelID
-		} else if req.CustomAgent.Config.ImageUploadEnabled ||
-			req.CustomAgent.Config.AttachmentImageUnderstanding {
-			if vlmID, vlmErr := s.pickWorkspaceVLMModelID(ctx); vlmErr != nil {
-				logger.Warnf(ctx, "Failed to resolve workspace default VLM for agent %s: %v",
-					req.CustomAgent.ID, vlmErr)
-			} else if vlmID != "" {
-				agentConfig.VLMModelID = vlmID
-				logger.Infof(ctx, "Agent %s has no vlm_model_id, using workspace default VLM %s",
-					req.CustomAgent.ID, vlmID)
-			}
-		}
-	}
+	// 模型同一口径）。两条问答入口共用 resolveAgentVLMModelID。
+	agentConfig.VLMModelID = s.resolveAgentVLMModelID(ctx, req.CustomAgent)
 
 	// Resolve model ID using shared helper (AgentQA requires a model, so error if not found)
 	effectiveModelID, modelTenantID, err := s.resolveChatModelID(

@@ -101,21 +101,36 @@ async function settle() {
   await vue.nextTick()
 }
 
-test('agent creation prefills vision and ASR defaults without enabling uploads or replacing explicit choices', async () => {
+// 任务171/A67 返工（P0-2）：新建智能体不再预填任何模型 ID。
+//
+// 本用例原断言「新建时把公司默认 VLM/ASR 模型 ID 写进表单」。那正是本次返工要去掉
+// 的行为——预填会让表单看起来已经配好，还会把智能体钉死在当下的公司默认模型上，
+// 公司日后换默认模型它不跟着走。现在改为断言 6 个模型 ID 一律留空（语义 = 跟随
+// 公司默认与容灾池），且预填不会打开图片/音频上传开关。
+test('agent creation leaves every model id empty instead of prefilling defaults', async () => {
   const f = fixture()
   f.chat.allModels.push(
     { id: 'vision', type: 'VLLM', is_default: true, capabilities: { thinking_levels: [] } },
     { id: 'asr', type: 'ASR', is_default: true, capabilities: { thinking_levels: [] } },
+    { id: 'chat', type: 'KnowledgeQA', is_default: true, capabilities: { thinking_levels: [] } },
+    { id: 'rerank', type: 'Rerank', is_default: true, capabilities: { thinking_levels: [] } },
   )
   const props = vue.reactive({ visible: false, mode: 'create' })
   const { vm, unmount } = f.mount('../views/agent/AgentEditorModal.vue', props)
   try {
     props.visible = true
     await settle()
-    assert.equal(vm.formData.config.vlm_model_id, 'vision')
-    assert.equal(vm.formData.config.asr_model_id, 'asr')
+    // 6 个模型 ID 全空：空值即「跟随公司默认模型与容灾池」。
+    assert.equal(vm.formData.config.model_id, '')
+    assert.equal(vm.formData.config.rerank_model_id, '')
+    assert.equal(vm.formData.config.vlm_model_id, '')
+    assert.equal(vm.formData.config.asr_model_id, '')
+    assert.equal(vm.formData.config.query_understand_model_id, '')
+    assert.equal(vm.formData.config.question_suggestions.follow_ups.model_id, '')
+    // 预填模型不等于开启上传能力。
     assert.ok(!vm.formData.config.image_upload_enabled)
     assert.ok(!vm.formData.config.audio_upload_enabled)
+    // 管理员随后在「高级 · 模型覆盖」里显式选的值必须被保留。
     vm.formData.config.vlm_model_id = 'explicit-vision'
     vm.formData.config.asr_model_id = 'explicit-asr'
     vm.applyDefaultModelsIfEmpty()

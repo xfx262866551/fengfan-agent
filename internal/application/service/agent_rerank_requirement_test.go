@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 
@@ -193,4 +194,54 @@ func TestPickWorkspaceRerankModelID(t *testing.T) {
 			assert.Equal(t, tt.want, pickWorkspaceRerankModelID(tt.models))
 		})
 	}
+}
+
+// 任务171/A67 返工（P1-3）：resolveAgentVLMModelID 是 AgentQA 与 KnowledgeQA
+// 两条问答入口共用的 VLM 解析。首批交付只给 AgentQA 补了回退，普通问答路径漏掉，
+// 这里把规则一次钉住：显式优先 / 需要识图才回退 / 不需要识图就不查。
+func TestResolveAgentVLMModelID(t *testing.T) {
+	svc := &sessionService{modelService: &stubModelService{
+		availableModels: []*types.Model{
+			{ID: "vlm-default", Type: types.ModelTypeVLLM, Status: types.ModelStatusActive, IsDefault: true},
+			{ID: "vlm-other", Type: types.ModelTypeVLLM, Status: types.ModelStatusActive},
+		},
+	}}
+
+	t.Run("explicit vlm_model_id wins", func(t *testing.T) {
+		agent := &types.CustomAgent{
+			ID: "a", Config: types.CustomAgentConfig{VLMModelID: "pinned", ImageUploadEnabled: true},
+		}
+		assert.Equal(t, "pinned", svc.resolveAgentVLMModelID(context.Background(), agent))
+	})
+
+	t.Run("empty vlm falls back to the workspace default when vision is used", func(t *testing.T) {
+		// 图片上传开着：必须回退，否则配了识图的智能体会静默失去识图能力。
+		agent := &types.CustomAgent{ID: "a", Config: types.CustomAgentConfig{ImageUploadEnabled: true}}
+		assert.Equal(t, "vlm-default", svc.resolveAgentVLMModelID(context.Background(), agent))
+
+		// 附件图片理解开着同理（扫件 OCR 那条路）。
+		ocr := &types.CustomAgent{
+			ID: "a", Config: types.CustomAgentConfig{AttachmentImageUnderstanding: true},
+		}
+		assert.Equal(t, "vlm-default", svc.resolveAgentVLMModelID(context.Background(), ocr))
+	})
+
+	t.Run("empty vlm stays empty when vision is not used", func(t *testing.T) {
+		agent := &types.CustomAgent{ID: "a"}
+		assert.Empty(t, svc.resolveAgentVLMModelID(context.Background(), agent),
+			"an agent that never looks at images must not resolve a VLM")
+	})
+
+	t.Run("no workspace default leaves it empty instead of failing", func(t *testing.T) {
+		bare := &sessionService{modelService: &stubModelService{}}
+		agent := &types.CustomAgent{ID: "a", Config: types.CustomAgentConfig{ImageUploadEnabled: true}}
+		assert.Empty(t, bare.resolveAgentVLMModelID(context.Background(), agent),
+			"vision is an enhancement, never a precondition for answering")
+	})
+
+	t.Run("nil agent and nil model service are safe", func(t *testing.T) {
+		assert.Empty(t, svc.resolveAgentVLMModelID(context.Background(), nil))
+		assert.Empty(t, (&sessionService{}).resolveAgentVLMModelID(context.Background(),
+			&types.CustomAgent{ID: "a", Config: types.CustomAgentConfig{ImageUploadEnabled: true}}))
+	})
 }
