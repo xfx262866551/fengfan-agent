@@ -78,6 +78,22 @@ func NewModelServiceWithHealth(repo interfaces.ModelRepository,
 	alerter pool.Alerter,
 	poolRepos ...repository.ModelPoolRepository,
 ) interfaces.ModelService {
+	return newModelServiceWithHealth(
+		repo, kbRepo, agentRepo, ollamaService, pooler, tenantService, health, recorder, alerter, poolRepos...,
+	)
+}
+
+func newModelServiceWithHealth(repo interfaces.ModelRepository,
+	kbRepo interfaces.KnowledgeBaseRepository,
+	agentRepo interfaces.CustomAgentRepository,
+	ollamaService *ollama.OllamaService,
+	pooler embedding.EmbedderPooler,
+	tenantService interfaces.TenantService,
+	health pool.HealthStore,
+	recorder pool.UsageRecorder,
+	alerter pool.Alerter,
+	poolRepos ...repository.ModelPoolRepository,
+) *modelService {
 	svc := &modelService{
 		repo:          repo,
 		kbRepo:        kbRepo,

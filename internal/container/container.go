@@ -312,15 +312,17 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// 任务149：全链路计量的唯一 recorder（有界队列 + 单写协程 + 单价快照冻结）。
 	// 池内下沉计量、非聊天模型装饰器、出图计量全部复用它——一份队列、一个写
 	// 协程，既避免并发灌库，也保证所有行的成本口径一致。
-	must(container.Provide(func(usageRepo interfaces.LLMUsageRepository, cleaner interfaces.ResourceCleaner) pool.UsageRecorder {
-		rec := service.NewPoolUsageRecorder(usageRepo, 1024)
+	must(container.Provide(func(
+		usageRepo interfaces.LLMUsageRepository, cleaner interfaces.ResourceCleaner,
+	) (pool.UsageRecorder, service.UsageRecordedHook) {
+		rec := service.NewWiredPoolUsageRecorder(usageRepo, 1024)
 		if cleaner != nil {
 			cleaner.RegisterWithName("PoolUsageRecorder", func() error {
 				rec.Close()
 				return nil
 			})
 		}
-		return rec
+		return rec, rec
 	}))
 	must(container.Provide(func(
 		repo interfaces.ModelRepository,
@@ -333,11 +335,11 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		poolRepo repository.ModelPoolRepository,
 		usageRecorder pool.UsageRecorder,
 		alerter pool.Alerter,
-	) interfaces.ModelService {
+	) (interfaces.ModelService, service.ModelBudgetTarget) {
 		// 池内下沉计量与全链路计量共用**同一个** recorder（容器级单例）。
 		// 分开 new 会变成两个写协程、两份队列，且营销那一份拿不到单价源，
 		// 出图成本会永远记 0。
-		svc := service.NewModelServiceWithHealth(
+		svc, budgetTarget := service.NewModelServiceWithHealthForContainer(
 			repo, kbRepo, agentRepo, ollamaSvc, pooler, tenants, health, usageRecorder, alerter, poolRepo)
 		// 构造完成后把自身作为单价源回填，避免 DI 图成环。
 		if p, ok := svc.(interface {
@@ -345,7 +347,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		}); ok {
 			p.SetPricingSource(svc)
 		}
-		return svc
+		return svc, budgetTarget
 	}))
 	// 池告警：401/402/403 进入长冷却时推 IM（未配置环境变量时为 noop）。
 	// 复用 automation_push 的 webhook 发送器：域名白名单 / https 强制 / SSRF
@@ -503,7 +505,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(memory.NewMemoryService))
 
 	logger.Debugf(ctx, "[Container] Registering session service...")
-	must(container.Provide(service.NewSessionService))
+	must(container.Provide(service.NewSessionServiceForContainer))
 	must(container.Provide(service.NewTenantSkillService))
 	// 任务172/A67：纯指令型个人 Skill。仓储按 (tenant_id, user_id) 限定，
 	// 服务层从认证上下文取这两个值，因此它天然只能读写调用者自己的行。
@@ -1240,30 +1242,22 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(handler.NewBudgetQuotaHandler))
 	must(container.Invoke(func(
 		budgetSvc *service.BudgetQuotaService,
-		recorder pool.UsageRecorder,
+		recorderHook service.UsageRecordedHook,
 		chatRec *service.ChatRecordingService,
-		models interfaces.ModelService,
-		sessions interfaces.SessionService,
+		modelBudget service.ModelBudgetTarget,
+		sessionBudget service.SessionBudgetTarget,
 		sessHandler *session.Handler,
 		cleaner interfaces.ResourceCleaner,
 	) {
 		if budgetSvc == nil {
 			return
 		}
-		if hook, ok := recorder.(interface{ SetOnRecorded(func(*types.LLMUsage)) }); ok {
-			hook.SetOnRecorded(budgetSvc.RecordUsageDelta)
-		}
+		// 任务 174 批 1：全部改为编译期接口直调，签名不匹配即无法编译，
+		// 彻底消除 SetBudgetService / SetOnRecorded 静默失效隐患。
+		recorderHook.SetOnRecorded(budgetSvc.RecordUsageDelta)
 		chatRec.SetOnRecorded(budgetSvc.RecordUsageDelta)
-		if p, ok := models.(interface {
-			SetBudgetService(*service.BudgetQuotaService)
-		}); ok {
-			p.SetBudgetService(budgetSvc)
-		}
-		if p, ok := sessions.(interface {
-			SetBudgetService(*service.BudgetQuotaService)
-		}); ok {
-			p.SetBudgetService(budgetSvc)
-		}
+		modelBudget.SetBudgetService(budgetSvc)
+		sessionBudget.SetBudgetService(budgetSvc)
 		if sessHandler != nil {
 			sessHandler.SetBudgetService(budgetSvc)
 		}
