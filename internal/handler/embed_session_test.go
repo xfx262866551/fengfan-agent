@@ -29,6 +29,11 @@ type stubSessionServiceForEmbed struct {
 	created  *types.Session
 }
 
+// WithPersonalSkills 满足 interfaces.SessionService（任务173：该方法已上提接口）。
+// 接口内嵌在结构体里，不写这个方法也不会编译失败，所以这里显式写出来：
+// 一旦有人在接口上删掉它，编译器会在这个 stub 上报错，而不是等运行期才发现。
+func (s *stubSessionServiceForEmbed) WithPersonalSkills(interfaces.PersonalSkillLister) {}
+
 func (s *stubSessionServiceForEmbed) GetSession(_ context.Context, id string) (*types.Session, error) {
 	sess, ok := s.sessions[id]
 	if !ok {

@@ -9,6 +9,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	werrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/sqlite"
@@ -409,17 +410,19 @@ func TestMergePersonalSkillsYieldsToPublicSkills(t *testing.T) {
 	assert.Len(t, merged, 2, "the shadowed personal copy is dropped, not appended")
 }
 
-// 容器用「匿名接口 + 类型断言」把个人技能来源挂到 SessionService 上，而 Go 的
-// 断言要求方法签名逐字全等：方法收 PersonalSkillLister、断言写成
-// *PersonalSkillService 时 ok 静默为 false，个人技能就只进选择器、进不了运行期。
-// 这个缺陷在运行期没有任何报错，所以在这里把签名本身钉住。
-func TestSessionServiceExposesPersonalSkillHook(t *testing.T) {
+// 任务173/返工172：WithPersonalSkills 已上提为 interfaces.SessionService 的接口
+// 方法，签名不匹配由编译期暴露，不再需要匿名接口断言。这条用例只保留真正有价值的
+// 那部分：hook 确实把 lister 存进了字段（而不是收下就扔）。
+func TestSessionServiceWithPersonalSkillsStoresTheLister(t *testing.T) {
 	svc := &sessionService{}
-	hook, ok := any(svc).(interface {
-		WithPersonalSkills(PersonalSkillLister)
-	})
-	require.True(t, ok,
-		"WithPersonalSkills must take PersonalSkillLister so the container assertion matches")
-	hook.WithPersonalSkills(&stubPersonalSkillLister{})
+	assert.Nil(t, svc.personalSkills, "a fresh session service has no personal-skill source")
+	svc.WithPersonalSkills(&stubPersonalSkillLister{})
 	assert.NotNil(t, svc.personalSkills, "the hook must actually store the lister")
 }
+
+// 编译期双保险：SessionService 必须声明 WithPersonalSkills。
+// 若有人从接口里删掉它，容器那句 Invoke 会直接编译失败——本断言是第二道闸，
+// 让报错点落在接口文件而不是容器文件，读错信息的人更容易看懂缺什么。
+var _ interface {
+	WithPersonalSkills(interfaces.PersonalSkillLister)
+} = interfaces.SessionService(nil)

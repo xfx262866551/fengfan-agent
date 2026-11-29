@@ -3304,6 +3304,10 @@ type installSessionService struct {
 	fx *installFixture
 }
 
+// WithPersonalSkills 满足 interfaces.SessionService（任务173：该方法已上提接口）。
+// 这个 fake 只覆盖租户技能安装链路，不跑 agent 问答，个人技能注入与之无关。
+func (s *installSessionService) WithPersonalSkills(interfaces.PersonalSkillLister) {}
+
 func (s *installSessionService) CreateSession(_ context.Context, session *types.Session) (*types.Session, error) {
 	s.fx.record("create-session")
 	s.fx.sessionCalls = append(s.fx.sessionCalls, "CreateSession")

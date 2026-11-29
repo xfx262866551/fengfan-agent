@@ -5,17 +5,17 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/types/interfaces"
 )
 
 // PersonalSkillLister 是运行时注入需要的唯一能力：列出「当前调用者」启用中
 // 的个人技能。刻意不开 List/Count/Delete——运行期只读，把写面留给 service。
 //
-// 注意签名里没有 tenantID / userID：归属由实现自己从上下文取。这不是省事，
-// 而是把防串权做进类型——一个接收 (tenant_id, user_id) 的接口等于邀请调用方
-// 把智能体创建者的 ID 传进来，那正是本任务要堵的那条路。
-type PersonalSkillLister interface {
-	ListEnabledSkills(ctx context.Context) ([]*types.PersonalSkill, error)
-}
+// 真身住在 interfaces 包（SessionService 接口要声明 WithPersonalSkills，而
+// interfaces 不能 import service），这里留一个**类型别名**保持原有引用不变。
+// 必须用 `=`：写成 `type X interfaces.X` 会定义一个新类型，*PersonalSkillService
+// 就不再满足 interfaces.PersonalSkillLister，容器那句 Invoke 会莫名编译不过。
+type PersonalSkillLister = interfaces.PersonalSkillLister
 
 // callerPersonalSkillRows 把「当前请求发起者」启用中的个人技能转成内存指令行。
 //

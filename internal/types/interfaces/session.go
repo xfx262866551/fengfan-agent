@@ -8,8 +8,27 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
+// PersonalSkillLister 是运行期注入个人技能所需的唯一能力：列出「当前调用者」
+// 启用中的个人技能。刻意只读——写面留给 PersonalSkillService。
+//
+// 签名里没有 tenantID / userID：归属由实现从认证上下文取。这不是省事，
+// 而是把防串权做进类型——一个接收 (tenant_id, user_id) 的接口等于邀请调用方
+// 把智能体创建者的 ID 传进来。
+type PersonalSkillLister interface {
+	ListEnabledSkills(ctx context.Context) ([]*types.PersonalSkill, error)
+}
+
 // SessionService defines the session service interface
 type SessionService interface {
+	// WithPersonalSkills wires the per-caller personal-skill source. Personal
+	// skills are injected at run time as in-memory instruction rows; they never
+	// reach the sandbox filesystem. Passing nil disables the feature and leaves
+	// behaviour exactly as it was before the feature existed.
+	//
+	// 声明在接口上而不是靠容器做匿名接口断言：Go 的类型断言要求签名逐字全等，
+	// 断言写错时 ok 静默为 false，个人技能就只进 @技能 选择器、进不了运行期，
+	// 且运行期零报错（任务 172 实际踩过）。写成接口方法后，签名不匹配直接编译失败。
+	WithPersonalSkills(lister PersonalSkillLister)
 	// CreateSession creates a session
 	CreateSession(ctx context.Context, session *types.Session) (*types.Session, error)
 	// GetSession gets a session, honoring the caller's per-user scope with an

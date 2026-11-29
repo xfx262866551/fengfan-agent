@@ -955,15 +955,16 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Invoke(func(skills *service.TenantSkillService, personal *service.PersonalSkillService) {
 		skills.WithPersonalSkills(personal)
 	}))
-	// 断言必须逐字匹配方法签名：写成 *service.PersonalSkillService 而方法收的是
-	// PersonalSkillLister 接口时，Go 的类型断言不认（接口方法集要求签名全等），
-	// ok 静默为 false，个人技能就只进了选择器、进不了运行期。
+	// 任务172/A67：把个人技能来源挂到 SessionService。
+	//
+	// 这里必须是**直接调用**，不能是匿名接口 + 类型断言。Go 的类型断言要求方法
+	// 签名逐字全等：断言写 WithPersonalSkills(*PersonalSkillService) 而方法收的
+	// 是 PersonalSkillLister 时，ok 静默为 false——个人技能只进 @技能 选择器、
+	// 进不了运行期，且运行期零报错。任务 172 正是踩了这个坑。
+	// WithPersonalSkills 已声明在 interfaces.SessionService 上，签名不匹配时
+	// 这一行直接编译失败。
 	must(container.Invoke(func(sessions interfaces.SessionService, personal *service.PersonalSkillService) {
-		if svc, ok := sessions.(interface {
-			WithPersonalSkills(service.PersonalSkillLister)
-		}); ok {
-			svc.WithPersonalSkills(personal)
-		}
+		sessions.WithPersonalSkills(personal)
 	}))
 	// Tombstones are allocation rows. Wire the cleaner only where a remote
 	// sandbox config can be resolved. Lite and host stay unwired, so a delete
