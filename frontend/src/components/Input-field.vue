@@ -1701,6 +1701,88 @@ const ensureSlashTemplatesLoaded = async () => {
   }
 };
 
+/**
+ * estimateMentionMenuHeight 返回 @ 菜单的预期高度（CSS 像素）。
+ *
+ * 菜单 CSS 上限 360px，但实际高度取决于条目数：全新会话只有
+ * 「知识库 / 技能 / 文件」3 组，实测 139px。以前两条定位路径都硬编码
+ * 380px，于是一屏 749px 高、光标上方还有 303px 的页面上也会判成
+ * 「上方放不下」→ 向下弹，正好盖住输入工具栏和下方场景卡（任务175/P2）。
+ */
+const estimateMentionMenuHeight = (): number => {
+  const MENU_MIN = 120;
+  const MENU_MAX = 360;
+  const ROW_PX = 44;
+  const CHROME_PX = 56; // 搜索行 + 内边距
+  const groups = new Set((mentionItems.value || []).map((item: any) => item?.type).filter(Boolean));
+  const rowCount = (mentionItems.value || []).length;
+  const groupRows = Math.max(groups.size, 1);
+  // 首次回车前 mentionItems 可能还是空的：按 3 组估算即可，宁可低估不误判。
+  const estimated = CHROME_PX + Math.max(rowCount, groupRows) * ROW_PX;
+  return Math.min(MENU_MAX, Math.max(MENU_MIN, estimated));
+};
+
+/**
+ * mentionAnchorRect 返回 @ 菜单应当避让的「锚点矩形」——整个输入容器
+ * （含工具栏那一行），而不是只有 textarea。
+ *
+ * 仅以 textarea 为锚点时，「向下弹」会正好压在工具栏（模型/附件/@/深度思考）
+ * 上；以容器为锚点，向上弹才真正位于输入区之上、不遮挡工具栏与场景卡。
+ */
+const mentionAnchorRect = (textarea: HTMLTextAreaElement): DOMRect => {
+  const composer = textarea.closest('.rich-input-container, .answers-input') as HTMLElement | null;
+  return (composer ?? textarea).getBoundingClientRect();
+};
+
+/**
+ * positionMentionMenu 统一 @ 菜单的上下定位。
+ *
+ * 规则：上方放得下就优先向上（不遮挡工具栏与下方场景卡）；否则下方放得下
+ * 就向下；两边都放不下时选空间更大的一侧，并把可用 maxHeight 透传下去，
+ * 避免矮视口下条目被视口边缘裁切。
+ */
+const positionMentionMenu = (opts: {
+  left: number;
+  anchorTop: number;
+  anchorBottom: number;
+  estimatedHeight: number;
+}) => {
+  try {
+    const zoom = getRootZoom();
+    const { width: vw, height: vh } = cssViewportSize(zoom);
+    const menuWidth = 300;
+    const GAP = 8;
+    const menuHeight = opts.estimatedHeight;
+    let left = opts.left;
+    if (left + menuWidth > vw - GAP) left = Math.max(GAP, vw - menuWidth - GAP);
+    if (left < GAP) left = GAP;
+
+    const spaceAbove = Math.max(0, opts.anchorTop - GAP);
+    const spaceBelow = Math.max(0, vh - opts.anchorBottom - GAP);
+
+    let showAbove: boolean;
+    if (spaceAbove >= menuHeight) {
+      showAbove = true;
+    } else if (spaceBelow >= menuHeight) {
+      showAbove = false;
+    } else {
+      showAbove = spaceAbove >= spaceBelow;
+    }
+
+    if (showAbove) {
+      const bottom = Math.max(GAP, vh - opts.anchorTop + GAP);
+      const maxHeight = Math.max(120, Math.min(360, spaceAbove));
+      mentionStyle.value = { left: `${left}px`, bottom: `${bottom}px`, top: 'auto', maxHeight: `${maxHeight}px` };
+    } else {
+      const top = Math.max(GAP, opts.anchorBottom + GAP);
+      const maxHeight = Math.max(120, Math.min(360, spaceBelow));
+      mentionStyle.value = { left: `${left}px`, top: `${top}px`, bottom: 'auto', maxHeight: `${maxHeight}px` };
+    }
+  } catch {
+    mentionStyle.value = {};
+  }
+};
+
 /** positionSlashMenu 把面板贴到光标下方，逻辑与 @ 面板一致（含缩放归一与 scrollTop 扣减）。 */
 const positionSlashMenu = (textarea: HTMLTextAreaElement, cursor: number) => {
   try {
@@ -1889,40 +1971,23 @@ const onInput = (val: string | InputEvent) => {
       // Normalize coordinates to CSS pixels (root <html> may carry `zoom`).
       const zoom = getRootZoom();
       const rect = rectToCssPx(textarea.getBoundingClientRect(), zoom);
-      const { width: vw, height: vh } = cssViewportSize(zoom);
+      const anchor = rectToCssPx(mentionAnchorRect(textarea), zoom);
       const scrollTop = textarea.scrollTop;
-      const menuHeight = 380; // 预估最大高度
 
-      let left = rect.left + coords.left;
-      // Prevent menu from going off-screen horizontally
-      if (left + 300 > vw) {
-        left = vw - 300 - 10;
-      }
+      const left = rect.left + coords.left;
 
       // 光标相对于视口的实际 top 位置（CSS 像素）
       const cursorAbsoluteTop = rect.top + coords.top - scrollTop;
       const lineHeight = coords.height; // 光标高度
 
-      // Check vertical space below cursor
-      const spaceBelow = vh - (cursorAbsoluteTop + lineHeight);
-
-      if (spaceBelow < menuHeight && cursorAbsoluteTop > menuHeight) {
-        // Show above cursor (using bottom positioning)
-        const bottom = vh - cursorAbsoluteTop;
-        mentionStyle.value = {
-          left: `${left}px`,
-          bottom: `${bottom}px`,
-          top: 'auto'
-        };
-      } else {
-        // Show below cursor (using top positioning)
-        const top = cursorAbsoluteTop + lineHeight;
-        mentionStyle.value = {
-          left: `${left}px`,
-          top: `${top}px`,
-          bottom: 'auto'
-        };
-      }
+      // 任务175/P2：以上方的「整个输入容器」为锚点判断，不再只避让 textarea，
+      // 否则向下弹会正好压在工具栏上；高度按实测条目数估算，不用固定 380px。
+      positionMentionMenu({
+        left,
+        anchorTop: Math.min(cursorAbsoluteTop, anchor.top),
+        anchorBottom: anchor.bottom,
+        estimatedHeight: estimateMentionMenuHeight(),
+      });
 
       if (mentionSearchTimer) clearTimeout(mentionSearchTimer);
       loadMentionItems("");
@@ -1970,29 +2035,14 @@ const triggerMention = () => {
   // Normalize coordinates to CSS pixels (root <html> may carry `zoom`).
   const zoom = getRootZoom();
   const rect = rectToCssPx(textarea.getBoundingClientRect(), zoom);
-  const { height: vh } = cssViewportSize(zoom);
-  const menuHeight = 380;
-
-  // 判断输入框上方空间
-  const spaceAbove = rect.top;
-  const spaceBelow = vh - rect.bottom;
-
-  // 优先显示在上方，除非上方空间不足且下方空间充足
-  if (spaceAbove > menuHeight || spaceAbove > spaceBelow) {
-    // Show above textarea
-    mentionStyle.value = {
-      left: `${rect.left}px`,
-      bottom: `${vh - rect.top + 8}px`, // 8px padding
-      top: 'auto'
-    };
-  } else {
-    // Show below textarea
-    mentionStyle.value = {
-      left: `${rect.left}px`,
-      top: `${rect.bottom + 8}px`,
-      bottom: 'auto'
-    };
-  }
+  const anchor = rectToCssPx(mentionAnchorRect(textarea), zoom);
+  // 任务175/P2：与输入框内键入 @ 的路径共用同一套定位（容器锚点 + 优先上翻）。
+  positionMentionMenu({
+    left: rect.left,
+    anchorTop: anchor.top,
+    anchorBottom: anchor.bottom,
+    estimatedHeight: estimateMentionMenuHeight(),
+  });
 
   if (mentionSearchTimer) clearTimeout(mentionSearchTimer);
   loadMentionItems("");

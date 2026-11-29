@@ -590,14 +590,14 @@ func (s *knowledgeBaseService) appendCompanyVisibleKnowledgeBases(
 	ctx context.Context, currentTenantID uint64, existing []*types.KnowledgeBase,
 ) []*types.KnowledgeBase {
 	if s.tenantRepo == nil {
-		return existing
+		return filterForeignPersonalKBs(ctx, existing, nil)
 	}
 	root, err := s.tenantRepo.GetCompanyRootTenant(ctx)
 	if err != nil || root == nil {
 		if err != nil {
 			logger.Warnf(ctx, "list company knowledge bases: root lookup failed: %v", err)
 		}
-		return existing
+		return filterForeignPersonalKBs(ctx, existing, nil)
 	}
 	caller := types.CallerFromContext(ctx)
 	isCompanyAdmin := caller.TenantID == root.ID &&
@@ -737,7 +737,48 @@ func (s *knowledgeBaseService) appendCompanyVisibleKnowledgeBases(
 		}
 	}
 
-	return append(existing, extra...)
+	// 任务175/P1-1：个人库按创建者隔离列表可见性。
+	// 个人库落在部门租户内（design D3），同部门所有员工 tenant_id 相同，
+	// 所以「本租户的库」这一层会把同事的「我的知识库」一起捞进列表。
+	// 只隐藏列表卡片，内容鉴权仍由 CheckReadableForKB 独立把关（不受影响）；
+	// 显式授权/分享给本人的个人库（grantByKB 命中）照常展示且标注 grant。
+	return filterForeignPersonalKBs(ctx, append(existing, extra...), grantByKB)
+}
+
+// filterForeignPersonalKBs hides other users' personal KBs from the list
+// (任务175/P1-1). Explicitly granted personal KBs stay visible.
+func filterForeignPersonalKBs(
+	ctx context.Context, kbs []*types.KnowledgeBase, grantByKB map[string]*types.KBBorrowGrant,
+) []*types.KnowledgeBase {
+	caller := types.CallerFromContext(ctx)
+	filtered := make([]*types.KnowledgeBase, 0, len(kbs))
+	for _, kb := range kbs {
+		if isForeignPersonalKB(kb, caller, grantByKB) {
+			continue
+		}
+		filtered = append(filtered, kb)
+	}
+	return filtered
+}
+
+// isForeignPersonalKB reports whether kb is another user's personal KB that was
+// not explicitly granted to the caller (任务175/P1-1).
+//
+// 判定刻意保守：CreatorID 为空的历史数据不按「他人」处理，避免老个人库
+// 凭空从列表消失；只有能确认归属他人且无授权时才隐藏。
+func isForeignPersonalKB(
+	kb *types.KnowledgeBase, caller types.Caller, grantByKB map[string]*types.KBBorrowGrant,
+) bool {
+	if kb == nil || kb.Hierarchy != types.KBHierarchyPersonal {
+		return false
+	}
+	if kb.CreatorID == "" || caller.UserID == "" || kb.CreatorID == caller.UserID {
+		return false
+	}
+	if grant, ok := grantByKB[kb.ID]; ok && grant != nil {
+		return false
+	}
+	return true
 }
 
 // ListKnowledgeBasesByTenantID returns all knowledge bases for the given tenant (e.g. for shared agent context).

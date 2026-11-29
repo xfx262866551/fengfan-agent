@@ -8,8 +8,10 @@ import { onBeforeUnmount, ref, watch } from 'vue'
 import SpotlightGuide from '@/components/SpotlightGuide.vue'
 import {
   CONTEXTUAL_GUIDE_TOURS,
+  currentGuideOwner,
   isContextualGuideDone,
   isGlobalUserGuideDone,
+  onGuideOwnerChange,
   type ContextualGuideTourConfig,
   type ContextualGuideTourId,
 } from '@/config/contextualGuides'
@@ -37,14 +39,22 @@ const clearTimers = () => {
   }
 }
 
+/** 已有别的引导占着独占锁时不要再开（任务175/P1-3）。 */
+const someoneElseHoldsLock = () => {
+  const holder = currentGuideOwner()
+  return holder !== null
+}
+
 const tryOpen = () => {
   if (active.value) return
   if (!props.when) return
   if (isContextualGuideDone(props.tour)) return
   if (!isGlobalUserGuideDone()) return
+  if (someoneElseHoldsLock()) return
 
   openTimer = setTimeout(() => {
     if (!props.when || isContextualGuideDone(props.tour) || active.value) return
+    if (someoneElseHoldsLock()) return
     active.value = true
   }, config.openDelayMs)
 }
@@ -81,6 +91,15 @@ const onFinish = () => {
   })
 }
 
+// 全局引导结束时释放独占锁会触发这里：被它挡住的页面引导在这个时机补开，
+// 而不是指望自己的 400ms 轮询恰好赶上（那样会错过 → 引导永远不出来）。
+const unsubscribeOwner = onGuideOwnerChange(() => {
+  if (!props.when || active.value || isContextualGuideDone(props.tour)) return
+  if (!isGlobalUserGuideDone()) return
+  if (someoneElseHoldsLock()) return
+  tryOpen()
+})
+
 watch(
   () => props.when,
   (val) => {
@@ -96,5 +115,6 @@ watch(
 
 onBeforeUnmount(() => {
   clearTimers()
+  unsubscribeOwner()
 })
 </script>

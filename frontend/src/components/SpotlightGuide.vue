@@ -1,57 +1,60 @@
 <template>
   <Teleport to="body">
-    <Transition name="guide-fade">
-      <div v-if="active" class="guide" role="dialog" aria-modal="true" :aria-label="stepTitle"
-        @keydown.esc.prevent="dismiss" @keydown.left.prevent="prev" @keydown.right.prevent="next" tabindex="-1"
-        ref="rootRef">
-        <template v-if="hole">
-          <div class="guide__spot" :style="spotStyle" aria-hidden="true" />
-          <div v-for="(piece, i) in backdropPieces" :key="i" class="guide__backdrop guide__backdrop--hit"
-            :style="piece" />
-        </template>
-        <div v-else class="guide__backdrop guide__backdrop--full" />
+    <!-- 不加 <Transition>：guide-fade 的离场动画在后台标签页/无合成帧时会卡在
+         leave-from（opacity:1），第一张引导卡永远留在 DOM 上，与紧接着打开的
+         情境引导叠成两层遮罩（任务175 真机复现：跳过 1/8 后 1/4 卡在背后，
+         且旧卡仍拦截点击）。改为直接挂载/卸载；卡片自身仍保留位置过渡动画。 -->
+    <div v-if="active" class="guide" role="dialog" aria-modal="true" :aria-label="stepTitle"
+      @keydown.esc.prevent="dismiss" @keydown.left.prevent="prev" @keydown.right.prevent="next" tabindex="-1"
+      ref="rootRef">
+      <template v-if="hole">
+        <div class="guide__spot" :style="spotStyle" aria-hidden="true" />
+        <div v-for="(piece, i) in backdropPieces" :key="i" class="guide__backdrop guide__backdrop--hit"
+          :style="piece" />
+      </template>
+      <div v-else class="guide__backdrop guide__backdrop--full" />
 
-        <div v-if="hole" class="guide__ring" :style="ringStyle" aria-hidden="true" />
+      <div v-if="hole" class="guide__ring" :style="ringStyle" aria-hidden="true" />
 
-        <div ref="cardRef" class="guide__card" :class="{ 'guide__card--center': !hole }" :style="cardStyle">
-          <button type="button" class="guide__close" :aria-label="t(`${labelsPrefix}.skip`)" @click="dismiss">
-            <t-icon name="close" size="18px" />
-          </button>
+      <div ref="cardRef" class="guide__card" :class="{ 'guide__card--center': !hole }" :style="cardStyle">
+        <button type="button" class="guide__close" :aria-label="t(`${labelsPrefix}.skip`)" @click="dismiss">
+          <t-icon name="close" size="18px" />
+        </button>
 
-          <div class="guide__progress">
-            <span v-for="(s, i) in steps" :key="s.key" class="guide__dot"
-              :class="{ 'is-active': i === index, 'is-done': i < index }" />
-          </div>
+        <div class="guide__progress">
+          <span v-for="(s, i) in steps" :key="s.key" class="guide__dot"
+            :class="{ 'is-active': i === index, 'is-done': i < index }" />
+        </div>
 
-          <p class="guide__step-label">{{ t(`${labelsPrefix}.stepOf`, { current: index + 1, total: steps.length }) }}
-          </p>
-          <h3 class="guide__title">{{ stepTitle }}</h3>
-          <p class="guide__desc">{{ stepDesc }}</p>
-          <p v-if="step.interact" class="guide__interact-hint">{{ t(`${labelsPrefix}.interactHint`) }}</p>
+        <p class="guide__step-label">{{ t(`${labelsPrefix}.stepOf`, { current: index + 1, total: steps.length }) }}
+        </p>
+        <h3 class="guide__title">{{ stepTitle }}</h3>
+        <p class="guide__desc">{{ stepDesc }}</p>
+        <p v-if="step.interact" class="guide__interact-hint">{{ t(`${labelsPrefix}.interactHint`) }}</p>
 
-          <div class="guide__actions">
-            <button type="button" class="guide__skip" @click="dismiss">{{ t(`${labelsPrefix}.skip`) }}</button>
-            <div v-if="!step.interact" class="guide__actions-main">
-              <t-button v-if="index > 0" size="small" variant="outline" @click="prev">
-                {{ t(`${labelsPrefix}.prev`) }}
-              </t-button>
-              <t-button v-if="!isLast" size="small" theme="primary" @click="next">
-                {{ t(`${labelsPrefix}.next`) }}
-              </t-button>
-              <t-button v-else size="small" theme="primary" @click="finish">
-                {{ t(`${labelsPrefix}.done`) }}
-              </t-button>
-            </div>
+        <div class="guide__actions">
+          <button type="button" class="guide__skip" @click="dismiss">{{ t(`${labelsPrefix}.skip`) }}</button>
+          <div v-if="!step.interact" class="guide__actions-main">
+            <t-button v-if="index > 0" size="small" variant="outline" @click="prev">
+              {{ t(`${labelsPrefix}.prev`) }}
+            </t-button>
+            <t-button v-if="!isLast" size="small" theme="primary" @click="next">
+              {{ t(`${labelsPrefix}.next`) }}
+            </t-button>
+            <t-button v-else size="small" theme="primary" @click="finish">
+              {{ t(`${labelsPrefix}.done`) }}
+            </t-button>
           </div>
         </div>
       </div>
-    </Transition>
+    </div>
   </Teleport>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { acquireGuideLock, releaseGuideLock } from '@/config/contextualGuides'
 import type { SpotlightGuideStep } from '@/types/spotlightGuide'
 
 const CARD_WIDTH = 340
@@ -60,6 +63,11 @@ const EDGE = 16
 const PAD = 8
 const holeRadius = 8
 const BACKDROP_COLOR = 'rgba(15, 18, 22, 0.58)'
+
+// 每个实例一个稳定标识，用于引导独占锁（任务175/P1-3）：同一时刻只能有
+// 一个 SpotlightGuide 激活，否则首次进对话页会出现两层遮罩叠在一起。
+let guideInstanceSeq = 0
+const lockId = `spotlight-guide-${++guideInstanceSeq}`
 
 const props = withDefaults(
   defineProps<{
@@ -333,6 +341,9 @@ const close = () => {
     clearTimeout(retryTimer)
     retryTimer = null
   }
+  // 模板不再用 <Transition>（见模板注释），卸载是同步的：直接还锁，
+  // 下一张引导可以立刻接手，不会出现两层遮罩。
+  releaseGuideLock(lockId)
   emit('update:active', false)
   targetEl.value = null
   targetRect.value = null
@@ -355,6 +366,11 @@ const onViewportChange = () => {
 
 const open = async () => {
   index.value = 0
+  // 抢占引导独占锁失败说明已有别的引导在展示：本次不激活，避免叠层。
+  if (!acquireGuideLock(lockId)) {
+    emit('update:active', false)
+    return
+  }
   emit('update:active', true)
   await nextTick()
   await goTo(0)
@@ -370,6 +386,8 @@ watch(
         clearTimeout(retryTimer)
         retryTimer = null
       }
+      // 外部把 active 置 false 时也要还锁（close() 里同样会还，重复调用无害）。
+      releaseGuideLock(lockId)
     }
   },
 )
@@ -378,6 +396,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', onViewportChange)
   window.removeEventListener('scroll', onViewportChange, true)
   if (retryTimer) clearTimeout(retryTimer)
+  // 卸载兜底释放：否则持锁方消失后其它引导永远申请不到锁。
+  releaseGuideLock(lockId)
 })
 
 watch(
@@ -575,16 +595,6 @@ defineExpose({ open, close })
 .guide__actions-main {
   display: flex;
   gap: 8px;
-}
-
-.guide-fade-enter-active,
-.guide-fade-leave-active {
-  transition: opacity var(--app-motion-base) ease;
-}
-
-.guide-fade-enter-from,
-.guide-fade-leave-to {
-  opacity: 0;
 }
 
 @media (max-width: 720px) {

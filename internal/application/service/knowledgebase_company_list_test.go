@@ -178,3 +178,106 @@ func TestAppendCompanyVisibleKnowledgeBasesCompanyAdminNoDuplicate(t *testing.T)
 	// 任务38/A33：公司管理者的列表同样有来源标注。
 	assert.Equal(t, "company", got[0].AccessSource)
 }
+
+// 任务175/P1-1：同部门同事的个人库不得进入彼此的知识库列表；
+// A 显式分享给 B 之后，B 的列表可以看到并标注 grant。
+func TestAppendCompanyVisibleKnowledgeBasesHidesColleaguePersonalKB(t *testing.T) {
+	rootID := uint64(1)
+	deptID := uint64(11)
+
+	company := &types.KnowledgeBase{ID: "company", TenantID: rootID, Hierarchy: types.KBHierarchyEnterprise}
+	deptShared := &types.KnowledgeBase{ID: "dept-shared", TenantID: deptID, Hierarchy: types.KBHierarchyDepartment}
+	alicePersonal := &types.KnowledgeBase{
+		ID: "alice-personal", TenantID: deptID, Hierarchy: types.KBHierarchyPersonal, CreatorID: "user-a",
+	}
+	bobPersonal := &types.KnowledgeBase{
+		ID: "bob-personal", TenantID: deptID, Hierarchy: types.KBHierarchyPersonal, CreatorID: "user-b",
+	}
+	legacyPersonal := &types.KnowledgeBase{
+		// 历史数据无 CreatorID：保守放行，不凭空从列表消失。
+		ID: "legacy-personal", TenantID: deptID, Hierarchy: types.KBHierarchyPersonal,
+	}
+	ownTenantKBs := []*types.KnowledgeBase{deptShared, alicePersonal, bobPersonal, legacyPersonal}
+
+	repo := &listScopeKBRepo{
+		byTenant: map[uint64][]*types.KnowledgeBase{
+			rootID: {company},
+			deptID: ownTenantKBs,
+		},
+		byID: map[string]*types.KnowledgeBase{
+			"company":         company,
+			"dept-shared":     deptShared,
+			"alice-personal":  alicePersonal,
+			"bob-personal":    bobPersonal,
+			"legacy-personal": legacyPersonal,
+		},
+	}
+	tenants := &listScopeTenantRepo{
+		root:    &types.Tenant{ID: rootID, Status: types.DepartmentStatusActive},
+		tenants: map[uint64]*types.Tenant{rootID: {ID: rootID, Status: types.DepartmentStatusActive}},
+	}
+	grants := &listScopeGrants{}
+	svc := &knowledgeBaseService{repo: repo, tenantRepo: tenants, kbGrantRepo: grants}
+
+	// ① 未分享：A 只看得到自己的个人库，看不到 B 的。
+	ctxA := types.WithCaller(context.Background(),
+		types.Caller{TenantID: deptID, UserID: "user-a", Role: types.TenantRoleContributor})
+	gotA := svc.appendCompanyVisibleKnowledgeBases(ctxA, deptID, ownTenantKBs)
+	idsA := kbIDs(gotA)
+	assert.Contains(t, idsA, "alice-personal", "own personal KB must stay visible")
+	assert.NotContains(t, idsA, "bob-personal", "colleague personal KB must not leak (任务175/P1-1)")
+	assert.Contains(t, idsA, "legacy-personal", "creator-less legacy personal KB must not be hidden")
+	assert.Contains(t, idsA, "dept-shared")
+	assert.Contains(t, idsA, "company")
+
+	// ② 反向：B 也看不到 A 的。
+	ctxB := types.WithCaller(context.Background(),
+		types.Caller{TenantID: deptID, UserID: "user-b", Role: types.TenantRoleContributor})
+	idsB := kbIDs(svc.appendCompanyVisibleKnowledgeBases(ctxB, deptID, ownTenantKBs))
+	assert.Contains(t, idsB, "bob-personal")
+	assert.NotContains(t, idsB, "alice-personal")
+
+	// ③ A 显式分享给 B：B 的列表出现该库，来源标注 grant，且不是 personal。
+	grants.user = []*types.KBBorrowGrant{{
+		KBID: "alice-personal", GrantKind: types.KBGrantKindShare, GranteeUserID: strPtr("user-b"),
+	}}
+	gotBShared := svc.appendCompanyVisibleKnowledgeBases(ctxB, deptID, ownTenantKBs)
+	byID := map[string]*types.KnowledgeBase{}
+	for _, kb := range gotBShared {
+		byID[kb.ID] = kb
+	}
+	require.Contains(t, byID, "alice-personal", "explicitly shared personal KB must be visible")
+	assert.Equal(t, "grant", byID["alice-personal"].AccessSource)
+	assert.Equal(t, string(types.KBGrantKindShare), byID["alice-personal"].AccessGrantKind)
+}
+
+// 任务175/P1-1 负对照：列表过滤不得影响公司管理员对本部门全部个人库的可见性
+// 之外的其他口径——管理员同样只能看到自己的个人库，但公司库/部门库不受影响。
+func TestAppendCompanyVisibleKnowledgeBasesPersonalFilterKeepsOtherTiers(t *testing.T) {
+	rootID := uint64(1)
+	deptID := uint64(11)
+	company := &types.KnowledgeBase{ID: "company", TenantID: rootID, Hierarchy: types.KBHierarchyEnterprise}
+	deptShared := &types.KnowledgeBase{ID: "dept-shared", TenantID: deptID, Hierarchy: types.KBHierarchyDepartment}
+	staffPersonal := &types.KnowledgeBase{
+		ID: "staff-personal", TenantID: deptID, Hierarchy: types.KBHierarchyPersonal, CreatorID: "user-staff",
+	}
+	ownKBs := []*types.KnowledgeBase{deptShared, staffPersonal}
+
+	repo := &listScopeKBRepo{
+		byTenant: map[uint64][]*types.KnowledgeBase{rootID: {company}, deptID: ownKBs},
+		byID:     map[string]*types.KnowledgeBase{"company": company, "dept-shared": deptShared, "staff-personal": staffPersonal},
+	}
+	tenants := &listScopeTenantRepo{
+		root:    &types.Tenant{ID: rootID, Status: types.DepartmentStatusActive},
+		tenants: map[uint64]*types.Tenant{rootID: {ID: rootID, Status: types.DepartmentStatusActive}},
+	}
+	svc := &knowledgeBaseService{repo: repo, tenantRepo: tenants, kbGrantRepo: &listScopeGrants{}}
+
+	// 部门管理员看本部门列表时，员工的个人库同样不进入其卡片列表。
+	ctxAdmin := types.WithCaller(context.Background(),
+		types.Caller{TenantID: deptID, UserID: "user-admin", Role: types.TenantRoleAdmin})
+	ids := kbIDs(svc.appendCompanyVisibleKnowledgeBases(ctxAdmin, deptID, ownKBs))
+	assert.NotContains(t, ids, "staff-personal")
+	assert.Contains(t, ids, "dept-shared")
+	assert.Contains(t, ids, "company")
+}

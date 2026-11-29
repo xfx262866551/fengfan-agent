@@ -134,6 +134,56 @@ func TestEnsureDefaultPersonalKBRejectsInvalidInput(t *testing.T) {
 	assert.Error(t, provisioner.EnsureDefaultPersonalKB(context.Background(), "  ", personalKBTenant(7)))
 }
 
+// 任务175/P1-1：同部门（同一 tenant_id）下多名员工必须各自建出「我的知识库」。
+//
+// 回归背景：personalKBID 原先只按 (tenant_id, hierarchy=personal) 查重，
+// 第 2+ 名员工会被第 1 名员工的个人库短路跳过，永远建不出自己的个人库。
+func TestEnsureDefaultPersonalKBPerUserInSameDepartment(t *testing.T) {
+	provisioner, fake, db := newPersonalKBHarness(t)
+	dept := personalKBTenant(7)
+
+	require.NoError(t, provisioner.EnsureDefaultPersonalKB(context.Background(), "user-1", dept))
+	require.NoError(t, provisioner.EnsureDefaultPersonalKB(context.Background(), "user-2", dept))
+	assert.Equal(t, 2, fake.calls, "second employee in the same department must still get a personal KB")
+
+	var rows []types.EnterpriseKBColumns
+	require.NoError(t, db.
+		Where("tenant_id = ? AND hierarchy = ? AND deleted_at IS NULL",
+			7, string(types.KBHierarchyPersonal)).
+		Order("creator_id ASC").Find(&rows).Error)
+	require.Len(t, rows, 2, "both employees must own a personal KB in the shared department tenant")
+	assert.NotEqual(t, rows[0].ID, rows[1].ID, "personal KB ids must differ per employee")
+	assert.Equal(t, "user-1", rows[0].CreatorID)
+	assert.Equal(t, "user-2", rows[1].CreatorID)
+	for _, row := range rows {
+		assert.Equal(t, DefaultPersonalKBName, row.Name)
+		assert.Equal(t, uint64(7), row.TenantID)
+	}
+
+	// 幂等：两人各自重复调用都不得再建。
+	require.NoError(t, provisioner.EnsureDefaultPersonalKB(context.Background(), "user-1", dept))
+	require.NoError(t, provisioner.EnsureDefaultPersonalKB(context.Background(), "user-2", dept))
+	assert.Equal(t, 2, fake.calls, "repeated ensures must be no-ops for each employee")
+}
+
+// 任务175/P1-1 负对照：他人的个人库不得让本人跳过建库（即 creator_id 条件
+// 确实生效，而不是「碰巧有行就返回」）。
+func TestEnsureDefaultPersonalKBDoesNotReuseColleaguePersonalKB(t *testing.T) {
+	provisioner, fake, db := newPersonalKBHarness(t)
+	require.NoError(t, db.Create(&types.EnterpriseKBColumns{
+		ID: "colleague-personal", TenantID: 7, CreatorID: "user-1",
+		Hierarchy: string(types.KBHierarchyPersonal), DataLevel: string(types.DataLevelNormal),
+	}).Error)
+
+	require.NoError(t, provisioner.EnsureDefaultPersonalKB(context.Background(), "user-2", personalKBTenant(7)))
+	assert.Equal(t, 1, fake.calls, "user-2 must not be short-circuited by user-1's personal KB")
+
+	var mine types.EnterpriseKBColumns
+	require.NoError(t, db.Where("creator_id = ?", "user-2").First(&mine).Error)
+	assert.Equal(t, "user-2", mine.CreatorID)
+	assert.Equal(t, string(types.KBHierarchyPersonal), mine.Hierarchy)
+}
+
 type fakePersonalKBProvisioner struct {
 	calls  int
 	userID string

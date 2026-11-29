@@ -108,7 +108,7 @@
                 variant="light"
                 :theme="plat.configured ? 'success' : 'default'"
               >
-                {{ plat.platform }} · {{ plat.configured ? t('healthOverview.configured') : t('healthOverview.notConfigured') }}
+                {{ imPlatformLabel(plat.platform) }} · {{ plat.configured ? t('healthOverview.configured') : t('healthOverview.notConfigured') }}
               </t-tag>
             </div>
 
@@ -126,7 +126,7 @@
               class="health-overview__message"
               :class="{ 'health-overview__message--muted': item.status === 'unconfigured' }"
             >
-              {{ item.message }}
+              {{ localizedMessage(item.message) }}
             </p>
             <p v-else-if="item.status === 'unconfigured'" class="health-overview__message health-overview__message--muted">
               {{ t('healthOverview.notConfigured') }}
@@ -184,6 +184,44 @@ function statusTagTheme(status: HealthComponentStatus): 'success' | 'warning' | 
 function componentLabel(key: string, fallback: string): string {
   const fullKey = `healthOverview.components.${key}`
   return te(fullKey) ? t(fullKey) : fallback
+}
+
+// 任务175/P2：后端三个英文「未配置」诊断在本层映射成本地化文案。
+// 刻意不改 Go 侧字符串——已有 Go 断言按英文字面匹配，改后端会连带打破。
+const KNOWN_HEALTH_MESSAGES: Record<string, string> = {
+  'docreader and mineru not configured': 'healthOverview.messageKeys.docreaderNotConfigured',
+  'no IM channel credentials configured': 'healthOverview.messageKeys.imNotConfigured',
+  'enabled IM channels missing credentials': 'healthOverview.messageKeys.imPartialCredentials',
+  'redis client not configured': 'healthOverview.messageKeys.redisNotConfigured',
+  'database not initialized': 'healthOverview.messageKeys.databaseNotInitialized',
+  'RETRIEVE_DRIVER not set': 'healthOverview.messageKeys.retrieveDriverNotSet',
+  'unsupported or unconfigured RETRIEVE_DRIVER': 'healthOverview.messageKeys.retrieveDriverUnsupported',
+  'enabled model pools have zero active members': 'healthOverview.messageKeys.modelPoolEmpty',
+  'all model pool members are cooling': 'healthOverview.messageKeys.modelPoolAllCooling',
+  'some model pool members are cooling': 'healthOverview.messageKeys.modelPoolSomeCooling',
+}
+
+/** 已知英文诊断 → 本地化文案；未知（含脱敏后的错误原文）原样展示。 */
+function localizedMessage(message?: string): string {
+  if (!message) return ''
+  const key = KNOWN_HEALTH_MESSAGES[message.trim()]
+  if (key && te(key)) return t(key)
+  return message
+}
+
+// IM 渠道标识 → 本地化名称。
+const IM_PLATFORM_KEYS: Record<string, string> = {
+  dingtalk: 'healthOverview.imPlatforms.dingtalk',
+  feishu: 'healthOverview.imPlatforms.feishu',
+  wecom: 'healthOverview.imPlatforms.wecom',
+  email: 'healthOverview.imPlatforms.email',
+}
+
+function imPlatformLabel(platform?: string): string {
+  if (!platform) return ''
+  const key = IM_PLATFORM_KEYS[platform]
+  if (key && te(key)) return t(key)
+  return platform
 }
 
 function formatTime(iso?: string): string {

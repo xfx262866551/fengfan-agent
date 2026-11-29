@@ -90,7 +90,7 @@
     </section>
 
     <!-- 待审批区：借调申请 -->
-    <section class="org-card">
+    <section class="org-card org-card--borrow">
       <header class="org-card-header">
         <span class="org-card-title">借调申请 · 待审批</span>
         <span class="org-card-count">{{ pendingBorrowRequests.length }}</span>
@@ -104,7 +104,15 @@
         :bordered="false"
       >
         <template #kb="{ row }">{{ kbName(row.kb_id) }}</template>
+        <!-- 任务175/P2：优先展示申请人真实姓名，兜底邮箱/短 ID；
+             长理由悬浮可看全文（表格是 ellipsis 省略的）。 -->
+        <template #requester="{ row }">
+          <span class="borrow-requester">{{ requesterLabel(row) }}</span>
+        </template>
         <template #days="{ row }">{{ row.days ? `${row.days} 天` : '永久' }}</template>
+        <template #reason="{ row }">
+          <span class="borrow-reason" :title="row.reason || ''">{{ row.reason }}</span>
+        </template>
         <template #actions="{ row }">
           <t-space size="8px">
             <t-button theme="primary" variant="text" size="small" @click="openBorrowReview(row, true)">
@@ -195,10 +203,11 @@
       header="批准借调"
       :confirm-btn="{ content: '批准', loading: reviewingBorrow }"
       @confirm="submitBorrowReview"
+      :body-style="{ paddingBottom: '24px' }"
     >
       <t-form label-width="96px">
         <t-form-item label="知识库">{{ borrowReviewRow ? kbName(borrowReviewRow.kb_id) : '' }}</t-form-item>
-        <t-form-item label="申请人">{{ borrowReviewRow?.requester_user_id }}</t-form-item>
+        <t-form-item label="申请人">{{ borrowReviewRow ? requesterLabel(borrowReviewRow) : '' }}</t-form-item>
         <t-form-item label="去向">
           <t-radio-group v-model="borrowTarget">
             <t-radio value="self">只给申请人自己</t-radio>
@@ -217,10 +226,11 @@
       header="拒绝借调申请"
       :confirm-btn="{ content: '拒绝', loading: rejectingBorrow, theme: 'danger' }"
       @confirm="submitBorrowReject"
+      :body-style="{ paddingBottom: '24px' }"
     >
       <t-form label-width="96px">
         <t-form-item label="知识库">{{ borrowRejectRow ? kbName(borrowRejectRow.kb_id) : '' }}</t-form-item>
-        <t-form-item label="申请人">{{ borrowRejectRow?.requester_user_id }}</t-form-item>
+        <t-form-item label="申请人">{{ borrowRejectRow ? requesterLabel(borrowRejectRow) : '' }}</t-form-item>
         <t-form-item label="审批意见">
           <t-textarea v-model="borrowRejectComment" placeholder="拒绝理由；申请人能在申请记录里看到" :autosize="{ minRows: 2, maxRows: 4 }" />
         </t-form-item>
@@ -317,12 +327,21 @@ const joinRequestColumns = [
 ]
 
 const borrowRequestColumns = [
-  { colKey: 'requester_user_id', title: '申请人', ellipsis: true },
+  // 任务175/P2：列键改成 requester（优先姓名），不再直接展示 UUID。
+  { colKey: 'requester', title: '申请人', width: 180, ellipsis: true },
   { colKey: 'kb', title: '知识库', ellipsis: true },
   { colKey: 'days', title: '时长', width: 90 },
   { colKey: 'reason', title: '理由', ellipsis: true },
   { colKey: 'actions', title: '操作', width: 140 },
 ]
+
+// 任务175/P2：申请人展示名——姓名 → 邮箱 → 短 ID（审批人至少能区分是谁）。
+function requesterLabel(row: { username?: string; email?: string; requester_user_id?: string }) {
+  if (row.username) return row.email ? `${row.username}（${row.email}）` : row.username
+  if (row.email) return row.email
+  const id = row.requester_user_id || ''
+  return id ? `${id.slice(0, 8)}…` : '-'
+}
 
 const companyMemberColumns = computed(() => [
   { colKey: 'employee', title: t('orgLifecycle.columns.employee'), ellipsis: true },
@@ -601,6 +620,21 @@ onMounted(refreshAll)
   color: var(--td-text-color-placeholder);
   font-size: var(--app-text-md);
   padding: 12px 0;
+}
+
+/* 任务175/P2：借调待审表底部留白，避免最后一行被卡片圆角裁切。 */
+.org-card--borrow {
+  padding-bottom: 20px;
+}
+
+.borrow-requester {
+  color: var(--td-text-color-primary);
+  font-weight: 500;
+}
+
+.borrow-reason {
+  color: var(--td-text-color-secondary);
+  cursor: help;
 }
 
 .managers-body {

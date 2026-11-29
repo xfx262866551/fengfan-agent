@@ -40,7 +40,8 @@
         <t-empty :description="query ? $t('common.noResult') : $t('personalSkill.empty')" />
         <div class="empty-actions">
           <t-button v-if="query" variant="outline" @click="query = ''">{{ $t('common.clear') }}</t-button>
-          <t-button v-else theme="primary" variant="outline" :disabled="!canWrite" @click="openCreate">
+          <!-- 只读态上面已有 viewerReadOnly 提示，这里不再摆一个点不动的按钮。 -->
+          <t-button v-else-if="canWrite" theme="primary" variant="outline" @click="openCreate">
             {{ $t('personalSkill.create') }}
           </t-button>
         </div>
@@ -77,8 +78,11 @@
       </div>
     </template>
 
-    <!-- 新建 / 编辑 -->
-    <t-dialog v-model:visible="editorVisible"
+    <!-- 新建 / 编辑。attach="body" + destroy-on-close 确保保存后彻底销毁：
+         不 attach 时弹窗留在设置页容器内，父级 overflow 会裁掉底部按钮，
+         且关闭后留下遮罩残影。 -->
+    <t-dialog v-model:visible="editorVisible" attach="body" destroy-on-close
+      :z-index="2600" placement="center" :close-on-overlay-click="false"
       :header="editing ? $t('personalSkill.editTitle') : $t('personalSkill.createTitle')"
       :confirm-btn="$t('common.save')" :cancel-btn="$t('common.cancel')" width="680px"
       :confirm-loading="saving" @confirm="save" @closed="resetEditor">
@@ -97,8 +101,10 @@
           <label class="editor__label">
             {{ $t('personalSkill.fieldInstructions') }} <span class="required">*</span>
           </label>
+          <!-- 去掉 :maxlength：TDesign 自带字符计数会与下方字节计数同时出现，
+               形成双计数器。上限改由 save() 按 UTF-8 字节前置校验。 -->
           <t-textarea v-model="form.instructions" :placeholder="$t('personalSkill.instructionsPlaceholder')"
-            :autosize="{ minRows: 10, maxRows: 22 }" :maxlength="65536" :disabled="saving" />
+            :autosize="{ minRows: 6, maxRows: 12 }" :disabled="saving" />
           <p class="editor__hint">{{ $t('personalSkill.instructionsBytes', { bytes: instructionBytes(form) }) }}</p>
         </div>
         <div class="editor__import">
@@ -110,12 +116,15 @@
     </t-dialog>
 
     <!-- 粘贴 SKILL.md 导入 -->
-    <t-dialog v-model:visible="importVisible" :header="$t('personalSkill.importTitle')"
+    <t-dialog v-model:visible="importVisible" attach="body" destroy-on-close :z-index="2700"
+      placement="center" :close-on-overlay-click="false" :header="$t('personalSkill.importTitle')"
       :confirm-btn="$t('personalSkill.importConfirm')" :cancel-btn="$t('common.cancel')" width="680px"
       :confirm-loading="importing" @confirm="runImport" @closed="importRaw = ''">
-      <t-textarea v-model="importRaw" :placeholder="$t('personalSkill.importPlaceholder')"
-        :autosize="{ minRows: 12, maxRows: 24 }" />
-      <p class="editor__hint">{{ $t('personalSkill.importHint') }}</p>
+      <div class="editor">
+        <t-textarea v-model="importRaw" :placeholder="$t('personalSkill.importPlaceholder')"
+          :autosize="{ minRows: 12, maxRows: 20 }" />
+        <p class="editor__hint">{{ $t('personalSkill.importHint') }}</p>
+      </div>
     </t-dialog>
   </div>
 </template>
@@ -172,6 +181,10 @@ function instructionBytes(item: { instructions?: string }): number {
   return new TextEncoder().encode(item.instructions || '').length
 }
 
+// 与后端 personal_skill.go 的 65536 字节上限一致。上限校验放在保存前，
+// 不再依赖 textarea 的 :maxlength（那会引出第二个计数器和「按字符截断」问题）。
+const MAX_INSTRUCTION_BYTES = 65536
+
 async function load() {
   loading.value = true
   try {
@@ -214,6 +227,12 @@ async function save() {
   const instructions = (form.value.instructions || '').trim()
   if (!name || !instructions) {
     MessagePlugin.warning(t('personalSkill.nameAndInstructionsRequired'))
+    return
+  }
+  // 按 UTF-8 字节校验（中文一字 3 字节），与后端上限口径一致。
+  const bytes = instructionBytes({ instructions })
+  if (bytes > MAX_INSTRUCTION_BYTES) {
+    MessagePlugin.warning(t('personalSkill.instructionsTooLong', { bytes, max: MAX_INSTRUCTION_BYTES }))
     return
   }
   saving.value = true
@@ -325,10 +344,29 @@ onMounted(load)
   }
 }
 
+.section-header {
+  &__title-row {
+    // 问号图标与标题同一行：默认 flex 换行会把 help-circle 挤到下一行。
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  &__help {
+    color: var(--td-text-color-placeholder);
+    cursor: help;
+  }
+}
+
 .editor {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  // 1440×900 与 1280×720 下都要让底部「保存 / 取消」留在视口内：
+  // 内容超高时只滚动表单区，不把弹窗 footer 顶出屏幕。
+  max-height: calc(85vh - 150px);
+  overflow-y: auto;
+  padding-right: 4px;
 
   &__row {
     display: flex;

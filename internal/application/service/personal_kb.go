@@ -63,7 +63,7 @@ func (p *personalKBProvisioner) EnsureDefaultPersonalKB(
 		return errors.New("personal kb provisioner: user id is required")
 	}
 
-	existingID, err := p.personalKBID(ctx, tenant.ID)
+	existingID, err := p.personalKBID(ctx, tenant.ID, userID)
 	if err != nil {
 		return fmt.Errorf("look up personal kb for tenant %d: %w", tenant.ID, err)
 	}
@@ -106,15 +106,22 @@ func (p *personalKBProvisioner) EnsureDefaultPersonalKB(
 	return nil
 }
 
-// personalKBID returns the id of the tenant's personal-tier KB, or "".
+// personalKBID returns the id of userID's personal-tier KB in tenant, or "".
+//
+// 任务175/P1-1：查重必须带 creator_id。个人库落在部门租户内（design D3），
+// 同一部门下所有员工的 tenant_id 相同；只按 (tenant_id, hierarchy) 查重会让
+// 第 2+ 名员工被第 1 名员工的个人库短路跳过，永远建不出自己的「我的知识库」。
+//
 // EnterpriseKBColumns has no DeletedAt field, so the soft-delete predicate is
 // explicit.
-func (p *personalKBProvisioner) personalKBID(ctx context.Context, tenantID uint64) (string, error) {
+func (p *personalKBProvisioner) personalKBID(
+	ctx context.Context, tenantID uint64, userID string,
+) (string, error) {
 	var ids []string
 	if err := p.db.WithContext(ctx).
 		Model(&types.EnterpriseKBColumns{}).
-		Where("tenant_id = ? AND hierarchy = ? AND deleted_at IS NULL",
-			tenantID, string(types.KBHierarchyPersonal)).
+		Where("tenant_id = ? AND hierarchy = ? AND creator_id = ? AND deleted_at IS NULL",
+			tenantID, string(types.KBHierarchyPersonal), userID).
 		Order("created_at ASC").
 		Limit(1).
 		Pluck("id", &ids).Error; err != nil {

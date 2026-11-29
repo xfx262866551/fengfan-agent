@@ -176,6 +176,9 @@ onMounted(load)
   display: flex;
   align-items: center;
   gap: 12px;
+  /* 任务175/P2：时间窗按钮组与刷新按钮在窄视口（1280）下不换行、不错位。 */
+  flex-wrap: nowrap;
+  white-space: nowrap;
 }
 
 .header-subtitle {

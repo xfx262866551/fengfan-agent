@@ -220,6 +220,13 @@ class VerifyEnterpriseGateTests(unittest.TestCase):
             # 任务174：AST 守卫锁死 container.go 不回流匿名接口断言 + 窄接口单例契约。
             "TestContainerHasZeroAnonymousInterfaceTypeAssertions",
             "TestContainerNarrowTargetsShareSingletonInstances",
+            # 任务175：个人库按 creator_id 查重与同事个人库列表隔离、借调待审姓名补全，
+            # 以及引导独占互斥 / 多行流式收尾两组前端守卫。
+            "TestEnsureDefaultPersonalKB",
+            "TestAppendCompanyVisibleKnowledgeBases",
+            "TestListPendingBorrowRequests",
+            "contextualGuideLock.test.ts",
+            "answerStreamCompletion.test.ts",
         )
         for tok in expected_tokens:
             self.assertIn(tok, txt, f"missing regression guard token in verify-enterprise.py: {tok}")

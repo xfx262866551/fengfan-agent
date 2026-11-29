@@ -1755,6 +1755,115 @@ onMounted(async () => {
 }
 
 /* Responsive Design */
+/* 任务175/P2：1280×720（及更矮的笔记本屏）下，登录卡、钉钉扫码登录与
+   「创建账户」必须一屏放得下。实测该视口可用高度约 465–490px，而卡片
+   原高 675px —— 主要来源是卡片底部的装饰性能力清单（84px）、表单项
+   18px 间距和 46px 高的按钮。这里收紧垂直留白并隐藏装饰清单，
+   不牺牲任何表单控件的字号与点击区。 */
+@media (max-height: 760px) {
+  .login-layout {
+    overflow-y: auto;
+  }
+
+  .form-section {
+    align-items: center;
+    padding: 56px 32px 20px 24px;
+  }
+
+  .form-panel {
+    margin-bottom: 0;
+  }
+
+  .form-card {
+    padding: 20px 28px;
+  }
+
+  .form-header {
+    margin-bottom: 14px;
+  }
+
+  .form-title {
+    font-size: var(--app-text-3xl);
+  }
+
+  .form-hint {
+    margin-top: 6px;
+    padding: 6px 10px;
+    line-height: 1.4;
+  }
+
+  .form-content {
+    :deep(.t-form-item) {
+      margin-bottom: 10px;
+    }
+
+    :deep(.t-form-item__label) {
+      margin-bottom: 4px;
+    }
+  }
+
+  .submit-button,
+  .oidc-button {
+    height: 42px;
+  }
+
+  .oidc-divider {
+    margin: 2px 0 4px;
+  }
+
+  .register-cta {
+    margin-top: 4px;
+
+    &__divider {
+      margin: 2px 0 8px;
+    }
+
+    &__button {
+      height: 40px;
+    }
+  }
+
+  /* 装饰性能力清单：矮屏下让位给表单本身。 */
+  .login-features {
+    display: none;
+  }
+
+  .showcase-section {
+    align-items: center;
+    padding: 72px 24px 24px 40px;
+  }
+
+  .showcase-content {
+    margin-bottom: 0;
+  }
+
+  .carousel-container {
+    margin-top: 24px;
+  }
+
+  /* 左侧轮播图是 16:9 大图（实测 485px），矮屏下会把 .login-layout 撑到
+     792px → 出现页面级滚动条。给轮播图一个与可用高度挂钩的上限，
+     让左右两栏都落在一屏内。 */
+  .screenshot-swiper {
+    max-height: calc(100vh - 320px);
+  }
+
+  :deep(.swiper-slide) {
+    height: auto;
+  }
+
+  .slide-image {
+    max-height: calc(100vh - 360px);
+    width: auto;
+    max-width: 100%;
+    margin: 0 auto;
+  }
+
+  .header-logo {
+    top: 20px;
+  }
+}
+
 @media (max-width: 1024px) {
   .knowledge-node:nth-of-type(n + 13) {
     display: none;

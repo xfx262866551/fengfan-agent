@@ -68,7 +68,10 @@
         </template>
 
         <template #target="{ row }">
-          <code class="ext-ds-target">{{ row.host }}:{{ row.port }}/{{ row.database_name }}</code>
+          <!-- 任务175/P2：列表只展示 driver · host:port，不裸露内部库名
+               （演练数据源直接指向 WeKnora 自身库，展示库名等于暴露内部结构）。
+               完整连接串在编辑弹窗里照常可查看和修改。 -->
+          <code class="ext-ds-target">{{ row.driver }} · {{ row.host }}:{{ row.port }}</code>
         </template>
 
         <template #status="{ row }">
@@ -555,8 +558,10 @@ async function runQuestion() {
 }
 
 const columns = computed(() => [
-  { colKey: 'name', title: t('externalDataSources.name'), width: 180 },
-  { colKey: 'target', title: t('externalDataSources.target'), width: 220 },
+  // 任务175/P2：名称列加宽到 240，长数据源名不再折成三四行。
+  { colKey: 'name', title: t('externalDataSources.name'), width: 240 },
+  // 任务175/P2：目标列改为 driver · host:port 后更短，宽度同步收一点。
+  { colKey: 'target', title: t('externalDataSources.target'), width: 240 },
   { colKey: 'status', title: t('externalDataSources.status'), width: 200 },
   { colKey: 'whitelist', title: t('externalDataSources.whitelist'), width: 160 },
   // 用本命名空间下的 key：common.actions 在本仓库并不存在，

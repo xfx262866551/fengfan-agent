@@ -350,7 +350,7 @@ const ENTERPRISE_COPY: Record<BrandLocale, EnterpriseCopyBundle> = {
         {
           id: 'doc',
           emoji: '📝',
-          title: '起草公文 / 周报并提审批',
+          title: '起草公文 / 周报并提交审批',
           desc: '按国标公文或工作报告规范成稿，推入右侧画布并一键提交审批',
           prompt: '请按标准公文格式帮我起草一份《关于开展部门季度知识库盘点工作的通知》，完成后创建审批单',
         },

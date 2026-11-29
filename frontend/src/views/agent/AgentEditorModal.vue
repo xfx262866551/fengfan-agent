@@ -1408,7 +1408,9 @@
               </t-select>
               <p v-if="selectedSandboxSummary" class="sandbox-selected-meta">{{ selectedSandboxSummary }}</p>
               <div class="sandbox-select-links">
-                <a href="javascript:void(0)" class="go-settings-link"
+                <!-- 任务175/P2：沙箱配置是管理员能力，普通员工（任务171 起无模型/沙箱配置权）
+                     不该看到这个入口——点进去也是 403。 -->
+                <a v-if="canManageSandbox" href="javascript:void(0)" class="go-settings-link"
                   @click.prevent="uiStore.openSettings('sandbox')">
                   {{ $t('agent.editor.goSandboxSettings') }}
                 </a>
@@ -1995,7 +1997,8 @@
     />
   </SettingDrawer>
 
-  <AgentCreateContextualGuide :when="visible && editorMode === 'create'" :is-agent-mode="isAgentMode" />
+  <AgentCreateContextualGuide :when="visible && editorMode === 'create'" :is-agent-mode="isAgentMode"
+    :current-section="currentSection" />
 </template>
 
 <script setup lang="ts">
@@ -2311,6 +2314,8 @@ const canEnableSkills = computed(() =>
   hostOnly.value || hasSandboxSelected.value || namedSandboxConfigs().length === 1,
 );
 const canInstallSkills = computed(() => authStore.hasRole('admin'));
+// 任务175/P2：「管理沙箱」入口只留给管理员（沙箱配置本身是管理员能力）。
+const canManageSandbox = computed(() => authStore.hasRole('admin'));
 
 // 任务171/A67：模型覆盖与「部门共享」可见性都只放行 Admin/Owner。
 // 模型自任务147 起收归公司统一配置并带容灾池，普通员工既选不动也不会选；

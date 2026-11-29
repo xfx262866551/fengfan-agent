@@ -72,6 +72,10 @@ export interface BorrowRequest {
   kb_name?: string
   grant_expires_at?: string | null
   reviewed_by_name?: string
+  // 任务175/P2：待审批队列的申请人姓名/邮箱（后端按 users 表补全，
+  // requester_user_id 仍保留用于兜底与向后兼容）。
+  username?: string
+  email?: string
 }
 
 export interface KBGrant {

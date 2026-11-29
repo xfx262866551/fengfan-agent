@@ -310,7 +310,60 @@ func (s *kbBorrowService) ListPendingBorrowRequests(
 		}
 		all = append(all, rows...)
 	}
+	s.fillRequesterProfiles(ctx, all)
 	return all, nil
+}
+
+// fillRequesterProfiles 给待审批队列补申请人姓名与邮箱（任务175/P2）。
+//
+// 审批人原先只看到一个 36 位 UUID，根本判断不出是谁在申请。这里批量查
+// users 表填充非持久化字段 Username/Email（与任务158 入部审批同一口径），
+// requester_user_id 原样保留以向后兼容。
+func (s *kbBorrowService) fillRequesterProfiles(
+	ctx context.Context, rows []*types.KBBorrowRequest,
+) {
+	if s == nil || s.userSvc == nil || len(rows) == 0 {
+		return
+	}
+	missing := make([]string, 0, len(rows))
+	seen := make(map[string]struct{}, len(rows))
+	for _, row := range rows {
+		if row == nil || row.RequesterUserID == "" {
+			continue
+		}
+		if row.Username != "" && row.Email != "" {
+			continue
+		}
+		if _, ok := seen[row.RequesterUserID]; ok {
+			continue
+		}
+		seen[row.RequesterUserID] = struct{}{}
+		missing = append(missing, row.RequesterUserID)
+	}
+	if len(missing) == 0 {
+		return
+	}
+	users, err := s.userSvc.GetUsersByIDs(ctx, missing)
+	if err != nil {
+		// best-effort：查不到就保留 UUID，审批队列照常可用。
+		logger.Warnf(ctx, "borrow pending queue: requester profile lookup failed: %v", err)
+		return
+	}
+	for _, row := range rows {
+		if row == nil {
+			continue
+		}
+		u := users[row.RequesterUserID]
+		if u == nil {
+			continue
+		}
+		if row.Username == "" {
+			row.Username = u.Username
+		}
+		if row.Email == "" {
+			row.Email = u.Email
+		}
+	}
 }
 
 // ListMyBorrowRequests returns the caller's own borrow requests with the

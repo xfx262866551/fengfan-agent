@@ -460,7 +460,8 @@ const navItems = computed(() => {
     { key: 'mymemory', icon: 'bookmark', label: t('memorySettings.title') },
     // 任务172/A67：纯指令型个人技能。所有登录用户都该看见——它按人隔离，
     // 与角色无关；读 Viewer+、写 Contributor+ 的口径在服务端。
-    { key: 'personal-skills', icon: 'folder-code', label: t('personalSkill.title') },
+    // 任务175/P1-2：图标用 file-code（tdesign-icons-vue-next 没有 folder-code，写错会渲染空白）。
+    { key: 'personal-skills', icon: 'file-code', label: t('personalSkill.title') },
     { key: 'prompt-templates', icon: 'article', label: t('promptTemplateSettings.navTitle') },
     { key: 'assistant', icon: 'assistant', label: t('assistantSettings.title') },
     { key: 'envvars', icon: 'key', label: envNavLabel() },

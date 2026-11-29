@@ -27,8 +27,10 @@
 
         <div v-else class="join-section join-section--primary">
           <div v-if="departments.length > 0" class="join-form">
-            <t-select v-model="selectedDepartmentId" :options="departmentOptions" :placeholder="copy.selectDept"
-              size="large" class="join-select-full" />
+            <!-- 选中后立刻收起下拉：默认弹层会盖住备注框与「提交入部申请」按钮。 -->
+            <t-select v-model="selectedDepartmentId" v-model:popup-visible="deptPopupVisible"
+              :options="departmentOptions" :placeholder="copy.selectDept" size="large" class="join-select-full"
+              :popup-props="{ attach: 'body' }" @change="deptPopupVisible = false" />
             <t-input v-model="joinReason" :placeholder="copy.reasonPlaceholder" size="large" />
             <div class="join-btn-row">
               <t-button theme="primary" size="large" block :loading="submittingJoin" @click="submitJoin">
@@ -164,6 +166,8 @@ const checkingStatus = ref(false)
 const departments = ref<Department[]>([])
 const myRequests = ref<DepartmentJoinRequest[]>([])
 const selectedDepartmentId = ref<number | null>(null)
+// 受控弹层可见性：选完部门立即收起（t-select 默认不自动关）。
+const deptPopupVisible = ref(false)
 const joinReason = ref('')
 const submittingJoin = ref(false)
 
@@ -276,7 +280,9 @@ async function handleLogout() {
   min-height: 100vh;
   display: grid;
   place-items: center;
-  padding: 32px 20px;
+  // 1440×900 与 1280×720 下都不该冒出无意义的页面级滚动条：
+  // 上下留白收紧，卡片自身高度足够时正好一屏放下。
+  padding: 24px 20px;
   background:
     radial-gradient(circle at 20% 10%, rgba(29, 78, 216, 0.14), transparent 42%),
     radial-gradient(circle at 80% 90%, rgba(56, 189, 248, 0.12), transparent 40%),

@@ -11,7 +11,9 @@ import {
   ASSISTANT_ENTRY_GUIDE_KEY,
   GLOBAL_USER_GUIDE_KEY,
   OPEN_NEW_USER_GUIDE_EVENT,
+  currentGuideOwner,
   isGlobalUserGuideDone,
+  onGuideOwnerChange,
 } from '@/config/contextualGuides'
 import { useAssistantStore } from '@/stores/assistant'
 import { useUIStore } from '@/stores/ui'
@@ -23,6 +25,9 @@ const active = ref(false)
 const assistantOnly = ref(false)
 let openTimer: ReturnType<typeof setTimeout> | null = null
 let settingsOpenedByGuide = false
+// 独占锁被别人占着时，全局引导要等到对方结束后再补上（任务175/P1-3），
+// 不能因为「抢锁失败」就永久跳过首次欢迎。
+let waitingForLock = false
 
 const assistantStep = computed<SpotlightGuideStep>(() => ({
   key: 'assistant',
@@ -110,14 +115,31 @@ const scheduleAutoGuide = () => {
     return
   }
   if (uiStore.showSettingsModal) return
+  // 另有引导正在独占遮罩：等它结束（onGuideOwnerChange 会再调回这里）。
+  if (currentGuideOwner() !== null) {
+    waitingForLock = true
+    return
+  }
 
   openTimer = setTimeout(() => {
     openTimer = null
     if (active.value || isGlobalUserGuideDone()) return
+    if (currentGuideOwner() !== null) {
+      waitingForLock = true
+      return
+    }
     assistantOnly.value = upgrading
     active.value = true
   }, 700)
 }
+
+// 别的引导释放独占锁后，把被挡住的首次欢迎补上（任务175/P1-3）。
+const unsubscribeOwner = onGuideOwnerChange(() => {
+  if (!waitingForLock) return
+  if (currentGuideOwner() !== null) return
+  waitingForLock = false
+  scheduleAutoGuide()
+})
 
 watch(
   () => [assistant.visible, assistant.entry, uiStore.showSettingsModal],
@@ -139,6 +161,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (openTimer) clearTimeout(openTimer)
   window.removeEventListener(OPEN_NEW_USER_GUIDE_EVENT, handleOpenEvent)
+  unsubscribeOwner()
   closeGuideSettings()
 })
 </script>

@@ -8,6 +8,63 @@ export function openNewUserGuide() {
   window.dispatchEvent(new CustomEvent(OPEN_NEW_USER_GUIDE_EVENT))
 }
 
+/**
+ * 引导独占锁（任务175/P1-3）。
+ *
+ * 同一时刻只允许一个 SpotlightGuide 处于激活态。首次进入 /platform/creatChat
+ * 时全局新手引导（`1 / 8 欢迎使用 风帆`）与对话情境引导（`1 / 4 选择知识范围`）
+ * 各自延时触发、互不知情，结果是两层遮罩叠加、焦点抢不到。
+ *
+ * 用响应式的 `activeGuideOwner` 让持锁方变化可被 watch —— 纯模块级布尔量
+ * 无法触发组件重新判断。持锁方自己释放；组件卸载时也会兜底释放，
+ * 避免热更新或路由切换把锁永远占住。
+ */
+export type GuideOwner = string
+
+let owner: GuideOwner | null = null
+const listeners = new Set<(current: GuideOwner | null) => void>()
+
+function notify() {
+  listeners.forEach((listener) => listener(owner))
+}
+
+/** 当前持锁的引导标识，null 表示无人占用。 */
+export function currentGuideOwner(): GuideOwner | null {
+  return owner
+}
+
+/**
+ * 申请独占锁。成功返回 true 并成为持锁方；已被他人持有时返回 false。
+ * 同一持锁方重复申请是幂等的（返回 true）。
+ */
+export function acquireGuideLock(id: GuideOwner): boolean {
+  if (owner !== null && owner !== id) return false
+  owner = id
+  notify()
+  return true
+}
+
+/** 释放独占锁。只有持锁方本人能释放，别人的释放请求忽略。 */
+export function releaseGuideLock(id: GuideOwner) {
+  if (owner !== id) return
+  owner = null
+  notify()
+}
+
+/** 订阅持锁方变化，返回取消订阅函数。 */
+export function onGuideOwnerChange(listener: (current: GuideOwner | null) => void) {
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+  }
+}
+
+/** 仅供单测重置模块级状态。 */
+export function __resetGuideLockForTests() {
+  owner = null
+  listeners.clear()
+}
+
 export const KB_EDITOR_FOCUS_SECTION_EVENT = 'weknora:kb-editor-focus-section'
 export const AGENT_EDITOR_FOCUS_SECTION_EVENT = 'weknora:agent-editor-focus-section'
 

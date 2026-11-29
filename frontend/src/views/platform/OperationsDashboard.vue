@@ -48,6 +48,10 @@
       <t-table row-key="user_id" size="small" :data="users" :columns="userColumns"
         :loading="usersLoading" @row-click="openActivities">
         <template #cost="{ row }">{{ microsToYuan(row.estimated_cost_micros) }}</template>
+        <!-- 任务175/P2：user_name 为空时兜底短 ID / 本地化「已注销」文案 -->
+        <template #userName="{ row }">
+          <span :class="{ 'ops-muted': !row.user_name }">{{ userDisplayName(row) }}</span>
+        </template>
         <template #reasoning="{ row }">
           {{ row.calls > 0 ? Math.round((row.reasoning_on_calls / row.calls) * 100) + '%' : '-' }}
         </template>
@@ -240,13 +244,15 @@ const overviewMetrics = computed(() => [
 ])
 
 const userColumns = computed(() => [
-  { colKey: 'user_name', title: t('operations.users.name'), width: 180 },
+  // 任务175/P2：user_name 为空时用 userDisplayName 兜底，不再留白。
+  { colKey: 'user_name', title: t('operations.users.name'), width: 180, cell: 'userName' },
   { colKey: 'department_name', title: t('operations.users.department'), width: 130 },
   { colKey: 'calls', title: t('operations.users.calls'), width: 90 },
   { colKey: 'input_tokens', title: t('operations.users.inputTokens'), width: 120 },
   { colKey: 'output_tokens', title: t('operations.users.outputTokens'), width: 120 },
   { colKey: 'image_count', title: t('operations.users.images'), width: 90 },
-  { colKey: 'reasoning_on_calls', title: t('operations.users.reasoningRatio'), width: 110, cell: 'reasoning' },
+  // 任务175/P2：列宽 110 → 150 让「占比」不折行，表头再配 nowrap。
+  { colKey: 'reasoning_on_calls', title: t('operations.users.reasoningRatio'), width: 150, cell: 'reasoning' },
   { colKey: 'estimated_cost_micros', title: t('operations.users.cost'), width: 120, cell: 'cost' },
 ])
 
@@ -279,12 +285,23 @@ const activityColumns = computed(() => [
 
 const activityHeader = computed(() =>
   activeUser.value
-    ? t('operations.activities.title', {
-        name: activeUser.value.user_name || activeUser.value.user_id,
-      })
+    ? t('operations.activities.title', { name: userDisplayName(activeUser.value) })
     : t('operations.activities.titleFallback'))
 
 const tenantId = computed(() => authStore.currentTenantId)
+
+/**
+ * 任务175/P2：员工展示名兜底。
+ * 数据未关联到用户（账号已注销 / 统计行只有 user_id）时，不再留白：
+ * 有短 ID 就显示短 ID，ID 也没有就用本地化的「已注销 / 未知员工」。
+ */
+function userDisplayName(row: { user_name?: string; user_id?: string }): string {
+  const name = (row.user_name || '').trim()
+  if (name) return name
+  const id = (row.user_id || '').trim()
+  if (id) return `${id.slice(0, 8)}…`
+  return t('operations.users.unknownUser')
+}
 
 async function loadOverview() {
   if (!tenantId.value) return
@@ -362,7 +379,7 @@ function exportUsers() {
     t('operations.users.cost'),
   ]
   const rows = users.value.map((u) => [
-    u.user_name || u.user_id,
+    userDisplayName(u),
     u.department_name || '',
     u.calls,
     u.input_tokens,
@@ -404,6 +421,15 @@ onMounted(() => {
 <style scoped>
 .ops-panel {
   margin-top: 20px;
+}
+
+/* 任务175/P2：表头不折行——「开启深度思考占比」列曾出现「比」单独成行。 */
+.ops-panel :deep(.t-table thead th) {
+  white-space: nowrap;
+}
+
+.ops-muted {
+  color: var(--td-text-color-placeholder);
 }
 
 .ops-section + .ops-section {

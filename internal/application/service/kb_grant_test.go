@@ -77,13 +77,14 @@ func kbGrantHarness(t *testing.T) (interfaces.KBBorrowService, *gorm.DB, *stubAu
 		repository.NewTenantRepository(db),
 		auditStub,
 		&orgUserStub{users: map[string]*types.User{
-			"admin":    {ID: "admin", Username: "管理员"},
-			"mgr":      {ID: "mgr", Username: "研发部管理者"},
-			"emp":      {ID: "emp", Username: "研发部员工"},
-			"mgr3":     {ID: "mgr3", Username: "市场部管理者"},
-			"emp3":     {ID: "emp3", Username: "市场部员工"},
-			"newbie":   {ID: "newbie", Username: "无部门新人"},
-			"outsider": {ID: "outsider", Username: "外部用户"},
+			// 任务175/P2：待审队列要用姓名 + 邮箱一起兜底展示，stub 同步带上 Email。
+			"admin":    {ID: "admin", Username: "管理员", Email: "admin@t.local"},
+			"mgr":      {ID: "mgr", Username: "研发部管理者", Email: "mgr@t.local"},
+			"emp":      {ID: "emp", Username: "研发部员工", Email: "emp@t.local"},
+			"mgr3":     {ID: "mgr3", Username: "市场部管理者", Email: "mgr3@t.local"},
+			"emp3":     {ID: "emp3", Username: "市场部员工", Email: "emp3@t.local"},
+			"newbie":   {ID: "newbie", Username: "无部门新人", Email: "newbie@t.local"},
+			"outsider": {ID: "outsider", Username: "外部用户", Email: "outsider@other.local"},
 		}},
 	)
 	return svc, db, auditStub
@@ -353,4 +354,47 @@ func TestBorrowReviewCommentVisibleToRequester(t *testing.T) {
 	require.NotNil(t, approvedView.ReviewComment)
 	assert.Equal(t, "同意 7 天", *approvedView.ReviewComment)
 	assert.Equal(t, "市场部库", approvedView.KBName)
+}
+
+// 任务175/P2：借调待审队列必须展示申请人姓名，而不是一串 UUID。
+func TestListPendingBorrowRequestsFillsRequesterName(t *testing.T) {
+	svc, _, _ := kbGrantHarness(t)
+	ctx := context.Background()
+
+	requests, err := svc.CreateBorrowRequest(ctx,
+		types.Caller{TenantID: 2, UserID: "emp"}, []string{"kb-dept3"}, nil, "需要市场部资料")
+	require.NoError(t, err)
+	require.Len(t, requests, 1)
+
+	// Username/Email 是 gorm:"-" 非持久化列，仓储层查不出来；这里断言的是
+	// 服务层补全真的发生了（而不是碰巧从库里读到）。
+	pending, err := svc.ListPendingBorrowRequests(ctx,
+		types.Caller{TenantID: 3, UserID: "mgr3"})
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	assert.Equal(t, "emp", pending[0].RequesterUserID, "requester_user_id must stay for backward compatibility")
+	assert.Equal(t, "研发部员工", pending[0].Username, "审批人必须看到真实姓名")
+	assert.Equal(t, "emp@t.local", pending[0].Email)
+}
+
+// 任务175/P2 负对照：查不到用户时不能整条队列报错，只保留 UUID 由前端兜底。
+func TestListPendingBorrowRequestsToleratesUnknownRequester(t *testing.T) {
+	svc, db, _ := kbGrantHarness(t)
+	ctx := context.Background()
+
+	requests, err := svc.CreateBorrowRequest(ctx,
+		types.Caller{TenantID: 2, UserID: "emp"}, []string{"kb-dept3"}, nil, "")
+	require.NoError(t, err)
+
+	// 直接改写申请人 ID 为不存在的用户，模拟账号已注销的历史数据。
+	require.NoError(t, db.Model(&types.KBBorrowRequest{}).
+		Where("id = ?", requests[0].ID).
+		Update("requester_user_id", "ghost-user").Error)
+
+	pending, err := svc.ListPendingBorrowRequests(ctx,
+		types.Caller{TenantID: 3, UserID: "mgr3"})
+	require.NoError(t, err, "unknown requester must not break the whole queue")
+	require.Len(t, pending, 1)
+	assert.Equal(t, "ghost-user", pending[0].RequesterUserID)
+	assert.Equal(t, "", pending[0].Username, "no profile found → frontend falls back to the id")
 }
