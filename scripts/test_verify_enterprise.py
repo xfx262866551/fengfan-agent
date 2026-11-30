@@ -240,6 +240,8 @@ class VerifyEnterpriseGateTests(unittest.TestCase):
             # 任务178/A89：引用上下条切换、过期透传、403 拒渲染与历史无偏移降级。
             "referenceSources.citation.test.ts",
             "citationLegacyFallback.test.ts",
+            # 任务179/A90：门户三档门控与四条红线（个人库禁发/跨部门/冻结/令牌）。
+            "TestPortal",
         )
         for tok in expected_tokens:
             self.assertIn(tok, txt, f"missing regression guard token in verify-enterprise.py: {tok}")

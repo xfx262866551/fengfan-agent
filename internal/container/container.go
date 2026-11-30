@@ -1213,6 +1213,16 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Invoke(func(kbs interfaces.KnowledgeBaseService, graph interfaces.GraphSearchService) {
 		service.WireGraphSubgraphRecaller(kbs, graph)
 	}))
+	// 任务179/A90：只读知识门户。服务 + handler + 层级写门装配。
+	// 写门由 WirePortalScopeAuthorizer 从 *knowledgeBaseService 上取（与任务177 同法）。
+	must(container.Provide(repository.NewWikiPortalRepository))
+	must(container.Provide(service.NewWikiPortalServiceForContainer))
+	must(container.Provide(func(s *service.WikiPortalService) *handler.WikiPortalHandler {
+		return handler.NewWikiPortalHandler(s)
+	}))
+	must(container.Invoke(func(kbs interfaces.KnowledgeBaseService, portals *service.WikiPortalService) {
+		service.WirePortalScopeAuthorizer(kbs, portals)
+	}))
 	must(container.Provide(handler.NewOrganizationHandler))
 	must(container.Provide(handler.NewMemoryHandler))
 	must(container.Provide(handler.NewAutomationHandler))

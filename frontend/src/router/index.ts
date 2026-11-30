@@ -55,6 +55,21 @@ const router = createRouter({
       component: () => import("../views/auth/Login.vue"),
       meta: { requiresAuth: false, requiresInit: false }
     },
+    // 任务179/A90：只读知识门户公开页。
+    // requiresAuth: false —— scoped_token 档的访问者没有登录态；
+    // 门控由服务端按 access_mode 完成（company/department 档无登录态会被拒）。
+    {
+      path: "/portal/:slug/pages/:pageSlug",
+      name: "portalPage",
+      component: () => import("../views/knowledge/PortalView.vue"),
+      meta: { requiresAuth: false, requiresInit: false }
+    },
+    {
+      path: "/portal/:slug",
+      name: "portal",
+      component: () => import("../views/knowledge/PortalView.vue"),
+      meta: { requiresAuth: false, requiresInit: false }
+    },
     // Embed chat is a separate entry (embed.html + embed-main.ts), not this SPA.
     {
       path: "/register",

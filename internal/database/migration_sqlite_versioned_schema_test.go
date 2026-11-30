@@ -20,6 +20,7 @@ import (
 // artifacts.
 var versionedSQLiteTables = []string{
 	"kb_entity_aliases", // 000081 (任务176/A87)
+	"wiki_portals",      // 000083 (任务179/A90)
 	"memory_extraction_sessions",
 	"task_pending_ops",
 	"task_dead_letters",
@@ -131,7 +132,8 @@ var versionedSQLiteColumns = map[string][]string{
 // 任务172 新增 000080_personal_skills → 79 升到 80。
 // 任务176 新增 000081_kb_entity_aliases → 80 升到 81。
 // 任务177 为 knowledge_bases 扩列 000082_kb_expiry_retrieval_policy → 81 升到 82。
-const expectedSQLiteMigrationVersion = 82
+// 任务179 新增 000083_wiki_portals → 82 升到 83。
+const expectedSQLiteMigrationVersion = 83
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)
@@ -172,6 +174,28 @@ func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 		"SQLite migrations must add the session/created_at index") // 000106
 	require.True(t, sqliteIndexExists(t, db, "idx_messages_live_attachments"),
 		"SQLite migrations must index live user message references")
+
+	// 任务179/A90：wiki_portals 的两个唯一约束是门户语义的基础。
+	// kb_id 唯一 = 一个知识库只有一个门户（重复发布走更新，不新建第二行）；
+	// slug 唯一 = 对外寻址不会撞车（撞车等于串到别人的门户）。
+	require.True(t, sqliteIndexExists(t, db, "idx_wiki_portals_kb_id"),
+		"wiki_portals.kb_id must be unique: one portal per knowledge base")
+	require.True(t, sqliteIndexExists(t, db, "idx_wiki_portals_slug"),
+		"wiki_portals.slug must be unique: it is the public address")
+	// token_hash 必须是可空串而非存储明文；这里断言列存在且默认空串，
+	// 明文不入库的约束由服务层 + 单测保证。
+	var tokenDefault string
+	require.NoError(t, db.QueryRow(
+		"SELECT COALESCE((SELECT dflt_value FROM pragma_table_info('wiki_portals') WHERE name = 'token_hash'), '')",
+	).Scan(&tokenDefault))
+	require.NotEmpty(t, tokenDefault, "wiki_portals.token_hash must default to an empty string, not NULL")
+	// 默认访问档位是 department_auth：最保守的可用档，避免误把公司库当公开门户。
+	var accessDefault string
+	require.NoError(t, db.QueryRow(
+		"SELECT COALESCE((SELECT dflt_value FROM pragma_table_info('wiki_portals') WHERE name = 'access_mode'), '')",
+	).Scan(&accessDefault))
+	require.Contains(t, accessDefault, "department_auth",
+		"access_mode default must be department_auth, got %q", accessDefault)
 	// 000076：同用户同消息唯一（任务156返工 P1-1）。空串 message_id 不纳入约束。
 	require.True(t, sqliteIndexExists(t, db, "uq_message_feedback_user_message"),
 		"SQLite migrations must add the per-user-per-message feedback unique index")

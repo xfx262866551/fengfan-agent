@@ -52,6 +52,24 @@ func WireEntityAliasExpansion(
 	})
 }
 
+// WirePortalScopeAuthorizer 把 A32 层级写门装到门户服务上（任务179/A90）。
+//
+// 与 WireExpiryPolicyWriteGate 同一写法：具体类型断言（不是匿名接口断言）。
+// 门户的「跨部门不得代发」正是靠这道写门落地——CheckWritableForKB 只存在于
+// *knowledgeBaseService 上，容器解析不到它作为独立 Provider。
+func WirePortalScopeAuthorizer(
+	svc interfaces.KnowledgeBaseService, portals *WikiPortalService,
+) {
+	if portals == nil {
+		return
+	}
+	kbs, ok := svc.(*knowledgeBaseService)
+	if !ok {
+		return
+	}
+	portals.WithPortalScopeAuthorizer(kbs)
+}
+
 // WireExpiryPolicyWriteGate 把 A32 层级写门装到过期策略服务上（任务177/A88）。
 //
 // 与 WireEntityAliasExpansion 同一写法：具体类型断言（不是匿名接口断言），

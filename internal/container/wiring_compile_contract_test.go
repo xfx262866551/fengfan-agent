@@ -143,7 +143,11 @@ func TestContainerNarrowTargetsShareSingletonInstances(t *testing.T) {
 		ModelType:   string(types.ModelTypeKnowledgeQA),
 		Scene:       types.SceneChatRAG,
 		InputTokens: 1500,
-		CreatedAt:   now,
+		// 预算按「自然月」统计，且 monthWindowFor 用**本地时区**取月窗。这条用量
+		// 行必须落在本地时区的当月：直接用 now（UTC）在跨月那一刻会落到上月末，
+		// 当月用量为 0、阻断不触发，测试随之走到未装配的仓库并 panic。
+		// 取「本地当月 1 日 01:00」，既在月窗内也不贴边界。
+		CreatedAt: time.Date(now.Local().Year(), now.Local().Month(), 1, 1, 0, 0, 0, time.Local),
 	}).Error)
 
 	c := dig.New()
@@ -364,7 +368,10 @@ func TestContainerNarrowTargetsShareSingletonInstances(t *testing.T) {
 	recorderHook.SetOnRecorded(budgetSvc.RecordUsageDelta)
 	modelBudget.SetBudgetService(budgetSvc)
 	sessionBudget.SetBudgetService(budgetSvc)
-	reqCtx := types.WithCaller(context.Background(), types.Caller{TenantID: 1, UserID: "new-staff"})
+	// 真实请求路径上这个租户键由认证中间件写入；这里直接构造 ctx 必须一并补上，
+	// 否则 modelScopeTenantID 的 MustTenantIDFromContext 会 panic。
+	reqCtx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(1))
+	reqCtx = types.WithCaller(reqCtx, types.Caller{TenantID: 1, UserID: "new-staff"})
 	_, err = models.GetChatModel(reqCtx, "m-chat")
 	var appErr *apperrors.AppError
 	require.ErrorAs(t, err, &appErr)

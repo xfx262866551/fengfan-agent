@@ -100,7 +100,9 @@ type RouterParams struct {
 	// 保持未接线部署的既有行为。
 	EntityAliasHandler *handler.EntityAliasHandler
 	// ExpiryPolicyHandler 任务177/A88：文档过期检索策略。nil 时不注册路由。
-	ExpiryPolicyHandler          *handler.ExpiryPolicyHandler
+	ExpiryPolicyHandler *handler.ExpiryPolicyHandler
+	// WikiPortalHandler 任务179/A90：只读知识门户。nil 时不注册路由。
+	WikiPortalHandler            *handler.WikiPortalHandler
 	OrganizationHandler          *handler.OrganizationHandler
 	IMHandler                    *handler.IMHandler
 	EmbedChannelHandler          *handler.EmbedChannelHandler
@@ -257,6 +259,14 @@ func NewRouter(params RouterParams) *gin.Engine {
 	r.POST("/api/v1/local-browser/extension/authorize", params.SessionHandler.BrowserSkillAuthorize)
 	r.POST("/api/v1/local-browser/internal", params.SessionHandler.BrowserSkillInternal)
 
+	// 任务179/A90：公开只读知识门户必须在**全局鉴权中间件之前**注册。
+	// scoped_token 档的访问者通常没有登录态，挂上 AuthWithRevocation 会把它们
+	// 一律拦成 401，三档门控全部失效。鉴权由服务层 ResolvePortalAccess 按
+	// access_mode 完成（令牌常量时间比对 / 本部门成员 / 本公司成员）。
+	if params.WikiPortalHandler != nil {
+		RegisterPublicPortalRoutes(r.Group("/api/v1"), params.WikiPortalHandler, params.UserService)
+	}
+
 	// 认证中间件（任务157/A83：接入用户令牌吊销水位检查）
 	if params.RedisClient != nil {
 		middleware.SetDefaultRateLimitRedis(params.RedisClient)
@@ -345,7 +355,8 @@ func NewRouter(params RouterParams) *gin.Engine {
 			v1.POST("/system/health-overview/probe", rbacGuards.Viewer(), middleware.HealthProbeRateLimit(), params.HealthOverviewHandler.ProbeHealthOverview)
 		}
 		RegisterMyInvitationRoutes(v1, params.TenantInvitationHandler)
-		RegisterKnowledgeBaseRoutesWithExpiry(v1, params.KBHandler, params.ExpiryPolicyHandler, rbacGuards)
+		RegisterKnowledgeBaseRoutesFull(v1, params.KBHandler, params.ExpiryPolicyHandler,
+			params.WikiPortalHandler, rbacGuards)
 		RegisterImageAttrRoutes(v1, params.KBHandler, rbacGuards)
 		RegisterKnowledgeBaseActivityRoutes(v1, params.AuditLogHandler, rbacGuards)
 		// KB-scoped image proxy: lets tenants render images embedded in

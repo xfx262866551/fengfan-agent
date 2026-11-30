@@ -1,0 +1,853 @@
+package service
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/Tencent/WeKnora/internal/application/repository"
+	werrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"github.com/google/uuid"
+)
+
+// 任务179/A90：Wiki 只读知识门户（design D4）。
+//
+// 四道硬边界，任何一条漏掉都等于把内部知识放到了不该放的地方：
+//
+//  1. **个人知识库严禁发布门户**。个人库内容只属于员工本人；做成只读门户
+//     等于把它变成部门/公司可见资源。PublishPortal 第一件事就是拒绝。
+//  2. **跨部门不得代发**。发布者必须对这个库有写权限（复用 A32 层级写门），
+//     部门管理员拿不到他部门库的写权限。
+//  3. **部门停用即冻结**。门控读取时先看门户所属租户的 status，停用则 403，
+//     与门户自己的 status 无关——停用是组织级动作，不该依赖运营去手动下线。
+//  4. **令牌只存哈希**。明文只在签发/轮换响应里出现一次。
+
+// PortalAuditAction 是门户变更的审计动作名。
+type PortalAuditAction string
+
+const (
+	PortalAuditPublished    PortalAuditAction = "wiki_portal.published"
+	PortalAuditUpdated      PortalAuditAction = "wiki_portal.updated"
+	PortalAuditRevoked      PortalAuditAction = "wiki_portal.revoked"
+	PortalAuditUnpublished  PortalAuditAction = "wiki_portal.unpublished"
+	PortalAuditTokenReset   PortalAuditAction = "wiki_portal.token_reset"
+	PortalAuditTokenRevoked PortalAuditAction = "wiki_portal.token_revoked"
+)
+
+// PortalScopeAuthorizer 是门户服务需要的授权面（窄接口，任务174 契约）。
+//
+// 只需要两件事：这个库能不能写（发布/下线）、这个库能不能读（门户浏览时的
+// 可选登录态校验）。刻意不收 interfaces.KnowledgeBaseService 全量方法集。
+type PortalScopeAuthorizer interface {
+	CheckWritableForKB(ctx context.Context, kbID string, kbTenantID uint64) (bool, error)
+	GetKnowledgeBaseByIDForCaller(ctx context.Context, id string) (*types.KnowledgeBase, error)
+}
+
+// PortalKBReader 是按 ID 读库的最小面（租户无关，供门控取库归属）。
+type PortalKBReader interface {
+	GetKnowledgeBaseByIDs(ctx context.Context, ids []string) ([]*types.KnowledgeBase, error)
+}
+
+// PortalTenantReader 是门控需要的租户面：根租户判定 + 单租户状态。
+type PortalTenantReader interface {
+	GetCompanyRootTenant(ctx context.Context) (*types.Tenant, error)
+	GetTenantByID(ctx context.Context, id uint64) (*types.Tenant, error)
+}
+
+// PortalPageReader 是门户渲染需要的 wiki 读取面。
+type PortalPageReader interface {
+	GetBySlug(ctx context.Context, kbID string, slug string) (*types.WikiPage, error)
+	List(ctx context.Context, req *types.WikiPageListRequest) ([]*types.WikiPage, int64, error)
+	ListAllSlugs(ctx context.Context, kbID string) ([]string, error)
+}
+
+// WikiPortalService 实现门户的发布、下线、令牌管理与三档访问门控。
+type WikiPortalService struct {
+	repo    repository.WikiPortalRepository
+	pages   PortalPageReader
+	kbRead  PortalKBReader
+	tenants PortalTenantReader
+	audit   entityAliasAuditSink
+	// scope 是层级写门（发布/下线用）。nil = fail-closed。
+	scope PortalScopeAuthorizer
+}
+
+// NewWikiPortalServiceForContainer 用容器可解析的具体类型构造服务。
+//
+// 参数刻意是具体接口而非未导出窄接口：容器按签名解析依赖，未导出接口没有
+// 对应 Provider 会直接 panic（任务176 踩过）。装配期再适配成窄接口。
+func NewWikiPortalServiceForContainer(
+	repo repository.WikiPortalRepository,
+	pages interfaces.WikiPageRepository,
+	kbs interfaces.KnowledgeBaseRepository,
+	tenants interfaces.TenantRepository,
+	audit interfaces.AuditLogService,
+) *WikiPortalService {
+	var sink entityAliasAuditSink
+	if audit != nil {
+		sink = audit
+	}
+	return &WikiPortalService{
+		repo:    repo,
+		pages:   pages,
+		kbRead:  kbs,
+		tenants: tenantReaderAdapter{repo: tenants},
+		audit:   sink,
+	}
+}
+
+// tenantReaderAdapter 把 interfaces.TenantRepository 适配成 PortalTenantReader。
+type tenantReaderAdapter struct {
+	repo interfaces.TenantRepository
+}
+
+func (a tenantReaderAdapter) GetCompanyRootTenant(ctx context.Context) (*types.Tenant, error) {
+	if a.repo == nil {
+		return nil, nil
+	}
+	return a.repo.GetCompanyRootTenant(ctx)
+}
+
+func (a tenantReaderAdapter) GetTenantByID(ctx context.Context, id uint64) (*types.Tenant, error) {
+	if a.repo == nil {
+		return nil, nil
+	}
+	return a.repo.GetTenantByID(ctx, id)
+}
+
+// WithPortalScopeAuthorizer 装配层级写门（由 wiring 从 *knowledgeBaseService 传入）。
+func (s *WikiPortalService) WithPortalScopeAuthorizer(a PortalScopeAuthorizer) {
+	if s == nil {
+		return
+	}
+	s.scope = a
+}
+
+// PublishPortal 发布门户；已有门户时按更新语义处理（kb_id 唯一）。
+func (s *WikiPortalService) PublishPortal(
+	ctx context.Context, in types.PortalPublishInput,
+) (*types.WikiPortal, error) {
+	if s == nil || s.repo == nil {
+		return nil, werrors.NewServiceUnavailableError("wiki portal service is not configured")
+	}
+	kb, err := s.authorizePublish(ctx, in.KBID)
+	if err != nil {
+		return nil, err
+	}
+	slug := strings.TrimSpace(in.Slug)
+	if slug == "" {
+		slug = defaultPortalSlug(kb)
+	}
+	if !isValidPortalSlug(slug) {
+		return nil, types.ErrPortalInvalid
+	}
+	access := types.NormalizePortalAccessMode(in.AccessMode)
+
+	existing, err := s.repo.GetByKBID(ctx, kb.ID)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	if existing != nil {
+		before := portalAuditSnapshot(existing)
+		existing.Slug = slug
+		existing.Title = strings.TrimSpace(in.Title)
+		existing.Description = strings.TrimSpace(in.Description)
+		existing.AccessMode = access
+		existing.ExpiresAt = in.ExpiresAt
+		existing.Status = types.PortalStatusPublished
+		existing.UpdatedAt = now
+		if err := s.repo.Update(ctx, existing); err != nil {
+			return nil, err
+		}
+		s.emitAudit(ctx, PortalAuditUpdated, existing, before)
+		return existing, nil
+	}
+
+	portal := &types.WikiPortal{
+		ID:          uuid.NewString(),
+		KBID:        kb.ID,
+		TenantID:    kb.TenantID,
+		Slug:        slug,
+		Title:       strings.TrimSpace(in.Title),
+		Description: strings.TrimSpace(in.Description),
+		AccessMode:  access,
+		ExpiresAt:   in.ExpiresAt,
+		Status:      types.PortalStatusPublished,
+		PublishedBy: types.CallerFromContext(ctx).UserID,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}
+	if err := s.repo.Create(ctx, portal); err != nil {
+		return nil, err
+	}
+	s.emitAudit(ctx, PortalAuditPublished, portal, nil)
+	return portal, nil
+}
+
+// authorizePublish 是发布前的两道门：个人库禁令 + 层级写门。
+//
+// 顺序有意为之：先拒个人库（这是产品红线，不该被权限判定的细节掩盖），
+// 再用 CheckWritableForKB 判跨部门/跨租户。
+func (s *WikiPortalService) authorizePublish(
+	ctx context.Context, kbID string,
+) (*types.KnowledgeBase, error) {
+	kbID = strings.TrimSpace(kbID)
+	if kbID == "" {
+		return nil, types.ErrPortalInvalid
+	}
+	kb, err := s.loadKB(ctx, kbID)
+	if err != nil {
+		return nil, err
+	}
+	if kb == nil {
+		return nil, types.ErrPortalNotFound
+	}
+	// 红线①：个人知识库严禁发布门户。
+	if kb.Hierarchy == types.KBHierarchyPersonal {
+		logger.Warnf(ctx, "wiki portal: personal knowledge base publish rejected kb=%s", kb.ID)
+		return nil, types.ErrPortalForbidden
+	}
+	if s.scope == nil {
+		// 未装配写门时 fail-closed：宁可拒绝，也不静默放行跨部门发布。
+		return nil, types.ErrPortalForbidden
+	}
+	allowed, gateErr := s.scope.CheckWritableForKB(ctx, kb.ID, kb.TenantID)
+	if gateErr != nil {
+		return nil, gateErr
+	}
+	if !allowed {
+		// 红线②：跨部门管理员拿不到他部门库写权限，自然在这里被拒。
+		return nil, types.ErrPortalForbidden
+	}
+	return kb, nil
+}
+
+// UnpublishPortal 删除门户（含令牌）。
+func (s *WikiPortalService) UnpublishPortal(ctx context.Context, kbID string) error {
+	if s == nil || s.repo == nil {
+		return werrors.NewServiceUnavailableError("wiki portal service is not configured")
+	}
+	portal, err := s.repo.GetByKBID(ctx, kbID)
+	if err != nil {
+		return err
+	}
+	if portal == nil {
+		return types.ErrPortalNotFound
+	}
+	if _, err := s.authorizePublish(ctx, kbID); err != nil {
+		return err
+	}
+	before := portalAuditSnapshot(portal)
+	if err := s.repo.DeleteByKBID(ctx, kbID); err != nil {
+		return err
+	}
+	s.emitAudit(ctx, PortalAuditUnpublished, portal, before)
+	return nil
+}
+
+// RevokePortal 把门户置为下线状态（保留配置与令牌哈希，便于事后追溯）。
+func (s *WikiPortalService) RevokePortal(ctx context.Context, kbID string) (*types.WikiPortal, error) {
+	if s == nil || s.repo == nil {
+		return nil, werrors.NewServiceUnavailableError("wiki portal service is not configured")
+	}
+	portal, err := s.repo.GetByKBID(ctx, kbID)
+	if err != nil {
+		return nil, err
+	}
+	if portal == nil {
+		return nil, types.ErrPortalNotFound
+	}
+	if _, err := s.authorizePublish(ctx, kbID); err != nil {
+		return nil, err
+	}
+	before := portalAuditSnapshot(portal)
+	portal.Status = types.PortalStatusRevoked
+	portal.UpdatedAt = time.Now()
+	if err := s.repo.Update(ctx, portal); err != nil {
+		return nil, err
+	}
+	s.emitAudit(ctx, PortalAuditRevoked, portal, before)
+	return portal, nil
+}
+
+// RotateToken 签发（或轮换）scoped_token，返回明文令牌。
+//
+// 明文只在这一次响应里出现：库里只有 SHA-256 哈希，服务端之后无法回显。
+// 轮换会覆盖旧哈希，旧令牌立即失效——这是「撤销」的实际手段。
+func (s *WikiPortalService) RotateToken(
+	ctx context.Context, kbID string, expiresAt *time.Time,
+) (*types.PortalTokenIssue, error) {
+	if s == nil || s.repo == nil {
+		return nil, werrors.NewServiceUnavailableError("wiki portal service is not configured")
+	}
+	portal, err := s.repo.GetByKBID(ctx, kbID)
+	if err != nil {
+		return nil, err
+	}
+	if portal == nil {
+		return nil, types.ErrPortalNotFound
+	}
+	if _, err := s.authorizePublish(ctx, kbID); err != nil {
+		return nil, err
+	}
+	token, hash, genErr := generatePortalToken()
+	if genErr != nil {
+		return nil, genErr
+	}
+	before := portalAuditSnapshot(portal)
+	portal.TokenHash = hash
+	portal.AccessMode = types.PortalAccessScopedToken
+	portal.ExpiresAt = expiresAt
+	portal.UpdatedAt = time.Now()
+	if err := s.repo.Update(ctx, portal); err != nil {
+		return nil, err
+	}
+	s.emitAudit(ctx, PortalAuditTokenReset, portal, before)
+	return &types.PortalTokenIssue{Portal: portal, Token: token}, nil
+}
+
+// RevokeToken 撤销令牌（清空哈希），门户降回部门档。
+func (s *WikiPortalService) RevokeToken(ctx context.Context, kbID string) (*types.WikiPortal, error) {
+	if s == nil || s.repo == nil {
+		return nil, werrors.NewServiceUnavailableError("wiki portal service is not configured")
+	}
+	portal, err := s.repo.GetByKBID(ctx, kbID)
+	if err != nil {
+		return nil, err
+	}
+	if portal == nil {
+		return nil, types.ErrPortalNotFound
+	}
+	if _, err := s.authorizePublish(ctx, kbID); err != nil {
+		return nil, err
+	}
+	before := portalAuditSnapshot(portal)
+	portal.TokenHash = ""
+	portal.ExpiresAt = nil
+	if portal.AccessMode == types.PortalAccessScopedToken {
+		portal.AccessMode = types.PortalAccessDepartment
+	}
+	portal.UpdatedAt = time.Now()
+	if err := s.repo.Update(ctx, portal); err != nil {
+		return nil, err
+	}
+	s.emitAudit(ctx, PortalAuditTokenRevoked, portal, before)
+	return portal, nil
+}
+
+// GetPortalForManagement 返回管理面看到的门户（带写权限校验）。
+func (s *WikiPortalService) GetPortalForManagement(
+	ctx context.Context, kbID string,
+) (*types.WikiPortal, error) {
+	if s == nil || s.repo == nil {
+		return nil, werrors.NewServiceUnavailableError("wiki portal service is not configured")
+	}
+	if _, err := s.authorizePublish(ctx, kbID); err != nil {
+		return nil, err
+	}
+	portal, err := s.repo.GetByKBID(ctx, kbID)
+	if err != nil {
+		return nil, err
+	}
+	if portal == nil {
+		return nil, types.ErrPortalNotFound
+	}
+	return portal, nil
+}
+
+// ListPortalsForManagement 列出租户内的门户（管理面）。
+func (s *WikiPortalService) ListPortalsForManagement(
+	ctx context.Context, tenantID uint64,
+) ([]*types.WikiPortal, error) {
+	if s == nil || s.repo == nil {
+		return nil, werrors.NewServiceUnavailableError("wiki portal service is not configured")
+	}
+	if tenantID == 0 {
+		return nil, types.ErrPortalInvalid
+	}
+	rows, err := s.repo.ListByTenant(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	// 逐条过写门：管理面只列出调用者确实有权管的门户，避免越权看到别人的配置。
+	out := make([]*types.WikiPortal, 0, len(rows))
+	for _, row := range rows {
+		if row == nil {
+			continue
+		}
+		if _, gateErr := s.authorizePublish(ctx, row.KBID); gateErr != nil {
+			continue
+		}
+		out = append(out, row)
+	}
+	return out, nil
+}
+
+// ResolvePortalAccess 是三档门控的唯一入口（design D4）。
+//
+// 判定顺序刻意固定，且**冻结优先于一切**：
+//  1. 门户存在且未下线；
+//  2. 门户所属租户/部门未停用（组织级冻结，与门户 status 无关）；
+//  3. 按 access_mode 判定调用者身份。
+//
+// token 为空表示本次请求没有携带令牌（登录态访问）；scoped_token 档下必须
+// 携带且匹配，否则 ErrPortalTokenInvalid。
+func (s *WikiPortalService) ResolvePortalAccess(
+	ctx context.Context, slug, token string,
+) (*types.PortalContext, error) {
+	if s == nil || s.repo == nil {
+		return nil, werrors.NewServiceUnavailableError("wiki portal service is not configured")
+	}
+	slug = strings.TrimSpace(slug)
+	if slug == "" {
+		return nil, types.ErrPortalInvalid
+	}
+	portal, err := s.repo.GetBySlug(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if portal == nil {
+		return nil, types.ErrPortalNotFound
+	}
+	portal.EnsureDefaults()
+	// ① 门户自身下线 → 拒绝（不区分原因，避免探测）。
+	if portal.Status != types.PortalStatusPublished {
+		return nil, types.ErrPortalForbidden
+	}
+	kb, err := s.loadKB(ctx, portal.KBID)
+	if err != nil {
+		return nil, err
+	}
+	if kb == nil {
+		return nil, types.ErrPortalNotFound
+	}
+	// ② 红线③：所属部门停用即冻结。这里查租户状态而不是门户 status，
+	// 因为停用是组织动作，不该要求运营记得手动下线每个门户。
+	if frozen, fErr := s.tenantFrozen(ctx, portal.TenantID); fErr != nil {
+		return nil, fErr
+	} else if frozen {
+		return nil, types.ErrPortalFrozen
+	}
+
+	caller := types.CallerFromContext(ctx)
+	// ③ 按档位判定。
+	switch portal.AccessMode {
+	case types.PortalAccessScopedToken:
+		if !s.tokenMatches(portal, token) {
+			return nil, types.ErrPortalTokenInvalid
+		}
+		if portal.IsTokenExpired(time.Now()) {
+			return nil, types.ErrPortalTokenInvalid
+		}
+		return &types.PortalContext{Portal: portal, KB: kb, ViaToken: true}, nil
+	case types.PortalAccessCompany:
+		if caller.UserID == "" {
+			return nil, types.ErrPortalForbidden
+		}
+		root, rootErr := s.companyRoot(ctx)
+		if rootErr != nil {
+			return nil, rootErr
+		}
+		if root == nil || !s.belongsToCompany(ctx, caller.TenantID, root.ID) {
+			return nil, types.ErrPortalForbidden
+		}
+		return &types.PortalContext{Portal: portal, KB: kb, CallerTenantID: caller.TenantID}, nil
+	default: // department_auth
+		if caller.UserID == "" {
+			return nil, types.ErrPortalForbidden
+		}
+		if caller.TenantID != portal.TenantID {
+			return nil, types.ErrPortalForbidden
+		}
+		return &types.PortalContext{Portal: portal, KB: kb, CallerTenantID: caller.TenantID}, nil
+	}
+}
+
+// tokenMatches 常量时间比对令牌哈希。
+//
+// 用 subtle.ConstantTimeCompare 而不是 ==：字符串比较会在第一个不同字节处
+// 提前返回，攻击者可以按耗时逐字节猜出哈希。
+func (s *WikiPortalService) tokenMatches(portal *types.WikiPortal, token string) bool {
+	if portal == nil || !portal.HasScopedToken() || token == "" {
+		return false
+	}
+	sum := sha256.Sum256([]byte(token))
+	got := hex.EncodeToString(sum[:])
+	return subtle.ConstantTimeCompare([]byte(got), []byte(portal.TokenHash)) == 1
+}
+
+// tenantFrozen 报告门户所属租户是否已停用。
+//
+// 只看 status 字段：`disabled` 是本仓既有的停用取值（见 SetTenantStatus）。
+// 取不到租户时 fail-open（不冻结）：一次辅助查询失败不应该让所有门户全挂。
+func (s *WikiPortalService) tenantFrozen(ctx context.Context, tenantID uint64) (bool, error) {
+	if tenantID == 0 || s.tenants == nil {
+		return false, nil
+	}
+	tenant, err := s.tenants.GetTenantByID(ctx, tenantID)
+	if err != nil {
+		logger.Warnf(ctx, "wiki portal: tenant lookup failed for %d: %v", tenantID, err)
+		return false, nil
+	}
+	if tenant == nil {
+		return false, nil
+	}
+	return strings.EqualFold(tenant.Status, "disabled"), nil
+}
+
+func (s *WikiPortalService) companyRoot(ctx context.Context) (*types.Tenant, error) {
+	if s.tenants == nil {
+		return nil, nil
+	}
+	return s.tenants.GetCompanyRootTenant(ctx)
+}
+
+// belongsToCompany 判断 callerTenant 是否为本公司成员（根租户自身或其子部门）。
+func (s *WikiPortalService) belongsToCompany(
+	ctx context.Context, callerTenant, rootID uint64,
+) bool {
+	if callerTenant == 0 || rootID == 0 {
+		return false
+	}
+	if callerTenant == rootID {
+		return true
+	}
+	if s.tenants == nil {
+		return false
+	}
+	tenant, err := s.tenants.GetTenantByID(ctx, callerTenant)
+	if err != nil || tenant == nil || tenant.ParentID == nil {
+		return false
+	}
+	return *tenant.ParentID == rootID
+}
+
+// loadKB 按 ID 读库（租户无关）。
+func (s *WikiPortalService) loadKB(ctx context.Context, kbID string) (*types.KnowledgeBase, error) {
+	if s.kbRead == nil || kbID == "" {
+		return nil, nil
+	}
+	kbs, err := s.kbRead.GetKnowledgeBaseByIDs(ctx, []string{kbID})
+	if err != nil {
+		return nil, err
+	}
+	if len(kbs) == 0 || kbs[0] == nil {
+		return nil, nil
+	}
+	return kbs[0], nil
+}
+
+// PortalCatalog 返回门户目录树（已通过门控）。
+func (s *WikiPortalService) PortalCatalog(
+	ctx context.Context, portalCtx *types.PortalContext,
+) ([]*types.PortalCatalogNode, error) {
+	if portalCtx == nil || portalCtx.Portal == nil {
+		return nil, types.ErrPortalInvalid
+	}
+	if s.pages == nil {
+		return nil, werrors.NewServiceUnavailableError("wiki pages are not configured")
+	}
+	pages, _, err := s.pages.List(ctx, &types.WikiPageListRequest{
+		KnowledgeBaseID: portalCtx.Portal.KBID,
+		PageSize:        500,
+		SortBy:          "title",
+		SortOrder:       "asc",
+	})
+	if err != nil {
+		return nil, err
+	}
+	nodes := make(map[string]*types.PortalCatalogNode, len(pages))
+	roots := make([]*types.PortalCatalogNode, 0)
+	// 先建节点，再挂父子：页面顺序不保证父节点排在子节点之前。
+	for _, page := range pages {
+		if page == nil || page.Slug == "" {
+			continue
+		}
+		nodes[page.Slug] = &types.PortalCatalogNode{
+			Slug:      page.Slug,
+			Title:     page.Title,
+			PageType:  page.PageType,
+			Depth:     page.Depth,
+			SortOrder: page.SortOrder,
+			Category:  strings.Join(page.CategoryPath, " / "),
+		}
+	}
+	for _, page := range pages {
+		if page == nil || page.Slug == "" {
+			continue
+		}
+		node := nodes[page.Slug]
+		if page.ParentSlug != "" {
+			if parent, ok := nodes[page.ParentSlug]; ok && parent != node {
+				parent.Children = append(parent.Children, node)
+				continue
+			}
+		}
+		roots = append(roots, node)
+	}
+	sortPortalNodes(roots)
+	return roots, nil
+}
+
+// PortalPage 返回门户单页（含反链），已通过门控。
+func (s *WikiPortalService) PortalPage(
+	ctx context.Context, portalCtx *types.PortalContext, slug string,
+) (*types.PortalPageView, error) {
+	if portalCtx == nil || portalCtx.Portal == nil {
+		return nil, types.ErrPortalInvalid
+	}
+	if s.pages == nil {
+		return nil, werrors.NewServiceUnavailableError("wiki pages are not configured")
+	}
+	slug = strings.TrimSpace(slug)
+	if slug == "" {
+		return nil, types.ErrPortalInvalid
+	}
+	page, err := s.pages.GetBySlug(ctx, portalCtx.Portal.KBID, slug)
+	if err != nil {
+		return nil, err
+	}
+	if page == nil {
+		return nil, types.ErrPortalNotFound
+	}
+	view := &types.PortalPageView{
+		Slug:      page.Slug,
+		Title:     page.Title,
+		Summary:   page.Summary,
+		Content:   page.Content,
+		PageType:  page.PageType,
+		Category:  strings.Join(page.CategoryPath, " / "),
+		UpdatedAt: page.UpdatedAt.Format(time.RFC3339),
+		InLinks:   []string(page.InLinks),
+		OutLinks:  []string(page.OutLinks),
+	}
+	// 反链：in_links 存的是来源 slug，这里补标题（查不到就只给 slug）。
+	if len(page.InLinks) > 0 {
+		views, _, listErr := s.pages.List(ctx, &types.WikiPageListRequest{
+			KnowledgeBaseID: portalCtx.Portal.KBID,
+			PageSize:        500,
+		})
+		if listErr == nil {
+			titles := make(map[string]string, len(views))
+			for _, p := range views {
+				if p != nil {
+					titles[p.Slug] = p.Title
+				}
+			}
+			for _, src := range page.InLinks {
+				view.Backlinks = append(view.Backlinks, &types.PortalPageRef{
+					Slug:  src,
+					Title: titles[src],
+				})
+			}
+		}
+	}
+	return view, nil
+}
+
+// PortalSearch 在门户内做只读检索（标题/摘要/正文子串匹配）。
+//
+// 刻意不用向量检索：门户是「已发布知识」的只读视图，且访问者可能只有令牌
+// 没有租户上下文，走向量库会把权限模型拖进来。子串匹配足够门户场景。
+func (s *WikiPortalService) PortalSearch(
+	ctx context.Context, portalCtx *types.PortalContext, query string, limit int,
+) ([]*types.PortalSearchHit, error) {
+	if portalCtx == nil || portalCtx.Portal == nil {
+		return nil, types.ErrPortalInvalid
+	}
+	if s.pages == nil {
+		return nil, werrors.NewServiceUnavailableError("wiki pages are not configured")
+	}
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return nil, types.ErrPortalInvalid
+	}
+	if limit <= 0 || limit > 50 {
+		limit = 20
+	}
+	needle := strings.ToLower(query)
+	pages, _, err := s.pages.List(ctx, &types.WikiPageListRequest{
+		KnowledgeBaseID: portalCtx.Portal.KBID,
+		PageSize:        500,
+	})
+	if err != nil {
+		return nil, err
+	}
+	hits := make([]*types.PortalSearchHit, 0, limit)
+	for _, page := range pages {
+		if page == nil || page.Slug == "" {
+			continue
+		}
+		haystack := strings.ToLower(page.Title + "\n" + page.Summary + "\n" + page.Content)
+		if !strings.Contains(haystack, needle) {
+			continue
+		}
+		hits = append(hits, &types.PortalSearchHit{
+			Slug:     page.Slug,
+			Title:    page.Title,
+			PageType: page.PageType,
+			Snippet:  portalSnippet(page, query),
+		})
+		if len(hits) >= limit {
+			break
+		}
+	}
+	return hits, nil
+}
+
+// portalSnippet 截取命中位置附近的纯文本片段。
+func portalSnippet(page *types.WikiPage, query string) string {
+	source := page.Summary
+	if strings.TrimSpace(source) == "" {
+		source = page.Content
+	}
+	flat := strings.Join(strings.Fields(source), " ")
+	idx := strings.Index(strings.ToLower(flat), strings.ToLower(query))
+	if idx < 0 {
+		if len([]rune(flat)) <= 120 {
+			return flat
+		}
+		return string([]rune(flat)[:120]) + "…"
+	}
+	start := idx - 40
+	if start < 0 {
+		start = 0
+	}
+	end := idx + 80
+	if end > len(flat) {
+		end = len(flat)
+	}
+	snippet := flat[start:end]
+	if start > 0 {
+		snippet = "…" + snippet
+	}
+	if end < len(flat) {
+		snippet += "…"
+	}
+	return snippet
+}
+
+// sortPortalNodes 递归按 sort_order、再按标题排序目录树。
+func sortPortalNodes(nodes []*types.PortalCatalogNode) {
+	sort.SliceStable(nodes, func(i, j int) bool {
+		if nodes[i].SortOrder != nodes[j].SortOrder {
+			return nodes[i].SortOrder < nodes[j].SortOrder
+		}
+		return nodes[i].Title < nodes[j].Title
+	})
+	for _, node := range nodes {
+		if len(node.Children) > 0 {
+			sortPortalNodes(node.Children)
+		}
+	}
+}
+
+// isValidPortalSlug 校验 slug 形状：小写字母/数字/连字符，3–128 字符。
+//
+// 拒绝大写与特殊字符是为了让 URL 可预测、不可注入；长度下限 3 避免
+// 「a」这种可穷举的对外地址。
+func isValidPortalSlug(slug string) bool {
+	if len(slug) < 3 || len(slug) > 128 {
+		return false
+	}
+	for _, r := range slug {
+		switch {
+		case r >= 'a' && r <= 'z':
+		case r >= '0' && r <= '9':
+		case r == '-':
+		default:
+			return false
+		}
+	}
+	return strings.Trim(slug, "-") == slug
+}
+
+// defaultPortalSlug 用知识库 ID 派生一个不可猜的默认 slug。
+func defaultPortalSlug(kb *types.KnowledgeBase) string {
+	seed := uuid.NewString()
+	if kb != nil && kb.ID != "" {
+		seed = kb.ID
+	}
+	sum := sha256.Sum256([]byte(seed + uuid.NewString()))
+	return "kb-" + hex.EncodeToString(sum[:])[:16]
+}
+
+// generatePortalToken 生成 32 字节随机令牌与其 SHA-256 哈希。
+//
+// 令牌用 crypto/rand 而不是 uuid：uuid v4 只有 122 位随机性且格式固定，
+// 这里的令牌是会出现在 URL/请求头里的长期凭据，必须足量熵。
+func generatePortalToken() (string, string, error) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", "", err
+	}
+	token := hex.EncodeToString(raw)
+	sum := sha256.Sum256([]byte(token))
+	return token, hex.EncodeToString(sum[:]), nil
+}
+
+// portalAuditSnapshot 是审计用的「变更前」快照。不含 token_hash。
+func portalAuditSnapshot(p *types.WikiPortal) map[string]interface{} {
+	if p == nil {
+		return nil
+	}
+	return map[string]interface{}{
+		"slug":        p.Slug,
+		"title":       p.Title,
+		"access_mode": string(p.AccessMode),
+		"status":      string(p.Status),
+		"has_token":   p.HasScopedToken(),
+	}
+}
+
+// emitAudit 写一条门户变更审计。审计失败只记日志：变更本身已落库。
+func (s *WikiPortalService) emitAudit(
+	ctx context.Context, action PortalAuditAction, portal *types.WikiPortal,
+	before map[string]interface{},
+) {
+	if s.audit == nil || portal == nil {
+		return
+	}
+	detailBytes, marshalErr := json.Marshal(map[string]interface{}{
+		"portal_id":   portal.ID,
+		"kb_id":       portal.KBID,
+		"slug":        portal.Slug,
+		"access_mode": string(portal.AccessMode),
+		"status":      string(portal.Status),
+		"has_token":   portal.HasScopedToken(),
+		"expires_at":  portal.ExpiresAt,
+		"before":      before,
+	})
+	if marshalErr != nil {
+		logger.Warnf(ctx, "wiki portal audit detail marshal failed: portal=%s err=%v", portal.ID, marshalErr)
+		return
+	}
+	caller := types.CallerFromContext(ctx)
+	if err := s.audit.Log(ctx, &types.AuditLog{
+		TenantID:    portal.TenantID,
+		ActorUserID: caller.UserID,
+		ActorRole:   string(caller.Role),
+		Action:      types.AuditAction(action),
+		TargetType:  "wiki_portal",
+		TargetID:    portal.ID,
+		Details:     types.JSON(detailBytes),
+		Outcome:     types.AuditOutcomeSuccess,
+	}); err != nil {
+		logger.Warnf(ctx, "wiki portal audit write failed: portal=%s action=%s err=%v",
+			portal.ID, action, err)
+	}
+}
+
+// errPortalWiring 仅用于诊断：装配缺失时的统一错误（保留 sentinel 语义）。
+var errPortalWiring = errors.New("wiki portal service is not wired")

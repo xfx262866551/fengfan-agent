@@ -1,0 +1,328 @@
+<template>
+  <div class="portal-settings">
+    <div class="portal-settings__header">
+      <h3 class="portal-settings__title">{{ $t('portalSettings.title') }}</h3>
+      <p class="portal-settings__desc">{{ $t('portalSettings.description') }}</p>
+    </div>
+
+    <!-- 任务179/A90 红线的可见版本：个人库根本不该走到这里（服务端 403），
+         这里提前说清楚，避免管理员点下去才撞墙。 -->
+    <t-alert v-if="!canPublish" theme="warning" class="portal-settings__notice">
+      <template #message>{{ $t('portalSettings.personalForbidden') }}</template>
+    </t-alert>
+    <p v-else-if="!canWrite" class="portal-settings__readonly">{{ $t('portalSettings.readonlyHint') }}</p>
+
+    <t-loading :loading="loading" size="small">
+      <div class="portal-settings__form">
+        <label class="portal-settings__field">
+          <span class="portal-settings__label">{{ $t('portalSettings.fieldTitle') }}</span>
+          <t-input v-model="title" :disabled="!editable" :placeholder="$t('portalSettings.titlePlaceholder')" />
+        </label>
+        <label class="portal-settings__field">
+          <span class="portal-settings__label">{{ $t('portalSettings.fieldDescription') }}</span>
+          <t-textarea v-model="description" :disabled="!editable" :autosize="{ minRows: 2, maxRows: 4 }" />
+        </label>
+        <div class="portal-settings__field">
+          <span class="portal-settings__label">{{ $t('portalSettings.fieldAccessMode') }}</span>
+          <t-radio-group v-model="accessMode" :disabled="!editable" class="portal-settings__modes">
+            <div v-for="mode in accessModes" :key="mode.value" class="portal-access-option">
+              <t-radio :value="mode.value">{{ $t(mode.labelKey) }}</t-radio>
+              <p class="portal-access-option__desc">{{ $t(mode.descKey) }}</p>
+            </div>
+          </t-radio-group>
+        </div>
+
+        <div v-if="portal" class="portal-settings__status">
+          <p class="portal-settings__status-row">
+            <span class="portal-settings__label">{{ $t('portalSettings.fieldLink') }}</span>
+            <a :href="portalHref" target="_blank" rel="noopener noreferrer" class="portal-settings__link">
+              {{ portalHref }}
+            </a>
+          </p>
+          <p class="portal-settings__status-row">
+            <span class="portal-settings__label">{{ $t('portalSettings.fieldStatus') }}</span>
+            <t-tag :theme="portal.status === 'published' ? 'success' : 'default'" size="small">
+              {{ portal.status === 'published' ? $t('portalSettings.statusPublished') : $t('portalSettings.statusRevoked') }}
+            </t-tag>
+          </p>
+          <p class="portal-settings__status-row">
+            <span class="portal-settings__label">{{ $t('portalSettings.fieldToken') }}</span>
+            <span>{{ portal.has_token ? $t('portalSettings.tokenIssued') : $t('portalSettings.tokenNone') }}</span>
+          </p>
+        </div>
+
+        <div class="portal-settings__actions">
+          <t-button theme="primary" :loading="saving" :disabled="!editable" @click="publish">
+            {{ portal ? $t('portalSettings.save') : $t('portalSettings.publish') }}
+          </t-button>
+          <t-button v-if="portal && portal.status === 'published'" theme="default" variant="outline"
+            :disabled="!editable" @click="revoke">
+            {{ $t('portalSettings.revoke') }}
+          </t-button>
+          <t-button theme="default" variant="outline" :disabled="!editable" @click="rotateToken">
+            {{ portal?.has_token ? $t('portalSettings.rotateToken') : $t('portalSettings.issueToken') }}
+          </t-button>
+          <t-button v-if="portal?.has_token" theme="danger" variant="outline" :disabled="!editable" @click="revokeToken">
+            {{ $t('portalSettings.revokeToken') }}
+          </t-button>
+          <t-button v-if="portal" theme="danger" variant="text" :disabled="!editable" @click="unpublish">
+            {{ $t('portalSettings.unpublish') }}
+          </t-button>
+        </div>
+      </div>
+    </t-loading>
+
+    <!-- 明文令牌只在签发/轮换后出现一次：必须让用户看到并保存。 -->
+    <t-dialog v-model:visible="tokenDialogVisible" :header="$t('portalSettings.tokenDialogTitle')"
+      :confirm-btn="$t('portalSettings.tokenCopied')" attach="body" @confirm="tokenDialogVisible = false">
+      <p class="portal-settings__token-hint">{{ $t('portalSettings.tokenDialogHint') }}</p>
+      <t-input :value="issuedToken" readonly class="portal-settings__token-value" />
+    </t-dialog>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue'
+import { MessagePlugin } from 'tdesign-vue-next'
+import { useI18n } from 'vue-i18n'
+import {
+  deletePortal,
+  getPortal,
+  publishPortal,
+  revokePortal as revokePortalApi,
+  revokePortalToken,
+  rotatePortalToken,
+  type PortalAccessMode,
+  type WikiPortal,
+} from '@/api/knowledge-base/portal'
+
+// 任务179/A90：只读知识门户的管理面板。
+//
+// canWrite 只是体验层（不让成员点到必然 403 的按钮）；真正的判定在服务端：
+// 个人库禁发、跨部门禁发都由 PublishPortal 返回 403。
+const props = defineProps<{
+  kbId: string
+  canWrite: boolean
+  /** 个人库：根本不允许发布门户。 */
+  isPersonal?: boolean
+}>()
+
+const { t } = useI18n()
+
+const loading = ref(false)
+const saving = ref(false)
+const portal = ref<WikiPortal | null>(null)
+const title = ref('')
+const description = ref('')
+const accessMode = ref<PortalAccessMode>('department_auth')
+const issuedToken = ref('')
+const tokenDialogVisible = ref(false)
+
+const accessModes: Array<{ value: PortalAccessMode; labelKey: string; descKey: string }> = [
+  { value: 'department_auth', labelKey: 'portalSettings.modeDepartment', descKey: 'portalSettings.modeDepartmentDesc' },
+  { value: 'company_auth', labelKey: 'portalSettings.modeCompany', descKey: 'portalSettings.modeCompanyDesc' },
+  { value: 'scoped_token', labelKey: 'portalSettings.modeToken', descKey: 'portalSettings.modeTokenDesc' },
+]
+
+const canPublish = computed(() => !props.isPersonal)
+const editable = computed(() => props.canWrite && canPublish.value)
+const portalHref = computed(() =>
+  portal.value ? `/portal/${encodeURIComponent(portal.value.slug)}` : '',
+)
+
+async function load() {
+  if (!props.kbId) return
+  loading.value = true
+  try {
+    const res = await getPortal(props.kbId)
+    const data = res?.data
+    if (data) {
+      portal.value = data
+      title.value = data.title
+      description.value = data.description
+      accessMode.value = data.access_mode
+    }
+  } catch (e: any) {
+    // 404 = 尚未发布，是正常初始态，不弹错误。
+    const status = e?.response?.status ?? e?.status
+    if (status !== 404) {
+      portal.value = null
+    }
+  } finally {
+    loading.value = false
+  }
+}
+
+async function publish() {
+  if (!props.kbId) return
+  saving.value = true
+  try {
+    const res = await publishPortal(props.kbId, {
+      title: title.value,
+      description: description.value,
+      access_mode: accessMode.value,
+    })
+    if (res?.data) {
+      portal.value = res.data
+      MessagePlugin.success(t('portalSettings.published'))
+    }
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || t('portalSettings.saveFailed'))
+  } finally {
+    saving.value = false
+  }
+}
+
+async function revoke() {
+  try {
+    const res = await revokePortalApi(props.kbId)
+    if (res?.data) portal.value = res.data
+    MessagePlugin.success(t('portalSettings.revoked'))
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || t('portalSettings.saveFailed'))
+  }
+}
+
+async function unpublish() {
+  try {
+    await deletePortal(props.kbId)
+    portal.value = null
+    title.value = ''
+    description.value = ''
+    accessMode.value = 'department_auth'
+    MessagePlugin.success(t('portalSettings.unpublished'))
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || t('portalSettings.saveFailed'))
+  }
+}
+
+async function rotateToken() {
+  try {
+    const res = await rotatePortalToken(props.kbId)
+    const data = res?.data
+    if (data?.portal) portal.value = data.portal
+    if (data?.token) {
+      issuedToken.value = data.token
+      tokenDialogVisible.value = true
+    }
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || t('portalSettings.saveFailed'))
+  }
+}
+
+async function revokeToken() {
+  try {
+    const res = await revokePortalToken(props.kbId)
+    if (res?.data) portal.value = res.data
+    MessagePlugin.success(t('portalSettings.tokenRevoked'))
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || t('portalSettings.saveFailed'))
+  }
+}
+
+onMounted(load)
+
+// 与任务176/177 一致：切库时组件实例会被复用，必须重新加载。
+watch(() => props.kbId, () => {
+  portal.value = null
+  issuedToken.value = ''
+  load()
+})
+</script>
+
+<style scoped lang="less">
+.portal-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+
+  &__title {
+    margin: 0 0 6px;
+    font-size: var(--app-text-lg);
+    font-weight: 600;
+  }
+
+  &__desc {
+    margin: 0;
+    color: var(--td-text-color-secondary);
+    font-size: var(--app-text-sm);
+    line-height: 1.6;
+  }
+
+  &__readonly {
+    margin: 0;
+    color: var(--td-text-color-placeholder);
+    font-size: var(--app-text-sm);
+  }
+
+  &__form {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  &__field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  &__label {
+    color: var(--td-text-color-secondary);
+    font-size: var(--app-text-sm);
+  }
+
+  &__modes {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  &__status {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px;
+    border-radius: var(--app-radius-md);
+    background: var(--td-bg-color-secondarycontainer);
+  }
+
+  &__status-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    font-size: var(--app-text-sm);
+  }
+
+  &__link {
+    color: var(--td-brand-color);
+    word-break: break-all;
+  }
+
+  &__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  &__token-hint {
+    margin: 0 0 8px;
+    color: var(--td-text-color-secondary);
+    font-size: var(--app-text-sm);
+  }
+
+  &__token-value {
+    font-family: var(--td-font-family-code);
+  }
+}
+
+.portal-access-option {
+  &__desc {
+    margin: 2px 0 0 24px;
+    color: var(--td-text-color-placeholder);
+    font-size: var(--app-text-sm);
+    line-height: 1.5;
+  }
+}
+</style>

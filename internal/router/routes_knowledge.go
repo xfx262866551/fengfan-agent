@@ -218,6 +218,16 @@ func RegisterKnowledgeBaseRoutes(r *gin.RouterGroup, handler *handler.KnowledgeB
 // 保留旧的单参入口供既有调用方与测试使用。
 func RegisterKnowledgeBaseRoutesWithExpiry(r *gin.RouterGroup, handler *handler.KnowledgeBaseHandler,
 	expiryHandler *handler.ExpiryPolicyHandler, g *rbacGuards) {
+	RegisterKnowledgeBaseRoutesFull(r, handler, expiryHandler, nil, g)
+}
+
+// RegisterKnowledgeBaseRoutesFull 同时挂过期策略（任务177）与只读门户（任务179）。
+//
+// 逐层保留旧入口是为了不打断既有调用方与测试：每加一个可选面板就多一层
+// 转发，最内层才是真正的注册体。
+func RegisterKnowledgeBaseRoutesFull(r *gin.RouterGroup, handler *handler.KnowledgeBaseHandler,
+	expiryHandler *handler.ExpiryPolicyHandler, portalHandler *handler.WikiPortalHandler,
+	g *rbacGuards) {
 	// 知识库路由组。API-key 可达性按能力分两档，全部通过 apiKeyGroup 声明，
 	// 不要再用裸 kbgrp.Handle 注册（那会绕过网关、对所有 key 静默默认拒绝）：
 	//
@@ -259,6 +269,23 @@ func RegisterKnowledgeBaseRoutesWithExpiry(r *gin.RouterGroup, handler *handler.
 				expiryHandler.SetExpiryPolicy)
 		}
 		kbManagement.PATCH("/:id", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), handler.PatchKnowledgeBase)
+		// 任务179/A90：只读知识门户管理面。与更新知识库同档守卫；真正的
+		// 「个人库禁发 / 跨部门禁发」由服务层判定（403），因为那两条规则
+		// 表达的是产品红线与层级归属，路由角色守卫表达不了。
+		if portalHandler != nil {
+			kbManagement.GET("/:id/portal", g.OwnedKBOrAdmin(), g.KBAccessRead("id"),
+				portalHandler.GetPortal)
+			kbManagement.PUT("/:id/portal", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"),
+				portalHandler.PublishPortal)
+			kbManagement.DELETE("/:id/portal", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"),
+				portalHandler.DeletePortal)
+			kbManagement.POST("/:id/portal/revoke", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"),
+				portalHandler.RevokePortal)
+			kbManagement.POST("/:id/portal/token", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"),
+				portalHandler.RotatePortalToken)
+			kbManagement.DELETE("/:id/portal/token", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"),
+				portalHandler.RevokePortalToken)
+		}
 		// 立即重新生成知识库 AI 描述 — 与更新知识库同档鉴权；同步执行一次小模型调用。
 		kbManagement.POST("/:id/profile/generate", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"),
 			handler.GenerateKnowledgeBaseProfile)
