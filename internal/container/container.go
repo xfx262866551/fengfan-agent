@@ -1208,6 +1208,11 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Invoke(func(kbs interfaces.KnowledgeBaseService, policy *service.ExpiryPolicyService) {
 		service.WireExpiryPolicyWriteGate(kbs, policy)
 	}))
+	// 任务176b/A87⑤：把既有 GraphSearchService 接到别名扩展链路（图谱子图召回）。
+	// 未配置图库时它返回 ServiceUnavailable，扩展链路按 continue 降级，不阻断主检索。
+	must(container.Invoke(func(kbs interfaces.KnowledgeBaseService, graph interfaces.GraphSearchService) {
+		service.WireGraphSubgraphRecaller(kbs, graph)
+	}))
 	must(container.Provide(handler.NewOrganizationHandler))
 	must(container.Provide(handler.NewMemoryHandler))
 	must(container.Provide(handler.NewAutomationHandler))

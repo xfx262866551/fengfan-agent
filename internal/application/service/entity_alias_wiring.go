@@ -25,6 +25,8 @@ func WireEntityAliasExpansion(
 		return
 	}
 	kbs.WithEntityAliasExpander(expander)
+	// 任务176b/A87⑤：图谱子图召回默认不接线——由 WireGraphSubgraphRecaller 单独装配。
+	// 保持这里不动，是为了让「开开关但不接图谱」也仍是一个合法状态（176 基线）。
 	// 顺带把真正的层级写门装到词表服务上：CheckWritableForKB 只在具体实现上，
 	// 容器解析不到它作为独立类型，所以在拿到 kbs 的同一处补上。
 	if svcWithGate, ok := expander.(interface {
@@ -61,4 +63,24 @@ func WireExpiryPolicyWriteGate(
 		return
 	}
 	policy.WithKBWriteGate(kbs)
+}
+
+// WireGraphSubgraphRecaller 把图谱子图召回接到检索链路（任务176b/A87⑤）。
+//
+// 与 WireEntityAliasExpansion 同一写法：**具体类型断言**（不是匿名接口断言），
+// 拿到 *knowledgeBaseService 后直接调用导出的 WithGraphSubgraphRecaller。
+// 容器里 GraphSearchService 早已 Provide，这里只是把它交给知识库服务。
+//
+// 传 nil 或类型不符时静默跳过：图谱是可选增益，未配置时检索必须照常工作。
+func WireGraphSubgraphRecaller(
+	svc interfaces.KnowledgeBaseService, recaller GraphSubgraphRecaller,
+) {
+	if recaller == nil {
+		return
+	}
+	kbs, ok := svc.(*knowledgeBaseService)
+	if !ok {
+		return
+	}
+	kbs.WithGraphSubgraphRecaller(recaller)
 }

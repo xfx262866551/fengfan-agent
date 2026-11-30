@@ -137,6 +137,15 @@ func (s *knowledgeBaseService) applyEntityAliasExpansion(
 			extraCandidates = append(extraCandidates, chunk)
 		}
 	}
+	// 任务176b/A87⑤：在标准名补充召回之后追加**图谱子图召回**（design D1 第 2 步）。
+	//
+	// 图谱只是增益，不是必需依赖：未配置图库时 GraphSearchService 返回
+	// ServiceUnavailable，这里按 continue 降级，主检索完全不受影响。
+	// 图谱分块同样要过下面的 filterExpansionChunks——图谱服务自己的权限校验
+	// 只对它拿到的那个 kb 生效，而扩展链路是混合集合，两道门都要过。
+	graphChunks := s.recallGraphSubgraph(expansionCtx, canonicals, searchKBIDs)
+	extraCandidates = append(extraCandidates, graphChunks...)
+
 	if len(extraCandidates) == 0 {
 		return existing, nil
 	}

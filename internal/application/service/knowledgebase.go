@@ -114,6 +114,8 @@ type knowledgeBaseService struct {
 	// graphHybridRetrievalGate 是 enterprise.graph_hybrid_retrieval 开关
 	// （nil = 关闭）。关闭时即便扩容器已装配也不做任何扩展。
 	graphHybridRetrievalGate func(context.Context) bool
+	// graphSubgraph 是任务176b/A87⑤ 的图谱子图召回来源（nil = 未接线）。
+	graphSubgraph GraphSubgraphRecaller
 }
 
 // EntityAliasExpansionSource 是检索期别名扩展的窄接口（任务176/A87 / design D1）。

@@ -232,6 +232,8 @@ class VerifyEnterpriseGateTests(unittest.TestCase):
             # 任务177/A88：过期三档策略（默认值/403/exclude 三处过滤/demote 降权/原文不删）。
             "TestExpiryPolicy",
             "TestExcludeNeverDeletes",
+            # 任务176b/A87⑤：图谱子图召回降级与三连校验。
+            "TestGraphRecall",
             # 前端守卫：引用卡片过期角标 + 策略面板。
             "docInfo.expiryBadge.test.mjs",
             "EntityAliasSettings.test.mjs",
