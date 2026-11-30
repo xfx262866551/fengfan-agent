@@ -19,6 +19,14 @@ export type KnowledgeReferenceLike = {
   source_locators?: SourceLocator[]
   /** After merging a document's chunks: the first one with positions. */
   source_chunk_id?: string
+  /**
+   * 任务178/A89：任务 177 过期策略的透传结果。
+   *
+   * `demote` 策略下后端对过期文档打 `is_expired=true` 并给出 `expires_at`；
+   * 「已过期参考」角标直接读这两个字段，前端不自行判断过期。
+   */
+  is_expired?: boolean
+  expires_at?: string
 }
 
 export type ReferenceListItem = {
@@ -38,6 +46,10 @@ export type ReferenceListItem = {
   knowledgeId?: string
   knowledgeBaseId?: string
   content?: string
+  /** 任务178/A89：该文档已过期（合并组内任一分块被标过期即为真）。 */
+  isExpired?: boolean
+  /** 任务178/A89：过期时间（ISO 字符串），供角标 tooltip 展示。 */
+  expiresAt?: string
 }
 
 export type ReferenceDrawerSection = {
@@ -189,6 +201,9 @@ function buildDocumentItem(item: KnowledgeReferenceLike, index: number): Referen
     knowledgeBaseId: item.knowledge_base_id,
     snippet: truncateText(item.content || '', 220) || undefined,
     content: item.content,
+    // 任务178/A89②：过期标注来自后端（任务 177 demote 策略），前端只透传不改判。
+    isExpired: item.is_expired === true ? true : undefined,
+    expiresAt: item.expires_at || undefined,
   }
 }
 
@@ -242,6 +257,11 @@ export function mergeDocumentReferences(refs: KnowledgeReferenceLike[]): Knowled
     if (!existing.knowledge_title && item.knowledge_title) existing.knowledge_title = item.knowledge_title
     if (!existing.knowledge_filename && item.knowledge_filename) existing.knowledge_filename = item.knowledge_filename
     if (!existing.knowledge_base_id && item.knowledge_base_id) existing.knowledge_base_id = item.knowledge_base_id
+    // 任务178/A89②：同文档的多个命中分块合并成一张卡片。过期是**文档级**属性
+    // （后端按 knowledge 打标），所以组内任一分块被标过期，整组都算过期；
+    // expires_at 只补一次，避免被后续空值覆盖。
+    if (item.is_expired === true) existing.is_expired = true
+    if (!existing.expires_at && item.expires_at) existing.expires_at = item.expires_at
     for (const chunkId of chunkIds) {
       if (!existing.chunk_ids?.includes(chunkId)) {
         existing.chunk_ids = [...(existing.chunk_ids || []), chunkId]
@@ -329,6 +349,56 @@ export function buildReferenceList(
   return buildReferenceSections(refs).flatMap((section) => section.items)
 }
 
+/**
+ * 任务178/A89①：原位对照里「上一条 / 下一条」可切换的引用序列。
+ *
+ * 只收**文档类**且能打开原文件的条目：网页引用与工具结果没有原文件可跳，
+ * 把它们放进序列会让上下条按钮点了没反应。同一份文档的多个分块已经在上游
+ * `mergeDocumentReferences` 合并成一张卡片，因此这里天然是「文档级」步进。
+ *
+ * 返回的是稳定顺序（与抽屉列表一致），`stepDocumentSource` 依赖它算 k / N。
+ */
+export function documentSourceSequence(
+  refs: KnowledgeReferenceLike[] | null | undefined,
+): ReferenceListItem[] {
+  return buildReferenceList(refs).filter(
+    (item) => item.kind === 'document' && !!item.knowledgeId,
+  )
+}
+
+/**
+ * 任务178/A89①：在文档引用序列里前进/后退一步，返回目标与 k/N。
+ *
+ * `currentChunkId` 是当前正在看的引用（抽屉里的 `source.chunkId`）：它可能是
+ * 被合并卡片里的某一个分块，所以要同时按 `chunkId` 与 `chunkIds` 匹配。
+ * 找不到当前位置时（例如从文档卡片直接打开、没有具体引用），退回序列首位，
+ * 保证按钮不会变成死键。`index` 为 0 基，`position`/`total` 为 1 基供 UI 展示。
+ */
+export function stepDocumentSource(
+  refs: KnowledgeReferenceLike[] | null | undefined,
+  currentChunkId: string | undefined,
+  step: 1 | -1,
+): { target: ReferenceListItem; index: number; position: number; total: number } | null {
+  const sequence = documentSourceSequence(refs)
+  if (!sequence.length) return null
+  const needle = String(currentChunkId || '').trim()
+  let current = -1
+  if (needle) {
+    current = sequence.findIndex(
+      (item) => item.chunkId === needle || item.sourceChunkId === needle || !!item.chunkIds?.includes(needle),
+    )
+  }
+  if (current < 0) current = 0
+  // 环绕：在最后一条按「下一条」回到第一条，符合「上下条」导航的直觉。
+  const next = (current + step + sequence.length) % sequence.length
+  return {
+    target: sequence[next]!,
+    index: next,
+    position: next + 1,
+    total: sequence.length,
+  }
+}
+
 export type ReferenceHighlightTarget = {
   url?: string
   chunkId?: string
@@ -355,6 +425,10 @@ export type ReferenceSourceTarget = {
   content?: string
   locators?: SourceLocator[]
   anchorText?: string
+  /** 任务178/A89②：后端标该引用已过期（任务 177 demote 策略）。 */
+  isExpired?: boolean
+  /** 任务178/A89②：过期时间，供源视图顶栏角标 tooltip。 */
+  expiresAt?: string
 }
 
 /**
@@ -389,7 +463,32 @@ export function resolveReferenceSource(
     content: exact ? exact.content : undefined,
     locators: exact ? exact.source_locators : undefined,
     anchorText: target?.anchorText,
+    // 任务178/A89②：过期是文档级属性，组内任一分块被标过期即整份文档过期。
+    // 用列表里同 knowledge_id 的任一条（含分组后的合并结果）来判断。
+    isExpired: isExpiredReference(list, ref),
+    expiresAt: expiresAtOf(list, ref),
   }
+}
+
+/**
+ * 任务178/A89②：判断某条引用所属文档是否被后端标为已过期。
+ *
+ * 按 `knowledge_id` 取值而不是只看 `ref` 本身：同一份文档可能有多个分块引用，
+ * 后端只在过期文档上打 `is_expired`，合并卡片时其它分块没有这个字段。
+ * 返回 undefined 而不是 false，保证角标只在「确实过期」时出现。
+ */
+function isExpiredReference(list: KnowledgeReferenceLike[], ref: KnowledgeReferenceLike): boolean | undefined {
+  if (!ref.knowledge_id) return undefined
+  return list.some((r) => r.knowledge_id === ref.knowledge_id && r.is_expired === true)
+    ? true
+    : undefined
+}
+
+/** 任务178/A89②：取该文档的过期时间（同文档任一条带 expires_at 即可）。 */
+function expiresAtOf(list: KnowledgeReferenceLike[], ref: KnowledgeReferenceLike): string | undefined {
+  if (!ref.knowledge_id) return undefined
+  const hit = list.find((r) => r.knowledge_id === ref.knowledge_id && !!r.expires_at)
+  return hit?.expires_at || undefined
 }
 
 export function resolveReferenceHighlightKey(

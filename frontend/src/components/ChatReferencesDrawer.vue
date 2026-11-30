@@ -38,6 +38,35 @@
               {{ panelTitle }}<span v-if="totalCount" class="chat-references-panel__count"> · {{ totalCount }}</span>
             </h3>
           </div>
+          <!--
+            任务178/A89①：原位对照顶栏的「上一条 / 下一条（k / N）」。
+            只对文档类引用生效（网页/工具结果没有原文件可跳）。切换走
+            drawer.openSource，同文档时 ChatReferenceSourceView 的 sameFile 分支
+            复用已挂载的预览，只移动高亮不重新下载文件。
+          -->
+          <div v-if="sourceTarget && sourceNav.total > 1" class="chat-references-panel__nav">
+            <span class="chat-references-panel__nav-position">
+              {{ t('chat.referenceCitationPosition', { position: sourceNav.position, total: sourceNav.total }) }}
+            </span>
+            <button
+              type="button"
+              class="chat-references-panel__nav-button"
+              :title="t('chat.referenceCitationPrev')"
+              :aria-label="t('chat.referenceCitationPrev')"
+              @click="stepSource(-1)"
+            >
+              <t-icon name="chevron-up" size="16px" />
+            </button>
+            <button
+              type="button"
+              class="chat-references-panel__nav-button"
+              :title="t('chat.referenceCitationNext')"
+              :aria-label="t('chat.referenceCitationNext')"
+              @click="stepSource(1)"
+            >
+              <t-icon name="chevron-down" size="16px" />
+            </button>
+          </div>
           <button
             type="button"
             class="chat-references-panel__close"
@@ -103,6 +132,12 @@
                     <div class="reference-item__document-main">
                       <div class="reference-item__title-row">
                         <h5 class="reference-item__title" :title="item.title">{{ item.title }}</h5>
+                        <!-- 任务178/A89②：任务 177 过期策略透传的「已过期参考」角标。 -->
+                        <span
+                          v-if="item.isExpired"
+                          class="reference-item__expired"
+                          :title="expiredHint(item.expiresAt)"
+                        >{{ t('chat.expiredReference') }}</span>
                         <button
                           v-if="canOpenSource(item)"
                           type="button"
@@ -187,8 +222,10 @@ import ChatReferenceSourceView from '@/components/ChatReferenceSourceView.vue'
 import PanelResizeHandle from '@/components/PanelResizeHandle.vue'
 import {
   buildReferenceSections,
+  documentSourceSequence,
   formatReferenceSnippet,
   resolveReferenceHighlightKey,
+  stepDocumentSource,
   type ReferenceListItem,
 } from '@/utils/referenceSources'
 
@@ -278,7 +315,54 @@ function openItemSource(item: ReferenceListItem) {
     knowledgeBaseId: item.knowledgeBaseId,
     title: item.title,
     fileName: item.fileName,
+    content: item.content,
+    // 任务178/A89②：过期标注随 target 一起进源视图顶栏。
+    isExpired: item.isExpired,
+    expiresAt: item.expiresAt,
   })
+}
+
+/**
+ * 任务178/A89①：原位对照顶栏的 k / N 位置与上一条/下一条切换。
+ *
+ * `sourceNav` 描述当前在文档引用序列里的位置；只有 >1 条时才显示按钮，
+ * 单文档场景不占顶栏空间。切换复用 `drawer.openSource`，同文档时
+ * `ChatReferenceSourceView` 的 `sameFile` 分支保持预览组件挂载、只移动高亮。
+ */
+const sourceNav = computed(() => {
+  const sequence = documentSourceSequence(references.value)
+  if (!sequence.length) return { position: 0, total: 0 }
+  const needle = String(sourceTarget.value?.chunkId || '').trim()
+  let index = sequence.findIndex(
+    (item) => needle && (item.chunkId === needle || item.sourceChunkId === needle || !!item.chunkIds?.includes(needle)),
+  )
+  if (index < 0) index = 0
+  return { position: index + 1, total: sequence.length }
+})
+
+function stepSource(step: 1 | -1) {
+  if (!drawer) return
+  const next = stepDocumentSource(references.value, sourceTarget.value?.chunkId, step)
+  if (!next) return
+  const item = next.target
+  drawer.openSource({
+    chunkId: item.sourceChunkId || item.chunkId,
+    knowledgeId: item.knowledgeId!,
+    knowledgeBaseId: item.knowledgeBaseId,
+    title: item.title,
+    fileName: item.fileName,
+    content: item.content,
+    isExpired: item.isExpired,
+    expiresAt: item.expiresAt,
+  })
+}
+
+/** 任务178/A89②：过期角标 tooltip，带具体到期日；无日期时退回不带日期的文案。 */
+function expiredHint(expiresAt?: string) {
+  if (!expiresAt) return t('chat.expiredReference')
+  const date = new Date(expiresAt)
+  const text = Number.isNaN(date.getTime()) ? expiresAt : date.toLocaleDateString()
+  return t('chat.expiredReferenceHint', { date: text })
 }
 
 function backToList() {
@@ -715,6 +799,54 @@ watch(visible, (open) => {
   -webkit-box-orient: vertical;
   overflow: hidden;
   word-break: break-word;
+}
+
+// 任务178/A89②：「已过期参考」角标。警示色而非错误红——过期文档仍有参考价值，
+// 因此与引用卡片 docInfo 的角标口径一致（见 docInfo.expiryBadge.test.mjs）。
+.reference-item__expired {
+  flex-shrink: 0;
+  margin-top: 2px;
+  padding: 0 6px;
+  border-radius: var(--app-radius-pill);
+  background: color-mix(in srgb, var(--td-warning-color) 14%, transparent);
+  color: var(--td-warning-color);
+  font-size: var(--app-text-xs);
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+// 任务178/A89①：上一条 / 下一条（k / N）。
+.chat-references-panel__nav {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.chat-references-panel__nav-position {
+  margin-right: 4px;
+  color: var(--td-text-color-placeholder);
+  font-size: var(--app-text-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chat-references-panel__nav-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: var(--app-radius-md);
+  background: transparent;
+  color: var(--td-text-color-secondary);
+  cursor: pointer;
+
+  &:hover {
+    background: var(--td-bg-color-container-hover);
+    color: var(--td-text-color-primary);
+  }
 }
 
 .reference-item__open {

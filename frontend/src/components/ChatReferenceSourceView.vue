@@ -7,6 +7,10 @@
         <p v-if="kbName" class="reference-source__kb" :title="kbName">
           <t-icon name="folder" size="14px" />{{ kbName }}
         </p>
+        <!-- 任务178/A89②：任务 177 过期策略透传的「已过期参考」角标。 -->
+        <span v-if="target.isExpired" class="reference-source__expired" :title="expiredHint">
+          {{ t('chat.expiredReference') }}
+        </span>
         <p v-if="statusText" class="reference-source__status" :class="`is-${status}`">{{ statusText }}</p>
       </div>
       <div ref="toolbarSlot" class="reference-source__toolbar" />
@@ -33,6 +37,17 @@
 
     <div v-if="mode === 'loading'" class="reference-source__placeholder">
       <t-loading size="small" />
+    </div>
+
+    <!--
+      任务178/A89④：无读权限 / 借调已过期（服务端 403）时显式拒绝展示。
+      这里**绝不**回退渲染 target.content 快照——历史答案里内嵌的分块正文属于
+      越权信息，借调到期后继续展示等于把过期授权当永久授权。
+    -->
+    <div v-else-if="mode === 'forbidden'" class="reference-source__forbidden">
+      <t-icon name="lock-on" size="20px" />
+      <p class="reference-source__forbidden-title">{{ t('chat.referenceSourceForbidden') }}</p>
+      <p class="reference-source__forbidden-hint">{{ t('chat.referenceSourceForbiddenHint') }}</p>
     </div>
 
     <DocumentPreview
@@ -102,12 +117,14 @@ const chatResources = useChatResourcesStore()
 // need the source knowledge base visible, not only the document title.
 const kbName = ref('')
 
-type Mode = 'loading' | 'file' | 'web' | 'none'
+type Mode = 'loading' | 'file' | 'web' | 'none' | 'forbidden'
 type Status = 'idle' | 'locating' | 'found' | 'page' | 'block' | 'ambiguous' | 'stale' | 'missing' | 'partial'
 
 const mode = ref<Mode>('loading')
 const toolbarSlot = ref<HTMLElement | null>(null)
 const status = ref<Status>('idle')
+// 任务178/A89④：服务端 403（无读权限 / 借调已过期）时置真，永久阻断快照回退。
+const forbidden = ref(false)
 const locatedPage = ref(0)
 const locate = ref<SourceLocateRequest | null>(null)
 const locators = ref<SourceLocator[]>([])
@@ -162,9 +179,38 @@ const statusText = computed(() => {
 })
 
 const webQuote = computed(() => {
+  // 任务178/A89④：403 状态下连网页引用也不展示正文——快照即越权信息。
+  if (forbidden.value) return ''
   const quote = locators.value.find((l) => l.quote)?.quote || chunkContent.value || props.target.content || ''
   return quote.replace(/\s+/g, ' ').trim().slice(0, 280)
 })
+
+/**
+ * 任务178/A89②：过期角标 tooltip。带具体到期日；解析失败时退回原始字符串，
+ * 缺失时退回不带日期的文案（与引用卡片 docInfo 的口径一致）。
+ */
+const expiredHint = computed(() => {
+  const raw = props.target.expiresAt
+  const hintKey = raw ? 'chat.expiredReferenceHint' : 'chat.expiredReference'
+  if (!raw) return t(hintKey)
+  const date = new Date(raw)
+  const text = Number.isNaN(date.getTime()) ? raw : date.toLocaleDateString()
+  return t(hintKey, { date: text })
+})
+
+/**
+ * 任务178/A89④：判定一个请求错误是否为「服务端拒绝访问」。
+ *
+ * 只看 403：404 意味着文档确实没了（可以走既有的「无原文件」降级路径），
+ * 401 是登录态问题（由全局拦截处理），二者都不该伪装成权限拒绝。
+ * 兼容 axios 风格（`error.response.status`）与本仓 `{ code }` 包装。
+ */
+function isForbiddenError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  const anyError = error as { response?: { status?: number }; status?: number; code?: number }
+  const status = anyError.response?.status ?? anyError.status ?? anyError.code
+  return status === 403
+}
 
 function isWebUrl(value: string) {
   return /^https?:\/\//i.test(value || '')
@@ -197,7 +243,10 @@ async function loadMeta(version: number) {
     meta.knowledgeSource = meta.knowledgeSource || data.source || ''
     meta.knowledgeType = data.type || ''
     meta.title = meta.title || data.title || ''
-  } catch {
+  } catch (error) {
+    // 任务178/A89④：文档详情接口 403 同样是无读权限的明确信号。
+    // 置 forbidden 后 resolveMode 会给出 'forbidden'，不会走到任何预览/快照。
+    if (isForbiddenError(error) && version === loadVersion) forbidden.value = true
     // Without details the file name from the reference decides below.
   }
 }
@@ -280,13 +329,25 @@ async function loadChunk(version: number) {
         imageContext.value = sourceImageContext(parent.data.content || '', urls)
       }
     }
-  } catch {
+  } catch (error) {
     if (version !== loadVersion) return
+    // 任务178/A89④：403 = 无读权限 / 借调已过期。此时必须显式拒绝，
+    // **不得**回退到 props.target.content（历史答案内嵌的分块正文快照），
+    // 否则借调到期后仍能通过旧对话读到受保护内容。
+    if (isForbiddenError(error)) {
+      forbidden.value = true
+      chunkContent.value = ''
+      locators.value = []
+      return
+    }
+    // 非权限错误（网络抖动等）维持既有降级：用引用里自带的正文兜底。
     if (!loadedCurrent) chunkContent.value = props.target.content || ''
   }
 }
 
 function resolveMode(): Mode {
+  // 任务178/A89④：权限拒绝优先于一切——不能因为文件名看起来可预览就渲染。
+  if (forbidden.value) return 'forbidden'
   const type = (meta.knowledgeType || meta.fileType || '').toLowerCase()
   if (type === 'faq' || props.target.chunkType === 'faq') return 'none'
   if (isManual.value) return 'file'
@@ -299,9 +360,10 @@ function buildLocate(): SourceLocateRequest {
   const anchor = props.target.anchorText || ''
   const selected = selectLocatorsForSentence(locators.value, anchor)
   const quotes = chunkContent.value ? selectQuoteForSentence(chunkContent.value, anchor) : []
-  const scope = sourceQuoteText(chunkContent.value || props.target.content || '')
-  const unavailable = edited.value || locators.value.some((loc) => loc.source_hash && sourceHash.value && loc.source_hash !== sourceHash.value)
-  return { locators: unavailable ? [] : selected, quotes: unavailable ? [] : quotes, token: ++locateToken, sentence: anchor, sourceMarkdown: unavailable ? undefined : chunkContent.value, imageDigest: unavailable ? undefined : imageDigest.value, imageContext: unavailable ? undefined : imageContext.value, scope: unavailable ? '' : scope, unavailable }
+  // 任务178/A89④：403 时 scope 也不能取 target.content 快照。
+  const scope = forbidden.value ? '' : sourceQuoteText(chunkContent.value || props.target.content || '')
+  const unavailable = forbidden.value || edited.value || locators.value.some((loc) => loc.source_hash && sourceHash.value && loc.source_hash !== sourceHash.value)
+  return { locators: unavailable ? [] : selected, quotes: unavailable ? [] : quotes, token: ++locateToken, sentence: anchor, sourceMarkdown: unavailable ? undefined : chunkContent.value, imageDigest: unavailable ? undefined : imageDigest.value, imageContext: unavailable ? undefined : imageContext.value, scope, unavailable }
 }
 
 async function load() {
@@ -309,6 +371,8 @@ async function load() {
   status.value = 'idle'
   locatedPage.value = 0
   locate.value = null
+  // 任务178/A89④：切到另一条引用时清掉上一次的拒绝态；403 会由本次请求重新置位。
+  forbidden.value = false
   // Another citation in the open file: keep the preview mounted and only
   // move the highlight, instead of downloading and rendering the file again.
   const sameFile = mode.value === 'file' && shownKnowledgeId === props.target.knowledgeId
@@ -318,6 +382,10 @@ async function load() {
   shownKnowledgeId = props.target.knowledgeId
   const next = resolveMode()
   mode.value = next
+  if (next === 'forbidden') {
+    // 显式拒绝：不发出 unavailable，避免抽屉退回列表后被误当成「无原文件」。
+    return
+  }
   if (next === 'none') {
     emit('unavailable')
     return
@@ -445,6 +513,50 @@ watch(
   display: flex;
   justify-content: center;
   padding: 32px 0;
+}
+
+// 任务178/A89④：403 无权限态。只说明「无法展示」，不回显任何片段。
+.reference-source__forbidden {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 32px 24px;
+  color: var(--td-text-color-placeholder);
+  text-align: center;
+
+  .t-icon {
+    color: var(--td-warning-color);
+  }
+}
+
+.reference-source__forbidden-title {
+  margin: 0;
+  font-size: var(--app-text-base);
+  font-weight: 500;
+  color: var(--td-text-color-primary);
+}
+
+.reference-source__forbidden-hint {
+  margin: 0;
+  font-size: var(--app-text-sm);
+  line-height: 1.6;
+  color: var(--td-text-color-placeholder);
+}
+
+// 任务178/A89②：顶栏「已过期参考」角标。警示色，与引用卡片口径一致。
+.reference-source__expired {
+  display: inline-block;
+  margin: 2px 0 0;
+  padding: 0 6px;
+  border-radius: var(--app-radius-pill);
+  background: color-mix(in srgb, var(--td-warning-color) 14%, transparent);
+  color: var(--td-warning-color);
+  font-size: var(--app-text-xs);
+  line-height: 18px;
+  white-space: nowrap;
 }
 
 .reference-source__preview {

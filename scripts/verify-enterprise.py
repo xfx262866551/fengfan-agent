@@ -548,6 +548,9 @@ def main() -> int:
             "src/components/contextualGuideLock.test.ts",
             "src/views/knowledge/EntityAliasSettings.test.mjs",
             "src/views/chat/components/docInfo.expiryBadge.test.mjs",
+            # 任务178/A89：引用上下条切换、过期角标透传、403 拒渲染与历史无偏移降级。
+            "src/utils/referenceSources.citation.test.ts",
+            "src/utils/citationLegacyFallback.test.ts",
             "src/composables/answerStreamCompletion.test.ts",
         ]
         for glob_pat in ["AgentStreamDisplay.*.test.*"]:

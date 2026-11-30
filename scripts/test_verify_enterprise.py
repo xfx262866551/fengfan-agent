@@ -237,6 +237,9 @@ class VerifyEnterpriseGateTests(unittest.TestCase):
             # 前端守卫：引用卡片过期角标 + 策略面板。
             "docInfo.expiryBadge.test.mjs",
             "EntityAliasSettings.test.mjs",
+            # 任务178/A89：引用上下条切换、过期透传、403 拒渲染与历史无偏移降级。
+            "referenceSources.citation.test.ts",
+            "citationLegacyFallback.test.ts",
         )
         for tok in expected_tokens:
             self.assertIn(tok, txt, f"missing regression guard token in verify-enterprise.py: {tok}")
