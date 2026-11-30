@@ -38,9 +38,8 @@
 - R2.2 当知识库策略为 `demote` 时，`expires_at <= NOW()` 的文档分块在排序融合阶段施加明确降权系数，并在检索结果及引用对象中显式返回 `is_expired: true` 与 `expires_at`；前端引用卡片渲染「已过期参考」提示角标。
 - R2.3 当知识库策略为 `exclude` 时，默认知识问答与 `search_knowledge` 在底层查询阶段过滤掉 `expires_at <= NOW()` 的分块；管理员在知识库文档列表与归档视图中仍可正常查看原文档并续期恢复检索（绝不静默删除原文）。
 
-#### R3 Citations 页码精准定位与原位片段高亮对照（任务 178，6b）
-- R3.1 规范化分块位置元数据（在分块与引用透传结构中补齐可选 `page_no`、`char_start`、`char_end`、`section_title` 与标准化片段定位锚点），兼容历史未带页码/偏移量的分块（降级文本模糊匹配定位）。
-- R3.2 在主对话与右侧画布中点击任意引用卡片时，先通过标准知识库读权限门校验（无权访问的库拒绝加载预览并返回 `403`），随后在文档预览抽屉或右侧对照面板直跳目标页 `page_no` 并原位高亮命中原文片段（覆盖 PDF 复用 `pdfjs-dist`+CMaps，以及 Word/Markdown/TXT 文本段内高亮）；预览视图持续渲染任务 158 动态员工水印，并支持同答多条引用的「上一条 / 下一条」快速定位。
+#### R3 Citations 页码精准定位与原位片段高亮对照（任务 178，6b，复用上游既有底座补齐缺口）
+- R3.1 **复用上游既有的 `internal/types/source_locator.go`、`ChatReferencesDrawer.vue`、`ChatReferenceSourceView.vue`、`PdfSourceViewer.vue` 与 `document-preview.vue`（严禁另建 `page_no`/`char_start` 平行字段或重造预览器）**，仅补齐四项真缺口：① 在 `ChatReferencesDrawer.vue` 原位对照顶栏增加「上一条 / 下一条（`k / N`）」引用快速切换，保持同文件切换不重复下载渲染；② 将任务 177 的 `is_expired` / `expires_at` 过期参考角标透传并展示于 `ChatReferencesDrawer` 列表与 `ChatReferenceSourceView` 顶栏；③ 严格保障无权限/借调过期知识库的引用预览（`getKnowledgeDetails` / `getChunkByIdOnly` / 文件下载）返回 `403` 且客户端不兜底泄露旧缓存片段；④ 兼容历史无 `SourceLocators` 分块按 `quotes` 文本降级高亮，且预览容器持续覆盖任务 158 动态员工水印。
 
 #### R4 Wiki 只读知识门户发布（任务 179，6b）
 - R4.1 双库新增 `wiki_portals` 表，记录 `kb_id`、所属租户、`slug`、门户标题/简介、发布状态（`published`/`unpublished`）、访问模式 `access_mode`（`company_auth` 本公司登录成员 / `department_auth` 本部门及有效借调成员 / `scoped_token` 带到期时间的受控访问令牌哈希）、令牌有效期与发布人。
@@ -114,7 +113,7 @@
 | :--- | :--- | :--- |
 | A87 | **企业实体别名归一与图谱可控混合检索（任务 176，6a）**：①双库迁移 `kb_entity_aliases` 与 `expectedSQLiteMigrationVersion` 通过；②权限校验有效（员工/跨部门管理员改公司或他部门词表返回 `403`），变更写 `audit_logs`；③配置别名后使用简称提问能命中标准实体关联文档，且未授权个人库/他部门库在混合检索与父块水合中 `0` 越权；④34 题中文黄金集 `Recall@5` 零退化且隔离 1/1、负对照 5/5 全过；⑤图谱子图召回接入 `GraphSearchService` 并与向量/关键词结果融合，未配置图数据库时优雅降级（不阻断主检索、不向上抛错） | 双库迁移 + 权限 `403` 单测 + 图谱越权负对照单测 + 黄金集回归对比报告 + 未配置图库降级测试 |
 | A88 | **文档过期检索降权与隔离策略（任务 177，6a）**：①知识库 `expiry_retrieval_policy` 支持 `remind_only`/`demote`/`exclude`，非写权限成员修改返回 `403`；②`demote` 模式下过期文档排序降权且引用透传 `is_expired=true`，前端展示「已过期参考」角标；③`exclude` 模式下过期文档在问答与 `search_knowledge` 返回 `0` 命中，但管理列表与源文件仍完整保留且可续期恢复 | 策略单测（`remind_only`/`demote`/`exclude` 正负对照）+ 续期恢复验证 + 原文留存负对照 |
-| A89 | **Citations 页码精准定位与原位片段高亮对照（任务 178，6b）**：①含页码/位置元数据的 PDF/Word/Markdown/TXT 引用点击后直接打开对应页码并高亮命中原文片段（兼容历史无位置元数据分块不报错）；②跨租户/无读权限引用预览请求返回 `403`；③预览对照界面持续覆盖任务 158 动态员工水印 | 位置元数据解析单测 + 无权限引用 `403` 负对照 + `:18080` `bsk` 点击引用跳转高亮与水印截图验证 |
+| A89 | **Citations 页码精准定位与原位片段高亮对照（任务 178，6b，复用底座收口）**：①直接复用既有 `SourceLocator` + `ChatReferenceSourceView` + `PdfSourceViewer` + `WatermarkOverlay`（不另建平行字段/预览器）；②`ChatReferencesDrawer` 原位视图支持「上一条 / 下一条（`k / N`）」切换并透传展示任务 177「已过期参考」角标；③历史无 `SourceLocators` 分块按 `quotes` 降级高亮；④无读权限/借调过期知识库的引用预览返回 `403` 且前端禁回退展示旧快照文本 | 上下条切换、过期角标透传与无权 `403` 防快照回退前端单测 + `403` 负对照 + `:18080` `bsk` 双分辨率跳页高亮、切换引用与水印截图验证 |
 | A90 | **Wiki 只读知识门户发布（任务 179，6b）**：①双库迁移 `wiki_portals` 通过；②个人库发布门户返回 `403` 拒绝，部门管理员发布他部门库返回 `403`，部门停用后已发布门户立即不可访问；③`company_auth` / `department_auth` / `scoped_token` 三档门控正负对照全部成立（未授权、过期令牌、已撤回门户均拦截），且目录树与门户检索可用、全部变更记入 `audit_logs` | RBAC 与三档访问门控单测 + 部门停用冻结联动测试 + `:18080` `bsk` 门户浏览与越权拦截实测 |
 | A91 | **团队实时工作态势聚合、鉴权 SSE 与脱敏推进时间轴（任务 180，6c）**：①员工发起知识检索/公文起草/问数/出图/触发待审时，态势接口与 SSE 在约定延迟内准确刷新状态、显示器短标题与脱敏主题并能在结束后回到 `idle`；②历史时间轴接口正确聚合今日/近 7 日活动与产出统计；③公司管理员可看全公司按部门筛选，部门管理员跨查他部门 `403` + `rbac.access_denied`，员工查他人 `403`；④所有载荷与 SSE 消息经断言 **0 处个人库内容、原始提问或 AI 回复正文** | SSE 事件流集成测试（含 `-race` 与连接清理）+ 越权 `403` 与零原文泄露断言 + 多角色接口探针 |
 | A92 | **上级交互指令持久化、双向触达与不可篡改追溯闭环（任务 181，6c）**：①双库迁移 `supervisor_directives` 与 `directive_events` 通过；②员工或跨部门管理员下发指令返回 `403`，对无部门/离职用户下发拒绝；③指令经站内 SSE 与可选 IM 卡片触达员工并完成 `sent → delivered → read → replied → completed` 全状态流转；④无删除/篡改历史指令接口，`audit_logs` 完整记下发/已读/回复/完结，追溯台账按条件筛选准确且 CSV 导出经公式注入中和；⑤高频连续发令触发 `429` 限流 | 双库迁移 + 权限 `403` 与禁删改负对照 + 状态机与 IM 卡片回调（含验签/防重放）集成测试 + CSV 注入与限流 `-race` 单测 |

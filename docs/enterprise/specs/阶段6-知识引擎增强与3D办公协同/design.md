@@ -53,10 +53,10 @@
   - `demote`：检索底层回填文档 `expires_at`，若 `expires_at != nil && expires_at <= now`，在融合排序阶段对分数乘以降权因子（默认 `0.35`）并在结果条目写入 `is_expired = true`、`expires_at`；
   - `exclude`：在向量召回、关键词召回及父块/FAQ 兜底 SQL 过滤条件增加 `(k.expires_at IS NULL OR k.expires_at > NOW()) OR kb.expiry_retrieval_policy <> 'exclude'`；严禁对 `knowledges` 行或底层文件执行删除。
 
-### D3 Citations 位置锚点透传与安全原位高亮（任务 178，6b）
+### D3 Citations 位置锚点复用与原位对照缺口补齐（任务 178，6b）
 
-- **位置元数据规范**：在分块元数据读取与引用 DTO 中统一规范 `page_no`（1-based）、`char_start`/`char_end`、`section_title` 与 `highlight_excerpt`（≤ 240 字脱敏片段）；老分块无偏移时前端平滑退化为全文段匹配高亮并给出「已打开相关文档」提示。
-- **端到端安全**：前端点击引用打开预览仍请求既有的受 `CheckReadableForKB` 保护的文档下载/片段接口；越权或借调过期后立刻 `403` 拦截；预览容器外挂任务 158 `WatermarkOverlay.vue`（`pointer-events: none`）。
+- **严格复用上游（禁止重造轮子）**：上游已内置完整 `internal/types/source_locator.go`（`SourceLocator` 支持 `pdf.page`/`bbox`、`docx.block`、`slide`、`sheet`、`text.start/end`、`quote`）、`ChatReferencesDrawer.vue`、`ChatReferenceSourceView.vue`、`PdfSourceViewer.vue`（含任务 169 CMaps）与 `document-preview.vue`（已挂载任务 158 `WatermarkOverlay.vue`）。**严禁再造 `page_no`/`char_start` 平行字段或第二套预览抽屉**。
+- **聚焦 4 项增量收口**：① `ChatReferencesDrawer.vue` 顶栏在 `sourceTarget` 状态下增加同组/跨组引用「上一条 / 下一条（`k / N`）」切换；② 将任务 177 的 `is_expired`/`expires_at` 透传到 `useChatReferencesDrawer`、`ChatReferencesDrawer` 列表及 `ChatReferenceSourceView` 顶栏显示「已过期参考」角标；③ `ChatReferenceSourceView` 在元数据/分块接口返回 `403` 时显式渲染无权限态并禁用 `target.content` 旧快照回退（防借调过期后信息泄露）；④ 确认历史无 `SourceLocators` 分块按 `quotes` 文本匹配降级高亮。
 
 ### D4 Wiki 只读门户与层级/令牌门控（任务 179，6b）
 
