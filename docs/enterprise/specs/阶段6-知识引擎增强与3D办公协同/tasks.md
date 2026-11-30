@@ -2,7 +2,7 @@
 
 > 配套 `requirements.md` / `design.md` 及《[实施计划指令书](../../实施计划指令书-阶段6-知识引擎增强与3D办公协同.md)》。C 档 spec。
 > 视觉标杆：`docs/enterprise/specs/阶段6-知识引擎增强与3D办公协同/assets/office-3d-reference.jpg`
-> **当前状态**：规划已定案（2026-11-30），**暂不启动代码开发**；待业务方明确启动轨道与排期后，严格按单任务依次推进。
+> **当前状态**：开发已启动（2026-11-30 业务方授权，先做轨道一 6a 任务 176）；严格按单任务依次推进。
 > **执行纪律**：一次只推进一个任务；本任务全部强制门禁未过，不进入下一个任务。
 
 ## 交付批次（双轨独立，可任选其一先行）
@@ -29,8 +29,8 @@
 
 | # | 任务 | 验证 | 覆盖 | 阶段 |
 | :-- | :-- | :--- | :--- | :--- |
-| 176 | 🟡 待复核者独立复验 **企业实体别名归一词表与图谱可控混合检索**。①PG/SQLite 双库新增 `kb_entity_aliases`（同步递增 `expectedSQLiteMigrationVersion`）与词表 CRUD/批量导入接口，权限复用层级写门（越权 `403`）且变更写 `audit_logs`；②混合检索流程在开关 `enterprise.graph_hybrid_retrieval` 开启时，仅加载当前用户 `SearchTargets` 交集内有效别名扩展并调用可控图谱关系检索，RRF 融合且严格走 `(tenant_id, kb_id, knowledge_id)` 三连校验；③补充黄金集回归与图谱防越权回归测试 | 双库迁移与权限 `403` 单测；图谱与父块跨库/个人库隔离 `-race` 单测；34 题中文黄金集 `Recall@5` 零退化且隔离 1/1、负对照 5/5 全过；全量门禁全绿 | A87 | 6a |
-| 177 | **文档过期检索降权与隔离策略**。①PG/SQLite 双库为 `knowledge_bases` 增量扩列 `expiry_retrieval_policy`（`remind_only` 默认 / `demote` / `exclude`），仅对该库有写权限的管理者可修改（普通员工 `403`）并记 `audit_logs`；②`demote` 策略在融合排序阶段对过期分块施加降权并透传 `is_expired: true` 与 `expires_at`，前端引用卡片呈现「已过期参考」警告角标；③`exclude` 策略在默认问答与 `search_knowledge` 过滤过期分块，管理列表与原文档保留可查并支持续期恢复（绝不删档） | 三策略（`remind_only`/`demote`/`exclude`）排序与过滤单测 + 续期恢复测试 + 无写权限 `403` 负对照 + 原文不删验证；`:18080` `bsk` 引用过期标示走查与全量门禁全绿 | A88 | 6a |
+| 176 | ✅ 复核通过 ①②③④（2026-11-30，复核者独立复验 `f42962c92`）；⑤图谱子图转 176b **企业实体别名归一词表与图谱可控混合检索**。①PG/SQLite 双库新增 `kb_entity_aliases`（同步递增 `expectedSQLiteMigrationVersion`）与词表 CRUD/批量导入接口，权限复用层级写门（越权 `403`）且变更写 `audit_logs`；②混合检索流程在开关 `enterprise.graph_hybrid_retrieval` 开启时，仅加载当前用户 `SearchTargets` 交集内有效别名扩展并调用可控图谱关系检索，RRF 融合且严格走 `(tenant_id, kb_id, knowledge_id)` 三连校验；③补充黄金集回归与图谱防越权回归测试 | 双库迁移与权限 `403` 单测；图谱与父块跨库/个人库隔离 `-race` 单测；34 题中文黄金集 `Recall@5` 零退化且隔离 1/1、负对照 5/5 全过；全量门禁全绿 | A87 | 6a |
+| 177 | **文档过期检索降权与隔离策略**。①PG/SQLite 双库为 `knowledge_bases` 增量扩列 `expiry_retrieval_policy`（`remind_only` 默认 / `demote` / `exclude`），仅对该库有写权限的管理者可修改（普通员工 `403`）并记 `audit_logs`；②`demote` 策略在融合排序阶段对过期分块施加降权并透传 `is_expired: true` 与 `expires_at`，前端引用卡片呈现「已过期参考」警告角标；③`exclude` 策略在默认问答与 `search_knowledge` 过滤过期分块，管理列表与原文档保留可查并支持续期恢复（绝不删档） | 三策略（`remind_only`/`demote`/`exclude`）排序与过滤单测 + 续期恢复测试 + 无写权限 `403` 负对照 + 原文不删验证；`:18080` `bsk` 引用过期标示走查与全量门禁全绿 | A88 | 6a ｜ **并入 176b（A87⑤）图谱子图召回**：在 `applyEntityAliasExpansion` 补充召回后追加 `GraphSearchService.Search()`，未配置图库走 `continue` 降级不阻断主检索，图谱分块与词面分块同一 `filterExpansionChunks` 三连校验（图谱服务自身权限校验不作数）；无 Neo4j 环境只能验降级，须标「未验」不得自签 | A87 | 6a |
 | 178 | **Citations 页码精准定位与原位片段高亮对照**。①规范化分块元数据透传 `page_no`/`char_start`/`char_end`/`section_title`/`highlight_excerpt`，兼容历史无偏移分块平滑降级；②前端引用点击后先经服务端读权限校验（无权 `403`），并在文档预览弹窗/对照抽屉直接跳转目标页码并原位高亮原文片段（覆盖 PDF `pdfjs-dist`+CMaps 及 Word/Markdown/TXT），支持上下条引用切换且持续叠加任务 158 动态员工水印 | 位置元数据解析与历史分块兼容单测；无读权限引用 `403` 负对照；`:18080` `bsk` 双分辨率实测点击引用直达页码并高亮片段且水印可见；全量门禁全绿 | A89 | 6b |
 | 179 | **Wiki 只读知识门户发布与三档访问门控**。①PG/SQLite 双库新增 `wiki_portals`（`slug`/`access_mode`/`token_hash`/`expires_at`/`status`）；②后端实现发布/下线/令牌轮换接口并严格强制层级规则：**个人库禁发门户（`403`）**、跨部门 `403`、部门停用同步冻结门户，全部操作落 `audit_logs`；③实现前端只读门户页 `/portal/:slug`（目录树、门户内检索、页面与反向链接渲染）及 `company_auth`/`department_auth`/`scoped_token` 三档服务端门控 | 个人库禁发 `403`、跨部门 `403`、部门停用冻结及三档令牌过期/撤销负对照单测；`:18080` `bsk` 门户浏览、搜索与未授权拦截实测；i18n/styleGuard 与全量门禁全绿 | A90 | 6b |
 | 180 | **团队实时工作态势聚合、鉴权 SSE 与脱敏推进时间轴**。①新增 `TeamPresenceAggregator`（订阅 `EventBus` 与业务服务事件，输出 7 种标准态 + 显示器看板短标题 + 脱敏任务主题摘要 + 待批示计数，可选 Redis 多实例同步）；②提供 `GET /tenants/:id/office/presence`、SSE `GET /tenants/:id/office/stream`（心跳+350ms 节流合并+单用户连接上限）与 `GET /tenants/:id/office/members/:user_id/timeline`（今日/近 7 日脱敏时间轴与产出计数），接口全挂 `PathTenantMatch()` 与公司/部门/本人三级裁剪；③严格零原文泄露白名单 DTO 与窄接口容器装配（零匿名断言） | SSE 并发安全与断线清理 `-race` 单测；部门越权 `403`+审计、员工查他人 `403` 负对照；响应体零个人库/提问/回复原文断言；全量门禁全绿 | A91 | 6c |
