@@ -211,6 +211,13 @@ func RegisterFAQRoutes(r *gin.RouterGroup, handler *handler.FAQHandler, g *rbacG
 
 // RegisterKnowledgeBaseRoutes 注册知识库相关的路由
 func RegisterKnowledgeBaseRoutes(r *gin.RouterGroup, handler *handler.KnowledgeBaseHandler, g *rbacGuards) {
+	RegisterKnowledgeBaseRoutesWithExpiry(r, handler, nil, g)
+}
+
+// RegisterKnowledgeBaseRoutesWithExpiry 是带过期策略面板的完整版本（任务177/A88）。
+// 保留旧的单参入口供既有调用方与测试使用。
+func RegisterKnowledgeBaseRoutesWithExpiry(r *gin.RouterGroup, handler *handler.KnowledgeBaseHandler,
+	expiryHandler *handler.ExpiryPolicyHandler, g *rbacGuards) {
 	// 知识库路由组。API-key 可达性按能力分两档，全部通过 apiKeyGroup 声明，
 	// 不要再用裸 kbgrp.Handle 注册（那会绕过网关、对所有 key 静默默认拒绝）：
 	//
@@ -243,6 +250,14 @@ func RegisterKnowledgeBaseRoutes(r *gin.RouterGroup, handler *handler.KnowledgeB
 		// 以调用者「自身」租户(c.Keys，未被 KBAccess 改写)校验 kb.TenantID，
 		// 把删除锁死为「所有者租户 + Admin」，共享 editor 无法删除源 KB。
 		kbManagement.PUT("/:id", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), handler.UpdateKnowledgeBase)
+		// 任务177/A88：文档过期检索策略。与更新知识库同档守卫（OwnedKBOrAdmin +
+		// KBAccessWrite），服务层再按 A32 层级写门做最终判定（越权 403）。
+		if expiryHandler != nil {
+			kbManagement.GET("/:id/expiry-policy", g.OwnedKBOrAdmin(), g.KBAccessRead("id"),
+				expiryHandler.GetExpiryPolicy)
+			kbManagement.PUT("/:id/expiry-policy", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"),
+				expiryHandler.SetExpiryPolicy)
+		}
 		kbManagement.PATCH("/:id", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"), handler.PatchKnowledgeBase)
 		// 立即重新生成知识库 AI 描述 — 与更新知识库同档鉴权；同步执行一次小模型调用。
 		kbManagement.POST("/:id/profile/generate", g.OwnedKBOrAdmin(), g.KBAccessWrite("id"),

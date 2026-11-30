@@ -5396,6 +5396,8 @@ export default {
     }
   },
   chat: {
+    expiredReference: '已过期参考',
+    expiredReferenceHint: '该文档已于 {date} 过有效期',
     canvas: {
       panelTitle: '画布',
       toggle: '打开画布',
@@ -7168,6 +7170,22 @@ export default {
     loadFailed: '加载实体别名失败',
     saveFailed: '保存实体别名失败',
     deleteFailed: '删除实体别名失败',
+  },
+  expiryPolicy: {
+    navTitle: '过期检索策略',
+    title: '文档过期后的检索策略',
+    description: '文档的有效期在文档列表里设置。这里决定「过了有效期之后，问答还要不要用到它」。',
+    noDeleteHint: '三档策略都只影响检索排序与可见性：原文、源文件与管理列表始终保留，续期后立即恢复。',
+    remindOnly: '仅提醒（推荐，默认）',
+    remindOnlyDesc: '到期只给管理员发提醒，问答照常使用。与既有行为完全一致。',
+    demote: '降权（标注已过期）',
+    demoteDesc: '仍可被检索到，但排序靠后，并在引用处标注「已过期参考」。',
+    exclude: '排除（问答不再使用）',
+    excludeDesc: '默认问答与智能体检索不再返回这份文档；管理员仍可在列表中看到并续期。',
+    readonlyHint: '修改该策略需要对该知识库有写权限。',
+    saved: '过期检索策略已保存',
+    loadFailed: '加载过期检索策略失败',
+    saveFailed: '保存过期检索策略失败',
   },
   promptTemplateSettings: {
     navTitle: '提示词模板',

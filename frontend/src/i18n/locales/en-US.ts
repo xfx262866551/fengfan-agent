@@ -3405,6 +3405,22 @@ export default {
     saveFailed: 'Failed to save the entity alias',
     deleteFailed: 'Failed to delete the entity alias',
   },
+  expiryPolicy: {
+    navTitle: 'Expiry policy',
+    title: 'Retrieval policy for expired documents',
+    description: 'Document validity dates are set in the document list. This decides whether Q&A still uses a document after it expires.',
+    noDeleteHint: 'All three policies only affect retrieval ranking and visibility. The original document, its source file and the admin list are always kept, and expire extensions restore it immediately.',
+    remindOnly: 'Remind only (recommended, default)',
+    remindOnlyDesc: 'Expiry only notifies administrators; Q&A keeps using the document. Identical to existing behaviour.',
+    demote: 'Demote (mark as expired)',
+    demoteDesc: 'Still retrievable, but ranked lower and marked \"expired reference\" at the citation.',
+    exclude: 'Exclude (Q&A stops using it)',
+    excludeDesc: 'Default Q&A and agent retrieval stop returning this document; administrators can still see it in the list and extend it.',
+    readonlyHint: 'Changing this policy requires write access to the knowledge base.',
+    saved: 'Expiry retrieval policy saved',
+    loadFailed: 'Failed to load the expiry retrieval policy',
+    saveFailed: 'Failed to save the expiry retrieval policy',
+  },
   promptTemplateSettings: {
     navTitle: 'Prompt Templates',
     title: 'Prompt Template Library',
@@ -5010,6 +5026,8 @@ export default {
     }
   },
   chat: {
+    expiredReference: 'Expired reference',
+    expiredReferenceHint: 'This document expired on {date}',
     canvas: {
       panelTitle: 'Canvas',
       toggle: 'Open canvas',

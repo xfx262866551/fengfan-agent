@@ -229,6 +229,12 @@ class VerifyEnterpriseGateTests(unittest.TestCase):
             "answerStreamCompletion.test.ts",
             # 任务176/A87：企业实体别名归一（写门 403 / SearchTargets 越权 0 泄漏 / 租户推导）。
             "TestEntityAlias",
+            # 任务177/A88：过期三档策略（默认值/403/exclude 三处过滤/demote 降权/原文不删）。
+            "TestExpiryPolicy",
+            "TestExcludeNeverDeletes",
+            # 前端守卫：引用卡片过期角标 + 策略面板。
+            "docInfo.expiryBadge.test.mjs",
+            "EntityAliasSettings.test.mjs",
         )
         for tok in expected_tokens:
             self.assertIn(tok, txt, f"missing regression guard token in verify-enterprise.py: {tok}")

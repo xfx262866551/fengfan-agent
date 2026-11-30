@@ -189,6 +189,22 @@ func (r *knowledgeBaseRepository) UpdateKnowledgeBase(ctx context.Context, kb *t
 	return r.db.WithContext(ctx).Save(kb).Error
 }
 
+// UpdateExpiryRetrievalPolicy 只更新策略列（任务177/A88）。
+//
+// 刻意不用 Save(kb)：整行回写会把并发修改（例如管理员同时在改名称）覆盖掉。
+// 只写一列也让「改策略」这条路径与「改配置」彻底解耦，出问题好定位。
+func (r *knowledgeBaseRepository) UpdateExpiryRetrievalPolicy(
+	ctx context.Context, id string, policy types.ExpiryRetrievalPolicy,
+) error {
+	if id == "" {
+		return errors.New("knowledge base ID cannot be empty")
+	}
+	return r.db.WithContext(ctx).
+		Model(&types.KnowledgeBase{}).
+		Where("id = ?", id).
+		Update("expiry_retrieval_policy", string(policy)).Error
+}
+
 // UpdateKnowledgeBaseGeneratedProfile writes the generated_profile column
 // only. The rest of the row is left untouched so a settings save that lands
 // while a profile is being generated is not overwritten by the worker.

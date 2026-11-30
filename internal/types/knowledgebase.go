@@ -106,6 +106,11 @@ type KnowledgeBase struct {
 	// A36⑤: stage 1b stores and echoes it only — upload/accounting enforcement
 	// is deliberately deferred to phase 2 so existing uploads are unaffected.
 	StorageQuota *int64 `yaml:"storage_quota" json:"storage_quota" gorm:"column:storage_quota"`
+	// ExpiryRetrievalPolicy 是过期文档的检索策略（任务177/A88、迁移 000176/000082）：
+	// remind_only（默认，与任务156 行为一致）| demote（降权）| exclude（过滤）。
+	// GORM 的 default 标签在这里**不能省**：零值 "" 必须落成 remind_only，否则
+	// 历史行为会从「不干预检索」变成「未知策略」，检索链路无从判断。
+	ExpiryRetrievalPolicy ExpiryRetrievalPolicy `yaml:"expiry_retrieval_policy" json:"expiry_retrieval_policy" gorm:"column:expiry_retrieval_policy;type:varchar(24);not null;default:'remind_only'"`
 	// VectorStoreID references the VectorStore this knowledge base is bound to.
 	// When nil, the KB falls back to the workspace's effective engines derived from
 	// the RETRIEVE_DRIVER environment variable (env store flow).
@@ -907,6 +912,9 @@ func (kb *KnowledgeBase) EnsureDefaults() {
 	if kb.Type == "" {
 		kb.Type = KnowledgeBaseTypeDocument
 	}
+	// 任务177/A88：历史行（迁移前写入）与新建未填都会是空串，按 remind_only
+	// 处理，保证升级后检索行为与任务156 一致。
+	kb.ExpiryRetrievalPolicy = NormalizeExpiryRetrievalPolicy(kb.ExpiryRetrievalPolicy)
 	// Clear type-specific configs that don't belong
 	if kb.Type != KnowledgeBaseTypeFAQ {
 		kb.FAQConfig = nil

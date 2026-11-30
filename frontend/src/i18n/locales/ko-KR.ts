@@ -5394,6 +5394,8 @@ export default {
     }
   },
   chat: {
+    expiredReference: '만료된 참고',
+    expiredReferenceHint: '이 문서는 {date}에 만료되었습니다',
     canvas: {
       panelTitle: '캔버스',
       toggle: '캔버스 열기',
@@ -7164,6 +7166,22 @@ export default {
     loadFailed: '엔터티 별칭을 불러오지 못했습니다',
     saveFailed: '엔터티 별칭 저장에 실패했습니다',
     deleteFailed: '엔터티 별칭 삭제에 실패했습니다',
+  },
+  expiryPolicy: {
+    navTitle: '만료 검색 정책',
+    title: '문서 만료 후 검색 정책',
+    description: '문서 유효 기간은 문서 목록에서 설정합니다. 여기서는 \"만료 후에도 Q&A에서 사용할지\"를 정합니다.',
+    noDeleteHint: '세 가지 정책 모두 검색 순위와 표시 여부에만 영향을 줍니다. 원문, 원본 파일, 관리 목록은 항상 유지되며 연장하면 즉시 복구됩니다.',
+    remindOnly: '알림만 (권장, 기본)',
+    remindOnlyDesc: '만료 시 관리자에게만 알리고 Q&A는 그대로 사용합니다. 기존 동작과 완전히 동일합니다.',
+    demote: '순위 하향 (만료 표시)',
+    demoteDesc: '검색은 되지만 순위가 낮아지고 인용 위치에 \"만료된 참고\"로 표시됩니다.',
+    exclude: '제외 (Q&A에서 사용 안 함)',
+    excludeDesc: '기본 Q&A와 에이전트 검색에서 이 문서를 반환하지 않습니다. 관리자는 목록에서 확인하고 연장할 수 있습니다.',
+    readonlyHint: '이 정책을 변경하려면 지식 베이스 쓰기 권한이 필요합니다.',
+    saved: '만료 검색 정책을 저장했습니다',
+    loadFailed: '만료 검색 정책을 불러오지 못했습니다',
+    saveFailed: '만료 검색 정책 저장에 실패했습니다',
   },
   promptTemplateSettings: {
     navTitle: '프롬프트 템플릿',

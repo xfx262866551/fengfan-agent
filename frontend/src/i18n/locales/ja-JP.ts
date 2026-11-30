@@ -3405,6 +3405,22 @@ export default {
     saveFailed: 'エンティティ別名の保存に失敗しました',
     deleteFailed: 'エンティティ別名の削除に失敗しました',
   },
+  expiryPolicy: {
+    navTitle: '期限切れ検索ポリシー',
+    title: '文書の有効期限後の検索ポリシー',
+    description: '有効期限は文書一覧で設定します。ここでは「期限切れ後も Q&A で使うか」を決めます。',
+    noDeleteHint: '3 つのポリシーはいずれも検索の順位と可視性にのみ影響します。原文・元ファイル・管理一覧は常に保持され、更新すればすぐ復帰します。',
+    remindOnly: '通知のみ（推奨・既定）',
+    remindOnlyDesc: '期限切れは管理者への通知のみで、Q&A は従来どおり利用します。既存の動作と完全に同じです。',
+    demote: '降格（期限切れと表示）',
+    demoteDesc: '検索は可能ですが順位が下がり、引用箇所に「期限切れの参考」と表示されます。',
+    exclude: '除外（Q&A では使用しない）',
+    excludeDesc: '既定の Q&A とエージェント検索はこの文書を返しません。管理者は一覧で確認し、期限を延長できます。',
+    readonlyHint: 'このポリシーの変更には知識ベースへの書き込み権限が必要です。',
+    saved: '期限切れ検索ポリシーを保存しました',
+    loadFailed: '期限切れ検索ポリシーの読み込みに失敗しました',
+    saveFailed: '期限切れ検索ポリシーの保存に失敗しました',
+  },
   promptTemplateSettings: {
     navTitle: 'プロンプトテンプレート',
     title: 'プロンプトテンプレート集',
@@ -5010,6 +5026,8 @@ export default {
     }
   },
   chat: {
+    expiredReference: '期限切れの参考',
+    expiredReferenceHint: 'この文書は {date} に有効期限が切れています',
     canvas: {
       panelTitle: 'キャンバス',
       toggle: 'キャンバスを開く',

@@ -1199,6 +1199,15 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(func(s *service.EntityAliasService) *handler.EntityAliasHandler {
 		return handler.NewEntityAliasHandler(s)
 	}))
+	// 任务177/A88：过期策略服务与 handler。服务放在这里（KB 服务已 Provide）。
+	must(container.Provide(service.NewExpiryPolicyServiceForContainer))
+	// 任务177/A88：过期策略 handler。同样包一层适配工厂（handler 收接口）。
+	must(container.Provide(func(s *service.ExpiryPolicyService) *handler.ExpiryPolicyHandler {
+		return handler.NewExpiryPolicyHandler(s)
+	}))
+	must(container.Invoke(func(kbs interfaces.KnowledgeBaseService, policy *service.ExpiryPolicyService) {
+		service.WireExpiryPolicyWriteGate(kbs, policy)
+	}))
 	must(container.Provide(handler.NewOrganizationHandler))
 	must(container.Provide(handler.NewMemoryHandler))
 	must(container.Provide(handler.NewAutomationHandler))

@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS knowledge_bases (
     hierarchy VARCHAR(16) NOT NULL DEFAULT 'department',
     data_level VARCHAR(16) NOT NULL DEFAULT 'normal',
     storage_quota INTEGER NULL,
+    expiry_retrieval_policy TEXT NOT NULL DEFAULT 'remind_only',
     type VARCHAR(32) NOT NULL DEFAULT 'document',
     chunking_config TEXT NOT NULL DEFAULT '{}',
     image_processing_config TEXT NOT NULL DEFAULT '{}',

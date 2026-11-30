@@ -583,6 +583,11 @@
         <DataSourceSettings :kb-id="activeKbId" @count="dsCount = $event" />
       </div>
 
+      <!-- 文档过期检索策略（任务177/A88：仅编辑模式；写权限同由层级写门判定） -->
+      <div v-if="editorMode === 'edit' && activeKbId && currentSection === 'expiryPolicy'" class="section">
+        <ExpiryPolicySettings :kb-id="activeKbId" :can-write="canManageAliases" />
+      </div>
+
       <!-- 实体别名词表（任务176/A87：仅编辑模式；写权限由服务端层级写门判定） -->
       <div v-if="editorMode === 'edit' && activeKbId && currentSection === 'entityAliases'" class="section">
         <EntityAliasSettings
@@ -699,6 +704,7 @@ import KBShareSettings from './settings/KBShareSettings.vue'
 import DataSourceSettings from './settings/DataSourceSettings.vue'
 import KnowledgeBaseActivitySettings from './settings/KnowledgeBaseActivitySettings.vue'
 import EntityAliasSettings from './EntityAliasSettings.vue'
+import ExpiryPolicySettings from './ExpiryPolicySettings.vue'
 import ImagePipelineSettings from './ImagePipelineSettings.vue'
 import { useI18n } from 'vue-i18n'
 import AssistantActionButton from '@/components/assistant/AssistantActionButton.vue'
@@ -872,7 +878,7 @@ const DEFAULT_CHUNKING_PRESET = {
 
 // 这些分区的操作在点击时即时生效（共享 / 数据源 / 活动记录），不经过底部「保存」，
 // 因此底部只显示「关闭」并提示，避免用户以为需要再点保存或以为「取消」能撤销。
-const INSTANT_SECTIONS = new Set(['datasource', 'share', 'activity', 'entityAliases'])
+const INSTANT_SECTIONS = new Set(['datasource', 'share', 'activity', 'entityAliases', 'expiryPolicy'])
 const isInstantSection = computed(() => INSTANT_SECTIONS.has(currentSection.value))
 
 // 任务147/A73③（设计 §3.2 / D4）：解析引擎、向量库、存储引擎、嵌入模型都是
@@ -917,6 +923,8 @@ const navItems = computed(() => {
       // 任务176/A87：实体别名词表。普通成员也进得来（看得到检索怎么扩展），
       // 但面板内的写操作会由服务端层级写门返回 403。
       items.push({ key: 'entityAliases', icon: 'share', label: t('entityAlias.navTitle') })
+      // 任务177/A88：过期检索策略。与别名同组（都属于检索行为配置）。
+      items.push({ key: 'expiryPolicy', icon: 'time', label: t('expiryPolicy.navTitle') })
     }
   }
   if (editorMode.value === 'edit' && activeKbId.value && !authStore.isLiteMode) {
@@ -942,7 +950,7 @@ const navGroups = computed(() => {
     {
       key: 'processing',
       label: t('knowledgeEditor.navGroups.processing'),
-      items: pickItems(['parser', 'chunking', 'multimodal', 'asr', 'graph', 'entityAliases', 'advanced']),
+      items: pickItems(['parser', 'chunking', 'multimodal', 'asr', 'graph', 'entityAliases', 'expiryPolicy', 'advanced']),
     },
     {
       key: 'data',

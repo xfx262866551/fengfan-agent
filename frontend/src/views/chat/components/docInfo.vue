@@ -27,6 +27,12 @@
                         <span class="doc-group-title" :title="group.title">{{ group.title }}</span>
                         <span class="doc-group-count">{{ $t('chat.referenceChunkCount', { count: group.chunks.length })
                             }}</span>
+                        <!-- 任务177/A88：demote 策略下过期文档仍可检索，但必须让读者
+                             知道「这条依据已过有效期」，否则会当成现行制度引用。 -->
+                        <span v-if="group.isExpired" class="doc-group-expired"
+                            :title="group.expiresAt ? $t('chat.expiredReferenceHint', { date: formatExpiryDate(group.expiresAt) }) : $t('chat.expiredReference')">
+                            {{ $t('chat.expiredReference') }}
+                        </span>
                     </div>
                     <div class="doc-group-actions" v-if="!embeddedMode && group.knowledgeBaseId" @click.stop>
                         <t-tooltip :content="$t('chat.navigateToDocument')">
@@ -133,10 +139,17 @@ const groupedKnowledgeRefs = computed(() => {
                 title: item.knowledge_title || item.knowledge_filename || key,
                 knowledgeId: item.knowledge_id,
                 knowledgeBaseId: item.knowledge_base_id,
+                // 任务177/A88：demote 策略下后端会透传 is_expired/expires_at，
+                // 只要该文档任一引用标记过期，整组挂角标（同一文档的有效期相同）。
+                isExpired: false,
+                expiresAt: item.expires_at || null,
                 chunks: [],
             });
         }
-        groupMap.get(key).chunks.push(item);
+        const group = groupMap.get(key);
+        if (item.is_expired) group.isExpired = true;
+        if (!group.expiresAt && item.expires_at) group.expiresAt = item.expires_at;
+        group.chunks.push(item);
     }
     return Array.from(groupMap.values());
 });
@@ -161,6 +174,14 @@ const safeProcessContent = (content) => {
     if (!content) return '';
     const sanitized = sanitizeHTML(content);
     return sanitized.replace(/\n/g, '<br/>');
+};
+
+// 任务177/A88：有效期展示（YYYY-MM-DD 足够，引用角标不需要时分秒）。
+const formatExpiryDate = (iso) => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return String(iso);
+    return d.toLocaleDateString();
 };
 
 const truncateContent = (content, maxLen) => {
@@ -289,6 +310,19 @@ const getWebSearchDisplayText = (item) => {
         .doc-chunk-text,
         .doc-chunk-index {
             font-size: var(--app-text-sm);
+        }
+
+        /* 任务177/A88：过期参考角标。用琥珀色而非错误红——过期文档仍有
+           参考价值，只是不能再当现行制度引用。 */
+        .doc-group-expired {
+            flex: none;
+            padding: 1px 6px;
+            border-radius: var(--app-radius-xs);
+            font-size: var(--app-text-xs);
+            line-height: 1.5;
+            color: var(--td-warning-color);
+            background: var(--td-warning-color-light);
+            white-space: nowrap;
         }
 
         .doc-group-icon {

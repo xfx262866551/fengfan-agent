@@ -44,3 +44,21 @@ func WireEntityAliasExpansion(
 			types.GraphHybridRetrievalEnvName, false)
 	})
 }
+
+// WireExpiryPolicyWriteGate 把 A32 层级写门装到过期策略服务上（任务177/A88）。
+//
+// 与 WireEntityAliasExpansion 同一写法：具体类型断言（不是匿名接口断言），
+// 拿到 *knowledgeBaseService 后直接调用导出的 WithKBWriteGate。
+// CheckWritableForKB 只存在于具体实现上，容器无法把它作为独立 Provider 解析。
+func WireExpiryPolicyWriteGate(
+	svc interfaces.KnowledgeBaseService, policy *ExpiryPolicyService,
+) {
+	if policy == nil {
+		return
+	}
+	kbs, ok := svc.(*knowledgeBaseService)
+	if !ok {
+		return
+	}
+	policy.WithKBWriteGate(kbs)
+}

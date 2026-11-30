@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS knowledge_bases (
     generated_profile TEXT,
     id         VARCHAR(64) PRIMARY KEY,
     tenant_id  INTEGER NOT NULL,
+    expiry_retrieval_policy TEXT NOT NULL DEFAULT 'remind_only',
     deleted_at DATETIME
 );
 `

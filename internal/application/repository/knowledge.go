@@ -366,6 +366,60 @@ func (r *knowledgeRepository) RenameKnowledgeFolderPath(
 }
 
 // UpdateKnowledge updates knowledge
+// ListExpiredKnowledgeIDs 返回某库中 expires_at <= now 的文档 ID（任务177/A88）。
+//
+// 只读查询，绝不删行：exclude 策略要求的只是「这次检索别捞它」，原文与
+// 管理列表必须原样保留，管理员续期后下一次检索立即恢复。
+func (r *knowledgeRepository) ListExpiredKnowledgeIDs(
+	ctx context.Context, tenantID uint64, kbID string, now time.Time,
+) ([]string, error) {
+	if kbID == "" {
+		return nil, nil
+	}
+	var ids []string
+	err := r.db.WithContext(ctx).
+		Model(&types.Knowledge{}).
+		Where("tenant_id = ? AND knowledge_base_id = ? AND expires_at IS NOT NULL AND expires_at <= ?",
+			tenantID, kbID, now).
+		Pluck("id", &ids).Error
+	if err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
+// GetKnowledgeExpiryBatch 批量取文档的 expires_at（任务177/A88）。
+//
+// 未设置有效期的文档不返回（调用方按「未过期」处理）。用 Unscoped 会读到
+// 软删行，这里刻意不加：软删文档本来就不该出现在检索结果里。
+func (r *knowledgeRepository) GetKnowledgeExpiryBatch(
+	ctx context.Context, ids []string,
+) (map[string]*time.Time, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	type expiryRow struct {
+		ID        string
+		ExpiresAt *time.Time
+	}
+	var rows []expiryRow
+	err := r.db.WithContext(ctx).
+		Model(&types.Knowledge{}).
+		Select("id", "expires_at").
+		Where("id IN ?", ids).
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]*time.Time, len(rows))
+	for _, row := range rows {
+		if row.ExpiresAt != nil {
+			out[row.ID] = row.ExpiresAt
+		}
+	}
+	return out, nil
+}
+
 func (r *knowledgeRepository) UpdateKnowledge(ctx context.Context, knowledge *types.Knowledge) error {
 	knowledge.ErrorMessage = common.CleanInvalidUTF8(knowledge.ErrorMessage)
 	omit := omitFieldsOnUpdate

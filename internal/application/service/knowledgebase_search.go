@@ -278,7 +278,15 @@ func (s *knowledgeBaseService) HybridSearch(ctx context.Context,
 	recordImageRecallDecision(ctx, "fusion.candidate_selection", "",
 		summarizeImageCandidateCut(chunks, params.MatchCount))
 
-	return s.processSearchResults(ctx, chunks, params.MatchCount, params.SkipContextEnrichment)
+	// 任务177/A88：把过期策略交给结果装配层——exclude 兜底过滤父块/FAQ，
+	// demote 降权并透传 is_expired。这里重新取一次主库只为读策略列；取不到就
+	// 退回 remind_only，保证与任务176 基线完全一致。
+	policy := types.ExpiryPolicyRemindOnly
+	if primary, loadErr := s.repo.GetKnowledgeBaseByIDAndTenant(ctx, id, types.MustTenantIDFromContext(ctx)); loadErr == nil && primary != nil {
+		policy = types.NormalizeExpiryRetrievalPolicy(primary.ExpiryRetrievalPolicy)
+	}
+	return s.processSearchResultsWithExpiry(ctx, chunks, params.MatchCount,
+		params.SkipContextEnrichment, policy)
 }
 
 // hybridSearchCandidates runs retrieval, fusion and FAQ post-processing for
@@ -636,6 +644,11 @@ func (s *knowledgeBaseService) buildRetrievalParams(
 			return nil, err
 		}
 
+		// 任务177/A88：exclude 策略下把过期文档 ID 交给引擎侧过滤（召回①向量 ②关键词）。
+		// 引擎过滤能省掉带宽与 TopK 名额；父块/FAQ 兜底走 chunk_id 直查，
+		// 引擎侧管不到，那里还有一道 processSearchResults 的兜底门。
+		expiredIDs := s.expiredKnowledgeIDs(ctx, groupKBs, groupExpiryPolicy(groupKBs))
+
 		appendVectorParams := func(kbIDs []string, knowledgeType string) {
 			retrieveParams = append(retrieveParams, types.RetrieveParams{
 				Query:                         params.QueryText,
@@ -648,6 +661,7 @@ func (s *knowledgeBaseService) buildRetrievalParams(
 				TagIDs:                        params.TagIDs,
 				KnowledgeType:                 knowledgeType,
 				ExcludeGeneratedQuestionKBIDs: generatedQuestionKBIDs(kbIDs, questionOffKBIDs),
+				ExcludeKnowledgeIDs:           expiredIDs,
 			})
 		}
 
@@ -677,6 +691,7 @@ func (s *knowledgeBaseService) buildRetrievalParams(
 			KnowledgeIDs:                  params.KnowledgeIDs,
 			TagIDs:                        params.TagIDs,
 			ExcludeGeneratedQuestionKBIDs: generatedQuestionKBIDs(docKeywordKBIDs, questionOffKBIDs),
+			ExcludeKnowledgeIDs:           s.expiredKnowledgeIDs(ctx, groupKBs, groupExpiryPolicy(groupKBs)),
 		})
 		logger.Info(ctx, "Keyword retrieval parameters setup completed")
 	}

@@ -5396,6 +5396,8 @@ export default {
     }
   },
   chat: {
+    expiredReference: '已過期參考',
+    expiredReferenceHint: '該文件已於 {date} 過有效期',
     canvas: {
       panelTitle: '畫布',
       toggle: '開啟畫布',
@@ -7165,6 +7167,22 @@ export default {
     loadFailed: '載入實體別名失敗',
     saveFailed: '儲存實體別名失敗',
     deleteFailed: '刪除實體別名失敗',
+  },
+  expiryPolicy: {
+    navTitle: '過期檢索策略',
+    title: '文件過期後的檢索策略',
+    description: '文件的有效期在文件清單中設定。這裡決定「過了有效期之後，問答還要不要用到它」。',
+    noDeleteHint: '三檔策略都只影響檢索排序與可見性：原文、原始檔與管理清單始終保留，續期後立即恢復。',
+    remindOnly: '僅提醒（建議，預設）',
+    remindOnlyDesc: '到期只給管理員發提醒，問答照常使用。與既有行為完全一致。',
+    demote: '降權（標註已過期）',
+    demoteDesc: '仍可被檢索到，但排序靠後，並在引用處標註「已過期參考」。',
+    exclude: '排除（問答不再使用）',
+    excludeDesc: '預設問答與智慧體檢索不再回傳這份文件；管理員仍可在清單中看到並續期。',
+    readonlyHint: '修改該策略需要對該知識庫有寫入權限。',
+    saved: '過期檢索策略已儲存',
+    loadFailed: '載入過期檢索策略失敗',
+    saveFailed: '儲存過期檢索策略失敗',
   },
   promptTemplateSettings: {
     navTitle: '提示詞範本',

@@ -379,6 +379,23 @@ export function getKnowledgeBaseById(id: string, options?: { agent_id?: string; 
   return get(qs ? `/api/v1/knowledge-bases/${id}?${qs}` : `/api/v1/knowledge-bases/${id}`);
 }
 
+// 任务177/A88：文档过期检索策略（remind_only / demote / exclude）。
+// 三档都只影响检索排序与可见性，绝不删除原文。
+export type ExpiryRetrievalPolicy = 'remind_only' | 'demote' | 'exclude'
+
+export function getExpiryRetrievalPolicy(id: string) {
+  return get<{ success?: boolean; data: { expiry_retrieval_policy: ExpiryRetrievalPolicy } }>(
+    `/api/v1/knowledge-bases/${encodeURIComponent(id)}/expiry-policy`,
+  )
+}
+
+export function setExpiryRetrievalPolicy(id: string, policy: ExpiryRetrievalPolicy) {
+  return put<{ success?: boolean; data: { expiry_retrieval_policy: ExpiryRetrievalPolicy } }>(
+    `/api/v1/knowledge-bases/${encodeURIComponent(id)}/expiry-policy`,
+    { expiry_retrieval_policy: policy },
+  )
+}
+
 export function updateKnowledgeBase(id: string, data: {
   name: string;
   description?: string;

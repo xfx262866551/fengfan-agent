@@ -98,7 +98,9 @@ type RouterParams struct {
 	PersonalSkillHandler *handler.PersonalSkillHandler
 	// EntityAliasHandler 任务176/A87：企业实体别名归一词表。nil 时路由不注册，
 	// 保持未接线部署的既有行为。
-	EntityAliasHandler           *handler.EntityAliasHandler
+	EntityAliasHandler *handler.EntityAliasHandler
+	// ExpiryPolicyHandler 任务177/A88：文档过期检索策略。nil 时不注册路由。
+	ExpiryPolicyHandler          *handler.ExpiryPolicyHandler
 	OrganizationHandler          *handler.OrganizationHandler
 	IMHandler                    *handler.IMHandler
 	EmbedChannelHandler          *handler.EmbedChannelHandler
@@ -343,7 +345,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 			v1.POST("/system/health-overview/probe", rbacGuards.Viewer(), middleware.HealthProbeRateLimit(), params.HealthOverviewHandler.ProbeHealthOverview)
 		}
 		RegisterMyInvitationRoutes(v1, params.TenantInvitationHandler)
-		RegisterKnowledgeBaseRoutes(v1, params.KBHandler, rbacGuards)
+		RegisterKnowledgeBaseRoutesWithExpiry(v1, params.KBHandler, params.ExpiryPolicyHandler, rbacGuards)
 		RegisterImageAttrRoutes(v1, params.KBHandler, rbacGuards)
 		RegisterKnowledgeBaseActivityRoutes(v1, params.AuditLogHandler, rbacGuards)
 		// KB-scoped image proxy: lets tenants render images embedded in

@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"mime/multipart"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/hibiken/asynq"
@@ -260,6 +261,12 @@ type KnowledgeRepository interface {
 	// 任务129/A36：部门级存储额度判定。
 	SumFileSizeByDepartmentKBs(ctx context.Context, tenantID uint64) (int64, error)
 	GetKnowledgeByID(ctx context.Context, tenantID uint64, id string) (*types.Knowledge, error)
+	// ListExpiredKnowledgeIDs 返回某库中 expires_at <= now 的文档 ID
+	// （任务177/A88，exclude 策略的召回侧过滤）。只读，绝不删行。
+	ListExpiredKnowledgeIDs(ctx context.Context, tenantID uint64, kbID string, now time.Time) ([]string, error)
+	// GetKnowledgeExpiryBatch 批量取文档的 expires_at（任务177/A88，
+	// demote 降权与 is_expired 透传共用）。未设置有效期的文档不出现在结果里。
+	GetKnowledgeExpiryBatch(ctx context.Context, ids []string) (map[string]*time.Time, error)
 	// GetKnowledgeByIDOnly returns knowledge by ID without tenant filter (for permission resolution).
 	GetKnowledgeByIDOnly(ctx context.Context, id string) (*types.Knowledge, error)
 	ListKnowledgeByKnowledgeBaseID(ctx context.Context, tenantID uint64, kbID string) ([]*types.Knowledge, error)

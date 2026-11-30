@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/searchutil"
@@ -16,7 +17,51 @@ func (s *knowledgeBaseService) processSearchResults(ctx context.Context,
 	primaryLimit int,
 	skipEnrichment bool,
 ) ([]*types.SearchResult, error) {
-	return s.processSearchResultsAtRevisions(ctx, chunks, primaryLimit, skipEnrichment, nil)
+	return s.processSearchResultsWithExpiry(ctx, chunks, primaryLimit, skipEnrichment,
+		types.ExpiryPolicyRemindOnly)
+}
+
+// processSearchResultsWithExpiry 是带过期策略的结果装配（任务177/A88）。
+//
+// 策略只影响两件事，且**都不删数据**：
+//   - exclude：丢弃属于过期文档的候选与补充分块——这是父块/FAQ 兜底路径的
+//     唯一过滤点，引擎侧的 ExcludeKnowledgeIDs 对 chunk_id 直查无效；
+//   - demote：对过期文档的分块乘 DemoteExpiryWeight，并在结果上写
+//     is_expired=true + expires_at，供前端渲染「已过期参考」角标。
+func (s *knowledgeBaseService) processSearchResultsWithExpiry(ctx context.Context,
+	chunks []*types.IndexWithScore,
+	primaryLimit int,
+	skipEnrichment bool,
+	policy types.ExpiryRetrievalPolicy,
+) ([]*types.SearchResult, error) {
+	policy = types.NormalizeExpiryRetrievalPolicy(policy)
+	// exclude：这里拿不到 kb 对象，用文档级过期查询做兜底过滤（按候选自带的
+	// tenant/库归属无法覆盖跨库混合组，所以直接用主库过期清单在下面再裁一次）。
+	if policy == types.ExpiryPolicyExclude {
+		chunks = s.dropKnownExpiredChunks(ctx, chunks)
+	}
+	results, err := s.processSearchResultsAtRevisions(ctx, chunks, primaryLimit, skipEnrichment, nil)
+	if err != nil || policy != types.ExpiryPolicyDemote || len(results) == 0 {
+		return results, err
+	}
+	// demote：批量取 expires_at，降权 + 透传标注。
+	now := time.Now()
+	ids := make([]string, 0, len(results))
+	seen := make(map[string]bool, len(results))
+	for _, r := range results {
+		if r == nil || r.KnowledgeID == "" || seen[r.KnowledgeID] {
+			continue
+		}
+		seen[r.KnowledgeID] = true
+		ids = append(ids, r.KnowledgeID)
+	}
+	idx := s.buildKnowledgeExpiryIndex(ctx, ids, policy)
+	if idx == nil {
+		return results, err
+	}
+	applyDemoteExpiryToResults(results, idx, now)
+	sortSearchResultsByScoreDesc(results)
+	return results, err
 }
 
 func (s *knowledgeBaseService) processSearchResultsAtRevisions(

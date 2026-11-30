@@ -79,15 +79,15 @@ var versionedSQLiteTables = []string{
 // versionedSQLiteColumns maps each existing table to the columns that the
 // versioned migrations add and the SQLite baseline was missing.
 var versionedSQLiteColumns = map[string][]string{
-	"automations":           {"model_id"},                                                                        // 000049
-	"automation_runs":       {"execution_duration_ms"},                                                           // 000048
-	"model_catalog_configs": {"version", "overlay", "history", "updated_by", "updated_at"},                       // 000031
-	"memory_subjects":       {"extraction_state"},                                                                // 000094
-	"memory_items":          {"replaces_id"},                                                                     // 000094
-	"tenants":               {"api_principal_config", "parent_id"},                                               // 000064, versioned 000149
-	"users":                 {"is_system_admin", "tokens_revoked_after"},                                         // 000053, 000171
-	"knowledges":            {"pending_subtasks_count", "profile", "expires_at", "expiry_notified_at"},           // 000056, 000101, 000169
-	"knowledge_bases":       {"profile_config", "generated_profile", "hierarchy", "data_level", "storage_quota"}, // 000101, 000137, 000061
+	"automations":           {"model_id"},                                                                                                   // 000049
+	"automation_runs":       {"execution_duration_ms"},                                                                                      // 000048
+	"model_catalog_configs": {"version", "overlay", "history", "updated_by", "updated_at"},                                                  // 000031
+	"memory_subjects":       {"extraction_state"},                                                                                           // 000094
+	"memory_items":          {"replaces_id"},                                                                                                // 000094
+	"tenants":               {"api_principal_config", "parent_id"},                                                                          // 000064, versioned 000149
+	"users":                 {"is_system_admin", "tokens_revoked_after"},                                                                    // 000053, 000171
+	"knowledges":            {"pending_subtasks_count", "profile", "expires_at", "expiry_notified_at"},                                      // 000056, 000101, 000169
+	"knowledge_bases":       {"profile_config", "generated_profile", "hierarchy", "data_level", "storage_quota", "expiry_retrieval_policy"}, // 000101, 000137, 000061, 000082
 	// 000034/085/097/105/119
 	"messages": {"attachments", "usage", "sandbox_checkpoint", "context_checkpoint", "run_state"},
 	"sessions": {
@@ -130,7 +130,8 @@ var versionedSQLiteColumns = map[string][]string{
 // 任务171 新增 000079_custom_agent_visibility → 78 升到 79。
 // 任务172 新增 000080_personal_skills → 79 升到 80。
 // 任务176 新增 000081_kb_entity_aliases → 80 升到 81。
-const expectedSQLiteMigrationVersion = 81
+// 任务177 为 knowledge_bases 扩列 000082_kb_expiry_retrieval_policy → 81 升到 82。
+const expectedSQLiteMigrationVersion = 82
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)
@@ -158,6 +159,14 @@ func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 			)
 		}
 	}
+
+	// 任务177/A88：策略列默认值必须是 remind_only——写成别的等于升级即行为变更。
+	var policyDefault string
+	require.NoError(t, db.QueryRow(
+		"SELECT COALESCE((SELECT dflt_value FROM pragma_table_info('knowledge_bases') WHERE name = 'expiry_retrieval_policy'), '')",
+	).Scan(&policyDefault))
+	require.Contains(t, policyDefault, "remind_only",
+		"expiry_retrieval_policy default must be remind_only, got %q", policyDefault)
 
 	require.True(t, sqliteIndexExists(t, db, "idx_messages_session_created_id"),
 		"SQLite migrations must add the session/created_at index") // 000106

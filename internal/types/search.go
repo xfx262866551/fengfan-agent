@@ -3,6 +3,7 @@ package types
 import (
 	"database/sql/driver"
 	"encoding/json"
+	"time"
 )
 
 // SearchTargetType represents the type of search target
@@ -213,6 +214,11 @@ type SearchResult struct {
 
 	// KnowledgeChannel indicates through which channel the knowledge was ingested (web, api, wechat, etc.)
 	KnowledgeChannel string `json:"knowledge_channel"`
+	// IsExpired 表示该引用所属文档已过有效期（任务177/A88，demote 策略下透传）。
+	// 仅用于前端渲染「已过期参考」角标，不影响内容本身。
+	IsExpired bool `json:"is_expired,omitempty" gorm:"-"`
+	// ExpiresAt 是该文档的有效期截止时间；nil = 永不过期。与 IsExpired 一起透传。
+	ExpiresAt *time.Time `json:"expires_at,omitempty" gorm:"-"`
 
 	// ChunkMetadata stores chunk-level metadata (e.g., generated questions)
 	ChunkMetadata JSON `json:"chunk_metadata,omitempty"`
