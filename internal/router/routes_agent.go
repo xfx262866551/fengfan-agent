@@ -455,3 +455,21 @@ func RegisterPersonalSkillRoutes(r *gin.RouterGroup, h *handler.PersonalSkillHan
 		skillsWrite.DELETE("/:id", g.Contributor(), h.DeletePersonalSkill)
 	}
 }
+
+// RegisterEntityAliasRoutes 任务176/A87：企业实体别名归一词表管理面。
+//
+// 路由只挂 Viewer() 认证下限，真正的 403 由 service 的层级写门
+// （CheckWritableForKB）与租户管理员判定落地。这样做的理由：词表是按
+// 「作用域」授权的——公司库仅公司管理员、部门库仅该部门管理员、个人库仅本人、
+// 公司词表仅根租户管理员。角色守卫表达不了库级归属与跨部门边界，套在路由层
+// 只会得到过宽或过窄的两种错。
+func RegisterEntityAliasRoutes(r *gin.RouterGroup, h *handler.EntityAliasHandler, g *rbacGuards) {
+	aliases := r.Group("/entity-aliases")
+	{
+		aliases.GET("", g.Viewer(), h.ListEntityAliases)
+		aliases.POST("", g.Viewer(), h.CreateEntityAlias)
+		aliases.PUT("/:id", g.Viewer(), h.UpdateEntityAlias)
+		aliases.PATCH("/:id", g.Viewer(), h.PatchEntityAlias)
+		aliases.DELETE("/:id", g.Viewer(), h.DeleteEntityAlias)
+	}
+}

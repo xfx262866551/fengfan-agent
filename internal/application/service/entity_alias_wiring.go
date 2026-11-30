@@ -1,0 +1,46 @@
+package service
+
+import (
+	"context"
+
+	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/types/interfaces"
+)
+
+// WireEntityAliasExpansion 把实体别名扩容器与 enterprise.graph_hybrid_retrieval
+// 开关接到知识库检索链路上（任务176/A87）。
+//
+// 与 WireEnterpriseTierWriteGate 同一写法：先断言到具体实现，再调用导出的
+// With* 方法。这里只有**具体类型断言**（`svc.(*knowledgeBaseService)`），没有
+// `. (interface{...})` 匿名接口断言，符合任务174 的容器契约。
+//
+// 开关默认关闭：未装配或未开启时检索行为与任务 175 基线完全一致。
+func WireEntityAliasExpansion(
+	svc interfaces.KnowledgeBaseService,
+	expander EntityAliasExpansionSource,
+	settings interfaces.SystemSettingService,
+) {
+	kbs, ok := svc.(*knowledgeBaseService)
+	if !ok {
+		return
+	}
+	kbs.WithEntityAliasExpander(expander)
+	// 顺带把真正的层级写门装到词表服务上：CheckWritableForKB 只在具体实现上，
+	// 容器解析不到它作为独立类型，所以在拿到 kbs 的同一处补上。
+	if svcWithGate, ok := expander.(interface {
+		WithKBWriteGate(EntityAliasKBWriteGateSource)
+	}); ok {
+		svcWithGate.WithKBWriteGate(kbs)
+	}
+	if settings == nil {
+		// 没有设置服务时按默认关闭处理：宁可不开，也不在缺配置的环境里
+		// 擅自改变检索行为。
+		kbs.WithGraphHybridRetrievalGate(func(context.Context) bool { return false })
+		return
+	}
+	kbs.WithGraphHybridRetrievalGate(func(ctx context.Context) bool {
+		return settings.GetBool(ctx,
+			types.GraphHybridRetrievalSettingKey,
+			types.GraphHybridRetrievalEnvName, false)
+	})
+}

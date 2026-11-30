@@ -583,6 +583,15 @@
         <DataSourceSettings :kb-id="activeKbId" @count="dsCount = $event" />
       </div>
 
+      <!-- 实体别名词表（任务176/A87：仅编辑模式；写权限由服务端层级写门判定） -->
+      <div v-if="editorMode === 'edit' && activeKbId && currentSection === 'entityAliases'" class="section">
+        <EntityAliasSettings
+          :kb-id="activeKbId"
+          :scope-tenant-id="kbScopeTenant"
+          :can-write="canManageAliases"
+        />
+      </div>
+
       <!-- 共享设置（仅编辑模式） -->
       <div v-if="editorMode === 'edit' && activeKbId && currentSection === 'share'" class="section">
         <KBShareSettings :kb-id="activeKbId" :can-share="canShareKB" :hierarchy="kbHierarchy" />
@@ -689,6 +698,7 @@ import GraphSettings from './settings/GraphSettings.vue'
 import KBShareSettings from './settings/KBShareSettings.vue'
 import DataSourceSettings from './settings/DataSourceSettings.vue'
 import KnowledgeBaseActivitySettings from './settings/KnowledgeBaseActivitySettings.vue'
+import EntityAliasSettings from './EntityAliasSettings.vue'
 import ImagePipelineSettings from './ImagePipelineSettings.vue'
 import { useI18n } from 'vue-i18n'
 import AssistantActionButton from '@/components/assistant/AssistantActionButton.vue'
@@ -807,6 +817,28 @@ const canShareKB = computed(() => {
   return authStore.hasRole('admin')
 })
 
+// 任务176/A87：实体别名词表的写权限。服务端用层级写门判定（公司库仅公司管理员、
+// 部门库仅该部门管理员、个人库仅本人）。这里按同一口径预判，只为不让普通成员
+// 点到必然 403 的按钮——真正的权威判定仍在服务端。
+const canManageAliases = computed(() => {
+  if (!activeKbId.value) return false
+  switch (kbHierarchy.value) {
+    case 'personal':
+      return Boolean(kbCreatorId.value) && kbCreatorId.value === (authStore.user?.id || '')
+    case 'department':
+      return authStore.hasRole('admin')
+    case 'enterprise':
+      return authStore.hasRole('admin') && authStore.isCompanyAdmin
+    default:
+      return false
+  }
+})
+
+// 词表作用域租户：库级词条落在库自己的租户上。列表/启停请求必须带上
+// scope_tenant_id，服务端据此定位行；kb_id 才是权限判定依据。
+const kbScopeTenantId = ref(Number(authStore.currentTenantId || 0))
+const kbScopeTenant = computed(() => kbScopeTenantId.value)
+
 const isKbOwner = computed(() => {
   const userId = authStore.user?.id || ''
   return Boolean(kbCreatorId.value && userId && kbCreatorId.value === userId)
@@ -840,7 +872,7 @@ const DEFAULT_CHUNKING_PRESET = {
 
 // 这些分区的操作在点击时即时生效（共享 / 数据源 / 活动记录），不经过底部「保存」，
 // 因此底部只显示「关闭」并提示，避免用户以为需要再点保存或以为「取消」能撤销。
-const INSTANT_SECTIONS = new Set(['datasource', 'share', 'activity'])
+const INSTANT_SECTIONS = new Set(['datasource', 'share', 'activity', 'entityAliases'])
 const isInstantSection = computed(() => INSTANT_SECTIONS.has(currentSection.value))
 
 // 任务147/A73③（设计 §3.2 / D4）：解析引擎、向量库、存储引擎、嵌入模型都是
@@ -882,6 +914,9 @@ const navItems = computed(() => {
     }
     if (editorMode.value === 'edit' && activeKbId.value) {
       items.push({ key: 'datasource', icon: 'cloud-download', label: t('knowledgeEditor.sidebar.datasource'), badge: dsCount.value || undefined })
+      // 任务176/A87：实体别名词表。普通成员也进得来（看得到检索怎么扩展），
+      // 但面板内的写操作会由服务端层级写门返回 403。
+      items.push({ key: 'entityAliases', icon: 'share', label: t('entityAlias.navTitle') })
     }
   }
   if (editorMode.value === 'edit' && activeKbId.value && !authStore.isLiteMode) {
@@ -907,7 +942,7 @@ const navGroups = computed(() => {
     {
       key: 'processing',
       label: t('knowledgeEditor.navGroups.processing'),
-      items: pickItems(['parser', 'chunking', 'multimodal', 'asr', 'graph', 'advanced']),
+      items: pickItems(['parser', 'chunking', 'multimodal', 'asr', 'graph', 'entityAliases', 'advanced']),
     },
     {
       key: 'data',
@@ -1197,6 +1232,8 @@ const loadKBData = async (
     kbCreatorId.value = (kb as any).creator_id || ''
     kbTenantId.value = Number((kb as any).tenant_id || 0)
     kbHierarchy.value = String((kb as any).hierarchy || '')
+    // 任务176/A87：实体别名词表按 (tenant_id, kb_id) 定位行。
+    if ((kb as any).tenant_id) kbScopeTenantId.value = Number((kb as any).tenant_id)
 
     // 设置表单数据
     const kbType = (kb.type as 'document' | 'faq') || 'document'

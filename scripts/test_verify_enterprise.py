@@ -227,6 +227,8 @@ class VerifyEnterpriseGateTests(unittest.TestCase):
             "TestListPendingBorrowRequests",
             "contextualGuideLock.test.ts",
             "answerStreamCompletion.test.ts",
+            # 任务176/A87：企业实体别名归一（写门 403 / SearchTargets 越权 0 泄漏 / 租户推导）。
+            "TestEntityAlias",
         )
         for tok in expected_tokens:
             self.assertIn(tok, txt, f"missing regression guard token in verify-enterprise.py: {tok}")

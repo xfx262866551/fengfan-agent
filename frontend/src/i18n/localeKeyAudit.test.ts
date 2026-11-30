@@ -439,6 +439,8 @@ test('enterprise components contain no dead literal t() or $t() keys across all 
     'views/platform/HealthOverview.vue',
     'views/settings/TenantInfo.vue',
     'views/settings/PersonalSkillSettings.vue',
+    // 任务176/A87：知识库实体别名词表管理面板。
+    'views/knowledge/EntityAliasSettings.vue',
   ]
   const literalKeyRe = /(?:\$t|i18n\.global\.t|(?<![.\w])t)\(\s*['"]([a-zA-Z0-9_.-]+)['"]/g
   const failures: string[] = []

@@ -108,6 +108,38 @@ type knowledgeBaseService struct {
 	wikiRepo            interfaces.WikiPageRepository
 	queryEmbedCache     *common.TTLLRU[[]float32]
 	queryEmbedCacheOnce sync.Once
+	// entityAliasExpander 是任务176/A87 的实体别名归一扩展来源。
+	// nil = 未装配（旧装配/测试）：检索行为与任务 175 基线完全一致。
+	entityAliasExpander EntityAliasExpansionSource
+	// graphHybridRetrievalGate 是 enterprise.graph_hybrid_retrieval 开关
+	// （nil = 关闭）。关闭时即便扩容器已装配也不做任何扩展。
+	graphHybridRetrievalGate func(context.Context) bool
+}
+
+// EntityAliasExpansionSource 是检索期别名扩展的窄接口（任务176/A87 / design D1）。
+//
+// 用窄接口而不是 *EntityAliasService：容器装配与检索链路都只需要这一个方法，
+// 也让「检索是否会用别名扩容器」在编译期可见（任务174 契约口径）。
+type EntityAliasExpansionSource interface {
+	LoadExpansions(
+		ctx context.Context, targets types.SearchTargets, query string,
+	) ([]types.EntityAliasExpansion, error)
+}
+
+// WithEntityAliasExpander 装配别名扩展来源。检索链路只在开关打开时调用它。
+func (s *knowledgeBaseService) WithEntityAliasExpander(src EntityAliasExpansionSource) {
+	if s == nil {
+		return
+	}
+	s.entityAliasExpander = src
+}
+
+// WithGraphHybridRetrievalGate 装配 enterprise.graph_hybrid_retrieval 开关。
+func (s *knowledgeBaseService) WithGraphHybridRetrievalGate(fn func(context.Context) bool) {
+	if s == nil {
+		return
+	}
+	s.graphHybridRetrievalGate = fn
 }
 
 // NewKnowledgeBaseService creates a new knowledge base service

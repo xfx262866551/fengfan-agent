@@ -95,7 +95,10 @@ type RouterParams struct {
 	SkillHandler                *handler.SkillHandler
 	// PersonalSkillHandler 任务172/A67：个人技能。nil 时路由不注册，
 	// 保持未接线部署的既有行为。
-	PersonalSkillHandler         *handler.PersonalSkillHandler
+	PersonalSkillHandler *handler.PersonalSkillHandler
+	// EntityAliasHandler 任务176/A87：企业实体别名归一词表。nil 时路由不注册，
+	// 保持未接线部署的既有行为。
+	EntityAliasHandler           *handler.EntityAliasHandler
 	OrganizationHandler          *handler.OrganizationHandler
 	IMHandler                    *handler.IMHandler
 	EmbedChannelHandler          *handler.EmbedChannelHandler
@@ -407,6 +410,9 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterSkillRoutes(v1, params.SkillHandler, rbacGuards)
 		if params.PersonalSkillHandler != nil {
 			RegisterPersonalSkillRoutes(v1, params.PersonalSkillHandler, rbacGuards)
+		}
+		if params.EntityAliasHandler != nil {
+			RegisterEntityAliasRoutes(v1, params.EntityAliasHandler, rbacGuards)
 		}
 		RegisterOrganizationRoutes(v1, params.OrganizationHandler, rbacGuards)
 		RegisterIMChannelRoutes(v1, params.IMHandler, rbacGuards)

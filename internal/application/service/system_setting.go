@@ -146,6 +146,17 @@ var registry = map[string]settingSpec{
 			"部门库仅部门管理者可写、企业库仅主租户管理者可写；写操作先过读门（写 ⊆ 读）。" +
 			"关闭后回到旧的“创建人 OR Admin+”行为。修改后下一次写请求生效。",
 	},
+	"enterprise.graph_hybrid_retrieval": {
+		Type:     "bool",
+		EnvName:  "ENTERPRISE_GRAPH_HYBRID_RETRIEVAL",
+		Default:  false,
+		Category: "retrieval",
+		Description: "企业实体别名归一 + 图谱混合检索（任务176/A87、PRD 7.2-64、design D1）。开启后：" +
+			"混合检索会按当前用户 SearchTargets 交集加载生效别名词表，对命中别名的查询补充一次" +
+			"标准名召回并按 0.85 权重并入融合结果；补充召回的分块还要过 " +
+			"(tenant_id, kb_id, knowledge_id) 三连校验。默认关闭——关闭时检索行为与既有基线完全一致。" +
+			"修改后下一次检索生效。",
+	},
 	"enterprise.org_structure": {
 		Type:     "bool",
 		EnvName:  "ENTERPRISE_ORG_STRUCTURE",

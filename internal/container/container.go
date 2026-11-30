@@ -286,6 +286,15 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(service.NewAuditLogService))
 	must(container.Provide(service.NewAuditLogRetentionRunner))
 	must(container.Provide(service.NewKnowledgeBaseService))
+	// 任务176/A87：企业实体别名归一词表（仓库 + 服务）。
+	// 只注册具体类型；装配到检索链路走 WireEntityAliasExpansion，
+	// 全程不使用匿名接口断言（任务174 契约）。
+	must(container.Provide(repository.NewEntityAliasRepository))
+	// 适配工厂：读门方法在 interfaces.KnowledgeBaseService 上，层级写门
+	// (CheckWritableForKB) 只在具体实现上，所以用服务侧导出的显式适配器把它们
+	// 拼成同一个窄接口。全程没有匿名接口断言——签名漂移直接编译失败
+	// （任务174 契约）。
+	must(container.Provide(service.NewEntityAliasServiceForContainer))
 	must(container.Provide(service.NewGraphSearchService))
 	must(container.Provide(service.NewOrganizationService))
 	must(
@@ -666,6 +675,18 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		service.WireEnterpriseAgentScope(svc, settings)
 		// 任务33/A32：层级写权限判定开关（默认开，关闭回到创建人 OR Admin+）。
 		service.WireEnterpriseTierWriteGate(svc, settings)
+	}))
+	// 任务176/A87：把实体别名扩容器与 enterprise.graph_hybrid_retrieval 开关
+	// 接到检索链路。开关默认关闭，关闭时检索行为与任务 175 基线一致。
+	//
+	// 直接调用导出的 wire 函数（内部是具体类型断言），不使用匿名接口断言，
+	// 符合任务174 的容器装配契约。
+	must(container.Invoke(func(
+		svc interfaces.KnowledgeBaseService,
+		aliases *service.EntityAliasService,
+		settings interfaces.SystemSettingService,
+	) {
+		service.WireEntityAliasExpansion(svc, aliases, settings)
 	}))
 	// 任务36/A36：把个人额度台账接到知识库/知识服务（上传拦截 + 解析/删除记账）。
 	must(container.Invoke(func(
@@ -1172,6 +1193,11 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// 干净——handler 保持可测试（测试里塞 stub），容器也不用猜。
 	must(container.Provide(func(s *service.PersonalSkillService) *handler.PersonalSkillHandler {
 		return handler.NewPersonalSkillHandler(s)
+	}))
+	// 任务176/A87：实体别名 handler。同样包一层适配工厂：
+	// NewEntityAliasHandler 收的是接口，wire 只能提供具体类型。
+	must(container.Provide(func(s *service.EntityAliasService) *handler.EntityAliasHandler {
+		return handler.NewEntityAliasHandler(s)
 	}))
 	must(container.Provide(handler.NewOrganizationHandler))
 	must(container.Provide(handler.NewMemoryHandler))

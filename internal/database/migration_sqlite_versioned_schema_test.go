@@ -19,6 +19,7 @@ import (
 // 000063 knowledge multi-tags, 000093 browser authorization, 000103 message
 // artifacts.
 var versionedSQLiteTables = []string{
+	"kb_entity_aliases", // 000081 (任务176/A87)
 	"memory_extraction_sessions",
 	"task_pending_ops",
 	"task_dead_letters",
@@ -128,7 +129,8 @@ var versionedSQLiteColumns = map[string][]string{
 // 任务159 新增 000078_im_approval_cards → 77 升到 78。
 // 任务171 新增 000079_custom_agent_visibility → 78 升到 79。
 // 任务172 新增 000080_personal_skills → 79 升到 80。
-const expectedSQLiteMigrationVersion = 80
+// 任务176 新增 000081_kb_entity_aliases → 80 升到 81。
+const expectedSQLiteMigrationVersion = 81
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)

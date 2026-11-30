@@ -444,6 +444,14 @@ func (s *knowledgeBaseService) hybridSearchCandidates(ctx context.Context,
 	retrievalCfg := s.effectiveRetrievalConfig(ctx, tenantInfo)
 	deduplicatedChunks := fuseRetrievalResults(ctx, retrieveResults, retrievalCfg)
 
+	// 任务176/A87：实体别名归一扩展（design D1）。
+	//
+	// 放在融合之后：扩展只**追加**补充召回，不触碰既有授权判定。开关关闭、
+	// 扩容器未装配、或查询没命中任何别名时，本调用原样返回 deduplicatedChunks，
+	// 检索行为与任务 175 基线逐字节一致。
+	deduplicatedChunks, _ = s.applyEntityAliasExpansion(
+		ctx, params.QueryText, searchKBIDs, params, deduplicatedChunks)
+
 	kb.EnsureDefaults()
 
 	// FAQ-specific post-processing now operates on storeGroups so the
