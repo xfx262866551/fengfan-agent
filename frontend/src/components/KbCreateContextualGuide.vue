@@ -4,13 +4,15 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import SpotlightGuide from '@/components/SpotlightGuide.vue'
 import {
+  currentGuideOwner,
   focusKbEditorSection,
   markContextualGuideDone,
   isContextualGuideDone,
   isGlobalUserGuideDone,
+  onGuideOwnerChange,
 } from '@/config/contextualGuides'
 import type { SpotlightGuideStep } from '@/types/spotlightGuide'
 
@@ -140,19 +142,7 @@ const guideSteps = computed<SpotlightGuideStep[]>(() => {
 let openTimer: ReturnType<typeof setTimeout> | null = null
 let waitGlobalTimer: ReturnType<typeof setTimeout> | null = null
 
-const onFinish = () => {
-  markContextualGuideDone('kbCreate')
-}
-
-const tryOpen = () => {
-  if (!props.when || isContextualGuideDone('kbCreate') || active.value) return
-  openTimer = setTimeout(() => {
-    if (!props.when || isContextualGuideDone('kbCreate')) return
-    active.value = true
-  }, 450)
-}
-
-const scheduleOpen = () => {
+const clearTimers = () => {
   if (openTimer) {
     clearTimeout(openTimer)
     openTimer = null
@@ -161,14 +151,40 @@ const scheduleOpen = () => {
     clearTimeout(waitGlobalTimer)
     waitGlobalTimer = null
   }
+}
+
+const onFinish = () => {
+  markContextualGuideDone('kbCreate')
+}
+
+/** 已有别的引导占着独占锁时不要抢（任务175返工 P2-2）。 */
+const someoneElseHoldsLock = () => currentGuideOwner() !== null
+
+const tryOpen = () => {
+  if (!props.when || isContextualGuideDone('kbCreate') || active.value) return
+  if (someoneElseHoldsLock()) return
+  openTimer = setTimeout(() => {
+    openTimer = null
+    if (!props.when || isContextualGuideDone('kbCreate') || active.value) return
+    if (someoneElseHoldsLock()) return
+    active.value = true
+  }, 450)
+}
+
+const scheduleOpen = () => {
+  clearTimers()
   if (!props.when || isContextualGuideDone('kbCreate')) return
   if (isGlobalUserGuideDone()) {
     tryOpen()
     return
   }
   const poll = () => {
-    if (!props.when || isContextualGuideDone('kbCreate')) return
+    if (!props.when || isContextualGuideDone('kbCreate')) {
+      clearTimers()
+      return
+    }
     if (isGlobalUserGuideDone()) {
+      waitGlobalTimer = null
       tryOpen()
       return
     }
@@ -177,14 +193,18 @@ const scheduleOpen = () => {
   waitGlobalTimer = setTimeout(poll, 400)
 }
 
+// 全局/其他引导释放锁后补开，避免 400ms 轮询错过时机。
+const unsubscribeOwner = onGuideOwnerChange(() => {
+  if (!props.when || active.value || isContextualGuideDone('kbCreate')) return
+  if (!isGlobalUserGuideDone() || someoneElseHoldsLock()) return
+  tryOpen()
+})
+
 watch(
   () => props.when,
   (val) => {
     if (!val) {
-      if (openTimer) clearTimeout(openTimer)
-      if (waitGlobalTimer) clearTimeout(waitGlobalTimer)
-      openTimer = null
-      waitGlobalTimer = null
+      clearTimers()
       active.value = false
       return
     }
@@ -192,4 +212,12 @@ watch(
   },
   { immediate: true },
 )
+
+onBeforeUnmount(() => {
+  // 关掉新建知识库弹窗后，450ms / 400ms 的定时器不能再触发，也不能留着
+  // 锁订阅与「仍在激活」的状态（任务175返工 P2-2）。
+  clearTimers()
+  active.value = false
+  unsubscribeOwner()
+})
 </script>

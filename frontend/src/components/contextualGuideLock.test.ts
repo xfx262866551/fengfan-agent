@@ -101,6 +101,59 @@ test('spotlight guide releases the lock on unmount', t => {
   assert.equal(f.guides.currentGuideOwner(), null, 'unmount must not leak the lock')
 })
 
+/**
+ * 任务175返工 P1-1（复核者实测复现）：真实双 SpotlightGuide 实例互斥。
+ *
+ * `guideInstanceSeq` 曾写在 `<script setup>` 内 → 编译进 setup() 函数体 →
+ * 每个实例各自从 0 开始，全站 lockId 都是 `spotlight-guide-1`：第二个引导
+ * 被 `acquireGuideLock` 的幂等分支放行，且未激活实例卸载会把正在展示的
+ * 引导的锁偷走。这里同时挂两个真实组件把三条都钉死。
+ */
+test('two real spotlight guide instances get distinct lock ids and never steal each other', t => {
+  const f = setup(t)
+  const a = f.spotlight()
+  const b = f.spotlight()
+
+  // ① 两个实例必须拿到不同 lockId（修复前同为 spotlight-guide-1）。
+  assert.notEqual(a.vm.lockId, b.vm.lockId, 'each instance must receive its own lock id')
+  assert.match(a.vm.lockId, /^spotlight-guide-\d+$/)
+  assert.match(b.vm.lockId, /^spotlight-guide-\d+$/)
+
+  // ② a 持锁时 b 打不开，锁仍在 a 手上。
+  a.vm.open()
+  const ownerAfterA = f.guides.currentGuideOwner()
+  assert.equal(ownerAfterA, a.vm.lockId)
+
+  b.vm.open()
+  assert.equal(
+    f.guides.currentGuideOwner(),
+    ownerAfterA,
+    'the second instance must not take over a lock held by the first',
+  )
+
+  // ③ 卸载「未激活」的 b 不能偷放 a 的锁。
+  b.close()
+  assert.equal(
+    f.guides.currentGuideOwner(),
+    a.vm.lockId,
+    'unmounting an inactive instance must not release the active instance lock',
+  )
+
+  // ④ a 关闭后锁才归 null。
+  a.close()
+  assert.equal(f.guides.currentGuideOwner(), null, 'lock frees only when the holder closes')
+})
+
+test('allocateGuideLockId hands out unique ids and resets with the test helper', t => {
+  const { guides } = setup(t)
+  const first = guides.allocateGuideLockId()
+  const second = guides.allocateGuideLockId('custom')
+  assert.equal(first, 'spotlight-guide-1')
+  assert.equal(second, 'custom-2')
+  guides.__resetGuideLockForTests()
+  assert.equal(guides.allocateGuideLockId(), 'spotlight-guide-1', 'test reset also resets the sequence')
+})
+
 test('global guide waits for a held lock and opens right after it is released', async t => {
   const f = setup(t, { newUser: true })
   assert.equal(f.guides.acquireGuideLock('contextual-chat'), true)
@@ -172,4 +225,40 @@ test('agent create guide clears timers and stays closed after unmount', async t 
   await flush()
   assert.equal(guide.vm.active, false)
   assert.equal(f.guides.currentGuideOwner(), null, 'unmount must not leak the guide lock')
+})
+
+/**
+ * 任务175返工 P2-2：新建知识库引导（KbCreateContextualGuide）的锁协调与
+ * 卸载清理。此前它既不检锁也不清理定时器——关掉「新建知识库」弹窗后
+ * 450ms 的 openTimer 仍会执行，组件已卸载还会留下定时回调。
+ */
+test('kb create guide waits for a held lock and opens right after it is released', async t => {
+  const f = setup(t)
+  assert.equal(f.guides.acquireGuideLock('chat-contextual'), true)
+
+  const guide = f.component(new URL('./KbCreateContextualGuide.vue', import.meta.url), f.dependencies, {
+    when: true, isFaq: false, needsEmbedding: false,
+  })
+  t.mock.timers.tick(2000)
+  await flush()
+  assert.equal(guide.vm.active, false, 'a held lock must block the kb-create guide')
+
+  f.guides.releaseGuideLock('chat-contextual')
+  await flush()
+  t.mock.timers.tick(600)
+  await flush()
+  assert.equal(guide.vm.active, true, 'kb-create guide opens once the lock frees up')
+})
+
+test('kb create guide clears pending timers and stays closed after unmount', async t => {
+  const f = setup(t)
+  // 挂载后立刻卸载：450ms 的 openTimer 还没跑，卸载必须把它取消掉。
+  const guide = f.component(new URL('./KbCreateContextualGuide.vue', import.meta.url), f.dependencies, {
+    when: true, isFaq: false, needsEmbedding: false,
+  })
+  guide.close()
+  t.mock.timers.tick(2000)
+  await flush()
+  assert.equal(guide.vm.active, false, 'the unmounted guide must never reactivate')
+  assert.equal(f.guides.currentGuideOwner(), null, 'unmount must not leave the guide lock held')
 })

@@ -96,9 +96,22 @@ const onStepChange = ({ toKey }: { toKey: string }) => {
   }
 }
 
+// 手动重播被锁挡住时记下来：锁释放后要按「完整引导」补开，而不是按自动
+// 首次欢迎的 upgrading 逻辑重算（任务175返工 P2-2）。
+let pendingManualReplay = false
+
 const handleOpenEvent = () => {
   if (active.value) return
   if (openTimer) clearTimeout(openTimer)
+  openTimer = null
+  // 任务175返工 P2-2：手动重播时若已有页面情境引导占着独占锁，直接置
+  // active = true 会被 SpotlightGuide.open() 的抢锁失败立刻打回 false，
+  // 用户只看到闪一下。改为挂起等待，锁释放后由 unsubscribeOwner 补开。
+  if (currentGuideOwner() !== null) {
+    waitingForLock = true
+    pendingManualReplay = true
+    return
+  }
   assistantOnly.value = false
   active.value = true
 }
@@ -138,6 +151,12 @@ const unsubscribeOwner = onGuideOwnerChange(() => {
   if (!waitingForLock) return
   if (currentGuideOwner() !== null) return
   waitingForLock = false
+  if (pendingManualReplay) {
+    pendingManualReplay = false
+    assistantOnly.value = false
+    active.value = true
+    return
+  }
   scheduleAutoGuide()
 })
 

@@ -24,6 +24,23 @@ export type GuideOwner = string
 let owner: GuideOwner | null = null
 const listeners = new Set<(current: GuideOwner | null) => void>()
 
+/**
+ * 锁 ID 分配器（任务175返工 P1-1）。
+ *
+ * 计数器必须是**模块级**的：写在 `<script setup>` 里会被编译进 setup() 函数体，
+ * 每个组件实例各自从 0 开始，全站所有 SpotlightGuide 都拿到 `spotlight-guide-1`。
+ * 后果有两个：① `acquireGuideLock` 的幂等分支（owner === id）直接放行第二个引导，
+ * 互斥被击穿；② 未激活实例卸载时 `releaseGuideLock(同名 id)` 会把正在展示的
+ * 引导的锁偷走。
+ */
+let guideSeq = 0
+
+/** 分配一个进程内唯一的引导锁 ID。 */
+export function allocateGuideLockId(prefix = 'spotlight-guide'): GuideOwner {
+  guideSeq += 1
+  return `${prefix}-${guideSeq}`
+}
+
 function notify() {
   listeners.forEach((listener) => listener(owner))
 }
@@ -63,6 +80,7 @@ export function onGuideOwnerChange(listener: (current: GuideOwner | null) => voi
 export function __resetGuideLockForTests() {
   owner = null
   listeners.clear()
+  guideSeq = 0
 }
 
 export const KB_EDITOR_FOCUS_SECTION_EVENT = 'weknora:kb-editor-focus-section'

@@ -54,7 +54,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { acquireGuideLock, releaseGuideLock } from '@/config/contextualGuides'
+import { acquireGuideLock, allocateGuideLockId, releaseGuideLock } from '@/config/contextualGuides'
 import type { SpotlightGuideStep } from '@/types/spotlightGuide'
 
 const CARD_WIDTH = 340
@@ -66,8 +66,9 @@ const BACKDROP_COLOR = 'rgba(15, 18, 22, 0.58)'
 
 // 每个实例一个稳定标识，用于引导独占锁（任务175/P1-3）：同一时刻只能有
 // 一个 SpotlightGuide 激活，否则首次进对话页会出现两层遮罩叠在一起。
-let guideInstanceSeq = 0
-const lockId = `spotlight-guide-${++guideInstanceSeq}`
+// 任务175返工 P1-1：ID 必须由模块级分配器发放 —— 计数器写在 `<script setup>`
+// 内会被编译进 setup()，每个实例都从 0 开始，全站拿到同一个 lockId。
+const lockId = allocateGuideLockId()
 
 const props = withDefaults(
   defineProps<{
@@ -414,7 +415,8 @@ watch(
   { immediate: true },
 )
 
-defineExpose({ open, close })
+// lockId 一并暴露：单测要断言「两个真实实例拿到不同锁 ID」（任务175返工 P1-1）。
+defineExpose({ open, close, lockId })
 </script>
 
 <style lang="less" scoped>

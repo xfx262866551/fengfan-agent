@@ -761,23 +761,39 @@ func filterForeignPersonalKBs(
 	return filtered
 }
 
-// isForeignPersonalKB reports whether kb is another user's personal KB that was
-// not explicitly granted to the caller (任务175/P1-1).
+// isForeignPersonalKB reports whether kb is another user's personal KB that
+// the caller cannot open, so it must not appear in the list (任务175/P1-1)。
 //
-// 判定刻意保守：CreatorID 为空的历史数据不按「他人」处理，避免老个人库
-// 凭空从列表消失；只有能确认归属他人且无授权时才隐藏。
+// 口径必须与内容门 `internal/application/access/hierarchy.go` 的个人库分支
+// 逐条对齐，否则会出现「列表能看见、点进去 403」：
+//
+//	① 有生效授权（借调/分享/分配）        → 可见
+//	② 是本人创建的个人库                  → 可见
+//	③ CreatorID == ""（任务157/A83 离职
+//	   归档会清空 CreatorID 并迁入公司根
+//	   租户）：仅同租户 Owner/Admin 可见    → 与 hierarchy.go:82-84 一致
+//	④ 其余（他人个人库、无调用者信息）     → 隐藏
 func isForeignPersonalKB(
 	kb *types.KnowledgeBase, caller types.Caller, grantByKB map[string]*types.KBBorrowGrant,
 ) bool {
 	if kb == nil || kb.Hierarchy != types.KBHierarchyPersonal {
 		return false
 	}
-	if kb.CreatorID == "" || caller.UserID == "" || kb.CreatorID == caller.UserID {
-		return false
-	}
+	// ① 显式授权优先：被分享/借调/分配到的个人库照常展示（来源标注 grant）。
 	if grant, ok := grantByKB[kb.ID]; ok && grant != nil {
 		return false
 	}
+	// ② 本人创建。
+	if kb.CreatorID != "" && caller.UserID != "" && kb.CreatorID == caller.UserID {
+		return false
+	}
+	// ③ 无主 / 归档个人库：只放行同租户管理员，和内容门同一条规则。
+	if kb.CreatorID == "" {
+		sameTenantAdmin := caller.TenantID == kb.TenantID &&
+			(caller.Role == types.TenantRoleOwner || caller.Role == types.TenantRoleAdmin)
+		return !sameTenantAdmin
+	}
+	// ④ 他人的个人库，且没有授权。
 	return true
 }
 

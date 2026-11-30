@@ -7,9 +7,11 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import SpotlightGuide from '@/components/SpotlightGuide.vue'
 import {
+  currentGuideOwner,
   isContextualGuideDone,
   isGlobalUserGuideDone,
   markContextualGuideDone,
+  onGuideOwnerChange,
 } from '@/config/contextualGuides'
 import { useUIStore } from '@/stores/ui'
 import type { SpotlightGuideStep } from '@/types/spotlightGuide'
@@ -69,31 +71,41 @@ const onStepChange = ({ toKey }: { toKey: string }) => {
 
 let waitGlobalTimer: ReturnType<typeof setTimeout> | null = null
 
+const clearTimers = () => {
+  if (openTimer) clearTimeout(openTimer)
+  if (waitGlobalTimer) clearTimeout(waitGlobalTimer)
+  openTimer = null
+  waitGlobalTimer = null
+}
+
+/** 已有别的引导占着独占锁时不要抢（任务175返工 P2-2）。 */
+const someoneElseHoldsLock = () => currentGuideOwner() !== null
+
 const tryOpen = () => {
   if (active.value || !props.when || isContextualGuideDone('tenantModels')) return
+  if (someoneElseHoldsLock()) return
   openTimer = setTimeout(() => {
-    if (!props.when || isContextualGuideDone('tenantModels')) return
+    openTimer = null
+    if (!props.when || isContextualGuideDone('tenantModels') || active.value) return
+    if (someoneElseHoldsLock()) return
     active.value = true
   }, 500)
 }
 
 const scheduleOpen = () => {
-  if (openTimer) {
-    clearTimeout(openTimer)
-    openTimer = null
-  }
-  if (waitGlobalTimer) {
-    clearTimeout(waitGlobalTimer)
-    waitGlobalTimer = null
-  }
+  clearTimers()
   if (!props.when || isContextualGuideDone('tenantModels')) return
   if (isGlobalUserGuideDone()) {
     tryOpen()
     return
   }
   const poll = () => {
-    if (!props.when || isContextualGuideDone('tenantModels')) return
+    if (!props.when || isContextualGuideDone('tenantModels')) {
+      clearTimers()
+      return
+    }
     if (isGlobalUserGuideDone()) {
+      waitGlobalTimer = null
       tryOpen()
       return
     }
@@ -102,14 +114,18 @@ const scheduleOpen = () => {
   waitGlobalTimer = setTimeout(poll, 400)
 }
 
+// 全局/其他引导释放锁后补开。
+const unsubscribeOwner = onGuideOwnerChange(() => {
+  if (!props.when || active.value || isContextualGuideDone('tenantModels')) return
+  if (!isGlobalUserGuideDone() || someoneElseHoldsLock()) return
+  tryOpen()
+})
+
 watch(
   () => props.when,
   (val) => {
     if (!val) {
-      if (openTimer) clearTimeout(openTimer)
-      if (waitGlobalTimer) clearTimeout(waitGlobalTimer)
-      openTimer = null
-      waitGlobalTimer = null
+      clearTimers()
       active.value = false
       closeGuideSettings()
       return
@@ -120,8 +136,10 @@ watch(
 )
 
 onBeforeUnmount(() => {
-  if (openTimer) clearTimeout(openTimer)
-  if (waitGlobalTimer) clearTimeout(waitGlobalTimer)
+  clearTimers()
+  // 组件卸载后不能留着「仍在激活」的状态与锁订阅（任务175返工 P2-2）。
+  active.value = false
+  unsubscribeOwner()
   closeGuideSettings()
 })
 </script>

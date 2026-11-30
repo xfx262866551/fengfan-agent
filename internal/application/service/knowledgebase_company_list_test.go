@@ -194,7 +194,9 @@ func TestAppendCompanyVisibleKnowledgeBasesHidesColleaguePersonalKB(t *testing.T
 		ID: "bob-personal", TenantID: deptID, Hierarchy: types.KBHierarchyPersonal, CreatorID: "user-b",
 	}
 	legacyPersonal := &types.KnowledgeBase{
-		// 历史数据无 CreatorID：保守放行，不凭空从列表消失。
+		// CreatorID 为空的「归档 / 无主」个人库：任务157/A83 离职归档会清空
+		// CreatorID 并迁入公司根租户。口径必须与内容门 hierarchy.go:82-84 一致
+		// ——仅同租户 Owner/Admin 可读，普通成员列表不该看到（任务175返工 P2-1）。
 		ID: "legacy-personal", TenantID: deptID, Hierarchy: types.KBHierarchyPersonal,
 	}
 	ownTenantKBs := []*types.KnowledgeBase{deptShared, alicePersonal, bobPersonal, legacyPersonal}
@@ -226,7 +228,8 @@ func TestAppendCompanyVisibleKnowledgeBasesHidesColleaguePersonalKB(t *testing.T
 	idsA := kbIDs(gotA)
 	assert.Contains(t, idsA, "alice-personal", "own personal KB must stay visible")
 	assert.NotContains(t, idsA, "bob-personal", "colleague personal KB must not leak (任务175/P1-1)")
-	assert.Contains(t, idsA, "legacy-personal", "creator-less legacy personal KB must not be hidden")
+	assert.NotContains(t, idsA, "legacy-personal",
+		"creator-less (archived) personal KB must be hidden from same-tenant contributors (任务175返工 P2-1)")
 	assert.Contains(t, idsA, "dept-shared")
 	assert.Contains(t, idsA, "company")
 
@@ -280,4 +283,74 @@ func TestAppendCompanyVisibleKnowledgeBasesPersonalFilterKeepsOtherTiers(t *test
 	assert.NotContains(t, ids, "staff-personal")
 	assert.Contains(t, ids, "dept-shared")
 	assert.Contains(t, ids, "company")
+}
+
+// 任务175返工 P2-1：归档 / 无主个人库（CreatorID == ""）的列表口径必须与内容门
+// `internal/application/access/hierarchy.go:82-84` 逐条一致——同租户 Owner/Admin
+// 可见、同租户 Contributor/Viewer 隐藏；有显式授权时被授权人同样可见。
+//
+// 回归背景：任务157/A83 的 offboard(archive) 会清空离职员工个人库的 CreatorID
+// 并迁入公司根租户。此前列表对 CreatorID=="" 无条件放行，普通员工能看见卡片、
+// 点进去却被内容门 403，形成「列表可见但打不开」。
+func TestAppendCompanyVisibleKnowledgeBasesArchivedPersonalKBPermissions(t *testing.T) {
+	rootID := uint64(1)
+	deptID := uint64(11)
+
+	archivedPersonal := &types.KnowledgeBase{
+		ID: "archived-personal", TenantID: deptID, Hierarchy: types.KBHierarchyPersonal, CreatorID: "",
+	}
+	repo := &listScopeKBRepo{
+		byTenant: map[uint64][]*types.KnowledgeBase{deptID: {archivedPersonal}},
+		byID:     map[string]*types.KnowledgeBase{"archived-personal": archivedPersonal},
+	}
+	tenants := &listScopeTenantRepo{
+		root:    &types.Tenant{ID: rootID, Status: types.DepartmentStatusActive},
+		tenants: map[uint64]*types.Tenant{rootID: {ID: rootID, Status: types.DepartmentStatusActive}},
+	}
+	grants := &listScopeGrants{}
+	svc := &knowledgeBaseService{repo: repo, tenantRepo: tenants, kbGrantRepo: grants}
+
+	listFor := func(caller types.Caller) []string {
+		ctx := types.WithCaller(context.Background(), caller)
+		return kbIDs(svc.appendCompanyVisibleKnowledgeBases(ctx, caller.TenantID,
+			[]*types.KnowledgeBase{archivedPersonal}))
+	}
+
+	// 正例：同租户 Owner / Admin 可见（与内容门同一规则）。
+	for _, role := range []types.TenantRole{types.TenantRoleOwner, types.TenantRoleAdmin} {
+		ids := listFor(types.Caller{TenantID: deptID, UserID: "same-tenant-admin", Role: role})
+		assert.Contains(t, ids, "archived-personal",
+			"same-tenant %s must still see the archived personal KB (matches content gate)", role)
+	}
+
+	// 反例：同租户普通成员隐藏（否则点进去 403）。
+	for _, role := range []types.TenantRole{types.TenantRoleContributor, types.TenantRoleViewer} {
+		ids := listFor(types.Caller{TenantID: deptID, UserID: "same-tenant-staff", Role: role})
+		assert.NotContains(t, ids, "archived-personal",
+			"same-tenant %s must not see the archived personal KB (content gate would 403)", role)
+	}
+
+	// 反例：跨租户管理员也看不到（内容门要求同租户）。
+	ids := listFor(types.Caller{TenantID: 99, UserID: "other-tenant-admin", Role: types.TenantRoleAdmin})
+	assert.NotContains(t, ids, "archived-personal", "cross-tenant admin must not see another tenant's archived KB")
+
+	// 反例：没有调用者信息（空 caller）时 fail-closed。
+	ids = listFor(types.Caller{})
+	assert.NotContains(t, ids, "archived-personal", "empty caller must fail closed")
+
+	// 正例：显式授权优先——被授权的普通成员可见并标注 grant。
+	grants.user = []*types.KBBorrowGrant{{
+		KBID: "archived-personal", GrantKind: types.KBGrantKindShare, GranteeUserID: strPtr("same-tenant-staff"),
+	}}
+	got := svc.appendCompanyVisibleKnowledgeBases(
+		types.WithCaller(context.Background(),
+			types.Caller{TenantID: deptID, UserID: "same-tenant-staff", Role: types.TenantRoleContributor}),
+		deptID, []*types.KnowledgeBase{archivedPersonal})
+	byID := map[string]*types.KnowledgeBase{}
+	for _, kb := range got {
+		byID[kb.ID] = kb
+	}
+	require.Contains(t, byID, "archived-personal", "explicit grant must surface the archived personal KB")
+	assert.Equal(t, "grant", byID["archived-personal"].AccessSource)
+	assert.Equal(t, string(types.KBGrantKindShare), byID["archived-personal"].AccessGrantKind)
 }
