@@ -42,6 +42,29 @@ type EntityAliasService struct {
 	kbRepo    kbAliasScopeResolver
 	writeGate entityAliasWriteGate
 	audit     entityAliasAuditSink
+	// rootTenants 提供公司根租户判定（任务176/177 返工 P1-5）。
+	// nil = 未装配，company 作用域一律 fail-closed（拒绝），避免部门管理员
+	// 伪造 scope_type="company" 往公司词表里塞词。
+	rootTenants entityAliasRootTenantGetter
+}
+
+// entityAliasRootTenantGetter 是根租户读取的窄接口（P1-5）。
+//
+// 只暴露一个方法：词表越权判定只需要知道「公司根租户是谁」，
+// 不需要租户表的其余能力。*tenantRepository 直接满足它。
+type entityAliasRootTenantGetter interface {
+	GetCompanyRootTenant(ctx context.Context) (*types.Tenant, error)
+}
+
+// WithRootTenantGetter 装配根租户读取能力（P1-5）。
+//
+// 与 WithKBWriteGate 同一写法：由 WireEntityAliasExpansion 在拿到
+// *knowledgeBaseService 后，从其 tenantRepo 一并装进来。
+func (s *EntityAliasService) WithRootTenantGetter(getter entityAliasRootTenantGetter) {
+	if s == nil {
+		return
+	}
+	s.rootTenants = getter
 }
 
 // kbAliasScopeResolver 只需按 ID 取库（含租户与层级），与 knowledgeBaseService
@@ -174,7 +197,12 @@ type entityAliasAuditSink interface {
 // ListAliases 返回某个管理面看到的词表（enabled 与否都返回）。
 //
 // scopeType=company 时 scopeTenant 为公司根租户；=department 时为部门租户；
-// =kb 时额外要求 kbID，且调用者必须对该库有写权限（词表管理属写操作面）。
+// =kb 时额外要求 kbID。
+//
+// 任务176/177 返工（P1-4 + P2-1）：三档**都做读权限校验**，但 kb 档只看读门，
+// 不看写门。原实现用 authorizeKBScope（写门）导致公司库只读成员一打开面板就
+// 403；而 department/company 档此前零校验，普通员工改个 scope_tenant_id 就能
+// 读任意他部门词表。写操作（Create/Update/SetEnabled/Delete）仍死守写门不变。
 func (s *EntityAliasService) ListAliases(
 	ctx context.Context, scopeType string, scopeTenant uint64, kbID string,
 ) ([]*types.EntityAlias, error) {
@@ -184,18 +212,22 @@ func (s *EntityAliasService) ListAliases(
 	if !types.IsValidEntityAliasScope(scopeType) {
 		return nil, types.ErrEntityAliasInvalid
 	}
-	if scopeTenant == 0 {
-		return nil, types.ErrEntityAliasInvalid
-	}
 	if scopeType == types.EntityAliasScopeKB {
-		kb, err := s.authorizeKBScope(ctx, kbID)
+		// 库级词表：只要**能读这个库**就能只读浏览词表（读门，不是写门）。
+		readable, err := s.readableKBScope(ctx, kbID)
 		if err != nil {
 			return nil, err
 		}
-		// 库级词表的租户必须以库本身为准：调用者所在租户可能是部门租户，
-		// 而库可能属于公司根租户（跨租户共享/公司库）。用前端传来的
-		// scopeTenant 会让行永远查不到（实测表现为 403/空列表）。
-		scopeTenant = kb.TenantID
+		// 租户必须以库本身为准：调用者所在租户可能是部门租户，而库可能属于
+		// 公司根租户（公司库/借调库）。用前端传来的 scopeTenant 会查不到行。
+		scopeTenant = readable.TenantID
+		return s.repo.ListByScope(ctx, scopeTenant, scopeType, kbID)
+	}
+	if scopeTenant == 0 {
+		return nil, types.ErrEntityAliasInvalid
+	}
+	if err := s.authorizeReadTenantScope(ctx, scopeType, scopeTenant); err != nil {
+		return nil, err
 	}
 	return s.repo.ListByScope(ctx, scopeTenant, scopeType, kbID)
 }
@@ -254,6 +286,12 @@ func (s *EntityAliasService) UpdateAlias(
 	if existing == nil {
 		return nil, types.ErrEntityAliasNotFound
 	}
+	// 任务176/177 返工（P1-3）：目标行必须**真的属于**这次校验过的
+	// (scope_type, kb_id)。否则同租户员工可以借自己个人库的 kb_id 过写门，
+	// 再去改部门公共库或同事个人库的词条（复核者 :18081 实测 200）。
+	if err := assertAliasScope(existing, in.ScopeType, kbID); err != nil {
+		return nil, err
+	}
 	// 改名时同样要做作用域唯一校验（排除自身）。
 	if dup, fErr := s.repo.FindByAlias(ctx, tenantID, kbID, alias); fErr != nil {
 		return nil, fErr
@@ -302,7 +340,11 @@ func (s *EntityAliasService) SetEnabled(
 	if row == nil {
 		return nil, types.ErrEntityAliasNotFound
 	}
-	if err := s.repo.SetEnabled(ctx, scopeTenant, id, enabled); err != nil {
+	// P1-3：作用域必须与本次校验过的目标一致（见 UpdateAlias 的说明）。
+	if err := assertAliasScope(row, scopeType, kbID); err != nil {
+		return nil, err
+	}
+	if err := s.repo.SetEnabled(ctx, scopeTenant, scopeType, kbID, id, enabled); err != nil {
 		return nil, err
 	}
 	row.Enabled = enabled
@@ -336,10 +378,36 @@ func (s *EntityAliasService) DeleteAlias(
 	if row == nil {
 		return types.ErrEntityAliasNotFound
 	}
-	if err := s.repo.Delete(ctx, scopeTenant, id); err != nil {
+	// P1-3：作用域必须与本次校验过的目标一致（见 UpdateAlias 的说明）。
+	if err := assertAliasScope(row, scopeType, kbID); err != nil {
+		return err
+	}
+	if err := s.repo.Delete(ctx, scopeTenant, scopeType, kbID, id); err != nil {
 		return err
 	}
 	s.emitAudit(ctx, "entityalias.deleted", scopeTenant, kbID, row, nil)
+	return nil
+}
+
+// assertAliasScope 校验目标行的归属与本次请求校验过的 (scope_type, kb_id) 一致。
+//
+// 任务176/177 返工（P1-3）的核心：写权限判定只看「调用者能不能写这个 kb_id」，
+// 而目标行是按 (id, tenant_id) 取的——两者一脱钩就出现跨库 IDOR。这里把
+// 「校验的库」与「要改的行的库」钉死在一起；租户级作用域（company/department）
+// 的 kb_id 恒为空串，因此 expectedKBID 为空时也要求行本身 kb_id 为空。
+//
+// 返回 ErrEntityAliasNotFound 而不是 Forbidden：行确实不在这个作用域里，
+// 与「换了个 kb_id 就查不到」的语义一致，也避免泄露出别的库有这条词条。
+func assertAliasScope(row *types.EntityAlias, scopeType, expectedKBID string) error {
+	if row == nil {
+		return types.ErrEntityAliasNotFound
+	}
+	if row.ScopeType != scopeType {
+		return types.ErrEntityAliasNotFound
+	}
+	if row.KBID != expectedKBID {
+		return types.ErrEntityAliasNotFound
+	}
 	return nil
 }
 
@@ -416,6 +484,122 @@ func (s *EntityAliasService) authorizeKBScope(
 	return kb, nil
 }
 
+// readableKBScope 判定调用者能否**读**这个库（任务176/177 返工 P1-4/P2-1）。
+//
+// 与 authorizeKBScope（写门）分开：只读成员要能浏览词表，否则前端一打开面板
+// 就弹 403（P2-1）。读门用 GetKnowledgeBaseByIDForCaller，它内部走
+// CheckReadableForKB 分层读门，跨部门/未授权个人库都会被拒。
+func (s *EntityAliasService) readableKBScope(
+	ctx context.Context, kbID string,
+) (*types.KnowledgeBase, error) {
+	if kbID == "" {
+		return nil, types.ErrEntityAliasInvalid
+	}
+	if s.kbRepo == nil {
+		return nil, werrors.NewServiceUnavailableError("knowledge base lookup is not configured")
+	}
+	kb, err := s.kbRepo.GetKnowledgeBaseByIDForCaller(ctx, kbID)
+	if err != nil {
+		// 读门拒绝时保持它自己的 403，不要改写成 404：前端要能区分两者。
+		return nil, err
+	}
+	if kb == nil {
+		return nil, werrors.NewNotFoundError("knowledge base not found")
+	}
+	return kb, nil
+}
+
+// authorizeReadTenantScope 判定调用者能否**读**某个租户级词表（P1-4）。
+//
+// 与写门 authorizeTenantScope 的区别：读不要求 Admin/Owner，但要求调用者确实
+// 属于这个作用域——部门成员可读本部门词表，公司根租户管理员可读任意部门词表，
+// 其余一律 403（原实现完全不判，普通员工改个 scope_tenant_id 就能读他部门）。
+func (s *EntityAliasService) authorizeReadTenantScope(
+	ctx context.Context, scopeType string, scopeTenant uint64,
+) error {
+	if scopeTenant == 0 {
+		return types.ErrEntityAliasInvalid
+	}
+	caller := types.CallerFromContext(ctx)
+	if caller.UserID == "" {
+		return werrors.NewUnauthorizedError("missing user context")
+	}
+	root := s.companyRootTenant(ctx)
+	isRootAdmin := root != nil && caller.TenantID == root.ID &&
+		(caller.Role == types.TenantRoleOwner || caller.Role == types.TenantRoleAdmin)
+
+	switch scopeType {
+	case types.EntityAliasScopeCompany:
+		// 公司词表只对根租户生效；非根租户 ID 一律视为非法作用域。
+		if root == nil || scopeTenant != root.ID {
+			return types.ErrEntityAliasForbidden
+		}
+		// 本公司有效成员（根租户自身）或根租户管理员可读。
+		if caller.TenantID == root.ID || isRootAdmin {
+			return nil
+		}
+		// 部门成员也是本公司成员：租户层级上其 parent 指向根租户。
+		if s.callerBelongsToCompany(ctx, caller.TenantID, root.ID) {
+			return nil
+		}
+		return types.ErrEntityAliasForbidden
+	default: // department
+		if root != nil && scopeTenant == root.ID {
+			// 根租户不是「部门」，把公司 ID 当部门查一律拒。
+			return types.ErrEntityAliasForbidden
+		}
+		if caller.TenantID == scopeTenant || isRootAdmin {
+			return nil
+		}
+		return types.ErrEntityAliasForbidden
+	}
+}
+
+// companyRootTenant 读公司根租户（nil 安全；未装配或查询失败返回 nil）。
+func (s *EntityAliasService) companyRootTenant(ctx context.Context) *types.Tenant {
+	if s == nil || s.rootTenants == nil {
+		return nil
+	}
+	root, err := s.rootTenants.GetCompanyRootTenant(ctx)
+	if err != nil {
+		logger.Warnf(ctx, "entity alias: company root tenant lookup failed: %v", err)
+		return nil
+	}
+	return root
+}
+
+// callerBelongsToCompany 判断 callerTenant 是否为本公司成员租户。
+//
+// 部门是根租户的子租户（阶段1d D1：tenants.parent_id）。这里只做一层判定：
+// 根租户自身、或其直接子租户。多层嵌套部门同样以顶层根为准，因此再向上
+// 追一层即可覆盖当前组织模型。
+func (s *EntityAliasService) callerBelongsToCompany(
+	ctx context.Context, callerTenant, rootID uint64,
+) bool {
+	if callerTenant == 0 || rootID == 0 {
+		return false
+	}
+	if callerTenant == rootID {
+		return true
+	}
+	getter, ok := s.rootTenants.(entityAliasTenantParentGetter)
+	if !ok {
+		return false
+	}
+	tenant, err := getter.GetTenantByID(ctx, callerTenant)
+	if err != nil || tenant == nil || tenant.ParentID == nil {
+		return false
+	}
+	return *tenant.ParentID == rootID
+}
+
+// entityAliasTenantParentGetter 是「查单个租户看 parent_id」的可选能力。
+// *tenantRepository 满足它；提供不了时 callerBelongsToCompany 退回严格判定
+// （只有根租户自身算本公司成员），不会误放行。
+type entityAliasTenantParentGetter interface {
+	GetTenantByID(ctx context.Context, id uint64) (*types.Tenant, error)
+}
+
 // authorizeTenantScope 判定调用者能否改某个租户级的词表。
 //
 // 规则与层级写门同源但作用在租户上：
@@ -424,6 +608,10 @@ func (s *EntityAliasService) authorizeKBScope(
 //
 // 之所以不直接调 CheckWritableForKB：它按库判定，而租户级词表没有对应库。
 // 这里显式复用同一套角色口径（TenantRoleOwner / TenantRoleAdmin）+ 根租户判定。
+//
+// 任务176/177 返工（P1-5）：company 分支必须校验 scopeTenant 就是公司根租户。
+// 原实现只比 caller.TenantID == scopeTenant，部门管理员传 (company, 11) 就能
+// 往「公司词表」里写——复核者 :18081 实测 201。现在非根租户 ID 一律 403。
 func (s *EntityAliasService) authorizeTenantScope(
 	ctx context.Context, scopeType string, scopeTenant uint64,
 ) error {
@@ -440,15 +628,25 @@ func (s *EntityAliasService) authorizeTenantScope(
 	}
 	switch scopeType {
 	case types.EntityAliasScopeCompany:
-		if caller.TenantID != scopeTenant {
+		// P1-5：company 只能落在公司根租户上，且写者必须是根租户的管理员。
+		root := s.companyRootTenant(ctx)
+		if root == nil || scopeTenant != root.ID {
 			return types.ErrEntityAliasForbidden
 		}
+		if caller.TenantID != root.ID {
+			return types.ErrEntityAliasForbidden
+		}
+		return nil
 	default: // department
+		// 部门词表不能占用根租户 ID（那是公司作用域）。
+		if root := s.companyRootTenant(ctx); root != nil && scopeTenant == root.ID {
+			return types.ErrEntityAliasForbidden
+		}
 		if caller.TenantID != scopeTenant {
 			return types.ErrEntityAliasForbidden
 		}
+		return nil
 	}
-	return nil
 }
 
 // emitAudit 写一条词表变更审计。审计失败只记日志：变更本身已落库，不应因为

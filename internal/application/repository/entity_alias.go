@@ -33,11 +33,16 @@ type EntityAliasRepository interface {
 	// retrieval path uses, so the authorization boundary lives here once.
 	ListActiveForSearch(ctx context.Context, q types.EntityAliasSearchScope) ([]*types.EntityAlias, error)
 	// Update writes the mutable fields of one existing row.
+	//
+	// 任务176/177 返工（P1-3）：WHERE 除 (id, tenant_id) 外还带 scope_type 与 kb_id。
+	// 只按租户定位时，同租户任意员工可以借自己个人库的 kb_id 过写门、再改别人
+	// 部门库/同事个人库的行——这是复核者在 :18081 实测到的跨库 IDOR。
 	Update(ctx context.Context, e *types.EntityAlias) error
 	// SetEnabled flips participation without touching the text.
-	SetEnabled(ctx context.Context, tenantID uint64, id string, enabled bool) error
-	// Delete soft-deletes one row.
-	Delete(ctx context.Context, tenantID uint64, id string) error
+	// 同样带 scope_type + kb_id 约束（P1-3）。
+	SetEnabled(ctx context.Context, tenantID uint64, scopeType, kbID, id string, enabled bool) error
+	// Delete soft-deletes one row. 同样带 scope_type + kb_id 约束（P1-3）。
+	Delete(ctx context.Context, tenantID uint64, scopeType, kbID, id string) error
 }
 
 type entityAliasRepository struct {
@@ -148,27 +153,55 @@ func (r *entityAliasRepository) ListActiveForSearch(
 }
 
 func (r *entityAliasRepository) Update(ctx context.Context, e *types.EntityAlias) error {
-	return r.db.WithContext(ctx).
+	// 任务176/177 返工（P1-3）：作用域必须是这一行**原本**的 (scope_type, kb_id)，
+	// 不接受调用方改写归属。服务层已校验过一次，这里是第二道门。
+	result := r.db.WithContext(ctx).
 		Model(&types.EntityAlias{}).
-		Where("id = ? AND tenant_id = ?", e.ID, e.TenantID).
+		Where("id = ? AND tenant_id = ? AND scope_type = ? AND kb_id = ?",
+			e.ID, e.TenantID, e.ScopeType, e.KBID).
 		Updates(map[string]interface{}{
 			"canonical_name": e.CanonicalName,
 			"alias_name":     e.AliasName,
 			"enabled":        e.Enabled,
-		}).Error
+		})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return types.ErrEntityAliasNotFound
+	}
+	return nil
 }
 
 func (r *entityAliasRepository) SetEnabled(
-	ctx context.Context, tenantID uint64, id string, enabled bool,
+	ctx context.Context, tenantID uint64, scopeType, kbID, id string, enabled bool,
 ) error {
-	return r.db.WithContext(ctx).
+	result := r.db.WithContext(ctx).
 		Model(&types.EntityAlias{}).
-		Where("id = ? AND tenant_id = ?", id, tenantID).
-		Update("enabled", enabled).Error
+		Where("id = ? AND tenant_id = ? AND scope_type = ? AND kb_id = ?",
+			id, tenantID, scopeType, kbID).
+		Update("enabled", enabled)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return types.ErrEntityAliasNotFound
+	}
+	return nil
 }
 
-func (r *entityAliasRepository) Delete(ctx context.Context, tenantID uint64, id string) error {
-	return r.db.WithContext(ctx).
-		Where("id = ? AND tenant_id = ?", id, tenantID).
-		Delete(&types.EntityAlias{}).Error
+func (r *entityAliasRepository) Delete(
+	ctx context.Context, tenantID uint64, scopeType, kbID, id string,
+) error {
+	result := r.db.WithContext(ctx).
+		Where("id = ? AND tenant_id = ? AND scope_type = ? AND kb_id = ?",
+			id, tenantID, scopeType, kbID).
+		Delete(&types.EntityAlias{})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return types.ErrEntityAliasNotFound
+	}
+	return nil
 }

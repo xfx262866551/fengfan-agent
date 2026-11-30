@@ -86,6 +86,11 @@ func (h *EntityAliasHandler) writeEntityAliasError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, types.ErrEntityAliasForbidden):
 		c.Error(apperrors.NewForbiddenError(types.ErrEntityAliasForbidden.Error()))
+	case errors.Is(err, types.ErrEntityAliasNotFound):
+		// 任务176/177 返工（P1-3）：用借来的 kb_id 去改别人的词条时，服务层按
+		// 「这一作用域里没有这条词条」处理。必须映射成 404，不能落到 500——
+		// 500 会让调用方以为是服务故障并重试，也掩盖了这是一次拒绝。
+		c.Error(apperrors.NewNotFoundError(types.ErrEntityAliasNotFound.Error()))
 	case errors.Is(err, types.ErrEntityAliasInvalid):
 		c.Error(apperrors.NewBadRequestError(types.ErrEntityAliasInvalid.Error()))
 	case errors.Is(err, types.ErrEntityAliasConflict):

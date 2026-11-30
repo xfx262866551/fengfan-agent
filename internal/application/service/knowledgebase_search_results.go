@@ -17,8 +17,7 @@ func (s *knowledgeBaseService) processSearchResults(ctx context.Context,
 	primaryLimit int,
 	skipEnrichment bool,
 ) ([]*types.SearchResult, error) {
-	return s.processSearchResultsWithExpiry(ctx, chunks, primaryLimit, skipEnrichment,
-		types.ExpiryPolicyRemindOnly)
+	return s.processSearchResultsWithExpiry(ctx, chunks, primaryLimit, skipEnrichment, nil)
 }
 
 // processSearchResultsWithExpiry 是带过期策略的结果装配（任务177/A88）。
@@ -28,23 +27,48 @@ func (s *knowledgeBaseService) processSearchResults(ctx context.Context,
 //     唯一过滤点，引擎侧的 ExcludeKnowledgeIDs 对 chunk_id 直查无效；
 //   - demote：对过期文档的分块乘 DemoteExpiryWeight，并在结果上写
 //     is_expired=true + expires_at，供前端渲染「已过期参考」角标。
+//
+// 任务176/177 返工（P1-1/P1-2）：策略是**逐库**属性。policyByKB 由调用方按
+// 本次检索范围内的库各取自己的策略传入（租户无关）；传 nil 时按候选自带的
+// 库归属现查一次。两个动作**独立执行、互不跳过**：同一批结果里 exclude 库的
+// 过期文档被过滤，demote 库的过期文档降权标注，remind_only 库原样不动。
 func (s *knowledgeBaseService) processSearchResultsWithExpiry(ctx context.Context,
 	chunks []*types.IndexWithScore,
 	primaryLimit int,
 	skipEnrichment bool,
-	policy types.ExpiryRetrievalPolicy,
+	policyByKB map[string]types.ExpiryRetrievalPolicy,
 ) ([]*types.SearchResult, error) {
-	policy = types.NormalizeExpiryRetrievalPolicy(policy)
-	// exclude：这里拿不到 kb 对象，用文档级过期查询做兜底过滤（按候选自带的
-	// tenant/库归属无法覆盖跨库混合组，所以直接用主库过期清单在下面再裁一次）。
-	if policy == types.ExpiryPolicyExclude {
+	if policyByKB == nil {
+		// 兼容只拿到候选的调用方（rerank 路径）：按候选的库归属反查策略。
+		policyByKB = s.expiryPolicyByChunks(ctx, chunks)
+	}
+	// 步骤 A：exclude 逐库过滤。没有 exclude 库时整段跳过（零额外查询）。
+	if hasPolicy(policyByKB, types.ExpiryPolicyExclude) {
 		chunks = s.dropKnownExpiredChunks(ctx, chunks)
 	}
 	results, err := s.processSearchResultsAtRevisions(ctx, chunks, primaryLimit, skipEnrichment, nil)
-	if err != nil || policy != types.ExpiryPolicyDemote || len(results) == 0 {
+	if err != nil || len(results) == 0 {
 		return results, err
 	}
-	// demote：批量取 expires_at，降权 + 透传标注。
+	// 步骤 B：demote 逐库降权与透传。**不因上一步有 exclude 库而早退**——
+	// 同一组里同时存在 exclude 与 demote 库时两者都要生效。
+	s.applyPerKBDemote(ctx, results, policyByKB)
+	return results, err
+}
+
+// applyPerKBDemote 对「所属库策略为 demote」的结果降权并透传 is_expired/expires_at。
+//
+// 逐库判断（返工 P1-2）：remind_only 库的结果既不打标也不降权；exclude 库的
+// 过期结果已在更早一步被丢弃，这里只可能看到它未过期的那些（也不该标注，
+// 因为该库不打算「提醒」）。**没有 demote 库时整段跳过**，零额外查询。
+func (s *knowledgeBaseService) applyPerKBDemote(
+	ctx context.Context,
+	results []*types.SearchResult,
+	policyByKB map[string]types.ExpiryRetrievalPolicy,
+) {
+	if len(results) == 0 || !hasPolicy(policyByKB, types.ExpiryPolicyDemote) {
+		return
+	}
 	now := time.Now()
 	ids := make([]string, 0, len(results))
 	seen := make(map[string]bool, len(results))
@@ -52,16 +76,22 @@ func (s *knowledgeBaseService) processSearchResultsWithExpiry(ctx context.Contex
 		if r == nil || r.KnowledgeID == "" || seen[r.KnowledgeID] {
 			continue
 		}
+		// 只对**所属库策略为 demote** 的结果取有效期：remind_only 库不标注。
+		if policyForKB(policyByKB, r.KnowledgeBaseID) != types.ExpiryPolicyDemote {
+			continue
+		}
 		seen[r.KnowledgeID] = true
 		ids = append(ids, r.KnowledgeID)
 	}
-	idx := s.buildKnowledgeExpiryIndex(ctx, ids, policy)
+	if len(ids) == 0 {
+		return
+	}
+	idx := s.buildKnowledgeExpiryIndex(ctx, ids)
 	if idx == nil {
-		return results, err
+		return
 	}
 	applyDemoteExpiryToResults(results, idx, now)
 	sortSearchResultsByScoreDesc(results)
-	return results, err
 }
 
 func (s *knowledgeBaseService) processSearchResultsAtRevisions(

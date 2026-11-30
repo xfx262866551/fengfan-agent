@@ -203,8 +203,7 @@ func TestExcludeNeverDeletesRows(t *testing.T) {
 
 	// exclude 下该文档确实被「检索排除」。
 	expired := svc.expiredKnowledgeIDs(context.Background(),
-		[]*types.KnowledgeBase{{ID: "kb-1", TenantID: 11, ExpiryRetrievalPolicy: types.ExpiryPolicyExclude}},
-		types.ExpiryPolicyExclude)
+		[]*types.KnowledgeBase{{ID: "kb-1", TenantID: 11, ExpiryRetrievalPolicy: types.ExpiryPolicyExclude}})
 	assert.Equal(t, []string{"k-expired"}, expired)
 
 	// 但原始行仍在，且管理列表（按库列举）可见。
@@ -221,8 +220,8 @@ func TestExcludeNeverDeletesRows(t *testing.T) {
 	require.NoError(t, db.Model(&types.Knowledge{}).Where("id = ?", "k-expired").
 		Update("expires_at", future).Error)
 	assert.Empty(t, svc.expiredKnowledgeIDs(context.Background(),
-		[]*types.KnowledgeBase{{ID: "kb-1", TenantID: 11, ExpiryRetrievalPolicy: types.ExpiryPolicyExclude}},
-		types.ExpiryPolicyExclude), "extending the deadline must restore retrievability")
+		[]*types.KnowledgeBase{{ID: "kb-1", TenantID: 11, ExpiryRetrievalPolicy: types.ExpiryPolicyExclude}}),
+		"extending the deadline must restore retrievability")
 }
 
 // A88③：remind_only 不查、不过滤、不降权——与任务176 基线完全一致。
@@ -230,31 +229,45 @@ func TestRemindOnlyIsNoop(t *testing.T) {
 	svc := &knowledgeBaseService{}
 	kbs := []*types.KnowledgeBase{{ID: "kb-1", TenantID: 11, ExpiryRetrievalPolicy: types.ExpiryPolicyRemindOnly}}
 
-	assert.Nil(t, svc.expiredKnowledgeIDs(context.Background(), kbs, types.ExpiryPolicyRemindOnly),
+	assert.Nil(t, svc.expiredKnowledgeIDs(context.Background(), kbs),
 		"remind_only must not build an exclusion list")
-	assert.Nil(t, svc.buildKnowledgeExpiryIndex(context.Background(), []string{"k1"}, types.ExpiryPolicyRemindOnly),
-		"remind_only must not look up expiry at all")
 
 	// demote 也不过滤：它需要保留这些文档（只是降权）。
-	assert.Nil(t, svc.expiredKnowledgeIDs(context.Background(), kbs, types.ExpiryPolicyDemote),
+	assert.Nil(t, svc.expiredKnowledgeIDs(context.Background(),
+		[]*types.KnowledgeBase{{ID: "kb-1", TenantID: 11, ExpiryRetrievalPolicy: types.ExpiryPolicyDemote}}),
 		"demote must keep expired documents retrievable")
 }
 
-// 组内混有多档策略时取最严格的一档。
-func TestGroupExpiryPolicyTakesStrictest(t *testing.T) {
-	assert.Equal(t, types.ExpiryPolicyRemindOnly, groupExpiryPolicy(nil))
-	assert.Equal(t, types.ExpiryPolicyRemindOnly, groupExpiryPolicy([]*types.KnowledgeBase{
-		{ExpiryRetrievalPolicy: types.ExpiryPolicyRemindOnly},
-		{},
-	}))
-	assert.Equal(t, types.ExpiryPolicyDemote, groupExpiryPolicy([]*types.KnowledgeBase{
-		{ExpiryRetrievalPolicy: types.ExpiryPolicyRemindOnly},
-		{ExpiryRetrievalPolicy: types.ExpiryPolicyDemote},
-	}))
-	assert.Equal(t, types.ExpiryPolicyExclude, groupExpiryPolicy([]*types.KnowledgeBase{
-		{ExpiryRetrievalPolicy: types.ExpiryPolicyDemote},
-		{ExpiryRetrievalPolicy: types.ExpiryPolicyExclude},
-	}))
+// 组内混有多档策略时不再取「最严格」——策略是逐库属性（返工 P1-2）。
+//
+// 这条测试替换了原来的 TestGroupExpiryPolicyTakesStrictest：groupExpiryPolicy
+// 已废弃，因为它正是多库串扰的根因（组内一个 exclude 库会把 remind_only/demote
+// 库的过期文档连带误杀，主库 remind_only 时又会漏掉副库 exclude）。
+func TestPerKBExpiryPolicyMapping(t *testing.T) {
+	assert.Nil(t, expiryPoliciesForKBs(nil))
+
+	byKB := expiryPoliciesForKBs([]*types.KnowledgeBase{
+		{ID: "kb-remind", ExpiryRetrievalPolicy: types.ExpiryPolicyRemindOnly},
+		{ID: "kb-demote", ExpiryRetrievalPolicy: types.ExpiryPolicyDemote},
+		{ID: "kb-exclude", ExpiryRetrievalPolicy: types.ExpiryPolicyExclude},
+		{ID: "kb-empty"}, // 空串归一为 remind_only
+	})
+	require.Len(t, byKB, 4)
+	assert.Equal(t, types.ExpiryPolicyRemindOnly, policyForKB(byKB, "kb-remind"))
+	assert.Equal(t, types.ExpiryPolicyDemote, policyForKB(byKB, "kb-demote"))
+	assert.Equal(t, types.ExpiryPolicyExclude, policyForKB(byKB, "kb-exclude"))
+	assert.Equal(t, types.ExpiryPolicyRemindOnly, policyForKB(byKB, "kb-empty"),
+		"an empty policy column must normalize to remind_only")
+
+	// 不在映射里的库（未加载到）= remind_only，不能默认成更严格的档。
+	assert.Equal(t, types.ExpiryPolicyRemindOnly, policyForKB(byKB, "kb-unknown"))
+	assert.Equal(t, types.ExpiryPolicyRemindOnly, policyForKB(nil, "kb-any"))
+
+	assert.True(t, hasPolicy(byKB, types.ExpiryPolicyExclude))
+	assert.True(t, hasPolicy(byKB, types.ExpiryPolicyDemote))
+	assert.False(t, hasPolicy(map[string]types.ExpiryRetrievalPolicy{
+		"kb-remind": types.ExpiryPolicyRemindOnly,
+	}, types.ExpiryPolicyExclude))
 }
 
 // newExpiryTestKnowledgeRepo 用真实 sqlite 支撑两个新增的过期查询，
@@ -279,6 +292,27 @@ func (r *expiryTestKnowledgeRepo) ListExpiredKnowledgeIDs(
 	return ids, err
 }
 
+// GetKnowledgeBatch 支撑 processSearchResultsAtRevisions 的装配路径。
+//
+// 只有负对照用例（remind_only 不过滤）会真的走到装配，但这两个窄查询是
+// 同一条链路上必需的，因此一并实现，避免嵌入接口在运行期 panic。
+func (r *expiryTestKnowledgeRepo) GetKnowledgeBatch(
+	_ context.Context, tenantID uint64, ids []string,
+) ([]*types.Knowledge, error) {
+	var rows []*types.Knowledge
+	if err := r.db.Where("tenant_id = ? AND id IN ?", tenantID, ids).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+func (r *expiryTestKnowledgeRepo) ListChunksByID(
+	_ context.Context, tenantID uint64, chunkIDs []string,
+) ([]*types.Chunk, error) {
+	return nil, nil
+}
+
+// GetKnowledgeExpiryBatch 取这批文档的有效期（demote 降权与透传共用）。
 func (r *expiryTestKnowledgeRepo) GetKnowledgeExpiryBatch(
 	_ context.Context, ids []string,
 ) (map[string]*time.Time, error) {
@@ -318,7 +352,10 @@ func TestDropKnownExpiredChunksUsesDBState(t *testing.T) {
 	repo := newExpiryTestKnowledgeRepo(db)
 	svc := &knowledgeBaseService{
 		kgRepo: repo,
-		repo:   &expiryKBLookupStub{kb: &types.KnowledgeBase{ID: "kb-1", TenantID: 11}},
+		// 返工 P1-2 后兜底门只对 exclude 库过滤，所以这里必须显式给策略。
+		repo: &expiryKBLookupStub{kb: &types.KnowledgeBase{
+			ID: "kb-1", TenantID: 11, ExpiryRetrievalPolicy: types.ExpiryPolicyExclude,
+		}},
 	}
 	chunks := []*types.IndexWithScore{
 		{ChunkID: "c1", KnowledgeBaseID: "kb-1", KnowledgeID: "k-expired", Score: 1},
@@ -364,14 +401,58 @@ func TestProcessSearchResultsWiresExcludeGate(t *testing.T) {
 
 	svc := &knowledgeBaseService{
 		kgRepo: newExpiryTestKnowledgeRepo(db),
-		repo:   &expiryKBLookupStub{kb: &types.KnowledgeBase{ID: "kb-1", TenantID: 11}},
+		repo: &expiryKBLookupStub{kb: &types.KnowledgeBase{
+			ID: "kb-1", TenantID: 11, ExpiryRetrievalPolicy: types.ExpiryPolicyExclude,
+		}},
 	}
 	chunks := []*types.IndexWithScore{
 		{ChunkID: "c1", KnowledgeBaseID: "kb-1", KnowledgeID: "k-expired", Score: 1},
 	}
 	// exclude 应先把过期分块清空，于是装配拿到空候选直接返回、不产出任何结果。
-	results, err := svc.processSearchResultsWithExpiry(newSharedAccessContext(), chunks, 5, false,
-		types.ExpiryPolicyExclude)
+	// 返工后策略由逐库映射驱动，这里显式传政策表（也可传 nil 让实现自查）。
+	policyByKB := map[string]types.ExpiryRetrievalPolicy{"kb-1": types.ExpiryPolicyExclude}
+	results, err := svc.processSearchResultsWithExpiry(newSharedAccessContext(), chunks, 5, false, policyByKB)
 	require.NoError(t, err)
 	assert.Empty(t, results, "exclude must wire the fallback gate before assembly")
+}
+
+// 负对照（返工 P1-2）：remind_only / demote 库**不得**触发引擎侧排除清单。
+//
+// 只测「dropKnownExpiredChunks 丢得掉」无法发现「不该丢时也丢了」——那正是
+// 多库串扰。这里直接盯策略层：非 exclude 库一律不查过期清单（零额外查询）。
+func TestRemindOnlyNeverCollectsExpiredIDs(t *testing.T) {
+	var listCalls int
+	svc := &knowledgeBaseService{
+		kgRepo: &countedExpiryRepo{onList: func() { listCalls++ }},
+	}
+	// 混合档位但无 exclude：即便调用方想过滤，也不该产生任何查询。
+	got := svc.expiredKnowledgeIDs(context.Background(), []*types.KnowledgeBase{
+		{ID: "kb-remind", TenantID: 11, ExpiryRetrievalPolicy: types.ExpiryPolicyRemindOnly},
+		{ID: "kb-demote", TenantID: 1, ExpiryRetrievalPolicy: types.ExpiryPolicyDemote},
+	})
+	assert.Nil(t, got, "no exclude KB means no exclusion list")
+	assert.Equal(t, 0, listCalls,
+		"remind_only/demote must not query the expired list at all (no cross-KB contamination)")
+
+	// 正对照：同样的桩换成 exclude 库就必须查一次，证明上面的 0 是「没查」而非「桩坏了」。
+	got = svc.expiredKnowledgeIDs(context.Background(), []*types.KnowledgeBase{
+		{ID: "kb-exclude", TenantID: 1, ExpiryRetrievalPolicy: types.ExpiryPolicyExclude},
+	})
+	assert.Nil(t, got)
+	assert.Equal(t, 1, listCalls, "the exclude KB must be queried exactly once")
+}
+
+// countedExpiryRepo 只用于统计「过期清单查询」是否被触发。
+type countedExpiryRepo struct {
+	interfaces.KnowledgeRepository
+	onList func()
+}
+
+func (r *countedExpiryRepo) ListExpiredKnowledgeIDs(
+	_ context.Context, _ uint64, _ string, _ time.Time,
+) ([]string, error) {
+	if r.onList != nil {
+		r.onList()
+	}
+	return nil, nil
 }

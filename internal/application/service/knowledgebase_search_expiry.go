@@ -22,28 +22,133 @@ import (
 //
 // **绝不删数据**：这里只决定「这次检索看不看得到」，knowledges 行与源文件
 // 一个字节都不动，管理员续期后下一次检索立刻恢复。
+//
+// 任务176/177 返工（P1-1/P1-2）：策略是**逐库**属性，不是「组」属性。
+// 一个检索组里可能同时有 remind_only / demote / exclude 三种库，且库的归属
+// 租户可以与调用者不同（公司库、借调库）。因此：
+//   - 不再按调用者租户查主库（部门员工查公司库会查不到并静默退回 remind_only）；
+//   - 不再取「组内最严」策略（主库 remind_only + 副库 exclude 会漏过滤，反之
+//     会把 remind_only/demote 库的过期文档连带误杀）；
+//   - 每个库各按自己的策略执行，互不串扰。
 
-// expiredKnowledgeIDs 返回本次检索范围内、`expires_at <= now` 的文档 ID 集合。
+// expiryPolicyByKB 读取这批知识库各自的过期策略（租户无关）。
 //
-// 只对 policy=exclude 的库返回结果：demote 需要保留这些文档（只是降权），
-// remind_only 根本不干预。返回 nil 表示「不过滤」。
+// 为什么不用 GetKnowledgeBaseByIDAndTenant：库的归属租户与调用者租户可以不同
+// （部门员工检索公司库、借调库）。带调用者租户查询会查不到行，从而静默退回
+// remind_only——复核者在 :18081 上实测到的 P1-1 就是这个。
 //
-// 取不到过期清单时 fail-open（返回 nil 不过滤）：宁可让过期文档多出现在一次
-// 结果里，也不能因为一次辅助查询失败把整个检索变成空。
-func (s *knowledgeBaseService) expiredKnowledgeIDs(
-	ctx context.Context, kbs []*types.KnowledgeBase, policy types.ExpiryRetrievalPolicy,
-) []string {
-	if types.NormalizeExpiryRetrievalPolicy(policy) != types.ExpiryPolicyExclude {
+// 取不到时返回 nil（调用方按 remind_only 处理）：策略读取失败只应退化成
+// 「不干预」，不应让整个检索失败。
+func (s *knowledgeBaseService) expiryPolicyByKB(
+	ctx context.Context, kbIDs []string,
+) map[string]types.ExpiryRetrievalPolicy {
+	if s == nil || s.repo == nil || len(kbIDs) == 0 {
 		return nil
 	}
+	unique := make([]string, 0, len(kbIDs))
+	seen := make(map[string]bool, len(kbIDs))
+	for _, id := range kbIDs {
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		unique = append(unique, id)
+	}
+	if len(unique) == 0 {
+		return nil
+	}
+	kbs, err := s.repo.GetKnowledgeBaseByIDs(ctx, unique)
+	if err != nil {
+		logger.Warnf(ctx, "expiry policy: kb policy lookup failed for %d kb(s): %v", len(unique), err)
+		return nil
+	}
+	return expiryPoliciesForKBs(kbs)
+}
+
+// expiryPolicyByChunks 从候选分块自带的库归属反查策略。
+//
+// 给 processSearchResults 用：它拿不到原始 searchKBIDs，只有融合后的候选。
+// 兜底路径（父块/FAQ）本来就只对「有命中的库」做过滤与降权，这个集合足够。
+func (s *knowledgeBaseService) expiryPolicyByChunks(
+	ctx context.Context, chunks []*types.IndexWithScore,
+) map[string]types.ExpiryRetrievalPolicy {
+	if len(chunks) == 0 {
+		return nil
+	}
+	kbIDs := make([]string, 0, len(chunks))
+	for _, chunk := range chunks {
+		if chunk == nil || chunk.KnowledgeBaseID == "" {
+			continue
+		}
+		kbIDs = append(kbIDs, chunk.KnowledgeBaseID)
+	}
+	return s.expiryPolicyByKB(ctx, kbIDs)
+}
+
+// expiryPoliciesForKBs 把库对象列表折成 库 ID → 策略 的映射。
+func expiryPoliciesForKBs(kbs []*types.KnowledgeBase) map[string]types.ExpiryRetrievalPolicy {
+	if len(kbs) == 0 {
+		return nil
+	}
+	out := make(map[string]types.ExpiryRetrievalPolicy, len(kbs))
+	for _, kb := range kbs {
+		if kb == nil || kb.ID == "" {
+			continue
+		}
+		out[kb.ID] = types.NormalizeExpiryRetrievalPolicy(kb.ExpiryRetrievalPolicy)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// policyForKB 取某个库的策略；不在映射里（或映射为空）= remind_only。
+func policyForKB(
+	policyByKB map[string]types.ExpiryRetrievalPolicy, kbID string,
+) types.ExpiryRetrievalPolicy {
+	if policyByKB == nil {
+		return types.ExpiryPolicyRemindOnly
+	}
+	policy, ok := policyByKB[kbID]
+	if !ok {
+		return types.ExpiryPolicyRemindOnly
+	}
+	return types.NormalizeExpiryRetrievalPolicy(policy)
+}
+
+// hasPolicy 判断这批库里是否存在指定策略（没有该档就整段跳过，零额外查询）。
+func hasPolicy(policyByKB map[string]types.ExpiryRetrievalPolicy, want types.ExpiryRetrievalPolicy) bool {
+	for _, policy := range policyByKB {
+		if types.NormalizeExpiryRetrievalPolicy(policy) == want {
+			return true
+		}
+	}
+	return false
+}
+
+// expiredKnowledgeIDs 返回本次检索范围内、**自身策略为 exclude** 的库的过期文档 ID。
+//
+// 逐库判断，不做「组内最严」汇总（返工单 P1-2）：
+//   - 主库 remind_only + 副库 exclude 时，副库的过期文档必须被过滤；
+//   - 主库 exclude + 副库 remind_only/demote 时，副库的过期文档不能被连带误杀。
+//
+// 返回 nil 表示「不过滤」。取不到过期清单时 fail-open：宁可让过期文档多出现
+// 一次，也不能因为一次辅助查询失败把整个检索变成空。
+func (s *knowledgeBaseService) expiredKnowledgeIDs(
+	ctx context.Context, kbs []*types.KnowledgeBase,
+) []string {
 	if s == nil || s.kgRepo == nil || len(kbs) == 0 {
 		return nil
 	}
 	now := time.Now()
 	seen := make(map[string]struct{})
-	out := make([]string, 0)
+	var out []string
 	for _, kb := range kbs {
 		if kb == nil || kb.ID == "" {
+			continue
+		}
+		if types.NormalizeExpiryRetrievalPolicy(kb.ExpiryRetrievalPolicy) != types.ExpiryPolicyExclude {
 			continue
 		}
 		ids, err := s.kgRepo.ListExpiredKnowledgeIDs(ctx, kb.TenantID, kb.ID, now)
@@ -65,48 +170,18 @@ func (s *knowledgeBaseService) expiredKnowledgeIDs(
 	return out
 }
 
-// groupExpiryPolicy 汇总一组知识库的有效策略。
-//
-// 一个检索组里可能同时有 remind_only / demote / exclude 三种库。取「最严格」
-// 的那一档作为组级策略：
-//   - 有 exclude → exclude（该库的过期文档必须过滤，不能因为同组别的库宽松就漏）
-//   - 否则有 demote → demote
-//   - 否则 remind_only
-//
-// 注意过滤仍按库粒度在 expiredKnowledgeIDs 内逐库查询，这里只决定「要不要查」。
-func groupExpiryPolicy(kbs []*types.KnowledgeBase) types.ExpiryRetrievalPolicy {
-	hasDemote := false
-	for _, kb := range kbs {
-		if kb == nil {
-			continue
-		}
-		switch types.NormalizeExpiryRetrievalPolicy(kb.ExpiryRetrievalPolicy) {
-		case types.ExpiryPolicyExclude:
-			return types.ExpiryPolicyExclude
-		case types.ExpiryPolicyDemote:
-			hasDemote = true
-		}
-	}
-	if hasDemote {
-		return types.ExpiryPolicyDemote
-	}
-	return types.ExpiryPolicyRemindOnly
-}
-
 // knowledgeExpiryIndex 是「文档 ID → expires_at」的查询结果，供 demote 降权与
 // is_expired 透传共用，避免同一批文档被查两次。
 type knowledgeExpiryIndex map[string]*time.Time
 
 // buildKnowledgeExpiryIndex 一次性取回这批文档的 expires_at。
 //
-// 只在策略为 demote 时才需要：remind_only 不标注、exclude 直接过滤掉这些文档。
-// 取不到时返回空索引，调用方按「未过期」处理（fail-open，避免误降权）。
+// 只应传入**所属库策略为 demote** 的文档 ID：remind_only 库不标注，
+// exclude 库的过期文档已在更早一步被过滤掉。取不到时返回空索引，
+// 调用方按「未过期」处理（fail-open，避免误降权）。
 func (s *knowledgeBaseService) buildKnowledgeExpiryIndex(
-	ctx context.Context, knowledgeIDs []string, policy types.ExpiryRetrievalPolicy,
+	ctx context.Context, knowledgeIDs []string,
 ) knowledgeExpiryIndex {
-	if types.NormalizeExpiryRetrievalPolicy(policy) != types.ExpiryPolicyDemote {
-		return nil
-	}
 	if s == nil || s.kgRepo == nil || len(knowledgeIDs) == 0 {
 		return nil
 	}
@@ -132,26 +207,6 @@ func (idx knowledgeExpiryIndex) isExpiredAt(knowledgeID string, now time.Time) (
 		return expiresAt, false
 	}
 	return expiresAt, true
-}
-
-// applyDemoteWeight 对过期分块乘降权因子（design D2 的 0.35）。
-//
-// 在**融合之后**调用：融合已经把向量/关键词合并成可比分数，此时按比例缩放
-// 才能既让过期文档排在新鲜文档之后，又不至于像 exclude 那样彻底消失。
-func applyDemoteWeight(
-	chunks []*types.IndexWithScore, idx knowledgeExpiryIndex, now time.Time,
-) {
-	if len(chunks) == 0 || idx == nil {
-		return
-	}
-	for _, chunk := range chunks {
-		if chunk == nil {
-			continue
-		}
-		if _, expired := idx.isExpiredAt(chunk.KnowledgeID, now); expired {
-			chunk.Score *= types.DemoteExpiryWeight
-		}
-	}
 }
 
 // filterExcludedExpired 丢弃属于被排除文档的分块（exclude 策略的兜底门）。
@@ -196,6 +251,10 @@ func excludeSet(ids []string) map[string]struct{} {
 
 // dropKnownExpiredChunks 是 exclude 策略的兜底过滤：把属于过期文档的分块丢掉。
 //
+// 逐库判断（返工单 P1-2）：**只对本库策略为 exclude 的库**查询并过滤过期分块，
+// 不再「一旦组里有 exclude 库就整组过滤」——那会把同一批混搜里 remind_only /
+// demote 库的过期文档连带误杀。
+//
 // 这里按「候选自带的库归属」逐库查过期清单，因此能覆盖父块水合与 FAQ 相邻问
 // 这类 chunk_id 直查路径——那两条路径根本不经过向量/关键词召回，引擎侧的
 // ExcludeKnowledgeIDs 对它们无效。
@@ -228,6 +287,10 @@ func (s *knowledgeBaseService) dropKnownExpiredChunks(
 			continue
 		}
 		kb := loaded[0]
+		// 只有 exclude 库才过滤：其余两档要么不干预，要么只降权。
+		if types.NormalizeExpiryRetrievalPolicy(kb.ExpiryRetrievalPolicy) != types.ExpiryPolicyExclude {
+			continue
+		}
 		ids, idsErr := s.kgRepo.ListExpiredKnowledgeIDs(ctx, kb.TenantID, kb.ID, now)
 		if idsErr != nil {
 			logger.Warnf(ctx, "expiry policy: expired lookup failed for kb=%s: %v", kb.ID, idsErr)
@@ -284,12 +347,4 @@ func sortSearchResultsByScoreDesc(results []*types.SearchResult) {
 		}
 		return 0
 	})
-}
-
-// expiryPolicyForSearchKB 取主库策略；主库为空时退回 remind_only（零回归）。
-func expiryPolicyForSearchKB(kb *types.KnowledgeBase) types.ExpiryRetrievalPolicy {
-	if kb == nil {
-		return types.ExpiryPolicyRemindOnly
-	}
-	return types.NormalizeExpiryRetrievalPolicy(kb.ExpiryRetrievalPolicy)
 }

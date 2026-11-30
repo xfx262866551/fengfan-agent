@@ -278,15 +278,19 @@ func (s *knowledgeBaseService) HybridSearch(ctx context.Context,
 	recordImageRecallDecision(ctx, "fusion.candidate_selection", "",
 		summarizeImageCandidateCut(chunks, params.MatchCount))
 
-	// 任务177/A88：把过期策略交给结果装配层——exclude 兜底过滤父块/FAQ，
-	// demote 降权并透传 is_expired。这里重新取一次主库只为读策略列；取不到就
-	// 退回 remind_only，保证与任务176 基线完全一致。
-	policy := types.ExpiryPolicyRemindOnly
-	if primary, loadErr := s.repo.GetKnowledgeBaseByIDAndTenant(ctx, id, types.MustTenantIDFromContext(ctx)); loadErr == nil && primary != nil {
-		policy = types.NormalizeExpiryRetrievalPolicy(primary.ExpiryRetrievalPolicy)
+	// 任务177/A88 + 返工 P1-1/P1-2：过期策略按**逐库映射**执行。
+	//
+	// 不能用 GetKnowledgeBaseByIDAndTenant(ctx, id, callerTenant)：库的归属租户
+	// 与调用者租户可以不同（部门员工检索公司库/借调库），带调用者租户查询会
+	// 查不到行并静默退回 remind_only，demote/exclude 就整个失效了。
+	// GetKnowledgeBaseByIDs 与 hybridSearchCandidates 同口径、租户无关，
+	// 授权已在 hybridSearchCandidates 里用 authorizeKBAccessWithTiers 做过。
+	searchKBIDs := params.KnowledgeBaseIDs
+	if len(searchKBIDs) == 0 {
+		searchKBIDs = []string{id}
 	}
 	return s.processSearchResultsWithExpiry(ctx, chunks, params.MatchCount,
-		params.SkipContextEnrichment, policy)
+		params.SkipContextEnrichment, s.expiryPolicyByKB(ctx, searchKBIDs))
 }
 
 // hybridSearchCandidates runs retrieval, fusion and FAQ post-processing for
@@ -634,6 +638,14 @@ func (s *knowledgeBaseService) buildRetrievalParams(
 		}
 	}
 
+	// 任务177/A88 + 返工 P1-2：exclude 策略下把过期文档 ID 交给引擎侧过滤
+	// （召回①向量 ②关键词）。逐库判断：只有自身策略为 exclude 的库才收集，
+	// 避免主库 remind_only 时漏掉副库 exclude，也避免误伤同组 demote 库。
+	// 引擎过滤能省掉带宽与 TopK 名额；父块/FAQ 兜底走 chunk_id 直查，
+	// 引擎侧管不到，那里还有一道 processSearchResults 的兜底门。
+	// 一次算好复用给向量与关键词两份参数（同一批库，不必各查一遍 DB）。
+	expiredIDs := s.expiredKnowledgeIDs(ctx, groupKBs)
+
 	// Add vector retrieval params if supported
 	if retrieveEngine.SupportRetriever(types.VectorRetrieverType) && !params.DisableVectorMatch &&
 		(len(faqVectorKBIDs) > 0 || len(docVectorKBIDs) > 0) {
@@ -643,11 +655,6 @@ func (s *knowledgeBaseService) buildRetrievalParams(
 		if err != nil {
 			return nil, err
 		}
-
-		// 任务177/A88：exclude 策略下把过期文档 ID 交给引擎侧过滤（召回①向量 ②关键词）。
-		// 引擎过滤能省掉带宽与 TopK 名额；父块/FAQ 兜底走 chunk_id 直查，
-		// 引擎侧管不到，那里还有一道 processSearchResults 的兜底门。
-		expiredIDs := s.expiredKnowledgeIDs(ctx, groupKBs, groupExpiryPolicy(groupKBs))
 
 		appendVectorParams := func(kbIDs []string, knowledgeType string) {
 			retrieveParams = append(retrieveParams, types.RetrieveParams{
@@ -691,7 +698,7 @@ func (s *knowledgeBaseService) buildRetrievalParams(
 			KnowledgeIDs:                  params.KnowledgeIDs,
 			TagIDs:                        params.TagIDs,
 			ExcludeGeneratedQuestionKBIDs: generatedQuestionKBIDs(docKeywordKBIDs, questionOffKBIDs),
-			ExcludeKnowledgeIDs:           s.expiredKnowledgeIDs(ctx, groupKBs, groupExpiryPolicy(groupKBs)),
+			ExcludeKnowledgeIDs:           expiredIDs,
 		})
 		logger.Info(ctx, "Keyword retrieval parameters setup completed")
 	}

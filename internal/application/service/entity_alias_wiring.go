@@ -27,12 +27,17 @@ func WireEntityAliasExpansion(
 	kbs.WithEntityAliasExpander(expander)
 	// 任务176b/A87⑤：图谱子图召回默认不接线——由 WireGraphSubgraphRecaller 单独装配。
 	// 保持这里不动，是为了让「开开关但不接图谱」也仍是一个合法状态（176 基线）。
-	// 顺带把真正的层级写门装到词表服务上：CheckWritableForKB 只在具体实现上，
-	// 容器解析不到它作为独立类型，所以在拿到 kbs 的同一处补上。
-	if svcWithGate, ok := expander.(interface {
-		WithKBWriteGate(EntityAliasKBWriteGateSource)
-	}); ok {
-		svcWithGate.WithKBWriteGate(kbs)
+	//
+	// 顺带把真正的层级写门与根租户读取能力装到词表服务上（任务176/177 返工 P1-5）：
+	// CheckWritableForKB 只存在于 *knowledgeBaseService 上，容器解析不到它作为
+	// 独立类型；根租户读取则走 kbs.tenantRepo（同一处装配，省一次 Invoke）。
+	// 这里用**具体类型断言** *EntityAliasService，不再用匿名接口断言——签名漂移时
+	// 匿名断言会静默 false 且零报错（任务174 契约点名过）。
+	if aliasSvc, ok := expander.(*EntityAliasService); ok {
+		aliasSvc.WithKBWriteGate(kbs)
+		if kbs.tenantRepo != nil {
+			aliasSvc.WithRootTenantGetter(kbs.tenantRepo)
+		}
 	}
 	if settings == nil {
 		// 没有设置服务时按默认关闭处理：宁可不开，也不在缺配置的环境里

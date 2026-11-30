@@ -30,7 +30,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useI18n } from 'vue-i18n'
 import {
@@ -93,6 +93,13 @@ async function save() {
 }
 
 onMounted(load)
+
+// 任务176/177 返工（P2-1）：切换知识库时组件实例会被复用，必须重新加载，
+// 否则面板会显示上一个库的策略，管理员一保存就把策略写到别的库上。
+watch(() => props.kbId, () => {
+  policy.value = 'remind_only'
+  load()
+})
 </script>
 
 <style scoped lang="less">

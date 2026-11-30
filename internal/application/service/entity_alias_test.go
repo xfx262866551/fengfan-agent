@@ -88,8 +88,39 @@ func newEntityAliasHarness(t *testing.T) (*EntityAliasService, *gorm.DB, *aliasK
 		kbRepo:    kbStub,
 		writeGate: kbStub,
 		audit:     audit,
+		// 任务176/177 返工（P1-5）：company 作用域必须有根租户才能真正写入。
+		// 未装配时 fail-closed——这正是我们想要的默认行为，所以这里显式装配。
+		rootTenants: newAliasRootTenantStub(1, 11, 12),
 	}
 	return svc, db, kbStub, audit
+}
+
+// aliasRootTenantStub 提供根租户与部门租户表（P1-5 依赖）。
+type aliasRootTenantStub struct {
+	root *types.Tenant
+	byID map[uint64]*types.Tenant
+}
+
+func (s *aliasRootTenantStub) GetCompanyRootTenant(context.Context) (*types.Tenant, error) {
+	return s.root, nil
+}
+
+func (s *aliasRootTenantStub) GetTenantByID(_ context.Context, id uint64) (*types.Tenant, error) {
+	if t, ok := s.byID[id]; ok {
+		return t, nil
+	}
+	return nil, nil
+}
+
+// newAliasRootTenantStub 把 rootID 当公司根租户，其余 ID 作为其子部门。
+func newAliasRootTenantStub(rootID uint64, deptIDs ...uint64) *aliasRootTenantStub {
+	root := &types.Tenant{ID: rootID, Name: "公司根租户"}
+	byID := map[uint64]*types.Tenant{rootID: root}
+	for _, id := range deptIDs {
+		parent := rootID
+		byID[id] = &types.Tenant{ID: id, Name: "部门", ParentID: &parent}
+	}
+	return &aliasRootTenantStub{root: root, byID: byID}
 }
 
 // aliasCallerCtx 构造一个带调用者身份与角色的 ctx（本文件专用命名，

@@ -81,7 +81,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useI18n } from 'vue-i18n'
 import {
@@ -232,6 +232,14 @@ async function remove(row: EntityAlias) {
 }
 
 onMounted(load)
+
+// 任务176/177 返工（P2-1）：切换知识库时组件实例会被复用，必须重新拉取，
+// 否则面板会显示上一个库的旧列表/旧策略，误操作会改到别的库的词表。
+watch(() => props.kbId, () => {
+  rows.value = []
+  editorVisible.value = false
+  load()
+})
 </script>
 
 <style scoped lang="less">
