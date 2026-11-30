@@ -144,13 +144,6 @@ func (s *WikiPortalService) PublishPortal(
 	if err != nil {
 		return nil, err
 	}
-	slug := strings.TrimSpace(in.Slug)
-	if slug == "" {
-		slug = defaultPortalSlug(kb)
-	}
-	if !isValidPortalSlug(slug) {
-		return nil, types.ErrPortalInvalid
-	}
 	access := types.NormalizePortalAccessMode(in.AccessMode)
 
 	existing, err := s.repo.GetByKBID(ctx, kb.ID)
@@ -159,8 +152,17 @@ func (s *WikiPortalService) PublishPortal(
 	}
 	now := time.Now()
 	if existing != nil {
+		// 任务179/A90 返工 P1-2：slug 是门户的对外地址，**一旦发布就不可变**。
+		// 原实现把随机生成的 slug 赋给 existing.Slug，而仓储 Update 不写 slug 列
+		// （避免已散发的链接失效），结果：响应返回新 slug、DB 仍是旧值，
+		// 前端拿新链接去访问就是 404，审计里也记了个假 slug。
+		// 现在：调用方没传 → 保持原 slug；传了且与现值不同 → 显式拒绝，
+		// 绝不出现「内存改了 DB 没改」。
+		requested := strings.TrimSpace(in.Slug)
+		if requested != "" && requested != existing.Slug {
+			return nil, types.ErrPortalInvalid
+		}
 		before := portalAuditSnapshot(existing)
-		existing.Slug = slug
 		existing.Title = strings.TrimSpace(in.Title)
 		existing.Description = strings.TrimSpace(in.Description)
 		existing.AccessMode = access
@@ -172,6 +174,15 @@ func (s *WikiPortalService) PublishPortal(
 		}
 		s.emitAudit(ctx, PortalAuditUpdated, existing, before)
 		return existing, nil
+	}
+
+	// 仅在首次创建时才生成 slug。
+	slug := strings.TrimSpace(in.Slug)
+	if slug == "" {
+		slug = defaultPortalSlug(kb)
+	}
+	if !isValidPortalSlug(slug) {
+		return nil, types.ErrPortalInvalid
 	}
 
 	portal := &types.WikiPortal{
@@ -464,13 +475,33 @@ func (s *WikiPortalService) ResolvePortalAccess(
 		}
 		return &types.PortalContext{Portal: portal, KB: kb, CallerTenantID: caller.TenantID}, nil
 	default: // department_auth
+		// 任务179/A90 返工 P1-3(b)：原实现只认「同租户」，公司管理员切到某部门
+		// 空间访问该部门门户会 403；持未过期借调的跨部门成员同样被拒。现在按
+		// design D4 的三条合法路径放开：本部门活跃成员 / 公司根管理员 /
+		// 经读门验证持有有效授权的借调者。
 		if caller.UserID == "" {
 			return nil, types.ErrPortalForbidden
 		}
-		if caller.TenantID != portal.TenantID {
+		// 防御性：个人库不该有门户；万一数据层被写入，这里直接拒。
+		if kb.Hierarchy == types.KBHierarchyPersonal {
 			return nil, types.ErrPortalForbidden
 		}
-		return &types.PortalContext{Portal: portal, KB: kb, CallerTenantID: caller.TenantID}, nil
+		if caller.TenantID == portal.TenantID {
+			return &types.PortalContext{Portal: portal, KB: kb, CallerTenantID: caller.TenantID}, nil
+		}
+		// 公司根管理员：公司管理员要能审阅任一部门的门户。
+		if root, rootErr := s.companyRoot(ctx); rootErr == nil && root != nil &&
+			caller.TenantID == root.ID {
+			return &types.PortalContext{Portal: portal, KB: kb, CallerTenantID: caller.TenantID}, nil
+		}
+		// 借调者：复用读门（它内部已按 kb_access_grants / 分层门判定读权限，
+		// 且会校验授权是否过期）。这里只借它的结论，不重复实现授权规则。
+		if s.scope != nil {
+			if _, gateErr := s.scope.GetKnowledgeBaseByIDForCaller(ctx, portal.KBID); gateErr == nil {
+				return &types.PortalContext{Portal: portal, KB: kb, CallerTenantID: caller.TenantID}, nil
+			}
+		}
+		return nil, types.ErrPortalForbidden
 	}
 }
 
@@ -489,19 +520,27 @@ func (s *WikiPortalService) tokenMatches(portal *types.WikiPortal, token string)
 
 // tenantFrozen 报告门户所属租户是否已停用。
 //
-// 只看 status 字段：`disabled` 是本仓既有的停用取值（见 SetTenantStatus）。
-// 取不到租户时 fail-open（不冻结）：一次辅助查询失败不应该让所有门户全挂。
+// 任务179/A90 返工 P1-3(d)：**fail-closed**。原实现在租户查不到（已软删部门）
+// 或查询失败时返回「不冻结」，等于把「查不到」当成「健康」——复核实测已删部门
+// 的门户仍可访问。现在：查不到或报错一律视为冻结，宁可多拒一次，也不让已删
+// 部门的门户继续对外。
 func (s *WikiPortalService) tenantFrozen(ctx context.Context, tenantID uint64) (bool, error) {
-	if tenantID == 0 || s.tenants == nil {
-		return false, nil
+	if tenantID == 0 {
+		// 没有归属租户本身就不可信。
+		return true, nil
+	}
+	if s.tenants == nil {
+		// 未装配租户读取能力时无法证明「未停用」，按冻结处理。
+		return true, nil
 	}
 	tenant, err := s.tenants.GetTenantByID(ctx, tenantID)
 	if err != nil {
 		logger.Warnf(ctx, "wiki portal: tenant lookup failed for %d: %v", tenantID, err)
-		return false, nil
+		return true, nil
 	}
 	if tenant == nil {
-		return false, nil
+		logger.Warnf(ctx, "wiki portal: tenant %d not found (soft-deleted?), freezing its portals", tenantID)
+		return true, nil
 	}
 	return strings.EqualFold(tenant.Status, "disabled"), nil
 }
@@ -513,24 +552,29 @@ func (s *WikiPortalService) companyRoot(ctx context.Context) (*types.Tenant, err
 	return s.tenants.GetCompanyRootTenant(ctx)
 }
 
-// belongsToCompany 判断 callerTenant 是否为本公司成员（根租户自身或其子部门）。
+// belongsToCompany 判断 callerTenant 是否为本公司**有效**成员租户。
+//
+// 任务179/A90 返工 P1-3(a)：原实现只看 parent_id 指向根租户，不校验 status。
+// 复核实测：停用 tenant 11 后，lisi@t11 访问公司级 company_auth 门户仍 200。
+// 现在：调用者所属租户必须存在且未停用。
 func (s *WikiPortalService) belongsToCompany(
 	ctx context.Context, callerTenant, rootID uint64,
 ) bool {
-	if callerTenant == 0 || rootID == 0 {
+	if callerTenant == 0 || rootID == 0 || s.tenants == nil {
+		return false
+	}
+	tenant, err := s.tenants.GetTenantByID(ctx, callerTenant)
+	if err != nil || tenant == nil {
+		return false
+	}
+	// 停用的部门不是有效成员——这正是 P1-3(a) 漏掉的那一步。
+	if strings.EqualFold(tenant.Status, "disabled") {
 		return false
 	}
 	if callerTenant == rootID {
 		return true
 	}
-	if s.tenants == nil {
-		return false
-	}
-	tenant, err := s.tenants.GetTenantByID(ctx, callerTenant)
-	if err != nil || tenant == nil || tenant.ParentID == nil {
-		return false
-	}
-	return *tenant.ParentID == rootID
+	return tenant.ParentID != nil && *tenant.ParentID == rootID
 }
 
 // loadKB 按 ID 读库（租户无关）。
@@ -707,35 +751,71 @@ func (s *WikiPortalService) PortalSearch(
 }
 
 // portalSnippet 截取命中位置附近的纯文本片段。
+//
+// 任务179/A90 返工 P1-4：原实现用**字节**偏移（strings.Index 的结果）去切
+// rune 数组或反过来切字节串，中文长正文命中后几乎必切碎多字节 UTF-8 字符，
+// 输出 \ufffd 替换符。现在全程按 []rune 计算位置与窗口，任何窗口边界都落在
+// 完整字符上。
 func portalSnippet(page *types.WikiPage, query string) string {
 	source := page.Summary
 	if strings.TrimSpace(source) == "" {
 		source = page.Content
 	}
 	flat := strings.Join(strings.Fields(source), " ")
-	idx := strings.Index(strings.ToLower(flat), strings.ToLower(query))
-	if idx < 0 {
-		if len([]rune(flat)) <= 120 {
+	runes := []rune(flat)
+	if len(runes) == 0 {
+		return ""
+	}
+
+	// 在 rune 维度上找命中位置：先把查询与正文都转成 rune 再做子串匹配，
+	// 避免「字节下标」与「rune 下标」混用。
+	needle := []rune(strings.ToLower(query))
+	haystackLower := []rune(strings.ToLower(flat))
+	hitAt := runeIndex(haystackLower, needle)
+
+	const windowBefore, windowAfter, maxLen = 40, 80, 120
+	if hitAt < 0 {
+		if len(runes) <= maxLen {
 			return flat
 		}
-		return string([]rune(flat)[:120]) + "…"
+		return string(runes[:maxLen]) + "…"
 	}
-	start := idx - 40
+	start := hitAt - windowBefore
 	if start < 0 {
 		start = 0
 	}
-	end := idx + 80
-	if end > len(flat) {
-		end = len(flat)
+	end := hitAt + len(needle) + windowAfter
+	if end > len(runes) {
+		end = len(runes)
 	}
-	snippet := flat[start:end]
+	snippet := string(runes[start:end])
 	if start > 0 {
 		snippet = "…" + snippet
 	}
-	if end < len(flat) {
+	if end < len(runes) {
 		snippet += "…"
 	}
 	return snippet
+}
+
+// runeIndex 在 rune 切片里找子串，返回 rune 下标（找不到 -1）。
+func runeIndex(haystack, needle []rune) int {
+	if len(needle) == 0 || len(needle) > len(haystack) {
+		return -1
+	}
+	for i := 0; i+len(needle) <= len(haystack); i++ {
+		match := true
+		for j := range needle {
+			if haystack[i+j] != needle[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return i
+		}
+	}
+	return -1
 }
 
 // sortPortalNodes 递归按 sort_order、再按标题排序目录树。

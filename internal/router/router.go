@@ -264,7 +264,8 @@ func NewRouter(params RouterParams) *gin.Engine {
 	// 一律拦成 401，三档门控全部失效。鉴权由服务层 ResolvePortalAccess 按
 	// access_mode 完成（令牌常量时间比对 / 本部门成员 / 本公司成员）。
 	if params.WikiPortalHandler != nil {
-		RegisterPublicPortalRoutes(r.Group("/api/v1"), params.WikiPortalHandler, params.UserService)
+		RegisterPublicPortalRoutes(r.Group("/api/v1"), params.WikiPortalHandler,
+			params.UserService, params.TenantService, params.TenantMemberService)
 	}
 
 	// 认证中间件（任务157/A83：接入用户令牌吊销水位检查）

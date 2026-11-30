@@ -3,8 +3,10 @@ package service
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -27,6 +29,8 @@ import (
 type portalKBStub struct {
 	kbs      map[string]*types.KnowledgeBase
 	writable map[string]bool
+	// borrowable 声明「该库对任意调用者有有效读授权」，用于模拟借调场景。
+	borrowable map[string]bool
 }
 
 func (s *portalKBStub) GetKnowledgeBaseByIDs(
@@ -48,12 +52,24 @@ func (s *portalKBStub) CheckWritableForKB(
 }
 
 func (s *portalKBStub) GetKnowledgeBaseByIDForCaller(
-	_ context.Context, id string,
+	ctx context.Context, id string,
 ) (*types.KnowledgeBase, error) {
-	if kb, ok := s.kbs[id]; ok {
+	// 真实实现的读门（CheckReadableForKB）按调用者判定。测试里按「同租户可读、
+	// 跨部门不可读」模拟，否则 department_auth 的借调分支会把无授权的跨部门
+	// 成员也放行（stub 无条件放行会掩盖真实语义）。
+	kb, ok := s.kbs[id]
+	if !ok {
+		return nil, nil
+	}
+	if s.borrowable[id] {
+		// 显式声明「该库对当前调用者有有效授权」，用于模拟借调场景。
 		return kb, nil
 	}
-	return nil, nil
+	caller := types.CallerFromContext(ctx)
+	if caller.TenantID != 0 && caller.TenantID == kb.TenantID {
+		return kb, nil
+	}
+	return nil, types.ErrPortalForbidden
 }
 
 // portalTenantStub 提供根租户与单租户（含 status）读取。
@@ -122,6 +138,8 @@ func portalHarness(t *testing.T) (*WikiPortalService, *gorm.DB, *portalKBStub, *
 		writable: map[string]bool{
 			"kb-company": true, "kb-dept11": true, "kb-dept12": false, "kb-mine": true,
 		},
+		// 默认无借调：跨部门成员读不到别部门库（与真实读门一致）。
+		borrowable: map[string]bool{},
 	}
 	tenantStub := &portalTenantStub{
 		root: &types.Tenant{ID: 1, Name: "风帆科技"},
@@ -377,6 +395,188 @@ func TestPortalPublishIsIdempotentPerKB(t *testing.T) {
 	var count int64
 	require.NoError(t, db.Model(&types.WikiPortal{}).Count(&count).Error)
 	assert.Equal(t, int64(1), count, "one portal per knowledge base")
+}
+
+// A90 返工 P1-2：已发布门户不传 slug 连续更新，slug 必须保持不变。
+//
+// 原实现每次更新都重新生成随机 slug 并赋给 existing.Slug，但仓储 Update 不写
+// slug 列 → 响应返回新 slug、DB 仍是旧值，前端拿新链接访问 404，审计也记了假
+// slug。这条测试同时锁「返回值」与「DB 值」一致，并验证旧 slug 仍可访问。
+func TestPortalUpdateKeepsSlugStable(t *testing.T) {
+	svc, db, _, _, _ := portalHarness(t)
+	admin := portalCallerCtx(11, "user-dept11-admin", types.TenantRoleAdmin)
+
+	created, err := svc.PublishPortal(admin, types.PortalPublishInput{KBID: "kb-dept11", Title: "初版"})
+	require.NoError(t, err)
+	originalSlug := created.Slug
+	require.NotEmpty(t, originalSlug)
+
+	// 连续两次只改标题/模式，不传 slug。
+	updated1, err := svc.PublishPortal(admin, types.PortalPublishInput{
+		KBID: "kb-dept11", Title: "第二版", AccessMode: types.PortalAccessCompany,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, originalSlug, updated1.Slug, "updating without a slug must keep the original one")
+
+	updated2, err := svc.PublishPortal(admin, types.PortalPublishInput{
+		KBID: "kb-dept11", Title: "第三版", AccessMode: types.PortalAccessDepartment,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, originalSlug, updated2.Slug)
+
+	// DB 里的 slug 必须与返回值一致（这正是原 bug 的核心：内存改了 DB 没改）。
+	var stored types.WikiPortal
+	require.NoError(t, db.Where("kb_id = ?", "kb-dept11").First(&stored).Error)
+	assert.Equal(t, originalSlug, stored.Slug, "persisted slug must match the one returned to the client")
+
+	// 用原 slug 仍能正常解析（链接没断）。
+	viewer := portalCallerCtx(11, "user-lisi", types.TenantRoleViewer)
+	resolved, err := svc.ResolvePortalAccess(viewer, originalSlug, "")
+	require.NoError(t, err, "the original portal link must keep working after updates")
+	assert.Equal(t, "kb-dept11", resolved.Portal.KBID)
+
+	// 显式传入不同的 slug 必须被拒——不允许「改名」这种破坏已散发链接的操作。
+	_, err = svc.PublishPortal(admin, types.PortalPublishInput{
+		KBID: "kb-dept11", Slug: "another-slug", Title: "改名尝试",
+	})
+	require.Error(t, err, "changing the slug of a published portal must be rejected")
+	assert.True(t, errors.Is(err, types.ErrPortalInvalid), "got %v", err)
+}
+
+// A90 返工 P1-3(a)：停用部门成员访问公司级 company_auth 门户必须 403。
+//
+// 原 belongsToCompany 只看 parent_id，不看 status——复核实测停用 tenant 11 后
+// lisi@t11 访问公司级门户仍 200。
+func TestPortalDisabledDepartmentMemberRejectedOnCompanyPortal(t *testing.T) {
+	svc, _, _, tenants, _ := portalHarness(t)
+	portal, err := svc.PublishPortal(portalCallerCtx(1, "user-root-owner", types.TenantRoleOwner),
+		types.PortalPublishInput{KBID: "kb-company", Title: "公司门户",
+			AccessMode: types.PortalAccessCompany})
+	require.NoError(t, err)
+
+	// 停用前：部门成员属于本公司，可读。
+	lisi := portalCallerCtx(11, "user-lisi", types.TenantRoleViewer)
+	_, err = svc.ResolvePortalAccess(lisi, portal.Slug, "")
+	require.NoError(t, err)
+
+	// 停用该部门：同一请求必须 403（他不再是「有效成员」）。
+	tenants.byID[11].Status = "disabled"
+	_, err = svc.ResolvePortalAccess(lisi, portal.Slug, "")
+	require.Error(t, err, "a disabled department member must not read a company portal")
+	assert.True(t, errors.Is(err, types.ErrPortalForbidden), "got %v", err)
+
+	// 根租户成员不受影响。
+	_, err = svc.ResolvePortalAccess(portalCallerCtx(1, "user-root", types.TenantRoleViewer), portal.Slug, "")
+	assert.NoError(t, err)
+}
+
+// A90 返工 P1-3(d)：租户缺失（已软删部门）时门户必须冻结，而不是 fail-open。
+func TestPortalFrozenWhenTenantMissing(t *testing.T) {
+	svc, _, _, tenants, _ := portalHarness(t)
+	portal, err := svc.PublishPortal(portalCallerCtx(11, "user-dept11-admin", types.TenantRoleAdmin),
+		types.PortalPublishInput{KBID: "kb-dept11", Title: "研发部门户"})
+	require.NoError(t, err)
+
+	// 模拟部门被软删：GetTenantByID 返回 nil。
+	delete(tenants.byID, 11)
+	_, err = svc.ResolvePortalAccess(portalCallerCtx(11, "user-lisi", types.TenantRoleViewer), portal.Slug, "")
+	require.Error(t, err, "a missing tenant must freeze its portals (fail-closed)")
+	assert.True(t, errors.Is(err, types.ErrPortalFrozen), "got %v", err)
+}
+
+// A90 返工 P1-3(b)：department_auth 必须允许公司根管理员与合法借调者。
+func TestPortalDepartmentAuthAllowsRootAdminAndBorrower(t *testing.T) {
+	svc, _, kbStub, _, _ := portalHarness(t)
+	portal, err := svc.PublishPortal(portalCallerCtx(11, "user-dept11-admin", types.TenantRoleAdmin),
+		types.PortalPublishInput{KBID: "kb-dept11", Title: "研发部门户",
+			AccessMode: types.PortalAccessDepartment})
+	require.NoError(t, err)
+
+	// 公司根管理员：可审阅任一部门门户。
+	_, err = svc.ResolvePortalAccess(portalCallerCtx(1, "user-root-admin", types.TenantRoleAdmin), portal.Slug, "")
+	assert.NoError(t, err, "the company root admin must be able to read a department portal")
+
+	// 无借调的跨部门成员：拒。
+	_, err = svc.ResolvePortalAccess(portalCallerCtx(12, "user-market", types.TenantRoleViewer), portal.Slug, "")
+	require.Error(t, err, "a cross-department member without a grant must be rejected")
+	assert.True(t, errors.Is(err, types.ErrPortalForbidden), "got %v", err)
+
+	// 合法借调者：读门放行（等价于持有未过期 kb_access_grants），必须 200。
+	// 这是 P1-3(b) 的另一半——原来跨部门一律 403，把有效借调也挡了。
+	kbStub.borrowable["kb-dept11"] = true
+	_, err = svc.ResolvePortalAccess(portalCallerCtx(12, "user-borrowed", types.TenantRoleViewer), portal.Slug, "")
+	assert.NoError(t, err, "a member with a valid borrow grant must be able to read the portal")
+}
+
+// A90 返工 P1-3(b) 防御性：个人库即便被写入门户行，也必须拒绝访问。
+func TestPortalPersonalKBAlwaysForbiddenOnAccess(t *testing.T) {
+	svc, db, _, _, _ := portalHarness(t)
+	// 绕过 PublishPortal 直接落一行（模拟数据层被误写）。
+	require.NoError(t, db.Create(&types.WikiPortal{
+		ID: "p-personal", KBID: "kb-mine", TenantID: 11, Slug: "kb-personal-leak",
+		AccessMode: types.PortalAccessDepartment, Status: types.PortalStatusPublished,
+	}).Error)
+
+	_, err := svc.ResolvePortalAccess(portalCallerCtx(11, "user-me", types.TenantRoleContributor),
+		"kb-personal-leak", "")
+	require.Error(t, err, "a personal KB portal row must never be readable")
+	assert.True(t, errors.Is(err, types.ErrPortalForbidden), "got %v", err)
+}
+
+// A90 返工 P1-4：中文长正文检索片段必须是合法 UTF-8，不含替换符。
+func TestPortalSearchChineseSnippetIsValidUTF8(t *testing.T) {
+	long := strings.Repeat("公司行政管理制度规定员工应当遵守考勤纪律并按月提交工时报表，", 8) +
+		"差旅报销需要提前三个工作日提交申请并附上发票原件。"
+	pages := &portalPageStub{pages: map[string][]*types.WikiPage{
+		"kb-cn": {{
+			Slug: "guides/travel-policy", Title: "差旅报销规定",
+			PageType: "entity", Summary: long, Content: long,
+		}},
+	}}
+	svc := &WikiPortalService{pages: pages}
+	portalCtx := &types.PortalContext{Portal: &types.WikiPortal{KBID: "kb-cn"}}
+
+	hits, err := svc.PortalSearch(context.Background(), portalCtx, "差旅报销", 10)
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+	snippet := hits[0].Snippet
+	assert.True(t, utf8.ValidString(snippet), "snippet must be valid UTF-8")
+	assert.NotContains(t, snippet, "\ufffd", "snippet must not contain the replacement character")
+	assert.Contains(t, snippet, "差旅报销", "snippet must contain the matched phrase")
+	// 命中在长文（>80 中文字）中部，窗口必须真的被截断。
+	assert.Contains(t, snippet, "…", "a match deep inside long text must be windowed")
+
+	// 非命中也应该能安全截断（走 maxLen 分支）。
+	shortHit, err := svc.PortalSearch(context.Background(), portalCtx, "考勤纪律", 10)
+	require.NoError(t, err)
+	if len(shortHit) > 0 {
+		assert.True(t, utf8.ValidString(shortHit[0].Snippet))
+		assert.NotContains(t, shortHit[0].Snippet, "\ufffd")
+	}
+}
+
+// A90 返工 P1-4：层级 slug（含 /）的单页必须能读到。
+func TestPortalPageWithNestedSlug(t *testing.T) {
+	svc, _, _, _, _ := portalHarness(t)
+	// 在 stub 里加一篇层级 slug 页面。
+	pages := svc.pages.(*portalPageStub)
+	pages.pages["kb-dept11"] = append(pages.pages["kb-dept11"], &types.WikiPage{
+		Slug: "guides/travel-policy", Title: "差旅政策", PageType: "entity",
+		Summary: "差旅报销标准", Content: "高铁二等座，住宿 500 元上限",
+	})
+
+	portal, err := svc.PublishPortal(portalCallerCtx(11, "user-dept11-admin", types.TenantRoleAdmin),
+		types.PortalPublishInput{KBID: "kb-dept11", Title: "研发部门户"})
+	require.NoError(t, err)
+
+	viewer := portalCallerCtx(11, "user-lisi", types.TenantRoleViewer)
+	resolved, err := svc.ResolvePortalAccess(viewer, portal.Slug, "")
+	require.NoError(t, err)
+
+	page, err := svc.PortalPage(context.Background(), resolved, "guides/travel-policy")
+	require.NoError(t, err, "a hierarchical slug must resolve to its page")
+	assert.Equal(t, "差旅政策", page.Title)
+	assert.Contains(t, page.Content, "500 元")
 }
 
 // A90：审计必须覆盖发布/更新/下线/令牌四个动作。

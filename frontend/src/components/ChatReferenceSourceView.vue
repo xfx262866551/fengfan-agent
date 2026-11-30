@@ -23,7 +23,7 @@
         <template #icon><t-icon name="location" /></template>
       </t-button>
       <a
-        v-if="documentHref"
+        v-if="documentHref && mode !== 'forbidden'"
         class="reference-source__open"
         :href="documentHref"
         target="_blank"

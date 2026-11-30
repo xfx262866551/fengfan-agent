@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/application/service"
@@ -328,7 +329,10 @@ func (h *WikiPortalHandler) PublicPortalPage(c *gin.Context) {
 	if portalCtx == nil {
 		return
 	}
-	view, err := h.service.PortalPage(c.Request.Context(), portalCtx, c.Param("page_slug"))
+	// 任务179/A90 返工 P1-4：路由用通配段接收层级 slug（guides/travel-policy），
+	// gin 会把前导 "/" 一起放进参数，这里 TrimPrefix 还原成裸 slug。
+	pageSlug := strings.TrimPrefix(c.Param("page_slug"), "/")
+	view, err := h.service.PortalPage(c.Request.Context(), portalCtx, pageSlug)
 	if err != nil {
 		h.writePortalError(c, err)
 		return

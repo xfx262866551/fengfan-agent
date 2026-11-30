@@ -31,8 +31,7 @@
               </button>
             </div>
             <nav class="portal-view__tree" :aria-label="$t('portal.catalog')">
-              <portal-catalog :nodes="meta.catalog" :active="activeSlug" @open="openPage" />
-            </nav>
+              <portal-catalog :nodes="meta.catalog" :active="activeSlug" @open="openPage" />            </nav>
           </aside>
 
           <main class="portal-view__page">
@@ -195,11 +194,15 @@ onMounted(async () => {
 
 watch(
   () => [route.params.slug, route.params.pageSlug, route.query.token],
-  async ([nextSlug, nextPage], [prevSlug]) => {
-    if (nextSlug !== prevSlug) {
+  async ([nextSlug, nextPage, nextToken], [prevSlug, prevPage, prevToken]) => {
+    // 任务179/A90 返工 P2-1：令牌变化也要重新取数据——切令牌后目录与正文
+    // 可能落在不同的可见集合里；只比 slug 会让页面停留在上一份令牌的结果上。
+    if (nextSlug !== prevSlug || nextToken !== prevToken) {
       await loadMeta()
     }
-    if (!denied.value && nextPage) await loadPage(String(nextPage))
+    if (!denied.value && (nextPage !== prevPage || nextToken !== prevToken) && nextPage) {
+      await loadPage(String(nextPage))
+    }
   },
 )
 </script>

@@ -59,7 +59,9 @@ const router = createRouter({
     // requiresAuth: false —— scoped_token 档的访问者没有登录态；
     // 门控由服务端按 access_mode 完成（company/department 档无登录态会被拒）。
     {
-      path: "/portal/:slug/pages/:pageSlug",
+      // 任务179/A90 返工 P1-4：既有 Wiki 页支持含 "/" 的层级 slug
+      // （如 guides/travel-policy），单段参数会让这类页面路由不匹配。
+      path: "/portal/:slug/pages/:pageSlug(.*)",
       name: "portalPage",
       component: () => import("../views/knowledge/PortalView.vue"),
       meta: { requiresAuth: false, requiresInit: false }

@@ -59,7 +59,9 @@
             :disabled="!editable" @click="revoke">
             {{ $t('portalSettings.revoke') }}
           </t-button>
-          <t-button theme="default" variant="outline" :disabled="!editable" @click="rotateToken">
+          <!-- 任务179/A90 返工 P2-2：未发布时没有门户可签发令牌，隐藏按钮
+               避免点击落到 404。 -->
+          <t-button v-if="portal" theme="default" variant="outline" :disabled="!editable" @click="rotateToken">
             {{ portal?.has_token ? $t('portalSettings.rotateToken') : $t('portalSettings.issueToken') }}
           </t-button>
           <t-button v-if="portal?.has_token" theme="danger" variant="outline" :disabled="!editable" @click="revokeToken">
@@ -132,6 +134,12 @@ const portalHref = computed(() =>
 
 async function load() {
   if (!props.kbId) return
+  // 任务179/A90 返工 P2-2：个人库根本没有门户，不必发一次注定 403 的请求。
+  if (!canPublish.value) {
+    portal.value = null
+    loading.value = false
+    return
+  }
   loading.value = true
   try {
     const res = await getPortal(props.kbId)

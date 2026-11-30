@@ -441,6 +441,11 @@ test('enterprise components contain no dead literal t() or $t() keys across all 
     'views/settings/PersonalSkillSettings.vue',
     // 任务176/A87：知识库实体别名词表管理面板。
     'views/knowledge/EntityAliasSettings.vue',
+    // 任务179/A90 返工 P1-1：门户管理面板与公开门户页。这两页曾把
+    // portalSettings/portal 误嵌进 chat 下，生产产物全量显示原始键名；
+    // 列入审计后由本测试永久锁死（key 必须在 6 个语言包顶层真实存在）。
+    'views/knowledge/PortalSettings.vue',
+    'views/knowledge/PortalView.vue',
   ]
   const literalKeyRe = /(?:\$t|i18n\.global\.t|(?<![.\w])t)\(\s*['"]([a-zA-Z0-9_.-]+)['"]/g
   const failures: string[] = []

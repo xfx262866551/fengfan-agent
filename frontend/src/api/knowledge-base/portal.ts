@@ -128,8 +128,16 @@ export function fetchPortalMeta(slug: string, token?: string) {
 
 /** 公开面：门户单页。 */
 export function fetchPortalPage(slug: string, pageSlug: string, token?: string) {
+  // 任务179/A90 返工 P1-4：页面 slug 可能是层级路径（guides/travel-policy），
+  // 整体 encodeURIComponent 会把 "/" 编成 %2F 而服务端通配路由按路径段匹配，
+  // 需要逐段编码后重新用 "/" 连接。
+  const encodedPage = String(pageSlug || '')
+    .split('/')
+    .filter((segment) => segment !== '')
+    .map(encodeURIComponent)
+    .join('/')
   return getPortalRequest<{ success?: boolean; data: PortalPageView }>(
-    `/api/v1/portal/${encodeURIComponent(slug)}/pages/${encodeURIComponent(pageSlug)}`,
+    `/api/v1/portal/${encodeURIComponent(slug)}/pages/${encodedPage}`,
     token,
   )
 }
