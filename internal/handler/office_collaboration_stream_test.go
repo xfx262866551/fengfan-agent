@@ -67,6 +67,14 @@ func (s *sseTestPresenceService) Timeline(
 	return &types.OfficeMemberTimeline{}, nil
 }
 
+// AISeatActivity 是任务187/A98 新增的端口方法：SSE 测试不涉及 AI 工位，
+// 返回空摘要即可（端口必须完整实现，否则 handler 装配编译不过）。
+func (s *sseTestPresenceService) AISeatActivity(
+	context.Context, *service.OfficeScope, string,
+) (*types.OfficeAIRunSummary, error) {
+	return &types.OfficeAIRunSummary{}, nil
+}
+
 func (s *sseTestPresenceService) setItems(items []*types.PresenceItem) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

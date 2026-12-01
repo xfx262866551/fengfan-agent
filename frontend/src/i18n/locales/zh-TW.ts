@@ -10628,6 +10628,7 @@ export default {
       pendingDirective: '待確認批示',
       acknowledged: '已回饋',
       workingFallback: '正在推進中',
+      offlineStandby: '離線 · 螢幕休眠',
       funTitle: '休息一下',
       business: {
         standby: '待命中',
@@ -10658,6 +10659,31 @@ export default {
       overflowBadge: '共 {count} 人',
       emptyCampus: '暫無部門空間',
       signSubtitle: '{working} 人工作中 / 共 {total} 人',
+    },
+    aiOffice: {
+      successCount: '成功',
+      failedCount: '失敗',
+      runningCount: '執行中',
+      recentTitle: '近 {days} 日（已脫敏）',
+      loading: '正在載入執行記錄…',
+      empty: '這段時間沒有執行記錄',
+      loadFailed: '執行摘要載入失敗',
+      forbidden: '無權查看該 AI 數字員工工位',
+      duration: '{ms} 毫秒',
+      outcome: {
+        success: '成功',
+        failed: '失敗',
+        running: '執行中',
+        pending: '排隊中',
+        cancelled: '已取消',
+        timeout: '逾時',
+        unknown: '未知',
+      },
+      activity: {
+        agentChat: '共享智能體完成一輪任務',
+        agentRunning: '共享智能體正在執行',
+        automationRun: '定時自動化執行',
+      },
     },
     plan: {
       empty: '目前範圍沒有員工',
@@ -10708,6 +10734,7 @@ export default {
         kindAutomation: '定時自動化',
         department: '所屬部門：{dept}',
         comingSoon: '完整的 AI 執行紀錄抽屜將於後續版本提供；目前僅顯示即時執行狀態。',
+      privacy: '此處僅展示脫敏的執行中繼資料，不會顯示提示詞、原始問答或個人知識庫內容。',
       },
       batchConfirm: '確認批次下達',
       types: {

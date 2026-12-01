@@ -469,7 +469,7 @@ def main() -> int:
                 ("service(skills)", 'go test -tags sqlite_fts5 ./internal/application/service -run "TestUpgradeKeepsThePreviousVersionServingWhileItRuns|TestFailedUpgradeLeavesThePreviousVersionServing|TestFirstInstallServesNothingUntilItIsReady|TestAgentBrowserSkill|TestBuiltin|TestOfficeSkills|TestStage5" -count=1'),
                 ("repository", 'go test -tags sqlite_fts5 -race ./internal/application/repository -run "TestGetPreviousRun|TestKnowledgeBase_VectorStoreID|TestCountByVectorStoreID|TestListModelUsages_KnowledgeBase|TestCountByModelID_KnowledgeBase|TestQuestionModelUsageBlocksDeletionUntilUnbound|TestCreateWikiPageRequiresActiveKnowledgeBase|TestPool|TestEmbeddingPool|TestGetDefaultPool|TestBudgetQuota|TestExpiryRepo|TestZeroHitDocs|TestAuditLogRepositoryDeleteOlderThanForTenants|TestLLMUsageAndOpsStatsCacheTelemetry|TestCountByModelID_CustomAgent|TestListModelUsages_CustomAgent|TestTenantMemberRepositoryUpdateProfile" -count=1'),
                 ("retriever/postgres(-race)", 'go test -tags sqlite_fts5 -race ./internal/application/repository/retriever/postgres -run "TestBuildKeywordsCTE|TestCleanKeywordsQueryForBM25" -count=1'),
-                ("handler", 'go test -tags sqlite_fts5 -race ./internal/handler -run "TestDeploymentCapabilityKeysMatchFrontend|TestBatchDownloadKnowledge|TestPool|TestCheckStorageEngine|TestUpdateTenantKV|TestListParserEngines|TestBudgetQuota|TestSecurityWatermark|TestAuditLogExport|TestIMApprovalCallbackHTTPZeroTrustStatuses|TestHealthOverviewHandlerRBACAndProbe|TestPersonalSkillHandler|TestListSkillsStillListsBuiltinAndPersonalWithoutSandboxConfig|TestCreateAgentHandler|TestUpdateAgentHandler|TestPatchAgentHandler|TestPresenceStream|TestMemberTimeline|TestOfficeConfig|TestTenantMember_UpdateProfile" -count=1'),
+                ("handler", 'go test -tags sqlite_fts5 -race ./internal/handler -run "TestDeploymentCapabilityKeysMatchFrontend|TestBatchDownloadKnowledge|TestPool|TestCheckStorageEngine|TestUpdateTenantKV|TestListParserEngines|TestBudgetQuota|TestSecurityWatermark|TestAuditLogExport|TestIMApprovalCallbackHTTPZeroTrustStatuses|TestHealthOverviewHandlerRBACAndProbe|TestPersonalSkillHandler|TestListSkillsStillListsBuiltinAndPersonalWithoutSandboxConfig|TestCreateAgentHandler|TestUpdateAgentHandler|TestPatchAgentHandler|TestPresenceStream|TestMemberTimeline|TestOfficeConfig|TestTenantMember_UpdateProfile|TestAISeatActivity|TestParseAISeatUserID" -count=1'),
                 ("handler/session", 'go test -tags sqlite_fts5 ./internal/handler/session -run "TestParseQARequestClearsClientSummaryModelID|TestUploadTemporaryDocument|TestAttachmentProcessor" -count=1'),
                 ("database", 'go test -tags sqlite_fts5 ./internal/database/... -count=1'),
                 ("types", 'go test -tags sqlite_fts5 ./internal/types -run "TestAgentTypePreset" -count=1'),
@@ -578,6 +578,10 @@ def main() -> int:
             "src/components/office3d/officeCanvasColor.test.ts",
             "src/components/office3d/officeBeaconDisposal.test.ts",
             "src/components/office3d/officeCampusScene.test.ts",
+            # 任务187/A98：3D 品牌规范化、8 类岗位道具映射、AI 工位/离线态守卫。
+            "src/components/office3d/officeBrand.test.ts",
+            "src/components/office3d/officeJobProps.test.ts",
+            "src/components/office3d/officeAISeatVisual.test.ts",
         ]
         for glob_pat in ["AgentStreamDisplay.*.test.*"]:
             for m in sorted((fe_dir / "src" / "views" / "chat" / "components").glob(glob_pat)):

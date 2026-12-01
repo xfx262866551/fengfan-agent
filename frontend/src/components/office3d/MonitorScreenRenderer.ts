@@ -49,6 +49,8 @@ export interface MonitorScreenState {
   jobCategory?: string
   /** 在线态：working / idle / offline（任务186/187 离线态区分）。 */
   onlineState?: 'working' | 'idle' | 'offline' | string
+  /** 人机类型（任务187：AI 工位用独立造型与铭牌角标）。 */
+  seatKind?: 'human' | 'ai_agent' | 'ai_automation' | string
   /** 待确认批示刚送达时置为 true，屏保翻绿反馈也在这一位。 */
   acknowledged?: boolean
 }
@@ -81,6 +83,12 @@ export interface MonitorTextProvider {
   acknowledged: string
   /** 「工作中」的人没主题时用的兜底摘要。 */
   workingFallback: string
+  /** 任务187/A98：公司名（屏保徽标下方）。 */
+  companyName?: string
+  /** 任务187/A98：企业主色（屏保光条与徽标；必须是已校验的 #rrggbb）。 */
+  accentColor?: string
+  /** 任务187/A98：离线态屏保文案（熄屏微光）。 */
+  offlineStandby?: string
 }
 
 const COLORS = {
@@ -253,6 +261,21 @@ function drawBusinessScreen(
   ctx.fillStyle = gradient
   ctx.fillRect(0, 0, width, height)
 
+  // 任务187/A98：企业主色光条 + 公司名（商务待机联动品牌）。
+  const accent = text.accentColor || '#0052d9'
+  ctx.fillStyle = accent
+  ctx.fillRect(0, 0, width, 4)
+  ctx.globalAlpha = 0.6
+  ctx.fillRect(0, height - 3, width * 0.6, 3)
+  ctx.globalAlpha = 1
+  if (text.companyName) {
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'alphabetic'
+    ctx.fillStyle = 'rgba(226,238,248,0.72)'
+    ctx.font = '500 20px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
+    ctx.fillText(text.companyName, 24, 34)
+  }
+
   const hh = String(now.getHours()).padStart(2, '0')
   const mm = String(now.getMinutes()).padStart(2, '0')
   ctx.fillStyle = COLORS.text
@@ -347,6 +370,41 @@ function drawWorkingScreen(
 }
 
 /**
+ * 画离线熄屏屏保（任务187/A98）。
+ *
+ * 与在线 idle 的区别必须一眼可辨：
+ *   - 底色近黑（#12161a → #0b0e11），而不是深蓝玻璃；
+ *   - 只有极低亮度的微光横线（模拟断电后的余辉）；
+ *   - 中央一行浅灰「离线」文案；**不画时钟、不画屏保插画**。
+ */
+function drawOfflineScreen(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  text: MonitorTextProvider,
+) {
+  const gradient = ctx.createLinearGradient(0, 0, width, height)
+  gradient.addColorStop(0, '#14181c')
+  gradient.addColorStop(1, '#0a0d10')
+  ctx.fillStyle = gradient
+  ctx.fillRect(0, 0, width, height)
+
+  // 余辉：一条极淡的水平光带
+  const glow = ctx.createLinearGradient(0, height * 0.42, 0, height * 0.58)
+  glow.addColorStop(0, 'rgba(150,170,185,0)')
+  glow.addColorStop(0.5, 'rgba(150,170,185,0.10)')
+  glow.addColorStop(1, 'rgba(150,170,185,0)')
+  ctx.fillStyle = glow
+  ctx.fillRect(0, height * 0.42, width, height * 0.16)
+
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillStyle = 'rgba(168,180,190,0.62)'
+  ctx.font = '500 26px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
+  ctx.fillText(text.offlineStandby || text.idleStandby, width / 2, height / 2)
+}
+
+/**
  * 创建一台显示器的屏幕渲染器。
  *
  * 注意 canvas 用 **offscreen 语义**：它从不插进 DOM，只作为 CanvasTexture 的源。
@@ -398,6 +456,14 @@ export function createMonitorScreen(
     const tone = statusTone(current)
     const idle = tone === 'idle'
     ctx.clearRect(0, 0, canvas.width, canvas.height)
+
+    // 任务187/A98：离线员工 = 熄屏微光待机（与在线 idle 的亮屏屏保明确区分）。
+    if (current.onlineState === 'offline') {
+      drawOfflineScreen(ctx, canvas.width, canvas.height, text)
+      texture.needsUpdate = true
+      lastFingerprint = fingerprintOf(current)
+      return
+    }
 
     if (idle) {
       if (currentStyle === 'business') {
@@ -452,7 +518,8 @@ export function createMonitorScreen(
       //   - 非空闲：屏幕是静态看板，永远不重画。
       const tone = statusTone(current)
       const idle = tone === 'idle' || current.status === 'idle'
-      if (!idle) return
+      // 离线熄屏是静态画面：不参与屏保节拍重绘（省一次 GPU 上传）。
+      if (!idle || current.onlineState === 'offline') return
       if (now - lastDrawAt < IDLE_SAVER_TICK_MS) return
       draw(now)
     },

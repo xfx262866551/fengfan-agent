@@ -10633,6 +10633,7 @@ export default {
       pendingDirective: '지시 확인 대기',
       acknowledged: '회신 완료',
       workingFallback: '진행 중',
+      offlineStandby: '오프라인 · 화면 절전',
       funTitle: '잠깐 쉬기',
       business: {
         standby: '대기 중',
@@ -10663,6 +10664,31 @@ export default {
       overflowBadge: '총 {count}명',
       emptyCampus: '부서 공간이 없습니다',
       signSubtitle: '{working}명 작업 중 / 총 {total}명',
+    },
+    aiOffice: {
+      successCount: '성공',
+      failedCount: '실패',
+      runningCount: '실행 중',
+      recentTitle: '최근 {days}일 (비식별화)',
+      loading: '실행 기록을 불러오는 중…',
+      empty: '이 기간에 실행 기록이 없습니다',
+      loadFailed: '실행 요약을 불러오지 못했습니다',
+      forbidden: '이 AI 워크스테이션을 볼 권한이 없습니다',
+      duration: '{ms}ms',
+      outcome: {
+        success: '성공',
+        failed: '실패',
+        running: '실행 중',
+        pending: '대기 중',
+        cancelled: '취소됨',
+        timeout: '시간 초과',
+        unknown: '알 수 없음',
+      },
+      activity: {
+        agentChat: '공유 에이전트가 한 턴을 완료함',
+        agentRunning: '공유 에이전트가 실행 중',
+        automationRun: '예약 자동화 실행',
+      },
     },
     plan: {
       empty: '이 범위에 직원이 없습니다',
@@ -10713,6 +10739,7 @@ export default {
         kindAutomation: '예약 자동화',
         department: '소속 부서: {dept}',
         comingSoon: '전체 AI 실행 기록 서랍은 이후 버전에서 제공됩니다. 지금은 실시간 실행 상태만 표시합니다.',
+      privacy: '비식별화된 실행 메타데이터만 표시되며 프롬프트·원본 질의응답·개인 지식베이스는 노출되지 않습니다.',
       },
       batchConfirm: '전체에게 보내기',
       types: {

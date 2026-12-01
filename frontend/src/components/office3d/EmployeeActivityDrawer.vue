@@ -9,7 +9,7 @@
     @close="emit('update:visible', false)"
   >
     <div class="emp-drawer">
-      <!-- AI 数字员工工位：只读占位（完整 AI 抽屉归任务 187） -->
+      <!-- AI 数字员工工位：只读脱敏运行抽屉（任务187/A98） -->
       <section v-if="isAISeat" class="emp-drawer__block">
         <t-alert theme="info" :message="t('officeCollaboration.drawer.aiSeat.notice')" />
         <div v-if="current" class="emp-drawer__current" :class="`is-${currentTone}`">
@@ -23,7 +23,51 @@
             {{ t('officeCollaboration.drawer.aiSeat.department', { dept: current.dept_name || '—' }) }}
           </p>
         </div>
-        <p class="emp-drawer__muted">{{ t('officeCollaboration.drawer.aiSeat.comingSoon') }}</p>
+
+        <!-- 近 7 日成功/失败/AI 运行计数（脱敏元数据） -->
+        <div class="emp-drawer__ai-counters">
+          <div class="emp-drawer__ai-counter is-success">
+            <strong>{{ aiActivity?.success_count ?? 0 }}</strong>
+            <span>{{ t('officeCollaboration.aiOffice.successCount') }}</span>
+          </div>
+          <div class="emp-drawer__ai-counter is-failed">
+            <strong>{{ aiActivity?.failed_count ?? 0 }}</strong>
+            <span>{{ t('officeCollaboration.aiOffice.failedCount') }}</span>
+          </div>
+          <div class="emp-drawer__ai-counter is-running">
+            <strong>{{ aiActivity?.running_count ?? 0 }}</strong>
+            <span>{{ t('officeCollaboration.aiOffice.runningCount') }}</span>
+          </div>
+        </div>
+
+        <h4 class="emp-drawer__section-title">
+          {{ t('officeCollaboration.aiOffice.recentTitle', { days: aiActivity?.window_days ?? 7 }) }}
+        </h4>
+        <p v-if="aiActivityLoading" class="emp-drawer__muted">
+          {{ t('officeCollaboration.aiOffice.loading') }}
+        </p>
+        <p v-else-if="aiActivityError" class="emp-drawer__muted">{{ aiActivityError }}</p>
+        <p v-else-if="!aiActivities.length" class="emp-drawer__muted">
+          {{ t('officeCollaboration.aiOffice.empty') }}
+        </p>
+        <ul v-else class="emp-drawer__timeline">
+          <li v-for="activity in aiActivities" :key="activity.id" class="emp-drawer__event">
+            <span class="emp-drawer__dot" :class="`is-${aiOutcomeTone(activity.outcome)}`"></span>
+            <span class="emp-drawer__event-body">
+              <span class="emp-drawer__event-label">{{ t(activity.label) }}</span>
+              <span class="emp-drawer__event-meta">
+                {{ formatAiTime(activity.at) }}
+                <template v-if="activity.duration_ms > 0">
+                  · {{ t('officeCollaboration.aiOffice.duration', { ms: activity.duration_ms }) }}
+                </template>
+              </span>
+            </span>
+            <span class="emp-drawer__event-outcome" :class="`is-${aiOutcomeTone(activity.outcome)}`">
+              {{ t(`officeCollaboration.aiOffice.outcome.${activity.outcome}`) }}
+            </span>
+          </li>
+        </ul>
+        <p class="emp-drawer__muted">{{ t('officeCollaboration.drawer.aiSeat.privacy') }}</p>
       </section>
 
       <!-- 以下为人类员工的完整协同抽屉 -->
@@ -277,10 +321,13 @@ import { MessagePlugin } from 'tdesign-vue-next'
 
 import {
   canReplyToDirective,
+  getOfficeAISeatActivity,
   listDirectives,
   MAX_BATCH_DIRECTIVE_TARGETS,
   type DirectiveEvent,
   type DirectiveType,
+  type OfficeAISeatActivity,
+  type OfficeAIOutcome,
   type SupervisorDirective,
 } from '@/api/officeCollaboration'
 import { useOfficeCollaborationStore } from '@/stores/officeCollaboration'
@@ -456,12 +503,13 @@ function canCompleteDirective(d: SupervisorDirective): boolean {
 /** 拉取抽屉所需的全部数据（时间轴 + 该员工的往来指令）。 */
 async function loadAll() {
   if (!props.visible || !props.tenantId || !props.targetUserId) return
-  // AI 工位没有人类型时间轴/指令：不请求，避免后端 403 与 rbac.access_denied 噪音。
+  // AI 工位没有人类时间轴/指令：改拉只读脱敏运行摘要（任务187/A98）。
   if (isAISeat.value) {
     timeline.value = null
     directives.value = []
     timelineLoading.value = false
     directivesLoading.value = false
+    await loadAIActivity()
     return
   }
   timelineLoading.value = true
@@ -479,6 +527,59 @@ async function loadAll() {
     timelineLoading.value = false
     directivesLoading.value = false
   }
+}
+
+/** AI 工位摘要（任务187/A98）：只含脱敏元数据，无提示词/正文。 */
+const aiActivity = ref<OfficeAISeatActivity | null>(null)
+const aiActivityLoading = ref(false)
+const aiActivityError = ref('')
+
+const aiActivities = computed(() => aiActivity.value?.activities ?? [])
+
+/** 拉取 AI 工位近 7 日脱敏运行摘要。 */
+async function loadAIActivity() {
+  aiActivityLoading.value = true
+  aiActivityError.value = ''
+  try {
+    const resp = await getOfficeAISeatActivity(
+      props.tenantId,
+      props.targetUserId,
+      store.deptTenantId || undefined,
+    )
+    aiActivity.value = resp.data
+  } catch (err: any) {
+    aiActivity.value = null
+    // 403 是权限边界（不是缺陷）：给一句明确说明而不是红色报错刷屏。
+    aiActivityError.value =
+      err?.response?.status === 403
+        ? t('officeCollaboration.aiOffice.forbidden')
+        : t('officeCollaboration.aiOffice.loadFailed')
+  } finally {
+    aiActivityLoading.value = false
+  }
+}
+
+/** 活动结果 → 视觉基调（复用抽屉既有的圆点样式）。 */
+function aiOutcomeTone(outcome: OfficeAIOutcome): string {
+  switch (outcome) {
+    case 'success':
+      return 'working'
+    case 'failed':
+    case 'timeout':
+      return 'blocked'
+    case 'running':
+    case 'pending':
+      return 'pending_directive'
+    default:
+      return 'idle'
+  }
+}
+
+/** 活动时间显示（本地时间，精确到分钟）。 */
+function formatAiTime(iso: string): string {
+  const parsed = Date.parse(iso)
+  if (!Number.isFinite(parsed)) return ''
+  return new Date(parsed).toLocaleString()
 }
 
 watch(
@@ -639,6 +740,72 @@ onBeforeUnmount(() => {
   margin: 0;
   font-size: var(--app-text-sm);
   color: var(--td-text-color-placeholder);
+}
+
+/* 任务187/A98：AI 工位近 7 日成功/失败/执行中计数 */
+.emp-drawer__ai-counters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.emp-drawer__ai-counter {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: var(--app-radius-md);
+  border: 1px solid var(--td-component-stroke);
+  background: var(--td-bg-color-secondarycontainer);
+}
+
+.emp-drawer__ai-counter strong {
+  font-size: var(--app-text-2xl);
+  font-weight: 700;
+  color: var(--td-text-color-primary);
+}
+
+.emp-drawer__ai-counter span {
+  font-size: var(--app-text-2xs);
+  color: var(--td-text-color-placeholder);
+}
+
+.emp-drawer__ai-counter.is-success strong {
+  color: var(--td-success-color);
+}
+
+.emp-drawer__ai-counter.is-failed strong {
+  color: var(--td-error-color);
+}
+
+.emp-drawer__ai-counter.is-running strong {
+  color: var(--td-warning-color);
+}
+
+/* AI 活动结果标签 */
+.emp-drawer__event-outcome {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: var(--app-radius-pill);
+  font-size: var(--app-text-2xs);
+  background: var(--td-bg-color-secondarycontainer);
+  color: var(--td-text-color-secondary);
+}
+
+.emp-drawer__event-outcome.is-working {
+  background: var(--td-success-color-1);
+  color: var(--td-success-color-7);
+}
+
+.emp-drawer__event-outcome.is-blocked {
+  background: var(--td-error-color-1);
+  color: var(--td-error-color-7);
+}
+
+.emp-drawer__event-outcome.is-pending_directive {
+  background: var(--td-warning-color-1);
+  color: var(--td-warning-color-7);
 }
 
 /* 当前推进卡片：底色跟状态基调联动，与 3D 看板同一套语义 */

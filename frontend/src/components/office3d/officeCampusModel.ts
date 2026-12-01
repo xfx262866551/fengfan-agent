@@ -24,8 +24,19 @@ export const CAMPUS_GAP_Z = 3.2
 /** 房间内概览小工位点数上限（更多就只显示徽标）。 */
 export const CAMPUS_OVERVIEW_SLOTS = 12
 
-/** 单部门工位硬上限（与 3D 分页一致：每页 24，最多 10 页）。 */
-export const CAMPUS_MAX_SEATS = 240
+/**
+ * 单部门工位硬上限。
+ *
+ * 与 3D 分页一致：每页 24，最多 10 页 = 240 个人类工位。
+ *
+ * 任务187/A98：后端给 AI 工位分配的是 **1000+** 的序号（`1000 + n`），
+ * 用来保证与人类工位永不冲突。因此上限必须覆盖 AI 段，否则 AI 工位会被
+ * 判成"越界序号"退回自动分配，反而挤占人类槽位。
+ */
+export const CAMPUS_MAX_SEATS = 1040
+
+/** AI 工位序号起点（与后端 office_ai_seat_reader 的 1000 + n 对齐）。 */
+export const CAMPUS_AI_SEAT_BASE = 1000
 
 /** 工位的稳定槽位（0 起）。 */
 export const CAMPUS_SLOTS_PER_PAGE = 24
@@ -197,7 +208,7 @@ export function campusFloorLabel(floorNo: number): string {
  * 规则（design D3）：
  *   1. `seat_index > 0` 的成员先落「槽 = seat_index - 1」；撞车时后来者转为自动；
  *   2. 其余成员按 user_id 字典序依次补最低空闲槽；
- *   3. 槽位上限 `CAMPUS_MAX_SEATS - 1`，超出的越界值不予采信（避免 999 号不可见）。
+ *   3. 槽位上限 `CAMPUS_MAX_SEATS - 1`（含 AI 工位的 1000+ 段），越界值不予采信。
  *
  * 这条规则的意义：管理员给关键人物钉了固定工位后，新人入职只会占用空槽，
  * 不会把整排同事往旁边顶一格——「我的座位每天都在变」是最伤信任的缺陷。
@@ -233,16 +244,38 @@ export function assignCampusSeats(
   return result
 }
 
-/** 落在某页的成员（按槽位升序），槽位决定页码与页内位置。 */
+/**
+ * 落在某页的成员（按槽位升序），槽位决定页码与页内位置。
+ *
+ * AI 工位（序号 1000+）**不参与人类分页**：它们固定挂在第 1 页末尾，
+ * 否则 1001 号会被算成第 42 页，把分页器撑成几十页空页签。
+ */
 export function campusPageOfSlot(slot: number): number {
+  if (isAISeatSlot(slot)) return 0
   return Math.floor(slot / CAMPUS_SLOTS_PER_PAGE)
 }
 
-/** 某页的最大页码（至少 1 页）。 */
+/** 某页的最大页码（至少 1 页；AI 工位不增加页数）。 */
 export function campusPageCount(slots: ReadonlyArray<number>): number {
-  if (!slots.length) return 1
-  const maxSlot = Math.max(...slots)
+  const humanSlots = slots.filter((slot) => !isAISeatSlot(slot))
+  if (!humanSlots.length) return 1
+  const maxSlot = Math.max(...humanSlots)
   return Math.max(1, campusPageOfSlot(maxSlot) + 1)
+}
+
+/** 槽位是否属于 AI 工位段（后端分配 1000 + n）。 */
+export function isAISeatSlot(slot: number): boolean {
+  return slot >= CAMPUS_AI_SEAT_BASE
+}
+
+/**
+ * 页内排序键：人类按槽位，AI 一律排在人类之后。
+ *
+ * 场景里 AI 工位要"紧邻人类工位排尾"（design D4），因此排序必须稳定地把
+ * 它们放在后面，而不是让 1001 号把整个人类阵列挤到一边。
+ */
+export function campusSeatSortKey(slot: number): number {
+  return isAISeatSlot(slot) ? CAMPUS_MAX_SEATS + (slot - CAMPUS_AI_SEAT_BASE) : slot
 }
 
 /** 概览房间里的小工位点位（居中网格，最多 `CAMPUS_OVERVIEW_SLOTS` 个）。 */

@@ -10634,6 +10634,7 @@ export default {
       pendingDirective: 'Поручение ждёт ответа',
       acknowledged: 'Ответ получен',
       workingFallback: 'Работа идёт',
+      offlineStandby: 'Не в сети · экран погашен',
       funTitle: 'Перерыв',
       business: {
         standby: 'Ожидание',
@@ -10664,6 +10665,31 @@ export default {
       overflowBadge: 'Всего {count}',
       emptyCampus: 'Пока нет помещений отделов',
       signSubtitle: 'Работают {working} / всего {total}',
+    },
+    aiOffice: {
+      successCount: 'Успешно',
+      failedCount: 'С ошибкой',
+      runningCount: 'Выполняется',
+      recentTitle: 'Последние {days} дн. (обезличено)',
+      loading: 'Загрузка истории запусков…',
+      empty: 'За этот период запусков нет',
+      loadFailed: 'Не удалось загрузить сводку запусков',
+      forbidden: 'Нет доступа к этому AI-рабочему месту',
+      duration: '{ms} мс',
+      outcome: {
+        success: 'Успешно',
+        failed: 'Ошибка',
+        running: 'Выполняется',
+        pending: 'В очереди',
+        cancelled: 'Отменено',
+        timeout: 'Тайм-аут',
+        unknown: 'Неизвестно',
+      },
+      activity: {
+        agentChat: 'Общий агент завершил шаг',
+        agentRunning: 'Общий агент выполняется',
+        automationRun: 'Запуск автоматизации по расписанию',
+      },
     },
     plan: {
       empty: 'В этой области нет сотрудников',
@@ -10714,6 +10740,7 @@ export default {
         kindAutomation: 'Автоматизация по расписанию',
         department: 'Отдел: {dept}',
         comingSoon: 'Полная история запусков AI появится в следующем выпуске; сейчас показан только текущий статус.',
+      privacy: 'Показываются только обезличенные метаданные запусков; промпты, исходные вопросы и личные базы знаний не раскрываются.',
       },
       batchConfirm: 'Отправить всем',
       types: {

@@ -22,9 +22,15 @@ import { buildCampus, type CampusBuildHandle } from './OfficeCampusBuilder'
 import {
   buildWorkstationGrid,
   setSlotNameplateColor,
+  type NameplateContent,
   type OfficeSlot,
   type OfficeWorkstationGrid,
 } from './OfficeWorkstationGrid'
+import {
+  disposeOfficeJobProps,
+  JOB_CATEGORY_COLORS,
+  normalizeJobCategory,
+} from './OfficeJobProps'
 import type { MonitorScreenState, MonitorTextProvider } from './MonitorScreenRenderer'
 import { applyScreenSaverStyle } from './MonitorScreenRenderer'
 import {
@@ -37,6 +43,11 @@ import {
 import { resolveCssVarColor, toneColorToken } from './officeCanvasColor'
 import { disposeBeaconObjects } from './officeBeaconDisposal'
 import type { CampusRoom, CampusViewMode } from './officeCampusModel'
+import {
+  buildOfficeBrandLayer,
+  type OfficeBrandInput,
+  type OfficeBrandLayer,
+} from './OfficeBrandRenderer'
 import type { OfficeDirectiveBeacon } from '@/stores/officeCollaboration'
 
 export { resolveCssVarColor } from './officeCanvasColor'
@@ -47,8 +58,10 @@ export { resolveCssVarColor } from './officeCanvasColor'
  * 对标参考图的关键参数是**俯角约 52°** 且**距离足够近**——工位要铺满画面，
  * 而不是缩在中间一小条。fov 收到 40° 让透视更"紧"，接近参考图的紧凑构图。
  */
-const CAMERA_HOME = new THREE.Vector3(0.3, 13.2, 9.4)
-const CAMERA_TARGET = new THREE.Vector3(0, 0.2, 1.6)
+// 任务187/A98：机位整体后移一点，让后墙品牌灯箱进入画面上部（此前被裁到视野外，
+// 只能看到一条深色边缘）。工位仍落在画面中下部，与参考图构图一致。
+const CAMERA_HOME = new THREE.Vector3(0.3, 13.6, 10.2)
+const CAMERA_TARGET = new THREE.Vector3(0, 0.6, 0.2)
 /** 俯仰角限制（度）。上限压到 66°：再高就变成俯视平面图，失去参考图的室内感。 */
 const MIN_POLAR_DEG = 30
 const MAX_POLAR_DEG = 66
@@ -108,6 +121,10 @@ export interface OfficeSceneOptions {
   }
   /** L1 当前楼层（仅用于门牌文案显示的楼层感）。 */
   floorNo?: number
+  /** 任务187/A98：公司品牌（名称/标语/主色/Logo URL）。 */
+  brand?: OfficeBrandInput | null
+  /** 任务187/A98：已加载的 Logo 位图（null/未传则用内置帆标）。 */
+  logoBitmap?: CanvasImageSource & { width: number; height: number } | null
 }
 
 /** 场景句柄。 */
@@ -130,6 +147,11 @@ export interface OfficeSceneHandle {
   showDepartment: (members: MonitorScreenState[], skin: AvatarSkin) => void
   /** 更新 L1 房间徽标（人数变化时只重绘门牌）。 */
   updateCampusRoom: (room: CampusRoom) => void
+  /** 任务187/A98：刷新品牌层（品牌变更后重建背景墙与门蚀刻）。 */
+  setBrand: (
+    brand: OfficeBrandInput | null,
+    logoBitmap?: (CanvasImageSource & { width: number; height: number }) | null,
+  ) => void
   /** 当前视图模式。 */
   readonly viewMode: CampusViewMode
   /** 释放。 */
@@ -235,6 +257,19 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
   const sunBeam = createSunBeam()
   scene.add(sunBeam)
 
+  // ---- 品牌层（任务187/A98）：前台背景墙灯箱 + 入口玻璃门蚀刻 ----
+  // 跟随 L2 房间一起显示/隐藏（总览下读不出品牌细节）。
+  let brandLayer: OfficeBrandLayer | null = buildOfficeBrandLayer({
+    brand: options.brand ?? {},
+    logoBitmap: options.logoBitmap ?? null,
+    // 灯箱只占窗户下方的实墙高度（约 2.2m），宽度略窄于房间以留出边距。
+    wallWidth: room.size.width - 1.4,
+    wallHeight: 2.6,
+    wallZ: -(room.size.depth / 2) + 0.2,
+    doorPosition: { x: -(room.size.width / 2) + 1.4, y: 1.6, z: 2.4 },
+  })
+  scene.add(brandLayer.root)
+
   // ---- 园区（L1 总览，按需构建）----
   let campus: CampusBuildHandle | null = null
   /** 当前园区覆盖的房间集合（换楼层/换部门集合时必须重建）。 */
@@ -287,6 +322,7 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
     ensureCampus()
     room.root.visible = false
     sunBeam.visible = false
+    brandLayer.root.visible = false
     camera.position.copy(OVERVIEW_CAMERA_POS)
     controls.target.copy(OVERVIEW_CAMERA_TARGET)
     controls.minDistance = 18
@@ -586,12 +622,7 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
         if (!slot.acknowledgedUntil) {
           const member = currentMembers.find((m) => m.userId === slot.userId)
           if (member) {
-            setSlotNameplateColor(
-              slot,
-              member.userName,
-              options.deptNameOf(member.userId),
-              dotColorOf(currentMembers, member.userId),
-            )
+            setSlotNameplateColor(slot, nameplateContentOf(member))
           }
         }
       }
@@ -614,6 +645,19 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
     controls.maxDistance = 26
     controls.minPolarAngle = THREE.MathUtils.degToRad(MIN_POLAR_DEG)
     controls.maxPolarAngle = THREE.MathUtils.degToRad(MAX_POLAR_DEG)
+  }
+
+  /** 铭牌内容（任务187/A98）：姓名 + 岗位双行、岗位色条、AI 角标、离线态。 */
+  function nameplateContentOf(member: MonitorScreenState): NameplateContent {
+    const isAI = (member.seatKind ?? 'human') !== 'human'
+    return {
+      name: member.userName,
+      subtitle: member.jobTitle || options.deptNameOf(member.userId),
+      dotColor: dotColorOf(currentMembers, member.userId),
+      categoryColor: JOB_CATEGORY_COLORS[normalizeJobCategory(member.jobCategory)],
+      aiSeat: isAI,
+      offline: member.onlineState === 'offline',
+    }
   }
 
   function rebuildGrid(next: RebuildOptions) {
@@ -642,6 +686,27 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
     get viewMode() {
       return viewMode
     },
+    setBrand(
+      brand: OfficeBrandInput | null,
+      logoBitmap?: (CanvasImageSource & { width: number; height: number }) | null,
+    ) {
+      const next = buildOfficeBrandLayer({
+        brand: brand ?? {},
+        logoBitmap: logoBitmap ?? null,
+        wallWidth: room.size.width - 1.4,
+        wallHeight: 2.6,
+        wallZ: -(room.size.depth / 2) + 0.2,
+        doorPosition: { x: -(room.size.width / 2) + 1.4, y: 1.6, z: 2.4 },
+      })
+      const wasVisible = brandLayer?.root.visible ?? true
+      if (brandLayer) {
+        scene.remove(brandLayer.root)
+        brandLayer.dispose()
+      }
+      brandLayer = next
+      brandLayer.root.visible = wasVisible && viewMode === 'department'
+      scene.add(brandLayer.root)
+    },
     rebuild(next: RebuildOptions) {
       rebuildGrid(next)
     },
@@ -652,12 +717,13 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
       currentMembers = currentMembers.map((m) => (m.userId === member.userId ? member : m))
       slot.screen.refresh(member)
       slot.working = member.status !== 'idle' && member.status !== 'error'
-      setSlotNameplateColor(
-        slot,
-        member.userName,
-        options.deptNameOf(member.userId),
-        slot.acknowledgedUntil ? resolveCssVarColor('var(--td-success-color)') : dotColorOf(currentMembers, member.userId),
-      )
+      setSlotNameplateColor(slot, {
+        ...nameplateContentOf(member),
+        dotColor: slot.acknowledgedUntil
+          ? resolveCssVarColor('var(--td-success-color)')
+          : dotColorOf(currentMembers, member.userId),
+        acknowledged: !!slot.acknowledgedUntil,
+      })
     },
     setScreenSaver(style: ScreenSaverStyle) {
       options.screenSaver = style
@@ -674,6 +740,7 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
       grid.root.visible = false
       room.root.visible = false
       sunBeam.visible = false
+      if (brandLayer) brandLayer.root.visible = false
       next.root.visible = true
       viewMode = 'overview'
       applyFogFor('overview')
@@ -686,6 +753,7 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
       if (campus) campus.root.visible = false
       room.root.visible = true
       sunBeam.visible = true
+      if (brandLayer) brandLayer.root.visible = true
       grid.root.visible = true
       viewMode = 'department'
       applyFogFor('department')
@@ -706,6 +774,10 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
       grid.dispose()
       room.dispose()
       campus?.dispose()
+      brandLayer?.dispose()
+      brandLayer = null
+      // 岗位道具的共享几何/材质与整场景同寿命，在此统一释放。
+      disposeOfficeJobProps()
       // 阳光条纹的几何/材质由 userData.dispose 单独持有。
       ;(sunBeam.userData.dispose as (() => void) | undefined)?.()
       for (const beacon of activeBeacons) {

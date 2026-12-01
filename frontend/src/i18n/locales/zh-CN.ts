@@ -10635,6 +10635,7 @@ export default {
       pendingDirective: '待确认批示',
       acknowledged: '已反馈',
       workingFallback: '正在推进中',
+      offlineStandby: '离线 · 屏幕休眠',
       funTitle: '休息一下',
       business: {
         standby: '待命中',
@@ -10665,6 +10666,31 @@ export default {
       overflowBadge: '共 {count} 人',
       emptyCampus: '暂无部门空间',
       signSubtitle: '{working} 人工作中 / 共 {total} 人',
+    },
+    aiOffice: {
+      successCount: '成功',
+      failedCount: '失败',
+      runningCount: '执行中',
+      recentTitle: '近 {days} 日（已脱敏）',
+      loading: '正在加载执行记录…',
+      empty: '这段时间没有执行记录',
+      loadFailed: '执行摘要加载失败',
+      forbidden: '无权查看该 AI 数字员工工位',
+      duration: '{ms} 毫秒',
+      outcome: {
+        success: '成功',
+        failed: '失败',
+        running: '执行中',
+        pending: '排队中',
+        cancelled: '已取消',
+        timeout: '超时',
+        unknown: '未知',
+      },
+      activity: {
+        agentChat: '共享智能体完成一轮任务',
+        agentRunning: '共享智能体正在执行',
+        automationRun: '定时自动化执行',
+      },
     },
     plan: {
       empty: '当前范围没有员工',
@@ -10715,6 +10741,7 @@ export default {
         kindAutomation: '定时自动化',
         department: '所属部门：{dept}',
         comingSoon: '完整的 AI 运行记录抽屉将在后续版本提供；当前仅展示实时运行态。',
+      privacy: '此处仅展示脱敏的执行元数据，不会显示提示词、原始问答或个人知识库内容。',
       },
       batchConfirm: '确认批量下发',
       types: {

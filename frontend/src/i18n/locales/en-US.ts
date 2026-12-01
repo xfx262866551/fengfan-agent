@@ -10639,6 +10639,7 @@ export default {
       pendingDirective: 'Directive pending',
       acknowledged: 'Replied',
       workingFallback: 'Work in progress',
+      offlineStandby: 'Offline · screen dimmed',
       funTitle: 'Take a break',
       business: {
         standby: 'Standing by',
@@ -10669,6 +10670,31 @@ export default {
       overflowBadge: '{count} total',
       emptyCampus: 'No department spaces yet',
       signSubtitle: '{working} working / {total} total',
+    },
+    aiOffice: {
+      successCount: 'Succeeded',
+      failedCount: 'Failed',
+      runningCount: 'Running',
+      recentTitle: 'Last {days} days (sanitized)',
+      loading: 'Loading run history…',
+      empty: 'No recorded runs in this period',
+      loadFailed: 'Could not load the run summary',
+      forbidden: 'You do not have access to this AI workstation',
+      duration: '{ms} ms',
+      outcome: {
+        success: 'Succeeded',
+        failed: 'Failed',
+        running: 'Running',
+        pending: 'Queued',
+        cancelled: 'Cancelled',
+        timeout: 'Timed out',
+        unknown: 'Unknown',
+      },
+      activity: {
+        agentChat: 'Shared agent completed a turn',
+        agentRunning: 'Shared agent is working',
+        automationRun: 'Scheduled automation run',
+      },
     },
     plan: {
       empty: 'No staff in this scope',
@@ -10719,6 +10745,7 @@ export default {
         kindAutomation: 'Scheduled automation',
         department: 'Department: {dept}',
         comingSoon: 'The full AI run-history drawer arrives in a later release; only the live run status is shown for now.',
+      privacy: 'Only sanitized run metadata is shown; prompts, answers and personal libraries are never exposed.',
       },
       batchConfirm: 'Send to all',
       types: {

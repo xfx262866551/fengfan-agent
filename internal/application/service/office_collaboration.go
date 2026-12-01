@@ -88,6 +88,16 @@ type OfficeCollaborationService struct {
 	pending OfficePendingDirectiveCounter
 	// aiSeats 是任务184/A95：部门共享智能体/自动化工位投影（nil = 未接线）。
 	aiSeats OfficeAISeatReader
+	// aiRuns 是任务187/A98：AI 工位只读脱敏运行摘要（nil = 未接线，摘要为空）。
+	aiRuns OfficeAIRunSummaryReader
+}
+
+// WithOfficeAIRunSummaryReader 装配 AI 工位运行摘要数据面（任务187/A98）。
+func (s *OfficeCollaborationService) WithOfficeAIRunSummaryReader(reader OfficeAIRunSummaryReader) {
+	if s == nil {
+		return
+	}
+	s.aiRuns = reader
 }
 
 // WithOfficePendingDirectiveCounter 装配待批示计数（任务181 联动）。

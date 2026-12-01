@@ -1251,8 +1251,15 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// 服务收具体接口（容器按签名解析），handler 收「服务 + 订阅源」两个面。
 	must(container.Provide(service.NewOfficeCollaborationServiceForContainer))
 	must(container.Provide(service.NewOfficeAISeatReaderForContainer))
-	must(container.Invoke(func(svc *service.OfficeCollaborationService, reader *service.OfficeAISeatReaderDB) {
+	// 任务187/A98：AI 工位只读脱敏运行摘要（只查元数据列，绝不读正文）。
+	must(container.Provide(service.NewOfficeAIRunSummaryReaderForContainer))
+	must(container.Invoke(func(
+		svc *service.OfficeCollaborationService,
+		reader *service.OfficeAISeatReaderDB,
+		runs *service.OfficeAIRunSummaryDB,
+	) {
 		svc.WithOfficeAISeatReader(reader)
+		svc.WithOfficeAIRunSummaryReader(runs)
 	}))
 	// 任务185/A96：公司品牌与部门 AI 工位管理面。
 	must(container.Provide(service.NewOfficeBrandServiceWiredForContainer))

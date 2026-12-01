@@ -84,11 +84,24 @@
           type="button"
           role="listitem"
           class="office-plan__desk"
-          :class="[`is-${statusTone(member)}`, { 'is-selected': isSelected(member.user_id) }]"
+          :class="[
+            `is-${statusTone(member)}`,
+            {
+              'is-selected': isSelected(member.user_id),
+              'is-offline': member.online_state === 'offline',
+              'is-ai-seat': (member.seat_kind ?? 'human') !== 'human',
+            },
+          ]"
           @click="onDeskClick(member.user_id)"
         >
-          <!-- 显示器示意：状态下换底色，与 3D 屏幕同源 -->
-          <span class="office-plan__monitor" :class="[`is-${statusTone(member)}`, `is-saver-${screenSaver}`]">
+          <!-- 显示器示意：状态下换底色，与 3D 屏幕同源；离线态熄屏 -->
+          <span
+            class="office-plan__monitor"
+            :class="[
+              `is-${statusTone(member)}`,
+              member.online_state === 'offline' ? 'is-offline' : `is-saver-${screenSaver}`,
+            ]"
+          >
             <span class="office-plan__monitor-badge">{{ member.screen_badge }}</span>
             <span class="office-plan__monitor-topic">{{ member.topic_label }}</span>
             <span
@@ -101,7 +114,10 @@
           <span class="office-plan__desk-surface" aria-hidden="true"></span>
           <!-- 白色圆角胶囊铭牌：任务187 起第二行优先展示岗位称谓 -->
           <span class="office-plan__nameplate">
-            <span class="office-plan__dot" :class="`is-${statusTone(member)}`"></span>
+            <span
+              class="office-plan__dot"
+              :class="member.online_state === 'offline' ? 'is-offline' : `is-${statusTone(member)}`"
+            ></span>
             <span class="office-plan__name">{{ member.user_name }}</span>
             <span class="office-plan__dept">{{ member.job_title || member.dept_name }}</span>
           </span>
@@ -426,6 +442,13 @@ function overviewDeskCount(room: CampusRoom): number {
   background: linear-gradient(160deg, #1d3557, #152a44);
 }
 
+/* 任务187/A98：离线员工熄屏微光（与在线 idle 的亮屏屏保明确区分） */
+.office-plan__monitor.is-offline {
+  background: linear-gradient(160deg, #171b1f, #0b0e11);
+  color: #8f9aa4;
+  border-color: #2a2f35;
+}
+
 .office-plan__monitor-badge {
   font-size: var(--app-text-md);
   font-weight: 600;
@@ -495,6 +518,20 @@ function overviewDeskCount(room: CampusRoom): number {
 
 .office-plan__dot.is-blocked {
   background: var(--td-error-color);
+}
+
+/* 任务187/A98：AI 工位卡片冰蓝描边（与 3D 全息底座同一语义） */
+.office-plan__desk.is-ai-seat .office-plan__nameplate {
+  box-shadow: 0 0 0 2px color-mix(in srgb, #38bdf8 55%, transparent);
+}
+
+/* 任务187/A98：离线圆点浅灰 */
+.office-plan__dot.is-offline {
+  background: var(--td-text-color-placeholder);
+}
+
+.office-plan__desk.is-offline .office-plan__name {
+  color: #6b7785;
 }
 
 .office-plan__name {

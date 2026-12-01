@@ -140,6 +140,54 @@ export interface OfficeMemberTimeline {
   generated_at: string
 }
 
+/** AI 工位活动类型（任务187/A98，白名单枚举）。 */
+export type OfficeAIActivityKind = 'agent_chat' | 'agent_running' | 'automation_run'
+
+/** AI 工位活动结果（白名单枚举，**不含原始错误串**）。 */
+export type OfficeAIOutcome =
+  | 'success'
+  | 'failed'
+  | 'running'
+  | 'pending'
+  | 'cancelled'
+  | 'timeout'
+  | 'unknown'
+
+/**
+ * AI 工位的一条脱敏活动（任务187/A98）。
+ *
+ * `label` 是 i18n key（由服务端生成），不是从运行数据截取的文本。
+ * 本类型**刻意没有** prompt / answer / content / error / personal_kb_name
+ * 字段——前端类型层面就不给越界留口子。
+ */
+export interface OfficeAIActivity {
+  id: string
+  kind: OfficeAIActivityKind
+  outcome: OfficeAIOutcome
+  label: string
+  at: string
+  duration_ms: number
+}
+
+/** /office/ai-seats/:user_id/activity 响应（白名单）。 */
+export interface OfficeAISeatActivity {
+  user_id: string
+  entity_id: string
+  seat_kind: 'ai_agent' | 'ai_automation'
+  name: string
+  dept_tenant_id: number
+  dept_name: string
+  status: OfficePresenceStatus
+  screen_badge: string
+  topic_label: string
+  window_days: number
+  success_count: number
+  failed_count: number
+  running_count: number
+  activities: OfficeAIActivity[] | null
+  generated_at: string
+}
+
 /** 指令类型（4 值）。 */
 export type DirectiveType = 'instruct' | 'urge' | 'assign' | 'feedback'
 
@@ -252,6 +300,24 @@ export function getOfficeMemberTimeline(
     dept_tenant_id: deptTenantId || '',
   })}`
   return get<{ success: boolean; data: OfficeMemberTimeline }>(url)
+}
+
+/**
+ * 拉取 AI 数字员工工位的只读脱敏运行摘要（任务187/A98）。
+ *
+ * 与人类员工 `/timeline` 是两条独立端点：AI 工位没有人类批示与时间轴，
+ * 摘要只含活动类型/结果枚举/时间/耗时与计数，**物理上不含**提示词、
+ * 原始问答、个人库名与运行错误原文（见 internal/types/office_ai_activity.go）。
+ */
+export function getOfficeAISeatActivity(
+  tenantId: number | string,
+  userId: string,
+  deptTenantId?: number,
+) {
+  const url = `${officeBase(tenantId)}/ai-seats/${enc(userId)}/activity${toQuery({
+    dept_tenant_id: deptTenantId || '',
+  })}`
+  return get<{ success: boolean; data: OfficeAISeatActivity }>(url)
 }
 
 /**

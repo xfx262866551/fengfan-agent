@@ -39,6 +39,8 @@ type OfficeCollaborationServicePort interface {
 	ResolveScope(ctx context.Context, pathTenantID uint64, requestedDept uint64) (*service.OfficeScope, error)
 	Presence(ctx context.Context, scope *service.OfficeScope) (*types.OfficePresenceSnapshot, error)
 	Timeline(ctx context.Context, scope *service.OfficeScope, targetUserID string) (*types.OfficeMemberTimeline, error)
+	// AISeatActivity 任务187/A98：AI 工位只读脱敏运行摘要（近 7 日）。
+	AISeatActivity(ctx context.Context, scope *service.OfficeScope, userID string) (*types.OfficeAIRunSummary, error)
 }
 
 // OfficeStreamSource 是 SSE 需要的订阅面（与聚合器解耦，便于测试注入）。
@@ -320,4 +322,43 @@ func (h *OfficeCollaborationHandler) GetMemberTimeline(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": timeline})
+}
+
+// GetAISeatActivity godoc
+// @Summary      AI 数字员工工位的只读脱敏运行摘要（近 7 日）
+// @Tags         OfficeCollaboration
+// @Produce      json
+// @Router       /tenants/{id}/office/ai-seats/{user_id}/activity [get]
+//
+// 任务187/A98：AI 工位抽屉的数据源。
+//
+// 隐私边界由服务层白名单 DTO 保证：只返回活动类型/结果枚举/时间/耗时与计数，
+// **物理上不含**系统提示词、原始问答、个人库名与运行错误原文。
+// 权限与 timeline 一致走 ResolveScope；实体不在可见 AI 工位集合内一律 403。
+func (h *OfficeCollaborationHandler) GetAISeatActivity(c *gin.Context) {
+	tenantID, ok := officePathTenantID(c)
+	if !ok {
+		c.Error(apperrors.NewBadRequestError("invalid tenant id"))
+		return
+	}
+	var requestedDept uint64
+	if raw := c.Query("dept_tenant_id"); raw != "" {
+		parsed, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil {
+			c.Error(apperrors.NewBadRequestError("invalid dept_tenant_id"))
+			return
+		}
+		requestedDept = parsed
+	}
+	scope, err := h.service.ResolveScope(c.Request.Context(), tenantID, requestedDept)
+	if err != nil {
+		h.writeOfficeError(c, err)
+		return
+	}
+	summary, err := h.service.AISeatActivity(c.Request.Context(), scope, c.Param("user_id"))
+	if err != nil {
+		h.writeOfficeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": summary})
 }

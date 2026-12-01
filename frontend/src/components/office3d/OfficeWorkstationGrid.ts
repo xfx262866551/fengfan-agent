@@ -18,6 +18,17 @@ import * as THREE from 'three'
 
 import { workstationSlot, type AvatarSkin } from './officeSceneModel'
 import { buildOfficeAvatar, type OfficeAvatar } from './AvatarBuilder'
+import {
+  buildOfficeJobProps,
+  JOB_CATEGORY_COLORS,
+  normalizeJobCategory,
+} from './OfficeJobProps'
+import {
+  buildOfficeAISeatFigure,
+  createOfflinePose,
+  OFFLINE_CHAIR_ROTATION,
+  type OfficeAISeatFigure,
+} from './OfficeAISeatBuilder'
 import { createMonitorScreen, type MonitorScreen, type MonitorScreenState, type MonitorTextProvider } from './MonitorScreenRenderer'
 import type { ScreenSaverStyle } from './officeSceneModel'
 
@@ -74,17 +85,37 @@ export interface OfficeSlot {
 }
 
 /**
- * 在给定 canvas 上画胶囊铭牌：「白色圆角胶囊 + 状态小圆点 + 姓名 / 部门」，
+ * 在给定 canvas 上画胶囊铭牌：「白色圆角胶囊 + 状态小圆点 + 姓名 / 岗位」，
  * 参考图里每个椅子下方都有一块。
+ *
+ * 任务187/A98（design D4 第 2 条）：升级为**双层信息 + 岗位色条**：
+ *   第 1 行：姓名（粗体深色）
+ *   第 2 行：岗位称谓（次级灰蓝；未配置时回退部门名/角色标签）
+ *   左侧：状态圆点；底部：岗位大类细色条；
+ *   右上：AI 工位额外的蓝底 `AI` 胶囊角标。
  *
  * 用 Sprite 而不是 CSS2DRenderer：Sprite 参与深度排序、随相机缩放，
  * 而且不需要往 DOM 里塞 24 个绝对定位的 div（那样滚动/缩放会抖）。
  */
+export interface NameplateContent {
+  name: string
+  /** 第二行：岗位称谓优先，空则部门名。 */
+  subtitle: string
+  /** 状态点颜色（**必须是已解析的具体色值**，不能是 var(--...)）。 */
+  dotColor: string
+  /** 岗位大类色（底部细色条；空则不画）。 */
+  categoryColor?: string
+  /** 是否 AI 工位（画 `AI` 角标）。 */
+  aiSeat?: boolean
+  /** 是否离线（圆点已由 dotColor 表达，这里只用于第二行灰度）。 */
+  offline?: boolean
+  /** 临时绿色「已反馈」角标。 */
+  acknowledged?: boolean
+}
+
 function drawNameplate(
   canvas: HTMLCanvasElement,
-  name: string,
-  deptName: string,
-  dotColor: string,
+  content: NameplateContent,
 ): void {
   const width = canvas.width
   const height = canvas.height
@@ -92,8 +123,10 @@ function drawNameplate(
   if (!ctx) return
   ctx.clearRect(0, 0, width, height)
 
-  // 胶囊底：白底 + 极轻的描边
-  ctx.fillStyle = 'rgba(255,255,255,0.97)'
+  const { name, subtitle, dotColor, categoryColor, aiSeat, offline, acknowledged } = content
+
+  // 胶囊底：白底 + 极轻的描边（AI 工位用极淡的冰蓝底区分）
+  ctx.fillStyle = aiSeat ? 'rgba(240,250,255,0.97)' : 'rgba(255,255,255,0.97)'
   ctx.beginPath()
   const r = height / 2
   ctx.moveTo(r, 8)
@@ -105,7 +138,7 @@ function drawNameplate(
   ctx.quadraticCurveTo(8, 8, r, 8)
   ctx.closePath()
   ctx.fill()
-  ctx.strokeStyle = 'rgba(0,0,0,0.09)'
+  ctx.strokeStyle = aiSeat ? 'rgba(56,189,248,0.55)' : 'rgba(0,0,0,0.09)'
   ctx.lineWidth = 2
   ctx.stroke()
 
@@ -115,44 +148,103 @@ function drawNameplate(
   ctx.arc(46, height / 2, 15, 0, Math.PI * 2)
   ctx.fill()
 
-  // 姓名（主）+ 部门（次）
+  // 底部岗位色条（从状态点右侧到最后，高 6px）
+  if (categoryColor) {
+    ctx.fillStyle = categoryColor
+    ctx.fillRect(78, height - 12, width - 100, 5)
+  }
+
+  // 第 1 行：姓名
   ctx.textAlign = 'left'
   ctx.textBaseline = 'middle'
-  ctx.fillStyle = '#1f2933'
+  ctx.fillStyle = offline ? '#6b7785' : '#1f2933'
   ctx.font = '600 42px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
   const nameText = name || ''
-  const nameWidth = Math.min(ctx.measureText(nameText).width, width - 190)
+  const nameLimit = width - (aiSeat ? 200 : 130)
+  const nameWidth = Math.min(ctx.measureText(nameText).width, nameLimit)
+  const twoLine = !!subtitle
   ctx.save()
   ctx.beginPath()
   ctx.rect(78, 0, nameWidth + 4, height)
   ctx.clip()
-  ctx.fillText(nameText, 78, height / 2 - (deptName ? 12 : 0))
+  ctx.fillText(nameText, 78, height / 2 - (twoLine ? 14 : 0))
   ctx.restore()
 
-  if (deptName) {
-    ctx.font = '400 26px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
-    ctx.fillStyle = '#6b7785'
+  // 第 2 行：岗位（次级）
+  if (subtitle) {
+    ctx.font = '400 27px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
+    ctx.fillStyle = offline ? '#9aa4ae' : '#5f7080'
     ctx.save()
     ctx.beginPath()
-    ctx.rect(78, 0, width - 190, height)
+    ctx.rect(78, 0, width - 110, height)
     ctx.clip()
-    ctx.fillText(deptName, 78, height / 2 + 22)
+    ctx.fillText(subtitle, 78, height / 2 + 20)
     ctx.restore()
   }
+
+  // AI 工位角标：蓝底白字 `AI`
+  if (aiSeat) {
+    const label = 'AI'
+    ctx.font = '700 26px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
+    const badgeW = 52
+    const badgeH = 34
+    ctx.fillStyle = '#38bdf8'
+    roundRect(ctx, width - badgeW - 18, height / 2 - badgeH / 2, badgeW, badgeH, badgeH / 2)
+    ctx.fill()
+    ctx.fillStyle = '#04202e'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(label, width - badgeW / 2 - 18, height / 2 + 1)
+    ctx.textAlign = 'left'
+  }
+
+  // 已反馈：右上角绿色小角标（瞬时，由 acknowledgedUntil 到期清除）
+  if (acknowledged) {
+    ctx.fillStyle = '#2bb673'
+    roundRect(ctx, width - (aiSeat ? 82 : 156), 12, 138, 30, 15)
+    ctx.fill()
+    ctx.fillStyle = '#05230f'
+    ctx.font = '600 20px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText('✓', width - (aiSeat ? 13 : 87), 28)
+    ctx.textAlign = 'left'
+  }
+}
+
+/** Canvas2D 的圆角矩形（兼容写法）。 */
+function roundRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radius: number,
+): void {
+  const r = Math.min(radius, w / 2, h / 2)
+  ctx.beginPath()
+  ctx.moveTo(x + r, y)
+  ctx.lineTo(x + w - r, y)
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r)
+  ctx.lineTo(x + w, y + h - r)
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h)
+  ctx.lineTo(x + r, y + h)
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r)
+  ctx.lineTo(x, y + r)
+  ctx.quadraticCurveTo(x, y, x + r, y)
+  ctx.closePath()
 }
 
 /** 创建一张铭牌贴图。 */
 function createNameplateTexture(
-  name: string,
-  deptName: string,
-  dotColor: string,
+  content: NameplateContent,
 ): { texture: THREE.CanvasTexture; aspect: number } {
   const width = 512
   const height = 128
   const canvas = document.createElement('canvas')
   canvas.width = width
   canvas.height = height
-  drawNameplate(canvas, name, deptName, dotColor)
+  drawNameplate(canvas, content)
   const texture = new THREE.CanvasTexture(canvas)
   texture.colorSpace = THREE.SRGBColorSpace
   texture.minFilter = THREE.LinearFilter
@@ -168,14 +260,12 @@ function createNameplateTexture(
  */
 function redrawNameplate(
   sprite: THREE.Sprite,
-  name: string,
-  deptName: string,
-  dotColor: string,
+  content: NameplateContent,
 ): void {
   const canvas = sprite.userData.canvas as HTMLCanvasElement | undefined
   const texture = sprite.userData.texture as THREE.CanvasTexture | undefined
   if (!canvas || !texture) return
-  drawNameplate(canvas, name, deptName, dotColor)
+  drawNameplate(canvas, content)
   texture.needsUpdate = true
 }
 
@@ -388,14 +478,25 @@ export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWo
   if (backMesh) root.add(backMesh)
 
   // 椅子：椅面 + 椅背 + 五爪轮
-  const seatTransforms = slotPositions.map((p) => ({ x: p.x, y: 0.46, z: p.z + 1.0 }))
+  // 离线工位的转椅微侧（任务187/A98）：先建静态椅子，随后按 chairRotations
+  // 覆写这些实例的 instanceMatrix —— 这里先在每个工位上标好索引，
+  // 等离线成员判定完成后统一重写（成员顺序与 slotPositions 一一对应）。
+  const seatTransforms = slotPositions.map((p, index) => ({
+    x: p.x,
+    y: 0.46,
+    z: p.z + 1.0,
+    ry: 0,
+    index,
+  }))
   const seatMesh = makeInstanced(seatGeometry, chairMaterial, seatTransforms)
   if (seatMesh) root.add(seatMesh)
 
-  const chairBackTransforms = slotPositions.map((p) => ({
+  const chairBackTransforms = slotPositions.map((p, index) => ({
     x: p.x,
     y: 0.83,
     z: p.z + 1.25,
+    ry: 0,
+    index,
   }))
   const chairBackMesh = makeInstanced(backGeometry, chairMaterial, chairBackTransforms)
   if (chairBackMesh) root.add(chairBackMesh)
@@ -431,6 +532,10 @@ export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWo
   const monitors: THREE.Mesh[] = []
   const avatars: OfficeAvatar[] = []
   const slots: OfficeSlot[] = []
+  /** 任务187/A98：AI 工位造型（逐帧驱动全息底座呼吸）。 */
+  const aiFigures: OfficeAISeatFigure[] = []
+  /** 任务187/A98：离线工位的转椅旋转请求（在椅面 InstancedMesh 之后应用）。 */
+  const chairRotations: Array<{ x: number; z: number; angle: number }> = []
 
   members.forEach((member, index) => {
     const position = slotPositions[index]
@@ -480,12 +585,57 @@ export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWo
     root.add(avatar.group)
     avatars.push(avatar)
 
+    const isAISeat = (member.seatKind ?? 'human') !== 'human'
+
+    // 任务187/A98：AI 工位在椅子位置叠一层冰蓝全息造型（人类小人保留，
+    // 这样"人机同场"仍然能看出这里有个工位，而不是凭空多一个机器人）。
+    let aiFigure: OfficeAISeatFigure | null = null
+    if (isAISeat) {
+      aiFigure = buildOfficeAISeatFigure()
+      aiFigure.group.position.set(position.x, 0.02, position.z + 0.95)
+      aiFigure.group.userData.userId = member.userId
+      aiFigure.group.userData.pickable = 'ai-seat'
+      aiFigure.group.traverse((child) => {
+        if ((child as THREE.Mesh).isMesh) {
+          child.userData.userId = member.userId
+          child.userData.pickable = 'ai-seat'
+        }
+      })
+      // 人类小人让位：AI 工位不显示萌宠造型，避免"两个人抢一个座位"。
+      avatar.group.visible = false
+      root.add(aiFigure.group)
+      aiFigures.push(aiFigure)
+    } else if (member.onlineState === 'offline') {
+      // 任务187/A98：离线态 —— 小人半透明离席姿态 + 转椅微侧空置感。
+      createOfflinePose(avatar.group).apply()
+      chairRotations.push({ x: position.x, z: position.z + 1.0, angle: OFFLINE_CHAIR_ROTATION })
+    }
+
+    // 岗位道具（任务187/A98）：按 job_category 加程序化桌面特征件。
+    // AI 工位不摆人类道具（它们由 AI 工位造型单独呈现）。
+    if (!isAISeat) {
+      const props = buildOfficeJobProps(member.jobCategory || 'general')
+      props.group.position.set(position.x, DESK_HEIGHT, position.z)
+      props.group.userData.userId = member.userId
+      props.group.userData.pickable = 'props'
+      props.group.traverse((child) => {
+        if ((child as THREE.Mesh).isMesh) {
+          child.userData.userId = member.userId
+          child.userData.pickable = 'props'
+        }
+      })
+      root.add(props.group)
+    }
+
     // 铭牌：椅子下方，面向相机（Sprite 永远朝相机）
-    const nameplateTexture = createNameplateTexture(
-      member.userName,
-      options.deptNameOf(member.userId),
-      options.dotColorOf(member.userId),
-    )
+    const nameplateTexture = createNameplateTexture({
+      name: member.userName,
+      subtitle: member.jobTitle || options.deptNameOf(member.userId),
+      dotColor: options.dotColorOf(member.userId),
+      categoryColor: JOB_CATEGORY_COLORS[normalizeJobCategory(member.jobCategory)],
+      aiSeat: isAISeat,
+      offline: member.onlineState === 'offline',
+    })
     // 任务186/A97（6d P1-3③）：纹理必须入 track()。
     // 原实现只 track 了 SpriteMaterial，纹理本体漏账——每次重建（切部门/翻页/
     // 换肤）都会留下 24 张 CanvasTexture 常驻显存，反复切几次就是几十 MB 泄漏。
@@ -543,6 +693,42 @@ export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWo
     })
   })
 
+  // 离线工位：把对应实例的椅面/椅背绕 Y 轴微侧 22°，呈空置感。
+  if (chairRotations.length) {
+    const dummy = new THREE.Object3D()
+    const seatByIndex = new Map<number, { x: number; z: number }>()
+    members.forEach((member, index) => {
+      if (member.onlineState === 'offline' && (member.seatKind ?? 'human') === 'human') {
+        const pos = slotPositions[index]
+        if (pos) seatByIndex.set(index, { x: pos.x, z: pos.z })
+      }
+    })
+    if (seatMesh) {
+      for (const [index, pos] of seatByIndex) {
+        dummy.position.set(pos.x, 0.46, pos.z + 1.0)
+        dummy.rotation.set(0, OFFLINE_CHAIR_ROTATION, 0)
+        dummy.updateMatrix()
+        seatMesh.setMatrixAt(index, dummy.matrix)
+      }
+      seatMesh.instanceMatrix.needsUpdate = true
+    }
+    if (chairBackMesh) {
+      for (const [index, pos] of seatByIndex) {
+        // 椅背随椅面一起侧转：绕椅子中心（z+1.0）旋转，位置随之偏移。
+        const offsetZ = 0.25
+        const rotated = {
+          x: pos.x + Math.sin(OFFLINE_CHAIR_ROTATION) * offsetZ,
+          z: pos.z + 1.0 + Math.cos(OFFLINE_CHAIR_ROTATION) * offsetZ,
+        }
+        dummy.position.set(rotated.x, 0.83, rotated.z)
+        dummy.rotation.set(0, OFFLINE_CHAIR_ROTATION, 0)
+        dummy.updateMatrix()
+        chairBackMesh.setMatrixAt(index, dummy.matrix)
+      }
+      chairBackMesh.instanceMatrix.needsUpdate = true
+    }
+  }
+
   // 拾取统一在这里挂一次：任何带 userData.pickable 的对象命中都回调。
   root.userData.onPick = onPick
 
@@ -556,23 +742,28 @@ export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWo
       // 小人微动。是否「在敲键盘」由场景层在每次状态刷新时写进
       // slot.working，避免这里再反查屏幕画布。
       for (const slot of slots) {
-        slot.avatar.animate(elapsed, slot.working !== false)
+        // AI 工位的人类小人被隐藏，不再驱动微动（省一次矩阵更新）。
+        if (slot.avatar.group.visible) slot.avatar.animate(elapsed, slot.working !== false)
       }
+      for (const figure of aiFigures) figure.animate(elapsed)
     },
     dispose() {
       for (const screen of screens) screen.dispose()
       for (const avatar of avatars) avatar.dispose()
+      for (const figure of aiFigures) figure.dispose()
       for (const resource of disposables) resource.dispose()
+      // 岗位道具用模块级共享几何/材质，**不随单个部门网格释放**
+      // （同一页面里切部门会重建网格，若在这里释放，另一部门仍在用）。
+      // 它们的生命周期与整个场景一致，由 disposeOfficeJobProps() 在场景
+      // destroy 时统一释放。
     },
   }
 }
 
-/** 更新铭牌的圆点颜色（状态变化时）。 */
+/** 更新铭牌内容（状态点变色 / 岗位或离线态变化时）。 */
 export function setSlotNameplateColor(
   slot: OfficeSlot,
-  name: string,
-  deptName: string,
-  dotColor: string,
+  content: NameplateContent,
 ): void {
-  redrawNameplate(slot.nameplate, name, deptName, dotColor)
+  redrawNameplate(slot.nameplate, content)
 }

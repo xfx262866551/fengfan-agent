@@ -136,6 +136,8 @@ func RegisterEnterpriseRoutes(
 			office.GET("/presence", h.Office.GetPresence)
 			office.GET("/stream", h.Office.StreamPresence)
 			office.GET("/members/:user_id/timeline", h.Office.GetMemberTimeline)
+			// 任务187/A98：AI 数字员工工位的只读脱敏运行摘要（近 7 日）。
+			office.GET("/ai-seats/:user_id/activity", h.Office.GetAISeatActivity)
 		}
 		if h.OfficeConfig != nil {
 			office.GET("/brand", h.OfficeConfig.GetBrand)

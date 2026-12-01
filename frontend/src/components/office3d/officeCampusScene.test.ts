@@ -109,6 +109,20 @@ test('返回总览必须还原全公司数据范围（否则总览只剩一个�
   assert.match(body, /deptTenantId\.value = 0/, '必须把数据范围还原为全公司')
 })
 
+test('人机同场：AI 工位（1000+ 序号）必须保留在 L2 分页里而不是被过滤', () => {
+  // 后端给 AI 工位分配 seat_index = 1000 + n；若前端把上限设成 240，
+  // 这些序号会被判越界退回自动分配，AI 工位就会被挤到和人类抢槽，
+  // 或者更糟——被 L2 的类型过滤整段丢掉（实测就是这样）。
+  assert.doesNotMatch(
+    view,
+    /item\.seat_kind \?\? 'human'\) === 'human' && item\.dept_tenant_id/,
+    'L2 不得只保留人类工位',
+  )
+  const model = readFileSync(new URL('./officeCampusModel.ts', import.meta.url), 'utf8')
+  assert.match(model, /CAMPUS_MAX_SEATS = 10\d\d/, '工位上限必须覆盖 AI 的 1000+ 段')
+  assert.match(model, /CAMPUS_AI_SEAT_BASE = 1000/, '必须显式声明 AI 序号起点')
+})
+
 test('视图模式切换走 computed setter，避免绕过还原逻辑', () => {
   // HUD 面包屑直接 emit update:campusView；若直连 ref 会跳过 backToOverview。
   assert.match(view, /const campusView = computed<CampusViewMode>\(\{/, '必须用 computed 包装')

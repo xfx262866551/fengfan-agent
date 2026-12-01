@@ -10633,6 +10633,7 @@ export default {
       pendingDirective: '指示の確認待ち',
       acknowledged: '回答済み',
       workingFallback: '進行中',
+      offlineStandby: 'オフライン · 画面スリープ',
       funTitle: 'ひと休み',
       business: {
         standby: '待機中',
@@ -10663,6 +10664,31 @@ export default {
       overflowBadge: '計 {count} 名',
       emptyCampus: '部門スペースがありません',
       signSubtitle: '{working} 名作業中 / 計 {total} 名',
+    },
+    aiOffice: {
+      successCount: '成功',
+      failedCount: '失敗',
+      runningCount: '実行中',
+      recentTitle: '直近 {days} 日（マスク済み）',
+      loading: '実行履歴を読み込み中…',
+      empty: 'この期間の実行履歴はありません',
+      loadFailed: '実行サマリーを読み込めませんでした',
+      forbidden: 'この AI ワークステーションを表示する権限がありません',
+      duration: '{ms} ミリ秒',
+      outcome: {
+        success: '成功',
+        failed: '失敗',
+        running: '実行中',
+        pending: '待機中',
+        cancelled: 'キャンセル',
+        timeout: 'タイムアウト',
+        unknown: '不明',
+      },
+      activity: {
+        agentChat: '共有エージェントが 1 ターン完了',
+        agentRunning: '共有エージェントが実行中',
+        automationRun: '定時自動化の実行',
+      },
     },
     plan: {
       empty: 'この範囲に社員はいません',
@@ -10713,6 +10739,7 @@ export default {
         kindAutomation: '定時オートメーション',
         department: '所属部門：{dept}',
         comingSoon: 'AI の実行履歴ドロワーは今後のリリースで提供されます。現在は実行状態のみ表示します。',
+      privacy: '表示されるのはマスク済みの実行情報のみです。プロンプト・生の質問応答・個人ナレッジは表示されません。',
       },
       batchConfirm: '全員に送信',
       types: {

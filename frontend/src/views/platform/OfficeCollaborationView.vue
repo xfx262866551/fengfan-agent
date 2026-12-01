@@ -126,6 +126,7 @@ import {
   campusPageCount,
   campusPageOfSlot,
   campusPlanForFloor,
+  campusSeatSortKey,
   CAMPUS_SLOTS_PER_PAGE,
   type CampusRoom,
   type CampusViewMode,
@@ -137,6 +138,12 @@ import EmployeeActivityDrawer from '@/components/office3d/EmployeeActivityDrawer
 import DirectiveAuditLedgerModal from '@/components/office3d/DirectiveAuditLedgerModal.vue'
 import OfficeConfigDrawer from '@/components/office3d/OfficeConfigDrawer.vue'
 import type { OfficeSceneHandle } from '@/components/office3d/OfficeScene'
+import {
+  brandInputFrom,
+  loadLogoBitmap,
+  normalizeAccentColor,
+  brandVersionOf,
+} from '@/components/office3d/OfficeBrandRenderer'
 import type { SupervisorDirective } from '@/api/officeCollaboration'
 
 // 任务182/A93 / 186/A97：数字员工办公室主视图。
@@ -258,8 +265,11 @@ const activeDeptName = computed(() => {
  * 槽位决定页码与页内位置，增删个人只影响自己的那一个槽。
  */
 const deptSlots = computed(() => {
+  // 任务187/A98：人类与 AI 工位同场渲染（design D4「人机同场」）。
+  // AI 工位由后端赋予 1000+ 的 seat_index（排在人类之后），因此这里**不过滤类型**，
+  // 只按部门裁剪；否则 AI 数字员工永远不会出现在 L2 场景里。
   const members = items.value.filter(
-    (item) => (item.seat_kind ?? 'human') === 'human' && item.dept_tenant_id === activeDeptTenantId.value,
+    (item) => item.dept_tenant_id === activeDeptTenantId.value,
   )
   const slots = assignCampusSeats(
     members.map((item) => ({ userId: item.user_id, seatIndex: item.seat_index })),
@@ -281,7 +291,7 @@ const visibleMembers = computed(() => {
     .filter((member) => campusPageOfSlot(slots.get(member.user_id) ?? 0) === activePage.value)
     .sort(
       (a, b) =>
-        (slots.get(a.user_id) ?? 0) - (slots.get(b.user_id) ?? 0) ||
+        campusSeatSortKey(slots.get(a.user_id) ?? 0) - campusSeatSortKey(slots.get(b.user_id) ?? 0) ||
         a.user_id.localeCompare(b.user_id),
     )
 })
@@ -323,6 +333,10 @@ const monitorText = computed<MonitorTextProvider>(() => ({
   pendingDirective: t('officeCollaboration.screens.pendingDirective'),
   acknowledged: t('officeCollaboration.screens.acknowledged'),
   workingFallback: t('officeCollaboration.screens.workingFallback'),
+  // 任务187/A98：商务待机屏保联动企业主色与公司名。
+  companyName: store.snapshot?.company_brand?.name || '',
+  accentColor: normalizeAccentColor(store.snapshot?.company_brand?.accent_color),
+  offlineStandby: t('officeCollaboration.screens.offlineStandby'),
 }))
 
 /** 把 store 的一份 presence 转成屏幕渲染需要的状态。 */
@@ -337,11 +351,45 @@ function toScreenState(member: (typeof items.value)[number]) {
     jobTitle: member.job_title,
     jobCategory: member.job_category,
     onlineState: member.online_state,
+    seatKind: member.seat_kind,
   }
 }
 
 const avatarSkin = computed(() => store.avatarSkin)
 const screenSaver = computed(() => store.screenSaver)
+
+/**
+ * Logo 位图（任务187/A98）。
+ *
+ * `logo_url` 是受控只读端点（要 Bearer 头），直接给 TextureLoader 会 401；
+ * 这里异步 fetch 成 ImageBitmap，失败就是 null → 品牌层画内置帆标。
+ */
+const logoBitmap = ref<(CanvasImageSource & { width: number; height: number }) | null>(null)
+let logoLoadToken = 0
+
+async function refreshLogoBitmap() {
+  const url = store.snapshot?.company_brand?.logo_url
+  const token = ++logoLoadToken
+  if (!url) {
+    logoBitmap.value = null
+    return
+  }
+  const bitmap = await loadLogoBitmap(url)
+  // 期间品牌又变了：丢弃这次结果，避免旧 logo 覆盖新品牌。
+  if (token === logoLoadToken) logoBitmap.value = bitmap
+}
+
+watch(
+  () => store.snapshot?.company_brand?.logo_url,
+  () => {
+    void refreshLogoBitmap().then(() => {
+      scene.value?.setBrand(
+        brandInputFrom(store.snapshot?.company_brand),
+        logoBitmap.value,
+      )
+    })
+  },
+)
 
 function deptNameOf(userId: string): string {
   return items.value.find((m) => m.user_id === userId)?.dept_name || ''
@@ -423,6 +471,9 @@ async function mountScene() {
       onPickRoom: enterDepartment,
       campusSignLines,
       floorNo: activeFloor.value,
+      // 任务187/A98：品牌层（Logo 位图经鉴权同源加载，失败回落帆标）。
+      brand: brandInputFrom(store.snapshot?.company_brand),
+      logoBitmap: logoBitmap.value,
     })
   } catch (err) {
     // 任何初始化异常（驱动不支持、context 创建失败、着色器编译失败）都降级。
@@ -465,7 +516,7 @@ const layoutSignature = computed(() =>
       seat_kind: member.seat_kind,
     })),
     skin: avatarSkin.value,
-    brandVersion: `${store.snapshot?.company_brand?.name ?? ''}:${store.snapshot?.company_brand?.accent_color ?? ''}`,
+    brandVersion: brandVersionOf(brandInputFrom(store.snapshot?.company_brand)),
   }),
 )
 
@@ -639,6 +690,8 @@ onMounted(async () => {
   // 部门管理员/员工没有全公司分区数据，直接落在本部门 L2。
   if (!canOverview.value) campusViewState.value = 'department'
   store.startStream(tenantId.value, deptTenantId.value)
+  // 任务187/A98：Logo 必须先于场景挂载解析好，否则首帧会落到兜底帆标。
+  await refreshLogoBitmap()
   if (effectiveMode.value === '3d') {
     await nextTick()
     await mountScene()

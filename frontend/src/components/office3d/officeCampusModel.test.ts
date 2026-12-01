@@ -14,6 +14,7 @@ import {
   campusOverviewSlotOffsets,
   campusPageCount,
   campusPageOfSlot,
+  campusSeatSortKey,
   campusPlanForFloor,
   campusRoomBadge,
   departmentMembers,
@@ -256,6 +257,16 @@ test('分页：槽位决定页码，24 人正好一页', () => {
   assert.equal(campusPageCount([]), 1)
   assert.equal(campusPageCount([0, 23]), 1)
   assert.equal(campusPageCount([0, 24]), 2)
+})
+
+test('AI 工位（1000+ 序号）不撑大人类分页，且排在人类之后', () => {
+  // 后端给 AI 工位 1000 + n；若直接当槽位算页码会得到第 42 页。
+  assert.equal(campusPageOfSlot(1001), 0, 'AI 工位固定挂在第 1 页')
+  assert.equal(campusPageCount([0, 1, 1001]), 1, 'AI 工位不得增加页数')
+  assert.equal(campusPageCount([23, 24, 1001]), 2, '人类第 2 页仍然存在')
+  // 排序键：AI 一律在人类之后，且彼此按序号稳定。
+  assert.ok(campusSeatSortKey(1001) > campusSeatSortKey(239))
+  assert.ok(campusSeatSortKey(1001) < campusSeatSortKey(1002))
 })
 
 test('概览小工位点位：不超过 12 个，空部门返回空数组', () => {
