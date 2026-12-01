@@ -179,12 +179,23 @@ func (h *OfficeCollaborationHandler) StreamPresence(c *gin.Context) {
 	deadline := time.NewTimer(officeSSEMaxDuration)
 	defer deadline.Stop()
 	// 节流：350ms 内的多次变更合并成一帧。
-	throttle := time.NewTimer(officeSSEThrottle)
-	defer throttle.Stop()
+	//
+	// 任务180/A91 返工 P1-1：原实现创建 timer 后立即 Stop() 并排空 C，之后写
+	// `if throttle.Stop() { throttle.Reset(...) }` —— Stop 对已停的 timer 永远
+	// 返回 false，Reset 永不执行，SSE 建立后**永远发不出 update 帧**
+	// （复核 :18081 实测 sse_updates_received=0）。
+	//
+	// 现在用明确的 pending/windowOpen 状态机：
+	//   收到变更 → 窗口未开启才 Reset 打开 350ms 窗口；
+	//   窗口到点 → 有 pending 就发帧并复位。
+	// 只在窗口未开启时 Reset，避免持续变更不断推迟发送时机。
+	throttle := time.NewTimer(time.Hour)
 	if !throttle.Stop() {
 		<-throttle.C
 	}
-	var pending bool
+	defer throttle.Stop()
+	pending := false
+	windowOpen := false
 
 	for {
 		select {
@@ -201,10 +212,12 @@ func (h *OfficeCollaborationHandler) StreamPresence(c *gin.Context) {
 			c.Writer.Flush()
 		case <-sub.Ch:
 			pending = true
-			if throttle.Stop() {
+			if !windowOpen {
+				windowOpen = true
 				throttle.Reset(officeSSEThrottle)
 			}
 		case <-throttle.C:
+			windowOpen = false
 			if !pending {
 				continue
 			}

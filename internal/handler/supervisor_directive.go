@@ -13,7 +13,6 @@ import (
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
-	"github.com/Tencent/WeKnora/internal/utils"
 	"github.com/gin-gonic/gin"
 )
 
@@ -30,7 +29,8 @@ type SupervisorDirectiveServicePort interface {
 	ListDirectives(ctx context.Context, q types.DirectiveListQuery) ([]*types.SupervisorDirective, int64, error)
 	Inbox(ctx context.Context, limit int) ([]*types.SupervisorDirective, error)
 	PendingCount(ctx context.Context) (int, error)
-	ExportDirectives(ctx context.Context, q types.DirectiveListQuery) ([]*service.DirectiveExportRow, error)
+	ExportDirectives(ctx context.Context, q types.DirectiveListQuery, sanitizeForCSV bool) ([]*service.DirectiveExportRow, error)
+	ListEvents(ctx context.Context, directiveID string) ([]*types.DirectiveEvent, error)
 }
 
 // SupervisorDirectiveHandler 暴露发令、流转、台账与导出。
@@ -235,6 +235,20 @@ func (h *SupervisorDirectiveHandler) CompleteDirective(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": row})
 }
 
+// ListDirectiveEvents godoc
+// @Summary      指令事件流水（发令人/收件人/目标部门管理员/公司根管理员可读）
+// @Tags         SupervisorDirectives
+// @Produce      json
+// @Router       /tenants/{id}/directives/{directive_id}/events [get]
+func (h *SupervisorDirectiveHandler) ListDirectiveEvents(c *gin.Context) {
+	events, err := h.service.ListEvents(c.Request.Context(), c.Param("directive_id"))
+	if err != nil {
+		h.writeDirectiveError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": events})
+}
+
 // ExportDirectives godoc
 // @Summary      追溯台账导出（CSV / JSONL，CSV 经公式注入中和）
 // @Tags         SupervisorDirectives
@@ -242,12 +256,14 @@ func (h *SupervisorDirectiveHandler) CompleteDirective(c *gin.Context) {
 // @Router       /tenants/{id}/directives/export [get]
 func (h *SupervisorDirectiveHandler) ExportDirectives(c *gin.Context) {
 	q := directiveQueryFromRequest(c)
-	rows, err := h.service.ExportDirectives(c.Request.Context(), q)
+	format := c.Query("format")
+	// 任务181/A92 返工 P2：CSV 中和下沉到服务层（第二个导出入口也不会漏），
+	// JSONL 保留原文——公式注入只对表格软件成立。
+	rows, err := h.service.ExportDirectives(c.Request.Context(), q, format != "jsonl")
 	if err != nil {
 		h.writeDirectiveError(c, err)
 		return
 	}
-	format := c.Query("format")
 	if format == "jsonl" {
 		c.Header("Content-Type", "application/x-ndjson; charset=utf-8")
 		c.Header("Content-Disposition", `attachment; filename="directives.jsonl"`)
@@ -272,17 +288,12 @@ func (h *SupervisorDirectiveHandler) ExportDirectives(c *gin.Context) {
 	for _, row := range rows {
 		// 每个用户可控字段都过 SanitizeCSVCell：`=CMD()` / `+1` / `@SUM`
 		// 会被加前导单引号，防止在表格软件里被当公式执行。
+		// 中和已在服务层完成（ExportDirectives(sanitizeForCSV=true)），
+		// 这里只负责编码。
 		_ = writer.Write([]string{
-			utils.SanitizeCSVCell(row.ID),
-			utils.SanitizeCSVCell(row.SentAt),
-			utils.SanitizeCSVCell(row.Sender),
-			utils.SanitizeCSVCell(row.Target),
-			utils.SanitizeCSVCell(strconv.FormatUint(row.DeptTenant, 10)),
-			utils.SanitizeCSVCell(row.Type),
-			utils.SanitizeCSVCell(row.Status),
-			utils.SanitizeCSVCell(row.Title),
-			utils.SanitizeCSVCell(row.Content),
-			utils.SanitizeCSVCell(row.Reply),
+			row.ID, row.SentAt, row.Sender, row.Target,
+			strconv.FormatUint(row.DeptTenant, 10),
+			row.Type, row.Status, row.Title, row.Content, row.Reply,
 		})
 	}
 }

@@ -117,6 +117,8 @@ type BorrowApprovalCardTarget interface {
 type DocWorkflowWiringTarget interface {
 	ApprovalCardAware
 	SetUserRepository(r interfaces.UserRepository)
+	// WithOfficePresence 注入态势上报（任务180/A91 返工 P1-2）。
+	WithOfficePresence(r OfficePresenceReporter)
 }
 
 var (

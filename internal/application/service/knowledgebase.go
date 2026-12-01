@@ -116,6 +116,46 @@ type knowledgeBaseService struct {
 	graphHybridRetrievalGate func(context.Context) bool
 	// graphSubgraph 是任务176b/A87⑤ 的图谱子图召回来源（nil = 未接线）。
 	graphSubgraph GraphSubgraphRecaller
+	// presenceReporter 是任务180/A91 的态势上报入口（nil = 未接线）。
+	// 窄接口：只汇报「谁在做什么」的动作类型，主题留空——
+	// 检索词与结果原文不进入态势系统。
+	presenceReporter OfficePresenceReporter
+}
+
+// OfficePresenceReporter 是业务侧上报态势的窄接口（任务180/A91）。
+//
+// 刻意只暴露一个方法且参数是 types.OfficePresenceReport：
+// 该结构体没有 content/prompt/answer 字段，从类型上堵住原文外泄。
+type OfficePresenceReporter interface {
+	Report(ctx context.Context, report types.OfficePresenceReport)
+}
+
+// WithOfficePresenceReporter 装配态势上报（由 wiring 传入聚合器）。
+func (s *knowledgeBaseService) WithOfficePresenceReporter(r OfficePresenceReporter) {
+	if s == nil {
+		return
+	}
+	s.presenceReporter = r
+}
+
+// reportPresence 是内部上报辅助（nil 安全，失败不影响主流程）。
+func (s *knowledgeBaseService) reportPresence(
+	ctx context.Context, kind types.OfficePresenceEventKind, outcome string,
+) {
+	if s == nil || s.presenceReporter == nil {
+		return
+	}
+	caller := types.CallerFromContext(ctx)
+	if caller.UserID == "" || caller.TenantID == 0 {
+		return
+	}
+	s.presenceReporter.Report(ctx, types.OfficePresenceReport{
+		UserID:   caller.UserID,
+		TenantID: caller.TenantID,
+		Kind:     kind,
+		// 主题留空：检索词属用户输入，不进态势。
+		Outcome: outcome,
+	})
 }
 
 // EntityAliasExpansionSource 是检索期别名扩展的窄接口（任务176/A87 / design D1）。

@@ -70,6 +70,13 @@ type OfficeAuditSink interface {
 	Log(ctx context.Context, entry *types.AuditLog) error
 }
 
+// OfficePendingDirectiveCounter 统计某用户的未完结指令数（任务181 联动）。
+//
+// 窄接口：态势只需要一个数字，不需要指令的任何内容。
+type OfficePendingDirectiveCounter interface {
+	CountPendingForUser(ctx context.Context, userID string) (int, error)
+}
+
 // OfficeCollaborationService 组装实时态势快照与时间轴。
 type OfficeCollaborationService struct {
 	presence *TeamPresenceAggregator
@@ -77,6 +84,30 @@ type OfficeCollaborationService struct {
 	users    OfficeUserReader
 	tenants  OfficeTenantReader
 	audit    OfficeAuditSink
+	// pending 是任务180↔181 联动：待确认批示计数（nil = 未接线，恒为 0）。
+	pending OfficePendingDirectiveCounter
+}
+
+// WithOfficePendingDirectiveCounter 装配待批示计数（任务181 联动）。
+func (s *OfficeCollaborationService) WithOfficePendingDirectiveCounter(
+	c OfficePendingDirectiveCounter,
+) {
+	if s == nil {
+		return
+	}
+	s.pending = c
+}
+
+// pendingDirectiveCount 读某用户的未完结指令数（nil 安全）。
+func (s *OfficeCollaborationService) pendingDirectiveCount(ctx context.Context, userID string) int {
+	if s == nil || s.pending == nil || userID == "" {
+		return 0
+	}
+	n, err := s.pending.CountPendingForUser(ctx, userID)
+	if err != nil {
+		return 0
+	}
+	return n
 }
 
 // NewOfficeCollaborationServiceForContainer 用容器可解析的具体接口构造服务。
@@ -145,6 +176,12 @@ func (s *OfficeCollaborationService) ResolveScope(
 				s.denyAndAudit(ctx, caller, requestedDept, "invalid_department_drilldown")
 				return nil, ErrOfficeForbidden
 			}
+			// 任务180/A91 返工 P1-4：停用部门不在任何态势视图里可见，
+			// 下钻它按越权处理（而不是返回一个空列表让人以为「这个部门没人」）。
+			if strings.EqualFold(dept.Status, "disabled") {
+				s.denyAndAudit(ctx, caller, requestedDept, "drilldown_disabled_department")
+				return nil, ErrOfficeForbidden
+			}
 			scope.Kind = "department"
 			scope.DeptTenantID = requestedDept
 		}
@@ -156,6 +193,14 @@ func (s *OfficeCollaborationService) ResolveScope(
 		if requestedDept != 0 && requestedDept != caller.TenantID {
 			s.denyAndAudit(ctx, caller, requestedDept, "cross_department")
 			return nil, ErrOfficeForbidden
+		}
+		// 任务180/A91 返工 P1-4：本部门已停用时不给态势视图。
+		if s.tenants != nil {
+			if own, ownErr := s.tenants.GetTenantByID(ctx, caller.TenantID); ownErr == nil &&
+				own != nil && strings.EqualFold(own.Status, "disabled") {
+				s.denyAndAudit(ctx, caller, caller.TenantID, "own_department_disabled")
+				return nil, ErrOfficeForbidden
+			}
 		}
 		scope.Kind = "department"
 		scope.DeptTenantID = caller.TenantID
@@ -244,6 +289,11 @@ func (s *OfficeCollaborationService) visibleMembers(
 			if child == nil {
 				continue
 			}
+			// 任务180/A91 返工 P1-4：停用部门的成员不进公司态势。
+			// 停用的部门在组织上是「不存在」的，它的员工不该出现在 3D 办公室。
+			if strings.EqualFold(child.Status, "disabled") {
+				continue
+			}
 			rows, listErr := s.members.ListByTenant(ctx, child.ID)
 			if listErr != nil {
 				continue
@@ -276,6 +326,7 @@ func (s *OfficeCollaborationService) Presence(
 	// 只保留活跃成员（停用/待审批的不是「在场员工」）。
 	active := make([]*types.TenantMember, 0, len(members))
 	seen := make(map[string]struct{}, len(members))
+	userIDs := make([]string, 0, len(members))
 	for _, m := range members {
 		if m == nil || m.UserID == "" {
 			continue
@@ -289,7 +340,22 @@ func (s *OfficeCollaborationService) Presence(
 		}
 		seen[key] = struct{}{}
 		active = append(active, m)
+		userIDs = append(userIDs, m.UserID)
 	}
+
+	// 任务180/A91 返工 P1-4：成员行活跃 ≠ 账号可用。离职/冻结账号
+	// （users.is_active=false）的行为记录仍保留，但不该出现在看板上——
+	// 那会让组织以为这个人还在岗。
+	userRows := s.userRows(ctx, userIDs)
+	alive := active[:0]
+	for _, m := range active {
+		u := userRows[m.UserID]
+		if u != nil && !u.IsActive {
+			continue
+		}
+		alive = append(alive, m)
+	}
+	active = alive
 
 	names := s.displayNames(ctx, active)
 	deptNames := s.departmentNames(ctx, active, scope.CompanyTenantID)
@@ -303,8 +369,8 @@ func (s *OfficeCollaborationService) Presence(
 		item.UserName = names[m.UserID]
 		item.DeptTenantID = m.TenantID
 		item.DeptName = deptNames[m.TenantID]
-		// 待确认批示计数由任务181 的指令服务回填（此处 0，不猜测）。
-		item.PendingDirectiveCount = 0
+		// 任务180↔181 联动：真实回填待确认批示数（未接线时恒为 0）。
+		item.PendingDirectiveCount = s.pendingDirectiveCount(ctx, m.UserID)
 		items = append(items, item)
 		if item.Status != types.OfficeStatusIdle {
 			snapshot.WorkingMembers++
@@ -376,6 +442,10 @@ func (s *OfficeCollaborationService) departmentRefs(
 		if child == nil {
 			continue
 		}
+		// 停用部门不出现在下钻清单里（与 visibleMembers 口径一致）。
+		if strings.EqualFold(child.Status, "disabled") {
+			continue
+		}
 		out = append(out, &types.OfficeDepartmentRef{
 			TenantID:     child.ID,
 			Name:         child.Name,
@@ -385,6 +455,20 @@ func (s *OfficeCollaborationService) departmentRefs(
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].TenantID < out[j].TenantID })
 	return out
+}
+
+// userRows 批量取用户行（判活/取名的共用入口，nil 安全）。
+func (s *OfficeCollaborationService) userRows(
+	ctx context.Context, userIDs []string,
+) map[string]*types.User {
+	if s.users == nil || len(userIDs) == 0 {
+		return nil
+	}
+	rows, err := s.users.GetUsersByIDs(ctx, userIDs)
+	if err != nil {
+		return nil
+	}
+	return rows
 }
 
 // displayNames 批量取用户展示名（只用姓名，不带邮箱——跨部门视角也不泄露联系方式）。
@@ -458,19 +542,26 @@ func (s *OfficeCollaborationService) Timeline(
 		}
 	}
 	if target == nil {
-		// 部门管理员查他部门员工：这不是「不存在」而是「越权」。
+		// 任务180/A91 返工 P2：只写**一条**审计。原实现在「目标在调用者租户有
+		// 成员行」时会先写 cross_department_timeline，再无条件写
+		// target_not_in_scope——同一请求两条相同性质的拒绝，污染审计台账。
+		caller := types.CallerFromContext(ctx)
+		reason := "target_not_in_scope"
 		if !scope.SelfOnly {
 			if _, lookErr := s.members.GetMembership(ctx, targetUserID, scope.CallerTenantID); lookErr == nil {
-				s.denyAndAudit(ctx, types.CallerFromContext(ctx), 0, "cross_department_timeline")
+				reason = "cross_department_timeline"
 			}
-			s.denyAndAudit(ctx, types.CallerFromContext(ctx), 0, "target_not_in_scope")
 		}
+		s.denyAndAudit(ctx, caller, 0, reason)
 		return nil, ErrOfficeForbidden
 	}
 
 	now := time.Now()
 	events, counters := s.presence.TimelineFor(target.TenantID, targetUserID, now)
 	current := s.presence.SnapshotFor(target.TenantID, targetUserID, now)
+	if current != nil {
+		current.PendingDirectiveCount = s.pendingDirectiveCount(ctx, targetUserID)
+	}
 	names := s.displayNames(ctx, []*types.TenantMember{target})
 	deptNames := s.departmentNames(ctx, []*types.TenantMember{target}, scope.CompanyTenantID)
 	out := &types.OfficeMemberTimeline{

@@ -507,6 +507,18 @@ func (a *TeamPresenceAggregator) SubscriberCount(tenantID uint64, userID string)
 	return a.subscriberCount[presenceKey(tenantID, userID)]
 }
 
+// NotifyChanged 让外部（如指令服务）显式触发一次 SSE 刷新。
+//
+// 用途：指令下发/已读/回复/完结都会改变 pending_directive_count 与角标，
+// 但那不是「工作态」变化，不该写进 presence 状态机；这里只唤醒订阅者，
+// 让它们重新拉快照即可。
+func (a *TeamPresenceAggregator) NotifyChanged() {
+	if a == nil {
+		return
+	}
+	a.fanout()
+}
+
 // fanout 通知所有订阅者「有变化」。非阻塞写：订阅者处理不过来时合并成一次。
 func (a *TeamPresenceAggregator) fanout() {
 	a.mu.RLock()

@@ -90,6 +90,7 @@ type IMApprovalCardService struct {
 	orgSvc         interfaces.OrgStructureService
 	borrowSvc      interfaces.KBBorrowService
 	docWorkflowSvc DocumentWorkflowService
+	directiveSvc   *SupervisorDirectiveService
 	auditSvc       interfaces.AuditLogService
 	secretResolver ApprovalSecretResolver
 	cardSender     ApprovalCardSender
@@ -154,6 +155,17 @@ func (s *IMApprovalCardService) WithSecretResolver(fn ApprovalSecretResolver) *I
 func (s *IMApprovalCardService) WithCardSender(sender ApprovalCardSender) *IMApprovalCardService {
 	if sender != nil {
 		s.cardSender = sender
+	}
+	return s
+}
+
+// WithDirectiveService 装配上级批示卡的业务处理器（任务181/A92）。
+//
+// 走 setter 而不是构造函数参数：容器里 IMApprovalCardService 先于
+// SupervisorDirectiveService 解析，加参数会形成启动期环。nil = 不支持批示卡。
+func (s *IMApprovalCardService) WithDirectiveService(svc *SupervisorDirectiveService) *IMApprovalCardService {
+	if svc != nil {
+		s.directiveSvc = svc
 	}
 	return s
 }
@@ -526,6 +538,21 @@ func (s *IMApprovalCardService) authorizeAndBuildContext(
 			return types.Caller{}, nil, ErrApprovalForbidden
 		}
 
+	case types.IMApprovalTypeSupervisorDirective:
+		// 任务181/A92 返工 P1-5②：批示卡的回执人是**收件员工本人**，不是
+		// 审批人。所以这里不要求 owner/admin，只要求他在卡片指向的部门里有
+		// 一条活跃成员行；「必须是收件人」由 ApplyIMCallback 再核一次
+		//（冒充他人 403），两者缺一不可。
+		if card.TenantID > 0 {
+			if m := findActiveMembership(card.TenantID); m != nil {
+				effectiveTenantID = card.TenantID
+				effectiveRole = m.Role
+			}
+		}
+		if effectiveRole == "" {
+			return types.Caller{}, nil, ErrApprovalForbidden
+		}
+
 	default:
 		return types.Caller{}, nil, ErrApprovalBadRequest
 	}
@@ -575,6 +602,31 @@ func (s *IMApprovalCardService) executeBusinessApproval(
 		_, err := s.docWorkflowSvc.Review(ctx, card.BusinessID, approve, "IM 卡片审批")
 		return err
 
+	case types.IMApprovalTypeSupervisorDirective:
+		// 任务181/A92 返工 P1-5②：上级批示卡的回执落到同一条状态机。
+		//
+		// 这里**只**负责「已验签的回执 → 业务推进」这一段：四步验签、
+		// 外部身份映射、action_nonce 一次性消费都在 HandleCallback 里已完成。
+		// ApplyIMCallback 会再校验一次「回执人必须是收件人」（冒充他人 403）。
+		if s.directiveSvc == nil {
+			return errors.New("im approval: supervisor directive service unavailable")
+		}
+		// 批示卡只有「知悉」一个合法动作；reject 不是指令语义，按坏请求拒绝
+		//（上层会 ReleaseClaim，员工可以重新点）。
+		if !approve {
+			return ErrApprovalBadRequest
+		}
+		channel := types.DirectiveChannel(strings.ToLower(strings.TrimSpace(card.Channel)))
+		if !types.IsValidDirectiveChannel(channel) {
+			channel = types.DirectiveChannelWebSSE
+		}
+		_, err := s.directiveSvc.ApplyIMCallback(ctx, DirectiveIMCallbackOutcome{
+			DirectiveID: card.BusinessID,
+			ActorUserID: caller.UserID,
+			Channel:     channel,
+		})
+		return err
+
 	default:
 		return ErrApprovalBadRequest
 	}
@@ -599,7 +651,10 @@ func isAlreadyHandledBusinessError(err error) bool {
 		strings.Contains(msg, "已处理") ||
 		strings.Contains(msg, "已审批") ||
 		strings.Contains(msg, "already handled") ||
-		strings.Contains(msg, "already reviewed")
+		strings.Contains(msg, "already reviewed") ||
+		// 任务181/A92：指令已在站内（或另一张卡）推进过，IM 回执是重复动作。
+		// 按「已处理」收口 → nonce 标记 consumed，不让他反复点。
+		strings.Contains(msg, "state transition not allowed")
 }
 
 func mapBusinessExecutionError(err error) error {

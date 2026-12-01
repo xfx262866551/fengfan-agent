@@ -139,6 +139,8 @@ func RegisterEnterpriseRoutes(
 		directives.POST("/:directive_id/read", h.SupervisorDirectives.MarkRead)
 		directives.POST("/:directive_id/reply", h.SupervisorDirectives.ReplyDirective)
 		directives.POST("/:directive_id/complete", h.SupervisorDirectives.CompleteDirective)
+		// 事件流水：可读方 = 发令人 / 收件人 / 目标部门管理员 / 公司根管理员。
+		directives.GET("/:directive_id/events", h.SupervisorDirectives.ListDirectiveEvents)
 	}
 
 	// 外部身份映射（任务10/16/132）：钉钉/飞书/企微 → 内部用户；仅 Admin 管理

@@ -84,6 +84,34 @@ type documentWorkflowService struct {
 	tenants            interfaces.TenantService
 	userRepo           interfaces.UserRepository
 	approvalDispatcher IMApprovalCardDispatcher
+	// presence 是任务180/A91 的态势上报（nil = 未接线）。只上报动作类型，
+	// 公文标题/正文不进态势系统。
+	presence OfficePresenceReporter
+}
+
+// WithOfficePresence 装配态势上报（任务180/A91）。
+func (s *documentWorkflowService) WithOfficePresence(r OfficePresenceReporter) {
+	if s == nil {
+		return
+	}
+	s.presence = r
+}
+
+// reportPresence 是 nil 安全的上报辅助。
+func (s *documentWorkflowService) reportPresence(
+	ctx context.Context, kind types.OfficePresenceEventKind, outcome string,
+) {
+	if s == nil || s.presence == nil {
+		return
+	}
+	caller, err := docCaller(ctx)
+	if err != nil {
+		return
+	}
+	s.presence.Report(ctx, types.OfficePresenceReport{
+		UserID: caller.UserID, TenantID: caller.TenantID,
+		Kind: kind, Outcome: outcome,
+	})
 }
 
 // SetUserRepository 注入用户仓储以解析申请人真实姓名（任务159/A85）。
@@ -159,6 +187,8 @@ func (s *documentWorkflowService) Create(
 	if err := in.Validate(); err != nil {
 		return nil, fmt.Errorf("%w: %s", ErrDocInvalid, err.Error())
 	}
+	// 任务180/A91：起草开始/结束上报（只报动作，标题正文不进态势）。
+	s.reportPresence(ctx, types.PresenceEventDraftStart, "")
 	now := time.Now()
 	w := &types.DocumentWorkflow{
 		// ID 必须在构造版本前定下来：版本的 workflow_id 要指向它，
@@ -176,11 +206,13 @@ func (s *documentWorkflowService) Create(
 		AuthorUserID: caller.UserID, CreatedAt: now,
 	}
 	if err := s.repo.Create(ctx, w, v); err != nil {
+		s.reportPresence(ctx, types.PresenceEventDraftEnd, "failed")
 		return nil, err
 	}
 	s.logAudit(ctx, w, types.AuditActionDocWorkflowCreated, map[string]any{
 		"doc_type": w.DocType, "version": v.Version,
 	})
+	s.reportPresence(ctx, types.PresenceEventDraftEnd, "success")
 	return &types.DocumentWorkflowDetail{Workflow: w, Versions: []*types.DocumentWorkflowVersion{v}}, nil
 }
 
@@ -399,6 +431,8 @@ func (s *documentWorkflowService) Submit(
 	s.logAudit(ctx, w, types.AuditActionDocSubmitted, map[string]any{
 		"version": latest.Version, "author": latest.AuthorUserID,
 	})
+	// 任务180/A91：提交审批 = 等待审批态（看板显示「待验收」）。
+	s.reportPresence(ctx, types.PresenceEventApprovalStart, "pending")
 	if s.approvalDispatcher != nil {
 		applicantName := resolveApprovalApplicantName(ctx, latest.AuthorUserID, s.userRepo)
 		summary := fmt.Sprintf("公文《%s》v%d 已送审，请审批", w.Title, latest.Version)

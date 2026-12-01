@@ -1238,6 +1238,20 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Invoke(func(bus *event.EventBus, presence *service.TeamPresenceAggregator) {
 		service.WireOfficePresenceToEventBus(bus, presence)
 	}))
+	// 任务180/A91 返工 P1-2：EventBus 上的检索/对话事件在生产代码里**0 处发布**，
+	// 只订阅等于挂死事件。真实业务入口必须显式接线：
+	//   ① HybridSearch 起止 → search start/end
+	//   ② 文档工作流起草/送审 → drafting / waiting_approval
+	must(container.Invoke(func(
+		kbs interfaces.KnowledgeBaseService, presence *service.TeamPresenceAggregator,
+	) {
+		service.WireOfficePresenceReporter(kbs, presence)
+	}))
+	must(container.Invoke(func(
+		docSvc service.DocWorkflowWiringTarget, presence *service.TeamPresenceAggregator,
+	) {
+		service.WireDocWorkflowPresenceReporter(docSvc, presence)
+	}))
 	// 任务181/A92：上级交互指令。仓储只追加、服务无改删入口。
 	must(container.Provide(repository.NewSupervisorDirectiveRepository))
 	must(container.Provide(service.NewSupervisorDirectiveServiceForContainer))
@@ -1250,6 +1264,30 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		svc *service.SupervisorDirectiveService, redisClient *redis.Client,
 	) {
 		svc.WithDirectiveRateLimiter(ratelimit.New(redisClient, "directive:send", time.Minute, ""))
+	}))
+	// 任务180↔181 联动：
+	//   ① 态势里真实回填待确认批示数（否则 3D 角标永远是 0）；
+	//   ② 指令流转触发 SSE 刷新（角标变琥珀/翻绿）。
+	must(container.Invoke(func(
+		office *service.OfficeCollaborationService, directives *service.SupervisorDirectiveService,
+	) {
+		office.WithOfficePendingDirectiveCounter(directives)
+	}))
+	// 任务181/A92 返工 P1-5②：IM 批示卡的**投递**通道 + 回调业务处理器。
+	//   - 投递：composite = 站内 SSE + IM（无渠道/无凭据时 IM 侧静默跳过，
+	//     不阻断发令主流程）；
+	//   - 回调：IMApprovalCardService 拿到指令服务，把已验签回执推进状态机
+	//     （验签/防重放仍由 HandleCallback 负责，不在指令服务里重写一遍）。
+	must(container.Invoke(func(
+		cardSvc *service.IMApprovalCardService,
+		directives *service.SupervisorDirectiveService,
+		presence *service.TeamPresenceAggregator,
+	) {
+		cardSvc.WithDirectiveService(directives)
+		directives.WithDirectiveNotifier(service.NewCompositeDirectiveNotifier(
+			service.NewSSEDirectiveNotifier(presence),
+			service.NewDirectiveIMNotifier(cardSvc),
+		))
 	}))
 	must(container.Provide(handler.NewOrganizationHandler))
 	must(container.Provide(handler.NewMemoryHandler))

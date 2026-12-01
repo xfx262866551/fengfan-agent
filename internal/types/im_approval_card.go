@@ -10,6 +10,9 @@ const (
 	IMApprovalTypeJoinRequest      = "join_request"
 	IMApprovalTypeBorrowRequest    = "borrow_request"
 	IMApprovalTypeDocumentWorkflow = "document_workflow"
+	// IMApprovalTypeSupervisorDirective 是上级交互指令的 IM 卡片（任务181/A92）。
+	// 与审批卡区分开：统计与清理口径不同，混用会污染审批台账。
+	IMApprovalTypeSupervisorDirective = "supervisor_directive"
 
 	IMApprovalStatusPending    = "pending"
 	IMApprovalStatusProcessing = "processing"

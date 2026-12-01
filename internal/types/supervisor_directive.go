@@ -90,6 +90,13 @@ const (
 	DirectiveChannelWeCom    DirectiveChannel = "wecom"
 )
 
+// DirectiveChannelIM 是「按已配置渠道分发」的派发提示，**不是**落库渠道。
+//
+// 发令时我们不知道企业到底配了钉钉/飞书/企微中的哪一个（也可能一个都没配），
+// 所以用这个哨兵让投递器自己去探测；真正落到 directive_events.channel 的
+// 仍是具体渠道或 web_sse，因此它**刻意不**被 IsValidDirectiveChannel 接受。
+const DirectiveChannelIM DirectiveChannel = "im"
+
 // IsValidDirectiveChannel 校验渠道取值。
 func IsValidDirectiveChannel(c DirectiveChannel) bool {
 	switch c {

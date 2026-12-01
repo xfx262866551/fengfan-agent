@@ -84,7 +84,17 @@ func (s *officeTenantStub) GetTenantByID(_ context.Context, id uint64) (*types.T
 func (s *officeTenantStub) ListChildTenants(
 	_ context.Context, parentID uint64,
 ) ([]*types.Tenant, error) {
-	return s.children[parentID], nil
+	// 从 byID 派生：如果只返回 children 里的静态副本，测试改了 byID 的
+	// status 后子租户仍是旧的 "active"，会让「停用部门过滤」的断言假通过/假失败。
+	out := make([]*types.Tenant, 0, len(s.children[parentID]))
+	for _, static := range s.children[parentID] {
+		if live, ok := s.byID[static.ID]; ok {
+			out = append(out, live)
+			continue
+		}
+		out = append(out, static)
+	}
+	return out, nil
 }
 
 // officeAuditStub 记录审计条目。

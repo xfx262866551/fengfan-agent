@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"github.com/Tencent/WeKnora/internal/utils"
 	"github.com/google/uuid"
 )
 
@@ -209,20 +211,50 @@ func (s *SupervisorDirectiveService) CreateDirective(
 		// 只追加事件 + 双写审计。
 		s.appendEvent(ctx, row.ID, caller.UserID, "sent", types.DirectiveChannelWebSSE, "")
 		s.emitAudit(ctx, types.DirectiveAuditSent, row, "")
-		// 触达：站内 SSE（同步）+ IM 卡片（由实现决定是否异步）。
+		// 触达 ①：站内 SSE（同步）。推达成功即视为 delivered。
 		if s.notify != nil {
 			if notifyErr := s.notify.NotifyDirective(ctx, row, types.DirectiveChannelWebSSE); notifyErr != nil {
 				// 触达失败不回滚落库：指令已经存在，员工下次拉取仍能看到。
 				logger.Warnf(ctx, "directive notify failed id=%s: %v", row.ID, notifyErr)
 			} else {
-				// 站内推达成功即视为 delivered。
 				s.advance(ctx, row, types.DirectiveStatusDelivered, caller.UserID,
 					types.DirectiveChannelWebSSE, "delivered via web sse")
+			}
+		}
+		// 触达 ②：IM 卡片（任务181/A92 返工 P1-5②）。
+		//
+		// 与站内是**两条独立通道**：站内已推达不代表员工在 IM 里也收到了。
+		// channel 用哨兵 DirectiveChannelIM（「按已配置渠道分发」）——发令时
+		// 并不知道企业配了哪家 IM，真正的渠道由投递器探测；这个值不会落库。
+		// 投递器在「没有启用渠道/没有凭据」时静默跳过（本机与 CI 即如此），
+		// 不会阻断发令主流程。
+		if s.notify != nil {
+			if imErr := s.notify.NotifyDirective(ctx, row, types.DirectiveChannelIM); imErr != nil {
+				logger.Warnf(ctx, "directive IM notify failed id=%s: %v", row.ID, imErr)
 			}
 		}
 		out = append(out, row)
 	}
 	return out, nil
+}
+
+// userRows 批量取用户行（nil 安全）。
+func (s *SupervisorDirectiveService) userRows(
+	ctx context.Context, ids []string,
+) map[string]*types.User {
+	out := make(map[string]*types.User, len(ids))
+	if s.users == nil {
+		return out
+	}
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		if u, err := s.users.GetUserByID(ctx, id); err == nil && u != nil {
+			out[id] = u
+		}
+	}
+	return out
 }
 
 // resolveTargets 解析收件人并校验可用性。
@@ -243,10 +275,30 @@ func (s *SupervisorDirectiveService) resolveTargets(
 		if root != nil && caller.TenantID != root.ID && deptID != caller.TenantID {
 			return nil, types.ErrDirectiveForbidden
 		}
+		// 任务181/A92 返工 P1-4：目标部门必须存在且未停用。
+		// 向停用部门群发等于把指令发给一个组织上已不存在的单元，
+		// 员工也看不到——必须在入口拒绝（400），而不是落一堆死数据。
+		if s.tenants != nil {
+			dept, deptErr := s.tenants.GetTenantByID(ctx, deptID)
+			if deptErr != nil || dept == nil {
+				return nil, types.ErrDirectiveTargetInvalid
+			}
+			if strings.EqualFold(dept.Status, "disabled") {
+				return nil, types.ErrDirectiveTargetInvalid
+			}
+		}
 		rows, err := s.gate.ListByTenant(ctx, deptID)
 		if err != nil {
 			return nil, err
 		}
+		// 批量取用户行，用于过滤离职/冻结账号（成员行活跃 ≠ 账号可用）。
+		ids := make([]string, 0, len(rows))
+		for _, m := range rows {
+			if m != nil && m.UserID != "" {
+				ids = append(ids, m.UserID)
+			}
+		}
+		userRows := s.userRows(ctx, ids)
 		out := make([]*types.TenantMember, 0, len(rows))
 		for _, m := range rows {
 			if m == nil || m.Status != types.TenantMemberStatusActive {
@@ -254,6 +306,10 @@ func (s *SupervisorDirectiveService) resolveTargets(
 			}
 			// 群发不发给发令人自己（自我批示没有意义，也会污染台账）。
 			if m.UserID == caller.UserID {
+				continue
+			}
+			// 离职/冻结账号跳过。
+			if u := userRows[m.UserID]; u != nil && !u.IsActive {
 				continue
 			}
 			out = append(out, m)
@@ -266,6 +322,8 @@ func (s *SupervisorDirectiveService) resolveTargets(
 	if targetUserID == "" {
 		return nil, types.ErrDirectiveInvalid
 	}
+	// 复用一次 GetUserByID：既判活也取主租户，不再重复查库。
+	var targetUser *types.User
 	if s.users != nil {
 		user, err := s.users.GetUserByID(ctx, targetUserID)
 		// 用户查询报错（含 not-found）语义上都是「这个收件人不可用」，
@@ -274,15 +332,12 @@ func (s *SupervisorDirectiveService) resolveTargets(
 		if err != nil || user == nil || !user.IsActive {
 			return nil, types.ErrDirectiveTargetInvalid
 		}
+		targetUser = user
 	}
 	// 找收件人的活跃成员行：优先用调用方指定的部门，否则按用户主租户找。
 	deptID := in.TargetDeptTenantID
-	if deptID == 0 {
-		if s.users != nil {
-			if user, _ := s.users.GetUserByID(ctx, targetUserID); user != nil {
-				deptID = user.TenantID
-			}
-		}
+	if deptID == 0 && targetUser != nil {
+		deptID = targetUser.TenantID
 	}
 	if deptID == 0 {
 		// 无部门：拒绝（tasks 181 明确要求）。
@@ -294,6 +349,13 @@ func (s *SupervisorDirectiveService) resolveTargets(
 	}
 	if member == nil || member.Status != types.TenantMemberStatusActive {
 		return nil, types.ErrDirectiveTargetInvalid
+	}
+	// 收件人所属部门已停用 → 同 400（组织上不可达）。
+	if s.tenants != nil {
+		if dept, deptErr := s.tenants.GetTenantByID(ctx, deptID); deptErr == nil &&
+			dept != nil && strings.EqualFold(dept.Status, "disabled") {
+			return nil, types.ErrDirectiveTargetInvalid
+		}
 	}
 	// 部门管理员不能向其他部门员工发令。
 	if root != nil && caller.TenantID != root.ID && member.TenantID != caller.TenantID {
@@ -369,6 +431,16 @@ func (s *SupervisorDirectiveService) advanceByAction(
 	}
 	if err := s.advance(ctx, row, next, caller.UserID, channel, note); err != nil {
 		return nil, err
+	}
+	// 任务180↔181 返工 P1-3b：**每一次状态推进都要唤醒站内 SSE**。
+	// 原实现只在「发令」后通知一次，已读/回复/完结都不推，3D 角标因此
+	// 永远停在下发那一刻的琥珀色，不会翻绿。这里统一补上（幂等：只发
+	// 「有变化」信号，快照由订阅者自己重取）。
+	if s.notify != nil {
+		if notifyErr := s.notify.NotifyDirective(ctx, row, types.DirectiveChannelWebSSE); notifyErr != nil {
+			// 触达失败不回滚：状态已经落库，下一次拉取仍正确。
+			logger.Warnf(ctx, "directive notify after %s failed id=%s: %v", next, row.ID, notifyErr)
+		}
 	}
 	return row, nil
 }
@@ -481,11 +553,20 @@ func (s *SupervisorDirectiveService) emitAudit(
 		return
 	}
 	caller := types.CallerFromContext(ctx)
-	details := types.JSON([]byte(`{"directive_id":"` + row.ID +
-		`","target_user_id":"` + row.TargetUserID +
-		`","status":"` + string(row.Status) +
-		`","directive_type":"` + string(row.DirectiveType) +
-		`","note":"` + note + `"}`))
+	// 任务181/A92 返工 P2：用 json.Marshal 而不是手拼字符串——
+	// note / user_id 里一旦出现引号或反斜杠，手拼就会产出非法 JSON。
+	payload, marshalErr := json.Marshal(map[string]interface{}{
+		"directive_id":   row.ID,
+		"target_user_id": row.TargetUserID,
+		"status":         string(row.Status),
+		"directive_type": string(row.DirectiveType),
+		"note":           note,
+	})
+	if marshalErr != nil {
+		logger.Warnf(ctx, "directive audit detail marshal failed id=%s: %v", row.ID, marshalErr)
+		return
+	}
+	details := types.JSON(payload)
 	if err := s.audit.Log(ctx, &types.AuditLog{
 		TenantID:    row.CompanyTenantID,
 		ActorUserID: caller.UserID,
@@ -498,6 +579,89 @@ func (s *SupervisorDirectiveService) emitAudit(
 	}); err != nil {
 		logger.Warnf(ctx, "directive audit write failed id=%s action=%s: %v", row.ID, action, err)
 	}
+}
+
+// ListEvents 返回一条指令的事件流水（含权限校验）。
+//
+// 可读方：发令人、收件人、目标部门管理员、公司根管理员。其余（含同部门
+// 无关同事、跨部门管理员）一律 403——流水里含回复摘要，属于业务内容。
+func (s *SupervisorDirectiveService) ListEvents(
+	ctx context.Context, directiveID string,
+) ([]*types.DirectiveEvent, error) {
+	if s == nil || s.repo == nil {
+		return nil, werrors.NewServiceUnavailableError("supervisor directive service is not configured")
+	}
+	caller := types.CallerFromContext(ctx)
+	if caller.UserID == "" {
+		return nil, werrors.NewUnauthorizedError("missing caller identity")
+	}
+	row, err := s.repo.GetDirective(ctx, directiveID)
+	if err != nil {
+		return nil, err
+	}
+	if row == nil {
+		return nil, types.ErrDirectiveNotFound
+	}
+	if !s.canReadEvents(ctx, row, caller) {
+		return nil, types.ErrDirectiveForbidden
+	}
+	return s.repo.ListEvents(ctx, directiveID)
+}
+
+// canReadEvents 判定调用者能否读该指令的事件流水。
+func (s *SupervisorDirectiveService) canReadEvents(
+	ctx context.Context, row *types.SupervisorDirective, caller types.Caller,
+) bool {
+	if row == nil {
+		return false
+	}
+	// 发令人 / 收件人：直接可读。
+	if caller.UserID == row.SenderUserID || caller.UserID == row.TargetUserID {
+		return true
+	}
+	if !isOfficeAdmin(caller.Role) {
+		return false
+	}
+	root, err := s.companyRoot(ctx)
+	if err != nil {
+		return false
+	}
+	// 公司根管理员：全公司可读。
+	if root != nil && caller.TenantID == root.ID {
+		return true
+	}
+	// 目标部门管理员：只读本部门。
+	if caller.TenantID == row.TargetDeptTenantID {
+		return true
+	}
+	// 其他部门的成员行即使存在也不给（跨部门）。
+	return false
+}
+
+// denyDirectiveAccess 写一条 rbac.access_denied 审计（失败不阻断拒绝）。
+func (s *SupervisorDirectiveService) denyDirectiveAccess(
+	ctx context.Context, caller types.Caller, target uint64, reason string,
+) {
+	if s.audit == nil {
+		return
+	}
+	payload, err := json.Marshal(map[string]interface{}{
+		"reason":           reason,
+		"target_tenant_id": target,
+	})
+	if err != nil {
+		return
+	}
+	_ = s.audit.Log(ctx, &types.AuditLog{
+		TenantID:    caller.TenantID,
+		ActorUserID: caller.UserID,
+		ActorRole:   string(caller.Role),
+		Action:      types.AuditActionAccessDenied,
+		TargetType:  "supervisor_directive",
+		TargetID:    strconvUint(target),
+		Details:     types.JSON(payload),
+		Outcome:     types.AuditOutcomeDenied,
+	})
 }
 
 // companyRoot 读公司根租户。
@@ -531,10 +695,23 @@ func (s *SupervisorDirectiveService) ListDirectives(
 	case root != nil && caller.TenantID == root.ID && isOfficeAdmin(caller.Role):
 		// 公司管理员：全公司（可用 TargetDeptTenantID 下钻）。
 	case isOfficeAdmin(caller.Role):
-		// 部门管理员：强制本部门，不接受外部指定。
+		// 部门管理员：显式查他部门 → 403 + 审计（与任务180 态势口径一致）。
+		// 静默改回本部门会让越权探测无声无息，也让调用方以为「查到了但没数据」。
+		if q.TargetDeptTenantID != 0 && q.TargetDeptTenantID != caller.TenantID {
+			s.denyDirectiveAccess(ctx, caller, q.TargetDeptTenantID, "cross_department_ledger")
+			return nil, 0, types.ErrDirectiveForbidden
+		}
 		q.TargetDeptTenantID = caller.TenantID
 	default:
-		// 普通员工：只看发给自己的。
+		// 普通员工：显式查他人 → 403 + 审计；否则只看发给自己的。
+		if q.TargetUserID != "" && q.TargetUserID != caller.UserID {
+			s.denyDirectiveAccess(ctx, caller, 0, "employee_peek_others_ledger")
+			return nil, 0, types.ErrDirectiveForbidden
+		}
+		if q.TargetDeptTenantID != 0 && q.TargetDeptTenantID != caller.TenantID {
+			s.denyDirectiveAccess(ctx, caller, q.TargetDeptTenantID, "employee_cross_department_ledger")
+			return nil, 0, types.ErrDirectiveForbidden
+		}
 		q.TargetUserID = caller.UserID
 	}
 	return s.repo.ListDirectives(ctx, q)
@@ -566,7 +743,24 @@ func (s *SupervisorDirectiveService) PendingCount(ctx context.Context) (int, err
 	return s.repo.CountPendingForUser(ctx, caller.UserID)
 }
 
+// CountPendingForUser 实现 OfficePendingDirectiveCounter（任务180↔181 联动）。
+//
+// 与 PendingCount 的区别：PendingCount 取调用者身份，这里按显式 userID 统计——
+// 态势要为**看板上的每个员工**回填待批示数，不是只管调用者自己。
+func (s *SupervisorDirectiveService) CountPendingForUser(
+	ctx context.Context, userID string,
+) (int, error) {
+	if s == nil || s.repo == nil {
+		return 0, nil
+	}
+	return s.repo.CountPendingForUser(ctx, userID)
+}
+
 // DirectiveExportRow 是导出用的一行（CSV/JSONL 共用）。
+//
+// 注意：CSV 中和在服务层完成（SanitizeForCSV 为真时），JSONL 保留原文——
+// 公式注入只对表格软件成立，JSON 消费者不会被 `=CMD()` 触发。
+// 把中和放在服务层而不是 handler，是为了让「第二个导出入口」无法漏掉它。
 type DirectiveExportRow struct {
 	ID         string
 	SentAt     string
@@ -585,7 +779,7 @@ type DirectiveExportRow struct {
 // CSV 走 utils.SanitizeCSVCell：`=CMD()` / `+1` / `@SUM` 这类前缀会被加单引号，
 // 防止在 Excel/Sheets 打开时被当作公式执行。这个动作必然落 directive.exported 审计。
 func (s *SupervisorDirectiveService) ExportDirectives(
-	ctx context.Context, q types.DirectiveListQuery,
+	ctx context.Context, q types.DirectiveListQuery, sanitizeForCSV bool,
 ) ([]*DirectiveExportRow, error) {
 	rows, _, err := s.ListDirectives(ctx, q)
 	if err != nil {
@@ -596,7 +790,7 @@ func (s *SupervisorDirectiveService) ExportDirectives(
 		if row == nil {
 			continue
 		}
-		out = append(out, &DirectiveExportRow{
+		exported := &DirectiveExportRow{
 			ID:         row.ID,
 			SentAt:     row.SentAt.Format(time.RFC3339),
 			Sender:     row.SenderUserID,
@@ -607,7 +801,21 @@ func (s *SupervisorDirectiveService) ExportDirectives(
 			Title:      row.Title,
 			Content:    row.Content,
 			Reply:      row.ReplySummary,
-		})
+		}
+		if sanitizeForCSV {
+			// 每个用户可控字段都过中和：`=CMD()` / `+1` / `@SUM` 会被加前导
+			// 单引号，防止在 Excel/Sheets 里被当公式执行。
+			exported.ID = utils.SanitizeCSVCell(exported.ID)
+			exported.SentAt = utils.SanitizeCSVCell(exported.SentAt)
+			exported.Sender = utils.SanitizeCSVCell(exported.Sender)
+			exported.Target = utils.SanitizeCSVCell(exported.Target)
+			exported.Type = utils.SanitizeCSVCell(exported.Type)
+			exported.Status = utils.SanitizeCSVCell(exported.Status)
+			exported.Title = utils.SanitizeCSVCell(exported.Title)
+			exported.Content = utils.SanitizeCSVCell(exported.Content)
+			exported.Reply = utils.SanitizeCSVCell(exported.Reply)
+		}
+		out = append(out, exported)
 	}
 	// 导出审计（无论导出多少行都记一条，含行数）。
 	s.emitExportAudit(ctx, len(out))
@@ -619,7 +827,11 @@ func (s *SupervisorDirectiveService) emitExportAudit(ctx context.Context, count 
 		return
 	}
 	caller := types.CallerFromContext(ctx)
-	details := types.JSON([]byte(`{"row_count":` + strconvUint(uint64(count)) + `}`))
+	payload, marshalErr := json.Marshal(map[string]interface{}{"row_count": count})
+	if marshalErr != nil {
+		return
+	}
+	details := types.JSON(payload)
 	if err := s.audit.Log(ctx, &types.AuditLog{
 		TenantID:    caller.TenantID,
 		ActorUserID: caller.UserID,

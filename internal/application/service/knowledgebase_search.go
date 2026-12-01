@@ -270,9 +270,17 @@ func (s *knowledgeBaseService) HybridSearch(ctx context.Context,
 	// copy, so this stays local to the call.
 	params.MatchCount = normalizedMatchCount(params.MatchCount)
 
+	// 任务180/A91 返工 P1-2：真实业务上报（design D5 的「挂接检索节点」）。
+	// 只在**有身份的请求上下文**里上报；后台/系统调用自然跳过。
+	s.reportPresence(ctx, types.PresenceEventSearchStart, "")
 	chunks, err := s.hybridSearchCandidates(ctx, id, params)
-	if err != nil || len(chunks) == 0 {
+	if err != nil {
+		s.reportPresence(ctx, types.PresenceEventSearchEnd, "failed")
 		return nil, err
+	}
+	if len(chunks) == 0 {
+		s.reportPresence(ctx, types.PresenceEventSearchEnd, "success")
+		return nil, nil
 	}
 
 	recordImageRecallDecision(ctx, "fusion.candidate_selection", "",
@@ -289,8 +297,14 @@ func (s *knowledgeBaseService) HybridSearch(ctx context.Context,
 	if len(searchKBIDs) == 0 {
 		searchKBIDs = []string{id}
 	}
-	return s.processSearchResultsWithExpiry(ctx, chunks, params.MatchCount,
+	results, procErr := s.processSearchResultsWithExpiry(ctx, chunks, params.MatchCount,
 		params.SkipContextEnrichment, s.expiryPolicyByKB(ctx, searchKBIDs))
+	if procErr != nil {
+		s.reportPresence(ctx, types.PresenceEventSearchEnd, "failed")
+		return results, procErr
+	}
+	s.reportPresence(ctx, types.PresenceEventSearchEnd, "success")
+	return results, nil
 }
 
 // hybridSearchCandidates runs retrieval, fusion and FAQ post-processing for

@@ -54,9 +54,10 @@ func (s *directiveUserStub) GetUserByID(_ context.Context, id string) (*types.Us
 	return s.users[id], nil
 }
 
-// directiveTenantStub 提供公司根租户。
+// directiveTenantStub 提供公司根租户与单租户（含 status）。
 type directiveTenantStub struct {
 	root *types.Tenant
+	byID map[uint64]*types.Tenant
 }
 
 func (s *directiveTenantStub) GetCompanyRootTenant(context.Context) (*types.Tenant, error) {
@@ -64,7 +65,14 @@ func (s *directiveTenantStub) GetCompanyRootTenant(context.Context) (*types.Tena
 }
 
 func (s *directiveTenantStub) GetTenantByID(_ context.Context, id uint64) (*types.Tenant, error) {
-	return &types.Tenant{ID: id, Name: "部门"}, nil
+	if s.byID != nil {
+		if t, ok := s.byID[id]; ok {
+			return t, nil
+		}
+		return nil, nil
+	}
+	// 默认：租户存在且活跃（历史用例依赖这个隐含假设）。
+	return &types.Tenant{ID: id, Name: "部门", Status: "active"}, nil
 }
 
 // directiveLimiterStub 是可控的限流器。
@@ -404,7 +412,7 @@ func TestDirectiveExportSanitizesCSV(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 
-	exported, err := svc.ExportDirectives(admin, types.DirectiveListQuery{})
+	exported, err := svc.ExportDirectives(admin, types.DirectiveListQuery{}, true)
 	require.NoError(t, err)
 	require.NotEmpty(t, exported)
 
@@ -450,9 +458,15 @@ func TestDirectiveListScope(t *testing.T) {
 	require.Len(t, dept11, 1)
 	assert.Equal(t, "u-lisi", dept11[0].TargetUserID)
 
-	// 部门管理员（11）即使传 TargetDeptTenantID=12 也被强制改回 11。
+	// 任务181/A92 返工 P1-5a：部门管理员显式查他部门**不再静默改回**，
+	// 而是 403 + 审计（静默改回会让越权探测无声无息）。
 	deptAdmin := directiveCaller(11, "u-dept-admin", types.TenantRoleAdmin)
-	got, totalZ, err := svc.ListDirectives(deptAdmin, types.DirectiveListQuery{TargetDeptTenantID: 12})
+	_, _, err = svc.ListDirectives(deptAdmin, types.DirectiveListQuery{TargetDeptTenantID: 12})
+	require.Error(t, err, "querying another department must be rejected, not silently narrowed")
+	assert.True(t, errors.Is(err, types.ErrDirectiveForbidden), "got %v", err)
+
+	// 不指定部门时仍只看本部门。
+	got, totalZ, err := svc.ListDirectives(deptAdmin, types.DirectiveListQuery{})
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), totalZ, "a department admin only sees their own department")
 	require.Len(t, got, 1)
