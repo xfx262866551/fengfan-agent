@@ -19,8 +19,10 @@ import (
 // 000063 knowledge multi-tags, 000093 browser authorization, 000103 message
 // artifacts.
 var versionedSQLiteTables = []string{
-	"kb_entity_aliases", // 000081 (任务176/A87)
-	"wiki_portals",      // 000083 (任务179/A90)
+	"kb_entity_aliases",     // 000081 (任务176/A87)
+	"wiki_portals",          // 000083 (任务179/A90)
+	"supervisor_directives", // 000084 (任务181/A92)
+	"directive_events",      // 000084 (任务181/A92)
 	"memory_extraction_sessions",
 	"task_pending_ops",
 	"task_dead_letters",
@@ -133,7 +135,8 @@ var versionedSQLiteColumns = map[string][]string{
 // 任务176 新增 000081_kb_entity_aliases → 80 升到 81。
 // 任务177 为 knowledge_bases 扩列 000082_kb_expiry_retrieval_policy → 81 升到 82。
 // 任务179 新增 000083_wiki_portals → 82 升到 83。
-const expectedSQLiteMigrationVersion = 83
+// 任务181 新增 000084_supervisor_directives → 83 升到 84。
+const expectedSQLiteMigrationVersion = 84
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)
@@ -174,6 +177,22 @@ func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 		"SQLite migrations must add the session/created_at index") // 000106
 	require.True(t, sqliteIndexExists(t, db, "idx_messages_live_attachments"),
 		"SQLite migrations must index live user message references")
+
+	// 任务181/A92：指令台账的两个查询索引与事件流水的索引。
+	// 台账主路径是「公司 + 部门 + 时间倒序」，缺它会让追溯查询全表扫。
+	require.True(t, sqliteIndexExists(t, db, "idx_supervisor_directives_company_dept_sent"),
+		"supervisor_directives needs the company/dept/sent_at DESC index")
+	require.True(t, sqliteIndexExists(t, db, "idx_supervisor_directives_target_status"),
+		"supervisor_directives needs the target user + status index")
+	require.True(t, sqliteIndexExists(t, db, "idx_directive_events_directive_created"),
+		"directive_events needs the directive + created_at index")
+	// 默认状态必须是 sent：指令落库即「已下发」，写成别的会让状态机起点错位。
+	var directiveStatusDefault string
+	require.NoError(t, db.QueryRow(
+		"SELECT COALESCE((SELECT dflt_value FROM pragma_table_info('supervisor_directives') WHERE name = 'status'), '')",
+	).Scan(&directiveStatusDefault))
+	require.Contains(t, directiveStatusDefault, "sent",
+		"supervisor_directives.status default must be sent, got %q", directiveStatusDefault)
 
 	// 任务179/A90：wiki_portals 的两个唯一约束是门户语义的基础。
 	// kb_id 唯一 = 一个知识库只有一个门户（重复发布走更新，不新建第二行）；

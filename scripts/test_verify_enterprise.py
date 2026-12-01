@@ -244,6 +244,8 @@ class VerifyEnterpriseGateTests(unittest.TestCase):
             "TestPortal",
             # 任务180/A91：实时态势范围裁剪、隐私零泄露与 SSE 并发断线。
             "TestOffice",
+            # 任务181/A92：指令权限/状态机/禁删改/CSV 中和/限流。
+            "TestDirective",
         )
         for tok in expected_tokens:
             self.assertIn(tok, txt, f"missing regression guard token in verify-enterprise.py: {tok}")

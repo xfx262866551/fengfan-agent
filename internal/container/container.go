@@ -100,6 +100,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/models/limiter" // register built-in vendors
 	"github.com/Tencent/WeKnora/internal/models/pool"
 	"github.com/Tencent/WeKnora/internal/models/utils/ollama"
+	"github.com/Tencent/WeKnora/internal/ratelimit"
 	"github.com/Tencent/WeKnora/internal/router"
 	"github.com/Tencent/WeKnora/internal/sandbox"
 	"github.com/Tencent/WeKnora/internal/sandbox/admission"
@@ -1236,6 +1237,19 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// 只取身份与动作类型，事件载荷里的原文不进入聚合器。
 	must(container.Invoke(func(bus *event.EventBus, presence *service.TeamPresenceAggregator) {
 		service.WireOfficePresenceToEventBus(bus, presence)
+	}))
+	// 任务181/A92：上级交互指令。仓储只追加、服务无改删入口。
+	must(container.Provide(repository.NewSupervisorDirectiveRepository))
+	must(container.Provide(service.NewSupervisorDirectiveServiceForContainer))
+	// handler 收接口：包一层适配工厂（与门户/过期策略同一写法）。
+	must(container.Provide(func(s *service.SupervisorDirectiveService) *handler.SupervisorDirectiveHandler {
+		return handler.NewSupervisorDirectiveHandler(s)
+	}))
+	// 限流复用既有 ratelimit 滑窗：单用户每分钟 20 条发令，超出 429。
+	must(container.Invoke(func(
+		svc *service.SupervisorDirectiveService, redisClient *redis.Client,
+	) {
+		svc.WithDirectiveRateLimiter(ratelimit.New(redisClient, "directive:send", time.Minute, ""))
 	}))
 	must(container.Provide(handler.NewOrganizationHandler))
 	must(container.Provide(handler.NewMemoryHandler))

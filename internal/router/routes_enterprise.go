@@ -33,6 +33,10 @@ type EnterpriseHandlers struct {
 	BudgetQuotas *handler.BudgetQuotaHandler
 	// KnowledgeQuality 知识质量运营治理：零命中巡检（任务156/A82）；nil 时不注册。
 	KnowledgeQuality *handler.KnowledgeQualityHandler
+	// SupervisorDirectives 上级交互指令与追溯台账（任务181/A92）；nil 时不注册。
+	// 同样只挂 Viewer() 认证下限：发令权限（仅 Owner/Admin）、跨部门 403、
+	// 台账范围裁剪都由 service 判定。
+	SupervisorDirectives *handler.SupervisorDirectiveHandler
 	// Office 团队实时工作态势与推进时间轴（任务180/A91）；nil 时不注册。
 	// 只挂 Viewer() 认证下限：公司/部门/本人三级裁剪由 service.ResolveScope 判定，
 	// 路由层角色守卫表达不了「同一端点三种口径 + 部门下钻」。
@@ -122,6 +126,19 @@ func RegisterEnterpriseRoutes(
 		office.GET("/presence", h.Office.GetPresence)
 		office.GET("/stream", h.Office.StreamPresence)
 		office.GET("/members/:user_id/timeline", h.Office.GetMemberTimeline)
+	}
+
+	// 任务181/A92：上级交互指令。**刻意不存在修改正文（PUT/PATCH）与删除（DELETE）**
+	// 的路由——不可篡改性的入口层保证。状态推进用语义明确的 POST 子路径。
+	if h.SupervisorDirectives != nil {
+		directives := tenants.Group("/directives", g.PathTenantMatch(), g.Viewer())
+		directives.POST("", h.SupervisorDirectives.CreateDirective)
+		directives.GET("", h.SupervisorDirectives.ListDirectives)
+		directives.GET("/inbox", h.SupervisorDirectives.Inbox)
+		directives.GET("/export", h.SupervisorDirectives.ExportDirectives)
+		directives.POST("/:directive_id/read", h.SupervisorDirectives.MarkRead)
+		directives.POST("/:directive_id/reply", h.SupervisorDirectives.ReplyDirective)
+		directives.POST("/:directive_id/complete", h.SupervisorDirectives.CompleteDirective)
 	}
 
 	// 外部身份映射（任务10/16/132）：钉钉/飞书/企微 → 内部用户；仅 Admin 管理

@@ -138,6 +138,8 @@ type RouterParams struct {
 	BudgetQuotaHandler *handler.BudgetQuotaHandler
 	// KnowledgeQualityHandler 知识质量运营治理：零命中巡检（任务156/A82）。
 	KnowledgeQualityHandler *handler.KnowledgeQualityHandler
+	// SupervisorDirectiveHandler 上级交互指令与追溯台账（任务181/A92）。
+	SupervisorDirectiveHandler *handler.SupervisorDirectiveHandler
 	// OfficeCollaborationHandler 团队实时态势与推进时间轴（任务180/A91）。
 	// nil 时不注册该组路由，未接线部署保持既有行为。
 	OfficeCollaborationHandler *handler.OfficeCollaborationHandler
@@ -441,22 +443,23 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterMemoryRoutes(v1, params.MemoryHandler, rbacGuards)
 		RegisterAutomationRoutes(v1, params.AutomationHandler, rbacGuards)
 		RegisterEnterpriseRoutes(v1, EnterpriseHandlers{
-			KBTier:           params.KBTierAdminHandler,
-			Stats:            params.OperationsStatsHandler,
-			Ops:              params.OpsHandler,
-			Files:            params.EphemeralFileHandler,
-			Memory:           params.MemoryArbitrationHandler,
-			Feedback:         params.FeedbackHandler,
-			Identities:       params.ExternalIdentityHandler,
-			SessionHistory:   params.SessionHistoryHandler,
-			ToolTiers:        params.ToolTierHandler,
-			ExternalDB:       params.ExternalDataSourceHandler,
-			DocWorkflows:     params.DocumentWorkflowHandler,
-			Marketing:        params.MarketingHandler,
-			PromptTemplates:  params.PromptTemplateHandler,
-			BudgetQuotas:     params.BudgetQuotaHandler,
-			KnowledgeQuality: params.KnowledgeQualityHandler,
-			Office:           params.OfficeCollaborationHandler,
+			KBTier:               params.KBTierAdminHandler,
+			Stats:                params.OperationsStatsHandler,
+			Ops:                  params.OpsHandler,
+			Files:                params.EphemeralFileHandler,
+			Memory:               params.MemoryArbitrationHandler,
+			Feedback:             params.FeedbackHandler,
+			Identities:           params.ExternalIdentityHandler,
+			SessionHistory:       params.SessionHistoryHandler,
+			ToolTiers:            params.ToolTierHandler,
+			ExternalDB:           params.ExternalDataSourceHandler,
+			DocWorkflows:         params.DocumentWorkflowHandler,
+			Marketing:            params.MarketingHandler,
+			PromptTemplates:      params.PromptTemplateHandler,
+			BudgetQuotas:         params.BudgetQuotaHandler,
+			KnowledgeQuality:     params.KnowledgeQualityHandler,
+			Office:               params.OfficeCollaborationHandler,
+			SupervisorDirectives: params.SupervisorDirectiveHandler,
 		}, rbacGuards)
 		RegisterChunkerDebugRoutes(v1, rbacGuards)
 
