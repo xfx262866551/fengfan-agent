@@ -2,12 +2,13 @@
   <div class="portal-view">
     <t-loading :loading="loading" size="large" class="portal-view__loading">
       <!-- 任务179/A90：门控失败统一渲染拒绝态。
-           403 含义可能是「无权访问」也可能是「部门停用冻结」，
-           用服务端 message 区分，但都不泄露门户内容。 -->
+           403 有三种成因（部门停用冻结 / 令牌无效 / 无权访问），按成因给出
+           对应的 6 语提示——**不直接渲染后端英文 message**（对外门户面向的
+           可能是外部访问者，英文原文既不可读也不该外露服务端措辞）。 -->
       <div v-if="denied" class="portal-view__denied">
         <t-icon name="lock-on" size="28px" />
         <h2 class="portal-view__denied-title">{{ $t('portal.deniedTitle') }}</h2>
-        <p class="portal-view__denied-hint">{{ deniedReason || $t('portal.deniedHint') }}</p>
+        <p class="portal-view__denied-hint">{{ deniedHint }}</p>
       </div>
 
       <template v-else-if="meta">
@@ -47,6 +48,9 @@
                 </button>
               </section>
             </div>
+            <!-- 任务179/A90 返工 P1-B：页面不存在时只提示这一页缺失，
+                 目录与其余导航仍可用（不把整页打成拒绝态）。 -->
+            <p v-else-if="pageMissing" class="portal-view__empty">{{ $t('portal.pageNotFound') }}</p>
             <p v-else class="portal-view__empty">{{ $t('portal.selectPage') }}</p>
           </main>
         </div>
@@ -103,7 +107,10 @@ const { t } = useI18n()
 
 const loading = ref(false)
 const denied = ref(false)
-const deniedReason = ref('')
+/** 拒绝成因分类，用于选 i18n 文案（不存后端原文）。 */
+const deniedKind = ref<'forbidden' | 'frozen' | 'token' | 'unknown'>('unknown')
+/** 当前页面不存在（404）——区别于权限拒绝。 */
+const pageMissing = ref(false)
 const meta = ref<{ slug: string; title: string; description: string; access_mode: string; catalog: PortalCatalogNode[] } | null>(null)
 const page = ref<PortalPageView | null>(null)
 const query = ref('')
@@ -111,6 +118,23 @@ const searchHits = ref<PortalSearchHit[]>([])
 
 const slug = computed(() => String(route.params.slug || ''))
 const activeSlug = computed(() => String(route.params.pageSlug || ''))
+
+/**
+ * 任务179/A90 返工 P2：拒绝态文案全部走 i18n，**不渲染后端 message**。
+ * 按成因分三种，其余归到通用「无权访问」。
+ */
+const deniedHint = computed(() => {
+  switch (deniedKind.value) {
+    case 'frozen':
+      return t('portal.deniedFrozen')
+    case 'token':
+      return t('portal.deniedToken')
+    case 'forbidden':
+      return t('portal.deniedForbidden')
+    default:
+      return t('portal.deniedHint')
+  }
+})
 
 /** 令牌来源：查询串 > localStorage（按 slug 隔离）。 */
 function resolveToken(portalSlug: string): string {
@@ -132,17 +156,30 @@ function isForbidden(error: unknown): boolean {
   return (anyError.response?.status ?? anyError.status ?? anyError.code) === 403
 }
 
+/** 把服务端拒绝原因归类（只用于挑文案，原文不外露）。 */
+function classifyDenial(error: unknown): 'forbidden' | 'frozen' | 'token' | 'unknown' {
+  if (!error || typeof error !== 'object') return 'unknown'
+  const anyError = error as { message?: string; response?: { data?: { error?: { message?: string } } } }
+  const message = String(
+    anyError.response?.data?.error?.message || anyError.message || '',
+  ).toLowerCase()
+  if (message.includes('frozen') || message.includes('department is disabled')) return 'frozen'
+  if (message.includes('token')) return 'token'
+  if (message.includes('denied') || message.includes('forbidden')) return 'forbidden'
+  return 'unknown'
+}
+
 async function loadMeta() {
   if (!slug.value) return
   loading.value = true
   denied.value = false
-  deniedReason.value = ''
+  deniedKind.value = 'unknown'
   try {
     const res = await fetchPortalMeta(slug.value, resolveToken(slug.value))
     meta.value = res?.data || null
   } catch (e: any) {
     denied.value = true
-    deniedReason.value = e?.message || ''
+    deniedKind.value = classifyDenial(e)
     meta.value = null
   } finally {
     loading.value = false
@@ -151,13 +188,22 @@ async function loadMeta() {
 
 async function loadPage(pageSlug: string) {
   if (!slug.value || !pageSlug) return
+  pageMissing.value = false
   try {
     const res = await fetchPortalPage(slug.value, pageSlug, resolveToken(slug.value))
     page.value = res?.data || null
   } catch (e: any) {
     if (isForbidden(e)) {
       denied.value = true
-      deniedReason.value = e?.message || ''
+      deniedKind.value = classifyDenial(e)
+      return
+    }
+    // 任务179/A90 返工 P1-B：页面不存在（404）不是权限问题——单独提示，
+    // 目录与总览仍可用，不该把整页打成拒绝态。
+    const status = e?.response?.status ?? e?.status ?? e?.code
+    if (status === 404) {
+      pageMissing.value = true
+      page.value = null
       return
     }
     page.value = null

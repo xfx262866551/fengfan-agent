@@ -5069,6 +5069,10 @@ export default {
   portal: {
     deniedTitle: 'このポータルにはアクセスできません',
     deniedHint: '権限がないか、部門が無効化されている可能性があります。',
+    deniedFrozen: 'このポータルの部門が無効化されているため、現在アクセスできません。',
+    deniedToken: 'アクセストークンが無効か期限切れです。ポータル管理者に新しいトークンを依頼してください。',
+    deniedForbidden: 'このポータルへのアクセス権がありません。',
+    pageNotFound: 'このページは存在しないか、非公開になっています。',
     searchPlaceholder: 'ポータル内を検索…',
     searchResults: '検索結果',
     catalog: '目次',

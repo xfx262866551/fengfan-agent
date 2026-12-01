@@ -490,8 +490,12 @@ func (s *WikiPortalService) ResolvePortalAccess(
 			return &types.PortalContext{Portal: portal, KB: kb, CallerTenantID: caller.TenantID}, nil
 		}
 		// 公司根管理员：公司管理员要能审阅任一部门的门户。
+		// 任务179/A90 返工 P1-A：必须**同时**校验角色——原实现只看
+		// `caller.TenantID == root.ID`，导致根租户的普通员工（viewer/contributor）
+		// 也能读遍各部门的 department_auth 门户。
 		if root, rootErr := s.companyRoot(ctx); rootErr == nil && root != nil &&
-			caller.TenantID == root.ID {
+			caller.TenantID == root.ID &&
+			(caller.Role == types.TenantRoleOwner || caller.Role == types.TenantRoleAdmin) {
 			return &types.PortalContext{Portal: portal, KB: kb, CallerTenantID: caller.TenantID}, nil
 		}
 		// 借调者：复用读门（它内部已按 kb_access_grants / 分层门判定读权限，
@@ -660,6 +664,12 @@ func (s *WikiPortalService) PortalPage(
 	}
 	page, err := s.pages.GetBySlug(ctx, portalCtx.Portal.KBID, slug)
 	if err != nil {
+		// 任务179/A90 返工 P1-B：仓储对「页面不存在」返回 ErrWikiPageNotFound，
+		// 不映射就会一路冒成 500。门户语义上这就是 404，且不该把仓储错误
+		// 细节透给公开访问者。
+		if errors.Is(err, repository.ErrWikiPageNotFound) {
+			return nil, types.ErrPortalNotFound
+		}
 		return nil, err
 	}
 	if page == nil {

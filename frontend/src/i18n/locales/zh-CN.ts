@@ -5438,6 +5438,10 @@ export default {
   portal: {
     deniedTitle: '无法访问该门户',
     deniedHint: '你可能没有访问权限，或该部门已停用。',
+    deniedFrozen: '该门户所属部门已停用，暂时无法访问。',
+    deniedToken: '访问令牌无效或已过期，请向门户管理员索取新的令牌。',
+    deniedForbidden: '你没有访问该门户的权限。',
+    pageNotFound: '该页面不存在或已下线。',
     searchPlaceholder: '在门户内检索…',
     searchResults: '检索结果',
     catalog: '目录',

@@ -5068,6 +5068,10 @@ export default {
   portal: {
     deniedTitle: 'This portal is not accessible',
     deniedHint: 'You may lack access, or the department has been disabled.',
+    deniedFrozen: 'This portal is unavailable because its department has been disabled.',
+    deniedToken: 'The access token is invalid or has expired. Ask the portal owner for a new one.',
+    deniedForbidden: 'You do not have access to this portal.',
+    pageNotFound: 'This page does not exist or has been unpublished.',
     searchPlaceholder: 'Search within this portal…',
     searchResults: 'Results',
     catalog: 'Catalog',

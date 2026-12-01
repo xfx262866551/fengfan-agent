@@ -484,7 +484,97 @@ func TestPortalFrozenWhenTenantMissing(t *testing.T) {
 	assert.True(t, errors.Is(err, types.ErrPortalFrozen), "got %v", err)
 }
 
-// A90 返工 P1-3(b)：department_auth 必须允许公司根管理员与合法借调者。
+// A90 返工 P1-A：根租户**普通员工**不得凭「同根租户」读各部门 department_auth 门户。
+//
+// 原实现只判 caller.TenantID == root.ID，没有校验角色，导致根租户的
+// viewer/contributor 也能读遍所有部门门户。
+func TestPortalDepartmentAuthRejectsRootViewer(t *testing.T) {
+	svc, _, _, _, _ := portalHarness(t)
+	portal, err := svc.PublishPortal(portalCallerCtx(11, "user-dept11-admin", types.TenantRoleAdmin),
+		types.PortalPublishInput{KBID: "kb-dept11", Title: "研发部门户",
+			AccessMode: types.PortalAccessDepartment})
+	require.NoError(t, err)
+
+	// 根租户 viewer / contributor：必须 403。
+	for _, role := range []types.TenantRole{types.TenantRoleViewer, types.TenantRoleContributor} {
+		_, err = svc.ResolvePortalAccess(portalCallerCtx(1, "user-root-staff", role), portal.Slug, "")
+		require.Error(t, err, "a root-tenant %s must not read a department portal", role)
+		assert.True(t, errors.Is(err, types.ErrPortalForbidden), "role=%s got %v", role, err)
+	}
+
+	// 根租户 Owner / Admin：仍可审阅。
+	for _, role := range []types.TenantRole{types.TenantRoleOwner, types.TenantRoleAdmin} {
+		_, err = svc.ResolvePortalAccess(portalCallerCtx(1, "user-root-admin", role), portal.Slug, "")
+		assert.NoError(t, err, "a root-tenant %s must still be able to review", role)
+	}
+}
+
+// A90 返工 P1-B：门户访问不存在的页面必须 404（不是 500）。
+//
+// 仓储对不存在的页面返回 ErrWikiPageNotFound，原实现直接透传 → handler 落到
+// 500。门户语义上这是 404，且不该把仓储错误细节透给公开访问者。
+func TestPortalPageNotFoundMapsTo404(t *testing.T) {
+	svc := &WikiPortalService{pages: &wikiPageNotFoundStub{}}
+	portalCtx := &types.PortalContext{Portal: &types.WikiPortal{KBID: "kb-1"}}
+
+	_, err := svc.PortalPage(context.Background(), portalCtx, "no-such-page")
+	require.Error(t, err, "a missing page must not return a view")
+	assert.True(t, errors.Is(err, types.ErrPortalNotFound),
+		"repository.ErrWikiPageNotFound must map to types.ErrPortalNotFound (404), got %v", err)
+
+	// handler 侧的映射也确认一下：ErrPortalNotFound → 404。
+	assert.Equal(t, 404, portalHTTPStatusFor(err))
+}
+
+// wikiPageNotFoundStub 让 GetBySlug 返回仓储的 not-found 错误。
+type wikiPageNotFoundStub struct{}
+
+func (s *wikiPageNotFoundStub) GetBySlug(
+	_ context.Context, _, _ string,
+) (*types.WikiPage, error) {
+	return nil, repository.ErrWikiPageNotFound
+}
+
+func (s *wikiPageNotFoundStub) List(
+	_ context.Context, _ *types.WikiPageListRequest,
+) ([]*types.WikiPage, int64, error) {
+	return nil, 0, nil
+}
+
+func (s *wikiPageNotFoundStub) ListAllSlugs(_ context.Context, _ string) ([]string, error) {
+	return nil, nil
+}
+
+// portalHTTPStatusFor 复刻 handler 的 sentinel → HTTP 状态映射，用于在服务层
+// 单测里断言「这个错误最终会变成 404」。
+func portalHTTPStatusFor(err error) int {
+	switch {
+	case errors.Is(err, types.ErrPortalFrozen):
+		return 403
+	case errors.Is(err, types.ErrPortalForbidden), errors.Is(err, types.ErrPortalTokenInvalid):
+		return 403
+	case errors.Is(err, types.ErrPortalNotFound):
+		return 404
+	case errors.Is(err, types.ErrPortalConflict):
+		return 409
+	case errors.Is(err, types.ErrPortalInvalid):
+		return 400
+	default:
+		return 500
+	}
+}
+
+// A90 返工 P1-B 负对照守卫：仓储 not-found 不能被当成内部错误。
+func TestPortalPageNotFoundIsNotInternalError(t *testing.T) {
+	svc := &WikiPortalService{pages: &wikiPageNotFoundStub{}}
+	portalCtx := &types.PortalContext{Portal: &types.WikiPortal{KBID: "kb-1"}}
+	_, err := svc.PortalPage(context.Background(), portalCtx, "x")
+	require.Error(t, err)
+	assert.NotEqual(t, 500, portalHTTPStatusFor(err),
+		"a missing page must not surface as 500")
+}
+
+// A90 返工 P1-A：department_auth 必须允许公司根管理员与合法借调者。
 func TestPortalDepartmentAuthAllowsRootAdminAndBorrower(t *testing.T) {
 	svc, _, kbStub, _, _ := portalHarness(t)
 	portal, err := svc.PublishPortal(portalCallerCtx(11, "user-dept11-admin", types.TenantRoleAdmin),

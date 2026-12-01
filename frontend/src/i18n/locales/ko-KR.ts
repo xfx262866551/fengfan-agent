@@ -5437,6 +5437,10 @@ export default {
   portal: {
     deniedTitle: '이 포털에 접근할 수 없습니다',
     deniedHint: '권한이 없거나 부서가 비활성화되었을 수 있습니다.',
+    deniedFrozen: '이 포털의 부서가 비활성화되어 현재 접근할 수 없습니다.',
+    deniedToken: '액세스 토큰이 유효하지 않거나 만료되었습니다. 포털 관리자에게 새 토큰을 요청하세요.',
+    deniedForbidden: '이 포털에 접근할 권한이 없습니다.',
+    pageNotFound: '이 페이지는 존재하지 않거나 게시가 중단되었습니다.',
     searchPlaceholder: '포털 내 검색…',
     searchResults: '검색 결과',
     catalog: '목차',

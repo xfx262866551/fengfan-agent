@@ -5438,6 +5438,10 @@ export default {
   portal: {
     deniedTitle: '無法存取此入口',
     deniedHint: '你可能沒有存取權限，或該部門已停用。',
+    deniedFrozen: '此入口所屬部門已停用，暫時無法存取。',
+    deniedToken: '存取權杖無效或已過期，請向入口管理員索取新的權杖。',
+    deniedForbidden: '你沒有存取此入口的權限。',
+    pageNotFound: '該頁面不存在或已下線。',
     searchPlaceholder: '在入口內檢索…',
     searchResults: '檢索結果',
     catalog: '目錄',
