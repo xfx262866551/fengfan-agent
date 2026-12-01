@@ -1,0 +1,269 @@
+package handler
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/Tencent/WeKnora/internal/application/service"
+	apperrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/gin-gonic/gin"
+)
+
+// 任务180/A91：团队实时态势的 HTTP 面（design D5）。
+//
+// 三个端点，全部由服务层做范围裁剪，handler 只负责参数与传输：
+//
+//	GET /tenants/:id/office/presence              快照（可 ?dept_tenant_id= 下钻）
+//	GET /tenants/:id/office/stream                SSE（心跳 + 350ms 节流合并）
+//	GET /tenants/:id/office/members/:user_id/timeline  脱敏时间轴
+//
+// **隐私**：响应体只可能是 types 包里的白名单 DTO，本文件不拼装任何自由字段。
+
+const (
+	// officeSSEHeartbeat 是心跳间隔；客户端断线探测与中间件超时靠它保活。
+	officeSSEHeartbeat = 20 * time.Second
+	// officeSSEThrottle 是推送节流窗口（design D5 要求 350ms 合并）。
+	officeSSEThrottle = 350 * time.Millisecond
+	// officeSSEMaxDuration 是单连接最长存活时间，到点主动收尾（避免僵尸连接）。
+	officeSSEMaxDuration = 30 * time.Minute
+)
+
+// OfficeCollaborationServicePort 是处理器看到的最小服务面。
+type OfficeCollaborationServicePort interface {
+	ResolveScope(ctx context.Context, pathTenantID uint64, requestedDept uint64) (*service.OfficeScope, error)
+	Presence(ctx context.Context, scope *service.OfficeScope) (*types.OfficePresenceSnapshot, error)
+	Timeline(ctx context.Context, scope *service.OfficeScope, targetUserID string) (*types.OfficeMemberTimeline, error)
+}
+
+// OfficeStreamSource 是 SSE 需要的订阅面（与聚合器解耦，便于测试注入）。
+type OfficeStreamSource interface {
+	Subscribe(tenantID uint64, userID string) *service.PresenceSubscriber
+	Unsubscribe(sub *service.PresenceSubscriber)
+}
+
+// OfficeCollaborationHandler 暴露实时态势与时间轴。
+type OfficeCollaborationHandler struct {
+	service OfficeCollaborationServicePort
+	stream  OfficeStreamSource
+}
+
+// NewOfficeCollaborationHandler 构造处理器。
+func NewOfficeCollaborationHandler(
+	svc OfficeCollaborationServicePort, stream OfficeStreamSource,
+) *OfficeCollaborationHandler {
+	return &OfficeCollaborationHandler{service: svc, stream: stream}
+}
+
+// writeOfficeError 把服务层错误映射成 HTTP 状态。
+func (h *OfficeCollaborationHandler) writeOfficeError(c *gin.Context, err error) {
+	ctx := c.Request.Context()
+	switch {
+	case errors.Is(err, service.ErrOfficeForbidden):
+		// 越权统一 403；不区分「不存在」与「无权」——后者会变成探测面。
+		c.Error(apperrors.NewForbiddenError(service.ErrOfficeForbidden.Error()))
+	case errors.Is(err, service.ErrOfficeInvalid):
+		c.Error(apperrors.NewBadRequestError(service.ErrOfficeInvalid.Error()))
+	default:
+		if appErr, ok := err.(*apperrors.AppError); ok {
+			c.Error(appErr)
+			return
+		}
+		logger.ErrorWithFields(ctx, err, nil)
+		_ = c.Error(apperrors.NewInternalServerError("Failed to handle office collaboration request"))
+	}
+}
+
+// officePathTenantID 读路径里的租户 ID（PathTenantMatch 已保证与调用者匹配）。
+func officePathTenantID(c *gin.Context) (uint64, bool) {
+	raw := c.Param("id")
+	if raw == "" {
+		return 0, false
+	}
+	parsed, err := strconv.ParseUint(raw, 10, 64)
+	if err != nil || parsed == 0 {
+		return 0, false
+	}
+	return parsed, true
+}
+
+// GetPresence godoc
+// @Summary      团队实时工作态势快照
+// @Description  公司管理员看全公司（可 ?dept_tenant_id= 下钻），部门管理员仅本部门，员工仅本人
+// @Tags         OfficeCollaboration
+// @Produce      json
+// @Router       /tenants/{id}/office/presence [get]
+func (h *OfficeCollaborationHandler) GetPresence(c *gin.Context) {
+	tenantID, ok := officePathTenantID(c)
+	if !ok {
+		c.Error(apperrors.NewBadRequestError("invalid tenant id"))
+		return
+	}
+	var requestedDept uint64
+	if raw := c.Query("dept_tenant_id"); raw != "" {
+		parsed, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil {
+			c.Error(apperrors.NewBadRequestError("invalid dept_tenant_id"))
+			return
+		}
+		requestedDept = parsed
+	}
+	scope, err := h.service.ResolveScope(c.Request.Context(), tenantID, requestedDept)
+	if err != nil {
+		h.writeOfficeError(c, err)
+		return
+	}
+	snapshot, err := h.service.Presence(c.Request.Context(), scope)
+	if err != nil {
+		h.writeOfficeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": snapshot})
+}
+
+// StreamPresence godoc
+// @Summary      团队实时态势 SSE（心跳 + 350ms 节流合并，单用户 ≤3 路）
+// @Tags         OfficeCollaboration
+// @Produce      text/event-stream
+// @Router       /tenants/{id}/office/stream [get]
+func (h *OfficeCollaborationHandler) StreamPresence(c *gin.Context) {
+	tenantID, ok := officePathTenantID(c)
+	if !ok {
+		c.Error(apperrors.NewBadRequestError("invalid tenant id"))
+		return
+	}
+	var requestedDept uint64
+	if raw := c.Query("dept_tenant_id"); raw != "" {
+		parsed, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil {
+			c.Error(apperrors.NewBadRequestError("invalid dept_tenant_id"))
+			return
+		}
+		requestedDept = parsed
+	}
+	// 先算范围：越权必须在建立长连接之前拒掉，不能先 200 再断。
+	scope, err := h.service.ResolveScope(c.Request.Context(), tenantID, requestedDept)
+	if err != nil {
+		h.writeOfficeError(c, err)
+		return
+	}
+	caller := types.CallerFromContext(c.Request.Context())
+	sub := h.stream.Subscribe(caller.TenantID, caller.UserID)
+	if sub == nil {
+		// 单用户并发上限：明确 429 + Retry-After，别让前端无限重连。
+		c.Header("Retry-After", "5")
+		c.JSON(http.StatusTooManyRequests, gin.H{
+			"success": false,
+			"error":   gin.H{"message": "too many concurrent presence streams"},
+		})
+		return
+	}
+	defer h.stream.Unsubscribe(sub)
+
+	c.Header("Content-Type", "text/event-stream")
+	c.Header("Cache-Control", "no-cache")
+	c.Header("Connection", "keep-alive")
+	c.Header("X-Accel-Buffering", "no")
+
+	ctx := c.Request.Context()
+	// 首帧：立刻给一份快照，前端不必再发一次请求。
+	h.pushPresenceFrame(c, ctx, scope, "snapshot")
+
+	heartbeat := time.NewTicker(officeSSEHeartbeat)
+	defer heartbeat.Stop()
+	deadline := time.NewTimer(officeSSEMaxDuration)
+	defer deadline.Stop()
+	// 节流：350ms 内的多次变更合并成一帧。
+	throttle := time.NewTimer(officeSSEThrottle)
+	defer throttle.Stop()
+	if !throttle.Stop() {
+		<-throttle.C
+	}
+	var pending bool
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-deadline.C:
+			// 到点主动收尾，让客户端重连（也避免连接泄漏）。
+			_, _ = c.Writer.WriteString("event: close\ndata: {\"reason\":\"max_duration\"}\n\n")
+			c.Writer.Flush()
+			return
+		case <-heartbeat.C:
+			// SSE 注释行也是最轻的心跳：客户端会忽略，但连接不会空闲超时。
+			_, _ = c.Writer.WriteString(": ping\n\n")
+			c.Writer.Flush()
+		case <-sub.Ch:
+			pending = true
+			if throttle.Stop() {
+				throttle.Reset(officeSSEThrottle)
+			}
+		case <-throttle.C:
+			if !pending {
+				continue
+			}
+			pending = false
+			h.pushPresenceFrame(c, ctx, scope, "update")
+		}
+	}
+}
+
+// pushPresenceFrame 按当前 scope 取快照并写一帧 SSE。
+func (h *OfficeCollaborationHandler) pushPresenceFrame(
+	c *gin.Context, ctx context.Context, scope *service.OfficeScope, eventName string,
+) {
+	snapshot, err := h.service.Presence(ctx, scope)
+	if err != nil {
+		// 推送失败不终止流：下一帧重试即可。
+		logger.Warnf(ctx, "office presence push failed: %v", err)
+		return
+	}
+	msg := &types.OfficeSSEMessage{
+		Type:        "presence",
+		Items:       snapshot.Items,
+		GeneratedAt: snapshot.GeneratedAt,
+	}
+	payload, marshalErr := json.Marshal(msg)
+	if marshalErr != nil {
+		return
+	}
+	_, _ = c.Writer.WriteString("event: " + eventName + "\n")
+	_, _ = c.Writer.WriteString("data: " + string(payload) + "\n\n")
+	c.Writer.Flush()
+}
+
+// GetMemberTimeline godoc
+// @Summary      员工近 7 日脱敏推进时间轴与产出计数
+// @Tags         OfficeCollaboration
+// @Produce      json
+// @Router       /tenants/{id}/office/members/{user_id}/timeline [get]
+func (h *OfficeCollaborationHandler) GetMemberTimeline(c *gin.Context) {
+	tenantID, ok := officePathTenantID(c)
+	if !ok {
+		c.Error(apperrors.NewBadRequestError("invalid tenant id"))
+		return
+	}
+	var requestedDept uint64
+	if raw := c.Query("dept_tenant_id"); raw != "" {
+		if parsed, err := strconv.ParseUint(raw, 10, 64); err == nil {
+			requestedDept = parsed
+		}
+	}
+	scope, err := h.service.ResolveScope(c.Request.Context(), tenantID, requestedDept)
+	if err != nil {
+		h.writeOfficeError(c, err)
+		return
+	}
+	timeline, err := h.service.Timeline(c.Request.Context(), scope, c.Param("user_id"))
+	if err != nil {
+		h.writeOfficeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": timeline})
+}

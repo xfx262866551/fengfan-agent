@@ -242,6 +242,8 @@ class VerifyEnterpriseGateTests(unittest.TestCase):
             "citationLegacyFallback.test.ts",
             # 任务179/A90：门户三档门控与四条红线（个人库禁发/跨部门/冻结/令牌）。
             "TestPortal",
+            # 任务180/A91：实时态势范围裁剪、隐私零泄露与 SSE 并发断线。
+            "TestOffice",
         )
         for tok in expected_tokens:
             self.assertIn(tok, txt, f"missing regression guard token in verify-enterprise.py: {tok}")

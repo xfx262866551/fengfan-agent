@@ -138,6 +138,9 @@ type RouterParams struct {
 	BudgetQuotaHandler *handler.BudgetQuotaHandler
 	// KnowledgeQualityHandler 知识质量运营治理：零命中巡检（任务156/A82）。
 	KnowledgeQualityHandler *handler.KnowledgeQualityHandler
+	// OfficeCollaborationHandler 团队实时态势与推进时间轴（任务180/A91）。
+	// nil 时不注册该组路由，未接线部署保持既有行为。
+	OfficeCollaborationHandler *handler.OfficeCollaborationHandler
 	// DingTalkSSOHandler 钉钉扫码登录（M1 任务10）；未配凭据时为 nil。
 	DingTalkSSOHandler *handler.DingTalkSSOHandler
 	// DingTalkDirectoryWebhookHandler 钉钉通讯录事件回调（未配置凭据时为 nil）。
@@ -453,6 +456,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 			PromptTemplates:  params.PromptTemplateHandler,
 			BudgetQuotas:     params.BudgetQuotaHandler,
 			KnowledgeQuality: params.KnowledgeQualityHandler,
+			Office:           params.OfficeCollaborationHandler,
 		}, rbacGuards)
 		RegisterChunkerDebugRoutes(v1, rbacGuards)
 

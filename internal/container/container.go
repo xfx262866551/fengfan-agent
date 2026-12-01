@@ -1223,6 +1223,20 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Invoke(func(kbs interfaces.KnowledgeBaseService, portals *service.WikiPortalService) {
 		service.WirePortalScopeAuthorizer(kbs, portals)
 	}))
+	// 任务180/A91：团队实时工作态势。聚合器无外部依赖（进程内通道），
+	// 服务收具体接口（容器按签名解析），handler 收「服务 + 订阅源」两个面。
+	must(container.Provide(service.NewTeamPresenceAggregatorForContainer))
+	must(container.Provide(service.NewOfficeCollaborationServiceForContainer))
+	must(container.Provide(func(
+		svc *service.OfficeCollaborationService, presence *service.TeamPresenceAggregator,
+	) *handler.OfficeCollaborationHandler {
+		return handler.NewOfficeCollaborationHandler(svc, presence)
+	}))
+	// 订阅 EventBus 上的检索/对话节点，把「谁在做什么」转成脱敏态势。
+	// 只取身份与动作类型，事件载荷里的原文不进入聚合器。
+	must(container.Invoke(func(bus *event.EventBus, presence *service.TeamPresenceAggregator) {
+		service.WireOfficePresenceToEventBus(bus, presence)
+	}))
 	must(container.Provide(handler.NewOrganizationHandler))
 	must(container.Provide(handler.NewMemoryHandler))
 	must(container.Provide(handler.NewAutomationHandler))

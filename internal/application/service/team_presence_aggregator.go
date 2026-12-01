@@ -1,0 +1,549 @@
+package service
+
+import (
+	"context"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/types"
+)
+
+// 任务180/A91：团队实时工作态势聚合器（design D5）。
+//
+// 职责边界刻意收得很窄：
+//   - **只**接收「谁 + 什么类型 + 脱敏主题」，类型层就没有原文入口；
+//   - 维护每个员工的一条轻量状态（7 种标准态 + 看板短标题 + 脱敏主题 + since）；
+//   - TTL 到期自动回落 idle（避免「人走了看板还停在起草中」）；
+//   - 变更时向订阅者扇出（进程内通道；多实例可用 Redis Pub/Sub 扩展，
+//     本任务先落进程内，接口留好）。
+//
+// 时间轴独立维护一份有界环形缓冲（每员工最近 N 条），供 /timeline 聚合。
+
+const (
+	// presenceTTL 是状态自动回落 idle 的时限。一次检索/起草通常几十秒到几分钟，
+	// 5 分钟没有新事件即认为该员工已离开该任务。
+	presenceTTL = 5 * time.Minute
+	// presenceTimelineCap 是每个员工保留的时间轴事件条数上限。
+	presenceTimelineCap = 200
+	// presenceTimelineRetention 是时间轴保留窗口（近 7 日）。
+	presenceTimelineRetention = 7 * 24 * time.Hour
+	// maxPresenceStreamsPerUser 是单用户并行 SSE 连接上限（design D5）。
+	maxPresenceStreamsPerUser = 3
+)
+
+// presenceEntry 是聚合器内部状态（不直接出网，出网前转成 PresenceItem）。
+type presenceEntry struct {
+	userID     string
+	tenantID   uint64
+	status     types.OfficePresenceStatus
+	topicLabel string
+	since      time.Time
+	updatedAt  time.Time
+}
+
+// presenceTimelineEvent 是内部时间轴事件（含 tenantID 供裁剪）。
+type presenceTimelineEvent struct {
+	id         string
+	userID     string
+	tenantID   uint64
+	kind       string
+	topicLabel string
+	outcome    string
+	at         time.Time
+}
+
+// PresenceSubscriber 是一个 SSE 订阅者（单用户连接）。
+type PresenceSubscriber struct {
+	// Ch 收到的是「需要刷新」的信号（合并后的增量由订阅者自己取快照）。
+	Ch chan struct{}
+	// TenantID / UserID 是该订阅者可见范围的标识。
+	TenantID uint64
+	UserID   string
+	// closed 保护 Ch 的关闭与发送：fanout 在锁外发送时，若订阅者恰好被
+	// Unsubscribe 注销，直接写已关闭的 channel 会 panic。
+	// 用独立的互斥 + 标志位，而不是复用聚合器的大锁——发送不该被全局锁阻塞。
+	closedMu sync.Mutex
+	closed   bool
+}
+
+// trySignal 尝试向订阅者发一次「有变化」信号。
+//
+// 返回 false 表示该订阅者已关闭（调用方应跳过）。非阻塞：已有待处理信号时
+// 合并成一次，不排队——看板只看最新状态，积压的中间态没有价值。
+func (s *PresenceSubscriber) trySignal() bool {
+	if s == nil {
+		return false
+	}
+	s.closedMu.Lock()
+	defer s.closedMu.Unlock()
+	if s.closed {
+		return false
+	}
+	select {
+	case s.Ch <- struct{}{}:
+	default:
+	}
+	return true
+}
+
+// closeOnce 关闭 channel 并置位（幂等）。
+func (s *PresenceSubscriber) closeOnce() {
+	if s == nil {
+		return
+	}
+	s.closedMu.Lock()
+	defer s.closedMu.Unlock()
+	if s.closed {
+		return
+	}
+	s.closed = true
+	close(s.Ch)
+}
+
+// TeamPresenceAggregator 聚合团队实时态势与脱敏时间轴。
+type TeamPresenceAggregator struct {
+	mu        sync.RWMutex
+	entries   map[string]*presenceEntry
+	timelines map[string][]*presenceTimelineEvent
+	// subscribers 是 SSE 订阅集合；按 key 计数用于「单用户 ≤3 路」限制。
+	subscribers     map[*PresenceSubscriber]struct{}
+	subscriberCount map[string]int
+	// now 可注入，便于 TTL 单测。
+	now func() time.Time
+	seq uint64
+}
+
+// NewTeamPresenceAggregatorForContainer 构造聚合器（容器用；无外部依赖）。
+func NewTeamPresenceAggregatorForContainer() *TeamPresenceAggregator {
+	return &TeamPresenceAggregator{
+		entries:         make(map[string]*presenceEntry),
+		timelines:       make(map[string][]*presenceTimelineEvent),
+		subscribers:     make(map[*PresenceSubscriber]struct{}),
+		subscriberCount: make(map[string]int),
+		now:             time.Now,
+	}
+}
+
+// presenceKey 用租户 + 用户唯一定位一条状态。
+func presenceKey(tenantID uint64, userID string) string {
+	return strconvUint(tenantID) + ":" + userID
+}
+
+// Report 接收一次业务活动并更新状态与时间轴。
+//
+// 这是业务侧唯一入口：只收 userID / tenantID / kind / 原始主题，
+// **原文在进入本函数后立即脱敏**，原件不保留。
+func (a *TeamPresenceAggregator) Report(ctx context.Context, report types.OfficePresenceReport) {
+	if a == nil || report.UserID == "" {
+		return
+	}
+	at := report.At
+	if at.IsZero() {
+		at = a.now()
+	}
+	status := types.OfficeStatusFromKind(report.Kind)
+	topic := sanitizePresenceTopic(report.Topic)
+	key := presenceKey(report.TenantID, report.UserID)
+
+	a.mu.Lock()
+	prev, ok := a.entries[key]
+	// 同一状态重复上报时保留原 since（避免看板「刚变过」的抖动）。
+	if ok && prev.status == status && status != types.OfficeStatusIdle {
+		prev.updatedAt = at
+		if topic != "" {
+			prev.topicLabel = topic
+		}
+	} else {
+		a.entries[key] = &presenceEntry{
+			userID:     report.UserID,
+			tenantID:   report.TenantID,
+			status:     status,
+			topicLabel: topic,
+			since:      at,
+			updatedAt:  at,
+		}
+	}
+	// 时间轴只记「有产出含义」的事件：结束类事件与错误也记（失败也要能追溯），
+	// 但 idle 回落本身不写事件（否则每次 TTL 都刷一条噪声）。
+	if status != types.OfficeStatusIdle || report.Kind != "" {
+		a.appendTimelineLocked(report, topic, at)
+	}
+	a.mu.Unlock()
+
+	a.fanout()
+}
+
+// appendTimelineLocked 追加一条时间轴事件并修剪（调用方持锁）。
+func (a *TeamPresenceAggregator) appendTimelineLocked(
+	report types.OfficePresenceReport, topic string, at time.Time,
+) {
+	key := presenceKey(report.TenantID, report.UserID)
+	kind := types.TimelineKindFor(report.Kind)
+	outcome := report.Outcome
+	if outcome == "" {
+		if report.Kind == types.PresenceEventError {
+			outcome = "failed"
+		} else if strings.HasSuffix(string(report.Kind), "_end") {
+			outcome = "success"
+		} else {
+			outcome = "pending"
+		}
+	}
+	a.seq++
+	event := &presenceTimelineEvent{
+		id:         "tl-" + strconvUint(a.seq),
+		userID:     report.UserID,
+		tenantID:   report.TenantID,
+		kind:       kind,
+		topicLabel: topic,
+		outcome:    outcome,
+		at:         at,
+	}
+	events := append(a.timelines[key], event)
+	// 修剪：先按保留窗口，再按条数上限。
+	cutoff := at.Add(-presenceTimelineRetention)
+	trimmed := events[:0]
+	for _, ev := range events {
+		if ev.at.After(cutoff) {
+			trimmed = append(trimmed, ev)
+		}
+	}
+	if len(trimmed) > presenceTimelineCap {
+		trimmed = trimmed[len(trimmed)-presenceTimelineCap:]
+	}
+	a.timelines[key] = trimmed
+}
+
+// sanitizePresenceTopic 把原始主题脱敏成可出网的摘要。
+//
+// 规则（保守到「宁可信息更少」）：
+//   - 去控制字符、压空白；
+//   - 截断到 48 rune；
+//   - 去掉引号包裹的整句（引用原文最常见形态）；
+//   - 命中「密级」类词时整体替换为固定占位，不保留任何片段。
+//
+// 注意这里**不**做「保留前 N 字」式的部分脱敏——半句话同样可能泄露。
+func sanitizePresenceTopic(raw string) string {
+	topic := strings.TrimSpace(raw)
+	if topic == "" {
+		return ""
+	}
+	// 去掉换行/制表/控制字符，压成单行。
+	topic = strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\r' || r == '\t' {
+			return ' '
+		}
+		if r < 0x20 {
+			return -1
+		}
+		return r
+	}, topic)
+	topic = strings.Join(strings.Fields(topic), " ")
+	// 去掉引号包裹的整句（原文引用的典型形态）。
+	for _, pair := range [][2]string{{"“", "”"}, {"\"", "\""}, {"「", "」"}, {"『", "』"}} {
+		if i := strings.Index(topic, pair[0]); i >= 0 {
+			if j := strings.LastIndex(topic, pair[1]); j > i {
+				topic = strings.TrimSpace(topic[:i] + topic[j+len(pair[1]):])
+			}
+		}
+	}
+	if topic == "" {
+		return ""
+	}
+	if containsSensitiveTopicWord(topic) {
+		return "涉密内容（已脱敏）"
+	}
+	// 任务180/A91 隐私铁律：**驼峰/下划线/连字符拼接的复合标识符**一律打码。
+	// 这类形态几乎必然是个人库名、项目代号或实体键（如 MyPrivateVault、
+	// my_private_vault、private-vault），而不是人类可读的任务主题。
+	// 宁可少展示一条主题，也不能把标识符送上别人的看板。
+	if looksLikeIdentifier(topic) {
+		return "涉密内容（已脱敏）"
+	}
+	return truncatePresenceRunes(topic, types.OfficePresenceTopicMaxRunes)
+}
+
+// sensitiveTopicWords 是主题里一旦出现就整体打码的词。
+var sensitiveTopicWords = []string{
+	"密码", "口令", "密钥", "身份证", "银行卡", "工资条",
+	"password", "secret", "token", "api key", "apikey",
+}
+
+// looksLikeIdentifier 判断主题是否形如「复合标识符」而非自然语言。
+//
+// 判据（任一成立即视为标识符）：
+//   - 含下划线或连字符（自然中文主题几乎不会出现）；
+//   - 内部含大写字母且不是全大写（MyPrivateVault / camelCase 项目代号）；
+//   - 无空格且长度 ≥ 12 的纯 ASCII（长串英文标识符）。
+func looksLikeIdentifier(topic string) bool {
+	if topic == "" {
+		return false
+	}
+	if strings.ContainsAny(topic, "_-") {
+		return true
+	}
+	hasUpper, hasLower, onlyASCII, hasSpace := false, false, true, false
+	for _, r := range topic {
+		switch {
+		case r == ' ':
+			hasSpace = true
+		case r >= 'A' && r <= 'Z':
+			hasUpper = true
+		case r >= 'a' && r <= 'z':
+			hasLower = true
+		case r > 127:
+			onlyASCII = false
+		}
+	}
+	// 驼峰：同时有大写与小写（自然英文句子也能命中，但这些通常是标识符；
+	// 保守起见仍打码——主题只是看板摘要，丢了不影响任务本身）。
+	if hasUpper && hasLower && onlyASCII {
+		return true
+	}
+	if onlyASCII && !hasSpace && len(topic) >= 12 {
+		return true
+	}
+	return false
+}
+
+func containsSensitiveTopicWord(topic string) bool {
+	lower := strings.ToLower(topic)
+	for _, w := range sensitiveTopicWords {
+		if strings.Contains(lower, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// truncateRunes 按 rune 截断并加省略号（不会切碎多字节字符）。
+func truncatePresenceRunes(s string, max int) string {
+	if max <= 0 {
+		return ""
+	}
+	if utf8.RuneCountInString(s) <= max {
+		return s
+	}
+	runes := []rune(s)
+	return string(runes[:max]) + "…"
+}
+
+// snapshotLocked 把内部状态转成白名单 DTO（调用方持锁）。
+func (a *TeamPresenceAggregator) snapshotLocked(
+	tenantID uint64, userID string, now time.Time,
+) *types.PresenceItem {
+	key := presenceKey(tenantID, userID)
+	entry, ok := a.entries[key]
+	status := types.OfficeStatusIdle
+	var sinceText, updatedText, topic string
+	if ok && entry != nil {
+		// TTL：超过时限自动回落 idle（读时判定，无需后台清理线程）。
+		if now.Sub(entry.updatedAt) > presenceTTL && entry.status != types.OfficeStatusIdle {
+			status = types.OfficeStatusIdle
+			sinceText = now.Format(time.RFC3339)
+			updatedText = sinceText
+		} else {
+			status = entry.status
+			sinceText = entry.since.Format(time.RFC3339)
+			updatedText = entry.updatedAt.Format(time.RFC3339)
+			topic = entry.topicLabel
+			// 回落后不再展示上一个任务的脱敏主题。
+			if status == types.OfficeStatusIdle {
+				topic = ""
+			}
+		}
+	} else {
+		sinceText = now.Format(time.RFC3339)
+		updatedText = sinceText
+	}
+	item := &types.PresenceItem{
+		UserID:      userID,
+		Status:      status,
+		ScreenBadge: types.OfficeBadgeFor(status),
+		TopicLabel:  topic,
+		Since:       sinceText,
+		UpdatedAt:   updatedText,
+	}
+	if status == types.OfficeStatusIdle {
+		item.ScreenBadge = types.OfficeBadgeFor(types.OfficeStatusIdle)
+	}
+	return item
+}
+
+// SnapshotFor 返回指定 (tenant,user) 的白名单态势项。
+func (a *TeamPresenceAggregator) SnapshotFor(
+	tenantID uint64, userID string, now time.Time,
+) *types.PresenceItem {
+	if a == nil {
+		return nil
+	}
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.snapshotLocked(tenantID, userID, now)
+}
+
+// TimelineFor 返回指定 (tenant,user) 的脱敏时间轴与计数（近 7 日）。
+func (a *TeamPresenceAggregator) TimelineFor(
+	tenantID uint64, userID string, now time.Time,
+) ([]*types.TimelineEvent, types.OfficeTimelineCounters) {
+	if a == nil {
+		return nil, types.OfficeTimelineCounters{}
+	}
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+
+	key := presenceKey(tenantID, userID)
+	raw := a.timelines[key]
+	todayStart := startOfDay(now)
+	out := make([]*types.TimelineEvent, 0, len(raw))
+	var counters types.OfficeTimelineCounters
+	// 按**发生时间**倒序输出（最新在前）。不能按追加顺序倒排：
+	// 业务侧可能乱序上报（补录/延迟事件），追加顺序不等于时间顺序。
+	ordered := make([]*presenceTimelineEvent, 0, len(raw))
+	for _, ev := range raw {
+		if ev != nil {
+			ordered = append(ordered, ev)
+		}
+	}
+	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].at.After(ordered[j].at) })
+	for _, ev := range ordered {
+		out = append(out, &types.TimelineEvent{
+			ID:         ev.id,
+			Kind:       ev.kind,
+			Label:      types.TimelineLabelFor(ev.kind),
+			TopicLabel: ev.topicLabel,
+			Outcome:    ev.outcome,
+			At:         ev.at.Format(time.RFC3339),
+		})
+		isToday := !ev.at.Before(todayStart)
+		counters.WeekEvents++
+		if isToday {
+			counters.TodayEvents++
+		}
+		switch ev.kind {
+		case "search":
+			counters.WeekSearches++
+			if isToday {
+				counters.TodaySearches++
+			}
+		case "draft":
+			counters.WeekDrafts++
+			if isToday {
+				counters.TodayDrafts++
+			}
+		case "query":
+			counters.WeekQueries++
+			if isToday {
+				counters.TodayQueries++
+			}
+		case "image":
+			counters.WeekImages++
+			if isToday {
+				counters.TodayImages++
+			}
+		case "approval":
+			counters.WeekApprovals++
+			if isToday {
+				counters.TodayApprovals++
+			}
+		}
+	}
+	return out, counters
+}
+
+// Subscribe 注册一个 SSE 订阅者；超过单用户上限时返回 nil（调用方回 429）。
+//
+// 单用户 ≤3 路：同一 (tenant,user) 的第 4 路被拒。多开标签页是常见误用，
+// 无上限会让内存与推送量随标签页数线性增长。
+func (a *TeamPresenceAggregator) Subscribe(tenantID uint64, userID string) *PresenceSubscriber {
+	if a == nil {
+		return nil
+	}
+	key := presenceKey(tenantID, userID)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.subscriberCount[key] >= maxPresenceStreamsPerUser {
+		return nil
+	}
+	sub := &PresenceSubscriber{Ch: make(chan struct{}, 1), TenantID: tenantID, UserID: userID}
+	a.subscribers[sub] = struct{}{}
+	a.subscriberCount[key]++
+	return sub
+}
+
+// Unsubscribe 注销订阅者并释放计数（断线清理的入口）。
+func (a *TeamPresenceAggregator) Unsubscribe(sub *PresenceSubscriber) {
+	if a == nil || sub == nil {
+		return
+	}
+	key := presenceKey(sub.TenantID, sub.UserID)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if _, ok := a.subscribers[sub]; !ok {
+		return
+	}
+	delete(a.subscribers, sub)
+	if a.subscriberCount[key] > 0 {
+		a.subscriberCount[key]--
+	}
+	if a.subscriberCount[key] == 0 {
+		delete(a.subscriberCount, key)
+	}
+	// 用 closeOnce 而不是裸 close：fanout 可能正在锁外对同一个 sub 发送。
+	sub.closeOnce()
+}
+
+// SubscriberCount 返回某 (tenant,user) 的当前连接数（测试与诊断用）。
+func (a *TeamPresenceAggregator) SubscriberCount(tenantID uint64, userID string) int {
+	if a == nil {
+		return 0
+	}
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.subscriberCount[presenceKey(tenantID, userID)]
+}
+
+// fanout 通知所有订阅者「有变化」。非阻塞写：订阅者处理不过来时合并成一次。
+func (a *TeamPresenceAggregator) fanout() {
+	a.mu.RLock()
+	subs := make([]*PresenceSubscriber, 0, len(a.subscribers))
+	for sub := range a.subscribers {
+		subs = append(subs, sub)
+	}
+	a.mu.RUnlock()
+	for _, sub := range subs {
+		// trySignal 内部持订阅者自己的锁：已注销的订阅者安全跳过，
+		// 不会写已关闭的 channel。
+		sub.trySignal()
+	}
+}
+
+// startOfDay 返回当天 00:00（本地时区，与用户「今日」直觉一致）。
+func startOfDay(t time.Time) time.Time {
+	y, m, d := t.Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, t.Location())
+}
+
+// strconvUint 是 strconv.FormatUint 的小包装（避免在导图里多引一个包名冲突）。
+func strconvUint(v uint64) string {
+	if v == 0 {
+		return "0"
+	}
+	var buf [20]byte
+	i := len(buf)
+	for v > 0 {
+		i--
+		buf[i] = byte('0' + v%10)
+		v /= 10
+	}
+	return string(buf[i:])
+}
+
+// logPresenceWarn 是聚合器的告警出口（保持 logger 引用的单一位置）。
+func logPresenceWarn(ctx context.Context, format string, args ...interface{}) {
+	logger.Warnf(ctx, format, args...)
+}

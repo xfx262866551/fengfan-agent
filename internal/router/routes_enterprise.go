@@ -33,6 +33,10 @@ type EnterpriseHandlers struct {
 	BudgetQuotas *handler.BudgetQuotaHandler
 	// KnowledgeQuality 知识质量运营治理：零命中巡检（任务156/A82）；nil 时不注册。
 	KnowledgeQuality *handler.KnowledgeQualityHandler
+	// Office 团队实时工作态势与推进时间轴（任务180/A91）；nil 时不注册。
+	// 只挂 Viewer() 认证下限：公司/部门/本人三级裁剪由 service.ResolveScope 判定，
+	// 路由层角色守卫表达不了「同一端点三种口径 + 部门下钻」。
+	Office *handler.OfficeCollaborationHandler
 }
 
 // RegisterEnterpriseRoutes 企业平台管理后台 API。
@@ -107,6 +111,17 @@ func RegisterEnterpriseRoutes(
 		// 手动触发一轮有效期扫描（部署后立即验证 / 验收用；生产由每日
 		// ticker 驱动）。只提醒，绝不删除文档。
 		analytics.POST("/expiry-scan", g.AdminOrSystemAdmin(), h.KnowledgeQuality.TriggerExpiryScan)
+	}
+
+	// 任务180/A91：团队实时工作态势与推进时间轴。
+	// 挂 PathTenantMatch() 统一路径租户守卫；范围裁剪（公司/部门/本人）与
+	// 跨部门 403 由 service.ResolveScope 落地（含 rbac.access_denied 审计）。
+	// 只给 Viewer() 作为认证下限——部门管理员与员工都需要访问自己的视图。
+	if h.Office != nil {
+		office := tenants.Group("/office", g.PathTenantMatch(), g.Viewer())
+		office.GET("/presence", h.Office.GetPresence)
+		office.GET("/stream", h.Office.StreamPresence)
+		office.GET("/members/:user_id/timeline", h.Office.GetMemberTimeline)
 	}
 
 	// 外部身份映射（任务10/16/132）：钉钉/飞书/企微 → 内部用户；仅 Admin 管理
