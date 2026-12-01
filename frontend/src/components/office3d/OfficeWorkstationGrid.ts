@@ -66,6 +66,11 @@ export interface OfficeSlot {
   screen: MonitorScreen
   /** 该员工当前是否在工作（驱动敲键盘微动）。 */
   working?: boolean
+  /**
+   * 已反馈绿色脉冲的截止时间（performance.now() 毫秒）。
+   * 画面循环到点后回落常态色——「已反馈」只是瞬时提示，不能长期绿色。
+   */
+  acknowledgedUntil?: number
 }
 
 /**
@@ -481,7 +486,10 @@ export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWo
       options.deptNameOf(member.userId),
       options.dotColorOf(member.userId),
     )
-    // Sprite 需要自己的纹理副本（不能共用 createNameplateTexture 返回的临时对象）。
+    // 任务186/A97（6d P1-3③）：纹理必须入 track()。
+    // 原实现只 track 了 SpriteMaterial，纹理本体漏账——每次重建（切部门/翻页/
+    // 换肤）都会留下 24 张 CanvasTexture 常驻显存，反复切几次就是几十 MB 泄漏。
+    track(nameplateTexture.texture)
     const nameplateMaterial = track(
       new THREE.SpriteMaterial({
         map: nameplateTexture.texture,

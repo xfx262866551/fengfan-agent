@@ -124,20 +124,14 @@ export function isWorkingStatus(status: OfficePresenceStatus): boolean {
   return status !== 'idle' && status !== 'error'
 }
 
-/** 铭牌/显示器状态点的颜色令牌名（前端映射到主题变量）。 */
-export function toneColorToken(tone: StatusTone): string {
-  switch (tone) {
-    case 'working':
-      return 'var(--td-success-color)'
-    case 'pending_directive':
-    case 'approval':
-      return 'var(--td-warning-color)'
-    case 'blocked':
-      return 'var(--td-error-color)'
-    default:
-      return 'var(--td-text-color-placeholder)'
-  }
-}
+/**
+ * 铭牌/显示器状态点的颜色令牌名（前端映射到主题变量）。
+ *
+ * 任务186/A97（6d P1-3①）：实现已移到 `officeCanvasColor.ts`，那里同时提供
+ * `resolveCssVarColor` —— **令牌不能直接进 Canvas2D `fillStyle`**，必须是解析后的
+ * 具体色值，否则铭牌圆点会变成白底白点。此处保留导出仅为兼容既有调用点。
+ */
+export { toneColorToken } from './officeCanvasColor'
 
 /** 显示器看板底色：工作/待验收深海蓝，其余按屏保风格。 */
 export function monitorBaseColor(tone: StatusTone, style: ScreenSaverStyle): string {

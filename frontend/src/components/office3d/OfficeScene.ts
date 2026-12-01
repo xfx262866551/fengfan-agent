@@ -1,13 +1,14 @@
 /**
- * 任务182/183：3D 办公室场景编排（相机、控制器、拾取、聚焦、流光信标）。
+ * 任务182/183/186：3D 办公室场景编排（相机、控制器、拾取、聚焦、流光信标）。
  *
  * 这一层把三块东西缝在一起：
- *   OfficeRoomBuilder（房间与光） + OfficeWorkstationGrid（工位与屏幕）
- *   + 相机/交互。
+ *   OfficeRoomBuilder / OfficeCampusBuilder（建筑与光）
+ *   + OfficeWorkstationGrid（工位与屏幕）+ 相机/交互。
  *
- * 相机按参考图定：约 50° 俯角、略微偏右的斜俯视，看向房间中心。
- * OrbitControls 限制俯仰角在 25°–72°（防止钻到地板下面或变成纯正俯视），
- * 并关掉平移以保持构图 —— 但「查找员工」会临时 lerp 相机做平滑飞行。
+ * 任务186/A97 新增**双视图模式**：
+ *   - `overview`：L1 园区总览俯视，一层多房间（玻璃隔断 + 门牌 + 计数徽标），
+ *     点击房间触发相机平滑飞入；
+ *   - `department`：L2 单部门室内特写，完整工位网格（≤24/页）。
  *
  * 生命周期硬约束：dispose() 必须把 renderer / 控件 / 几何 / 纹理 / RAF 全停掉。
  * 反复进出 /platform/office 而不释放，会稳定泄漏 WebGL context
@@ -17,6 +18,7 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 
 import { buildOfficeRoom, createSunBeam } from './OfficeRoomBuilder'
+import { buildCampus, type CampusBuildHandle } from './OfficeCampusBuilder'
 import {
   buildWorkstationGrid,
   setSlotNameplateColor,
@@ -28,15 +30,19 @@ import { applyScreenSaverStyle } from './MonitorScreenRenderer'
 import {
   resolveAvatarVariant,
   statusTone,
-  toneColorToken,
   type AvatarSkin,
   type OfficeViewMode,
   type ScreenSaverStyle,
 } from './officeSceneModel'
+import { resolveCssVarColor, toneColorToken } from './officeCanvasColor'
+import { disposeBeaconObjects } from './officeBeaconDisposal'
+import type { CampusRoom, CampusViewMode } from './officeCampusModel'
 import type { OfficeDirectiveBeacon } from '@/stores/officeCollaboration'
 
+export { resolveCssVarColor } from './officeCanvasColor'
+
 /**
- * 相机初始机位。
+ * 相机初始机位（L2 单部门）。
  *
  * 对标参考图的关键参数是**俯角约 52°** 且**距离足够近**——工位要铺满画面，
  * 而不是缩在中间一小条。fov 收到 40° 让透视更"紧"，接近参考图的紧凑构图。
@@ -46,6 +52,31 @@ const CAMERA_TARGET = new THREE.Vector3(0, 0.2, 1.6)
 /** 俯仰角限制（度）。上限压到 66°：再高就变成俯视平面图，失去参考图的室内感。 */
 const MIN_POLAR_DEG = 30
 const MAX_POLAR_DEG = 66
+
+/**
+ * L1 园区总览机位：高角度俯瞰整层。
+ *
+ * 房间阵列宽约 53m（3×16 + 2×2.6 走廊）、深 14m。相机放在 (0, 42, 31)
+ * （距目标 ≈ 53m），fov 40° 时垂直可见约 39m、水平约 69m ——
+ * 阵列占画面约八成分宽，四周留出一点呼吸空间与前景走廊。
+ *
+ * 位置不能太远：早期版本用距离 ≈57m 且雾 far=46，整层被雾涂成背景色，
+ * 看起来像"没渲染"（雾已按视图分别设置，见 applyFogFor）。
+ */
+/**
+ * L1 园区总览机位（俯角约 55°，与参考图同一「斜俯视」语汇）。
+ *
+ * 关键取舍：
+ *   - 相机高度 42m、前伸 34m，看向 (0, 0, -3) —— 房间阵列（z ∈ [-17, -3]）
+ *     落在画面中上部，走廊与绿植（z ∈ [-3, +8]）占据下半部前景，
+ *     构图与参考图"工位在中间、前景留过道"一致；
+ *   - 目标 z 取负值把画面整体上推，避开左上 HUD 与右上工具栏；
+ *   - 距离既不近到穿墙，也不远到房间缩成一条（早期 57m 版本就是那样）。
+ */
+const OVERVIEW_CAMERA_POS = new THREE.Vector3(0, 42, 34)
+const OVERVIEW_CAMERA_TARGET = new THREE.Vector3(0, 0, -3)
+const OVERVIEW_MIN_POLAR_DEG = 12
+const OVERVIEW_MAX_POLAR_DEG = 82
 
 /** 场景渲染器构造参数。 */
 export interface OfficeSceneOptions {
@@ -58,10 +89,25 @@ export interface OfficeSceneOptions {
   skin: AvatarSkin
   screenSaver: ScreenSaverStyle
   monitorText: MonitorTextProvider
-  /** 点击拾取回调。 */
+  /** 点击拾取回调（L2 工位）。 */
   onPick: (userId: string) => void
   /** 造型解析（含偏好覆盖）。 */
   preferredVariantOf: (userId: string) => string | undefined
+  /** 初始视图模式（任务186）。 */
+  viewMode?: CampusViewMode
+  /** L1 楼层房间（仅 overview 用）。 */
+  campusRooms?: CampusRoom[]
+  /** 点击房间回调（L1 飞入）。 */
+  onPickRoom?: (tenantId: number) => void
+  /** 门牌文案（i18n 注入）。 */
+  campusSignLines?: (room: CampusRoom) => {
+    title: string
+    subtitle: string
+    empty: string
+    overflow?: string
+  }
+  /** L1 当前楼层（仅用于门牌文案显示的楼层感）。 */
+  floorNo?: number
 }
 
 /** 场景句柄。 */
@@ -78,7 +124,15 @@ export interface OfficeSceneHandle {
   playBeacon: (beacon: OfficeDirectiveBeacon) => void
   /** 渲染尺寸变化（窗口/容器 resize）。 */
   resize: () => void
-  /** 当前是否已就绪。 */
+  /** 切到 L1 园区总览（任务186）。 */
+  showOverview: (rooms: CampusRoom[], floorNo: number) => void
+  /** 切到 L2 单部门特写（任务186）。 */
+  showDepartment: (members: MonitorScreenState[], skin: AvatarSkin) => void
+  /** 更新 L1 房间徽标（人数变化时只重绘门牌）。 */
+  updateCampusRoom: (room: CampusRoom) => void
+  /** 当前视图模式。 */
+  readonly viewMode: CampusViewMode
+  /** 释放。 */
   dispose: () => void
 }
 
@@ -123,11 +177,22 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
   // 背景用极浅的冷白：参考图窗外透进来的天光，不是暗色科幻。
   scene.background = new THREE.Color('#eef2f5')
   // 轻雾：让远处（窗与墙）柔和一点，制造参考图那种日照泛白感。
+  //
+  // 注意雾距必须按视图区分：L1 总览相机在原点上方 46m、前方 34m（距目标 ~57m），
+  // 若沿用 L2 的 far=46，整层园区会全部落在雾外而被涂成背景色（表现为"白屏"）。
   scene.fog = new THREE.Fog('#eef2f5', 26, 46)
+
+  /** 按视图切换雾距。 */
+  function applyFogFor(mode: CampusViewMode) {
+    scene.fog =
+      mode === 'overview'
+        ? new THREE.Fog('#eef2f5', 90, 190)
+        : new THREE.Fog('#eef2f5', 26, 46)
+  }
 
   // 40° 竖直视野：比默认 50° 更"长焦"，工位在画面里更大、透视变形更小，
   // 与参考图那种略带压缩感的俯视构图一致。
-  const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 200)
+  const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 400)
   camera.position.copy(CAMERA_HOME)
   camera.lookAt(CAMERA_TARGET)
 
@@ -164,20 +229,88 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
   controls.maxPolarAngle = THREE.MathUtils.degToRad(MAX_POLAR_DEG)
   controls.update()
 
-  // ---- 房间 ----
+  // ---- 房间（L2 单部门）----
   const room = buildOfficeRoom()
   scene.add(room.root)
   const sunBeam = createSunBeam()
   scene.add(sunBeam)
 
+  // ---- 园区（L1 总览，按需构建）----
+  let campus: CampusBuildHandle | null = null
+  /** 当前园区覆盖的房间集合（换楼层/换部门集合时必须重建）。 */
+  let campusRoomKeys = ''
+
+  function campusKeyOf(rooms: CampusRoom[]): string {
+    return rooms.map((room) => room.tenantId).join(',')
+  }
+
+  function buildCampusFor(rooms: CampusRoom[]): CampusBuildHandle {
+    const next = buildCampus({
+      rooms,
+      signLinesOf:
+        options.campusSignLines ??
+        ((target) => ({
+          title: target.name,
+          subtitle: `${target.workingMembers}/${target.totalMembers}`,
+          empty: '',
+          overflow: target.overflow ? String(target.totalMembers) : undefined,
+        })),
+    })
+    scene.add(next.root)
+    return next
+  }
+
+  /**
+   * 确保园区存在且与当前房间集合一致。
+   *
+   * 房间集合变化（切楼层、部门被新建/停用）必须整层重建——玻璃隔断的位置
+   * 就是由房间数量与排位算出来的，只改门牌会留下"空壳房间"。
+   */
+  function ensureCampus(rooms: CampusRoom[] = options.campusRooms ?? []): CampusBuildHandle {
+    const key = campusKeyOf(rooms)
+    if (campus && key === campusRoomKeys) return campus
+    if (campus) {
+      scene.remove(campus.root)
+      campus.dispose()
+      campus = null
+    }
+    campus = buildCampusFor(rooms)
+    campusRoomKeys = key
+    campus.root.visible = viewMode === 'overview'
+    return campus
+  }
+
+  // 初始视图：默认 L2；调用方传 overview 时切总览。
+  let viewMode: CampusViewMode = options.viewMode ?? 'department'
+  applyFogFor(viewMode)
+  if (viewMode === 'overview') {
+    ensureCampus()
+    room.root.visible = false
+    sunBeam.visible = false
+    camera.position.copy(OVERVIEW_CAMERA_POS)
+    controls.target.copy(OVERVIEW_CAMERA_TARGET)
+    controls.minDistance = 18
+    controls.maxDistance = 120
+    controls.minPolarAngle = THREE.MathUtils.degToRad(OVERVIEW_MIN_POLAR_DEG)
+    controls.maxPolarAngle = THREE.MathUtils.degToRad(OVERVIEW_MAX_POLAR_DEG)
+    controls.update()
+  }
+
   // ---- 工位（可重建）----
+  // 铭牌圆点颜色必须先解析成具体色：Canvas2D 不认 var(--...)，直接传会变成
+  // 白底白点（任务186/A97 / 6d P1-3①）。
+  const dotColorOf = (members: MonitorScreenState[], userId: string): string => {
+    const member = members.find((m) => m.userId === userId)
+    return member
+      ? resolveStatusDotColor(member)
+      : resolveCssVarColor('var(--td-text-color-placeholder)')
+  }
+
+  let currentMembers = options.members
   let grid: OfficeWorkstationGrid = buildWorkstationGrid({
     members: options.members,
     deptNameOf: options.deptNameOf,
-    dotColorOf: (userId) => {
-      const member = options.members.find((m) => m.userId === userId)
-      return member ? toneColorToken(statusTone(member)) : 'var(--td-text-color-placeholder)'
-    },
+    dotColorOf: (userId) => dotColorOf(options.members, userId),
     skin: options.skin,
     screenSaver: options.screenSaver,
     monitorText: options.monitorText,
@@ -187,23 +320,52 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
   })
   scene.add(grid.root)
 
+  if (viewMode === 'overview') grid.root.visible = false
+
   // ---- 拾取 ----
   const raycaster = new THREE.Raycaster()
   const pointer = new THREE.Vector2()
   let pointerDownAt: { x: number; y: number; time: number } | null = null
 
-  function pickAt(clientX: number, clientY: number): string | null {
+  interface PickResult {
+    userId: string | null
+    roomTenantId: number | null
+  }
+
+  function pickAt(clientX: number, clientY: number): PickResult {
     const rect = renderer.domElement.getBoundingClientRect()
-    if (!rect.width || !rect.height) return null
+    if (!rect.width || !rect.height) return { userId: null, roomTenantId: null }
     pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1
     pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1
     raycaster.setFromCamera(pointer, camera)
-    const hits = raycaster.intersectObjects(scene.children, true)
+    const targets: THREE.Object3D[] = []
+    if (viewMode === 'overview') {
+      if (campus) targets.push(campus.root)
+    } else {
+      targets.push(grid.root)
+    }
+    const hits = raycaster.intersectObjects(targets, true)
     for (const hit of hits) {
       const userId = hit.object.userData?.userId
-      if (typeof userId === 'string' && userId) return userId
+      if (typeof userId === 'string' && userId) return { userId, roomTenantId: null }
+      const roomTenantId = hit.object.userData?.roomTenantId
+      if (typeof roomTenantId === 'number' && roomTenantId) {
+        return { userId: null, roomTenantId }
+      }
     }
-    return null
+    return { userId: null, roomTenantId: null }
+  }
+
+  /** 悬停房间的高亮（L1 只有这一处悬停反馈，成本很低）。 */
+  let hoveredRoom = 0
+  function updateHover(clientX: number, clientY: number) {
+    if (viewMode !== 'overview' || !campus) return
+    const picked = pickAt(clientX, clientY)
+    const next = picked.roomTenantId ?? 0
+    if (next === hoveredRoom) return
+    hoveredRoom = next
+    campus.setActiveRoom(next)
+    renderer.domElement.style.cursor = next ? 'pointer' : 'default'
   }
 
   function onPointerDown(event: PointerEvent) {
@@ -217,16 +379,23 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
     // 拖拽旋转后松手不该被当成点击：位移超过 6px 或按住超过 450ms 都忽略。
     const moved = Math.hypot(event.clientX - start.x, event.clientY - start.y)
     if (moved > 6 || performance.now() - start.time > 450) return
-    const userId = pickAt(event.clientX, event.clientY)
-    if (userId) options.onPick(userId)
+    const picked = pickAt(event.clientX, event.clientY)
+    if (picked.userId) options.onPick(picked.userId)
+    else if (picked.roomTenantId) options.onPickRoom?.(picked.roomTenantId)
+  }
+
+  function onPointerMove(event: PointerEvent) {
+    updateHover(event.clientX, event.clientY)
   }
 
   renderer.domElement.addEventListener('pointerdown', onPointerDown)
   renderer.domElement.addEventListener('pointerup', onPointerUp)
+  renderer.domElement.addEventListener('pointermove', onPointerMove)
 
   // ---- 流光信标 ----
   interface ActiveBeacon {
-    mesh: THREE.Mesh
+    group: THREE.Group
+    core: THREE.Mesh
     from: THREE.Vector3
     to: THREE.Vector3
     startedAt: number
@@ -234,14 +403,18 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
   }
   const activeBeacons: ActiveBeacon[] = []
   const beaconGeometry = new THREE.SphereGeometry(0.12, 10, 8)
-  const beaconMaterial = new THREE.MeshBasicMaterial({
+  const trailGeometry = new THREE.CapsuleGeometry(0.05, 0.9, 3, 6)
+  // 共享几何集合：disposeBeaconObjects 只释放独享材质，绝不碰这两个。
+  const sharedGeometries: ReadonlySet<{ dispose: () => void }> = new Set([
+    beaconGeometry,
+    trailGeometry,
+  ])
+  const beaconBaseMaterial = new THREE.MeshBasicMaterial({
     color: '#2d8cf0',
     transparent: true,
     opacity: 0.95,
   })
-  // 拖尾：一条细长的胶囊挂在信标后面，看过去像"流光"。
-  const trailGeometry = new THREE.CapsuleGeometry(0.05, 0.9, 3, 6)
-  const trailMaterial = new THREE.MeshBasicMaterial({
+  const trailBaseMaterial = new THREE.MeshBasicMaterial({
     color: '#8ed6ff',
     transparent: true,
     opacity: 0.5,
@@ -253,27 +426,32 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
     const from = new THREE.Vector3(0, 9.4, 7.4)
     const to = slot.center.clone().add(new THREE.Vector3(0, 0.55, 0))
     const group = new THREE.Group()
-    const core = new THREE.Mesh(beaconGeometry, beaconMaterial.clone())
-    group.add(core)
-    const trail = new THREE.Mesh(trailGeometry, trailMaterial.clone())
-    trail.position.set(0, 0.42, 0)
-    group.add(trail)
+    const coreMaterial = beaconBaseMaterial.clone()
+    const trailMaterial = trailBaseMaterial.clone()
     // 翻绿的回执用绿色信标，避免用户以为"又来一条新指令"。
     if (beacon.kind === 'acknowledged') {
-      ;(core.material as THREE.MeshBasicMaterial).color.set('#2bb673')
-      ;(trail.material as THREE.MeshBasicMaterial).color.set('#8ff0bb')
+      coreMaterial.color.set('#2bb673')
+      trailMaterial.color.set('#8ff0bb')
     }
+    const core = new THREE.Mesh(beaconGeometry, coreMaterial)
+    group.add(core)
+    const trail = new THREE.Mesh(trailGeometry, trailMaterial)
+    trail.position.set(0, 0.42, 0)
+    group.add(trail)
     group.position.copy(from)
     scene.add(group)
     activeBeacons.push({
-      mesh: core,
+      group,
+      core,
       from,
       to,
       startedAt: performance.now(),
       duration: beacon.kind === 'acknowledged' ? 900 : 1200,
     })
-    // 用 userData 挂 group 与 trail，方便 dispose 时一起摘掉。
-    core.userData.group = group
+    // 绿色回执同时闪一下该工位铭牌，避免远处看不清流光落点。
+    if (beacon.kind === 'acknowledged') {
+      slot.acknowledgedUntil = performance.now() + 2200
+    }
   }
 
   function stepBeacons(now: number) {
@@ -282,21 +460,19 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
       const t = Math.min(1, (now - beacon.startedAt) / beacon.duration)
       // 二次缓入缓出：起飞慢、中段快、落地轻。
       const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2
-      const group = beacon.mesh.userData.group as THREE.Group
-      group.position.lerpVectors(beacon.from, beacon.to, eased)
+      beacon.group.position.lerpVectors(beacon.from, beacon.to, eased)
       // 抛物线弧顶：中段抬高，像"飞行轨迹"而不是直线平移。
-      group.position.y += Math.sin(Math.PI * t) * 1.6
+      beacon.group.position.y += Math.sin(Math.PI * t) * 1.6
       const opacity = t < 0.85 ? 1 : 1 - (t - 0.85) / 0.15
-      ;(beacon.mesh.material as THREE.MeshBasicMaterial).opacity = opacity
+      ;(beacon.core.material as THREE.MeshBasicMaterial).opacity = opacity
       if (t >= 1) {
-        scene.remove(group)
-        ;(beacon.mesh.material as THREE.MeshBasicMaterial).dispose()
-        group.children.forEach((child) => {
-          if (child !== beacon.mesh) {
-            ;(child as THREE.Mesh).geometry?.dispose?.()
-            ;((child as THREE.Mesh).material as THREE.Material)?.dispose?.()
-          }
-        })
+        scene.remove(beacon.group)
+        // 任务186/A97（6d P1-3②）：只释放独享材质，共享几何留给场景 dispose()。
+        const drawables = beacon.group.children.map((child) => ({
+          geometry: (child as THREE.Mesh).geometry,
+          material: (child as THREE.Mesh).material as THREE.Material | null,
+        }))
+        disposeBeaconObjects(drawables, sharedGeometries)
         activeBeacons.splice(i, 1)
       }
     }
@@ -310,33 +486,39 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
     toTarget: THREE.Vector3
     startedAt: number
     duration: number
+    /** 落地后应用的视图模式与轨道参数。 */
+    applyOnArrive?: () => void
   }
   let flight: CameraFlight | null = null
 
+  function flyTo(
+    toPos: THREE.Vector3,
+    toTarget: THREE.Vector3,
+    duration: number,
+    applyOnArrive?: () => void,
+  ) {
+    flight = {
+      fromPos: camera.position.clone(),
+      toPos,
+      fromTarget: controls.target.clone(),
+      toTarget,
+      startedAt: performance.now(),
+      duration,
+      applyOnArrive,
+    }
+  }
+
   function focusMember(userId: string | null) {
+    if (viewMode !== 'department') return
     if (!userId) {
-      flight = {
-        fromPos: camera.position.clone(),
-        toPos: CAMERA_HOME.clone(),
-        fromTarget: controls.target.clone(),
-        toTarget: CAMERA_TARGET.clone(),
-        startedAt: performance.now(),
-        duration: 750,
-      }
+      flyTo(CAMERA_HOME.clone(), CAMERA_TARGET.clone(), 750)
       return
     }
     const slot = grid.slots.find((s) => s.userId === userId)
     if (!slot) return
     // 目标机位：站在该工位前上方，保持俯视角度，让屏幕与铭牌都在画面里。
     const toPos = slot.center.clone().add(new THREE.Vector3(0, 3.4, 4.6))
-    flight = {
-      fromPos: camera.position.clone(),
-      toPos,
-      fromTarget: controls.target.clone(),
-      toTarget: slot.center.clone(),
-      startedAt: performance.now(),
-      duration: 820,
-    }
+    flyTo(toPos, slot.center.clone(), 820)
     // 高亮该工位外框（查找员工定位的视觉锚点）。
     for (const s of grid.slots) s.highlight.visible = s.userId === userId
   }
@@ -349,7 +531,11 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
     camera.position.lerpVectors(flight.fromPos, flight.toPos, eased)
     controls.target.lerpVectors(flight.fromTarget, flight.toTarget, eased)
     controls.update()
-    if (t >= 1) flight = null
+    if (t >= 1) {
+      const arrive = flight.applyOnArrive
+      flight = null
+      arrive?.()
+    }
   }
 
   // ---- 尺寸 ----
@@ -359,8 +545,7 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
     camera.aspect = width / height
     camera.updateProjectionMatrix()
     renderer.setSize(width, height, false)
-  }
-  resize()
+  }  resize()
   const resizeObserver = new ResizeObserver(() => resize())
   resizeObserver.observe(container)
 
@@ -378,7 +563,7 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
 
     stepFlight(now)
     controls.update()
-    grid.animate(elapsed)
+    if (viewMode === 'department') grid.animate(elapsed)
     stepBeacons(now)
 
     // 空闲屏保的低频节拍：每 1s 调一次各屏幕的 tick()，
@@ -388,44 +573,90 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
       for (const screen of grid.screens) screen.tick(now)
     }
 
+    // 已反馈的绿色脉冲到点后回落，避免铭牌长期停在绿色。
+    let restored = false
+    for (const slot of grid.slots) {
+      if (slot.acknowledgedUntil && now > slot.acknowledgedUntil) {
+        slot.acknowledgedUntil = 0
+        restored = true
+      }
+    }
+    if (restored) {
+      for (const slot of grid.slots) {
+        if (!slot.acknowledgedUntil) {
+          const member = currentMembers.find((m) => m.userId === slot.userId)
+          if (member) {
+            setSlotNameplateColor(
+              slot,
+              member.userName,
+              options.deptNameOf(member.userId),
+              dotColorOf(currentMembers, member.userId),
+            )
+          }
+        }
+      }
+    }
+
     renderer.render(scene, camera)
   }
   rafId = requestAnimationFrame(frame)
 
+  /** 进入/退出总览时的相机与轨道参数切换（飞行落地后执行）。 */
+  function applyOverviewControls() {
+    controls.minDistance = 18
+    controls.maxDistance = 120
+    controls.minPolarAngle = THREE.MathUtils.degToRad(OVERVIEW_MIN_POLAR_DEG)
+    controls.maxPolarAngle = THREE.MathUtils.degToRad(OVERVIEW_MAX_POLAR_DEG)
+  }
+
+  function applyDepartmentControls() {
+    controls.minDistance = 7
+    controls.maxDistance = 26
+    controls.minPolarAngle = THREE.MathUtils.degToRad(MIN_POLAR_DEG)
+    controls.maxPolarAngle = THREE.MathUtils.degToRad(MAX_POLAR_DEG)
+  }
+
+  function rebuildGrid(next: RebuildOptions) {
+    scene.remove(grid.root)
+    grid.dispose()
+    currentMembers = next.members
+    grid = buildWorkstationGrid({
+      members: next.members,
+      deptNameOf: next.deptNameOf ?? options.deptNameOf,
+      dotColorOf: (userId) => dotColorOf(next.members, userId),
+      skin: next.skin,
+      screenSaver: options.screenSaver,
+      monitorText: options.monitorText,
+      variantOf: (userId) =>
+        resolveAvatarVariant(userId, next.skin, options.preferredVariantOf(userId)),
+      onPick: options.onPick,
+    })
+    grid.root.visible = viewMode === 'department'
+    scene.add(grid.root)
+    // 重建后清掉飞行，避免指向已销毁对象。
+    flight = null
+  }
+
   // ---- 对外句柄 ----
   return {
+    get viewMode() {
+      return viewMode
+    },
     rebuild(next: RebuildOptions) {
-      scene.remove(grid.root)
-      grid.dispose()
-      grid = buildWorkstationGrid({
-        members: next.members,
-        deptNameOf: next.deptNameOf ?? options.deptNameOf,
-        dotColorOf: (userId) => {
-          const member = next.members.find((m) => m.userId === userId)
-          return member ? toneColorToken(statusTone(member)) : '#9aa4ae'
-        },
-        skin: next.skin,
-        screenSaver: options.screenSaver,
-        monitorText: options.monitorText,
-        variantOf: (userId) =>
-          resolveAvatarVariant(userId, next.skin, options.preferredVariantOf(userId)),
-        onPick: options.onPick,
-      })
-      scene.add(grid.root)
-      // 重建后清掉高亮与飞行，避免指向已销毁对象。
-      flight = null
+      rebuildGrid(next)
     },
     updateMember(member: MonitorScreenState) {
       const slot: OfficeSlot | undefined = grid.slots.find((s) => s.userId === member.userId)
       if (!slot) return
+      // 就地替换成员快照，后续绿色脉冲回落要用最新数据。
+      currentMembers = currentMembers.map((m) => (m.userId === member.userId ? member : m))
       slot.screen.refresh(member)
       slot.working = member.status !== 'idle' && member.status !== 'error'
-      const tone = statusTone(member)
       setSlotNameplateColor(
         slot,
         member.userName,
         options.deptNameOf(member.userId),
-        resolveCssVarColor(toneColorToken(tone)),
+        slot.acknowledgedUntil ? resolveCssVarColor('var(--td-success-color)') : dotColorOf(currentMembers, member.userId),
       )
     },
     setScreenSaver(style: ScreenSaverStyle) {
@@ -435,27 +666,61 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
     focusMember,
     playBeacon,
     resize,
+    showOverview(rooms: CampusRoom[], floorNo: number) {
+      const next = ensureCampus(rooms)
+      // 房间集合没变时只更新徽标（人数/工作中/AI 计数变化不该重建整层）。
+      for (const target of rooms) next.updateRoom(target)
+      options.floorNo = floorNo
+      grid.root.visible = false
+      room.root.visible = false
+      sunBeam.visible = false
+      next.root.visible = true
+      viewMode = 'overview'
+      applyFogFor('overview')
+      flight = null
+      // 飞向总览机位（略高于房间阵列，保留一点透视）。
+      flyTo(OVERVIEW_CAMERA_POS.clone(), OVERVIEW_CAMERA_TARGET.clone(), 680, applyOverviewControls)
+    },
+    showDepartment(members: MonitorScreenState[], skin: AvatarSkin) {
+      rebuildGrid({ members, skin })
+      if (campus) campus.root.visible = false
+      room.root.visible = true
+      sunBeam.visible = true
+      grid.root.visible = true
+      viewMode = 'department'
+      applyFogFor('department')
+      flight = null
+      flyTo(CAMERA_HOME.clone(), CAMERA_TARGET.clone(), 680, applyDepartmentControls)
+    },
+    updateCampusRoom(target: CampusRoom) {
+      campus?.updateRoom(target)
+    },
     dispose() {
       disposed = true
       cancelAnimationFrame(rafId)
       resizeObserver.disconnect()
       renderer.domElement.removeEventListener('pointerdown', onPointerDown)
       renderer.domElement.removeEventListener('pointerup', onPointerUp)
+      renderer.domElement.removeEventListener('pointermove', onPointerMove)
       controls.dispose()
       grid.dispose()
       room.dispose()
+      campus?.dispose()
       // 阳光条纹的几何/材质由 userData.dispose 单独持有。
       ;(sunBeam.userData.dispose as (() => void) | undefined)?.()
       for (const beacon of activeBeacons) {
-        const group = beacon.mesh.userData.group as THREE.Group | undefined
-        if (group) scene.remove(group)
-        ;(beacon.mesh.material as THREE.Material)?.dispose?.()
+        scene.remove(beacon.group)
+        const drawables = beacon.group.children.map((child) => ({
+          geometry: (child as THREE.Mesh).geometry,
+          material: (child as THREE.Mesh).material as THREE.Material | null,
+        }))
+        disposeBeaconObjects(drawables, new Set())
       }
       activeBeacons.length = 0
       beaconGeometry.dispose()
-      beaconMaterial.dispose()
+      beaconBaseMaterial.dispose()
       trailGeometry.dispose()
-      trailMaterial.dispose()
+      trailBaseMaterial.dispose()
       renderer.dispose()
       // 强制释放 GPU context：不这么做，反复进出页面会撞浏览器的 context 上限。
       renderer.forceContextLoss()
@@ -467,18 +732,10 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
   }
 }
 
-/**
- * 把 CSS 变量色值解析成 canvas 可用的具体色。
- *
- * 铭牌是画在 canvas 上的，`var(--td-success-color)` 在 canvas fillStyle 里
- * 会被静默忽略（保留上一次颜色或变黑）。所以这里读真实计算值。
- */
-export function resolveCssVarColor(token: string): string {
-  if (!token.startsWith('var(')) return token
-  if (typeof window === 'undefined' || typeof document === 'undefined') return '#8b96a0'
-  const match = token.match(/var\((--[\w-]+)\)/)
-  if (!match) return '#8b96a0'
-  const name = match[1] as string
-  const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
-  return value || '#8b96a0'
+/** 铭牌圆点色：先定气质，再解析为具体色值（绝不把 var() 交给 Canvas2D）。 */
+function resolveStatusDotColor(member: MonitorScreenState): string {
+  if (member.onlineState === 'offline') {
+    return resolveCssVarColor('var(--td-text-color-placeholder)')
+  }
+  return resolveCssVarColor(toneColorToken(statusTone(member)))
 }

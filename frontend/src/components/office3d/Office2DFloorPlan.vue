@@ -1,11 +1,77 @@
 <template>
   <!--
-    任务182/A93：WebGL 不可用或初始化异常时的**无损降级** 2D 平面图。
+    任务182/A93 + 任务186/A97：WebGL 不可用或初始化异常时的**无损降级**视图。
     与 3D 共用同一份 presence 快照：工位排布、状态色、待批示角标、姓名铭牌
     全部对齐，只是换成能稳跑在任意终端上的 DOM 布局。
+
+    任务186 起支持两级：
+      L1 园区总览 —— 按楼层分组的部门卡片（含 0 人空部门与总部专区、>24 人徽标）；
+      L2 单部门   —— 4 列工位网格（原单房间视图）。
+    两种模式的数据完全来自同一份 members / rooms，不会出现"3D 与 2D 数字不一致"。
   -->
   <div class="office-plan" role="list">
-    <div class="office-plan__room">
+    <!-- L1 园区总览：部门卡片按楼层分组 -->
+    <div v-if="isOverview" class="office-campus">
+      <section v-for="floor in groupedFloors" :key="floor.floorNo" class="office-campus__floor">
+        <h3 class="office-campus__floor-title">
+          {{ t('officeCollaboration.campus.floorLabel', { floor: floor.floorNo }) }}
+          <span class="office-campus__floor-meta">
+            {{ t('officeCollaboration.campus.floorRooms', { count: floor.rooms.length }) }}
+          </span>
+        </h3>
+        <div class="office-campus__rooms">
+          <button
+            v-for="room in floor.rooms"
+            :key="room.tenantId"
+            type="button"
+            role="listitem"
+            class="office-campus__room"
+            :class="{ 'is-empty': room.isEmpty, 'is-hq': room.isHq }"
+            :style="{ '--room-accent': room.zoneColor }"
+            @click="emit('pick-room', room.tenantId)"
+          >
+            <span class="office-campus__sign">
+              <span class="office-campus__sign-strip" aria-hidden="true"></span>
+              <span class="office-campus__sign-name">{{ room.name }}</span>
+              <span v-if="room.isHq" class="office-campus__hq">
+                {{ t('officeCollaboration.campus.hqBadge') }}
+              </span>
+            </span>
+            <span v-if="room.isEmpty" class="office-campus__empty">
+              {{ t('officeCollaboration.campus.roomEmpty') }}
+            </span>
+            <span v-else class="office-campus__stats">
+              <span class="office-campus__stat">
+                {{ t('officeCollaboration.campus.roomTotal', { count: room.totalMembers }) }}
+              </span>
+              <span class="office-campus__stat">
+                {{ t('officeCollaboration.campus.roomWorking', { count: room.workingMembers }) }}
+              </span>
+              <span v-if="room.aiSeatCount > 0" class="office-campus__stat is-ai">
+                {{ t('officeCollaboration.campus.roomAI', { count: room.aiSeatCount }) }}
+              </span>
+            </span>
+            <span v-if="room.overflow" class="office-campus__overflow">
+              {{ t('officeCollaboration.campus.overflowBadge', { count: room.totalMembers }) }}
+            </span>
+            <!-- 概览小工位轮廓：给人「里面有座位」的直观感 -->
+            <span class="office-campus__desks" aria-hidden="true">
+              <span
+                v-for="n in overviewDeskCount(room)"
+                :key="n"
+                class="office-campus__desk"
+              ></span>
+            </span>
+          </button>
+        </div>
+      </section>
+      <p v-if="!rooms?.length" class="office-plan__empty">
+        {{ t('officeCollaboration.campus.emptyCampus') }}
+      </p>
+    </div>
+
+    <!-- L2 单部门：原单房间工位网格 -->
+    <div v-else class="office-plan__room">
       <!-- 后墙落地窗示意条：让 2D 版也保留"靠窗办公"的空间感 -->
       <div class="office-plan__window" aria-hidden="true">
         <span v-for="n in 6" :key="n" class="office-plan__window-pane"></span>
@@ -33,11 +99,11 @@
             </span>
           </span>
           <span class="office-plan__desk-surface" aria-hidden="true"></span>
-          <!-- 白色圆角胶囊铭牌 -->
+          <!-- 白色圆角胶囊铭牌：任务187 起第二行优先展示岗位称谓 -->
           <span class="office-plan__nameplate">
             <span class="office-plan__dot" :class="`is-${statusTone(member)}`"></span>
             <span class="office-plan__name">{{ member.user_name }}</span>
-            <span class="office-plan__dept">{{ member.dept_name }}</span>
+            <span class="office-plan__dept">{{ member.job_title || member.dept_name }}</span>
           </span>
           <span v-if="selectable" class="office-plan__check" :class="{ 'is-on': isSelected(member.user_id) }">
             <t-icon v-if="isSelected(member.user_id)" name="check" />
@@ -53,23 +119,52 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { OfficePresenceItem } from '@/api/officeCollaboration'
 import { statusTone } from '@/components/office3d/officeSceneModel'
+import {
+  CAMPUS_OVERVIEW_SLOTS,
+  type CampusFloorPlan,
+  type CampusRoom,
+  type CampusViewMode,
+} from '@/components/office3d/officeCampusModel'
 
 const props = defineProps<{
   members: OfficePresenceItem[]
   screenSaver: 'fun' | 'business'
   selectedIds: string[]
   selectable: boolean
+  /** 任务186/A97：L1 园区总览 / L2 单部门。 */
+  campusView?: CampusViewMode
+  /** 当前楼层（L1）。 */
+  activeFloor?: number
+  /** 全部楼层（L1 楼层分组用）。 */
+  floors?: number[]
+  /** 当前楼层房间。 */
+  rooms?: CampusRoom[]
 }>()
 
 const emit = defineEmits<{
   (e: 'pick', userId: string): void
+  (e: 'pick-room', tenantId: number): void
 }>()
 
 const { t } = useI18n()
+
+const isOverview = computed(() => props.campusView === 'overview')
+
+/** 按楼层分组（同一份 rooms 数据，楼层取自 props）。 */
+const groupedFloors = computed<CampusFloorPlan[]>(() => {
+  const rooms = props.rooms ?? []
+  const floors = props.floors ?? []
+  return floors.map((floorNo) => ({
+    floorNo,
+    floors,
+    rooms: rooms.filter((room) => room.floorNo === floorNo),
+  }))
+})
 
 function isSelected(userId: string): boolean {
   return props.selectedIds.includes(userId)
@@ -77,6 +172,12 @@ function isSelected(userId: string): boolean {
 
 function onDeskClick(userId: string) {
   emit('pick', userId)
+}
+
+/** 概览卡片里画几个桌面轮廓：有人就按人数（上限），空部门只画 2 个虚线位。 */
+function overviewDeskCount(room: CampusRoom): number {
+  if (room.isEmpty) return 2
+  return Math.min(CAMPUS_OVERVIEW_SLOTS, Math.max(2, Math.round(room.totalMembers / 2)))
 }
 </script>
 
@@ -87,10 +188,153 @@ function onDeskClick(userId: string) {
   display: flex;
   align-items: center;
   justify-content: center;
-  /* 顶部留 128px：避开左上 HUD 卡与右上工具栏。 */
+  /* 顶部留 132px：避开左上 HUD 卡与右上工具栏。 */
   padding: 132px 32px 32px;
   overflow: auto;
   background: linear-gradient(180deg, #f4f6f8, #e9ecef);
+}
+
+.office-campus {
+  width: min(1180px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.office-campus__floor-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0 0 10px;
+  font-size: var(--app-text-md);
+  font-weight: 600;
+  color: var(--td-text-color-primary);
+}
+
+.office-campus__floor-meta {
+  font-size: var(--app-text-2xs);
+  font-weight: 400;
+  color: var(--td-text-color-placeholder);
+}
+
+.office-campus__rooms {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.office-campus__room {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px 16px;
+  min-height: 148px;
+  border-radius: var(--app-radius-lg);
+  border: 1px solid var(--td-component-stroke);
+  background: color-mix(in srgb, var(--room-accent) 16%, var(--td-bg-color-container));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--td-text-color-primary) 5%, transparent);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+
+.office-campus__room:hover {
+  border-color: var(--room-accent);
+}
+
+.office-campus__room:focus-visible {
+  outline: 2px solid var(--td-brand-color);
+  outline-offset: 3px;
+}
+
+.office-campus__room.is-empty {
+  background: color-mix(in srgb, var(--td-bg-color-container) 90%, #cfd6dc);
+  border-style: dashed;
+}
+
+.office-campus__sign {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.office-campus__sign-strip {
+  width: 5px;
+  height: 20px;
+  flex: none;
+  border-radius: var(--app-radius-pill);
+  background: var(--room-accent);
+}
+
+.office-campus__sign-name {
+  font-size: var(--app-text-md);
+  font-weight: 600;
+  color: var(--td-text-color-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.office-campus__hq {
+  padding: 1px 7px;
+  border-radius: var(--app-radius-pill);
+  background: color-mix(in srgb, var(--td-brand-color) 14%, transparent);
+  color: var(--td-brand-color);
+  font-size: var(--app-text-2xs);
+  font-weight: 600;
+}
+
+.office-campus__stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.office-campus__stat {
+  font-size: var(--app-text-2xs);
+  color: var(--td-text-color-secondary);
+}
+
+.office-campus__stat.is-ai {
+  color: #38bdf8;
+  font-weight: 600;
+}
+
+.office-campus__empty {
+  font-size: var(--app-text-sm);
+  color: var(--td-text-color-placeholder);
+}
+
+.office-campus__overflow {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  padding: 1px 8px;
+  border-radius: var(--app-radius-pill);
+  background: var(--room-accent);
+  color: #ffffff;
+  font-size: var(--app-text-2xs);
+  font-weight: 700;
+}
+
+.office-campus__desks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: auto;
+}
+
+.office-campus__desk {
+  width: 22px;
+  height: 10px;
+  border-radius: var(--app-radius-xs);
+  background: color-mix(in srgb, var(--room-accent) 55%, #ffffff);
+}
+
+.office-campus__room.is-empty .office-campus__desk {
+  background: transparent;
+  border: 1px dashed color-mix(in srgb, var(--td-text-color-primary) 22%, transparent);
 }
 
 .office-plan__room {
@@ -305,6 +549,10 @@ function onDeskClick(userId: string) {
 @media (max-width: 1280px) {
   .office-plan {
     padding: 124px 20px 20px;
+  }
+
+  .office-campus__rooms {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .office-plan__room {

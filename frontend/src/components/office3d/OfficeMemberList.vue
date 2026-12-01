@@ -28,37 +28,46 @@
     </div>
 
     <ul class="office-list__items">
-      <li
-        v-for="member in members"
-        :key="member.user_id"
-        class="office-list__item"
-        :class="{ 'is-selected': isSelected(member.user_id) }"
-      >
-        <t-checkbox
-          v-if="selectable"
-          :checked="isSelected(member.user_id)"
-          @change="() => emit('toggle-select', member.user_id)"
-        />
-        <button type="button" class="office-list__main" @click="emit('pick', member.user_id)">
-          <span class="office-list__dot" :class="`is-${statusTone(member)}`"></span>
-          <span class="office-list__identity">
-            <span class="office-list__name">{{ member.user_name }}</span>
-            <span class="office-list__dept">{{ member.dept_name }}</span>
+      <template v-for="group in groupedSections" :key="group.key">
+        <li v-if="group.title" class="office-list__section">
+          <span class="office-list__section-name">{{ group.title }}</span>
+          <span class="office-list__section-count">
+            {{ t('officeCollaboration.campus.roomTotal', { count: group.members.length }) }}
           </span>
-          <span class="office-list__status">
-            <t-tag size="small" variant="light" :theme="tagTheme(member)">
-              {{ member.screen_badge }}
-            </t-tag>
-            <span class="office-list__topic">{{ member.topic_label }}</span>
-          </span>
-          <span v-if="member.pending_directive_count > 0" class="office-list__pending">
-            {{ t('officeCollaboration.list.pendingBadge', { count: member.pending_directive_count }) }}
-          </span>
-          <span class="office-list__duration">
-            {{ t('officeCollaboration.list.sinceMinutes', { minutes: durationOf(member) }) }}
-          </span>
-        </button>
-      </li>
+        </li>
+        <li
+          v-for="member in group.members"
+          :key="member.user_id"
+          class="office-list__item"
+          :class="{ 'is-selected': isSelected(member.user_id) }"
+        >
+          <t-checkbox
+            v-if="selectable"
+            :checked="isSelected(member.user_id)"
+            @change="() => emit('toggle-select', member.user_id)"
+          />
+          <button type="button" class="office-list__main" @click="emit('pick', member.user_id)">
+            <span class="office-list__dot" :class="`is-${statusTone(member)}`"></span>
+            <span class="office-list__identity">
+              <span class="office-list__name">{{ member.user_name }}</span>
+              <!-- 任务187/A98：第二行优先展示岗位称谓（未配置回退部门名） -->
+              <span class="office-list__dept">{{ member.job_title || member.dept_name }}</span>
+            </span>
+            <span class="office-list__status">
+              <t-tag size="small" variant="light" :theme="tagTheme(member)">
+                {{ member.screen_badge }}
+              </t-tag>
+              <span class="office-list__topic">{{ member.topic_label }}</span>
+            </span>
+            <span v-if="member.pending_directive_count > 0" class="office-list__pending">
+              {{ t('officeCollaboration.list.pendingBadge', { count: member.pending_directive_count }) }}
+            </span>
+            <span class="office-list__duration">
+              {{ t('officeCollaboration.list.sinceMinutes', { minutes: durationOf(member) }) }}
+            </span>
+          </button>
+        </li>
+      </template>
     </ul>
 
     <p v-if="!members.length" class="office-list__empty">
@@ -93,6 +102,32 @@ const allSelected = computed(
   () => props.members.length > 0 && props.members.every((m) => props.selectedIds.includes(m.user_id)),
 )
 const someSelected = computed(() => props.selectedIds.length > 0)
+
+/**
+ * 任务186/A97：列表按部门分组。
+ *
+ * 只在「跨部门」数据里插分组标题——单部门视图（L2）插标题纯属噪音，
+ * 所以部门数 ≤1 时返回一个无标题分组，DOM 结构与改动前一致。
+ */
+const groupedSections = computed(() => {
+  const members = props.members
+  const depts = new Set(members.map((member) => member.dept_tenant_id))
+  if (depts.size <= 1) {
+    return [{ key: 'all', title: '', members }]
+  }
+  const buckets = new Map<number, { key: string; title: string; members: OfficePresenceItem[] }>()
+  for (const member of members) {
+    const key = String(member.dept_tenant_id)
+    const bucket = buckets.get(member.dept_tenant_id) ?? {
+      key,
+      title: member.dept_name || key,
+      members: [],
+    }
+    bucket.members.push(member)
+    buckets.set(member.dept_tenant_id, bucket)
+  }
+  return [...buckets.values()].sort((a, b) => a.key.localeCompare(b.key, undefined, { numeric: true }))
+})
 
 function isSelected(userId: string) {
   return props.selectedIds.includes(userId)
@@ -142,8 +177,7 @@ function durationOf(member: OfficePresenceItem): number {
 }
 
 .office-list__bulk-count {
-  font-size: var(--app-text-sm);
-  color: var(--td-text-color-secondary);
+  font-size: var(--app-text-sm);  color: var(--td-text-color-secondary);
 }
 
 .office-list__items {
@@ -164,6 +198,26 @@ function durationOf(member: OfficePresenceItem): number {
   border-radius: var(--app-radius-md);
   border: 1px solid var(--td-component-stroke);
   background: var(--td-bg-color-container);
+}
+
+/* 任务186/A97：跨部门分组标题（单部门视图不渲染） */
+.office-list__section {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 0 4px;
+}
+
+.office-list__section-name {
+  font-size: var(--app-text-sm);
+  font-weight: 600;
+  color: var(--td-text-color-primary);
+}
+
+.office-list__section-count {
+  font-size: var(--app-text-2xs);
+  color: var(--td-text-color-placeholder);
 }
 
 .office-list__item.is-selected {

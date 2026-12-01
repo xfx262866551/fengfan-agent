@@ -572,6 +572,12 @@ def main() -> int:
             "src/components/office3d/officeConfigForm.test.ts",
             "src/components/office3d/officeConfigDrawer.test.mjs",
             "src/views/settings/departmentMembers.test.ts",
+            # 任务186/A97：多分区园区布局/稳定排座、Canvas2D 色值解析、
+            # 流光共享几何安全与「结构重建 vs 状态增量」分层。
+            "src/components/office3d/officeCampusModel.test.ts",
+            "src/components/office3d/officeCanvasColor.test.ts",
+            "src/components/office3d/officeBeaconDisposal.test.ts",
+            "src/components/office3d/officeCampusScene.test.ts",
         ]
         for glob_pat in ["AgentStreamDisplay.*.test.*"]:
             for m in sorted((fe_dir / "src" / "views" / "chat" / "components").glob(glob_pat)):

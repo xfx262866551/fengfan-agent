@@ -6,7 +6,27 @@
         <span class="office-hud__mark" aria-hidden="true"></span>
         <div class="office-hud__titles">
           <div class="office-hud__title">{{ t('officeCollaboration.hud.title') }}</div>
-          <div class="office-hud__subtitle">{{ scopeLabel }}</div>
+          <!-- 任务186/A97：面包屑「园区总览 1F › 研发部」，点击上级可回退 -->
+          <nav class="office-hud__crumbs" :aria-label="t('officeCollaboration.campus.breadcrumb')">
+            <template v-if="showCampusNav">
+              <button
+                type="button"
+                class="office-hud__crumb"
+                :class="{ 'is-current': campusView === 'overview' }"
+                @click="emit('update:campusView', 'overview')"
+              >
+                {{ t('officeCollaboration.campus.overview') }}
+              </button>
+              <span v-if="campusView === 'department'" class="office-hud__crumb-sep" aria-hidden="true">›</span>
+              <span v-if="campusView === 'department'" class="office-hud__crumb is-current">
+                {{ activeDeptName }}
+              </span>
+              <span v-if="campusView === 'overview' && floorCount > 1" class="office-hud__floor">
+                {{ t('officeCollaboration.campus.floorLabel', { floor: activeFloor }) }}
+              </span>
+            </template>
+            <span v-else class="office-hud__subtitle">{{ scopeLabel }}</span>
+          </nav>
         </div>
       </div>
 
@@ -17,8 +37,38 @@
         }}</span>
       </div>
 
+      <!-- 楼层切换器：公司活跃部门超过 6 个（即需要 2F 起）才出现 -->
+      <div v-if="showCampusNav && campusView === 'overview' && floorCount > 1" class="office-hud__floors">
+        <t-radio-group
+          :model-value="activeFloor"
+          size="small"
+          variant="default-filled"
+          @update:model-value="onFloorChange"
+        >
+          <t-radio-button v-for="floor in floors" :key="floor" :value="floor">
+            {{ t('officeCollaboration.campus.floorLabel', { floor }) }}
+          </t-radio-button>
+        </t-radio-group>
+      </div>
+
+      <!-- 园区总览下的部门快速跳转芯片 -->
+      <div v-if="showCampusNav && campusView === 'overview' && rooms.length" class="office-hud__chips">
+        <button
+          v-for="room in rooms"
+          :key="room.tenantId"
+          type="button"
+          class="office-hud__chip"
+          :class="{ 'is-empty': room.isEmpty }"
+          @click="emit('pick-room', room.tenantId)"
+        >
+          <span class="office-hud__chip-dot" :style="{ background: room.zoneColor }" aria-hidden="true"></span>
+          <span class="office-hud__chip-name">{{ room.name }}</span>
+          <span class="office-hud__chip-count">{{ room.totalMembers }}</span>
+        </button>
+      </div>
+
       <!-- 公司管理员可下钻部门；部门管理员与员工不显示 -->
-      <div v-if="showDeptSwitcher" class="office-hud__dept">
+      <div v-if="showDeptSwitcher && campusView === 'department'" class="office-hud__dept">
         <t-select
           :model-value="deptTenantId"
           size="small"
@@ -140,12 +190,15 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { OfficeDepartmentRef, OfficePresenceItem } from '@/api/officeCollaboration'
+import type { CampusRoom, CampusViewMode } from '@/components/office3d/officeCampusModel'
 import { matchMember, statusTone } from '@/components/office3d/officeSceneModel'
 
 // 任务182/A93：左上角计数毛玻璃 HUD + 右上角「查找员工 / 视图切换 / 风格」工具栏。
 //
 // 纯展示 + 向上抛事件：所有数据来自 store，所有动作交给父视图。
 // 这样 3D/2D/列表三套渲染共用同一个 HUD，切换视图时工具栏不闪。
+//
+// 任务186/A97：新增 L1/L2 导航（面包屑、楼层切换器、部门芯片）。
 
 const props = defineProps<{
   totalMembers: number
@@ -164,6 +217,18 @@ const props = defineProps<{
   pageCount: number
   activePage: number
   searchKeyword: string
+  /** 是否显示园区导航（3D/2D 视图且是公司管理员或部门视图时）。 */
+  showCampusNav?: boolean
+  /** 当前视图模式：园区总览 / 单部门。 */
+  campusView?: CampusViewMode
+  /** 可用楼层（升序）。 */
+  floors?: number[]
+  /** 当前楼层。 */
+  activeFloor?: number
+  /** 当前楼层房间（部门芯片与徽标）。 */
+  rooms?: CampusRoom[]
+  /** 当前部门名（面包屑末端）。 */
+  activeDeptName?: string
 }>()
 
 const emit = defineEmits<{
@@ -171,6 +236,9 @@ const emit = defineEmits<{
   (e: 'update:viewMode', value: '3d' | '2d' | 'list'): void
   (e: 'update:activePage', value: number): void
   (e: 'update:searchKeyword', value: string): void
+  (e: 'update:campusView', value: CampusViewMode): void
+  (e: 'update:activeFloor', value: number): void
+  (e: 'pick-room', tenantId: number): void
   (e: 'focus-member', userId: string): void
   (e: 'toggle-skin'): void
   (e: 'toggle-saver'): void
@@ -181,6 +249,11 @@ const emit = defineEmits<{
 const { t } = useI18n()
 
 const scopeLabel = computed(() => props.scopeName || t('officeCollaboration.hud.allDepartments'))
+const campusView = computed<CampusViewMode>(() => props.campusView ?? 'department')
+const floors = computed(() => props.floors ?? [])
+const floorCount = computed(() => floors.value.length)
+const activeFloor = computed(() => props.activeFloor ?? 1)
+const rooms = computed(() => props.rooms ?? [])
 
 /** 搜索结果上限 6 条：再多会盖住办公室画面。 */
 const searchResults = computed(() => {
@@ -203,6 +276,10 @@ function onDeptChange(value: any) {
 
 function onPageChange(value: any) {
   emit('update:activePage', Number(value) || 0)
+}
+
+function onFloorChange(value: any) {
+  emit('update:activeFloor', Number(value) || 1)
 }
 
 function onSearchInput(value: any) {
@@ -275,6 +352,85 @@ function onSearchInput(value: any) {
   margin-top: 2px;
   font-size: var(--app-text-sm);
   color: var(--td-text-color-secondary);
+}
+
+.office-hud__crumbs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.office-hud__crumb {
+  padding: 0;
+  border: none;
+  background: none;
+  font-size: var(--app-text-sm);
+  color: var(--td-brand-color);
+  cursor: pointer;
+}
+
+.office-hud__crumb.is-current {
+  color: var(--td-text-color-primary);
+  cursor: default;
+}
+
+.office-hud__crumb-sep {
+  font-size: var(--app-text-sm);
+  color: var(--td-text-color-placeholder);
+}
+
+.office-hud__floor {
+  padding: 0 6px;
+  border-radius: var(--app-radius-xs);
+  background: color-mix(in srgb, var(--td-brand-color) 12%, transparent);
+  font-size: var(--app-text-2xs);
+  color: var(--td-brand-color);
+}
+
+.office-hud__floors {
+  margin-top: 8px;
+}
+
+.office-hud__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  max-width: 360px;
+}
+
+.office-hud__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: var(--app-radius-pill);
+  border: 1px solid var(--td-component-stroke);
+  background: var(--td-bg-color-container);
+  font-size: var(--app-text-2xs);
+  color: var(--td-text-color-primary);
+  cursor: pointer;
+}
+
+.office-hud__chip:hover {
+  border-color: var(--td-brand-color);
+}
+
+.office-hud__chip.is-empty {
+  color: var(--td-text-color-placeholder);
+  border-style: dashed;
+}
+
+.office-hud__chip-dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: var(--app-radius-pill);
+}
+
+.office-hud__chip-count {
+  color: var(--td-text-color-placeholder);
 }
 
 .office-hud__count {

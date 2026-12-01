@@ -3,18 +3,23 @@
     <!-- 3D 画布容器（仅在 3d 模式与 WebGL 可用时渲染） -->
     <div ref="sceneHost" class="office-view__stage" :class="{ 'is-hidden': effectiveMode !== '3d' }"></div>
 
-    <!-- 2D 平面图 / 列表降级 -->
+    <!-- 2D 平面图 / 列表降级（任务186/A97：同步支持 L1 园区总览） -->
     <Office2DFloorPlan
       v-if="effectiveMode === '2d'"
-      :members="pagedMembers"
+      :members="visibleMembers"
       :screen-saver="screenSaver"
       :selected-ids="selectedIds"
       :selectable="canBatch"
+      :campus-view="campusView"
+      :active-floor="activeFloor"
+      :floors="campusFloors"
+      :rooms="campusRooms"
       @pick="onPickMember"
+      @pick-room="enterDepartment"
     />
     <OfficeMemberList
       v-else-if="effectiveMode === 'list'"
-      :members="pagedMembers"
+      :members="visibleMembers"
       :selected-ids="selectedIds"
       :selectable="canBatch"
       @pick="onPickMember"
@@ -23,17 +28,23 @@
       @bulk-directive="openBulkDrawer"
     />
 
-    <!-- HUD：左上计数与部门下钻 + 右上查找员工与视图切换 -->
+    <!-- HUD：左上计数 / 园区面包屑与楼层切换 + 右上查找员工与视图切换 -->
     <OfficeHudBar
       v-model:dept-tenant-id="deptTenantId"
       v-model:view-mode="viewMode"
       v-model:active-page="activePage"
       v-model:search-keyword="searchKeyword"
+      v-model:campus-view="campusView"
+      v-model:active-floor="activeFloor"
       :total-members="totalMembers"
       :working-members="workingMembers"
       :scope-name="scopeName"
       :departments="departments"
       :show-dept-switcher="authStore.isCompanyAdmin"
+      :show-campus-nav="showCampusNav"
+      :floors="campusFloors"
+      :rooms="campusRooms"
+      :active-dept-name="activeDeptName"
       :can-audit="canAudit"
       :can-manage="canAudit"
       :avatar-skin="avatarSkin"
@@ -42,6 +53,7 @@
       :members="items"
       :page-count="pageCount"
       @focus-member="onFocusMember"
+      @pick-room="enterDepartment"
       @toggle-skin="onToggleSkin"
       @toggle-saver="onToggleSaver"
       @open-ledger="ledgerVisible = true"
@@ -107,6 +119,17 @@ import { useAuthStore } from '@/stores/auth'
 import { useOfficeCollaborationStore } from '@/stores/officeCollaboration'
 import { isWorkingStatus } from '@/components/office3d/officeSceneModel'
 import type { MonitorTextProvider } from '@/components/office3d/MonitorScreenRenderer'
+import {
+  assignCampusSeats,
+  campusFloors as buildCampusFloors,
+  campusLayoutSignature,
+  campusPageCount,
+  campusPageOfSlot,
+  campusPlanForFloor,
+  CAMPUS_SLOTS_PER_PAGE,
+  type CampusRoom,
+  type CampusViewMode,
+} from '@/components/office3d/officeCampusModel'
 import OfficeHudBar from '@/components/office3d/OfficeHudBar.vue'
 import Office2DFloorPlan from '@/components/office3d/Office2DFloorPlan.vue'
 import OfficeMemberList from '@/components/office3d/OfficeMemberList.vue'
@@ -116,11 +139,16 @@ import OfficeConfigDrawer from '@/components/office3d/OfficeConfigDrawer.vue'
 import type { OfficeSceneHandle } from '@/components/office3d/OfficeScene'
 import type { SupervisorDirective } from '@/api/officeCollaboration'
 
-// 任务182/A93：数字员工办公室主视图。
+// 任务182/A93 / 186/A97：数字员工办公室主视图。
 //
 // **three 在这里才被 import**：本文件本身是 /platform/office 的懒加载路由组件，
 // 加上下面这个 await import()，three 及其场景代码全部落在这个异步 chunk 里。
 // 主对话/登录页的 bundle 里一个字节的 three 都不会有（构建后用脚本核验）。
+//
+// 任务186 的核心改动是**更新分层**（6d P1-4 根除）：
+//   - `layoutSignature` 变化（组织版本/视图/楼层/部门/成员名单与工位/岗位/皮肤/品牌）
+//     → 才会重建房间与工位；
+//   - 纯状态帧（status / topic / pending）→ 只 `updateMember()`，**不重建、不打断飞行**。
 
 const store = useOfficeCollaborationStore()
 const authStore = useAuthStore()
@@ -141,6 +169,28 @@ const batchMode = ref(false)
 const viewMode = ref<'3d' | '2d' | 'list'>('3d')
 /** WebGL 是否已降级。 */
 const degraded = ref(false)
+
+/** 任务186：L1 园区总览 ↔ L2 单部门。 */
+const campusViewState = ref<CampusViewMode>('overview')
+const activeFloor = ref(1)
+
+/**
+ * 视图模式的双向绑定：**切回总览必须同时还原全公司数据范围**。
+ *
+ * HUD 的面包屑直接 emit 'update:campusView'，若把它直连到 ref，
+ * 就会绕过 backToOverview，导致总览里只剩刚下钻的那个部门
+ * （实测：返回总览后部门芯片从 3 个变成 1 个）。
+ */
+const campusView = computed<CampusViewMode>({
+  get: () => campusViewState.value,
+  set: (value: CampusViewMode) => {
+    if (value === 'overview') {
+      backToOverview()
+      return
+    }
+    campusViewState.value = 'department'
+  },
+})
 
 const deptTenantId = computed({
   get: () => store.deptTenantId,
@@ -166,12 +216,74 @@ const loading = computed(() => store.loading)
 const loadError = computed(() => store.lastError)
 const streaming = computed(() => store.streaming)
 
-/** 单视图 ≤24 工位：超员时分页。 */
-const pageSize = 24
-const pageCount = computed(() => Math.max(1, Math.ceil(items.value.length / pageSize)))
-const pagedMembers = computed(() => {
-  const start = activePage.value * pageSize
-  return items.value.slice(start, start + pageSize)
+const tenantId = computed(() => authStore.effectiveTenantId ?? 0)
+const configVisible = ref(false)
+
+/**
+ * 园区是否可用：需要有分区数据。
+ *
+ * 部门管理员/员工拿到的是单部门快照，`zones` 只有本部门一个；
+ * 他们不该看到「全公司总览」（RBAC），所以仅公司管理员进总览，
+ * 其余角色直落 L2 本部门。
+ */
+const zones = computed(() => store.snapshot?.zones ?? [])
+const showCampusNav = computed(() => zones.value.length > 0)
+const canOverview = computed(() => authStore.isCompanyAdmin && showCampusNav.value)
+
+const campusFloors = computed(() => buildCampusFloors(zones.value))
+
+const campusPlan = computed(() => campusPlanForFloor(zones.value, activeFloor.value))
+const campusRooms = computed<CampusRoom[]>(() => campusPlan.value.rooms)
+
+/** 公司管理员在总览看全公司；L2 只看当前部门。 */
+const activeDeptTenantId = computed(() => {
+  if (campusView.value === 'overview') return deptTenantId.value
+  return deptTenantId.value || store.snapshot?.scope_tenant_id || 0
+})
+
+const activeDeptName = computed(() => {
+  const id = activeDeptTenantId.value
+  return (
+    campusRooms.value.find((room) => room.tenantId === id)?.name ||
+    departments.value.find((dept) => dept.tenant_id === id)?.name ||
+    scopeName.value
+  )
+})
+
+/**
+ * 单部门工位按稳定 seat_index 落槽后再分页（任务186/A97）。
+ *
+ * 原实现直接 `items.slice(page*24, ...)`：一旦有人离职，后面所有人的工位整体
+ * 前移一格，同事会觉得"我的座位每天都在变"。现在先按 seat_index 定槽，
+ * 槽位决定页码与页内位置，增删个人只影响自己的那一个槽。
+ */
+const deptSlots = computed(() => {
+  const members = items.value.filter(
+    (item) => (item.seat_kind ?? 'human') === 'human' && item.dept_tenant_id === activeDeptTenantId.value,
+  )
+  const slots = assignCampusSeats(
+    members.map((item) => ({ userId: item.user_id, seatIndex: item.seat_index })),
+  )
+  return { members, slots }
+})
+
+const pageCount = computed(() =>
+  campusView.value === 'overview'
+    ? 1
+    : campusPageCount([...deptSlots.value.slots.values()]),
+)
+
+/** 当前可见成员：总览看全量（HUD 搜索/计数用），L2 看当前部门当前页。 */
+const visibleMembers = computed(() => {
+  if (campusView.value === 'overview') return items.value
+  const { members, slots } = deptSlots.value
+  return members
+    .filter((member) => campusPageOfSlot(slots.get(member.user_id) ?? 0) === activePage.value)
+    .sort(
+      (a, b) =>
+        (slots.get(a.user_id) ?? 0) - (slots.get(b.user_id) ?? 0) ||
+        a.user_id.localeCompare(b.user_id),
+    )
 })
 
 /** 生效的渲染模式：3d 但已降级时走 2d。 */
@@ -195,9 +307,6 @@ const scopeName = computed(() => {
 const canBatch = computed(() => authStore.isCompanyAdmin || authStore.isDepartmentAdmin)
 /** 追溯台账仅管理员可导（导出本身也是管理员权限）。 */
 const canAudit = computed(() => authStore.isCompanyAdmin || authStore.isDepartmentAdmin)
-
-const tenantId = computed(() => authStore.effectiveTenantId ?? 0)
-const configVisible = ref(false)
 
 async function onConfigUpdated() {
   await reload()
@@ -225,6 +334,9 @@ function toScreenState(member: (typeof items.value)[number]) {
     screenBadge: member.screen_badge,
     topicLabel: member.topic_label,
     pendingDirectiveCount: member.pending_directive_count,
+    jobTitle: member.job_title,
+    jobCategory: member.job_category,
+    onlineState: member.online_state,
   }
 }
 
@@ -237,6 +349,51 @@ function deptNameOf(userId: string): string {
 
 function preferredVariantOf(userId: string): string | undefined {
   return items.value.find((m) => m.user_id === userId)?.avatar_variant
+}
+
+/** L1 门牌文案（i18n 注入给 Canvas）。 */
+function campusSignLines(room: CampusRoom) {
+  if (room.isEmpty) {
+    return {
+      title: room.name,
+      subtitle: '',
+      empty: t('officeCollaboration.campus.roomEmpty'),
+      overflow: undefined,
+    }
+  }
+  return {
+    title: room.name,
+    subtitle: t('officeCollaboration.campus.signSubtitle', {
+      working: room.workingMembers,
+      total: room.totalMembers,
+    }),
+    empty: '',
+    overflow: room.overflow
+      ? t('officeCollaboration.campus.overflowBadge', { count: room.totalMembers })
+      : undefined,
+  }
+}
+
+/** 进入某部门（L1 点击房间 / 芯片 / 2D 卡片）。部门管理员直落本部门。 */
+function enterDepartment(targetTenantId: number) {
+  if (!targetTenantId) return
+  campusViewState.value = 'department'
+  activePage.value = 0
+  if (targetTenantId !== deptTenantId.value) {
+    // 下钻 = 切换数据范围，走原有 deptTenantId 链路（会重建 SSE 流）。
+    deptTenantId.value = targetTenantId
+  }
+}
+
+/** 返回园区总览（公司管理员专属；部门管理员没有总览）。 */
+function backToOverview() {
+  if (!canOverview.value) return
+  campusViewState.value = 'overview'
+  drawerVisible.value = false
+  // 总览必须看全公司分区：L2 下钻会把数据范围收窄到单部门（deptTenantId 非 0），
+  // 不还原就会得到"总览里只剩一个部门"的错误画面。
+  if (deptTenantId.value !== 0) deptTenantId.value = 0
+  activePage.value = 0
 }
 
 /** 初始化 3D 场景（失败即降级，不抛给用户）。 */
@@ -254,13 +411,18 @@ async function mountScene() {
     }
     scene.value = createOfficeScene({
       container: sceneHost.value,
-      members: pagedMembers.value.map(toScreenState),
+      members: visibleMembers.value.map(toScreenState),
       deptNameOf,
       skin: avatarSkin.value,
       screenSaver: screenSaver.value,
       monitorText: monitorText.value,
       preferredVariantOf,
       onPick: onPickMember,
+      viewMode: campusView.value,
+      campusRooms: campusRooms.value,
+      onPickRoom: enterDepartment,
+      campusSignLines,
+      floorNo: activeFloor.value,
     })
   } catch (err) {
     // 任何初始化异常（驱动不支持、context 创建失败、着色器编译失败）都降级。
@@ -283,6 +445,29 @@ async function retryWebGL() {
     MessagePlugin.warning(t('officeCollaboration.degradedNotice'))
   }
 }
+
+/**
+ * 结构签名：只有它变化才允许重建。
+ *
+ * 刻意**不包含** status / topic_label / pending_directive_count ——
+ * 那些帧只该走 `updateMember()`（6d P1-4：每帧全量 rebuild 会闪屏并打断镜头飞行）。
+ */
+const layoutSignature = computed(() =>
+  campusLayoutSignature({
+    orgVersion: store.snapshot?.org_version ?? 0,
+    viewMode: campusView.value,
+    floorNo: activeFloor.value,
+    activeDeptTenantId: activeDeptTenantId.value,
+    members: visibleMembers.value.map((member) => ({
+      user_id: member.user_id,
+      seat_index: member.seat_index,
+      job_category: member.job_category,
+      seat_kind: member.seat_kind,
+    })),
+    skin: avatarSkin.value,
+    brandVersion: `${store.snapshot?.company_brand?.name ?? ''}:${store.snapshot?.company_brand?.accent_color ?? ''}`,
+  }),
+)
 
 function onPickMember(userId: string) {
   // 任务183/A94：任何入口（3D 拾取 / 2D 卡片 / 列表行）都打开同一抽屉，
@@ -335,8 +520,7 @@ function openBulkDrawer() {
 
 function onToggleSkin() {
   store.setSkin(store.avatarSkin === 'pets' ? 'humanoid' : 'pets')
-  // 换肤需要重建小人几何（造型不同），整组重建。
-  rebuildScene()
+  // 换肤改的是小人几何（造型不同），结构签名会随之变化并触发重建。
 }
 
 function onToggleSaver() {
@@ -344,35 +528,73 @@ function onToggleSaver() {
   scene.value?.setScreenSaver(store.screenSaver)
 }
 
-function rebuildScene() {
-  scene.value?.rebuild({
-    members: pagedMembers.value.map(toScreenState),
-    skin: avatarSkin.value,
-    deptNameOf,
-  })
-}
-
 async function reload() {
   if (!tenantId.value) return
   await store.load(tenantId.value)
-  if (effectiveMode.value === '3d') {
-    rebuildScene()
+}
+
+/**
+ * 结构变化 → 重建；纯状态帧 → 增量。
+ *
+ * 这是 6d P1-4 的最终修复点：旧实现 watch(pagedMembers) 每次 SSE 都整场重建，
+ * 相机飞行被打断、画面闪一下。现在只有 layoutSignature 变才动结构。
+ */
+async function syncSceneStructure() {
+  if (effectiveMode.value !== '3d' || !scene.value) return
+  if (campusView.value === 'overview') {
+    scene.value.showOverview(campusRooms.value, activeFloor.value)
+    return
+  }
+  scene.value.showDepartment(visibleMembers.value.map(toScreenState), avatarSkin.value)
+}
+
+/**
+ * 状态增量：只刷受影响的屏幕与铭牌。
+ *
+ * 走 `updateMember()` 而不是 rebuild：显示器贴图与铭牌 canvas 就地重绘，
+ * 相机、飞行、房间一概不动。
+ */
+function syncSceneStates() {
+  if (effectiveMode.value !== '3d' || !scene.value) return
+  if (campusView.value === 'overview') {
+    // 总览只更新门牌徽标（人数/工作中/AI 计数）。
+    for (const room of campusRooms.value) scene.value.updateCampusRoom(room)
+    return
+  }
+  for (const member of visibleMembers.value) {
+    scene.value.updateMember(toScreenState(member))
   }
 }
 
-// 分页、皮肤、成员集合变化 → 重建工位。
-watch([pagedMembers, avatarSkin], () => {
-  if (effectiveMode.value === '3d' && scene.value) rebuildScene()
-})
-
-// 视图模式切换：进 3d 时才挂场景，离开时释放（防 WebGL context 泄漏）。
+// 挂载 3D 场景
 watch(effectiveMode, async (mode) => {
   if (mode === '3d') {
     await nextTick()
     await mountScene()
+    await syncSceneStructure()
   } else {
     unmountScene()
   }
+})
+
+// 结构签名变化 → 重建（唯一的重建入口）
+watch(layoutSignature, async () => {
+  if (effectiveMode.value !== '3d' || !scene.value) return
+  await syncSceneStructure()
+})
+
+// 纯状态变化（不含结构字段）→ 增量刷新，绝不重建
+watch(
+  () => items.value.map((m) => `${m.user_id}:${m.status}:${m.screen_badge}:${m.topic_label}:${m.pending_directive_count}:${m.online_state ?? ''}`).join('|'),
+  () => {
+    syncSceneStates()
+  },
+)
+
+// 楼层切换只影响总览
+watch(activeFloor, () => {
+  if (campusView.value !== 'overview') return
+  syncSceneStructure()
 })
 
 // 单个体状态变化 → 只刷那台屏幕与铭牌，不重建几何。
@@ -380,7 +602,7 @@ watch(
   () => store.directiveRevision,
   () => {
     if (effectiveMode.value !== '3d' || !scene.value) return
-    for (const member of pagedMembers.value) {
+    for (const member of visibleMembers.value) {
       scene.value.updateMember(toScreenState(member))
     }
   },
@@ -414,10 +636,13 @@ watch(drawerVisible, (visible) => {
 
 onMounted(async () => {
   await reload()
+  // 部门管理员/员工没有全公司分区数据，直接落在本部门 L2。
+  if (!canOverview.value) campusViewState.value = 'department'
   store.startStream(tenantId.value, deptTenantId.value)
   if (effectiveMode.value === '3d') {
     await nextTick()
     await mountScene()
+    await syncSceneStructure()
   }
 })
 
@@ -425,6 +650,13 @@ onBeforeUnmount(() => {
   store.stopStream()
   unmountScene()
 })
+
+// 角色可能异步就绪（authStore 从 localStorage 恢复），就绪后校正初始视图。
+watch(canOverview, (overview) => {
+  if (!overview && campusViewState.value === 'overview') campusViewState.value = 'department'
+})
+
+defineExpose({ backToOverview, enterDepartment })
 </script>
 
 <script lang="ts">

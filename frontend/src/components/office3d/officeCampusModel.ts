@@ -1,0 +1,363 @@
+// 任务186/A97（design D3 第 1 条）：多部门办公园区的纯逻辑层。
+//
+// 本文件**不 import three**：布局矩形、稳定排座、楼层分组、徽标文案全部是
+// 纯函数，单测可以直接在 Node 里跑，而不会把 three 拖进测试进程。
+//
+// 三件必须被断言的事：
+//   1. 每层最多 6 个独立部门房间（2 行 × 3 列），超出自动分楼层；
+//   2. 工位按 seat_index 稳定落槽——新增/离职一个人不能让同事集体挪窝；
+//   3. 0 人空部门必须单独标记，前端渲染成「整洁待入驻玻璃房」而不是消失。
+
+import type { OfficePresenceItem, OfficeZoneRef } from '@/api/officeCollaboration'
+
+/** 每层最多 6 个房间（design D3：每层 2×3）。 */
+export const CAMPUS_ROOMS_PER_FLOOR = 6
+
+/** 单个部门房间尺寸（米）。要装下 24 工位特写并留出过道。 */
+export const CAMPUS_ROOM_WIDTH = 16
+export const CAMPUS_ROOM_DEPTH = 14
+
+/** 房间之间的走廊宽度。 */
+export const CAMPUS_GAP_X = 2.6
+export const CAMPUS_GAP_Z = 3.2
+
+/** 房间内概览小工位点数上限（更多就只显示徽标）。 */
+export const CAMPUS_OVERVIEW_SLOTS = 12
+
+/** 单部门工位硬上限（与 3D 分页一致：每页 24，最多 10 页）。 */
+export const CAMPUS_MAX_SEATS = 240
+
+/** 工位的稳定槽位（0 起）。 */
+export const CAMPUS_SLOTS_PER_PAGE = 24
+
+/** 视图模式：园区总览 vs 单部门特写。 */
+export type CampusViewMode = 'overview' | 'department'
+
+/** 一个房间在世界坐标里的平面矩形。 */
+export interface CampusRect {
+  /** 房间中心 X。 */
+  x: number
+  /** 房间中心 Z。 */
+  z: number
+  width: number
+  depth: number
+}
+
+/** 一个可点击的部门房间。 */
+export interface CampusRoom {
+  tenantId: number
+  name: string
+  floorNo: number
+  sortOrder: number
+  zoneColor: string
+  isHq: boolean
+  totalMembers: number
+  workingMembers: number
+  aiSeatCount: number
+  /** 人数超过单页 24 人时，总览徽标展示总人数。 */
+  overflow: boolean
+  /** 0 人空部门：渲染成整洁待入驻玻璃房。 */
+  isEmpty: boolean
+  rect: CampusRect
+  /** 在本层的排位（0..5）。 */
+  slotIndex: number
+}
+
+/** 一层楼的平面。 */
+export interface CampusFloorPlan {
+  floorNo: number
+  /** 全部可用楼层（升序），供 1F/2F 切换器使用。 */
+  floors: number[]
+  rooms: CampusRoom[]
+}
+
+/** 部门分区配色兜底（管理面未配置时按排位取色，稳定且互不雷同）。 */
+const ZONE_PALETTE = [
+  '#8ec5e8',
+  '#9fd8c0',
+  '#f0c98a',
+  '#cbb6e8',
+  '#f2b0b0',
+  '#a8c6a0',
+] as const
+
+/**
+ * 楼层清单 + 房间到楼层的实际归置（任务186/A97）。
+ *
+ * 两个约束要同时满足：
+ *   1. **配置优先**：部门在管理面配置了 `floor_no` 就尊重它（部门可以单独指定在 2F）；
+ *   2. **每层硬上限 6 个**：即使全公司 8 个部门都写 1F，也不能把第 7、8 个房间
+ *      丢掉或叠在一起 —— 溢出的部门按顺序顺延到 2F、3F…
+ *
+ * 返回 `Map<tenantId, floorNo>`，供楼层清单与房间布局共用同一份归置结果，
+ * 避免"楼层切换器有 2F 但 2F 是空的"这种前后不一致。
+ */
+export function campusFloorAssignments(
+  zones: readonly OfficeZoneRef[],
+): Map<number, number> {
+  const ordered = orderedZones(zones)
+  const perFloor = new Map<number, number>()
+  const assignments = new Map<number, number>()
+
+  for (const zone of ordered) {
+    const desired = normalizeFloor(zone.floor_no)
+    let floor = desired
+    // 配置的楼层已满（或更低楼层还没放满而有部门被挤上来）时顺延。
+    while ((perFloor.get(floor) ?? 0) >= CAMPUS_ROOMS_PER_FLOOR) floor += 1
+    perFloor.set(floor, (perFloor.get(floor) ?? 0) + 1)
+    assignments.set(zone.tenant_id, floor)
+  }
+  return assignments
+}
+
+/**
+ * 楼层清单：公司若只有 1 层就返回 `[1]`，绝不出现空楼层。
+ *
+ * 0 人空部门同样占一个房间位（它们也要展示「待入驻」），
+ * 所以楼层数量取决于**部门数量**而不是人数。
+ */
+export function campusFloors(zones: readonly OfficeZoneRef[]): number[] {
+  const assignments = campusFloorAssignments(zones)
+  const floors = new Set<number>(assignments.values())
+  if (floors.size === 0) floors.add(1)
+  return [...floors].sort((a, b) => a - b)
+}
+
+/** 房间排位：总部专区永远排第一，其余按 sort_order / tenant_id 稳定排序。 */
+function orderedZones(zones: readonly OfficeZoneRef[]): OfficeZoneRef[] {
+  return [...zones].sort((a, b) => {
+    if (a.is_hq !== b.is_hq) return a.is_hq ? -1 : 1
+    if (a.floor_no !== b.floor_no) return normalizeFloor(a.floor_no) - normalizeFloor(b.floor_no)
+    if (a.sort_order !== b.sort_order) return a.sort_order - b.sort_order
+    return a.tenant_id - b.tenant_id
+  })
+}
+
+function normalizeFloor(value: number | undefined): number {
+  return Number.isFinite(value) && (value as number) >= 1 ? Math.floor(value as number) : 1
+}
+
+/** 房间在楼层平面里的矩形（2 行 × 3 列，居中对齐）。 */
+function rectForSlot(slotIndex: number): CampusRect {
+  const cols = 3
+  const col = slotIndex % cols
+  const row = Math.floor(slotIndex / cols)
+  const stepX = CAMPUS_ROOM_WIDTH + CAMPUS_GAP_X
+  const stepZ = CAMPUS_ROOM_DEPTH + CAMPUS_GAP_Z
+  return {
+    x: (col - (cols - 1) / 2) * stepX,
+    z: (row - 0.5) * stepZ,
+    width: CAMPUS_ROOM_WIDTH,
+    depth: CAMPUS_ROOM_DEPTH,
+  }
+}
+
+/** 把某层的分区裁成房间清单（每层最多 6 个，溢出部门顺延到下一层）。 */
+export function campusPlanForFloor(
+  zones: readonly OfficeZoneRef[],
+  floorNo: number,
+): CampusFloorPlan {
+  const floors = campusFloors(zones)
+  const requested = normalizeFloor(floorNo)
+  const activeFloor = floors.includes(requested) ? requested : (floors[0] as number)
+  const assignments = campusFloorAssignments(zones)
+  const rooms: CampusRoom[] = orderedZones(zones)
+    .filter((zone) => assignments.get(zone.tenant_id) === activeFloor)
+    .slice(0, CAMPUS_ROOMS_PER_FLOOR)
+    .map((zone, index) => {
+      const rect = rectForSlot(index)
+      const total = Math.max(0, zone.total_members || 0)
+      return {
+        tenantId: zone.tenant_id,
+        name: zone.name,
+        floorNo: activeFloor,
+        sortOrder: zone.sort_order,
+        zoneColor: zone.zone_color || (ZONE_PALETTE[index % ZONE_PALETTE.length] as string),
+        isHq: !!zone.is_hq,
+        totalMembers: total,
+        workingMembers: Math.max(0, zone.working_members || 0),
+        aiSeatCount: Math.max(0, zone.ai_seat_count || 0),
+        overflow: total > CAMPUS_SLOTS_PER_PAGE,
+        isEmpty: total === 0,
+        rect,
+        slotIndex: index,
+      }
+    })
+  return { floorNo: activeFloor, floors, rooms }
+}
+
+/** 楼层切换器文案用的短标签：1 → `1F`。 */
+export function campusFloorLabel(floorNo: number): string {
+  return `${normalizeFloor(floorNo)}F`
+}
+
+/**
+ * 按 `seat_index` 稳定落槽。
+ *
+ * 规则（design D3）：
+ *   1. `seat_index > 0` 的成员先落「槽 = seat_index - 1」；撞车时后来者转为自动；
+ *   2. 其余成员按 user_id 字典序依次补最低空闲槽；
+ *   3. 槽位上限 `CAMPUS_MAX_SEATS - 1`，超出的越界值不予采信（避免 999 号不可见）。
+ *
+ * 这条规则的意义：管理员给关键人物钉了固定工位后，新人入职只会占用空槽，
+ * 不会把整排同事往旁边顶一格——「我的座位每天都在变」是最伤信任的缺陷。
+ */
+export function assignCampusSeats(
+  members: ReadonlyArray<{ userId: string; seatIndex?: number }>,
+): Map<string, number> {
+  const explicit: Array<{ userId: string; slot: number }> = []
+  const auto: string[] = []
+  const used = new Set<number>()
+
+  const sorted = [...members].sort((a, b) => a.userId.localeCompare(b.userId))
+  for (const member of sorted) {
+    const raw = Math.floor(member.seatIndex ?? 0)
+    const slot = raw > 0 && raw <= CAMPUS_MAX_SEATS ? raw - 1 : -1
+    if (slot >= 0 && !used.has(slot)) {
+      used.add(slot)
+      explicit.push({ userId: member.userId, slot })
+      continue
+    }
+    auto.push(member.userId)
+  }
+
+  const result = new Map<string, number>()
+  for (const entry of explicit) result.set(entry.userId, entry.slot)
+
+  let cursor = 0
+  for (const userId of auto) {
+    while (used.has(cursor)) cursor += 1
+    used.add(cursor)
+    result.set(userId, cursor)
+  }
+  return result
+}
+
+/** 落在某页的成员（按槽位升序），槽位决定页码与页内位置。 */
+export function campusPageOfSlot(slot: number): number {
+  return Math.floor(slot / CAMPUS_SLOTS_PER_PAGE)
+}
+
+/** 某页的最大页码（至少 1 页）。 */
+export function campusPageCount(slots: ReadonlyArray<number>): number {
+  if (!slots.length) return 1
+  const maxSlot = Math.max(...slots)
+  return Math.max(1, campusPageOfSlot(maxSlot) + 1)
+}
+
+/** 概览房间里的小工位点位（居中网格，最多 `CAMPUS_OVERVIEW_SLOTS` 个）。 */
+export function campusOverviewSlotOffsets(
+  count: number,
+  rect: CampusRect = { x: 0, z: 0, width: CAMPUS_ROOM_WIDTH, depth: CAMPUS_ROOM_DEPTH },
+): Array<{ x: number; z: number }> {
+  const shown = Math.max(0, Math.min(Math.floor(count), CAMPUS_OVERVIEW_SLOTS))
+  if (!shown) return []
+  const cols = 4
+  const rows = Math.ceil(shown / cols)
+  const stepX = (rect.width * 0.58) / Math.max(1, cols - 1)
+  const stepZ = (rect.depth * 0.5) / Math.max(1, rows)
+  const out: Array<{ x: number; z: number }> = []
+  for (let index = 0; index < shown; index += 1) {
+    const row = Math.floor(index / cols)
+    const inRow = index % cols
+    const colsInRow = row === rows - 1 ? shown - row * cols : cols
+    const col = inRow - (colsInRow - 1) / 2
+    out.push({
+      x: rect.x + col * stepX,
+      z: rect.z + (row - (rows - 1) / 2) * stepZ + rect.depth * 0.06,
+    })
+  }
+  return out
+}
+
+/**
+ * 布局签名：结构变化才允许整场重建，状态变化一律走增量。
+ *
+ * 参与签名的都是「会改变场景里有哪些对象」的输入：组织版本、模式、楼层、
+ * 当前部门、成员名单与工位槽位、岗位大类、皮肤。**状态/主题摘要/批示数
+ * 刻意不进来**——它们只改屏幕与铭牌贴图，属于 `updateMember()` 的职责。
+ */
+export interface CampusLayoutInput {
+  orgVersion: number
+  viewMode: CampusViewMode
+  floorNo: number
+  activeDeptTenantId: number
+  members: ReadonlyArray<{ user_id: string; seat_index?: number; job_category?: string; seat_kind?: string }>
+  skin: string
+  brandVersion: string
+}
+
+export function campusLayoutSignature(input: CampusLayoutInput): string {
+  const slots = assignCampusSeats(
+    input.members.map((member) => ({ userId: member.user_id, seatIndex: member.seat_index })),
+  )
+  const roster = input.members
+    .map((member) => {
+      const slot = slots.get(member.user_id) ?? 0
+      return `${member.user_id}:${slot}:${member.seat_kind || 'human'}:${member.job_category || 'general'}`
+    })
+    .sort()
+    .join(',')
+  return [
+    `org:${input.orgVersion}`,
+    `view:${input.viewMode}`,
+    `floor:${input.floorNo}`,
+    `dept:${input.activeDeptTenantId}`,
+    `skin:${input.skin}`,
+    `brand:${input.brandVersion}`,
+    `roster:${roster}`,
+  ].join('|')
+}
+
+/** 部门房间的 HUD 徽标文案数据（组件层负责套 i18n）。 */
+export interface CampusRoomBadge {
+  total: number
+  working: number
+  ai: number
+  overflow: boolean
+}
+
+export function campusRoomBadge(zone: OfficeZoneRef): CampusRoomBadge {
+  return {
+    total: Math.max(0, zone.total_members || 0),
+    working: Math.max(0, zone.working_members || 0),
+    ai: Math.max(0, zone.ai_seat_count || 0),
+    overflow: (zone.total_members || 0) > CAMPUS_SLOTS_PER_PAGE,
+  }
+}
+
+/** 某部门在某层的房间（找不到返回 null，调用方回退总览）。 */
+export function findCampusRoom(
+  rooms: readonly CampusRoom[],
+  tenantId: number,
+): CampusRoom | null {
+  if (!tenantId) return null
+  return rooms.find((room) => room.tenantId === tenantId) || null
+}
+
+/** 当前部门成员（只保留该部门的人类工位，AI 工位由任务 187 单独排布）。 */
+export function departmentMembers(
+  items: readonly OfficePresenceItem[],
+  tenantId: number,
+): OfficePresenceItem[] {
+  if (!tenantId) return []
+  return items.filter(
+    (item) => item.dept_tenant_id === tenantId && (item.seat_kind ?? 'human') === 'human',
+  )
+}
+
+/** 按稳定槽位排好序的部门成员（渲染顺序 = 席位顺序）。 */
+export function orderedDepartmentMembers(
+  items: readonly OfficePresenceItem[],
+  tenantId: number,
+): OfficePresenceItem[] {
+  const members = departmentMembers(items, tenantId)
+  const slots = assignCampusSeats(
+    members.map((item) => ({ userId: item.user_id, seatIndex: item.seat_index })),
+  )
+  return [...members].sort(
+    (a, b) =>
+      (slots.get(a.user_id) ?? 0) - (slots.get(b.user_id) ?? 0) ||
+      a.user_id.localeCompare(b.user_id),
+  )
+}

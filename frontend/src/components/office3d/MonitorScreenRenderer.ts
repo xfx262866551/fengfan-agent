@@ -43,6 +43,12 @@ export interface MonitorScreenState {
   screenBadge: string
   topicLabel: string
   pendingDirectiveCount: number
+  /** 岗位称谓（任务187/A98：铭牌第二行与屏幕副标题使用）。 */
+  jobTitle?: string
+  /** 职位视觉大类（任务187/A98）。 */
+  jobCategory?: string
+  /** 在线态：working / idle / offline（任务186/187 离线态区分）。 */
+  onlineState?: 'working' | 'idle' | 'offline' | string
   /** 待确认批示刚送达时置为 true，屏保翻绿反馈也在这一位。 */
   acknowledged?: boolean
 }
@@ -378,6 +384,9 @@ export function createMonitorScreen(
       next.screenBadge,
       next.topicLabel,
       next.pendingDirectiveCount,
+      next.jobTitle || '',
+      next.jobCategory || '',
+      next.onlineState || '',
       next.acknowledged ? '1' : '0',
       currentStyle,
     ].join('|')
