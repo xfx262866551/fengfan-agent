@@ -11,6 +11,7 @@ export interface Department {
   parent_id?: number
   status: string
   member_count: number
+  office_config?: { zone_color?: string; floor_no?: number; sort_order?: number; zone_style?: string }
   created_at?: string
 }
 
@@ -37,6 +38,10 @@ export interface CompanyMember {
   department_id?: number
   department_name?: string
   role?: string
+  // 任务185/A96：岗位与固定工位配置。
+  job_title?: string
+  job_category?: string
+  seat_index?: number
 }
 
 export interface DepartmentJoinRequest {

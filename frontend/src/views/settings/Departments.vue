@@ -5,11 +5,17 @@
         <div class="section-header-titlewrap">
           <h2>部门管理</h2>
           <p class="section-desc">
-            公司-部门两级组织架构：部门可创建、可停用，不可删除、不可改名；停用后部门成员与知识库冻结。
+            公司-部门两级组织架构：部门可创建、可改名、可停用，不可删除；停用后部门成员与知识库冻结。
           </p>
         </div>
         <div class="departments-header-actions">
-          <t-button theme="primary" size="small" @click="openCreate">
+          <t-button v-if="isCompanyAdmin" variant="outline" size="small" @click="openConfig('brand')">
+            {{ t('officeCollaboration.config.brand.tab') }}
+          </t-button>
+          <t-button v-if="canManageMembers" variant="outline" size="small" @click="openConfig('seats')">
+            {{ t('officeCollaboration.config.seats.tab') }}
+          </t-button>
+          <t-button v-if="isCompanyAdmin" theme="primary" size="small" @click="openCreate">
             <template #icon><t-icon name="add" /></template>
             新建部门
           </t-button>
@@ -41,6 +47,9 @@
         </template>
         <template #actions="{ row }">
           <t-space size="8px">
+            <t-button v-if="isCompanyAdmin" variant="text" size="small" @click="openSpaceEditor(row)">
+              {{ t('officeCollaboration.config.space.edit') }}
+            </t-button>
             <t-button variant="text" size="small" @click="openManagers(row)">管理者</t-button>
             <t-button
               v-if="row.status === 'active'"
@@ -125,12 +134,13 @@
       <div v-else class="org-empty">暂无待审批的借调申请。</div>
     </section>
 
-    <!-- 员工异动管理（任务157/A83：仅公司管理员可见调岗与离职冻结） -->
-    <section v-if="isCompanyAdmin" class="org-card">
+    <!-- 岗位与工位：仅公司管理员或本部门管理员可见；普通员工不展示团队监控。 -->
+    <section v-if="canManageMembers" class="org-card">
       <header class="org-card-header">
-        <span class="org-card-title">{{ t('orgLifecycle.sectionTitle') }}</span>
+        <span class="org-card-title">{{ t('officeCollaboration.config.members.title') }}</span>
         <span class="org-card-count">{{ companyMembers.length }}</span>
       </header>
+      <p class="section-desc">{{ t('officeCollaboration.config.members.hint') }}</p>
       <t-table
         v-if="companyMembers.length"
         size="small"
@@ -144,14 +154,52 @@
           <span v-if="row.email && row.username" class="org-member-email"> ({{ row.email }})</span>
         </template>
         <template #role="{ row }">{{ memberRoleLabel(row.role) }}</template>
+        <template #profile="{ row }">
+          <div class="profile-editor">
+            <t-input
+              v-model="profileDrafts[row.user_id].job_title"
+              size="small"
+              :maxlength="64"
+              :aria-label="t('officeCollaboration.config.members.jobTitle')"
+            />
+            <t-select v-model="profileDrafts[row.user_id].job_category" size="small">
+              <t-option
+                v-for="category in jobCategories"
+                :key="category.value"
+                :value="category.value"
+                :label="t(`officeCollaboration.config.members.categories.${category.value}`)"
+              />
+            </t-select>
+            <t-input-number
+              v-model="profileDrafts[row.user_id].seat_index"
+              size="small"
+              :min="0"
+              :max="999"
+              :step="1"
+              theme="normal"
+              :aria-label="t('officeCollaboration.config.members.seatIndex')"
+            />
+          </div>
+        </template>
         <template #actions="{ row }">
-          <t-space v-if="row.user_id !== currentUserId" size="8px">
-            <t-button variant="text" size="small" @click="openLifecycle('transfer', row)">
-              {{ t('orgLifecycle.transfer.button') }}
+          <t-space v-if="row.user_id !== currentUserId || isCompanyAdmin" size="8px">
+            <t-button
+              v-if="canEditProfile(row)"
+              variant="text"
+              size="small"
+              :loading="savingProfileId === row.user_id"
+              @click="saveProfile(row)"
+            >
+              {{ t('officeCollaboration.config.save') }}
             </t-button>
-            <t-button theme="danger" variant="text" size="small" @click="openLifecycle('offboard', row)">
-              {{ t('orgLifecycle.offboard.button') }}
-            </t-button>
+            <template v-if="isCompanyAdmin && row.user_id !== currentUserId">
+              <t-button variant="text" size="small" @click="openLifecycle('transfer', row)">
+                {{ t('orgLifecycle.transfer.button') }}
+              </t-button>
+              <t-button theme="danger" variant="text" size="small" @click="openLifecycle('offboard', row)">
+                {{ t('orgLifecycle.offboard.button') }}
+              </t-button>
+            </template>
           </t-space>
         </template>
       </t-table>
@@ -237,6 +285,43 @@
       </t-form>
     </t-dialog>
 
+    <!-- 部门空间编辑（任务185/A96）：仅公司管理员可改。 -->
+    <t-dialog
+      v-model:visible="spaceVisible"
+      :header="t('officeCollaboration.config.space.edit')"
+      :confirm-btn="{ content: t('officeCollaboration.config.save'), loading: savingSpace }"
+      @confirm="saveSpace"
+    >
+      <t-form label-width="120px">
+        <t-form-item :label="t('officeCollaboration.config.space.name')">
+          <t-input v-model="spaceForm.name" :maxlength="64" />
+        </t-form-item>
+        <t-form-item :label="t('officeCollaboration.config.space.color')">
+          <div class="config-color-row">
+            <t-input v-model="spaceForm.office_config.zone_color" :maxlength="7" />
+            <input v-model="spaceForm.office_config.zone_color" type="color" :aria-label="t('officeCollaboration.config.space.color')" />
+          </div>
+        </t-form-item>
+        <t-form-item :label="t('officeCollaboration.config.space.floor')">
+          <t-input-number v-model="spaceForm.office_config.floor_no" :min="1" :max="20" :step="1" theme="normal" />
+        </t-form-item>
+        <t-form-item :label="t('officeCollaboration.config.space.sortOrder')">
+          <t-input-number v-model="spaceForm.office_config.sort_order" :min="0" :step="1" theme="normal" />
+        </t-form-item>
+      </t-form>
+      <t-alert v-if="spaceError" theme="error" :message="spaceError" />
+    </t-dialog>
+
+    <OfficeConfigDrawer
+      v-model:visible="configVisible"
+      :tenant-id="tenantId"
+      :preset-dept-tenant-id="configDeptTenantId"
+      :company-admin="isCompanyAdmin"
+      :department-admin="isDepartmentAdmin && tenantId !== 0"
+      :initial-tab="configInitialTab"
+      @updated="handleConfigUpdated"
+    />
+
     <MemberLifecycleDialog
       v-model:visible="lifecycleVisible"
       :mode="lifecycleMode"
@@ -255,6 +340,9 @@ import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useAuthStore } from '@/stores/auth'
 import MemberLifecycleDialog, { type LifecycleMemberTarget } from '@/components/settings/MemberLifecycleDialog.vue'
+import OfficeConfigDrawer from '@/components/office3d/OfficeConfigDrawer.vue'
+import { OFFICE_JOB_CATEGORIES, updateOfficeMemberProfile, type OfficeMemberProfile } from '@/api/officeConfig'
+import { validateDepartmentSpace, validateMemberProfile } from '@/components/office3d/officeConfigForm'
 import {
   createDepartment,
   listCompanyMembers,
@@ -275,11 +363,32 @@ import {
   type DepartmentManager,
 } from '@/api/organization/departments'
 
+import { updateOfficeDepartment } from '@/api/officeConfig'
+import { fetchAllTenantMembers } from '@/api/tenant/members'
+import { departmentMembersToCompanyMembers } from './departmentMembers'
+
 const loading = ref(false)
 const { t, te } = useI18n()
 const authStore = useAuthStore()
 const isCompanyAdmin = computed(() => authStore.isCompanyAdmin === true)
+const isDepartmentAdmin = computed(() => authStore.isDepartmentAdmin === true)
+const canManageMembers = computed(() => isCompanyAdmin.value || isDepartmentAdmin.value)
+const tenantId = computed(() => authStore.effectiveTenantId ?? 0)
 const currentUserId = computed(() => authStore.user?.id || '')
+const configVisible = ref(false)
+const configInitialTab = ref<'brand' | 'seats'>('brand')
+const configDeptTenantId = ref<number | undefined>()
+const jobCategories = OFFICE_JOB_CATEGORIES.map((value) => ({ value }))
+const profileDrafts = ref<Record<string, OfficeMemberProfile>>({})
+const savingProfileId = ref('')
+const spaceVisible = ref(false)
+const savingSpace = ref(false)
+const spaceError = ref('')
+const spaceDepartmentId = ref(0)
+const spaceForm = ref({
+  name: '',
+  office_config: { zone_color: '#0052D9', floor_no: 1, sort_order: 0 },
+})
 const lifecycleVisible = ref(false)
 const lifecycleMode = ref<'offboard' | 'transfer'>('offboard')
 const lifecycleTarget = ref<LifecycleMemberTarget | null>(null)
@@ -316,7 +425,7 @@ const departmentColumns = [
   { colKey: 'name', title: '名称', ellipsis: true },
   { colKey: 'member_count', title: '成员数', width: 96 },
   { colKey: 'status', title: '状态', width: 110 },
-  { colKey: 'actions', title: '操作', width: 200 },
+  { colKey: 'actions', title: '操作', width: 300 },
 ]
 
 const joinRequestColumns = [
@@ -347,7 +456,8 @@ const companyMemberColumns = computed(() => [
   { colKey: 'employee', title: t('orgLifecycle.columns.employee'), ellipsis: true },
   { colKey: 'department_name', title: t('orgLifecycle.columns.department'), width: 140 },
   { colKey: 'role', title: t('orgLifecycle.columns.role'), width: 110 },
-  { colKey: 'actions', title: t('orgLifecycle.columns.actions'), width: 220 },
+  { colKey: 'profile', title: t('officeCollaboration.config.members.profile'), width: 320 },
+  { colKey: 'actions', title: t('orgLifecycle.columns.actions'), width: isCompanyAdmin.value ? 220 : 80 },
 ])
 
 function memberRoleLabel(role?: string): string {
@@ -389,14 +499,107 @@ async function refreshAll() {
     const map: Record<string, string> = {}
     for (const entry of entries) map[entry.kb_id] = `${entry.kb_name}（${entry.department_name}）`
     departmentKBMap.value = map
-    if (isCompanyAdmin.value) {
-      const membersResp = await listCompanyMembers().catch(() => null)
-      companyMembers.value = membersResp?.data?.members || membersResp?.members || []
+    if (canManageMembers.value) {
+      setCompanyMembers(await loadManageableMembers())
     }
   } catch (err: any) {
     MessagePlugin.error(err?.message || '加载组织架构数据失败（组织架构开关可能未开启）')
   } finally {
     loading.value = false
+  }
+}
+
+async function loadManageableMembers(): Promise<CompanyMember[]> {
+  if (isCompanyAdmin.value) {
+    // 公司管理员沿用原公司成员接口，保持原有成员集合与字段不变。
+    const resp = await listCompanyMembers()
+    return resp?.data?.members || resp?.members || []
+  }
+  if (isDepartmentAdmin.value && tenantId.value > 0) {
+    const members = await fetchAllTenantMembers(tenantId.value)
+    const departmentName = departments.value.find((department) => department.id === tenantId.value)?.name || ''
+    return departmentMembersToCompanyMembers(members, tenantId.value, departmentName)
+  }
+  return []
+}
+
+function setCompanyMembers(members: CompanyMember[]) {
+  companyMembers.value = isCompanyAdmin.value
+    ? members
+    : members.filter((member) => member.department_id === tenantId.value)
+  profileDrafts.value = Object.fromEntries(companyMembers.value.map((member) => [member.user_id, {
+    job_title: member.job_title || '',
+    job_category: (member.job_category || 'general') as OfficeMemberProfile['job_category'],
+    seat_index: member.seat_index ?? 0,
+  }]))
+}
+
+function canEditProfile(row: CompanyMember) {
+  return isCompanyAdmin.value || (isDepartmentAdmin.value && row.department_id === tenantId.value)
+}
+
+async function saveProfile(row: CompanyMember) {
+  if (!canEditProfile(row)) return
+  const input = profileDrafts.value[row.user_id]
+  if (!input) return
+  const error = validateMemberProfile(input)
+  if (error) {
+    MessagePlugin.warning(t(`officeCollaboration.config.validation.${error}`))
+    return
+  }
+  savingProfileId.value = row.user_id
+  try {
+    await updateOfficeMemberProfile(tenantId.value, row.user_id, input)
+    MessagePlugin.success(t('officeCollaboration.config.members.saved'))
+    await refreshAll()
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || t('officeCollaboration.config.saveFailed'))
+  } finally {
+    savingProfileId.value = ''
+  }
+}
+
+function openConfig(tab: 'brand' | 'seats') {
+  configInitialTab.value = tab
+  configDeptTenantId.value = isDepartmentAdmin.value ? tenantId.value : undefined
+  configVisible.value = true
+}
+
+function handleConfigUpdated() {
+  void refreshAll()
+}
+
+function openSpaceEditor(row: Department) {
+  if (!isCompanyAdmin.value) return
+  spaceDepartmentId.value = row.id
+  spaceError.value = ''
+  spaceForm.value = {
+    name: row.name,
+    office_config: {
+      zone_color: row.office_config?.zone_color || '#0052D9',
+      floor_no: row.office_config?.floor_no || 1,
+      sort_order: row.office_config?.sort_order ?? 0,
+    },
+  }
+  spaceVisible.value = true
+}
+
+async function saveSpace() {
+  const error = validateDepartmentSpace(spaceForm.value)
+  if (error) {
+    spaceError.value = t(`officeCollaboration.config.validation.${error}`)
+    return
+  }
+  savingSpace.value = true
+  try {
+    await updateOfficeDepartment(tenantId.value, spaceDepartmentId.value, spaceForm.value)
+    MessagePlugin.success(t('officeCollaboration.config.space.saved'))
+    spaceVisible.value = false
+    await refreshAll()
+  } catch (err: any) {
+    spaceError.value = err?.message || t('officeCollaboration.config.saveFailed')
+  } finally {
+    savingSpace.value = false
   }
 }
 
@@ -446,8 +649,7 @@ async function loadCompanyMembers() {
   if (companyMembers.value.length > 0) return
   companyMembersLoading.value = true
   try {
-    const resp = await listCompanyMembers()
-    companyMembers.value = resp?.data?.members || resp?.members || []
+    setCompanyMembers(await loadManageableMembers())
   } catch (err: any) {
     MessagePlugin.error(err?.message || '加载公司员工列表失败')
   } finally {
@@ -664,6 +866,28 @@ onMounted(refreshAll)
 .manager-picker {
   flex: 1;
   min-width: 0;
+}
+
+.profile-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 96px;
+  gap: var(--app-space-2);
+  align-items: center;
+}
+
+.config-color-row {
+  display: flex;
+  align-items: center;
+  gap: var(--app-space-2);
+}
+
+.config-color-row input[type='color'] {
+  width: 48px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--td-component-stroke);
+  border-radius: var(--app-radius-sm);
+  background: var(--td-bg-color-container);
 }
 
 .org-member-email {

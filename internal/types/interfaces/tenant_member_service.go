@@ -48,6 +48,9 @@ type TenantMemberService interface {
 	// enforcing the "cannot demote the last active Owner" invariant.
 	UpdateRole(ctx context.Context, userID string, tenantID uint64, newRole types.TenantRole) error
 
+	// UpdateProfile 任务185/A96：在公司/部门管理员范围内更新岗位与稳定工位号。
+	UpdateProfile(ctx context.Context, userID string, tenantID uint64, req types.MemberProfileUpdate) (*types.TenantMember, error)
+
 	// RemoveMember soft-deletes the membership while enforcing the
 	// "cannot remove the last active Owner" invariant.
 	RemoveMember(ctx context.Context, userID string, tenantID uint64) error

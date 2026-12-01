@@ -90,10 +90,10 @@ func newOrgHarness(t *testing.T, enabled bool) (interfaces.OrgStructureService, 
 		require.NoError(t, db.Create(member).Error)
 	}
 	for _, user := range []*types.User{
-		{ID: "admin", Username: "管理员", Email: "admin@fengfan.local", TenantID: 1},
-		{ID: "emp", Username: "员工", Email: "emp@fengfan.local", TenantID: 2},
-		{ID: "newbie", Username: "新人", Email: "newbie@fengfan.local", TenantID: 1},
-		{ID: "outsider", Username: "外部人员", Email: "outsider@other.local", TenantID: 99},
+		{ID: "admin", Username: "管理员", Email: "admin@fengfan.local", TenantID: 1, IsActive: true},
+		{ID: "emp", Username: "员工", Email: "emp@fengfan.local", TenantID: 2, IsActive: true},
+		{ID: "newbie", Username: "新人", Email: "newbie@fengfan.local", TenantID: 1, IsActive: true},
+		{ID: "outsider", Username: "外部人员", Email: "outsider@other.local", TenantID: 99, IsActive: true},
 	} {
 		require.NoError(t, db.Create(user).Error)
 	}
@@ -109,10 +109,10 @@ func newOrgHarness(t *testing.T, enabled bool) (interfaces.OrgStructureService, 
 		&orgFlagStub{enabled: enabled},
 		kbStub,
 		&orgUserStub{users: map[string]*types.User{
-			"admin":    {ID: "admin", Username: "管理员", Email: "admin@fengfan.local"},
-			"emp":      {ID: "emp", Username: "员工", Email: "emp@fengfan.local"},
-			"newbie":   {ID: "newbie", Username: "新人", Email: "newbie@fengfan.local"},
-			"outsider": {ID: "outsider", Username: "外部人员", Email: "outsider@other.local"},
+			"admin":    {ID: "admin", Username: "管理员", Email: "admin@fengfan.local", IsActive: true},
+			"emp":      {ID: "emp", Username: "员工", Email: "emp@fengfan.local", IsActive: true},
+			"newbie":   {ID: "newbie", Username: "新人", Email: "newbie@fengfan.local", IsActive: true},
+			"outsider": {ID: "outsider", Username: "外部人员", Email: "outsider@other.local", IsActive: true},
 		}},
 		auditStub,
 		db,
@@ -539,6 +539,9 @@ func TestJoinReviewAuditTrail(t *testing.T) {
 func TestListCompanyMembersAndExternalManagerRejection(t *testing.T) {
 	svc, _, db := newOrgHarness(t, true)
 	ctx := context.Background()
+	require.NoError(t, db.Model(&types.TenantMember{}).
+		Where("user_id = ? AND tenant_id = ?", "emp", 2).
+		Updates(map[string]any{"job_title": "工程师", "job_category": types.JobCategoryEngineering, "seat_index": 7}).Error)
 
 	members, err := svc.ListCompanyMembers(ctx, orgAdminCaller())
 	require.NoError(t, err)
@@ -553,6 +556,9 @@ func TestListCompanyMembersAndExternalManagerRejection(t *testing.T) {
 	require.NotNil(t, byID["emp"].DepartmentID)
 	require.Equal(t, uint64(2), *byID["emp"].DepartmentID)
 	require.Equal(t, "研发部", byID["emp"].DepartmentName)
+	require.Equal(t, "工程师", byID["emp"].JobTitle)
+	require.Equal(t, types.JobCategoryEngineering, byID["emp"].JobCategory)
+	require.Equal(t, 7, byID["emp"].SeatIndex)
 	require.NotNil(t, byID["admin"])
 	require.Nil(t, byID["admin"].DepartmentID, "root admin has no department")
 

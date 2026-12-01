@@ -389,6 +389,7 @@ test('AgentStreamDisplay TOOL_NAME_KEYS resolve directly in en-US and all locale
 
 /** 阶段 6d 的 7 份 Vue 文件；任务185新增办公室管理组件时继续加入此列表。 */
 const OFFICE_COLLABORATION_VUE_FILES = [
+  'components/office3d/OfficeConfigDrawer.vue',
   'components/office3d/OfficeHudBar.vue',
   'components/office3d/Office2DFloorPlan.vue',
   'components/office3d/OfficeMemberList.vue',

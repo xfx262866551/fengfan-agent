@@ -664,8 +664,8 @@ func (s *orgStructureService) ListCompanyMembers(
 			}
 			seen[m.UserID] = true
 			info := &types.CompanyMemberInfo{
-				UserID: m.UserID,
-				Role:   string(m.Role),
+				UserID: m.UserID, Role: string(m.Role),
+				JobTitle: m.JobTitle, JobCategory: m.JobCategory, SeatIndex: m.SeatIndex,
 			}
 			if !src.isRoot {
 				deptID := src.tenant.ID

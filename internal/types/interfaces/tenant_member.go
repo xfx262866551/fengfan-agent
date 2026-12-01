@@ -44,6 +44,11 @@ type TenantMemberRepository interface {
 	// gorm.ErrRecordNotFound if no active row matches.
 	UpdateRole(ctx context.Context, userID string, tenantID uint64, role types.TenantRole) error
 
+	// UpdateProfile 参数化更新指定活跃成员的岗位与工位字段。updates 只允许
+	// job_title / job_category / seat_index / updated_at；零行影响返回
+	// gorm.ErrRecordNotFound。
+	UpdateProfile(ctx context.Context, userID string, tenantID uint64, updates map[string]any) error
+
 	// SoftDelete marks the active membership as deleted. The user record
 	// itself is untouched.
 	SoftDelete(ctx context.Context, userID string, tenantID uint64) error

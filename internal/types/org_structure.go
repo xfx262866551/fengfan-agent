@@ -51,12 +51,15 @@ type DepartmentManagerInfo struct {
 // 来源是公司根租户 + 全部部门租户的 active membership，按 user 去重；
 // DepartmentID 为空表示该员工目前只在公司根租户（通常是公司管理员）。
 type CompanyMemberInfo struct {
-	UserID         string  `json:"user_id"`
-	Username       string  `json:"username,omitempty"`
-	Email          string  `json:"email,omitempty"`
-	DepartmentID   *uint64 `json:"department_id,omitempty"`
-	DepartmentName string  `json:"department_name,omitempty"`
-	Role           string  `json:"role,omitempty"`
+	UserID         string      `json:"user_id"`
+	Username       string      `json:"username,omitempty"`
+	Email          string      `json:"email,omitempty"`
+	DepartmentID   *uint64     `json:"department_id,omitempty"`
+	DepartmentName string      `json:"department_name,omitempty"`
+	Role           string      `json:"role,omitempty"`
+	JobTitle       string      `json:"job_title"`
+	JobCategory    JobCategory `json:"job_category"`
+	SeatIndex      int         `json:"seat_index"`
 }
 
 // DepartmentKBEntry 部门库目录条目（阶段 1d 任务62/A55）。

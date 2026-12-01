@@ -137,11 +137,14 @@ func (h *TenantMemberHandler) ListMembers(c *gin.Context) {
 	resp := make([]types.TenantMemberResponse, 0, len(members))
 	for _, m := range members {
 		row := types.TenantMemberResponse{
-			UserID:    m.UserID,
-			Role:      m.Role,
-			Status:    m.Status,
-			InvitedBy: m.InvitedBy,
-			JoinedAt:  m.JoinedAt,
+			UserID:      m.UserID,
+			Role:        m.Role,
+			Status:      m.Status,
+			JobTitle:    m.JobTitle,
+			JobCategory: m.JobCategory,
+			SeatIndex:   m.SeatIndex,
+			InvitedBy:   m.InvitedBy,
+			JoinedAt:    m.JoinedAt,
 		}
 		if u, ok := usersByID[m.UserID]; ok && u != nil {
 			row.Email = u.Email
@@ -270,14 +273,17 @@ func writeAddMemberSuccess(c *gin.Context, user *types.User, member *types.Tenan
 	c.JSON(http.StatusCreated, gin.H{
 		"success": true,
 		"data": types.TenantMemberResponse{
-			UserID:    member.UserID,
-			Email:     user.Email,
-			Username:  user.Username,
-			Avatar:    user.Avatar,
-			Role:      member.Role,
-			Status:    member.Status,
-			InvitedBy: member.InvitedBy,
-			JoinedAt:  member.JoinedAt,
+			UserID:      member.UserID,
+			Email:       user.Email,
+			Username:    user.Username,
+			Avatar:      user.Avatar,
+			Role:        member.Role,
+			Status:      member.Status,
+			JobTitle:    member.JobTitle,
+			JobCategory: member.JobCategory,
+			SeatIndex:   member.SeatIndex,
+			InvitedBy:   member.InvitedBy,
+			JoinedAt:    member.JoinedAt,
 		},
 	})
 }
@@ -358,6 +364,67 @@ func (h *TenantMemberHandler) UpdateMemberRole(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"success": true})
+}
+
+// UpdateMemberProfile godoc
+// @Summary      修改空间成员岗位与固定工位号
+// @Description  公司管理员可修改全公司活跃成员；部门管理员仅可修改当前部门活跃成员
+// @Tags         空间成员
+// @Accept       json
+// @Produce      json
+// @Param        id       path  string                       true  "空间 ID"
+// @Param        user_id  path  string                       true  "用户 ID"
+// @Param        request  body  types.MemberProfileUpdate    true  "岗位与工位配置"
+// @Success      200  {object}  map[string]interface{}
+// @Security     Bearer
+// @Router       /tenants/{id}/members/{user_id}/profile [patch]
+func (h *TenantMemberHandler) UpdateMemberProfile(c *gin.Context) {
+	ctx := c.Request.Context()
+	tenantID, ok := parseTenantIDFromPath(c)
+	if !ok {
+		return
+	}
+	userID := strings.TrimSpace(c.Param("user_id"))
+	if userID == "" {
+		c.Error(apperrors.NewValidationError("user_id is required"))
+		return
+	}
+	var req types.MemberProfileUpdate
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.Error(apperrors.NewValidationError("invalid request body").WithDetails(err.Error()))
+		return
+	}
+	member, err := h.memberService.UpdateProfile(ctx, userID, tenantID, req)
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrMembershipNotFound):
+			c.Error(apperrors.NewNotFoundError("active membership not found"))
+		default:
+			if appErr, ok := err.(*apperrors.AppError); ok {
+				c.Error(appErr)
+				return
+			}
+			logger.Errorf(ctx, "UpdateProfile failed: user=%s tenant=%d err=%v", userID, tenantID, err)
+			c.Error(apperrors.NewInternalServerError("failed to update member profile").WithDetails(err.Error()))
+		}
+		return
+	}
+	row := types.TenantMemberResponse{
+		UserID:      member.UserID,
+		Role:        member.Role,
+		Status:      member.Status,
+		JobTitle:    member.JobTitle,
+		JobCategory: member.JobCategory,
+		SeatIndex:   member.SeatIndex,
+		InvitedBy:   member.InvitedBy,
+		JoinedAt:    member.JoinedAt,
+	}
+	if user, err := h.userService.GetUserByID(ctx, member.UserID); err == nil && user != nil {
+		row.Email = user.Email
+		row.Username = user.Username
+		row.Avatar = user.Avatar
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": row})
 }
 
 // RemoveMember godoc

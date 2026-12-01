@@ -96,6 +96,7 @@ func (s *orgStructureService) UpdateDepartment(
 		}
 		// 根租户品牌字段不应随部门 PATCH 混入，避免空间配置承载无关数据。
 		cfg.BrandLogoURL = ""
+		cfg.BrandLogoFile = ""
 		cfg.BrandSlogan = ""
 		cfg.AccentColor = ""
 		cfg.ThemePreset = ""

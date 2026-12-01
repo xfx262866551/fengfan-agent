@@ -515,7 +515,10 @@ func TestOfficePresenceStreamConcurrentRace(t *testing.T) {
 // 时间轴计数：今日与近 7 日分别累计，产出分类正确。
 func TestOfficeTimelineCounters(t *testing.T) {
 	agg := NewTeamPresenceAggregatorForContainer()
-	base := time.Now()
+	// 基准固定为「当天中午」而不是 time.Now()：-1h / -2h 的事件必须落在同一天，
+	// 否则在 00:00–02:00 之间跑测试会跨过午夜，「今日计数」随机变成 0。
+	nowLocal := time.Now()
+	base := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), 12, 0, 0, 0, nowLocal.Location())
 	agg.now = func() time.Time { return base }
 
 	reports := []types.OfficePresenceReport{

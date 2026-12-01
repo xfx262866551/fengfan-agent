@@ -6,8 +6,10 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	apprepo "github.com/Tencent/WeKnora/internal/application/repository"
+	werrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -81,6 +83,7 @@ type tenantMemberService struct {
 	tokenRepo interfaces.AuthTokenRepository // optional; used to revoke sessions after removal
 	rootRepo  CompanyRootTenantResolver      // optional; resolves notification fanout scope
 	notifier  OfficeOrgChangeNotifier        // optional; nil disables office broadcasts
+	tenants   MemberProfileTenantReader      // optional; validates company/department scope
 }
 
 // NewTenantMemberService constructs the service. Wired up via the DI
@@ -120,6 +123,16 @@ func (s *tenantMemberService) SetOrgChangeNotifier(notifier OfficeOrgChangeNotif
 // SetCompanyRootTenantResolver supplies the company scope for broadcasts.
 func (s *tenantMemberService) SetCompanyRootTenantResolver(resolver CompanyRootTenantResolver) {
 	s.rootRepo = resolver
+}
+
+// MemberProfileTenantReader 是岗位更新所需的租户层级读面。
+type MemberProfileTenantReader interface {
+	GetTenantByID(ctx context.Context, id uint64) (*types.Tenant, error)
+}
+
+// SetProfileTenantReader 注入岗位更新的公司/部门范围校验面。
+func (s *tenantMemberService) SetProfileTenantReader(reader MemberProfileTenantReader) {
+	s.tenants = reader
 }
 
 // emitAudit is the per-mutation audit hook. Best-effort: a nil audit
@@ -393,6 +406,158 @@ func (s *tenantMemberService) emitRoleChangeAudit(
 		Outcome:      types.AuditOutcomeSuccess,
 		Details:      types.JSON(details),
 	})
+}
+
+// UpdateProfile 任务185/A96：公司管理员可修改全公司活跃成员，部门管理员
+// 只能修改当前活跃部门内的活跃成员；普通员工与跨部门请求一律 403。
+func (s *tenantMemberService) UpdateProfile(
+	ctx context.Context, userID string, tenantID uint64, req types.MemberProfileUpdate,
+) (*types.TenantMember, error) {
+	caller := types.CallerFromContext(ctx)
+	if caller.UserID == "" || caller.TenantID == 0 || userID == "" || tenantID == 0 {
+		return nil, werrors.NewUnauthorizedError("missing caller or member identity")
+	}
+	if req.JobTitle == nil && req.JobCategory == nil && req.SeatIndex == nil {
+		return nil, werrors.NewValidationError("没有需要更新的成员岗位字段")
+	}
+
+	updates := make(map[string]any)
+	auditDetails := make(map[string]any)
+	if req.JobTitle != nil {
+		title := strings.TrimSpace(*req.JobTitle)
+		if utf8.RuneCountInString(title) > 64 {
+			return nil, werrors.NewValidationError("岗位称谓最长 64 个字符")
+		}
+		updates["job_title"] = title
+		auditDetails["job_title"] = title
+	}
+	if req.JobCategory != nil {
+		category := *req.JobCategory
+		if !types.IsValidJobCategory(category) {
+			return nil, werrors.NewValidationError("岗位大类不在白名单内")
+		}
+		updates["job_category"] = category
+		auditDetails["job_category"] = string(category)
+	}
+	if req.SeatIndex != nil {
+		seat := *req.SeatIndex
+		if seat < 0 || seat > 999 {
+			return nil, werrors.NewValidationError("工位号必须在 0..999 之间")
+		}
+		updates["seat_index"] = seat
+		auditDetails["seat_index"] = seat
+	}
+
+	if s.rootRepo == nil || s.tenants == nil {
+		return nil, werrors.NewForbiddenError("无法解析成员所属公司范围")
+	}
+	root, err := s.rootRepo.GetCompanyRootTenant(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if root == nil {
+		return nil, werrors.NewForbiddenError("公司根租户不存在")
+	}
+	targetTenant, err := s.tenants.GetTenantByID(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	if targetTenant == nil || !isOfficeTenantActive(targetTenant.Status) {
+		return nil, werrors.NewNotFoundError("成员所属空间不存在或已停用")
+	}
+	if targetTenant.ID != root.ID && (targetTenant.ParentID == nil || *targetTenant.ParentID != root.ID) {
+		return nil, werrors.NewForbiddenError("仅可修改本公司成员")
+	}
+
+	memberships, err := s.repo.ListByUser(ctx, caller.UserID)
+	if err != nil {
+		return nil, err
+	}
+	companyAdmin := false
+	for _, membership := range memberships {
+		if membership != nil && membership.TenantID == root.ID &&
+			membership.Status == types.TenantMemberStatusActive && isOfficeAdmin(membership.Role) {
+			companyAdmin = true
+			break
+		}
+	}
+	if !companyAdmin {
+		callerMembership, getErr := s.repo.Get(ctx, caller.UserID, tenantID)
+		if getErr != nil {
+			return nil, getErr
+		}
+		if targetTenant.ID == root.ID || tenantID != caller.TenantID || callerMembership == nil ||
+			callerMembership.Status != types.TenantMemberStatusActive || !isOfficeAdmin(callerMembership.Role) {
+			return nil, werrors.NewForbiddenError("仅公司管理员或本部门管理员可修改成员岗位")
+		}
+	}
+
+	membershipTenantID := tenantID
+	target, err := s.repo.Get(ctx, userID, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	// 公司管理员可能在公司根租户会话中直接编辑部门成员；请求路径只表达
+	// 当前活跃空间，目标成员资格在其真实所属部门租户中更新。
+	if companyAdmin && (target == nil || target.Status != types.TenantMemberStatusActive) {
+		targetMemberships, listErr := s.repo.ListByUser(ctx, userID)
+		if listErr != nil {
+			return nil, listErr
+		}
+		for _, membership := range targetMemberships {
+			if membership == nil || membership.Status != types.TenantMemberStatusActive {
+				continue
+			}
+			memberTenant, tenantErr := s.tenants.GetTenantByID(ctx, membership.TenantID)
+			if tenantErr != nil {
+				return nil, tenantErr
+			}
+			if memberTenant == nil || !isOfficeTenantActive(memberTenant.Status) {
+				continue
+			}
+			if memberTenant.ID != root.ID && (memberTenant.ParentID == nil || *memberTenant.ParentID != root.ID) {
+				continue
+			}
+			target = membership
+			membershipTenantID = membership.TenantID
+			break
+		}
+	}
+	if target == nil || target.Status != types.TenantMemberStatusActive {
+		if !companyAdmin {
+			// 部门管理员查不到本部门活跃成员 = 目标不在其可见范围，统一 403，
+			// 不用 404 暴露「用户是否存在」。
+			return nil, werrors.NewForbiddenError("仅可修改本部门活跃成员")
+		}
+		return nil, ErrMembershipNotFound
+	}
+	updates["updated_at"] = time.Now()
+	if err := s.repo.UpdateProfile(ctx, userID, membershipTenantID, updates); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrMembershipNotFound
+		}
+		return nil, err
+	}
+	updated, err := s.repo.Get(ctx, userID, membershipTenantID)
+	if err != nil {
+		return nil, err
+	}
+	if updated == nil {
+		return nil, ErrMembershipNotFound
+	}
+	details, _ := json.Marshal(auditDetails)
+	s.emitAudit(ctx, &types.AuditLog{
+		TenantID:     membershipTenantID,
+		ActorUserID:  caller.UserID,
+		ActorRole:    string(caller.Role),
+		Action:       types.AuditActionMemberProfileUpdated,
+		TargetType:   "tenant_member",
+		TargetUserID: userID,
+		Outcome:      types.AuditOutcomeSuccess,
+		Details:      types.JSON(details),
+	})
+	notifyMemberOrgChanged(ctx, s.notifier, s.rootRepo, "member.profile_updated")
+	return updated, nil
 }
 
 // RemoveMember enforces the "cannot remove the last Owner" invariant

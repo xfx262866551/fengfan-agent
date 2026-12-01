@@ -143,6 +143,8 @@ type RouterParams struct {
 	// OfficeCollaborationHandler 团队实时态势与推进时间轴（任务180/A91）。
 	// nil 时不注册该组路由，未接线部署保持既有行为。
 	OfficeCollaborationHandler *handler.OfficeCollaborationHandler
+	// OfficeConfigHandler 公司品牌与部门 AI 工位管理（任务185/A96）。
+	OfficeConfigHandler *handler.OfficeConfigHandler
 	// OfficePresence 任务184/A95：已鉴权请求的在线活跃窗口跟踪器。
 	OfficePresence *service.TeamPresenceAggregator
 	// DingTalkSSOHandler 钉钉扫码登录（M1 任务10）；未配凭据时为 nil。
@@ -463,6 +465,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 			BudgetQuotas:         params.BudgetQuotaHandler,
 			KnowledgeQuality:     params.KnowledgeQualityHandler,
 			Office:               params.OfficeCollaborationHandler,
+			OfficeConfig:         params.OfficeConfigHandler,
 			OrgStructure:         params.OrgStructureHandler,
 			SupervisorDirectives: params.SupervisorDirectiveHandler,
 		}, rbacGuards)

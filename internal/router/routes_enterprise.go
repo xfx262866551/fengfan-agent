@@ -38,9 +38,9 @@ type EnterpriseHandlers struct {
 	// 台账范围裁剪都由 service 判定。
 	SupervisorDirectives *handler.SupervisorDirectiveHandler
 	// Office 团队实时工作态势与推进时间轴（任务180/A91）；nil 时不注册。
-	// 只挂 Viewer() 认证下限：公司/部门/本人三级裁剪由 service.ResolveScope 判定，
-	// 路由层角色守卫表达不了「同一端点三种口径 + 部门下钻」。
 	Office *handler.OfficeCollaborationHandler
+	// OfficeConfig 公司品牌与部门 AI 工位管理（任务185/A96）；nil 时不注册。
+	OfficeConfig *handler.OfficeConfigHandler
 	// OrgStructure 部门管理（任务184/A95 的租户路径 PATCH）。
 	OrgStructure *handler.OrgStructureHandler
 }
@@ -130,11 +130,21 @@ func RegisterEnterpriseRoutes(
 	// 挂 PathTenantMatch() 统一路径租户守卫；范围裁剪（公司/部门/本人）与
 	// 跨部门 403 由 service.ResolveScope 落地（含 rbac.access_denied 审计）。
 	// 只给 Viewer() 作为认证下限——部门管理员与员工都需要访问自己的视图。
-	if h.Office != nil {
+	if h.Office != nil || h.OfficeConfig != nil {
 		office := tenants.Group("/office", g.PathTenantMatch(), g.Viewer())
-		office.GET("/presence", h.Office.GetPresence)
-		office.GET("/stream", h.Office.StreamPresence)
-		office.GET("/members/:user_id/timeline", h.Office.GetMemberTimeline)
+		if h.Office != nil {
+			office.GET("/presence", h.Office.GetPresence)
+			office.GET("/stream", h.Office.StreamPresence)
+			office.GET("/members/:user_id/timeline", h.Office.GetMemberTimeline)
+		}
+		if h.OfficeConfig != nil {
+			office.GET("/brand", h.OfficeConfig.GetBrand)
+			office.PUT("/brand", h.OfficeConfig.UpdateBrand)
+			office.POST("/brand/logo", h.OfficeConfig.UploadLogo)
+			office.GET("/brand/logo/:file_id", h.OfficeConfig.GetLogo)
+			office.GET("/ai-seats", h.OfficeConfig.GetAISeats)
+			office.PUT("/ai-seats", h.OfficeConfig.UpdateAISeats)
+		}
 	}
 
 	// 任务181/A92：上级交互指令。**刻意不存在修改正文（PUT/PATCH）与删除（DELETE）**

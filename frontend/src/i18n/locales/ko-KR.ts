@@ -741,6 +741,9 @@ export default {
         'department.disabled': '부서 비활성화',
         'department.enabled': '부서 활성화',
         'department.updated': '부서 업데이트',
+        'member.profile_updated': "직원 프로필 업데이트",
+        'office.brand_updated': "회사 브랜드 업데이트",
+        'office.ai_seat_updated': "AI 좌석 설정 업데이트",
         'department.manager_set': '부서 관리자 지정',
         'department.manager_unset': '부서 관리자 해제',
         'security.agent_tool_whitelist': '에이전트 도구 허용 목록 업데이트',
@@ -10511,12 +10514,91 @@ export default {
     selfReviewHint: '본인이 작성한 문서입니다. 다른 관리자가 검토해야 합니다',
   },
   officeCollaboration: {
-    title: '디지털 직원 오피스',
+    config:       {
+        "title": "오피스 설정",
+        "save": "저장",
+        "saveFailed": "저장하지 못했습니다. 다시 시도해 주세요.",
+        "loadFailed": "설정을 불러오지 못했습니다.",
+        "brand": {
+          "tab": "회사 3D 브랜드",
+          "name": "회사 이름",
+          "slogan": "회사 슬로건",
+          "accent": "기업 대표 색상",
+          "theme": "테마 프리셋",
+          "logo": "회사 로고",
+          "logoPreview": "회사 로고 미리보기",
+          "upload": "로고 업로드",
+          "logoHint": "PNG / JPG / WebP 비트맵만 지원하며 최대 2MB입니다. SVG는 지원하지 않습니다.",
+          "logoLoadFailed": "로고를 불러오지 못했습니다.",
+          "logoUploaded": "로고를 업로드했습니다",
+          "logoUploadFailed": "로고를 업로드하지 못했습니다",
+          "saved": "회사 브랜드를 저장했습니다",
+          "themes": {
+            "modern_blue": "모던 블루",
+            "warm_wood": "따뜻한 우드",
+            "slate_minimal": "미니멀 슬레이트"
+          }
+        },
+        "seats": {
+          "tab": "AI 디지털 직원 좌석",
+          "department": "부서 선택",
+          "chooseDepartment": "설정할 부서를 선택하세요",
+          "privateForbidden": "부서 공유 에이전트와 활성화된 자동화만 가능합니다. private 개인 에이전트는 엄격히 금지됩니다.",
+          "count": "{count} / {max} 좌석 선택됨",
+          "agents": "공유 에이전트",
+          "automations": "자동화",
+          "noAgents": "등록 가능한 공유 에이전트가 없습니다",
+          "noAutomations": "등록 가능한 자동화가 없습니다",
+          "limitReached": "부서당 AI 디지털 직원 좌석은 최대 8개입니다",
+          "saved": "AI 좌석을 저장했습니다"
+        },
+        "space": {
+          "edit": "부서 및 공간 편집",
+          "name": "부서 이름",
+          "color": "구역 색상",
+          "floor": "층 (1–20)",
+          "sortOrder": "정렬 순서",
+          "saved": "부서 공간을 저장했습니다"
+        },
+        "members": {
+          "title": "직원 직무 및 고정 좌석",
+          "hint": "회사 관리자는 전사 직원을, 부서 관리자는 소속 부서의 활성 직원만 편집할 수 있습니다. 일반 직원에게는 표시되지 않습니다.",
+          "profile": "직무 / 좌석",
+          "jobTitle": "직함",
+          "seatIndex": "고정 좌석 번호",
+          "saved": "직원 프로필을 저장했습니다",
+          "categories": {
+            "engineering": "개발",
+            "product": "제품",
+            "design": "디자인",
+            "ops": "운영",
+            "sales": "영업 및 마케팅",
+            "finance_hr": "재무 및 인사",
+            "executive": "관리",
+            "general": "일반"
+          }
+        },
+        "validation": {
+          "sloganTooLong": "슬로건은 48자 이내여야 합니다",
+          "invalidAccent": "6자리 Hex 색상(예: #0052D9)을 입력하세요",
+          "invalidTheme": "유효한 테마를 선택하세요",
+          "invalidName": "부서 이름은 필수이며 64자 이내여야 합니다",
+          "invalidZoneColor": "구역 색상은 6자리 Hex 색상이어야 합니다",
+          "invalidFloor": "층은 1~20의 정수여야 합니다",
+          "invalidSortOrder": "정렬 순서는 0 이상의 정수여야 합니다",
+          "invalidJobTitle": "직함은 64자 이내여야 합니다",
+          "invalidJobCategory": "유효한 직무 분류를 선택하세요",
+          "invalidSeatIndex": "좌석 번호는 0~999의 정수여야 합니다",
+          "invalidLogoType": "PNG, JPG, WebP만 지원합니다. SVG는 지원하지 않습니다",
+          "logoTooLarge": "로고는 2MB 이하여야 합니다"
+        }
+      },    title: '디지털 직원 오피스',
     loading: '오피스를 불러오는 중…',
     retry: '다시 시도',
     degradedNotice: '이 기기에서는 3D를 렌더링할 수 없어 2D 평면도로 전환했습니다(데이터와 조작은 동일합니다).',
     retryWebGL: '3D 다시 시도',
     hud: {
+      open: "오피스 설정",
       title: '펑판 디지털 오피스',
       workingCount: '직원 {total}명 · {working}명 업무 중',
       scopeCompany: '전사',

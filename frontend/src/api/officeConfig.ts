@@ -1,0 +1,159 @@
+import { get, patch, postUpload, put } from '@/utils/request'
+import { getApiBaseUrl } from '@/utils/api-base'
+
+/** 任务185/A96：公司品牌、部门空间、成员岗位与 AI 工位配置。 */
+
+export const OFFICE_JOB_CATEGORIES = [
+  'engineering', 'product', 'design', 'ops', 'sales', 'finance_hr', 'executive', 'general',
+] as const
+export type OfficeJobCategory = (typeof OFFICE_JOB_CATEGORIES)[number]
+
+export const OFFICE_THEME_PRESETS = ['modern_blue', 'warm_wood', 'slate_minimal'] as const
+export type OfficeThemePreset = (typeof OFFICE_THEME_PRESETS)[number]
+
+export const OFFICE_AI_SEAT_LIMIT = 8
+export const OFFICE_LOGO_MAX_BYTES = 2 * 1024 * 1024
+export const OFFICE_LOGO_TYPES = ['image/png', 'image/jpeg', 'image/webp']
+
+export interface OfficeBrand {
+  name: string
+  logo_url?: string
+  slogan?: string
+  accent_color?: string
+  theme_preset?: OfficeThemePreset | string
+}
+
+export interface OfficeBrandUpdate {
+  name: string
+  slogan?: string
+  accent_color?: string
+  theme_preset?: OfficeThemePreset
+}
+
+export interface OfficeDepartmentUpdate {
+  name: string
+  office_config: {
+    zone_color: string
+    floor_no: number
+    sort_order: number
+    zone_style?: string
+  }
+}
+
+export interface OfficeMemberProfile {
+  job_title: string
+  job_category: OfficeJobCategory
+  seat_index: number
+}
+
+export interface OfficeAISeatAgent {
+  id: string
+  name: string
+  visibility?: string
+  office_seat_enabled?: boolean
+  enabled?: boolean
+}
+
+export interface OfficeAISeatAutomation {
+  id: string
+  name: string
+  office_seat_enabled?: boolean
+  enabled?: boolean
+  status?: string
+}
+
+export interface OfficeAISeatConfig {
+  agents: OfficeAISeatAgent[]
+  automations: OfficeAISeatAutomation[]
+}
+
+export interface OfficeAISeatUpdate {
+  agent_ids: string[]
+  automation_ids: string[]
+}
+
+type ApiEnvelope<T> = { success: boolean; data: T; message?: string }
+
+function tenantBase(tenantId: number | string) {
+  return `/api/v1/tenants/${encodeURIComponent(String(tenantId))}`
+}
+
+function departmentQuery(deptTenantId?: number) {
+  return deptTenantId ? `?dept_tenant_id=${encodeURIComponent(String(deptTenantId))}` : ''
+}
+
+export function getOfficeBrand(tenantId: number | string) {
+  return get<ApiEnvelope<OfficeBrand>>(`${tenantBase(tenantId)}/office/brand`)
+}
+
+export function updateOfficeBrand(tenantId: number | string, input: OfficeBrandUpdate) {
+  return put<ApiEnvelope<OfficeBrand>>(`${tenantBase(tenantId)}/office/brand`, input)
+}
+
+export function uploadOfficeLogo(tenantId: number | string, file: File) {
+  const form = new FormData()
+  form.append('file', file)
+  return postUpload(`${tenantBase(tenantId)}/office/brand/logo`, form)
+}
+
+/**
+ * 受鉴权的 Logo Blob 读取。<img src> 无法携带 Bearer，必须由调用方创建
+ * object URL；响应非 2xx 时抛错，不能把 JSON 错误体当图片渲染。
+ */
+export async function fetchOfficeLogoBlob(tenantId: number | string, logoUrl: string): Promise<Blob> {
+  const token = localStorage.getItem('weknora_token')
+  if (!token) throw new Error('Office logo requires authentication')
+  const selectedTenantId = localStorage.getItem('weknora_selected_tenant_id')?.trim()
+  const base = getApiBaseUrl()
+  const url = logoUrl.startsWith('/api/') ? `${base}${logoUrl}` : logoUrl
+  const response = await fetch(url, {
+    method: 'GET',
+    credentials: 'same-origin',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'X-Tenant-ID': selectedTenantId || String(tenantId),
+      Accept: 'image/png,image/jpeg,image/webp',
+    },
+  })
+  if (!response.ok) throw new Error(`Office logo fetch failed (HTTP ${response.status})`)
+  return response.blob()
+}
+
+export function updateOfficeDepartment(
+  tenantId: number | string,
+  departmentId: number,
+  input: OfficeDepartmentUpdate,
+) {
+  return patch<ApiEnvelope<unknown>>(
+    `${tenantBase(tenantId)}/departments/${encodeURIComponent(String(departmentId))}`,
+    input,
+  )
+}
+
+export function updateOfficeMemberProfile(
+  tenantId: number | string,
+  userId: string,
+  input: OfficeMemberProfile,
+) {
+  return patch<ApiEnvelope<OfficeMemberProfile>>(
+    `${tenantBase(tenantId)}/members/${encodeURIComponent(userId)}/profile`,
+    input,
+  )
+}
+
+export function getOfficeAISeats(tenantId: number | string, deptTenantId?: number) {
+  return get<ApiEnvelope<OfficeAISeatConfig>>(
+    `${tenantBase(tenantId)}/office/ai-seats${departmentQuery(deptTenantId)}`,
+  )
+}
+
+export function updateOfficeAISeats(
+  tenantId: number | string,
+  deptTenantId: number | undefined,
+  input: OfficeAISeatUpdate,
+) {
+  return put<ApiEnvelope<OfficeAISeatConfig>>(
+    `${tenantBase(tenantId)}/office/ai-seats${departmentQuery(deptTenantId)}`,
+    input,
+  )
+}

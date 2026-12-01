@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -156,6 +157,34 @@ func (r *tenantMemberRepository) UpdateRole(ctx context.Context, userID string, 
 			"role":       role,
 			"updated_at": time.Now(),
 		})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}
+
+// UpdateProfile 任务185/A96：只允许岗位白名单列，并同时限定 user_id、tenant_id
+// 与 active 状态，避免路径参数或 map key 被拼成任意列更新。
+func (r *tenantMemberRepository) UpdateProfile(
+	ctx context.Context, userID string, tenantID uint64, updates map[string]any,
+) error {
+	if len(updates) == 0 {
+		return nil
+	}
+	for key := range updates {
+		switch key {
+		case "job_title", "job_category", "seat_index", "updated_at":
+		default:
+			return fmt.Errorf("unsupported tenant member profile field: %s", key)
+		}
+	}
+	res := r.db.WithContext(ctx).
+		Model(&types.TenantMember{}).
+		Where("user_id = ? AND tenant_id = ? AND status = ?", userID, tenantID, types.TenantMemberStatusActive).
+		Updates(updates)
 	if res.Error != nil {
 		return res.Error
 	}

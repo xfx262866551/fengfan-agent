@@ -135,6 +135,25 @@ func (f *fakeMemberService) UpdateRole(
 ) error {
 	return nil
 }
+func (f *fakeMemberService) UpdateProfile(
+	ctx context.Context, userID string, tenantID uint64, req types.MemberProfileUpdate,
+) (*types.TenantMember, error) {
+	member, ok := f.members[memberKey(userID, tenantID)]
+	if !ok {
+		return nil, nil
+	}
+	if req.JobTitle != nil {
+		member.JobTitle = *req.JobTitle
+	}
+	if req.JobCategory != nil {
+		member.JobCategory = *req.JobCategory
+	}
+	if req.SeatIndex != nil {
+		member.SeatIndex = *req.SeatIndex
+	}
+	cp := *member
+	return &cp, nil
+}
 func (f *fakeMemberService) RemoveMember(ctx context.Context, userID string, tenantID uint64) error {
 	return nil
 }

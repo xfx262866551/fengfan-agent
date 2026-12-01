@@ -17,6 +17,8 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // stubMemberService is a TenantMemberService whose individual methods can
@@ -30,6 +32,7 @@ type stubMemberService struct {
 	listTenant      func(ctx context.Context, tenantID uint64) ([]*types.TenantMember, error)
 	listMembersPage func(ctx context.Context, tenantID uint64, query string, page, pageSize int) ([]*types.TenantMember, int64, error)
 	updateRole      func(ctx context.Context, userID string, tenantID uint64, newRole types.TenantRole) error
+	updateProfile   func(ctx context.Context, userID string, tenantID uint64, req types.MemberProfileUpdate) (*types.TenantMember, error)
 	remove          func(ctx context.Context, userID string, tenantID uint64) error
 }
 
@@ -78,6 +81,15 @@ func (s *stubMemberService) ListByTenant(ctx context.Context, tenantID uint64) (
 
 func (s *stubMemberService) UpdateRole(ctx context.Context, userID string, tenantID uint64, newRole types.TenantRole) error {
 	return s.updateRole(ctx, userID, tenantID, newRole)
+}
+
+func (s *stubMemberService) UpdateProfile(
+	ctx context.Context, userID string, tenantID uint64, req types.MemberProfileUpdate,
+) (*types.TenantMember, error) {
+	if s.updateProfile != nil {
+		return s.updateProfile(ctx, userID, tenantID, req)
+	}
+	return nil, nil
 }
 
 func (s *stubMemberService) RemoveMember(ctx context.Context, userID string, tenantID uint64) error {
@@ -152,6 +164,7 @@ func memberTestRouterWithCfg(h *TenantMemberHandler, cfg *config.Config) *gin.En
 	tenantByID.GET("/members", h.ListMembers)
 	tenantByID.POST("/members", h.AddMember)
 	tenantByID.PUT("/members/:user_id", h.UpdateMemberRole)
+	tenantByID.PATCH("/members/:user_id/profile", h.UpdateMemberProfile)
 	tenantByID.DELETE("/members/:user_id", h.RemoveMember)
 	tenantByID.POST("/leave", h.LeaveTenant)
 	return r
@@ -216,6 +229,54 @@ func doJSONWithCtx(t *testing.T, r *gin.Engine, method, path string, body any, o
 	return w
 }
 
+func TestTenantMember_UpdateProfile_HappyPath(t *testing.T) {
+	title := "高级后端工程师"
+	category := types.JobCategoryEngineering
+	seat := 12
+	ms := &stubMemberService{
+		updateProfile: func(_ context.Context, userID string, tenantID uint64, req types.MemberProfileUpdate) (*types.TenantMember, error) {
+			assert.Equal(t, "u-c", userID)
+			assert.Equal(t, uint64(1), tenantID)
+			require.NotNil(t, req.JobTitle)
+			assert.Equal(t, title, *req.JobTitle)
+			return &types.TenantMember{
+				UserID: userID, TenantID: tenantID, Role: types.TenantRoleContributor,
+				Status: types.TenantMemberStatusActive, JobTitle: *req.JobTitle,
+				JobCategory: *req.JobCategory, SeatIndex: *req.SeatIndex,
+			}, nil
+		},
+	}
+	us := &stubMemberUserService{getByID: func(_ context.Context, id string) (*types.User, error) {
+		return &types.User{ID: id, Username: "员工", Email: "u@x.com"}, nil
+	}}
+	h := newTestMemberHandler(ms, us)
+	w := doJSONWithCtx(t, memberTestRouter(h), http.MethodPatch, "/tenants/1/members/u-c/profile",
+		types.MemberProfileUpdate{JobTitle: &title, JobCategory: &category, SeatIndex: &seat},
+		memberCtxOpts{callerID: "u-owner", tenantID: 1})
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var resp struct {
+		Data types.TenantMemberResponse `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.Equal(t, title, resp.Data.JobTitle)
+	assert.Equal(t, category, resp.Data.JobCategory)
+	assert.Equal(t, seat, resp.Data.SeatIndex)
+}
+
+func TestTenantMember_UpdateProfile_CrossTenantPathRejected(t *testing.T) {
+	called := false
+	ms := &stubMemberService{updateProfile: func(context.Context, string, uint64, types.MemberProfileUpdate) (*types.TenantMember, error) {
+		called = true
+		return nil, nil
+	}}
+	h := newTestMemberHandler(ms, &stubMemberUserService{})
+	seat := 1
+	w := doJSONWithCtx(t, memberTestRouter(h), http.MethodPatch, "/tenants/2/members/u-c/profile",
+		types.MemberProfileUpdate{SeatIndex: &seat}, memberCtxOpts{callerID: "u-owner", tenantID: 1})
+	assert.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
+	assert.False(t, called)
+}
+
 // ---------- ListMembers ----------
 
 func TestTenantMember_ListMembers_HappyPath(t *testing.T) {
@@ -227,7 +288,8 @@ func TestTenantMember_ListMembers_HappyPath(t *testing.T) {
 			}
 			return []*types.TenantMember{
 				{UserID: "u-owner", TenantID: 1, Role: types.TenantRoleOwner, Status: types.TenantMemberStatusActive, JoinedAt: now},
-				{UserID: "u-c", TenantID: 1, Role: types.TenantRoleContributor, Status: types.TenantMemberStatusActive, JoinedAt: now},
+				{UserID: "u-c", TenantID: 1, Role: types.TenantRoleContributor, Status: types.TenantMemberStatusActive,
+					JobTitle: "工程师", JobCategory: types.JobCategoryEngineering, SeatIndex: 7, JoinedAt: now},
 			}, nil
 		},
 	}
@@ -258,6 +320,10 @@ func TestTenantMember_ListMembers_HappyPath(t *testing.T) {
 	// Hydration must have populated email so the UI can render avatars.
 	if resp.Data.Members[0].Email == "" {
 		t.Fatalf("expected hydrated email, got empty")
+	}
+	if resp.Data.Members[1].JobTitle != "工程师" || resp.Data.Members[1].SeatIndex != 7 ||
+		resp.Data.Members[1].JobCategory != types.JobCategoryEngineering {
+		t.Fatalf("profile fields missing from list projection: %+v", resp.Data.Members[1])
 	}
 }
 

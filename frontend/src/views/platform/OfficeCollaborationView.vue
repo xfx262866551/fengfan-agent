@@ -35,6 +35,7 @@
       :departments="departments"
       :show-dept-switcher="authStore.isCompanyAdmin"
       :can-audit="canAudit"
+      :can-manage="canAudit"
       :avatar-skin="avatarSkin"
       :screen-saver="screenSaver"
       :streaming="streaming"
@@ -44,6 +45,7 @@
       @toggle-skin="onToggleSkin"
       @toggle-saver="onToggleSaver"
       @open-ledger="ledgerVisible = true"
+      @open-config="configVisible = true"
     />
 
     <!-- WebGL 降级提示条：明确告诉用户"没坏，只是换了个视图" -->
@@ -78,6 +80,15 @@
       @open-ledger="openLedger"
     />
 
+    <OfficeConfigDrawer
+      v-model:visible="configVisible"
+      :tenant-id="tenantId"
+      :preset-dept-tenant-id="deptTenantId || undefined"
+      :company-admin="authStore.isCompanyAdmin"
+      :department-admin="authStore.isDepartmentAdmin"
+      @updated="onConfigUpdated"
+    />
+
     <!-- 任务183/A94：指令追溯台账（多条件检索 + 安全导出） -->
     <DirectiveAuditLedgerModal
       v-model:visible="ledgerVisible"
@@ -101,6 +112,7 @@ import Office2DFloorPlan from '@/components/office3d/Office2DFloorPlan.vue'
 import OfficeMemberList from '@/components/office3d/OfficeMemberList.vue'
 import EmployeeActivityDrawer from '@/components/office3d/EmployeeActivityDrawer.vue'
 import DirectiveAuditLedgerModal from '@/components/office3d/DirectiveAuditLedgerModal.vue'
+import OfficeConfigDrawer from '@/components/office3d/OfficeConfigDrawer.vue'
 import type { OfficeSceneHandle } from '@/components/office3d/OfficeScene'
 import type { SupervisorDirective } from '@/api/officeCollaboration'
 
@@ -185,6 +197,12 @@ const canBatch = computed(() => authStore.isCompanyAdmin || authStore.isDepartme
 const canAudit = computed(() => authStore.isCompanyAdmin || authStore.isDepartmentAdmin)
 
 const tenantId = computed(() => authStore.effectiveTenantId ?? 0)
+const configVisible = ref(false)
+
+async function onConfigUpdated() {
+  await reload()
+  store.startStream(tenantId.value, deptTenantId.value)
+}
 
 /** 屏幕文案取词器：把 i18n 注入给纯 Canvas 渲染层。 */
 const monitorText = computed<MonitorTextProvider>(() => ({

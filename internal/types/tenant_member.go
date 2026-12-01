@@ -141,12 +141,22 @@ type Membership struct {
 // the model directly would leak DeletedAt/UpdatedAt and lock the DB
 // schema into the public API. Use this for `/tenants/:id/members` only.
 type TenantMemberResponse struct {
-	UserID    string             `json:"user_id" extensions:"x-agent"`
-	Email     string             `json:"email" extensions:"x-agent"`
-	Username  string             `json:"username" extensions:"x-agent"`
-	Avatar    string             `json:"avatar,omitempty"`
-	Role      TenantRole         `json:"role" extensions:"x-agent"`
-	Status    TenantMemberStatus `json:"status" extensions:"x-agent"`
-	InvitedBy *string            `json:"invited_by,omitempty"`
-	JoinedAt  time.Time          `json:"joined_at" extensions:"x-agent"`
+	UserID      string             `json:"user_id" extensions:"x-agent"`
+	Email       string             `json:"email" extensions:"x-agent"`
+	Username    string             `json:"username" extensions:"x-agent"`
+	Avatar      string             `json:"avatar,omitempty"`
+	Role        TenantRole         `json:"role" extensions:"x-agent"`
+	Status      TenantMemberStatus `json:"status" extensions:"x-agent"`
+	JobTitle    string             `json:"job_title" extensions:"x-agent"`
+	JobCategory JobCategory        `json:"job_category" extensions:"x-agent"`
+	SeatIndex   int                `json:"seat_index" extensions:"x-agent"`
+	InvitedBy   *string            `json:"invited_by,omitempty"`
+	JoinedAt    time.Time          `json:"joined_at" extensions:"x-agent"`
+}
+
+// MemberProfileUpdate 是员工岗位与稳定工位号的局部更新契约。
+type MemberProfileUpdate struct {
+	JobTitle    *string      `json:"job_title"`
+	JobCategory *JobCategory `json:"job_category"`
+	SeatIndex   *int         `json:"seat_index"`
 }

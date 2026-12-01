@@ -329,7 +329,7 @@ func (s *OfficeCollaborationService) Presence(
 		Scope:           scope.Kind,
 		GeneratedAt:     now.Format(time.RFC3339),
 		OrgVersion:      s.presence.OrgVersion(),
-		CompanyBrand:    s.companyBrand(ctx, scope.CompanyTenantID),
+		CompanyBrand:    s.companyBrand(ctx, scope.CompanyTenantID, scope.CallerTenantID),
 		Items:           make([]*types.PresenceItem, 0, len(members)),
 		Zones:           make([]*types.OfficeZoneRef, 0),
 	}
@@ -469,7 +469,7 @@ func (s *OfficeCollaborationService) visibleAISeats(
 
 // companyBrand 读取根租户公司品牌白名单；未配置时返回公司名与安全默认主题。
 func (s *OfficeCollaborationService) companyBrand(
-	ctx context.Context, companyTenantID uint64,
+	ctx context.Context, companyTenantID, requestTenantID uint64,
 ) *types.OfficeCompanyBrand {
 	if s.tenants == nil || companyTenantID == 0 {
 		return nil
@@ -480,7 +480,15 @@ func (s *OfficeCollaborationService) companyBrand(
 	}
 	brand := &types.OfficeCompanyBrand{Name: root.Name, ThemePreset: "modern_blue"}
 	if root.OfficeConfig != nil {
-		brand.LogoURL = root.OfficeConfig.BrandLogoURL
+		if handle, ok := types.ParseResourcePath(root.OfficeConfig.BrandLogoFile); ok {
+			logoRequestTenantID := requestTenantID
+			if logoRequestTenantID == 0 {
+				logoRequestTenantID = companyTenantID
+			}
+			brand.LogoURL = officeBrandLogoURL(logoRequestTenantID, handle)
+		} else {
+			brand.LogoURL = root.OfficeConfig.BrandLogoURL
+		}
 		brand.Slogan = root.OfficeConfig.BrandSlogan
 		brand.AccentColor = root.OfficeConfig.AccentColor
 		if root.OfficeConfig.ThemePreset != "" {

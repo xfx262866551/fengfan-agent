@@ -17,6 +17,10 @@ export interface TenantMember {
   status: TenantMemberStatus
   invited_by?: string | null
   joined_at: string
+  // 任务185/A96：部门管理员编辑本部门成员岗位与固定工位。
+  job_title?: string
+  job_category?: string
+  seat_index?: number
 }
 
 export interface ListMembersResponse {

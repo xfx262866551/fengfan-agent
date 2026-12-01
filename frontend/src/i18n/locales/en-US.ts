@@ -9999,6 +9999,9 @@ export default {
         'department.disabled': 'Department disabled',
         'department.enabled': 'Department enabled',
         'department.updated': 'Department updated',
+        'member.profile_updated': "Member profile updated",
+        'office.brand_updated': "Company brand updated",
+        'office.ai_seat_updated': "AI seat configuration updated",
         'department.manager_set': 'Department manager assigned',
         'department.manager_unset': 'Department manager removed',
         'security.agent_tool_whitelist': 'Agent tool whitelist updated',
@@ -10517,12 +10520,91 @@ export default {
     selfReviewHint: 'You wrote this document; another admin must review it',
   },
   officeCollaboration: {
-    title: 'Digital staff office',
+    config:       {
+        "title": "Office configuration",
+        "save": "Save",
+        "saveFailed": "Could not save. Please try again.",
+        "loadFailed": "Could not load configuration.",
+        "brand": {
+          "tab": "Company 3D brand",
+          "name": "Company name",
+          "slogan": "Company slogan",
+          "accent": "Accent color",
+          "theme": "Theme preset",
+          "logo": "Company logo",
+          "logoPreview": "Company logo preview",
+          "upload": "Upload logo",
+          "logoHint": "PNG, JPG or WebP bitmap only, up to 2MB. SVG is not supported.",
+          "logoLoadFailed": "Could not load the logo.",
+          "logoUploaded": "Logo uploaded",
+          "logoUploadFailed": "Could not upload the logo",
+          "saved": "Company brand saved",
+          "themes": {
+            "modern_blue": "Modern blue",
+            "warm_wood": "Warm wood",
+            "slate_minimal": "Minimal slate"
+          }
+        },
+        "seats": {
+          "tab": "AI digital employee seats",
+          "department": "Department",
+          "chooseDepartment": "Choose a department to configure",
+          "privateForbidden": "Only department-shared agents and enabled automations are allowed. Private personal agents are strictly forbidden.",
+          "count": "{count} / {max} seats selected",
+          "agents": "Shared agents",
+          "automations": "Automations",
+          "noAgents": "No eligible shared agents",
+          "noAutomations": "No eligible automations",
+          "limitReached": "A department can have at most 8 AI digital employee seats",
+          "saved": "AI seats saved"
+        },
+        "space": {
+          "edit": "Edit department & space",
+          "name": "Department name",
+          "color": "Zone color",
+          "floor": "Floor (1–20)",
+          "sortOrder": "Sort order",
+          "saved": "Department space saved"
+        },
+        "members": {
+          "title": "Employee roles & fixed seats",
+          "hint": "Company admins can edit all company members; department admins can edit active members of their own department only. Hidden from ordinary employees.",
+          "profile": "Role / seat",
+          "jobTitle": "Job title",
+          "seatIndex": "Fixed seat number",
+          "saved": "Member profile saved",
+          "categories": {
+            "engineering": "Engineering",
+            "product": "Product",
+            "design": "Design",
+            "ops": "Operations",
+            "sales": "Sales & marketing",
+            "finance_hr": "Finance & HR",
+            "executive": "Management",
+            "general": "General"
+          }
+        },
+        "validation": {
+          "sloganTooLong": "Slogan cannot exceed 48 characters",
+          "invalidAccent": "Use a 6-digit hex color, e.g. #0052D9",
+          "invalidTheme": "Choose a valid theme preset",
+          "invalidName": "Department name is required and limited to 64 characters",
+          "invalidZoneColor": "Zone color must be a 6-digit hex color",
+          "invalidFloor": "Floor must be an integer from 1 to 20",
+          "invalidSortOrder": "Sort order must be a non-negative integer",
+          "invalidJobTitle": "Job title cannot exceed 64 characters",
+          "invalidJobCategory": "Choose a valid job category",
+          "invalidSeatIndex": "Seat number must be an integer from 0 to 999",
+          "invalidLogoType": "Use a PNG, JPG or WebP bitmap; SVG is not supported",
+          "logoTooLarge": "Logo cannot exceed 2MB"
+        }
+      },    title: 'Digital staff office',
     loading: 'Loading the office…',
     retry: 'Retry',
     degradedNotice: 'This device cannot render 3D. Switched to the 2D floor plan — data and actions are identical.',
     retryWebGL: 'Retry 3D',
     hud: {
+      open: "Office settings",
       title: 'Fengfan digital office',
       workingCount: '{total} staff · {working} working',
       scopeCompany: 'Whole company',

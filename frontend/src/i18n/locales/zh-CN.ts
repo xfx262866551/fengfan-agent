@@ -741,6 +741,9 @@ export default {
         'department.disabled': '停用部门',
         'department.enabled': '恢复部门',
         'department.updated': '更新部门',
+        'member.profile_updated': "成员岗位已更新",
+        'office.brand_updated': "公司品牌已更新",
+        'office.ai_seat_updated': "AI 工位配置已更新",
         'department.manager_set': '指定部门管理者',
         'department.manager_unset': '移除部门管理者',
         'security.agent_tool_whitelist': '更新智能体工具白名单',
@@ -10513,12 +10516,91 @@ export default {
   },
   // 任务182/183/A93·A94：数字员工办公室、显示器看板、协同抽屉与追溯台账。
   officeCollaboration: {
-    title: '数字员工办公室',
+    config:       {
+        "title": "办公室配置",
+        "save": "保存",
+        "saveFailed": "保存失败，请重试",
+        "loadFailed": "加载配置失败，请重试",
+        "brand": {
+          "tab": "公司 3D 品牌",
+          "name": "公司名称",
+          "slogan": "公司标语",
+          "accent": "企业主色",
+          "theme": "主题预设",
+          "logo": "公司 Logo",
+          "logoPreview": "公司 Logo 预览",
+          "upload": "上传 Logo",
+          "logoHint": "仅支持 PNG / JPG / WebP 位图，不超过 2MB；不支持 SVG。",
+          "logoLoadFailed": "Logo 加载失败，请重试",
+          "logoUploaded": "Logo 已上传",
+          "logoUploadFailed": "Logo 上传失败",
+          "saved": "公司品牌已保存",
+          "themes": {
+            "modern_blue": "现代蓝",
+            "warm_wood": "暖木",
+            "slate_minimal": "极简石板灰"
+          }
+        },
+        "seats": {
+          "tab": "AI 数字员工工位",
+          "department": "选择部门",
+          "chooseDepartment": "请选择要配置的部门",
+          "privateForbidden": "仅允许本部门共享智能体与已启用的定时自动化，严禁上架 private 个人智能体。",
+          "count": "已选 {count} / {max} 个工位",
+          "agents": "共享智能体",
+          "automations": "定时自动化",
+          "noAgents": "暂无可入驻的共享智能体",
+          "noAutomations": "暂无可入驻的定时自动化",
+          "limitReached": "单个部门最多配置 8 个 AI 数字员工工位",
+          "saved": "AI 数字员工工位已保存"
+        },
+        "space": {
+          "edit": "编辑部门与空间",
+          "name": "部门名称",
+          "color": "分区颜色",
+          "floor": "所在楼层（1–20）",
+          "sortOrder": "排序值",
+          "saved": "部门空间已保存"
+        },
+        "members": {
+          "title": "员工岗位与固定工位",
+          "hint": "公司管理员可编辑全公司成员；部门管理员仅可编辑当前部门活跃成员。普通员工不可见。",
+          "profile": "岗位 / 工位",
+          "jobTitle": "岗位称谓",
+          "seatIndex": "固定工位号",
+          "saved": "成员岗位已保存",
+          "categories": {
+            "engineering": "研发",
+            "product": "产品",
+            "design": "设计",
+            "ops": "运营",
+            "sales": "市场销售",
+            "finance_hr": "财务与人力",
+            "executive": "管理",
+            "general": "通用"
+          }
+        },
+        "validation": {
+          "sloganTooLong": "公司标语不能超过 48 字",
+          "invalidAccent": "主色必须为 6 位 Hex 色值，如 #0052D9",
+          "invalidTheme": "请选择有效的主题预设",
+          "invalidName": "部门名称不能为空且不能超过 64 字",
+          "invalidZoneColor": "分区颜色必须为 6 位 Hex 色值",
+          "invalidFloor": "楼层必须为 1 到 20 的整数",
+          "invalidSortOrder": "排序值必须为非负整数",
+          "invalidJobTitle": "岗位称谓不能超过 64 字",
+          "invalidJobCategory": "请选择有效的岗位大类",
+          "invalidSeatIndex": "固定工位号必须为 0 到 999 的整数",
+          "invalidLogoType": "Logo 仅支持 PNG、JPG 或 WebP 位图，不支持 SVG",
+          "logoTooLarge": "Logo 文件不能超过 2MB"
+        }
+      },    title: '数字员工办公室',
     loading: '正在加载办公室…',
     retry: '重试',
     degradedNotice: '当前设备不支持 3D 渲染，已自动切换到 2D 平面图（数据与操作完全一致）',
     retryWebGL: '重试 3D',
     hud: {
+      open: "办公室配置",
       title: '风帆数字办公室',
       workingCount: '{total} 位员工 · {working} 位工作中',
       scopeCompany: '全公司',

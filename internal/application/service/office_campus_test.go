@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,8 +34,9 @@ func TestOfficePresenceCampusBrandZonesAndAISeats(t *testing.T) {
 	svc, presence, members, tenants, _ := officeHarness(t)
 	root := uint64(1)
 	tenants.byID[1].OfficeConfig = &types.TenantOfficeConfig{
-		BrandLogoURL: "/api/v1/tenants/1/office/brand/logo/test", BrandSlogan: "让知识触手可及",
-		AccentColor: "#123456", ThemePreset: "modern_blue",
+		BrandLogoURL:  "/api/v1/tenants/1/office/brand/logo/test",
+		BrandLogoFile: types.ResourceScheme + strings.Repeat("a", types.ResourceHandleLength),
+		BrandSlogan:   "让知识触手可及", AccentColor: "#123456", ThemePreset: "modern_blue",
 	}
 	tenants.byID[11].OfficeConfig = &types.TenantOfficeConfig{ZoneColor: "#112233", FloorNo: 2, SortOrder: 3}
 	tenants.byID[13] = &types.Tenant{ID: 13, Name: "空部门", Status: "active", ParentID: &root}
@@ -59,6 +61,15 @@ func TestOfficePresenceCampusBrandZonesAndAISeats(t *testing.T) {
 	require.NotNil(t, snapshot.CompanyBrand)
 	assert.Equal(t, "让知识触手可及", snapshot.CompanyBrand.Slogan)
 	assert.Equal(t, "#123456", snapshot.CompanyBrand.AccentColor)
+	assert.Equal(t, "/api/v1/tenants/1/office/brand/logo/"+strings.Repeat("a", types.ResourceHandleLength), snapshot.CompanyBrand.LogoURL)
+
+	deptCtx := officeCaller(11, "u-dept-admin", types.TenantRoleAdmin)
+	deptScope, err := svc.ResolveScope(deptCtx, 11, 0)
+	require.NoError(t, err)
+	deptSnapshot, err := svc.Presence(deptCtx, deptScope)
+	require.NoError(t, err)
+	require.NotNil(t, deptSnapshot.CompanyBrand)
+	assert.Equal(t, "/api/v1/tenants/11/office/brand/logo/"+strings.Repeat("a", types.ResourceHandleLength), deptSnapshot.CompanyBrand.LogoURL)
 
 	zoneIDs := make(map[uint64]bool)
 	for _, zone := range snapshot.Zones {

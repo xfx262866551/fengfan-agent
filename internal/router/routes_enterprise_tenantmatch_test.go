@@ -96,7 +96,8 @@ func TestEnterpriseRemainingRoutesPathTenantMatch(t *testing.T) {
 			DocWorkflows: handler.NewDocumentWorkflowHandler(
 				service.NewDocumentWorkflowService(
 					repository.NewDocumentWorkflowRepository(db), nil, &memoryAdminAudit{}, nil)),
-			Marketing: handler.NewMarketingHandler(nil),
+			Marketing:    handler.NewMarketingHandler(nil),
+			OfficeConfig: handler.NewOfficeConfigHandler(nil, nil),
 		}, g)
 		return r
 	}
@@ -116,6 +117,12 @@ func TestEnterpriseRemainingRoutesPathTenantMatch(t *testing.T) {
 		{http.MethodGet, "/api/v1/tenants/1/external-data-sources", ""},
 		{http.MethodGet, "/api/v1/tenants/1/marketing/config", ""},
 		{http.MethodPost, "/api/v1/tenants/1/knowledge-bases/kb-1/marketing/prompt/enhance", `{"prompt":"p"}`},
+		{http.MethodGet, "/api/v1/tenants/1/office/brand", ""},
+		{http.MethodPut, "/api/v1/tenants/1/office/brand", `{"slogan":"x"}`},
+		{http.MethodPost, "/api/v1/tenants/1/office/brand/logo", ""},
+		{http.MethodGet, "/api/v1/tenants/1/office/brand/logo/file-id", ""},
+		{http.MethodGet, "/api/v1/tenants/1/office/ai-seats", ""},
+		{http.MethodPut, "/api/v1/tenants/1/office/ai-seats", `{"agent_ids":[]}`},
 	} {
 		w := httptest.NewRecorder()
 		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
@@ -142,6 +149,12 @@ func TestEnterpriseRemainingRoutesPathTenantMatch(t *testing.T) {
 		{http.MethodGet, "/api/v1/tenants/abc/external-data-sources"},
 		{http.MethodGet, "/api/v1/tenants/abc/marketing/config"},
 		{http.MethodPost, "/api/v1/tenants/abc/knowledge-bases/kb-1/marketing/prompt/enhance"},
+		{http.MethodGet, "/api/v1/tenants/abc/office/brand"},
+		{http.MethodPut, "/api/v1/tenants/abc/office/brand"},
+		{http.MethodPost, "/api/v1/tenants/abc/office/brand/logo"},
+		{http.MethodGet, "/api/v1/tenants/abc/office/brand/logo/file-id"},
+		{http.MethodGet, "/api/v1/tenants/abc/office/ai-seats"},
+		{http.MethodPut, "/api/v1/tenants/abc/office/ai-seats"},
 	} {
 		w := httptest.NewRecorder()
 		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(`{"prompt":"p","tier":"department"}`))

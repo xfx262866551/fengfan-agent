@@ -109,6 +109,15 @@
       </t-button>
 
       <t-button
+        v-if="canManage"
+        size="small"
+        variant="outline"
+        @click="emit('open-config')"
+      >
+        {{ t('officeCollaboration.hud.open') }}
+      </t-button>
+
+      <t-button
         v-if="canAudit"
         size="small"
         variant="outline"
@@ -146,6 +155,7 @@ const props = defineProps<{
   deptTenantId: number
   showDeptSwitcher: boolean
   canAudit: boolean
+  canManage: boolean
   viewMode: '3d' | '2d' | 'list'
   avatarSkin: 'pets' | 'humanoid'
   screenSaver: 'fun' | 'business'
@@ -165,6 +175,7 @@ const emit = defineEmits<{
   (e: 'toggle-skin'): void
   (e: 'toggle-saver'): void
   (e: 'open-ledger'): void
+  (e: 'open-config'): void
 }>()
 
 const { t } = useI18n()

@@ -10000,6 +10000,9 @@ export default {
         'department.disabled': '部署を無効化',
         'department.enabled': '部署を有効化',
         'department.updated': '部署を更新',
+        'member.profile_updated': "社員プロフィールを更新",
+        'office.brand_updated': "会社ブランドを更新",
+        'office.ai_seat_updated': "AI席の設定を更新",
         'department.manager_set': '部署管理者を指定',
         'department.manager_unset': '部署管理者を解除',
         'security.agent_tool_whitelist': 'エージェントツール許可リスト更新',
@@ -10511,12 +10514,91 @@ export default {
     selfReviewHint: 'あなたが作成した文書です。承認は他の管理者が行います',
   },
   officeCollaboration: {
-    title: 'デジタルスタッフオフィス',
+    config:       {
+        "title": "オフィス設定",
+        "save": "保存",
+        "saveFailed": "保存できませんでした。再試行してください。",
+        "loadFailed": "設定を読み込めませんでした。",
+        "brand": {
+          "tab": "会社の3Dブランド",
+          "name": "会社名",
+          "slogan": "会社スローガン",
+          "accent": "メインカラー",
+          "theme": "テーマプリセット",
+          "logo": "会社ロゴ",
+          "logoPreview": "会社ロゴのプレビュー",
+          "upload": "ロゴをアップロード",
+          "logoHint": "PNG / JPG / WebP のビットマップ画像のみ、2MB 以下。SVG は使用できません。",
+          "logoLoadFailed": "ロゴを読み込めませんでした。",
+          "logoUploaded": "ロゴをアップロードしました",
+          "logoUploadFailed": "ロゴをアップロードできませんでした",
+          "saved": "会社ブランドを保存しました",
+          "themes": {
+            "modern_blue": "モダンブルー",
+            "warm_wood": "ウォームウッド",
+            "slate_minimal": "ミニマルスレート"
+          }
+        },
+        "seats": {
+          "tab": "AIデジタル社員の席",
+          "department": "部門を選択",
+          "chooseDepartment": "設定する部門を選択してください",
+          "privateForbidden": "部門共有エージェントと有効な自動化のみ使用できます。private の個人エージェントは厳禁です。",
+          "count": "{count} / {max} 席を選択中",
+          "agents": "共有エージェント",
+          "automations": "自動化",
+          "noAgents": "対象の共有エージェントはありません",
+          "noAutomations": "対象の自動化はありません",
+          "limitReached": "1部門あたり最大8席まで設定できます",
+          "saved": "AI社員の席を保存しました"
+        },
+        "space": {
+          "edit": "部門とスペースを編集",
+          "name": "部門名",
+          "color": "ゾーンの色",
+          "floor": "フロア（1–20）",
+          "sortOrder": "並び順",
+          "saved": "部門スペースを保存しました"
+        },
+        "members": {
+          "title": "社員の職務と固定席",
+          "hint": "会社管理者は全社員、部門管理者は自部門の有効な社員のみ編集できます。一般社員には表示されません。",
+          "profile": "職務 / 席",
+          "jobTitle": "職務名",
+          "seatIndex": "固定席番号",
+          "saved": "社員プロフィールを保存しました",
+          "categories": {
+            "engineering": "開発",
+            "product": "プロダクト",
+            "design": "デザイン",
+            "ops": "運用",
+            "sales": "営業・マーケティング",
+            "finance_hr": "財務・人事",
+            "executive": "管理",
+            "general": "一般"
+          }
+        },
+        "validation": {
+          "sloganTooLong": "スローガンは48文字以内で入力してください",
+          "invalidAccent": "6桁のHexカラー（例：#0052D9）を入力してください",
+          "invalidTheme": "有効なテーマを選択してください",
+          "invalidName": "部門名は必須、64文字以内です",
+          "invalidZoneColor": "ゾーンの色は6桁のHexカラーです",
+          "invalidFloor": "フロアは1〜20の整数です",
+          "invalidSortOrder": "並び順は0以上の整数です",
+          "invalidJobTitle": "職務名は64文字以内です",
+          "invalidJobCategory": "有効な職務カテゴリを選択してください",
+          "invalidSeatIndex": "席番号は0〜999の整数です",
+          "invalidLogoType": "PNG、JPG、WebPのみ使用できます。SVGは使用できません",
+          "logoTooLarge": "ロゴは2MB以下にしてください"
+        }
+      },    title: 'デジタルスタッフオフィス',
     loading: 'オフィスを読み込み中…',
     retry: '再試行',
     degradedNotice: 'この端末では 3D を描画できないため、2D 平面図に切り替えました（データと操作は同一です）',
     retryWebGL: '3D を再試行',
     hud: {
+      open: "オフィス設定",
       title: '風帆デジタルオフィス',
       workingCount: '社員 {total} 名 · {working} 名が作業中',
       scopeCompany: '全社',

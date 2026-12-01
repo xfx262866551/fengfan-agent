@@ -134,6 +134,16 @@ type DirectoryOfficeChangeTarget interface {
 	SetOrgChangeNotifier(notifier OfficeOrgChangeNotifier)
 }
 
+// BrandOfficeChangeTarget / AISeatOfficeChangeTarget 为任务185/A96 的
+// 品牌与 AI 工位服务提供独立 dig 类型键，避免匿名接口断言。
+type BrandOfficeChangeTarget interface {
+	SetOrgChangeNotifier(notifier OfficeOrgChangeNotifier)
+}
+
+type AISeatOfficeChangeTarget interface {
+	SetOrgChangeNotifier(notifier OfficeOrgChangeNotifier)
+}
+
 // BorrowApprovalCardTarget 为 KBBorrowService 的审批卡片注入提供独立 dig 类型键。
 type BorrowApprovalCardTarget interface {
 	ApprovalCardAware
@@ -162,6 +172,8 @@ var (
 	_ MemberOfficeChangeTarget      = (*tenantMemberService)(nil)
 	_ LifecycleOfficeChangeTarget   = (*orgLifecycleService)(nil)
 	_ DirectoryOfficeChangeTarget   = (*dingTalkDirectorySync)(nil)
+	_ BrandOfficeChangeTarget       = (*OfficeBrandService)(nil)
+	_ AISeatOfficeChangeTarget      = (*OfficeAISeatService)(nil)
 	_ BorrowApprovalCardTarget      = (*kbBorrowService)(nil)
 	_ GrantExpirySettler            = (*kbBorrowService)(nil)
 	_ DocWorkflowWiringTarget       = (*documentWorkflowService)(nil)
@@ -310,7 +322,10 @@ func NewTenantMemberServiceForContainer(
 	tokenRepo interfaces.AuthTokenRepository,
 	tenantRepo interfaces.TenantRepository,
 ) (interfaces.TenantMemberService, MemberOfficeChangeTarget) {
-	svc := &tenantMemberService{repo: repo, audit: audit, userRepo: userRepo, tokenRepo: tokenRepo, rootRepo: tenantRepo}
+	svc := &tenantMemberService{
+		repo: repo, audit: audit, userRepo: userRepo, tokenRepo: tokenRepo,
+		rootRepo: tenantRepo, tenants: tenantRepo,
+	}
 	return svc, svc
 }
 
@@ -331,6 +346,28 @@ func NewDingTalkDirectorySyncForContainer(db *gorm.DB, directory DingTalkDirecto
 	provisioner UserProvisioner, sink DirectoryChangeSink,
 ) (DirectorySyncer, DirectoryOfficeChangeTarget) {
 	svc := newDingTalkDirectorySync(db, directory, provisioner, sink)
+	return svc, svc
+}
+
+// NewOfficeBrandServiceWiredForContainer 同时提供具体服务与通知注入窄接口。
+func NewOfficeBrandServiceWiredForContainer(
+	tenants interfaces.TenantRepository,
+	members interfaces.TenantMemberService,
+	files interfaces.FileService,
+	catalog interfaces.ResourceCatalog,
+	audit interfaces.AuditLogService,
+) (*OfficeBrandService, BrandOfficeChangeTarget) {
+	svc := NewOfficeBrandServiceForContainer(tenants, members, files, catalog, audit)
+	return svc, svc
+}
+
+// NewOfficeAISeatServiceWiredForContainer 同时提供具体服务与通知注入窄接口。
+func NewOfficeAISeatServiceWiredForContainer(
+	db *gorm.DB,
+	scope *OfficeCollaborationService,
+	audit interfaces.AuditLogService,
+) (*OfficeAISeatService, AISeatOfficeChangeTarget) {
+	svc := NewOfficeAISeatServiceForContainer(db, scope, audit)
 	return svc, svc
 }
 

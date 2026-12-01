@@ -35,14 +35,15 @@ func IsValidJobCategory(category JobCategory) bool {
 // 根租户使用 Brand* 字段；部门子租户使用 Zone* 字段。两套字段共存是为了
 // 后续扩展时不必再改列，读写时仍由服务层按租户类型校验白名单。
 type TenantOfficeConfig struct {
-	BrandLogoURL string `json:"brand_logo_url,omitempty"`
-	BrandSlogan  string `json:"brand_slogan,omitempty"`
-	AccentColor  string `json:"accent_color,omitempty"`
-	ThemePreset  string `json:"theme_preset,omitempty"`
-	ZoneColor    string `json:"zone_color,omitempty"`
-	FloorNo      int    `json:"floor_no,omitempty"`
-	SortOrder    int    `json:"sort_order,omitempty"`
-	ZoneStyle    string `json:"zone_style,omitempty"`
+	BrandLogoURL  string `json:"brand_logo_url,omitempty"`
+	BrandSlogan   string `json:"brand_slogan,omitempty"`
+	AccentColor   string `json:"accent_color,omitempty"`
+	ThemePreset   string `json:"theme_preset,omitempty"`
+	BrandLogoFile string `json:"brand_logo_file,omitempty"`
+	ZoneColor     string `json:"zone_color,omitempty"`
+	FloorNo       int    `json:"floor_no,omitempty"`
+	SortOrder     int    `json:"sort_order,omitempty"`
+	ZoneStyle     string `json:"zone_style,omitempty"`
 }
 
 // OfficeCompanyBrand 是态势快照中的公司品牌白名单 DTO。
@@ -52,6 +53,34 @@ type OfficeCompanyBrand struct {
 	Slogan      string `json:"slogan,omitempty"`
 	AccentColor string `json:"accent_color,omitempty"`
 	ThemePreset string `json:"theme_preset,omitempty"`
+}
+
+// OfficeBrandUpdate 是公司品牌配置写入契约；nil 表示保持原值。
+type OfficeBrandUpdate struct {
+	Name        *string `json:"name"`
+	Slogan      *string `json:"slogan"`
+	AccentColor *string `json:"accent_color"`
+	ThemePreset *string `json:"theme_preset"`
+}
+
+// OfficeAISeatCandidate 是部门 AI 工位管理面可见的白名单候选项。
+type OfficeAISeatCandidate struct {
+	ID                string `json:"id"`
+	Name              string `json:"name"`
+	OfficeSeatEnabled bool   `json:"office_seat_enabled"`
+	Enabled           bool   `json:"enabled,omitempty"`
+}
+
+// OfficeAISeatOptions 返回目标部门可选的共享智能体与定时自动化。
+type OfficeAISeatOptions struct {
+	Agents      []OfficeAISeatCandidate `json:"agents"`
+	Automations []OfficeAISeatCandidate `json:"automations"`
+}
+
+// OfficeAISeatUpdate 是 AI 工位勾选写入契约。
+type OfficeAISeatUpdate struct {
+	AgentIDs      []string `json:"agent_ids"`
+	AutomationIDs []string `json:"automation_ids"`
 }
 
 // OfficeZoneRef 是一个活跃部门分区（或总部专区）的白名单 DTO。

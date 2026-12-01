@@ -1254,6 +1254,22 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Invoke(func(svc *service.OfficeCollaborationService, reader *service.OfficeAISeatReaderDB) {
 		svc.WithOfficeAISeatReader(reader)
 	}))
+	// 任务185/A96：公司品牌与部门 AI 工位管理面。
+	must(container.Provide(service.NewOfficeBrandServiceWiredForContainer))
+	must(container.Provide(service.NewOfficeAISeatServiceWiredForContainer))
+	must(container.Provide(func(
+		brand *service.OfficeBrandService, aiSeats *service.OfficeAISeatService,
+	) *handler.OfficeConfigHandler {
+		return handler.NewOfficeConfigHandler(brand, aiSeats)
+	}))
+	must(container.Invoke(func(
+		brand service.BrandOfficeChangeTarget,
+		aiSeats service.AISeatOfficeChangeTarget,
+		presence *service.TeamPresenceAggregator,
+	) {
+		brand.SetOrgChangeNotifier(presence)
+		aiSeats.SetOrgChangeNotifier(presence)
+	}))
 	must(container.Provide(func(
 		svc *service.OfficeCollaborationService, presence *service.TeamPresenceAggregator,
 	) *handler.OfficeCollaborationHandler {

@@ -741,6 +741,9 @@ export default {
         'department.disabled': '停用部門',
         'department.enabled': '恢復部門',
         'department.updated': '更新部門',
+        'member.profile_updated': "成員職位已更新",
+        'office.brand_updated': "公司品牌已更新",
+        'office.ai_seat_updated': "AI 工位設定已更新",
         'department.manager_set': '指定部門管理者',
         'department.manager_unset': '移除部門管理者',
         'security.agent_tool_whitelist': '更新智能體工具白名單',
@@ -10506,12 +10509,91 @@ export default {
     selfReviewHint: '你是本文件作者，審批需由其他管理員完成',
   },
   officeCollaboration: {
-    title: '數位員工辦公室',
+    config:       {
+        "title": "辦公室配置",
+        "save": "儲存",
+        "saveFailed": "儲存失敗，請重試",
+        "loadFailed": "載入設定失敗，請重試",
+        "brand": {
+          "tab": "公司 3D 品牌",
+          "name": "公司名稱",
+          "slogan": "公司標語",
+          "accent": "企業主色",
+          "theme": "主題預設",
+          "logo": "公司 Logo",
+          "logoPreview": "公司 Logo 預覽",
+          "upload": "上傳 Logo",
+          "logoHint": "僅支援 PNG / JPG / WebP 點陣圖，不超過 2MB；不支援 SVG。",
+          "logoLoadFailed": "Logo 載入失敗，請重試",
+          "logoUploaded": "Logo 已上傳",
+          "logoUploadFailed": "Logo 上傳失敗",
+          "saved": "公司品牌已儲存",
+          "themes": {
+            "modern_blue": "現代藍",
+            "warm_wood": "暖木",
+            "slate_minimal": "極簡石板灰"
+          }
+        },
+        "seats": {
+          "tab": "AI 數位員工工位",
+          "department": "選擇部門",
+          "chooseDepartment": "請選擇要設定的部門",
+          "privateForbidden": "僅允許本部門共享智能體與已啟用的定時自動化，嚴禁上架 private 個人智能體。",
+          "count": "已選 {count} / {max} 個工位",
+          "agents": "共享智能體",
+          "automations": "定時自動化",
+          "noAgents": "暫無可入駐的共享智能體",
+          "noAutomations": "暫無可入駐的定時自動化",
+          "limitReached": "單一部門最多設定 8 個 AI 數位員工工位",
+          "saved": "AI 數位員工工位已儲存"
+        },
+        "space": {
+          "edit": "編輯部門與空間",
+          "name": "部門名稱",
+          "color": "分區顏色",
+          "floor": "所在樓層（1–20）",
+          "sortOrder": "排序值",
+          "saved": "部門空間已儲存"
+        },
+        "members": {
+          "title": "員工職位與固定工位",
+          "hint": "公司管理員可編輯全公司成員；部門管理員僅可編輯目前部門活躍成員。一般員工不可見。",
+          "profile": "職位 / 工位",
+          "jobTitle": "職位稱謂",
+          "seatIndex": "固定工位號",
+          "saved": "成員職位已儲存",
+          "categories": {
+            "engineering": "研發",
+            "product": "產品",
+            "design": "設計",
+            "ops": "營運",
+            "sales": "市場銷售",
+            "finance_hr": "財務與人力",
+            "executive": "管理",
+            "general": "通用"
+          }
+        },
+        "validation": {
+          "sloganTooLong": "公司標語不能超過 48 字",
+          "invalidAccent": "主色必須為 6 位 Hex 色值，如 #0052D9",
+          "invalidTheme": "請選擇有效的主題預設",
+          "invalidName": "部門名稱不能為空且不能超過 64 字",
+          "invalidZoneColor": "分區顏色必須為 6 位 Hex 色值",
+          "invalidFloor": "樓層必須為 1 到 20 的整數",
+          "invalidSortOrder": "排序值必須為非負整數",
+          "invalidJobTitle": "職位稱謂不能超過 64 字",
+          "invalidJobCategory": "請選擇有效的職位大類",
+          "invalidSeatIndex": "固定工位號必須為 0 到 999 的整數",
+          "invalidLogoType": "Logo 僅支援 PNG、JPG 或 WebP 點陣圖，不支援 SVG",
+          "logoTooLarge": "Logo 檔案不能超過 2MB"
+        }
+      },    title: '數位員工辦公室',
     loading: '正在載入辦公室…',
     retry: '重試',
     degradedNotice: '目前裝置不支援 3D 算繪，已自動切換為 2D 平面圖（資料與操作完全一致）',
     retryWebGL: '重試 3D',
     hud: {
+      open: "辦公室配置",
       title: '風帆數位辦公室',
       workingCount: '{total} 位員工 · {working} 位工作中',
       scopeCompany: '全公司',

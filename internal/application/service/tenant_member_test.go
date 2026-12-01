@@ -29,12 +29,13 @@ type fakeTenantMemberRepo struct {
 	nextID uint64
 	// failGet, failHasAny etc. let tests inject transient errors on the
 	// matching method to exercise error paths.
-	failGet         error
-	failHasAny      error
-	failCountOwners error
-	failUpdateRole  error
-	failSoftDelete  error
-	failCreate      error
+	failGet           error
+	failHasAny        error
+	failCountOwners   error
+	failUpdateRole    error
+	failUpdateProfile error
+	failSoftDelete    error
+	failCreate        error
 }
 
 func newFakeRepo() *fakeTenantMemberRepo { return &fakeTenantMemberRepo{} }
@@ -147,6 +148,28 @@ func (r *fakeTenantMemberRepo) UpdateRole(ctx context.Context, userID string, te
 		}
 	}
 	return errors.New("not found")
+}
+
+func (r *fakeTenantMemberRepo) UpdateProfile(ctx context.Context, userID string, tenantID uint64, updates map[string]any) error {
+	if r.failUpdateProfile != nil {
+		return r.failUpdateProfile
+	}
+	for _, e := range r.rows {
+		if e.UserID == userID && e.TenantID == tenantID && !e.DeletedAt.Valid &&
+			e.Status == types.TenantMemberStatusActive {
+			if value, ok := updates["job_title"]; ok {
+				e.JobTitle = value.(string)
+			}
+			if value, ok := updates["job_category"]; ok {
+				e.JobCategory = value.(types.JobCategory)
+			}
+			if value, ok := updates["seat_index"]; ok {
+				e.SeatIndex = value.(int)
+			}
+			return nil
+		}
+	}
+	return gorm.ErrRecordNotFound
 }
 
 func (r *fakeTenantMemberRepo) SoftDelete(ctx context.Context, userID string, tenantID uint64) error {
