@@ -1,0 +1,462 @@
+/**
+ * 任务182/A93（design D7 第 3 条）：工位上的动态 CanvasTexture 显示器看板。
+ *
+ * 参考图里每台超宽屏都在放不同的东西：有人在跑工作看板（深海蓝底 + 大字状态），
+ * 有人空闲在放咖啡/雨声钢琴/拼图这类轻松卡片。我们把这套「屏幕内容」做成
+ * 每台显示器一张独立 HTMLCanvasElement -> THREE.CanvasTexture：
+ *
+ *   - 工作态 / 待验收 / 待确认批示：深海蓝渐变卡片，上方大字状态短标题，
+ *     下方脱敏主题摘要（服务端已截断到 48 字），右上角按需挂琥珀角标；
+ *   - 空闲态：按管理员配置渲染「趣味休息屏保」（雨声钢琴 / 手冲咖啡 / 拼图）
+ *     或「商务简约待机」（深海蓝时钟 + 待命中）。**纯内置矢量绘制，零采集**；
+ *
+ * **重绘节流是这条设计的核心**：CanvasTexture 每帧上传 GPU 会把核显打满。
+ * 因此只在三种时机置 needsUpdate：
+ *   ① 员工状态 / 主题摘要 / 批示计数变了；
+ *   ② 屏保风格切换了；
+ *   ③ 空闲屏保的低频节拍（默认 20s 一次，只为走时钟/轮换画面）。
+ * 工作中的人屏幕内容其实是静止的，一秒都不用重画。
+ */
+import * as THREE from 'three'
+
+import type { OfficePresenceStatus } from '@/api/officeCollaboration'
+import {
+  funScreenFor,
+  monitorBaseColor,
+  statusTone,
+  type ScreenSaverStyle,
+  type StatusTone,
+} from './officeSceneModel'
+
+/** 看板画布尺寸（2:1，贴合参考图里的超宽屏比例）。 */
+export const MONITOR_CANVAS_WIDTH = 512
+export const MONITOR_CANVAS_HEIGHT = 256
+
+/** 空闲屏保的低频刷新间隔（毫秒）。 */
+export const IDLE_SAVER_TICK_MS = 20000
+
+/** 一位员工在屏幕上的全部内容输入。 */
+export interface MonitorScreenState {
+  userId: string
+  userName: string
+  status: OfficePresenceStatus
+  screenBadge: string
+  topicLabel: string
+  pendingDirectiveCount: number
+  /** 待确认批示刚送达时置为 true，屏保翻绿反馈也在这一位。 */
+  acknowledged?: boolean
+}
+
+/** 一台显示器的句柄。 */
+export interface MonitorScreen {
+  texture: THREE.CanvasTexture
+  canvas: HTMLCanvasElement
+  /** 该屏幕当前对应的员工 ID（供拾取反查）。 */
+  userId: string
+  /** 状态变化时调用；内容指纹没变则内部直接返回，不重绘。 */
+  refresh: (next: MonitorScreenState) => void
+  /** 屏保风格切换（管理员「趣味 / 商务」一键切换时调用）。 */
+  setStyle: (style: ScreenSaverStyle) => void
+  /** 低频节拍（只在空闲态真正重绘）。 */
+  tick: (now: number) => void
+  dispose: () => void
+}
+
+/** 屏幕文案的取词器：由调用方注入 i18n 函数，保持本文件无 vue 依赖。 */
+export interface MonitorTextProvider {
+  badgeFor: (status: OfficePresenceStatus) => string
+  /** 趣味屏保标题：rain_piano / pour_over / jigsaw。 */
+  funScreenTitle: (kind: string) => string
+  /** 趣味屏保副标题。 */
+  funScreenSubtitle: (kind: string) => string
+  idleStandby: string
+  idleFriendly: string
+  pendingDirective: string
+  acknowledged: string
+  /** 「工作中」的人没主题时用的兜底摘要。 */
+  workingFallback: string
+}
+
+const COLORS = {
+  deepBlueTop: '#13476f',
+  deepBlueBottom: '#0b2b46',
+  deepViolet: '#2a2b5e',
+  text: '#f2f6fa',
+  textMuted: '#a8c4d8',
+  amber: '#f5a524',
+  amberText: '#241703',
+  green: '#2bb673',
+  idleTop: '#1d3557',
+  idleBottom: '#152a44',
+  // 商务待机不再是近黑：参考图里的空闲屏偏"深蓝玻璃"而不是纯黑，
+  // 纯黑在明亮办公室里像块关机屏幕。
+  businessTop: '#1b2b3d',
+  businessBottom: '#101c29',
+}
+
+/** 圆角矩形路径（Canvas2D 没有内置 roundRect 的兼容写法）。 */
+function roundRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+) {
+  const radius = Math.min(r, w / 2, h / 2)
+  ctx.beginPath()
+  ctx.moveTo(x + radius, y)
+  ctx.lineTo(x + w - radius, y)
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius)
+  ctx.lineTo(x + w, y + h - radius)
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h)
+  ctx.lineTo(x + radius, y + h)
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius)
+  ctx.lineTo(x, y + radius)
+  ctx.quadraticCurveTo(x, y, x + radius, y)
+  ctx.closePath()
+}
+
+/** 文本截断：按可用宽度二分，末尾加省略号。 */
+function fitText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
+  if (ctx.measureText(text).width <= maxWidth) return text
+  let low = 0
+  let high = text.length
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2)
+    if (ctx.measureText(`${text.slice(0, mid)}…`).width <= maxWidth) low = mid
+    else high = mid - 1
+  }
+  return low > 0 ? `${text.slice(0, low)}…` : ''
+}
+
+/**
+ * 画趣味休息屏保。三种卡片共用 512×256 的画布：
+ *   雨声钢琴 —— 斜向雨丝 + 一排琴键；
+ *   手冲咖啡 —— 杯口俯视 + 手冲壶的水流曲线；
+ *   拼图       —— 4×2 拼图块，其中一块高亮。
+ */
+function drawFunScreen(
+  ctx: CanvasRenderingContext2D,
+  kind: string,
+  width: number,
+  height: number,
+  tick: number,
+) {
+  const gradient = ctx.createLinearGradient(0, 0, width, height)
+  gradient.addColorStop(0, COLORS.idleTop)
+  gradient.addColorStop(1, COLORS.idleBottom)
+  ctx.fillStyle = gradient
+  ctx.fillRect(0, 0, width, height)
+
+  if (kind === 'rain_piano') {
+    // 雨丝：相位随 tick 缓慢平移，形成"在下雨"的低频动感。
+    ctx.strokeStyle = 'rgba(180,214,240,0.55)'
+    ctx.lineWidth = 2
+    const offset = (tick % 40) / 40
+    for (let i = 0; i < 26; i += 1) {
+      const x = ((i * 37) % width) + offset * 20
+      const y = ((i * 61) % height) + offset * 24
+      ctx.beginPath()
+      ctx.moveTo(x, y)
+      ctx.lineTo(x + 6, y + 18)
+      ctx.stroke()
+    }
+    // 琴键：白键 + 黑键
+    const keyTop = height - 74
+    ctx.fillStyle = '#f4f7fa'
+    for (let i = 0; i < 14; i += 1) {
+      const kw = width / 14
+      ctx.fillRect(i * kw + 2, keyTop, kw - 4, 56)
+    }
+    ctx.fillStyle = '#1b2430'
+    for (let i = 0; i < 14; i += 1) {
+      if ([2, 6, 9, 13].includes(i % 14)) continue
+      const kw = width / 14
+      ctx.fillRect(i * kw + kw * 0.62, keyTop, kw * 0.4, 34)
+    }
+    return
+  }
+
+  if (kind === 'pour_over') {
+    // 杯口俯视：同心圆 + 咖啡液面
+    const cx = width * 0.52
+    const cy = height * 0.56
+    ctx.fillStyle = '#e8ded2'
+    ctx.beginPath()
+    ctx.arc(cx, cy, 62, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = '#6f4a2f'
+    ctx.beginPath()
+    ctx.arc(cx, cy, 50, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = 'rgba(255,255,255,0.16)'
+    ctx.beginPath()
+    ctx.arc(cx - 14, cy - 16, 18, 0, Math.PI * 2)
+    ctx.fill()
+    // 手冲壶的水流：随 tick 轻微摆动
+    const sway = Math.sin(tick / 12) * 5
+    ctx.strokeStyle = 'rgba(214,232,245,0.75)'
+    ctx.lineWidth = 3
+    ctx.beginPath()
+    ctx.moveTo(cx + 74, height * 0.1)
+    ctx.bezierCurveTo(cx + 60 + sway, height * 0.28, cx + 22, height * 0.34, cx + 6, cy - 34)
+    ctx.stroke()
+    return
+  }
+
+  // jigsaw：4×2 拼图块，一块提亮表示"正在拼"
+  const cols = 4
+  const rows = 2
+  const gap = 8
+  const boardW = width * 0.66
+  const boardH = height * 0.62
+  const originX = (width - boardW) / 2
+  const originY = (height - boardH) / 2 - 6
+  const cellW = boardW / cols
+  const cellH = boardH / rows
+  const highlight = tick % (cols * rows)
+  for (let r = 0; r < rows; r += 1) {
+    for (let c = 0; c < cols; c += 1) {
+      const index = r * cols + c
+      ctx.fillStyle = index === highlight ? '#8fd3ff' : 'rgba(200,224,240,0.55)'
+      roundRectPath(
+        ctx,
+        originX + c * cellW + gap / 2,
+        originY + r * cellH + gap / 2,
+        cellW - gap,
+        cellH - gap,
+        10,
+      )
+      ctx.fill()
+    }
+  }
+}
+
+/** 画商务简约待机屏保：深海蓝底 + 大时钟 + 待命中。 */
+function drawBusinessScreen(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  now: Date,
+  text: MonitorTextProvider,
+) {
+  const gradient = ctx.createLinearGradient(0, 0, width, height)
+  gradient.addColorStop(0, COLORS.businessTop)
+  gradient.addColorStop(1, COLORS.businessBottom)
+  ctx.fillStyle = gradient
+  ctx.fillRect(0, 0, width, height)
+
+  const hh = String(now.getHours()).padStart(2, '0')
+  const mm = String(now.getMinutes()).padStart(2, '0')
+  ctx.fillStyle = COLORS.text
+  ctx.font = '600 84px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(`${hh}:${mm}`, width / 2, height / 2 - 8)
+
+  ctx.font = '500 24px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
+  ctx.fillStyle = COLORS.textMuted
+  ctx.fillText(text.idleStandby, width / 2, height / 2 + 62)
+}
+
+/**
+ * 画工作看板。
+ *
+ * 版式固定：左上小头像圆点 + 姓名，正中大字状态短标题，下方脱敏摘要，
+ * 右上角按需挂琥珀「待确认批示」角标。深海蓝到深蓝紫的渐变对应 design D5
+ * 的「工作中/待验收态高亮」。
+ */
+function drawWorkingScreen(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  state: MonitorScreenState,
+  tone: StatusTone,
+  text: MonitorTextProvider,
+) {
+  const gradient = ctx.createLinearGradient(0, 0, width, height)
+  if (tone === 'blocked') {
+    gradient.addColorStop(0, '#4a1a26')
+    gradient.addColorStop(1, '#2a0f18')
+  } else if (tone === 'pending_directive') {
+    // 待确认批示：底色略偏紫，与琥珀角标形成对比同时保持深海蓝家族。
+    gradient.addColorStop(0, COLORS.deepBlueTop)
+    gradient.addColorStop(1, COLORS.deepViolet)
+  } else {
+    gradient.addColorStop(0, COLORS.deepBlueTop)
+    gradient.addColorStop(1, COLORS.deepBlueBottom)
+  }
+  ctx.fillStyle = gradient
+  ctx.fillRect(0, 0, width, height)
+
+  // 顶部细亮线：给屏幕一点"发光边缘"的层次。
+  ctx.fillStyle = 'rgba(255,255,255,0.09)'
+  ctx.fillRect(0, 0, width, 3)
+
+  // 姓名（左上）
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'alphabetic'
+  ctx.fillStyle = COLORS.textMuted
+  ctx.font = '500 22px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
+  const name = fitText(ctx, state.userName || state.userId, width * 0.55)
+  ctx.fillText(name, 26, 44)
+
+  // 状态大字（参考图里那行「正在起草」/「待验收」）
+  const badge = state.screenBadge || text.badgeFor(state.status)
+  ctx.fillStyle = COLORS.text
+  ctx.font = '700 52px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
+  ctx.fillText(fitText(ctx, badge, width - 60), 26, height * 0.55)
+
+  // 脱敏摘要（服务端已截断，前端再按像素宽度兜一层）
+  ctx.fillStyle = COLORS.textMuted
+  ctx.font = '400 22px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
+  const topic = state.topicLabel || text.workingFallback
+  ctx.fillText(fitText(ctx, topic, width - 60), 26, height * 0.78)
+
+  // 左下进度条：纯装饰但能给"在推进"的感觉，长度按状态固定不跳动。
+  ctx.fillStyle = 'rgba(255,255,255,0.14)'
+  roundRectPath(ctx, 26, height - 26, width - 52, 6, 3)
+  ctx.fill()
+  ctx.fillStyle = tone === 'blocked' ? '#e5484d' : '#4fc3f7'
+  roundRectPath(ctx, 26, height - 26, (width - 52) * 0.62, 6, 3)
+  ctx.fill()
+
+  // 右上角琥珀角标：待确认批示 / 已反馈
+  const showBadge = state.pendingDirectiveCount > 0
+  if (showBadge) {
+    const label = state.acknowledged ? text.acknowledged : text.pendingDirective
+    ctx.font = '600 20px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
+    const textWidth = ctx.measureText(label).width
+    const badgeW = textWidth + 34
+    const badgeH = 38
+    ctx.fillStyle = state.acknowledged ? COLORS.green : COLORS.amber
+    roundRectPath(ctx, width - badgeW - 20, 18, badgeW, badgeH, badgeH / 2)
+    ctx.fill()
+    ctx.fillStyle = state.acknowledged ? '#05230f' : COLORS.amberText
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(label, width - badgeW / 2 - 20, 18 + badgeH / 2 + 1)
+  }
+}
+
+/**
+ * 创建一台显示器的屏幕渲染器。
+ *
+ * 注意 canvas 用 **offscreen 语义**：它从不插进 DOM，只作为 CanvasTexture 的源。
+ * 这样即使 24 台同屏也没有 24 个 DOM 节点参与布局。
+ */
+export function createMonitorScreen(
+  state: MonitorScreenState,
+  style: ScreenSaverStyle,
+  text: MonitorTextProvider,
+): MonitorScreen {
+  const canvas = document.createElement('canvas')
+  canvas.width = MONITOR_CANVAS_WIDTH
+  canvas.height = MONITOR_CANVAS_HEIGHT
+  const ctx = canvas.getContext('2d')
+
+  const texture = new THREE.CanvasTexture(canvas)
+  texture.colorSpace = THREE.SRGBColorSpace
+  // 屏幕是斜看的，开各向异性会让摘要文字在斜角下糊掉，反而更省心直接关掉。
+  texture.anisotropy = 1
+  texture.minFilter = THREE.LinearFilter
+  texture.magFilter = THREE.LinearFilter
+  texture.generateMipmaps = false
+
+  let current = state
+  let currentStyle = style
+  let lastDrawAt = 0
+  /** 上一帧的「内容指纹」：只有它变了才需要真正重绘。 */
+  let lastFingerprint = ''
+
+  function fingerprintOf(next: MonitorScreenState): string {
+    return [
+      next.userId,
+      next.userName,
+      next.status,
+      next.screenBadge,
+      next.topicLabel,
+      next.pendingDirectiveCount,
+      next.acknowledged ? '1' : '0',
+      currentStyle,
+    ].join('|')
+  }
+
+  function draw(nowMs: number) {
+    if (!ctx) return
+    lastDrawAt = nowMs
+    const tone = statusTone(current)
+    const idle = tone === 'idle'
+    ctx.clearRect(0, 0, canvas.width, canvas.height)
+
+    if (idle) {
+      if (currentStyle === 'business') {
+        drawBusinessScreen(ctx, canvas.width, canvas.height, new Date(nowMs), text)
+      } else {
+        const kind = funScreenFor(current.userId, Math.floor(nowMs / 1000))
+        drawFunScreen(ctx, kind, canvas.width, canvas.height, Math.floor(nowMs / 1000))
+      }
+      // 空闲态的姓名与提示压在最上层：即使屏保是插画也要看清是谁的工位。
+      ctx.textAlign = 'left'
+      ctx.textBaseline = 'alphabetic'
+      ctx.fillStyle = 'rgba(240,247,252,0.92)'
+      ctx.font = '600 22px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
+      ctx.fillText(fitText(ctx, current.userName || current.userId, canvas.width * 0.7), 26, 42)
+      if (current.pendingDirectiveCount > 0) {
+        // 人在空闲但有待确认批示：角标照样要挂（这是最容易漏看的组合）。
+        drawWorkingScreen(ctx, canvas.width, canvas.height, current, tone, text)
+      }
+    } else {
+      drawWorkingScreen(ctx, canvas.width, canvas.height, current, tone, text)
+    }
+
+    texture.needsUpdate = true
+    lastFingerprint = fingerprintOf(current)
+  }
+
+  // 首帧立刻画出来（不等到第一个 tick）。
+  draw(performance.now())
+
+  return {
+    texture,
+    canvas,
+    get userId() {
+      return current.userId
+    },
+    refresh(next: MonitorScreenState) {
+      const fingerprint = fingerprintOf(next)
+      current = next
+      // 指纹没变就是纯浪费：直接返回，不触发 GPU 上传。
+      if (fingerprint === lastFingerprint) return
+      draw(performance.now())
+    },
+    setStyle(next: ScreenSaverStyle) {
+      if (next === currentStyle) return
+      currentStyle = next
+      // 风格是渲染器级配置：无条件重画一次，让空闲屏保立刻换成新风格。
+      draw(performance.now())
+    },
+    tick(now: number) {
+      // 低频节拍：
+      //   - 空闲态：屏保有动效（雨丝相位/拼图高亮/时钟分钟），按 IDLE_SAVER_TICK_MS 重画；
+      //   - 非空闲：屏幕是静态看板，永远不重画。
+      const tone = statusTone(current)
+      const idle = tone === 'idle' || current.status === 'idle'
+      if (!idle) return
+      if (now - lastDrawAt < IDLE_SAVER_TICK_MS) return
+      draw(now)
+    },
+    dispose() {
+      texture.dispose()
+      // 主动断开 canvas 引用，帮助 GC 在长会话里回收内存。
+      canvas.width = 1
+      canvas.height = 1
+    },
+  }
+}
+
+/** 屏保风格变化时批量切换（避免每台屏幕各自判断）。 */
+export function applyScreenSaverStyle(screens: MonitorScreen[], style: ScreenSaverStyle): void {
+  for (const screen of screens) screen.setStyle(style)
+}

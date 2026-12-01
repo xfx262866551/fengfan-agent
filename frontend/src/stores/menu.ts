@@ -46,6 +46,12 @@ export const useMenuStore = defineStore('menuStore', () => {
     { title: '', titleKey: 'menu.externalDataSources', icon: 'database', path: 'external-data-sources' },
     // 文档工作流（阶段2）：起草/人审/下发，成员与管理员都可见。
     { title: '', titleKey: 'menu.documentWorkflows', icon: 'file', path: 'document-workflows' },
+    // 任务182/183/A93·A94：数字员工办公室（团队视角）。
+    // 仅公司管理员与部门管理员可见；普通员工看不到团队监控入口，
+    // 改由「我的协同与批示」精简视图（菜单项见下方 my-collaboration）承接。
+    { title: '', titleKey: 'menu.office', icon: 'operations', path: 'office' },
+    // 任务183/A94：普通员工的本人协同自查入口（管理员也能用，作为个人视角）。
+    { title: '', titleKey: 'menu.myCollaboration', icon: 'operations', path: 'my-collaboration' },
     // 营销工具组（阶段2）：提示词增强 + 出图。
     { title: '', titleKey: 'menu.marketing', icon: 'image', path: 'marketing' },
     { title: '', titleKey: 'menu.organizations', icon: 'organization', path: 'organizations', requiredCapability: 'organizations' },
@@ -130,6 +136,13 @@ export const useMenuStore = defineStore('menuStore', () => {
       }
       // 任务160/A86：平台健康体检面板仅对公司管理员开放（部门管理员与员工后端 403）。
       if (item.path === 'health' && !authStore.isCompanyAdmin) {
+        return false
+      }
+      // 任务183/A94（R8.3）：数字员工办公室是**团队管理视角**，只对
+      // 公司管理员与部门管理员开放。普通员工在这里必须看不到入口——
+      // 这既是产品口径（员工不该看到同事的实时态势），也避免点进去吃 403。
+      // 后端 `/office/presence` 对员工只返回本人，双保险。
+      if (item.path === 'office' && !authStore.isCompanyAdmin && !authStore.isDepartmentAdmin) {
         return false
       }
       if (!deploymentCapabilities.isSupported(item.requiredCapability)) {

@@ -324,6 +324,10 @@ func (s *OfficeCollaborationService) Presence(
 	}
 
 	// 只保留活跃成员（停用/待审批的不是「在场员工」）。
+	//
+	// 任务182/A93：这里按 **user_id** 去重而不是 (tenant, user)——3D 办公室
+	// 是「一人一工位」，跨部门兼任的人不该占两个座位。原实现用 presenceKey
+	// 去重，公司视图下 admin 因此出现了两个工位（实测 tenant 1 与 12 各一行）。
 	active := make([]*types.TenantMember, 0, len(members))
 	seen := make(map[string]struct{}, len(members))
 	userIDs := make([]string, 0, len(members))
@@ -334,11 +338,10 @@ func (s *OfficeCollaborationService) Presence(
 		if m.Status != types.TenantMemberStatusActive {
 			continue
 		}
-		key := presenceKey(m.TenantID, m.UserID)
-		if _, ok := seen[key]; ok {
+		if _, ok := seen[m.UserID]; ok {
 			continue
 		}
-		seen[key] = struct{}{}
+		seen[m.UserID] = struct{}{}
 		active = append(active, m)
 		userIDs = append(userIDs, m.UserID)
 	}

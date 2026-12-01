@@ -125,6 +125,14 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (!id.includes('node_modules')) return
+          // 任务182/A93：three 与它的 examples（OrbitControls 等）必须落在独立
+          // 异步 chunk。它们在依赖图里只被 /platform/office 的懒加载组件引用，
+          // 所以这个 chunk 不会进入主入口/登录/对话首屏的 module graph。
+          // 单独命名而非与 vendor 混排：一是构建产物可直接核验「主包 0 引入」，
+          // 二是 3D 场景卸载后该 chunk 可被独立缓存/淘汰。
+          if (id.includes('node_modules/three/')) {
+            return 'vendor-three'
+          }
           if (id.includes('mermaid') || id.includes('/dagre') || id.includes('cytoscape')) {
             return 'vendor-mermaid'
           }

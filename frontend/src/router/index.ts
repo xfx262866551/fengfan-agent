@@ -197,6 +197,24 @@ const router = createRouter({
           meta: { requiresInit: true, requiresAuth: true }
         },
         {
+          // 任务182/A93（design D7）：数字员工办公室。
+          // **three 只存在于这条路由的异步 chunk 里**：路由组件本身 lazy，
+          // 组件内部再 await import() 场景模块，主入口/登录/对话首屏零 3D 依赖。
+          // 角色收敛由侧栏菜单（普通员工无入口）+ 后端 RBAC 双重保证。
+          path: "office",
+          name: "officeCollaboration",
+          component: () => import("../views/platform/OfficeCollaborationView.vue"),
+          meta: { requiresInit: true, requiresAuth: true }
+        },
+        {
+          // 任务183/A94（R8.3）：普通员工的「我的协同与批示」精简视图。
+          // 只呈现本人数据，因此不加角色门槛（管理员也可以用个人视角）。
+          path: "my-collaboration",
+          name: "myCollaboration",
+          component: () => import("../views/platform/MyCollaborationView.vue"),
+          meta: { requiresInit: true, requiresAuth: true }
+        },
+        {
           // 外部数据源管理（阶段3）：客户 OA 库只读接入。
           // 后端全部端点要求 Admin，这里只做前端入口。
           path: "external-data-sources",

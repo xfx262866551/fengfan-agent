@@ -1,0 +1,570 @@
+/**
+ * 任务182/A93（design D7 第 2 条）：网格工位与静态家具合批。
+ *
+ * 参考图里每个工位是：浅木色桌面 + 桌腿 + 超宽显示器 + 键盘 + 鼠标
+ * + 记事本 + 人体工学转椅。8 个工位看着简单，但如果每个工位 8 个 mesh，
+ * 24 工位就是 192 个 draw call，核显上交互会掉帧。
+ *
+ * 所以：**凡是形状相同的静态家具全部走 InstancedMesh 合批**——
+ * 桌面、桌腿、键盘、鼠标、记事本、椅面、椅背、椅轮各一批，
+ * 每批一次 draw call。只有两块是逐工位独立的：
+ *   1) 显示器屏幕（每台一张 CanvasTexture，必须独立）；
+ *   2) 3D 小人（造型/配色逐人不同）。
+ *
+ * 布局：每排 4 工位（design D7「每排 4–6」取下限——参考图里就是 4 列），
+ * 排间距 2.9m、列间距 3.1m，两排之间留出过道。
+ */
+import * as THREE from 'three'
+
+import { workstationSlot, type AvatarSkin } from './officeSceneModel'
+import { buildOfficeAvatar, type OfficeAvatar } from './AvatarBuilder'
+import { createMonitorScreen, type MonitorScreen, type MonitorScreenState, type MonitorTextProvider } from './MonitorScreenRenderer'
+import type { ScreenSaverStyle } from './officeSceneModel'
+
+/** 工位间距（米）。参考图里工位排得很密，桌与桌之间只留窄过道。 */
+const SPACING_X = 2.75
+const SPACING_Z = 2.7
+
+/** 桌面尺寸。 */
+const DESK_WIDTH = 2.3
+const DESK_DEPTH = 1.05
+const DESK_HEIGHT = 0.74
+
+/** 该文件创建的每一批 InstancedMesh 的容量上限 = 单视图工位数上限。 */
+const MAX_INSTANCES = 24
+
+/** 工位网格句柄。 */
+export interface OfficeWorkstationGrid {
+  /** 挂到场景的根节点。 */
+  root: THREE.Group
+  /** 每台显示器的屏幕渲染器（供状态刷新、屏保切换、拾取）。 */
+  screens: MonitorScreen[]
+  /** 每台显示器的 mesh（Raycaster 目标）。 */
+  monitors: THREE.Mesh[]
+  /** 当前在场的小人。 */
+  avatars: OfficeAvatar[]
+  /** 每个工位的根节点 + 可拾取对象，用于「查找员工」高亮外框。 */
+  slots: OfficeSlot[]
+  /** 逐帧微动（呼吸/敲键盘）。 */
+  animate: (elapsed: number) => void
+  /** 释放。 */
+  dispose: () => void
+}
+
+/** 一个工位的运行时信息。 */
+export interface OfficeSlot {
+  userId: string
+  /** 工位在世界坐标里的中心（相机聚焦用）。 */
+  center: THREE.Vector3
+  /** 高亮外框（查找员工时点亮）。 */
+  highlight: THREE.LineSegments
+  /** 铭牌 Sprite。 */
+  nameplate: THREE.Sprite
+  /** 小人。 */
+  avatar: OfficeAvatar
+  /** 显示器屏幕。 */
+  screen: MonitorScreen
+  /** 该员工当前是否在工作（驱动敲键盘微动）。 */
+  working?: boolean
+}
+
+/**
+ * 在给定 canvas 上画胶囊铭牌：「白色圆角胶囊 + 状态小圆点 + 姓名 / 部门」，
+ * 参考图里每个椅子下方都有一块。
+ *
+ * 用 Sprite 而不是 CSS2DRenderer：Sprite 参与深度排序、随相机缩放，
+ * 而且不需要往 DOM 里塞 24 个绝对定位的 div（那样滚动/缩放会抖）。
+ */
+function drawNameplate(
+  canvas: HTMLCanvasElement,
+  name: string,
+  deptName: string,
+  dotColor: string,
+): void {
+  const width = canvas.width
+  const height = canvas.height
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+  ctx.clearRect(0, 0, width, height)
+
+  // 胶囊底：白底 + 极轻的描边
+  ctx.fillStyle = 'rgba(255,255,255,0.97)'
+  ctx.beginPath()
+  const r = height / 2
+  ctx.moveTo(r, 8)
+  ctx.lineTo(width - r, 8)
+  ctx.quadraticCurveTo(width - 8, 8, width - 8, height / 2)
+  ctx.quadraticCurveTo(width - 8, height - 8, width - r, height - 8)
+  ctx.lineTo(r, height - 8)
+  ctx.quadraticCurveTo(8, height - 8, 8, height / 2)
+  ctx.quadraticCurveTo(8, 8, r, 8)
+  ctx.closePath()
+  ctx.fill()
+  ctx.strokeStyle = 'rgba(0,0,0,0.09)'
+  ctx.lineWidth = 2
+  ctx.stroke()
+
+  // 状态点
+  ctx.fillStyle = dotColor
+  ctx.beginPath()
+  ctx.arc(46, height / 2, 15, 0, Math.PI * 2)
+  ctx.fill()
+
+  // 姓名（主）+ 部门（次）
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'middle'
+  ctx.fillStyle = '#1f2933'
+  ctx.font = '600 42px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
+  const nameText = name || ''
+  const nameWidth = Math.min(ctx.measureText(nameText).width, width - 190)
+  ctx.save()
+  ctx.beginPath()
+  ctx.rect(78, 0, nameWidth + 4, height)
+  ctx.clip()
+  ctx.fillText(nameText, 78, height / 2 - (deptName ? 12 : 0))
+  ctx.restore()
+
+  if (deptName) {
+    ctx.font = '400 26px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
+    ctx.fillStyle = '#6b7785'
+    ctx.save()
+    ctx.beginPath()
+    ctx.rect(78, 0, width - 190, height)
+    ctx.clip()
+    ctx.fillText(deptName, 78, height / 2 + 22)
+    ctx.restore()
+  }
+}
+
+/** 创建一张铭牌贴图。 */
+function createNameplateTexture(
+  name: string,
+  deptName: string,
+  dotColor: string,
+): { texture: THREE.CanvasTexture; aspect: number } {
+  const width = 512
+  const height = 128
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  drawNameplate(canvas, name, deptName, dotColor)
+  const texture = new THREE.CanvasTexture(canvas)
+  texture.colorSpace = THREE.SRGBColorSpace
+  texture.minFilter = THREE.LinearFilter
+  texture.generateMipmaps = false
+  return { texture, aspect: width / height }
+}
+
+/**
+ * 更新铭牌贴图（状态点变色）。
+ *
+ * 直接在同一张 canvas 上重画，不再新建纹理——每次新建都会多占一张
+ * GPU 贴图，状态频繁变化时显存会一路涨上去。
+ */
+function redrawNameplate(
+  sprite: THREE.Sprite,
+  name: string,
+  deptName: string,
+  dotColor: string,
+): void {
+  const canvas = sprite.userData.canvas as HTMLCanvasElement | undefined
+  const texture = sprite.userData.texture as THREE.CanvasTexture | undefined
+  if (!canvas || !texture) return
+  drawNameplate(canvas, name, deptName, dotColor)
+  texture.needsUpdate = true
+}
+
+export interface BuildWorkstationOptions {
+  /** 在场的员工（已按分页裁剪到 ≤24）。 */
+  members: MonitorScreenState[]
+  /** 每人的部门名（铭牌副标题用）。 */
+  deptNameOf: (userId: string) => string
+  /** 状态点颜色（由调用方按 tone 算好）。 */
+  dotColorOf: (userId: string) => string
+  skin: AvatarSkin
+  screenSaver: ScreenSaverStyle
+  monitorText: MonitorTextProvider
+  /** 造型解析：返回 variant + colorIndex。 */
+  variantOf: (userId: string) => { variant: string; colorIndex: number }
+  /** 点击回调（Raycaster 命中时触发，任务183 用）。 */
+  onPick: (userId: string) => void
+}
+
+/**
+ * 建网格工位。
+ *
+ * 注意 all InstancedMesh 的 count 在构建时就是实际工位数，
+ * 而不是 MAX_INSTANCES——多余的实例会被 three 渲染成原点处的一堆垃圾。
+ */
+export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWorkstationGrid {
+  const { members, skin, screenSaver, monitorText, onPick } = options
+  const root = new THREE.Group()
+  root.name = 'workstation-grid'
+
+  const total = members.length
+  const disposables: Array<{ dispose: () => void }> = []
+  const track = <T extends { dispose: () => void }>(resource: T): T => {
+    disposables.push(resource)
+    return resource
+  }
+
+  // ---- 共享材质 ----
+  const deskMaterial = track(
+    new THREE.MeshStandardMaterial({ color: '#f0ede7', roughness: 0.62 }),
+  )
+  const legMaterial = track(
+    new THREE.MeshStandardMaterial({ color: '#8f9aa3', roughness: 0.45, metalness: 0.35 }),
+  )
+  const keyboardMaterial = track(
+    new THREE.MeshStandardMaterial({ color: '#e8eaea', roughness: 0.55 }),
+  )
+  const darkPlasticMaterial = track(
+    new THREE.MeshStandardMaterial({ color: '#2c3238', roughness: 0.5 }),
+  )
+  const chairMaterial = track(
+    new THREE.MeshStandardMaterial({ color: '#3d454e', roughness: 0.75 }),
+  )
+  const chairBaseMaterial = track(
+    new THREE.MeshStandardMaterial({ color: '#b9c0c6', roughness: 0.4, metalness: 0.4 }),
+  )
+  const bezelMaterial = track(
+    new THREE.MeshStandardMaterial({ color: '#20262c', roughness: 0.55 }),
+  )
+  const screenBackMaterial = track(
+    new THREE.MeshStandardMaterial({ color: '#cfd6dc', roughness: 0.6 }),
+  )
+
+  // ---- 共享几何 ----
+  const deskGeometry = track(new THREE.BoxGeometry(DESK_WIDTH, 0.06, DESK_DEPTH))
+  const legGeometry = track(new THREE.BoxGeometry(0.07, DESK_HEIGHT, 0.07))
+  const keyboardGeometry = track(new THREE.BoxGeometry(0.72, 0.018, 0.24))
+  const mouseGeometry = track(new THREE.SphereGeometry(0.045, 10, 8))
+  const padGeometry = track(new THREE.BoxGeometry(0.42, 0.012, 0.3))
+  const monitorHousingGeometry = track(new THREE.BoxGeometry(1.34, 0.62, 0.05))
+  const monitorScreenGeometry = track(new THREE.PlaneGeometry(1.26, 0.56))
+  const monitorStandGeometry = track(new THREE.CylinderGeometry(0.035, 0.055, 0.34, 10))
+  const monitorFootGeometry = track(new THREE.BoxGeometry(0.36, 0.02, 0.2))
+  const seatGeometry = track(new THREE.BoxGeometry(0.56, 0.09, 0.52))
+  const backGeometry = track(new THREE.BoxGeometry(0.54, 0.6, 0.08))
+  const wheelGeometry = track(new THREE.SphereGeometry(0.05, 8, 6))
+
+  /**
+   * 一次性把一批静态家具塞进 InstancedMesh。
+   *
+   * transforms 是每个实例的 [x, y, z, rotationY?]，构建完成后
+   * instanceMatrix 设为静态（three 默认 StaticDrawUsage，无需额外处理）。
+   */
+  function makeInstanced(
+    geometry: THREE.BufferGeometry,
+    material: THREE.Material,
+    transforms: Array<{ x: number; y: number; z: number; ry?: number }>,
+    options?: { castShadow?: boolean; receiveShadow?: boolean },
+  ): THREE.InstancedMesh | null {
+    if (!transforms.length) return null
+    const mesh = new THREE.InstancedMesh(geometry, material, transforms.length)
+    const dummy = new THREE.Object3D()
+    transforms.forEach((t, index) => {
+      dummy.position.set(t.x, t.y, t.z)
+      dummy.rotation.set(0, t.ry ?? 0, 0)
+      dummy.updateMatrix()
+      mesh.setMatrixAt(index, dummy.matrix)
+    })
+    mesh.instanceMatrix.needsUpdate = true
+    mesh.castShadow = options?.castShadow ?? true
+    mesh.receiveShadow = options?.receiveShadow ?? true
+    return mesh
+  }
+
+  // ---- 先把 24 个工位的坐标算出来 ----
+  const slotPositions: Array<{ x: number; z: number }> = []
+  for (let index = 0; index < total; index += 1) {
+    const slot = workstationSlot(index, total)
+    // 让整组工位在房间里居中：按本排实际列数居中，末排不满也不会歪。
+    const rowOffset = (slot.row - (slot.rowCount - 1) / 2) * SPACING_Z
+    const colOffset = (slot.col - (slot.colCount - 1) / 2) * SPACING_X
+    slotPositions.push({
+      x: colOffset,
+      // 工位整体往画面下方（靠近相机一侧）挪，把靠窗柜体与绿植留在画面上半部。
+      z: rowOffset + 1.5,
+    })
+  }
+
+  // 桌子朝向：全部面向窗户（-Z）。参考图里员工是背对我们坐的，
+  // 所以显示器的正面朝 -Z、小人背对相机。这样镜头从 +Z 俯视时
+  // 刚好看到屏幕内容与后脑勺 —— 和参考图一致。
+  const deskTransforms = slotPositions.map((p) => ({ x: p.x, y: DESK_HEIGHT, z: p.z }))
+  const deskMesh = makeInstanced(deskGeometry, deskMaterial, deskTransforms)
+  if (deskMesh) root.add(deskMesh)
+
+  // 桌腿：每个工位 4 条
+  const legTransforms: Array<{ x: number; y: number; z: number }> = []
+  for (const p of slotPositions) {
+    for (const dx of [-DESK_WIDTH / 2 + 0.12, DESK_WIDTH / 2 - 0.12]) {
+      for (const dz of [-DESK_DEPTH / 2 + 0.1, DESK_DEPTH / 2 - 0.1]) {
+        legTransforms.push({ x: p.x + dx, y: DESK_HEIGHT / 2, z: p.z + dz })
+      }
+    }
+  }
+  const legMesh = makeInstanced(legGeometry, legMaterial, legTransforms, { castShadow: false })
+  if (legMesh) root.add(legMesh)
+
+  // 键盘 / 鼠标 / 记事本
+  const keyboardTransforms = slotPositions.map((p) => ({
+    x: p.x - 0.12,
+    y: DESK_HEIGHT + 0.04,
+    z: p.z + 0.3,
+  }))
+  const keyboardMesh = makeInstanced(keyboardGeometry, keyboardMaterial, keyboardTransforms, {
+    castShadow: false,
+  })
+  if (keyboardMesh) root.add(keyboardMesh)
+
+  const mouseTransforms = slotPositions.map((p) => ({
+    x: p.x + 0.42,
+    y: DESK_HEIGHT + 0.06,
+    z: p.z + 0.3,
+  }))
+  const mouseMesh = makeInstanced(mouseGeometry, darkPlasticMaterial, mouseTransforms, {
+    castShadow: false,
+  })
+  if (mouseMesh) root.add(mouseMesh)
+
+  const padTransforms = slotPositions.map((p) => ({
+    x: p.x + 0.72,
+    y: DESK_HEIGHT + 0.035,
+    z: p.z + 0.16,
+    ry: 0.14,
+  }))
+  const padMesh = makeInstanced(padGeometry, keyboardMaterial, padTransforms, { castShadow: false })
+  if (padMesh) root.add(padMesh)
+
+  // 显示器支架与底座
+  const standTransforms = slotPositions.map((p) => ({
+    x: p.x,
+    y: DESK_HEIGHT + 0.17,
+    z: p.z - 0.18,
+  }))
+  const standMesh = makeInstanced(monitorStandGeometry, bezelMaterial, standTransforms, {
+    castShadow: false,
+  })
+  if (standMesh) root.add(standMesh)
+
+  const footTransforms = slotPositions.map((p) => ({
+    x: p.x,
+    y: DESK_HEIGHT + 0.04,
+    z: p.z - 0.18,
+  }))
+  const footMesh = makeInstanced(monitorFootGeometry, bezelMaterial, footTransforms, {
+    castShadow: false,
+  })
+  if (footMesh) root.add(footMesh)
+
+  // 显示器外壳（逐工位但相同形状 → 合批）
+  const housingTransforms = slotPositions.map((p) => ({
+    x: p.x,
+    y: DESK_HEIGHT + 0.62,
+    z: p.z - 0.2,
+  }))
+  const housingMesh = makeInstanced(monitorHousingGeometry, bezelMaterial, housingTransforms)
+  if (housingMesh) root.add(housingMesh)
+
+  // 显示器背面（从背后看不是一片黑）
+  const backTransforms = slotPositions.map((p) => ({
+    x: p.x,
+    y: DESK_HEIGHT + 0.62,
+    z: p.z - 0.23,
+  }))
+  const backMesh = makeInstanced(
+    track(new THREE.BoxGeometry(1.24, 0.54, 0.02)),
+    screenBackMaterial,
+    backTransforms,
+    { castShadow: false },
+  )
+  if (backMesh) root.add(backMesh)
+
+  // 椅子：椅面 + 椅背 + 五爪轮
+  const seatTransforms = slotPositions.map((p) => ({ x: p.x, y: 0.46, z: p.z + 1.0 }))
+  const seatMesh = makeInstanced(seatGeometry, chairMaterial, seatTransforms)
+  if (seatMesh) root.add(seatMesh)
+
+  const chairBackTransforms = slotPositions.map((p) => ({
+    x: p.x,
+    y: 0.83,
+    z: p.z + 1.25,
+  }))
+  const chairBackMesh = makeInstanced(backGeometry, chairMaterial, chairBackTransforms)
+  if (chairBackMesh) root.add(chairBackMesh)
+
+  const wheelTransforms: Array<{ x: number; y: number; z: number }> = []
+  for (const p of slotPositions) {
+    for (let i = 0; i < 5; i += 1) {
+      const angle = (i / 5) * Math.PI * 2
+      wheelTransforms.push({
+        x: p.x + Math.cos(angle) * 0.26,
+        y: 0.055,
+        z: p.z + 1.0 + Math.sin(angle) * 0.26,
+      })
+    }
+  }
+  const wheelMesh = makeInstanced(wheelGeometry, chairBaseMaterial, wheelTransforms, {
+    castShadow: false,
+  })
+  if (wheelMesh) root.add(wheelMesh)
+
+  // 椅子的气压杆
+  const poleTransforms = slotPositions.map((p) => ({ x: p.x, y: 0.25, z: p.z + 1.0 }))
+  const poleMesh = makeInstanced(
+    track(new THREE.CylinderGeometry(0.04, 0.04, 0.42, 8)),
+    chairBaseMaterial,
+    poleTransforms,
+    { castShadow: false },
+  )
+  if (poleMesh) root.add(poleMesh)
+
+  // ---- 逐工位独立对象：屏幕 + 小人 + 铭牌 + 高亮框 ----
+  const screens: MonitorScreen[] = []
+  const monitors: THREE.Mesh[] = []
+  const avatars: OfficeAvatar[] = []
+  const slots: OfficeSlot[] = []
+
+  members.forEach((member, index) => {
+    const position = slotPositions[index]
+    if (!position) return
+
+    // 屏幕：正面朝 +Z（朝向相机，参考图里我们能看到屏幕内容）
+    const screenRenderer = createMonitorScreen(member, screenSaver, monitorText)
+    screens.push(screenRenderer)
+    const screenMesh = new THREE.Mesh(
+      monitorScreenGeometry,
+      track(
+        new THREE.MeshBasicMaterial({
+          map: screenRenderer.texture,
+          toneMapped: false,
+        }),
+      ),
+    )
+    screenMesh.position.set(position.x, DESK_HEIGHT + 0.62, position.z - 0.16)
+    screenMesh.userData.userId = member.userId
+    screenMesh.userData.pickable = 'monitor'
+    // 屏幕材质是 Basic + 自带贴图：不受光照影响，看板颜色才准。
+    screenMesh.name = `monitor-screen-${member.userId}`
+    root.add(screenMesh)
+    monitors.push(screenMesh)
+
+    // 小人：坐在椅子上，背对相机面向窗户。
+    // 略微放大（1.15×）以匹配参考图里"角色占桌面高度一半"的比例。
+    const resolved = options.variantOf(member.userId)
+    const avatar = buildOfficeAvatar(
+      skin,
+      resolved.variant as any,
+      resolved.colorIndex,
+    )
+    avatar.group.position.set(position.x, 0.5, position.z + 0.95)
+    avatar.group.scale.setScalar(1.15)
+    // 面向 -Z（窗户方向）：three 里默认朝 +Z，绕 Y 转 π。
+    avatar.group.rotation.y = Math.PI
+    avatar.group.userData.userId = member.userId
+    avatar.group.userData.pickable = 'avatar'
+    // 让整棵子树的射线拾取都能反查到员工：给每个子 mesh 打标。
+    avatar.group.traverse((child) => {
+      if ((child as THREE.Mesh).isMesh) {
+        child.userData.userId = member.userId
+        child.userData.pickable = 'avatar'
+      }
+    })
+    root.add(avatar.group)
+    avatars.push(avatar)
+
+    // 铭牌：椅子下方，面向相机（Sprite 永远朝相机）
+    const nameplateTexture = createNameplateTexture(
+      member.userName,
+      options.deptNameOf(member.userId),
+      options.dotColorOf(member.userId),
+    )
+    // Sprite 需要自己的纹理副本（不能共用 createNameplateTexture 返回的临时对象）。
+    const nameplateMaterial = track(
+      new THREE.SpriteMaterial({
+        map: nameplateTexture.texture,
+        transparent: true,
+        depthWrite: false,
+        depthTest: false,
+      }),
+    )
+    const nameplate = new THREE.Sprite(nameplateMaterial)
+    nameplate.scale.set(1.16, 1.16 / nameplateTexture.aspect, 1)
+    nameplate.position.set(position.x, 0.3, position.z + 1.62)
+    nameplate.renderOrder = 10
+    nameplate.userData.userId = member.userId
+    nameplate.userData.pickable = 'nameplate'
+    nameplate.userData.canvas = nameplateTexture.texture.image as HTMLCanvasElement
+    nameplate.userData.texture = nameplateTexture.texture
+    root.add(nameplate)
+
+    // 高亮外框：查找员工时点亮（默认不可见）
+    const boxGeometry = track(new THREE.EdgesGeometry(new THREE.BoxGeometry(DESK_WIDTH + 0.5, 1.5, 1.9)))
+    const boxMaterial = track(
+      new THREE.LineBasicMaterial({ color: '#2d8cf0', transparent: true, opacity: 0.95 }),
+    )
+    const highlight = new THREE.LineSegments(boxGeometry, boxMaterial)
+    highlight.position.set(position.x, 0.78, position.z + 0.55)
+    highlight.visible = false
+    highlight.renderOrder = 5
+    root.add(highlight)
+
+    // 拾取的桌面代理：桌面本身在 InstancedMesh 里，无法逐实例回 userId，
+    // 所以每工位放一块透明点击面（不参与渲染但可被 Raycaster 命中）。
+    const pickPlane = new THREE.Mesh(
+      track(new THREE.PlaneGeometry(DESK_WIDTH + 0.4, 1.8)),
+      track(new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })),
+    )
+    pickPlane.rotation.x = -Math.PI / 2
+    pickPlane.position.set(position.x, DESK_HEIGHT + 0.05, position.z + 0.45)
+    pickPlane.userData.userId = member.userId
+    pickPlane.userData.pickable = 'desk'
+    pickPlane.name = `pick-desk-${member.userId}`
+    root.add(pickPlane)
+
+    slots.push({
+      userId: member.userId,
+      center: new THREE.Vector3(position.x, DESK_HEIGHT + 0.4, position.z + 0.8),
+      highlight,
+      nameplate,
+      avatar,
+      screen: screenRenderer,
+      working: member.status !== 'idle' && member.status !== 'error',
+    })
+  })
+
+  // 拾取统一在这里挂一次：任何带 userData.pickable 的对象命中都回调。
+  root.userData.onPick = onPick
+
+  return {
+    root,
+    screens,
+    monitors,
+    avatars,
+    slots,
+    animate(elapsed: number) {
+      // 小人微动。是否「在敲键盘」由场景层在每次状态刷新时写进
+      // slot.working，避免这里再反查屏幕画布。
+      for (const slot of slots) {
+        slot.avatar.animate(elapsed, slot.working !== false)
+      }
+    },
+    dispose() {
+      for (const screen of screens) screen.dispose()
+      for (const avatar of avatars) avatar.dispose()
+      for (const resource of disposables) resource.dispose()
+    },
+  }
+}
+
+/** 更新铭牌的圆点颜色（状态变化时）。 */
+export function setSlotNameplateColor(
+  slot: OfficeSlot,
+  name: string,
+  deptName: string,
+  dotColor: string,
+): void {
+  redrawNameplate(slot.nameplate, name, deptName, dotColor)
+}

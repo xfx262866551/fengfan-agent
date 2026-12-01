@@ -333,6 +333,43 @@ func TestOfficePresenceNeverLeaksRawText(t *testing.T) {
 		"a plain natural-language topic must survive sanitisation")
 }
 
+// 任务182/A93 实测缺陷回归：一个人跨两个部门时，公司视图只能给一个工位。
+//
+// 原实现按 (tenant_id, user_id) 去重，`admin@t1` 同时是 tenant 1 与 12 的成员，
+// 于是 3D 办公室里同一个人出现了两个工位、两块铭牌、两台显示器。
+// 办公室是「一人一工位」，去重键必须是 user_id。
+func TestOfficePresenceDeduplicatesMemberAcrossDepartments(t *testing.T) {
+	svc, presence, members, _, _ := officeHarness(t)
+	// 让 u-lisi 同时成为根租户与市场部成员（兼任场景）。
+	members.byTenant[1] = append(members.byTenant[1], &types.TenantMember{
+		UserID: "u-lisi", TenantID: 1, Role: types.TenantRoleViewer,
+		Status: types.TenantMemberStatusActive,
+	})
+	members.byTenant[12] = append(members.byTenant[12], &types.TenantMember{
+		UserID: "u-lisi", TenantID: 12, Role: types.TenantRoleViewer,
+		Status: types.TenantMemberStatusActive,
+	})
+	presence.Report(context.Background(), types.OfficePresenceReport{
+		UserID: "u-lisi", TenantID: 11, Kind: types.PresenceEventDraftStart, Topic: "季度报告",
+	})
+
+	ctx := officeCaller(1, "u-root-owner", types.TenantRoleOwner)
+	scope, err := svc.ResolveScope(ctx, 1, 0)
+	require.NoError(t, err)
+	snapshot, err := svc.Presence(ctx, scope)
+	require.NoError(t, err)
+
+	seen := map[string]int{}
+	for _, item := range snapshot.Items {
+		seen[item.UserID] += 1
+	}
+	for userID, count := range seen {
+		assert.Equal(t, 1, count, "%s must occupy exactly one workstation, got %d", userID, count)
+	}
+	assert.Equal(t, len(seen), snapshot.TotalMembers,
+		"total_members must equal distinct people, not member rows")
+}
+
 // 脱敏函数的单元级守卫：引号整句被剥离、敏感词整体打码、超长按 rune 截断。
 func TestSanitizePresenceTopic(t *testing.T) {
 	// 引号整句剥离。

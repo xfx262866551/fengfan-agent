@@ -83,6 +83,10 @@ export const BRAND_OVERRIDE_PATHS = [
   'settings.sandbox.weknoraTemplateTitle',
   'settings.sandbox.templateLoadHint',
   'embedPublish.originsHint',
+  // ---- 任务182/A93：3D 办公室 HUD 标题（「风帆数字办公室」）----
+  // 这里的产品名属于 A 类（产品在自称），必须登记在覆盖表，
+  // 不能落进 WEKNORA_ALLOWED_PATHS。
+  'officeCollaboration.hud.title',
 ] as const
 
 export type BrandOverridePath = (typeof BRAND_OVERRIDE_PATHS)[number]
@@ -155,6 +159,7 @@ export const WEKNORA_ALLOWED_PATHS: ReadonlySet<string> = new Set([
  */
 const BRAND_TEMPLATES: Record<BrandLocale, Partial<Record<BrandOverridePath, string>>> = {
   'zh-CN': {
+    'officeCollaboration.hud.title': '{brand}数字办公室',
     'app.title': '{brand}',
     'app.description': '{brand}：大语言模型驱动的企业知识问答、智能体与文档工作流平台。',
     'auth.productName': '{brand}',
