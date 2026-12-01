@@ -212,6 +212,47 @@ test('a pending directive drop emits one acknowledged beacon and increments the 
   assert.equal(store.beacons.length, 1)
 })
 
+test('a null snapshot is initialized from the first SSE frame, then updated in place', () => {
+  // 任务184/185 复核返工 P1-1：员工「我的协同与批示」页不调用 load()，
+  // snapshot 恒为 null；SSE 帧必须能就地初始化并持续推进 lastUpdatedAt。
+  const store = createStore()
+  assert.equal(store.snapshot, null)
+  assert.equal(store.lastUpdatedAt, '')
+
+  store.applyPresenceFrame({
+    type: 'presence',
+    scene: 'self',
+    scope: 'self',
+    scope_tenant_id: 11,
+    items: [item('employee', 2)],
+    org_version: 3,
+    generated_at: '2026-12-02T00:00:00Z',
+  } as any)
+
+  assert.notEqual(store.snapshot, null)
+  const initialized = store.snapshot as { org_version?: number; scope?: string } | null
+  assert.equal(initialized?.org_version, 3)
+  assert.equal(initialized?.scope, 'self')
+  assert.equal(store.items.length, 1)
+  assert.equal(store.lastUpdatedAt, '2026-12-02T00:00:00Z')
+
+  const revision = store.directiveRevision
+
+  // 后续 update 帧：pending 由 2 降到 0，必须推进 lastUpdatedAt 并触发 acknowledged。
+  store.applyPresenceFrame({
+    type: 'presence',
+    items: [item('employee', 0)],
+    generated_at: '2026-12-02T00:01:00Z',
+  })
+
+  assert.equal(store.lastUpdatedAt, '2026-12-02T00:01:00Z')
+  assert.equal((store.snapshot as { org_version?: number } | null)?.org_version, 3)
+  assert.equal(store.directiveRevision, revision + 1)
+  assert.equal(store.beacons.length, 1)
+  assert.equal(store.beacons[0]?.kind, 'acknowledged')
+  assert.equal(store.beacons[0]?.targetUserId, 'employee')
+})
+
 test('SSE includes dept_tenant_id, deduplicates identical streams, and restarts on range changes', () => {
   const store = createStore()
   store.startStream(1, 12)

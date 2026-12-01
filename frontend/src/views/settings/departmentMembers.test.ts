@@ -47,3 +47,25 @@ test('department member mapping excludes inactive memberships', () => {
   ], 42, '研发部')
   assert.deepEqual(mapped.map((item) => item.user_id), ['u1'])
 })
+
+test('department admin can save their own row: outer guard must not require company admin', () => {
+  // 任务184/185 复核返工 P1-2：外层 v-if 曾把部门管理员本人行的保存按钮一起隐藏。
+  // 锁死「外层条件包含 canEditProfile(row)」，并确认调岗/离职仍排除本人行。
+  const source = readFileSync(new URL('./Departments.vue', import.meta.url), 'utf8')
+  assert.match(
+    source,
+    /v-if="canEditProfile\(row\) \|\| \(isCompanyAdmin && row\.user_id !== currentUserId\)"/,
+    'outer actions guard must allow canEditProfile rows (department admin self-row)',
+  )
+  assert.match(
+    source,
+    /<template v-if="isCompanyAdmin && row\.user_id !== currentUserId">/,
+    'transfer/offboard must still exclude the current user row',
+  )
+})
+
+test('profile save forwards the row department as target_tenant_id', () => {
+  // 任务184/185 复核返工 P1-3：跨部门兼任成员必须显式指定目标空间。
+  const source = readFileSync(new URL('./Departments.vue', import.meta.url), 'utf8')
+  assert.match(source, /target_tenant_id: row\.department_id \|\| undefined/)
+})

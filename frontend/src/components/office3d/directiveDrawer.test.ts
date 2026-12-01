@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
 // 任务183/A94：抽屉/台账里**能脱离浏览器验证**的规则。
@@ -85,4 +86,22 @@ test('台账查询串：空条件被省略，有值条件全部保留', () => {
   ]) {
     assert.ok(query.includes(fragment), `query 缺少 ${fragment}: ${query}`)
   }
+})
+
+test('AI 工位抽屉跳过人类 timeline/directives 请求并隐藏发令表单', () => {
+  // 任务184/185 复核返工 P2-1：AI 工位 user_id 形如 ai:ai_agent:<id>，
+  // 打人类 /timeline 会被后端 403 并写 rbac.access_denied 安全告警。
+  const source = readFileSync(new URL('./EmployeeActivityDrawer.vue', import.meta.url), 'utf8')
+  assert.match(source, /targetUserId\.startsWith\('ai:'\)/, 'must detect AI seat ids')
+  assert.match(
+    source,
+    /if \(isAISeat\.value\) \{[\s\S]*?timelineLoading\.value = false/,
+    'loadAll must short-circuit for AI seats',
+  )
+  assert.match(
+    source,
+    /!isAISeat\.value && \(authStore\.isCompanyAdmin \|\| authStore\.isDepartmentAdmin\)/,
+    'directive form must be hidden for AI seats',
+  )
+  assert.match(source, /officeCollaboration\.drawer\.aiSeat\.notice/, 'must show read-only notice')
 })

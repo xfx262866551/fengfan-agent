@@ -10693,6 +10693,13 @@ export default {
       batchTitle: '{count}명에게 보내기',
       batchHint: '선택한 이 부서 직원 {count}명에게 동일한 내용의 지시를 각각 보냅니다',
       batchLimit: '서버 요청 제한을 피하려면 한 번에 최대 {limit}명까지 보낼 수 있습니다',
+      aiSeat: {
+        notice: 'AI 직원 자리입니다. 부서 공유 에이전트 또는 예약 자동화가 실행하며, 사람의 타임라인과 상급자 지시는 없습니다.',
+        kindAgent: '공유 에이전트',
+        kindAutomation: '예약 자동화',
+        department: '소속 부서: {dept}',
+        comingSoon: '전체 AI 실행 기록 서랍은 이후 버전에서 제공됩니다. 지금은 실시간 실행 상태만 표시합니다.',
+      },
       batchConfirm: '전체에게 보내기',
       types: {
         instruct: '업무 지시',

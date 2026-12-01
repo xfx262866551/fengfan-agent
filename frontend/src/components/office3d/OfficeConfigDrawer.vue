@@ -78,7 +78,9 @@
         <h4>{{ t('officeCollaboration.config.seats.agents') }}</h4>
         <t-checkbox-group v-model="selectedAgentIds" :disabled="loadingSeats || savingSeats" @change="onSelectionChange">
           <div v-for="agent in eligible.agents" :key="agent.id" class="config-seat-row">
-            <t-checkbox :value="agent.id" :disabled="!agent.office_seat_enabled && !selectedAgentIds.includes(agent.id) && selectedCount >= OFFICE_AI_SEAT_LIMIT">
+            <!-- 上限 8 时只禁「未选中」的项：已选中的必须还能取消，
+                 否则用户会被锁死在满额状态（任务184/185 复核返工 P2-2）。 -->
+            <t-checkbox :value="agent.id" :disabled="!selectedAgentIds.includes(agent.id) && selectedCount >= OFFICE_AI_SEAT_LIMIT">
               {{ agent.name }}
             </t-checkbox>
           </div>
@@ -87,7 +89,7 @@
         <h4>{{ t('officeCollaboration.config.seats.automations') }}</h4>
         <t-checkbox-group v-model="selectedAutomationIds" :disabled="loadingSeats || savingSeats" @change="onSelectionChange">
           <div v-for="automation in eligible.automations" :key="automation.id" class="config-seat-row">
-            <t-checkbox :value="automation.id" :disabled="!automation.office_seat_enabled && !selectedAutomationIds.includes(automation.id) && selectedCount >= OFFICE_AI_SEAT_LIMIT">
+            <t-checkbox :value="automation.id" :disabled="!selectedAutomationIds.includes(automation.id) && selectedCount >= OFFICE_AI_SEAT_LIMIT">
               {{ automation.name }}
             </t-checkbox>
           </div>

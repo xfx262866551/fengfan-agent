@@ -278,8 +278,11 @@ async function submitReply(directiveId: string) {
 }
 
 // 员工本人也要收到「有新的批示」的实时更新：复用同一套 SSE（后端按本人裁剪）。
+// 任务184/185 复核返工 P1-1：先取一次本人 presence 快照作为基线，
+// 之后 SSE 帧才能做「pending 下降」对比；也避免首帧初始化后多触发一次刷新。
 onMounted(async () => {
   store.setDept(0)
+  await store.load(tenantId.value)
   await reload()
   await focusHighlightedDirective()
   store.startStream(tenantId.value, 0)

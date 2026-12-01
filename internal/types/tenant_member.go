@@ -159,4 +159,11 @@ type MemberProfileUpdate struct {
 	JobTitle    *string      `json:"job_title"`
 	JobCategory *JobCategory `json:"job_category"`
 	SeatIndex   *int         `json:"seat_index"`
+	// TargetTenantID 是公司管理员显式指定的目标空间（任务184/185 复核返工 P1-3）。
+	//
+	// 跨部门兼任员工（PRD A50）在多个租户各有一行成员资格，只凭 user_id 无法
+	// 确定改哪一行。管理面必须透传列表里那一行的 department_id；未传时服务端
+	// 回退到按 tenant_id 升序取第一条，保证刷新前后一致，而不是依赖未排序的
+	// 查询顺序。部门管理员传非本部门（含根租户）一律 403。
+	TargetTenantID *uint64 `json:"target_tenant_id,omitempty"`
 }

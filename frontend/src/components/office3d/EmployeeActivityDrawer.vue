@@ -9,6 +9,25 @@
     @close="emit('update:visible', false)"
   >
     <div class="emp-drawer">
+      <!-- AI 数字员工工位：只读占位（完整 AI 抽屉归任务 187） -->
+      <section v-if="isAISeat" class="emp-drawer__block">
+        <t-alert theme="info" :message="t('officeCollaboration.drawer.aiSeat.notice')" />
+        <div v-if="current" class="emp-drawer__current" :class="`is-${currentTone}`">
+          <div class="emp-drawer__current-head">
+            <span class="emp-drawer__dot" :class="`is-${currentTone}`"></span>
+            <span class="emp-drawer__current-badge">{{ current.screen_badge }}</span>
+            <span class="emp-drawer__current-duration">{{ aiSeatKindLabel }}</span>
+          </div>
+          <p class="emp-drawer__current-topic">{{ current.topic_label }}</p>
+          <p class="emp-drawer__muted">
+            {{ t('officeCollaboration.drawer.aiSeat.department', { dept: current.dept_name || '—' }) }}
+          </p>
+        </div>
+        <p class="emp-drawer__muted">{{ t('officeCollaboration.drawer.aiSeat.comingSoon') }}</p>
+      </section>
+
+      <!-- 以下为人类员工的完整协同抽屉 -->
+      <template v-if="!isAISeat">
       <!-- 批量模式提示：本部门多选后下发同一内容 -->
       <t-alert
         v-if="isBatch"
@@ -246,6 +265,7 @@
           {{ t('officeCollaboration.drawer.directiveListEmpty') }}
         </p>
       </section>
+      </template>
     </div>
   </t-drawer>
 </template>
@@ -324,7 +344,10 @@ const form = reactive({
   linkCurrent: true,
 })
 
-const canSend = computed(() => authStore.isCompanyAdmin || authStore.isDepartmentAdmin)
+/** AI 工位没有人类批示下发权：隐藏发令表单与往来指令。 */
+const canSend = computed(
+  () => !isAISeat.value && (authStore.isCompanyAdmin || authStore.isDepartmentAdmin),
+)
 
 /** 批量目标：过滤空值、主目标与重复 ID，避免重复下发。 */
 const batchIds = computed(() =>
@@ -336,6 +359,24 @@ const batchLimitExceeded = computed(() => batchTargetCount.value > MAX_BATCH_DIR
 const isBatch = computed(() => batchIds.value.length > 0)
 
 const member = computed(() => store.items.find((m) => m.user_id === props.targetUserId) || null)
+
+/**
+ * 是否 AI 数字员工工位（任务184/185 复核返工 P2-1）。
+ *
+ * AI 工位 user_id 形如 `ai:ai_agent:<id>`，它没有人类时间轴与上级批示。
+ * 直接请求 /timeline 会被后端正确拒绝并写 rbac.access_denied 审计，
+ * 平白制造一条安全告警。完整只读 AI 抽屉归属任务 187，本批先做防护与占位。
+ */
+const isAISeat = computed(() => {
+  if (member.value?.seat_kind && member.value.seat_kind !== 'human') return true
+  return props.targetUserId.startsWith('ai:')
+})
+
+const aiSeatKindLabel = computed(() =>
+  member.value?.seat_kind === 'ai_automation'
+    ? t('officeCollaboration.drawer.aiSeat.kindAutomation')
+    : t('officeCollaboration.drawer.aiSeat.kindAgent'),
+)
 
 const current = computed(() => timeline.value?.current ?? member.value)
 
@@ -415,6 +456,14 @@ function canCompleteDirective(d: SupervisorDirective): boolean {
 /** 拉取抽屉所需的全部数据（时间轴 + 该员工的往来指令）。 */
 async function loadAll() {
   if (!props.visible || !props.tenantId || !props.targetUserId) return
+  // AI 工位没有人类型时间轴/指令：不请求，避免后端 403 与 rbac.access_denied 噪音。
+  if (isAISeat.value) {
+    timeline.value = null
+    directives.value = []
+    timelineLoading.value = false
+    directivesLoading.value = false
+    return
+  }
   timelineLoading.value = true
   directivesLoading.value = true
   try {

@@ -182,7 +182,13 @@
           </div>
         </template>
         <template #actions="{ row }">
-          <t-space v-if="row.user_id !== currentUserId || isCompanyAdmin" size="8px">
+          <!-- 任务184/185 复核返工 P1-2：外层条件曾把部门管理员本人行的保存按钮一起隐藏。
+               岗位编辑按 canEditProfile 判定（后端允许部门管理员改自己），
+               只有调岗/离职这类高危操作才排除本人行。 -->
+          <t-space
+            v-if="canEditProfile(row) || (isCompanyAdmin && row.user_id !== currentUserId)"
+            size="8px"
+          >
             <t-button
               v-if="canEditProfile(row)"
               variant="text"
@@ -549,7 +555,11 @@ async function saveProfile(row: CompanyMember) {
   }
   savingProfileId.value = row.user_id
   try {
-    await updateOfficeMemberProfile(tenantId.value, row.user_id, input)
+    // 任务184/185 复核返工 P1-3：透传该行所属部门，避免跨部门兼任成员写错行。
+    await updateOfficeMemberProfile(tenantId.value, row.user_id, {
+      ...input,
+      target_tenant_id: row.department_id || undefined,
+    })
     MessagePlugin.success(t('officeCollaboration.config.members.saved'))
     await refreshAll()
   } catch (err: any) {

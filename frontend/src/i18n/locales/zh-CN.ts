@@ -10695,6 +10695,13 @@ export default {
       batchTitle: '批量下发（{count} 人）',
       batchHint: '将向所选 {count} 位本部门员工各发一条相同内容的指令',
       batchLimit: '单次批量最多 {limit} 人，避免触发服务端限流',
+      aiSeat: {
+        notice: '这是 AI 数字员工的工位：该席位由部门共享智能体或定时自动化运行，不含人类时间轴与上级批示。',
+        kindAgent: '共享智能体',
+        kindAutomation: '定时自动化',
+        department: '所属部门：{dept}',
+        comingSoon: '完整的 AI 运行记录抽屉将在后续版本提供；当前仅展示实时运行态。',
+      },
       batchConfirm: '确认批量下发',
       types: {
         instruct: '工作批示',

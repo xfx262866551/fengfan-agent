@@ -10688,6 +10688,13 @@ export default {
       batchTitle: '批次下達（{count} 人）',
       batchHint: '將向所選 {count} 位本部門員工各發一條相同內容的指令',
       batchLimit: '單次批次最多 {limit} 人，避免觸發服務端限流',
+      aiSeat: {
+        notice: '這是 AI 數位員工的工位：此席位由部門共享智能體或定時自動化執行，不含人類時間軸與上級批示。',
+        kindAgent: '共享智能體',
+        kindAutomation: '定時自動化',
+        department: '所屬部門：{dept}',
+        comingSoon: '完整的 AI 執行紀錄抽屜將於後續版本提供；目前僅顯示即時執行狀態。',
+      },
       batchConfirm: '確認批次下達',
       types: {
         instruct: '工作批示',

@@ -10699,6 +10699,13 @@ export default {
       batchTitle: 'Send to {count} staff',
       batchHint: 'One identical directive will be sent to each of the {count} selected staff in this department',
       batchLimit: 'A single batch is limited to {limit} staff to match the server rate limit',
+      aiSeat: {
+        notice: 'This is an AI staff workstation run by a department-shared agent or a scheduled automation. It has no human timeline or supervisor directives.',
+        kindAgent: 'Shared agent',
+        kindAutomation: 'Scheduled automation',
+        department: 'Department: {dept}',
+        comingSoon: 'The full AI run-history drawer arrives in a later release; only the live run status is shown for now.',
+      },
       batchConfirm: 'Send to all',
       types: {
         instruct: 'Work instruction',

@@ -10693,6 +10693,13 @@ export default {
       batchTitle: '{count} 名に送信',
       batchHint: '選択したこの部門の {count} 名それぞれに同じ内容の指示を送ります',
       batchLimit: 'サーバーのレート制限を避けるため、1 回あたり最大 {limit} 名です',
+      aiSeat: {
+        notice: 'これは AI スタッフの席です。部門共有エージェントまたは定時オートメーションが実行しており、人のタイムラインや上長指示はありません。',
+        kindAgent: '共有エージェント',
+        kindAutomation: '定時オートメーション',
+        department: '所属部門：{dept}',
+        comingSoon: 'AI の実行履歴ドロワーは今後のリリースで提供されます。現在は実行状態のみ表示します。',
+      },
       batchConfirm: '全員に送信',
       types: {
         instruct: '業務指示',

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -408,6 +409,32 @@ func (s *tenantMemberService) emitRoleChangeAudit(
 	})
 }
 
+// resolveCompanyMemberTenant 校验显式目标空间属于本公司，并返回目标用户在该
+// 空间的活跃成员行；不符合条件时返回 403（而不是静默改别的一行）。
+func (s *tenantMemberService) resolveCompanyMemberTenant(
+	ctx context.Context, root *types.Tenant, userID string, targetTenantID uint64,
+) (*types.TenantMember, error) {
+	if root == nil || targetTenantID == 0 {
+		return nil, werrors.NewValidationError("目标空间不合法")
+	}
+	tenant, err := s.tenants.GetTenantByID(ctx, targetTenantID)
+	if err != nil || tenant == nil || !isOfficeTenantActive(tenant.Status) {
+		// 统一 403：不区分「不存在」与「无权」，避免把目标空间变成探测面。
+		return nil, werrors.NewForbiddenError("目标空间不存在或已停用")
+	}
+	if tenant.ID != root.ID && (tenant.ParentID == nil || *tenant.ParentID != root.ID) {
+		return nil, werrors.NewForbiddenError("目标空间不属于本公司")
+	}
+	member, err := s.repo.Get(ctx, userID, targetTenantID)
+	if err != nil {
+		return nil, err
+	}
+	if member == nil || member.Status != types.TenantMemberStatusActive {
+		return nil, ErrMembershipNotFound
+	}
+	return member, nil
+}
+
 // UpdateProfile 任务185/A96：公司管理员可修改全公司活跃成员，部门管理员
 // 只能修改当前活跃部门内的活跃成员；普通员工与跨部门请求一律 403。
 func (s *tenantMemberService) UpdateProfile(
@@ -490,6 +517,10 @@ func (s *tenantMemberService) UpdateProfile(
 			callerMembership.Status != types.TenantMemberStatusActive || !isOfficeAdmin(callerMembership.Role) {
 			return nil, werrors.NewForbiddenError("仅公司管理员或本部门管理员可修改成员岗位")
 		}
+		// 部门管理员只能改自己部门那一行：显式指定的目标空间必须是本部门。
+		if req.TargetTenantID != nil && *req.TargetTenantID != 0 && *req.TargetTenantID != tenantID {
+			return nil, werrors.NewForbiddenError("部门管理员仅可修改本部门成员")
+		}
 	}
 
 	membershipTenantID := tenantID
@@ -497,6 +528,20 @@ func (s *tenantMemberService) UpdateProfile(
 	if err != nil {
 		return nil, err
 	}
+
+	// 任务184/185 复核返工 P1-3：公司管理员显式指定目标空间时，直接改那一行。
+	// 跨部门兼任员工有多行成员资格，这一点必须精确，否则刷新后字段会回弹。
+	if companyAdmin && req.TargetTenantID != nil && *req.TargetTenantID != 0 {
+		requested, resolveErr := s.resolveCompanyMemberTenant(ctx, root, userID, *req.TargetTenantID)
+		if resolveErr != nil {
+			return nil, resolveErr
+		}
+		if requested != nil {
+			target = requested
+			membershipTenantID = requested.TenantID
+		}
+	}
+
 	// 公司管理员可能在公司根租户会话中直接编辑部门成员；请求路径只表达
 	// 当前活跃空间，目标成员资格在其真实所属部门租户中更新。
 	if companyAdmin && (target == nil || target.Status != types.TenantMemberStatusActive) {
@@ -504,6 +549,14 @@ func (s *tenantMemberService) UpdateProfile(
 		if listErr != nil {
 			return nil, listErr
 		}
+		// 确定性回退：按 tenant_id 升序取第一个活跃且属于本公司的成员行。
+		// 原实现依赖仓储未排序的返回顺序，在 PostgreSQL 下可能与其他视图不一致。
+		sort.SliceStable(targetMemberships, func(i, j int) bool {
+			if targetMemberships[i] == nil || targetMemberships[j] == nil {
+				return false
+			}
+			return targetMemberships[i].TenantID < targetMemberships[j].TenantID
+		})
 		for _, membership := range targetMemberships {
 			if membership == nil || membership.Status != types.TenantMemberStatusActive {
 				continue

@@ -155,6 +155,11 @@ export const useOfficeCollaborationStore = defineStore('officeCollaboration', ()
    *
    * SSE 的 items 已是完整范围，不能按 user_id 合并，否则离职/停用成员会一直
    * 残留。zones / org_version 等快照字段也同样整份替换。
+   *
+   * 任务184/185 复核返工 P1-1：员工「我的协同与批示」页不调用 `load()`，
+   * `snapshot` 初始为 null。原实现在 null 时直接 return，导致该页收到
+   * snapshot/update 帧后 lastUpdatedAt 与 directiveRevision 永不更新，
+   * 新批示不会自动刷新。现在改为用帧自带字段就地初始化快照。
    */
   function applyPresenceFrame(frame: OfficePresenceFrame) {
     const hasItems = Object.prototype.hasOwnProperty.call(frame, 'items')
@@ -162,12 +167,33 @@ export const useOfficeCollaborationStore = defineStore('officeCollaboration', ()
       Object.prototype.hasOwnProperty.call(frame, key),
     )
     if (!hasItems && !hasMetadata) return
+    const generatedAt = frame.generated_at || new Date().toISOString()
+
+    // 首帧 / 员工页空快照：用帧内容初始化，不做 pending 对比（无上一帧可比）。
     const base = snapshot.value
-    if (!base) return
+    if (!base) {
+      const initialItems = hasItems ? frame.items ?? [] : []
+      snapshot.value = {
+        company_tenant_id: frame.scope_tenant_id ?? 0,
+        scope_tenant_id: frame.scope_tenant_id ?? 0,
+        scope: frame.scope ?? 'self',
+        generated_at: generatedAt,
+        total_members: frame.total_members ?? initialItems.length,
+        working_members:
+          frame.working_members ??
+          initialItems.filter((item) => item.status !== 'idle' && item.status !== 'error').length,
+        items: initialItems,
+        departments: frame.departments ?? null,
+        zones: frame.zones ?? null,
+        org_version: frame.org_version ?? 0,
+        company_brand: frame.company_brand ?? null,
+      }
+      lastUpdatedAt.value = generatedAt
+      return
+    }
 
     const previousById = new Map((base.items ?? []).map((item) => [item.user_id, item]))
     const nextById = new Map((hasItems ? frame.items ?? [] : base.items ?? []).map((item) => [item.user_id, item]))
-    const generatedAt = frame.generated_at || new Date().toISOString()
 
     if (hasItems) {
       for (const item of nextById.values()) {

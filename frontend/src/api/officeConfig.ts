@@ -44,6 +44,11 @@ export interface OfficeMemberProfile {
   job_title: string
   job_category: OfficeJobCategory
   seat_index: number
+  /**
+   * 公司管理员编辑跨部门兼任员工时必填：指明要更新哪个空间的成员行。
+   * 不传时后端回退到按 tenant_id 升序的第一条，可能与列表显示不一致。
+   */
+  target_tenant_id?: number
 }
 
 export interface OfficeAISeatAgent {

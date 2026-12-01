@@ -13,7 +13,11 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	// 显式注册标准库位图解码器：http.DetectContentType 只认魔数，
+	// image.DecodeConfig 需要这里注册后才能识别 JPEG/PNG（WebP 由 x/image 提供）。
 	_ "golang.org/x/image/webp"
+	_ "image/jpeg"
+	_ "image/png"
 
 	werrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
