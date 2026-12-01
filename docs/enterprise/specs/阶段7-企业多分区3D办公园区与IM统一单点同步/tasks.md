@@ -1,0 +1,33 @@
+# tasks：企业多分区 3D 办公园区、岗位/AI 工位与 IM 统一单点同步（阶段 7）
+
+> 配套 `requirements.md`（R1–R6，A95–A100）、`design.md`（D1–D6）及《[实施计划指令书](../../实施计划指令书-阶段7-企业多分区3D办公园区与IM统一单点同步.md)》。C 档 spec。
+> **当前状态**：规划已定案（2026-12-01），可按 **7a → 7b → 7c** 顺序逐任务推进。
+> **执行纪律**：一次只推进一个任务；本任务全部强制门禁未过，不进入下一个任务。阶段 6d 复核确认的 5 项 P1 缺陷已全部折入任务 `184` 与任务 `186`，不再单开旧版返工。
+
+## 交付批次
+
+- **批次 7a · 底座 P1 收口 + 组织/岗位/品牌/AI 数据事件与管理面**：任务 `184` → `A95`，任务 `185` → `A96`
+- **批次 7b · 多部门独立空间 3D 办公园区 + 品牌/岗位/AI 工位与离线态**：任务 `186` → `A97`，任务 `187` → `A98`
+- **批次 7c · 三端 IM 统一单点登录（SSO）+ 组织岗位单向自动同步与收口**：任务 `188` → `A99`，任务 `189` → `A100`
+
+## 每任务的强制门禁（缺一不可）
+
+1. Windows 构建环境 `source scripts/dev-env.sh` 下双端 Go 构建（`sqlite_fts5` 与 `sqlite_fts5,desktop`）+ 新增/受影响单测（并发/SSE/限流/同步相关必加 `-race`）；新增 SQLite 迁移同步递增 `expectedSQLiteMigrationVersion` 并在迁移测试断言新列存在
+2. 严守任务 174 确立的容器装配契约：`internal/container/container.go` 保持 `0` 处匿名接口断言，所有新依赖全部通过强类型窄接口装配
+3. 前端 `npm run type-check`、`npm run check-i18n`（含 `localeKeyAudit.test.ts` 全绿）、`styleGuard` 全绿与受影响单测；3D 相关任务 `186`/`187` 必跑 `node frontend/scripts/assert-three-lazy.mjs` 验证 `frontend/dist` 与 `web/` 主包 `0` three
+4. `python scripts/verify-enterprise.py` 全 PASS（0 FAIL）+ `python scripts/test_verify_enterprise.py` 全 OK
+5. 清空并全量同步 `frontend/dist/*` → `web/`（`python scripts/sync-dist-to-web.py`）
+6. `:18080` + `bsk` 真机多角色走查（覆盖 `1440×900` 与 `1280×720`、权限负对照、控制台 0 报错）
+7. `python scripts/check-trace.py` 退出码 `0`
+8. 同步更新 `docs/enterprise/需求追踪矩阵.md` 与本目录 `验收自查表.md`，按 `feat(scope): ...（任务N/AXX）` 本地提交（不 `git push`，严禁 `--no-verify`），状态保持「🟡 待复核者独立复验」
+
+## 阶段 7 任务清单
+
+| # | 任务 | 验证 | 覆盖 | 阶段 |
+| :-- | :-- | :--- | :--- | :--- |
+| 184 | **阶段 6d 底座 5 项 P1 收口 + 组织/岗位/品牌/AI 工位与离线态数据事件底座**。①PG `000179` / SQLite `000085` 双库迁移（`expectedSQLiteMigrationVersion` 84→85）：`tenant_members` 增 `job_title`/`job_category`/`seat_index`、`tenants` 增 `office_config`、`custom_agents` 与 `automations` 增 `office_seat_enabled`；②新增公司管理员专属 `PATCH /api/v1/tenants/:id/departments/:dept_id`（开放部门改名与空间配置，写 `department.updated` 审计，跨权 `403`）；③全量组织与成员写路径接入 `OfficeOrgChangeNotifier`（零匿名断言装配），递增 `org_version` 并通过 SSE 推送 `org_changed`；④扩展白名单 `PresenceItem`/`OfficePresenceSnapshot` DTO（增 `zones`/`company_brand`/`job_title`/`job_category`/`seat_index`/`seat_kind`/`ai_entity_id`/`online_state`，基于活跃心跳区分在线 `idle` 与 `offline`，严禁泄露原文）；⑤一次清零 6d 全部非 3D P1 缺陷：台账导出改带鉴权头 Blob 下载（修 P1-1 401）、SSE 带 `?dept_tenant_id=`/切部门重建流/替换合并/401·403 停连（修 P1-2）、`pending >0→0` 触发 `acknowledged` 与 `directiveRevision++` + `MyCollaborationView` SSE 自刷新与 `?directive_id=` 定位（修 P1-4）、抽屉补主管「标为已完成」+ `replied` 态禁重答 + 7 份 6d Vue 纳入 `localeKeyAudit.test.ts` + 批量多选上限 20 人提示（修 P1-5） | 双库迁移与新列断言；部门改名/越权 `403`/SSE `org_changed`/离线态/零原文泄露 `-race` 单测；台账 Blob 导出、SSE 防重连循环、状态机与 `localeKeyAudit` 全绿；`:18080` 真机实测台账导出 200 与部门下钻 SSE 稳定 | A95 | 7a |
+| 185 | **公司品牌、部门空间、员工岗位与 AI 数字员工工位管理面**。①新增公司品牌读写接口 `GET/PUT /api/v1/tenants/:id/office/brand` 与位图 Logo 上传 `POST /api/v1/tenants/:id/office/brand/logo`（复用 `FileService`，强校验 PNG/JPG/WebP 魔数 ≤2MB，拒 SVG，仅公司管理员可写 `403` 负对照）；②新增 `PATCH /api/v1/tenants/:id/members/:user_id/profile` 编辑员工岗位名、岗位大类与固定工位号（部门管理员限本部门，跨部门/员工 `403`）；③新增 `GET/PUT /api/v1/tenants/:id/office/ai-seats` 勾选本部门共享自定义 Agent（`visibility=='department'`）与部门定时自动化入驻 AI 工位（严禁 `private` 智能体或他部门实体，返回 `403`，单部门上限 8）；④全部变更落 `audit_logs` 并广播 `org_changed`；⑤在既有「设置 → 部门管理（`Departments.vue`）」及办公室快捷配置抽屉落地全套管理 UI，6 语言入 `localeKeyAudit` 且过 `styleGuard` | 品牌/位图魔数拒绝 SVG/跨部门 `403`/`private` Agent `403` 后端 `-race` 单测；前端配置交互、`localeKeyAudit`、`styleGuard` 全绿；`:18080` `bsk` 实机验证配置落库与实时生效 | A96 | 7a |
+| 186 | **多部门独立空间 3D 办公园区（总览俯视 ↔ 单部门飞入 + 组织/人员动态空间变更 + 6d 3D P1 清零）**。①新增纯 TS `officeCampusModel.ts` 与 `OfficeCampusBuilder.ts`，重构 `OfficeScene.ts`/`OfficeWorkstationGrid.ts` 支持 **L1 园区总览俯视图**（每层 4–6 个磨砂玻璃隔断独立部门空间 + 总部专区 + `1F/2F` 楼层切换 + 0 人空部门整洁待入驻玻璃房 + >24 人徽标）与 **L2 单部门室内特写视图**（点击房间或 HUD 芯片 `lerp` 平滑飞入，面包屑与微型平面图一键回总览/切部门，部门管理员直落本部门）；②按 `layoutSignature` 与状态增量分层更新：仅状态/批示变化只走 `updateMember()` 根除整场 `rebuildScene()` 闪烁与打断聚焦，组织/成员增删改实时变更房间与稳定 `seat_index` 工位（不乱跳）；③清零 6d 3D P1-3（初始化/重建铭牌圆点全走 `resolveCssVarColor` 消除白底白点、流光结束绝不释放共享 `trailGeometry`、`nameplateTexture.texture` 全入 `track()` 零泄漏）与 P1-4 员工回复真实绿色流光闭环；④同步升级 `Office2DFloorPlan.vue` 与 `OfficeMemberList.vue` 支持多部门园区总览与下钻；保持 `assert-three-lazy.mjs` 100% PASS | 多分区布局、增量更新防全量 rebuild、铭牌解析色值、多次流光共享几何安全与 `dispose` 单测；`assert-three-lazy.mjs`（`dist` 与 `web/`）PASS；`:18080` `bsk` 双分辨率实测总览↔飞入、新增/改名/停用部门与增删员工 3D 实时空间变化 | A97 | 7b |
+| 187 | **3D 公司品牌特征 + 员工岗位视觉特征 + AI 数字员工工位与离线态**。①新增 `OfficeBrandRenderer.ts`，在园区玻璃入口门蚀刻公司 Logo、前台主背景墙渲染企业 Logo/名称/标语发光铭牌、商务待机屏保联动公司主色与徽标（未配或异常优雅兜底风帆标志）；②3D 胶囊铭牌分层展示「姓名 + 岗位」与岗位大类色条，`AvatarBuilder.ts`/`OfficeWorkstationGrid.ts` 按 8 类 `job_category` 渲染程序化低面差异化桌面/形象道具（零 `.glb`），抽屉与 2D/列表同步展示岗位；③实现人机同场 AI 数字员工工位（冰蓝全息底座环 + 风格化数字助手 3D 形象 + `AI` 胶囊角标 + 显示器实时执行态），点击滑出只读 AI 协同抽屉展示近 7 日脱敏运行记录（零提示词/个人库泄露、隐藏人类批示区）；④实现 `offline` 员工熄屏微光待机 + 浅灰圆点 + 转椅空置态，与在线 `idle` 屏保及 `working` 看板清晰区分 | 品牌兜底、岗位道具映射、AI 工位渲染与离线态单测；零私密智能体/零原文泄露负对照；`:18080` `bsk` `1440×900`/`1280×720` 多角色（含 AI 工位点击与离线态）走查零报错 | A98 | 7b |
+| 188 | **钉钉 / 飞书 / 企业微信统一单点登录（SSO）与批示卡片免登 Deep Link**。①复用既有 `DingTalkSSOService`/`UserServiceDingTalkGateway`/`ExternalIdentityService`/`secutils.SignOIDCState` 抽离统一 `IMSSOService`（保持 `/auth/dingtalk/*` 100% 兼容），新增飞书（`/auth/feishu/{config,url,callback,bind}`）与企业微信（`/auth/wecom/{config,url,callback,bind}`）SSO，全外呼走 `NewSSRFSafeHTTPClient`、环境变量凭据、未配返回 `enabled:false`/`404`；②强化安全门禁：离职/冻结账号（`!IsActive` 或任务 157 吊销）回调拒签发 token；`OIDCStatePayload` 扩 `RedirectPath` 并双端执行 `ValidateSafeInternalRedirect` 拦截外部开放重定向；③`Login.vue` 动态探测展示三端 IM 登录按钮（补飞书/企微 SVG 与 6 语言），个人设置页补三端 IM 身份绑定；④`DirectiveIMNotifier` 拼装 `/platform/my-collaboration?directive_id=<id>` 安全 Deep Link，未登录经 SSO 后自动回跳定位目标批示 | 三端 Mock 换码/CSRF/重放/离职拒登/开放重定向（`https://`/`//evil`/`javascript:`）负对照 `-race` 单测；前端登录页动态展示、绑定与 Deep Link 定位单测；`:18080` `bsk` 走查 | A99 | 7c |
+| 189 | **三端 IM（钉钉/飞书/企微）组织架构与岗位单向自动同步及阶段 7 全量收口**。①复用泛化既有 `dingtalk_directory_sync.go`（`external_org_nodes`/`external_identities`/单根租户守卫）为多源 `IMDirectorySyncService`（兼容 `NewDingTalkDirectorySync`），扩展 `DirectoryUser`（`JobTitle`/`JobCategory` 自动推断不覆盖手工值/`Email`/`Active`），新增 `FeishuDirectoryClient` 与 `WeComDirectoryClient`；②单向同步严格按 `source` 隔离（不误伤手工部门），部门改名同步更新 `tenants.name`，员工离职/移出全部部门立即联动任务 157 吊销旧 JWT（`401`）并写审计，事务提交后调用 `NotifyOrgChanged()` 实时刷新 3D 办公园区；③新增公司管理员专属 `GET /tenants/:id/im-sync/status` 与 `POST /tenants/:id/im-sync/:provider/trigger`（非公司管理员 `403`、并发防重入 `409`、写审计）、泛化定时调度器及部门管理页同步状态/手动触发 UI（6 语言）；④全量门禁与阶段 7 终验收口 | 三端 Mock 全生命周期同步集成测试（部门增改停 + 员工增删调岗岗位同步 + 离职旧 JWT `401` 吊销 + SSE `org_changed` + 手工部门不受误伤）+ 权限 `403` 单测；`verify-enterprise.py`、`test_verify_enterprise.py`、`assert-three-lazy.mjs`、`check-trace.py` 全绿 + 双分辨率 `bsk` 终验 | A100 | 7c |
