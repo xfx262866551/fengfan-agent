@@ -1,4 +1,5 @@
 import { get, post } from '@/utils/request'
+import { getApiBaseUrl } from '@/utils/api-base'
 
 // 任务182/183/A93·A94：数字员工办公室与上级指令的前端 API。
 //
@@ -30,8 +31,36 @@ export interface OfficePresenceItem {
   topic_label: string
   pending_directive_count: number
   avatar_variant?: string
+  seat_kind?: 'human' | 'ai_agent' | 'ai_automation'
+  ai_entity_id?: string
+  job_title?: string
+  job_category?: string
+  seat_index?: number
+  online_state?: 'working' | 'idle' | 'offline'
   since: string
   updated_at: string
+}
+
+/** 公司品牌与部门空间只读白名单（阶段 7）。 */
+export interface OfficeCompanyBrand {
+  name: string
+  logo_url?: string
+  slogan?: string
+  accent_color?: string
+  theme_preset?: string
+}
+
+export interface OfficeZoneRef {
+  tenant_id: number
+  name: string
+  floor_no: number
+  sort_order: number
+  zone_color?: string
+  zone_style?: string
+  is_hq: boolean
+  total_members: number
+  working_members: number
+  ai_seat_count: number
 }
 
 /** 可下钻部门项。 */
@@ -52,6 +81,25 @@ export interface OfficePresenceSnapshot {
   working_members: number
   items: OfficePresenceItem[] | null
   departments?: OfficeDepartmentRef[] | null
+  org_version?: number
+  company_brand?: OfficeCompanyBrand | null
+  zones?: OfficeZoneRef[] | null
+}
+
+/** SSE 的 presence 帧携带当前部门裁剪后的完整快照字段。 */
+export interface OfficePresenceFrame {
+  type?: string
+  event_kind?: string
+  items?: OfficePresenceItem[] | null
+  departments?: OfficeDepartmentRef[] | null
+  zones?: OfficeZoneRef[] | null
+  org_version?: number
+  company_brand?: OfficeCompanyBrand | null
+  total_members?: number
+  working_members?: number
+  scope?: string
+  scope_tenant_id?: number
+  generated_at?: string
 }
 
 /** 推进时间轴事件（白名单）。 */
@@ -159,6 +207,14 @@ export interface DirectiveListQuery {
   offset?: number
 }
 
+/** 回复门控：已回复/已完结的指令不能再次回复。 */
+export function canReplyToDirective(directive: Pick<SupervisorDirective, 'status'>): boolean {
+  return directive.status !== 'replied' && directive.status !== 'completed'
+}
+
+/** 单次批量发令上限，与后端 20/min 限流对齐。 */
+export const MAX_BATCH_DIRECTIVE_TARGETS = 20
+
 const enc = encodeURIComponent
 
 function officeBase(tenantId: number | string) {
@@ -201,12 +257,11 @@ export function getOfficeMemberTimeline(
 /**
  * SSE 订阅地址。
  *
- * 这里返回**相对路径**而不是绝对 URL：EventSource 直接用它即可走同源
- * Cookie/网关代理，和生产部署里 /api 反代一致。token 由调用方以
- * query 参数追加（EventSource 无法自定义 header）。
+ * 返回相对路径，由 fetchEventSource 携带 Bearer / X-Tenant-ID 请求头订阅；
+ * deptTenantId 为 0/undefined 时不附部门参数，由后端按调用者身份裁剪。
  */
-export function officeStreamPath(tenantId: number | string) {
-  return `${officeBase(tenantId)}/stream`
+export function officeStreamPath(tenantId: number | string, deptTenantId?: number) {
+  return `${officeBase(tenantId)}/stream${toQuery({ dept_tenant_id: deptTenantId || '' })}`
 }
 
 /** 下发上级指令（单发或本部门群发）。 */
@@ -260,18 +315,71 @@ export function listDirectiveEvents(tenantId: number | string, directiveId: stri
   )
 }
 
-/**
- * 追溯台账导出地址（CSV / JSONL）。
- *
- * 导出是浏览器直下（Content-Disposition: attachment），所以这里只拼 URL，
- * 由调用方用 <a download> 触发，避免把整份台账塞进内存再拼 Blob。
- * CSV 的公式注入中和在服务层完成，前端不做二次加工。
- */
+/** 追溯台账导出地址（CSV / JSONL）；仅用于受控 fetch，不直接绑定到下载链接。 */
 export function directiveExportUrl(
   tenantId: number | string,
   format: 'csv' | 'jsonl',
   query?: DirectiveListQuery,
 ) {
-  const qs = toQuery({ ...(query as Record<string, unknown>), format })
+  const filters: Record<string, unknown> = { ...((query ?? {}) as Record<string, unknown>) }
+  // 导出必须覆盖全部命中记录，不能把列表分页参数误带成导出上限。
+  delete filters.limit
+  delete filters.offset
+  const qs = toQuery({ ...filters, format })
   return `${directiveBase(tenantId)}/export${qs}`
+}
+
+function directiveExportError(status: number, statusText: string, body: string): Error {
+  let detail = body.trim().slice(0, 300)
+  if (detail) {
+    try {
+      const parsed = JSON.parse(detail) as {
+        message?: unknown
+        error?: string | { message?: unknown }
+      }
+      const parsedMessage =
+        typeof parsed.error === 'string'
+          ? parsed.error
+          : parsed.error?.message ?? parsed.message
+      if (typeof parsedMessage === 'string' && parsedMessage.trim()) {
+        detail = parsedMessage.trim()
+      }
+    } catch {
+      // 网关可能返回纯文本错误，保留截断后的原文即可。
+    }
+  }
+  const statusLabel = `HTTP ${status}${statusText ? ` ${statusText}` : ''}`
+  return new Error(`Directive export failed (${statusLabel})${detail ? `: ${detail}` : ''}`)
+}
+
+/**
+ * 带鉴权头拉取台账导出 Blob。
+ *
+ * 导出接口不能依赖浏览器地址栏请求：它需要 Authorization: Bearer 与
+ * X-Tenant-ID。这里显式校验 HTTP 状态，非 2xx 抛出可展示错误，调用方只负责
+ * 创建/撤销 object URL 并触发下载。
+ */
+export async function exportDirectivesBlob(
+  tenantId: number | string,
+  format: 'csv' | 'jsonl',
+  query?: DirectiveListQuery,
+): Promise<Blob> {
+  const token = localStorage.getItem('weknora_token')
+  if (!token) throw new Error('Directive export requires authentication')
+
+  const selectedTenantId = localStorage.getItem('weknora_selected_tenant_id')?.trim()
+  const response = await fetch(`${getApiBaseUrl()}${directiveExportUrl(tenantId, format, query)}`, {
+    method: 'GET',
+    credentials: 'same-origin',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'X-Tenant-ID': selectedTenantId || String(tenantId),
+      Accept: format === 'csv' ? 'text/csv' : 'application/x-ndjson',
+    },
+  })
+
+  if (!response.ok) {
+    throw directiveExportError(response.status, response.statusText, await response.text())
+  }
+  return response.blob()
 }

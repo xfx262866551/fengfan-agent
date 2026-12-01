@@ -101,6 +101,11 @@ type TenantMember struct {
 	// Status controls whether this membership is honoured by the auth
 	// middleware; see TenantMemberStatus constants.
 	Status TenantMemberStatus `json:"status" gorm:"type:varchar(20);not null;default:'active'"`
+	// 任务184/A95：岗位与部门内稳定工位号。seat_index=0 表示尚未固定，
+	// 办公室服务首次分配后持久化，避免他人入退职导致全员换座。
+	JobTitle    string      `json:"job_title" gorm:"type:varchar(64);not null;default:''"`
+	JobCategory JobCategory `json:"job_category" gorm:"type:varchar(32);not null;default:'general'"`
+	SeatIndex   int         `json:"seat_index" gorm:"not null;default:0;index"`
 	// InvitedBy records the user ID of the admin who created this row via
 	// an invitation flow. Nil for rows created by self-service registration.
 	InvitedBy *string `json:"invited_by,omitempty" gorm:"type:varchar(36)"`

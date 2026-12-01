@@ -12,6 +12,12 @@
       </header>
 
       <t-alert v-if="loadError" theme="error" :message="loadError" class="myco__alert" />
+      <t-alert
+        v-if="directiveMissing"
+        theme="warning"
+        :message="t('officeCollaboration.myCollaboration.directiveNotFound')"
+        class="myco__alert"
+      />
 
       <!-- 我当前正在推进 -->
       <section class="myco__card">
@@ -37,7 +43,13 @@
         </div>
 
         <ul v-if="inbox.length" class="myco__inbox">
-          <li v-for="d in inbox" :key="d.id" class="myco__directive">
+          <li
+            v-for="d in inbox"
+            :id="`myco-directive-${d.id}`"
+            :key="d.id"
+            class="myco__directive"
+            :class="{ 'is-highlighted': highlightedDirectiveId === d.id }"
+          >
             <div class="myco__directive-head">
               <t-tag size="small" variant="light" :theme="statusTheme(d.status)">
                 {{ t(`officeCollaboration.drawer.statusLabels.${d.status}`) }}
@@ -60,7 +72,7 @@
                 {{ t('officeCollaboration.myCollaboration.read') }}
               </t-button>
               <t-button
-                v-if="d.status !== 'completed'"
+                v-if="canReplyToDirective(d)"
                 size="small"
                 theme="primary"
                 @click="startReply(d.id)"
@@ -68,7 +80,7 @@
                 {{ t('officeCollaboration.myCollaboration.reply') }}
               </t-button>
             </div>
-            <div v-if="replyFor === d.id" class="myco__reply">
+            <div v-if="replyFor === d.id && canReplyToDirective(d)" class="myco__reply">
               <t-textarea
                 v-model="replyText"
                 :autosize="{ minRows: 2, maxRows: 4 }"
@@ -107,11 +119,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRoute } from 'vue-router'
 import { MessagePlugin } from 'tdesign-vue-next'
 
-import type { SupervisorDirective } from '@/api/officeCollaboration'
+import { canReplyToDirective, type SupervisorDirective } from '@/api/officeCollaboration'
 import { useAuthStore } from '@/stores/auth'
 import { useOfficeCollaborationStore } from '@/stores/officeCollaboration'
 import { durationMinutes, statusTone } from '@/components/office3d/officeSceneModel'
@@ -124,6 +137,7 @@ import { durationMinutes, statusTone } from '@/components/office3d/officeSceneMo
 // 后端对员工调用 /presence 与 /timeline(本人) 本来就只返回本人。
 
 const { t } = useI18n()
+const route = useRoute()
 const authStore = useAuthStore()
 const store = useOfficeCollaborationStore()
 
@@ -135,6 +149,10 @@ const pendingCount = ref(0)
 const replyFor = ref('')
 const replyText = ref('')
 const replying = ref(false)
+const highlightedDirectiveId = ref('')
+const directiveMissing = ref(false)
+const hasLoaded = ref(false)
+let refreshTimer: number | null = null
 
 const tenantId = computed(() => authStore.effectiveTenantId ?? 0)
 const myUserId = computed(() => authStore.currentUserId)
@@ -162,6 +180,50 @@ function statusTheme(status: string) {
   return 'default'
 }
 
+function syncDirectiveHighlight() {
+  const raw = route.query.directive_id
+  highlightedDirectiveId.value = Array.isArray(raw) ? String(raw[0] || '') : String(raw || '')
+}
+
+async function focusHighlightedDirective() {
+  await nextTick()
+  if (!highlightedDirectiveId.value) return
+  document.getElementById(`myco-directive-${highlightedDirectiveId.value}`)?.scrollIntoView({
+    behavior: 'smooth',
+    block: 'center',
+  })
+}
+
+function updateDirectiveMissing() {
+  directiveMissing.value =
+    hasLoaded.value &&
+    !!highlightedDirectiveId.value &&
+    !inbox.value.some((item) => item.id === highlightedDirectiveId.value)
+}
+
+/** SSE 帧可能高频到达，用一个尾随节流窗口刷新待办与时间轴。 */
+function scheduleRefresh() {
+  if (refreshTimer !== null) return
+  refreshTimer = window.setTimeout(() => {
+    refreshTimer = null
+    void reload()
+  }, 300)
+}
+
+watch(() => route.query.directive_id, syncDirectiveHighlight, { immediate: true })
+watch(highlightedDirectiveId, () => {
+  updateDirectiveMissing()
+  void focusHighlightedDirective()
+})
+watch(inbox, () => {
+  updateDirectiveMissing()
+  if (highlightedDirectiveId.value) void focusHighlightedDirective()
+})
+watch(
+  [() => store.directiveRevision, () => store.lastUpdatedAt],
+  scheduleRefresh,
+)
+
 async function reload() {
   if (!tenantId.value || !myUserId.value) return
   loading.value = true
@@ -169,11 +231,13 @@ async function reload() {
   try {
     const [tl, box] = await Promise.all([
       store.loadTimeline(tenantId.value, myUserId.value),
-      store.loadInbox(tenantId.value),
+      store.loadInbox(tenantId.value, 500),
     ])
     timeline.value = tl
     inbox.value = box.items
     pendingCount.value = box.pendingCount
+    hasLoaded.value = true
+    updateDirectiveMissing()
   } catch (err: any) {
     loadError.value = err?.message || t('officeCollaboration.myCollaboration.loadFailed')
   } finally {
@@ -191,6 +255,8 @@ async function markRead(directiveId: string) {
 }
 
 function startReply(directiveId: string) {
+  const directive = inbox.value.find((item) => item.id === directiveId)
+  if (!directive || !canReplyToDirective(directive)) return
   replyFor.value = directiveId
   replyText.value = ''
 }
@@ -213,11 +279,17 @@ async function submitReply(directiveId: string) {
 
 // 员工本人也要收到「有新的批示」的实时更新：复用同一套 SSE（后端按本人裁剪）。
 onMounted(async () => {
+  store.setDept(0)
   await reload()
-  store.startStream(tenantId.value)
+  await focusHighlightedDirective()
+  store.startStream(tenantId.value, 0)
 })
 
 onBeforeUnmount(() => {
+  if (refreshTimer !== null) {
+    window.clearTimeout(refreshTimer)
+    refreshTimer = null
+  }
   store.stopStream()
 })
 </script>
@@ -363,6 +435,12 @@ onBeforeUnmount(() => {
   padding: 12px;
   border-radius: var(--app-radius-md);
   border: 1px solid var(--td-component-stroke);
+}
+
+.myco__directive.is-highlighted {
+  border-color: var(--td-brand-color);
+  background: color-mix(in srgb, var(--td-brand-color) 8%, var(--td-bg-color-container));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--td-brand-color) 16%, transparent);
 }
 
 .myco__directive-head {

@@ -740,6 +740,7 @@ export default {
         'department.join_request_rejected': '拒绝入部申请',
         'department.disabled': '停用部门',
         'department.enabled': '恢复部门',
+        'department.updated': '更新部门',
         'department.manager_set': '指定部门管理者',
         'department.manager_unset': '移除部门管理者',
         'security.agent_tool_whitelist': '更新智能体工具白名单',
@@ -10611,6 +10612,7 @@ export default {
       directiveEventsEmpty: '暂无事件记录',
       batchTitle: '批量下发（{count} 人）',
       batchHint: '将向所选 {count} 位本部门员工各发一条相同内容的指令',
+      batchLimit: '单次批量最多 {limit} 人，避免触发服务端限流',
       batchConfirm: '确认批量下发',
       types: {
         instruct: '工作批示',
@@ -10659,6 +10661,7 @@ export default {
       exportJsonl: '导出 JSONL',
       exportHint: 'CSV 已对公式注入字符（等号、加号、减号、艾特号及制表符与回车）做中和处理',
       exported: '导出已开始',
+      exportFailed: '导出失败',
       columns: {
         id: '指令 ID',
         sentAt: '下发时间',
@@ -10684,6 +10687,7 @@ export default {
       replied: '回复已提交',
       refresh: '刷新',
       loadFailed: '加载失败，请稍后重试',
+      directiveNotFound: '最近的批示中未找到链接指向的指令',
     },
   },
   modelPool: {

@@ -26,6 +26,7 @@ type tenantService struct {
 	repo        interfaces.TenantRepository // Repository for tenant data operations
 	storageRepo interfaces.StorageBackendRepository
 	settings    interfaces.SystemSettingService
+	notifier    OfficeOrgChangeNotifier // optional; department creation broadcasts
 }
 
 // NewTenantService creates a new tenant service instance
@@ -35,6 +36,10 @@ func NewTenantService(
 	settings interfaces.SystemSettingService,
 ) interfaces.TenantService {
 	return &tenantService{repo: repo, storageRepo: storageRepo, settings: settings}
+}
+
+func (s *tenantService) SetOrgChangeNotifier(notifier OfficeOrgChangeNotifier) {
+	s.notifier = notifier
 }
 
 // CreateTenant creates a new tenant
@@ -86,6 +91,10 @@ func (s *tenantService) CreateTenant(ctx context.Context, tenant *types.Tenant) 
 	}
 
 	logger.Infof(ctx, "Tenant created successfully, ID: %d, name: %s", tenant.ID, tenant.Name)
+	if tenant.ParentID != nil {
+		// Parent validation above guarantees this is the company root.
+		notifyOrgChanged(s.notifier, *tenant.ParentID, "tenant.created")
+	}
 	return tenant, nil
 }
 

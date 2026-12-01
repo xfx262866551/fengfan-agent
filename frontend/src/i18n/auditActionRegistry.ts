@@ -40,6 +40,7 @@ export const TENANT_MEMBER_AUDIT_ACTIONS = [
   'department.join_request_rejected',
   'department.disabled',
   'department.enabled',
+  'department.updated',
   'department.manager_set',
   'department.manager_unset',
   'security.agent_tool_whitelist',

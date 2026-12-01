@@ -134,8 +134,11 @@ const deptTenantId = computed({
   get: () => store.deptTenantId,
   set: (value: number) => {
     store.setDept(value)
+    store.stopStream()
     activePage.value = 0
+    selectedIds.value = []
     void reload()
+    store.startStream(tenantId.value, value)
   },
 })
 
@@ -393,7 +396,7 @@ watch(drawerVisible, (visible) => {
 
 onMounted(async () => {
   await reload()
-  store.startStream(tenantId.value)
+  store.startStream(tenantId.value, deptTenantId.value)
   if (effectiveMode.value === '3d') {
     await nextTick()
     await mountScene()

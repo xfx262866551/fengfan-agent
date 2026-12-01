@@ -32,6 +32,7 @@ const TENANT_MEMBER_AUDIT_ACTION_LABELS_EN: Record<string, string> = {
   'department.join_request_rejected': 'Department join request rejected',
   'department.disabled': 'Department disabled',
   'department.enabled': 'Department enabled',
+  'department.updated': 'Department updated',
   'department.manager_set': 'Department manager assigned',
   'department.manager_unset': 'Department manager removed',
   'security.agent_tool_whitelist': 'Agent tool whitelist updated',

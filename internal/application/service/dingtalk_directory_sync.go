@@ -60,6 +60,8 @@ type DingTalkSyncResult struct {
 	IdentitiesUpserted int
 	MembershipsAdded   int
 	MembershipsRemoved int
+	MembershipsUpdated int
+	ParentsUpdated     int
 	Warnings           []string
 }
 
@@ -72,6 +74,12 @@ type dingTalkDirectorySync struct {
 	directory   DingTalkDirectory
 	provisioner UserProvisioner
 	sink        DirectoryChangeSink
+	notifier    OfficeOrgChangeNotifier
+}
+
+// SetOrgChangeNotifier wires post-commit office broadcasts.
+func (s *dingTalkDirectorySync) SetOrgChangeNotifier(notifier OfficeOrgChangeNotifier) {
+	s.notifier = notifier
 }
 
 // DirectorySyncer 是全量对账引擎的端口（供 runner / 容器装配消费）。
@@ -105,6 +113,7 @@ func (s *dingTalkDirectorySync) Sync(ctx context.Context) (*DingTalkSyncResult, 
 	}
 
 	result := &DingTalkSyncResult{}
+	var companyRootTenantID uint64
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// 1) 锚定唯一公司根租户（parent_id IS NULL AND deleted_at IS NULL），
 		// 避免首次同步批量插入 ParentID = nil 触发 PostgreSQL uq_tenants_single_root (23505) 唯一约束冲突（任务138/#5）。
@@ -112,6 +121,7 @@ func (s *dingTalkDirectorySync) Sync(ctx context.Context) (*DingTalkSyncResult, 
 		if err != nil {
 			return fmt.Errorf("ensure single root tenant: %w", err)
 		}
+		companyRootTenantID = rootTenantID
 
 		// 1a) 部门 → 子租户 + external_org_nodes（所有非根新部门租户创建时均携带非空 ParentID）
 		tenantByDept := map[string]uint64{}
@@ -127,9 +137,11 @@ func (s *dingTalkDirectorySync) Sync(ctx context.Context) (*DingTalkSyncResult, 
 		// 必须等所有部门都建好再统一写：钉钉的部门列表不保证父级先返回，
 		// 边建边写会让子部门的父级查不到而先暂挂在 rootTenantID 下；
 		// 此处按完整映射精确调整层级，且保证全表只有 rootTenantID 的 ParentID 为 nil。
-		if err := s.linkDepartmentParents(tx, depts, tenantByDept, rootTenantID); err != nil {
+		parentsUpdated, err := s.linkDepartmentParents(tx, depts, tenantByDept, rootTenantID)
+		if err != nil {
 			return fmt.Errorf("link department parents: %w", err)
 		}
+		result.ParentsUpdated = parentsUpdated
 
 		// 2) 用户 → provision + identity + 租户成员资格
 		userIDByExternal := map[string]string{}
@@ -153,16 +165,18 @@ func (s *dingTalkDirectorySync) Sync(ctx context.Context) (*DingTalkSyncResult, 
 						fmt.Sprintf("user %s references unknown dept %s", u.ExternalUserID, deptID))
 					continue
 				}
-				added, err := s.ensureTenantMembership(tx, tenantID, userID, u.Leader)
+				added, changed, err := s.ensureTenantMembership(tx, tenantID, userID, u.Leader)
 				if err != nil {
 					return fmt.Errorf("ensure membership tenant=%d user=%s: %w", tenantID, userID, err)
 				}
 				if added {
 					result.MembershipsAdded++
-					if s.sink != nil {
-						if sinkErr := s.sink.UserAddedToTenant(ctx, tenantID, userID); sinkErr != nil {
-							return fmt.Errorf("sink UserAddedToTenant tenant=%d user=%s: %w", tenantID, userID, sinkErr)
-						}
+				} else if changed {
+					result.MembershipsUpdated++
+				}
+				if added && s.sink != nil {
+					if sinkErr := s.sink.UserAddedToTenant(ctx, tenantID, userID); sinkErr != nil {
+						return fmt.Errorf("sink UserAddedToTenant tenant=%d user=%s: %w", tenantID, userID, sinkErr)
 					}
 				}
 			}
@@ -181,6 +195,11 @@ func (s *dingTalkDirectorySync) Sync(ctx context.Context) (*DingTalkSyncResult, 
 	})
 	if err != nil {
 		return nil, err
+	}
+	if result.TenantsCreated > 0 || result.TenantsUpdated > 0 || result.TenantsDeactivated > 0 ||
+		result.MembershipsAdded > 0 || result.MembershipsUpdated > 0 || result.MembershipsRemoved > 0 ||
+		result.ParentsUpdated > 0 {
+		notifyOrgChanged(s.notifier, companyRootTenantID, "dingtalk.directory_synced")
 	}
 	logger.Infof(ctx, "dingtalk directory sync done: tenants_created=%d tenants_deactivated=%d users_created=%d identities=%d memberships_added=%d memberships_removed=%d warnings=%d",
 		result.TenantsCreated, result.TenantsDeactivated, result.UsersCreated,
@@ -349,7 +368,8 @@ func (s *dingTalkDirectorySync) upsertDeptTenant(
 // ParentID 为 nil；其余子部门若父级不在本次快照中，则回退挂在 rootTenantID 下。
 func (s *dingTalkDirectorySync) linkDepartmentParents(
 	tx *gorm.DB, depts []DirectoryDepartment, tenantByDept map[string]uint64, rootTenantID uint64,
-) error {
+) (int, error) {
+	updated := 0
 	for _, d := range depts {
 		tenantID, ok := tenantByDept[d.DeptID]
 		if !ok {
@@ -372,17 +392,18 @@ func (s *dingTalkDirectorySync) linkDepartmentParents(
 		var current *uint64
 		if err := tx.Model(&types.Tenant{}).Select("parent_id").
 			Where("id = ?", tenantID).Scan(&current).Error; err != nil {
-			return err
+			return 0, err
 		}
 		if sameParent(current, parent) {
 			continue
 		}
 		if err := tx.Model(&types.Tenant{}).Where("id = ?", tenantID).
 			Update("parent_id", parent).Error; err != nil {
-			return err
+			return 0, err
 		}
+		updated++
 	}
-	return nil
+	return updated, nil
 }
 
 // sameParent 比较两个可空父级 id。
@@ -420,9 +441,9 @@ func (s *dingTalkDirectorySync) upsertIdentity(tx *gorm.DB, userID string, u Dir
 // 已有成员资格时若角色需要提升则更新（成员变主管的常见情形）。
 func (s *dingTalkDirectorySync) ensureTenantMembership(
 	tx *gorm.DB, tenantID uint64, userID string, leader bool,
-) (bool, error) {
+) (added bool, changed bool, err error) {
 	var member types.TenantMember
-	err := tx.Where("user_id = ? AND tenant_id = ?", userID, tenantID).First(&member).Error
+	err = tx.Where("user_id = ? AND tenant_id = ?", userID, tenantID).First(&member).Error
 	if err == nil {
 		want := types.TenantRoleContributor
 		if leader {
@@ -431,13 +452,14 @@ func (s *dingTalkDirectorySync) ensureTenantMembership(
 		if member.Role != want {
 			member.Role = want
 			if err := tx.Save(&member).Error; err != nil {
-				return false, err
+				return false, false, err
 			}
+			return false, true, nil
 		}
-		return false, nil
+		return false, false, nil
 	}
 	if !isRecordNotFound(err) {
-		return false, err
+		return false, false, err
 	}
 	member = types.TenantMember{
 		UserID: userID, TenantID: tenantID,
@@ -447,9 +469,9 @@ func (s *dingTalkDirectorySync) ensureTenantMembership(
 		member.Role = types.TenantRoleAdmin
 	}
 	if err := tx.Create(&member).Error; err != nil {
-		return false, err
+		return false, false, err
 	}
-	return true, nil
+	return true, false, nil
 }
 
 // removeStaleMemberships：删除快照中已不存在的租户成员资格，逐条发撤销事件。

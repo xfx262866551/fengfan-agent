@@ -3,6 +3,7 @@ import { defineStore } from 'pinia'
 import { fetchEventSource } from '@microsoft/fetch-event-source'
 
 import {
+  completeDirective as completeDirectiveRequest,
   createDirective,
   getDirectiveInbox,
   getOfficePresence,
@@ -16,6 +17,7 @@ import {
   type DirectiveEvent,
   type DirectiveListQuery,
   type OfficeMemberTimeline,
+  type OfficePresenceFrame,
   type OfficePresenceItem,
   type OfficePresenceSnapshot,
   type SupervisorDirective,
@@ -81,9 +83,14 @@ export const useOfficeCollaborationStore = defineStore('officeCollaboration', ()
 
   /** 最近一次指令相关变更（抽屉据此刷新流水）。 */
   const directiveRevision = ref(0)
+  /** 最近一次 SSE 快照时间（员工页据此节流刷新待办与时间轴）。 */
+  const lastUpdatedAt = ref('')
 
   let streamAbort: AbortController | null = null
   let streamTenantId = 0
+  let streamDeptTenantId = 0
+  let streamGeneration = 0
+  let terminalStreamFailure = false
   let restartTimer: number | null = null
 
   const items = computed<OfficePresenceItem[]>(() => snapshot.value?.items ?? [])
@@ -144,31 +151,63 @@ export const useOfficeCollaborationStore = defineStore('officeCollaboration', ()
   }
 
   /**
-   * 合并一帧 presence 增量。
+   * 用服务端当前部门裁剪后的完整 presence 帧原子替换快照。
    *
-   * 帧里只带变化的员工，因此要按 user_id 做 upsert；
-   * 同时重算 working/total，保证 HUD 计数与 3D 铭牌同源。
+   * SSE 的 items 已是完整范围，不能按 user_id 合并，否则离职/停用成员会一直
+   * 残留。zones / org_version 等快照字段也同样整份替换。
    */
-  function applyPresenceFrame(frame: { items?: OfficePresenceItem[] | null }) {
-    const incoming = frame.items ?? []
-    if (!incoming.length) return
+  function applyPresenceFrame(frame: OfficePresenceFrame) {
+    const hasItems = Object.prototype.hasOwnProperty.call(frame, 'items')
+    const hasMetadata = ['departments', 'zones', 'org_version', 'company_brand'].some((key) =>
+      Object.prototype.hasOwnProperty.call(frame, key),
+    )
+    if (!hasItems && !hasMetadata) return
     const base = snapshot.value
     if (!base) return
-    const byId = new Map((base.items ?? []).map((item) => [item.user_id, item]))
-    for (const item of incoming) {
-      byId.set(item.user_id, item)
+
+    const previousById = new Map((base.items ?? []).map((item) => [item.user_id, item]))
+    const nextById = new Map((hasItems ? frame.items ?? [] : base.items ?? []).map((item) => [item.user_id, item]))
+    const generatedAt = frame.generated_at || new Date().toISOString()
+
+    if (hasItems) {
+      for (const item of nextById.values()) {
+        const previous = previousById.get(item.user_id)
+        if (!previous || previous.pending_directive_count <= 0) continue
+        if (item.pending_directive_count < previous.pending_directive_count) {
+          pushBeacon({
+            key: `${item.user_id}:ack:${item.pending_directive_count}:${generatedAt}`,
+            directiveId: '',
+            targetUserId: item.user_id,
+            kind: 'acknowledged',
+            directiveType: 'instruct',
+          })
+          directiveRevision.value += 1
+        }
+      }
     }
-    const merged = [...byId.values()]
-    const working = merged.filter(
+
+    const nextItems = [...nextById.values()]
+    const working = nextItems.filter(
       (item) => item.status !== 'idle' && item.status !== 'error',
     ).length
     snapshot.value = {
       ...base,
-      items: merged,
-      total_members: merged.length,
-      working_members: working,
-      generated_at: new Date().toISOString(),
+      items: nextItems,
+      total_members: frame.total_members ?? (hasItems ? nextItems.length : base.total_members),
+      working_members: frame.working_members ?? (hasItems ? working : base.working_members),
+      generated_at: generatedAt,
+      ...(Object.prototype.hasOwnProperty.call(frame, 'departments')
+        ? { departments: frame.departments }
+        : {}),
+      ...(Object.prototype.hasOwnProperty.call(frame, 'zones') ? { zones: frame.zones } : {}),
+      ...(Object.prototype.hasOwnProperty.call(frame, 'org_version')
+        ? { org_version: frame.org_version }
+        : {}),
+      ...(Object.prototype.hasOwnProperty.call(frame, 'company_brand')
+        ? { company_brand: frame.company_brand }
+        : {}),
     }
+    lastUpdatedAt.value = generatedAt
   }
 
   /** 把一条动效信标入队（去重：同一指令同一类事件只播一次）。 */
@@ -183,27 +222,39 @@ export const useOfficeCollaborationStore = defineStore('officeCollaboration', ()
   }
 
   /**
-   * 订阅 SSE。
+   * 订阅当前部门范围的 SSE。
    *
-   * 连接参数：token 走 query（EventSource 语义下 fetchEventSource 可以带
-   * header，这里用 header 更安全——token 不落 URL/日志）。
-   * 断线由 fetchEventSource 自身重试；onerror 里抛错会终止重试，
-   * 所以我们改成「记录状态 + 延时手动重连」，避免网关 5xx 时疯狂打满。
+   * token 走 Authorization 头；部门 ID 必须进入 query，避免公司视图的流污染
+   * 下钻数据。401/403 是认证/权限致命错误，onerror 显式抛错终止库内重连，
+   * .catch 也不再安排手动重连。
    */
-  function startStream(tenantId: number | string) {
+  function startStream(tenantId: number | string, nextDeptTenantId = deptTenantId.value) {
     const numeric = Number(tenantId)
+    const numericDeptTenantId = Number(nextDeptTenantId) || 0
     if (!numeric) return
-    if (streamAbort && streamTenantId === numeric) return
+    if (
+      streamAbort &&
+      streamTenantId === numeric &&
+      streamDeptTenantId === numericDeptTenantId &&
+      !terminalStreamFailure
+    ) {
+      return
+    }
     stopStream()
 
     streamTenantId = numeric
+    streamDeptTenantId = numericDeptTenantId
     const token = localStorage.getItem('weknora_token') || ''
     const selected = localStorage.getItem('weknora_selected_tenant_id')
     const controller = new AbortController()
     streamAbort = controller
     streaming.value = true
+    terminalStreamFailure = false
+    const generation = ++streamGeneration
+    const isCurrentStream = () =>
+      generation === streamGeneration && streamAbort === controller && !controller.signal.aborted
 
-    const url = `${getApiBaseUrl()}${officeStreamPath(numeric)}`
+    const url = `${getApiBaseUrl()}${officeStreamPath(numeric, numericDeptTenantId)}`
     void fetchEventSource(url, {
       method: 'GET',
       headers: {
@@ -216,16 +267,19 @@ export const useOfficeCollaborationStore = defineStore('officeCollaboration', ()
       signal: controller.signal,
       openWhenHidden: true,
       onopen: async (response) => {
+        if (!isCurrentStream()) return
         if (response.ok) {
           streaming.value = true
           return
         }
-        // 401/403 是权限问题，重试没有意义：交给页面提示。
         streaming.value = false
+        if (response.status === 401 || response.status === 403) {
+          terminalStreamFailure = true
+        }
         throw new Error(`office stream refused: ${response.status}`)
       },
       onmessage(event) {
-        if (!event.data) return
+        if (!isCurrentStream() || !event.data) return
         let payload: any
         try {
           payload = JSON.parse(event.data)
@@ -245,42 +299,50 @@ export const useOfficeCollaborationStore = defineStore('officeCollaboration', ()
           })
           directiveRevision.value += 1
         }
-        // presence 帧（默认 event: update / presence）
-        if (Array.isArray(payload?.items)) {
-          applyPresenceFrame(payload)
-        }
-        if (payload?.type === 'presence' && Array.isArray(payload.items)) {
+        // event:update / presence 都携带当前范围的完整 items；只应用一次。
+        if (['items', 'departments', 'zones', 'org_version', 'company_brand'].some((key) =>
+          Object.prototype.hasOwnProperty.call(payload || {}, key),
+        )) {
           applyPresenceFrame(payload)
         }
       },
       onclose() {
+        if (!isCurrentStream()) return
         // 服务端主动收尾（最长存活 30 分钟）——按设计重连。
         streaming.value = false
-        scheduleReconnect(numeric)
+        scheduleReconnect(numeric, numericDeptTenantId, generation)
       },
       onerror() {
-        // 返回 undefined 让 fetchEventSource 走它自己的指数退避重试；
-        // 这里只更新 UI 状态，不吞错。
+        if (!isCurrentStream()) return undefined
         streaming.value = false
+        if (terminalStreamFailure) {
+          throw new Error('office stream terminated after authentication or permission failure')
+        }
+        // 非致命错误由 fetchEventSource 自己指数退避重连。
         return undefined
       },
     }).catch(() => {
+      if (!isCurrentStream()) return
       streaming.value = false
-      scheduleReconnect(numeric)
+      if (!terminalStreamFailure) {
+        scheduleReconnect(numeric, numericDeptTenantId, generation)
+      }
     })
   }
 
-  function scheduleReconnect(tenantId: number) {
-    if (restartTimer !== null) return
-    if (!streamAbort) return
+  function scheduleReconnect(tenantId: number, deptTenantId: number, generation: number) {
+    if (restartTimer !== null || terminalStreamFailure) return
+    if (!streamAbort || generation !== streamGeneration) return
     restartTimer = window.setTimeout(() => {
       restartTimer = null
+      if (terminalStreamFailure || generation !== streamGeneration || !streamAbort) return
       streamAbort = null
-      startStream(tenantId)
+      startStream(tenantId, deptTenantId)
     }, 5000)
   }
 
   function stopStream() {
+    streamGeneration += 1
     if (restartTimer !== null) {
       window.clearTimeout(restartTimer)
       restartTimer = null
@@ -291,6 +353,8 @@ export const useOfficeCollaborationStore = defineStore('officeCollaboration', ()
     }
     streaming.value = false
     streamTenantId = 0
+    streamDeptTenantId = 0
+    terminalStreamFailure = false
   }
 
   /** 发令（单发或本部门群发），成功后推一条本地信标让 3D 立刻有反馈。 */
@@ -356,6 +420,16 @@ export const useOfficeCollaborationStore = defineStore('officeCollaboration', ()
     return resp.data ?? null
   }
 
+  /** 主管完结自己下发的指令（角色与发件人身份由后端校验）。 */
+  async function completeDirective(
+    tenantId: number | string,
+    directiveId: string,
+  ): Promise<SupervisorDirective | null> {
+    const resp = await completeDirectiveRequest(tenantId, directiveId)
+    directiveRevision.value += 1
+    return resp.data ?? null
+  }
+
   return {
     // state
     snapshot,
@@ -367,6 +441,7 @@ export const useOfficeCollaborationStore = defineStore('officeCollaboration', ()
     streaming,
     beacons,
     directiveRevision,
+    lastUpdatedAt,
     // derived
     items,
     totalMembers,
@@ -390,5 +465,6 @@ export const useOfficeCollaborationStore = defineStore('officeCollaboration', ()
     searchDirectives,
     loadDirectiveEvents,
     ackDirective,
+    completeDirective,
   }
 })

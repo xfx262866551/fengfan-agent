@@ -740,6 +740,7 @@ export default {
         'department.join_request_rejected': '부서 가입 요청 거절',
         'department.disabled': '부서 비활성화',
         'department.enabled': '부서 활성화',
+        'department.updated': '부서 업데이트',
         'department.manager_set': '부서 관리자 지정',
         'department.manager_unset': '부서 관리자 해제',
         'security.agent_tool_whitelist': '에이전트 도구 허용 목록 업데이트',
@@ -10609,6 +10610,7 @@ export default {
       directiveEventsEmpty: '이벤트 기록이 없습니다',
       batchTitle: '{count}명에게 보내기',
       batchHint: '선택한 이 부서 직원 {count}명에게 동일한 내용의 지시를 각각 보냅니다',
+      batchLimit: '서버 요청 제한을 피하려면 한 번에 최대 {limit}명까지 보낼 수 있습니다',
       batchConfirm: '전체에게 보내기',
       types: {
         instruct: '업무 지시',
@@ -10657,6 +10659,7 @@ export default {
       exportJsonl: 'JSONL 내보내기',
       exportHint: 'CSV는 수식 삽입 문자(등호, 더하기, 빼기, 골뱅이, 탭, 캐리지 리턴)를 무력화했습니다',
       exported: '내보내기를 시작했습니다',
+      exportFailed: '내보내기에 실패했습니다',
       columns: {
         id: '지시 ID',
         sentAt: '발송 시각',
@@ -10682,6 +10685,7 @@ export default {
       replied: '회신을 보냈습니다',
       refresh: '새로고침',
       loadFailed: '불러오지 못했습니다. 잠시 후 다시 시도해 주세요',
+      directiveNotFound: '최근 지시에서 링크된 지시를 찾을 수 없습니다',
     },
   },
   modelPool: {

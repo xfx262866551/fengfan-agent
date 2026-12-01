@@ -9998,6 +9998,7 @@ export default {
         'department.join_request_rejected': 'Department join request rejected',
         'department.disabled': 'Department disabled',
         'department.enabled': 'Department enabled',
+        'department.updated': 'Department updated',
         'department.manager_set': 'Department manager assigned',
         'department.manager_unset': 'Department manager removed',
         'security.agent_tool_whitelist': 'Agent tool whitelist updated',
@@ -10615,6 +10616,7 @@ export default {
       directiveEventsEmpty: 'No events recorded',
       batchTitle: 'Send to {count} staff',
       batchHint: 'One identical directive will be sent to each of the {count} selected staff in this department',
+      batchLimit: 'A single batch is limited to {limit} staff to match the server rate limit',
       batchConfirm: 'Send to all',
       types: {
         instruct: 'Work instruction',
@@ -10663,6 +10665,7 @@ export default {
       exportJsonl: 'Export JSONL',
       exportHint: 'CSV neutralises formula-injection characters (equals, plus, minus, at-sign, tab and carriage return)',
       exported: 'Export started',
+      exportFailed: 'Export failed',
       columns: {
         id: 'Directive ID',
         sentAt: 'Sent at',
@@ -10688,6 +10691,7 @@ export default {
       replied: 'Reply submitted',
       refresh: 'Refresh',
       loadFailed: 'Could not load, please try again later',
+      directiveNotFound: 'The linked directive was not found in your recent directives',
     },
   },
   modelPool: {

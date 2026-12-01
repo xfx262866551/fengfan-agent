@@ -43,11 +43,18 @@ type orgStructureService struct {
 	db *gorm.DB
 	// approvalDispatcher 任务159/A85：入部申请交互式审批卡片推送（可选）。
 	approvalDispatcher IMApprovalCardDispatcher
+	// orgChangeNotifier 任务184/A95：组织变更实时通知办公室态势（可选）。
+	orgChangeNotifier OfficeOrgChangeNotifier
 }
 
 // SetApprovalCardDispatcher 注入交互式审批卡片分发器（best-effort）。
 func (s *orgStructureService) SetApprovalCardDispatcher(d IMApprovalCardDispatcher) {
 	s.approvalDispatcher = d
+}
+
+// SetOrgChangeNotifier 注入组织变更通知面（任务184/A95，nil-safe）。
+func (s *orgStructureService) SetOrgChangeNotifier(notifier OfficeOrgChangeNotifier) {
+	s.orgChangeNotifier = notifier
 }
 
 // NewOrgStructureService wires the org-structure service.
@@ -255,7 +262,8 @@ func (s *orgStructureService) requireCompanyAdmin(ctx context.Context, caller ty
 }
 
 // CreateDepartment creates a department sub-tenant under the company root.
-// Company admin only; departments cannot be renamed or deleted later (A49③).
+// Company admin only; departments cannot be physically deleted (A49③).
+// 任务184/A95：允许通过 UpdateDepartment 修改显示名与空间配置。
 func (s *orgStructureService) CreateDepartment(ctx context.Context, caller types.Caller, name string) (*types.Tenant, error) {
 	if err := s.requireOrgStructure(ctx); err != nil {
 		return nil, err
@@ -283,7 +291,12 @@ func (s *orgStructureService) CreateDepartment(ctx context.Context, caller types
 	}
 	parentID := root.ID
 	// CreateTenant（service 层）已含三级租户校验：root 本身是根租户，必过。
-	return s.tenantSvc.CreateTenant(ctx, &types.Tenant{Name: name, ParentID: &parentID})
+	dept, err := s.tenantSvc.CreateTenant(ctx, &types.Tenant{Name: name, ParentID: &parentID})
+	if err != nil {
+		return nil, err
+	}
+	// TenantService broadcasts the committed department creation exactly once.
+	return dept, nil
 }
 
 // ListDepartments returns every department (child tenant) of the company
@@ -408,6 +421,7 @@ func (s *orgStructureService) SetDepartmentStatus(
 		"status": status,
 	})
 	logger.Infof(ctx, "Department status changed: dept=%d status=%s by user=%s", departmentID, status, caller.UserID)
+	s.notifyDepartmentChanged(ctx, departmentID, "department.status_changed")
 	return s.tenantRepo.GetTenantByID(ctx, departmentID)
 }
 
@@ -466,6 +480,7 @@ func (s *orgStructureService) SetDepartmentManager(
 	logger.Infof(ctx, "Department manager set: dept=%d user=%s by=%s", departmentID, userID, caller.UserID)
 	s.emitOrgAudit(ctx, caller, types.AuditActionDepartmentManagerSet,
 		strconv.FormatUint(departmentID, 10), map[string]interface{}{"user_id": userID})
+	// The member service broadcasts the committed add/role change.
 	return s.managerInfo(ctx, userID, departmentID)
 }
 
@@ -503,6 +518,7 @@ func (s *orgStructureService) UnsetDepartmentManager(
 	logger.Infof(ctx, "Department manager unset: dept=%d user=%s by=%s", departmentID, userID, caller.UserID)
 	s.emitOrgAudit(ctx, caller, types.AuditActionDepartmentManagerUnset,
 		strconv.FormatUint(departmentID, 10), map[string]interface{}{"user_id": userID})
+	// The member service broadcasts the committed role change.
 	return nil
 }
 
@@ -952,5 +968,6 @@ func (s *orgStructureService) ReviewJoinRequest(
 	s.emitOrgAudit(ctx, caller, types.AuditActionJoinRequestApproved, req.ID, map[string]interface{}{
 		"user_id": req.UserID, "dept_tenant_id": req.DeptTenantID,
 	})
+	// AddMember already broadcasts the committed membership addition.
 	return s.joinRepo.GetByID(ctx, req.ID)
 }

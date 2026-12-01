@@ -126,6 +126,8 @@ type Tenant struct {
 	MemoryConfig *MemoryConfig `yaml:"memory_config" json:"memory_config" gorm:"type:jsonb"`
 	// Assistant config: display name and access ceiling of the WeKnora assistant
 	AssistantConfig *AssistantConfig `yaml:"assistant_config" json:"assistant_config" gorm:"type:jsonb"`
+	// 任务184/A95：根租户存公司品牌，部门子租户存分区空间配置。
+	OfficeConfig *TenantOfficeConfig `yaml:"office_config" json:"office_config,omitempty" gorm:"serializer:json;type:jsonb"`
 	// Default settings: the workspace's default model for each type and purpose
 	DefaultSettings *DefaultSettings `yaml:"default_settings" json:"default_settings" gorm:"type:jsonb"`
 	// API principal config: controls how X-API-Key requests map to terminal principals.

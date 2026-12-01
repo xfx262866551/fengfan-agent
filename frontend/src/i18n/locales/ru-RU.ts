@@ -740,6 +740,7 @@ export default {
         'department.join_request_rejected': 'Заявка на вступление в отдел отклонена',
         'department.disabled': 'Отдел отключён',
         'department.enabled': 'Отдел включён',
+        'department.updated': 'Отдел обновлён',
         'department.manager_set': 'Назначен руководитель отдела',
         'department.manager_unset': 'Снят руководитель отдела',
         'security.agent_tool_whitelist': 'Обновлён белый список инструментов агента',
@@ -10610,6 +10611,7 @@ export default {
       directiveEventsEmpty: 'Событий пока нет',
       batchTitle: 'Отправить ({count})',
       batchHint: 'Каждому из {count} выбранных сотрудников этого отдела уйдёт одинаковое поручение',
+      batchLimit: 'За один раз можно отправить не более {limit} сотрудникам, чтобы не превысить лимит сервера',
       batchConfirm: 'Отправить всем',
       types: {
         instruct: 'Рабочее указание',
@@ -10658,6 +10660,7 @@ export default {
       exportJsonl: 'Экспорт JSONL',
       exportHint: 'В CSV нейтрализованы символы формул (равно, плюс, минус, собака, табуляция и возврат каретки)',
       exported: 'Экспорт начат',
+      exportFailed: 'Не удалось выполнить экспорт',
       columns: {
         id: 'ID поручения',
         sentAt: 'Отправлено',
@@ -10683,6 +10686,7 @@ export default {
       replied: 'Ответ отправлен',
       refresh: 'Обновить',
       loadFailed: 'Не удалось загрузить, попробуйте позже',
+      directiveNotFound: 'Ссылка ведёт на поручение, которого нет среди последних поручений',
     },
   },
   modelPool: {

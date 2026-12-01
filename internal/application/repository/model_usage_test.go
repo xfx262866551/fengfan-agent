@@ -24,6 +24,8 @@ CREATE TABLE IF NOT EXISTS custom_agents (
     -- 任务171/A67：custom_agents.visibility。仓库的模型引用扫描会 SELECT 这一列
     -- （IsPrivateHiddenFrom / 可见性过滤），测试 DDL 漏了它就会 column not found。
     visibility VARCHAR(32) NOT NULL DEFAULT 'department',
+    -- 任务184/A95：AI 工位开关；仓库模型引用扫描会 SELECT 该列。
+    office_seat_enabled BOOLEAN NOT NULL DEFAULT 0,
     config TEXT NOT NULL DEFAULT '{}',
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,

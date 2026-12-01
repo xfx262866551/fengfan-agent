@@ -277,13 +277,16 @@ func BuildContainer(container *dig.Container) *dig.Container {
 
 	// Business service layer
 	logger.Debugf(ctx, "[Container] Registering business services...")
-	must(container.Provide(service.NewTenantService))
+	// The aggregator has no business dependencies and must exist before the
+	// organization/member setters are invoked (well before directory runner start).
+	must(container.Provide(service.NewTeamPresenceAggregatorForContainer))
+	must(container.Provide(service.NewTenantServiceForContainer))
 	must(container.Provide(service.NewTenantAPIKeyService))
-	must(container.Provide(service.NewTenantMemberService))
+	must(container.Provide(service.NewTenantMemberServiceForContainer))
 	must(container.Provide(service.NewTenantInvitationService))
 	must(container.Provide(service.NewOrgStructureServiceForContainer))
 	must(container.Provide(authrevocation.NewStore))
-	must(container.Provide(service.NewOrgLifecycleService))
+	must(container.Provide(service.NewOrgLifecycleServiceForContainer))
 	must(container.Provide(service.NewAuditLogService))
 	must(container.Provide(service.NewAuditLogRetentionRunner))
 	must(container.Provide(service.NewKnowledgeBaseService))
@@ -886,6 +889,22 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		return service.NewKnowledgeExpiryRunner(repo, notifier, resolver)
 	}))
 	must(container.Invoke(startKnowledgeExpiryScan))
+	// 任务184/A95：在任何目录 runner 启动前注入组织/成员变更通知面。
+	// 全部走命名窄接口，零匿名接口断言；每个用户动作只由一个服务广播。
+	must(container.Invoke(func(
+		tenant service.TenantOfficeChangeTarget,
+		member service.MemberOfficeChangeTarget,
+		lifecycle service.LifecycleOfficeChangeTarget,
+		org service.OrgOfficeChangeTarget,
+		tenantRepo interfaces.TenantRepository,
+		presence *service.TeamPresenceAggregator,
+	) {
+		tenant.SetOrgChangeNotifier(presence)
+		member.SetOrgChangeNotifier(presence)
+		member.SetCompanyRootTenantResolver(tenantRepo)
+		lifecycle.SetOrgChangeNotifier(presence)
+		org.SetOrgChangeNotifier(presence)
+	}))
 	// 钉钉通讯录同步（任务6）：每日全量对账 + 事件订阅增量触发。
 	// 未配置 DINGTALK_APP_KEY/SECRET 时 syncer 为 nil，runner 与回调都沉默。
 	must(container.Provide(func(
@@ -893,14 +912,18 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		users interfaces.UserService,
 		identities interfaces.ExternalIdentityRepository,
 		audit interfaces.AuditLogService,
-	) service.DirectorySyncer {
+		presence *service.TeamPresenceAggregator,
+	) (service.DirectorySyncer, service.DirectoryOfficeChangeTarget) {
 		client := service.NewDingTalkDirectoryClientFromEnv()
 		if client == nil {
-			return nil
+			return nil, nil
 		}
-		return service.NewDingTalkDirectorySync(db, client,
+		syncer, target := service.NewDingTalkDirectorySyncForContainer(db, client,
 			service.NewDirectoryUserProvisioner(users, identities),
 			service.NewDirectoryAuditSink(audit, nil))
+		// The runner is started below only after this provider has returned.
+		target.SetOrgChangeNotifier(presence)
+		return syncer, target
 	}))
 	must(container.Provide(func(syncer service.DirectorySyncer) *service.DingTalkDirectorySyncRunner {
 		return service.NewDingTalkDirectorySyncRunner(syncer)
@@ -1224,10 +1247,13 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Invoke(func(kbs interfaces.KnowledgeBaseService, portals *service.WikiPortalService) {
 		service.WirePortalScopeAuthorizer(kbs, portals)
 	}))
-	// 任务180/A91：团队实时工作态势。聚合器无外部依赖（进程内通道），
+	// 任务180/A91：团队实时工作态势。聚合器已在业务服务注册前提供并完成通知接线。
 	// 服务收具体接口（容器按签名解析），handler 收「服务 + 订阅源」两个面。
-	must(container.Provide(service.NewTeamPresenceAggregatorForContainer))
 	must(container.Provide(service.NewOfficeCollaborationServiceForContainer))
+	must(container.Provide(service.NewOfficeAISeatReaderForContainer))
+	must(container.Invoke(func(svc *service.OfficeCollaborationService, reader *service.OfficeAISeatReaderDB) {
+		svc.WithOfficeAISeatReader(reader)
+	}))
 	must(container.Provide(func(
 		svc *service.OfficeCollaborationService, presence *service.TeamPresenceAggregator,
 	) *handler.OfficeCollaborationHandler {

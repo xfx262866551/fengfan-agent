@@ -45,6 +45,8 @@ type OfficeCollaborationServicePort interface {
 type OfficeStreamSource interface {
 	Subscribe(tenantID uint64, userID string) *service.PresenceSubscriber
 	Unsubscribe(sub *service.PresenceSubscriber)
+	// TouchUserActivity 任务184/A95：SSE 建立即视为在线活跃。
+	TouchUserActivity(tenantID uint64, userID string)
 }
 
 // OfficeCollaborationHandler 暴露实时态势与时间轴。
@@ -164,6 +166,7 @@ func (h *OfficeCollaborationHandler) StreamPresence(c *gin.Context) {
 		return
 	}
 	defer h.stream.Unsubscribe(sub)
+	h.stream.TouchUserActivity(caller.TenantID, caller.UserID)
 
 	c.Header("Content-Type", "text/event-stream")
 	c.Header("Cache-Control", "no-cache")
@@ -171,8 +174,13 @@ func (h *OfficeCollaborationHandler) StreamPresence(c *gin.Context) {
 	c.Header("X-Accel-Buffering", "no")
 
 	ctx := c.Request.Context()
-	// 首帧：立刻给一份快照，前端不必再发一次请求。
-	h.pushPresenceFrame(c, ctx, scope, "snapshot")
+	// 首帧：立刻给一份完整快照，前端不必再发一次请求。
+	initial := h.presenceSnapshot(ctx, scope)
+	if initial == nil {
+		return
+	}
+	h.writePresenceFrame(c, initial, "snapshot", "presence")
+	lastOrgVersion := initial.OrgVersion
 
 	heartbeat := time.NewTicker(officeSSEHeartbeat)
 	defer heartbeat.Stop()
@@ -222,25 +230,52 @@ func (h *OfficeCollaborationHandler) StreamPresence(c *gin.Context) {
 				continue
 			}
 			pending = false
-			h.pushPresenceFrame(c, ctx, scope, "update")
+			snapshot := h.presenceSnapshot(ctx, scope)
+			if snapshot == nil {
+				continue
+			}
+			eventName, eventKind := "update", "presence"
+			if snapshot.OrgVersion != lastOrgVersion {
+				eventName, eventKind = "org_changed", "org_changed"
+				lastOrgVersion = snapshot.OrgVersion
+			}
+			h.writePresenceFrame(c, snapshot, eventName, eventKind)
 		}
 	}
 }
 
-// pushPresenceFrame 按当前 scope 取快照并写一帧 SSE。
-func (h *OfficeCollaborationHandler) pushPresenceFrame(
-	c *gin.Context, ctx context.Context, scope *service.OfficeScope, eventName string,
-) {
+// presenceSnapshot 按当前 scope 取完整快照（白名单）。
+func (h *OfficeCollaborationHandler) presenceSnapshot(
+	ctx context.Context, scope *service.OfficeScope,
+) *types.OfficePresenceSnapshot {
 	snapshot, err := h.service.Presence(ctx, scope)
 	if err != nil {
-		// 推送失败不终止流：下一帧重试即可。
 		logger.Warnf(ctx, "office presence push failed: %v", err)
+		return nil
+	}
+	return snapshot
+}
+
+// writePresenceFrame 写一帧完整 SSE 快照。任务184/A95：前端原子替换 items，
+// 因此 zones/org_version/company_brand/计数/scope 必须与 items 同帧到达。
+func (h *OfficeCollaborationHandler) writePresenceFrame(
+	c *gin.Context, snapshot *types.OfficePresenceSnapshot, eventName, eventKind string,
+) {
+	if snapshot == nil {
 		return
 	}
 	msg := &types.OfficeSSEMessage{
-		Type:        "presence",
-		Items:       snapshot.Items,
-		GeneratedAt: snapshot.GeneratedAt,
+		Type:           eventKind,
+		EventKind:      eventKind,
+		Items:          snapshot.Items,
+		OrgVersion:     snapshot.OrgVersion,
+		CompanyBrand:   snapshot.CompanyBrand,
+		Zones:          snapshot.Zones,
+		TotalMembers:   snapshot.TotalMembers,
+		WorkingMembers: snapshot.WorkingMembers,
+		Scope:          snapshot.Scope,
+		ScopeTenantID:  snapshot.ScopeTenantID,
+		GeneratedAt:    snapshot.GeneratedAt,
 	}
 	payload, marshalErr := json.Marshal(msg)
 	if marshalErr != nil {

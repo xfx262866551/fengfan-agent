@@ -61,6 +61,27 @@ func TestContainerHasZeroAnonymousInterfaceTypeAssertions(t *testing.T) {
 	require.Empty(t, violations, "container.go must not use anonymous interface type assertions")
 }
 
+// TestContainerWiresMemberOrgRootResolver prevents the notifier from being
+// installed without the company scope needed to deliver its broadcast.
+func TestContainerWiresMemberOrgRootResolver(t *testing.T) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, filepath.Join(".", "container.go"), nil, 0)
+	require.NoError(t, err)
+	calls := 0
+	ast.Inspect(file, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		selector, ok := call.Fun.(*ast.SelectorExpr)
+		if ok && selector.Sel.Name == "SetCompanyRootTenantResolver" {
+			calls++
+		}
+		return true
+	})
+	require.Equal(t, 1, calls, "container must inject the member notifier's company-root resolver")
+}
+
 type stubOrgEnabledSettingsForWiring struct {
 	interfaces.SystemSettingService
 }

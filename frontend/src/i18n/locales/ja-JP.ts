@@ -9999,6 +9999,7 @@ export default {
         'department.join_request_rejected': '部署参加申請を却下',
         'department.disabled': '部署を無効化',
         'department.enabled': '部署を有効化',
+        'department.updated': '部署を更新',
         'department.manager_set': '部署管理者を指定',
         'department.manager_unset': '部署管理者を解除',
         'security.agent_tool_whitelist': 'エージェントツール許可リスト更新',
@@ -10609,6 +10610,7 @@ export default {
       directiveEventsEmpty: 'イベント記録はありません',
       batchTitle: '{count} 名に送信',
       batchHint: '選択したこの部門の {count} 名それぞれに同じ内容の指示を送ります',
+      batchLimit: 'サーバーのレート制限を避けるため、1 回あたり最大 {limit} 名です',
       batchConfirm: '全員に送信',
       types: {
         instruct: '業務指示',
@@ -10657,6 +10659,7 @@ export default {
       exportJsonl: 'JSONL を書き出す',
       exportHint: 'CSV は数式インジェクション文字（等号・加算・減算・アットマーク・タブ・復帰）を中和済みです',
       exported: '書き出しを開始しました',
+      exportFailed: '書き出しに失敗しました',
       columns: {
         id: '指示 ID',
         sentAt: '送信日時',
@@ -10682,6 +10685,7 @@ export default {
       replied: '返信を送信しました',
       refresh: '再読み込み',
       loadFailed: '読み込みに失敗しました。後でもう一度お試しください',
+      directiveNotFound: '最近の指示ではリンク先の指示が見つかりませんでした',
     },
   },
   modelPool: {

@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -33,6 +34,10 @@ const (
 	presenceTimelineRetention = 7 * 24 * time.Hour
 	// maxPresenceStreamsPerUser 是单用户并行 SSE 连接上限（design D5）。
 	maxPresenceStreamsPerUser = 3
+	// officeOnlineWindow 是人类员工「在线空闲」的活跃窗口（任务184/A95）。
+	officeOnlineWindow = 10 * time.Minute
+	// officeActivityTouchInterval 是 lastSeen 写入节流，避免认证热路径写 Map。
+	officeActivityTouchInterval = 60 * time.Second
 )
 
 // presenceEntry 是聚合器内部状态（不直接出网，出网前转成 PresenceItem）。
@@ -114,7 +119,11 @@ type TeamPresenceAggregator struct {
 	subscriberCount map[string]int
 	// now 可注入，便于 TTL 单测。
 	now func() time.Time
-	seq uint64
+	// orgVersion 单调递增，组织/成员变更时推进（任务184/A95）。
+	orgVersion atomic.Uint64
+	// lastSeen 记录人类员工最近活跃请求时间；每用户 60s 最多写一次。
+	lastSeen map[string]time.Time
+	seq      uint64
 }
 
 // NewTeamPresenceAggregatorForContainer 构造聚合器（容器用；无外部依赖）。
@@ -124,6 +133,7 @@ func NewTeamPresenceAggregatorForContainer() *TeamPresenceAggregator {
 		timelines:       make(map[string][]*presenceTimelineEvent),
 		subscribers:     make(map[*PresenceSubscriber]struct{}),
 		subscriberCount: make(map[string]int),
+		lastSeen:        make(map[string]time.Time),
 		now:             time.Now,
 	}
 }
@@ -141,6 +151,7 @@ func (a *TeamPresenceAggregator) Report(ctx context.Context, report types.Office
 	if a == nil || report.UserID == "" {
 		return
 	}
+	a.TouchUserActivity(report.TenantID, report.UserID)
 	at := report.At
 	if at.IsZero() {
 		at = a.now()
@@ -367,6 +378,17 @@ func (a *TeamPresenceAggregator) snapshotLocked(
 		TopicLabel:  topic,
 		Since:       sinceText,
 		UpdatedAt:   updatedText,
+		SeatKind:    types.OfficeSeatKindHuman,
+		JobCategory: types.JobCategoryGeneral,
+	}
+	online := now.Sub(a.lastSeen[key]) <= officeOnlineWindow || a.subscriberCount[key] > 0
+	switch {
+	case status != types.OfficeStatusIdle:
+		item.OnlineState = types.OfficeOnlineWorking
+	case online:
+		item.OnlineState = types.OfficeOnlineIdle
+	default:
+		item.OnlineState = types.OfficeOnlineOffline
 	}
 	if status == types.OfficeStatusIdle {
 		item.ScreenBadge = types.OfficeBadgeFor(types.OfficeStatusIdle)
@@ -517,6 +539,55 @@ func (a *TeamPresenceAggregator) NotifyChanged() {
 		return
 	}
 	a.fanout()
+}
+
+// TouchUserActivity 记录人类员工最近活跃时间（任务184/A95）。
+// 认证中间件每次已鉴权请求调用；60s 节流，零 DB 压力。
+func (a *TeamPresenceAggregator) TouchUserActivity(tenantID uint64, userID string) {
+	if a == nil || tenantID == 0 || userID == "" {
+		return
+	}
+	key := presenceKey(tenantID, userID)
+	now := a.now()
+	a.mu.Lock()
+	if previous, ok := a.lastSeen[key]; ok && now.Sub(previous) < officeActivityTouchInterval {
+		a.mu.Unlock()
+		return
+	}
+	a.lastSeen[key] = now
+	a.mu.Unlock()
+}
+
+// IsUserOnline 判断员工是否在线：最近活跃 10 分钟内或存在活跃 SSE 订阅。
+func (a *TeamPresenceAggregator) IsUserOnline(tenantID uint64, userID string, now time.Time) bool {
+	if a == nil {
+		return false
+	}
+	key := presenceKey(tenantID, userID)
+	a.mu.RLock()
+	last, ok := a.lastSeen[key]
+	onlineByStream := a.subscriberCount[key] > 0
+	a.mu.RUnlock()
+	return (ok && now.Sub(last) <= officeOnlineWindow) || onlineByStream
+}
+
+// NotifyOrgChanged 任务184/A95：组织/成员变更时推进 org_version 并广播。
+func (a *TeamPresenceAggregator) NotifyOrgChanged(companyTenantID uint64, reason string) {
+	if a == nil {
+		return
+	}
+	a.orgVersion.Add(1)
+	logger.Infof(context.Background(), "office org changed: company=%d version=%d reason=%s",
+		companyTenantID, a.orgVersion.Load(), reason)
+	a.fanout()
+}
+
+// OrgVersion 返回当前单调组织版本。
+func (a *TeamPresenceAggregator) OrgVersion() uint64 {
+	if a == nil {
+		return 0
+	}
+	return a.orgVersion.Load()
 }
 
 // fanout 通知所有订阅者「有变化」。非阻塞写：订阅者处理不过来时合并成一次。

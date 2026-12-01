@@ -72,6 +72,13 @@ type PresenceItem struct {
 	PendingDirectiveCount int `json:"pending_directive_count"`
 	// AvatarVariant 是 3D 形象变体键（前端按 user_id 稳定映射，这里只透传偏好）。
 	AvatarVariant string `json:"avatar_variant,omitempty"`
+	// 任务184/A95：岗位、稳定工位、人机类型与真实在线态（白名单元数据）。
+	JobTitle    string            `json:"job_title"`
+	JobCategory JobCategory       `json:"job_category"`
+	SeatIndex   int               `json:"seat_index"`
+	SeatKind    OfficeSeatKind    `json:"seat_kind"`
+	AIEntityID  string            `json:"ai_entity_id,omitempty"`
+	OnlineState OfficeOnlineState `json:"online_state"`
 	// Since 是本状态开始时间（RFC3339）。
 	Since string `json:"since"`
 	// UpdatedAt 是最后刷新时间（RFC3339）。
@@ -93,6 +100,10 @@ type OfficePresenceSnapshot struct {
 	WorkingMembers int `json:"working_members"`
 	// Items 是裁剪后的员工态势列表。
 	Items []*PresenceItem `json:"items"`
+	// 任务184/A95：组织版本、公司品牌与活跃分区（含 0 人空部门）。
+	OrgVersion   uint64              `json:"org_version"`
+	CompanyBrand *OfficeCompanyBrand `json:"company_brand"`
+	Zones        []*OfficeZoneRef    `json:"zones"`
 	// Departments 是公司视图下可下钻的部门列表（部门管理员/员工视图为空）。
 	Departments []*OfficeDepartmentRef `json:"departments,omitempty"`
 }
@@ -154,14 +165,20 @@ type OfficeMemberTimeline struct {
 
 // OfficeSSEMessage 是 SSE 推送的帧载荷（白名单）。
 //
-// 只推「哪个员工变成了什么状态」这类增量，绝不推原文。
+// 任务184/A95：presence/org_changed 帧携带**当前作用域的完整快照**，
+// 前端原子替换 items，避免离职/停用成员残留；仍然绝不推原文。
 type OfficeSSEMessage struct {
-	// Type 固定为 "presence"（后续指令事件用 "directive"）。
-	Type string `json:"type"`
-	// Items 是本次增量涉及的员工（节流合并后可能有多个）。
-	Items []*PresenceItem `json:"items"`
-	// GeneratedAt 是合并后的推送时间。
-	GeneratedAt string `json:"generated_at"`
+	Type           string              `json:"type"`
+	EventKind      string              `json:"event_kind"`
+	Items          []*PresenceItem     `json:"items"`
+	OrgVersion     uint64              `json:"org_version"`
+	CompanyBrand   *OfficeCompanyBrand `json:"company_brand"`
+	Zones          []*OfficeZoneRef    `json:"zones"`
+	TotalMembers   int                 `json:"total_members"`
+	WorkingMembers int                 `json:"working_members"`
+	Scope          string              `json:"scope"`
+	ScopeTenantID  uint64              `json:"scope_tenant_id"`
+	GeneratedAt    string              `json:"generated_at"`
 }
 
 // OfficePresenceEventKind 是聚合器收到的事件种类（内部用，不出网）。

@@ -36,6 +36,10 @@ type OrgStructureService interface {
 	// CreateDepartment creates a department sub-tenant. Company admin only (A49③).
 	CreateDepartment(ctx context.Context, caller types.Caller, name string) (*types.Tenant, error)
 
+	// UpdateDepartment 任务184/A95：公司管理员修改部门显示名与 3D 空间配置。
+	// 仍禁止物理删除；同公司活跃部门名称唯一，全部变更写审计并广播 org_changed。
+	UpdateDepartment(ctx context.Context, caller types.Caller, departmentID uint64, req types.DepartmentOfficeUpdate) (*types.Tenant, error)
+
 	// ListDepartments returns the company root and every department with
 	// active member counts. Readable by any authenticated user so the
 	// join-request page can list departments (A51②).

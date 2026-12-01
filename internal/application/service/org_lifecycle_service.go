@@ -29,6 +29,7 @@ type orgLifecycleService struct {
 	memberSvc       interfaces.TenantMemberService
 	audit           interfaces.AuditLogService
 	revocationStore *authrevocation.Store
+	notifier        OfficeOrgChangeNotifier
 }
 
 // NewOrgLifecycleService 构造人员离职冻结与跨部门调岗事务服务（任务157/A83）。
@@ -46,6 +47,10 @@ func NewOrgLifecycleService(
 		audit:           audit,
 		revocationStore: revocationStore,
 	}
+}
+
+func (s *orgLifecycleService) SetOrgChangeNotifier(notifier OfficeOrgChangeNotifier) {
+	s.notifier = notifier
 }
 
 func (s *orgLifecycleService) requireCompanyRootAdmin(
@@ -568,6 +573,7 @@ func (s *orgLifecycleService) OffboardMember(
 	if err != nil {
 		return nil, err
 	}
+	notifyOrgChanged(s.notifier, root.ID, "member.offboarded")
 
 	// 事务提交后立刻写入 Redis + 本地失效水位，确保旧 JWT 在 1 秒内全接口 401。
 	if s.revocationStore != nil {
@@ -857,6 +863,7 @@ func (s *orgLifecycleService) TransferDepartment(
 	if err != nil {
 		return nil, err
 	}
+	notifyOrgChanged(s.notifier, root.ID, "member.department_transferred")
 
 	if transferredOut && s.revocationStore != nil {
 		if rErr := s.revocationStore.MarkRevoked(ctx, targetUserID, now); rErr != nil {

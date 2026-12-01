@@ -86,6 +86,8 @@ type OfficeCollaborationService struct {
 	audit    OfficeAuditSink
 	// pending 是任务180↔181 联动：待确认批示计数（nil = 未接线，恒为 0）。
 	pending OfficePendingDirectiveCounter
+	// aiSeats 是任务184/A95：部门共享智能体/自动化工位投影（nil = 未接线）。
+	aiSeats OfficeAISeatReader
 }
 
 // WithOfficePendingDirectiveCounter 装配待批示计数（任务181 联动）。
@@ -96,6 +98,14 @@ func (s *OfficeCollaborationService) WithOfficePendingDirectiveCounter(
 		return
 	}
 	s.pending = c
+}
+
+// WithOfficeAISeatReader 装配 AI 数字员工工位读取面（任务184/A95）。
+func (s *OfficeCollaborationService) WithOfficeAISeatReader(reader OfficeAISeatReader) {
+	if s == nil {
+		return
+	}
+	s.aiSeats = reader
 }
 
 // pendingDirectiveCount 读某用户的未完结指令数（nil 安全）。
@@ -178,7 +188,7 @@ func (s *OfficeCollaborationService) ResolveScope(
 			}
 			// 任务180/A91 返工 P1-4：停用部门不在任何态势视图里可见，
 			// 下钻它按越权处理（而不是返回一个空列表让人以为「这个部门没人」）。
-			if strings.EqualFold(dept.Status, "disabled") {
+			if !isOfficeTenantActive(dept.Status) {
 				s.denyAndAudit(ctx, caller, requestedDept, "drilldown_disabled_department")
 				return nil, ErrOfficeForbidden
 			}
@@ -197,7 +207,7 @@ func (s *OfficeCollaborationService) ResolveScope(
 		// 任务180/A91 返工 P1-4：本部门已停用时不给态势视图。
 		if s.tenants != nil {
 			if own, ownErr := s.tenants.GetTenantByID(ctx, caller.TenantID); ownErr == nil &&
-				own != nil && strings.EqualFold(own.Status, "disabled") {
+				own != nil && !isOfficeTenantActive(own.Status) {
 				s.denyAndAudit(ctx, caller, caller.TenantID, "own_department_disabled")
 				return nil, ErrOfficeForbidden
 			}
@@ -291,7 +301,7 @@ func (s *OfficeCollaborationService) visibleMembers(
 			}
 			// 任务180/A91 返工 P1-4：停用部门的成员不进公司态势。
 			// 停用的部门在组织上是「不存在」的，它的员工不该出现在 3D 办公室。
-			if strings.EqualFold(child.Status, "disabled") {
+			if !isOfficeTenantActive(child.Status) {
 				continue
 			}
 			rows, listErr := s.members.ListByTenant(ctx, child.ID)
@@ -308,7 +318,7 @@ func (s *OfficeCollaborationService) visibleMembers(
 func (s *OfficeCollaborationService) Presence(
 	ctx context.Context, scope *OfficeScope,
 ) (*types.OfficePresenceSnapshot, error) {
-	now := time.Now()
+	now := s.presence.now()
 	members, err := s.visibleMembers(ctx, scope)
 	if err != nil {
 		return nil, err
@@ -318,24 +328,22 @@ func (s *OfficeCollaborationService) Presence(
 		ScopeTenantID:   scope.DeptTenantID,
 		Scope:           scope.Kind,
 		GeneratedAt:     now.Format(time.RFC3339),
+		OrgVersion:      s.presence.OrgVersion(),
+		CompanyBrand:    s.companyBrand(ctx, scope.CompanyTenantID),
+		Items:           make([]*types.PresenceItem, 0, len(members)),
+		Zones:           make([]*types.OfficeZoneRef, 0),
 	}
 	if snapshot.ScopeTenantID == 0 {
 		snapshot.ScopeTenantID = scope.CompanyTenantID
 	}
 
 	// 只保留活跃成员（停用/待审批的不是「在场员工」）。
-	//
-	// 任务182/A93：这里按 **user_id** 去重而不是 (tenant, user)——3D 办公室
-	// 是「一人一工位」，跨部门兼任的人不该占两个座位。原实现用 presenceKey
-	// 去重，公司视图下 admin 因此出现了两个工位（实测 tenant 1 与 12 各一行）。
+	// 任务182/A93：按 user_id 去重，确保「一人一工位」。
 	active := make([]*types.TenantMember, 0, len(members))
 	seen := make(map[string]struct{}, len(members))
 	userIDs := make([]string, 0, len(members))
 	for _, m := range members {
-		if m == nil || m.UserID == "" {
-			continue
-		}
-		if m.Status != types.TenantMemberStatusActive {
+		if m == nil || m.UserID == "" || m.Status != types.TenantMemberStatusActive {
 			continue
 		}
 		if _, ok := seen[m.UserID]; ok {
@@ -346,9 +354,7 @@ func (s *OfficeCollaborationService) Presence(
 		userIDs = append(userIDs, m.UserID)
 	}
 
-	// 任务180/A91 返工 P1-4：成员行活跃 ≠ 账号可用。离职/冻结账号
-	// （users.is_active=false）的行为记录仍保留，但不该出现在看板上——
-	// 那会让组织以为这个人还在岗。
+	// 成员行活跃 ≠ 账号可用：离职/冻结账号不出现在看板。
 	userRows := s.userRows(ctx, userIDs)
 	alive := active[:0]
 	for _, m := range active {
@@ -362,8 +368,8 @@ func (s *OfficeCollaborationService) Presence(
 
 	names := s.displayNames(ctx, active)
 	deptNames := s.departmentNames(ctx, active, scope.CompanyTenantID)
+	aiSeats := s.visibleAISeats(ctx, scope)
 
-	items := make([]*types.PresenceItem, 0, len(active))
 	for _, m := range active {
 		item := s.presence.SnapshotFor(m.TenantID, m.UserID, now)
 		if item == nil {
@@ -372,28 +378,219 @@ func (s *OfficeCollaborationService) Presence(
 		item.UserName = names[m.UserID]
 		item.DeptTenantID = m.TenantID
 		item.DeptName = deptNames[m.TenantID]
-		// 任务180↔181 联动：真实回填待确认批示数（未接线时恒为 0）。
+		item.JobTitle = m.JobTitle
+		item.JobCategory = m.JobCategory
+		if item.JobCategory == "" {
+			item.JobCategory = types.JobCategoryGeneral
+		}
+		item.SeatIndex = m.SeatIndex
+		item.SeatKind = types.OfficeSeatKindHuman
 		item.PendingDirectiveCount = s.pendingDirectiveCount(ctx, m.UserID)
-		items = append(items, item)
+		snapshot.Items = append(snapshot.Items, item)
+	}
+	for _, seat := range aiSeats {
+		item := &types.PresenceItem{
+			UserID:   "ai:" + string(seat.SeatKind) + ":" + seat.EntityID,
+			UserName: seat.Name, DeptTenantID: seat.TenantID,
+			DeptName: deptNames[seat.TenantID], Status: seat.Status,
+			ScreenBadge: seat.ScreenBadge, TopicLabel: seat.TopicLabel,
+			SeatIndex: seat.SeatIndex, SeatKind: seat.SeatKind, AIEntityID: seat.EntityID,
+			JobTitle: "AI 数字员工", JobCategory: types.JobCategoryGeneral,
+			OnlineState: types.OfficeOnlineIdle, Since: now.Format(time.RFC3339), UpdatedAt: now.Format(time.RFC3339),
+		}
+		if item.Status != types.OfficeStatusIdle {
+			item.OnlineState = types.OfficeOnlineWorking
+		}
+		if item.DeptName == "" {
+			item.DeptName = s.tenantName(ctx, seat.TenantID)
+		}
+		snapshot.Items = append(snapshot.Items, item)
+	}
+
+	for _, item := range snapshot.Items {
 		if item.Status != types.OfficeStatusIdle {
 			snapshot.WorkingMembers++
 		}
 	}
-	// 稳定排序：工作中优先，再按姓名，避免看板每次刷新都跳位。
-	sort.SliceStable(items, func(i, j int) bool {
-		if (items[i].Status == types.OfficeStatusIdle) != (items[j].Status == types.OfficeStatusIdle) {
-			return items[i].Status != types.OfficeStatusIdle
+	// 稳定排序：人类工位在前，其余按部门、稳定工位号、姓名。
+	sort.SliceStable(snapshot.Items, func(i, j int) bool {
+		left, right := snapshot.Items[i], snapshot.Items[j]
+		if (left.SeatKind == types.OfficeSeatKindHuman) != (right.SeatKind == types.OfficeSeatKindHuman) {
+			return left.SeatKind == types.OfficeSeatKindHuman
 		}
-		return items[i].UserName < items[j].UserName
+		if left.DeptTenantID != right.DeptTenantID {
+			return left.DeptTenantID < right.DeptTenantID
+		}
+		if left.SeatIndex != right.SeatIndex {
+			return left.SeatIndex < right.SeatIndex
+		}
+		return left.UserName < right.UserName
 	})
-	snapshot.Items = items
-	snapshot.TotalMembers = len(items)
+	snapshot.TotalMembers = len(snapshot.Items)
+	snapshot.Zones = s.officeZones(ctx, scope, snapshot.Items)
 
-	// 公司视图附带部门下钻清单（含各部门计数）。
 	if scope.Kind == "company" && scope.CompanyTenantID != 0 {
-		snapshot.Departments = s.departmentRefs(ctx, scope.CompanyTenantID, items)
+		snapshot.Departments = s.departmentRefs(ctx, scope.CompanyTenantID, snapshot.Items)
 	}
 	return snapshot, nil
+}
+
+// visibleAISeats 返回当前作用域内显式启用的 AI 工位（任务184/A95）。
+func (s *OfficeCollaborationService) visibleAISeats(
+	ctx context.Context, scope *OfficeScope,
+) []*OfficeAISeatProjection {
+	if s.aiSeats == nil || s.tenants == nil {
+		return nil
+	}
+	tenantIDs := make([]uint64, 0, 8)
+	switch {
+	case scope.SelfOnly:
+		// 普通员工仅本人，不展示部门 AI 工位。
+		return nil
+	case scope.DeptTenantID != 0:
+		tenantIDs = append(tenantIDs, scope.DeptTenantID)
+	default:
+		tenantIDs = append(tenantIDs, scope.CompanyTenantID)
+		children, err := s.tenants.ListChildTenants(ctx, scope.CompanyTenantID)
+		if err == nil {
+			for _, child := range children {
+				if child != nil && isOfficeTenantActive(child.Status) {
+					tenantIDs = append(tenantIDs, child.ID)
+				}
+			}
+		}
+	}
+	seats, err := s.aiSeats.ListOfficeAISeats(ctx, tenantIDs)
+	if err != nil {
+		return nil
+	}
+	return seats
+}
+
+// companyBrand 读取根租户公司品牌白名单；未配置时返回公司名与安全默认主题。
+func (s *OfficeCollaborationService) companyBrand(
+	ctx context.Context, companyTenantID uint64,
+) *types.OfficeCompanyBrand {
+	if s.tenants == nil || companyTenantID == 0 {
+		return nil
+	}
+	root, err := s.tenants.GetTenantByID(ctx, companyTenantID)
+	if err != nil || root == nil {
+		return nil
+	}
+	brand := &types.OfficeCompanyBrand{Name: root.Name, ThemePreset: "modern_blue"}
+	if root.OfficeConfig != nil {
+		brand.LogoURL = root.OfficeConfig.BrandLogoURL
+		brand.Slogan = root.OfficeConfig.BrandSlogan
+		brand.AccentColor = root.OfficeConfig.AccentColor
+		if root.OfficeConfig.ThemePreset != "" {
+			brand.ThemePreset = root.OfficeConfig.ThemePreset
+		}
+	}
+	return brand
+}
+
+// officeZones 构造当前作用域的分区清单，包含 0 人空部门与总部专区。
+func (s *OfficeCollaborationService) officeZones(
+	ctx context.Context, scope *OfficeScope, items []*types.PresenceItem,
+) []*types.OfficeZoneRef {
+	if s.tenants == nil {
+		return nil
+	}
+	tenants := make([]*types.Tenant, 0, 8)
+	if scope.SelfOnly || scope.DeptTenantID != 0 {
+		tenantID := scope.CallerTenantID
+		if scope.DeptTenantID != 0 {
+			tenantID = scope.DeptTenantID
+		}
+		if tenant, err := s.tenants.GetTenantByID(ctx, tenantID); err == nil && tenant != nil {
+			tenants = append(tenants, tenant)
+		}
+	} else {
+		root, err := s.tenants.GetTenantByID(ctx, scope.CompanyTenantID)
+		if err != nil || root == nil {
+			return nil
+		}
+		tenants = append(tenants, root)
+		children, childErr := s.tenants.ListChildTenants(ctx, scope.CompanyTenantID)
+		if childErr == nil {
+			for _, child := range children {
+				if child != nil && isOfficeTenantActive(child.Status) {
+					tenants = append(tenants, child)
+				}
+			}
+		}
+	}
+
+	total := make(map[uint64]int)
+	working := make(map[uint64]int)
+	aiCount := make(map[uint64]int)
+	for _, item := range items {
+		if item == nil {
+			continue
+		}
+		total[item.DeptTenantID]++
+		if item.Status != types.OfficeStatusIdle {
+			working[item.DeptTenantID]++
+		}
+		if item.SeatKind != types.OfficeSeatKindHuman {
+			aiCount[item.DeptTenantID]++
+		}
+	}
+	out := make([]*types.OfficeZoneRef, 0, len(tenants))
+	for _, tenant := range tenants {
+		if tenant == nil || !isOfficeTenantActive(tenant.Status) {
+			continue
+		}
+		zone := &types.OfficeZoneRef{
+			TenantID: tenant.ID, Name: tenant.Name, IsHQ: tenant.ParentID == nil,
+			FloorNo: 1, SortOrder: int(tenant.ID), ZoneStyle: "modern_glass",
+			TotalMembers: total[tenant.ID], WorkingMembers: working[tenant.ID], AISeatCount: aiCount[tenant.ID],
+		}
+		if tenant.OfficeConfig != nil {
+			if tenant.OfficeConfig.FloorNo > 0 {
+				zone.FloorNo = tenant.OfficeConfig.FloorNo
+			}
+			if tenant.OfficeConfig.SortOrder != 0 {
+				zone.SortOrder = tenant.OfficeConfig.SortOrder
+			}
+			if tenant.OfficeConfig.ZoneColor != "" {
+				zone.ZoneColor = tenant.OfficeConfig.ZoneColor
+			}
+			if tenant.OfficeConfig.ZoneStyle != "" {
+				zone.ZoneStyle = tenant.OfficeConfig.ZoneStyle
+			}
+		}
+		out = append(out, zone)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].FloorNo != out[j].FloorNo {
+			return out[i].FloorNo < out[j].FloorNo
+		}
+		if out[i].IsHQ != out[j].IsHQ {
+			return out[i].IsHQ
+		}
+		if out[i].SortOrder != out[j].SortOrder {
+			return out[i].SortOrder < out[j].SortOrder
+		}
+		return out[i].TenantID < out[j].TenantID
+	})
+	return out
+}
+
+func isOfficeTenantActive(status string) bool {
+	return !strings.EqualFold(status, types.DepartmentStatusDisabled) && !strings.EqualFold(status, "inactive")
+}
+
+func (s *OfficeCollaborationService) tenantName(ctx context.Context, tenantID uint64) string {
+	if s.tenants == nil {
+		return ""
+	}
+	tenant, err := s.tenants.GetTenantByID(ctx, tenantID)
+	if err != nil || tenant == nil {
+		return ""
+	}
+	return tenant.Name
 }
 
 // departmentNames 批量取部门名（根租户自身显示为公司名）。
@@ -561,12 +758,22 @@ func (s *OfficeCollaborationService) Timeline(
 
 	now := time.Now()
 	events, counters := s.presence.TimelineFor(target.TenantID, targetUserID, now)
-	current := s.presence.SnapshotFor(target.TenantID, targetUserID, now)
-	if current != nil {
-		current.PendingDirectiveCount = s.pendingDirectiveCount(ctx, targetUserID)
-	}
 	names := s.displayNames(ctx, []*types.TenantMember{target})
 	deptNames := s.departmentNames(ctx, []*types.TenantMember{target}, scope.CompanyTenantID)
+	current := s.presence.SnapshotFor(target.TenantID, targetUserID, now)
+	if current != nil {
+		current.UserName = names[targetUserID]
+		current.DeptTenantID = target.TenantID
+		current.DeptName = deptNames[target.TenantID]
+		current.JobTitle = target.JobTitle
+		current.JobCategory = target.JobCategory
+		if current.JobCategory == "" {
+			current.JobCategory = types.JobCategoryGeneral
+		}
+		current.SeatIndex = target.SeatIndex
+		current.SeatKind = types.OfficeSeatKindHuman
+		current.PendingDirectiveCount = s.pendingDirectiveCount(ctx, targetUserID)
+	}
 	out := &types.OfficeMemberTimeline{
 		UserID:       targetUserID,
 		UserName:     names[targetUserID],

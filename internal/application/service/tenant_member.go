@@ -79,6 +79,8 @@ type tenantMemberService struct {
 	audit     interfaces.AuditLogService     // optional; nil ⇒ no audit, business ops still succeed
 	userRepo  interfaces.UserRepository      // optional; used to clear stale home-tenant pointers
 	tokenRepo interfaces.AuthTokenRepository // optional; used to revoke sessions after removal
+	rootRepo  CompanyRootTenantResolver      // optional; resolves notification fanout scope
+	notifier  OfficeOrgChangeNotifier        // optional; nil disables office broadcasts
 }
 
 // NewTenantMemberService constructs the service. Wired up via the DI
@@ -107,6 +109,17 @@ func NewTenantMemberService(
 		userRepo:  userRepo,
 		tokenRepo: tokenRepo,
 	}
+}
+
+// SetOrgChangeNotifier wires office broadcasts without widening the member
+// service's public interface.
+func (s *tenantMemberService) SetOrgChangeNotifier(notifier OfficeOrgChangeNotifier) {
+	s.notifier = notifier
+}
+
+// SetCompanyRootTenantResolver supplies the company scope for broadcasts.
+func (s *tenantMemberService) SetCompanyRootTenantResolver(resolver CompanyRootTenantResolver) {
+	s.rootRepo = resolver
 }
 
 // emitAudit is the per-mutation audit hook. Best-effort: a nil audit
@@ -201,6 +214,7 @@ func (s *tenantMemberService) AddMember(
 		TargetUserID: userID,
 		Outcome:      types.AuditOutcomeSuccess,
 	})
+	notifyMemberOrgChanged(ctx, s.notifier, s.rootRepo, "member.added")
 	return member, nil
 }
 
@@ -245,6 +259,7 @@ func (s *tenantMemberService) EnsureOwner(
 		return nil, err
 	}
 	logger.Infof(ctx, "Bootstrapped owner membership for user=%s tenant=%d", userID, tenantID)
+	notifyMemberOrgChanged(ctx, s.notifier, s.rootRepo, "member.owner_ensured")
 	return member, nil
 }
 
@@ -344,12 +359,14 @@ func (s *tenantMemberService) UpdateRole(
 			return err
 		}
 		s.emitRoleChangeAudit(ctx, tenantID, userID, oldRole, newRole)
+		notifyMemberOrgChanged(ctx, s.notifier, s.rootRepo, "member.role_changed")
 		return nil
 	}
 	if err := s.repo.UpdateRole(ctx, userID, tenantID, newRole); err != nil {
 		return err
 	}
 	s.emitRoleChangeAudit(ctx, tenantID, userID, oldRole, newRole)
+	notifyMemberOrgChanged(ctx, s.notifier, s.rootRepo, "member.role_changed")
 	return nil
 }
 
@@ -415,6 +432,7 @@ func (s *tenantMemberService) RemoveMember(ctx context.Context, userID string, t
 		}
 		s.emitRemovalAudit(ctx, tenantID, userID)
 		s.cleanupRemovedMemberState(ctx, userID, tenantID)
+		notifyMemberOrgChanged(ctx, s.notifier, s.rootRepo, "member.removed")
 		return nil
 	}
 	if err := s.repo.SoftDelete(ctx, userID, tenantID); err != nil {
@@ -422,6 +440,7 @@ func (s *tenantMemberService) RemoveMember(ctx context.Context, userID string, t
 	}
 	s.emitRemovalAudit(ctx, tenantID, userID)
 	s.cleanupRemovedMemberState(ctx, userID, tenantID)
+	notifyMemberOrgChanged(ctx, s.notifier, s.rootRepo, "member.removed")
 	return nil
 }
 

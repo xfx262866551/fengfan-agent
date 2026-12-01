@@ -26,8 +26,9 @@ import (
 
 // sseTestPresenceService 是只提供 Presence 的最小服务桩。
 type sseTestPresenceService struct {
-	mu    sync.Mutex
-	items []*types.PresenceItem
+	mu         sync.Mutex
+	items      []*types.PresenceItem
+	orgVersion uint64
 }
 
 func (s *sseTestPresenceService) ResolveScope(
@@ -54,6 +55,9 @@ func (s *sseTestPresenceService) Presence(
 		GeneratedAt:     time.Now().Format(time.RFC3339),
 		Items:           items,
 		TotalMembers:    len(items),
+		OrgVersion:      s.orgVersion,
+		CompanyBrand:    &types.OfficeCompanyBrand{Name: "风帆科技"},
+		Zones:           []*types.OfficeZoneRef{{TenantID: 1, Name: "总部", IsHQ: true}},
 	}, nil
 }
 
@@ -332,4 +336,71 @@ func TestMemberTimelineAcceptsValidDeptParam(t *testing.T) {
 	engine.ServeHTTP(w, req)
 
 	assert.Equal(t, http.StatusOK, w.Code)
+}
+
+// 任务184/A95：org_changed 帧必须携带完整白名单快照，而非只有 items。
+func TestPresenceStreamEmitsOrgChangedFullSnapshot(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	agg := service.NewTeamPresenceAggregatorForContainer()
+	svc := &sseTestPresenceService{items: []*types.PresenceItem{{UserID: "u-1", Status: types.OfficeStatusIdle}}}
+	h := NewOfficeCollaborationHandler(svc, agg)
+	engine := gin.New()
+	engine.Use(func(c *gin.Context) {
+		ctx := types.WithCaller(c.Request.Context(), types.Caller{TenantID: 1, UserID: "u-1", Role: types.TenantRoleOwner})
+		c.Request = c.Request.WithContext(ctx)
+	})
+	engine.GET("/tenants/:id/office/stream", h.StreamPresence)
+	server := httptest.NewServer(engine)
+	defer server.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/tenants/1/office/stream", nil)
+	require.NoError(t, err)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+
+	buf := make([]byte, 8192)
+	n, err := resp.Body.Read(buf)
+	require.NoError(t, err)
+	require.Contains(t, string(buf[:n]), "event: snapshot")
+
+	svc.mu.Lock()
+	svc.orgVersion = 9
+	svc.mu.Unlock()
+	agg.NotifyOrgChanged(1, "test")
+
+	frames := make(chan string, 1)
+	go func() {
+		var acc strings.Builder
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			n, readErr := resp.Body.Read(buf)
+			if n > 0 {
+				acc.Write(buf[:n])
+				if strings.Contains(acc.String(), "event: org_changed") {
+					frames <- acc.String()
+					return
+				}
+			}
+			if readErr != nil {
+				return
+			}
+		}
+		frames <- acc.String()
+	}()
+	select {
+	case frame := <-frames:
+		require.Contains(t, frame, "event: org_changed")
+		assert.Contains(t, frame, `"type":"org_changed"`)
+		assert.Contains(t, frame, `"org_version":9`)
+		assert.Contains(t, frame, `"company_brand"`)
+		assert.Contains(t, frame, `"zones"`)
+		assert.Contains(t, frame, `"total_members":1`)
+		assert.NotContains(t, frame, `"prompt"`)
+		assert.NotContains(t, frame, `"answer"`)
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for org_changed frame")
+	}
 }

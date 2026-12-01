@@ -202,6 +202,8 @@ type CustomAgent struct {
 	// agents ignore it — they are workspace fixtures. The column default is
 	// 'department' so pre-任务171 rows stay visible to their workspace.
 	Visibility string `yaml:"visibility" json:"visibility" gorm:"type:varchar(32);not null;default:'department'"`
+	// 任务184/A95：仅 department 可见的共享智能体可显式入驻 AI 工位。
+	OfficeSeatEnabled bool `yaml:"office_seat_enabled" json:"office_seat_enabled" gorm:"not null;default:false"`
 
 	// Agent configuration
 	Config CustomAgentConfig `yaml:"config" json:"config" gorm:"type:json" extensions:"x-agent"`

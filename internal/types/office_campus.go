@@ -1,0 +1,94 @@
+package types
+
+// 任务184/A95（阶段 7a）：多分区办公园区、岗位/AI 工位与离线态的共享类型。
+//
+// 这里只定义**白名单数据结构**：公司品牌、部门空间、员工岗位与 AI 工位
+// 都是可展示元数据。任何 prompt/answer/个人库字段都不进入这些结构。
+
+// JobCategory 是岗位视觉大类（8 值白名单）。
+type JobCategory string
+
+const (
+	JobCategoryEngineering JobCategory = "engineering"
+	JobCategoryProduct     JobCategory = "product"
+	JobCategoryDesign      JobCategory = "design"
+	JobCategoryOps         JobCategory = "ops"
+	JobCategorySales       JobCategory = "sales"
+	JobCategoryFinanceHR   JobCategory = "finance_hr"
+	JobCategoryExecutive   JobCategory = "executive"
+	JobCategoryGeneral     JobCategory = "general"
+)
+
+// IsValidJobCategory 校验岗位大类。
+func IsValidJobCategory(category JobCategory) bool {
+	switch category {
+	case JobCategoryEngineering, JobCategoryProduct, JobCategoryDesign,
+		JobCategoryOps, JobCategorySales, JobCategoryFinanceHR,
+		JobCategoryExecutive, JobCategoryGeneral:
+		return true
+	default:
+		return false
+	}
+}
+
+// TenantOfficeConfig 存在 tenants.office_config（PG JSONB / SQLite TEXT）。
+// 根租户使用 Brand* 字段；部门子租户使用 Zone* 字段。两套字段共存是为了
+// 后续扩展时不必再改列，读写时仍由服务层按租户类型校验白名单。
+type TenantOfficeConfig struct {
+	BrandLogoURL string `json:"brand_logo_url,omitempty"`
+	BrandSlogan  string `json:"brand_slogan,omitempty"`
+	AccentColor  string `json:"accent_color,omitempty"`
+	ThemePreset  string `json:"theme_preset,omitempty"`
+	ZoneColor    string `json:"zone_color,omitempty"`
+	FloorNo      int    `json:"floor_no,omitempty"`
+	SortOrder    int    `json:"sort_order,omitempty"`
+	ZoneStyle    string `json:"zone_style,omitempty"`
+}
+
+// OfficeCompanyBrand 是态势快照中的公司品牌白名单 DTO。
+type OfficeCompanyBrand struct {
+	Name        string `json:"name"`
+	LogoURL     string `json:"logo_url,omitempty"`
+	Slogan      string `json:"slogan,omitempty"`
+	AccentColor string `json:"accent_color,omitempty"`
+	ThemePreset string `json:"theme_preset,omitempty"`
+}
+
+// OfficeZoneRef 是一个活跃部门分区（或总部专区）的白名单 DTO。
+// 0 人空部门也会返回，供多分区场景渲染「整洁待入驻」房间。
+type OfficeZoneRef struct {
+	TenantID       uint64 `json:"tenant_id"`
+	Name           string `json:"name"`
+	FloorNo        int    `json:"floor_no"`
+	SortOrder      int    `json:"sort_order"`
+	ZoneColor      string `json:"zone_color,omitempty"`
+	ZoneStyle      string `json:"zone_style,omitempty"`
+	IsHQ           bool   `json:"is_hq"`
+	TotalMembers   int    `json:"total_members"`
+	WorkingMembers int    `json:"working_members"`
+	AISeatCount    int    `json:"ai_seat_count"`
+}
+
+// OfficeSeatKind 区分人类员工与两类 AI 数字员工。
+type OfficeSeatKind string
+
+const (
+	OfficeSeatKindHuman        OfficeSeatKind = "human"
+	OfficeSeatKindAIAgent      OfficeSeatKind = "ai_agent"
+	OfficeSeatKindAIAutomation OfficeSeatKind = "ai_automation"
+)
+
+// OfficeOnlineState 是平台自身活跃窗口判定，不采集桌面/设备行为。
+type OfficeOnlineState string
+
+const (
+	OfficeOnlineWorking OfficeOnlineState = "working"
+	OfficeOnlineIdle    OfficeOnlineState = "idle"
+	OfficeOnlineOffline OfficeOnlineState = "offline"
+)
+
+// DepartmentOfficeUpdate 是公司管理员修改部门名与空间配置的入参。
+type DepartmentOfficeUpdate struct {
+	Name         *string             `json:"name"`
+	OfficeConfig *TenantOfficeConfig `json:"office_config"`
+}

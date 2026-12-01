@@ -387,6 +387,17 @@ test('AgentStreamDisplay TOOL_NAME_KEYS resolve directly in en-US and all locale
   assert.deepEqual(failures, [], failures.join('\n'))
 })
 
+/** 阶段 6d 的 7 份 Vue 文件；任务185新增办公室管理组件时继续加入此列表。 */
+const OFFICE_COLLABORATION_VUE_FILES = [
+  'components/office3d/OfficeHudBar.vue',
+  'components/office3d/Office2DFloorPlan.vue',
+  'components/office3d/OfficeMemberList.vue',
+  'components/office3d/EmployeeActivityDrawer.vue',
+  'components/office3d/DirectiveAuditLedgerModal.vue',
+  'views/platform/OfficeCollaborationView.vue',
+  'views/platform/MyCollaborationView.vue',
+] as const
+
 test('enterprise components contain no dead literal t() or $t() keys across all locales', () => {
   const srcRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
   const enterpriseComponents = [
@@ -446,6 +457,7 @@ test('enterprise components contain no dead literal t() or $t() keys across all 
     // 列入审计后由本测试永久锁死（key 必须在 6 个语言包顶层真实存在）。
     'views/knowledge/PortalSettings.vue',
     'views/knowledge/PortalView.vue',
+    ...OFFICE_COLLABORATION_VUE_FILES,
   ]
   const literalKeyRe = /(?:\$t|i18n\.global\.t|(?<![.\w])t)\(\s*['"]([a-zA-Z0-9_.-]+)['"]/g
   const failures: string[] = []

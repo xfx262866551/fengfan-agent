@@ -41,6 +41,8 @@ type EnterpriseHandlers struct {
 	// 只挂 Viewer() 认证下限：公司/部门/本人三级裁剪由 service.ResolveScope 判定，
 	// 路由层角色守卫表达不了「同一端点三种口径 + 部门下钻」。
 	Office *handler.OfficeCollaborationHandler
+	// OrgStructure 部门管理（任务184/A95 的租户路径 PATCH）。
+	OrgStructure *handler.OrgStructureHandler
 }
 
 // RegisterEnterpriseRoutes 企业平台管理后台 API。
@@ -115,6 +117,13 @@ func RegisterEnterpriseRoutes(
 		// 手动触发一轮有效期扫描（部署后立即验证 / 验收用；生产由每日
 		// ticker 驱动）。只提醒，绝不删除文档。
 		analytics.POST("/expiry-scan", g.AdminOrSystemAdmin(), h.KnowledgeQuality.TriggerExpiryScan)
+	}
+
+	// 任务184/A95：公司管理员修改部门名与 3D 空间配置。
+	// 必须挂在 /tenants/:id 组并显式 PathTenantMatch；旧 /tenants/departments/*
+	// 生命周期路由保持向后兼容。
+	if h.OrgStructure != nil {
+		tenants.PATCH("/departments/:dept_id", g.PathTenantMatch(), g.Viewer(), h.OrgStructure.UpdateDepartment)
 	}
 
 	// 任务180/A91：团队实时工作态势与推进时间轴。

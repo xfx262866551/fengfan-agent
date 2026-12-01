@@ -179,6 +179,8 @@ type Automation struct {
 	Name        string `json:"name"          gorm:"type:varchar(255);not null" extensions:"x-agent"`
 	Description string `json:"description"   gorm:"type:text" extensions:"x-agent"`
 	Enabled     bool   `json:"enabled"       gorm:"not null;default:true;index:idx_automations_due" extensions:"x-agent,x-agent-response"`
+	// 任务184/A95：部门定时自动化是否显式入驻 AI 数字员工工位。
+	OfficeSeatEnabled bool `json:"office_seat_enabled" gorm:"not null;default:false"`
 	// ModelID overrides the assistant's chat model; empty follows the assistant default.
 	ModelID string `json:"model_id" gorm:"type:varchar(64);not null;default:''" extensions:"x-agent"`
 	// Instruction is the task, sent as the user message of each run after

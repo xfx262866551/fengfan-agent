@@ -74,10 +74,22 @@
           {{ t('officeCollaboration.ledger.total', { total }) }}
         </span>
         <span class="ledger__hint">{{ t('officeCollaboration.ledger.exportHint') }}</span>
-        <t-button size="small" variant="outline" @click="exportAs('csv')">
+        <t-button
+          size="small"
+          variant="outline"
+          :loading="exporting === 'csv'"
+          :disabled="exporting !== null"
+          @click="exportAs('csv')"
+        >
           {{ t('officeCollaboration.ledger.exportCsv') }}
         </t-button>
-        <t-button size="small" variant="outline" @click="exportAs('jsonl')">
+        <t-button
+          size="small"
+          variant="outline"
+          :loading="exporting === 'jsonl'"
+          :disabled="exporting !== null"
+          @click="exportAs('jsonl')"
+        >
           {{ t('officeCollaboration.ledger.exportJsonl') }}
         </t-button>
       </div>
@@ -115,22 +127,21 @@ import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 
 import {
-  directiveExportUrl,
+  exportDirectivesBlob,
   type DirectiveListQuery,
   type DirectiveStatus,
   type DirectiveType,
   type SupervisorDirective,
 } from '@/api/officeCollaboration'
 import { useOfficeCollaborationStore } from '@/stores/officeCollaboration'
-import { getApiBaseUrl } from '@/utils/api-base'
 
 // 任务183/A94（R8.1 第 3 块 / R6.4）：指令追溯台账。
 //
 // 两件事必须说清楚：
 //   1. **台账只读**：本组件没有任何删除/修改按钮，后端也没有对应路由。
 //   2. **导出安全**：CSV 走服务端 SanitizeCSVCell 中和公式注入字符；
-//      这里用 <a download> 直接触发浏览器下载，不经手内容，因此
-//      不存在「前端二次拼装把中和结果弄丢」的风险。
+//      浏览器用带 Bearer / X-Tenant-ID 的 fetch 拉取 Blob，校验 HTTP 状态后
+//      创建 object URL 下载，并在延迟后撤销，绝不把鉴权 API 地址直接绑定到下载链接。
 
 const props = defineProps<{
   visible: boolean
@@ -161,6 +172,7 @@ const untilDate = ref('')
 const rows = ref<SupervisorDirective[]>([])
 const total = ref(0)
 const loading = ref(false)
+const exporting = ref<'csv' | 'jsonl' | null>(null)
 
 const columns = computed(() => [
   { colKey: 'sent_at', title: t('officeCollaboration.ledger.columns.sentAt'), width: 132 },
@@ -179,7 +191,7 @@ function toRfc3339(date: string, endOfDay: boolean): string {
   return Number.isFinite(parsed.getTime()) ? parsed.toISOString() : ''
 }
 
-function currentQuery(): DirectiveListQuery {
+function currentQuery(includeLimit = true): DirectiveListQuery {
   return {
     sender_user_id: filters.sender_user_id || undefined,
     target_user_id: filters.target_user_id || undefined,
@@ -187,7 +199,7 @@ function currentQuery(): DirectiveListQuery {
     status: filters.status || undefined,
     since: toRfc3339(sinceDate.value, false) || undefined,
     until: toRfc3339(untilDate.value, true) || undefined,
-    limit: 200,
+    ...(includeLimit ? { limit: 200 } : {}),
   }
 }
 
@@ -214,24 +226,33 @@ function reset() {
   void search()
 }
 
-/**
- * 触发导出下载。
- *
- * 用隐藏 <a> 而不是 window.open：后者在部分浏览器会被弹窗拦截，
- * 而且导出接口需要 Authorization 头——这里改用带 token 的 Location 不现实，
- * 所以走「同源 GET + 后端按 cookie/会话鉴权」的既有惯例。
- */
-function exportAs(format: 'csv' | 'jsonl') {
-  const url = directiveExportUrl(props.tenantId, format, currentQuery())
-  const anchor = document.createElement('a')
-  // 导出接口挂在 /api/v1 下，需要拼上 API base（可能带前缀）。
-  anchor.href = `${getApiBaseUrl()}${url}`
-  anchor.download = `directives.${format}`
-  anchor.rel = 'noopener'
-  document.body.appendChild(anchor)
-  anchor.click()
-  anchor.remove()
-  MessagePlugin.success(t('officeCollaboration.ledger.exported'))
+/** 拉取受鉴权保护的 Blob，再通过 object URL 触发下载并延迟释放。 */
+async function exportAs(format: 'csv' | 'jsonl') {
+  if (exporting.value) return
+  exporting.value = format
+  let objectUrl = ''
+  try {
+    const blob = await exportDirectivesBlob(props.tenantId, format, currentQuery(false))
+    objectUrl = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = objectUrl
+    anchor.download = `directives.${format}`
+    anchor.rel = 'noopener'
+    document.body.appendChild(anchor)
+    try {
+      anchor.click()
+    } finally {
+      anchor.remove()
+    }
+    MessagePlugin.success(t('officeCollaboration.ledger.exported'))
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || t('officeCollaboration.ledger.exportFailed'))
+  } finally {
+    if (objectUrl) {
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000)
+    }
+    exporting.value = null
+  }
 }
 
 function statusTheme(status: string) {

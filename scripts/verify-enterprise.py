@@ -451,7 +451,7 @@ def main() -> int:
                 ("im/approvalcard(-race)", 'go test -tags sqlite_fts5 -race ./internal/im/approvalcard -count=1'),
                 ("utils(-race)", 'go test -tags sqlite_fts5 -race ./internal/utils -run "TestSanitizeCSVCell" -count=1'),
                 ("ratelimit(-race)", 'go test -tags sqlite_fts5 -race ./internal/ratelimit -run "TestLimiterLocal" -count=1'),
-                ("middleware(-race)", 'go test -tags sqlite_fts5 -race ./internal/middleware -run "TestAuthWithRevocation|TestInternalDispatch|TestSlidingWindowRateLimit" -count=1'),
+                ("middleware(-race)", 'go test -tags sqlite_fts5 -race ./internal/middleware -run "TestAuthWithRevocation|TestInternalDispatch|TestSlidingWindowRateLimit|TestOfficeActivity" -count=1'),
                 ("pool(-race)", 'go test -tags sqlite_fts5 -race ./internal/models/pool -count=1'),
                 ("metering(-race)", 'go test -tags sqlite_fts5 -race ./internal/models/metering -count=1'),
                 ("models/api(-race)", 'go test -tags sqlite_fts5 -race ./internal/models/api -run "TestOpenAIUsage_ParsesDashScopeCacheCreationDetails" -count=1'),
@@ -469,7 +469,7 @@ def main() -> int:
                 ("service(skills)", 'go test -tags sqlite_fts5 ./internal/application/service -run "TestUpgradeKeepsThePreviousVersionServingWhileItRuns|TestFailedUpgradeLeavesThePreviousVersionServing|TestFirstInstallServesNothingUntilItIsReady|TestAgentBrowserSkill|TestBuiltin|TestOfficeSkills|TestStage5" -count=1'),
                 ("repository", 'go test -tags sqlite_fts5 -race ./internal/application/repository -run "TestGetPreviousRun|TestKnowledgeBase_VectorStoreID|TestCountByVectorStoreID|TestListModelUsages_KnowledgeBase|TestCountByModelID_KnowledgeBase|TestQuestionModelUsageBlocksDeletionUntilUnbound|TestCreateWikiPageRequiresActiveKnowledgeBase|TestPool|TestEmbeddingPool|TestGetDefaultPool|TestBudgetQuota|TestExpiryRepo|TestZeroHitDocs|TestAuditLogRepositoryDeleteOlderThanForTenants|TestLLMUsageAndOpsStatsCacheTelemetry|TestCountByModelID_CustomAgent|TestListModelUsages_CustomAgent" -count=1'),
                 ("retriever/postgres(-race)", 'go test -tags sqlite_fts5 -race ./internal/application/repository/retriever/postgres -run "TestBuildKeywordsCTE|TestCleanKeywordsQueryForBM25" -count=1'),
-                ("handler", 'go test -tags sqlite_fts5 -race ./internal/handler -run "TestDeploymentCapabilityKeysMatchFrontend|TestBatchDownloadKnowledge|TestPool|TestCheckStorageEngine|TestUpdateTenantKV|TestListParserEngines|TestBudgetQuota|TestSecurityWatermark|TestAuditLogExport|TestIMApprovalCallbackHTTPZeroTrustStatuses|TestHealthOverviewHandlerRBACAndProbe|TestPersonalSkillHandler|TestListSkillsStillListsBuiltinAndPersonalWithoutSandboxConfig|TestCreateAgentHandler|TestUpdateAgentHandler|TestPatchAgentHandler" -count=1'),
+                ("handler", 'go test -tags sqlite_fts5 -race ./internal/handler -run "TestDeploymentCapabilityKeysMatchFrontend|TestBatchDownloadKnowledge|TestPool|TestCheckStorageEngine|TestUpdateTenantKV|TestListParserEngines|TestBudgetQuota|TestSecurityWatermark|TestAuditLogExport|TestIMApprovalCallbackHTTPZeroTrustStatuses|TestHealthOverviewHandlerRBACAndProbe|TestPersonalSkillHandler|TestListSkillsStillListsBuiltinAndPersonalWithoutSandboxConfig|TestCreateAgentHandler|TestUpdateAgentHandler|TestPatchAgentHandler|TestPresenceStream|TestMemberTimeline" -count=1'),
                 ("handler/session", 'go test -tags sqlite_fts5 ./internal/handler/session -run "TestParseQARequestClearsClientSummaryModelID|TestUploadTemporaryDocument|TestAttachmentProcessor" -count=1'),
                 ("database", 'go test -tags sqlite_fts5 ./internal/database/... -count=1'),
                 ("types", 'go test -tags sqlite_fts5 ./internal/types -run "TestAgentTypePreset" -count=1'),
@@ -564,6 +564,9 @@ def main() -> int:
             "src/components/office3d/officeSearch.test.ts",
             # 任务183/A94：批量发令目标集合与台账导出查询边界。
             "src/components/office3d/directiveDrawer.test.ts",
+            # 任务184/A95：台账鉴权 Blob 导出、SSE 范围/停连/全量替换与回执翻绿。
+            "src/api/officeCollaboration.test.ts",
+            "src/stores/officeCollaboration.test.ts",
         ]
         for glob_pat in ["AgentStreamDisplay.*.test.*"]:
             for m in sorted((fe_dir / "src" / "views" / "chat" / "components").glob(glob_pat)):

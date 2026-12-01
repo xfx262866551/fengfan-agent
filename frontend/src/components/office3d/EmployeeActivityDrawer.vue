@@ -13,8 +13,10 @@
       <t-alert
         v-if="isBatch"
         theme="warning"
-        :message="t('officeCollaboration.drawer.batchTitle', { count: batchIds.length })"
-        :description="t('officeCollaboration.drawer.batchHint', { count: batchIds.length })"
+        :message="t('officeCollaboration.drawer.batchTitle', { count: batchTargetCount })"
+        :description="batchLimitExceeded
+          ? t('officeCollaboration.drawer.batchLimit', { limit: MAX_BATCH_DIRECTIVE_TARGETS })
+          : t('officeCollaboration.drawer.batchHint', { count: batchTargetCount })"
       />
 
       <!-- ① 当前正在推进（与 3D 显示器同源摘要） -->
@@ -145,7 +147,7 @@
             theme="primary"
             size="small"
             :loading="sending"
-            :disabled="!form.title.trim() || !form.content.trim()"
+            :disabled="!form.title.trim() || !form.content.trim() || batchLimitExceeded"
             @click="send"
           >
             {{ t('officeCollaboration.drawer.directiveSend') }}
@@ -189,7 +191,7 @@
                   {{ t('officeCollaboration.drawer.read') }}
                 </t-button>
                 <t-button
-                  v-if="d.status !== 'completed'"
+                  v-if="canReplyToDirective(d)"
                   size="small"
                   theme="primary"
                   @click="startReply(d.id)"
@@ -197,9 +199,19 @@
                   {{ t('officeCollaboration.drawer.reply') }}
                 </t-button>
               </template>
+              <t-button
+                v-if="canCompleteDirective(d)"
+                size="small"
+                variant="outline"
+                theme="success"
+                :loading="completingFor === d.id"
+                @click="complete(d.id)"
+              >
+                {{ t('officeCollaboration.drawer.complete') }}
+              </t-button>
             </div>
 
-            <div v-if="replyFor === d.id" class="emp-drawer__reply">
+            <div v-if="replyFor === d.id && canReplyToDirective(d)" class="emp-drawer__reply">
               <t-textarea
                 v-model="replyText"
                 :autosize="{ minRows: 2, maxRows: 4 }"
@@ -244,7 +256,9 @@ import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 
 import {
+  canReplyToDirective,
   listDirectives,
+  MAX_BATCH_DIRECTIVE_TARGETS,
   type DirectiveEvent,
   type DirectiveType,
   type SupervisorDirective,
@@ -298,6 +312,7 @@ const expandedEvents = ref<Record<string, boolean>>({})
 const eventsById = ref<Record<string, DirectiveEvent[]>>({})
 
 const sending = ref(false)
+const completingFor = ref('')
 const replyFor = ref('')
 const replyText = ref('')
 const replying = ref(false)
@@ -311,10 +326,13 @@ const form = reactive({
 
 const canSend = computed(() => authStore.isCompanyAdmin || authStore.isDepartmentAdmin)
 
-/** 批量目标：过滤掉空值与主目标，避免重复下发。 */
+/** 批量目标：过滤空值、主目标与重复 ID，避免重复下发。 */
 const batchIds = computed(() =>
-  (props.batchUserIds ?? []).filter((id) => id && id !== props.targetUserId),
+  [...new Set((props.batchUserIds ?? []).filter((id) => id && id !== props.targetUserId))],
 )
+const batchTargets = computed(() => [...new Set([props.targetUserId, ...batchIds.value].filter(Boolean))])
+const batchTargetCount = computed(() => batchTargets.value.length)
+const batchLimitExceeded = computed(() => batchTargetCount.value > MAX_BATCH_DIRECTIVE_TARGETS)
 const isBatch = computed(() => batchIds.value.length > 0)
 
 const member = computed(() => store.items.find((m) => m.user_id === props.targetUserId) || null)
@@ -390,6 +408,10 @@ function isMyDirective(d: SupervisorDirective): boolean {
   return d.target_user_id === authStore.currentUserId
 }
 
+function canCompleteDirective(d: SupervisorDirective): boolean {
+  return canSend.value && d.sender_user_id === authStore.currentUserId && d.status === 'replied'
+}
+
 /** 拉取抽屉所需的全部数据（时间轴 + 该员工的往来指令）。 */
 async function loadAll() {
   if (!props.visible || !props.tenantId || !props.targetUserId) return
@@ -427,8 +449,14 @@ watch(
  */
 async function send() {
   if (!form.title.trim() || !form.content.trim()) return
+  if (batchLimitExceeded.value) {
+    MessagePlugin.warning(
+      t('officeCollaboration.drawer.batchLimit', { limit: MAX_BATCH_DIRECTIVE_TARGETS }),
+    )
+    return
+  }
   sending.value = true
-  const targets = [props.targetUserId, ...batchIds.value].filter(Boolean)
+  const targets = batchTargets.value
   const created: SupervisorDirective[] = []
   let failed = 0
   try {
@@ -473,6 +501,8 @@ function toggleEvents(directiveId: string) {
 }
 
 function startReply(directiveId: string) {
+  const directive = directives.value.find((item) => item.id === directiveId)
+  if (!directive || !canReplyToDirective(directive)) return
   replyFor.value = directiveId
   replyText.value = ''
 }
@@ -499,6 +529,21 @@ async function ack(directiveId: string, action: 'read') {
     await loadAll()
   } catch (err: any) {
     MessagePlugin.error(err?.message || t('officeCollaboration.drawer.directiveFailed'))
+  }
+}
+
+async function complete(directiveId: string) {
+  const directive = directives.value.find((item) => item.id === directiveId)
+  if (!directive || !canCompleteDirective(directive) || completingFor.value) return
+  completingFor.value = directiveId
+  try {
+    await store.completeDirective(props.tenantId, directiveId)
+    MessagePlugin.success(t('officeCollaboration.drawer.completed'))
+    await loadAll()
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || t('officeCollaboration.drawer.directiveFailed'))
+  } finally {
+    completingFor.value = ''
   }
 }
 

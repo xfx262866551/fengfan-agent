@@ -214,6 +214,11 @@ const (
 	AuditActionDepartmentManagerUnset AuditAction = "department.manager_unset"
 	AuditActionJoinRequestApproved    AuditAction = "department.join_request_approved"
 	AuditActionJoinRequestRejected    AuditAction = "department.join_request_rejected"
+	// 阶段 7a（任务184/185）：部门空间、品牌、岗位与 AI 工位配置审计。
+	AuditActionDepartmentUpdated    AuditAction = "department.updated"
+	AuditActionMemberProfileUpdated AuditAction = "member.profile_updated"
+	AuditActionOfficeBrandUpdated   AuditAction = "office.brand_updated"
+	AuditActionOfficeAISeatUpdated  AuditAction = "office.ai_seat_updated"
 
 	// 阶段 1d（任务63/64，A56/A57/A58）：借调与分享授权落审计。
 	AuditActionKBBorrowApproved AuditAction = "kb.borrow_approved"

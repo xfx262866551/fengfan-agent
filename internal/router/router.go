@@ -143,6 +143,8 @@ type RouterParams struct {
 	// OfficeCollaborationHandler 团队实时态势与推进时间轴（任务180/A91）。
 	// nil 时不注册该组路由，未接线部署保持既有行为。
 	OfficeCollaborationHandler *handler.OfficeCollaborationHandler
+	// OfficePresence 任务184/A95：已鉴权请求的在线活跃窗口跟踪器。
+	OfficePresence *service.TeamPresenceAggregator
 	// DingTalkSSOHandler 钉钉扫码登录（M1 任务10）；未配凭据时为 nil。
 	DingTalkSSOHandler *handler.DingTalkSSOHandler
 	// DingTalkDirectoryWebhookHandler 钉钉通讯录事件回调（未配置凭据时为 nil）。
@@ -289,6 +291,8 @@ func NewRouter(params RouterParams) *gin.Engine {
 		params.Config,
 		params.TokenRevocationStore,
 	))
+	// 任务184/A95：真实 web 用户请求驱动在线/离线窗口；机器身份不参与。
+	r.Use(middleware.OfficeActivity(params.OfficePresence))
 
 	// 文件服务：统一代理本地/MinIO/COS/TOS存储后端（需要认证）
 	serveFilesWithResources(r, params.FileService, params.StorageBackendResolver, params.ResourceCatalog)
@@ -459,6 +463,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 			BudgetQuotas:         params.BudgetQuotaHandler,
 			KnowledgeQuality:     params.KnowledgeQualityHandler,
 			Office:               params.OfficeCollaborationHandler,
+			OrgStructure:         params.OrgStructureHandler,
 			SupervisorDirectives: params.SupervisorDirectiveHandler,
 		}, rbacGuards)
 		RegisterChunkerDebugRoutes(v1, rbacGuards)

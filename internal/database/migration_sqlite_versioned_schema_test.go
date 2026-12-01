@@ -82,12 +82,14 @@ var versionedSQLiteTables = []string{
 // versionedSQLiteColumns maps each existing table to the columns that the
 // versioned migrations add and the SQLite baseline was missing.
 var versionedSQLiteColumns = map[string][]string{
-	"automations":           {"model_id"},                                                                                                   // 000049
 	"automation_runs":       {"execution_duration_ms"},                                                                                      // 000048
 	"model_catalog_configs": {"version", "overlay", "history", "updated_by", "updated_at"},                                                  // 000031
 	"memory_subjects":       {"extraction_state"},                                                                                           // 000094
 	"memory_items":          {"replaces_id"},                                                                                                // 000094
-	"tenants":               {"api_principal_config", "parent_id"},                                                                          // 000064, versioned 000149
+	"tenants":               {"api_principal_config", "parent_id", "office_config"},                                                         // 000064, versioned 000149, 000085
+	"tenant_members":        {"job_title", "job_category", "seat_index"},                                                                    // 000085
+	"custom_agents":         {"office_seat_enabled"},                                                                                        // 000085
+	"automations":           {"model_id", "office_seat_enabled"},                                                                            // 000049, 000085
 	"users":                 {"is_system_admin", "tokens_revoked_after"},                                                                    // 000053, 000171
 	"knowledges":            {"pending_subtasks_count", "profile", "expires_at", "expiry_notified_at"},                                      // 000056, 000101, 000169
 	"knowledge_bases":       {"profile_config", "generated_profile", "hierarchy", "data_level", "storage_quota", "expiry_retrieval_policy"}, // 000101, 000137, 000061, 000082
@@ -136,7 +138,8 @@ var versionedSQLiteColumns = map[string][]string{
 // 任务177 为 knowledge_bases 扩列 000082_kb_expiry_retrieval_policy → 81 升到 82。
 // 任务179 新增 000083_wiki_portals → 82 升到 83。
 // 任务181 新增 000084_supervisor_directives → 83 升到 84。
-const expectedSQLiteMigrationVersion = 84
+// 任务184 新增 000085_office_campus_and_profiles → 84 升到 85。
+const expectedSQLiteMigrationVersion = 85
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)
@@ -193,6 +196,21 @@ func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	).Scan(&directiveStatusDefault))
 	require.Contains(t, directiveStatusDefault, "sent",
 		"supervisor_directives.status default must be sent, got %q", directiveStatusDefault)
+
+	// 任务184/A95：岗位与 AI 工位新列必须带安全默认值，升级后既有数据行为不变。
+	var jobCategoryDefault, agentSeatDefault, automationSeatDefault string
+	require.NoError(t, db.QueryRow(
+		"SELECT COALESCE((SELECT dflt_value FROM pragma_table_info('tenant_members') WHERE name = 'job_category'), '')",
+	).Scan(&jobCategoryDefault))
+	require.Contains(t, jobCategoryDefault, "general", "job_category default must be general")
+	require.NoError(t, db.QueryRow(
+		"SELECT COALESCE((SELECT dflt_value FROM pragma_table_info('custom_agents') WHERE name = 'office_seat_enabled'), '')",
+	).Scan(&agentSeatDefault))
+	require.Contains(t, strings.ToLower(agentSeatDefault), "false", "AI agent seats must default off")
+	require.NoError(t, db.QueryRow(
+		"SELECT COALESCE((SELECT dflt_value FROM pragma_table_info('automations') WHERE name = 'office_seat_enabled'), '')",
+	).Scan(&automationSeatDefault))
+	require.Contains(t, strings.ToLower(automationSeatDefault), "false", "AI automation seats must default off")
 
 	// 任务179/A90：wiki_portals 的两个唯一约束是门户语义的基础。
 	// kb_id 唯一 = 一个知识库只有一个门户（重复发布走更新，不新建第二行）；

@@ -9,6 +9,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	chatpipeline "github.com/Tencent/WeKnora/internal/application/service/chat_pipeline"
 	"github.com/Tencent/WeKnora/internal/application/service/sandboxalloc"
+	"github.com/Tencent/WeKnora/internal/authrevocation"
 	"github.com/Tencent/WeKnora/internal/browserskill"
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/event"
@@ -108,6 +109,31 @@ type OrgApprovalCardTarget interface {
 	ApprovalCardAware
 }
 
+// OrgOfficeChangeTarget 为组织服务注入办公室变更通知面（任务184/A95）。
+// 单独类型键让 dig 保持编译期强类型装配，不使用匿名接口断言。
+type OrgOfficeChangeTarget interface {
+	SetOrgChangeNotifier(notifier OfficeOrgChangeNotifier)
+}
+
+// TenantOfficeChangeTarget / MemberOfficeChangeTarget / LifecycleOfficeChangeTarget
+// keep each factory's narrow setter as a distinct dig type key.
+type TenantOfficeChangeTarget interface {
+	SetOrgChangeNotifier(notifier OfficeOrgChangeNotifier)
+}
+
+type MemberOfficeChangeTarget interface {
+	SetOrgChangeNotifier(notifier OfficeOrgChangeNotifier)
+	SetCompanyRootTenantResolver(resolver CompanyRootTenantResolver)
+}
+
+type LifecycleOfficeChangeTarget interface {
+	SetOrgChangeNotifier(notifier OfficeOrgChangeNotifier)
+}
+
+type DirectoryOfficeChangeTarget interface {
+	SetOrgChangeNotifier(notifier OfficeOrgChangeNotifier)
+}
+
 // BorrowApprovalCardTarget 为 KBBorrowService 的审批卡片注入提供独立 dig 类型键。
 type BorrowApprovalCardTarget interface {
 	ApprovalCardAware
@@ -131,6 +157,11 @@ var (
 	_ UserSandboxReleaserTarget     = (*userService)(nil)
 	_ AgentSecretHandlesTarget      = (*agentService)(nil)
 	_ OrgApprovalCardTarget         = (*orgStructureService)(nil)
+	_ OrgOfficeChangeTarget         = (*orgStructureService)(nil)
+	_ TenantOfficeChangeTarget      = (*tenantService)(nil)
+	_ MemberOfficeChangeTarget      = (*tenantMemberService)(nil)
+	_ LifecycleOfficeChangeTarget   = (*orgLifecycleService)(nil)
+	_ DirectoryOfficeChangeTarget   = (*dingTalkDirectorySync)(nil)
 	_ BorrowApprovalCardTarget      = (*kbBorrowService)(nil)
 	_ GrantExpirySettler            = (*kbBorrowService)(nil)
 	_ DocWorkflowWiringTarget       = (*documentWorkflowService)(nil)
@@ -261,6 +292,48 @@ func NewAgentServiceForContainer(
 	return svc, svc
 }
 
+// NewTenantServiceForContainer exposes the department-creation notifier setter.
+func NewTenantServiceForContainer(
+	repo interfaces.TenantRepository,
+	storageRepo interfaces.StorageBackendRepository,
+	settings interfaces.SystemSettingService,
+) (interfaces.TenantService, TenantOfficeChangeTarget) {
+	svc := &tenantService{repo: repo, storageRepo: storageRepo, settings: settings}
+	return svc, svc
+}
+
+// NewTenantMemberServiceForContainer exposes office wiring and the root resolver.
+func NewTenantMemberServiceForContainer(
+	repo interfaces.TenantMemberRepository,
+	audit interfaces.AuditLogService,
+	userRepo interfaces.UserRepository,
+	tokenRepo interfaces.AuthTokenRepository,
+	tenantRepo interfaces.TenantRepository,
+) (interfaces.TenantMemberService, MemberOfficeChangeTarget) {
+	svc := &tenantMemberService{repo: repo, audit: audit, userRepo: userRepo, tokenRepo: tokenRepo, rootRepo: tenantRepo}
+	return svc, svc
+}
+
+// NewOrgLifecycleServiceForContainer exposes the lifecycle office setter.
+func NewOrgLifecycleServiceForContainer(
+	db *gorm.DB,
+	tenantRepo interfaces.TenantRepository,
+	memberSvc interfaces.TenantMemberService,
+	audit interfaces.AuditLogService,
+	revocationStore *authrevocation.Store,
+) (interfaces.OrgLifecycleService, LifecycleOfficeChangeTarget) {
+	svc := &orgLifecycleService{db: db, tenantRepo: tenantRepo, memberSvc: memberSvc, audit: audit, revocationStore: revocationStore}
+	return svc, svc
+}
+
+// NewDingTalkDirectorySyncForContainer exposes the directory office setter.
+func NewDingTalkDirectorySyncForContainer(db *gorm.DB, directory DingTalkDirectory,
+	provisioner UserProvisioner, sink DirectoryChangeSink,
+) (DirectorySyncer, DirectoryOfficeChangeTarget) {
+	svc := newDingTalkDirectorySync(db, directory, provisioner, sink)
+	return svc, svc
+}
+
 // NewOrgStructureServiceForContainer 创建 OrgStructureService 并暴露 IM 审批卡片注入目标。
 func NewOrgStructureServiceForContainer(
 	tenantRepo interfaces.TenantRepository,
@@ -271,11 +344,11 @@ func NewOrgStructureServiceForContainer(
 	userService interfaces.UserService,
 	audit interfaces.AuditLogService,
 	db *gorm.DB,
-) (interfaces.OrgStructureService, OrgApprovalCardTarget) {
+) (interfaces.OrgStructureService, OrgApprovalCardTarget, OrgOfficeChangeTarget) {
 	svc := newOrgStructureService(
 		tenantRepo, tenantSvc, memberSvc, settings, personalKB, userService, audit, db,
 	)
-	return svc, svc
+	return svc, svc, svc
 }
 
 // NewKBBorrowServiceForContainer 创建 KBBorrowService 并暴露审批卡片及借调到期结算窄接口。
