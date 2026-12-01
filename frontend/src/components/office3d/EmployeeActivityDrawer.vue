@@ -1,0 +1,845 @@
+<template>
+  <t-drawer
+    :visible="visible"
+    :header="drawerHeader"
+    size="520px"
+    placement="right"
+    :close-btn="true"
+    :footer="false"
+    @close="emit('update:visible', false)"
+  >
+    <div class="emp-drawer">
+      <!-- 批量模式提示：本部门多选后下发同一内容 -->
+      <t-alert
+        v-if="isBatch"
+        theme="warning"
+        :message="t('officeCollaboration.drawer.batchTitle', { count: batchIds.length })"
+        :description="t('officeCollaboration.drawer.batchHint', { count: batchIds.length })"
+      />
+
+      <!-- ① 当前正在推进（与 3D 显示器同源摘要） -->
+      <section class="emp-drawer__block">
+        <h3 class="emp-drawer__h3">{{ t('officeCollaboration.drawer.currentTitle') }}</h3>
+        <div v-if="current" class="emp-drawer__current" :class="`is-${currentTone}`">
+          <div class="emp-drawer__current-head">
+            <span class="emp-drawer__dot" :class="`is-${currentTone}`"></span>
+            <span class="emp-drawer__current-badge">{{ current.screen_badge }}</span>
+            <span class="emp-drawer__current-duration">
+              {{ t('officeCollaboration.drawer.currentDuration', { duration: currentDuration }) }}
+            </span>
+          </div>
+          <p class="emp-drawer__current-topic">{{ current.topic_label }}</p>
+          <p v-if="current.pending_directive_count > 0" class="emp-drawer__current-pending">
+            {{ t('officeCollaboration.drawer.pendingCount', { count: current.pending_directive_count }) }}
+          </p>
+        </div>
+        <p v-else class="emp-drawer__muted">
+          {{ t('officeCollaboration.drawer.currentEmpty') }}
+        </p>
+      </section>
+
+      <!-- ② 已经做了什么：今日 / 近 7 日脱敏时间轴 + 分类产出计数 -->
+      <section class="emp-drawer__block">
+        <div class="emp-drawer__h3-row">
+          <h3 class="emp-drawer__h3">{{ t('officeCollaboration.drawer.timelineTitle') }}</h3>
+          <t-radio-group v-model="timelineRange" size="small" variant="default-filled">
+            <t-radio-button value="today">
+              {{ t('officeCollaboration.drawer.timelineToday') }}
+            </t-radio-button>
+            <t-radio-button value="week">
+              {{ t('officeCollaboration.drawer.timelineWeek') }}
+            </t-radio-button>
+          </t-radio-group>
+        </div>
+
+        <div class="emp-drawer__counters">
+          <div class="emp-drawer__counter">
+            <span class="emp-drawer__counter-num">{{ counterEvents }}</span>
+            <span class="emp-drawer__counter-label">{{ t('officeCollaboration.drawer.counterEvents') }}</span>
+          </div>
+          <div class="emp-drawer__counter">
+            <span class="emp-drawer__counter-num">{{ counterSearches }}</span>
+            <span class="emp-drawer__counter-label">{{ t('officeCollaboration.drawer.counterSearches') }}</span>
+          </div>
+          <div class="emp-drawer__counter">
+            <span class="emp-drawer__counter-num">{{ counterDrafts }}</span>
+            <span class="emp-drawer__counter-label">{{ t('officeCollaboration.drawer.counterDrafts') }}</span>
+          </div>
+          <div class="emp-drawer__counter">
+            <span class="emp-drawer__counter-num">{{ counterQueries }}</span>
+            <span class="emp-drawer__counter-label">{{ t('officeCollaboration.drawer.counterQueries') }}</span>
+          </div>
+          <div class="emp-drawer__counter">
+            <span class="emp-drawer__counter-num">{{ counterImages }}</span>
+            <span class="emp-drawer__counter-label">{{ t('officeCollaboration.drawer.counterImages') }}</span>
+          </div>
+          <div class="emp-drawer__counter">
+            <span class="emp-drawer__counter-num">{{ counterApprovals }}</span>
+            <span class="emp-drawer__counter-label">{{ t('officeCollaboration.drawer.counterApprovals') }}</span>
+          </div>
+        </div>
+
+        <p v-if="timelineLoading" class="emp-drawer__muted">…</p>
+        <ul v-else-if="visibleEvents.length" class="emp-drawer__timeline">
+          <li v-for="event in visibleEvents" :key="event.id" class="emp-drawer__event">
+            <span class="emp-drawer__event-kind" :class="`is-${event.kind}`"></span>
+            <span class="emp-drawer__event-body">
+              <span class="emp-drawer__event-label">{{ event.label }}</span>
+              <span class="emp-drawer__event-topic">{{ event.topic_label }}</span>
+            </span>
+            <span class="emp-drawer__event-time">{{ formatTime(event.at) }}</span>
+          </li>
+        </ul>
+        <p v-else class="emp-drawer__muted">
+          {{ t('officeCollaboration.drawer.timelineEmpty') }}
+        </p>
+      </section>
+
+      <!-- ③ 上级交互与追溯记录 -->
+      <section class="emp-drawer__block">
+        <div class="emp-drawer__h3-row">
+          <h3 class="emp-drawer__h3">{{ t('officeCollaboration.drawer.directiveTitle') }}</h3>
+          <t-button
+            size="small"
+            variant="text"
+            @click="emit('open-ledger', targetUserId)"
+          >
+            {{ t('officeCollaboration.hud.ledger') }}
+          </t-button>
+        </div>
+
+        <!-- 发令表单：仅管理员可见（员工看到的是自己的回执区） -->
+        <t-form v-if="canSend" label-align="top" class="emp-drawer__form">
+          <t-form-item :label="t('officeCollaboration.drawer.directiveType')">
+            <t-radio-group v-model="form.directive_type" size="small" variant="default-filled">
+              <t-radio-button
+                v-for="type in DIRECTIVE_TYPES"
+                :key="type"
+                :value="type"
+              >
+                {{ t(`officeCollaboration.drawer.types.${type}`) }}
+              </t-radio-button>
+            </t-radio-group>
+          </t-form-item>
+          <t-form-item :label="t('officeCollaboration.drawer.directiveTitleLabel')">
+            <t-input
+              v-model="form.title"
+              :maxlength="200"
+              :placeholder="t('officeCollaboration.drawer.directiveTitlePlaceholder')"
+            />
+          </t-form-item>
+          <t-form-item :label="t('officeCollaboration.drawer.directiveContent')">
+            <t-textarea
+              v-model="form.content"
+              :autosize="{ minRows: 3, maxRows: 6 }"
+              :maxlength="4000"
+              :placeholder="t('officeCollaboration.drawer.directiveContentPlaceholder')"
+            />
+          </t-form-item>
+          <t-form-item v-if="current">
+            <t-checkbox v-model="form.linkCurrent">
+              {{ t('officeCollaboration.drawer.directiveRelated') }}
+            </t-checkbox>
+          </t-form-item>
+          <t-button
+            theme="primary"
+            size="small"
+            :loading="sending"
+            :disabled="!form.title.trim() || !form.content.trim()"
+            @click="send"
+          >
+            {{ t('officeCollaboration.drawer.directiveSend') }}
+          </t-button>
+        </t-form>
+
+        <!-- 往来指令列表 + 事件流水 -->
+        <p v-if="directivesLoading" class="emp-drawer__muted">…</p>
+        <ul v-else-if="directives.length" class="emp-drawer__directives">
+          <li v-for="d in directives" :key="d.id" class="emp-drawer__directive">
+            <div class="emp-drawer__directive-head">
+              <t-tag size="small" variant="light" :theme="directiveTagTheme(d.status)">
+                {{ t(`officeCollaboration.drawer.statusLabels.${d.status}`) }}
+              </t-tag>
+              <span class="emp-drawer__directive-type">
+                {{ t(`officeCollaboration.drawer.types.${d.directive_type}`) }}
+              </span>
+              <span class="emp-drawer__directive-title">{{ d.title }}</span>
+              <span class="emp-drawer__directive-time">{{ formatTime(d.sent_at) }}</span>
+            </div>
+            <p class="emp-drawer__directive-content">{{ d.content }}</p>
+            <p v-if="d.reply_summary" class="emp-drawer__directive-reply">
+              {{ d.reply_summary }}
+            </p>
+            <div class="emp-drawer__directive-actions">
+              <t-button
+                size="small"
+                variant="text"
+                @click="toggleEvents(d.id)"
+              >
+                {{ t('officeCollaboration.drawer.directiveEvents') }}
+              </t-button>
+              <!-- 员工侧回执：只有收件人本人看得到 -->
+              <template v-if="isMyDirective(d)">
+                <t-button
+                  v-if="d.status === 'sent' || d.status === 'delivered'"
+                  size="small"
+                  variant="outline"
+                  @click="ack(d.id, 'read')"
+                >
+                  {{ t('officeCollaboration.drawer.read') }}
+                </t-button>
+                <t-button
+                  v-if="d.status !== 'completed'"
+                  size="small"
+                  theme="primary"
+                  @click="startReply(d.id)"
+                >
+                  {{ t('officeCollaboration.drawer.reply') }}
+                </t-button>
+              </template>
+            </div>
+
+            <div v-if="replyFor === d.id" class="emp-drawer__reply">
+              <t-textarea
+                v-model="replyText"
+                :autosize="{ minRows: 2, maxRows: 4 }"
+                :placeholder="t('officeCollaboration.drawer.replyPlaceholder')"
+              />
+              <t-button
+                size="small"
+                theme="primary"
+                :loading="replying"
+                :disabled="!replyText.trim()"
+                @click="submitReply(d.id)"
+              >
+                {{ t('officeCollaboration.drawer.replySubmit') }}
+              </t-button>
+            </div>
+
+            <ul v-if="expandedEvents[d.id]" class="emp-drawer__events">
+              <li v-for="ev in eventsById[d.id] || []" :key="ev.id" class="emp-drawer__event-row">
+                <span class="emp-drawer__event-row-type">
+                  {{ t(`officeCollaboration.drawer.events.${ev.event_type}`) }}
+                </span>
+                <span class="emp-drawer__event-row-channel">{{ ev.channel }}</span>
+                <span class="emp-drawer__event-row-time">{{ formatTime(ev.created_at) }}</span>
+              </li>
+              <li v-if="!(eventsById[d.id] || []).length" class="emp-drawer__muted">
+                {{ t('officeCollaboration.drawer.directiveEventsEmpty') }}
+              </li>
+            </ul>
+          </li>
+        </ul>
+        <p v-else class="emp-drawer__muted">
+          {{ t('officeCollaboration.drawer.directiveListEmpty') }}
+        </p>
+      </section>
+    </div>
+  </t-drawer>
+</template>
+
+<script setup lang="ts">
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { MessagePlugin } from 'tdesign-vue-next'
+
+import {
+  listDirectives,
+  type DirectiveEvent,
+  type DirectiveType,
+  type SupervisorDirective,
+} from '@/api/officeCollaboration'
+import { useOfficeCollaborationStore } from '@/stores/officeCollaboration'
+import { useAuthStore } from '@/stores/auth'
+import { durationMinutes, statusTone } from '@/components/office3d/officeSceneModel'
+
+// 任务183/A94（R8.1）：点击工位滑出的「员工协同与指令」抽屉。
+//
+// 三块内容严格对应 R8.1 的三条：
+//   ① 当前正在推进（状态 + 与显示器同源的脱敏摘要 + 持续时长）；
+//   ② 今日/近 7 日脱敏时间轴 + 分类产出计数；
+//   ③ 上级批示/催办/交办/反馈下发表单 + 往来指令与完整 status 流水。
+//
+// 数据来源全部是任务180/181 的端点，本组件不发明任何新字段，
+// 也不把任何原文（prompt/answer/个人库名）带进 UI。
+
+const props = defineProps<{
+  visible: boolean
+  tenantId: number
+  targetUserId: string
+  /**
+   * 批量模式：本部门多选后的员工 ID 列表。
+   * 非空时抽屉顶部出现批量提示，发令会走 `broadcast` 之外的逐人下发。
+   */
+  batchUserIds?: string[]
+}>()
+
+const emit = defineEmits<{
+  (e: 'update:visible', value: boolean): void
+  (e: 'directive-sent', directive: SupervisorDirective): void
+  (e: 'open-ledger', userId: string): void
+}>()
+
+const { t } = useI18n()
+const store = useOfficeCollaborationStore()
+const authStore = useAuthStore()
+
+const DIRECTIVE_TYPES: DirectiveType[] = ['instruct', 'urge', 'assign', 'feedback']
+
+const timelineRange = ref<'today' | 'week'>('week')
+const timelineLoading = ref(false)
+const timeline = ref<Awaited<ReturnType<typeof store.loadTimeline>>>(null)
+/** 分钟级重算触发器（持续时长显示）。 */
+const durationRevision = ref(0)
+
+const directives = ref<SupervisorDirective[]>([])
+const directivesLoading = ref(false)
+const expandedEvents = ref<Record<string, boolean>>({})
+const eventsById = ref<Record<string, DirectiveEvent[]>>({})
+
+const sending = ref(false)
+const replyFor = ref('')
+const replyText = ref('')
+const replying = ref(false)
+
+const form = reactive({
+  directive_type: 'instruct' as DirectiveType,
+  title: '',
+  content: '',
+  linkCurrent: true,
+})
+
+const canSend = computed(() => authStore.isCompanyAdmin || authStore.isDepartmentAdmin)
+
+/** 批量目标：过滤掉空值与主目标，避免重复下发。 */
+const batchIds = computed(() =>
+  (props.batchUserIds ?? []).filter((id) => id && id !== props.targetUserId),
+)
+const isBatch = computed(() => batchIds.value.length > 0)
+
+const member = computed(() => store.items.find((m) => m.user_id === props.targetUserId) || null)
+
+const current = computed(() => timeline.value?.current ?? member.value)
+
+const currentTone = computed(() => (current.value ? statusTone(current.value) : 'idle'))
+
+const currentDuration = computed(() => {
+  // 读 durationRevision 建立依赖：分钟级定时器递增它即可刷新显示。
+  void durationRevision.value
+  const since = current.value?.since
+  if (!since) return '0'
+  return String(durationMinutes(since))
+})
+
+const drawerHeader = computed(() => {
+  const name = current.value?.user_name || props.targetUserId
+  const dept = current.value?.dept_name || ''
+  return dept ? `${name} · ${dept}` : name
+})
+
+/** 时间轴按今日/近 7 日过滤（后端默认返回近 7 日）。 */
+const visibleEvents = computed(() => {
+  const all = timeline.value?.events ?? []
+  if (timelineRange.value === 'week') return all
+  const start = new Date()
+  start.setHours(0, 0, 0, 0)
+  return all.filter((event) => {
+    const at = Date.parse(event.at)
+    return Number.isFinite(at) && at >= start.getTime()
+  })
+})
+
+/** 计数取后端给的今日/近 7 日两组，不自己数事件（后端聚合更全）。 */
+const counters = computed(() => timeline.value?.counters)
+const counterEvents = computed(() =>
+  timelineRange.value === 'today' ? counters.value?.today_events ?? 0 : counters.value?.week_events ?? 0,
+)
+const counterSearches = computed(() =>
+  timelineRange.value === 'today' ? counters.value?.today_searches ?? 0 : counters.value?.week_searches ?? 0,
+)
+const counterDrafts = computed(() =>
+  timelineRange.value === 'today' ? counters.value?.today_drafts ?? 0 : counters.value?.week_drafts ?? 0,
+)
+const counterQueries = computed(() =>
+  timelineRange.value === 'today' ? counters.value?.today_queries ?? 0 : counters.value?.week_queries ?? 0,
+)
+const counterImages = computed(() =>
+  timelineRange.value === 'today' ? counters.value?.today_images ?? 0 : counters.value?.week_images ?? 0,
+)
+const counterApprovals = computed(() =>
+  timelineRange.value === 'today' ? counters.value?.today_approvals ?? 0 : counters.value?.week_approvals ?? 0,
+)
+
+function formatTime(iso: string): string {
+  const parsed = Date.parse(iso)
+  if (!Number.isFinite(parsed)) return ''
+  const date = new Date(parsed)
+  const hh = String(date.getHours()).padStart(2, '0')
+  const mm = String(date.getMinutes()).padStart(2, '0')
+  return `${date.getMonth() + 1}/${date.getDate()} ${hh}:${mm}`
+}
+
+function directiveTagTheme(status: string) {
+  if (status === 'completed') return 'success'
+  if (status === 'replied') return 'primary'
+  if (status === 'read') return 'warning'
+  return 'default'
+}
+
+function isMyDirective(d: SupervisorDirective): boolean {
+  return d.target_user_id === authStore.currentUserId
+}
+
+/** 拉取抽屉所需的全部数据（时间轴 + 该员工的往来指令）。 */
+async function loadAll() {
+  if (!props.visible || !props.tenantId || !props.targetUserId) return
+  timelineLoading.value = true
+  directivesLoading.value = true
+  try {
+    const [tl, listed] = await Promise.all([
+      store.loadTimeline(props.tenantId, props.targetUserId),
+      listDirectives(props.tenantId, { target_user_id: props.targetUserId, limit: 20 }),
+    ])
+    timeline.value = tl
+    directives.value = listed.data?.items ?? []
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || t('officeCollaboration.drawer.directiveFailed'))
+  } finally {
+    timelineLoading.value = false
+    directivesLoading.value = false
+  }
+}
+
+watch(
+  () => [props.visible, props.targetUserId, props.tenantId, store.directiveRevision],
+  () => {
+    if (props.visible) void loadAll()
+  },
+  { immediate: true },
+)
+
+/**
+ * 发令。
+ *
+ * 单发与批量走同一条后端接口：批量是「对每个目标各发一条」而不是
+ * broadcast —— broadcast 语义是「整个部门」，而这里用户只勾了几个人，
+ * 按勾选逐人下发才符合"我选的是这些人"。单条失败不影响其余，最后汇总提示。
+ */
+async function send() {
+  if (!form.title.trim() || !form.content.trim()) return
+  sending.value = true
+  const targets = [props.targetUserId, ...batchIds.value].filter(Boolean)
+  const created: SupervisorDirective[] = []
+  let failed = 0
+  try {
+    for (const target of targets) {
+      try {
+        const rows = await store.sendDirective(props.tenantId, {
+          target_user_id: target,
+          directive_type: form.directive_type,
+          title: form.title.trim(),
+          content: form.content.trim(),
+          related_entity_type: form.linkCurrent && current.value ? 'presence' : '',
+          related_entity_id: form.linkCurrent && current.value ? current.value.status : '',
+        })
+        created.push(...rows)
+      } catch {
+        failed += 1
+      }
+    }
+    if (created.length) {
+      MessagePlugin.success(t('officeCollaboration.drawer.directiveSent'))
+      for (const row of created) emit('directive-sent', row)
+    }
+    if (failed) {
+      MessagePlugin.error(t('officeCollaboration.drawer.directiveFailed'))
+    }
+    form.title = ''
+    form.content = ''
+    await loadAll()
+  } finally {
+    sending.value = false
+  }
+}
+
+function toggleEvents(directiveId: string) {
+  const next = !expandedEvents.value[directiveId]
+  expandedEvents.value = { ...expandedEvents.value, [directiveId]: next }
+  if (next && !eventsById.value[directiveId]) {
+    void store.loadDirectiveEvents(props.tenantId, directiveId).then((events) => {
+      eventsById.value = { ...eventsById.value, [directiveId]: events }
+    })
+  }
+}
+
+function startReply(directiveId: string) {
+  replyFor.value = directiveId
+  replyText.value = ''
+}
+
+async function submitReply(directiveId: string) {
+  if (!replyText.value.trim()) return
+  replying.value = true
+  try {
+    await store.ackDirective(props.tenantId, directiveId, 'reply', replyText.value.trim())
+    MessagePlugin.success(t('officeCollaboration.drawer.replied'))
+    replyFor.value = ''
+    replyText.value = ''
+    await loadAll()
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || t('officeCollaboration.drawer.directiveFailed'))
+  } finally {
+    replying.value = false
+  }
+}
+
+async function ack(directiveId: string, action: 'read') {
+  try {
+    await store.ackDirective(props.tenantId, directiveId, action)
+    await loadAll()
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || t('officeCollaboration.drawer.directiveFailed'))
+  }
+}
+
+// 「已持续 N 分钟」每分钟刷新一次。用可见性判断避免抽屉关着还空转。
+const durationTimer = window.setInterval(() => {
+  if (!props.visible || !current.value) return
+  // computed 读的是 Date.now()，替换引用即触发重算。
+  durationRevision.value += 1
+}, 60_000)
+
+onBeforeUnmount(() => {
+  window.clearInterval(durationTimer)
+})
+</script>
+
+<style scoped>
+.emp-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.emp-drawer__block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.emp-drawer__h3 {
+  margin: 0;
+  font-size: var(--app-text-lg);
+  font-weight: 600;
+  color: var(--td-text-color-primary);
+}
+
+.emp-drawer__h3-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.emp-drawer__muted {
+  margin: 0;
+  font-size: var(--app-text-sm);
+  color: var(--td-text-color-placeholder);
+}
+
+/* 当前推进卡片：底色跟状态基调联动，与 3D 看板同一套语义 */
+.emp-drawer__current {
+  padding: 14px 16px;
+  border-radius: var(--app-radius-md);
+  border: 1px solid var(--td-component-stroke);
+  background: var(--td-bg-color-secondarycontainer);
+}
+
+.emp-drawer__current.is-pending_directive,
+.emp-drawer__current.is-approval {
+  border-color: color-mix(in srgb, var(--td-warning-color) 42%, transparent);
+  background: color-mix(in srgb, var(--td-warning-color) 8%, var(--td-bg-color-container));
+}
+
+.emp-drawer__current.is-blocked {
+  border-color: color-mix(in srgb, var(--td-error-color) 42%, transparent);
+  background: color-mix(in srgb, var(--td-error-color) 8%, var(--td-bg-color-container));
+}
+
+.emp-drawer__current-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.emp-drawer__dot {
+  width: 9px;
+  height: 9px;
+  flex: none;
+  border-radius: var(--app-radius-pill);
+  background: var(--td-text-color-placeholder);
+}
+
+.emp-drawer__dot.is-working {
+  background: var(--td-success-color);
+}
+
+.emp-drawer__dot.is-approval,
+.emp-drawer__dot.is-pending_directive {
+  background: var(--td-warning-color);
+}
+
+.emp-drawer__dot.is-blocked {
+  background: var(--td-error-color);
+}
+
+.emp-drawer__current-badge {
+  font-size: var(--app-text-base);
+  font-weight: 600;
+  color: var(--td-text-color-primary);
+}
+
+.emp-drawer__current-duration {
+  margin-left: auto;
+  font-size: var(--app-text-xs);
+  color: var(--td-text-color-placeholder);
+}
+
+.emp-drawer__current-topic {
+  margin: 8px 0 0;
+  font-size: var(--app-text-md);
+  color: var(--td-text-color-secondary);
+  word-break: break-word;
+}
+
+.emp-drawer__current-pending {
+  margin: 8px 0 0;
+  font-size: var(--app-text-sm);
+  font-weight: 600;
+  color: var(--td-warning-color);
+}
+
+/* 计数格子 */
+.emp-drawer__counters {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.emp-drawer__counter {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 4px;
+  border-radius: var(--app-radius-sm);
+  background: var(--td-bg-color-secondarycontainer);
+}
+
+.emp-drawer__counter-num {
+  font-size: var(--app-text-xl);
+  font-weight: 700;
+  color: var(--td-text-color-primary);
+  line-height: 1.1;
+}
+
+.emp-drawer__counter-label {
+  font-size: var(--app-text-2xs);
+  color: var(--td-text-color-placeholder);
+  text-align: center;
+}
+
+/* 时间轴 */
+.emp-drawer__timeline {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.emp-drawer__event {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 6px;
+  border-radius: var(--app-radius-sm);
+}
+
+.emp-drawer__event:hover {
+  background: var(--td-bg-color-container-hover);
+}
+
+.emp-drawer__event-kind {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: var(--app-radius-pill);
+  background: var(--td-brand-color);
+}
+
+.emp-drawer__event-kind.is-approval {
+  background: var(--td-warning-color);
+}
+
+.emp-drawer__event-kind.is-image {
+  background: var(--td-success-color);
+}
+
+.emp-drawer__event-body {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.emp-drawer__event-label {
+  flex: none;
+  font-size: var(--app-text-sm);
+  color: var(--td-text-color-primary);
+}
+
+.emp-drawer__event-topic {
+  font-size: var(--app-text-xs);
+  color: var(--td-text-color-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.emp-drawer__event-time {
+  flex: none;
+  font-size: var(--app-text-2xs);
+  color: var(--td-text-color-placeholder);
+}
+
+/* 发令表单 */
+.emp-drawer__form {
+  padding: 12px;
+  border-radius: var(--app-radius-md);
+  border: 1px solid var(--td-component-stroke);
+}
+
+/* 往来指令 */
+.emp-drawer__directives {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.emp-drawer__directive {
+  padding: 12px;
+  border-radius: var(--app-radius-md);
+  border: 1px solid var(--td-component-stroke);
+  background: var(--td-bg-color-container);
+}
+
+.emp-drawer__directive-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.emp-drawer__directive-type {
+  font-size: var(--app-text-xs);
+  color: var(--td-text-color-placeholder);
+}
+
+.emp-drawer__directive-title {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--app-text-sm);
+  font-weight: 600;
+  color: var(--td-text-color-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.emp-drawer__directive-time {
+  font-size: var(--app-text-2xs);
+  color: var(--td-text-color-placeholder);
+}
+
+.emp-drawer__directive-content {
+  margin: 8px 0 0;
+  font-size: var(--app-text-sm);
+  color: var(--td-text-color-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.emp-drawer__directive-reply {
+  margin: 8px 0 0;
+  padding: 6px 10px;
+  border-radius: var(--app-radius-sm);
+  background: var(--td-bg-color-secondarycontainer);
+  font-size: var(--app-text-sm);
+  color: var(--td-text-color-primary);
+}
+
+.emp-drawer__directive-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+
+.emp-drawer__reply {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.emp-drawer__events {
+  margin: 8px 0 0;
+  padding: 8px 0 0;
+  list-style: none;
+  border-top: 1px dashed var(--td-component-stroke);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.emp-drawer__event-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--app-text-xs);
+  color: var(--td-text-color-secondary);
+}
+
+.emp-drawer__event-row-type {
+  flex: none;
+  color: var(--td-text-color-primary);
+}
+
+.emp-drawer__event-row-channel {
+  flex: none;
+  padding: 0 6px;
+  border-radius: var(--app-radius-pill);
+  background: var(--td-bg-color-secondarycontainer);
+  color: var(--td-text-color-placeholder);
+}
+
+.emp-drawer__event-row-time {
+  margin-left: auto;
+  color: var(--td-text-color-placeholder);
+}
+
+@media (max-width: 1280px) {
+  .emp-drawer__counters {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+</style>

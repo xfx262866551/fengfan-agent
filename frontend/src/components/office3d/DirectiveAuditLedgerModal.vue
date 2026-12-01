@@ -1,0 +1,327 @@
+<template>
+  <t-dialog
+    :visible="visible"
+    :header="t('officeCollaboration.ledger.title')"
+    width="980px"
+    :footer="false"
+    @close="emit('update:visible', false)"
+  >
+    <div class="ledger">
+      <p class="ledger__desc">{{ t('officeCollaboration.ledger.description') }}</p>
+
+      <!-- 多条件检索 -->
+      <t-form label-align="top" class="ledger__filters">
+        <div class="ledger__filter-row">
+          <t-form-item :label="t('officeCollaboration.ledger.sender')">
+            <t-input v-model="filters.sender_user_id" clearable />
+          </t-form-item>
+          <t-form-item :label="t('officeCollaboration.ledger.target')">
+            <t-input v-model="filters.target_user_id" clearable />
+          </t-form-item>
+          <t-form-item :label="t('officeCollaboration.ledger.type')">
+            <t-select v-model="filters.directive_type" clearable>
+              <t-option value="" :label="t('officeCollaboration.ledger.status')" disabled />
+              <t-option
+                v-for="type in DIRECTIVE_TYPES"
+                :key="type"
+                :value="type"
+                :label="t(`officeCollaboration.drawer.types.${type}`)"
+              />
+            </t-select>
+          </t-form-item>
+          <t-form-item :label="t('officeCollaboration.ledger.status')">
+            <t-select v-model="filters.status" clearable>
+              <t-option
+                v-for="status in DIRECTIVE_STATUSES"
+                :key="status"
+                :value="status"
+                :label="t(`officeCollaboration.drawer.statusLabels.${status}`)"
+              />
+            </t-select>
+          </t-form-item>
+        </div>
+        <div class="ledger__filter-row">
+          <t-form-item :label="t('officeCollaboration.ledger.since')">
+            <t-date-picker
+              v-model="sinceDate"
+              clearable
+              allow-input
+              format="YYYY-MM-DD"
+            />
+          </t-form-item>
+          <t-form-item :label="t('officeCollaboration.ledger.until')">
+            <t-date-picker
+              v-model="untilDate"
+              clearable
+              allow-input
+              format="YYYY-MM-DD"
+            />
+          </t-form-item>
+          <div class="ledger__filter-actions">
+            <t-button theme="primary" size="small" :loading="loading" @click="search">
+              {{ t('officeCollaboration.ledger.search') }}
+            </t-button>
+            <t-button size="small" variant="outline" @click="reset">
+              {{ t('officeCollaboration.ledger.reset') }}
+            </t-button>
+          </div>
+        </div>
+      </t-form>
+
+      <!-- 导出：CSV 公式注入中和在服务层完成，前端只负责触发下载 -->
+      <div class="ledger__toolbar">
+        <span class="ledger__total">
+          {{ t('officeCollaboration.ledger.total', { total }) }}
+        </span>
+        <span class="ledger__hint">{{ t('officeCollaboration.ledger.exportHint') }}</span>
+        <t-button size="small" variant="outline" @click="exportAs('csv')">
+          {{ t('officeCollaboration.ledger.exportCsv') }}
+        </t-button>
+        <t-button size="small" variant="outline" @click="exportAs('jsonl')">
+          {{ t('officeCollaboration.ledger.exportJsonl') }}
+        </t-button>
+      </div>
+
+      <t-table
+        row-key="id"
+        :data="rows"
+        :columns="columns"
+        :loading="loading"
+        size="small"
+        table-layout="auto"
+        :max-height="420"
+      >
+        <template #directive_type="{ row }">
+          {{ t(`officeCollaboration.drawer.types.${row.directive_type}`) }}
+        </template>
+        <template #status="{ row }">
+          <t-tag size="small" variant="light" :theme="statusTheme(row.status)">
+            {{ t(`officeCollaboration.drawer.statusLabels.${row.status}`) }}
+          </t-tag>
+        </template>
+        <template #sent_at="{ row }">{{ formatTime(row.sent_at) }}</template>
+      </t-table>
+
+      <p v-if="!loading && !rows.length" class="ledger__empty">
+        {{ t('officeCollaboration.ledger.empty') }}
+      </p>
+    </div>
+  </t-dialog>
+</template>
+
+<script setup lang="ts">
+import { computed, reactive, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { MessagePlugin } from 'tdesign-vue-next'
+
+import {
+  directiveExportUrl,
+  type DirectiveListQuery,
+  type DirectiveStatus,
+  type DirectiveType,
+  type SupervisorDirective,
+} from '@/api/officeCollaboration'
+import { useOfficeCollaborationStore } from '@/stores/officeCollaboration'
+import { getApiBaseUrl } from '@/utils/api-base'
+
+// 任务183/A94（R8.1 第 3 块 / R6.4）：指令追溯台账。
+//
+// 两件事必须说清楚：
+//   1. **台账只读**：本组件没有任何删除/修改按钮，后端也没有对应路由。
+//   2. **导出安全**：CSV 走服务端 SanitizeCSVCell 中和公式注入字符；
+//      这里用 <a download> 直接触发浏览器下载，不经手内容，因此
+//      不存在「前端二次拼装把中和结果弄丢」的风险。
+
+const props = defineProps<{
+  visible: boolean
+  tenantId: number
+  /** 从抽屉带入的收件人过滤（可选）。 */
+  presetTargetUserId?: string
+}>()
+
+const emit = defineEmits<{
+  (e: 'update:visible', value: boolean): void
+}>()
+
+const { t } = useI18n()
+const store = useOfficeCollaborationStore()
+
+const DIRECTIVE_TYPES: DirectiveType[] = ['instruct', 'urge', 'assign', 'feedback']
+const DIRECTIVE_STATUSES: DirectiveStatus[] = ['sent', 'delivered', 'read', 'replied', 'completed']
+
+const filters = reactive({
+  sender_user_id: '',
+  target_user_id: '',
+  directive_type: '' as DirectiveType | '',
+  status: '' as DirectiveStatus | '',
+})
+const sinceDate = ref('')
+const untilDate = ref('')
+
+const rows = ref<SupervisorDirective[]>([])
+const total = ref(0)
+const loading = ref(false)
+
+const columns = computed(() => [
+  { colKey: 'sent_at', title: t('officeCollaboration.ledger.columns.sentAt'), width: 132 },
+  { colKey: 'sender_user_id', title: t('officeCollaboration.ledger.columns.sender'), width: 130 },
+  { colKey: 'target_user_id', title: t('officeCollaboration.ledger.columns.target'), width: 130 },
+  { colKey: 'directive_type', title: t('officeCollaboration.ledger.columns.type'), width: 110 },
+  { colKey: 'status', title: t('officeCollaboration.ledger.columns.status'), width: 100 },
+  { colKey: 'title', title: t('officeCollaboration.ledger.columns.title'), ellipsis: true },
+])
+
+/** 把日期（YYYY-MM-DD）转成后端要的 RFC3339。 */
+function toRfc3339(date: string, endOfDay: boolean): string {
+  if (!date) return ''
+  const iso = endOfDay ? `${date}T23:59:59` : `${date}T00:00:00`
+  const parsed = new Date(iso)
+  return Number.isFinite(parsed.getTime()) ? parsed.toISOString() : ''
+}
+
+function currentQuery(): DirectiveListQuery {
+  return {
+    sender_user_id: filters.sender_user_id || undefined,
+    target_user_id: filters.target_user_id || undefined,
+    directive_type: filters.directive_type || undefined,
+    status: filters.status || undefined,
+    since: toRfc3339(sinceDate.value, false) || undefined,
+    until: toRfc3339(untilDate.value, true) || undefined,
+    limit: 200,
+  }
+}
+
+async function search() {
+  loading.value = true
+  try {
+    const result = await store.searchDirectives(props.tenantId, currentQuery())
+    rows.value = result.items
+    total.value = result.total
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || t('officeCollaboration.ledger.empty'))
+  } finally {
+    loading.value = false
+  }
+}
+
+function reset() {
+  filters.sender_user_id = ''
+  filters.target_user_id = ''
+  filters.directive_type = ''
+  filters.status = ''
+  sinceDate.value = ''
+  untilDate.value = ''
+  void search()
+}
+
+/**
+ * 触发导出下载。
+ *
+ * 用隐藏 <a> 而不是 window.open：后者在部分浏览器会被弹窗拦截，
+ * 而且导出接口需要 Authorization 头——这里改用带 token 的 Location 不现实，
+ * 所以走「同源 GET + 后端按 cookie/会话鉴权」的既有惯例。
+ */
+function exportAs(format: 'csv' | 'jsonl') {
+  const url = directiveExportUrl(props.tenantId, format, currentQuery())
+  const anchor = document.createElement('a')
+  // 导出接口挂在 /api/v1 下，需要拼上 API base（可能带前缀）。
+  anchor.href = `${getApiBaseUrl()}${url}`
+  anchor.download = `directives.${format}`
+  anchor.rel = 'noopener'
+  document.body.appendChild(anchor)
+  anchor.click()
+  anchor.remove()
+  MessagePlugin.success(t('officeCollaboration.ledger.exported'))
+}
+
+function statusTheme(status: string) {
+  if (status === 'completed') return 'success'
+  if (status === 'replied') return 'primary'
+  if (status === 'read') return 'warning'
+  return 'default'
+}
+
+function formatTime(iso: string): string {
+  const parsed = Date.parse(iso)
+  if (!Number.isFinite(parsed)) return ''
+  const date = new Date(parsed)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+watch(
+  () => props.visible,
+  (visible) => {
+    if (!visible) return
+    if (props.presetTargetUserId) filters.target_user_id = props.presetTargetUserId
+    void search()
+  },
+  { immediate: true },
+)
+</script>
+
+<style scoped>
+.ledger {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ledger__desc {
+  margin: 0;
+  font-size: var(--app-text-sm);
+  color: var(--td-text-color-secondary);
+}
+
+.ledger__filters {
+  padding: 12px 12px 0;
+  border-radius: var(--app-radius-md);
+  background: var(--td-bg-color-secondarycontainer);
+}
+
+.ledger__filter-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0 12px;
+}
+
+.ledger__filter-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 16px;
+}
+
+.ledger__toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ledger__total {
+  font-size: var(--app-text-sm);
+  font-weight: 600;
+  color: var(--td-text-color-primary);
+}
+
+.ledger__hint {
+  flex: 1;
+  min-width: 160px;
+  font-size: var(--app-text-2xs);
+  color: var(--td-text-color-placeholder);
+}
+
+.ledger__empty {
+  margin: 24px 0;
+  text-align: center;
+  font-size: var(--app-text-md);
+  color: var(--td-text-color-placeholder);
+}
+
+@media (max-width: 1280px) {
+  .ledger__filter-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+</style>

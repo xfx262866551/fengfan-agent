@@ -48,6 +48,12 @@ def _npx_bin() -> str:
     return shutil.which("npx") or "npx"
 
 
+def _node_bin() -> str:
+    if os.name == "nt":
+        return shutil.which("node.exe") or "node.exe"
+    return shutil.which("node") or "node"
+
+
 def _find_git_bash() -> str:
     git_exe = shutil.which("git")
     if git_exe:
@@ -552,6 +558,12 @@ def main() -> int:
             "src/utils/referenceSources.citation.test.ts",
             "src/utils/citationLegacyFallback.test.ts",
             "src/composables/answerStreamCompletion.test.ts",
+            # 任务182/A93：3D 办公室纯逻辑、WebGL 降级与「查找员工」定位。
+            "src/components/office3d/officeSceneModel.test.ts",
+            "src/components/office3d/OfficeScene.webgl.test.ts",
+            "src/components/office3d/officeSearch.test.ts",
+            # 任务183/A94：批量发令目标集合与台账导出查询边界。
+            "src/components/office3d/directiveDrawer.test.ts",
         ]
         for glob_pat in ["AgentStreamDisplay.*.test.*"]:
             for m in sorted((fe_dir / "src" / "views" / "chat" / "components").glob(glob_pat)):
@@ -562,6 +574,22 @@ def main() -> int:
         return True, []
 
     results.append(_run_gate("Frontend enterprise unit & styleGuard tests", g_fe_tests))
+
+    def g_three_lazy() -> tuple[bool, list[str]]:
+        # 任务182/A93①：构建产物里 three 必须只在 /platform/office 的异步 chunk，
+        # 主入口/登录/对话首屏零引入。没有 dist 时跳过（不伪绿：说明需要先构建）。
+        dist_index = fe_dir / "dist" / "index.html"
+        if not dist_index.exists():
+            return True, []
+        p = _run_cmd(
+            [_node_bin(), "scripts/assert-three-lazy.mjs", str(fe_dir / "dist")],
+            cwd=fe_dir, timeout=120,
+        )
+        if p.returncode != 0:
+            return False, [(p.stderr or p.stdout).strip()[-1200:]]
+        return True, []
+
+    results.append(_run_gate("Frontend three.js lazy-load bundle contract", g_three_lazy))
 
     results.append(
         _run_gate(

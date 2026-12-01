@@ -269,3 +269,67 @@ func TestPresenceRejectsInvalidDeptParam(t *testing.T) {
 	var body map[string]interface{}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
 }
+
+// 任务183/A94 补齐：Timeline 端点的非法 dept_tenant_id 也必须显式 400。
+//
+// 改动前这里用 `if parsed, err := ...; err == nil` 静默吞掉解析错误：
+// 请求 ?dept_tenant_id=abc 会被当成「不限部门」，公司管理员因此拿到一次
+// 全公司范围的时间轴，而不是被告知参数写错了。presence 端点早就是 400，
+// 两个端点口径必须一致。
+func TestMemberTimelineRejectsInvalidDeptParam(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	svc := &sseTestPresenceService{}
+	h := NewOfficeCollaborationHandler(svc, service.NewTeamPresenceAggregatorForContainer())
+
+	engine := gin.New()
+	engine.Use(gin.Recovery())
+	engine.Use(middleware.ErrorHandler())
+	engine.Use(func(c *gin.Context) {
+		ctx := types.WithCaller(c.Request.Context(), types.Caller{
+			TenantID: 1, UserID: "u-1", Role: types.TenantRoleOwner,
+		})
+		c.Request = c.Request.WithContext(ctx)
+	})
+	engine.GET("/tenants/:id/office/members/:user_id/timeline", h.GetMemberTimeline)
+
+	req := httptest.NewRequest(
+		http.MethodGet,
+		"/tenants/1/office/members/u-2/timeline?dept_tenant_id=abc",
+		nil,
+	)
+	w := httptest.NewRecorder()
+	engine.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusBadRequest, w.Code,
+		"an invalid dept_tenant_id must be 400 on the timeline endpoint too")
+	var body map[string]interface{}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+}
+
+// 合法参数必须照常放行：避免把 400 写成「一律拒绝」。
+func TestMemberTimelineAcceptsValidDeptParam(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	svc := &sseTestPresenceService{}
+	h := NewOfficeCollaborationHandler(svc, service.NewTeamPresenceAggregatorForContainer())
+
+	engine := gin.New()
+	engine.Use(gin.Recovery())
+	engine.Use(middleware.ErrorHandler())
+	engine.Use(func(c *gin.Context) {
+		ctx := types.WithCaller(c.Request.Context(), types.Caller{
+			TenantID: 1, UserID: "u-1", Role: types.TenantRoleOwner,
+		})
+		c.Request = c.Request.WithContext(ctx)
+	})
+	engine.GET("/tenants/:id/office/members/:user_id/timeline", h.GetMemberTimeline)
+
+	req := httptest.NewRequest(
+		http.MethodGet,
+		"/tenants/1/office/members/u-2/timeline?dept_tenant_id=12",
+		nil,
+	)
+	w := httptest.NewRecorder()
+	engine.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+}

@@ -262,11 +262,17 @@ func (h *OfficeCollaborationHandler) GetMemberTimeline(c *gin.Context) {
 		c.Error(apperrors.NewBadRequestError("invalid tenant id"))
 		return
 	}
+	// 任务183/A94 补齐：非法 dept_tenant_id 必须显式 400，不能静默当「全公司」。
+	// 静默忽略会让「部门管理员本想查本部门」变成一次越权范围查询——
+	// 虽然 ResolveScope 仍会裁剪，但错误参数换来的 403 会让人排错排半天。
 	var requestedDept uint64
 	if raw := c.Query("dept_tenant_id"); raw != "" {
-		if parsed, err := strconv.ParseUint(raw, 10, 64); err == nil {
-			requestedDept = parsed
+		parsed, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil {
+			c.Error(apperrors.NewBadRequestError("invalid dept_tenant_id"))
+			return
 		}
+		requestedDept = parsed
 	}
 	scope, err := h.service.ResolveScope(c.Request.Context(), tenantID, requestedDept)
 	if err != nil {
