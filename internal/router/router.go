@@ -167,6 +167,8 @@ type RouterParams struct {
 	// 未配凭据的渠道字段为 nil：该渠道只注册 config（enabled:false），
 	// 授权/回调/绑定端点不注册（404 fail-safe）。
 	IMSSOHandlers IMSSOHandlerSet
+	// IMDirectorySyncHandler 任务189/A100：三端 IM 组织同步状态与手动触发。
+	IMDirectorySyncHandler *handler.IMDirectorySyncHandler
 	// DingTalkDirectoryWebhookHandler 钉钉通讯录事件回调（未配置凭据时为 nil）。
 	DingTalkDirectoryWebhookHandler *handler.DingTalkDirectoryWebhookHandler
 	// IMApprovalCallbackHandler 钉钉/飞书/企微交互式审批卡片回调（任务159/A85）。
@@ -489,6 +491,8 @@ func NewRouter(params RouterParams) *gin.Engine {
 			OfficeConfig:         params.OfficeConfigHandler,
 			OrgStructure:         params.OrgStructureHandler,
 			SupervisorDirectives: params.SupervisorDirectiveHandler,
+			// 任务189/A100：三端 IM 组织同步状态与手动触发。
+			IMDirectorySync: params.IMDirectorySyncHandler,
 		}, rbacGuards)
 		RegisterChunkerDebugRoutes(v1, rbacGuards)
 

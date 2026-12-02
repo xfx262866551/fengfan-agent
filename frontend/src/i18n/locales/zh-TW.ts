@@ -10508,6 +10508,27 @@ export default {
     exportBlocked: '目前版本未通過審批，不能下發',
     selfReviewHint: '你是本文件作者，審批需由其他管理員完成',
   },
+  imDirectorySync: {
+    title: 'IM 組織同步',
+    hint: '將釘釘 / 飛書 / 企業微信的部門與員工單向同步到本平台。手工建立的部門不會被停用或改名。',
+    refresh: '重新整理狀態',
+    configured: '已設定',
+    notConfigured: '未設定',
+    neverSynced: '尚未同步',
+    lastSync: '上次同步：{time}',
+    lastError: '上次失敗：{error}',
+    trigger: '立即同步',
+    triggered: '{provider} 同步完成：成員變更 {members} 人，離職停用 {offboarded} 人',
+    triggeredPlain: '{provider} 同步完成',
+    triggerFailed: '同步失敗，請查看狀態裡的錯誤摘要',
+    alreadyRunning: '該渠道正在同步中，請稍候',
+    empty: '暫無已設定的 IM 渠道',
+    providers: {
+      dingtalk: '釘釘',
+      feishu: '飛書',
+      wecom: '企業微信',
+    },
+  },
   officeCollaboration: {
     config:       {
         "title": "辦公室配置",

@@ -361,6 +361,16 @@ const (
 	// 没有它就无法回答"上周那个离职员工有没有试过用 IM 登录进来"。
 	// Details: {provider, reason, user_id}；不记授权码、不记 token。
 	AuditActionSSODeniedInactive AuditAction = "auth.sso_denied_inactive"
+
+	// 阶段 7c（任务189/A100）：三端 IM 通讯录单向同步。
+	//
+	// AuditActionIMSyncUserOffboarded 记录"IM 侧离职 → 平台账号即时停用并
+	// 吊销旧 JWT"。Details: {reason}；reason 形如 `im_sync:feishu`，
+	// 便于按渠道统计"这次同步停用了多少人"。
+	AuditActionIMSyncUserOffboarded AuditAction = "im_sync.user_offboarded"
+	// AuditActionIMSyncTriggered 记录公司管理员手动触发一次同步。
+	// Details: {provider, trigger:"manual"}；不记凭据、不记同步内容。
+	AuditActionIMSyncTriggered AuditAction = "im_sync.triggered"
 )
 
 // AuditOutcome separates asynchronous acceptance from terminal business

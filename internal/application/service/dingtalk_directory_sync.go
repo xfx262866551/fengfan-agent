@@ -29,6 +29,20 @@ type DirectoryUser struct {
 	DeptIDs        []string
 	// Leader：钉钉部门主管标记 → 部门租户 admin（其余成员 contributor）。
 	Leader bool
+	// JobTitle 是 IM 侧的岗位称谓（任务189/A100）。
+	// 钉钉取 `title`，飞书取 `job_title`，企微取 `position`；空串表示源端没填。
+	JobTitle string
+	// JobCategory 是源端显式给出的视觉大类（一般为空，由启发式推断兜底）。
+	JobCategory string
+	// Email 是 IM 侧邮箱（可能为空：钉钉/企微常不返回）。
+	Email string
+	// Inactive 标记该员工在 IM 侧**已离职/已停用**（任务189/A100）。
+	//
+	// 刻意用"反向"布尔而不是 `Active bool`：Go 零值是 false，
+	// 若用 Active 语义，所有未显式置位的既有适配器（钉钉）都会被误判成
+	// 离职并触发令牌吊销——那是灾难性的默认值。用 Inactive 后，
+	// "没填 = 在职" 天然成立，只有明确观测到离职才置 true。
+	Inactive bool
 }
 
 // DingTalkDirectory 是通讯录数据源端口：真实实现对接钉钉开放平台 API
@@ -75,6 +89,18 @@ type dingTalkDirectorySync struct {
 	provisioner UserProvisioner
 	sink        DirectoryChangeSink
 	notifier    OfficeOrgChangeNotifier
+	// source 是渠道标识（任务189/A100 泛化）：既写进 external_org_nodes /
+	// external_identities，也用于所有 source 隔离查询。
+	// 空值视为钉钉（既有构造入口不传该字段，行为与改造前完全一致）。
+	source string
+}
+
+// sourceOrDingTalk 返回生效的渠道标识（空值兜底钉钉）。
+func (s *dingTalkDirectorySync) sourceOrDingTalk() string {
+	if s == nil || s.source == "" {
+		return DirectorySourceDingtalk
+	}
+	return s.source
 }
 
 // SetOrgChangeNotifier wires post-commit office broadcasts.
@@ -146,7 +172,7 @@ func (s *dingTalkDirectorySync) Sync(ctx context.Context) (*DingTalkSyncResult, 
 		// 2) 用户 → provision + identity + 租户成员资格
 		userIDByExternal := map[string]string{}
 		for _, u := range users {
-			userID, created, err := s.provisioner.ProvisionUser(ctx, DirectorySourceDingtalk, u.ExternalUserID, u.Name)
+			userID, created, err := s.provisioner.ProvisionUser(ctx, s.sourceOrDingTalk(), u.ExternalUserID, u.Name)
 			if err != nil {
 				return fmt.Errorf("provision user %s: %w", u.ExternalUserID, err)
 			}
@@ -247,7 +273,7 @@ func (s *dingTalkDirectorySync) ensureSingleRootTenant(
 		}
 		node := types.ExternalOrgNode{
 			ID:                   uuid.NewString(),
-			Source:               DirectorySourceDingtalk,
+			Source:               s.sourceOrDingTalk(),
 			ExternalDeptID:       rootDept.DeptID,
 			ParentExternalDeptID: rootDept.ParentID,
 			Name:                 rootDept.Name,
@@ -279,7 +305,7 @@ func (s *dingTalkDirectorySync) upsertDeptTenant(
 	tenantByDept map[string]uint64, result *DingTalkSyncResult,
 ) (*types.ExternalOrgNode, error) {
 	var node types.ExternalOrgNode
-	err := tx.Where("source = ? AND external_dept_id = ?", DirectorySourceDingtalk, d.DeptID).First(&node).Error
+	err := tx.Where("source = ? AND external_dept_id = ?", s.sourceOrDingTalk(), d.DeptID).First(&node).Error
 	if err == nil {
 		if node.Name != d.Name || node.ParentExternalDeptID != d.ParentID {
 			node.Name = d.Name
@@ -300,14 +326,14 @@ func (s *dingTalkDirectorySync) upsertDeptTenant(
 	if isDingTalkRootDept(d) && rootTenantID != 0 {
 		var boundCount int64
 		if err := tx.Model(&types.ExternalOrgNode{}).
-			Where("source = ? AND tenant_id = ?", DirectorySourceDingtalk, rootTenantID).
+			Where("source = ? AND tenant_id = ?", s.sourceOrDingTalk(), rootTenantID).
 			Count(&boundCount).Error; err != nil {
 			return nil, err
 		}
 		if boundCount == 0 {
 			node = types.ExternalOrgNode{
 				ID:                   uuid.NewString(),
-				Source:               DirectorySourceDingtalk,
+				Source:               s.sourceOrDingTalk(),
 				ExternalDeptID:       d.DeptID,
 				ParentExternalDeptID: d.ParentID,
 				Name:                 d.Name,
@@ -345,7 +371,7 @@ func (s *dingTalkDirectorySync) upsertDeptTenant(
 	}
 	node = types.ExternalOrgNode{
 		ID:                   uuid.NewString(),
-		Source:               DirectorySourceDingtalk,
+		Source:               s.sourceOrDingTalk(),
 		ExternalDeptID:       d.DeptID,
 		ParentExternalDeptID: d.ParentID,
 		Name:                 d.Name,
@@ -417,7 +443,7 @@ func sameParent(a, b *uint64) bool {
 // upsertIdentity 确保 external_identities 行存在并刷新主属部门与 unionId。
 func (s *dingTalkDirectorySync) upsertIdentity(tx *gorm.DB, userID string, u DirectoryUser) error {
 	var identity types.ExternalIdentity
-	err := tx.Where("source = ? AND external_user_id = ?", DirectorySourceDingtalk, u.ExternalUserID).First(&identity).Error
+	err := tx.Where("source = ? AND external_user_id = ?", s.sourceOrDingTalk(), u.ExternalUserID).First(&identity).Error
 	now := timeNowPtr()
 	if err == nil {
 		identity.OrgNodeExternalID = primaryDept(u)
@@ -430,7 +456,7 @@ func (s *dingTalkDirectorySync) upsertIdentity(tx *gorm.DB, userID string, u Dir
 	}
 	identity = types.ExternalIdentity{
 		ID:     uuid.NewString(),
-		UserID: userID, Source: DirectorySourceDingtalk,
+		UserID: userID, Source: s.sourceOrDingTalk(),
 		ExternalUserID: u.ExternalUserID, ExternalUnionID: u.UnionID,
 		OrgNodeExternalID: primaryDept(u), SyncedAt: now,
 	}
@@ -490,7 +516,7 @@ func (s *dingTalkDirectorySync) removeStaleMemberships(
 		}
 	}
 	var nodes []types.ExternalOrgNode
-	if err := tx.Where("source = ?", DirectorySourceDingtalk).Find(&nodes).Error; err != nil {
+	if err := tx.Where("source = ?", s.sourceOrDingTalk()).Find(&nodes).Error; err != nil {
 		return err
 	}
 	for _, node := range nodes {
@@ -522,7 +548,7 @@ func (s *dingTalkDirectorySync) deactivateMissingTenants(
 	tx *gorm.DB, tenantByDept map[string]uint64, result *DingTalkSyncResult, ctx context.Context,
 ) error {
 	var nodes []types.ExternalOrgNode
-	if err := tx.Where("source = ?", DirectorySourceDingtalk).Find(&nodes).Error; err != nil {
+	if err := tx.Where("source = ?", s.sourceOrDingTalk()).Find(&nodes).Error; err != nil {
 		return err
 	}
 	for _, node := range nodes {

@@ -10513,6 +10513,27 @@ export default {
     exportBlocked: '現在の版は未承認のため配布できません',
     selfReviewHint: 'あなたが作成した文書です。承認は他の管理者が行います',
   },
+  imDirectorySync: {
+    title: 'IM ディレクトリ同期',
+    hint: 'DingTalk / Feishu / WeCom の部門とメンバーを本プラットフォームへ一方向同期します。手動作成した部門は無効化・改名されません。',
+    refresh: 'ステータス更新',
+    configured: '設定済み',
+    notConfigured: '未設定',
+    neverSynced: '未同期',
+    lastSync: '前回同期：{time}',
+    lastError: '前回の失敗：{error}',
+    trigger: '今すぐ同期',
+    triggered: '{provider} の同期が完了しました：メンバー変更 {members} 件、退職による無効化 {offboarded} 件',
+    triggeredPlain: '{provider} の同期が完了しました',
+    triggerFailed: '同期に失敗しました。上記のエラー概要を確認してください',
+    alreadyRunning: 'このチャネルは同期中です。しばらくお待ちください',
+    empty: '設定済みの IM チャネルがありません',
+    providers: {
+      dingtalk: 'DingTalk',
+      feishu: 'Feishu',
+      wecom: 'WeCom',
+    },
+  },
   officeCollaboration: {
     config:       {
         "title": "オフィス設定",

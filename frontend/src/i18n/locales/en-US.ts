@@ -10519,6 +10519,27 @@ export default {
     exportBlocked: 'The current version is not approved and cannot be released',
     selfReviewHint: 'You wrote this document; another admin must review it',
   },
+  imDirectorySync: {
+    title: 'IM Directory Sync',
+    hint: 'One-way sync of departments and members from DingTalk / Feishu / WeCom into this platform. Manually created departments are never disabled or renamed.',
+    refresh: 'Refresh status',
+    configured: 'Configured',
+    notConfigured: 'Not configured',
+    neverSynced: 'Never synced',
+    lastSync: 'Last sync: {time}',
+    lastError: 'Last failure: {error}',
+    trigger: 'Sync now',
+    triggered: '{provider} sync finished: {members} membership changes, {offboarded} offboarded',
+    triggeredPlain: '{provider} sync finished',
+    triggerFailed: 'Sync failed; check the error summary above',
+    alreadyRunning: 'A sync is already running for this provider',
+    empty: 'No IM provider is configured yet',
+    providers: {
+      dingtalk: 'DingTalk',
+      feishu: 'Feishu',
+      wecom: 'WeCom',
+    },
+  },
   officeCollaboration: {
     config:       {
         "title": "Office configuration",

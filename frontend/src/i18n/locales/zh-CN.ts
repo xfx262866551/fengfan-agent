@@ -10515,6 +10515,27 @@ export default {
     selfReviewHint: '你是本文档作者，审批需由其他管理员完成',
   },
   // 任务182/183/A93·A94：数字员工办公室、显示器看板、协同抽屉与追溯台账。
+  imDirectorySync: {
+    title: 'IM 组织同步',
+    hint: '将钉钉 / 飞书 / 企业微信的部门与员工单向同步到本平台。手工创建的部门不会被停用或改名。',
+    refresh: '刷新状态',
+    configured: '已配置',
+    notConfigured: '未配置',
+    neverSynced: '尚未同步',
+    lastSync: '上次同步：{time}',
+    lastError: '上次失败：{error}',
+    trigger: '立即同步',
+    triggered: '{provider} 同步完成：成员变更 {members} 人，离职停用 {offboarded} 人',
+    triggeredPlain: '{provider} 同步完成',
+    triggerFailed: '同步失败，请查看状态里的错误摘要',
+    alreadyRunning: '该渠道正在同步中，请稍候',
+    empty: '暂无已配置的 IM 渠道',
+    providers: {
+      dingtalk: '钉钉',
+      feishu: '飞书',
+      wecom: '企业微信',
+    },
+  },
   officeCollaboration: {
     config:       {
         "title": "办公室配置",

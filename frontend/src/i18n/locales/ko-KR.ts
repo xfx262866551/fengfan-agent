@@ -10513,6 +10513,27 @@ export default {
     exportBlocked: '현재 버전이 승인되지 않아 배포할 수 없습니다',
     selfReviewHint: '본인이 작성한 문서입니다. 다른 관리자가 검토해야 합니다',
   },
+  imDirectorySync: {
+    title: 'IM 조직 동기화',
+    hint: 'DingTalk / Feishu / WeCom의 부서와 구성원을 이 플랫폼으로 단방향 동기화합니다. 수동으로 만든 부서는 비활성화되거나 이름이 바뀌지 않습니다.',
+    refresh: '상태 새로고침',
+    configured: '설정됨',
+    notConfigured: '미설정',
+    neverSynced: '동기화 이력 없음',
+    lastSync: '마지막 동기화: {time}',
+    lastError: '마지막 실패: {error}',
+    trigger: '지금 동기화',
+    triggered: '{provider} 동기화 완료: 구성원 변경 {members}건, 퇴사 비활성화 {offboarded}건',
+    triggeredPlain: '{provider} 동기화 완료',
+    triggerFailed: '동기화에 실패했습니다. 위의 오류 요약을 확인하세요',
+    alreadyRunning: '해당 채널이 이미 동기화 중입니다. 잠시 기다려 주세요',
+    empty: '설정된 IM 채널이 없습니다',
+    providers: {
+      dingtalk: 'DingTalk',
+      feishu: 'Feishu',
+      wecom: 'WeCom',
+    },
+  },
   officeCollaboration: {
     config:       {
         "title": "오피스 설정",

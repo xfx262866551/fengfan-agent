@@ -981,6 +981,94 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		return service.NewDingTalkDirectorySyncRunner(syncer)
 	}))
 	must(container.Invoke(startDingTalkDirectorySync))
+	// 任务189/A100：三端 IM 组织同步（钉钉沿用上面的既有 runner；
+	// 这里只装配飞书 / 企微，并把三者聚合给 status/trigger 与泛化 runner）。
+	//
+	// 装配纪律：
+	//   - 每个渠道未配凭据时 syncer 为 nil（不放进 map），runner 与 status
+	//     据此报告 configured=false；
+	//   - 离职吊销用命名实现 NewIMDirectoryOffboardSink（容器零匿名断言）；
+	//   - 岗位回写用 NewIMDirectoryProfileWriter（同一条 UPDATE 内做
+	//     "仅在 general 时写分类"的判定）。
+	must(container.Provide(func(
+		db *gorm.DB,
+		users interfaces.UserService,
+		identities interfaces.ExternalIdentityRepository,
+		audit interfaces.AuditLogService,
+		presence *service.TeamPresenceAggregator,
+		revocationStore *authrevocation.Store,
+	) service.IMDirectorySyncers {
+		provisioner := service.NewDirectoryUserProvisioner(users, identities)
+		sink := service.NewDirectoryAuditSink(audit, nil)
+		profileWriter := service.NewIMDirectoryProfileWriter(db)
+		offboardSink := service.NewIMDirectoryOffboardSink(db, audit,
+			func(ctx context.Context, userID string, revokedAt time.Time) error {
+				if revocationStore == nil {
+					return nil
+				}
+				return revocationStore.MarkRevoked(ctx, userID, revokedAt)
+			})
+
+		out := make(service.IMDirectorySyncers, 3)
+		build := func(provider string, directory service.DingTalkDirectory) {
+			if directory == nil {
+				return
+			}
+			syncer, target, err := service.NewIMDirectorySyncForContainer(
+				db, service.IMDirectorySource(provider), directory, provisioner, sink,
+				profileWriter, offboardSink)
+			if err != nil {
+				logger.Warnf(context.Background(),
+					"[im-directory] %s syncer not available: %v", provider, err)
+				return
+			}
+			// target 与 syncer 是同一实例（构造函数返回两个视图），
+			// 用 target 注入通知是为了避免 container.go 里出现匿名接口断言。
+			target.SetOrgChangeNotifier(presence)
+			out[provider] = syncer
+		}
+		if client := service.NewDingTalkDirectoryClientFromEnv(); client != nil {
+			build(service.IMProviderDingTalk, client)
+		}
+		if client := service.NewFeishuDirectoryClientFromEnv(); client != nil {
+			build(service.IMProviderFeishu, client)
+		}
+		if client := service.NewWeComDirectoryClientFromEnv(); client != nil {
+			build(service.IMProviderWeCom, client)
+		}
+		logger.Infof(context.Background(),
+			"[im-directory] configured providers: %d", len(out))
+		return out
+	}))
+	must(container.Provide(func(syncers service.IMDirectorySyncers) *service.IMDirectorySyncRunner {
+		return service.NewIMDirectorySyncRunner(syncers)
+	}))
+	must(container.Invoke(startIMDirectorySync))
+	must(container.Provide(func(syncers service.IMDirectorySyncers) *service.IMDirectorySyncSingleflight {
+		return service.NewIMDirectorySyncSingleflight()
+	}))
+	must(container.Provide(func(
+		syncers service.IMDirectorySyncers,
+		singleflight *service.IMDirectorySyncSingleflight,
+		audit interfaces.AuditLogService,
+	) *service.IMDirectorySyncTriggerService {
+		return service.NewIMDirectorySyncTriggerService(
+			syncers, singleflight, service.NewIMSSOAuditSink(audit))
+	}))
+	must(container.Provide(func(
+		syncers service.IMDirectorySyncers,
+		trigger *service.IMDirectorySyncTriggerService,
+		tenants interfaces.TenantRepository,
+	) *handler.IMDirectorySyncHandler {
+		reader := service.NewIMDirectorySyncStatusReader(
+			func(provider string) service.IMOffboardAwareSyncer {
+				if syncer, ok := syncers[provider]; ok {
+					return syncer
+				}
+				return nil
+			})
+		return handler.NewIMDirectorySyncHandler(reader, trigger, tenants)
+	}))
 	// 事件订阅防抖器（30s 窗口内合并为一次对账）+ 回调处理器。
 	// 即便未配置回调凭据也构造 handler：config==nil 时它返回 404，
 	// 使「未启用」是确定性的 404，而不是未注册路由被全局 Auth 拦成 401。
@@ -3208,6 +3296,20 @@ func startDingTalkDirectorySync(
 ) {
 	runner.Start(context.Background())
 	cleaner.RegisterWithName("DingTalkDirectorySyncRunner", func() error {
+		runner.StopWithin(cleanupStepTimeout)
+		return nil
+	})
+}
+
+// startIMDirectorySync 启动三端 IM 通讯录定时对账（任务189/A100）。
+//
+// 与钉钉 runner 并行运行：钉钉 runner 服务于既有钉钉部署（保持原样），
+// 本 runner 只在飞书/企微已配置时实际执行（map 为空则 Start 是 no-op）。
+func startIMDirectorySync(
+	runner *service.IMDirectorySyncRunner, cleaner interfaces.ResourceCleaner,
+) {
+	runner.Start(context.Background())
+	cleaner.RegisterWithName("IMDirectorySyncRunner", func() error {
 		runner.StopWithin(cleanupStepTimeout)
 		return nil
 	})

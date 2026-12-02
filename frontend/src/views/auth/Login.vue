@@ -209,7 +209,11 @@
                   <span>{{ $t('auth.orContinueWith') }}</span>
                 </div>
 
-                <t-button theme="default" variant="outline" size="large" block :loading="dingtalkLoading"
+                <!-- 任务188/A99 复核修复：钉钉按钮也必须按自己的 enabled 出现。
+                     之前只被外层 anyIMSSOEnabled 兜住——飞书配好、钉钉没配时
+                     仍会显示"使用钉钉扫码登录"，点下去只能弹"未配置"，
+                     属于把未启用的入口暴露给用户。 -->
+                <t-button v-if="dingtalkEnabled" theme="default" variant="outline" size="large" block :loading="dingtalkLoading"
                   :disabled="loading" class="oidc-button dingtalk-button" @click="handleDingTalkLogin">
                   <span class="dingtalk-button__content">
                     <img :src="dingtalkLogo" alt="" class="dingtalk-button__icon" />

@@ -85,6 +85,9 @@ test('sanitizeInternalRedirect：返回值不变量（空串或单斜杠开头�
 
 test('登录页：三端按钮按配置动态展示，且未启用时不渲染', () => {
   assert.match(loginView, /v-if="anyIMSSOEnabled"/, '分隔线应只在至少一个渠道启用时出现')
+  // 2026-12-02 实测缺陷回归：钉钉按钮曾只被外层 anyIMSSOEnabled 兜住，
+  // 于是"飞书已配、钉钉未配"时仍渲染钉钉按钮，点下去只弹"未配置"。
+  assert.match(loginView, /v-if="dingtalkEnabled"/, '钉钉按钮必须按自己的配置出现')
   assert.match(loginView, /v-if="feishuEnabled"/, '飞书按钮必须按配置出现')
   assert.match(loginView, /v-if="wecomEnabled"/, '企微按钮必须按配置出现')
   assert.match(loginView, /feishuLogo/, '必须使用飞书品牌图标')

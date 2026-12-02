@@ -43,6 +43,8 @@ type EnterpriseHandlers struct {
 	OfficeConfig *handler.OfficeConfigHandler
 	// OrgStructure 部门管理（任务184/A95 的租户路径 PATCH）。
 	OrgStructure *handler.OrgStructureHandler
+	// IMDirectorySync 三端 IM 组织同步状态与手动触发（任务189/A100）；nil 时不注册。
+	IMDirectorySync *handler.IMDirectorySyncHandler
 }
 
 // RegisterEnterpriseRoutes 企业平台管理后台 API。
@@ -147,6 +149,18 @@ func RegisterEnterpriseRoutes(
 			office.GET("/ai-seats", h.OfficeConfig.GetAISeats)
 			office.PUT("/ai-seats", h.OfficeConfig.UpdateAISeats)
 		}
+	}
+
+	// 任务189/A100：三端 IM 组织同步管理面（公司管理员专属）。
+	//
+	// 路由层只挂 Viewer() 作为认证下限；"必须公司管理员"由 handler 内的
+	// requireCompanyAdmin 判定（它需要路径租户与调用者租户的关系，
+	// 那是服务语义而不是路由模式）。限流防止手动触发被当 DoS 打。
+	if h.IMDirectorySync != nil {
+		imSync := tenants.Group("/im-sync", g.PathTenantMatch(), g.Viewer())
+		imSync.GET("/status", h.IMDirectorySync.GetStatus)
+		imSync.POST("/:provider/trigger",
+			middleware.OfficeSyncTriggerRateLimit(), h.IMDirectorySync.Trigger)
 	}
 
 	// 任务181/A92：上级交互指令。**刻意不存在修改正文（PUT/PATCH）与删除（DELETE）**

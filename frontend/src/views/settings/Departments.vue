@@ -23,6 +23,48 @@
       </div>
     </div>
 
+    <!-- 任务189/A100：三端 IM 组织同步状态条与一键触发（公司管理员专属）。
+         刻意不做成独立菜单：组织同步是"部门管理"的一部分，放在这里管理员
+         才会在同一屏里看到"同步来的部门"与"手工部门"的差别。 -->
+    <section v-if="isCompanyAdmin" class="org-card im-sync-card">
+      <header class="org-card-header">
+        <span class="org-card-title">{{ t('imDirectorySync.title') }}</span>
+        <t-button variant="text" size="small" :loading="imSyncLoading" @click="refreshIMSyncStatus">
+          <template #icon><t-icon name="refresh" /></template>
+          {{ t('imDirectorySync.refresh') }}
+        </t-button>
+      </header>
+      <p class="im-sync-hint">{{ t('imDirectorySync.hint') }}</p>
+      <div v-if="imSyncProviders.length" class="im-sync-list">
+        <div v-for="item in imSyncProviders" :key="item.provider" class="im-sync-row">
+          <div class="im-sync-row__main">
+            <span class="im-sync-row__name">{{ providerLabel(item.provider) }}</span>
+            <t-tag :theme="item.configured ? 'success' : 'default'" size="small" variant="light">
+              {{ item.configured ? t('imDirectorySync.configured') : t('imDirectorySync.notConfigured') }}
+            </t-tag>
+            <span class="im-sync-row__meta">
+              {{ item.last_sync_at
+                ? t('imDirectorySync.lastSync', { time: formatSyncTime(item.last_sync_at) })
+                : t('imDirectorySync.neverSynced') }}
+            </span>
+            <span v-if="item.last_error" class="im-sync-row__error">
+              {{ t('imDirectorySync.lastError', { error: item.last_error }) }}
+            </span>
+          </div>
+          <t-button
+            size="small"
+            variant="outline"
+            :disabled="!item.configured || !!imSyncTriggering"
+            :loading="imSyncTriggering === item.provider"
+            @click="triggerIMSync(item.provider)"
+          >
+            {{ t('imDirectorySync.trigger') }}
+          </t-button>
+        </div>
+      </div>
+      <p v-else-if="!imSyncLoading" class="im-sync-empty">{{ t('imDirectorySync.empty') }}</p>
+    </section>
+
     <!-- 部门列表 -->
     <section class="org-card">
       <header class="org-card-header">
@@ -348,6 +390,13 @@ import { useAuthStore } from '@/stores/auth'
 import MemberLifecycleDialog, { type LifecycleMemberTarget } from '@/components/settings/MemberLifecycleDialog.vue'
 import OfficeConfigDrawer from '@/components/office3d/OfficeConfigDrawer.vue'
 import { OFFICE_JOB_CATEGORIES, updateOfficeMemberProfile, type OfficeMemberProfile } from '@/api/officeConfig'
+// 任务189/A100：三端 IM 组织同步状态与手动触发。
+import {
+  getIMDirectorySyncStatus,
+  triggerIMDirectorySync,
+  type IMDirectoryProvider,
+  type IMDirectorySyncProviderStatus,
+} from '@/api/imDirectorySync'
 import { validateDepartmentSpace, validateMemberProfile } from '@/components/office3d/officeConfigForm'
 import {
   createDepartment,
@@ -384,6 +433,78 @@ const currentUserId = computed(() => authStore.user?.id || '')
 const configVisible = ref(false)
 const configInitialTab = ref<'brand' | 'seats'>('brand')
 const configDeptTenantId = ref<number | undefined>()
+
+// ---------------------------------------------------------------------------
+// 任务189/A100：三端 IM 组织同步
+// ---------------------------------------------------------------------------
+const imSyncLoading = ref(false)
+const imSyncProviders = ref<IMDirectorySyncProviderStatus[]>([])
+/** 正在触发的渠道（null 表示空闲；用于按钮 loading 与全局禁用）。 */
+const imSyncTriggering = ref<string | null>(null)
+
+/** 渠道中文名（走 i18n，未登记时回落硬编码以便灰度期可见）。 */
+function providerLabel(provider: string): string {
+  const key = `imDirectorySync.providers.${provider}`
+  return te(key) ? t(key) : provider
+}
+
+/** 同步时间显示：本地化短格式；非法值原样返回（不抛错）。 */
+function formatSyncTime(raw: string): string {
+  const parsed = new Date(raw)
+  if (Number.isNaN(parsed.getTime())) return raw
+  return parsed.toLocaleString()
+}
+
+const refreshIMSyncStatus = async () => {
+  if (!tenantId.value) return
+  imSyncLoading.value = true
+  try {
+    const resp = await getIMDirectorySyncStatus(tenantId.value)
+    imSyncProviders.value = resp.success ? (resp.providers ?? []) : []
+  } finally {
+    imSyncLoading.value = false
+  }
+}
+
+const triggerIMSync = async (provider: string) => {
+  if (!tenantId.value || imSyncTriggering.value) return
+  imSyncTriggering.value = provider
+  try {
+    const resp = await triggerIMDirectorySync(
+      tenantId.value,
+      provider as IMDirectoryProvider,
+    )
+    if (resp.success) {
+      // 结果摘要直接展示关键计数，管理员不必再去翻日志。
+      const r = resp.result
+      MessagePlugin.success(
+        r
+          ? t('imDirectorySync.triggered', {
+              provider: providerLabel(provider),
+              members: r.members_added + r.members_updated,
+              offboarded: r.offboarded,
+            })
+          : t('imDirectorySync.triggeredPlain', { provider: providerLabel(provider) }),
+      )
+      await refreshIMSyncStatus()
+      await refreshAll()
+      return
+    }
+    // 409 = 已有同步在跑；400 = 该渠道未配置。两者都要给出不同的提示。
+    if (resp.status === 409) {
+      MessagePlugin.info(t('imDirectorySync.alreadyRunning'))
+      return
+    }
+    if (resp.status === 400) {
+      MessagePlugin.warning(t('imDirectorySync.notConfigured'))
+      return
+    }
+    MessagePlugin.error(resp.message || t('imDirectorySync.triggerFailed'))
+  } finally {
+    imSyncTriggering.value = null
+  }
+}
+
 const jobCategories = OFFICE_JOB_CATEGORIES.map((value) => ({ value }))
 const profileDrafts = ref<Record<string, OfficeMemberProfile>>({})
 const savingProfileId = ref('')
@@ -783,7 +904,12 @@ function handleLifecycleCompleted() {
   void refreshAll()
 }
 
-onMounted(refreshAll)
+// 挂载时同时拉部门列表与 IM 同步状态（后者仅公司管理员可见，
+// 非管理员调用也只会拿到 403 并被归一成空列表，不阻塞页面）。
+onMounted(async () => {
+  await refreshAll()
+  if (isCompanyAdmin.value) await refreshIMSyncStatus()
+})
 </script>
 
 <style scoped>
@@ -809,6 +935,70 @@ onMounted(refreshAll)
   border-radius: var(--app-radius-md);
   padding: 12px 16px;
   background: var(--td-bg-color-container);
+}
+
+/* 任务189/A100：IM 组织同步状态条。
+   与部门列表同卡片风格，但行内布局更紧凑（一行放渠道/状态/时间/按钮）。 */
+.im-sync-card {
+  margin-bottom: 12px;
+}
+
+.im-sync-hint {
+  margin: 0 0 10px;
+  font-size: var(--app-text-2xs);
+  color: var(--td-text-color-placeholder);
+  line-height: 1.5;
+}
+
+.im-sync-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.im-sync-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: var(--app-radius-sm);
+  background: var(--td-bg-color-container-hover);
+}
+
+.im-sync-row__main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.im-sync-row__name {
+  font-size: var(--app-text-sm);
+  font-weight: 600;
+  color: var(--td-text-color-primary);
+}
+
+.im-sync-row__meta {
+  font-size: var(--app-text-2xs);
+  color: var(--td-text-color-secondary);
+}
+
+.im-sync-row__error {
+  font-size: var(--app-text-2xs);
+  color: var(--td-error-color);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 420px;
+}
+
+.im-sync-empty {
+  margin: 0;
+  padding: 10px 0;
+  font-size: var(--app-text-sm);
+  color: var(--td-text-color-placeholder);
 }
 
 .org-card-header {

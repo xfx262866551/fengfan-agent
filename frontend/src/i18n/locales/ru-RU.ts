@@ -10514,6 +10514,27 @@ export default {
     exportBlocked: 'Текущая версия не утверждена — выпуск запрещён',
     selfReviewHint: 'Вы автор документа; проверить его должен другой администратор',
   },
+  imDirectorySync: {
+    title: 'Синхронизация IM-справочника',
+    hint: 'Односторонняя синхронизация отделов и сотрудников из DingTalk / Feishu / WeCom в платформу. Отделы, созданные вручную, никогда не отключаются и не переименовываются.',
+    refresh: 'Обновить статус',
+    configured: 'Настроено',
+    notConfigured: 'Не настроено',
+    neverSynced: 'Синхронизаций не было',
+    lastSync: 'Последняя синхронизация: {time}',
+    lastError: 'Последняя ошибка: {error}',
+    trigger: 'Синхронизировать',
+    triggered: 'Синхронизация {provider} завершена: изменений состава {members}, отключено при увольнении {offboarded}',
+    triggeredPlain: 'Синхронизация {provider} завершена',
+    triggerFailed: 'Синхронизация не удалась; проверьте сводку ошибки выше',
+    alreadyRunning: 'Синхронизация этого канала уже выполняется',
+    empty: 'Настроенных IM-каналов пока нет',
+    providers: {
+      dingtalk: 'DingTalk',
+      feishu: 'Feishu',
+      wecom: 'WeCom',
+    },
+  },
   officeCollaboration: {
     config:       {
         "title": "Настройки офиса",

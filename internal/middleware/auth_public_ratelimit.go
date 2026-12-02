@@ -31,6 +31,9 @@ const (
 	imApprovalRateLimitMax        = 60
 	healthProbeRateLimitWindow    = 60 * time.Second
 	healthProbeRateLimitMax       = 12
+	// 任务189/A100：IM 组织同步手动触发（每用户每分钟 3 次足够）。
+	officeSyncRateLimitWindow = 60 * time.Second
+	officeSyncRateLimitMax    = 3
 )
 
 var (
@@ -163,6 +166,9 @@ var (
 
 	exportLimiterOnce sync.Once
 	exportLimiterInst *ratelimit.Limiter
+	// 任务189/A100：IM 组织同步手动触发限流（按用户，防止连点/脚本刷）。
+	officeSyncLimiterOnce sync.Once
+	officeSyncLimiterInst *ratelimit.Limiter
 
 	imApprovalLimiterOnce sync.Once
 	imApprovalLimiterInst *ratelimit.Limiter
@@ -209,6 +215,28 @@ func getExportLimiter() *ratelimit.Limiter {
 		exportLimiterInst = registerRateLimiter("weknora:rl:export:", win)
 	})
 	return exportLimiterInst
+}
+
+func getOfficeSyncLimiter() *ratelimit.Limiter {
+	officeSyncLimiterOnce.Do(func() {
+		win := envWindowOrDefault("RATE_LIMIT_OFFICE_SYNC_WINDOW_SEC", officeSyncRateLimitWindow)
+		officeSyncLimiterInst = registerRateLimiter("weknora:rl:office_sync:", win)
+	})
+	return officeSyncLimiterInst
+}
+
+// OfficeSyncTriggerRateLimit 限制 IM 组织同步的手动触发（任务189/A100）。
+//
+// 按**用户**限流而不是按 IP：公司管理员可能共用出口 IP，按 IP 会让
+// 两个管理员互相挤占；而按用户能精确拦住"连点触发"这种真实误用。
+func OfficeSyncTriggerRateLimit() gin.HandlerFunc {
+	lim := getOfficeSyncLimiter()
+	return NewSlidingWindowRateLimit(
+		lim,
+		func() int { return envIntOrDefault("RATE_LIMIT_OFFICE_SYNC_MAX", officeSyncRateLimitMax) },
+		userOrIPKey,
+		"too many sync triggers; please retry shortly",
+	)
 }
 
 // PublicAuthRateLimit limits unauthenticated / account-recovery / invite-register
