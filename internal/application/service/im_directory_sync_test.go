@@ -655,19 +655,40 @@ func TestIMDirectorySnapshotDisappearanceOffboardsUser(t *testing.T) {
 // TestIMDirectorySnapshotDisappearanceSparesManualAndRoot（返工 P1-4 负对照）：
 // 同样的"快照消失"场景下，手工部门成员、跨源仍活跃成员、公司根租户 Owner
 // 与系统管理员**零误伤**。
+// TestIMDirectorySnapshotDisappearanceSparesManualAndRoot（收口 P1-C）：
+// 快照消失场景下，四类受保护账号零误伤，同时必须证明**吊销器真的开火了**。
+//
+// 上一版这条测试是**假阳性**：没有注入 offboard sink，`s.offboard == nil`
+// 时 `offboardUsers` 直接 return 0，`users.is_active` 永远不会变——任何
+// "脏删除"都测不出来（复核者实测确认 rootOwner 的 tenant_members 行已被
+// 物理删空而测试仍绿）。本版三处加强：
+//  1. 注入真实落库的 NewIMDirectoryOffboardSink，吊销会真的改库；
+//  2. 预置一名真正从快照消失的普通员工，先断言 Offboarded==1 且 IsActive==false
+//     （证明吊销链路端到端通了）；
+//  3. 四类受保护账号不仅 IsActive，**成员行也必须完好**（rootOwner 还必须
+//     保持 Role==owner、Status==active）。
 func TestIMDirectorySnapshotDisappearanceSparesManualAndRoot(t *testing.T) {
 	db := imSyncTestDB(t)
 	root := types.Tenant{Name: "风帆科技", Status: "active"}
 	require.NoError(t, db.Create(&root).Error)
 	manualDept := types.Tenant{Name: "手工部门", Status: "active", ParentID: &root.ID}
 	require.NoError(t, db.Create(&manualDept).Error)
+	// 企微同步出来的子部门（会登记 external_org_nodes，因此在本源对账范围内）。
+	wecomDept := types.Tenant{Name: "企微研发部", Status: "active", ParentID: &root.ID}
+	require.NoError(t, db.Create(&wecomDept).Error)
+	require.NoError(t, db.Create(&types.ExternalOrgNode{
+		ID: "node-wecom-10", Source: string(IMDirectorySourceWeCom),
+		ExternalDeptID: "10", ParentExternalDeptID: "1",
+		Name: "企微研发部", TenantID: wecomDept.ID,
+	}).Error)
 
-	// 四种受保护账号。
+	// 四种受保护账号 + 一名真正会消失的普通员工。
 	manualMember := types.User{ID: "u-manual", Username: "手工成员", Email: "m@corp.local", IsActive: true}
 	rootOwner := types.User{ID: "u-root-owner", Username: "公司老板", Email: "o@corp.local", IsActive: true}
 	crossSource := types.User{ID: "u-cross", Username: "跨源成员", Email: "c@corp.local", IsActive: true}
 	sysAdmin := types.User{ID: "u-sys", Username: "系统管理员", Email: "s@corp.local", IsActive: true, IsSystemAdmin: true}
-	for _, u := range []types.User{manualMember, rootOwner, crossSource, sysAdmin} {
+	vanishedMember := types.User{ID: "u-vanished", Username: "离职者", Email: "v@corp.local", IsActive: true}
+	for _, u := range []types.User{manualMember, rootOwner, crossSource, sysAdmin, vanishedMember} {
 		require.NoError(t, db.Create(&u).Error)
 	}
 	// 手工部门的活跃成员资格（不在任何 IM 源里）。
@@ -675,7 +696,7 @@ func TestIMDirectorySnapshotDisappearanceSparesManualAndRoot(t *testing.T) {
 		UserID: manualMember.ID, TenantID: manualDept.ID,
 		Role: types.TenantRoleContributor, Status: types.TenantMemberStatusActive,
 	}).Error)
-	// 公司根租户的活跃 Owner。
+	// 公司根租户的活跃 Owner（这条行必须活下来，否则公司立刻锁死）。
 	require.NoError(t, db.Create(&types.TenantMember{
 		UserID: rootOwner.ID, TenantID: root.ID,
 		Role: types.TenantRoleOwner, Status: types.TenantMemberStatusActive,
@@ -687,10 +708,16 @@ func TestIMDirectorySnapshotDisappearanceSparesManualAndRoot(t *testing.T) {
 		UserID: crossSource.ID, TenantID: feishuDept.ID,
 		Role: types.TenantRoleContributor, Status: types.TenantMemberStatusActive,
 	}).Error)
-	// 这四人都带企微来源的身份映射（模拟"曾经由企微同步进来"）。
+	// 离职者：企微子部门成员资格（本轮快照里会消失）。
+	require.NoError(t, db.Create(&types.TenantMember{
+		UserID: vanishedMember.ID, TenantID: wecomDept.ID,
+		Role: types.TenantRoleContributor, Status: types.TenantMemberStatusActive,
+	}).Error)
+	// 这五人都带企微来源的身份映射（模拟"曾经由企微同步进来"）。
 	userIDByExt := map[string]string{
 		"manual": manualMember.ID, "rooto": rootOwner.ID,
 		"cross": crossSource.ID, "syso": sysAdmin.ID,
+		"vanished": vanishedMember.ID,
 	}
 	for ext := range userIDByExt {
 		require.NoError(t, db.Create(&types.ExternalIdentity{
@@ -699,21 +726,36 @@ func TestIMDirectorySnapshotDisappearanceSparesManualAndRoot(t *testing.T) {
 		}).Error)
 	}
 
+	// 本轮快照：vanished 不在其中（企微删人 = 直接从 FetchUsers 消失）。
 	dir := &fakeDirectory{
-		depts: []DirectoryDepartment{{DeptID: "1", ParentID: "", Name: "风帆科技"}},
+		depts: []DirectoryDepartment{
+			{DeptID: "1", ParentID: "", Name: "风帆科技"},
+			{DeptID: "10", ParentID: "1", Name: "企微研发部"},
+		},
 		users: []DirectoryUser{
-			{ExternalUserID: "keep", Name: "在职者", DeptIDs: []string{"1"}},
+			{ExternalUserID: "keep", Name: "在职者", DeptIDs: []string{"10"}},
 		},
 	}
 	prov := &imSyncProvisioner{db: db, ids: map[string]string{}}
 	syncer, err := newIMDirectorySync(db, IMDirectorySourceWeCom, dir, prov, &fakeChangeSink{})
 	require.NoError(t, err)
 	syncer.WithProfileWriter(NewIMDirectoryProfileWriter(db))
-	// 关键：**不注入 offboard sink**，改为直接读 DB 断言 IsActive——
-	// 这样测的是"引擎判定"，而不是桩的行为。
-	_, err = syncer.Sync(context.Background())
+	// 关键：注入**真实落库**的吊销器（上一版漏了这步，导致测试空跑）。
+	audit := &imSyncAuditRecorder{}
+	syncer.WithOffboardSink(NewIMDirectoryOffboardSink(db, audit, nil))
+
+	result, err := syncer.Sync(context.Background())
 	require.NoError(t, err)
 
+	// ① 先证明吊销器真的开火了：快照消失的在职员工必须被停用。
+	assert.Equal(t, 1, result.Offboarded, "快照消失的在职员工必须被吊销")
+	var vanished types.User
+	require.NoError(t, db.Where("id = ?", vanishedMember.ID).First(&vanished).Error)
+	assert.False(t, vanished.IsActive, "吊销器必须真的把 is_active 置 false")
+	require.NotNil(t, vanished.TokensRevokedAfter, "必须写入令牌吊销水位")
+	assert.Contains(t, audit.actions, string(types.AuditActionIMSyncUserOffboarded))
+
+	// ② 四类受保护账号：账号存活。
 	for _, tc := range []struct {
 		name   string
 		userID string
@@ -728,6 +770,127 @@ func TestIMDirectorySnapshotDisappearanceSparesManualAndRoot(t *testing.T) {
 			var got types.User
 			require.NoError(t, db.Where("id = ?", tc.userID).First(&got).Error)
 			assert.True(t, got.IsActive, tc.reason)
+		})
+	}
+
+	// ③ 成员行也必须完好（这是上一版漏掉的关键断言）。
+	var ownerRow types.TenantMember
+	require.NoError(t,
+		db.Where("user_id = ? AND tenant_id = ?", rootOwner.ID, root.ID).First(&ownerRow).Error,
+		"公司根租户 Owner 的成员行被物理删除了——同步一次就会让全公司 403 锁死")
+	assert.Equal(t, types.TenantRoleOwner, ownerRow.Role, "Owner 角色绝不能被降级")
+	assert.Equal(t, types.TenantMemberStatusActive, ownerRow.Status, "Owner 成员必须保持 active")
+
+	var manualRow types.TenantMember
+	require.NoError(t, db.Where("user_id = ? AND tenant_id = ?", manualMember.ID, manualDept.ID).
+		First(&manualRow).Error, "手工部门成员的成员行必须完好")
+	assert.Equal(t, types.TenantMemberStatusActive, manualRow.Status)
+
+	var crossRow types.TenantMember
+	require.NoError(t, db.Where("user_id = ? AND tenant_id = ?", crossSource.ID, feishuDept.ID).
+		First(&crossRow).Error, "跨源活跃成员的成员行必须完好")
+	assert.Equal(t, types.TenantMemberStatusActive, crossRow.Status)
+}
+
+// TestIMDirectoryRootDeptEmployeesStayActive（收口 P1-C 新增）：
+// **三端直属企业根部门的在职员工**必须加入 rootTenantID（总部专区）、
+// 回写岗位，且绝不被误判离职。
+//
+// 三端的根部门形态各不相同，每条都必须覆盖：
+//   - 飞书：`department_id=0` 非递归，直属成员 DeptIDs 只有 `"0"`，
+//     且 depts 里可能没有 `"0"` 这一项；
+//   - 企微：`department_id=1&fetch_child=0`，直属成员只有 `"1"`；
+//   - 钉钉：`listsub("1")` 不含自身，直属成员 `DeptIDs: ["1"]` 而 depts
+//     只有子部门。
+//
+// 修复前这三类人既进不了 rootTenantID，又立刻命中 orphan 分支 ③
+// （无有效部门），在建号当轮就被 is_active=false 封号。
+func TestIMDirectoryRootDeptEmployeesStayActive(t *testing.T) {
+	cases := []struct {
+		name      string
+		source    IMDirectorySource
+		depts     []DirectoryDepartment
+		rootDept  string
+		childDept string
+	}{
+		{
+			name:   "飞书：直属根部门 0",
+			source: IMDirectorySourceFeishu,
+			depts: []DirectoryDepartment{
+				// 刻意不含 "0"：真实场景里 non-recursive 查询可能不给根部门项。
+				{DeptID: "od-1", ParentID: "0", Name: "研发部"},
+			},
+			rootDept:  "0",
+			childDept: "od-1",
+		},
+		{
+			name:   "企微：直属根部门 1",
+			source: IMDirectorySourceWeCom,
+			depts: []DirectoryDepartment{
+				{DeptID: "1", ParentID: "0", Name: "风帆科技"},
+				{DeptID: "10", ParentID: "1", Name: "研发部"},
+			},
+			rootDept:  "1",
+			childDept: "10",
+		},
+		{
+			name:   "钉钉：listsub 不含根部门 1",
+			source: IMDirectorySourceDingTalk,
+			depts: []DirectoryDepartment{
+				// 刻意不含 "1"：listsub("1") 只返回子部门。
+				{DeptID: "10", ParentID: "1", Name: "研发部"},
+			},
+			rootDept:  "1",
+			childDept: "10",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := &fakeDirectory{
+				depts: tc.depts,
+				users: []DirectoryUser{
+					// 直属总部的在职高管：只带根部门 ID。
+					{ExternalUserID: "hq-boss", Name: "总部高管", DeptIDs: []string{tc.rootDept},
+						JobTitle: "副总经理"},
+					// 子部门员工：正常归属，作为对照证明没把所有人都塞进根租户。
+					{ExternalUserID: "dev1", Name: "研发甲", DeptIDs: []string{tc.childDept},
+						JobTitle: "后端工程师"},
+				},
+			}
+			syncer, db, prov, _, offboard, _ := newIMSyncHarness(t, tc.source, dir)
+			result, err := syncer.Sync(context.Background())
+			require.NoError(t, err)
+
+			// ① 绝不能被误吊销。
+			assert.Zero(t, result.Offboarded, "直属根部门的在职员工不得被吊销")
+			assert.Empty(t, offboard.userIDs)
+
+			hqUserID := prov.ids["hq-boss"]
+			require.NotEmpty(t, hqUserID)
+			var hq types.User
+			require.NoError(t, db.Where("id = ?", hqUserID).First(&hq).Error)
+			assert.True(t, hq.IsActive, "直属总部的在职员工必须保持活跃")
+
+			// ② 必须已在公司根租户下生成 active 成员资格。
+			var rootTenant types.Tenant
+			require.NoError(t, db.Where("parent_id IS NULL AND deleted_at IS NULL").
+				First(&rootTenant).Error)
+			var member types.TenantMember
+			require.NoError(t, db.Where("user_id = ? AND tenant_id = ?", hqUserID, rootTenant.ID).
+				First(&member).Error,
+				"直属根部门员工必须加入公司根租户（3D 总部专区）")
+			assert.Equal(t, types.TenantMemberStatusActive, member.Status)
+
+			// ③ 岗位称谓必须回写到总部成员行。
+			assert.Equal(t, "副总经理", member.JobTitle,
+				"直属根部门员工的岗位称谓必须落库（3D 岗位道具依赖它）")
+
+			// ④ 子部门员工仍留在子部门，没有被塞进根租户。
+			var childMember types.TenantMember
+			require.NoError(t, db.Where("user_id = ? AND tenant_id != ?",
+				prov.ids["dev1"], rootTenant.ID).First(&childMember).Error,
+				"子部门员工应留在自己的部门租户下")
 		})
 	}
 }

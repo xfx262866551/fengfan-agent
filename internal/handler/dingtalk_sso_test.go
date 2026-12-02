@@ -157,6 +157,54 @@ func TestDingTalkCallbackRequiresAuthCode(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
+// TestDingTalkCallbackReturnsRedirectPath（收口 P2-1）：
+// 登录成功响应必须回带 state 签名载荷里的站内回跳路径。
+//
+// 这是钉钉渠道的批示免登 Deep Link 能否生效的关键：没有 redirect_path，
+// 前端只能回首页，IM 卡片里的 `/platform/my-collaboration?directive_id=x`
+// 在钉钉用户身上就失效了（飞书/企微早已支持）。
+func TestDingTalkCallbackReturnsRedirectPath(t *testing.T) {
+	h := NewDingTalkSSOHandler(&ssoStub{})
+	r := newSSORouter(h)
+
+	const wantPath = "/platform/my-collaboration?directive_id=d-42"
+	state, err := secutils.SignOIDCState(&secutils.OIDCStatePayload{
+		Nonce: "n-login", RedirectURI: "http://x/login",
+		Provider: "dingtalk", Mode: "login", RedirectPath: wantPath,
+	})
+	require.NoError(t, err)
+	cookie := &http.Cookie{Name: "dingtalk_sso_nonce", Value: "n-login"}
+
+	w := postCallback(t, r, `{"auth_code":"c","state":"`+state+`"}`, cookie)
+	require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
+
+	var resp map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.Equal(t, wantPath, resp["redirect_path"],
+		"回调响应必须回带签名载荷里的站内回跳路径")
+}
+
+// TestDingTalkCallbackSanitizesUnsafeRedirectPath（收口 P2-1 负对照）：
+// 即便载荷里混入了危险路径，响应也必须是白名单归一后的结果（空串）。
+func TestDingTalkCallbackSanitizesUnsafeRedirectPath(t *testing.T) {
+	h := NewDingTalkSSOHandler(&ssoStub{})
+	r := newSSORouter(h)
+
+	// 直接构造载荷（跳过 AuthorizeURL 的归一），模拟旧版本写入的危险值。
+	state, err := secutils.SignOIDCState(&secutils.OIDCStatePayload{
+		Nonce: "n-evil", RedirectURI: "http://x/login",
+		Provider: "dingtalk", Mode: "login", RedirectPath: "//evil.com/steal",
+	})
+	require.NoError(t, err)
+	cookie := &http.Cookie{Name: "dingtalk_sso_nonce", Value: "n-evil"}
+
+	w := postCallback(t, r, `{"auth_code":"c","state":"`+state+`"}`, cookie)
+	require.Equal(t, http.StatusOK, w.Code)
+	var resp map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.Equal(t, "", resp["redirect_path"], "危险路径必须归一为空串，绝不外泄")
+}
+
 func postBind(
 	t *testing.T, r *gin.Engine, userID, body string, cookie *http.Cookie,
 ) *httptest.ResponseRecorder {

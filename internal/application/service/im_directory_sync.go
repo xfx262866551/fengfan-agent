@@ -322,6 +322,21 @@ func (s *imDirectorySync) Sync(ctx context.Context) (*imDirectorySyncResult, err
 			}
 			tenantByDept[d.DeptID] = node.TenantID
 		}
+		// 任务188/189 收口(P1-B②)：把本渠道的**企业根部门**外部 ID 映射到
+		// rootTenantID，让直属总部的在职员工能加入公司租户（3D 总部专区），
+		// 而不是因为 DeptIDs 里只有根 ID 被误判"无有效部门"当场吊销。
+		//
+		// 为什么需要显式补：飞书 `department_id=0` 与企微 `department_id=1`
+		// 是**非递归**查询，拉到的直属成员只带根 ID；而钉钉 `listsub("1")`
+		// 只返回子部门、快照里根本没有 "1" 这个部门项——三端都不能保证
+		// depts 里出现根部门，因此这里按渠道常量兜底补齐。
+		if rootTenantID != 0 {
+			for _, rootDeptID := range s.rootDeptExternalIDs() {
+				if _, exists := tenantByDept[rootDeptID]; !exists {
+					tenantByDept[rootDeptID] = rootTenantID
+				}
+			}
+		}
 		parentsUpdated, err := s.linkDepartmentParents(tx, depts, tenantByDept, rootTenantID)
 		if err != nil {
 			return fmt.Errorf("link department parents: %w", err)
@@ -387,7 +402,7 @@ func (s *imDirectorySync) Sync(ctx context.Context) (*imDirectorySyncResult, err
 			}
 		}
 
-		if err := s.removeStaleMemberships(tx, tenantByDept, users, userIDByExternal, result.DingTalkSyncResult, ctx); err != nil {
+		if err := s.removeStaleMemberships(tx, tenantByDept, users, userIDByExternal, result.DingTalkSyncResult, ctx, rootTenantID); err != nil {
 			return err
 		}
 		if err := s.deactivateMissingTenants(tx, tenantByDept, result.DingTalkSyncResult, ctx); err != nil {
@@ -472,6 +487,28 @@ func (s *imDirectorySync) syncDepartmentNames(
 		renamed++
 	}
 	return renamed, nil
+}
+
+// rootDeptExternalIDs 返回本渠道"企业根部门"的外部 ID 候选（任务188/189 收口 P1-B②）。
+//
+// 三端形态不同，但语义相同——都表示"直属总公司、不属于任何子部门"：
+//   - 飞书：`0` 是根部门，`department_id=0` 非递归列出直属成员；
+//   - 企微：`1` 是根部门，`fetch_child=0` 只列直属成员；
+//   - 钉钉：`1` 是根部门，`listsub("1")` 不返回自身。
+//
+// 这些 ID 必须映射到 rootTenantID，否则直属总部的员工会因"没有有效部门"
+// 被引擎判成离职并在建号当轮吊销。
+func (s *imDirectorySync) rootDeptExternalIDs() []string {
+	switch string(s.source) {
+	case IMProviderFeishu:
+		return []string{"0"}
+	case IMProviderWeCom:
+		return []string{"1"}
+	case IMProviderDingTalk:
+		return []string{"1"}
+	default:
+		return nil
+	}
 }
 
 // rootTenantActiveAdmins 返回公司根租户里 active 的 Owner/Admin 集合。

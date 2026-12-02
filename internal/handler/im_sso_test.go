@@ -275,6 +275,47 @@ func TestIMSSOCallbackRejectsCrossModeState(t *testing.T) {
 	assert.Equal(t, 0, svc.loginCalls)
 }
 
+// TestIMSSOCallbackRejectsCrossProviderState（收口 P2-2）：
+// 用飞书签发的 state 去打企微回调必须 401。
+//
+// 三端 redirect_uri 都回到同一个登录页，state 是唯一可跨渠道携带的信息。
+// 不做显式比对的话，"跨渠道混用"只能依赖 IdP 换码失败来兜底——脆弱假设。
+func TestIMSSOCallbackRejectsCrossProviderState(t *testing.T) {
+	svc := &imSSOTestService{provider: service.IMProviderWeCom}
+	r := imSSOTestRouter(NewIMSSOHandler(service.IMProviderWeCom, svc))
+
+	state, err := secutils.SignOIDCState(&secutils.OIDCStatePayload{
+		Nonce: "nonce-wecom", RedirectURI: "https://ff.example/login",
+		Mode: "login", Provider: service.IMProviderFeishu, // 渠道不匹配
+	})
+	require.NoError(t, err)
+
+	w := doIMSSO(t, r, http.MethodPost, "/api/v1/auth/wecom/callback",
+		map[string]string{"auth_code": "code-1", "state": state},
+		[]*http.Cookie{
+			{Name: "wecom_sso_nonce", Value: "nonce-wecom"},
+			{Name: "wecom_oauth_state_mode", Value: "login"},
+		})
+	assert.Equal(t, http.StatusUnauthorized, w.Code,
+		"跨渠道的 state 必须在入口被拒，而不是指望 IdP 换码失败")
+	assert.Equal(t, 0, svc.loginCalls)
+
+	// 正对照：渠道匹配的 state 必须放行到换码环节。
+	matchingState, err := secutils.SignOIDCState(&secutils.OIDCStatePayload{
+		Nonce: "nonce-wecom-2", RedirectURI: "https://ff.example/login",
+		Mode: "login", Provider: service.IMProviderWeCom,
+	})
+	require.NoError(t, err)
+	w = doIMSSO(t, r, http.MethodPost, "/api/v1/auth/wecom/callback",
+		map[string]string{"auth_code": "code-1", "state": matchingState},
+		[]*http.Cookie{
+			{Name: "wecom_sso_nonce", Value: "nonce-wecom-2"},
+			{Name: "wecom_oauth_state_mode", Value: "login"},
+		})
+	assert.NotEqual(t, http.StatusUnauthorized, w.Code, "渠道匹配的 state 必须放行")
+	assert.Equal(t, 1, svc.loginCalls)
+}
+
 func TestIMSSOCallbackRejectsReplayAfterCookieCleared(t *testing.T) {
 	// 重放：首次成功后 handler 会清 Cookie；同一 state 再来一次必须 401。
 	svc := &imSSOTestService{provider: service.IMProviderFeishu}

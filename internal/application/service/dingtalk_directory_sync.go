@@ -209,7 +209,7 @@ func (s *dingTalkDirectorySync) Sync(ctx context.Context) (*DingTalkSyncResult, 
 		}
 
 		// 3) 撤销：快照中消失的租户成员资格删除（任务7 回收事件源）
-		if err := s.removeStaleMemberships(tx, tenantByDept, users, userIDByExternal, result, ctx); err != nil {
+		if err := s.removeStaleMemberships(tx, tenantByDept, users, userIDByExternal, result, ctx, rootTenantID); err != nil {
 			return err
 		}
 
@@ -233,10 +233,33 @@ func (s *dingTalkDirectorySync) Sync(ctx context.Context) (*DingTalkSyncResult, 
 	return result, nil
 }
 
-// isDingTalkRootDept 判断是否为钉钉根部门（ParentID 为空或 "0"，或 DeptID=="1" 且无有效上级）。
+// isDingTalkRootDept 判断是否为钉钉根部门（ParentID 为空或 "0"）。
+//
+// 注意：这个判据**只对钉钉成立**。飞书的根是部门 `"0"` 本身（永远不会出现在
+// 部门列表里），其**子部门**的 parent 才是 `"0"`——直接套用会把每个飞书
+// 一级部门都当成根部门并绑定到公司根租户（收口期实测暴露）。因此调用点
+// 必须经 isRootDepartmentForSource 按渠道分派。
 func isDingTalkRootDept(d DirectoryDepartment) bool {
 	p := strings.TrimSpace(d.ParentID)
 	return p == "" || p == "0"
+}
+
+// isRootDepartmentForSource 按渠道判定"这个部门项是不是企业根部门"。
+//
+//   - 钉钉：`ParentID` 为空或 "0"，或 `DeptID == "1"`；
+//   - 飞书：根部门 ID 是 `"0"`（部门列表不含它，因此正常情况恒为 false）；
+//   - 企微：根部门 ID 是 `"1"`，其 `ParentID` 为 "0"。
+func isRootDepartmentForSource(source, deptID, parentID string) bool {
+	deptID = strings.TrimSpace(deptID)
+	parentID = strings.TrimSpace(parentID)
+	switch source {
+	case IMProviderFeishu:
+		return deptID == "0"
+	case IMProviderWeCom:
+		return deptID == "1"
+	default: // 钉钉
+		return parentID == "" || parentID == "0" || deptID == "1"
+	}
 }
 
 // ensureSingleRootTenant 查找（或在空库首次同步时创建）全表唯一的公司根租户（parent_id IS NULL AND deleted_at IS NULL）。
@@ -257,10 +280,11 @@ func (s *dingTalkDirectorySync) ensureSingleRootTenant(
 		return 0, nil
 	}
 
-	// 空库首次同步：优先选取快照中的钉钉根部门创建唯一根租户
+	// 空库首次同步：优先选取快照中的**本渠道**企业根部门创建唯一根租户。
+	// 判据必须按渠道分派（飞书的根是 "0"、其子部门 parent 才是 "0"）。
 	var rootDept *DirectoryDepartment
 	for i := range depts {
-		if isDingTalkRootDept(depts[i]) {
+		if isRootDepartmentForSource(s.sourceOrDingTalk(), depts[i].DeptID, depts[i].ParentID) {
 			rootDept = &depts[i]
 			break
 		}
@@ -322,8 +346,9 @@ func (s *dingTalkDirectorySync) upsertDeptTenant(
 		return nil, err
 	}
 
-	// 若当前是钉钉根部门，且库内已有公司根租户尚未绑定任何钉钉部门节点，则直接复用该根租户
-	if isDingTalkRootDept(d) && rootTenantID != 0 {
+	// 若当前是本渠道的企业根部门，且库内已有公司根租户尚未绑定任何本源部门节点，
+	// 则直接复用该根租户（判据按渠道分派，见 isRootDepartmentForSource）。
+	if isRootDepartmentForSource(s.sourceOrDingTalk(), d.DeptID, d.ParentID) && rootTenantID != 0 {
 		var boundCount int64
 		if err := tx.Model(&types.ExternalOrgNode{}).
 			Where("source = ? AND tenant_id = ?", s.sourceOrDingTalk(), rootTenantID).
@@ -376,7 +401,7 @@ func (s *dingTalkDirectorySync) upsertDeptTenant(
 		ParentExternalDeptID: d.ParentID,
 		Name:                 d.Name,
 		TenantID:             tenant.ID,
-		IsRoot:               isDingTalkRootDept(d) && tenant.ID == rootTenantID,
+		IsRoot:               isRootDepartmentForSource(s.sourceOrDingTalk(), d.DeptID, d.ParentID) && tenant.ID == rootTenantID,
 		SyncedAt:             timeNowPtr(),
 	}
 	if err := tx.Create(&node).Error; err != nil {
@@ -465,12 +490,22 @@ func (s *dingTalkDirectorySync) upsertIdentity(tx *gorm.DB, userID string, u Dir
 
 // ensureTenantMembership 幂等加入部门租户：主管→admin，成员→contributor。
 // 已有成员资格时若角色需要提升则更新（成员变主管的常见情形）。
+//
+// **绝不降级**（任务188/189 收口 P1-A②）：若现有成员已是 `owner`，
+// 无论 IM 侧怎么看（leader 与否），都必须保持 owner。同步器只该"补足"
+// 部门成员资格，不该参与公司治理角色的分配——把公司 Owner 降成
+// contributor 等于顺手撤了管理员的权限。
 func (s *dingTalkDirectorySync) ensureTenantMembership(
 	tx *gorm.DB, tenantID uint64, userID string, leader bool,
 ) (added bool, changed bool, err error) {
 	var member types.TenantMember
 	err = tx.Where("user_id = ? AND tenant_id = ?", userID, tenantID).First(&member).Error
 	if err == nil {
+		// owner 是治理角色，同步永不改写（含 admin→owner 的"提升"也不做：
+		// 那同样是对既有治理结构的越权改动）。
+		if member.Role == types.TenantRoleOwner {
+			return false, false, nil
+		}
 		want := types.TenantRoleContributor
 		if leader {
 			want = types.TenantRoleAdmin
@@ -502,9 +537,21 @@ func (s *dingTalkDirectorySync) ensureTenantMembership(
 
 // removeStaleMemberships：删除快照中已不存在的租户成员资格，逐条发撤销事件。
 // 只对账「本源部门租户」的成员资格（external_org_nodes 里登记过的租户）。
+//
+// 三条硬豁免（任务188/189 收口 P1-A①）：
+//
+//	① **公司根租户的 owner/admin 成员行绝不删除**。企微/钉钉/飞书的根部门
+//	   会绑定到 rootTenantID（external_org_nodes.tenant_id == rootTenantID），
+//	   而本地公司管理员（admin@…）通常不在 IM 快照里。不豁免的话，管理员
+//	   点一次"立即同步"就会把自己和所有公司管理员的成员资格物理删掉，
+//	   下一秒全员 403 锁死——这是最高危的一类误伤。
+//	② **根租户中本源没有身份映射的纯手工本地成员也不删**。他们在 IM 里
+//	   根本不存在，不构成"快照里消失"。
+//	③ 非根部门租户保持原行为（那些租户完全由 IM 驱动，成员资格应随快照收敛）。
 func (s *dingTalkDirectorySync) removeStaleMemberships(
 	tx *gorm.DB, tenantByDept map[string]uint64, users []DirectoryUser,
 	userIDByExternal map[string]string, result *DingTalkSyncResult, ctx context.Context,
+	rootTenantID uint64,
 ) error {
 	valid := map[string]bool{} // "tenant|user"
 	for _, u := range users {
@@ -514,6 +561,11 @@ func (s *dingTalkDirectorySync) removeStaleMemberships(
 				valid[fmt.Sprintf("%d|%s", tenantID, uid)] = true
 			}
 		}
+	}
+	// 根租户豁免名单：本源有身份映射的账号（其余"纯本地成员"也不删）。
+	mappedInSource, err := s.sourceUserIDs(tx)
+	if err != nil {
+		return err
 	}
 	var nodes []types.ExternalOrgNode
 	if err := tx.Where("source = ?", s.sourceOrDingTalk()).Find(&nodes).Error; err != nil {
@@ -527,6 +579,17 @@ func (s *dingTalkDirectorySync) removeStaleMemberships(
 		for _, m := range memberships {
 			if valid[fmt.Sprintf("%d|%s", m.TenantID, m.UserID)] {
 				continue
+			}
+			if isRootTenantNode(node, rootTenantID) {
+				// ① 治理角色：owner/admin 一律保留。
+				if m.Role == types.TenantRoleOwner || m.Role == types.TenantRoleAdmin {
+					continue
+				}
+				// ② 本源根本没有这个人的身份映射：纯手工本地成员，不构成
+				//    "快照里消失"，保留。
+				if !mappedInSource[m.UserID] {
+					continue
+				}
 			}
 			if err := tx.Delete(&m).Error; err != nil {
 				return err
@@ -542,8 +605,47 @@ func (s *dingTalkDirectorySync) removeStaleMemberships(
 	return nil
 }
 
+// isRootTenantNode 判断节点是否指向公司根租户。
+//
+// 三个判据任一成立即算：节点标记 IsRoot、tenant_id 等于 rootTenantID、
+// 或绑定的租户 ParentID 为 nil（历史数据里 IsRoot 可能没置位）。
+func isRootTenantNode(node types.ExternalOrgNode, rootTenantID uint64) bool {
+	if node.IsRoot {
+		return true
+	}
+	if rootTenantID != 0 && node.TenantID == rootTenantID {
+		return true
+	}
+	return false
+}
+
+// sourceUserIDs 返回本源 external_identities 覆盖的平台用户集合。
+//
+// 用途：区分"IM 里有这个人但已不在部门"（应随快照收敛）与"IM 里根本没有
+// 这个人"（纯本地账号，同步器无权处置）。
+func (s *dingTalkDirectorySync) sourceUserIDs(tx *gorm.DB) (map[string]bool, error) {
+	var userIDs []string
+	if err := tx.Model(&types.ExternalIdentity{}).
+		Where("source = ?", s.sourceOrDingTalk()).
+		Pluck("user_id", &userIDs).Error; err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool, len(userIDs))
+	for _, id := range userIDs {
+		if id != "" {
+			out[id] = true
+		}
+	}
+	return out, nil
+}
+
 // deactivateMissingTenants：快照中消失的部门 → 子租户停用（Status=inactive，
 // 保留历史与 KB 数据），发停用事件。
+//
+// 任务188/189 收口(P1-B②)：**公司根租户绝不停用**。根部门节点（`IsRoot`
+// 或 `tenant_id == rootTenantID`）可能因为本渠道快照里不含根部门项
+// （钉钉 `listsub("1")` 不返回自身）而"看起来消失了"；停用根租户会导致
+// 整个公司无法登录。这里硬豁免。
 func (s *dingTalkDirectorySync) deactivateMissingTenants(
 	tx *gorm.DB, tenantByDept map[string]uint64, result *DingTalkSyncResult, ctx context.Context,
 ) error {
@@ -551,8 +653,19 @@ func (s *dingTalkDirectorySync) deactivateMissingTenants(
 	if err := tx.Where("source = ?", s.sourceOrDingTalk()).Find(&nodes).Error; err != nil {
 		return err
 	}
+	// rootTenantID 从租户表反查：根租户的 parent_id IS NULL。
+	// 不用 tenantByDept 推断——那正是"根部门没出现在快照里"的场景。
+	var rootTenantID uint64
+	if err := tx.Model(&types.Tenant{}).
+		Where("parent_id IS NULL AND deleted_at IS NULL").
+		Limit(1).Pluck("id", &rootTenantID).Error; err != nil {
+		return err
+	}
 	for _, node := range nodes {
 		if _, alive := tenantByDept[node.ExternalDeptID]; alive {
+			continue
+		}
+		if isRootTenantNode(node, rootTenantID) {
 			continue
 		}
 		if err := tx.Model(&types.Tenant{}).Where("id = ?", node.TenantID).

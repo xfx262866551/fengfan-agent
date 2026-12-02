@@ -265,7 +265,11 @@ func (c *FeishuDirectoryClient) FetchUsers(ctx context.Context) ([]DirectoryUser
 					users[id] = existing
 					order = append(order, id)
 				}
-				if !dirContains(existing.DeptIDs, deptID) && deptID != "0" {
+				// 任务188/189 收口(P1-B①)：**保留直属企业根部门 "0" 的归属**。
+				// `department_id=0`（非递归）拉到的正是直属根部门的在职高管/员工；
+				// 过滤掉根 ID 会让他们的 DeptIDs 变空，进而被引擎判成"无有效
+				// 部门"并在建号当轮吊销。根 ID → rootTenantID 的映射由同步引擎补。
+				if !dirContains(existing.DeptIDs, deptID) {
 					existing.DeptIDs = append(existing.DeptIDs, deptID)
 				}
 			}
@@ -471,7 +475,11 @@ func (c *WeComDirectoryClient) FetchUsers(ctx context.Context) ([]DirectoryUser,
 				users[id] = existing
 				order = append(order, id)
 			}
-			if deptID != "1" && !dirContains(existing.DeptIDs, deptID) {
+			// 任务188/189 收口(P1-B①)：**保留直属企业根部门 "1" 的归属**。
+			// 企微 `department_id=1&fetch_child=0` 拉到的正是直属总部的成员；
+			// 过滤掉根 ID 会让他们的 DeptIDs 变空并被引擎判成"无有效部门"吊销。
+			// 根 ID → rootTenantID 的映射由同步引擎补。
+			if !dirContains(existing.DeptIDs, deptID) {
 				existing.DeptIDs = append(existing.DeptIDs, deptID)
 			}
 		}

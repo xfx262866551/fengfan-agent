@@ -172,7 +172,7 @@ func (h *IMSSOHandler) Callback(c *gin.Context) {
 		c.Error(apperrors.NewUnauthorizedError("login session expired; please retry"))
 		return
 	}
-	payload, ok := verifyIMSSOState(c, body.State, nonce, modeCookie, "login")
+	payload, ok := verifyIMSSOState(c, body.State, nonce, modeCookie, "login", h.Provider())
 	if !ok {
 		c.Error(apperrors.NewUnauthorizedError("invalid login state"))
 		return
@@ -251,7 +251,7 @@ func (h *IMSSOHandler) BindCallback(c *gin.Context) {
 		c.Error(apperrors.NewBadRequestError("bind session expired; please retry"))
 		return
 	}
-	if _, ok := verifyIMSSOState(c, body.State, nonce, modeCookie, "bind"); !ok {
+	if _, ok := verifyIMSSOState(c, body.State, nonce, modeCookie, "bind", h.Provider()); !ok {
 		c.Error(apperrors.NewBadRequestError("invalid bind state"))
 		return
 	}
@@ -283,7 +283,7 @@ func (h *IMSSOHandler) BindCallback(c *gin.Context) {
 // 返回**验签后的载荷**而不是 bool：回调要用载荷里的 RedirectPath（站内回跳），
 // 这个值只有在 HMAC 通过后才可信。
 func verifyIMSSOState(
-	c *gin.Context, state, nonce, modeCookieName, expectedMode string,
+	c *gin.Context, state, nonce, modeCookieName, expectedMode, expectedProvider string,
 ) (*secutils.OIDCStatePayload, bool) {
 	if strings.TrimSpace(state) == "" {
 		return nil, false
@@ -294,6 +294,18 @@ func verifyIMSSOState(
 	}
 	if payload.Nonce != nonce {
 		return nil, false
+	}
+	// 收口 P2-2：载荷里若带渠道名，必须与当前 handler 一致。
+	//
+	// 为什么需要：三端 redirect_uri 都回到同一个登录页，state 是唯一
+	// 可跨渠道携带的信息。允许"飞书签发的 state 投到企微端点"虽然会因
+	// 换码失败而自然失败，但那依赖 IdP 侧拒绝——脆弱假设。显式比对让
+	// 跨渠道混用在入口就 401，日志里也一眼能看出是攻击而非配置错。
+	// 空值时跳过（兼容更早签发、不含 provider 的 state）。
+	if strings.TrimSpace(payload.Provider) != "" {
+		if !strings.EqualFold(strings.TrimSpace(payload.Provider), expectedProvider) {
+			return nil, false
+		}
 	}
 	expectedMode = strings.TrimSpace(expectedMode)
 	payloadMode := strings.TrimSpace(payload.Mode)

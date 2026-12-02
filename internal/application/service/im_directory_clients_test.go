@@ -93,6 +93,50 @@ func TestFeishuDirectoryFetchDepartmentsAndUsers(t *testing.T) {
 	assert.True(t, left.Inactive, "is_resigned=true 必须标记为离职")
 }
 
+// TestFeishuDirectoryKeepsRootDeptMembership（收口 P1-B①）：
+// `department_id=0` 是**非递归**查询，拉到的正是直属企业根部门的在职
+// 高管/员工。此前客户端把根 ID `"0"` 从 DeptIDs 里过滤掉，导致这些人的
+// DeptIDs 变空 → 被引擎判成"无有效部门"在建号当轮吊销。
+func TestFeishuDirectoryKeepsRootDeptMembership(t *testing.T) {
+	token := fixtureValue("tenant")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/open-apis/auth/v3/tenant_access_token/internal":
+			writeJSON(w, map[string]any{"code": 0, "tenant_access_token": token})
+		case "/open-apis/contact/v3/departments":
+			writeJSON(w, map[string]any{"code": 0, "data": map[string]any{
+				"has_more": false, "items": []any{},
+			}})
+		case "/open-apis/contact/v3/users":
+			// 只有根部门（"0"）返回一名直属总部员工。
+			if r.URL.Query().Get("department_id") == "0" {
+				writeJSON(w, map[string]any{"code": 0, "data": map[string]any{
+					"has_more": false,
+					"items": []map[string]any{
+						{"user_id": "ou_hq", "name": "总部高管", "job_title": "副总经理",
+							"status": map[string]any{"is_resigned": false}},
+					},
+				}})
+				return
+			}
+			writeJSON(w, map[string]any{"code": 0, "data": map[string]any{
+				"has_more": false, "items": []any{},
+			}})
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+
+	client := NewFeishuDirectoryClient(server.URL, "cli_fixture", testAppSecret(), server.Client())
+	users, err := client.FetchUsers(context.Background())
+	require.NoError(t, err)
+	require.Len(t, users, 1)
+	assert.Equal(t, []string{"0"}, users[0].DeptIDs,
+		"直属根部门员工必须保留 \"0\" 归属，否则会被同步引擎误判离职")
+	assert.False(t, users[0].Inactive)
+}
+
 func TestFeishuDirectoryBusinessErrorFails(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, map[string]any{"code": 99991663, "msg": "invalid app credentials"})
@@ -166,6 +210,44 @@ func TestWeComDirectoryFetchDepartmentsAndUsers(t *testing.T) {
 	assert.True(t, byID["left1"].Inactive, "status=5（退出企业）必须标记离职")
 	assert.True(t, byID["disabled1"].Inactive, "status=2（已禁用）必须标记离职")
 	assert.False(t, byID["inactive1"].Inactive, "status=4（未激活）不得标记离职")
+
+	// 收口 P1-B①：直属企业根部门 "1" 的归属必须保留（`fetch_child=0` 拉到的
+	// 就是总部直属成员；过滤掉根 ID 会让他们的 DeptIDs 变空而被误判离职）。
+	assert.Contains(t, active.DeptIDs, "10")
+}
+
+// TestWeComDirectoryKeepsRootDeptMembership（收口 P1-B①）：企微根部门 "1"。
+func TestWeComDirectoryKeepsRootDeptMembership(t *testing.T) {
+	token := fixtureValue("access")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/cgi-bin/gettoken":
+			writeJSON(w, map[string]any{"errcode": 0, "access_token": token})
+		case "/cgi-bin/department/list":
+			writeJSON(w, map[string]any{"errcode": 0, "department": []map[string]any{
+				{"id": 1, "parentid": 0, "name": "风帆科技"},
+			}})
+		case "/cgi-bin/user/list":
+			if r.URL.Query().Get("department_id") == "1" {
+				writeJSON(w, map[string]any{"errcode": 0, "userlist": []map[string]any{
+					{"userid": "hq_boss", "name": "总部高管", "position": "副总经理", "status": 1},
+				}})
+				return
+			}
+			writeJSON(w, map[string]any{"errcode": 0, "userlist": []any{}})
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+
+	client := NewWeComDirectoryClient(server.URL, "ww_fixture", testAppSecret(), server.Client())
+	users, err := client.FetchUsers(context.Background())
+	require.NoError(t, err)
+	require.Len(t, users, 1)
+	assert.Equal(t, []string{"1"}, users[0].DeptIDs,
+		"直属根部门员工必须保留 \"1\" 归属，否则会被同步引擎误判离职")
+	assert.False(t, users[0].Inactive)
 }
 
 func TestWeComDirectoryToleratesMissingDepartment(t *testing.T) {

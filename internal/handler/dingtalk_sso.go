@@ -239,7 +239,8 @@ func (h *DingTalkSSOHandler) Callback(c *gin.Context) {
 		c.Error(apperrors.NewUnauthorizedError("login session expired; please retry"))
 		return
 	}
-	if !verifyDingTalkState(c, body.State, nonce, "login") {
+	statePayload, stateOK := verifyDingTalkState(c, body.State, nonce, "login")
+	if !stateOK {
 		c.Error(apperrors.NewUnauthorizedError("invalid login state"))
 		return
 	}
@@ -283,7 +284,20 @@ func (h *DingTalkSSOHandler) Callback(c *gin.Context) {
 		"memberships":   resp.Memberships,
 		"token":         resp.Token,
 		"refresh_token": resp.RefreshToken,
+		// 收口 P2-1：从**签名载荷**取回站内回跳路径回给前端（与
+		// IMSSOHandler.Callback 同构）。前端拿它跳转，绝不自己拼 URL。
+		// 再走一次白名单是纵深防御：即便签名载荷是旧版本写入的，也不外泄
+		// 一个未归一的路径。
+		"redirect_path": secutils.ValidateSafeInternalRedirect(stateRedirectPath(statePayload)),
 	})
+}
+
+// stateRedirectPath 从 state 载荷安全取回回跳路径（nil 载荷返回空串）。
+func stateRedirectPath(payload *secutils.OIDCStatePayload) string {
+	if payload == nil {
+		return ""
+	}
+	return payload.RedirectPath
 }
 
 // BindCallback godoc
@@ -319,7 +333,7 @@ func (h *DingTalkSSOHandler) BindCallback(c *gin.Context) {
 		c.Error(apperrors.NewBadRequestError("bind session expired; please retry"))
 		return
 	}
-	if !verifyDingTalkState(c, body.State, nonce, "bind") {
+	if _, stateOK := verifyDingTalkState(c, body.State, nonce, "bind"); !stateOK {
 		c.Error(apperrors.NewBadRequestError("invalid bind state"))
 		return
 	}
@@ -353,39 +367,46 @@ func (h *DingTalkSSOHandler) BindCallback(c *gin.Context) {
 //   - 若 state 签名载荷中含 Mode，则必须与当前回调端点的 expectedMode 一致；
 //   - 若请求携带了 dingtalk_oauth_state_mode Cookie，则 Cookie 值必须等于 expectedMode，
 //     且若 payload.Mode 非空也必须与 Cookie 一致（防止篡改 state_mode Cookie 跨模式混用）。
-func verifyDingTalkState(c *gin.Context, state, nonce, expectedMode string) bool {
+//
+// 返回值改为 `(*secutils.OIDCStatePayload, bool)`（收口 P2-1）：回调需要
+// 从签名载荷里取 `RedirectPath` 回给前端，否则钉钉渠道的批示 Deep Link 在
+// 登录完成后会丢失（与飞书/企微的 IMSSOHandler.Callback 同构）。
+func verifyDingTalkState(
+	c *gin.Context, state, nonce, expectedMode string,
+) (*secutils.OIDCStatePayload, bool) {
 	if strings.TrimSpace(state) == "" {
-		return false
+		return nil, false
 	}
 	payload, err := secutils.VerifyOIDCState(state)
 	if err != nil {
-		return false
+		return nil, false
 	}
 	if payload.Nonce != nonce {
-		return false
+		return nil, false
 	}
 	expectedMode = strings.TrimSpace(expectedMode)
 	payloadMode := strings.TrimSpace(payload.Mode)
 	if payloadMode != "" && expectedMode != "" && payloadMode != expectedMode {
-		return false
+		return nil, false
 	}
 	if c != nil {
 		if cookieMode, cookieErr := c.Cookie(dingtalkStateModeCookie); cookieErr == nil {
 			cookieMode = strings.TrimSpace(cookieMode)
 			if cookieMode != "" {
 				if expectedMode != "" && cookieMode != expectedMode {
-					return false
+					return nil, false
 				}
 				if payloadMode != "" && cookieMode != payloadMode {
-					return false
+					return nil, false
 				}
 			}
 		}
 	}
-	return true
+	return payload, true
 }
 
 // verifyDingTalkStateNonce 保留无 context 签名校验辅助函数。
 func verifyDingTalkStateNonce(state, nonce string) bool {
-	return verifyDingTalkState(nil, state, nonce, "")
+	_, ok := verifyDingTalkState(nil, state, nonce, "")
+	return ok
 }
