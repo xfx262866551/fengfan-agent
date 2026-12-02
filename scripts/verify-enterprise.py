@@ -592,6 +592,8 @@ def main() -> int:
             "src/views/platform/officeZIndexTiers.test.ts",
             "src/views/settings/evalStatusProbe.test.ts",
             "src/utils/portalMarkdownSafety.test.ts",
+            # 任务191/A102：会话历史纯函数（置顶/日期分组/导出/文件名清洗）。
+            "src/utils/sessionHistory.test.ts",
         ]
         for glob_pat in ["AgentStreamDisplay.*.test.*"]:
             for m in sorted((fe_dir / "src" / "views" / "chat" / "components").glob(glob_pat)):

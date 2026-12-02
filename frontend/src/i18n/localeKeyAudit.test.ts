@@ -397,6 +397,11 @@ const OFFICE_COLLABORATION_VUE_FILES = [
   'components/office3d/DirectiveAuditLedgerModal.vue',
   'views/platform/OfficeCollaborationView.vue',
   'views/platform/MyCollaborationView.vue',
+  // 任务191/A102：办公室首页壳层（底部对话栏 / 个人控制台 / 临时接待工位）。
+  // 文案全部走 officeShell.* 命名空间，列入审计以防死键。
+  'components/office-shell/OfficeBottomChatBar.vue',
+  'components/office-shell/PersonalConsoleOverlay.vue',
+  'components/office-shell/UnassignedReceptionCard.vue',
 ] as const
 
 test('enterprise components contain no dead literal t() or $t() keys across all locales', () => {

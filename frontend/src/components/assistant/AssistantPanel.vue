@@ -65,26 +65,79 @@
 
     <div class="assistant-panel__body">
       <div v-if="showHistory" class="assistant-history">
-        <div v-for="session in history" :key="session.id" class="assistant-history__row"
-          :class="{ 'is-current': session.id === assistant.sessionId }">
-          <button type="button" class="assistant-history__select" @click="selectSession(session.id)">
-            <span>{{ session.title || t('assistant.untitledConversation') }}</span>
-            <small>{{ t(`time.${classifyDateBucket(session.updated_at || session.created_at)}`) }}</small>
-          </button>
-          <t-tooltip :content="t('common.delete')">
-            <button type="button" class="assistant-panel__action" :aria-label="t('common.delete')"
-              :disabled="deleting === session.id" @click="confirmDelete(session.id)">
-              <t-icon name="delete" size="16px" />
+        <!-- 任务191/A102（决策 3）：会话历史搜索。 -->
+        <t-input
+          v-model="historyKeyword"
+          class="assistant-history__search"
+          :placeholder="t('assistant.searchConversations')"
+          clearable
+          size="small"
+        />
+        <!-- 按「置顶 → 今天 → 昨天 → 近7天 → 近30天 → 更早」分组渲染。 -->
+        <div v-for="group in historyGroups" :key="group.bucket" class="assistant-history__group">
+          <p class="assistant-history__group-title">{{ t(`time.${group.bucket}`) }}</p>
+          <div v-for="session in group.items" :key="session.id" class="assistant-history__row"
+            :class="{ 'is-current': session.id === assistant.sessionId }">
+            <!-- 行内重命名：点铅笔切到输入框，回车提交，Esc 取消。 -->
+            <t-input
+              v-if="renaming === session.id"
+              v-model="renameDraft"
+              size="small"
+              class="assistant-history__rename"
+              @enter="commitRename(session)"
+              @keydown.esc="cancelRename"
+              @blur="commitRename(session)"
+            />
+            <button v-else type="button" class="assistant-history__select" @click="selectSession(session.id)">
+              <span>{{ session.title || t('assistant.untitledConversation') }}</span>
+              <small>{{ t(`time.${classifyDateBucket(session.updated_at || session.created_at)}`) }}</small>
             </button>
-          </t-tooltip>
+            <t-tooltip :content="session.is_pinned ? t('assistant.unpin') : t('assistant.pin')">
+              <button type="button" class="assistant-panel__action"
+                :class="{ 'is-active': session.is_pinned }"
+                :aria-label="session.is_pinned ? t('assistant.unpin') : t('assistant.pin')"
+                :disabled="pinning === session.id" @click="togglePin(session)">
+                <t-icon :name="session.is_pinned ? 'pin-filled' : 'pin'" size="16px" />
+              </button>
+            </t-tooltip>
+            <t-tooltip :content="t('assistant.rename')">
+              <button type="button" class="assistant-panel__action" :aria-label="t('assistant.rename')"
+                :disabled="renaming === session.id" @click="beginRename(session)">
+                <t-icon name="edit" size="16px" />
+              </button>
+            </t-tooltip>
+            <t-dropdown
+              :options="exportMenuOptions"
+              trigger="click"
+              @click="(option: any) => exportSession(session, option.value as 'md' | 'json')"
+            >
+              <button type="button" class="assistant-panel__action" :aria-label="t('assistant.export')"
+                :disabled="exporting === session.id">
+                <t-icon name="download" size="16px" />
+              </button>
+            </t-dropdown>
+            <t-tooltip :content="t('common.delete')">
+              <button type="button" class="assistant-panel__action" :aria-label="t('common.delete')"
+                :disabled="deleting === session.id" @click="confirmDelete(session.id)">
+                <t-icon name="delete" size="16px" />
+              </button>
+            </t-tooltip>
+          </div>
         </div>
         <p v-if="historyError" role="alert">{{ t('assistant.historyFailed') }}</p>
-        <p v-else-if="!historyLoading && !history.length">{{ t('assistant.historyEmpty') }}</p>
-        <t-button v-if="historyError || history.length < historyTotal" variant="text" block
-          :loading="historyLoading" @click="loadHistory()">
+        <p v-else-if="!historyLoading && !history.length" class="assistant-history__empty">
+          {{ t('assistant.historyEmpty') }}
+        </p>
+        <p v-else-if="historySearching && !historyGroups.length" class="assistant-history__empty">
+          {{ t('assistant.searchEmpty') }}
+        </p>
+        <!-- 搜索期间隐藏"加载更多"：结果集是本地过滤的，继续翻页会误导。 -->
+        <t-button
+          v-if="!historySearching && (historyError || history.length < historyTotal)"
+          variant="text" block :loading="historyLoading" @click="loadHistory()">
           {{ historyError ? t('common.retry') : t('assistant.loadMore') }}
         </t-button>
-        <t-loading v-else-if="historyLoading" size="small" />
+        <t-loading v-else-if="!historySearching && historyLoading" size="small" />
       </div>
       <div v-show="!showHistory" class="assistant-panel__conversation">
         <section v-if="assistant.actionSuggestions && assistant.sessionId" class="assistant-suggestions"
@@ -179,8 +232,28 @@ import ResourceIcon from '@/components/icons/ResourceIcon.vue'
 import AssistantContextMenu from './AssistantContextMenu.vue'
 import AssistantSelectionChip from './AssistantSelectionChip.vue'
 import AssistantAccessPicker from './AssistantAccessPicker.vue'
-import { createSessions, getSessionsList, getSession, type SessionSummary } from '@/api/chat'
+import {
+  createSessions,
+  getSessionsList,
+  getSession,
+  pinSession,
+  unpinSession,
+  updateSession,
+  getMessageList,
+  type SessionSummary,
+} from '@/api/chat'
 import { classifyDateBucket } from '@/components/sessionGrouping'
+// 任务191/A102（决策 3）：日期分组、置顶优先、导出与标题规整的纯函数。
+import {
+  filterSessionHistory,
+  groupSessionHistory,
+  normalizeSessionTitle,
+  sessionExportFileName,
+  sessionToJSON,
+  sessionToMarkdown,
+  toHistoryItems,
+  type SessionHistoryItem,
+} from '@/utils/sessionHistory'
 import { BUILTIN_WEKNORA_ASSISTANT_ID } from '@/api/agent'
 import { useAuthStore } from '@/stores/auth'
 import { useAssistantDataChange } from '@/utils/assistantDataChange'
@@ -450,6 +523,133 @@ const deleting = ref('')
 const readySessionId = ref('')
 const sessionLoadError = ref(false)
 let historyGeneration = 0
+
+// ---------------------------------------------------------------------------
+// 任务191/A102（决策 3）：会话历史增强——搜索 / 置顶 / 重命名 / 日期分组 / 导出。
+// ---------------------------------------------------------------------------
+/** 搜索关键词（服务端 keyword + 本地兜底双保险）。 */
+const historyKeyword = ref('')
+/** 正在置顶/取消置顶的会话 id（按钮 loading）。 */
+const pinning = ref('')
+/** 正在重命名的会话 id 与草稿值。 */
+const renaming = ref('')
+const renameDraft = ref('')
+/** 正在导出的会话 id。 */
+const exporting = ref('')
+
+/**
+ * 分组后的历史：置顶优先 + 日期分桶。
+ *
+ * 搜索时先按关键词过滤（本地兜底），再分组——这样即使服务端 keyword
+ * 还没返回，输入框也立刻有反馈。
+ */
+const historyGroups = computed(() =>
+  groupSessionHistory(toHistoryItems(filterSessionHistory(history.value, historyKeyword.value))),
+)
+
+/** 是否处于"搜索中"（决定是否隐藏"加载更多"）。 */
+const historySearching = computed(() => historyKeyword.value.trim().length > 0)
+
+/** 导出格式菜单（只做本机下载，无外链分享——spec 决策 3）。 */
+const exportMenuOptions = computed(() => [
+  { content: t('assistant.exportMarkdown'), value: 'md' },
+  { content: t('assistant.exportJSON'), value: 'json' },
+])
+
+/** 置顶/取消置顶。 */
+async function togglePin(session: SessionHistoryItem) {
+  if (pinning.value) return
+  pinning.value = session.id
+  const next = session.is_pinned !== true
+  try {
+    if (next) await pinSession(session.id)
+    else await unpinSession(session.id)
+    // 就地更新，避免整表重载（分组会立刻重排）。
+    const row = history.value.find((item) => item.id === session.id)
+    if (row) {
+      row.is_pinned = next
+      row.pinned_at = next ? new Date().toISOString() : null
+    }
+  } catch {
+    MessagePlugin.error(t('assistant.pinFailed'))
+  } finally {
+    pinning.value = ''
+  }
+}
+
+/** 进入重命名（行内编辑）。 */
+function beginRename(session: SessionHistoryItem) {
+  renaming.value = session.id
+  renameDraft.value = session.title || ''
+}
+
+/** 取消重命名。 */
+function cancelRename() {
+  renaming.value = ''
+  renameDraft.value = ''
+}
+
+/** 提交重命名：空标题拒绝，成功后就地更新。 */
+async function commitRename(session: SessionHistoryItem) {
+  const title = normalizeSessionTitle(renameDraft.value)
+  if (!title) {
+    MessagePlugin.warning(t('assistant.renameEmpty'))
+    return
+  }
+  if (title === (session.title || '')) {
+    cancelRename()
+    return
+  }
+  try {
+    await updateSession(session.id, { title })
+    const row = history.value.find((item) => item.id === session.id)
+    if (row) row.title = title
+    cancelRename()
+  } catch {
+    MessagePlugin.error(t('assistant.renameFailed'))
+  }
+}
+
+/**
+ * 导出**本人单会话**的 MD 或 JSON。
+ *
+ * 不做外链分享（spec 决策 3）：只生成 Blob 让浏览器下载到本机。
+ * 消息体从既有 `getMessageList` 拉取；只取 role/content/created_at。
+ */
+async function exportSession(session: SessionHistoryItem, format: 'md' | 'json') {
+  if (exporting.value) return
+  exporting.value = session.id
+  try {
+    const res: any = await getMessageList({ session_id: session.id, limit: 1000, created_at: '' })
+    const rows: any[] = Array.isArray(res?.data) ? res.data : []
+    const messages = rows.map((row) => ({
+      role: String(row?.role || ''),
+      content: String(row?.content || ''),
+      created_at: row?.created_at ? String(row.created_at) : undefined,
+    }))
+    const title = session.title || t('assistant.untitledConversation')
+    const text = format === 'md'
+      ? sessionToMarkdown(title, messages)
+      : sessionToJSON(title, messages)
+    const blob = new Blob([text], {
+      type: format === 'md' ? 'text/markdown;charset=utf-8' : 'application/json;charset=utf-8',
+    })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = sessionExportFileName(title, format)
+    link.rel = 'noopener'
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    // 立刻释放：下载已触发，blob URL 不再需要。
+    URL.revokeObjectURL(url)
+  } catch {
+    MessagePlugin.error(t('assistant.exportFailed'))
+  } finally {
+    exporting.value = ''
+  }
+}
 
 async function loadHistory(reset = false) {
   if (historyLoading.value && !reset) return

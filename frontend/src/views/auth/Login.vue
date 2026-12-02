@@ -649,7 +649,8 @@ const persistLoginResponse = async (response: any, skipRedirect = false) => {
   await nextTick()
   if (skipRedirect) return
   // 任务188/A99：IM 批示卡片/SSO 带来的站内回跳优先于默认落地页。
-  const fallback = authStore.hasValidTenant ? '/platform/knowledge-bases' : '/onboarding/workspace'
+  // 任务191/A102：默认落地改为数字办公室（保留 /onboarding/workspace 给无空间用户）。
+  const fallback = authStore.hasValidTenant ? '/platform/office' : '/onboarding/workspace'
   const target = sanitizeInternalRedirect(postLoginRedirect.value)
   if (target) {
     sessionStorage.removeItem('weknora_pending_redirect')
@@ -840,7 +841,7 @@ const acceptAndEnter = async (token: string) => {
   } finally {
     loading.value = false
     await nextTick()
-    router.replace('/platform/knowledge-bases')
+    router.replace('/platform/office')
   }
 }
 
@@ -1046,7 +1047,7 @@ onMounted(async () => {
   }
 
   if (authStore.isLoggedIn) {
-    router.replace('/platform/knowledge-bases')
+    router.replace('/platform/office')
     return
   }
 

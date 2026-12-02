@@ -14,6 +14,8 @@ const { descriptor } = parse(readFileSync(filename, 'utf8'), { filename })
 const panelScript = compileScript(descriptor, { id: 'assistant-panel-test', inlineTemplate: true }).content
 const storeScript = readFileSync(new URL('../../stores/assistant.ts', import.meta.url), 'utf8')
 const groupingScript = readFileSync(new URL('../sessionGrouping.ts', import.meta.url), 'utf8')
+// 任务191/A102：会话历史纯函数（分组/置顶/导出）直接以真实实现注入。
+const sessionHistoryScript = readFileSync(new URL('../../utils/sessionHistory.ts', import.meta.url), 'utf8')
 const assistantApiScript = readFileSync(new URL('../../api/assistant.ts', import.meta.url), 'utf8')
 const dragScript = readFileSync(new URL('../../composables/useFloatingPreviewDrag.ts', import.meta.url), 'utf8')
 
@@ -119,8 +121,16 @@ async function fixture(
         listCalls.push(args)
         return api.getSessionsList ? api.getSessionsList(...args) : { success: true, data: [], total: 0 }
       },
+      // 任务191/A102：历史增强用到的四个写/读接口。默认不实现——
+      // 没有对应用例时会立刻报错，避免"看起来接了其实没测"。
+      pinSession: api.pinSession || assert.fail,
+      unpinSession: api.unpinSession || assert.fail,
+      updateSession: api.updateSession || assert.fail,
+      getMessageList: api.getMessageList || assert.fail,
     },
     '@/components/sessionGrouping': evaluate(groupingScript, {}),
+    // 任务191/A102：日期分组/置顶/导出是纯函数，直接加载真实实现。
+    '@/utils/sessionHistory': evaluate(sessionHistoryScript, {}),
     '@/api/agent': { BUILTIN_WEKNORA_ASSISTANT_ID: 'builtin-weknora-assistant' },
     '@/stores/menu': { useMenuStore: () => ({ updataMenuChildren: (entry: unknown) => menuEntries.push(entry) }) },
     '@/stores/auth': { useAuthStore: () => auth },
@@ -565,8 +575,13 @@ test('history loads, paginates, highlights and switches the current session', as
   const f = await fixture(undefined, undefined, {
     getSessionsList: async page => ({
       success: true, total: 21,
+      // 任务191/A102：历史现在按「置顶 → 日期桶 → 时间倒序」重排。
+      // 这里刻意用**同一个** timestamp，让排序退化为稳定排序（保持插入顺序），
+      // 这样"第二页那一行"仍可被确定地定位——测的是分页与切换，不是排序。
       data: Array.from({ length: page === 1 ? 20 : 1 }, (_, i) => ({
-        id: `history-${(page - 1) * 20 + i}`, title: '', updated_at: new Date().toISOString(),
+        id: `history-${(page - 1) * 20 + i}`,
+        title: `row-${(page - 1) * 20 + i}`,
+        updated_at: '2026-12-02T00:00:00.000Z',
       })),
     }),
   })
@@ -577,14 +592,20 @@ test('history loads, paginates, highlights and switches the current session', as
     assert.deepEqual(f.listCalls[0], [1, 20, undefined, 'assistant'])
     assert.equal(f.mounted.length, 1, 'history keeps the current transcript mounted')
     assert.equal(f.findAll(n => n.props.class?.includes('is-current')).length, 1)
-    assert.equal(f.findAll(n => n.text === 'assistant.untitledConversation').length, 20)
+    assert.equal(f.findAll(n => n.text === 'assistant.untitledConversation').length, 0,
+      '标题非空时不应出现「未命名对话」占位')
     const loadMore = f.findAll(n => n.tag === 'button' && n.props.onClick && n.props.variant === 'text')[0]
     loadMore.props.onClick()
     await flush()
     assert.deepEqual(f.listCalls[1], [2, 20, undefined, 'assistant'])
     const rows = f.findAll(n => n.props.class === 'assistant-history__select')
     assert.equal(rows.length, 21)
-    rows[20].props.onClick()
+    // 任务191/A102：历史现在按「置顶 → 日期桶 → 时间倒序」排序，不再按加载
+    // 顺序。这里两页数据用的是同一个 timestamp，排序退化为稳定排序（保持插入
+    // 顺序），因此第二页那一行仍可在末尾确定地定位。
+    const lastRow = rows[rows.length - 1]
+    assert.ok(lastRow, '必须至少渲染一行可点击的会话')
+    lastRow.props.onClick()
     await flush()
     assert.equal(f.assistant.sessionId, 'history-20')
     assert.equal(f.mounted.at(-1)?.sessionId, 'history-20')

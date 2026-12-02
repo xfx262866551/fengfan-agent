@@ -108,6 +108,29 @@
       :tenant-id="tenantId"
       :preset-target-user-id="ledgerPresetUser"
     />
+
+    <!-- 任务191/A102（决策 2 方案 A）：无部门 / 部门停用用户的临时接待工位。
+         此时 store.scope 为 "unassigned"，页面上没有任何同事，
+         这张卡负责解释原因并给出入部申请入口。 -->
+    <UnassignedReceptionCard v-if="isUnassigned" />
+
+    <!-- 任务191/A102（决策 2&3）：浮层式个人控制台（点本人工位/头像展开）。
+         本任务先给一个明确的入口按钮，避免与既有 HUD 的点击目标抢手势；
+         任务 195 会把它接到本人工位与头像上并做视觉精修。 -->
+    <t-button
+      class="office-view__console-trigger"
+      theme="default"
+      variant="outline"
+      size="small"
+      @click="consoleVisible = true"
+    >
+      <template #icon><t-icon name="user-circle" /></template>
+      {{ t('officeShell.console.trigger') }}
+    </t-button>
+    <PersonalConsoleOverlay v-model:visible="consoleVisible" />
+
+    <!-- 任务191/A102（决策 5）：底部常驻对话栏（与右侧面板共用同一会话 Store）。 -->
+    <OfficeBottomChatBar v-if="!isUnassigned" class="office-view__chatbar" />
   </div>
 </template>
 
@@ -138,6 +161,10 @@ import OfficeMemberList from '@/components/office3d/OfficeMemberList.vue'
 import EmployeeActivityDrawer from '@/components/office3d/EmployeeActivityDrawer.vue'
 import DirectiveAuditLedgerModal from '@/components/office3d/DirectiveAuditLedgerModal.vue'
 import OfficeConfigDrawer from '@/components/office3d/OfficeConfigDrawer.vue'
+// 任务191/A102：办公室首页壳层的功能组件（菜单、控制台、接待工位）。
+import OfficeBottomChatBar from '@/components/office-shell/OfficeBottomChatBar.vue'
+import PersonalConsoleOverlay from '@/components/office-shell/PersonalConsoleOverlay.vue'
+import UnassignedReceptionCard from '@/components/office-shell/UnassignedReceptionCard.vue'
 import type { OfficeSceneHandle } from '@/components/office3d/OfficeScene'
 // 任务186/187 复核返工 P2-1②：品牌工具全部从**零 three** 的 officeBrandModel 取。
 // 原先从 OfficeBrandRenderer 导入会把 three 拖进本组件的静态依赖图，
@@ -171,6 +198,8 @@ const sceneHost = ref<HTMLElement | null>(null)
 const scene = ref<OfficeSceneHandle | null>(null)
 const ledgerVisible = ref(false)
 const ledgerPresetUser = ref('')
+/** 任务191/A102：个人控制台浮层可见性。 */
+const consoleVisible = ref(false)
 
 /** 协同抽屉：点工位/小人/显示器/2D/列表都落到这两个 ref 上。 */
 const drawerVisible = ref(false)
@@ -242,6 +271,14 @@ const configVisible = ref(false)
 const zones = computed(() => store.snapshot?.zones ?? [])
 const showCampusNav = computed(() => zones.value.length > 0)
 const canOverview = computed(() => authStore.isCompanyAdmin && showCampusNav.value)
+
+/**
+ * 任务191/A102（决策 2 方案 A）：无部门 / 部门停用的隔离态。
+ *
+ * 后端在任务 190 起返回 `scope: "unassigned"`；此时页面里没有任何同事，
+ * 需要渲染「临时接待工位」而不是让人对着一张空场景发呆。
+ */
+const isUnassigned = computed(() => store.scope === 'unassigned')
 
 const campusFloors = computed(() => buildCampusFloors(zones.value))
 
@@ -896,5 +933,24 @@ export default { name: 'OfficeCollaborationView' }
   background: color-mix(in srgb, var(--td-bg-color-page) 82%, transparent);
   font-size: var(--app-text-md);
   color: var(--td-text-color-secondary);
+}
+
+/*
+  任务191/A102：底部对话栏与个人控制台入口。
+  两者都在壳层层级栈的「助手档」（第 4 档），高于 HUD、低于抽屉。
+  位置只是"能用"的程度，留白与质感在任务 195 统一精修。
+*/
+.office-view__chatbar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+}
+
+.office-view__console-trigger {
+  position: absolute;
+  right: var(--app-space-4);
+  bottom: 76px;
+  z-index: var(--office-z-hud, 20);
 }
 </style>

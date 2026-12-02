@@ -8,6 +8,16 @@ export interface SessionSummary {
   title: string;
   created_at: string;
   updated_at: string;
+  /**
+   * 任务191/A102：置顶状态。
+   *
+   * 后端 `SessionListItem` 嵌入 `Session`，已含 `is_pinned` / `pinned_at`
+   * （迁移 `000039_session_user_id_and_pin` 早已建列），且列表接口注释明确
+   * "Response items always include pin state"——**无需新增迁移或端点**。
+   * 这里只补前端类型声明，避免被当成"没有这个字段"。
+   */
+  is_pinned?: boolean;
+  pinned_at?: string | null;
 }
 
 export interface CreateSessionRequest {
@@ -44,12 +54,27 @@ export async function transcribeVoice(
   return postUpload("/api/v1/sessions/transcriptions", form, undefined, { timeout: 120000 });
 }
 
-export async function getSessionsList(page: number, page_size: number, source?: string, kind?: SessionKind) {
+export interface SessionsListOptions {
+  source?: string;
+  kind?: SessionKind;
+  /** 任务191/A102：服务端关键词检索（标题/描述），避免把全量历史拉到前端再过滤。 */
+  keyword?: string;
+}
+
+export async function getSessionsList(
+  page: number,
+  page_size: number,
+  source?: string,
+  kind?: SessionKind,
+  options: SessionsListOptions = {},
+) {
   const params = new URLSearchParams({ page: String(page), page_size: String(page_size) });
   if (source) {
     params.set("source", source);
   }
   if (kind) params.set("kind", kind);
+  const keyword = String(options.keyword ?? '').trim();
+  if (keyword) params.set("keyword", keyword);
   return get(`/api/v1/sessions?${params.toString()}`);
 }
 

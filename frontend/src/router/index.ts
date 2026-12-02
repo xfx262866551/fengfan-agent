@@ -47,7 +47,12 @@ const router = createRouter({
   routes: [
     {
       path: "/",
-      redirect: "/platform/knowledge-bases",
+      // 任务191/A102（决策 1）：全角色登录后默认落在数字办公室。
+      //
+      // 旧入口全部保留为深链（直接访问 /platform/knowledge-bases 等仍可达），
+      // 这里只改"裸根路径"的落点。Lite 版的「恢复上次路径」由守卫处理
+      // （isSafeLiteRestoreTarget），不走这条 redirect。
+      redirect: "/platform/office",
     },
     {
       path: "/login",
@@ -112,7 +117,8 @@ const router = createRouter({
     {
       path: "/platform",
       name: "Platform",
-      redirect: "/platform/knowledge-bases",
+      // 任务191/A102：/platform 裸路径同样落办公室（全角色默认首页）。
+      redirect: "/platform/office",
       component: () => import("../views/platform/index.vue"),
       meta: { requiresInit: true, requiresAuth: true },
       children: [
@@ -413,7 +419,8 @@ router.beforeEach(async (to, from, next) => {
       }
     }
     if (authStore.hasValidTenant) {
-      next('/platform/knowledge-bases')
+      // 任务191/A102：有空间就走默认首页（办公室）。
+      next('/platform/office')
     } else {
       next()
     }
