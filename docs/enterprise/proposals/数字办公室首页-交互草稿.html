@@ -1,0 +1,675 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>数字办公室首页 - 设计草稿</title>
+<style>
+:root{
+  --bg:#0f1420;--panel:#171e2e;--panel2:#1d2639;--line:#2a3550;--text:#e6ecf8;--mute:#8a97b4;
+  --accent:#5b8cff;--ai:#b07bff;--ok:#3ecf8e;--warn:#ffb54a;--bad:#ff6b6b;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;height:100vh;overflow:hidden;display:flex;flex-direction:column}
+button{font:inherit;color:inherit;cursor:pointer}
+.top{display:flex;align-items:center;gap:14px;padding:10px 16px;background:var(--panel);border-bottom:1px solid var(--line)}
+.logo{font-weight:700;letter-spacing:.5px}
+.tag{font-size:12px;color:var(--mute)}
+.seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{background:transparent;border:0;padding:4px 12px;color:var(--mute)}
+.seg button.on{background:var(--accent);color:#fff}
+.spacer{flex:1}
+select,.kbd{background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:4px 10px}
+.kbd{color:var(--mute)}
+.main{flex:1;display:flex;min-height:0;position:relative}
+.stage{flex:1;padding:18px;overflow:auto;position:relative}
+.stage h3{margin:0 0 10px;font-size:13px;color:var(--mute);font-weight:500}
+.zones{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px;padding-bottom:110px}
+.zone{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px}
+.zone .zt{display:flex;justify-content:space-between;margin-bottom:10px}
+.zone .zt b{font-size:14px}
+.seats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.seat{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 6px;text-align:center;cursor:pointer;position:relative;transition:.15s}
+.seat:hover{transform:translateY(-2px);border-color:var(--accent)}
+.seat.me{border-color:var(--ok);box-shadow:0 0 0 1px var(--ok) inset}
+.av{width:42px;height:42px;margin:0 auto 6px;border-radius:50%;display:grid;place-items:center;font-weight:700;background:#27406f}
+.av.ai{border-radius:10px;background:#47307a;color:#e2ccff}
+.seat .nm{font-size:12px}
+.chip{display:inline-block;margin-top:4px;padding:1px 8px;border-radius:99px;font-size:11px;background:#233256;color:#9db7ff}
+.chip.work{background:#1d3b2e;color:var(--ok)}
+.chip.wait{background:#3d3220;color:var(--warn)}
+.chip.off{background:#2a2f3d;color:var(--mute)}
+.hint{position:absolute;top:-8px;right:-6px;background:var(--ok);color:#06251a;font-size:10px;border-radius:99px;padding:0 6px;font-weight:700}
+.badge{position:absolute;top:4px;right:4px;background:var(--bad);color:#fff;border-radius:99px;font-size:10px;padding:0 6px}
+
+/* bottom command bar */
+.dock{position:absolute;left:50%;transform:translateX(-50%);bottom:16px;width:min(720px,calc(100% - 40px));background:rgba(23,30,46,.96);border:1px solid var(--line);border-radius:16px;padding:10px 12px;box-shadow:0 10px 40px #0008;z-index:5}
+.dock .row{display:flex;gap:8px;align-items:center}
+.dock input{flex:1;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:9px 12px;color:var(--text);outline:none}
+.dock input:focus{border-color:var(--accent)}
+.to{background:#27406f;border-radius:99px;padding:3px 10px;font-size:12px;white-space:nowrap}
+.to.ai{background:#47307a}
+.send{background:var(--accent);border:0;border-radius:10px;padding:9px 16px;color:#fff}
+.quick{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+.quick button{background:transparent;border:1px solid var(--line);border-radius:99px;padding:2px 10px;font-size:12px;color:var(--mute)}
+.quick button:hover{color:var(--text);border-color:var(--accent)}
+
+/* right panel (assistant + details) */
+.side{width:0;overflow:hidden;background:var(--panel);border-left:1px solid var(--line);transition:width .25s;display:flex;flex-direction:column}
+.side.open{width:380px}
+.side .sh{display:flex;align-items:center;padding:12px 14px;border-bottom:1px solid var(--line);gap:8px}
+.side .sh b{flex:1}
+.x{background:transparent;border:0;color:var(--mute);font-size:18px}
+.chat{flex:1;overflow:auto;padding:14px;display:flex;flex-direction:column;gap:10px;min-width:380px}
+.msg{max-width:92%;padding:8px 12px;border-radius:12px;font-size:13px;white-space:pre-wrap}
+.msg.u{align-self:flex-end;background:#27406f}
+.msg.a{align-self:flex-start;background:var(--panel2);border:1px solid var(--line)}
+.msg.sys{align-self:center;color:var(--mute);font-size:12px;background:transparent}
+.card{align-self:flex-start;width:92%;background:#1a2237;border:1px solid var(--warn);border-radius:12px;padding:10px 12px;font-size:13px}
+.card.deny{border-color:var(--bad)}
+.card.okc{border-color:var(--ok)}
+.card .k{color:var(--mute);font-size:12px}
+.card .btns{display:flex;gap:8px;margin-top:8px}
+.btn{border:1px solid var(--line);background:var(--panel2);border-radius:8px;padding:4px 12px}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.dng{background:var(--bad);border-color:var(--bad);color:#fff}
+.priv{margin:12px 14px;padding:10px;border:1px dashed var(--line);border-radius:10px;color:var(--mute);font-size:12px}
+.kv{display:grid;grid-template-columns:90px 1fr;gap:6px 10px;padding:12px 14px;font-size:13px;min-width:380px}
+.kv span:nth-child(odd){color:var(--mute)}
+
+/* console overlay */
+.overlay{position:absolute;inset:0;background:#05080fb0;display:none;z-index:20;padding:26px;overflow:auto}
+.overlay.open{display:block}
+.console{max-width:1040px;margin:0 auto;background:var(--panel);border:1px solid var(--line);border-radius:18px;box-shadow:0 20px 60px #000a}
+.ch{display:flex;align-items:center;gap:14px;padding:16px 20px;border-bottom:1px solid var(--line)}
+.ch .av{margin:0;width:48px;height:48px}
+.ch .who b{font-size:16px}
+.ch .who div{color:var(--mute);font-size:12px}
+.meter{margin-left:auto;text-align:right;color:var(--mute);font-size:12px}
+.meter b{display:block;color:var(--text);font-size:18px}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:0}
+.col{padding:16px 20px;min-height:260px}
+.col+.col{border-left:1px solid var(--line)}
+.col h4{margin:0 0 10px;font-size:13px;color:var(--mute);font-weight:500}
+.todo{display:flex;align-items:center;gap:10px;padding:9px 10px;border:1px solid var(--line);background:var(--panel2);border-radius:10px;margin-bottom:8px}
+.todo .t{flex:1;font-size:13px}
+.todo .t small{display:block;color:var(--mute)}
+.lvl{font-size:11px;padding:0 7px;border-radius:99px}
+.lvl.hi{background:#3d2020;color:var(--bad)}
+.lvl.md{background:#3d3220;color:var(--warn)}
+.lvl.lo{background:#233256;color:#9db7ff}
+.mini{font-size:12px;border:1px solid var(--line);background:transparent;border-radius:8px;padding:2px 8px;color:var(--mute)}
+.mini:hover{color:var(--text);border-color:var(--ai)}
+.newchat{display:flex;gap:8px;margin-bottom:10px}
+.newchat input{flex:1;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px 10px;color:var(--text);outline:none}
+.recent{padding:7px 10px;border-radius:8px;cursor:pointer;color:var(--mute);font-size:13px}
+.recent:hover{background:var(--panel2);color:var(--text)}
+.apps{padding:16px 20px;border-top:1px solid var(--line)}
+.apps h4{margin:0 0 10px;font-size:13px;color:var(--mute);font-weight:500}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px}
+.app{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:12px;position:relative;cursor:pointer;transition:.15s}
+.app:hover{border-color:var(--accent);transform:translateY(-2px)}
+.app .ic{font-size:20px}
+.app .n{font-weight:600;margin-top:4px}
+.app .d{font-size:12px;color:var(--mute);min-height:34px}
+.app .ai{position:absolute;right:8px;top:8px}
+.app.lock{opacity:.4;cursor:not-allowed}
+.app.lock:hover{transform:none;border-color:var(--line)}
+.app.lock .ai{display:none}
+.new{position:absolute;left:8px;top:-8px;background:var(--ai);color:#fff;font-size:10px;padding:0 7px;border-radius:99px}
+.foot{padding:10px 20px;border-top:1px solid var(--line);color:var(--mute);font-size:12px;display:flex;justify-content:space-between}
+.toast{position:fixed;left:50%;top:70px;transform:translateX(-50%);background:#222c45;border:1px solid var(--line);padding:8px 16px;border-radius:10px;z-index:99;display:none}
+.modes{display:grid;gap:6px;margin-top:8px}
+.mode{display:flex;gap:8px;align-items:flex-start;padding:7px 9px;border:1px solid var(--line);border-radius:8px;cursor:pointer;background:var(--panel2)}
+.mode.on{border-color:var(--accent);background:#1e2d52}
+.mode small{display:block;color:var(--mute)}
+.mode.soon{opacity:.45;cursor:not-allowed}
+#sideTools{display:none;align-items:center}
+#sideTools.on{display:flex}
+#chatWrap{flex:1;min-height:0;display:flex;flex-direction:column;position:relative}
+.hist{position:absolute;inset:0;background:var(--panel);z-index:3;display:flex;flex-direction:column;min-width:380px}
+.hist .hs{padding:10px 14px;border-bottom:1px solid var(--line)}
+.hist .hs input{width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:7px 10px;color:var(--text);outline:none}
+.hist .hl{flex:1;overflow:auto;padding:6px 8px}
+.hg{font-size:11px;color:var(--mute);padding:10px 8px 4px}
+.hr{display:flex;align-items:center;gap:6px;padding:8px;border-radius:8px;cursor:pointer}
+.hr:hover{background:var(--panel2)}
+.hr.cur{background:#1e2d52}
+.hr .tt{flex:1;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hr .ic2{background:transparent;border:0;color:var(--mute);font-size:13px;padding:0 4px;opacity:.5}
+.hr:hover .ic2{opacity:1}
+.hr .ic2.on{color:var(--warn);opacity:1}
+.hist .hf{padding:8px 14px;border-top:1px solid var(--line);color:var(--mute);font-size:12px}
+.recent{display:flex;gap:6px;align-items:center}
+.recent .tt{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.recent small{color:var(--mute);font-size:11px}
+
+/* ---- 舞台：工具栏、2D 头像、列表 ---- */
+.crumb{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.crumb a{color:var(--accent);cursor:pointer}
+.toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0 12px}
+.toolbar input{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:6px 10px;color:var(--text);outline:none;width:190px}
+.fchip{background:transparent;border:1px solid var(--line);border-radius:99px;padding:2px 10px;font-size:12px;color:var(--mute)}
+.fchip.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.gh{display:flex;gap:8px;align-items:center;cursor:pointer;margin:14px 0 8px;font-size:13px}
+.cgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(72px,1fr));gap:8px}
+.cell{text-align:center;padding:6px 2px;border-radius:10px;cursor:pointer;border:1px solid transparent}
+.cell:hover{background:var(--panel2);border-color:var(--line)}
+.cell.me,.rowm.me{border:1px solid var(--ok)}
+.av2{width:40px;height:40px;margin:0 auto 4px;border-radius:50%;display:grid;place-items:center;font-weight:700;background:#27406f;border:3px solid #4a6fc0}
+.av2.ai{border-radius:10px;background:#47307a;color:#e2ccff}
+.av2.s-work{border-color:var(--ok)}.av2.s-wait{border-color:var(--warn)}.av2.s-off{opacity:.45;border-color:#3a4256}
+.cn{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rowm{display:flex;align-items:center;gap:10px;padding:5px 8px;border-radius:8px;cursor:pointer;border:1px solid transparent}
+.rowm:hover{background:var(--panel2)}
+.rowm .av2{margin:0;width:28px;height:28px;font-size:12px;border-width:2px}
+.rowm b{font-weight:500;min-width:70px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px}
+.tile{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;cursor:pointer}
+.tile:hover{border-color:var(--accent)}
+.mine{font-size:11px;background:var(--ok);color:#06251a;border-radius:99px;padding:0 7px;margin-left:4px}
+.bar{display:flex;height:8px;border-radius:99px;overflow:hidden;background:#222b42;margin:10px 0 6px}
+.bar i{display:block}.bar .w{background:var(--ok)}.bar .p{background:var(--warn)}.bar .l{background:#4a6fc0}.bar .o{background:#3a4256}
+#stageBody{padding-bottom:130px}
+.flash{animation:fl 1.5s}
+@keyframes fl{0%,60%{box-shadow:0 0 0 3px var(--ok)}100%{box-shadow:none}}
+
+/* ---- 3D：CSS 立柱/楼体，等距视角，可旋转缩放 ---- */
+.scene3d{perspective:2200px;height:min(560px,calc(100vh - 330px));min-height:380px;display:grid;place-items:center;overflow:hidden;border:1px solid var(--line);border-radius:14px;background:radial-gradient(ellipse at 50% 30%,#1c2742,#0c111c 70%)}
+.world{display:flex;flex-wrap:wrap;transform-style:preserve-3d;transform:rotateX(58deg) rotateZ(var(--rz,-28deg)) scale(var(--zm,1));transition:transform .35s}
+.world.dept{gap:50px;width:900px;justify-content:center}
+.world.campus{gap:110px 130px;width:620px;justify-content:center}
+.plate{position:relative;padding:44px 20px 20px;background:#1b2540;border:1px solid #33436b;transform-style:preserve-3d}
+.plate.aiplate{background:#241c3d;border-color:#4a3a80}
+.plab{position:absolute;left:12px;top:36px;white-space:nowrap;font-size:13px;transform-origin:left bottom;transform:translateZ(2px) rotateZ(calc(-1*var(--rz,-28deg))) rotateX(-58deg) translateY(-100%);color:#dbe5ff;background:#000a;padding:1px 8px;border-radius:6px}
+.plab small{color:var(--mute);margin-left:6px;font-size:11px}
+.pgrid{display:grid;grid-template-columns:repeat(var(--cols,5),26px);gap:20px;transform-style:preserve-3d}
+.pil,.bld{--w:26px;position:relative;width:var(--w);height:var(--w);transform-style:preserve-3d;cursor:pointer}
+.bld{--w:110px;--h:var(--H)}
+.pil .f,.bld .f{position:absolute;display:block}
+.f.top{left:0;top:0;width:var(--w);height:var(--w);transform:translateZ(var(--h))}
+.f.fr{left:0;top:var(--w);width:var(--w);height:var(--h);transform-origin:top;transform:rotateX(90deg)}
+.f.rt{left:var(--w);top:0;width:var(--h);height:var(--w);transform-origin:left;transform:rotateY(-90deg)}
+.pil .f.top{background:var(--ct)}.pil .f.fr{background:var(--cf)}.pil .f.rt{background:var(--cr)}
+.pil.s-work{--ct:#5df0b0;--cf:#2aa874;--cr:#1d8a5e}
+.pil.s-wait{--ct:#ffd079;--cf:#d99a30;--cr:#b0791f}
+.pil.s-idle{--ct:#86abff;--cf:#4a73d6;--cr:#3a5cb0}
+.pil.s-off{--ct:#667088;--cf:#474f62;--cr:#394051}
+.pil.s-ai{--ct:#c9a5ff;--cf:#8a5be0;--cr:#6f46bd}
+.pil.dim{opacity:.38}
+.pil:hover{filter:brightness(1.3)}
+.pil.me .f.top{box-shadow:0 0 0 3px #fff,0 0 14px 4px var(--ok)}
+.lab{display:none;position:absolute;left:50%;top:50%;white-space:nowrap;pointer-events:none;font-size:12px;z-index:5;background:#000d;padding:1px 6px;border-radius:5px;transform:translateZ(calc(var(--h) + 8px)) rotateZ(calc(-1*var(--rz,-28deg))) rotateX(-58deg) translate(-50%,-100%)}
+.pil:hover .lab,.pil.me .lab,.pil.hit .lab{display:block}
+.lab.melab{background:var(--ok);color:#06251a;font-weight:700}
+.bld .f.top{background:var(--top)}
+.bld .f.fr{background:repeating-linear-gradient(0deg,#0004 0 5px,transparent 5px 14px),#3d4f78}
+.bld .f.rt{background:repeating-linear-gradient(0deg,#0004 0 5px,transparent 5px 14px),#2c3a5c}
+.bld.myb .f.fr{background:repeating-linear-gradient(0deg,#0004 0 5px,transparent 5px 14px),#2f6a56}
+.bld:hover{filter:brightness(1.25)}
+.blab{position:absolute;left:50%;top:50%;text-align:center;white-space:nowrap;background:#000b;padding:2px 10px;border-radius:8px;pointer-events:none;transform:translateZ(calc(var(--h) + 12px)) rotateZ(calc(-1*var(--rz,-28deg))) rotateX(-58deg) translate(-50%,-100%)}
+.blab small{display:block;color:var(--mute);font-size:11px}.blab em{color:var(--warn);font-style:normal}
+</style>
+</head>
+<body>
+
+<div class="top">
+  <span class="logo">数字办公室</span><span class="tag">首页 · 设计草稿（演示用，不连接真实数据）</span>
+  <div class="seg" id="viewSeg"><button class="on" data-m="3d">3D</button><button data-m="2d">2D</button><button data-m="list">列表</button></div>
+  <span class="spacer"></span>
+  <span class="tag">演示身份</span>
+  <select id="roleSel">
+    <option value="0">普通员工 榛仁</option>
+    <option value="1">部门管理员</option>
+    <option value="2" selected>公司管理员</option>
+  </select>
+  <span class="kbd">Ctrl K 搜索功能</span>
+</div>
+
+<div class="main">
+  <div class="stage">
+    <div id="stageHead"></div>
+    <div id="stageBody"></div>
+
+    <div class="dock">
+      <div class="row">
+        <span class="to" id="toChip">发给：通用助手</span>
+        <input id="dockInput" placeholder="直接说你要做什么，例如：帮我建一个知识库。输入 @ 可选择对象">
+        <button class="send" id="dockSend">发送</button>
+      </div>
+      <div class="quick" id="quick"></div>
+    </div>
+  </div>
+
+  <aside class="side" id="side">
+    <div class="sh"><b id="sideTitle">助手</b>
+      <span id="sideTools" style="display:none;gap:6px">
+        <button class="btn pri" id="newSess" title="新建会话">＋ 新会话</button>
+        <button class="btn" id="histBtn" title="会话历史">🕘 历史</button>
+      </span>
+      <button class="x" id="sideClose">×</button></div>
+    <div id="sideBody" style="display:flex;flex-direction:column;flex:1;min-height:0"></div>
+  </aside>
+
+  <div class="overlay" id="overlay">
+    <div class="console">
+      <div class="ch">
+        <div class="av">榛</div>
+        <div class="who"><b>榛仁</b><div id="whoDesc">普通员工 · 研发部 · 在线</div></div>
+        <div class="meter">我本月用量<b>128 次</b></div>
+        <button class="x" id="closeConsole">×</button>
+      </div>
+      <div class="cols">
+        <div class="col">
+          <h4>我的事（待办）</h4>
+          <div id="todos"></div>
+        </div>
+        <div class="col">
+          <h4>对话</h4>
+          <div class="newchat"><input id="ncInput" placeholder="新对话：说出你要做的事，@ 可选对象"><button class="btn pri" id="ncGo">开始</button></div>
+          <div id="recentList"></div>
+          <button class="mini" id="allHist" style="margin-top:6px">全部会话历史 →</button>
+        </div>
+      </div>
+      <div class="apps">
+        <h4>功能（原左侧菜单，名称不变，无权限灰掉）</h4>
+        <div class="grid" id="apps"></div>
+      </div>
+      <div class="foot"><span>每张卡片都可以手动进入，也可以点「让助手做」。两条路走同一套权限和确认。</span><span>Esc 关闭</span></div>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const $=s=>document.querySelector(s);
+let role=2, mode='ask', pending=null;
+
+const ROLE_NAME=['普通员工','部门管理员','公司管理员'];
+/* ---------- 舞台：分层缩放（公司汇总 → 部门 → 个人），按几十到上千人设计 ---------- */
+const ST={idle:['空闲',''],searching:['检索知识库','work'],drafting:['起草中','work'],querying:['查数据','work'],generating:['生成图片','work'],waiting:['等审批','wait'],off:['离线','off']};
+const WORK=['searching','drafting','querying','generating'];
+const cls=st=>WORK.includes(st)?'work':st==='waiting'?'wait':st==='off'?'off':'idle';
+function cnt(ms){const c={work:0,wait:0,idle:0,off:0};ms.forEach(m=>c[cls(m.st)]++);return c;}
+
+/* 演示数据：随机但固定种子，部门人数 12 到 60 */
+function rng(seed){return()=>{seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+const R=rng(7), pick=a=>a[Math.floor(R()*a.length)];
+const SUR='王李张刘陈杨赵黄周吴徐孙胡朱高林何郭马罗梁宋郑谢韩唐冯于董萧程曹袁邓许傅沈曾彭吕苏卢蒋蔡贾丁魏薛叶'.split('');
+const GIV='伟芳娜敏静丽强磊军洋勇艳杰涛明超秀霞平刚桂英华慧建国梅琴玉萍红娟璐宁欣悦曦越岚舟航宇泽轩然琪雪颖思佳俊凯鑫浩晨阳博文昊天'.split('');
+function stat(){const x=R();return x<.34?'idle':x<.50?'searching':x<.60?'drafting':x<.65?'querying':x<.68?'generating':x<.76?'waiting':'off';}
+const DEPTS=[
+ {n:'研发部',teams:[['后端组',12],['前端组',9],['算法组',8],['测试组',7]],ai:['研发助手','代码审阅官','周报自动化','日志分析员','文档生成员','测试用例生成']},
+ {n:'市场部',teams:[['增长组',10],['内容组',8],['品牌组',6]],ai:['出图助手','文案助手','投放日报自动化','舆情监测']},
+ {n:'销售部',teams:[['华东组',15],['华南组',15],['华北组',15]],ai:['线索清洗','报价助手','合同初审','回款提醒自动化','客户画像']},
+ {n:'行政部',teams:[['综合组',7],['采购组',5]],ai:['公文助手','OA 问数助手','会议纪要']},
+ {n:'财务部',teams:[['会计组',5],['预算组',3]],ai:['报销审核','预算看板自动化']}
+];
+DEPTS.forEach(d=>{
+  d.members=[];
+  d.teams.forEach(([t,c])=>{for(let i=0;i<c;i++)d.members.push({n:pick(SUR)+pick(GIV)+(R()<.5?pick(GIV):''),h:1,st:stat(),team:t});});
+  d.ai.forEach(a=>d.members.push({n:a,h:0,st:R()<.25?'waiting':R()<.6?'searching':'idle',team:'数字员工',auto:/自动化/.test(a)}));
+});
+Object.assign(DEPTS[0].members[0],{n:'榛仁',me:1,st:'drafting'});
+const myDept=()=>DEPTS[0];
+
+const S={level:'company',dept:null,q:'',f:'all',type:'all',mode:'3d',rz:-28,zm:1,showOff:false,closed:{},limit:{}};
+function initStage(){
+  Object.assign(S,{q:'',f:'all',type:'all',showOff:false,closed:{},limit:{}});
+  if(role===2){S.level='company';S.dept=null;S.zm=1;}else{S.level='dept';S.dept=myDept();S.zm=1.1;}
+  renderStage();
+}
+const cam=()=>S.mode==='3d'?'<span class="seg"><button data-act="rot:-1" title="向左转">↺</button><button data-act="rot:1" title="向右转">↻</button><button data-act="zm:-1" title="缩小">－</button><button data-act="zm:1" title="放大">＋</button></span>':'';
+const scopedMembers=d=>role===0?d.members.filter(m=>m.me||!m.h):d.members;
+const avHtml=m=>`<div class="av2 ${m.h?'':'ai'} s-${cls(m.st)}">${m.h?m.n[0]:'AI'}</div>`;
+
+function renderStage(){
+  const h=$('#stageHead');
+  if(S.level==='company'){
+    const hs=DEPTS.reduce((a,d)=>a+d.members.filter(m=>m.h).length,0), as=DEPTS.reduce((a,d)=>a+d.members.filter(m=>!m.h).length,0);
+    h.innerHTML=`<div class="crumb"><b>公司</b><span class="tag">${DEPTS.length} 个部门 · ${hs} 真人 · ${as} 数字员工</span></div>
+      <div class="toolbar"><input id="sq" placeholder="全公司搜索姓名…" value="${S.q}">${cam()}<span class="tag">公司层只看各部门汇总；点进部门才加载个人明细，几百上千人也不会一屏塞满。</span></div>`;
+  }else{
+    const d=S.dept, ms=scopedMembers(d), c=cnt(ms), hs=ms.filter(m=>m.h).length;
+    const chip=(k,t,n)=>`<button class="fchip ${S.f===k?'on':''}" data-act="f:${k}">${t}${n===null?'':' '+n}</button>`;
+    const seg=(a,k,t)=>`<button class="${S[a==='t'?'type':'view']===k?'on':''}" data-act="${a}:${k}">${t}</button>`;
+    h.innerHTML=`<div class="crumb">${role===2?'<a data-act="co">公司</a> › ':''}<b>${d.n}</b>
+      <span class="tag">${hs} 真人 · ${ms.length-hs} 数字员工${role===0?'（员工视野：仅自己与本部门数字员工，是否放开同事待定）':''}</span>
+      <span class="spacer"></span>${d===myDept()?'<button class="btn" data-act="me">回到我的工位</button>':''}</div>
+      <div class="toolbar"><input id="sq" placeholder="搜索姓名…" value="${S.q}">
+        ${chip('all','全部',null)}${chip('work','工作中',c.work)}${chip('wait','等审批',c.wait)}${chip('idle','空闲',c.idle)}${chip('off','离线',c.off)}
+        <span class="seg">${seg('t','all','全部')}${seg('t','h','真人')}${seg('t','a','数字员工')}</span>
+        ${cam()}
+        ${S.f==='all'?`<button class="btn" data-act="off">${S.showOff?'隐藏离线':'显示离线'}</button>`:''}</div>`;
+  }
+  renderBody();
+}
+
+function applyCam(){const b=$('#stageBody');b.style.setProperty('--rz',S.rz+'deg');b.style.setProperty('--zm',S.zm);}
+const HGT=m=>m.h?({work:30,wait:24,idle:16,off:6}[cls(m.st)]):(cls(m.st)==='wait'?24:26);
+function pilHtml(m,i,dn,on){
+  const c=cls(m.st), k=m.h?c:(c==='wait'?'wait':'ai'), h=on?HGT(m):6;
+  const t=m.n;
+  return `<div class="pil s-${k} ${on?'':'dim'} ${m.me?'me':''} ${S.q&&on?'hit':''}" data-act="pick:${dn}:${i}" title="${m.n} · ${ST[m.st][0]}" style="--h:${h}px"><i class="f top"></i><i class="f fr"></i><i class="f rt"></i><span class="lab ${m.me?'melab':''}">${m.me?'我 ':''}${t}</span></div>`;
+}
+function floor3d(d,items,pass){
+  const groups=['数字员工',...d.teams.map(t=>t[0])]; let plates='';
+  groups.forEach(g=>{
+    const all=items.filter(([m])=>m.team===g); if(!all.length)return;
+    const c=cnt(all.map(x=>x[0])), cols=Math.min(6,Math.max(3,Math.ceil(Math.sqrt(all.length*1.4))));
+    plates+=`<div class="plate ${g==='数字员工'?'aiplate':''}"><span class="plab">${g} · ${all.length} <small>工作中 ${c.work} · 等审批 ${c.wait}</small></span><div class="pgrid" style="--cols:${cols}">${all.map(([m,i])=>pilHtml(m,i,d.n,pass(m))).join('')}</div></div>`;
+  });
+  return `<div class="scene3d"><div class="world dept">${plates}</div></div><div class="tag" style="margin-top:8px">立柱越高越忙：绿=工作中，黄=等审批，蓝=空闲，灰=离线；紫色方块是数字员工。搜索或筛选时，符合条件的亮起并显示姓名，其余压暗。悬停看姓名，点击打开侧栏。低配设备和手机会自动降级为 2D 或列表。</div>`;
+}
+function campus3d(){
+  return '<div class="scene3d"><div class="world campus">'+DEPTS.map(d=>{
+    const c=cnt(d.members), n=d.members.length, H=24+n*1.1, ai=d.members.filter(m=>!m.h).length;
+    const a=c.work/n*100, b2=a+c.wait/n*100, c2=b2+c.idle/n*100;
+    const grad=`linear-gradient(90deg,#3ecf8e 0 ${a}%,#ffb54a ${a}% ${b2}%,#5b8cff ${b2}% ${c2}%,#4a5368 ${c2}% 100%)`;
+    return `<div class="bld ${d===myDept()?'myb':''}" data-act="tile:${d.n}" style="--H:${H}px;--top:${grad}"><i class="f top"></i><i class="f fr"></i><i class="f rt"></i>
+      <span class="blab"><b>${d.n}</b><small>${n-ai} 真人 · ${ai} AI${c.wait?` · <em>${c.wait} 待审</em>`:''}</small></span></div>`;}).join('')+'</div></div>'+
+    '<div class="tag" style="margin-top:8px">每栋楼高度代表部门规模，楼顶颜色条是状态占比（绿工作中 / 黄等审批 / 蓝空闲 / 灰离线）。点击一栋楼进入该部门的楼层。</div>';
+}
+
+function renderBody(){
+  const b=$('#stageBody');
+  if(S.level==='company'){
+    if(S.q){
+      const res=[];DEPTS.forEach(d=>d.members.forEach((m,i)=>{if(m.n.includes(S.q))res.push([d,m,i]);}));
+      b.innerHTML=`<div class="tag" style="margin-bottom:8px">找到 ${res.length} 个${res.length>30?'，仅显示前 30 个，请继续输入缩小范围':''}</div>`+
+        res.slice(0,30).map(([d,m,i])=>`<div class="rowm" data-act="pick:${d.n}:${i}">${avHtml(m)}<b>${m.n}</b><span class="tag">${d.n} · ${m.team}</span><span class="chip ${ST[m.st][1]}">${ST[m.st][0]}</span></div>`).join('');
+      return;
+    }
+    if(S.mode==='3d'){ b.innerHTML=campus3d(); applyCam(); return; }
+    if(S.mode==='list'){
+      b.innerHTML=DEPTS.map(d=>{const c=cnt(d.members);return `<div class="rowm" data-act="tile:${d.n}"><b style="width:90px">${d.n}</b><span class="tag" style="flex:1">${d.members.length} 人 · 工作中 ${c.work} · 等审批 ${c.wait} · 空闲 ${c.idle} · 离线 ${c.off}</span></div>`;}).join('');
+      return;
+    }
+    b.innerHTML='<div class="tiles">'+DEPTS.map(d=>{
+      const c=cnt(d.members), n=d.members.length, p=k=>(c[k]/n*100).toFixed(1)+'%', ai=d.members.filter(m=>!m.h).length;
+      return `<div class="tile" data-act="tile:${d.n}">${c.wait?`<span class="badge">${c.wait}</span>`:''}
+        <div><b>${d.n}</b>${d===myDept()?' <span class="mine">我的部门</span>':''}</div>
+        <div class="tag">${n-ai} 真人 · ${ai} 数字员工</div>
+        <div class="bar"><i class="w" style="width:${p('work')}"></i><i class="p" style="width:${p('wait')}"></i><i class="l" style="width:${p('idle')}"></i><i class="o" style="width:${p('off')}"></i></div>
+        <div class="tag">工作中 ${c.work} · 等审批 ${c.wait} · 空闲 ${c.idle} · 离线 ${c.off}</div></div>`;}).join('')+'</div>';
+    return;
+  }
+  const d=S.dept, items=scopedMembers(d).map(m=>[m,d.members.indexOf(m)]);
+  const typeOk=m=>S.type==='all'||(S.type==='h'?m.h:!m.h);
+  const pass=m=>(!S.q||m.n.includes(S.q))&&typeOk(m)&&(S.f==='all'?(S.showOff||S.q||cls(m.st)!=='off'):cls(m.st)===S.f);
+  const hiddenOff=(S.f==='all'&&!S.showOff&&!S.q)?items.filter(([m])=>cls(m.st)==='off'&&typeOk(m)).length:0;
+  const groups=['数字员工',...d.teams.map(t=>t[0])];
+  if(S.mode==='3d'){ b.innerHTML=floor3d(d,items,m=>pass(m)); applyCam(); return; }
+  let html='', shown=0;
+  groups.forEach(g=>{
+    const all=items.filter(([m])=>m.team===g); if(!all.length)return;
+    const list=all.filter(([m])=>pass(m)); if(!list.length)return;
+    const c=cnt(all.map(x=>x[0])), closed=S.closed[g], lim=S.limit[g]||24, vis=list.slice(0,lim), more=list.length-vis.length;
+    shown+=list.length;
+    html+=`<div class="gh" data-act="grp:${g}"><span>${closed?'▸':'▾'}</span><b>${g}</b><span class="tag">${all.length} · 工作中 ${c.work} · 等审批 ${c.wait}</span></div>`;
+    if(closed)return;
+    html+=S.mode!=='list'
+      ?'<div class="cgrid">'+vis.map(([m,i])=>`<div class="cell ${m.me?'me':''}" data-act="pick:${d.n}:${i}" title="${m.n} · ${ST[m.st][0]}">${avHtml(m)}<div class="cn">${m.n}</div></div>`).join('')+'</div>'
+      :vis.map(([m,i])=>`<div class="rowm ${m.me?'me':''}" data-act="pick:${d.n}:${i}">${avHtml(m)}<b>${m.n}</b><span class="tag">${m.h?'真人':'数字员工'}</span><span class="chip ${ST[m.st][1]}">${ST[m.st][0]}</span></div>`).join('');
+    if(more>0)html+=`<button class="mini" data-act="more:${g}" style="margin-top:6px">展开剩余 ${more} 个</button>`;
+  });
+  if(!shown)html='<div class="tag" style="padding:20px 0">没有符合条件的人。试试清空搜索或切换筛选。</div>';
+  if(hiddenOff>0)html+=`<div class="tag" style="margin-top:14px">另有 ${hiddenOff} 人离线，已默认折叠。<a data-act="off">显示离线</a></div>`;
+  b.innerHTML=html;
+}
+
+$('#stageHead').onclick=e=>{
+  const el=e.target.closest('[data-act]'); if(!el)return; const [a,v]=el.dataset.act.split(':');
+  if(a==='co'){S.level='company';S.dept=null;S.q='';S.zm=1;}
+  else if(a==='me'){
+    Object.assign(S,{f:'all',type:'all',q:'',closed:{}}); renderStage();
+    const c=document.querySelector('.cell.me,.rowm.me');
+    if(c){c.scrollIntoView({block:'center',behavior:'smooth'});c.classList.add('flash');setTimeout(()=>c.classList.remove('flash'),1500);}
+    return;
+  }
+  else if(a==='f')S.f=v; else if(a==='t')S.type=v; else if(a==='off')S.showOff=!S.showOff;
+  else if(a==='rot'){S.rz+=(+v)*15;applyCam();return;}
+  else if(a==='zm'){S.zm=Math.max(.45,Math.min(1.6,S.zm+(+v)*.1));applyCam();return;}
+  renderStage();
+};
+$('#stageHead').oninput=e=>{ if(e.target.id==='sq'){S.q=e.target.value;renderBody();} };
+$('#stageBody').onclick=e=>{
+  const el=e.target.closest('[data-act]'); if(!el)return; const p=el.dataset.act.split(':'), a=p[0];
+  if(a==='tile'){Object.assign(S,{level:'dept',dept:DEPTS.find(d=>d.n===p[1]),q:'',f:'all',type:'all',showOff:false,closed:{},limit:{},zm:1.1});renderStage();}
+  else if(a==='grp'){S.closed[p[1]]=!S.closed[p[1]];renderBody();}
+  else if(a==='more'){S.limit[p[1]]=999;renderBody();}
+  else if(a==='off'){S.showOff=true;renderStage();}
+  else if(a==='pick'){const d=DEPTS.find(x=>x.n===p[1]),m=d.members[+p[2]];m.me?openConsole():openMember({n:d.n},m);}
+};
+
+/* ---------- apps (原菜单名称) ---------- */
+const APPS=[
+ {n:'知识库',ic:'📚',d:'上传、解析、FAQ、Wiki',min:0},
+ {n:'产出物',ic:'🗂️',d:'对话生成的文件与图片',min:0},
+ {n:'智能体',ic:'🤖',d:'我的 agent 与共享 agent',min:0},
+ {n:'自动化',ic:'⏱️',d:'定时任务与授权',min:1},
+ {n:'工具箱',ic:'🧰',d:'技能、MCP、浏览器插件',min:1},
+ {n:'数据中台',ic:'🗄️',d:'外部数据源、OA/ERP 问数',min:2},
+ {n:'文档工作流',ic:'📝',d:'起草、提审、审批、发布',min:0},
+ {n:'我的协同与批示',ic:'📨',d:'收到的指令与回复',min:0},
+ {n:'运营',ic:'📊',d:'用量、榜单、预算',min:1},
+ {n:'知识质量治理',ic:'🧪',d:'点踩队列、零命中',min:2},
+ {n:'平台健康体检',ic:'🩺',d:'组件健康与延迟',min:2},
+ {n:'组织',ic:'🏢',d:'空间、成员、借调',min:2},
+ {n:'系统设置',ic:'⚙️',d:'个人与空间设置',min:0},
+ {n:'本地项目',ic:'📁',d:'授权本地文件夹，增删查改',min:0,isNew:1}
+];
+const NEEDS=['任意账号','部门管理员及以上','公司管理员'];
+
+function renderApps(){
+  $('#apps').innerHTML=APPS.map((a,i)=>{
+    const lock=role<a.min;
+    return `<div class="app ${lock?'lock':''}" data-i="${i}" title="${lock?'需要：'+NEEDS[a.min]:''}">
+      ${a.isNew?'<span class="new">新</span>':''}
+      <button class="mini ai" data-ai="${i}">让助手做</button>
+      <div class="ic">${a.ic}</div><div class="n">${a.n}${lock?' 🔒':''}</div>
+      <div class="d">${lock?'需要：'+NEEDS[a.min]:a.d}</div></div>`;}).join('');
+  document.querySelectorAll('.app').forEach(el=>el.onclick=e=>{
+    const a=APPS[+el.dataset.i];
+    if(e.target.dataset.ai!==undefined){ closeConsole(); askAssistant(`我想用「${a.n}」`, a, true); return;}
+    if(role<a.min){toast(`没有权限：${a.n} 需要${NEEDS[a.min]}`);return;}
+    if(a.n==='本地项目'){closeConsole();openProject();return;}
+    toast(`手动进入「${a.n}」：轻量内容在右侧面板打开，重型页面全屏并把办公室缩成小窗`);
+  });
+}
+
+/* ---------- todos ---------- */
+function renderTodos(){
+  const t=[
+   {lv:'hi',t:'批示：请今天内补充采购制度',s:'来自 公司管理员 · 未读',a:'回复'},
+   {lv:'md',t:'确认：研发助手想整理项目文件夹',s:'agent 操作 · 等你确认',a:'去确认'},
+   {lv:'lo',t:'通知：知识库「产品手册」解析完成',s:'10 分钟前',a:'查看'}];
+  if(role>=1){t.unshift({lv:'hi',t:'审批：公文「Q4 采购方案」待审',s:'文档工作流 · 苏悦提交',a:'审批'});
+             t.push({lv:'md',t:'授权：周报自动化申请读取知识库',s:'自动化授权',a:'处理'});}
+  $('#todos').innerHTML=t.map(x=>`<div class="todo"><span class="lvl ${x.lv}">${{hi:'紧急',md:'待处理',lo:'提醒'}[x.lv]}</span>
+    <div class="t">${x.t}<small>${x.s}</small></div>
+    <button class="btn" data-a="${x.a}">${x.a}</button><button class="mini" data-h="${x.t}">让助手处理</button></div>`).join('');
+  document.querySelectorAll('#todos .btn').forEach(b=>b.onclick=()=>toast('手动处理：在右侧面板里完成这一条'));
+  document.querySelectorAll('#todos .mini').forEach(b=>b.onclick=()=>{closeConsole();askAssistant('帮我处理：'+b.dataset.h,undefined,true);});
+}
+
+/* ---------- side panel ---------- */
+function openSide(title,html){ $('#sideTools').classList.remove('on'); $('#sideTitle').textContent=title; $('#sideBody').innerHTML=html; $('#side').classList.add('open'); }
+$('#sideClose').onclick=()=>$('#side').classList.remove('open');
+
+function openMember(z,s){
+  const ai=!s.h;
+  openSide(s.n+(ai?'（数字员工）':''),`
+   <div class="kv"><span>部门</span><span>${z.n}</span><span>类型</span><span>${ai?'数字员工':'真人员工'}</span>
+   <span>当前状态</span><span>${ST[s.st][0]}</span><span>主题标签</span><span>${ai?'周报 / 资料检索':'采购合同'}</span>
+   <span>今日产出</span><span>检索 6 次 · 起草 2 份</span></div>
+   <div class="priv">🔒 办公室大屏只显示白名单信息：状态、粗粒度主题标签、数量统计、待办数量。<br>对话内容、回答正文、文件夹路径和文件名，这里永远看不到。</div>
+   <div style="padding:0 14px"><button class="btn pri" id="dirBtn">${ai?'给他下指令':'发批示'}</button></div>
+   <div class="priv" id="dirNote" style="display:none"></div>`);
+  $('#dirBtn').onclick=()=>{
+    const n=$('#dirNote'); n.style.display='block';
+    n.innerHTML=ai?'你给数字员工发的指令会先<b>挂起</b>，由你本人在线确认后才开始执行；离线则一直挂着，不会偷偷执行。<br>办公室大屏上其他人只会看到「'+s.n+' 起草中」。':'批示发出后只有对方能看到内容，办公室只记录「有 1 条待处理批示」。';
+  };
+}
+
+function openProject(){
+  openSide('本地项目',`
+   <div style="padding:12px 14px;font-size:13px">授权一个本地文件夹，让助手对它增删查改。不授权也能正常使用助手。
+   <div class="priv" style="margin:10px 0">仅支持 Chrome / Edge。页面不在线时，文件操作会直接提示「发起人不在线」，不会执行。路径与文件名不会出现在办公室。</div>
+   <button class="btn pri" id="pick">选择文件夹…</button>
+   <div id="pm" style="display:none">
+    <div style="margin:12px 0 4px;color:#8a97b4">授权档位</div>
+    <div class="modes" id="modes"></div>
+    <div class="priv" style="margin:10px 0">删除文件：无论哪一档，都需要你再确认一次。</div></div></div>`);
+  $('#pick').onclick=()=>{ $('#pm').style.display='block'; $('#pick').textContent='已授权：D:\\项目\\采购制度（演示）'; drawModes(); };
+}
+function drawModes(){
+  const M=[['plan','计划模式','先出计划，再动手（后续版本）',1],['ask','变更前确认','改文件前先问我',0],['auto','自主模式','有风险时才问',0],['full','完全访问','减少确认次数；删除仍需二次确认',0]];
+  $('#modes').innerHTML=M.map(m=>`<div class="mode ${mode===m[0]?'on':''} ${m[3]?'soon':''}" data-m="${m[0]}"><span>${mode===m[0]?'●':'○'}</span><div><b>${m[1]}</b><small>${m[2]}</small></div></div>`).join('');
+  document.querySelectorAll('.mode').forEach(el=>el.onclick=()=>{ if(el.classList.contains('soon'))return toast('计划模式后续再加'); mode=el.dataset.m; drawModes(); });
+}
+
+/* ---------- assistant ---------- */
+/* ---- 会话：每个会话自带一个 DOM 容器，切换时整体换入，按钮状态不丢 ---- */
+const sessions=[
+ {id:1,title:'采购合同审阅',when:'昨天',pinned:true,seed:[['u','帮我审阅这份采购合同的风险条款'],['a','我检索了「合同模板库」，发现 3 处风险：付款周期过长、违约责任不对等、缺少保密条款。需要我起草修改建议吗？']]},
+ {id:2,title:'周报草稿',when:'昨天',seed:[['u','按本周工作整理一份周报'],['a','已起草周报，共 5 条进展、2 条风险，已存入产出物。']]},
+ {id:3,title:'知识库整理',when:'周一',seed:[['u','把产品手册里重复的 FAQ 合并一下'],['a','找到 4 组重复 FAQ，已列出合并方案，你确认后我再执行。']]},
+ {id:4,title:'Q3 采购数据问数',when:'更早',seed:[['u','Q3 各部门采购金额排名'],['a','已通过数据中台只读查询：研发部 > 市场部 > 行政部。']]}
+];
+let cur=null, nextId=10;
+function addTo(c,cls,html){ const d=document.createElement('div'); d.className=cls; d.innerHTML=html; c.appendChild(d); c.scrollTop=c.scrollHeight; return d; }
+function mkEl(s){ if(s.el) return s.el; const d=document.createElement('div'); d.className='chat'; s.el=d;
+  (s.seed||[]).forEach(m=>addTo(d,m[0]==='u'?'msg u':'msg a',m[1])); return d; }
+function newSession(){
+  const s={id:nextId++,title:'新会话',when:'今天',seed:[]}; sessions.unshift(s); cur=s; mkEl(s);
+  addTo(s.el,'msg a','你好，想做什么？直接说，我会按你当前账号的权限去办；办不了的会告诉你原因。也可以点底部的演示。');
+  return s;
+}
+function mountAssistant(){
+  $('#side').classList.add('open'); $('#sideTools').classList.add('on');
+  $('#sideTitle').textContent=cur.title;
+  $('#sideBody').innerHTML='<div id="chatWrap"></div>';
+  const el=mkEl(cur); $('#chatWrap').appendChild(el); el.scrollTop=el.scrollHeight;
+}
+function ensureChat(){ if(!cur) newSession(); mountAssistant(); }
+function openSession(id){ const s=sessions.find(x=>x.id===id); if(!s)return; cur=s; mountAssistant(); }
+function push(cls,html){
+  if(cls==='msg u' && cur.title==='新会话'){ cur.title=html.replace(/<[^>]+>/g,'').slice(0,14); $('#sideTitle').textContent=cur.title; }
+  const d=addTo(cur.el,cls,html); return d;
+}
+
+/* ---- 历史抽屉 ---- */
+const ORDER=['置顶','今天','昨天','周一','更早'];
+function toggleHist(force){
+  const w=$('#chatWrap'); if(!w)return;
+  const ex=$('#hist'); if(ex){ ex.remove(); if(!force) return; }
+  const h=document.createElement('div'); h.className='hist'; h.id='hist';
+  h.innerHTML='<div class="hs"><input id="hq" placeholder="搜索会话标题…"></div><div class="hl" id="hl"></div><div class="hf">置顶、删除都只影响你自己的会话列表。会话内容不会出现在办公室大屏。</div>';
+  w.appendChild(h); drawHist(''); $('#hq').oninput=e=>drawHist(e.target.value); $('#hq').focus();
+}
+function drawHist(q){
+  const list=sessions.filter(s=>s.title.includes(q));
+  const g={}; list.forEach(s=>{ const k=s.pinned?'置顶':s.when; (g[k]=g[k]||[]).push(s); });
+  const keys=ORDER.filter(k=>g[k]);
+  $('#hl').innerHTML=keys.length?keys.map(k=>`<div class="hg">${k}</div>`+g[k].map(s=>`
+    <div class="hr ${cur&&cur.id===s.id?'cur':''}" data-id="${s.id}"><span class="tt">${s.title}</span>
+      <button class="ic2 ${s.pinned?'on':''}" data-pin="${s.id}" title="置顶">★</button>
+      <button class="ic2" data-del="${s.id}" title="删除">🗑</button></div>`).join('')).join(''):'<div class="hg">没有匹配的会话</div>';
+  document.querySelectorAll('#hl .hr').forEach(r=>r.onclick=e=>{
+    const id=+r.dataset.id;
+    if(e.target.dataset.pin){ const s=sessions.find(x=>x.id===id); s.pinned=!s.pinned; drawHist($('#hq').value); return; }
+    if(e.target.dataset.del){
+      if(e.target.dataset.sure){ delSession(id); return; }
+      e.target.dataset.sure=1; e.target.textContent='确认删除?'; e.target.style.opacity=1; e.target.style.color='#ff6b6b'; return; }
+    openSession(id);
+  });
+}
+function delSession(id){
+  const i=sessions.findIndex(x=>x.id===id); if(i<0)return; sessions.splice(i,1);
+  if(cur&&cur.id===id){ cur=sessions[0]||null; if(!cur) newSession(); mountAssistant(); toggleHist(true); }
+  else drawHist($('#hq')?$('#hq').value:'');
+  toast('会话已删除');
+}
+function renderRecent(){
+  const top=[...sessions].sort((a,b)=>(b.pinned?1:0)-(a.pinned?1:0)).slice(0,4);
+  $('#recentList').innerHTML=top.map(s=>`<div class="recent" data-id="${s.id}"><span class="tt">${s.pinned?'★ ':''}${s.title}</span><small>${s.when}</small></div>`).join('');
+  document.querySelectorAll('#recentList .recent').forEach(r=>r.onclick=()=>{ closeConsole(); openSession(+r.dataset.id); });
+}
+
+function askAssistant(text,app,fresh){
+  if(fresh||!cur) newSession();
+  ensureChat();
+  push('msg u',text);
+  const t=text.toLowerCase();
+  setTimeout(()=>{
+    const k=app?'':text;
+    if(/审批|通过/.test(k) && role<1){
+      push('card deny',`<b>已拒绝</b><div class="k">操作：document_workflow.approve</div>你当前的角色是「${ROLE_NAME[role]}」，没有审批公文的权限。助手的权限和你完全一致，不会越权。<div class="btns"><button class="btn" onclick="toast('已通知部门管理员')">请管理员审批</button></div>`);
+    }else if(/删除|清理|重复/.test(k)){
+      projectDelete();
+    }else if(/整理|项目|文件夹/.test(k)){
+      projectFlow();
+    }else if(/知识库/.test(k)){
+      createKB();
+    }else if(app){
+      push('msg a',`好的，我可以直接帮你完成「${app.n}」里的事。你想做什么？也可以点下面的按钮手动进入。`);
+      push('card okc',`<b>手动进入</b> <div class="k">和对话是同一套权限</div><div class="btns"><button class="btn pri" onclick="toast('已在右侧面板打开：${app.n}')">打开 ${app.n}</button></div>`);
+    }else if(/处理|批示|回复/.test(k)){
+      push('msg a','这条批示要求补充采购制度。我先起草一版回复，你确认后再发出。');
+      push('card',`<b>草稿回复</b><div class="k">replyDirective（写操作）</div>「已收到，采购制度初稿今天 18:00 前补充到知识库。」<div class="btns"><button class="btn pri" onclick="doneCard(this,'已发送回复')">确认发送</button><button class="btn" onclick="doneCard(this,'已取消')">取消</button></div>`);
+    }else{
+      push('msg a','我理解你的意思了。试试下面的演示：「帮我建一个叫采购制度的知识库」「整理项目文件夹」「帮我审批 Q4 采购方案」「删除项目里的重复文件」。');
+    }
+  },350);
+}
+function doneCard(btn,msg){ const c=btn.closest('.card'); c.classList.add('okc'); c.querySelector('.btns').innerHTML='<span class="k">'+msg+'</span>'; }
+
+function createKB(){
+  push('msg a','我会调用「知识库 - 创建」。这是写操作，需要你确认：');
+  push('card',`<b>创建知识库</b><div class="k">knowledge_base.create · 风险：写入</div>名称：采购制度<br>类型：文档<div class="btns"><button class="btn pri" onclick="doneCard(this,'已创建，可在知识库里手动继续编辑')">确认创建</button><button class="btn" onclick="doneCard(this,'已取消')">取消</button></div>`);
+}
+function projectFlow(){
+  push('msg a','已读取你授权的文件夹。我扫描到 3 个重复文件，计划如下：');
+  push('card',`<b>文件操作计划</b><div class="k">当前档位：${{ask:'变更前确认',auto:'自主模式',full:'完全访问'}[mode]}</div>
+   • 合并 2 个重复的「采购清单」<br>• 重命名 1 个文件<br>• 不会删除任何文件<div class="btns"><button class="btn pri" onclick="doneCard(this,'${mode==='ask'?'你确认后已执行':'已按档位执行'}')">${mode==='ask'?'逐项确认并执行':'执行'}</button><button class="btn" onclick="doneCard(this,'已取消')">取消</button></div>`);
+}
+function projectDelete(){
+  push('msg a','删除文件无论哪一档都要二次确认。第一次：');
+  const d=push('card',`<b>删除 3 个文件</b><div class="k">风险：破坏性 · 第 1 / 2 次确认</div>采购清单(1).xlsx、采购清单(2).xlsx、旧版.docx<div class="btns"><button class="btn dng" id="d1">下一步</button><button class="btn" onclick="doneCard(this,'已取消')">取消</button></div>`);
+  d.querySelector('#d1').onclick=()=>{
+    d.querySelector('.k').textContent='风险：破坏性 · 第 2 / 2 次确认';
+    d.querySelector('.btns').innerHTML='<span class="k">此操作无法撤销，确认彻底删除？</span><button class="btn dng" id="d2">确认删除</button><button class="btn" onclick="doneCard(this,\'已取消\')">取消</button>';
+    d.querySelector('#d2').onclick=()=>doneCard(d.querySelector('#d2'),'已删除 3 个文件（办公室不显示文件名）');
+  };
+}
+
+/* ---------- dock / console wiring ---------- */
+const QUICK=['帮我建一个叫采购制度的知识库','整理项目文件夹','帮我审批 Q4 采购方案','删除项目里的重复文件'];
+$('#quick').innerHTML=QUICK.map(q=>`<button>${q}</button>`).join('');
+document.querySelectorAll('#quick button').forEach(b=>b.onclick=()=>askAssistant(b.textContent));
+function send(inp,fresh){ const v=inp.value.trim(); if(!v)return; inp.value=''; closeConsole(); askAssistant(v,undefined,fresh); }
+$('#dockSend').onclick=()=>send($('#dockInput'));
+$('#dockInput').onkeydown=e=>{ if(e.key==='Enter')send(e.target);
+  if(e.key==='@'){ $('#toChip').textContent='发给：@ 选择对象（通用助手 / 研发助手 / 林舟）'; } };
+$('#dockInput').oninput=e=>{ if(!e.target.value.includes('@')) $('#toChip').textContent='发给：通用助手'; };
+$('#ncGo').onclick=()=>send($('#ncInput'),true);
+$('#allHist').onclick=()=>{ closeConsole(); ensureChat(); toggleHist(true); };
+$('#newSess').onclick=()=>{ newSession(); mountAssistant(); toast('已新建会话，上一个会话保存在历史里'); };
+$('#histBtn').onclick=()=>toggleHist();
+
+function openConsole(){ renderTodos(); renderApps(); renderRecent(); $('#whoDesc').textContent=ROLE_NAME[role]+' · 研发部 · 在线'; $('#overlay').classList.add('open'); }
+function closeConsole(){ $('#overlay').classList.remove('open'); }
+$('#closeConsole').onclick=closeConsole;
+$('#overlay').onclick=e=>{ if(e.target.id==='overlay')closeConsole(); };
+document.addEventListener('keydown',e=>{ if(e.key==='Escape')closeConsole(); });
+$('#roleSel').onchange=e=>{ role=+e.target.value; initStage(); toast('已切换为：'+ROLE_NAME[role]+'，控制台的待办和灰调随之变化'); };
+document.querySelectorAll('#viewSeg button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('#viewSeg button').forEach(x=>x.classList.remove('on')); b.classList.add('on');
+  S.mode=b.dataset.m; renderStage(); });
+
+function toast(m){ const t=$('#toast'); t.textContent=m; t.style.display='block'; clearTimeout(t._h); t._h=setTimeout(()=>t.style.display='none',2600); }
+initStage();
+</script>
+</body>
+</html>
