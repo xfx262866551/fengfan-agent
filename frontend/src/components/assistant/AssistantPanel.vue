@@ -654,11 +654,13 @@ async function exportSession(session: SessionHistoryItem, format: 'md' | 'json')
 /**
  * 加载历史列表。
  *
- * 任务191/A102 复核返工（P1-1）两处修正：
- *  1. **`keyword` 传给后端**（`getSessionsList` 的第五个参数），不再只过滤
- *     本地已加载的 20 条——大历史下本地过滤会"搜不到明明存在的会话"；
- *  2. **不再固定 kind='assistant'**：与控制台、/platform/chat 统一口径，
- *     否则控制台展示的普通会话在面板里永远打不开（P1-1 的根因）。
+ * 任务191/A102 定点返工（P1-A）：**kind 必须传 `'all'`**。
+ *
+ * `startConversation` 用 `kind:'assistant'` 建会话，而后端在不带 kind 时按
+ * `s.kind = ''` 过滤——于是面板自己新建的会话在它自己的历史里凭空消失
+ * （个人控制台同理）。`'all'` 让后端返回"本人的 '' + 'assistant'"一条
+ * 时间线，并保留置顶优先（is_pinned DESC, pinned_at DESC, updated_at DESC）。
+ * `keyword` 同时下发后端，避免只过滤本地已加载的 20 条。
  */
 async function loadHistory(reset = false, keyword?: string) {
   if (historyLoading.value && !reset) return
@@ -674,7 +676,7 @@ async function loadHistory(reset = false, keyword?: string) {
   historyError.value = false
   try {
     const res: any = await getSessionsList(
-      historyPage.value + 1, 20, undefined, undefined, { keyword: activeKeyword },
+      historyPage.value + 1, 20, undefined, 'all', { keyword: activeKeyword },
     )
     if (generation !== historyGeneration || owner !== conversationOwner.value) return
     if (!res?.success) throw new Error('session list failed')

@@ -2456,6 +2456,27 @@ func (s *agentService) resolveAssistantPageContext(
 	if page.SessionID != "" && page.MessageID != "" && s.messageService != nil {
 		info.Message = s.pageContextMessage(ctx, page.SessionID, page.MessageID)
 	}
+	// 任务191/A102 定点返工（P1-B）：办公室白名单视图。
+	//
+	// 只在页面确实是办公室/协作页时才透传——否则任意页面都能声明"我正站在
+	// 某部门某工位前"，把无关元数据塞进模型上下文。字段本身已在 types 层
+	// 做过枚举与长度清洗，这里只做页面归属判定。
+	if page.Page == types.PageOfficeCollaboration || page.Page == types.PageMyCollaboration {
+		office := &agent.PageContextOffice{
+			ViewMode:     page.OfficeViewMode,
+			CampusView:   page.OfficeCampusView,
+			DeptTenantID: page.OfficeDeptTenantID,
+			DeptName:     page.OfficeDeptName,
+			SeatUserID:   page.OfficeSeatUserID,
+			SeatName:     page.OfficeSeatName,
+			SeatKind:     page.OfficeSeatKind,
+		}
+		if office.ViewMode != "" || office.CampusView != "" || office.DeptTenantID != 0 ||
+			office.DeptName != "" || office.SeatUserID != "" || office.SeatName != "" ||
+			office.SeatKind != "" {
+			info.Office = office
+		}
+	}
 }
 
 // pageContextMessage loads the chosen message through the message service,

@@ -7079,6 +7079,8 @@ export default {
     belongsToOrg: '所屬空間：',
     noCompatibleKbForAgent: '當前智慧代理的工具與作用域內知識庫的能力不比對，暫無可引用的知識庫。',
     tag: '標籤',
+    colleague: '同事',
+    aiSeat: 'AI 數字員工',
     searchPlaceholder: '搜尋知識庫、檔案、技能等',
     searchInGroup: '在{group}中搜尋…',
     typeToSearch: "在 {'@'} 後繼續輸入以搜尋…",

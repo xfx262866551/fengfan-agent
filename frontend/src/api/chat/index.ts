@@ -1,6 +1,21 @@
 import { get, post, put, del, postChat, getDown, postUpload } from "../../utils/request";
 
+/**
+ * 落库的会话类型：空串=普通会话，assistant=助手会话。
+ * 注意与 `SessionKindFilter` 区分——`'all'` 只能用于**列表筛选**，
+ * 后端创建接口会拒绝它（`IsValidSessionKind` 不含 all）。
+ */
 export type SessionKind = '' | 'assistant';
+
+/**
+ * 列表筛选口径（任务191/A102 P1-A）。
+ *
+ * `'all'` = 当前用户自己的普通会话 + 助手会话，一条时间线。
+ * 办公室底部对话栏、右侧助手历史、个人控制台必须**统一**用它：
+ * 否则助手新建的 kind='assistant' 会话会被不带 kind 的列表（等价于
+ * kind=''）整批过滤掉，表现为"新建后凭空消失"。
+ */
+export type SessionKindFilter = SessionKind | 'all';
 
 export interface SessionSummary {
   id: string;
@@ -56,7 +71,7 @@ export async function transcribeVoice(
 
 export interface SessionsListOptions {
   source?: string;
-  kind?: SessionKind;
+  kind?: SessionKindFilter;
   /** 任务191/A102：服务端关键词检索（标题/描述），避免把全量历史拉到前端再过滤。 */
   keyword?: string;
 }
@@ -65,7 +80,7 @@ export async function getSessionsList(
   page: number,
   page_size: number,
   source?: string,
-  kind?: SessionKind,
+  kind?: SessionKindFilter,
   options: SessionsListOptions = {},
 ) {
   const params = new URLSearchParams({ page: String(page), page_size: String(page_size) });

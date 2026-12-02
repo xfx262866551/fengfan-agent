@@ -83,6 +83,12 @@ type PageContextInfo struct {
 	Model             *PageContextModel
 	MCPService        *PageContextMCPService
 	Message           *PageContextMessage
+	// ——— 任务191/A102 定点返工（P1-B）：办公室白名单视图 ———
+	//
+	// 只有视图模式、分区、部门名与选中工位的名字/ID/类型。**没有**任何
+	// 正文、prompt、个人知识库名、文件夹路径或文件名——对应隐私白名单铁律。
+	// 值已在 types.PageContext 侧做过枚举与长度清洗。
+	Office *PageContextOffice
 	// Title, View and Selection come from the page as the client reports it;
 	// they are what the user sees, not verified resources.
 	Title     string
@@ -90,11 +96,22 @@ type PageContextInfo struct {
 	Selection *types.PageSelection
 }
 
+// PageContextOffice is what the office shell is showing, as whitelist fields.
+type PageContextOffice struct {
+	ViewMode     string // 3d / 2d / list
+	CampusView   string // overview / department
+	DeptTenantID uint64 // 0 = company overview
+	DeptName     string
+	SeatUserID   string
+	SeatName     string
+	SeatKind     string // human / ai_agent / ai_automation
+}
+
 // Empty reports whether nothing on the page was verified.
 func (p *PageContextInfo) Empty() bool {
 	return p == nil || (p.Page == "" && p.Agent == nil && p.KnowledgeBaseID == "" &&
 		p.Model == nil && p.MCPService == nil && p.Message == nil && p.Title == "" &&
-		p.View == "" && p.Selection == nil)
+		p.View == "" && p.Selection == nil && p.Office == nil)
 }
 
 // PageContextModel is the model open in the model settings. It never

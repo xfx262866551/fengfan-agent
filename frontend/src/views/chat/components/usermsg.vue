@@ -104,6 +104,9 @@ const mentionTagIcon = (item) => {
     if (item.type === 'tag') return 'tag';
     if (item.type === 'mcp') return 'tools';
     if (item.type === 'skill') return SKILL_ICON;
+    // 任务191/A102（P1-C）：同事 / AI 工位的历史消息徽标。
+    if (item.type === 'colleague') return 'user';
+    if (item.type === 'ai_seat') return 'robot';
     return 'file';
 };
 

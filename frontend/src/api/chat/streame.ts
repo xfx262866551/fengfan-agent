@@ -35,7 +35,26 @@ export interface PageContextPayload {
   /** The dialog or drawer open over the page. */
   view?: string
   selection?: PageSelectionPayload
+  // ——— 任务191/A102 定点返工（P1-B）：办公室白名单元数据 ———
+  //
+  // 只带标识与展示名，**物理不含**任何正文、prompt、个人库名或文件路径。
+  // 它们让助手知道"用户此刻站在哪张工位前"；后端 `types.PageContext`
+  // 还会在 pageContextInTargets 里二次清洗后才会进入模型上下文。
+  office_view_mode?: OfficeViewMode
+  office_campus_view?: OfficeCampusView
+  office_dept_tenant_id?: number
+  office_dept_name?: string
+  office_seat_user_id?: string
+  office_seat_name?: string
+  office_seat_kind?: OfficeSeatKind
 }
+
+/** 办公室视图模式：3d / 2d / list（移动端恒为 list）。 */
+export type OfficeViewMode = '3d' | '2d' | 'list'
+/** 办公室分区：园区总览 / 部门内部。 */
+export type OfficeCampusView = 'overview' | 'department'
+/** 选中工位类型：真人成员 / AI 数字员工 / 自动化。 */
+export type OfficeSeatKind = 'human' | 'ai_agent' | 'ai_automation'
 
 export interface PageSelectionPayload {
   text: string

@@ -330,7 +330,7 @@ func (h *Handler) GetSession(c *gin.Context) {
 // @Produce      json
 // @Param        page       query     int     false  "页码"  minimum(1)  extensions(x-agent,x-agent-maximum=10000)
 // @Param        page_size  query     int     false  "每页数量"  minimum(1)  maximum(1000)  extensions(x-agent,x-agent-maximum=20)
-// @Param        kind       query     string  false  "会话类型：空值仅普通会话；assistant 仅当前用户的助手会话" Enums(assistant)  extensions(x-agent)
+// @Param        kind       query     string  false  "会话类型：空值仅普通会话；assistant 仅当前用户的助手会话；all = 当前用户普通+助手统一历史" Enums(assistant, all)  extensions(x-agent)
 // @Param        keyword    query     string  false  "标题模糊搜索"  extensions(x-agent)
 // @Param        source     query     string  false  "来源过滤：web / embed / api / feishu / wechat / slack / ...（api、embed、IM 渠道需 Admin+）"
 // @Param        agent_id   query     string  false  "按 Agent 过滤（仅对 IM 会话生效）"
@@ -344,7 +344,10 @@ func (h *Handler) GetSession(c *gin.Context) {
 func (h *Handler) GetSessionsByTenant(c *gin.Context) {
 	ctx := c.Request.Context()
 	kind := c.Query("kind")
-	if !types.IsValidSessionKind(kind) {
+	// kind=all is a *listing* filter (the caller's own ordinary + assistant
+	// history in one stream). Creation still goes through IsValidSessionKind
+	// and therefore cannot persist it.
+	if !types.IsValidSessionKindFilter(kind) {
 		_ = c.Error(errors.NewBadRequestError("invalid session kind"))
 		return
 	}

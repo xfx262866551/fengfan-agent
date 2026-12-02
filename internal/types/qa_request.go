@@ -70,11 +70,30 @@ const (
 	PageModelSettings = "settings_models"
 	PageMCPServices   = "mcp_services"
 	PageChat          = "chat"
+	// 任务191/A102 定点返工（P1-B）：办公室是默认首页，助手必须能收到
+	// "用户在办公室/协作页的哪个视图、哪个部门、哪张工位前"。
+	PageOfficeCollaboration = "office_collaboration"
+	PageMyCollaboration     = "my_collaboration"
+	// Enterprise platform pages that publish a context (all assistant-only).
+	PageOperationsStats     = "operations_stats"
+	PageKnowledgeQuality    = "knowledge_quality"
+	PageAuditLog            = "audit_log"
+	PageHealthOverview      = "health_overview"
+	PageExternalDataSources = "external_data_sources"
+	PageDocumentWorkflows   = "document_workflows"
+	PageSettings            = "settings"
 )
 
 var pageContextPages = map[string]struct{}{
 	PageKnowledgeBase: {}, PageWiki: {}, PageAgentEditor: {},
 	PageModelSettings: {}, PageMCPServices: {}, PageChat: {},
+	// 任务191/A102 定点返工（P1-B）：前端 AssistantPageId 已登记的
+	// enterprise 页面必须在这里同样被接受，否则 IsPageContextPage 会把
+	// 整个 page 字段丢掉，白名单字段再正确也无处可挂。
+	PageOfficeCollaboration: {}, PageMyCollaboration: {},
+	PageOperationsStats: {}, PageKnowledgeQuality: {}, PageAuditLog: {},
+	PageHealthOverview: {}, PageExternalDataSources: {}, PageDocumentWorkflows: {},
+	PageSettings: {},
 }
 
 // IsPageContextPage reports whether page is a known page identifier.
@@ -84,17 +103,37 @@ func IsPageContextPage(page string) bool {
 }
 
 // IsPageContextSection reports whether section looks like a UI section key
-// such as "tools" or "knowledge": lowercase words joined by '_' or '-'.
+// such as "tools", "knowledge", "3d" or "2d".
+//
+// 任务191/A102 定点返工（P1-B）：段名允许以**数字**开头。办公室的视图模式
+// 段名就是 "3d"/"2d"/"list"，旧实现要求首字符是 a-z，于是办公室的
+// section 会被静默清空。
 func IsPageContextSection(section string) bool {
-	if section == "" || len(section) > 32 || section[0] < 'a' || section[0] > 'z' {
+	if section == "" || len(section) > 32 {
 		return false
 	}
-	for _, r := range section {
-		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' && r != '-' {
+	for i, r := range section {
+		switch {
+		case r >= 'a' && r <= 'z':
+		case r >= '0' && r <= '9':
+			// 数字合法，但**首字符不能是数字后接空白**这类退化形态由下面
+			// 的字符集兜住；这里只要求至少有一个字母，见末尾判定。
+		case r == '_' || r == '-':
+			if i == 0 {
+				return false
+			}
+		default:
 			return false
 		}
 	}
-	return true
+	hasLetter := false
+	for _, r := range section {
+		if r >= 'a' && r <= 'z' {
+			hasLetter = true
+			break
+		}
+	}
+	return hasLetter
 }
 
 // PageContext identifies the open page. Knowledge-base resources must be in
@@ -113,6 +152,18 @@ type PageContext struct {
 	MCPServiceID    string   `json:"mcp_service_id,omitempty"`
 	SessionID       string   `json:"session_id,omitempty"`
 	MessageID       string   `json:"message_id,omitempty"`
+	// ——— 任务191/A102 定点返工（P1-B）：办公室白名单元数据 ———
+	//
+	// 只允许标识与展示名。**物理不得携带**任何正文、prompt、个人知识库名、
+	// 文件夹路径、文件名或文件内容（隐私白名单铁律）。后端在
+	// pageContextInTargets 里按白名单逐字段清洗后才进入模型上下文。
+	OfficeViewMode     string `json:"office_view_mode,omitempty"`      // 3d / 2d / list
+	OfficeCampusView   string `json:"office_campus_view,omitempty"`    // overview / department
+	OfficeDeptTenantID uint64 `json:"office_dept_tenant_id,omitempty"` // 0 = 公司总览
+	OfficeDeptName     string `json:"office_dept_name,omitempty"`
+	OfficeSeatUserID   string `json:"office_seat_user_id,omitempty"`
+	OfficeSeatName     string `json:"office_seat_name,omitempty"`
+	OfficeSeatKind     string `json:"office_seat_kind,omitempty"` // human / ai_agent / ai_automation
 	// Title is the page's name as the client's navigation shows it, e.g.
 	// "Agents"; it names pages without an identifier. Assistant only.
 	Title string `json:"title,omitempty"`
@@ -123,12 +174,68 @@ type PageContext struct {
 	Selection *PageSelection `json:"selection,omitempty"`
 }
 
+// HasOfficeContext reports whether the page named anything from the office
+// shell (view mode / campus view / department / selected seat). Used to decide
+// whether a context that carries no knowledge-base resource is still worth
+// attaching to the prompt.
+func (p *PageContext) HasOfficeContext() bool {
+	if p == nil {
+		return false
+	}
+	return p.OfficeViewMode != "" || p.OfficeCampusView != "" || p.OfficeDeptTenantID != 0 ||
+		p.OfficeDeptName != "" || p.OfficeSeatUserID != "" || p.OfficeSeatName != "" ||
+		p.OfficeSeatKind != ""
+}
+
 // Bounds on the view and selection a page context carries.
 const (
 	PageViewMaxRunes           = 120
 	PageSelectionMaxRunes      = 4000
 	PageSelectionFieldMaxRunes = 200
+	// Office label bounds (任务191/A102 P1-B). Department and seat names are
+	// display labels only; they are trimmed and length-bounded like any other
+	// client-sent title so they cannot smuggle a paragraph into the prompt.
+	OfficeDeptNameMaxRunes   = 80
+	OfficeSeatNameMaxRunes   = 80
+	OfficeSeatIDMaxRunes     = 128
+	OfficeDeptTenantIDMaxVal = 1 << 32
 )
+
+// Allowed office view modes / campus views / seat kinds. Anything else is
+// dropped rather than forwarded: the model must never see an arbitrary string
+// in a slot it will read as a trusted enum.
+var (
+	officeViewModes   = map[string]struct{}{"3d": {}, "2d": {}, "list": {}}
+	officeCampusViews = map[string]struct{}{"overview": {}, "department": {}}
+	officeSeatKinds   = map[string]struct{}{"human": {}, "ai_agent": {}, "ai_automation": {}}
+)
+
+// NormalizeOfficeViewMode returns a whitelisted view mode or "".
+func NormalizeOfficeViewMode(v string) string {
+	v = strings.TrimSpace(strings.ToLower(v))
+	if _, ok := officeViewModes[v]; ok {
+		return v
+	}
+	return ""
+}
+
+// NormalizeOfficeCampusView returns a whitelisted campus view or "".
+func NormalizeOfficeCampusView(v string) string {
+	v = strings.TrimSpace(strings.ToLower(v))
+	if _, ok := officeCampusViews[v]; ok {
+		return v
+	}
+	return ""
+}
+
+// NormalizeOfficeSeatKind returns a whitelisted seat kind or "".
+func NormalizeOfficeSeatKind(v string) string {
+	v = strings.TrimSpace(strings.ToLower(v))
+	if _, ok := officeSeatKinds[v]; ok {
+		return v
+	}
+	return ""
+}
 
 // PageSelection is text the user selected on the page: in a text field
 // (Field, Ref and the lines are set) or in the page's text.

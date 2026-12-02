@@ -470,7 +470,7 @@ func (s *sessionService) ListSessions(
 	if query == nil {
 		query = &types.SessionListQuery{}
 	}
-	if !types.IsValidSessionKind(query.Kind) {
+	if !types.IsValidSessionKindFilter(query.Kind) {
 		return nil, apperrors.NewBadRequestError("invalid session kind")
 	}
 	query.TenantID = types.MustTenantIDFromContext(ctx)
@@ -478,17 +478,28 @@ func (s *sessionService) ListSessions(
 	// traffic. Gate them behind Admin+ and drop the per-user owner scope so an
 	// Owner/admin can observe sessions that are otherwise isolated per key,
 	// visitor, or IM identity; everyone else stays scoped to their own principal.
-	if query.Kind == types.SessionKindAssistant {
+	switch {
+	case query.Kind == types.SessionKindAssistant || query.Kind == types.SessionKindAll:
+		// Unified history is *always* the caller's own rows. Deliberately no
+		// admin escape hatch: assistant transcripts are private even to the
+		// tenant owner. A source filter is still honoured, but only after the
+		// admin gate, and it cannot widen the owner scope for kind=all.
 		query.UserID = types.SessionOwnerIDFromContext(ctx)
-	} else if types.SessionListSourceRequiresAdmin(query.Source) {
+		if types.SessionListSourceRequiresAdmin(query.Source) &&
+			!types.TenantRoleFromContext(ctx).HasPermission(types.TenantRoleAdmin) {
+			return nil, apperrors.NewForbiddenError(
+				"listing channel sessions requires tenant admin or owner role",
+			)
+		}
+	case types.SessionListSourceRequiresAdmin(query.Source):
 		if !types.TenantRoleFromContext(ctx).HasPermission(types.TenantRoleAdmin) {
 			return nil, apperrors.NewForbiddenError(
 				"listing channel sessions requires tenant admin or owner role",
 			)
 		}
 		query.UserID = ""
-	} else if uid := types.SessionOwnerIDFromContext(ctx); uid != "" {
-		query.UserID = uid
+	case types.SessionOwnerIDFromContext(ctx) != "":
+		query.UserID = types.SessionOwnerIDFromContext(ctx)
 	}
 
 	items, total, err := s.sessionRepo.QueryPaged(ctx, query)
@@ -517,7 +528,7 @@ func (s *sessionService) CountSessionsBySource(
 		query = &types.SessionListQuery{}
 	}
 	query.TenantID = types.MustTenantIDFromContext(ctx)
-	if query.Kind == types.SessionKindAssistant {
+	if query.Kind == types.SessionKindAssistant || query.Kind == types.SessionKindAll {
 		query.UserID = types.SessionOwnerIDFromContext(ctx)
 	} else if types.SessionListSourceRequiresAdmin(query.Source) {
 		query.UserID = ""

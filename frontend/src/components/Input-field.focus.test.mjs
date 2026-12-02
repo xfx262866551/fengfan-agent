@@ -46,6 +46,10 @@ for (const mode of ['normal', 'embedded', 'after', 'inject']) {
       settingsStore: {}, chatResources: { isLoaded: () => true },
       collectAgentNotReadyReasons: () => ({ keys: [], labels: [] }),
       attachmentUploadRef: { value: null },
+      // 任务191/A102 定点返工（P1-C）：发送成功后清空「同事/AI 工位」指代。
+      // 与 closeSlash / clearvalue 一样，属于被切片代码依赖的外围状态。
+      peopleMentions: { value: [] },
+      isPeopleMention: () => false,
       emit: (name, _query, model) => {
         effects.push([name])
         if (name === 'send-msg') sentModel = model

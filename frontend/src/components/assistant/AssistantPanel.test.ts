@@ -589,11 +589,11 @@ test('history loads, paginates, highlights and switches the current session', as
     f.assistant.setSession('history-0')
     await flush()
     await f.click('assistant.history')
-    // 任务191/A102 复核返工（P1-1）：不再固定 kind，并新增 keyword 选项
-    // （搜索走服务端，本地只做兜底过滤）。
+    // 任务191/A102 定点返工（P1-A）：列表统一 kind='all'（本人普通+助手），
+    // 否则面板自己用 kind:'assistant' 建的会话会在历史里凭空消失。
     // 用 JSON 比较：参数对象创建在 vm 里，跨 realm 的 deepEqual 会失败。
     assert.deepEqual(JSON.parse(JSON.stringify(f.listCalls[0])),
-      [1, 20, null, null, { keyword: '' }])
+      [1, 20, null, 'all', { keyword: '' }])
     assert.equal(f.mounted.length, 1, 'history keeps the current transcript mounted')
     assert.equal(f.findAll(n => n.props.class?.includes('is-current')).length, 1)
     assert.equal(f.findAll(n => n.text === 'assistant.untitledConversation').length, 0,
@@ -602,7 +602,7 @@ test('history loads, paginates, highlights and switches the current session', as
     loadMore.props.onClick()
     await flush()
     assert.deepEqual(JSON.parse(JSON.stringify(f.listCalls[1])),
-      [2, 20, null, null, { keyword: '' }])
+      [2, 20, null, 'all', { keyword: '' }])
     const rows = f.findAll(n => n.props.class === 'assistant-history__select')
     assert.equal(rows.length, 21)
     // 任务191/A102：历史现在按「置顶 → 日期桶 → 时间倒序」排序，不再按加载

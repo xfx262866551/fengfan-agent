@@ -249,7 +249,8 @@ const deptTenantId = computed({
     activePage.value = 0
     selectedIds.value = []
     void reload()
-    store.startStream(tenantId.value, value)
+    // 无有效租户时不重开 SSE（隔离态没有实时态势，见 onMounted 注释）。
+    if (tenantId.value) store.startStream(tenantId.value, value)
   },
 })
 
@@ -484,7 +485,7 @@ const canAudit = computed(() => authStore.isCompanyAdmin || authStore.isDepartme
 
 async function onConfigUpdated() {
   await reload()
-  store.startStream(tenantId.value, deptTenantId.value)
+  if (tenantId.value) store.startStream(tenantId.value, deptTenantId.value)
 }
 
 /** 屏幕文案取词器：把 i18n 注入给纯 Canvas 渲染层。 */
@@ -946,7 +947,11 @@ onMounted(async () => {
   await reload()
   // 部门管理员/员工没有全公司分区数据，直接落在本部门 L2。
   if (!canOverview.value) campusViewState.value = 'department'
-  store.startStream(tenantId.value, deptTenantId.value)
+  // 任务191/A102 定点返工（P1-2 残留）：无有效租户时**根本不开 SSE**。
+  //
+  // 后端对 /office/stream 回 409 TENANT_REQUIRED；即使 store 侧已把 409 当
+  // 终态，也不该白打一次请求。隔离态页面的实时态势本就不存在。
+  if (tenantId.value) store.startStream(tenantId.value, deptTenantId.value)
   // 任务187/A98：Logo 必须先于场景挂载解析好，否则首帧会落到兜底帆标。
   await refreshLogoBitmap()
   // 移动端**不初始化 3D**（effectiveMode 此时恒为 'list'）：

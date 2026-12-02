@@ -52,7 +52,10 @@ import {
   type AgentNotReadyReasonKey,
 } from '@/utils/agent-readiness';
 import { formatLocalizedList } from '@/utils/format-list';
-import { SKILL_ICON, type MentionItem, type MentionItemType, type MentionRequestItem } from '@/types/mention';
+import { SKILL_ICON, isPeopleMention, type MentionItem, type MentionItemType, type MentionRequestItem } from '@/types/mention';
+// 任务191/A102 定点返工（P1-C）：@ 按权提及的纯函数 + 既有只读态势快照。
+import { canSeeAISeat, canSeeColleague, selectAllowedMentions } from '@/utils/assistantMentions';
+import { useOfficeCollaborationStore } from '@/stores/officeCollaboration';
 import { toolboxLocation } from '@/config/toolbox';
 import { supportedLevels, levelLabelKey, levelFromLegacy, clampLevel, modelCannotDisableThinking, type ReasoningLevel } from '@/utils/reasoningEffort';
 import { customAgentStreamMode } from '@/utils/agent-mode';
@@ -63,11 +66,20 @@ import SlashTemplateSelector from '@/components/SlashTemplateSelector.vue';
 import SlashVariableFillDialog from '@/components/SlashVariableFillDialog.vue';
 import { detectSlashCommand, useSlashTemplates, promptTemplatesVersion } from '@/composables/slashTemplates';
 import { listPromptTemplates, type PromptTemplate } from '@/api/prompt-template';
+// 任务191/A102 定点返工（P1-C）：`/` 业务动作必须进入键盘导航序列。
+import {
+  filterBusinessActions,
+  buildSlashSelectables,
+} from '@/utils/slashBusinessActions';
+import { visibleBusinessActions, type BusinessAction } from '@/utils/assistantMentions';
 
 const route = useRoute();
 const router = useRouter();
 const settingsStore = useSettingsStore();
 const mentionAuth = useAuthStore();
+// 任务191/A102 定点返工（P1-C）：同事 / AI 工位候选的唯一数据源。
+// 只读态势快照，不含任何对话正文；后端已按 office scope 裁剪。
+const officeStore = useOfficeCollaborationStore();
 const browserConnection = useBrowserConnectionStore();
 const uiStore = useUIStore();
 const orgStore = useOrganizationStore();
@@ -630,11 +642,61 @@ const {
   open: showSlash,
   query: slashQuery,
   activeIndex: slashActiveIndex,
-  filtered: slashFiltered,
+  filtered: slashTemplateFiltered,
   openAt: openSlash,
   close: closeSlash,
-  move: moveSlash,
 } = useSlashTemplates(slashTemplates);
+
+/**
+ * 任务191/A102 定点返工（P1-C）：`/` 的**扁平可选列表必须包含业务动作**。
+ *
+ * 实测缺陷：业务动作已经渲染进菜单，但键盘导航用的是 `slashFiltered`
+ * （只含提示词模板），于是 ↑↓ 永远在模板之间跳、回车永远选不到动作——
+ * 菜单看得见、键盘选不动。菜单渲染与键盘导航必须用同一个列表。
+ *
+ * 顺序与 SlashTemplateSelector 渲染一致：业务动作在前，模板在后。
+ */
+const slashActionLabels = {
+  label: (action: BusinessAction) => {
+    const key = action.labelKey;
+    return t(key) === key ? action.fallbackLabel : t(key);
+  },
+  description: (action: BusinessAction) => {
+    const key = action.promptKey;
+    return t(key) === key ? action.fallbackPrompt : t(key);
+  },
+};
+
+const slashBusinessActionList = computed(() => filterBusinessActions(
+  visibleBusinessActions({
+    isCompanyAdmin: mentionAuth.isCompanyAdmin,
+    isDepartmentAdmin: mentionAuth.isDepartmentAdmin,
+    hasRole: (role) => mentionAuth.hasRole(role as 'viewer' | 'contributor' | 'admin' | 'owner'),
+  }),
+  slashQuery.value,
+  slashActionLabels,
+));
+
+const slashFiltered = computed(() => buildSlashSelectables(
+  slashBusinessActionList.value,
+  slashActionLabels,
+  slashTemplateFiltered.value,
+));
+
+const moveSlash = (delta: number) => {
+  const len = slashFiltered.value.length;
+  if (len === 0) return;
+  slashActiveIndex.value = (slashActiveIndex.value + delta + len) % len;
+};
+
+/** 当前高亮条目的 id（业务动作在前、模板在后，与菜单渲染顺序一致）。 */
+const slashActiveId = computed(() => slashFiltered.value[slashActiveIndex.value]?.id ?? '');
+
+// 动作数量会随关键词变化：越界索引要收回，否则回车会落到空位。
+watch(() => slashFiltered.value.length, (len) => {
+  if (len === 0) return;
+  if (slashActiveIndex.value >= len) slashActiveIndex.value = len - 1;
+});
 watch([activeSlashTenantId, promptTemplatesVersion], () => {
   slashTemplatesLoaded.value = false;
   slashTemplates.value = [];
@@ -739,6 +801,33 @@ const selectedFileIds = computed(() => settingsStore.settings.selectedFiles || [
 const selectedTags = computed(() => settingsStore.settings.selectedTags || []);
 const selectedMCPServiceIds = computed(() => settingsStore.settings.selectedMCPServices || []);
 const selectedSkillNames = computed(() => settingsStore.settings.selectedSkills || []);
+
+// 任务191/A102 定点返工（P1-C）：@ 提及的业务实体（同事 / AI 工位）。
+//
+// 为什么不进 settingsStore：它保存的是"检索目标"（知识库/文件/标签/MCP/技能），
+// 会在切换会话时被持久化与恢复；同事/AI 工位是"这一句话的指代对象"，
+// 跟着当前输入走、换会话就该清空。放本地 ref 最贴合语义。
+// 结构只保留白名单字段（id/name/type/部门/岗位/状态），零正文。
+const peopleMentions = ref<MentionItem[]>([]);
+
+function addPeopleMention(item: MentionItem) {
+  if (!isPeopleMention(item.type)) return;
+  if (!item.id) return;
+  if (peopleMentions.value.some(entry => entry.type === item.type && entry.id === item.id)) return;
+  peopleMentions.value = [...peopleMentions.value, {
+    id: item.id,
+    name: item.name,
+    type: item.type,
+    deptName: item.deptName,
+    jobTitle: item.jobTitle,
+    statusLabel: item.statusLabel,
+    seatKind: item.seatKind,
+  }];
+}
+
+function removePeopleMention(id: string) {
+  peopleMentions.value = peopleMentions.value.filter(entry => entry.id !== id);
+}
 
 // 已就绪的知识库（来自空间级缓存）
 const knowledgeBases = computed(() => chatResources.validKnowledgeBases);
@@ -865,7 +954,13 @@ const allSelectedItems = computed(() => {
     isAgentConfigured: false,
   }));
 
-  return [...agentConfiguredKbs, ...userSelectedKbs, ...files, ...tags, ...selectedMCPItems.value, ...skillMentionItems.value];
+  // 任务191/A102（P1-C）：业务实体提及排在最前——它们是"对人说话"的
+  // 显式指代，不应被一长串知识库 chip 挤到看不见的位置。
+  return [
+    ...peopleMentions.value,
+    ...agentConfiguredKbs, ...userSelectedKbs, ...files, ...tags,
+    ...selectedMCPItems.value, ...skillMentionItems.value,
+  ];
 });
 
 // 移除选中项（智能体配置的项也可以移除）
@@ -880,6 +975,8 @@ const removeSelectedItem = (item: MentionItem) => {
     settingsStore.removeMCPService(item.id);
   } else if (item.type === 'skill') {
     settingsStore.removeSkill(item.skillName || item.id);
+  } else if (isPeopleMention(item.type)) {
+    removePeopleMention(item.id);
   }
 };
 
@@ -889,6 +986,9 @@ const getMentionIcon = (item: MentionItem) => {
     case 'tag': return 'tag';
     case 'mcp': return 'tools';
     case 'skill': return SKILL_ICON;
+    // 任务191/A102（P1-C）：同事用「人」图标，AI 工位用机器人图标。
+    case 'colleague': return 'user';
+    case 'ai_seat': return 'robot';
     default: return 'folder';
   }
 };
@@ -1345,6 +1445,11 @@ const loadMentionItems = async (q: string, resetIndex = true, append = false) =>
   let kbItems: any[] = [];
   let tagItems: MentionItem[] = [];
   let mcpItems: MentionItem[] = [];
+  // 任务191/A102 定点返工（P1-C）：业务实体提及（同事 / 部门共享 AI 工位）。
+  // 数据源是**既有只读列表** officeCollaborationStore 的态势快照：
+  // 后端已按 office scope 裁剪（跨部门 / unassigned 根本不在 items 里），
+  // 前端再用 canSeeColleague/canSeeAISeat 做第二道过滤。两层都过才出现。
+  let peopleItems: MentionItem[] = [];
   let skillItems: MentionItem[] = [];
   if (!append) {
     let availableKbs: any[];
@@ -1622,15 +1727,72 @@ const loadMentionItems = async (q: string, resetIndex = true, append = false) =>
     mentionHasMore.value = false;
   }
 
+  // 任务191/A102 定点返工（P1-C）：把「按权提及」真正接入候选列表。
+  //
+  // 数据源刻意复用**既有的只读态势快照**（officeCollaborationStore），不新增
+  // 接口：后端 OfficeCollaborationService 已按 scope 裁剪，跨部门同事与
+  // unassigned 根本不在 items 里；这里再用 canSeeColleague/canSeeAISeat
+  // 做一道前端过滤，保证"看得见 = 点得动 = 后端不 403"。
+  // 去重与空 id 过滤走 selectAllowedMentions，与单测共用同一套规则。
+  if (!append) {
+    const identity = {
+      isCompanyAdmin: mentionAuth.isCompanyAdmin,
+      isDepartmentAdmin: mentionAuth.isDepartmentAdmin,
+      callerTenantId: Number(mentionAuth.effectiveTenantId) || 0,
+      officeScope: officeStore.scope,
+    }
+    const needle = q.trim().toLowerCase()
+    const candidates = (officeStore.items || []).map((entry) => {
+      const isHuman = (entry.seat_kind ?? 'human') === 'human'
+      const ownDept = Number(entry.dept_tenant_id) || 0
+      const allowed = isHuman
+        ? canSeeColleague(identity, ownDept)
+        : canSeeAISeat(identity, ownDept)
+      return {
+        id: String(entry.user_id || ''),
+        name: entry.user_name || entry.user_id,
+        kind: isHuman ? ('colleague' as const) : ('ai_seat' as const),
+        detail: [entry.dept_name, entry.job_title].filter(Boolean).join(' · '),
+        allowed,
+        // 以下仅供 UI 展示的状态标签，不发往后端。
+        deptName: entry.dept_name,
+        jobTitle: entry.job_title,
+        statusLabel: entry.screen_badge || entry.status || entry.online_state || '',
+        seatKind: entry.seat_kind ?? 'human',
+      }
+    })
+    const allowedItems = selectAllowedMentions(candidates)
+      .filter((item) => !needle || `${item.name} ${item.detail ?? ''}`.toLowerCase().includes(needle))
+    peopleItems = allowedItems.map((item) => {
+      const typed = candidates.find(c => c.kind === item.kind && c.id === item.id)
+      return {
+        id: item.id,
+        name: item.name,
+        type: item.kind as MentionItemType,
+        description: item.detail ?? '',
+        deptName: typed?.deptName,
+        jobTitle: typed?.jobTitle,
+        statusLabel: typed?.statusLabel,
+        seatKind: typed?.seatKind,
+        allowed: true,
+      }
+    })
+    nextGroupCounts.colleague = peopleItems.filter(item => item.type === 'colleague').length
+    nextGroupCounts.ai_seat = peopleItems.filter(item => item.type === 'ai_seat').length
+  }
+
   if (isStale()) return;
   if (!append) mentionGroupCounts.value = nextGroupCounts;
   if (append) {
     // Append file items to existing list
     mentionItems.value = [...mentionItems.value, ...fileItems];
   } else {
-    mentionItems.value = [...kbItems, ...tagItems, ...mcpItems, ...skillItems, ...fileItems];
+    // 同事 / AI 工位排在知识库前：它们是最"人"的入口，且数量少、命中率高。
+    mentionItems.value = [
+      ...peopleItems, ...kbItems, ...tagItems, ...mcpItems, ...skillItems, ...fileItems,
+    ];
   }
-  console.log('[Mention] Total items:', mentionItems.value.length, { kbItems: kbItems.length, fileItems: fileItems.length, tagItems: tagItems.length, mcpItems: mcpItems.length, skillItems: skillItems.length });
+  console.log('[Mention] Total items:', mentionItems.value.length, { peopleItems: peopleItems.length, kbItems: kbItems.length, fileItems: fileItems.length, tagItems: tagItems.length, mcpItems: mcpItems.length, skillItems: skillItems.length });
 
   // Only reset index if query changed or explicitly requested
   if (resetIndex || q !== lastMentionQuery) {
@@ -1825,13 +1987,27 @@ const positionSlashMenu = (textarea: HTMLTextAreaElement, cursor: number) => {
  *   - 有 {{变量}} → 弹出填空小窗，填完再插入；
  *   - 没有变量   → 直接把正文替换掉 `/关键词`。
  */
-const onSlashSelect = (item: PromptTemplate) => {
+/**
+ * 选中一条「可选条目」：提示词模板，或「业务动作」。
+ *
+ * 任务191/A102 定点返工（P1-C）：动作由 `actionToSlashTemplate` 转成同样
+ * 的 {title, body, variables: []} 形状，因此这里无需分支——两者都只是
+ * "把 body 填进输入框"。风险动作的真实门禁在服务端（ExecutionGuard +
+ * 同源确认），前端只负责把引导词交给统一助手。
+ *
+ * 入参类型刻意只声明实际用到的字段：动作不是完整的 PromptTemplate
+ * （没有 tenant_id/sort_order 等服务端字段），而填空对话框与替换逻辑
+ * 只需要 title/body/variables。
+ */
+type SlashSelectableItem = Pick<PromptTemplate, 'id' | 'title' | 'body' | 'variables' | 'scope'>;
+
+const onSlashSelect = (item: SlashSelectableItem) => {
   const textarea = getTextareaEl();
   const cursor = textarea?.selectionStart ?? query.value.length;
   const start = slashStartRef.value;
   closeSlash();
   if (item.variables && item.variables.length > 0) {
-    slashFillTemplate.value = item;
+    slashFillTemplate.value = item as PromptTemplate;
     // 记住待替换区间，填空完成后按这个区间替换。
     slashReplaceRange.value = { start, end: cursor };
     slashFillVisible.value = true;
@@ -2073,6 +2249,11 @@ const onMentionSelect = (item: any) => {
     settingsStore.addMCPService(item.id);
   } else if (item.type === 'skill') {
     settingsStore.addSkill(item.skillName || item.id);
+  } else if (isPeopleMention(item.type)) {
+    // 任务191/A102 定点返工（P1-C）：同事 / AI 工位是**业务实体**提及。
+    // 它们不进检索目标，只作为对话的指代对象随消息发送（后端
+    // types.MentionedItem 原样保存 id/name/type，不做知识库合并）。
+    addPeopleMention(item);
   }
 
   const textarea = getTextareaEl();
@@ -2418,13 +2599,18 @@ const createSession = async (
     return;
   }
   // 获取@提及的知识库和文件信息
+  //
+  // 任务191/A102 定点返工（P1-C）：同事 / AI 工位也随消息发出（type 为
+  // `colleague` / `ai_seat`）。它们**没有** kb_id/kb_name，后端
+  // mergeKnowledgeTargets 只认 kb/file，因此不会污染检索目标；消息留存
+  // 后用户消息下方会显示对应 chip，保证"选中后插入引用并可随消息发送"。
   const mentionedItems: MentionRequestItem[] = allSelectedItems.value.map(item => ({
     id: item.id,
     name: item.name,
     type: item.type,
     kb_type: item.type === 'kb' ? (item.kbType || 'document') : undefined,
-    kb_id: item.kbId,
-    kb_name: item.kbName,
+    kb_id: isPeopleMention(item.type) ? undefined : item.kbId,
+    kb_name: isPeopleMention(item.type) ? undefined : item.kbName,
     service_id: item.serviceId,
     skill_name: item.skillName,
   }));
@@ -2443,6 +2629,10 @@ const createSession = async (
   // Clean up attachments
   attachmentUploadRef.value?.clear();
   uploadedAttachments.value = [];
+
+  // 任务191/A102（P1-C）：业务实体提及随这条消息发出后即清空，
+  // 不让下一条消息继承上一句的"对人指代"。
+  peopleMentions.value = [];
 
   clearvalue();
   void focusInput();
@@ -2668,6 +2858,8 @@ const clearPendingUploads = () => {
   uploadedImages.value = [];
   attachmentUploadRef.value?.clear();
   uploadedAttachments.value = [];
+  // 任务191/A102（P1-C）：换会话时同事/AI 工位指代同样属于上一段对话。
+  peopleMentions.value = [];
 }
 
 const steerShortcutLabel = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ Enter' : 'Alt+Enter';
@@ -3367,9 +3559,10 @@ defineExpose({
       <SlashTemplateSelector
         :visible="showSlash"
         :style="slashStyle"
-        :items="slashFiltered"
+        :items="slashTemplateFiltered"
         :query="slashQuery"
         :active-index="slashActiveIndex"
+        :active-id="slashActiveId"
         @select="onSlashSelect"
         @hover="(id) => { const i = slashFiltered.findIndex(t => t.id === id); if (i >= 0) slashActiveIndex = i; }"
       />
@@ -3643,6 +3836,21 @@ const getImgSrc = (url: string) => {
 .mention-chip--mcp,
 .mention-chip--tool {
   color: var(--td-text-color-primary);
+}
+
+/* 任务191/A102（P1-C）：同事 / AI 工位 chip。中性表面 + 图标着色，
+   与既有资源 chip 一致；精细视觉留任务 195。 */
+.mention-chip--colleague,
+.mention-chip--ai_seat {
+  color: var(--td-text-color-primary);
+}
+
+.mention-chip--colleague .mention-chip__icon-wrap {
+  color: var(--td-success-color);
+}
+
+.mention-chip--ai_seat .mention-chip__icon-wrap {
+  color: var(--td-warning-color);
 }
 
 .mention-chip--tag .mention-chip__icon-wrap {

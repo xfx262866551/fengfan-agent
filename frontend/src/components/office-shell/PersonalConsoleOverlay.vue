@@ -216,11 +216,12 @@ async function loadTodos() {
 /**
  * 拉取「我的最近对话」。
  *
- * 任务191/A102 复核返工（P1-1）：这里**不再限定 kind**。
- * 原实现与 AssistantPanel 的 `kind === 'assistant'` 硬拒形成 100% 错配——
- * 控制台显示的是普通会话，点进去必然被重置成空白页。
- * 现在两侧统一为「不筛 kind，按调用者可见范围取最近会话」，
- * 点击后由统一助手用 `getSession` 校验归属并加载历史消息。
+ * 任务191/A102 定点返工（P1-A）：统一使用 **kind='all'**。
+ *
+ * 办公室底部对话栏与右侧助手都用 `kind:'assistant'` 建会话，而"不带 kind"
+ * 等价于 `kind=''`，后端会把助手会话整批过滤掉——控制台因此看不到刚建的
+ * 会话（"凭空消失"）。`'all'` = 本人的普通 + 助手会话一条时间线，置顶优先。
+ * 点击后仍由统一助手 `getSession` 校验归属并加载历史消息。
  */
 async function loadSessions() {
   if (!hasTenant.value) {
@@ -229,7 +230,7 @@ async function loadSessions() {
   }
   sessionsLoading.value = true
   try {
-    const res: any = await getSessionsList(1, 20)
+    const res: any = await getSessionsList(1, 20, undefined, 'all')
     sessions.value = Array.isArray(res?.data) ? res.data : []
   } catch {
     sessions.value = []

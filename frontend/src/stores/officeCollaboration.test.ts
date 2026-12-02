@@ -277,7 +277,10 @@ test('SSE includes dept_tenant_id, deduplicates identical streams, and restarts 
   assert.equal(transport.requests[1]?.options.signal.aborted, true)
 })
 
-for (const status of [401, 403]) {
+// 任务191/A102 定点返工（P1-2 残留）：无有效租户时后端回 409，旧实现只把
+// 401/403 当终态，于是每 2 秒重连一次，服务端日志被 409 刷满（实测 580+ 条）。
+// 409 以及其他非 408/429 的 4xx 同样是终态：参数或身份问题重试不会自愈。
+for (const status of [400, 401, 403, 409, 422]) {
   test(`SSE ${status} is terminal and never schedules a reconnect`, async () => {
     const store = createStore()
     store.startStream(1, 12)
@@ -293,8 +296,25 @@ for (const status of [401, 403]) {
 
     for (const callback of [...timers.values()]) callback()
     await flush()
-    assert.equal(transport.requests.length, 1)
+    assert.equal(transport.requests.length, 1, `${status} 不得触发重连`)
     assert.equal(store.streaming, false)
+    store.stopStream()
+  })
+}
+
+// 408 / 429 是"暂时性"的，仍应重连——否则一次抖动就永久停掉实时态势。
+for (const status of [408, 429]) {
+  test(`SSE ${status} is retryable`, async () => {
+    const store = createStore()
+    store.startStream(1, 12)
+    const request = transport.requests[0]!
+    await assert.rejects(request.options.onopen(new Response('', { status })))
+    request.reject(new Error('retry'))
+    await flush()
+
+    for (const callback of [...timers.values()]) callback()
+    await flush()
+    assert.equal(transport.requests.length, 2, `${status} 应安排重连`)
     store.stopStream()
   })
 }

@@ -3746,6 +3746,8 @@ export default {
     belongsToOrg: '共有スペース: ',
     noCompatibleKbForAgent: 'このエージェントのツールはスコープ内のナレッジベースの機能と一致しないため、参照できるナレッジベースがありません。',
     tag: 'タグ',
+    colleague: '同僚',
+    aiSeat: 'AIデジタル社員',
     searchPlaceholder: 'ナレッジ・ファイル等を検索',
     searchInGroup: '{group}内を検索…',
     typeToSearch: "{'@'} の後に入力して検索…",

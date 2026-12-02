@@ -184,17 +184,43 @@ func (r *sessionRepository) QueryPaged(
 		orderClause = "s.is_pinned DESC, s.pinned_at DESC, s.updated_at DESC"
 	}
 
+	// Assistant history is owner-scoped per row, so its ordering signal is
+	// recency. kind=all keeps the pin-aware order: it mixes in ordinary
+	// conversations whose pins must still win over freshness.
 	if q.Kind == types.SessionKindAssistant {
 		orderClause = "s.updated_at DESC"
 	}
 
 	// Base filter shared by count and list queries.
 	applyBase := func(db *gorm.DB) *gorm.DB {
-		db = db.Where("s.tenant_id = ? AND s.deleted_at IS NULL AND s.kind = ?", q.TenantID, q.Kind)
-		if q.Kind == types.SessionKindAssistant {
-			db = db.Where("s.user_id = ? AND s.user_id <> ''", q.UserID)
-		} else if q.UserID != "" {
-			db = db.Where("(s.user_id = ? OR s.user_id IS NULL OR s.user_id = '')", q.UserID)
+		db = db.Where("s.tenant_id = ? AND s.deleted_at IS NULL", q.TenantID)
+		switch q.Kind {
+		case types.SessionKindAll:
+			// Unified history for the office shell / assistant panel / personal
+			// console. Ordinary rows keep the legacy tenant-level escape hatch
+			// (user_id NULL/''), but assistant rows are *never* widened: they
+			// must belong to this exact caller or they are invisible.
+			db = db.Where("s.kind IN ('', ?)", types.SessionKindAssistant)
+			if q.UserID == "" {
+				// kind=all means "my unified history". With no caller identity
+				// there is no "my", and falling back to a tenant-wide listing
+				// would hand one anonymous caller every colleague's ordinary
+				// conversations. Return nothing instead.
+				db = db.Where("1 = 0")
+			} else {
+				db = db.Where(
+					"((s.kind = '' AND (s.user_id = ? OR s.user_id IS NULL OR s.user_id = ''))"+
+						" OR (s.kind = ? AND s.user_id = ? AND s.user_id <> ''))",
+					q.UserID, types.SessionKindAssistant, q.UserID,
+				)
+			}
+		default:
+			db = db.Where("s.kind = ?", q.Kind)
+			if q.Kind == types.SessionKindAssistant {
+				db = db.Where("s.user_id = ? AND s.user_id <> ''", q.UserID)
+			} else if q.UserID != "" {
+				db = db.Where("(s.user_id = ? OR s.user_id IS NULL OR s.user_id = '')", q.UserID)
+			}
 		}
 		// Skill image maintenance runs in a real session so its transcript can
 		// be read back, but it is not a conversation. Excluding it here rather

@@ -133,6 +133,16 @@
                   v-else-if="(item.type === 'file' || item.type === 'tag') && item.kbName"
                   class="mention-row__meta mention-row__meta--text"
                 >{{ item.kbName }}</span>
+                <!-- 任务191/A102（P1-C）：同事/AI 工位只显示白名单状态标签
+                     （部门 · 岗位 / 在线态），绝不显示任何对话或任务内容。 -->
+                <span
+                  v-else-if="item.type === 'colleague' && (item.deptName || item.jobTitle)"
+                  class="mention-row__meta mention-row__meta--text"
+                >{{ [item.deptName, item.jobTitle].filter(Boolean).join(' · ') }}</span>
+                <span
+                  v-else-if="item.type === 'ai_seat'"
+                  class="mention-row__meta mention-row__meta--text"
+                >{{ item.statusLabel || item.jobTitle || $t('mentionDetail.aiSeat') }}</span>
               </div>
               <template #content>
                 <div class="mention-detail-content">
@@ -380,6 +390,11 @@ const agentIdForDetail = computed(() => {
 const agentSourceTenantIdForDetail = computed(() => settingsStore.selectedAgentSourceTenantId ?? undefined);
 
 const mentionGroupDefs = computed<Array<{ type: MentionItemType; label: string; icon: string }>>(() => [
+  // 任务191/A102 定点返工（P1-C）：同事 / AI 工位排在最前。
+  // 它们由 Input-field 按 office scope + canSeeColleague/canSeeAISeat 过滤，
+  // 无权项根本不会进入 items，所以这里不需要额外门控。
+  { type: 'colleague', label: t('mentionDetail.colleague'), icon: 'user' },
+  { type: 'ai_seat', label: t('mentionDetail.aiSeat'), icon: 'robot' },
   { type: 'kb', label: t('common.knowledgeBase'), icon: 'folder' },
   { type: 'tag', label: t('mentionDetail.tag'), icon: 'tag' },
   { type: 'mcp', label: 'MCP', icon: 'tools' },
@@ -610,6 +625,9 @@ defineExpose({
 const fetchDetail = (item: MentionItem) => {
   if (item.type === 'kb') return fetchKbDetail(item);
   if (item.type === 'file') return fetchFileDetail(item);
+  // 任务191/A102（P1-C）：同事/AI 工位没有详情接口——展示的就是白名单
+  // 状态标签本身。刻意不发请求：任何"人"的扩展信息都该由后端另开白名单
+  // 接口，不能在 @ 菜单里顺手拉。
 };
 
 async function fetchKbDetail(item: { id: string }) {

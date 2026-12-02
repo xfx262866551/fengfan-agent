@@ -80,9 +80,42 @@ const SessionKindAssistant = "assistant"
 // SessionKindAgentDelegated retains a child transcript outside ordinary listings.
 const SessionKindAgentDelegated = "agent_delegated"
 
+// SessionKindAll is a listing-only pseudo-kind: it selects the caller's own
+// ordinary ("") and assistant conversations in one stream. It is never stored
+// on a row (creation still rejects it) and it deliberately does NOT widen the
+// owner scope — an assistant row still requires s.user_id = caller.
+//
+// Rationale (任务191/A102 P1-A): the office shell, the assistant panel and the
+// personal console must show one unified history. Before this, the panel
+// created rows with kind='assistant' while the consoles listed with no kind
+// (= ”), so every new assistant conversation vanished from the very lists
+// that were supposed to show it.
+const SessionKindAll = "all"
+
 // IsValidSessionKind restricts API kinds to ordinary chats (empty) and assistant history.
+//
+// Note: SessionKindAll is intentionally NOT accepted here — it is a listing
+// filter (see IsValidSessionKindFilter) and must never be persisted.
 func IsValidSessionKind(kind string) bool {
 	return kind == "" || kind == SessionKindAssistant
+}
+
+// IsValidSessionKindFilter accepts everything IsValidSessionKind does plus the
+// listing-only SessionKindAll pseudo-kind.
+func IsValidSessionKindFilter(kind string) bool {
+	return kind == SessionKindAll || IsValidSessionKind(kind)
+}
+
+// SessionKindSelectsAssistant reports whether rows with kind='assistant' are in
+// scope for this filter.
+func SessionKindSelectsAssistant(kind string) bool {
+	return kind == SessionKindAssistant || kind == SessionKindAll
+}
+
+// SessionKindSelectsOrdinary reports whether rows with kind=” are in scope for
+// this filter.
+func SessionKindSelectsOrdinary(kind string) bool {
+	return kind == "" || kind == SessionKindAll
 }
 
 // Session represents the session

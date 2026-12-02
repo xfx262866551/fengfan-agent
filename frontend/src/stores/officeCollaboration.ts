@@ -299,7 +299,14 @@ export const useOfficeCollaborationStore = defineStore('officeCollaboration', ()
           return
         }
         streaming.value = false
-        if (response.status === 401 || response.status === 403) {
+        // 任务191/A102 定点返工（P1-2 残留）：409 TENANT_REQUIRED 也是终态。
+        //
+        // 无有效租户（未加入任何空间）时后端对 /office/stream 回 409，而旧
+        // 实现只把 401/403 当终态，于是 fetchEventSource 每 2 秒重连一次，
+        // 在服务端打出无穷的 409 噪声。409 与其他 4xx（除 408/429）都不该
+        // 靠重试自愈——参数/身份问题重试一百次也还是错的。
+        if (response.status >= 400 && response.status < 500 &&
+            response.status !== 408 && response.status !== 429) {
           terminalStreamFailure = true
         }
         throw new Error(`office stream refused: ${response.status}`)

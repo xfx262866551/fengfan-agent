@@ -1033,6 +1033,16 @@ func pageContextInTargets(
 		Title:        types.NormalizePageView(page.Title),
 		View:         types.NormalizePageView(page.View),
 		Selection:    page.Selection.Normalize(),
+		// 任务191/A102 定点返工（P1-B）：办公室白名单字段按枚举/长度清洗。
+		// 枚举外的值直接丢弃，长文本按展示名上限截断——这两条一起保证
+		// 客户端无法把任意字符串塞进模型视为可信槽位的位置。
+		OfficeViewMode:     types.NormalizeOfficeViewMode(page.OfficeViewMode),
+		OfficeCampusView:   types.NormalizeOfficeCampusView(page.OfficeCampusView),
+		OfficeDeptTenantID: page.OfficeDeptTenantID,
+		OfficeDeptName:     truncateOfficeLabel(page.OfficeDeptName, types.OfficeDeptNameMaxRunes),
+		OfficeSeatUserID:   truncateOfficeLabel(page.OfficeSeatUserID, types.OfficeSeatIDMaxRunes),
+		OfficeSeatName:     truncateOfficeLabel(page.OfficeSeatName, types.OfficeSeatNameMaxRunes),
+		OfficeSeatKind:     types.NormalizeOfficeSeatKind(page.OfficeSeatKind),
 	}
 	if p := strings.TrimSpace(page.Page); types.IsPageContextPage(p) {
 		kept.Page = p
@@ -1052,7 +1062,7 @@ func pageContextInTargets(
 		}
 		if kept.Page == "" && kept.AgentID == "" && kept.ModelID == "" &&
 			kept.MCPServiceID == "" && kept.SessionID == "" && kept.Title == "" && kept.View == "" &&
-			kept.Selection == nil {
+			kept.Selection == nil && !kept.HasOfficeContext() {
 			return nil
 		}
 		return kept
@@ -1078,6 +1088,20 @@ func pageContextInTargets(
 		kept.WikiIssueIDs = append(kept.WikiIssueIDs, id)
 	}
 	return kept
+}
+
+// truncateOfficeLabel trims and bounds one office display label.
+// Empty stays empty (omitted from the prompt) rather than becoming a placeholder.
+func truncateOfficeLabel(v string, maxRunes int) string {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return ""
+	}
+	runes := []rune(v)
+	if len(runes) > maxRunes {
+		runes = runes[:maxRunes]
+	}
+	return string(runes)
 }
 
 // targetsCoverDocument reports whether a target for kbID can read docID: an

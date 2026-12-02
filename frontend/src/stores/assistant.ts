@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref, shallowReactive, shallowRef, watch } from 'vue'
 import type { PageContextPayload, PageSelectionPayload } from '@/api/chat/streame'
+import { buildPageContextPayload, pageContextKey } from '@/utils/assistantPageContextPayload'
 import {
   DEFAULT_ASSISTANT_ACCESS_LEVEL,
   capAssistantAccessLevel,
@@ -178,28 +179,14 @@ function readWidth(): number {
 }
 
 export function toPageContextPayload(context: AssistantPageContext): PageContextPayload {
-  const message = !!context.chatSessionId && !!context.messageId
-  return {
-    page: context.page || undefined,
-    section: (context.page && context.section) || undefined,
-    agent_id: context.agentId || undefined,
-    knowledge_base_id: context.knowledgeBaseId || undefined,
-    knowledge_id: context.knowledgeId || undefined,
-    wiki_slug: context.wikiSlug || undefined,
-    wiki_issue_ids: context.wikiIssueIds?.length ? [...context.wikiIssueIds] : undefined,
-    model_id: context.modelId || undefined,
-    mcp_service_id: context.mcpServiceId || undefined,
-    session_id: message ? context.chatSessionId : undefined,
-    message_id: message ? context.messageId : undefined,
-  }
+  // 任务191/A102 定点返工（P1-B）：序列化逻辑抽到零依赖的
+  // `utils/assistantPageContextPayload`，那里有单测锁住"办公室白名单字段
+  // 真的会被发出去"——上一轮这些字段只活在本地 store 里，从未离开浏览器。
+  return buildPageContextPayload(context) as PageContextPayload
 }
 
 function contextKey(context: AssistantPageContext | null): string {
-  if (!context) return ''
-  return [
-    context.page, context.section, context.agentId, context.knowledgeBaseId, context.knowledgeId, context.wikiSlug,
-    context.modelId, context.mcpServiceId, context.messageId,
-  ].map(part => part || '').join('|')
+  return pageContextKey(context)
 }
 
 /** Whether a merged context names anything worth attaching. */

@@ -3746,6 +3746,8 @@ export default {
     belongsToOrg: 'Space: ',
     noCompatibleKbForAgent: 'This agent\'s tools don\'t match any knowledge base\'s capabilities in scope, so nothing can be referenced.',
     tag: 'Tags',
+    colleague: 'Colleague',
+    aiSeat: 'AI employee',
     searchPlaceholder: 'Search KBs, files, skills…',
     searchInGroup: 'Search in {group}…',
     typeToSearch: "Keep typing after {'@'} to search…",

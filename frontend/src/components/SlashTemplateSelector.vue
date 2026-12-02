@@ -6,7 +6,10 @@
       <span v-if="query" class="slash-menu__query">/{{ query }}</span>
     </div>
 
-    <div v-if="grouped.length === 0" class="slash-menu__empty">
+    <!-- 任务191/A102 定点返工（P1-C）：空态必须同时考虑业务动作。
+         原条件只看 `grouped.length === 0`，于是租户 0 条自定义模板时整个
+         菜单被换成「暂无模板」——业务动作分组永远看不见，`/` 形同虚设。 -->
+    <div v-if="grouped.length === 0 && businessActions.length === 0" class="slash-menu__empty">
       {{ $t('slashTemplates.empty') }}
     </div>
 
@@ -23,6 +26,8 @@
           :key="action.key"
           type="button"
           class="slash-menu__item slash-menu__item--action"
+          :class="{ 'is-active': actionId(action) === activeId }"
+          @mouseenter="$emit('hover', actionId(action))"
           @click="selectAction(action)"
         >
           <span class="slash-menu__item-title">{{ actionLabel(action) }}</span>
@@ -61,6 +66,8 @@ import {
   visibleBusinessActions,
   type BusinessAction,
 } from '@/utils/assistantMentions'
+// 任务191/A102 定点返工（P1-C）：过滤/形状与键盘导航共用同一实现。
+import { filterBusinessActions } from '@/utils/slashBusinessActions'
 import { useAuthStore } from '@/stores/auth'
 
 const { t } = useI18n()
@@ -68,9 +75,15 @@ const { t } = useI18n()
 const props = defineProps<{
   visible: boolean
   style: Record<string, string>
+  /** 只含提示词模板（业务动作由本组件按角色渲染）。 */
   items: PromptTemplate[]
   query: string
   activeIndex: number
+  /**
+   * 扁平可选序列里当前高亮的条目 id（含业务动作的 `action:*`）。
+   * 由 Input-field 统一维护，保证"看到第几条"与"回车选中第几条"一致。
+   */
+  activeId: string
 }>()
 
 const emit = defineEmits<{
@@ -87,23 +100,19 @@ const grouped = computed(() => groupTemplates(props.items))
 /**
  * 当前身份可见的业务动作。
  *
- * 关键词过滤与模板一致：`/` 后面输入的文字同时筛动作与模板，
- * 否则两类混在一起时用户无法用同一个关键词收窄。
+ * 任务191/A102 定点返工（P1-C）：过滤逻辑与 Input-field 的键盘导航**共用**
+ * `utils/slashBusinessActions`。两处各算一遍时，只要条件略有差异就会出现
+ * "看得见选不中"（本轮实测的真实缺陷），共用后菜单顺序与可选项天然一致。
  */
-const businessActions = computed(() => {
-  const visible = visibleBusinessActions({
+const businessActions = computed(() => filterBusinessActions(
+  visibleBusinessActions({
     isCompanyAdmin: authStore.isCompanyAdmin,
     isDepartmentAdmin: authStore.isDepartmentAdmin,
     hasRole: (role) => authStore.hasRole(role as 'viewer' | 'contributor' | 'admin' | 'owner'),
-  })
-  const needle = String(props.query || '').trim().toLowerCase()
-  if (!needle) return visible
-  return visible.filter((action) => {
-    const label = actionLabel(action).toLowerCase()
-    const desc = actionDescription(action).toLowerCase()
-    return label.includes(needle) || desc.includes(needle)
-  })
-})
+  }),
+  props.query,
+  { label: actionLabel, description: actionDescription },
+))
 
 /** 动作标题：优先 i18n，未登记时用中文兜底（灰度期可见）。 */
 function actionLabel(action: BusinessAction): string {
@@ -125,7 +134,7 @@ function actionDescription(action: BusinessAction): string {
 function selectAction(action: BusinessAction) {
   const prompt = actionDescription(action)
   emit('select', {
-    id: `action:${action.key}`,
+    id: actionId(action),
     title: actionLabel(action),
     body: prompt,
     scope: 'personal',
@@ -133,8 +142,19 @@ function selectAction(action: BusinessAction) {
   } as unknown as PromptTemplate)
 }
 
-/** 把扁平索引映射成「当前高亮的是哪一个模板」——分组展示后索引不能直接用。 */
-const activeId = computed(() => props.items[props.activeIndex]?.id ?? '')
+/** 业务动作在扁平可选序列里的 id（与 utils/slashBusinessActions 一致）。 */
+function actionId(action: BusinessAction): string {
+  return `action:${action.key}`
+}
+
+/**
+ * 当前高亮的条目 id。
+ *
+ * 任务191/A102 定点返工（P1-C）：扁平序列由 Input-field 统一构建
+ * （业务动作在前、模板在后）并作为 `activeId` 传入；这里不再用
+ * `props.items[activeIndex]` 反推——那段索引只覆盖模板，动作永远高亮不了。
+ */
+const activeId = computed(() => props.activeId)
 
 watch(
   [() => props.visible, activeId],
