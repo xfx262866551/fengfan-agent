@@ -17,6 +17,7 @@ import {
   campusSeatSortKey,
   campusPlanForFloor,
   campusRoomBadge,
+  campusRoomsKey,
   departmentMembers,
   findCampusRoom,
   orderedDepartmentMembers,
@@ -363,4 +364,54 @@ test('部门成员排序：按 seat_index 稳定，未钉工位的按 user_id �
   const ordered = orderedDepartmentMembers(items, 2)
   // x(槽0) / y(槽1) / z(自动槽2)
   assert.deepEqual(ordered.map((item) => item.user_id), ['x', 'y', 'z'])
+})
+
+// ---------------------------------------------------------------------------
+// 任务186/187 复核返工 P1-5①：园区重建签名必须覆盖「同房间集合、内容变化」。
+//
+// 缺陷原貌：OfficeScene.campusKeyOf 只拼 tenantId，改部门配色、0 人空房↔有人、
+// 总部标记、人数档位变化时总览不重建 —— 地毯、待位轮廓、桌位全停在旧状态。
+// ---------------------------------------------------------------------------
+
+test('campusRoomsKey：改部门配色必须改变签名（地毯要重刷）', () => {
+  const base = campusPlanForFloor([zone({ tenant_id: 2, zone_color: '#8ec5e8' })], 1).rooms
+  const recolored = campusPlanForFloor([zone({ tenant_id: 2, zone_color: '#f2b0b0' })], 1).rooms
+  assert.notEqual(campusRoomsKey(base), campusRoomsKey(recolored), '改配色必须重建园区')
+  assert.equal(
+    campusRoomsKey(base),
+    campusRoomsKey(base.map((room) => ({ ...room }))),
+    '同内容签名必须稳定',
+  )
+})
+
+test('campusRoomsKey：0 人空房 ↔ 有人必须改变签名（待位轮廓↔桌位）', () => {
+  const empty = campusPlanForFloor([zone({ tenant_id: 2, total_members: 0 })], 1).rooms
+  const staffed = campusPlanForFloor([zone({ tenant_id: 2, total_members: 3 })], 1).rooms
+  assert.equal(empty[0]?.isEmpty, true)
+  assert.equal(staffed[0]?.isEmpty, false)
+  assert.notEqual(campusRoomsKey(empty), campusRoomsKey(staffed), '空房与有人必须重建')
+})
+
+test('campusRoomsKey：总部标记变化必须改变签名（门牌角标要出现/消失）', () => {
+  const normal = campusPlanForFloor([zone({ tenant_id: 2, is_hq: false })], 1).rooms
+  const hq = campusPlanForFloor([zone({ tenant_id: 2, is_hq: true })], 1).rooms
+  assert.notEqual(campusRoomsKey(normal), campusRoomsKey(hq), '总部标记必须进签名')
+})
+
+test('campusRoomsKey：人数按概览档位截断（超上限后不反复重建）', () => {
+  const nine = campusPlanForFloor([zone({ tenant_id: 2, total_members: 9 })], 1).rooms
+  const ten = campusPlanForFloor([zone({ tenant_id: 2, total_members: 10 })], 1).rooms
+  assert.notEqual(campusRoomsKey(nine), campusRoomsKey(ten), '档位内人数变化必须重建桌位')
+
+  const thirteen = campusPlanForFloor(
+    [zone({ tenant_id: 2, total_members: CAMPUS_OVERVIEW_SLOTS + 1 })], 1,
+  ).rooms
+  const twenty = campusPlanForFloor(
+    [zone({ tenant_id: 2, total_members: CAMPUS_OVERVIEW_SLOTS + 8 })], 1,
+  ).rooms
+  assert.equal(
+    campusRoomsKey(thirteen),
+    campusRoomsKey(twenty),
+    '超过概览上限后视觉一致，不该反复重建',
+  )
 })

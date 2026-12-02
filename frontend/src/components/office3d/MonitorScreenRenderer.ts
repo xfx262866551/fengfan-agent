@@ -65,6 +65,13 @@ export interface MonitorScreen {
   refresh: (next: MonitorScreenState) => void
   /** 屏保风格切换（管理员「趣味 / 商务」一键切换时调用）。 */
   setStyle: (style: ScreenSaverStyle) => void
+  /**
+   * 文案提供器热更新（任务186/187 复核返工 P1-4③）。
+   *
+   * 品牌名/主色是 i18n 之外的活数据：改了公司名或主色后，商务待机屏保必须
+   * 即时重绘出新文案与新光条，而不是等下一次状态帧或重建整场。
+   */
+  setText: (text: MonitorTextProvider) => void
   /** 低频节拍（只在空闲态真正重绘）。 */
   tick: (now: number) => void
   dispose: () => void
@@ -413,12 +420,14 @@ function drawOfflineScreen(
 export function createMonitorScreen(
   state: MonitorScreenState,
   style: ScreenSaverStyle,
-  text: MonitorTextProvider,
+  textProvider: MonitorTextProvider,
 ): MonitorScreen {
   const canvas = document.createElement('canvas')
   canvas.width = MONITOR_CANVAS_WIDTH
   canvas.height = MONITOR_CANVAS_HEIGHT
   const ctx = canvas.getContext('2d')
+
+  let text = textProvider
 
   const texture = new THREE.CanvasTexture(canvas)
   texture.colorSpace = THREE.SRGBColorSpace
@@ -447,6 +456,10 @@ export function createMonitorScreen(
       next.onlineState || '',
       next.acknowledged ? '1' : '0',
       currentStyle,
+      // 品牌文案参与指纹：改了公司名/主色后，下一次 refresh 必须真的重绘
+      // （任务186/187 复核返工 P1-4③：否则商务屏保停在旧品牌上）。
+      text.companyName || '',
+      text.accentColor || '',
     ].join('|')
   }
 
@@ -512,6 +525,12 @@ export function createMonitorScreen(
       // 风格是渲染器级配置：无条件重画一次，让空闲屏保立刻换成新风格。
       draw(performance.now())
     },
+    setText(next: MonitorTextProvider) {
+      // 品牌名/主色/文案变了：无条件重画一次（指纹里的品牌字段会跟着更新，
+      // 后续的状态帧也能正确比对）。
+      text = next
+      draw(performance.now())
+    },
     tick(now: number) {
       // 低频节拍：
       //   - 空闲态：屏保有动效（雨丝相位/拼图高亮/时钟分钟），按 IDLE_SAVER_TICK_MS 重画；
@@ -535,4 +554,14 @@ export function createMonitorScreen(
 /** 屏保风格变化时批量切换（避免每台屏幕各自判断）。 */
 export function applyScreenSaverStyle(screens: MonitorScreen[], style: ScreenSaverStyle): void {
   for (const screen of screens) screen.setStyle(style)
+}
+
+/**
+ * 品牌/文案变更时批量热更新每台屏幕的取词器（任务186/187 复核返工 P1-4③）。
+ *
+ * 走 `setText()` 而不是重建工位网格：改公司名或主色不该让相机飞行中断、
+ * 也不该闪一下整场。
+ */
+export function applyMonitorText(screens: MonitorScreen[], text: MonitorTextProvider): void {
+  for (const screen of screens) screen.setText(text)
 }

@@ -120,6 +120,15 @@ func (a *officeAuditStub) actions() []string {
 	return out
 }
 
+// snapshot 返回审计条目的副本（断言 target_type/outcome 等明细用）。
+func (a *officeAuditStub) snapshot() []*types.AuditLog {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := make([]*types.AuditLog, len(a.entries))
+	copy(out, a.entries)
+	return out
+}
+
 // officeHarness 是「公司 1 / 研发 11 / 市场 12」+ 三名员工的组织。
 func officeHarness(t *testing.T) (
 	*OfficeCollaborationService, *TeamPresenceAggregator, *officeMemberStub,

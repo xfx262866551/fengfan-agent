@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -166,9 +167,14 @@ func (s *OfficeCollaborationService) AISeatActivity(
 		return nil, werrors.NewNotFoundError("AI 数字员工工位不存在")
 	}
 	// 只在当前作用域可见的部门里找：找不到即 403，不泄露实体是否存在。
-	tenantIDs := s.scopeTenantIDs(scope)
+	//
+	// 任务186/187 复核返工 P1-1：员工视图（SelfOnly）这里必须返回空集合。
+	// 旧实现把 [CallerTenantID] 塞进来，导致普通员工能读到本部门 AI 工位的
+	// 运行摘要（:18081 实测 200）——与 visibleAISeats 对 SelfOnly 返回 nil 的口径矛盾。
+	tenantIDs := s.scopeTenantIDs(ctx, scope)
 	if len(tenantIDs) == 0 {
-		return nil, werrors.NewForbiddenError("无权查看该 AI 数字员工工位")
+		s.denyAISeatAccess(ctx, scope, userID, "employee_ai_seat_activity")
+		return nil, ErrOfficeForbidden
 	}
 	seats, err := s.aiSeats.ListOfficeAISeats(ctx, tenantIDs)
 	if err != nil {
@@ -185,7 +191,10 @@ func (s *OfficeCollaborationService) AISeatActivity(
 		}
 	}
 	if matched == nil {
-		return nil, werrors.NewForbiddenError("无权查看该 AI 数字员工工位")
+		// 与 timeline 的拒绝同口径：越权一律写一条 rbac.access_denied，
+		// 且用 ErrOfficeForbidden（handler 映射 403），不要只回一个裸 403 错误。
+		s.denyAISeatAccess(ctx, scope, userID, "ai_seat_not_in_scope")
+		return nil, ErrOfficeForbidden
 	}
 
 	now := time.Now()
@@ -317,24 +326,69 @@ func aiOutcomeFor(event *OfficeAIRunEvent) types.OfficeAIOutcome {
 	}
 }
 
+// denyAISeatAccess 写一条 AI 工位的 rbac.access_denied 审计（失败不阻断拒绝）。
+//
+// 任务186/187 复核返工 P1-1：旧实现完全不写审计，导致「普通员工读部门 AI 工位
+// 运行摘要」这类越权在审计台账里无声无息。这里与 denyAndAudit 同构，但把
+// target_type 标成 office_ai_seat，便于在台账里与态势越权区分检索。
+func (s *OfficeCollaborationService) denyAISeatAccess(
+	ctx context.Context, scope *OfficeScope, userID, reason string,
+) {
+	if s == nil || s.audit == nil || scope == nil {
+		return
+	}
+	caller := types.CallerFromContext(ctx)
+	if caller.UserID == "" {
+		caller.UserID = scope.CallerUserID
+	}
+	if caller.TenantID == 0 {
+		caller.TenantID = scope.CallerTenantID
+	}
+	detail, err := json.Marshal(map[string]any{
+		"reason":    reason,
+		"user_id":   userID,
+		"scope":     scope.Kind,
+		"dept_id":   scope.DeptTenantID,
+		"caller_id": scope.CallerUserID,
+	})
+	if err != nil {
+		detail = []byte(`{"reason":"` + reason + `"}`)
+	}
+	_ = s.audit.Log(ctx, &types.AuditLog{
+		TenantID:    caller.TenantID,
+		ActorUserID: caller.UserID,
+		ActorRole:   string(caller.Role),
+		Action:      types.AuditActionAccessDenied,
+		TargetType:  "office_ai_seat",
+		TargetID:    userID,
+		Details:     types.JSON(detail),
+		Outcome:     types.AuditOutcomeDenied,
+	})
+}
+
 // scopeTenantIDs 返回当前作用域可见的部门租户（与 Presence 的 AI 工位投影口径一致）。
-func (s *OfficeCollaborationService) scopeTenantIDs(scope *OfficeScope) []uint64 {
+//
+// 任务186/187 复核返工 P1-1：
+//   - SelfOnly（普通员工）返回 **nil** —— 员工没有部门 AI 工位视图，
+//     返回 [CallerTenantID] 会让 AI 摘要端点对本部门 AI 工位放行（实测越权 200）；
+//   - 子部门枚举用请求 ctx 而不是 context.Background()，否则取消/超时信号丢失。
+func (s *OfficeCollaborationService) scopeTenantIDs(ctx context.Context, scope *OfficeScope) []uint64 {
 	if s == nil || s.tenants == nil || scope == nil {
 		return nil
 	}
+	if scope.SelfOnly {
+		// 员工仅本人：没有可见的部门 AI 工位（与 visibleAISeats 的 nil 口径一致）。
+		return nil
+	}
 	tenantIDs := make([]uint64, 0, 8)
-	if scope.SelfOnly || scope.DeptTenantID != 0 {
-		if scope.DeptTenantID != 0 {
-			tenantIDs = append(tenantIDs, scope.DeptTenantID)
-		} else if scope.CallerTenantID != 0 {
-			tenantIDs = append(tenantIDs, scope.CallerTenantID)
-		}
+	if scope.DeptTenantID != 0 {
+		tenantIDs = append(tenantIDs, scope.DeptTenantID)
 		return tenantIDs
 	}
 	if scope.CompanyTenantID != 0 {
 		tenantIDs = append(tenantIDs, scope.CompanyTenantID)
 	}
-	children, err := s.tenants.ListChildTenants(context.Background(), scope.CompanyTenantID)
+	children, err := s.tenants.ListChildTenants(ctx, scope.CompanyTenantID)
 	if err == nil {
 		for _, child := range children {
 			if child != nil && isOfficeTenantActive(child.Status) {

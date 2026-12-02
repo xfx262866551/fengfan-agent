@@ -32,7 +32,7 @@ import {
   normalizeJobCategory,
 } from './OfficeJobProps'
 import type { MonitorScreenState, MonitorTextProvider } from './MonitorScreenRenderer'
-import { applyScreenSaverStyle } from './MonitorScreenRenderer'
+import { applyScreenSaverStyle, applyMonitorText } from './MonitorScreenRenderer'
 import {
   resolveAvatarVariant,
   statusTone,
@@ -43,6 +43,7 @@ import {
 import { resolveCssVarColor, toneColorToken } from './officeCanvasColor'
 import { disposeBeaconObjects } from './officeBeaconDisposal'
 import type { CampusRoom, CampusViewMode } from './officeCampusModel'
+import { campusRoomsKey } from './officeCampusModel'
 import {
   buildOfficeBrandLayer,
   type OfficeBrandInput,
@@ -152,6 +153,13 @@ export interface OfficeSceneHandle {
     brand: OfficeBrandInput | null,
     logoBitmap?: (CanvasImageSource & { width: number; height: number }) | null,
   ) => void
+  /**
+   * 任务186/187 复核返工 P1-4③：品牌文案（公司名/主色）热更新。
+   *
+   * 品牌名与主色会画进商务待机屏保；改完不需要重建整场，只需让每台屏幕
+   * 用新取词器重绘一次。
+   */
+  setMonitorText: (text: MonitorTextProvider) => void
   /** 当前视图模式。 */
   readonly viewMode: CampusViewMode
   /** 释放。 */
@@ -276,7 +284,10 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
   let campusRoomKeys = ''
 
   function campusKeyOf(rooms: CampusRoom[]): string {
-    return rooms.map((room) => room.tenantId).join(',')
+    // 任务186/187 复核返工 P1-5①：房间签名必须包含配色/空房/总部/人数档位，
+    // 否则 showOverview 会复用旧园区（改色不生效、空房与有人不互换）。
+    // 规则与单测都落在 officeCampusModel.campusRoomsKey（纯函数）。
+    return campusRoomsKey(rooms)
   }
 
   function buildCampusFor(rooms: CampusRoom[]): CampusBuildHandle {
@@ -716,6 +727,10 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
       // 就地替换成员快照，后续绿色脉冲回落要用最新数据。
       currentMembers = currentMembers.map((m) => (m.userId === member.userId ? member : m))
       slot.screen.refresh(member)
+      // 任务186/187 复核返工 P2-1①：SSE 把 online_state 在 idle ↔ offline 翻时，
+      // 离线姿态（半透明离席 + 转椅 22°）必须跟着切换/复原。旧实现只在建场时
+      // 应用一次，人一上线椅子仍歪着、人一离线却还端坐着。
+      slot.setOffline(member.onlineState === 'offline')
       slot.working = member.status !== 'idle' && member.status !== 'error'
       setSlotNameplateColor(slot, {
         ...nameplateContentOf(member),
@@ -728,6 +743,10 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
     setScreenSaver(style: ScreenSaverStyle) {
       options.screenSaver = style
       applyScreenSaverStyle(grid.screens, style)
+    },
+    setMonitorText(text: MonitorTextProvider) {
+      options.monitorText = text
+      applyMonitorText(grid.screens, text)
     },
     focusMember,
     playBeacon,

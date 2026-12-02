@@ -65,7 +65,7 @@
           </button>
         </div>
       </section>
-      <p v-if="!rooms?.length" class="office-plan__empty">
+      <p v-if="!roomCount" class="office-plan__empty">
         {{ t('officeCollaboration.campus.emptyCampus') }}
       </p>
     </div>
@@ -158,8 +158,17 @@ const props = defineProps<{
   activeFloor?: number
   /** 全部楼层（L1 楼层分组用）。 */
   floors?: number[]
-  /** 当前楼层房间。 */
+  /** 当前楼层房间（L2/兼容旧调用；多楼层请用 roomsByFloor）。 */
   rooms?: CampusRoom[]
+  /**
+   * 任务186/187 复核返工 P1-5③：全楼层房间映射（`floorNo → 该层房间`）。
+   *
+   * 缺陷原貌：2D 只拿 `campusPlanForFloor(zones, activeFloor)` 的单层房间，
+   * 再按楼层过滤，导致非当前楼层永远显示「0 个房间」。
+   * 传了本 prop 时以它为准；未传时退化为「只展示当前楼层」（与楼层切换器对齐，
+   * 不再渲染出一排空楼层）。
+   */
+  roomsByFloor?: Record<number, CampusRoom[]>
 }>()
 
 const emit = defineEmits<{
@@ -171,20 +180,44 @@ const { t } = useI18n()
 
 const isOverview = computed(() => props.campusView === 'overview')
 
-/** 按楼层分组（同一份 rooms 数据，楼层取自 props）。 */
+/**
+ * 按楼层分组的房间（任务186/187 复核返工 P1-5③）。
+ *
+ * 三种数据形态：
+ *   1. 有 `roomsByFloor`（正常路径，视图传全楼层映射）→ 每层取自己的房间；
+ *   2. 没有映射但有当前楼层 → 只展示当前楼层一层（与 HUD 楼层切换器对齐，
+ *      绝不会出现「2F：0 个房间」这种空壳）；
+ *   3. 什么都没有 → 空列表（模板显示"园区暂无部门"）。
+ */
 const groupedFloors = computed<CampusFloorPlan[]>(() => {
-  const rooms = props.rooms ?? []
-  const floors = props.floors ?? []
-  return floors.map((floorNo) => ({
-    floorNo,
-    floors,
-    rooms: rooms.filter((room) => room.floorNo === floorNo),
-  }))
+  const byFloor = props.roomsByFloor
+  if (byFloor && Object.keys(byFloor).length) {
+    const floors = props.floors ?? []
+    const list = floors.length
+      ? floors
+      : Object.keys(byFloor)
+          .map((key) => Number(key))
+          .sort((a, b) => a - b)
+    return list.map((floorNo) => ({
+      floorNo,
+      floors: list,
+      rooms: byFloor[floorNo] ?? [],
+    }))
+  }
+  const current = props.rooms ?? []
+  const currentFloor = props.activeFloor ?? 1
+  if (!current.length) return []
+  return [{ floorNo: currentFloor, floors: [currentFloor], rooms: current }]
 })
 
 function isSelected(userId: string): boolean {
   return props.selectedIds.includes(userId)
 }
+
+/** 总览下的房间总数（空态判断用；多楼层时是所有楼层之和）。 */
+const roomCount = computed(() =>
+  groupedFloors.value.reduce((sum, floor) => sum + floor.rooms.length, 0),
+)
 
 function onDeskClick(userId: string) {
   emit('pick', userId)

@@ -350,6 +350,34 @@ export interface CampusRoomBadge {
   overflow: boolean
 }
 
+/**
+ * 园区重建签名（任务186/187 复核返工 P1-5①）。
+ *
+ * 缺陷原貌：OfficeScene 只用 `rooms.map(r => r.tenantId).join(',')` 比较，
+ * 于是「同一批房间、内容变了」永远被判成无变化：
+ *   - 改部门配色 → 3D 地毯仍是旧色；
+ *   - 0 人空房 ↔ 有人 → 待位轮廓与桌位不互换；
+ *   - 总部专区标记变化 → 门牌总部角标不出现/不消失；
+ *   - 人数变化（跨过 12 个概览点位档）→ 桌位数量不跟着变。
+ *
+ * 这里把「会改变 L1 园区几何」的字段全部纳入，纯函数便于单测。
+ */
+export function campusRoomsKey(rooms: readonly CampusRoom[]): string {
+  return rooms
+    .map((room) =>
+      [
+        room.tenantId,
+        room.zoneColor,
+        room.isEmpty ? '1' : '0',
+        room.isHq ? '1' : '0',
+        // 概览最多摆 CAMPUS_OVERVIEW_SLOTS 个桌位，有效档位按它截断：
+        // 13 人与 20 人视觉一致，不必为此重建整层。
+        Math.min(room.totalMembers, CAMPUS_OVERVIEW_SLOTS),
+      ].join(':'),
+    )
+    .join(',')
+}
+
 export function campusRoomBadge(zone: OfficeZoneRef): CampusRoomBadge {
   return {
     total: Math.max(0, zone.total_members || 0),

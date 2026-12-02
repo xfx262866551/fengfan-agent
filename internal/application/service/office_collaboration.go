@@ -190,6 +190,21 @@ func (s *OfficeCollaborationService) ResolveScope(
 	if root != nil && caller.TenantID == root.ID && isOfficeAdmin(caller.Role) {
 		scope.Kind = "company"
 		if requestedDept != 0 {
+			// 任务186/187 复核返工 P1-2：允许下钻「总部专区」= 根租户自身。
+			// 根租户的 ParentID 为 nil，旧实现直接判 403，导致 L1 总览点击
+			// 「总部专区」房间整页报错并断流（:18081 实测）。
+			// 下钻根租户的意义是「只看总部自有成员 + 总部 zone」，因此不是
+			// 退回全公司视图（那样会混入所有子部门）。非公司管理员传 rootID
+			// 仍会被下面的员工/部门分支拒绝。
+			if requestedDept == root.ID {
+				if !isOfficeTenantActive(root.Status) {
+					s.denyAndAudit(ctx, caller, requestedDept, "drilldown_disabled_department")
+					return nil, ErrOfficeForbidden
+				}
+				scope.Kind = "department"
+				scope.DeptTenantID = requestedDept
+				return scope, nil
+			}
 			// 下钻目标必须是本公司的部门（否则等于跨公司）。
 			dept, deptErr := s.tenants.GetTenantByID(ctx, requestedDept)
 			if deptErr != nil || dept == nil || dept.ParentID == nil || *dept.ParentID != root.ID {

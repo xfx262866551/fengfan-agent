@@ -17,15 +17,24 @@
  */
 import * as THREE from 'three'
 
-import type { OfficeCompanyBrand } from '@/api/officeCollaboration'
+import {
+  DEFAULT_ACCENT_COLOR,
+  brandVersionOf,
+  normalizeAccentColor,
+  type OfficeBrandInput,
+} from './officeBrandModel'
 
-/** 品牌渲染所需的最小输入（与后端白名单 DTO 对齐）。 */
-export interface OfficeBrandInput {
-  name?: string
-  slogan?: string
-  accentColor?: string
-  logoUrl?: string
-}
+// 任务186/187 复核返工 P2-1②：纯逻辑（品牌输入/版本/主色/Logo 加载）已拆到
+// `officeBrandModel.ts`（零 three）。本文件只保留真正需要 three 的部分：
+// 灯箱/蚀刻贴图绘制与材质构建。这样 OfficeCollaborationView 静态 import
+// 品牌工具时不会把 three 拖进首屏依赖。
+export type { OfficeBrandInput } from './officeBrandModel'
+export {
+  DEFAULT_ACCENT_COLOR,
+  brandInputFrom,
+  brandVersionOf,
+  normalizeAccentColor,
+} from './officeBrandModel'
 
 /** 品牌层句柄。 */
 export interface OfficeBrandLayer {
@@ -33,38 +42,6 @@ export interface OfficeBrandLayer {
   /** 品牌「版本」：变化时上层应重建品牌层（参与 layoutSignature）。 */
   version: string
   dispose: () => void
-}
-
-/** 企业主色兜底：未配置时用产品主色（与 TDesign 品牌色一致）。 */
-export const DEFAULT_ACCENT_COLOR = '#0052d9'
-
-/** 校验并规范化 Hex 主色（不合法时回落默认色，绝不把非法值喂给 three）。 */
-export function normalizeAccentColor(raw?: string): string {
-  if (!raw) return DEFAULT_ACCENT_COLOR
-  const value = raw.trim()
-  return /^#[0-9a-fA-F]{6}$/.test(value) ? value.toLowerCase() : DEFAULT_ACCENT_COLOR
-}
-
-/** 品牌版本串：参与 layoutSignature，变化即重建品牌层。 */
-export function brandVersionOf(brand?: OfficeBrandInput | null): string {
-  if (!brand) return 'none'
-  return [
-    brand.name || '',
-    brand.slogan || '',
-    normalizeAccentColor(brand.accentColor),
-    brand.logoUrl || '',
-  ].join('|')
-}
-
-/** 从白名单 DTO 取品牌输入。 */
-export function brandInputFrom(brand?: OfficeCompanyBrand | null): OfficeBrandInput {
-  if (!brand) return {}
-  return {
-    name: brand.name,
-    slogan: brand.slogan,
-    accentColor: brand.accent_color,
-    logoUrl: brand.logo_url,
-  }
 }
 
 /**
@@ -235,32 +212,6 @@ function drawDoorEtching(
     }
     ctx.fillStyle = 'rgba(240,246,251,0.9)'
     ctx.fillText(shown, cx, height * 0.72)
-  }
-}
-
-/**
- * 异步加载受鉴权保护的 Logo 为位图。
- *
- * 用 `fetch` + `createImageBitmap` 而不是 `THREE.TextureLoader`：
- * Logo 端点要求 `Authorization: Bearer`，且必须同源（避免污染 canvas）。
- * 任何失败都返回 null，由调用方走兜底徽标。
- */
-export async function loadLogoBitmap(logoUrl?: string): Promise<ImageBitmap | null> {
-  if (!logoUrl || typeof fetch !== 'function' || typeof createImageBitmap !== 'function') return null
-  try {
-    const token = (typeof localStorage !== 'undefined' && localStorage.getItem('weknora_token')) || ''
-    const response = await fetch(logoUrl, {
-      method: 'GET',
-      credentials: 'same-origin',
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    })
-    if (!response.ok) return null
-    const blob = await response.blob()
-    // 只接受位图：显式拒绝 SVG（服务端已挡，这里再兜一层）。
-    if (!/^image\/(png|jpeg|webp)$/.test(blob.type)) return null
-    return await createImageBitmap(blob)
-  } catch {
-    return null
   }
 }
 

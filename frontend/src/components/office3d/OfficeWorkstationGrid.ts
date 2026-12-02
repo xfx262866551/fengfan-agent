@@ -78,6 +78,13 @@ export interface OfficeSlot {
   /** 该员工当前是否在工作（驱动敲键盘微动）。 */
   working?: boolean
   /**
+   * 任务186/187 复核返工 P2-1①：切换离线姿态（半透明离席 + 转椅 22° 微侧）。
+   *
+   * SSE 实时把 online_state 在 idle ↔ offline 之间翻时，必须能就地切换：
+   * 重建整场会闪屏并打断相机飞行，只改屏幕与铭牌又会留下"人还端坐着"的错画面。
+   */
+  setOffline: (offline: boolean) => void
+  /**
    * 已反馈绿色脉冲的截止时间（performance.now() 毫秒）。
    * 画面循环到点后回落常态色——「已反馈」只是瞬时提示，不能长期绿色。
    */
@@ -478,9 +485,12 @@ export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWo
   if (backMesh) root.add(backMesh)
 
   // 椅子：椅面 + 椅背 + 五爪轮
-  // 离线工位的转椅微侧（任务187/A98）：先建静态椅子，随后按 chairRotations
-  // 覆写这些实例的 instanceMatrix —— 这里先在每个工位上标好索引，
-  // 等离线成员判定完成后统一重写（成员顺序与 slotPositions 一一对应）。
+  // 离线工位的转椅微侧（任务187/A98）：先建静态椅子，随后按 applyChairRotation
+  // 覆写这些实例的 instanceMatrix —— 成员顺序与 slotPositions 一一对应，
+  // 所以索引就是槽位索引。
+  //
+  // 任务186/187 复核返工 P2-1①：从「建场时一次性写入」改成**可反复调用**的
+  // 闭包，SSE 实时把 online_state 翻成 idle 时必须能把椅子转回来。
   const seatTransforms = slotPositions.map((p, index) => ({
     x: p.x,
     y: 0.46,
@@ -500,6 +510,39 @@ export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWo
   }))
   const chairBackMesh = makeInstanced(backGeometry, chairMaterial, chairBackTransforms)
   if (chairBackMesh) root.add(chairBackMesh)
+
+  /**
+   * 把第 index 个工位的椅面/椅背写成「离线微侧」或「归位直立」。
+   *
+   * 椅背随椅面绕椅子中心（z+1.0）旋转：角度为 0 时必须还原成建场时的
+   * 静态位置（z+1.25），否则人一上线椅子会留在偏了 22° 的位置。
+   */
+  function applyChairRotation(index: number, offline: boolean) {
+    const position = slotPositions[index]
+    if (!position) return
+    const angle = offline ? OFFLINE_CHAIR_ROTATION : 0
+    const dummy = new THREE.Object3D()
+    if (seatMesh) {
+      dummy.position.set(position.x, 0.46, position.z + 1.0)
+      dummy.rotation.set(0, angle, 0)
+      dummy.updateMatrix()
+      seatMesh.setMatrixAt(index, dummy.matrix)
+      seatMesh.instanceMatrix.needsUpdate = true
+    }
+    if (chairBackMesh) {
+      // 椅背中心距椅子中心 0.25m：随椅面同步旋转后位置随之偏移。
+      const offsetZ = 0.25
+      dummy.position.set(
+        position.x + Math.sin(angle) * offsetZ,
+        0.83,
+        position.z + 1.0 + Math.cos(angle) * offsetZ,
+      )
+      dummy.rotation.set(0, angle, 0)
+      dummy.updateMatrix()
+      chairBackMesh.setMatrixAt(index, dummy.matrix)
+      chairBackMesh.instanceMatrix.needsUpdate = true
+    }
+  }
 
   const wheelTransforms: Array<{ x: number; y: number; z: number }> = []
   for (const p of slotPositions) {
@@ -534,8 +577,6 @@ export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWo
   const slots: OfficeSlot[] = []
   /** 任务187/A98：AI 工位造型（逐帧驱动全息底座呼吸）。 */
   const aiFigures: OfficeAISeatFigure[] = []
-  /** 任务187/A98：离线工位的转椅旋转请求（在椅面 InstancedMesh 之后应用）。 */
-  const chairRotations: Array<{ x: number; z: number; angle: number }> = []
 
   members.forEach((member, index) => {
     const position = slotPositions[index]
@@ -587,6 +628,20 @@ export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWo
 
     const isAISeat = (member.seatKind ?? 'human') !== 'human'
 
+    // 任务186/187 复核返工 P2-1①：离线姿态做成可切换的闭包。
+    // 初值按当前 online_state 应用；之后 SSE 翻态时由 updateMember 调用。
+    const offlinePose = isAISeat ? null : createOfflinePose(avatar.group)
+    let offlineApplied = false
+    /** 椅面/椅背实例索引（离线微侧要改写这两批 InstancedMesh 的矩阵）。 */
+    const seatIndex = index
+    const applyOffline = (offline: boolean) => {
+      if (!offlinePose || offline === offlineApplied) return
+      offlineApplied = offline
+      if (offline) offlinePose.apply()
+      else offlinePose.restore()
+      applyChairRotation(index, offline)
+    }
+
     // 任务187/A98：AI 工位在椅子位置叠一层冰蓝全息造型（人类小人保留，
     // 这样"人机同场"仍然能看出这里有个工位，而不是凭空多一个机器人）。
     let aiFigure: OfficeAISeatFigure | null = null
@@ -607,15 +662,18 @@ export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWo
       aiFigures.push(aiFigure)
     } else if (member.onlineState === 'offline') {
       // 任务187/A98：离线态 —— 小人半透明离席姿态 + 转椅微侧空置感。
-      createOfflinePose(avatar.group).apply()
-      chairRotations.push({ x: position.x, z: position.z + 1.0, angle: OFFLINE_CHAIR_ROTATION })
+      applyOffline(true)
     }
 
     // 岗位道具（任务187/A98）：按 job_category 加程序化桌面特征件。
     // AI 工位不摆人类道具（它们由 AI 工位造型单独呈现）。
     if (!isAISeat) {
       const props = buildOfficeJobProps(member.jobCategory || 'general')
-      props.group.position.set(position.x, DESK_HEIGHT, position.z)
+      // 任务187 复核返工 P1-3：道具子网格**自己**已经按桌面高度定位
+      // （OfficeJobProps 里 base y 从 0.76 起，对应 DESK_HEIGHT = 0.74）。
+      // 旧实现又叠加了一次 DESK_HEIGHT，导致 8 类道具整体悬空 0.74m
+      // （:18081 实测：双屏/数位板都飘在桌面上方一人高处）。
+      props.group.position.set(position.x, 0, position.z)
       props.group.userData.userId = member.userId
       props.group.userData.pickable = 'props'
       props.group.traverse((child) => {
@@ -690,44 +748,14 @@ export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWo
       avatar,
       screen: screenRenderer,
       working: member.status !== 'idle' && member.status !== 'error',
+      setOffline(offline: boolean) {
+        applyOffline(offline)
+      },
     })
   })
 
-  // 离线工位：把对应实例的椅面/椅背绕 Y 轴微侧 22°，呈空置感。
-  if (chairRotations.length) {
-    const dummy = new THREE.Object3D()
-    const seatByIndex = new Map<number, { x: number; z: number }>()
-    members.forEach((member, index) => {
-      if (member.onlineState === 'offline' && (member.seatKind ?? 'human') === 'human') {
-        const pos = slotPositions[index]
-        if (pos) seatByIndex.set(index, { x: pos.x, z: pos.z })
-      }
-    })
-    if (seatMesh) {
-      for (const [index, pos] of seatByIndex) {
-        dummy.position.set(pos.x, 0.46, pos.z + 1.0)
-        dummy.rotation.set(0, OFFLINE_CHAIR_ROTATION, 0)
-        dummy.updateMatrix()
-        seatMesh.setMatrixAt(index, dummy.matrix)
-      }
-      seatMesh.instanceMatrix.needsUpdate = true
-    }
-    if (chairBackMesh) {
-      for (const [index, pos] of seatByIndex) {
-        // 椅背随椅面一起侧转：绕椅子中心（z+1.0）旋转，位置随之偏移。
-        const offsetZ = 0.25
-        const rotated = {
-          x: pos.x + Math.sin(OFFLINE_CHAIR_ROTATION) * offsetZ,
-          z: pos.z + 1.0 + Math.cos(OFFLINE_CHAIR_ROTATION) * offsetZ,
-        }
-        dummy.position.set(rotated.x, 0.83, rotated.z)
-        dummy.rotation.set(0, OFFLINE_CHAIR_ROTATION, 0)
-        dummy.updateMatrix()
-        chairBackMesh.setMatrixAt(index, dummy.matrix)
-      }
-      chairBackMesh.instanceMatrix.needsUpdate = true
-    }
-  }
+  // 拾取统一在这里挂一次：任何带 userData.pickable 的对象命中都回调。
+  root.userData.onPick = onPick
 
   // 拾取统一在这里挂一次：任何带 userData.pickable 的对象命中都回调。
   root.userData.onPick = onPick

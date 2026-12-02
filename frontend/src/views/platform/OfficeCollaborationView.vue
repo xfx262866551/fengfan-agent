@@ -14,6 +14,7 @@
       :active-floor="activeFloor"
       :floors="campusFloors"
       :rooms="campusRooms"
+      :rooms-by-floor="campusRoomsByFloor"
       @pick="onPickMember"
       @pick-room="enterDepartment"
     />
@@ -138,12 +139,17 @@ import EmployeeActivityDrawer from '@/components/office3d/EmployeeActivityDrawer
 import DirectiveAuditLedgerModal from '@/components/office3d/DirectiveAuditLedgerModal.vue'
 import OfficeConfigDrawer from '@/components/office3d/OfficeConfigDrawer.vue'
 import type { OfficeSceneHandle } from '@/components/office3d/OfficeScene'
+// 任务186/187 复核返工 P2-1②：品牌工具全部从**零 three** 的 officeBrandModel 取。
+// 原先从 OfficeBrandRenderer 导入会把 three 拖进本组件的静态依赖图，
+// 让 2D/列表降级用户也白下载 vendor-three。
 import {
   brandInputFrom,
+  brandVersionOf,
+  closeLogoBitmap,
   loadLogoBitmap,
   normalizeAccentColor,
-  brandVersionOf,
-} from '@/components/office3d/OfficeBrandRenderer'
+  type OfficeLogoBitmap,
+} from '@/components/office3d/officeBrandModel'
 import type { SupervisorDirective } from '@/api/officeCollaboration'
 
 // 任务182/A93 / 186/A97：数字员工办公室主视图。
@@ -241,6 +247,21 @@ const campusFloors = computed(() => buildCampusFloors(zones.value))
 
 const campusPlan = computed(() => campusPlanForFloor(zones.value, activeFloor.value))
 const campusRooms = computed<CampusRoom[]>(() => campusPlan.value.rooms)
+
+/**
+ * 全楼层房间映射（任务186/187 复核返工 P1-5③）。
+ *
+ * 2D 降级视图要按楼层分组展示，只传单层 rooms 会让其他楼层显示
+ * 「0 个房间」。这里为每个可用楼层各算一份平面图（同一份 zones 派生，
+ * 与 3D 的楼层归置结果完全一致）。
+ */
+const campusRoomsByFloor = computed<Record<number, CampusRoom[]>>(() => {
+  const out: Record<number, CampusRoom[]> = {}
+  for (const floorNo of campusFloors.value) {
+    out[floorNo] = campusPlanForFloor(zones.value, floorNo).rooms
+  }
+  return out
+})
 
 /** 公司管理员在总览看全公司；L2 只看当前部门。 */
 const activeDeptTenantId = computed(() => {
@@ -363,33 +384,58 @@ const screenSaver = computed(() => store.screenSaver)
  *
  * `logo_url` 是受控只读端点（要 Bearer 头），直接给 TextureLoader 会 401；
  * 这里异步 fetch 成 ImageBitmap，失败就是 null → 品牌层画内置帆标。
+ *
+ * 任务186/187 复核返工 P1-4：
+ *   - 传入 tenantId，让请求带上 `X-Tenant-ID` 兜底；
+ *   - 替换旧位图时 `close()` 释放（ImageBitmap 持有解码后的图像内存）。
  */
-const logoBitmap = ref<(CanvasImageSource & { width: number; height: number }) | null>(null)
+const logoBitmap = ref<OfficeLogoBitmap | null>(null)
 let logoLoadToken = 0
+
+/** 换掉旧位图并释放（ImageBitmap 不 close 会随品牌刷新累积内存）。 */
+function swapLogoBitmap(next: OfficeLogoBitmap | null) {
+  if (logoBitmap.value && logoBitmap.value !== next) closeLogoBitmap(logoBitmap.value)
+  logoBitmap.value = next
+}
 
 async function refreshLogoBitmap() {
   const url = store.snapshot?.company_brand?.logo_url
   const token = ++logoLoadToken
   if (!url) {
-    logoBitmap.value = null
+    swapLogoBitmap(null)
     return
   }
-  const bitmap = await loadLogoBitmap(url)
-  // 期间品牌又变了：丢弃这次结果，避免旧 logo 覆盖新品牌。
-  if (token === logoLoadToken) logoBitmap.value = bitmap
+  const bitmap = await loadLogoBitmap(url, { tenantId: tenantId.value })
+  // 期间品牌又变了：丢弃这次结果（并释放刚解码的位图），避免旧 logo 覆盖新品牌。
+  if (token !== logoLoadToken) {
+    closeLogoBitmap(bitmap)
+    return
+  }
+  swapLogoBitmap(bitmap)
 }
 
-watch(
-  () => store.snapshot?.company_brand?.logo_url,
-  () => {
-    void refreshLogoBitmap().then(() => {
-      scene.value?.setBrand(
-        brandInputFrom(store.snapshot?.company_brand),
-        logoBitmap.value,
-      )
-    })
-  },
+/**
+ * 品牌版本：名称/标语/主色/Logo 任一变化都要刷新品牌视觉（任务186/187 复核返工 P1-4②）。
+ *
+ * 缺陷原貌：这里只 watch `logo_url`，改公司名或主色后 3D 灯箱、门蚀刻与
+ * 商务待机屏保都停在旧品牌上（实测「改品牌名/主色 3D 不生效」）。
+ * 现在 watch 完整版本串：变了就重载 Logo + `scene.setBrand()` + 热更新屏幕文案。
+ */
+const brandVersion = computed(() =>
+  brandVersionOf(brandInputFrom(store.snapshot?.company_brand)),
 )
+
+/** 品牌文案（主色/公司名）热更新到已有显示器，让商务屏保即时刷新。 */
+function syncBrandToScene() {
+  const brand = brandInputFrom(store.snapshot?.company_brand)
+  scene.value?.setBrand(brand, logoBitmap.value)
+  scene.value?.setMonitorText(monitorText.value)
+}
+
+watch(brandVersion, async () => {
+  await refreshLogoBitmap()
+  syncBrandToScene()
+})
 
 function deptNameOf(userId: string): string {
   return items.value.find((m) => m.user_id === userId)?.dept_name || ''
@@ -516,7 +562,7 @@ const layoutSignature = computed(() =>
       seat_kind: member.seat_kind,
     })),
     skin: avatarSkin.value,
-    brandVersion: brandVersionOf(brandInputFrom(store.snapshot?.company_brand)),
+    brandVersion: brandVersion.value,
   }),
 )
 
@@ -528,10 +574,62 @@ function onPickMember(userId: string) {
   onFocusMember(userId)
 }
 
+/**
+ * 定位员工（任务186/187 复核返工 P1-5②）。
+ *
+ * 缺陷原貌：HUD「查找员工」在总览里搜到别的部门的人后，只对当前场景调
+ * `focusMember()`——而总览没有工位网格、L2 又只有当前部门当前页的槽位，
+ * 于是点了没反应（跨部门/跨页都断链）。
+ *
+ * 现在的策略：
+ *   1. 若目标不在当前 L2 部门 → 先切入该成员所属部门（走 deptTenantId 链路，
+ *      会重载数据并重建 SSE）；
+ *   2. 再按稳定槽位算出它所在的页码并切过去；
+ *   3. 等场景与数据就绪（nextTick + 结构同步）后再 `focusMember()`。
+ *
+ * 总览/L2 都适用：总览里点搜索结果同样会先飞进目标部门再定位。
+ */
 function onFocusMember(userId: string) {
-  if (effectiveMode.value === '3d') {
-    scene.value?.focusMember(userId)
+  if (!userId) return
+  const target = items.value.find((m) => m.user_id === userId)
+  if (!target) {
+    // 数据里已经没有这个人（刚离职/被移出范围）：只尝试就地在当前场景定位。
+    if (effectiveMode.value === '3d') scene.value?.focusMember(userId)
+    return
   }
+  if (!focusInDepartment(target)) return
+  void nextTick(() => {
+    if (effectiveMode.value !== '3d') return
+    scene.value?.focusMember(userId)
+  })
+}
+
+/**
+ * 把视图切到目标成员所在部门与页码。
+ *
+ * 返回 true 表示「切换完成后需要等一帧再定位」（同部门同页时 layoutSignature
+ * 不变，可立即定位）。切换链路是异步的（reload + 重建场景），这里只负责
+ * 把状态摆对，定位交给调用方的 nextTick。
+ */
+function focusInDepartment(target: (typeof items.value)[number]): boolean {
+  const targetDept = target.dept_tenant_id || 0
+  const needsDeptSwitch = campusView.value !== 'department' || targetDept !== activeDeptTenantId.value
+  if (needsDeptSwitch && targetDept) {
+    // 总览 → L2：先切模式再切部门（enterDepartment 内部只在部门变化时才重设）。
+    enterDepartment(targetDept)
+  }
+  // 目标页：按「该部门成员 + 稳定槽位」算，不能用当前页的 visibleMembers。
+  const deptMembers = targetDept
+    ? items.value.filter((m) => m.dept_tenant_id === targetDept)
+    : items.value
+  const slots = assignCampusSeats(
+    deptMembers.map((m) => ({ userId: m.user_id, seatIndex: m.seat_index })),
+  )
+  const slot = slots.get(target.user_id)
+  if (slot === undefined) return false
+  const page = campusPageOfSlot(slot)
+  if (page !== activePage.value) activePage.value = page
+  return true
 }
 
 /** 抽屉发令成功：立刻播一条本地流光信标（不等 SSE 回来，交互要跟手）。 */
@@ -702,6 +800,10 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   store.stopStream()
   unmountScene()
+  // 任务186/187 复核返工 P1-4：位图由本组件持有，卸载时必须释放
+  // （ImageBitmap 的解码结果不会被 GC 自动回收）。
+  logoLoadToken += 1
+  swapLogoBitmap(null)
 })
 
 // 角色可能异步就绪（authStore 从 localStorage 恢复），就绪后校正初始视图。
