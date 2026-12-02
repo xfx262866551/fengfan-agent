@@ -157,6 +157,9 @@ function durationOf(member: OfficePresenceItem): number {
 .office-list {
   position: absolute;
   inset: 0;
+  /* 任务190/A101（8-DEF-1）：列表视图与 2D 同处第二档，位于画布之上、
+     HUD 之下。显式声明后，批量操作栏不会再被其它浮层靠 DOM 顺序压住。 */
+  z-index: var(--office-z-alt-view, 10);
   /* 顶部留 128px：左上毛玻璃 HUD 卡与右上工具栏都压在画面上方，
      列表内容从它们下方开始，避免批量工具条被 HUD 盖住。 */
   padding: 132px 32px 32px;

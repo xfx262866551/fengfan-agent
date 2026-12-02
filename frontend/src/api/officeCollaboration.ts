@@ -75,7 +75,19 @@ export interface OfficeDepartmentRef {
 export interface OfficePresenceSnapshot {
   company_tenant_id: number
   scope_tenant_id: number
-  scope: 'company' | 'department' | 'self' | string
+  /**
+   * 本次视图范围（任务190/A101 新增两档）：
+   *  - company / department：管理员视图；
+   *  - department_peer：普通员工的本部门同僚 + 共享 AI 工位白名单态势；
+   *  - unassigned：无部门 / 部门停用 → 隔离态，items 为空。
+   */
+  scope:
+    | 'company'
+    | 'department'
+    | 'department_peer'
+    | 'unassigned'
+    | 'self'
+    | string
   generated_at: string
   total_members: number
   working_members: number

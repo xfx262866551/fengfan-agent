@@ -287,6 +287,42 @@ func badAutomation(format string, args ...any) error {
 	return apperrors.NewBadRequestError(fmt.Sprintf(format, args...))
 }
 
+// ListPendingRunsForUser 返回**当前调用者**名下处于「等待我授权」的运行
+// （任务190/A101 R1.3 第④路来源：待我授权的自动化审批）。
+//
+// 权限：严格按调用者身份裁剪——只查**本租户 + 本用户创建**的自动化所对应的
+// 运行，不接受调用方传入的 userID/tenantID（那等于允许越权探测）。
+// 未装配 db 时返回空（单测/旧装配兼容）。
+func (s *AutomationService) ListPendingRunsForUser(
+	ctx context.Context, limit int,
+) ([]*types.AutomationRun, error) {
+	if s == nil || s.db == nil {
+		return nil, nil
+	}
+	caller := types.CallerFromContext(ctx)
+	if caller.UserID == "" || caller.TenantID == 0 {
+		return nil, nil
+	}
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	// 只取调用者自己创建的自动化：`automations.created_by` 是本服务既有的
+	// 归属字段，用它做过滤面，避免把别人的待授权运行暴露给我。
+	owned := s.db.WithContext(ctx).Model(&types.Automation{}).
+		Select("id").Where("tenant_id = ? AND created_by = ?", caller.TenantID, caller.UserID)
+	out := make([]*types.AutomationRun, 0, limit)
+	err := s.db.WithContext(ctx).Model(&types.AutomationRun{}).
+		Where("tenant_id = ? AND status = ?", caller.TenantID, types.AutomationRunAwaitingApproval).
+		Where("automation_id IN (?)", owned).
+		Order("scheduled_at DESC").
+		Limit(limit).
+		Find(&out).Error
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func applyAutomationPatch(a *types.Automation, p *types.AutomationPatch) {
 	if p.Name != nil {
 		a.Name = strings.TrimSpace(*p.Name)

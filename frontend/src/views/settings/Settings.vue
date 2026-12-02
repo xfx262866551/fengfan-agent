@@ -739,10 +739,17 @@ onMounted(() => {
 //
 // 用 watch 而不是 onMounted：挂载时 currentTenantRole 常常还没加载完，
 // 那时 isCompanyAdmin 仍是 false，一次性判断会永远错过。
+//
+// 任务190/A101（8-DEF-6）：**必须同时要求设置面板真的打开**才探测。
+// 本组件挂在 `platform/index.vue` 上（所有平台路由都活着），只按身份判断
+// 会让每次进任何页面都发一次 `GET /api/v1/eval/status`；后端开关关闭时
+// 该端点按设计返回 404（见 RegisterEvalConsoleRoutes 注释），于是全平台
+// 控制台都刷一条 404 噪音。加上 `visible` 后，只有真正打开设置页的管理员
+// 才会触发——既消除噪音，又保留了"开关关闭时入口不出现"的原有语义。
 watch(
-  () => authStore.isCompanyAdmin,
-  (isAdmin) => {
-    if (isAdmin) void evalCapability.ensureProbed()
+  () => [authStore.isCompanyAdmin, visible.value] as const,
+  ([isAdmin, isVisible]) => {
+    if (isAdmin && isVisible) void evalCapability.ensureProbed()
   },
   { immediate: true },
 )

@@ -5049,6 +5049,7 @@ export default {
     fieldToken: 'Access token',
     statusPublished: 'Published',
     statusRevoked: 'Offline',
+    statusUnpublished: 'Not published',
     tokenIssued: 'Issued',
     tokenNone: 'Not issued',
     publish: 'Publish portal',

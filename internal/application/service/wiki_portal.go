@@ -358,6 +358,18 @@ func (s *WikiPortalService) RevokeToken(ctx context.Context, kbID string) (*type
 }
 
 // GetPortalForManagement 返回管理面看到的门户（带写权限校验）。
+//
+// 「尚未发布」返回 `(nil, nil)` 而不是 `ErrPortalNotFound`（任务190/A101
+// 8-DEF-2 定性修复）：
+//
+// 关键在于**写门必须照样先过**。原来的实现把"没发布"和"没权限"都表达成
+// 404/403，管理员在设置页看到的是"无权/不存在"——而真实原因往往只是
+// 还没点过发布。两者对外语义完全不同：
+//   - 写门不过（个人库、跨部门） → 仍是 403（红线不变）；
+//   - 写门过了但门户未发布 → 200 + `published:false`，前端显示「未发布」。
+//
+// 调用点（handler）据此返回 200 信封；**绝不能**把这一分支做成
+// "没有门户就跳过鉴权"，否则会把个人库/跨部门库的存在性泄露给无权者。
 func (s *WikiPortalService) GetPortalForManagement(
 	ctx context.Context, kbID string,
 ) (*types.WikiPortal, error) {
@@ -372,7 +384,8 @@ func (s *WikiPortalService) GetPortalForManagement(
 		return nil, err
 	}
 	if portal == nil {
-		return nil, types.ErrPortalNotFound
+		// 写门已通过：这是"有权管理但还没发布"，不是错误。
+		return nil, nil
 	}
 	return portal, nil
 }

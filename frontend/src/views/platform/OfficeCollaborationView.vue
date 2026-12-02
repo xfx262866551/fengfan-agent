@@ -819,8 +819,33 @@ export default { name: 'OfficeCollaborationView' }
 </script>
 
 <style scoped>
+/*
+  任务190/A101（8-DEF-1）：办公室壳层 6 档层级栈。
+
+  为什么需要它：`--z-popover` 是 3000，而 TDesign 抽屉是 2500——HUD 原来直接用
+  `var(--z-popover)`，于是左上/右上两张毛玻璃卡压住了抽屉的标题、关闭钮与页签，
+  以及列表视图的批量操作栏，点击被整块吞掉（实机走查 8-DEF-1）。
+
+  修法不是"把 HUD 调小一点"（那只是把冲突挪到别处），而是**给办公室壳层建立
+  自己的层叠上下文**（`isolation: isolate`），内部一律用这套 6 档局部令牌；
+  抽屉/弹窗由 TDesign 传送到 body，自然落在整个壳层之上，互不干扰。
+
+  档位语义（数值仅在本上下文内有效）：
+    画布 0 ＜ 2D/列表 10 ＜ 顶部 HUD 20 ＜ 底部对话栏/右侧面板 30
+          ＜ 抽屉与个人控制台 40 ＜ 弹窗与二次确认 50
+*/
 .office-view {
+  --office-z-canvas: 0;
+  --office-z-alt-view: 10;
+  --office-z-hud: 20;
+  --office-z-assistant: 30;
+  --office-z-drawer: 40;
+  --office-z-modal: 50;
+
   position: relative;
+  /* 关键：建立层叠上下文，让上面这套小数值只在壳层内比较，
+     整壳层仍位于 TDesign 抽屉（2500）与弹层（3000）之下。 */
+  isolation: isolate;
   width: 100%;
   height: 100%;
   min-height: 0;
@@ -831,6 +856,7 @@ export default { name: 'OfficeCollaborationView' }
 .office-view__stage {
   position: absolute;
   inset: 0;
+  z-index: var(--office-z-canvas);
 }
 
 .office-view__stage.is-hidden {
@@ -843,7 +869,7 @@ export default { name: 'OfficeCollaborationView' }
   bottom: var(--app-space-4);
   left: 50%;
   transform: translateX(-50%);
-  z-index: var(--z-popover);
+  z-index: var(--office-z-hud);
   display: flex;
   align-items: center;
   gap: 10px;
@@ -861,7 +887,7 @@ export default { name: 'OfficeCollaborationView' }
 .office-view__error {
   position: absolute;
   inset: 0;
-  z-index: var(--z-sticky);
+  z-index: var(--office-z-modal);
   display: flex;
   flex-direction: column;
   align-items: center;

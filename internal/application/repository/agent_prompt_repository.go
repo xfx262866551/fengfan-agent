@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
@@ -146,6 +147,7 @@ func (r *AgentPromptRepository) ListExpired(
 }
 
 // ListBySession returns the session's rows in statuses.
+// ListBySession returns the session's rows in one of statuses.
 func (r *AgentPromptRepository) ListBySession(
 	ctx context.Context, sessionID string, statuses []string,
 ) ([]*types.AgentPrompt, error) {
@@ -156,6 +158,36 @@ func (r *AgentPromptRepository) ListBySession(
 		Find(&rows).Error
 	if err != nil {
 		return nil, fmt.Errorf("list session agent prompts: %w", err)
+	}
+	return rows, nil
+}
+
+// ListPendingForUser 返回**指定用户**在指定租户下处于 statuses 的待确认行
+// （任务190/A101 R1.3 第③路来源：待我确认的 Agent HITL 操作）。
+//
+// 为什么单独加这一个方法而不是扩 `AgentPromptRepository` 接口：后者是
+// hitl 包的 Store 别名，扩它会牵动 broker/reaper 与所有测试替身；
+// 本方法只被待办聚合器按**具体类型**使用，边界更窄、影响面更小。
+//
+// 权限面由调用方传参固定（聚合器只传调用者自己的 userID + tenantID），
+// 不接受请求体输入。行数上限同样由调用方控制。
+func (r *AgentPromptRepository) ListPendingForUser(
+	ctx context.Context, tenantID uint64, userID string, statuses []string, limit int,
+) ([]*types.AgentPrompt, error) {
+	if tenantID == 0 || strings.TrimSpace(userID) == "" || len(statuses) == 0 {
+		return nil, nil
+	}
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	var rows []*types.AgentPrompt
+	err := r.db.WithContext(ctx).
+		Where("tenant_id = ? AND user_id = ? AND status IN ?", tenantID, userID, statuses).
+		Order("created_at DESC").
+		Limit(limit).
+		Find(&rows).Error
+	if err != nil {
+		return nil, fmt.Errorf("list pending agent prompts for user: %w", err)
 	}
 	return rows, nil
 }

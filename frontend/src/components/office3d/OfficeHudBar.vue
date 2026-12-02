@@ -290,7 +290,12 @@ function onSearchInput(value: any) {
 <style scoped>
 .office-hud {
   position: absolute;
-  z-index: var(--z-popover);
+  /* 任务190/A101（8-DEF-1）：用办公室壳层的局部层级令牌，不再借用
+     全局 `--z-popover`（3000）。后者会压过 TDesign 抽屉（2500），
+     把抽屉标题/关闭钮/页签与列表批量操作栏整块吞掉。
+     令牌在 OfficeCollaborationView 的 `.office-view` 上声明；
+     组件单独渲染（无父级）时回落到一个仍低于 2500 的安全值。 */
+  z-index: var(--office-z-hud, 20);
   pointer-events: none;
 }
 

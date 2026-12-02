@@ -704,3 +704,85 @@ func TestPortalAuditTrail(t *testing.T) {
 			"audit details must never include the token hash column")
 	}
 }
+
+// ---------------------------------------------------------------------------
+// 任务190/A101（8-DEF-2）：只读门户管理面 403/404 定性
+// ---------------------------------------------------------------------------
+
+// TestPortalManagementUnpublishedIsNotAnError：写门通过但尚未发布时，
+// GetPortalForManagement 必须返回 (nil, nil) 而不是 ErrPortalNotFound。
+//
+// 缺陷原形态（:18081 实测）：公司 Owner 打开自己公司库的「只读知识门户」
+// 设置页报错。根因是"未发布"与"无权/不存在"共用 404/403，前端无法区分。
+func TestPortalManagementUnpublishedIsNotAnError(t *testing.T) {
+	svc, _, _, _, _ := portalHarness(t)
+	companyOwner := portalCallerCtx(1, "user-company-owner", types.TenantRoleOwner)
+
+	portal, err := svc.GetPortalForManagement(companyOwner, "kb-company")
+	require.NoError(t, err, "有写权限但未发布不是错误")
+	assert.Nil(t, portal, "未发布时门户对象为空，由 handler 转成 published:false")
+}
+
+// TestPortalManagementPublishedReturnsPortal：发布后同一入口必须返回门户。
+func TestPortalManagementPublishedReturnsPortal(t *testing.T) {
+	svc, _, _, _, _ := portalHarness(t)
+	companyOwner := portalCallerCtx(1, "user-company-owner", types.TenantRoleOwner)
+
+	_, err := svc.PublishPortal(companyOwner, types.PortalPublishInput{
+		KBID: "kb-company", Title: "公司制度门户",
+	})
+	require.NoError(t, err)
+
+	portal, err := svc.GetPortalForManagement(companyOwner, "kb-company")
+	require.NoError(t, err)
+	require.NotNil(t, portal, "发布后必须读得到门户")
+	assert.Equal(t, "公司制度门户", portal.Title)
+}
+
+// TestPortalManagementStillRejectsUnauthorized（负对照）：写门不过时
+// **必须仍是 403**，绝不能被"未发布不算错"这条改动放宽。
+//
+// 这是本修复最容易踩的坑：如果为了消除管理面的 404 而把鉴权挪到
+// "门户存在才校验"，无权者就能通过响应差异探测个人库/跨部门库的存在性。
+func TestPortalManagementStillRejectsUnauthorized(t *testing.T) {
+	svc, _, _, _, _ := portalHarness(t)
+
+	cases := []struct {
+		name   string
+		ctx    context.Context
+		kbID   string
+		reason string
+	}{
+		{
+			name: "个人库（他人）", kbID: "kb-mine",
+			ctx:    portalCallerCtx(11, "user-dept11-admin", types.TenantRoleAdmin),
+			reason: "个人库的红线优先于未发布措辞",
+		},
+		{
+			name: "跨部门库", kbID: "kb-dept12",
+			ctx:    portalCallerCtx(11, "user-dept11-admin", types.TenantRoleAdmin),
+			reason: "跨部门管理员不得读他部门库门户配置",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			portal, err := svc.GetPortalForManagement(tc.ctx, tc.kbID)
+			require.Error(t, err, tc.reason)
+			assert.Nil(t, portal)
+			assert.True(t, errors.Is(err, types.ErrPortalForbidden),
+				"必须是 403 ErrPortalForbidden，got %v", err)
+			assert.False(t, errors.Is(err, types.ErrPortalNotFound),
+				"不得退化成 404 ——那与「未发布」的语义混在一起")
+		})
+	}
+}
+
+// TestPortalManagementFailsClosedWithoutWriteGate：未装配写门时 fail-closed。
+func TestPortalManagementFailsClosedWithoutWriteGate(t *testing.T) {
+	svc, _, _, _, _ := portalHarness(t)
+	svc.scope = nil
+	_, err := svc.GetPortalForManagement(
+		portalCallerCtx(1, "user-company-owner", types.TenantRoleOwner), "kb-company")
+	require.Error(t, err, "写门缺失必须拒绝，不能因为「未发布」就放行")
+	assert.True(t, errors.Is(err, types.ErrPortalForbidden))
+}

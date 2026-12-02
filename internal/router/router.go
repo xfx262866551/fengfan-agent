@@ -169,6 +169,8 @@ type RouterParams struct {
 	IMSSOHandlers IMSSOHandlerSet
 	// IMDirectorySyncHandler 任务189/A100：三端 IM 组织同步状态与手动触发。
 	IMDirectorySyncHandler *handler.IMDirectorySyncHandler
+	// MyTodoHandler 任务190/A101：统一待办聚合 GET /me/todos。
+	MyTodoHandler *handler.MyTodoHandler
 	// DingTalkDirectoryWebhookHandler 钉钉通讯录事件回调（未配置凭据时为 nil）。
 	DingTalkDirectoryWebhookHandler *handler.DingTalkDirectoryWebhookHandler
 	// IMApprovalCallbackHandler 钉钉/飞书/企微交互式审批卡片回调（任务159/A85）。
@@ -390,6 +392,11 @@ func NewRouter(params RouterParams) *gin.Engine {
 			v1.POST("/system/health-overview/probe", rbacGuards.Viewer(), middleware.HealthProbeRateLimit(), params.HealthOverviewHandler.ProbeHealthOverview)
 		}
 		RegisterMyInvitationRoutes(v1, params.TenantInvitationHandler)
+		// 任务190/A101（R1.3）：统一待办聚合。挂在 /me 下，语义是"我的"，
+		// 服务层按调用者身份裁剪，无需额外角色门（Viewer 即可访问自己的待办）。
+		if params.MyTodoHandler != nil {
+			v1.GET("/me/todos", rbacGuards.Viewer(), params.MyTodoHandler.List)
+		}
 		RegisterKnowledgeBaseRoutesFull(v1, params.KBHandler, params.ExpiryPolicyHandler,
 			params.WikiPortalHandler, rbacGuards)
 		RegisterImageAttrRoutes(v1, params.KBHandler, rbacGuards)

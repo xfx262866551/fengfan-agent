@@ -234,6 +234,9 @@ function overviewDeskCount(room: CampusRoom): number {
 .office-plan {
   position: absolute;
   inset: 0;
+  /* 任务190/A101（8-DEF-1）：2D 视图在 6 档栈里位于画布之上、HUD 之下。
+     显式声明这一档，堆叠顺序就不再依赖 DOM 插入顺序。 */
+  z-index: var(--office-z-alt-view, 10);
   display: flex;
   align-items: center;
   justify-content: center;

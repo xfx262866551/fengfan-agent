@@ -71,7 +71,10 @@ export interface PortalSearchHit {
 }
 
 export function getPortal(kbId: string) {
-  return get<{ success?: boolean; data: WikiPortal }>(
+  // 任务190/A101（8-DEF-2）：`published:false` 表示「有写权限但还没发布」，
+  // 与 403/404 是**完全不同**的语义。服务端现在对这种情况返回 200 + data:null，
+  // 调用方据此显示「未发布」，不再误报为无权限。
+  return get<{ success?: boolean; data: WikiPortal | null; published?: boolean }>(
     `/api/v1/knowledge-bases/${encodeURIComponent(kbId)}/portal`,
   )
 }

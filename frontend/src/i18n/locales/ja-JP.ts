@@ -5050,6 +5050,7 @@ export default {
     fieldToken: 'アクセストークン',
     statusPublished: '公開中',
     statusRevoked: '停止中',
+    statusUnpublished: '未公開',
     tokenIssued: '発行済み',
     tokenNone: '未発行',
     publish: 'ポータルを公開',

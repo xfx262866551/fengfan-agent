@@ -5421,6 +5421,7 @@ export default {
     fieldToken: '访问令牌',
     statusPublished: '已发布',
     statusRevoked: '已下线',
+    statusUnpublished: '未发布',
     tokenIssued: '已签发',
     tokenNone: '未签发',
     publish: '发布门户',

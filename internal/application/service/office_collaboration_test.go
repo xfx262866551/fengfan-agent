@@ -235,8 +235,10 @@ func TestOfficeScopeCrossDepartmentForbidden(t *testing.T) {
 	assert.Equal(t, uint64(11), scope.DeptTenantID)
 }
 
-// A91③：普通员工只能看自己，查同事 → 403。
-func TestOfficeScopeEmployeeSelfOnly(t *testing.T) {
+// A91③ + 任务190/A101（决策 1 方案 A）：普通员工的可见范围升级为
+// 「本部门同僚 + 本部门共享 AI 工位」的白名单态势，但**权限边界不变**：
+// 查他人时间轴、对真人发令仍是 403。
+func TestOfficeScopeEmployeeSeesDepartmentPeers(t *testing.T) {
 	svc, presence, _, _, audit := officeHarness(t)
 	presence.Report(context.Background(), types.OfficePresenceReport{
 		UserID: "u-lisi", TenantID: 11, Kind: types.PresenceEventSearchStart, Topic: "考勤",
@@ -245,19 +247,78 @@ func TestOfficeScopeEmployeeSelfOnly(t *testing.T) {
 
 	scope, err := svc.ResolveScope(ctx, 11, 0)
 	require.NoError(t, err)
-	assert.Equal(t, "self", scope.Kind)
-	assert.True(t, scope.SelfOnly)
+	// 新的 scope 种类与可见范围标记。
+	assert.Equal(t, "department_peer", scope.Kind)
+	assert.True(t, scope.PeerVisible, "员工可见本部门同僚")
+	// 关键：权限边界仍然 self-only（不能查他人时间轴、不能对真人发令）。
+	assert.True(t, scope.SelfOnly, "查他人时间轴/对真人发令仍须拒绝")
+	assert.Equal(t, uint64(11), scope.DeptTenantID, "可见范围锁定在自己部门")
 
 	snapshot, err := svc.Presence(ctx, scope)
 	require.NoError(t, err)
-	require.Len(t, snapshot.Items, 1, "an employee sees only themselves")
-	assert.Equal(t, "u-lisi", snapshot.Items[0].UserID)
+	// harness 里租户 11 有多个 active 成员：员工现在能看到同僚，不再只有自己。
+	assert.Greater(t, len(snapshot.Items), 0, "员工应能看到本部门成员")
+	seenSelf := false
+	for _, item := range snapshot.Items {
+		if item.UserID == "u-lisi" {
+			seenSelf = true
+		}
+	}
+	assert.True(t, seenSelf, "本人必须出现在自己的视图里")
 
-	// 查同事：403 + 审计。
+	// 权限负对照：查同事时间轴 → 403 + 审计（可见 ≠ 可查）。
 	_, err = svc.Timeline(ctx, scope, "u-dept-admin")
 	require.Error(t, err, "an employee must not read a colleague's timeline")
 	assert.ErrorIs(t, err, ErrOfficeForbidden)
 	assert.Contains(t, audit.actions(), "rbac.access_denied")
+}
+
+// 任务190/A101（决策 2 方案 A）：无部门 / 部门停用 → `scope: "unassigned"`，
+// 返回空组织数据的隔离态，不泄露任何部门或同事。
+func TestOfficeScopeUnassignedIsolation(t *testing.T) {
+	t.Run("部门已停用", func(t *testing.T) {
+		svc, _, _, tenants, _ := officeHarness(t)
+		// 把研发部停用：其成员等同"无部门"。
+		rootID := uint64(1)
+		tenants.byID[11] = &types.Tenant{ID: 11, Name: "研发部", Status: "inactive", ParentID: &rootID}
+
+		ctx := officeCaller(11, "u-lisi", types.TenantRoleViewer)
+		scope, err := svc.ResolveScope(ctx, 11, 0)
+		require.NoError(t, err)
+		assert.Equal(t, "unassigned", scope.Kind, "停用部门用户必须是隔离态")
+		assert.True(t, scope.Unassigned)
+
+		snapshot, err := svc.Presence(ctx, scope)
+		require.NoError(t, err)
+		assert.Empty(t, snapshot.Items, "隔离态绝不返回任何部门同事")
+		// 零泄露：AI 工位以 items 里的 ai_agent 席位表达，隔离态必须是 0 条。
+		for _, item := range snapshot.Items {
+			assert.NotEqual(t, types.OfficeSeatKindAIAgent, item.SeatKind,
+				"隔离态不得返回任何共享 AI 工位")
+		}
+	})
+
+	t.Run("租户不存在（已删除）", func(t *testing.T) {
+		svc, _, _, tenants, _ := officeHarness(t)
+		delete(tenants.byID, 11)
+
+		ctx := officeCaller(11, "u-lisi", types.TenantRoleViewer)
+		scope, err := svc.ResolveScope(ctx, 11, 0)
+		require.NoError(t, err)
+		assert.Equal(t, "unassigned", scope.Kind)
+
+		snapshot, err := svc.Presence(ctx, scope)
+		require.NoError(t, err)
+		assert.Empty(t, snapshot.Items)
+	})
+
+	t.Run("负对照：正常部门不是隔离态", func(t *testing.T) {
+		svc, _, _, _, _ := officeHarness(t)
+		ctx := officeCaller(11, "u-lisi", types.TenantRoleViewer)
+		scope, err := svc.ResolveScope(ctx, 11, 0)
+		require.NoError(t, err)
+		assert.NotEqual(t, "unassigned", scope.Kind, "正常部门用户不得被误判为隔离态")
+	})
 }
 
 // A91③：路径租户与调用者不匹配 → 403。

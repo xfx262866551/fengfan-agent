@@ -39,7 +39,12 @@
             <div v-if="page" class="portal-page">
               <h2 class="portal-page__title">{{ page.title }}</h2>
               <p v-if="page.category" class="portal-page__category">{{ page.category }}</p>
-              <div class="portal-page__content">{{ page.content }}</div>
+              <!-- 任务190/A101（8-DEF-3）：正文按 Markdown 渲染，并走与主对话/
+                   文档预览同源的 DOMPurify 净化（renderDocumentPreviewMarkdown）。
+                   原来这里是裸文本插值：Markdown 源码原样显示成带 `#` / `**` 的
+                   纯文本，而且一旦有人改成 v-html 却不净化就是 XSS。复用一个
+                   **已净化**的渲染器同时解决两件事。 -->
+              <div class="portal-page__content markdown-body" v-html="pageHtml"></div>
               <section v-if="page.backlinks && page.backlinks.length" class="portal-page__backlinks">
                 <h3 class="portal-page__backlinks-title">{{ $t('portal.backlinks') }}</h3>
                 <button v-for="ref in page.backlinks" :key="ref.slug" type="button" class="portal-page__backlink"
@@ -63,6 +68,7 @@
 import { computed, defineComponent, h, onMounted, ref, watch, type PropType } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
+import { renderDocumentPreviewMarkdown } from '@/utils/documentPreviewMarkdown'
 import {
   fetchPortalMeta,
   fetchPortalPage,
@@ -118,6 +124,24 @@ const searchHits = ref<PortalSearchHit[]>([])
 
 const slug = computed(() => String(route.params.slug || ''))
 const activeSlug = computed(() => String(route.params.pageSlug || ''))
+
+/**
+ * 任务190/A101（8-DEF-3）：门户正文的安全 Markdown HTML。
+ *
+ * 复用文档预览的渲染管线——它已经做完整套净化：
+ *   - `marked` 解析（GFM + KaTeX）；
+ *   - `sanitizeDocumentPreviewHTML`（DOMPurify：禁 `script`/`style`/`object`/
+ *     `embed`/`form`/`input`、禁 `on*` 事件属性、`ALLOWED_URI_REGEXP` 拦掉
+ *     `javascript:` 等伪协议、外链补 `rel="noopener noreferrer"`）。
+ *
+ * 因此这里可以安全地 `v-html`。**不要**绕过 `renderDocumentPreviewMarkdown`
+ * 直接调用 marked 的 parse：那会跳过净化，等于把 XSS 挂到对外门户上。
+ */
+const pageHtml = computed(() => {
+  const raw = page.value?.content
+  if (!raw) return ''
+  return renderDocumentPreviewMarkdown(raw)
+})
 
 /**
  * 任务179/A90 返工 P2：拒绝态文案全部走 i18n，**不渲染后端 message**。
@@ -412,6 +436,81 @@ watch(
     line-height: 1.8;
     white-space: pre-wrap;
     word-break: break-word;
+  }
+
+  /*
+    任务190/A101（8-DEF-3）：Markdown 渲染后的排版。
+    `white-space: pre-wrap` 是为裸文本服务的，渲染成 HTML 之后必须覆盖成
+    normal——否则源码里的换行会与块级元素叠加成大片空行。
+    这里只做"清晰可读"的基础排版（标题、列表、表格、代码块、引用），
+    精细视觉统一留到任务 195。
+  */
+  &__content.markdown-body {
+    white-space: normal;
+
+    :deep(h1), :deep(h2), :deep(h3), :deep(h4) {
+      margin: 20px 0 8px;
+      font-weight: 600;
+      line-height: 1.4;
+    }
+
+    :deep(h1) { font-size: var(--app-text-xl); }
+    :deep(h2) { font-size: var(--app-text-lg); }
+    :deep(h3) { font-size: var(--app-text-md); }
+    :deep(h4) { font-size: var(--app-text-base); }
+
+    :deep(p) { margin: 0 0 12px; }
+    :deep(ul), :deep(ol) { margin: 0 0 12px; padding-left: 22px; }
+    :deep(li) { margin: 2px 0; }
+
+    :deep(blockquote) {
+      margin: 0 0 12px;
+      padding: 4px 12px;
+      border-left: 3px solid var(--td-component-stroke);
+      color: var(--td-text-color-secondary);
+    }
+
+    :deep(code) {
+      padding: 1px 4px;
+      border-radius: var(--app-radius-xs);
+      background: var(--td-bg-color-secondarycontainer);
+      font-size: var(--app-text-sm);
+    }
+
+    :deep(pre) {
+      margin: 0 0 12px;
+      padding: 12px;
+      border-radius: var(--app-radius-sm);
+      background: var(--td-bg-color-secondarycontainer);
+      overflow-x: auto;
+
+      code {
+        padding: 0;
+        background: none;
+      }
+    }
+
+    :deep(table) {
+      width: 100%;
+      margin: 0 0 12px;
+      border-collapse: collapse;
+      font-size: var(--app-text-sm);
+    }
+
+    :deep(th), :deep(td) {
+      padding: 6px 10px;
+      border: 1px solid var(--td-component-stroke);
+      text-align: left;
+    }
+
+    :deep(img) {
+      max-width: 100%;
+      height: auto;
+    }
+
+    :deep(a) {
+      color: var(--td-brand-color);
+    }
   }
 
   &__backlinks {

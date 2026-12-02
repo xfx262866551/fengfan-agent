@@ -32,6 +32,14 @@
           </t-radio-group>
         </div>
 
+        <!-- 任务190/A101（8-DEF-2）：有写权限但还没发布 —— 这是正常初始态，
+             必须明确显示「未发布」而不是留白（留白会被误读成"加载失败/没权限"）。 -->
+        <p v-if="!portal && unpublished && !loading"
+          class="portal-settings__status-row portal-settings__unpublished">
+          <span class="portal-settings__label">{{ $t('portalSettings.fieldStatus') }}</span>
+          <t-tag theme="default" size="small">{{ $t('portalSettings.statusUnpublished') }}</t-tag>
+        </p>
+
         <div v-if="portal" class="portal-settings__status">
           <p class="portal-settings__status-row">
             <span class="portal-settings__label">{{ $t('portalSettings.fieldLink') }}</span>
@@ -114,6 +122,13 @@ const { t } = useI18n()
 const loading = ref(false)
 const saving = ref(false)
 const portal = ref<WikiPortal | null>(null)
+/**
+ * 任务190/A101（8-DEF-2）：写门通过但门户尚未发布。
+ *
+ * 与"无权访问"是两个不同的状态：这里是**正常初始态**（可以点发布），
+ * 无权才是错误。服务端用 200 + `data:null` 表达前者。
+ */
+const unpublished = ref(false)
 const title = ref('')
 const description = ref('')
 const accessMode = ref<PortalAccessMode>('department_auth')
@@ -149,12 +164,22 @@ async function load() {
       title.value = data.title
       description.value = data.description
       accessMode.value = data.access_mode
+    } else {
+      // 任务190/A101（8-DEF-2）：200 + data:null 表示「有写权限但尚未发布」，
+      // 是正常初始态。显式清空并标记未发布，绝不当成错误。
+      portal.value = null
+      unpublished.value = true
     }
   } catch (e: any) {
-    // 404 = 尚未发布，是正常初始态，不弹错误。
+    // 真正的错误（403 无权 / 404 库不存在 / 5xx）才清空并提示。
+    // 服务端已不再用 404 表达"未发布"，因此这里不再对 404 做特殊放行——
+    // 保留 404 分支只为兼容旧后端（灰度期）。
     const status = e?.response?.status ?? e?.status
+    portal.value = null
     if (status !== 404) {
-      portal.value = null
+      unpublished.value = false
+    } else {
+      unpublished.value = true
     }
   } finally {
     loading.value = false
@@ -172,6 +197,7 @@ async function publish() {
     })
     if (res?.data) {
       portal.value = res.data
+      unpublished.value = false
       MessagePlugin.success(t('portalSettings.published'))
     }
   } catch (e: any) {
@@ -195,6 +221,7 @@ async function unpublish() {
   try {
     await deletePortal(props.kbId)
     portal.value = null
+    unpublished.value = true
     title.value = ''
     description.value = ''
     accessMode.value = 'department_auth'

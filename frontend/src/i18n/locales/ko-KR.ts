@@ -5420,6 +5420,7 @@ export default {
     fieldToken: '액세스 토큰',
     statusPublished: '게시됨',
     statusRevoked: '중지됨',
+    statusUnpublished: '게시되지 않음',
     tokenIssued: '발급됨',
     tokenNone: '미발급',
     publish: '포털 게시',

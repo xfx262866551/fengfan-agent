@@ -5421,6 +5421,7 @@ export default {
     fieldToken: '存取權杖',
     statusPublished: '已發佈',
     statusRevoked: '已下線',
+    statusUnpublished: '未發佈',
     tokenIssued: '已簽發',
     tokenNone: '未簽發',
     publish: '發佈入口',

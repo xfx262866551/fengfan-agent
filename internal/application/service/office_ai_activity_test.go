@@ -330,10 +330,12 @@ func TestOfficeScopeHeadquartersDrilldownRejectedForNonCompanyAdmin(t *testing.T
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrOfficeForbidden, "员工不得下钻总部专区")
 
-	// 正对照：员工不带 dept 参数仍是 self 视图。
+	// 正对照：员工不带 dept 参数进入本部门同僚视图（任务190/A101），
+	// 但权限边界仍是 self-only——下钻参数刚才已被拒绝。
 	scope, err := svc.ResolveScope(empCtx, 11, 0)
 	require.NoError(t, err)
-	assert.Equal(t, "self", scope.Kind)
+	assert.Equal(t, "department_peer", scope.Kind)
+	assert.True(t, scope.SelfOnly, "权限边界不因可见范围扩大而放宽")
 }
 
 func TestAISeatActivityAutomationCountsOnlyMetadata(t *testing.T) {

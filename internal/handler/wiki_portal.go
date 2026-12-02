@@ -174,7 +174,15 @@ func (h *WikiPortalHandler) GetPortal(c *gin.Context) {
 		h.writePortalError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"success": true, "data": toPortalResponse(portal)})
+	// 任务190/A101（8-DEF-2）：写门通过但门户尚未发布时，服务层返回
+	// (nil, nil)。这里必须是 **200 + published:false** 而不是 404——
+	// 前端靠它区分「未发布」与「无权/不存在」。原来的 404 让管理员在设置页
+	// 看到一片报错，误以为自己没有权限。
+	if portal == nil {
+		c.JSON(http.StatusOK, gin.H{"success": true, "data": nil, "published": false})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": toPortalResponse(portal), "published": true})
 }
 
 // DeletePortal godoc

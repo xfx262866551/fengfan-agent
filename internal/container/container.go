@@ -1092,6 +1092,44 @@ func BuildContainer(container *dig.Container) *dig.Container {
 			})
 		return handler.NewIMDirectorySyncHandler(reader, trigger, tenants)
 	}))
+	// 任务190/A101（R1.3）：统一待办聚合 GET /me/todos。
+	//
+	// 装配纪律（任务174 契约）：
+	//   - 五路来源全部经**命名窄接口**注入，container.go 里不出现任何匿名
+	//     接口断言；
+	//   - Agent HITL 来源需要按 userID 查 pending 行，因此走一个薄适配器
+	//     （`NewMyTodoAgentPromptAdapter`）把仓储方法收敛成窄接口；
+	//   - 其余四路直接复用既有服务（SupervisorDirectiveService /
+	//     DocumentWorkflowService / AutomationService / NotificationService），
+	//     它们的方法签名已满足窄接口。
+	must(container.Provide(func(
+		directives *service.SupervisorDirectiveService,
+		documents service.DocumentWorkflowService,
+		automations *service.AutomationService,
+		notifications *service.NotificationService,
+		pendingPrompts service.PendingPromptLister,
+	) *handler.MyTodoHandler {
+		aggregator := service.NewMyTodoAggregator(
+			directives,
+			documents,
+			service.NewMyTodoAgentPromptAdapter(pendingPrompts),
+			automations,
+			notifications,
+		)
+		return handler.NewMyTodoHandler(aggregator)
+	}))
+	// 任务190/A101：把「按 userID 查 pending Agent prompt」单独做成一个
+	// 命名 provider。
+	//
+	// 为什么不能直接注入 `interfaces.AgentPromptRepository`：那是 hitl 的
+	// Store 别名，**不含**本任务新增的 `ListPendingForUser`（扩它会牵动
+	// broker/reaper 与全部测试替身）。这里返回一个只含该方法的窄接口，
+	// 由具体仓储实现——容器中仍然零匿名断言（返回的是命名接口类型）。
+	must(container.Provide(func(
+		db *gorm.DB,
+	) service.PendingPromptLister {
+		return repository.NewAgentPromptPendingLister(db)
+	}))
 	// 事件订阅防抖器（30s 窗口内合并为一次对账）+ 回调处理器。
 	// 即便未配置回调凭据也构造 handler：config==nil 时它返回 404，
 	// 使「未启用」是确定性的 404，而不是未注册路由被全局 Auth 拦成 401。

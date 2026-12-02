@@ -32,7 +32,13 @@ var (
 
 // OfficeScope 是一次查询被裁剪后的可见范围。
 type OfficeScope struct {
-	// Kind 是 company / department / self。
+	// Kind 是 company / department / department_peer / unassigned / self。
+	//
+	// 任务190/A101（R1.2）：新增两档——
+	//   - `department_peer`：普通员工，可见范围升级为「本部门同僚 +
+	//     本部门共享 AI 工位」的白名单态势（决策 1 方案 A）；
+	//   - `unassigned`：无部门 / 部门停用的用户，返回空组织数据的隔离态
+	//     （决策 2 方案 A），不泄露任何部门或同事。
 	Kind string
 	// CompanyTenantID 是公司根租户。
 	CompanyTenantID uint64
@@ -43,7 +49,20 @@ type OfficeScope struct {
 	// CallerUserID 是调用者。
 	CallerUserID string
 	// SelfOnly 表示只能看本人。
+	//
+	// 任务190 起：`department_peer` 也置 true——它表达的是「**不能**查他人
+	// 推进时间轴 / 不能对真人发令」这条权限边界，而**不再**意味着"只能看到
+	// 自己一个工位"。可见成员由 `PeerVisible` 单独控制，两者刻意分离：
+	// 若继续用 SelfOnly 同时表达"可见范围"和"能不能查别人"，任何一处
+	// 想放宽都会连带放宽权限边界。
 	SelfOnly bool
+	// PeerVisible 表示这是「本部门同僚可见」的员工视图（任务190/A101）。
+	// 为 true 时：可见成员 = 本部门全部 active 成员 + 本部门共享 AI 工位；
+	// 但查他人时间轴、对真人下发指令仍按 SelfOnly 的权限边界拒绝。
+	PeerVisible bool
+	// Unassigned 表示调用者没有有效部门归属（无部门 / 部门停用）。
+	// 为 true 时返回空组织数据，不查也不返回任何部门成员。
+	Unassigned bool
 }
 
 // OfficeMemberReader 是态势服务需要的成员面（窄接口）。
@@ -242,14 +261,50 @@ func (s *OfficeCollaborationService) ResolveScope(
 		return scope, nil
 	}
 
-	// 普通员工：仅本人。带 dept 参数即越权。
+	// 普通员工：本部门同僚 + 本部门共享 AI 工位的白名单态势（任务190/A101）。
+	// 带 dept 参数指向别部门仍是越权。
 	if requestedDept != 0 && requestedDept != caller.TenantID {
 		s.denyAndAudit(ctx, caller, requestedDept, "employee_cross_department")
 		return nil, ErrOfficeForbidden
 	}
-	scope.Kind = "self"
+
+	// 「无有效部门归属」判定（决策 2 方案 A）：调用者所在租户不存在，
+	// 或该租户已被停用 → 隔离态，返回空组织数据。
+	//
+	// 注意判定顺序：必须在**后面**的 department_peer 之前，否则一个部门
+	// 刚被停用的员工会走同僚分支，看到本部门（已冻结）的成员名单。
+	if s.unassignedCaller(ctx, caller) {
+		scope.Kind = "unassigned"
+		scope.Unassigned = true
+		scope.SelfOnly = true
+		return scope, nil
+	}
+
+	scope.Kind = "department_peer"
+	scope.DeptTenantID = caller.TenantID
+	// 权限边界：仍然不能查他人时间轴、不能对真人发令。
 	scope.SelfOnly = true
+	// 可见范围：本部门同僚 + 本部门共享 AI 工位（与上面那条权限边界分开）。
+	scope.PeerVisible = true
 	return scope, nil
+}
+
+// unassignedCaller 判断调用者是否没有有效部门归属。
+//
+// 两种情形都算：所在租户查不到（无部门 / 已被删除），或租户已停用
+// （部门冻结）。两者都返回空组织数据，不泄露任何部门或同事。
+// tenants 未装配时按"有归属"处理（旧装配/单测兼容，不改变既有行为）。
+func (s *OfficeCollaborationService) unassignedCaller(
+	ctx context.Context, caller types.Caller,
+) bool {
+	if s.tenants == nil {
+		return false
+	}
+	own, err := s.tenants.GetTenantByID(ctx, caller.TenantID)
+	if err != nil || own == nil {
+		return true
+	}
+	return !isOfficeTenantActive(own.Status)
 }
 
 // isOfficeAdmin 判定公司/部门管理员（Owner 或 Admin）。
@@ -287,7 +342,12 @@ func (s *OfficeCollaborationService) companyRoot(ctx context.Context) (*types.Te
 
 // visibleMembers 返回本次视图覆盖的成员（去重后的 userID + 其租户）。
 //
-// 员工视图只返回本人；部门视图返回该部门成员；公司视图返回根租户 + 全部子部门成员。
+// 顺序即优先级（任务190/A101 新增前两档）：
+//  1. `Unassigned`：无有效部门 → **空列表**（隔离态，不查任何部门成员）；
+//  2. `PeerVisible`：员工看本部门全部 active 成员（同僚白名单态势）；
+//  3. `SelfOnly`：仅本人；
+//  4. 指定部门：该部门成员；
+//  5. 公司视图：根租户 + 全部子部门成员。
 func (s *OfficeCollaborationService) visibleMembers(
 	ctx context.Context, scope *OfficeScope,
 ) ([]*types.TenantMember, error) {
@@ -295,6 +355,24 @@ func (s *OfficeCollaborationService) visibleMembers(
 		return nil, werrors.NewServiceUnavailableError("tenant member service is not configured")
 	}
 	switch {
+	case scope.Unassigned:
+		// 隔离态：一条成员都不返回。调用方（handler）据此渲染「临时接待工位」。
+		return nil, nil
+	case scope.PeerVisible:
+		// 员工的本部门同僚视图：与部门管理员看到的是同一批成员行，
+		// 但后续的时间轴/发令权限仍按 SelfOnly 拒绝（两条边界刻意分开）。
+		rows, err := s.members.ListByTenant(ctx, scope.CallerTenantID)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]*types.TenantMember, 0, len(rows))
+		for _, row := range rows {
+			if row == nil || row.Status != types.TenantMemberStatusActive {
+				continue
+			}
+			out = append(out, row)
+		}
+		return out, nil
 	case scope.SelfOnly:
 		member, err := s.members.GetMembership(ctx, scope.CallerUserID, scope.CallerTenantID)
 		if err != nil {
@@ -469,6 +547,13 @@ func (s *OfficeCollaborationService) visibleAISeats(
 	}
 	tenantIDs := make([]uint64, 0, 8)
 	switch {
+	case scope.Unassigned:
+		// 隔离态：没有任何组织数据可看。
+		return nil
+	case scope.PeerVisible:
+		// 任务190/A101（决策 1 方案 A）：员工可见**本部门共享** AI 工位，
+		// 但只输出白名单态势（姓名/岗位/粗粒度工作态），零 prompt/answer/个人库名。
+		tenantIDs = append(tenantIDs, scope.CallerTenantID)
 	case scope.SelfOnly:
 		// 普通员工仅本人，不展示部门 AI 工位。
 		return nil

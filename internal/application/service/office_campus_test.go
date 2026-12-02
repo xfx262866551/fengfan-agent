@@ -156,8 +156,23 @@ func TestOfficeOrgVersionMonotonicAndSelfScopeNoAISeats(t *testing.T) {
 	snapshot, err := svc.Presence(ctx, scope)
 	require.NoError(t, err)
 	assert.Equal(t, uint64(2), snapshot.OrgVersion)
-	require.Len(t, snapshot.Items, 1)
-	assert.Equal(t, types.OfficeSeatKindHuman, snapshot.Items[0].SeatKind)
+	// 任务190/A101（决策 1 方案 A）：员工视图从「仅本人」升级为「本部门同僚 +
+	// 本部门共享 AI 工位」。harness 里的 agent-1 属于租户 11，因此会出现一条
+	// ai_agent 席位——这正是新增的白名单态势，不再断言"恰好 1 条真人"。
+	require.NotEmpty(t, snapshot.Items, "员工必须至少看到自己的工位")
+	seenSelf := false
+	sawDeptAISeat := false
+	for _, item := range snapshot.Items {
+		if item.UserID == "u-lisi" {
+			seenSelf = true
+			assert.Equal(t, types.OfficeSeatKindHuman, item.SeatKind)
+		}
+		if item.SeatKind == types.OfficeSeatKindAIAgent {
+			sawDeptAISeat = true
+		}
+	}
+	assert.True(t, seenSelf, "本人必须出现在自己的视图里")
+	assert.True(t, sawDeptAISeat, "员工应能看到本部门共享 AI 工位（决策 1）")
 }
 
 func TestOfficeActivityTouchThrottlesPerUser(t *testing.T) {

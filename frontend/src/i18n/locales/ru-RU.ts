@@ -5420,6 +5420,7 @@ export default {
     fieldToken: 'Токен доступа',
     statusPublished: 'Опубликован',
     statusRevoked: 'Отключён',
+    statusUnpublished: 'Не опубликован',
     tokenIssued: 'Выпущен',
     tokenNone: 'Не выпущен',
     publish: 'Опубликовать портал',
