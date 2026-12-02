@@ -245,6 +245,21 @@
                     )
                   }}
                 </template>
+                <!-- 任务188/A99：飞书 / 企微与钉钉同构的绑定提示。 -->
+                <template v-else-if="row.source === 'feishu' && imSSOEnabled.feishu">
+                  {{ tt('userProfile.externalIdentities.feishuBindHint', '绑定后可使用飞书扫码直接登录当前账号。') }}
+                </template>
+                <template v-else-if="row.source === 'wecom' && imSSOEnabled.wecom">
+                  {{ tt('userProfile.externalIdentities.wecomBindHint', '绑定后可使用企业微信扫码直接登录当前账号。') }}
+                </template>
+                <template v-else-if="row.source === 'feishu' || row.source === 'wecom'">
+                  {{
+                    tt(
+                      'userProfile.externalIdentities.imNotConfigured',
+                      '暂未开启该渠道的扫码配置（请联系管理员或由后台绑定）',
+                    )
+                  }}
+                </template>
                 <template v-else>
                   {{
                     tt(
@@ -310,6 +325,29 @@
                   {{ tt('userProfile.externalIdentities.bindDingTalk', '绑定钉钉') }}
                 </t-button>
               </template>
+              <!-- 任务188/A99：飞书 / 企业微信的绑定入口（与钉钉同构）。 -->
+              <template v-else-if="row.source === 'feishu' && imSSOEnabled.feishu">
+                <t-button
+                  size="small"
+                  theme="primary"
+                  variant="outline"
+                  :loading="feishuBinding"
+                  @click="handleBindIMSSO('feishu')"
+                >
+                  {{ tt('userProfile.externalIdentities.bindFeishu', '绑定飞书') }}
+                </t-button>
+              </template>
+              <template v-else-if="row.source === 'wecom' && imSSOEnabled.wecom">
+                <t-button
+                  size="small"
+                  theme="primary"
+                  variant="outline"
+                  :loading="wecomBinding"
+                  @click="handleBindIMSSO('wecom')"
+                >
+                  {{ tt('userProfile.externalIdentities.bindWeCom', '绑定企业微信') }}
+                </t-button>
+              </template>
             </div>
           </div>
         </div>
@@ -339,6 +377,8 @@ import {
   type ExternalIdentityItem,
   type ExternalIdentitySource,
 } from '@/api/external-identities'
+// 任务188/A99：飞书 / 企业微信绑定复用同一套渠道接口。
+import { getIMSSOConfig, getIMSSOAuthorizeURL, imSSOBind } from '@/api/imSSO'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
 import { newPasswordRules } from '@/utils/passwordPolicy'
@@ -598,6 +638,118 @@ const handleUnbind = async (source: ExternalIdentitySource) => {
   }
 }
 
+// ---------------------------------------------------------------------------
+// 任务188/A99：飞书 / 企业微信绑定（与钉钉同构）。
+//
+// 三处必须一致，否则会出现"某个渠道能登不能绑"的半成品：
+//   1. 授权 URL 带 state_mode=bind（服务端把它签进载荷，回调侧据此拒绝 login 态混用）；
+//   2. 跳转前在 sessionStorage 记 pending 标记，回到设置页时据此识别回调；
+//   3. 回调完成后清标记、清 URL 参数、刷新绑定列表。
+// ---------------------------------------------------------------------------
+
+const IM_BIND_PENDING_KEY: Record<'feishu' | 'wecom', string> = {
+  feishu: 'weknora_feishu_bind',
+  wecom: 'weknora_wecom_bind',
+}
+
+const feishuBinding = ref(false)
+const wecomBinding = ref(false)
+/** 各渠道的启用态（未配置时只显示"请联系管理员"）。 */
+const imSSOEnabled = reactive<{ feishu: boolean; wecom: boolean }>({
+  feishu: false,
+  wecom: false,
+})
+
+const loadIMSSOConfigs = async () => {
+  const [feishu, wecom] = await Promise.all([
+    getIMSSOConfig('feishu'),
+    getIMSSOConfig('wecom'),
+  ])
+  imSSOEnabled.feishu = !!feishu.success && !!feishu.enabled
+  imSSOEnabled.wecom = !!wecom.success && !!wecom.enabled
+}
+
+const handleBindIMSSO = async (provider: 'feishu' | 'wecom') => {
+  const loadingRef = provider === 'feishu' ? feishuBinding : wecomBinding
+  if (loadingRef.value) return
+  const bindLabel = provider === 'feishu' ? '飞书' : '企业微信'
+  try {
+    loadingRef.value = true
+    // 绑定回调回到设置页自身（与钉钉一致），URL 里带 code/state 由
+    // handleIMSSOBindReturn 消费。
+    const redirectUri = `${window.location.origin}/platform/settings?section=userprofile`
+    const resp = await getIMSSOAuthorizeURL(provider, redirectUri, '')
+    const authorizeUrl = resp?.authorize_url
+    if (!resp?.success || !authorizeUrl) {
+      MessagePlugin.error(
+        resp?.message || tt('userProfile.externalIdentities.authorizeFailed', `获取${bindLabel}授权链接失败`),
+      )
+      return
+    }
+    sessionStorage.setItem(IM_BIND_PENDING_KEY[provider], '1')
+    window.location.href = authorizeUrl
+  } catch (err: any) {
+    sessionStorage.removeItem(IM_BIND_PENDING_KEY[provider])
+    MessagePlugin.error(
+      extractErrorMessage(err, tt('userProfile.externalIdentities.authorizeFailed', `获取${bindLabel}授权链接失败`)),
+    )
+  } finally {
+    loadingRef.value = false
+  }
+}
+
+/** 处理飞书/企微绑定回调（与 handleDingTalkBindReturn 同构）。 */
+const handleIMSSOBindReturn = async (provider: 'feishu' | 'wecom') => {
+  if (typeof window === 'undefined') return
+  if (sessionStorage.getItem(IM_BIND_PENDING_KEY[provider]) !== '1') return
+
+  const searchParams = new URLSearchParams(window.location.search)
+  const code = String(
+    route.query.code || route.query.authCode || searchParams.get('code') || searchParams.get('authCode') || '',
+  ).trim()
+  const state = String(route.query.state || searchParams.get('state') || '').trim()
+  const oauthError = String(route.query.error || searchParams.get('error') || '').trim()
+  if (!code && !oauthError) return
+
+  sessionStorage.removeItem(IM_BIND_PENDING_KEY[provider])
+
+  const cleanedQuery = { ...route.query }
+  delete cleanedQuery.code
+  delete cleanedQuery.authCode
+  delete cleanedQuery.state
+  delete cleanedQuery.error
+  delete cleanedQuery.sso
+  if (!cleanedQuery.section) cleanedQuery.section = 'userprofile'
+  void router.replace({ path: route.path, query: cleanedQuery })
+
+  const label = provider === 'feishu' ? '飞书' : '企业微信'
+  if (oauthError) {
+    MessagePlugin.error(tt('userProfile.externalIdentities.bindFailed', `${label}账号绑定失败，请重试`))
+    return
+  }
+  if (!code || !state) return
+
+  const loadingRef = provider === 'feishu' ? feishuBinding : wecomBinding
+  try {
+    loadingRef.value = true
+    const resp = await imSSOBind(provider, { auth_code: code, state })
+    if (resp?.success) {
+      MessagePlugin.success(tt('userProfile.externalIdentities.bindSuccess', `${label}账号绑定成功`))
+      await loadIdentities()
+    } else {
+      MessagePlugin.error(
+        resp?.message || tt('userProfile.externalIdentities.bindFailed', `${label}账号绑定失败`),
+      )
+    }
+  } catch (err: any) {
+    MessagePlugin.error(
+      extractErrorMessage(err, tt('userProfile.externalIdentities.bindFailed', `${label}账号绑定失败`)),
+    )
+  } finally {
+    loadingRef.value = false
+  }
+}
+
 const formatDate = (dateStr: string | undefined) => {
   if (!dateStr) return t('tenant.unknown')
   try {
@@ -667,6 +819,10 @@ const submitPasswordChange = async () => {
 onMounted(async () => {
   await loadInfo()
   await handleDingTalkBindReturn()
+  // 任务188/A99：飞书/企微的绑定回调与启用态探测。
+  await handleIMSSOBindReturn('feishu')
+  await handleIMSSOBindReturn('wecom')
+  await loadIMSSOConfigs()
 })
 </script>
 

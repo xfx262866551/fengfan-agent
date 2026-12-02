@@ -785,6 +785,58 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		sso.WithExternalIdentityService(extSvc)
 		return handler.NewDingTalkSSOHandler(sso)
 	}))
+	// 飞书 / 企业微信扫码登录（任务188/A99）：与钉钉同一套账号解析与安全门禁，
+	// 只把"换码"这一步换成对应渠道的 exchanger。
+	//
+	// **一个 provider 返回命名结果结构体**：两个渠道的 handler 是同一个类型，
+	// dig 不允许同一类型有两个 provider（会 panic "already provided"）。
+	// 用 `IMSSOHandlers` 聚合后，路由装配按字段取用，语义也更清楚。
+	//
+	// 未配凭据的渠道返回 nil handler：该渠道只注册 config（enabled:false），
+	// 授权/回调端点 404（fail-safe），与钉钉的策略一致。
+	// 审计 sink 用命名窄接口 service.NewIMSSOAuditSink 装配，
+	// container.go 里不出现任何匿名接口断言（任务174 契约）。
+	must(container.Provide(func(
+		users interfaces.UserService,
+		tenants interfaces.TenantService,
+		identities interfaces.ExternalIdentityRepository,
+		extSvc *service.ExternalIdentityService,
+		audit interfaces.AuditLogService,
+	) router.IMSSOHandlerSet {
+		build := func(provider string) *handler.IMSSOHandler {
+			var exchanger service.IMSSOExchanger
+			switch provider {
+			case service.IMProviderFeishu:
+				exchanger = service.NewFeishuSSOClientFromEnv()
+				if exchanger == nil {
+					logger.Infof(context.Background(),
+						"[feishu-sso] %s/%s not configured; feishu scan-code login disabled",
+						service.FeishuAppIDEnv, service.FeishuAppSecretEnv)
+				}
+			case service.IMProviderWeCom:
+				exchanger = service.NewWeComSSOClientFromEnv()
+				if exchanger == nil {
+					logger.Infof(context.Background(),
+						"[wecom-sso] %s/%s/%s not configured; wecom scan-code login disabled",
+						service.WeComCorpIDEnv, service.WeComAgentIDEnv, service.WeComAppSecretEnv)
+				}
+			}
+			if exchanger == nil {
+				return nil
+			}
+			sso := service.NewIMSSOServiceFromDeps(users, tenants, identities, exchanger)
+			if sso == nil {
+				return nil
+			}
+			sso.WithExternalIdentityService(extSvc)
+			sso.WithAuditSink(service.NewIMSSOAuditSink(audit))
+			return handler.NewIMSSOHandler(provider, sso)
+		}
+		return router.IMSSOHandlerSet{
+			Feishu: build(service.IMProviderFeishu),
+			WeCom:  build(service.IMProviderWeCom),
+		}
+	}))
 	// 外部库 NL2SQL 查询（阶段3 任务40）：需要 chat 模型生成 SQL。
 	// 没有可用 chat 模型时不注入 runner —— 工具就不出现，而不是出现后必失败。
 	must(container.Provide(func(

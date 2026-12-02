@@ -37,6 +37,16 @@ export interface EnterpriseCopyBundle {
     dingtalkRedirecting: string
     dingtalkNotConfigured: string
     dingtalkFailed: string
+    // 任务188/A99：飞书 / 企业微信登录按钮与"离职账号"提示。
+    feishuLogin: string
+    feishuRedirecting: string
+    feishuNotConfigured: string
+    feishuFailed: string
+    wecomLogin: string
+    wecomRedirecting: string
+    wecomNotConfigured: string
+    wecomFailed: string
+    accountInactive: string
   }
   creatChat: {
     sectionTitle: string
@@ -328,6 +338,15 @@ const ENTERPRISE_COPY: Record<BrandLocale, EnterpriseCopyBundle> = {
       dingtalkRedirecting: '正在跳转钉钉授权…',
       dingtalkNotConfigured: '企业管理员尚未配置钉钉应用凭据（DINGTALK_APP_KEY），请先使用账号密码登录',
       dingtalkFailed: '钉钉登录失败，请重试',
+      feishuLogin: '使用飞书扫码登录',
+      feishuRedirecting: '正在跳转飞书授权…',
+      feishuNotConfigured: '企业管理员尚未配置飞书应用凭据（FEISHU_APP_ID），请先使用账号密码登录',
+      feishuFailed: '飞书登录失败，请重试',
+      wecomLogin: '使用企业微信扫码登录',
+      wecomRedirecting: '正在跳转企业微信授权…',
+      wecomNotConfigured: '企业管理员尚未配置企业微信应用凭据（WECOM_CORP_ID），请先使用账号密码登录',
+      wecomFailed: '企业微信登录失败，请重试',
+      accountInactive: '账号已停用或已离职，无法通过单点登录进入；如需恢复请联系管理员',
     },
     creatChat: {
       sectionTitle: '企业高频办公场景，点击立即开始',
@@ -423,6 +442,15 @@ const ENTERPRISE_COPY: Record<BrandLocale, EnterpriseCopyBundle> = {
       dingtalkRedirecting: '正在跳轉釘釘授權…',
       dingtalkNotConfigured: '企業管理員尚未設定釘釘應用憑據，請先使用帳號密碼登入',
       dingtalkFailed: '釘釘登入失敗，請重試',
+      feishuLogin: '使用飛書掃碼登入',
+      feishuRedirecting: '正在跳轉飛書授權…',
+      feishuNotConfigured: '企業管理員尚未設定飛書應用憑據（FEISHU_APP_ID），請先使用帳號密碼登入',
+      feishuFailed: '飛書登入失敗，請重試',
+      wecomLogin: '使用企業微信掃碼登入',
+      wecomRedirecting: '正在跳轉企業微信授權…',
+      wecomNotConfigured: '企業管理員尚未設定企業微信應用憑據（WECOM_CORP_ID），請先使用帳號密碼登入',
+      wecomFailed: '企業微信登入失敗，請重試',
+      accountInactive: '帳號已停用或已離職，無法透過單一登入進入；如需恢復請聯絡管理員',
     },
     creatChat: {
       sectionTitle: '企業高頻辦公場景，點擊立即開始',
@@ -518,6 +546,15 @@ const ENTERPRISE_COPY: Record<BrandLocale, EnterpriseCopyBundle> = {
       dingtalkRedirecting: 'Redirecting to DingTalk…',
       dingtalkNotConfigured: 'DingTalk SSO credentials (DINGTALK_APP_KEY) are not configured yet. Please sign in with email & password.',
       dingtalkFailed: 'DingTalk login failed, please retry',
+      feishuLogin: 'Sign in with Feishu QR',
+      feishuRedirecting: 'Redirecting to Feishu…',
+      feishuNotConfigured: 'Feishu SSO credentials (FEISHU_APP_ID) are not configured yet. Please sign in with email & password.',
+      feishuFailed: 'Feishu login failed, please retry',
+      wecomLogin: 'Sign in with WeCom QR',
+      wecomRedirecting: 'Redirecting to WeCom…',
+      wecomNotConfigured: 'WeCom SSO credentials (WECOM_CORP_ID) are not configured yet. Please sign in with email & password.',
+      wecomFailed: 'WeCom login failed, please retry',
+      accountInactive: 'This account is disabled or offboarded and cannot sign in via SSO. Contact your administrator to restore access.',
     },
     creatChat: {
       sectionTitle: 'Enterprise Quick-Start Scenarios',
@@ -613,6 +650,15 @@ const ENTERPRISE_COPY: Record<BrandLocale, EnterpriseCopyBundle> = {
       dingtalkRedirecting: 'DingTalk へ移動中…',
       dingtalkNotConfigured: 'DingTalk SSO 資格情報が未設定です。メールアドレスとパスワードでログインしてください。',
       dingtalkFailed: 'DingTalk ログインに失敗しました',
+      feishuLogin: 'Feishu QR コードでログイン',
+      feishuRedirecting: 'Feishu へ移動中…',
+      feishuNotConfigured: 'Feishu SSO 資格情報（FEISHU_APP_ID）が未設定です。メールアドレスとパスワードでログインしてください。',
+      feishuFailed: 'Feishu ログインに失敗しました',
+      wecomLogin: 'WeCom QR コードでログイン',
+      wecomRedirecting: 'WeCom へ移動中…',
+      wecomNotConfigured: 'WeCom SSO 資格情報（WECOM_CORP_ID）が未設定です。メールアドレスとパスワードでログインしてください。',
+      wecomFailed: 'WeCom ログインに失敗しました',
+      accountInactive: 'このアカウントは無効化または退職済みのため、SSO でログインできません。復旧は管理者にご連絡ください。',
     },
     creatChat: {
       sectionTitle: 'よく使う業務シナリオ（クリックで開始）',
@@ -708,6 +754,15 @@ const ENTERPRISE_COPY: Record<BrandLocale, EnterpriseCopyBundle> = {
       dingtalkRedirecting: 'DingTalk 인증 페이지로 이동 중…',
       dingtalkNotConfigured: 'DingTalk SSO 인증 정보가 아직 설정되지 않았습니다. 이메일과 비밀번호로 로그인해 주세요.',
       dingtalkFailed: 'DingTalk 로그인에 실패했습니다',
+      feishuLogin: 'Feishu QR 코드로 로그인',
+      feishuRedirecting: 'Feishu로 이동 중…',
+      feishuNotConfigured: 'Feishu SSO 자격 증명(FEISHU_APP_ID)이 설정되지 않았습니다. 이메일과 비밀번호로 로그인하세요.',
+      feishuFailed: 'Feishu 로그인에 실패했습니다',
+      wecomLogin: 'WeCom QR 코드로 로그인',
+      wecomRedirecting: 'WeCom으로 이동 중…',
+      wecomNotConfigured: 'WeCom SSO 자격 증명(WECOM_CORP_ID)이 설정되지 않았습니다. 이메일과 비밀번호로 로그인하세요.',
+      wecomFailed: 'WeCom 로그인에 실패했습니다',
+      accountInactive: '이 계정은 비활성화되었거나 퇴사 처리되어 SSO로 로그인할 수 없습니다. 복구는 관리자에게 문의하세요.',
     },
     creatChat: {
       sectionTitle: '자주 쓰는 업무 시나리오',
@@ -803,6 +858,15 @@ const ENTERPRISE_COPY: Record<BrandLocale, EnterpriseCopyBundle> = {
       dingtalkRedirecting: 'Переход к авторизации DingTalk…',
       dingtalkNotConfigured: 'Учетные данные DingTalk SSO ещё не настроены администратором. Используйте вход по почте и паролю.',
       dingtalkFailed: 'Ошибка входа через DingTalk',
+      feishuLogin: 'Войти по QR-коду Feishu',
+      feishuRedirecting: 'Переход к Feishu…',
+      feishuNotConfigured: 'Учётные данные Feishu SSO (FEISHU_APP_ID) не настроены. Войдите по email и паролю.',
+      feishuFailed: 'Ошибка входа через Feishu',
+      wecomLogin: 'Войти по QR-коду WeCom',
+      wecomRedirecting: 'Переход к WeCom…',
+      wecomNotConfigured: 'Учётные данные WeCom SSO (WECOM_CORP_ID) не настроены. Войдите по email и паролю.',
+      wecomFailed: 'Ошибка входа через WeCom',
+      accountInactive: 'Учётная запись отключена или сотрудник уволен — вход через SSO невозможен. Для восстановления обратитесь к администратору.',
     },
     creatChat: {
       sectionTitle: 'Популярные рабочие сценарии',

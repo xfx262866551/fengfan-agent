@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"os"
+	"strings"
 
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -16,6 +18,56 @@ import (
 //
 // 无凭据环境（本机/CI）下 DispatchApprovalCard 内部检测不到渠道即静默返回，
 // 不阻断发令主流程——这是设计要求的「优雅跳过」。
+//
+// 任务188/A99（design D5 第 2 条）：卡片携带**免登 Deep Link**。
+// 配置了 `WEKNORA_PUBLIC_BASE_URL` 时，DetailURL 指向
+// `/platform/my-collaboration?directive_id=<id>`；员工在 IM 里点开时若未登录，
+// 登录页会识别该站内路径并在 SSO 成功后原路返回，直接展开目标批示。
+
+// DirectiveDeepLinkPath 返回某条指令的站内详情路径（不含域名）。
+//
+// 单独抽出来是为了让前端与后端**共用同一个形状**：任何拼串漂移都会让
+// 卡片链接 404，而这种缺陷在 IM 里几乎无法被开发自测发现。
+func DirectiveDeepLinkPath(directiveID string) string {
+	id := strings.TrimSpace(directiveID)
+	if id == "" {
+		return ""
+	}
+	return "/platform/my-collaboration?directive_id=" + urlQueryEscape(id)
+}
+
+// urlQueryEscape 只转义会破坏 query 的字符（保持 `-`/`_` 等原样，链接更可读）。
+func urlQueryEscape(raw string) string {
+	var b strings.Builder
+	for _, r := range raw {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9',
+			r == '-', r == '_', r == '.', r == '~':
+			b.WriteRune(r)
+		default:
+			for _, byteVal := range []byte(string(r)) {
+				b.WriteString("%")
+				const hex = "0123456789ABCDEF"
+				b.WriteByte(hex[byteVal>>4])
+				b.WriteByte(hex[byteVal&0x0f])
+			}
+		}
+	}
+	return b.String()
+}
+
+// directiveDetailURL 拼出完整 Deep Link（未配置公网前缀时返回空串）。
+//
+// 空串是**有意的**：卡片不带链接比带一个 `http://localhost:18080/...`
+// 的坏链接好得多——后者会让员工在 IM 里点到死链，还以为系统坏了。
+func directiveDetailURL(directiveID string) string {
+	base := strings.TrimSpace(os.Getenv("WEKNORA_PUBLIC_BASE_URL"))
+	path := DirectiveDeepLinkPath(directiveID)
+	if base == "" || path == "" {
+		return ""
+	}
+	return strings.TrimRight(base, "/") + path
+}
 
 // DirectiveIMNotifier 把指令投递到 IM 渠道（可选能力）。
 type DirectiveIMNotifier struct {
@@ -54,6 +106,8 @@ func (n *DirectiveIMNotifier) NotifyDirective(
 		Title:         "上级批示",
 		Summary:       summary,
 		ApplicantName: directive.SenderUserID,
+		// 任务188/A99：免登直达该条批示（未配公网前缀时不带链接）。
+		DetailURL: directiveDetailURL(directive.ID),
 	}); err != nil {
 		// 投递失败只记日志：指令已落库，站内仍可见。
 		logger.Warnf(ctx, "directive IM dispatch failed id=%s channel=%s: %v",

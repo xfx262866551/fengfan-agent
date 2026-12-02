@@ -459,7 +459,17 @@ router.beforeEach(async (to, from, next) => {
           // Auto-setup may be unavailable outside the native Lite shell.
         }
       }
-      next('/login')
+      // 任务188/A99：把站内目标路径带给登录页，SSO 登录后原路返回。
+      //
+      // 例如 IM 批示卡片链接 `/platform/my-collaboration?directive_id=x`
+      // 在未登录时被拦到这里：丢掉 fullPath 就会出现"点了卡片却落在
+      // 知识库首页"的断链。只传站内路径（fullPath 天然以 / 开头），
+      // 登录页与服务端还会各自再走一遍白名单。
+      const safeTarget = to.fullPath && to.fullPath.startsWith('/') ? to.fullPath : ''
+      next({
+        path: '/login',
+        query: safeTarget ? { redirect: safeTarget } : undefined,
+      })
       return
     }
   }

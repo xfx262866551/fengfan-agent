@@ -29,6 +29,16 @@ import (
 )
 
 // RouterParams 路由参数
+// IMSSOHandlerSet 是任务188/A99 的三端 IM SSO handler 聚合。
+//
+// 命名结构体而不是两个平铺字段：两个渠道的 handler 是同一个 Go 类型，
+// dig 不允许同一类型有两个 provider，聚合后既满足装配约束，也让
+// "这里注册了哪几个渠道"在类型层面可见。
+type IMSSOHandlerSet struct {
+	Feishu *handler.IMSSOHandler
+	WeCom  *handler.IMSSOHandler
+}
+
 type RouterParams struct {
 	dig.In
 
@@ -149,6 +159,14 @@ type RouterParams struct {
 	OfficePresence *service.TeamPresenceAggregator
 	// DingTalkSSOHandler 钉钉扫码登录（M1 任务10）；未配凭据时为 nil。
 	DingTalkSSOHandler *handler.DingTalkSSOHandler
+	// IMSSOHandlers 任务188/A99：飞书与企业微信扫码登录 handler 的聚合。
+	//
+	// 用一个命名结构体而不是两个平铺字段，是因为两个渠道的 handler 是同一个
+	// Go 类型——dig 不允许同一类型有两个 provider（会 panic "already provided"），
+	// 聚合后既满足装配约束，也让路由注册点能一眼看出"这里注册的是哪几个渠道"。
+	// 未配凭据的渠道字段为 nil：该渠道只注册 config（enabled:false），
+	// 授权/回调/绑定端点不注册（404 fail-safe）。
+	IMSSOHandlers IMSSOHandlerSet
 	// DingTalkDirectoryWebhookHandler 钉钉通讯录事件回调（未配置凭据时为 nil）。
 	DingTalkDirectoryWebhookHandler *handler.DingTalkDirectoryWebhookHandler
 	// IMApprovalCallbackHandler 钉钉/飞书/企微交互式审批卡片回调（任务159/A85）。
@@ -349,6 +367,9 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterAuthRoutes(v1, params.AuthHandler, rbacGuards)
 		// 钉钉扫码登录（M1 任务10 / A6）；未配凭据时 handler 为 nil，跳过。
 		RegisterDingTalkSSORoutes(v1, params.DingTalkSSOHandler)
+		// 飞书 / 企业微信扫码登录（任务188/A99）：与钉钉同一套安全模型，
+		// 各自独立注册（未配凭据的渠道只保留 config，其余端点 404）。
+		RegisterIMSSORoutes(v1, params.IMSSOHandlers.Feishu, params.IMSSOHandlers.WeCom)
 		// 当前登录用户外部账号绑定自管理（任务132）
 		RegisterMyExternalIdentityRoutes(v1, params.ExternalIdentityHandler)
 		RegisterTenantRoutes(v1, params.TenantHandler, params.TenantMemberHandler, params.TenantInvitationHandler, params.AuditLogHandler, params.OrgStructureHandler, params.OrgBorrowHandler, rbacGuards)

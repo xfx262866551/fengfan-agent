@@ -78,6 +78,15 @@ var noAuthAPI = map[string][]string{
 	"/api/v1/auth/dingtalk/config":   {"GET"},
 	"/api/v1/auth/dingtalk/url":      {"GET"},
 	"/api/v1/auth/dingtalk/callback": {"POST"},
+	// 任务188/A99：飞书 / 企业微信扫码登录与钉钉同构——登录页未登录时就要
+	// 探测 config、取授权 URL、提交回调。漏了这三条会被全局 Auth 拦成 401，
+	// 表现为"飞书按钮永远不可用"（实测踩过）。
+	"/api/v1/auth/feishu/config":   {"GET"},
+	"/api/v1/auth/feishu/url":      {"GET"},
+	"/api/v1/auth/feishu/callback": {"POST"},
+	"/api/v1/auth/wecom/config":    {"GET"},
+	"/api/v1/auth/wecom/url":       {"GET"},
+	"/api/v1/auth/wecom/callback":  {"POST"},
 	// MCP OAuth provider redirect: the third-party authorization server
 	// redirects the browser here without a WeKnora bearer token. The request
 	// is authenticated by the opaque, single-use `state` parameter instead.
@@ -140,6 +149,12 @@ func isTenantOptionalAPI(path, method string) bool {
 	case strings.HasPrefix(path, "/api/v1/auth/external-identities/mine/") && method == http.MethodDelete:
 		return true
 	case path == "/api/v1/auth/dingtalk/bind" && method == http.MethodPost:
+		return true
+	// 任务188/A99：飞书 / 企业微信的扫码绑定需要登录态（与钉钉一致），
+	// 但绑定请求本身不带租户语义——用户可能尚未加入任何租户就要先绑身份。
+	case path == "/api/v1/auth/feishu/bind" && method == http.MethodPost:
+		return true
+	case path == "/api/v1/auth/wecom/bind" && method == http.MethodPost:
 		return true
 	default:
 		return false

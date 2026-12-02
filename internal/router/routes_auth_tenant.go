@@ -299,6 +299,42 @@ func RegisterDingTalkSSORoutes(r *gin.RouterGroup, h *handler.DingTalkSSOHandler
 	r.POST("/auth/dingtalk/bind", h.BindCallback)
 }
 
+// RegisterIMSSORoutes 飞书 / 企业微信扫码登录（任务188/A99）。
+//
+// 与钉钉的注册策略一致：**config 恒注册**（登录页要能问"这个渠道开没开"，
+// 404 会让前端无法区分"未启用"与"路由不存在"），授权/回调/绑定只在启用时注册。
+// 三个渠道的端点形状完全相同（`/auth/{provider}/{config,url,callback,bind}`），
+// 因此这里用同一段逻辑遍历注册，避免三份注册代码各自漂移。
+func RegisterIMSSORoutes(r *gin.RouterGroup, handlers ...*handler.IMSSOHandler) {
+	for _, h := range handlers {
+		// 渠道名必须能从 handler 上取到；nil handler 的 Provider() 返回空串，
+		// 此时跳过——没有渠道名就无法确定路由前缀。
+		provider := ""
+		if h != nil {
+			provider = h.Provider()
+		}
+		if provider == "" {
+			continue
+		}
+		prefix := "/auth/" + provider
+		if h == nil || !h.Enabled() {
+			r.GET(prefix+"/config", func(c *gin.Context) {
+				c.JSON(http.StatusOK, gin.H{
+					"success": true, "enabled": false, "provider": provider,
+				})
+			})
+			continue
+		}
+		r.GET(prefix+"/config", h.Config)
+		// 授权与回调是未认证入口，按 IP 限流（与钉钉/分享链接同源）。
+		rl := middleware.PublicAuthRateLimit()
+		r.GET(prefix+"/url", rl, h.AuthorizeURL)
+		r.POST(prefix+"/callback", rl, h.Callback)
+		// 已登录用户扫码绑定：挂在全局 Auth 中间件之后，校验登录态后 1 对 1 绑定。
+		r.POST(prefix+"/bind", h.BindCallback)
+	}
+}
+
 // RegisterMyExternalIdentityRoutes 注册当前登录用户的外部账号绑定自管理路由（任务132）。
 func RegisterMyExternalIdentityRoutes(r *gin.RouterGroup, h *handler.ExternalIdentityHandler) {
 	if h == nil {

@@ -201,18 +201,40 @@
                 {{ loading ? $t('auth.loggingIn') : $t('auth.login') }}
               </t-button>
 
-              <!-- 任务121：接入钉钉扫码登录按钮（后端 /api/v1/auth/dingtalk/*） -->
-              <div class="oidc-divider">
-                <span>{{ $t('auth.orContinueWith') }}</span>
-              </div>
+              <!-- 任务121：接入钉钉扫码登录按钮（后端 /api/v1/auth/dingtalk/*）
+                   任务188/A99：扩展为三端 IM 统一登录（钉钉 / 飞书 / 企业微信），
+                   每个按钮只在对应渠道已配置凭据时出现（服务端 /config 探测）。 -->
+              <template v-if="anyIMSSOEnabled">
+                <div class="oidc-divider">
+                  <span>{{ $t('auth.orContinueWith') }}</span>
+                </div>
 
-              <t-button theme="default" variant="outline" size="large" block :loading="dingtalkLoading"
-                :disabled="loading" class="oidc-button dingtalk-button" @click="handleDingTalkLogin">
-                <span class="dingtalk-button__content">
-                  <img :src="dingtalkLogo" alt="" class="dingtalk-button__icon" />
-                  <span>{{ dingtalkLoading ? enterpriseLoginCopy.dingtalkRedirecting : enterpriseLoginCopy.dingtalkLogin }}</span>
-                </span>
-              </t-button>
+                <t-button theme="default" variant="outline" size="large" block :loading="dingtalkLoading"
+                  :disabled="loading" class="oidc-button dingtalk-button" @click="handleDingTalkLogin">
+                  <span class="dingtalk-button__content">
+                    <img :src="dingtalkLogo" alt="" class="dingtalk-button__icon" />
+                    <span>{{ dingtalkLoading ? enterpriseLoginCopy.dingtalkRedirecting : enterpriseLoginCopy.dingtalkLogin }}</span>
+                  </span>
+                </t-button>
+
+                <t-button v-if="feishuEnabled" theme="default" variant="outline" size="large" block
+                  :loading="feishuLoading" :disabled="loading"
+                  class="oidc-button im-button im-button--feishu" @click="handleIMSSOLogin('feishu')">
+                  <span class="dingtalk-button__content">
+                    <img :src="feishuLogo" alt="" class="dingtalk-button__icon" />
+                    <span>{{ feishuLoading ? enterpriseLoginCopy.feishuRedirecting : enterpriseLoginCopy.feishuLogin }}</span>
+                  </span>
+                </t-button>
+
+                <t-button v-if="wecomEnabled" theme="default" variant="outline" size="large" block
+                  :loading="wecomLoading" :disabled="loading"
+                  class="oidc-button im-button im-button--wecom" @click="handleIMSSOLogin('wecom')">
+                  <span class="dingtalk-button__content">
+                    <img :src="wecomLogo" alt="" class="dingtalk-button__icon" />
+                    <span>{{ wecomLoading ? enterpriseLoginCopy.wecomRedirecting : enterpriseLoginCopy.wecomLogin }}</span>
+                  </span>
+                </t-button>
+              </template>
 
               <t-button v-if="oidcEnabled" theme="default" size="large" block :loading="oidcLoading" :disabled="loading"
                 class="oidc-button oidc-button--spaced" @click="handleOIDCLogin">
@@ -364,6 +386,18 @@ import { useI18n } from 'vue-i18n'
 import { getApiBaseUrl } from '@/utils/api-base'
 import { getEnterpriseCopy } from '@/i18n/enterpriseOverrides'
 import dingtalkLogo from '@/assets/img/im/dingtalk.svg'
+// 任务188/A99：飞书 / 企业微信登录按钮（图标已随任务121 入库，这里直接复用）。
+import feishuLogo from '@/assets/img/im/feishu.svg'
+import wecomLogo from '@/assets/img/im/wecom.svg'
+import {
+  getIMSSOConfig,
+  getIMSSOAuthorizeURL,
+  imSSOCallback,
+  imSSORedirectURI,
+  parseIMSSOCallbackQuery,
+  sanitizeInternalRedirect,
+  type IMSSOProvider,
+} from '@/api/imSSO'
 
 // Import screenshot images
 import screenshot1 from '@/assets/img/screenshot-1.svg'
@@ -420,6 +454,17 @@ const showLanguageMenu = ref(false)
 const oidcEnabled = ref(false)
 const dingtalkEnabled = ref(false)
 const oidcProviderName = ref('')
+// 任务188/A99：飞书 / 企业微信登录按钮的启用态（各自独立探测）。
+const feishuEnabled = ref(false)
+const wecomEnabled = ref(false)
+const feishuLoading = ref(false)
+const wecomLoading = ref(false)
+/**
+ * 登录完成后要回的站内路径（来自 `?redirect=`，如 IM 批示卡片的
+ * `/platform/my-collaboration?directive_id=x`）。前端只做白名单归一，
+ * 真正可信的那份在服务端 HMAC 载荷里。
+ */
+const postLoginRedirect = ref('')
 // Wait for configuration before showing a registration entry.
 const registrationMode = ref('')
 const registrationEnabled = computed(() => canRegister(registrationMode.value, !!inviteLookup.value))
@@ -599,7 +644,15 @@ const persistLoginResponse = async (response: any, skipRedirect = false) => {
   await authStore.refreshFromAuthMe()
   await nextTick()
   if (skipRedirect) return
-  router.replace(authStore.hasValidTenant ? '/platform/knowledge-bases' : '/onboarding/workspace')
+  // 任务188/A99：IM 批示卡片/SSO 带来的站内回跳优先于默认落地页。
+  const fallback = authStore.hasValidTenant ? '/platform/knowledge-bases' : '/onboarding/workspace'
+  const target = sanitizeInternalRedirect(postLoginRedirect.value)
+  if (target) {
+    sessionStorage.removeItem('weknora_pending_redirect')
+    router.replace(target)
+    return
+  }
+  router.replace(fallback)
 }
 
 const getBackendOIDCRedirectURI = () => `${window.location.origin}${getApiBaseUrl()}/api/v1/auth/oidc/callback`
@@ -624,6 +677,85 @@ const loadDingTalkConfig = async () => {
   }
 }
 
+// 任务188/A99：飞书 / 企业微信的启用态探测（与钉钉并行、各自独立）。
+const loadIMSSOConfigs = async () => {
+  const [feishu, wecom] = await Promise.all([
+    getIMSSOConfig('feishu'),
+    getIMSSOConfig('wecom'),
+  ])
+  feishuEnabled.value = !!feishu.success && !!feishu.enabled
+  wecomEnabled.value = !!wecom.success && !!wecom.enabled
+}
+
+/** 是否至少有一个 IM 渠道可用（决定"或使用以下方式"分隔线是否出现）。 */
+const anyIMSSOEnabled = computed(() => dingtalkEnabled.value || feishuEnabled.value || wecomEnabled.value)
+
+/**
+ * 三端 IM 登录的统一入口（飞书 / 企业微信）。
+ *
+ * 与钉钉的差别只有两处：回调地址（后端 callback vs 当前页）与文案。
+ * 其余（暂存邀请 token、跳转）完全一致——避免三份几乎相同的逻辑各自漂移。
+ */
+const handleIMSSOLogin = async (provider: Exclude<IMSSOProvider, 'dingtalk'>) => {
+  const loadingRef = provider === 'feishu' ? feishuLoading : wecomLoading
+  const enabled = provider === 'feishu' ? feishuEnabled.value : wecomEnabled.value
+  const copy = enterpriseLoginCopy.value
+  const notConfigured = provider === 'feishu' ? copy.feishuNotConfigured : copy.wecomNotConfigured
+  const failed = provider === 'feishu' ? copy.feishuFailed : copy.wecomFailed
+  if (!enabled) {
+    MessagePlugin.info(notConfigured)
+    return
+  }
+  try {
+    loadingRef.value = true
+    const response = await getIMSSOAuthorizeURL(
+      provider,
+      imSSORedirectURI(provider),
+      postLoginRedirect.value,
+    )
+    const authorizeURL = response.authorize_url
+    if (!response.success || !authorizeURL) {
+      MessagePlugin.error(response.message || failed)
+      return
+    }
+    if (inviteToken.value) {
+      sessionStorage.setItem('weknora_pending_invite_token', inviteToken.value)
+    }
+    // 回跳目标随 URL 带过去：IdP 会原样回传，回调页再取用。
+    if (postLoginRedirect.value) {
+      sessionStorage.setItem('weknora_pending_redirect', postLoginRedirect.value)
+    }
+    window.location.href = authorizeURL
+  } catch (error: any) {
+    MessagePlugin.error(error?.message || failed)
+  } finally {
+    loadingRef.value = false
+  }
+}
+
+/**
+ * 登录成功后的落地页：优先站内回跳（已白名单），否则走原有默认页。
+ *
+ * 抽成函数是因为它有三个调用点（密码登录 / 钉钉 / 飞书·企微），
+ * 任何一处漏掉回跳都会让"IM 卡片点进来却落在知识库首页"重现。
+ */
+const landingPath = (): string => {
+  const safe = sanitizeInternalRedirect(postLoginRedirect.value)
+  return safe || ''
+}
+
+const finishLoginNavigation = async (fallback: string) => {
+  const target = landingPath()
+  if (target) {
+    sessionStorage.removeItem('weknora_pending_redirect')
+    await nextTick()
+    router.replace(target)
+    return
+  }
+  await nextTick()
+  router.replace(fallback)
+}
+
 const handleDingTalkLogin = async () => {
   if (!dingtalkEnabled.value) {
     MessagePlugin.info(enterpriseLoginCopy.value.dingtalkNotConfigured)
@@ -632,14 +764,18 @@ const handleDingTalkLogin = async () => {
   try {
     dingtalkLoading.value = true
     const redirectURI = `${window.location.origin}${window.location.pathname}`
-    const response = await getDingTalkAuthorizeURL(redirectURI)
-    const authorizeURL = response.authorize_url || response.authorization_url
+    // 任务188/A99：钉钉与飞书/企微共享同一套站内回跳（服务端会把它签进 state）。
+    const response = await getIMSSOAuthorizeURL('dingtalk', redirectURI, postLoginRedirect.value)
+    const authorizeURL = response.authorize_url || (response as any).authorization_url
     if (!response.success || !authorizeURL) {
       MessagePlugin.error(response.message || enterpriseLoginCopy.value.dingtalkFailed)
       return
     }
     if (inviteToken.value) {
       sessionStorage.setItem('weknora_pending_invite_token', inviteToken.value)
+    }
+    if (postLoginRedirect.value) {
+      sessionStorage.setItem('weknora_pending_redirect', postLoginRedirect.value)
     }
     window.location.href = authorizeURL
   } catch (error: any) {
@@ -798,6 +934,14 @@ const handleRegister = async () => {
 
 // Check if already logged in; for lite edition, attempt transparent auto-setup
 onMounted(async () => {
+  // 任务188/A99：登录后回跳目标（IM 批示卡片 → 未登录 → SSO → 回到该批示）。
+  // 只接受站内路径；非法输入归一为空（攻击者构造的 ?redirect=https://evil.com 无效）。
+  const redirectFromQuery = sanitizeInternalRedirect(route.query.redirect)
+  const redirectFromSession = sanitizeInternalRedirect(
+    sessionStorage.getItem('weknora_pending_redirect') || '',
+  )
+  postLoginRedirect.value = redirectFromQuery || redirectFromSession
+
   // Share-link landing: ?token=xxx switches the form into invite-
   // register mode before any other auto-flow (logged-in redirect /
   // auto-setup / OIDC) gets a chance to redirect. Resolution failure
@@ -846,10 +990,31 @@ onMounted(async () => {
   const dtCode = String(route.query.authCode || route.query.code || '').trim()
   const dtState = String(route.query.state || '').trim()
   if (dtCode && dtState) {
+    // 任务188/A99：回调可能来自三端任一渠道（`?sso=feishu|wecom` 标识来源；
+    // 缺省按钉钉兼容路径处理，保持既有钉钉登录行为不变）。
+    const callback = parseIMSSOCallbackQuery(route.query as Record<string, unknown>)
+    const provider: IMSSOProvider = callback.provider ?? 'dingtalk'
+    const copy = enterpriseLoginCopy.value
+    const failedCopy = provider === 'feishu'
+      ? copy.feishuFailed
+      : provider === 'wecom'
+        ? copy.wecomFailed
+        : copy.dingtalkFailed
+    const pendingRedirect = sessionStorage.getItem('weknora_pending_redirect') || ''
+    if (pendingRedirect) postLoginRedirect.value = pendingRedirect
     try {
-      dingtalkLoading.value = true
-      const resp = await dingTalkCallback({ auth_code: dtCode, state: dtState })
+      if (provider === 'dingtalk') dingtalkLoading.value = true
+      else if (provider === 'feishu') feishuLoading.value = true
+      else wecomLoading.value = true
+
+      // 钉钉沿用既有 `dingTalkCallback`（历史行为不变）；飞书/企微走统一接口。
+      const resp = provider === 'dingtalk'
+        ? await dingTalkCallback({ auth_code: dtCode, state: dtState })
+        : await imSSOCallback(provider, { auth_code: dtCode, state: dtState })
       if (resp.success) {
+        // 服务端签名载荷里的回跳路径优先（它比 sessionStorage 更可信）。
+        const serverRedirect = sanitizeInternalRedirect((resp as any).redirect_path)
+        if (serverRedirect) postLoginRedirect.value = serverRedirect
         const pendingInvite = sessionStorage.getItem('weknora_pending_invite_token') || ''
         sessionStorage.removeItem('weknora_pending_invite_token')
         if (pendingInvite) {
@@ -861,11 +1026,18 @@ onMounted(async () => {
         notifyLoginSuccess(resp, t, tm, formatRole, roleIcon)
         return
       }
-      MessagePlugin.error(resp.message || enterpriseLoginCopy.value.dingtalkFailed)
+      // 离职/冻结：服务端返回 403 + reason=account_inactive，给出明确提示。
+      if ((resp as any).reason === 'account_inactive') {
+        MessagePlugin.error(copy.accountInactive)
+        return
+      }
+      MessagePlugin.error(resp.message || failedCopy)
     } catch (error: any) {
-      MessagePlugin.error(error?.message || enterpriseLoginCopy.value.dingtalkFailed)
+      MessagePlugin.error(error?.message || failedCopy)
     } finally {
       dingtalkLoading.value = false
+      feishuLoading.value = false
+      wecomLoading.value = false
     }
   }
 
@@ -888,6 +1060,8 @@ onMounted(async () => {
 
   loadOIDCConfig()
   loadDingTalkConfig()
+  // 任务188/A99：飞书 / 企业微信按钮的启用态（与钉钉并行探测）。
+  loadIMSSOConfigs()
   loadAuthConfig()
 })
 </script>

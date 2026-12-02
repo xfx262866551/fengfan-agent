@@ -353,6 +353,14 @@ const (
 
 	// IM 交互式审批卡片回调处理审计（任务159/A85）。
 	AuditActionIMApprovalCardActed AuditAction = "im.approval_card_acted"
+
+	// 阶段 7c（任务188/A99）：三端 IM 统一单点登录的安全事件。
+	//
+	// AuditActionSSODeniedInactive 记录"已离职/已冻结账号持有效 IM 授权码
+	// 仍被拒绝签发 token"。这条是安全红线（requirements R5.2）的可核验形式：
+	// 没有它就无法回答"上周那个离职员工有没有试过用 IM 登录进来"。
+	// Details: {provider, reason, user_id}；不记授权码、不记 token。
+	AuditActionSSODeniedInactive AuditAction = "auth.sso_denied_inactive"
 )
 
 // AuditOutcome separates asynchronous acceptance from terminal business

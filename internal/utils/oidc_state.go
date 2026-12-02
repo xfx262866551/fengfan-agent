@@ -22,8 +22,16 @@ type OIDCStatePayload struct {
 	Nonce       string `json:"nonce"`
 	RedirectURI string `json:"redirect_uri,omitempty"`
 	Mode        string `json:"mode,omitempty"`
-	IssuedAt    int64  `json:"iat"`
-	PKCEEnabled bool   `json:"pkce,omitempty"`
+	// RedirectPath 是登录成功后要回的**站内相对路径**（任务188/A99）。
+	//
+	// 它必须与 RedirectURI 区分开：RedirectURI 是 IdP 回调到我们自己的绝对
+	// 地址（受 IdP 白名单约束），RedirectPath 是登录完成后浏览器要去的页面
+	// （例如 IM 批示卡片的 /platform/my-collaboration?directive_id=x）。
+	// 该字段进入 HMAC 签名载荷，所以客户端无法在不破坏签名的情况下篡改它；
+	// 取值一律经 ValidateSafeInternalRedirect 归一（非法即空）。
+	RedirectPath string `json:"redirect_path,omitempty"`
+	IssuedAt     int64  `json:"iat"`
+	PKCEEnabled  bool   `json:"pkce,omitempty"`
 }
 
 var (
