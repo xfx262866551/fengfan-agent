@@ -10548,6 +10548,35 @@ export default {
       wecom: 'WeCom',
     },
   },
+  officeActions: {
+    groupTitle: 'Бизнес-действия',
+    items: {
+      sendDirective: {
+        label: 'Отправить поручение',
+        prompt: 'Подготовьте поручение для коллеги из моего отдела: ',
+      },
+      teamStatus: {
+        label: 'Статус команды',
+        prompt: 'Кратко опишите текущее состояние работы нашего отдела',
+      },
+      submitDocument: {
+        label: 'Создать и отправить документ',
+        prompt: 'Подготовьте документ и отправьте его на согласование: ',
+      },
+      reviewDocument: {
+        label: 'Согласовать документы',
+        prompt: 'Перечислите документы, ожидающие моего согласования, и объясните ключевые пункты',
+      },
+      approveAutomation: {
+        label: 'Разрешить запуск автоматизации',
+        prompt: 'Перечислите запуски автоматизации, ожидающие моего разрешения',
+      },
+      opsOverview: {
+        label: 'Обзор операций',
+        prompt: 'Покажите обзор операций за эту неделю',
+      },
+    },
+  },
   officeShell: {
     chat: {
       placeholder: 'Спросите ассистента о чём угодно, Enter — отправить',
@@ -10674,6 +10703,8 @@ export default {
       scopeCompany: 'Вся компания',
       scopeDepartment: 'Этот отдел',
       scopeSelf: 'Только я',
+      scopeDepartmentPeer: 'Коллеги по отделу',
+      scopeUnassigned: 'Без отдела',
       deptPlaceholder: 'Выберите отдел',
       allDepartments: 'Вся компания',
       pageLabel: 'Группа {n}',
@@ -10788,6 +10819,11 @@ export default {
       counterImages: 'Изображения',
       counterApprovals: 'Утверждения',
       directiveTitle: 'Взаимодействие с руководителем и история',
+      peerNotice: 'Вы просматриваете публичный статус коллеги из отдела',
+      peerHint: 'В целях конфиденциальности участники не могут просматривать таймлайн коллеги или отправлять поручения реальному сотруднику.',
+      peerAskAssistant: 'Спросить ассистента',
+      peerAskTemplate: 'Коллега {name} ({title}) сейчас в состоянии «{badge}». Как мне с ним взаимодействовать?',
+      peerFallbackName: 'этот коллега',
       directiveType: 'Тип поручения',
       directiveTitleLabel: 'Заголовок',
       directiveTitlePlaceholder: 'Одной фразой: что нужно сделать',

@@ -20,6 +20,11 @@ export type AssistantPageId =
   | 'mcp_services'
   | 'settings'
   | 'chat'
+  // 任务191/A102 复核返工（P1-5）：办公室是默认首页，助手必须知道
+  // "用户正站在哪张工位/哪个分区前"，否则办公室内的 run_operation
+  // 无从判断作用对象。
+  | 'office_collaboration'
+  | 'my_collaboration'
 
 /** What the user has open, as published by the pages that know it. */
 export interface AssistantPageContext {
@@ -44,6 +49,23 @@ export interface AssistantPageContext {
   /** A chat message the user asked the assistant about, with its session. */
   chatSessionId?: string
   messageId?: string
+  // —— 任务191/A102（P1-5）：办公室选中对象的**白名单**元数据 ——
+  //
+  // 只放标识与展示名，**物理不含**任何正文、prompt、个人库名或文件路径。
+  // 这些字段的作用是让助手知道"用户此刻在看哪个部门/哪张工位"，
+  // 而不是把办公室数据搬进对话。
+  /** 办公室视图模式：3d / 2d / list（移动端恒为 list）。 */
+  officeViewMode?: '3d' | '2d' | 'list'
+  /** 当前所在分区（园区总览 / 部门）。 */
+  officeCampusView?: 'overview' | 'department'
+  /** 当前聚焦的部门租户（0/缺省 = 公司总览）。 */
+  officeDeptTenantId?: number
+  officeDeptName?: string
+  /** 当前选中的工位对象（成员或 AI 数字员工）。 */
+  officeSeatUserId?: string
+  officeSeatName?: string
+  /** 选中对象是否 AI 工位（决定助手可否"代它执行"）。 */
+  officeSeatKind?: 'human' | 'ai_agent' | 'ai_automation'
 }
 
 /** A new model's form, filled in by the assistant; never carries credentials. */
@@ -387,6 +409,21 @@ export const useAssistantStore = defineStore('assistant', () => {
     pendingRequest.value = null
     setSession('')
   }
+  /**
+   * 任务191/A102 复核返工（P1-1）：请求打开**历史列表视图**。
+   *
+   * 个人控制台的「全部会话历史」用它，取代原来跳 `/platform/creatChat` 的
+   * 做法——旧页面是独立路由，与管理面"唯一会话体系"相悖。
+   *
+   * 用递增的请求计数而不是布尔值：面板可能已经打开且停在会话视图，
+   * 再次点「全部历史」也必须切过去（布尔值第二次就不生效了）。
+   */
+  const historyRequest = ref(0)
+  const openHistory = () => {
+    setVisible(true)
+    historyRequest.value += 1
+  }
+  const takeHistoryRequest = (): number => historyRequest.value
   const takePendingRequest = (): AssistantOpenRequest | null => {
     const request = pendingRequest.value
     pendingRequest.value = null
@@ -512,6 +549,8 @@ export const useAssistantStore = defineStore('assistant', () => {
     setLayout,
     setWidth,
     startNewConversation,
+    openHistory,
+    takeHistoryRequest,
     takePendingRequest,
     pageDraft,
     setPageDraft,

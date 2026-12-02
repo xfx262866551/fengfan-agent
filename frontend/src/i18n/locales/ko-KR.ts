@@ -10547,6 +10547,35 @@ export default {
       wecom: 'WeCom',
     },
   },
+  officeActions: {
+    groupTitle: '업무 동작',
+    items: {
+      sendDirective: {
+        label: '동료에게 지시 보내기',
+        prompt: '부서 동료에게 보낼 지시 초안을 작성해 주세요: ',
+      },
+      teamStatus: {
+        label: '팀 현황 보기',
+        prompt: '우리 부서의 현재 업무 현황을 요약해 주세요',
+      },
+      submitDocument: {
+        label: '공문 작성 및 제출',
+        prompt: '공문을 작성해 결재로 올려 주세요: ',
+      },
+      reviewDocument: {
+        label: '대기 중인 공문 결재',
+        prompt: '내 결재를 기다리는 공문 목록과 핵심 요점을 알려 주세요',
+      },
+      approveAutomation: {
+        label: '자동화 실행 승인',
+        prompt: '내 승인을 기다리는 자동화 실행을 나열해 주세요',
+      },
+      opsOverview: {
+        label: '운영 통계 보기',
+        prompt: '이번 주 운영 통계 개요를 보여 주세요',
+      },
+    },
+  },
   officeShell: {
     chat: {
       placeholder: '어시스턴트에게 무엇이든 물어보세요 (Enter 전송)',
@@ -10673,6 +10702,8 @@ export default {
       scopeCompany: '전사',
       scopeDepartment: '이 부서',
       scopeSelf: '본인만',
+      scopeDepartmentPeer: '부서 동료',
+      scopeUnassigned: '부서 미배정',
       deptPlaceholder: '부서 선택',
       allDepartments: '전사',
       pageLabel: '{n}그룹',
@@ -10787,6 +10818,11 @@ export default {
       counterImages: '이미지 생성',
       counterApprovals: '승인',
       directiveTitle: '상급자 상호작용과 이력',
+      peerNotice: '부서 동료의 공개 상태를 보고 있습니다',
+      peerHint: '개인정보 보호를 위해 일반 구성원은 동료의 진행 타임라인을 볼 수 없고 실명 동료에게 지시를 보낼 수 없습니다.',
+      peerAskAssistant: '어시스턴트에게 묻기',
+      peerAskTemplate: '동료 {name}({title})의 현재 상태는 「{badge}」입니다. 어떻게 협업하면 좋을까요?',
+      peerFallbackName: '이 동료',
       directiveType: '지시 유형',
       directiveTitleLabel: '제목',
       directiveTitlePlaceholder: '상대가 무엇을 해야 하는지 한 문장으로',

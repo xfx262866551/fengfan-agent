@@ -10553,6 +10553,35 @@ export default {
       wecom: 'WeCom',
     },
   },
+  officeActions: {
+    groupTitle: 'Business actions',
+    items: {
+      sendDirective: {
+        label: 'Send a directive',
+        prompt: 'Draft a directive for a colleague in my department: ',
+      },
+      teamStatus: {
+        label: 'Team status',
+        prompt: 'Summarize our department\'s current work status',
+      },
+      submitDocument: {
+        label: 'Draft and submit a document',
+        prompt: 'Draft a document for me and send it to review: ',
+      },
+      reviewDocument: {
+        label: 'Review pending documents',
+        prompt: 'List the documents waiting for my approval and walk me through the key points',
+      },
+      approveAutomation: {
+        label: 'Authorize an automation run',
+        prompt: 'List the automation runs waiting for my authorization',
+      },
+      opsOverview: {
+        label: 'Operations overview',
+        prompt: 'Show me this week\'s operations overview',
+      },
+    },
+  },
   officeShell: {
     chat: {
       placeholder: 'Ask the assistant anything, Enter to send',
@@ -10679,6 +10708,8 @@ export default {
       scopeCompany: 'Whole company',
       scopeDepartment: 'This department',
       scopeSelf: 'Only me',
+      scopeDepartmentPeer: 'Department peers',
+      scopeUnassigned: 'Unassigned',
       deptPlaceholder: 'Choose a department',
       allDepartments: 'Whole company',
       pageLabel: 'Group {n}',
@@ -10793,6 +10824,11 @@ export default {
       counterImages: 'Images',
       counterApprovals: 'Approvals',
       directiveTitle: 'Supervisor interaction and history',
+      peerNotice: 'You are viewing a department colleague’s public status',
+      peerHint: 'For privacy, members cannot view a colleague’s progress timeline or send directives to a person.',
+      peerAskAssistant: 'Ask the assistant',
+      peerAskTemplate: 'My colleague {name} ({title}) is currently "{badge}". How should I coordinate with them?',
+      peerFallbackName: 'this colleague',
       directiveType: 'Directive type',
       directiveTitleLabel: 'Title',
       directiveTitlePlaceholder: 'One sentence on what should be done',

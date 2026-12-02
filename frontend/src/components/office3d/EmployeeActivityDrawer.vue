@@ -72,6 +72,25 @@
 
       <!-- 以下为人类员工的完整协同抽屉 -->
       <template v-if="!isAISeat">
+      <!-- 任务191/A102 复核返工（P1-2）：员工看同僚的白名单模式。
+           时间轴与指令面板在此模式下不渲染——后端对员工查他人时间轴、
+           对真人发令一律 403，前端先收范围，避免制造 403 噪音。 -->
+      <t-alert
+        v-if="peerMode"
+        theme="info"
+        :message="t('officeCollaboration.drawer.peerNotice')"
+        :description="t('officeCollaboration.drawer.peerHint')"
+      />
+      <t-button
+        v-if="peerMode"
+        theme="primary"
+        variant="outline"
+        block
+        class="emp-drawer__peer-ask"
+        @click="askAssistantAboutPeer"
+      >
+        {{ t('officeCollaboration.drawer.peerAskAssistant') }}
+      </t-button>
       <!-- 批量模式提示：本部门多选后下发同一内容 -->
       <t-alert
         v-if="isBatch"
@@ -103,8 +122,9 @@
         </p>
       </section>
 
-      <!-- ② 已经做了什么：今日 / 近 7 日脱敏时间轴 + 分类产出计数 -->
-      <section class="emp-drawer__block">
+      <!-- ② 已经做了什么：今日 / 近 7 日脱敏时间轴 + 分类产出计数。
+           员工看同僚（peerMode）时不渲染：查他人时间轴后端 403。 -->
+      <section v-if="!peerMode" class="emp-drawer__block">
         <div class="emp-drawer__h3-row">
           <h3 class="emp-drawer__h3">{{ t('officeCollaboration.drawer.timelineTitle') }}</h3>
           <t-radio-group v-model="timelineRange" size="small" variant="default-filled">
@@ -160,8 +180,9 @@
         </p>
       </section>
 
-      <!-- ③ 上级交互与追溯记录 -->
-      <section class="emp-drawer__block">
+      <!-- ③ 上级交互与追溯记录。员工看同僚（peerMode）时不渲染：
+           对真人发令后端 403。 -->
+      <section v-if="!peerMode" class="emp-drawer__block">
         <div class="emp-drawer__h3-row">
           <h3 class="emp-drawer__h3">{{ t('officeCollaboration.drawer.directiveTitle') }}</h3>
           <t-button
@@ -332,6 +353,10 @@ import {
 } from '@/api/officeCollaboration'
 import { useOfficeCollaborationStore } from '@/stores/officeCollaboration'
 import { useAuthStore } from '@/stores/auth'
+// 任务191/A102 复核返工（P1-2）：员工在同僚抽屉里可以「向助手询问」
+// （这是白名单态势之外唯一允许的交互——助手以发起人身份回答，
+//  不会把同僚的时间轴/正文暴露给员工）。
+import { useAssistantStore } from '@/stores/assistant'
 import { durationMinutes, statusTone } from '@/components/office3d/officeSceneModel'
 
 // 任务183/A94（R8.1）：点击工位滑出的「员工协同与指令」抽屉。
@@ -353,6 +378,16 @@ const props = defineProps<{
    * 非空时抽屉顶部出现批量提示，发令会走 `broadcast` 之外的逐人下发。
    */
   batchUserIds?: string[]
+  /**
+   * 任务191/A102 复核返工（P1-2）：员工视角的同僚白名单模式。
+   *
+   * 普通员工能**看到**本部门同僚的态势（A101 的 department_peer），
+   * 但不能查他人推进时间轴、也不能对真人发令（后端这两条都 403）。
+   * 为 true 时抽屉只展示白名单字段摘要 + 「向助手询问」入口，
+   * **不发** /timeline 与 /directives 请求——否则每次点同僚
+   * 都在控制台刷两条 403。
+   */
+  peerMode?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -364,6 +399,7 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const store = useOfficeCollaborationStore()
 const authStore = useAuthStore()
+const assistant = useAssistantStore()
 
 const DIRECTIVE_TYPES: DirectiveType[] = ['instruct', 'urge', 'assign', 'feedback']
 
@@ -395,6 +431,21 @@ const form = reactive({
 const canSend = computed(
   () => !isAISeat.value && (authStore.isCompanyAdmin || authStore.isDepartmentAdmin),
 )
+
+/**
+ * 员工在看同僚抽屉里「向助手询问」。
+ *
+ * 只把**白名单字段**（显示名 + 岗位 + 当前工作态）写进提问，
+ * 绝不带时间轴事件、正文或个人库名——那正是员工本来无权看到的东西。
+ */
+function askAssistantAboutPeer() {
+  const name = current.value?.user_name || t('officeCollaboration.drawer.peerFallbackName')
+  const title = current.value?.job_title || ''
+  const badge = current.value?.screen_badge || ''
+  const query = t('officeCollaboration.drawer.peerAskTemplate', { name, title, badge })
+  emit('update:visible', false)
+  assistant.open({ query })
+}
 
 /** 批量目标：过滤空值、主目标与重复 ID，避免重复下发。 */
 const batchIds = computed(() =>
@@ -503,6 +554,16 @@ function canCompleteDirective(d: SupervisorDirective): boolean {
 /** 拉取抽屉所需的全部数据（时间轴 + 该员工的往来指令）。 */
 async function loadAll() {
   if (!props.visible || !props.tenantId || !props.targetUserId) return
+  // 任务191/A102 复核返工（P1-2）：员工看同僚 → 只展示白名单摘要，
+  // 不请求时间轴与指令（后端对员工查他人时间轴/发令一律 403，
+  // 前端先收范围，避免制造 403 噪音）。
+  if (props.peerMode) {
+    timeline.value = null
+    directives.value = []
+    timelineLoading.value = false
+    directivesLoading.value = false
+    return
+  }
   // AI 工位没有人类时间轴/指令：改拉只读脱敏运行摘要（任务187/A98）。
   if (isAISeat.value) {
     timeline.value = null

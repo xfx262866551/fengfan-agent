@@ -311,7 +311,7 @@ import {
 import { provideChatReferencesDrawer } from '@/composables/useChatReferencesDrawer';
 import { provideChatAttachmentPreviewDrawer } from '@/composables/useChatAttachmentPreviewDrawer';
 import { useSessionActivityStore } from '@/stores/sessionActivity';
-import { useAssistantStore } from '@/stores/assistant';
+import { toPageContextPayload, useAssistantStore } from '@/stores/assistant';
 import { useAssistantPageContext } from '@/composables/useAssistantPageContext';
 import { respondToPageAction } from '@/utils/pageActionResponder';
 import { provideChatSandboxPanel } from '@/composables/useChatSandboxPanel';
@@ -526,6 +526,23 @@ watch(promptDock.prompts, prompts => { childTabs.attention.value = prompts.lengt
 
 // The answer the user asked the assistant about, until they leave the session.
 const assistant = useAssistantStore();
+
+/**
+ * 任务191/A102（P1-5）：独立主聊天页的页面上下文与访问级别。
+ *
+ * 来自统一助手栈：`pageContext` 是各页面 publish 后合并的结果
+ * （办公室会发布选中工位/分区的白名单元数据）。embeddedMode 下不生效
+ * （那时以宿主传入的 hostScope 为准）。
+ */
+const standalonePageContext = computed(() => {
+    if (props.embeddedMode) return null;
+    const context = assistant.pageContext;
+    return context ? toPageContextPayload(context) : null;
+});
+const standaloneAssistantAccess = computed(() => {
+    if (props.embeddedMode) return null;
+    return assistant.effectiveAccessLevel || null;
+});
 const askedMessage = ref({ sessionId: '', messageId: '' });
 useAssistantPageContext(() => {
     const asked = askedMessage.value;
@@ -1826,8 +1843,22 @@ const sendMsg = async (value, modelId = '', mentionedItems = [], imageFiles = []
         query: value,
         suggestion_attribution: suggestionAttribution || undefined,
         question_origin: options?.questionOrigin,
-        page_context: agentEnabled ? (hostScope?.pageContext || undefined) : undefined,
-        assistant_access: agentEnabled ? (hostScope?.assistantAccess || undefined) : undefined,
+        // 任务191/A102 复核返工（P1-5）：**独立主聊天页也要带页面上下文**。
+        //
+        // 原实现只在 embeddedMode 下取 hostScope 的 pageContext，独立运行时
+        // 永远是 undefined——于是主聊天页"不知道用户在哪个页面"，
+        // run_operation 没有抓手（R2.4 明确要求打通）。
+        //
+        // 现在：有 hostScope 用它的；否则用统一助手栈里合并好的
+        // `assistant.pageContext`（办公室等页面会发布选中对象白名单）。
+        // 后端只对 PrincipalWebUser 开放 run_operation，因此这里多带上下文
+        // 不构成新的越权面。
+        page_context: agentEnabled
+            ? (hostScope?.pageContext || standalonePageContext.value || undefined)
+            : undefined,
+        assistant_access: agentEnabled
+            ? (hostScope?.assistantAccess || standaloneAssistantAccess.value || undefined)
+            : undefined,
         method: 'POST',
         url: endpoint,
     });

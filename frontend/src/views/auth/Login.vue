@@ -649,8 +649,13 @@ const persistLoginResponse = async (response: any, skipRedirect = false) => {
   await nextTick()
   if (skipRedirect) return
   // 任务188/A99：IM 批示卡片/SSO 带来的站内回跳优先于默认落地页。
-  // 任务191/A102：默认落地改为数字办公室（保留 /onboarding/workspace 给无空间用户）。
-  const fallback = authStore.hasValidTenant ? '/platform/office' : '/onboarding/workspace'
+  // 任务191/A102 复核返工（P1-2）：**无空间用户也落办公室**。
+  //
+  // 决策 2 方案 A 明确要求"无部门新用户同样进入办公室壳层，场景中央展示
+  // 临时接待工位与入部入口"。原来把无空间用户送去 /onboarding/workspace，
+  // 那条引导页对"已有账号但没部门"的用户是死循环（它只处理建空间）。
+  // 引导页仍保留可达（直接访问），只是不再是登录默认落点。
+  const fallback = '/platform/office'
   const target = sanitizeInternalRedirect(postLoginRedirect.value)
   if (target) {
     sessionStorage.removeItem('weknora_pending_redirect')

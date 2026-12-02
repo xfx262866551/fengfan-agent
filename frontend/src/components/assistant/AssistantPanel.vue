@@ -651,10 +651,20 @@ async function exportSession(session: SessionHistoryItem, format: 'md' | 'json')
   }
 }
 
-async function loadHistory(reset = false) {
+/**
+ * 加载历史列表。
+ *
+ * 任务191/A102 复核返工（P1-1）两处修正：
+ *  1. **`keyword` 传给后端**（`getSessionsList` 的第五个参数），不再只过滤
+ *     本地已加载的 20 条——大历史下本地过滤会"搜不到明明存在的会话"；
+ *  2. **不再固定 kind='assistant'**：与控制台、/platform/chat 统一口径，
+ *     否则控制台展示的普通会话在面板里永远打不开（P1-1 的根因）。
+ */
+async function loadHistory(reset = false, keyword?: string) {
   if (historyLoading.value && !reset) return
   const generation = reset ? ++historyGeneration : historyGeneration
   const owner = conversationOwner.value
+  const activeKeyword = keyword !== undefined ? keyword : historyKeyword.value
   if (reset) {
     history.value = []
     historyPage.value = 0
@@ -663,11 +673,18 @@ async function loadHistory(reset = false) {
   historyLoading.value = true
   historyError.value = false
   try {
-    const res: any = await getSessionsList(historyPage.value + 1, 20, undefined, 'assistant')
+    const res: any = await getSessionsList(
+      historyPage.value + 1, 20, undefined, undefined, { keyword: activeKeyword },
+    )
     if (generation !== historyGeneration || owner !== conversationOwner.value) return
     if (!res?.success) throw new Error('session list failed')
-    const seen = new Set(history.value.map(session => session.id))
-    history.value.push(...(res.data as SessionSummary[]).filter(session => !seen.has(session.id)))
+    // 关键词变了的话，服务端结果与本地残留不是同一集合：reset 时才追加。
+    if (reset) {
+      history.value = (res.data as SessionSummary[]) ?? []
+    } else {
+      const seen = new Set(history.value.map(session => session.id))
+      history.value.push(...(res.data as SessionSummary[]).filter(session => !seen.has(session.id)))
+    }
     historyTotal.value = res.total
     historyPage.value++
   } catch {
@@ -681,6 +698,31 @@ function toggleHistory() {
   showHistory.value = !showHistory.value
   if (showHistory.value) void loadHistory(true)
 }
+
+// 任务191/A102 复核返工（P1-1）：外部（个人控制台的「全部会话历史」）可以
+// 请求直接切到历史列表。用递增计数而不是布尔，保证面板已经打开时再次请求
+// 仍然生效。
+watch(
+  () => assistant.takeHistoryRequest(),
+  (tick) => {
+    if (!tick) return
+    showHistory.value = true
+    void loadHistory(true)
+  },
+)
+
+// 搜索：**把 keyword 传给后端**（不再只过滤本地已加载的 20 条）。
+//
+// 防抖 300ms：输入每个字符都打一次服务端的代价与体验都不划算。
+// 搜索时页码归零并重载首页；清空关键词后回到未过滤列表。
+let searchTimer = 0
+watch(historyKeyword, (keyword) => {
+  window.clearTimeout(searchTimer)
+  searchTimer = window.setTimeout(() => {
+    if (!showHistory.value) return
+    void loadHistory(true, keyword)
+  }, 300)
+})
 
 function startNewConversation() {
   showHistory.value = false
@@ -731,10 +773,18 @@ async function validateSession(id: string) {
   try {
     const res: any = await getSession(id)
     if (owner !== conversationOwner.value || id !== assistant.sessionId) return
-    if (res?.data?.kind !== 'assistant') {
-      startNewConversation()
-      return
-    }
+    // 任务191/A102 复核返工（P1-1）：**不再按 kind 硬拒**。
+    //
+    // 原实现要求 `data.kind === 'assistant'`，否则调用 startNewConversation()
+    // ——结果是个人控制台用 getSessionsList() 不带 kind 拿到的普通会话
+    // （kind 为空串）点进来必然被重置成空白页，两处口径 100% 错配。
+    //
+    // 现在统一为「调用者有权读到的会话都能在统一助手里打开」：
+    //   - 会话归属与租户隔离由 `getSession` 服务端校验（越权走下面的
+    //     403/404 分支回到新会话，不会泄露内容）；
+    //   - 普通会话与助手会话共用同一套 Message 表，没有"只有 assistant
+    //     才能渲染"的真实约束。
+    // 于是个人控制台、右侧面板与 /platform/chat/:chatid 三处口径一致。
     readySessionId.value = id
   } catch (error: any) {
     if (owner !== conversationOwner.value || id !== assistant.sessionId) return

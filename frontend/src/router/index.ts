@@ -206,11 +206,16 @@ const router = createRouter({
           // 任务182/A93（design D7）：数字员工办公室。
           // **three 只存在于这条路由的异步 chunk 里**：路由组件本身 lazy，
           // 组件内部再 await import() 场景模块，主入口/登录/对话首屏零 3D 依赖。
-          // 角色收敛由侧栏菜单（普通员工无入口）+ 后端 RBAC 双重保证。
+          //
+          // 任务191/A102 复核返工（P1-2）：**允许无部门/无空间用户进入**。
+          // 这类用户正是决策 2 方案 A 要服务的对象（临时接待工位 + 入部申请
+          // + 底部助手）。`requiresTenant: false` 只放行**路由**，不放行数据：
+          // 组件按 `scope === 'unassigned'` 渲染隔离态，而后端 presence 接口
+          // 对这类调用只返回空组织数据。
           path: "office",
           name: "officeCollaboration",
           component: () => import("../views/platform/OfficeCollaborationView.vue"),
-          meta: { requiresInit: true, requiresAuth: true }
+          meta: { requiresInit: true, requiresAuth: true, requiresTenant: false }
         },
         {
           // 任务183/A94（R8.3）：普通员工的「我的协同与批示」精简视图。
@@ -429,9 +434,12 @@ router.beforeEach(async (to, from, next) => {
 
   // 如果访问的是登录页面或初始化页面，直接放行
   if (to.meta.requiresAuth === false || to.meta.requiresInit === false) {
-    // 如果已登录用户访问登录页面，重定向到知识库列表页面
+    // 已登录用户访问登录页：有空间去办公室（默认首页），无空间也去办公室
+    // ——任务191/A102 复核返工（P1-2）：无部门用户由办公室壳层承接
+    // 临时接待工位与助手，不再被强制送回 onboarding（那条引导页在
+    // "有账号但没部门"的场景下是死循环）。
     if (to.path === '/login' && authStore.isLoggedIn) {
-      next(authStore.hasValidTenant ? '/platform/knowledge-bases' : '/onboarding/workspace')
+      next('/platform/office')
       return
     }
     next()

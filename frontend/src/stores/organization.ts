@@ -44,6 +44,7 @@ import {
   requestRoleUpgrade as requestRoleUpgradeApi
 } from '@/api/organization'
 import { getCurrentLanguage } from '@/utils/request'
+import { useAuthStore } from '@/stores/auth'
 import { createVersionedRequestCoordinator } from './versionedRequest'
 import { shouldForceLocalizedRefetch } from './localizedResourceCache'
 import {
@@ -123,6 +124,14 @@ export const useOrganizationStore = defineStore('organization', () => {
   )
 
   async function fetchOrganizations(options?: { force?: boolean }) {
+    // 任务191/A102 复核返工（P1-2）：无空间用户不发组织列表请求。
+    // 组织（共享空间）是租户级概念，后端对无工作区会话返回 409
+    // TENANT_REQUIRED——那是正常状态，不该在办公室壳层里刷 409。
+    // 用户加入部门后，登录/切换空间会 invalidate 并重新拉取。
+    if (!useAuthStore().hasValidTenant) {
+      organizations.value = []
+      return
+    }
     return organizationsRequest.fetch(options?.force ?? false)
   }
 

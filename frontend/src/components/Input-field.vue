@@ -1201,7 +1201,10 @@ const loadChatModels = async (force = false) => {
     await chatResources.ensureChatModels(force);
     ensureModelSelection();
   } catch (error) {
-    console.error('Failed to load chat models:', error);
+    // 任务191/A102 复核返工（P1-2）：409 TENANT_REQUIRED（无空间的用户）
+    // 是正常状态，不当作故障打日志。
+    const status = (error as any)?.$httpStatus ?? (error as any)?.response?.status ?? (error as any)?.status
+    if (status !== 409) console.error('Failed to load chat models:', error);
     chatResources.invalidate('models');
   } finally {
     modelsLoading.value = false;

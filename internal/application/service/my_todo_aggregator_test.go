@@ -82,6 +82,18 @@ func todoCtx() context.Context {
 	})
 }
 
+// todoAdminCtx 是管理员调用者（任务190-P1 起"待我审批"只对管理员产生）。
+//
+// 为什么这些用例必须用管理员：`listDocuments` 现在先过 `HasPermission(Admin)`
+// ——普通员工能提交公文但没有审批权，把"我自己送审的稿"列成"待我审批"
+// 是纯粹的错误信息。要验证"公文来源被正确汇总"，调用者必须是真正有审批权
+// 的角色，否则测出来的只是那个角色门（另见 my_todo_documents_test.go 的矩阵）。
+func todoAdminCtx() context.Context {
+	return types.WithCaller(context.Background(), types.Caller{
+		TenantID: 11, UserID: "u-me", Role: types.TenantRoleAdmin,
+	})
+}
+
 func TestMyTodoAggregatorAggregatesFiveSources(t *testing.T) {
 	now := time.Now()
 	agg := NewMyTodoAggregator(
@@ -102,7 +114,7 @@ func TestMyTodoAggregatorAggregatesFiveSources(t *testing.T) {
 		}}}},
 	)
 
-	list, err := agg.List(todoCtx())
+	list, err := agg.List(todoAdminCtx())
 	require.NoError(t, err)
 	require.Len(t, list.Items, 5, "五路来源都必须被汇总")
 
@@ -165,7 +177,7 @@ func TestMyTodoAggregatorDegradesPerSource(t *testing.T) {
 		}}},
 		nil, nil, nil,
 	)
-	list, err := agg.List(todoCtx())
+	list, err := agg.List(todoAdminCtx())
 	require.NoError(t, err, "单路失败不得让整个聚合报错")
 	require.Len(t, list.Items, 1)
 	assert.Equal(t, MyTodoKindDocumentReview, list.Items[0].Kind)

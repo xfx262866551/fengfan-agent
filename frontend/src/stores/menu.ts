@@ -138,13 +138,17 @@ export const useMenuStore = defineStore('menuStore', () => {
       if (item.path === 'health' && !authStore.isCompanyAdmin) {
         return false
       }
-      // 任务183/A94（R8.3）：数字员工办公室是**团队管理视角**，只对
-      // 公司管理员与部门管理员开放。普通员工在这里必须看不到入口——
-      // 这既是产品口径（员工不该看到同事的实时态势），也避免点进去吃 403。
-      // 后端 `/office/presence` 对员工只返回本人，双保险。
-      if (item.path === 'office' && !authStore.isCompanyAdmin && !authStore.isDepartmentAdmin) {
-        return false
-      }
+      // 任务183/A94（R8.3）→ 任务191/A102 复核返工（P1-2）：
+      // 办公室已从"团队管理视角"升级为**全角色默认首页**，因此入口必须对
+      // 所有角色可见（含普通员工与无部门用户——后者进入后看到临时接待工位）。
+      // 原规则只放行公司/部门管理员，普通员工在左栏根本没有入口，与
+      // "全角色登录默认落办公室"直接矛盾。
+      //
+      // 数据侧仍按 scope 裁剪：员工只看到本部门同僚 + 共享 AI 工位的
+      // 白名单态势（A101 的 department_peer），无部门用户得到 unassigned 空态。
+      // 所以"放行入口"不等于"放出数据"。
+      //
+      // 这里刻意**不加判断**并留下这段说明：防止后来者以为是漏写又加回去。
       if (!deploymentCapabilities.isSupported(item.requiredCapability)) {
         return false
       }

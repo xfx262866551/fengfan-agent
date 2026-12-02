@@ -120,6 +120,8 @@ import { useAuthStore } from '@/stores/auth'
 import { useAssistantStore } from '@/stores/assistant'
 import { getMyTodos, type MyTodoItem } from '@/api/myTodos'
 import { getSessionsList, type SessionSummary } from '@/api/chat'
+// 任务191/A102 复核返工（P1-3）：用量必须来自真实接口。
+import { getMyBudgetStatus } from '@/api/budget-quota'
 import { toHistoryItems, topSessionHistory } from '@/utils/sessionHistory'
 import { consoleFeatureCards } from '@/config/officeConsoleCatalog'
 
@@ -135,8 +137,32 @@ const todos = ref<MyTodoItem[]>([])
 const todosLoading = ref(false)
 const sessions = ref<SessionSummary[]>([])
 const sessionsLoading = ref(false)
-/** 本人本会话已消耗 token（来自 auth store 的会话内估算；不显模型/配额）。 */
-const usageTokens = computed(() => Number((authStore as any).sessionTokensUsed ?? 0) || 0)
+/**
+ * 本人已消耗 token（任务191/A102 复核返工 P1-3）。
+ *
+ * 原实现读 `(authStore as any).sessionTokensUsed`——**这个字段不存在**，
+ * 永远是 undefined → 界面恒显 "我用了 0 tokens"，是假接线。
+ *
+ * 现在改接既有 `GET /tenants/:id/budget-quotas/my` 的 `personal_tokens`：
+ *   - 只取个人消耗一个数（决策 4：不显示模型名、配额上限、预算金额、百分比）；
+ *   - 无有效租户（unassigned）时不发请求，安全展示 0。
+ */
+const usageTokens = ref(0)
+
+async function loadUsage() {
+  if (!hasTenant.value) {
+    usageTokens.value = 0
+    return
+  }
+  try {
+    const res: any = await getMyBudgetStatus(authStore.effectiveTenantId as number)
+    // 只读 personal_tokens；接口里同时有配额/预算等字段，这里**刻意不绑定**。
+    usageTokens.value = Number(res?.data?.personal_tokens ?? 0) || 0
+  } catch {
+    // 未配预算或接口不可用：展示 0 而不是报错（用量是辅助信息）。
+    usageTokens.value = 0
+  }
+}
 
 /** 置顶优先的前 4 条（spec 明确要求 4 条）。 */
 const recentSessions = computed(() => topSessionHistory(toHistoryItems(sessions.value), 4))
@@ -160,7 +186,24 @@ const featureCards = computed(() =>
   })),
 )
 
+/**
+ * 是否有可用租户：无部门/无空间用户（`unassigned`）没有有效 tenantId。
+ *
+ * 任务191/A102 复核返工（P1-2）：这类用户也允许进办公室并打开控制台，
+ * 但**必须跳过所有租户级 API**——否则每次打开控制台都会打一个必然
+ * 400/403 的请求，控制台里留下一串噪音。
+ */
+const hasTenant = computed(() => {
+  const id = authStore.effectiveTenantId
+  return typeof id === 'number' && id > 0
+})
+
 async function loadTodos() {
+  // 无租户：待办本身是租户级概念，直接呈现空态，不发请求。
+  if (!hasTenant.value) {
+    todos.value = []
+    return
+  }
   todosLoading.value = true
   try {
     const list = await getMyTodos()
@@ -170,7 +213,20 @@ async function loadTodos() {
   }
 }
 
+/**
+ * 拉取「我的最近对话」。
+ *
+ * 任务191/A102 复核返工（P1-1）：这里**不再限定 kind**。
+ * 原实现与 AssistantPanel 的 `kind === 'assistant'` 硬拒形成 100% 错配——
+ * 控制台显示的是普通会话，点进去必然被重置成空白页。
+ * 现在两侧统一为「不筛 kind，按调用者可见范围取最近会话」，
+ * 点击后由统一助手用 `getSession` 校验归属并加载历史消息。
+ */
 async function loadSessions() {
+  if (!hasTenant.value) {
+    sessions.value = []
+    return
+  }
   sessionsLoading.value = true
   try {
     const res: any = await getSessionsList(1, 20)
@@ -216,9 +272,16 @@ function newConversation() {
   assistant.open()
 }
 
+/**
+ * 「全部会话历史」：打开**统一助手**的历史列表视图（任务191-P1-1）。
+ *
+ * 原来跳 `/platform/creatChat`（旧主聊天页）——那是个独立路由，进去后与
+ * 右侧面板是两份互不相干的历史视图，与管理面"唯一会话体系"的设计相悖。
+ * 现在改为：打开助手面板 + 打开它的历史视图（同一个 store，同一份列表）。
+ */
 function openAllHistory() {
   emit('update:visible', false)
-  router.push('/platform/creatChat')
+  assistant.openHistory()
 }
 
 function openFeature(path: string) {
@@ -233,7 +296,7 @@ watch(
     if (!visible) return
     void loadTodos()
     void loadSessions()
-    if (!usageTokens.value) void authStore.refreshFromAuthMe?.()
+    void loadUsage()
   },
 )
 
@@ -241,6 +304,7 @@ onMounted(() => {
   if (props.visible) {
     void loadTodos()
     void loadSessions()
+    void loadUsage()
   }
 })
 </script>

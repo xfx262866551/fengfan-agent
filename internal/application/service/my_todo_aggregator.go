@@ -275,18 +275,38 @@ func isDirectiveOpen(status types.DirectiveStatus) bool {
 }
 
 // listDocuments：「待我审批的文档工作流」。
+//
+// 三重收口（任务190/A101 复核返工 190-P1）：
+//
+//  1. **只有管理员才有"待我审批"这件事**。普通员工能提交公文，但没有审批权——
+//     原来无条件查询会把"我自己送审的稿"当成"待我审批"，是纯粹的错误信息；
+//  2. **scopeAll = true**：公司根租户的 Owner/Admin 要能聚合本公司下属部门
+//     子租户的待审稿（与 `DocumentWorkflowService.Review` 的
+//     `reviewScopes` 口径一致）。传 false 只能看到调用者自己租户，
+//     总公司管理员会漏掉所有部门稿件；
+//  3. **过滤掉自己写的稿**：`Review` 里明确"作者不能批准自己的稿子"，
+//     把自审稿放进待办等于给出一个点进去必然 403 的入口。
 func (a *MyTodoAggregator) listDocuments(ctx context.Context) ([]*MyTodo, error) {
 	if a.documents == nil {
 		return nil, nil
 	}
 	caller := types.CallerFromContext(ctx)
-	rows, err := a.documents.ListForScope(ctx, caller.TenantID, false, myTodoPerSourceLimit)
+	// 职责分离：无审批权者（普通员工/贡献者/viewer）不产生"待我审批"。
+	if !caller.Role.HasPermission(types.TenantRoleAdmin) &&
+		!types.IsSystemAdminFromContext(ctx) {
+		return nil, nil
+	}
+	rows, err := a.documents.ListForScope(ctx, caller.TenantID, true, myTodoPerSourceLimit)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]*MyTodo, 0, len(rows))
 	for _, row := range rows {
 		if row == nil || row.Status != types.DocWorkflowInReview {
+			continue
+		}
+		// 自己的稿子自己批不了（Review 会 403），不进待办。
+		if row.OwnerUserID != "" && row.OwnerUserID == caller.UserID {
 			continue
 		}
 		out = append(out, &MyTodo{

@@ -2,6 +2,7 @@ import { ref, watch, onMounted, onBeforeUnmount, computed } from 'vue'
 import { knowledgeSemanticSearch } from '@/api/knowledge-base'
 import { searchMessages, type MessageSearchGroupItem } from '@/api/chat-history'
 import { useOrganizationStore } from '@/stores/organization'
+import { useAuthStore } from '@/stores/auth'
 import { useChatResourcesStore } from '@/stores/chatResources'
 import { useMenuStore } from '@/stores/menu'
 
@@ -100,9 +101,21 @@ export function useCmdkSearch(options: {
 
   const orgStore = useOrganizationStore()
   const menuStore = useMenuStore()
+  // 任务191/A102 复核返工（P1-2）：无空间用户（新注册未入部门）也会进办公室，
+  // 但知识库/智能体列表是**租户级**接口，后端对其返回 409 TENANT_REQUIRED。
+  // 这不是错误，是"还没有工作区"的正常状态——预加载直接跳过，
+  // 免得在空壳页面上刷一串 409 + console.error。
+  const authStore = useAuthStore()
+  const hasTenant = () => authStore.hasValidTenant
 
   const ensureKbs = async (): Promise<boolean> => {
     if (kbsLoaded.value) return true
+    if (!hasTenant()) {
+      // 无空间：视为"空列表已加载"，不发起请求、不打错误日志。
+      knowledgeBases.value = []
+      kbsLoaded.value = true
+      return true
+    }
     if (kbsLoadingPromise) return kbsLoadingPromise
     kbsLoadingPromise = (async () => {
       try {
@@ -156,6 +169,11 @@ export function useCmdkSearch(options: {
   const ensureAgents = async (): Promise<void> => {
     if (options.agentsEnabled?.() === false) return
     if (agentsLoaded.value) return
+    if (!hasTenant()) {
+      agents.value = []
+      agentsLoaded.value = true
+      return
+    }
     if (agentsLoadingPromise) return agentsLoadingPromise
     agentsLoadingPromise = (async () => {
       try {

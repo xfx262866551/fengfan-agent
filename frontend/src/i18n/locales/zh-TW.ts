@@ -10542,6 +10542,35 @@ export default {
       wecom: '企業微信',
     },
   },
+  officeActions: {
+    groupTitle: '業務動作',
+    items: {
+      sendDirective: {
+        label: '向同仁下批示',
+        prompt: '幫我向部門同仁下一條批示：',
+      },
+      teamStatus: {
+        label: '檢視團隊態勢',
+        prompt: '總結一下我們部門目前的工作態勢',
+      },
+      submitDocument: {
+        label: '起草並提交公文',
+        prompt: '幫我起草一份公文並送審：',
+      },
+      reviewDocument: {
+        label: '審批待審公文',
+        prompt: '列出待我審批的公文，並幫我逐條看要點',
+      },
+      approveAutomation: {
+        label: '授權自動化執行',
+        prompt: '列出等我授權的自動化執行',
+      },
+      opsOverview: {
+        label: '看營運統計',
+        prompt: '看一下本週的營運統計概況',
+      },
+    },
+  },
   officeShell: {
     chat: {
       placeholder: '問助手任何事，Enter 送出',
@@ -10668,6 +10697,8 @@ export default {
       scopeCompany: '全公司',
       scopeDepartment: '本部門',
       scopeSelf: '僅本人',
+      scopeDepartmentPeer: '本部門同仁',
+      scopeUnassigned: '待分配部門',
       deptPlaceholder: '選擇部門',
       allDepartments: '全公司',
       pageLabel: '第 {n} 組',
@@ -10782,6 +10813,11 @@ export default {
       counterImages: '出圖',
       counterApprovals: '審批',
       directiveTitle: '上級互動與追溯',
+      peerNotice: '你正在檢視本部門同仁的公開狀態',
+      peerHint: '為保護隱私，一般成員不能檢視同事的推進時間軸，也不能向真人同事下達指令。',
+      peerAskAssistant: '向助理詢問',
+      peerAskTemplate: '同事 {name}（{title}）目前狀態是「{badge}」，我該如何配合他/她的工作？',
+      peerFallbackName: '這位同事',
       directiveType: '指令類型',
       directiveTitleLabel: '標題',
       directiveTitlePlaceholder: '一句話說明要對方做什麼',

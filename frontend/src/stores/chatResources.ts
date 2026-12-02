@@ -7,6 +7,7 @@ import { listModels, type ModelConfig } from '@/api/model'
 import { listWebSearchProviders, type WebSearchProviderEntity } from '@/api/web-search-provider'
 import { isNamedSandboxBackend, listSandboxConfigs, type SandboxConfigRecord } from '@/api/system'
 import { useOrganizationStore } from '@/stores/organization'
+import { useAuthStore } from '@/stores/auth'
 import { getCurrentLanguage } from '@/utils/request'
 import {
   evaluateKbReadiness,
@@ -193,7 +194,24 @@ export const useChatResourcesStore = defineStore('chatResources', () => {
   // 共享列表失败时保留上一次快照，由页面自己决定要不要单独强刷。
   const swallow = (p: Promise<unknown>) => p.catch(() => undefined)
 
+  /**
+   * 任务191/A102 复核返工（P1-2）：无空间用户不发租户级预加载。
+   *
+   * 新注册未加入部门的用户现在也能进办公室壳层（决策 2 方案 A），
+   * 但知识库/智能体/模型都是租户级资源，后端对其返回
+   * **409 TENANT_REQUIRED**。那是"还没有工作区"的正常状态，
+   * 不该在空壳页面上刷一串 409 网络错误。
+   *
+   * 这里集中兜住四条 ensure*：无空间时直接把列表置空并返回，
+   * 页面照常渲染隔离态，用户加入部门后下一次 invalidate 会重新拉。
+   */
+  const hasTenant = () => useAuthStore().hasValidTenant
+
   async function ensureKnowledgeBases(force = false): Promise<void> {
+    if (!hasTenant()) {
+      knowledgeBasesResource.markLoaded()
+      return
+    }
     const orgStore = useOrganizationStore()
     await Promise.all([
       knowledgeBasesResource.ensure(force),
@@ -227,6 +245,10 @@ export const useChatResourcesStore = defineStore('chatResources', () => {
   }
 
   async function ensureAgents(force = false): Promise<void> {
+    if (!hasTenant()) {
+      agentsResource.markLoaded()
+      return
+    }
     const orgStore = useOrganizationStore()
     const locale = getCurrentLanguage()
     // 飞行中的请求是用另一种语言发起的：不能复用它，排在它后面再发一次。
@@ -240,6 +262,11 @@ export const useChatResourcesStore = defineStore('chatResources', () => {
   }
 
   async function ensureModels(force = false): Promise<void> {
+    // 无空间用户：模型列表是租户级资源，不发请求（见 hasTenant 注释）。
+    if (!hasTenant()) {
+      modelsResource.markLoaded()
+      return
+    }
     return modelsResource.ensure(force)
   }
 
@@ -255,6 +282,10 @@ export const useChatResourcesStore = defineStore('chatResources', () => {
   }
 
   async function ensureWebSearchProviders(force = false): Promise<void> {
+    if (!hasTenant()) {
+      webSearchProvidersResource.markLoaded()
+      return
+    }
     return webSearchProvidersResource.ensure(force)
   }
 
@@ -263,6 +294,10 @@ export const useChatResourcesStore = defineStore('chatResources', () => {
    * 不进 prefetchChatInput：只有编辑智能体时才需要，对话输入栏用不到。
    */
   async function ensureSandboxConfigs(force = false): Promise<void> {
+    if (!hasTenant()) {
+      sandboxConfigsResource.markLoaded()
+      return
+    }
     return sandboxConfigsResource.ensure(force)
   }
 

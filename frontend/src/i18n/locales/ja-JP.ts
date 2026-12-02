@@ -10547,6 +10547,35 @@ export default {
       wecom: 'WeCom',
     },
   },
+  officeActions: {
+    groupTitle: '業務アクション',
+    items: {
+      sendDirective: {
+        label: '同僚に指示を出す',
+        prompt: '部門の同僚への指示案を作成してください：',
+      },
+      teamStatus: {
+        label: 'チームの状況を見る',
+        prompt: '私たちの部門の現在の作業状況を要約してください',
+      },
+      submitDocument: {
+        label: '公文を作成して提出',
+        prompt: '公文を作成して承認フローに出してください：',
+      },
+      reviewDocument: {
+        label: '承認待ちの公文を審査',
+        prompt: '承認待ちの公文を一覧し、要点を順に説明してください',
+      },
+      approveAutomation: {
+        label: '自動化の実行を承認',
+        prompt: '承認待ちの自動化実行を一覧してください',
+      },
+      opsOverview: {
+        label: '運用統計を見る',
+        prompt: '今週の運用統計の概要を見せてください',
+      },
+    },
+  },
   officeShell: {
     chat: {
       placeholder: 'アシスタントに何でも質問（Enter で送信）',
@@ -10673,6 +10702,8 @@ export default {
       scopeCompany: '全社',
       scopeDepartment: 'この部門',
       scopeSelf: '本人のみ',
+      scopeDepartmentPeer: '所属部門の同僚',
+      scopeUnassigned: '部門未割当',
       deptPlaceholder: '部門を選択',
       allDepartments: '全社',
       pageLabel: 'グループ {n}',
@@ -10787,6 +10818,11 @@ export default {
       counterImages: '画像生成',
       counterApprovals: '承認',
       directiveTitle: '上司とのやり取りと履歴',
+      peerNotice: '所属部門の同僚の公開ステータスを表示しています',
+      peerHint: 'プライバシー保護のため、一般メンバーは同僚の進捗タイムラインを閲覧できず、実在の同僚への指示も送信できません。',
+      peerAskAssistant: 'アシスタントに質問',
+      peerAskTemplate: '同僚の {name}（{title}）は現在「{badge}」です。どう連携すればよいですか？',
+      peerFallbackName: 'この同僚',
       directiveType: '指示の種類',
       directiveTitleLabel: '件名',
       directiveTitlePlaceholder: '相手に何をしてほしいかを一文で',

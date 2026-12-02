@@ -589,7 +589,11 @@ test('history loads, paginates, highlights and switches the current session', as
     f.assistant.setSession('history-0')
     await flush()
     await f.click('assistant.history')
-    assert.deepEqual(f.listCalls[0], [1, 20, undefined, 'assistant'])
+    // 任务191/A102 复核返工（P1-1）：不再固定 kind，并新增 keyword 选项
+    // （搜索走服务端，本地只做兜底过滤）。
+    // 用 JSON 比较：参数对象创建在 vm 里，跨 realm 的 deepEqual 会失败。
+    assert.deepEqual(JSON.parse(JSON.stringify(f.listCalls[0])),
+      [1, 20, null, null, { keyword: '' }])
     assert.equal(f.mounted.length, 1, 'history keeps the current transcript mounted')
     assert.equal(f.findAll(n => n.props.class?.includes('is-current')).length, 1)
     assert.equal(f.findAll(n => n.text === 'assistant.untitledConversation').length, 0,
@@ -597,7 +601,8 @@ test('history loads, paginates, highlights and switches the current session', as
     const loadMore = f.findAll(n => n.tag === 'button' && n.props.onClick && n.props.variant === 'text')[0]
     loadMore.props.onClick()
     await flush()
-    assert.deepEqual(f.listCalls[1], [2, 20, undefined, 'assistant'])
+    assert.deepEqual(JSON.parse(JSON.stringify(f.listCalls[1])),
+      [2, 20, null, null, { keyword: '' }])
     const rows = f.findAll(n => n.props.class === 'assistant-history__select')
     assert.equal(rows.length, 21)
     // 任务191/A102：历史现在按「置顶 → 日期桶 → 时间倒序」排序，不再按加载
@@ -647,16 +652,20 @@ for (const status of [403, 404, 500]) {
   })
 }
 
-test('stored ordinary session is rejected instead of mounting it as assistant history', async () => {
+// 任务191/A102 复核返工（P1-1）：原用例断言"普通会话被拒"，正是本次要修的
+// 错配——个人控制台展示的就是普通会话（kind 为空串），挡住它们等于控制台
+// 点进去永远空白。现在改为：普通会话**必须被挂载**，归属隔离仍由服务端
+// getSession 保证（下面的越权用例覆盖 403/404 分支）。
+test('stored ordinary session mounts in the unified assistant', async () => {
   const f = await fixture(undefined, undefined, {
     getSession: async () => ({ success: true, data: { id: 'workspace-b-session', kind: '' } }),
   })
   try {
     f.auth.effectiveTenantId = 2
     await flush()
-    assert.equal(f.assistant.sessionId, '')
-    assert.equal(f.sessionStorage.getItem('weknora:assistant-session:user-a:2'), null)
-    assert.equal(f.mounted.length, 0)
+    assert.equal(f.assistant.sessionId, 'workspace-b-session',
+      '普通会话必须能在助手内打开（否则控制台点击无效）')
+    assert.equal(f.mounted.length, 1, '必须挂载该会话的消息视图')
   } finally { f.close() }
 })
 

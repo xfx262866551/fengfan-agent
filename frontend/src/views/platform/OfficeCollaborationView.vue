@@ -42,6 +42,7 @@
       :scope-name="scopeName"
       :departments="departments"
       :show-dept-switcher="authStore.isCompanyAdmin"
+      :show-view-switcher="showViewSwitcher"
       :show-campus-nav="showCampusNav"
       :floors="campusFloors"
       :rooms="campusRooms"
@@ -89,6 +90,7 @@
       :tenant-id="tenantId"
       :target-user-id="drawerUserId"
       :batch-user-ids="batchMode ? selectedIds : []"
+      :peer-mode="peerMode"
       @directive-sent="onDirectiveSent"
       @open-ledger="openLedger"
     />
@@ -129,8 +131,11 @@
     </t-button>
     <PersonalConsoleOverlay v-model:visible="consoleVisible" />
 
-    <!-- 任务191/A102（决策 5）：底部常驻对话栏（与右侧面板共用同一会话 Store）。 -->
-    <OfficeBottomChatBar v-if="!isUnassigned" class="office-view__chatbar" />
+    <!-- 任务191/A102（决策 5）：底部常驻对话栏（与右侧面板共用同一会话 Store）。
+         复核返工（P1-2）：**无部门态也保留**——决策 2 方案 A 明确要求
+         临时接待工位旁仍有底部助手（助手会按 8-42 拒绝企业业务操作，
+         但"怎么加入部门"这类问题要能答）。 -->
+    <OfficeBottomChatBar class="office-view__chatbar" />
   </div>
 </template>
 
@@ -178,6 +183,8 @@ import {
   type OfficeLogoBitmap,
 } from '@/components/office3d/officeBrandModel'
 import type { SupervisorDirective } from '@/api/officeCollaboration'
+// 任务191/A102 复核返工（P1-5）：把办公室的"当前视图/选中对象"发布给助手。
+import { useAssistantPageContext } from '@/composables/useAssistantPageContext'
 
 // 任务182/A93 / 186/A97：数字员工办公室主视图。
 //
@@ -278,7 +285,26 @@ const canOverview = computed(() => authStore.isCompanyAdmin && showCampusNav.val
  * 后端在任务 190 起返回 `scope: "unassigned"`；此时页面里没有任何同事，
  * 需要渲染「临时接待工位」而不是让人对着一张空场景发呆。
  */
-const isUnassigned = computed(() => store.scope === 'unassigned')
+const isUnassigned = computed(
+  () =>
+    // 任务191/A102 复核返工（P1-2）：两种"无部门"都要算隔离态：
+    //  1. `store.scope === 'unassigned'`——有租户但部门被停用/无归属，
+    //     后端返回隔离态；
+    //  2. **完全没有租户**（新注册未加入任何空间，`effectiveTenantId` 为 0）
+    //     ——此时 `store.load()` 直接 early-return，scope 停在默认的 'self'，
+    //     若不在这里补一刀，页面就会渲染一个"什么都没有但不是隔离态"的空壳。
+    store.scope === 'unassigned' || !tenantId.value,
+)
+
+/**
+ * 任务191/A102 复核返工（P1-2）：员工视角的同僚白名单模式。
+ *
+ * `department_peer` 是普通员工的可见范围档位（A101 新增）。该档位下：
+ *   - 能看到本部门同僚与共享 AI 工位的白名单态；
+ *   - 但**不能**查他人推进时间轴、不能对真人发令（后端 403）。
+ * 抽屉据此走 peerMode：只展示摘要 + 「向助手询问」，不发那两条请求。
+ */
+const peerMode = computed(() => store.scope === 'department_peer')
 
 const campusFloors = computed(() => buildCampusFloors(zones.value))
 
@@ -355,21 +381,101 @@ const visibleMembers = computed(() => {
 })
 
 /** 生效的渲染模式：3d 但已降级时走 2d。 */
+/**
+ * 任务191/A102 复核返工（P1-4）：`<768px` 强制列表视图。
+ *
+ * spec R2.2 明确要求"`<768px` 自动切换列表 + 对话"——移动端不跑 3D/2D。
+ * 这不仅是排版问题：3D 场景要下载 three + 建 WebGL 上下文，在手机上
+ * 既慢又容易崩；列表 + 底部对话才是可用的形态。
+ *
+ * 用 matchMedia 而不是 resize 事件：它只在跨越断点时触发一次，且
+ * 支持 `.addEventListener('change')`；同时保留 `matches` 的初值，
+ * 首帧就是正确的视图（不会先闪一下 3D）。
+ */
+const MOBILE_QUERY = '(max-width: 767px)'
+const isMobileViewport = ref(
+  typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia(MOBILE_QUERY).matches
+    : false,
+)
+let mobileQuery: MediaQueryList | null = null
+function onMobileViewportChange(event: MediaQueryListEvent) {
+  isMobileViewport.value = event.matches
+}
+
+/**
+ * 实际渲染模式。
+ *
+ * 移动端**恒为 list**，优先于用户的 viewMode 选择与 degraded 降级判断——
+ * 否则用户在桌面上选了 3D、切到手机窗口后仍会尝试初始化 WebGL。
+ */
 const effectiveMode = computed<'3d' | '2d' | 'list'>(() => {
+  if (isMobileViewport.value) return 'list'
   if (viewMode.value !== '3d') return viewMode.value
   return degraded.value ? '2d' : '3d'
 })
 
+/** 移动端隐藏 3D/2D 切换胶囊（此时切了也没用）。 */
+const showViewSwitcher = computed(() => !isMobileViewport.value)
+
+/**
+ * HUD 左上角的范围标签（任务190-P2 返工）。
+ *
+ * 任务 190 新增了两档 scope，但这里的映射没跟上，导致两种用户看到空白标签：
+ *   - `department_peer`（普通员工）：应当显示**本部门名**；
+ *   - `unassigned`（无部门/停用部门）：应当明确显示「待分配部门」，
+ *     而不是空串——空标签会被误读成"加载失败"。
+ *
+ * 部门名的取法：`departments` 只在公司视图下有值（员工拿不到下属部门列表），
+ * 因此再回退到 `store.snapshot` 里自带的 dept 名，最后才落到 i18n 兜底文案。
+ */
 const scopeName = computed(() => {
   const scope = store.scope
   if (scope === 'company') return t('officeCollaboration.hud.scopeCompany')
-  if (scope === 'department') {
-    return departments.value.find((d) => d.tenant_id === store.snapshot?.scope_tenant_id)?.name
-      || t('officeCollaboration.hud.scopeDepartment')
+  if (scope === 'department' || scope === 'department_peer') {
+    const scopeTenant = store.snapshot?.scope_tenant_id
+    const fromList = departments.value.find((d) => d.tenant_id === scopeTenant)?.name
+    if (fromList) return fromList
+    // 员工视图没有 departments 列表：从自己的成员行里取部门名。
+    const own = store.snapshot?.items?.find((m) => m.user_id === authStore.user?.id)
+    if (own?.dept_name) return own.dept_name
+    return scope === 'department_peer'
+      ? t('officeCollaboration.hud.scopeDepartmentPeer')
+      : t('officeCollaboration.hud.scopeDepartment')
   }
+  if (scope === 'unassigned') return t('officeCollaboration.hud.scopeUnassigned')
   if (scope === 'self') return t('officeCollaboration.hud.scopeSelf')
   return ''
 })
+
+/**
+ * 任务191/A102 复核返工（P1-5）：向统一助手发布办公室上下文。
+ *
+ * 只发布**白名单元数据**：视图模式、所在分区、当前聚焦部门与选中工位的
+ * 名称/ID/类型。**物理不含**任何 prompt、回答正文、个人库名或文件路径
+ * ——助手只需要知道"用户在哪儿、看着谁"，不需要也不允许拿到正文。
+ *
+ * 选中对象的取法：优先抽屉/控制台正在看的那个员工；否则回退到 3D 场景
+ * 当前聚焦的成员（点击工位时两者一致）。
+ */
+const assistantPageContext = computed(() => {
+  const focusedUserId = drawerVisible.value ? drawerUserId.value : ''
+  const focusedItem = focusedUserId
+    ? store.snapshot?.items?.find((item) => item.user_id === focusedUserId)
+    : undefined
+  return {
+    page: 'office_collaboration' as const,
+    section: effectiveMode.value,
+    officeViewMode: effectiveMode.value,
+    officeCampusView: campusViewState.value === 'overview' ? ('overview' as const) : ('department' as const),
+    officeDeptTenantId: store.snapshot?.scope_tenant_id ?? 0,
+    officeDeptName: scopeName.value,
+    officeSeatUserId: focusedItem?.user_id ?? '',
+    officeSeatName: focusedItem?.user_name ?? '',
+    officeSeatKind: focusedItem?.seat_kind ?? 'human',
+  }
+})
+useAssistantPageContext(() => assistantPageContext.value)
 
 /** 批量发令只对本部门多选开放（跨部门批量后端 403，前端先收范围）。 */
 const canBatch = computed(() => authStore.isCompanyAdmin || authStore.isDepartmentAdmin)
@@ -604,7 +710,18 @@ const layoutSignature = computed(() =>
 )
 
 function onPickMember(userId: string) {
-  // 任务183/A94：任何入口（3D 拾取 / 2D 卡片 / 列表行）都打开同一抽屉，
+  // 任务191/A102 复核返工（P1-2）：**点自己的工位 → 展开个人控制台**。
+  //
+  // 这是决策 2 明确要求的交互（"点击本人工位/头像展开浮层式个人控制台"）。
+  // 原来的实现无论点谁都打开员工协同抽屉——点自己时那个抽屉没有意义
+  // （没有"给自己发指令"这种事）。
+  //
+  // 显式按钮仍保留（键盘/移动端可达性），这里只是补上工位点击这条路径。
+  if (userId && userId === authStore.user?.id) {
+    consoleVisible.value = true
+    return
+  }
+  // 任务183/A94：其他入口（3D 拾取 / 2D 卡片 / 列表行）都打开同一抽屉，
   // 并在 3D 模式下把镜头平滑移到该工位（参考图里"点谁就看谁"）。
   drawerUserId.value = userId
   drawerVisible.value = true
@@ -821,12 +938,19 @@ watch(drawerVisible, (visible) => {
 })
 
 onMounted(async () => {
+  // 任务191/A102 复核返工（P1-4）：监听断点跨越。
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    mobileQuery = window.matchMedia(MOBILE_QUERY)
+    mobileQuery.addEventListener('change', onMobileViewportChange)
+  }
   await reload()
   // 部门管理员/员工没有全公司分区数据，直接落在本部门 L2。
   if (!canOverview.value) campusViewState.value = 'department'
   store.startStream(tenantId.value, deptTenantId.value)
   // 任务187/A98：Logo 必须先于场景挂载解析好，否则首帧会落到兜底帆标。
   await refreshLogoBitmap()
+  // 移动端**不初始化 3D**（effectiveMode 此时恒为 'list'）：
+  // 既省掉 three 的下载，也避免在手机上创建 WebGL 上下文。
   if (effectiveMode.value === '3d') {
     await nextTick()
     await mountScene()
@@ -835,6 +959,10 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  if (mobileQuery) {
+    mobileQuery.removeEventListener('change', onMobileViewportChange)
+    mobileQuery = null
+  }
   store.stopStream()
   unmountScene()
   // 任务186/187 复核返工 P1-4：位图由本组件持有，卸载时必须释放

@@ -521,3 +521,113 @@ type testListSessionsIMChannelSession struct {
 }
 
 func (testListSessionsIMChannelSession) TableName() string { return "im_channel_sessions" }
+
+// ---------------------------------------------------------------------------
+// 任务191/A102 复核返工（P1-1）：会话置顶 / 重命名 / 删除的越权负对照。
+// ---------------------------------------------------------------------------
+
+// newSessionWriteScopeHarness 建一个双用户、双会话的库。
+func newSessionWriteScopeHarness(t *testing.T) (*sessionService, *types.Session, *types.Session) {
+	t.Helper()
+	svc, db := newTestSessionService(t)
+	mine := &types.Session{TenantID: 1, UserID: "alice", Title: "alice 的会话"}
+	theirs := &types.Session{TenantID: 1, UserID: "bob", Title: "bob 的会话"}
+	require.NoError(t, db.Create(mine).Error)
+	require.NoError(t, db.Create(theirs).Error)
+	return svc, mine, theirs
+}
+
+// TestSessionPinCannotTouchOtherUsersSession：置顶他人会话必须 0 行（→ 404），
+// 且不改变对方的置顶状态。
+func TestSessionPinCannotTouchOtherUsersSession(t *testing.T) {
+	svc, _, theirs := newSessionWriteScopeHarness(t)
+	alice := testSessionScopeContext(1, "alice")
+
+	rows, err := svc.SetSessionPinned(alice, theirs.ID, true)
+	require.NoError(t, err)
+	require.Zero(t, rows, "越权置顶必须 0 行影响（handler 据此返回 404）")
+
+	// 负对照：对方没有被置顶。
+	reloaded, err := svc.GetSession(testSessionScopeContext(1, "bob"), theirs.ID)
+	require.NoError(t, err)
+	require.False(t, reloaded.IsPinned, "他人不得改动我的置顶状态")
+}
+
+// TestSessionPinOwnSessionWorks：本人置顶的完整正对照。
+func TestSessionPinOwnSessionWorks(t *testing.T) {
+	svc, mine, _ := newSessionWriteScopeHarness(t)
+	alice := testSessionScopeContext(1, "alice")
+
+	rows, err := svc.SetSessionPinned(alice, mine.ID, true)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, rows, "置顶自己的会话必须生效")
+
+	reloaded, err := svc.GetSession(alice, mine.ID)
+	require.NoError(t, err)
+	require.True(t, reloaded.IsPinned)
+
+	// 取消置顶同样只作用于本人。
+	rows, err = svc.SetSessionPinned(alice, mine.ID, false)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, rows)
+	reloaded, err = svc.GetSession(alice, mine.ID)
+	require.NoError(t, err)
+	require.False(t, reloaded.IsPinned)
+}
+
+// TestSessionRenameCannotTouchOtherUsersSession：重命名他人会话必须失败，
+// 且不改变对方标题。
+func TestSessionRenameCannotTouchOtherUsersSession(t *testing.T) {
+	svc, _, theirs := newSessionWriteScopeHarness(t)
+	alice := testSessionScopeContext(1, "alice")
+
+	theirs.Title = "被越权改掉的标题"
+	err := svc.UpdateSession(alice, theirs)
+	// 服务层要么直接报"会话不存在"，要么 0 行更新（两种情况都不改变数据）。
+	_ = err
+
+	reloaded, getErr := svc.GetSession(testSessionScopeContext(1, "bob"), theirs.ID)
+	require.NoError(t, getErr)
+	require.NotEqual(t, "被越权改掉的标题", reloaded.Title,
+		"他人不得改动我的会话标题")
+	require.Equal(t, "bob 的会话", reloaded.Title)
+}
+
+// TestSessionRenameOwnSessionWorks：本人重命名生效（正对照）。
+func TestSessionRenameOwnSessionWorks(t *testing.T) {
+	svc, mine, _ := newSessionWriteScopeHarness(t)
+	alice := testSessionScopeContext(1, "alice")
+
+	mine.Title = "我的新标题"
+	require.NoError(t, svc.UpdateSession(alice, mine))
+
+	reloaded, err := svc.GetSession(alice, mine.ID)
+	require.NoError(t, err)
+	require.Equal(t, "我的新标题", reloaded.Title)
+}
+
+// TestSessionDeleteCannotTouchOtherUsersSession：删除他人会话必须删不动。
+func TestSessionDeleteCannotTouchOtherUsersSession(t *testing.T) {
+	svc, _, theirs := newSessionWriteScopeHarness(t)
+	alice := testSessionScopeContext(1, "alice")
+
+	// 删除本身只返回 error；越权时应当报"会话不存在"。
+	err := svc.DeleteSession(alice, theirs.ID)
+	require.Error(t, err, "越权删除必须报错，而不是静默成功")
+
+	// 对方会话仍在。
+	reloaded, getErr := svc.GetSession(testSessionScopeContext(1, "bob"), theirs.ID)
+	require.NoError(t, getErr)
+	require.NotNil(t, reloaded)
+}
+
+// TestSessionExportReadsAreOwnerScoped：导出走的是 `GetSession` + 消息列表，
+// 因此只要会话读被 owner-scope 挡住，导出天然越权不了。这里锁住读侧。
+func TestSessionExportReadsAreOwnerScoped(t *testing.T) {
+	svc, _, theirs := newSessionWriteScopeHarness(t)
+	alice := testSessionScopeContext(1, "alice")
+
+	_, err := svc.GetSession(alice, theirs.ID)
+	require.ErrorIs(t, err, apperrors.ErrSessionNotFound,
+		"导出前置的会话读取必须按 owner 隔离（导出 = 读会话 + 读消息）")
+}

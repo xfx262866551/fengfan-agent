@@ -165,7 +165,12 @@ export function listModels(type?: string): Promise<ModelConfig[]> {
         }
       })
       .catch((error: any) => {
-        console.error('Failed to list models:', error);
+        // 任务191/A102 复核返工（P1-2）：无空间的用户（新注册未入部门）也会
+        // 进入办公室壳层，而模型列表是租户级接口，后端对其返回
+        // 409 TENANT_REQUIRED。这是"还没有工作区"的正常状态，不是故障——
+        // 记成 error 只会在空壳页面上刷噪音。
+        const status = error?.$httpStatus ?? error?.response?.status ?? error?.status
+        if (status !== 409) console.error('Failed to list models:', error);
         // 抛出而非吞掉：调用方（含缓存层）才能区分「真失败」与「成功但无模型」，
         // 避免把一次瞬时失败的空结果缓存下来。各 UI 调用点均已 try/catch 兜底。
         reject(error);

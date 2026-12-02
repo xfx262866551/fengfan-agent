@@ -131,7 +131,10 @@
         </p>
       </div>
 
+      <!-- 任务191/A102 复核返工（P1-4）：移动端隐藏 3D/2D 切换胶囊。
+           此时视图被强制为列表，留着切换器只会让用户点了没反应。 -->
       <t-radio-group
+        v-if="showViewSwitcher"
         :model-value="viewMode"
         size="small"
         variant="default-filled"
@@ -210,6 +213,8 @@ const props = defineProps<{
   canAudit: boolean
   canManage: boolean
   viewMode: '3d' | '2d' | 'list'
+  /** 任务191/A102（P1-4）：移动端隐藏视图切换胶囊（此时恒为列表）。 */
+  showViewSwitcher?: boolean
   avatarSkin: 'pets' | 'humanoid'
   screenSaver: 'fun' | 'business'
   streaming: boolean
