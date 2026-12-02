@@ -247,11 +247,15 @@ func NewIMDirectorySyncStatusReader(
 }
 
 // Status 返回某渠道的状态。
+//
+// **Configured 判定的是"同步器是否存在"，不是"SSO 凭据是否齐全"**
+// （任务189 返工 P1-5②）：SSO 的企微要 corp_id+agent_id+app_secret；
+// 而通讯录同步的企微只要 corp_id+app_secret（不需要 agent_id）。
+// 用 SSO 的就绪判据会让"只配了同步凭据"的企微被误报 configured:false，
+// 管理员明明能同步却看到"未配置"。syncer 由容器按渠道实际构造，
+// 存在即代表该渠道可同步。
 func (r *IMDirectorySyncStatusReader) Status(provider string) IMDirectorySyncStatus {
-	status := IMDirectorySyncStatus{
-		Provider:   provider,
-		Configured: imSSOCredentialReady(provider),
-	}
+	status := IMDirectorySyncStatus{Provider: provider}
 	if r == nil || r.syncerOf == nil {
 		return status
 	}
@@ -259,6 +263,7 @@ func (r *IMDirectorySyncStatusReader) Status(provider string) IMDirectorySyncSta
 	if syncer == nil {
 		return status
 	}
+	status.Configured = true
 	lastRun, result, lastErr := syncer.LastRun()
 	if !lastRun.IsZero() {
 		status.LastSyncAt = lastRun.Format(time.RFC3339)

@@ -10,6 +10,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
+	secutils "github.com/Tencent/WeKnora/internal/utils"
 	"gorm.io/gorm"
 )
 
@@ -304,6 +305,15 @@ func (s *imDirectorySync) Sync(ctx context.Context) (*imDirectorySyncResult, err
 		}
 		companyRootTenantID = rootTenantID
 
+		// 任务189 返工(P1-4)：**必须在 removeStaleMemberships 之前**抓取根租户
+		// 活跃 Owner/Admin 名单。原因：那个函数会删掉"快照里已消失"的成员资格，
+		// 等到 orphan 判定时再查就查不到了——公司 Owner 会因为没有成员资格而被
+		// 当成离职账号吊销，这是灾难性的误伤。这里预先取快照做硬豁免。
+		protectedRootAdmins, err := s.rootTenantActiveAdmins(tx, rootTenantID)
+		if err != nil {
+			return fmt.Errorf("snapshot root tenant admins: %w", err)
+		}
+
 		tenantByDept := map[string]uint64{}
 		for _, d := range depts {
 			node, err := s.upsertDeptTenant(tx, d, rootTenantID, tenantByDept, result.DingTalkSyncResult)
@@ -384,7 +394,7 @@ func (s *imDirectorySync) Sync(ctx context.Context) (*imDirectorySyncResult, err
 			return err
 		}
 		// 移出全部有效部门（IM 里还在但已不属于任何同步部门）同样视为离职候选。
-		orphaned, err := s.orphanedUserIDs(tx, tenantByDept, users, userIDByExternal)
+		orphaned, err := s.orphanedUserIDs(tx, tenantByDept, users, userIDByExternal, protectedRootAdmins)
 		if err != nil {
 			return fmt.Errorf("resolve orphaned users: %w", err)
 		}
@@ -464,30 +474,142 @@ func (s *imDirectorySync) syncDepartmentNames(
 	return renamed, nil
 }
 
-// orphanedUserIDs 找出"IM 里仍存在、但已不属于任何同步部门"的用户。
+// rootTenantActiveAdmins 返回公司根租户里 active 的 Owner/Admin 集合。
 //
-// 这类人应视为离职：他们还在通讯录快照里（因此不会被 removeStaleMemberships
-// 的撤销逻辑捕获），但已经没有任何部门归属——继续保留登录能力就是漏洞。
-// 判定范围严格限定在本 source 的映射部门内。
+// 用途：orphan 判定前的**硬豁免名单**。公司根租户的管理者即便这一轮没出现在
+// IM 快照里（例如被误删、或只把根部门建在别处），也绝不能被同步当成离职账号
+// 吊销——那会让整个公司失去管理员。名单在删除成员资格之前取快照，
+// 原因见调用点注释。
+func (s *imDirectorySync) rootTenantActiveAdmins(
+	tx *gorm.DB, rootTenantID uint64,
+) (map[string]struct{}, error) {
+	protected := make(map[string]struct{})
+	if rootTenantID == 0 {
+		return protected, nil
+	}
+	var ids []string
+	err := tx.Model(&types.TenantMember{}).
+		Where("tenant_id = ? AND status = ? AND role IN ?",
+			rootTenantID, types.TenantMemberStatusActive,
+			[]types.TenantRole{types.TenantRoleOwner, types.TenantRoleAdmin}).
+		Pluck("user_id", &ids).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		protected[id] = struct{}{}
+	}
+	return protected, nil
+}
+
+// orphanedUserIDs 找出"应当视为已离职"的用户集合（任务189 返工 P1-4）。
+//
+// 三类人都必须进入待吊销名单：
+//
+//	① IM 侧显式离职（`Inactive=true`）——快照里还在但状态已离职；
+//	② **从快照里完全消失**——钉钉/企微的离职删人行为是直接从 FetchUsers
+//	   结果里去掉，快照里根本看不到这行，因此不能只扫 `users`；
+//	③ 仍在快照里但已**不属于任何有效同步部门**（部门被移出/清空）。
+//
+// 前两版只扫了 ①，导致 ② / ③ 的账号旧 JWT 仍能继续用（:18081 复核实测）。
+//
+// 防误伤（这是本函数最关键的部分，宁可少吊销也不能错杀）：
+//   - 候选**只取本 source 的 `external_identities` 行**——其他渠道同步来的
+//     账号、纯手工创建的账号根本不在候选集里；
+//   - 候选必须**当前已没有任何 active 的 `tenant_members` 行**。手工部门的
+//     活跃成员、跨源仍活跃的成员、公司根租户的活跃 Owner 都会因这条而排除；
+//   - 系统管理员与仍处于 active 的账号直接跳过（吊销是幂等 UPDATE，但这里
+//     先筛掉能让统计更准确，也避免无意义地写审计）。
 func (s *imDirectorySync) orphanedUserIDs(
 	tx *gorm.DB, tenantByDept map[string]uint64, users []DirectoryUser,
-	userIDByExternal map[string]string,
+	userIDByExternal map[string]string, protectedRootAdmins map[string]struct{},
 ) ([]string, error) {
-	out := make([]string, 0)
-	seen := make(map[string]struct{})
+	candidates := make(map[string]struct{})
+
+	// ① + ③：快照内用户——显式离职，或没有任何落在有效同步部门里的归属。
 	for _, u := range users {
-		if !u.Inactive {
-			continue
-		}
 		userID := userIDByExternal[u.ExternalUserID]
 		if userID == "" {
 			continue
 		}
-		if _, ok := seen[userID]; ok {
+		if u.Inactive {
+			candidates[userID] = struct{}{}
 			continue
 		}
-		seen[userID] = struct{}{}
-		out = append(out, userID)
+		hasValidDept := false
+		for _, deptID := range u.DeptIDs {
+			if _, ok := tenantByDept[deptID]; ok {
+				hasValidDept = true
+				break
+			}
+		}
+		if !hasValidDept {
+			candidates[userID] = struct{}{}
+		}
+	}
+
+	// ②：快照里已消失、但本 source 仍有外部身份映射的账号。
+	//
+	// `external_identities` 是本渠道与平台账号的绑定事实；只要这行还在，
+	// 就说明"这个人曾经由本渠道同步进来"。若这一轮快照里再也找不到他，
+	// 且他在本渠道没有任何活跃成员资格，就是离职删人的典型形态。
+	var identities []types.ExternalIdentity
+	if err := tx.Where("source = ?", string(s.source)).Find(&identities).Error; err != nil {
+		return nil, err
+	}
+	for _, identity := range identities {
+		if identity.UserID == "" {
+			continue
+		}
+		if _, stillPresent := userIDByExternal[identity.ExternalUserID]; stillPresent {
+			// 快照里还在：由 ① / ③ 判定，避免在这里重复推断。
+			continue
+		}
+		candidates[identity.UserID] = struct{}{}
+	}
+
+	if len(candidates) == 0 {
+		return nil, nil
+	}
+
+	// 统一的防误伤闸门：候选必须已无任何 active 成员资格，且不是系统管理员。
+	// 一次批量查询即可（候选数量级是"本渠道全部账号"，不会爆）。
+	ids := make([]string, 0, len(candidates))
+	for id := range candidates {
+		ids = append(ids, id)
+	}
+	var stillActive []string
+	if err := tx.Model(&types.TenantMember{}).
+		Where("user_id IN ? AND status = ?", ids, types.TenantMemberStatusActive).
+		Distinct("user_id").
+		Pluck("user_id", &stillActive).Error; err != nil {
+		return nil, err
+	}
+	activeSet := make(map[string]struct{}, len(stillActive))
+	for _, id := range stillActive {
+		activeSet[id] = struct{}{}
+	}
+
+	var systemAdmins []string
+	if err := tx.Model(&types.User{}).
+		Where("id IN ? AND is_system_admin = ?", ids, true).
+		Pluck("id", &systemAdmins).Error; err != nil {
+		return nil, err
+	}
+	for _, id := range systemAdmins {
+		activeSet[id] = struct{}{}
+	}
+	// 根租户 Owner/Admin 硬豁免（快照取自 removeStaleMemberships 之前）。
+	for id := range protectedRootAdmins {
+		activeSet[id] = struct{}{}
+	}
+
+	out := make([]string, 0, len(candidates))
+	for _, id := range ids {
+		if _, protected := activeSet[id]; protected {
+			continue
+		}
+		out = append(out, id)
 	}
 	return out, nil
 }
@@ -536,7 +658,10 @@ func (s *imDirectorySync) recordFailure(err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.lastRun = time.Now()
-	s.lastErr = err.Error()
+	// 任务189 返工(P1-1)：lastErr 经 GET /im-sync/status 的 last_error 直返
+	// 前端。企微/钉钉把凭据放在查询串，*url.Error 会把完整 URL 带进错误文本，
+	// 这里必须强制脱敏——绝不把明文密钥写进可读面。
+	s.lastErr = secutils.RedactSecrets(err.Error())
 }
 
 // profileSummary 把统计序列化成白名单 JSON（**绝不含凭据**）。

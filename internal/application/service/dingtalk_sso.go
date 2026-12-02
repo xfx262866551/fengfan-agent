@@ -191,6 +191,8 @@ type DingTalkSSOService struct {
 	identities  DingTalkIdentityStore
 	exchanger   DingTalkSSOCodeExchanger
 	identitySvc *ExternalIdentityService
+	// auditSink 任务188 返工(P1-6②)：SSO 拒绝审计（nil 安全）。
+	auditSink imSSOAuditSink
 }
 
 // NewDingTalkSSOService constructs the SSO service.
@@ -204,6 +206,26 @@ func NewDingTalkSSOService(gateway DingTalkUserGateway,
 func (s *DingTalkSSOService) WithExternalIdentityService(svc *ExternalIdentityService) *DingTalkSSOService {
 	s.identitySvc = svc
 	return s
+}
+
+// WithIMSSOAuditSink 注入 SSO 拒绝审计面（任务188 返工 P1-6②，nil 安全）。
+//
+// 与飞书/企微共用同一个 imSSOAuditSink 接口，保证 `auth.sso_denied_inactive`
+// 在三端是同一条审计动作、同一份载荷形状。
+func (s *DingTalkSSOService) WithIMSSOAuditSink(sink imSSOAuditSink) *DingTalkSSOService {
+	if s == nil {
+		return s
+	}
+	s.auditSink = sink
+	return s
+}
+
+// imSSOAuditSink 返回审计面（nil 安全）。
+func (s *DingTalkSSOService) imSSOAuditSink() imSSOAuditSink {
+	if s == nil {
+		return nil
+	}
+	return s.auditSink
 }
 
 func (s *DingTalkSSOService) resolveIdentityBinder() *ExternalIdentityService {
@@ -226,6 +248,18 @@ func (s *DingTalkSSOService) GetAuthorizeURL(ctx context.Context, redirectURI st
 func (s *DingTalkSSOService) GetAuthorizeURLWithMode(
 	ctx context.Context, redirectURI, stateMode string,
 ) (string, string, string, error) {
+	return s.GetAuthorizeURLWithModeAndRedirectPath(ctx, redirectURI, stateMode, "")
+}
+
+// GetAuthorizeURLWithModeAndRedirectPath 与 GetAuthorizeURLWithMode 相同，
+// 额外把**站内回跳路径**签进 state（任务188 返工 P1-6②）。
+//
+// 钉钉侧此前只签了 mode，没有签 redirect_path：IM 批示卡片的免登 Deep Link
+// 在钉钉渠道上会丢失，登录完只能回首页。三端现在行为一致——回跳路径一律
+// 经 ValidateSafeInternalRedirect 归一后进 HMAC，回调时直接取用。
+func (s *DingTalkSSOService) GetAuthorizeURLWithModeAndRedirectPath(
+	ctx context.Context, redirectURI, stateMode, redirectPath string,
+) (string, string, string, error) {
 	appKey := strings.TrimSpace(os.Getenv(DingTalkAppKeyEnv))
 	if appKey == "" {
 		return "", "", "", fmt.Errorf("dingtalk sso: %s is required", DingTalkAppKeyEnv)
@@ -239,9 +273,13 @@ func (s *DingTalkSSOService) GetAuthorizeURLWithMode(
 		return "", "", "", err
 	}
 	state, err := secutils.SignOIDCState(&secutils.OIDCStatePayload{
-		Nonce:       nonce,
-		RedirectURI: redirectURI,
-		Mode:        stateMode,
+		Nonce: nonce,
+		// 钉钉的 IdP 回跳只带 code/state，登录页要靠载荷里的 provider 认出渠道
+		// （返工 P1-2 把三端 redirect_uri 统一指向前端登录页）。
+		Provider:     "dingtalk",
+		RedirectURI:  redirectURI,
+		Mode:         stateMode,
+		RedirectPath: secutils.ValidateSafeInternalRedirect(redirectPath),
 	})
 	if err != nil {
 		return "", "", "", err
@@ -276,6 +314,10 @@ func (s *DingTalkSSOService) LoginWithDingTalk(
 		return nil, err
 	}
 	if !user.IsActive {
+		// 任务188 返工(P1-6②)：离职/冻结账号拒签发，并写与飞书/企微同口径的
+		// auth.sso_denied_inactive 审计（三端一致，安全审计才能统一查询）。
+		logIMSSODenied(ctx, s.imSSOAuditSink(), "dingtalk", user.ID, "account_inactive",
+			user.TenantID)
 		return &types.OIDCCallbackResponse{Success: false, Message: "Account is disabled"}, nil
 	}
 

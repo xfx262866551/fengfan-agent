@@ -95,6 +95,11 @@ func (s *IMSSOService) GetAuthorizeURL(
 		RedirectURI:  redirectURI,
 		Mode:         stateMode,
 		RedirectPath: safePath,
+		// 任务188 返工(P1-2)：渠道名随 HMAC 一起签发。飞书/企微的 IdP 在
+		// 浏览器里 GET 回跳时只带 code/state，不自带渠道；登录页要从 state
+		// 载荷里认出"这是哪个渠道的回调"才能调对端点。签进签名后客户端
+		// 无法把一个渠道的 code 投到另一个渠道。
+		Provider: s.exchanger.Provider(),
 	})
 	if err != nil {
 		return "", "", "", err

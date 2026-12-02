@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -210,6 +211,79 @@ func TestIMDirectoryClientsRequireEnvCredentials(t *testing.T) {
 	// 只配一半也算未配置。
 	t.Setenv(FeishuAppIDEnv, "cli_fixture")
 	assert.Nil(t, NewFeishuDirectoryClientFromEnv())
+}
+
+// failingDirectory 让 FetchDepartments 直接返回给定错误（用于传播链断言）。
+type failingDirectory struct {
+	err error
+}
+
+func (f *failingDirectory) FetchDepartments(context.Context) ([]DirectoryDepartment, error) {
+	return nil, f.err
+}
+
+func (f *failingDirectory) FetchUsers(context.Context) ([]DirectoryUser, error) {
+	return nil, f.err
+}
+
+// TestWeComDirectoryErrorNeverLeaksSecret（返工 P1-1）：
+// 企微把 corpsecret 放在 gettoken 的查询串里，网络失败时 Go 的 *url.Error
+// 会把**完整 URL**写进 err.Error()。这条错误会经 recordFailure 落到
+// GET /im-sync/status 的 last_error 字段直返前端，并打进日志。
+//
+// 断言口径：error 文本与 status.LastError 中，**密钥/令牌原文 0 次出现**。
+func TestWeComDirectoryErrorNeverLeaksSecret(t *testing.T) {
+	secret := fixtureValue("wecom-corp-secret")
+
+	// 负对照先行：证明这条断言是"有牙"的。用同形状的裸请求打同一地址，
+	// 确认 Go 的 *url.Error 确实会把带 corpsecret 的完整 URL 写进错误文本——
+	// 也就是说不脱敏的实现必然泄露。
+	rawReq, reqErr := http.NewRequest(http.MethodGet,
+		"https://127.0.0.1:1/cgi-bin/gettoken?"+"corpid=ww_fixture&corpsecret="+secret, nil)
+	require.NoError(t, reqErr)
+	_, rawErr := (&http.Client{Timeout: 2 * time.Second}).Do(rawReq)
+	require.Error(t, rawErr)
+	assert.Contains(t, rawErr.Error(), secret,
+		"前提校验：裸 *url.Error 确实会泄露密钥，因此下面的脱敏断言才有意义")
+
+	// 指向一个必然连接失败的地址（保留域名，连接立即被拒）。
+	client := NewWeComDirectoryClient("https://127.0.0.1:1", "ww_fixture", secret, nil)
+
+	_, err := client.FetchDepartments(context.Background())
+	require.Error(t, err, "连接失败必须返回错误")
+	assert.NotContains(t, err.Error(), secret, "错误文本不得出现 corpsecret 原文")
+	assert.NotContains(t, err.Error(), "corpsecret="+secret)
+	// 排障信息必须保留（否则无从判断是超时还是拒绝）。
+	assert.Contains(t, err.Error(), "wecom directory")
+
+	// 端到端：同一条错误经 recordFailure 后进入 status.LastError。
+	dir := &failingDirectory{err: err}
+	syncer, err2 := newIMDirectorySync(imSyncTestDB(t), IMDirectorySourceWeCom, dir,
+		&imSyncProvisioner{ids: map[string]string{}}, &fakeChangeSink{})
+	require.NoError(t, err2)
+	_, syncErr := syncer.Sync(context.Background())
+	require.Error(t, syncErr)
+
+	reader := NewIMDirectorySyncStatusReader(func(provider string) IMOffboardAwareSyncer {
+		if provider == IMProviderWeCom {
+			return syncer
+		}
+		return nil
+	})
+	status := reader.Status(IMProviderWeCom)
+	require.NotEmpty(t, status.LastError, "失败摘要必须可见（便于管理员排障）")
+	assert.NotContains(t, status.LastError, secret, "status.LastError 不得出现 corpsecret 原文")
+	assert.NotContains(t, status.LastError, "corpsecret="+secret)
+}
+
+// TestWeComSSOErrorNeverLeaksSecret（返工 P1-1）：SSO 侧的同类断言。
+func TestWeComSSOErrorNeverLeaksSecret(t *testing.T) {
+	secret := fixtureValue("wecom-sso-secret")
+	client := NewWeComSSOClient("ww_fixture", "1000002", secret, "https://127.0.0.1:1", "", nil)
+	_, err := client.ExchangeUser(context.Background(), "code-fixture")
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), secret, "SSO 错误文本不得出现 corpsecret 原文")
+	assert.Contains(t, err.Error(), "wecom sso")
 }
 
 func TestFeishuDirectoryPagination(t *testing.T) {

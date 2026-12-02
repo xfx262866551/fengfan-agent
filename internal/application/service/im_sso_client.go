@@ -178,7 +178,7 @@ func (c *feishuSSOClient) appAccessToken(ctx context.Context) (string, error) {
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("feishu sso: app token request: %w", err)
+		return "", fmt.Errorf("feishu sso: app token request: %w", secutils.RedactError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
@@ -219,7 +219,7 @@ func (c *feishuSSOClient) userAccessToken(
 	req.Header.Set("Authorization", "Bearer "+appToken)
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("feishu sso: user token request: %w", err)
+		return "", fmt.Errorf("feishu sso: user token request: %w", secutils.RedactError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
@@ -253,7 +253,7 @@ func (c *feishuSSOClient) userInfo(ctx context.Context, userToken string) (*IMSS
 	req.Header.Set("Authorization", "Bearer "+userToken)
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("feishu sso: user info request: %w", err)
+		return nil, fmt.Errorf("feishu sso: user info request: %w", secutils.RedactError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
@@ -408,7 +408,7 @@ func (c *wecomSSOClient) accessToken(ctx context.Context) (string, error) {
 	}
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("wecom sso: token request: %w", err)
+		return "", fmt.Errorf("wecom sso: token request: %w", secutils.RedactError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
@@ -443,7 +443,7 @@ func (c *wecomSSOClient) userIDByCode(
 	}
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("wecom sso: getuserinfo request: %w", err)
+		return "", fmt.Errorf("wecom sso: getuserinfo request: %w", secutils.RedactError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
@@ -480,7 +480,7 @@ func (c *wecomSSOClient) userDetail(
 	}
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("wecom sso: user/get request: %w", err)
+		return nil, fmt.Errorf("wecom sso: user/get request: %w", secutils.RedactError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {

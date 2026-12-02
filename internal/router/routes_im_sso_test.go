@@ -2,6 +2,10 @@ package router
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/Tencent/WeKnora/internal/application/service"
@@ -45,6 +49,43 @@ func TestRegisterIMSSORoutesDisabledOnlyConfig(t *testing.T) {
 	// 授权/回调/绑定不得注册（404 才是确定的 fail-safe）。
 	assert.False(t, paths["GET /api/v1/auth/feishu/url"])
 	assert.False(t, paths["POST /api/v1/auth/wecom/callback"])
+}
+
+// TestIMSSODisabledConfigReturns200EnabledFalse（返工 P1-6①）：
+// 未配置渠道的 `GET /config` **必须**返回 200 {enabled:false}，不能是 404。
+//
+// 为什么重要：登录页靠这个端点决定是否渲染按钮。404 时前端无法区分
+// "这个渠道没配" 与 "后端没部署该路由"，要么误显示按钮、要么静默不显示
+// 本应可用的按钮。:18081 实测确认未配渠道曾返回 404（容器传 nil 指针
+// 导致路由根本没注册）。
+func TestIMSSODisabledConfigReturns200EnabledFalse(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	RegisterIMSSORoutes(r.Group("/api/v1"),
+		handler.NewIMSSOHandler(service.IMProviderFeishu, nil),
+		handler.NewIMSSOHandler(service.IMProviderWeCom, nil),
+	)
+
+	for _, provider := range []string{service.IMProviderFeishu, service.IMProviderWeCom} {
+		t.Run(provider, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/"+provider+"/config", nil)
+			r.ServeHTTP(w, req)
+
+			require.Equal(t, http.StatusOK, w.Code,
+				"未配置渠道的 /config 必须是 200，不能是 404")
+			var body map[string]any
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+			assert.Equal(t, true, body["success"])
+			assert.Equal(t, false, body["enabled"], "未配置必须报 enabled:false")
+			assert.Equal(t, provider, body["provider"], "必须回显渠道名，便于前端判定")
+			// 绝不返回任何凭据字段。
+			lower := strings.ToLower(w.Body.String())
+			for _, forbidden := range []string{"secret", "token", "corp_id", "app_id"} {
+				assert.NotContains(t, lower, forbidden)
+			}
+		})
+	}
 }
 
 func TestRegisterIMSSORoutesEnabledRegistersAllEndpoints(t *testing.T) {

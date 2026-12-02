@@ -11,6 +11,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/runtime"
 	"github.com/Tencent/WeKnora/internal/types"
+	secutils "github.com/Tencent/WeKnora/internal/utils"
 )
 
 // 任务189/A100（design D6 第 3 条）：泛化的三端 IM 通讯录定时同步。
@@ -26,6 +27,13 @@ import (
 type IMDirectorySyncRunner struct {
 	syncers  map[string]IMOffboardAwareSyncer
 	interval time.Duration
+	// singleflight 与手动 trigger 共用同一把渠道级互斥（返工 P1-5①）。
+	//
+	// 没有它时，定时对账与管理员点"立即同步"可能同时跑同一渠道：
+	// 两笔事务写同一批 tenant_members（SQLite/Postgres 都要抢锁），
+	// 而且会把 org_changed 广播两次。共用 singleflight 后，后来者直接
+	// 跳过（定时侧）或返回 409（手动侧）。
+	singleflight *IMDirectorySyncSingleflight
 
 	startOnce sync.Once
 	stopOnce  sync.Once
@@ -48,6 +56,20 @@ func NewIMDirectorySyncRunner(syncers map[string]IMOffboardAwareSyncer) *IMDirec
 		stopCh:   make(chan struct{}),
 		doneCh:   make(chan struct{}),
 	}
+}
+
+// WithSingleflight 注入与手动 trigger 共用的渠道级互斥（返工 P1-5①）。
+//
+// nil 安全：未注入时行为与之前一致（仅定时侧串行）；容器总是注入，
+// 因此生产路径上"定时 vs 手动"永不并发。
+func (r *IMDirectorySyncRunner) WithSingleflight(
+	sf *IMDirectorySyncSingleflight,
+) *IMDirectorySyncRunner {
+	if r == nil {
+		return r
+	}
+	r.singleflight = sf
+	return r
 }
 
 // Start 启动周期循环（多次调用是 no-op）。
@@ -107,12 +129,28 @@ func (r *IMDirectorySyncRunner) runOnce() {
 		if syncer == nil {
 			continue
 		}
+		// 与手动 trigger 共用互斥：抢不到说明这一渠道正在同步，本轮跳过
+		// （定时侧跳过比排队更好——下一个周期会再来，且此刻数据正在被写）。
+		var release func()
+		if r.singleflight != nil {
+			release = r.singleflight.TryAcquire(provider)
+			if release == nil {
+				logger.Infof(context.Background(),
+					"[im-directory] %s reconciliation skipped: another sync is running", provider)
+				continue
+			}
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), imDirectorySyncRunTimeout)
 		result, err := syncer.Sync(ctx)
 		cancel()
+		if release != nil {
+			release()
+		}
 		if err != nil {
+			// 任务189 返工(P1-1)：错误可能带含凭据的 URL，日志同样脱敏。
 			logger.Warnf(context.Background(),
-				"[im-directory] %s reconciliation failed: %v", provider, err)
+				"[im-directory] %s reconciliation failed: %s", provider,
+				secutils.RedactSecrets(err.Error()))
 			continue
 		}
 		logger.Infof(context.Background(),

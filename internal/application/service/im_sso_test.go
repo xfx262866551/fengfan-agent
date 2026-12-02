@@ -281,6 +281,59 @@ func TestIMSSOAuthorizeURLSignsRedirectPath(t *testing.T) {
 	assert.Error(t, err)
 }
 
+// TestIMSSOAuthorizeURLSignsProvider（返工 P1-2）：渠道名必须进 HMAC 载荷。
+//
+// 飞书/企微的 IdP 在浏览器里 GET 回跳时**只带 code/state**，不自带渠道名。
+// 三端 redirect_uri 统一指向前端登录页后，登录页只能从 state 载荷里认出
+// "这是哪个渠道的回调"。渠道若不签名，前端只能猜，或者把飞书的 code 投到
+// 企微端点（后者必然失败，但属于可被利用的混乱）。
+func TestIMSSOAuthorizeURLSignsProvider(t *testing.T) {
+	for _, provider := range []string{IMProviderFeishu, IMProviderWeCom} {
+		t.Run(provider, func(t *testing.T) {
+			svc, _, _, _, _ := newIMSSOHarness(t, provider, &IMSSOUserInfo{})
+			_, state, _, err := svc.GetAuthorizeURL(context.Background(),
+				"https://ff.example/login", "login", "")
+			require.NoError(t, err)
+			payload, verifyErr := verifyStateForTest(state)
+			require.NoError(t, verifyErr)
+			assert.Equal(t, provider, payload.Provider,
+				"渠道名必须签进 state，登录页据此选择回调端点")
+		})
+	}
+}
+
+// TestIMSSOBindStateModeEndToEnd（返工 P1-3）：
+// AuthorizeURL(state_mode=bind) 签出的 state，必须能通过 BindCallback 的
+// mode 校验；而按 login 签出的 state 必须被 BindCallback 拒绝。
+//
+// 这条测试锁死"绑定入口漏传 bind 就恒 400"的回归。
+func TestIMSSOBindStateModeEndToEnd(t *testing.T) {
+	svc, _, _, _, _ := newIMSSOHarness(t, IMProviderWeCom, &IMSSOUserInfo{
+		Provider: IMProviderWeCom, ExternalUserID: "ext-bind-mode",
+		UnionID: "union-bind-mode", Name: "企微绑定者",
+	})
+
+	// ① 绑定模式：state 里的 mode 必须是 bind。
+	_, bindState, bindNonce, err := svc.GetAuthorizeURL(context.Background(),
+		"https://ff.example/platform/settings?section=userprofile", "bind", "")
+	require.NoError(t, err)
+	bindPayload, verifyErr := verifyStateForTest(bindState)
+	require.NoError(t, verifyErr)
+	assert.Equal(t, "bind", bindPayload.Mode, "绑定入口必须签出 mode=bind")
+	assert.Equal(t, bindNonce, bindPayload.Nonce)
+
+	// ② 登录模式：同入口按 login 签出的 state，mode 不是 bind——
+	//    这正是"漏传 state_mode"时会发生的事，BindCallback 会拒绝它。
+	_, loginState, _, err := svc.GetAuthorizeURL(context.Background(),
+		"https://ff.example/platform/settings?section=userprofile", "login", "")
+	require.NoError(t, err)
+	loginPayload, verifyErr := verifyStateForTest(loginState)
+	require.NoError(t, verifyErr)
+	assert.Equal(t, "login", loginPayload.Mode)
+	assert.NotEqual(t, "bind", loginPayload.Mode,
+		"漏传 bind 时 state 是 login，绑定端点必须据此拒绝")
+}
+
 func TestIMSSOBindEnforcesOneToOne(t *testing.T) {
 	svc, _, _, identities, _ := newIMSSOHarness(t, IMProviderFeishu, &IMSSOUserInfo{
 		Provider: IMProviderFeishu, ExternalUserID: "ext-bind", UnionID: "union-bind",

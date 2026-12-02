@@ -124,8 +124,8 @@ func (h *IMSSOHandler) AuthorizeURL(c *gin.Context) {
 	authorizeURL, state, nonce, err := h.sso.GetAuthorizeURL(
 		c.Request.Context(), redirectURI, stateMode, redirectPath)
 	if err != nil {
-		logger.Errorf(c.Request.Context(), "im sso(%s): build authorize url: %v", h.Provider(), err)
-		c.Error(apperrors.NewForbiddenError("IM login unavailable").WithDetails(err.Error()))
+		logger.Errorf(c.Request.Context(), "im sso(%s): build authorize url: %s", h.Provider(), secutils.RedactSecrets(err.Error()))
+		c.Error(apperrors.NewForbiddenError("IM login unavailable").WithDetails(secutils.RedactSecrets(err.Error())))
 		return
 	}
 	nonceCookie, modeCookie := imSSOCookieNames(h.Provider())
@@ -158,7 +158,7 @@ func (h *IMSSOHandler) Callback(c *gin.Context) {
 		Provisioning string `json:"provisioning"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
-		c.Error(apperrors.NewValidationError("Invalid request").WithDetails(err.Error()))
+		c.Error(apperrors.NewValidationError("Invalid request").WithDetails(secutils.RedactSecrets(err.Error())))
 		return
 	}
 	if strings.TrimSpace(body.AuthCode) == "" {
@@ -197,7 +197,7 @@ func (h *IMSSOHandler) Callback(c *gin.Context) {
 			})
 			return
 		}
-		logger.Errorf(c.Request.Context(), "im sso(%s): login failed: %v", h.Provider(), err)
+		logger.Errorf(c.Request.Context(), "im sso(%s): login failed: %s", h.Provider(), secutils.RedactSecrets(err.Error()))
 		c.Error(apperrors.NewUnauthorizedError("IM login failed"))
 		return
 	}
@@ -238,7 +238,7 @@ func (h *IMSSOHandler) BindCallback(c *gin.Context) {
 		State    string `json:"state"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
-		c.Error(apperrors.NewValidationError("Invalid request").WithDetails(err.Error()))
+		c.Error(apperrors.NewValidationError("Invalid request").WithDetails(secutils.RedactSecrets(err.Error())))
 		return
 	}
 	if strings.TrimSpace(body.AuthCode) == "" {
@@ -264,13 +264,13 @@ func (h *IMSSOHandler) BindCallback(c *gin.Context) {
 		switch {
 		case errors.Is(err, service.ErrIdentityAlreadyBound),
 			errors.Is(err, service.ErrUserAlreadyBound):
-			c.Error(apperrors.NewConflictError(err.Error()))
+			c.Error(apperrors.NewConflictError(secutils.RedactSecrets(err.Error())))
 		case errors.Is(err, service.ErrInvalidIdentity):
-			c.Error(apperrors.NewBadRequestError(err.Error()))
+			c.Error(apperrors.NewBadRequestError(secutils.RedactSecrets(err.Error())))
 		case errors.Is(err, gorm.ErrRecordNotFound):
 			c.Error(apperrors.NewNotFoundError("user not found"))
 		default:
-			logger.Errorf(c.Request.Context(), "im sso(%s): bind failed: %v", h.Provider(), err)
+			logger.Errorf(c.Request.Context(), "im sso(%s): bind failed: %s", h.Provider(), secutils.RedactSecrets(err.Error()))
 			c.Error(apperrors.NewBadRequestError("IM bind failed"))
 		}
 		return

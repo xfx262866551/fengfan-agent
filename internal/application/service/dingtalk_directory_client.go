@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/logger"
+	secutils "github.com/Tencent/WeKnora/internal/utils"
 )
 
 // DingTalkDirectoryClient 是钉钉开放平台通讯录的真实客户端（任务6）：
@@ -90,7 +91,9 @@ func (c *DingTalkDirectoryClient) AccessToken(ctx context.Context) (string, erro
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return "", err
+		// 任务189 返工(P1-1)：gettoken 把 appsecret 放在查询串，
+		// *url.Error 会把完整 URL 带进 err.Error()，必须脱敏。
+		return "", secutils.RedactError(err)
 	}
 	defer resp.Body.Close()
 	var out struct {
@@ -136,7 +139,8 @@ func (c *DingTalkDirectoryClient) postTopAPI(
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return err
+		// 任务189 返工(P1-1)：URL 里带 access_token，错误必须脱敏。
+		return secutils.RedactError(err)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))

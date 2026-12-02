@@ -482,6 +482,59 @@ func TestIMDirectorySyncSingleflightRejectsConcurrent(t *testing.T) {
 	again()
 }
 
+// TestIMDirectoryRunnerSkipsProviderHeldByManualTrigger（返工 P1-5①）：
+// 定时对账与手动 trigger 必须共用同一把渠道级互斥，否则会并发写同一批
+// 成员行并把 org_changed 广播两次。
+func TestIMDirectoryRunnerSkipsProviderHeldByManualTrigger(t *testing.T) {
+	calls := make(chan string, 4)
+	syncer := &imSyncRunnerProbe{provider: IMProviderFeishu, onSync: func() { calls <- "sync" }}
+	sf := NewIMDirectorySyncSingleflight()
+
+	// 模拟"管理员正在手动同步飞书"：先把锁占住。
+	release := sf.TryAcquire(IMProviderFeishu)
+	require.NotNil(t, release)
+
+	runner := NewIMDirectorySyncRunner(
+		map[string]IMOffboardAwareSyncer{IMProviderFeishu: syncer},
+	).WithSingleflight(sf)
+	runner.runOnce()
+
+	select {
+	case <-calls:
+		t.Fatal("手动同步占用中时，定时侧不得再发起同步")
+	default:
+		// 期望：本轮直接跳过。
+	}
+
+	// 释放后定时侧应当能正常跑。
+	release()
+	runner.runOnce()
+	select {
+	case <-calls:
+	case <-time.After(2 * time.Second):
+		t.Fatal("释放互斥后定时同步必须执行")
+	}
+}
+
+// imSyncRunnerProbe 是同步面替身：记录调用并返回零结果。
+type imSyncRunnerProbe struct {
+	provider string
+	onSync   func()
+}
+
+func (p *imSyncRunnerProbe) Source() string { return p.provider }
+
+func (p *imSyncRunnerProbe) Sync(context.Context) (*imDirectorySyncResult, error) {
+	if p.onSync != nil {
+		p.onSync()
+	}
+	return &imDirectorySyncResult{DingTalkSyncResult: &DingTalkSyncResult{}}, nil
+}
+
+func (p *imSyncRunnerProbe) LastRun() (time.Time, *imDirectorySyncResult, string) {
+	return time.Time{}, nil, ""
+}
+
 func TestIMDirectorySyncTriggerValidatesProvider(t *testing.T) {
 	sf := NewIMDirectorySyncSingleflight()
 	audit := &imSyncAuditRecorder{}
@@ -564,4 +617,168 @@ func TestIMDirectoryOffboardSinkSetsInactiveAndRevokes(t *testing.T) {
 	require.NoError(t, db.Where("id = ?", "u-left").First(&reloaded).Error)
 	assert.Equal(t, before.Unix(), reloaded.TokensRevokedAfter.Unix(), "水位不得被二次推进")
 	assert.Len(t, audit.actions, 1, "幂等调用不得重复写审计")
+}
+
+// ---------------------------------------------------------------------------
+// 任务189 终验返工
+// ---------------------------------------------------------------------------
+
+// TestIMDirectorySnapshotDisappearanceOffboardsUser（返工 P1-4）：
+// 钉钉/企微的离职删人表现为"从 FetchUsers 结果里直接消失"，快照里根本
+// 看不到这一行。旧实现只扫快照内的 Inactive，这类人的旧 JWT 仍能继续用。
+func TestIMDirectorySnapshotDisappearanceOffboardsUser(t *testing.T) {
+	dir := imSyncSnapshot()
+	syncer, _, prov, _, offboard, _ := newIMSyncHarness(t, IMDirectorySourceWeCom, dir)
+	_, err := syncer.Sync(context.Background())
+	require.NoError(t, err)
+
+	devUserID := prov.ids["dev1"]
+	require.NotEmpty(t, devUserID)
+
+	// IM 侧把 dev1 整个删掉（不是标记离职，是快照里不再出现）。
+	kept := make([]DirectoryUser, 0, len(dir.users))
+	for _, u := range dir.users {
+		if u.ExternalUserID != "dev1" {
+			kept = append(kept, u)
+		}
+	}
+	dir.users = kept
+
+	result, err := syncer.Sync(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 1, result.Offboarded, "快照消失的在职员工必须被吊销")
+	require.Len(t, offboard.userIDs, 1)
+	assert.Equal(t, devUserID, offboard.userIDs[0])
+	assert.Contains(t, offboard.reasons[0], "im_sync:wecom")
+}
+
+// TestIMDirectorySnapshotDisappearanceSparesManualAndRoot（返工 P1-4 负对照）：
+// 同样的"快照消失"场景下，手工部门成员、跨源仍活跃成员、公司根租户 Owner
+// 与系统管理员**零误伤**。
+func TestIMDirectorySnapshotDisappearanceSparesManualAndRoot(t *testing.T) {
+	db := imSyncTestDB(t)
+	root := types.Tenant{Name: "风帆科技", Status: "active"}
+	require.NoError(t, db.Create(&root).Error)
+	manualDept := types.Tenant{Name: "手工部门", Status: "active", ParentID: &root.ID}
+	require.NoError(t, db.Create(&manualDept).Error)
+
+	// 四种受保护账号。
+	manualMember := types.User{ID: "u-manual", Username: "手工成员", Email: "m@corp.local", IsActive: true}
+	rootOwner := types.User{ID: "u-root-owner", Username: "公司老板", Email: "o@corp.local", IsActive: true}
+	crossSource := types.User{ID: "u-cross", Username: "跨源成员", Email: "c@corp.local", IsActive: true}
+	sysAdmin := types.User{ID: "u-sys", Username: "系统管理员", Email: "s@corp.local", IsActive: true, IsSystemAdmin: true}
+	for _, u := range []types.User{manualMember, rootOwner, crossSource, sysAdmin} {
+		require.NoError(t, db.Create(&u).Error)
+	}
+	// 手工部门的活跃成员资格（不在任何 IM 源里）。
+	require.NoError(t, db.Create(&types.TenantMember{
+		UserID: manualMember.ID, TenantID: manualDept.ID,
+		Role: types.TenantRoleContributor, Status: types.TenantMemberStatusActive,
+	}).Error)
+	// 公司根租户的活跃 Owner。
+	require.NoError(t, db.Create(&types.TenantMember{
+		UserID: rootOwner.ID, TenantID: root.ID,
+		Role: types.TenantRoleOwner, Status: types.TenantMemberStatusActive,
+	}).Error)
+	// 跨源仍活跃：飞书同步进来的账号，成员资格在飞书部门下。
+	feishuDept := types.Tenant{Name: "飞书部门", Status: "active", ParentID: &root.ID}
+	require.NoError(t, db.Create(&feishuDept).Error)
+	require.NoError(t, db.Create(&types.TenantMember{
+		UserID: crossSource.ID, TenantID: feishuDept.ID,
+		Role: types.TenantRoleContributor, Status: types.TenantMemberStatusActive,
+	}).Error)
+	// 这四人都带企微来源的身份映射（模拟"曾经由企微同步进来"）。
+	userIDByExt := map[string]string{
+		"manual": manualMember.ID, "rooto": rootOwner.ID,
+		"cross": crossSource.ID, "syso": sysAdmin.ID,
+	}
+	for ext := range userIDByExt {
+		require.NoError(t, db.Create(&types.ExternalIdentity{
+			ID: "id-" + ext, UserID: userIDByExt[ext], Source: string(IMDirectorySourceWeCom),
+			ExternalUserID: ext,
+		}).Error)
+	}
+
+	dir := &fakeDirectory{
+		depts: []DirectoryDepartment{{DeptID: "1", ParentID: "", Name: "风帆科技"}},
+		users: []DirectoryUser{
+			{ExternalUserID: "keep", Name: "在职者", DeptIDs: []string{"1"}},
+		},
+	}
+	prov := &imSyncProvisioner{db: db, ids: map[string]string{}}
+	syncer, err := newIMDirectorySync(db, IMDirectorySourceWeCom, dir, prov, &fakeChangeSink{})
+	require.NoError(t, err)
+	syncer.WithProfileWriter(NewIMDirectoryProfileWriter(db))
+	// 关键：**不注入 offboard sink**，改为直接读 DB 断言 IsActive——
+	// 这样测的是"引擎判定"，而不是桩的行为。
+	_, err = syncer.Sync(context.Background())
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name   string
+		userID string
+		reason string
+	}{
+		{"手工部门成员", manualMember.ID, "手工部门活跃成员不得被 IM 同步停用"},
+		{"公司根 Owner", rootOwner.ID, "根租户活跃 Owner 是硬豁免，绝不能被吊销"},
+		{"跨源活跃成员", crossSource.ID, "其他渠道仍活跃的账号不得被本渠道吊销"},
+		{"系统管理员", sysAdmin.ID, "系统管理员不受 IM 同步吊销"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got types.User
+			require.NoError(t, db.Where("id = ?", tc.userID).First(&got).Error)
+			assert.True(t, got.IsActive, tc.reason)
+		})
+	}
+}
+
+// TestIMDirectoryUserWithNoValidDepartmentOffboards（返工 P1-4 ③）：
+// 人还在快照里、但已不属于任何有效同步部门 → 视为离职。
+func TestIMDirectoryUserWithNoValidDepartmentOffboards(t *testing.T) {
+	dir := imSyncSnapshot()
+	syncer, _, prov, _, offboard, _ := newIMSyncHarness(t, IMDirectorySourceFeishu, dir)
+	_, err := syncer.Sync(context.Background())
+	require.NoError(t, err)
+
+	// dev1 被移出全部部门（快照里仍在，DeptIDs 为空）。
+	for i := range dir.users {
+		if dir.users[i].ExternalUserID == "dev1" {
+			dir.users[i].DeptIDs = nil
+		}
+	}
+	result, err := syncer.Sync(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 1, result.Offboarded, "无任何有效部门归属的在职员工必须被吊销")
+	require.Len(t, offboard.userIDs, 1)
+	assert.Equal(t, prov.ids["dev1"], offboard.userIDs[0])
+}
+
+// TestIMDirectoryStatusConfiguredReflectsSyncerNotSSOCreds（返工 P1-5②）：
+// 企微通讯录同步只需要 corp_id + app_secret（不需要 agent_id），
+// 若用 SSO 的就绪判据会让"只配同步凭据"的企微被误报 configured:false。
+func TestIMDirectoryStatusConfiguredReflectsSyncerNotSSOCreds(t *testing.T) {
+	// 清空所有 SSO 相关环境变量，确保 imSSOCredentialReady 全部为 false。
+	t.Setenv(WeComCorpIDEnv, "")
+	t.Setenv(WeComAgentIDEnv, "")
+	t.Setenv(WeComAppSecretEnv, "")
+	t.Setenv(FeishuAppIDEnv, "")
+	t.Setenv(FeishuAppSecretEnv, "")
+
+	dir := &fakeDirectory{
+		depts: []DirectoryDepartment{{DeptID: "1", ParentID: "", Name: "风帆科技"}},
+		users: []DirectoryUser{},
+	}
+	syncer, _, _, _, _, _ := newIMSyncHarness(t, IMDirectorySourceWeCom, dir)
+
+	reader := NewIMDirectorySyncStatusReader(func(provider string) IMOffboardAwareSyncer {
+		if provider == IMProviderWeCom {
+			return syncer
+		}
+		return nil
+	})
+	status := reader.Status(IMProviderWeCom)
+	assert.True(t, status.Configured,
+		"syncer 存在即代表该渠道可同步；不得用 SSO 凭据就绪度判定")
+	assert.False(t, reader.Status(IMProviderFeishu).Configured,
+		"没有 syncer 的渠道必须 configured:false")
 }

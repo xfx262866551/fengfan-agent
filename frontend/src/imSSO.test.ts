@@ -158,6 +158,59 @@ test('登录页：授权 URL 携带站内回跳，且不自己拼跳转地址', 
   )
 })
 
+// ---------------------------------------------------------------------------
+// 2b. 返工 P1-2 / P1-3：回调链路与绑定模式
+// ---------------------------------------------------------------------------
+
+test('返工 P1-2：三端 redirect_uri 一律指向前端登录页（不打后端 POST 回调）', () => {
+  // 根因：飞书/企微 IdP 是浏览器 GET 跳回，后端只注册 POST JSON 回调，
+  // 指到后端必然 401。因此三端都必须回登录页，由前端解析后 POST 换身份。
+  assert.match(
+    imSSOApi,
+    /export function imSSORedirectURI\(_provider: IMSSOProvider\): string \{\s*\n\s*return `\$\{window\.location\.origin\}\$\{window\.location\.pathname\}`/,
+    '三端必须统一回到前端登录页',
+  )
+  // 负对照：不得再出现"拼后端 callback 路径"的写法。
+  assert.ok(
+    !/\/api\/v1\/auth\/\$\{provider\}\/callback/.test(
+      imSSOApi.slice(imSSOApi.indexOf('export function imSSORedirectURI'), imSSOApi.indexOf('providerFromState')),
+    ),
+    'redirect_uri 不得指向后端 POST 回调端点',
+  )
+})
+
+test('返工 P1-2：渠道可从 state 签名载荷解析（IdP 回跳不带渠道名）', () => {
+  assert.match(imSSOApi, /export function providerFromState\(/, '必须有 state 载荷解析函数')
+  assert.match(imSSOApi, /payload\?\.provider/, '从载荷读 provider')
+  // 解析顺序：显式 ?sso= 优先 → state 载荷 → 钉钉兼容兜底。
+  const parseBody = imSSOApi.slice(
+    imSSOApi.indexOf('export function parseIMSSOCallbackQuery'),
+    imSSOApi.indexOf('export function parseIMSSOCallbackQuery') + 900,
+  )
+  assert.match(parseBody, /explicit === 'dingtalk'/, '必须先看显式 sso 参数')
+  assert.match(parseBody, /providerFromState\(state\)/, '其次看 state 签名载荷')
+})
+
+test('返工 P1-3：绑定入口显式传 state_mode=bind（漏传恒 400）', () => {
+  // getIMSSOAuthorizeURL 必须把 stateMode 写进 query。
+  assert.match(
+    imSSOApi,
+    /params\.set\('state_mode', stateMode\)/,
+    'state_mode 必须进 query，否则服务端按 login 签发',
+  )
+  assert.match(
+    imSSOApi,
+    /stateMode: IMSSOStateMode = 'login'/,
+    '默认值必须是 login（登录入口不传时行为不变）',
+  )
+  // UserProfile 的绑定按钮必须传 bind。
+  assert.match(
+    profileView,
+    /getIMSSOAuthorizeURL\(provider, redirectUri, '', 'bind'\)/,
+    '绑定入口必须显式传 bind，否则 BindCallback 校验失败返回 400',
+  )
+})
+
 test('路由守卫：未登录访问受保护页时把站内目标带给登录页', () => {
   assert.match(
     routerSource,

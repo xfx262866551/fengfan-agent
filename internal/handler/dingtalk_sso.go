@@ -66,6 +66,36 @@ type dingTalkModeAwarePort interface {
 	GetAuthorizeURLWithMode(ctx context.Context, redirectURI, stateMode string) (string, string, string, error)
 }
 
+// dingTalkRedirectPathAwarePort 额外支持把**站内回跳路径**签进 state
+// （任务188 返工 P1-6②）：IM 批示卡片的免登 Deep Link 在钉钉渠道上也要生效。
+// 单独一个接口而不是直接改上面那个的签名——既有实现与测试不受影响。
+type dingTalkRedirectPathAwarePort interface {
+	GetAuthorizeURLWithModeAndRedirectPath(
+		ctx context.Context, redirectURI, stateMode, redirectPath string) (string, string, string, error)
+}
+
+// hasRedirectPathPort / isModeAware 用类型断言而不是 `, ok :=` 需要提前
+// 取出接口值——保持 switch 里每个分支只断言一次，读起来是一条直线。
+func hasRedirectPathPort(sso DingTalkSSOServicePort) bool {
+	_, ok := sso.(dingTalkRedirectPathAwarePort)
+	return ok
+}
+
+func isModeAware(sso DingTalkSSOServicePort) bool {
+	_, ok := sso.(dingTalkModeAwarePort)
+	return ok
+}
+
+// isAccountDisabledMessage 识别"账号已停用"这一特定拒绝原因。
+//
+// 只能在**已知账号存在**的前提下用它：service 层查到了用户、判了
+// `!IsActive` 才返回这条固定文案（见 DingTalkSSOService.LoginWithDingTalk）。
+// 因此把文案映射成 403 不会把"账号不存在"之类的信息泄露给攻击者——
+// 那种情况 service 返回的是通用失败，走 401 分支。
+func isAccountDisabledMessage(message string) bool {
+	return strings.EqualFold(strings.TrimSpace(message), "account is disabled")
+}
+
 // isHTTPSRequest 判断当前请求是否处于 HTTPS（含 Nginx/Caddy 反向代理终结 TLS 后透传 X-Forwarded-Proto: https 或 X-Forwarded-Ssl: on，任务138/#9）。
 func isHTTPSRequest(c *gin.Context) bool {
 	if c == nil || c.Request == nil {
@@ -122,6 +152,12 @@ func (h *DingTalkSSOHandler) AuthorizeURL(c *gin.Context) {
 	if stateMode == "" {
 		stateMode = "login"
 	}
+	// 任务188 返工(P1-6②)：站内回跳路径（IM 批示卡片 Deep Link 用）。
+	// 一律过白名单；非法值归一为空（用户仍应能登录，只是不回跳）。
+	redirectPath := strings.TrimSpace(c.Query("redirect_path"))
+	if redirectPath == "" {
+		redirectPath = strings.TrimSpace(c.Query("redirect"))
+	}
 
 	var (
 		authorizeURL string
@@ -129,17 +165,24 @@ func (h *DingTalkSSOHandler) AuthorizeURL(c *gin.Context) {
 		nonce        string
 		err          error
 	)
-	if modeAware, ok := h.sso.(dingTalkModeAwarePort); ok {
-		authorizeURL, state, nonce, err = modeAware.GetAuthorizeURLWithMode(c.Request.Context(), redirectURI, stateMode)
-	} else {
+	switch {
+	case hasRedirectPathPort(h.sso):
+		authorizeURL, state, nonce, err = h.sso.(dingTalkRedirectPathAwarePort).
+			GetAuthorizeURLWithModeAndRedirectPath(c.Request.Context(), redirectURI, stateMode, redirectPath)
+	case isModeAware(h.sso):
+		authorizeURL, state, nonce, err = h.sso.(dingTalkModeAwarePort).
+			GetAuthorizeURLWithMode(c.Request.Context(), redirectURI, stateMode)
+	default:
 		authorizeURL, state, nonce, err = h.sso.GetAuthorizeURL(c.Request.Context(), redirectURI)
 		// 若下游为测试 stub（未带 HMAC 签名 state），为其签发绑定了 mode 的真实签名 state
 		if err == nil && nonce != "" {
 			if _, verifyErr := secutils.VerifyOIDCState(state); verifyErr != nil {
 				if signed, signErr := secutils.SignOIDCState(&secutils.OIDCStatePayload{
-					Nonce:       nonce,
-					RedirectURI: redirectURI,
-					Mode:        stateMode,
+					Nonce:        nonce,
+					Provider:     "dingtalk",
+					RedirectURI:  redirectURI,
+					Mode:         stateMode,
+					RedirectPath: secutils.ValidateSafeInternalRedirect(redirectPath),
 				}); signErr == nil {
 					state = signed
 				}
@@ -147,8 +190,11 @@ func (h *DingTalkSSOHandler) AuthorizeURL(c *gin.Context) {
 		}
 	}
 	if err != nil {
-		logger.Errorf(c.Request.Context(), "dingtalk sso: build authorize url: %v", err)
-		c.Error(apperrors.NewForbiddenError("DingTalk login unavailable").WithDetails(err.Error()))
+		// 任务188 返工(P1-1)：错误可能携带含凭据的 URL，日志与详情都脱敏。
+		logger.Errorf(c.Request.Context(), "dingtalk sso: build authorize url: %s",
+			secutils.RedactSecrets(err.Error()))
+		c.Error(apperrors.NewForbiddenError("DingTalk login unavailable").
+			WithDetails(secutils.RedactSecrets(err.Error())))
 		return
 	}
 	// nonce 与 state_mode 绑到浏览器（反代 HTTPS 下识别 X-Forwarded-Proto: https 自动加 Secure，任务138/#9）：
@@ -207,11 +253,25 @@ func (h *DingTalkSSOHandler) Callback(c *gin.Context) {
 	}
 	resp, err := h.sso.LoginWithDingTalk(c.Request.Context(), body.AuthCode, provisioning)
 	if err != nil {
-		logger.Errorf(c.Request.Context(), "dingtalk sso: login failed: %v", err)
+		// 任务188 返工(P1-1)：错误文本可能带含凭据的 URL。
+		logger.Errorf(c.Request.Context(), "dingtalk sso: login failed: %s",
+			secutils.RedactSecrets(err.Error()))
 		c.Error(apperrors.NewUnauthorizedError("DingTalk login failed"))
 		return
 	}
 	if !resp.Success {
+		// 任务188 返工(P1-6②)：离职/冻结账号与飞书/企微**同口径**——返回
+		// 403 account_inactive（而不是 401 泛化失败）。三端行为不一致会让前端
+		// 只能对钉钉显示"登录失败"而无法提示"账号已停用，请联系管理员"。
+		// 审计已在 service 层写（那里能拿到 userID）。
+		if isAccountDisabledMessage(resp.Message) {
+			c.JSON(http.StatusForbidden, gin.H{
+				"success": false,
+				"message": "account is disabled",
+				"reason":  "account_inactive",
+			})
+			return
+		}
 		c.JSON(http.StatusUnauthorized, gin.H{"success": false, "message": resp.Message})
 		return
 	}

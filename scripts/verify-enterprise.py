@@ -449,7 +449,7 @@ def main() -> int:
                 ("agent/tools", 'go test -tags sqlite_fts5 ./internal/agent/tools -run "TestMarketingImage|TestDocumentWorkflow|TestQueryExternalDB|TestPersistArtifact|TestExternalDB|TestAvailableToolDefinitionsDeclareModelHandlePolicies|TestSearchKnowledgeTool_EnrichParentChunkContext|TestRerankThreshold_default|TestMCPDirectExposure|TestMCPDeferredSources|TestSandboxToolCopyIsByteIdenticalAcrossSessions|TestSandboxToolCopyRemoteOwnedStaysFixed" -count=1'),
                 ("authrevocation(-race)", 'go test -tags sqlite_fts5 -race ./internal/authrevocation -count=1'),
                 ("im/approvalcard(-race)", 'go test -tags sqlite_fts5 -race ./internal/im/approvalcard -count=1'),
-                ("utils(-race)", 'go test -tags sqlite_fts5 -race ./internal/utils -run "TestSanitizeCSVCell|TestValidateSafeInternalRedirect|TestOIDCStateCarries" -count=1'),
+                ("utils(-race)", 'go test -tags sqlite_fts5 -race ./internal/utils -run "TestSanitizeCSVCell|TestValidateSafeInternalRedirect|TestOIDCStateCarries|TestRedact" -count=1'),
                 ("ratelimit(-race)", 'go test -tags sqlite_fts5 -race ./internal/ratelimit -run "TestLimiterLocal" -count=1'),
                 ("middleware(-race)", 'go test -tags sqlite_fts5 -race ./internal/middleware -run "TestAuthWithRevocation|TestInternalDispatch|TestSlidingWindowRateLimit|TestOfficeActivity" -count=1'),
                 ("pool(-race)", 'go test -tags sqlite_fts5 -race ./internal/models/pool -count=1'),
@@ -473,7 +473,7 @@ def main() -> int:
                 ("handler/session", 'go test -tags sqlite_fts5 ./internal/handler/session -run "TestParseQARequestClearsClientSummaryModelID|TestUploadTemporaryDocument|TestAttachmentProcessor" -count=1'),
                 ("database", 'go test -tags sqlite_fts5 ./internal/database/... -count=1'),
                 ("types", 'go test -tags sqlite_fts5 ./internal/types -run "TestAgentTypePreset" -count=1'),
-                ("router", 'go test -tags sqlite_fts5 ./internal/router -run "TestBuildCORSConfigFromEnv|TestRegisterDingTalkSSORoutes|TestRegisterIMSSORoutes|TestDingTalkRoutesUnchanged|TestExternalDSEndToEnd|TestEnterpriseSubRoutes|TestSubRouteReusing|TestPromptTemplateRoute|TestBudgetQuotaRoute|TestOrgLifecycleRoute|TestOperationsPathTenantMatch|TestOperationsStatsIntegration|TestEnterpriseRemainingRoutesPathTenantMatch" -count=1'),  # noqa: E501
+                ("router", 'go test -tags sqlite_fts5 ./internal/router -run "TestBuildCORSConfigFromEnv|TestRegisterDingTalkSSORoutes|TestRegisterIMSSORoutes|TestIMSSODisabledConfig|TestDingTalkRoutesUnchanged|TestExternalDSEndToEnd|TestEnterpriseSubRoutes|TestSubRouteReusing|TestPromptTemplateRoute|TestBudgetQuotaRoute|TestOrgLifecycleRoute|TestOperationsPathTenantMatch|TestOperationsStatsIntegration|TestEnterpriseRemainingRoutesPathTenantMatch" -count=1'),  # noqa: E501
                 # 任务165/A56,A58：借调/分享授权到期主动结算与废弃表停扫，另加 api-key 异步落库竞态。
                 ("service(org-grants/-race)", 'go test -race -tags sqlite_fts5 ./internal/application/service -run "TestEnterpriseRetentionSettlesExpiredBorrowGrantsAndNotifiesOnce|TestEnterpriseRetentionWithoutGrantSettlerIsNoop|TestKBAccessReminderSkipsDeprecatedTableWhenOrgStructureEnabled|TestTenantAPIKeyService" -count=1'),  # noqa: E501
             ]

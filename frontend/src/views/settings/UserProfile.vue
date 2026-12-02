@@ -678,7 +678,9 @@ const handleBindIMSSO = async (provider: 'feishu' | 'wecom') => {
     // 绑定回调回到设置页自身（与钉钉一致），URL 里带 code/state 由
     // handleIMSSOBindReturn 消费。
     const redirectUri = `${window.location.origin}/platform/settings?section=userprofile`
-    const resp = await getIMSSOAuthorizeURL(provider, redirectUri, '')
+    // 返工 P1-3：必须显式传 'bind'。漏传时服务端按 login 签发 state，
+    // BindCallback 校验 mode 失败 → 绑定恒 400（:18081 实测复现）。
+    const resp = await getIMSSOAuthorizeURL(provider, redirectUri, '', 'bind')
     const authorizeUrl = resp?.authorize_url
     if (!resp?.success || !authorizeUrl) {
       MessagePlugin.error(

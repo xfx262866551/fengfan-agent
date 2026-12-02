@@ -775,6 +775,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		tenants interfaces.TenantService,
 		identities interfaces.ExternalIdentityRepository,
 		extSvc *service.ExternalIdentityService,
+		audit interfaces.AuditLogService,
 	) *handler.DingTalkSSOHandler {
 		sso := service.NewDingTalkSSOServiceFromDeps(users, tenants, identities)
 		if sso == nil {
@@ -783,6 +784,9 @@ func BuildContainer(container *dig.Container) *dig.Container {
 			return nil
 		}
 		sso.WithExternalIdentityService(extSvc)
+		// 任务188 返工(P1-6②)：离职拒签发时写 auth.sso_denied_inactive 审计
+		// （与飞书/企微同口径）。
+		sso.WithIMSSOAuditSink(service.NewIMSSOAuditSink(audit))
 		return handler.NewDingTalkSSOHandler(sso)
 	}))
 	// 飞书 / 企业微信扫码登录（任务188/A99）：与钉钉同一套账号解析与安全门禁，
@@ -821,12 +825,22 @@ func BuildContainer(container *dig.Container) *dig.Container {
 						service.WeComCorpIDEnv, service.WeComAgentIDEnv, service.WeComAppSecretEnv)
 				}
 			}
+			// 任务188 返工(P1-6①)：未配置时**不能返回 nil**。
+			//
+			// RegisterIMSSORoutes 用 `provider == ""` 判断"这个渠道不该注册"，
+			// 而 nil handler 的 Provider() 恰好返回空串——于是未配置渠道连
+			// `/config` 都不注册，前端拿到 404，无法区分"未启用"与"路由不存在"
+			// （:18081 实测复现）。
+			//
+			// 传一个"带渠道名但没有 sso 实现"的 handler：Enabled() 为 false，
+			// 路由层只注册 `GET /config` 并固定返回 200 {enabled:false}，
+			// 授权/回调/绑定端点依旧 404（fail-safe 不变）。
 			if exchanger == nil {
-				return nil
+				return handler.NewIMSSOHandler(provider, nil)
 			}
 			sso := service.NewIMSSOServiceFromDeps(users, tenants, identities, exchanger)
 			if sso == nil {
-				return nil
+				return handler.NewIMSSOHandler(provider, nil)
 			}
 			sso.WithExternalIdentityService(extSvc)
 			sso.WithAuditSink(service.NewIMSSOAuditSink(audit))
@@ -957,8 +971,16 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		lifecycle.SetOrgChangeNotifier(presence)
 		org.SetOrgChangeNotifier(presence)
 	}))
-	// 钉钉通讯录同步（任务6）：每日全量对账 + 事件订阅增量触发。
-	// 未配置 DINGTALK_APP_KEY/SECRET 时 syncer 为 nil，runner 与回调都沉默。
+	// 钉钉通讯录同步（任务6）：只装配同步器与事件回调目标，**不再启动
+	// 独立的 `DingTalkDirectorySyncRunner`**（任务189 返工 P1-5①）。
+	//
+	// 原因：泛化的 `IMDirectorySyncRunner` 已经把钉钉纳入自己的 syncers
+	// （见下方的三端装配），两个 runner 同时跑会对同一份组织每小时/每日
+	// 各做一次全量对账：写竞争 + 重复 org_changed 广播，而且旧 runner
+	// **不具备**岗位回写与离职吊销，等于让钉钉走了一条弱化的同步路径。
+	//
+	// `NewDingTalkDirectorySyncRunner` 的函数与签名保留（既有单测与外部
+	// 调用仍可用），只是容器不再实例化它。
 	must(container.Provide(func(
 		db *gorm.DB,
 		users interfaces.UserService,
@@ -973,14 +995,9 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		syncer, target := service.NewDingTalkDirectorySyncForContainer(db, client,
 			service.NewDirectoryUserProvisioner(users, identities),
 			service.NewDirectoryAuditSink(audit, nil))
-		// The runner is started below only after this provider has returned.
 		target.SetOrgChangeNotifier(presence)
 		return syncer, target
 	}))
-	must(container.Provide(func(syncer service.DirectorySyncer) *service.DingTalkDirectorySyncRunner {
-		return service.NewDingTalkDirectorySyncRunner(syncer)
-	}))
-	must(container.Invoke(startDingTalkDirectorySync))
 	// 任务189/A100：三端 IM 组织同步（钉钉沿用上面的既有 runner；
 	// 这里只装配飞书 / 企微，并把三者聚合给 status/trigger 与泛化 runner）。
 	//
@@ -1040,13 +1057,19 @@ func BuildContainer(container *dig.Container) *dig.Container {
 			"[im-directory] configured providers: %d", len(out))
 		return out
 	}))
-	must(container.Provide(func(syncers service.IMDirectorySyncers) *service.IMDirectorySyncRunner {
-		return service.NewIMDirectorySyncRunner(syncers)
-	}))
-	must(container.Invoke(startIMDirectorySync))
+	// singleflight 必须先于 runner 注册：runner 在 runOnce 里与手动 trigger
+	// 共用同一把渠道级互斥（返工 P1-5①），否则定时对账与"立即同步"会并发
+	// 写同一批成员行、并把 org_changed 广播两次。
 	must(container.Provide(func(syncers service.IMDirectorySyncers) *service.IMDirectorySyncSingleflight {
 		return service.NewIMDirectorySyncSingleflight()
 	}))
+	must(container.Provide(func(
+		syncers service.IMDirectorySyncers,
+		singleflight *service.IMDirectorySyncSingleflight,
+	) *service.IMDirectorySyncRunner {
+		return service.NewIMDirectorySyncRunner(syncers).WithSingleflight(singleflight)
+	}))
+	must(container.Invoke(startIMDirectorySync))
 	must(container.Provide(func(
 		syncers service.IMDirectorySyncers,
 		singleflight *service.IMDirectorySyncSingleflight,
@@ -3289,8 +3312,13 @@ func startKnowledgeExpiryScan(
 	})
 }
 
-// startDingTalkDirectorySync spins up the daily directory reconciliation
-// (task 6) and registers shutdown cleanup. Dormant without credentials.
+// startDingTalkDirectorySync 是旧钉钉专用 runner 的启动钩子。
+//
+// 任务189 返工(P1-5①)：**容器不再调用它**——钉钉已并入泛化的
+// `IMDirectorySyncRunner`（具备岗位回写与离职吊销）。函数本身保留，
+// 避免破坏既有测试/嵌入方的编译；新代码不要再接线到这里。
+//
+// 仍保留 Start/StopWithin 语义：最后一次手动调用也能正常启动与回收。
 func startDingTalkDirectorySync(
 	runner *service.DingTalkDirectorySyncRunner, cleaner interfaces.ResourceCleaner,
 ) {

@@ -30,8 +30,17 @@ type OIDCStatePayload struct {
 	// 该字段进入 HMAC 签名载荷，所以客户端无法在不破坏签名的情况下篡改它；
 	// 取值一律经 ValidateSafeInternalRedirect 归一（非法即空）。
 	RedirectPath string `json:"redirect_path,omitempty"`
-	IssuedAt     int64  `json:"iat"`
-	PKCEEnabled  bool   `json:"pkce,omitempty"`
+	// Provider 标明是哪个 IM 渠道发起的这次授权（任务188 返工 P1-2）。
+	//
+	// 背景：飞书/企微的 IdP 会在浏览器里 **GET** 跳回 redirect_uri，
+	// 而后端只注册了 POST JSON 回调。为了让回跳落在前端（由前端解析后用
+	// POST 换身份），redirect_uri 统一指向登录页；登录页必须知道"这是哪个
+	// 渠道的回调"才能调对应的 `/auth/{provider}/callback`。IdP 回跳时只带
+	// code/state，不自带渠道信息，所以渠道必须随 HMAC 一起签进 state——
+	// 客户端改不了，也就无法把某渠道的 code 投到另一个渠道的端点。
+	Provider    string `json:"provider,omitempty"`
+	IssuedAt    int64  `json:"iat"`
+	PKCEEnabled bool   `json:"pkce,omitempty"`
 }
 
 var (

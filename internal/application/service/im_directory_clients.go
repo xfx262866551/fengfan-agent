@@ -80,7 +80,7 @@ func (c *FeishuDirectoryClient) tenantToken(ctx context.Context) (string, error)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("feishu directory: tenant token request: %w", err)
+		return "", fmt.Errorf("feishu directory: tenant token request: %w", secutils.RedactError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
@@ -131,7 +131,7 @@ func (c *FeishuDirectoryClient) FetchDepartments(ctx context.Context) ([]Directo
 			req.Header.Set("Authorization", "Bearer "+token)
 			resp, doErr := c.http.Do(req)
 			if doErr != nil {
-				return nil, fmt.Errorf("feishu directory: list departments: %w", doErr)
+				return nil, fmt.Errorf("feishu directory: list departments: %w", secutils.RedactError(doErr))
 			}
 			var out struct {
 				feishuEnvelope
@@ -209,7 +209,7 @@ func (c *FeishuDirectoryClient) FetchUsers(ctx context.Context) ([]DirectoryUser
 			req.Header.Set("Authorization", "Bearer "+token)
 			resp, doErr := c.http.Do(req)
 			if doErr != nil {
-				return nil, fmt.Errorf("feishu directory: list users: %w", doErr)
+				return nil, fmt.Errorf("feishu directory: list users: %w", secutils.RedactError(doErr))
 			}
 			var out struct {
 				feishuEnvelope
@@ -333,7 +333,7 @@ func (c *WeComDirectoryClient) accessToken(ctx context.Context) (string, error) 
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("wecom directory: token request: %w", err)
+		return "", fmt.Errorf("wecom directory: token request: %w", secutils.RedactError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
@@ -368,7 +368,7 @@ func (c *WeComDirectoryClient) FetchDepartments(ctx context.Context) ([]Director
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("wecom directory: list departments: %w", err)
+		return nil, fmt.Errorf("wecom directory: list departments: %w", secutils.RedactError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
@@ -431,7 +431,7 @@ func (c *WeComDirectoryClient) FetchUsers(ctx context.Context) ([]DirectoryUser,
 		}
 		resp, doErr := c.http.Do(req)
 		if doErr != nil {
-			return nil, fmt.Errorf("wecom directory: list users: %w", doErr)
+			return nil, fmt.Errorf("wecom directory: list users: %w", secutils.RedactError(doErr))
 		}
 		var out struct {
 			weComEnvelope

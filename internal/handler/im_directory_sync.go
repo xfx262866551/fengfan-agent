@@ -11,6 +11,7 @@ import (
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
+	secutils "github.com/Tencent/WeKnora/internal/utils"
 	"github.com/gin-gonic/gin"
 )
 
@@ -140,7 +141,10 @@ func (h *IMDirectorySyncHandler) Trigger(c *gin.Context) {
 			c.Error(apperrors.NewBadRequestError("provider not configured"))
 			return
 		default:
-			logger.Errorf(c.Request.Context(), "im sync trigger(%s) failed: %v", provider, err)
+			// 任务189 返工(P1-1)：同步错误可能携带含凭据的请求 URL，
+			// 日志必须脱敏后再落盘。
+			logger.Errorf(c.Request.Context(), "im sync trigger(%s) failed: %s",
+				provider, secutils.RedactSecrets(err.Error()))
 			c.Error(apperrors.NewInternalServerError("im sync failed"))
 			return
 		}

@@ -9,7 +9,6 @@
  *  3. 所有失败都归一成 `{success:false}`，调用方只负责展示文案。
  */
 import { get, post } from '@/utils/request'
-import { getApiBaseUrl } from '@/utils/api-base'
 import { sanitizeInternalRedirect } from '@/utils/safeInternalRedirect'
 import type { LoginResponse } from '@/api/auth'
 
@@ -22,6 +21,14 @@ export type IMSSOProvider = 'dingtalk' | 'feishu' | 'wecom'
 
 /** 全部渠道（登录页按钮顺序即此顺序）。 */
 export const IM_SSO_PROVIDERS: readonly IMSSOProvider[] = ['dingtalk', 'feishu', 'wecom'] as const
+
+/**
+ * state 的用途模式（返工 P1-3）。
+ *
+ * 服务端签发的 state 里带 `mode`，回调端点据此校验"这次授权是拿来登录的
+ * 还是拿来绑定的"。两个入口必须传对，否则回调必然 400。
+ */
+export type IMSSOStateMode = 'login' | 'bind'
 
 /** `/auth/{provider}/config` 响应。 */
 export interface IMSSOConfigResponse {
@@ -71,16 +78,24 @@ export async function getIMSSOConfig(provider: IMSSOProvider): Promise<IMSSOConf
  * `redirectPath` 是登录完成后要回的**站内路径**（例如 IM 批示卡片的
  * `/platform/my-collaboration?directive_id=x`）。它在服务端进 HMAC 签名载荷，
  * 客户端改不动。
+ *
+ * `stateMode`（返工 P1-3）决定服务端签发哪种 state：
+ *  - `login`（默认）：回调走 `/auth/{provider}/callback` 换登录态；
+ *  - `bind`：回调走 `/auth/{provider}/bind` 把身份绑到**已登录**用户。
+ * 绑定入口漏传 bind 时服务端按 login 签发，BindCallback 校验 bind 必然
+ * 失败返回 400——这是 :18081 实测复现过的"绑定必败"。
  */
 export async function getIMSSOAuthorizeURL(
   provider: IMSSOProvider,
   redirectURI: string,
   redirectPath?: string,
+  stateMode: IMSSOStateMode = 'login',
 ): Promise<IMSSOAuthorizeURLResponse> {
   try {
     const params = new URLSearchParams({ redirect_uri: redirectURI })
     const safePath = sanitizeInternalRedirect(redirectPath)
     if (safePath) params.set('redirect_path', safePath)
+    params.set('state_mode', stateMode)
     const response = await get(`/api/v1/auth/${provider}/url?${params.toString()}`)
     return response as unknown as IMSSOAuthorizeURLResponse
   } catch (error: any) {
@@ -117,26 +132,53 @@ export async function imSSOBind(
 /**
  * 计算某渠道的回调地址（IdP 会跳回这里，带 code/state）。
  *
- * 钉钉沿用 `window.location.pathname`（既有行为，保持兼容）；
- * 飞书/企微走**后端回调地址**，由后端交换身份后把结果交给前端。
+ * **三端统一指向前端登录页**（返工 P1-2）。原因：飞书/企微的 IdP 走的是
+ * 浏览器 **GET** 跳转，而后端只注册了 POST JSON 回调——把 redirect_uri
+ * 指到后端 `/api/v1/auth/{provider}/callback` 必然被全局 Auth 拦成 401。
+ * 正确的链路是：IdP → GET 登录页（带 code/state）→ 登录页解析出渠道
+ * （从 state 签名载荷读，或 `?sso=` 显式指定）→ 前端 POST 调后端换身份。
+ *
+ * 钉钉沿用同一形态（历史上 redirect_uri 就是登录页），因此三端一致，
+ * 登录页不必按渠道分支计算回调地址。
  *
  * 说明：这里返回的是 `redirect_uri`（IdP → 我们），与 `redirect_path`
  * （我们 → 目标页面）是两件事，不要混用。
  */
-export function imSSORedirectURI(provider: IMSSOProvider): string {
-  const origin = window.location.origin
-  const base = getApiBaseUrl()
-  if (provider === 'dingtalk') {
-    return `${origin}${window.location.pathname}`
+export function imSSORedirectURI(_provider: IMSSOProvider): string {
+  return `${window.location.origin}${window.location.pathname}`
+}
+
+/** 从 state 载荷里读出渠道名（base64url(payload).hmac 的第一段）。 */
+export function providerFromState(state: string): IMSSOProvider | null {
+  const raw = String(state || '').trim()
+  if (!raw.includes('.')) return null
+  try {
+    const payloadPart = raw.split('.')[0]
+    // base64url → base64（补齐 padding），再按 UTF-8 解码。
+    const b64 = payloadPart.replace(/-/g, '+').replace(/_/g, '/')
+    const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4)
+    const binary = atob(padded)
+    const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0))
+    const json = new TextDecoder().decode(bytes)
+    const payload = JSON.parse(json) as { provider?: unknown }
+    const provider = String(payload?.provider ?? '').trim().toLowerCase()
+    if (provider === 'dingtalk' || provider === 'feishu' || provider === 'wecom') {
+      return provider
+    }
+    return null
+  } catch {
+    // 载荷不是可解析 JSON：交给调用方的兜底逻辑（或按非法 state 处理）。
+    return null
   }
-  return `${origin}${base}/api/v1/auth/${provider}/callback`
 }
 
 /**
  * 从当前 URL 解析渠道回调参数。
  *
- * 三端参数名不同（钉钉 `authCode`/`code`、飞书 `code`、企微 `code`），
- * 统一在这里归一，登录页不必各自判断。
+ * 渠道判定优先级（返工 P1-2）：
+ *  1. `?sso=` 显式参数（我们自己的回跳可带）；
+ *  2. **state 载荷里的 provider**（IdP 回跳只带 code/state，这是唯一可靠来源）；
+ *  3. 兼容兜底：有 code+state 但两处都没有渠道信息时按钉钉处理（历史行为）。
  */
 export function parseIMSSOCallbackQuery(query: Record<string, unknown>): {
   provider: IMSSOProvider | null
@@ -149,8 +191,11 @@ export function parseIMSSOCallbackQuery(query: Record<string, unknown>): {
   let provider: IMSSOProvider | null = null
   if (explicit === 'dingtalk' || explicit === 'feishu' || explicit === 'wecom') {
     provider = explicit
-  } else if (code && state) {
-    // 没有显式 sso 参数时按"钉钉兼容路径"处理（历史行为）。
+  } else {
+    provider = providerFromState(state)
+  }
+  if (!provider && code && state) {
+    // 没有渠道信息时按"钉钉兼容路径"处理（历史行为）。
     provider = 'dingtalk'
   }
   return { provider, code, state }
