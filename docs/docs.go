@@ -40260,7 +40260,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "knowledge_base": {
-                    "description": "Associations (not stored in database)",
+                    "description": "GORM 关联标注（当前未 Preload，仅文档与逻辑关系用途，#39）",
                     "allOf": [
                         {
                             "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.KnowledgeBase"
@@ -42883,7 +42883,7 @@ const docTemplate = `{
                     "x-agent": true
                 },
                 "owner": {
-                    "description": "Associations (not stored in database)",
+                    "description": "GORM 关联标注（当前未 Preload，仅文档与逻辑关系用途，#39）",
                     "allOf": [
                         {
                             "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.User"
@@ -42935,7 +42935,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "organization": {
-                    "description": "Associations (not stored in database)",
+                    "description": "GORM 关联标注（当前未 Preload，仅文档与逻辑关系用途，#39）",
                     "allOf": [
                         {
                             "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.Organization"
@@ -43191,7 +43191,12 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "organization": {
-                    "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.Organization"
+                    "description": "GORM 关联标注（当前未 Preload，仅文档与逻辑关系用途，#39）",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.Organization"
+                        }
+                    ]
                 },
                 "organization_id": {
                     "type": "string"
@@ -46670,7 +46675,7 @@ const docTemplate = `{
                     ]
                 },
                 "tenant": {
-                    "description": "Association relationship, not stored in the database",
+                    "description": "GORM 关联标注（当前未 Preload，仅文档与逻辑关系用途，#39）",
                     "allOf": [
                         {
                             "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.Tenant"

@@ -95,7 +95,7 @@ type Organization struct {
 	// Deletion time (soft delete)
 	DeletedAt gorm.DeletedAt `json:"deleted_at" gorm:"index"`
 
-	// Associations (not stored in database)
+	// GORM 关联标注（当前未 Preload，仅文档与逻辑关系用途，#39）
 	Owner   *User                      `json:"owner,omitempty" gorm:"foreignKey:OwnerID"`
 	Members []OrganizationTenantMember `json:"members,omitempty" gorm:"foreignKey:OrganizationID"`
 	Shares  []KnowledgeBaseShare       `json:"shares,omitempty" gorm:"foreignKey:OrganizationID"`
@@ -122,6 +122,7 @@ type OrganizationTenantMember struct {
 	CreatedAt            time.Time     `json:"created_at"`
 	UpdatedAt            time.Time     `json:"updated_at"`
 
+	// GORM 关联标注（当前未 Preload，仅文档与逻辑关系用途，#39）
 	Organization       *Organization `json:"organization,omitempty" gorm:"foreignKey:OrganizationID"`
 	RepresentativeUser *User         `json:"representative_user,omitempty" gorm:"foreignKey:RepresentativeUserID"`
 }
@@ -181,7 +182,7 @@ type OrganizationJoinRequest struct {
 	// Last updated time
 	UpdatedAt time.Time `json:"updated_at"`
 
-	// Associations (not stored in database)
+	// GORM 关联标注（当前未 Preload，仅文档与逻辑关系用途，#39）
 	Organization *Organization `json:"organization,omitempty" gorm:"foreignKey:OrganizationID"`
 	User         *User         `json:"user,omitempty" gorm:"foreignKey:UserID"`
 	Reviewer     *User         `json:"reviewer,omitempty" gorm:"foreignKey:ReviewedBy"`
@@ -213,7 +214,7 @@ type KnowledgeBaseShare struct {
 	// Deletion time (soft delete)
 	DeletedAt gorm.DeletedAt `json:"deleted_at" gorm:"index"`
 
-	// Associations (not stored in database)
+	// GORM 关联标注（当前未 Preload，仅文档与逻辑关系用途，#39）
 	KnowledgeBase *KnowledgeBase `json:"knowledge_base,omitempty" gorm:"foreignKey:KnowledgeBaseID"`
 	Organization  *Organization  `json:"organization,omitempty" gorm:"foreignKey:OrganizationID"`
 }
@@ -245,8 +246,9 @@ type AgentShare struct {
 	CreatedAt      time.Time      `json:"created_at"`
 	UpdatedAt      time.Time      `json:"updated_at"`
 	DeletedAt      gorm.DeletedAt `json:"deleted_at" gorm:"index"`
-	Agent          *CustomAgent   `json:"agent,omitempty" gorm:"foreignKey:AgentID,SourceTenantID;references:ID,TenantID"`
-	Organization   *Organization  `json:"organization,omitempty" gorm:"foreignKey:OrganizationID"`
+	// GORM 关联标注（当前未 Preload，仅文档与逻辑关系用途，#39）
+	Agent        *CustomAgent  `json:"agent,omitempty" gorm:"foreignKey:AgentID,SourceTenantID;references:ID,TenantID"`
+	Organization *Organization `json:"organization,omitempty" gorm:"foreignKey:OrganizationID"`
 }
 
 // TableName returns the table name for GORM

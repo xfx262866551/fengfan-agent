@@ -1,3 +1,7 @@
+-- ⚠️ IRREVERSIBLE: This migration deletes duplicate feedback rows.
+-- The down migration only drops the unique index; deleted rows cannot be recovered.
+-- Always backup the message_feedback table before running this migration in production.
+--
 -- 任务156返工 P1-1：同一用户对同一消息只保留一条反馈。
 --
 -- 背景：任务156 的 Submit 只做 Create，同一 (tenant,user,message) 每提交一次就

@@ -139,7 +139,7 @@ type User struct {
 	// Deletion time of the user
 	DeletedAt gorm.DeletedAt `json:"deleted_at" gorm:"index"`
 
-	// Association relationship, not stored in the database
+	// GORM 关联标注（当前未 Preload，仅文档与逻辑关系用途，#39）
 	Tenant *Tenant `json:"tenant,omitempty" gorm:"foreignKey:TenantID"`
 }
 
@@ -162,7 +162,7 @@ type AuthToken struct {
 	// Last updated time of the token
 	UpdatedAt time.Time `json:"updated_at"`
 
-	// Association relationship
+	// GORM 关联标注（当前未 Preload，仅文档与逻辑关系用途，#39）
 	User *User `json:"user,omitempty" gorm:"foreignKey:UserID"`
 }
 

@@ -226,7 +226,7 @@ type Session struct {
 	// Web console can classify a session's origin folder without a list query.
 	IMPlatform string `json:"im_platform,omitempty" gorm:"-"`
 
-	// Association relationship, not stored in the database
+	// GORM 关联标注（当前未 Preload，仅文档与逻辑关系用途，#39）
 	Messages []Message `json:"-" gorm:"foreignKey:SessionID"`
 }
 

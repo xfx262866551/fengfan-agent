@@ -24,6 +24,9 @@ func DefaultLanguage() string {
 // Authorization should use CallerFromContext instead.
 // Returns (0, false) when the key is absent or the value is not uint64.
 func TenantIDFromContext(ctx context.Context) (uint64, bool) {
+	if ctx == nil {
+		return 0, false
+	}
 	v, ok := ctx.Value(TenantIDContextKey).(uint64)
 	return v, ok
 }

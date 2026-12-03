@@ -27,6 +27,9 @@ func WithCaller(ctx context.Context, caller Caller) context.Context {
 // CallerFromContext supports legacy, unscoped service contexts. Always capture
 // the caller before changing execution tenants, including a missing identity.
 func CallerFromContext(ctx context.Context) Caller {
+	if ctx == nil {
+		return Caller{}
+	}
 	if caller, ok := ctx.Value(CallerContextKey).(Caller); ok {
 		return caller
 	}

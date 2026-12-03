@@ -6662,7 +6662,7 @@ definitions:
       knowledge_base:
         allOf:
         - $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.KnowledgeBase'
-        description: Associations (not stored in database)
+        description: GORM 关联标注（当前未 Preload，仅文档与逻辑关系用途，#39）
       knowledge_base_id:
         description: Knowledge base ID being shared
         type: string
@@ -8725,7 +8725,7 @@ definitions:
       owner:
         allOf:
         - $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.User'
-        description: Associations (not stored in database)
+        description: GORM 关联标注（当前未 Preload，仅文档与逻辑关系用途，#39）
       owner_id:
         description: User ID of the organization owner
         type: string
@@ -8768,7 +8768,7 @@ definitions:
       organization:
         allOf:
         - $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.Organization'
-        description: Associations (not stored in database)
+        description: GORM 关联标注（当前未 Preload，仅文档与逻辑关系用途，#39）
       organization_id:
         description: Organization ID
         type: string
@@ -8943,7 +8943,9 @@ definitions:
       joined_at:
         type: string
       organization:
-        $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.Organization'
+        allOf:
+        - $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.Organization'
+        description: GORM 关联标注（当前未 Preload，仅文档与逻辑关系用途，#39）
       organization_id:
         type: string
       representative_user:
@@ -11673,7 +11675,7 @@ definitions:
       tenant:
         allOf:
         - $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.Tenant'
-        description: Association relationship, not stored in the database
+        description: GORM 关联标注（当前未 Preload，仅文档与逻辑关系用途，#39）
       tenant_id:
         description: Workspace ID that the user belongs to
         type: integer
