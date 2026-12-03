@@ -48,7 +48,6 @@ func storageTenantID(c *gin.Context) uint64 { return c.GetUint64(types.TenantIDC
 // @Produce      json
 // @Success      200  {object}  handler.ListResponse   "List of storage backends and default_storage_backend_id"
 // @Failure      401  {object}  map[string]interface{}   "Unauthorized"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /storage-backends [get]
 func (h *StorageBackendHandler) List(c *gin.Context) {
@@ -79,7 +78,6 @@ func (h *StorageBackendHandler) List(c *gin.Context) {
 // @Success      200  {object}  handler.DataResponse{data=types.StorageBackend}   "Storage backend details"
 // @Failure      401  {object}  map[string]interface{}   "Unauthorized"
 // @Failure      404  {object}  apperrors.AppError          "Storage backend not found"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /storage-backends/{id} [get]
 func (h *StorageBackendHandler) Get(c *gin.Context) {
@@ -106,7 +104,6 @@ func (h *StorageBackendHandler) Get(c *gin.Context) {
 // @Failure      400      {object}  apperrors.AppError          "Invalid request, validation, or connectivity test failure"
 // @Failure      401      {object}  map[string]interface{}   "Unauthorized"
 // @Failure      409      {object}  apperrors.AppError          "A storage backend with this name already exists"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /storage-backends [post]
 func (h *StorageBackendHandler) Create(c *gin.Context) {
@@ -135,7 +132,6 @@ func (h *StorageBackendHandler) Create(c *gin.Context) {
 // @Failure      400      {object}  apperrors.AppError          "Immutable field change, read-only backend, validation, or connectivity failure"
 // @Failure      401      {object}  map[string]interface{}   "Unauthorized"
 // @Failure      404      {object}  apperrors.AppError          "Storage backend not found"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /storage-backends/{id} [put]
 func (h *StorageBackendHandler) Update(c *gin.Context) {
@@ -167,7 +163,6 @@ func (h *StorageBackendHandler) Update(c *gin.Context) {
 // @Failure      400  {object}  apperrors.AppError          "Backend is default, bound, read-only, or legacy alias"
 // @Failure      401  {object}  map[string]interface{}   "Unauthorized"
 // @Failure      404  {object}  apperrors.AppError          "Storage backend not found"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /storage-backends/{id} [delete]
 func (h *StorageBackendHandler) Delete(c *gin.Context) {
@@ -188,7 +183,6 @@ func (h *StorageBackendHandler) Delete(c *gin.Context) {
 // @Failure      400  {object}  apperrors.AppError          "Backend is not active"
 // @Failure      401  {object}  map[string]interface{}   "Unauthorized"
 // @Failure      404  {object}  apperrors.AppError          "Storage backend not found"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /storage-backends/{id}/default [put]
 func (h *StorageBackendHandler) SetDefault(c *gin.Context) {
@@ -209,7 +203,6 @@ func (h *StorageBackendHandler) SetDefault(c *gin.Context) {
 // @Success      200      {object}  handler.SuccessErrorResponse   "Connectivity test result (success, error)"
 // @Failure      400      {object}  apperrors.AppError          "Invalid request or validation error"
 // @Failure      401      {object}  map[string]interface{}   "Unauthorized"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /storage-backends/test [post]
 func (h *StorageBackendHandler) TestRaw(c *gin.Context) {
@@ -239,7 +232,6 @@ func (h *StorageBackendHandler) TestRaw(c *gin.Context) {
 // @Success      200  {object}  handler.SuccessErrorResponse   "Connectivity test result (success, error)"
 // @Failure      401  {object}  map[string]interface{}   "Unauthorized"
 // @Failure      404  {object}  apperrors.AppError          "Storage backend not found"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /storage-backends/{id}/test [post]
 func (h *StorageBackendHandler) TestByID(c *gin.Context) {
@@ -265,7 +257,6 @@ func (h *StorageBackendHandler) TestByID(c *gin.Context) {
 // @Tags         StorageBackend
 // @Produce      json
 // @Success      200  {object}  handler.DataResponse{data=[]string}   "List of allowed storage provider types"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /storage-backends/types [get]
 func (h *StorageBackendHandler) Types(c *gin.Context) {

@@ -192,7 +192,6 @@ func providerDTO(v *modelruntime.Provider, modelType types.ModelType, includeMod
 // @Produce      json
 // @Param        model_type  query     string  false  "模型类型 (chat, embedding, rerank, vllm, asr)"  Enums(chat,embedding,rerank,vllm,asr)  extensions(x-agent)
 // @Success      200         {object}  handler.DataResponse{data=[]handler.ModelProviderDTO}  "厂商列表"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"model.list_providers","risk":"read","max_items":200}
 // @x-agent-hint "Lists the providers of the model catalog, including vendors an admin added, by id and name. Use the id as model_draft.provider in open_page, and read one provider's models with model.get_provider."
@@ -253,9 +252,8 @@ func parseProviderModelType(c *gin.Context, modelType string) (types.ModelType, 
 // @Param        model_type  query     string  false  "模型类型 (chat, embedding, rerank, vllm, asr)"  Enums(chat,embedding,rerank,vllm,asr)  extensions(x-agent)
 // @Param        keyword     query     string  false  "按模型 ID 或名称过滤（不区分大小写）"  extensions(x-agent)
 // @Success      200         {object}  handler.DataResponse{data=handler.ModelProviderDTO}  "厂商详情"
-// @Failure      400         {object}  errors.AppError  "请求参数错误"
-// @Failure      404         {object}  errors.AppError  "厂商不存在"
-// @Security     Bearer
+// @Failure      400         {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "请求参数错误"
+// @Failure      404         {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "厂商不存在"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"model.get_provider","risk":"read"}
 // @x-agent-hint "One catalog provider with the models it offers: model_name is what model_draft.model_name takes in open_page. Pass model_type to keep one kind, and keyword when the list is truncated."
@@ -301,7 +299,6 @@ func (h *ModelHandler) GetModelProvider(c *gin.Context) {
 // @Param        base_url    query     string  false  "Base URL"
 // @Param        model_type  query     string  false  "模型类型"
 // @Success      200         {object}  map[string]interface{}  "解析结果"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /models/catalog/resolve [get]
 func (h *ModelHandler) ResolveModelCatalog(c *gin.Context) {
@@ -427,8 +424,7 @@ func (h *ModelHandler) ResolveModelCatalog(c *gin.Context) {
 // @Produce      json
 // @Param        request  body      map[string]interface{}  true  "{provider, model?, base_url?, model_type?, spec?: {api?, reasoning?, input?, context_window?, max_output_tokens?, thinking_levels?, compat?}}"
 // @Success      200      {object}  handler.DataResponse  "解析结果"
-// @Failure      400      {object}  errors.AppError       "请求参数错误"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError       "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /models/catalog/resolve [post]
 //

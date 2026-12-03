@@ -68,8 +68,7 @@ type CreateModelRequest struct {
 // @Produce      json
 // @Param        request  body      CreateModelRequest  true  "模型信息"
 // @Success      201      {object}  handler.DataResponse{data=dto.ModelResponse}  "创建的模型"
-// @Failure      400      {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /models [post]
 func (h *ModelHandler) CreateModel(c *gin.Context) {
@@ -145,8 +144,14 @@ func (h *ModelHandler) CreateModel(c *gin.Context) {
 // and provider model name (required, 任务85 方案 C); display_name is optional
 // and defaults to name. Credentials are copied from the stored source row.
 type CopyModelRequest struct {
-	Name        string `json:"name"         extensions:"x-agent"`
-	DisplayName string `json:"display_name" extensions:"x-agent"`
+	// Name 是新模型的接入名（与原模型不同）。刻意**不**暴露给模型：
+	// 接入名决定上游请求路径，属于基础设施配置，由用户在模型设置页填写；
+	// 助手只应决定「复制成什么展示名」。
+	Name string `json:"name"`
+	// DisplayName 是复制后的展示名；省略时沿用 Name。x-agent-required 是
+	// **模型侧**约束（助手必须给出新名字），API 本身仍允许省略——保持既有
+	// 契约不变，测试 TestCopyModelDefaultsDisplayNameToName 锁的正是这一点。
+	DisplayName string `json:"display_name" extensions:"x-agent,x-agent-required"` // 复制后的展示名
 }
 
 // CopyModel godoc
@@ -158,10 +163,9 @@ type CopyModelRequest struct {
 // @Param        id       path      string           true  "源模型ID" extensions(x-agent=model_id)
 // @Param        request  body      CopyModelRequest true  "新模型名与可选展示名"
 // @Success      201      {object}  handler.DataResponse{data=dto.ModelResponse}  "复制的模型"
-// @Failure      400      {object}  errors.AppError         "请求参数错误"
-// @Failure      404      {object}  errors.AppError         "模型不存在"
-// @Failure      409      {object}  errors.AppError         "同类型下模型同名"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
+// @Failure      404      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "模型不存在"
+// @Failure      409      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "同类型下模型同名"
 // @Security     ApiKeyAuth
 // @x-agent {"id":"model.copy","risk":"write","role":"admin","target":"model.get","label":"name"}
 // @x-agent-hint "Copies a workspace-owned model configuration under a required new name (the new model's real provider model name). Choose model_id from model.list; builtin models cannot be copied. display_name is optional and defaults to name. The name must be unique among models of the same type (case-insensitive); a duplicate returns 409. Connection parameters and saved credentials are copied on the backend; never request or resend credentials. The copy is not the default and does not change agent or knowledge base bindings. Active local models are reused without downloading again; copying an unfinished or failed local model starts a background download, so read the returned model_id with model.get until its status is active or download_failed."
@@ -229,8 +233,7 @@ func (h *ModelHandler) CopyModel(c *gin.Context) {
 // @Produce      json
 // @Param        id   path      string  true  "模型ID"  extensions(x-agent=model_id)
 // @Success      200  {object}  handler.DataResponse{data=dto.ModelResponse}  "模型详情"
-// @Failure      404  {object}  errors.AppError         "模型不存在"
-// @Security     Bearer
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "模型不存在"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"model.get","risk":"read"}
 // @Router       /models/{id} [get]
@@ -274,8 +277,7 @@ func (h *ModelHandler) GetModel(c *gin.Context) {
 // @Accept       json
 // @Produce      json
 // @Success      200  {object}  handler.DataResponse{data=[]dto.ModelResponse}  "模型列表"
-// @Failure      400  {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"model.list","risk":"read","max_items":200}
 // @x-agent-hint "Lists the workspace's models by name, type and provider. An agent's chat model must be of type KnowledgeQA. base_url is shown only to users who may manage integrations and is empty for builtin models; keys are never shown. The provider is an id for model.get_provider."
@@ -786,8 +788,7 @@ func (r *UpdateModelRequest) isDefaultOnlyUpdate() bool {
 // @Param        id       path      string              true  "模型ID"
 // @Param        request  body      UpdateModelRequest  true  "更新信息"
 // @Success      200      {object}  handler.DataResponse{data=dto.ModelResponse}  "更新后的模型"
-// @Failure      404      {object}  errors.AppError         "模型不存在"
-// @Security     Bearer
+// @Failure      404      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "模型不存在"
 // @Security     ApiKeyAuth
 // @Router       /models/{id} [put]
 func (h *ModelHandler) UpdateModel(c *gin.Context) {
@@ -1019,10 +1020,9 @@ type PatchModelRequest struct {
 // @Param        id       path      string             true  "模型ID"  extensions(x-agent=model_id)
 // @Param        request  body      PatchModelRequest  true  "要修改的字段"
 // @Success      200      {object}  handler.DataResponse{data=dto.ModelResponse}  "更新后的模型"
-// @Failure      400      {object}  errors.AppError         "请求参数错误"
-// @Failure      403      {object}  errors.AppError         "内置模型只能由系统管理员修改"
-// @Failure      404      {object}  errors.AppError         "模型不存在"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
+// @Failure      403      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "内置模型只能由系统管理员修改"
+// @Failure      404      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "模型不存在"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"model.update","risk":"write","role":"admin","target":"model.get","label":"name"}
 // @x-agent-hint "Renames a model for display or changes its description; its endpoint, key and settings stay as they are. To change those, give the user open_page with model_id."
@@ -1083,9 +1083,8 @@ func (h *ModelHandler) PatchModel(c *gin.Context) {
 // @Produce      json
 // @Param        id   path      string  true  "模型ID"  extensions(x-agent=model_id)
 // @Success      200  {object}  handler.MessageResponse  "删除成功"
-// @Failure      400  {object}  errors.AppError         "模型仍被知识库、智能体或长期记忆引用"
-// @Failure      404  {object}  errors.AppError         "模型不存在"
-// @Security     Bearer
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "模型仍被知识库、智能体或长期记忆引用"
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "模型不存在"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"model.delete","risk":"destructive","role":"admin","target":"model.get","label":"name"}
 // @x-agent-hint "Deletes a model with its saved key. Refused while a knowledge base, agent or long-term memory still uses it; the error names them, so tell the user what to switch first. Cannot be undone."

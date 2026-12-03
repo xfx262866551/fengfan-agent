@@ -348,6 +348,78 @@ var allowedRouteAreas = map[string]bool{
 	"sessions":  true,
 	"messages":  true,
 	"artifacts": true,
+	// 任务192/A103：企业平台业务域（提案 §4 的 11 组缺口）。
+	//
+	// 这些区域原先刻意不在白名单里，因为「问数助手管不了公司组织/预算」是
+	// 一条合理的安全默认。阶段 8b 的产品决定改变了这一点：办公室与统一
+	// 助手要让「所有业务都能从对话开始」，于是逐个把这些区域显式列入。
+	//
+	// 列在这里**不等于**放开写操作：
+	//   - `knowledge-bases` 下的门户/词表/过期策略是子路径，仍受
+	//     forbiddenRouteSegments 与只读区域约束；
+	//   - `tenants` 的写操作另由 tenantRouteRules 逐条点名（见下），
+	//     不经点名的一律拒绝；
+	//   - 分享、IM/Embed 渠道、凭据仍在 forbiddenRouteSegments 里硬禁。
+	"tenants":               true,
+	"notifications":         true,
+	"memories":              true,
+	"feedback":              true,
+	"document-workflows":    true,
+	"analytics":             true,
+	"office":                true,
+	"directives":            true,
+	"budget-quotas":         true,
+	"external-data-sources": true,
+	"external-identities":   true,
+	"tool-tiers":            true,
+	"model-catalog":         true,
+	"entity-aliases":        true,
+	"prompt-templates":      true,
+	"scenario-cards":        true,
+	"im-sync":               true,
+	"operations":            true,
+	"eval":                  true,
+}
+
+// tenantRouteRules gates the /tenants/:id/* sub-areas the catalog reaches.
+//
+// `/tenants/{id}/...` is a single route area covering everything the enterprise
+// platform hangs under a workspace: organisation, members, invitations,
+// borrow grants, audit, API keys, office presence, directives, workflows,
+// budgets, knowledge quality. They are wildly different in blast radius, so
+// the area is not opened wholesale: each **sub-area** (the segment after
+// {id}, or the literal segment for /tenants/<area>) is listed here with the
+// methods the model may use. A sub-area not listed is refused even if its
+// handler carries an x-agent tag, so a new annotation cannot widen the
+// reachable surface by accident.
+//
+// Methods are compared literally: a rule that lists only GET refuses DELETE
+// even when the handler is annotated destructive.
+var tenantRouteRules = map[string]map[string]bool{
+	// Read-only views: presence, org structure, members, audit, operations.
+	"office":                {http.MethodGet: true},
+	"directives":            {http.MethodGet: true, http.MethodPost: true},
+	"departments":           {http.MethodGet: true, http.MethodPost: true, http.MethodPut: true, http.MethodDelete: true, http.MethodPatch: true},
+	"company-members":       {http.MethodGet: true},
+	"join-requests":         {http.MethodGet: true, http.MethodPost: true},
+	"members":               {http.MethodGet: true, http.MethodPost: true, http.MethodPut: true, http.MethodDelete: true, http.MethodPatch: true},
+	"invitations":           {http.MethodGet: true, http.MethodPost: true, http.MethodDelete: true},
+	"audit-log":             {http.MethodGet: true, http.MethodPost: true},
+	"operations":            {http.MethodGet: true},
+	"document-workflows":    {http.MethodGet: true, http.MethodPost: true, http.MethodPut: true},
+	"budget-quotas":         {http.MethodGet: true, http.MethodPost: true, http.MethodPut: true, http.MethodDelete: true},
+	"analytics":             {http.MethodGet: true, http.MethodPost: true},
+	"feedback":              {http.MethodGet: true, http.MethodPost: true},
+	"memories":              {http.MethodGet: true, http.MethodPut: true, http.MethodDelete: true},
+	"external-data-sources": {http.MethodGet: true, http.MethodPost: true, http.MethodPut: true, http.MethodDelete: true},
+	"external-identities":   {http.MethodGet: true, http.MethodPut: true, http.MethodDelete: true},
+	"im-sync":               {http.MethodGet: true, http.MethodPost: true},
+	"prompt-templates":      {http.MethodGet: true, http.MethodPost: true, http.MethodPut: true, http.MethodDelete: true},
+	"scenario-cards":        {http.MethodGet: true, http.MethodPost: true, http.MethodPut: true, http.MethodDelete: true},
+	"kb-borrow-requests":    {http.MethodGet: true, http.MethodPost: true},
+	"kb-grants":             {http.MethodGet: true, http.MethodPost: true, http.MethodDelete: true},
+	"settings":              {http.MethodGet: true, http.MethodPut: true},
+	"kbs":                   {http.MethodPatch: true},
 }
 
 // readOnlyRouteAreas admit only operations that change nothing. Deleting,
@@ -376,6 +448,16 @@ var forbiddenRouteSegments = map[string]bool{
 	"guidance":             true,
 	"transcript":           true,
 	"install-events":       true,
+	// 任务192/A103：企业平台新增的凭据/身份面。
+	//
+	// api-keys 是长期令牌，api-principal-* 是机器身份配置——两者一旦能由
+	// 对话创建，等于让模型给自己发一把不过期的钥匙。invite-links 同理：
+	// 链接就是入组凭证。这些路径无论出现在哪个区域都拒绝，避免将来某个
+	// 区域放开时把它们顺带带进来。
+	"api-keys":                 true,
+	"api-principal-config":     true,
+	"api-principal-test-token": true,
+	"invite-links":             true,
 }
 
 // sandboxSkillsRoute reports whether a route in the sandbox-configs area
@@ -554,9 +636,17 @@ func validateOperation(op Operation) error {
 	if readOnlyRouteAreas[area] && op.Risk.Mutates() {
 		return fmt.Errorf("route %q is in an area an agent may only read", op.Route)
 	}
-	if area == "tenants" && op.Method != http.MethodGet &&
-		(op.Route != "/api/v1/tenants/current" || op.Method != http.MethodPatch || op.Risk != RiskWrite) {
-		return fmt.Errorf("route %q only permits current workspace reads and profile patches", op.Route)
+	// 任务192/A103：/tenants 下按子域逐条限方法。
+	//
+	// 旧规则只允许 GET 与 /tenants/current 的 PATCH；企业平台把组织、成员、
+	// 预算、工作流等全部挂在 /tenants/:id/* 之后，于是「对话里能办业务」
+	// 与「只读」直接冲突。这里改为按**子域**点名：只有 tenantRouteRules
+	// 明确列出的子域与该子域的方法才放行，其余（含将来新增而未点名的）
+	// 一律拒绝——加注解不会自动扩大可达面。
+	if area == "tenants" {
+		if err := checkTenantRouteTier(op); err != nil {
+			return err
+		}
 	}
 
 	seenNames := map[string]bool{}
@@ -695,6 +785,61 @@ func (p Param) itemType() ParamType {
 // validateRead checks a target read of op: a single-object read whose
 // parameters op supplies (item, if set, is filled per item instead, with
 // itemType) and whose result has label.
+// checkTenantRouteTier enforces tenantRouteRules for one /tenants/* operation.
+//
+// The sub-area is the first literal segment after the tenant id for
+// /tenants/:id/<area>/..., or else the first segment for /tenants/<area>
+// (current workspace reads, members, kv). A path whose sub-area is not
+// listed is refused: /tenants is the widest area in the catalog, so the
+// default there has to be "closed", not "open".
+func checkTenantRouteTier(op Operation) error {
+	rest := strings.TrimPrefix(op.Route, "/api/v1/tenants/")
+	segments := strings.Split(rest, "/")
+	sub := ""
+	switch {
+	case len(segments) == 0:
+		return fmt.Errorf("route %q: empty tenant path", op.Route)
+	case segments[0] == "current":
+		// /tenants/current[/members] — the caller's own workspace. Only the
+		// two reads and the profile PATCH are open; anything deeper
+		// (api-keys, invitations, kv) is a privileged surface that must not
+		// reach the model through a "current workspace" shortcut.
+		if op.Method == http.MethodGet && (len(segments) == 1 || segments[1] == "members") {
+			return nil
+		}
+		if len(segments) == 1 && op.Method == http.MethodPatch {
+			if op.Risk != RiskWrite {
+				return fmt.Errorf("route %q: the workspace profile PATCH must be a write", op.Route)
+			}
+			return nil
+		}
+		return fmt.Errorf("route %q: /tenants/current only permits reads, members reads and a profile PATCH", op.Route)
+	case strings.HasPrefix(segments[0], ":"):
+		if len(segments) < 2 {
+			// Bare /tenants/:id — read the workspace itself, or (Owner)
+			// update/delete it. Those stay out of the catalog.
+			return fmt.Errorf("route %q: bare workspace update/delete is not an agent operation", op.Route)
+		}
+		sub = segments[1]
+	default:
+		// /tenants/<literal>/... e.g. /tenants/departments, /tenants/all.
+		sub = segments[0]
+	}
+	// A parameter where the sub-area should be (e.g. /tenants/:id/:x) is
+	// ambiguous; refuse rather than guess.
+	if strings.HasPrefix(sub, ":") || strings.HasPrefix(sub, "*") {
+		return fmt.Errorf("route %q: tenant sub-area must be a literal segment", op.Route)
+	}
+	methods, ok := tenantRouteRules[sub]
+	if !ok {
+		return fmt.Errorf("route %q: tenant sub-area %q is not open to the agent", op.Route, sub)
+	}
+	if !methods[op.Method] {
+		return fmt.Errorf("route %q: tenant sub-area %q does not allow %s", op.Route, sub, op.Method)
+	}
+	return nil
+}
+
 func (c *Catalog) validateRead(op Operation, id, label, item string, itemType ParamType) error {
 	target, ok := c.Get(id)
 	if !ok {

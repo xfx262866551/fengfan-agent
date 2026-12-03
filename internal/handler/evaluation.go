@@ -37,8 +37,7 @@ type EvaluationRequest struct {
 // @Produce      json
 // @Param        request  body      EvaluationRequest  true  "评估请求参数"
 // @Success      200      {object}  handler.DataResponse{data=types.EvaluationDetail}  "评估任务"
-// @Failure      400      {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /evaluation/ [post]
 func (e *EvaluationHandler) Evaluation(c *gin.Context) {
@@ -100,8 +99,7 @@ type GetEvaluationRequest struct {
 // @Produce      json
 // @Param        task_id  query     string  true  "评估任务ID"
 // @Success      200      {object}  handler.DataResponse{data=types.EvaluationDetail}  "评估结果"
-// @Failure      400      {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /evaluation/ [get]
 func (e *EvaluationHandler) GetEvaluationResult(c *gin.Context) {

@@ -10571,6 +10571,26 @@ export default {
         label: '看營運統計',
         prompt: '看一下本週的營運統計概況',
       },
+      myCollaboration: {
+        label: '看我的協同與批示',
+        prompt: '列出等我處理的事項和待回覆的批示',
+      },
+      knowledgeQuality: {
+        label: '看零命中文件',
+        prompt: '列出最近沒人搜到的文件，我看看該補什麼',
+      },
+      myUsage: {
+        label: '看我的本月用量',
+        prompt: '我這個月用了多少 token',
+      },
+      organization: {
+        label: '看組織架構',
+        prompt: '列出公司現在的部門與人數',
+      },
+      auditLog: {
+        label: '查稽核日誌',
+        prompt: '看一下最近的稽核事件',
+      },
     },
   },
   officeShell: {

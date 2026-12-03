@@ -934,8 +934,7 @@ func (h *Handler) setupSSEStream(reqCtx *qaRequestContext, generateTitle bool, m
 // @Param        request  body      SearchKnowledgeRequest  true  "搜索请求"
 // @Param        resource_urls  query     string  false  "文件引用形式，public 返回可加载直链"  Enums(handle, public)  default(handle)
 // @Success      200      {object}  map[string]interface{}  "搜索结果"
-// @Failure      400      {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /knowledge-search [post]
 func (h *Handler) SearchKnowledge(c *gin.Context) {
@@ -1135,8 +1134,7 @@ func knowledgeSearchOptions(request *SearchKnowledgeRequest) (*types.KnowledgeSe
 // @Param        request     body      CreateKnowledgeQARequest true  "问答请求"
 // @Param        resource_urls  query     string  false  "文件引用形式，public 返回可加载直链"  Enums(handle, public)  default(handle)
 // @Success      200         {string}  string  "SSE 事件流"
-// @Failure      400         {object}  errors.AppError          "请求参数错误"
-// @Security     Bearer
+// @Failure      400         {object}  github_com_Tencent_WeKnora_internal_errors.AppError          "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /knowledge-chat/{session_id} [post]
 func (h *Handler) KnowledgeQA(c *gin.Context) {
@@ -1165,8 +1163,7 @@ func (h *Handler) KnowledgeQA(c *gin.Context) {
 // @Param        request     body      CreateKnowledgeQARequest true  "问答请求"
 // @Param        resource_urls  query     string  false  "文件引用形式，public 返回可加载直链"  Enums(handle, public)  default(handle)
 // @Success      200         {string}  string  "SSE 事件流"
-// @Failure      400         {object}  errors.AppError          "请求参数错误"
-// @Security     Bearer
+// @Failure      400         {object}  github_com_Tencent_WeKnora_internal_errors.AppError          "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /agent-chat/{session_id} [post]
 func (h *Handler) AgentQA(c *gin.Context) {

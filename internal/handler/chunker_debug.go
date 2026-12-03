@@ -118,7 +118,6 @@ type PreviewChunkingResponse struct {
 // @Failure      400      {object}  map[string]interface{}           "请求参数错误"
 // @Failure      413      {object}  map[string]interface{}           "文本超过预览限制"
 // @Failure      504      {object}  map[string]interface{}           "分块超时"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /chunker/preview [post]
 func PreviewChunking(c *gin.Context) {

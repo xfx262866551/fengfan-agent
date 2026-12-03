@@ -116,7 +116,7 @@ func (h *AutomationHandler) ListAutomations(c *gin.Context) {
 // @Produce      json
 // @Param        request  body      CreateAutomationRequest  true  "自动化"
 // @Success      201      {object}  handler.DataResponse{data=types.Automation}  "创建的自动化"
-// @Failure      400      {object}  errors.AppError  "参数不合法"
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "参数不合法"
 // @Security     Bearer
 // @x-agent      {"id":"automation.create","role":"viewer","risk":"write","label_param":"name","always_confirm":true}
 // @x-agent-hint "Creates an automation the WeKnora assistant runs as the user. If work requires other agents, name them and their assignments in the instruction so the assistant can delegate. Turn the user's wording into a cron expression (five fields, minute first) and an IANA timezone, and check it with automation.validate_trigger first, telling the user the next run times it returns. Runs are unattended: write the instruction as a complete task, since nobody can answer questions during a run. access_level defaults to confirm, where each change waits for the user's approval; only set auto_write when the user asks for it."
@@ -155,7 +155,7 @@ type ValidateTriggerResult struct {
 // @Produce      json
 // @Param        request  body      ValidateTriggerRequest  true  "触发器"
 // @Success      200      {object}  handler.DataResponse{data=ValidateTriggerResult}  "未来触发时间"
-// @Failure      400      {object}  errors.AppError  "触发器不合法"
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "触发器不合法"
 // @Security     Bearer
 // @x-agent      {"id":"automation.validate_trigger","risk":"probe"}
 // @x-agent-hint "Checks a trigger and returns its next three run times in UTC; convert them to the trigger's timezone for the user."
@@ -181,7 +181,7 @@ func (h *AutomationHandler) ValidateTrigger(c *gin.Context) {
 // @Produce      json
 // @Param        session_id  path      string  true  "会话 ID"
 // @Success      200         {object}  handler.DataResponse{data=types.Automation}  "自动化"
-// @Failure      404         {object}  errors.AppError  "不存在"
+// @Failure      404         {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "不存在"
 // @Security     Bearer
 // @Router       /automations/by-session/{session_id} [get]
 func (h *AutomationHandler) GetAutomationBySession(c *gin.Context) {
@@ -199,7 +199,7 @@ func (h *AutomationHandler) GetAutomationBySession(c *gin.Context) {
 // @Produce      json
 // @Param        id   path      string  true  "自动化 ID"  extensions(x-agent=automation_id)
 // @Success      200  {object}  handler.DataResponse{data=types.Automation}  "自动化"
-// @Failure      404  {object}  errors.AppError  "不存在"
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "不存在"
 // @Security     Bearer
 // @x-agent      {"id":"automation.get","risk":"read"}
 // @x-agent-hint "Returns one automation, including its instruction."
@@ -222,7 +222,7 @@ func (h *AutomationHandler) GetAutomation(c *gin.Context) {
 // @Param        id       path      string                 true  "自动化 ID"  extensions(x-agent=automation_id)
 // @Param        request  body      types.AutomationPatch  true  "要修改的字段"
 // @Success      200      {object}  handler.DataResponse{data=types.Automation}  "修改后的自动化"
-// @Failure      400      {object}  errors.AppError  "参数不合法"
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "参数不合法"
 // @Security     Bearer
 // @x-agent      {"id":"automation.update","role":"viewer","risk":"write","target":"automation.get","label":"name","always_confirm":true}
 // @x-agent-hint "Changes the listed fields of an automation; a field left out is kept. Check a new trigger with automation.validate_trigger first. Use automation.pause and automation.resume to switch it off and on."
@@ -248,7 +248,7 @@ func (h *AutomationHandler) UpdateAutomation(c *gin.Context) {
 // @Produce      json
 // @Param        id   path      string  true  "自动化 ID"  extensions(x-agent=automation_id)
 // @Success      200  {object}  handler.SuccessResponse  "删除成功"
-// @Failure      404  {object}  errors.AppError  "不存在"
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "不存在"
 // @Security     Bearer
 // @x-agent      {"id":"automation.delete","role":"viewer","risk":"destructive","target":"automation.get","label":"name"}
 // @x-agent-hint "Deletes an automation with its run history and conversations. Cannot be undone; automation.pause keeps it."
@@ -308,7 +308,7 @@ func (h *AutomationHandler) ResumeAutomation(c *gin.Context) {
 // @Produce      json
 // @Param        id   path      string  true  "自动化 ID"  extensions(x-agent=automation_id)
 // @Success      202  {object}  handler.DataResponse{data=types.AutomationRun}  "排队的运行"
-// @Failure      409  {object}  errors.AppError  "已有运行"
+// @Failure      409  {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "已有运行"
 // @Security     Bearer
 // @x-agent      {"id":"automation.run_now","role":"viewer","risk":"write","target":"automation.get","label":"name","always_confirm":true}
 // @x-agent-hint "Queues a run now, in the background; follow it with automation.list_runs."
@@ -453,11 +453,13 @@ func (h *AutomationHandler) AddAutomationGrant(c *gin.Context) {
 // @Summary      列出我的通知
 // @Tags         通知
 // @Produce      json
-// @Param        limit   query     int   false  "条数，最多 100"
-// @Param        cursor  query     string  false  "上一页返回的 next_cursor"
-// @Param        unread  query     bool  false  "只看未读"
-// @Success      200     {object}  map[string]interface{}  "{items, pending, unread, read_count, next_cursor}"
+// @Param        limit   query     int   false  "条数，最多 100" extensions(x-agent,x-agent-maximum=100)
+// @Param        cursor  query     string  false  "上一页返回的 next_cursor" extensions(x-agent=cursor)
+// @Param        unread  query     bool  false  "只看未读" extensions(x-agent)
+// @Success      200     {object}  handler.DataResponse{data=service.NotificationPage}
 // @Security     Bearer
+// @x-agent      {"id":"notification.list","risk":"read","max_items":100}
+// @x-agent-hint "The caller’s notifications: approvals, automation results and system messages, newest first."
 // @Router       /notifications [get]
 func (h *AutomationHandler) ListNotifications(c *gin.Context) {
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
@@ -480,8 +482,10 @@ type markNotificationsReadRequest struct {
 // @Accept       json
 // @Produce      json
 // @Param        request  body      object  false  "{ids}"
-// @Success      200      {object}  map[string]interface{}  "结果"
+// @Success      200      {object}  handler.SuccessResponse  "结果"
 // @Security     Bearer
+// @x-agent      {"id":"notification.mark_read","risk":"probe"}
+// @x-agent-hint "Marks notifications read; an empty id list marks all read. Only affects the read flag, never pending work."
 // @Router       /notifications/read [post]
 func (h *AutomationHandler) MarkNotificationsRead(c *gin.Context) {
 	var req markNotificationsReadRequest

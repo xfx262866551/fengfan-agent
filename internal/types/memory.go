@@ -285,17 +285,17 @@ func (MemorySubject) TableName() string { return "memory_subjects" }
 
 // MemoryItem is a single remembered statement.
 type MemoryItem struct {
-	ID        string `json:"id"         gorm:"primaryKey;type:varchar(36)"`
+	ID        string `json:"id"         gorm:"primaryKey;type:varchar(36)" extensions:"x-agent=memory_id"`
 	TenantID  uint64 `json:"tenant_id"  gorm:"column:tenant_id;not null"`
 	SubjectID string `json:"subject_id" gorm:"column:subject_id;type:varchar(512);not null"`
-	Kind      string `json:"kind"       gorm:"type:varchar(32);not null"`
-	Content   string `json:"content"    gorm:"not null"`
+	Kind      string `json:"kind"       gorm:"type:varchar(32);not null" extensions:"x-agent"`
+	Content   string `json:"content"    gorm:"not null" extensions:"x-agent"`
 	// Topic is the readable subject the statement is about, as the extraction
 	// model named it ("在用的数据库"). It is kept verbatim next to the
 	// normalized key because it is the best retrieval handle available: a
 	// question often names the topic while the statement itself only carries
 	// the value ("已经迁到 PostgreSQL").
-	Topic string `json:"topic" gorm:"type:varchar(255);not null;default:''"`
+	Topic string `json:"topic" gorm:"type:varchar(255);not null;default:''" extensions:"x-agent"`
 	// NormalizedKey identifies the topic this item is about. A new item with
 	// the same key as an active one supersedes it, which is how contradictions
 	// ("I use MySQL" then "I moved to Postgres") resolve without an LLM in the

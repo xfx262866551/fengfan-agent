@@ -374,9 +374,8 @@ type ImageAttrSchemaData struct {
 // @Param        request        body      types.SearchParams true   "搜索参数"
 // @Param        resource_urls  query     string  false  "文件引用形式，public 返回可加载直链"  Enums(handle, public)  default(handle)
 // @Success      200            {object}  handler.HybridSearchResponse  "搜索结果"
-// @Failure      400            {object}  errors.AppError               "请求参数错误"
-// @Failure      404            {object}  errors.AppError               "知识库不存在"
-// @Security     Bearer
+// @Failure      400            {object}  github_com_Tencent_WeKnora_internal_errors.AppError               "请求参数错误"
+// @Failure      404            {object}  github_com_Tencent_WeKnora_internal_errors.AppError               "知识库不存在"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"knowledge_base.search","risk":"probe","method":"post","max_items":30}
 // @x-agent-hint "Runs the raw vector and keyword recall of one knowledge base, without rerank, and returns the chunks it finds in rank order, so you can see why something is or is not found. match_type 0 is a vector hit, 1 a keyword hit; score ranks the merged results and is not a similarity. Each threshold filters its own retriever before merging: leave them out to see every candidate, or set them to an agent's vector_threshold and keyword_threshold to see what passes. For answering a question, use search_knowledge instead."
@@ -478,9 +477,8 @@ func (h *KnowledgeBaseHandler) HybridSearch(c *gin.Context) {
 // @Produce      json
 // @Param        request  body      types.KnowledgeBase  true  "知识库信息"
 // @Success      201      {object}  handler.DataResponse{data=handler.KnowledgeBaseView}  "创建的知识库"
-// @Failure      400      {object}  errors.AppError                                      "请求参数错误"
-// @Failure      500      {object}  errors.AppError                                      "服务器错误"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError                                      "请求参数错误"
+// @Failure      500      {object}  github_com_Tencent_WeKnora_internal_errors.AppError                                      "服务器错误"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"knowledge_base.create","risk":"write","label_param":"name"}
 // @x-agent-hint "Creates a knowledge base owned by the user. Omit type for document. Omit indexing flags for vector and keyword search. Set embedding_model_id and summary_model_id from model.list. vector_store_id can be chosen only now. A field you leave out keeps its default."
@@ -587,10 +585,9 @@ func (h *KnowledgeBaseHandler) validateAndGetKnowledgeBase(
 // @Param        id         path      string  true   "知识库ID"  extensions(x-agent=knowledge_base_id)
 // @Param        agent_id   query     string  false  "共享智能体 ID（用于校验智能体是否有权访问该知识库）"
 // @Success      200  {object}  handler.DataResponse{data=handler.KnowledgeBaseView}  "知识库详情"
-// @Failure      400  {object}  errors.AppError  "请求参数错误"
-// @Failure      403  {object}  errors.AppError  "无权访问知识库"
-// @Failure      404  {object}  errors.AppError  "知识库不存在"
-// @Security     Bearer
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "请求参数错误"
+// @Failure      403  {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "无权访问知识库"
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "知识库不存在"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"knowledge_base.get","risk":"read"}
 // @x-agent-hint "Check which indexes are enabled (vector, keyword, Wiki, graph) and whether documents are processing."
@@ -639,9 +636,8 @@ func (h *KnowledgeBaseHandler) GetKnowledgeBase(c *gin.Context) {
 // @Param        agent_id  query     string  false  "共享智能体 ID（传入时返回该智能体可用的知识库）"
 // @Param        creator   query     string  false  "按创建者过滤，仅 mine 与 others 生效"  Enums(mine, others)
 // @Success      200       {object}  handler.DataResponse{data=[]handler.KnowledgeBaseView}  "知识库列表"
-// @Failure      400       {object}  errors.AppError                                         "请求参数错误"
-// @Failure      500       {object}  errors.AppError                                         "服务器错误"
-// @Security     Bearer
+// @Failure      400       {object}  github_com_Tencent_WeKnora_internal_errors.AppError                                         "请求参数错误"
+// @Failure      500       {object}  github_com_Tencent_WeKnora_internal_errors.AppError                                         "服务器错误"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"knowledge_base.list","risk":"read","max_items":200}
 // @x-agent-hint "The workspace's own knowledge bases, up to 200. Ones shared from other workspaces are in knowledge_base.list_shared."
@@ -816,10 +812,9 @@ func pickUserDisplayName(u *types.User) string {
 // @Produce      json
 // @Param        id  path      string  true  "知识库ID"
 // @Success      200  {object}  handler.DataResponse{data=handler.KnowledgeBaseView}  "更新后的知识库"
-// @Failure      400  {object}  errors.AppError                                      "请求参数错误"
-// @Failure      404  {object}  errors.AppError                                      "知识库不存在"
-// @Failure      500  {object}  errors.AppError                                      "服务器错误"
-// @Security     Bearer
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError                                      "请求参数错误"
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError                                      "知识库不存在"
+// @Failure      500  {object}  github_com_Tencent_WeKnora_internal_errors.AppError                                      "服务器错误"
 // @Security     ApiKeyAuth
 // @Router       /knowledge-bases/{id}/pin [put]
 func (h *KnowledgeBaseHandler) TogglePinKnowledgeBase(c *gin.Context) {
@@ -887,10 +882,9 @@ func (r *UpdateKnowledgeBaseRequest) UnmarshalJSON(data []byte) error {
 // @Param        id       path      string                     true  "知识库ID"
 // @Param        request  body      UpdateKnowledgeBaseRequest true  "更新请求"
 // @Success      200      {object}  handler.DataResponse{data=handler.KnowledgeBaseView}  "更新后的知识库"
-// @Failure      400      {object}  errors.AppError                                      "请求参数错误"
-// @Failure      403      {object}  errors.AppError                                      "无权限"
-// @Failure      404      {object}  errors.AppError                                      "知识库不存在"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError                                      "请求参数错误"
+// @Failure      403      {object}  github_com_Tencent_WeKnora_internal_errors.AppError                                      "无权限"
+// @Failure      404      {object}  github_com_Tencent_WeKnora_internal_errors.AppError                                      "知识库不存在"
 // @Security     ApiKeyAuth
 // @Router       /knowledge-bases/{id} [put]
 func (h *KnowledgeBaseHandler) UpdateKnowledgeBase(c *gin.Context) {
@@ -1285,10 +1279,9 @@ func fillOmittedIndexingFlags(raw []byte, kb *types.KnowledgeBase) {
 // @Param        id       path      string                            true  "知识库ID"  extensions(x-agent=knowledge_base_id)
 // @Param        request  body      handler.PatchKnowledgeBaseRequest true  "要修改的字段"
 // @Success      200      {object}  handler.DataResponse{data=handler.KnowledgeBaseView}  "更新后的知识库"
-// @Failure      400      {object}  errors.AppError                                      "请求参数错误"
-// @Failure      403      {object}  errors.AppError                                      "无权限"
-// @Failure      404      {object}  errors.AppError                                      "知识库不存在"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError                                      "请求参数错误"
+// @Failure      403      {object}  github_com_Tencent_WeKnora_internal_errors.AppError                                      "无权限"
+// @Failure      404      {object}  github_com_Tencent_WeKnora_internal_errors.AppError                                      "知识库不存在"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"knowledge_base.update","risk":"write","target":"knowledge_base.get","label":"name"}
 // @x-agent-hint "Changes the settings you send; a field left out is kept, including one indexing flag or one chunking field. Model ids come from model.list. embedding_model_id cannot change after documents exist. vector_store_id cannot be changed. Parsing settings (strategy, enable_parent_child, parent_chunk_size, child_chunk_size, VLM/ASR and question_generation_enabled/question_count) affect future parses; existing documents need an explicit knowledge.reparse or knowledge.batch_reparse. Read current settings first. For parser routing send parser_file_types and parser_engine from knowledge_base.list_parser_engines; empty parser_engine restores defaults. Use image_pipeline=smartocr for adaptive OCR, or default plus image_caption_enabled/image_ocr_enabled for manual image processing. Graph node types stay in the knowledge base editor."
@@ -1386,10 +1379,9 @@ func (h *KnowledgeBaseHandler) PatchKnowledgeBase(c *gin.Context) {
 // @Produce      json
 // @Param        id   path      string  true  "知识库ID"  extensions(x-agent=knowledge_base_id)
 // @Success      200  {object}  handler.DataResponse{data=types.KnowledgeBaseProfile}  "生成的知识库画像"
-// @Failure      400  {object}  errors.AppError                                       "知识库类型不支持或未配置模型"
-// @Failure      403  {object}  errors.AppError                                       "无权限"
-// @Failure      404  {object}  errors.AppError                                       "知识库不存在"
-// @Security     Bearer
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError                                       "知识库类型不支持或未配置模型"
+// @Failure      403  {object}  github_com_Tencent_WeKnora_internal_errors.AppError                                       "无权限"
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError                                       "知识库不存在"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"knowledge_base.generate_profile","risk":"write","target":"knowledge_base.get","label":"name"}
 // @x-agent-hint "Regenerates the AI summary of what the knowledge base covers, with one model call. A description the user wrote is kept."
@@ -1439,10 +1431,9 @@ const knowledgeBaseProfileRequestTimeout = 2 * time.Minute
 // @Produce      json
 // @Param        id   path      string  true  "知识库ID"  extensions(x-agent=knowledge_base_id)
 // @Success      200  {object}  handler.MessageResponse  "删除成功"
-// @Failure      400  {object}  errors.AppError          "请求参数错误"
-// @Failure      403  {object}  errors.AppError          "仅所有者可删除"
-// @Failure      404  {object}  errors.AppError          "知识库不存在"
-// @Security     Bearer
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError          "请求参数错误"
+// @Failure      403  {object}  github_com_Tencent_WeKnora_internal_errors.AppError          "仅所有者可删除"
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError          "知识库不存在"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"knowledge_base.delete","risk":"destructive","target":"knowledge_base.get","label":"name"}
 // @x-agent-hint "Deletes the knowledge base and every document in it. Cannot be undone. Only the owner can delete it."
@@ -1513,10 +1504,9 @@ type DuplicateKnowledgeBaseResponse struct {
 // @Produce      json
 // @Param        request  body      CopyKnowledgeBaseRequest   true  "复制请求"
 // @Success      200      {object}  handler.DataResponse{data=handler.CopyKnowledgeBaseResponse}  "任务ID"
-// @Failure      400      {object}  errors.AppError                                              "请求参数错误"
-// @Failure      401      {object}  errors.AppError                                              "未认证"
-// @Failure      403      {object}  errors.AppError                                              "无权限"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError                                              "请求参数错误"
+// @Failure      401      {object}  github_com_Tencent_WeKnora_internal_errors.AppError                                              "未认证"
+// @Failure      403      {object}  github_com_Tencent_WeKnora_internal_errors.AppError                                              "无权限"
 // @Security     ApiKeyAuth
 // @x-agent {"id":"knowledge_base.copy","risk":"write","target":"knowledge_base.get","label":"name"}
 // @x-agent-hint "Copy content into a NEW knowledge base in the same workspace. Starts a background job; follow knowledge_base.get_copy_progress until completed before claiming success. Existing destination replacement is not supported."
@@ -1669,9 +1659,9 @@ func (h *KnowledgeBaseHandler) CopyKnowledgeBase(c *gin.Context) {
 // @Produce      json
 // @Param        id       path      string                  true  "源知识库 ID" extensions(x-agent=knowledge_base_id)
 // @Success      201      {object}  handler.DataResponse{data=handler.DuplicateKnowledgeBaseData}  "创建后的知识库副本"
-// @Failure      400      {object}  errors.AppError                                               "请求参数错误"
-// @Failure      403      {object}  errors.AppError                                               "无权限"
-// @Failure      404      {object}  errors.AppError                                               "知识库不存在"
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError                                               "请求参数错误"
+// @Failure      403      {object}  github_com_Tencent_WeKnora_internal_errors.AppError                                               "无权限"
+// @Failure      404      {object}  github_com_Tencent_WeKnora_internal_errors.AppError                                               "知识库不存在"
 // @Security     Bearer
 // @x-agent {"id":"knowledge_base.duplicate","risk":"write","target":"knowledge_base.get","label":"name"}
 // @x-agent-hint "Create an empty knowledge base with the source settings only. Does NOT copy documents, FAQ, chunks, indexes, wiki, sharing or pins. To copy content use knowledge_base.copy instead. Rename the new knowledge_base_id with knowledge_base.update if needed."
@@ -1739,9 +1729,8 @@ func (h *KnowledgeBaseHandler) DuplicateKnowledgeBase(c *gin.Context) {
 // @Produce      json
 // @Param        task_id  path      string  true  "任务ID" extensions(x-agent)
 // @Success      200      {object}  handler.DataResponse{data=types.KBCloneProgress}  "进度信息"
-// @Failure      400      {object}  errors.AppError                                  "请求参数错误"
-// @Failure      404      {object}  errors.AppError                                  "任务不存在"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError                                  "请求参数错误"
+// @Failure      404      {object}  github_com_Tencent_WeKnora_internal_errors.AppError                                  "任务不存在"
 // @Security     ApiKeyAuth
 // @x-agent {"id":"knowledge_base.get_copy_progress","risk":"read"}
 // @x-agent-hint "Read a task_id from knowledge_base.copy; distinguish queued/running work from a completed or failed copy."
@@ -1856,11 +1845,10 @@ func validateKnowledgeBasePromptInstructions(kb *types.KnowledgeBase) error {
 // @Produce      json
 // @Param        id   path      string                  true  "源知识库 ID"  extensions(x-agent=knowledge_base_id)
 // @Success      200  {object}  handler.DataResponse{data=[]types.KnowledgeBase}  "可移动目标列表"
-// @Failure      400  {object}  errors.AppError                                   "请求参数错误"
-// @Failure      401  {object}  errors.AppError                                   "未认证"
-// @Failure      403  {object}  errors.AppError                                   "无权限"
-// @Failure      404  {object}  errors.AppError                                   "知识库不存在"
-// @Security     Bearer
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError                                   "请求参数错误"
+// @Failure      401  {object}  github_com_Tencent_WeKnora_internal_errors.AppError                                   "未认证"
+// @Failure      403  {object}  github_com_Tencent_WeKnora_internal_errors.AppError                                   "无权限"
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError                                   "知识库不存在"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"knowledge_base.list_move_targets","risk":"read"}
 // @x-agent-hint "Knowledge bases the documents of this one can be moved to: same type and embedding model."
@@ -1932,7 +1920,6 @@ func (h *KnowledgeBaseHandler) ListMoveTargets(c *gin.Context) {
 // @Tags         知识库
 // @Produce      json
 // @Success      200  {object}  handler.DataResponse{data=handler.ImageAttrSchemaData}
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /image-attrs/schema [get]
 func (h *KnowledgeBaseHandler) GetImageAttrsSchema(c *gin.Context) {

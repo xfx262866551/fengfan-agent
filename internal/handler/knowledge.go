@@ -343,9 +343,8 @@ func handleStorageQuotaError(c *gin.Context, err error) bool {
 // @Param        tag_ids       formData  string  false  "分类ID列表，逗号分隔"
 // @Param        process_config    formData  string  false  "处理配置JSON（KnowledgeProcessOverrides）"
 // @Success      200               {object}  handler.DataResponse{data=types.Knowledge}  "创建的知识"
-// @Failure      400               {object}  errors.AppError         "请求参数错误"
+// @Failure      400               {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Failure      409               {object}  map[string]interface{}  "文件重复"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /knowledge-bases/{id}/knowledge/file [post]
 func (h *KnowledgeHandler) CreateKnowledgeFromFile(c *gin.Context) {
@@ -528,9 +527,8 @@ type CreateKnowledgeFromURLRequest struct {
 // @Param        id       path      string  true  "知识库ID"  extensions(x-agent=knowledge_base_id)
 // @Param        request  body      CreateKnowledgeFromURLRequest  true  "URL请求"
 // @Success      201      {object}  handler.DataResponse{data=types.Knowledge}  "创建的知识"
-// @Failure      400      {object}  errors.AppError         "请求参数错误"
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Failure      409      {object}  map[string]interface{}  "URL重复"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"knowledge.create_from_url","risk":"write","target":"knowledge_base.get","label":"name"}
 // @x-agent-hint "Imports a user-provided public web page or file URL as a source document; ingests asynchronously. Check knowledge.get_parse_progress."
@@ -625,8 +623,7 @@ func (h *KnowledgeHandler) CreateKnowledgeFromURL(c *gin.Context) {
 // @Param        id       path      string                       true  "知识库ID"  extensions(x-agent=knowledge_base_id)
 // @Param        request  body      types.ManualKnowledgePayload true  "手工知识内容"
 // @Success      200      {object}  handler.DataResponse{data=types.Knowledge}       "创建的知识"
-// @Failure      400      {object}  errors.AppError              "请求参数错误"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError              "请求参数错误"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"knowledge.create_manual","risk":"write","target":"knowledge_base.get","label":"name"}
 // @x-agent-hint "Creates a source document from complete Markdown. Set status publish to start asynchronous ingestion; omitted status defaults to draft without indexing. Use draft only when requested. Check knowledge.get_parse_progress."
@@ -688,10 +685,9 @@ func (h *KnowledgeHandler) CreateManualKnowledge(c *gin.Context) {
 // @Produce      json
 // @Param        id   path      string  true  "知识ID"  extensions(x-agent=knowledge_id)
 // @Success      200  {object}  handler.DataResponse{data=types.Knowledge}  "知识详情"
-// @Failure      400  {object}  errors.AppError                             "请求参数错误"
-// @Failure      403  {object}  errors.AppError                             "无权访问所属知识库"
-// @Failure      404  {object}  errors.AppError                             "知识不存在"
-// @Security     Bearer
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError                             "请求参数错误"
+// @Failure      403  {object}  github_com_Tencent_WeKnora_internal_errors.AppError                             "无权访问所属知识库"
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError                             "知识不存在"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"knowledge.get","risk":"read"}
 // @Router       /knowledge/{id} [get]
@@ -738,9 +734,8 @@ func (h *KnowledgeHandler) GetKnowledge(c *gin.Context) {
 // @Param        id        path   string  true   "知识ID"  extensions(x-agent=knowledge_id)
 // @Param        attempt   query  int     false  "指定尝试号；省略或非正数=最新"  minimum(1)
 // @Success      200       {object}  handler.DataResponse{data=handler.KnowledgeSpansData}
-// @Failure      403       {object}  errors.AppError  "无权访问所属知识库"
-// @Failure      404       {object}  errors.AppError  "知识不存在"
-// @Security     Bearer
+// @Failure      403       {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "无权访问所属知识库"
+// @Failure      404       {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "知识不存在"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"knowledge.get_parse_progress","risk":"read"}
 // @x-agent-hint "Use when a document is stuck or failed: tells a stalled parse from a running one, names the failed stage."
@@ -1122,9 +1117,8 @@ func buildSpanTree(knowledgeID string, attempt int, rows []types.KnowledgeProces
 // @Param        sort_by      query     string  false  "排序字段" Enums(created_at,updated_at,file_name) default(created_at)  extensions(x-agent)
 // @Param        sort_order   query     string  false  "排序方向"  Enums(asc, desc)  default(desc)  extensions(x-agent)
 // @Success      200        {object}  handler.PageResponse{data=[]types.Knowledge}  "知识列表"
-// @Failure      400        {object}  errors.AppError                               "请求参数错误"
-// @Failure      403        {object}  errors.AppError                               "无权访问知识库"
-// @Security     Bearer
+// @Failure      400        {object}  github_com_Tencent_WeKnora_internal_errors.AppError                               "请求参数错误"
+// @Failure      403        {object}  github_com_Tencent_WeKnora_internal_errors.AppError                               "无权访问知识库"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"knowledge.list","risk":"read"}
 // @x-agent-hint "Use parse_status=failed to find documents that failed to parse; meta.total counts every match."
@@ -1270,8 +1264,7 @@ func (h *KnowledgeHandler) ListKnowledge(c *gin.Context) {
 // @Param        attr_filters query    string  false "属性筛选 JSON，同一属性多值 OR、属性间 AND"
 // @Param        attr_rules  query     string  false "属性逐值裁决 JSON（off 隐藏 / on 强制显示，on 优先）"
 // @Success      200  {object}  handler.PageResponse{data=[]types.ImageAsset}  "图片资产分页列表"
-// @Failure      400  {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /knowledge-bases/{id}/images [get]
 func (h *KnowledgeHandler) ListImages(c *gin.Context) {
@@ -1447,8 +1440,7 @@ type imageListRequestBody struct {
 // @Param        id    path      string              true  "知识库 ID"
 // @Param        body  body      imageListRequestBody false "筛选参数（与 GET /images 同名参数同义）"
 // @Success      200  {object}  handler.PageResponse{data=[]types.ImageAsset}  "图片资产分页列表"
-// @Failure      400  {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /knowledge-bases/{id}/images [post]
 func (h *KnowledgeHandler) ListImagesPost(c *gin.Context) {
@@ -1608,8 +1600,7 @@ func (h *KnowledgeHandler) GetGalleryConfig(c *gin.Context) {
 // @Produce      json
 // @Param        id   path      string  true  "知识库ID"  extensions(x-agent=knowledge_base_id)
 // @Success      200  {object}  handler.DataResponse{data=types.KnowledgeFolderTree}  "目录树"
-// @Failure      400  {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"knowledge.list_folders","risk":"read","root":"data.folders","max_items":200}
 // @x-agent-hint "Top-level document folders, up to 200. meta.root_document_count is documents with no folder and meta.total_document_count is every document. Sub-folders are not listed; filter knowledge.list by folder_path to look inside one."
@@ -1659,9 +1650,8 @@ type MoveKnowledgeToFolderRequest struct {
 // @Produce      json
 // @Param        request  body      MoveKnowledgeToFolderRequest  true  "移动请求"
 // @Success      200      {object}  handler.DataResponse{data=handler.FolderMoveData}  "移动成功"
-// @Failure      400      {object}  errors.AppError               "请求参数错误"
-// @Failure      403      {object}  errors.AppError               "权限不足"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError               "请求参数错误"
+// @Failure      403      {object}  github_com_Tencent_WeKnora_internal_errors.AppError               "权限不足"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"knowledge.move_to_folder","risk":"write","target":"knowledge_base.get","label":"name"}
 // @x-agent-hint "Files documents of one knowledge base under a folder path such as docs/spec, created on demand; an empty path moves them back to the top level. Nothing is reparsed."
@@ -1738,9 +1728,8 @@ type RenameKnowledgeFolderRequest struct {
 // @Param        id       path      string                        true  "知识库ID"  extensions(x-agent=knowledge_base_id)
 // @Param        request  body      RenameKnowledgeFolderRequest  true  "重命名请求"
 // @Success      200      {object}  handler.DataResponse{data=handler.FolderMoveData}  "重命名成功"
-// @Failure      400      {object}  errors.AppError               "请求参数错误"
-// @Failure      403      {object}  errors.AppError               "权限不足"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError               "请求参数错误"
+// @Failure      403      {object}  github_com_Tencent_WeKnora_internal_errors.AppError               "权限不足"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"knowledge.rename_folder","risk":"write","target":"knowledge_base.get","label":"name"}
 // @x-agent-hint "Moves a document folder and everything under it to a new path; an existing path is merged into."
@@ -1862,10 +1851,9 @@ func (h *KnowledgeHandler) requireKnowledgeInKB(
 // @Produce      json
 // @Param        id   path      string  true  "知识ID"  extensions(x-agent=knowledge_id)
 // @Success      200  {object}  handler.DataMessageResponse{data=handler.TaskIDData}  "任务已提交"
-// @Failure      400  {object}  errors.AppError  "请求参数错误或知识正在移动"
-// @Failure      403  {object}  errors.AppError  "需要编辑权限"
-// @Failure      404  {object}  errors.AppError  "知识不存在"
-// @Security     Bearer
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "请求参数错误或知识正在移动"
+// @Failure      403  {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "需要编辑权限"
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "知识不存在"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"knowledge.delete","risk":"destructive","target":"knowledge.get","label":"title"}
 // @x-agent-hint "Removes the document with its chunks, embeddings and graph data. Cannot be undone."
@@ -1937,9 +1925,8 @@ type BatchDeleteKnowledgeRequest struct {
 // @Produce      json
 // @Param        request  body      BatchDeleteKnowledgeRequest  true  "批量删除请求"
 // @Success      200      {object}  handler.SubmittedTaskResponse  "删除成功"
-// @Failure      400      {object}  errors.AppError              "请求参数错误"
-// @Failure      403      {object}  errors.AppError              "权限不足"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError              "请求参数错误"
+// @Failure      403      {object}  github_com_Tencent_WeKnora_internal_errors.AppError              "权限不足"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"knowledge.batch_delete","risk":"destructive","target":"knowledge_base.get","label":"name","items":{"param":"knowledge_ids","target":"knowledge.get","as":"knowledge_id","label":"title"}}
 // @x-agent-hint "Removes up to 20 documents of one knowledge base with their chunks, embeddings and graph data. Cannot be undone; the confirmation lists every document."
@@ -2033,9 +2020,8 @@ func (h *KnowledgeHandler) BatchDeleteKnowledge(c *gin.Context) {
 // @Produce      json
 // @Param        id   path      string  true  "知识库ID"
 // @Success      200  {object}  handler.SubmittedTaskResponse  "清空任务已提交"
-// @Failure      400  {object}  errors.AppError         "请求参数错误"
-// @Failure      403  {object}  errors.AppError         "权限不足"
-// @Security     Bearer
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
+// @Failure      403  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "权限不足"
 // @Security     ApiKeyAuth
 // @Router       /knowledge-bases/{id}/knowledge [delete]
 func (h *KnowledgeHandler) ClearKnowledgeBaseContents(c *gin.Context) {
@@ -2108,8 +2094,7 @@ func (h *KnowledgeHandler) ClearKnowledgeBaseContents(c *gin.Context) {
 // @Produce      application/octet-stream
 // @Param        id   path      string  true  "知识ID"
 // @Success      200  {file}    file    "文件内容"
-// @Failure      400  {object}  errors.AppError  "请求参数错误"
-// @Security     Bearer
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /knowledge/{id}/download [get]
 func (h *KnowledgeHandler) DownloadKnowledgeFile(c *gin.Context) {
@@ -2158,8 +2143,7 @@ func (h *KnowledgeHandler) DownloadKnowledgeFile(c *gin.Context) {
 // @Produce      application/pdf,image/jpeg,image/png,text/plain
 // @Param        id   path      string  true  "知识ID"
 // @Success      200  {file}    file    "文件内容"
-// @Failure      400  {object}  errors.AppError  "请求参数错误"
-// @Security     Bearer
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /knowledge/{id}/preview [get]
 func (h *KnowledgeHandler) PreviewKnowledgeFile(c *gin.Context) {
@@ -2208,8 +2192,7 @@ type GetKnowledgeBatchRequest struct {
 // @Param        kb_id     query     string   false  "可选，知识库ID（用于共享知识库时指定范围）"
 // @Param        agent_id  query     string   false  "可选，共享智能体ID（用于按智能体空间批量拉取文件详情）"
 // @Success      200       {object}  handler.DataResponse{data=[]types.Knowledge}  "知识列表"
-// @Failure      400       {object}  errors.AppError        "请求参数错误"
-// @Security     Bearer
+// @Failure      400       {object}  github_com_Tencent_WeKnora_internal_errors.AppError        "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /knowledge/batch [get]
 func (h *KnowledgeHandler) GetKnowledgeBatch(c *gin.Context) {
@@ -2434,8 +2417,7 @@ type UpdateKnowledgeRequest struct {
 // @Param        id       path      string                   true  "知识ID"  extensions(x-agent=knowledge_id)
 // @Param        request  body      UpdateKnowledgeRequest   true  "更新字段（均可选）"
 // @Success      200      {object}  handler.UpdateKnowledgeResponse  "更新成功"
-// @Failure      400      {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"knowledge.update","risk":"write","target":"knowledge.get","label":"title"}
 // @x-agent-hint "Sets a document's title or summary; a field left out is kept."
@@ -2574,8 +2556,7 @@ func (h *KnowledgeHandler) RegenerateKnowledgeSummary(c *gin.Context) {
 // @Param        id       path      string                       true  "知识ID"  extensions(x-agent=knowledge_id)
 // @Param        request  body      types.ManualKnowledgePayload true  "手工知识内容"
 // @Success      200      {object}  handler.DataResponse{data=types.Knowledge}       "更新后的知识"
-// @Failure      400      {object}  errors.AppError              "请求参数错误"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError              "请求参数错误"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"knowledge.update_manual","risk":"write","target":"knowledge.get","label":"title"}
 // @x-agent-hint "Replaces the whole Markdown of a document created as manual knowledge. Send the complete content, not a diff. status draft keeps it out of search; publish indexes it. Uploaded files cannot be edited this way."
@@ -2639,10 +2620,9 @@ type ReparseKnowledgeRequest struct {
 // @Param        id    path  string                   true   "知识ID"  extensions(x-agent=knowledge_id)
 // @Param        body  body  ReparseKnowledgeRequest  false  "可选；不传则沿用上传时的处理配置"
 // @Success      200  {object}  handler.DataMessageResponse{data=types.Knowledge}  "重新解析任务已提交"
-// @Failure      400  {object}  errors.AppError  "请求参数错误"
-// @Failure      403  {object}  errors.AppError  "权限不足"
-// @Failure      404  {object}  errors.AppError  "知识不存在"
-// @Security     Bearer
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "请求参数错误"
+// @Failure      403  {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "权限不足"
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "知识不存在"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"knowledge.reparse","risk":"write","target":"knowledge.get","label":"title"}
 // @x-agent-hint "Runs in the background; follow it with knowledge.get_parse_progress. Search results change meanwhile."
@@ -2712,10 +2692,9 @@ func (h *KnowledgeHandler) ReparseKnowledge(c *gin.Context) {
 // @Produce      json
 // @Param        id   path      string  true  "知识ID"  extensions(x-agent=knowledge_id)
 // @Success      200  {object}  handler.DataMessageResponse{data=types.Knowledge}  "取消已提交"
-// @Failure      400  {object}  errors.AppError         "状态不支持取消"
-// @Failure      403  {object}  errors.AppError         "权限不足"
-// @Failure      404  {object}  errors.AppError         "知识不存在"
-// @Security     Bearer
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "状态不支持取消"
+// @Failure      403  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "权限不足"
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "知识不存在"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"knowledge.cancel_parse","risk":"write","target":"knowledge.get","label":"title"}
 // @Router       /knowledge/{id}/cancel-parse [post]
@@ -2823,8 +2802,7 @@ func applyKnowledgeTagBatch(req *KnowledgeTagBatchRequest) error {
 // @Produce      json
 // @Param        request  body      handler.KnowledgeTagBatchRequest  true  "标签更新请求"
 // @Success      200      {object}  handler.SuccessResponse  "更新成功"
-// @Failure      400      {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"knowledge.set_tags","risk":"write","target":"knowledge_base.get","label":"name","items":{"param":"knowledge_ids","target":"knowledge.get","as":"knowledge_id","label":"title"}}
 // @x-agent-hint "Sets the same tags on up to 20 documents in one knowledge base, replacing the tags they have now. To add or remove one tag, read each document's tags with knowledge.get or knowledge.list first and pass the full resulting list. tag_ids come from knowledge_base.list_tags; an empty tag_ids clears every tag. It does not delete documents."
@@ -2906,8 +2884,7 @@ func (h *KnowledgeHandler) UpdateKnowledgeTagBatch(c *gin.Context) {
 // @Param        chunk_id  path      string  true  "分块ID"
 // @Param        request   body      object{image_info=string}  true  "图像信息"
 // @Success      200       {object}  handler.MessageResponse     "更新成功"
-// @Failure      400       {object}  errors.AppError            "请求参数错误"
-// @Security     Bearer
+// @Failure      400       {object}  github_com_Tencent_WeKnora_internal_errors.AppError            "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /knowledge/image/{id}/{chunk_id} [put]
 func (h *KnowledgeHandler) UpdateImageInfo(c *gin.Context) {
@@ -2976,8 +2953,7 @@ func (h *KnowledgeHandler) UpdateImageInfo(c *gin.Context) {
 // @Param        agent_id   query     string  false "Shared agent ID (search within agent's KB scope)"
 // @Param        recent     query     bool    false "Return recent files when keyword is empty"
 // @Success      200         {object}  handler.KnowledgeSearchKnowledgeResponse     "Search results"
-// @Failure      400         {object}  errors.AppError            "Invalid request"
-// @Security     Bearer
+// @Failure      400         {object}  github_com_Tencent_WeKnora_internal_errors.AppError            "Invalid request"
 // @Security     ApiKeyAuth
 // @Router       /knowledge/search [get]
 func (h *KnowledgeHandler) SearchKnowledge(c *gin.Context) {
@@ -3151,8 +3127,7 @@ type MoveKnowledgeResponse struct {
 // @Produce      json
 // @Param        request  body      handler.MoveKnowledgeRequest  true  "{source_kb_id, target_kb_id, knowledge_ids}"
 // @Success      200      {object}  handler.DataResponse{data=handler.MoveKnowledgeResponse}  "任务信息"
-// @Failure      400      {object}  errors.AppError                "请求参数错误"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError                "请求参数错误"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"knowledge.move","risk":"write","target":"knowledge_base.get","label":"name","items":{"param":"knowledge_ids","target":"knowledge.get","as":"knowledge_id","label":"title"}}
 // @x-agent-hint "Moves up to 20 documents to another knowledge base of the same workspace; knowledge_base_id is the destination, from knowledge_base.list_move_targets. Runs in the background; follow with knowledge.get_move_progress."
@@ -3351,8 +3326,7 @@ func (h *KnowledgeHandler) MoveKnowledge(c *gin.Context) {
 // @Produce      json
 // @Param        task_id  path      string                       true  "移动任务 ID"  extensions(x-agent)
 // @Success      200      {object}  handler.DataResponse{data=types.KnowledgeMoveProgress}  "进度信息"
-// @Failure      404      {object}  errors.AppError              "任务不存在"
-// @Security     Bearer
+// @Failure      404      {object}  github_com_Tencent_WeKnora_internal_errors.AppError              "任务不存在"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"knowledge.get_move_progress","risk":"read"}
 // @Router       /knowledge/move/progress/{task_id} [get]
@@ -3436,9 +3410,8 @@ type batchReparseKnowledgeRequest struct {
 // @Produce      json
 // @Param        request  body      batchReparseKnowledgeRequest  true  "批量重解析请求"
 // @Success      200      {object}  handler.SubmittedTaskResponse  "任务已提交"
-// @Failure      400      {object}  errors.AppError               "请求参数错误"
-// @Failure      403      {object}  errors.AppError               "权限不足"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError               "请求参数错误"
+// @Failure      403      {object}  github_com_Tencent_WeKnora_internal_errors.AppError               "权限不足"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"knowledge.batch_reparse","risk":"write","target":"knowledge_base.get","label":"name"}
 // @x-agent-hint "Reparses several documents of one knowledge base in the background; check them afterwards with knowledge.list parse_status. Search results change meanwhile."
@@ -3546,11 +3519,10 @@ func (h *KnowledgeHandler) BatchReparseKnowledge(c *gin.Context) {
 // @Produce      json
 // @Param        id   path      string  true  "知识库ID"
 // @Success      200  {object}  handler.DataResponse  "任务已提交"
-// @Failure      400  {object}  errors.AppError       "请求参数错误"
-// @Failure      403  {object}  errors.AppError       "权限不足"
-// @Failure      404  {object}  errors.AppError       "知识库不存在"
-// @Failure      409  {object}  errors.AppError       "有文档正在迁移中"
-// @Security     Bearer
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError       "请求参数错误"
+// @Failure      403  {object}  github_com_Tencent_WeKnora_internal_errors.AppError       "权限不足"
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError       "知识库不存在"
+// @Failure      409  {object}  github_com_Tencent_WeKnora_internal_errors.AppError       "有文档正在迁移中"
 // @Security     ApiKeyAuth
 // @Router       /knowledge-bases/{id}/rebuild-index [post]
 func (h *KnowledgeHandler) RebuildKnowledgeBaseIndex(c *gin.Context) {

@@ -142,24 +142,29 @@ export interface BusinessAction {
   minRole: ActionMinRole
   /** 是否为破坏性动作（前端提示需二次确认；真实门禁在服务端）。 */
   destructive?: boolean
+  /**
+   * 对应的后端操作 ID（`internal/agent/operations` 目录里的 `@x-agent` id）。
+   *
+   * 任务192/A103：让「前端能看到的动作」与「后端真能执行的操作」可对照。
+   * 覆盖守护测试会逐条核对这个值确实在目录里，避免前端出现点不动的入口。
+   */
+  operationId: string
 }
 
 /**
- * 「业务动作」目录（本任务先立**框架**，任务 192 补齐 11 组 @x-agent 后
- * 直接复用此结构扩充）。
+ * 「业务动作」目录。
  *
- * 刻意只收录**当前已有可执行入口**的几类动作：占位但点不动的按钮比没有
- * 按钮更糟。任务 192 会把 11 组补齐到这张表里。
+ * 任务192/A103：这份目录与**后端操作目录**（`internal/agent/operations` 里
+ * 带 `@x-agent` 的 handler）一一对应。每条动作的 `promptKey` 是一句引导词，
+ * 交给统一助手以发起人身份执行；能否真正执行由后端的路由守卫 + RBAC +
+ * ExecutionGuard 决定，前端这里只负责「按角色决定是否显示入口」。
+ *
+ * 为什么只列这些：每个 key 都要能在后端找到对应的操作 ID（见
+ * `internal/router/operations_coverage_test.go` 的必选清单）。占位但点不动
+ * 的入口比没有更糟，所以任务 192 只收录真正打通的能力。
  */
-export const BUSINESS_ACTIONS: BusinessAction[] = [
-  {
-    key: 'office.directive',
-    labelKey: 'officeActions.items.sendDirective.label',
-    fallbackLabel: '给同事下批示',
-    promptKey: 'officeActions.items.sendDirective.prompt',
-    fallbackPrompt: '帮我给部门的同事下一条批示：',
-    minRole: 'admin',
-  },
+const actions: BusinessAction[] = [
+  // —— 办公室与批示 ——
   {
     key: 'office.presence',
     labelKey: 'officeActions.items.teamStatus.label',
@@ -167,7 +172,27 @@ export const BUSINESS_ACTIONS: BusinessAction[] = [
     promptKey: 'officeActions.items.teamStatus.prompt',
     fallbackPrompt: '总结一下我们部门当前的工作态势',
     minRole: 'viewer',
+    operationId: 'office.presence',
   },
+  {
+    key: 'office.directive',
+    labelKey: 'officeActions.items.sendDirective.label',
+    fallbackLabel: '给同事下批示',
+    promptKey: 'officeActions.items.sendDirective.prompt',
+    fallbackPrompt: '帮我给部门的同事下一条批示：',
+    minRole: 'admin',
+    operationId: 'directive.create',
+  },
+  {
+    key: 'office.my_maintenance',
+    labelKey: 'officeActions.items.myCollaboration.label',
+    fallbackLabel: '看我的协同与批示',
+    promptKey: 'officeActions.items.myCollaboration.prompt',
+    fallbackPrompt: '列出等我处理的事项和待回复的批示',
+    minRole: 'viewer',
+    operationId: 'directive.inbox',
+  },
+  // —— 文档工作流 ——
   {
     key: 'docs.submit',
     labelKey: 'officeActions.items.submitDocument.label',
@@ -175,6 +200,7 @@ export const BUSINESS_ACTIONS: BusinessAction[] = [
     promptKey: 'officeActions.items.submitDocument.prompt',
     fallbackPrompt: '帮我起草一份公文并进入审批：',
     minRole: 'viewer',
+    operationId: 'document_workflow.create',
   },
   {
     key: 'docs.review',
@@ -183,7 +209,9 @@ export const BUSINESS_ACTIONS: BusinessAction[] = [
     promptKey: 'officeActions.items.reviewDocument.prompt',
     fallbackPrompt: '列出待我审批的公文，并帮我逐条看要点',
     minRole: 'admin',
+    operationId: 'document_workflow.list',
   },
+  // —— 自动化 ——
   {
     key: 'automation.approve',
     labelKey: 'officeActions.items.approveAutomation.label',
@@ -191,7 +219,9 @@ export const BUSINESS_ACTIONS: BusinessAction[] = [
     promptKey: 'officeActions.items.approveAutomation.prompt',
     fallbackPrompt: '列出等我授权的自动化运行',
     minRole: 'viewer',
+    operationId: 'automation.list_runs',
   },
+  // —— 运营与质量 ——
   {
     key: 'ops.overview',
     labelKey: 'officeActions.items.opsOverview.label',
@@ -199,8 +229,50 @@ export const BUSINESS_ACTIONS: BusinessAction[] = [
     promptKey: 'officeActions.items.opsOverview.prompt',
     fallbackPrompt: '看一下本周的运营统计概况',
     minRole: 'deptAdmin',
+    operationId: 'ops.stats',
+  },
+  {
+    key: 'quality.zero_hit',
+    labelKey: 'officeActions.items.knowledgeQuality.label',
+    fallbackLabel: '看零命中文档',
+    promptKey: 'officeActions.items.knowledgeQuality.prompt',
+    fallbackPrompt: '列出最近没人搜到的文档，我看看该补什么',
+    minRole: 'companyAdmin',
+    operationId: 'quality.zero_hit_docs',
+  },
+  // —— 预算 ——
+  {
+    key: 'budget.my_usage',
+    labelKey: 'officeActions.items.myUsage.label',
+    fallbackLabel: '看我的本月用量',
+    promptKey: 'officeActions.items.myUsage.prompt',
+    fallbackPrompt: '我这个月用了多少 token',
+    minRole: 'viewer',
+    operationId: 'budget.my_status',
+  },
+  // —— 组织 ——
+  {
+    key: 'org.departments',
+    labelKey: 'officeActions.items.organization.label',
+    fallbackLabel: '看组织架构',
+    promptKey: 'officeActions.items.organization.prompt',
+    fallbackPrompt: '列出公司现在的部门与人数',
+    minRole: 'viewer',
+    operationId: 'org.department_list',
+  },
+  // —— 审计 ——
+  {
+    key: 'audit.trail',
+    labelKey: 'officeActions.items.auditLog.label',
+    fallbackLabel: '查审计日志',
+    promptKey: 'officeActions.items.auditLog.prompt',
+    fallbackPrompt: '看一下最近的审计事件',
+    minRole: 'admin',
+    operationId: 'audit.list',
   },
 ]
+
+export const BUSINESS_ACTIONS: BusinessAction[] = actions
 
 /** 角色判定（与 auth store 的 hasRole 同语义）。 */
 export interface ActionIdentity {

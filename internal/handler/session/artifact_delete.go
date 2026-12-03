@@ -23,7 +23,7 @@ import (
 // @Param        index         path   int     true   "产物在消息中的位置"
 // @Param        all_versions  query  bool    false  "是否删除该文件的所有版本"
 // @Success      200  {object}  map[string]interface{}
-// @Failure      404  {object}  errors.AppError
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError
 // @Security     Bearer
 // @Router       /sessions/{session_id}/messages/{message_id}/artifacts/{index} [delete]
 //
@@ -57,7 +57,7 @@ func (h *Handler) DeleteMessageArtifact(c *gin.Context) {
 // @Param        index         query  int     true   "产物在消息中的位置"
 // @Param        all_versions  query  bool    false  "是否删除所有版本，默认 true"
 // @Success      200  {object}  map[string]interface{}
-// @Failure      404  {object}  errors.AppError
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError
 // @Security     Bearer
 // @Router       /artifacts [delete]
 //

@@ -120,7 +120,6 @@ func (h *WebSearchProviderHandler) CreateProvider(c *gin.Context) {
 // @Tags 网络搜索
 // @Produce json
 // @Success 200 {object} DataResponse{data=[]dto.WebSearchProviderResponse}
-// @Security Bearer
 // @Security ApiKeyAuth
 // @x-agent {"id":"web_search_provider.list","risk":"read","max_items":200}
 // @x-agent-hint "Lists configured search services and the workspace default. Use these IDs for agent.update web_search_provider_id. No provider-wide enable switch exists; web_search_enabled is an agent setting."
@@ -157,7 +156,6 @@ func (h *WebSearchProviderHandler) ListProviders(c *gin.Context) {
 // @Param        id   path      string                          true  "Provider ID" extensions(x-agent=web_search_provider_id)
 // @Success      200  {object}  DataResponse{data=dto.WebSearchProviderResponse}   "Provider 详情"
 // @Failure      404  {object}  map[string]interface{}          "Provider 不存在"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @x-agent {"id":"web_search_provider.get","risk":"read"}
 // @Router       /web-search-providers/{id} [get]
@@ -196,7 +194,6 @@ func (h *WebSearchProviderHandler) GetProvider(c *gin.Context) {
 // @Success      200      {object}  types.WebSearchProviderEntity   "更新后的 Provider"
 // @Failure      400      {object}  map[string]interface{}          "请求参数错误"
 // @Failure      404      {object}  map[string]interface{}          "Provider 不存在"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /web-search-providers/{id} [put]
 func (h *WebSearchProviderHandler) UpdateProvider(c *gin.Context) {
@@ -289,7 +286,6 @@ func (h *WebSearchProviderHandler) UpdateProvider(c *gin.Context) {
 // @Param        id   path      string                  true  "Provider ID" extensions(x-agent=web_search_provider_id)
 // @Success      200  {object}  handler.SuccessResponse  "success: true"
 // @Failure      404  {object}  map[string]interface{}  "Provider 不存在"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @x-agent-hint "Deletes a saved search service and its credential. Agents referring to it may lose search access. Cannot be undone."
 // @x-agent {"id":"web_search_provider.delete","risk":"destructive","role":"admin","target":"web_search_provider.get","label":"name"}
@@ -328,7 +324,6 @@ func (h *WebSearchProviderHandler) DeleteProvider(c *gin.Context) {
 // @Tags         网络搜索
 // @Produce      json
 // @Success      200  {object}  handler.DataResponse{data=[]types.WebSearchProviderTypeInfo}  "provider 类型列表"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @x-agent {"id":"web_search_provider.list_types","risk":"read"}
 // @Router       /web-search-providers/types [get]
@@ -355,7 +350,6 @@ func (h *WebSearchProviderHandler) ListProviderTypes(c *gin.Context) {
 // @Param        id   path      string                  true  "Provider ID" extensions(x-agent=web_search_provider_id)
 // @Success      200  {object}  handler.WebSearchProviderTestResponse  "测试结果"
 // @Failure      404  {object}  map[string]interface{}  "Provider 不存在"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @x-agent-hint "Performs a sample search using saved credentials; success false means connection/configuration failed. No configuration is changed. Credentials are entered on the settings page."
 // @x-agent {"id":"web_search_provider.test","risk":"probe","role":"admin"}
@@ -408,7 +402,6 @@ type TestProviderRequest struct {
 // @Param        request  body      handler.TestProviderRequest  true  "{provider, parameters}"
 // @Success      200      {object}  handler.SuccessErrorResponse  "测试结果"
 // @Failure      400      {object}  map[string]interface{}  "请求参数错误"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /web-search-providers/test [post]
 func (h *WebSearchProviderHandler) TestProviderRaw(c *gin.Context) {

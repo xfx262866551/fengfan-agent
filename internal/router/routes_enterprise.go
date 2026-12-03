@@ -167,13 +167,15 @@ func RegisterEnterpriseRoutes(
 	// 的路由——不可篡改性的入口层保证。状态推进用语义明确的 POST 子路径。
 	if h.SupervisorDirectives != nil {
 		directives := tenants.Group("/directives", g.PathTenantMatch(), g.Viewer())
-		directives.POST("", h.SupervisorDirectives.CreateDirective)
+		// 任务192/A103：发令与完结在路由层就要求 Admin（service 仍做发起人校验）。
+		// 收件人动作（已读/回复）是 Contributor 及以上。
+		directives.POST("", g.Admin(), h.SupervisorDirectives.CreateDirective)
 		directives.GET("", h.SupervisorDirectives.ListDirectives)
 		directives.GET("/inbox", h.SupervisorDirectives.Inbox)
 		directives.GET("/export", h.SupervisorDirectives.ExportDirectives)
-		directives.POST("/:directive_id/read", h.SupervisorDirectives.MarkRead)
-		directives.POST("/:directive_id/reply", h.SupervisorDirectives.ReplyDirective)
-		directives.POST("/:directive_id/complete", h.SupervisorDirectives.CompleteDirective)
+		directives.POST("/:directive_id/read", g.Contributor(), h.SupervisorDirectives.MarkRead)
+		directives.POST("/:directive_id/reply", g.Contributor(), h.SupervisorDirectives.ReplyDirective)
+		directives.POST("/:directive_id/complete", g.Admin(), h.SupervisorDirectives.CompleteDirective)
 		// 事件流水：可读方 = 发令人 / 收件人 / 目标部门管理员 / 公司根管理员。
 		directives.GET("/:directive_id/events", h.SupervisorDirectives.ListDirectiveEvents)
 	}
@@ -284,9 +286,11 @@ func RegisterEnterpriseRoutes(
 		quotas := tenants.Group("/budget-quotas", g.PathTenantMatch())
 		quotas.GET("/my", g.Viewer(), h.BudgetQuotas.GetMyStatus)
 		quotas.GET("/downgrade-pools", g.Viewer(), h.BudgetQuotas.ListDowngradePools)
-		quotas.GET("", g.Viewer(), h.BudgetQuotas.List)
-		quotas.POST("", g.Viewer(), h.BudgetQuotas.Create)
-		quotas.PUT("/:quota_id", g.Viewer(), h.BudgetQuotas.Update)
-		quotas.DELETE("/:quota_id", g.Viewer(), h.BudgetQuotas.Delete)
+		// 任务192/A103：管理视图要求 Admin（service 仍做 scope 收窄）；
+		// 「我的配额」保持 Viewer 让每个员工都能看自己。
+		quotas.GET("", g.Admin(), h.BudgetQuotas.List)
+		quotas.POST("", g.Admin(), h.BudgetQuotas.Create)
+		quotas.PUT("/:quota_id", g.Admin(), h.BudgetQuotas.Update)
+		quotas.DELETE("/:quota_id", g.Admin(), h.BudgetQuotas.Delete)
 	}
 }

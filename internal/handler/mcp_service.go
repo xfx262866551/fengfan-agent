@@ -159,8 +159,7 @@ type MCPServiceAuthUpdateRequest struct {
 // @Produce      json
 // @Param        request  body      CreateMCPServiceRequest  true  "MCP服务配置"
 // @Success      200      {object}  handler.DataResponse{data=dto.MCPServiceResponse}  "创建的MCP服务"
-// @Failure      400      {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"mcp_service.create","risk":"write","role":"admin","label_param":"name","always_confirm":true}
 // @x-agent-hint "Adds a remote MCP service (SSE or HTTP Streamable) and turns it on. Take the URL from the user or the service's own documentation. It never carries a key or token: for a service that needs one, set auth_type (api_key, bearer or oauth) and afterwards give the user open_page with mcp_service_id so they enter the credential or authorize. Every agent set to use all MCP services starts calling the new URL, so this always asks the user. Then check it with mcp_service.test."
@@ -220,9 +219,8 @@ func (h *MCPServiceHandler) CreateMCPService(c *gin.Context) {
 // @Param        agent_id               query  string  false  "Agent ID; needs agent_source_tenant_id"
 // @Param        agent_source_tenant_id query  int     false  "Shared agent source workspace"
 // @Success      200  {object}  handler.DataResponse{data=[]dto.MCPServiceResponse}  "MCP服务列表"
-// @Failure      400  {object}  errors.AppError         "请求参数错误"
-// @Failure      403  {object}  errors.AppError         "无权使用该共享智能体"
-// @Security     Bearer
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
+// @Failure      403  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "无权使用该共享智能体"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"mcp_service.list","risk":"read","max_items":200}
 // @x-agent-hint "Lists the workspace's MCP services by name, with whether each is enabled. Connection details and credentials are not shown; the user manages MCP services in the settings."
@@ -314,8 +312,7 @@ func (h *MCPServiceHandler) listSharedAgentMCPServices(c *gin.Context, agent *ty
 // @Produce      json
 // @Param        id   path      string  true  "MCP服务ID"  extensions(x-agent=mcp_service_id)
 // @Success      200  {object}  handler.DataResponse{data=dto.MCPServiceResponse}  "MCP服务详情"
-// @Failure      404  {object}  errors.AppError         "服务不存在"
-// @Security     Bearer
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "服务不存在"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"mcp_service.get","risk":"read"}
 // @Router       /mcp-services/{id} [get]
@@ -355,8 +352,7 @@ func (h *MCPServiceHandler) GetMCPService(c *gin.Context) {
 // @Param        id       path      string                   true  "MCP服务ID"  extensions(x-agent=mcp_service_id)
 // @Param        request  body      UpdateMCPServiceRequest  true  "更新字段"
 // @Success      200      {object}  handler.DataResponse{data=dto.MCPServiceResponse}  "更新后的MCP服务"
-// @Failure      400      {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"mcp_service.update","risk":"write","role":"admin","target":"mcp_service.get","label":"name"}
 // @x-agent-hint "Changes the listed settings of an MCP service; a field left out is kept. Turning a service off stops every agent from using it. Changing url or transport_type drops the API key, token and custom headers saved for the old address, so give the user open_page with mcp_service_id to enter them again; a service that uses OAuth cannot be moved here. Built-in services cannot be changed."
@@ -609,8 +605,7 @@ func (h *MCPServiceHandler) guardAssistantEndpointMove(
 // @Produce      json
 // @Param        id   path      string  true  "MCP服务ID"  extensions(x-agent=mcp_service_id)
 // @Success      200  {object}  handler.MessageResponse  "删除成功"
-// @Failure      500  {object}  errors.AppError         "服务器错误"
-// @Security     Bearer
+// @Failure      500  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "服务器错误"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"mcp_service.delete","risk":"destructive","role":"admin","target":"mcp_service.get","label":"name"}
 // @x-agent-hint "Deletes an MCP service with its saved credentials; agents that used it lose its tools. Cannot be undone; built-in services cannot be deleted."
@@ -647,8 +642,7 @@ func (h *MCPServiceHandler) DeleteMCPService(c *gin.Context) {
 // @Produce      json
 // @Param        id   path      string  true  "MCP服务ID"  extensions(x-agent=mcp_service_id)
 // @Success      200  {object}  handler.DataResponse{data=types.MCPTestResult}  "测试结果"
-// @Failure      400  {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"mcp_service.test","risk":"probe","role":"admin"}
 // @x-agent-hint "Connects to an MCP service with its saved settings and reports whether it works. success false comes with the reason in message; oauth_required means the user must authorize it in the MCP settings. List its tools with mcp_service.list_tools."
@@ -694,8 +688,7 @@ func (h *MCPServiceHandler) TestMCPService(c *gin.Context) {
 // @Produce      json
 // @Param        id   path      string  true  "MCP服务ID"  extensions(x-agent=mcp_service_id)
 // @Success      200  {object}  handler.DataResponse{data=[]types.MCPTool}  "工具列表"
-// @Failure      500  {object}  errors.AppError         "服务器错误"
-// @Security     Bearer
+// @Failure      500  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "服务器错误"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"mcp_service.list_tools","risk":"read","max_items":200}
 // @x-agent-hint "Lists the tools an MCP service offers, asking the service itself without saving a directory. Prefer mcp_service.get_metadata for ordinary directory queries; use this live query only when a current upstream check without saving is needed; to synchronize it use mcp_service.refresh_metadata. Use it to check that a service can do what an agent needs before binding it. An error means the service is unreachable; mcp_service.test says why."
@@ -732,8 +725,7 @@ func (h *MCPServiceHandler) GetMCPServiceTools(c *gin.Context) {
 // @Produce      json
 // @Param        id   path      string  true  "MCP服务ID"
 // @Success      200  {object}  handler.DataResponse{data=[]types.MCPResource}  "资源列表"
-// @Failure      500  {object}  errors.AppError         "服务器错误"
-// @Security     Bearer
+// @Failure      500  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "服务器错误"
 // @Security     ApiKeyAuth
 // @Router       /mcp-services/{id}/resources [get]
 func (h *MCPServiceHandler) GetMCPServiceResources(c *gin.Context) {
@@ -811,9 +803,8 @@ type setMCPToolApprovalBody struct {
 // @Param        tool_name  path      string                  true  "工具名"
 // @Param        request    body      map[string]interface{}  true  "{require_approval?: bool, enabled?: bool, risk?: string}"
 // @Success      200        {object}  handler.SuccessResponse  "更新结果"
-// @Failure      400        {object}  errors.AppError         "请求参数错误"
-// @Failure      404        {object}  errors.AppError         "MCP 服务或工具不存在"
-// @Security     Bearer
+// @Failure      400        {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
+// @Failure      404        {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "MCP 服务或工具不存在"
 // @Security     ApiKeyAuth
 // @Router       /mcp-services/{id}/tool-approvals/{tool_name} [put]
 func (h *MCPServiceHandler) SetMCPToolApproval(c *gin.Context) {
@@ -917,9 +908,8 @@ func toolApprovalDecision(body resolveToolApprovalBody) (approval.Decision, erro
 // @Param        pending_id  path      string                  true  "待审批记录 ID"
 // @Param        request     body      map[string]interface{}  true  "{decision: \"approve\"|\"reject\", reason?: string, modified_args?: object, allow_in_session?: bool}"
 // @Success      200         {object}  map[string]interface{}  "审批结果"
-// @Failure      400         {object}  errors.AppError         "请求参数错误"
-// @Failure      404         {object}  errors.AppError         "待审批记录不存在"
-// @Security     Bearer
+// @Failure      400         {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
+// @Failure      404         {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "待审批记录不存在"
 // @Security     ApiKeyAuth
 // @Router       /agent/tool-approvals/{pending_id} [post]
 func (h *MCPServiceHandler) ResolveToolApproval(c *gin.Context) {
@@ -1027,9 +1017,8 @@ type resolveAgentPromptBody struct {
 // @Param        prompt_id  path      string                  true  "交互 ID（事件中的 pending_id）"
 // @Param request body map[string]interface{} true "{kind: \"ask_user\"|\"tool_approval\"|\"page_action\", response: object}"
 // @Success      200        {object}  map[string]interface{}  "{success: true, resumed: bool}"
-// @Failure      400        {object}  errors.AppError         "回答不合法或交互已结束"
-// @Failure      404        {object}  errors.AppError         "交互不存在"
-// @Security     Bearer
+// @Failure      400        {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "回答不合法或交互已结束"
+// @Failure      404        {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "交互不存在"
 // @Security     ApiKeyAuth
 // @Router       /agent/prompts/{prompt_id} [post]
 func (h *MCPServiceHandler) ResolveAgentPrompt(c *gin.Context) {

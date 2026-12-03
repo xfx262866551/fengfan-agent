@@ -76,8 +76,7 @@ type updateLastFAQImportResultDisplayStatusRequest struct {
 // @Param        sort_order   query     string  false  "排序方式: asc(按更新时间正序), 默认按更新时间倒序"  Enums(asc)  extensions(x-agent)
 // @Param        is_enabled   query     bool    false  "启用状态筛选；不传时返回全部"  extensions(x-agent)
 // @Success      200        {object}  handler.DataResponse{data=handler.FAQEntryPage}  "FAQ列表"
-// @Failure      400        {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400        {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"faq.list_entries","risk":"read","root":"data.data"}
 // @x-agent-hint "FAQ entries of an FAQ knowledge base, newest first; keyword searches questions and answers."
@@ -157,8 +156,7 @@ func parseOptionalFAQEnabled(c *gin.Context) (*bool, error) {
 // @Param        id       path      string                    true  "知识库ID"
 // @Param        request  body      types.FAQBatchUpsertPayload  true  "批量操作请求"
 // @Success      200      {object}  handler.DataResponse{data=handler.TaskIDData}  "任务ID"
-// @Failure      400      {object}  errors.AppError           "请求参数错误"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError           "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /knowledge-bases/{id}/faq/entries [post]
 func (h *FAQHandler) UpsertEntries(c *gin.Context) {
@@ -203,8 +201,7 @@ func (h *FAQHandler) UpsertEntries(c *gin.Context) {
 // @Param        id       path      string                true  "知识库ID"  extensions(x-agent=knowledge_base_id)
 // @Param        request  body      types.FAQEntryPayload true  "FAQ条目"
 // @Success      200      {object}  handler.DataResponse{data=types.FAQEntry}  "创建的FAQ条目"
-// @Failure      400      {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"faq.create_entry","risk":"write","target":"knowledge_base.get","label":"name"}
 // @x-agent-hint "Adds one FAQ entry. Questions already used by another entry are refused."
@@ -243,8 +240,7 @@ func (h *FAQHandler) CreateEntry(c *gin.Context) {
 // @Param        entry_id  path      int                   true  "FAQ条目ID(seq_id)"  extensions(x-agent)
 // @Param        request   body      types.FAQEntryPayload true  "FAQ条目"
 // @Success      200       {object}  handler.DataResponse{data=types.FAQEntry}  "更新成功"
-// @Failure      400       {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400       {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"faq.update_entry","risk":"write","require_complete_target":true,"target":"faq.get_entry","label":"standard_question"}
 // @x-agent-hint "Replaces the whole entry. Read it with faq.get_entry first and send every field, changed or not, or the rest is lost. Updates are refused if the current entry is truncated; use the FAQ editor for entries beyond the complete-read limits. To only add phrasings, use faq.add_similar_questions."
@@ -288,8 +284,7 @@ func (h *FAQHandler) UpdateEntry(c *gin.Context) {
 // @Param        id       path      string  true  "知识库ID"
 // @Param        request  body      object  true  "标签更新请求"
 // @Success      200      {object}  handler.SuccessResponse  "更新成功"
-// @Failure      400      {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /knowledge-bases/{id}/faq/entries/tags [put]
 func (h *FAQHandler) UpdateEntryTagBatch(c *gin.Context) {
@@ -321,8 +316,7 @@ func (h *FAQHandler) UpdateEntryTagBatch(c *gin.Context) {
 // @Param        id       path      string                        true  "知识库ID"
 // @Param        request  body      types.FAQEntryFieldsBatchUpdate  true  "字段更新请求"
 // @Success      200      {object}  handler.SuccessResponse        "更新成功"
-// @Failure      400      {object}  errors.AppError               "请求参数错误"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError               "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /knowledge-bases/{id}/faq/entries/fields [put]
 func (h *FAQHandler) UpdateEntryFieldsBatch(c *gin.Context) {
@@ -354,8 +348,7 @@ func (h *FAQHandler) UpdateEntryFieldsBatch(c *gin.Context) {
 // @Param        id       path      string  true  "知识库ID"  extensions(x-agent=knowledge_base_id)
 // @Param        request  body      faqDeleteRequest  true  "要删除的FAQ ID列表(seq_id)"
 // @Success      200      {object}  handler.SuccessResponse  "删除成功"
-// @Failure      400      {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"faq.delete_entries","risk":"destructive","target":"knowledge_base.get","label":"name","items":{"param":"entry_ids","target":"faq.get_entry","as":"entry_id","label":"standard_question"}}
 // @x-agent-hint "Removes up to 20 FAQ entries. Cannot be undone; the confirmation lists every question."
@@ -391,8 +384,7 @@ func (h *FAQHandler) DeleteEntries(c *gin.Context) {
 // @Param        id       path      string                true  "知识库ID"
 // @Param        request  body      types.FAQSearchRequest  true  "搜索请求"
 // @Success      200      {object}  handler.DataResponse{data=[]types.FAQEntry}  "搜索结果"
-// @Failure      400      {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /knowledge-bases/{id}/faq/search [post]
 func (h *FAQHandler) SearchFAQ(c *gin.Context) {
@@ -435,8 +427,7 @@ func (h *FAQHandler) SearchFAQ(c *gin.Context) {
 // @Param        id      path      string  true   "知识库ID"
 // @Param        format  query     string  false  "导出格式：csv（默认）或 json"
 // @Success      200     {file}    file    "导出文件"
-// @Failure      400     {object}  errors.AppError  "请求参数错误"
-// @Security     Bearer
+// @Failure      400     {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /knowledge-bases/{id}/faq/entries/export [get]
 func (h *FAQHandler) ExportEntries(c *gin.Context) {
@@ -481,9 +472,8 @@ func (h *FAQHandler) ExportEntries(c *gin.Context) {
 // @Param        id        path      string  true  "知识库ID"  extensions(x-agent=knowledge_base_id)
 // @Param        entry_id  path      int     true  "FAQ条目ID(seq_id)"  extensions(x-agent)
 // @Success      200       {object}  handler.DataResponse{data=types.FAQEntry}  "FAQ条目详情"
-// @Failure      400       {object}  errors.AppError         "请求参数错误"
-// @Failure      404       {object}  errors.AppError         "条目不存在"
-// @Security     Bearer
+// @Failure      400       {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
+// @Failure      404       {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "条目不存在"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"faq.get_entry","risk":"read"}
 // @Router       /knowledge-bases/{id}/faq/entries/{entry_id} [get]
@@ -518,8 +508,7 @@ func (h *FAQHandler) GetEntry(c *gin.Context) {
 // @Produce      json
 // @Param        task_id  path      string  true  "任务ID"
 // @Success      200      {object}  handler.DataResponse{data=types.FAQImportProgress}  "导入进度"
-// @Failure      404      {object}  errors.AppError         "任务不存在"
-// @Security     Bearer
+// @Failure      404      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "任务不存在"
 // @Security     ApiKeyAuth
 // @Router       /faq/import/progress/{task_id} [get]
 func (h *FAQHandler) GetImportProgress(c *gin.Context) {
@@ -552,9 +541,8 @@ func (h *FAQHandler) GetImportProgress(c *gin.Context) {
 // @Param        id      path      string                                         true  "知识库ID"
 // @Param        request body      updateLastFAQImportResultDisplayStatusRequest  true  "状态更新请求"
 // @Success      200     {object}  handler.SuccessResponse                         "更新成功"
-// @Failure      400     {object}  errors.AppError                                "请求参数错误"
-// @Failure      404     {object}  errors.AppError                                "知识库不存在或无导入记录"
-// @Security     Bearer
+// @Failure      400     {object}  github_com_Tencent_WeKnora_internal_errors.AppError                                "请求参数错误"
+// @Failure      404     {object}  github_com_Tencent_WeKnora_internal_errors.AppError                                "知识库不存在或无导入记录"
 // @Security     ApiKeyAuth
 // @Router       /knowledge-bases/{id}/faq/import/last-result/display [put]
 func (h *FAQHandler) UpdateLastImportResultDisplayStatus(c *gin.Context) {
@@ -589,9 +577,8 @@ func (h *FAQHandler) UpdateLastImportResultDisplayStatus(c *gin.Context) {
 // @Param        entry_id  path      int                         true  "FAQ条目ID(seq_id)"  extensions(x-agent)
 // @Param        request   body      addSimilarQuestionsRequest  true  "相似问列表"
 // @Success      200       {object}  handler.DataResponse{data=types.FAQEntry}      "更新后的FAQ条目"
-// @Failure      400       {object}  errors.AppError             "请求参数错误"
-// @Failure      404       {object}  errors.AppError             "条目不存在"
-// @Security     Bearer
+// @Failure      400       {object}  github_com_Tencent_WeKnora_internal_errors.AppError             "请求参数错误"
+// @Failure      404       {object}  github_com_Tencent_WeKnora_internal_errors.AppError             "条目不存在"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"faq.add_similar_questions","risk":"write","target":"faq.get_entry","label":"standard_question"}
 // @x-agent-hint "Adds phrasings to an entry and keeps everything else."

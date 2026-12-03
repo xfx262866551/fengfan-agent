@@ -31,7 +31,6 @@ type PatchWebSearchProviderRequest struct {
 // @Param id path string true "搜索服务 ID" extensions(x-agent=web_search_provider_id)
 // @Param request body PatchWebSearchProviderRequest true "需要修改的字段"
 // @Success 200 {object} DataResponse{data=dto.WebSearchProviderResponse}
-// @Security Bearer
 // @Security ApiKeyAuth
 // @x-agent {"id":"web_search_provider.update","risk":"write","role":"admin","target":"web_search_provider.get","label":"name"}
 // @x-agent-hint "Changes name, description or workspace default only; omitted fields and all saved connection parameters and credentials are preserved. Making this the default affects agents that follow the workspace default, not agents with an explicit provider. Providers have no enabled flag: toggle web_search_enabled on the agent instead."
@@ -170,7 +169,6 @@ func (p PatchDataSourceSyncRequest) apply(existing *types.DataSource) (*types.Da
 // @Param id path string true "数据源 ID" extensions(x-agent=data_source_id)
 // @Param request body PatchDataSourceSyncRequest true "需要修改的同步配置"
 // @Success 200 {object} dto.DataSourceResponse
-// @Security Bearer
 // @Security ApiKeyAuth
 // @x-agent {"id":"data_source.update_sync","risk":"write","role":"admin","target":"data_source.get","label":"name"}
 // @x-agent-hint "Partially updates saved sync settings; does not start a sync or resume a paused source. Schedule uses SIX cron fields (seconds first), e.g. CRON_TZ=Asia/Shanghai 0 0 9 * * * for 09:00 daily in Shanghai; use the user's timezone, or clarify it, rather than assume server time. Empty schedule disables automatic sync. resource_ids replaces the WHOLE selection (1-50 explicit IDs from list_resources); preserve intended existing selections and do not infer all from truncated results. overwrite may replace edited content; sync_deletions true allows future syncs to delete documents removed upstream. These settings affect future scheduled/manual runs. Credentials, connector-specific settings and unspecified fields stay unchanged."

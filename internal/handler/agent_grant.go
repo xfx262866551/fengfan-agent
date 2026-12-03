@@ -34,7 +34,7 @@ func grantOwner(c *gin.Context) (uint64, string, bool) {
 // @Produce      json
 // @Param        session_id  query     string  true  "根会话 ID"
 // @Success      200         {object}  map[string]interface{}  "授权列表"
-// @Failure      400         {object}  errors.AppError         "请求参数错误"
+// @Failure      400         {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     Bearer
 // @Router       /agent/grants [get]
 func (h *MCPServiceHandler) ListAgentGrants(c *gin.Context) {
@@ -72,7 +72,7 @@ func (h *MCPServiceHandler) ListAgentGrants(c *gin.Context) {
 // @Produce      json
 // @Param        id   path      string  true  "授权 ID"
 // @Success      200  {object}  map[string]interface{}  "撤销结果"
-// @Failure      404  {object}  errors.AppError         "授权不存在"
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "授权不存在"
 // @Security     Bearer
 // @Router       /agent/grants/{id} [delete]
 func (h *MCPServiceHandler) RevokeAgentGrant(c *gin.Context) {

@@ -6,7 +6,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/application/service"
-	// Referenced only by the @Failure annotations (errors.AppError); swag
+	// Referenced only by the @Failure annotations (github_com_Tencent_WeKnora_internal_errors.AppError); swag
 	// resolves annotation types through the file's imports.
 	_ "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -72,8 +72,7 @@ type SkillInfoResponse struct {
 // @Param        agent_id               query  string  false  "Agent ID; needs agent_source_tenant_id"
 // @Param        agent_source_tenant_id query  int     false  "Shared agent source workspace"
 // @Success      200  {object}  handler.ListSkillsResponse  "Skills列表"
-// @Failure      403  {object}  errors.AppError         "无权使用该共享智能体"
-// @Security     Bearer
+// @Failure      403  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "无权使用该共享智能体"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"skill.list","risk":"read"}
 // @x-agent-hint "Lists usable skills, chosen by name. Pass sandbox_config_id from agent.get; when the agent has none, pass host (WeKnora Lite runs skills locally). An empty list means there are no usable skills there; if the agent has no sandbox, tell the user to choose one in the agent editor."

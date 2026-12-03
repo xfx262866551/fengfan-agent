@@ -173,8 +173,7 @@ func (h *MessageHandler) resolveResourceRewriter(c *gin.Context) (*storageurl.Re
 // @Param        before_time    query     string  false  "在此时间之前的消息（RFC3339Nano格式）"  extensions(x-agent)
 // @Param        resource_urls  query     string  false  "文件引用形式，public 返回可加载直链"  Enums(handle, public)  default(handle)
 // @Success      200            {object}  handler.DataResponse{data=[]types.Message}  "消息列表"
-// @Failure      400          {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400          {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"message.list","risk":"read"}
 // @x-agent-hint "The latest messages of one of the user's conversations, oldest first. For earlier ones, pass the created_at of the first message as before_time."
@@ -293,8 +292,7 @@ func (h *MessageHandler) LoadMessages(c *gin.Context) {
 // @Param        session_id  path      string  true  "会话ID"
 // @Param        id          path      string  true  "消息ID"
 // @Success      200         {object}  handler.MessageResponse  "删除成功"
-// @Failure      500         {object}  errors.AppError         "服务器错误"
-// @Security     Bearer
+// @Failure      500         {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "服务器错误"
 // @Security     ApiKeyAuth
 // @Router       /messages/{session_id}/{id} [delete]
 func (h *MessageHandler) DeleteMessage(c *gin.Context) {
@@ -347,8 +345,7 @@ func (h *MessageHandler) DeleteMessage(c *gin.Context) {
 // @Produce      json
 // @Param        request  body      SearchMessagesRequest  true  "搜索请求"
 // @Success      200      {object}  handler.DataResponse{data=types.MessageSearchResult}  "搜索结果"
-// @Failure      400      {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"message.search","risk":"probe","root":"data.items","max_items":20}
 // @x-agent-hint "Finds exchanges in the user's own past conversations by what was said, each with its session_id. Matching is by meaning only when message indexing is on (see message.chat_history_stats); otherwise words must appear verbatim, so retry with the user's exact wording before concluding nothing matches."
@@ -422,9 +419,8 @@ type SearchMessagesRequest struct {
 // @Tags         消息
 // @Produce      json
 // @Success      200  {object}  handler.DataResponse{data=types.ChatHistoryKBStats}
-// @Failure      403  {object}  errors.AppError  "需要空间管理权限"
-// @Failure      500  {object}  errors.AppError  "清理未完成，查看当前状态后可重试"
-// @Security     Bearer
+// @Failure      403  {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "需要空间管理权限"
+// @Failure      500  {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "清理未完成，查看当前状态后可重试"
 // @Security     ApiKeyAuth
 // @Router       /messages/chat-history-index/clear [post]
 func (h *MessageHandler) ClearChatHistoryIndex(c *gin.Context) {
@@ -451,7 +447,6 @@ func (h *MessageHandler) ClearChatHistoryIndex(c *gin.Context) {
 // @Accept       json
 // @Produce      json
 // @Success      200  {object}  handler.DataResponse{data=types.ChatHistoryKBStats}  "统计信息"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"message.chat_history_stats","risk":"read"}
 // @x-agent-hint "Whether the workspace indexes conversations for search by meaning, and how many messages are indexed. When it is off, message.search only matches exact words; the setting is under settings section chathistory."

@@ -85,10 +85,9 @@ func envStoreReadonlyError() gin.H {
 // @Produce      json
 // @Param        request  body      CreateStoreRequest       true  "Vector store configuration"
 // @Success      201      {object}  handler.DataResponse{data=types.VectorStoreResponse}   "Created vector store"
-// @Failure      400      {object}  errors.AppError          "Invalid request or validation error"
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError          "Invalid request or validation error"
 // @Failure      401      {object}  map[string]interface{}   "Unauthorized"
-// @Failure      409      {object}  errors.AppError          "Duplicate endpoint and index"
-// @Security     Bearer
+// @Failure      409      {object}  github_com_Tencent_WeKnora_internal_errors.AppError          "Duplicate endpoint and index"
 // @Security     ApiKeyAuth
 // @Router       /vector-stores [post]
 func (h *VectorStoreHandler) CreateStore(c *gin.Context) {
@@ -134,7 +133,6 @@ func (h *VectorStoreHandler) CreateStore(c *gin.Context) {
 // @Produce      json
 // @Success 200 {object} handler.DataResponse{data=[]types.VectorStoreResponse}   "List of vector stores (env + DB)"
 // @Failure      401  {object}  map[string]interface{}   "Unauthorized"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /vector-stores [get]
 func (h *VectorStoreHandler) ListStores(c *gin.Context) {
@@ -181,7 +179,6 @@ func (h *VectorStoreHandler) ListStores(c *gin.Context) {
 // @Success      200  {object}  handler.DataResponse{data=types.VectorStoreResponse}   "Vector store details"
 // @Failure      401  {object}  map[string]interface{}   "Unauthorized"
 // @Failure      404  {object}  map[string]interface{}   "Vector store not found"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /vector-stores/{id} [get]
 func (h *VectorStoreHandler) GetStore(c *gin.Context) {
@@ -234,7 +231,6 @@ func (h *VectorStoreHandler) GetStore(c *gin.Context) {
 // @Failure      400      {object}  map[string]interface{}   "Env store or validation error"
 // @Failure      401      {object}  map[string]interface{}   "Unauthorized"
 // @Failure      404      {object}  map[string]interface{}   "Vector store not found"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /vector-stores/{id} [put]
 func (h *VectorStoreHandler) UpdateStore(c *gin.Context) {
@@ -303,7 +299,6 @@ func (h *VectorStoreHandler) UpdateStore(c *gin.Context) {
 // @Failure      400  {object}  map[string]interface{}   "Env store cannot be deleted"
 // @Failure      401  {object}  map[string]interface{}   "Unauthorized"
 // @Failure      404  {object}  map[string]interface{}   "Vector store not found"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /vector-stores/{id} [delete]
 func (h *VectorStoreHandler) DeleteStore(c *gin.Context) {
@@ -361,7 +356,6 @@ func (h *VectorStoreHandler) ListStoreTypes(c *gin.Context) {
 // @Success      200  {object}  handler.TestStoreByIDResponse   "Connection test result (success, version)"
 // @Failure      401  {object}  map[string]interface{}   "Unauthorized"
 // @Failure      404  {object}  map[string]interface{}   "Vector store not found"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /vector-stores/{id}/test [post]
 func (h *VectorStoreHandler) TestStoreByID(c *gin.Context) {
@@ -424,9 +418,8 @@ func (h *VectorStoreHandler) TestStoreByID(c *gin.Context) {
 // @Produce      json
 // @Param        request  body      TestStoreRequest         true  "Engine type and connection config"
 // @Success      200      {object}  handler.TestStoreRawResponse   "Connection test result (success, version)"
-// @Failure      400      {object}  errors.AppError          "Invalid request"
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError          "Invalid request"
 // @Failure      401      {object}  map[string]interface{}   "Unauthorized"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /vector-stores/test [post]
 func (h *VectorStoreHandler) TestStoreRaw(c *gin.Context) {

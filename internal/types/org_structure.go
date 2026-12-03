@@ -31,12 +31,12 @@ const (
 
 // DepartmentSummary 部门列表视图。MemberCount 是该部门租户内 active 成员数。
 type DepartmentSummary struct {
-	ID          uint64    `json:"id"`
-	Name        string    `json:"name"`
-	ParentID    *uint64   `json:"parent_id,omitempty"`
-	Status      string    `json:"status"`
-	MemberCount int64     `json:"member_count"`
-	CreatedAt   time.Time `json:"created_at"`
+	ID          uint64    `json:"id" extensions:"x-agent"`
+	Name        string    `json:"name" extensions:"x-agent"`
+	ParentID    *uint64   `json:"parent_id,omitempty" extensions:"x-agent"`
+	Status      string    `json:"status" extensions:"x-agent"`
+	MemberCount int64     `json:"member_count" extensions:"x-agent"`
+	CreatedAt   time.Time `json:"created_at" extensions:"x-agent"`
 }
 
 // DepartmentManagerInfo 部门管理者视图（公司管理员设置页用）。
@@ -51,15 +51,15 @@ type DepartmentManagerInfo struct {
 // 来源是公司根租户 + 全部部门租户的 active membership，按 user 去重；
 // DepartmentID 为空表示该员工目前只在公司根租户（通常是公司管理员）。
 type CompanyMemberInfo struct {
-	UserID         string      `json:"user_id"`
-	Username       string      `json:"username,omitempty"`
+	UserID         string      `json:"user_id" extensions:"x-agent"`
+	Username       string      `json:"username,omitempty" extensions:"x-agent"`
 	Email          string      `json:"email,omitempty"`
-	DepartmentID   *uint64     `json:"department_id,omitempty"`
-	DepartmentName string      `json:"department_name,omitempty"`
-	Role           string      `json:"role,omitempty"`
-	JobTitle       string      `json:"job_title"`
-	JobCategory    JobCategory `json:"job_category"`
-	SeatIndex      int         `json:"seat_index"`
+	DepartmentID   *uint64     `json:"department_id,omitempty" extensions:"x-agent"`
+	DepartmentName string      `json:"department_name,omitempty" extensions:"x-agent"`
+	Role           string      `json:"role,omitempty" extensions:"x-agent"`
+	JobTitle       string      `json:"job_title" extensions:"x-agent"`
+	JobCategory    JobCategory `json:"job_category" extensions:"x-agent"`
+	SeatIndex      int         `json:"seat_index" extensions:"x-agent"`
 }
 
 // DepartmentKBEntry 部门库目录条目（阶段 1d 任务62/A55）。
@@ -89,9 +89,9 @@ type DepartmentJoinRequest struct {
 	// ReviewedBy 审批人（公司管理员）。
 	ReviewedBy *string `json:"reviewed_by,omitempty" gorm:"type:varchar(36)"`
 	// ReviewedAt 审批时间。
-	ReviewedAt *time.Time `json:"reviewed_at,omitempty"`
+	ReviewedAt *time.Time `json:"reviewed_at,omitempty" extensions:"x-agent"`
 	// CreatedAt 提交时间。
-	CreatedAt time.Time `json:"created_at"`
+	CreatedAt time.Time `json:"created_at" extensions:"x-agent"`
 	// Username / Email 申请人真实姓名与邮箱（非持久化列，由联表查询填充，任务158/A84）。
 	Username string `json:"username,omitempty" gorm:"-"`
 	Email    string `json:"email,omitempty" gorm:"-"`

@@ -174,8 +174,8 @@ func (h *SystemHandler) complexPasswordEnabled(ctx context.Context) bool {
 // @Produce      json
 // @Param        request  body      types.RegisterRequest  true  "注册请求参数"
 // @Success      201      {object}  types.RegisterResponse
-// @Failure      400      {object}  errors.AppError  "请求参数错误"
-// @Failure      403      {object}  errors.AppError  "注册功能已禁用"
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "请求参数错误"
+// @Failure      403      {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "注册功能已禁用"
 // @Router       /auth/register [post]
 func (h *AuthHandler) Register(c *gin.Context) {
 	ctx := c.Request.Context()
@@ -255,7 +255,7 @@ func (h *AuthHandler) Register(c *gin.Context) {
 // @Produce      json
 // @Param        request  body      types.LoginRequest  true  "登录请求参数"
 // @Success      200      {object}  types.LoginResponse
-// @Failure      401      {object}  errors.AppError  "认证失败"
+// @Failure      401      {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "认证失败"
 // @Router       /auth/login [post]
 func (h *AuthHandler) Login(c *gin.Context) {
 	ctx := c.Request.Context()
@@ -309,8 +309,8 @@ func (h *AuthHandler) Login(c *gin.Context) {
 // @Produce      json
 // @Param        redirect_uri  query     string  true  "OIDC回调地址"
 // @Success      200           {object}  types.OIDCAuthURLResponse
-// @Failure      400           {object}  errors.AppError  "请求参数错误"
-// @Failure      403           {object}  errors.AppError  "OIDC未启用"
+// @Failure      400           {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "请求参数错误"
+// @Failure      403           {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "OIDC未启用"
 // @Router       /auth/oidc/url [get]
 func (h *AuthHandler) GetOIDCAuthorizationURL(c *gin.Context) {
 	ctx := c.Request.Context()
@@ -544,7 +544,7 @@ func urlQueryEscape(value string) string {
 // @Accept       json
 // @Produce      json
 // @Success      200  {object}  handler.MessageResponse  "登出成功"
-// @Failure      400  {object}  errors.AppError         "请求参数错误"
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     Bearer
 // @Router       /auth/logout [post]
 func (h *AuthHandler) Logout(c *gin.Context) {
@@ -597,7 +597,7 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 // @Produce      json
 // @Param        request  body      object{refreshToken=string}  true  "刷新令牌"
 // @Success      200      {object}  handler.RefreshTokenResponse       "新令牌"
-// @Failure      401      {object}  errors.AppError              "令牌无效"
+// @Failure      401      {object}  github_com_Tencent_WeKnora_internal_errors.AppError              "令牌无效"
 // @Router       /auth/refresh [post]
 func (h *AuthHandler) RefreshToken(c *gin.Context) {
 	ctx := c.Request.Context()
@@ -640,7 +640,7 @@ func (h *AuthHandler) RefreshToken(c *gin.Context) {
 // @Accept       json
 // @Produce      json
 // @Success      200  {object}  handler.DataResponse{data=handler.CurrentUserData}  "用户信息"
-// @Failure      401  {object}  errors.AppError         "未授权"
+// @Failure      401  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "未授权"
 // @Security     Bearer
 // @Router       /auth/me [get]
 func (h *AuthHandler) GetCurrentUser(c *gin.Context) {
@@ -726,8 +726,8 @@ type updateMyPreferencesRequest struct {
 // @Produce      json
 // @Param        request  body      updateMyPreferencesRequest  true  "Preferences patch"
 // @Success      200      {object}  handler.DataResponse{data=types.UserPreferences}      "更新后的偏好"
-// @Failure      400      {object}  errors.AppError             "请求参数错误"
-// @Failure      401      {object}  errors.AppError             "未授权"
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError             "请求参数错误"
+// @Failure      401      {object}  github_com_Tencent_WeKnora_internal_errors.AppError             "未授权"
 // @Security     Bearer
 // @Router       /auth/me/preferences [put]
 func (h *AuthHandler) UpdateMyPreferences(c *gin.Context) {
@@ -773,7 +773,7 @@ func (h *AuthHandler) UpdateMyPreferences(c *gin.Context) {
 // @Produce      json
 // @Param        request  body      object{old_password=string,new_password=string}  true  "密码修改请求"
 // @Success      200      {object}  handler.MessageResponse                           "修改成功"
-// @Failure      400      {object}  errors.AppError                                  "请求参数错误"
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError                                  "请求参数错误"
 // @Security     Bearer
 // @Router       /auth/change-password [post]
 func (h *AuthHandler) ChangePassword(c *gin.Context) {
@@ -878,8 +878,8 @@ func (h *AuthHandler) GetAuthConfig(c *gin.Context) {
 // @Produce      json
 // @Param        request  body      object{tenant_id=integer,refresh_token=string}  true  "切换请求"
 // @Success      200      {object}  types.LoginResponse
-// @Failure      400      {object}  errors.AppError  "参数错误"
-// @Failure      403      {object}  errors.AppError  "无该空间成员关系或偏好写入失败"
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "参数错误"
+// @Failure      403      {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "无该空间成员关系或偏好写入失败"
 // @Security     Bearer
 // @Router       /auth/switch-tenant [post]
 //
@@ -923,7 +923,7 @@ func (h *AuthHandler) SwitchTenant(c *gin.Context) {
 // @Accept       json
 // @Produce      json
 // @Success      200  {object}  types.LoginResponse
-// @Failure      403  {object}  errors.AppError  "非 Lite 版本"
+// @Failure      403  {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "非 Lite 版本"
 // @Router       /auth/auto-setup [post]
 func (h *AuthHandler) AutoSetup(c *gin.Context) {
 	ctx := c.Request.Context()
@@ -1017,7 +1017,7 @@ func tenantNameOrEmpty(t *types.Tenant) string {
 // @Accept       json
 // @Produce      json
 // @Success      200  {object}  handler.ValidateTokenResponse  "令牌有效"
-// @Failure      401  {object}  errors.AppError         "令牌无效"
+// @Failure      401  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "令牌无效"
 // @Security     Bearer
 // @Router       /auth/validate [get]
 func (h *AuthHandler) ValidateToken(c *gin.Context) {

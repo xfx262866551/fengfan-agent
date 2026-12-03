@@ -42,25 +42,25 @@ func NewEntityAliasHandler(svc EntityAliasServicePort) *EntityAliasHandler {
 
 // entityAliasRequest is the create/update body.
 type entityAliasRequest struct {
-	ScopeType     string `json:"scope_type" binding:"required"`
-	ScopeTenantID uint64 `json:"scope_tenant_id"`
-	KBID          string `json:"kb_id"`
-	CanonicalName string `json:"canonical_name" binding:"required"`
-	AliasName     string `json:"alias_name" binding:"required"`
-	Enabled       *bool  `json:"enabled"`
+	ScopeType     string `json:"scope_type" binding:"required" extensions:"x-agent,x-agent-required"`     // company / department / kb
+	ScopeTenantID uint64 `json:"scope_tenant_id" extensions:"x-agent"`                                    // 租户级作用域的目标租户
+	KBID          string `json:"kb_id" extensions:"x-agent"`                                              // 库级作用域的目标库
+	CanonicalName string `json:"canonical_name" binding:"required" extensions:"x-agent,x-agent-required"` // 标准实体名
+	AliasName     string `json:"alias_name" binding:"required" extensions:"x-agent,x-agent-required"`     // 用户口语里的别名
+	Enabled       *bool  `json:"enabled" extensions:"x-agent"`                                            // 是否启用
 }
 
 // entityAliasResponse is what the frontend reads back.
 type entityAliasResponse struct {
-	ID            string `json:"id"`
-	ScopeType     string `json:"scope_type"`
-	ScopeTenantID uint64 `json:"scope_tenant_id"`
-	KBID          string `json:"kb_id"`
-	CanonicalName string `json:"canonical_name"`
-	AliasName     string `json:"alias_name"`
-	Enabled       bool   `json:"enabled"`
-	CreatedAt     string `json:"created_at"`
-	UpdatedAt     string `json:"updated_at"`
+	ID            string `json:"id" extensions:"x-agent"`
+	ScopeType     string `json:"scope_type" extensions:"x-agent"`
+	ScopeTenantID uint64 `json:"scope_tenant_id" extensions:"x-agent"`
+	KBID          string `json:"kb_id" extensions:"x-agent"`
+	CanonicalName string `json:"canonical_name" extensions:"x-agent"`
+	AliasName     string `json:"alias_name" extensions:"x-agent"`
+	Enabled       bool   `json:"enabled" extensions:"x-agent"`
+	CreatedAt     string `json:"created_at" extensions:"x-agent"`
+	UpdatedAt     string `json:"updated_at" extensions:"x-agent"`
 }
 
 func toEntityAliasResponse(row *types.EntityAlias) entityAliasResponse {
@@ -131,11 +131,13 @@ func entityAliasScopeParams(c *gin.Context) (scopeType string, scopeTenant uint6
 // @Description  按作用域返回实体别名词表（含已停用）。scope_type=kb 时要求对该库有写权限。
 // @Tags         EntityAliases
 // @Produce      json
-// @Param        scope_type       query  string  true   "company / department / kb"
-// @Param        scope_tenant_id  query  int     false  "租户级作用域的目标租户"
-// @Param        kb_id            query  string  false  "库级作用域的目标库"
+// @Param        scope_type       query  string  true   "company / department / kb" extensions(x-agent)
+// @Param        scope_tenant_id  query  int     false  "租户级作用域的目标租户" extensions(x-agent)
+// @Param        kb_id            query  string  false  "库级作用域的目标库" extensions(x-agent)
 // @Success      200  {array}  handler.entityAliasResponse
 // @Security     Bearer
+// @x-agent      {"id":"entity_alias.list","risk":"read","max_items":200}
+// @x-agent-hint "The entity-alias glossary: which spoken names map to one canonical entity. Scoped by company, department or knowledge base."
 // @Router       /entity-aliases [get]
 func (h *EntityAliasHandler) ListEntityAliases(c *gin.Context) {
 	scopeType, scopeTenant, kbID, ok := entityAliasScopeParams(c)
@@ -161,8 +163,11 @@ func (h *EntityAliasHandler) ListEntityAliases(c *gin.Context) {
 // @Tags         EntityAliases
 // @Accept       json
 // @Produce      json
+// @Param        request body entityAliasRequest true "别名词条"
 // @Success      201  {object}  handler.entityAliasResponse
 // @Security     Bearer
+// @x-agent      {"id":"entity_alias.create","role":"viewer","risk":"write","label_param":"alias_name","always_confirm":true}
+// @x-agent-hint "Adds one alias to the glossary. Write permission follows the scope: company bases need a company admin, department bases their admin, personal bases their owner."
 // @Router       /entity-aliases [post]
 func (h *EntityAliasHandler) CreateEntityAlias(c *gin.Context) {
 	var req entityAliasRequest
@@ -250,6 +255,9 @@ func (h *EntityAliasHandler) PatchEntityAlias(c *gin.Context) {
 // @Success      200  {object}  map[string]interface{}
 // @Security     Bearer
 // @Router       /entity-aliases/{id} [delete]
+//
+// 任务192/A103：别名删除**刻意不纳入操作目录**。删除是软删且不做二次校验目标
+// 存在性，目录里没有可指认的读目标；用户在词表管理页删除，语义更清楚。
 func (h *EntityAliasHandler) DeleteEntityAlias(c *gin.Context) {
 	scopeType, scopeTenant, kbID, ok := entityAliasScopeParams(c)
 	if !ok {

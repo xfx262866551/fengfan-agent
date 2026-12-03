@@ -96,20 +96,26 @@ func RegisterTenantRoutes(
 		// 开关 enterprise.org_structure（默认 false）关闭时所有端点 403。
 		if orgHandler != nil {
 			tenantRoutes.GET("/departments", g.Viewer(), orgHandler.ListDepartments)
+			// 任务192/A103：按 ID 读单个部门。组织写操作的二次确认卡片需要先
+			// 把「即将改的是哪个部门」读出来，因此补一个只读端点。
+			tenantRoutes.GET("/departments/:id", g.Viewer(), orgHandler.GetDepartment)
 			// 任务70/A61：设部门管理者时选人（公司管理者可读）。
 			tenantRoutes.GET("/company-members", g.Viewer(), orgHandler.ListCompanyMembers)
 			// 任务62/A55：部门库目录全公司可见（仅元数据；内容仍走权限门）。
 			tenantRoutes.GET("/departments/kbs", g.Viewer(), orgHandler.ListDepartmentKBs)
-			tenantRoutes.POST("/departments", g.Viewer(), orgHandler.CreateDepartment)
-			tenantRoutes.PUT("/departments/:id/status", g.Viewer(), orgHandler.SetDepartmentStatus)
+			// 任务192/A103：组织变更在路由层就用 Admin 明示出来（service 的
+			// requireCompanyAdmin 仍是权威判定）。这样操作目录的 role 声明
+			// 与路由守卫一致，助手不会把公司级组织变更当成员工可用动作。
+			tenantRoutes.POST("/departments", g.Admin(), orgHandler.CreateDepartment)
+			tenantRoutes.PUT("/departments/:id/status", g.Admin(), orgHandler.SetDepartmentStatus)
 			tenantRoutes.GET("/departments/:id/managers", g.Viewer(), orgHandler.ListDepartmentManagers)
-			tenantRoutes.POST("/departments/:id/managers", g.Viewer(), orgHandler.SetDepartmentManager)
-			tenantRoutes.DELETE("/departments/:id/managers/:user_id", g.Viewer(), orgHandler.UnsetDepartmentManager)
+			tenantRoutes.POST("/departments/:id/managers", g.Admin(), orgHandler.SetDepartmentManager)
+			tenantRoutes.DELETE("/departments/:id/managers/:user_id", g.Admin(), orgHandler.UnsetDepartmentManager)
 			// 加入申请：任何登录用户可提交/查看自己的；列表与审批在公司管理者。
 			tenantRoutes.POST("/join-requests", g.Viewer(), orgHandler.CreateJoinRequest)
 			tenantRoutes.GET("/join-requests/mine", g.Viewer(), orgHandler.ListMyJoinRequests)
-			tenantRoutes.GET("/join-requests", g.Viewer(), orgHandler.ListPendingJoinRequests)
-			tenantRoutes.POST("/join-requests/:id/review", g.Viewer(), orgHandler.ReviewJoinRequest)
+			tenantRoutes.GET("/join-requests", g.Admin(), orgHandler.ListPendingJoinRequests)
+			tenantRoutes.POST("/join-requests/:id/review", g.Admin(), orgHandler.ReviewJoinRequest)
 
 			// 借调/分享/再分配（任务63/64）：员工申请、管理者审批与分配、
 			// 授权方取消。真正的 403 在 service 层（部门管理者/库主判定）。

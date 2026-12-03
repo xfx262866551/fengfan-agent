@@ -55,112 +55,116 @@ const OfficeScreenBadgeMaxRunes = 12
 //   - 没有 `personal_kb_name`：个人库名不出网（只给脱敏后的 topic_label）；
 //   - `topic_label` 由服务层截断并做敏感词替换后写入，长度上限 48 rune。
 type PresenceItem struct {
-	UserID string `json:"user_id"`
+	UserID string `json:"user_id" extensions:"x-agent"`
 	// UserName 是展示名；服务层在跨部门视角下只用姓名，不带邮箱。
-	UserName string `json:"user_name"`
+	UserName string `json:"user_name" extensions:"x-agent"`
 	// DeptTenantID 是员工所属部门租户 ID；根租户员工为 0。
-	DeptTenantID uint64 `json:"dept_tenant_id"`
+	DeptTenantID uint64 `json:"dept_tenant_id" extensions:"x-agent"`
 	// DeptName 是部门展示名。
-	DeptName string `json:"dept_name"`
+	DeptName string `json:"dept_name" extensions:"x-agent"`
 	// Status 是 7 种标准态之一。
-	Status OfficePresenceStatus `json:"status"`
+	Status OfficePresenceStatus `json:"status" extensions:"x-agent"`
 	// ScreenBadge 是显示器看板短标题（如「起草公文中」），≤12 字。
-	ScreenBadge string `json:"screen_badge"`
+	ScreenBadge string `json:"screen_badge" extensions:"x-agent"`
 	// TopicLabel 是**脱敏**任务主题摘要，≤48 字。
-	TopicLabel string `json:"topic_label"`
+	TopicLabel string `json:"topic_label" extensions:"x-agent"`
 	// PendingDirectiveCount 是待确认批示数量。
-	PendingDirectiveCount int `json:"pending_directive_count"`
+	PendingDirectiveCount int `json:"pending_directive_count" extensions:"x-agent"`
 	// AvatarVariant 是 3D 形象变体键（前端按 user_id 稳定映射，这里只透传偏好）。
 	AvatarVariant string `json:"avatar_variant,omitempty"`
 	// 任务184/A95：岗位、稳定工位、人机类型与真实在线态（白名单元数据）。
-	JobTitle    string            `json:"job_title"`
-	JobCategory JobCategory       `json:"job_category"`
-	SeatIndex   int               `json:"seat_index"`
-	SeatKind    OfficeSeatKind    `json:"seat_kind"`
+	JobTitle    string            `json:"job_title" extensions:"x-agent"`
+	JobCategory JobCategory       `json:"job_category" extensions:"x-agent"`
+	SeatIndex   int               `json:"seat_index" extensions:"x-agent"`
+	SeatKind    OfficeSeatKind    `json:"seat_kind" extensions:"x-agent"`
 	AIEntityID  string            `json:"ai_entity_id,omitempty"`
-	OnlineState OfficeOnlineState `json:"online_state"`
+	OnlineState OfficeOnlineState `json:"online_state" extensions:"x-agent"`
 	// Since 是本状态开始时间（RFC3339）。
-	Since string `json:"since"`
+	Since string `json:"since" extensions:"x-agent"`
 	// UpdatedAt 是最后刷新时间（RFC3339）。
-	UpdatedAt string `json:"updated_at"`
+	UpdatedAt string `json:"updated_at" extensions:"x-agent"`
 }
 
 // OfficePresenceSnapshot 是 /presence 的响应体（白名单）。
 type OfficePresenceSnapshot struct {
 	// CompanyTenantID 是公司根租户 ID。
-	CompanyTenantID uint64 `json:"company_tenant_id"`
+	CompanyTenantID uint64 `json:"company_tenant_id" extensions:"x-agent"`
 	// ScopeTenantID 是本次裁剪生效的租户（部门视图时为该部门 ID，公司视图为根租户）。
-	ScopeTenantID uint64 `json:"scope_tenant_id"`
+	ScopeTenantID uint64 `json:"scope_tenant_id" extensions:"x-agent"`
 	// Scope 说明本次视图范围：company / department / self。
-	Scope string `json:"scope"`
+	Scope string `json:"scope" extensions:"x-agent"`
 	// GeneratedAt 是快照生成时间（RFC3339）。
-	GeneratedAt string `json:"generated_at"`
+	GeneratedAt string `json:"generated_at" extensions:"x-agent"`
 	// TotalMembers / WorkingMembers 是左上角 HUD 计数。
-	TotalMembers   int `json:"total_members"`
-	WorkingMembers int `json:"working_members"`
+	TotalMembers   int `json:"total_members" extensions:"x-agent"`
+	WorkingMembers int `json:"working_members" extensions:"x-agent"`
 	// Items 是裁剪后的员工态势列表。
-	Items []*PresenceItem `json:"items"`
+	Items []*PresenceItem `json:"items" extensions:"x-agent"`
 	// 任务184/A95：组织版本、公司品牌与活跃分区（含 0 人空部门）。
-	OrgVersion   uint64              `json:"org_version"`
+	OrgVersion   uint64              `json:"org_version" extensions:"x-agent"`
 	CompanyBrand *OfficeCompanyBrand `json:"company_brand"`
-	Zones        []*OfficeZoneRef    `json:"zones"`
+	Zones        []*OfficeZoneRef    `json:"zones" extensions:"x-agent"`
 	// Departments 是公司视图下可下钻的部门列表（部门管理员/员工视图为空）。
-	Departments []*OfficeDepartmentRef `json:"departments,omitempty"`
+	Departments []*OfficeDepartmentRef `json:"departments,omitempty" extensions:"x-agent"`
 }
 
 // OfficeDepartmentRef 是部门下钻选项（白名单：ID + 名称 + 计数）。
 type OfficeDepartmentRef struct {
-	TenantID     uint64 `json:"tenant_id"`
-	Name         string `json:"name"`
-	TotalMembers int    `json:"total_members"`
-	WorkingCount int    `json:"working_count"`
+	TenantID     uint64 `json:"tenant_id" extensions:"x-agent"`
+	Name         string `json:"name" extensions:"x-agent"`
+	TotalMembers int    `json:"total_members" extensions:"x-agent"`
+	WorkingCount int    `json:"working_count" extensions:"x-agent"`
 }
 
 // TimelineEvent 是推进时间轴的一条事件（**白名单 DTO**）。
 //
 // 同样物理上不含原文：只有「做了什么类型的动作」与脱敏主题。
 type TimelineEvent struct {
-	ID string `json:"id"`
+	ID string `json:"id" extensions:"x-agent"`
 	// Kind 是动作类型：search / draft / query / image / approval / directive。
-	Kind string `json:"kind"`
+	Kind string `json:"kind" extensions:"x-agent"`
 	// Label 是脱敏后的动作描述（如「检索知识库」）。
-	Label string `json:"label"`
+	Label string `json:"label" extensions:"x-agent"`
 	// TopicLabel 是脱敏主题摘要，≤48 字。
-	TopicLabel string `json:"topic_label"`
+	TopicLabel string `json:"topic_label" extensions:"x-agent"`
 	// Outcome 是结果：success / failed / pending（白名单枚举）。
-	Outcome string `json:"outcome"`
+	Outcome string `json:"outcome" extensions:"x-agent"`
 	// At 是发生时间（RFC3339）。
-	At string `json:"at"`
+	At string `json:"at" extensions:"x-agent"`
 }
 
 // OfficeTimelineCounters 是今日/近 7 日的产出计数（白名单）。
 type OfficeTimelineCounters struct {
-	TodayEvents    int `json:"today_events"`
-	WeekEvents     int `json:"week_events"`
-	TodaySearches  int `json:"today_searches"`
-	TodayDrafts    int `json:"today_drafts"`
-	TodayQueries   int `json:"today_queries"`
-	TodayImages    int `json:"today_images"`
-	TodayApprovals int `json:"today_approvals"`
-	WeekSearches   int `json:"week_searches"`
-	WeekDrafts     int `json:"week_drafts"`
-	WeekQueries    int `json:"week_queries"`
-	WeekImages     int `json:"week_images"`
-	WeekApprovals  int `json:"week_approvals"`
+	TodayEvents    int `json:"today_events" extensions:"x-agent"`
+	WeekEvents     int `json:"week_events" extensions:"x-agent"`
+	TodaySearches  int `json:"today_searches" extensions:"x-agent"`
+	TodayDrafts    int `json:"today_drafts" extensions:"x-agent"`
+	TodayQueries   int `json:"today_queries" extensions:"x-agent"`
+	TodayImages    int `json:"today_images" extensions:"x-agent"`
+	TodayApprovals int `json:"today_approvals" extensions:"x-agent"`
+	WeekSearches   int `json:"week_searches" extensions:"x-agent"`
+	WeekDrafts     int `json:"week_drafts" extensions:"x-agent"`
+	WeekQueries    int `json:"week_queries" extensions:"x-agent"`
+	WeekImages     int `json:"week_images" extensions:"x-agent"`
+	WeekApprovals  int `json:"week_approvals" extensions:"x-agent"`
 }
 
 // OfficeMemberTimeline 是 /timeline 的响应体（白名单）。
+//
+// 任务192/A103：顶层字段用 member_* 前缀。操作目录对**结果对象**要求键唯一，
+// 而 Current 嵌入的 PresenceItem 已经投影了 user_id / dept_name；不改名会让
+// 同一个结果里出现两个同名键。
 type OfficeMemberTimeline struct {
-	UserID       string `json:"user_id"`
-	UserName     string `json:"user_name"`
-	DeptTenantID uint64 `json:"dept_tenant_id"`
-	DeptName     string `json:"dept_name"`
+	UserID       string `json:"user_id" extensions:"x-agent=member_user_id"`
+	UserName     string `json:"user_name" extensions:"x-agent=member_name"`
+	DeptTenantID uint64 `json:"dept_tenant_id" extensions:"x-agent=member_dept_tenant_id"`
+	DeptName     string `json:"dept_name" extensions:"x-agent=member_dept_name"`
 	// Current 是当前实时状态（与 /presence 同一结构，不含原文）。
-	Current  *PresenceItem          `json:"current,omitempty"`
-	Counters OfficeTimelineCounters `json:"counters"`
+	Current  *PresenceItem          `json:"current,omitempty" extensions:"x-agent"`
+	Counters OfficeTimelineCounters `json:"counters" extensions:"x-agent"`
 	// Events 是按时间倒序的脱敏时间轴（默认近 7 日）。
-	Events      []*TimelineEvent `json:"events"`
-	GeneratedAt string           `json:"generated_at"`
+	Events      []*TimelineEvent `json:"events" extensions:"x-agent"`
+	GeneratedAt string           `json:"generated_at" extensions:"x-agent"`
 }
 
 // OfficeSSEMessage 是 SSE 推送的帧载荷（白名单）。

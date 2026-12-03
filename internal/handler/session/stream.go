@@ -29,9 +29,8 @@ import (
 // @Param        resume_pending_id query  string  false  "等待此审批恢复后的事件流"
 // @Param        resource_urls  query     string  false  "文件引用形式，public 返回可加载直链"  Enums(handle, public)  default(handle)
 // @Success      200            {string}  string  "SSE 事件流"
-// @Failure      404         {object}  errors.AppError         "会话或消息不存在"
-// @Failure      409         {object}  errors.AppError         "审批恢复后的事件流尚未就绪"
-// @Security     Bearer
+// @Failure      404         {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "会话或消息不存在"
+// @Failure      409         {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "审批恢复后的事件流尚未就绪"
 // @Security     ApiKeyAuth
 // @Router       /sessions/continue-stream/{session_id} [get]
 func (h *Handler) ContinueStream(c *gin.Context) {
@@ -243,8 +242,7 @@ func (h *Handler) ContinueStream(c *gin.Context) {
 // @Param        session_id  path      string              true  "会话ID"
 // @Param        request     body      StopSessionRequest  true  "停止请求"
 // @Success      200         {object}  map[string]interface{}  "停止成功"
-// @Failure      404         {object}  errors.AppError         "会话或消息不存在"
-// @Security     Bearer
+// @Failure      404         {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "会话或消息不存在"
 // @Security     ApiKeyAuth
 // @Router       /sessions/{session_id}/stop [post]
 func (h *Handler) StopSession(c *gin.Context) {

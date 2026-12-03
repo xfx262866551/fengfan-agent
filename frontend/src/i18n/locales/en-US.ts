@@ -10582,6 +10582,26 @@ export default {
         label: 'Operations overview',
         prompt: 'Show me this week\'s operations overview',
       },
+      myCollaboration: {
+        label: 'My to-dos and directives',
+        prompt: 'List what is waiting for me and the directives I owe a reply to',
+      },
+      knowledgeQuality: {
+        label: 'Documents nobody finds',
+        prompt: 'List the documents nobody retrieved recently so I can improve them',
+      },
+      myUsage: {
+        label: 'My usage this month',
+        prompt: 'How many tokens have I used this month',
+      },
+      organization: {
+        label: 'Organisation structure',
+        prompt: 'List the company\'s departments and headcounts',
+      },
+      auditLog: {
+        label: 'Audit log',
+        prompt: 'Show the recent audit events',
+      },
     },
   },
   officeShell: {

@@ -38,7 +38,6 @@ type VoiceTranscriptionResponse struct {
 // @Param        locale                  formData  string  false  "界面语言（如 zh-CN、ja-JP）；取主语言（zh、ja）作为识别语言提示"
 // @Success      200  {object}  map[string]interface{}  "data: VoiceTranscriptionResponse"
 // @Failure      400  {object}  map[string]interface{}  "智能体未启用语音识别或文件无效"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /sessions/transcriptions [post]
 func (h *Handler) TranscribeVoiceInput(c *gin.Context) {

@@ -564,13 +564,39 @@ func enumStrings(values []any) []string {
 	return out
 }
 
+// isEmptySchema reports whether s declares an object shell with no declared
+// fields (swag's output for a handler returning gin.H).
+func isEmptySchema(s *specSchema) bool {
+	if s == nil {
+		return true
+	}
+	if s.Ref != "" || len(s.AllOf) > 0 || len(s.Properties) > 0 || s.Items != nil {
+		return false
+	}
+	return s.Type == "object" || s.Type == ""
+}
+
 func (doc *specDocument) result(responses map[string]specResponse, meta agentOperation) (Result, error) {
+	// 任务192/A103：同一条 op 可能同时声明 200 与 201（swag 会给 handler 里
+	// 所有 c.JSON 形态都生成响应），其中 200 常是 `additionalProperties:true`
+	// 的空壳。旧实现按 200→201→202 取第一个存在的，于是一旦网关/网关包装
+	// 里多出一个空 200，真实类型就被跳过，投影结果为空。这里改为优先取
+	// **有可投影 schema** 的那个：排除空壳（object + additionalProperties
+	// 且无 properties、无 $ref、无 allOf）。
 	var body *specSchema
 	for _, code := range []string{"200", "201", "202"} {
-		if r, ok := responses[code]; ok && r.Schema != nil {
-			body = r.Schema
-			break
+		r, ok := responses[code]
+		if !ok || r.Schema == nil {
+			continue
 		}
+		if isEmptySchema(r.Schema) {
+			if body == nil {
+				body = r.Schema // 记住空壳，实在没有真实类型时仍可用（会报更准确的错）
+			}
+			continue
+		}
+		body = r.Schema
+		break
 	}
 	if body == nil {
 		return Result{}, fmt.Errorf("no success response schema")
@@ -793,7 +819,22 @@ func (doc *specDocument) resolveDepth(s *specSchema, depth int) (*specSchema, er
 	if len(s.AllOf) == 0 {
 		return s, nil
 	}
-	merged := &specSchema{Type: s.Type, Description: s.Description, Properties: map[string]*specSchema{}}
+	merged := &specSchema{
+		Type:        s.Type,
+		Description: s.Description,
+		Properties:  map[string]*specSchema{},
+		// 任务192/A103：allOf 组合（`DataResponse{data=X}` 会被 swag 编成
+		// allOf）的外层扩展必须保留，否则字段上的 x-agent / x-agent-response
+		// 在合并后丢失，操作目录会判定「该对象没有任何可投影字段」。
+		Agent:         s.Agent,
+		AgentKeys:     s.AgentKeys,
+		AgentMax:      s.AgentMax,
+		AgentMaxBytes: s.AgentMaxBytes,
+		AgentMaxRunes: s.AgentMaxRunes,
+		AgentDetail:   s.AgentDetail,
+		AgentResponse: s.AgentResponse,
+		AgentRequired: s.AgentRequired,
+	}
 	for key, prop := range s.Properties {
 		merged.Properties[key] = prop
 	}

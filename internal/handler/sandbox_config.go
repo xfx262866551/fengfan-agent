@@ -249,7 +249,6 @@ func respondSandboxConfigServiceError(c *gin.Context, err error) {
 // @Produce      json
 // @Success      200  {object}  map[string]interface{}   "Sandbox configs and defaults"
 // @Failure      401  {object}  map[string]interface{}   "Unauthorized"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /sandbox-configs [get]
 func (h *SandboxConfigHandler) List(c *gin.Context) {
@@ -309,7 +308,6 @@ func (h *SandboxConfigHandler) SetWorkspacePolicy(c *gin.Context) {
 // @Success      201      {object}  handler.DataResponse{data=handler.sandboxConfigResponse}  "Created sandbox config"
 // @Failure      400      {object}  apperrors.AppError      "Invalid request or validation failure"
 // @Failure      401      {object}  map[string]interface{}  "Unauthorized"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /sandbox-configs [post]
 func (h *SandboxConfigHandler) Create(c *gin.Context) {
@@ -343,7 +341,6 @@ func (h *SandboxConfigHandler) Create(c *gin.Context) {
 // @Success      200  {object}  handler.DataResponse{data=handler.sandboxConfigResponse}   "Sandbox config"
 // @Failure      401  {object}  map[string]interface{}   "Unauthorized"
 // @Failure      404  {object}  apperrors.AppError       "Sandbox config not found"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /sandbox-configs/{id} [get]
 func (h *SandboxConfigHandler) Get(c *gin.Context) {
@@ -376,7 +373,6 @@ func (h *SandboxConfigHandler) Get(c *gin.Context) {
 // @Failure      404      {object}  apperrors.AppError      "Sandbox config not found"
 // @Failure      409      {object}  map[string]interface{}  "Live sandboxes or unverifiable inventory"
 // @Failure      423      {object}  map[string]interface{}  "Sandbox config is being modified by another request"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /sandbox-configs/{id} [put]
 func (h *SandboxConfigHandler) Update(c *gin.Context) {
@@ -418,7 +414,6 @@ func (h *SandboxConfigHandler) Update(c *gin.Context) {
 // @Success      200    {object}  handler.SuccessResponse  "Deletion success"
 // @Failure      401    {object}  map[string]interface{}  "Unauthorized"
 // @Failure      409    {object}  map[string]interface{}  "Live sandboxes or unverifiable inventory"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /sandbox-configs/{id} [delete]
 func (h *SandboxConfigHandler) Delete(c *gin.Context) {
@@ -444,7 +439,6 @@ func (h *SandboxConfigHandler) Delete(c *gin.Context) {
 // @Param        id   path      string  true  "Sandbox config ID"
 // @Success      200  {object}  handler.DataResponse{data=service.SandboxInventory}  "Sandbox inventory"
 // @Failure      401  {object}  map[string]interface{}  "Unauthorized"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /sandbox-configs/{id}/sandboxes [get]
 func (h *SandboxConfigHandler) Inventory(c *gin.Context) {
@@ -467,7 +461,6 @@ func (h *SandboxConfigHandler) Inventory(c *gin.Context) {
 // @Param        id   path      string  true  "Sandbox config ID"
 // @Success      200  {object}  map[string]interface{}  "Shared user sandboxes"
 // @Failure      401  {object}  map[string]interface{}  "Unauthorized"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /sandbox-configs/{id}/user-sandboxes [get]
 func (h *SandboxConfigHandler) ListUserSandboxes(c *gin.Context) {
@@ -492,7 +485,6 @@ func (h *SandboxConfigHandler) ListUserSandboxes(c *gin.Context) {
 // @Success      200     {object}  map[string]interface{}  "Released"
 // @Failure      401     {object}  map[string]interface{}  "Unauthorized"
 // @Failure      409     {object}  map[string]interface{}  "User sandbox is busy"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /sandbox-configs/{id}/user-sandboxes/{digest}/release [post]
 func (h *SandboxConfigHandler) ReleaseUserSandbox(c *gin.Context) {

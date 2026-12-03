@@ -46,7 +46,6 @@ type SuggestionEventRequest struct {
 // @Param        request     body  EnsureMessageSuggestionsRequest  false  "生成选项"
 // @Success      200  {object}  handler.DataResponse{data=types.MessageSuggestionSet}
 // @Success      202  {object}  handler.DataResponse{data=types.MessageSuggestionSet}
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /sessions/{session_id}/messages/{message_id}/suggestions [post]
 func (h *MessageSuggestionHandler) Ensure(c *gin.Context) {
@@ -81,7 +80,6 @@ func (h *MessageSuggestionHandler) Ensure(c *gin.Context) {
 // @Param        session_id  path  string  true  "会话 ID"
 // @Param        message_id  path  string  true  "助手消息 ID"
 // @Success      200  {object}  handler.DataResponse{data=types.MessageSuggestionSet}
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /sessions/{session_id}/messages/{message_id}/suggestions [get]
 func (h *MessageSuggestionHandler) Get(c *gin.Context) {
@@ -113,7 +111,6 @@ func messageSuggestionSessionID(c *gin.Context) string {
 // @Param        session_id  path  string  true  "会话 ID"
 // @Param        request     body  SuggestionEventRequest  true  "事件"
 // @Success      204
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /sessions/{session_id}/suggestion-events [post]
 func (h *MessageSuggestionHandler) RecordEvent(c *gin.Context) {

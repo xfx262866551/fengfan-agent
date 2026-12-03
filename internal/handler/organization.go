@@ -1475,7 +1475,6 @@ func (h *OrganizationHandler) ListAgentShares(c *gin.Context) {
 // @Param        share_id  path      string                  true  "共享记录 ID"
 // @Success      200       {object}  handler.MessageResponse  "success: true"
 // @Failure      403       {object}  apperrors.AppError         "无权限"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /agents/{id}/shares/{share_id} [delete]
 func (h *OrganizationHandler) RemoveAgentShare(c *gin.Context) {
@@ -1504,7 +1503,6 @@ func (h *OrganizationHandler) RemoveAgentShare(c *gin.Context) {
 // @Param        id   path      string                  true  "组织 ID"
 // @Success      200  {object}  map[string]interface{}  "智能体共享列表 + total"
 // @Failure      403  {object}  apperrors.AppError         "非组织成员"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /organizations/{id}/agent-shares [get]
 func (h *OrganizationHandler) ListOrgAgentShares(c *gin.Context) {
@@ -1579,7 +1577,6 @@ func (h *OrganizationHandler) ListOrgAgentShares(c *gin.Context) {
 // @Produce      json
 // @Success      200  {object}  handler.ListSharedAgentsResponse  "智能体列表 + total"
 // @Failure      500  {object}  apperrors.AppError         "服务器错误"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /shared-agents [get]
 func (h *OrganizationHandler) ListSharedAgents(c *gin.Context) {

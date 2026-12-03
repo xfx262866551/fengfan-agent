@@ -114,27 +114,27 @@ const DirectiveContentMaxRunes = 4000
 
 // SupervisorDirective 是一条上级指令（supervisor_directives 行）。
 type SupervisorDirective struct {
-	ID                 string        `json:"id" gorm:"primaryKey;type:varchar(36)"`
+	ID                 string        `json:"id" gorm:"primaryKey;type:varchar(36)" extensions:"x-agent=directive_id,x-agent-response"`
 	CompanyTenantID    uint64        `json:"company_tenant_id" gorm:"column:company_tenant_id;not null"`
 	SenderUserID       string        `json:"sender_user_id" gorm:"column:sender_user_id;type:varchar(36);not null"`
 	SenderRole         string        `json:"sender_role" gorm:"column:sender_role;type:varchar(20);not null"`
 	TargetUserID       string        `json:"target_user_id" gorm:"column:target_user_id;type:varchar(36);not null"`
 	TargetDeptTenantID uint64        `json:"target_dept_tenant_id" gorm:"column:target_dept_tenant_id;not null;default:0"`
-	DirectiveType      DirectiveType `json:"directive_type" gorm:"column:directive_type;type:varchar(24);not null;default:'instruct'"`
-	Title              string        `json:"title" gorm:"type:varchar(512);not null;default:''"`
+	DirectiveType      DirectiveType `json:"directive_type" gorm:"column:directive_type;type:varchar(24);not null;default:'instruct'" extensions:"x-agent"`
+	Title              string        `json:"title" gorm:"type:varchar(512);not null;default:''" extensions:"x-agent"`
 	// Content 是正文。**没有任何更新路径**——见文件头说明。
-	Content           string          `json:"content" gorm:"type:text;not null;default:''"`
+	Content           string          `json:"content" gorm:"type:text;not null;default:''" extensions:"x-agent"`
 	RelatedEntityType string          `json:"related_entity_type,omitempty" gorm:"column:related_entity_type;type:varchar(32);not null;default:''"`
 	RelatedEntityID   string          `json:"related_entity_id,omitempty" gorm:"column:related_entity_id;type:varchar(64);not null;default:''"`
 	BatchID           string          `json:"batch_id,omitempty" gorm:"column:batch_id;type:varchar(36);not null;default:''"`
-	Status            DirectiveStatus `json:"status" gorm:"type:varchar(16);not null;default:'sent'"`
+	Status            DirectiveStatus `json:"status" gorm:"type:varchar(16);not null;default:'sent'" extensions:"x-agent"`
 	// ReplySummary 是收件人的回复摘要（属于流程事实，允许在回复时写入一次）。
-	ReplySummary string     `json:"reply_summary,omitempty" gorm:"column:reply_summary;type:text;not null;default:''"`
-	SentAt       time.Time  `json:"sent_at" gorm:"column:sent_at;not null"`
+	ReplySummary string     `json:"reply_summary,omitempty" gorm:"column:reply_summary;type:text;not null;default:''" extensions:"x-agent"`
+	SentAt       time.Time  `json:"sent_at" gorm:"column:sent_at;not null" extensions:"x-agent"`
 	DeliveredAt  *time.Time `json:"delivered_at,omitempty" gorm:"column:delivered_at"`
-	ReadAt       *time.Time `json:"read_at,omitempty" gorm:"column:read_at"`
-	RepliedAt    *time.Time `json:"replied_at,omitempty" gorm:"column:replied_at"`
-	CompletedAt  *time.Time `json:"completed_at,omitempty" gorm:"column:completed_at"`
+	ReadAt       *time.Time `json:"read_at,omitempty" gorm:"column:read_at" extensions:"x-agent"`
+	RepliedAt    *time.Time `json:"replied_at,omitempty" gorm:"column:replied_at" extensions:"x-agent"`
+	CompletedAt  *time.Time `json:"completed_at,omitempty" gorm:"column:completed_at" extensions:"x-agent"`
 	CreatedAt    time.Time  `json:"created_at" gorm:"column:created_at"`
 	UpdatedAt    time.Time  `json:"updated_at" gorm:"column:updated_at"`
 }
@@ -144,13 +144,13 @@ func (SupervisorDirective) TableName() string { return "supervisor_directives" }
 
 // DirectiveEvent 是只追加的事件流水（directive_events 行）。
 type DirectiveEvent struct {
-	ID          string           `json:"id" gorm:"primaryKey;type:varchar(36)"`
+	ID          string           `json:"id" gorm:"primaryKey;type:varchar(36)" extensions:"x-agent=event_id,x-agent-response"`
 	DirectiveID string           `json:"directive_id" gorm:"column:directive_id;type:varchar(36);not null"`
 	ActorUserID string           `json:"actor_user_id" gorm:"column:actor_user_id;type:varchar(36);not null;default:''"`
-	EventType   string           `json:"event_type" gorm:"column:event_type;type:varchar(16);not null"`
-	Channel     DirectiveChannel `json:"channel" gorm:"type:varchar(16);not null;default:'web_sse'"`
+	EventType   string           `json:"event_type" gorm:"column:event_type;type:varchar(16);not null" extensions:"x-agent"`
+	Channel     DirectiveChannel `json:"channel" gorm:"type:varchar(16);not null;default:'web_sse'" extensions:"x-agent"`
 	Note        string           `json:"note,omitempty" gorm:"type:text;not null;default:''"`
-	CreatedAt   time.Time        `json:"created_at" gorm:"column:created_at"`
+	CreatedAt   time.Time        `json:"created_at" gorm:"column:created_at" extensions:"x-agent"`
 }
 
 // TableName 固定表名。

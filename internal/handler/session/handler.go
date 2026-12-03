@@ -196,8 +196,7 @@ func NewHandler(
 // @Produce      json
 // @Param        request  body      CreateSessionRequest  true  "会话创建请求"
 // @Success      201      {object}  map[string]interface{}  "创建的会话"
-// @Failure      400      {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /sessions [post]
 func (h *Handler) CreateSession(c *gin.Context) {
@@ -283,8 +282,7 @@ func (h *Handler) CreateSession(c *gin.Context) {
 // @Produce      json
 // @Param        id   path      string  true  "会话ID"
 // @Success      200  {object}  map[string]interface{}  "会话详情"
-// @Failure      404  {object}  errors.AppError         "会话不存在"
-// @Security     Bearer
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "会话不存在"
 // @Security     ApiKeyAuth
 // @Router       /sessions/{id} [get]
 func (h *Handler) GetSession(c *gin.Context) {
@@ -335,8 +333,7 @@ func (h *Handler) GetSession(c *gin.Context) {
 // @Param        source     query     string  false  "来源过滤：web / embed / api / feishu / wechat / slack / ...（api、embed、IM 渠道需 Admin+）"
 // @Param        agent_id   query     string  false  "按 Agent 过滤（仅对 IM 会话生效）"
 // @Success      200        {object}  sessionListResponse  "会话列表"
-// @Failure      400        {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400        {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"session.list","risk":"read"}
 // @x-agent-hint "The user's own conversations, pinned ones first, then most recently active. keyword matches titles only, which are often auto-generated; to find a conversation by what was said, use message.search. Read one with message.list."
@@ -405,8 +402,7 @@ type sessionListResponse struct {
 // @Param        id       path      string         true  "会话ID"
 // @Param        request  body      types.Session  true  "会话信息"
 // @Success      200      {object}  map[string]interface{}  "更新后的会话"
-// @Failure      404      {object}  errors.AppError         "会话不存在"
-// @Security     Bearer
+// @Failure      404      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "会话不存在"
 // @Security     ApiKeyAuth
 // @Router       /sessions/{id} [put]
 func (h *Handler) UpdateSession(c *gin.Context) {
@@ -480,8 +476,7 @@ func (h *Handler) UpdateSession(c *gin.Context) {
 // @Produce      json
 // @Param        id   path      string  true  "会话ID"
 // @Success      200  {object}  map[string]interface{}  "删除成功"
-// @Failure      404  {object}  errors.AppError         "会话不存在"
-// @Security     Bearer
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "会话不存在"
 // @Security     ApiKeyAuth
 // @Router       /sessions/{id} [delete]
 func (h *Handler) DeleteSession(c *gin.Context) {
@@ -524,9 +519,8 @@ func (h *Handler) DeleteSession(c *gin.Context) {
 // @Produce      json
 // @Param        id   path      string  true  "会话ID"
 // @Success      200  {object}  map[string]interface{}  "清空成功"
-// @Failure      400  {object}  errors.AppError         "请求参数错误"
-// @Failure      404  {object}  errors.AppError         "会话不存在"
-// @Security     Bearer
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "会话不存在"
 // @Security     ApiKeyAuth
 // @Router       /sessions/{id}/messages [delete]
 func (h *Handler) ClearSessionMessages(c *gin.Context) {
@@ -573,8 +567,7 @@ type batchDeleteRequest struct {
 // @Produce      json
 // @Param        request  body      batchDeleteRequest  true  "批量删除请求"
 // @Success      200      {object}  map[string]interface{}  "删除结果"
-// @Failure      400      {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /sessions/batch [delete]
 func (h *Handler) BatchDeleteSessions(c *gin.Context) {
@@ -645,8 +638,7 @@ func (h *Handler) BatchDeleteSessions(c *gin.Context) {
 // @Produce      json
 // @Param        session_id   path      string  true  "会话ID"
 // @Success      200  {object}  map[string]interface{}  "置顶成功"
-// @Failure      404  {object}  errors.AppError         "会话不存在"
-// @Security     Bearer
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "会话不存在"
 // @Security     ApiKeyAuth
 // @Router       /sessions/{session_id}/pin [post]
 func (h *Handler) PinSession(c *gin.Context) {
@@ -660,8 +652,7 @@ func (h *Handler) PinSession(c *gin.Context) {
 // @Produce      json
 // @Param        id   path      string  true  "会话ID"
 // @Success      200  {object}  map[string]interface{}  "取消置顶成功"
-// @Failure      404  {object}  errors.AppError         "会话不存在"
-// @Security     Bearer
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "会话不存在"
 // @Security     ApiKeyAuth
 // @Router       /sessions/{id}/pin [delete]
 func (h *Handler) UnpinSession(c *gin.Context) {

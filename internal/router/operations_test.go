@@ -19,7 +19,10 @@ import (
 // registerOperationAreas registers the real route tables the catalog points
 // into.
 func registerOperationAreas(v1 *gin.RouterGroup, g *rbacGuards) {
-	RegisterKnowledgeBaseRoutes(v1, &handler.KnowledgeBaseHandler{}, g)
+	// 任务192/A103：过期策略与只读门户是知识库组的可选面板，目录里有它们
+	// 的操作，因此测试要挂完整版本（含 expiry / portal handler）。
+	RegisterKnowledgeBaseRoutesFull(v1, &handler.KnowledgeBaseHandler{},
+		&handler.ExpiryPolicyHandler{}, &handler.WikiPortalHandler{}, g)
 	RegisterKnowledgeBaseActivityRoutes(v1, &handler.AuditLogHandler{}, g)
 	RegisterKnowledgeRoutes(v1, &handler.KnowledgeHandler{}, g)
 	RegisterWikiPageRoutes(v1, &handler.WikiPageHandler{}, g)
@@ -37,7 +40,11 @@ func registerOperationAreas(v1 *gin.RouterGroup, g *rbacGuards) {
 	RegisterMessageRoutes(v1, &handler.MessageHandler{}, g)
 	RegisterSystemRoutes(v1, &handler.SystemHandler{}, g)
 	RegisterSystemAdminRoutes(v1, &handler.SystemHandler{}, nil, g)
-	RegisterTenantRoutes(v1, &handler.TenantHandler{}, &handler.TenantMemberHandler{}, nil, nil, nil, nil, g)
+	// 任务192/A103：组织/成员/邀请/借调路由要用真实的 handler 指针注册，
+	// 否则组织相关的目录操作在「路由存在性」与「角色比对」里全是 missing。
+	RegisterTenantRoutes(v1, &handler.TenantHandler{}, &handler.TenantMemberHandler{},
+		&handler.TenantInvitationHandler{}, &handler.AuditLogHandler{},
+		&handler.OrgStructureHandler{}, &handler.OrgBorrowHandler{}, g)
 	RegisterWebSearchProviderRoutes(
 		v1,
 		&handler.WebSearchProviderHandler{},
@@ -46,6 +53,11 @@ func registerOperationAreas(v1 *gin.RouterGroup, g *rbacGuards) {
 	)
 	RegisterDataSourceRoutes(v1, &handler.DataSourceHandler{}, &handler.DataSourceCredentialsHandler{}, g)
 	RegisterAutomationRoutes(v1, &handler.AutomationHandler{}, g)
+	// 任务192/A103：企业平台 11 组业务路由。目录里新增的 office/directives/
+	// document-workflows/operations/analytics/feedback/memories/budget-quotas/
+	// external-data-sources/external-identities/im-sync/prompt-templates 等都
+	// 挂在这里；不注册它们，MissingRoutes 与角色比对都无从校验。
+	registerEnterpriseOperationAreas(v1, g)
 }
 
 // TestBuiltinOperationsMatchRegisteredRoutes requires every operation to
@@ -93,6 +105,11 @@ func TestBuiltinOperationRolesMatchRouteGuards(t *testing.T) {
 	}))
 	engine.Use(func(c *gin.Context) {
 		ctx := types.WithCaller(c.Request.Context(), types.Caller{TenantID: 1, UserID: userID, Role: role})
+		// 任务192/A103：生产环境的 auth 中间件同时写 TenantIDContextKey 与
+		// Caller；RequirePathTenantMatch 读的是前者。只设 Caller 会让所有
+		// /tenants/:id/* 路由在守卫里 fail-closed 成 401 后被 handler 兜底
+		// 成 200，角色比对因此失真（实测 ops.* 被判成「viewer 也放行」）。
+		ctx = context.WithValue(ctx, types.TenantIDContextKey, uint64(1))
 		ctx = context.WithValue(ctx, types.SystemAdminContextKey, systemAdmin)
 		c.Request = c.Request.WithContext(ctx)
 		c.Next()
@@ -134,10 +151,22 @@ func TestBuiltinOperationRolesMatchRouteGuards(t *testing.T) {
 }
 
 // deniedByRole reports whether the route guards turn the caller away.
+// probeTenantID is the workspace id the probe request uses. It matches the
+// tenant the test context carries, so path-tenant guards pass and the role
+// guard is what decides — which is the whole point of this comparison.
+const probeTenantID = "1"
+
 func deniedByRole(engine *gin.Engine, op operations.Operation) bool {
 	segments := strings.Split(op.Route, "/")
 	for i, seg := range segments {
 		if strings.HasPrefix(seg, ":") || strings.HasPrefix(seg, "*") {
+			// 租户路径参数必须是合法数字：RequirePathTenantMatch 对非数字
+			// 直接 400，探针会被算成「守卫没拒」而与角色无关。其它参数用
+			// 可辨识的占位值即可。
+			if seg == ":id" {
+				segments[i] = probeTenantID
+				continue
+			}
 			segments[i] = "probe-" + seg[1:]
 		}
 	}

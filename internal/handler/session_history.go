@@ -28,7 +28,7 @@ func NewSessionHistoryHandler(svc *service.SessionHistoryService) *SessionHistor
 // @Param        id      path  string true "会话ID"
 // @Param        format  query string false "json|markdown（默认 json）"
 // @Success      200 {object} map[string]any
-// @Failure      404 {object} errors.AppError
+// @Failure      404 {object} github_com_Tencent_WeKnora_internal_errors.AppError
 // @Router       /sessions/{id}/export [get]
 func (h *SessionHistoryHandler) Export(c *gin.Context) {
 	caller := callerFromContext(c)

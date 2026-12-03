@@ -38,7 +38,6 @@ type weKnoraCloudCredentialsRequest struct {
 // @Param        request  body      map[string]interface{}  true  "{app_id, app_secret}"
 // @Success      200      {object}  handler.MessageResponse  "success: true"
 // @Failure      400      {object}  map[string]interface{}  "请求参数错误"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /weknoracloud/credentials [post]
 func (h *WeKnoraCloudHandler) SaveCredentials(c *gin.Context) {
@@ -66,7 +65,6 @@ func (h *WeKnoraCloudHandler) SaveCredentials(c *gin.Context) {
 // @Produce      json
 // @Success      200  {object}  types.WeKnoraCloudStatusResult  "凭证状态"
 // @Failure      500  {object}  map[string]interface{}  "服务器错误"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /models/weknoracloud/status [get]
 func (h *WeKnoraCloudHandler) Status(c *gin.Context) {

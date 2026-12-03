@@ -45,9 +45,8 @@ func NewChunkHandler(service interfaces.ChunkService, kgService interfaces.Knowl
 // @Produce      json
 // @Param        id   path      string  true  "分块ID" extensions(x-agent=chunk_id)
 // @Success      200  {object}  handler.DataResponse{data=handler.AgentChunkDetail}  "分块详情"
-// @Failure      400  {object}  errors.AppError         "请求参数错误"
-// @Failure      404  {object}  errors.AppError         "分块不存在"
-// @Security     Bearer
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "分块不存在"
 // @Security     ApiKeyAuth
 // @x-agent {"id":"chunk.get","risk":"read"}
 // @x-agent-hint "Read a chunk before editing. knowledge_id identifies its parent document; content_revision is required as expected_revision for changes. If truncated, do not reconstruct missing content."
@@ -97,8 +96,7 @@ func (h *ChunkHandler) GetChunkByIDOnly(c *gin.Context) {
 // @Param        page_size     query     int     false  "每页数量"  default(10)  minimum(1)  maximum(100)  extensions(x-agent,x-agent-maximum=20)
 // @Param        chunk_type    query     []string  false  "分块类型，可重复，缺省 text"  collectionFormat(multi)  Enums(text,parent_text,image_ocr,image_caption,image_vector,summary,entity,relationship,faq,web_search,table_summary,table_column,wiki_page)  extensions(x-agent)
 // @Success      200           {object}  handler.PageResponse{data=[]types.Chunk}  "分块列表"
-// @Failure      400           {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400           {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"chunk.list","risk":"read"}
 // @x-agent-hint "The chunks a document was split into, in order; use it to check how a document was parsed. meta.total counts every chunk."
@@ -213,9 +211,8 @@ func (h *ChunkHandler) fetchChunkAndVerifyOwnership(c *gin.Context) (*types.Chun
 // @Param        id            path      string              true  "分块ID" extensions(x-agent=chunk_id)
 // @Param        request       body      UpdateChunkRequest  true  "更新请求"
 // @Success      200           {object}  handler.UpdateChunkResponse  "更新后的分块"
-// @Failure      400           {object}  errors.AppError         "请求参数错误"
-// @Failure      404           {object}  errors.AppError         "分块不存在"
-// @Security     Bearer
+// @Failure      400           {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
+// @Failure      404           {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "分块不存在"
 // @Security     ApiKeyAuth
 // @x-agent {"id":"chunk.update","risk":"write","target":"chunk.get","label":"chunk_id","require_complete_target":true}
 // @x-agent-hint "Edit the complete content of a document chunk or set is_enabled; omitted fields stay unchanged. Read chunk.get first and pass its content_revision as expected_revision. Do not edit truncated content. A conflict requires rereading and reconciling edits. Reindexes affected content and preserves revision history; FAQ and wiki chunks use their own editors."
@@ -274,7 +271,6 @@ func (h *ChunkHandler) UpdateChunk(c *gin.Context) {
 // @Param knowledge_id path string true "知识ID" extensions(x-agent)
 // @Param id path string true "分块ID" extensions(x-agent=chunk_id)
 // @Success 200 {object} handler.DataResponse{data=[]types.ChunkRevision}
-// @Security Bearer
 // @Security ApiKeyAuth
 // @x-agent {"id":"chunk.list_revisions","risk":"read"}
 // @x-agent-hint "Read saved earlier revisions of a document chunk. Current revision is returned by chunk.get."
@@ -309,7 +305,6 @@ type RevertChunkRequest struct {
 // @Param id path string true "分块ID" extensions(x-agent=chunk_id)
 // @Param request body RevertChunkRequest true "恢复请求"
 // @Success 200 {object} handler.DataResponse{data=types.Chunk}
-// @Security Bearer
 // @Security ApiKeyAuth
 // @x-agent {"id":"chunk.revert","risk":"write","target":"chunk.get","label":"chunk_id"}
 // @x-agent-hint "Restore content and enabled state from a saved revision, creating a new revision and reindexing. Get revision from chunk.list_revisions and expected_revision from chunk.get; on conflict reread before retrying."
@@ -402,9 +397,8 @@ func (h *ChunkHandler) RegenerateGeneratedQuestions(c *gin.Context) {
 // @Param        knowledge_id  path      string  true  "知识ID"
 // @Param        id            path      string  true  "分块ID"
 // @Success      200           {object}  handler.MessageResponse  "删除成功"
-// @Failure      400           {object}  errors.AppError         "请求参数错误"
-// @Failure      404           {object}  errors.AppError         "分块不存在"
-// @Security     Bearer
+// @Failure      400           {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
+// @Failure      404           {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "分块不存在"
 // @Security     ApiKeyAuth
 // @Router       /chunks/{knowledge_id}/{id} [delete]
 func (h *ChunkHandler) DeleteChunk(c *gin.Context) {
@@ -437,8 +431,7 @@ func (h *ChunkHandler) DeleteChunk(c *gin.Context) {
 // @Produce      json
 // @Param        knowledge_id  path      string  true  "知识ID"
 // @Success      200           {object}  handler.MessageResponse  "删除成功"
-// @Failure      400           {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400           {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /chunks/{knowledge_id} [delete]
 func (h *ChunkHandler) DeleteChunksByKnowledgeID(c *gin.Context) {
@@ -473,9 +466,8 @@ func (h *ChunkHandler) DeleteChunksByKnowledgeID(c *gin.Context) {
 // @Param        id       path      string                       true  "分块ID"
 // @Param        request  body      object{question_id=string}   true  "问题ID"
 // @Success      200      {object}  handler.MessageResponse       "删除成功"
-// @Failure      400      {object}  errors.AppError              "请求参数错误"
-// @Failure      404      {object}  errors.AppError              "分块不存在"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError              "请求参数错误"
+// @Failure      404      {object}  github_com_Tencent_WeKnora_internal_errors.AppError              "分块不存在"
 // @Security     ApiKeyAuth
 // @Router       /chunks/by-id/{id}/questions [delete]
 func (h *ChunkHandler) DeleteGeneratedQuestion(c *gin.Context) {

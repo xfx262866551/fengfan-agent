@@ -10576,6 +10576,26 @@ export default {
         label: '運用統計を見る',
         prompt: '今週の運用統計の概要を見せてください',
       },
+      myCollaboration: {
+        label: '自分の対応待ちと指示',
+        prompt: '自分の対応待ちと返信待ちの指示を一覧にして',
+      },
+      knowledgeQuality: {
+        label: 'ヒットゼロの文書',
+        prompt: '最近誰も検索していない文書を一覧にして',
+      },
+      myUsage: {
+        label: '今月の利用量',
+        prompt: '今月どれだけトークンを使ったか',
+      },
+      organization: {
+        label: '組織構成',
+        prompt: '会社の部門と人数を一覧にして',
+      },
+      auditLog: {
+        label: '監査ログ',
+        prompt: '最近の監査イベントを見せて',
+      },
     },
   },
   officeShell: {

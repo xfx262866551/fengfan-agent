@@ -31,8 +31,7 @@ func (rc *qaRequestContext) titleModelID() string {
 // @Param        session_id  path      string                true  "会话ID"
 // @Param        request     body      GenerateTitleRequest  true  "生成请求"
 // @Success      200         {object}  map[string]interface{}  "生成的标题"
-// @Failure      400         {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400         {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /sessions/{session_id}/generate_title [post]
 func (h *Handler) GenerateTitle(c *gin.Context) {

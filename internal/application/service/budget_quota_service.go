@@ -114,37 +114,46 @@ func (a *webhookBudgetAlerter) AlertBudgetWarning(ctx context.Context, title, bo
 
 // BudgetQuotaCreateInput 是新建预算配额的入参。
 type BudgetQuotaCreateInput struct {
-	ScopeType              string `json:"scope_type"`
-	ScopeID                string `json:"scope_id"`
-	DepartmentTenantID     uint64 `json:"department_tenant_id"`
-	MonthlyTokenLimit      int64  `json:"monthly_token_limit"`
-	MonthlyCostLimitMicros int64  `json:"monthly_cost_limit_micros"`
-	WarnThresholdPercent   *int   `json:"warn_threshold_percent"`
-	OverLimitAction        string `json:"over_limit_action"`
-	DowngradePoolID        string `json:"downgrade_pool_id"`
-	Enabled                *bool  `json:"enabled"`
+	// ScopeType 是配额作用域：company / department / personal。
+	ScopeType string `json:"scope_type" extensions:"x-agent,x-agent-required"`
+	// ScopeID 是目标作用域的标识（部门租户号或用户 ID）。
+	ScopeID string `json:"scope_id" extensions:"x-agent,x-agent-required"`
+	// DepartmentTenantID 是部门作用域下的部门租户号。
+	DepartmentTenantID uint64 `json:"department_tenant_id"`
+	// MonthlyTokenLimit 是月度 token 上限。
+	MonthlyTokenLimit      int64 `json:"monthly_token_limit" extensions:"x-agent"`
+	MonthlyCostLimitMicros int64 `json:"monthly_cost_limit_micros"`
+	WarnThresholdPercent   *int  `json:"warn_threshold_percent"`
+	// OverLimitAction 是超限后的动作：block / warn / downgrade_pool。
+	OverLimitAction string `json:"over_limit_action" extensions:"x-agent"`
+	// DowngradePoolID 是超限后降级到的模型池。
+	DowngradePoolID string `json:"downgrade_pool_id" extensions:"x-agent"`
+	Enabled         *bool  `json:"enabled"`
 }
 
 // BudgetQuotaUpdateInput 是更新预算配额的入参；指针字段允许显式将某一上限重置为 0 或切状态。
 type BudgetQuotaUpdateInput struct {
-	MonthlyTokenLimit      *int64  `json:"monthly_token_limit"`
-	MonthlyCostLimitMicros *int64  `json:"monthly_cost_limit_micros"`
-	WarnThresholdPercent   *int    `json:"warn_threshold_percent"`
-	OverLimitAction        *string `json:"over_limit_action"`
-	DowngradePoolID        *string `json:"downgrade_pool_id"`
-	Enabled                *bool   `json:"enabled"`
+	// MonthlyTokenLimit 是月度 token 上限。
+	MonthlyTokenLimit      *int64 `json:"monthly_token_limit" extensions:"x-agent"`
+	MonthlyCostLimitMicros *int64 `json:"monthly_cost_limit_micros"`
+	WarnThresholdPercent   *int   `json:"warn_threshold_percent"`
+	// OverLimitAction 是超限后的动作：block / warn / downgrade_pool。
+	OverLimitAction *string `json:"over_limit_action" extensions:"x-agent"`
+	// DowngradePoolID 是超限后降级到的模型池。
+	DowngradePoolID *string `json:"downgrade_pool_id" extensions:"x-agent"`
+	Enabled         *bool   `json:"enabled"`
 }
 
 // BudgetQuotaView 是管理端展示的一条配额（含目标名称与本月实时用量）。
 type BudgetQuotaView struct {
-	ID                     string  `json:"id"`
+	ID                     string  `json:"id" extensions:"x-agent"`
 	RootTenantID           uint64  `json:"root_tenant_id"`
-	ScopeType              string  `json:"scope_type"`
+	ScopeType              string  `json:"scope_type" extensions:"x-agent"`
 	ScopeID                string  `json:"scope_id"`
-	ScopeName              string  `json:"scope_name"`
+	ScopeName              string  `json:"scope_name" extensions:"x-agent"`
 	DepartmentTenantID     *uint64 `json:"department_tenant_id,omitempty"`
-	DepartmentName         string  `json:"department_name,omitempty"`
-	MonthlyTokenLimit      int64   `json:"monthly_token_limit"`
+	DepartmentName         string  `json:"department_name,omitempty" extensions:"x-agent"`
+	MonthlyTokenLimit      int64   `json:"monthly_token_limit" extensions:"x-agent"`
 	MonthlyCostLimitMicros int64   `json:"monthly_cost_limit_micros"`
 	WarnThresholdPercent   int     `json:"warn_threshold_percent"`
 	OverLimitAction        string  `json:"over_limit_action"`
@@ -170,17 +179,17 @@ type BudgetManagePermissions struct {
 
 // BudgetQuotaListResult 是管理页列表与权限响应。
 type BudgetQuotaListResult struct {
-	MonthKey    string                    `json:"month_key"`
-	Items       []*BudgetQuotaView        `json:"items"`
+	MonthKey    string                    `json:"month_key" extensions:"x-agent"`
+	Items       []*BudgetQuotaView        `json:"items" extensions:"x-agent"`
 	Alerts      []*types.BudgetAlertEvent `json:"alerts"`
 	Permissions BudgetManagePermissions   `json:"permissions"`
 }
 
 // BudgetDowngradePoolOption 是可用降级模型池选项。
 type BudgetDowngradePoolOption struct {
-	ID                 string `json:"id"`
-	Name               string `json:"name"`
-	EnabledMemberCount int    `json:"enabled_member_count"`
+	ID                 string `json:"id" extensions:"x-agent=pool_id"`
+	Name               string `json:"name" extensions:"x-agent"`
+	EnabledMemberCount int    `json:"enabled_member_count" extensions:"x-agent"`
 }
 
 // MyBudgetQuotaItem 是员工视角看到的一条适用配额状态。
@@ -198,14 +207,18 @@ type MyBudgetQuotaItem struct {
 }
 
 // MyBudgetStatusResult 是员工「我的本月配额」只读状态响应。
+//
+// 任务192/A103：x-agent 只投影「我用了多少 + 总体状态」。配额上限、预算金额、
+// 百分比与逐档明细**一律不投影**——R2/R4 的产品红线是「只显示我用了多少」，
+// 模型也没有理由看到工作区的钱和额度。
 type MyBudgetStatusResult struct {
-	MonthKey        string               `json:"month_key"`
-	HasQuota        bool                 `json:"has_quota"`
-	PersonalTokens  int64                `json:"personal_tokens"`
+	MonthKey        string               `json:"month_key" extensions:"x-agent"`
+	HasQuota        bool                 `json:"has_quota" extensions:"x-agent"`
+	PersonalTokens  int64                `json:"personal_tokens" extensions:"x-agent"`
 	PersonalCost    int64                `json:"personal_cost_micros"`
 	HighestPercent  int                  `json:"highest_percent"`
 	EffectiveAction string               `json:"effective_action,omitempty"`
-	OverallStatus   string               `json:"overall_status"` // unlimited | normal | warning | exceeded
+	OverallStatus   string               `json:"overall_status" extensions:"x-agent"` // unlimited | normal | warning | exceeded
 	Quotas          []*MyBudgetQuotaItem `json:"quotas"`
 }
 

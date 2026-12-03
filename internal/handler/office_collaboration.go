@@ -101,6 +101,12 @@ func officePathTenantID(c *gin.Context) (uint64, bool) {
 // @Description  公司管理员看全公司（可 ?dept_tenant_id= 下钻），部门管理员仅本部门，员工仅本人
 // @Tags         OfficeCollaboration
 // @Produce      json
+// @Param        id path string true "部门租户ID" extensions(x-agent=workspace_id)
+// @Param        dept_tenant_id query int false "下钻的部门租户" extensions(x-agent)
+// @Success      200 {object} handler.DataResponse{data=types.OfficePresenceSnapshot}
+// @Security     Bearer
+// @x-agent      {"id":"office.presence","risk":"read"}
+// @x-agent-hint "The digital-office presence snapshot, already trimmed to what the caller may see (company / department / self). Whitelist fields only: status, coarse topic label, counts."
 // @Router       /tenants/{id}/office/presence [get]
 func (h *OfficeCollaborationHandler) GetPresence(c *gin.Context) {
 	tenantID, ok := officePathTenantID(c)
@@ -292,6 +298,13 @@ func (h *OfficeCollaborationHandler) writePresenceFrame(
 // @Summary      员工近 7 日脱敏推进时间轴与产出计数
 // @Tags         OfficeCollaboration
 // @Produce      json
+// @Param        id path string true "部门租户ID" extensions(x-agent=workspace_id)
+// @Param        user_id path string true "同事的用户ID" extensions(x-agent=member_user_id)
+// @Param        dept_tenant_id query int false "下钻的部门租户" extensions(x-agent)
+// @Success      200 {object} handler.DataResponse{data=types.OfficeMemberTimeline}
+// @Security     Bearer
+// @x-agent      {"id":"office.member_timeline","risk":"read"}
+// @x-agent-hint "One colleague's 7-day de-identified activity timeline and output counts. Reading another department's member answers 403."
 // @Router       /tenants/{id}/office/members/{user_id}/timeline [get]
 func (h *OfficeCollaborationHandler) GetMemberTimeline(c *gin.Context) {
 	tenantID, ok := officePathTenantID(c)
@@ -328,6 +341,12 @@ func (h *OfficeCollaborationHandler) GetMemberTimeline(c *gin.Context) {
 // @Summary      AI 数字员工工位的只读脱敏运行摘要（近 7 日）
 // @Tags         OfficeCollaboration
 // @Produce      json
+// @Param        id path string true "部门租户ID" extensions(x-agent=workspace_id)
+// @Param        user_id path string true "AI 工位的复合ID（ai:<kind>:<entity>）" extensions(x-agent=seat_user_id)
+// @Success      200 {object} handler.DataResponse{data=types.OfficeAIRunSummary}
+// @Security     Bearer
+// @x-agent      {"id":"office.ai_seat_activity","risk":"read"}
+// @x-agent-hint "Read-only 7-day run summary of an AI employee seat: activity type, result enum, duration and counts. Never prompts, answers or file names."
 // @Router       /tenants/{id}/office/ai-seats/{user_id}/activity [get]
 //
 // 任务187/A98：AI 工位抽屉的数据源。

@@ -252,9 +252,8 @@ type InitializationRequest struct {
 // @Param        kbId     path      string               true  "知识库ID"
 // @Param        request  body      KBModelConfigRequest true  "配置请求"
 // @Success      200      {object}  handler.MessageResponse  "更新成功"
-// @Failure      400      {object}  errors.AppError         "请求参数错误"
-// @Failure      404      {object}  errors.AppError         "知识库不存在"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
+// @Failure      404      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "知识库不存在"
 // @Security     ApiKeyAuth
 // @Router       /initialization/config/{kbId} [put]
 func (h *InitializationHandler) UpdateKBConfig(c *gin.Context) {
@@ -636,8 +635,7 @@ func (h *InitializationHandler) applyKBStorageBinding(
 // @Param        kbId     path      string  true  "知识库ID"
 // @Param        request  body      handler.InitializationRequest  true  "初始化请求"
 // @Success      200      {object}  map[string]interface{}  "初始化成功"
-// @Failure      400      {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /initialization/initialize/{kbId} [post]
 func (h *InitializationHandler) InitializeByKB(c *gin.Context) {
@@ -1188,8 +1186,7 @@ func (h *InitializationHandler) CheckOllamaStatus(c *gin.Context) {
 // @Produce      json
 // @Param        request  body      object{models=[]string}  true  "模型名称列表"
 // @Success      200      {object}  map[string]interface{}   "模型状态"
-// @Failure      400      {object}  errors.AppError          "请求参数错误"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError          "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /initialization/ollama/models/check [post]
 func (h *InitializationHandler) CheckOllamaModels(c *gin.Context) {
@@ -1250,8 +1247,7 @@ func (h *InitializationHandler) CheckOllamaModels(c *gin.Context) {
 // @Produce      json
 // @Param        request  body      object{modelName=string}  true  "模型名称"
 // @Success      200      {object}  map[string]interface{}    "下载任务信息"
-// @Failure      400      {object}  errors.AppError           "请求参数错误"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError           "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /initialization/ollama/models/download [post]
 func (h *InitializationHandler) DownloadOllamaModel(c *gin.Context) {
@@ -1362,8 +1358,7 @@ func (h *InitializationHandler) DownloadOllamaModel(c *gin.Context) {
 // @Produce      json
 // @Param        taskId  path      string  true  "任务ID"
 // @Success      200     {object}  handler.DataResponse{data=handler.DownloadTask}  "下载进度"
-// @Failure      404     {object}  errors.AppError         "任务不存在"
-// @Security     Bearer
+// @Failure      404     {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "任务不存在"
 // @Security     ApiKeyAuth
 // @Router       /initialization/ollama/download/progress/{taskId} [get]
 func (h *InitializationHandler) GetDownloadProgress(c *gin.Context) {
@@ -1396,7 +1391,6 @@ func (h *InitializationHandler) GetDownloadProgress(c *gin.Context) {
 // @Accept       json
 // @Produce      json
 // @Success      200  {object}  handler.DataResponse{data=[]handler.DownloadTask}  "任务列表"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /initialization/ollama/download/tasks [get]
 func (h *InitializationHandler) ListDownloadTasks(c *gin.Context) {
@@ -1420,8 +1414,7 @@ func (h *InitializationHandler) ListDownloadTasks(c *gin.Context) {
 // @Accept       json
 // @Produce      json
 // @Success      200  {object}  map[string]interface{}  "模型列表"
-// @Failure      500  {object}  errors.AppError         "服务器错误"
-// @Security     Bearer
+// @Failure      500  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "服务器错误"
 // @Security     ApiKeyAuth
 // @Router       /initialization/ollama/models [get]
 func (h *InitializationHandler) ListOllamaModels(c *gin.Context) {
@@ -1559,8 +1552,7 @@ func (h *InitializationHandler) updateTaskStatus(
 // @Produce      json
 // @Param        kbId  path      string  true  "知识库ID"
 // @Success      200   {object}  map[string]interface{}  "配置信息"
-// @Failure      404   {object}  errors.AppError         "知识库不存在"
-// @Security     Bearer
+// @Failure      404   {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "知识库不存在"
 // @Security     ApiKeyAuth
 // @Router       /initialization/config/{kbId} [get]
 func (h *InitializationHandler) GetCurrentConfigByKB(c *gin.Context) {
@@ -1994,8 +1986,7 @@ func (h *InitializationHandler) resolveTenantWeKnoraCloudCreds(ctx context.Conte
 // @Produce      json
 // @Param        request  body      RemoteModelCheckRequest  true  "模型检查请求"
 // @Success      200      {object}  map[string]interface{}   "检查结果"
-// @Failure      400      {object}  errors.AppError          "请求参数错误"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError          "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /initialization/remote/check [post]
 func (h *InitializationHandler) CheckRemoteModel(c *gin.Context) {
@@ -2051,8 +2042,7 @@ func (h *InitializationHandler) CheckRemoteModel(c *gin.Context) {
 // @Produce      json
 // @Param        request  body      handler.ModelTestRequest  true  "Embedding测试请求"
 // @Success      200      {object}  map[string]interface{}  "测试结果"
-// @Failure      400      {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /initialization/embedding/test [post]
 func (h *InitializationHandler) TestEmbeddingModel(c *gin.Context) {
@@ -2247,8 +2237,7 @@ func (h *InitializationHandler) checkRerankModelConnection(
 // @Produce      json
 // @Param        request  body      handler.ModelTestRequest  true  "Rerank检查请求"
 // @Success      200      {object}  map[string]interface{}  "检查结果"
-// @Failure      400      {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /initialization/rerank/check [post]
 func (h *InitializationHandler) CheckRerankModel(c *gin.Context) {
@@ -2311,8 +2300,7 @@ func (h *InitializationHandler) CheckRerankModel(c *gin.Context) {
 // @Produce      json
 // @Param        request  body      handler.ModelTestRequest  true  "ASR检查请求"
 // @Success      200      {object}  map[string]interface{}  "检查结果"
-// @Failure      400      {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /initialization/asr/check [post]
 func (h *InitializationHandler) CheckASRModel(c *gin.Context) {
@@ -2449,8 +2437,7 @@ type testMultimodalForm struct {
 // @Param        vlm_interface_type formData string  false  "VLM接口类型"
 // @Param        storage_type      formData  string  true   "存储类型(cos/minio)"
 // @Success      200               {object}  map[string]interface{}  "测试结果"
-// @Failure      400               {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400               {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /initialization/multimodal/test [post]
 func (h *InitializationHandler) TestMultimodalFunction(c *gin.Context) {
@@ -2679,8 +2666,7 @@ type TextRelationExtractionResponse struct {
 // @Produce      json
 // @Param        request  body      TextRelationExtractionRequest  true  "提取请求"
 // @Success      200      {object}  handler.DataResponse{data=handler.TextRelationExtractionResponse}         "提取结果"
-// @Failure      400      {object}  errors.AppError                "请求参数错误"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError                "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /initialization/extract/text-relation [post]
 func (h *InitializationHandler) ExtractTextRelations(c *gin.Context) {
@@ -2780,8 +2766,7 @@ type FabriTextResponse struct {
 // @Produce      json
 // @Param        request  body      FabriTextRequest  true  "生成请求"
 // @Success      200      {object}  handler.DataResponse{data=handler.FabriTextResponse}  "生成的文本"
-// @Failure      400      {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /initialization/extract/fabri-text [post]
 func (h *InitializationHandler) FabriText(c *gin.Context) {

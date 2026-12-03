@@ -69,11 +69,11 @@ type PendingNotification struct {
 }
 
 type NotificationPage struct {
-	Items      []*types.Notification  `json:"items"`
+	Items      []*types.Notification  `json:"items" extensions:"x-agent"`
 	Pending    []*PendingNotification `json:"pending"`
-	Unread     int64                  `json:"unread"`
-	ReadCount  int64                  `json:"read_count"`
-	NextCursor string                 `json:"next_cursor"`
+	Unread     int64                  `json:"unread" extensions:"x-agent"`
+	ReadCount  int64                  `json:"read_count" extensions:"x-agent"`
+	NextCursor string                 `json:"next_cursor" extensions:"x-agent"`
 }
 
 type notificationCursor struct {

@@ -100,7 +100,7 @@ type mcpOAuthAuthorizeRequest struct {
 // @Param        id       path      string                    true  "MCP 服务 ID"
 // @Param        request  body      map[string]interface{}    true  "{redirect_uri: string, frontend_redirect?: string}"
 // @Success      200      {object}  map[string]interface{}    "{authorization_url: string, authorization_attempt: string}"
-// @Failure      400      {object}  errors.AppError
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError
 // @Security     Bearer
 // @Router       /mcp-services/{id}/oauth/authorize-url [post]
 func (h *MCPOAuthHandler) AuthorizeURL(c *gin.Context) {
@@ -181,8 +181,8 @@ type mcpOAuthAssertionRequest struct {
 // @Param        id       path      string                  true  "MCP 服务 ID"
 // @Param        request  body      map[string]interface{}  true  "{assertion: string}"
 // @Success      200      {object}  handler.DataResponse{data=mcp.OAuthAuthorizationStatus}  "与 oauth/status 相同"
-// @Failure      400      {object}  errors.AppError         "断言无效或被授权服务器拒绝"
-// @Failure      404      {object}  errors.AppError
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "断言无效或被授权服务器拒绝"
+// @Failure      404      {object}  github_com_Tencent_WeKnora_internal_errors.AppError
 // @Security     Bearer
 // @Router       /mcp-services/{id}/oauth/assertion [post]
 func (h *MCPOAuthHandler) AssertionGrant(c *gin.Context) {
@@ -416,8 +416,8 @@ type resolveMCPOAuthBody struct {
 // @Param        pending_id  path  string                  true  "待授权 ID"
 // @Param        request     body  map[string]interface{}  true  "{service_id: string}"
 // @Success      200         {object}  handler.SuccessResponse
-// @Failure      400         {object}  errors.AppError
-// @Failure      409         {object}  errors.AppError  "用户尚未完成授权"
+// @Failure      400         {object}  github_com_Tencent_WeKnora_internal_errors.AppError
+// @Failure      409         {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "用户尚未完成授权"
 // @Security     Bearer
 // @Router       /agent/mcp-oauth-resolutions/{pending_id} [post]
 func (h *MCPOAuthHandler) ResolveMCPOAuth(c *gin.Context) {
@@ -525,7 +525,7 @@ func (h *MCPOAuthHandler) ResolveMCPOAuth(c *gin.Context) {
 // @Produce      json
 // @Param        pending_id  path  string  true  "待授权 ID"
 // @Success      200         {object}  handler.SuccessResponse
-// @Failure      404         {object}  errors.AppError
+// @Failure      404         {object}  github_com_Tencent_WeKnora_internal_errors.AppError
 // @Security     Bearer
 // @Router       /agent/mcp-oauth-resolutions/{pending_id}/cancel [post]
 func (h *MCPOAuthHandler) CancelMCPOAuth(c *gin.Context) {

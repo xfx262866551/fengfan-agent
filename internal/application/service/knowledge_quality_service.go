@@ -57,25 +57,30 @@ func (s *KnowledgeQualityService) WithClock(now func() time.Time) *KnowledgeQual
 }
 
 // ZeroHitDoc 是巡检接口返回的一行。
+// ZeroHitDoc 是巡检接口返回的一行。
+//
+// 任务192/A103：x-agent 只投影「哪份文档、命中几次、何时到期」。FileName 与
+// 租户 ID 不投影——文件名属隐私白名单之外，department 归属由调用方本来就
+// 知道的 scope 表达。
 type ZeroHitDoc struct {
-	KnowledgeID     string     `json:"knowledge_id"`
-	Title           string     `json:"title"`
+	KnowledgeID     string     `json:"knowledge_id" extensions:"x-agent=knowledge_id"`
+	Title           string     `json:"title" extensions:"x-agent"`
 	FileName        string     `json:"file_name"`
 	TenantID        uint64     `json:"tenant_id"`
-	KnowledgeBaseID string     `json:"knowledge_base_id"`
-	HitCount        int64      `json:"hit_count"`
+	KnowledgeBaseID string     `json:"knowledge_base_id" extensions:"x-agent"`
+	HitCount        int64      `json:"hit_count" extensions:"x-agent"`
 	LastHitAt       *time.Time `json:"last_hit_at"`
-	CreatedAt       time.Time  `json:"created_at"`
-	ExpiresAt       *time.Time `json:"expires_at"`
+	CreatedAt       time.Time  `json:"created_at" extensions:"x-agent"`
+	ExpiresAt       *time.Time `json:"expires_at" extensions:"x-agent"`
 }
 
 // ZeroHitDocList 是巡检结果（含查询口径，便于前端显示"统计的是什么"）。
 type ZeroHitDocList struct {
-	Items       []ZeroHitDoc `json:"items"`
-	Days        int          `json:"days"`
-	MaxHits     int          `json:"max_hits"`
-	Total       int          `json:"total"`
-	ScopeTenant int          `json:"scope_tenant_count"`
+	Items       []ZeroHitDoc `json:"items" extensions:"x-agent"`
+	Days        int          `json:"days" extensions:"x-agent"`
+	MaxHits     int          `json:"max_hits" extensions:"x-agent"`
+	Total       int          `json:"total" extensions:"x-agent"`
+	ScopeTenant int          `json:"scope_tenant_count" extensions:"x-agent"`
 }
 
 // ZeroHitDocs 返回调用者可见范围内的零命中/低命中文档。

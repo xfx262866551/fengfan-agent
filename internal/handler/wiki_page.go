@@ -98,7 +98,7 @@ const wikiListMaxPageSize = 200
 // @Param        sort_by    query     string  false  "Sort field"
 // @Param        sort_order query     string  false  "Sort order (asc/desc)"
 // @Success      200  {object}  types.WikiPageListResponse
-// @Failure      400  {object}  errors.AppError
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError
 // @Security     Bearer
 // @Router       /knowledgebase/{kb_id}/wiki/pages [get]
 func (h *WikiPageHandler) ListPages(c *gin.Context) {
@@ -162,7 +162,7 @@ func (h *WikiPageHandler) ListPages(c *gin.Context) {
 // @Param        kb_id     path   string  true   "Knowledge base ID"  extensions(x-agent=knowledge_base_id)
 // @Param        parent_id query  string  false  "Parent folder id (empty = root)"  extensions(x-agent)
 // @Success      200  {object}  types.WikiFolderListResponse
-// @Failure      400  {object}  errors.AppError
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError
 // @Security     Bearer
 // @x-agent      {"id":"wiki.list_folders","risk":"read","root":"folders","max_items":200}
 // @x-agent-hint "Direct child folders of parent_id (omit it for the top level), up to 200, with page counts; has_children tells whether to look deeper."
@@ -202,8 +202,8 @@ func (h *WikiPageHandler) ListFolders(c *gin.Context) {
 // @Param        kb_id  path  string                       true  "Knowledge base ID"  extensions(x-agent=knowledge_base_id)
 // @Param        folder body  types.WikiFolderCreateRequest true  "Folder data"
 // @Success      201  {object}  types.WikiFolder
-// @Failure      400  {object}  errors.AppError
-// @Failure      409  {object}  errors.AppError
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError
+// @Failure      409  {object}  github_com_Tencent_WeKnora_internal_errors.AppError
 // @Security     Bearer
 // @x-agent      {"id":"wiki.create_folder","risk":"write","target":"knowledge_base.get","label":"name"}
 // @x-agent-hint "Creates an empty Wiki folder under parent_id (omit it for the top level)."
@@ -237,9 +237,9 @@ func (h *WikiPageHandler) CreateFolder(c *gin.Context) {
 // @Param        folder_id path  string                        true  "Folder ID"
 // @Param        folder    body  types.WikiFolderUpdateRequest true  "Folder update"
 // @Success      200  {object}  types.WikiFolder
-// @Failure      400  {object}  errors.AppError
-// @Failure      404  {object}  errors.AppError
-// @Failure      409  {object}  errors.AppError
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError
+// @Failure      409  {object}  github_com_Tencent_WeKnora_internal_errors.AppError
 // @Security     Bearer
 // @Router       /knowledgebase/{kb_id}/wiki/folders/{folder_id} [put]
 func (h *WikiPageHandler) UpdateFolder(c *gin.Context) {
@@ -274,8 +274,8 @@ func (h *WikiPageHandler) UpdateFolder(c *gin.Context) {
 // @Param        kb_id     path  string  true  "Knowledge base ID"
 // @Param        folder_id path  string  true  "Folder ID"
 // @Success      204
-// @Failure      400  {object}  errors.AppError
-// @Failure      404  {object}  errors.AppError
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError
 // @Security     Bearer
 // @Router       /knowledgebase/{kb_id}/wiki/folders/{folder_id} [delete]
 func (h *WikiPageHandler) DeleteFolder(c *gin.Context) {
@@ -305,7 +305,7 @@ func (h *WikiPageHandler) DeleteFolder(c *gin.Context) {
 // @Param        kb_id  path  string  true  "Knowledge base ID"  extensions(x-agent=knowledge_base_id)
 // @Param        move   body  types.WikiPageMoveRequest true "Move target"
 // @Success      200  {object}  types.WikiPage
-// @Failure      404  {object}  errors.AppError
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError
 // @Security     Bearer
 // @x-agent      {"id":"wiki.move_page","risk":"write","target":"wiki.get_page","label":"title"}
 // @x-agent-hint "Files a Wiki page under a folder from wiki.list_folders; an empty folder_id moves it to the top level. Content is unchanged."
@@ -370,7 +370,7 @@ func parseWikiCategoryPath(raw string) []string {
 // @Param        kb_id  path  string          true  "Knowledge base ID"
 // @Param        page   body  types.WikiPage  true  "Wiki page data"
 // @Success      201  {object}  types.WikiPage
-// @Failure      400  {object}  errors.AppError
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError
 // @Security     Bearer
 // @Router       /knowledgebase/{kb_id}/wiki/pages [post]
 func (h *WikiPageHandler) CreatePage(c *gin.Context) {
@@ -431,7 +431,7 @@ func (h *WikiPageHandler) recordManualWikiActivity(
 // @Param        kb_id  path  string  true  "Knowledge base ID"  extensions(x-agent=knowledge_base_id)
 // @Param        slug   path  string  true  "Page slug"  extensions(x-agent)
 // @Success      200  {object}  types.WikiPageDetail
-// @Failure      404  {object}  errors.AppError
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError
 // @Security     Bearer
 // @x-agent      {"id":"wiki.get_page","risk":"read","catch_all":"slug"}
 // @x-agent-hint "A Wiki page's title, type, status, folder and version. Read its content with the document tools instead."
@@ -493,9 +493,9 @@ func (h *WikiPageHandler) GetPage(c *gin.Context) {
 // @Param        slug   path  string                       true  "Page slug"
 // @Param        page   body  types.WikiPageUpdateRequest  true  "Fields to update"
 // @Success      200  {object}  types.WikiPage
-// @Failure      400  {object}  errors.AppError
-// @Failure      404  {object}  errors.AppError
-// @Failure      409  {object}  errors.AppError
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError
+// @Failure      409  {object}  github_com_Tencent_WeKnora_internal_errors.AppError
 // @Security     Bearer
 // @Router       /knowledgebase/{kb_id}/wiki/pages/{slug} [put]
 func (h *WikiPageHandler) UpdatePage(c *gin.Context) {
@@ -602,7 +602,7 @@ func (h *WikiPageHandler) UpdatePage(c *gin.Context) {
 // @Param        limit    query  int     false  "Page size (default 50, max 200)"  extensions(x-agent,x-agent-maximum=50)
 // @Param        offset   query  int     false  "Offset into the newest-first list"  extensions(x-agent,x-agent-maximum=10000)
 // @Success      200  {object}  types.WikiPageRevisionListResponse
-// @Failure      404  {object}  errors.AppError
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError
 // @Security     Bearer
 // @x-agent      {"id":"wiki.list_revisions","risk":"read","root":"revisions","catch_all":"slug"}
 // @x-agent-hint "Earlier versions of a Wiki page, newest first. Pass content_version to read one stored revision's content before wiki.revert. The current page is not in this list."
@@ -711,9 +711,9 @@ func (h *WikiPageHandler) ListRevisions(c *gin.Context) {
 // @Param        kb_id   path  string                       true  "Knowledge base ID"  extensions(x-agent=knowledge_base_id)
 // @Param        revert  body  types.WikiPageRevertRequest  true  "Revert target"
 // @Success      200  {object}  types.WikiPage
-// @Failure      400  {object}  errors.AppError
-// @Failure      404  {object}  errors.AppError
-// @Failure      409  {object}  errors.AppError
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError
+// @Failure      409  {object}  github_com_Tencent_WeKnora_internal_errors.AppError
 // @Security     Bearer
 // @x-agent      {"id":"wiki.revert","risk":"write","target":"wiki.get_page","label":"title"}
 // @x-agent-hint "Restores a Wiki page to a version from wiki.list_revisions. Read that version with content_version first. The restore is saved as a new version, so it can be undone the same way."
@@ -767,7 +767,7 @@ func (h *WikiPageHandler) RevertPage(c *gin.Context) {
 // @Param        kb_id  path  string  true  "Knowledge base ID"
 // @Param        slug   path  string  true  "Page slug"
 // @Success      204
-// @Failure      404  {object}  errors.AppError
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError
 // @Security     Bearer
 // @Router       /knowledgebase/{kb_id}/wiki/pages/{slug} [delete]
 func (h *WikiPageHandler) DeletePage(c *gin.Context) {
@@ -1041,7 +1041,7 @@ func (h *WikiPageHandler) ListIssues(c *gin.Context) {
 // @Param        issue_id path  string  true  "Issue ID"
 // @Param        status   body  object  true  "New status {'status': 'ignored'}"
 // @Success      200  {object}  map[string]string
-// @Failure      400  {object}  errors.AppError
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError
 // @Security     Bearer
 // @Router       /knowledgebase/{kb_id}/wiki/issues/{issue_id}/status [put]
 func (h *WikiPageHandler) UpdateIssueStatus(c *gin.Context) {
@@ -1147,8 +1147,7 @@ type WikiSearchHit struct {
 // @Produce      json
 // @Param        request  body  SearchWikiRequest  true  "Wiki search request"
 // @Success      200  {object}  handler.DataResponse{data=[]handler.WikiSearchHit}
-// @Failure      400  {object}  errors.AppError
-// @Security     Bearer
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError
 // @Security     ApiKeyAuth
 // @Router       /wiki-search [post]
 func (h *WikiPageHandler) SearchPagesAcross(c *gin.Context) {

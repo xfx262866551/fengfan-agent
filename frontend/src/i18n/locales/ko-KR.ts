@@ -10576,6 +10576,26 @@ export default {
         label: '운영 통계 보기',
         prompt: '이번 주 운영 통계 개요를 보여 주세요',
       },
+      myCollaboration: {
+        label: '내 할 일과 지시',
+        prompt: '내가 처리할 일과 답변할 지시를 나열해 줘',
+      },
+      knowledgeQuality: {
+        label: '검색되지 않는 문서',
+        prompt: '최근 아무도 검색하지 않은 문서를 나열해 줘',
+      },
+      myUsage: {
+        label: '이번 달 사용량',
+        prompt: '이번 달 토큰을 얼마나 썼는지',
+      },
+      organization: {
+        label: '조직 구조',
+        prompt: '회사의 부서와 인원을 나열해 줘',
+      },
+      auditLog: {
+        label: '감사 로그',
+        prompt: '최근 감사 이벤트를 보여 줘',
+      },
     },
   },
   officeShell: {

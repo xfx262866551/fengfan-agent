@@ -22,8 +22,11 @@ func NewMemoryArbitrationHandler(svc *service.MemoryArbitrationService) *MemoryA
 // @Description  返回调用者已确认的长期记忆
 // @Tags         记忆
 // @Produce      json
-// @Param        id  path string true "空间ID"
-// @Success      200 {object} map[string]any
+// @Param        id  path string true "空间ID" extensions(x-agent=workspace_id)
+// @Success      200 {object} handler.MemoriesEnvelope
+// @Security     Bearer
+// @x-agent      {"id":"memory.list","risk":"read","max_items":100}
+// @x-agent-hint "The caller’s own confirmed long-term memories. Personal to the signed-in user; nobody else sees them."
 // @Router       /tenants/{id}/memories [get]
 func (h *MemoryArbitrationHandler) List(c *gin.Context) {
 	caller := callerFromContext(c)
@@ -42,12 +45,17 @@ func (h *MemoryArbitrationHandler) List(c *gin.Context) {
 // @Tags         记忆
 // @Accept       json
 // @Produce      json
-// @Param        id    path string true "空间ID"
-// @Param        key   path string true "记忆主题"
+// @Param        id    path string true "空间ID" extensions(x-agent=workspace_id)
+// @Param        key   path string true "记忆主题" extensions(x-agent=memory_key)
 // @Param        body  body   object true "{value: string, confirmed: bool, source?: string}"
-// @Success      200 {object} map[string]any
+// @Success      200 {object} handler.SuccessResponse
 // @Failure      409 {object} map[string]any
+// @Security     Bearer
 // @Router       /tenants/{id}/memories/{key} [put]
+//
+// 任务192/A103：记忆写入**刻意不纳入操作目录**。个人长期记忆是「我是谁」的
+// 事实，一旦能被对话批量改写，纠正成本极高且难以审计；写入保留在设置页由
+// 用户显式操作。目录只提供 memory.list 供助手读取上下文。
 func (h *MemoryArbitrationHandler) Put(c *gin.Context) {
 	var body struct {
 		Value     string `json:"value" binding:"required"`

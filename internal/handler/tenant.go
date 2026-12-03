@@ -234,7 +234,7 @@ func (h *TenantHandler) resolveMaxOwnedTenantsPerUser(ctx context.Context) int {
 // @Produce      json
 // @Param        request  body      handler.createTenantRequest  true  "空间信息"
 // @Success      201      {object}  map[string]interface{}  "创建的空间（可选含 api_key）"
-// @Failure      400      {object}  errors.AppError         "请求参数错误"
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     Bearer
 // @Router       /tenants [post]
 func (h *TenantHandler) CreateTenant(c *gin.Context) {
@@ -524,9 +524,8 @@ func (h *TenantHandler) autoCreateTenantAPIKey(ctx context.Context) bool {
 // @Produce      json
 // @Param        id   path      int  true  "空间ID"
 // @Success      200  {object}  handler.DataResponse{data=dto.TenantResponse}  "空间详情"
-// @Failure      400  {object}  errors.AppError         "请求参数错误"
-// @Failure      404  {object}  errors.AppError         "空间不存在"
-// @Security     Bearer
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "空间不存在"
 // @Security     ApiKeyAuth
 // @Router       /tenants/{id} [get]
 func (h *TenantHandler) GetTenant(c *gin.Context) {
@@ -566,7 +565,7 @@ func (h *TenantHandler) GetTenant(c *gin.Context) {
 // @Param        id       path      int           true  "空间ID"
 // @Param        request  body      updateTenantRequest  true  "空间名称或描述"
 // @Success      200      {object}  handler.DataResponse{data=dto.TenantResponse}  "更新后的空间"
-// @Failure      400      {object}  errors.AppError         "请求参数错误"
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     Bearer
 // @Router       /tenants/{id} [put]
 func (h *TenantHandler) UpdateTenant(c *gin.Context) {
@@ -877,8 +876,8 @@ func apiPrincipalConfigForResponse(cfg *types.APIPrincipalConfig) apiPrincipalCo
 // @Produce      json
 // @Param        id   path      int  true  "空间ID"
 // @Success      200  {object}  handler.DataResponse{data=handler.apiPrincipalConfigResponse}  "API principal 配置"
-// @Failure      400  {object}  errors.AppError         "请求参数错误"
-// @Failure      403  {object}  errors.AppError         "权限不足"
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
+// @Failure      403  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "权限不足"
 // @Security     Bearer
 // @Router       /tenants/{id}/api-principal-config [get]
 func (h *TenantHandler) GetAPIPrincipalConfig(c *gin.Context) {
@@ -912,8 +911,8 @@ func (h *TenantHandler) GetAPIPrincipalConfig(c *gin.Context) {
 // @Param        id       path      int                           true  "空间ID"
 // @Param        request  body      handler.apiPrincipalConfigRequest  true  "API principal 配置"
 // @Success      200      {object}  handler.DataResponse{data=handler.apiPrincipalConfigResponse}        "更新后的配置"
-// @Failure      400      {object}  errors.AppError               "请求参数错误"
-// @Failure      403      {object}  errors.AppError               "权限不足"
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError               "请求参数错误"
+// @Failure      403      {object}  github_com_Tencent_WeKnora_internal_errors.AppError               "权限不足"
 // @Security     Bearer
 // @Router       /tenants/{id}/api-principal-config [put]
 func (h *TenantHandler) UpdateAPIPrincipalConfig(c *gin.Context) {
@@ -1000,8 +999,8 @@ func (h *TenantHandler) UpdateAPIPrincipalConfig(c *gin.Context) {
 // @Param        id       path      int                                  true  "空间ID"
 // @Param        request  body      handler.apiPrincipalTestTokenRequest true  "测试 Token 参数"
 // @Success 200 {object} handler.DataResponse{data=handler.apiPrincipalTestTokenResponse}               "短期 JWT"
-// @Failure      400      {object}  errors.AppError                      "请求参数错误"
-// @Failure      403      {object}  errors.AppError                      "权限不足"
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError                      "请求参数错误"
+// @Failure      403      {object}  github_com_Tencent_WeKnora_internal_errors.AppError                      "权限不足"
 // @Security     Bearer
 // @Router       /tenants/{id}/api-principal-test-token [post]
 func (h *TenantHandler) CreateAPIPrincipalTestToken(c *gin.Context) {
@@ -1103,7 +1102,7 @@ func validateAPIPrincipalExternalUserID(id string) error {
 // @Produce      json
 // @Param        id   path      int  true  "空间ID"
 // @Success      200  {object}  handler.MessageResponse  "删除成功"
-// @Failure      400  {object}  errors.AppError         "请求参数错误"
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     Bearer
 // @Router       /tenants/{id} [delete]
 func (h *TenantHandler) DeleteTenant(c *gin.Context) {
@@ -1145,7 +1144,7 @@ func (h *TenantHandler) DeleteTenant(c *gin.Context) {
 // @Accept       json
 // @Produce      json
 // @Success      200  {object}  handler.DataResponse{data=handler.TenantListData}  "空间列表"
-// @Failure      500  {object}  errors.AppError         "服务器错误"
+// @Failure      500  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "服务器错误"
 // @Security     Bearer
 // @Router       /tenants [get]
 func (h *TenantHandler) ListTenants(c *gin.Context) {
@@ -1172,7 +1171,7 @@ func (h *TenantHandler) ListTenants(c *gin.Context) {
 // @Accept       json
 // @Produce      json
 // @Success      200  {object}  handler.DataResponse{data=handler.TenantListData}  "所有空间列表"
-// @Failure      403  {object}  errors.AppError         "权限不足"
+// @Failure      403  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "权限不足"
 // @Security     Bearer
 // @Router       /tenants/all [get]
 func (h *TenantHandler) ListAllTenants(c *gin.Context) {
@@ -1213,8 +1212,7 @@ func (h *TenantHandler) ListAllTenants(c *gin.Context) {
 // @Param        page       query     int     false  "页码"  default(1)
 // @Param        page_size  query     int     false  "每页数量"  default(20)  minimum(1)  maximum(100)
 // @Success      200        {object}  handler.DataResponse{data=handler.TenantSearchData}  "搜索结果"
-// @Failure      403        {object}  errors.AppError         "权限不足"
-// @Security     Bearer
+// @Failure      403        {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "权限不足"
 // @Security     ApiKeyAuth
 // @Router       /tenants/search [get]
 func (h *TenantHandler) SearchTenants(c *gin.Context) {
@@ -1285,8 +1283,7 @@ func (h *TenantHandler) SearchTenants(c *gin.Context) {
 // @Produce      json
 // @Param        key  path      string  true  "配置键名"
 // @Success      200  {object}  map[string]interface{}  "配置值"
-// @Failure      400  {object}  errors.AppError         "不支持的键"
-// @Security     Bearer
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "不支持的键"
 // @Security     ApiKeyAuth
 // @Router       /tenants/kv/{key} [get]
 func (h *TenantHandler) GetTenantKV(c *gin.Context) {
@@ -1346,8 +1343,7 @@ func (h *TenantHandler) GetTenantKV(c *gin.Context) {
 // @Param        key      path      string  true  "配置键名"
 // @Param        request  body      object  true  "配置值"
 // @Success      200      {object}  map[string]interface{}  "更新成功"
-// @Failure      400      {object}  errors.AppError         "不支持的键"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "不支持的键"
 // @Security     ApiKeyAuth
 // @Router       /tenants/kv/{key} [put]
 func (h *TenantHandler) UpdateTenantKV(c *gin.Context) {
@@ -1457,8 +1453,7 @@ func (h *TenantHandler) updateTenantWebSearchConfigInternal(c *gin.Context) {
 // @Accept       json
 // @Produce      json
 // @Success      200  {object}  handler.DataResponse{data=types.WebSearchConfig}  "网络搜索配置"
-// @Failure      400  {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /tenants/kv/web-search-config [get]
 func (h *TenantHandler) GetTenantWebSearchConfig(c *gin.Context) {
@@ -1609,8 +1604,7 @@ func (h *TenantHandler) updateTenantStorageEngineConfigInternal(c *gin.Context) 
 // @Accept       json
 // @Produce      json
 // @Success      200  {object}  handler.DataResponse{data=config.PromptTemplatesConfig}  "提示词模板配置"
-// @Failure      400  {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /tenants/kv/prompt-templates [get]
 func (h *TenantHandler) GetPromptTemplates(c *gin.Context) {

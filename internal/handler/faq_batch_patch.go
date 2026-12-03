@@ -57,8 +57,7 @@ func (req FAQBatchPatchRequest) updatePlan() (*types.FAQEntryFieldsBatchUpdate, 
 // @Param id path string true "知识库ID" extensions(x-agent=knowledge_base_id)
 // @Param request body FAQBatchPatchRequest true "批量修改请求"
 // @Success 200 {object} handler.SuccessResponse
-// @Failure 400 {object} errors.AppError
-// @Security Bearer
+// @Failure 400 {object} github_com_Tencent_WeKnora_internal_errors.AppError
 // @Security ApiKeyAuth
 // @x-agent {"id":"faq.batch_update","risk":"write","target":"knowledge_base.get","label":"name","items":{"param":"entry_ids","target":"faq.get_entry","as":"entry_id","label":"standard_question"}}
 // @x-agent-hint "Set is_enabled, is_recommended or tag_seq_id for 1-20 explicit FAQ entry seq_ids; at least one field is required. Omitted fields and all questions/answers stay unchanged. tag_seq_id comes from knowledge_base.list_tags (tag_seq_id); 0 removes the tag. Select entries with faq.list_entries first; for a whole tag or knowledge base paginate the list and process batches of up to 20. Confirmation lists every question."

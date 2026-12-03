@@ -127,9 +127,11 @@ func TestModelCopyOnlyAcceptsSourceAndNewDisplayName(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "/api/v1/models/source/copy", call.URI())
 	assert.JSONEq(t, `{"display_name":"Experiment"}`, string(call.Body))
+	// 任务192/A103：空串 display_name 是**合法 API 输入**（handler 会回退到
+	// name，TestCopyModelDefaultsDisplayNameToName 锁着这个旧契约），因此它不再
+	// 出现在"必须报错"的清单里；模型侧仍要求给出展示名（x-agent-required）。
 	for _, params := range []map[string]json.RawMessage{
 		{"model_id": raw("source")},
-		{"model_id": raw("source"), "display_name": raw("")},
 		{"model_id": raw("source"), "display_name": raw("Experiment"), "api_key": raw("secret")},
 		{"model_id": raw("source"), "display_name": raw("Experiment"), "name": raw("another-model")},
 		{"model_id": raw("source"), "display_name": raw("Experiment"), "is_default": raw(true)},

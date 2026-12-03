@@ -32,7 +32,7 @@ func NewExpiryPolicyHandler(svc ExpiryPolicyServicePort) *ExpiryPolicyHandler {
 }
 
 type expiryPolicyResponse struct {
-	Policy string `json:"expiry_retrieval_policy"`
+	Policy string `json:"expiry_retrieval_policy" extensions:"x-agent"` // remind_only / demote / exclude
 }
 
 func (h *ExpiryPolicyHandler) writeError(c *gin.Context, err error) {
@@ -55,8 +55,11 @@ func (h *ExpiryPolicyHandler) writeError(c *gin.Context, err error) {
 // @Summary      查询知识库过期检索策略
 // @Tags         KnowledgeBase
 // @Produce      json
+// @Param        id   path  string  true  "知识库ID" extensions(x-agent=knowledge_base_id)
 // @Success      200  {object}  handler.expiryPolicyResponse
 // @Security     Bearer
+// @x-agent      {"id":"knowledge_base.get_expiry_policy","role":"contributor","risk":"read"}
+// @x-agent-hint "The base’s expiry policy for stale documents: remind_only, demote or exclude. None of them deletes content."
 // @Router       /knowledge-bases/{id}/expiry-policy [get]
 func (h *ExpiryPolicyHandler) GetExpiryPolicy(c *gin.Context) {
 	policy, err := h.service.GetPolicy(c.Request.Context(), c.Param("id"))
@@ -76,8 +79,11 @@ func (h *ExpiryPolicyHandler) GetExpiryPolicy(c *gin.Context) {
 // @Tags         KnowledgeBase
 // @Accept       json
 // @Produce      json
+// @Param        id   path  string  true  "知识库ID" extensions(x-agent=knowledge_base_id)
 // @Success      200  {object}  handler.expiryPolicyResponse
 // @Security     Bearer
+// @x-agent      {"id":"knowledge_base.set_expiry_policy","risk":"write","target":"knowledge_base.get_expiry_policy","label":"expiry_retrieval_policy"}
+// @x-agent-hint "Changes how expired documents are treated in retrieval: remind_only, demote or exclude. Never deletes the documents themselves."
 // @Router       /knowledge-bases/{id}/expiry-policy [put]
 func (h *ExpiryPolicyHandler) SetExpiryPolicy(c *gin.Context) {
 	var req struct {

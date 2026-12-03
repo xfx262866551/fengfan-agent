@@ -199,7 +199,6 @@ func (h *IMHandler) ListAllIMChannels(c *gin.Context) {
 // @Success      200      {object}  handler.UpdateIMChannelResponse  "更新后的渠道"
 // @Failure      400      {object}  map[string]interface{}  "请求参数错误"
 // @Failure      404      {object}  map[string]interface{}  "渠道不存在"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /im-channels/{id} [put]
 func (h *IMHandler) UpdateIMChannel(c *gin.Context) {
@@ -316,7 +315,6 @@ func normalizeIMLocale(locale string) (string, error) {
 // @Success      200  {object}  handler.SuccessResponse  "success: true"
 // @Failure      400  {object}  map[string]interface{}  "请求参数错误"
 // @Failure      404  {object}  map[string]interface{}  "渠道不存在"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /im-channels/{id} [delete]
 func (h *IMHandler) DeleteIMChannel(c *gin.Context) {
@@ -351,7 +349,6 @@ func (h *IMHandler) DeleteIMChannel(c *gin.Context) {
 // @Success      200  {object}  handler.UpdateIMChannelResponse  "更新后的渠道"
 // @Failure      400  {object}  map[string]interface{}  "请求参数错误"
 // @Failure      404  {object}  map[string]interface{}  "渠道不存在"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /im-channels/{id}/toggle [post]
 func (h *IMHandler) ToggleIMChannel(c *gin.Context) {

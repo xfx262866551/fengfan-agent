@@ -137,11 +137,18 @@ func (h *FeedbackHandler) Pending(c *gin.Context) {
 // @Tags         运营统计
 // @Accept       json
 // @Produce      json
-// @Param        id           path string true "空间ID"
-// @Param        feedback_id  path string true "反馈ID"
+// @Param        id           path string true "空间ID" extensions(x-agent=workspace_id)
+// @Param        feedback_id  path string true "反馈ID" extensions(x-agent=feedback_id)
 // @Param        body         body   object true "{kb_id, question, answer}"
-// @Success      200 {object} map[string]any
+// @Success      200 {object} handler.SuccessResponse
+// @Security     Bearer
+// @x-agent      {"id":"feedback.promote_faq","role":"admin","risk":"write","label_param":"feedback_id","always_confirm":true}
+// @x-agent-hint "Turns one down-rated question into a FAQ entry in the target knowledge base. Company admins only; needs write access to that base."
 // @Router       /tenants/{id}/feedback/{feedback_id}/promote-faq [post]
+//
+// 任务192/A103：反馈提交、黄金集候选与待处理队列**刻意不纳入目录**——三者
+// 都带用户提问原文，属隐私白名单之外的正文，助手不应读取。只有"转 FAQ"这个
+// 写动作进入目录。
 func (h *FeedbackHandler) PromoteFAQ(c *gin.Context) {
 	feedbackID := c.Param("feedback_id")
 	if feedbackID == "" {

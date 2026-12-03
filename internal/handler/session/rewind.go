@@ -41,11 +41,10 @@ type RewindSessionRequest struct {
 // @Param        session_id  path      string                true  "会话 ID"
 // @Param        request     body      RewindSessionRequest  true  "回滚请求"
 // @Success      200         {object}  map[string]interface{}  "回滚结果"
-// @Failure      400         {object}  errors.AppError         "请求参数错误 / 回滚点角色不支持"
-// @Failure      404         {object}  errors.AppError         "会话或消息不存在"
-// @Failure      409         {object}  errors.AppError         "会话正在生成中 / 无检查点 / 沙箱已更换"
-// @Failure      500         {object}  errors.AppError         "工作区回滚失败"
-// @Security     Bearer
+// @Failure      400         {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误 / 回滚点角色不支持"
+// @Failure      404         {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "会话或消息不存在"
+// @Failure      409         {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "会话正在生成中 / 无检查点 / 沙箱已更换"
+// @Failure      500         {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "工作区回滚失败"
 // @Security     ApiKeyAuth
 // @Router       /sessions/{session_id}/rewind [post]
 func (h *Handler) RewindSession(c *gin.Context) {

@@ -177,3 +177,19 @@ test('候选与动作的文案中不含任何正文类字段', () => {
     }
   }
 })
+
+// 任务192/A103：每个业务动作都必须指向一个真实存在的后端操作 ID。
+// 前后端目录错位会造成「菜单看得见、点下去助手说不知道这个操作」，
+// 这是本轮把后端 11 组 @x-agent 补齐后必须锁住的接线。
+test('每个业务动作都有 operationId 且形如 domain.verb', () => {
+  const pattern = /^[a-z][a-z_]*\.[a-z][a-z_]*$/
+  for (const action of BUSINESS_ACTIONS) {
+    assert.ok(action.operationId, `${action.key} 缺少 operationId`)
+    assert.match(action.operationId, pattern, `${action.key} 的 operationId 形状不对`)
+  }
+})
+
+test('operationId 不重复（一个动作对应一个操作）', () => {
+  const ids = BUSINESS_ACTIONS.map((a) => a.operationId)
+  assert.equal(new Set(ids).size, ids.length, 'operationId 必须唯一')
+})

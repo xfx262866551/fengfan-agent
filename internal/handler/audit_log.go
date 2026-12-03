@@ -61,16 +61,17 @@ type auditLogListResponse struct {
 // @Description  返回该空间最近的审计事件，按 id 倒序。游标分页：将上次响应的 next_cursor 作为下一次请求的 after_id。
 // @Tags         审计日志
 // @Produce      json
-// @Param        id        path   string  true   "空间ID"
+// @Param        id        path   string  true   "空间ID" extensions(x-agent=workspace_id)
 // @Param        after_id  query  int     false  "游标：返回 id 小于此值的记录（默认从最新开始）"
-// @Param        limit     query  int     false  "页大小，1-100，默认 50"
-// @Param        action    query  string  false  "按 action 精确过滤（如 rbac.member_added / rbac.access_denied）"
-// @Param        outcome   query  string  false  "按 outcome 精确过滤（success / denied）"
+// @Param        limit     query  int     false  "页大小，1-100，默认 50" extensions(x-agent,x-agent-maximum=100)
+// @Param        action    query  string  false  "按 action 精确过滤（如 rbac.member_added / rbac.access_denied）" extensions(x-agent)
+// @Param        outcome   query  string  false  "按 outcome 精确过滤（success / denied）" extensions(x-agent)
 // @Param        actor     query  string  false  "按 actor_user_id 精确过滤"
 // @Success      200  {object}  auditLogListResponse
-// @Failure      400  {object}  errors.AppError
-// @Security     Bearer
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError
 // @Security     ApiKeyAuth
+// @x-agent      {"id":"audit.list","role":"admin","risk":"read","max_items":100}
+// @x-agent-hint "The workspace audit trail, newest first: who did what, outcome, and when. Auditors and above only. Paging uses next_cursor as after_id."
 // @Router       /tenants/{id}/audit-log [get]
 func (h *AuditLogHandler) ListTenantAuditLog(c *gin.Context) {
 	ctx := c.Request.Context()
@@ -144,8 +145,8 @@ func (h *AuditLogHandler) ListTenantAuditLog(c *gin.Context) {
 // @Param        outcome   query  string  false  "结果过滤"  Enums(success,accepted,partial,failed,denied,canceled)  extensions(x-agent)
 // @Param        actor     query  string  false  "按 actor_user_id 精确过滤"
 // @Success      200  {object}  auditLogListResponse
-// @Failure      403  {object}  errors.AppError  "非创建者或管理员，或知识库来自其他空间"
-// @Failure      404  {object}  errors.AppError  "知识库不存在"
+// @Failure      403  {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "非创建者或管理员，或知识库来自其他空间"
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "知识库不存在"
 // @Security     Bearer
 // @x-agent      {"id":"knowledge_base.list_activity","risk":"read","role":"contributor"}
 // @x-agent-hint "Newest first; only the creator or a workspace admin may read it. Assistant actions carry via=agent."
@@ -222,8 +223,7 @@ func parseAuditCursor(c *gin.Context) (uint64, int) {
 // @Param        outcome   query  string  false  "按 outcome 精确过滤（success / denied）"
 // @Param        actor     query  string  false  "按 actor_user_id 精确过滤"
 // @Success      200  {object}  auditLogListResponse
-// @Failure      500  {object}  errors.AppError
-// @Security     Bearer
+// @Failure      500  {object}  github_com_Tencent_WeKnora_internal_errors.AppError
 // @Security     ApiKeyAuth
 // @Router       /system/admin/audit-log [get]
 //

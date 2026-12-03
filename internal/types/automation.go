@@ -155,19 +155,23 @@ func (t *AutomationThreshold) Met(metric float64) bool {
 
 // AutomationRunMetrics 是一次外部库查询的执行指标（落 automation_runs.metrics）。
 // 只放元数据：不放结果行内容，避免把客户业务数据复制进运行历史。
+//
+// 任务192/A103：x-agent 只投影「这次跑了多久、命中几行、阈值是否满足」这类
+// 运营事实。SQLDigest（可反推客户表结构的语句摘要）与 Tables（客户库的表名）
+// 刻意不投影——对话上下文不该看见外部库的结构。
 type AutomationRunMetrics struct {
 	DataSourceID string   `json:"datasource_id,omitempty"`
 	Tables       []string `json:"tables,omitempty"`
 	SQLDigest    string   `json:"sql_digest,omitempty"`
-	RowCount     int      `json:"row_count"`
-	Truncated    bool     `json:"truncated,omitempty"`
-	DurationMS   int64    `json:"duration_ms"`
+	RowCount     int      `json:"row_count" extensions:"x-agent"`
+	Truncated    bool     `json:"truncated,omitempty" extensions:"x-agent"`
+	DurationMS   int64    `json:"duration_ms" extensions:"x-agent"`
 	// MetricValue 实际参与阈值比较的数值（行数或指定列）。
-	MetricValue float64 `json:"metric_value"`
+	MetricValue float64 `json:"metric_value" extensions:"x-agent"`
 	// ThresholdMet 为 true 表示满足推送条件；未配阈值时恒为 true。
-	ThresholdMet bool `json:"threshold_met"`
+	ThresholdMet bool `json:"threshold_met" extensions:"x-agent"`
 	// PushStatus 是本次运行后的 IM 推送结果：sent / skipped / failed / 空（未配推送）。
-	PushStatus string `json:"push_status,omitempty"`
+	PushStatus string `json:"push_status,omitempty" extensions:"x-agent"`
 }
 
 // Automation is a task the WeKnora assistant runs on a schedule on its owner's behalf.
@@ -361,7 +365,7 @@ type Notification struct {
 	Link       string     `json:"link"        gorm:"type:text;not null;default:''"`
 	SourceType string     `json:"source_type" gorm:"type:varchar(32);not null;default:''"`
 	SourceID   string     `json:"source_id"   gorm:"type:varchar(36);not null;default:''"`
-	ReadAt     *time.Time `json:"read_at"`
+	ReadAt     *time.Time `json:"read_at" extensions:"x-agent"`
 	CreatedAt  time.Time  `json:"created_at"  gorm:"index:idx_notifications_user,priority:3"`
 }
 

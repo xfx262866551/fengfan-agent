@@ -47,43 +47,46 @@ const (
 type OfficeAIActivity struct {
 	ID string `json:"id"`
 	// Kind 是活动类型：agent_chat / agent_running / automation_run。
-	Kind OfficeAIActivityKind `json:"kind"`
+	Kind OfficeAIActivityKind `json:"kind" extensions:"x-agent"`
 	// Outcome 是白名单结果枚举。
-	Outcome OfficeAIOutcome `json:"outcome"`
+	Outcome OfficeAIOutcome `json:"outcome" extensions:"x-agent"`
 	// Label 是文案键（如 aiOffice.activity.agentChat），前端按语言渲染。
-	Label string `json:"label"`
+	Label string `json:"label" extensions:"x-agent"`
 	// At 是发生时间（RFC3339）。
-	At string `json:"at"`
+	At string `json:"at" extensions:"x-agent"`
 	// DurationMS 是执行耗时（毫秒，0 表示未知/未结束）。
-	DurationMS int64 `json:"duration_ms"`
+	DurationMS int64 `json:"duration_ms" extensions:"x-agent"`
 }
 
 // OfficeAIRunSummary 是点击 AI 工位时返回的只读摘要。
+//
+// 任务192/A103：整份结构都是既有的隐私白名单 DTO（只有状态枚举、脱敏文案、
+// 计数与耗时，物理不含 prompt/正文/文件名），因此整体投影给操作目录是安全的。
 type OfficeAIRunSummary struct {
 	// UserID 形如 ai:ai_agent:<id> / ai:ai_automation:<id>，与 PresenceItem 一致。
-	UserID string `json:"user_id"`
+	UserID string `json:"user_id" extensions:"x-agent=seat_user_id"`
 	// EntityID 是底层智能体或自动化的 ID（可公开，用于管理面跳转）。
-	EntityID string `json:"entity_id"`
+	EntityID string `json:"entity_id" extensions:"x-agent"`
 	// SeatKind 是 ai_agent / ai_automation。
-	SeatKind OfficeSeatKind `json:"seat_kind"`
+	SeatKind OfficeSeatKind `json:"seat_kind" extensions:"x-agent"`
 	// Name 是显示名（智能体/自动化名称，非提示词）。
-	Name string `json:"name"`
+	Name string `json:"name" extensions:"x-agent"`
 	// DeptTenantID / DeptName 是被派驻的部门。
-	DeptTenantID uint64 `json:"dept_tenant_id"`
-	DeptName     string `json:"dept_name"`
+	DeptTenantID uint64 `json:"dept_tenant_id" extensions:"x-agent"`
+	DeptName     string `json:"dept_name" extensions:"x-agent"`
 	// Status / ScreenBadge / TopicLabel 与 PresenceItem 同源（脱敏文案）。
-	Status      OfficePresenceStatus `json:"status"`
-	ScreenBadge string               `json:"screen_badge"`
-	TopicLabel  string               `json:"topic_label"`
+	Status      OfficePresenceStatus `json:"status" extensions:"x-agent"`
+	ScreenBadge string               `json:"screen_badge" extensions:"x-agent"`
+	TopicLabel  string               `json:"topic_label" extensions:"x-agent"`
 	// WindowDays 固定为 7（近 7 日），显式回传便于前端文案。
-	WindowDays int `json:"window_days"`
+	WindowDays int `json:"window_days" extensions:"x-agent"`
 	// SuccessCount / FailedCount 是近 7 日成功与失败次数。
-	SuccessCount int `json:"success_count"`
-	FailedCount  int `json:"failed_count"`
+	SuccessCount int `json:"success_count" extensions:"x-agent"`
+	FailedCount  int `json:"failed_count" extensions:"x-agent"`
 	// RunningCount 是当前仍在执行的数量（0/1）。
-	RunningCount int `json:"running_count"`
+	RunningCount int `json:"running_count" extensions:"x-agent"`
 	// Activities 是近 7 日脱敏活动（最多 20 条，按时间倒序）。
-	Activities []*OfficeAIActivity `json:"activities"`
+	Activities []*OfficeAIActivity `json:"activities" extensions:"x-agent"`
 	// GeneratedAt 是响应生成时间。
-	GeneratedAt string `json:"generated_at"`
+	GeneratedAt string `json:"generated_at" extensions:"x-agent"`
 }

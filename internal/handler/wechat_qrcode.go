@@ -21,7 +21,6 @@ var qrCodeService = wechat.NewQRCodeService()
 // @Produce      json
 // @Success      200  {object}  map[string]interface{}  "二维码信息（qrcode_url + qrcode 标识）"
 // @Failure      500  {object}  map[string]interface{}  "二维码生成失败"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /wechat/qrcode [post]
 func (h *IMHandler) WeChatGetQRCode(c *gin.Context) {
@@ -55,7 +54,6 @@ func (h *IMHandler) WeChatGetQRCode(c *gin.Context) {
 // @Success      200      {object}  map[string]interface{}  "扫码状态"
 // @Failure      400      {object}  map[string]interface{}  "请求参数错误"
 // @Failure      500      {object}  map[string]interface{}  "服务器错误"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /wechat/qrcode/status [post]
 func (h *IMHandler) WeChatPollQRCodeStatus(c *gin.Context) {

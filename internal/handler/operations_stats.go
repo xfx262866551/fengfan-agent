@@ -33,17 +33,20 @@ func NewOperationsStatsHandler(
 }
 
 // opsStatsResponse 运营统计响应体。
+//
+// 任务192/A103：x-agent 投影全部聚合计数（不含任何提问原文、文档名或用户
+// 标识）。这些正是运营看板展示的同一批数字，对话与页面看到的一致。
 type opsStatsResponse struct {
 	Success             bool             `json:"success"`
-	Period              string           `json:"period"`
-	InputTokens         int64            `json:"input_tokens"`
-	OutputTokens        int64            `json:"output_tokens"`
-	CacheReadTokens     int64            `json:"cache_read_tokens"`
-	CacheCreationTokens int64            `json:"cache_creation_tokens"`
-	CacheHitRate        float64          `json:"cache_hit_rate"`
-	WebSearchRequests   int64            `json:"web_search_requests"`
-	NoAnswerCounts      map[string]int64 `json:"no_answer_counts"`
-	TotalNoAnswer       int64            `json:"total_no_answer"`
+	Period              string           `json:"period" extensions:"x-agent"`
+	InputTokens         int64            `json:"input_tokens" extensions:"x-agent"`
+	OutputTokens        int64            `json:"output_tokens" extensions:"x-agent"`
+	CacheReadTokens     int64            `json:"cache_read_tokens" extensions:"x-agent"`
+	CacheCreationTokens int64            `json:"cache_creation_tokens" extensions:"x-agent"`
+	CacheHitRate        float64          `json:"cache_hit_rate" extensions:"x-agent"`
+	WebSearchRequests   int64            `json:"web_search_requests" extensions:"x-agent"`
+	NoAnswerCounts      map[string]int64 `json:"no_answer_counts" extensions:"x-agent,x-agent-keys=no_knowledge,low_score,model_refused,other"`
+	TotalNoAnswer       int64            `json:"total_no_answer" extensions:"x-agent"`
 }
 
 // parseDays 解析 days 查询参数（1-365，默认 30）。
@@ -65,10 +68,13 @@ func parseDays(c *gin.Context) (int, bool) {
 // @Description  返回时间窗内的 token 计量、服务端搜索次数、无答案记录按原因分布。
 // @Tags         运营统计
 // @Produce      json
-// @Param        id    path  string true  "空间ID"
-// @Param        days  query int    false "统计天数（1-365，默认 30）"
+// @Param        id    path  string true  "空间ID" extensions(x-agent=dept_tenant_id)
+// @Param        days  query int    false "统计天数（1-365，默认 30）" extensions(x-agent,x-agent-maximum=365)
 // @Success      200 {object} opsStatsResponse
-// @Failure      500 {object} errors.AppError
+// @Failure      500 {object} apperrors.AppError
+// @Security     Bearer
+// @x-agent      {"id":"ops.stats","role":"admin","risk":"read"}
+// @x-agent-hint "Token usage, search volume and unanswered-question breakdown for the last N days. Admin view: one department, or the whole company in the company workspace."
 // @Router       /tenants/{id}/operations/stats [get]
 func (h *OperationsStatsHandler) GetStats(c *gin.Context) {
 	days, ok := parseDays(c)
@@ -135,9 +141,12 @@ func (h *OperationsStatsHandler) GetStats(c *gin.Context) {
 // @Description  把 llm_usage 按部门子租户分组汇总；根部门置顶，无用量部门补 0 行。
 // @Tags         运营统计
 // @Produce      json
-// @Param        id    path  string true  "空间ID（企业主租户）"
-// @Param        days  query int    false "统计天数（1-365，默认 30）"
+// @Param        id    path  string true  "空间ID（企业主租户）" extensions(x-agent=dept_tenant_id)
+// @Param        days  query int    false "统计天数（1-365，默认 30）" extensions(x-agent,x-agent-maximum=365)
 // @Success      200 {object} service.DepartmentUsageReport
+// @Security     Bearer
+// @x-agent      {"id":"ops.department_stats","role":"admin","risk":"read","max_items":100}
+// @x-agent-hint "Usage rolled up per department: tokens, searches and unanswered counts. Company admins see every department; a department admin sees their own."
 // @Router       /tenants/{id}/operations/departments [get]
 func (h *OperationsStatsHandler) GetDepartmentStats(c *gin.Context) {
 	days, ok := parseDays(c)

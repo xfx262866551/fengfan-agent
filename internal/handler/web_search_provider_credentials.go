@@ -46,9 +46,8 @@ type webSearchCredentialsPutRequest struct {
 // @Param        id       path      string                  true  "服务商 ID"
 // @Param        request  body      map[string]interface{}  true  "{api_key?: string}"
 // @Success      200      {object}  handler.DataResponse{data=dto.CredentialsResponse}  "写入后的凭据状态"
-// @Failure      400      {object}  errors.AppError         "请求参数错误"
-// @Failure      404      {object}  errors.AppError         "服务商不存在"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
+// @Failure      404      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "服务商不存在"
 // @Security     ApiKeyAuth
 // @Router       /web-search-providers/{id}/credentials [put]
 func (h *WebSearchProviderCredentialsHandler) Put(c *gin.Context) {
@@ -101,9 +100,8 @@ func (h *WebSearchProviderCredentialsHandler) Put(c *gin.Context) {
 // @Param        id     path      string  true  "服务商 ID"
 // @Param        field  path      string  true  "字段名（api_key）"
 // @Success      204
-// @Failure      400  {object}  errors.AppError  "字段名非法"
-// @Failure      404  {object}  errors.AppError  "服务商不存在"
-// @Security     Bearer
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "字段名非法"
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "服务商不存在"
 // @Security     ApiKeyAuth
 // @Router       /web-search-providers/{id}/credentials/{field} [delete]
 func (h *WebSearchProviderCredentialsHandler) DeleteField(c *gin.Context) {

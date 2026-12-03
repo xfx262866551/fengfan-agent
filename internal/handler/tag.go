@@ -80,8 +80,7 @@ func (h *TagHandler) getChunksBySeqIDs(ctx context.Context, tenantID uint64, seq
 // @Param        page_size  query     int     false  "每页数量"  minimum(1)  extensions(x-agent,x-agent-maximum=50)
 // @Param        keyword    query     string  false  "关键词搜索"  extensions(x-agent)
 // @Success      200        {object}  handler.DataResponse{data=handler.TagPageResult}  "标签列表"
-// @Failure      400        {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400        {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"knowledge_base.list_tags","risk":"read","root":"data.data","max_items":50}
 // @x-agent-hint "Tags of a knowledge base with how many documents use each. meta.total is the full count; pass tag ids to knowledge.list tag_ids. Ask for at most 50 per page."
@@ -129,8 +128,7 @@ type CreateTagRequest struct {
 // @Param        id       path      string                 true  "知识库ID"  extensions(x-agent=knowledge_base_id)
 // @Param        request  body      handler.CreateTagRequest true  "标签信息"
 // @Success      200      {object}  handler.DataResponse{data=types.KnowledgeTag}  "创建的标签"
-// @Failure      400      {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"knowledge_base.create_tag","risk":"write","target":"knowledge_base.get","label":"name"}
 // @x-agent-hint "Creates a tag in the knowledge base. Pass the returned tag id to knowledge.set_tags."
@@ -180,8 +178,7 @@ type UpdateTagRequest struct {
 // @Param        tag_id   path      string                   true  "标签ID (UUID或seq_id)"  extensions(x-agent=tag_id)
 // @Param        request  body      handler.UpdateTagRequest true  "标签更新信息"
 // @Success      200      {object}  handler.DataResponse{data=types.KnowledgeTag}  "更新后的标签"
-// @Failure      400      {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"knowledge_base.update_tag","risk":"write","target":"knowledge_base.get","label":"name"}
 // @x-agent-hint "Renames a tag. tag_id comes from knowledge_base.list_tags. A field left out is kept."
@@ -229,8 +226,7 @@ func (h *TagHandler) UpdateTag(c *gin.Context) {
 // @Param        content_only  query     bool                false  "仅删除内容，保留标签"
 // @Param        body          body      DeleteTagRequest    false  "删除选项"
 // @Success      200           {object}  handler.SuccessResponse  "删除成功"
-// @Failure      400           {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400           {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"knowledge_base.delete_tag","risk":"destructive","target":"knowledge_base.get","label":"name"}
 // @x-agent-hint "Deletes a tag that no document uses. If documents still use it, this fails; take the tag off them with knowledge.set_tags first. Documents are not deleted."

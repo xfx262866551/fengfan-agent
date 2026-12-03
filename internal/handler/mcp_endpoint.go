@@ -48,7 +48,6 @@ func stringValue(p *string) string {
 // @Tags         MCP端点
 // @Produce      json
 // @Success      200  {object}  map[string]interface{}  "工具目录"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /mcp-endpoints/tools [get]
 func (h *MCPEndpointHandler) ListToolCatalog(c *gin.Context) {
@@ -73,7 +72,6 @@ func (h *MCPEndpointHandler) ListToolCatalog(c *gin.Context) {
 // @Param        request  body      object  true  "端点配置：name、description、enabled、knowledge_base_ids、tools 等"
 // @Success      201      {object}  map[string]interface{}  "创建的端点，含一次性 token"
 // @Failure      400      {object}  map[string]interface{}  "请求参数错误"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /mcp-endpoints [post]
 func (h *MCPEndpointHandler) CreateMCPEndpoint(c *gin.Context) {
@@ -121,7 +119,6 @@ func (h *MCPEndpointHandler) CreateMCPEndpoint(c *gin.Context) {
 // @Tags         MCP端点
 // @Produce      json
 // @Success      200  {object}  map[string]interface{}  "端点列表"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /mcp-endpoints [get]
 func (h *MCPEndpointHandler) ListMCPEndpoints(c *gin.Context) {
@@ -146,7 +143,6 @@ func (h *MCPEndpointHandler) ListMCPEndpoints(c *gin.Context) {
 // @Param        endpoint_id  path      string  true  "端点 ID"
 // @Success      200          {object}  map[string]interface{}  "端点详情"
 // @Failure      404          {object}  map[string]interface{}  "端点不存在"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /mcp-endpoints/{endpoint_id} [get]
 func (h *MCPEndpointHandler) GetMCPEndpoint(c *gin.Context) {
@@ -171,7 +167,6 @@ func (h *MCPEndpointHandler) GetMCPEndpoint(c *gin.Context) {
 // @Success      200          {object}  map[string]interface{}  "更新后的端点"
 // @Failure      400          {object}  map[string]interface{}  "请求参数错误"
 // @Failure      404          {object}  map[string]interface{}  "端点不存在"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /mcp-endpoints/{endpoint_id} [put]
 func (h *MCPEndpointHandler) UpdateMCPEndpoint(c *gin.Context) {
@@ -206,7 +201,6 @@ func (h *MCPEndpointHandler) UpdateMCPEndpoint(c *gin.Context) {
 // @Param        endpoint_id  path      string  true  "端点 ID"
 // @Success      200          {object}  handler.SuccessResponse  "删除成功"
 // @Failure      404          {object}  map[string]interface{}  "端点不存在"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /mcp-endpoints/{endpoint_id} [delete]
 func (h *MCPEndpointHandler) DeleteMCPEndpoint(c *gin.Context) {
@@ -228,7 +222,6 @@ func (h *MCPEndpointHandler) DeleteMCPEndpoint(c *gin.Context) {
 // @Param        endpoint_id  path      string  true  "端点 ID"
 // @Success      200          {object}  map[string]interface{}  "含新 token 的端点"
 // @Failure      404          {object}  map[string]interface{}  "端点不存在"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /mcp-endpoints/{endpoint_id}/rotate-token [post]
 func (h *MCPEndpointHandler) RotateMCPEndpointToken(c *gin.Context) {

@@ -60,11 +60,11 @@ func MinOrgRole(a, b OrgMemberRole) OrgMemberRole {
 // Organization represents a collaboration organization for cross-tenant sharing
 type Organization struct {
 	// Unique identifier of the organization
-	ID string `json:"id" gorm:"type:varchar(36);primaryKey"`
+	ID string `json:"id" gorm:"type:varchar(36);primaryKey" extensions:"x-agent=dept_id"`
 	// Name of the organization
-	Name string `json:"name" gorm:"type:varchar(255);not null"`
+	Name string `json:"name" gorm:"type:varchar(255);not null" extensions:"x-agent"`
 	// Description of the organization
-	Description string `json:"description" gorm:"type:text"`
+	Description string `json:"description" gorm:"type:text" extensions:"x-agent"`
 	// Avatar URL for display in list and settings
 	Avatar string `json:"avatar" gorm:"type:varchar(512)"`
 	// User ID of the organization owner
@@ -89,9 +89,9 @@ type Organization struct {
 	// Max members allowed; 0 means no limit
 	MemberLimit int `json:"member_limit" gorm:"default:50"`
 	// Creation time
-	CreatedAt time.Time `json:"created_at"`
+	CreatedAt time.Time `json:"created_at" extensions:"x-agent"`
 	// Last updated time
-	UpdatedAt time.Time `json:"updated_at"`
+	UpdatedAt time.Time `json:"updated_at" extensions:"x-agent"`
 	// Deletion time (soft delete)
 	DeletedAt gorm.DeletedAt `json:"deleted_at" gorm:"index"`
 

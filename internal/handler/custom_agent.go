@@ -242,8 +242,7 @@ type UpdateAgentRequest struct {
 // @Produce      json
 // @Param        request  body      CreateAgentRequest  true  "智能体信息"
 // @Success      201      {object}  handler.AgentWriteResponse  "创建的智能体"
-// @Failure      400      {object}  errors.AppError         "请求参数错误"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"agent.create","risk":"write","label_param":"name"}
 // @x-agent-hint "Creates a smart-reasoning agent with default settings, owned by the user. It can call MCP services and skills. Configure it afterwards with agent.update, including model_id and, for knowledge search, rerank_model_id. Creating an agent does not mean its model configuration is complete."
@@ -330,7 +329,7 @@ func (h *CustomAgentHandler) CreateAgent(c *gin.Context) {
 			c.Error(appErr)
 			return
 		}
-		// Reached only after the typed sentinels and *errors.AppError
+		// Reached only after the typed sentinels and *github_com_Tencent_WeKnora_internal_errors.AppError
 		// above, so whatever lands here is a raw repository/driver error.
 		// Its text (SQLSTATE, column types) must not reach the client;
 		// the full detail is already logged above.
@@ -358,9 +357,8 @@ func (h *CustomAgentHandler) CreateAgent(c *gin.Context) {
 // @Produce      json
 // @Param        id   path      string  true  "智能体ID"  extensions(x-agent=agent_id)
 // @Success      200  {object}  handler.DataResponse{data=types.CustomAgent}  "智能体详情"
-// @Failure      400  {object}  errors.AppError         "请求参数错误"
-// @Failure      404  {object}  errors.AppError         "智能体不存在"
-// @Security     Bearer
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "智能体不存在"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"agent.get","risk":"read"}
 // @x-agent-hint "Returns an agent's settings, including its full system prompt, tools and MCP and skill scope."
@@ -389,7 +387,7 @@ func (h *CustomAgentHandler) GetAgent(c *gin.Context) {
 			c.Error(appErr)
 			return
 		}
-		// Reached only after the typed sentinels and *errors.AppError above, so
+		// Reached only after the typed sentinels and *github_com_Tencent_WeKnora_internal_errors.AppError above, so
 		// whatever lands here is a raw repository/driver error. Its text
 		// (SQLSTATE, column names) must not reach the client; the full detail
 		// is already logged above.
@@ -411,8 +409,7 @@ func (h *CustomAgentHandler) GetAgent(c *gin.Context) {
 // @Produce      json
 // @Param        creator  query  string  false  "创建者过滤，仅 mine 与 others 生效"  Enums(mine, others)  extensions(x-agent)
 // @Success      200  {object}  handler.ListAgentsResponse  "智能体列表"
-// @Failure      500  {object}  errors.AppError         "服务器错误"
-// @Security     Bearer
+// @Failure      500  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "服务器错误"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"agent.list","risk":"read","max_items":200}
 // @x-agent-hint "Lists the workspace's agents, built-in ones included. Built-in agents are shared by everyone; only an admin can change them."
@@ -424,7 +421,7 @@ func (h *CustomAgentHandler) ListAgents(c *gin.Context) {
 	agents, err := h.service.ListAgents(ctx)
 	if err != nil {
 		logger.ErrorWithFields(ctx, err, nil)
-		// Reached only after the typed sentinels and *errors.AppError above, so
+		// Reached only after the typed sentinels and *github_com_Tencent_WeKnora_internal_errors.AppError above, so
 		// whatever lands here is a raw repository/driver error. Its text
 		// (SQLSTATE, column names) must not reach the client; the full detail
 		// is already logged above.
@@ -540,9 +537,8 @@ func enrichAgentCreatorNames(ctx context.Context, userSvc interfaces.UserService
 // @Param        id       path      string              true  "智能体ID"
 // @Param        request  body      UpdateAgentRequest  true  "更新请求"
 // @Success      200      {object}  handler.AgentWriteResponse  "更新后的智能体"
-// @Failure      400      {object}  errors.AppError         "请求参数错误"
-// @Failure      403      {object}  errors.AppError         "无法修改内置智能体"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
+// @Failure      403      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "无法修改内置智能体"
 // @Security     ApiKeyAuth
 // @Router       /agents/{id} [put]
 func (h *CustomAgentHandler) UpdateAgent(c *gin.Context) {
@@ -581,10 +577,9 @@ func (h *CustomAgentHandler) UpdateAgent(c *gin.Context) {
 // @Param        id       path      string             true  "智能体ID"  extensions(x-agent=agent_id)
 // @Param        request  body      PatchAgentRequest  true  "要修改的字段"
 // @Success      200      {object}  handler.AgentWriteResponse  "更新后的智能体"
-// @Failure      400      {object}  errors.AppError         "请求参数错误"
-// @Failure      403      {object}  errors.AppError         "无权修改该智能体"
-// @Failure      404      {object}  errors.AppError         "智能体不存在"
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
+// @Failure      403      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "无权修改该智能体"
+// @Failure      404      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "智能体不存在"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"agent.update","risk":"write","target":"agent.get","label":"name","require_complete_target":true}
 // @x-agent-hint "Changes the listed settings of an agent; a field left out is kept. agent_mode is quick-answer or smart-reasoning; MCP services and skills only run in smart-reasoning, and switching to it turns multi-turn on. system_prompt replaces the whole prompt, so start from the full prompt agent.get returns. Take model_id from model.list (a KnowledgeQA model) and rerank_model_id from a Rerank model in that list. Empty rerank_model_id clears the selection; omitting it preserves the saved value. For knowledge-search agents, report a missing chat or rerank model explicitly instead of claiming setup is complete. Take knowledge base ids from knowledge_base.list and MCP service ids from mcp_service.list. Take web_search_provider_id from web_search_provider.list; an empty value follows the workspace default, and selecting a provider does not change web_search_enabled. Take skill names exactly from skill.list with the agent's sandbox_config_id. knowledge_base_ids, mcp_service_ids or selected_skills alone also switch that scope to selected."
@@ -786,7 +781,7 @@ func (h *CustomAgentHandler) saveAgentUpdate(c *gin.Context, id string, req Upda
 				c.Error(appErr)
 				return
 			}
-			// Reached only after the typed sentinels and *errors.AppError above, so
+			// Reached only after the typed sentinels and *github_com_Tencent_WeKnora_internal_errors.AppError above, so
 			// whatever lands here is a raw repository/driver error. Its text
 			// (SQLSTATE, column names) must not reach the client; the full detail
 			// is already logged above.
@@ -814,10 +809,9 @@ func (h *CustomAgentHandler) saveAgentUpdate(c *gin.Context, id string, req Upda
 // @Produce      json
 // @Param        id   path      string  true  "智能体ID"  extensions(x-agent=agent_id)
 // @Success      200  {object}  handler.MessageResponse  "删除成功"
-// @Failure      400  {object}  errors.AppError         "请求参数错误"
-// @Failure      403  {object}  errors.AppError         "无法删除内置智能体"
-// @Failure      404  {object}  errors.AppError         "智能体不存在"
-// @Security     Bearer
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
+// @Failure      403  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "无法删除内置智能体"
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "智能体不存在"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"agent.delete","risk":"destructive","target":"agent.get","label":"name"}
 // @x-agent-hint "Deletes an agent and its IM channels. Cannot be undone; built-in agents cannot be deleted."
@@ -863,7 +857,7 @@ func (h *CustomAgentHandler) DeleteAgent(c *gin.Context) {
 		case service.ErrCannotDeleteBuiltin:
 			c.Error(errors.NewForbiddenError("Cannot delete built-in agent"))
 		default:
-			// Reached only after the typed sentinels and *errors.AppError above, so
+			// Reached only after the typed sentinels and *github_com_Tencent_WeKnora_internal_errors.AppError above, so
 			// whatever lands here is a raw repository/driver error. Its text
 			// (SQLSTATE, column names) must not reach the client; the full detail
 			// is already logged above.
@@ -887,9 +881,8 @@ func (h *CustomAgentHandler) DeleteAgent(c *gin.Context) {
 // @Produce      json
 // @Param        id   path      string  true  "智能体ID"  extensions(x-agent=agent_id)
 // @Success      201  {object}  handler.DataResponse{data=types.CustomAgent}  "复制成功"
-// @Failure      400  {object}  errors.AppError         "请求参数错误"
-// @Failure      404  {object}  errors.AppError         "智能体不存在"
-// @Security     Bearer
+// @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "智能体不存在"
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"agent.copy","risk":"write","target":"agent.get","label":"name"}
 // @x-agent-hint "Copies an agent, settings included; the copy belongs to the user."
@@ -917,7 +910,7 @@ func (h *CustomAgentHandler) CopyAgent(c *gin.Context) {
 		case service.ErrAgentNotFound:
 			c.Error(errors.NewNotFoundError("Agent not found"))
 		default:
-			// Reached only after the typed sentinels and *errors.AppError above, so
+			// Reached only after the typed sentinels and *github_com_Tencent_WeKnora_internal_errors.AppError above, so
 			// whatever lands here is a raw repository/driver error. Its text
 			// (SQLSTATE, column names) must not reach the client; the full detail
 			// is already logged above.
@@ -940,7 +933,7 @@ func (h *CustomAgentHandler) CopyAgent(c *gin.Context) {
 		case service.ErrAgentNotFound:
 			c.Error(errors.NewNotFoundError("Agent not found"))
 		default:
-			// Reached only after the typed sentinels and *errors.AppError above, so
+			// Reached only after the typed sentinels and *github_com_Tencent_WeKnora_internal_errors.AppError above, so
 			// whatever lands here is a raw repository/driver error. Its text
 			// (SQLSTATE, column names) must not reach the client; the full detail
 			// is already logged above.
@@ -964,7 +957,6 @@ func (h *CustomAgentHandler) CopyAgent(c *gin.Context) {
 // @Accept       json
 // @Produce      json
 // @Success      200  {object}  handler.DataResponse{data=handler.PlaceholderGroups}  "占位符定义"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /agents/placeholders [get]
 func (h *CustomAgentHandler) GetPlaceholders(c *gin.Context) {
@@ -990,7 +982,6 @@ func (h *CustomAgentHandler) GetPlaceholders(c *gin.Context) {
 // @Accept       json
 // @Produce      json
 // @Success      200  {object}  handler.DataResponse{data=[]types.AgentTypePresetEntry}  "预设列表"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /agents/type-presets [get]
 func (h *CustomAgentHandler) GetAgentTypePresets(c *gin.Context) {
@@ -1009,7 +1000,6 @@ func (h *CustomAgentHandler) GetAgentTypePresets(c *gin.Context) {
 // @Accept       json
 // @Produce      json
 // @Success      200  {object}  handler.DataResponse{data=tools.AgentToolCatalog}  "工具目录"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /agents/tools [get]
 func (h *CustomAgentHandler) GetAgentTools(c *gin.Context) {
@@ -1031,9 +1021,8 @@ func (h *CustomAgentHandler) GetAgentTools(c *gin.Context) {
 // @Param        tag_scopes          query     string  false  "带知识库归属的标签范围（JSON）"
 // @Param        limit               query     int     false  "返回数量上限（未传时使用智能体配置的开场问题数量，最大30）"
 // @Success      200                 {object}  handler.DataResponse{data=handler.SuggestedQuestionsData}  "推荐问题列表"
-// @Failure      400                 {object}  errors.AppError         "请求参数错误"
-// @Failure      404                 {object}  errors.AppError         "智能体不存在"
-// @Security     Bearer
+// @Failure      400                 {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
+// @Failure      404                 {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "智能体不存在"
 // @Security     ApiKeyAuth
 // @Router       /agents/{id}/suggested-questions [get]
 func (h *CustomAgentHandler) GetSuggestedQuestions(c *gin.Context) {
@@ -1100,7 +1089,7 @@ func (h *CustomAgentHandler) GetSuggestedQuestions(c *gin.Context) {
 			c.Error(appErr)
 			return
 		}
-		// Reached only after the typed sentinels and *errors.AppError above, so
+		// Reached only after the typed sentinels and *github_com_Tencent_WeKnora_internal_errors.AppError above, so
 		// whatever lands here is a raw repository/driver error. Its text
 		// (SQLSTATE, column names) must not reach the client; the full detail
 		// is already logged above.

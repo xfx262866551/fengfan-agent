@@ -48,11 +48,11 @@ type TenantOfficeConfig struct {
 
 // OfficeCompanyBrand 是态势快照中的公司品牌白名单 DTO。
 type OfficeCompanyBrand struct {
-	Name        string `json:"name"`
-	LogoURL     string `json:"logo_url,omitempty"`
-	Slogan      string `json:"slogan,omitempty"`
-	AccentColor string `json:"accent_color,omitempty"`
-	ThemePreset string `json:"theme_preset,omitempty"`
+	Name        string `json:"name" extensions:"x-agent"`
+	LogoURL     string `json:"logo_url,omitempty" extensions:"x-agent"`
+	Slogan      string `json:"slogan,omitempty" extensions:"x-agent"`
+	AccentColor string `json:"accent_color,omitempty" extensions:"x-agent"`
+	ThemePreset string `json:"theme_preset,omitempty" extensions:"x-agent"`
 }
 
 // OfficeBrandUpdate 是公司品牌配置写入契约；nil 表示保持原值。
@@ -86,16 +86,16 @@ type OfficeAISeatUpdate struct {
 // OfficeZoneRef 是一个活跃部门分区（或总部专区）的白名单 DTO。
 // 0 人空部门也会返回，供多分区场景渲染「整洁待入驻」房间。
 type OfficeZoneRef struct {
-	TenantID       uint64 `json:"tenant_id"`
-	Name           string `json:"name"`
-	FloorNo        int    `json:"floor_no"`
-	SortOrder      int    `json:"sort_order"`
+	TenantID       uint64 `json:"tenant_id" extensions:"x-agent"`
+	Name           string `json:"name" extensions:"x-agent"`
+	FloorNo        int    `json:"floor_no" extensions:"x-agent"`
+	SortOrder      int    `json:"sort_order" extensions:"x-agent"`
 	ZoneColor      string `json:"zone_color,omitempty"`
 	ZoneStyle      string `json:"zone_style,omitempty"`
-	IsHQ           bool   `json:"is_hq"`
-	TotalMembers   int    `json:"total_members"`
-	WorkingMembers int    `json:"working_members"`
-	AISeatCount    int    `json:"ai_seat_count"`
+	IsHQ           bool   `json:"is_hq" extensions:"x-agent"`
+	TotalMembers   int    `json:"total_members" extensions:"x-agent"`
+	WorkingMembers int    `json:"working_members" extensions:"x-agent"`
+	AISeatCount    int    `json:"ai_seat_count" extensions:"x-agent"`
 }
 
 // OfficeSeatKind 区分人类员工与两类 AI 数字员工。

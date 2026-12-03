@@ -23,7 +23,6 @@ func NewWebSearchHandler() *WebSearchHandler {
 // @Tags         网络搜索
 // @Produce      json
 // @Success      200  {object}  handler.DataResponse{data=[]types.WebSearchProviderTypeInfo}  "provider 列表"
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /web-search/providers [get]
 func (h *WebSearchHandler) GetProviders(c *gin.Context) {

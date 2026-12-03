@@ -10,29 +10,33 @@ import (
 )
 
 // DepartmentUsageRow 是部门维度报表的一行（任务19 / A9 部门归因）。
+//
+// 任务192/A103：x-agent 投影部门名与各项计数。tenant_id 也投影——它是
+// document_workflow.list 等「按部门视角」操作的入参，助手需要它才能把
+// 用户说的「研发部」映射成可执行的路径参数。
 type DepartmentUsageRow struct {
-	TenantID            uint64  `json:"tenant_id"`
-	DepartmentName      string  `json:"department_name"`
-	IsRoot              bool    `json:"is_root"`
-	InputTokens         int64   `json:"input_tokens"`
-	OutputTokens        int64   `json:"output_tokens"`
-	CacheReadTokens     int64   `json:"cache_read_tokens"`
-	CacheCreationTokens int64   `json:"cache_creation_tokens"`
-	CacheHitRate        float64 `json:"cache_hit_rate"`
-	WebSearchRequests   int64   `json:"web_search_requests"`
+	TenantID            uint64  `json:"tenant_id" extensions:"x-agent=dept_tenant_id"`
+	DepartmentName      string  `json:"department_name" extensions:"x-agent"`
+	IsRoot              bool    `json:"is_root" extensions:"x-agent"`
+	InputTokens         int64   `json:"input_tokens" extensions:"x-agent"`
+	OutputTokens        int64   `json:"output_tokens" extensions:"x-agent"`
+	CacheReadTokens     int64   `json:"cache_read_tokens" extensions:"x-agent"`
+	CacheCreationTokens int64   `json:"cache_creation_tokens" extensions:"x-agent"`
+	CacheHitRate        float64 `json:"cache_hit_rate" extensions:"x-agent"`
+	WebSearchRequests   int64   `json:"web_search_requests" extensions:"x-agent"`
 }
 
 // DepartmentUsageReport 是按部门分组的用量报表。
 type DepartmentUsageReport struct {
-	Period              string               `json:"period"`
-	Departments         []DepartmentUsageRow `json:"departments"`
-	InputTokens         int64                `json:"input_tokens"`
-	OutputTokens        int64                `json:"output_tokens"`
-	CacheReadTokens     int64                `json:"cache_read_tokens"`
-	CacheCreationTokens int64                `json:"cache_creation_tokens"`
-	CacheHitRate        float64              `json:"cache_hit_rate"`
-	WebSearches         int64                `json:"web_search_requests"`
-	UnmappedCount       int64                `json:"unmapped_tenants"`
+	Period              string               `json:"period" extensions:"x-agent"`
+	Departments         []DepartmentUsageRow `json:"departments" extensions:"x-agent"`
+	InputTokens         int64                `json:"input_tokens" extensions:"x-agent"`
+	OutputTokens        int64                `json:"output_tokens" extensions:"x-agent"`
+	CacheReadTokens     int64                `json:"cache_read_tokens" extensions:"x-agent"`
+	CacheCreationTokens int64                `json:"cache_creation_tokens" extensions:"x-agent"`
+	CacheHitRate        float64              `json:"cache_hit_rate" extensions:"x-agent"`
+	WebSearches         int64                `json:"web_search_requests" extensions:"x-agent"`
+	UnmappedCount       int64                `json:"unmapped_tenants" extensions:"x-agent"`
 }
 
 // UsageDepartmentService 把 llm_usage 按部门（子租户）分组汇总（任务19）。

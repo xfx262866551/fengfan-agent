@@ -10578,6 +10578,26 @@ export default {
         label: '看运营统计',
         prompt: '看一下本周的运营统计概况',
       },
+      myCollaboration: {
+        label: '看我的协同与批示',
+        prompt: '列出等我处理的事项和待回复的批示',
+      },
+      knowledgeQuality: {
+        label: '看零命中文档',
+        prompt: '列出最近没人搜到的文档，我看看该补什么',
+      },
+      myUsage: {
+        label: '看我的本月用量',
+        prompt: '我这个月用了多少 token',
+      },
+      organization: {
+        label: '看组织架构',
+        prompt: '列出公司现在的部门与人数',
+      },
+      auditLog: {
+        label: '查审计日志',
+        prompt: '看一下最近的审计事件',
+      },
     },
   },
   officeShell: {

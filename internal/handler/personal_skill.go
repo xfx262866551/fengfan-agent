@@ -91,7 +91,6 @@ func (h *PersonalSkillHandler) writeError(c *gin.Context, err error) {
 // @Tags         PersonalSkills
 // @Produce      json
 // @Success      200  {array}   handler.PersonalSkillResponse
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /personal-skills [get]
 func (h *PersonalSkillHandler) ListPersonalSkills(c *gin.Context) {
@@ -117,8 +116,7 @@ func (h *PersonalSkillHandler) ListPersonalSkills(c *gin.Context) {
 // @Produce      json
 // @Param        id   path      string  true  "个人技能 ID"
 // @Success      200  {object}  handler.PersonalSkillResponse
-// @Failure      404  {object}  errors.AppError
-// @Security     Bearer
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError
 // @Security     ApiKeyAuth
 // @Router       /personal-skills/{id} [get]
 func (h *PersonalSkillHandler) GetPersonalSkill(c *gin.Context) {
@@ -139,9 +137,8 @@ func (h *PersonalSkillHandler) GetPersonalSkill(c *gin.Context) {
 // @Produce      json
 // @Param        request  body      handler.PersonalSkillRequest  true  "技能内容"
 // @Success      201      {object}  handler.PersonalSkillResponse
-// @Failure      400      {object}  errors.AppError
-// @Failure      409      {object}  errors.AppError
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError
+// @Failure      409      {object}  github_com_Tencent_WeKnora_internal_errors.AppError
 // @Security     ApiKeyAuth
 // @Router       /personal-skills [post]
 func (h *PersonalSkillHandler) CreatePersonalSkill(c *gin.Context) {
@@ -171,10 +168,9 @@ func (h *PersonalSkillHandler) CreatePersonalSkill(c *gin.Context) {
 // @Param        id       path      string                        true  "个人技能 ID"
 // @Param        request  body      handler.PersonalSkillRequest  true  "技能内容"
 // @Success      200      {object}  handler.PersonalSkillResponse
-// @Failure      400      {object}  errors.AppError
-// @Failure      404      {object}  errors.AppError
-// @Failure      409      {object}  errors.AppError
-// @Security     Bearer
+// @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError
+// @Failure      404      {object}  github_com_Tencent_WeKnora_internal_errors.AppError
+// @Failure      409      {object}  github_com_Tencent_WeKnora_internal_errors.AppError
 // @Security     ApiKeyAuth
 // @Router       /personal-skills/{id} [put]
 func (h *PersonalSkillHandler) UpdatePersonalSkill(c *gin.Context) {
@@ -205,8 +201,7 @@ func (h *PersonalSkillHandler) UpdatePersonalSkill(c *gin.Context) {
 // @Param        id       path      string                     true  "个人技能 ID"
 // @Param        request  body      object                     true  "{\"enabled\": true}"
 // @Success      200      {object}  handler.PersonalSkillResponse
-// @Failure      404      {object}  errors.AppError
-// @Security     Bearer
+// @Failure      404      {object}  github_com_Tencent_WeKnora_internal_errors.AppError
 // @Security     ApiKeyAuth
 // @Router       /personal-skills/{id} [patch]
 func (h *PersonalSkillHandler) PatchPersonalSkill(c *gin.Context) {
@@ -237,8 +232,7 @@ func (h *PersonalSkillHandler) PatchPersonalSkill(c *gin.Context) {
 // @Produce      json
 // @Param        id   path      string  true  "个人技能 ID"
 // @Success      200  {object}  map[string]bool
-// @Failure      404  {object}  errors.AppError
-// @Security     Bearer
+// @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError
 // @Security     ApiKeyAuth
 // @Router       /personal-skills/{id} [delete]
 func (h *PersonalSkillHandler) DeletePersonalSkill(c *gin.Context) {
@@ -258,7 +252,6 @@ func (h *PersonalSkillHandler) DeletePersonalSkill(c *gin.Context) {
 // @Produce      json
 // @Param        request  body      object  true  "{\"markdown\": \"...\"}"
 // @Success      200  {object}  handler.PersonalSkillRequest
-// @Security     Bearer
 // @Security     ApiKeyAuth
 // @Router       /personal-skills/import [post]
 func (h *PersonalSkillHandler) ImportPersonalSkillMarkdown(c *gin.Context) {

@@ -47,13 +47,12 @@ type knowledgeDownloadEntry struct {
 // @Param id path string true "知识库ID"
 // @Param request body BatchDownloadKnowledgeRequest true "文档ID列表"
 // @Success 200 {file} file "ZIP 压缩包"
-// @Failure 400 {object} errors.AppError
-// @Failure 401 {object} errors.AppError
-// @Failure 403 {object} errors.AppError
-// @Failure 404 {object} errors.AppError
-// @Failure 429 {object} errors.AppError
-// @Failure 500 {object} errors.AppError
-// @Security Bearer
+// @Failure 400 {object} github_com_Tencent_WeKnora_internal_errors.AppError
+// @Failure 401 {object} github_com_Tencent_WeKnora_internal_errors.AppError
+// @Failure 403 {object} github_com_Tencent_WeKnora_internal_errors.AppError
+// @Failure 404 {object} github_com_Tencent_WeKnora_internal_errors.AppError
+// @Failure 429 {object} github_com_Tencent_WeKnora_internal_errors.AppError
+// @Failure 500 {object} github_com_Tencent_WeKnora_internal_errors.AppError
 // @Security ApiKeyAuth
 // @Router /knowledge-bases/{id}/knowledge/batch-download [post]
 func (h *KnowledgeHandler) BatchDownloadKnowledge(c *gin.Context) {

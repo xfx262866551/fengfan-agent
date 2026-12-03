@@ -74,11 +74,14 @@ func (h *KnowledgeQualityHandler) TriggerExpiryScan(c *gin.Context) {
 // @Description  统计窗口内被问答引用次数 <= max_hits 的文档；零命中排最前。只读，不删文档
 // @Tags         运营统计
 // @Produce      json
-// @Param        id        path  string true  "空间ID"
-// @Param        days      query int    false "统计窗口天数（默认 30，上限 365）"
-// @Param        max_hits  query int    false "命中次数上限（默认 0 = 只看零命中）"
-// @Param        limit     query int    false "返回上限（默认 200，上限 1000）"
-// @Success      200 {object} map[string]any
+// @Param        id        path  string true  "空间ID" extensions(x-agent=workspace_id)
+// @Param        days      query int    false "统计窗口天数（默认 30，上限 365）" extensions(x-agent,x-agent-maximum=365)
+// @Param        max_hits  query int    false "命中次数上限（默认 0 = 只看零命中）" extensions(x-agent,x-agent-maximum=1000)
+// @Param        limit     query int    false "返回上限（默认 200，上限 1000）" extensions(x-agent,x-agent-maximum=1000)
+// @Success      200 {object} handler.DataResponse{data=service.ZeroHitDocList}
+// @Security     Bearer
+// @x-agent      {"id":"quality.zero_hit_docs","role":"admin","risk":"read","max_items":200}
+// @x-agent-hint "Documents nobody retrieved in the window, zero-hit first, with hit counts. Company admins only. Reads metadata, never file contents."
 // @Router       /tenants/{id}/analytics/zero-hit-docs [get]
 func (h *KnowledgeQualityHandler) ZeroHitDocs(c *gin.Context) {
 	days := 30
