@@ -608,6 +608,9 @@ def main() -> int:
             "src/stores/uiClassicSidebar.test.ts",
             "src/components/office3d/officeSceneFrameGate.test.ts",
             "src/components/Input-field.mentionTenantGuard.test.ts",
+            # 任务193/A104 二轮返工：左栏隐藏后全站可回办公室、批示深链、
+            # 公司管理员文档工作流 scope=all、3D 初态暂停竞态。
+            "src/views/platform/officeR2Panel.test.ts",
         ]
         for glob_pat in ["AgentStreamDisplay.*.test.*"]:
             for m in sorted((fe_dir / "src" / "views" / "chat" / "components").glob(glob_pat)):

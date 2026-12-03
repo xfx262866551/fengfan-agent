@@ -51,7 +51,12 @@ func directiveRoleEngine(t *testing.T, role types.TenantRole) *gin.Engine {
 	return engine
 }
 
-// directiveGuardAllows 返回守卫是否放行（未被 403 拒绝即算放行）。
+// directiveGuardAllows 返回**守卫是否明确放行**。
+//
+// 上一轮只判「不是 403 就算放行」，于是路由漏挂（404）或认证失败（401）也会
+// 被当成通过 —— 那种情况下"viewer 能过"的结论是假的。现在要求：
+//   - 403 / 401 / 404 一律视为**不放行**（前两者是守卫拒绝，后者说明路由根本没挂上）；
+//   - 其余状态（含处理器内部因空依赖产生的 5xx/panic 前无状态码）才算放行。
 func directiveGuardAllows(t *testing.T, engine *gin.Engine, method, path string) bool {
 	t.Helper()
 	req := httptest.NewRequest(method, path, nil)
@@ -60,7 +65,34 @@ func directiveGuardAllows(t *testing.T, engine *gin.Engine, method, path string)
 		defer func() { _ = recover() }()
 		engine.ServeHTTP(rec, req)
 	}()
-	return rec.Code != http.StatusForbidden
+	switch rec.Code {
+	case http.StatusForbidden, http.StatusUnauthorized, http.StatusNotFound:
+		return false
+	}
+	return true
+}
+
+// TestDirectiveGuardEngineRoutesExist 先证明探测路径真的挂上了。
+//
+// 没有这一步，上面三条断言在路由被改名/挪走后仍可能"全绿"（404 被误当成
+// 放行或拒绝）。这里用 admin 身份打一遍，要求**不是 404**。
+func TestDirectiveGuardEngineRoutesExist(t *testing.T) {
+	engine := directiveRoleEngine(t, types.TenantRoleOwner)
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodPost, "/api/v1/tenants/1/directives/d1/read"},
+		{http.MethodPost, "/api/v1/tenants/1/directives/d1/reply"},
+		{http.MethodPost, "/api/v1/tenants/1/directives"},
+		{http.MethodPost, "/api/v1/tenants/1/directives/d1/complete"},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		rec := httptest.NewRecorder()
+		func() {
+			defer func() { _ = recover() }()
+			engine.ServeHTTP(rec, req)
+		}()
+		assert.NotEqual(t, http.StatusNotFound, rec.Code,
+			"%s %s 路由未挂上（404）", tc.method, tc.path)
+	}
 }
 
 // TestDirectiveRecipientActionsStayViewer：viewer 必须能过 read/reply 守卫。

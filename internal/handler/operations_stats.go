@@ -143,7 +143,7 @@ func (h *OperationsStatsHandler) GetStats(c *gin.Context) {
 // @Produce      json
 // @Param        id    path  string true  "空间ID（企业主租户）" extensions(x-agent=dept_tenant_id)
 // @Param        days  query int    false "统计天数（1-365，默认 30）" extensions(x-agent,x-agent-maximum=365)
-// @Success      200 {object} service.DepartmentUsageReport
+// @Success      200 {object} handler.DepartmentStatsResponse
 // @Security     Bearer
 // @x-agent      {"id":"ops.department_stats","role":"admin","risk":"read","max_items":100}
 // @x-agent-hint "Usage rolled up per department: tokens, searches and unanswered counts. Company admins see every department; a department admin sees their own."

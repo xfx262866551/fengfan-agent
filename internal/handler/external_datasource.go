@@ -250,7 +250,7 @@ func (h *ExternalDataSourceHandler) Disable(c *gin.Context) {
 // @Produce json
 // @Param id path string true "空间 ID" extensions(x-agent=workspace_id)
 // @Param ds_id path string true "数据源 ID" extensions(x-agent=ds_id)
-// @Success 200 {object} handler.SuccessResponse
+// @Success 200 {object} handler.ExternalDSScanResponse
 // @Security Bearer
 // @x-agent {"id":"external_ds.scan","role":"admin","risk":"probe"}
 // @x-agent-hint "Probes the database schema and keeps existing whitelist choices. Hits the external database; do not loop."
@@ -275,7 +275,7 @@ func (h *ExternalDataSourceHandler) ScanSchema(c *gin.Context) {
 // @Produce json
 // @Param id path string true "空间 ID" extensions(x-agent=workspace_id)
 // @Param ds_id path string true "数据源 ID" extensions(x-agent=ds_id)
-// @Success 200 {object} handler.SuccessResponse
+// @Success 200 {object} handler.DataResponse{data=[]types.ExternalDBTable}
 // @Security Bearer
 // @x-agent {"id":"external_ds.list_tables","role":"admin","risk":"read","max_items":200}
 // @x-agent-hint "Tables of an external database with their enabled flag. Company admins only."

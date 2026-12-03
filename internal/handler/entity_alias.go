@@ -134,7 +134,7 @@ func entityAliasScopeParams(c *gin.Context) (scopeType string, scopeTenant uint6
 // @Param        scope_type       query  string  true   "company / department / kb" extensions(x-agent)
 // @Param        scope_tenant_id  query  int     false  "租户级作用域的目标租户" extensions(x-agent)
 // @Param        kb_id            query  string  false  "库级作用域的目标库" extensions(x-agent)
-// @Success      200  {array}  handler.entityAliasResponse
+// @Success      200  {object}  handler.DataResponse{data=[]handler.entityAliasResponse}
 // @Security     Bearer
 // @x-agent      {"id":"entity_alias.list","risk":"read","max_items":200}
 // @x-agent-hint "The entity-alias glossary: which spoken names map to one canonical entity. Scoped by company, department or knowledge base."
@@ -164,7 +164,7 @@ func (h *EntityAliasHandler) ListEntityAliases(c *gin.Context) {
 // @Accept       json
 // @Produce      json
 // @Param        request body entityAliasRequest true "别名词条"
-// @Success      201  {object}  handler.entityAliasResponse
+// @Success      201  {object}  handler.DataResponse{data=handler.entityAliasResponse}
 // @Security     Bearer
 // @x-agent      {"id":"entity_alias.create","role":"viewer","risk":"write","label_param":"alias_name","always_confirm":true}
 // @x-agent-hint "Adds one alias to the glossary. Write permission follows the scope: company bases need a company admin, department bases their admin, personal bases their owner."

@@ -256,13 +256,13 @@ func (AgentShare) TableName() string {
 
 // SharedAgentInfo represents a shared agent with additional sharing info
 type SharedAgentInfo struct {
-	Agent            *CustomAgent  `json:"agent"`
-	ShareID          string        `json:"share_id"`
-	OrganizationID   string        `json:"organization_id"`
-	OrgName          string        `json:"org_name"`
-	Permission       OrgMemberRole `json:"permission"`
-	SourceTenantID   uint64        `json:"source_tenant_id"`
-	SharedAt         time.Time     `json:"shared_at"`
+	Agent            *CustomAgent  `json:"agent" extensions:"x-agent"`
+	ShareID          string        `json:"share_id" extensions:"x-agent"`
+	OrganizationID   string        `json:"organization_id" extensions:"x-agent"`
+	OrgName          string        `json:"org_name" extensions:"x-agent"`
+	Permission       OrgMemberRole `json:"permission" extensions:"x-agent"`
+	SourceTenantID   uint64        `json:"source_tenant_id" extensions:"x-agent"`
+	SharedAt         time.Time     `json:"shared_at" extensions:"x-agent"`
 	SharedByUserID   string        `json:"shared_by_user_id,omitempty"`
 	SharedByUsername string        `json:"shared_by_username,omitempty"`
 	// WebSearchReady is resolved against the source workspace without exposing
@@ -270,7 +270,7 @@ type SharedAgentInfo struct {
 	// provider ID with their own workspace resources.
 	WebSearchReady bool `json:"web_search_ready"`
 	// DisabledByMe: current tenant has hidden this shared agent from their conversation dropdown (per-user preference)
-	DisabledByMe bool `json:"disabled_by_me"`
+	DisabledByMe bool `json:"disabled_by_me" extensions:"x-agent"`
 }
 
 // SourceFromAgentInfo indicates the KB is visible in the space via a shared agent (read-only, no KB share record).
@@ -388,8 +388,10 @@ type InviteMemberRequest struct {
 
 // ShareKnowledgeBaseRequest represents a request to share a knowledge base
 type ShareKnowledgeBaseRequest struct {
-	OrganizationID string        `json:"organization_id" binding:"required"`
-	Permission     OrgMemberRole `json:"permission" binding:"required"`
+	// OrganizationID 目标部门/组织 ID。
+	OrganizationID string `json:"organization_id" binding:"required" extensions:"x-agent,x-agent-required"`
+	// Permission 被分享方在该组织内的最低角色（viewer/editor/admin）。
+	Permission OrgMemberRole `json:"permission" binding:"required" extensions:"x-agent,x-agent-required"`
 }
 
 // UpdateSharePermissionRequest represents a request to update share permission
@@ -484,18 +486,19 @@ type KnowledgeBaseShareResponse struct {
 
 // AgentShareResponse represents an agent share record in API responses
 type AgentShareResponse struct {
-	ID               string    `json:"id"`
-	AgentID          string    `json:"agent_id"`
-	AgentName        string    `json:"agent_name"`
-	OrganizationID   string    `json:"organization_id"`
-	OrganizationName string    `json:"organization_name"`
+	// ID 即 share_id：agent.unshare 需要它。
+	ID               string    `json:"id" extensions:"x-agent=share_id"`
+	AgentID          string    `json:"agent_id" extensions:"x-agent"`
+	AgentName        string    `json:"agent_name" extensions:"x-agent"`
+	OrganizationID   string    `json:"organization_id" extensions:"x-agent"`
+	OrganizationName string    `json:"organization_name" extensions:"x-agent"`
 	SharedByUserID   string    `json:"shared_by_user_id"`
 	SharedByUsername string    `json:"shared_by_username"`
 	SourceTenantID   uint64    `json:"source_tenant_id"`
-	Permission       string    `json:"permission"`
+	Permission       string    `json:"permission" extensions:"x-agent"`
 	MyRoleInOrg      string    `json:"my_role_in_org,omitempty"`
 	MyPermission     string    `json:"my_permission,omitempty"`
-	CreatedAt        time.Time `json:"created_at"`
+	CreatedAt        time.Time `json:"created_at" extensions:"x-agent"`
 	// Agent scope summary for list display (from agent config when available)
 	ScopeKB        string `json:"scope_kb,omitempty"`       // "all" | "selected" | "none"
 	ScopeKBCount   int    `json:"scope_kb_count,omitempty"` // when selected

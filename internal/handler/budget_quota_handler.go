@@ -113,7 +113,7 @@ func (h *BudgetQuotaHandler) ListDowngradePools(c *gin.Context) {
 // @Param        request body service.BudgetQuotaCreateInput true "配额"
 // @Success      201 {object} handler.DataResponse{data=handler.BudgetQuotaRowEnvelope}
 // @Security     Bearer
-// @x-agent      {"id":"budget.quota_create","role":"admin","risk":"write","target":"budget.my_status","label":"month_key","always_confirm":true}
+// @x-agent      {"id":"budget.quota_create","role":"admin","risk":"write","label_param":"scope_type","always_confirm":true}
 // @x-agent-hint "Creates a monthly token budget. Budget changes gate who can use the assistant, so this always asks first."
 // @Router       /tenants/{id}/budget-quotas [post]
 func (h *BudgetQuotaHandler) Create(c *gin.Context) {
@@ -140,7 +140,7 @@ func (h *BudgetQuotaHandler) Create(c *gin.Context) {
 // @Param        request body service.BudgetQuotaUpdateInput true "要改的字段"
 // @Success      200 {object} handler.DataResponse{data=handler.BudgetQuotaRowEnvelope}
 // @Security     Bearer
-// @x-agent      {"id":"budget.quota_update","role":"admin","risk":"destructive","target":"budget.my_status","label":"month_key"}
+// @x-agent      {"id":"budget.quota_update","role":"admin","risk":"destructive","label_param":"quota_id"}
 // @x-agent-hint "Changes a monthly token budget. Downgrading an existing quota cuts off people mid-month, so it is destructive and always asks first."
 // @Router       /tenants/{id}/budget-quotas/{quota_id} [put]
 func (h *BudgetQuotaHandler) Update(c *gin.Context) {
@@ -170,7 +170,7 @@ func (h *BudgetQuotaHandler) Update(c *gin.Context) {
 // @Param        quota_id path string true "配额ID" extensions(x-agent=quota_id)
 // @Success      200 {object} handler.SuccessResponse
 // @Security     Bearer
-// @x-agent      {"id":"budget.quota_delete","role":"admin","risk":"destructive","target":"budget.my_status","label":"month_key"}
+// @x-agent      {"id":"budget.quota_delete","role":"admin","risk":"destructive","label_param":"quota_id"}
 // @x-agent-hint "Soft-deletes a monthly token budget, restoring the inherited limit. Always asks first."
 // @Router       /tenants/{id}/budget-quotas/{quota_id} [delete]
 func (h *BudgetQuotaHandler) Delete(c *gin.Context) {

@@ -28,10 +28,12 @@ test('@ 业务候选的三重守卫：有效租户 + 非 unassigned', () => {
 
   // 两个业务接口都必须在守卫分支里，而不是无条件调用。
   const autoCall = inputField.indexOf('listAutomations()')
-  const docCall = inputField.indexOf('listDocumentWorkflows(mentionTenantId)')
-  assert.ok(autoCall > 0 && docCall > 0, '两个业务列表都要被调用')
+  // 任务193 二轮返工 P1-3：改用 ForScope（公司管理员传 0 → ?scope=all）。
+  const docCall = inputField.indexOf('listDocumentWorkflowsForScope(mentionAuth.isCompanyAdmin ? 0 : mentionTenantId)')
+  assert.ok(autoCall > 0, '自动化列表要被调用')
+  assert.ok(docCall > 0, '文档工作流列表要按 scope 调用')
   assert.ok(autoCall > guardIndex, 'listAutomations 必须在守卫之后')
-  assert.ok(docCall > guardIndex, 'listDocumentWorkflows 必须在守卫之后')
+  assert.ok(docCall > guardIndex, 'listDocumentWorkflowsForScope 必须在守卫之后')
   assert.match(inputField, /if \(!append && canLoadBusinessMentions\)/)
 
   // 不得回退成"用 0 拼 URL 硬打"。

@@ -58,7 +58,7 @@ import { canSeeAISeat, canSeeColleague, selectAllowedMentions } from '@/utils/as
 import { useOfficeCollaborationStore } from '@/stores/officeCollaboration';
 // 任务193/A104（P2②）：@ 业务实体候选的既有只读数据源。
 import { listAutomations } from '@/api/automation';
-import { listDocumentWorkflows } from '@/api/document-workflow';
+import { listDocumentWorkflowsForScope } from '@/api/document-workflow';
 import { toolboxLocation } from '@/config/toolbox';
 import { supportedLevels, levelLabelKey, levelFromLegacy, clampLevel, modelCannotDisableThinking, type ReasoningLevel } from '@/utils/reasoningEffort';
 import { customAgentStreamMode } from '@/utils/agent-mode';
@@ -1822,7 +1822,9 @@ const loadMentionItems = async (q: string, resetIndex = true, append = false) =>
     try {
       const [autoRes, docRes] = await Promise.all([
         listAutomations().catch(() => null),
-        listDocumentWorkflows(mentionTenantId).catch(() => null),
+        // 任务193 R2-P1-3：公司管理员的 @ 候选要覆盖下属部门待审公文
+        // （`0` → `?scope=all`）；其余角色仍限自己所在空间。
+        listDocumentWorkflowsForScope(mentionAuth.isCompanyAdmin ? 0 : mentionTenantId).catch(() => null),
       ])
       if (isStale()) return
       const autos = Array.isArray((autoRes as any)?.data) ? (autoRes as any).data : []

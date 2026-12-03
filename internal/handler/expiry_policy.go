@@ -35,6 +35,16 @@ type expiryPolicyResponse struct {
 	Policy string `json:"expiry_retrieval_policy" extensions:"x-agent"` // remind_only / demote / exclude
 }
 
+// setExpiryPolicyRequest 是 PUT /knowledge-bases/:id/expiry-policy 的请求体。
+//
+// 抽成具名类型是为了让 swag 生成可被操作目录读到的 body schema——用匿名
+// struct 时 swag 不会生成 definition，目录就看不到任何 body 字段，
+// op.Build 只能发空 body，handler 必然 400。
+type setExpiryPolicyRequest struct {
+	// Policy 三档：remind_only（默认，仅提醒）/ demote（降权）/ exclude（过滤）。
+	Policy string `json:"expiry_retrieval_policy" binding:"required" enums:"remind_only,demote,exclude" extensions:"x-agent,x-agent-required"`
+}
+
 func (h *ExpiryPolicyHandler) writeError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, service.ErrExpiryPolicyForbidden):
@@ -56,7 +66,7 @@ func (h *ExpiryPolicyHandler) writeError(c *gin.Context, err error) {
 // @Tags         KnowledgeBase
 // @Produce      json
 // @Param        id   path  string  true  "知识库ID" extensions(x-agent=knowledge_base_id)
-// @Success      200  {object}  handler.expiryPolicyResponse
+// @Success      200  {object}  handler.DataResponse{data=handler.expiryPolicyResponse}
 // @Security     Bearer
 // @x-agent      {"id":"knowledge_base.get_expiry_policy","role":"contributor","risk":"read"}
 // @x-agent-hint "The base’s expiry policy for stale documents: remind_only, demote or exclude. None of them deletes content."
@@ -79,16 +89,15 @@ func (h *ExpiryPolicyHandler) GetExpiryPolicy(c *gin.Context) {
 // @Tags         KnowledgeBase
 // @Accept       json
 // @Produce      json
-// @Param        id   path  string  true  "知识库ID" extensions(x-agent=knowledge_base_id)
-// @Success      200  {object}  handler.expiryPolicyResponse
+// @Param        id       path  string                    true  "知识库ID" extensions(x-agent=knowledge_base_id)
+// @Param        request  body  setExpiryPolicyRequest    true  "目标策略"
+// @Success      200  {object}  handler.DataResponse{data=handler.expiryPolicyResponse}
 // @Security     Bearer
 // @x-agent      {"id":"knowledge_base.set_expiry_policy","risk":"write","target":"knowledge_base.get_expiry_policy","label":"expiry_retrieval_policy"}
 // @x-agent-hint "Changes how expired documents are treated in retrieval: remind_only, demote or exclude. Never deletes the documents themselves."
 // @Router       /knowledge-bases/{id}/expiry-policy [put]
 func (h *ExpiryPolicyHandler) SetExpiryPolicy(c *gin.Context) {
-	var req struct {
-		Policy string `json:"expiry_retrieval_policy" binding:"required"`
-	}
+	var req setExpiryPolicyRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.Error(apperrors.NewBadRequestError("invalid request body"))
 		return

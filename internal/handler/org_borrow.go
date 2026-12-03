@@ -27,8 +27,9 @@ type createBorrowRequestRequest struct {
 	KBIDs []string `json:"kb_ids" binding:"required" extensions:"x-agent,x-agent-required,x-agent-maximum=20"`
 	// Days 借调天数（不传按默认）。
 	Days *int `json:"days" extensions:"x-agent,x-agent-maximum=365"`
-	// Reason 申请理由（必填，用作审批卡片的标签）。
-	Reason string `json:"reason" binding:"required" extensions:"x-agent,x-agent-required"`
+	// Reason 申请理由（**API 可选**，既有契约如此；但模型侧必填，因为它
+	// 同时是审批卡片上的标签——没有理由，审批人无法判断该不该批）。
+	Reason string `json:"reason" extensions:"x-agent,x-agent-required"`
 }
 
 type reviewBorrowRequestRequest struct {
@@ -60,8 +61,7 @@ type sharePersonalKBRequest struct {
 // @Param        body  body  createBorrowRequestRequest  true  "库列表与天数"
 // @Success      200  {object}  map[string]interface{}
 // @Security     Bearer
-// @Success      200  {object}  handler.BorrowRequestsResponse
-// @Security     Bearer
+// @Success      200  {object}  handler.BorrowRequestsTopResponse
 // @x-agent      {"id":"borrow.request","role":"viewer","risk":"write","label_param":"reason","always_confirm":true}
 // @x-agent-hint "Asks to borrow a department knowledge base. Any member may apply; a department admin reviews it."
 // @Router       /tenants/kb-borrow-requests [post]
@@ -87,8 +87,7 @@ func (h *OrgBorrowHandler) CreateBorrowRequest(c *gin.Context) {
 // @Produce      json
 // @Success      200  {object}  map[string]interface{}
 // @Security     Bearer
-// @Success      200  {object}  handler.BorrowRequestsResponse
-// @Security     Bearer
+// @Success      200  {object}  handler.BorrowRequestsTopResponse
 // @x-agent      {"id":"borrow.list_pending","risk":"read","max_items":100}
 // @x-agent-hint "Borrow requests waiting for the caller\u2019s review. Scoped to the bases the caller administers."
 // @Router       /tenants/kb-borrow-requests/pending [get]
@@ -110,8 +109,7 @@ func (h *OrgBorrowHandler) ListPendingBorrowRequests(c *gin.Context) {
 // @Produce      json
 // @Success      200  {object}  map[string]interface{}
 // @Security     Bearer
-// @Success      200  {object}  handler.BorrowRequestsResponse
-// @Security     Bearer
+// @Success      200  {object}  handler.BorrowRequestsTopResponse
 // @x-agent      {"id":"borrow.list_mine","risk":"read","max_items":100}
 // @x-agent-hint "The caller\u2019s own borrow requests and their review state."
 // @Router       /tenants/kb-borrow-requests/mine [get]
@@ -135,7 +133,7 @@ func (h *OrgBorrowHandler) ListMyBorrowRequests(c *gin.Context) {
 // @Produce      json
 // @Param        id    path  string                       true  "申请 ID" extensions(x-agent=id)
 // @Param        body  body  reviewBorrowRequestRequest   true  "审批动作与去向"
-// @Success      200  {object}  handler.SuccessResponse
+// @Success      200  {object}  handler.BorrowRequestTopResponse
 // @Security     Bearer
 // @x-agent      {"id":"borrow.review","role":"viewer","risk":"destructive","label_param":"id"}
 // @x-agent-hint "Approves or rejects a borrow request. Grants read access to a base, so it always asks first."
@@ -168,8 +166,7 @@ func (h *OrgBorrowHandler) ReviewBorrowRequest(c *gin.Context) {
 // @Produce      json
 // @Success      200  {object}  map[string]interface{}
 // @Security     Bearer
-// @Success      200  {object}  handler.BorrowRequestsResponse
-// @Security     Bearer
+// @Success      200  {object}  handler.KBGrantsTopResponse
 // @x-agent      {"id":"borrow.list_grants_mine","risk":"read","max_items":100}
 // @x-agent-hint "Bases currently granted to the caller (borrowed, shared or assigned), with expiry."
 // @Router       /tenants/kb-grants/mine [get]
@@ -192,8 +189,7 @@ func (h *OrgBorrowHandler) ListMyGrants(c *gin.Context) {
 // @Produce      json
 // @Success      200  {object}  map[string]interface{}
 // @Security     Bearer
-// @Success      200  {object}  handler.BorrowRequestsResponse
-// @Security     Bearer
+// @Success      200  {object}  handler.KBGrantsTopResponse
 // @x-agent      {"id":"borrow.list_granted_by_me","risk":"read","max_items":100}
 // @x-agent-hint "Bases the caller has granted to others."
 // @Router       /tenants/kb-grants/granted-by-me [get]
@@ -217,7 +213,7 @@ func (h *OrgBorrowHandler) ListGrantedByMe(c *gin.Context) {
 // @Produce      json
 // @Param        id    path  string                true  "授权 ID" extensions(x-agent=grant_id)
 // @Param        body  body  assignGrantRequest    true  "成员列表"
-// @Success      200  {object}  handler.SuccessResponse
+// @Success      200  {object}  handler.KBGrantsTopResponse
 // @Security     Bearer
 // @x-agent      {"id":"borrow.assign_grant","role":"viewer","risk":"destructive","label_param":"grant_id"}
 // @x-agent-hint "Assigns a department grant to a member. Changes who can read a base, so it always asks first."
@@ -250,8 +246,7 @@ func (h *OrgBorrowHandler) AssignDepartmentGrant(c *gin.Context) {
 // @Success      200  {object}  map[string]interface{}
 // @Security     Bearer
 // @Param        id  path  string  true  "授权 ID" extensions(x-agent=grant_id)
-// @Success      200  {object}  handler.SuccessResponse
-// @Security     Bearer
+// @Success      200  {object}  handler.OKResponse
 // @x-agent      {"id":"borrow.revoke_grant","role":"viewer","risk":"destructive","label_param":"grant_id"}
 // @x-agent-hint "Revokes a grant. The other party loses read access immediately; always asks first."
 // @Router       /tenants/kb-grants/{id} [delete]

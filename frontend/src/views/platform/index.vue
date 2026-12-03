@@ -21,9 +21,13 @@
         <UploadTasksPanel />
         <!-- 带遮罩层的新手引导：首次进入自动开启，可从用户菜单顶部昵称旁帮助按钮重新打开 -->
         <NewUserGuide />
-        <!-- 任务193/A104（D4）：重型管理页打开时，办公室缩为右下角悬浮迷你窗，
-             一键返回。这里只渲染入口；办公室页自身在离开时已暂停 3D 渲染。 -->
-        <OfficeMiniPiP v-if="isHeavyManagementRoute" />
+        <!-- 任务193/A104（D4 / R2-P1-1）：非办公室的 platform 页都要有回办公室的入口。
+             两个条件任一成立即挂载：
+               1. 该页是重型管理页（`meta.heavyManagement`）；
+               2. 左栏被隐藏（`classicSidebarVisible === false`）——此时页面没有其它
+                  导航，不挂迷你窗用户就被困住了。
+             办公室页本身不挂（已经在办公室里）。 -->
+        <OfficeMiniPiP v-if="showOfficeMiniPiP" />
     </div>
 </template>
 <script setup lang="ts">
@@ -63,6 +67,18 @@ const isRouterAlive = ref(true)
  * 一串 path，避免新增页面时漏改。这些页全屏打开时办公室挂迷你窗。
  */
 const isHeavyManagementRoute = computed(() => route.meta?.heavyManagement === true)
+
+/**
+ * 是否渲染「返回数字办公室」的悬浮迷你窗（任务193 R2-P1-1）。
+ *
+ * 左栏默认隐藏后，如果只在 `heavyManagement` 页挂迷你窗，用户在
+ * `my-collaboration` / `document-workflows` / `audit` / 主聊天页等页面就
+ * **没有任何回办公室的入口**（页面被困）。所以左栏隐藏时全量挂载。
+ */
+const showOfficeMiniPiP = computed(() => {
+  if (route.name === 'officeCollaboration') return false
+  return isHeavyManagementRoute.value || !uiStore.classicSidebarVisible
+})
 const reloadApp = () => {
     isRouterAlive.value = false
     nextTick(() => {

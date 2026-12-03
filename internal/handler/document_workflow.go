@@ -245,7 +245,7 @@ func (h *DocumentWorkflowHandler) Publish(c *gin.Context) {
 // @Tags 企业平台-文档工作流
 // @Param id path string true "部门租户ID" extensions(x-agent=dept_tenant_id)
 // @Param wf_id path string true "文档ID" extensions(x-agent=document_id)
-// @Success 200 {object} handler.DataResponse{data=types.DocumentWorkflowDetail}
+// @Success 200 {object} handler.DataResponse{data=types.DocumentWorkflowVersion}
 // @Security Bearer
 // @x-agent {"id":"document_workflow.export","risk":"read"}
 // @x-agent-hint "Returns the approved document text. A document that was never approved answers 409."

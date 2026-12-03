@@ -80,7 +80,7 @@ var requiredEnterpriseOperations = map[string]operations.Risk{
 
 	// 6) 通知、记忆、反馈
 	"notification.list":      operations.RiskRead,
-	"notification.mark_read": operations.RiskProbe,
+	"notification.mark_read": operations.RiskWrite,
 	"memory.list":            operations.RiskRead,
 
 	// 7) 预算配额变更（管理员，强制确认）

@@ -62,6 +62,51 @@ definitions:
     - CapWiki
     - CapGraph
     - CapFAQ
+  github_com_Tencent_WeKnora_internal_application_service.AutomationGrant:
+    properties:
+      created_at:
+        type: string
+      expires_at:
+        type: string
+      grant_key:
+        description: GrantKey is what the grant allows; see approval.PendingRequest.Grant.
+        type: string
+        x-agent: true
+      id:
+        description: |-
+          任务192/A103 返工：x-agent 投影授权的标识与标签——用户批准时看到的就是这些。
+          不含任何工具参数值或凭证。
+        type: string
+        x-agent: grant_id
+      label:
+        type: string
+        x-agent: true
+      lapse:
+        description: Lapse 说明这条长期授权为何失效（空 = 仍有效）。
+        type: string
+        x-agent: true
+      last_used_at:
+        type: string
+      prompt_id:
+        type: string
+        x-agent: true
+      revoked_at:
+        type: string
+      risk:
+        description: |-
+          Risk is the highest risk the grant was approved for; a call that has
+          since become riskier is not covered.
+        type: string
+        x-agent: true
+      scope:
+        type: string
+      scope_id:
+        type: string
+      tenant_id:
+        type: integer
+      updated_at:
+        type: string
+    type: object
   github_com_Tencent_WeKnora_internal_application_service.AutomationGrantCandidate:
     properties:
       asked_at:
@@ -1842,6 +1887,59 @@ definitions:
         type: integer
       updated_at:
         type: string
+    type: object
+  github_com_Tencent_WeKnora_internal_types.AgentShareResponse:
+    properties:
+      agent_avatar:
+        description: Agent avatar (emoji or icon name) for list display
+        type: string
+      agent_id:
+        type: string
+        x-agent: true
+      agent_name:
+        type: string
+        x-agent: true
+      created_at:
+        type: string
+        x-agent: true
+      id:
+        description: ID 即 share_id：agent.unshare 需要它。
+        type: string
+        x-agent: share_id
+      my_permission:
+        type: string
+      my_role_in_org:
+        type: string
+      organization_id:
+        type: string
+        x-agent: true
+      organization_name:
+        type: string
+        x-agent: true
+      permission:
+        type: string
+        x-agent: true
+      scope_kb:
+        description: Agent scope summary for list display (from agent config when
+          available)
+        type: string
+      scope_kb_count:
+        description: when selected
+        type: integer
+      scope_mcp:
+        description: '"all" | "selected" | "none"'
+        type: string
+      scope_mcp_count:
+        description: when selected
+        type: integer
+      scope_web_search:
+        type: boolean
+      shared_by_user_id:
+        type: string
+      shared_by_username:
+        type: string
+      source_tenant_id:
+        type: integer
     type: object
   github_com_Tencent_WeKnora_internal_types.AgentStep:
     properties:
@@ -4089,6 +4187,7 @@ definitions:
       status:
         description: Status pending / approved / rejected。
         type: string
+        x-agent: true
       user_id:
         description: UserID 申请人。
         type: string
@@ -4498,6 +4597,37 @@ definitions:
     - ExternalDBMySQL
     - ExternalDBPostgres
     - ExternalDBSQLServer
+  github_com_Tencent_WeKnora_internal_types.ExternalDBTable:
+    properties:
+      created_at:
+        type: string
+      data_source_id:
+        type: string
+      enabled:
+        description: Enabled=false 表示"不允许问"。管理员在白名单页勾选后置 true。
+        type: boolean
+        x-agent: true
+      id:
+        type: string
+      row_estimate:
+        description: RowEstimate 是优化器估算的行数（用于提示"这是张大表"）。
+        type: integer
+        x-agent: true
+      schema_name:
+        description: SchemaName 是 PG 的 schema / MySQL 的库名；空表示默认 schema。
+        type: string
+        x-agent: true
+      table_comment:
+        type: string
+        x-agent: true
+      table_name:
+        type: string
+        x-agent: true
+      tenant_id:
+        type: integer
+      updated_at:
+        type: string
+    type: object
   github_com_Tencent_WeKnora_internal_types.ExternalDataSourceView:
     properties:
       created_at:
@@ -5702,11 +5832,13 @@ definitions:
         description: GrantID 批准后生成的授权行。
         type: string
       id:
-        description: ID UUID，应用层生成。
+        description: ID UUID，应用层生成。申请 ID：borrow.review 需要它。
         type: string
+        x-agent: request_id
       kb_id:
         description: KBID 申请借调的库。
         type: string
+        x-agent: knowledge_base_id
       kb_name:
         description: KBName 申请的库名（元数据）。
         type: string
@@ -5717,6 +5849,7 @@ definitions:
       reason:
         description: Reason 申请理由。
         type: string
+        x-agent: true
       requester_user_id:
         description: RequesterUserID 申请人。
         type: string
@@ -5821,6 +5954,58 @@ definitions:
     - KBCloneStatusProcessing
     - KBCloneStatusCompleted
     - KBCloneStatusFailed
+  github_com_Tencent_WeKnora_internal_types.KBGrantView:
+    properties:
+      access_level:
+        description: AccessLevel 本期只有只读。
+        type: string
+        x-agent: true
+      approved_by:
+        description: ApprovedBy 审批人（借调 = 部门管理者）。
+        type: string
+      created_at:
+        description: CreatedAt 授权时间。
+        type: string
+      expires_at:
+        description: ExpiresAt NULL = 永久（借调天数最小 1 天、最大永久）。
+        type: string
+        x-agent: true
+      grant_kind:
+        description: GrantKind borrow / share / assign。
+        type: string
+        x-agent: true
+      granted_by:
+        description: GrantedBy 授权发起人（share=库主 / borrow=申请人）。
+        type: string
+      grantee_tenant_id:
+        description: GranteeTenantID 借到部门（borrow-department）。
+        type: integer
+      grantee_user_id:
+        description: GranteeUserID 授给个人（borrow-self / share / assign）。
+        type: string
+      id:
+        description: ID UUID，应用层生成。授权 ID：borrow.revoke_grant 需要它。
+        type: string
+        x-agent: grant_id
+      kb_id:
+        description: KBID 被授权的库。
+        type: string
+        x-agent: true
+      kb_name:
+        description: KBName 库名（元数据；内容仍走权限门）。
+        type: string
+        x-agent: true
+      parent_grant_id:
+        description: ParentGrantID 非 NULL = 本授权来自另一条授权（再分配），禁止再转（A57③④）。
+        type: string
+      revoked_at:
+        description: RevokedAt 取消时间（A56⑧/A58④：取消立即生效）。
+        type: string
+      status:
+        description: Status active / revoked / expired。
+        type: string
+        x-agent: true
+    type: object
   github_com_Tencent_WeKnora_internal_types.KBHierarchy:
     enum:
     - enterprise
@@ -7095,11 +7280,20 @@ definitions:
   github_com_Tencent_WeKnora_internal_types.MemberProfileUpdate:
     properties:
       job_category:
-        $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.JobCategory'
+        allOf:
+        - $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.JobCategory'
+        description: JobCategory 岗位大类，必须命中白名单枚举。
+        x-agent: true
       job_title:
+        description: JobTitle 岗位称谓（最长 64 字）。
         type: string
+        x-agent: true
       seat_index:
+        description: SeatIndex 工位号（0..999），决定 3D 场景里的座位。
+        maximum: 999
+        minimum: 0
         type: integer
+        x-agent: true
       target_tenant_id:
         description: |-
           TargetTenantID 是公司管理员显式指定的目标空间（任务184/185 复核返工 P1-3）。
@@ -7109,6 +7303,7 @@ definitions:
           回退到按 tenant_id 升序取第一条，保证刷新前后一致，而不是依赖未排序的
           查询顺序。部门管理员传非本部门（含根租户）一律 403。
         type: integer
+        x-agent: true
     type: object
   github_com_Tencent_WeKnora_internal_types.Membership:
     properties:
@@ -8683,29 +8878,39 @@ definitions:
   github_com_Tencent_WeKnora_internal_types.OrganizationSharedAgentItem:
     properties:
       agent:
-        $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.CustomAgent'
+        allOf:
+        - $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.CustomAgent'
+        x-agent: true
       disabled_by_me:
         description: 'DisabledByMe: current tenant has hidden this shared agent from
           their conversation dropdown (per-user preference)'
         type: boolean
+        x-agent: true
       is_mine:
         type: boolean
       org_name:
         type: string
+        x-agent: true
       organization_id:
         type: string
+        x-agent: true
       permission:
-        $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.OrgMemberRole'
+        allOf:
+        - $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.OrgMemberRole'
+        x-agent: true
       share_id:
         type: string
+        x-agent: true
       shared_at:
         type: string
+        x-agent: true
       shared_by_user_id:
         type: string
       shared_by_username:
         type: string
       source_tenant_id:
         type: integer
+        x-agent: true
       web_search_ready:
         description: |-
           WebSearchReady is resolved against the source workspace without exposing
@@ -10172,9 +10377,16 @@ definitions:
   github_com_Tencent_WeKnora_internal_types.ShareKnowledgeBaseRequest:
     properties:
       organization_id:
+        description: OrganizationID 目标部门/组织 ID。
         type: string
+        x-agent: true
+        x-agent-required: true
       permission:
-        $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.OrgMemberRole'
+        allOf:
+        - $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.OrgMemberRole'
+        description: Permission 被分享方在该组织内的最低角色（viewer/editor/admin）。
+        x-agent: true
+        x-agent-required: true
     required:
     - organization_id
     - permission
@@ -10182,27 +10394,37 @@ definitions:
   github_com_Tencent_WeKnora_internal_types.SharedAgentInfo:
     properties:
       agent:
-        $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.CustomAgent'
+        allOf:
+        - $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.CustomAgent'
+        x-agent: true
       disabled_by_me:
         description: 'DisabledByMe: current tenant has hidden this shared agent from
           their conversation dropdown (per-user preference)'
         type: boolean
+        x-agent: true
       org_name:
         type: string
+        x-agent: true
       organization_id:
         type: string
+        x-agent: true
       permission:
-        $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.OrgMemberRole'
+        allOf:
+        - $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.OrgMemberRole'
+        x-agent: true
       share_id:
         type: string
+        x-agent: true
       shared_at:
         type: string
+        x-agent: true
       shared_by_user_id:
         type: string
       shared_by_username:
         type: string
       source_tenant_id:
         type: integer
+        x-agent: true
       web_search_ready:
         description: |-
           WebSearchReady is resolved against the source workspace without exposing
@@ -12862,6 +13084,17 @@ definitions:
         description: Chunk last update time
         type: string
     type: object
+  internal_handler.AgentSharesEnvelope:
+    properties:
+      shares:
+        items:
+          $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.AgentShareResponse'
+        type: array
+        x-agent: true
+      total:
+        type: integer
+        x-agent: true
+    type: object
   internal_handler.AgentWriteResponse:
     properties:
       allowed_tools_warnings:
@@ -12927,18 +13160,20 @@ definitions:
     required:
     - ids
     type: object
-  internal_handler.BorrowRequestsResponse:
+  internal_handler.BorrowRequestTopResponse:
     properties:
-      data:
-        properties:
-          requests:
-            items:
-              $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.KBBorrowRequestView'
-            type: array
-            x-agent: true
-        type: object
-      success:
-        type: boolean
+      request:
+        allOf:
+        - $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.KBBorrowRequestView'
+        x-agent: true
+    type: object
+  internal_handler.BorrowRequestsTopResponse:
+    properties:
+      requests:
+        items:
+          $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.KBBorrowRequestView'
+        type: array
+        x-agent: true
     type: object
   internal_handler.BudgetQuotaListEnvelope:
     properties:
@@ -13013,6 +13248,14 @@ definitions:
       success:
         example: true
         type: boolean
+    type: object
+  internal_handler.CompanyMembersTopResponse:
+    properties:
+      members:
+        items:
+          $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.CompanyMemberInfo'
+        type: array
+        x-agent: true
     type: object
   internal_handler.CopyKnowledgeBaseRequest:
     properties:
@@ -13371,18 +13614,27 @@ definitions:
           type: integer
         type: array
     type: object
-  internal_handler.DepartmentEnvelope:
+  internal_handler.DepartmentStatsResponse:
+    properties:
+      report:
+        allOf:
+        - $ref: '#/definitions/github_com_Tencent_WeKnora_internal_application_service.DepartmentUsageReport'
+        x-agent: true
+      success:
+        type: boolean
+    type: object
+  internal_handler.DepartmentTopResponse:
     properties:
       department:
         allOf:
         - $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.Organization'
         x-agent: true
     type: object
-  internal_handler.DepartmentsEnvelope:
+  internal_handler.DepartmentsTopResponse:
     properties:
       departments:
         items:
-          $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.Organization'
+          $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.DepartmentSummary'
         type: array
         x-agent: true
     type: object
@@ -13467,6 +13719,17 @@ definitions:
         type: integer
       truncated:
         type: boolean
+    type: object
+  internal_handler.ExternalDSScanResponse:
+    properties:
+      columns:
+        type: integer
+        x-agent: true
+      success:
+        type: boolean
+      tables:
+        type: integer
+        x-agent: true
     type: object
   internal_handler.FAQBatchPatchRequest:
     properties:
@@ -13819,18 +14082,26 @@ definitions:
       success:
         type: boolean
     type: object
-  internal_handler.JoinRequestEnvelope:
+  internal_handler.JoinRequestTopResponse:
     properties:
       request:
         allOf:
         - $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.DepartmentJoinRequest'
         x-agent: true
     type: object
-  internal_handler.JoinRequestsEnvelope:
+  internal_handler.JoinRequestsTopResponse:
     properties:
       requests:
         items:
           $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.DepartmentJoinRequest'
+        type: array
+        x-agent: true
+    type: object
+  internal_handler.KBGrantsTopResponse:
+    properties:
+      grants:
+        items:
+          $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.KBGrantView'
         type: array
         x-agent: true
     type: object
@@ -14612,14 +14883,6 @@ definitions:
       success:
         type: boolean
     type: object
-  internal_handler.MembersEnvelope:
-    properties:
-      members:
-        items:
-          $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.CompanyMemberInfo'
-        type: array
-        x-agent: true
-    type: object
   internal_handler.MemoriesEnvelope:
     properties:
       memories:
@@ -14862,6 +15125,12 @@ definitions:
     required:
     - kb_id
     - knowledge_ids
+    type: object
+  internal_handler.OKResponse:
+    properties:
+      ok:
+        type: boolean
+        x-agent: true
     type: object
   internal_handler.PageResponse:
     properties:
@@ -15653,6 +15922,21 @@ definitions:
     required:
     - query
     type: object
+  internal_handler.SetSharedAgentDisabledByMeRequest:
+    properties:
+      agent_id:
+        description: AgentID 要启停的共享智能体 ID。
+        type: string
+        x-agent: true
+        x-agent-required: true
+      disabled:
+        description: Disabled true = 从工作区下拉里隐藏该共享智能体；false = 恢复。
+        type: boolean
+        x-agent: true
+        x-agent-required: true
+    required:
+    - agent_id
+    type: object
   internal_handler.SetUserStatusRequest:
     properties:
       is_active:
@@ -16424,13 +16708,14 @@ definitions:
         x-agent-maximum: "20"
         x-agent-required: true
       reason:
-        description: Reason 申请理由（必填，用作审批卡片的标签）。
+        description: |-
+          Reason 申请理由（**API 可选**，既有契约如此；但模型侧必填，因为它
+          同时是审批卡片上的标签——没有理由，审批人无法判断该不该批）。
         type: string
         x-agent: true
         x-agent-required: true
     required:
     - kb_ids
-    - reason
     type: object
   internal_handler.createDepartmentRequest:
     properties:
@@ -16762,6 +17047,32 @@ definitions:
       tenant_name:
         type: string
     type: object
+  internal_handler.markNotificationsReadRequest:
+    properties:
+      ids:
+        description: IDs 要标记已读的通知 ID（Scope=listed 时使用）。限长 100（目录列表硬顶）。
+        items:
+          type: string
+        type: array
+        x-agent: true
+        x-agent-maximum: "100"
+      scope:
+        description: |-
+          Scope 标记范围，必填：
+            - `listed`：只标记 IDs 里列出的那几条；
+            - `all`   ：把当前用户的**全部**未读通知标为已读（清空未读角标）。
+
+          显式化这个范围是为了让确认卡片能说清"到底会动多少"——留空即全标
+          的隐式行为一旦被助手误用，等于一次点掉用户所有未读。
+        enum:
+        - listed
+        - all
+        type: string
+        x-agent: true
+        x-agent-required: true
+    required:
+    - scope
+    type: object
   internal_handler.meEnvVarRequest:
     properties:
       name:
@@ -16824,6 +17135,33 @@ definitions:
       name:
         type: string
     type: object
+  internal_handler.portalPublishRequest:
+    properties:
+      access_mode:
+        description: AccessMode 访问档位：company / department / token。
+        enum:
+        - company
+        - department
+        - token
+        type: string
+        x-agent: true
+      description:
+        description: Description 一句话说明。
+        type: string
+        x-agent: true
+      expires_at:
+        description: ExpiresAt 是 RFC3339 时间串；空串 = 不过期。
+        type: string
+        x-agent: true
+      slug:
+        description: Slug 门户短链（省略时沿用已有值）。
+        type: string
+        x-agent: true
+      title:
+        description: Title 门户标题。
+        type: string
+        x-agent: true
+    type: object
   internal_handler.portalResponse:
     properties:
       access_mode:
@@ -16862,6 +17200,28 @@ definitions:
       updated_at:
         type: string
         x-agent: true
+    type: object
+  internal_handler.promoteFAQRequest:
+    properties:
+      answer:
+        description: Answer 标准答。
+        type: string
+        x-agent: true
+        x-agent-required: true
+      kb_id:
+        description: KBID 目标知识库 ID（需要该库的写权限）。
+        type: string
+        x-agent: true
+        x-agent-required: true
+      question:
+        description: Question 标准问（用户提问原文由管理员确认后填入）。
+        type: string
+        x-agent: true
+        x-agent-required: true
+    required:
+    - answer
+    - kb_id
+    - question
     type: object
   internal_handler.registerByInviteRequest:
     properties:
@@ -16959,6 +17319,20 @@ definitions:
         x-agent: true
     required:
     - user_id
+    type: object
+  internal_handler.setExpiryPolicyRequest:
+    properties:
+      expiry_retrieval_policy:
+        description: Policy 三档：remind_only（默认，仅提醒）/ demote（降权）/ exclude（过滤）。
+        enum:
+        - remind_only
+        - demote
+        - exclude
+        type: string
+        x-agent: true
+        x-agent-required: true
+    required:
+    - expiry_retrieval_policy
     type: object
   internal_handler.sharePersonalKBRequest:
     properties:
@@ -18405,7 +18779,12 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.SuccessResponse'
+            allOf:
+            - $ref: '#/definitions/internal_handler.DataResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/internal_handler.AgentSharesEnvelope'
+              type: object
       security:
       - Bearer: []
       summary: 列出智能体的部门分享
@@ -18428,19 +18807,24 @@ paths:
         required: true
         type: string
         x-agent: agent_id
-      - description: 目标组织
+      - description: 目标组织与权限
         in: body
         name: request
         required: true
         schema:
-          type: object
+          $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.ShareKnowledgeBaseRequest'
       produces:
       - application/json
       responses:
-        "200":
-          description: OK
+        "201":
+          description: Created
           schema:
-            $ref: '#/definitions/internal_handler.SuccessResponse'
+            allOf:
+            - $ref: '#/definitions/internal_handler.DataResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.AgentShareResponse'
+              type: object
       security:
       - Bearer: []
       summary: 分享智能体到部门
@@ -19550,7 +19934,7 @@ paths:
             - properties:
                 data:
                   items:
-                    $ref: '#/definitions/github_com_Tencent_WeKnora_internal_application_service.AutomationGrantCandidate'
+                    $ref: '#/definitions/github_com_Tencent_WeKnora_internal_application_service.AutomationGrant'
                   type: array
               type: object
       security:
@@ -20902,9 +21286,14 @@ paths:
         "200":
           description: OK
           schema:
-            items:
-              $ref: '#/definitions/internal_handler.entityAliasResponse'
-            type: array
+            allOf:
+            - $ref: '#/definitions/internal_handler.DataResponse'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/internal_handler.entityAliasResponse'
+                  type: array
+              type: object
       security:
       - Bearer: []
       summary: 实体别名词表列表
@@ -20933,7 +21322,12 @@ paths:
         "201":
           description: Created
           schema:
-            $ref: '#/definitions/internal_handler.entityAliasResponse'
+            allOf:
+            - $ref: '#/definitions/internal_handler.DataResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/internal_handler.entityAliasResponse'
+              type: object
       security:
       - Bearer: []
       summary: 新增实体别名
@@ -22298,7 +22692,12 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.expiryPolicyResponse'
+            allOf:
+            - $ref: '#/definitions/internal_handler.DataResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/internal_handler.expiryPolicyResponse'
+              type: object
       security:
       - Bearer: []
       summary: 查询知识库过期检索策略
@@ -22321,13 +22720,24 @@ paths:
         required: true
         type: string
         x-agent: knowledge_base_id
+      - description: 目标策略
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.setExpiryPolicyRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.expiryPolicyResponse'
+            allOf:
+            - $ref: '#/definitions/internal_handler.DataResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/internal_handler.expiryPolicyResponse'
+              type: object
       security:
       - Bearer: []
       summary: 修改知识库过期检索策略
@@ -23888,6 +24298,12 @@ paths:
         required: true
         type: string
         x-agent: knowledge_base_id
+      - description: 门户配置
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.portalPublishRequest'
       produces:
       - application/json
       responses:
@@ -28690,13 +29106,13 @@ paths:
     post:
       consumes:
       - application/json
-      description: ids 为空时将全部通知记录标为已读，不改变待处理事项
+      description: scope=listed 只标记 ids 列出的通知；scope=all 标记全部未读。不改变待处理事项
       parameters:
-      - description: '{ids}'
+      - description: 要标记的通知
         in: body
         name: request
         schema:
-          type: object
+          $ref: '#/definitions/internal_handler.markNotificationsReadRequest'
       produces:
       - application/json
       responses:
@@ -28711,9 +29127,13 @@ paths:
       - 通知
       x-agent:
         id: notification.mark_read
-        risk: probe
-      x-agent-hint: Marks notifications read; an empty id list marks all read. Only
-        affects the read flag, never pending work.
+        label_param: scope
+        risk: write
+        role: viewer
+      x-agent-hint: Marks notifications read. scope=listed marks only the given ids;
+        scope=all clears every unread notification for the caller. Only changes the
+        read flag, never pending work. Because scope=all can clear the whole unread
+        badge at once, this is a write that always asks first.
   /organizations:
     get:
       description: 获取当前空间所属的所有组织，并附带各空间内知识库/智能体数量
@@ -31422,6 +31842,45 @@ paths:
       summary: 获取我可访问的共享智能体
       tags:
       - 组织
+      x-agent:
+        id: agent.list_shared
+        max_items: 100
+        risk: read
+      x-agent-hint: 'Agents shared with the caller''s workspace: the agent, the share
+        id, the source workspace and whether the caller has hidden it from their dropdown.'
+  /shared-agents/disabled:
+    post:
+      consumes:
+      - application/json
+      description: 把某个共享智能体从本人的对话下拉里隐藏或恢复。只影响本人偏好，不动共享关系本身。
+      parameters:
+      - description: 智能体与目标状态
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.SetSharedAgentDisabledByMeRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.SuccessResponse'
+      security:
+      - Bearer: []
+      summary: 启停「我可见的共享智能体」
+      tags:
+      - 组织
+      x-agent:
+        always_confirm: true
+        id: agent.set_shared_disabled
+        label_param: agent_id
+        risk: write
+        role: admin
+      x-agent-hint: Hides or restores one shared agent for the whole workspace dropdown.
+        This is a space-level preference (it writes a tenant-scoped row), so it needs
+        workspace admin and always asks first.
   /shared-knowledge-bases:
     get:
       description: 获取通过组织共享给当前用户的所有知识库
@@ -33759,10 +34218,9 @@ paths:
       x-agent:
         always_confirm: true
         id: budget.quota_create
-        label: month_key
+        label_param: scope_type
         risk: write
         role: admin
-        target: budget.my_status
       x-agent-hint: Creates a monthly token budget. Budget changes gate who can use
         the assistant, so this always asks first.
   /tenants/{id}/budget-quotas/{quota_id}:
@@ -33794,10 +34252,9 @@ paths:
       - 预算配额
       x-agent:
         id: budget.quota_delete
-        label: month_key
+        label_param: quota_id
         risk: destructive
         role: admin
-        target: budget.my_status
       x-agent-hint: Soft-deletes a monthly token budget, restoring the inherited limit.
         Always asks first.
     put:
@@ -33841,10 +34298,9 @@ paths:
       - 预算配额
       x-agent:
         id: budget.quota_update
-        label: month_key
+        label_param: quota_id
         risk: destructive
         role: admin
-        target: budget.my_status
       x-agent-hint: Changes a monthly token budget. Downgrading an existing quota
         cuts off people mid-month, so it is destructive and always asks first.
   /tenants/{id}/budget-quotas/downgrade-pools:
@@ -34477,7 +34933,7 @@ paths:
             - $ref: '#/definitions/internal_handler.DataResponse'
             - properties:
                 data:
-                  $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.DocumentWorkflowDetail'
+                  $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.DocumentWorkflowVersion'
               type: object
       security:
       - Bearer: []
@@ -34744,7 +35200,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.SuccessResponse'
+            $ref: '#/definitions/internal_handler.ExternalDSScanResponse'
       security:
       - Bearer: []
       summary: 探测 Schema
@@ -34777,7 +35233,14 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.SuccessResponse'
+            allOf:
+            - $ref: '#/definitions/internal_handler.DataResponse'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.ExternalDBTable'
+                  type: array
+              type: object
       security:
       - Bearer: []
       summary: 表白名单（含未启用项）
@@ -34983,12 +35446,12 @@ paths:
         required: true
         type: string
         x-agent: feedback_id
-      - description: '{kb_id, question, answer}'
+      - description: FAQ 内容
         in: body
         name: body
         required: true
         schema:
-          type: object
+          $ref: '#/definitions/internal_handler.promoteFAQRequest'
       produces:
       - application/json
       responses:
@@ -35385,7 +35848,6 @@ paths:
             $ref: '#/definitions/internal_handler.SuccessResponse'
       security:
       - Bearer: []
-      - Bearer: []
       summary: 退出当前空间
       tags:
       - 空间成员
@@ -35521,7 +35983,6 @@ paths:
             $ref: '#/definitions/internal_handler.SuccessResponse'
       security:
       - Bearer: []
-      - Bearer: []
       summary: 移除空间成员
       tags:
       - 空间成员
@@ -35564,7 +36025,6 @@ paths:
             $ref: '#/definitions/internal_handler.SuccessResponse'
       security:
       - Bearer: []
-      - Bearer: []
       summary: 修改空间成员角色
       tags:
       - 空间成员
@@ -35605,9 +36065,13 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.MemberListResponse'
+            allOf:
+            - $ref: '#/definitions/internal_handler.DataResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.TenantMemberResponse'
+              type: object
       security:
-      - Bearer: []
       - Bearer: []
       summary: 修改空间成员岗位与固定工位号
       tags:
@@ -36020,7 +36484,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_application_service.DepartmentUsageReport'
+            $ref: '#/definitions/internal_handler.DepartmentStatsResponse'
       security:
       - Bearer: []
       summary: 运营统计（按部门维度）
@@ -36201,12 +36665,7 @@ paths:
         "200":
           description: OK
           schema:
-            allOf:
-            - $ref: '#/definitions/internal_handler.DataResponse'
-            - properties:
-                data:
-                  $ref: '#/definitions/internal_handler.MembersEnvelope'
-              type: object
+            $ref: '#/definitions/internal_handler.CompanyMembersTopResponse'
         "403":
           description: Forbidden
           schema:
@@ -36337,12 +36796,7 @@ paths:
         "200":
           description: OK
           schema:
-            allOf:
-            - $ref: '#/definitions/internal_handler.DataResponse'
-            - properties:
-                data:
-                  $ref: '#/definitions/internal_handler.DepartmentsEnvelope'
-              type: object
+            $ref: '#/definitions/internal_handler.DepartmentsTopResponse'
       security:
       - Bearer: []
       summary: 部门列表
@@ -36376,12 +36830,7 @@ paths:
         "201":
           description: Created
           schema:
-            allOf:
-            - $ref: '#/definitions/internal_handler.DataResponse'
-            - properties:
-                data:
-                  $ref: '#/definitions/internal_handler.DepartmentEnvelope'
-              type: object
+            $ref: '#/definitions/internal_handler.DepartmentTopResponse'
         "403":
           description: Forbidden
           schema:
@@ -36484,12 +36933,7 @@ paths:
         "200":
           description: OK
           schema:
-            allOf:
-            - $ref: '#/definitions/internal_handler.DataResponse'
-            - properties:
-                data:
-                  $ref: '#/definitions/internal_handler.DepartmentEnvelope'
-              type: object
+            $ref: '#/definitions/internal_handler.DepartmentTopResponse'
       security:
       - Bearer: []
       summary: 指定部门管理者
@@ -36525,12 +36969,7 @@ paths:
         "200":
           description: OK
           schema:
-            allOf:
-            - $ref: '#/definitions/internal_handler.DataResponse'
-            - properties:
-                data:
-                  $ref: '#/definitions/internal_handler.DepartmentEnvelope'
-              type: object
+            $ref: '#/definitions/internal_handler.DepartmentTopResponse'
       security:
       - Bearer: []
       summary: 取消部门管理者
@@ -36568,12 +37007,7 @@ paths:
         "200":
           description: OK
           schema:
-            allOf:
-            - $ref: '#/definitions/internal_handler.DataResponse'
-            - properties:
-                data:
-                  $ref: '#/definitions/internal_handler.DepartmentEnvelope'
-              type: object
+            $ref: '#/definitions/internal_handler.DepartmentTopResponse'
       security:
       - Bearer: []
       summary: 停用 / 恢复部门
@@ -36612,12 +37046,7 @@ paths:
         "200":
           description: OK
           schema:
-            allOf:
-            - $ref: '#/definitions/internal_handler.DataResponse'
-            - properties:
-                data:
-                  $ref: '#/definitions/internal_handler.JoinRequestsEnvelope'
-              type: object
+            $ref: '#/definitions/internal_handler.JoinRequestsTopResponse'
       security:
       - Bearer: []
       summary: 待审批加入申请
@@ -36651,12 +37080,7 @@ paths:
         "201":
           description: Created
           schema:
-            allOf:
-            - $ref: '#/definitions/internal_handler.DataResponse'
-            - properties:
-                data:
-                  $ref: '#/definitions/internal_handler.JoinRequestEnvelope'
-              type: object
+            $ref: '#/definitions/internal_handler.JoinRequestTopResponse'
       security:
       - Bearer: []
       summary: 提交加入部门申请
@@ -36694,12 +37118,7 @@ paths:
         "200":
           description: OK
           schema:
-            allOf:
-            - $ref: '#/definitions/internal_handler.DataResponse'
-            - properties:
-                data:
-                  $ref: '#/definitions/internal_handler.JoinRequestEnvelope'
-              type: object
+            $ref: '#/definitions/internal_handler.JoinRequestTopResponse'
       security:
       - Bearer: []
       summary: 审批加入申请
@@ -36747,9 +37166,8 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.BorrowRequestsResponse'
+            $ref: '#/definitions/internal_handler.BorrowRequestsTopResponse'
       security:
-      - Bearer: []
       - Bearer: []
       summary: 批量申请借调部门库
       tags:
@@ -36786,7 +37204,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.SuccessResponse'
+            $ref: '#/definitions/internal_handler.BorrowRequestTopResponse'
       security:
       - Bearer: []
       summary: 审批借调申请
@@ -36808,9 +37226,8 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.BorrowRequestsResponse'
+            $ref: '#/definitions/internal_handler.BorrowRequestsTopResponse'
       security:
-      - Bearer: []
       - Bearer: []
       summary: 我的借调申请
       tags:
@@ -36829,9 +37246,8 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.BorrowRequestsResponse'
+            $ref: '#/definitions/internal_handler.BorrowRequestsTopResponse'
       security:
-      - Bearer: []
       - Bearer: []
       summary: 待审批借调申请
       tags:
@@ -36858,9 +37274,8 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.SuccessResponse'
+            $ref: '#/definitions/internal_handler.OKResponse'
       security:
-      - Bearer: []
       - Bearer: []
       summary: 取消授权
       tags:
@@ -36896,7 +37311,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.SuccessResponse'
+            $ref: '#/definitions/internal_handler.KBGrantsTopResponse'
       security:
       - Bearer: []
       summary: 分配借到本部门的授权
@@ -36918,9 +37333,8 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.BorrowRequestsResponse'
+            $ref: '#/definitions/internal_handler.KBGrantsTopResponse'
       security:
-      - Bearer: []
       - Bearer: []
       summary: 我发出的授权
       tags:
@@ -36939,9 +37353,8 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.BorrowRequestsResponse'
+            $ref: '#/definitions/internal_handler.KBGrantsTopResponse'
       security:
-      - Bearer: []
       - Bearer: []
       summary: 我的授权
       tags:

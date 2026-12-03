@@ -375,12 +375,16 @@ var allowedRouteAreas = map[string]bool{
 	"external-identities":   true,
 	"tool-tiers":            true,
 	"model-catalog":         true,
-	"entity-aliases":        true,
-	"prompt-templates":      true,
-	"scenario-cards":        true,
-	"im-sync":               true,
-	"operations":            true,
-	"eval":                  true,
+	// 任务192/A103 二轮返工 P1-3：第 9 组「共享智能体启停」。
+	// 只放这两个只读/偏好端点；`/shared-agents/disabled` 是空间级偏好，
+	// 路由层已限 Admin，目录里同样声明 admin + always_confirm。
+	"shared-agents":    true,
+	"entity-aliases":   true,
+	"prompt-templates": true,
+	"scenario-cards":   true,
+	"im-sync":          true,
+	"operations":       true,
+	"eval":             true,
 }
 
 // tenantRouteRules gates the /tenants/:id/* sub-areas the catalog reaches.
@@ -637,9 +641,16 @@ func validateOperation(op Operation) error {
 		//
 		// 破坏性动作经常**没有单对象读目标**可指认（删除/撤销/退出/改角色），
 		// 确认卡片仍需要一个标签参数说明"要动的是谁/哪个"。原规则限死 POST
-		// 会逼实现去伪造读端点。write 仍只允许 POST（有既有契约在守）。
+		// 会逼实现去伪造读端点。
+		//
+		// **write 仍只允许 POST**：PATCH/PUT 的既有契约都是"改某个已存在对象"，
+		// 那些操作应当声明 target（读得到对象名），用 label_param 反而会丢失
+		// "改的是哪一个"的校验。这条约束之前只写在注释里，现在落到代码上。
 		if op.Target != nil {
 			return fmt.Errorf("label_param is used instead of a target")
+		}
+		if op.Risk == RiskWrite && op.Method != http.MethodPost {
+			return fmt.Errorf("write with label_param must be POST; declare a target instead")
 		}
 		if op.Risk != RiskWrite && op.Risk != RiskDestructive {
 			return fmt.Errorf("label_param is for write or destructive operations")

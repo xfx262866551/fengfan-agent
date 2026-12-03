@@ -392,7 +392,7 @@ func (h *AutomationHandler) CancelAutomationRun(c *gin.Context) {
 // @Tags         自动化
 // @Produce      json
 // @Param        id   path      string  true  "自动化 ID" extensions(x-agent=automation_id)
-// @Success      200  {object}  handler.DataResponse{data=[]service.AutomationGrantCandidate}  "长期授权"
+// @Success      200  {object}  handler.DataResponse{data=[]service.AutomationGrant}  "长期授权"
 // @Security     Bearer
 // @x-agent      {"id":"automation.list_grants","risk":"read","max_items":100}
 // @x-agent-hint "Standing grants that let future runs proceed without asking again, with the reason each is still valid or not."
@@ -481,25 +481,40 @@ func (h *AutomationHandler) ListNotifications(c *gin.Context) {
 }
 
 type markNotificationsReadRequest struct {
-	IDs []string `json:"ids"`
+	// Scope 标记范围，必填：
+	//   - `listed`：只标记 IDs 里列出的那几条；
+	//   - `all`   ：把当前用户的**全部**未读通知标为已读（清空未读角标）。
+	//
+	// 显式化这个范围是为了让确认卡片能说清"到底会动多少"——留空即全标
+	// 的隐式行为一旦被助手误用，等于一次点掉用户所有未读。
+	Scope string `json:"scope" binding:"required,oneof=listed all" enums:"listed,all" extensions:"x-agent,x-agent-required"`
+	// IDs 要标记已读的通知 ID（Scope=listed 时使用）。限长 100（目录列表硬顶）。
+	IDs []string `json:"ids" extensions:"x-agent,x-agent-maximum=100"`
 }
 
 // MarkNotificationsRead godoc
 // @Summary      标记通知已读
-// @Description  ids 为空时将全部通知记录标为已读，不改变待处理事项
+// @Description  scope=listed 只标记 ids 列出的通知；scope=all 标记全部未读。不改变待处理事项
 // @Tags         通知
 // @Accept       json
 // @Produce      json
-// @Param        request  body      object  false  "{ids}"
+// @Param        request  body      markNotificationsReadRequest  false  "要标记的通知"
 // @Success      200      {object}  handler.SuccessResponse  "结果"
 // @Security     Bearer
-// @x-agent      {"id":"notification.mark_read","risk":"probe"}
-// @x-agent-hint "Marks notifications read; an empty id list marks all read. Only affects the read flag, never pending work."
+// @x-agent      {"id":"notification.mark_read","role":"viewer","risk":"write","label_param":"scope"}
+// @x-agent-hint "Marks notifications read. scope=listed marks only the given ids; scope=all clears every unread notification for the caller. Only changes the read flag, never pending work. Because scope=all can clear the whole unread badge at once, this is a write that always asks first."
 // @Router       /notifications/read [post]
 func (h *AutomationHandler) MarkNotificationsRead(c *gin.Context) {
 	var req markNotificationsReadRequest
-	_ = c.ShouldBindJSON(&req)
-	if err := h.notifications.MarkRead(c.Request.Context(), req.IDs); err != nil {
+	if err := c.ShouldBindJSON(&req); err != nil {
+		h.fail(c, err)
+		return
+	}
+	ids := req.IDs
+	if req.Scope == "all" {
+		ids = nil
+	}
+	if err := h.notifications.MarkRead(c.Request.Context(), ids); err != nil {
 		h.fail(c, err)
 		return
 	}

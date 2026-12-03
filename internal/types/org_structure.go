@@ -85,7 +85,7 @@ type DepartmentJoinRequest struct {
 	// Reason 申请理由，可选。
 	Reason string `json:"reason" gorm:"type:text"`
 	// Status pending / approved / rejected。
-	Status string `json:"status" gorm:"type:varchar(16);not null;default:'pending'"`
+	Status string `json:"status" gorm:"type:varchar(16);not null;default:'pending'" extensions:"x-agent"`
 	// ReviewedBy 审批人（公司管理员）。
 	ReviewedBy *string `json:"reviewed_by,omitempty" gorm:"type:varchar(36)"`
 	// ReviewedAt 审批时间。
@@ -101,20 +101,20 @@ type DepartmentJoinRequest struct {
 // borrow=借调、share=个人库分享、assign=借到本部门后的再分配——三种来源在
 // 检索时的效果完全一样（"这个人能看这个库"），一张表一次查询（A59）。
 type KBBorrowGrant struct {
-	// ID UUID，应用层生成。
-	ID string `json:"id" gorm:"primaryKey;type:varchar(36)"`
+	// ID UUID，应用层生成。授权 ID：borrow.revoke_grant 需要它。
+	ID string `json:"id" gorm:"primaryKey;type:varchar(36)" extensions:"x-agent=grant_id"`
 	// KBID 被授权的库。
-	KBID string `json:"kb_id" gorm:"type:varchar(36);not null"`
+	KBID string `json:"kb_id" gorm:"type:varchar(36);not null" extensions:"x-agent"`
 	// GrantKind borrow / share / assign。
-	GrantKind string `json:"grant_kind" gorm:"type:varchar(16);not null"`
+	GrantKind string `json:"grant_kind" gorm:"type:varchar(16);not null" extensions:"x-agent"`
 	// GranteeUserID 授给个人（borrow-self / share / assign）。
 	GranteeUserID *string `json:"grantee_user_id,omitempty" gorm:"type:varchar(36)"`
 	// GranteeTenantID 借到部门（borrow-department）。
 	GranteeTenantID *uint64 `json:"grantee_tenant_id,omitempty"`
 	// AccessLevel 本期只有只读。
-	AccessLevel string `json:"access_level" gorm:"type:varchar(16);not null;default:'read'"`
+	AccessLevel string `json:"access_level" gorm:"type:varchar(16);not null;default:'read'" extensions:"x-agent"`
 	// ExpiresAt NULL = 永久（借调天数最小 1 天、最大永久）。
-	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty" extensions:"x-agent"`
 	// ParentGrantID 非 NULL = 本授权来自另一条授权（再分配），禁止再转（A57③④）。
 	ParentGrantID *string `json:"parent_grant_id,omitempty" gorm:"type:varchar(36)"`
 	// GrantedBy 授权发起人（share=库主 / borrow=申请人）。
@@ -122,7 +122,7 @@ type KBBorrowGrant struct {
 	// ApprovedBy 审批人（借调 = 部门管理者）。
 	ApprovedBy *string `json:"approved_by,omitempty" gorm:"type:varchar(36)"`
 	// Status active / revoked / expired。
-	Status string `json:"status" gorm:"type:varchar(16);not null;default:'active'"`
+	Status string `json:"status" gorm:"type:varchar(16);not null;default:'active'" extensions:"x-agent"`
 	// RevokedAt 取消时间（A56⑧/A58④：取消立即生效）。
 	RevokedAt *time.Time `json:"revoked_at,omitempty"`
 	// CreatedAt 授权时间。
@@ -148,12 +148,12 @@ const (
 // KBBorrowRequest 借调申请（迁移 000155 的 kb_borrow_requests 表）。
 // 每次批量申请为每个库建一行，BatchID 分组；批准时写入 KBBorrowGrant。
 type KBBorrowRequest struct {
-	// ID UUID，应用层生成。
-	ID string `json:"id" gorm:"primaryKey;type:varchar(36)"`
+	// ID UUID，应用层生成。申请 ID：borrow.review 需要它。
+	ID string `json:"id" gorm:"primaryKey;type:varchar(36)" extensions:"x-agent=request_id"`
 	// BatchID 批量申请分组（A56②）。
 	BatchID string `json:"batch_id" gorm:"type:varchar(36);not null;index"`
 	// KBID 申请借调的库。
-	KBID string `json:"kb_id" gorm:"type:varchar(36);not null"`
+	KBID string `json:"kb_id" gorm:"type:varchar(36);not null" extensions:"x-agent=knowledge_base_id"`
 	// RequesterUserID 申请人。
 	RequesterUserID string `json:"requester_user_id" gorm:"type:varchar(36);not null;index"`
 	// OwnerTenantID 库所属部门（审批队列归属）。
@@ -161,7 +161,7 @@ type KBBorrowRequest struct {
 	// Days 借调天数；NULL = 永久，最小 1（A56①）。批准时可由管理者调整。
 	Days *int `json:"days,omitempty"`
 	// Reason 申请理由。
-	Reason string `json:"reason" gorm:"type:text"`
+	Reason string `json:"reason" gorm:"type:text" extensions:"x-agent"`
 	// Status pending / approved / rejected。
 	Status string `json:"status" gorm:"type:varchar(16);not null;default:'pending'"`
 	// Target 批准时确定的去向（仅部门管理者能选，A56④⑤）：self / department。
@@ -199,7 +199,7 @@ type KBBorrowRequestView struct {
 type KBGrantView struct {
 	*KBBorrowGrant
 	// KBName 库名（元数据；内容仍走权限门）。
-	KBName string `json:"kb_name"`
+	KBName string `json:"kb_name" extensions:"x-agent"`
 }
 
 // TableName 与迁移 000155 建的表对齐。

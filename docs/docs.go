@@ -1449,7 +1449,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/internal_handler.SuccessResponse"
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/internal_handler.DataResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/internal_handler.AgentSharesEnvelope"
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     }
                 },
@@ -1488,20 +1500,32 @@ const docTemplate = `{
                         "required": true
                     },
                     {
-                        "description": "目标组织",
+                        "description": "目标组织与权限",
                         "name": "request",
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "type": "object"
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.ShareKnowledgeBaseRequest"
                         }
                     }
                 ],
                 "responses": {
-                    "200": {
-                        "description": "OK",
+                    "201": {
+                        "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/internal_handler.SuccessResponse"
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/internal_handler.DataResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.AgentShareResponse"
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     }
                 },
@@ -3207,7 +3231,7 @@ const docTemplate = `{
                                         "data": {
                                             "type": "array",
                                             "items": {
-                                                "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_application_service.AutomationGrantCandidate"
+                                                "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_application_service.AutomationGrant"
                                             }
                                         }
                                     }
@@ -5110,10 +5134,22 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/internal_handler.entityAliasResponse"
-                            }
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/internal_handler.DataResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/internal_handler.entityAliasResponse"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     }
                 },
@@ -5156,7 +5192,19 @@ const docTemplate = `{
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/internal_handler.entityAliasResponse"
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/internal_handler.DataResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/internal_handler.entityAliasResponse"
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     }
                 },
@@ -7477,7 +7525,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/internal_handler.expiryPolicyResponse"
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/internal_handler.DataResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/internal_handler.expiryPolicyResponse"
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     }
                 },
@@ -7513,13 +7573,34 @@ const docTemplate = `{
                         "name": "id",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "description": "目标策略",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.setExpiryPolicyRequest"
+                        }
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/internal_handler.expiryPolicyResponse"
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/internal_handler.DataResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/internal_handler.expiryPolicyResponse"
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     }
                 },
@@ -9885,6 +9966,15 @@ const docTemplate = `{
                         "name": "id",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "description": "门户配置",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.portalPublishRequest"
+                        }
                     }
                 ],
                 "responses": {
@@ -17187,7 +17277,7 @@ const docTemplate = `{
                         "Bearer": []
                     }
                 ],
-                "description": "ids 为空时将全部通知记录标为已读，不改变待处理事项",
+                "description": "scope=listed 只标记 ids 列出的通知；scope=all 标记全部未读。不改变待处理事项",
                 "consumes": [
                     "application/json"
                 ],
@@ -17200,11 +17290,11 @@ const docTemplate = `{
                 "summary": "标记通知已读",
                 "parameters": [
                     {
-                        "description": "{ids}",
+                        "description": "要标记的通知",
                         "name": "request",
                         "in": "body",
                         "schema": {
-                            "type": "object"
+                            "$ref": "#/definitions/internal_handler.markNotificationsReadRequest"
                         }
                     }
                 ],
@@ -17218,9 +17308,11 @@ const docTemplate = `{
                 },
                 "x-agent": {
                     "id": "notification.mark_read",
-                    "risk": "probe"
+                    "label_param": "scope",
+                    "risk": "write",
+                    "role": "viewer"
                 },
-                "x-agent-hint": "Marks notifications read; an empty id list marks all read. Only affects the read flag, never pending work."
+                "x-agent-hint": "Marks notifications read. scope=listed marks only the given ids; scope=all clears every unread notification for the caller. Only changes the read flag, never pending work. Because scope=all can clear the whole unread badge at once, this is a write that always asks first."
             },
             "delete": {
                 "security": [
@@ -21521,7 +21613,60 @@ const docTemplate = `{
                             "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
                         }
                     }
-                }
+                },
+                "x-agent": {
+                    "id": "agent.list_shared",
+                    "max_items": 100,
+                    "risk": "read"
+                },
+                "x-agent-hint": "Agents shared with the caller's workspace: the agent, the share id, the source workspace and whether the caller has hidden it from their dropdown."
+            }
+        },
+        "/shared-agents/disabled": {
+            "post": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "description": "把某个共享智能体从本人的对话下拉里隐藏或恢复。只影响本人偏好，不动共享关系本身。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "组织"
+                ],
+                "summary": "启停「我可见的共享智能体」",
+                "parameters": [
+                    {
+                        "description": "智能体与目标状态",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.SetSharedAgentDisabledByMeRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.SuccessResponse"
+                        }
+                    }
+                },
+                "x-agent": {
+                    "always_confirm": true,
+                    "id": "agent.set_shared_disabled",
+                    "label_param": "agent_id",
+                    "risk": "write",
+                    "role": "admin"
+                },
+                "x-agent-hint": "Hides or restores one shared agent for the whole workspace dropdown. This is a space-level preference (it writes a tenant-scoped row), so it needs workspace admin and always asks first."
             }
         },
         "/shared-knowledge-bases": {
@@ -24357,19 +24502,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "allOf": [
-                                {
-                                    "$ref": "#/definitions/internal_handler.DataResponse"
-                                },
-                                {
-                                    "type": "object",
-                                    "properties": {
-                                        "data": {
-                                            "$ref": "#/definitions/internal_handler.MembersEnvelope"
-                                        }
-                                    }
-                                }
-                            ]
+                            "$ref": "#/definitions/internal_handler.CompanyMembersTopResponse"
                         }
                     },
                     "403": {
@@ -24555,19 +24688,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "allOf": [
-                                {
-                                    "$ref": "#/definitions/internal_handler.DataResponse"
-                                },
-                                {
-                                    "type": "object",
-                                    "properties": {
-                                        "data": {
-                                            "$ref": "#/definitions/internal_handler.DepartmentsEnvelope"
-                                        }
-                                    }
-                                }
-                            ]
+                            "$ref": "#/definitions/internal_handler.DepartmentsTopResponse"
                         }
                     }
                 },
@@ -24617,19 +24738,7 @@ const docTemplate = `{
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "allOf": [
-                                {
-                                    "$ref": "#/definitions/internal_handler.DataResponse"
-                                },
-                                {
-                                    "type": "object",
-                                    "properties": {
-                                        "data": {
-                                            "$ref": "#/definitions/internal_handler.DepartmentEnvelope"
-                                        }
-                                    }
-                                }
-                            ]
+                            "$ref": "#/definitions/internal_handler.DepartmentTopResponse"
                         }
                     },
                     "403": {
@@ -24813,19 +24922,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "allOf": [
-                                {
-                                    "$ref": "#/definitions/internal_handler.DataResponse"
-                                },
-                                {
-                                    "type": "object",
-                                    "properties": {
-                                        "data": {
-                                            "$ref": "#/definitions/internal_handler.DepartmentEnvelope"
-                                        }
-                                    }
-                                }
-                            ]
+                            "$ref": "#/definitions/internal_handler.DepartmentTopResponse"
                         }
                     }
                 },
@@ -24876,19 +24973,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "allOf": [
-                                {
-                                    "$ref": "#/definitions/internal_handler.DataResponse"
-                                },
-                                {
-                                    "type": "object",
-                                    "properties": {
-                                        "data": {
-                                            "$ref": "#/definitions/internal_handler.DepartmentEnvelope"
-                                        }
-                                    }
-                                }
-                            ]
+                            "$ref": "#/definitions/internal_handler.DepartmentTopResponse"
                         }
                     }
                 },
@@ -24943,19 +25028,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "allOf": [
-                                {
-                                    "$ref": "#/definitions/internal_handler.DataResponse"
-                                },
-                                {
-                                    "type": "object",
-                                    "properties": {
-                                        "data": {
-                                            "$ref": "#/definitions/internal_handler.DepartmentEnvelope"
-                                        }
-                                    }
-                                }
-                            ]
+                            "$ref": "#/definitions/internal_handler.DepartmentTopResponse"
                         }
                     }
                 },
@@ -24988,19 +25061,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "allOf": [
-                                {
-                                    "$ref": "#/definitions/internal_handler.DataResponse"
-                                },
-                                {
-                                    "type": "object",
-                                    "properties": {
-                                        "data": {
-                                            "$ref": "#/definitions/internal_handler.JoinRequestsEnvelope"
-                                        }
-                                    }
-                                }
-                            ]
+                            "$ref": "#/definitions/internal_handler.JoinRequestsTopResponse"
                         }
                     }
                 },
@@ -25051,19 +25112,7 @@ const docTemplate = `{
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "allOf": [
-                                {
-                                    "$ref": "#/definitions/internal_handler.DataResponse"
-                                },
-                                {
-                                    "type": "object",
-                                    "properties": {
-                                        "data": {
-                                            "$ref": "#/definitions/internal_handler.JoinRequestEnvelope"
-                                        }
-                                    }
-                                }
-                            ]
+                            "$ref": "#/definitions/internal_handler.JoinRequestTopResponse"
                         }
                     }
                 },
@@ -25144,19 +25193,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "allOf": [
-                                {
-                                    "$ref": "#/definitions/internal_handler.DataResponse"
-                                },
-                                {
-                                    "type": "object",
-                                    "properties": {
-                                        "data": {
-                                            "$ref": "#/definitions/internal_handler.JoinRequestEnvelope"
-                                        }
-                                    }
-                                }
-                            ]
+                            "$ref": "#/definitions/internal_handler.JoinRequestTopResponse"
                         }
                     }
                 },
@@ -25173,9 +25210,6 @@ const docTemplate = `{
         "/tenants/kb-borrow-requests": {
             "post": {
                 "security": [
-                    {
-                        "Bearer": []
-                    },
                     {
                         "Bearer": []
                     }
@@ -25206,7 +25240,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/internal_handler.BorrowRequestsResponse"
+                            "$ref": "#/definitions/internal_handler.BorrowRequestsTopResponse"
                         }
                     }
                 },
@@ -25225,9 +25259,6 @@ const docTemplate = `{
                 "security": [
                     {
                         "Bearer": []
-                    },
-                    {
-                        "Bearer": []
                     }
                 ],
                 "description": "返回当前用户自己提交的借调申请记录。",
@@ -25242,7 +25273,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/internal_handler.BorrowRequestsResponse"
+                            "$ref": "#/definitions/internal_handler.BorrowRequestsTopResponse"
                         }
                     }
                 },
@@ -25259,9 +25290,6 @@ const docTemplate = `{
                 "security": [
                     {
                         "Bearer": []
-                    },
-                    {
-                        "Bearer": []
                     }
                 ],
                 "description": "部门管理者查看本部门（公司管理者看全公司）的待审批借调申请。",
@@ -25276,7 +25304,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/internal_handler.BorrowRequestsResponse"
+                            "$ref": "#/definitions/internal_handler.BorrowRequestsTopResponse"
                         }
                     }
                 },
@@ -25329,7 +25357,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/internal_handler.SuccessResponse"
+                            "$ref": "#/definitions/internal_handler.BorrowRequestTopResponse"
                         }
                     }
                 },
@@ -25347,9 +25375,6 @@ const docTemplate = `{
                 "security": [
                     {
                         "Bearer": []
-                    },
-                    {
-                        "Bearer": []
                     }
                 ],
                 "description": "返回当前用户作为授权方发出且仍生效的授权（取消入口数据源）。",
@@ -25364,7 +25389,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/internal_handler.BorrowRequestsResponse"
+                            "$ref": "#/definitions/internal_handler.KBGrantsTopResponse"
                         }
                     }
                 },
@@ -25381,9 +25406,6 @@ const docTemplate = `{
                 "security": [
                     {
                         "Bearer": []
-                    },
-                    {
-                        "Bearer": []
                     }
                 ],
                 "description": "返回当前用户生效中的借调/分享/分配授权（角标：借调剩X天/分享自XX）。",
@@ -25398,7 +25420,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/internal_handler.BorrowRequestsResponse"
+                            "$ref": "#/definitions/internal_handler.KBGrantsTopResponse"
                         }
                     }
                 },
@@ -25413,9 +25435,6 @@ const docTemplate = `{
         "/tenants/kb-grants/{id}": {
             "delete": {
                 "security": [
-                    {
-                        "Bearer": []
-                    },
                     {
                         "Bearer": []
                     }
@@ -25442,7 +25461,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/internal_handler.SuccessResponse"
+                            "$ref": "#/definitions/internal_handler.OKResponse"
                         }
                     }
                 },
@@ -25496,7 +25515,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/internal_handler.SuccessResponse"
+                            "$ref": "#/definitions/internal_handler.KBGrantsTopResponse"
                         }
                     }
                 },
@@ -26539,10 +26558,9 @@ const docTemplate = `{
                 "x-agent": {
                     "always_confirm": true,
                     "id": "budget.quota_create",
-                    "label": "month_key",
+                    "label_param": "scope_type",
                     "risk": "write",
-                    "role": "admin",
-                    "target": "budget.my_status"
+                    "role": "admin"
                 },
                 "x-agent-hint": "Creates a monthly token budget. Budget changes gate who can use the assistant, so this always asks first."
             }
@@ -26721,10 +26739,9 @@ const docTemplate = `{
                 },
                 "x-agent": {
                     "id": "budget.quota_update",
-                    "label": "month_key",
+                    "label_param": "quota_id",
                     "risk": "destructive",
-                    "role": "admin",
-                    "target": "budget.my_status"
+                    "role": "admin"
                 },
                 "x-agent-hint": "Changes a monthly token budget. Downgrading an existing quota cuts off people mid-month, so it is destructive and always asks first."
             },
@@ -26769,10 +26786,9 @@ const docTemplate = `{
                 },
                 "x-agent": {
                     "id": "budget.quota_delete",
-                    "label": "month_key",
+                    "label_param": "quota_id",
                     "risk": "destructive",
-                    "role": "admin",
-                    "target": "budget.my_status"
+                    "role": "admin"
                 },
                 "x-agent-hint": "Soft-deletes a monthly token budget, restoring the inherited limit. Always asks first."
             }
@@ -27647,7 +27663,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.DocumentWorkflowDetail"
+                                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.DocumentWorkflowVersion"
                                         }
                                     }
                                 }
@@ -28154,7 +28170,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/internal_handler.SuccessResponse"
+                            "$ref": "#/definitions/internal_handler.ExternalDSScanResponse"
                         }
                     }
                 },
@@ -28202,7 +28218,22 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/internal_handler.SuccessResponse"
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/internal_handler.DataResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.ExternalDBTable"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     }
                 },
@@ -28494,12 +28525,12 @@ const docTemplate = `{
                         "required": true
                     },
                     {
-                        "description": "{kb_id, question, answer}",
+                        "description": "FAQ 内容",
                         "name": "body",
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "type": "object"
+                            "$ref": "#/definitions/internal_handler.promoteFAQRequest"
                         }
                     }
                 ],
@@ -28978,9 +29009,6 @@ const docTemplate = `{
                 "security": [
                     {
                         "Bearer": []
-                    },
-                    {
-                        "Bearer": []
                     }
                 ],
                 "description": "调用方主动退出当前空间。等价于以自己的 user_id 调 RemoveMember，",
@@ -29167,9 +29195,6 @@ const docTemplate = `{
                 "security": [
                     {
                         "Bearer": []
-                    },
-                    {
-                        "Bearer": []
                     }
                 ],
                 "description": "Owner 修改某位成员在当前空间内的角色；不能将最后一位 Owner 降级",
@@ -29230,9 +29255,6 @@ const docTemplate = `{
                 "security": [
                     {
                         "Bearer": []
-                    },
-                    {
-                        "Bearer": []
                     }
                 ],
                 "description": "Owner 将某位成员从当前空间中移除（软删除 tenant_members 行）；不能移除最后一位 Owner",
@@ -29283,9 +29305,6 @@ const docTemplate = `{
                 "security": [
                     {
                         "Bearer": []
-                    },
-                    {
-                        "Bearer": []
                     }
                 ],
                 "description": "公司管理员可修改全公司活跃成员；部门管理员仅可修改当前部门活跃成员",
@@ -29330,7 +29349,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/internal_handler.MemberListResponse"
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/internal_handler.DataResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.TenantMemberResponse"
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     }
                 },
@@ -29965,7 +29996,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_application_service.DepartmentUsageReport"
+                            "$ref": "#/definitions/internal_handler.DepartmentStatsResponse"
                         }
                     }
                 },
@@ -31638,6 +31669,63 @@ const docTemplate = `{
                 "CapGraph",
                 "CapFAQ"
             ]
+        },
+        "github_com_Tencent_WeKnora_internal_application_service.AutomationGrant": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "expires_at": {
+                    "type": "string"
+                },
+                "grant_key": {
+                    "description": "GrantKey is what the grant allows; see approval.PendingRequest.Grant.",
+                    "type": "string",
+                    "x-agent": true
+                },
+                "id": {
+                    "description": "任务192/A103 返工：x-agent 投影授权的标识与标签——用户批准时看到的就是这些。\n不含任何工具参数值或凭证。",
+                    "type": "string",
+                    "x-agent": "grant_id"
+                },
+                "label": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "lapse": {
+                    "description": "Lapse 说明这条长期授权为何失效（空 = 仍有效）。",
+                    "type": "string",
+                    "x-agent": true
+                },
+                "last_used_at": {
+                    "type": "string"
+                },
+                "prompt_id": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "revoked_at": {
+                    "type": "string"
+                },
+                "risk": {
+                    "description": "Risk is the highest risk the grant was approved for; a call that has\nsince become riskier is not covered.",
+                    "type": "string",
+                    "x-agent": true
+                },
+                "scope": {
+                    "type": "string"
+                },
+                "scope_id": {
+                    "type": "string"
+                },
+                "tenant_id": {
+                    "type": "integer"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
         },
         "github_com_Tencent_WeKnora_internal_application_service.AutomationGrantCandidate": {
             "type": "object",
@@ -34138,6 +34226,78 @@ const docTemplate = `{
                 },
                 "updated_at": {
                     "type": "string"
+                }
+            }
+        },
+        "github_com_Tencent_WeKnora_internal_types.AgentShareResponse": {
+            "type": "object",
+            "properties": {
+                "agent_avatar": {
+                    "description": "Agent avatar (emoji or icon name) for list display",
+                    "type": "string"
+                },
+                "agent_id": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "agent_name": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "created_at": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "id": {
+                    "description": "ID 即 share_id：agent.unshare 需要它。",
+                    "type": "string",
+                    "x-agent": "share_id"
+                },
+                "my_permission": {
+                    "type": "string"
+                },
+                "my_role_in_org": {
+                    "type": "string"
+                },
+                "organization_id": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "organization_name": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "permission": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "scope_kb": {
+                    "description": "Agent scope summary for list display (from agent config when available)",
+                    "type": "string"
+                },
+                "scope_kb_count": {
+                    "description": "when selected",
+                    "type": "integer"
+                },
+                "scope_mcp": {
+                    "description": "\"all\" | \"selected\" | \"none\"",
+                    "type": "string"
+                },
+                "scope_mcp_count": {
+                    "description": "when selected",
+                    "type": "integer"
+                },
+                "scope_web_search": {
+                    "type": "boolean"
+                },
+                "shared_by_user_id": {
+                    "type": "string"
+                },
+                "shared_by_username": {
+                    "type": "string"
+                },
+                "source_tenant_id": {
+                    "type": "integer"
                 }
             }
         },
@@ -36783,7 +36943,8 @@ const docTemplate = `{
                 },
                 "status": {
                     "description": "Status pending / approved / rejected。",
-                    "type": "string"
+                    "type": "string",
+                    "x-agent": true
                 },
                 "user_id": {
                     "description": "UserID 申请人。",
@@ -37306,6 +37467,49 @@ const docTemplate = `{
                 "ExternalDBPostgres",
                 "ExternalDBSQLServer"
             ]
+        },
+        "github_com_Tencent_WeKnora_internal_types.ExternalDBTable": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "data_source_id": {
+                    "type": "string"
+                },
+                "enabled": {
+                    "description": "Enabled=false 表示\"不允许问\"。管理员在白名单页勾选后置 true。",
+                    "type": "boolean",
+                    "x-agent": true
+                },
+                "id": {
+                    "type": "string"
+                },
+                "row_estimate": {
+                    "description": "RowEstimate 是优化器估算的行数（用于提示\"这是张大表\"）。",
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "schema_name": {
+                    "description": "SchemaName 是 PG 的 schema / MySQL 的库名；空表示默认 schema。",
+                    "type": "string",
+                    "x-agent": true
+                },
+                "table_comment": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "table_name": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "tenant_id": {
+                    "type": "integer"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
         },
         "github_com_Tencent_WeKnora_internal_types.ExternalDataSourceView": {
             "type": "object",
@@ -38918,12 +39122,14 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "id": {
-                    "description": "ID UUID，应用层生成。",
-                    "type": "string"
+                    "description": "ID UUID，应用层生成。申请 ID：borrow.review 需要它。",
+                    "type": "string",
+                    "x-agent": "request_id"
                 },
                 "kb_id": {
                     "description": "KBID 申请借调的库。",
-                    "type": "string"
+                    "type": "string",
+                    "x-agent": "knowledge_base_id"
                 },
                 "kb_name": {
                     "description": "KBName 申请的库名（元数据）。",
@@ -38936,7 +39142,8 @@ const docTemplate = `{
                 },
                 "reason": {
                     "description": "Reason 申请理由。",
-                    "type": "string"
+                    "type": "string",
+                    "x-agent": true
                 },
                 "requester_user_id": {
                     "description": "RequesterUserID 申请人。",
@@ -39071,6 +39278,74 @@ const docTemplate = `{
                 "KBCloneStatusCompleted",
                 "KBCloneStatusFailed"
             ]
+        },
+        "github_com_Tencent_WeKnora_internal_types.KBGrantView": {
+            "type": "object",
+            "properties": {
+                "access_level": {
+                    "description": "AccessLevel 本期只有只读。",
+                    "type": "string",
+                    "x-agent": true
+                },
+                "approved_by": {
+                    "description": "ApprovedBy 审批人（借调 = 部门管理者）。",
+                    "type": "string"
+                },
+                "created_at": {
+                    "description": "CreatedAt 授权时间。",
+                    "type": "string"
+                },
+                "expires_at": {
+                    "description": "ExpiresAt NULL = 永久（借调天数最小 1 天、最大永久）。",
+                    "type": "string",
+                    "x-agent": true
+                },
+                "grant_kind": {
+                    "description": "GrantKind borrow / share / assign。",
+                    "type": "string",
+                    "x-agent": true
+                },
+                "granted_by": {
+                    "description": "GrantedBy 授权发起人（share=库主 / borrow=申请人）。",
+                    "type": "string"
+                },
+                "grantee_tenant_id": {
+                    "description": "GranteeTenantID 借到部门（borrow-department）。",
+                    "type": "integer"
+                },
+                "grantee_user_id": {
+                    "description": "GranteeUserID 授给个人（borrow-self / share / assign）。",
+                    "type": "string"
+                },
+                "id": {
+                    "description": "ID UUID，应用层生成。授权 ID：borrow.revoke_grant 需要它。",
+                    "type": "string",
+                    "x-agent": "grant_id"
+                },
+                "kb_id": {
+                    "description": "KBID 被授权的库。",
+                    "type": "string",
+                    "x-agent": true
+                },
+                "kb_name": {
+                    "description": "KBName 库名（元数据；内容仍走权限门）。",
+                    "type": "string",
+                    "x-agent": true
+                },
+                "parent_grant_id": {
+                    "description": "ParentGrantID 非 NULL = 本授权来自另一条授权（再分配），禁止再转（A57③④）。",
+                    "type": "string"
+                },
+                "revoked_at": {
+                    "description": "RevokedAt 取消时间（A56⑧/A58④：取消立即生效）。",
+                    "type": "string"
+                },
+                "status": {
+                    "description": "Status active / revoked / expired。",
+                    "type": "string",
+                    "x-agent": true
+                }
+            }
         },
         "github_com_Tencent_WeKnora_internal_types.KBHierarchy": {
             "type": "string",
@@ -40679,17 +40954,30 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "job_category": {
-                    "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.JobCategory"
+                    "description": "JobCategory 岗位大类，必须命中白名单枚举。",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.JobCategory"
+                        }
+                    ],
+                    "x-agent": true
                 },
                 "job_title": {
-                    "type": "string"
+                    "description": "JobTitle 岗位称谓（最长 64 字）。",
+                    "type": "string",
+                    "x-agent": true
                 },
                 "seat_index": {
-                    "type": "integer"
+                    "description": "SeatIndex 工位号（0..999），决定 3D 场景里的座位。",
+                    "type": "integer",
+                    "maximum": 999,
+                    "minimum": 0,
+                    "x-agent": true
                 },
                 "target_tenant_id": {
                     "description": "TargetTenantID 是公司管理员显式指定的目标空间（任务184/185 复核返工 P1-3）。\n\n跨部门兼任员工（PRD A50）在多个租户各有一行成员资格，只凭 user_id 无法\n确定改哪一行。管理面必须透传列表里那一行的 department_id；未传时服务端\n回退到按 tenant_id 升序取第一条，保证刷新前后一致，而不是依赖未排序的\n查询顺序。部门管理员传非本部门（含根租户）一律 403。",
-                    "type": "integer"
+                    "type": "integer",
+                    "x-agent": true
                 }
             }
         },
@@ -42688,29 +42976,44 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "agent": {
-                    "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.CustomAgent"
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.CustomAgent"
+                        }
+                    ],
+                    "x-agent": true
                 },
                 "disabled_by_me": {
                     "description": "DisabledByMe: current tenant has hidden this shared agent from their conversation dropdown (per-user preference)",
-                    "type": "boolean"
+                    "type": "boolean",
+                    "x-agent": true
                 },
                 "is_mine": {
                     "type": "boolean"
                 },
                 "org_name": {
-                    "type": "string"
+                    "type": "string",
+                    "x-agent": true
                 },
                 "organization_id": {
-                    "type": "string"
+                    "type": "string",
+                    "x-agent": true
                 },
                 "permission": {
-                    "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.OrgMemberRole"
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.OrgMemberRole"
+                        }
+                    ],
+                    "x-agent": true
                 },
                 "share_id": {
-                    "type": "string"
+                    "type": "string",
+                    "x-agent": true
                 },
                 "shared_at": {
-                    "type": "string"
+                    "type": "string",
+                    "x-agent": true
                 },
                 "shared_by_user_id": {
                     "type": "string"
@@ -42719,7 +43022,8 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "source_tenant_id": {
-                    "type": "integer"
+                    "type": "integer",
+                    "x-agent": true
                 },
                 "web_search_ready": {
                     "description": "WebSearchReady is resolved against the source workspace without exposing\nits provider list or credentials. Receivers must not compare the agent's\nprovider ID with their own workspace resources.",
@@ -44524,10 +44828,20 @@ const docTemplate = `{
             ],
             "properties": {
                 "organization_id": {
-                    "type": "string"
+                    "description": "OrganizationID 目标部门/组织 ID。",
+                    "type": "string",
+                    "x-agent": true,
+                    "x-agent-required": true
                 },
                 "permission": {
-                    "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.OrgMemberRole"
+                    "description": "Permission 被分享方在该组织内的最低角色（viewer/editor/admin）。",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.OrgMemberRole"
+                        }
+                    ],
+                    "x-agent": true,
+                    "x-agent-required": true
                 }
             }
         },
@@ -44535,26 +44849,41 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "agent": {
-                    "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.CustomAgent"
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.CustomAgent"
+                        }
+                    ],
+                    "x-agent": true
                 },
                 "disabled_by_me": {
                     "description": "DisabledByMe: current tenant has hidden this shared agent from their conversation dropdown (per-user preference)",
-                    "type": "boolean"
+                    "type": "boolean",
+                    "x-agent": true
                 },
                 "org_name": {
-                    "type": "string"
+                    "type": "string",
+                    "x-agent": true
                 },
                 "organization_id": {
-                    "type": "string"
+                    "type": "string",
+                    "x-agent": true
                 },
                 "permission": {
-                    "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.OrgMemberRole"
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.OrgMemberRole"
+                        }
+                    ],
+                    "x-agent": true
                 },
                 "share_id": {
-                    "type": "string"
+                    "type": "string",
+                    "x-agent": true
                 },
                 "shared_at": {
-                    "type": "string"
+                    "type": "string",
+                    "x-agent": true
                 },
                 "shared_by_user_id": {
                     "type": "string"
@@ -44563,7 +44892,8 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "source_tenant_id": {
-                    "type": "integer"
+                    "type": "integer",
+                    "x-agent": true
                 },
                 "web_search_ready": {
                     "description": "WebSearchReady is resolved against the source workspace without exposing\nits provider list or credentials. Receivers must not compare the agent's\nprovider ID with their own workspace resources.",
@@ -47934,6 +48264,22 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.AgentSharesEnvelope": {
+            "type": "object",
+            "properties": {
+                "shares": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.AgentShareResponse"
+                    },
+                    "x-agent": true
+                },
+                "total": {
+                    "type": "integer",
+                    "x-agent": true
+                }
+            }
+        },
         "internal_handler.AgentWriteResponse": {
             "type": "object",
             "properties": {
@@ -48030,23 +48376,28 @@ const docTemplate = `{
                 }
             }
         },
-        "internal_handler.BorrowRequestsResponse": {
+        "internal_handler.BorrowRequestTopResponse": {
             "type": "object",
             "properties": {
-                "data": {
-                    "type": "object",
-                    "properties": {
-                        "requests": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.KBBorrowRequestView"
-                            },
-                            "x-agent": true
+                "request": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.KBBorrowRequestView"
                         }
-                    }
-                },
-                "success": {
-                    "type": "boolean"
+                    ],
+                    "x-agent": true
+                }
+            }
+        },
+        "internal_handler.BorrowRequestsTopResponse": {
+            "type": "object",
+            "properties": {
+                "requests": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.KBBorrowRequestView"
+                    },
+                    "x-agent": true
                 }
             }
         },
@@ -48155,6 +48506,18 @@ const docTemplate = `{
                 "success": {
                     "type": "boolean",
                     "example": true
+                }
+            }
+        },
+        "internal_handler.CompanyMembersTopResponse": {
+            "type": "object",
+            "properties": {
+                "members": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.CompanyMemberInfo"
+                    },
+                    "x-agent": true
                 }
             }
         },
@@ -48630,7 +48993,23 @@ const docTemplate = `{
                 }
             }
         },
-        "internal_handler.DepartmentEnvelope": {
+        "internal_handler.DepartmentStatsResponse": {
+            "type": "object",
+            "properties": {
+                "report": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_application_service.DepartmentUsageReport"
+                        }
+                    ],
+                    "x-agent": true
+                },
+                "success": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "internal_handler.DepartmentTopResponse": {
             "type": "object",
             "properties": {
                 "department": {
@@ -48643,13 +49022,13 @@ const docTemplate = `{
                 }
             }
         },
-        "internal_handler.DepartmentsEnvelope": {
+        "internal_handler.DepartmentsTopResponse": {
             "type": "object",
             "properties": {
                 "departments": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.Organization"
+                        "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.DepartmentSummary"
                     },
                     "x-agent": true
                 }
@@ -48774,6 +49153,22 @@ const docTemplate = `{
                 },
                 "truncated": {
                     "type": "boolean"
+                }
+            }
+        },
+        "internal_handler.ExternalDSScanResponse": {
+            "type": "object",
+            "properties": {
+                "columns": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "success": {
+                    "type": "boolean"
+                },
+                "tables": {
+                    "type": "integer",
+                    "x-agent": true
                 }
             }
         },
@@ -49282,7 +49677,7 @@ const docTemplate = `{
                 }
             }
         },
-        "internal_handler.JoinRequestEnvelope": {
+        "internal_handler.JoinRequestTopResponse": {
             "type": "object",
             "properties": {
                 "request": {
@@ -49295,13 +49690,25 @@ const docTemplate = `{
                 }
             }
         },
-        "internal_handler.JoinRequestsEnvelope": {
+        "internal_handler.JoinRequestsTopResponse": {
             "type": "object",
             "properties": {
                 "requests": {
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.DepartmentJoinRequest"
+                    },
+                    "x-agent": true
+                }
+            }
+        },
+        "internal_handler.KBGrantsTopResponse": {
+            "type": "object",
+            "properties": {
+                "grants": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.KBGrantView"
                     },
                     "x-agent": true
                 }
@@ -50343,18 +50750,6 @@ const docTemplate = `{
                 }
             }
         },
-        "internal_handler.MembersEnvelope": {
-            "type": "object",
-            "properties": {
-                "members": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.CompanyMemberInfo"
-                    },
-                    "x-agent": true
-                }
-            }
-        },
         "internal_handler.MemoriesEnvelope": {
             "type": "object",
             "properties": {
@@ -50675,6 +51070,15 @@ const docTemplate = `{
                     "items": {
                         "type": "string"
                     },
+                    "x-agent": true
+                }
+            }
+        },
+        "internal_handler.OKResponse": {
+            "type": "object",
+            "properties": {
+                "ok": {
+                    "type": "boolean",
                     "x-agent": true
                 }
             }
@@ -51768,6 +52172,26 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.SetSharedAgentDisabledByMeRequest": {
+            "type": "object",
+            "required": [
+                "agent_id"
+            ],
+            "properties": {
+                "agent_id": {
+                    "description": "AgentID 要启停的共享智能体 ID。",
+                    "type": "string",
+                    "x-agent": true,
+                    "x-agent-required": true
+                },
+                "disabled": {
+                    "description": "Disabled true = 从工作区下拉里隐藏该共享智能体；false = 恢复。",
+                    "type": "boolean",
+                    "x-agent": true,
+                    "x-agent-required": true
+                }
+            }
+        },
         "internal_handler.SetUserStatusRequest": {
             "type": "object",
             "required": [
@@ -52852,8 +53276,7 @@ const docTemplate = `{
         "internal_handler.createBorrowRequestRequest": {
             "type": "object",
             "required": [
-                "kb_ids",
-                "reason"
+                "kb_ids"
             ],
             "properties": {
                 "days": {
@@ -52873,7 +53296,7 @@ const docTemplate = `{
                     "x-agent-required": true
                 },
                 "reason": {
-                    "description": "Reason 申请理由（必填，用作审批卡片的标签）。",
+                    "description": "Reason 申请理由（**API 可选**，既有契约如此；但模型侧必填，因为它\n同时是审批卡片上的标签——没有理由，审批人无法判断该不该批）。",
                     "type": "string",
                     "x-agent": true,
                     "x-agent-required": true
@@ -53348,6 +53771,33 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.markNotificationsReadRequest": {
+            "type": "object",
+            "required": [
+                "scope"
+            ],
+            "properties": {
+                "ids": {
+                    "description": "IDs 要标记已读的通知 ID（Scope=listed 时使用）。限长 100（目录列表硬顶）。",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "x-agent": true,
+                    "x-agent-maximum": "100"
+                },
+                "scope": {
+                    "description": "Scope 标记范围，必填：\n  - ` + "`" + `listed` + "`" + `：只标记 IDs 里列出的那几条；\n  - ` + "`" + `all` + "`" + `   ：把当前用户的**全部**未读通知标为已读（清空未读角标）。\n\n显式化这个范围是为了让确认卡片能说清\"到底会动多少\"——留空即全标\n的隐式行为一旦被助手误用，等于一次点掉用户所有未读。",
+                    "type": "string",
+                    "enum": [
+                        "listed",
+                        "all"
+                    ],
+                    "x-agent": true,
+                    "x-agent-required": true
+                }
+            }
+        },
         "internal_handler.meEnvVarRequest": {
             "type": "object",
             "properties": {
@@ -53432,6 +53882,41 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.portalPublishRequest": {
+            "type": "object",
+            "properties": {
+                "access_mode": {
+                    "description": "AccessMode 访问档位：company / department / token。",
+                    "type": "string",
+                    "enum": [
+                        "company",
+                        "department",
+                        "token"
+                    ],
+                    "x-agent": true
+                },
+                "description": {
+                    "description": "Description 一句话说明。",
+                    "type": "string",
+                    "x-agent": true
+                },
+                "expires_at": {
+                    "description": "ExpiresAt 是 RFC3339 时间串；空串 = 不过期。",
+                    "type": "string",
+                    "x-agent": true
+                },
+                "slug": {
+                    "description": "Slug 门户短链（省略时沿用已有值）。",
+                    "type": "string",
+                    "x-agent": true
+                },
+                "title": {
+                    "description": "Title 门户标题。",
+                    "type": "string",
+                    "x-agent": true
+                }
+            }
+        },
         "internal_handler.portalResponse": {
             "type": "object",
             "properties": {
@@ -53482,6 +53967,34 @@ const docTemplate = `{
                 "updated_at": {
                     "type": "string",
                     "x-agent": true
+                }
+            }
+        },
+        "internal_handler.promoteFAQRequest": {
+            "type": "object",
+            "required": [
+                "answer",
+                "kb_id",
+                "question"
+            ],
+            "properties": {
+                "answer": {
+                    "description": "Answer 标准答。",
+                    "type": "string",
+                    "x-agent": true,
+                    "x-agent-required": true
+                },
+                "kb_id": {
+                    "description": "KBID 目标知识库 ID（需要该库的写权限）。",
+                    "type": "string",
+                    "x-agent": true,
+                    "x-agent-required": true
+                },
+                "question": {
+                    "description": "Question 标准问（用户提问原文由管理员确认后填入）。",
+                    "type": "string",
+                    "x-agent": true,
+                    "x-agent-required": true
                 }
             }
         },
@@ -53623,6 +54136,25 @@ const docTemplate = `{
                     "description": "目标用户ID",
                     "type": "string",
                     "x-agent": true
+                }
+            }
+        },
+        "internal_handler.setExpiryPolicyRequest": {
+            "type": "object",
+            "required": [
+                "expiry_retrieval_policy"
+            ],
+            "properties": {
+                "expiry_retrieval_policy": {
+                    "description": "Policy 三档：remind_only（默认，仅提醒）/ demote（降权）/ exclude（过滤）。",
+                    "type": "string",
+                    "enum": [
+                        "remind_only",
+                        "demote",
+                        "exclude"
+                    ],
+                    "x-agent": true,
+                    "x-agent-required": true
                 }
             }
         },

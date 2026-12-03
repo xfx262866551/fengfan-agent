@@ -14,14 +14,14 @@ type ExternalDBTable struct {
 	ID           string `json:"id" gorm:"type:varchar(36);primaryKey"`
 	TenantID     uint64 `json:"tenant_id" gorm:"not null;index"`
 	DataSourceID string `json:"data_source_id" gorm:"type:varchar(36);not null;uniqueIndex:uq_ext_table"`
-	Name         string `json:"table_name" gorm:"column:table_name;type:varchar(255);not null;uniqueIndex:uq_ext_table"`
+	Name         string `json:"table_name" gorm:"column:table_name;type:varchar(255);not null;uniqueIndex:uq_ext_table" extensions:"x-agent"`
 	// SchemaName 是 PG 的 schema / MySQL 的库名；空表示默认 schema。
-	SchemaName   string `json:"schema_name" gorm:"type:varchar(128);not null;default:'';uniqueIndex:uq_ext_table"`
-	TableComment string `json:"table_comment" gorm:"type:text;not null;default:''"`
+	SchemaName   string `json:"schema_name" gorm:"type:varchar(128);not null;default:'';uniqueIndex:uq_ext_table" extensions:"x-agent"`
+	TableComment string `json:"table_comment" gorm:"type:text;not null;default:''" extensions:"x-agent"`
 	// Enabled=false 表示"不允许问"。管理员在白名单页勾选后置 true。
-	Enabled bool `json:"enabled" gorm:"not null;default:false"`
+	Enabled bool `json:"enabled" gorm:"not null;default:false" extensions:"x-agent"`
 	// RowEstimate 是优化器估算的行数（用于提示"这是张大表"）。
-	RowEstimate int64     `json:"row_estimate" gorm:"not null;default:0"`
+	RowEstimate int64     `json:"row_estimate" gorm:"not null;default:0" extensions:"x-agent"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
 }

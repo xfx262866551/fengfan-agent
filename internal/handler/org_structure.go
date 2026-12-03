@@ -88,7 +88,7 @@ func parseDepartmentID(c *gin.Context) (uint64, bool) {
 // @Param        body  body  createDepartmentRequest  true  "部门名称"
 // @Success      200   {object}  map[string]interface{}
 // @Failure      403   {object}  map[string]string
-// @Success      201 {object} handler.DataResponse{data=handler.DepartmentEnvelope}
+// @Success      201 {object} handler.DepartmentTopResponse
 // @Security     Bearer
 // @x-agent      {"id":"org.department_create","role":"admin","risk":"write","label_param":"name","always_confirm":true}
 // @x-agent-hint "Creates a department under the company. Company admins only. This changes the organisation structure, so it always asks first."
@@ -113,7 +113,7 @@ func (h *OrgStructureHandler) CreateDepartment(c *gin.Context) {
 // @Description  返回公司内全部部门（含停用的）与成员数。任何登录用户可读，供加入申请页选部门。
 // @Tags         组织架构
 // @Produce      json
-// @Success      200 {object} handler.DataResponse{data=handler.DepartmentsEnvelope}
+// @Success      200 {object} handler.DepartmentsTopResponse
 // @Security     Bearer
 // @x-agent      {"id":"org.department_list","risk":"read","max_items":100}
 // @x-agent-hint "The company's department tree with headcounts, visible to any member."
@@ -156,7 +156,7 @@ func (h *OrgStructureHandler) ListDepartmentKBs(c *gin.Context) {
 // @Produce      json
 // @Param        id    path  string                   true  "部门 ID" extensions(x-agent=department_id)
 // @Param        body  body  departmentStatusRequest  true  "目标状态"
-// @Success      200 {object} handler.DataResponse{data=handler.DepartmentEnvelope}
+// @Success      200 {object} handler.DepartmentTopResponse
 // @Security     Bearer
 // @x-agent      {"id":"org.department_set_status","role":"admin","risk":"destructive","target":"org.department_get","label":"name"}
 // @x-agent-hint "Disables or restores a department. Disabling stops members from reaching it. Company admins only; always asks first."
@@ -188,7 +188,7 @@ func (h *OrgStructureHandler) SetDepartmentStatus(c *gin.Context) {
 // @Produce      json
 // @Param        id    path  string                       true  "部门 ID" extensions(x-agent=department_id)
 // @Param        body  body  setDepartmentManagerRequest  true  "目标用户"
-// @Success      200 {object} handler.DataResponse{data=handler.DepartmentEnvelope}
+// @Success      200 {object} handler.DepartmentTopResponse
 // @Security     Bearer
 // @x-agent      {"id":"org.department_set_manager","role":"admin","risk":"destructive","target":"org.department_get","label":"name"}
 // @x-agent-hint "Appoints a department manager. Company admins only; always asks first."
@@ -219,7 +219,7 @@ func (h *OrgStructureHandler) SetDepartmentManager(c *gin.Context) {
 // @Produce      json
 // @Param        id       path  string  true  "部门 ID" extensions(x-agent=department_id)
 // @Param        user_id  path  string  true  "用户 ID" extensions(x-agent=user_id)
-// @Success      200 {object} handler.DataResponse{data=handler.DepartmentEnvelope}
+// @Success      200 {object} handler.DepartmentTopResponse
 // @Security     Bearer
 // @x-agent      {"id":"org.department_unset_manager","role":"admin","risk":"destructive","target":"org.department_get","label":"name"}
 // @x-agent-hint "Removes a department manager. Company admins only; always asks first."
@@ -302,7 +302,7 @@ func (h *OrgStructureHandler) ListDepartmentManagers(c *gin.Context) {
 // @Description  返回公司根租户与全部部门内的 active 员工（去重，含姓名/邮箱/所属部门），本公司员工可读（设管理者/分享个人库选人）。
 // @Tags         组织架构
 // @Produce      json
-// @Success      200 {object} handler.DataResponse{data=handler.MembersEnvelope}
+// @Success      200 {object} handler.CompanyMembersTopResponse
 // @Failure      403 {object} map[string]string
 // @Security     Bearer
 // @x-agent      {"id":"org.company_members","risk":"read","max_items":200}
@@ -327,7 +327,7 @@ func (h *OrgStructureHandler) ListCompanyMembers(c *gin.Context) {
 // @Produce      json
 // @Param        body  body  createJoinRequestRequest  true  "部门与理由"
 // @Success      200  {object}  map[string]interface{}
-// @Success      201 {object} handler.DataResponse{data=handler.JoinRequestEnvelope}
+// @Success      201 {object} handler.JoinRequestTopResponse
 // @Security     Bearer
 // @x-agent      {"id":"org.join_request_create","role":"viewer","risk":"write","label_param":"reason","always_confirm":true}
 // @x-agent-hint "Asks to join a department. Any member may apply; a company admin reviews it."
@@ -372,7 +372,7 @@ func (h *OrgStructureHandler) ListMyJoinRequests(c *gin.Context) {
 // @Description  公司管理者查看全公司所有部门的待审批申请。
 // @Tags         组织架构
 // @Produce      json
-// @Success      200 {object} handler.DataResponse{data=handler.JoinRequestsEnvelope}
+// @Success      200 {object} handler.JoinRequestsTopResponse
 // @Security     Bearer
 // @x-agent      {"id":"org.join_request_list","role":"admin","risk":"read","max_items":100}
 // @x-agent-hint "Pending join requests awaiting review. Company admins only."
@@ -396,7 +396,7 @@ func (h *OrgStructureHandler) ListPendingJoinRequests(c *gin.Context) {
 // @Produce      json
 // @Param        id    path  string                    true  "申请 ID" extensions(x-agent=request_id)
 // @Param        body  body  reviewJoinRequestRequest  true  "审批动作"
-// @Success      200 {object} handler.DataResponse{data=handler.JoinRequestEnvelope}
+// @Success      200 {object} handler.JoinRequestTopResponse
 // @Security     Bearer
 // @x-agent      {"id":"org.join_request_review","role":"admin","risk":"write","label_param":"request_id","always_confirm":true}
 // @x-agent-hint "Approves or rejects a join request. Moving a person into a department is an organisation change, so it always asks first."

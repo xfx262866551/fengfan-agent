@@ -344,7 +344,11 @@ async function loadBusinessPanelItems(kind: PanelKind) {
           meta: item.enabled ? '运行中' : '已暂停',
         }))
     } else if (kind === 'document-workflows') {
-      const res = await listDocumentWorkflowsForScope(tenant, 20)
+      // 任务193 R2-P1-3：公司管理员必须看到**下属部门**的待审公文。
+      // `listDocumentWorkflowsForScope(0)` 会带 `?scope=all` 聚合总公司+全部部门；
+      // 传当前 tenant 只能看到自己那个空间，管理员的审批队列会被漏掉。
+      const scopeTenant = authStore.isCompanyAdmin ? 0 : tenant
+      const res = await listDocumentWorkflowsForScope(scopeTenant, 20)
       rows = (res?.data ?? [])
         .filter((wf) => wf.id)
         .slice(0, 8)
@@ -418,9 +422,13 @@ function openBusinessItem(item: { id: string }) {
     void router.push(`/platform/automations?highlight=${encodeURIComponent(item.id)}`)
     return
   }
-  // my-collaboration（上级批示）：到办公室内打开该条批示所在的台账。
-  ledgerPresetUser.value = ''
-  ledgerVisible.value = true
+  // my-collaboration（上级批示）：**跳「我的协同」页并带上这一条**。
+  //
+  // 任务193 R2-P1-2：上一轮在这里打开 `DirectiveAuditLedgerModal`（只读台账），
+  // 普通员工进去看不到「已读/回复」按钮——点了等于没地方操作。深链语义与
+  // `/api/v1/me/todos` 一致：`MyCollaborationView` 按 `directive_id` 定位到该条，
+  // 收件人在那里可以直接标记已读与回复。
+  void router.push(`/platform/my-collaboration?directive_id=${encodeURIComponent(item.id)}`)
 }
 
 /** 协同抽屉：点工位/小人/显示器/2D/列表都落到这两个 ref 上。 */
@@ -880,6 +888,10 @@ async function mountScene() {
       brand: brandInputFrom(store.snapshot?.company_brand),
       logoBitmap: logoBitmap.value,
     })
+    // 任务193 R2-P2-4：场景是**异步**创建的——挂载期间若面板/抽屉已打开或
+    // 标签页已隐藏，创建出来的场景会从"未暂停"开始跑帧。这里立刻补一次，
+    // 否则第一次 occluded 变化前会白跑若干帧。
+    scene.value.setPaused(sceneOccluded.value || pageHidden.value)
   } catch (err) {
     // 任何初始化异常（驱动不支持、context 创建失败、着色器编译失败）都降级。
     degraded.value = true

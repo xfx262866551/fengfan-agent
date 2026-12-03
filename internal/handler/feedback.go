@@ -131,6 +131,23 @@ func (h *FeedbackHandler) Pending(c *gin.Context) {
 	c.JSON(200, gin.H{"success": true, "data": queue})
 }
 
+// promoteFAQRequest 是 POST /tenants/:id/feedback/:feedback_id/promote-faq 的请求体。
+//
+// 三个字段都必填：kb_id 决定写进哪个库，question/answer 是 FAQ 条目的正文。
+// 抽成具名类型让 swag 生成 definition，操作目录才能读到并让模型填。
+//
+// 任务192/A103：反馈提交、黄金集候选与待处理队列**刻意不纳入目录**——三者
+// 都带用户提问原文，属隐私白名单之外的正文，助手不应读取。只有"转 FAQ"这个
+// 写动作进入目录。
+type promoteFAQRequest struct {
+	// KBID 目标知识库 ID（需要该库的写权限）。
+	KBID string `json:"kb_id" binding:"required" extensions:"x-agent,x-agent-required"`
+	// Question 标准问（用户提问原文由管理员确认后填入）。
+	Question string `json:"question" binding:"required" extensions:"x-agent,x-agent-required"`
+	// Answer 标准答。
+	Answer string `json:"answer" binding:"required" extensions:"x-agent,x-agent-required"`
+}
+
 // PromoteFAQ godoc
 // @Summary      点踩一键转 FAQ
 // @Description  把一条待处理点踩写成目标库的 FAQ 条目；目标库无写权限返回 403
@@ -139,27 +156,19 @@ func (h *FeedbackHandler) Pending(c *gin.Context) {
 // @Produce      json
 // @Param        id           path string true "空间ID" extensions(x-agent=workspace_id)
 // @Param        feedback_id  path string true "反馈ID" extensions(x-agent=feedback_id)
-// @Param        body         body   object true "{kb_id, question, answer}"
+// @Param        body         body   promoteFAQRequest true "FAQ 内容"
 // @Success      200 {object} handler.SuccessResponse
 // @Security     Bearer
 // @x-agent      {"id":"feedback.promote_faq","role":"admin","risk":"write","label_param":"feedback_id","always_confirm":true}
 // @x-agent-hint "Turns one down-rated question into a FAQ entry in the target knowledge base. Company admins only; needs write access to that base."
 // @Router       /tenants/{id}/feedback/{feedback_id}/promote-faq [post]
-//
-// 任务192/A103：反馈提交、黄金集候选与待处理队列**刻意不纳入目录**——三者
-// 都带用户提问原文，属隐私白名单之外的正文，助手不应读取。只有"转 FAQ"这个
-// 写动作进入目录。
 func (h *FeedbackHandler) PromoteFAQ(c *gin.Context) {
 	feedbackID := c.Param("feedback_id")
 	if feedbackID == "" {
 		c.JSON(400, apperrors.NewBadRequestError("feedback_id is required"))
 		return
 	}
-	var body struct {
-		KBID     string `json:"kb_id" binding:"required"`
-		Question string `json:"question" binding:"required"`
-		Answer   string `json:"answer" binding:"required"`
-	}
+	var body promoteFAQRequest
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(400, apperrors.NewBadRequestError(err.Error()))
 		return

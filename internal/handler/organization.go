@@ -1395,8 +1395,8 @@ func (h *OrganizationHandler) ListSharedKnowledgeBases(c *gin.Context) {
 // @Accept       json
 // @Produce      json
 // @Param        id      path  string  true  "智能体 ID" extensions(x-agent=agent_id)
-// @Param        request body  object  true  "目标组织"
-// @Success      200  {object}  handler.SuccessResponse
+// @Param        request body  types.ShareKnowledgeBaseRequest  true  "目标组织与权限"
+// @Success      201  {object}  handler.DataResponse{data=types.AgentShareResponse}
 // @Security     Bearer
 // @x-agent      {"id":"agent.share","risk":"write","label_param":"agent_id","always_confirm":true}
 // @x-agent-hint "Shares the agent with a department. Changes who can use it, so it always asks first."
@@ -1443,7 +1443,7 @@ func (h *OrganizationHandler) ShareAgent(c *gin.Context) {
 // @Tags         组织架构
 // @Produce      json
 // @Param        id  path  string  true  "智能体 ID" extensions(x-agent=agent_id)
-// @Success      200  {object}  handler.SuccessResponse
+// @Success      200  {object}  handler.DataResponse{data=handler.AgentSharesEnvelope}
 // @Security     Bearer
 // @x-agent      {"id":"agent.list_shares","role":"contributor","risk":"read","max_items":100}
 // @x-agent-hint "Departments the agent is shared with."
@@ -1602,6 +1602,8 @@ func (h *OrganizationHandler) ListOrgAgentShares(c *gin.Context) {
 // @Success      200  {object}  handler.ListSharedAgentsResponse  "智能体列表 + total"
 // @Failure      500  {object}  apperrors.AppError         "服务器错误"
 // @Security     ApiKeyAuth
+// @x-agent      {"id":"agent.list_shared","risk":"read","max_items":100}
+// @x-agent-hint "Agents shared with the caller's workspace: the agent, the share id, the source workspace and whether the caller has hidden it from their dropdown."
 // @Router       /shared-agents [get]
 // @Security     Bearer
 func (h *OrganizationHandler) ListSharedAgents(c *gin.Context) {
@@ -1820,11 +1822,24 @@ func (h *OrganizationHandler) ListOrganizationSharedAgents(c *gin.Context) {
 
 // SetSharedAgentDisabledByMeRequest is the body for POST /shared-agents/disabled
 type SetSharedAgentDisabledByMeRequest struct {
-	AgentID  string `json:"agent_id" binding:"required"`
-	Disabled bool   `json:"disabled"`
+	// AgentID 要启停的共享智能体 ID。
+	AgentID string `json:"agent_id" binding:"required" extensions:"x-agent,x-agent-required"`
+	// Disabled true = 从工作区下拉里隐藏该共享智能体；false = 恢复。
+	Disabled bool `json:"disabled" extensions:"x-agent,x-agent-required"`
 }
 
-// SetSharedAgentDisabledByMe sets whether the current tenant has disabled this shared agent for their conversation dropdown
+// SetSharedAgentDisabledByMe godoc
+// @Summary      启停「我可见的共享智能体」
+// @Description  把某个共享智能体从本人的对话下拉里隐藏或恢复。只影响本人偏好，不动共享关系本身。
+// @Tags         组织
+// @Accept       json
+// @Produce      json
+// @Param        request  body      SetSharedAgentDisabledByMeRequest  true  "智能体与目标状态"
+// @Success      200      {object}  handler.SuccessResponse
+// @Security     Bearer
+// @x-agent      {"id":"agent.set_shared_disabled","role":"admin","risk":"write","label_param":"agent_id","always_confirm":true}
+// @x-agent-hint "Hides or restores one shared agent for the whole workspace dropdown. This is a space-level preference (it writes a tenant-scoped row), so it needs workspace admin and always asks first."
+// @Router       /shared-agents/disabled [post]
 func (h *OrganizationHandler) SetSharedAgentDisabledByMe(c *gin.Context) {
 	ctx := c.Request.Context()
 	userID := c.GetString(types.UserIDContextKey.String())

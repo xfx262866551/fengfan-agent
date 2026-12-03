@@ -118,12 +118,16 @@ func (h *WikiPortalHandler) writePortalError(c *gin.Context, err error) {
 
 // portalPublishRequest 是发布/更新门户的请求体。
 type portalPublishRequest struct {
-	Slug        string `json:"slug"`
-	Title       string `json:"title"`
-	Description string `json:"description"`
-	AccessMode  string `json:"access_mode"`
+	// Slug 门户短链（省略时沿用已有值）。
+	Slug string `json:"slug" extensions:"x-agent"`
+	// Title 门户标题。
+	Title string `json:"title" extensions:"x-agent"`
+	// Description 一句话说明。
+	Description string `json:"description" extensions:"x-agent"`
+	// AccessMode 访问档位：company / department / token。
+	AccessMode string `json:"access_mode" enums:"company,department,token" extensions:"x-agent"`
 	// ExpiresAt 是 RFC3339 时间串；空串 = 不过期。
-	ExpiresAt string `json:"expires_at"`
+	ExpiresAt string `json:"expires_at" extensions:"x-agent"`
 }
 
 // PublishPortal godoc
@@ -132,7 +136,8 @@ type portalPublishRequest struct {
 // @Tags         WikiPortals
 // @Accept       json
 // @Produce      json
-// @Param        id  path  string  true  "知识库 ID" extensions(x-agent=knowledge_base_id)
+// @Param        id       path  string                true  "知识库 ID" extensions(x-agent=knowledge_base_id)
+// @Param        request  body  portalPublishRequest  true  "门户配置"
 // @Success      200  {object}  handler.PortalDetailResponse
 // @Security     Bearer
 // @x-agent      {"id":"portal.publish","risk":"write","target":"portal.get","label":"title"}

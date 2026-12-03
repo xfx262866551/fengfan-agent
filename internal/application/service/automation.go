@@ -846,7 +846,8 @@ func (s *AutomationService) closePrompt(ctx context.Context, id, status, reason 
 // longer applies when it does not.
 type AutomationGrant struct {
 	*types.AgentGrant
-	Lapse string `json:"lapse,omitempty"`
+	// Lapse 说明这条长期授权为何失效（空 = 仍有效）。
+	Lapse string `json:"lapse,omitempty" extensions:"x-agent"`
 }
 
 // AutomationGrantCandidate is a call an automation's runs asked approval for
