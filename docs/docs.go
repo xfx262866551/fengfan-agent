@@ -24731,13 +24731,6 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
-                        }
-                    },
-                    "201": {
-                        "description": "Created",
-                        "schema": {
                             "$ref": "#/definitions/internal_handler.DepartmentTopResponse"
                         }
                     },
@@ -25104,13 +25097,6 @@ const docTemplate = `{
                 "responses": {
                     "200": {
                         "description": "OK",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": true
-                        }
-                    },
-                    "201": {
-                        "description": "Created",
                         "schema": {
                             "$ref": "#/definitions/internal_handler.JoinRequestTopResponse"
                         }
@@ -29371,7 +29357,7 @@ const docTemplate = `{
                     "risk": "destructive",
                     "role": "viewer"
                 },
-                "x-agent-hint": "Updates a member’s job title/category and seat. Members may edit their own profile; anything else needs an admin."
+                "x-agent-hint": "Updates a member’s job title/category and seat. Company admins may edit any active member; department admins may only edit active members of their own department; ordinary employees always receive 403."
             }
         },
         "/tenants/{id}/memories": {
@@ -53773,9 +53759,6 @@ const docTemplate = `{
         },
         "internal_handler.markNotificationsReadRequest": {
             "type": "object",
-            "required": [
-                "scope"
-            ],
             "properties": {
                 "ids": {
                     "description": "IDs 要标记已读的通知 ID（Scope=listed 时使用）。限长 100（目录列表硬顶）。",
@@ -53787,7 +53770,7 @@ const docTemplate = `{
                     "x-agent-maximum": "100"
                 },
                 "scope": {
-                    "description": "Scope 标记范围，必填：\n  - ` + "`" + `listed` + "`" + `：只标记 IDs 里列出的那几条；\n  - ` + "`" + `all` + "`" + `   ：把当前用户的**全部**未读通知标为已读（清空未读角标）。\n\n显式化这个范围是为了让确认卡片能说清\"到底会动多少\"——留空即全标\n的隐式行为一旦被助手误用，等于一次点掉用户所有未读。",
+                    "description": "Scope 标记范围：\n  - ` + "`" + `listed` + "`" + `：只标记 IDs 里列出的那几条（此时 ids 不能为空，空则 400）；\n  - ` + "`" + `all` + "`" + `   ：把当前用户的**全部**未读通知标为已读（清空未读角标）。\n\n留空/不传时走既有 REST 兼容路径（向后兼容 GlobalInvitationBell.vue 的\n` + "`" + `{\"ids\":[...]}` + "`" + ` / ` + "`" + `{\"ids\":[]}` + "`" + ` 全标负载）；` + "`" + `extensions` + "`" + ` 仍标 ` + "`" + `x-agent-required` + "`" + `，\n模型侧必须显式传入 ` + "`" + `scope` + "`" + `，不能靠留空静默清空未读。",
                     "type": "string",
                     "enum": [
                         "listed",

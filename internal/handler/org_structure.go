@@ -86,9 +86,8 @@ func parseDepartmentID(c *gin.Context) (uint64, bool) {
 // @Accept       json
 // @Produce      json
 // @Param        body  body  createDepartmentRequest  true  "部门名称"
-// @Success      200   {object}  map[string]interface{}
+// @Success      200 {object} handler.DepartmentTopResponse
 // @Failure      403   {object}  map[string]string
-// @Success      201 {object} handler.DepartmentTopResponse
 // @Security     Bearer
 // @x-agent      {"id":"org.department_create","role":"admin","risk":"write","label_param":"name","always_confirm":true}
 // @x-agent-hint "Creates a department under the company. Company admins only. This changes the organisation structure, so it always asks first."
@@ -326,8 +325,7 @@ func (h *OrgStructureHandler) ListCompanyMembers(c *gin.Context) {
 // @Accept       json
 // @Produce      json
 // @Param        body  body  createJoinRequestRequest  true  "部门与理由"
-// @Success      200  {object}  map[string]interface{}
-// @Success      201 {object} handler.JoinRequestTopResponse
+// @Success      200 {object} handler.JoinRequestTopResponse
 // @Security     Bearer
 // @x-agent      {"id":"org.join_request_create","role":"viewer","risk":"write","label_param":"reason","always_confirm":true}
 // @x-agent-hint "Asks to join a department. Any member may apply; a company admin reviews it."

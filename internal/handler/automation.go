@@ -2,6 +2,7 @@ package handler
 
 import (
 	stderrors "errors"
+	"io"
 	"net/http"
 	"strconv"
 	"time"
@@ -481,13 +482,14 @@ func (h *AutomationHandler) ListNotifications(c *gin.Context) {
 }
 
 type markNotificationsReadRequest struct {
-	// Scope 标记范围，必填：
-	//   - `listed`：只标记 IDs 里列出的那几条；
+	// Scope 标记范围：
+	//   - `listed`：只标记 IDs 里列出的那几条（此时 ids 不能为空，空则 400）；
 	//   - `all`   ：把当前用户的**全部**未读通知标为已读（清空未读角标）。
 	//
-	// 显式化这个范围是为了让确认卡片能说清"到底会动多少"——留空即全标
-	// 的隐式行为一旦被助手误用，等于一次点掉用户所有未读。
-	Scope string `json:"scope" binding:"required,oneof=listed all" enums:"listed,all" extensions:"x-agent,x-agent-required"`
+	// 留空/不传时走既有 REST 兼容路径（向后兼容 GlobalInvitationBell.vue 的
+	// `{"ids":[...]}` / `{"ids":[]}` 全标负载）；`extensions` 仍标 `x-agent-required`，
+	// 模型侧必须显式传入 `scope`，不能靠留空静默清空未读。
+	Scope string `json:"scope" binding:"omitempty,oneof=listed all" enums:"listed,all" extensions:"x-agent,x-agent-required"`
 	// IDs 要标记已读的通知 ID（Scope=listed 时使用）。限长 100（目录列表硬顶）。
 	IDs []string `json:"ids" extensions:"x-agent,x-agent-maximum=100"`
 }
@@ -506,10 +508,20 @@ type markNotificationsReadRequest struct {
 // @Router       /notifications/read [post]
 func (h *AutomationHandler) MarkNotificationsRead(c *gin.Context) {
 	var req markNotificationsReadRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		h.fail(c, err)
+	if err := c.ShouldBindJSON(&req); err != nil && !stderrors.Is(err, io.EOF) {
+		// 返回 400 而非 h.fail（500），给前端一个可理解的校验错误；空 body（EOF）仍兼容旧全标语义。
+		_ = c.Error(errors.NewBadRequestError("invalid request body").WithDetails(err.Error()))
 		return
 	}
+
+	// 防护：显式声明 scope=listed 时 ids 不能为空——空列表传进 MarkRead 会静默清空全部未读。
+	// 不传 scope（""）属于既有前端（如 GlobalInvitationBell.vue 的 markNotificationsRead()）
+	// 的兼容路径，保持原语义：ids 非空标指定、ids 为空标全部。
+	if req.Scope == "listed" && len(req.IDs) == 0 {
+		_ = c.Error(errors.NewBadRequestError("ids must not be empty when scope is listed"))
+		return
+	}
+
 	ids := req.IDs
 	if req.Scope == "all" {
 		ids = nil

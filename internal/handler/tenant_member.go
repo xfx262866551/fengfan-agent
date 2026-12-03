@@ -382,13 +382,12 @@ func (h *TenantMemberHandler) UpdateMemberRole(c *gin.Context) {
 // @Accept       json
 // @Produce      json
 // @Param        request  body  types.MemberProfileUpdate    true  "岗位与工位配置"
-// @Success      200  {object}  map[string]interface{}
+// @Success      200  {object}  handler.DataResponse{data=types.TenantMemberResponse}
 // @Security     Bearer
 // @Param        id       path  string  true  "空间 ID" extensions(x-agent=workspace_id)
 // @Param        user_id  path  string  true  "用户 ID" extensions(x-agent=user_id)
-// @Success      200  {object}  handler.DataResponse{data=types.TenantMemberResponse}
 // @x-agent      {"id":"member.update_profile","role":"viewer","risk":"destructive","label_param":"user_id"}
-// @x-agent-hint "Updates a member\u2019s job title/category and seat. Members may edit their own profile; anything else needs an admin."
+// @x-agent-hint "Updates a member\u2019s job title/category and seat. Company admins may edit any active member; department admins may only edit active members of their own department; ordinary employees always receive 403."
 // @Router       /tenants/{id}/members/{user_id}/profile [patch]
 func (h *TenantMemberHandler) UpdateMemberProfile(c *gin.Context) {
 	ctx := c.Request.Context()

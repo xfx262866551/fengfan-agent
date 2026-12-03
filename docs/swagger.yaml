@@ -17058,20 +17058,19 @@ definitions:
         x-agent-maximum: "100"
       scope:
         description: |-
-          Scope 标记范围，必填：
-            - `listed`：只标记 IDs 里列出的那几条；
+          Scope 标记范围：
+            - `listed`：只标记 IDs 里列出的那几条（此时 ids 不能为空，空则 400）；
             - `all`   ：把当前用户的**全部**未读通知标为已读（清空未读角标）。
 
-          显式化这个范围是为了让确认卡片能说清"到底会动多少"——留空即全标
-          的隐式行为一旦被助手误用，等于一次点掉用户所有未读。
+          留空/不传时走既有 REST 兼容路径（向后兼容 GlobalInvitationBell.vue 的
+          `{"ids":[...]}` / `{"ids":[]}` 全标负载）；`extensions` 仍标 `x-agent-required`，
+          模型侧必须显式传入 `scope`，不能靠留空静默清空未读。
         enum:
         - listed
         - all
         type: string
         x-agent: true
         x-agent-required: true
-    required:
-    - scope
     type: object
   internal_handler.meEnvVarRequest:
     properties:
@@ -36081,8 +36080,9 @@ paths:
         label_param: user_id
         risk: destructive
         role: viewer
-      x-agent-hint: Updates a member’s job title/category and seat. Members may edit
-        their own profile; anything else needs an admin.
+      x-agent-hint: Updates a member’s job title/category and seat. Company admins
+        may edit any active member; department admins may only edit active members
+        of their own department; ordinary employees always receive 403.
   /tenants/{id}/memories:
     get:
       description: 返回调用者已确认的长期记忆
@@ -36825,11 +36825,6 @@ paths:
         "200":
           description: OK
           schema:
-            additionalProperties: true
-            type: object
-        "201":
-          description: Created
-          schema:
             $ref: '#/definitions/internal_handler.DepartmentTopResponse'
         "403":
           description: Forbidden
@@ -37074,11 +37069,6 @@ paths:
       responses:
         "200":
           description: OK
-          schema:
-            additionalProperties: true
-            type: object
-        "201":
-          description: Created
           schema:
             $ref: '#/definitions/internal_handler.JoinRequestTopResponse'
       security:
