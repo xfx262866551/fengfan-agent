@@ -395,6 +395,9 @@ const mentionGroupDefs = computed<Array<{ type: MentionItemType; label: string; 
   // 无权项根本不会进入 items，所以这里不需要额外门控。
   { type: 'colleague', label: t('mentionDetail.colleague'), icon: 'user' },
   { type: 'ai_seat', label: t('mentionDetail.aiSeat'), icon: 'robot' },
+  // 任务193/A104（P2②）：自动化与文档工作流实体。
+  { type: 'automation', label: t('mentionDetail.automation'), icon: 'automation' },
+  { type: 'doc_workflow', label: t('mentionDetail.docWorkflow'), icon: 'file' },
   { type: 'kb', label: t('common.knowledgeBase'), icon: 'folder' },
   { type: 'tag', label: t('mentionDetail.tag'), icon: 'tag' },
   { type: 'mcp', label: 'MCP', icon: 'tools' },

@@ -3,7 +3,10 @@ export type MentionItemType = 'kb' | 'file' | 'tag' | 'mcp' | 'skill'
   //  - colleague：本部门/公司白名单内的同事（跨部门与 unassigned 不出现）；
   //  - ai_seat：部门共享的 AI 数字员工工位（与同事同口径）。
   | 'colleague'
-  | 'ai_seat';
+  | 'ai_seat'
+  // 任务193/A104（P2②）：@ 里补的两类业务实体。
+  | 'automation'
+  | 'doc_workflow';
 
 /** TDesign icon for Skills in the agent editor, @-mention menu, and chat chips. */
 export const SKILL_ICON = 'system-code';

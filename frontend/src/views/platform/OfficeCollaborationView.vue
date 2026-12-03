@@ -129,7 +129,20 @@
       <template #icon><t-icon name="user-circle" /></template>
       {{ t('officeShell.console.trigger') }}
     </t-button>
-    <PersonalConsoleOverlay v-model:visible="consoleVisible" />
+    <PersonalConsoleOverlay v-model:visible="consoleVisible" @open-panel="openBusinessPanel" />
+
+    <!-- 任务193/A104（D4）：高频业务内嵌面板。办公室留在后面，
+         面板只暴露「当前要处理什么」+ 打开完整页 / 让助手做两个出口。 -->
+    <OfficeBusinessPanel
+      :visible="businessPanelVisible"
+      :title="businessPanelTitle"
+      :description="businessPanelDescription"
+      :items="businessPanelItems"
+      @close="businessPanelVisible = false"
+      @open-full="openBusinessFull"
+      @ask-assistant="askBusinessAssistant"
+      @open-item="openBusinessItem"
+    />
 
     <!-- 任务191/A102（决策 5）：底部常驻对话栏（与右侧面板共用同一会话 Store）。
          复核返工（P1-2）：**无部门态也保留**——决策 2 方案 A 明确要求
@@ -169,6 +182,9 @@ import OfficeConfigDrawer from '@/components/office3d/OfficeConfigDrawer.vue'
 // 任务191/A102：办公室首页壳层的功能组件（菜单、控制台、接待工位）。
 import OfficeBottomChatBar from '@/components/office-shell/OfficeBottomChatBar.vue'
 import PersonalConsoleOverlay from '@/components/office-shell/PersonalConsoleOverlay.vue'
+import OfficeBusinessPanel from '@/components/office-shell/OfficeBusinessPanel.vue'
+import { useAssistantStore } from '@/stores/assistant'
+import { useRoute, useRouter } from 'vue-router'
 import UnassignedReceptionCard from '@/components/office-shell/UnassignedReceptionCard.vue'
 import type { OfficeSceneHandle } from '@/components/office3d/OfficeScene'
 // 任务186/187 复核返工 P2-1②：品牌工具全部从**零 three** 的 officeBrandModel 取。
@@ -199,7 +215,10 @@ import { useAssistantPageContext } from '@/composables/useAssistantPageContext'
 
 const store = useOfficeCollaborationStore()
 const authStore = useAuthStore()
-const { t } = useI18n()
+const { t, te } = useI18n()
+const router = useRouter()
+const route = useRoute()
+const assistantStore = useAssistantStore()
 
 const sceneHost = ref<HTMLElement | null>(null)
 const scene = ref<OfficeSceneHandle | null>(null)
@@ -207,6 +226,93 @@ const ledgerVisible = ref(false)
 const ledgerPresetUser = ref('')
 /** 任务191/A102：个人控制台浮层可见性。 */
 const consoleVisible = ref(false)
+
+/**
+ * 内嵌业务面板（任务193/A104）。
+ *
+ * 只有四类高频业务走这里（知识库、自动化、文档工作流、我的协同）；其余卡片
+ * 是 fullscreen，直接跳旧深链。面板本身只放「当前要处理什么」的**白名单**摘要，
+ * 不做列表分页与检索——那些留在完整页。
+ */
+type PanelKind = 'knowledge-bases' | 'automations' | 'document-workflows' | 'my-collaboration'
+const businessPanelVisible = ref(false)
+const businessPanelKind = ref<PanelKind>('document-workflows')
+
+const PANEL_PATHS: Record<string, PanelKind> = {
+  'knowledge-bases': 'knowledge-bases',
+  automations: 'automations',
+  'document-workflows': 'document-workflows',
+  'my-collaboration': 'my-collaboration',
+}
+
+const businessPanelTitle = computed(() => {
+  const keys: Record<PanelKind, string> = {
+    'knowledge-bases': 'menu.knowledgeBase',
+    automations: 'menu.automations',
+    'document-workflows': 'menu.documentWorkflows',
+    'my-collaboration': 'menu.myCollaboration',
+  }
+  return t(keys[businessPanelKind.value])
+})
+
+const businessPanelDescription = computed(() => {
+  const keys: Record<PanelKind, string> = {
+    'knowledge-bases': 'officeShell.panel.descKnowledgeBase',
+    automations: 'officeShell.panel.descAutomations',
+    'document-workflows': 'officeShell.panel.descDocumentWorkflows',
+    'my-collaboration': 'officeShell.panel.descMyCollaboration',
+  }
+  const key = keys[businessPanelKind.value]
+  return te(key) ? t(key) : ''
+})
+
+/**
+ * 面板里的列表行：只用**已加载**的本地数据，不发新请求。
+ *
+ * 为什么：面板是「快速看一眼」的入口，点开就狂打接口会让办公室卡顿；
+ * 完整的检索与分页在完整页里。这里的行都来自控制台已经拉过的待办与会话。
+ */
+const businessPanelItems = computed(() => {
+  if (businessPanelKind.value === 'my-collaboration') {
+    return store.items.slice(0, 8).map((item) => ({
+      id: item.user_id,
+      title: item.user_name || item.user_id,
+      meta: [item.dept_name, item.job_title].filter(Boolean).join(' · '),
+    }))
+  }
+  return [] as Array<{ id: string; title: string; meta?: string }>
+})
+
+function openBusinessPanel(path: string) {
+  const kind = PANEL_PATHS[path]
+  if (!kind) return
+  businessPanelKind.value = kind
+  businessPanelVisible.value = true
+}
+
+function openBusinessFull() {
+  const path = businessPanelKind.value
+  businessPanelVisible.value = false
+  void router.push(`/platform/${path}`)
+}
+
+function askBusinessAssistant() {
+  businessPanelVisible.value = false
+  const prompts: Record<PanelKind, string> = {
+    'knowledge-bases': t('officeShell.console.prompts.knowledgeBase'),
+    automations: t('officeShell.console.prompts.automations'),
+    'document-workflows': t('officeShell.console.prompts.documentWorkflows'),
+    'my-collaboration': t('officeShell.console.prompts.myCollaboration'),
+  }
+  assistantStore.open({ query: prompts[businessPanelKind.value] })
+}
+
+function openBusinessItem(item: { id: string }) {
+  // 打开某位同僚的活动抽屉（与点工位一致），面板随后关闭。
+  businessPanelVisible.value = false
+  const member = store.items.find((entry) => entry.user_id === item.id)
+  if (member) onPickMember(member.user_id)
+}
 
 /** 协同抽屉：点工位/小人/显示器/2D/列表都落到这两个 ref 上。 */
 const drawerVisible = ref(false)
@@ -939,6 +1045,14 @@ watch(drawerVisible, (visible) => {
 })
 
 onMounted(async () => {
+  // 任务193/A104：⌘K 的「展开个人控制台」用 ?console=1 落到办公室后自动展开。
+  // 消费后立刻清掉 query，避免刷新/后退反复弹。
+  if (route.query.console === '1') {
+    consoleVisible.value = true
+    const next = { ...route.query }
+    delete next.console
+    void router.replace({ path: route.path, query: next })
+  }
   // 任务191/A102 复核返工（P1-4）：监听断点跨越。
   if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
     mobileQuery = window.matchMedia(MOBILE_QUERY)

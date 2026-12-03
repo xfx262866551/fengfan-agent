@@ -3,6 +3,8 @@ import type { Composer } from 'vue-i18n'
 import { openNewUserGuide } from '@/config/contextualGuides'
 import { useAssistantStore } from '@/stores/assistant'
 import { useSettingsStore } from '@/stores/settings'
+import { consoleFeatureCards } from '@/config/officeConsoleCatalog'
+import { useAuthStore } from '@/stores/auth'
 
 /**
  * A single command that can be searched and invoked from the palette.
@@ -111,7 +113,61 @@ export function buildCommands(ctx: CommandContext): CmdkCommand[] {
         openNewUserGuide()
       },
     },
+    // 任务193/A104（D4）：「返回办公室」与「展开个人控制台」。
+    {
+      id: 'open-office',
+      label: t('commandPalette.quick.office'),
+      icon: 'home',
+      keywords: ['office', 'home', 'headquarters', '办公室', '首页', 'офис'],
+      run: () => {
+        close()
+        router.push('/platform/office')
+      },
+    },
+    {
+      id: 'open-console',
+      label: t('commandPalette.quick.console'),
+      icon: 'user-circle',
+      keywords: ['console', 'me', 'todo', '控制台', '我的', 'консоль'],
+      run: () => {
+        close()
+        // 控制台由办公室页承载：先回办公室再展开（避免在别的页面弹空壳）。
+        router.push({ path: '/platform/office', query: { console: '1' } })
+      },
+    },
+    // 13 项业务入口：直接由控制台卡片目录生成，保证「⌘K 覆盖全部入口」
+    // 不会随卡片增删漏掉。无权限的卡片不在命令里出现（与菜单一致）。
+    ...consoleFeatureCards
+      .filter((card) => card.isAllowed(commandIdentity()))
+      .map((card) => ({
+        id: `open-feature-${card.key}`,
+        label: t(card.labelKey) === card.labelKey ? card.fallbackLabel : t(card.labelKey),
+        icon: card.icon,
+        keywords: [card.key, card.path, card.fallbackLabel],
+        run: () => {
+          close()
+          router.push(`/platform/${card.path}`)
+        },
+      })),
   ]
+}
+
+/**
+ * 命令面板需要的身份快照（任务193/A104）。
+ *
+ * 与 PersonalConsoleOverlay 用同一份 `ConsoleIdentity` 判定，避免「控制台灰调
+ * 但 ⌘K 还能跳过去」这种两套口径。无 auth store 时（极早期）按最小权限处理。
+ */
+function commandIdentity() {
+  // auth store 在 platform 壳层内一定已建立（命令面板只在那里出现）；
+  // 万一未建立，pinia 会抛错由上层错误边界处理，而不是静默降级成"全无权限"
+  // ——后者会让用户以为入口消失了却没有任何提示。
+  const auth = useAuthStore()
+  return {
+    isCompanyAdmin: auth.isCompanyAdmin,
+    isDepartmentAdmin: auth.isDepartmentAdmin,
+    hasRole: (role: string) => auth.hasRole(role as 'viewer' | 'contributor' | 'admin' | 'owner'),
+  }
 }
 
 /**

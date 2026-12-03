@@ -148,6 +148,8 @@ export interface OfficeSceneHandle {
   showDepartment: (members: MonitorScreenState[], skin: AvatarSkin) => void
   /** 更新 L1 房间徽标（人数变化时只重绘门牌）。 */
   updateCampusRoom: (room: CampusRoom) => void
+  /** 任务193/A104：暂停/恢复渲染帧循环（全屏管理页打开时暂停）。 */
+  setPaused: (paused: boolean) => void
   /** 任务187/A98：刷新品牌层（品牌变更后重建背景墙与门蚀刻）。 */
   setBrand: (
     brand: OfficeBrandInput | null,
@@ -599,12 +601,20 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
   // ---- 渲染循环 ----
   let rafId = 0
   let disposed = false
+  // 任务193/A104：全屏打开重型管理页时暂停渲染帧循环。
+  // RAF 链保持不动（避免重建与状态重活），只跳过动画与绘制开销。
+  let paused = false
   let lastSaverTick = performance.now()
   const clock = new THREE.Clock()
 
   function frame() {
     if (disposed) return
     rafId = requestAnimationFrame(frame)
+    if (paused) {
+      // 吃掉这段时间，恢复时 elapsed 不会突然跳到几十秒。
+      clock.getDelta()
+      return
+    }
     const elapsed = clock.getElapsedTime()
     const now = performance.now()
 
@@ -696,6 +706,20 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
   return {
     get viewMode() {
       return viewMode
+    },
+    /**
+     * 暂停/恢复渲染帧循环（任务193/A104）。
+     *
+     * 全屏管理页打开时暂停：办公室被遮住，继续渲染纯属浪费；同时避免
+     * 后台 WebGL 在用户看不见时争 GPU。恢复时重置时钟基准，防动画瞬移。
+     */
+    setPaused(next: boolean) {
+      if (paused === next) return
+      paused = next
+      if (!paused) {
+        lastSaverTick = performance.now()
+        clock.getDelta()
+      }
     },
     setBrand(
       brand: OfficeBrandInput | null,

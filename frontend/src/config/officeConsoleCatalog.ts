@@ -19,6 +19,17 @@ export interface ConsoleIdentity {
   hasRole: (role: 'viewer' | 'contributor' | 'admin' | 'owner') => boolean
 }
 
+/**
+ * 卡片打开形态（任务193/A104 / D4）。
+ *
+ *  - `panel`：办公室内嵌面板（高频、轻量，办公室留在后面）；
+ *  - `fullscreen`：重型管理页全屏打开，同时挂载可一键返回的悬浮迷你窗。
+ *
+ * 三态（`panel` / `fullscreen` / 深链）共用同一个入口：控制台点卡片时按
+ * `presentation` 决定行为，旧路由深链 100% 保持可达。
+ */
+export type ConsoleCardPresentation = 'panel' | 'fullscreen'
+
 export interface ConsoleFeatureCard {
   /** 稳定键（单测与埋点用）。 */
   key: string
@@ -35,6 +46,11 @@ export interface ConsoleFeatureCard {
   fallbackRoleLabel: string
   /** 纯函数判定：给身份快照，返回是否可用。 */
   isAllowed: (identity: ConsoleIdentity) => boolean
+  /** 打开形态（任务193）：内嵌面板或全屏+迷你窗。 */
+  presentation: ConsoleCardPresentation
+  /** 「让助手做」的引导词 i18n 键（未登记时用 fallbackPrompt）。 */
+  assistantPromptKey: string
+  fallbackPrompt: string
 }
 
 /** 角色判定的小工具：公司管理员恒通过；否则按最低角色。 */
@@ -63,6 +79,9 @@ export const consoleFeatureCards: ConsoleFeatureCard[] = [
     requiredRoleLabelKey: 'officeShell.console.roles.viewer',
     fallbackRoleLabel: '成员',
     isAllowed: roleAtLeast('viewer'),
+    presentation: 'fullscreen' as const,
+    assistantPromptKey: 'officeShell.console.prompts.knowledgeBase',
+    fallbackPrompt: '帮我找一下公司制度里关于这件事的规定',
   },
   {
     key: 'agents',
@@ -73,6 +92,9 @@ export const consoleFeatureCards: ConsoleFeatureCard[] = [
     requiredRoleLabelKey: 'officeShell.console.roles.viewer',
     fallbackRoleLabel: '成员',
     isAllowed: roleAtLeast('viewer'),
+    presentation: 'fullscreen' as const,
+    assistantPromptKey: 'officeShell.console.prompts.agents',
+    fallbackPrompt: '有哪些智能体能帮我处理这类任务',
   },
   {
     key: 'document-workflows',
@@ -83,6 +105,9 @@ export const consoleFeatureCards: ConsoleFeatureCard[] = [
     requiredRoleLabelKey: 'officeShell.console.roles.viewer',
     fallbackRoleLabel: '成员',
     isAllowed: roleAtLeast('viewer'),
+    presentation: 'panel' as const,
+    assistantPromptKey: 'officeShell.console.prompts.documentWorkflows',
+    fallbackPrompt: '列出等我审批的公文',
   },
   {
     key: 'my-collaboration',
@@ -93,6 +118,9 @@ export const consoleFeatureCards: ConsoleFeatureCard[] = [
     requiredRoleLabelKey: 'officeShell.console.roles.viewer',
     fallbackRoleLabel: '成员',
     isAllowed: roleAtLeast('viewer'),
+    presentation: 'panel' as const,
+    assistantPromptKey: 'officeShell.console.prompts.myCollaboration',
+    fallbackPrompt: '列出等我处理的事项和待回复的批示',
   },
   {
     key: 'automations',
@@ -103,6 +131,9 @@ export const consoleFeatureCards: ConsoleFeatureCard[] = [
     requiredRoleLabelKey: 'officeShell.console.roles.admin',
     fallbackRoleLabel: '管理员',
     isAllowed: roleAtLeast('admin'),
+    presentation: 'panel' as const,
+    assistantPromptKey: 'officeShell.console.prompts.automations',
+    fallbackPrompt: '列出等我授权的自动化运行',
   },
   {
     key: 'artifacts',
@@ -113,6 +144,9 @@ export const consoleFeatureCards: ConsoleFeatureCard[] = [
     requiredRoleLabelKey: 'officeShell.console.roles.admin',
     fallbackRoleLabel: '管理员',
     isAllowed: roleAtLeast('admin'),
+    presentation: 'panel' as const,
+    assistantPromptKey: 'officeShell.console.prompts.artifacts',
+    fallbackPrompt: '列出我最近生成的产物',
   },
   {
     key: 'toolbox',
@@ -123,6 +157,9 @@ export const consoleFeatureCards: ConsoleFeatureCard[] = [
     requiredRoleLabelKey: 'officeShell.console.roles.admin',
     fallbackRoleLabel: '管理员',
     isAllowed: roleAtLeast('admin'),
+    presentation: 'fullscreen' as const,
+    assistantPromptKey: 'officeShell.console.prompts.toolbox',
+    fallbackPrompt: '看看工具箱里有哪些技能和 MCP 服务',
   },
   {
     key: 'operations',
@@ -133,6 +170,9 @@ export const consoleFeatureCards: ConsoleFeatureCard[] = [
     requiredRoleLabelKey: 'officeShell.console.roles.deptAdmin',
     fallbackRoleLabel: '部门管理员',
     isAllowed: (identity) => identity.isCompanyAdmin || identity.isDepartmentAdmin,
+    presentation: 'fullscreen' as const,
+    assistantPromptKey: 'officeShell.console.prompts.operations',
+    fallbackPrompt: '看一下本周的运营统计概况',
   },
   {
     key: 'external-data-sources',
@@ -143,6 +183,9 @@ export const consoleFeatureCards: ConsoleFeatureCard[] = [
     requiredRoleLabelKey: 'officeShell.console.roles.companyAdmin',
     fallbackRoleLabel: '公司管理员',
     isAllowed: companyAdminOnly,
+    presentation: 'fullscreen' as const,
+    assistantPromptKey: 'officeShell.console.prompts.externalDataSources',
+    fallbackPrompt: '数据中台现在接了哪些库',
   },
   {
     key: 'knowledge-quality',
@@ -153,6 +196,9 @@ export const consoleFeatureCards: ConsoleFeatureCard[] = [
     requiredRoleLabelKey: 'officeShell.console.roles.companyAdmin',
     fallbackRoleLabel: '公司管理员',
     isAllowed: companyAdminOnly,
+    presentation: 'fullscreen' as const,
+    assistantPromptKey: 'officeShell.console.prompts.knowledgeQuality',
+    fallbackPrompt: '列出最近没人搜到的文档',
   },
   {
     key: 'health',
@@ -163,6 +209,9 @@ export const consoleFeatureCards: ConsoleFeatureCard[] = [
     requiredRoleLabelKey: 'officeShell.console.roles.companyAdmin',
     fallbackRoleLabel: '公司管理员',
     isAllowed: companyAdminOnly,
+    presentation: 'fullscreen' as const,
+    assistantPromptKey: 'officeShell.console.prompts.health',
+    fallbackPrompt: '平台现在健康吗，有没有异常',
   },
   {
     key: 'organizations',
@@ -173,6 +222,9 @@ export const consoleFeatureCards: ConsoleFeatureCard[] = [
     requiredRoleLabelKey: 'officeShell.console.roles.companyAdmin',
     fallbackRoleLabel: '公司管理员',
     isAllowed: companyAdminOnly,
+    presentation: 'fullscreen' as const,
+    assistantPromptKey: 'officeShell.console.prompts.organizations',
+    fallbackPrompt: '列出公司现在的部门与人数',
   },
   {
     key: 'settings',
@@ -183,6 +235,9 @@ export const consoleFeatureCards: ConsoleFeatureCard[] = [
     requiredRoleLabelKey: 'officeShell.console.roles.viewer',
     fallbackRoleLabel: '成员',
     isAllowed: roleAtLeast('viewer'),
+    presentation: 'fullscreen' as const,
+    assistantPromptKey: 'officeShell.console.prompts.settings',
+    fallbackPrompt: '我可以在系统设置里配置什么',
   },
 ]
 

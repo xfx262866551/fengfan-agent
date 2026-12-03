@@ -56,6 +56,9 @@ import { SKILL_ICON, isPeopleMention, type MentionItem, type MentionItemType, ty
 // 任务191/A102 定点返工（P1-C）：@ 按权提及的纯函数 + 既有只读态势快照。
 import { canSeeAISeat, canSeeColleague, selectAllowedMentions } from '@/utils/assistantMentions';
 import { useOfficeCollaborationStore } from '@/stores/officeCollaboration';
+// 任务193/A104（P2②）：@ 业务实体候选的既有只读数据源。
+import { listAutomations } from '@/api/automation';
+import { listDocumentWorkflows } from '@/api/document-workflow';
 import { toolboxLocation } from '@/config/toolbox';
 import { supportedLevels, levelLabelKey, levelFromLegacy, clampLevel, modelCannotDisableThinking, type ReasoningLevel } from '@/utils/reasoningEffort';
 import { customAgentStreamMode } from '@/utils/agent-mode';
@@ -1434,6 +1437,21 @@ watch(showMention, visible => {
 const loadMentionItems = async (q: string, resetIndex = true, append = false) => {
   console.log('[Mention] loadMentionItems called with query:', q, 'append:', append);
 
+  // 任务193/A104（P2①）：主聊天页冷刷新时没有经过办公室页，officeStore 的
+  // 态势快照是空的，于是 @ 里看不到同事与 AI 工位。这里**按需懒加载**一次：
+  //   - 只在有有效 tenantId 时拉（无租户会 403/409，制造噪音）；
+  //   - 已经有快照就跳过（办公室页加载过的情况不重复请求）。
+  if (!append && !officeStore.snapshot) {
+    const tid = Number(mentionAuth.effectiveTenantId) || 0
+    if (tid > 0) {
+      try {
+        await officeStore.load(tid)
+      } catch {
+        // 快照加载失败不影响其它候选（知识库/文件仍可用）。
+      }
+    }
+  }
+
   const seq = append ? mentionLoadSeq : ++mentionLoadSeq;
   const isStale = () => seq !== mentionLoadSeq;
   const nextGroupCounts: Partial<Record<MentionItemType, number>> = append ? mentionGroupCounts.value : {};
@@ -1450,6 +1468,9 @@ const loadMentionItems = async (q: string, resetIndex = true, append = false) =>
   // 后端已按 office scope 裁剪（跨部门 / unassigned 根本不在 items 里），
   // 前端再用 canSeeColleague/canSeeAISeat 做第二道过滤。两层都过才出现。
   let peopleItems: MentionItem[] = [];
+  // 任务193/A104（P2②）：自动化与文档工作流实体（白名单 id/名称/状态）。
+  let automationItems: MentionItem[] = [];
+  let docWorkflowItems: MentionItem[] = [];
   let skillItems: MentionItem[] = [];
   if (!append) {
     let availableKbs: any[];
@@ -1781,6 +1802,46 @@ const loadMentionItems = async (q: string, resetIndex = true, append = false) =>
     nextGroupCounts.ai_seat = peopleItems.filter(item => item.type === 'ai_seat').length
   }
 
+  // 任务193/A104（P2②）：@ 里补「自动化」与「文档工作流」两类业务实体。
+  //
+  // 只拉取**当前身份可见**的项：自动化列表接口本身按 owner 过滤；文档工作流按
+  // 审批视角返回。两者都只投影 id/名称（白名单），不含正文。
+  if (!append) {
+    const needle = q.trim().toLowerCase()
+    try {
+      const [autoRes, docRes] = await Promise.all([
+        listAutomations().catch(() => null),
+        listDocumentWorkflows(Number(mentionAuth.effectiveTenantId) || 0).catch(() => null),
+      ])
+      if (isStale()) return
+      const autos = Array.isArray((autoRes as any)?.data) ? (autoRes as any).data : []
+      automationItems = autos
+        .map((a: any) => ({
+          id: String(a.id || ''),
+          name: a.name || a.id,
+          type: 'automation' as const,
+          description: a.enabled === false ? (t('mentionDetail.automationPaused') || '已暂停') : '',
+          allowed: true,
+        }))
+        .filter((item: MentionItem) => item.id && (!needle || item.name.toLowerCase().includes(needle)))
+      const docs = Array.isArray((docRes as any)?.data) ? (docRes as any).data : []
+      docWorkflowItems = docs
+        .map((d: any) => ({
+          id: String(d.id || ''),
+          name: d.title || d.id,
+          type: 'doc_workflow' as const,
+          description: d.status || '',
+          allowed: true,
+        }))
+        .filter((item: MentionItem) => item.id && (!needle || item.name.toLowerCase().includes(needle)))
+      nextGroupCounts.automation = automationItems.length
+      nextGroupCounts.doc_workflow = docWorkflowItems.length
+    } catch {
+      automationItems = []
+      docWorkflowItems = []
+    }
+  }
+
   if (isStale()) return;
   if (!append) mentionGroupCounts.value = nextGroupCounts;
   if (append) {
@@ -1789,7 +1850,8 @@ const loadMentionItems = async (q: string, resetIndex = true, append = false) =>
   } else {
     // 同事 / AI 工位排在知识库前：它们是最"人"的入口，且数量少、命中率高。
     mentionItems.value = [
-      ...peopleItems, ...kbItems, ...tagItems, ...mcpItems, ...skillItems, ...fileItems,
+      ...peopleItems, ...automationItems, ...docWorkflowItems,
+      ...kbItems, ...tagItems, ...mcpItems, ...skillItems, ...fileItems,
     ];
   }
   console.log('[Mention] Total items:', mentionItems.value.length, { peopleItems: peopleItems.length, kbItems: kbItems.length, fileItems: fileItems.length, tagItems: tagItems.length, mcpItems: mcpItems.length, skillItems: skillItems.length });

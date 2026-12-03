@@ -87,16 +87,28 @@
             :disabled="card.allowed"
             placement="top"
           >
-            <button
-              type="button"
-              class="console__feature"
-              :class="{ 'is-disabled': !card.allowed }"
-              :disabled="!card.allowed"
-              @click="openFeature(card.path)"
-            >
-              <t-icon :name="card.icon" size="20px" />
-              <span>{{ card.label }}</span>
-            </button>
+            <div class="console__feature-wrap">
+              <button
+                type="button"
+                class="console__feature"
+                :class="{ 'is-disabled': !card.allowed }"
+                :disabled="!card.allowed"
+                @click="openFeature(card)"
+              >
+                <t-icon :name="card.icon" size="20px" />
+                <span>{{ card.label }}</span>
+              </button>
+              <!-- 任务193/A104：「让助手做」——每条卡片一个入口，开新会话。 -->
+              <button
+                type="button"
+                class="console__feature-ask"
+                :disabled="!card.allowed"
+                :aria-label="t('officeShell.console.askAssistant')"
+                @click.stop="askCardAssistant(card)"
+              >
+                {{ t('officeShell.console.askAssistant') }}
+              </button>
+            </div>
           </t-tooltip>
         </div>
       </section>
@@ -126,7 +138,11 @@ import { toHistoryItems, topSessionHistory } from '@/utils/sessionHistory'
 import { consoleFeatureCards } from '@/config/officeConsoleCatalog'
 
 const props = defineProps<{ visible: boolean }>()
-const emit = defineEmits<{ (e: 'update:visible', value: boolean): void }>()
+const emit = defineEmits<{
+  (e: 'update:visible', value: boolean): void
+  /** 任务193/A104：卡片要求就地打开内嵌面板（办公室留在后面）。 */
+  (e: 'openPanel', path: string): void
+}>()
 
 const { t, te } = useI18n()
 const router = useRouter()
@@ -285,9 +301,34 @@ function openAllHistory() {
   assistant.openHistory()
 }
 
-function openFeature(path: string) {
+/**
+ * 打开功能卡片（任务193/A104）。
+ *
+ * 按 `presentation` 分流：
+ *  - `panel`：交给宿主（办公室页）就地弹内嵌面板，办公室留在后面；
+ *  - `fullscreen`：跳旧深链全屏打开，宿主会挂悬浮迷你窗（一键返回）。
+ *
+ * 两条路都保留旧路由深链 100% 可达——全屏页就是原来的 `/platform/<path>`。
+ */
+function openFeature(card: { path: string; presentation: 'panel' | 'fullscreen' }) {
   emit('update:visible', false)
-  router.push(`/platform/${path}`)
+  if (card.presentation === 'panel') {
+    emit('openPanel', card.path)
+    return
+  }
+  router.push(`/platform/${card.path}`)
+}
+
+/**
+ * 「让助手做」：开新会话并预填引导词。
+ *
+ * 复用 `assistant.open({ query })`——它在有 query 时会先清空 sessionId，
+ * 也就是**强制新会话**，不会把这件事混进上一段对话。
+ */
+function askCardAssistant(card: { assistantPromptKey: string; fallbackPrompt: string }) {
+  emit('update:visible', false)
+  const prompt = te(card.assistantPromptKey) ? t(card.assistantPromptKey) : card.fallbackPrompt
+  assistant.open({ query: prompt })
 }
 
 // 每次打开都刷新一次（待办与置顶状态会变）。

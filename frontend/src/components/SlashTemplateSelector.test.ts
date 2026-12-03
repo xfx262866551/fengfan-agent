@@ -85,7 +85,8 @@ test('Input-field 的 @ 候选按权过滤同事与 AI 工位', () => {
   // 过滤与去重必须走与单测同一个纯函数。
   assert.match(inputField, /selectAllowedMentions\(candidates\)/)
   // 候选被并入最终列表。
-  assert.match(inputField, /\.\.\.peopleItems, \.\.\.kbItems/)
+  // 任务193/A104（P2②）：people 之后新增自动化与文档工作流两类实体。
+  assert.match(inputField, /\.\.\.peopleItems, \.\.\.automationItems, \.\.\.docWorkflowItems/)
 })
 
 test('同事 / AI 工位随消息发送但不污染检索目标', () => {

@@ -1,6 +1,7 @@
 <template>
-    <div class="main" ref="dropzone" :style="{ '--sidebar-width': `${uiStore.sidebarDisplayWidth}px` }">
-        <Menu></Menu>
+    <div class="main" ref="dropzone" :style="{ '--sidebar-width': uiStore.classicSidebarVisible ? `${uiStore.sidebarDisplayWidth}px` : '0px' }">
+        <!-- 任务193/A104（D4）：左栏收敛。默认隐藏（办公室成为壳），系统设置可恢复。 -->
+        <Menu v-if="uiStore.classicSidebarVisible"></Menu>
         <div v-if="isRouterAlive" class="platform-route-outlet">
             <RouterView />
         </div>
@@ -20,11 +21,14 @@
         <UploadTasksPanel />
         <!-- 带遮罩层的新手引导：首次进入自动开启，可从用户菜单顶部昵称旁帮助按钮重新打开 -->
         <NewUserGuide />
+        <!-- 任务193/A104（D4）：重型管理页打开时，办公室缩为右下角悬浮迷你窗，
+             一键返回。这里只渲染入口；办公室页自身在离开时已暂停 3D 渲染。 -->
+        <OfficeMiniPiP v-if="isHeavyManagementRoute" />
     </div>
 </template>
 <script setup lang="ts">
 import Menu from '@/components/menu.vue'
-import { ref, onMounted, onUnmounted, nextTick, provide, watch } from 'vue';
+import { ref, computed, onMounted, onUnmounted, nextTick, provide, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router'
 import UploadMask from '@/components/upload-mask.vue'
 import Settings from '@/views/settings/Settings.vue'
@@ -34,6 +38,7 @@ import AssistantLauncher from '@/components/assistant/AssistantLauncher.vue'
 import AssistantPageBridge from '@/components/assistant/AssistantPageBridge.vue'
 import UploadTasksPanel from '@/components/upload-tasks/UploadTasksPanel.vue'
 import NewUserGuide from '@/components/NewUserGuide.vue'
+import OfficeMiniPiP from '@/components/office-shell/OfficeMiniPiP.vue'
 import { useCommandPaletteStore } from '@/stores/commandPalette'
 import { useChatResourcesStore } from '@/stores/chatResources'
 import { useUIStore } from '@/stores/ui'
@@ -50,6 +55,14 @@ let ismask = ref(false)
 const { t } = useI18n();
 
 const isRouterAlive = ref(true)
+
+/**
+ * 是否为「重型管理页」（任务193/A104）。
+ *
+ * 判定用 `route.meta.heavyManagement`，由路由表显式声明——不在组件里硬编码
+ * 一串 path，避免新增页面时漏改。这些页全屏打开时办公室挂迷你窗。
+ */
+const isHeavyManagementRoute = computed(() => route.meta?.heavyManagement === true)
 const reloadApp = () => {
     isRouterAlive.value = false
     nextTick(() => {

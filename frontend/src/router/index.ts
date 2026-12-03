@@ -136,13 +136,13 @@ const router = createRouter({
           path: "knowledge-bases",
           name: "knowledgeBaseList",
           component: () => import("../views/knowledge/KnowledgeBaseList.vue"),
-          meta: { requiresInit: true, requiresAuth: true }
+          meta: { requiresInit: true, requiresAuth: true, heavyManagement: true }
         },
         {
           path: "knowledge-bases/:kbId",
           name: "knowledgeBaseDetail",
           component: () => import("../views/knowledge/KnowledgeBase.vue"),
-          meta: { requiresInit: true, requiresAuth: true }
+          meta: { requiresInit: true, requiresAuth: true, heavyManagement: true }
         },
         {
           path: "knowledge-search",
@@ -165,7 +165,7 @@ const router = createRouter({
           path: "toolbox/:section?",
           name: "toolbox",
           component: () => import("../views/toolbox/Toolbox.vue"),
-          meta: { requiresInit: true, requiresAuth: true }
+          meta: { requiresInit: true, requiresAuth: true, heavyManagement: true }
         },
         {
           path: "automations/:automationId?",
@@ -177,7 +177,7 @@ const router = createRouter({
           path: "operations",
           name: "operationsStats",
           component: () => import("../views/platform/OperationsStats.vue"),
-          meta: { requiresInit: true, requiresAuth: true }
+          meta: { heavyManagement: true, requiresInit: true, requiresAuth: true }
         },
         {
           // 任务156/A82：知识质量运营治理（点踩队列 + 零命中巡检）。
@@ -186,7 +186,7 @@ const router = createRouter({
           path: "knowledge-quality",
           name: "knowledgeQuality",
           component: () => import("../views/platform/KnowledgeQuality.vue"),
-          meta: { requiresInit: true, requiresAuth: true }
+          meta: { heavyManagement: true, requiresInit: true, requiresAuth: true }
         },
         {
           // 任务158/A84：平台审计日志与安全导出/保留清理入口。
@@ -200,7 +200,7 @@ const router = createRouter({
           path: "health",
           name: "healthOverview",
           component: () => import("../views/platform/HealthOverview.vue"),
-          meta: { requiresInit: true, requiresAuth: true }
+          meta: { heavyManagement: true, requiresInit: true, requiresAuth: true }
         },
         {
           // 任务182/A93（design D7）：数字员工办公室。
@@ -231,7 +231,7 @@ const router = createRouter({
           path: "external-data-sources",
           name: "externalDataSources",
           component: () => import("../views/platform/ExternalDataSources.vue"),
-          meta: { requiresInit: true, requiresAuth: true }
+          meta: { heavyManagement: true, requiresInit: true, requiresAuth: true }
         },
         {
           // 文档工作流（阶段2）：起草 → 人审 → 下发。
@@ -251,7 +251,7 @@ const router = createRouter({
           path: "agents",
           name: "agentList",
           component: () => import("../views/agent/AgentList.vue"),
-          meta: { requiresInit: true, requiresAuth: true, requiredCapability: 'agents' }
+          meta: { heavyManagement: true, requiresInit: true, requiresAuth: true, requiredCapability: 'agents' }
         },
         {
           path: "integrations",
