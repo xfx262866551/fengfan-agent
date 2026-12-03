@@ -1596,6 +1596,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(handler.NewBudgetQuotaHandler))
 	must(container.Invoke(func(
 		budgetSvc *service.BudgetQuotaService,
+		redisClient *redis.Client,
 		recorderHook service.UsageRecordedHook,
 		chatRec *service.ChatRecordingService,
 		modelBudget service.ModelBudgetTarget,
@@ -1606,6 +1607,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		if budgetSvc == nil {
 			return
 		}
+		budgetSvc.SetRedisClient(redisClient)
 		// 任务 174 批 1：全部改为编译期接口直调，签名不匹配即无法编译，
 		// 彻底消除 SetBudgetService / SetOnRecorded 静默失效隐患。
 		recorderHook.SetOnRecorded(budgetSvc.RecordUsageDelta)
@@ -2066,7 +2068,8 @@ func initDatabase(cfg *config.Config) (*gorm.DB, error) {
 			}
 		}
 		sqlite_vec.Auto()
-		dsn := dbPath + "?_journal_mode=WAL&_busy_timeout=5000&_foreign_keys=on"
+		// #14：将 _busy_timeout 提升至 10s 缓冲并发等待，同时主写池保持 MaxOpenConns(1) 避免事务升级死锁。
+		dsn := dbPath + "?_journal_mode=WAL&_busy_timeout=10000&_foreign_keys=on"
 		dialector = sqlite.Open(dsn)
 		sqliteDBPath = dbPath
 		migrateDSN = "sqlite3://" + dbPath

@@ -598,41 +598,33 @@ func (r *messageRepository) UpdateMessageKnowledgeID(
 }
 
 // RewriteSandboxCheckpoints retargets copied checkpoints onto the forked
-// session's live sandbox. CommitSHA / CommittedAt are left untouched: the git
-// objects are in the snapshot, only the sandbox identity changed.
+// session's live sandbox in a single bulk UPDATE (#16). CommitSHA / CommittedAt
+// are left untouched: the git objects are in the snapshot, only sandbox_id changed.
 func (r *messageRepository) RewriteSandboxCheckpoints(
 	ctx context.Context, sessionID, oldSandboxID, newSandboxID string,
 ) error {
 	if sessionID == "" || oldSandboxID == "" || newSandboxID == "" || oldSandboxID == newSandboxID {
 		return nil
 	}
-	var messages []*types.Message
-	if err := r.db.WithContext(ctx).
-		Where("session_id = ?", sessionID).
-		Find(&messages).Error; err != nil {
-		return err
+	db := r.db.WithContext(ctx).Model(&types.Message{})
+	if r.db.Dialector.Name() == "postgres" {
+		return db.
+			Where("session_id = ? AND deleted_at IS NULL AND sandbox_checkpoint IS NOT NULL AND sandbox_checkpoint->>'sandbox_id' = ?",
+				sessionID, oldSandboxID).
+			UpdateColumn("sandbox_checkpoint",
+				gorm.Expr("jsonb_set(sandbox_checkpoint, '{sandbox_id}', to_jsonb(?::text))", newSandboxID)).
+			Error
 	}
-	for _, message := range messages {
-		if message == nil || message.SandboxCheckpoint == nil {
-			continue
-		}
-		if message.SandboxCheckpoint.SandboxID != oldSandboxID {
-			continue
-		}
-		updated := *message.SandboxCheckpoint
-		updated.SandboxID = newSandboxID
-		if err := r.db.WithContext(ctx).
-			Model(&types.Message{}).
-			Where("id = ? AND session_id = ?", message.ID, sessionID).
-			Update("sandbox_checkpoint", updated).Error; err != nil {
-			return err
-		}
-	}
-	return nil
+	return db.
+		Where("session_id = ? AND deleted_at IS NULL AND sandbox_checkpoint IS NOT NULL AND json_extract(sandbox_checkpoint, '$.sandbox_id') = ?",
+			sessionID, oldSandboxID).
+		UpdateColumn("sandbox_checkpoint",
+			gorm.Expr("json_set(sandbox_checkpoint, '$.sandbox_id', ?)", newSandboxID)).
+		Error
 }
 
 // GetSessionAttachments returns every user-uploaded attachment in creation
-// order while projecting only the attachments JSON column.
+// order while projecting only the attachments JSON column (bounded LIMIT 500, #33).
 func (r *messageRepository) GetSessionAttachments(
 	ctx context.Context, sessionID string,
 ) (types.MessageAttachments, error) {
@@ -648,6 +640,7 @@ func (r *messageRepository) GetSessionAttachments(
 		Select("attachments", "created_at").
 		Where("session_id = ? AND deleted_at IS NULL", sessionID).
 		Order("created_at ASC").
+		Limit(500).
 		Find(&rows).Error; err != nil {
 		return nil, err
 	}

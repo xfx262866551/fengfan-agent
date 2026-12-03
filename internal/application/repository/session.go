@@ -124,7 +124,7 @@ func (r *sessionRepository) GetByTenantID(ctx context.Context, tenantID uint64, 
 	err := applySessionUserScope(
 		r.db.WithContext(ctx).Where("tenant_id = ? AND kind = ''", tenantID),
 		userID,
-	).Order("updated_at DESC").Find(&sessions).Error
+	).Order("updated_at DESC").Limit(500).Find(&sessions).Error
 	if err != nil {
 		return nil, err
 	}

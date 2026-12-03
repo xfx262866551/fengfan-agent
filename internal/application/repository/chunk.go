@@ -249,6 +249,8 @@ func (r *chunkRepository) ListPagedChunksByKnowledgeID(
 			db = db.Where("is_enabled = ?", *isEnabled)
 		}
 		if keyword != "" {
+			// #31：管理后台分块搜索需支持中文子串匹配；chunks 表当前无 CJK 分词 GIN 索引，
+			// PG simple to_tsvector 仅按空格分词会破坏中文子串检索，故保留 ESCAPE LIKE/ILIKE。
 			like := "%" + escapeLikeKeyword(keyword) + "%"
 
 			// Document type: search content only
@@ -327,10 +329,14 @@ func (r *chunkRepository) ListPagedChunksByKnowledgeID(
 		}
 	}
 
+	limit := page.Limit()
+	if limit <= 0 || limit > 200 {
+		limit = 200
+	}
 	if err := dataQuery.
 		Order(orderClause).
 		Offset(page.Offset()).
-		Limit(page.Limit()).
+		Limit(limit).
 		Find(&chunks).Error; err != nil {
 		return nil, 0, err
 	}

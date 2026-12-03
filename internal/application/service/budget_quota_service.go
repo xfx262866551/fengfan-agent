@@ -17,14 +17,47 @@ import (
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"github.com/redis/go-redis/v9"
 )
 
 const (
-	defaultBudgetCacheTTL  = 20 * time.Second
-	defaultTenantCacheTTL  = 30 * time.Second
-	defaultBudgetWarnPct   = 80
-	budgetWarningHeaderCap = 512
+	defaultBudgetCacheTTL        = 20 * time.Second
+	defaultTenantCacheTTL        = 30 * time.Second
+	defaultBudgetWarnPct         = 80
+	budgetWarningHeaderCap       = 512
+	budgetInflightKeyPrefix      = "weknora:budget:inflight:"
+	defaultBudgetPredeductTokens = int64(4000)
+	budgetInflightTTLSec         = 600
 )
+
+// budgetReserveScript 工单 #6：原子判断「已用 + 在途预扣 < 上限」后才递增在途预扣，
+// 超限时零递增（绝不泄漏额度）。
+var budgetReserveScript = redis.NewScript(`
+local inflight = tonumber(redis.call('GET', KEYS[1]) or '0')
+local used = tonumber(ARGV[1])
+local est = tonumber(ARGV[2])
+local lim = tonumber(ARGV[3])
+local ttl = tonumber(ARGV[4])
+if lim > 0 and (used + inflight) >= lim then
+	return {0, inflight}
+end
+local nextVal = redis.call('INCRBY', KEYS[1], est)
+redis.call('EXPIRE', KEYS[1], ttl)
+return {1, nextVal}
+`)
+
+// budgetReleaseScript 归还在途预扣并下限钳位到 0，防止重复结算减成负数。
+var budgetReleaseScript = redis.NewScript(`
+local cur = tonumber(redis.call('GET', KEYS[1]) or '0')
+local dec = tonumber(ARGV[1])
+local nextVal = cur - dec
+if nextVal <= 0 then
+	redis.call('DEL', KEYS[1])
+	return 0
+end
+redis.call('SET', KEYS[1], nextVal, 'KEEPTTL')
+return nextVal
+`)
 
 type budgetQuotaStore interface {
 	Create(ctx context.Context, row *types.BudgetQuota) error
@@ -268,6 +301,8 @@ type BudgetQuotaService struct {
 	audit   interfaces.AuditLogService
 	notices budgetNotifier
 	alerter BudgetIMAlerter
+	// redis 用于 block 策略的实时在途预扣（#6）；nil 或异常时 fail-open 回落 20s 缓存。
+	redis *redis.Client
 
 	nowFn    func() time.Time
 	cacheTTL time.Duration
@@ -1163,6 +1198,72 @@ func (s *BudgetQuotaService) RecordUsageDelta(row *types.LLMUsage) {
 			s.usageCache[key] = entry
 		}
 	}
+	rdb := s.redis
+	if rdb != nil {
+		keys := make([]string, 0, len(targets))
+		for _, t := range targets {
+			keys = append(keys, budgetInflightKey(t.monthKey, t.scopeType, t.scopeID))
+		}
+		go func() {
+			relCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			for _, k := range keys {
+				_ = budgetReleaseScript.Run(relCtx, rdb, []string{k}, defaultBudgetPredeductTokens).Err()
+			}
+		}()
+	}
+}
+
+// SetRedisClient 注入可选的 Redis 客户端供 block 策略实时在途预扣使用（#6）。
+func (s *BudgetQuotaService) SetRedisClient(rdb *redis.Client) {
+	if s == nil {
+		return
+	}
+	s.cacheMu.Lock()
+	s.redis = rdb
+	s.cacheMu.Unlock()
+}
+
+func budgetInflightKey(monthKey string, scopeType types.BudgetScopeType, scopeID string) string {
+	return budgetInflightKeyPrefix + monthKey + ":" + string(scopeType) + ":" + scopeID
+}
+
+func (s *BudgetQuotaService) tryReserveInflightTokens(
+	ctx context.Context, monthKey string, scopeType types.BudgetScopeType, scopeID string,
+	usedTokens, estTokens, limitTokens int64,
+) (key string, allowed bool, inflightAfter int64, err error) {
+	s.cacheMu.RLock()
+	rdb := s.redis
+	s.cacheMu.RUnlock()
+	if rdb == nil {
+		return "", false, 0, errors.New("redis not configured")
+	}
+	key = budgetInflightKey(monthKey, scopeType, scopeID)
+	res, runErr := budgetReserveScript.Run(
+		ctx, rdb, []string{key},
+		usedTokens, estTokens, limitTokens, budgetInflightTTLSec,
+	).Int64Slice()
+	if runErr != nil || len(res) < 2 {
+		return key, false, 0, fmt.Errorf("budget prededuct redis failed: %w", runErr)
+	}
+	return key, res[0] == 1, res[1], nil
+}
+
+func (s *BudgetQuotaService) releaseInflightKeys(ctx context.Context, keys []string, estTokens int64) {
+	if len(keys) == 0 {
+		return
+	}
+	s.cacheMu.RLock()
+	rdb := s.redis
+	s.cacheMu.RUnlock()
+	if rdb == nil {
+		return
+	}
+	relCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	for _, k := range keys {
+		_ = budgetReleaseScript.Run(relCtx, rdb, []string{k}, estTokens).Err()
+	}
 }
 
 func computeQuotaProgress(q *types.BudgetQuota, usedTokens, usedCost int64) (pct int, hitWarn, hitLimit bool) {
@@ -1259,6 +1360,7 @@ func (s *BudgetQuotaService) Evaluate(
 
 	var bestDecision *types.BudgetDecision
 	bestStrictness := -1
+	var reservedKeys []string
 
 	for _, q := range quotas {
 		if !quotaMatchesCaller(q, rootID, deptID, caller.UserID) {
@@ -1271,14 +1373,35 @@ func (s *BudgetQuotaService) Evaluate(
 			logger.Warnf(ctx, "finops evaluate usage query failed: %v", uErr)
 			continue
 		}
-		pct, hitWarn, hitLimit := computeQuotaProgress(q, usedTokens, usedCost)
+		effectiveTokens := usedTokens
+		action := types.BudgetOverLimitAction(q.OverLimitAction)
+		// #6：仅 block 策略走 Redis 原子在途预扣，防 20s 缓存窗口内高并发超跑；Redis 异常自动 fail-open 走缓存值。
+		if action == types.BudgetActionBlock && q.MonthlyTokenLimit > 0 {
+			rKey, allowed, inflightAfter, rErr := s.tryReserveInflightTokens(
+				ctx, monthKey, types.BudgetScopeType(q.ScopeType), q.ScopeID,
+				usedTokens, defaultBudgetPredeductTokens, q.MonthlyTokenLimit,
+			)
+			if rErr == nil {
+				if allowed {
+					reservedKeys = append(reservedKeys, rKey)
+					// 放行本次请求时以扣前在途量参与进度判定，避免恰好压线放行的请求被二次误判阻断。
+					priorInflight := inflightAfter - defaultBudgetPredeductTokens
+					if priorInflight < 0 {
+						priorInflight = 0
+					}
+					effectiveTokens = usedTokens + priorInflight
+				} else {
+					effectiveTokens = usedTokens + inflightAfter
+				}
+			}
+		}
+		pct, hitWarn, hitLimit := computeQuotaProgress(q, effectiveTokens, usedCost)
 		if hitWarn {
-			s.dispatchMonthlyAlertAsync(ctx, q, caller, monthKey, usedTokens, usedCost, pct)
+			s.dispatchMonthlyAlertAsync(ctx, q, caller, monthKey, effectiveTokens, usedCost, pct)
 		}
 		if !hitLimit {
 			continue
 		}
-		action := types.BudgetOverLimitAction(q.OverLimitAction)
 		strict := types.EffectiveBudgetActionStrictness(action)
 		if strict > bestStrictness || (strict == bestStrictness && bestDecision != nil && pct > bestDecision.UsagePercent) {
 			bestStrictness = strict
@@ -1287,7 +1410,7 @@ func (s *BudgetQuotaService) Evaluate(
 				ScopeType:       types.BudgetScopeType(q.ScopeType),
 				ScopeID:         q.ScopeID,
 				UsagePercent:    pct,
-				UsedTokens:      usedTokens,
+				UsedTokens:      effectiveTokens,
 				LimitTokens:     q.MonthlyTokenLimit,
 				UsedCostMicros:  usedCost,
 				LimitCostMicros: q.MonthlyCostLimitMicros,
@@ -1316,6 +1439,10 @@ func (s *BudgetQuotaService) Evaluate(
 
 	if bestDecision == nil {
 		return &types.BudgetDecision{}, nil
+	}
+	if bestDecision.Blocked && len(reservedKeys) > 0 {
+		// 多档配额中若较后一层触发阻断，立即退回同次 Evaluate 在前一层预扣的在途额度。
+		s.releaseInflightKeys(ctx, reservedKeys, defaultBudgetPredeductTokens)
 	}
 	return bestDecision, nil
 }

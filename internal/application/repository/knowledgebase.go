@@ -80,10 +80,10 @@ func (r *knowledgeBaseRepository) GetKnowledgeBaseByIDs(ctx context.Context, ids
 	return kbs, nil
 }
 
-// ListKnowledgeBases lists all knowledge bases
+// ListKnowledgeBases lists all knowledge bases (bounded fallback LIMIT 1000, #32)
 func (r *knowledgeBaseRepository) ListKnowledgeBases(ctx context.Context) ([]*types.KnowledgeBase, error) {
 	var kbs []*types.KnowledgeBase
-	if err := r.db.WithContext(ctx).Find(&kbs).Error; err != nil {
+	if err := r.db.WithContext(ctx).Limit(1000).Find(&kbs).Error; err != nil {
 		return nil, err
 	}
 	return kbs, nil
