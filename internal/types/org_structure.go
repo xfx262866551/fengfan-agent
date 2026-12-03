@@ -170,14 +170,14 @@ type KBBorrowRequest struct {
 	// ReviewedBy 审批人。
 	ReviewedBy *string `json:"reviewed_by,omitempty" gorm:"type:varchar(36)"`
 	// ReviewedAt 审批时间。
-	ReviewedAt *time.Time `json:"reviewed_at,omitempty"`
+	ReviewedAt *time.Time `json:"reviewed_at,omitempty" extensions:"x-agent"`
 	// ReviewComment 审批意见（任务39/A34：拒绝理由 / 批准说明）。
 	// 指针类型：NULL = 未填写（迁移 000156 新增列）。
 	ReviewComment *string `json:"review_comment,omitempty" gorm:"type:text"`
 	// GrantID 批准后生成的授权行。
 	GrantID *string `json:"grant_id,omitempty" gorm:"type:varchar(36)"`
 	// CreatedAt 提交时间。
-	CreatedAt time.Time `json:"created_at"`
+	CreatedAt time.Time `json:"created_at" extensions:"x-agent"`
 	// Username / Email 申请人真实姓名与邮箱（非持久化列，由联表查询填充，任务158/A84）。
 	Username string `json:"username,omitempty" gorm:"-"`
 	Email    string `json:"email,omitempty" gorm:"-"`
@@ -188,11 +188,11 @@ type KBBorrowRequest struct {
 type KBBorrowRequestView struct {
 	*KBBorrowRequest
 	// KBName 申请的库名（元数据）。
-	KBName string `json:"kb_name"`
+	KBName string `json:"kb_name" extensions:"x-agent"`
 	// GrantExpiresAt 批准后授权的到期时间；批准且 NULL = 永久。
-	GrantExpiresAt *time.Time `json:"grant_expires_at,omitempty"`
+	GrantExpiresAt *time.Time `json:"grant_expires_at,omitempty" extensions:"x-agent"`
 	// ReviewedByName 审批人展示名（best-effort；悬空审批人回退 ID）。
-	ReviewedByName string `json:"reviewed_by_name,omitempty"`
+	ReviewedByName string `json:"reviewed_by_name,omitempty" extensions:"x-agent"`
 }
 
 // KBGrantView 授权视图：grant 行 + 库名（"借调剩X天/分享自XX"角标与"我的授权"页用）。

@@ -10611,6 +10611,22 @@ export default {
       descMyCollaboration: '所属部門の現状と、あなたの対応が必要な事項。',
       empty: '今のところ対応が必要なものはありません',
       openFull: 'フルページを開く',
+      loading: '読み込み中…',
+      close: '閉じる',
+
+      workflowStatus: {
+        draft: '下書き',
+        in_review: '承認待ち',
+        approved: '承認済み',
+        rejected: '差戻し',
+        published: '配信済み',
+        sent: '送信済み',
+        delivered: '配達済み',
+        read: '既読',
+        replied: '返信済み',
+        completed: '完了',
+        paused: '一時停止',
+      },
     },
     miniPip: {
       backToOffice: 'オフィスに戻る',

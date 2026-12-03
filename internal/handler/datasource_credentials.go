@@ -72,6 +72,7 @@ type dataSourceCredentialsPutRequest struct {
 // @Failure      404      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "数据源不存在"
 // @Security     ApiKeyAuth
 // @Router       /datasource/{id}/credentials [put]
+// @Security     Bearer
 func (h *DataSourceCredentialsHandler) Put(c *gin.Context) {
 	ds, ok := h.ownDataSource(c)
 	if !ok {
@@ -119,6 +120,7 @@ func (h *DataSourceCredentialsHandler) Put(c *gin.Context) {
 // @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "数据源不存在"
 // @Security     ApiKeyAuth
 // @Router       /datasource/{id}/credentials/{field} [delete]
+// @Security     Bearer
 func (h *DataSourceCredentialsHandler) DeleteField(c *gin.Context) {
 	ds, ok := h.ownDataSource(c)
 	if !ok {

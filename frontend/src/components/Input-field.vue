@@ -992,6 +992,9 @@ const getMentionIcon = (item: MentionItem) => {
     // 任务191/A102（P1-C）：同事用「人」图标，AI 工位用机器人图标。
     case 'colleague': return 'user';
     case 'ai_seat': return 'robot';
+    // 任务193 返工（P1-4）：自动化是齿轮，文档工作流是文档。
+    case 'automation': return 'time';
+    case 'doc_workflow': return 'file';
     default: return 'folder';
   }
 };
@@ -1806,12 +1809,20 @@ const loadMentionItems = async (q: string, resetIndex = true, append = false) =>
   //
   // 只拉取**当前身份可见**的项：自动化列表接口本身按 owner 过滤；文档工作流按
   // 审批视角返回。两者都只投影 id/名称（白名单），不含正文。
-  if (!append) {
+  //
+  // 任务193 返工（P1-4）：**无有效租户时一条请求都不发**。
+  // 缺陷原貌：无部门用户敲 @ 时这里照样打 /document-workflows/0 与
+  // /automations，后端分别回 409 TENANT_REQUIRED / 400，控制台一路红字。
+  // 这两个接口都要求"当前空间"，没有空间就没有候选——直接跳过即可。
+  const mentionTenantId = Number(mentionAuth.effectiveTenantId) || 0
+  const canLoadBusinessMentions =
+    mentionTenantId > 0 && mentionAuth.hasValidTenant && officeStore.scope !== 'unassigned'
+  if (!append && canLoadBusinessMentions) {
     const needle = q.trim().toLowerCase()
     try {
       const [autoRes, docRes] = await Promise.all([
         listAutomations().catch(() => null),
-        listDocumentWorkflows(Number(mentionAuth.effectiveTenantId) || 0).catch(() => null),
+        listDocumentWorkflows(mentionTenantId).catch(() => null),
       ])
       if (isStale()) return
       const autos = Array.isArray((autoRes as any)?.data) ? (autoRes as any).data : []
@@ -2313,8 +2324,8 @@ const onMentionSelect = (item: any) => {
     settingsStore.addSkill(item.skillName || item.id);
   } else if (isPeopleMention(item.type)) {
     // 任务191/A102 定点返工（P1-C）：同事 / AI 工位是**业务实体**提及。
-    // 它们不进检索目标，只作为对话的指代对象随消息发送（后端
-    // types.MentionedItem 原样保存 id/name/type，不做知识库合并）。
+    // 任务193 返工（P1-4）：自动化 / 文档工作流走同一条路径——它们也是
+    // 指代对象而不是检索目标，必须能落成 chip 并随消息发出去。
     addPeopleMention(item);
   }
 

@@ -48,6 +48,7 @@ type SuggestionEventRequest struct {
 // @Success      202  {object}  handler.DataResponse{data=types.MessageSuggestionSet}
 // @Security     ApiKeyAuth
 // @Router       /sessions/{session_id}/messages/{message_id}/suggestions [post]
+// @Security     Bearer
 func (h *MessageSuggestionHandler) Ensure(c *gin.Context) {
 	var request EnsureMessageSuggestionsRequest
 	if c.Request.ContentLength > 0 {
@@ -82,6 +83,7 @@ func (h *MessageSuggestionHandler) Ensure(c *gin.Context) {
 // @Success      200  {object}  handler.DataResponse{data=types.MessageSuggestionSet}
 // @Security     ApiKeyAuth
 // @Router       /sessions/{session_id}/messages/{message_id}/suggestions [get]
+// @Security     Bearer
 func (h *MessageSuggestionHandler) Get(c *gin.Context) {
 	set, err := h.service.GetFollowUps(
 		c.Request.Context(),
@@ -113,6 +115,7 @@ func messageSuggestionSessionID(c *gin.Context) string {
 // @Success      204
 // @Security     ApiKeyAuth
 // @Router       /sessions/{session_id}/suggestion-events [post]
+// @Security     Bearer
 func (h *MessageSuggestionHandler) RecordEvent(c *gin.Context) {
 	var request SuggestionEventRequest
 	if err := c.ShouldBindJSON(&request); err != nil {

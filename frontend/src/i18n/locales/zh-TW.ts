@@ -10606,6 +10606,22 @@ export default {
       descMyCollaboration: '本部門同事目前的態勢，以及需要你回應的事項。',
       empty: '暫時沒有需要處理的事項',
       openFull: '開啟完整頁',
+      loading: '載入中…',
+      close: '關閉',
+
+      workflowStatus: {
+        draft: '草稿',
+        in_review: '待審批',
+        approved: '已批准',
+        rejected: '已駁回',
+        published: '已下發',
+        sent: '已寄送',
+        delivered: '已送達',
+        read: '已讀',
+        replied: '已回覆',
+        completed: '已完成',
+        paused: '已暫停',
+      },
     },
     miniPip: {
       backToOffice: '返回辦公室',

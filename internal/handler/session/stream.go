@@ -33,6 +33,7 @@ import (
 // @Failure      409         {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "审批恢复后的事件流尚未就绪"
 // @Security     ApiKeyAuth
 // @Router       /sessions/continue-stream/{session_id} [get]
+// @Security     Bearer
 func (h *Handler) ContinueStream(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -245,6 +246,7 @@ func (h *Handler) ContinueStream(c *gin.Context) {
 // @Failure      404         {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "会话或消息不存在"
 // @Security     ApiKeyAuth
 // @Router       /sessions/{session_id}/stop [post]
+// @Security     Bearer
 func (h *Handler) StopSession(c *gin.Context) {
 	ctx := logger.CloneContext(c.Request.Context())
 	sessionID := secutils.SanitizeForLog(c.Param("session_id"))

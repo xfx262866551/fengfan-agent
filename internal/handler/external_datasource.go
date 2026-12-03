@@ -113,7 +113,13 @@ func (h *ExternalDataSourceHandler) Create(c *gin.Context) {
 // List godoc
 // @Summary 列外部数据源
 // @Tags 企业平台-外部数据源
-// @Router /external-data-sources [get]
+// @Produce json
+// @Param id path string true "空间 ID" extensions(x-agent=workspace_id)
+// @Success 200 {object} handler.DataResponse{data=[]types.ExternalDataSourceView}
+// @Security Bearer
+// @x-agent {"id":"external_ds.list","role":"admin","risk":"read","max_items":100}
+// @x-agent-hint "Configured external databases (OA/ERP data hub) with driver, status and last test result. Company admins only; the password is never returned."
+// @Router /tenants/{id}/external-data-sources [get]
 func (h *ExternalDataSourceHandler) List(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
 	if tenantID == 0 {
@@ -140,7 +146,14 @@ func (h *ExternalDataSourceHandler) List(c *gin.Context) {
 // Get godoc
 // @Summary 取单个外部数据源
 // @Tags 企业平台-外部数据源
-// @Router /external-data-sources/{id} [get]
+// @Produce json
+// @Param id path string true "空间 ID" extensions(x-agent=workspace_id)
+// @Param ds_id path string true "数据源 ID" extensions(x-agent=ds_id)
+// @Success 200 {object} handler.DataResponse{data=types.ExternalDataSourceView}
+// @Security Bearer
+// @x-agent {"id":"external_ds.get","role":"admin","risk":"read"}
+// @x-agent-hint "One external database's configuration summary. Never returns the password."
+// @Router /tenants/{id}/external-data-sources/{ds_id} [get]
 func (h *ExternalDataSourceHandler) Get(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
 	ds, err := h.svc.Get(c.Request.Context(), tenantID, externalDSID(c))
@@ -234,7 +247,14 @@ func (h *ExternalDataSourceHandler) Disable(c *gin.Context) {
 // @Summary 探测 Schema
 // @Description 读取表/列结构；已配好的白名单与敏感标记不会被覆盖
 // @Tags 企业平台-外部数据源
-// @Router /external-data-sources/{id}/scan [post]
+// @Produce json
+// @Param id path string true "空间 ID" extensions(x-agent=workspace_id)
+// @Param ds_id path string true "数据源 ID" extensions(x-agent=ds_id)
+// @Success 200 {object} handler.SuccessResponse
+// @Security Bearer
+// @x-agent {"id":"external_ds.scan","role":"admin","risk":"probe"}
+// @x-agent-hint "Probes the database schema and keeps existing whitelist choices. Hits the external database; do not loop."
+// @Router /tenants/{id}/external-data-sources/{ds_id}/scan [post]
 func (h *ExternalDataSourceHandler) ScanSchema(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
 	schema, err := h.svc.ScanSchema(c.Request.Context(), tenantID, externalDSID(c))
@@ -252,7 +272,14 @@ func (h *ExternalDataSourceHandler) ScanSchema(c *gin.Context) {
 // ListTables godoc
 // @Summary 表白名单（含未启用项）
 // @Tags 企业平台-外部数据源
-// @Router /external-data-sources/{ds_id}/tables [get]
+// @Produce json
+// @Param id path string true "空间 ID" extensions(x-agent=workspace_id)
+// @Param ds_id path string true "数据源 ID" extensions(x-agent=ds_id)
+// @Success 200 {object} handler.SuccessResponse
+// @Security Bearer
+// @x-agent {"id":"external_ds.list_tables","role":"admin","risk":"read","max_items":200}
+// @x-agent-hint "Tables of an external database with their enabled flag. Company admins only."
+// @Router /tenants/{id}/external-data-sources/{ds_id}/tables [get]
 func (h *ExternalDataSourceHandler) ListTables(c *gin.Context) {
 	tenantID := tenantIDFromContext(c)
 	rows, err := h.svc.ListTables(c.Request.Context(), tenantID, externalDSID(c))

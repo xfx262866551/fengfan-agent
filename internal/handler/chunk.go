@@ -51,6 +51,7 @@ func NewChunkHandler(service interfaces.ChunkService, kgService interfaces.Knowl
 // @x-agent {"id":"chunk.get","risk":"read"}
 // @x-agent-hint "Read a chunk before editing. knowledge_id identifies its parent document; content_revision is required as expected_revision for changes. If truncated, do not reconstruct missing content."
 // @Router       /chunks/by-id/{id} [get]
+// @Security     Bearer
 func (h *ChunkHandler) GetChunkByIDOnly(c *gin.Context) {
 	ctx := c.Request.Context()
 	logger.Info(ctx, "Start retrieving chunk by ID only")
@@ -101,6 +102,7 @@ func (h *ChunkHandler) GetChunkByIDOnly(c *gin.Context) {
 // @x-agent      {"id":"chunk.list","risk":"read"}
 // @x-agent-hint "The chunks a document was split into, in order; use it to check how a document was parsed. meta.total counts every chunk."
 // @Router       /chunks/{knowledge_id} [get]
+// @Security     Bearer
 func (h *ChunkHandler) ListKnowledgeChunks(c *gin.Context) {
 	ctx := c.Request.Context()
 	logger.Info(ctx, "Start retrieving knowledge chunks list")
@@ -217,6 +219,7 @@ func (h *ChunkHandler) fetchChunkAndVerifyOwnership(c *gin.Context) (*types.Chun
 // @x-agent {"id":"chunk.update","risk":"write","target":"chunk.get","label":"chunk_id","require_complete_target":true}
 // @x-agent-hint "Edit the complete content of a document chunk or set is_enabled; omitted fields stay unchanged. Read chunk.get first and pass its content_revision as expected_revision. Do not edit truncated content. A conflict requires rereading and reconciling edits. Reindexes affected content and preserves revision history; FAQ and wiki chunks use their own editors."
 // @Router       /chunks/{knowledge_id}/{id} [put]
+// @Security     Bearer
 func (h *ChunkHandler) UpdateChunk(c *gin.Context) {
 	ctx := c.Request.Context()
 	logger.Info(ctx, "Start updating knowledge chunk")
@@ -275,6 +278,7 @@ func (h *ChunkHandler) UpdateChunk(c *gin.Context) {
 // @x-agent {"id":"chunk.list_revisions","risk":"read"}
 // @x-agent-hint "Read saved earlier revisions of a document chunk. Current revision is returned by chunk.get."
 // @Router /chunks/{knowledge_id}/{id}/revisions [get]
+// @Security     Bearer
 func (h *ChunkHandler) ListChunkRevisions(c *gin.Context) {
 	chunk, _, err := h.fetchChunkAndVerifyOwnership(c)
 	if err != nil {
@@ -309,6 +313,7 @@ type RevertChunkRequest struct {
 // @x-agent {"id":"chunk.revert","risk":"write","target":"chunk.get","label":"chunk_id"}
 // @x-agent-hint "Restore content and enabled state from a saved revision, creating a new revision and reindexing. Get revision from chunk.list_revisions and expected_revision from chunk.get; on conflict reread before retrying."
 // @Router /chunks/{knowledge_id}/{id}/revert [post]
+// @Security     Bearer
 func (h *ChunkHandler) RevertChunk(c *gin.Context) {
 	chunk, knowledgeID, err := h.fetchChunkAndVerifyOwnership(c)
 	if err != nil {
@@ -401,6 +406,7 @@ func (h *ChunkHandler) RegenerateGeneratedQuestions(c *gin.Context) {
 // @Failure      404           {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "分块不存在"
 // @Security     ApiKeyAuth
 // @Router       /chunks/{knowledge_id}/{id} [delete]
+// @Security     Bearer
 func (h *ChunkHandler) DeleteChunk(c *gin.Context) {
 	ctx := c.Request.Context()
 	logger.Info(ctx, "Start deleting knowledge chunk")
@@ -434,6 +440,7 @@ func (h *ChunkHandler) DeleteChunk(c *gin.Context) {
 // @Failure      400           {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /chunks/{knowledge_id} [delete]
+// @Security     Bearer
 func (h *ChunkHandler) DeleteChunksByKnowledgeID(c *gin.Context) {
 	ctx := c.Request.Context()
 	logger.Info(ctx, "Start deleting all chunks under knowledge")
@@ -470,6 +477,7 @@ func (h *ChunkHandler) DeleteChunksByKnowledgeID(c *gin.Context) {
 // @Failure      404      {object}  github_com_Tencent_WeKnora_internal_errors.AppError              "分块不存在"
 // @Security     ApiKeyAuth
 // @Router       /chunks/by-id/{id}/questions [delete]
+// @Security     Bearer
 func (h *ChunkHandler) DeleteGeneratedQuestion(c *gin.Context) {
 	ctx := c.Request.Context()
 	logger.Info(ctx, "Start deleting generated question from chunk")

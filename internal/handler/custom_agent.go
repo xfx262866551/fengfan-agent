@@ -247,6 +247,7 @@ type UpdateAgentRequest struct {
 // @x-agent      {"id":"agent.create","risk":"write","label_param":"name"}
 // @x-agent-hint "Creates a smart-reasoning agent with default settings, owned by the user. It can call MCP services and skills. Configure it afterwards with agent.update, including model_id and, for knowledge search, rerank_model_id. Creating an agent does not mean its model configuration is complete."
 // @Router       /agents [post]
+// @Security     Bearer
 func (h *CustomAgentHandler) CreateAgent(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -363,6 +364,7 @@ func (h *CustomAgentHandler) CreateAgent(c *gin.Context) {
 // @x-agent      {"id":"agent.get","risk":"read"}
 // @x-agent-hint "Returns an agent's settings, including its full system prompt, tools and MCP and skill scope."
 // @Router       /agents/{id} [get]
+// @Security     Bearer
 func (h *CustomAgentHandler) GetAgent(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -414,6 +416,7 @@ func (h *CustomAgentHandler) GetAgent(c *gin.Context) {
 // @x-agent      {"id":"agent.list","risk":"read","max_items":200}
 // @x-agent-hint "Lists the workspace's agents, built-in ones included. Built-in agents are shared by everyone; only an admin can change them."
 // @Router       /agents [get]
+// @Security     Bearer
 func (h *CustomAgentHandler) ListAgents(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -541,6 +544,7 @@ func enrichAgentCreatorNames(ctx context.Context, userSvc interfaces.UserService
 // @Failure      403      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "无法修改内置智能体"
 // @Security     ApiKeyAuth
 // @Router       /agents/{id} [put]
+// @Security     Bearer
 func (h *CustomAgentHandler) UpdateAgent(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -584,6 +588,7 @@ func (h *CustomAgentHandler) UpdateAgent(c *gin.Context) {
 // @x-agent      {"id":"agent.update","risk":"write","target":"agent.get","label":"name","require_complete_target":true}
 // @x-agent-hint "Changes the listed settings of an agent; a field left out is kept. agent_mode is quick-answer or smart-reasoning; MCP services and skills only run in smart-reasoning, and switching to it turns multi-turn on. system_prompt replaces the whole prompt, so start from the full prompt agent.get returns. Take model_id from model.list (a KnowledgeQA model) and rerank_model_id from a Rerank model in that list. Empty rerank_model_id clears the selection; omitting it preserves the saved value. For knowledge-search agents, report a missing chat or rerank model explicitly instead of claiming setup is complete. Take knowledge base ids from knowledge_base.list and MCP service ids from mcp_service.list. Take web_search_provider_id from web_search_provider.list; an empty value follows the workspace default, and selecting a provider does not change web_search_enabled. Take skill names exactly from skill.list with the agent's sandbox_config_id. knowledge_base_ids, mcp_service_ids or selected_skills alone also switch that scope to selected."
 // @Router       /agents/{id} [patch]
+// @Security     Bearer
 func (h *CustomAgentHandler) PatchAgent(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -816,6 +821,7 @@ func (h *CustomAgentHandler) saveAgentUpdate(c *gin.Context, id string, req Upda
 // @x-agent      {"id":"agent.delete","risk":"destructive","target":"agent.get","label":"name"}
 // @x-agent-hint "Deletes an agent and its IM channels. Cannot be undone; built-in agents cannot be deleted."
 // @Router       /agents/{id} [delete]
+// @Security     Bearer
 func (h *CustomAgentHandler) DeleteAgent(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -887,6 +893,7 @@ func (h *CustomAgentHandler) DeleteAgent(c *gin.Context) {
 // @x-agent      {"id":"agent.copy","risk":"write","target":"agent.get","label":"name"}
 // @x-agent-hint "Copies an agent, settings included; the copy belongs to the user."
 // @Router       /agents/{id}/copy [post]
+// @Security     Bearer
 func (h *CustomAgentHandler) CopyAgent(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -959,6 +966,7 @@ func (h *CustomAgentHandler) CopyAgent(c *gin.Context) {
 // @Success      200  {object}  handler.DataResponse{data=handler.PlaceholderGroups}  "占位符定义"
 // @Security     ApiKeyAuth
 // @Router       /agents/placeholders [get]
+// @Security     Bearer
 func (h *CustomAgentHandler) GetPlaceholders(c *gin.Context) {
 	// Return all placeholder definitions grouped by field type
 	c.JSON(http.StatusOK, gin.H{
@@ -984,6 +992,7 @@ func (h *CustomAgentHandler) GetPlaceholders(c *gin.Context) {
 // @Success      200  {object}  handler.DataResponse{data=[]types.AgentTypePresetEntry}  "预设列表"
 // @Security     ApiKeyAuth
 // @Router       /agents/type-presets [get]
+// @Security     Bearer
 func (h *CustomAgentHandler) GetAgentTypePresets(c *gin.Context) {
 	ctx := c.Request.Context()
 	presets := types.ListAgentTypePresetsWithContext(ctx)
@@ -1002,6 +1011,7 @@ func (h *CustomAgentHandler) GetAgentTypePresets(c *gin.Context) {
 // @Success      200  {object}  handler.DataResponse{data=tools.AgentToolCatalog}  "工具目录"
 // @Security     ApiKeyAuth
 // @Router       /agents/tools [get]
+// @Security     Bearer
 func (h *CustomAgentHandler) GetAgentTools(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
@@ -1025,6 +1035,7 @@ func (h *CustomAgentHandler) GetAgentTools(c *gin.Context) {
 // @Failure      404                 {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "智能体不存在"
 // @Security     ApiKeyAuth
 // @Router       /agents/{id}/suggested-questions [get]
+// @Security     Bearer
 func (h *CustomAgentHandler) GetSuggestedQuestions(c *gin.Context) {
 	ctx := c.Request.Context()
 

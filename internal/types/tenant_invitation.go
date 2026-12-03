@@ -127,21 +127,21 @@ func (inv *TenantInvitation) IsExpired(at time.Time) bool {
 // intentionally NOT serialised directly so we don't leak DeletedAt /
 // UpdatedAt and lock the DB schema into the public API.
 type TenantInvitationResponse struct {
-	ID            uint64                 `json:"id"`
-	TenantID      uint64                 `json:"tenant_id"`
-	TenantName    string                 `json:"tenant_name,omitempty"`
-	InviteeUserID string                 `json:"invitee_user_id"`
-	InviteeEmail  string                 `json:"invitee_email,omitempty"`
-	InviteeName   string                 `json:"invitee_name,omitempty"`
+	ID            uint64                 `json:"id" extensions:"x-agent"`
+	TenantID      uint64                 `json:"tenant_id" extensions:"x-agent"`
+	TenantName    string                 `json:"tenant_name,omitempty" extensions:"x-agent"`
+	InviteeUserID string                 `json:"invitee_user_id" extensions:"x-agent"`
+	InviteeEmail  string                 `json:"invitee_email,omitempty" extensions:"x-agent"`
+	InviteeName   string                 `json:"invitee_name,omitempty" extensions:"x-agent"`
 	InvitedBy     *string                `json:"invited_by,omitempty"`
 	InviterEmail  string                 `json:"inviter_email,omitempty"`
 	InviterName   string                 `json:"inviter_name,omitempty"`
-	Role          TenantRole             `json:"role"`
-	Status        TenantInvitationStatus `json:"status"`
-	Message       string                 `json:"message,omitempty"`
+	Role          TenantRole             `json:"role" extensions:"x-agent"`
+	Status        TenantInvitationStatus `json:"status" extensions:"x-agent"`
+	Message       string                 `json:"message,omitempty" extensions:"x-agent"`
 	ExpiresAt     time.Time              `json:"expires_at"`
 	RespondedAt   *time.Time             `json:"responded_at,omitempty"`
-	CreatedAt     time.Time              `json:"created_at"`
+	CreatedAt     time.Time              `json:"created_at" extensions:"x-agent"`
 	// InviteURL is set on share-link rows that are still pending.
 	// Composed by the handler from FrontendBaseURL + the row's plaintext
 	// token, so the management UI can render a "copy link" button per

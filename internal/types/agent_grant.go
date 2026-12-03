@@ -27,22 +27,24 @@ const AgentGrantIdleExpiry = 90 * 24 * time.Hour
 // asking again. GrantKey names the action and its resource scope; Label is
 // how the approval card described it.
 type AgentGrant struct {
-	ID       string `json:"id"        gorm:"type:varchar(36);primaryKey"`
+	// 任务192/A103 返工：x-agent 投影授权的标识与标签——用户批准时看到的就是这些。
+	// 不含任何工具参数值或凭证。
+	ID       string `json:"id"        gorm:"type:varchar(36);primaryKey" extensions:"x-agent=grant_id"`
 	TenantID uint64 `json:"tenant_id" gorm:"not null;uniqueIndex:idx_agent_grants_key"`
 	// UserID is the principal storage ID of the user who granted it.
 	UserID  string `json:"-"        gorm:"type:varchar(128);not null;uniqueIndex:idx_agent_grants_key"`
 	Scope   string `json:"scope"    gorm:"type:varchar(16);not null;uniqueIndex:idx_agent_grants_key"`
 	ScopeID string `json:"scope_id" gorm:"type:varchar(64);not null;uniqueIndex:idx_agent_grants_key"`
 	// GrantKey is what the grant allows; see approval.PendingRequest.Grant.
-	GrantKey string `json:"grant_key" gorm:"type:varchar(512);not null;uniqueIndex:idx_agent_grants_key"`
-	Label    string `json:"label"     gorm:"type:text"`
+	GrantKey string `json:"grant_key" gorm:"type:varchar(512);not null;uniqueIndex:idx_agent_grants_key" extensions:"x-agent"`
+	Label    string `json:"label"     gorm:"type:text" extensions:"x-agent"`
 	// BindingHash, when set, is the configuration the grant was given
 	// under; a run with a different one does not get it.
 	BindingHash string `json:"-"            gorm:"type:varchar(64);not null;default:''"`
 	// Risk is the highest risk the grant was approved for; a call that has
 	// since become riskier is not covered.
-	Risk       string     `json:"risk"         gorm:"type:varchar(16);not null;default:'write'"`
-	PromptID   string     `json:"prompt_id"    gorm:"type:varchar(36)"`
+	Risk       string     `json:"risk"         gorm:"type:varchar(16);not null;default:'write'" extensions:"x-agent"`
+	PromptID   string     `json:"prompt_id"    gorm:"type:varchar(36)" extensions:"x-agent"`
 	CreatedAt  time.Time  `json:"created_at"`
 	UpdatedAt  time.Time  `json:"updated_at"`
 	LastUsedAt *time.Time `json:"last_used_at"`

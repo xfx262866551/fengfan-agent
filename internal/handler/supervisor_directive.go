@@ -219,7 +219,7 @@ func (h *SupervisorDirectiveHandler) Inbox(c *gin.Context) {
 // @Param        directive_id path string true "指令ID" extensions(x-agent=directive_id)
 // @Success      200 {object} handler.DataResponse{data=types.SupervisorDirective}
 // @Security     Bearer
-// @x-agent      {"id":"directive.mark_read","risk":"write","label_param":"directive_id"}
+// @x-agent      {"id":"directive.mark_read","role":"viewer","risk":"write","label_param":"directive_id"}
 // @x-agent-hint "Marks a directive addressed to the caller as read. Only the recipient may do this."
 // @Router       /tenants/{id}/directives/{directive_id}/read [post]
 func (h *SupervisorDirectiveHandler) MarkRead(c *gin.Context) {
@@ -271,7 +271,7 @@ type directiveInboxData struct {
 // @Param        request body directiveReplyRequest true "{summary}"
 // @Success      200 {object} handler.DataResponse{data=types.SupervisorDirective}
 // @Security     Bearer
-// @x-agent      {"id":"directive.reply","risk":"write","label_param":"directive_id"}
+// @x-agent      {"id":"directive.reply","role":"viewer","risk":"write","label_param":"directive_id"}
 // @x-agent-hint "Replies to a directive with a work summary. Only the recipient may reply; the directive body and its replies are append-only."
 // @Router       /tenants/{id}/directives/{directive_id}/reply [post]
 func (h *SupervisorDirectiveHandler) ReplyDirective(c *gin.Context) {

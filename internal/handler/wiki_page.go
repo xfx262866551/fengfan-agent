@@ -1150,6 +1150,7 @@ type WikiSearchHit struct {
 // @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError
 // @Security     ApiKeyAuth
 // @Router       /wiki-search [post]
+// @Security     Bearer
 func (h *WikiPageHandler) SearchPagesAcross(c *gin.Context) {
 	ctx := logger.CloneContext(c.Request.Context())
 

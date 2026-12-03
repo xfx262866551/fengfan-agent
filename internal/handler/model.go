@@ -144,10 +144,10 @@ func (h *ModelHandler) CreateModel(c *gin.Context) {
 // and provider model name (required, 任务85 方案 C); display_name is optional
 // and defaults to name. Credentials are copied from the stored source row.
 type CopyModelRequest struct {
-	// Name 是新模型的接入名（与原模型不同）。刻意**不**暴露给模型：
-	// 接入名决定上游请求路径，属于基础设施配置，由用户在模型设置页填写；
-	// 助手只应决定「复制成什么展示名」。
-	Name string `json:"name"`
+	// Name 是新模型的接入名（与原模型不同）。接入名决定上游请求路径，是
+	// 复制这件事的**必要输入**——没有名字就无从复制，所以必须暴露；它的
+	// 值在确认卡片上由用户最终敲定，模型只是提出建议。
+	Name string `json:"name" extensions:"x-agent"`
 	// DisplayName 是复制后的展示名；省略时沿用 Name。x-agent-required 是
 	// **模型侧**约束（助手必须给出新名字），API 本身仍允许省略——保持既有
 	// 契约不变，测试 TestCopyModelDefaultsDisplayNameToName 锁的正是这一点。

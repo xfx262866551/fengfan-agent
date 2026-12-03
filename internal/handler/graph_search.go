@@ -42,6 +42,7 @@ func NewGraphSearchHandler(kbHandler *KnowledgeBaseHandler, service interfaces.G
 // @Failure      503 {object} apperrors.AppError "图谱服务不可用"
 // @Security     ApiKeyAuth
 // @Router       /knowledge-bases/{id}/graph-search [post]
+// @Security     Bearer
 func (h *GraphSearchHandler) Search(c *gin.Context) {
 	kb, _, _, _, err := h.kbHandler.validateAndGetKnowledgeBase(c)
 	if err != nil {

@@ -10617,6 +10617,22 @@ export default {
       descMyCollaboration: 'Your department as it stands, and what needs a reply from you.',
       empty: 'Nothing needs your attention right now',
       openFull: 'Open the full page',
+      loading: 'Loading…',
+      close: 'Close',
+
+      workflowStatus: {
+        draft: 'Draft',
+        in_review: 'In review',
+        approved: 'Approved',
+        rejected: 'Rejected',
+        published: 'Published',
+        sent: 'Sent',
+        delivered: 'Delivered',
+        read: 'Read',
+        replied: 'Replied',
+        completed: 'Completed',
+        paused: 'Paused',
+      },
     },
     miniPip: {
       backToOffice: 'Back to the office',

@@ -199,12 +199,14 @@ func (h *TenantInvitationHandler) hydrateTenants(c *gin.Context, invs []*types.T
 // @Description  按空间列出待接受 / 历史邀请。query include_terminal=true 时附带 accepted/declined/revoked/expired。
 // @Tags         空间邀请
 // @Produce      json
-// @Param        id                path   string  true   "空间 ID"
-// @Param        include_terminal  query  bool    false  "是否包含终止态行（默认 false）"
-// @Param        page              query  int     false  "页码（从 1 起）"  default(1)
-// @Param        page_size         query  int     false  "每页数量"  default(20)
-// @Success      200  {object}  map[string]interface{}
+// @Param        id                path   string  true   "空间 ID" extensions(x-agent=workspace_id)
+// @Param        include_terminal  query  bool    false  "是否包含终止态行（默认 false）" extensions(x-agent)
+// @Param        page              query  int     false  "页码（从 1 起）"  default(1) extensions(x-agent,x-agent-maximum=10000)
+// @Param        page_size         query  int     false  "每页数量"  default(20) extensions(x-agent,x-agent-maximum=100)
+// @Success      200  {object}  handler.InvitationListResponse
 // @Security     Bearer
+// @x-agent      {"id":"invitation.list","risk":"read","max_items":100}
+// @x-agent-hint "Pending invitations of the workspace: who was invited, by whom, role and status. Never returns invite tokens."
 // @Router       /tenants/{id}/invitations [get]
 func (h *TenantInvitationHandler) ListTenantInvitations(c *gin.Context) {
 	ctx := c.Request.Context()
@@ -388,10 +390,12 @@ func (h *TenantInvitationHandler) autoAcceptInvitationAndRespond(
 // @Description  Owner 取消一条还在 pending 的邀请；已 accepted/declined/revoked/expired 的行不可再撤销。
 // @Tags         空间邀请
 // @Produce      json
-// @Param        id      path  string  true  "空间 ID"
-// @Param        inv_id  path  string  true  "邀请 ID"
+// @Param        id      path  string  true  "空间 ID" extensions(x-agent=workspace_id)
+// @Param        inv_id  path  string  true  "邀请 ID" extensions(x-agent=invitation_id)
 // @Success      200  {object}  handler.SuccessResponse
 // @Security     Bearer
+// @x-agent      {"id":"invitation.revoke","role":"owner","risk":"destructive","label_param":"invitation_id"}
+// @x-agent-hint "Revokes a pending invitation. Owner only and always asks first."
 // @Router       /tenants/{id}/invitations/{inv_id} [delete]
 func (h *TenantInvitationHandler) RevokeInvitation(c *gin.Context) {
 	ctx := c.Request.Context()

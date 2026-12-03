@@ -40,6 +40,7 @@ type VoiceTranscriptionResponse struct {
 // @Failure      400  {object}  map[string]interface{}  "智能体未启用语音识别或文件无效"
 // @Security     ApiKeyAuth
 // @Router       /sessions/transcriptions [post]
+// @Security     Bearer
 func (h *Handler) TranscribeVoiceInput(c *gin.Context) {
 	ctx := c.Request.Context()
 

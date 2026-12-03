@@ -23,13 +23,17 @@ func NewOrgBorrowHandler(borrowService interfaces.KBBorrowService) *OrgBorrowHan
 }
 
 type createBorrowRequestRequest struct {
-	KBIDs  []string `json:"kb_ids" binding:"required"`
-	Days   *int     `json:"days"`
-	Reason string   `json:"reason"`
+	// KBIDs 要借调的库 ID 列表。
+	KBIDs []string `json:"kb_ids" binding:"required" extensions:"x-agent,x-agent-required,x-agent-maximum=20"`
+	// Days 借调天数（不传按默认）。
+	Days *int `json:"days" extensions:"x-agent,x-agent-maximum=365"`
+	// Reason 申请理由（必填，用作审批卡片的标签）。
+	Reason string `json:"reason" binding:"required" extensions:"x-agent,x-agent-required"`
 }
 
 type reviewBorrowRequestRequest struct {
-	Action string `json:"action" binding:"required,oneof=approve reject"`
+	// Action approve 或 reject。
+	Action string `json:"action" binding:"required,oneof=approve reject" extensions:"x-agent,x-agent-required"`
 	Target string `json:"target" binding:"omitempty,oneof=self department"`
 	Days   *int   `json:"days"`
 	// Comment 审批意见（任务39/A34）：拒绝理由/批准说明，可空；最长 512。
@@ -37,7 +41,8 @@ type reviewBorrowRequestRequest struct {
 }
 
 type assignGrantRequest struct {
-	UserIDs []string `json:"user_ids" binding:"required"`
+	// UserIDs 要授予该库的成员。
+	UserIDs []string `json:"user_ids" binding:"required" extensions:"x-agent,x-agent-required,x-agent-maximum=50"`
 }
 
 type sharePersonalKBRequest struct {
@@ -55,6 +60,10 @@ type sharePersonalKBRequest struct {
 // @Param        body  body  createBorrowRequestRequest  true  "库列表与天数"
 // @Success      200  {object}  map[string]interface{}
 // @Security     Bearer
+// @Success      200  {object}  handler.BorrowRequestsResponse
+// @Security     Bearer
+// @x-agent      {"id":"borrow.request","role":"viewer","risk":"write","label_param":"reason","always_confirm":true}
+// @x-agent-hint "Asks to borrow a department knowledge base. Any member may apply; a department admin reviews it."
 // @Router       /tenants/kb-borrow-requests [post]
 func (h *OrgBorrowHandler) CreateBorrowRequest(c *gin.Context) {
 	ctx := c.Request.Context()
@@ -78,6 +87,10 @@ func (h *OrgBorrowHandler) CreateBorrowRequest(c *gin.Context) {
 // @Produce      json
 // @Success      200  {object}  map[string]interface{}
 // @Security     Bearer
+// @Success      200  {object}  handler.BorrowRequestsResponse
+// @Security     Bearer
+// @x-agent      {"id":"borrow.list_pending","risk":"read","max_items":100}
+// @x-agent-hint "Borrow requests waiting for the caller\u2019s review. Scoped to the bases the caller administers."
 // @Router       /tenants/kb-borrow-requests/pending [get]
 func (h *OrgBorrowHandler) ListPendingBorrowRequests(c *gin.Context) {
 	ctx := c.Request.Context()
@@ -97,6 +110,10 @@ func (h *OrgBorrowHandler) ListPendingBorrowRequests(c *gin.Context) {
 // @Produce      json
 // @Success      200  {object}  map[string]interface{}
 // @Security     Bearer
+// @Success      200  {object}  handler.BorrowRequestsResponse
+// @Security     Bearer
+// @x-agent      {"id":"borrow.list_mine","risk":"read","max_items":100}
+// @x-agent-hint "The caller\u2019s own borrow requests and their review state."
 // @Router       /tenants/kb-borrow-requests/mine [get]
 func (h *OrgBorrowHandler) ListMyBorrowRequests(c *gin.Context) {
 	ctx := c.Request.Context()
@@ -116,10 +133,12 @@ func (h *OrgBorrowHandler) ListMyBorrowRequests(c *gin.Context) {
 // @Tags         组织架构
 // @Accept       json
 // @Produce      json
-// @Param        id    path  string                       true  "申请 ID"
+// @Param        id    path  string                       true  "申请 ID" extensions(x-agent=id)
 // @Param        body  body  reviewBorrowRequestRequest   true  "审批动作与去向"
-// @Success      200  {object}  map[string]interface{}
+// @Success      200  {object}  handler.SuccessResponse
 // @Security     Bearer
+// @x-agent      {"id":"borrow.review","role":"viewer","risk":"destructive","label_param":"id"}
+// @x-agent-hint "Approves or rejects a borrow request. Grants read access to a base, so it always asks first."
 // @Router       /tenants/kb-borrow-requests/{id}/review [post]
 func (h *OrgBorrowHandler) ReviewBorrowRequest(c *gin.Context) {
 	ctx := c.Request.Context()
@@ -149,6 +168,10 @@ func (h *OrgBorrowHandler) ReviewBorrowRequest(c *gin.Context) {
 // @Produce      json
 // @Success      200  {object}  map[string]interface{}
 // @Security     Bearer
+// @Success      200  {object}  handler.BorrowRequestsResponse
+// @Security     Bearer
+// @x-agent      {"id":"borrow.list_grants_mine","risk":"read","max_items":100}
+// @x-agent-hint "Bases currently granted to the caller (borrowed, shared or assigned), with expiry."
 // @Router       /tenants/kb-grants/mine [get]
 func (h *OrgBorrowHandler) ListMyGrants(c *gin.Context) {
 	ctx := c.Request.Context()
@@ -169,6 +192,10 @@ func (h *OrgBorrowHandler) ListMyGrants(c *gin.Context) {
 // @Produce      json
 // @Success      200  {object}  map[string]interface{}
 // @Security     Bearer
+// @Success      200  {object}  handler.BorrowRequestsResponse
+// @Security     Bearer
+// @x-agent      {"id":"borrow.list_granted_by_me","risk":"read","max_items":100}
+// @x-agent-hint "Bases the caller has granted to others."
 // @Router       /tenants/kb-grants/granted-by-me [get]
 func (h *OrgBorrowHandler) ListGrantedByMe(c *gin.Context) {
 	ctx := c.Request.Context()
@@ -188,10 +215,12 @@ func (h *OrgBorrowHandler) ListGrantedByMe(c *gin.Context) {
 // @Tags         组织架构
 // @Accept       json
 // @Produce      json
-// @Param        id    path  string                true  "授权 ID"
+// @Param        id    path  string                true  "授权 ID" extensions(x-agent=grant_id)
 // @Param        body  body  assignGrantRequest    true  "成员列表"
-// @Success      200  {object}  map[string]interface{}
+// @Success      200  {object}  handler.SuccessResponse
 // @Security     Bearer
+// @x-agent      {"id":"borrow.assign_grant","role":"viewer","risk":"destructive","label_param":"grant_id"}
+// @x-agent-hint "Assigns a department grant to a member. Changes who can read a base, so it always asks first."
 // @Router       /tenants/kb-grants/{id}/assign [post]
 func (h *OrgBorrowHandler) AssignDepartmentGrant(c *gin.Context) {
 	ctx := c.Request.Context()
@@ -218,9 +247,13 @@ func (h *OrgBorrowHandler) AssignDepartmentGrant(c *gin.Context) {
 // @Description  授权方或公司管理者随时取消，立即生效（借调/分享/再分配通用）。
 // @Tags         组织架构
 // @Produce      json
-// @Param        id  path  string  true  "授权 ID"
 // @Success      200  {object}  map[string]interface{}
 // @Security     Bearer
+// @Param        id  path  string  true  "授权 ID" extensions(x-agent=grant_id)
+// @Success      200  {object}  handler.SuccessResponse
+// @Security     Bearer
+// @x-agent      {"id":"borrow.revoke_grant","role":"viewer","risk":"destructive","label_param":"grant_id"}
+// @x-agent-hint "Revokes a grant. The other party loses read access immediately; always asks first."
 // @Router       /tenants/kb-grants/{id} [delete]
 func (h *OrgBorrowHandler) RevokeGrant(c *gin.Context) {
 	ctx := c.Request.Context()

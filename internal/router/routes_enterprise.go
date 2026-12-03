@@ -167,14 +167,16 @@ func RegisterEnterpriseRoutes(
 	// 的路由——不可篡改性的入口层保证。状态推进用语义明确的 POST 子路径。
 	if h.SupervisorDirectives != nil {
 		directives := tenants.Group("/directives", g.PathTenantMatch(), g.Viewer())
-		// 任务192/A103：发令与完结在路由层就要求 Admin（service 仍做发起人校验）。
-		// 收件人动作（已读/回复）是 Contributor 及以上。
+		// 任务192/A103 返工 P1-1：发令与完结在路由层要求 Admin（service 仍做
+		// 发起人校验）；**收件人动作（已读/回复）必须保持 Viewer**——普通员工
+		// 要能读上级批示并回复，收成 Contributor 会让新员工连"已读"都点不了。
+		// 这也是 8a 已签收的行为，不得再收紧。
 		directives.POST("", g.Admin(), h.SupervisorDirectives.CreateDirective)
 		directives.GET("", h.SupervisorDirectives.ListDirectives)
 		directives.GET("/inbox", h.SupervisorDirectives.Inbox)
 		directives.GET("/export", h.SupervisorDirectives.ExportDirectives)
-		directives.POST("/:directive_id/read", g.Contributor(), h.SupervisorDirectives.MarkRead)
-		directives.POST("/:directive_id/reply", g.Contributor(), h.SupervisorDirectives.ReplyDirective)
+		directives.POST("/:directive_id/read", h.SupervisorDirectives.MarkRead)
+		directives.POST("/:directive_id/reply", h.SupervisorDirectives.ReplyDirective)
 		directives.POST("/:directive_id/complete", g.Admin(), h.SupervisorDirectives.CompleteDirective)
 		// 事件流水：可读方 = 发令人 / 收件人 / 目标部门管理员 / 公司根管理员。
 		directives.GET("/:directive_id/events", h.SupervisorDirectives.ListDirectiveEvents)

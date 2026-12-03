@@ -201,6 +201,7 @@ func (h *IMHandler) ListAllIMChannels(c *gin.Context) {
 // @Failure      404      {object}  map[string]interface{}  "渠道不存在"
 // @Security     ApiKeyAuth
 // @Router       /im-channels/{id} [put]
+// @Security     Bearer
 func (h *IMHandler) UpdateIMChannel(c *gin.Context) {
 	channelID := c.Param("id")
 	if channelID == "" {
@@ -317,6 +318,7 @@ func normalizeIMLocale(locale string) (string, error) {
 // @Failure      404  {object}  map[string]interface{}  "渠道不存在"
 // @Security     ApiKeyAuth
 // @Router       /im-channels/{id} [delete]
+// @Security     Bearer
 func (h *IMHandler) DeleteIMChannel(c *gin.Context) {
 	channelID := c.Param("id")
 	if channelID == "" {
@@ -351,6 +353,7 @@ func (h *IMHandler) DeleteIMChannel(c *gin.Context) {
 // @Failure      404  {object}  map[string]interface{}  "渠道不存在"
 // @Security     ApiKeyAuth
 // @Router       /im-channels/{id}/toggle [post]
+// @Security     Bearer
 func (h *IMHandler) ToggleIMChannel(c *gin.Context) {
 	channelID := c.Param("id")
 	if channelID == "" {

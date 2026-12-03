@@ -30,12 +30,12 @@ export const useUIStore = defineStore('ui', {
     /**
      * 是否显示传统左栏（任务193/A104（D4）的左栏收敛开关）。
      *
-     * 门禁：A103 缺口为 0 且全入口「对话 + 控制台」双通之后，默认隐藏左栏，
-     * 让办公室成为真正的壳。用户在系统设置里可以一键恢复经典侧栏。
-     * 缺省值 `true` 是**保守**的：万一某个部署的业务入口还没接通，至少不会
-     * 让用户失去导航。办公室页会按这个值决定要不要给左栏留位。
+     * **默认隐藏**：A103 缺口为 0、全入口「对话 + 控制台」双通之后，办公室
+     * 就是壳本身；左栏那一竖排旧菜单与 13 张业务卡、⌘K 面板表达同一件事，
+     * 还挤压 3D 画布。只有用户**显式打开过**（localStorage 里是 'true'）才
+     * 恢复经典侧栏——没有存量偏好时一律隐藏。
      */
-    classicSidebarVisible: localStorage.getItem('office_classic_sidebar') !== 'false',
+    classicSidebarVisible: localStorage.getItem('office_classic_sidebar') === 'true',
   }),
 
   getters: {

@@ -130,7 +130,7 @@ const router = createRouter({
           path: "settings",
           name: "settings",
           component: SettingsRouteOutlet,
-          meta: { requiresInit: true, requiresAuth: true }
+          meta: { heavyManagement: true, requiresInit: true, requiresAuth: true }
         },
         {
           path: "knowledge-bases",
@@ -159,7 +159,7 @@ const router = createRouter({
           path: "artifacts",
           name: "artifactLibrary",
           component: () => import("../views/artifacts/ArtifactLibrary.vue"),
-          meta: { requiresInit: true, requiresAuth: true, requiredCapability: 'settings.sandbox' }
+          meta: { heavyManagement: true, requiresInit: true, requiresAuth: true, requiredCapability: 'settings.sandbox' }
         },
         {
           path: "toolbox/:section?",
@@ -171,7 +171,7 @@ const router = createRouter({
           path: "automations/:automationId?",
           name: "automationList",
           component: () => import("../views/automation/AutomationList.vue"),
-          meta: { requiresInit: true, requiresAuth: true }
+          meta: { heavyManagement: true, requiresInit: true, requiresAuth: true }
         },
         {
           path: "operations",
@@ -292,7 +292,7 @@ const router = createRouter({
           path: "organizations",
           name: "organizationList",
           component: () => import("../views/organization/OrganizationList.vue"),
-          meta: { requiresInit: true, requiresAuth: true, requiredCapability: 'organizations' }
+          meta: { heavyManagement: true, requiresInit: true, requiresAuth: true, requiredCapability: 'organizations' }
         },
         // Compatibility redirects for /platform/system/* URLs. System
         // administration surfaces live as dedicated sections inside the

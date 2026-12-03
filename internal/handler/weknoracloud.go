@@ -40,6 +40,7 @@ type weKnoraCloudCredentialsRequest struct {
 // @Failure      400      {object}  map[string]interface{}  "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /weknoracloud/credentials [post]
+// @Security     Bearer
 func (h *WeKnoraCloudHandler) SaveCredentials(c *gin.Context) {
 	var req weKnoraCloudCredentialsRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -67,6 +68,7 @@ func (h *WeKnoraCloudHandler) SaveCredentials(c *gin.Context) {
 // @Failure      500  {object}  map[string]interface{}  "服务器错误"
 // @Security     ApiKeyAuth
 // @Router       /models/weknoracloud/status [get]
+// @Security     Bearer
 func (h *WeKnoraCloudHandler) Status(c *gin.Context) {
 	result, err := h.svc.CheckStatus(c.Request.Context())
 	if err != nil {

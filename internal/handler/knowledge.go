@@ -347,6 +347,7 @@ func handleStorageQuotaError(c *gin.Context, err error) bool {
 // @Failure      409               {object}  map[string]interface{}  "文件重复"
 // @Security     ApiKeyAuth
 // @Router       /knowledge-bases/{id}/knowledge/file [post]
+// @Security     Bearer
 func (h *KnowledgeHandler) CreateKnowledgeFromFile(c *gin.Context) {
 	ctx := c.Request.Context()
 	logger.Info(ctx, "Start creating knowledge from file")
@@ -533,6 +534,7 @@ type CreateKnowledgeFromURLRequest struct {
 // @x-agent      {"id":"knowledge.create_from_url","risk":"write","target":"knowledge_base.get","label":"name"}
 // @x-agent-hint "Imports a user-provided public web page or file URL as a source document; ingests asynchronously. Check knowledge.get_parse_progress."
 // @Router       /knowledge-bases/{id}/knowledge/url [post]
+// @Security     Bearer
 func (h *KnowledgeHandler) CreateKnowledgeFromURL(c *gin.Context) {
 	ctx := c.Request.Context()
 	logger.Info(ctx, "Start creating knowledge from URL")
@@ -628,6 +630,7 @@ func (h *KnowledgeHandler) CreateKnowledgeFromURL(c *gin.Context) {
 // @x-agent      {"id":"knowledge.create_manual","risk":"write","target":"knowledge_base.get","label":"name"}
 // @x-agent-hint "Creates a source document from complete Markdown. Set status publish to start asynchronous ingestion; omitted status defaults to draft without indexing. Use draft only when requested. Check knowledge.get_parse_progress."
 // @Router       /knowledge-bases/{id}/knowledge/manual [post]
+// @Security     Bearer
 func (h *KnowledgeHandler) CreateManualKnowledge(c *gin.Context) {
 	ctx := c.Request.Context()
 	logger.Info(ctx, "Start creating manual knowledge")
@@ -691,6 +694,7 @@ func (h *KnowledgeHandler) CreateManualKnowledge(c *gin.Context) {
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"knowledge.get","risk":"read"}
 // @Router       /knowledge/{id} [get]
+// @Security     Bearer
 func (h *KnowledgeHandler) GetKnowledge(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -751,6 +755,7 @@ func (h *KnowledgeHandler) GetKnowledge(c *gin.Context) {
 // synthesized as "pending" so the frontend timeline always renders five
 // segments. Subspans (multimodal.image[i], generation.*) ride along under
 // each stage as children when present.
+// @Security     Bearer
 func (h *KnowledgeHandler) GetKnowledgeSpans(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -1123,6 +1128,7 @@ func buildSpanTree(knowledgeID string, attempt int, rows []types.KnowledgeProces
 // @x-agent      {"id":"knowledge.list","risk":"read"}
 // @x-agent-hint "Use parse_status=failed to find documents that failed to parse; meta.total counts every match."
 // @Router       /knowledge-bases/{id}/knowledge [get]
+// @Security     Bearer
 func (h *KnowledgeHandler) ListKnowledge(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -1267,6 +1273,7 @@ func (h *KnowledgeHandler) ListKnowledge(c *gin.Context) {
 // @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /knowledge-bases/{id}/images [get]
+// @Security     Bearer
 func (h *KnowledgeHandler) ListImages(c *gin.Context) {
 	_, kbID, effectiveTenantID, _, err := h.validateKnowledgeBaseAccess(c)
 	if err != nil {
@@ -1443,6 +1450,7 @@ type imageListRequestBody struct {
 // @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /knowledge-bases/{id}/images [post]
+// @Security     Bearer
 func (h *KnowledgeHandler) ListImagesPost(c *gin.Context) {
 	_, kbID, effectiveTenantID, _, err := h.validateKnowledgeBaseAccess(c)
 	if err != nil {
@@ -1605,6 +1613,7 @@ func (h *KnowledgeHandler) GetGalleryConfig(c *gin.Context) {
 // @x-agent      {"id":"knowledge.list_folders","risk":"read","root":"data.folders","max_items":200}
 // @x-agent-hint "Top-level document folders, up to 200. meta.root_document_count is documents with no folder and meta.total_document_count is every document. Sub-folders are not listed; filter knowledge.list by folder_path to look inside one."
 // @Router       /knowledge-bases/{id}/knowledge/folders [get]
+// @Security     Bearer
 func (h *KnowledgeHandler) ListKnowledgeFolders(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -1656,6 +1665,7 @@ type MoveKnowledgeToFolderRequest struct {
 // @x-agent      {"id":"knowledge.move_to_folder","risk":"write","target":"knowledge_base.get","label":"name"}
 // @x-agent-hint "Files documents of one knowledge base under a folder path such as docs/spec, created on demand; an empty path moves them back to the top level. Nothing is reparsed."
 // @Router       /knowledge/folder [post]
+// @Security     Bearer
 func (h *KnowledgeHandler) MoveKnowledgeToFolder(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -1734,6 +1744,7 @@ type RenameKnowledgeFolderRequest struct {
 // @x-agent      {"id":"knowledge.rename_folder","risk":"write","target":"knowledge_base.get","label":"name"}
 // @x-agent-hint "Moves a document folder and everything under it to a new path; an existing path is merged into."
 // @Router       /knowledge-bases/{id}/knowledge/folders [put]
+// @Security     Bearer
 func (h *KnowledgeHandler) RenameKnowledgeFolder(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -1858,6 +1869,7 @@ func (h *KnowledgeHandler) requireKnowledgeInKB(
 // @x-agent      {"id":"knowledge.delete","risk":"destructive","target":"knowledge.get","label":"title"}
 // @x-agent-hint "Removes the document with its chunks, embeddings and graph data. Cannot be undone."
 // @Router       /knowledge/{id} [delete]
+// @Security     Bearer
 func (h *KnowledgeHandler) DeleteKnowledge(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -1931,6 +1943,7 @@ type BatchDeleteKnowledgeRequest struct {
 // @x-agent      {"id":"knowledge.batch_delete","risk":"destructive","target":"knowledge_base.get","label":"name","items":{"param":"knowledge_ids","target":"knowledge.get","as":"knowledge_id","label":"title"}}
 // @x-agent-hint "Removes up to 20 documents of one knowledge base with their chunks, embeddings and graph data. Cannot be undone; the confirmation lists every document."
 // @Router       /knowledge/batch-delete [post]
+// @Security     Bearer
 func (h *KnowledgeHandler) BatchDeleteKnowledge(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -2024,6 +2037,7 @@ func (h *KnowledgeHandler) BatchDeleteKnowledge(c *gin.Context) {
 // @Failure      403  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "权限不足"
 // @Security     ApiKeyAuth
 // @Router       /knowledge-bases/{id}/knowledge [delete]
+// @Security     Bearer
 func (h *KnowledgeHandler) ClearKnowledgeBaseContents(c *gin.Context) {
 	ctx := c.Request.Context()
 	logger.Info(ctx, "Start clearing knowledge base contents")
@@ -2097,6 +2111,7 @@ func (h *KnowledgeHandler) ClearKnowledgeBaseContents(c *gin.Context) {
 // @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /knowledge/{id}/download [get]
+// @Security     Bearer
 func (h *KnowledgeHandler) DownloadKnowledgeFile(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -2146,6 +2161,7 @@ func (h *KnowledgeHandler) DownloadKnowledgeFile(c *gin.Context) {
 // @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /knowledge/{id}/preview [get]
+// @Security     Bearer
 func (h *KnowledgeHandler) PreviewKnowledgeFile(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -2195,6 +2211,7 @@ type GetKnowledgeBatchRequest struct {
 // @Failure      400       {object}  github_com_Tencent_WeKnora_internal_errors.AppError        "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /knowledge/batch [get]
+// @Security     Bearer
 func (h *KnowledgeHandler) GetKnowledgeBatch(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -2422,6 +2439,7 @@ type UpdateKnowledgeRequest struct {
 // @x-agent      {"id":"knowledge.update","risk":"write","target":"knowledge.get","label":"title"}
 // @x-agent-hint "Sets a document's title or summary; a field left out is kept."
 // @Router       /knowledge/{id} [put]
+// @Security     Bearer
 func (h *KnowledgeHandler) UpdateKnowledge(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -2561,6 +2579,7 @@ func (h *KnowledgeHandler) RegenerateKnowledgeSummary(c *gin.Context) {
 // @x-agent      {"id":"knowledge.update_manual","risk":"write","target":"knowledge.get","label":"title"}
 // @x-agent-hint "Replaces the whole Markdown of a document created as manual knowledge. Send the complete content, not a diff. status draft keeps it out of search; publish indexes it. Uploaded files cannot be edited this way."
 // @Router       /knowledge/manual/{id} [put]
+// @Security     Bearer
 func (h *KnowledgeHandler) UpdateManualKnowledge(c *gin.Context) {
 	ctx := c.Request.Context()
 	logger.Info(ctx, "Start updating manual knowledge")
@@ -2627,6 +2646,7 @@ type ReparseKnowledgeRequest struct {
 // @x-agent      {"id":"knowledge.reparse","risk":"write","target":"knowledge.get","label":"title"}
 // @x-agent-hint "Runs in the background; follow it with knowledge.get_parse_progress. Search results change meanwhile."
 // @Router       /knowledge/{id}/reparse [post]
+// @Security     Bearer
 func (h *KnowledgeHandler) ReparseKnowledge(c *gin.Context) {
 	ctx := c.Request.Context()
 	logger.Info(ctx, "Start re-parsing knowledge")
@@ -2698,6 +2718,7 @@ func (h *KnowledgeHandler) ReparseKnowledge(c *gin.Context) {
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"knowledge.cancel_parse","risk":"write","target":"knowledge.get","label":"title"}
 // @Router       /knowledge/{id}/cancel-parse [post]
+// @Security     Bearer
 func (h *KnowledgeHandler) CancelKnowledgeParse(c *gin.Context) {
 	ctx := c.Request.Context()
 	logger.Info(ctx, "Start cancelling knowledge parse")
@@ -2807,6 +2828,7 @@ func applyKnowledgeTagBatch(req *KnowledgeTagBatchRequest) error {
 // @x-agent      {"id":"knowledge.set_tags","risk":"write","target":"knowledge_base.get","label":"name","items":{"param":"knowledge_ids","target":"knowledge.get","as":"knowledge_id","label":"title"}}
 // @x-agent-hint "Sets the same tags on up to 20 documents in one knowledge base, replacing the tags they have now. To add or remove one tag, read each document's tags with knowledge.get or knowledge.list first and pass the full resulting list. tag_ids come from knowledge_base.list_tags; an empty tag_ids clears every tag. It does not delete documents."
 // @Router       /knowledge/tags [put]
+// @Security     Bearer
 func (h *KnowledgeHandler) UpdateKnowledgeTagBatch(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -2887,6 +2909,7 @@ func (h *KnowledgeHandler) UpdateKnowledgeTagBatch(c *gin.Context) {
 // @Failure      400       {object}  github_com_Tencent_WeKnora_internal_errors.AppError            "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /knowledge/image/{id}/{chunk_id} [put]
+// @Security     Bearer
 func (h *KnowledgeHandler) UpdateImageInfo(c *gin.Context) {
 	ctx := c.Request.Context()
 	logger.Info(ctx, "Start updating image info")
@@ -2956,6 +2979,7 @@ func (h *KnowledgeHandler) UpdateImageInfo(c *gin.Context) {
 // @Failure      400         {object}  github_com_Tencent_WeKnora_internal_errors.AppError            "Invalid request"
 // @Security     ApiKeyAuth
 // @Router       /knowledge/search [get]
+// @Security     Bearer
 func (h *KnowledgeHandler) SearchKnowledge(c *gin.Context) {
 	ctx := c.Request.Context()
 	if userID, ok := c.Get(types.UserIDContextKey.String()); ok {
@@ -3132,6 +3156,7 @@ type MoveKnowledgeResponse struct {
 // @x-agent      {"id":"knowledge.move","risk":"write","target":"knowledge_base.get","label":"name","items":{"param":"knowledge_ids","target":"knowledge.get","as":"knowledge_id","label":"title"}}
 // @x-agent-hint "Moves up to 20 documents to another knowledge base of the same workspace; knowledge_base_id is the destination, from knowledge_base.list_move_targets. Runs in the background; follow with knowledge.get_move_progress."
 // @Router       /knowledge/move [post]
+// @Security     Bearer
 func (h *KnowledgeHandler) MoveKnowledge(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -3330,6 +3355,7 @@ func (h *KnowledgeHandler) MoveKnowledge(c *gin.Context) {
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"knowledge.get_move_progress","risk":"read"}
 // @Router       /knowledge/move/progress/{task_id} [get]
+// @Security     Bearer
 func (h *KnowledgeHandler) GetKnowledgeMoveProgress(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -3416,6 +3442,7 @@ type batchReparseKnowledgeRequest struct {
 // @x-agent      {"id":"knowledge.batch_reparse","risk":"write","target":"knowledge_base.get","label":"name"}
 // @x-agent-hint "Reparses several documents of one knowledge base in the background; check them afterwards with knowledge.list parse_status. Search results change meanwhile."
 // @Router       /knowledge/batch-reparse [post]
+// @Security     Bearer
 func (h *KnowledgeHandler) BatchReparseKnowledge(c *gin.Context) {
 	ctx := c.Request.Context()
 	var req batchReparseKnowledgeRequest
@@ -3525,6 +3552,7 @@ func (h *KnowledgeHandler) BatchReparseKnowledge(c *gin.Context) {
 // @Failure      409  {object}  github_com_Tencent_WeKnora_internal_errors.AppError       "有文档正在迁移中"
 // @Security     ApiKeyAuth
 // @Router       /knowledge-bases/{id}/rebuild-index [post]
+// @Security     Bearer
 func (h *KnowledgeHandler) RebuildKnowledgeBaseIndex(c *gin.Context) {
 	kbID := strings.TrimSpace(c.Param("id"))
 	if kbID == "" {

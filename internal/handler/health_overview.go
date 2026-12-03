@@ -25,12 +25,31 @@ func NewHealthOverviewHandler(
 	return &HealthOverviewHandler{svc: svc, orgSvc: orgSvc}
 }
 
-// GetHealthOverview handles GET /api/v1/system/health-overview.
+// GetHealthOverview godoc
+// @Summary      平台健康体检概览
+// @Description  一次读取各子系统的最近状态（不主动打上游探测）。
+// @Tags         平台健康
+// @Produce      json
+// @Success      200 {object} handler.DataResponse{data=types.HealthOverview}
+// @Security     Bearer
+// @x-agent      {"id":"health.overview","risk":"read","max_items":50}
+// @x-agent-hint "Overall platform health and per-subsystem status with latencies. Company admins only. Reads cached status; use health.probe to check live."
+// @Router       /system/health-overview [get]
 func (h *HealthOverviewHandler) GetHealthOverview(c *gin.Context) {
 	h.handleProbe(c)
 }
 
-// ProbeHealthOverview handles POST /api/v1/system/health-overview/probe.
+// ProbeHealthOverview godoc
+// @Summary      平台健康体检探活
+// @Description  主动探测各子系统（会打上游），返回最新状态。
+// @Tags         平台健康
+// @Accept       json
+// @Produce      json
+// @Success      200 {object} handler.DataResponse{data=types.HealthOverview}
+// @Security     Bearer
+// @x-agent      {"id":"health.probe","risk":"probe"}
+// @x-agent-hint "Runs a live probe against each subsystem and returns the fresh status. Does real work and costs time; do not call in a loop."
+// @Router       /system/health-overview/probe [post]
 func (h *HealthOverviewHandler) ProbeHealthOverview(c *gin.Context) {
 	h.handleProbe(c)
 }

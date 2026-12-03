@@ -44,6 +44,7 @@ type modelCredentialsPutRequest struct {
 // @Failure      404      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "模型不存在"
 // @Security     ApiKeyAuth
 // @Router       /models/{id}/credentials [put]
+// @Security     Bearer
 func (h *ModelCredentialsHandler) Put(c *gin.Context) {
 	ctx := c.Request.Context()
 	id := c.Param("id")
@@ -109,6 +110,7 @@ func (h *ModelCredentialsHandler) Put(c *gin.Context) {
 // @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "模型不存在"
 // @Security     ApiKeyAuth
 // @Router       /models/{id}/credentials/{field} [delete]
+// @Security     Bearer
 func (h *ModelCredentialsHandler) DeleteField(c *gin.Context) {
 	ctx := c.Request.Context()
 	id := c.Param("id")

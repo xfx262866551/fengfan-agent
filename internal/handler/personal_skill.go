@@ -93,6 +93,7 @@ func (h *PersonalSkillHandler) writeError(c *gin.Context, err error) {
 // @Success      200  {array}   handler.PersonalSkillResponse
 // @Security     ApiKeyAuth
 // @Router       /personal-skills [get]
+// @Security     Bearer
 func (h *PersonalSkillHandler) ListPersonalSkills(c *gin.Context) {
 	rows, err := h.service.ListSkills(c.Request.Context())
 	if err != nil {
@@ -119,6 +120,7 @@ func (h *PersonalSkillHandler) ListPersonalSkills(c *gin.Context) {
 // @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError
 // @Security     ApiKeyAuth
 // @Router       /personal-skills/{id} [get]
+// @Security     Bearer
 func (h *PersonalSkillHandler) GetPersonalSkill(c *gin.Context) {
 	id := strings.TrimSpace(c.Param("id"))
 	row, err := h.service.GetSkill(c.Request.Context(), id)
@@ -141,6 +143,7 @@ func (h *PersonalSkillHandler) GetPersonalSkill(c *gin.Context) {
 // @Failure      409      {object}  github_com_Tencent_WeKnora_internal_errors.AppError
 // @Security     ApiKeyAuth
 // @Router       /personal-skills [post]
+// @Security     Bearer
 func (h *PersonalSkillHandler) CreatePersonalSkill(c *gin.Context) {
 	var req PersonalSkillRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -173,6 +176,7 @@ func (h *PersonalSkillHandler) CreatePersonalSkill(c *gin.Context) {
 // @Failure      409      {object}  github_com_Tencent_WeKnora_internal_errors.AppError
 // @Security     ApiKeyAuth
 // @Router       /personal-skills/{id} [put]
+// @Security     Bearer
 func (h *PersonalSkillHandler) UpdatePersonalSkill(c *gin.Context) {
 	id := strings.TrimSpace(c.Param("id"))
 	var req PersonalSkillRequest
@@ -204,6 +208,7 @@ func (h *PersonalSkillHandler) UpdatePersonalSkill(c *gin.Context) {
 // @Failure      404      {object}  github_com_Tencent_WeKnora_internal_errors.AppError
 // @Security     ApiKeyAuth
 // @Router       /personal-skills/{id} [patch]
+// @Security     Bearer
 func (h *PersonalSkillHandler) PatchPersonalSkill(c *gin.Context) {
 	id := strings.TrimSpace(c.Param("id"))
 	var req struct {
@@ -235,6 +240,7 @@ func (h *PersonalSkillHandler) PatchPersonalSkill(c *gin.Context) {
 // @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError
 // @Security     ApiKeyAuth
 // @Router       /personal-skills/{id} [delete]
+// @Security     Bearer
 func (h *PersonalSkillHandler) DeletePersonalSkill(c *gin.Context) {
 	id := strings.TrimSpace(c.Param("id"))
 	if err := h.service.DeleteSkill(c.Request.Context(), id); err != nil {
@@ -254,6 +260,7 @@ func (h *PersonalSkillHandler) DeletePersonalSkill(c *gin.Context) {
 // @Success      200  {object}  handler.PersonalSkillRequest
 // @Security     ApiKeyAuth
 // @Router       /personal-skills/import [post]
+// @Security     Bearer
 func (h *PersonalSkillHandler) ImportPersonalSkillMarkdown(c *gin.Context) {
 	var req struct {
 		Markdown string `json:"markdown"`

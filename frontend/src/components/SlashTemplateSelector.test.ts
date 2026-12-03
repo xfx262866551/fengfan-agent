@@ -89,13 +89,18 @@ test('Input-field 的 @ 候选按权过滤同事与 AI 工位', () => {
   assert.match(inputField, /\.\.\.peopleItems, \.\.\.automationItems, \.\.\.docWorkflowItems/)
 })
 
-test('同事 / AI 工位随消息发送但不污染检索目标', () => {
-  // 发送映射里 people 类型剥掉 kb_id/kb_name。
+test('业务实体提及随消息发送但不污染检索目标', () => {
+  // 发送映射里 business 类型（同事 / AI 工位 / 自动化 / 文档工作流）剥掉
+  // kb_id/kb_name——它们不是检索目标。
   assert.match(inputField, /kb_id: isPeopleMention\(item\.type\) \? undefined : item\.kbId/)
   assert.match(inputField, /kb_name: isPeopleMention\(item\.type\) \? undefined : item\.kbName/)
   // 类型定义提供判定函数，避免各处重复写字符串比较。
   assert.match(mentionTypes, /export function isPeopleMention/)
-  assert.match(mentionTypes, /type === 'colleague' \|\| type === 'ai_seat'/)
+  // 任务193 返工（P1-4）：automation / doc_workflow 也必须落进这条分支。
+  assert.match(mentionTypes, /type === 'colleague'/)
+  assert.match(mentionTypes, /type === 'ai_seat'/)
+  assert.match(mentionTypes, /type === 'automation'/)
+  assert.match(mentionTypes, /type === 'doc_workflow'/)
 })
 
 test('选中后进入芯片、可移除、换会话清空', () => {

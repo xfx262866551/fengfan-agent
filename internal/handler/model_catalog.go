@@ -196,6 +196,7 @@ func providerDTO(v *modelruntime.Provider, modelType types.ModelType, includeMod
 // @x-agent      {"id":"model.list_providers","risk":"read","max_items":200}
 // @x-agent-hint "Lists the providers of the model catalog, including vendors an admin added, by id and name. Use the id as model_draft.provider in open_page, and read one provider's models with model.get_provider."
 // @Router       /models/providers [get]
+// @Security     Bearer
 func (h *ModelHandler) ListModelProviders(c *gin.Context) {
 	ctx := c.Request.Context()
 	modelType := c.Query("model_type")
@@ -258,6 +259,7 @@ func parseProviderModelType(c *gin.Context, modelType string) (types.ModelType, 
 // @x-agent      {"id":"model.get_provider","risk":"read"}
 // @x-agent-hint "One catalog provider with the models it offers: model_name is what model_draft.model_name takes in open_page. Pass model_type to keep one kind, and keyword when the list is truncated."
 // @Router       /models/providers/{provider} [get]
+// @Security     Bearer
 func (h *ModelHandler) GetModelProvider(c *gin.Context) {
 	ctx := c.Request.Context()
 	backendType, ok := parseProviderModelType(c, c.Query("model_type"))
@@ -301,6 +303,7 @@ func (h *ModelHandler) GetModelProvider(c *gin.Context) {
 // @Success      200         {object}  map[string]interface{}  "解析结果"
 // @Security     ApiKeyAuth
 // @Router       /models/catalog/resolve [get]
+// @Security     Bearer
 func (h *ModelHandler) ResolveModelCatalog(c *gin.Context) {
 	// POST carries the row spec in the body; GET remains compatible with old clients.
 	query := c.Query
@@ -427,6 +430,8 @@ func (h *ModelHandler) ResolveModelCatalog(c *gin.Context) {
 // @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError       "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /models/catalog/resolve [post]
+//
+// @Security     Bearer
 //
 //nolint:unused // documentation-only stub for the POST half of a dual-verb route
 func resolveModelCatalogPost() {}

@@ -851,14 +851,18 @@ type AutomationGrant struct {
 
 // AutomationGrantCandidate is a call an automation's runs asked approval for
 // that its owner may allow for future runs.
+// AutomationGrantCandidate 是一条"运行请求过审批、尚未长期授权"的调用。
+//
+// 任务192/A103 返工：x-agent 投影标识与标签——这正是用户批准时看到的那几项，
+// 不含任何工具参数值（可能含业务数据）。
 type AutomationGrantCandidate struct {
-	PromptID    string    `json:"prompt_id"`
-	GrantKey    string    `json:"grant_key"`
-	Label       string    `json:"label"`
-	Risk        string    `json:"risk"`
-	Tool        string    `json:"tool"`
-	ServiceName string    `json:"service_name,omitempty"`
-	AskedAt     time.Time `json:"asked_at"`
+	PromptID    string    `json:"prompt_id" extensions:"x-agent=prompt_id"`
+	GrantKey    string    `json:"grant_key" extensions:"x-agent"`
+	Label       string    `json:"label" extensions:"x-agent"`
+	Risk        string    `json:"risk" extensions:"x-agent"`
+	Tool        string    `json:"tool" extensions:"x-agent"`
+	ServiceName string    `json:"service_name,omitempty" extensions:"x-agent"`
+	AskedAt     time.Time `json:"asked_at" extensions:"x-agent"`
 }
 
 // binding is what a's standing grants are given under right now.

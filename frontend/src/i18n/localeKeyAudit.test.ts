@@ -402,6 +402,9 @@ const OFFICE_COLLABORATION_VUE_FILES = [
   'components/office-shell/OfficeBottomChatBar.vue',
   'components/office-shell/PersonalConsoleOverlay.vue',
   'components/office-shell/UnassignedReceptionCard.vue',
+  // 任务193/A104：内嵌业务面板与重型页迷你窗。
+  'components/office-shell/OfficeBusinessPanel.vue',
+  'components/office-shell/OfficeMiniPiP.vue',
 ] as const
 
 test('enterprise components contain no dead literal t() or $t() keys across all locales', () => {

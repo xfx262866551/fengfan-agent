@@ -423,6 +423,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "基于Agent的智能问答，支持多轮对话和SSE流式响应",
@@ -667,6 +670,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "回答 Agent 运行中发起的交互（ask_user 提问、工具审批，或由浏览器自动应答的页面读写）。\nkind 须与交互一致，response 为该类型的回答 JSON（不接受未知字段）：\nask_user 为 {selected?, values?, text?, declined?}；\ntool_approval 为 {approved: bool, modified_args?: object, reason?: string, allow_in_session?: bool}；\npage_action 为 {declined?, error?, location?, snapshot?, applied?: [{ref, label?, summary?}],\nstayed?, return_path?}。\n返回 resumed=true 表示挂起的运行已请求恢复（自动化由调度器恢复），客户端需携带 resume_pending_id 重新接入该消息的事件流",
@@ -778,6 +784,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "用户审批通过或驳回一次工具调用（用于 Agent 阻塞等待审批的场景）",
@@ -838,6 +847,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "获取当前空间的所有智能体（包括内置智能体）",
@@ -889,6 +901,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "创建新的自定义智能体",
@@ -940,6 +955,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "获取所有可用的提示词占位符定义，按字段类型分组",
@@ -980,6 +998,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "返回编辑器可勾选的内置工具（含分组和知识库能力要求）、工具列表未设置时生效的默认工具，以及由开关控制、写入工具列表也不生效的工具",
@@ -1020,6 +1041,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "返回所有 smart-reasoning 下可用的智能体类型预设（RAG/Wiki/Hybrid/Custom），用于编辑器自动填充系统提示词、工具和 KB 兼容性",
@@ -1063,6 +1087,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "根据ID获取智能体详情",
@@ -1128,6 +1155,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "更新智能体的名称、描述和配置",
@@ -1184,6 +1214,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "删除指定的智能体",
@@ -1245,6 +1278,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "只修改请求中出现的字段，其余配置保持不变。\n支持名称、描述、运行模式、系统提示词、对话模型、知识库、MCP、技能范围、联网搜索、多轮对话。\nagent_mode 取 quick-answer 或 smart-reasoning。MCP 与技能只在 smart-reasoning 下运行，切到该模式会打开多轮对话。\n传 knowledge_bases、mcp_services 或 selected_skills 而不传对应模式时，切换为 selected。\n技能模式 all/none 清空技能列表；启用技能须先在编辑器选择沙箱，selected 名称须可用，否则返回 400。",
@@ -1318,6 +1354,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "复制指定的智能体",
@@ -1382,11 +1421,104 @@ const docTemplate = `{
                 "x-agent-hint": "Copies an agent, settings included; the copy belongs to the user."
             }
         },
+        "/agents/{id}/shares": {
+            "get": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "组织架构"
+                ],
+                "summary": "列出智能体的部门分享",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "x-agent": "agent_id",
+                        "description": "智能体 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.SuccessResponse"
+                        }
+                    }
+                },
+                "x-agent": {
+                    "id": "agent.list_shares",
+                    "max_items": 100,
+                    "risk": "read",
+                    "role": "contributor"
+                },
+                "x-agent-hint": "Departments the agent is shared with."
+            },
+            "post": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "description": "把智能体共享给一个组织/部门，使其成员可用。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "组织架构"
+                ],
+                "summary": "分享智能体到部门",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "x-agent": "agent_id",
+                        "description": "智能体 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "目标组织",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "type": "object"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.SuccessResponse"
+                        }
+                    }
+                },
+                "x-agent": {
+                    "always_confirm": true,
+                    "id": "agent.share",
+                    "label_param": "agent_id",
+                    "risk": "write"
+                },
+                "x-agent-hint": "Shares the agent with a department. Changes who can use it, so it always asks first."
+            }
+        },
         "/agents/{id}/shares/{share_id}": {
             "delete": {
                 "security": [
                     {
-                        "ApiKeyAuth": []
+                        "Bearer": []
                     }
                 ],
                 "description": "从智能体的共享列表中移除指定共享关系",
@@ -1400,6 +1532,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
+                        "x-agent": "agent_id",
                         "description": "智能体 ID",
                         "name": "id",
                         "in": "path",
@@ -1407,7 +1540,8 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "共享记录 ID",
+                        "x-agent": "share_id",
+                        "description": "分享 ID",
                         "name": "share_id",
                         "in": "path",
                         "required": true
@@ -1415,9 +1549,9 @@ const docTemplate = `{
                 ],
                 "responses": {
                     "200": {
-                        "description": "success: true",
+                        "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/internal_handler.MessageResponse"
+                            "$ref": "#/definitions/internal_handler.SuccessResponse"
                         }
                     },
                     "403": {
@@ -1426,7 +1560,13 @@ const docTemplate = `{
                             "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
                         }
                     }
-                }
+                },
+                "x-agent": {
+                    "id": "agent.unshare",
+                    "label_param": "share_id",
+                    "risk": "destructive"
+                },
+                "x-agent-hint": "Removes one department share. That department loses the agent immediately; always asks first."
             }
         },
         "/agents/{id}/suggested-questions": {
@@ -1434,6 +1574,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "基于智能体关联的知识库，返回推荐问题供用户快捷提问",
@@ -1519,6 +1662,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "跨会话列出当前用户可见会话中技能生成的文件，每个文件只返回最新版本（不含存储 URL）",
@@ -2531,6 +2677,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
+                        "x-agent": "run_id",
                         "description": "运行 ID",
                         "name": "id",
                         "in": "path",
@@ -2556,7 +2703,14 @@ const docTemplate = `{
                             ]
                         }
                     }
-                }
+                },
+                "x-agent": {
+                    "id": "automation.cancel_run",
+                    "label_param": "run_id",
+                    "risk": "write",
+                    "role": "viewer"
+                },
+                "x-agent-hint": "Stops a queued or awaiting-approval run immediately; a running one stops at its next checkpoint. Only the owner’s own runs are reachable."
             }
         },
         "/automations": {
@@ -2976,6 +3130,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
+                        "x-agent": "automation_id",
                         "description": "自动化 ID",
                         "name": "id",
                         "in": "path",
@@ -2984,13 +3139,33 @@ const docTemplate = `{
                 ],
                 "responses": {
                     "200": {
-                        "description": "候选调用",
+                        "description": "待授权候选",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/internal_handler.DataResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_application_service.AutomationGrantCandidate"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     }
-                }
+                },
+                "x-agent": {
+                    "id": "automation.list_grant_candidates",
+                    "max_items": 100,
+                    "risk": "read"
+                },
+                "x-agent-hint": "Calls this automation is waiting for permission to make. Approve one with automation.grant."
             }
         },
         "/automations/{id}/grants": {
@@ -3011,6 +3186,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
+                        "x-agent": "automation_id",
                         "description": "自动化 ID",
                         "name": "id",
                         "in": "path",
@@ -3021,11 +3197,31 @@ const docTemplate = `{
                     "200": {
                         "description": "长期授权",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/internal_handler.DataResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_application_service.AutomationGrantCandidate"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     }
-                }
+                },
+                "x-agent": {
+                    "id": "automation.list_grants",
+                    "max_items": 100,
+                    "risk": "read"
+                },
+                "x-agent-hint": "Standing grants that let future runs proceed without asking again, with the reason each is still valid or not."
             },
             "post": {
                 "security": [
@@ -3047,6 +3243,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
+                        "x-agent": "automation_id",
                         "description": "自动化 ID",
                         "name": "id",
                         "in": "path",
@@ -3058,7 +3255,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "type": "object"
+                            "$ref": "#/definitions/internal_handler.addAutomationGrantRequest"
                         }
                     }
                 ],
@@ -3066,11 +3263,30 @@ const docTemplate = `{
                     "200": {
                         "description": "授权",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/internal_handler.DataResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.AgentGrant"
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     }
-                }
+                },
+                "x-agent": {
+                    "always_confirm": true,
+                    "id": "automation.grant",
+                    "label_param": "prompt_id",
+                    "risk": "write",
+                    "role": "viewer"
+                },
+                "x-agent-hint": "Approves a standing grant: future runs of this automation may perform that call without asking. Always asks first. Get prompt_id from automation.list_grant_candidates."
             }
         },
         "/automations/{id}/pause": {
@@ -3320,6 +3536,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "对提交的文本运行自适应分块器并返回分块预览，不写入数据库不生成 embedding。文本最大 64k 字符",
@@ -3380,6 +3599,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "仅通过分块ID获取分块详情（不需要knowledge_id）；支持共享知识库下的分块访问",
@@ -3447,6 +3669,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "删除分块中生成的问题",
@@ -3510,6 +3735,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "获取指定知识下的所有分块列表，支持分页。chunk_type 可重复，缺省 text\n取值 text, parent_text, image_ocr, image_caption, image_vector, summary, entity,\nrelationship, faq, web_search, table_summary, table_column, wiki_page",
@@ -3619,6 +3847,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "删除指定知识下的所有分块",
@@ -3662,6 +3893,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "更新指定分块的内容和属性",
@@ -3735,6 +3969,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "删除指定的分块",
@@ -3791,6 +4028,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "consumes": [
@@ -3864,6 +4104,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "consumes": [
@@ -4262,6 +4505,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "整体写入 credentials 映射，必须非空",
@@ -4333,6 +4579,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "清除整个凭据映射；当前仅支持 field=credentials",
@@ -4693,6 +4942,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "consumes": [
@@ -4998,6 +5250,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "根据任务ID获取评估结果",
@@ -5051,6 +5306,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "对知识库进行评估测试",
@@ -5104,13 +5362,6 @@ const docTemplate = `{
             }
         },
         "/external-data-sources": {
-            "get": {
-                "tags": [
-                    "企业平台-外部数据源"
-                ],
-                "summary": "列外部数据源",
-                "responses": {}
-            },
             "post": {
                 "tags": [
                     "企业平台-外部数据源"
@@ -5125,15 +5376,6 @@ const docTemplate = `{
                     "企业平台-外部数据源"
                 ],
                 "summary": "列清单（含业务名与敏感标记）",
-                "responses": {}
-            }
-        },
-        "/external-data-sources/{ds_id}/tables": {
-            "get": {
-                "tags": [
-                    "企业平台-外部数据源"
-                ],
-                "summary": "表白名单（含未启用项）",
                 "responses": {}
             }
         },
@@ -5156,13 +5398,6 @@ const docTemplate = `{
             }
         },
         "/external-data-sources/{id}": {
-            "get": {
-                "tags": [
-                    "企业平台-外部数据源"
-                ],
-                "summary": "取单个外部数据源",
-                "responses": {}
-            },
             "put": {
                 "tags": [
                     "企业平台-外部数据源"
@@ -5197,16 +5432,6 @@ const docTemplate = `{
                 "responses": {}
             }
         },
-        "/external-data-sources/{id}/scan": {
-            "post": {
-                "description": "读取表/列结构；已配好的白名单与敏感标记不会被覆盖",
-                "tags": [
-                    "企业平台-外部数据源"
-                ],
-                "summary": "探测 Schema",
-                "responses": {}
-            }
-        },
         "/external-data-sources/{id}/test": {
             "post": {
                 "description": "建连 + 只读校验；未通过时数据源不得启用",
@@ -5222,6 +5447,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "获取FAQ导入任务的进度",
@@ -5277,6 +5505,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "更新指定 IM 渠道的名称、模式、回复语言、知识库、凭证或启用状态",
@@ -5336,6 +5567,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "删除指定 IM 渠道",
@@ -5384,6 +5618,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "切换指定 IM 渠道的启用状态",
@@ -5524,6 +5761,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "返回当前版本的图片属性注册表、提示词版本和默认动作。全局只读，不绑定知识库。",
@@ -5561,6 +5801,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "检查ASR（语音识别）模型连接是否正常，通过发送一段静默音频测试 /v1/audio/transcriptions 端点",
@@ -5607,6 +5850,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "根据知识库ID获取当前配置信息",
@@ -5649,6 +5895,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "根据知识库ID更新模型和分块配置",
@@ -5707,6 +5956,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "测试Embedding接口是否可用并返回向量维度",
@@ -5788,6 +6040,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "根据标签生成示例文本",
@@ -5845,6 +6100,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "从文本中提取实体和关系",
@@ -5902,6 +6160,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "根据知识库ID执行完整配置更新",
@@ -5955,6 +6216,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "上传图片测试多模态处理功能",
@@ -6032,6 +6296,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "获取Ollama模型下载任务的进度",
@@ -6087,6 +6354,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "列出所有Ollama模型下载任务",
@@ -6130,6 +6400,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "列出已安装的Ollama模型",
@@ -6165,6 +6438,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "检查指定的Ollama模型是否已安装",
@@ -6219,6 +6495,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "异步下载指定的Ollama模型",
@@ -6294,6 +6573,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "检查远程API模型连接是否正常",
@@ -6340,6 +6622,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "检查Rerank模型连接和功能是否正常",
@@ -6386,6 +6671,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "获取当前空间的所有知识库；或当传入 agent_id（共享智能体）时，校验权限后返回该智能体配置的知识库范围（用于 @ 提及）",
@@ -6463,6 +6751,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "创建新的知识库",
@@ -6532,6 +6823,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "将一个知识库的内容复制到另一个知识库（异步任务）",
@@ -6608,6 +6902,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "获取知识库复制任务的进度",
@@ -6675,6 +6972,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "根据ID获取知识库详情。当使用共享智能体时，可传 agent_id 以校验该智能体是否有权访问该知识库。",
@@ -6752,6 +7052,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "更新知识库的名称、描述和配置",
@@ -6826,6 +7129,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "删除指定的知识库及其所有内容",
@@ -6887,6 +7193,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "修改请求里出现的设置。未出现的字段保持不变，包括分块、索引和模型里没写到的项。",
@@ -7228,6 +7537,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "获取知识库下的FAQ条目列表，支持分页和筛选",
@@ -7356,6 +7668,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "异步批量更新或插入FAQ条目。支持 dry_run 模式（设置 dry_run=true），异步验证不实际导入。\ndry_run 模式是异步操作，返回 task_id，通过 /faq/import/progress/{task_id} 查询进度和结果。\n验证内容包括：1) 条目基本格式 2) 重复问题（批次内和知识库已有） 3) 内容安全检查。",
@@ -7418,6 +7733,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "批量删除指定的FAQ条目",
@@ -7482,6 +7800,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "对明确指定的 FAQ 条目应用相同的部分更新，保留问题、答案及未指定字段",
@@ -7548,6 +7869,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "将所有FAQ条目导出为 CSV（默认）或 JSON。?format=json 返回与 FAQEntryPayload 结构兼容的数组。",
@@ -7598,6 +7922,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "批量更新FAQ条目的多个字段（is_enabled, is_recommended, tag_id）",
@@ -7650,6 +7977,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "批量更新FAQ条目的标签",
@@ -7702,6 +8032,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "根据ID获取单个FAQ条目的详情",
@@ -7774,6 +8107,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "更新指定的FAQ条目",
@@ -7855,6 +8191,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "向指定的FAQ条目添加相似问题",
@@ -7941,6 +8280,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "同步创建单个FAQ条目",
@@ -8013,6 +8355,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "更新FAQ知识库导入结果统计卡片的显示或隐藏状态",
@@ -8071,6 +8416,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "使用混合搜索在FAQ中搜索，支持两级优先级标签召回：first_priority_tag_ids优先级最高，second_priority_tag_ids次之",
@@ -8138,6 +8486,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "对单个授权知识库按实体名进行区分大小写的子串查询，返回实体、定向关系及仍然有效的来源分块。不调用模型，不影响默认检索。0 表示使用默认上限。",
@@ -8250,6 +8601,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "底层召回：向量+关键词混合检索，默认不 rerank（可用 rerank 字段开启）；一般检索请用 /knowledge-search。推荐 POST，GET 带 JSON 体仅兼容旧客户端。",
@@ -8325,6 +8679,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "底层召回：向量+关键词混合检索，默认不 rerank（可用 rerank 字段开启）；一般检索请用 /knowledge-search。推荐 POST，GET 带 JSON 体仅兼容旧客户端。",
@@ -8402,6 +8759,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "浏览某知识库内的全部图片资产，支持关键字搜索（caption/OCR 文本）、按图片属性筛选（attr_filters / attr_rules）与排序分页。",
@@ -8518,6 +8878,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "与 GET /images 同义，筛选参数改经 JSON body 传递：knowledge_ids 不再受 URL 长度限制（上限 1000），供来源文档全选使用。",
@@ -8584,6 +8947,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "获取知识库下的知识列表，支持分页和筛选\n不传 parse_status 时不返回删除中（deleting）的文档。",
@@ -8767,6 +9133,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "删除知识库下的所有知识条目（异步任务）。知识库本身保留，仅清空其中的内容",
@@ -8816,6 +9185,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "将同一知识库的最多 200 个文档打包为 ZIP，原始内容合计不超过 512 MiB。无原文件的条目会被跳过；无权访问、跨库或读取失败时不返回残缺压缩包。",
@@ -8898,6 +9270,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "上传文件并创建知识条目",
@@ -8997,6 +9372,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "返回知识库内由文件夹上传形成的目录树，包含每个文件夹的直接文档数与含子目录的总数",
@@ -9058,6 +9436,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "把一个文件夹及其所有子目录改到新路径。目标路径已存在时两个文件夹合并；不能移动到自身子目录下",
@@ -9136,6 +9517,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "手工录入Markdown格式的知识内容",
@@ -9208,6 +9592,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "从指定URL抓取内容并创建知识条目。当提供 file_name/file_type 或 URL 路径含已知文件扩展名时，自动切换为文件下载模式",
@@ -9287,6 +9674,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "返回与源知识库 Type 一致、EmbeddingModelID 一致、非临时且不是自身的目标知识库列表",
@@ -9366,6 +9756,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "切换知识库的置顶状态",
@@ -9430,6 +9823,11 @@ const docTemplate = `{
         },
         "/knowledge-bases/{id}/portal": {
             "get": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
                 "produces": [
                     "application/json"
                 ],
@@ -9437,9 +9835,37 @@ const docTemplate = `{
                     "WikiPortals"
                 ],
                 "summary": "查看某个知识库的门户配置（管理面）",
-                "responses": {}
+                "parameters": [
+                    {
+                        "type": "string",
+                        "x-agent": "knowledge_base_id",
+                        "description": "知识库 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.PortalDetailResponse"
+                        }
+                    }
+                },
+                "x-agent": {
+                    "id": "portal.get",
+                    "risk": "read",
+                    "role": "contributor"
+                },
+                "x-agent-hint": "The read-only knowledge portal configuration of a base: slug, access mode, status. Never returns the access token itself."
             },
             "put": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
                 "description": "个人知识库严禁发布（403）；跨部门发布（403）",
                 "consumes": [
                     "application/json"
@@ -9451,9 +9877,38 @@ const docTemplate = `{
                     "WikiPortals"
                 ],
                 "summary": "发布或更新只读知识门户",
-                "responses": {}
+                "parameters": [
+                    {
+                        "type": "string",
+                        "x-agent": "knowledge_base_id",
+                        "description": "知识库 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.PortalDetailResponse"
+                        }
+                    }
+                },
+                "x-agent": {
+                    "id": "portal.publish",
+                    "label": "title",
+                    "risk": "write",
+                    "target": "portal.get"
+                },
+                "x-agent-hint": "Publishes or updates the base’s read-only portal. Personal bases cannot be published (product red line); failures explain why."
             },
             "delete": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
                 "produces": [
                     "application/json"
                 ],
@@ -9461,11 +9916,39 @@ const docTemplate = `{
                     "WikiPortals"
                 ],
                 "summary": "下线并删除门户",
-                "responses": {}
+                "parameters": [
+                    {
+                        "type": "string",
+                        "x-agent": "knowledge_base_id",
+                        "description": "知识库 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.SuccessResponse"
+                        }
+                    }
+                },
+                "x-agent": {
+                    "id": "portal.unpublish",
+                    "label_param": "knowledge_base_id",
+                    "risk": "destructive"
+                },
+                "x-agent-hint": "Takes the portal offline. Visitors lose access immediately; always asks first."
             }
         },
         "/knowledge-bases/{id}/portal/revoke": {
             "post": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
                 "produces": [
                     "application/json"
                 ],
@@ -9473,11 +9956,39 @@ const docTemplate = `{
                     "WikiPortals"
                 ],
                 "summary": "冻结门户（保留配置与令牌，仅停止对外访问）",
-                "responses": {}
+                "parameters": [
+                    {
+                        "type": "string",
+                        "x-agent": "knowledge_base_id",
+                        "description": "知识库 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.SuccessResponse"
+                        }
+                    }
+                },
+                "x-agent": {
+                    "id": "portal.revoke_token",
+                    "label_param": "knowledge_base_id",
+                    "risk": "destructive"
+                },
+                "x-agent-hint": "Revokes the portal access token, invalidating every shared link. Always asks first."
             }
         },
         "/knowledge-bases/{id}/portal/token": {
             "post": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
                 "consumes": [
                     "application/json"
                 ],
@@ -9488,7 +9999,31 @@ const docTemplate = `{
                     "WikiPortals"
                 ],
                 "summary": "签发/轮换 scoped_token，明文只在本次响应返回",
-                "responses": {}
+                "parameters": [
+                    {
+                        "type": "string",
+                        "x-agent": "knowledge_base_id",
+                        "description": "知识库 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.SuccessResponse"
+                        }
+                    }
+                },
+                "x-agent": {
+                    "always_confirm": true,
+                    "id": "portal.issue_token",
+                    "label_param": "knowledge_base_id",
+                    "risk": "write"
+                },
+                "x-agent-hint": "Issues (or rotates) the portal access token. A token is an access credential for the portal, so this always asks first."
             },
             "delete": {
                 "produces": [
@@ -9506,6 +10041,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "基于文档画像聚合，立即重新生成知识库的 AI 描述（不覆盖手写描述）",
@@ -9578,6 +10116,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "索引策略变更后，把知识库下全部文档提交重新解析。前端知识库设置弹窗\n(KnowledgeBaseEditorModal) 在保存新策略后调用此接口，此前该路由在后端缺失，调用返回 404。",
@@ -9833,6 +10374,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "获取知识库下的所有标签及统计信息",
@@ -9919,6 +10463,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "在知识库下创建新标签",
@@ -9991,6 +10538,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "更新标签信息",
@@ -10069,6 +10619,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "删除标签，可使用force=true强制删除被引用的标签，content_only=true仅删除标签下的内容而保留标签本身",
@@ -10148,6 +10701,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "基于知识库的问答（使用LLM总结），支持SSE流式响应",
@@ -10211,6 +10767,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "在知识库中搜索（不使用LLM总结）。与产品内问答使用同一检索流程（召回、rerank、合并），外部检索首选；可覆盖召回参数与 rerank",
@@ -10268,6 +10827,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "根据ID列表批量获取知识条目。可选 kb_id：指定时按该知识库校验权限并用于共享知识库的空间解析；可选 agent_id：使用共享智能体时传此参数，后端按智能体所属空间查询（用于刷新后恢复共享知识库下的文件）",
@@ -10342,6 +10904,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "按 ID 列表批量删除单个知识库下的多个知识条目",
@@ -10406,6 +10971,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "按 ID 列表批量重新解析单个知识库下的多个知识条目",
@@ -10464,6 +11032,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "批量修改知识条目所属文件夹。文件夹由路径推导而来，因此目标路径不存在时会自动创建；空路径表示知识库顶层。仅调整归类，不会重新解析文档",
@@ -10534,6 +11105,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "更新知识分块的图像信息",
@@ -10598,6 +11172,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "更新手工录入的Markdown知识内容",
@@ -10670,6 +11247,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "将一条或多条知识从源知识库移动到目标知识库（异步），返回任务 ID 用于查询进度",
@@ -10740,6 +11320,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "按任务 ID 查询移动进度",
@@ -10797,6 +11380,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "Search knowledge files by keyword. Pass recent=true without a keyword to browse recent files. When agent_id is set (shared agent), scope is the agent's configured knowledge bases.",
@@ -10872,6 +11458,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "批量更新知识条目的标签。传 updates，或传 knowledge_ids 与 tag_ids。可选 kb_id：指定时按该知识库校验编辑权限并用于共享知识库的空间解析",
@@ -10930,6 +11519,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "根据ID获取知识条目详情",
@@ -11000,6 +11592,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "部分更新知识条目（标题/描述/自定义元数据）；未传字段保持不变，显式传空 description 可清空摘要",
@@ -11058,6 +11653,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "根据ID异步删除知识条目。请求会被入队到与批量删除相同的异步管道（asynq）；\n接口返回 200 仅表示任务已提交（响应 data.task_id 为任务 ID），实际删除由后台 worker 完成。",
@@ -11133,6 +11731,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "取消进行中的知识解析任务。当前已写入的 chunk / 索引保留，可通过 reparse 接口重新触发解析。已完成 / 已失败 / 删除中的知识不支持取消。",
@@ -11207,6 +11808,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "下载知识条目关联的原始文件",
@@ -11250,6 +11854,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "返回知识条目关联的原始文件，Content-Type 根据文件类型设置，用于浏览器内嵌预览",
@@ -11296,6 +11903,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "删除知识中现有的文档内容并重新解析，使用异步任务方式处理",
@@ -11379,6 +11989,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "返回该知识在解析流水线的 trace tree（root → stage → subspan）：每段状态、耗时、input/output、错误码、langfuse_trace_id。支持 ?attempt=N 查看历史尝试；不传则返回最新尝试。前端用于渲染时间线 + 多模态/embedding 子节点 + 一键跳转 Langfuse。",
@@ -12695,6 +13308,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "produces": [
@@ -12718,6 +13334,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "为当前工作空间发布一个 MCP 端点，响应中的 token 只返回一次",
@@ -12765,6 +13384,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "返回工作空间 MCP 端点可勾选的工具清单、分组和默认勾选项",
@@ -12791,6 +13413,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "produces": [
@@ -12830,6 +13455,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "consumes": [
@@ -12888,6 +13516,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "produces": [
@@ -12928,6 +13559,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "生成新令牌并立即作废旧令牌，响应中的 token 只返回一次",
@@ -13004,6 +13638,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "获取当前空间的所有MCP服务（含已保存工具目录数量）",
@@ -13077,6 +13714,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "创建新的MCP服务配置",
@@ -13142,6 +13782,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "根据ID获取MCP服务详情",
@@ -13200,6 +13843,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "更新MCP服务配置",
@@ -13271,6 +13917,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "删除指定的MCP服务",
@@ -13323,6 +13972,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "为指定字段写入新凭据；省略的字段保留原值；空字符串视为 no-op（如需删除请用 DELETE）",
@@ -13394,6 +14046,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "删除指定字段的存储凭据；删除已为空的字段是幂等的",
@@ -13444,6 +14099,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "只读数据库，不连接上游。未同步时 data 为 null；连接配置变更后 stale 为 true。OAuth 目录按当前授权主体隔离。",
@@ -13505,6 +14163,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "显式连接上游并原子替换完整目录。OAuth 服务写入当前用户的快照，Viewer 及以上可调用；静态认证写入租户共享快照，需要 Admin。",
@@ -13784,6 +14445,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "获取MCP服务提供的资源列表",
@@ -13842,6 +14506,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "测试MCP服务是否可以正常连接",
@@ -13904,6 +14571,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "为指定 MCP 服务下的某个工具更新启用状态、人工审批要求和/或风险等级。\n至少提供 require_approval、enabled、risk 之一；省略的字段保持原值。\nrisk 为 read/probe/write/destructive，空字符串表示改回按服务注解推断。",
@@ -13970,6 +14640,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "获取MCP服务提供的工具列表",
@@ -15251,6 +15924,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "暂停消息索引，删除索引知识、分块和向量，保留原始会话和消息。失败后保持暂停，可重试。",
@@ -15300,6 +15976,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "获取聊天历史知识库的统计信息（已索引消息数、知识库大小等）",
@@ -15345,6 +16024,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "通过关键词和/或向量相似度搜索历史对话记录，支持关键词、向量、混合三种模式",
@@ -15409,6 +16091,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "加载会话的消息历史，支持分页和时间筛选",
@@ -15501,6 +16186,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "从会话中删除指定消息",
@@ -15661,6 +16349,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "根据厂商、模型名、Base URL 与 extra_config 返回目录解析结果（协议、思考等级、上下文等），供模型编辑器实时展示",
@@ -15712,6 +16403,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "与 GET 同函数；参数走 JSON 请求体，支持可选 spec 覆盖",
@@ -15758,6 +16452,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "根据模型类型获取支持的厂商定义（含图标、默认地址、额外字段、内置模型目录与思考能力）",
@@ -15823,6 +16520,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "返回一个厂商的定义及其模型目录，可按模型类型与关键词过滤模型",
@@ -15911,6 +16611,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "检查当前空间的 WeKnoraCloud 凭证是否完好；needs_reinit=true 表示需要重新保存",
@@ -16289,6 +16992,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "写入 api_key 或 app_secret；省略的字段保留原值",
@@ -16360,6 +17066,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "删除指定字段的存储凭据；删除已为空的字段是幂等的",
@@ -17023,6 +17732,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "返回所有被共享到指定组织的智能体（含我的有效权限）",
@@ -17673,6 +18385,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "返回当前登录用户自己名下的纯指令型个人技能（含已停用），仅本人可见",
@@ -17699,6 +18414,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "新建一条纯指令型个人技能。name 须为小写 kebab-case 且不得与 16 个企业内置技能重名（409）；单人上限 50 条（400）",
@@ -17750,6 +18468,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "解析一段 SKILL.md（YAML frontmatter + 正文），返回可编辑的三个字段，不落库",
@@ -17789,6 +18510,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "按 ID 读取本人名下的一条个人技能；他人 ID 与不存在的 ID 同为 404",
@@ -17827,6 +18551,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "整体替换本人名下一条个人技能的三个文本字段",
@@ -17889,6 +18616,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "软删除本人名下一条个人技能；他人 ID 与不存在的 ID 同为 404",
@@ -17930,6 +18660,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "只切换 enabled，不改文本。他人 ID 与不存在的 ID 同为 404",
@@ -18018,6 +18751,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "List workspace sandbox backend configs with credentials masked.",
@@ -18049,6 +18785,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "Create a named workspace sandbox backend config. Credentials are masked in the response.",
@@ -18113,6 +18852,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "Retrieve a workspace sandbox backend config with credentials masked.",
@@ -18170,6 +18912,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "Update a sandbox backend config. Identity-field changes are refused while the config owns live or paused sandboxes.",
@@ -18259,6 +19004,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "Soft-delete a sandbox backend config. force=true only overrides unverifiable provider inventory, never confirmed live sandboxes.",
@@ -18313,6 +19061,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "Return live/paused sandbox inventory and affected agent names for one config.",
@@ -18366,6 +19117,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "List the agent skills installed onto one sandbox config's image.",
@@ -18434,6 +19188,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "Install a skill onto this sandbox config's image. Send a zip\nas multipart form field \"file\", or JSON {\"source\":\"...\"} to\npull a public skill. source is one of: \"@owner/slug\" or a\nslash-free slug (ClawHub), a github.com / gitlab.com /\nskills.sh / clawhub / skillhub URL, a ClawHub skills-sh\ncatalog page (https://clawhub.ai/skills-sh/owner/repo/slug),\na skills-sh:owner/repo/slug locator, or a direct zip/SKILL.md\nURL. Bare \"owner/slug\" is rejected as ambiguous. The source\nmust be readable anonymously. The install boots a sandbox and\nruns for minutes, so the request is only accepted; follow it\nvia the install-events stream.",
@@ -18526,6 +19283,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "Retrieve one installed skill of a sandbox config.",
@@ -18598,6 +19358,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "Remove a skill from the config's image. The removal rebuilds\nthe image and runs for minutes, so it is only accepted; follow\nit via the install-events stream.",
@@ -18672,6 +19435,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "Show or hide an installed skill and set the workspace-wide values of the environment variables it declared. Either field may be sent, or both. The files stay in the image either way; removal is a separate flow.",
@@ -18766,6 +19532,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "List files in the stored skill bundle without starting a sandbox.",
@@ -18835,6 +19604,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "Read one skill file as UTF-8, a small base64 image, or binary.",
@@ -18914,6 +19686,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "Server-sent progress for one install or removal. The stream\nalways terminates: with the run's own terminal event, with one\nderived from the durable status, or with a \"detached\" frame\nwhen it stops following a run that is still going.",
@@ -18968,6 +19743,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "Retry a failed install from the stored archive; does not re-upload.",
@@ -19029,6 +19807,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "Abort an in-flight install so the operator can retry or uninstall. After a process restart the row may still say installing with no live process; this rewrites it immediately instead of waiting for the stuck-run reaper. Removal is not stopped.",
@@ -19101,6 +19882,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "Server-sent replay of everything the installer agent did — the\nprompt it was given, its thinking, the commands it ran and\ntheir output — followed live while the install is still\nrunning. Frames are the same shape the chat stream uses, so a\nconsole renders an install with the components it renders a\nchat turn with. 404 once the event log has expired; the\ndurable message history is the fallback.",
@@ -19161,6 +19945,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "List the config's shared user machines with live session counts and the empty-retention clock.",
@@ -19203,6 +19990,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "Delete one shared user machine now; each session gets a fresh machine on next use. Refused while busy.",
@@ -19259,6 +20049,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "获取当前空间的会话列表，支持分页、关键字搜索、按来源/Agent 筛选",
@@ -19347,6 +20140,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "创建新的对话会话。\nkind 为空时为普通会话，assistant 为助手会话。",
@@ -19393,6 +20189,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "根据ID列表批量删除对话会话，或设置 delete_all=true 删除当前空间的所有会话",
@@ -19439,6 +20238,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "继续获取正在进行的流式响应",
@@ -19512,6 +20314,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "使用当前智能体配置的 ASR 模型将一段录音转写为文本，用于填充对话输入框。智能体需开启音频上传并选择 ASR 模型。",
@@ -19576,6 +20381,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "根据ID获取会话详情",
@@ -19618,6 +20426,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "更新会话属性",
@@ -19669,6 +20480,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "删除指定的会话",
@@ -19755,6 +20569,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "删除会话中的所有消息，同时清除 LLM 上下文和聊天历史知识库条目。会话本身保留。",
@@ -19805,6 +20622,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "取消指定会话的置顶",
@@ -19846,6 +20666,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "刷新页面后用来恢复输入框上方的队列。没有正在运行的 turn 时返回空列表。",
@@ -19893,6 +20716,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "从当前运行的排队列表里去掉一条，不再注入也不再作为 follow-up 发出。",
@@ -19988,6 +20814,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "从指定的用户或助手消息处分叉出一个新会话。用户消息：复制其之前的历史并预填该问题；助手消息：复制含该回答在内的历史，从该轮沙箱状态继续。",
@@ -20053,6 +20882,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "根据消息内容自动生成会话标题",
@@ -20177,6 +21009,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "produces": [
@@ -20227,6 +21062,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "对已完成的助手消息异步生成或重新生成推荐问题；相同配置快照会复用持久化结果",
@@ -20309,6 +21147,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "将指定会话置顶（用户维度）",
@@ -20350,6 +21191,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "回滚当前会话到指定用户或助手消息：删除其后消息，可到达时 git reset 工作区。",
@@ -20421,6 +21265,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "向运行中的 agent turn 追加用户消息（after 排队 / inject 注入）。无活 turn 时返回 new_run。",
@@ -20486,6 +21333,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "把一条 delivery=after 的排队消息改为 inject，运行中的 agent 会在下一轮边界读到它。",
@@ -20546,6 +21396,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "停止当前正在进行的生成任务",
@@ -20599,6 +21452,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "记录曝光、点击或关闭事件",
@@ -20639,6 +21495,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "返回所有共享给当前用户所在组织的智能体",
@@ -20701,6 +21560,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "返回指定沙箱配置镜像内、智能体实际能调用的已安装技能（ready 且启用）。\n不传 sandbox_config_id 时，本租户智能体仍返回内置指令技能 + 本人个人技能（任务172/A67）；跨组织共享智能体仍返回空。",
@@ -20762,6 +21624,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "Returns every skill definition in this workspace and which sandbox configs it is installed on.",
@@ -20831,6 +21696,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "Returns one skill definition of this workspace and which sandbox configs it is installed on.",
@@ -21003,6 +21871,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "Runs the existing snapshot install onto each named sandbox config.",
@@ -21060,6 +21931,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "List all storage backend instances for the current workspace, with credentials masked. The workspace default backend id is returned alongside the list.",
@@ -21090,6 +21964,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "Register a new object/file storage instance for the current workspace. The configuration is validated and a connectivity test is run before the backend is persisted.",
@@ -21160,6 +22037,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "Test connectivity for the provided storage configuration without persisting it. Returns success=false with a sanitized error message on failure (the HTTP status stays 200).",
@@ -21212,6 +22092,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "Return the storage provider types allowed by STORAGE_ALLOW_LIST for UI form generation (e.g. local, minio, cos, tos, s3, oss, ks3, obs).",
@@ -21252,6 +22135,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "Retrieve a single storage backend by ID for the current workspace. Credentials are masked.",
@@ -21309,6 +22195,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "Update a storage backend's mutable fields (name, credentials, status). Provider and physical location (endpoint, region, bucket, path prefix) are immutable; use storage migration to move data. Environment-sourced backends are read-only. Redacted secret placeholders preserve the stored credentials.",
@@ -21384,6 +22273,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "Soft-delete a storage backend. A backend that is the workspace default, still bound to knowledge bases, environment-sourced, or a legacy alias cannot be deleted.",
@@ -21437,6 +22329,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "Mark a storage backend as the workspace default. Only an active backend can become the default. New knowledge bases without an explicit binding use the default.",
@@ -21490,6 +22385,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "Test connectivity of an existing saved storage backend using its stored credentials. Returns success=false with a sanitized error message on failure (the HTTP status stays 200).",
@@ -21660,6 +22558,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "返回 system-scope（tenant_id=0）的审计事件，覆盖 system.setting_changed / system.admin_promoted / system.admin_revoked 等 SystemAdmin 操作。按 id 倒序的游标分页。",
@@ -23031,6 +23932,94 @@ const docTemplate = `{
                 }
             }
         },
+        "/system/health-overview": {
+            "get": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "description": "一次读取各子系统的最近状态（不主动打上游探测）。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "平台健康"
+                ],
+                "summary": "平台健康体检概览",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/internal_handler.DataResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.HealthOverview"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                },
+                "x-agent": {
+                    "id": "health.overview",
+                    "max_items": 50,
+                    "risk": "read"
+                },
+                "x-agent-hint": "Overall platform health and per-subsystem status with latencies. Company admins only. Reads cached status; use health.probe to check live."
+            }
+        },
+        "/system/health-overview/probe": {
+            "post": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "description": "主动探测各子系统（会打上游），返回最新状态。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "平台健康"
+                ],
+                "summary": "平台健康体检探活",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/internal_handler.DataResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.HealthOverview"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                },
+                "x-agent": {
+                    "id": "health.probe",
+                    "risk": "probe"
+                },
+                "x-agent-hint": "Runs a live probe against each subsystem and returns the fresh status. Does real work and costs time; do not call in a loop."
+            }
+        },
         "/system/info": {
             "get": {
                 "description": "获取系统版本、构建信息和引擎配置",
@@ -24186,6 +25175,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "Bearer": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "员工一次勾选多个部门库发起借调申请（天数 1~永久、理由可选）。",
@@ -24214,16 +25206,26 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/internal_handler.BorrowRequestsResponse"
                         }
                     }
-                }
+                },
+                "x-agent": {
+                    "always_confirm": true,
+                    "id": "borrow.request",
+                    "label_param": "reason",
+                    "risk": "write",
+                    "role": "viewer"
+                },
+                "x-agent-hint": "Asks to borrow a department knowledge base. Any member may apply; a department admin reviews it."
             }
         },
         "/tenants/kb-borrow-requests/mine": {
             "get": {
                 "security": [
+                    {
+                        "Bearer": []
+                    },
                     {
                         "Bearer": []
                     }
@@ -24240,16 +25242,24 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/internal_handler.BorrowRequestsResponse"
                         }
                     }
-                }
+                },
+                "x-agent": {
+                    "id": "borrow.list_mine",
+                    "max_items": 100,
+                    "risk": "read"
+                },
+                "x-agent-hint": "The caller’s own borrow requests and their review state."
             }
         },
         "/tenants/kb-borrow-requests/pending": {
             "get": {
                 "security": [
+                    {
+                        "Bearer": []
+                    },
                     {
                         "Bearer": []
                     }
@@ -24266,11 +25276,16 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/internal_handler.BorrowRequestsResponse"
                         }
                     }
-                }
+                },
+                "x-agent": {
+                    "id": "borrow.list_pending",
+                    "max_items": 100,
+                    "risk": "read"
+                },
+                "x-agent-hint": "Borrow requests waiting for the caller’s review. Scoped to the bases the caller administers."
             }
         },
         "/tenants/kb-borrow-requests/{id}/review": {
@@ -24294,6 +25309,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
+                        "x-agent": "id",
                         "description": "申请 ID",
                         "name": "id",
                         "in": "path",
@@ -24313,16 +25329,25 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/internal_handler.SuccessResponse"
                         }
                     }
-                }
+                },
+                "x-agent": {
+                    "id": "borrow.review",
+                    "label_param": "id",
+                    "risk": "destructive",
+                    "role": "viewer"
+                },
+                "x-agent-hint": "Approves or rejects a borrow request. Grants read access to a base, so it always asks first."
             }
         },
         "/tenants/kb-grants/granted-by-me": {
             "get": {
                 "security": [
+                    {
+                        "Bearer": []
+                    },
                     {
                         "Bearer": []
                     }
@@ -24339,16 +25364,24 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/internal_handler.BorrowRequestsResponse"
                         }
                     }
-                }
+                },
+                "x-agent": {
+                    "id": "borrow.list_granted_by_me",
+                    "max_items": 100,
+                    "risk": "read"
+                },
+                "x-agent-hint": "Bases the caller has granted to others."
             }
         },
         "/tenants/kb-grants/mine": {
             "get": {
                 "security": [
+                    {
+                        "Bearer": []
+                    },
                     {
                         "Bearer": []
                     }
@@ -24365,16 +25398,24 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/internal_handler.BorrowRequestsResponse"
                         }
                     }
-                }
+                },
+                "x-agent": {
+                    "id": "borrow.list_grants_mine",
+                    "max_items": 100,
+                    "risk": "read"
+                },
+                "x-agent-hint": "Bases currently granted to the caller (borrowed, shared or assigned), with expiry."
             }
         },
         "/tenants/kb-grants/{id}": {
             "delete": {
                 "security": [
+                    {
+                        "Bearer": []
+                    },
                     {
                         "Bearer": []
                     }
@@ -24390,6 +25431,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
+                        "x-agent": "grant_id",
                         "description": "授权 ID",
                         "name": "id",
                         "in": "path",
@@ -24400,11 +25442,17 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/internal_handler.SuccessResponse"
                         }
                     }
-                }
+                },
+                "x-agent": {
+                    "id": "borrow.revoke_grant",
+                    "label_param": "grant_id",
+                    "risk": "destructive",
+                    "role": "viewer"
+                },
+                "x-agent-hint": "Revokes a grant. The other party loses read access immediately; always asks first."
             }
         },
         "/tenants/kb-grants/{id}/assign": {
@@ -24428,6 +25476,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
+                        "x-agent": "grant_id",
                         "description": "授权 ID",
                         "name": "id",
                         "in": "path",
@@ -24447,11 +25496,17 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/internal_handler.SuccessResponse"
                         }
                     }
-                }
+                },
+                "x-agent": {
+                    "id": "borrow.assign_grant",
+                    "label_param": "grant_id",
+                    "risk": "destructive",
+                    "role": "viewer"
+                },
+                "x-agent-hint": "Assigns a department grant to a member. Changes who can read a base, so it always asks first."
             }
         },
         "/tenants/kb-shares-personal": {
@@ -24499,6 +25554,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "获取系统配置的提示词模板列表",
@@ -24545,6 +25603,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "获取空间的网络搜索配置",
@@ -24591,6 +25652,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "获取空间级别的KV配置。支持 web-search-config、prompt-templates、parser-engine-config、\nstorage-engine-config、chat-history-config、retrieval-config、memory-config、\nassistant-config、default-settings。",
@@ -24633,6 +25697,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "更新空间级别的KV配置。支持 web-search-config、parser-engine-config、storage-engine-config、\nchat-history-config、retrieval-config、memory-config、assistant-config、default-settings。",
@@ -24686,6 +25753,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "分页搜索空间（需要跨空间访问权限）",
@@ -24762,6 +25832,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "根据ID获取空间详情",
@@ -25233,6 +26306,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "返回该空间最近的审计事件，按 id 倒序。游标分页：将上次响应的 next_cursor 作为下一次请求的 after_id。",
@@ -25308,6 +26384,48 @@ const docTemplate = `{
                     "role": "admin"
                 },
                 "x-agent-hint": "The workspace audit trail, newest first: who did what, outcome, and when. Auditors and above only. Paging uses next_cursor as after_id."
+            }
+        },
+        "/tenants/{id}/audit-log/purge": {
+            "post": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "description": "仅删除目标租户自己的过期审计行，绝不动 tenant_id=0 或其它租户。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "审计日志"
+                ],
+                "summary": "清理本空间审计日志（按保留期）",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "x-agent": "workspace_id",
+                        "description": "空间ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.SuccessResponse"
+                        }
+                    }
+                },
+                "x-agent": {
+                    "id": "audit.purge",
+                    "label_param": "workspace_id",
+                    "risk": "destructive",
+                    "role": "admin"
+                },
+                "x-agent-hint": "Deletes this workspace’s expired audit rows per the retention policy. Company admins only and always asks first; rows of other workspaces are never touched."
             }
         },
         "/tenants/{id}/budget-quotas": {
@@ -25602,14 +26720,13 @@ const docTemplate = `{
                     }
                 },
                 "x-agent": {
-                    "always_confirm": true,
                     "id": "budget.quota_update",
                     "label": "month_key",
-                    "risk": "write",
+                    "risk": "destructive",
                     "role": "admin",
                     "target": "budget.my_status"
                 },
-                "x-agent-hint": "Changes a monthly token budget. Always asks first."
+                "x-agent-hint": "Changes a monthly token budget. Downgrading an existing quota cuts off people mid-month, so it is destructive and always asks first."
             },
             "delete": {
                 "security": [
@@ -26097,7 +27214,8 @@ const docTemplate = `{
                 "x-agent": {
                     "id": "directive.mark_read",
                     "label_param": "directive_id",
-                    "risk": "write"
+                    "risk": "write",
+                    "role": "viewer"
                 },
                 "x-agent-hint": "Marks a directive addressed to the caller as read. Only the recipient may do this."
             }
@@ -26169,7 +27287,8 @@ const docTemplate = `{
                 "x-agent": {
                     "id": "directive.reply",
                     "label_param": "directive_id",
-                    "risk": "write"
+                    "risk": "write",
+                    "role": "viewer"
                 },
                 "x-agent-hint": "Replies to a directive with a work summary. Only the recipient may reply; the directive body and its replies are append-only."
             }
@@ -26792,6 +27911,62 @@ const docTemplate = `{
                 "x-agent-hint": "Sends the latest draft into review. Only a draft can be submitted; an approved or published version cannot be resubmitted."
             }
         },
+        "/tenants/{id}/external-data-sources": {
+            "get": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "企业平台-外部数据源"
+                ],
+                "summary": "列外部数据源",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "x-agent": "workspace_id",
+                        "description": "空间 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/internal_handler.DataResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.ExternalDataSourceView"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                },
+                "x-agent": {
+                    "id": "external_ds.list",
+                    "max_items": 100,
+                    "risk": "read",
+                    "role": "admin"
+                },
+                "x-agent-hint": "Configured external databases (OA/ERP data hub) with driver, status and last test result. Company admins only; the password is never returned."
+            }
+        },
         "/tenants/{id}/external-data-sources/playground": {
             "post": {
                 "description": "端到端执行 NL2SQL → 九重静态安全校验 → 只读执行，返回结构化\n结果（列/行/命中表/SQL 指纹），供数据中台页面当场验证问数效果。",
@@ -26880,6 +28055,164 @@ const docTemplate = `{
                         }
                     }
                 }
+            }
+        },
+        "/tenants/{id}/external-data-sources/{ds_id}": {
+            "get": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "企业平台-外部数据源"
+                ],
+                "summary": "取单个外部数据源",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "x-agent": "workspace_id",
+                        "description": "空间 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "x-agent": "ds_id",
+                        "description": "数据源 ID",
+                        "name": "ds_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/internal_handler.DataResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.ExternalDataSourceView"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                },
+                "x-agent": {
+                    "id": "external_ds.get",
+                    "risk": "read",
+                    "role": "admin"
+                },
+                "x-agent-hint": "One external database's configuration summary. Never returns the password."
+            }
+        },
+        "/tenants/{id}/external-data-sources/{ds_id}/scan": {
+            "post": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "description": "读取表/列结构；已配好的白名单与敏感标记不会被覆盖",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "企业平台-外部数据源"
+                ],
+                "summary": "探测 Schema",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "x-agent": "workspace_id",
+                        "description": "空间 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "x-agent": "ds_id",
+                        "description": "数据源 ID",
+                        "name": "ds_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.SuccessResponse"
+                        }
+                    }
+                },
+                "x-agent": {
+                    "id": "external_ds.scan",
+                    "risk": "probe",
+                    "role": "admin"
+                },
+                "x-agent-hint": "Probes the database schema and keeps existing whitelist choices. Hits the external database; do not loop."
+            }
+        },
+        "/tenants/{id}/external-data-sources/{ds_id}/tables": {
+            "get": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "企业平台-外部数据源"
+                ],
+                "summary": "表白名单（含未启用项）",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "x-agent": "workspace_id",
+                        "description": "空间 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "x-agent": "ds_id",
+                        "description": "数据源 ID",
+                        "name": "ds_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.SuccessResponse"
+                        }
+                    }
+                },
+                "x-agent": {
+                    "id": "external_ds.list_tables",
+                    "max_items": 200,
+                    "risk": "read",
+                    "role": "admin"
+                },
+                "x-agent-hint": "Tables of an external database with their enabled flag. Company admins only."
             }
         },
         "/tenants/{id}/external-identities": {
@@ -27226,6 +28559,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
+                        "x-agent": "workspace_id",
                         "description": "空间 ID",
                         "name": "id",
                         "in": "path",
@@ -27233,6 +28567,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "boolean",
+                        "x-agent": true,
                         "description": "是否包含终止态行（默认 false）",
                         "name": "include_terminal",
                         "in": "query"
@@ -27240,6 +28575,8 @@ const docTemplate = `{
                     {
                         "type": "integer",
                         "default": 1,
+                        "x-agent": true,
+                        "x-agent-maximum": "10000",
                         "description": "页码（从 1 起）",
                         "name": "page",
                         "in": "query"
@@ -27247,6 +28584,8 @@ const docTemplate = `{
                     {
                         "type": "integer",
                         "default": 20,
+                        "x-agent": true,
+                        "x-agent-maximum": "100",
                         "description": "每页数量",
                         "name": "page_size",
                         "in": "query"
@@ -27256,11 +28595,16 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/internal_handler.InvitationListResponse"
                         }
                     }
-                }
+                },
+                "x-agent": {
+                    "id": "invitation.list",
+                    "max_items": 100,
+                    "risk": "read"
+                },
+                "x-agent-hint": "Pending invitations of the workspace: who was invited, by whom, role and status. Never returns invite tokens."
             },
             "post": {
                 "security": [
@@ -27337,6 +28681,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
+                        "x-agent": "workspace_id",
                         "description": "空间 ID",
                         "name": "id",
                         "in": "path",
@@ -27344,6 +28689,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
+                        "x-agent": "invitation_id",
                         "description": "邀请 ID",
                         "name": "inv_id",
                         "in": "path",
@@ -27357,7 +28703,14 @@ const docTemplate = `{
                             "$ref": "#/definitions/internal_handler.SuccessResponse"
                         }
                     }
-                }
+                },
+                "x-agent": {
+                    "id": "invitation.revoke",
+                    "label_param": "invitation_id",
+                    "risk": "destructive",
+                    "role": "owner"
+                },
+                "x-agent-hint": "Revokes a pending invitation. Owner only and always asks first."
             }
         },
         "/tenants/{id}/invite-links": {
@@ -27625,6 +28978,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "Bearer": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "调用方主动退出当前空间。等价于以自己的 user_id 调 RemoveMember，",
@@ -27638,6 +28994,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
+                        "x-agent": "workspace_id",
                         "description": "空间 ID",
                         "name": "id",
                         "in": "path",
@@ -27651,7 +29008,14 @@ const docTemplate = `{
                             "$ref": "#/definitions/internal_handler.SuccessResponse"
                         }
                     }
-                }
+                },
+                "x-agent": {
+                    "id": "member.leave",
+                    "label_param": "workspace_id",
+                    "risk": "destructive",
+                    "role": "viewer"
+                },
+                "x-agent-hint": "Leaves the workspace as the caller themselves. Refused when it would leave the workspace without an owner. Always asks first."
             }
         },
         "/tenants/{id}/marketing/config": {
@@ -27699,6 +29063,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
+                        "x-agent": "workspace_id",
                         "description": "空间 ID",
                         "name": "id",
                         "in": "path",
@@ -27706,6 +29071,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
+                        "x-agent": true,
                         "description": "按邮箱/用户名模糊筛选",
                         "name": "q",
                         "in": "query"
@@ -27713,6 +29079,8 @@ const docTemplate = `{
                     {
                         "type": "integer",
                         "default": 1,
+                        "x-agent": true,
+                        "x-agent-maximum": "10000",
                         "description": "页码（从 1 起）",
                         "name": "page",
                         "in": "query"
@@ -27720,6 +29088,8 @@ const docTemplate = `{
                     {
                         "type": "integer",
                         "default": 20,
+                        "x-agent": true,
+                        "x-agent-maximum": "100",
                         "description": "每页数量（最大 100）",
                         "name": "page_size",
                         "in": "query"
@@ -27729,11 +29099,16 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/internal_handler.MemberListResponse"
                         }
                     }
-                }
+                },
+                "x-agent": {
+                    "id": "member.list",
+                    "max_items": 100,
+                    "risk": "read"
+                },
+                "x-agent-hint": "Active members of the workspace with role, email and avatar. Any member may read the roster."
             },
             "post": {
                 "security": [
@@ -27754,6 +29129,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
+                        "x-agent": "workspace_id",
                         "description": "空间 ID",
                         "name": "id",
                         "in": "path",
@@ -27773,16 +29149,25 @@ const docTemplate = `{
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/internal_handler.SuccessResponse"
                         }
                     }
-                }
+                },
+                "x-agent": {
+                    "id": "member.add",
+                    "label_param": "email",
+                    "risk": "destructive",
+                    "role": "owner"
+                },
+                "x-agent-hint": "Adds a member by email. Owner only; moving a person into a workspace always asks first."
             }
         },
         "/tenants/{id}/members/{user_id}": {
             "put": {
                 "security": [
+                    {
+                        "Bearer": []
+                    },
                     {
                         "Bearer": []
                     }
@@ -27801,6 +29186,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
+                        "x-agent": "workspace_id",
                         "description": "空间 ID",
                         "name": "id",
                         "in": "path",
@@ -27808,13 +29194,14 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
+                        "x-agent": "user_id",
                         "description": "用户 ID",
                         "name": "user_id",
                         "in": "path",
                         "required": true
                     },
                     {
-                        "description": "目标角色",
+                        "description": "新角色",
                         "name": "request",
                         "in": "body",
                         "required": true,
@@ -27830,10 +29217,20 @@ const docTemplate = `{
                             "$ref": "#/definitions/internal_handler.SuccessResponse"
                         }
                     }
-                }
+                },
+                "x-agent": {
+                    "id": "member.set_role",
+                    "label_param": "user_id",
+                    "risk": "destructive",
+                    "role": "owner"
+                },
+                "x-agent-hint": "Changes a member’s workspace role. Owner only and always asks first."
             },
             "delete": {
                 "security": [
+                    {
+                        "Bearer": []
+                    },
                     {
                         "Bearer": []
                     }
@@ -27849,6 +29246,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
+                        "x-agent": "workspace_id",
                         "description": "空间 ID",
                         "name": "id",
                         "in": "path",
@@ -27856,6 +29254,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
+                        "x-agent": "user_id",
                         "description": "用户 ID",
                         "name": "user_id",
                         "in": "path",
@@ -27869,12 +29268,22 @@ const docTemplate = `{
                             "$ref": "#/definitions/internal_handler.SuccessResponse"
                         }
                     }
-                }
+                },
+                "x-agent": {
+                    "id": "member.remove",
+                    "label_param": "user_id",
+                    "risk": "destructive",
+                    "role": "owner"
+                },
+                "x-agent-hint": "Removes a member from the workspace. Owner only and always asks first."
             }
         },
         "/tenants/{id}/members/{user_id}/profile": {
             "patch": {
                 "security": [
+                    {
+                        "Bearer": []
+                    },
                     {
                         "Bearer": []
                     }
@@ -27892,20 +29301,6 @@ const docTemplate = `{
                 "summary": "修改空间成员岗位与固定工位号",
                 "parameters": [
                     {
-                        "type": "string",
-                        "description": "空间 ID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "type": "string",
-                        "description": "用户 ID",
-                        "name": "user_id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
                         "description": "岗位与工位配置",
                         "name": "request",
                         "in": "body",
@@ -27913,17 +29308,39 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.MemberProfileUpdate"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "x-agent": "workspace_id",
+                        "description": "空间 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "x-agent": "user_id",
+                        "description": "用户 ID",
+                        "name": "user_id",
+                        "in": "path",
+                        "required": true
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/internal_handler.MemberListResponse"
                         }
                     }
-                }
+                },
+                "x-agent": {
+                    "id": "member.update_profile",
+                    "label_param": "user_id",
+                    "risk": "destructive",
+                    "role": "viewer"
+                },
+                "x-agent-hint": "Updates a member’s job title/category and seat. Members may edit their own profile; anything else needs an admin."
             }
         },
         "/tenants/{id}/memories": {
@@ -28878,6 +30295,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "List all vector stores for the current workspace, including environment-configured and user-created stores",
@@ -28923,6 +30343,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "Create a new vector store configuration for the current workspace",
@@ -28993,6 +30416,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "Test connectivity using provided credentials without persisting. Returns detected server version.",
@@ -29080,6 +30506,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "Retrieve a single vector store by ID. Supports both DB stores and env stores (__env_* IDs)",
@@ -29138,6 +30567,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "Update a vector store (name only). Engine type, connection config, and index config are immutable. Env stores cannot be modified.",
@@ -29204,6 +30636,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "Soft-delete a vector store. Env stores cannot be deleted.",
@@ -29259,6 +30694,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "Test connectivity of an existing saved or env store. Returns detected server version. For DB stores, the version is automatically saved to connection_config.",
@@ -29307,6 +30745,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "produces": [
@@ -29352,6 +30793,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "使用前端表单中尚未保存的凭证测试连通性，用于\"测试连接\"按钮",
@@ -29398,6 +30842,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "返回 UI 表单需要的 provider 类型及参数定义",
@@ -29442,6 +30889,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "根据 ID 获取指定 provider 配置",
@@ -29498,6 +30948,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "更新指定 provider 的名称/描述/参数/是否默认",
@@ -29557,6 +31010,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "删除指定 provider 配置",
@@ -29605,6 +31061,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "consumes": [
@@ -29671,6 +31130,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "写入 api_key；省略时返回当前配置状态",
@@ -29742,6 +31204,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "删除指定字段的存储凭据；当前仅支持 api_key；删除已为空的字段是幂等的",
@@ -29792,6 +31257,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "使用数据库中已保存的凭证测试连通性",
@@ -29840,6 +31308,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "返回所有已注册的网络搜索 provider（含元数据）",
@@ -29880,6 +31351,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "申请一个用于扫码登录绑定的微信二维码（无请求体）",
@@ -29913,6 +31387,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "查询指定二维码是否已被扫描/确认/过期；confirmed 时返回凭证",
@@ -29968,6 +31445,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "保存 APPID/APPSECRET 到当前空间配置（不自动创建模型）",
@@ -30015,6 +31495,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "ApiKeyAuth": []
+                    },
+                    {
+                        "Bearer": []
                     }
                 ],
                 "description": "Cross-KB wiki search using the same POSIX regex ranking as single-KB wiki search",
@@ -30155,6 +31638,39 @@ const docTemplate = `{
                 "CapGraph",
                 "CapFAQ"
             ]
+        },
+        "github_com_Tencent_WeKnora_internal_application_service.AutomationGrantCandidate": {
+            "type": "object",
+            "properties": {
+                "asked_at": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "grant_key": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "label": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "prompt_id": {
+                    "type": "string",
+                    "x-agent": "prompt_id"
+                },
+                "risk": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "service_name": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "tool": {
+                    "type": "string",
+                    "x-agent": true
+                }
+            }
         },
         "github_com_Tencent_WeKnora_internal_application_service.BudgetDowngradePoolOption": {
             "type": "object",
@@ -32570,6 +34086,58 @@ const docTemplate = `{
                     "type": "string",
                     "maxLength": 50,
                     "minLength": 2
+                }
+            }
+        },
+        "github_com_Tencent_WeKnora_internal_types.AgentGrant": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "expires_at": {
+                    "type": "string"
+                },
+                "grant_key": {
+                    "description": "GrantKey is what the grant allows; see approval.PendingRequest.Grant.",
+                    "type": "string",
+                    "x-agent": true
+                },
+                "id": {
+                    "description": "任务192/A103 返工：x-agent 投影授权的标识与标签——用户批准时看到的就是这些。\n不含任何工具参数值或凭证。",
+                    "type": "string",
+                    "x-agent": "grant_id"
+                },
+                "label": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "last_used_at": {
+                    "type": "string"
+                },
+                "prompt_id": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "revoked_at": {
+                    "type": "string"
+                },
+                "risk": {
+                    "description": "Risk is the highest risk the grant was approved for; a call that has\nsince become riskier is not covered.",
+                    "type": "string",
+                    "x-agent": true
+                },
+                "scope": {
+                    "type": "string"
+                },
+                "scope_id": {
+                    "type": "string"
+                },
+                "tenant_id": {
+                    "type": "integer"
+                },
+                "updated_at": {
+                    "type": "string"
                 }
             }
         },
@@ -35726,6 +37294,86 @@ const docTemplate = `{
                 "ExpiryPolicyExclude"
             ]
         },
+        "github_com_Tencent_WeKnora_internal_types.ExternalDBDriver": {
+            "type": "string",
+            "enum": [
+                "mysql",
+                "postgres",
+                "sqlserver"
+            ],
+            "x-enum-varnames": [
+                "ExternalDBMySQL",
+                "ExternalDBPostgres",
+                "ExternalDBSQLServer"
+            ]
+        },
+        "github_com_Tencent_WeKnora_internal_types.ExternalDataSourceView": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "database_name": {
+                    "type": "string"
+                },
+                "driver": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.ExternalDBDriver"
+                        }
+                    ],
+                    "x-agent": true
+                },
+                "enabled": {
+                    "type": "boolean",
+                    "x-agent": true
+                },
+                "host": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "last_test_at": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "last_test_error": {
+                    "type": "string"
+                },
+                "last_test_ok": {
+                    "type": "boolean",
+                    "x-agent": true
+                },
+                "name": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "password_set": {
+                    "description": "PasswordSet 表示\"已配置密码\"，值本身永不返回。",
+                    "type": "boolean"
+                },
+                "port": {
+                    "type": "integer"
+                },
+                "schema_scanned_at": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "tls_mode": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "username": {
+                    "type": "string"
+                }
+            }
+        },
         "github_com_Tencent_WeKnora_internal_types.ExtractConfig": {
             "type": "object",
             "properties": {
@@ -36685,6 +38333,81 @@ const docTemplate = `{
                 }
             }
         },
+        "github_com_Tencent_WeKnora_internal_types.HealthComponent": {
+            "type": "object",
+            "properties": {
+                "checked_at": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "details": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "key": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "latency_ms": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "message": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "status": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.HealthComponentStatus"
+                        }
+                    ],
+                    "x-agent": true
+                }
+            }
+        },
+        "github_com_Tencent_WeKnora_internal_types.HealthComponentStatus": {
+            "type": "string",
+            "enum": [
+                "healthy",
+                "degraded",
+                "down",
+                "unconfigured"
+            ],
+            "x-enum-varnames": [
+                "HealthStatusHealthy",
+                "HealthStatusDegraded",
+                "HealthStatusDown",
+                "HealthStatusUnconfigured"
+            ]
+        },
+        "github_com_Tencent_WeKnora_internal_types.HealthOverview": {
+            "type": "object",
+            "properties": {
+                "checked_at": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "components": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.HealthComponent"
+                    },
+                    "x-agent": true
+                },
+                "overall_status": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.HealthComponentStatus"
+                        }
+                    ],
+                    "x-agent": true
+                }
+            }
+        },
         "github_com_Tencent_WeKnora_internal_types.History": {
             "type": "object",
             "properties": {
@@ -37165,6 +38888,91 @@ const docTemplate = `{
                 "JoinRequestTypeJoin",
                 "JoinRequestTypeUpgrade"
             ]
+        },
+        "github_com_Tencent_WeKnora_internal_types.KBBorrowRequestView": {
+            "type": "object",
+            "properties": {
+                "batch_id": {
+                    "description": "BatchID 批量申请分组（A56②）。",
+                    "type": "string"
+                },
+                "created_at": {
+                    "description": "CreatedAt 提交时间。",
+                    "type": "string",
+                    "x-agent": true
+                },
+                "days": {
+                    "description": "Days 借调天数；NULL = 永久，最小 1（A56①）。批准时可由管理者调整。",
+                    "type": "integer"
+                },
+                "email": {
+                    "type": "string"
+                },
+                "grant_expires_at": {
+                    "description": "GrantExpiresAt 批准后授权的到期时间；批准且 NULL = 永久。",
+                    "type": "string",
+                    "x-agent": true
+                },
+                "grant_id": {
+                    "description": "GrantID 批准后生成的授权行。",
+                    "type": "string"
+                },
+                "id": {
+                    "description": "ID UUID，应用层生成。",
+                    "type": "string"
+                },
+                "kb_id": {
+                    "description": "KBID 申请借调的库。",
+                    "type": "string"
+                },
+                "kb_name": {
+                    "description": "KBName 申请的库名（元数据）。",
+                    "type": "string",
+                    "x-agent": true
+                },
+                "owner_tenant_id": {
+                    "description": "OwnerTenantID 库所属部门（审批队列归属）。",
+                    "type": "integer"
+                },
+                "reason": {
+                    "description": "Reason 申请理由。",
+                    "type": "string"
+                },
+                "requester_user_id": {
+                    "description": "RequesterUserID 申请人。",
+                    "type": "string"
+                },
+                "review_comment": {
+                    "description": "ReviewComment 审批意见（任务39/A34：拒绝理由 / 批准说明）。\n指针类型：NULL = 未填写（迁移 000156 新增列）。",
+                    "type": "string"
+                },
+                "reviewed_at": {
+                    "description": "ReviewedAt 审批时间。",
+                    "type": "string",
+                    "x-agent": true
+                },
+                "reviewed_by": {
+                    "description": "ReviewedBy 审批人。",
+                    "type": "string"
+                },
+                "reviewed_by_name": {
+                    "description": "ReviewedByName 审批人展示名（best-effort；悬空审批人回退 ID）。",
+                    "type": "string",
+                    "x-agent": true
+                },
+                "status": {
+                    "description": "Status pending / approved / rejected。",
+                    "type": "string"
+                },
+                "target": {
+                    "description": "Target 批准时确定的去向（仅部门管理者能选，A56④⑤）：self / department。\n指针类型：未审批时为 NULL（迁移 000155 的 CHECK 只接受 self/department/NULL）。",
+                    "type": "string"
+                },
+                "username": {
+                    "description": "Username / Email 申请人真实姓名与邮箱（非持久化列，由联表查询填充，任务158/A84）。",
+                    "type": "string"
+                }
+            }
         },
         "github_com_Tencent_WeKnora_internal_types.KBCapabilities": {
             "type": "object",
@@ -43712,13 +45520,15 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "created_at": {
-                    "type": "string"
+                    "type": "string",
+                    "x-agent": true
                 },
                 "expires_at": {
                     "type": "string"
                 },
                 "id": {
-                    "type": "integer"
+                    "type": "integer",
+                    "x-agent": true
                 },
                 "invite_url": {
                     "description": "InviteURL is set on share-link rows that are still pending.\nComposed by the handler from FrontendBaseURL + the row's plaintext\ntoken, so the management UI can render a \"copy link\" button per\nrow without ever exposing the raw token through the JSON wire.",
@@ -43728,13 +45538,16 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "invitee_email": {
-                    "type": "string"
+                    "type": "string",
+                    "x-agent": true
                 },
                 "invitee_name": {
-                    "type": "string"
+                    "type": "string",
+                    "x-agent": true
                 },
                 "invitee_user_id": {
-                    "type": "string"
+                    "type": "string",
+                    "x-agent": true
                 },
                 "inviter_email": {
                     "type": "string"
@@ -43747,22 +45560,35 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "message": {
-                    "type": "string"
+                    "type": "string",
+                    "x-agent": true
                 },
                 "responded_at": {
                     "type": "string"
                 },
                 "role": {
-                    "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.TenantRole"
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.TenantRole"
+                        }
+                    ],
+                    "x-agent": true
                 },
                 "status": {
-                    "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.TenantInvitationStatus"
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.TenantInvitationStatus"
+                        }
+                    ],
+                    "x-agent": true
                 },
                 "tenant_id": {
-                    "type": "integer"
+                    "type": "integer",
+                    "x-agent": true
                 },
                 "tenant_name": {
-                    "type": "string"
+                    "type": "string",
+                    "x-agent": true
                 }
             }
         },
@@ -46204,6 +48030,26 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.BorrowRequestsResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "object",
+                    "properties": {
+                        "requests": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.KBBorrowRequestView"
+                            },
+                            "x-agent": true
+                        }
+                    }
+                },
+                "success": {
+                    "type": "boolean"
+                }
+            }
+        },
         "internal_handler.BudgetQuotaListEnvelope": {
             "type": "object",
             "properties": {
@@ -46362,8 +48208,9 @@ const docTemplate = `{
                     "x-agent-required": true
                 },
                 "name": {
-                    "description": "Name 是新模型的接入名（与原模型不同）。刻意**不**暴露给模型：\n接入名决定上游请求路径，属于基础设施配置，由用户在模型设置页填写；\n助手只应决定「复制成什么展示名」。",
-                    "type": "string"
+                    "description": "Name 是新模型的接入名（与原模型不同）。接入名决定上游请求路径，是\n复制这件事的**必要输入**——没有名字就无从复制，所以必须暴露；它的\n值在确认卡片上由用户最终敲定，模型只是提出建议。",
+                    "type": "string",
+                    "x-agent": true
                 }
             }
         },
@@ -47415,6 +49262,26 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.InvitationListResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "object",
+                    "properties": {
+                        "invitations": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.TenantInvitationResponse"
+                            },
+                            "x-agent": true
+                        }
+                    }
+                },
+                "success": {
+                    "type": "boolean"
+                }
+            }
+        },
         "internal_handler.JoinRequestEnvelope": {
             "type": "object",
             "properties": {
@@ -48444,6 +50311,38 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.MemberListResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "object",
+                    "properties": {
+                        "members": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.TenantMemberResponse"
+                            },
+                            "x-agent": true
+                        },
+                        "page": {
+                            "type": "integer",
+                            "x-agent": true
+                        },
+                        "page_size": {
+                            "type": "integer",
+                            "x-agent": true
+                        },
+                        "total": {
+                            "type": "integer",
+                            "x-agent": true
+                        }
+                    }
+                },
+                "success": {
+                    "type": "boolean"
+                }
+            }
+        },
         "internal_handler.MembersEnvelope": {
             "type": "object",
             "properties": {
@@ -49248,6 +51147,26 @@ const docTemplate = `{
                 },
                 "question": {
                     "type": "string"
+                }
+            }
+        },
+        "internal_handler.PortalDetailResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/internal_handler.portalResponse"
+                        }
+                    ],
+                    "x-agent": true
+                },
+                "published": {
+                    "type": "boolean",
+                    "x-agent": true
+                },
+                "success": {
+                    "type": "boolean"
                 }
             }
         },
@@ -50672,6 +52591,20 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.addAutomationGrantRequest": {
+            "type": "object",
+            "required": [
+                "prompt_id"
+            ],
+            "properties": {
+                "prompt_id": {
+                    "description": "PromptID 是待授权的调用标识，来自 grant-candidates。",
+                    "type": "string",
+                    "x-agent": true,
+                    "x-agent-required": true
+                }
+            }
+        },
         "internal_handler.addMemberRequest": {
             "type": "object",
             "required": [
@@ -50680,10 +52613,20 @@ const docTemplate = `{
             ],
             "properties": {
                 "email": {
-                    "type": "string"
+                    "description": "Email 被加入成员的邮箱。",
+                    "type": "string",
+                    "x-agent": true,
+                    "x-agent-required": true
                 },
                 "role": {
-                    "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.TenantRole"
+                    "description": "Role 初始角色（viewer/contributor/admin/owner）。",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.TenantRole"
+                        }
+                    ],
+                    "x-agent": true,
+                    "x-agent-required": true
                 }
             }
         },
@@ -50783,10 +52726,14 @@ const docTemplate = `{
             ],
             "properties": {
                 "user_ids": {
+                    "description": "UserIDs 要授予该库的成员。",
                     "type": "array",
                     "items": {
                         "type": "string"
-                    }
+                    },
+                    "x-agent": true,
+                    "x-agent-maximum": "50",
+                    "x-agent-required": true
                 }
             }
         },
@@ -50905,20 +52852,31 @@ const docTemplate = `{
         "internal_handler.createBorrowRequestRequest": {
             "type": "object",
             "required": [
-                "kb_ids"
+                "kb_ids",
+                "reason"
             ],
             "properties": {
                 "days": {
-                    "type": "integer"
+                    "description": "Days 借调天数（不传按默认）。",
+                    "type": "integer",
+                    "x-agent": true,
+                    "x-agent-maximum": "365"
                 },
                 "kb_ids": {
+                    "description": "KBIDs 要借调的库 ID 列表。",
                     "type": "array",
                     "items": {
                         "type": "string"
-                    }
+                    },
+                    "x-agent": true,
+                    "x-agent-maximum": "20",
+                    "x-agent-required": true
                 },
                 "reason": {
-                    "type": "string"
+                    "description": "Reason 申请理由（必填，用作审批卡片的标签）。",
+                    "type": "string",
+                    "x-agent": true,
+                    "x-agent-required": true
                 }
             }
         },
@@ -51474,6 +53432,59 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.portalResponse": {
+            "type": "object",
+            "properties": {
+                "access_mode": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "created_at": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "description": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "expires_at": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "has_token": {
+                    "type": "boolean",
+                    "x-agent": true
+                },
+                "id": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "kb_id": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "published_by": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "slug": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "status": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "title": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "updated_at": {
+                    "type": "string",
+                    "x-agent": true
+                }
+            }
+        },
         "internal_handler.registerByInviteRequest": {
             "type": "object",
             "required": [
@@ -51516,11 +53527,14 @@ const docTemplate = `{
             ],
             "properties": {
                 "action": {
+                    "description": "Action approve 或 reject。",
                     "type": "string",
                     "enum": [
                         "approve",
                         "reject"
-                    ]
+                    ],
+                    "x-agent": true,
+                    "x-agent-required": true
                 },
                 "comment": {
                     "description": "Comment 审批意见（任务39/A34）：拒绝理由/批准说明，可空；最长 512。",
@@ -51890,7 +53904,14 @@ const docTemplate = `{
             ],
             "properties": {
                 "role": {
-                    "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.TenantRole"
+                    "description": "Role 新角色。",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.TenantRole"
+                        }
+                    ],
+                    "x-agent": true,
+                    "x-agent-required": true
                 }
             }
         },

@@ -26,6 +26,7 @@ import (
 // @x-agent      {"id":"skill.list_catalog","risk":"read","max_items":200}
 // @x-agent-hint "Lists the skills already added to this workspace, with the sandbox config ids each is installed_on. skill.install_catalog puts one onto more sandboxes without fetching it again; for a skill not listed here, use skill.install with its source."
 // @Router       /skills/catalog [get]
+// @Security     Bearer
 func (h *SkillHandler) ListCatalog(c *gin.Context) {
 	if h.catalog == nil {
 		c.JSON(http.StatusOK, gin.H{"success": true, "data": []any{}})
@@ -50,6 +51,7 @@ func (h *SkillHandler) ListCatalog(c *gin.Context) {
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"skill.get_catalog","risk":"read"}
 // @Router       /skills/catalog/{id} [get]
+// @Security     Bearer
 func (h *SkillHandler) GetCatalog(c *gin.Context) {
 	if h.catalog == nil {
 		_ = c.Error(apperrors.NewNotFoundError("skill not found"))
@@ -189,6 +191,7 @@ type catalogInstallResponse struct {
 // @x-agent      {"id":"skill.install_catalog","risk":"write","role":"admin","target":"skill.get_catalog","label":"name","always_confirm":true,"root":""}
 // @x-agent-hint "Installs a workspace skill from skill.list_catalog onto sandboxes, reusing its stored bundle. Like skill.install it runs as root in each image and always asks the user, and each install takes minutes; check them with skill.list_installed."
 // @Router       /skills/catalog/{id}/install [post]
+// @Security     Bearer
 func (h *SkillHandler) InstallCatalog(c *gin.Context) {
 	if h.catalog == nil {
 		_ = c.Error(apperrors.NewInternalServerError("skill catalog is not configured"))

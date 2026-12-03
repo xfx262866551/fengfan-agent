@@ -382,6 +382,12 @@ func (s *orgStructureService) ListCompanyDepartmentKBs(ctx context.Context) ([]*
 // GetDepartmentByID returns the department tenant; an error when the id is
 // not a department (missing, root, or soft-deleted).
 func (s *orgStructureService) GetDepartmentByID(ctx context.Context, departmentID uint64) (*types.Tenant, error) {
+	// 任务192/A103 返工 P1-1：与其它组织端点同一道开关门。
+	// 组织开关关闭时所有组织 API 都应 403；新加的单条读端点不能成为例外，
+	// 否则关闭组织功能后仍能按 id 探测部门存在性。
+	if err := s.requireOrgStructure(ctx); err != nil {
+		return nil, err
+	}
 	dept, err := s.tenantRepo.GetTenantByID(ctx, departmentID)
 	if err != nil {
 		return nil, werrors.NewNotFoundError("部门不存在")

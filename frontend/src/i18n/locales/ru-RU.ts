@@ -10612,6 +10612,22 @@ export default {
       descMyCollaboration: 'Текущее состояние вашего отдела и то, что ждёт ответа.',
       empty: 'Сейчас ничего не требует внимания',
       openFull: 'Открыть полную страницу',
+      loading: 'Загрузка…',
+      close: 'Закрыть',
+
+      workflowStatus: {
+        draft: 'Черновик',
+        in_review: 'На проверке',
+        approved: 'Утверждено',
+        rejected: 'Отклонено',
+        published: 'Опубликовано',
+        sent: 'Отправлено',
+        delivered: 'Доставлено',
+        read: 'Прочитано',
+        replied: 'Отвечено',
+        completed: 'Завершено',
+        paused: 'Приостановлено',
+      },
     },
     miniPip: {
       backToOffice: 'Вернуться в офис',

@@ -251,6 +251,7 @@ func respondSandboxConfigServiceError(c *gin.Context, err error) {
 // @Failure      401  {object}  map[string]interface{}   "Unauthorized"
 // @Security     ApiKeyAuth
 // @Router       /sandbox-configs [get]
+// @Security     Bearer
 func (h *SandboxConfigHandler) List(c *gin.Context) {
 	if h.liteHidden(c, true) {
 		return
@@ -310,6 +311,7 @@ func (h *SandboxConfigHandler) SetWorkspacePolicy(c *gin.Context) {
 // @Failure      401      {object}  map[string]interface{}  "Unauthorized"
 // @Security     ApiKeyAuth
 // @Router       /sandbox-configs [post]
+// @Security     Bearer
 func (h *SandboxConfigHandler) Create(c *gin.Context) {
 	if h.liteHidden(c, false) {
 		return
@@ -343,6 +345,7 @@ func (h *SandboxConfigHandler) Create(c *gin.Context) {
 // @Failure      404  {object}  apperrors.AppError       "Sandbox config not found"
 // @Security     ApiKeyAuth
 // @Router       /sandbox-configs/{id} [get]
+// @Security     Bearer
 func (h *SandboxConfigHandler) Get(c *gin.Context) {
 	if h.liteHidden(c, false) {
 		return
@@ -375,6 +378,7 @@ func (h *SandboxConfigHandler) Get(c *gin.Context) {
 // @Failure      423      {object}  map[string]interface{}  "Sandbox config is being modified by another request"
 // @Security     ApiKeyAuth
 // @Router       /sandbox-configs/{id} [put]
+// @Security     Bearer
 func (h *SandboxConfigHandler) Update(c *gin.Context) {
 	if h.liteHidden(c, false) {
 		return
@@ -416,6 +420,7 @@ func (h *SandboxConfigHandler) Update(c *gin.Context) {
 // @Failure      409    {object}  map[string]interface{}  "Live sandboxes or unverifiable inventory"
 // @Security     ApiKeyAuth
 // @Router       /sandbox-configs/{id} [delete]
+// @Security     Bearer
 func (h *SandboxConfigHandler) Delete(c *gin.Context) {
 	if h.liteHidden(c, false) {
 		return
@@ -441,6 +446,7 @@ func (h *SandboxConfigHandler) Delete(c *gin.Context) {
 // @Failure      401  {object}  map[string]interface{}  "Unauthorized"
 // @Security     ApiKeyAuth
 // @Router       /sandbox-configs/{id}/sandboxes [get]
+// @Security     Bearer
 func (h *SandboxConfigHandler) Inventory(c *gin.Context) {
 	if h.liteHidden(c, false) {
 		return
@@ -463,6 +469,7 @@ func (h *SandboxConfigHandler) Inventory(c *gin.Context) {
 // @Failure      401  {object}  map[string]interface{}  "Unauthorized"
 // @Security     ApiKeyAuth
 // @Router       /sandbox-configs/{id}/user-sandboxes [get]
+// @Security     Bearer
 func (h *SandboxConfigHandler) ListUserSandboxes(c *gin.Context) {
 	if h.liteHidden(c, false) {
 		return
@@ -487,6 +494,7 @@ func (h *SandboxConfigHandler) ListUserSandboxes(c *gin.Context) {
 // @Failure      409     {object}  map[string]interface{}  "User sandbox is busy"
 // @Security     ApiKeyAuth
 // @Router       /sandbox-configs/{id}/user-sandboxes/{digest}/release [post]
+// @Security     Bearer
 func (h *SandboxConfigHandler) ReleaseUserSandbox(c *gin.Context) {
 	if h.liteHidden(c, false) {
 		return

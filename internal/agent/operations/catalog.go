@@ -334,6 +334,8 @@ var allowedRouteAreas = map[string]bool{
 	// in other areas or behind routes left unannotated: the owner approves
 	// standing grants themselves.
 	"automations": true,
+	// 任务192/A103 返工：自动化运行的取消入口（按 run id 定位）。
+	"automation-runs": true,
 	// Model and MCP responses carry endpoints and headers next to the
 	// names; only fields tagged x-agent are projected, so annotate the
 	// identifying ones and nothing else.
@@ -397,12 +399,14 @@ var allowedRouteAreas = map[string]bool{
 // even when the handler is annotated destructive.
 var tenantRouteRules = map[string]map[string]bool{
 	// Read-only views: presence, org structure, members, audit, operations.
-	"office":                {http.MethodGet: true},
-	"directives":            {http.MethodGet: true, http.MethodPost: true},
-	"departments":           {http.MethodGet: true, http.MethodPost: true, http.MethodPut: true, http.MethodDelete: true, http.MethodPatch: true},
-	"company-members":       {http.MethodGet: true},
-	"join-requests":         {http.MethodGet: true, http.MethodPost: true},
-	"members":               {http.MethodGet: true, http.MethodPost: true, http.MethodPut: true, http.MethodDelete: true, http.MethodPatch: true},
+	"office":          {http.MethodGet: true},
+	"directives":      {http.MethodGet: true, http.MethodPost: true},
+	"departments":     {http.MethodGet: true, http.MethodPost: true, http.MethodPut: true, http.MethodDelete: true, http.MethodPatch: true},
+	"company-members": {http.MethodGet: true},
+	"join-requests":   {http.MethodGet: true, http.MethodPost: true},
+	"members":         {http.MethodGet: true, http.MethodPost: true, http.MethodPut: true, http.MethodDelete: true, http.MethodPatch: true},
+	// 任务192/A103 返工：「退出空间」是成员自助动作（service 校验不得留下无主空间）。
+	"leave":                 {http.MethodPost: true},
 	"invitations":           {http.MethodGet: true, http.MethodPost: true, http.MethodDelete: true},
 	"audit-log":             {http.MethodGet: true, http.MethodPost: true},
 	"operations":            {http.MethodGet: true},
@@ -458,6 +462,20 @@ var forbiddenRouteSegments = map[string]bool{
 	"api-principal-config":     true,
 	"api-principal-test-token": true,
 	"invite-links":             true,
+}
+
+// sharingSegmentAllowed 是 forbiddenRouteSegments 里 "shares" 的例外。
+//
+// 任务192/A103 返工（组 9）：智能体分享与部门共享启停要进目录——「这个智能体
+// 能给哪个部门用」是有明确业务语义的协作动作，不是凭据面。但**知识库分享**
+// 仍然硬禁：它等价于把一份知识内容开放给另一个空间，影响面比智能体分享大，
+// 也不在本轮要求内。所以只放行 agents/*/shares，其余一律拒绝。
+func sharingSegmentAllowed(route, seg string) bool {
+	if seg != "shares" {
+		return false
+	}
+	rest := strings.TrimPrefix(route, "/api/v1/")
+	return strings.HasPrefix(rest, "agents/")
 }
 
 // sandboxSkillsRoute reports whether a route in the sandbox-configs area
@@ -609,8 +627,22 @@ func validateOperation(op Operation) error {
 		return fmt.Errorf("mutating operations must declare a target")
 	}
 	if op.LabelParam != "" {
-		if op.Target != nil || op.Risk != RiskWrite || op.Method != http.MethodPost {
-			return fmt.Errorf("label_param is for a POST write without a target")
+		// 任务192/A103 返工：destructive 也允许 label_param。
+		//
+		// 有些破坏性动作**没有单对象读目标**可指认——审计保留期清理按租户整包
+		// 删除，找不到"某一条"可读记录。这类操作仍需要一个用于确认卡片的标签
+		// 参数（说明"要清哪个工作区的"，此处是 workspace_id）。原规则限死
+		// write 会逼实现去伪造一个读端点，比放开规则更糟。
+		// 任务192/A103 返工：destructive 的任意方法都允许 label_param。
+		//
+		// 破坏性动作经常**没有单对象读目标**可指认（删除/撤销/退出/改角色），
+		// 确认卡片仍需要一个标签参数说明"要动的是谁/哪个"。原规则限死 POST
+		// 会逼实现去伪造读端点。write 仍只允许 POST（有既有契约在守）。
+		if op.Target != nil {
+			return fmt.Errorf("label_param is used instead of a target")
+		}
+		if op.Risk != RiskWrite && op.Risk != RiskDestructive {
+			return fmt.Errorf("label_param is for write or destructive operations")
 		}
 		p, ok := op.Param(op.LabelParam)
 		if !ok || p.Type != TypeString || !p.Required {
@@ -902,6 +934,9 @@ func parseRoute(route string) (map[string]bool, string, error) {
 	area, _, _ := strings.Cut(rest, "/")
 	currentWorkspace := rest == "tenants/current" || rest == "tenants/current/members"
 	allowed := allowedRouteAreas[area] || rest == "system/parser-engines" || rest == "system/info" ||
+		// 任务192/A103 返工：健康概览/探活是 companyAdmin 的运行维护读面
+		// （路由层 Viewer + service 判公司管理员），不属 SystemAdmin 专属。
+		rest == "system/health-overview" || rest == "system/health-overview/probe" ||
 		currentWorkspace || systemAdminReadRoute(rest)
 	if !allowed || (area == "sandbox-configs" && !sandboxSkillsRoute(rest)) {
 		return nil, "", fmt.Errorf("route %q is outside the areas an agent may reach", route)
@@ -912,7 +947,7 @@ func parseRoute(route string) (map[string]bool, string, error) {
 		if seg == "" {
 			return nil, "", fmt.Errorf("route %q has an empty segment", route)
 		}
-		if forbiddenRouteSegments[seg] {
+		if forbiddenRouteSegments[seg] && !sharingSegmentAllowed(route, seg) {
 			return nil, "", fmt.Errorf("route %q reaches %q, which an agent may not", route, seg)
 		}
 		if seg[0] == ':' || seg[0] == '*' {

@@ -79,7 +79,8 @@ export const consoleFeatureCards: ConsoleFeatureCard[] = [
     requiredRoleLabelKey: 'officeShell.console.roles.viewer',
     fallbackRoleLabel: '成员',
     isAllowed: roleAtLeast('viewer'),
-    presentation: 'fullscreen' as const,
+    // 高频：在办公室里就地看到知识库列表（R4.2/D4）。
+    presentation: 'panel' as const,
     assistantPromptKey: 'officeShell.console.prompts.knowledgeBase',
     fallbackPrompt: '帮我找一下公司制度里关于这件事的规定',
   },
@@ -144,7 +145,9 @@ export const consoleFeatureCards: ConsoleFeatureCard[] = [
     requiredRoleLabelKey: 'officeShell.console.roles.admin',
     fallbackRoleLabel: '管理员',
     isAllowed: roleAtLeast('admin'),
-    presentation: 'panel' as const,
+    // 产物库是带文件列表与大预览的重型页，塞进内嵌面板只能看到一个空壳；
+    // 走全屏并挂迷你窗，用户一键就能回办公室。
+    presentation: 'fullscreen' as const,
     assistantPromptKey: 'officeShell.console.prompts.artifacts',
     fallbackPrompt: '列出我最近生成的产物',
   },

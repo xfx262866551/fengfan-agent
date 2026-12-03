@@ -371,9 +371,11 @@ func (h *AutomationHandler) GetAutomationRun(c *gin.Context) {
 // @Description  排队或等待审批的运行立即结束；执行中的运行在下一次检查时停止
 // @Tags         自动化
 // @Produce      json
-// @Param        id   path      string  true  "运行 ID"
+// @Param        id   path      string  true  "运行 ID" extensions(x-agent=run_id)
 // @Success      200  {object}  handler.DataResponse{data=types.AutomationRun}  "运行记录"
 // @Security     Bearer
+// @x-agent      {"id":"automation.cancel_run","role":"viewer","risk":"write","label_param":"run_id"}
+// @x-agent-hint "Stops a queued or awaiting-approval run immediately; a running one stops at its next checkpoint. Only the owner’s own runs are reachable."
 // @Router       /automation-runs/{id}/cancel [post]
 func (h *AutomationHandler) CancelAutomationRun(c *gin.Context) {
 	run, err := h.automations.CancelRun(c.Request.Context(), c.Param("id"))
@@ -389,9 +391,11 @@ func (h *AutomationHandler) CancelAutomationRun(c *gin.Context) {
 // @Description  列出以后的运行无需确认即可执行的调用，以及失效原因
 // @Tags         自动化
 // @Produce      json
-// @Param        id   path      string  true  "自动化 ID"
-// @Success      200  {object}  map[string]interface{}  "长期授权"
+// @Param        id   path      string  true  "自动化 ID" extensions(x-agent=automation_id)
+// @Success      200  {object}  handler.DataResponse{data=[]service.AutomationGrantCandidate}  "长期授权"
 // @Security     Bearer
+// @x-agent      {"id":"automation.list_grants","risk":"read","max_items":100}
+// @x-agent-hint "Standing grants that let future runs proceed without asking again, with the reason each is still valid or not."
 // @Router       /automations/{id}/grants [get]
 func (h *AutomationHandler) ListAutomationGrants(c *gin.Context) {
 	grants, err := h.automations.Grants(c.Request.Context(), c.Param("id"))
@@ -407,9 +411,11 @@ func (h *AutomationHandler) ListAutomationGrants(c *gin.Context) {
 // @Description  列出本自动化的运行请求过审批、尚未长期授权的调用；需每次审批的调用不在其中
 // @Tags         自动化
 // @Produce      json
-// @Param        id   path      string  true  "自动化 ID"
-// @Success      200  {object}  map[string]interface{}  "候选调用"
+// @Param        id   path      string  true  "自动化 ID" extensions(x-agent=automation_id)
+// @Success      200  {object}  handler.DataResponse{data=[]service.AutomationGrantCandidate}  "待授权候选"
 // @Security     Bearer
+// @x-agent      {"id":"automation.list_grant_candidates","risk":"read","max_items":100}
+// @x-agent-hint "Calls this automation is waiting for permission to make. Approve one with automation.grant."
 // @Router       /automations/{id}/grant-candidates [get]
 func (h *AutomationHandler) ListAutomationGrantCandidates(c *gin.Context) {
 	candidates, err := h.automations.GrantCandidates(c.Request.Context(), c.Param("id"))
@@ -421,7 +427,8 @@ func (h *AutomationHandler) ListAutomationGrantCandidates(c *gin.Context) {
 }
 
 type addAutomationGrantRequest struct {
-	PromptID string `json:"prompt_id" binding:"required"`
+	// PromptID 是待授权的调用标识，来自 grant-candidates。
+	PromptID string `json:"prompt_id" binding:"required" extensions:"x-agent,x-agent-required"`
 }
 
 // AddAutomationGrant godoc
@@ -430,10 +437,12 @@ type addAutomationGrantRequest struct {
 // @Tags         自动化
 // @Accept       json
 // @Produce      json
-// @Param        id       path      string  true  "自动化 ID"
-// @Param        request  body      object  true  "{prompt_id}"
-// @Success      200      {object}  map[string]interface{}  "授权"
+// @Param        id       path      string  true  "自动化 ID" extensions(x-agent=automation_id)
+// @Param        request  body      addAutomationGrantRequest  true  "{prompt_id}"
+// @Success      200      {object}  handler.DataResponse{data=types.AgentGrant}  "授权"
 // @Security     Bearer
+// @x-agent      {"id":"automation.grant","role":"viewer","risk":"write","label_param":"prompt_id","always_confirm":true}
+// @x-agent-hint "Approves a standing grant: future runs of this automation may perform that call without asking. Always asks first. Get prompt_id from automation.list_grant_candidates."
 // @Router       /automations/{id}/grants [post]
 func (h *AutomationHandler) AddAutomationGrant(c *gin.Context) {
 	var req addAutomationGrantRequest

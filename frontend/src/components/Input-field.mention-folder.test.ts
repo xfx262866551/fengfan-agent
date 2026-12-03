@@ -91,6 +91,12 @@ for (const stage of ['kb', 'tags', 'capabilities', 'skills']) {
       hostSkillsOnly: () => true, mentionSkillTargetId: () => 'host', currentAgentConfig: ref({}), currentAgentScope: ref({}),
       searchKnowledge: async () => { calls.push('files'); return { data: [] }; },
       MENTION_PAGE_SIZE: 20,
+      // 任务193/A104：自动化/文档工作流候选的三重租户守卫依赖这两个 store
+      // 与两个列表接口。给最小桩件让真实分支按"有租户"跑一遍。
+      mentionAuth: { effectiveTenantId: 1, hasValidTenant: true },
+      officeStore: { scope: 'company' },
+      listAutomations: async () => ({ success: true, data: [] }),
+      listDocumentWorkflows: async () => ({ success: true, data: [] }),
     };
     const loader = source.slice(source.indexOf('const loadMentionItems ='), source.indexOf('const loadMoreMentionItems ='));
     const h = runInNewContext(ts.transpile(`let mentionLoadSeq = 0, lastMentionQuery = '';\n${loader}\n({load: loadMentionItems, invalidate: () => ++mentionLoadSeq})`), globals);

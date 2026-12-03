@@ -50,6 +50,7 @@ func storageTenantID(c *gin.Context) uint64 { return c.GetUint64(types.TenantIDC
 // @Failure      401  {object}  map[string]interface{}   "Unauthorized"
 // @Security     ApiKeyAuth
 // @Router       /storage-backends [get]
+// @Security     Bearer
 func (h *StorageBackendHandler) List(c *gin.Context) {
 	tenantID := storageTenantID(c)
 	backends, err := h.repo.List(c.Request.Context(), tenantID)
@@ -80,6 +81,7 @@ func (h *StorageBackendHandler) List(c *gin.Context) {
 // @Failure      404  {object}  apperrors.AppError          "Storage backend not found"
 // @Security     ApiKeyAuth
 // @Router       /storage-backends/{id} [get]
+// @Security     Bearer
 func (h *StorageBackendHandler) Get(c *gin.Context) {
 	backend, err := h.repo.GetByID(c.Request.Context(), storageTenantID(c), c.Param("id"))
 	if err != nil {
@@ -106,6 +108,7 @@ func (h *StorageBackendHandler) Get(c *gin.Context) {
 // @Failure      409      {object}  apperrors.AppError          "A storage backend with this name already exists"
 // @Security     ApiKeyAuth
 // @Router       /storage-backends [post]
+// @Security     Bearer
 func (h *StorageBackendHandler) Create(c *gin.Context) {
 	var req storageBackendRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -134,6 +137,7 @@ func (h *StorageBackendHandler) Create(c *gin.Context) {
 // @Failure      404      {object}  apperrors.AppError          "Storage backend not found"
 // @Security     ApiKeyAuth
 // @Router       /storage-backends/{id} [put]
+// @Security     Bearer
 func (h *StorageBackendHandler) Update(c *gin.Context) {
 	var req storageBackendRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -165,6 +169,7 @@ func (h *StorageBackendHandler) Update(c *gin.Context) {
 // @Failure      404  {object}  apperrors.AppError          "Storage backend not found"
 // @Security     ApiKeyAuth
 // @Router       /storage-backends/{id} [delete]
+// @Security     Bearer
 func (h *StorageBackendHandler) Delete(c *gin.Context) {
 	if err := h.service.Delete(c.Request.Context(), storageTenantID(c), c.Param("id")); err != nil {
 		c.Error(err)
@@ -185,6 +190,7 @@ func (h *StorageBackendHandler) Delete(c *gin.Context) {
 // @Failure      404  {object}  apperrors.AppError          "Storage backend not found"
 // @Security     ApiKeyAuth
 // @Router       /storage-backends/{id}/default [put]
+// @Security     Bearer
 func (h *StorageBackendHandler) SetDefault(c *gin.Context) {
 	if err := h.service.SetDefault(c.Request.Context(), storageTenantID(c), c.Param("id")); err != nil {
 		c.Error(err)
@@ -205,6 +211,7 @@ func (h *StorageBackendHandler) SetDefault(c *gin.Context) {
 // @Failure      401      {object}  map[string]interface{}   "Unauthorized"
 // @Security     ApiKeyAuth
 // @Router       /storage-backends/test [post]
+// @Security     Bearer
 func (h *StorageBackendHandler) TestRaw(c *gin.Context) {
 	var req storageBackendRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -234,6 +241,7 @@ func (h *StorageBackendHandler) TestRaw(c *gin.Context) {
 // @Failure      404  {object}  apperrors.AppError          "Storage backend not found"
 // @Security     ApiKeyAuth
 // @Router       /storage-backends/{id}/test [post]
+// @Security     Bearer
 func (h *StorageBackendHandler) TestByID(c *gin.Context) {
 	backend, err := h.repo.GetByID(c.Request.Context(), storageTenantID(c), c.Param("id"))
 	if err != nil {
@@ -259,6 +267,7 @@ func (h *StorageBackendHandler) TestByID(c *gin.Context) {
 // @Success      200  {object}  handler.DataResponse{data=[]string}   "List of allowed storage provider types"
 // @Security     ApiKeyAuth
 // @Router       /storage-backends/types [get]
+// @Security     Bearer
 func (h *StorageBackendHandler) Types(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": storageallowlist.AllowedList()})
 }

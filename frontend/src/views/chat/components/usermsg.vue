@@ -107,6 +107,9 @@ const mentionTagIcon = (item) => {
     // 任务191/A102（P1-C）：同事 / AI 工位的历史消息徽标。
     if (item.type === 'colleague') return 'user';
     if (item.type === 'ai_seat') return 'robot';
+    // 任务193 返工（P1-4）：自动化 / 文档工作流的历史徽标，与输入框一致。
+    if (item.type === 'automation') return 'time';
+    if (item.type === 'doc_workflow') return 'file';
     return 'file';
 };
 

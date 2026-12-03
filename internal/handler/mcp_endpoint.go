@@ -50,6 +50,7 @@ func stringValue(p *string) string {
 // @Success      200  {object}  map[string]interface{}  "工具目录"
 // @Security     ApiKeyAuth
 // @Router       /mcp-endpoints/tools [get]
+// @Security     Bearer
 func (h *MCPEndpointHandler) ListToolCatalog(c *gin.Context) {
 	groups := types.MCPEndpointToolGroups()
 	c.JSON(http.StatusOK, gin.H{
@@ -74,6 +75,7 @@ func (h *MCPEndpointHandler) ListToolCatalog(c *gin.Context) {
 // @Failure      400      {object}  map[string]interface{}  "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /mcp-endpoints [post]
+// @Security     Bearer
 func (h *MCPEndpointHandler) CreateMCPEndpoint(c *gin.Context) {
 	tenantID := c.GetUint64(types.TenantIDContextKey.String())
 	var req mcpEndpointRequest
@@ -121,6 +123,7 @@ func (h *MCPEndpointHandler) CreateMCPEndpoint(c *gin.Context) {
 // @Success      200  {object}  map[string]interface{}  "端点列表"
 // @Security     ApiKeyAuth
 // @Router       /mcp-endpoints [get]
+// @Security     Bearer
 func (h *MCPEndpointHandler) ListMCPEndpoints(c *gin.Context) {
 	tenantID := c.GetUint64(types.TenantIDContextKey.String())
 	rows, err := h.svc.List(c.Request.Context(), tenantID)
@@ -145,6 +148,7 @@ func (h *MCPEndpointHandler) ListMCPEndpoints(c *gin.Context) {
 // @Failure      404          {object}  map[string]interface{}  "端点不存在"
 // @Security     ApiKeyAuth
 // @Router       /mcp-endpoints/{endpoint_id} [get]
+// @Security     Bearer
 func (h *MCPEndpointHandler) GetMCPEndpoint(c *gin.Context) {
 	tenantID := c.GetUint64(types.TenantIDContextKey.String())
 	id := secutils.SanitizeForLog(c.Param("endpoint_id"))
@@ -169,6 +173,7 @@ func (h *MCPEndpointHandler) GetMCPEndpoint(c *gin.Context) {
 // @Failure      404          {object}  map[string]interface{}  "端点不存在"
 // @Security     ApiKeyAuth
 // @Router       /mcp-endpoints/{endpoint_id} [put]
+// @Security     Bearer
 func (h *MCPEndpointHandler) UpdateMCPEndpoint(c *gin.Context) {
 	tenantID := c.GetUint64(types.TenantIDContextKey.String())
 	id := secutils.SanitizeForLog(c.Param("endpoint_id"))
@@ -203,6 +208,7 @@ func (h *MCPEndpointHandler) UpdateMCPEndpoint(c *gin.Context) {
 // @Failure      404          {object}  map[string]interface{}  "端点不存在"
 // @Security     ApiKeyAuth
 // @Router       /mcp-endpoints/{endpoint_id} [delete]
+// @Security     Bearer
 func (h *MCPEndpointHandler) DeleteMCPEndpoint(c *gin.Context) {
 	tenantID := c.GetUint64(types.TenantIDContextKey.String())
 	id := secutils.SanitizeForLog(c.Param("endpoint_id"))
@@ -224,6 +230,7 @@ func (h *MCPEndpointHandler) DeleteMCPEndpoint(c *gin.Context) {
 // @Failure      404          {object}  map[string]interface{}  "端点不存在"
 // @Security     ApiKeyAuth
 // @Router       /mcp-endpoints/{endpoint_id}/rotate-token [post]
+// @Security     Bearer
 func (h *MCPEndpointHandler) RotateMCPEndpointToken(c *gin.Context) {
 	tenantID := c.GetUint64(types.TenantIDContextKey.String())
 	id := secutils.SanitizeForLog(c.Param("endpoint_id"))

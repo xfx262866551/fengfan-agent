@@ -486,6 +486,7 @@ func mentionedItemsToRaw(items types.MentionedItems) []interface{} {
 // @Failure      503  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "活 turn 查询失败，可重试"
 // @Security     ApiKeyAuth
 // @Router       /sessions/{session_id}/steer [post]
+// @Security     Bearer
 func (h *Handler) SteerMessage(c *gin.Context) {
 	ctx := logger.CloneContext(c.Request.Context())
 	sessionID := secutils.SanitizeForLog(c.Param("session_id"))
@@ -646,6 +647,7 @@ func (h *Handler) SteerMessage(c *gin.Context) {
 // @Failure      503  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "活 turn 查询失败，可重试"
 // @Security     ApiKeyAuth
 // @Router       /sessions/{session_id}/steer/{steer_id}/inject [post]
+// @Security     Bearer
 func (h *Handler) PromoteSteerMessage(c *gin.Context) {
 	ctx := logger.CloneContext(c.Request.Context())
 	sessionID := secutils.SanitizeForLog(c.Param("session_id"))
@@ -730,6 +732,7 @@ func (h *Handler) PromoteSteerMessage(c *gin.Context) {
 // @Failure      503  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "活 turn 查询失败，可重试"
 // @Security     ApiKeyAuth
 // @Router       /sessions/{id}/steer [get]
+// @Security     Bearer
 func (h *Handler) ListSteerMessages(c *gin.Context) {
 	ctx := logger.CloneContext(c.Request.Context())
 	sessionID := secutils.SanitizeForLog(c.Param("id"))
@@ -782,6 +785,7 @@ func (h *Handler) ListSteerMessages(c *gin.Context) {
 // @Failure      503  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "活 turn 查询失败，可重试"
 // @Security     ApiKeyAuth
 // @Router       /sessions/{id}/steer/{steer_id} [delete]
+// @Security     Bearer
 func (h *Handler) DeleteSteerMessage(c *gin.Context) {
 	ctx := logger.CloneContext(c.Request.Context())
 	sessionID := secutils.SanitizeForLog(c.Param("id"))

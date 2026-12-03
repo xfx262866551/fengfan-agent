@@ -73,6 +73,7 @@ type auditLogListResponse struct {
 // @x-agent      {"id":"audit.list","role":"admin","risk":"read","max_items":100}
 // @x-agent-hint "The workspace audit trail, newest first: who did what, outcome, and when. Auditors and above only. Paging uses next_cursor as after_id."
 // @Router       /tenants/{id}/audit-log [get]
+// @Security     Bearer
 func (h *AuditLogHandler) ListTenantAuditLog(c *gin.Context) {
 	ctx := c.Request.Context()
 	tenantID, ok := parseTenantIDFromPath(c)
@@ -234,6 +235,7 @@ func parseAuditCursor(c *gin.Context) (uint64, int) {
 // tenant_id=0 (see audit_log.go for the action constants). Those rows
 // would never surface in any tenant's audit feed, so this endpoint
 // fixes the "wrote audit, can't see it" gap.
+// @Security     Bearer
 func (h *AuditLogHandler) ListSystemAuditLog(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -305,8 +307,17 @@ func (h *AuditLogHandler) ExportSystemAuditLog(c *gin.Context) {
 	h.exportAuditLog(c, 0, false, "system")
 }
 
-// PurgeTenantAuditLog triggers tenant-scoped audit retention cleanup for a company root admin.
-// Strictly deletes only rows belonging to the target tenant (never touches tenant_id=0 or other tenants).
+// PurgeTenantAuditLog godoc
+// @Summary      清理本空间审计日志（按保留期）
+// @Description  仅删除目标租户自己的过期审计行，绝不动 tenant_id=0 或其它租户。
+// @Tags         审计日志
+// @Produce      json
+// @Param        id path string true "空间ID" extensions(x-agent=workspace_id)
+// @Success      200 {object} handler.SuccessResponse
+// @Security     Bearer
+// @x-agent      {"id":"audit.purge","role":"admin","risk":"destructive","label_param":"workspace_id"}
+// @x-agent-hint "Deletes this workspace’s expired audit rows per the retention policy. Company admins only and always asks first; rows of other workspaces are never touched."
+// @Router       /tenants/{id}/audit-log/purge [post]
 func (h *AuditLogHandler) PurgeTenantAuditLog(c *gin.Context) {
 	tenantID, ok := parseTenantIDFromPath(c)
 	if !ok {

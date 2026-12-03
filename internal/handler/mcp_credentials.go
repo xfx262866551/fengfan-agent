@@ -64,6 +64,7 @@ type mcpCredentialsPutRequest struct {
 // @Failure      404      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "服务不存在"
 // @Security     ApiKeyAuth
 // @Router       /mcp-services/{id}/credentials [put]
+// @Security     Bearer
 func (h *MCPCredentialsHandler) Put(c *gin.Context) {
 	ctx := c.Request.Context()
 	serviceID := c.Param("id")
@@ -132,6 +133,7 @@ func (h *MCPCredentialsHandler) Put(c *gin.Context) {
 // @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "服务不存在"
 // @Security     ApiKeyAuth
 // @Router       /mcp-services/{id}/credentials/{field} [delete]
+// @Security     Bearer
 func (h *MCPCredentialsHandler) DeleteField(c *gin.Context) {
 	ctx := c.Request.Context()
 	serviceID := c.Param("id")

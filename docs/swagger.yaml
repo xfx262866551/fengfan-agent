@@ -62,6 +62,30 @@ definitions:
     - CapWiki
     - CapGraph
     - CapFAQ
+  github_com_Tencent_WeKnora_internal_application_service.AutomationGrantCandidate:
+    properties:
+      asked_at:
+        type: string
+        x-agent: true
+      grant_key:
+        type: string
+        x-agent: true
+      label:
+        type: string
+        x-agent: true
+      prompt_id:
+        type: string
+        x-agent: prompt_id
+      risk:
+        type: string
+        x-agent: true
+      service_name:
+        type: string
+        x-agent: true
+      tool:
+        type: string
+        x-agent: true
+    type: object
   github_com_Tencent_WeKnora_internal_application_service.BudgetDowngradePoolOption:
     properties:
       enabled_member_count:
@@ -1777,6 +1801,47 @@ definitions:
     required:
     - email
     - username
+    type: object
+  github_com_Tencent_WeKnora_internal_types.AgentGrant:
+    properties:
+      created_at:
+        type: string
+      expires_at:
+        type: string
+      grant_key:
+        description: GrantKey is what the grant allows; see approval.PendingRequest.Grant.
+        type: string
+        x-agent: true
+      id:
+        description: |-
+          任务192/A103 返工：x-agent 投影授权的标识与标签——用户批准时看到的就是这些。
+          不含任何工具参数值或凭证。
+        type: string
+        x-agent: grant_id
+      label:
+        type: string
+        x-agent: true
+      last_used_at:
+        type: string
+      prompt_id:
+        type: string
+        x-agent: true
+      revoked_at:
+        type: string
+      risk:
+        description: |-
+          Risk is the highest risk the grant was approved for; a call that has
+          since become riskier is not covered.
+        type: string
+        x-agent: true
+      scope:
+        type: string
+      scope_id:
+        type: string
+      tenant_id:
+        type: integer
+      updated_at:
+        type: string
     type: object
   github_com_Tencent_WeKnora_internal_types.AgentStep:
     properties:
@@ -4423,6 +4488,62 @@ definitions:
     - ExpiryPolicyRemindOnly
     - ExpiryPolicyDemote
     - ExpiryPolicyExclude
+  github_com_Tencent_WeKnora_internal_types.ExternalDBDriver:
+    enum:
+    - mysql
+    - postgres
+    - sqlserver
+    type: string
+    x-enum-varnames:
+    - ExternalDBMySQL
+    - ExternalDBPostgres
+    - ExternalDBSQLServer
+  github_com_Tencent_WeKnora_internal_types.ExternalDataSourceView:
+    properties:
+      created_at:
+        type: string
+        x-agent: true
+      database_name:
+        type: string
+      driver:
+        allOf:
+        - $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.ExternalDBDriver'
+        x-agent: true
+      enabled:
+        type: boolean
+        x-agent: true
+      host:
+        type: string
+      id:
+        type: string
+        x-agent: true
+      last_test_at:
+        type: string
+        x-agent: true
+      last_test_error:
+        type: string
+      last_test_ok:
+        type: boolean
+        x-agent: true
+      name:
+        type: string
+        x-agent: true
+      password_set:
+        description: PasswordSet 表示"已配置密码"，值本身永不返回。
+        type: boolean
+      port:
+        type: integer
+      schema_scanned_at:
+        type: string
+        x-agent: true
+      tls_mode:
+        type: string
+      updated_at:
+        type: string
+        x-agent: true
+      username:
+        type: string
+    type: object
   github_com_Tencent_WeKnora_internal_types.ExtractConfig:
     properties:
       custom_instructions:
@@ -5112,6 +5233,57 @@ definitions:
       title_truncated:
         type: boolean
     type: object
+  github_com_Tencent_WeKnora_internal_types.HealthComponent:
+    properties:
+      checked_at:
+        type: string
+        x-agent: true
+      details:
+        additionalProperties: {}
+        type: object
+      key:
+        type: string
+        x-agent: true
+      latency_ms:
+        type: integer
+        x-agent: true
+      message:
+        type: string
+      name:
+        type: string
+        x-agent: true
+      status:
+        allOf:
+        - $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.HealthComponentStatus'
+        x-agent: true
+    type: object
+  github_com_Tencent_WeKnora_internal_types.HealthComponentStatus:
+    enum:
+    - healthy
+    - degraded
+    - down
+    - unconfigured
+    type: string
+    x-enum-varnames:
+    - HealthStatusHealthy
+    - HealthStatusDegraded
+    - HealthStatusDown
+    - HealthStatusUnconfigured
+  github_com_Tencent_WeKnora_internal_types.HealthOverview:
+    properties:
+      checked_at:
+        type: string
+        x-agent: true
+      components:
+        items:
+          $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.HealthComponent'
+        type: array
+        x-agent: true
+      overall_status:
+        allOf:
+        - $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.HealthComponentStatus'
+        x-agent: true
+    type: object
   github_com_Tencent_WeKnora_internal_types.History:
     properties:
       answer:
@@ -5508,6 +5680,74 @@ definitions:
     x-enum-varnames:
     - JoinRequestTypeJoin
     - JoinRequestTypeUpgrade
+  github_com_Tencent_WeKnora_internal_types.KBBorrowRequestView:
+    properties:
+      batch_id:
+        description: BatchID 批量申请分组（A56②）。
+        type: string
+      created_at:
+        description: CreatedAt 提交时间。
+        type: string
+        x-agent: true
+      days:
+        description: Days 借调天数；NULL = 永久，最小 1（A56①）。批准时可由管理者调整。
+        type: integer
+      email:
+        type: string
+      grant_expires_at:
+        description: GrantExpiresAt 批准后授权的到期时间；批准且 NULL = 永久。
+        type: string
+        x-agent: true
+      grant_id:
+        description: GrantID 批准后生成的授权行。
+        type: string
+      id:
+        description: ID UUID，应用层生成。
+        type: string
+      kb_id:
+        description: KBID 申请借调的库。
+        type: string
+      kb_name:
+        description: KBName 申请的库名（元数据）。
+        type: string
+        x-agent: true
+      owner_tenant_id:
+        description: OwnerTenantID 库所属部门（审批队列归属）。
+        type: integer
+      reason:
+        description: Reason 申请理由。
+        type: string
+      requester_user_id:
+        description: RequesterUserID 申请人。
+        type: string
+      review_comment:
+        description: |-
+          ReviewComment 审批意见（任务39/A34：拒绝理由 / 批准说明）。
+          指针类型：NULL = 未填写（迁移 000156 新增列）。
+        type: string
+      reviewed_at:
+        description: ReviewedAt 审批时间。
+        type: string
+        x-agent: true
+      reviewed_by:
+        description: ReviewedBy 审批人。
+        type: string
+      reviewed_by_name:
+        description: ReviewedByName 审批人展示名（best-effort；悬空审批人回退 ID）。
+        type: string
+        x-agent: true
+      status:
+        description: Status pending / approved / rejected。
+        type: string
+      target:
+        description: |-
+          Target 批准时确定的去向（仅部门管理者能选，A56④⑤）：self / department。
+          指针类型：未审批时为 NULL（迁移 000155 的 CHECK 只接受 self/department/NULL）。
+        type: string
+      username:
+        description: Username / Email 申请人真实姓名与邮箱（非持久化列，由联表查询填充，任务158/A84）。
+        type: string
+    type: object
   github_com_Tencent_WeKnora_internal_types.KBCapabilities:
     properties:
       faq:
@@ -10676,10 +10916,12 @@ definitions:
         type: integer
       created_at:
         type: string
+        x-agent: true
       expires_at:
         type: string
       id:
         type: integer
+        x-agent: true
       invite_url:
         description: |-
           InviteURL is set on share-link rows that are still pending.
@@ -10691,10 +10933,13 @@ definitions:
         type: string
       invitee_email:
         type: string
+        x-agent: true
       invitee_name:
         type: string
+        x-agent: true
       invitee_user_id:
         type: string
+        x-agent: true
       inviter_email:
         type: string
       inviter_name:
@@ -10707,16 +10952,23 @@ definitions:
         type: boolean
       message:
         type: string
+        x-agent: true
       responded_at:
         type: string
       role:
-        $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.TenantRole'
+        allOf:
+        - $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.TenantRole'
+        x-agent: true
       status:
-        $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.TenantInvitationStatus'
+        allOf:
+        - $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.TenantInvitationStatus'
+        x-agent: true
       tenant_id:
         type: integer
+        x-agent: true
       tenant_name:
         type: string
+        x-agent: true
     type: object
   github_com_Tencent_WeKnora_internal_types.TenantInvitationStatus:
     enum:
@@ -12675,6 +12927,19 @@ definitions:
     required:
     - ids
     type: object
+  internal_handler.BorrowRequestsResponse:
+    properties:
+      data:
+        properties:
+          requests:
+            items:
+              $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.KBBorrowRequestView'
+            type: array
+            x-agent: true
+        type: object
+      success:
+        type: boolean
+    type: object
   internal_handler.BudgetQuotaListEnvelope:
     properties:
       alerts:
@@ -12790,10 +13055,11 @@ definitions:
         x-agent-required: true
       name:
         description: |-
-          Name 是新模型的接入名（与原模型不同）。刻意**不**暴露给模型：
-          接入名决定上游请求路径，属于基础设施配置，由用户在模型设置页填写；
-          助手只应决定「复制成什么展示名」。
+          Name 是新模型的接入名（与原模型不同）。接入名决定上游请求路径，是
+          复制这件事的**必要输入**——没有名字就无从复制，所以必须暴露；它的
+          值在确认卡片上由用户最终敲定，模型只是提出建议。
         type: string
+        x-agent: true
     type: object
   internal_handler.CreateAgentRequest:
     properties:
@@ -13539,6 +13805,19 @@ definitions:
     - documentSplitting
     - embedding
     - llm
+    type: object
+  internal_handler.InvitationListResponse:
+    properties:
+      data:
+        properties:
+          invitations:
+            items:
+              $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.TenantInvitationResponse'
+            type: array
+            x-agent: true
+        type: object
+      success:
+        type: boolean
     type: object
   internal_handler.JoinRequestEnvelope:
     properties:
@@ -14311,6 +14590,28 @@ definitions:
           type: string
         type: array
     type: object
+  internal_handler.MemberListResponse:
+    properties:
+      data:
+        properties:
+          members:
+            items:
+              $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.TenantMemberResponse'
+            type: array
+            x-agent: true
+          page:
+            type: integer
+            x-agent: true
+          page_size:
+            type: integer
+            x-agent: true
+          total:
+            type: integer
+            x-agent: true
+        type: object
+      success:
+        type: boolean
+    type: object
   internal_handler.MembersEnvelope:
     properties:
       members:
@@ -14908,6 +15209,18 @@ definitions:
         type: string
     required:
     - question
+    type: object
+  internal_handler.PortalDetailResponse:
+    properties:
+      data:
+        allOf:
+        - $ref: '#/definitions/internal_handler.portalResponse'
+        x-agent: true
+      published:
+        type: boolean
+        x-agent: true
+      success:
+        type: boolean
     type: object
   internal_handler.PreferenceDefaults:
     properties:
@@ -15915,12 +16228,29 @@ definitions:
     required:
     - token
     type: object
+  internal_handler.addAutomationGrantRequest:
+    properties:
+      prompt_id:
+        description: PromptID 是待授权的调用标识，来自 grant-candidates。
+        type: string
+        x-agent: true
+        x-agent-required: true
+    required:
+    - prompt_id
+    type: object
   internal_handler.addMemberRequest:
     properties:
       email:
+        description: Email 被加入成员的邮箱。
         type: string
+        x-agent: true
+        x-agent-required: true
       role:
-        $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.TenantRole'
+        allOf:
+        - $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.TenantRole'
+        description: Role 初始角色（viewer/contributor/admin/owner）。
+        x-agent: true
+        x-agent-required: true
     required:
     - email
     - role
@@ -15989,9 +16319,13 @@ definitions:
   internal_handler.assignGrantRequest:
     properties:
       user_ids:
+        description: UserIDs 要授予该库的成员。
         items:
           type: string
         type: array
+        x-agent: true
+        x-agent-maximum: "50"
+        x-agent-required: true
     required:
     - user_ids
     type: object
@@ -16077,15 +16411,26 @@ definitions:
   internal_handler.createBorrowRequestRequest:
     properties:
       days:
+        description: Days 借调天数（不传按默认）。
         type: integer
+        x-agent: true
+        x-agent-maximum: "365"
       kb_ids:
+        description: KBIDs 要借调的库 ID 列表。
         items:
           type: string
         type: array
+        x-agent: true
+        x-agent-maximum: "20"
+        x-agent-required: true
       reason:
+        description: Reason 申请理由（必填，用作审批卡片的标签）。
         type: string
+        x-agent: true
+        x-agent-required: true
     required:
     - kb_ids
+    - reason
     type: object
   internal_handler.createDepartmentRequest:
     properties:
@@ -16479,6 +16824,45 @@ definitions:
       name:
         type: string
     type: object
+  internal_handler.portalResponse:
+    properties:
+      access_mode:
+        type: string
+        x-agent: true
+      created_at:
+        type: string
+        x-agent: true
+      description:
+        type: string
+        x-agent: true
+      expires_at:
+        type: string
+        x-agent: true
+      has_token:
+        type: boolean
+        x-agent: true
+      id:
+        type: string
+        x-agent: true
+      kb_id:
+        type: string
+        x-agent: true
+      published_by:
+        type: string
+        x-agent: true
+      slug:
+        type: string
+        x-agent: true
+      status:
+        type: string
+        x-agent: true
+      title:
+        type: string
+        x-agent: true
+      updated_at:
+        type: string
+        x-agent: true
+    type: object
   internal_handler.registerByInviteRequest:
     properties:
       email:
@@ -16506,10 +16890,13 @@ definitions:
   internal_handler.reviewBorrowRequestRequest:
     properties:
       action:
+        description: Action approve 或 reject。
         enum:
         - approve
         - reject
         type: string
+        x-agent: true
+        x-agent-required: true
       comment:
         description: Comment 审批意见（任务39/A34）：拒绝理由/批准说明，可空；最长 512。
         maxLength: 512
@@ -16773,7 +17160,11 @@ definitions:
   internal_handler.updateMemberRoleRequest:
     properties:
       role:
-        $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.TenantRole'
+        allOf:
+        - $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.TenantRole'
+        description: Role 新角色。
+        x-agent: true
+        x-agent-required: true
     required:
     - role
     type: object
@@ -17453,6 +17844,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: Agent问答
       tags:
       - 问答
@@ -17614,6 +18006,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 回答 Agent 的交互请求
       tags:
       - Agent
@@ -17686,6 +18079,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 处理 MCP 工具调用待审批请求
       tags:
       - MCP服务
@@ -17716,6 +18110,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取智能体列表
       tags:
       - 智能体
@@ -17749,6 +18144,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 创建智能体
       tags:
       - 智能体
@@ -17793,6 +18189,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 删除智能体
       tags:
       - 智能体
@@ -17836,6 +18233,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取智能体详情
       tags:
       - 智能体
@@ -17887,6 +18285,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 部分更新智能体
       tags:
       - 智能体
@@ -17943,6 +18342,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 更新智能体
       tags:
       - 智能体
@@ -17980,6 +18380,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 复制智能体
       tags:
       - 智能体
@@ -17989,6 +18390,69 @@ paths:
         risk: write
         target: agent.get
       x-agent-hint: Copies an agent, settings included; the copy belongs to the user.
+  /agents/{id}/shares:
+    get:
+      parameters:
+      - description: 智能体 ID
+        in: path
+        name: id
+        required: true
+        type: string
+        x-agent: agent_id
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.SuccessResponse'
+      security:
+      - Bearer: []
+      summary: 列出智能体的部门分享
+      tags:
+      - 组织架构
+      x-agent:
+        id: agent.list_shares
+        max_items: 100
+        risk: read
+        role: contributor
+      x-agent-hint: Departments the agent is shared with.
+    post:
+      consumes:
+      - application/json
+      description: 把智能体共享给一个组织/部门，使其成员可用。
+      parameters:
+      - description: 智能体 ID
+        in: path
+        name: id
+        required: true
+        type: string
+        x-agent: agent_id
+      - description: 目标组织
+        in: body
+        name: request
+        required: true
+        schema:
+          type: object
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.SuccessResponse'
+      security:
+      - Bearer: []
+      summary: 分享智能体到部门
+      tags:
+      - 组织架构
+      x-agent:
+        always_confirm: true
+        id: agent.share
+        label_param: agent_id
+        risk: write
+      x-agent-hint: Shares the agent with a department. Changes who can use it, so
+        it always asks first.
   /agents/{id}/shares/{share_id}:
     delete:
       description: 从智能体的共享列表中移除指定共享关系
@@ -17998,27 +18462,35 @@ paths:
         name: id
         required: true
         type: string
-      - description: 共享记录 ID
+        x-agent: agent_id
+      - description: 分享 ID
         in: path
         name: share_id
         required: true
         type: string
+        x-agent: share_id
       produces:
       - application/json
       responses:
         "200":
-          description: 'success: true'
+          description: OK
           schema:
-            $ref: '#/definitions/internal_handler.MessageResponse'
+            $ref: '#/definitions/internal_handler.SuccessResponse'
         "403":
           description: 无权限
           schema:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
-      - ApiKeyAuth: []
+      - Bearer: []
       summary: 取消智能体共享
       tags:
       - 组织
+      x-agent:
+        id: agent.unshare
+        label_param: share_id
+        risk: destructive
+      x-agent-hint: Removes one department share. That department loses the agent
+        immediately; always asks first.
   /agents/{id}/suggested-questions:
     get:
       consumes:
@@ -18068,6 +18540,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取推荐问题
       tags:
       - 智能体
@@ -18090,6 +18563,7 @@ paths:
               type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取占位符定义
       tags:
       - 智能体
@@ -18112,6 +18586,7 @@ paths:
               type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取智能体可选工具
       tags:
       - 智能体
@@ -18137,6 +18612,7 @@ paths:
               type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取智能体类型预设列表
       tags:
       - 智能体
@@ -18224,6 +18700,7 @@ paths:
               type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 列出我的产物
       tags:
       - 会话
@@ -18803,6 +19280,7 @@ paths:
         name: id
         required: true
         type: string
+        x-agent: run_id
       produces:
       - application/json
       responses:
@@ -18820,6 +19298,13 @@ paths:
       summary: 停止运行
       tags:
       - 自动化
+      x-agent:
+        id: automation.cancel_run
+        label_param: run_id
+        risk: write
+        role: viewer
+      x-agent-hint: Stops a queued or awaiting-approval run immediately; a running
+        one stops at its next checkpoint. Only the owner’s own runs are reachable.
   /automations:
     get:
       description: 列出当前用户在本空间创建的自动化（定时任务），最新的在前
@@ -19018,19 +19503,32 @@ paths:
         name: id
         required: true
         type: string
+        x-agent: automation_id
       produces:
       - application/json
       responses:
         "200":
-          description: 候选调用
+          description: 待授权候选
           schema:
-            additionalProperties: true
-            type: object
+            allOf:
+            - $ref: '#/definitions/internal_handler.DataResponse'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/github_com_Tencent_WeKnora_internal_application_service.AutomationGrantCandidate'
+                  type: array
+              type: object
       security:
       - Bearer: []
       summary: 列出可设为长期授权的调用
       tags:
       - 自动化
+      x-agent:
+        id: automation.list_grant_candidates
+        max_items: 100
+        risk: read
+      x-agent-hint: Calls this automation is waiting for permission to make. Approve
+        one with automation.grant.
   /automations/{id}/grants:
     get:
       description: 列出以后的运行无需确认即可执行的调用，以及失效原因
@@ -19040,19 +19538,32 @@ paths:
         name: id
         required: true
         type: string
+        x-agent: automation_id
       produces:
       - application/json
       responses:
         "200":
           description: 长期授权
           schema:
-            additionalProperties: true
-            type: object
+            allOf:
+            - $ref: '#/definitions/internal_handler.DataResponse'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/github_com_Tencent_WeKnora_internal_application_service.AutomationGrantCandidate'
+                  type: array
+              type: object
       security:
       - Bearer: []
       summary: 列出自动化的长期授权
       tags:
       - 自动化
+      x-agent:
+        id: automation.list_grants
+        max_items: 100
+        risk: read
+      x-agent-hint: Standing grants that let future runs proceed without asking again,
+        with the reason each is still valid or not.
     post:
       consumes:
       - application/json
@@ -19063,25 +19574,38 @@ paths:
         name: id
         required: true
         type: string
+        x-agent: automation_id
       - description: '{prompt_id}'
         in: body
         name: request
         required: true
         schema:
-          type: object
+          $ref: '#/definitions/internal_handler.addAutomationGrantRequest'
       produces:
       - application/json
       responses:
         "200":
           description: 授权
           schema:
-            additionalProperties: true
-            type: object
+            allOf:
+            - $ref: '#/definitions/internal_handler.DataResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.AgentGrant'
+              type: object
       security:
       - Bearer: []
       summary: 添加长期授权
       tags:
       - 自动化
+      x-agent:
+        always_confirm: true
+        id: automation.grant
+        label_param: prompt_id
+        risk: write
+        role: viewer
+      x-agent-hint: 'Approves a standing grant: future runs of this automation may
+        perform that call without asking. Always asks first. Get prompt_id from automation.list_grant_candidates.'
   /automations/{id}/pause:
     post:
       description: 停止按计划触发；进行中的运行不受影响
@@ -19339,6 +19863,7 @@ paths:
             type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 预览分块结果
       tags:
       - 分块
@@ -19366,6 +19891,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 删除知识下所有分块
       tags:
       - 分块管理
@@ -19442,6 +19968,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取知识分块列表
       tags:
       - 分块管理
@@ -19483,6 +20010,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 删除分块
       tags:
       - 分块管理
@@ -19526,6 +20054,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 更新分块
       tags:
       - 分块管理
@@ -19577,6 +20106,7 @@ paths:
               type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 恢复分块历史版本
       tags:
       - 分块管理
@@ -19621,6 +20151,7 @@ paths:
               type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取分块历史版本
       tags:
       - 分块管理
@@ -19663,6 +20194,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 通过ID获取分块
       tags:
       - 分块管理
@@ -19709,6 +20241,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 删除生成的问题
       tags:
       - 分块管理
@@ -19902,6 +20435,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 设置数据源凭据
       tags:
       - 数据源
@@ -19934,6 +20468,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 清除数据源凭据
       tags:
       - 数据源
@@ -20192,6 +20727,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_handler_dto.DataSourceResponse'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 修改数据源同步配置
       tags:
       - DataSource
@@ -20486,6 +21022,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取评估结果
       tags:
       - 评估
@@ -20518,15 +21055,11 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 执行评估
       tags:
       - 评估
   /external-data-sources:
-    get:
-      responses: {}
-      summary: 列外部数据源
-      tags:
-      - 企业平台-外部数据源
     post:
       responses: {}
       summary: 创建外部数据源
@@ -20536,12 +21069,6 @@ paths:
     get:
       responses: {}
       summary: 列清单（含业务名与敏感标记）
-      tags:
-      - 企业平台-外部数据源
-  /external-data-sources/{ds_id}/tables:
-    get:
-      responses: {}
-      summary: 表白名单（含未启用项）
       tags:
       - 企业平台-外部数据源
   /external-data-sources/{ds_id}/tables/{table}:
@@ -20562,11 +21089,6 @@ paths:
       summary: 删除外部数据源
       tags:
       - 企业平台-外部数据源
-    get:
-      responses: {}
-      summary: 取单个外部数据源
-      tags:
-      - 企业平台-外部数据源
     put:
       responses: {}
       summary: 更新外部数据源
@@ -20583,13 +21105,6 @@ paths:
       description: 仅当只读校验通过时可启用
       responses: {}
       summary: 启用外部数据源
-      tags:
-      - 企业平台-外部数据源
-  /external-data-sources/{id}/scan:
-    post:
-      description: 读取表/列结构；已配好的白名单与敏感标记不会被覆盖
-      responses: {}
-      summary: 探测 Schema
       tags:
       - 企业平台-外部数据源
   /external-data-sources/{id}/test:
@@ -20628,6 +21143,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取FAQ导入进度
       tags:
       - FAQ管理
@@ -20659,6 +21175,7 @@ paths:
             type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 删除 IM 渠道
       tags:
       - IM 渠道
@@ -20698,6 +21215,7 @@ paths:
             type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 更新 IM 渠道
       tags:
       - IM 渠道
@@ -20729,6 +21247,7 @@ paths:
             type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 启用/停用 IM 渠道
       tags:
       - IM 渠道
@@ -20812,6 +21331,7 @@ paths:
               type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取图片属性字典
       tags:
       - 知识库
@@ -20841,6 +21361,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 检查ASR模型
       tags:
       - 初始化
@@ -20869,6 +21390,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取知识库配置
       tags:
       - 初始化
@@ -20905,6 +21427,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 更新知识库配置
       tags:
       - 初始化
@@ -20934,6 +21457,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 测试Embedding模型
       tags:
       - 初始化
@@ -20987,6 +21511,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 生成示例文本
       tags:
       - 初始化
@@ -21020,6 +21545,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 提取文本关系
       tags:
       - 初始化
@@ -21054,6 +21580,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 初始化知识库配置
       tags:
       - 初始化
@@ -21105,6 +21632,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 测试多模态功能
       tags:
       - 初始化
@@ -21137,6 +21665,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取下载进度
       tags:
       - 初始化
@@ -21161,6 +21690,7 @@ paths:
               type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 列出下载任务
       tags:
       - 初始化
@@ -21183,6 +21713,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 列出Ollama模型
       tags:
       - 初始化
@@ -21217,6 +21748,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 检查Ollama模型状态
       tags:
       - 初始化
@@ -21249,6 +21781,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 下载Ollama模型
       tags:
       - 初始化
@@ -21294,6 +21827,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 检查远程模型
       tags:
       - 初始化
@@ -21323,6 +21857,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 检查Rerank模型
       tags:
       - 初始化
@@ -21367,6 +21902,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取知识库列表
       tags:
       - 知识库
@@ -21409,6 +21945,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 创建知识库
       tags:
       - 知识库
@@ -21453,6 +21990,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 删除知识库
       tags:
       - 知识库
@@ -21504,6 +22042,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取知识库详情
       tags:
       - 知识库
@@ -21555,6 +22094,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 部分更新知识库
       tags:
       - 知识库
@@ -21616,6 +22156,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 更新知识库
       tags:
       - 知识库
@@ -21830,6 +22371,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 批量删除FAQ条目
       tags:
       - FAQ管理
@@ -21924,6 +22466,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取FAQ条目列表
       tags:
       - FAQ管理
@@ -21963,6 +22506,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 批量修改 FAQ 状态和标签
       tags:
       - FAQ管理
@@ -22019,6 +22563,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 批量更新/插入FAQ条目
       tags:
       - FAQ管理
@@ -22062,6 +22607,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取FAQ条目详情
       tags:
       - FAQ管理
@@ -22109,6 +22655,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 更新FAQ条目
       tags:
       - FAQ管理
@@ -22168,6 +22715,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 添加相似问
       tags:
       - FAQ管理
@@ -22206,6 +22754,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 导出FAQ条目
       tags:
       - FAQ管理
@@ -22239,6 +22788,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 批量更新FAQ字段
       tags:
       - FAQ管理
@@ -22272,6 +22822,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 批量更新FAQ标签
       tags:
       - FAQ管理
@@ -22311,6 +22862,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 创建单个FAQ条目
       tags:
       - FAQ管理
@@ -22355,6 +22907,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 更新FAQ最后一次导入结果显示状态
       tags:
       - FAQ管理
@@ -22395,6 +22948,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 搜索FAQ
       tags:
       - FAQ管理
@@ -22465,6 +23019,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 查询知识图谱
       tags:
       - 知识库
@@ -22512,6 +23067,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 混合搜索
       tags:
       - 知识库
@@ -22570,6 +23126,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 混合搜索
       tags:
       - 知识库
@@ -22656,6 +23213,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 列出知识库图片资产
       tags:
       - knowledge
@@ -22695,6 +23253,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 列出知识库图片资产（body 版）
       tags:
       - knowledge
@@ -22726,6 +23285,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 清空知识库内容
       tags:
       - 知识管理
@@ -22853,6 +23413,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取知识列表
       tags:
       - 知识管理
@@ -22911,6 +23472,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 批量下载知识文件
       tags:
       - 知识管理
@@ -22973,6 +23535,7 @@ paths:
             type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 从文件创建知识
       tags:
       - 知识管理
@@ -23006,6 +23569,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取知识库文件夹目录树
       tags:
       - 知识管理
@@ -23057,6 +23621,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 重命名或移动文件夹
       tags:
       - 知识管理
@@ -23103,6 +23668,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 手工创建知识
       tags:
       - 知识管理
@@ -23155,6 +23721,7 @@ paths:
             type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 从URL创建知识
       tags:
       - 知识管理
@@ -23207,6 +23774,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取可移动目标知识库列表
       tags:
       - 知识库
@@ -23252,42 +23820,120 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 置顶/取消置顶知识库
       tags:
       - 知识库
   /knowledge-bases/{id}/portal:
     delete:
+      parameters:
+      - description: 知识库 ID
+        in: path
+        name: id
+        required: true
+        type: string
+        x-agent: knowledge_base_id
       produces:
       - application/json
-      responses: {}
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.SuccessResponse'
+      security:
+      - Bearer: []
       summary: 下线并删除门户
       tags:
       - WikiPortals
+      x-agent:
+        id: portal.unpublish
+        label_param: knowledge_base_id
+        risk: destructive
+      x-agent-hint: Takes the portal offline. Visitors lose access immediately; always
+        asks first.
     get:
+      parameters:
+      - description: 知识库 ID
+        in: path
+        name: id
+        required: true
+        type: string
+        x-agent: knowledge_base_id
       produces:
       - application/json
-      responses: {}
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.PortalDetailResponse'
+      security:
+      - Bearer: []
       summary: 查看某个知识库的门户配置（管理面）
       tags:
       - WikiPortals
+      x-agent:
+        id: portal.get
+        risk: read
+        role: contributor
+      x-agent-hint: 'The read-only knowledge portal configuration of a base: slug,
+        access mode, status. Never returns the access token itself.'
     put:
       consumes:
       - application/json
       description: 个人知识库严禁发布（403）；跨部门发布（403）
+      parameters:
+      - description: 知识库 ID
+        in: path
+        name: id
+        required: true
+        type: string
+        x-agent: knowledge_base_id
       produces:
       - application/json
-      responses: {}
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.PortalDetailResponse'
+      security:
+      - Bearer: []
       summary: 发布或更新只读知识门户
       tags:
       - WikiPortals
+      x-agent:
+        id: portal.publish
+        label: title
+        risk: write
+        target: portal.get
+      x-agent-hint: Publishes or updates the base’s read-only portal. Personal bases
+        cannot be published (product red line); failures explain why.
   /knowledge-bases/{id}/portal/revoke:
     post:
+      parameters:
+      - description: 知识库 ID
+        in: path
+        name: id
+        required: true
+        type: string
+        x-agent: knowledge_base_id
       produces:
       - application/json
-      responses: {}
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.SuccessResponse'
+      security:
+      - Bearer: []
       summary: 冻结门户（保留配置与令牌，仅停止对外访问）
       tags:
       - WikiPortals
+      x-agent:
+        id: portal.revoke_token
+        label_param: knowledge_base_id
+        risk: destructive
+      x-agent-hint: Revokes the portal access token, invalidating every shared link.
+        Always asks first.
   /knowledge-bases/{id}/portal/token:
     delete:
       produces:
@@ -23299,12 +23945,32 @@ paths:
     post:
       consumes:
       - application/json
+      parameters:
+      - description: 知识库 ID
+        in: path
+        name: id
+        required: true
+        type: string
+        x-agent: knowledge_base_id
       produces:
       - application/json
-      responses: {}
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.SuccessResponse'
+      security:
+      - Bearer: []
       summary: 签发/轮换 scoped_token，明文只在本次响应返回
       tags:
       - WikiPortals
+      x-agent:
+        always_confirm: true
+        id: portal.issue_token
+        label_param: knowledge_base_id
+        risk: write
+      x-agent-hint: Issues (or rotates) the portal access token. A token is an access
+        credential for the portal, so this always asks first.
   /knowledge-bases/{id}/profile/generate:
     post:
       description: 基于文档画像聚合，立即重新生成知识库的 AI 描述（不覆盖手写描述）
@@ -23341,6 +24007,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 生成知识库描述
       tags:
       - 知识库
@@ -23387,6 +24054,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 重建整个知识库的索引
       tags:
       - 知识管理
@@ -23562,6 +24230,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取标签列表
       tags:
       - 标签管理
@@ -23608,6 +24277,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 创建标签
       tags:
       - 标签管理
@@ -23662,6 +24332,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 删除标签
       tags:
       - 标签管理
@@ -23714,6 +24385,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 更新标签
       tags:
       - 标签管理
@@ -23762,6 +24434,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 复制知识库
       tags:
       - 知识库
@@ -23807,6 +24480,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取知识库复制进度
       tags:
       - 知识库
@@ -23853,6 +24527,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 知识问答
       tags:
       - 问答
@@ -23891,6 +24566,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 知识搜索
       tags:
       - 问答
@@ -23934,6 +24610,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 删除知识
       tags:
       - 知识管理
@@ -23981,6 +24658,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取知识详情
       tags:
       - 知识管理
@@ -24017,6 +24695,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 更新知识
       tags:
       - 知识管理
@@ -24065,6 +24744,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 取消知识解析
       tags:
       - 知识管理
@@ -24097,6 +24777,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 下载知识文件
       tags:
       - 知识管理
@@ -24127,6 +24808,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 预览知识文件
       tags:
       - 知识管理
@@ -24173,6 +24855,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 重新解析知识
       tags:
       - 知识管理
@@ -24223,6 +24906,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取知识文档解析的 Span 树（含历史尝试）
       tags:
       - 知识管理
@@ -24273,6 +24957,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 批量获取知识
       tags:
       - 知识管理
@@ -24305,6 +24990,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 批量删除知识
       tags:
       - 知识管理
@@ -24350,6 +25036,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 批量重新解析知识
       tags:
       - 知识管理
@@ -24395,6 +25082,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 移动知识到文件夹
       tags:
       - 知识管理
@@ -24444,6 +25132,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 更新图像信息
       tags:
       - 知识管理
@@ -24483,6 +25172,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 更新手工知识
       tags:
       - 知识管理
@@ -24524,6 +25214,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 移动知识到其他知识库
       tags:
       - 知识
@@ -24568,6 +25259,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取知识移动进度
       tags:
       - 知识
@@ -24622,6 +25314,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: Search knowledge
       tags:
       - Knowledge
@@ -24650,6 +25343,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 批量更新知识标签
       tags:
       - 知识管理
@@ -25535,6 +26229,7 @@ paths:
             type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取 MCP 端点列表
       tags:
       - MCP端点
@@ -25564,6 +26259,7 @@ paths:
             type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 创建 MCP 端点
       tags:
       - MCP端点
@@ -25589,6 +26285,7 @@ paths:
             type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 删除 MCP 端点
       tags:
       - MCP端点
@@ -25614,6 +26311,7 @@ paths:
             type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取 MCP 端点详情
       tags:
       - MCP端点
@@ -25652,6 +26350,7 @@ paths:
             type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 更新 MCP 端点
       tags:
       - MCP端点
@@ -25679,6 +26378,7 @@ paths:
             type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 轮换 MCP 端点令牌
       tags:
       - MCP端点
@@ -25695,6 +26395,7 @@ paths:
             type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取 MCP 端点工具目录
       tags:
       - MCP端点
@@ -25758,6 +26459,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取MCP服务列表
       tags:
       - MCP服务
@@ -25797,6 +26499,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 创建MCP服务
       tags:
       - MCP服务
@@ -25838,6 +26541,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 删除MCP服务
       tags:
       - MCP服务
@@ -25878,6 +26582,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取MCP服务详情
       tags:
       - MCP服务
@@ -25919,6 +26624,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 更新MCP服务
       tags:
       - MCP服务
@@ -25974,6 +26680,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 设置 MCP 服务凭据
       tags:
       - MCP服务
@@ -26006,6 +26713,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 移除 MCP 服务的单个凭据字段
       tags:
       - MCP服务
@@ -26042,6 +26750,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 读取已保存的 MCP 工具目录
       tags:
       - MCP服务
@@ -26100,6 +26809,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 同步 MCP 工具目录
       tags:
       - MCP服务
@@ -26273,6 +26983,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取MCP服务资源列表
       tags:
       - MCP服务
@@ -26306,6 +27017,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 测试MCP服务连接
       tags:
       - MCP服务
@@ -26360,6 +27072,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 设置 MCP 工具策略
       tags:
       - MCP服务
@@ -26395,6 +27108,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取MCP服务工具列表
       tags:
       - MCP服务
@@ -27183,6 +27897,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 删除消息
       tags:
       - 消息
@@ -27239,6 +27954,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 加载消息历史
       tags:
       - 消息
@@ -27272,6 +27988,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 清空当前空间的历史消息索引
       tags:
       - 消息
@@ -27294,6 +28011,7 @@ paths:
               type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取聊天历史知识库统计
       tags:
       - 消息
@@ -27333,6 +28051,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 搜索历史对话
       tags:
       - 消息
@@ -27684,6 +28403,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 设置模型凭据
       tags:
       - 模型管理
@@ -27716,6 +28436,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 移除模型的单个凭据字段
       tags:
       - 模型管理
@@ -27750,6 +28471,7 @@ paths:
             type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 解析模型的有效接入配置
       tags:
       - 模型管理
@@ -27779,6 +28501,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 解析模型的有效接入配置（JSON 请求体）
       tags:
       - 模型管理
@@ -27815,6 +28538,7 @@ paths:
               type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取模型厂商列表
       tags:
       - 模型管理
@@ -27875,6 +28599,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取单个模型厂商
       tags:
       - 模型管理
@@ -27901,6 +28626,7 @@ paths:
             type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 检查 WeKnoraCloud 凭证状态
       tags:
       - WeKnoraCloud
@@ -28147,6 +28873,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取共享到本组织的智能体
       tags:
       - 组织
@@ -28691,6 +29418,7 @@ paths:
             type: array
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 我的个人技能列表
       tags:
       - PersonalSkills
@@ -28723,6 +29451,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 新建个人技能
       tags:
       - PersonalSkills
@@ -28750,6 +29479,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 删除个人技能
       tags:
       - PersonalSkills
@@ -28774,6 +29504,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 我的单个个人技能
       tags:
       - PersonalSkills
@@ -28806,6 +29537,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 启停个人技能
       tags:
       - PersonalSkills
@@ -28846,6 +29578,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 更新个人技能
       tags:
       - PersonalSkills
@@ -28870,6 +29603,7 @@ paths:
             $ref: '#/definitions/internal_handler.PersonalSkillRequest'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 粘贴 SKILL.md 解析
       tags:
       - PersonalSkills
@@ -28915,6 +29649,7 @@ paths:
             type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: List sandbox configs
       tags:
       - SandboxConfig
@@ -28953,6 +29688,7 @@ paths:
             type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: Create sandbox config
       tags:
       - SandboxConfig
@@ -28989,6 +29725,7 @@ paths:
             type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: Delete sandbox config
       tags:
       - SandboxConfig
@@ -29023,6 +29760,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: Get sandbox config
       tags:
       - SandboxConfig
@@ -29080,6 +29818,7 @@ paths:
             type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: Update sandbox config
       tags:
       - SandboxConfig
@@ -29112,6 +29851,7 @@ paths:
             type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: Inspect sandbox config inventory
       tags:
       - SandboxConfig
@@ -29151,6 +29891,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: List installed skills
       tags:
       - SandboxConfig
@@ -29224,6 +29965,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: Install a skill
       tags:
       - SandboxConfig
@@ -29285,6 +30027,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: Remove an installed skill
       tags:
       - SandboxConfig
@@ -29335,6 +30078,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: Get an installed skill
       tags:
       - SandboxConfig
@@ -29397,6 +30141,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: Update an installed skill
       tags:
       - SandboxConfig
@@ -29448,6 +30193,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: List files of an installed skill
       tags:
       - SandboxConfig
@@ -29497,6 +30243,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: Read one file of an installed skill
       tags:
       - SandboxConfig
@@ -29536,6 +30283,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: Follow an install or removal
       tags:
       - SandboxConfig
@@ -29576,6 +30324,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: Retry a skill install
       tags:
       - SandboxConfig
@@ -29623,6 +30372,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: Stop a skill install
       tags:
       - SandboxConfig
@@ -29669,6 +30419,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: Follow an install's agent transcript
       tags:
       - SandboxConfig
@@ -29697,6 +30448,7 @@ paths:
             type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: List shared user sandboxes
       tags:
       - SandboxConfig
@@ -29735,6 +30487,7 @@ paths:
             type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: Release a shared user sandbox
       tags:
       - SandboxConfig
@@ -29794,6 +30547,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取会话列表
       tags:
       - 会话
@@ -29830,6 +30584,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 创建会话
       tags:
       - 会话
@@ -29858,6 +30613,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 删除会话
       tags:
       - 会话
@@ -29885,6 +30641,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取会话详情
       tags:
       - 会话
@@ -29918,6 +30675,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 更新会话
       tags:
       - 会话
@@ -29978,6 +30736,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 清空会话消息
       tags:
       - 会话
@@ -30004,6 +30763,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 取消置顶会话
       tags:
       - 会话
@@ -30034,6 +30794,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 列出当前运行中尚未消费的排队消息
       tags:
       - 问答
@@ -30069,6 +30830,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 删除一条排队中的消息
       tags:
       - 问答
@@ -30137,6 +30899,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 分叉会话
       tags:
       - 会话
@@ -30171,6 +30934,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 生成会话标题
       tags:
       - 会话
@@ -30247,6 +31011,7 @@ paths:
               type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取回答后推荐问题
       tags:
       - 会话
@@ -30293,6 +31058,7 @@ paths:
               type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 确保生成回答后推荐问题
       tags:
       - 会话
@@ -30319,6 +31085,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 置顶会话
       tags:
       - 会话
@@ -30365,6 +31132,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 回滚会话
       tags:
       - 会话
@@ -30407,6 +31175,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 向运行中的对话追加消息
       tags:
       - 问答
@@ -30446,6 +31215,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 将排队消息改为立即注入
       tags:
       - 问答
@@ -30480,6 +31250,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 停止生成
       tags:
       - 问答
@@ -30505,6 +31276,7 @@ paths:
           description: No Content
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 上报推荐问题事件
       tags:
       - 会话
@@ -30534,6 +31306,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 批量删除会话
       tags:
       - 会话
@@ -30582,6 +31355,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 继续流式响应
       tags:
       - 问答
@@ -30624,6 +31398,7 @@ paths:
             type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 语音输入转写
       tags:
       - 会话
@@ -30643,6 +31418,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取我可访问的共享智能体
       tags:
       - 组织
@@ -30702,6 +31478,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取当前沙箱配置上可执行的 Skills
       tags:
       - Skills
@@ -30732,6 +31509,7 @@ paths:
               type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: List workspace skills
       tags:
       - Skills
@@ -30805,6 +31583,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: Get a workspace skill
       tags:
       - Skills
@@ -30893,6 +31672,7 @@ paths:
             $ref: '#/definitions/internal_handler.catalogInstallResponse'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: Install a catalog skill onto sandboxes
       tags:
       - Skills
@@ -30927,6 +31707,7 @@ paths:
             type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: List storage backends
       tags:
       - StorageBackend
@@ -30970,6 +31751,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: Create storage backend
       tags:
       - StorageBackend
@@ -31006,6 +31788,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: Delete storage backend
       tags:
       - StorageBackend
@@ -31041,6 +31824,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: Get storage backend
       tags:
       - StorageBackend
@@ -31091,6 +31875,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: Update storage backend
       tags:
       - StorageBackend
@@ -31127,6 +31912,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: Set default storage backend
       tags:
       - StorageBackend
@@ -31159,6 +31945,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: Test storage backend by ID
       tags:
       - StorageBackend
@@ -31194,6 +31981,7 @@ paths:
             type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: Test storage backend with raw config
       tags:
       - StorageBackend
@@ -31217,6 +32005,7 @@ paths:
               type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: List allowed storage provider types
       tags:
       - StorageBackend
@@ -31331,6 +32120,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取平台审计日志
       tags:
       - 审计日志
@@ -32284,6 +33074,59 @@ paths:
       summary: 重连文档解析服务
       tags:
       - 系统
+  /system/health-overview:
+    get:
+      description: 一次读取各子系统的最近状态（不主动打上游探测）。
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/internal_handler.DataResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.HealthOverview'
+              type: object
+      security:
+      - Bearer: []
+      summary: 平台健康体检概览
+      tags:
+      - 平台健康
+      x-agent:
+        id: health.overview
+        max_items: 50
+        risk: read
+      x-agent-hint: Overall platform health and per-subsystem status with latencies.
+        Company admins only. Reads cached status; use health.probe to check live.
+  /system/health-overview/probe:
+    post:
+      consumes:
+      - application/json
+      description: 主动探测各子系统（会打上游），返回最新状态。
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/internal_handler.DataResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.HealthOverview'
+              type: object
+      security:
+      - Bearer: []
+      summary: 平台健康体检探活
+      tags:
+      - 平台健康
+      x-agent:
+        id: health.probe
+        risk: probe
+      x-agent-hint: Runs a live probe against each subsystem and returns the fresh
+        status. Does real work and costs time; do not call in a loop.
   /system/info:
     get:
       consumes:
@@ -32526,6 +33369,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取空间详情
       tags:
       - 空间管理
@@ -32804,6 +33648,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取空间审计日志
       tags:
       - 审计日志
@@ -32814,6 +33659,36 @@ paths:
         role: admin
       x-agent-hint: 'The workspace audit trail, newest first: who did what, outcome,
         and when. Auditors and above only. Paging uses next_cursor as after_id.'
+  /tenants/{id}/audit-log/purge:
+    post:
+      description: 仅删除目标租户自己的过期审计行，绝不动 tenant_id=0 或其它租户。
+      parameters:
+      - description: 空间ID
+        in: path
+        name: id
+        required: true
+        type: string
+        x-agent: workspace_id
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.SuccessResponse'
+      security:
+      - Bearer: []
+      summary: 清理本空间审计日志（按保留期）
+      tags:
+      - 审计日志
+      x-agent:
+        id: audit.purge
+        label_param: workspace_id
+        risk: destructive
+        role: admin
+      x-agent-hint: Deletes this workspace’s expired audit rows per the retention
+        policy. Company admins only and always asks first; rows of other workspaces
+        are never touched.
   /tenants/{id}/budget-quotas:
     get:
       description: 返回管理员可见的公司/部门/个人三层配额、本月用量与操作权限。
@@ -32965,13 +33840,13 @@ paths:
       tags:
       - 预算配额
       x-agent:
-        always_confirm: true
         id: budget.quota_update
         label: month_key
-        risk: write
+        risk: destructive
         role: admin
         target: budget.my_status
-      x-agent-hint: Changes a monthly token budget. Always asks first.
+      x-agent-hint: Changes a monthly token budget. Downgrading an existing quota
+        cuts off people mid-month, so it is destructive and always asks first.
   /tenants/{id}/budget-quotas/downgrade-pools:
     get:
       description: 列出超限后可降级到的模型池选项。
@@ -33287,6 +34162,7 @@ paths:
         id: directive.mark_read
         label_param: directive_id
         risk: write
+        role: viewer
       x-agent-hint: Marks a directive addressed to the caller as read. Only the recipient
         may do this.
   /tenants/{id}/directives/{directive_id}/reply:
@@ -33333,6 +34209,7 @@ paths:
         id: directive.reply
         label_param: directive_id
         risk: write
+        role: viewer
       x-agent-hint: Replies to a directive with a work summary. Only the recipient
         may reply; the directive body and its replies are append-only.
   /tenants/{id}/directives/export:
@@ -33772,6 +34649,147 @@ paths:
         target: document_workflow.get
       x-agent-hint: Sends the latest draft into review. Only a draft can be submitted;
         an approved or published version cannot be resubmitted.
+  /tenants/{id}/external-data-sources:
+    get:
+      parameters:
+      - description: 空间 ID
+        in: path
+        name: id
+        required: true
+        type: string
+        x-agent: workspace_id
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/internal_handler.DataResponse'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.ExternalDataSourceView'
+                  type: array
+              type: object
+      security:
+      - Bearer: []
+      summary: 列外部数据源
+      tags:
+      - 企业平台-外部数据源
+      x-agent:
+        id: external_ds.list
+        max_items: 100
+        risk: read
+        role: admin
+      x-agent-hint: Configured external databases (OA/ERP data hub) with driver, status
+        and last test result. Company admins only; the password is never returned.
+  /tenants/{id}/external-data-sources/{ds_id}:
+    get:
+      parameters:
+      - description: 空间 ID
+        in: path
+        name: id
+        required: true
+        type: string
+        x-agent: workspace_id
+      - description: 数据源 ID
+        in: path
+        name: ds_id
+        required: true
+        type: string
+        x-agent: ds_id
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/internal_handler.DataResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.ExternalDataSourceView'
+              type: object
+      security:
+      - Bearer: []
+      summary: 取单个外部数据源
+      tags:
+      - 企业平台-外部数据源
+      x-agent:
+        id: external_ds.get
+        risk: read
+        role: admin
+      x-agent-hint: One external database's configuration summary. Never returns the
+        password.
+  /tenants/{id}/external-data-sources/{ds_id}/scan:
+    post:
+      description: 读取表/列结构；已配好的白名单与敏感标记不会被覆盖
+      parameters:
+      - description: 空间 ID
+        in: path
+        name: id
+        required: true
+        type: string
+        x-agent: workspace_id
+      - description: 数据源 ID
+        in: path
+        name: ds_id
+        required: true
+        type: string
+        x-agent: ds_id
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.SuccessResponse'
+      security:
+      - Bearer: []
+      summary: 探测 Schema
+      tags:
+      - 企业平台-外部数据源
+      x-agent:
+        id: external_ds.scan
+        risk: probe
+        role: admin
+      x-agent-hint: Probes the database schema and keeps existing whitelist choices.
+        Hits the external database; do not loop.
+  /tenants/{id}/external-data-sources/{ds_id}/tables:
+    get:
+      parameters:
+      - description: 空间 ID
+        in: path
+        name: id
+        required: true
+        type: string
+        x-agent: workspace_id
+      - description: 数据源 ID
+        in: path
+        name: ds_id
+        required: true
+        type: string
+        x-agent: ds_id
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.SuccessResponse'
+      security:
+      - Bearer: []
+      summary: 表白名单（含未启用项）
+      tags:
+      - 企业平台-外部数据源
+      x-agent:
+        id: external_ds.list_tables
+        max_items: 200
+        risk: read
+        role: admin
+      x-agent-hint: Tables of an external database with their enabled flag. Company
+        admins only.
   /tenants/{id}/external-data-sources/playground:
     post:
       description: |-
@@ -34070,33 +35088,44 @@ paths:
         name: id
         required: true
         type: string
+        x-agent: workspace_id
       - description: 是否包含终止态行（默认 false）
         in: query
         name: include_terminal
         type: boolean
+        x-agent: true
       - default: 1
         description: 页码（从 1 起）
         in: query
         name: page
         type: integer
+        x-agent: true
+        x-agent-maximum: "10000"
       - default: 20
         description: 每页数量
         in: query
         name: page_size
         type: integer
+        x-agent: true
+        x-agent-maximum: "100"
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            additionalProperties: true
-            type: object
+            $ref: '#/definitions/internal_handler.InvitationListResponse'
       security:
       - Bearer: []
       summary: 列出空间邀请
       tags:
       - 空间邀请
+      x-agent:
+        id: invitation.list
+        max_items: 100
+        risk: read
+      x-agent-hint: 'Pending invitations of the workspace: who was invited, by whom,
+        role and status. Never returns invite tokens.'
     post:
       consumes:
       - application/json
@@ -34140,11 +35169,13 @@ paths:
         name: id
         required: true
         type: string
+        x-agent: workspace_id
       - description: 邀请 ID
         in: path
         name: inv_id
         required: true
         type: string
+        x-agent: invitation_id
       produces:
       - application/json
       responses:
@@ -34157,6 +35188,12 @@ paths:
       summary: 撤销待接受邀请
       tags:
       - 空间邀请
+      x-agent:
+        id: invitation.revoke
+        label_param: invitation_id
+        risk: destructive
+        role: owner
+      x-agent-hint: Revokes a pending invitation. Owner only and always asks first.
   /tenants/{id}/invite-links:
     post:
       consumes:
@@ -34338,6 +35375,7 @@ paths:
         name: id
         required: true
         type: string
+        x-agent: workspace_id
       produces:
       - application/json
       responses:
@@ -34347,9 +35385,17 @@ paths:
             $ref: '#/definitions/internal_handler.SuccessResponse'
       security:
       - Bearer: []
+      - Bearer: []
       summary: 退出当前空间
       tags:
       - 空间成员
+      x-agent:
+        id: member.leave
+        label_param: workspace_id
+        risk: destructive
+        role: viewer
+      x-agent-hint: Leaves the workspace as the caller themselves. Refused when it
+        would leave the workspace without an owner. Always asks first.
   /tenants/{id}/marketing/config:
     get:
       responses: {}
@@ -34377,33 +35423,44 @@ paths:
         name: id
         required: true
         type: string
+        x-agent: workspace_id
       - description: 按邮箱/用户名模糊筛选
         in: query
         name: q
         type: string
+        x-agent: true
       - default: 1
         description: 页码（从 1 起）
         in: query
         name: page
         type: integer
+        x-agent: true
+        x-agent-maximum: "10000"
       - default: 20
         description: 每页数量（最大 100）
         in: query
         name: page_size
         type: integer
+        x-agent: true
+        x-agent-maximum: "100"
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            additionalProperties: true
-            type: object
+            $ref: '#/definitions/internal_handler.MemberListResponse'
       security:
       - Bearer: []
       summary: 列出空间成员
       tags:
       - 空间成员
+      x-agent:
+        id: member.list
+        max_items: 100
+        risk: read
+      x-agent-hint: Active members of the workspace with role, email and avatar. Any
+        member may read the roster.
     post:
       consumes:
       - application/json
@@ -34413,6 +35470,7 @@ paths:
         name: id
         required: true
         type: string
+        x-agent: workspace_id
       - description: 邀请请求
         in: body
         name: request
@@ -34425,13 +35483,19 @@ paths:
         "201":
           description: Created
           schema:
-            additionalProperties: true
-            type: object
+            $ref: '#/definitions/internal_handler.SuccessResponse'
       security:
       - Bearer: []
       summary: 直接添加空间成员（直加路径）
       tags:
       - 空间成员
+      x-agent:
+        id: member.add
+        label_param: email
+        risk: destructive
+        role: owner
+      x-agent-hint: Adds a member by email. Owner only; moving a person into a workspace
+        always asks first.
   /tenants/{id}/members/{user_id}:
     delete:
       description: Owner 将某位成员从当前空间中移除（软删除 tenant_members 行）；不能移除最后一位 Owner
@@ -34441,11 +35505,13 @@ paths:
         name: id
         required: true
         type: string
+        x-agent: workspace_id
       - description: 用户 ID
         in: path
         name: user_id
         required: true
         type: string
+        x-agent: user_id
       produces:
       - application/json
       responses:
@@ -34455,9 +35521,17 @@ paths:
             $ref: '#/definitions/internal_handler.SuccessResponse'
       security:
       - Bearer: []
+      - Bearer: []
       summary: 移除空间成员
       tags:
       - 空间成员
+      x-agent:
+        id: member.remove
+        label_param: user_id
+        risk: destructive
+        role: owner
+      x-agent-hint: Removes a member from the workspace. Owner only and always asks
+        first.
     put:
       consumes:
       - application/json
@@ -34468,12 +35542,14 @@ paths:
         name: id
         required: true
         type: string
+        x-agent: workspace_id
       - description: 用户 ID
         in: path
         name: user_id
         required: true
         type: string
-      - description: 目标角色
+        x-agent: user_id
+      - description: 新角色
         in: body
         name: request
         required: true
@@ -34488,44 +35564,61 @@ paths:
             $ref: '#/definitions/internal_handler.SuccessResponse'
       security:
       - Bearer: []
+      - Bearer: []
       summary: 修改空间成员角色
       tags:
       - 空间成员
+      x-agent:
+        id: member.set_role
+        label_param: user_id
+        risk: destructive
+        role: owner
+      x-agent-hint: Changes a member’s workspace role. Owner only and always asks
+        first.
   /tenants/{id}/members/{user_id}/profile:
     patch:
       consumes:
       - application/json
       description: 公司管理员可修改全公司活跃成员；部门管理员仅可修改当前部门活跃成员
       parameters:
-      - description: 空间 ID
-        in: path
-        name: id
-        required: true
-        type: string
-      - description: 用户 ID
-        in: path
-        name: user_id
-        required: true
-        type: string
       - description: 岗位与工位配置
         in: body
         name: request
         required: true
         schema:
           $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.MemberProfileUpdate'
+      - description: 空间 ID
+        in: path
+        name: id
+        required: true
+        type: string
+        x-agent: workspace_id
+      - description: 用户 ID
+        in: path
+        name: user_id
+        required: true
+        type: string
+        x-agent: user_id
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            additionalProperties: true
-            type: object
+            $ref: '#/definitions/internal_handler.MemberListResponse'
       security:
+      - Bearer: []
       - Bearer: []
       summary: 修改空间成员岗位与固定工位号
       tags:
       - 空间成员
+      x-agent:
+        id: member.update_profile
+        label_param: user_id
+        risk: destructive
+        role: viewer
+      x-agent-hint: Updates a member’s job title/category and seat. Members may edit
+        their own profile; anything else needs an admin.
   /tenants/{id}/memories:
     get:
       description: 返回调用者已确认的长期记忆
@@ -35654,13 +36747,21 @@ paths:
         "200":
           description: OK
           schema:
-            additionalProperties: true
-            type: object
+            $ref: '#/definitions/internal_handler.BorrowRequestsResponse'
       security:
+      - Bearer: []
       - Bearer: []
       summary: 批量申请借调部门库
       tags:
       - 组织架构
+      x-agent:
+        always_confirm: true
+        id: borrow.request
+        label_param: reason
+        risk: write
+        role: viewer
+      x-agent-hint: Asks to borrow a department knowledge base. Any member may apply;
+        a department admin reviews it.
   /tenants/kb-borrow-requests/{id}/review:
     post:
       consumes:
@@ -35672,6 +36773,7 @@ paths:
         name: id
         required: true
         type: string
+        x-agent: id
       - description: 审批动作与去向
         in: body
         name: body
@@ -35684,13 +36786,19 @@ paths:
         "200":
           description: OK
           schema:
-            additionalProperties: true
-            type: object
+            $ref: '#/definitions/internal_handler.SuccessResponse'
       security:
       - Bearer: []
       summary: 审批借调申请
       tags:
       - 组织架构
+      x-agent:
+        id: borrow.review
+        label_param: id
+        risk: destructive
+        role: viewer
+      x-agent-hint: Approves or rejects a borrow request. Grants read access to a
+        base, so it always asks first.
   /tenants/kb-borrow-requests/mine:
     get:
       description: 返回当前用户自己提交的借调申请记录。
@@ -35700,13 +36808,18 @@ paths:
         "200":
           description: OK
           schema:
-            additionalProperties: true
-            type: object
+            $ref: '#/definitions/internal_handler.BorrowRequestsResponse'
       security:
+      - Bearer: []
       - Bearer: []
       summary: 我的借调申请
       tags:
       - 组织架构
+      x-agent:
+        id: borrow.list_mine
+        max_items: 100
+        risk: read
+      x-agent-hint: The caller’s own borrow requests and their review state.
   /tenants/kb-borrow-requests/pending:
     get:
       description: 部门管理者查看本部门（公司管理者看全公司）的待审批借调申请。
@@ -35716,13 +36829,19 @@ paths:
         "200":
           description: OK
           schema:
-            additionalProperties: true
-            type: object
+            $ref: '#/definitions/internal_handler.BorrowRequestsResponse'
       security:
+      - Bearer: []
       - Bearer: []
       summary: 待审批借调申请
       tags:
       - 组织架构
+      x-agent:
+        id: borrow.list_pending
+        max_items: 100
+        risk: read
+      x-agent-hint: Borrow requests waiting for the caller’s review. Scoped to the
+        bases the caller administers.
   /tenants/kb-grants/{id}:
     delete:
       description: 授权方或公司管理者随时取消，立即生效（借调/分享/再分配通用）。
@@ -35732,19 +36851,27 @@ paths:
         name: id
         required: true
         type: string
+        x-agent: grant_id
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            additionalProperties: true
-            type: object
+            $ref: '#/definitions/internal_handler.SuccessResponse'
       security:
+      - Bearer: []
       - Bearer: []
       summary: 取消授权
       tags:
       - 组织架构
+      x-agent:
+        id: borrow.revoke_grant
+        label_param: grant_id
+        risk: destructive
+        role: viewer
+      x-agent-hint: Revokes a grant. The other party loses read access immediately;
+        always asks first.
   /tenants/kb-grants/{id}/assign:
     post:
       consumes:
@@ -35756,6 +36883,7 @@ paths:
         name: id
         required: true
         type: string
+        x-agent: grant_id
       - description: 成员列表
         in: body
         name: body
@@ -35768,13 +36896,19 @@ paths:
         "200":
           description: OK
           schema:
-            additionalProperties: true
-            type: object
+            $ref: '#/definitions/internal_handler.SuccessResponse'
       security:
       - Bearer: []
       summary: 分配借到本部门的授权
       tags:
       - 组织架构
+      x-agent:
+        id: borrow.assign_grant
+        label_param: grant_id
+        risk: destructive
+        role: viewer
+      x-agent-hint: Assigns a department grant to a member. Changes who can read a
+        base, so it always asks first.
   /tenants/kb-grants/granted-by-me:
     get:
       description: 返回当前用户作为授权方发出且仍生效的授权（取消入口数据源）。
@@ -35784,13 +36918,18 @@ paths:
         "200":
           description: OK
           schema:
-            additionalProperties: true
-            type: object
+            $ref: '#/definitions/internal_handler.BorrowRequestsResponse'
       security:
+      - Bearer: []
       - Bearer: []
       summary: 我发出的授权
       tags:
       - 组织架构
+      x-agent:
+        id: borrow.list_granted_by_me
+        max_items: 100
+        risk: read
+      x-agent-hint: Bases the caller has granted to others.
   /tenants/kb-grants/mine:
     get:
       description: 返回当前用户生效中的借调/分享/分配授权（角标：借调剩X天/分享自XX）。
@@ -35800,13 +36939,19 @@ paths:
         "200":
           description: OK
           schema:
-            additionalProperties: true
-            type: object
+            $ref: '#/definitions/internal_handler.BorrowRequestsResponse'
       security:
+      - Bearer: []
       - Bearer: []
       summary: 我的授权
       tags:
       - 组织架构
+      x-agent:
+        id: borrow.list_grants_mine
+        max_items: 100
+        risk: read
+      x-agent-hint: Bases currently granted to the caller (borrowed, shared or assigned),
+        with expiry.
   /tenants/kb-shares-personal:
     post:
       consumes:
@@ -35860,6 +37005,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取空间KV配置
       tags:
       - 空间管理
@@ -35895,6 +37041,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 更新空间KV配置
       tags:
       - 空间管理
@@ -35921,6 +37068,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取提示词模板
       tags:
       - 空间管理
@@ -35947,6 +37095,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取空间网络搜索配置
       tags:
       - 空间管理
@@ -35994,6 +37143,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 搜索空间
       tags:
       - 空间管理
@@ -36098,6 +37248,7 @@ paths:
             type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: List vector stores
       tags:
       - VectorStore
@@ -36139,6 +37290,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: Create vector store
       tags:
       - VectorStore
@@ -36175,6 +37327,7 @@ paths:
             type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: Delete vector store
       tags:
       - VectorStore
@@ -36211,6 +37364,7 @@ paths:
             type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: Get vector store
       tags:
       - VectorStore
@@ -36256,6 +37410,7 @@ paths:
             type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: Update vector store
       tags:
       - VectorStore
@@ -36288,6 +37443,7 @@ paths:
             type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: Test vector store connection by ID
       tags:
       - VectorStore
@@ -36322,6 +37478,7 @@ paths:
             type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: Test vector store connection with raw credentials
       tags:
       - VectorStore
@@ -36364,6 +37521,7 @@ paths:
               type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取网络搜索服务列表
       tags:
       - 网络搜索
@@ -36398,6 +37556,7 @@ paths:
             type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 删除网络搜索 Provider
       tags:
       - 网络搜索
@@ -36437,6 +37596,7 @@ paths:
             type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取网络搜索 Provider 详情
       tags:
       - 网络搜索
@@ -36473,6 +37633,7 @@ paths:
               type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 修改网络搜索服务设置
       tags:
       - 网络搜索
@@ -36523,6 +37684,7 @@ paths:
             type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 更新网络搜索 Provider
       tags:
       - 网络搜索
@@ -36566,6 +37728,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 设置联网搜索服务商凭据
       tags:
       - 联网搜索
@@ -36598,6 +37761,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 移除联网搜索服务商的凭据字段
       tags:
       - 联网搜索
@@ -36625,6 +37789,7 @@ paths:
             type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 测试已保存的 Provider
       tags:
       - 网络搜索
@@ -36661,6 +37826,7 @@ paths:
             type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 使用原始凭证测试 Provider（不落库）
       tags:
       - 网络搜索
@@ -36683,6 +37849,7 @@ paths:
               type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取网络搜索 Provider 类型元数据
       tags:
       - 网络搜索
@@ -36708,6 +37875,7 @@ paths:
               type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取可用网络搜索 Provider 列表
       tags:
       - 网络搜索
@@ -36729,6 +37897,7 @@ paths:
             type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 获取微信扫码登录二维码
       tags:
       - IM 渠道
@@ -36765,6 +37934,7 @@ paths:
             type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 轮询微信二维码状态
       tags:
       - IM 渠道
@@ -36795,6 +37965,7 @@ paths:
             type: object
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: 保存 WeKnoraCloud 凭证
       tags:
       - WeKnoraCloud
@@ -36831,6 +38002,7 @@ paths:
             $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
       security:
       - ApiKeyAuth: []
+      - Bearer: []
       summary: Cross-KB wiki search
       tags:
       - Wiki

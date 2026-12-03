@@ -59,9 +59,18 @@ export interface MentionRequestItem {
 }
 
 /**
- * 「同事 / AI 工位」是**业务实体**提及，不是检索目标：它们没有 kb_id，
- * 也不应被 mergeKnowledgeTargets 当成知识库/文件。
+ * 「同事 / AI 工位 / 自动化 / 文档工作流」是**业务实体**提及，不是检索目标：
+ * 它们没有 kb_id，也不应被 mergeKnowledgeTargets 当成知识库/文件。
+ *
+ * 任务193 返工（P1-4）：`automation` 与 `doc_workflow` 也必须走这条分支——
+ * 它们与同事一样只是"让助手针对某个业务对象做事"的引用，带上 kb_id 反而会
+ * 被检索层当成知识库筛选条件，把答案限死在空集上。
  */
 export function isPeopleMention(type: MentionItemType | string): boolean {
-  return type === 'colleague' || type === 'ai_seat';
+  return (
+    type === 'colleague' ||
+    type === 'ai_seat' ||
+    type === 'automation' ||
+    type === 'doc_workflow'
+  );
 }

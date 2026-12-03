@@ -85,8 +85,51 @@ var requiredEnterpriseOperations = map[string]operations.Risk{
 
 	// 7) 预算配额变更（管理员，强制确认）
 	"budget.quota_create": operations.RiskWrite,
-	"budget.quota_update": operations.RiskWrite,
+	"budget.quota_update": operations.RiskDestructive,
 	"budget.quota_delete": operations.RiskDestructive,
+
+	// —— 返工补缺（P1-2）：以下各组原先只做了「代表性一项」，本轮补齐 ——
+	// 组 3 自动化：授权审批（grant/candidates）与取消运行
+	"automation.cancel_run":            operations.RiskWrite,
+	"automation.list_grants":           operations.RiskRead,
+	"automation.grant":                 operations.RiskWrite,
+	"automation.list_grant_candidates": operations.RiskRead,
+	// 组 4 健康度 + 审计清理
+	"health.overview": operations.RiskRead,
+	"health.probe":    operations.RiskProbe,
+	"audit.purge":     operations.RiskDestructive,
+	// 组 5 成员 / 邀请 / 借调
+	"member.list":               operations.RiskRead,
+	"member.add":                operations.RiskDestructive,
+	"member.set_role":           operations.RiskDestructive,
+	"member.update_profile":     operations.RiskDestructive,
+	"member.remove":             operations.RiskDestructive,
+	"member.leave":              operations.RiskDestructive,
+	"invitation.list":           operations.RiskRead,
+	"invitation.revoke":         operations.RiskDestructive,
+	"borrow.request":            operations.RiskWrite,
+	"borrow.list_pending":       operations.RiskRead,
+	"borrow.list_mine":          operations.RiskRead,
+	"borrow.review":             operations.RiskDestructive,
+	"borrow.list_grants_mine":   operations.RiskRead,
+	"borrow.list_granted_by_me": operations.RiskRead,
+	"borrow.assign_grant":       operations.RiskDestructive,
+	"borrow.revoke_grant":       operations.RiskDestructive,
+	// 组 8 只读门户
+	"portal.get":          operations.RiskRead,
+	"portal.publish":      operations.RiskWrite,
+	"portal.unpublish":    operations.RiskDestructive,
+	"portal.revoke_token": operations.RiskDestructive,
+	"portal.issue_token":  operations.RiskWrite,
+	// 组 9 智能体分享
+	"agent.share":       operations.RiskWrite,
+	"agent.list_shares": operations.RiskRead,
+	"agent.unshare":     operations.RiskDestructive,
+	// 组 11 外部数据源（无凭据面）
+	"external_ds.list":        operations.RiskRead,
+	"external_ds.get":         operations.RiskRead,
+	"external_ds.scan":        operations.RiskProbe,
+	"external_ds.list_tables": operations.RiskRead,
 }
 
 // excludedOperations 记录**刻意不纳入**目录的操作及原因。
@@ -134,14 +177,81 @@ func TestEnterpriseOperationsCatalogCoverage(t *testing.T) {
 	}
 }
 
+// mustAskFirst 是 R3.2「高风险动作一律二次确认」的强断言清单。
+//
+// 与 requiredEnterpriseOperations 分开写，是因为它表达的是**规则**而不是
+// **覆盖**：即使将来某个 ID 从必选表里挪走，只要它仍在册且落在这几类里，
+// 就必须是 destructive。R3.2 点名的四类：预算配额变更、审计清理、成员
+// 变更/移除/离职调岗、部门停启用与管理者任免，以及全部删除。
+var mustAskFirst = []string{
+	// 预算配额：改额度会中途断掉别人的用量，删额度会改回继承上限。
+	// 新建配额在 R3.2 里属「新建类」，靠 always_confirm 表达风险（见下一个测试）。
+	"budget.quota_update", "budget.quota_delete",
+	// 审计清理：销毁追责依据。
+	"audit.purge",
+	// 成员变更 / 移除 / 离职调岗。
+	"member.add", "member.set_role", "member.update_profile",
+	"member.remove", "member.leave",
+	// 部门停启用与管理者任免。
+	"org.department_set_status", "org.department_set_manager",
+	"org.department_unset_manager",
+}
+
+// TestEnterpriseRiskyOperationsAreDestructive 按 R3.2 逐条断言高危动作的
+// 风险等级与二次确认载体，避免"注解写了 destructive、实际被降级成 write"。
+func TestEnterpriseRiskyOperationsAreDestructive(t *testing.T) {
+	catalog := operations.Builtin()
+	for _, id := range mustAskFirst {
+		op, ok := catalog.Get(id)
+		require.True(t, ok, "%s 不在目录里", id)
+		if op.Risk != operations.RiskDestructive {
+			t.Errorf("%s 的风险等级是 %q，R3.2 要求 destructive", id, op.Risk)
+			continue
+		}
+		if op.Target == nil && op.LabelParam == "" {
+			t.Errorf("%s 是 destructive 却没有审批载体（target 或 label_param）", id)
+		}
+	}
+}
+
+// TestEnterpriseCreatesWithoutTargetAlwaysConfirm 断言"新建类"操作——没有既有
+// 对象可指认、因此无法靠 target 表达风险——必须显式 always_confirm。
+//
+// 这类操作的风险不在"改坏了哪个既有对象"，而在"凭空多出一个东西"（新部门、
+// 新配额、新邀请凭证），所以 R3.2 要求 always_confirm: true 作为确认载体。
+func TestEnterpriseCreatesWithoutTargetAlwaysConfirm(t *testing.T) {
+	catalog := operations.Builtin()
+	creates := []string{
+		"org.department_create",
+		"budget.quota_create",
+		"automation.create",
+		"agent.share",
+		"portal.issue_token",
+		"borrow.request",
+	}
+	for _, id := range creates {
+		op, ok := catalog.Get(id)
+		require.True(t, ok, "%s 不在目录里", id)
+		if op.Target != nil {
+			// 有既有对象可指认时，target 本身就是确认载体。
+			continue
+		}
+		if !op.AlwaysConfirm {
+			t.Errorf("%s 是新建类操作且无 target，必须标 always_confirm: true", id)
+		}
+	}
+}
+
 // TestEnterpriseDestructiveOperationsAllAsk 断言所有 destructive 操作都带审批目标。
 func TestEnterpriseDestructiveOperationsAllAsk(t *testing.T) {
 	for _, op := range operations.Builtin().All() {
 		if op.Risk != operations.RiskDestructive {
 			continue
 		}
-		if op.Target == nil {
-			t.Errorf("%s 是 destructive 却没有审批目标，二次确认无从展示", op.ID)
+		// 任务192/A103 返工：确认载体可以是既有对象（target）或一个必填标签
+		// 参数（label_param）。两样都没有才是真缺陷——二次确认无从展示。
+		if op.Target == nil && op.LabelParam == "" {
+			t.Errorf("%s 是 destructive 却既无 target 也无 label_param，二次确认无从展示", op.ID)
 		}
 	}
 }

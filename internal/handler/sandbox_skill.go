@@ -216,6 +216,7 @@ func respondSkillServiceError(c *gin.Context, err error) {
 // @x-agent      {"id":"skill.list_installed","risk":"read","role":"admin","max_items":200}
 // @x-agent-hint "Lists every skill installed on a sandbox, including disabled, failed and still-installing ones, with the ids that skill.set_enabled and skill.uninstall take. status ready means it can run; missing_envs names values the user must set in the skill settings before it works. Use skill.list for what an agent can pick."
 // @Router       /sandbox-configs/{id}/skills [get]
+// @Security     Bearer
 func (h *SandboxSkillHandler) List(c *gin.Context) {
 	skills, err := h.service.ListSkills(c.Request.Context(), sandboxConfigTenantID(c), c.Param("id"))
 	if err != nil {
@@ -243,6 +244,7 @@ func (h *SandboxSkillHandler) List(c *gin.Context) {
 // @x-agent      {"id":"skill.get_installed","risk":"read","role":"admin"}
 // @x-agent-hint "Returns one installed skill. After skill.install, read it to follow the install: status moves from installing to ready or failed, and error says why it failed."
 // @Router       /sandbox-configs/{id}/skills/{skillId} [get]
+// @Security     Bearer
 func (h *SandboxSkillHandler) Get(c *gin.Context) {
 	skill, err := h.resolveSkill(c)
 	if err != nil {
@@ -264,6 +266,7 @@ func (h *SandboxSkillHandler) Get(c *gin.Context) {
 // @Failure      404      {object}  apperrors.AppError      "Skill or files not found"
 // @Security     ApiKeyAuth
 // @Router       /sandbox-configs/{id}/skills/{skillId}/files [get]
+// @Security     Bearer
 func (h *SandboxSkillHandler) ListFiles(c *gin.Context) {
 	files, err := h.service.ListSkillFiles(
 		c.Request.Context(), sandboxConfigTenantID(c), c.Param("id"), c.Param("skillId"),
@@ -289,6 +292,7 @@ func (h *SandboxSkillHandler) ListFiles(c *gin.Context) {
 // @Failure      404      {object}  apperrors.AppError      "Skill or file not found"
 // @Security     ApiKeyAuth
 // @Router       /sandbox-configs/{id}/skills/{skillId}/files/content [get]
+// @Security     Bearer
 func (h *SandboxSkillHandler) GetFile(c *gin.Context) {
 	file, err := h.service.ReadSkillFile(
 		c.Request.Context(), sandboxConfigTenantID(c),
@@ -329,6 +333,7 @@ func (h *SandboxSkillHandler) GetFile(c *gin.Context) {
 // @x-agent      {"id":"skill.install","risk":"write","role":"admin","label_param":"source","always_confirm":true}
 // @x-agent-hint "Installs a public skill onto a sandbox from its source. When the user pastes install instructions from a skill hub (a command such as npx skills add owner/repo --skill name, a clawhub install line, or a page link), turn them into one source: a github.com / gitlab.com / skills.sh / clawhub / skillhub page URL, @owner/slug or a bare slug for ClawHub, skills-sh:owner/repo/slug, or a direct zip or SKILL.md URL. Bare owner/slug is ambiguous and rejected; ask which hub it is from. Never run their commands or ask for keys. The install runs fetched code as root in the sandbox image, so it always asks the user. It takes minutes: tell the user it started, then check it with skill.get_installed. Enable it for an agent with agent.update selected_skills once it is ready."
 // @Router       /sandbox-configs/{id}/skills [post]
+// @Security     Bearer
 func (h *SandboxSkillHandler) Upload(c *gin.Context) {
 	maxBytes := secutils.GetMaxSkillBundleSize()
 	limitSkillUploadBody(c, maxBytes)
@@ -423,6 +428,7 @@ func (h *SandboxSkillHandler) installFromSource(c *gin.Context) {
 // @Failure      404      {object}  apperrors.AppError      "Skill not found"
 // @Security     ApiKeyAuth
 // @Router       /sandbox-configs/{id}/skills/{skillId}/reinstall [post]
+// @Security     Bearer
 func (h *SandboxSkillHandler) Reinstall(c *gin.Context) {
 	var req struct {
 		Instructions string `json:"instructions" binding:"max=10000"`
@@ -454,6 +460,7 @@ func (h *SandboxSkillHandler) Reinstall(c *gin.Context) {
 // @Failure      404      {object}  apperrors.AppError      "Skill not found"
 // @Security     ApiKeyAuth
 // @Router       /sandbox-configs/{id}/skills/{skillId}/stop [post]
+// @Security     Bearer
 func (h *SandboxSkillHandler) Stop(c *gin.Context) {
 	skill, err := h.service.StopSkill(
 		c.Request.Context(), sandboxConfigTenantID(c), c.Param("id"), c.Param("skillId"),
@@ -509,6 +516,7 @@ type skillPatchRequest struct {
 // @x-agent      {"id":"skill.set_enabled","risk":"write","role":"admin","target":"skill.get_installed","label":"name"}
 // @x-agent-hint "Shows or hides an installed skill for every agent on that sandbox; the files stay installed. Environment values are not set here: the user enters them in the skill settings."
 // @Router       /sandbox-configs/{id}/skills/{skillId} [patch]
+// @Security     Bearer
 func (h *SandboxSkillHandler) Patch(c *gin.Context) {
 	limitJSONBody(c, skillSourceJSONMaxBytes)
 	var req skillPatchRequest
@@ -564,6 +572,7 @@ func (h *SandboxSkillHandler) Patch(c *gin.Context) {
 // @x-agent      {"id":"skill.uninstall","risk":"destructive","role":"admin","target":"skill.get_installed","label":"name"}
 // @x-agent-hint "Removes a skill from a sandbox image; agents on that sandbox can no longer use it. The rebuild takes minutes. To only hide it, use skill.set_enabled instead."
 // @Router       /sandbox-configs/{id}/skills/{skillId} [delete]
+// @Security     Bearer
 func (h *SandboxSkillHandler) Delete(c *gin.Context) {
 	skillID := c.Param("skillId")
 	err := h.service.RemoveSkill(
@@ -651,6 +660,7 @@ func terminalSkillEvent(skill *types.TenantSkillEntity) (skillInstallEvent, bool
 // @Failure      404      {object}  apperrors.AppError      "Skill not found"
 // @Security     ApiKeyAuth
 // @Router       /sandbox-configs/{id}/skills/{skillId}/install-events [get]
+// @Security     Bearer
 func (h *SandboxSkillHandler) InstallEvents(c *gin.Context) {
 	ctx := c.Request.Context()
 	tenantID := sandboxConfigTenantID(c)
@@ -778,6 +788,7 @@ func (h *SandboxSkillHandler) InstallEvents(c *gin.Context) {
 // session list on purpose — the two rules pull in opposite directions. Here the
 // skill lookup above is the authorization, exactly as it is for every other
 // route in this file.
+// @Security     Bearer
 func (h *SandboxSkillHandler) InstallTranscript(c *gin.Context) {
 	ctx := c.Request.Context()
 

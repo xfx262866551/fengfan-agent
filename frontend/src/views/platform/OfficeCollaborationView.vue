@@ -138,6 +138,7 @@
       :title="businessPanelTitle"
       :description="businessPanelDescription"
       :items="businessPanelItems"
+      :loading="businessPanelLoading"
       @close="businessPanelVisible = false"
       @open-full="openBusinessFull"
       @ask-assistant="askBusinessAssistant"
@@ -199,6 +200,10 @@ import {
   type OfficeLogoBitmap,
 } from '@/components/office3d/officeBrandModel'
 import type { SupervisorDirective } from '@/api/officeCollaboration'
+import { getDirectiveInbox } from '@/api/officeCollaboration'
+import { listKnowledgeBases } from '@/api/knowledge-base'
+import { listAutomations } from '@/api/automation'
+import { listDocumentWorkflowsForScope } from '@/api/document-workflow'
 // 任务191/A102 复核返工（P1-5）：把办公室的"当前视图/选中对象"发布给助手。
 import { useAssistantPageContext } from '@/composables/useAssistantPageContext'
 
@@ -267,27 +272,117 @@ const businessPanelDescription = computed(() => {
 })
 
 /**
- * 面板里的列表行：只用**已加载**的本地数据，不发新请求。
+ * 面板里的列表行（任务193 返工 P1-1）：**按需拉真实业务列表**。
  *
- * 为什么：面板是「快速看一眼」的入口，点开就狂打接口会让办公室卡顿；
- * 完整的检索与分页在完整页里。这里的行都来自控制台已经拉过的待办与会话。
+ * 缺陷原貌：knowledge-bases / automations / document-workflows 三类直接
+ * `return []`，my-collaboration 拿办公室同事列表冒充「我的协同」——四个面板
+ * 全是空壳或错数据，用户点开看不到任何真业务。
+ *
+ * 现在的口径：每类调**自己的白名单只读接口**，只保留标题与一行元信息
+ * （不取正文/文件名/路径/提问原文）。加载期间面板显示 loading；只有真的
+ * 没有数据才显示空态。无有效租户时不发请求（直接空态），避免 409/400。
  */
-const businessPanelItems = computed(() => {
-  if (businessPanelKind.value === 'my-collaboration') {
-    return store.items.slice(0, 8).map((item) => ({
-      id: item.user_id,
-      title: item.user_name || item.user_id,
-      meta: [item.dept_name, item.job_title].filter(Boolean).join(' · '),
-    }))
+const businessPanelItems = ref<Array<{ id: string; title: string; meta?: string }>>([])
+const businessPanelLoading = ref(false)
+/** 每次打开递增，丢弃迟到的旧请求结果（快速切换卡片时不会串数据）。 */
+let businessPanelToken = 0
+
+const STATUS_FALLBACK: Record<string, string> = {
+  draft: '草稿',
+  in_review: '待审批',
+  approved: '已批准',
+  rejected: '已驳回',
+  published: '已下发',
+  sent: '已发送',
+  delivered: '已送达',
+  read: '已读',
+  replied: '已回复',
+  completed: '已完成',
+  paused: '已暂停',
+}
+
+function workflowStatusLabel(status: string): string {
+  const key = `officeShell.panel.workflowStatus.${status}`
+  return te(key) ? t(key) : (STATUS_FALLBACK[status] ?? status)
+}
+
+async function loadBusinessPanelItems(kind: PanelKind) {
+  const token = ++businessPanelToken
+  const tenant = tenantId.value
+  // 无有效租户：所有这四类接口都会 409/400，直接给空态。
+  if (!tenant) {
+    businessPanelItems.value = []
+    businessPanelLoading.value = false
+    return
   }
-  return [] as Array<{ id: string; title: string; meta?: string }>
-})
+  businessPanelLoading.value = true
+  businessPanelItems.value = []
+  try {
+    let rows: Array<{ id: string; title: string; meta?: string }> = []
+    if (kind === 'knowledge-bases') {
+      const res = (await listKnowledgeBases()) as {
+        data?: Array<{ id?: string; name?: string; description?: string; knowledge_count?: number }>
+      }
+      rows = (res?.data ?? [])
+        .filter((kb) => kb.id)
+        .slice(0, 8)
+        .map((kb) => ({
+          id: String(kb.id),
+          title: kb.name || '未命名知识库',
+          meta: typeof kb.knowledge_count === 'number' ? `${kb.knowledge_count} 篇文档` : undefined,
+        }))
+    } else if (kind === 'automations') {
+      const res = (await listAutomations()) as {
+        data?: Array<{ id?: string; name?: string; enabled?: boolean; next_run_at?: string | null }>
+      }
+      rows = (res?.data ?? [])
+        .filter((item) => item.id)
+        .slice(0, 8)
+        .map((item) => ({
+          id: String(item.id),
+          title: item.name || '未命名自动化',
+          meta: item.enabled ? '运行中' : '已暂停',
+        }))
+    } else if (kind === 'document-workflows') {
+      const res = await listDocumentWorkflowsForScope(tenant, 20)
+      rows = (res?.data ?? [])
+        .filter((wf) => wf.id)
+        .slice(0, 8)
+        .map((wf) => ({
+          id: String(wf.id),
+          title: wf.title || '未命名文档',
+          meta: workflowStatusLabel(wf.status),
+        }))
+    } else {
+      // my-collaboration：**我的待回复批示**（真业务），不是办公室同事列表。
+      const res = await getDirectiveInbox(tenant, 20)
+      rows = (res?.data?.items ?? [])
+        .filter((item) => item.id)
+        .slice(0, 8)
+        .map((item) => ({
+          id: String(item.id),
+          title: item.title || '上级批示',
+          meta: item.status ? workflowStatusLabel(item.status) : undefined,
+        }))
+    }
+    if (token !== businessPanelToken) return
+    businessPanelItems.value = rows
+  } catch (err) {
+    if (token !== businessPanelToken) return
+    // 面板是辅助入口，失败就空态，不打断办公室主场景。
+    console.warn('[office] 业务面板列表加载失败', kind, err)
+    businessPanelItems.value = []
+  } finally {
+    if (token === businessPanelToken) businessPanelLoading.value = false
+  }
+}
 
 function openBusinessPanel(path: string) {
   const kind = PANEL_PATHS[path]
   if (!kind) return
   businessPanelKind.value = kind
   businessPanelVisible.value = true
+  void loadBusinessPanelItems(kind)
 }
 
 function openBusinessFull() {
@@ -308,10 +403,24 @@ function askBusinessAssistant() {
 }
 
 function openBusinessItem(item: { id: string }) {
-  // 打开某位同僚的活动抽屉（与点工位一致），面板随后关闭。
+  // 按当前面板类型跳到对应业务详情/操作，面板随后关闭。
   businessPanelVisible.value = false
-  const member = store.items.find((entry) => entry.user_id === item.id)
-  if (member) onPickMember(member.user_id)
+  const kind = businessPanelKind.value
+  if (kind === 'knowledge-bases') {
+    void router.push(`/platform/knowledge-bases/${item.id}`)
+    return
+  }
+  if (kind === 'document-workflows') {
+    void router.push(`/platform/document-workflows?highlight=${encodeURIComponent(item.id)}`)
+    return
+  }
+  if (kind === 'automations') {
+    void router.push(`/platform/automations?highlight=${encodeURIComponent(item.id)}`)
+    return
+  }
+  // my-collaboration（上级批示）：到办公室内打开该条批示所在的台账。
+  ledgerPresetUser.value = ''
+  ledgerVisible.value = true
 }
 
 /** 协同抽屉：点工位/小人/显示器/2D/列表都落到这两个 ref 上。 */
@@ -1036,6 +1145,42 @@ watch(screenSaver, (style) => {
   scene.value?.setScreenSaver(style)
 })
 
+/**
+ * 任务193/A104 返工 P1-2：把 `OfficeScene.setPaused()` 真正接上。
+ *
+ * 缺陷原貌：场景侧实现了 pause，但视图从不调用——办公室被大浮层/全屏挡住时
+ * 仍在满帧渲染，白白吃 GPU（移动端直接烫手）。
+ *
+ * 触发条件（任一成立即暂停）：
+ *   1. 内嵌业务面板打开（面板挡在右下角，用户在看列表而不是场景）；
+ *   2. 员工协同抽屉 / 配置抽屉 / 台账弹窗打开（大浮层遮住整场）；
+ *   3. 浏览器标签页不可见（`document.visibilitychange`）。
+ *
+ * 切到重型全屏路由时**不**依赖这里：`onBeforeUnmount` 会直接卸载场景并
+ * 释放 WebGL 上下文（比暂停更彻底），返回时按 `effectiveMode` 重建。
+ */
+const sceneOccluded = computed(
+  () =>
+    businessPanelVisible.value ||
+    drawerVisible.value ||
+    configVisible.value ||
+    ledgerVisible.value ||
+    consoleVisible.value,
+)
+
+const pageHidden = ref(false)
+function onDocumentVisibilityChange() {
+  pageHidden.value = typeof document !== 'undefined' && document.visibilityState === 'hidden'
+}
+
+watch(
+  [sceneOccluded, pageHidden],
+  ([occluded, hidden]) => {
+    scene.value?.setPaused(occluded || hidden)
+  },
+  { immediate: true },
+)
+
 // 抽屉关闭时退出批量模式（避免下次点击还带着上次的多选）。
 watch(drawerVisible, (visible) => {
   if (!visible) {
@@ -1057,6 +1202,11 @@ onMounted(async () => {
   if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
     mobileQuery = window.matchMedia(MOBILE_QUERY)
     mobileQuery.addEventListener('change', onMobileViewportChange)
+  }
+  // 任务193/A104 返工 P1-2：标签页切到后台时暂停 3D 渲染。
+  if (typeof document !== 'undefined') {
+    onDocumentVisibilityChange()
+    document.addEventListener('visibilitychange', onDocumentVisibilityChange)
   }
   await reload()
   // 部门管理员/员工没有全公司分区数据，直接落在本部门 L2。
@@ -1081,6 +1231,9 @@ onBeforeUnmount(() => {
   if (mobileQuery) {
     mobileQuery.removeEventListener('change', onMobileViewportChange)
     mobileQuery = null
+  }
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', onDocumentVisibilityChange)
   }
   store.stopStream()
   unmountScene()

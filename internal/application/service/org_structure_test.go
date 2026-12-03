@@ -153,6 +153,33 @@ func TestOrgStructureDisabledGatesEverything(t *testing.T) {
 	requireForbidden(t, err)
 	_, err = svc.SetDepartmentManager(ctx, orgAdminCaller(), 2, "newbie")
 	requireForbidden(t, err)
+	// 任务192/A103 返工 P1-1：单条读端点不得绕过开关。
+	_, err = svc.GetDepartmentByID(ctx, 2)
+	requireForbidden(t, err)
+}
+
+// TestGetDepartmentByIDRequiresOrgSwitch 是 P1-1 的正反对照：
+// 开关关闭 403，开启后按 id 读到部门；根租户/不存在仍按原语义报错。
+func TestGetDepartmentByIDRequiresOrgSwitch(t *testing.T) {
+	offSvc, _, _ := newOrgHarness(t, false)
+	_, err := offSvc.GetDepartmentByID(context.Background(), 2)
+	requireForbidden(t, err)
+
+	onSvc, _, db := newOrgHarness(t, true)
+	dept, err := onSvc.CreateDepartment(context.Background(), orgAdminCaller(), "数据部")
+	require.NoError(t, err)
+	got, err := onSvc.GetDepartmentByID(context.Background(), dept.ID)
+	require.NoError(t, err)
+	require.Equal(t, dept.ID, got.ID)
+
+	// 根租户不是部门 → 校验错误（与原语义一致，不因加门而改变）。
+	_, err = onSvc.GetDepartmentByID(context.Background(), 1)
+	require.Error(t, err)
+
+	// 不存在 → 404 语义。
+	require.NoError(t, db.Where("id = ?", 9999).Delete(&types.Tenant{}).Error)
+	_, err = onSvc.GetDepartmentByID(context.Background(), 9999)
+	require.Error(t, err)
 }
 
 func TestCreateDepartmentPermissionAndParenting(t *testing.T) {

@@ -47,6 +47,7 @@ type RewindSessionRequest struct {
 // @Failure      500         {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "工作区回滚失败"
 // @Security     ApiKeyAuth
 // @Router       /sessions/{session_id}/rewind [post]
+// @Security     Bearer
 func (h *Handler) RewindSession(c *gin.Context) {
 	ctx := c.Request.Context()
 

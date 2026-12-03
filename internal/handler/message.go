@@ -178,6 +178,7 @@ func (h *MessageHandler) resolveResourceRewriter(c *gin.Context) (*storageurl.Re
 // @x-agent      {"id":"message.list","risk":"read"}
 // @x-agent-hint "The latest messages of one of the user's conversations, oldest first. For earlier ones, pass the created_at of the first message as before_time."
 // @Router       /messages/{session_id}/load [get]
+// @Security     Bearer
 func (h *MessageHandler) LoadMessages(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -295,6 +296,7 @@ func (h *MessageHandler) LoadMessages(c *gin.Context) {
 // @Failure      500         {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "服务器错误"
 // @Security     ApiKeyAuth
 // @Router       /messages/{session_id}/{id} [delete]
+// @Security     Bearer
 func (h *MessageHandler) DeleteMessage(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -350,6 +352,7 @@ func (h *MessageHandler) DeleteMessage(c *gin.Context) {
 // @x-agent      {"id":"message.search","risk":"probe","root":"data.items","max_items":20}
 // @x-agent-hint "Finds exchanges in the user's own past conversations by what was said, each with its session_id. Matching is by meaning only when message indexing is on (see message.chat_history_stats); otherwise words must appear verbatim, so retry with the user's exact wording before concluding nothing matches."
 // @Router       /messages/search [post]
+// @Security     Bearer
 func (h *MessageHandler) SearchMessages(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -423,6 +426,7 @@ type SearchMessagesRequest struct {
 // @Failure      500  {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "清理未完成，查看当前状态后可重试"
 // @Security     ApiKeyAuth
 // @Router       /messages/chat-history-index/clear [post]
+// @Security     Bearer
 func (h *MessageHandler) ClearChatHistoryIndex(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Minute)
 	defer cancel()
@@ -451,6 +455,7 @@ func (h *MessageHandler) ClearChatHistoryIndex(c *gin.Context) {
 // @x-agent      {"id":"message.chat_history_stats","risk":"read"}
 // @x-agent-hint "Whether the workspace indexes conversations for search by meaning, and how many messages are indexed. When it is off, message.search only matches exact words; the setting is under settings section chathistory."
 // @Router       /messages/chat-history-stats [get]
+// @Security     Bearer
 func (h *MessageHandler) GetChatHistoryKBStats(c *gin.Context) {
 	ctx := c.Request.Context()
 

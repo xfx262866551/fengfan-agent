@@ -59,13 +59,16 @@ func NewTenantMemberHandler(
 // must already have an account. Sending an email invite is tracked as a
 // PR 4 candidate.
 type addMemberRequest struct {
-	Email string           `json:"email" binding:"required,email"`
-	Role  types.TenantRole `json:"role" binding:"required"`
+	// Email 被加入成员的邮箱。
+	Email string `json:"email" binding:"required,email" extensions:"x-agent,x-agent-required"`
+	// Role 初始角色（viewer/contributor/admin/owner）。
+	Role types.TenantRole `json:"role" binding:"required" extensions:"x-agent,x-agent-required"`
 }
 
 // updateMemberRoleRequest is the JSON body for PUT /tenants/:id/members/:user_id.
 type updateMemberRoleRequest struct {
-	Role types.TenantRole `json:"role" binding:"required"`
+	// Role 新角色。
+	Role types.TenantRole `json:"role" binding:"required" extensions:"x-agent,x-agent-required"`
 }
 
 // parseTenantIDFromPath reads :id from the gin route and validates it as
@@ -90,12 +93,14 @@ func parseTenantIDFromPath(c *gin.Context) (uint64, bool) {
 // @Description  分页返回当前空间内 active 成员（含每位成员的角色、邮箱、头像）；支持 q 按邮箱/用户名筛选
 // @Tags         空间成员
 // @Produce      json
-// @Param        id         path   string  true   "空间 ID"
-// @Param        q          query  string  false  "按邮箱/用户名模糊筛选"
-// @Param        page       query  int     false  "页码（从 1 起）"  default(1)
-// @Param        page_size  query  int     false  "每页数量（最大 100）"  default(20)
-// @Success      200  {object}  map[string]interface{}
+// @Param        id         path   string  true   "空间 ID" extensions(x-agent=workspace_id)
+// @Param        q          query  string  false  "按邮箱/用户名模糊筛选" extensions(x-agent)
+// @Param        page       query  int     false  "页码（从 1 起）"  default(1) extensions(x-agent,x-agent-maximum=10000)
+// @Param        page_size  query  int     false  "每页数量（最大 100）"  default(20) extensions(x-agent,x-agent-maximum=100)
+// @Success      200  {object}  handler.MemberListResponse
 // @Security     Bearer
+// @x-agent      {"id":"member.list","risk":"read","max_items":100}
+// @x-agent-hint "Active members of the workspace with role, email and avatar. Any member may read the roster."
 // @Router       /tenants/{id}/members [get]
 func (h *TenantMemberHandler) ListMembers(c *gin.Context) {
 	ctx := c.Request.Context()
@@ -185,10 +190,12 @@ func (h *TenantMemberHandler) ListMembers(c *gin.Context) {
 // @Tags         空间成员
 // @Accept       json
 // @Produce      json
-// @Param        id        path  string                 true  "空间 ID"
+// @Param        id        path  string                 true  "空间 ID" extensions(x-agent=workspace_id)
 // @Param        request   body  addMemberRequest       true  "邀请请求"
-// @Success      201  {object}  map[string]interface{}
+// @Success      201  {object}  handler.SuccessResponse
 // @Security     Bearer
+// @x-agent      {"id":"member.add","role":"owner","risk":"destructive","label_param":"email"}
+// @x-agent-hint "Adds a member by email. Owner only; moving a person into a workspace always asks first."
 // @Router       /tenants/{id}/members [post]
 func (h *TenantMemberHandler) AddMember(c *gin.Context) {
 	ctx := c.Request.Context()
@@ -317,11 +324,15 @@ func addMemberAndRespond(
 // @Tags         空间成员
 // @Accept       json
 // @Produce      json
-// @Param        id       path  string                  true  "空间 ID"
-// @Param        user_id  path  string                  true  "用户 ID"
-// @Param        request  body  updateMemberRoleRequest true  "目标角色"
 // @Success      200  {object}  handler.SuccessResponse
 // @Security     Bearer
+// @Param        id       path  string  true  "空间 ID" extensions(x-agent=workspace_id)
+// @Param        user_id  path  string  true  "用户 ID" extensions(x-agent=user_id)
+// @Param        request  body  updateMemberRoleRequest  true  "新角色"
+// @Success      200  {object}  handler.SuccessResponse
+// @Security     Bearer
+// @x-agent      {"id":"member.set_role","role":"owner","risk":"destructive","label_param":"user_id"}
+// @x-agent-hint "Changes a member\u2019s workspace role. Owner only and always asks first."
 // @Router       /tenants/{id}/members/{user_id} [put]
 func (h *TenantMemberHandler) UpdateMemberRole(c *gin.Context) {
 	ctx := c.Request.Context()
@@ -372,11 +383,15 @@ func (h *TenantMemberHandler) UpdateMemberRole(c *gin.Context) {
 // @Tags         空间成员
 // @Accept       json
 // @Produce      json
-// @Param        id       path  string                       true  "空间 ID"
-// @Param        user_id  path  string                       true  "用户 ID"
 // @Param        request  body  types.MemberProfileUpdate    true  "岗位与工位配置"
 // @Success      200  {object}  map[string]interface{}
 // @Security     Bearer
+// @Param        id       path  string  true  "空间 ID" extensions(x-agent=workspace_id)
+// @Param        user_id  path  string  true  "用户 ID" extensions(x-agent=user_id)
+// @Success      200  {object}  handler.MemberListResponse
+// @Security     Bearer
+// @x-agent      {"id":"member.update_profile","role":"viewer","risk":"destructive","label_param":"user_id"}
+// @x-agent-hint "Updates a member\u2019s job title/category and seat. Members may edit their own profile; anything else needs an admin."
 // @Router       /tenants/{id}/members/{user_id}/profile [patch]
 func (h *TenantMemberHandler) UpdateMemberProfile(c *gin.Context) {
 	ctx := c.Request.Context()
@@ -432,10 +447,14 @@ func (h *TenantMemberHandler) UpdateMemberProfile(c *gin.Context) {
 // @Description  Owner 将某位成员从当前空间中移除（软删除 tenant_members 行）；不能移除最后一位 Owner
 // @Tags         空间成员
 // @Produce      json
-// @Param        id       path  string  true  "空间 ID"
-// @Param        user_id  path  string  true  "用户 ID"
 // @Success      200  {object}  handler.SuccessResponse
 // @Security     Bearer
+// @Param        id       path  string  true  "空间 ID" extensions(x-agent=workspace_id)
+// @Param        user_id  path  string  true  "用户 ID" extensions(x-agent=user_id)
+// @Success      200  {object}  handler.SuccessResponse
+// @Security     Bearer
+// @x-agent      {"id":"member.remove","role":"owner","risk":"destructive","label_param":"user_id"}
+// @x-agent-hint "Removes a member from the workspace. Owner only and always asks first."
 // @Router       /tenants/{id}/members/{user_id} [delete]
 func (h *TenantMemberHandler) RemoveMember(c *gin.Context) {
 	ctx := c.Request.Context()
@@ -475,9 +494,13 @@ func (h *TenantMemberHandler) RemoveMember(c *gin.Context) {
 //
 // @Tags         空间成员
 // @Produce      json
-// @Param        id  path  string  true  "空间 ID"
 // @Success      200  {object}  handler.SuccessResponse
 // @Security     Bearer
+// @Param        id  path  string  true  "空间 ID" extensions(x-agent=workspace_id)
+// @Success      200  {object}  handler.SuccessResponse
+// @Security     Bearer
+// @x-agent      {"id":"member.leave","role":"viewer","risk":"destructive","label_param":"workspace_id"}
+// @x-agent-hint "Leaves the workspace as the caller themselves. Refused when it would leave the workspace without an owner. Always asks first."
 // @Router       /tenants/{id}/leave [post]
 func (h *TenantMemberHandler) LeaveTenant(c *gin.Context) {
 	ctx := c.Request.Context()

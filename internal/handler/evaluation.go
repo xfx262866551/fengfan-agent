@@ -40,6 +40,7 @@ type EvaluationRequest struct {
 // @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /evaluation/ [post]
+// @Security     Bearer
 func (e *EvaluationHandler) Evaluation(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -102,6 +103,7 @@ type GetEvaluationRequest struct {
 // @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /evaluation/ [get]
+// @Security     Bearer
 func (e *EvaluationHandler) GetEvaluationResult(c *gin.Context) {
 	ctx := c.Request.Context()
 

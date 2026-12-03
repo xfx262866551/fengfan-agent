@@ -5,10 +5,12 @@
     四类高频业务（知识库、自动化、文档工作流、我的协同）在办公室里**就地打开**，
     办公室留在后面。**功能骨架版**——精细视觉留任务 195。
 
-    为什么不直接复用整页：那四页都带自己的侧栏与面包屑，塞进浮层会双重导航。
-    这里只暴露「这类业务当前要处理什么」与两个出口：
-      - 「打开完整页」→ 旧深链 100% 可达（全屏也不会丢）；
-      - 「让助手做」→ 开新会话，把引导词交给统一助手。
+    为什么不自建列表数据：面板必须显示**这类业务当前有什么**，所以它按需
+    拉真实白名单接口（知识库列表 / 自动化列表 / 文档工作流列表 / 我的待回复
+    批示），而不是复用办公室同事列表冒充业务数据。空态只在真的没有数据时出现。
+
+    为什么每类都只取白名单字段：面板是「扫一眼」的入口，不放正文、文件名、
+    路径或提问原文，完整检索与分页留在完整页。
   -->
   <div v-if="visible" class="office-business-panel" role="dialog" :aria-label="title">
     <header class="office-business-panel__head">
@@ -20,7 +22,11 @@
 
     <div class="office-business-panel__body">
       <p v-if="description" class="office-business-panel__desc">{{ description }}</p>
-      <ul v-if="items.length" class="office-business-panel__list">
+      <div v-if="loading" class="office-business-panel__loading">
+        <t-icon name="loading" />
+        <span>{{ loadingLabel }}</span>
+      </div>
+      <ul v-else-if="items.length" class="office-business-panel__list">
         <li v-for="item in items" :key="item.id" class="office-business-panel__item">
           <button type="button" class="office-business-panel__item-main" @click="$emit('openItem', item)">
             <span class="office-business-panel__item-title">{{ item.title }}</span>
@@ -55,8 +61,10 @@ const props = defineProps<{
   title: string
   /** 一句话说明这类业务当前关注什么。 */
   description?: string
-  /** 列表行（可为空，走空态）。 */
+  /** 列表行（由宿主按需加载真实业务列表后传入；空数组才走空态）。 */
   items: BusinessPanelItem[]
+  /** 正在加载真实列表。 */
+  loading?: boolean
 }>()
 
 defineEmits<{
@@ -68,7 +76,10 @@ defineEmits<{
 
 const { t, te } = useI18n()
 
-const closeLabel = computed(() => (te('common.close') ? t('common.close') : '关闭'))
+const closeLabel = computed(() => (te('officeShell.panel.close') ? t('officeShell.panel.close') : '关闭'))
+const loadingLabel = computed(() =>
+  te('officeShell.panel.loading') ? t('officeShell.panel.loading') : '加载中…',
+)
 const emptyLabel = computed(() =>
   te('officeShell.panel.empty') ? t('officeShell.panel.empty') : '暂时没有需要处理的事项',
 )
@@ -129,6 +140,14 @@ void props
 
 .office-business-panel__desc {
   margin: 0 0 8px;
+  color: var(--td-text-color-secondary);
+  font-size: var(--app-text-sm);
+}
+
+.office-business-panel__loading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   color: var(--td-text-color-secondary);
   font-size: var(--app-text-sm);
 }

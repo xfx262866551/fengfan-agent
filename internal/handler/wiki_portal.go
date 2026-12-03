@@ -54,18 +54,18 @@ func NewWikiPortalHandler(svc WikiPortalServicePort) *WikiPortalHandler {
 // ⚠️ 刻意不含 token_hash：序列化出去等于把可离线爆破的素材送到前端。
 // 只暴露 has_token 这个布尔，够前端显示「已签发」状态。
 type portalResponse struct {
-	ID          string `json:"id"`
-	KBID        string `json:"kb_id"`
-	Slug        string `json:"slug"`
-	Title       string `json:"title"`
-	Description string `json:"description"`
-	AccessMode  string `json:"access_mode"`
-	HasToken    bool   `json:"has_token"`
-	ExpiresAt   string `json:"expires_at,omitempty"`
-	Status      string `json:"status"`
-	PublishedBy string `json:"published_by"`
-	CreatedAt   string `json:"created_at"`
-	UpdatedAt   string `json:"updated_at"`
+	ID          string `json:"id" extensions:"x-agent"`
+	KBID        string `json:"kb_id" extensions:"x-agent"`
+	Slug        string `json:"slug" extensions:"x-agent"`
+	Title       string `json:"title" extensions:"x-agent"`
+	Description string `json:"description" extensions:"x-agent"`
+	AccessMode  string `json:"access_mode" extensions:"x-agent"`
+	HasToken    bool   `json:"has_token" extensions:"x-agent"`
+	ExpiresAt   string `json:"expires_at,omitempty" extensions:"x-agent"`
+	Status      string `json:"status" extensions:"x-agent"`
+	PublishedBy string `json:"published_by" extensions:"x-agent"`
+	CreatedAt   string `json:"created_at" extensions:"x-agent"`
+	UpdatedAt   string `json:"updated_at" extensions:"x-agent"`
 }
 
 func toPortalResponse(p *types.WikiPortal) portalResponse {
@@ -132,6 +132,11 @@ type portalPublishRequest struct {
 // @Tags         WikiPortals
 // @Accept       json
 // @Produce      json
+// @Param        id  path  string  true  "知识库 ID" extensions(x-agent=knowledge_base_id)
+// @Success      200  {object}  handler.PortalDetailResponse
+// @Security     Bearer
+// @x-agent      {"id":"portal.publish","risk":"write","target":"portal.get","label":"title"}
+// @x-agent-hint "Publishes or updates the base\u2019s read-only portal. Personal bases cannot be published (product red line); failures explain why."
 // @Router       /knowledge-bases/{id}/portal [put]
 func (h *WikiPortalHandler) PublishPortal(c *gin.Context) {
 	var req portalPublishRequest
@@ -167,6 +172,11 @@ func (h *WikiPortalHandler) PublishPortal(c *gin.Context) {
 // @Summary      查看某个知识库的门户配置（管理面）
 // @Tags         WikiPortals
 // @Produce      json
+// @Param        id  path  string  true  "知识库 ID" extensions(x-agent=knowledge_base_id)
+// @Success      200  {object}  handler.PortalDetailResponse
+// @Security     Bearer
+// @x-agent      {"id":"portal.get","role":"contributor","risk":"read"}
+// @x-agent-hint "The read-only knowledge portal configuration of a base: slug, access mode, status. Never returns the access token itself."
 // @Router       /knowledge-bases/{id}/portal [get]
 func (h *WikiPortalHandler) GetPortal(c *gin.Context) {
 	portal, err := h.service.GetPortalForManagement(c.Request.Context(), c.Param("id"))
@@ -189,6 +199,11 @@ func (h *WikiPortalHandler) GetPortal(c *gin.Context) {
 // @Summary      下线并删除门户
 // @Tags         WikiPortals
 // @Produce      json
+// @Param        id  path  string  true  "知识库 ID" extensions(x-agent=knowledge_base_id)
+// @Success      200  {object}  handler.SuccessResponse
+// @Security     Bearer
+// @x-agent      {"id":"portal.unpublish","risk":"destructive","label_param":"knowledge_base_id"}
+// @x-agent-hint "Takes the portal offline. Visitors lose access immediately; always asks first."
 // @Router       /knowledge-bases/{id}/portal [delete]
 func (h *WikiPortalHandler) DeletePortal(c *gin.Context) {
 	if err := h.service.UnpublishPortal(c.Request.Context(), c.Param("id")); err != nil {
@@ -202,6 +217,11 @@ func (h *WikiPortalHandler) DeletePortal(c *gin.Context) {
 // @Summary      冻结门户（保留配置与令牌，仅停止对外访问）
 // @Tags         WikiPortals
 // @Produce      json
+// @Param        id  path  string  true  "知识库 ID" extensions(x-agent=knowledge_base_id)
+// @Success      200  {object}  handler.SuccessResponse
+// @Security     Bearer
+// @x-agent      {"id":"portal.revoke_token","risk":"destructive","label_param":"knowledge_base_id"}
+// @x-agent-hint "Revokes the portal access token, invalidating every shared link. Always asks first."
 // @Router       /knowledge-bases/{id}/portal/revoke [post]
 func (h *WikiPortalHandler) RevokePortal(c *gin.Context) {
 	portal, err := h.service.RevokePortal(c.Request.Context(), c.Param("id"))
@@ -217,6 +237,11 @@ func (h *WikiPortalHandler) RevokePortal(c *gin.Context) {
 // @Tags         WikiPortals
 // @Accept       json
 // @Produce      json
+// @Param        id  path  string  true  "知识库 ID" extensions(x-agent=knowledge_base_id)
+// @Success      200  {object}  handler.SuccessResponse
+// @Security     Bearer
+// @x-agent      {"id":"portal.issue_token","risk":"write","label_param":"knowledge_base_id","always_confirm":true}
+// @x-agent-hint "Issues (or rotates) the portal access token. A token is an access credential for the portal, so this always asks first."
 // @Router       /knowledge-bases/{id}/portal/token [post]
 func (h *WikiPortalHandler) RotatePortalToken(c *gin.Context) {
 	var req struct {

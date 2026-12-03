@@ -43,4 +43,10 @@ func registerEnterpriseOperationAreas(v1 *gin.RouterGroup, g *rbacGuards) {
 	// 办公室配置（brand / ai-seats）与实体别名不在 RegisterEnterpriseRoutes
 	// 的显式清单里时由各自注册函数挂载；别名归一词表单独一个路由组。
 	RegisterEntityAliasRoutes(v1, &handler.EntityAliasHandler{}, g)
+
+	// 任务192/A103 返工：健康概览/探活直接在 v1 上注册（见 router.go），
+	// 不在 RegisterEnterpriseRoutes 里，这里补挂以便目录路由存在性校验。
+	health := &handler.HealthOverviewHandler{}
+	v1.GET("/system/health-overview", g.Viewer(), health.GetHealthOverview)
+	v1.POST("/system/health-overview/probe", g.Viewer(), health.ProbeHealthOverview)
 }

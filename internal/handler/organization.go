@@ -1388,7 +1388,19 @@ func (h *OrganizationHandler) ListSharedKnowledgeBases(c *gin.Context) {
 	})
 }
 
-// ShareAgent shares an agent to an organization
+// ShareAgent godoc
+// @Summary      分享智能体到部门
+// @Description  把智能体共享给一个组织/部门，使其成员可用。
+// @Tags         组织架构
+// @Accept       json
+// @Produce      json
+// @Param        id      path  string  true  "智能体 ID" extensions(x-agent=agent_id)
+// @Param        request body  object  true  "目标组织"
+// @Success      200  {object}  handler.SuccessResponse
+// @Security     Bearer
+// @x-agent      {"id":"agent.share","risk":"write","label_param":"agent_id","always_confirm":true}
+// @x-agent-hint "Shares the agent with a department. Changes who can use it, so it always asks first."
+// @Router       /agents/{id}/shares [post]
 func (h *OrganizationHandler) ShareAgent(c *gin.Context) {
 	ctx := c.Request.Context()
 	agentID := c.Param("id")
@@ -1426,7 +1438,16 @@ func (h *OrganizationHandler) ShareAgent(c *gin.Context) {
 	c.JSON(http.StatusCreated, gin.H{"success": true, "data": share})
 }
 
-// ListAgentShares lists all shares for an agent
+// ListAgentShares godoc
+// @Summary      列出智能体的部门分享
+// @Tags         组织架构
+// @Produce      json
+// @Param        id  path  string  true  "智能体 ID" extensions(x-agent=agent_id)
+// @Success      200  {object}  handler.SuccessResponse
+// @Security     Bearer
+// @x-agent      {"id":"agent.list_shares","role":"contributor","risk":"read","max_items":100}
+// @x-agent-hint "Departments the agent is shared with."
+// @Router       /agents/{id}/shares [get]
 func (h *OrganizationHandler) ListAgentShares(c *gin.Context) {
 	ctx := c.Request.Context()
 	agentID := c.Param("id")
@@ -1471,11 +1492,13 @@ func (h *OrganizationHandler) ListAgentShares(c *gin.Context) {
 // @Description  从智能体的共享列表中移除指定共享关系
 // @Tags         组织
 // @Produce      json
-// @Param        id        path      string                  true  "智能体 ID"
-// @Param        share_id  path      string                  true  "共享记录 ID"
-// @Success      200       {object}  handler.MessageResponse  "success: true"
-// @Failure      403       {object}  apperrors.AppError         "无权限"
-// @Security     ApiKeyAuth
+// @Param        id        path  string  true  "智能体 ID" extensions(x-agent=agent_id)
+// @Param        share_id  path  string  true  "分享 ID" extensions(x-agent=share_id)
+// @Success      200  {object}  handler.SuccessResponse
+// @Failure      403  {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "无权限"
+// @Security     Bearer
+// @x-agent      {"id":"agent.unshare","risk":"destructive","label_param":"share_id"}
+// @x-agent-hint "Removes one department share. That department loses the agent immediately; always asks first."
 // @Router       /agents/{id}/shares/{share_id} [delete]
 func (h *OrganizationHandler) RemoveAgentShare(c *gin.Context) {
 	ctx := c.Request.Context()
@@ -1505,6 +1528,7 @@ func (h *OrganizationHandler) RemoveAgentShare(c *gin.Context) {
 // @Failure      403  {object}  apperrors.AppError         "非组织成员"
 // @Security     ApiKeyAuth
 // @Router       /organizations/{id}/agent-shares [get]
+// @Security     Bearer
 func (h *OrganizationHandler) ListOrgAgentShares(c *gin.Context) {
 	ctx := c.Request.Context()
 	orgID := c.Param("id")
@@ -1579,6 +1603,7 @@ func (h *OrganizationHandler) ListOrgAgentShares(c *gin.Context) {
 // @Failure      500  {object}  apperrors.AppError         "服务器错误"
 // @Security     ApiKeyAuth
 // @Router       /shared-agents [get]
+// @Security     Bearer
 func (h *OrganizationHandler) ListSharedAgents(c *gin.Context) {
 	ctx := c.Request.Context()
 	tenantID := c.GetUint64(types.TenantIDContextKey.String())

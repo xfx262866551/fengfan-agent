@@ -90,6 +90,7 @@ func envStoreReadonlyError() gin.H {
 // @Failure      409      {object}  github_com_Tencent_WeKnora_internal_errors.AppError          "Duplicate endpoint and index"
 // @Security     ApiKeyAuth
 // @Router       /vector-stores [post]
+// @Security     Bearer
 func (h *VectorStoreHandler) CreateStore(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -135,6 +136,7 @@ func (h *VectorStoreHandler) CreateStore(c *gin.Context) {
 // @Failure      401  {object}  map[string]interface{}   "Unauthorized"
 // @Security     ApiKeyAuth
 // @Router       /vector-stores [get]
+// @Security     Bearer
 func (h *VectorStoreHandler) ListStores(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -181,6 +183,7 @@ func (h *VectorStoreHandler) ListStores(c *gin.Context) {
 // @Failure      404  {object}  map[string]interface{}   "Vector store not found"
 // @Security     ApiKeyAuth
 // @Router       /vector-stores/{id} [get]
+// @Security     Bearer
 func (h *VectorStoreHandler) GetStore(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -233,6 +236,7 @@ func (h *VectorStoreHandler) GetStore(c *gin.Context) {
 // @Failure      404      {object}  map[string]interface{}   "Vector store not found"
 // @Security     ApiKeyAuth
 // @Router       /vector-stores/{id} [put]
+// @Security     Bearer
 func (h *VectorStoreHandler) UpdateStore(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -301,6 +305,7 @@ func (h *VectorStoreHandler) UpdateStore(c *gin.Context) {
 // @Failure      404  {object}  map[string]interface{}   "Vector store not found"
 // @Security     ApiKeyAuth
 // @Router       /vector-stores/{id} [delete]
+// @Security     Bearer
 func (h *VectorStoreHandler) DeleteStore(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -358,6 +363,7 @@ func (h *VectorStoreHandler) ListStoreTypes(c *gin.Context) {
 // @Failure      404  {object}  map[string]interface{}   "Vector store not found"
 // @Security     ApiKeyAuth
 // @Router       /vector-stores/{id}/test [post]
+// @Security     Bearer
 func (h *VectorStoreHandler) TestStoreByID(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -422,6 +428,7 @@ func (h *VectorStoreHandler) TestStoreByID(c *gin.Context) {
 // @Failure      401      {object}  map[string]interface{}   "Unauthorized"
 // @Security     ApiKeyAuth
 // @Router       /vector-stores/test [post]
+// @Security     Bearer
 func (h *VectorStoreHandler) TestStoreRaw(c *gin.Context) {
 	ctx := c.Request.Context()
 

@@ -381,6 +381,7 @@ type ImageAttrSchemaData struct {
 // @x-agent-hint "Runs the raw vector and keyword recall of one knowledge base, without rerank, and returns the chunks it finds in rank order, so you can see why something is or is not found. match_type 0 is a vector hit, 1 a keyword hit; score ranks the merged results and is not a similarity. Each threshold filters its own retriever before merging: leave them out to see every candidate, or set them to an agent's vector_threshold and keyword_threshold to see what passes. For answering a question, use search_knowledge instead."
 // @Router       /knowledge-bases/{id}/hybrid-search [post]
 // @Router       /knowledge-bases/{id}/hybrid-search [get]
+// @Security     Bearer
 func (h *KnowledgeBaseHandler) HybridSearch(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -483,6 +484,7 @@ func (h *KnowledgeBaseHandler) HybridSearch(c *gin.Context) {
 // @x-agent      {"id":"knowledge_base.create","risk":"write","label_param":"name"}
 // @x-agent-hint "Creates a knowledge base owned by the user. Omit type for document. Omit indexing flags for vector and keyword search. Set embedding_model_id and summary_model_id from model.list. vector_store_id can be chosen only now. A field you leave out keeps its default."
 // @Router       /knowledge-bases [post]
+// @Security     Bearer
 func (h *KnowledgeBaseHandler) CreateKnowledgeBase(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -592,6 +594,7 @@ func (h *KnowledgeBaseHandler) validateAndGetKnowledgeBase(
 // @x-agent      {"id":"knowledge_base.get","risk":"read"}
 // @x-agent-hint "Check which indexes are enabled (vector, keyword, Wiki, graph) and whether documents are processing."
 // @Router       /knowledge-bases/{id} [get]
+// @Security     Bearer
 func (h *KnowledgeBaseHandler) GetKnowledgeBase(c *gin.Context) {
 	// Validate and get the knowledge base
 	kb, _, _, permission, err := h.validateAndGetKnowledgeBase(c)
@@ -642,6 +645,7 @@ func (h *KnowledgeBaseHandler) GetKnowledgeBase(c *gin.Context) {
 // @x-agent      {"id":"knowledge_base.list","risk":"read","max_items":200}
 // @x-agent-hint "The workspace's own knowledge bases, up to 200. Ones shared from other workspaces are in knowledge_base.list_shared."
 // @Router       /knowledge-bases [get]
+// @Security     Bearer
 func (h *KnowledgeBaseHandler) ListKnowledgeBases(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -817,6 +821,7 @@ func pickUserDisplayName(u *types.User) string {
 // @Failure      500  {object}  github_com_Tencent_WeKnora_internal_errors.AppError                                      "服务器错误"
 // @Security     ApiKeyAuth
 // @Router       /knowledge-bases/{id}/pin [put]
+// @Security     Bearer
 func (h *KnowledgeBaseHandler) TogglePinKnowledgeBase(c *gin.Context) {
 	ctx := c.Request.Context()
 	id := c.Param("id")
@@ -887,6 +892,7 @@ func (r *UpdateKnowledgeBaseRequest) UnmarshalJSON(data []byte) error {
 // @Failure      404      {object}  github_com_Tencent_WeKnora_internal_errors.AppError                                      "知识库不存在"
 // @Security     ApiKeyAuth
 // @Router       /knowledge-bases/{id} [put]
+// @Security     Bearer
 func (h *KnowledgeBaseHandler) UpdateKnowledgeBase(c *gin.Context) {
 	ctx := c.Request.Context()
 	logger.Info(ctx, "Start updating knowledge base")
@@ -1286,6 +1292,7 @@ func fillOmittedIndexingFlags(raw []byte, kb *types.KnowledgeBase) {
 // @x-agent      {"id":"knowledge_base.update","risk":"write","target":"knowledge_base.get","label":"name"}
 // @x-agent-hint "Changes the settings you send; a field left out is kept, including one indexing flag or one chunking field. Model ids come from model.list. embedding_model_id cannot change after documents exist. vector_store_id cannot be changed. Parsing settings (strategy, enable_parent_child, parent_chunk_size, child_chunk_size, VLM/ASR and question_generation_enabled/question_count) affect future parses; existing documents need an explicit knowledge.reparse or knowledge.batch_reparse. Read current settings first. For parser routing send parser_file_types and parser_engine from knowledge_base.list_parser_engines; empty parser_engine restores defaults. Use image_pipeline=smartocr for adaptive OCR, or default plus image_caption_enabled/image_ocr_enabled for manual image processing. Graph node types stay in the knowledge base editor."
 // @Router       /knowledge-bases/{id} [patch]
+// @Security     Bearer
 func (h *KnowledgeBaseHandler) PatchKnowledgeBase(c *gin.Context) {
 	ctx := c.Request.Context()
 	currentKB, id, _, permission, err := h.validateAndGetKnowledgeBase(c)
@@ -1386,6 +1393,7 @@ func (h *KnowledgeBaseHandler) PatchKnowledgeBase(c *gin.Context) {
 // @x-agent      {"id":"knowledge_base.generate_profile","risk":"write","target":"knowledge_base.get","label":"name"}
 // @x-agent-hint "Regenerates the AI summary of what the knowledge base covers, with one model call. A description the user wrote is kept."
 // @Router       /knowledge-bases/{id}/profile/generate [post]
+// @Security     Bearer
 func (h *KnowledgeBaseHandler) GenerateKnowledgeBaseProfile(c *gin.Context) {
 	ctx := c.Request.Context()
 	kb, id, _, permission, err := h.validateAndGetKnowledgeBase(c)
@@ -1438,6 +1446,7 @@ const knowledgeBaseProfileRequestTimeout = 2 * time.Minute
 // @x-agent      {"id":"knowledge_base.delete","risk":"destructive","target":"knowledge_base.get","label":"name"}
 // @x-agent-hint "Deletes the knowledge base and every document in it. Cannot be undone. Only the owner can delete it."
 // @Router       /knowledge-bases/{id} [delete]
+// @Security     Bearer
 func (h *KnowledgeBaseHandler) DeleteKnowledgeBase(c *gin.Context) {
 	ctx := c.Request.Context()
 	logger.Info(ctx, "Start deleting knowledge base")
@@ -1511,6 +1520,7 @@ type DuplicateKnowledgeBaseResponse struct {
 // @x-agent {"id":"knowledge_base.copy","risk":"write","target":"knowledge_base.get","label":"name"}
 // @x-agent-hint "Copy content into a NEW knowledge base in the same workspace. Starts a background job; follow knowledge_base.get_copy_progress until completed before claiming success. Existing destination replacement is not supported."
 // @Router       /knowledge-bases/copy [post]
+// @Security     Bearer
 func (h *KnowledgeBaseHandler) CopyKnowledgeBase(c *gin.Context) {
 	ctx := c.Request.Context()
 	var req CopyKnowledgeBaseRequest
@@ -1735,6 +1745,7 @@ func (h *KnowledgeBaseHandler) DuplicateKnowledgeBase(c *gin.Context) {
 // @x-agent {"id":"knowledge_base.get_copy_progress","risk":"read"}
 // @x-agent-hint "Read a task_id from knowledge_base.copy; distinguish queued/running work from a completed or failed copy."
 // @Router       /knowledge-bases/copy/progress/{task_id} [get]
+// @Security     Bearer
 func (h *KnowledgeBaseHandler) GetKBCloneProgress(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -1853,6 +1864,7 @@ func validateKnowledgeBasePromptInstructions(kb *types.KnowledgeBase) error {
 // @x-agent      {"id":"knowledge_base.list_move_targets","risk":"read"}
 // @x-agent-hint "Knowledge bases the documents of this one can be moved to: same type and embedding model."
 // @Router       /knowledge-bases/{id}/move-targets [get]
+// @Security     Bearer
 func (h *KnowledgeBaseHandler) ListMoveTargets(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -1922,6 +1934,7 @@ func (h *KnowledgeBaseHandler) ListMoveTargets(c *gin.Context) {
 // @Success      200  {object}  handler.DataResponse{data=handler.ImageAttrSchemaData}
 // @Security     ApiKeyAuth
 // @Router       /image-attrs/schema [get]
+// @Security     Bearer
 func (h *KnowledgeBaseHandler) GetImageAttrsSchema(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,

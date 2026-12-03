@@ -937,6 +937,7 @@ func (h *Handler) setupSSEStream(reqCtx *qaRequestContext, generateTitle bool, m
 // @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /knowledge-search [post]
+// @Security     Bearer
 func (h *Handler) SearchKnowledge(c *gin.Context) {
 	ctx := logger.CloneContext(c.Request.Context())
 	logger.Info(ctx, "Start processing knowledge search request")
@@ -1137,6 +1138,7 @@ func knowledgeSearchOptions(request *SearchKnowledgeRequest) (*types.KnowledgeSe
 // @Failure      400         {object}  github_com_Tencent_WeKnora_internal_errors.AppError          "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /knowledge-chat/{session_id} [post]
+// @Security     Bearer
 func (h *Handler) KnowledgeQA(c *gin.Context) {
 	// Parse and validate request
 	reqCtx, request, err := h.parseQARequest(c, "KnowledgeQA")
@@ -1166,6 +1168,7 @@ func (h *Handler) KnowledgeQA(c *gin.Context) {
 // @Failure      400         {object}  github_com_Tencent_WeKnora_internal_errors.AppError          "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /agent-chat/{session_id} [post]
+// @Security     Bearer
 func (h *Handler) AgentQA(c *gin.Context) {
 	// Parse and validate request
 	reqCtx, request, err := h.parseQARequest(c, "AgentQA")

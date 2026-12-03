@@ -63,21 +63,21 @@ func (s *ExternalDataSource) HasPassword() bool {
 // ExternalDataSourceView 是对外可见的投影：显式不含密码字段。
 // 与其在 handler 里逐字段挑选，不如让"该看到什么"由类型决定。
 type ExternalDataSourceView struct {
-	ID              string           `json:"id"`
-	Name            string           `json:"name"`
-	Driver          ExternalDBDriver `json:"driver"`
+	ID              string           `json:"id" extensions:"x-agent"`
+	Name            string           `json:"name" extensions:"x-agent"`
+	Driver          ExternalDBDriver `json:"driver" extensions:"x-agent"`
 	Host            string           `json:"host"`
 	Port            int              `json:"port"`
 	Database        string           `json:"database_name"`
 	Username        string           `json:"username"`
 	TLSMode         string           `json:"tls_mode"`
-	SchemaScannedAt *time.Time       `json:"schema_scanned_at,omitempty"`
-	Enabled         bool             `json:"enabled"`
-	LastTestAt      *time.Time       `json:"last_test_at,omitempty"`
-	LastTestOK      *bool            `json:"last_test_ok,omitempty"`
+	SchemaScannedAt *time.Time       `json:"schema_scanned_at,omitempty" extensions:"x-agent"`
+	Enabled         bool             `json:"enabled" extensions:"x-agent"`
+	LastTestAt      *time.Time       `json:"last_test_at,omitempty" extensions:"x-agent"`
+	LastTestOK      *bool            `json:"last_test_ok,omitempty" extensions:"x-agent"`
 	LastTestError   string           `json:"last_test_error"`
-	CreatedAt       time.Time        `json:"created_at"`
-	UpdatedAt       time.Time        `json:"updated_at"`
+	CreatedAt       time.Time        `json:"created_at" extensions:"x-agent"`
+	UpdatedAt       time.Time        `json:"updated_at" extensions:"x-agent"`
 	// PasswordSet 表示"已配置密码"，值本身永不返回。
 	PasswordSet bool `json:"password_set"`
 }

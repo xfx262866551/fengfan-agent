@@ -55,6 +55,7 @@ type knowledgeDownloadEntry struct {
 // @Failure 500 {object} github_com_Tencent_WeKnora_internal_errors.AppError
 // @Security ApiKeyAuth
 // @Router /knowledge-bases/{id}/knowledge/batch-download [post]
+// @Security     Bearer
 func (h *KnowledgeHandler) BatchDownloadKnowledge(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64*1024)
 	var req BatchDownloadKnowledgeRequest

@@ -602,6 +602,12 @@ def main() -> int:
             "src/components/SlashTemplateSelector.test.ts",
             # 任务191/A102 定点返工（P1-C）：/ 扁平可选序列（动作可键盘选中）。
             "src/utils/slashBusinessActions.test.ts",
+            # 任务193/A104：13 卡片形态/角色门、左栏默认隐藏、3D 暂停帧门控、
+            # @ 自动化/文档工作流的三重租户守卫。
+            "src/config/officeConsoleCatalog.test.ts",
+            "src/stores/uiClassicSidebar.test.ts",
+            "src/components/office3d/officeSceneFrameGate.test.ts",
+            "src/components/Input-field.mentionTenantGuard.test.ts",
         ]
         for glob_pat in ["AgentStreamDisplay.*.test.*"]:
             for m in sorted((fe_dir / "src" / "views" / "chat" / "components").glob(glob_pat)):

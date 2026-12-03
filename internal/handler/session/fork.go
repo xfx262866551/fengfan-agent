@@ -48,6 +48,7 @@ type ForkSessionRequest struct {
 // @Failure      409         {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "源会话正在生成中"
 // @Security     ApiKeyAuth
 // @Router       /sessions/{session_id}/fork [post]
+// @Security     Bearer
 func (h *Handler) ForkSession(c *gin.Context) {
 	ctx := c.Request.Context()
 

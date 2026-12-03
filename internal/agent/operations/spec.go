@@ -392,11 +392,17 @@ func (doc *specDocument) bodyParams(sp specParameter) ([]Param, error) {
 			continue
 		}
 		p := Param{
-			Name:        name,
-			In:          InBody,
-			Key:         key,
-			Required:    (sp.Required && required[key]) || prop.AgentRequired,
-			AllowEmpty:  prop.AgentRequired && !required[key],
+			Name:     name,
+			In:       InBody,
+			Key:      key,
+			Required: (sp.Required && required[key]) || prop.AgentRequired,
+			// 任务192/A103 返工 P1-4：AllowEmpty 只对**列表**成立。
+			//
+			// 列表里空数组是有意义的显式值（"清空相似问"），而 JSON body 里的
+			// 空字符串没有这种语义——它等同于"没填"。若放行，模型就可以用
+			// display_name:"" 绕开"必须给出新名字"这条约束，把复制请求发成
+			// "沿用源模型名"，从而撞上 409 或产生同名副本。
+			AllowEmpty:  prop.AgentRequired && !required[key] && shape != nil && shape.Type != "string",
 			Description: strings.TrimSpace(prop.Description),
 		}
 		if err := doc.typeParam(&p, shape, prop.AgentMax, prop.AgentMaxBytes); err != nil {
@@ -449,11 +455,12 @@ func (doc *specDocument) flattenBodyObject(obj *specSchema, prefix string, bodyR
 			continue
 		}
 		p := Param{
-			Name:        name,
-			In:          InBody,
-			Key:         path,
-			Required:    (bodyRequired && required[key]) || prop.AgentRequired,
-			AllowEmpty:  prop.AgentRequired && !required[key],
+			Name:     name,
+			In:       InBody,
+			Key:      path,
+			Required: (bodyRequired && required[key]) || prop.AgentRequired,
+			// 同上：body 空字符串不代表"显式清空"，只有列表才允许空值。
+			AllowEmpty:  prop.AgentRequired && !required[key] && shape != nil && shape.Type != "string",
 			Description: strings.TrimSpace(prop.Description),
 		}
 		if err := doc.typeParam(&p, shape, prop.AgentMax, prop.AgentMaxBytes); err != nil {

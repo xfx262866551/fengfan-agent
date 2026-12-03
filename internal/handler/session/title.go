@@ -34,6 +34,7 @@ func (rc *qaRequestContext) titleModelID() string {
 // @Failure      400         {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /sessions/{session_id}/generate_title [post]
+// @Security     Bearer
 func (h *Handler) GenerateTitle(c *gin.Context) {
 	ctx := c.Request.Context()
 

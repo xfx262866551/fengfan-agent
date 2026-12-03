@@ -188,7 +188,9 @@ test('品牌位图：替换与卸载时都必须 close（ImageBitmap 不会被 G
     '迟到的过期结果必须释放掉',
   )
   const unmount = viewSource.slice(viewSource.indexOf('onBeforeUnmount('))
-  assert.match(unmount.slice(0, 400), /swapLogoBitmap\(null\)/, '卸载时必须释放位图')
+  // 任务193：卸载钩子里还要解绑 matchMedia 与 visibilitychange 监听，
+  // 释放语句因此后移。窗口放宽到 800，断言仍限定在该钩子内部。
+  assert.match(unmount.slice(0, 800), /swapLogoBitmap\(null\)/, '卸载时必须释放位图')
 })
 
 test('2D 降级多楼层：传全楼层映射，不再让其他楼层显示 0 个房间', () => {

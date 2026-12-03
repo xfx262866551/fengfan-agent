@@ -10611,6 +10611,22 @@ export default {
       descMyCollaboration: '우리 부서의 현재 상황과 내가 응답해야 할 일.',
       empty: '지금 처리할 일이 없습니다',
       openFull: '전체 페이지 열기',
+      loading: '불러오는 중…',
+      close: '닫기',
+
+      workflowStatus: {
+        draft: '초안',
+        in_review: '승인 대기',
+        approved: '승인됨',
+        rejected: '반려됨',
+        published: '배포됨',
+        sent: '전송됨',
+        delivered: '전달됨',
+        read: '읽음',
+        replied: '회신됨',
+        completed: '완료',
+        paused: '일시중지',
+      },
     },
     miniPip: {
       backToOffice: '사무실로 돌아가기',

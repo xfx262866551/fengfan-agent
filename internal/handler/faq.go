@@ -81,6 +81,7 @@ type updateLastFAQImportResultDisplayStatusRequest struct {
 // @x-agent      {"id":"faq.list_entries","risk":"read","root":"data.data"}
 // @x-agent-hint "FAQ entries of an FAQ knowledge base, newest first; keyword searches questions and answers."
 // @Router       /knowledge-bases/{id}/faq/entries [get]
+// @Security     Bearer
 func (h *FAQHandler) ListEntries(c *gin.Context) {
 	ctx := c.Request.Context()
 	kbID := secutils.SanitizeForLog(c.Param("id"))
@@ -159,6 +160,7 @@ func parseOptionalFAQEnabled(c *gin.Context) (*bool, error) {
 // @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError           "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /knowledge-bases/{id}/faq/entries [post]
+// @Security     Bearer
 func (h *FAQHandler) UpsertEntries(c *gin.Context) {
 	ctx := c.Request.Context()
 	kbID := secutils.SanitizeForLog(c.Param("id"))
@@ -206,6 +208,7 @@ func (h *FAQHandler) UpsertEntries(c *gin.Context) {
 // @x-agent      {"id":"faq.create_entry","risk":"write","target":"knowledge_base.get","label":"name"}
 // @x-agent-hint "Adds one FAQ entry. Questions already used by another entry are refused."
 // @Router       /knowledge-bases/{id}/faq/entry [post]
+// @Security     Bearer
 func (h *FAQHandler) CreateEntry(c *gin.Context) {
 	ctx := c.Request.Context()
 	kbID := secutils.SanitizeForLog(c.Param("id"))
@@ -245,6 +248,7 @@ func (h *FAQHandler) CreateEntry(c *gin.Context) {
 // @x-agent      {"id":"faq.update_entry","risk":"write","require_complete_target":true,"target":"faq.get_entry","label":"standard_question"}
 // @x-agent-hint "Replaces the whole entry. Read it with faq.get_entry first and send every field, changed or not, or the rest is lost. Updates are refused if the current entry is truncated; use the FAQ editor for entries beyond the complete-read limits. To only add phrasings, use faq.add_similar_questions."
 // @Router       /knowledge-bases/{id}/faq/entries/{entry_id} [put]
+// @Security     Bearer
 func (h *FAQHandler) UpdateEntry(c *gin.Context) {
 	ctx := c.Request.Context()
 	kbID := secutils.SanitizeForLog(c.Param("id"))
@@ -287,6 +291,7 @@ func (h *FAQHandler) UpdateEntry(c *gin.Context) {
 // @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /knowledge-bases/{id}/faq/entries/tags [put]
+// @Security     Bearer
 func (h *FAQHandler) UpdateEntryTagBatch(c *gin.Context) {
 	ctx := c.Request.Context()
 	kbID := secutils.SanitizeForLog(c.Param("id"))
@@ -319,6 +324,7 @@ func (h *FAQHandler) UpdateEntryTagBatch(c *gin.Context) {
 // @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError               "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /knowledge-bases/{id}/faq/entries/fields [put]
+// @Security     Bearer
 func (h *FAQHandler) UpdateEntryFieldsBatch(c *gin.Context) {
 	ctx := c.Request.Context()
 	kbID := secutils.SanitizeForLog(c.Param("id"))
@@ -353,6 +359,7 @@ func (h *FAQHandler) UpdateEntryFieldsBatch(c *gin.Context) {
 // @x-agent      {"id":"faq.delete_entries","risk":"destructive","target":"knowledge_base.get","label":"name","items":{"param":"entry_ids","target":"faq.get_entry","as":"entry_id","label":"standard_question"}}
 // @x-agent-hint "Removes up to 20 FAQ entries. Cannot be undone; the confirmation lists every question."
 // @Router       /knowledge-bases/{id}/faq/entries [delete]
+// @Security     Bearer
 func (h *FAQHandler) DeleteEntries(c *gin.Context) {
 	ctx := c.Request.Context()
 	kbID := secutils.SanitizeForLog(c.Param("id"))
@@ -387,6 +394,7 @@ func (h *FAQHandler) DeleteEntries(c *gin.Context) {
 // @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /knowledge-bases/{id}/faq/search [post]
+// @Security     Bearer
 func (h *FAQHandler) SearchFAQ(c *gin.Context) {
 	ctx := c.Request.Context()
 	kbID := secutils.SanitizeForLog(c.Param("id"))
@@ -430,6 +438,7 @@ func (h *FAQHandler) SearchFAQ(c *gin.Context) {
 // @Failure      400     {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /knowledge-bases/{id}/faq/entries/export [get]
+// @Security     Bearer
 func (h *FAQHandler) ExportEntries(c *gin.Context) {
 	ctx := c.Request.Context()
 	kbID := secutils.SanitizeForLog(c.Param("id"))
@@ -477,6 +486,7 @@ func (h *FAQHandler) ExportEntries(c *gin.Context) {
 // @Security     ApiKeyAuth
 // @x-agent      {"id":"faq.get_entry","risk":"read"}
 // @Router       /knowledge-bases/{id}/faq/entries/{entry_id} [get]
+// @Security     Bearer
 func (h *FAQHandler) GetEntry(c *gin.Context) {
 	ctx := c.Request.Context()
 	kbID := secutils.SanitizeForLog(c.Param("id"))
@@ -511,6 +521,7 @@ func (h *FAQHandler) GetEntry(c *gin.Context) {
 // @Failure      404      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "任务不存在"
 // @Security     ApiKeyAuth
 // @Router       /faq/import/progress/{task_id} [get]
+// @Security     Bearer
 func (h *FAQHandler) GetImportProgress(c *gin.Context) {
 	ctx := c.Request.Context()
 	taskID := secutils.SanitizeForLog(c.Param("task_id"))
@@ -545,6 +556,7 @@ func (h *FAQHandler) GetImportProgress(c *gin.Context) {
 // @Failure      404     {object}  github_com_Tencent_WeKnora_internal_errors.AppError                                "知识库不存在或无导入记录"
 // @Security     ApiKeyAuth
 // @Router       /knowledge-bases/{id}/faq/import/last-result/display [put]
+// @Security     Bearer
 func (h *FAQHandler) UpdateLastImportResultDisplayStatus(c *gin.Context) {
 	ctx := c.Request.Context()
 	kbID := secutils.SanitizeForLog(c.Param("id"))
@@ -583,6 +595,7 @@ func (h *FAQHandler) UpdateLastImportResultDisplayStatus(c *gin.Context) {
 // @x-agent      {"id":"faq.add_similar_questions","risk":"write","target":"faq.get_entry","label":"standard_question"}
 // @x-agent-hint "Adds phrasings to an entry and keeps everything else."
 // @Router       /knowledge-bases/{id}/faq/entries/{entry_id}/similar-questions [post]
+// @Security     Bearer
 func (h *FAQHandler) AddSimilarQuestions(c *gin.Context) {
 	ctx := c.Request.Context()
 	kbID := secutils.SanitizeForLog(c.Param("id"))

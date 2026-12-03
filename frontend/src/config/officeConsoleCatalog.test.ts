@@ -1,0 +1,102 @@
+/**
+ * 任务193/A104：控制台 13 卡片与业务面板/迷你窗的行为守护。
+ *
+ * 这里是**目录与形态的规则测试**，覆盖 P1-1 与 P1-3 的两个硬约束：
+ *   1. 13 张卡的 `presentation` 与 `isAllowed` 必须与角色一致——四类高频业务
+ *      走内嵌面板，其余（含产物）走全屏；无权限的卡必须被判为不可用。
+ *   2. `classicSidebarVisible` 的缺省值必须是**隐藏**，只有 localStorage 里
+ *      显式写着 'true' 才恢复。
+ */
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+import {
+  consoleFeatureCards,
+  forbiddenConsoleCardPaths,
+  type ConsoleIdentity,
+} from '../config/officeConsoleCatalog.ts'
+
+const ROLE_ORDER = ['viewer', 'contributor', 'admin', 'owner'] as const
+
+function identity(options: {
+  role?: (typeof ROLE_ORDER)[number]
+  companyAdmin?: boolean
+  departmentAdmin?: boolean
+} = {}): ConsoleIdentity {
+  const role = options.role ?? 'viewer'
+  return {
+    isCompanyAdmin: options.companyAdmin ?? false,
+    isDepartmentAdmin: options.departmentAdmin ?? false,
+    hasRole: (min) => ROLE_ORDER.indexOf(role) >= ROLE_ORDER.indexOf(min),
+  }
+}
+
+test('目录恰好 13 张卡，且不含办公室自身的重复卡', () => {
+  assert.equal(consoleFeatureCards.length, 13)
+  for (const forbidden of forbiddenConsoleCardPaths) {
+    assert.equal(
+      consoleFeatureCards.some((card) => card.path === forbidden),
+      false,
+      `不得再出现 ${forbidden} 卡`,
+    )
+  }
+  // key 必须唯一（单测与埋点都依赖它）。
+  assert.equal(new Set(consoleFeatureCards.map((card) => card.key)).size, 13)
+})
+
+test('四类高频业务走内嵌面板；产物与其余重型页走全屏', () => {
+  const panels = consoleFeatureCards
+    .filter((card) => card.presentation === 'panel')
+    .map((card) => card.key)
+    .sort()
+  assert.deepEqual(panels, [
+    'automations',
+    'document-workflows',
+    'knowledge-bases',
+    'my-collaboration',
+  ])
+
+  // 产物是带文件列表与大预览的重型页：塞进面板只会是空壳，必须全屏 + 迷你窗。
+  const artifacts = consoleFeatureCards.find((card) => card.key === 'artifacts')
+  assert.ok(artifacts)
+  assert.equal(artifacts.presentation, 'fullscreen')
+
+  // 除上述四张外，其余一律 fullscreen。
+  for (const card of consoleFeatureCards) {
+    if (['automations', 'document-workflows', 'knowledge-bases', 'my-collaboration'].includes(card.key)) continue
+    assert.equal(card.presentation, 'fullscreen', `${card.key} 应为全屏`)
+  }
+})
+
+test('每张卡都有可执行的助手引导词（key 或 fallback 至少一个）', () => {
+  for (const card of consoleFeatureCards) {
+    assert.ok(card.assistantPromptKey, `${card.key} 缺 assistantPromptKey`)
+    assert.ok(card.fallbackPrompt.trim(), `${card.key} 缺 fallbackPrompt`)
+  }
+})
+
+test('角色门：员工看不到公司管理员专属卡，管理员能看到全部', () => {
+  const viewer = identity({ role: 'viewer' })
+  const deptAdmin = identity({ role: 'admin', departmentAdmin: true })
+  const companyAdmin = identity({ role: 'owner', companyAdmin: true })
+
+  const allowedKeys = (who: ConsoleIdentity) =>
+    consoleFeatureCards.filter((card) => card.isAllowed(who)).map((card) => card.key)
+
+  const viewerAllowed = allowedKeys(viewer)
+  for (const key of ['external-data-sources', 'knowledge-quality', 'health', 'organizations', 'toolbox', 'automations', 'artifacts']) {
+    assert.equal(viewerAllowed.includes(key), false, `员工不应看到 ${key}`)
+  }
+  // 员工必须能看到的高频卡。
+  for (const key of ['knowledge-bases', 'document-workflows', 'my-collaboration', 'agents', 'settings']) {
+    assert.equal(viewerAllowed.includes(key), true, `员工应看到 ${key}`)
+  }
+
+  // 部门管理员能看到运营统计，但看不到公司级组织/健康/数据中台。
+  const deptAllowed = allowedKeys(deptAdmin)
+  assert.equal(deptAllowed.includes('operations'), true)
+  assert.equal(deptAllowed.includes('organizations'), false)
+  assert.equal(deptAllowed.includes('health'), false)
+
+  assert.deepEqual(allowedKeys(companyAdmin).sort(), consoleFeatureCards.map((card) => card.key).sort())
+})

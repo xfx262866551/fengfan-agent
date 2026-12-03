@@ -50,6 +50,7 @@ type webSearchCredentialsPutRequest struct {
 // @Failure      404      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "服务商不存在"
 // @Security     ApiKeyAuth
 // @Router       /web-search-providers/{id}/credentials [put]
+// @Security     Bearer
 func (h *WebSearchProviderCredentialsHandler) Put(c *gin.Context) {
 	ctx := c.Request.Context()
 	tenantID := h.tenantID(c)
@@ -104,6 +105,7 @@ func (h *WebSearchProviderCredentialsHandler) Put(c *gin.Context) {
 // @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError  "服务商不存在"
 // @Security     ApiKeyAuth
 // @Router       /web-search-providers/{id}/credentials/{field} [delete]
+// @Security     Bearer
 func (h *WebSearchProviderCredentialsHandler) DeleteField(c *gin.Context) {
 	ctx := c.Request.Context()
 	tenantID := h.tenantID(c)

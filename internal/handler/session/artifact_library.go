@@ -36,6 +36,7 @@ type artifactLibraryResponse struct {
 //
 // Items carry session_id, message_id and index so the client downloads
 // through the per-session endpoint, which re-runs the ownership check.
+// @Security     Bearer
 func (h *Handler) ListArtifactLibrary(c *gin.Context) {
 	ctx := c.Request.Context()
 

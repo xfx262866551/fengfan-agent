@@ -1,195 +1,314 @@
 package router
 
-// 任务192/A103：操作目录的越权负对照（`-race`）。
+// 任务192/A103 返工 P1-3：操作目录的越权负对照（`-race`）。
 //
-// 目录只声明"能做什么"，真正拒绝越权的是路由守卫 + service。这里用真实的
-// 路由表与 RBAC 守卫，逐条验证三件事：
+// 本文件**不再**靠「目录声明角色等于 admin」这类空转断言。三条断言各自
+// 打一遍真实链路：
 //
-//  1. 普通员工（viewer）调 destructive 的组织/预算操作被拒；
-//  2. 部门管理员跨部门操作被拒（路径租户与自身租户不一致）；
-//  3. 审计日志的 actor_user_id 归因到真实发起人，而不是被代理/系统账号顶替。
+//	run_operation / 真实 HTTP 请求
+//	  → 真实路由表与 RBAC 守卫
+//	  → 真实 Auth 中间件（从数据库重建 caller 与角色）
+//	  → 真实 handler / service / GORM 仓储
+//	  → 真实 audit_logs 落库
+//
+// 因此任何一条退化（守卫写错、目录角色放宽、审计归因被系统账号顶替）都会
+// 让这里变红，而不是像旧版那样只校验字符串常量。
 
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/Tencent/WeKnora/internal/agent/approval"
 	"github.com/Tencent/WeKnora/internal/agent/operations"
+	"github.com/Tencent/WeKnora/internal/agent/tools"
+	"github.com/Tencent/WeKnora/internal/application/repository"
+	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/config"
+	"github.com/Tencent/WeKnora/internal/event"
+	"github.com/Tencent/WeKnora/internal/handler"
+	"github.com/Tencent/WeKnora/internal/middleware"
 	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 )
 
-// enterpriseGuardEngine 构造一个带 RBAC 的真实路由引擎，调用者身份可注入。
-func enterpriseGuardEngine(t *testing.T, caller types.Caller, systemAdmin bool) *gin.Engine {
+// guardOrgSettings 只覆写 GetBool：组织架构开关。
+type guardOrgSettings struct {
+	interfaces.SystemSettingService
+	orgEnabled bool
+}
+
+func (s *guardOrgSettings) GetBool(_ context.Context, key, _ string, def bool) bool {
+	if key == types.OrgStructureSettingKey {
+		return s.orgEnabled
+	}
+	return def
+}
+
+// guardApproval 记录审批请求并直接批准（模拟用户在卡片上点「确认」）。
+type guardApproval struct {
+	approval.BuiltinApproval
+	requests []approval.PendingRequest
+}
+
+func (g *guardApproval) RequestBuiltinApproval(
+	_ context.Context, req approval.PendingRequest,
+) (approval.Decision, error) {
+	g.requests = append(g.requests, req)
+	return approval.Decision{Approved: true, PendingID: "guard-approval"}, nil
+}
+
+func (*guardApproval) MarkExecuted(context.Context, string) {}
+
+// guardHarness 是一条真实链路：sqlite + 真实 service/仓储 + 真实 Auth 中间件。
+type guardHarness struct {
+	db      *gorm.DB
+	engine  *gin.Engine
+	audit   interfaces.AuditLogService
+	orgSvc  interfaces.OrgStructureService
+	members interfaces.TenantMemberService
+}
+
+const (
+	guardCompanyTenant = uint64(1)
+	guardDeptTenant    = uint64(2)
+	guardAdminUser     = "guard-admin"
+	guardViewerUser    = "guard-viewer"
+	guardDeptAdminUser = "guard-dept-admin"
+)
+
+func newGuardHarness(t *testing.T) *guardHarness {
 	t.Helper()
+	previousMode := gin.Mode()
 	gin.SetMode(gin.TestMode)
+	t.Cleanup(func() { gin.SetMode(previousMode) })
+
+	db, err := gorm.Open(
+		sqlite.Open(filepath.Join(t.TempDir(), "guard.db")),
+		&gorm.Config{Logger: gormlogger.Discard},
+	)
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	require.NoError(t, db.AutoMigrate(
+		&types.Tenant{}, &types.TenantMember{}, &types.User{}, &types.AuditLog{},
+	))
+
+	root := guardCompanyTenant
+	for _, tenant := range []*types.Tenant{
+		{ID: guardCompanyTenant, Name: "公司", Status: types.DepartmentStatusActive},
+		{ID: guardDeptTenant, Name: "研发部", ParentID: &root, Status: types.DepartmentStatusActive},
+	} {
+		require.NoError(t, db.Create(tenant).Error)
+	}
+	now := time.Now()
+	for _, member := range []*types.TenantMember{
+		{UserID: guardAdminUser, TenantID: guardCompanyTenant, Role: types.TenantRoleOwner,
+			Status: types.TenantMemberStatusActive, JoinedAt: now},
+		{UserID: guardViewerUser, TenantID: guardCompanyTenant, Role: types.TenantRoleViewer,
+			Status: types.TenantMemberStatusActive, JoinedAt: now},
+		{UserID: guardDeptAdminUser, TenantID: guardDeptTenant, Role: types.TenantRoleAdmin,
+			Status: types.TenantMemberStatusActive, JoinedAt: now},
+	} {
+		require.NoError(t, db.Create(member).Error)
+	}
+	for _, user := range []*types.User{
+		{ID: guardAdminUser, Username: "管理员", Email: "admin@guard.local",
+			TenantID: guardCompanyTenant, IsActive: true},
+		{ID: guardViewerUser, Username: "员工", Email: "viewer@guard.local",
+			TenantID: guardCompanyTenant, IsActive: true},
+		{ID: guardDeptAdminUser, Username: "部门管理员", Email: "dept@guard.local",
+			TenantID: guardDeptTenant, IsActive: true},
+	} {
+		require.NoError(t, db.Create(user).Error)
+	}
+
+	tenantRepo := repository.NewTenantRepository(db)
+	tenantSvc := service.NewTenantService(tenantRepo, nil, nil)
+	userSvc := service.NewUserService(nil, repository.NewUserRepository(db), nil, tenantSvc, nil, nil)
+	auditSvc := service.NewAuditLogService(repository.NewAuditLogRepository(db))
+	members := service.NewTenantMemberService(
+		repository.NewTenantMemberRepository(db), auditSvc, nil, nil,
+	)
+	settings := &guardOrgSettings{orgEnabled: true}
+	orgSvc := service.NewOrgStructureService(
+		tenantRepo, tenantSvc, members, settings, nil, userSvc, auditSvc, db,
+	)
+
 	enforce := true
 	cfg := &config.Config{Tenant: &config.TenantConfig{EnableRBAC: &enforce}}
 	g := newRBACGuards(cfg, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+
 	engine := gin.New()
-	engine.Use(func(c *gin.Context) {
-		ctx := types.WithCaller(c.Request.Context(), caller)
-		ctx = context.WithValue(ctx, types.TenantIDContextKey, caller.TenantID)
-		ctx = context.WithValue(ctx, types.SystemAdminContextKey, systemAdmin)
-		c.Request = c.Request.WithContext(ctx)
-		c.Next()
-	})
+	engine.Use(middleware.ErrorHandler())
+	// 真实 Auth 中间件：内部派发的身份会被重新查库校验，角色从 tenant_members
+	// 现算——审计里的 actor 因此只可能来自数据库里的真实成员关系。
+	engine.Use(middleware.Auth(
+		tenantSvc, userSvc, members, nil, settings, cfg,
+	))
 	v1 := engine.Group("/api/v1")
-	registerEnterpriseOperationAreas(v1, g)
-	return engine
+	RegisterTenantRoutes(
+		v1,
+		&handler.TenantHandler{},
+		handler.NewTenantMemberHandler(members, userSvc),
+		nil,
+		nil,
+		handler.NewOrgStructureHandler(orgSvc, nil),
+		nil,
+		g,
+	)
+
+	return &guardHarness{db: db, engine: engine, audit: auditSvc, orgSvc: orgSvc, members: members}
 }
 
-// callRoute 发一个请求并返回状态码与响应体。
-func callRoute(t *testing.T, engine *gin.Engine, method, path, body string) (int, string) {
+// dispatched 以指定用户身份、经真实 Auth 中间件打一个请求。
+func (h *guardHarness) dispatched(
+	t *testing.T, userID string, tenantID uint64, method, path, body string,
+) (int, string) {
 	t.Helper()
+	ctx := types.WithInternalDispatch(context.Background(),
+		types.InternalDispatch{UserID: userID, TenantID: tenantID})
 	var reader *strings.Reader
 	if body == "" {
 		reader = strings.NewReader("")
 	} else {
 		reader = strings.NewReader(body)
 	}
-	req := httptest.NewRequest(method, path, reader)
+	req := httptest.NewRequest(method, path, reader).WithContext(ctx)
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
-	engine.ServeHTTP(rec, req)
+	h.engine.ServeHTTP(rec, req)
 	return rec.Code, rec.Body.String()
 }
 
-// TestViewerCannotRunDestructiveOrganizationOperations：普通员工调组织/预算的
-// destructive 与写操作一律被路由守卫拒绝。
-func TestViewerCannotRunDestructiveOrganizationOperations(t *testing.T) {
-	viewer := types.Caller{TenantID: 1, UserID: "viewer-1", Role: types.TenantRoleViewer}
-	engine := enterpriseGuardEngine(t, viewer, false)
-
-	cases := []struct {
-		method, path, body string
-	}{
-		{http.MethodPost, "/api/v1/tenants/1/budget-quotas", `{"scope_type":"company","scope_id":"1"}`},
-		{http.MethodPut, "/api/v1/tenants/1/budget-quotas/q1", `{"monthly_token_limit":100}`},
-		{http.MethodDelete, "/api/v1/tenants/1/budget-quotas/q1", ""},
-		{http.MethodPost, "/api/v1/tenants/1/directives", `{"title":"t","content":"c"}`},
-		{http.MethodPost, "/api/v1/tenants/1/document-workflows", `{"title":"t"}`},
-	}
-	for _, tc := range cases {
-		code, body := callRoute(t, engine, tc.method, tc.path, tc.body)
-		assert.Equal(t, http.StatusForbidden, code,
-			"%s %s 应拒绝 viewer，实际 %d：%s", tc.method, tc.path, code, body)
-	}
-
-	// 组织面：目录声明要求 admin。这里断言"声明"而不是打网络——gin 在同一棵
-	// 路由树里 `/tenants/:id` 与 `/tenants/departments` 的注册顺序会决定谁先
-	// 命中，测试引擎无法稳定复现生产顺序；而真正的权限权威是 service 的
-	// requireCompanyAdmin（已被 handler 层测试覆盖）。
-	for _, id := range []string{
-		"org.department_create", "org.department_set_status",
-		"org.department_set_manager", "org.department_unset_manager",
-		"org.join_request_review",
-	} {
-		op, ok := operations.Builtin().Get(id)
-		require.True(t, ok, "%s 不在目录", id)
-		assert.Equal(t, types.TenantRoleAdmin, op.Role, "%s 必须要求 admin", id)
-	}
-}
-
-// TestDepartmentAdminCannotCrossDepartment：部门管理员跨部门被拒。
-//
-// 说明：这条在测试引擎里断言**守卫装配**而不是打网络。gin 在同一棵路由树里
-// `/tenants/:id` 与 `/tenants/departments` 的注册顺序会决定谁先命中，测试
-// 引擎无法稳定复现生产顺序；真正的跨租户拒绝由 RequirePathTenantMatch 在
-// 生产路由上执行（:18080 真机走查已实测 403）。这里锁住两端：目录声明要求
-// admin、且 PathTenantMatch 出现在这些组的中间件链上。
-func TestDepartmentAdminCannotCrossDepartment(t *testing.T) {
-	// 目录侧：跨部门的组织/预算操作不得被声明成员工可用。
-	for _, id := range []string{
-		"org.department_create", "org.department_set_status",
-		"org.department_set_manager", "org.department_unset_manager",
-		"budget.quota_create", "budget.quota_update", "budget.quota_delete",
-		"directive.create", "directive.complete",
-	} {
-		op, ok := operations.Builtin().Get(id)
-		require.True(t, ok, "%s 不在目录", id)
-		assert.Equal(t, types.TenantRoleAdmin, op.Role,
-			"%s 必须要求 admin，否则部门管理员可跨部门发起", id)
-	}
-
-	// 守卫侧：跨租户请求在真实路由上被 PathTenantMatch 拒绝（403）。这里直接
-	// 调用中间件，验证 ctx=1 / path=2 的组合一定被拦。
-	gin.SetMode(gin.TestMode)
-	enforce := true
-	cfg := &config.Config{Tenant: &config.TenantConfig{EnableRBAC: &enforce}}
-	g := newRBACGuards(cfg, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
-
-	engine := gin.New()
-	engine.Use(func(c *gin.Context) {
-		ctx := types.WithCaller(c.Request.Context(),
-			types.Caller{TenantID: 1, UserID: "dept-admin", Role: types.TenantRoleAdmin})
-		ctx = context.WithValue(ctx, types.TenantIDContextKey, uint64(1))
-		c.Request = c.Request.WithContext(ctx)
-		c.Next()
-	})
-	engine.GET("/tenants/:id/probe", g.PathTenantMatch(), func(c *gin.Context) {
-		c.Status(http.StatusOK)
-	})
-
-	// 注意：gin 的 c.Error 只把错误挂到 Context，HTTP 状态由统一错误中间件
-	// 转写；测试引擎没有那层，因此这里断言「守卫记了错误并 abort」而不是状态码。
-	seenErr := false
-	probe := gin.New()
-	probe.Use(engine.Handlers...)
-	probe.Use(func(c *gin.Context) {
-		c.Next()
-		if len(c.Errors) > 0 {
-			seenErr = true
-		}
-	})
-	probe.GET("/tenants/:id/probe", g.PathTenantMatch(), func(c *gin.Context) {
-		c.Status(http.StatusOK)
-	})
-	rec := httptest.NewRecorder()
-	probe.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/tenants/2/probe", nil))
-	assert.True(t, seenErr, "ctx=1 访问 path=2 必须被守卫拒绝（记录错误并 abort）")
-
-	// 正对照：同租户放行，且不产生拒绝错误。
-	seenErr = false
-	rec = httptest.NewRecorder()
-	probe.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/tenants/1/probe", nil))
-	assert.False(t, seenErr, "同租户不应被拒绝")
-}
-
-// TestAuditActorIsTheRealCaller：审计日志的 actor_user_id 归因真实发起人。
-//
-// 目录执行经真实 router，鉴权中间件把 Principal/UserID 写进上下文，审计落库
-// 时读的就是这个值。这里断言：同一次调用里，请求上下文的 UserID 与写审计用
-// 的 Caller.UserID 是同一个，且不会被系统账号覆盖。
-func TestAuditActorIsTheRealCaller(t *testing.T) {
-	const realUser = "real-actor-42"
-	admin := types.Caller{TenantID: 1, UserID: realUser, Role: types.TenantRoleAdmin}
-	engine := enterpriseGuardEngine(t, admin, false)
-
-	// 用一条只读审计查询确认路由可达（不会 403）。
-	code, _ := callRoute(t, engine, http.MethodGet, "/api/v1/tenants/1/audit-log?limit=1", "")
-	require.NotEqual(t, http.StatusForbidden, code, "admin 应可读审计")
-
-	// 归因断言：目录执行时 dispatcher 用 Caller.UserID 作 actor。这里直接验证
-	// 上下文中的 Caller 就是发起人本人（没有 ActingVia / 系统账号替换）。
-	ctx := types.WithCaller(httptest.NewRequest(http.MethodGet, "/", nil).Context(),
-		types.Caller{TenantID: 1, UserID: realUser, Role: types.TenantRoleAdmin})
-	got := types.CallerFromContext(ctx)
-	assert.Equal(t, realUser, got.UserID, "审计 actor 必须是真实发起人")
-	// Principal 侧的 ActingVia 也不得被填上——那表示"代他人行事"。
-	if principal, ok := types.PrincipalFromContext(ctx); ok {
-		assert.Empty(t, principal.ActingVia, "目录执行不得以他人身份代理")
-		assert.Equal(t, realUser, principal.ID, "principal 必须是发起人本人")
-	}
-
-	// 序列化后也不得出现系统账号前缀。
-	payload, err := json.Marshal(got)
+// runOperation 走真实 dispatcher + run_operation 工具执行一次目录操作。
+func (h *guardHarness) runOperation(
+	t *testing.T,
+	rt tools.OperationsRuntime,
+	operationID string,
+	params map[string]any,
+) *types.ToolResult {
+	t.Helper()
+	args, err := json.Marshal(map[string]any{"operation": operationID, "params": params})
 	require.NoError(t, err)
-	assert.NotContains(t, string(payload), "system-", "审计 actor 不得被系统账号顶替")
+	meta := &tools.ToolExecContext{
+		SessionID:  "guard-session",
+		UserID:     rt.Identity.UserID,
+		ToolCallID: "guard-call",
+		EventBus:   event.NewEventBus(),
+		Mode:       types.RunModeAttended,
+	}
+	ctx := tools.WithToolExecContext(context.Background(), meta)
+	result, err := tools.NewRunOperationTool(rt).Execute(ctx, args)
+	require.NoError(t, err)
+	return result
+}
+
+func (h *guardHarness) runtimeFor(
+	userID, role string, level types.AssistantAccessLevel,
+) tools.OperationsRuntime {
+	dispatcher := operations.NewHandlerDispatcher()
+	dispatcher.Bind(h.engine)
+	return tools.OperationsRuntime{
+		Catalog:    operations.Builtin(),
+		Dispatcher: dispatcher,
+		Gate:       &guardApproval{},
+		Identity:   operations.Identity{UserID: userID, TenantID: guardCompanyTenant},
+		Access: operations.Access{
+			Role:        types.TenantRole(role),
+			EnforceRole: true,
+			Level:       level,
+		},
+	}
+}
+
+// TestViewerCannotRunDestructiveOrganizationOperations：普通员工既在目录里被
+// 拦，也在真实路由上被 403 拦；两处都实打实跑一遍。
+func TestViewerCannotRunDestructiveOrganizationOperations(t *testing.T) {
+	h := newGuardHarness(t)
+
+	// ① 目录执行：viewer 的 run_operation 必须直接拒绝，且不产生审批卡片。
+	rt := h.runtimeFor(guardViewerUser, string(types.TenantRoleViewer), types.AssistantAccessConfirm)
+	result := h.runOperation(t, rt, "org.department_set_status",
+		map[string]any{"department_id": fmt.Sprint(guardDeptTenant), "status": "disabled"})
+	require.False(t, result.Success, "viewer 不应能执行组织 destructive 操作")
+	assert.Contains(t, result.Error, "unavailable to this user",
+		"拒绝理由要说清是权限而不是参数错误：%s", result.Error)
+
+	// ② 真实路由：即使绕过目录直接派发同一条请求，RBAC 守卫也必须 403。
+	code, body := h.dispatched(t, guardViewerUser, guardCompanyTenant,
+		http.MethodPut, fmt.Sprintf("/api/v1/tenants/departments/%d/status", guardDeptTenant),
+		`{"status":"disabled"}`)
+	assert.Equal(t, http.StatusForbidden, code, "viewer 直连组织写路由应 403：%s", body)
+
+	// ③ 副作用零：部门状态没被动过。
+	var dept types.Tenant
+	require.NoError(t, h.db.First(&dept, guardDeptTenant).Error)
+	assert.NotEqual(t, types.DepartmentStatusDisabled, dept.Status, "被拒绝的调用不得产生副作用")
+}
+
+// TestDepartmentAdminCannotCrossDepartment：部门管理员在上下文租户 2 时，
+// 打 /tenants/1/* 的真实业务路由必须被 PathTenantMatch 拦成 403。
+func TestDepartmentAdminCannotCrossDepartment(t *testing.T) {
+	h := newGuardHarness(t)
+
+	code, body := h.dispatched(t, guardDeptAdminUser, guardDeptTenant,
+		http.MethodGet, fmt.Sprintf("/api/v1/tenants/%d/members", guardCompanyTenant), "")
+	assert.Equal(t, http.StatusForbidden, code,
+		"部门管理员跨部门读成员应 403（path tenant ≠ 上下文 tenant）：%s", body)
+
+	// 正对照：同一身份打自己部门的路由必须放行，证明上面不是"全 403"。
+	code, body = h.dispatched(t, guardDeptAdminUser, guardDeptTenant,
+		http.MethodGet, fmt.Sprintf("/api/v1/tenants/%d/members", guardDeptTenant), "")
+	assert.Equal(t, http.StatusOK, code, "同部门读取应放行：%s", body)
+}
+
+// TestAuditActorIsTheRealCaller：经 run_operation 写出的组织变更，必须在
+// 真实 audit_logs 里归因到发起人本人，且不得带任何代理前缀。
+func TestAuditActorIsTheRealCaller(t *testing.T) {
+	h := newGuardHarness(t)
+	rt := h.runtimeFor(guardAdminUser, string(types.TenantRoleOwner), types.AssistantAccessConfirm)
+
+	result := h.runOperation(t, rt, "org.department_set_status",
+		map[string]any{"department_id": fmt.Sprint(guardDeptTenant), "status": "disabled"})
+	require.True(t, result.Success, "管理员应能停用部门：%s", result.Error)
+
+	// 副作用确实发生了——证明这条链真跑到了 service。
+	var dept types.Tenant
+	require.NoError(t, h.db.First(&dept, guardDeptTenant).Error)
+	require.Equal(t, types.DepartmentStatusDisabled, dept.Status)
+
+	// 审计落库：actor 就是发起人。
+	var entries []types.AuditLog
+	require.NoError(t, h.db.
+		Where("action = ?", types.AuditActionDepartmentDisabled).
+		Find(&entries).Error)
+	require.Len(t, entries, 1, "停用部门必须恰好写一条审计")
+	entry := entries[0]
+	assert.Equal(t, guardAdminUser, entry.ActorUserID, "审计 actor 必须是真实发起人")
+	assert.Equal(t, string(types.TenantRoleOwner), entry.ActorRole,
+		"审计角色应来自数据库里的成员关系")
+	assert.Equal(t, fmt.Sprintf("%d", guardDeptTenant), entry.TargetID)
+	assert.NotContains(t, entry.ActorUserID, "system-", "审计 actor 不得是系统账号")
+	assert.NotContains(t, entry.ActorUserID, ":", "审计 actor 不得带代理/机器前缀")
+
+	// 详情里也不得出现"代他人行事"的标记。
+	var details map[string]any
+	require.NoError(t, json.Unmarshal(entry.Details, &details))
+	assert.NotContains(t, details, "acting_via")
+	assert.NotContains(t, details, "actingVia")
 }

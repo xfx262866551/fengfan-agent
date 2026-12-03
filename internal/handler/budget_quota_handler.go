@@ -140,8 +140,8 @@ func (h *BudgetQuotaHandler) Create(c *gin.Context) {
 // @Param        request body service.BudgetQuotaUpdateInput true "要改的字段"
 // @Success      200 {object} handler.DataResponse{data=handler.BudgetQuotaRowEnvelope}
 // @Security     Bearer
-// @x-agent      {"id":"budget.quota_update","role":"admin","risk":"write","target":"budget.my_status","label":"month_key","always_confirm":true}
-// @x-agent-hint "Changes a monthly token budget. Always asks first."
+// @x-agent      {"id":"budget.quota_update","role":"admin","risk":"destructive","target":"budget.my_status","label":"month_key"}
+// @x-agent-hint "Changes a monthly token budget. Downgrading an existing quota cuts off people mid-month, so it is destructive and always asks first."
 // @Router       /tenants/{id}/budget-quotas/{quota_id} [put]
 func (h *BudgetQuotaHandler) Update(c *gin.Context) {
 	id := c.Param("quota_id")

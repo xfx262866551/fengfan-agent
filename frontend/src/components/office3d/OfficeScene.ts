@@ -41,6 +41,7 @@ import {
   type ScreenSaverStyle,
 } from './officeSceneModel'
 import { resolveCssVarColor, toneColorToken } from './officeCanvasColor'
+import { createFrameGate } from './officeSceneFrameGate'
 import { disposeBeaconObjects } from './officeBeaconDisposal'
 import type { CampusRoom, CampusViewMode } from './officeCampusModel'
 import { campusRoomsKey } from './officeCampusModel'
@@ -603,15 +604,18 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
   let disposed = false
   // 任务193/A104：全屏打开重型管理页时暂停渲染帧循环。
   // RAF 链保持不动（避免重建与状态重活），只跳过动画与绘制开销。
-  let paused = false
+  // 暂停语义抽在 officeSceneFrameGate 里，便于在 Node 中断言。
+  const frameGate = createFrameGate()
   let lastSaverTick = performance.now()
   const clock = new THREE.Clock()
 
   function frame() {
     if (disposed) return
     rafId = requestAnimationFrame(frame)
-    if (paused) {
-      // 吃掉这段时间，恢复时 elapsed 不会突然跳到几十秒。
+    const gate = frameGate.beginFrame()
+    if (!gate.render) {
+      // 暂停：吃掉这段时间，恢复时 elapsed 不会突然跳到几十秒。
+      // 恢复后的第一帧同理，只重置基准。
       clock.getDelta()
       return
     }
@@ -714,9 +718,9 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
      * 后台 WebGL 在用户看不见时争 GPU。恢复时重置时钟基准，防动画瞬移。
      */
     setPaused(next: boolean) {
-      if (paused === next) return
-      paused = next
-      if (!paused) {
+      if (frameGate.isPaused() === next) return
+      frameGate.setPaused(next)
+      if (!next) {
         lastSaverTick = performance.now()
         clock.getDelta()
       }

@@ -10613,6 +10613,22 @@ export default {
       descMyCollaboration: '本部门同事当前的态势，以及需要你回应的事项。',
       empty: '暂时没有需要处理的事项',
       openFull: '打开完整页',
+      loading: '加载中…',
+      close: '关闭',
+
+      workflowStatus: {
+        draft: '草稿',
+        in_review: '待审批',
+        approved: '已批准',
+        rejected: '已驳回',
+        published: '已下发',
+        sent: '已发送',
+        delivered: '已送达',
+        read: '已读',
+        replied: '已回复',
+        completed: '已完成',
+        paused: '已暂停',
+      },
     },
     miniPip: {
       backToOffice: '返回办公室',

@@ -29,7 +29,7 @@ func TestBuiltinInfrastructureWrites(t *testing.T) {
 			[]string{"mcp_service_id", "name", "usage_instructions", "enabled", "transport_type", "url"},
 		},
 		{"mcp_service.delete", RiskDestructive, http.MethodDelete, []string{"mcp_service_id"}},
-		{"model.copy", RiskWrite, http.MethodPost, []string{"model_id", "display_name"}},
+		{"model.copy", RiskWrite, http.MethodPost, []string{"model_id", "display_name", "name"}},
 		{"model.update", RiskWrite, http.MethodPatch, []string{"model_id", "display_name", "description"}},
 		{"model.delete", RiskDestructive, http.MethodDelete, []string{"model_id"}},
 		{"skill.install", RiskWrite, http.MethodPost, []string{"sandbox_config_id", "source"}},
@@ -127,13 +127,19 @@ func TestModelCopyOnlyAcceptsSourceAndNewDisplayName(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "/api/v1/models/source/copy", call.URI())
 	assert.JSONEq(t, `{"display_name":"Experiment"}`, string(call.Body))
-	// 任务192/A103：空串 display_name 是**合法 API 输入**（handler 会回退到
-	// name，TestCopyModelDefaultsDisplayNameToName 锁着这个旧契约），因此它不再
-	// 出现在"必须报错"的清单里；模型侧仍要求给出展示名（x-agent-required）。
+
+	// 任务192/A103 返工 P1-4：name 是复制这件事的必要输入，恢复为可传参数
+	// （既有契约）。未被用户点名时模型可以省略，但一旦给出必须原样带到请求体。
+	named, err := op.Build(map[string]json.RawMessage{
+		"model_id": raw("source"), "display_name": raw("Experiment"), "name": raw("another-model"),
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"display_name":"Experiment","name":"another-model"}`, string(named.Body))
+
 	for _, params := range []map[string]json.RawMessage{
 		{"model_id": raw("source")},
+		{"model_id": raw("source"), "display_name": raw("")},
 		{"model_id": raw("source"), "display_name": raw("Experiment"), "api_key": raw("secret")},
-		{"model_id": raw("source"), "display_name": raw("Experiment"), "name": raw("another-model")},
 		{"model_id": raw("source"), "display_name": raw("Experiment"), "is_default": raw(true)},
 	} {
 		_, err = op.Build(params)

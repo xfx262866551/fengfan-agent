@@ -25,6 +25,7 @@ func NewWebSearchHandler() *WebSearchHandler {
 // @Success      200  {object}  handler.DataResponse{data=[]types.WebSearchProviderTypeInfo}  "provider 列表"
 // @Security     ApiKeyAuth
 // @Router       /web-search/providers [get]
+// @Security     Bearer
 func (h *WebSearchHandler) GetProviders(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,

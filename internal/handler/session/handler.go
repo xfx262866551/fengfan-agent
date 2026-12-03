@@ -199,6 +199,7 @@ func NewHandler(
 // @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /sessions [post]
+// @Security     Bearer
 func (h *Handler) CreateSession(c *gin.Context) {
 	ctx := c.Request.Context()
 	// Parse and validate the request body
@@ -285,6 +286,7 @@ func (h *Handler) CreateSession(c *gin.Context) {
 // @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "会话不存在"
 // @Security     ApiKeyAuth
 // @Router       /sessions/{id} [get]
+// @Security     Bearer
 func (h *Handler) GetSession(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -338,6 +340,7 @@ func (h *Handler) GetSession(c *gin.Context) {
 // @x-agent      {"id":"session.list","risk":"read"}
 // @x-agent-hint "The user's own conversations, pinned ones first, then most recently active. keyword matches titles only, which are often auto-generated; to find a conversation by what was said, use message.search. Read one with message.list."
 // @Router       /sessions [get]
+// @Security     Bearer
 func (h *Handler) GetSessionsByTenant(c *gin.Context) {
 	ctx := c.Request.Context()
 	kind := c.Query("kind")
@@ -405,6 +408,7 @@ type sessionListResponse struct {
 // @Failure      404      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "会话不存在"
 // @Security     ApiKeyAuth
 // @Router       /sessions/{id} [put]
+// @Security     Bearer
 func (h *Handler) UpdateSession(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -479,6 +483,7 @@ func (h *Handler) UpdateSession(c *gin.Context) {
 // @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "会话不存在"
 // @Security     ApiKeyAuth
 // @Router       /sessions/{id} [delete]
+// @Security     Bearer
 func (h *Handler) DeleteSession(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -523,6 +528,7 @@ func (h *Handler) DeleteSession(c *gin.Context) {
 // @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "会话不存在"
 // @Security     ApiKeyAuth
 // @Router       /sessions/{id}/messages [delete]
+// @Security     Bearer
 func (h *Handler) ClearSessionMessages(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -570,6 +576,7 @@ type batchDeleteRequest struct {
 // @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /sessions/batch [delete]
+// @Security     Bearer
 func (h *Handler) BatchDeleteSessions(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -641,6 +648,7 @@ func (h *Handler) BatchDeleteSessions(c *gin.Context) {
 // @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "会话不存在"
 // @Security     ApiKeyAuth
 // @Router       /sessions/{session_id}/pin [post]
+// @Security     Bearer
 func (h *Handler) PinSession(c *gin.Context) {
 	h.setSessionPinned(c, true)
 }
@@ -655,6 +663,7 @@ func (h *Handler) PinSession(c *gin.Context) {
 // @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "会话不存在"
 // @Security     ApiKeyAuth
 // @Router       /sessions/{id}/pin [delete]
+// @Security     Bearer
 func (h *Handler) UnpinSession(c *gin.Context) {
 	h.setSessionPinned(c, false)
 }

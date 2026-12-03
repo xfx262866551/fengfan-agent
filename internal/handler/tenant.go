@@ -528,6 +528,7 @@ func (h *TenantHandler) autoCreateTenantAPIKey(ctx context.Context) bool {
 // @Failure      404  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "空间不存在"
 // @Security     ApiKeyAuth
 // @Router       /tenants/{id} [get]
+// @Security     Bearer
 func (h *TenantHandler) GetTenant(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -1215,6 +1216,7 @@ func (h *TenantHandler) ListAllTenants(c *gin.Context) {
 // @Failure      403        {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "权限不足"
 // @Security     ApiKeyAuth
 // @Router       /tenants/search [get]
+// @Security     Bearer
 func (h *TenantHandler) SearchTenants(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -1286,6 +1288,7 @@ func (h *TenantHandler) SearchTenants(c *gin.Context) {
 // @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "不支持的键"
 // @Security     ApiKeyAuth
 // @Router       /tenants/kv/{key} [get]
+// @Security     Bearer
 func (h *TenantHandler) GetTenantKV(c *gin.Context) {
 	ctx := c.Request.Context()
 	key := secutils.SanitizeForLog(c.Param("key"))
@@ -1346,6 +1349,7 @@ func (h *TenantHandler) GetTenantKV(c *gin.Context) {
 // @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "不支持的键"
 // @Security     ApiKeyAuth
 // @Router       /tenants/kv/{key} [put]
+// @Security     Bearer
 func (h *TenantHandler) UpdateTenantKV(c *gin.Context) {
 	ctx := c.Request.Context()
 	key := secutils.SanitizeForLog(c.Param("key"))
@@ -1456,6 +1460,7 @@ func (h *TenantHandler) updateTenantWebSearchConfigInternal(c *gin.Context) {
 // @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /tenants/kv/web-search-config [get]
+// @Security     Bearer
 func (h *TenantHandler) GetTenantWebSearchConfig(c *gin.Context) {
 	ctx := c.Request.Context()
 	logger.Info(ctx, "Start getting tenant web search config")
@@ -1607,6 +1612,7 @@ func (h *TenantHandler) updateTenantStorageEngineConfigInternal(c *gin.Context) 
 // @Failure      400  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /tenants/kv/prompt-templates [get]
+// @Security     Bearer
 func (h *TenantHandler) GetPromptTemplates(c *gin.Context) {
 	// Return prompt templates from config.yaml
 	templates := h.config.PromptTemplates

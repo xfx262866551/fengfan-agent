@@ -120,6 +120,7 @@ type PreviewChunkingResponse struct {
 // @Failure      504      {object}  map[string]interface{}           "分块超时"
 // @Security     ApiKeyAuth
 // @Router       /chunker/preview [post]
+// @Security     Bearer
 func PreviewChunking(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), previewTimeout)
 	defer cancel()

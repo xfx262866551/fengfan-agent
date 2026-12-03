@@ -256,6 +256,7 @@ type InitializationRequest struct {
 // @Failure      404      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "知识库不存在"
 // @Security     ApiKeyAuth
 // @Router       /initialization/config/{kbId} [put]
+// @Security     Bearer
 func (h *InitializationHandler) UpdateKBConfig(c *gin.Context) {
 	ctx := c.Request.Context()
 	kbIdStr := utils.SanitizeForLog(c.Param("kbId"))
@@ -638,6 +639,7 @@ func (h *InitializationHandler) applyKBStorageBinding(
 // @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /initialization/initialize/{kbId} [post]
+// @Security     Bearer
 func (h *InitializationHandler) InitializeByKB(c *gin.Context) {
 	ctx := c.Request.Context()
 	kbIdStr := utils.SanitizeForLog(c.Param("kbId"))
@@ -1189,6 +1191,7 @@ func (h *InitializationHandler) CheckOllamaStatus(c *gin.Context) {
 // @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError          "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /initialization/ollama/models/check [post]
+// @Security     Bearer
 func (h *InitializationHandler) CheckOllamaModels(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -1250,6 +1253,7 @@ func (h *InitializationHandler) CheckOllamaModels(c *gin.Context) {
 // @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError           "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /initialization/ollama/models/download [post]
+// @Security     Bearer
 func (h *InitializationHandler) DownloadOllamaModel(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -1361,6 +1365,7 @@ func (h *InitializationHandler) DownloadOllamaModel(c *gin.Context) {
 // @Failure      404     {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "任务不存在"
 // @Security     ApiKeyAuth
 // @Router       /initialization/ollama/download/progress/{taskId} [get]
+// @Security     Bearer
 func (h *InitializationHandler) GetDownloadProgress(c *gin.Context) {
 	taskID := c.Param("taskId")
 
@@ -1393,6 +1398,7 @@ func (h *InitializationHandler) GetDownloadProgress(c *gin.Context) {
 // @Success      200  {object}  handler.DataResponse{data=[]handler.DownloadTask}  "任务列表"
 // @Security     ApiKeyAuth
 // @Router       /initialization/ollama/download/tasks [get]
+// @Security     Bearer
 func (h *InitializationHandler) ListDownloadTasks(c *gin.Context) {
 	tasksMutex.RLock()
 	tasks := make([]*DownloadTask, 0, len(downloadTasks))
@@ -1417,6 +1423,7 @@ func (h *InitializationHandler) ListDownloadTasks(c *gin.Context) {
 // @Failure      500  {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "服务器错误"
 // @Security     ApiKeyAuth
 // @Router       /initialization/ollama/models [get]
+// @Security     Bearer
 func (h *InitializationHandler) ListOllamaModels(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -1555,6 +1562,7 @@ func (h *InitializationHandler) updateTaskStatus(
 // @Failure      404   {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "知识库不存在"
 // @Security     ApiKeyAuth
 // @Router       /initialization/config/{kbId} [get]
+// @Security     Bearer
 func (h *InitializationHandler) GetCurrentConfigByKB(c *gin.Context) {
 	ctx := c.Request.Context()
 	kbIdStr := utils.SanitizeForLog(c.Param("kbId"))
@@ -1989,6 +1997,7 @@ func (h *InitializationHandler) resolveTenantWeKnoraCloudCreds(ctx context.Conte
 // @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError          "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /initialization/remote/check [post]
+// @Security     Bearer
 func (h *InitializationHandler) CheckRemoteModel(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -2045,6 +2054,7 @@ func (h *InitializationHandler) CheckRemoteModel(c *gin.Context) {
 // @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /initialization/embedding/test [post]
+// @Security     Bearer
 func (h *InitializationHandler) TestEmbeddingModel(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -2240,6 +2250,7 @@ func (h *InitializationHandler) checkRerankModelConnection(
 // @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /initialization/rerank/check [post]
+// @Security     Bearer
 func (h *InitializationHandler) CheckRerankModel(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -2303,6 +2314,7 @@ func (h *InitializationHandler) CheckRerankModel(c *gin.Context) {
 // @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /initialization/asr/check [post]
+// @Security     Bearer
 func (h *InitializationHandler) CheckASRModel(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -2440,6 +2452,7 @@ type testMultimodalForm struct {
 // @Failure      400               {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /initialization/multimodal/test [post]
+// @Security     Bearer
 func (h *InitializationHandler) TestMultimodalFunction(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -2669,6 +2682,7 @@ type TextRelationExtractionResponse struct {
 // @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError                "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /initialization/extract/text-relation [post]
+// @Security     Bearer
 func (h *InitializationHandler) ExtractTextRelations(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -2769,6 +2783,7 @@ type FabriTextResponse struct {
 // @Failure      400      {object}  github_com_Tencent_WeKnora_internal_errors.AppError         "请求参数错误"
 // @Security     ApiKeyAuth
 // @Router       /initialization/extract/fabri-text [post]
+// @Security     Bearer
 func (h *InitializationHandler) FabriText(c *gin.Context) {
 	ctx := c.Request.Context()
 

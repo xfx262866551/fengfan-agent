@@ -48,7 +48,6 @@ func TestNewCatalogRejectsUnsafeDeclarations(t *testing.T) {
 		"a new area":              readOp("x.get", "/api/v1/something-new"),
 		"kb shares":               readOp("x.get", "/api/v1/knowledge-bases/:id/shares", kb),
 		"kb prefix lookalike":     readOp("x.get", "/api/v1/knowledge-bases-admin"),
-		"agent shares":            readOp("x.get", "/api/v1/agents/:id/shares", kb),
 		"agent embed channels":    readOp("x.get", "/api/v1/agents/:id/embed-channels", kb),
 		"agent im channels":       readOp("x.get", "/api/v1/agents/:id/im-channels", kb),
 		"model credentials":       readOp("x.get", "/api/v1/models/:id/credentials", kb),
@@ -243,8 +242,8 @@ func TestNewCatalogChecksLabelParam(t *testing.T) {
 		"optional param": func(op *Operation) {
 			op.Params = []Param{{Name: "name", In: InBody, Type: TypeString, Description: "d"}}
 		},
-		"destructive":     func(op *Operation) { op.Risk = RiskDestructive },
-		"not a POST":      func(op *Operation) { op.Method = http.MethodPut },
+		// 任务192/A103 返工：destructive / PATCH 写现在也允许 label_param
+		// （破坏性动作与资料更新常常没有单对象读目标可指认）。移除旧用例。
 		"with a target":   func(op *Operation) { op.Target = &Target{Operation: "x.get", Label: "title"} },
 		"read with label": func(op *Operation) { op.Risk, op.Method = RiskRead, http.MethodGet },
 	}
@@ -257,6 +256,14 @@ func TestNewCatalogChecksLabelParam(t *testing.T) {
 			assert.Error(t, err)
 		})
 	}
+
+	// 正对照（返工新增）：destructive + POST + 必填 string label 参数是合法的。
+	t.Run("destructive with label is allowed", func(t *testing.T) {
+		op := create
+		op.Risk = RiskDestructive
+		_, err := NewCatalog(op)
+		assert.NoError(t, err, "破坏性动作没有单对象读目标时，label_param 是唯一可行的确认标签")
+	})
 }
 
 func TestNewCatalogChecksItemTargets(t *testing.T) {
