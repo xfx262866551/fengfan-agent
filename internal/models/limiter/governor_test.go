@@ -2,6 +2,7 @@ package limiter
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -130,4 +131,74 @@ func TestLocalLimiterReleaseIdempotent(t *testing.T) {
 	}
 	r2()
 	<-done
+}
+
+type errLimiterStub struct{}
+
+func (errLimiterStub) Acquire(context.Context, string, int) (func(), error) {
+	return nil, errors.New("redis unavailable")
+}
+
+// TestInteractiveRequestsAreGoverned verifies non-background calls are gated at bgLimit * multiplier (#1).
+func TestInteractiveRequestsAreGoverned(t *testing.T) {
+	t.Cleanup(func() { SetGovernor(nil, 0) })
+	t.Setenv(interactiveMultiplierEnvKey, "2")
+	SetGovernor(NewLocalLimiter(), 1) // interactiveLimit = 2
+
+	r1 := Gate(context.Background(), "m-int")
+	r2 := Gate(context.Background(), "m-int")
+	defer r1()
+	defer r2()
+
+	// Third concurrent interactive call must block until a slot frees.
+	done := make(chan func(), 1)
+	go func() {
+		done <- Gate(context.Background(), "m-int")
+	}()
+	select {
+	case <-done:
+		t.Fatal("third interactive call should block at limit=2")
+	case <-time.After(40 * time.Millisecond):
+	}
+	r1()
+	select {
+	case r3 := <-done:
+		r3()
+	case <-time.After(time.Second):
+		t.Fatal("waiting interactive call should proceed after slot release")
+	}
+}
+
+// TestInteractiveAndBackgroundUseIndependentKeys verifies interactive and background semaphores do not block each other (#1).
+func TestInteractiveAndBackgroundUseIndependentKeys(t *testing.T) {
+	t.Cleanup(func() { SetGovernor(nil, 0) })
+	t.Setenv(interactiveMultiplierEnvKey, "1")
+	SetGovernor(NewLocalLimiter(), 1)
+
+	bgRel := Gate(withBackground(), "m-shared")
+	defer bgRel()
+
+	// Background slot is full, but interactive uses "interactive:m-shared" and must NOT block.
+	done := make(chan func(), 1)
+	go func() {
+		done <- Gate(context.Background(), "m-shared")
+	}()
+	select {
+	case intRel := <-done:
+		intRel()
+	case <-time.After(200 * time.Millisecond):
+		t.Fatal("interactive gate should not be blocked by background semaphore")
+	}
+}
+
+// TestInteractiveFailOpenOnRedisError verifies interactive calls fail open when limiter errors (#1).
+func TestInteractiveFailOpenOnRedisError(t *testing.T) {
+	t.Cleanup(func() { SetGovernor(nil, 0) })
+	SetGovernor(errLimiterStub{}, 2)
+
+	rel := Gate(context.Background(), "m-err")
+	if rel == nil {
+		t.Fatal("interactive gate must fail open with non-nil release func on limiter error")
+	}
+	rel()
 }

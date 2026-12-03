@@ -32,6 +32,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/models/api"
 )
@@ -361,14 +363,26 @@ type Candidate struct {
 	FailoverFrom string
 }
 
+// globalProbeFlight 按 poolID 跨单次 GetChatModel 实例去重全池冷却探测（#3）。
+// 匿名测试池（PoolID == ""）回退到 Scheduler 实例私有的 localProbeFlight，避免不同单测互串。
+var globalProbeFlight singleflight.Group
+
 // Scheduler owns member ordering, weighted selection and cooldown filtering.
 // It is pure data + randomness: no network, so it unit-tests deterministically.
 type Scheduler struct {
-	cfg      Config
-	health   HealthStore
-	rand     *rand.Rand
-	mu       sync.Mutex
-	alertSem chan struct{}
+	cfg              Config
+	health           HealthStore
+	rand             *rand.Rand
+	mu               sync.Mutex
+	alertSem         chan struct{}
+	localProbeFlight singleflight.Group
+}
+
+func (s *Scheduler) probeFlight() (*singleflight.Group, string) {
+	if id := strings.TrimSpace(s.cfg.PoolID); id != "" {
+		return &globalProbeFlight, id
+	}
+	return &s.localProbeFlight, "__local__"
 }
 
 // NewScheduler builds a scheduler for one pool.
@@ -408,8 +422,14 @@ func (s *Scheduler) Members() []Member { return s.cfg.Members }
 // members sharing its upstream model (so 火山 DS → 百炼 DS keeps the same
 // behaviour), then the normal pool order.
 func (s *Scheduler) Order(ctx context.Context, preferModelID string) []Member {
+	ordered, _ := s.OrderWithCoolingState(ctx, preferModelID)
+	return ordered
+}
+
+// OrderWithCoolingState 返回本次尝试顺序，以及当前是否处于「全池冷却」探测态（#3）。
+func (s *Scheduler) OrderWithCoolingState(ctx context.Context, preferModelID string) ([]Member, bool) {
 	if len(s.cfg.Members) == 0 {
-		return nil
+		return nil, false
 	}
 	ids := make([]string, 0, len(s.cfg.Members))
 	for _, m := range s.cfg.Members {
@@ -437,9 +457,9 @@ func (s *Scheduler) Order(ctx context.Context, preferModelID string) []Member {
 				soonest, soonestUntil = m, until
 			}
 		}
-		return []Member{soonest}
+		return []Member{soonest}, true
 	}
-	return applyPreference(ordered, s.cfg.Members, preferModelID)
+	return applyPreference(ordered, s.cfg.Members, preferModelID), false
 }
 
 // orderedByPriority groups by priority desc and weight-shuffles inside a group.

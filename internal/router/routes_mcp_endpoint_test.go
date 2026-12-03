@@ -247,6 +247,7 @@ func TestPublishedMCPRouteProtocolAndAuthorization(t *testing.T) {
 func TestMCPModernHeadersPreflight(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	t.Setenv("LOCAL_STORAGE_BASE_DIR", t.TempDir())
+	t.Setenv("CORS_ALLOWED_ORIGINS", "https://client.example")
 	r := NewRouter(RouterParams{
 		Config: &config.Config{Tenant: &config.TenantConfig{}}, SystemHandler: &handler.SystemHandler{},
 	})

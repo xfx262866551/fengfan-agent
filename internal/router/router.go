@@ -12,6 +12,7 @@ import (
 	swaggerFiles "github.com/swaggo/files"
 	ginSwagger "github.com/swaggo/gin-swagger"
 	"go.uber.org/dig"
+	"gorm.io/gorm"
 
 	"github.com/Tencent/WeKnora/internal/agent/operations"
 	"github.com/Tencent/WeKnora/internal/application/service"
@@ -120,6 +121,7 @@ type RouterParams struct {
 	MCPEndpointHandler           *handler.MCPEndpointHandler
 	MCPEndpointService           interfaces.MCPEndpointService
 	MCPServer                    *mcpserver.Server
+	DB                           *gorm.DB `optional:"true"`
 	RedisClient                  *redis.Client
 	DataSourceHandler            *handler.DataSourceHandler
 	DataSourceCredentialsHandler *handler.DataSourceCredentialsHandler
@@ -186,6 +188,8 @@ type RouterParams struct {
 // NewRouter 创建新的路由
 func NewRouter(params RouterParams) *gin.Engine {
 	r := gin.New()
+	// #12：收紧 multipart 内存解析阈值，避免并发大文件上传推高内存峰值（超大文件另有 MaxBytesReader 拦截）。
+	r.MaxMultipartMemory = 10 << 20 // 10 MiB
 	r.ContextWithFallback = true
 	// 清理 FormFile/MultipartForm 解析产生的 multipart 临时文件，避免容器 /tmp 持续增长。
 	r.Use(middleware.MultipartFormCleanup())
@@ -214,9 +218,38 @@ func NewRouter(params RouterParams) *gin.Engine {
 	r.Use(middleware.Recovery())
 	r.Use(middleware.ErrorHandler())
 
-	// 健康检查（不需要认证）
+	// 健康检查（不需要认证）：/health 保活探针，/health/ready 依赖就绪探针（#5，脱敏不暴露底层错误原文）
 	r.GET("/health", func(c *gin.Context) {
 		c.JSON(200, gin.H{"status": "ok"})
+	})
+	r.GET("/health/ready", func(c *gin.Context) {
+		pingCtx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
+		defer cancel()
+
+		checks := gin.H{}
+		healthy := true
+		if params.DB != nil {
+			sqlDB, err := params.DB.DB()
+			if err != nil || sqlDB.PingContext(pingCtx) != nil {
+				checks["db"] = "error"
+				healthy = false
+			} else {
+				checks["db"] = "ok"
+			}
+		}
+		if params.RedisClient != nil {
+			if err := params.RedisClient.Ping(pingCtx).Err(); err != nil {
+				checks["redis"] = "error"
+				healthy = false
+			} else {
+				checks["redis"] = "ok"
+			}
+		}
+		if !healthy {
+			c.JSON(503, gin.H{"status": "unavailable", "checks": checks})
+			return
+		}
+		c.JSON(200, gin.H{"status": "ok", "checks": checks})
 	})
 
 	// Swagger API 文档（仅在非生产环境下启用）
@@ -617,8 +650,19 @@ func buildCORSConfigFromEnv(rawOrigins, ginMode string) cors.Config {
 		return cfg
 	}
 
-	// 开发/测试模式默认回退
-	cfg.AllowOrigins = []string{"*"}
+	// 开发/测试模式默认回退（#4）：使用显式本地回环白名单替代 "*"+AllowCredentials，符合 CORS 规范。
+	cfg.AllowOrigins = []string{
+		"http://localhost:3000",
+		"http://localhost:5173",
+		"http://localhost:8080",
+		"http://localhost:18080",
+		"http://localhost:18081",
+		"http://127.0.0.1:3000",
+		"http://127.0.0.1:5173",
+		"http://127.0.0.1:8080",
+		"http://127.0.0.1:18080",
+		"http://127.0.0.1:18081",
+	}
 	cfg.AllowCredentials = true
 	return cfg
 }

@@ -2157,6 +2157,9 @@ func initDatabase(cfg *config.Config) (*gorm.DB, error) {
 		sqlDB.SetMaxOpenConns(1)
 	} else {
 		sqlDB.SetMaxIdleConns(10)
+		// 兜底最大连接数（#13）与空闲回收（#34）；若配置了 DB_MAX_OPEN_CONNS 则覆盖。
+		sqlDB.SetMaxOpenConns(50)
+		sqlDB.SetConnMaxIdleTime(5 * time.Minute)
 		applyDBMaxOpenConns(context.Background(), sqlDB)
 	}
 	sqlDB.SetConnMaxLifetime(time.Duration(10) * time.Minute)

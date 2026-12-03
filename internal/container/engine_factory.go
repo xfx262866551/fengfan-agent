@@ -352,7 +352,8 @@ func createDorisEngine(store types.VectorStore) (interfaces.RetrieveEngineServic
 	}
 	db.SetMaxOpenConns(20)
 	db.SetMaxIdleConns(5)
-	db.SetConnMaxLifetime(time.Hour)
+	db.SetConnMaxLifetime(10 * time.Minute)
+	db.SetConnMaxIdleTime(3 * time.Minute)
 
 	httpPort := cc.HTTPPort
 	if httpPort <= 0 {

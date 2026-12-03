@@ -2,11 +2,36 @@ package limiter
 
 import (
 	"context"
+	"os"
 	"sort"
+	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/Tencent/WeKnora/internal/types"
 )
+
+const (
+	// defaultInteractiveConcurrencyMultiplier 交互式请求相对于后台并发限额的默认倍率（#1）。
+	defaultInteractiveConcurrencyMultiplier = 4
+	interactiveMultiplierEnvKey             = "WEKNORA_INTERACTIVE_CONCURRENCY_MULTIPLIER"
+	interactiveKeyPrefix                    = "interactive:"
+)
+
+func interactiveConcurrencyMultiplier() int {
+	raw := strings.TrimSpace(os.Getenv(interactiveMultiplierEnvKey))
+	if raw == "" {
+		return defaultInteractiveConcurrencyMultiplier
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil {
+		return defaultInteractiveConcurrencyMultiplier
+	}
+	if n <= 0 {
+		return 0
+	}
+	return n
+}
 
 // The concurrency governor is process-wide, shared by every model-client layer
 // that fronts a provider (chat, vlm). Keeping the singleton here — rather than
@@ -62,17 +87,42 @@ func GateNamedN(ctx context.Context, modelID, modelName string, modelLimit int) 
 	l, defaultLimit := governor, governorN
 	governorMu.RUnlock()
 
-	limit := modelLimit
-	if limit <= 0 {
-		limit = defaultLimit
+	bgLimit := modelLimit
+	if bgLimit <= 0 {
+		bgLimit = defaultLimit
 	}
-	if l == nil || limit <= 0 || !types.IsBackgroundTask(ctx) {
+	if l == nil || bgLimit <= 0 {
 		return noop
 	}
-	if named, ok := l.(interface{ SetModelName(string, string) }); ok {
-		named.SetModelName(modelID, modelName)
+
+	if types.IsBackgroundTask(ctx) {
+		if named, ok := l.(interface{ SetModelName(string, string) }); ok {
+			named.SetModelName(modelID, modelName)
+		}
+		release, err := l.Acquire(ctx, modelID, bgLimit)
+		if err != nil || release == nil {
+			return noop
+		}
+		return release
 	}
-	release, err := l.Acquire(ctx, modelID, limit)
+
+	// #1：交互式请求走独立信号量前缀（不与后台争抢），默认上限为后台限额的 4 倍。
+	// WEKNORA_INTERACTIVE_CONCURRENCY_MULTIPLIER=0 可显式关闭交互式限流。
+	mult := interactiveConcurrencyMultiplier()
+	if mult <= 0 {
+		return noop
+	}
+	interactiveLimit := bgLimit * mult
+	if interactiveLimit <= 0 {
+		return noop
+	}
+	key := interactiveKeyPrefix + modelID
+	if modelName != "" {
+		if named, ok := l.(interface{ SetModelName(string, string) }); ok {
+			named.SetModelName(key, modelName)
+		}
+	}
+	release, err := l.Acquire(ctx, key, interactiveLimit)
 	if err != nil || release == nil {
 		return noop
 	}

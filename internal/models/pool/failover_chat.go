@@ -115,9 +115,40 @@ func (p *FailoverChat) Chat(
 	ctx context.Context, messages []chat.Message, opts *chat.ChatOptions,
 ) (*types.ChatResponse, error) {
 	byID := p.modelsByID()
-	order := p.scheduler.Order(ctx, types.PreferModelIDFromContext(ctx))
+	order, allCooling := p.scheduler.OrderWithCoolingState(ctx, types.PreferModelIDFromContext(ctx))
 	if len(order) == 0 {
 		return nil, ErrNoMember
+	}
+
+	if allCooling {
+		flight, key := p.scheduler.probeFlight()
+		member := order[0]
+		var isLeader bool
+		var leaderResp *types.ChatResponse
+		ch := flight.DoChan(key, func() (any, error) {
+			isLeader = true
+			resp, err := p.tryMemberChat(ctx, byID[member.Key()], member, messages, opts, "")
+			if err != nil {
+				return nil, err
+			}
+			leaderResp = resp
+			return struct{}{}, nil
+		})
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case res := <-ch:
+			if res.Err != nil {
+				return nil, res.Err
+			}
+			if isLeader {
+				return leaderResp, nil
+			}
+			order = p.scheduler.Order(ctx, types.PreferModelIDFromContext(ctx))
+			if len(order) == 0 {
+				return nil, ErrNoMember
+			}
+		}
 	}
 
 	var firstFailure string
@@ -127,40 +158,53 @@ func (p *FailoverChat) Chat(
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		instance := byID[member.Key()]
-		started := time.Now()
-		resp, err := instance.Chat(ctx, messages, opts)
-		elapsed := time.Since(started)
-
+		resp, err := p.tryMemberChat(ctx, byID[member.Key()], member, messages, opts, firstFailure)
 		if err == nil {
-			p.scheduler.RecordSuccess(ctx, member.Key())
-			recCtx := enrichUsageContext(context.WithoutCancel(ctx), opts, respToolNames(resp), nil)
-			p.record(recCtx, member, firstFailure, elapsed, usageOf(resp), nil)
-			if resp != nil {
-				resp.ResolvedModelID = member.ID
-				resp.ResolvedModelName = member.Name
-				resp.PoolID = p.scheduler.PoolID()
-				resp.FailoverFromModelID = firstFailure
-			}
 			return resp, nil
 		}
-
-		outcome := ClassifyError(err)
-		p.record(enrichUsageContext(context.WithoutCancel(ctx), opts, nil, nil),
-			member, firstFailure, elapsed, types.TokenUsage{}, err)
-		if outcome == OutcomeFatal {
-			// The request itself is wrong: another vendor would fail the same way.
-			return nil, fmt.Errorf("%w: %v", ErrFatal, err)
+		if errors.Is(err, ErrFatal) {
+			return nil, err
 		}
 		if firstFailure == "" {
 			firstFailure = member.ID
 		}
 		lastErr = err
-		p.scheduler.RecordFailure(ctx, member.Key(), outcome, err.Error())
-		logger.Warnf(ctx, "model pool %s: member %s failed (%s), trying next",
-			p.scheduler.PoolID(), member.ID, err.Error())
 	}
 	return nil, lastErr
+}
+
+func (p *FailoverChat) tryMemberChat(
+	ctx context.Context, instance chat.Chat, member Member,
+	messages []chat.Message, opts *chat.ChatOptions, firstFailure string,
+) (*types.ChatResponse, error) {
+	started := time.Now()
+	resp, err := instance.Chat(ctx, messages, opts)
+	elapsed := time.Since(started)
+
+	if err == nil {
+		p.scheduler.RecordSuccess(ctx, member.Key())
+		recCtx := enrichUsageContext(context.WithoutCancel(ctx), opts, respToolNames(resp), nil)
+		p.record(recCtx, member, firstFailure, elapsed, usageOf(resp), nil)
+		if resp != nil {
+			resp.ResolvedModelID = member.ID
+			resp.ResolvedModelName = member.Name
+			resp.PoolID = p.scheduler.PoolID()
+			resp.FailoverFromModelID = firstFailure
+		}
+		return resp, nil
+	}
+
+	outcome := ClassifyError(err)
+	p.record(enrichUsageContext(context.WithoutCancel(ctx), opts, nil, nil),
+		member, firstFailure, elapsed, types.TokenUsage{}, err)
+	if outcome == OutcomeFatal {
+		// The request itself is wrong: another vendor would fail the same way.
+		return nil, fmt.Errorf("%w: %v", ErrFatal, err)
+	}
+	p.scheduler.RecordFailure(ctx, member.Key(), outcome, err.Error())
+	logger.Warnf(ctx, "model pool %s: member %s failed (%s), trying next",
+		p.scheduler.PoolID(), member.ID, err.Error())
+	return nil, err
 }
 
 // ChatStream serves a streaming call with failover limited to BEFORE the first
@@ -177,9 +221,40 @@ func (p *FailoverChat) ChatStream(
 	byID := p.modelsByID()
 	// 任务148 铁律 3：HITL resume 走 B+ 软亲和——偏好值由服务端快照经 context
 	// 传入（types.WithPreferModelID），绝不接受客户端指定。
-	order := p.scheduler.Order(ctx, types.PreferModelIDFromContext(ctx))
+	order, allCooling := p.scheduler.OrderWithCoolingState(ctx, types.PreferModelIDFromContext(ctx))
 	if len(order) == 0 {
 		return nil, ErrNoMember
+	}
+
+	if allCooling {
+		flight, key := p.scheduler.probeFlight()
+		member := order[0]
+		var isLeader bool
+		var leaderOut <-chan types.StreamResponse
+		ch := flight.DoChan(key, func() (any, error) {
+			isLeader = true
+			out, err := p.tryMemberStream(ctx, byID[member.Key()], member, messages, opts, "")
+			if err != nil {
+				return nil, err
+			}
+			leaderOut = out
+			return struct{}{}, nil
+		})
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case res := <-ch:
+			if res.Err != nil {
+				return nil, res.Err
+			}
+			if isLeader {
+				return leaderOut, nil
+			}
+			order = p.scheduler.Order(ctx, types.PreferModelIDFromContext(ctx))
+			if len(order) == 0 {
+				return nil, ErrNoMember
+			}
+		}
 	}
 
 	var firstFailure string
@@ -189,53 +264,61 @@ func (p *FailoverChat) ChatStream(
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		instance := byID[member.Key()]
-		started := time.Now()
-		src, err := instance.ChatStream(ctx, messages, opts)
-		if err != nil {
-			outcome := ClassifyError(err)
-			p.record(enrichUsageContext(context.WithoutCancel(ctx), opts, nil, nil),
-				member, firstFailure, time.Since(started), types.TokenUsage{}, err)
-			if outcome == OutcomeFatal {
-				return nil, fmt.Errorf("%w: %v", ErrFatal, err)
-			}
-			if firstFailure == "" {
-				firstFailure = member.ID
-			}
-			lastErr = err
-			p.scheduler.RecordFailure(ctx, member.Key(), outcome, err.Error())
-			logger.Warnf(ctx, "model pool %s: member %s stream start failed (%s), trying next",
-				p.scheduler.PoolID(), member.ID, err.Error())
-			continue
+		out, err := p.tryMemberStream(ctx, byID[member.Key()], member, messages, opts, firstFailure)
+		if err == nil {
+			return out, nil
 		}
-
-		// The first chunk decides. If the member errors before emitting
-		// anything, its first response carries the error and we switch.
-		out := make(chan types.StreamResponse)
-		first, ok, broke := p.awaitFirstChunk(ctx, src)
-		if broke != nil {
-			outcome := ClassifyError(broke)
-			p.record(enrichUsageContext(context.WithoutCancel(ctx), opts, nil, nil),
-				member, firstFailure, time.Since(started), types.TokenUsage{}, broke)
-			if outcome == OutcomeFatal {
-				return nil, fmt.Errorf("%w: %v", ErrFatal, broke)
-			}
-			if firstFailure == "" {
-				firstFailure = member.ID
-			}
-			lastErr = broke
-			p.scheduler.RecordFailure(ctx, member.Key(), outcome, broke.Error())
-			logger.Warnf(ctx, "model pool %s: member %s failed before first byte (%s), trying next",
-				p.scheduler.PoolID(), member.ID, broke.Error())
-			continue
+		if errors.Is(err, ErrFatal) {
+			return nil, err
 		}
-
-		// Committed: this member serves the rest of the stream.
-		p.scheduler.RecordSuccess(ctx, member.Key())
-		go p.relayStream(ctx, member, firstFailure, opts, src, out, ok, first, started)
-		return out, nil
+		if firstFailure == "" {
+			firstFailure = member.ID
+		}
+		lastErr = err
 	}
 	return nil, lastErr
+}
+
+func (p *FailoverChat) tryMemberStream(
+	ctx context.Context, instance chat.Chat, member Member,
+	messages []chat.Message, opts *chat.ChatOptions, firstFailure string,
+) (<-chan types.StreamResponse, error) {
+	started := time.Now()
+	src, err := instance.ChatStream(ctx, messages, opts)
+	if err != nil {
+		outcome := ClassifyError(err)
+		p.record(enrichUsageContext(context.WithoutCancel(ctx), opts, nil, nil),
+			member, firstFailure, time.Since(started), types.TokenUsage{}, err)
+		if outcome == OutcomeFatal {
+			return nil, fmt.Errorf("%w: %v", ErrFatal, err)
+		}
+		p.scheduler.RecordFailure(ctx, member.Key(), outcome, err.Error())
+		logger.Warnf(ctx, "model pool %s: member %s stream start failed (%s), trying next",
+			p.scheduler.PoolID(), member.ID, err.Error())
+		return nil, err
+	}
+
+	// The first chunk decides. If the member errors before emitting
+	// anything, its first response carries the error and we switch.
+	out := make(chan types.StreamResponse)
+	first, ok, broke := p.awaitFirstChunk(ctx, src)
+	if broke != nil {
+		outcome := ClassifyError(broke)
+		p.record(enrichUsageContext(context.WithoutCancel(ctx), opts, nil, nil),
+			member, firstFailure, time.Since(started), types.TokenUsage{}, broke)
+		if outcome == OutcomeFatal {
+			return nil, fmt.Errorf("%w: %v", ErrFatal, broke)
+		}
+		p.scheduler.RecordFailure(ctx, member.Key(), outcome, broke.Error())
+		logger.Warnf(ctx, "model pool %s: member %s failed before first byte (%s), trying next",
+			p.scheduler.PoolID(), member.ID, broke.Error())
+		return nil, broke
+	}
+
+	// Committed: this member serves the rest of the stream.
+	p.scheduler.RecordSuccess(ctx, member.Key())
+	go p.relayStream(ctx, member, firstFailure, opts, src, out, ok, first, started)
+	return out, nil
 }
 
 // awaitFirstChunk reads up to the first usable response, distinguishing

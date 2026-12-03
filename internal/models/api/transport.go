@@ -53,7 +53,9 @@ var httpTransport = &http.Transport{
 	DialContext:         secutils.SSRFSafeDialContext,
 	TLSHandshakeTimeout: 10 * time.Second,
 	IdleConnTimeout:     90 * time.Second,
-	MaxIdleConnsPerHost: 5,
+	MaxIdleConns:        200,
+	MaxIdleConnsPerHost: 64,
+	MaxConnsPerHost:     128,
 }
 
 // HTTPClient is the shared SSRF-safe client every protocol uses.

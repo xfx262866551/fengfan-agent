@@ -35,10 +35,12 @@ func TestBuildCORSConfigFromEnv(t *testing.T) {
 		assert.False(t, cfg.AllowOriginFunc("https://evil.example.com"))
 	})
 
-	t.Run("non-release development mode without whitelist keeps wildcard convenience", func(t *testing.T) {
+	t.Run("non-release development mode without whitelist uses explicit localhost allowlist", func(t *testing.T) {
 		t.Setenv("GIN_MODE", "debug")
 		cfg := buildCORSConfigFromEnv("", gin.DebugMode)
-		assert.Equal(t, []string{"*"}, cfg.AllowOrigins)
+		assert.NotContains(t, cfg.AllowOrigins, "*", "dev fallback must not pair wildcard with credentials")
+		assert.Contains(t, cfg.AllowOrigins, "http://localhost:5173")
+		assert.Contains(t, cfg.AllowOrigins, "http://127.0.0.1:18080")
 		assert.True(t, cfg.AllowCredentials)
 	})
 }
