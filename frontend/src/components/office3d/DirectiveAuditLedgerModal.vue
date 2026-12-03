@@ -103,6 +103,13 @@
         table-layout="auto"
         :max-height="420"
       >
+        <template #target_user_id="{ row }">
+          {{
+            row.target_kind && row.target_kind !== 'human'
+              ? `AI · ${row.target_entity_id || row.target_kind}`
+              : row.target_user_id
+          }}
+        </template>
         <template #directive_type="{ row }">
           {{ t(`officeCollaboration.drawer.types.${row.directive_type}`) }}
         </template>
@@ -158,7 +165,7 @@ const { t } = useI18n()
 const store = useOfficeCollaborationStore()
 
 const DIRECTIVE_TYPES: DirectiveType[] = ['instruct', 'urge', 'assign', 'feedback']
-const DIRECTIVE_STATUSES: DirectiveStatus[] = ['sent', 'delivered', 'read', 'replied', 'completed']
+const DIRECTIVE_STATUSES: DirectiveStatus[] = ['sent', 'delivered', 'read', 'replied', 'completed', 'pending_confirmation', 'executing', 'failed']
 
 const filters = reactive({
   sender_user_id: '',
@@ -257,8 +264,9 @@ async function exportAs(format: 'csv' | 'jsonl') {
 
 function statusTheme(status: string) {
   if (status === 'completed') return 'success'
-  if (status === 'replied') return 'primary'
-  if (status === 'read') return 'warning'
+  if (status === 'replied' || status === 'executing') return 'primary'
+  if (status === 'read' || status === 'pending_confirmation') return 'warning'
+  if (status === 'failed') return 'danger'
   return 'default'
 }
 

@@ -77,6 +77,11 @@ type SupervisorDirectiveService struct {
 	notify  DirectiveNotifier
 	audit   DirectiveAuditSink
 	now     func() time.Time
+	// 任务194/A105：AI 指令新增依赖（全部经强类型窄接口装配，容器 0 匿名断言）。
+	onlineChecker     DirectiveOnlineChecker
+	presence          DirectivePresenceNotifier
+	aiExecutor        DirectiveAIExecutor
+	aiTargetValidator DirectiveAITargetValidator
 }
 
 // NewSupervisorDirectiveServiceForContainer 用容器可解析的具体接口构造服务。
@@ -453,10 +458,14 @@ func (s *SupervisorDirectiveService) advance(
 	if row == nil {
 		return types.ErrDirectiveNotFound
 	}
-	// 已完成是终态：任何后续推进都拒（含重复完成）。
-	if row.Status == types.DirectiveStatusCompleted {
-		if next == types.DirectiveStatusCompleted {
-			return nil // 幂等：重复完成不报错
+	// 任务194/A105：AI 指令不走真人状态推进（read/reply/complete），仅走 ConfirmAIDirective / CompleteAIDirective CAS。
+	if row.TargetKind.IsAITarget() {
+		return types.ErrDirectiveStateConflict
+	}
+	// 已完成/已失败是终态：任何后续推进都拒（含重复完成）。
+	if types.IsTerminalDirectiveStatus(row.Status) {
+		if next == row.Status {
+			return nil // 幂等：重复终态不报错
 		}
 		return types.ErrDirectiveStateConflict
 	}
@@ -500,6 +509,12 @@ func directiveStatusRankOf(s types.DirectiveStatus) int {
 		return 4
 	case types.DirectiveStatusCompleted:
 		return 5
+	case types.DirectiveStatusPendingConfirmation:
+		return 10
+	case types.DirectiveStatusExecuting:
+		return 11
+	case types.DirectiveStatusFailed:
+		return 13
 	}
 	return 0
 }
@@ -514,6 +529,12 @@ func directiveAuditFor(status types.DirectiveStatus) types.DirectiveAuditAction 
 		return types.DirectiveAuditReplied
 	case types.DirectiveStatusCompleted:
 		return types.DirectiveAuditCompleted
+	case types.DirectiveStatusPendingConfirmation:
+		return types.DirectiveAuditPendingConfirmation
+	case types.DirectiveStatusExecuting:
+		return types.DirectiveAuditExecuting
+	case types.DirectiveStatusFailed:
+		return types.DirectiveAuditFailed
 	default:
 		return types.DirectiveAuditSent
 	}
@@ -605,7 +626,19 @@ func (s *SupervisorDirectiveService) ListEvents(
 	if !s.canReadEvents(ctx, row, caller) {
 		return nil, types.ErrDirectiveForbidden
 	}
-	return s.repo.ListEvents(ctx, directiveID)
+	events, err := s.repo.ListEvents(ctx, directiveID)
+	if err != nil {
+		return nil, err
+	}
+	// 任务194/A105 隐私隔离：非发起人查看 AI 指令事件流水时，Note 只保留白名单状态短标识。
+	if row.TargetKind.IsAITarget() && caller.UserID != row.SenderUserID {
+		for _, ev := range events {
+			if ev != nil {
+				ev.Note = sanitizeAIEventNote(ev.Note, types.DirectiveStatus(ev.EventType))
+			}
+		}
+	}
+	return events, nil
 }
 
 // canReadEvents 判定调用者能否读该指令的事件流水。
@@ -703,18 +736,37 @@ func (s *SupervisorDirectiveService) ListDirectives(
 		}
 		q.TargetDeptTenantID = caller.TenantID
 	default:
-		// 普通员工：显式查他人 → 403 + 审计；否则只看发给自己的。
+		// 普通员工：显式查他人 → 403 + 审计。
 		if q.TargetUserID != "" && q.TargetUserID != caller.UserID {
 			s.denyDirectiveAccess(ctx, caller, 0, "employee_peek_others_ledger")
+			return nil, 0, types.ErrDirectiveForbidden
+		}
+		if q.SenderUserID != "" && q.SenderUserID != caller.UserID {
+			s.denyDirectiveAccess(ctx, caller, 0, "employee_peek_others_sender_ledger")
 			return nil, 0, types.ErrDirectiveForbidden
 		}
 		if q.TargetDeptTenantID != 0 && q.TargetDeptTenantID != caller.TenantID {
 			s.denyDirectiveAccess(ctx, caller, q.TargetDeptTenantID, "employee_cross_department_ledger")
 			return nil, 0, types.ErrDirectiveForbidden
 		}
-		q.TargetUserID = caller.UserID
+		// 任务194/A105：普通员工查 AI 工位指令（按 target_kind / target_entity_id / 本人 sender_user_id）
+		// 时锁定为「本人发出 + 本部门」，否则保持既有行为「只看发给本人的真人批示」。
+		if q.TargetKind.IsAITarget() || q.TargetEntityID != "" || (q.SenderUserID == caller.UserID && q.TargetUserID == "") {
+			q.SenderUserID = caller.UserID
+			q.TargetDeptTenantID = caller.TenantID
+		} else {
+			q.TargetUserID = caller.UserID
+		}
 	}
-	return s.repo.ListDirectives(ctx, q)
+	rows, total, err := s.repo.ListDirectives(ctx, q)
+	if err != nil {
+		return nil, 0, err
+	}
+	// 任务194/A105 隐私红线：非发起人永远看不到 AI 指令的正文、回复摘要与执行会话 ID。
+	for _, row := range rows {
+		SanitizeDirectiveForNonSender(row, caller.UserID)
+	}
+	return rows, total, nil
 }
 
 // Inbox 返回某员工的待办指令（发送/已送达/已读）。
@@ -790,11 +842,15 @@ func (s *SupervisorDirectiveService) ExportDirectives(
 		if row == nil {
 			continue
 		}
+		targetLabel := row.TargetUserID
+		if row.TargetKind.IsAITarget() {
+			targetLabel = string(row.TargetKind) + ":" + row.TargetEntityID
+		}
 		exported := &DirectiveExportRow{
 			ID:         row.ID,
 			SentAt:     row.SentAt.Format(time.RFC3339),
 			Sender:     row.SenderUserID,
-			Target:     row.TargetUserID,
+			Target:     targetLabel,
 			DeptTenant: row.TargetDeptTenantID,
 			Type:       string(row.DirectiveType),
 			Status:     string(row.Status),

@@ -23,6 +23,8 @@ import (
 // （/read /reply /complete），每个只动 status 与时间戳。
 type SupervisorDirectiveServicePort interface {
 	CreateDirective(ctx context.Context, in types.DirectiveCreateInput) ([]*types.SupervisorDirective, error)
+	CreateAIDirective(ctx context.Context, in types.DirectiveCreateInput) (*types.SupervisorDirective, error)
+	ConfirmAIDirective(ctx context.Context, directiveID string) (*types.SupervisorDirective, error)
 	MarkRead(ctx context.Context, directiveID string) (*types.SupervisorDirective, error)
 	Reply(ctx context.Context, directiveID, summary string) (*types.SupervisorDirective, error)
 	Complete(ctx context.Context, directiveID string) (*types.SupervisorDirective, error)
@@ -49,6 +51,11 @@ func (h *SupervisorDirectiveHandler) writeDirectiveError(c *gin.Context, err err
 	switch {
 	case errors.Is(err, types.ErrDirectiveForbidden):
 		c.Error(apperrors.NewForbiddenError(types.ErrDirectiveForbidden.Error()))
+	case errors.Is(err, types.ErrDirectiveConfirmForbidden):
+		c.Error(apperrors.NewForbiddenError(types.ErrDirectiveConfirmForbidden.Error()))
+	case errors.Is(err, types.ErrDirectiveSenderOffline):
+		// 发起人离线：用 409 Conflict 而非 403（身份正确但条件不满足）。
+		c.Error(apperrors.NewConflictError(types.ErrDirectiveSenderOffline.Error()))
 	case errors.Is(err, types.ErrDirectiveTargetInvalid):
 		// 收件人不可用用 400：这是请求本身的问题（离职/停用/无部门），
 		// 不是权限问题——发令者通常有权，只是目标不合格。
@@ -128,6 +135,8 @@ func (h *SupervisorDirectiveHandler) CreateDirective(c *gin.Context) {
 // @Param        status query string false "按状态筛选" extensions(x-agent)
 // @Param        directive_type query string false "按类型筛选" extensions(x-agent)
 // @Param        target_user_id query string false "按收件人筛选" extensions(x-agent)
+// @Param        target_kind query string false "按目标类型筛选（human/ai_agent/ai_automation）" extensions(x-agent)
+// @Param        target_entity_id query string false "按AI实体ID筛选" extensions(x-agent)
 // @Param        limit query int false "条数上限" extensions(x-agent,x-agent-maximum=100)
 // @Param        offset query int false "偏移" extensions(x-agent)
 // @Success      200 {object} directiveListResponse
@@ -148,10 +157,12 @@ func (h *SupervisorDirectiveHandler) ListDirectives(c *gin.Context) {
 // directiveQueryFromRequest 从 query 读检索条件。
 func directiveQueryFromRequest(c *gin.Context) types.DirectiveListQuery {
 	q := types.DirectiveListQuery{
-		TargetUserID:  c.Query("target_user_id"),
-		SenderUserID:  c.Query("sender_user_id"),
-		Status:        types.DirectiveStatus(c.Query("status")),
-		DirectiveType: types.DirectiveType(c.Query("directive_type")),
+		TargetUserID:   c.Query("target_user_id"),
+		SenderUserID:   c.Query("sender_user_id"),
+		TargetKind:     types.DirectiveTargetKind(c.Query("target_kind")),
+		TargetEntityID: c.Query("target_entity_id"),
+		Status:         types.DirectiveStatus(c.Query("status")),
+		DirectiveType:  types.DirectiveType(c.Query("directive_type")),
 	}
 	if raw := c.Query("target_dept_tenant_id"); raw != "" {
 		if parsed, err := strconv.ParseUint(raw, 10, 64); err == nil {
@@ -378,4 +389,67 @@ func (h *SupervisorDirectiveHandler) ExportDirectives(c *gin.Context) {
 			row.Type, row.Status, row.Title, row.Content, row.Reply,
 		})
 	}
+}
+
+// 任务194/A105：AI 指令请求体与确认端点。
+
+// directiveCreateAIRequest 是向 AI 工位发令的请求体。
+type directiveCreateAIRequest struct {
+	TargetKind     string `json:"target_kind" binding:"required" extensions:"x-agent" enums:"ai_agent,ai_automation"` // AI 目标类型
+	TargetEntityID string `json:"target_entity_id" binding:"required" extensions:"x-agent"`                           // AI 实体ID
+	DirectiveType  string `json:"directive_type" extensions:"x-agent" enums:"instruct,urge,assign,feedback"`          // 指令类型
+	Title          string `json:"title" binding:"required" extensions:"x-agent"`                                      // 标题
+	Content        string `json:"content" binding:"required" extensions:"x-agent"`                                    // 正文
+}
+
+// CreateAIDirective godoc
+// @Summary      向 AI 数字员工工位下发指令（本部门成员/公司管理员可向有权调用的共享 AI 发令）
+// @Tags         SupervisorDirectives
+// @Accept       json
+// @Produce      json
+// @Param        id path string true "部门租户ID" extensions(x-agent=dept_tenant_id)
+// @Param        request body directiveCreateAIRequest true "AI 指令内容"
+// @Success      201 {object} handler.DataResponse{data=types.SupervisorDirective}
+// @Security     Bearer
+// @x-agent      {"id":"directive.create_ai","role":"viewer","risk":"write","label_param":"title","always_confirm":true}
+// @x-agent-hint "Sends a directive to an AI office seat (shared agent or automation in the caller's department, or any company department for company admins). The directive enters pending_confirmation state; the sender must confirm online before execution starts."
+// @Router       /tenants/{id}/directives/ai [post]
+func (h *SupervisorDirectiveHandler) CreateAIDirective(c *gin.Context) {
+	var req directiveCreateAIRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.Error(apperrors.NewBadRequestError("invalid request body"))
+		return
+	}
+	row, err := h.service.CreateAIDirective(c.Request.Context(), types.DirectiveCreateInput{
+		TargetKind:     types.DirectiveTargetKind(req.TargetKind),
+		TargetEntityID: req.TargetEntityID,
+		DirectiveType:  types.DirectiveType(req.DirectiveType),
+		Title:          req.Title,
+		Content:        req.Content,
+	})
+	if err != nil {
+		h.writeDirectiveError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{"success": true, "data": row})
+}
+
+// ConfirmAIDirective godoc
+// @Summary      发起人在线确认执行 AI 指令（仅发起人本人 + 在线）
+// @Tags         SupervisorDirectives
+// @Produce      json
+// @Param        id path string true "部门租户ID" extensions(x-agent=dept_tenant_id)
+// @Param        directive_id path string true "指令ID" extensions(x-agent=directive_id)
+// @Success      200 {object} handler.DataResponse{data=types.SupervisorDirective}
+// @Security     Bearer
+// @x-agent      {"id":"directive.confirm_ai","role":"viewer","risk":"write","label_param":"directive_id","always_confirm":true}
+// @x-agent-hint "Confirms execution of a pending AI directive. Only the original sender may confirm, and they must be online. Offline senders are rejected; the directive stays pending."
+// @Router       /tenants/{id}/directives/{directive_id}/confirm [post]
+func (h *SupervisorDirectiveHandler) ConfirmAIDirective(c *gin.Context) {
+	row, err := h.service.ConfirmAIDirective(c.Request.Context(), c.Param("directive_id"))
+	if err != nil {
+		h.writeDirectiveError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": row})
 }

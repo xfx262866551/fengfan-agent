@@ -611,6 +611,8 @@ def main() -> int:
             # 任务193/A104 二轮返工：左栏隐藏后全站可回办公室、批示深链、
             # 公司管理员文档工作流 scope=all、3D 初态暂停竞态。
             "src/views/platform/officeR2Panel.test.ts",
+            # 任务194/A105：AI 工位抽屉实体 ID、本人确认/会话跳转守卫、普通员工发令与台账展示。
+            "src/components/office3d/aiDirectiveDrawer.test.ts",
         ]
         for glob_pat in ["AgentStreamDisplay.*.test.*"]:
             for m in sorted((fe_dir / "src" / "views" / "chat" / "components").glob(glob_pat)):

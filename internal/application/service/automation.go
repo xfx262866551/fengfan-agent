@@ -705,6 +705,61 @@ func (s *AutomationService) RunNow(ctx context.Context, id string) (*types.Autom
 	return run, nil
 }
 
+// TriggerSharedSeatRun 任务194/A105：供 AI 工位指令在发起人本人在线确认后触发一次部门共享自动化运行。
+//
+// 校验目标自动化归属 expectedTenantID、已启用且已开启 office_seat_enabled，防并发重入后入队并唤醒调度器。
+func (s *AutomationService) TriggerSharedSeatRun(
+	ctx context.Context, automationID string, expectedTenantID uint64,
+) (*types.AutomationRun, error) {
+	if s == nil || s.db == nil {
+		return nil, apperrors.NewServiceUnavailableError("automation service is not configured")
+	}
+	var a types.Automation
+	if err := s.db.WithContext(ctx).
+		Where("id = ? AND tenant_id = ? AND enabled = ? AND office_seat_enabled = ? AND deleted_at IS NULL",
+			automationID, expectedTenantID, true, true).
+		First(&a).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, apperrors.NewForbiddenError("target automation is not an eligible office AI seat")
+		}
+		return nil, err
+	}
+	busy, err := s.hasLiveRun(s.db.WithContext(ctx), a.ID)
+	if err != nil {
+		return nil, err
+	}
+	if busy {
+		return nil, apperrors.NewConflictError("a run of this automation is already queued or in progress")
+	}
+	run := &types.AutomationRun{
+		AutomationID: a.ID,
+		TenantID:     a.TenantID,
+		ScheduledAt:  s.now().UTC().Truncate(time.Millisecond),
+		TriggerKind:  types.AutomationRunManual,
+		Status:       types.AutomationRunQueued,
+	}
+	if err := s.db.WithContext(ctx).Create(run).Error; err != nil {
+		return nil, err
+	}
+	s.Wake()
+	return run, nil
+}
+
+// GetSharedSeatRun 任务194/A105：供 AI 指令后台观察器只读轮询运行终态与 session_id。
+func (s *AutomationService) GetSharedSeatRun(ctx context.Context, runID string) (*types.AutomationRun, error) {
+	if s == nil || s.db == nil || runID == "" {
+		return nil, nil
+	}
+	var run types.AutomationRun
+	if err := s.db.WithContext(ctx).
+		Select("id, status, session_id").
+		Where("id = ?", runID).
+		First(&run).Error; err != nil {
+		return nil, err
+	}
+	return &run, nil
+}
+
 func (s *AutomationService) hasLiveRun(db *gorm.DB, automationID string) (bool, error) {
 	var n int64
 	err := db.Model(&types.AutomationRun{}).Where("automation_id = ? AND status IN ?", automationID, []string{

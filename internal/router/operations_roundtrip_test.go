@@ -184,6 +184,14 @@ func TestEnterpriseWriteOperationsBuildUsableBodies(t *testing.T) {
 			params: map[string]any{"agent_id": "ag1", "disabled": true},
 			want:   []string{"agent_id", "disabled"},
 		},
+		{
+			id: "directive.create_ai",
+			params: map[string]any{
+				"dept_tenant_id": "11", "target_kind": "ai_agent", "target_entity_id": "ag1",
+				"directive_type": "instruct", "title": "汇总周报", "content": "整理本周研发进展",
+			},
+			want: []string{"target_kind", "target_entity_id", "title", "content"},
+		},
 	}
 
 	for _, tc := range cases {

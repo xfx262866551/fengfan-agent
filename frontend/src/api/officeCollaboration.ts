@@ -204,7 +204,7 @@ export interface OfficeAISeatActivity {
 export type DirectiveType = 'instruct' | 'urge' | 'assign' | 'feedback'
 
 /** 指令状态（5 态，只向前推进）。 */
-export type DirectiveStatus = 'sent' | 'delivered' | 'read' | 'replied' | 'completed'
+export type DirectiveStatus = 'sent' | 'delivered' | 'read' | 'replied' | 'completed' | 'pending_confirmation' | 'executing' | 'failed'
 
 /** 一条上级指令。 */
 export interface SupervisorDirective {
@@ -227,6 +227,10 @@ export interface SupervisorDirective {
   read_at?: string | null
   replied_at?: string | null
   completed_at?: string | null
+  /** 任务194/A105：AI 目标字段。 */
+  target_kind?: 'human' | 'ai_agent' | 'ai_automation'
+  target_entity_id?: string
+  execution_session_id?: string
   created_at: string
   updated_at: string
 }
@@ -259,6 +263,8 @@ export interface DirectiveListQuery {
   target_user_id?: string
   sender_user_id?: string
   target_dept_tenant_id?: number
+  target_kind?: 'human' | 'ai_agent' | 'ai_automation' | ''
+  target_entity_id?: string
   status?: DirectiveStatus | ''
   directive_type?: DirectiveType | ''
   since?: string
@@ -390,6 +396,25 @@ export function completeDirective(tenantId: number | string, directiveId: string
 export function listDirectiveEvents(tenantId: number | string, directiveId: string) {
   return get<{ success: boolean; data: DirectiveEvent[] | null }>(
     `${directiveBase(tenantId)}/${enc(directiveId)}/events`,
+  )
+}
+
+/** 任务194/A105：向 AI 工位下发指令（进入 pending_confirmation 状态）。 */
+export function createAIDirective(
+  tenantId: number | string,
+  input: { target_kind: string; target_entity_id: string; directive_type: string; title: string; content: string },
+) {
+  return post<{ success: boolean; data: SupervisorDirective }>(
+    `${directiveBase(tenantId)}/ai`,
+    input,
+  )
+}
+
+/** 任务194/A105：发起人在线确认执行 AI 指令。 */
+export function confirmAIDirective(tenantId: number | string, directiveId: string) {
+  return post<{ success: boolean; data: SupervisorDirective }>(
+    `${directiveBase(tenantId)}/${enc(directiveId)}/confirm`,
+    {},
   )
 }
 

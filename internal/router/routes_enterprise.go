@@ -180,6 +180,12 @@ func RegisterEnterpriseRoutes(
 		directives.POST("/:directive_id/complete", g.Admin(), h.SupervisorDirectives.CompleteDirective)
 		// 事件流水：可读方 = 发令人 / 收件人 / 目标部门管理员 / 公司根管理员。
 		directives.GET("/:directive_id/events", h.SupervisorDirectives.ListDirectiveEvents)
+		// 任务194/A105：AI 指令发令与在线确认执行。
+		// 与真人发令不同：普通员工有权调用本部门共享 AI，故 AI 发令挂 Viewer 守卫，
+		// 目标合法性（部门共享 + office_seat_enabled + 非 private）由 service 校验；
+		// 确认执行同理挂 Viewer（service 再做发起人本人 + 在线双重校验）。
+		directives.POST("/ai", h.SupervisorDirectives.CreateAIDirective)
+		directives.POST("/:directive_id/confirm", h.SupervisorDirectives.ConfirmAIDirective)
 	}
 
 	// 外部身份映射（任务10/16/132）：钉钉/飞书/企微 → 内部用户；仅 Admin 管理

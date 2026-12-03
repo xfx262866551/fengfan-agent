@@ -4,6 +4,8 @@ import { fetchEventSource } from '@microsoft/fetch-event-source'
 
 import {
   completeDirective as completeDirectiveRequest,
+  confirmAIDirective as confirmAIDirectiveRequest,
+  createAIDirective as createAIDirectiveRequest,
   createDirective,
   getDirectiveInbox,
   getOfficePresence,
@@ -463,6 +465,26 @@ export const useOfficeCollaborationStore = defineStore('officeCollaboration', ()
     return resp.data ?? null
   }
 
+  /** 任务194/A105：向 AI 工位下发指令。 */
+  async function createAIDirective(
+    tenantId: number | string,
+    input: { target_kind: string; target_entity_id: string; directive_type: string; title: string; content: string },
+  ): Promise<SupervisorDirective | null> {
+    const resp = await createAIDirectiveRequest(tenantId, input)
+    directiveRevision.value += 1
+    return resp.data ?? null
+  }
+
+  /** 任务194/A105：发起人在线确认执行 AI 指令。 */
+  async function confirmAIDirective(
+    tenantId: number | string,
+    directiveId: string,
+  ): Promise<SupervisorDirective | null> {
+    const resp = await confirmAIDirectiveRequest(tenantId, directiveId)
+    directiveRevision.value += 1
+    return resp.data ?? null
+  }
+
   return {
     // state
     snapshot,
@@ -499,5 +521,7 @@ export const useOfficeCollaborationStore = defineStore('officeCollaboration', ()
     loadDirectiveEvents,
     ackDirective,
     completeDirective,
+    createAIDirective,
+    confirmAIDirective,
   }
 })

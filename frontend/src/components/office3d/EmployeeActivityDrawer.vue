@@ -68,6 +68,73 @@
           </li>
         </ul>
         <p class="emp-drawer__muted">{{ t('officeCollaboration.drawer.aiSeat.privacy') }}</p>
+
+        <!-- 任务194/A105：管理员对 AI 工位下发指令 -->
+        <template v-if="canSendAIDirective">
+          <h4 class="emp-drawer__section-title">
+            {{ t('officeCollaboration.drawer.aiDirective.title') }}
+          </h4>
+          <t-form label-align="top" class="emp-drawer__form">
+            <t-form-item :label="t('officeCollaboration.drawer.directiveTitleLabel')">
+              <t-input
+                v-model="aiForm.title"
+                :maxlength="200"
+                :placeholder="t('officeCollaboration.drawer.directiveTitlePlaceholder')"
+              />
+            </t-form-item>
+            <t-form-item :label="t('officeCollaboration.drawer.directiveContent')">
+              <t-textarea
+                v-model="aiForm.content"
+                :autosize="{ minRows: 3, maxRows: 6 }"
+                :maxlength="4000"
+                :placeholder="t('officeCollaboration.drawer.aiDirective.contentPlaceholder')"
+              />
+            </t-form-item>
+            <t-button
+              theme="primary"
+              size="small"
+              :loading="aiSending"
+              :disabled="!aiForm.title.trim() || !aiForm.content.trim()"
+              @click="sendAIDirective"
+            >
+              {{ t('officeCollaboration.drawer.aiDirective.send') }}
+            </t-button>
+          </t-form>
+
+          <!-- AI 指令列表：仅发起人可见的待确认/执行中/已完成 -->
+          <div v-if="aiDirectives.length" class="emp-drawer__directives">
+            <div v-for="d in aiDirectives" :key="d.id" class="emp-drawer__directive">
+              <div class="emp-drawer__directive-head">
+                <t-tag size="small" variant="light" :theme="directiveTagTheme(d.status)">
+                  {{ t(`officeCollaboration.drawer.statusLabels.${d.status}`) }}
+                </t-tag>
+                <span class="emp-drawer__directive-title">{{ d.title }}</span>
+                <span class="emp-drawer__directive-time">{{ formatTime(d.sent_at) }}</span>
+              </div>
+              <p v-if="d.content" class="emp-drawer__directive-content">{{ d.content }}</p>
+              <!-- 发起人本人在线确认执行 -->
+              <t-button
+                v-if="d.status === 'pending_confirmation' && d.sender_user_id === authStore.currentUserId"
+                theme="warning"
+                size="small"
+                :loading="confirmingFor === d.id"
+                @click="confirmAIExecution(d.id)"
+              >
+                {{ t('officeCollaboration.drawer.aiDirective.confirm') }}
+              </t-button>
+              <!-- 仅发起人可见的执行会话跳转 -->
+              <t-button
+                v-if="d.execution_session_id && d.sender_user_id === authStore.currentUserId && (d.status === 'executing' || d.status === 'completed')"
+                theme="default"
+                size="small"
+                variant="outline"
+                @click="jumpToSession(d.execution_session_id)"
+              >
+                {{ t('officeCollaboration.drawer.aiDirective.viewSession') }}
+              </t-button>
+            </div>
+          </div>
+        </template>
       </section>
 
       <!-- 以下为人类员工的完整协同抽屉 -->
@@ -540,6 +607,10 @@ function directiveTagTheme(status: string) {
   if (status === 'completed') return 'success'
   if (status === 'replied') return 'primary'
   if (status === 'read') return 'warning'
+  // 任务194/A105：AI 指令状态配色。
+  if (status === 'pending_confirmation') return 'warning'
+  if (status === 'executing') return 'primary'
+  if (status === 'failed') return 'danger'
   return 'default'
 }
 
@@ -554,23 +625,30 @@ function canCompleteDirective(d: SupervisorDirective): boolean {
 /** 拉取抽屉所需的全部数据（时间轴 + 该员工的往来指令）。 */
 async function loadAll() {
   if (!props.visible || !props.tenantId || !props.targetUserId) return
-  // 任务191/A102 复核返工（P1-2）：员工看同僚 → 只展示白名单摘要，
-  // 不请求时间轴与指令（后端对员工查他人时间轴/发令一律 403，
+  // AI 工位没有人类时间轴/真人指令：管理员拉只读脱敏运行摘要 + AI 指令；
+  // 普通员工（peerMode）跳过管理员专属的 AI 运行摘要（免 403 噪音），仍拉取本人发出的 AI 指令（任务194/A105）。
+  if (isAISeat.value) {
+    timeline.value = null
+    directives.value = []
+    timelineLoading.value = false
+    directivesLoading.value = false
+    if (!props.peerMode) {
+      await loadAIActivity()
+    } else {
+      aiActivity.value = null
+      aiActivityError.value = ''
+    }
+    await loadAIDirectives()
+    return
+  }
+  // 任务191/A102 复核返工（P1-2）：员工看人类同僚 → 只展示白名单摘要，
+  // 不请求时间轴与真人指令（后端对员工查他人时间轴/发令一律 403，
   // 前端先收范围，避免制造 403 噪音）。
   if (props.peerMode) {
     timeline.value = null
     directives.value = []
     timelineLoading.value = false
     directivesLoading.value = false
-    return
-  }
-  // AI 工位没有人类时间轴/指令：改拉只读脱敏运行摘要（任务187/A98）。
-  if (isAISeat.value) {
-    timeline.value = null
-    directives.value = []
-    timelineLoading.value = false
-    directivesLoading.value = false
-    await loadAIActivity()
     return
   }
   timelineLoading.value = true
@@ -768,6 +846,89 @@ const durationTimer = window.setInterval(() => {
 onBeforeUnmount(() => {
   window.clearInterval(durationTimer)
 })
+
+// 任务194/A105：AI 工位指令发送与确认逻辑。
+
+/** 任意本部门成员可对本部门共享 AI 工位下发指令（无部门隔离态禁止，目标合法性由后端校验）。 */
+const canSendAIDirective = computed(
+  () => isAISeat.value && !!authStore.currentUserId && store.scope !== 'unassigned',
+)
+
+const aiForm = reactive({
+  title: '',
+  content: '',
+})
+const aiSending = ref(false)
+const aiDirectives = ref<SupervisorDirective[]>([])
+const confirmingFor = ref('')
+
+function resolveAIEntityId(): string {
+  if (member.value?.ai_entity_id) return member.value.ai_entity_id
+  return props.targetUserId.replace(/^ai:(?:ai_agent|ai_automation):/, '')
+}
+
+async function sendAIDirective() {
+  if (aiSending.value || !aiForm.title.trim() || !aiForm.content.trim()) return
+  aiSending.value = true
+  try {
+    const seatKind = member.value?.seat_kind === 'ai_automation' ? 'ai_automation' : 'ai_agent'
+    const entityId = resolveAIEntityId()
+    await store.createAIDirective(props.tenantId, {
+      target_kind: seatKind,
+      target_entity_id: entityId,
+      directive_type: 'instruct',
+      title: aiForm.title,
+      content: aiForm.content,
+    })
+    MessagePlugin.success(t('officeCollaboration.drawer.aiDirective.sent'))
+    aiForm.title = ''
+    aiForm.content = ''
+    await loadAIDirectives()
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || t('officeCollaboration.drawer.directiveFailed'))
+  } finally {
+    aiSending.value = false
+  }
+}
+
+async function confirmAIExecution(directiveId: string) {
+  if (confirmingFor.value) return
+  confirmingFor.value = directiveId
+  try {
+    await store.confirmAIDirective(props.tenantId, directiveId)
+    MessagePlugin.success(t('officeCollaboration.drawer.aiDirective.confirmed'))
+    await loadAIDirectives()
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || t('officeCollaboration.drawer.aiDirective.confirmFailed'))
+  } finally {
+    confirmingFor.value = ''
+  }
+}
+
+function jumpToSession(sessionId: string) {
+  emit('update:visible', false)
+  assistant.setSession(sessionId)
+  assistant.open()
+}
+
+async function loadAIDirectives() {
+  if (!isAISeat.value || !canSendAIDirective.value) return
+  try {
+    const seatKind = member.value?.seat_kind === 'ai_automation' ? 'ai_automation' : 'ai_agent'
+    const entityId = resolveAIEntityId()
+    const { data } = await listDirectives(props.tenantId, {
+      sender_user_id: authStore.currentUserId,
+      target_kind: seatKind,
+      target_entity_id: entityId,
+      limit: 50,
+    })
+    aiDirectives.value = (data?.items ?? []).filter(
+      (d) => d.target_kind && d.target_kind !== 'human' && d.target_entity_id === entityId,
+    )
+  } catch {
+    aiDirectives.value = []
+  }
+}
 </script>
 
 <style scoped>

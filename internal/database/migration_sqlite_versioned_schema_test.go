@@ -90,6 +90,7 @@ var versionedSQLiteColumns = map[string][]string{
 	"tenant_members":        {"job_title", "job_category", "seat_index"},                                                                    // 000085
 	"custom_agents":         {"office_seat_enabled"},                                                                                        // 000085
 	"automations":           {"model_id", "office_seat_enabled"},                                                                            // 000049, 000085
+	"supervisor_directives": {"target_kind", "target_entity_id", "execution_session_id"},                                                    // 000086 (任务194/A105)
 	"users":                 {"is_system_admin", "tokens_revoked_after"},                                                                    // 000053, 000171
 	"knowledges":            {"pending_subtasks_count", "profile", "expires_at", "expiry_notified_at"},                                      // 000056, 000101, 000169
 	"knowledge_bases":       {"profile_config", "generated_profile", "hierarchy", "data_level", "storage_quota", "expiry_retrieval_policy"}, // 000101, 000137, 000061, 000082
@@ -139,7 +140,8 @@ var versionedSQLiteColumns = map[string][]string{
 // 任务179 新增 000083_wiki_portals → 82 升到 83。
 // 任务181 新增 000084_supervisor_directives → 83 升到 84。
 // 任务184 新增 000085_office_campus_and_profiles → 84 升到 85。
-const expectedSQLiteMigrationVersion = 85
+// 任务194 新增 000086_supervisor_directives_ai_target → 85 升到 86。
+const expectedSQLiteMigrationVersion = 86
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)
@@ -196,6 +198,24 @@ func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	).Scan(&directiveStatusDefault))
 	require.Contains(t, directiveStatusDefault, "sent",
 		"supervisor_directives.status default must be sent, got %q", directiveStatusDefault)
+
+	// 任务194/A105：AI 目标三列必须存在且默认值正确。
+	var targetKindDefault, targetEntityDefault, execSessionDefault string
+	require.NoError(t, db.QueryRow(
+		"SELECT COALESCE((SELECT dflt_value FROM pragma_table_info('supervisor_directives') WHERE name = 'target_kind'), '')",
+	).Scan(&targetKindDefault))
+	require.Contains(t, targetKindDefault, "human",
+		"supervisor_directives.target_kind default must be human, got %q", targetKindDefault)
+	require.NoError(t, db.QueryRow(
+		"SELECT COALESCE((SELECT dflt_value FROM pragma_table_info('supervisor_directives') WHERE name = 'target_entity_id'), '')",
+	).Scan(&targetEntityDefault))
+	require.NotEmpty(t, targetEntityDefault,
+		"supervisor_directives.target_entity_id must default to an empty string, not NULL")
+	require.NoError(t, db.QueryRow(
+		"SELECT COALESCE((SELECT dflt_value FROM pragma_table_info('supervisor_directives') WHERE name = 'execution_session_id'), '')",
+	).Scan(&execSessionDefault))
+	require.NotEmpty(t, execSessionDefault,
+		"supervisor_directives.execution_session_id must default to an empty string, not NULL")
 
 	// 任务184/A95：岗位与 AI 工位新列必须带安全默认值，升级后既有数据行为不变。
 	var jobCategoryDefault, agentSeatDefault, automationSeatDefault string

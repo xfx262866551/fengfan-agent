@@ -26880,6 +26880,20 @@ const docTemplate = `{
                         "in": "query"
                     },
                     {
+                        "type": "string",
+                        "x-agent": true,
+                        "description": "按目标类型筛选（human/ai_agent/ai_automation）",
+                        "name": "target_kind",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "x-agent": true,
+                        "description": "按AI实体ID筛选",
+                        "name": "target_entity_id",
+                        "in": "query"
+                    },
+                    {
                         "type": "integer",
                         "x-agent": true,
                         "x-agent-maximum": "100",
@@ -26975,6 +26989,72 @@ const docTemplate = `{
                     "role": "admin"
                 },
                 "x-agent-hint": "Sends a supervisor directive to one colleague (target_user_id) or broadcasts to the caller's department (broadcast=true). Owner/admin only for broadcast; the sender cannot target themselves. The directive is immutable once sent."
+            }
+        },
+        "/tenants/{id}/directives/ai": {
+            "post": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "SupervisorDirectives"
+                ],
+                "summary": "向 AI 数字员工工位下发指令（本部门成员/公司管理员可向有权调用的共享 AI 发令）",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "x-agent": "dept_tenant_id",
+                        "description": "部门租户ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "AI 指令内容",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.directiveCreateAIRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/internal_handler.DataResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.SupervisorDirective"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                },
+                "x-agent": {
+                    "always_confirm": true,
+                    "id": "directive.create_ai",
+                    "label_param": "title",
+                    "risk": "write",
+                    "role": "viewer"
+                },
+                "x-agent-hint": "Sends a directive to an AI office seat (shared agent or automation in the caller's department, or any company department for company admins). The directive enters pending_confirmation state; the sender must confirm online before execution starts."
             }
         },
         "/tenants/{id}/directives/export": {
@@ -27096,6 +27176,68 @@ const docTemplate = `{
                     "role": "admin"
                 },
                 "x-agent-hint": "Closes a directive. Only the sender may complete it; the state machine only moves forward."
+            }
+        },
+        "/tenants/{id}/directives/{directive_id}/confirm": {
+            "post": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "SupervisorDirectives"
+                ],
+                "summary": "发起人在线确认执行 AI 指令（仅发起人本人 + 在线）",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "x-agent": "dept_tenant_id",
+                        "description": "部门租户ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "x-agent": "directive_id",
+                        "description": "指令ID",
+                        "name": "directive_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/internal_handler.DataResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.SupervisorDirective"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                },
+                "x-agent": {
+                    "always_confirm": true,
+                    "id": "directive.confirm_ai",
+                    "label_param": "directive_id",
+                    "risk": "write",
+                    "role": "viewer"
+                },
+                "x-agent-hint": "Confirms execution of a pending AI directive. Only the original sender may confirm, and they must be online. Offline senders are rejected; the directive stays pending."
             }
         },
         "/tenants/{id}/directives/{directive_id}/events": {
@@ -37041,14 +37183,33 @@ const docTemplate = `{
                 "delivered",
                 "read",
                 "replied",
-                "completed"
+                "completed",
+                "pending_confirmation",
+                "executing",
+                "failed"
             ],
             "x-enum-varnames": [
                 "DirectiveStatusSent",
                 "DirectiveStatusDelivered",
                 "DirectiveStatusRead",
                 "DirectiveStatusReplied",
-                "DirectiveStatusCompleted"
+                "DirectiveStatusCompleted",
+                "DirectiveStatusPendingConfirmation",
+                "DirectiveStatusExecuting",
+                "DirectiveStatusFailed"
+            ]
+        },
+        "github_com_Tencent_WeKnora_internal_types.DirectiveTargetKind": {
+            "type": "string",
+            "enum": [
+                "human",
+                "ai_agent",
+                "ai_automation"
+            ],
+            "x-enum-varnames": [
+                "DirectiveTargetHuman",
+                "DirectiveTargetAIAgent",
+                "DirectiveTargetAIAutomation"
             ]
         },
         "github_com_Tencent_WeKnora_internal_types.DirectiveType": {
@@ -45415,6 +45576,9 @@ const docTemplate = `{
                     ],
                     "x-agent": true
                 },
+                "execution_session_id": {
+                    "type": "string"
+                },
                 "id": {
                     "type": "string",
                     "x-agent": "directive_id",
@@ -45459,6 +45623,18 @@ const docTemplate = `{
                 },
                 "target_dept_tenant_id": {
                     "type": "integer"
+                },
+                "target_entity_id": {
+                    "type": "string"
+                },
+                "target_kind": {
+                    "description": "任务194/A105：AI 目标三列。",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.DirectiveTargetKind"
+                        }
+                    ],
+                    "x-agent": true
                 },
                 "target_user_id": {
                     "type": "string"
@@ -53428,6 +53604,52 @@ const docTemplate = `{
                         "active",
                         "disabled"
                     ],
+                    "x-agent": true
+                }
+            }
+        },
+        "internal_handler.directiveCreateAIRequest": {
+            "type": "object",
+            "required": [
+                "content",
+                "target_entity_id",
+                "target_kind",
+                "title"
+            ],
+            "properties": {
+                "content": {
+                    "description": "正文",
+                    "type": "string",
+                    "x-agent": true
+                },
+                "directive_type": {
+                    "description": "指令类型",
+                    "type": "string",
+                    "enum": [
+                        "instruct",
+                        "urge",
+                        "assign",
+                        "feedback"
+                    ],
+                    "x-agent": true
+                },
+                "target_entity_id": {
+                    "description": "AI 实体ID",
+                    "type": "string",
+                    "x-agent": true
+                },
+                "target_kind": {
+                    "description": "AI 目标类型",
+                    "type": "string",
+                    "enum": [
+                        "ai_agent",
+                        "ai_automation"
+                    ],
+                    "x-agent": true
+                },
+                "title": {
+                    "description": "标题",
+                    "type": "string",
                     "x-agent": true
                 }
             }

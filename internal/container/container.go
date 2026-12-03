@@ -1539,6 +1539,21 @@ func BuildContainer(container *dig.Container) *dig.Container {
 			service.NewDirectiveIMNotifier(cardSvc),
 		))
 	}))
+	// 任务194/A105：AI 指令的在线校验、目标校验与执行器装配。
+	// 全部走强类型窄接口：DirectiveOnlineChecker / DirectiveAITargetValidator / DirectiveAIExecutor。
+	must(container.Provide(service.NewOfficeAITargetValidator))
+	must(container.Provide(service.NewRealDirectiveAIExecutorForContainer))
+	must(container.Invoke(func(
+		directives *service.SupervisorDirectiveService,
+		presence *service.TeamPresenceAggregator,
+		validator *service.OfficeAITargetValidator,
+		executor *service.RealDirectiveAIExecutor,
+	) {
+		directives.WithDirectiveOnlineChecker(presence)
+		directives.WithDirectivePresenceNotifier(presence)
+		directives.WithDirectiveAITargetValidator(validator)
+		directives.WithDirectiveAIExecutor(executor)
+	}))
 	must(container.Provide(handler.NewOrganizationHandler))
 	must(container.Provide(handler.NewMemoryHandler))
 	must(container.Provide(handler.NewAutomationHandler))

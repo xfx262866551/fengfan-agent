@@ -83,6 +83,9 @@ func TestDirectiveGuardEngineRoutesExist(t *testing.T) {
 		{http.MethodPost, "/api/v1/tenants/1/directives/d1/reply"},
 		{http.MethodPost, "/api/v1/tenants/1/directives"},
 		{http.MethodPost, "/api/v1/tenants/1/directives/d1/complete"},
+		// 任务194/A105：AI 指令路由。
+		{http.MethodPost, "/api/v1/tenants/1/directives/ai"},
+		{http.MethodPost, "/api/v1/tenants/1/directives/d1/confirm"},
 	} {
 		req := httptest.NewRequest(tc.method, tc.path, nil)
 		rec := httptest.NewRecorder()
@@ -95,19 +98,23 @@ func TestDirectiveGuardEngineRoutesExist(t *testing.T) {
 	}
 }
 
-// TestDirectiveRecipientActionsStayViewer：viewer 必须能过 read/reply 守卫。
+// TestDirectiveRecipientActionsStayViewer：viewer 必须能过 read/reply/AI发令/AI确认 守卫。
 func TestDirectiveRecipientActionsStayViewer(t *testing.T) {
 	engine := directiveRoleEngine(t, types.TenantRoleViewer)
 
 	for _, tc := range []struct{ method, path string }{
 		{http.MethodPost, "/api/v1/tenants/1/directives/d1/read"},
 		{http.MethodPost, "/api/v1/tenants/1/directives/d1/reply"},
+		// 任务194/A105：AI 指令发令与确认对 viewer 放行——
+		// 普通员工有权调用本部门共享 AI，目标合法性由 service 校验。
+		{http.MethodPost, "/api/v1/tenants/1/directives/ai"},
+		{http.MethodPost, "/api/v1/tenants/1/directives/d1/confirm"},
 	} {
 		assert.True(t, directiveGuardAllows(t, engine, tc.method, tc.path),
-			"%s %s 必须对 viewer 放行——收件人本人就是普通员工", tc.method, tc.path)
+			"%s %s 必须对 viewer 放行", tc.method, tc.path)
 	}
 
-	// 管理动作仍必须被拦：发令、完结。
+	// 真人管理动作仍必须被拦：真人发令、完结。
 	for _, tc := range []struct{ method, path string }{
 		{http.MethodPost, "/api/v1/tenants/1/directives"},
 		{http.MethodPost, "/api/v1/tenants/1/directives/d1/complete"},
@@ -121,12 +128,14 @@ func TestDirectiveRecipientActionsStayViewer(t *testing.T) {
 func TestDirectiveCatalogRolesMatchRouteGuards(t *testing.T) {
 	catalog := operations.Builtin()
 
-	for _, id := range []string{"directive.mark_read", "directive.reply"} {
+	// viewer 可用：收件人动作 + AI 指令发令/确认。
+	for _, id := range []string{"directive.mark_read", "directive.reply", "directive.create_ai", "directive.confirm_ai"} {
 		op, ok := catalog.Get(id)
 		require.True(t, ok, "%s 不在目录", id)
 		assert.Equal(t, types.TenantRoleViewer, op.Role,
-			"%s 必须是 viewer：收件人动作不得要求更高角色", id)
+			"%s 必须是 viewer", id)
 	}
+	// admin 才可用：真人发令与完结。
 	for _, id := range []string{"directive.create", "directive.complete"} {
 		op, ok := catalog.Get(id)
 		require.True(t, ok, "%s 不在目录", id)

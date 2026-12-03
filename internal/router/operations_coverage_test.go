@@ -34,6 +34,8 @@ var requiredEnterpriseOperations = map[string]operations.Risk{
 	"directive.inbox":         operations.RiskRead,
 	"directive.events":        operations.RiskRead,
 	"directive.create":        operations.RiskWrite,
+	"directive.create_ai":     operations.RiskWrite,
+	"directive.confirm_ai":    operations.RiskWrite,
 	"directive.mark_read":     operations.RiskWrite,
 	"directive.reply":         operations.RiskWrite,
 	"directive.complete":      operations.RiskWrite,
@@ -228,6 +230,8 @@ func TestEnterpriseCreatesWithoutTargetAlwaysConfirm(t *testing.T) {
 		"agent.share",
 		"portal.issue_token",
 		"borrow.request",
+		"directive.create_ai",
+		"directive.confirm_ai",
 	}
 	for _, id := range creates {
 		op, ok := catalog.Get(id)

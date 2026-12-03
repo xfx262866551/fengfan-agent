@@ -8,12 +8,12 @@ import (
 	"gorm.io/gorm"
 )
 
-// SupervisorDirectiveRepository 持久化上级指令与只追加事件流水（任务181/A92）。
+// SupervisorDirectiveRepository 持久化上级指令与只追加事件流水（任务181/A92, 194/A105）。
 //
 // **这份接口的方法清单就是不可篡改性的全部保证**：
 //   - 没有 UpdateContent / UpdateTitle：正文与标题写进去就不再改；
 //   - 没有 DeleteDirective / DeleteEvent：指令与事件都不会消失；
-//   - 唯一的状态写入是 AdvanceStatus，且只允许向前推进（见实现）。
+//   - 唯一的状态写入是 AdvanceStatus / CASAdvanceStatus，且只允许向前推进（见实现）。
 //
 // 想篡改只能改这个接口——那在 code review 里是一眼可见的越界。
 type SupervisorDirectiveRepository interface {
@@ -24,6 +24,11 @@ type SupervisorDirectiveRepository interface {
 	// AdvanceStatus 把状态推进到 next，并写对应时间戳。
 	// 只更新 status 与时间戳列，**绝不触碰 content/title**。
 	AdvanceStatus(ctx context.Context, id string, next types.DirectiveStatus, at time.Time) error
+	// CASAdvanceStatus 条件推进：仅当当前状态 == expected 时更新为 next（原子抢占）。
+	// 返回受影响行数：1 = 抢占成功，0 = 已被其他并发抢走。任务194/A105 新增。
+	CASAdvanceStatus(ctx context.Context, id string, expected, next types.DirectiveStatus, at time.Time) (int64, error)
+	// SetExecutionSessionID 回写 AI 执行的会话 ID（任务194/A105）。
+	SetExecutionSessionID(ctx context.Context, id, sessionID string, at time.Time) error
 	// SetReplySummary 在「已回复」时写入回复摘要（仅此一次，属流程事实）。
 	SetReplySummary(ctx context.Context, id, summary string, at time.Time) error
 	// ListDirectives 按台账条件检索。
@@ -95,6 +100,41 @@ func (r *supervisorDirectiveRepository) AdvanceStatus(
 		Updates(patch).Error
 }
 
+// CASAdvanceStatus 条件更新：仅当 status == expected 时推进至 next（任务194/A105）。
+//
+// 返回 RowsAffected：1 = 抢占成功，0 = 已被其他并发抢走（幂等安全）。
+// 比悲观行锁更轻量且对 SQLite 友好（SQLite 不支持 SELECT...FOR UPDATE）。
+func (r *supervisorDirectiveRepository) CASAdvanceStatus(
+	ctx context.Context, id string, expected, next types.DirectiveStatus, at time.Time,
+) (int64, error) {
+	patch := map[string]interface{}{
+		"status":     string(next),
+		"updated_at": at,
+	}
+	switch next {
+	case types.DirectiveStatusCompleted:
+		patch["completed_at"] = at
+	}
+	res := r.db.WithContext(ctx).
+		Model(&types.SupervisorDirective{}).
+		Where("id = ? AND status = ?", id, string(expected)).
+		Updates(patch)
+	return res.RowsAffected, res.Error
+}
+
+// SetExecutionSessionID 回写 AI 执行的会话 ID（任务194/A105）。
+func (r *supervisorDirectiveRepository) SetExecutionSessionID(
+	ctx context.Context, id, sessionID string, at time.Time,
+) error {
+	return r.db.WithContext(ctx).
+		Model(&types.SupervisorDirective{}).
+		Where("id = ?", id).
+		Updates(map[string]interface{}{
+			"execution_session_id": sessionID,
+			"updated_at":           at,
+		}).Error
+}
+
 func (r *supervisorDirectiveRepository) SetReplySummary(
 	ctx context.Context, id, summary string, at time.Time,
 ) error {
@@ -120,6 +160,12 @@ func (r *supervisorDirectiveRepository) ListDirectives(
 	}
 	if q.SenderUserID != "" {
 		query = query.Where("sender_user_id = ?", q.SenderUserID)
+	}
+	if q.TargetKind != "" {
+		query = query.Where("target_kind = ?", string(q.TargetKind))
+	}
+	if q.TargetEntityID != "" {
+		query = query.Where("target_entity_id = ?", q.TargetEntityID)
 	}
 	if q.Status != "" {
 		query = query.Where("status = ?", string(q.Status))

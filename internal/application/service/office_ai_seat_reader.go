@@ -143,6 +143,38 @@ func (r *OfficeAISeatReaderDB) ListOfficeAISeats(
 		}
 	}
 
+	// 任务194/A105：正在执行确认中 AI 指令的工位即时回写白名单工作态（零正文/零路径）。
+	if len(out) > 0 {
+		var execRows []struct {
+			TargetKind     string `gorm:"column:target_kind"`
+			TargetEntityID string `gorm:"column:target_entity_id"`
+		}
+		if err := r.db.WithContext(ctx).
+			Table("supervisor_directives").
+			Select("target_kind, target_entity_id").
+			Where("target_dept_tenant_id IN ? AND target_kind IN ? AND status = ?",
+				tenantIDs,
+				[]string{string(types.DirectiveTargetAIAgent), string(types.DirectiveTargetAIAutomation)},
+				string(types.DirectiveStatusExecuting)).
+			Find(&execRows).Error; err == nil && len(execRows) > 0 {
+			execSet := make(map[string]struct{}, len(execRows))
+			for _, er := range execRows {
+				execSet[er.TargetKind+":"+er.TargetEntityID] = struct{}{}
+			}
+			for _, seat := range out {
+				if _, ok := execSet[string(seat.SeatKind)+":"+seat.EntityID]; ok {
+					seat.Status = types.OfficeStatusDrafting
+					if seat.SeatKind == types.OfficeSeatKindAIAutomation {
+						seat.ScreenBadge = "自动化执行中"
+					} else {
+						seat.ScreenBadge = "AI 执行中"
+					}
+					seat.TopicLabel = "正在执行确认指令"
+				}
+			}
+		}
+	}
+
 	// AI 工位稳定排在人类工位之后；同部门按实体 ID 排序分配序号。
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].TenantID != out[j].TenantID {

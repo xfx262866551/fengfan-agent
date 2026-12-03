@@ -4267,6 +4267,9 @@ definitions:
     - read
     - replied
     - completed
+    - pending_confirmation
+    - executing
+    - failed
     type: string
     x-enum-varnames:
     - DirectiveStatusSent
@@ -4274,6 +4277,19 @@ definitions:
     - DirectiveStatusRead
     - DirectiveStatusReplied
     - DirectiveStatusCompleted
+    - DirectiveStatusPendingConfirmation
+    - DirectiveStatusExecuting
+    - DirectiveStatusFailed
+  github_com_Tencent_WeKnora_internal_types.DirectiveTargetKind:
+    enum:
+    - human
+    - ai_agent
+    - ai_automation
+    type: string
+    x-enum-varnames:
+    - DirectiveTargetHuman
+    - DirectiveTargetAIAgent
+    - DirectiveTargetAIAutomation
   github_com_Tencent_WeKnora_internal_types.DirectiveType:
     enum:
     - instruct
@@ -10816,6 +10832,8 @@ definitions:
         allOf:
         - $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.DirectiveType'
         x-agent: true
+      execution_session_id:
+        type: string
       id:
         type: string
         x-agent: directive_id
@@ -10847,6 +10865,13 @@ definitions:
         x-agent: true
       target_dept_tenant_id:
         type: integer
+      target_entity_id:
+        type: string
+      target_kind:
+        allOf:
+        - $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.DirectiveTargetKind'
+        description: 任务194/A105：AI 目标三列。
+        x-agent: true
       target_user_id:
         type: string
       title:
@@ -16814,6 +16839,42 @@ definitions:
         x-agent: true
     required:
     - status
+    type: object
+  internal_handler.directiveCreateAIRequest:
+    properties:
+      content:
+        description: 正文
+        type: string
+        x-agent: true
+      directive_type:
+        description: 指令类型
+        enum:
+        - instruct
+        - urge
+        - assign
+        - feedback
+        type: string
+        x-agent: true
+      target_entity_id:
+        description: AI 实体ID
+        type: string
+        x-agent: true
+      target_kind:
+        description: AI 目标类型
+        enum:
+        - ai_agent
+        - ai_automation
+        type: string
+        x-agent: true
+      title:
+        description: 标题
+        type: string
+        x-agent: true
+    required:
+    - content
+    - target_entity_id
+    - target_kind
+    - title
     type: object
   internal_handler.directiveCreateRequest:
     properties:
@@ -34428,6 +34489,16 @@ paths:
         name: target_user_id
         type: string
         x-agent: true
+      - description: 按目标类型筛选（human/ai_agent/ai_automation）
+        in: query
+        name: target_kind
+        type: string
+        x-agent: true
+      - description: 按AI实体ID筛选
+        in: query
+        name: target_entity_id
+        type: string
+        x-agent: true
       - description: 条数上限
         in: query
         name: limit
@@ -34541,6 +34612,47 @@ paths:
         role: admin
       x-agent-hint: Closes a directive. Only the sender may complete it; the state
         machine only moves forward.
+  /tenants/{id}/directives/{directive_id}/confirm:
+    post:
+      parameters:
+      - description: 部门租户ID
+        in: path
+        name: id
+        required: true
+        type: string
+        x-agent: dept_tenant_id
+      - description: 指令ID
+        in: path
+        name: directive_id
+        required: true
+        type: string
+        x-agent: directive_id
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/internal_handler.DataResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.SupervisorDirective'
+              type: object
+      security:
+      - Bearer: []
+      summary: 发起人在线确认执行 AI 指令（仅发起人本人 + 在线）
+      tags:
+      - SupervisorDirectives
+      x-agent:
+        always_confirm: true
+        id: directive.confirm_ai
+        label_param: directive_id
+        risk: write
+        role: viewer
+      x-agent-hint: Confirms execution of a pending AI directive. Only the original
+        sender may confirm, and they must be online. Offline senders are rejected;
+        the directive stays pending.
   /tenants/{id}/directives/{directive_id}/events:
     get:
       parameters:
@@ -34667,6 +34779,50 @@ paths:
         role: viewer
       x-agent-hint: Replies to a directive with a work summary. Only the recipient
         may reply; the directive body and its replies are append-only.
+  /tenants/{id}/directives/ai:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: 部门租户ID
+        in: path
+        name: id
+        required: true
+        type: string
+        x-agent: dept_tenant_id
+      - description: AI 指令内容
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.directiveCreateAIRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            allOf:
+            - $ref: '#/definitions/internal_handler.DataResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.SupervisorDirective'
+              type: object
+      security:
+      - Bearer: []
+      summary: 向 AI 数字员工工位下发指令（本部门成员/公司管理员可向有权调用的共享 AI 发令）
+      tags:
+      - SupervisorDirectives
+      x-agent:
+        always_confirm: true
+        id: directive.create_ai
+        label_param: title
+        risk: write
+        role: viewer
+      x-agent-hint: Sends a directive to an AI office seat (shared agent or automation
+        in the caller's department, or any company department for company admins).
+        The directive enters pending_confirmation state; the sender must confirm online
+        before execution starts.
   /tenants/{id}/directives/export:
     get:
       produces:
