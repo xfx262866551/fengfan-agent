@@ -1573,6 +1573,11 @@ func (s *knowledgeService) triggerManualProcessing(ctx context.Context,
 
 	newCtx := logger.CloneContext(ctx)
 	go func() {
+		defer func() {
+			if p := recover(); p != nil {
+				logger.Errorf(newCtx, "[knowledge_create] manual processing panic recovered for %s: %v", knowledge.ID, p)
+			}
+		}()
 		if err := s.processChunks(newCtx, kb, knowledge, parsed, opts); err != nil {
 			logger.Warnf(newCtx, "manual processing for knowledge %s: %v", knowledge.ID, err)
 		}

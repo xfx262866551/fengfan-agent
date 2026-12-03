@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net/http"
 	"time"
 
@@ -122,10 +123,10 @@ func WaitBeforeRetry(err error, attempt int, policy RetryPolicy) time.Duration {
 		}
 	}
 	wait := policy.delay(attempt + 1)
-	// ±20% jitter (no rand dependency: derive from the wall clock).
+	// +[0, 20%) 抖动（#7）：使用 Go 标准库并发安全随机源 math/rand/v2，避免同纳秒内多协程同步重试。
 	jitterRange := int64(wait / 5)
 	if jitterRange > 0 {
-		j := time.Now().UnixNano() % jitterRange
+		j := rand.Int64N(jitterRange)
 		wait += time.Duration(j)
 	}
 	return wait

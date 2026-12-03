@@ -121,11 +121,20 @@ func (r *KBAccssReminderRunner) Start() {
 				case <-r.stopCh:
 					return
 				case <-ticker.C:
-					r.Sweep(context.Background())
+					r.safeSweep(context.Background())
 				}
 			}
 		}()
 	})
+}
+
+func (r *KBAccssReminderRunner) safeSweep(ctx context.Context) {
+	defer func() {
+		if p := recover(); p != nil {
+			logger.Errorf(ctx, "[kb_access_reminder] sweep panic recovered: %v", p)
+		}
+	}()
+	r.Sweep(ctx)
 }
 
 // Stop halts the sweep goroutine and blocks until it exits. Safe to call

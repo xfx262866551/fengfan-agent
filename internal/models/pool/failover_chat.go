@@ -65,9 +65,18 @@ type UsageRecord struct {
 // Never wrap this in a concurrency_wrapper: that would give every vendor one
 // shared in-flight budget, which is exactly what a pool exists to avoid.
 type FailoverChat struct {
-	scheduler *Scheduler
-	members   []chat.Chat
-	recorder  UsageRecorder
+	scheduler  *Scheduler
+	members    []chat.Chat
+	recorder   UsageRecorder
+	tenantGate *TenantGate
+}
+
+// WithTenantGate 装配跨调用共享的租户公平调度令牌桶（#10）。
+func (p *FailoverChat) WithTenantGate(g *TenantGate) *FailoverChat {
+	if p != nil {
+		p.tenantGate = g
+	}
+	return p
 }
 
 // NewFailoverChat builds the pool. members must be index-aligned with
@@ -114,6 +123,15 @@ func (p *FailoverChat) modelsByID() map[string]chat.Chat {
 func (p *FailoverChat) Chat(
 	ctx context.Context, messages []chat.Message, opts *chat.ChatOptions,
 ) (*types.ChatResponse, error) {
+	if tid := resolvePoolTenantID(ctx); tid > 0 && p.tenantGate != nil && !p.tenantGate.Allow(tid) {
+		return nil, ErrTenantRateLimited
+	}
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, p.scheduler.cfg.failoverTimeout())
+		defer cancel()
+	}
+
 	byID := p.modelsByID()
 	order, allCooling := p.scheduler.OrderWithCoolingState(ctx, types.PreferModelIDFromContext(ctx))
 	if len(order) == 0 {
@@ -218,6 +236,23 @@ func (p *FailoverChat) tryMemberChat(
 func (p *FailoverChat) ChatStream(
 	ctx context.Context, messages []chat.Message, opts *chat.ChatOptions,
 ) (<-chan types.StreamResponse, error) {
+	if tid := resolvePoolTenantID(ctx); tid > 0 && p.tenantGate != nil && !p.tenantGate.Allow(tid) {
+		return nil, ErrTenantRateLimited
+	}
+	// #9：调用方未设 deadline 时补 90s 兜底；注意绝不能在 ChatStream 顶层直接 defer cancel()，
+	// 否则首包返回 out 后会立刻中断后台 relayStream——仅在未提交错误返回时提前释放，
+	// 已提交的流将 streamCancel 移交 relayStream 结束时释放。
+	streamCancel := func() {}
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		ctx, streamCancel = context.WithTimeout(ctx, p.scheduler.cfg.failoverTimeout())
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			streamCancel()
+		}
+	}()
+
 	byID := p.modelsByID()
 	// 任务148 铁律 3：HITL resume 走 B+ 软亲和——偏好值由服务端快照经 context
 	// 传入（types.WithPreferModelID），绝不接受客户端指定。
@@ -233,7 +268,7 @@ func (p *FailoverChat) ChatStream(
 		var leaderOut <-chan types.StreamResponse
 		ch := flight.DoChan(key, func() (any, error) {
 			isLeader = true
-			out, err := p.tryMemberStream(ctx, byID[member.Key()], member, messages, opts, "")
+			out, err := p.tryMemberStream(ctx, byID[member.Key()], member, messages, opts, "", streamCancel)
 			if err != nil {
 				return nil, err
 			}
@@ -248,6 +283,7 @@ func (p *FailoverChat) ChatStream(
 				return nil, res.Err
 			}
 			if isLeader {
+				committed = true
 				return leaderOut, nil
 			}
 			order = p.scheduler.Order(ctx, types.PreferModelIDFromContext(ctx))
@@ -264,8 +300,9 @@ func (p *FailoverChat) ChatStream(
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		out, err := p.tryMemberStream(ctx, byID[member.Key()], member, messages, opts, firstFailure)
+		out, err := p.tryMemberStream(ctx, byID[member.Key()], member, messages, opts, firstFailure, streamCancel)
 		if err == nil {
+			committed = true
 			return out, nil
 		}
 		if errors.Is(err, ErrFatal) {
@@ -282,6 +319,7 @@ func (p *FailoverChat) ChatStream(
 func (p *FailoverChat) tryMemberStream(
 	ctx context.Context, instance chat.Chat, member Member,
 	messages []chat.Message, opts *chat.ChatOptions, firstFailure string,
+	onStreamDone context.CancelFunc,
 ) (<-chan types.StreamResponse, error) {
 	started := time.Now()
 	src, err := instance.ChatStream(ctx, messages, opts)
@@ -317,7 +355,7 @@ func (p *FailoverChat) tryMemberStream(
 
 	// Committed: this member serves the rest of the stream.
 	p.scheduler.RecordSuccess(ctx, member.Key())
-	go p.relayStream(ctx, member, firstFailure, opts, src, out, ok, first, started)
+	go p.relayStream(ctx, member, firstFailure, opts, src, out, ok, first, started, onStreamDone)
 	return out, nil
 }
 
@@ -354,6 +392,7 @@ func (p *FailoverChat) relayStream(
 	hasFirst bool,
 	first types.StreamResponse,
 	started time.Time,
+	onDone context.CancelFunc,
 ) {
 	var usage types.TokenUsage
 	var streamErr error
@@ -368,6 +407,9 @@ func (p *FailoverChat) relayStream(
 			p.scheduler.RecordFailure(emitCtx, member.Key(), ClassifyError(streamErr), streamErr.Error())
 		}
 		close(out)
+		if onDone != nil {
+			onDone()
+		}
 	}()
 
 	if hasFirst {

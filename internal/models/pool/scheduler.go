@@ -89,10 +89,21 @@ type Config struct {
 	Health HealthStore
 	// Alerter receives long-cooldown (credential) failures. nil = 只记日志。
 	Alerter Alerter
+	// FailoverTimeout 整个 failover 链路兜底超时（#9）；<= 0 默认 90s，仅调用方未设 deadline 时生效。
+	FailoverTimeout time.Duration
 	// Rand is injectable for deterministic weighted selection in tests.
 	Rand *rand.Rand
 	// Now is injectable for cooldown tests.
 	Now func() time.Time
+}
+
+const defaultPoolFailoverBudget = 90 * time.Second
+
+func (c Config) failoverTimeout() time.Duration {
+	if c.FailoverTimeout <= 0 {
+		return defaultPoolFailoverBudget
+	}
+	return c.FailoverTimeout
 }
 
 func (c Config) failureThreshold() int {

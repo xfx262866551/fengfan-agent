@@ -84,6 +84,11 @@ func DispatchEmbedWebhook(ch *types.EmbedChannel, eventType, sessionID string, p
 	}
 	secret := strings.TrimSpace(ch.WebhookSecret)
 	go func() {
+		defer func() {
+			if p := recover(); p != nil {
+				logger.Errorf(context.Background(), "[embed_webhook] panic recovered (%s): %v", eventType, p)
+			}
+		}()
 		ctx, cancel := context.WithTimeout(context.Background(), embedWebhookTimeout)
 		defer cancel()
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(raw))

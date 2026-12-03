@@ -50,6 +50,8 @@ type chatPoolResolver struct {
 	health pool.HealthStore
 	// alerter 在 401/402/403 长冷却时推 IM 告警（未配置时为 noop）。
 	alerter pool.Alerter
+	// tenantGate 跨 GetChatModel 调用共享的租户公平调度令牌桶（#10）。
+	tenantGate *pool.TenantGate
 }
 
 // ollamaChatFactory 是构造单个成员实例所需的最小依赖。
@@ -95,9 +97,10 @@ func newChatPoolResolver(
 	}
 	r := &chatPoolResolver{
 		repo: repo, models: models, recorder: recorder,
-		mu:      sync.Mutex{},
-		health:  health,
-		alerter: alerter,
+		mu:         sync.Mutex{},
+		health:     health,
+		alerter:    alerter,
+		tenantGate: pool.NewTenantGateFromEnv(),
 	}
 	if newChat != nil {
 		r.ollama = &ollamaChatFactory{newChat: newChat}
@@ -362,7 +365,11 @@ func (r *chatPoolResolver) buildPool(ctx context.Context, p *types.ModelPool) (c
 	if err != nil {
 		return nil, err
 	}
-	return pool.NewFailoverChat(r.newScheduler(p, poolMembers), instances, r.recorder)
+	fc, err := pool.NewFailoverChat(r.newScheduler(p, poolMembers), instances, r.recorder)
+	if err != nil {
+		return nil, err
+	}
+	return fc.WithTenantGate(r.tenantGate), nil
 }
 
 // preferDefaultPool 判断本次调用是否应让默认池接管单模型引用。
