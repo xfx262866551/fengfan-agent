@@ -150,7 +150,7 @@ func (r *personalSkillRepository) UpdateSkill(ctx context.Context, e *types.Pers
 			"description":  e.Description,
 			"instructions": e.Instructions,
 			"enabled":      e.Enabled,
-			"updated_at":   time.Now(),
+			"updated_at":   time.Now().UTC(),
 		}).Error
 }
 
@@ -163,7 +163,7 @@ func (r *personalSkillRepository) SetEnabled(
 	return r.db.WithContext(ctx).
 		Model(&types.PersonalSkill{}).
 		Where("id = ? AND tenant_id = ? AND user_id = ?", id, tenantID, userID).
-		Updates(map[string]any{"enabled": enabled, "updated_at": time.Now()}).Error
+		Updates(map[string]any{"enabled": enabled, "updated_at": time.Now().UTC()}).Error
 }
 
 func (r *personalSkillRepository) DeleteSkill(

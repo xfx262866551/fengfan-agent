@@ -20,6 +20,11 @@ type GrantExpirySettler interface {
 
 type grantExpirySettler = GrantExpirySettler
 
+// AuthTokenExpiryCleaner 是认证令牌定期清理的窄接口（#29）。
+type AuthTokenExpiryCleaner interface {
+	CleanupExpiredAuthTokens(ctx context.Context) (int64, error)
+}
+
 // EnterpriseRetentionRunner 企业平台后台定期清理（runbook 定期任务）：
 //  1. 会话消息超 180 天清理（A15；审计表不受影响——业务与审计分离）；
 //  2. 会话级临时文件 TTL 到期清理（A20；ephemeral 为 nil 时跳过）；
@@ -36,6 +41,8 @@ type EnterpriseRetentionRunner struct {
 	// grants 是任务165 新增的可选装配项：不改 NewEnterpriseRetentionRunner
 	// 签名（既有单测不受影响），由 container 通过 SetGrantExpirySettler 注入。
 	grants grantExpirySettler
+	// authTokens 是工单 #29 新增的过期/吊销令牌清理可选装配项。
+	authTokens AuthTokenExpiryCleaner
 
 	startOnce sync.Once
 	stopOnce  sync.Once
@@ -77,6 +84,14 @@ func (r *EnterpriseRetentionRunner) SetGrantExpirySettler(s grantExpirySettler) 
 		return
 	}
 	r.grants = s
+}
+
+// SetAuthTokenCleaner wires the daily auth_tokens cleanup (#29).
+func (r *EnterpriseRetentionRunner) SetAuthTokenCleaner(c AuthTokenExpiryCleaner) {
+	if r == nil {
+		return
+	}
+	r.authTokens = c
 }
 
 // Start spins up the background goroutine; multiple calls are a no-op.
@@ -173,6 +188,15 @@ func (r *EnterpriseRetentionRunner) runOnce() {
 			logger.Warnf(ctx, "[enterprise-retention] borrow grant expiry sweep failed: err=%v", err)
 		} else if expired > 0 {
 			logger.Infof(ctx, "[enterprise-retention] borrow grant expiry sweep done: expired=%d", expired)
+		}
+	}
+
+	// 工单 #29：每日清理已吊销或已过期超过 7 天的认证令牌。
+	if r.authTokens != nil {
+		if deleted, err := r.authTokens.CleanupExpiredAuthTokens(ctx); err != nil {
+			logger.Warnf(ctx, "[enterprise-retention] auth token cleanup failed: err=%v", err)
+		} else if deleted > 0 {
+			logger.Infof(ctx, "[enterprise-retention] auth token cleanup done: deleted=%d", deleted)
 		}
 	}
 }

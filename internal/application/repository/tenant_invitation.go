@@ -254,7 +254,7 @@ func (r *tenantInvitationRepository) MarkStatusIfPending(
 		Updates(map[string]any{
 			"status":       status,
 			"responded_at": respondedAt,
-			"updated_at":   time.Now(),
+			"updated_at":   time.Now().UTC(),
 		})
 	if res.Error != nil {
 		return res.Error
@@ -280,7 +280,7 @@ func (r *tenantInvitationRepository) SweepExpired(
 		Updates(map[string]any{
 			"status":       types.TenantInvitationStatusExpired,
 			"responded_at": now,
-			"updated_at":   time.Now(),
+			"updated_at":   time.Now().UTC(),
 		})
 	if res.Error != nil {
 		return 0, res.Error

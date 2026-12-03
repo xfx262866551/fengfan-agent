@@ -95,7 +95,7 @@ func (r *DepartmentJoinRequestRepository) ListPendingByDepartments(ctx context.C
 // SetReviewed marks the request approved or rejected. Returns
 // ErrDepartmentJoinRequestNotFound when the row is gone.
 func (r *DepartmentJoinRequestRepository) SetReviewed(ctx context.Context, id, status, reviewedBy string) error {
-	now := time.Now()
+	now := time.Now().UTC()
 	result := r.db.WithContext(ctx).Model(&types.DepartmentJoinRequest{}).
 		Where("id = ?", id).
 		Updates(map[string]interface{}{

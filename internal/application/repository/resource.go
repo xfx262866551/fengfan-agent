@@ -103,7 +103,7 @@ func (r *resourceRepository) GetActiveByContentHash(
 
 func (r *resourceRepository) MarkDeleted(ctx context.Context, id string) error {
 	return r.db.WithContext(ctx).Model(&types.StoredResource{}).Where("id = ?", id).
-		Updates(map[string]interface{}{"state": types.ResourceStateDeleted, "deleted_at": time.Now()}).Error
+		Updates(map[string]interface{}{"state": types.ResourceStateDeleted, "deleted_at": time.Now().UTC()}).Error
 }
 
 func (r *resourceRepository) CreateBinding(ctx context.Context, binding *types.ResourceBinding) error {

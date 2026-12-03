@@ -47,6 +47,10 @@ type sqliteRepository struct {
 	// cannot exist in such a build at all, so its writes are skipped instead of
 	// failing every ingestion; Lite release builds always pass the tag.
 	ftsUnavailable bool
+	// #27：定期 FTS5 optimize 后台协程生命周期控制（防单测与进程退出泄漏）。
+	stopCh     chan struct{}
+	stopOnce   sync.Once
+	ftsOptOnce sync.Once
 }
 
 func NewSQLiteRetrieveEngineRepository(db *gorm.DB) interfaces.RetrieveEngineRepository {
@@ -59,6 +63,7 @@ func NewSQLiteRetrieveEngineRepository(db *gorm.DB) interfaces.RetrieveEngineRep
 	repo := &sqliteRepository{
 		db:        db,
 		vecTables: make(map[int]bool),
+		stopCh:    make(chan struct{}),
 	}
 
 	if err := repo.initFTS5(); err != nil {
@@ -69,12 +74,46 @@ func NewSQLiteRetrieveEngineRepository(db *gorm.DB) interfaces.RetrieveEngineRep
 		} else {
 			logger.GetLogger(context.Background()).Errorf("[SQLite] Failed to initialize FTS5 index: %v", err)
 		}
+	} else {
+		repo.startFTS5Optimizer()
 	}
 	enableImageChunkIndexes(db)
 
 	repo.ensureExistingVecTables()
 
 	return repo
+}
+
+// Close 停止后台 FTS5 定期优化协程（#27，实现 io.Closer）。
+func (r *sqliteRepository) Close() error {
+	if r == nil || r.stopCh == nil {
+		return nil
+	}
+	r.stopOnce.Do(func() { close(r.stopCh) })
+	return nil
+}
+
+// startFTS5Optimizer 每 6 小时执行一次 FTS5 segment 合并优化（#27）。
+func (r *sqliteRepository) startFTS5Optimizer() {
+	if r == nil || r.db == nil || r.stopCh == nil {
+		return
+	}
+	r.ftsOptOnce.Do(func() {
+		go func() {
+			ticker := time.NewTicker(6 * time.Hour)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-r.stopCh:
+					return
+				case <-ticker.C:
+					if err := r.db.Exec("INSERT INTO lite_embeddings_fts(lite_embeddings_fts) VALUES('optimize')").Error; err != nil {
+						logger.GetLogger(context.Background()).Warnf("[SQLite] FTS5 periodic optimize failed: %v", err)
+					}
+				}
+			}
+		}()
+	})
 }
 
 // enableImageChunkIndexes repairs image OCR/caption rows that were indexed

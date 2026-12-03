@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/application/repository"
@@ -180,10 +181,12 @@ func NewDBCitationTraceChecker(
 		Agreement: &tierAgreementGateAdapter{repo: repo},
 	}
 	checker := NewCitationTraceChecker(gates, meta)
-	// A65①：预查公司根租户 ID（构造时一次，判定循环里比对）。
+	// A65①：预查公司根租户 ID（构造时限时查询一次，避免无界 context.Background() 阻塞，#25）。
 	var rootTenantID uint64
 	var root types.Tenant
-	if err := db.WithContext(context.Background()).
+	initCtx, initCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer initCancel()
+	if err := db.WithContext(initCtx).
 		Where("parent_id IS NULL AND deleted_at IS NULL").
 		First(&root).Error; err == nil {
 		rootTenantID = root.ID

@@ -31,7 +31,11 @@ func (r *KBAccessGrantRepository) Create(ctx context.Context, grant *types.KBBor
 		grant.ID = uuid.NewString()
 	}
 	grant.Status = types.KBGrantStatusActive
-	grant.CreatedAt = time.Now()
+	grant.CreatedAt = time.Now().UTC()
+	if grant.ExpiresAt != nil {
+		utc := grant.ExpiresAt.UTC()
+		grant.ExpiresAt = &utc
+	}
 	return r.db.WithContext(ctx).Create(grant).Error
 }
 
@@ -61,7 +65,7 @@ func (r *KBAccessGrantRepository) HasActiveGrantForUser(ctx context.Context, use
 	var n int64
 	err := r.db.WithContext(ctx).Model(&types.KBBorrowGrant{}).
 		Where("grantee_user_id = ? AND kb_id = ? AND "+activeGrantFilter,
-			append([]interface{}{userID, kbID}, activeGrantArgs(time.Now())...)...).
+			append([]interface{}{userID, kbID}, activeGrantArgs(time.Now().UTC())...)...).
 		Count(&n).Error
 	return n > 0, err
 }
@@ -72,7 +76,7 @@ func (r *KBAccessGrantRepository) HasActiveGrantForTenant(ctx context.Context, t
 	var n int64
 	err := r.db.WithContext(ctx).Model(&types.KBBorrowGrant{}).
 		Where("grantee_tenant_id = ? AND kb_id = ? AND "+activeGrantFilter,
-			append([]interface{}{tenantID, kbID}, activeGrantArgs(time.Now())...)...).
+			append([]interface{}{tenantID, kbID}, activeGrantArgs(time.Now().UTC())...)...).
 		Count(&n).Error
 	return n > 0, err
 }
@@ -83,7 +87,7 @@ func (r *KBAccessGrantRepository) ListActiveForUser(ctx context.Context, userID 
 	var rows []*types.KBBorrowGrant
 	err := r.db.WithContext(ctx).
 		Where("grantee_user_id = ? AND "+activeGrantFilter,
-			append([]interface{}{userID}, activeGrantArgs(time.Now())...)...).
+			append([]interface{}{userID}, activeGrantArgs(time.Now().UTC())...)...).
 		Order("created_at DESC").
 		Find(&rows).Error
 	return rows, err
@@ -97,7 +101,7 @@ func (r *KBAccessGrantRepository) ListActiveForTenant(
 	var rows []*types.KBBorrowGrant
 	err := r.db.WithContext(ctx).
 		Where("grantee_tenant_id = ? AND "+activeGrantFilter,
-			append([]interface{}{tenantID}, activeGrantArgs(time.Now())...)...).
+			append([]interface{}{tenantID}, activeGrantArgs(time.Now().UTC())...)...).
 		Order("created_at DESC").
 		Find(&rows).Error
 	return rows, err
@@ -117,7 +121,7 @@ func (r *KBAccessGrantRepository) ListByKB(ctx context.Context, kbID string) ([]
 // 取消立即生效（A56⑧/A58④）；借到本部门的授权被撤时，其下的 assign 授权
 // 一并撤销（A57②：来源没了，再分配自然失效）。
 func (r *KBAccessGrantRepository) Revoke(ctx context.Context, id string) error {
-	now := time.Now()
+	now := time.Now().UTC()
 	result := r.db.WithContext(ctx).Model(&types.KBBorrowGrant{}).
 		Where("id = ? OR parent_grant_id = ?", id, id).
 		Where("status = ?", types.KBGrantStatusActive).
@@ -137,7 +141,7 @@ func (r *KBAccessGrantRepository) Revoke(ctx context.Context, id string) error {
 // ExpireDue marks expired active grants and returns their ids, so the caller
 // can notify grantees（A56⑦/A58⑦：到期通知）。由"我的授权"查询触发，被动结算。
 func (r *KBAccessGrantRepository) ExpireDue(ctx context.Context) ([]*types.KBBorrowGrant, error) {
-	now := time.Now()
+	now := time.Now().UTC()
 	var due []*types.KBBorrowGrant
 	if err := r.db.WithContext(ctx).
 		Where("status = ? AND expires_at IS NOT NULL AND expires_at <= ?", types.KBGrantStatusActive, now).
@@ -228,7 +232,7 @@ func (r *KBBorrowRequestRepository) HasPending(ctx context.Context, kbID, userID
 func (r *KBBorrowRequestRepository) SetReviewed(
 	ctx context.Context, id, status, target, reviewer, grantID, comment string,
 ) error {
-	now := time.Now()
+	now := time.Now().UTC()
 	var targetValue interface{}
 	if target != "" {
 		targetValue = target

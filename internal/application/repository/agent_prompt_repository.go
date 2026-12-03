@@ -57,7 +57,7 @@ func (r *AgentPromptRepository) Transition(
 	// A map keeps empty values that a struct update would skip.
 	updates := map[string]interface{}{
 		"status":     t.To,
-		"updated_at": time.Now(),
+		"updated_at": time.Now().UTC(),
 	}
 	if len(t.Response) > 0 {
 		updates["response"] = t.Response
@@ -107,7 +107,7 @@ func (r *AgentPromptRepository) RenewLease(
 ) (bool, error) {
 	res := r.db.WithContext(ctx).Model(&types.AgentPrompt{}).
 		Where("id = ? AND status IN ? AND owner_instance = ?", id, leasedStatuses, owner).
-		Updates(map[string]interface{}{"lease_until": until, "updated_at": time.Now()})
+		Updates(map[string]interface{}{"lease_until": until, "updated_at": time.Now().UTC()})
 	if res.Error != nil {
 		return false, fmt.Errorf("renew agent prompt lease: %w", res.Error)
 	}
@@ -226,7 +226,7 @@ func (r *AgentRunSuspensionRepository) Save(ctx context.Context, row *types.Agen
 	if row == nil || row.AssistantMessageID == "" {
 		return errors.New("agent run suspension requires an assistant message id")
 	}
-	now := time.Now()
+	now := time.Now().UTC()
 	if row.CreatedAt.IsZero() {
 		row.CreatedAt = now
 	}

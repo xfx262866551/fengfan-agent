@@ -55,7 +55,7 @@ func (r *EvalRunRepository) StartRun(
 			return ErrEvalRunAlreadyRunning
 		}
 		if run.StartedAt.IsZero() {
-			run.StartedAt = time.Now()
+			run.StartedAt = time.Now().UTC()
 		}
 		if run.CreatedAt.IsZero() {
 			run.CreatedAt = run.StartedAt
@@ -73,7 +73,7 @@ func (r *EvalRunRepository) FinishRun(
 	ctx context.Context, runID int64, status types.EvalRunStatus,
 	total, passed, failed int, durationMS int64, errorMsg string,
 ) error {
-	now := time.Now()
+	now := time.Now().UTC()
 	updates := map[string]interface{}{
 		"status":       status,
 		"finished_at":  &now,
@@ -182,7 +182,7 @@ func (r *EvalRunRepository) PruneRuns(
 	if err != nil || len(ids) == 0 {
 		return 0, err
 	}
-	now := time.Now()
+	now := time.Now().UTC()
 	res := r.db.WithContext(ctx).Model(&types.EvalRun{}).
 		Where("id IN ?", ids).Update("deleted_at", &now)
 	if res.Error != nil {

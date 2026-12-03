@@ -61,7 +61,7 @@ func (r *messageSuggestionRepository) AcquireGeneration(
 	candidate *types.MessageSuggestionSet,
 	regenerate bool,
 ) (*types.MessageSuggestionSet, bool, error) {
-	now := time.Now()
+	now := time.Now().UTC()
 	leaseUntil := now.Add(3 * time.Minute)
 	candidate.Status = types.SuggestionStatusGenerating
 	candidate.LeaseUntil = &leaseUntil
@@ -138,6 +138,9 @@ func (r *messageSuggestionRepository) AcquireGeneration(
 func (r *messageSuggestionRepository) Save(ctx context.Context, set *types.MessageSuggestionSet) error {
 	if set == nil {
 		return errors.New("message suggestion set is nil")
+	}
+	if set.CreatedAt.IsZero() {
+		return r.db.WithContext(ctx).Omit("CreatedAt").Save(set).Error
 	}
 	return r.db.WithContext(ctx).Save(set).Error
 }

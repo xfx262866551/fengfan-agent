@@ -2,6 +2,7 @@ package container
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"sync"
 	"time"
@@ -16,6 +17,10 @@ import (
 // supervisor killed the process and skipped the rest.
 const cleanupStepTimeout = 5 * time.Second
 
+// defaultCleanupHookTimeout bounds each individual cleanup hook so a single
+// hung callback cannot stall process shutdown indefinitely (#20).
+const defaultCleanupHookTimeout = 10 * time.Second
+
 type cleanupEntry struct {
 	name string
 	fn   types.CleanupFunc
@@ -23,8 +28,9 @@ type cleanupEntry struct {
 
 // ResourceCleaner is a resource cleaner that can be used to clean up resources
 type ResourceCleaner struct {
-	mu       sync.Mutex
-	cleanups []cleanupEntry
+	mu          sync.Mutex
+	cleanups    []cleanupEntry
+	hookTimeout time.Duration
 }
 
 // NewResourceCleaner creates a new resource cleaner
@@ -107,10 +113,29 @@ func (c *ResourceCleaner) Cleanup(ctx context.Context) (errs []error) {
 		ctx = context.Background()
 	}
 
+	timeout := c.hookTimeout
+	if timeout <= 0 {
+		timeout = defaultCleanupHookTimeout
+	}
+
 	for i := len(c.cleanups) - 1; i >= 0; i-- {
-		if err := c.cleanups[i].fn(); err != nil {
-			errs = append(errs, err)
+		entry := c.cleanups[i]
+		// #20：单个 hook 超时必须从 context.Background() 派生，绝不继承已取消/短超时的外层 ctx，
+		// 以免跳过尚未执行的后续关键释放钩子（与既有 cleanup_test 契约一致）。
+		hookCtx, cancel := context.WithTimeout(context.Background(), timeout)
+		done := make(chan error, 1)
+		go func(fn types.CleanupFunc) {
+			done <- fn()
+		}(entry.fn)
+		select {
+		case err := <-done:
+			if err != nil {
+				errs = append(errs, err)
+			}
+		case <-hookCtx.Done():
+			errs = append(errs, fmt.Errorf("cleanup hook %q timed out after %s", entry.name, timeout))
 		}
+		cancel()
 	}
 	if err := ctx.Err(); err != nil {
 		log.Printf("Resource cleanup continued past its deadline: %v", err)

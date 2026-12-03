@@ -122,7 +122,7 @@ func (r *tenantSandboxConfigRepository) Update(
 			"description":  e.Description,
 			"sandbox_type": e.SandboxType,
 			"config":       e.Config,
-			"updated_at":   time.Now(),
+			"updated_at":   time.Now().UTC(),
 		}).Error
 }
 

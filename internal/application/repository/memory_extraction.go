@@ -53,7 +53,7 @@ func subjectMutation[T any](
 func saveExtractionState(tx *gorm.DB, subject *types.MemorySubject) error {
 	return tx.Model(subject).Updates(map[string]interface{}{
 		"extraction_state": subject.ExtractionState, "pending_sessions": subject.PendingSessions,
-		"extract_scheduled_at": subject.ExtractScheduledAt, "updated_at": time.Now(),
+		"extract_scheduled_at": subject.ExtractScheduledAt, "updated_at": time.Now().UTC(),
 	}).Error
 }
 
@@ -81,7 +81,7 @@ func enqueueExtractionSession(tx *gorm.DB, subject *types.MemorySubject, id stri
 	if bump {
 		conflict.DoNothing = false
 		conflict.DoUpdates = clause.Assignments(map[string]interface{}{
-			"revision": gorm.Expr("memory_extraction_sessions.revision + 1"), "pending": true, "updated_at": time.Now(),
+			"revision": gorm.Expr("memory_extraction_sessions.revision + 1"), "pending": true, "updated_at": time.Now().UTC(),
 		})
 	}
 	return tx.Clauses(conflict).Create(&row).Error
@@ -118,7 +118,7 @@ func (r *memoryRepository) EnqueuePendingSession(ctx context.Context, scope inte
 		if err := enqueueExtractionSession(tx, subject, sessionID, true); err != nil {
 			return err
 		}
-		now := time.Now()
+		now := time.Now().UTC()
 		running := subject.ExtractionState.LeaseID != "" && subject.ExtractionState.LeaseUntil.After(now)
 		queued := subject.ExtractScheduledAt != nil && now.Sub(*subject.ExtractScheduledAt) < timeout
 		if !running && !queued {
@@ -139,7 +139,7 @@ func (r *memoryRepository) EnqueuePendingSession(ctx context.Context, scope inte
 func (r *memoryRepository) ClaimPendingSessions(ctx context.Context, scope interfaces.MemoryScope, fallbackSession, leaseID string, ttl time.Duration) (*types.MemoryExtractionBatch, error) {
 	var batch *types.MemoryExtractionBatch
 	err := r.withSubject(ctx, scope, func(tx *gorm.DB, subject *types.MemorySubject) error {
-		now := time.Now()
+		now := time.Now().UTC()
 		if subject.ExtractionState.LeaseID != "" && subject.ExtractionState.LeaseUntil.After(now) {
 			batch = &types.MemoryExtractionBatch{RetryAt: subject.ExtractionState.LeaseUntil}
 			return nil
@@ -169,7 +169,7 @@ func (r *memoryRepository) ClaimPendingSessions(ctx context.Context, scope inter
 }
 
 func validExtractionLease(subject *types.MemorySubject, leaseID string) bool {
-	return subject.ExtractionState.LeaseID == leaseID && subject.ExtractionState.LeaseUntil.After(time.Now())
+	return subject.ExtractionState.LeaseID == leaseID && subject.ExtractionState.LeaseUntil.After(time.Now().UTC())
 }
 
 func (r *memoryRepository) CheckpointExtraction(ctx context.Context, scope interfaces.MemoryScope, leaseID string, session types.MemoryExtractionSession, cursor types.MemoryMessageCursor, drained bool) error {
@@ -189,7 +189,7 @@ func (r *memoryRepository) CheckpointExtraction(ctx context.Context, scope inter
 		// subject's entire history. Completed cursors remain small indexed records.
 		updates := map[string]interface{}{
 			"cursor_at": progress.Cursor.At, "cursor_id": progress.Cursor.ID,
-			"pending": !drained || progress.Revision != session.Revision, "updated_at": time.Now(),
+			"pending": !drained || progress.Revision != session.Revision, "updated_at": time.Now().UTC(),
 		}
 		if progress.FailedAt == nil {
 			updates["failure_count"] = 0
@@ -218,13 +218,13 @@ func (r *memoryRepository) RecordExtractionFailure(
 		}
 		skip = attempts >= 3
 		updates := map[string]interface{}{
-			"failure_count": attempts, "failure_code": failure.Code, "updated_at": time.Now(),
+			"failure_count": attempts, "failure_code": failure.Code, "updated_at": time.Now().UTC(),
 			"failed_at":      nil,
 			"failed_from_at": progress.Cursor.At, "failed_from_id": progress.Cursor.ID,
 			"failed_to_at": failure.End.At, "failed_to_id": failure.End.ID,
 		}
 		if skip {
-			updates["failed_at"] = time.Now()
+			updates["failed_at"] = time.Now().UTC()
 		}
 		return extractionRows(tx, scope).Where("session_id = ?", failure.Session.SessionID).Updates(updates).Error
 	})
@@ -242,7 +242,7 @@ func (r *memoryRepository) FinishExtraction(ctx context.Context, scope interface
 		if err := saveExtractionState(tx, subject); err != nil {
 			return err
 		}
-		return tx.Model(subject).Update("last_extracted_at", time.Now()).Error
+		return tx.Model(subject).Update("last_extracted_at", time.Now().UTC()).Error
 	})
 }
 

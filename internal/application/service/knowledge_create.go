@@ -927,10 +927,12 @@ func (s *knowledgeService) CreateKnowledgeFromManual(ctx context.Context,
 		taskID, err := s.enqueueManualProcessing(ctx, knowledge, cleanContent, false)
 		if err != nil {
 			logger.Errorf(ctx, "Failed to enqueue manual processing task for new knowledge: %v", err)
-			// Non-fatal: mark as failed so user can retry
+			// Non-fatal: mark as failed so user can retry (#21: log failed status write)
 			knowledge.ParseStatus = "failed"
 			knowledge.ErrorMessage = "Failed to enqueue processing task"
-			s.repo.UpdateKnowledge(ctx, knowledge)
+			if updErr := s.repo.UpdateKnowledge(ctx, knowledge); updErr != nil {
+				logger.Warnf(ctx, "Failed to persist failed status for manual knowledge %s: %v", knowledge.ID, updErr)
+			}
 			recordKBActivity(ctx, s.audit, tenantID, kbID, types.AuditActionKnowledgeCreated,
 				"knowledge", knowledge.ID, types.AuditOutcomeFailed, map[string]any{
 					"title": knowledge.Title, "source_type": "manual", "status": status,

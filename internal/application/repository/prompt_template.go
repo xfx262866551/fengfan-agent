@@ -59,7 +59,7 @@ func (r *PromptTemplateRepository) Create(ctx context.Context, row *types.Prompt
 	if row.ID == "" {
 		row.ID = uuid.NewString()
 	}
-	now := time.Now()
+	now := time.Now().UTC()
 	row.CreatedAt = now
 	row.UpdatedAt = now
 	if err := r.db.WithContext(ctx).Create(row).Error; err != nil {
@@ -74,7 +74,7 @@ func (r *PromptTemplateRepository) Create(ctx context.Context, row *types.Prompt
 // Update 更新可变字段（标题/分组/正文/变量/排序/启用）。作用域与归属不在此处改：
 // 把公司模板改成个人模板会让全公司可见性瞬间改变，必须走「删了重建」。
 func (r *PromptTemplateRepository) Update(ctx context.Context, row *types.PromptTemplateEntity) error {
-	row.UpdatedAt = time.Now()
+	row.UpdatedAt = time.Now().UTC()
 	res := r.db.WithContext(ctx).Model(&types.PromptTemplateEntity{}).
 		Where("id = ? AND deleted_at IS NULL", row.ID).
 		Updates(map[string]interface{}{
@@ -100,7 +100,7 @@ func (r *PromptTemplateRepository) Update(ctx context.Context, row *types.Prompt
 
 // SoftDelete 软删一条模板。
 func (r *PromptTemplateRepository) SoftDelete(ctx context.Context, id string) error {
-	now := time.Now()
+	now := time.Now().UTC()
 	res := r.db.WithContext(ctx).Model(&types.PromptTemplateEntity{}).
 		Where("id = ? AND deleted_at IS NULL", id).
 		Updates(map[string]interface{}{"deleted_at": now, "updated_at": now})
@@ -256,7 +256,7 @@ func (r *WorkspaceScenarioCardRepository) Create(
 	if row.ID == "" {
 		row.ID = uuid.NewString()
 	}
-	now := time.Now()
+	now := time.Now().UTC()
 	row.CreatedAt = now
 	row.UpdatedAt = now
 	if err := r.db.WithContext(ctx).Create(row).Error; err != nil {
@@ -272,7 +272,7 @@ func (r *WorkspaceScenarioCardRepository) Create(
 func (r *WorkspaceScenarioCardRepository) Update(
 	ctx context.Context, row *types.WorkspaceScenarioCardEntity,
 ) error {
-	row.UpdatedAt = time.Now()
+	row.UpdatedAt = time.Now().UTC()
 	res := r.db.WithContext(ctx).Model(&types.WorkspaceScenarioCardEntity{}).
 		Where("id = ? AND deleted_at IS NULL", row.ID).
 		Updates(map[string]interface{}{
@@ -298,7 +298,7 @@ func (r *WorkspaceScenarioCardRepository) Update(
 
 // SoftDelete 软删一张卡片。
 func (r *WorkspaceScenarioCardRepository) SoftDelete(ctx context.Context, id string) error {
-	now := time.Now()
+	now := time.Now().UTC()
 	res := r.db.WithContext(ctx).Model(&types.WorkspaceScenarioCardEntity{}).
 		Where("id = ? AND deleted_at IS NULL", id).
 		Updates(map[string]interface{}{"deleted_at": now, "updated_at": now})

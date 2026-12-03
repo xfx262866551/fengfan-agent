@@ -35,8 +35,8 @@ func NewSessionRepository(db *gorm.DB) interfaces.SessionRepository {
 // insert cannot land between account deletion's session list and the user
 // row's soft-delete. A deleted owner returns errWebUserDeleted.
 func (r *sessionRepository) Create(ctx context.Context, session *types.Session) (*types.Session, error) {
-	session.CreatedAt = time.Now()
-	session.UpdatedAt = time.Now()
+	session.CreatedAt = time.Now().UTC()
+	session.UpdatedAt = time.Now().UTC()
 	if err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockLiveWebUser(tx, session.UserID); err != nil {
 			return err
@@ -337,7 +337,7 @@ func (r *sessionRepository) QueryPaged(
 func (r *sessionRepository) SetPinned(
 	ctx context.Context, tenantID uint64, userID string, id string, pinned bool,
 ) (int64, error) {
-	now := time.Now()
+	now := time.Now().UTC()
 	updates := map[string]interface{}{
 		"is_pinned":  pinned,
 		"updated_at": now,
@@ -360,7 +360,7 @@ func (r *sessionRepository) SetPinned(
 
 // Update updates a session
 func (r *sessionRepository) Update(ctx context.Context, session *types.Session, userID string) (int64, error) {
-	session.UpdatedAt = time.Now()
+	session.UpdatedAt = time.Now().UTC()
 	res := applySessionUserScope(r.db.WithContext(ctx).
 		Model(&types.Session{}).
 		Where("tenant_id = ? AND id = ?", session.TenantID, session.ID), userID).
@@ -380,7 +380,7 @@ func (r *sessionRepository) SetOwnerID(ctx context.Context, tenantID uint64, id,
 		Updates(map[string]interface{}{
 			"user_id":           ownerID,
 			"owner_auth_source": types.AuthSourceForBoundOwnerID(ownerID),
-			"updated_at":        time.Now(),
+			"updated_at":        time.Now().UTC(),
 		})
 	return res.RowsAffected, res.Error
 }
@@ -393,7 +393,7 @@ func (r *sessionRepository) UpdateLastRequestState(
 	ctx context.Context, tenantID uint64, userID string, sessionID string,
 	state *types.SessionLastRequestState,
 ) (int64, error) {
-	now := time.Now()
+	now := time.Now().UTC()
 	var stateValue interface{}
 	if state != nil {
 		v, err := state.Value()
@@ -467,7 +467,7 @@ func (r *sessionRepository) CreateForkedWithAssignment(
 		if err := lockLiveWebUser(tx, session.UserID); err != nil {
 			return err
 		}
-		now := time.Now()
+		now := time.Now().UTC()
 		session.CreatedAt = now
 		session.UpdatedAt = now
 		// Session.BeforeCreate would overwrite the ID the fork service already

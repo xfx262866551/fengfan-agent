@@ -1696,7 +1696,9 @@ func (s *knowledgeService) ProcessSummaryGeneration(ctx context.Context, t *asyn
 
 	if kb.SummaryModelID == "" {
 		logger.Warn(ctx, "Knowledge base summary model ID is empty, skipping summary generation")
-		_ = s.repo.UpdateKnowledgeColumn(ctx, payload.KnowledgeID, "summary_status", types.SummaryStatusFailed)
+		if updErr := s.repo.UpdateKnowledgeColumn(ctx, payload.KnowledgeID, "summary_status", types.SummaryStatusFailed); updErr != nil {
+			logger.Warnf(ctx, "Failed to mark summary_status=failed for %s: %v", payload.KnowledgeID, updErr)
+		}
 		summaryOut["skipped"] = "no_summary_model"
 		return nil
 	}

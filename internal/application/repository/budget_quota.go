@@ -70,7 +70,7 @@ func (r *budgetQuotaRepository) Create(ctx context.Context, row *types.BudgetQuo
 	if row.ID == "" {
 		row.ID = uuid.NewString()
 	}
-	now := time.Now()
+	now := time.Now().UTC()
 	row.CreatedAt = now
 	row.UpdatedAt = now
 	if err := r.db.WithContext(ctx).Create(row).Error; err != nil {
@@ -86,7 +86,7 @@ func (r *budgetQuotaRepository) Update(ctx context.Context, row *types.BudgetQuo
 	if row == nil {
 		return errors.New("budget_quota: nil row")
 	}
-	row.UpdatedAt = time.Now()
+	row.UpdatedAt = time.Now().UTC()
 	res := r.db.WithContext(ctx).Model(&types.BudgetQuota{}).
 		Where("id = ? AND deleted_at IS NULL", row.ID).
 		Updates(map[string]interface{}{
@@ -112,7 +112,7 @@ func (r *budgetQuotaRepository) Update(ctx context.Context, row *types.BudgetQuo
 }
 
 func (r *budgetQuotaRepository) SoftDelete(ctx context.Context, id string) error {
-	now := time.Now()
+	now := time.Now().UTC()
 	res := r.db.WithContext(ctx).Model(&types.BudgetQuota{}).
 		Where("id = ? AND deleted_at IS NULL", id).
 		Updates(map[string]interface{}{"deleted_at": now, "updated_at": now})
@@ -210,7 +210,7 @@ func (r *budgetQuotaRepository) TryInsertAlertEvent(
 		evt.ID = uuid.NewString()
 	}
 	if evt.CreatedAt.IsZero() {
-		evt.CreatedAt = time.Now()
+		evt.CreatedAt = time.Now().UTC()
 	}
 	if err := r.db.WithContext(ctx).Create(evt).Error; err != nil {
 		if isUniqueViolation(err) {

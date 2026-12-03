@@ -46,7 +46,7 @@ func (r *agentGrantRepository) SaveGrant(ctx context.Context, grant *types.Agent
 	if grant.Risk == "" {
 		grant.Risk = "write"
 	}
-	now := time.Now()
+	now := time.Now().UTC()
 	if grant.CreatedAt.IsZero() {
 		grant.CreatedAt = now
 	}

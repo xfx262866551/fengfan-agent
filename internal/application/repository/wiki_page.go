@@ -782,7 +782,7 @@ WHERE knowledge_base_id = ? AND id = ? AND deleted_at IS NULL
   AND NOT EXISTS (
     SELECT 1 FROM wiki_folders AS child
     WHERE child.knowledge_base_id = ? AND child.parent_id = ? AND child.deleted_at IS NULL
-  )`, time.Now(), kbID, id, kbID, id, kbID, id)
+  )`, time.Now().UTC(), kbID, id, kbID, id, kbID, id)
 	if result.Error != nil {
 		return result.Error
 	}

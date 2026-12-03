@@ -634,7 +634,7 @@ func (r *chunkRepository) UpdateChunkFieldsByIDs(
 		updates[column] = value
 	}
 	if _, ok := updates["updated_at"]; !ok {
-		updates["updated_at"] = time.Now()
+		updates["updated_at"] = time.Now().UTC()
 	}
 
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -1165,7 +1165,7 @@ func (r *chunkRepository) UpdateChunkFieldsByTagID(
 
 	// Build update query
 	updates := map[string]interface{}{
-		"updated_at": time.Now(),
+		"updated_at": time.Now().UTC(),
 	}
 
 	if isEnabled != nil {

@@ -234,7 +234,7 @@ func (r *knowledgeSpanRepository) CancelAllOpenSpans(
 ) (int64, error) {
 	errorCode = common.CleanInvalidUTF8(errorCode)
 	reason = common.CleanInvalidUTF8(reason)
-	now := time.Now()
+	now := time.Now().UTC()
 	updates := map[string]any{
 		"status":        types.SpanStatusCancelled,
 		"error_code":    errorCode,
@@ -262,7 +262,7 @@ func (r *knowledgeSpanRepository) CancelOpenSpansBeforeAttempt(
 ) (int64, error) {
 	errorCode = common.CleanInvalidUTF8(errorCode)
 	reason = common.CleanInvalidUTF8(reason)
-	now := time.Now()
+	now := time.Now().UTC()
 	res := r.db.WithContext(ctx).Model(&types.KnowledgeProcessingSpan{}).
 		Where("knowledge_id = ? AND attempt < ? AND status IN ?",
 			knowledgeID, attempt,
@@ -288,7 +288,7 @@ func (r *knowledgeSpanRepository) CancelOpenSpansByName(
 	}
 	errorCode = common.CleanInvalidUTF8(errorCode)
 	reason = common.CleanInvalidUTF8(reason)
-	now := time.Now()
+	now := time.Now().UTC()
 	res := r.db.WithContext(ctx).Model(&types.KnowledgeProcessingSpan{}).
 		Where("knowledge_id = ? AND attempt = ? AND name = ? AND status IN ?",
 			knowledgeID, attempt, name,

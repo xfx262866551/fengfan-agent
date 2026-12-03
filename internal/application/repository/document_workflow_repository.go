@@ -73,7 +73,7 @@ func (r *documentWorkflowRepository) List(
 }
 
 func (r *documentWorkflowRepository) Update(ctx context.Context, w *types.DocumentWorkflow) error {
-	w.UpdatedAt = time.Now()
+	w.UpdatedAt = time.Now().UTC()
 	res := r.db.WithContext(ctx).Model(&types.DocumentWorkflow{}).
 		Where("id = ? AND tenant_id = ?", w.ID, w.TenantID).
 		Updates(map[string]any{
@@ -99,7 +99,7 @@ func (r *documentWorkflowRepository) WriteVersion(
 		}
 		w.CurrentVersion = v.Version
 		w.Status = v.Status
-		w.UpdatedAt = time.Now()
+		w.UpdatedAt = time.Now().UTC()
 		return tx.Model(&types.DocumentWorkflow{}).
 			Where("id = ? AND tenant_id = ?", w.ID, w.TenantID).
 			Updates(map[string]any{

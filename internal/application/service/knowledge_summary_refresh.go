@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/tracing/langfuse"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -93,7 +94,9 @@ func enqueueSummaryRefresh(
 	}
 	markFailed := func() {
 		if repo != nil {
-			_ = repo.UpdateKnowledgeColumn(ctx, knowledge.ID, "summary_status", types.SummaryStatusFailed)
+			if updErr := repo.UpdateKnowledgeColumn(ctx, knowledge.ID, "summary_status", types.SummaryStatusFailed); updErr != nil {
+				logger.Warnf(ctx, "[summary-refresh] mark failed for %s: %v", knowledge.ID, updErr)
+			}
 		}
 	}
 	if repo == nil || taskEnqueuer == nil || kbReader == nil {
@@ -129,7 +132,9 @@ func enqueueSummaryRefresh(
 	}
 	task := asynq.NewTask(types.TypeSummaryGeneration, payloadBytes,
 		asynq.Queue(types.QueueSummary), asynq.MaxRetry(3), asynq.Timeout(30*time.Minute))
-	_ = repo.UpdateKnowledgeColumn(ctx, knowledge.ID, "summary_status", types.SummaryStatusPending)
+	if updErr := repo.UpdateKnowledgeColumn(ctx, knowledge.ID, "summary_status", types.SummaryStatusPending); updErr != nil {
+		logger.Warnf(ctx, "[summary-refresh] mark pending for %s: %v", knowledge.ID, updErr)
+	}
 	if _, err = taskEnqueuer.Enqueue(task); err != nil {
 		markFailed()
 		return err

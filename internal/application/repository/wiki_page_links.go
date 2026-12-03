@@ -40,7 +40,7 @@ func (r *wikiPageRepository) AddInLink(
 		query = query.Where("NOT jsonb_exists("+links+", ?)", sourceSlug)
 		value = gorm.Expr(links+" || jsonb_build_array(CAST(? AS text))", sourceSlug)
 	}
-	return query.Updates(map[string]any{"in_links": value, "updated_at": time.Now()}).Error
+	return query.Updates(map[string]any{"in_links": value, "updated_at": time.Now().UTC()}).Error
 }
 
 // RemoveInLink 原子移除该来源的全部重复反链，保留其他并发写入的来源和原数组顺序。
@@ -58,7 +58,7 @@ func (r *wikiPageRepository) RemoveInLink(
 		query = query.Where("jsonb_exists("+links+", ?)", sourceSlug)
 		value = gorm.Expr(links+" - CAST(? AS text)", sourceSlug)
 	}
-	return query.Updates(map[string]any{"in_links": value, "updated_at": time.Now()}).Error
+	return query.Updates(map[string]any{"in_links": value, "updated_at": time.Now().UTC()}).Error
 }
 
 // UpdateLinks 只保存重建得到的链接；旧链接、正文或版本已变化时返回冲突，不覆盖并发写入。
@@ -94,7 +94,7 @@ func (r *wikiPageRepository) UpdateLinks(ctx context.Context, previous, page *ty
 	result := query.Updates(map[string]any{
 		"in_links":   page.InLinks,
 		"out_links":  page.OutLinks,
-		"updated_at": time.Now(),
+		"updated_at": time.Now().UTC(),
 	})
 	if result.Error != nil {
 		return result.Error

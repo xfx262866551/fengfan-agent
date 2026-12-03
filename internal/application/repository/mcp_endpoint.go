@@ -60,7 +60,7 @@ func (r *mcpEndpointRepository) ListByTenant(ctx context.Context, tenantID uint6
 }
 
 func (r *mcpEndpointRepository) Update(ctx context.Context, ep *types.MCPEndpoint) error {
-	return r.db.WithContext(ctx).Save(ep).Error
+	return r.db.WithContext(ctx).Omit("CreatedAt").Save(ep).Error
 }
 
 func (r *mcpEndpointRepository) Delete(ctx context.Context, tenantID uint64, id string) error {
@@ -70,7 +70,7 @@ func (r *mcpEndpointRepository) Delete(ctx context.Context, tenantID uint64, id 
 }
 
 func (r *mcpEndpointRepository) TouchLastUsed(ctx context.Context, id string) error {
-	now := time.Now()
+	now := time.Now().UTC()
 	return r.db.WithContext(ctx).
 		Model(&types.MCPEndpoint{}).
 		Where("id = ?", id).

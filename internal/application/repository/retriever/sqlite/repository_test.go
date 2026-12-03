@@ -33,6 +33,9 @@ func newSQLiteRetrieverTestRepository(t *testing.T) *sqliteRepository {
 
 	repository, ok := NewSQLiteRetrieveEngineRepository(db).(*sqliteRepository)
 	require.True(t, ok)
+	t.Cleanup(func() {
+		_ = repository.Close()
+	})
 	return repository
 }
 

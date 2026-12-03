@@ -45,7 +45,7 @@ func (r *tenantMemberRepository) Create(ctx context.Context, member *types.Tenan
 		member.Status = types.TenantMemberStatusActive
 	}
 	if member.JoinedAt.IsZero() {
-		member.JoinedAt = time.Now()
+		member.JoinedAt = time.Now().UTC()
 	}
 	return r.db.WithContext(ctx).Create(member).Error
 }
@@ -155,7 +155,7 @@ func (r *tenantMemberRepository) UpdateRole(ctx context.Context, userID string, 
 		Where("user_id = ? AND tenant_id = ?", userID, tenantID).
 		Updates(map[string]any{
 			"role":       role,
-			"updated_at": time.Now(),
+			"updated_at": time.Now().UTC(),
 		})
 	if res.Error != nil {
 		return res.Error
@@ -256,7 +256,7 @@ func (r *tenantMemberRepository) DemoteOwnerAtomically(
 			Where("user_id = ? AND tenant_id = ?", userID, tenantID).
 			Updates(map[string]any{
 				"role":       newRole,
-				"updated_at": time.Now(),
+				"updated_at": time.Now().UTC(),
 			})
 		if res.Error != nil {
 			return res.Error

@@ -145,7 +145,7 @@ func (r *memoryRepository) rankInDatabase(
 		  AND (i.expires_at IS NULL OR i.expires_at > ?)`
 	args := []interface{}{
 		literal, scope.TenantID, scope.SubjectID,
-		query.ModelID, len(query.Vector), types.MemoryStatusActive, time.Now(),
+		query.ModelID, len(query.Vector), types.MemoryStatusActive, time.Now().UTC(),
 	}
 	if len(query.Kinds) > 0 {
 		sql += ` AND i.kind IN ?`
@@ -184,7 +184,7 @@ func (r *memoryRepository) rankInProcess(
 		  AND (i.expires_at IS NULL OR i.expires_at > ?)`
 	args := []interface{}{
 		scope.TenantID, scope.SubjectID,
-		query.ModelID, len(query.Vector), types.MemoryStatusActive, time.Now(),
+		query.ModelID, len(query.Vector), types.MemoryStatusActive, time.Now().UTC(),
 	}
 	if len(query.Kinds) > 0 {
 		sql += ` AND i.kind IN ?`

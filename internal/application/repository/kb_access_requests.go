@@ -87,7 +87,7 @@ func (r *kbAccessRequestRepository) Approve(
 		Updates(map[string]interface{}{
 			"status":         string(types.KBAccessRequestApproved),
 			"reviewed_by":    reviewedBy,
-			"reviewed_at":    time.Now(),
+			"reviewed_at":    time.Now().UTC(),
 			"review_message": reviewMessage,
 			"expires_at":     expiresAt,
 		})
@@ -110,7 +110,7 @@ func (r *kbAccessRequestRepository) Reject(
 		Updates(map[string]interface{}{
 			"status":         string(types.KBAccessRequestRejected),
 			"reviewed_by":    reviewedBy,
-			"reviewed_at":    time.Now(),
+			"reviewed_at":    time.Now().UTC(),
 			"review_message": reviewMessage,
 		})
 	if res.Error != nil {
@@ -127,7 +127,7 @@ func (r *kbAccessRequestRepository) Reject(
 // sweep below keeps the answer fresh without trusting stale client state.
 func (r *kbAccessRequestRepository) HasApprovedGrant(ctx context.Context, userID string, kbID string) (bool, error) {
 	var count int64
-	now := time.Now()
+	now := time.Now().UTC()
 	err := r.db.WithContext(ctx).Model(&types.KBAccessRequest{}).
 		Where("requester_user_id = ? AND knowledge_base_id = ? AND status = ? AND (expires_at IS NULL OR expires_at > ?)",
 			userID, kbID, string(types.KBAccessRequestApproved), now).

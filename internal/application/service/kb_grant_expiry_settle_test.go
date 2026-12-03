@@ -92,8 +92,8 @@ func TestEnterpriseRetentionSettlesExpiredBorrowGrantsAndNotifiesOnce(t *testing
 	sqlDB.SetMaxOpenConns(1)
 	require.NoError(t, db.AutoMigrate(&types.KBBorrowGrant{}, &types.Notification{}))
 
-	expiredAt := time.Now().Add(-time.Hour)
-	futureAt := time.Now().Add(72 * time.Hour)
+	expiredAt := time.Now().UTC().Add(-time.Hour)
+	futureAt := time.Now().UTC().Add(72 * time.Hour)
 	grantee := "user-grantee"
 	require.NoError(t, db.Create(&types.KBBorrowGrant{
 		ID: "g-expired", KBID: "kb-1", GrantKind: types.KBGrantKindBorrow,

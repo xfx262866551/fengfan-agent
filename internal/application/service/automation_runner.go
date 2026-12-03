@@ -161,7 +161,9 @@ func (s *AutomationService) record(ctx context.Context, run *types.AutomationRun
 	}
 	if out.pause != "" {
 		if a, err := s.automationOf(ctx, run); err == nil {
-			_ = s.pause(ctx, a, out.pause)
+			if pErr := s.pause(ctx, a, out.pause); pErr != nil {
+				logger.Warnf(ctx, "Pause automation %s after run %s failed: %v", a.ID, run.ID, pErr)
+			}
 		}
 	}
 	s.Wake()
@@ -299,7 +301,10 @@ func (s *AutomationService) runOnce(ctx context.Context, run *types.AutomationRu
 			return failed("could not open the conversation: " + err.Error())
 		}
 		if a.SessionMode == types.AutomationSessionPersistent && s.streams != nil {
-			if live, _, _ := s.streams.GetLiveRun(ctx, session.ID); live != "" {
+			live, _, liveErr := s.streams.GetLiveRun(ctx, session.ID)
+			if liveErr != nil {
+				logger.Warnf(ctx, "Check live run for session %s failed: %v", session.ID, liveErr)
+			} else if live != "" {
 				return runOutcome{status: types.AutomationRunSkipped, reason: "its conversation was busy"}
 			}
 		}
@@ -329,7 +334,9 @@ func (s *AutomationService) runOnce(ctx context.Context, run *types.AutomationRu
 	}
 	out := s.agentQA(ctx, req, session, answer)
 	if resume != nil && out.status != types.AutomationRunAwaitingApproval {
-		_ = s.broker.Suspensions().Delete(context.WithoutCancel(ctx), answer.ID, resume.Prompt.ID)
+		if delErr := s.broker.Suspensions().Delete(context.WithoutCancel(ctx), answer.ID, resume.Prompt.ID); delErr != nil {
+			logger.Warnf(ctx, "Delete automation suspension %s/%s failed: %v", answer.ID, resume.Prompt.ID, delErr)
+		}
 	}
 	if out.status == types.AutomationRunFailed && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		out.reason = fmt.Sprintf("the run took longer than %s", limit)

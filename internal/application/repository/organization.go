@@ -61,7 +61,7 @@ func (r *organizationRepository) GetByInviteCode(ctx context.Context, inviteCode
 		}
 		return nil, err
 	}
-	if org.InviteCodeExpiresAt != nil && org.InviteCodeExpiresAt.Before(time.Now()) {
+	if org.InviteCodeExpiresAt != nil && org.InviteCodeExpiresAt.Before(time.Now().UTC()) {
 		return nil, ErrInviteCodeExpired
 	}
 	return &org, nil

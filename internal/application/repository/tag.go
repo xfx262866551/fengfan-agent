@@ -24,9 +24,9 @@ func (r *knowledgeTagRepository) Create(ctx context.Context, tag *types.Knowledg
 	return r.db.WithContext(ctx).Create(tag).Error
 }
 
-// Update updates a knowledge tag
+// Update updates a knowledge tag (#19: protect CreatedAt)
 func (r *knowledgeTagRepository) Update(ctx context.Context, tag *types.KnowledgeTag) error {
-	return r.db.WithContext(ctx).Save(tag).Error
+	return r.db.WithContext(ctx).Omit("CreatedAt").Save(tag).Error
 }
 
 // GetByID gets a knowledge tag by ID

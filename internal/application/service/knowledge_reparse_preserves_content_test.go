@@ -261,6 +261,9 @@ func newReparseE2EHarness(t *testing.T) *reparseE2EHarness {
 	fileSvc := filesvc.NewResourceCatalogFileService(filesvc.NewLocalFileService(t.TempDir(), ""), catalog)
 
 	sqliteRepo := sqliteRetrieverRepo.NewSQLiteRetrieveEngineRepository(db)
+	if closer, ok := sqliteRepo.(io.Closer); ok {
+		t.Cleanup(func() { _ = closer.Close() })
+	}
 	hybridEngine := retrieverSvc.NewKVHybridRetrieveEngine(sqliteRepo, types.SQLiteRetrieverEngineType)
 	registry := retrieverSvc.NewRetrieveEngineRegistry(nil, nil)
 	require.NoError(t, registry.Register(hybridEngine))

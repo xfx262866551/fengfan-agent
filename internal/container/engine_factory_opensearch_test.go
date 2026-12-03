@@ -96,7 +96,7 @@ func TestInitRetrieveEngineRegistry_OpenSearchEnvPath(t *testing.T) {
 
 	// nil store repository and engine factory: this exercises the env-driver
 	// path, which never rebuilds a database-backed store.
-	registry, err := initRetrieveEngineRegistry(db, &config.Config{}, &fakeAuditSvc{}, nil, nil)
+	registry, err := initRetrieveEngineRegistry(db, &config.Config{}, &fakeAuditSvc{}, nil, nil, optionalRetrieveCleaner{})
 	if err != nil {
 		t.Fatalf("initRetrieveEngineRegistry: %v", err)
 	}

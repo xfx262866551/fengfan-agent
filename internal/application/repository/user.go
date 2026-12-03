@@ -280,7 +280,7 @@ func (r *userRepository) SetUserActive(ctx context.Context, userID, actorID stri
 			}
 		}
 		user.IsActive = active
-		user.UpdatedAt = time.Now()
+		user.UpdatedAt = time.Now().UTC()
 		if err := tx.Model(&user).Updates(map[string]any{
 			"is_active": active, "updated_at": user.UpdatedAt,
 		}).Error; err != nil {
@@ -451,9 +451,9 @@ func (r *authTokenRepository) DeleteToken(ctx context.Context, id string) error 
 	return r.db.WithContext(ctx).Where("id = ?", id).Delete(&types.AuthToken{}).Error
 }
 
-// DeleteExpiredTokens deletes all expired tokens
+// DeleteExpiredTokens deletes all expired tokens (dialect-safe UTC timestamp, #29)
 func (r *authTokenRepository) DeleteExpiredTokens(ctx context.Context) error {
-	return r.db.WithContext(ctx).Where("expires_at < NOW()").Delete(&types.AuthToken{}).Error
+	return r.db.WithContext(ctx).Where("expires_at < ?", time.Now().UTC()).Delete(&types.AuthToken{}).Error
 }
 
 // RevokeTokensByUserID revokes all tokens for a user

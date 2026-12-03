@@ -198,7 +198,7 @@ func (r *tenantSkillRepository) UpdateSkill(ctx context.Context, e *types.Tenant
 			"status":                e.Status,
 			"error":                 e.Error,
 			"installing_since":      e.InstallingSince,
-			"updated_at":            time.Now(),
+			"updated_at":            time.Now().UTC(),
 		}).Error
 }
 
@@ -210,7 +210,7 @@ func (r *tenantSkillRepository) UpdateSkillEnvs(
 	return r.db.WithContext(ctx).
 		Model(&types.TenantSkillEntity{}).
 		Where("tenant_id = ? AND sandbox_config_id = ? AND id = ?", tenantID, configID, skillID).
-		Updates(map[string]any{"envs": envs, "updated_at": time.Now()}).Error
+		Updates(map[string]any{"envs": envs, "updated_at": time.Now().UTC()}).Error
 }
 
 // UpdateSkillAdminState writes the two columns an admin request owns, together,
@@ -229,7 +229,7 @@ func (r *tenantSkillRepository) UpdateSkillAdminState(
 		Updates(map[string]any{
 			"enabled":    enabled,
 			"envs":       envs,
-			"updated_at": time.Now(),
+			"updated_at": time.Now().UTC(),
 		}).Error
 }
 
@@ -284,12 +284,12 @@ func (r *tenantSkillRepository) CreateSnapshotRow(
 func (r *tenantSkillRepository) MarkSnapshotState(
 	ctx context.Context, tenantID uint64, id, state, snapshotID string,
 ) error {
-	updates := map[string]any{"state": state, "updated_at": time.Now()}
+	updates := map[string]any{"state": state, "updated_at": time.Now().UTC()}
 	if snapshotID != "" {
 		updates["snapshot_id"] = snapshotID
 	}
 	if state == types.SkillSnapshotStateSuperseded {
-		now := time.Now()
+		now := time.Now().UTC()
 		updates["superseded_at"] = &now
 	}
 	return r.db.WithContext(ctx).
@@ -467,7 +467,7 @@ func (r *tenantSkillRepository) UpdateCatalog(ctx context.Context, e *types.Tena
 			"instructions":  e.Instructions,
 			"bundle_ref":    e.BundleRef,
 			"bundle_sha256": e.BundleSHA256,
-			"updated_at":    time.Now(),
+			"updated_at":    time.Now().UTC(),
 		}).Error
 }
 

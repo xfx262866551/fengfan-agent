@@ -74,7 +74,7 @@ func (r *externalDataSourceRepository) Update(
 	if ds.TenantID == 0 || ds.ID == "" {
 		return errors.New("external_datasource: tenant_id and id are required")
 	}
-	ds.UpdatedAt = time.Now()
+	ds.UpdatedAt = time.Now().UTC()
 	// tenant 条件写进 WHERE：即使调用方传了一个别家租户的 id，也只会更新 0 行。
 	res := r.db.WithContext(ctx).Model(&types.ExternalDataSource{}).
 		Where("tenant_id = ? AND id = ?", ds.TenantID, ds.ID).

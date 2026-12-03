@@ -1633,9 +1633,12 @@ func (s *BudgetQuotaService) List(
 	deptNames, userNames, poolNames := s.loadQuotaDisplayLookups(ctx, perms.RootTenantID, rows)
 	views := make([]*BudgetQuotaView, 0, len(rows))
 	for _, r := range rows {
-		usedTokens, usedCost, _ := s.getMonthlyUsageCached(
+		usedTokens, usedCost, uErr := s.getMonthlyUsageCached(
 			ctx, perms.RootTenantID, types.BudgetScopeType(r.ScopeType), r.ScopeID,
 		)
+		if uErr != nil {
+			logger.Warnf(ctx, "[budget] list usage lookup failed scope=%s/%s: %v", r.ScopeType, r.ScopeID, uErr)
+		}
 		pct, hitWarn, hitLimit := computeQuotaProgress(r, usedTokens, usedCost)
 		status := "normal"
 		if !r.Enabled {
@@ -1692,7 +1695,10 @@ func (s *BudgetQuotaService) List(
 		})
 	}
 
-	alerts, _ := s.repo.ListAlertEvents(ctx, perms.RootTenantID, monthKey, 50)
+	alerts, alertErr := s.repo.ListAlertEvents(ctx, perms.RootTenantID, monthKey, 50)
+	if alertErr != nil {
+		logger.Warnf(ctx, "[budget] list alert events failed root=%d month=%s: %v", perms.RootTenantID, monthKey, alertErr)
+	}
 	if !perms.IsCompanyAdmin {
 		filteredAlerts := make([]*types.BudgetAlertEvent, 0, len(alerts))
 		for _, a := range alerts {

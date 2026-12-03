@@ -185,9 +185,9 @@ func applyKnowledgeListFilter(query *gorm.DB, filter types.KnowledgeListFilter) 
 	// 运维关心的是"有期限且需要处置"的文档。
 	switch filter.Expiry {
 	case types.KnowledgeExpiryFilterExpired:
-		query = query.Where("expires_at IS NOT NULL AND expires_at <= ?", time.Now())
+		query = query.Where("expires_at IS NOT NULL AND expires_at <= ?", time.Now().UTC())
 	case types.KnowledgeExpiryFilterSoon:
-		now := time.Now()
+		now := time.Now().UTC()
 		query = query.Where(
 			"expires_at IS NOT NULL AND expires_at > ? AND expires_at <= ?",
 			now, now.Add(types.KnowledgeExpiryWarningWindow),
@@ -303,7 +303,7 @@ func (r *knowledgeRepository) UpdateKnowledgeFolderPath(
 	result := r.db.WithContext(ctx).
 		Model(&types.Knowledge{}).
 		Where("tenant_id = ? AND knowledge_base_id = ? AND id IN (?)", tenantID, kbID, ids).
-		Updates(map[string]interface{}{"folder_path": folderPath, "updated_at": time.Now()})
+		Updates(map[string]interface{}{"folder_path": folderPath, "updated_at": time.Now().UTC()})
 	if result.Error != nil {
 		return 0, result.Error
 	}
@@ -351,7 +351,7 @@ func (r *knowledgeRepository) RenameKnowledgeFolderPath(
 		for target, targetIDs := range byTarget {
 			result := tx.Model(&types.Knowledge{}).
 				Where("tenant_id = ? AND knowledge_base_id = ? AND id IN (?)", tenantID, kbID, targetIDs).
-				Updates(map[string]interface{}{"folder_path": target, "updated_at": time.Now()})
+				Updates(map[string]interface{}{"folder_path": target, "updated_at": time.Now().UTC()})
 			if result.Error != nil {
 				return result.Error
 			}
@@ -829,7 +829,7 @@ func (r *knowledgeRepository) FinalizeSubtask(
 // finalizeSubtask releases one finalizing slot on db, which may be a
 // transaction: decrement, then promote when the counter reaches zero.
 func finalizeSubtask(db *gorm.DB, id string) (bool, error) {
-	now := time.Now()
+	now := time.Now().UTC()
 	// 1) Atomic decrement, clamped at zero. The `pending_subtasks_count > 0`
 	//    guard is purely a safety net for accounting bugs — under normal
 	//    operation each subtask handler decrements at most once per task,
@@ -887,7 +887,7 @@ func (r *knowledgeRepository) SetFinalizing(
 	if expectedSubtasks < 0 {
 		expectedSubtasks = 0
 	}
-	now := time.Now()
+	now := time.Now().UTC()
 	res := r.db.WithContext(ctx).Model(&types.Knowledge{}).
 		Where("id = ? AND parse_status = ?", id, types.ParseStatusProcessing).
 		Updates(map[string]interface{}{
@@ -906,7 +906,7 @@ func (r *knowledgeRepository) SetFinalizing(
 // SetFinalizing. Keep the state check and completion fields in one write so a
 // concurrent cancel/delete or duplicate delivery cannot be overwritten.
 func (r *knowledgeRepository) CompleteProcessingWithoutSubtasks(ctx context.Context, id string) (bool, error) {
-	now := time.Now()
+	now := time.Now().UTC()
 	res := r.db.WithContext(ctx).Model(&types.Knowledge{}).
 		Where("id = ? AND parse_status = ?", id, types.ParseStatusProcessing).
 		Updates(map[string]interface{}{

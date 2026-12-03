@@ -157,7 +157,7 @@ func (r *mcpOAuthRepository) TryAcquireTokenRefreshLease(
 	if !principal.Valid() || leaseID == "" {
 		return false, nil
 	}
-	now := time.Now()
+	now := time.Now().UTC()
 	result := r.db.WithContext(ctx).
 		Model(&types.MCPOAuthToken{}).
 		Where(

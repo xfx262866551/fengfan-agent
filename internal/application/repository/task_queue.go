@@ -171,7 +171,7 @@ func (r *taskPendingOpsRepository) SeedKnowledgeFinalizingWithPendingOp(
 			Updates(map[string]interface{}{
 				"parse_status":           types.ParseStatusFinalizing,
 				"pending_subtasks_count": expectedSubtasks,
-				"updated_at":             time.Now(),
+				"updated_at":             time.Now().UTC(),
 			})
 		if res.Error != nil {
 			return res.Error
@@ -286,7 +286,7 @@ func (r *taskPendingOpsRepository) claimBatch(
 	if limit > 1000 {
 		limit = 1000
 	}
-	now := time.Now()
+	now := time.Now().UTC()
 	var claimed []*types.TaskPendingOp
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// 1. Pick up to `limit` distinct dedup_keys to claim: least-failed

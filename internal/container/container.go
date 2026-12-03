@@ -2548,9 +2548,15 @@ func newEnvMilvusClient(ctx context.Context, cfg *milvusclient.ClientConfig) (*m
 	return milvusclient.New(ctx, cfg)
 }
 
+type optionalRetrieveCleaner struct {
+	dig.In
+	Cleaner interfaces.ResourceCleaner `optional:"true"`
+}
+
 func initRetrieveEngineRegistry(
 	db *gorm.DB, cfg *config.Config, auditSvc interfaces.AuditLogService,
 	storeRepo interfaces.VectorStoreRepository, engineFactory interfaces.EngineFactory,
+	opt optionalRetrieveCleaner,
 ) (interfaces.RetrieveEngineRegistry, error) {
 	// storeRepo and engineFactory let the registry rebuild a store engine that
 	// is absent from this process, which happens when startup skipped it after
@@ -2575,6 +2581,9 @@ func initRetrieveEngineRegistry(
 	}
 	if slices.Contains(retrieveDriver, "sqlite") {
 		sqliteRepo := sqliteRetrieverRepo.NewSQLiteRetrieveEngineRepository(db)
+		if closer, ok := sqliteRepo.(io.Closer); ok && opt.Cleaner != nil {
+			opt.Cleaner.RegisterWithName("SQLiteFTS5Optimizer", closer.Close)
+		}
 		if err := registry.Register(
 			retriever.NewKVHybridRetrieveEngine(sqliteRepo, types.SQLiteRetrieverEngineType),
 		); err != nil {
@@ -3338,8 +3347,10 @@ func wireEnterpriseRetentionGrantSettler(
 // startEnterpriseRetention spins up the daily retention sweep and registers
 // shutdown cleanup.
 func startEnterpriseRetention(
-	runner *service.EnterpriseRetentionRunner, cleaner interfaces.ResourceCleaner,
+	runner *service.EnterpriseRetentionRunner, db *gorm.DB, cleaner interfaces.ResourceCleaner,
 ) {
+	// #29：挂载已吊销/过期认证令牌每日清理器。
+	runner.SetAuthTokenCleaner(service.NewAuthTokenCleaner(db))
 	runner.Start(context.Background())
 	cleaner.RegisterWithName("EnterpriseRetentionRunner", func() error {
 		runner.StopWithin(cleanupStepTimeout)

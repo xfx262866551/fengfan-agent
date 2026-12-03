@@ -144,7 +144,7 @@ func (r *externalIdentityRepository) Upsert(ctx context.Context, identity *types
 		if identity.OrgNodeExternalID != "" {
 			orgNodeID = identity.OrgNodeExternalID
 		}
-		now := time.Now()
+		now := time.Now().UTC()
 		updates := map[string]interface{}{
 			"external_union_id":    unionID,
 			"org_node_external_id": orgNodeID,
