@@ -3,7 +3,10 @@
         <!-- 任务193/A104（D4）：左栏收敛。默认隐藏（办公室成为壳），系统设置可恢复。 -->
         <Menu v-if="uiStore.classicSidebarVisible"></Menu>
         <div v-if="isRouterAlive" class="platform-route-outlet">
+            <PlatformTopNav v-if="showPlatformTopNav" />
             <RouterView />
+            <!-- 挂载在主路由列内部（position: absolute），停靠右侧助手面板时自动左移，绝不压住助手发送钮 -->
+            <OfficeMiniPiP v-if="showOfficeMiniPiP" />
         </div>
         <!-- WeKnora 助手：停靠时作为布局右栏挤压页面，悬浮时浮在页面上；都不加遮罩，
              跨页面保留会话，从侧栏、右侧边缘按钮或命令面板唤出（设置里可选） -->
@@ -21,13 +24,6 @@
         <UploadTasksPanel />
         <!-- 带遮罩层的新手引导：首次进入自动开启，可从用户菜单顶部昵称旁帮助按钮重新打开 -->
         <NewUserGuide />
-        <!-- 任务193/A104（D4 / R2-P1-1）：非办公室的 platform 页都要有回办公室的入口。
-             两个条件任一成立即挂载：
-               1. 该页是重型管理页（`meta.heavyManagement`）；
-               2. 左栏被隐藏（`classicSidebarVisible === false`）——此时页面没有其它
-                  导航，不挂迷你窗用户就被困住了。
-             办公室页本身不挂（已经在办公室里）。 -->
-        <OfficeMiniPiP v-if="showOfficeMiniPiP" />
     </div>
 </template>
 <script setup lang="ts">
@@ -43,6 +39,7 @@ import AssistantPageBridge from '@/components/assistant/AssistantPageBridge.vue'
 import UploadTasksPanel from '@/components/upload-tasks/UploadTasksPanel.vue'
 import NewUserGuide from '@/components/NewUserGuide.vue'
 import OfficeMiniPiP from '@/components/office-shell/OfficeMiniPiP.vue'
+import PlatformTopNav from '@/components/office-shell/PlatformTopNav.vue'
 import { useCommandPaletteStore } from '@/stores/commandPalette'
 import { useChatResourcesStore } from '@/stores/chatResources'
 import { useUIStore } from '@/stores/ui'
@@ -75,6 +72,10 @@ const isHeavyManagementRoute = computed(() => route.meta?.heavyManagement === tr
  * `my-collaboration` / `document-workflows` / `audit` / 主聊天页等页面就
  * **没有任何回办公室的入口**（页面被困）。所以左栏隐藏时全量挂载。
  */
+const showPlatformTopNav = computed(
+  () => route.name !== 'officeCollaboration' && route.name !== 'settings',
+)
+
 const showOfficeMiniPiP = computed(() => {
   if (route.name === 'officeCollaboration') return false
   return isHeavyManagementRoute.value || !uiStore.classicSidebarVisible
@@ -287,6 +288,7 @@ onUnmounted(() => {
     height: 100%;
     min-width: 600px;
     min-height: 0;
+    overflow: hidden;
     /* 统一整页背景，让左侧菜单与右侧内容区视觉连贯 */
     background: var(--td-bg-color-container);
 }
@@ -300,12 +302,22 @@ onUnmounted(() => {
 
 /* 右侧路由区：占满剩余宽度与整列高度，并把 min-height:0 传给子页面以便内部 flex 滚动 */
 .platform-route-outlet {
+    position: relative;
     flex: 1;
     min-width: 0;
     min-height: 0;
     display: flex;
     flex-direction: column;
     overflow: hidden;
+    container-type: inline-size;
+    background: var(--app-surface-page, var(--td-bg-color-page));
+}
+
+.platform-route-outlet > .system-audit-log {
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: var(--app-space-5) 28px var(--app-space-6);
+    box-sizing: border-box;
 }
 
 .upload-mask {

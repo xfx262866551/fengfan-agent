@@ -19,6 +19,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 
 import { buildOfficeRoom, createSunBeam } from './OfficeRoomBuilder'
 import { buildCampus, type CampusBuildHandle } from './OfficeCampusBuilder'
+import { subscribeClayAssetReady } from './OfficeAssetLoader'
 import {
   buildWorkstationGrid,
   setSlotNameplateColor,
@@ -60,18 +61,17 @@ export { resolveCssVarColor } from './officeCanvasColor'
  * 对标参考图的关键参数是**俯角约 52°** 且**距离足够近**——工位要铺满画面，
  * 而不是缩在中间一小条。fov 收到 40° 让透视更"紧"，接近参考图的紧凑构图。
  */
-// 任务187/A98 + 任务195/A106（8-DEF-4）：机位兼顾抬升后的后墙品牌灯箱与全部前排工位铭牌，
-// 在顶部 HUD 与底部悬浮对话栏之间保留完整视野。
-const CAMERA_HOME = new THREE.Vector3(0.2, 13.4, 10.8)
-const CAMERA_TARGET = new THREE.Vector3(0, 0.95, 0.15)
+// 模拟经营游戏 3/4 微缩等距主镜头：拉近并略带左前偏角，让工位、大屏、茶水吧与讨论角饱满铺开。
+const CAMERA_HOME = new THREE.Vector3(-0.85, 10.8, 9.9)
+const CAMERA_TARGET = new THREE.Vector3(0.0, 1.22, -0.32)
 /** 俯仰角限制（度）。上限压到 66°：再高就变成俯视平面图，失去参考图的室内感。 */
-const MIN_POLAR_DEG = 30
+const MIN_POLAR_DEG = 26
 const MAX_POLAR_DEG = 66
 
-/** 任务195/A106（8-DEF-4）：L1 品牌墙尺寸与避让高度常量（底边 y=1.56m > 矮柜 1.08m）。 */
-const BRAND_WALL_WIDTH = 6.8
-const BRAND_WALL_HEIGHT = 1.92
-const BRAND_WALL_CENTER_Y = 2.52
+/** 任务195/A106（8-DEF-4）：L2 品牌墙尺寸与避让高度常量（位于两侧矮柜 x=±4.1 之间，顶边避开顶部 HUD）。 */
+const BRAND_WALL_WIDTH = 3.8
+const BRAND_WALL_HEIGHT = 1.06
+const BRAND_WALL_CENTER_Y = 1.72
 
 /**
  * L1 园区总览机位：高角度俯瞰整层。
@@ -144,6 +144,8 @@ export interface OfficeSceneHandle {
   setScreenSaver: (style: ScreenSaverStyle) => void
   /** 相机平滑飞向某员工工位；传 null 归位。 */
   focusMember: (userId: string | null) => void
+  /** 一键重置当前视图镜头（L1 归位总览沙盘，L2 归位室内主镜头）。 */
+  resetCamera: () => void
   /** 播一条流光信标。 */
   playBeacon: (beacon: OfficeDirectiveBeacon) => void
   /** 渲染尺寸变化（窗口/容器 resize）。 */
@@ -216,17 +218,17 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
   scene.background = new THREE.Color('#f2ede6')
   scene.fog = new THREE.Fog('#f2ede6', 28, 52)
 
-  /** 按视图与实际取景距离切换雾距（避免宽屏/窄屏拉远总览相机时远端房间发白）。 */
+  /** 按视图与实际取景距离切换雾距（L1 园区旋转/拉远时保持远端房间与门牌通透清晰，绝不发灰泛白）。 */
   function applyFogFor(mode: CampusViewMode, overviewDist = 56) {
     scene.fog =
       mode === 'overview'
-        ? new THREE.Fog('#f2ede6', Math.max(90, overviewDist * 1.45), Math.max(195, overviewDist * 3.2))
-        : new THREE.Fog('#f2ede6', 28, 52)
+        ? new THREE.Fog('#f2ede6', Math.max(210, overviewDist * 3.0), Math.max(460, overviewDist * 6.5))
+        : new THREE.Fog('#f2ede6', 32, 64)
   }
 
   // 40° 竖直视野：比默认 50° 更"长焦"，工位在画面里更大、透视变形更小，
   // 与参考图那种略带压缩感的俯视构图一致。
-  const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 400)
+  const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 650)
   camera.position.copy(CAMERA_HOME)
   camera.lookAt(CAMERA_TARGET)
 
@@ -238,8 +240,9 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFSoftShadowMap
-  // 参考图是高调（high-key）明亮室内，ACES 会把浅灰地毯压暗，所以用默认色调映射。
-  renderer.toneMapping = THREE.NoToneMapping
+  // ACES 轻度电影级色调映射（曝光 1.12）：增强暖光与阴影冷暖层次，告别寡淡平板画面。
+  renderer.toneMapping = THREE.ACESFilmicToneMapping
+  renderer.toneMappingExposure = 1.12
   renderer.outputColorSpace = THREE.SRGBColorSpace
   if (renderer.domElement) {
     renderer.domElement.style.display = 'block'
@@ -277,7 +280,7 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
     wallHeight: BRAND_WALL_HEIGHT,
     wallCenterY: BRAND_WALL_CENTER_Y,
     wallZ: -(room.size.depth / 2) + 0.18,
-    doorPosition: { x: -(room.size.width / 2) + 1.4, y: 1.6, z: 2.4 },
+    doorPosition: { x: -(room.size.width / 2) + 0.25, y: 1.55, z: -1.25 },
   })
   scene.add(brandLayer.root)
 
@@ -406,16 +409,33 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
     return { userId: null, roomTenantId: null }
   }
 
-  /** 悬停房间的高亮（L1 只有这一处悬停反馈，成本很低）。 */
+  /** 悬停反馈：L1 点亮房间外框，L2 点亮员工工位脚底模拟人生光圈。 */
   let hoveredRoom = 0
+  let hoveredUser = ''
   function updateHover(clientX: number, clientY: number) {
-    if (viewMode !== 'overview' || !campus) return
     const picked = pickAt(clientX, clientY)
-    const next = picked.roomTenantId ?? 0
-    if (next === hoveredRoom) return
-    hoveredRoom = next
-    campus.setActiveRoom(next)
-    renderer.domElement.style.cursor = next ? 'pointer' : 'default'
+    if (viewMode === 'overview') {
+      if (hoveredUser) {
+        hoveredUser = ''
+        grid.setHoveredUser?.(null)
+      }
+      if (!campus) return
+      const next = picked.roomTenantId ?? 0
+      if (next === hoveredRoom) return
+      hoveredRoom = next
+      campus.setActiveRoom(next)
+      renderer.domElement.style.cursor = next ? 'pointer' : 'default'
+      return
+    }
+    if (hoveredRoom && campus) {
+      hoveredRoom = 0
+      campus.setActiveRoom(0)
+    }
+    const nextUser = picked.userId ?? ''
+    if (nextUser === hoveredUser) return
+    hoveredUser = nextUser
+    grid.setHoveredUser?.(nextUser || null)
+    renderer.domElement.style.cursor = nextUser ? 'pointer' : 'default'
   }
 
   function onPointerDown(event: PointerEvent) {
@@ -668,7 +688,7 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
     renderer.setSize(width, height, false)
     // 总览态视口变化（如 1440×900 ↔ 1280×720 或右侧助手栏展开/收起）实时重算自适应取景。
     if (viewMode === 'overview' && campus && !flight) {
-      const pose = computeOverviewCameraPose(campus.root)
+      const pose = computeOverviewCameraPose(campus.framingNode)
       camera.position.copy(pose.pos)
       controls.target.copy(pose.target)
       applyOverviewControls(pose.dist)
@@ -691,6 +711,25 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
   // RAF 链保持不动（避免重建与状态重活），只跳过动画与绘制开销。
   // 暂停语义抽在 officeSceneFrameGate 里，便于在 Node 中断言。
   const frameGate = createFrameGate()
+  let pendingSnapshotRender = false
+  function scheduleImmediateRender() {
+    if (pendingSnapshotRender || disposed) return
+    pendingSnapshotRender = true
+    queueMicrotask(() => {
+      pendingSnapshotRender = false
+      // 单次静态快照补帧（资产落盘或显式切场）：不转动 60fps 帧循环，但保证暂停态/后台窗口画面即时同步。
+      if (sceneReady && !disposed) {
+        renderer.render(scene, camera)
+      }
+    })
+  }
+  const unsubscribeAssets = subscribeClayAssetReady(() => {
+    scheduleImmediateRender()
+  })
+  const onControlsChange = () => {
+    if (frameGate.isPaused()) scheduleImmediateRender()
+  }
+  controls.addEventListener('change', onControlsChange)
   let lastSaverTick = performance.now()
   const clock = new THREE.Clock()
 
@@ -709,7 +748,10 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
 
     stepFlight(now)
     controls.update()
-    if (viewMode === 'department') grid.animate(elapsed)
+    if (viewMode === 'department') {
+      grid.animate(elapsed)
+      ;(sunBeam.userData.animate as ((t: number) => void) | undefined)?.(elapsed)
+    }
     stepBeacons(now)
 
     // 空闲屏保的低频节拍：每 1s 调一次各屏幕的 tick()，
@@ -804,10 +846,19 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
      */
     setPaused(next: boolean) {
       if (frameGate.isPaused() === next) return
+      if (next && flight) {
+        camera.position.copy(flight.toPos)
+        controls.target.copy(flight.toTarget)
+        const arrive = flight.applyOnArrive
+        flight = null
+        arrive?.()
+        controls.update()
+      }
       frameGate.setPaused(next)
       if (!next) {
         lastSaverTick = performance.now()
         clock.getDelta()
+        scheduleImmediateRender()
       }
     },
     setBrand(
@@ -821,7 +872,7 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
         wallHeight: BRAND_WALL_HEIGHT,
         wallCenterY: BRAND_WALL_CENTER_Y,
         wallZ: -(room.size.depth / 2) + 0.18,
-        doorPosition: { x: -(room.size.width / 2) + 1.4, y: 1.6, z: 2.4 },
+        doorPosition: { x: -(room.size.width / 2) + 0.25, y: 1.55, z: -1.25 },
       })
       const wasVisible = brandLayer?.root.visible ?? true
       if (brandLayer) {
@@ -848,13 +899,17 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
       const isActive = member.status !== 'idle' && member.status !== 'error'
       slot.working = isActive
       slot.setAIExecuting?.(isActive)
-      setSlotNameplateColor(slot, {
-        ...nameplateContentOf(member),
-        dotColor: slot.acknowledgedUntil
-          ? resolveCssVarColor('var(--td-success-color)')
-          : dotColorOf(currentMembers, member.userId),
-        acknowledged: !!slot.acknowledgedUntil,
-      })
+      setSlotNameplateColor(
+        slot,
+        {
+          ...nameplateContentOf(member),
+          dotColor: slot.acknowledgedUntil
+            ? resolveCssVarColor('var(--td-success-color)')
+            : dotColorOf(currentMembers, member.userId),
+          acknowledged: !!slot.acknowledgedUntil,
+        },
+        member,
+      )
     },
     setScreenSaver(style: ScreenSaverStyle) {
       options.screenSaver = style
@@ -865,6 +920,15 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
       applyMonitorText(grid.screens, text)
     },
     focusMember,
+    resetCamera() {
+      for (const s of grid.slots) s.highlight.visible = false
+      if (viewMode === 'overview' && campus) {
+        const pose = computeOverviewCameraPose(campus.framingNode)
+        flyTo(pose.pos, pose.target, 620, () => applyOverviewControls(pose.dist))
+        return
+      }
+      flyTo(CAMERA_HOME.clone(), CAMERA_TARGET.clone(), 620, applyDepartmentControls)
+    },
     playBeacon,
     resize,
     showOverview(rooms: CampusRoom[], floorNo: number) {
@@ -878,12 +942,25 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
       if (brandLayer) brandLayer.root.visible = false
       next.root.visible = true
       viewMode = 'overview'
-      const pose = computeOverviewCameraPose(next.root)
+      const pose = computeOverviewCameraPose(next.framingNode)
       applyFogFor('overview', pose.dist)
+      applyOverviewControls(pose.dist)
       flight = null
-      flyTo(pose.pos, pose.target, 680, () => applyOverviewControls(pose.dist))
+      if (frameGate.isPaused()) {
+        camera.position.copy(pose.pos)
+        controls.target.copy(pose.target)
+        controls.update()
+        renderer.render(scene, camera)
+        return
+      }
+      camera.position.copy(pose.target).lerp(pose.pos, 0.88)
+      controls.target.copy(pose.target)
+      controls.update()
+      flyTo(pose.pos, pose.target, 520, () => applyOverviewControls(pose.dist))
+      renderer.render(scene, camera)
     },
     showDepartment(members: MonitorScreenState[], skin: AvatarSkin) {
+      const wasOverview = viewMode === 'overview'
       rebuildGrid({ members, skin })
       if (campus) campus.root.visible = false
       room.root.visible = true
@@ -892,14 +969,33 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
       grid.root.visible = true
       viewMode = 'department'
       applyFogFor('department')
+      applyDepartmentControls()
       flight = null
-      flyTo(CAMERA_HOME.clone(), CAMERA_TARGET.clone(), 680, applyDepartmentControls)
+      if (frameGate.isPaused()) {
+        camera.position.copy(CAMERA_HOME)
+        controls.target.copy(CAMERA_TARGET)
+        controls.update()
+        renderer.render(scene, camera)
+        return
+      }
+      // 从 L1 园区（54m 远）下钻时，先落到 L2 雾距以内的近景俯视切入位再柔滑推近，
+      // 彻底避免首帧穿过 28–52m 雾墙发白或低帧率环境下停留在远端雾区。
+      if (wasOverview || camera.position.distanceTo(CAMERA_TARGET) > 24) {
+        const entryPos = CAMERA_TARGET.clone().lerp(CAMERA_HOME, 1.2)
+        camera.position.copy(entryPos)
+        controls.target.copy(CAMERA_TARGET)
+        controls.update()
+      }
+      flyTo(CAMERA_HOME.clone(), CAMERA_TARGET.clone(), 520, applyDepartmentControls)
+      renderer.render(scene, camera)
     },
     updateCampusRoom(target: CampusRoom) {
       campus?.updateRoom(target)
     },
     dispose() {
       disposed = true
+      unsubscribeAssets()
+      controls.removeEventListener('change', onControlsChange)
       cancelAnimationFrame(rafId)
       resizeObserver.disconnect()
       renderer.domElement.removeEventListener('pointerdown', onPointerDown)

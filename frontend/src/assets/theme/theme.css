@@ -290,9 +290,23 @@ select:-webkit-autofill {
 
     /* 层级：页面内 sticky < 下拉 < 全屏弹窗壳 < TDesign 抽屉/弹窗(2500) < 弹层 < 通知 */
     --z-sticky: 10;
+    --z-office-overlay: 40;
     --z-dropdown: 1000;
     --z-modal: 1100;
     --z-drawer: 2500;
     --z-popover: 3000;
     --z-toast: 5000;
+
+    /* 统一企业工作台表面与玻璃质感令牌（全站菜单、浮层、子页面与数字办公室共用） */
+    --app-surface-page: #f5f2ec;
+    --app-surface-glass: color-mix(in srgb, var(--td-bg-color-container) 92%, #faf6ee);
+    --app-surface-stroke: color-mix(in srgb, #9a7b5c 18%, var(--td-component-border));
+    --app-office-floor-bg: linear-gradient(180deg, #f6f2ea 0%, #ece4d7 100%);
+}
+
+:root[theme-mode="dark"] {
+    --app-surface-page: #18191c;
+    --app-surface-glass: color-mix(in srgb, var(--td-bg-color-container) 92%, transparent);
+    --app-surface-stroke: var(--td-component-border);
+    --app-office-floor-bg: linear-gradient(180deg, #1d1f24 0%, #15171b 100%);
 }

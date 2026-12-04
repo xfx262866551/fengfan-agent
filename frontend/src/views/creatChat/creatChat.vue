@@ -59,6 +59,54 @@
                 </div>
                 <!-- 任务155/A81：员工「我的本月配额」只读状态条（未配置时自动隐藏） -->
                 <MyBudgetQuotaBar />
+                <!-- 智能结构化引导快选条：与办公室指令舱共享同一套角色自适应填空模板 -->
+                <div class="smart-tpl-bar">
+                    <div class="smart-tpl-bar__pills">
+                        <span class="smart-tpl-bar__badge">✦ 智能引导</span>
+                        <button
+                            v-for="tpl in chatTemplates"
+                            :key="tpl.key"
+                            type="button"
+                            class="smart-tpl-bar__pill"
+                            :class="{ 'is-active': activeChatTplKey === tpl.key }"
+                            @click="toggleChatTemplate(tpl.key)"
+                        >
+                            {{ tpl.title }}
+                        </button>
+                    </div>
+                    <div v-if="activeChatTpl" class="smart-tpl-bar__panel">
+                        <div v-for="slot in activeChatTpl.slots" :key="slot.key" class="smart-tpl-bar__row">
+                            <span class="smart-tpl-bar__label">{{ slot.label }}</span>
+                            <div class="smart-tpl-bar__opts">
+                                <button
+                                    v-for="opt in slot.options"
+                                    :key="opt"
+                                    type="button"
+                                    class="smart-tpl-bar__opt"
+                                    :class="{ 'is-picked': chatTplSlots[slot.key] === opt }"
+                                    @click="chatTplSlots[slot.key] = opt"
+                                >
+                                    {{ opt }}
+                                </button>
+                            </div>
+                        </div>
+                        <div class="smart-tpl-bar__actions">
+                            <input
+                                v-model="chatTplTopic"
+                                type="text"
+                                class="smart-tpl-bar__input"
+                                :placeholder="activeChatTpl.topicPlaceholder"
+                                @keydown.enter.prevent="sendComposedTemplate"
+                            />
+                            <button type="button" class="smart-tpl-bar__btn" @click="prefillComposedTemplate">
+                                填入微调
+                            </button>
+                            <button type="button" class="smart-tpl-bar__btn is-primary" @click="sendComposedTemplate">
+                                立即发起
+                            </button>
+                        </div>
+                    </div>
+                </div>
                 <!-- 任务150/A76 改动 G：本页输入框垂直居中、欢迎大标题紧贴其上方，
                      「深度思考」菜单若沿用默认的 top-right 会向上压住标题文字，
                      故指定向下展开。普通会话页保持默认（输入框贴底，向上才有空间）。 -->
@@ -119,6 +167,11 @@ import { useAuthStore } from '@/stores/auth';
 import { listScenarioCards, type ScenarioCard } from '@/api/prompt-template';
 import { scenarioCardsVersion } from '@/composables/slashTemplates';
 import { useChatCanvasStore } from '@/stores/chatCanvas';
+import {
+    composeGuidedPrompt,
+    visiblePromptTemplates,
+    type SmartTemplateKey,
+} from '@/utils/assistantSmartGuidance';
 
 const router = useRouter();
 const route = useRoute();
@@ -341,6 +394,54 @@ const selectScenarioCard = (prompt: string) => {
     inputFieldRef.value?.focusInput();
 };
 
+const chatTemplates = computed(() =>
+    visiblePromptTemplates({
+        isCompanyAdmin: authStore.isCompanyAdmin,
+        isDepartmentAdmin: authStore.isDepartmentAdmin,
+        isAdmin: authStore.hasRole('admin'),
+    }),
+);
+const activeChatTplKey = ref<SmartTemplateKey | null>(null);
+const chatTplTopic = ref('');
+const chatTplSlots = ref<Record<string, string>>({});
+const activeChatTpl = computed(() =>
+    activeChatTplKey.value
+        ? chatTemplates.value.find((item) => item.key === activeChatTplKey.value) ?? null
+        : null,
+);
+
+function toggleChatTemplate(key: SmartTemplateKey) {
+    if (activeChatTplKey.value === key) {
+        activeChatTplKey.value = null;
+        return;
+    }
+    activeChatTplKey.value = key;
+    const tpl = chatTemplates.value.find((item) => item.key === key);
+    if (tpl) {
+        const next: Record<string, string> = {};
+        for (const s of tpl.slots) next[s.key] = s.defaultValue;
+        chatTplSlots.value = next;
+    }
+}
+
+function prefillComposedTemplate() {
+    if (!activeChatTplKey.value) return;
+    const prompt = composeGuidedPrompt(activeChatTplKey.value, chatTplSlots.value, chatTplTopic.value);
+    activeChatTplKey.value = null;
+    selectScenarioCard(prompt);
+}
+
+function sendComposedTemplate() {
+    if (!activeChatTplKey.value) return;
+    const prompt = composeGuidedPrompt(activeChatTplKey.value, chatTplSlots.value, chatTplTopic.value);
+    activeChatTplKey.value = null;
+    chatTplTopic.value = '';
+    if (settingsStore.selectedAgentId === BUILTIN_QUICK_ANSWER_ID) {
+        settingsStore.selectAgent(BUILTIN_SMART_REASONING_ID, null);
+    }
+    inputFieldRef.value?.triggerSend(prompt);
+}
+
 // 任务147/A73②：对话使用端已全员去选模。首次发送不再携带模型选择——
 // modelId 形参保留（InputField 的 send-msg 签名未变），但一律以空串向后传递，
 // 权威模型由服务端默认链解析。
@@ -447,6 +548,140 @@ async function openProjectDir() {
     align-items: stretch;
     gap: 8px;
     width: 100%;
+}
+
+.smart-tpl-bar {
+    display: flex;
+    flex-direction: column;
+    gap: var(--app-space-2);
+    width: 100%;
+    max-width: 960px;
+}
+
+.smart-tpl-bar__pills {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.smart-tpl-bar__badge {
+    padding: 2px 8px;
+    border-radius: var(--app-radius-pill);
+    background: color-mix(in srgb, var(--td-brand-color) 12%, var(--td-bg-color-secondarycontainer));
+    color: var(--td-brand-color);
+    font-size: var(--app-text-xs);
+    font-weight: 600;
+}
+
+.smart-tpl-bar__pill {
+    padding: 3px 10px;
+    border: 1px solid var(--td-component-stroke);
+    border-radius: var(--app-radius-pill);
+    background: var(--td-bg-color-container);
+    color: var(--td-text-color-secondary);
+    font-family: inherit;
+    font-size: var(--app-text-xs);
+    cursor: pointer;
+}
+
+.smart-tpl-bar__pill:hover,
+.smart-tpl-bar__pill.is-active {
+    border-color: var(--td-brand-color);
+    color: var(--td-brand-color);
+    background: color-mix(in srgb, var(--td-brand-color) 8%, var(--td-bg-color-container));
+}
+
+.smart-tpl-bar__panel {
+    display: flex;
+    flex-direction: column;
+    gap: var(--app-space-2);
+    padding: var(--app-space-3);
+    border: 1px solid var(--td-component-stroke);
+    border-radius: var(--app-radius-lg);
+    background: var(--td-bg-color-container);
+}
+
+.smart-tpl-bar__row {
+    display: flex;
+    align-items: center;
+    gap: var(--app-space-2);
+}
+
+.smart-tpl-bar__label {
+    flex: 0 0 auto;
+    width: 36px;
+    color: var(--td-text-color-secondary);
+    font-size: var(--app-text-xs);
+    font-weight: 600;
+}
+
+.smart-tpl-bar__opts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.smart-tpl-bar__opt {
+    padding: 2px 10px;
+    border: 1px solid var(--td-component-stroke);
+    border-radius: var(--app-radius-pill);
+    background: var(--td-bg-color-secondarycontainer);
+    color: var(--td-text-color-secondary);
+    font-family: inherit;
+    font-size: var(--app-text-xs);
+    cursor: pointer;
+}
+
+.smart-tpl-bar__opt.is-picked {
+    border-color: var(--td-brand-color);
+    background: color-mix(in srgb, var(--td-brand-color) 12%, var(--td-bg-color-container));
+    color: var(--td-brand-color);
+    font-weight: 600;
+}
+
+.smart-tpl-bar__actions {
+    display: flex;
+    align-items: center;
+    gap: var(--app-space-2);
+}
+
+.smart-tpl-bar__input {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 32px;
+    padding: 0 var(--app-space-2);
+    border: 1px solid var(--td-component-border);
+    border-radius: var(--app-radius-md);
+    background: var(--td-bg-color-container);
+    color: var(--td-text-color-primary);
+    font-family: inherit;
+    font-size: var(--app-text-sm);
+    outline: none;
+}
+
+.smart-tpl-bar__input:focus {
+    border-color: var(--td-brand-color);
+}
+
+.smart-tpl-bar__btn {
+    flex: 0 0 auto;
+    height: 32px;
+    padding: 0 12px;
+    border: 1px solid var(--td-component-stroke);
+    border-radius: var(--app-radius-md);
+    background: var(--td-bg-color-container);
+    color: var(--td-text-color-primary);
+    font-family: inherit;
+    font-size: var(--app-text-xs);
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.smart-tpl-bar__btn.is-primary {
+    border-color: var(--td-brand-color);
+    background: var(--td-brand-color);
+    color: var(--td-text-color-anti);
 }
 
 .enterprise-scenarios {

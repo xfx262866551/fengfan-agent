@@ -275,9 +275,13 @@ onMounted(loadOverview)
 
 <style scoped>
 .health-overview {
+  flex: 1 1 auto;
+  min-height: 0;
   height: 100%;
   overflow-y: auto;
-  padding: var(--app-space-6);
+  padding: var(--app-space-5) 28px var(--app-space-8);
+  box-sizing: border-box;
+  background: var(--app-surface-page, var(--td-bg-color-page));
 }
 
 .health-overview__head {
@@ -291,7 +295,7 @@ onMounted(loadOverview)
 
 .health-overview__title {
   margin: 0;
-  font-size: var(--app-text-3xl);
+  font-size: var(--app-text-4xl);
   font-weight: 600;
   color: var(--td-text-color-primary);
 }
@@ -330,8 +334,8 @@ onMounted(loadOverview)
   gap: var(--app-space-3);
   min-width: 0;
   padding: var(--app-space-4);
-  border: 1px solid var(--td-border-level-1-color);
-  border-radius: var(--app-radius-md);
+  border: 1px solid var(--td-component-stroke);
+  border-radius: var(--app-radius-lg);
   background: var(--td-bg-color-container);
 }
 
@@ -396,8 +400,8 @@ onMounted(loadOverview)
   gap: var(--app-space-3);
   padding: var(--app-space-8) var(--app-space-6);
   text-align: center;
-  border: 1px solid var(--td-border-level-1-color);
-  border-radius: var(--app-radius-md);
+  border: 1px solid var(--td-component-stroke);
+  border-radius: var(--app-radius-lg);
   background: var(--td-bg-color-container);
 }
 
@@ -416,8 +420,8 @@ onMounted(loadOverview)
   justify-content: center;
   padding: var(--app-space-8) var(--app-space-6);
   text-align: center;
-  border: 1px solid var(--td-border-level-1-color);
-  border-radius: var(--app-radius-md);
+  border: 1px solid var(--td-component-stroke);
+  border-radius: var(--app-radius-lg);
   background: var(--td-bg-color-container);
 }
 

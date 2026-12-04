@@ -365,6 +365,21 @@ const onViewportChange = () => {
   locate()
 }
 
+let layoutObserver: ResizeObserver | null = null
+const attachLayoutObserver = () => {
+  if (typeof ResizeObserver === 'undefined' || layoutObserver) return
+  layoutObserver = new ResizeObserver(() => {
+    if (props.active) void locate()
+  })
+  if (document.body) layoutObserver.observe(document.body)
+  const mainOutlet = document.querySelector('.platform-route-outlet, .create-chat-composer')
+  if (mainOutlet) layoutObserver.observe(mainOutlet)
+}
+const detachLayoutObserver = () => {
+  layoutObserver?.disconnect()
+  layoutObserver = null
+}
+
 const open = async () => {
   index.value = 0
   // 抢占引导独占锁失败说明已有别的引导在展示：本次不激活，避免叠层。
@@ -396,6 +411,7 @@ watch(
 onBeforeUnmount(() => {
   window.removeEventListener('resize', onViewportChange)
   window.removeEventListener('scroll', onViewportChange, true)
+  detachLayoutObserver()
   if (retryTimer) clearTimeout(retryTimer)
   // 卸载兜底释放：否则持锁方消失后其它引导永远申请不到锁。
   releaseGuideLock(lockId)
@@ -407,9 +423,11 @@ watch(
     if (val) {
       window.addEventListener('resize', onViewportChange)
       window.addEventListener('scroll', onViewportChange, true)
+      attachLayoutObserver()
     } else {
       window.removeEventListener('resize', onViewportChange)
       window.removeEventListener('scroll', onViewportChange, true)
+      detachLayoutObserver()
     }
   },
   { immediate: true },

@@ -32,14 +32,57 @@ import {
 import { createMonitorScreen, type MonitorScreen, type MonitorScreenState, type MonitorTextProvider } from './MonitorScreenRenderer'
 import type { ScreenSaverStyle } from './officeSceneModel'
 
-/** 工位间距（米）。参考图里工位排得很密，桌与桌之间只留窄过道。 */
-const SPACING_X = 2.75
-const SPACING_Z = 2.7
+/** 工位间距（米）。紧凑成排模拟经营游戏工作室比例（排距预留前后铭牌与屏幕零遮挡净空）。 */
+const SPACING_X = 2.54
+const SPACING_Z = 3.04
 
-/** 桌面尺寸。 */
-const DESK_WIDTH = 2.3
-const DESK_DEPTH = 1.05
+/** 圆角桌面尺寸。 */
+const DESK_WIDTH = 2.12
+const DESK_DEPTH = 1.02
 const DESK_HEIGHT = 0.74
+
+/** 最少展示的成套工作室桌位数：人数较少时用共享热桌补满 6 张（2×3），告别空旷毛坯房。 */
+const MIN_STUDIO_DESKS = 6
+
+/** 马卡龙游戏风转椅配色（对标参考图中薄荷绿/珊瑚粉/奶油蓝/香芋紫小圆椅）。 */
+const CHAIR_PASTEL_PALETTE = [
+  '#86b893',
+  '#f0a089',
+  '#8db3e2',
+  '#bda3e2',
+  '#e5c278',
+  '#82c4b8',
+] as const
+
+/** 创建圆角长方形桌面 ExtrudeGeometry（还原参考图圆润木边桌板）。 */
+function createRoundedDeskGeometry(width: number, depth: number, thickness: number, radius = 0.16): THREE.BufferGeometry {
+  const shape = new THREE.Shape()
+  const hw = width / 2
+  const hd = depth / 2
+  const r = Math.min(radius, hw * 0.4, hd * 0.4)
+  shape.moveTo(-hw + r, -hd)
+  shape.lineTo(hw - r, -hd)
+  shape.quadraticCurveTo(hw, -hd, hw, -hd + r)
+  shape.lineTo(hw, hd - r)
+  shape.quadraticCurveTo(hw, hd, hw - r, hd)
+  shape.lineTo(-hw + r, hd)
+  shape.quadraticCurveTo(-hw, hd, -hw, hd - r)
+  shape.lineTo(-hw, -hd + r)
+  shape.quadraticCurveTo(-hw, -hd, -hw + r, -hd)
+  shape.closePath()
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: thickness,
+    bevelEnabled: true,
+    bevelThickness: 0.014,
+    bevelSize: 0.014,
+    bevelSegments: 3,
+    curveSegments: 10,
+  })
+  geo.rotateX(-Math.PI / 2)
+  geo.center()
+  return geo
+}
 
 /** 该文件创建的每一批 InstancedMesh 的容量上限 = 单视图工位数上限。 */
 const MAX_INSTANCES = 24
@@ -56,7 +99,9 @@ export interface OfficeWorkstationGrid {
   avatars: OfficeAvatar[]
   /** 每个工位的根节点 + 可拾取对象，用于「查找员工」高亮外框。 */
   slots: OfficeSlot[]
-  /** 逐帧微动（呼吸/敲键盘）。 */
+  /** 鼠标悬停工位时点亮脚底游戏光圈（传 null 清除）。 */
+  setHoveredUser?: (userId: string | null) => void
+  /** 逐帧微动（呼吸/敲键盘/头顶气泡浮动）。 */
   animate: (elapsed: number) => void
   /** 释放。 */
   dispose: () => void
@@ -69,6 +114,10 @@ export interface OfficeSlot {
   center: THREE.Vector3
   /** 高亮外框（查找员工时点亮）。 */
   highlight: THREE.LineSegments
+  /** 模拟经营风脚底悬停光圈。 */
+  hoverRing: THREE.Mesh
+  /** 头顶浮动游戏状态气泡 Sprite。 */
+  statusBubble: THREE.Sprite
   /** 铭牌 Sprite。 */
   nameplate: THREE.Sprite
   /** 小人。 */
@@ -267,6 +316,110 @@ function createNameplateTexture(
  * 直接在同一张 canvas 上重画，不再新建纹理——每次新建都会多占一张
  * GPU 贴图，状态频繁变化时显存会一路涨上去。
  */
+/** 头顶游戏状态气泡绘制（RPG/模拟经营风圆角对话框 + 小三角尖角）。 */
+interface BubbleVisual {
+  badge: string
+  accent: string
+  bg: string
+  textColor: string
+}
+
+function bubbleVisualOf(member: MonitorScreenState): BubbleVisual {
+  const isAI = (member.seatKind ?? 'human') !== 'human'
+  if (member.onlineState === 'offline') {
+    return { badge: '💤 休眠中', accent: '#94a3b8', bg: 'rgba(248,250,252,0.94)', textColor: '#475569' }
+  }
+  if (member.pendingDirectiveCount > 0) {
+    return {
+      badge: `❗ 待批示 ×${member.pendingDirectiveCount}`,
+      accent: '#f59e0b',
+      bg: '#fffbeb',
+      textColor: '#92400e',
+    }
+  }
+  if (member.status === 'error') {
+    return { badge: '⚠️ 需协助', accent: '#ef4444', bg: '#fef2f2', textColor: '#991b1b' }
+  }
+  if (member.status === 'waiting_approval') {
+    return { badge: '📋 待验收', accent: '#f59e0b', bg: '#fffbeb', textColor: '#92400e' }
+  }
+  if (member.status !== 'idle') {
+    return isAI
+      ? { badge: '⚡ AI 执行中', accent: '#0ea5e9', bg: '#f0f9ff', textColor: '#0369a1' }
+      : { badge: `💡 ${member.screenBadge || '工作中'}`, accent: '#10b981', bg: '#ecfdf5', textColor: '#065f46' }
+  }
+  return isAI
+    ? { badge: '🤖 AI 待命', accent: '#38bdf8', bg: '#f0f9ff', textColor: '#0369a1' }
+    : { badge: '☕ 小憩待命', accent: '#8b96a5', bg: 'rgba(255,252,246,0.95)', textColor: '#334155' }
+}
+
+function drawStatusBubble(canvas: HTMLCanvasElement, member: MonitorScreenState): void {
+  const w = canvas.width
+  const h = canvas.height
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+  ctx.clearRect(0, 0, w, h)
+
+  const v = bubbleVisualOf(member)
+  const boxH = h - 22
+  // 气泡阴影唇边
+  ctx.fillStyle = 'rgba(45, 32, 20, 0.16)'
+  roundRect(ctx, 10, 10, w - 20, boxH, boxH / 2)
+  ctx.fill()
+
+  // 气泡主体
+  ctx.fillStyle = v.bg
+  roundRect(ctx, 10, 6, w - 20, boxH, boxH / 2)
+  ctx.fill()
+  ctx.strokeStyle = v.accent
+  ctx.lineWidth = 4
+  ctx.stroke()
+
+  // 底部指向小人的三角尖角
+  ctx.fillStyle = v.bg
+  ctx.beginPath()
+  ctx.moveTo(w / 2 - 11, 6 + boxH - 2)
+  ctx.lineTo(w / 2, h - 4)
+  ctx.lineTo(w / 2 + 11, 6 + boxH - 2)
+  ctx.closePath()
+  ctx.fill()
+  ctx.strokeStyle = v.accent
+  ctx.lineWidth = 3.5
+  ctx.beginPath()
+  ctx.moveTo(w / 2 - 11, 6 + boxH - 1)
+  ctx.lineTo(w / 2, h - 4)
+  ctx.lineTo(w / 2 + 11, 6 + boxH - 1)
+  ctx.stroke()
+
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillStyle = v.textColor
+  ctx.font = '700 28px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
+  ctx.fillText(v.badge.slice(0, 10), w / 2, 6 + boxH / 2 + 1)
+}
+
+function createStatusBubbleTexture(member: MonitorScreenState): { texture: THREE.CanvasTexture; aspect: number } {
+  const width = 288
+  const height = 96
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  drawStatusBubble(canvas, member)
+  const texture = new THREE.CanvasTexture(canvas)
+  texture.colorSpace = THREE.SRGBColorSpace
+  texture.minFilter = THREE.LinearFilter
+  texture.generateMipmaps = false
+  return { texture, aspect: width / height }
+}
+
+function redrawStatusBubble(sprite: THREE.Sprite, member: MonitorScreenState): void {
+  const canvas = sprite.userData.canvas as HTMLCanvasElement | undefined
+  const texture = sprite.userData.texture as THREE.CanvasTexture | undefined
+  if (!canvas || !texture) return
+  drawStatusBubble(canvas, member)
+  texture.needsUpdate = true
+}
+
 function redrawNameplate(
   sprite: THREE.Sprite,
   content: NameplateContent,
@@ -312,45 +465,58 @@ export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWo
     return resource
   }
 
-  // ---- 任务195/A106：暖陶土哑光家具材质（与 8 款陶土动物/AI/盆栽/道具 .glb 视觉统一） ----
+  // ---- 共享材质（参考图同款：鼠尾草奶白圆角桌面 + 暖橡木包边 + 马卡龙小圆椅） ----
   const deskMaterial = track(
-    new THREE.MeshStandardMaterial({ color: '#e4d2bc', roughness: 0.82, metalness: 0.02 }),
+    new THREE.MeshStandardMaterial({ color: '#d7ddd4', roughness: 0.78, metalness: 0.02 }),
+  )
+  const deskRimMaterial = track(
+    new THREE.MeshStandardMaterial({ color: '#cfa36e', roughness: 0.7, metalness: 0.02 }),
   )
   const legMaterial = track(
-    new THREE.MeshStandardMaterial({ color: '#a59b90', roughness: 0.72, metalness: 0.1 }),
+    new THREE.MeshStandardMaterial({ color: '#c89b66', roughness: 0.72, metalness: 0.04 }),
   )
   const keyboardMaterial = track(
-    new THREE.MeshStandardMaterial({ color: '#f3ede4', roughness: 0.8 }),
+    new THREE.MeshStandardMaterial({ color: '#f7f5f0', roughness: 0.72 }),
   )
   const darkPlasticMaterial = track(
-    new THREE.MeshStandardMaterial({ color: '#5c534c', roughness: 0.78 }),
+    new THREE.MeshStandardMaterial({ color: '#2b313a', roughness: 0.55 }),
   )
   const chairMaterial = track(
-    new THREE.MeshStandardMaterial({ color: '#6b5e54', roughness: 0.84 }),
+    new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.78 }),
   )
   const chairBaseMaterial = track(
-    new THREE.MeshStandardMaterial({ color: '#b5aca2', roughness: 0.65, metalness: 0.15 }),
+    new THREE.MeshStandardMaterial({ color: '#8a8279', roughness: 0.6, metalness: 0.2 }),
   )
   const bezelMaterial = track(
-    new THREE.MeshStandardMaterial({ color: '#ede5da', roughness: 0.8 }),
+    new THREE.MeshStandardMaterial({ color: '#232a34', roughness: 0.52 }),
   )
   const screenBackMaterial = track(
-    new THREE.MeshStandardMaterial({ color: '#dfd6c8', roughness: 0.82 }),
+    new THREE.MeshStandardMaterial({ color: '#e6dfd3', roughness: 0.76 }),
+  )
+  const contactShadowMaterial = track(
+    new THREE.MeshBasicMaterial({
+      color: '#4a3828',
+      transparent: true,
+      opacity: 0.14,
+      depthWrite: false,
+    }),
   )
 
-  // ---- 共享几何 ----
-  const deskGeometry = track(new THREE.BoxGeometry(DESK_WIDTH, 0.06, DESK_DEPTH))
-  const legGeometry = track(new THREE.BoxGeometry(0.07, DESK_HEIGHT, 0.07))
-  const keyboardGeometry = track(new THREE.BoxGeometry(0.72, 0.018, 0.24))
-  const mouseGeometry = track(new THREE.SphereGeometry(0.045, 10, 8))
-  const padGeometry = track(new THREE.BoxGeometry(0.42, 0.012, 0.3))
-  const monitorHousingGeometry = track(new THREE.BoxGeometry(1.34, 0.62, 0.05))
-  const monitorScreenGeometry = track(new THREE.PlaneGeometry(1.26, 0.56))
-  const monitorStandGeometry = track(new THREE.CylinderGeometry(0.035, 0.055, 0.34, 10))
-  const monitorFootGeometry = track(new THREE.BoxGeometry(0.36, 0.02, 0.2))
-  const seatGeometry = track(new THREE.BoxGeometry(0.56, 0.09, 0.52))
-  const backGeometry = track(new THREE.BoxGeometry(0.54, 0.6, 0.08))
-  const wheelGeometry = track(new THREE.SphereGeometry(0.05, 8, 6))
+  // ---- 共享几何（圆角桌面 + 圆润木桌腿 + 胶囊马卡龙座椅） ----
+  const deskGeometry = track(createRoundedDeskGeometry(DESK_WIDTH, DESK_DEPTH, 0.042, 0.16))
+  const deskRimGeometry = track(createRoundedDeskGeometry(DESK_WIDTH + 0.04, DESK_DEPTH + 0.04, 0.036, 0.17))
+  const legGeometry = track(new THREE.CylinderGeometry(0.046, 0.036, DESK_HEIGHT - 0.02, 10))
+  const keyboardGeometry = track(new THREE.BoxGeometry(0.68, 0.022, 0.24))
+  const mouseGeometry = track(new THREE.SphereGeometry(0.046, 10, 8))
+  const padGeometry = track(new THREE.BoxGeometry(0.38, 0.016, 0.28))
+  const monitorHousingGeometry = track(new THREE.BoxGeometry(1.38, 0.66, 0.05))
+  const monitorScreenGeometry = track(new THREE.PlaneGeometry(1.3, 0.58))
+  const monitorStandGeometry = track(new THREE.CylinderGeometry(0.042, 0.06, 0.34, 12))
+  const monitorFootGeometry = track(new THREE.BoxGeometry(0.38, 0.024, 0.22))
+  const seatGeometry = track(new THREE.CylinderGeometry(0.32, 0.3, 0.11, 18))
+  const backGeometry = track(new THREE.CapsuleGeometry(0.11, 0.34, 6, 12))
+  const wheelGeometry = track(new THREE.SphereGeometry(0.048, 8, 6))
+  const shadowOvalGeometry = track(new THREE.CircleGeometry(1.12, 24))
 
   /**
    * 一次性把一批静态家具塞进 InstancedMesh。
@@ -379,24 +545,44 @@ export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWo
     return mesh
   }
 
-  // ---- 先把 24 个工位的坐标算出来 ----
+  // ---- 计算工作室工位坐标：人数不足 6 人时自动用共享热桌补齐 6 张（2×3 饱满游戏排布） ----
+  const studioDeskCount = total > 0 ? Math.min(MAX_INSTANCES, Math.max(total, MIN_STUDIO_DESKS)) : 0
   const slotPositions: Array<{ x: number; z: number }> = []
-  for (let index = 0; index < total; index += 1) {
-    const slot = workstationSlot(index, total)
-    // 让整组工位在房间里居中：按本排实际列数居中，末排不满也不会歪。
+  for (let index = 0; index < studioDeskCount; index += 1) {
+    const slot = workstationSlot(index, studioDeskCount)
     const rowOffset = (slot.row - (slot.rowCount - 1) / 2) * SPACING_Z
     const colOffset = (slot.col - (slot.colCount - 1) / 2) * SPACING_X
     slotPositions.push({
       x: colOffset,
-      // 工位整体往画面下方（靠近相机一侧）挪，把靠窗柜体与绿植留在画面上半部。
-      z: rowOffset + 1.5,
+      z: rowOffset + 1.05,
     })
   }
 
-  // 桌子朝向：全部面向窗户（-Z）。参考图里员工是背对我们坐的，
-  // 所以显示器的正面朝 -Z、小人背对相机。这样镜头从 +Z 俯视时
-  // 刚好看到屏幕内容与后脑勺 —— 和参考图一致。
-  const deskTransforms = slotPositions.map((p) => ({ x: p.x, y: DESK_HEIGHT, z: p.z }))
+  // 地面柔和接触阴影椭圆（让每张桌椅稳稳"长"在地毯上，绝不发飘）
+  if (slotPositions.length) {
+    const shadowMesh = new THREE.InstancedMesh(
+      shadowOvalGeometry,
+      contactShadowMaterial,
+      slotPositions.length,
+    )
+    const dummy = new THREE.Object3D()
+    slotPositions.forEach((p, idx) => {
+      dummy.position.set(p.x, 0.012, p.z + 0.32)
+      dummy.rotation.set(-Math.PI / 2, 0, 0)
+      dummy.scale.set(1.18, 1.05, 1)
+      dummy.updateMatrix()
+      shadowMesh.setMatrixAt(idx, dummy.matrix)
+    })
+    shadowMesh.instanceMatrix.needsUpdate = true
+    root.add(shadowMesh)
+  }
+
+  // 双层圆角桌面：下层暖橡木包边 + 上层鼠尾草奶白哑光台面（还原参考图桌板层次）
+  const deskRimTransforms = slotPositions.map((p) => ({ x: p.x, y: DESK_HEIGHT - 0.018, z: p.z }))
+  const deskRimMesh = makeInstanced(deskRimGeometry, deskRimMaterial, deskRimTransforms)
+  if (deskRimMesh) root.add(deskRimMesh)
+
+  const deskTransforms = slotPositions.map((p) => ({ x: p.x, y: DESK_HEIGHT + 0.008, z: p.z }))
   const deskMesh = makeInstanced(deskGeometry, deskMaterial, deskTransforms)
   if (deskMesh) root.add(deskMesh)
 
@@ -501,20 +687,49 @@ export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWo
     index,
   }))
   const seatMesh = makeInstanced(seatGeometry, chairMaterial, seatTransforms)
-  if (seatMesh) root.add(seatMesh)
+  if (seatMesh) {
+    const tint = new THREE.Color()
+    slotPositions.forEach((_, idx) => {
+      tint.set(CHAIR_PASTEL_PALETTE[idx % CHAIR_PASTEL_PALETTE.length] as string)
+      seatMesh.setColorAt(idx, tint)
+    })
+    if (seatMesh.instanceColor) seatMesh.instanceColor.needsUpdate = true
+    root.add(seatMesh)
+  }
 
   const chairBackTransforms = slotPositions.map((p, index) => ({
     x: p.x,
-    y: 0.83,
-    z: p.z + 1.33,
+    y: 0.72,
+    z: p.z + 1.32,
     ry: 0,
     index,
   }))
-  const chairBackMesh = makeInstanced(backGeometry, chairMaterial, chairBackTransforms)
-  if (chairBackMesh) root.add(chairBackMesh)
+  const chairBackMesh = new THREE.InstancedMesh(
+    backGeometry,
+    chairMaterial,
+    chairBackTransforms.length,
+  )
+  if (chairBackTransforms.length) {
+    const dummy = new THREE.Object3D()
+    const tint = new THREE.Color()
+    chairBackTransforms.forEach((t, idx) => {
+      dummy.position.set(t.x, t.y, t.z)
+      dummy.rotation.set(0, 0, Math.PI / 2)
+      dummy.updateMatrix()
+      chairBackMesh.setMatrixAt(idx, dummy.matrix)
+      tint.set(CHAIR_PASTEL_PALETTE[idx % CHAIR_PASTEL_PALETTE.length] as string)
+      chairBackMesh.setColorAt(idx, tint)
+    })
+    chairBackMesh.instanceMatrix.needsUpdate = true
+    if (chairBackMesh.instanceColor) chairBackMesh.instanceColor.needsUpdate = true
+    chairBackMesh.castShadow = true
+    chairBackMesh.receiveShadow = true
+    root.add(chairBackMesh)
+  }
 
-  const slotChairOffline = Array.from({ length: total }, () => false)
-  const slotChairHidden = Array.from({ length: total }, () => false)
+  const chairCount = slotPositions.length
+  const slotChairOffline = Array.from({ length: chairCount }, () => false)
+  const slotChairHidden = Array.from({ length: chairCount }, () => false)
 
   /**
    * 把第 index 个工位的椅面/椅背写成「离线微侧」或「归位直立」；
@@ -537,14 +752,14 @@ export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWo
       seatMesh.setMatrixAt(index, dummy.matrix)
       seatMesh.instanceMatrix.needsUpdate = true
     }
-    if (chairBackMesh) {
-      const offsetZ = 0.25
+    if (chairBackTransforms.length) {
+      const offsetZ = 0.24
       dummy.position.set(
         position.x + Math.sin(angle) * offsetZ,
-        0.83,
+        0.72,
         position.z + 1.08 + Math.cos(angle) * offsetZ,
       )
-      dummy.rotation.set(0, angle, 0)
+      dummy.rotation.set(0, angle, Math.PI / 2)
       dummy.scale.setScalar(hidden ? 0 : 1)
       dummy.updateMatrix()
       chairBackMesh.setMatrixAt(index, dummy.matrix)
@@ -562,9 +777,9 @@ export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWo
       for (let i = 0; i < 5; i += 1) {
         const wAngle = (i / 5) * Math.PI * 2
         dummy.position.set(
-          position.x + Math.cos(wAngle) * 0.26,
+          position.x + Math.cos(wAngle) * 0.24,
           0.055,
-          position.z + 1.08 + Math.sin(wAngle) * 0.26,
+          position.z + 1.08 + Math.sin(wAngle) * 0.24,
         )
         dummy.rotation.set(0, 0, 0)
         dummy.scale.setScalar(hidden ? 0 : 1)
@@ -576,7 +791,7 @@ export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWo
   }
 
   function setChairHidden(index: number, hidden: boolean) {
-    if (index < 0 || index >= total || slotChairHidden[index] === hidden) return
+    if (index < 0 || index >= chairCount || slotChairHidden[index] === hidden) return
     slotChairHidden[index] = hidden
     applyChairRotation(index, slotChairOffline[index] === true)
   }
@@ -741,14 +956,55 @@ export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWo
       }),
     )
     const nameplate = new THREE.Sprite(nameplateMaterial)
-    nameplate.scale.set(1.48, 1.48 / nameplateTexture.aspect, 1)
-    nameplate.position.set(position.x, 0.3, position.z + 1.78)
+    nameplate.scale.set(1.18, 1.18 / nameplateTexture.aspect, 1)
+    nameplate.position.set(position.x, 0.68, position.z + 1.12)
     nameplate.renderOrder = 10
     nameplate.userData.userId = member.userId
     nameplate.userData.pickable = 'nameplate'
     nameplate.userData.canvas = nameplateTexture.texture.image as HTMLCanvasElement
     nameplate.userData.texture = nameplateTexture.texture
     root.add(nameplate)
+
+    // 头顶右肩侧浮动游戏状态气泡（避开正前方显示器看板画面）
+    const bubbleTex = createStatusBubbleTexture(member)
+    track(bubbleTex.texture)
+    const bubbleMat = track(
+      new THREE.SpriteMaterial({
+        map: bubbleTex.texture,
+        transparent: true,
+        depthWrite: false,
+        depthTest: false,
+      }),
+    )
+    const statusBubble = new THREE.Sprite(bubbleMat)
+    statusBubble.scale.set(0.86, 0.86 / bubbleTex.aspect, 1)
+    statusBubble.position.set(position.x + 0.42, 1.64, position.z + 1.06)
+    statusBubble.renderOrder = 12
+    statusBubble.userData.userId = member.userId
+    statusBubble.userData.pickable = 'bubble'
+    statusBubble.userData.canvas = bubbleTex.texture.image as HTMLCanvasElement
+    statusBubble.userData.texture = bubbleTex.texture
+    statusBubble.userData.baseY = 1.64
+    statusBubble.userData.phase = index * 1.1
+    root.add(statusBubble)
+
+    // 脚底模拟人生风悬停光圈（鼠标移到工位时点亮）
+    const hoverRing = new THREE.Mesh(
+      track(new THREE.RingGeometry(0.98, 1.14, 36)),
+      track(
+        new THREE.MeshBasicMaterial({
+          color: isAISeat ? '#38bdf8' : '#f59e0b',
+          transparent: true,
+          opacity: 0.72,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      ),
+    )
+    hoverRing.rotation.x = -Math.PI / 2
+    hoverRing.position.set(position.x, 0.02, position.z + 0.45)
+    hoverRing.visible = false
+    root.add(hoverRing)
 
     // 高亮外框：查找员工时点亮（默认不可见）
     const boxGeometry = track(new THREE.EdgesGeometry(new THREE.BoxGeometry(DESK_WIDTH + 0.5, 1.5, 1.9)))
@@ -778,6 +1034,8 @@ export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWo
       userId: member.userId,
       center: new THREE.Vector3(position.x, DESK_HEIGHT + 0.4, position.z + 0.8),
       highlight,
+      hoverRing,
+      statusBubble,
       nameplate,
       avatar,
       screen: screenRenderer,
@@ -793,6 +1051,39 @@ export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWo
     })
   })
 
+  // ---- 空置共享热桌屏幕填充（不可拾取、不进业务成员列表，只为让工作室画面丰满鲜活） ----
+  const ambientScreens: MonitorScreen[] = []
+  for (let idx = total; idx < studioDeskCount; idx += 1) {
+    const position = slotPositions[idx]
+    if (!position) continue
+    applyChairRotation(idx, true)
+    const ambientRenderer = createMonitorScreen(
+      {
+        userId: `__hotdesk_${idx}`,
+        userName: `共享工位 #${idx + 1}`,
+        status: 'idle',
+        screenBadge: '',
+        topicLabel: '',
+        pendingDirectiveCount: 0,
+        onlineState: 'idle',
+      },
+      'fun',
+      monitorText,
+    )
+    ambientScreens.push(ambientRenderer)
+    const ambientScreenMesh = new THREE.Mesh(
+      monitorScreenGeometry,
+      track(
+        new THREE.MeshBasicMaterial({
+          map: ambientRenderer.texture,
+          toneMapped: false,
+        }),
+      ),
+    )
+    ambientScreenMesh.position.set(position.x, DESK_HEIGHT + 0.62, position.z - 0.16)
+    root.add(ambientScreenMesh)
+  }
+
   // 拾取统一在这里挂一次：任何带 userData.pickable 的对象命中都回调。
   root.userData.onPick = onPick
 
@@ -802,19 +1093,26 @@ export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWo
     monitors,
     avatars,
     slots,
-    animate(elapsed: number) {
-      // 小人微动。是否「在敲键盘」由场景层在每次状态刷新时写进
-      // slot.working，避免这里再反查屏幕画布。
+    setHoveredUser(userId: string | null) {
       for (const slot of slots) {
-        // AI 工位的人类小人被隐藏，不再驱动微动（省一次矩阵更新）。
+        slot.hoverRing.visible = !!userId && slot.userId === userId
+      }
+    },
+    animate(elapsed: number) {
+      for (const slot of slots) {
         if (slot.avatar.group.visible) slot.avatar.animate(elapsed, slot.working !== false)
+        const baseY = (slot.statusBubble.userData.baseY as number) || 1.9
+        const phase = (slot.statusBubble.userData.phase as number) || 0
+        slot.statusBubble.position.y = baseY + Math.sin(elapsed * 2.2 + phase) * 0.032
       }
       for (const figure of aiFigures) figure.animate(elapsed)
     },
     dispose() {
       for (const screen of screens) screen.dispose()
+      for (const ambient of ambientScreens) ambient.dispose()
       for (const avatar of avatars) avatar.dispose()
       for (const figure of aiFigures) figure.dispose()
+      if (chairBackTransforms.length) chairBackMesh.dispose()
       for (const resource of disposables) resource.dispose()
       // 岗位道具用模块级共享几何/材质，**不随单个部门网格释放**
       // （同一页面里切部门会重建网格，若在这里释放，另一部门仍在用）。
@@ -824,10 +1122,12 @@ export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWo
   }
 }
 
-/** 更新铭牌内容（状态点变色 / 岗位或离线态变化时）。 */
+/** 更新铭牌与头顶气泡内容（状态点变色 / 岗位或离线态变化时）。 */
 export function setSlotNameplateColor(
   slot: OfficeSlot,
   content: NameplateContent,
+  memberState?: MonitorScreenState,
 ): void {
   redrawNameplate(slot.nameplate, content)
+  if (memberState) redrawStatusBubble(slot.statusBubble, memberState)
 }

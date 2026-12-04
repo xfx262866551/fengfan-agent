@@ -42,6 +42,12 @@ function pageSegments(): string[] {
   if (c.modelId) return [t('assistant.context.pages.settings_models'), c.modelName || c.modelId]
   if (c.mcpServiceId) return [t('assistant.context.pages.mcp_services'), c.mcpServiceName || c.mcpServiceId]
   if (c.agentId) return [c.agentName || c.agentId]
+  if (c.page === 'office_collaboration') {
+    const parts = [t('assistant.context.pages.office_collaboration')]
+    if (c.officeCampusView === 'department' && c.officeDeptName) parts.push(c.officeDeptName)
+    if (c.officeSeatName) parts.push(`@${c.officeSeatName}`)
+    return parts
+  }
   if (!c.knowledgeBaseId && c.page) return [t(`assistant.context.pages.${c.page}`)]
   const leaf = c.wikiTitle || c.wikiSlug || c.knowledgeTitle
   const path = [c.knowledgeBaseName, leaf].filter((s): s is string => !!s)

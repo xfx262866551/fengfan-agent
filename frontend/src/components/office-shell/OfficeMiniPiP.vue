@@ -43,11 +43,11 @@ function back() {
 
 <style scoped>
 .office-mini-pip {
-  position: fixed;
+  position: absolute;
   right: 24px;
-  bottom: 88px;
+  bottom: 24px;
   /* 与办公室壳层共用层级令牌；任务 190 建立的 40 档面向浮层。 */
-  z-index: var(--app-z-overlay, 40);
+  z-index: var(--z-office-overlay);
   pointer-events: auto;
 }
 
@@ -56,22 +56,25 @@ function back() {
   align-items: center;
   gap: var(--app-space-2);
   padding: var(--app-space-2) var(--app-space-3);
-  border: 1px solid color-mix(in srgb, #c8643c 24%, var(--td-component-stroke));
+  border: 1.5px solid var(--app-surface-stroke, var(--td-component-stroke));
   border-radius: var(--app-radius-pill);
-  background: color-mix(in srgb, var(--td-bg-color-container) 92%, color-mix(in srgb, #e5c3a6 16%, transparent));
-  backdrop-filter: blur(12px);
-  box-shadow: 0 8px 24px color-mix(in srgb, #5a3825 14%, transparent);
+  background: var(--app-surface-glass, var(--td-bg-color-container));
+  backdrop-filter: blur(14px);
+  box-shadow:
+    0 2px 0 color-mix(in srgb, var(--td-text-color-primary) 7%, transparent),
+    0 8px 24px color-mix(in srgb, var(--td-text-color-primary) 12%, transparent);
   color: var(--td-text-color-primary);
+  font-family: inherit;
   font-size: var(--app-text-sm);
-  font-weight: 500;
+  font-weight: 600;
   cursor: pointer;
-  transition: transform var(--app-motion-fast) ease, box-shadow var(--app-motion-fast) ease, border-color var(--app-motion-fast) ease;
+  transition: transform var(--app-motion-fast) ease, border-color var(--app-motion-fast) ease;
 }
 
 .office-mini-pip__button:hover {
   transform: translateY(-2px);
-  border-color: #c8643c;
-  box-shadow: 0 10px 28px color-mix(in srgb, #5a3825 18%, transparent);
+  border-color: var(--td-brand-color);
+  color: var(--td-brand-color);
 }
 
 .office-mini-pip__badge {
@@ -81,7 +84,7 @@ function back() {
   width: 24px;
   height: 24px;
   border-radius: var(--app-radius-pill);
-  background: linear-gradient(135deg, #c8643c, var(--td-brand-color));
+  background: var(--td-brand-color);
   color: var(--td-text-color-anti);
   font-weight: 600;
   font-size: var(--app-text-xs);

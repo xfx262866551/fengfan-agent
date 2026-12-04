@@ -1,113 +1,1553 @@
 <template>
   <!--
-    任务191/A102（决策 3&5）：办公室底部常驻对话栏。
-
-    功能骨架版（精细视觉留任务 195）：
-      - 输入提交 → 打开右侧统一助手面板并带入提问（**同一个会话 Store**，
-        不是新的会话体系）；
-      - 「新会话」始终开一个空白会话（不复用当前上下文）——这是 spec 对
-        「让助手做」的要求，也符合用户对"问一件新事"的预期；
-      - 未配置能力时不渲染（助手不可用就没必要占位）。
+    企业级智能统一助手指令舱（OfficeBottomChatBar）。
+    能力全部复用统一助手 Store 与白名单数据层（零平行接口、无租户零请求）：
+      1. 实时态势主动教练条：根据待回复批示、聚焦工位、当前部门或无部门态主动推送一键行动；
+      2. 动态情境快捷胶囊：随「园区总览 ↔ 部门 ↔ @点名对象 ↔ 角色权限」实时重组；
+      3. 交互式智能填空引导卡（✦）：公文/批示/AI 派单/循证问答可视化选槽拼装，告别半截裸提示词；
+      4. 输入实时意图联想 + `@` 按权点名 + `/` 11 项业务指令 + 权限档位/页面上下文/历史会话全甲板。
   -->
-  <div class="office-chatbar">
-    <t-input
-      v-model="draft"
-      class="office-chatbar__input"
-      :placeholder="placeholder"
-      :disabled="!assistantEnabled"
-      clearable
-      @enter="submit"
-    />
-    <t-button
-      theme="primary"
-      :disabled="!assistantEnabled || !draft.trim()"
-      :loading="submitting"
-      @click="submit"
+  <div
+    ref="dockRoot"
+    class="office-chatbar"
+    :class="{ 'is-panel-open': assistant.visible && !isCompact }"
+    @keydown.esc="onEscape"
+  >
+    <!-- 弹出层 1：`@` 点名同事 / AI 数字员工 / 知识库 -->
+    <div v-if="popupMode === 'mention'" class="office-chatbar__popup" role="listbox">
+      <div class="office-chatbar__popup-head">
+        <span class="office-chatbar__popup-title">@ 选择对话或协作对象</span>
+        <span class="office-chatbar__popup-hint">↑↓ 选择 · Enter 确认</span>
+      </div>
+      <div v-if="filteredMentions.length" class="office-chatbar__popup-list">
+        <button
+          v-for="(item, idx) in filteredMentions"
+          :key="`${item.kind}:${item.id}`"
+          type="button"
+          role="option"
+          class="office-chatbar__popup-item"
+          :class="{ 'is-active': idx === activeIndex }"
+          :aria-selected="idx === activeIndex"
+          @mouseenter="activeIndex = idx"
+          @click="applyMention(item)"
+        >
+          <span class="office-chatbar__item-badge" :class="`is-${item.kind}`">
+            {{ mentionBadgeText(item.kind) }}
+          </span>
+          <span class="office-chatbar__item-name">{{ item.name }}</span>
+          <span v-if="item.detail" class="office-chatbar__item-detail">{{ item.detail }}</span>
+        </button>
+      </div>
+      <p v-else class="office-chatbar__popup-empty">暂无可提及的同事、AI 工位或知识库</p>
+    </div>
+
+    <!-- 弹出层 2：`/` 快捷业务指令菜单 -->
+    <div v-if="popupMode === 'slash'" class="office-chatbar__popup" role="listbox">
+      <div class="office-chatbar__popup-head">
+        <span class="office-chatbar__popup-title">/ 快捷业务指令（按当前角色授权可见）</span>
+        <span class="office-chatbar__popup-hint">↑↓ 选择 · Enter 触发</span>
+      </div>
+      <div v-if="filteredActions.length" class="office-chatbar__popup-list">
+        <button
+          v-for="(act, idx) in filteredActions"
+          :key="act.key"
+          type="button"
+          role="option"
+          class="office-chatbar__popup-item"
+          :class="{ 'is-active': idx === activeIndex }"
+          :aria-selected="idx === activeIndex"
+          @mouseenter="activeIndex = idx"
+          @click="applySlashAction(act)"
+        >
+          <span class="office-chatbar__item-badge is-action">/</span>
+          <span class="office-chatbar__item-name">{{ actionLabel(act) }}</span>
+          <span class="office-chatbar__item-detail">{{ actionPrompt(act) }}</span>
+        </button>
+      </div>
+      <p v-else class="office-chatbar__popup-empty">没有匹配的业务指令</p>
+    </div>
+
+    <!-- 弹出层 3：交互式智能填空引导卡（公文 / 批示 / AI 派单 / 知识循证） -->
+    <div v-if="popupMode === 'template' && currentTemplate" class="office-chatbar__popup office-chatbar__template">
+      <div class="office-chatbar__popup-head">
+        <div class="office-chatbar__tpl-tabs" role="tablist">
+          <button
+            v-for="tpl in availableTemplates"
+            :key="tpl.key"
+            type="button"
+            role="tab"
+            class="office-chatbar__tpl-tab"
+            :class="{ 'is-active': tpl.key === activeTemplateKey }"
+            :aria-selected="tpl.key === activeTemplateKey"
+            @click="openTemplate(tpl.key)"
+          >
+            {{ tpl.title }}
+          </button>
+        </div>
+        <button
+          type="button"
+          class="office-chatbar__tpl-close"
+          :aria-label="t('common.close')"
+          @click="closePopup"
+        >
+          ×
+        </button>
+      </div>
+
+      <div class="office-chatbar__tpl-body">
+        <div
+          v-for="slot in currentTemplate.slots"
+          :key="slot.key"
+          class="office-chatbar__tpl-row"
+        >
+          <span class="office-chatbar__tpl-label">{{ slot.label }}</span>
+          <div class="office-chatbar__tpl-options">
+            <button
+              v-for="opt in slot.options"
+              :key="opt"
+              type="button"
+              class="office-chatbar__tpl-opt"
+              :class="{ 'is-picked': templateSlotValues[slot.key] === opt }"
+              @click="templateSlotValues[slot.key] = opt"
+            >
+              {{ opt }}
+            </button>
+          </div>
+        </div>
+
+        <div v-if="templateCandidateTargets.length" class="office-chatbar__tpl-row">
+          <span class="office-chatbar__tpl-label">对象</span>
+          <div class="office-chatbar__tpl-options">
+            <button
+              v-for="cand in templateCandidateTargets"
+              :key="`${cand.kind}:${cand.id}`"
+              type="button"
+              class="office-chatbar__tpl-opt"
+              :class="{ 'is-picked': selectedTarget?.id === cand.id }"
+              @click="selectedTarget = selectedTarget?.id === cand.id ? null : cand"
+            >
+              @{{ cand.name }}
+            </button>
+          </div>
+        </div>
+
+        <input
+          v-model="templateTopic"
+          type="text"
+          class="office-chatbar__tpl-input"
+          :placeholder="currentTemplate.topicPlaceholder"
+          @keydown.enter.prevent="submitTemplateNow"
+        />
+
+        <div class="office-chatbar__tpl-footer">
+          <span class="office-chatbar__tpl-preview">{{ composedPreview }}</span>
+          <div class="office-chatbar__tpl-actions">
+            <button type="button" class="office-chatbar__panel-btn" @click="fillTemplateToDraft">
+              填入微调
+            </button>
+            <button type="button" class="office-chatbar__send-btn" @click="submitTemplateNow">
+              <span>一键发送</span>
+              <t-icon name="send" size="14px" />
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 实时态势智能简报条（桌面端展示：感知待回复批示、聚焦工位、当前部门并给出高价值一键动作） -->
+    <div
+      class="office-chatbar__briefing office-chatbar__hide-xs"
+      :class="`is-${smartBriefing.tone}`"
     >
-      {{ t('officeShell.chat.send') }}
-    </t-button>
-    <t-button variant="outline" :disabled="!assistantEnabled" @click="newConversation">
-      {{ t('officeShell.chat.newSession') }}
-    </t-button>
+      <span class="office-chatbar__briefing-badge">{{ smartBriefing.badge }}</span>
+      <span class="office-chatbar__briefing-text">{{ smartBriefing.summary }}</span>
+      <button
+        type="button"
+        class="office-chatbar__briefing-cta"
+        @click="triggerBriefingAction"
+      >
+        <span>{{ smartBriefing.actionLabel }}</span>
+        <t-icon name="chevron-right" size="14px" />
+      </button>
+    </div>
+
+    <!-- 第 1 层：当前情境/目标芯片 + 角色/场景自适应快捷引导胶囊 -->
+    <div class="office-chatbar__chips">
+      <span v-if="selectedTarget" class="office-chatbar__target is-picked">
+        <span class="office-chatbar__target-dot" :class="`is-${selectedTarget.kind}`"></span>
+        <span>@{{ selectedTarget.name }}</span>
+        <button
+          type="button"
+          class="office-chatbar__target-clear"
+          :aria-label="t('common.close')"
+          @click="selectedTarget = null"
+        >
+          ×
+        </button>
+      </span>
+      <span v-else class="office-chatbar__target">
+        <span class="office-chatbar__target-dot"></span>
+        <span>{{ activeSceneLabel }}</span>
+      </span>
+
+      <div class="office-chatbar__quick" role="list">
+        <button
+          v-for="chip in quickChips"
+          :key="chip.key"
+          type="button"
+          class="office-chatbar__quick-chip"
+          :class="{ 'is-highlight': chip.highlight }"
+          @click="triggerGuidanceChip(chip)"
+        >
+          {{ chip.label }}
+        </button>
+      </div>
+    </div>
+
+    <!-- 输入实时意图识别提示条（匹配公文/批示/AI 派单/制度查询关键词时智能浮现） -->
+    <button
+      v-if="liveIntentHint && popupMode === 'none'"
+      type="button"
+      class="office-chatbar__intent-hint"
+      @click="applyLiveHint(liveIntentHint)"
+    >
+      <t-icon name="lightbulb" size="14px" />
+      <span>{{ liveIntentHint.label }}</span>
+    </button>
+
+    <!-- 第 2 层：多行自适应输入框 -->
+    <div class="office-chatbar__composer">
+      <textarea
+        ref="textareaRef"
+        v-model="draft"
+        class="office-chatbar__textarea"
+        rows="1"
+        :placeholder="composerPlaceholder"
+        :disabled="!assistantEnabled"
+        @input="onInput"
+        @keydown="onKeydown"
+      ></textarea>
+    </div>
+
+    <!-- 第 3 层：多功能工具甲板 -->
+    <div class="office-chatbar__deck">
+      <div class="office-chatbar__tools-left">
+        <button
+          type="button"
+          class="office-chatbar__tool-pill"
+          :class="{ 'is-active': popupMode === 'mention' }"
+          @mousedown.prevent
+          @click="toggleMentionPopup"
+        >
+          <span class="office-chatbar__tool-symbol">@</span>
+          <span class="office-chatbar__tool-text">点名</span>
+        </button>
+
+        <button
+          type="button"
+          class="office-chatbar__tool-pill"
+          :class="{ 'is-active': popupMode === 'slash' }"
+          @mousedown.prevent
+          @click="toggleSlashPopup"
+        >
+          <span class="office-chatbar__tool-symbol">/</span>
+          <span class="office-chatbar__tool-text">指令</span>
+        </button>
+
+        <button
+          type="button"
+          class="office-chatbar__tool-pill office-chatbar__hide-xs"
+          :class="{ 'is-active': popupMode === 'template' }"
+          @mousedown.prevent
+          @click="toggleTemplatePopup"
+        >
+          <t-icon name="lightbulb" size="14px" />
+          <span class="office-chatbar__tool-text">智能引导</span>
+        </button>
+
+        <button
+          type="button"
+          class="office-chatbar__tool-pill office-chatbar__hide-xs"
+          @mousedown.prevent
+          @click="openCmdk"
+        >
+          <t-icon name="search" size="14px" />
+          <span class="office-chatbar__tool-text">⌘K</span>
+        </button>
+
+        <span class="office-chatbar__divider office-chatbar__hide-xs" aria-hidden="true"></span>
+
+        <div class="office-chatbar__picker-wrap office-chatbar__hide-xs">
+          <AssistantAccessPicker />
+          <AssistantContextMenu />
+        </div>
+      </div>
+
+      <div class="office-chatbar__tools-right">
+        <t-tooltip :content="t('assistant.history')" placement="top">
+          <button
+            type="button"
+            class="office-chatbar__icon-btn"
+            :aria-label="t('assistant.history')"
+            @click="openHistory"
+          >
+            <t-icon name="history" size="16px" />
+          </button>
+        </t-tooltip>
+
+        <t-tooltip :content="t('officeShell.chat.newSession')" placement="top">
+          <button
+            type="button"
+            class="office-chatbar__icon-btn"
+            :aria-label="t('officeShell.chat.newSession')"
+            @click="newConversation"
+          >
+            <t-icon name="chat-add" size="16px" />
+          </button>
+        </t-tooltip>
+
+        <button
+          type="button"
+          class="office-chatbar__panel-btn office-chatbar__hide-xs"
+          :class="{ 'is-open': assistant.visible }"
+          @click="assistant.toggle()"
+        >
+          <t-icon name="chat" size="14px" />
+          <span>{{ assistant.visible ? '收起对话' : '展开对话' }}</span>
+        </button>
+
+        <button
+          type="button"
+          class="office-chatbar__send-btn"
+          :disabled="!assistantEnabled || !draft.trim() || submitting"
+          @click="submit"
+        >
+          <span>{{ t('officeShell.chat.send') }}</span>
+          <t-icon name="send" size="14px" />
+        </button>
+      </div>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+
+import { listKnowledgeBases } from '@/api/knowledge-base'
+import AssistantAccessPicker from '@/components/assistant/AssistantAccessPicker.vue'
+import AssistantContextMenu from '@/components/assistant/AssistantContextMenu.vue'
 import { useAssistantStore } from '@/stores/assistant'
+import { useAuthStore } from '@/stores/auth'
+import { useCommandPaletteStore } from '@/stores/commandPalette'
+import { useOfficeCollaborationStore } from '@/stores/officeCollaboration'
+import {
+  canSeeAISeat,
+  canSeeColleague,
+  filterMentionsByQuery,
+  selectAllowedMentions,
+  visibleBusinessActions,
+  type BusinessAction,
+  type MentionCandidate,
+  type MentionKind,
+} from '@/utils/assistantMentions'
+import {
+  buildContextualQuickActions,
+  buildSmartBriefing,
+  composeGuidedPrompt,
+  matchLiveDraftIntent,
+  visiblePromptTemplates,
+  type GuidanceIdentity,
+  type LiveDraftHint,
+  type OfficeGuidanceInput,
+  type QuickGuidanceChip,
+  type SmartTemplateKey,
+} from '@/utils/assistantSmartGuidance'
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 const assistant = useAssistantStore()
+const authStore = useAuthStore()
+const officeStore = useOfficeCollaborationStore()
+const commandPalette = useCommandPaletteStore()
 
+const dockRoot = ref<HTMLElement | null>(null)
+const textareaRef = ref<HTMLTextAreaElement | null>(null)
 const draft = ref('')
 const submitting = ref(false)
 
-/**
- * 助手可用性：`assistant` store 一直存在，真正的可用性由后端能力决定。
- * 这里用「是否有会话能力」的保守判断——面板本身在不可用时也不会渲染内容，
- * 因此只做一个轻量门控，避免按钮点了没反应。
- */
+const popupMode = ref<'none' | 'mention' | 'slash' | 'template'>('none')
+const popupFilter = ref('')
+const activeIndex = ref(0)
+const selectedTarget = ref<MentionCandidate | null>(null)
+const kbCandidates = ref<MentionCandidate[]>([])
+let kbLoadedForTenant = 0
+
+const activeTemplateKey = ref<SmartTemplateKey>('docs.submit')
+const templateTopic = ref('')
+const templateSlotValues = reactive<Record<string, string>>({})
+
 const assistantEnabled = computed(() => true)
 
-const placeholder = computed(() => t('officeShell.chat.placeholder'))
+const COMPACT_MEDIA = '(max-width: 767px)'
+const isCompact = ref(
+  typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia(COMPACT_MEDIA).matches
+    : false,
+)
+let compactMediaList: MediaQueryList | null = null
+function onCompactMediaChange(ev: MediaQueryListEvent) {
+  isCompact.value = ev.matches
+}
 
-/**
- * 提交：走 `assistant.open({ query })`。
- *
- * `open` 在有 query 时会先 `setSession('')` 再挂 pendingRequest，
- * 也就是**开一个新会话**并带入这句话——这正是底部对话栏应有的语义
- * （在首页问一句话，不该污染上次的会话）。
- */
-async function submit() {
-  const query = draft.value.trim()
-  if (!query || submitting.value) return
+const composerPlaceholder = computed(() =>
+  isCompact.value
+    ? t('officeShell.chat.placeholder')
+    : `${t('officeShell.chat.placeholder')}（@ 点名 · / 指令 · ✦ 智能引导）`,
+)
+
+const guidanceIdentity = computed<GuidanceIdentity>(() => ({
+  isCompanyAdmin: authStore.isCompanyAdmin,
+  isDepartmentAdmin: authStore.isDepartmentAdmin,
+  isAdmin: authStore.hasRole('admin'),
+}))
+
+const availableTemplates = computed(() => visiblePromptTemplates(guidanceIdentity.value))
+
+const currentTemplate = computed(
+  () =>
+    availableTemplates.value.find((tpl) => tpl.key === activeTemplateKey.value) ??
+    availableTemplates.value[0] ??
+    null,
+)
+
+function syncDefaultTemplateSlots(key: SmartTemplateKey) {
+  const tpl = availableTemplates.value.find((item) => item.key === key)
+  if (!tpl) return
+  for (const slot of tpl.slots) {
+    templateSlotValues[slot.key] = slot.defaultValue
+  }
+}
+
+watch(
+  availableTemplates,
+  (list) => {
+    if (list.length && !list.some((item) => item.key === activeTemplateKey.value)) {
+      activeTemplateKey.value = list[0]!.key
+    }
+    if (currentTemplate.value) syncDefaultTemplateSlots(currentTemplate.value.key)
+  },
+  { immediate: true },
+)
+
+const guidanceInput = computed<OfficeGuidanceInput>(() => {
+  const ctx = assistant.pageContext
+  const focusedUserId = ctx?.officeSeatUserId || ''
+  const focusedRaw = focusedUserId
+    ? officeStore.items.find((m) => m.user_id === focusedUserId)
+    : undefined
+  const pendingMembers = officeStore.items
+    .filter((m) => (m.seat_kind ?? 'human') === 'human' && (m.pending_directive_count ?? 0) > 0)
+    .map((m) => ({ userName: m.user_name, count: m.pending_directive_count ?? 0 }))
+  const aiSeatCount = officeStore.items.filter((m) => (m.seat_kind ?? 'human') !== 'human').length
+  const isUnassigned = officeStore.scope === 'unassigned' || !(authStore.effectiveTenantId ?? 0)
+
+  return {
+    identity: guidanceIdentity.value,
+    isUnassigned,
+    campusView: ctx?.officeCampusView === 'department' ? 'department' : 'overview',
+    deptName: ctx?.officeDeptName || '',
+    totalMembers: officeStore.totalMembers,
+    workingMembers: officeStore.workingMembers,
+    focusedSeat: focusedRaw
+      ? {
+          userId: focusedRaw.user_id,
+          userName: focusedRaw.user_name,
+          deptName: focusedRaw.dept_name,
+          seatKind: focusedRaw.seat_kind,
+          pendingDirectiveCount: focusedRaw.pending_directive_count,
+          status: focusedRaw.status,
+        }
+      : ctx?.officeSeatName
+        ? {
+            userId: focusedUserId,
+            userName: ctx.officeSeatName,
+            seatKind: ctx.officeSeatKind,
+          }
+        : null,
+    selectedMention: selectedTarget.value,
+    pendingMembers,
+    aiSeatCount,
+  }
+})
+
+const smartBriefing = computed(() => buildSmartBriefing(guidanceInput.value))
+const quickChips = computed(() => buildContextualQuickActions(guidanceInput.value))
+const liveIntentHint = computed(() => matchLiveDraftIntent(draft.value, guidanceIdentity.value))
+
+/** 当前场景胶囊文案：优先展示正在聚焦的工位或部门名。 */
+const activeSceneLabel = computed(() => {
+  const ctx = assistant.pageContext
+  if (ctx?.officeSeatName) {
+    return `聚焦：${ctx.officeSeatName}`
+  }
+  if (ctx?.officeCampusView === 'department' && ctx?.officeDeptName) {
+    return `区域：${ctx.officeDeptName}`
+  }
+  return t('assistant.welcomeTitle')
+})
+
+/** 按当前真实身份过滤可见的业务指令。 */
+const permittedActions = computed<BusinessAction[]>(() =>
+  visibleBusinessActions({
+    isCompanyAdmin: authStore.isCompanyAdmin,
+    isDepartmentAdmin: authStore.isDepartmentAdmin,
+    hasRole: (role) => authStore.hasRole(role),
+  }),
+)
+
+function actionLabel(act: BusinessAction): string {
+  return te(act.labelKey) ? t(act.labelKey) : act.fallbackLabel
+}
+
+function actionPrompt(act: BusinessAction): string {
+  return te(act.promptKey) ? t(act.promptKey) : act.fallbackPrompt
+}
+
+/** 构造按权过滤的 `@` 提及候选（AI 数字员工优先，其次本部门/全公司同僚，再次可见知识库）。 */
+const allMentions = computed<MentionCandidate[]>(() => {
+  const callerTenantId = authStore.effectiveTenantId ?? 0
+  const identity = {
+    isCompanyAdmin: authStore.isCompanyAdmin,
+    isDepartmentAdmin: authStore.isDepartmentAdmin,
+    callerTenantId,
+    officeScope: officeStore.scope,
+  }
+  const raw: MentionCandidate[] = []
+  for (const item of officeStore.items) {
+    const isAI = (item.seat_kind ?? 'human') !== 'human'
+    if (isAI) {
+      raw.push({
+        id: item.user_id,
+        name: item.user_name,
+        kind: 'ai_seat',
+        detail: `${item.dept_name || 'AI 数字员工'} · ${item.screen_badge || '共享工位'}`,
+        allowed: canSeeAISeat(identity, item.dept_tenant_id),
+      })
+    } else if (item.user_id !== authStore.user?.id) {
+      raw.push({
+        id: item.user_id,
+        name: item.user_name,
+        kind: 'colleague',
+        detail: item.job_title || item.dept_name || '同事',
+        allowed: canSeeColleague(identity, item.dept_tenant_id),
+      })
+    }
+  }
+  return selectAllowedMentions([...raw, ...kbCandidates.value])
+})
+
+const filteredMentions = computed(() =>
+  filterMentionsByQuery(allMentions.value, popupFilter.value).slice(0, 8),
+)
+
+const templateCandidateTargets = computed<MentionCandidate[]>(() => {
+  const key = activeTemplateKey.value
+  if (key === 'office.directive') {
+    return allMentions.value.filter((m) => m.kind === 'colleague').slice(0, 5)
+  }
+  if (key === 'ai.delegate') {
+    return allMentions.value.filter((m) => m.kind === 'ai_seat').slice(0, 4)
+  }
+  if (key === 'kb.ask') {
+    return allMentions.value.filter((m) => m.kind === 'knowledgeBase').slice(0, 4)
+  }
+  return []
+})
+
+const composedPreview = computed(() =>
+  composeGuidedPrompt(
+    activeTemplateKey.value,
+    templateSlotValues,
+    templateTopic.value,
+    selectedTarget.value?.name,
+  ),
+)
+
+const filteredActions = computed(() => {
+  const q = popupFilter.value.trim().toLowerCase()
+  if (!q) return permittedActions.value
+  return permittedActions.value.filter((act) => {
+    const hay = `${actionLabel(act)} ${actionPrompt(act)}`.toLowerCase()
+    return hay.includes(q)
+  })
+})
+
+function mentionBadgeText(kind: MentionKind): string {
+  if (kind === 'ai_seat') return 'AI'
+  if (kind === 'knowledgeBase') return '库'
+  return '人'
+}
+
+/** 按需懒加载一次当前租户可见知识库（严格遵守无租户/unassigned 零请求红线）。 */
+async function ensureKnowledgeBasesLoaded() {
+  const tenant = authStore.effectiveTenantId ?? 0
+  if (!tenant || officeStore.scope === 'unassigned') return
+  if (kbLoadedForTenant === tenant) return
+  kbLoadedForTenant = tenant
+  try {
+    const res = (await listKnowledgeBases()) as {
+      data?: Array<{
+        id?: string
+        name?: string
+        description?: string
+        status?: string
+        is_archived?: boolean
+        archived_at?: string | null
+        kb_level?: string
+        scope?: string
+      }>
+    }
+    const seenNames = new Set<string>()
+    kbCandidates.value = (res?.data ?? [])
+      .filter((kb) => {
+        if (!kb.id || !kb.name) return false
+        const name = String(kb.name).trim()
+        if (!name || kb.is_archived || kb.archived_at || kb.status === 'archived') return false
+        if (name.includes('已归档')) return false
+        if (seenNames.has(name)) return false
+        seenNames.add(name)
+        return true
+      })
+      .slice(0, 8)
+      .map((kb) => {
+        const level = kb.kb_level || kb.scope || ''
+        const detail =
+          level === 'company'
+            ? '公司共享知识库'
+            : level === 'department'
+              ? '部门共享知识库'
+              : level === 'personal'
+                ? '个人知识库'
+                : '可见知识库'
+        return {
+          id: String(kb.id),
+          name: String(kb.name).trim(),
+          kind: 'knowledgeBase' as const,
+          detail,
+          allowed: true,
+        }
+      })
+  } catch {
+    kbCandidates.value = []
+  }
+}
+
+function resizeTextarea() {
+  const el = textareaRef.value
+  if (!el) return
+  el.style.height = 'auto'
+  const clamped = Math.min(el.scrollHeight, 92)
+  el.style.height = `${clamped}px`
+  el.style.overflowY = el.scrollHeight > 92 ? 'auto' : 'hidden'
+}
+
+function closePopup() {
+  popupMode.value = 'none'
+  popupFilter.value = ''
+  activeIndex.value = 0
+}
+
+function onEscape() {
+  if (popupMode.value !== 'none') closePopup()
+}
+
+function openTemplate(key: SmartTemplateKey, seedTopic = '') {
+  void ensureKnowledgeBasesLoaded()
+  const allowed = availableTemplates.value.some((tpl) => tpl.key === key)
+  activeTemplateKey.value = allowed ? key : (availableTemplates.value[0]?.key ?? 'docs.submit')
+  syncDefaultTemplateSlots(activeTemplateKey.value)
+  templateTopic.value = seedTopic
+  popupMode.value = 'template'
+}
+
+function toggleTemplatePopup() {
+  if (popupMode.value === 'template') {
+    closePopup()
+    return
+  }
+  openTemplate(activeTemplateKey.value, draft.value.trim())
+}
+
+function toggleMentionPopup() {
+  if (popupMode.value === 'mention') {
+    closePopup()
+    return
+  }
+  void ensureKnowledgeBasesLoaded()
+  popupMode.value = 'mention'
+  popupFilter.value = ''
+  activeIndex.value = 0
+  textareaRef.value?.focus()
+}
+
+function toggleSlashPopup() {
+  if (popupMode.value === 'slash') {
+    closePopup()
+    return
+  }
+  popupMode.value = 'slash'
+  popupFilter.value = ''
+  activeIndex.value = 0
+  textareaRef.value?.focus()
+}
+
+function onInput() {
+  resizeTextarea()
+  const val = draft.value
+  const atMatch = val.match(/(?:^|\s)@([^\s@/]*)$/)
+  if (atMatch) {
+    void ensureKnowledgeBasesLoaded()
+    popupMode.value = 'mention'
+    popupFilter.value = atMatch[1] ?? ''
+    activeIndex.value = 0
+    return
+  }
+  const slashMatch = val.match(/^\/([^\s]*)$/)
+  if (slashMatch) {
+    popupMode.value = 'slash'
+    popupFilter.value = slashMatch[1] ?? ''
+    activeIndex.value = 0
+    return
+  }
+  if (popupMode.value === 'mention' || popupMode.value === 'slash') {
+    closePopup()
+  }
+}
+
+function applyMention(item: MentionCandidate) {
+  selectedTarget.value = item
+  if (/(?:^|\s)@([^\s@/]*)$/.test(draft.value)) {
+    draft.value = draft.value.replace(/(^|\s)@([^\s@/]*)$/, `$1@${item.name} `)
+  } else if (!draft.value.includes(`@${item.name}`)) {
+    draft.value = `${draft.value ? `${draft.value.trimEnd()} ` : ''}@${item.name} `
+  }
+  closePopup()
+  void nextTick(() => {
+    resizeTextarea()
+    textareaRef.value?.focus()
+  })
+}
+
+function applySlashAction(act: BusinessAction) {
+  closePopup()
+  if (act.key === 'docs.submit') {
+    openTemplate('docs.submit')
+    return
+  }
+  if (act.key === 'office.directive' && guidanceIdentity.value.isAdmin) {
+    openTemplate('office.directive')
+    return
+  }
+  const prompt = actionPrompt(act)
+  if (prompt.endsWith('：') || prompt.endsWith(':')) {
+    draft.value = prompt
+    void nextTick(() => {
+      resizeTextarea()
+      textareaRef.value?.focus()
+    })
+    return
+  }
+  submitPrompt(prompt)
+}
+
+function triggerBriefingAction() {
+  const brief = smartBriefing.value
+  if (brief.templateKey) {
+    openTemplate(brief.templateKey)
+    return
+  }
+  submitPrompt(brief.actionPrompt)
+}
+
+function triggerGuidanceChip(chip: QuickGuidanceChip) {
+  if (chip.templateKey) {
+    openTemplate(chip.templateKey)
+    return
+  }
+  submitPrompt(chip.prompt)
+}
+
+function applyLiveHint(hint: LiveDraftHint) {
+  if (hint.templateKey) {
+    openTemplate(hint.templateKey, draft.value.trim())
+    draft.value = ''
+    void nextTick(() => resizeTextarea())
+  } else if (hint.openMention) {
+    toggleMentionPopup()
+  }
+}
+
+function fillTemplateToDraft() {
+  draft.value = composedPreview.value
+  closePopup()
+  void nextTick(() => {
+    resizeTextarea()
+    textareaRef.value?.focus()
+  })
+}
+
+function submitTemplateNow() {
+  const text = composedPreview.value
+  closePopup()
+  templateTopic.value = ''
+  submitPrompt(text)
+}
+
+function onKeydown(ev: KeyboardEvent) {
+  if (popupMode.value === 'mention' || popupMode.value === 'slash') {
+    const listLen =
+      popupMode.value === 'mention' ? filteredMentions.value.length : filteredActions.value.length
+    if (ev.key === 'ArrowDown' && listLen > 0) {
+      ev.preventDefault()
+      activeIndex.value = (activeIndex.value + 1) % listLen
+      return
+    }
+    if (ev.key === 'ArrowUp' && listLen > 0) {
+      ev.preventDefault()
+      activeIndex.value = (activeIndex.value - 1 + listLen) % listLen
+      return
+    }
+    if (ev.key === 'Enter' && !ev.shiftKey && listLen > 0) {
+      ev.preventDefault()
+      if (popupMode.value === 'mention') {
+        const picked = filteredMentions.value[activeIndex.value]
+        if (picked) applyMention(picked)
+      } else {
+        const picked = filteredActions.value[activeIndex.value]
+        if (picked) applySlashAction(picked)
+      }
+      return
+    }
+    if (ev.key === 'Escape') {
+      ev.preventDefault()
+      closePopup()
+      return
+    }
+  }
+
+  if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
+    ev.preventDefault()
+    void submit()
+  }
+}
+
+function submitPrompt(rawQuery: string) {
+  const text = rawQuery.trim()
+  if (!text || submitting.value) return
   submitting.value = true
   try {
-    assistant.open({ query })
+    const prefix =
+      selectedTarget.value && !text.includes(`@${selectedTarget.value.name}`)
+        ? `@${selectedTarget.value.name} `
+        : ''
+    assistant.open({ query: `${prefix}${text}` })
     draft.value = ''
+    selectedTarget.value = null
+    closePopup()
+    void nextTick(() => resizeTextarea())
   } finally {
     submitting.value = false
   }
 }
 
-/** 显式新会话：清空当前会话上下文并打开面板。 */
+async function submit() {
+  submitPrompt(draft.value)
+}
+
 function newConversation() {
+  closePopup()
   assistant.startNewConversation()
   assistant.open()
 }
+
+function openHistory() {
+  closePopup()
+  assistant.openHistory()
+}
+
+function openCmdk() {
+  closePopup()
+  commandPalette.openPalette('')
+}
+
+function handleOutsideClick(ev: MouseEvent) {
+  if (popupMode.value === 'none') return
+  const root = dockRoot.value
+  if (root && !root.contains(ev.target as Node)) {
+    closePopup()
+  }
+}
+
+watch(
+  () => authStore.effectiveTenantId,
+  () => {
+    kbLoadedForTenant = 0
+    kbCandidates.value = []
+    selectedTarget.value = null
+  },
+)
+
+onMounted(() => {
+  document.addEventListener('pointerdown', handleOutsideClick)
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    compactMediaList = window.matchMedia(COMPACT_MEDIA)
+    compactMediaList.addEventListener('change', onCompactMediaChange)
+  }
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', handleOutsideClick)
+  if (compactMediaList) {
+    compactMediaList.removeEventListener('change', onCompactMediaChange)
+    compactMediaList = null
+  }
+})
 </script>
 
 <style scoped>
-/* 任务195/A106：底部居中悬浮暖陶土毛玻璃输入坞，6 语言按钮不折行、移动端自适应。 */
+/* 统一企业级玻璃指令舱（深浅色主题自适应，与全站面板/菜单风格一致） */
 .office-chatbar {
+  position: relative;
   display: flex;
-  align-items: center;
-  gap: var(--app-space-2);
+  flex-direction: column;
+  gap: 6px;
   padding: var(--app-space-2) var(--app-space-3);
-  border: 1px solid color-mix(in srgb, #c8643c 20%, var(--td-component-stroke));
+  border: 1.5px solid var(--app-surface-stroke, var(--td-component-border));
   border-radius: var(--app-radius-xl);
-  background: color-mix(in srgb, var(--td-bg-color-container) 88%, color-mix(in srgb, #e5c3a6 16%, transparent));
-  backdrop-filter: blur(16px) saturate(1.3);
-  box-shadow: 0 10px 30px color-mix(in srgb, #5a3825 14%, transparent);
+  background: var(--app-surface-glass, color-mix(in srgb, var(--td-bg-color-container) 94%, transparent));
+  backdrop-filter: blur(18px) saturate(1.3);
+  box-shadow:
+    0 3px 0 color-mix(in srgb, var(--td-text-color-primary) 7%, transparent),
+    0 14px 34px color-mix(in srgb, var(--td-text-color-primary) 12%, transparent);
   z-index: var(--office-z-assistant, 30);
 }
 
-.office-chatbar__input {
+/* 实时态势主动教练条 */
+.office-chatbar__briefing {
+  display: flex;
+  align-items: center;
+  gap: var(--app-space-2);
+  padding: 4px var(--app-space-2);
+  border-radius: var(--app-radius-md);
+  background: color-mix(in srgb, var(--td-brand-color) 6%, var(--td-bg-color-secondarycontainer));
+  font-size: var(--app-text-xs);
+}
+
+.office-chatbar__briefing.is-warning {
+  background: color-mix(in srgb, var(--td-warning-color) 11%, var(--td-bg-color-secondarycontainer));
+}
+
+.office-chatbar__briefing.is-ai {
+  background: color-mix(in srgb, var(--app-accent-blue) 10%, var(--td-bg-color-secondarycontainer));
+}
+
+.office-chatbar__briefing-badge {
+  flex: 0 0 auto;
+  padding: 1px 7px;
+  border-radius: var(--app-radius-pill);
+  background: color-mix(in srgb, var(--td-brand-color) 14%, var(--td-bg-color-container));
+  color: var(--td-brand-color);
+  font-size: var(--app-text-2xs);
+  font-weight: 700;
+}
+
+.office-chatbar__briefing.is-warning .office-chatbar__briefing-badge {
+  background: color-mix(in srgb, var(--td-warning-color) 18%, var(--td-bg-color-container));
+  color: var(--td-warning-color);
+}
+
+.office-chatbar__briefing-text {
   flex: 1 1 auto;
+  min-width: 0;
+  color: var(--td-text-color-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.office-chatbar__briefing-cta {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: var(--app-radius-pill);
+  background: var(--td-bg-color-container);
+  color: var(--td-brand-color);
+  font-family: inherit;
+  font-size: var(--app-text-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.office-chatbar__briefing-cta:hover {
+  background: color-mix(in srgb, var(--td-brand-color) 12%, var(--td-bg-color-container));
+}
+
+/* 顶部情境与快捷动作胶囊行 */
+.office-chatbar__chips {
+  display: flex;
+  align-items: center;
+  gap: var(--app-space-2);
+  min-width: 0;
+  padding-right: var(--app-space-3);
+  overflow-x: auto;
+  scrollbar-width: none;
+  mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent 100%);
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent 100%);
+}
+
+.office-chatbar__chips::-webkit-scrollbar {
+  display: none;
+}
+
+.office-chatbar__target {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px var(--app-space-2);
+  border-radius: var(--app-radius-pill);
+  background: color-mix(in srgb, var(--td-brand-color) 10%, var(--td-bg-color-secondarycontainer));
+  color: var(--td-brand-color);
+  font-size: var(--app-text-xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.office-chatbar__target.is-picked {
+  background: color-mix(in srgb, var(--app-accent-blue) 14%, var(--td-bg-color-secondarycontainer));
+  color: var(--td-brand-color);
+}
+
+.office-chatbar__target-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--app-radius-pill);
+  background: currentColor;
+}
+
+.office-chatbar__target-clear {
+  border: 0;
+  padding: 0 2px;
+  background: transparent;
+  color: inherit;
+  font-size: var(--app-text-sm);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.office-chatbar__quick {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   min-width: 0;
 }
 
-.office-chatbar :deep(.t-button) {
+.office-chatbar__quick-chip {
   flex: 0 0 auto;
+  padding: 2px 10px;
+  border: 1px solid var(--td-component-stroke);
+  border-radius: var(--app-radius-pill);
+  background: var(--td-bg-color-container);
+  color: var(--td-text-color-secondary);
+  font-family: inherit;
+  font-size: var(--app-text-xs);
   white-space: nowrap;
+  cursor: pointer;
+}
+
+.office-chatbar__quick-chip.is-highlight,
+.office-chatbar__quick-chip:hover {
+  border-color: var(--td-brand-color);
+  color: var(--td-brand-color);
+  background: color-mix(in srgb, var(--td-brand-color) 6%, var(--td-bg-color-container));
+}
+
+.office-chatbar__intent-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px var(--app-space-2);
+  border: 1px dashed color-mix(in srgb, var(--td-brand-color) 40%, var(--td-component-stroke));
+  border-radius: var(--app-radius-md);
+  background: color-mix(in srgb, var(--td-brand-color) 6%, var(--td-bg-color-container));
+  color: var(--td-brand-color);
+  font-family: inherit;
+  font-size: var(--app-text-xs);
+  text-align: left;
+  cursor: pointer;
+}
+
+/* 输入框主体 */
+.office-chatbar__composer {
+  display: flex;
+  align-items: center;
+  padding: 2px var(--app-space-1);
+}
+
+.office-chatbar__textarea {
+  width: 100%;
+  min-height: 26px;
+  max-height: 92px;
+  padding: 2px 0;
+  border: 0;
+  outline: none;
+  resize: none;
+  overflow-y: hidden;
+  background: transparent;
+  color: var(--td-text-color-primary);
+  font-family: inherit;
+  font-size: var(--app-text-base);
+  line-height: 1.5;
+}
+
+.office-chatbar__textarea::placeholder {
+  color: var(--td-text-color-placeholder);
+}
+
+/* 底部工具甲板 */
+.office-chatbar__deck {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: var(--app-space-2);
+  padding-top: 4px;
+  border-top: 1px solid var(--td-component-stroke);
+}
+
+/* 当右侧 AssistantPanel 已展开时（自带完整输入框），底栏自动收敛为精简情境与快捷引导胶囊条，
+   避免双输入框并存并在 1280px 窄主画布下与左下镜头栏、右下控制台按钮发生拥挤重叠。 */
+.office-chatbar.is-panel-open {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--app-space-2);
+  padding: 6px var(--app-space-3);
+}
+
+.office-chatbar.is-panel-open .office-chatbar__briefing,
+.office-chatbar.is-panel-open .office-chatbar__composer,
+.office-chatbar.is-panel-open .office-chatbar__intent-hint,
+.office-chatbar.is-panel-open .office-chatbar__picker-wrap,
+.office-chatbar.is-panel-open .office-chatbar__divider,
+.office-chatbar.is-panel-open .office-chatbar__send-btn,
+.office-chatbar.is-panel-open .office-chatbar__icon-btn {
+  display: none;
+}
+
+.office-chatbar.is-panel-open .office-chatbar__chips {
+  flex: 1 1 auto;
+}
+
+.office-chatbar.is-panel-open .office-chatbar__deck {
+  flex: 0 0 auto;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.office-chatbar__tools-left,
+.office-chatbar__tools-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.office-chatbar__picker-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.office-chatbar__divider {
+  width: 1px;
+  height: 16px;
+  background: var(--td-component-stroke);
+}
+
+.office-chatbar__tool-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 var(--app-space-2);
+  border: 1px solid var(--td-component-stroke);
+  border-radius: var(--app-radius-md);
+  outline: none;
+  background: var(--td-bg-color-container);
+  color: var(--td-text-color-secondary);
+  font-family: inherit;
+  font-size: var(--app-text-xs);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.office-chatbar__tool-pill:hover {
+  border-color: var(--td-brand-color);
+  color: var(--td-brand-color);
+  background: color-mix(in srgb, var(--td-brand-color) 6%, var(--td-bg-color-container));
+}
+
+.office-chatbar__tool-pill.is-active {
+  border-color: var(--td-brand-color);
+  color: var(--td-brand-color);
+  background: color-mix(in srgb, var(--td-brand-color) 14%, var(--td-bg-color-container));
+}
+
+.office-chatbar__tool-symbol {
+  font-weight: 700;
+  font-size: var(--app-text-sm);
+}
+
+.office-chatbar__icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--app-radius-md);
+  background: transparent;
+  color: var(--td-text-color-secondary);
+  cursor: pointer;
+}
+
+.office-chatbar__icon-btn:hover {
+  background: var(--td-bg-color-container-hover);
+  color: var(--td-text-color-primary);
+}
+
+.office-chatbar__panel-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--td-component-stroke);
+  border-radius: var(--app-radius-md);
+  background: var(--td-bg-color-container);
+  color: var(--td-text-color-primary);
+  font-family: inherit;
+  font-size: var(--app-text-xs);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.office-chatbar__panel-btn:hover,
+.office-chatbar__panel-btn.is-open {
+  border-color: var(--td-brand-color);
+  color: var(--td-brand-color);
+}
+
+.office-chatbar__send-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--app-radius-md);
+  background: var(--td-brand-color);
+  box-shadow: 0 2px 0 var(--td-brand-color-active);
+  color: var(--td-text-color-anti);
+  font-family: inherit;
+  font-size: var(--app-text-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.office-chatbar__send-btn:hover:not(:disabled) {
+  background: var(--td-brand-color-active);
+}
+
+.office-chatbar__send-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* 上方悬浮 `@` / `/` / `智能模板` 选择卡片 */
+.office-chatbar__popup {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 10px);
+  max-height: 280px;
+  display: flex;
+  flex-direction: column;
+  border: 1.5px solid var(--app-surface-stroke, var(--td-component-border));
+  border-radius: var(--app-radius-xl);
+  background: var(--td-bg-color-container);
+  box-shadow: 0 14px 36px color-mix(in srgb, var(--td-text-color-primary) 16%, transparent);
+  overflow: hidden;
+}
+
+.office-chatbar__popup.office-chatbar__template {
+  max-height: 340px;
+}
+
+.office-chatbar__popup-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--app-space-2);
+  padding: var(--app-space-2) var(--app-space-3);
+  border-bottom: 1px solid var(--td-component-stroke);
+  background: var(--td-bg-color-secondarycontainer);
+}
+
+.office-chatbar__popup-title {
+  font-size: var(--app-text-xs);
+  font-weight: 600;
+  color: var(--td-text-color-primary);
+}
+
+.office-chatbar__popup-hint {
+  font-size: var(--app-text-2xs);
+  color: var(--td-text-color-placeholder);
+}
+
+.office-chatbar__popup-list {
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--td-component-border) transparent;
+}
+
+.office-chatbar__popup-list::-webkit-scrollbar {
+  width: 5px;
+}
+
+.office-chatbar__popup-list::-webkit-scrollbar-thumb {
+  border-radius: var(--app-radius-pill);
+  background: var(--td-component-border);
+}
+
+.office-chatbar__popup-item {
+  display: flex;
+  align-items: center;
+  gap: var(--app-space-2);
+  width: 100%;
+  padding: 7px var(--app-space-2);
+  border: 0;
+  border-radius: var(--app-radius-md);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.office-chatbar__popup-item.is-active,
+.office-chatbar__popup-item:hover {
+  background: color-mix(in srgb, var(--td-brand-color) 9%, var(--td-bg-color-container-hover));
+}
+
+.office-chatbar__item-badge {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: var(--app-radius-sm);
+  background: color-mix(in srgb, var(--td-brand-color) 14%, transparent);
+  color: var(--td-brand-color);
+  font-size: var(--app-text-2xs);
+  font-weight: 700;
+}
+
+.office-chatbar__item-badge.is-ai_seat {
+  background: color-mix(in srgb, var(--app-accent-blue) 16%, transparent);
+  color: var(--td-brand-color);
+}
+
+.office-chatbar__item-badge.is-knowledgeBase {
+  background: color-mix(in srgb, var(--td-warning-color) 16%, transparent);
+  color: var(--td-warning-color);
+}
+
+.office-chatbar__item-name {
+  flex: 0 0 auto;
+  font-size: var(--app-text-sm);
+  font-weight: 600;
+  color: var(--td-text-color-primary);
+}
+
+.office-chatbar__item-detail {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--app-text-xs);
+  color: var(--td-text-color-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.office-chatbar__popup-empty {
+  margin: 0;
+  padding: var(--app-space-4);
+  text-align: center;
+  font-size: var(--app-text-sm);
+  color: var(--td-text-color-placeholder);
+}
+
+/* 智能填空引导卡内部样式 */
+.office-chatbar__tpl-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.office-chatbar__tpl-tab {
+  flex: 0 0 auto;
+  padding: 3px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--app-radius-pill);
+  background: transparent;
+  color: var(--td-text-color-secondary);
+  font-family: inherit;
+  font-size: var(--app-text-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.office-chatbar__tpl-tab.is-active {
+  border-color: color-mix(in srgb, var(--td-brand-color) 30%, var(--td-component-stroke));
+  background: var(--td-bg-color-container);
+  color: var(--td-brand-color);
+}
+
+.office-chatbar__tpl-close {
+  border: 0;
+  background: transparent;
+  color: var(--td-text-color-secondary);
+  font-size: var(--app-text-xl);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.office-chatbar__tpl-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--app-space-2);
+  padding: var(--app-space-3);
+  overflow-y: auto;
+}
+
+.office-chatbar__tpl-row {
+  display: flex;
+  align-items: center;
+  gap: var(--app-space-2);
+}
+
+.office-chatbar__tpl-label {
+  flex: 0 0 auto;
+  width: 38px;
+  color: var(--td-text-color-secondary);
+  font-size: var(--app-text-xs);
+  font-weight: 600;
+}
+
+.office-chatbar__tpl-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.office-chatbar__tpl-opt {
+  padding: 2px 10px;
+  border: 1px solid var(--td-component-stroke);
+  border-radius: var(--app-radius-pill);
+  background: var(--td-bg-color-secondarycontainer);
+  color: var(--td-text-color-secondary);
+  font-family: inherit;
+  font-size: var(--app-text-xs);
+  cursor: pointer;
+}
+
+.office-chatbar__tpl-opt.is-picked {
+  border-color: var(--td-brand-color);
+  background: color-mix(in srgb, var(--td-brand-color) 12%, var(--td-bg-color-container));
+  color: var(--td-brand-color);
+  font-weight: 600;
+}
+
+.office-chatbar__tpl-input {
+  width: 100%;
+  height: 32px;
+  padding: 0 var(--app-space-2);
+  box-sizing: border-box;
+  border: 1px solid var(--td-component-border);
+  border-radius: var(--app-radius-md);
+  background: var(--td-bg-color-container);
+  color: var(--td-text-color-primary);
+  font-family: inherit;
+  font-size: var(--app-text-sm);
+  outline: none;
+}
+
+.office-chatbar__tpl-input:focus {
+  border-color: var(--td-brand-color);
+}
+
+.office-chatbar__tpl-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--app-space-3);
+  padding-top: 4px;
+}
+
+.office-chatbar__tpl-preview {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--td-text-color-placeholder);
+  font-size: var(--app-text-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.office-chatbar__tpl-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--app-space-2);
 }
 
 @media (max-width: 767px) {
   .office-chatbar {
-    gap: var(--app-space-1);
-    padding: 6px var(--app-space-2);
+    gap: 4px;
+    padding: var(--app-space-2);
     border-radius: var(--app-radius-lg);
+  }
+
+  .office-chatbar__hide-xs {
+    display: none;
+  }
+
+  .office-chatbar__tool-text {
+    display: none;
   }
 }
 </style>

@@ -317,15 +317,17 @@ function onSearchInput(value: any) {
   max-width: calc(100% - 380px);
 }
 
-/* 任务195/A106：暖陶土毛玻璃质感，兼顾浅色暖白与深色主题自适应 */
+/* 统一企业级玻璃 HUD 面板：与全站顶栏、指令舱及抽屉共享表面令牌 */
 .office-hud__glass {
   pointer-events: auto;
   padding: var(--app-space-3) var(--app-space-4);
   border-radius: var(--app-radius-xl);
-  border: 1px solid color-mix(in srgb, #c8643c 18%, var(--td-component-stroke));
-  background: color-mix(in srgb, var(--td-bg-color-container) 84%, color-mix(in srgb, #e5c3a6 18%, transparent));
-  backdrop-filter: blur(16px) saturate(1.35);
-  box-shadow: 0 8px 26px color-mix(in srgb, #5a3825 12%, transparent);
+  border: 1.5px solid var(--app-surface-stroke, var(--td-component-stroke));
+  background: var(--app-surface-glass, var(--td-bg-color-container));
+  backdrop-filter: blur(16px) saturate(1.3);
+  box-shadow:
+    0 3px 0 color-mix(in srgb, var(--td-text-color-primary) 7%, transparent),
+    0 12px 28px color-mix(in srgb, var(--td-text-color-primary) 12%, transparent);
 }
 
 .office-hud__glass--toolbar {
@@ -339,6 +341,8 @@ function onSearchInput(value: any) {
 .office-hud__glass--toolbar :deep(.t-button) {
   flex: 0 0 auto;
   white-space: nowrap;
+  border-radius: var(--app-radius-md);
+  font-weight: 600;
 }
 
 /* 任务195/A106（8-DEF-4）：theme.css 把蓝底涂在内层 .t-radio-button__label 上，
@@ -438,17 +442,21 @@ function onSearchInput(value: any) {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 9px;
+  padding: 4px 10px;
   border-radius: var(--app-radius-pill);
-  border: 1px solid var(--td-component-stroke);
+  border: 1px solid color-mix(in srgb, #b87b4b 24%, var(--td-component-stroke));
   background: var(--td-bg-color-container);
-  font-size: var(--app-text-2xs);
+  box-shadow: 0 2px 0 color-mix(in srgb, #7a4f2b 12%, transparent);
+  font-size: var(--app-text-xs);
+  font-weight: 600;
   color: var(--td-text-color-primary);
   cursor: pointer;
+  transition: transform var(--app-motion-instant) ease, border-color var(--app-motion-fast) ease;
 }
 
 .office-hud__chip:hover {
   border-color: var(--td-brand-color);
+  transform: translateY(-1px);
 }
 
 .office-hud__chip.is-empty {

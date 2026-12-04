@@ -164,91 +164,141 @@ function drawFunScreen(
   height: number,
   tick: number,
 ) {
-  const gradient = ctx.createLinearGradient(0, 0, width, height)
-  gradient.addColorStop(0, COLORS.idleTop)
-  gradient.addColorStop(1, COLORS.idleBottom)
-  ctx.fillStyle = gradient
-  ctx.fillRect(0, 0, width, height)
-
   if (kind === 'rain_piano') {
-    // 雨丝：相位随 tick 缓慢平移，形成"在下雨"的低频动感。
-    ctx.strokeStyle = 'rgba(180,214,240,0.55)'
+    // 对标参考图：深紫靛黑胶唱片播放器 + 右侧动态音频频谱柱
+    const bg = ctx.createLinearGradient(0, 0, width, height)
+    bg.addColorStop(0, '#272356')
+    bg.addColorStop(1, '#171538')
+    ctx.fillStyle = bg
+    ctx.fillRect(0, 0, width, height)
+
+    const vcx = width * 0.28
+    const vcy = height * 0.56
+    // 黑胶外盘与纹理圈
+    ctx.fillStyle = '#11131c'
+    ctx.beginPath()
+    ctx.arc(vcx, vcy, 72, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.strokeStyle = 'rgba(255,255,255,0.12)'
     ctx.lineWidth = 2
-    const offset = (tick % 40) / 40
-    for (let i = 0; i < 26; i += 1) {
-      const x = ((i * 37) % width) + offset * 20
-      const y = ((i * 61) % height) + offset * 24
+    for (const r of [58, 44, 32]) {
       ctx.beginPath()
-      ctx.moveTo(x, y)
-      ctx.lineTo(x + 6, y + 18)
+      ctx.arc(vcx, vcy, r, 0, Math.PI * 2)
       ctx.stroke()
     }
-    // 琴键：白键 + 黑键
-    const keyTop = height - 74
-    ctx.fillStyle = '#f4f7fa'
-    for (let i = 0; i < 14; i += 1) {
-      const kw = width / 14
-      ctx.fillRect(i * kw + 2, keyTop, kw - 4, 56)
-    }
-    ctx.fillStyle = '#1b2430'
-    for (let i = 0; i < 14; i += 1) {
-      if ([2, 6, 9, 13].includes(i % 14)) continue
-      const kw = width / 14
-      ctx.fillRect(i * kw + kw * 0.62, keyTop, kw * 0.4, 34)
+    // 暖金圆心唱片贴标
+    ctx.fillStyle = '#f5b841'
+    ctx.beginPath()
+    ctx.arc(vcx, vcy, 22, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = '#171538'
+    ctx.beginPath()
+    ctx.arc(vcx, vcy, 5, 0, Math.PI * 2)
+    ctx.fill()
+
+    // 右侧标题与律动频谱条
+    ctx.fillStyle = 'rgba(205,214,244,0.78)'
+    ctx.font = '500 20px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
+    ctx.textAlign = 'left'
+    ctx.fillText('正在播放 · Lo-Fi', width * 0.52, height * 0.4)
+    ctx.fillStyle = '#ffffff'
+    ctx.font = '700 34px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
+    ctx.fillText('雨声钢琴', width * 0.52, height * 0.56)
+
+    const barColors = ['#f472b6', '#fbbf24', '#38bdf8', '#34d399', '#a78bfa', '#fb7185', '#60a5fa']
+    for (let i = 0; i < 7; i += 1) {
+      const h = 16 + ((tick * 7 + i * 19) % 34)
+      ctx.fillStyle = barColors[i % barColors.length] as string
+      roundRectPath(ctx, width * 0.52 + i * 24, height * 0.82 - h, 14, h, 5)
+      ctx.fill()
     }
     return
   }
 
   if (kind === 'pour_over') {
-    // 杯口俯视：同心圆 + 咖啡液面
-    const cx = width * 0.52
-    const cy = height * 0.56
-    ctx.fillStyle = '#e8ded2'
+    // 对标参考图：暖木吧台拉花咖啡特写卡片
+    const bg = ctx.createLinearGradient(0, 0, width, height)
+    bg.addColorStop(0, '#3b281c')
+    bg.addColorStop(0.55, '#6e4c34')
+    bg.addColorStop(1, '#261a12')
+    ctx.fillStyle = bg
+    ctx.fillRect(0, 0, width, height)
+
+    // 右侧暖光木桌面与陶瓷拉花杯
+    const cx = width * 0.64
+    const cy = height * 0.58
+    ctx.fillStyle = 'rgba(0,0,0,0.28)'
     ctx.beginPath()
-    ctx.arc(cx, cy, 62, 0, Math.PI * 2)
+    ctx.ellipse(cx + 6, cy + 10, 74, 62, 0, 0, Math.PI * 2)
     ctx.fill()
-    ctx.fillStyle = '#6f4a2f'
+
+    ctx.fillStyle = '#f7efe4'
     ctx.beginPath()
-    ctx.arc(cx, cy, 50, 0, Math.PI * 2)
+    ctx.arc(cx, cy, 68, 0, Math.PI * 2)
     ctx.fill()
-    ctx.fillStyle = 'rgba(255,255,255,0.16)'
+
+    ctx.fillStyle = '#8c5327'
     ctx.beginPath()
-    ctx.arc(cx - 14, cy - 16, 18, 0, Math.PI * 2)
+    ctx.arc(cx, cy, 56, 0, Math.PI * 2)
     ctx.fill()
-    // 手冲壶的水流：随 tick 轻微摆动
-    const sway = Math.sin(tick / 12) * 5
-    ctx.strokeStyle = 'rgba(214,232,245,0.75)'
-    ctx.lineWidth = 3
+
+    // 奶泡心形拉花
+    ctx.fillStyle = '#faeedc'
     ctx.beginPath()
-    ctx.moveTo(cx + 74, height * 0.1)
-    ctx.bezierCurveTo(cx + 60 + sway, height * 0.28, cx + 22, height * 0.34, cx + 6, cy - 34)
-    ctx.stroke()
+    ctx.arc(cx - 12, cy - 6, 16, 0, Math.PI * 2)
+    ctx.arc(cx + 12, cy - 6, 16, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.beginPath()
+    ctx.moveTo(cx - 27, cy - 1)
+    ctx.lineTo(cx, cy + 28)
+    ctx.lineTo(cx + 27, cy - 1)
+    ctx.closePath()
+    ctx.fill()
+
+    // 左侧标签
+    ctx.textAlign = 'left'
+    ctx.fillStyle = '#fde68a'
+    ctx.font = '700 22px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
+    ctx.fillText('☕ 下午茶时光', 28, height * 0.68)
+    ctx.fillStyle = '#ffffff'
+    ctx.font = '700 34px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
+    ctx.fillText('手冲拿铁', 28, height * 0.85)
     return
   }
 
-  // jigsaw：4×2 拼图块，一块提亮表示"正在拼"
+  // 对标参考图：缤纷三连消宝石棋盘画面
+  const bg = ctx.createLinearGradient(0, 0, width, height)
+  bg.addColorStop(0, '#22215b')
+  bg.addColorStop(1, '#141538')
+  ctx.fillStyle = bg
+  ctx.fillRect(0, 0, width, height)
+
+  ctx.textAlign = 'left'
+  ctx.fillStyle = '#ffffff'
+  ctx.font = '700 34px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
+  ctx.fillText('消消乐', 28, height * 0.54)
+  ctx.fillStyle = '#a5b4fc'
+  ctx.font = '600 21px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
+  ctx.fillText('休闲三连消', 28, height * 0.72)
+
+  const gemPalette = ['#f472b6', '#facc15', '#34d399', '#60a5fa', '#c084fc', '#fb923c']
   const cols = 4
-  const rows = 2
-  const gap = 8
-  const boardW = width * 0.66
-  const boardH = height * 0.62
-  const originX = (width - boardW) / 2
-  const originY = (height - boardH) / 2 - 6
-  const cellW = boardW / cols
-  const cellH = boardH / rows
-  const highlight = tick % (cols * rows)
+  const rows = 3
+  const cell = 46
+  const startX = width * 0.48
+  const startY = height * 0.22
+  const activeIdx = tick % (cols * rows)
   for (let r = 0; r < rows; r += 1) {
     for (let c = 0; c < cols; c += 1) {
-      const index = r * cols + c
-      ctx.fillStyle = index === highlight ? '#8fd3ff' : 'rgba(200,224,240,0.55)'
-      roundRectPath(
-        ctx,
-        originX + c * cellW + gap / 2,
-        originY + r * cellH + gap / 2,
-        cellW - gap,
-        cellH - gap,
-        10,
-      )
+      const idx = r * cols + c
+      const gx = startX + c * (cell + 8)
+      const gy = startY + r * (cell + 8)
+      ctx.fillStyle = 'rgba(255,255,255,0.08)'
+      roundRectPath(ctx, gx, gy, cell, cell, 10)
+      ctx.fill()
+      ctx.fillStyle = gemPalette[(idx * 5 + r) % gemPalette.length] as string
+      ctx.beginPath()
+      ctx.arc(gx + cell / 2, gy + cell / 2, idx === activeIdx ? 17 : 14, 0, Math.PI * 2)
       ctx.fill()
     }
   }
@@ -390,25 +440,44 @@ function drawOfflineScreen(
   height: number,
   text: MonitorTextProvider,
 ) {
+  // 静谧星空休眠熄屏微光（比纯黑更有治愈游戏感，同时与在线亮屏一眼区分）
   const gradient = ctx.createLinearGradient(0, 0, width, height)
-  gradient.addColorStop(0, '#14181c')
-  gradient.addColorStop(1, '#0a0d10')
+  gradient.addColorStop(0, '#192338')
+  gradient.addColorStop(1, '#0f1624')
   ctx.fillStyle = gradient
   ctx.fillRect(0, 0, width, height)
 
-  // 余辉：一条极淡的水平光带
-  const glow = ctx.createLinearGradient(0, height * 0.42, 0, height * 0.58)
-  glow.addColorStop(0, 'rgba(150,170,185,0)')
-  glow.addColorStop(0.5, 'rgba(150,170,185,0.10)')
-  glow.addColorStop(1, 'rgba(150,170,185,0)')
-  ctx.fillStyle = glow
-  ctx.fillRect(0, height * 0.42, width, height * 0.16)
+  // 微弱星点与弯月休眠图标
+  const stars: Array<[number, number, number]> = [
+    [76, 56, 2.2],
+    [142, 92, 1.6],
+    [396, 62, 2.4],
+    [442, 118, 1.8],
+    [108, 188, 1.8],
+    [418, 194, 2.0],
+  ]
+  ctx.fillStyle = 'rgba(226, 232, 240, 0.45)'
+  for (const [sx, sy, sr] of stars) {
+    ctx.beginPath()
+    ctx.arc(sx, sy, sr, 0, Math.PI * 2)
+    ctx.fill()
+  }
+
+  // 弯月剪影
+  ctx.fillStyle = 'rgba(253, 224, 71, 0.68)'
+  ctx.beginPath()
+  ctx.arc(width / 2, height * 0.38, 22, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.fillStyle = '#151e30'
+  ctx.beginPath()
+  ctx.arc(width / 2 + 9, height * 0.38 - 6, 19, 0, Math.PI * 2)
+  ctx.fill()
 
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  ctx.fillStyle = 'rgba(168,180,190,0.62)'
-  ctx.font = '500 26px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
-  ctx.fillText(text.offlineStandby || text.idleStandby, width / 2, height / 2)
+  ctx.fillStyle = 'rgba(203, 213, 225, 0.78)'
+  ctx.font = '600 25px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
+  ctx.fillText(text.offlineStandby || text.idleStandby, width / 2, height * 0.68)
 }
 
 /**

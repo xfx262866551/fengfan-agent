@@ -299,14 +299,17 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .myco {
+  flex: 1 1 auto;
+  min-height: 0;
   height: 100%;
   overflow-y: auto;
-  padding: 24px 32px;
+  padding: var(--app-space-5) 28px var(--app-space-8);
   box-sizing: border-box;
+  background: var(--app-surface-page, var(--td-bg-color-page));
 }
 
 .myco__content {
-  max-width: 900px;
+  max-width: 1180px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;

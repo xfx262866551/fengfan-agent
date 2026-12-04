@@ -2,7 +2,7 @@
     <div class="aside_box" :class="{ 'aside_box--collapsed': uiStore.sidebarCollapsed, 'aside_box--resizing': uiStore.sidebarResizing }">
         <!-- 展开时：Logo + 搜索/折叠按钮同行 -->
         <div class="logo_row" v-if="!uiStore.sidebarCollapsed">
-            <div class="logo_box" @click="router.push('/platform/knowledge-bases')" style="cursor: pointer;">
+            <div class="logo_box" @click="router.push('/platform/office')" style="cursor: pointer;">
                 <!-- 任务107/A48：logo 换成设计稿方案一「领航双帆」。
                      设计稿是渐变填充，不吃 currentColor，所以走 <img> 引静态资源；
                      内联 SVG 会让多个渐变 id 在同一页冲突。路径用 BASE_URL 拼，兼容子路径部署。 -->
@@ -460,6 +460,18 @@ const isMenuItemActive = (itemPath: string): boolean => {
     const currentRoute = route.name;
 
     switch (itemPath) {
+        case 'office':
+            return currentRoute === 'officeCollaboration';
+        case 'my-collaboration':
+            return currentRoute === 'myCollaboration';
+        case 'document-workflows':
+            return currentRoute === 'documentWorkflows';
+        case 'external-data-sources':
+            return currentRoute === 'externalDataSources';
+        case 'knowledge-quality':
+            return currentRoute === 'knowledgeQuality';
+        case 'audit':
+            return currentRoute === 'auditLog';
         case 'knowledge-bases':
             return currentRoute === 'knowledgeBaseList' ||
                 currentRoute === 'knowledgeBaseDetail' ||
@@ -506,7 +518,7 @@ const getIconActiveState = (itemPath: string) => {
 // 分离上下两部分菜单（使用 visibleMenuArr 以便 lite 模式过滤 logout）
 // 注意：新增的顶层入口必须登记在这里，否则会被归到 bottomMenuItems
 // （头像下拉区），表现为"菜单明明加了却看不见"。
-const TOP_MENU_PATHS = new Set(['creatChat', 'knowledge-bases', 'artifacts', 'agents', 'automations', 'toolbox', 'operations', 'health', 'external-data-sources', 'document-workflows', 'marketing', 'organizations', 'office', 'my-collaboration']);
+const TOP_MENU_PATHS = new Set(['office', 'creatChat', 'knowledge-bases', 'artifacts', 'agents', 'automations', 'toolbox', 'operations', 'knowledge-quality', 'audit', 'health', 'external-data-sources', 'document-workflows', 'marketing', 'organizations', 'my-collaboration']);
 
 const topMenuItems = computed<MenuItem[]>(() => {
     return (visibleMenuArr.value as unknown as MenuItem[]).filter((item: MenuItem) => TOP_MENU_PATHS.has(item.path));

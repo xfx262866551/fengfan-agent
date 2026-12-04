@@ -405,6 +405,7 @@ const OFFICE_COLLABORATION_VUE_FILES = [
   // 任务193/A104：内嵌业务面板与重型页迷你窗。
   'components/office-shell/OfficeBusinessPanel.vue',
   'components/office-shell/OfficeMiniPiP.vue',
+  'components/office-shell/PlatformTopNav.vue',
 ] as const
 
 test('enterprise components contain no dead literal t() or $t() keys across all locales', () => {

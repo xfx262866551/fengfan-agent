@@ -543,7 +543,7 @@ onBeforeUnmount(() => {
 .console__feature-wrap {
   display: flex;
   flex-direction: column;
-  border: 1px solid color-mix(in srgb, #c8643c 14%, var(--td-component-stroke));
+  border: 1px solid var(--app-surface-stroke, var(--td-component-stroke));
   border-radius: var(--app-radius-md);
   background: var(--td-bg-color-container);
   overflow: hidden;
@@ -551,8 +551,8 @@ onBeforeUnmount(() => {
 }
 
 .console__feature-wrap:hover:not(.is-disabled) {
-  border-color: color-mix(in srgb, #c8643c 45%, var(--td-brand-color));
-  box-shadow: 0 4px 14px color-mix(in srgb, #5a3825 10%, transparent);
+  border-color: var(--td-brand-color);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--td-text-color-primary) 10%, transparent);
   transform: translateY(-1px);
 }
 
@@ -586,7 +586,7 @@ onBeforeUnmount(() => {
   width: 34px;
   height: 34px;
   border-radius: var(--app-radius-md);
-  background: color-mix(in srgb, #c8643c 10%, var(--td-bg-color-secondarycontainer));
+  background: color-mix(in srgb, var(--td-brand-color) 10%, var(--td-bg-color-secondarycontainer));
   color: var(--td-brand-color);
 }
 
@@ -635,7 +635,7 @@ onBeforeUnmount(() => {
   gap: var(--app-space-2);
   padding: var(--app-space-2) var(--app-space-3);
   border-radius: var(--app-radius-md);
-  background: color-mix(in srgb, #c8643c 6%, var(--td-bg-color-secondarycontainer));
+  background: var(--td-bg-color-secondarycontainer);
   color: var(--td-text-color-secondary);
   font-size: var(--app-text-sm);
 }

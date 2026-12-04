@@ -116,19 +116,43 @@
          这张卡负责解释原因并给出入部申请入口。 -->
     <UnassignedReceptionCard v-if="isUnassigned" />
 
-    <!-- 任务191/A102（决策 2&3）：浮层式个人控制台（点本人工位/头像展开）。
-         本任务先给一个明确的入口按钮，避免与既有 HUD 的点击目标抢手势；
-         任务 195 会把它接到本人工位与头像上并做视觉精修。 -->
-    <t-button
+    <!-- 左下角模拟经营游戏镜头快捷控制条（仅桌面 3D 沙盘态展示） -->
+    <div v-if="effectiveMode === '3d' && !isUnassigned" class="office-view__cam-bar">
+      <button type="button" class="office-view__cam-btn" @click="onResetCamera">
+        <t-icon name="focus" size="14px" />
+        <span>镜头归位</span>
+      </button>
+      <button
+        v-if="hasOwnSeat"
+        type="button"
+        class="office-view__cam-btn"
+        @click="onFocusMySeat"
+      >
+        <t-icon name="location" size="14px" />
+        <span>我的工位</span>
+      </button>
+      <button
+        v-if="canOverview && campusView === 'department'"
+        type="button"
+        class="office-view__cam-btn"
+        @click="backToOverview"
+      >
+        <t-icon name="view-module" size="14px" />
+        <span>{{ t('officeCollaboration.campus.overview') }}</span>
+      </button>
+    </div>
+
+    <!-- 任务191/A102（决策 2&3）：浮层式个人控制台（点本人工位/头像展开）。 -->
+    <button
+      type="button"
       class="office-view__console-trigger"
-      theme="default"
-      variant="outline"
-      size="small"
       @click="consoleVisible = true"
     >
-      <template #icon><t-icon name="user-circle" /></template>
-      {{ t('officeShell.console.trigger') }}
-    </t-button>
+      <span class="office-view__console-badge">
+        <t-icon name="user-circle" size="16px" />
+      </span>
+      <span>{{ t('officeShell.console.trigger') }}</span>
+    </button>
     <PersonalConsoleOverlay v-model:visible="consoleVisible" @open-panel="openBusinessPanel" />
 
     <!-- 任务193/A104（D4）：高频业务内嵌面板。办公室留在后面，
@@ -705,6 +729,21 @@ useAssistantPageContext(() => assistantPageContext.value)
 const canBatch = computed(() => authStore.isCompanyAdmin || authStore.isDepartmentAdmin)
 /** 追溯台账仅管理员可导（导出本身也是管理员权限）。 */
 const canAudit = computed(() => authStore.isCompanyAdmin || authStore.isDepartmentAdmin)
+
+/** 当前登录人是否在快照中有本人专属工位（供左下镜头快捷定位）。 */
+const hasOwnSeat = computed(() => {
+  const myId = authStore.user?.id
+  return !!myId && items.value.some((m) => m.user_id === myId)
+})
+
+function onResetCamera() {
+  scene.value?.resetCamera()
+}
+
+function onFocusMySeat() {
+  const myId = authStore.user?.id
+  if (myId) onFocusMember(myId)
+}
 
 async function onConfigUpdated() {
   await reload()
@@ -1299,7 +1338,8 @@ export default { name: 'OfficeCollaborationView' }
   height: 100%;
   min-height: 0;
   overflow: hidden;
-  background: linear-gradient(180deg, #f6f1ea, #ebe2d7);
+  container-type: inline-size;
+  background: radial-gradient(circle at 50% 38%, #f7f0e4, #e5dac9 85%);
 }
 
 .office-view__stage {
@@ -1348,15 +1388,58 @@ export default { name: 'OfficeCollaborationView' }
 }
 
 /*
-  任务191/A102 + 任务195/A106：底部悬浮毛玻璃对话坞与个人控制台触发胶囊。
-  居中悬浮不压满整条底边，移动端贴边自适应安全区，均严守壳层 6 档层级栈。
+  模拟经营游戏风壳层底栏布局：
+    左：3D 镜头快捷胶囊条
+    中：全功能双层统一助手指令舱
+    右：游戏徽章式「我的控制台」按钮
 */
 .office-view__chatbar {
   position: absolute;
   left: 50%;
-  bottom: var(--app-space-4);
+  bottom: var(--app-space-3);
   transform: translateX(-50%);
-  width: min(760px, calc(100% - 32px));
+  width: min(760px, calc(100% - 420px));
+}
+
+.office-view__cam-bar {
+  position: absolute;
+  left: var(--app-space-4);
+  bottom: var(--app-space-4);
+  z-index: var(--office-z-hud, 20);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px;
+  border: 1.5px solid var(--app-surface-stroke, var(--td-component-stroke));
+  border-radius: var(--app-radius-xl);
+  background: var(--app-surface-glass, var(--td-bg-color-container));
+  backdrop-filter: blur(14px);
+  box-shadow:
+    0 3px 0 color-mix(in srgb, var(--td-text-color-primary) 7%, transparent),
+    0 10px 24px color-mix(in srgb, var(--td-text-color-primary) 12%, transparent);
+}
+
+.office-view__cam-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--app-radius-md);
+  background: transparent;
+  color: var(--td-text-color-primary);
+  font-family: inherit;
+  font-size: var(--app-text-xs);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--app-motion-fast) ease, color var(--app-motion-fast) ease;
+}
+
+.office-view__cam-btn:hover {
+  background: color-mix(in srgb, var(--td-brand-color) 10%, var(--td-bg-color-container-hover));
+  color: var(--td-brand-color);
 }
 
 .office-view__console-trigger {
@@ -1364,24 +1447,79 @@ export default { name: 'OfficeCollaborationView' }
   right: var(--app-space-4);
   bottom: var(--app-space-4);
   z-index: var(--office-z-assistant, 30);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--app-space-2);
+  height: 40px;
+  padding: 0 14px 0 8px;
+  border: 1.5px solid var(--app-surface-stroke, var(--td-component-stroke));
   border-radius: var(--app-radius-pill);
-  border-color: color-mix(in srgb, #c8643c 28%, var(--td-component-stroke));
-  background: color-mix(in srgb, var(--td-bg-color-container) 88%, color-mix(in srgb, #e5c3a6 18%, transparent));
-  backdrop-filter: blur(12px);
-  box-shadow: 0 6px 20px color-mix(in srgb, #5a3825 14%, transparent);
+  background: var(--app-surface-glass, var(--td-bg-color-container));
+  backdrop-filter: blur(14px);
+  box-shadow:
+    0 3px 0 color-mix(in srgb, var(--td-text-color-primary) 7%, transparent),
+    0 10px 24px color-mix(in srgb, var(--td-text-color-primary) 12%, transparent);
+  color: var(--td-text-color-primary);
+  font-family: inherit;
+  font-size: var(--app-text-sm);
+  font-weight: 600;
   white-space: nowrap;
+  cursor: pointer;
+  transition: transform var(--app-motion-instant) ease, border-color var(--app-motion-fast) ease;
 }
 
-@media (max-width: 1120px) {
+.office-view__console-trigger:hover {
+  border-color: var(--td-brand-color);
+  transform: translateY(-1px);
+}
+
+.office-view__console-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--app-radius-pill);
+  background: var(--td-brand-color);
+  color: var(--td-text-color-anti);
+}
+
+@container (max-width: 1180px) {
+  .office-view__cam-bar {
+    bottom: 66px;
+  }
+
   .office-view__chatbar {
     left: var(--app-space-4);
-    right: 148px;
+    right: 162px;
+    width: auto;
+    transform: none;
+  }
+
+  .office-view__chatbar:not(.is-panel-open) ~ .office-view__cam-bar,
+  .office-view:has(.office-view__chatbar:not(.is-panel-open)) .office-view__cam-bar {
+    bottom: 162px;
+  }
+}
+
+@media (max-width: 1260px) {
+  .office-view__cam-bar {
+    bottom: 162px;
+  }
+
+  .office-view__chatbar {
+    left: var(--app-space-4);
+    right: 162px;
     width: auto;
     transform: none;
   }
 }
 
 @media (max-width: 767px) {
+  .office-view__cam-bar {
+    display: none;
+  }
+
   .office-view__chatbar {
     left: var(--app-space-2);
     right: var(--app-space-2);
@@ -1392,7 +1530,9 @@ export default { name: 'OfficeCollaborationView' }
 
   .office-view__console-trigger {
     right: var(--app-space-2);
-    bottom: 68px;
+    bottom: 148px;
+    height: 34px;
+    padding: 0 12px 0 6px;
   }
 }
 </style>

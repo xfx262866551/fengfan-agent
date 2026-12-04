@@ -97,19 +97,19 @@ void props
 <style scoped>
 /* 任务195/A106：暖陶土毛玻璃内嵌业务面板，上移 bottom 避让底部对话坞。 */
 .office-business-panel {
-  position: fixed;
+  position: absolute;
   right: var(--app-space-6);
   bottom: 84px;
-  width: min(392px, calc(100vw - 24px));
+  width: min(392px, calc(100% - 24px));
   max-height: min(60vh, 520px);
   display: flex;
   flex-direction: column;
-  z-index: var(--app-z-overlay, 40);
-  background: color-mix(in srgb, var(--td-bg-color-container) 94%, color-mix(in srgb, #e5c3a6 12%, transparent));
-  backdrop-filter: blur(14px);
-  border: 1px solid color-mix(in srgb, #c8643c 20%, var(--td-component-stroke));
+  z-index: var(--z-office-overlay);
+  background: var(--app-surface-glass, var(--td-bg-color-container));
+  backdrop-filter: blur(16px);
+  border: 1.5px solid var(--app-surface-stroke, var(--td-component-stroke));
   border-radius: var(--app-radius-xl);
-  box-shadow: 0 12px 32px color-mix(in srgb, #5a3825 14%, transparent);
+  box-shadow: 0 12px 32px color-mix(in srgb, var(--td-text-color-primary) 14%, transparent);
   overflow: hidden;
 }
 

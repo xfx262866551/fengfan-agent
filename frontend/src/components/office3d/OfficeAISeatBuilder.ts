@@ -289,7 +289,7 @@ export function createOfflinePose(group: THREE.Group): OfflinePoseHandle {
         // 高面数顶点色陶土模型用柔和降亮色罩表达离席态，避免 transparent 自排序鬼影；
         // 轻量程序化几何保持原有半透明离席语义。
         if (material.vertexColors) {
-          material.color.set('#a8a098')
+          material.color.set('#ddd6ce')
           material.userData.__offlineTintRestore = true
           return
         }

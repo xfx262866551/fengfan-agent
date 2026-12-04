@@ -4,7 +4,7 @@
   <!-- Hidden with a class, not v-if, so a reply keeps streaming while closed. -->
   <aside ref="panelElement" class="assistant-panel"
     :class="[`is-${effectiveLayout}`, { 'is-open': assistant.visible, 'is-resizing': resizing, 'is-dragging': dragging }]"
-    :style="[{ width: `${panelWidth}px` }, effectiveLayout === 'floating' ? positionStyle : {}]" role="complementary" :aria-label="assistantName"
+    :style="isMobileViewport ? {} : [{ width: `${panelWidth}px` }, effectiveLayout === 'floating' ? positionStyle : {}]" role="complementary" :aria-label="assistantName"
     :aria-hidden="!assistant.visible">
     <PanelResizeHandle edge="left" :label="t('assistant.resize')" :value="panelWidth"
       :min="ASSISTANT_PANEL_MIN_WIDTH" :max="ASSISTANT_PANEL_MAX_WIDTH"
@@ -254,6 +254,7 @@ import {
   toHistoryItems,
   type SessionHistoryItem,
 } from '@/utils/sessionHistory'
+import { resolveEnterpriseWelcome } from '@/utils/assistantSmartGuidance'
 import { BUILTIN_WEKNORA_ASSISTANT_ID } from '@/api/agent'
 import { useAuthStore } from '@/stores/auth'
 import { useAssistantDataChange } from '@/utils/assistantDataChange'
@@ -287,6 +288,7 @@ const FLOATING_MARGIN = 12
 
 const viewportWidth = ref(typeof window !== 'undefined' ? window.innerWidth || 0 : 0)
 const onViewportResize = () => { viewportWidth.value = window.innerWidth }
+const isMobileViewport = computed(() => viewportWidth.value > 0 && viewportWidth.value < 768)
 const canDock = computed(() => viewportWidth.value >= DOCK_MIN_VIEWPORT)
 const effectiveLayout = computed(() => assistant.layout === 'docked' && canDock.value ? 'docked' : 'floating')
 const docked = computed(() => assistant.visible && effectiveLayout.value === 'docked')
@@ -448,6 +450,18 @@ const welcomeContent = computed(() => {
     description: t('assistant.welcomeDescriptions.chat'),
     starters: [t('assistant.starters.chatSummary'), t('assistant.starters.chatCheck'), t('assistant.starters.chatFollowup')],
   }
+  const enterprise = resolveEnterpriseWelcome({
+    routeName: typeof route.name === 'string' ? route.name : '',
+    pageContext: c,
+    identity: {
+      isCompanyAdmin: Boolean((auth as { isCompanyAdmin?: boolean }).isCompanyAdmin),
+      isDepartmentAdmin: Boolean((auth as { isDepartmentAdmin?: boolean }).isDepartmentAdmin),
+      isAdmin: typeof (auth as { hasRole?: (r: string) => boolean }).hasRole === 'function'
+        ? (auth as { hasRole: (r: string) => boolean }).hasRole('admin')
+        : Boolean((auth as { isCompanyAdmin?: boolean }).isCompanyAdmin),
+    },
+  })
+  if (enterprise) return enterprise
   return general
 })
 
@@ -874,6 +888,15 @@ onUnmounted(() => {
 
     &.is-dragging .assistant-panel__header {
       cursor: grabbing;
+    }
+
+    @media (max-width: 767px) {
+      inset: 0;
+      width: 100%;
+      max-width: none;
+      height: 100%;
+      border: 0;
+      border-radius: 0;
     }
   }
 

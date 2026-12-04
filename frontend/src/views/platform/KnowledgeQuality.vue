@@ -408,9 +408,13 @@ onMounted(reloadAll)
 
 <style scoped>
 .knowledge-quality {
+  flex: 1 1 auto;
+  min-height: 0;
   height: 100%;
   overflow-y: auto;
-  padding: 24px;
+  padding: var(--app-space-5) 28px var(--app-space-8);
+  box-sizing: border-box;
+  background: var(--app-surface-page, var(--td-bg-color-page));
 }
 
 .knowledge-quality__head {
@@ -423,8 +427,9 @@ onMounted(reloadAll)
 
 .knowledge-quality__title {
   margin: 0;
-  font-size: var(--app-text-3xl);
+  font-size: var(--app-text-4xl);
   font-weight: 600;
+  color: var(--td-text-color-primary);
 }
 
 .knowledge-quality__subtitle {
@@ -494,8 +499,8 @@ onMounted(reloadAll)
   justify-content: center;
   padding: 56px 24px;
   text-align: center;
-  border: 1px solid var(--td-border-level-1-color);
-  border-radius: var(--app-radius-md);
+  border: 1px solid var(--td-component-stroke);
+  border-radius: var(--app-radius-lg);
   background: var(--td-bg-color-container);
 }
 

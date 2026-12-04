@@ -136,14 +136,17 @@ onMounted(load)
 
 <style scoped>
 .operations-container {
+  flex: 1 1 auto;
+  min-height: 0;
   height: 100%;
   overflow-y: auto;
-  padding: 24px 32px;
+  padding: var(--app-space-5) 28px var(--app-space-8);
   box-sizing: border-box;
+  background: var(--app-surface-page, var(--td-bg-color-page));
 }
 
 .operations-content {
-  max-width: 1100px;
+  max-width: 1360px;
   margin: 0 auto;
 }
 
@@ -163,7 +166,7 @@ onMounted(load)
   align-items: center;
   gap: 8px;
   margin: 0;
-  font-size: var(--app-text-3xl);
+  font-size: var(--app-text-4xl);
   font-weight: 600;
 }
 
@@ -206,7 +209,7 @@ onMounted(load)
 }
 
 .stat-value {
-  font-size: 26px;
+  font-size: var(--app-text-4xl);
   font-weight: 600;
 }
 

@@ -163,7 +163,7 @@ function durationOf(member: OfficePresenceItem): number {
   /* 顶部留 132px 避开 HUD，底部留 104px 避开悬浮底部对话栏。 */
   padding: 132px 32px 104px;
   overflow-y: auto;
-  background: linear-gradient(180deg, #f6f1ea, #ebe2d7);
+  background: var(--app-office-floor-bg);
 }
 
 .office-list__bulkbar {
@@ -333,7 +333,7 @@ function durationOf(member: OfficePresenceItem): number {
 
 @media (max-width: 767px) {
   .office-list {
-    padding: 144px var(--app-space-2) 124px;
+    padding: 144px var(--app-space-2) 196px;
   }
 
   .office-list__bulkbar {

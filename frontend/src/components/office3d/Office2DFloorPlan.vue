@@ -257,7 +257,7 @@ function overviewDeskCount(room: CampusRoom): number {
   /* 顶部留 132px 避开 HUD，底部留 104px 避开悬浮底部对话栏。 */
   padding: 132px 32px 104px;
   overflow: auto;
-  background: linear-gradient(180deg, #f6f1ea, #ebe2d7);
+  background: var(--app-office-floor-bg);
 }
 
 .office-campus {
@@ -560,9 +560,10 @@ function overviewDeskCount(room: CampusRoom): number {
   width: 100%;
   padding: var(--app-space-2) 10px;
   border-radius: var(--app-radius-md);
-  background: #fffdfb;
+  border: 1px solid var(--td-component-stroke);
+  background: var(--td-bg-color-container);
   text-align: left;
-  box-shadow: 0 2px 10px color-mix(in srgb, #5a3825 12%, transparent);
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--td-text-color-primary) 8%, transparent);
 }
 
 .office-plan__dot {
@@ -625,14 +626,14 @@ function overviewDeskCount(room: CampusRoom): number {
 }
 
 .office-plan__desk.is-offline .office-plan__name {
-  color: #6b7785;
+  color: var(--td-text-color-secondary);
 }
 
 .office-plan__name {
   font-size: var(--app-text-sm);
   font-weight: 600;
   line-height: 1.35;
-  color: #1f2933;
+  color: var(--td-text-color-primary);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -643,7 +644,7 @@ function overviewDeskCount(room: CampusRoom): number {
 .office-plan__dept {
   font-size: var(--app-text-2xs);
   line-height: 1.35;
-  color: #6b7785;
+  color: var(--td-text-color-secondary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

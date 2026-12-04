@@ -968,7 +968,9 @@ onUnmounted(() => {
     font-size: var(--app-text-md);
     font-weight: 500;
     color: var(--td-text-color-primary);
-    word-break: break-all;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-family: var(--td-font-family-mono);
   }
 

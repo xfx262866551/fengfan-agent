@@ -557,14 +557,17 @@ async function copyExport() {
 
 <style scoped>
 .docwf-container {
+  flex: 1 1 auto;
+  min-height: 0;
   height: 100%;
   overflow-y: auto;
-  padding: 24px 32px;
+  padding: var(--app-space-5) 28px var(--app-space-8);
   box-sizing: border-box;
+  background: var(--app-surface-page, var(--td-bg-color-page));
 }
 
 .docwf-content {
-  max-width: 1180px;
+  max-width: 1360px;
   margin: 0 auto;
 }
 
@@ -578,7 +581,9 @@ async function copyExport() {
 
 .docwf-header h2 {
   margin: 0 0 6px;
-  font-size: 22px;
+  font-size: var(--app-text-4xl);
+  font-weight: 600;
+  color: var(--td-text-color-primary);
 }
 
 .docwf-desc {

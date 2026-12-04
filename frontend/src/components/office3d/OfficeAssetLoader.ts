@@ -27,15 +27,15 @@ export interface NormalizedClayGeometry {
   }
 }
 
-/** 陶土材质推荐参数（《美术资产清单》§四）。 */
+/** 陶土材质推荐参数（《美术资产清单》§四，适度提亮玩具釉面感）。 */
 export function createClayMaterial(
   overrides: Partial<THREE.MeshStandardMaterialParameters> = {},
 ): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({
     vertexColors: true,
-    roughness: 0.85,
-    metalness: 0.0,
-    envMapIntensity: 0.3,
+    roughness: 0.78,
+    metalness: 0.02,
+    envMapIntensity: 0.42,
     ...overrides,
   })
 }
@@ -139,6 +139,7 @@ export function normalizeTripoGeometry(rawGeometry: THREE.BufferGeometry): Norma
   if (rawColor && rawColor.count > 0) {
     const out = new Float32Array(rawColor.count * 3)
     const tmpColor = new THREE.Color()
+    const hsl = { h: 0, s: 0, l: 0 }
     for (let i = 0; i < rawColor.count; i += 1) {
       let r = rawColor.getX(i)
       let g = rawColor.getY(i)
@@ -153,6 +154,13 @@ export function normalizeTripoGeometry(rawGeometry: THREE.BufferGeometry): Norma
         THREE.MathUtils.clamp(g, 0, 1),
         THREE.MathUtils.clamp(b, 0, 1),
         THREE.SRGBColorSpace,
+      )
+      // 适度提振 TripoSR 顶点色饱和度与明度，消除俯视泥灰感，贴近手办/陶土玩具色泽。
+      tmpColor.getHSL(hsl)
+      tmpColor.setHSL(
+        hsl.h,
+        Math.min(1, hsl.s * 1.28),
+        Math.min(0.95, hsl.l * 1.06 + 0.015),
       )
       out[i * 3] = tmpColor.r
       out[i * 3 + 1] = tmpColor.g
@@ -206,6 +214,24 @@ let textureLoaderInstance: THREE.TextureLoader | null = null
 
 const modelCache = new Map<string, Promise<NormalizedClayGeometry | null>>()
 const textureCache = new Map<string, Promise<THREE.Texture | null>>()
+const assetReadyListeners = new Set<() => void>()
+
+/** 订阅任意陶土模型或纹理异步落盘事件（微任务延后通知，确保调用方 .then 挂载 Mesh 已完成）。 */
+export function subscribeClayAssetReady(listener: () => void): () => void {
+  assetReadyListeners.add(listener)
+  return () => {
+    assetReadyListeners.delete(listener)
+  }
+}
+
+function notifyClayAssetReady(): void {
+  if (!assetReadyListeners.size) return
+  queueMicrotask(() => {
+    for (const listener of assetReadyListeners) {
+      listener()
+    }
+  })
+}
 
 /**
  * 异步加载并缓存归一化后的陶土模型几何（模块级单飞缓存）。
@@ -248,6 +274,9 @@ export function loadClayModelAsset(modelFile: string): Promise<NormalizedClayGeo
     .catch((err) => {
       console.warn(`[office3d] 陶土模型加载失败（已回退程序化几何）: ${key}`, err)
       return null
+    })
+    .finally(() => {
+      notifyClayAssetReady()
     })
 
   modelCache.set(key, promise)
@@ -336,6 +365,9 @@ export function loadOfficeTexture(
     .catch((err) => {
       console.warn(`[office3d] 环境纹理加载失败（已回退程序化贴图）: ${textureFile}`, err)
       return null
+    })
+    .finally(() => {
+      notifyClayAssetReady()
     })
 
   textureCache.set(cacheKey, promise)

@@ -832,16 +832,28 @@ onMounted(load)
 
 <style scoped>
 .ext-ds-page {
-  padding: 24px;
-  max-width: 1400px;
-  margin: 0 auto;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+  width: 100%;
+  overflow-y: auto;
+  padding: var(--app-space-5) 28px var(--app-space-8);
+  box-sizing: border-box;
+  background: var(--app-surface-page, var(--td-bg-color-page));
+}
+.ext-ds-header,
+.ext-ds-stats,
+.ext-ds-alert {
+  max-width: 1360px;
+  margin-left: auto;
+  margin-right: auto;
 }
 .ext-ds-header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
-  margin-bottom: 12px;
+  margin-bottom: 16px;
 }
 .ext-ds-header__actions {
   display: flex;
@@ -929,8 +941,9 @@ onMounted(load)
 }
 .ext-ds-title {
   margin: 0 0 4px;
-  font-size: var(--app-text-3xl);
+  font-size: var(--app-text-4xl);
   font-weight: 600;
+  color: var(--td-text-color-primary);
 }
 .ext-ds-desc {
   margin: 0;
