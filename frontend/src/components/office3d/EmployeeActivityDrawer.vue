@@ -9,6 +9,26 @@
     @close="emit('update:visible', false)"
   >
     <div class="emp-drawer">
+      <!-- 抽屉顶部快速切换批示/查看对象（方便从顶栏一键进入后直接选人下发批示） -->
+      <div
+        v-if="!isBatch && canSwitchTarget && switchableMembers.length > 1"
+        class="emp-drawer__switcher"
+      >
+        <label class="emp-drawer__switcher-label" for="emp-drawer-target-select">
+          当前协同对象
+        </label>
+        <select
+          id="emp-drawer-target-select"
+          class="emp-drawer__switcher-select"
+          :value="props.targetUserId"
+          @change="onSwitchTargetChange"
+        >
+          <option v-for="m in switchableMembers" :key="m.user_id" :value="m.user_id">
+            {{ m.dept_name ? `【${m.dept_name}】` : '' }}{{ m.user_name }}{{ (m.seat_kind ?? 'human') !== 'human' ? '（🤖 AI 数字员工）' : '' }}{{ m.pending_directive_count > 0 ? ` · 待办 ${m.pending_directive_count}` : '' }}
+          </option>
+        </select>
+      </div>
+
       <!-- 陶土 3D 员工/AI 角色铭牌卡片 -->
       <div v-if="current" class="emp-drawer__hero" :class="{ 'is-ai': isAISeat }">
         <span class="emp-drawer__hero-medallion" :class="{ 'is-ai': isAISeat }" aria-hidden="true">
@@ -481,6 +501,7 @@ const emit = defineEmits<{
   (e: 'update:visible', value: boolean): void
   (e: 'directive-sent', directive: SupervisorDirective): void
   (e: 'open-ledger', userId: string): void
+  (e: 'switch-target', userId: string): void
 }>()
 
 const { t } = useI18n()
@@ -518,6 +539,21 @@ const form = reactive({
 const canSend = computed(
   () => !isAISeat.value && (authStore.isCompanyAdmin || authStore.isDepartmentAdmin),
 )
+
+const canSwitchTarget = computed(
+  () => authStore.isCompanyAdmin || authStore.isDepartmentAdmin,
+)
+
+const switchableMembers = computed(() =>
+  store.items.filter((m) => Boolean(m.user_id)),
+)
+
+function onSwitchTargetChange(ev: Event) {
+  const nextId = (ev.target as HTMLSelectElement).value
+  if (nextId && nextId !== props.targetUserId) {
+    emit('switch-target', nextId)
+  }
+}
 
 /**
  * 员工在看同僚抽屉里「向助手询问」。
@@ -952,6 +988,43 @@ async function loadAIDirectives() {
 </script>
 
 <style scoped>
+.emp-drawer__switcher {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: var(--app-radius-xl);
+  border: 1.5px solid #fff9f0;
+  background: var(--app-clay-card);
+  box-shadow: var(--app-clay-pill-shadow);
+}
+
+.emp-drawer__switcher-label {
+  flex: 0 0 auto;
+  font-size: var(--app-text-xs);
+  font-weight: 700;
+  color: #5c4632;
+}
+
+.emp-drawer__switcher-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  box-sizing: border-box;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--app-radius-lg);
+  border: 1.5px solid #d6c0a4;
+  background: #fbf6ee;
+  box-shadow: inset 0 1.5px 3px rgba(92, 60, 28, 0.1);
+  color: #1e293b;
+  font-family: inherit;
+  font-size: var(--app-text-sm);
+  line-height: 31px;
+  cursor: pointer;
+}
+
 .emp-drawer {
   display: flex;
   flex-direction: column;

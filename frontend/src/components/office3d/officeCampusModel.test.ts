@@ -110,6 +110,16 @@ test('楼层配置优先：单个部门显式配 2F 时不会被拉回 1F', () =
   assert.deepEqual(campusPlanForFloor(zones, 2).rooms.map((r) => r.tenantId), [51])
 })
 
+test('禁止悬空跳层：出现 1F 与 3F 而无 2F 时自动压实为连续的 1F/2F', () => {
+  const zones = [
+    zone({ tenant_id: 60, sort_order: 1, floor_no: 1 }),
+    zone({ tenant_id: 61, sort_order: 2, floor_no: 3 }),
+  ]
+  assert.deepEqual(campusFloors(zones), [1, 2])
+  assert.deepEqual(campusPlanForFloor(zones, 1).rooms.map((r) => r.tenantId), [60])
+  assert.deepEqual(campusPlanForFloor(zones, 2).rooms.map((r) => r.tenantId), [61])
+})
+
 test('单层房间上限 6 个，超出的部门归到后续楼层而不是挤进同一层', () => {
   const zones = Array.from({ length: 9 }, (_, i) =>
     zone({ tenant_id: 10 + i, sort_order: i, floor_no: i < 6 ? 1 : 2 }),

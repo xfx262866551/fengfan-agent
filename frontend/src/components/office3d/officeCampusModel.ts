@@ -147,6 +147,20 @@ export function campusFloorAssignments(
     perFloor.set(floor, (perFloor.get(floor) ?? 0) + 1)
     assignments.set(zone.tenant_id, floor)
   }
+
+  // 多楼层连续性压实：当存在 >=2 个离散楼层且中间出现空层断档（例如 2F 部门封存后残留 1F + 3F）时，
+  // 按升序压实为连续的 1F, 2F, 3F…，杜绝建筑出现没有 2F 却悬空冒出 3F 的跳层现象。
+  const distinctFloors = [...new Set(assignments.values())].sort((a, b) => a - b)
+  if (distinctFloors.length >= 2) {
+    const contiguousMap = new Map<number, number>()
+    distinctFloors.forEach((rawFloor, idx) => {
+      contiguousMap.set(rawFloor, idx + 1)
+    })
+    for (const [tenantId, rawFloor] of assignments.entries()) {
+      assignments.set(tenantId, contiguousMap.get(rawFloor) ?? 1)
+    }
+  }
+
   return assignments
 }
 

@@ -15,7 +15,11 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js'
 
-import { getContactShadowTexture } from './OfficeLightingPipeline'
+import {
+  createOfficeLightingPipeline,
+  getContactShadowTexture,
+  OVERLAY_NO_AO_LAYER,
+} from './OfficeLightingPipeline'
 import {
   EMPLOYEE_STATUS_META,
   SIM_ROOM_DEPTH,
@@ -34,6 +38,7 @@ export interface IsometricPickEvent {
 export interface OfficeIsometricStageOptions {
   container: HTMLElement
   onSelect?: (picked: IsometricPickEvent | null) => void
+  onDoubleSelect?: (picked: IsometricPickEvent) => void
   onHoverChange?: (hovered: IsometricPickEvent | null) => void
 }
 
@@ -147,20 +152,21 @@ export function createOfficeIsometricStage(
   let nightMode = false
 
   const scene = new THREE.Scene()
-  scene.background = new THREE.Color('#efe9df')
+  scene.background = new THREE.Color('#eadfce')
 
   const initW = Math.max(320, container.clientWidth || 960)
   const initH = Math.max(240, container.clientHeight || 640)
   const aspect = initW / initH
+  const initPixelRatio = Math.min(window.devicePixelRatio || 1, 2)
 
-  // 1. 正交等距相机：严格俯仰 50°、方位 45°
+  // 1. 正交等距相机：严格俯仰 50°、方位 45°（正值 near/far 确保 24-bit 深度缓冲与 GTAO 遮蔽精度）
   const camera = new THREE.OrthographicCamera(
     -BASE_FRUSTUM_HALF_H * aspect,
     BASE_FRUSTUM_HALF_H * aspect,
     BASE_FRUSTUM_HALF_H,
     -BASE_FRUSTUM_HALF_H,
-    -180,
-    260,
+    2.0,
+    165.0,
   )
   const homeTarget = new THREE.Vector3(0, 0.4, 0)
   camera.position.copy(homeTarget).add(isometricOffset(CAMERA_DIST))
@@ -168,23 +174,27 @@ export function createOfficeIsometricStage(
   camera.lookAt(homeTarget)
   camera.updateProjectionMatrix()
 
-  // 2. WebGL 渲染器（2048 PCFSoftShadowMap + ACESFilmicToneMapping）
+  // 2. WebGL 渲染器（4096 PCFSoftShadowMap 真实投射阴影 + GTAO 环境光遮蔽 + ACES 色调映射）
   const renderer = new THREE.WebGLRenderer({
     antialias: true,
     alpha: false,
     powerPreference: 'high-performance',
   })
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
+  renderer.setPixelRatio(initPixelRatio)
   renderer.setSize(initW, initH)
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFSoftShadowMap
   renderer.toneMapping = THREE.ACESFilmicToneMapping
-  renderer.toneMappingExposure = 0.98
+  renderer.toneMappingExposure = 0.96
   renderer.outputColorSpace = THREE.SRGBColorSpace
   renderer.domElement.style.display = 'block'
   renderer.domElement.style.width = '100%'
   renderer.domElement.style.height = '100%'
   container.appendChild(renderer.domElement)
+
+  const lightingPipeline = createOfficeLightingPipeline(renderer, scene, camera)
+  lightingPipeline.setSize(initW, initH, initPixelRatio)
+  lightingPipeline.syncCamera()
 
   // 3. CSS2DRenderer 浮动房间信息卡与小人头顶状态气泡层
   const labelRenderer = new CSS2DRenderer()
@@ -211,27 +221,28 @@ export function createOfficeIsometricStage(
   controls.maxPolarAngle = THREE.MathUtils.degToRad(68)
   controls.update()
 
-  // 5. 物理级陶土柔和光影（左上主光 DirectionalLight 2048 阴影 + HemisphereLight 补光）
-  const hemiLight = new THREE.HemisphereLight('#fffaf2', '#d6c3ad', 1.18)
+  // 5. 影棚级微缩模型真实 3D 光影（3.6:1 主补光比 + 4096 高清紧包软阴影，彻底根治环境光泛白无阴影）
+  const hemiLight = new THREE.HemisphereLight('#fffdf8', '#b89a7c', 0.54)
   scene.add(hemiLight)
 
-  const mainDirLight = new THREE.DirectionalLight('#fff4e2', 1.56)
-  mainDirLight.position.set(-30, 44, 20)
+  const mainDirLight = new THREE.DirectionalLight('#fff1d6', 2.38)
+  mainDirLight.position.set(-24, 34, 18)
   mainDirLight.castShadow = true
-  mainDirLight.shadow.mapSize.set(2048, 2048)
-  mainDirLight.shadow.camera.left = -46
-  mainDirLight.shadow.camera.right = 46
-  mainDirLight.shadow.camera.top = 46
-  mainDirLight.shadow.camera.bottom = -46
+  mainDirLight.shadow.mapSize.set(4096, 4096)
+  mainDirLight.shadow.camera.left = -26
+  mainDirLight.shadow.camera.right = 26
+  mainDirLight.shadow.camera.top = 26
+  mainDirLight.shadow.camera.bottom = -26
   mainDirLight.shadow.camera.near = 4
-  mainDirLight.shadow.camera.far = 135
-  mainDirLight.shadow.bias = -0.0006
-  mainDirLight.shadow.normalBias = 0.024
+  mainDirLight.shadow.camera.far = 115
+  mainDirLight.shadow.bias = -0.00018
+  mainDirLight.shadow.normalBias = 0.008
+  mainDirLight.shadow.radius = 2.4
   scene.add(mainDirLight)
   scene.add(mainDirLight.target)
 
-  const bounceDirLight = new THREE.DirectionalLight('#ffe6c8', 0.3)
-  bounceDirLight.position.set(26, 20, -24)
+  const bounceDirLight = new THREE.DirectionalLight('#ffdcb8', 0.18)
+  bounceDirLight.position.set(24, 18, -22)
   scene.add(bounceDirLight)
 
   // 6. 圆润微缩沙盘底座（随房间数量平滑伸缩）
@@ -278,6 +289,8 @@ export function createOfficeIsometricStage(
   baseGroup.add(courtyardTop)
   scene.add(baseGroup)
 
+  const contactTex = getContactShadowTexture()
+
   // 四角点缀迷你圆润陶土树
   const cornerTreeGroup = new THREE.Group()
   const treeTrunkGeo = trackShared(new THREE.CylinderGeometry(0.18, 0.28, 1.05, 12))
@@ -295,16 +308,36 @@ export function createOfficeIsometricStage(
     const trunk = new THREE.Mesh(treeTrunkGeo, treeTrunkMat)
     trunk.position.y = 0.45
     trunk.castShadow = true
+    trunk.receiveShadow = true
     t.add(trunk)
     const p1 = new THREE.Mesh(treePuffGeo, treeLeafMats[i % 2]!)
     p1.position.set(0, 1.28, 0)
     p1.castShadow = true
+    p1.receiveShadow = true
     t.add(p1)
     const p2 = new THREE.Mesh(treePuffGeo, treeLeafMats[(i + 1) % 2]!)
     p2.scale.setScalar(0.72)
     p2.position.set(0.38, 1.05, 0.28)
     p2.castShadow = true
+    p2.receiveShadow = true
     t.add(p2)
+    if (contactTex) {
+      const treeAo = new THREE.Mesh(
+        trackShared(new THREE.PlaneGeometry(2.1, 2.1)),
+        trackShared(
+          new THREE.MeshBasicMaterial({
+            map: contactTex,
+            transparent: true,
+            opacity: 0.72,
+            depthWrite: false,
+          }),
+        ),
+      )
+      treeAo.rotation.x = -Math.PI / 2
+      treeAo.position.y = 0.02
+      treeAo.layers.set(OVERLAY_NO_AO_LAYER)
+      t.add(treeAo)
+    }
     cornerTrees.push(t)
     cornerTreeGroup.add(t)
   }
@@ -316,8 +349,7 @@ export function createOfficeIsometricStage(
   const currentPlinthCenter = new THREE.Vector2(0, 0)
   let hasInitialFramed = false
 
-  // 共享接触阴影与圆角共享几何（房间内用 InstancedMesh 合批渲染桌椅与绿植）
-  const contactTex = getContactShadowTexture()
+  // 圆角共享几何（房间内用 InstancedMesh 合批渲染桌椅与绿植）
   const sharedDeskTopGeo = trackShared(new RoundedBoxGeometry(1.72, 0.12, 0.88, 4, 0.05))
   const sharedDeskBaseGeo = trackShared(new RoundedBoxGeometry(1.42, 0.58, 0.62, 4, 0.09))
   const sharedMonitorGeo = trackShared(new RoundedBoxGeometry(0.84, 0.48, 0.09, 3, 0.04))
@@ -445,21 +477,22 @@ export function createOfficeIsometricStage(
     const wallH = 2.65
     const wallT = 0.36
 
-    // 房间底部接触阴影
+    // 房间底部接触阴影（放入 OVERLAY_NO_AO_LAYER 跳过深度法线通道）
     if (contactTex) {
       const roomAo = new THREE.Mesh(
-        track(new THREE.PlaneGeometry(w + 1.8, d + 1.8)),
+        track(new THREE.PlaneGeometry(w + 2.2, d + 2.2)),
         track(
           new THREE.MeshBasicMaterial({
             map: contactTex,
             transparent: true,
-            opacity: 0.52,
+            opacity: 0.78,
             depthWrite: false,
           }),
         ),
       )
       roomAo.rotation.x = -Math.PI / 2
-      roomAo.position.y = 0.006
+      roomAo.position.y = 0.008
+      roomAo.layers.set(OVERLAY_NO_AO_LAYER)
       group.add(roomAo)
     }
 
@@ -511,6 +544,8 @@ export function createOfficeIsometricStage(
       trimMat,
     )
     backTrimZ.position.set(0, wallH + 0.12, -d / 2 + wallT / 2)
+    backTrimZ.castShadow = true
+    backTrimZ.receiveShadow = true
     group.add(backTrimZ)
 
     const backWallX = new THREE.Mesh(
@@ -527,6 +562,8 @@ export function createOfficeIsometricStage(
       trimMat,
     )
     backTrimX.position.set(-w / 2 + wallT / 2, wallH + 0.12, 0)
+    backTrimX.castShadow = true
+    backTrimX.receiveShadow = true
     group.add(backTrimX)
 
     // 后墙圆角白板装饰
@@ -535,6 +572,8 @@ export function createOfficeIsometricStage(
       track(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.65, metalness: 0.02 })),
     )
     board.position.set(1.2, 1.55, -d / 2 + wallT + 0.04)
+    board.castShadow = true
+    board.receiveShadow = true
     group.add(board)
 
     // 前侧(+Z)开门低护栏与迎宾圆角门垫
@@ -554,6 +593,7 @@ export function createOfficeIsometricStage(
     )
     rightCurb.position.set(w / 2 - 0.15, 0.29, 0)
     rightCurb.castShadow = true
+    rightCurb.receiveShadow = true
     group.add(rightCurb)
 
     // InstancedMesh 批量工位桌椅（6 套圆角微缩工位）
@@ -635,9 +675,42 @@ export function createOfficeIsometricStage(
     potInst.instanceMatrix.needsUpdate = true
     bushInst.instanceMatrix.needsUpdate = true
     potInst.castShadow = true
+    potInst.receiveShadow = true
     bushInst.castShadow = true
+    bushInst.receiveShadow = true
     group.add(potInst)
     group.add(bushInst)
+
+    // 家具底部真实接地接触阴影垫（InstancedMesh 合批，零额外 DrawCall 负担）
+    if (contactTex) {
+      const furnAoGeo = track(new THREE.PlaneGeometry(1, 1))
+      const furnAoMat = track(
+        new THREE.MeshBasicMaterial({
+          map: contactTex,
+          transparent: true,
+          opacity: 0.68,
+          depthWrite: false,
+        }),
+      )
+      const furnAoSpots: Array<[number, number, number, number]> = [
+        ...deskOffsets.map(([dx, dz]): [number, number, number, number] => [dx, dz + 0.18, 2.35, 1.95]),
+        ...plantOffsets.map(([px, pz]): [number, number, number, number] => [px, pz, 1.05, 1.05]),
+        [w / 2 - 1.65, d / 2 - 1.65, 1.95, 1.95],
+        [-2.6, -d / 2 + 0.72, 2.5, 0.95],
+        [-w / 2 + 0.88, 0.85, 1.25, 2.55],
+      ]
+      const furnAoInst = track(new THREE.InstancedMesh(furnAoGeo, furnAoMat, furnAoSpots.length))
+      furnAoInst.layers.set(OVERLAY_NO_AO_LAYER)
+      furnAoSpots.forEach(([ax, az, sx, sz], idx) => {
+        dummy.position.set(ax, 0.205, az)
+        dummy.rotation.set(-Math.PI / 2, 0, 0)
+        dummy.scale.set(sx, sz, 1)
+        dummy.updateMatrix()
+        furnAoInst.setMatrixAt(idx, dummy.matrix)
+      })
+      furnAoInst.instanceMatrix.needsUpdate = true
+      group.add(furnAoInst)
+    }
 
     // 休闲会议圆桌 + 靠墙圆角陶土书柜与马卡龙沙发（丰富微缩房间温馨细节）
     const loungeTable = new THREE.Mesh(
@@ -646,6 +719,7 @@ export function createOfficeIsometricStage(
     )
     loungeTable.position.set(w / 2 - 1.65, 0.42, d / 2 - 1.65)
     loungeTable.castShadow = true
+    loungeTable.receiveShadow = true
     group.add(loungeTable)
 
     const wallShelf = new THREE.Mesh(
@@ -654,6 +728,7 @@ export function createOfficeIsometricStage(
     )
     wallShelf.position.set(-2.6, 0.92, -d / 2 + 0.68)
     wallShelf.castShadow = true
+    wallShelf.receiveShadow = true
     group.add(wallShelf)
 
     const cozyCouch = new THREE.Mesh(
@@ -662,6 +737,7 @@ export function createOfficeIsometricStage(
     )
     cozyCouch.position.set(-w / 2 + 0.85, 0.44, 0.85)
     cozyCouch.castShadow = true
+    cozyCouch.receiveShadow = true
     group.add(cozyCouch)
 
     // 悬停/选中高亮圆角光框
@@ -678,6 +754,7 @@ export function createOfficeIsometricStage(
       highlightRingMat,
     )
     highlightPlane.position.y = 0.05
+    highlightPlane.layers.set(OVERLAY_NO_AO_LAYER)
     group.add(highlightPlane)
 
     // 夜景室内暖光灯
@@ -692,6 +769,7 @@ export function createOfficeIsometricStage(
     )
     pickMesh.rotation.x = -Math.PI / 2
     pickMesh.position.y = 0.22
+    pickMesh.layers.set(OVERLAY_NO_AO_LAYER)
     pickMesh.userData.pickKind = 'department'
     pickMesh.userData.pickId = dept.id
     group.add(pickMesh)
@@ -770,7 +848,8 @@ export function createOfficeIsometricStage(
     // 脚底接触阴影 + 高亮光环
     const shadow = new THREE.Mesh(charShadowGeo, charShadowMat)
     shadow.rotation.x = -Math.PI / 2
-    shadow.position.y = 0.015
+    shadow.position.y = 0.018
+    shadow.layers.set(OVERLAY_NO_AO_LAYER)
     group.add(shadow)
 
     const ringMat = track(
@@ -785,6 +864,7 @@ export function createOfficeIsometricStage(
     const ring = new THREE.Mesh(charRingGeo, ringMat)
     ring.rotation.x = -Math.PI / 2
     ring.position.y = 0.025
+    ring.layers.set(OVERLAY_NO_AO_LAYER)
     group.add(ring)
 
     const bodyGroup = new THREE.Group()
@@ -923,6 +1003,7 @@ export function createOfficeIsometricStage(
       track(new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })),
     )
     pickMesh.position.y = 0.72
+    pickMesh.layers.set(OVERLAY_NO_AO_LAYER)
     pickMesh.userData.pickKind = 'employee'
     pickMesh.userData.pickId = emp.id
     group.add(pickMesh)
@@ -1039,6 +1120,17 @@ export function createOfficeIsometricStage(
     targetPlinthSize.set(spanX, spanZ)
     targetPlinthCenter.set(cx, cz)
 
+    // 动态紧包主光源正交阴影相机范围（提高约 8 倍阴影贴图纹素密度，墙体/桌椅/绿植/小人投射出清晰柔和真实 3D 阴影）
+    const shadowHalf = Math.max(16, Math.hypot(spanX, spanZ) * 0.58)
+    mainDirLight.target.position.set(cx, 0, cz)
+    mainDirLight.target.updateMatrixWorld()
+    mainDirLight.position.set(cx - 24, 34, cz + 18)
+    mainDirLight.shadow.camera.left = -shadowHalf
+    mainDirLight.shadow.camera.right = shadowHalf
+    mainDirLight.shadow.camera.top = shadowHalf
+    mainDirLight.shadow.camera.bottom = -shadowHalf
+    mainDirLight.shadow.camera.updateProjectionMatrix()
+
     // 计算正交等距相机（方位 45°、俯仰 50°）的正交屏幕基向量 camRight / camUp
     const viewDir = isometricOffset(1).normalize()
     const worldUp = new THREE.Vector3(0, 1, 0)
@@ -1121,7 +1213,7 @@ export function createOfficeIsometricStage(
           if (cur && cur.removing) {
             disposeRoomActor(cur)
             roomActors.delete(id)
-            renderer.render(scene, camera)
+            lightingPipeline.render()
             labelRenderer.render(scene, camera)
           }
         }, 360)
@@ -1176,6 +1268,7 @@ export function createOfficeIsometricStage(
       camera.position.copy(desiredTarget).add(isometricOffset(CAMERA_DIST))
       camera.zoom = desiredZoom
       camera.updateProjectionMatrix()
+      lightingPipeline.syncCamera()
       controls.update()
     }
 
@@ -1193,7 +1286,7 @@ export function createOfficeIsometricStage(
           if (cur && cur.removing) {
             disposeEmployeeActor(cur)
             employeeActors.delete(id)
-            renderer.render(scene, camera)
+            lightingPipeline.render()
             labelRenderer.render(scene, camera)
           }
         }, 320)
@@ -1255,7 +1348,7 @@ export function createOfficeIsometricStage(
 
     refreshHighlights()
     // 无论当前动画帧是否受后台节流，立即同步渲染一帧确保增删改零延迟可见
-    renderer.render(scene, camera)
+    lightingPipeline.render()
     labelRenderer.render(scene, camera)
   }
 
@@ -1326,9 +1419,17 @@ export function createOfficeIsometricStage(
     options.onSelect?.(hit)
   }
 
+  function onDoubleClick(ev: MouseEvent): void {
+    const hit = pickAtClient(ev.clientX, ev.clientY)
+    if (hit) {
+      options.onDoubleSelect?.(hit)
+    }
+  }
+
   renderer.domElement.addEventListener('pointermove', onPointerMove)
   renderer.domElement.addEventListener('pointerdown', onPointerDown)
   renderer.domElement.addEventListener('pointerup', onPointerUp)
+  renderer.domElement.addEventListener('dblclick', onDoubleClick)
   renderer.domElement.addEventListener('wheel', onWheel, { passive: true })
 
   function resize(): void {
@@ -1336,12 +1437,16 @@ export function createOfficeIsometricStage(
     const w = Math.max(320, container.clientWidth || 960)
     const h = Math.max(240, container.clientHeight || 640)
     const asp = w / h
+    const pr = Math.min(window.devicePixelRatio || 1, 2)
     camera.left = -BASE_FRUSTUM_HALF_H * asp
     camera.right = BASE_FRUSTUM_HALF_H * asp
     camera.top = BASE_FRUSTUM_HALF_H
     camera.bottom = -BASE_FRUSTUM_HALF_H
     camera.updateProjectionMatrix()
+    renderer.setPixelRatio(pr)
     renderer.setSize(w, h)
+    lightingPipeline.setSize(w, h, pr)
+    lightingPipeline.syncCamera()
     labelRenderer.setSize(w, h)
     const activeRooms = [...roomActors.values()].filter((r) => !r.removing).map((r) => r.data)
     if (activeRooms.length > 0 && cameraAutoFraming) {
@@ -1501,6 +1606,7 @@ export function createOfficeIsometricStage(
       if (Math.abs(camera.zoom - desiredZoom) > 0.002) {
         camera.zoom = THREE.MathUtils.lerp(camera.zoom, desiredZoom, smoothLerp)
         camera.updateProjectionMatrix()
+        lightingPipeline.syncCamera()
       }
       const prevTarget = controls.target.clone()
       controls.target.lerp(desiredTarget, smoothLerp)
@@ -1509,7 +1615,7 @@ export function createOfficeIsometricStage(
     }
 
     controls.update()
-    renderer.render(scene, camera)
+    lightingPipeline.render()
     labelRenderer.render(scene, camera)
   }
 
@@ -1547,16 +1653,17 @@ export function createOfficeIsometricStage(
     },
     setNightMode(night: boolean) {
       nightMode = night
-      scene.background = new THREE.Color(night ? '#1c2436' : '#efe9df')
-      hemiLight.color.set(night ? '#476099' : '#fffaf2')
-      hemiLight.groundColor.set(night ? '#1a1926' : '#d6c3ad')
-      hemiLight.intensity = night ? 0.36 : 1.18
-      mainDirLight.color.set(night ? '#7ea0f0' : '#fff4e2')
-      mainDirLight.intensity = night ? 0.34 : 1.56
-      bounceDirLight.intensity = night ? 0.08 : 0.3
-      renderer.toneMappingExposure = night ? 0.94 : 0.98
+      scene.background = new THREE.Color(night ? '#192234' : '#eadfce')
+      hemiLight.color.set(night ? '#476099' : '#fffdf8')
+      hemiLight.groundColor.set(night ? '#141622' : '#b89a7c')
+      hemiLight.intensity = night ? 0.32 : 0.54
+      mainDirLight.color.set(night ? '#7ea0f0' : '#fff1d6')
+      mainDirLight.intensity = night ? 0.52 : 2.38
+      bounceDirLight.intensity = night ? 0.08 : 0.18
+      renderer.toneMappingExposure = night ? 0.94 : 0.96
+      lightingPipeline.setNightEnvironment(night)
       for (const room of roomActors.values()) {
-        room.roomLight.intensity = night ? 2.6 : 0
+        room.roomLight.intensity = night ? 2.8 : 0
       }
     },
     setPaused(next: boolean) {
@@ -1573,6 +1680,7 @@ export function createOfficeIsometricStage(
       renderer.domElement.removeEventListener('pointermove', onPointerMove)
       renderer.domElement.removeEventListener('pointerdown', onPointerDown)
       renderer.domElement.removeEventListener('pointerup', onPointerUp)
+      renderer.domElement.removeEventListener('dblclick', onDoubleClick)
       renderer.domElement.removeEventListener('wheel', onWheel)
       controls.dispose()
       for (const r of roomActors.values()) disposeRoomActor(r)
@@ -1580,6 +1688,7 @@ export function createOfficeIsometricStage(
       for (const e of employeeActors.values()) disposeEmployeeActor(e)
       employeeActors.clear()
       for (const res of sharedDisposables) res.dispose()
+      lightingPipeline.dispose()
       renderer.dispose()
       renderer.domElement.remove()
       labelRenderer.domElement.remove()

@@ -20,14 +20,20 @@
           </div>
         </div>
 
-        <OfficeIconButton
-          icon="panel-left"
-          label="展开或收起部门空间列表"
-          shortcut="D"
-          size="sm"
-          :variant="leftDrawerOpen ? 'primary' : 'default'"
+        <button
+          type="button"
+          class="office-clay-capsule"
+          :class="{ 'is-active': leftDrawerOpen }"
+          title="展开或收起部门空间列表 (D)"
           @click="leftDrawerOpen = !leftDrawerOpen"
-        />
+        >
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <rect x="3" y="3" width="18" height="18" rx="2" />
+            <path d="M9 3v18" />
+          </svg>
+          <span>部门空间</span>
+          <strong class="office-clay-capsule__count">{{ simSnapshot.stats.totalDepartments }}</strong>
+        </button>
 
         <div class="office-topbar__metrics">
           <div class="office-metric-pill">
@@ -73,6 +79,38 @@
       </div>
 
       <div class="office-topbar__actions">
+        <!-- 一级显式陶土业务入口：上级下发批示/员工我的批示 + 历史指令追溯台账 -->
+        <button
+          v-if="!isUnassigned"
+          type="button"
+          class="office-clay-capsule is-primary"
+          :title="canAudit ? '向上级管辖成员或 AI 员工下发工作批示与催办交办' : '查看上级发给我的工作批示并回执回复'"
+          @click="openQuickDirectiveEntry"
+        >
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M22 2L11 13" />
+            <path d="M22 2l-7 20-4-9-9-4 20-7Z" />
+          </svg>
+          <span>{{ canAudit ? '下发批示' : '我的批示' }}</span>
+          <strong v-if="totalPendingDirectives > 0" class="office-clay-capsule__badge">
+            {{ totalPendingDirectives }}
+          </strong>
+        </button>
+
+        <button
+          v-if="!isUnassigned"
+          type="button"
+          class="office-clay-capsule"
+          title="打开不可篡改的上级指令与回复历史追溯台账（支持筛选与 CSV/JSONL 导出）"
+          @click="openLedger()"
+        >
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" />
+            <path d="M14 2v6h6M8 13h8M8 17h5" />
+          </svg>
+          <span>历史台账</span>
+        </button>
+
         <div v-if="showViewSwitcher" class="office-view-group" role="radiogroup" aria-label="视图切换">
           <OfficeIconButton
             icon="view-3d"
@@ -425,21 +463,35 @@
           </div>
 
           <div class="office-detail__section">
-            <span class="office-detail__sec-title">AI 数字员工交互与席位管理</span>
+            <span class="office-detail__sec-title">AI 指令协同与历史台账</span>
+            <div class="office-detail__cta-stack">
+              <button
+                v-if="selectedEmployee.backendUserId"
+                type="button"
+                class="office-clay-cta is-primary"
+                @click="openDirectiveDrawerFor(selectedEmployee.backendUserId)"
+              >
+                <span>🤖 派发 AI 指令 · 查看运行摘要</span>
+              </button>
+              <button
+                v-if="selectedEmployee.backendUserId"
+                type="button"
+                class="office-clay-cta"
+                @click="openLedger(selectedEmployee.backendUserId)"
+              >
+                <span>📜 该 AI 历史指令追溯台账</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="office-detail__section">
+            <span class="office-detail__sec-title">席位上下架与镜头控制</span>
             <div class="office-detail__icon-bar">
               <OfficeIconButton
                 icon="focus"
                 label="镜头聚焦 AI 全息工位"
                 size="md"
                 @click="onFocusSelected"
-              />
-              <OfficeIconButton
-                v-if="selectedEmployee.backendUserId"
-                icon="directive"
-                label="向该 AI 数字员工派发指令或确认执行"
-                size="md"
-                variant="primary"
-                @click="onPickMember(selectedEmployee.backendUserId)"
               />
               <OfficeIconButton
                 v-if="canAudit"
@@ -506,7 +558,37 @@
           </div>
 
           <div class="office-detail__section">
-            <span class="office-detail__sec-title">真实员工业务操作</span>
+            <span class="office-detail__sec-title">上级批示交互与历史追溯台账</span>
+            <div class="office-detail__cta-stack">
+              <button
+                v-if="selectedEmployee.backendUserId"
+                type="button"
+                class="office-clay-cta is-primary"
+                @click="openDirectiveDrawerFor(selectedEmployee.backendUserId)"
+              >
+                <span>
+                  {{
+                    selectedEmployee.backendUserId === authStore.user?.id
+                      ? '📬 查看我的待办批示与已读回复'
+                      : canAudit
+                        ? '📨 下发工作批示 · 查看推进时间轴'
+                        : '👀 查看同僚工作状态摘要'
+                  }}
+                </span>
+              </button>
+              <button
+                v-if="selectedEmployee.backendUserId"
+                type="button"
+                class="office-clay-cta"
+                @click="openLedger(selectedEmployee.backendUserId)"
+              >
+                <span>📜 该员工历史批示追溯台账</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="office-detail__section">
+            <span class="office-detail__sec-title">组织档案与人员管理</span>
             <div class="office-detail__icon-bar">
               <OfficeIconButton
                 icon="focus"
@@ -515,18 +597,11 @@
                 @click="onFocusSelected"
               />
               <OfficeIconButton
-                v-if="selectedEmployee.backendUserId"
-                icon="directive"
-                :label="
-                  selectedEmployee.backendUserId === authStore.user?.id
-                    ? '打开我的个人控制台'
-                    : canAudit
-                      ? '查看推进时间轴与下发工作批示'
-                      : '查看同僚工作状态摘要'
-                "
+                v-if="selectedEmployee.backendUserId === authStore.user?.id"
+                icon="console"
+                label="打开我的个人控制台"
                 size="md"
-                variant="primary"
-                @click="onPickMember(selectedEmployee.backendUserId)"
+                @click="consoleVisible = true"
               />
               <OfficeIconButton
                 v-if="canAudit"
@@ -597,6 +672,27 @@
             <div class="office-detail__row">
               <span class="office-detail__key">空间负载</span>
               <strong class="office-detail__num">{{ selectedDepartment.loadPercent }}%</strong>
+            </div>
+          </div>
+
+          <div class="office-detail__section">
+            <span class="office-detail__sec-title">部门批示交办与历史追溯台账</span>
+            <div class="office-detail__cta-stack">
+              <button
+                v-if="canAudit && selectedDeptHumans.length"
+                type="button"
+                class="office-clay-cta is-primary"
+                @click="openDepartmentBatchDirective(selectedDepartment)"
+              >
+                <span>📣 向本部门成员批量下发批示 ({{ selectedDeptHumans.length }}人)</span>
+              </button>
+              <button
+                type="button"
+                class="office-clay-cta"
+                @click="openLedger()"
+              >
+                <span>📜 查看历史批示追溯台账</span>
+              </button>
             </div>
           </div>
 
@@ -828,9 +924,10 @@
       :tenant-id="tenantId"
       :target-user-id="drawerUserId"
       :batch-user-ids="batchMode ? selectedIds : []"
-      :peer-mode="peerMode"
+      :peer-mode="peerMode && drawerUserId !== authStore.user?.id"
       @directive-sent="onDirectiveSent"
       @open-ledger="openLedger"
+      @switch-target="onDrawerSwitchTarget"
     />
 
     <!-- 原有真实员工跨部门调岗与离职资产交接向导 -->
@@ -1698,6 +1795,13 @@ useAssistantPageContext(() => assistantPageContext.value)
 const canBatch = computed(() => authStore.isCompanyAdmin || authStore.isDepartmentAdmin)
 const canAudit = computed(() => authStore.isCompanyAdmin || authStore.isDepartmentAdmin)
 
+const totalPendingDirectives = computed(() =>
+  simSnapshot.value.employees.reduce(
+    (sum, emp) => sum + (!emp.isAI ? (emp.pendingDirectiveCount ?? 0) : 0),
+    0,
+  ),
+)
+
 function onResetCamera() {
   isoStage.value?.resetCamera()
   scene.value?.resetCamera()
@@ -1868,6 +1972,14 @@ async function mountIsometricStage() {
         leftDrawerOpen.value = false
         rightDrawerOpen.value = true
       },
+      onDoubleSelect(picked) {
+        if (picked.kind === 'employee') {
+          const emp = simSnapshot.value.employees.find((e) => e.id === picked.id)
+          if (emp?.backendUserId) {
+            openDirectiveDrawerFor(emp.backendUserId)
+          }
+        }
+      },
     })
     isoStage.value.setNightMode(isNightMode.value)
     isoStage.value.setPaused(sceneOccluded.value || pageHidden.value)
@@ -1931,14 +2043,81 @@ function onPickAltRoom(roomTenantId: number) {
   }
 }
 
-function onPickMember(userId: string) {
-  if (userId && userId === authStore.user?.id) {
-    consoleVisible.value = true
-    return
-  }
+function openDirectiveDrawerFor(userId: string) {
+  if (!userId) return
+  batchMode.value = false
   drawerUserId.value = userId
+  rightDrawerOpen.value = false
   drawerVisible.value = true
   onFocusMember(userId)
+}
+
+function onDrawerSwitchTarget(nextUserId: string) {
+  if (!nextUserId) return
+  batchMode.value = false
+  drawerUserId.value = nextUserId
+  const emp = simSnapshot.value.employees.find((e) => e.backendUserId === nextUserId)
+  if (emp) {
+    simEngine.select({ kind: 'employee', id: emp.id })
+  }
+}
+
+function openQuickDirectiveEntry() {
+  if (!canAudit.value) {
+    const myId = authStore.user?.id || ''
+    if (myId) {
+      openDirectiveDrawerFor(myId)
+    } else {
+      openBusinessPanel('my-collaboration')
+    }
+    return
+  }
+  const selEmp = selectedEmployee.value
+  if (selEmp?.backendUserId) {
+    openDirectiveDrawerFor(selEmp.backendUserId)
+    return
+  }
+  const selDept = selectedDepartment.value
+  const deptCandidate = selDept
+    ? simSnapshot.value.employees.find(
+        (e) =>
+          e.deptId === selDept.id &&
+          !e.isAI &&
+          Boolean(e.backendUserId) &&
+          e.backendUserId !== authStore.user?.id,
+      )
+    : null
+  const anySubordinate =
+    deptCandidate ||
+    simSnapshot.value.employees.find(
+      (e) => !e.isAI && Boolean(e.backendUserId) && e.backendUserId !== authStore.user?.id,
+    ) ||
+    simSnapshot.value.employees.find((e) => Boolean(e.backendUserId))
+
+  if (anySubordinate?.backendUserId) {
+    openDirectiveDrawerFor(anySubordinate.backendUserId)
+  } else {
+    MessagePlugin.info('当前暂无可下发批示的员工工位，请先在部门空间中添加员工')
+  }
+}
+
+function openDepartmentBatchDirective(dept: SimDepartmentView) {
+  const targets = simSnapshot.value.employees
+    .filter((e) => e.deptId === dept.id && !e.isAI && Boolean(e.backendUserId))
+    .map((e) => e.backendUserId!)
+  if (!targets.length) {
+    MessagePlugin.info('该部门暂无真人成员可批量下发批示')
+    return
+  }
+  selectedIds.value = targets
+  batchMode.value = targets.length > 1
+  drawerUserId.value = targets[0]!
+  rightDrawerOpen.value = false
+  drawerVisible.value = true
+}
+
+function onPickMember(userId: string) {
+  openDirectiveDrawerFor(userId)
 }
 
 function onFocusMember(userId: string) {
@@ -2206,9 +2385,15 @@ export default { name: 'OfficeCollaborationView' }
   --office-z-drawer: 40;
   --office-z-modal: 50;
 
-  --office-btn-fg: #334155;
-  --office-btn-bg: rgba(255, 255, 255, 0.78);
-  --office-btn-border: rgba(255, 255, 255, 0.82);
+  --office-btn-fg: #3b2f24;
+  --office-btn-bg: linear-gradient(180deg, #fffefb 0%, #f1e2ce 100%);
+  --office-btn-hover-bg: linear-gradient(180deg, #ffffff 0%, #f6ebdb 100%);
+  --office-btn-border: #fff9f0;
+  --office-btn-shadow:
+    inset 0 2px 1px rgba(255, 255, 255, 0.96),
+    inset 0 -2px 3px rgba(164, 126, 86, 0.2),
+    0 3px 0 #cbb293,
+    0 6px 12px rgba(62, 38, 16, 0.16);
 
   position: relative;
   isolation: isolate;
@@ -2218,34 +2403,51 @@ export default { name: 'OfficeCollaborationView' }
   padding: 16px;
   box-sizing: border-box;
   display: grid;
-  grid-template-rows: 56px minmax(0, 1fr) 48px;
+  grid-template-rows: 58px minmax(0, 1fr) 50px;
   gap: 16px;
   overflow: hidden;
-  background: linear-gradient(135deg, #f3ede3 0%, #e7dfd2 100%);
-  color: #1e293b;
+  background: radial-gradient(circle at 50% 35%, #f4ebe0 0%, #e1d2be 100%);
+  color: #2c2219;
 }
 
 .office-view.is-night {
   --office-btn-fg: #e2e8f0;
-  --office-btn-bg: rgba(30, 41, 59, 0.85);
-  --office-btn-border: rgba(255, 255, 255, 0.16);
+  --office-btn-bg: linear-gradient(180deg, #2b3954 0%, #1d283d 100%);
+  --office-btn-hover-bg: linear-gradient(180deg, #334463 0%, #24324c 100%);
+  --office-btn-border: rgba(255, 255, 255, 0.2);
+  --office-btn-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.18),
+    inset 0 -2px 4px rgba(2, 6, 23, 0.55),
+    0 3px 0 #0f172a,
+    0 8px 16px rgba(2, 6, 23, 0.48);
 
-  background: linear-gradient(135deg, #1b2336 0%, #111827 100%);
+  background: radial-gradient(circle at 50% 35%, #1e293b 0%, #0f172a 100%);
   color: #f1f5f9;
 }
 
+/* 温润圆润立体陶土（Claymorphism）HUD / 面板基座：双层内浮雕高光 + 实体厚底唇 + 暖棕真实落影 */
 .glass-panel {
   border-radius: var(--app-radius-xl);
-  border: 1px solid rgba(255, 255, 255, 0.72);
-  background: rgba(255, 253, 249, 0.78);
+  border: 2px solid #fff9f0;
+  background: linear-gradient(180deg, rgba(255, 254, 251, 0.97) 0%, rgba(241, 226, 206, 0.97) 100%);
   backdrop-filter: blur(20px) saturate(1.4);
   -webkit-backdrop-filter: blur(20px) saturate(1.4);
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+  box-shadow:
+    inset 0 2.5px 2px rgba(255, 255, 255, 0.98),
+    inset 0 -3.5px 7px rgba(164, 126, 86, 0.24),
+    0 4.5px 0 #cab090,
+    0 12px 26px rgba(62, 38, 16, 0.22),
+    0 4px 10px rgba(62, 38, 16, 0.12);
 }
 
 .office-view.is-night .glass-panel {
-  border-color: rgba(255, 255, 255, 0.14);
-  background: rgba(15, 23, 42, 0.78);
+  border-color: rgba(255, 255, 255, 0.18);
+  background: linear-gradient(180deg, rgba(35, 48, 72, 0.95) 0%, rgba(19, 28, 46, 0.96) 100%);
+  box-shadow:
+    inset 0 2px 2px rgba(255, 255, 255, 0.16),
+    inset 0 -3px 6px rgba(2, 6, 23, 0.55),
+    0 4.5px 0 #0b1120,
+    0 14px 30px rgba(2, 6, 23, 0.56);
   color: #f1f5f9;
 }
 
@@ -2253,7 +2455,7 @@ export default { name: 'OfficeCollaborationView' }
 .office-topbar {
   z-index: var(--office-z-hud);
   box-sizing: border-box;
-  height: 56px;
+  height: 58px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
@@ -2283,9 +2485,13 @@ export default { name: 'OfficeCollaborationView' }
   align-items: center;
   justify-content: center;
   border-radius: var(--app-radius-lg);
-  background: linear-gradient(180deg, #8fc9be 0%, #68b0a3 100%);
+  border: 1.5px solid #c5ede5;
+  background: linear-gradient(180deg, #98d4c9 0%, #5da89b 100%);
   color: #ffffff;
-  box-shadow: 0 4px 10px rgba(104, 176, 163, 0.28);
+  box-shadow:
+    inset 0 2px 1.5px rgba(255, 255, 255, 0.65),
+    0 3px 0 #428377,
+    0 6px 12px rgba(66, 131, 119, 0.28);
 }
 
 .office-topbar__titles {
@@ -2322,16 +2528,23 @@ export default { name: 'OfficeCollaborationView' }
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  height: 36px;
-  padding: 0 16px;
+  height: 34px;
+  padding: 0 14px;
   border-radius: var(--app-radius-lg);
-  border: 1px solid rgba(255, 255, 255, 0.65);
-  background: rgba(255, 255, 255, 0.56);
+  border: 1.5px solid #fff9f0;
+  background: linear-gradient(180deg, #ffffff 0%, #f5e8d6 100%);
+  box-shadow:
+    inset 0 2px 1px rgba(255, 255, 255, 0.95),
+    0 2.5px 0 #d1b99b,
+    0 5px 10px rgba(62, 38, 16, 0.1);
 }
 
 .office-view.is-night .office-metric-pill {
-  border-color: rgba(255, 255, 255, 0.12);
-  background: rgba(30, 41, 59, 0.65);
+  border-color: rgba(255, 255, 255, 0.14);
+  background: linear-gradient(180deg, #283650 0%, #1b2538 100%);
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.12),
+    0 2.5px 0 #0b1120;
 }
 
 .office-metric-pill.is-ai {
@@ -2365,20 +2578,26 @@ export default { name: 'OfficeCollaborationView' }
 .office-topbar__search {
   justify-self: center;
   box-sizing: border-box;
-  width: clamp(224px, 26vw, 336px);
+  width: clamp(184px, 18vw, 248px);
   height: 36px;
   padding: 0 8px 0 14px;
   display: flex;
   align-items: center;
   gap: 8px;
-  border-radius: var(--app-radius-lg);
-  border: 1px solid rgba(148, 163, 184, 0.32);
-  background: rgba(255, 255, 255, 0.72);
+  border-radius: var(--app-radius-pill);
+  border: 1.5px solid #d7c1a5;
+  background: #f9f2e7;
+  box-shadow:
+    inset 0 2.5px 5px rgba(92, 60, 28, 0.14),
+    0 1.5px 0 rgba(255, 255, 255, 0.92);
 }
 
 .office-view.is-night .office-topbar__search {
-  border-color: rgba(255, 255, 255, 0.14);
-  background: rgba(30, 41, 59, 0.65);
+  border-color: rgba(255, 255, 255, 0.16);
+  background: rgba(15, 23, 42, 0.78);
+  box-shadow:
+    inset 0 2.5px 5px rgba(2, 6, 23, 0.55),
+    0 1px 0 rgba(255, 255, 255, 0.1);
 }
 
 .office-topbar__search-icon {
@@ -2408,14 +2627,190 @@ export default { name: 'OfficeCollaborationView' }
   flex: 0 0 auto;
   display: flex;
   align-items: center;
+  gap: 6px;
+}
+
+/* 顶栏立体陶土业务胶囊按钮（部门空间 / 下发批示 / 我的批示 / 历史台账） */
+.office-clay-capsule {
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: var(--app-radius-pill);
+  border: 1.5px solid #fff9f0;
+  background: linear-gradient(180deg, #fffefb 0%, #f1e2ce 100%);
+  box-shadow:
+    inset 0 2px 1px rgba(255, 255, 255, 0.96),
+    inset 0 -2px 3px rgba(164, 126, 86, 0.2),
+    0 3px 0 #cbb293,
+    0 6px 12px rgba(62, 38, 16, 0.16);
+  color: #3b2f24;
+  font-family: inherit;
+  font-size: var(--app-text-xs);
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    transform var(--app-motion-instant) ease,
+    box-shadow var(--app-motion-fast) ease,
+    border-color var(--app-motion-fast) ease;
+}
+
+.office-clay-capsule:hover {
+  transform: translateY(-1px);
+  border-color: #ffffff;
+  color: #2563eb;
+  box-shadow:
+    inset 0 2px 1.5px rgba(255, 255, 255, 0.98),
+    0 4px 0 #c5ab8b,
+    0 8px 16px rgba(59, 130, 246, 0.2);
+}
+
+.office-clay-capsule:active {
+  transform: translateY(2px);
+}
+
+.office-clay-capsule.is-active {
+  border-color: #93c5fd;
+  background: linear-gradient(180deg, #eff6ff 0%, #dbeafe 100%);
+  color: #1d4ed8;
+  box-shadow:
+    inset 0 2px 1px rgba(255, 255, 255, 0.9),
+    0 3px 0 #93c5fd,
+    0 6px 12px rgba(37, 99, 235, 0.18);
+}
+
+.office-clay-capsule.is-primary {
+  border-color: #93c5fd;
+  background: linear-gradient(180deg, #74b0ff 0%, #3b7ef6 100%);
+  color: #ffffff;
+  box-shadow:
+    inset 0 2px 1.5px rgba(255, 255, 255, 0.58),
+    inset 0 -2px 4px rgba(29, 78, 216, 0.34),
+    0 3px 0 #2353bf,
+    0 7px 14px rgba(37, 99, 235, 0.28);
+}
+
+.office-clay-capsule.is-primary:hover {
+  color: #ffffff;
+  border-color: #bfdbfe;
+  background: linear-gradient(180deg, #82b8ff 0%, #2f6ee8 100%);
+}
+
+.office-view.is-night .office-clay-capsule:not(.is-primary) {
+  border-color: rgba(255, 255, 255, 0.2);
+  background: linear-gradient(180deg, #2b3954 0%, #1d283d 100%);
+  color: #e2e8f0;
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.16),
+    0 3px 0 #0f172a,
+    0 8px 16px rgba(2, 6, 23, 0.48);
+}
+
+.office-clay-capsule__count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--app-radius-pill);
+  background: rgba(164, 126, 86, 0.18);
+  font-size: var(--app-text-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.office-clay-capsule__badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--app-radius-pill);
+  background: #fde68a;
+  color: #92400e;
+  font-size: var(--app-text-2xs);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 右侧详情抽屉内的全宽立体陶土业务主操作按钮（下发批示 / 历史台账） */
+.office-detail__cta-stack {
+  display: flex;
+  flex-direction: column;
   gap: 8px;
+}
+
+.office-clay-cta {
+  width: 100%;
+  height: 38px;
+  padding: 0 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: var(--app-radius-xl);
+  border: 1.5px solid #fff9f0;
+  background: linear-gradient(180deg, #fffefb 0%, #f2e3cf 100%);
+  box-shadow:
+    inset 0 2px 1px rgba(255, 255, 255, 0.96),
+    inset 0 -2px 3px rgba(164, 126, 86, 0.18),
+    0 3px 0 #cbb293,
+    0 6px 12px rgba(62, 38, 16, 0.14);
+  color: #3b2f24;
+  font-family: inherit;
+  font-size: var(--app-text-xs);
+  font-weight: 700;
+  cursor: pointer;
+  transition:
+    transform var(--app-motion-instant) ease,
+    box-shadow var(--app-motion-fast) ease;
+}
+
+.office-clay-cta:hover {
+  transform: translateY(-1px);
+  color: #2563eb;
+}
+
+.office-clay-cta:active {
+  transform: translateY(2px);
+}
+
+.office-clay-cta.is-primary {
+  border-color: #93c5fd;
+  background: linear-gradient(180deg, #74b0ff 0%, #3b7ef6 100%);
+  color: #ffffff;
+  box-shadow:
+    inset 0 2px 1.5px rgba(255, 255, 255, 0.58),
+    0 3px 0 #2353bf,
+    0 7px 14px rgba(37, 99, 235, 0.28);
+}
+
+.office-clay-cta.is-primary:hover {
+  color: #ffffff;
+  background: linear-gradient(180deg, #82b8ff 0%, #2f6ee8 100%);
+}
+
+.office-view.is-night .office-clay-cta:not(.is-primary) {
+  border-color: rgba(255, 255, 255, 0.2);
+  background: linear-gradient(180deg, #2b3954 0%, #1d283d 100%);
+  color: #e2e8f0;
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.16),
+    0 3px 0 #0f172a;
 }
 
 .office-view-group {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 4px;
+  gap: 4px;
+  padding: 0;
 }
 
 .office-clock-badge {
@@ -2426,13 +2821,20 @@ export default { name: 'OfficeCollaborationView' }
   height: 32px;
   padding: 0 12px;
   border-radius: var(--app-radius-lg);
-  border: 1px solid rgba(148, 163, 184, 0.25);
-  background: rgba(255, 255, 255, 0.65);
+  border: 1.5px solid #fff9f0;
+  background: linear-gradient(180deg, #fffefb 0%, #f3e5d3 100%);
+  box-shadow:
+    inset 0 2px 1px rgba(255, 255, 255, 0.94),
+    0 2.5px 0 #ceb698,
+    0 5px 10px rgba(62, 38, 16, 0.12);
 }
 
 .office-view.is-night .office-clock-badge {
-  border-color: rgba(255, 255, 255, 0.14);
-  background: rgba(30, 41, 59, 0.65);
+  border-color: rgba(255, 255, 255, 0.16);
+  background: linear-gradient(180deg, #283650 0%, #1b2538 100%);
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.14),
+    0 2.5px 0 #0b1120;
 }
 
 .office-clock-badge__dot {
@@ -2485,10 +2887,16 @@ export default { name: 'OfficeCollaborationView' }
   flex-direction: column;
   gap: 16px;
   overflow: hidden;
-  background: rgba(255, 253, 249, 0.9);
+  border: 2px solid #fff9f0;
+  background: linear-gradient(180deg, rgba(255, 254, 251, 0.98) 0%, rgba(241, 226, 206, 0.98) 100%);
   backdrop-filter: blur(24px) saturate(1.5);
   -webkit-backdrop-filter: blur(24px) saturate(1.5);
-  box-shadow: 0 16px 40px rgba(15, 23, 42, 0.14);
+  box-shadow:
+    inset 0 3px 2px rgba(255, 255, 255, 0.98),
+    inset 0 -4px 8px rgba(164, 126, 86, 0.24),
+    0 6px 0 #c5aa89,
+    0 22px 46px rgba(52, 30, 10, 0.30),
+    0 6px 14px rgba(52, 30, 10, 0.14);
   opacity: 0;
   pointer-events: none;
   transition:
@@ -2498,8 +2906,13 @@ export default { name: 'OfficeCollaborationView' }
 
 .office-view.is-night .office-left,
 .office-view.is-night .office-right {
-  background: rgba(15, 23, 42, 0.9);
-  box-shadow: 0 16px 40px rgba(2, 6, 23, 0.45);
+  border-color: rgba(255, 255, 255, 0.2);
+  background: linear-gradient(180deg, rgba(35, 48, 72, 0.96) 0%, rgba(18, 26, 44, 0.97) 100%);
+  box-shadow:
+    inset 0 2px 2px rgba(255, 255, 255, 0.16),
+    inset 0 -4px 8px rgba(2, 6, 23, 0.6),
+    0 6px 0 #090e1a,
+    0 22px 46px rgba(2, 6, 23, 0.62);
 }
 
 .office-left {
@@ -2583,29 +2996,41 @@ export default { name: 'OfficeCollaborationView' }
 }
 
 .office-dept-card {
-  padding: 16px;
+  padding: 14px 16px;
   border-radius: var(--app-radius-xl);
-  border: 1px solid rgba(255, 255, 255, 0.72);
-  background: rgba(255, 255, 255, 0.66);
+  border: 1.5px solid #fff9f0;
+  background: linear-gradient(180deg, #ffffff 0%, #f6ead9 100%);
+  box-shadow:
+    inset 0 2px 1px rgba(255, 255, 255, 0.96),
+    inset 0 -2px 4px rgba(164, 126, 86, 0.16),
+    0 3px 0 #d4bca0,
+    0 6px 14px rgba(62, 38, 16, 0.12);
   display: flex;
   flex-direction: column;
   gap: 8px;
   cursor: pointer;
   transition:
+    transform var(--app-motion-instant) ease,
     border-color var(--app-motion-fast) ease,
-    background-color var(--app-motion-fast) ease,
     box-shadow var(--app-motion-fast) ease;
 }
 
 .office-dept-card:hover {
-  background: rgba(255, 255, 255, 0.9);
-  border-color: rgba(59, 130, 246, 0.35);
+  transform: translateY(-1px);
+  border-color: #93c5fd;
+  box-shadow:
+    inset 0 2px 1.5px rgba(255, 255, 255, 0.98),
+    0 4px 0 #c9af8f,
+    0 10px 20px rgba(59, 130, 246, 0.16);
 }
 
 .office-dept-card.is-selected {
-  border-color: rgba(59, 130, 246, 0.65);
-  background: rgba(255, 255, 255, 0.96);
-  box-shadow: 0 4px 16px rgba(59, 130, 246, 0.12);
+  border-color: #60a5fa;
+  background: linear-gradient(180deg, #ffffff 0%, #eef5ff 100%);
+  box-shadow:
+    inset 0 2px 1.5px rgba(255, 255, 255, 0.98),
+    0 3.5px 0 #93c5fd,
+    0 8px 18px rgba(37, 99, 235, 0.2);
 }
 
 .office-view.is-night .office-dept-card {
@@ -2736,12 +3161,25 @@ export default { name: 'OfficeCollaborationView' }
   border-top: 1px solid rgba(148, 163, 184, 0.18);
 }
 
-/* ==================== 中央 3D 舞台 ==================== */
+/* ==================== 中央 3D 微缩陶土沙盘边框 ==================== */
 .office-center {
   position: relative;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+  border: 2.5px solid #fff9f0;
+  box-shadow:
+    inset 0 4px 12px rgba(72, 46, 20, 0.16),
+    0 5px 0 #c8ae8d,
+    0 16px 32px rgba(62, 38, 16, 0.20);
+}
+
+.office-view.is-night .office-center {
+  border-color: rgba(255, 255, 255, 0.18);
+  box-shadow:
+    inset 0 4px 14px rgba(2, 6, 23, 0.6),
+    0 5px 0 #090e1a,
+    0 16px 34px rgba(2, 6, 23, 0.56);
 }
 
 .office-view__stage {
@@ -2809,25 +3247,32 @@ export default { name: 'OfficeCollaborationView' }
   color: #64748b;
 }
 
-/* CSS2DRenderer 浮动房间信息卡与小人/AI 头顶气泡样式 */
+/* CSS2DRenderer 浮动房间陶土门牌与小人/AI 头顶陶土气泡样式 */
 .office-view__stage :deep(.iso-room-card) {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 16px;
+  padding: 7px 14px;
   border-radius: var(--app-radius-xl);
-  border: 1px solid rgba(255, 255, 255, 0.9);
-  background: rgba(255, 253, 249, 0.92);
-  backdrop-filter: blur(12px);
-  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.12);
-  color: #1e293b;
+  border: 1.5px solid #fff9f0;
+  background: linear-gradient(180deg, #fffefb 0%, #f3e4d1 100%);
+  box-shadow:
+    inset 0 2px 1px rgba(255, 255, 255, 0.98),
+    inset 0 -2.5px 4px rgba(164, 126, 86, 0.2),
+    0 3.5px 0 #cab090,
+    0 10px 22px rgba(52, 30, 10, 0.24);
+  color: #2c2219;
   white-space: nowrap;
   z-index: 3;
 }
 
 .office-view__stage :deep(.iso-room-card.is-highlighted) {
-  border-color: #3b82f6;
-  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.24), 0 8px 20px rgba(15, 23, 42, 0.16);
+  border-color: #60a5fa;
+  background: linear-gradient(180deg, #ffffff 0%, #eef5ff 100%);
+  box-shadow:
+    inset 0 2px 1px rgba(255, 255, 255, 0.98),
+    0 3.5px 0 #60a5fa,
+    0 12px 24px rgba(37, 99, 235, 0.28);
 }
 
 .office-view__stage :deep(.iso-room-card__dot) {
@@ -2880,21 +3325,28 @@ export default { name: 'OfficeCollaborationView' }
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 8px;
+  padding: 4px 10px;
   border-radius: var(--app-radius-pill);
-  border: 1px solid rgba(255, 255, 255, 0.9);
-  background: rgba(255, 255, 255, 0.9);
-  box-shadow: 0 4px 10px rgba(15, 23, 42, 0.1);
-  color: #1e293b;
+  border: 1.5px solid #fff9f0;
+  background: linear-gradient(180deg, #ffffff 0%, #f5e8d7 100%);
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.96),
+    0 2.5px 0 #cdb496,
+    0 6px 14px rgba(52, 30, 10, 0.20);
+  color: #2c2219;
   font-size: var(--app-text-2xs);
-  font-weight: 600;
+  font-weight: 700;
   white-space: nowrap;
   z-index: 2;
 }
 
 .office-view__stage :deep(.iso-emp-bubble.is-ai-emp) {
-  border-color: rgba(56, 189, 248, 0.72);
-  background: rgba(240, 249, 255, 0.94);
+  border-color: #bae6fd;
+  background: linear-gradient(180deg, #f8fdff 0%, #e0f2fe 100%);
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.96),
+    0 2.5px 0 #7dd3fc,
+    0 6px 14px rgba(2, 132, 199, 0.22);
   color: #0369a1;
 }
 
@@ -2928,8 +3380,12 @@ export default { name: 'OfficeCollaborationView' }
   gap: 16px;
   padding: 16px;
   border-radius: var(--app-radius-xl);
-  border: 1px solid rgba(255, 255, 255, 0.72);
-  background: rgba(255, 255, 255, 0.62);
+  border: 1.5px solid #fff9f0;
+  background: linear-gradient(180deg, #ffffff 0%, #f6ebda 100%);
+  box-shadow:
+    inset 0 2px 1px rgba(255, 255, 255, 0.96),
+    0 3px 0 #d4bca0,
+    0 6px 14px rgba(62, 38, 16, 0.1);
 }
 
 .office-detail__hero.is-ai-hero {
@@ -3002,8 +3458,12 @@ export default { name: 'OfficeCollaborationView' }
 .office-detail__kv {
   padding: 16px;
   border-radius: var(--app-radius-xl);
-  border: 1px solid rgba(255, 255, 255, 0.68);
-  background: rgba(255, 255, 255, 0.56);
+  border: 1.5px solid #fff9f0;
+  background: linear-gradient(180deg, #ffffff 0%, #f6ebda 100%);
+  box-shadow:
+    inset 0 2px 1px rgba(255, 255, 255, 0.96),
+    0 3px 0 #d4bca0,
+    0 6px 14px rgba(62, 38, 16, 0.1);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -3097,10 +3557,14 @@ export default { name: 'OfficeCollaborationView' }
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 16px;
+  padding: 8px 14px;
   border-radius: var(--app-radius-lg);
-  border: 1px solid rgba(255, 255, 255, 0.68);
-  background: rgba(255, 255, 255, 0.62);
+  border: 1.5px solid #fff9f0;
+  background: linear-gradient(180deg, #ffffff 0%, #f6ebda 100%);
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.95),
+    0 2.5px 0 #d5bea0,
+    0 5px 10px rgba(62, 38, 16, 0.08);
   cursor: pointer;
 }
 
@@ -3254,9 +3718,25 @@ export default { name: 'OfficeCollaborationView' }
   font-size: var(--app-text-sm);
 }
 
-@media (max-width: 1380px) {
+@media (max-width: 1680px) {
   .office-topbar__metrics {
     display: none;
+  }
+}
+
+@media (max-width: 1520px) {
+  .office-clock-badge {
+    display: none;
+  }
+
+  .office-clay-capsule {
+    padding: 0 10px;
+  }
+}
+
+@media (max-width: 1120px) {
+  .office-topbar__search {
+    width: clamp(156px, 18vw, 208px);
   }
 }
 

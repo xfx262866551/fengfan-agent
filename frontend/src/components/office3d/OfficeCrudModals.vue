@@ -65,7 +65,7 @@
               <span class="office-field__label">所在楼层</span>
               <select v-model.number="deptForm.floorNo" class="office-field__select">
                 <option v-if="mode === 'dept-create'" :value="0">自动顺延楼层（每层 6 间）</option>
-                <option v-for="fl in [1, 2, 3, 4, 5, 6]" :key="fl" :value="fl">{{ fl }}F 楼层</option>
+                <option v-for="fl in selectableFloorOptions" :key="fl" :value="fl">{{ fl }}F 楼层</option>
               </select>
             </label>
           </div>
@@ -679,6 +679,18 @@ const realDepartments = computed(() =>
   props.departments.filter((d) => typeof d.backendTenantId === 'number' && d.backendTenantId > 0),
 )
 
+/** 楼层下拉仅开放连续可建楼层（1F ~ 当前其他部门最高连续层 + 1F），防止跳层直建 3F/4F */
+const selectableFloorOptions = computed<number[]>(() => {
+  const editingId = props.mode === 'dept-edit' ? props.editingDept?.id : undefined
+  const otherFloors = props.departments
+    .filter((d) => d.id !== editingId)
+    .map((d) => (d.floorNo && d.floorNo >= 1 ? Math.floor(d.floorNo) : 1))
+  const distinct = [...new Set(otherFloors)].sort((a, b) => a - b)
+  const maxContiguous = Math.max(1, distinct.length)
+  const cap = Math.min(20, maxContiguous + 1)
+  return Array.from({ length: cap }, (_, i) => i + 1)
+})
+
 const selectableHumanDepts = computed(() => {
   if (props.companyAdmin) return realDepartments.value
   const scoped = realDepartments.value.filter((d) => d.backendTenantId === props.tenantId)
@@ -907,7 +919,8 @@ watch(
       deptForm.name = props.editingDept.name
       deptForm.color = props.editingDept.color
       deptForm.capacity = props.editingDept.capacity
-      deptForm.floorNo = props.editingDept.floorNo || 1
+      const maxAllowed = selectableFloorOptions.value[selectableFloorOptions.value.length - 1] ?? 1
+      deptForm.floorNo = Math.min(maxAllowed, Math.max(1, props.editingDept.floorNo || 1))
       deptForm.zoneStyle = props.editingDept.zoneStyle || 'modern_glass'
       deptForm.description = props.editingDept.description
     } else if (m === 'human-add') {
@@ -1146,11 +1159,15 @@ async function submitAISeats() {
   max-height: calc(100vh - 48px);
   padding: 24px;
   border-radius: var(--app-radius-xl);
-  border: 1px solid rgba(255, 255, 255, 0.85);
-  background: rgba(255, 253, 249, 0.96);
+  border: 2px solid #fff9f0;
+  background: linear-gradient(180deg, #fffefb 0%, #f2e4d0 100%);
   backdrop-filter: blur(24px) saturate(1.4);
   -webkit-backdrop-filter: blur(24px) saturate(1.4);
-  box-shadow: 0 20px 48px rgba(15, 23, 42, 0.18);
+  box-shadow:
+    inset 0 3px 2px rgba(255, 255, 255, 0.98),
+    inset 0 -4px 8px rgba(164, 126, 86, 0.24),
+    0 6px 0 #c5ab8a,
+    0 26px 56px rgba(48, 28, 10, 0.34);
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -1247,12 +1264,15 @@ async function submitAISeats() {
   margin: 0;
   padding: 0 16px;
   border-radius: var(--app-radius-lg);
-  border: 1px solid rgba(148, 163, 184, 0.38);
-  background-color: rgba(255, 255, 255, 0.94);
+  border: 1.5px solid #d6c0a4;
+  background-color: #fbf6ee;
+  box-shadow:
+    inset 0 2px 4px rgba(92, 60, 28, 0.12),
+    0 1.5px 0 rgba(255, 255, 255, 0.92);
   color: #1e293b;
   font-family: inherit;
   font-size: var(--app-text-sm);
-  line-height: 38px;
+  line-height: 37px;
   vertical-align: middle;
   outline: none;
   transition: border-color var(--app-motion-fast) ease;

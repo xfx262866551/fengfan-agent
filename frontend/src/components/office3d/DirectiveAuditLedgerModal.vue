@@ -13,10 +13,34 @@
       <t-form label-align="top" class="ledger__filters">
         <div class="ledger__filter-row">
           <t-form-item :label="t('officeCollaboration.ledger.sender')">
-            <t-input v-model="filters.sender_user_id" clearable />
+            <t-select
+              v-model="filters.sender_user_id"
+              filterable
+              clearable
+              placeholder="全部发令人"
+            >
+              <t-option
+                v-for="opt in memberOptions"
+                :key="`s-${opt.value}`"
+                :value="opt.value"
+                :label="opt.label"
+              />
+            </t-select>
           </t-form-item>
           <t-form-item :label="t('officeCollaboration.ledger.target')">
-            <t-input v-model="filters.target_user_id" clearable />
+            <t-select
+              v-model="filters.target_user_id"
+              filterable
+              clearable
+              placeholder="全部接收人 / AI 员工"
+            >
+              <t-option
+                v-for="opt in memberOptions"
+                :key="`t-${opt.value}`"
+                :value="opt.value"
+                :label="opt.label"
+              />
+            </t-select>
           </t-form-item>
           <t-form-item :label="t('officeCollaboration.ledger.type')">
             <t-select v-model="filters.directive_type" clearable>
@@ -103,11 +127,14 @@
         table-layout="auto"
         :max-height="420"
       >
+        <template #sender_user_id="{ row }">
+          {{ resolveDisplayName(row.sender_user_id) }}
+        </template>
         <template #target_user_id="{ row }">
           {{
             row.target_kind && row.target_kind !== 'human'
-              ? `AI · ${row.target_entity_id || row.target_kind}`
-              : row.target_user_id
+              ? `🤖 ${resolveDisplayName(row.target_user_id || row.target_entity_id || row.target_kind, true)}`
+              : resolveDisplayName(row.target_user_id, false)
           }}
         </template>
         <template #directive_type="{ row }">
@@ -140,6 +167,7 @@ import {
   type DirectiveType,
   type SupervisorDirective,
 } from '@/api/officeCollaboration'
+import { listCompanyMembers, type CompanyMember } from '@/api/organization/departments'
 import { useOfficeCollaborationStore } from '@/stores/officeCollaboration'
 
 // 任务183/A94（R8.1 第 3 块 / R6.4）：指令追溯台账。
@@ -180,6 +208,69 @@ const rows = ref<SupervisorDirective[]>([])
 const total = ref(0)
 const loading = ref(false)
 const exporting = ref<'csv' | 'jsonl' | null>(null)
+const extraMembers = ref<CompanyMember[]>([])
+
+const memberNameMap = computed(() => {
+  const map = new Map<string, string>()
+  for (const cm of extraMembers.value) {
+    if (cm.user_id && cm.username) {
+      map.set(
+        cm.user_id,
+        cm.department_name ? `${cm.username} · ${cm.department_name}` : cm.username,
+      )
+    }
+  }
+  for (const item of store.items) {
+    if (item.user_id) {
+      map.set(
+        item.user_id,
+        item.dept_name ? `${item.user_name} · ${item.dept_name}` : item.user_name,
+      )
+    }
+    if (item.ai_entity_id) {
+      map.set(
+        item.ai_entity_id,
+        item.dept_name ? `${item.user_name} · ${item.dept_name}` : item.user_name,
+      )
+    }
+  }
+  return map
+})
+
+const memberOptions = computed(() => {
+  const seen = new Set<string>()
+  const opts: Array<{ value: string; label: string }> = []
+  for (const m of store.items) {
+    if (!m.user_id || seen.has(m.user_id)) continue
+    seen.add(m.user_id)
+    opts.push({
+      value: m.user_id,
+      label: `${m.user_name}${m.dept_name ? `（${m.dept_name}）` : ''}${(m.seat_kind ?? 'human') !== 'human' ? ' · AI' : ''}`,
+    })
+  }
+  for (const cm of extraMembers.value) {
+    if (!cm.user_id || seen.has(cm.user_id)) continue
+    seen.add(cm.user_id)
+    opts.push({
+      value: cm.user_id,
+      label: `${cm.username || cm.email || cm.user_id}${cm.department_name ? `（${cm.department_name}）` : ''}`,
+    })
+  }
+  return opts
+})
+
+function resolveDisplayName(id: string | undefined, isAI = false): string {
+  if (!id) return '—'
+  const direct = memberNameMap.value.get(id)
+  if (direct) return direct
+  const stripped = id.replace(/^(ai_agent|ai_automation|ai-agent|ai-automation):/, '')
+  const byStripped = memberNameMap.value.get(stripped)
+  if (byStripped) return byStripped
+  if (/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(stripped)) {
+    return isAI ? `历史 AI 席位 #${stripped.slice(0, 6)}` : `历史成员 #${stripped.slice(0, 6)}`
+  }
+  return id
+}
 
 const columns = computed(() => [
   { colKey: 'sent_at', title: t('officeCollaboration.ledger.columns.sentAt'), width: 132 },
@@ -283,6 +374,13 @@ watch(
   (visible) => {
     if (!visible) return
     if (props.presetTargetUserId) filters.target_user_id = props.presetTargetUserId
+    listCompanyMembers()
+      .then((res) => {
+        extraMembers.value = Array.isArray(res?.members) ? res.members : []
+      })
+      .catch(() => {
+        extraMembers.value = []
+      })
     void search()
   },
   { immediate: true },
@@ -303,9 +401,11 @@ watch(
 }
 
 .ledger__filters {
-  padding: 12px 12px 0;
-  border-radius: var(--app-radius-md);
-  background: var(--td-bg-color-secondarycontainer);
+  padding: 14px 16px 2px;
+  border-radius: var(--app-radius-xl);
+  border: 1.5px solid #fff9f0;
+  background: var(--app-clay-card);
+  box-shadow: var(--app-clay-pill-shadow);
 }
 
 .ledger__filter-row {
@@ -326,6 +426,11 @@ watch(
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: var(--app-radius-xl);
+  border: 1.5px solid #fff9f0;
+  background: var(--app-clay-card);
+  box-shadow: var(--app-clay-pill-shadow);
 }
 
 .ledger__total {

@@ -304,18 +304,21 @@ onBeforeUnmount(() => {
   justify-content: center;
   padding: 0;
   border-radius: var(--app-radius-lg);
-  border: 1px solid var(--office-btn-border, rgba(255, 255, 255, 0.78));
-  background: var(--office-btn-bg, rgba(255, 255, 255, 0.76));
-  color: var(--office-btn-fg, #334155);
-  box-shadow:
-    0 2px 6px rgba(15, 23, 42, 0.06),
-    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  border: 1.5px solid var(--office-btn-border, #fff9f0);
+  background: var(--office-btn-bg, linear-gradient(180deg, #fffefb 0%, #f1e2ce 100%));
+  color: var(--office-btn-fg, #3b2f24);
+  box-shadow: var(
+    --office-btn-shadow,
+    inset 0 2px 1px rgba(255, 255, 255, 0.96),
+    inset 0 -2px 3px rgba(164, 126, 86, 0.2),
+    0 3px 0 #cbb293,
+    0 6px 12px rgba(62, 38, 16, 0.16)
+  );
   cursor: pointer;
   outline: none;
   transition:
     transform var(--app-motion-instant) ease,
     box-shadow var(--app-motion-fast) ease,
-    background-color var(--app-motion-fast) ease,
     border-color var(--app-motion-fast) ease,
     color var(--app-motion-fast) ease;
 }
@@ -351,14 +354,18 @@ onBeforeUnmount(() => {
   height: 20px;
 }
 
-/* 规范 §6：hover 图标放大 1.1 倍 + 轻微发光；active 缩小 0.95 */
+/* 规范 §6：hover 立体微抬 + 图标放大 1.1 倍；active 实体键帽按压回弹 */
 .office-icon-btn:hover:not(:disabled) {
-  border-color: rgba(99, 102, 241, 0.45);
-  background: rgba(255, 255, 255, 0.95);
+  transform: translateY(-1px);
+  border-color: #ffffff;
+  background: var(--office-btn-hover-bg, linear-gradient(180deg, #ffffff 0%, #f6ebdb 100%));
   color: #2563eb;
   box-shadow:
-    0 0 14px rgba(59, 130, 246, 0.28),
-    0 4px 10px rgba(15, 23, 42, 0.08);
+    inset 0 2px 1.5px rgba(255, 255, 255, 0.98),
+    inset 0 -2px 3px rgba(164, 126, 86, 0.18),
+    0 4px 0 #c5ab8b,
+    0 8px 16px rgba(59, 130, 246, 0.22),
+    0 4px 10px rgba(62, 38, 16, 0.14);
 }
 
 .office-icon-btn:hover:not(:disabled) .office-icon-btn__svg {
@@ -366,61 +373,82 @@ onBeforeUnmount(() => {
 }
 
 .office-icon-btn:active:not(:disabled) {
-  transform: scale(0.95);
+  transform: translateY(2px) scale(0.96);
+  box-shadow:
+    inset 0 1.5px 2px rgba(86, 58, 32, 0.18),
+    0 1px 0 #cbb293,
+    0 2px 5px rgba(62, 38, 16, 0.14);
 }
 
 .office-icon-btn.is-primary {
-  border-color: rgba(59, 130, 246, 0.55);
-  background: linear-gradient(180deg, #60a5fa 0%, #3b82f6 100%);
+  border-color: #93c5fd;
+  background: linear-gradient(180deg, #74b0ff 0%, #3b7ef6 100%);
   color: #ffffff;
   box-shadow:
-    0 4px 12px rgba(59, 130, 246, 0.28),
-    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+    inset 0 2px 1.5px rgba(255, 255, 255, 0.58),
+    inset 0 -2.5px 4px rgba(29, 78, 216, 0.34),
+    0 3px 0 #2353bf,
+    0 7px 14px rgba(37, 99, 235, 0.28);
 }
 
 .office-icon-btn.is-primary:hover:not(:disabled) {
   color: #ffffff;
-  background: linear-gradient(180deg, #6aaeff 0%, #2563eb 100%);
+  border-color: #bfdbfe;
+  background: linear-gradient(180deg, #82b8ff 0%, #2f6ee8 100%);
   box-shadow:
-    0 0 16px rgba(59, 130, 246, 0.45),
-    0 4px 12px rgba(37, 99, 235, 0.3);
+    inset 0 2px 1.5px rgba(255, 255, 255, 0.65),
+    inset 0 -2.5px 4px rgba(29, 78, 216, 0.35),
+    0 4px 0 #1e47a8,
+    0 9px 18px rgba(37, 99, 235, 0.36);
 }
 
 .office-icon-btn.is-active {
-  border-color: rgba(59, 130, 246, 0.5);
-  background: rgba(59, 130, 246, 0.16);
+  border-color: #93c5fd;
+  background: linear-gradient(180deg, #eff6ff 0%, #dbeafe 100%);
   color: #1d4ed8;
-  box-shadow: 0 0 12px rgba(59, 130, 246, 0.22);
+  box-shadow:
+    inset 0 2px 1px rgba(255, 255, 255, 0.9),
+    inset 0 -2px 3px rgba(59, 130, 246, 0.18),
+    0 3px 0 #93c5fd,
+    0 6px 12px rgba(37, 99, 235, 0.18);
 }
 
 .office-icon-btn.is-ghost {
-  border-color: transparent;
-  background: transparent;
-  background-image: none;
-  color: var(--office-btn-fg, #334155);
-  box-shadow: none;
+  border-color: rgba(213, 191, 163, 0.45);
+  background: linear-gradient(180deg, rgba(255, 254, 251, 0.72) 0%, rgba(244, 232, 215, 0.72) 100%);
+  color: var(--office-btn-fg, #4a3b2c);
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.82),
+    0 2px 0 rgba(203, 178, 147, 0.65),
+    0 4px 8px rgba(62, 38, 16, 0.08);
 }
 
 .office-icon-btn.is-ghost:hover:not(:disabled) {
-  border-color: var(--office-btn-border, rgba(255, 255, 255, 0.72));
-  background: var(--office-btn-bg, rgba(255, 255, 255, 0.88));
-  color: #3b82f6;
+  border-color: #fff9f0;
+  background: var(--office-btn-bg, linear-gradient(180deg, #ffffff 0%, #f4e6d4 100%));
+  color: #2563eb;
 }
 
-/* 危险操作（删除）：红色图标 + 悬停红光 */
+/* 危险操作（删除）：珊瑚陶土立体键帽 */
 .office-icon-btn.is-danger {
   color: #dc2626;
-  border-color: rgba(239, 68, 68, 0.28);
-  background: rgba(254, 242, 242, 0.85);
+  border-color: #fecdd3;
+  background: linear-gradient(180deg, #fff5f5 0%, #ffe0e3 100%);
+  box-shadow:
+    inset 0 2px 1px rgba(255, 255, 255, 0.92),
+    inset 0 -2px 3px rgba(225, 29, 72, 0.14),
+    0 3px 0 #e5989b,
+    0 6px 12px rgba(185, 28, 28, 0.15);
 }
 
 .office-icon-btn.is-danger:hover:not(:disabled) {
   color: #b91c1c;
-  border-color: rgba(239, 68, 68, 0.55);
-  background: #fee2e2;
+  border-color: #fda4af;
+  background: linear-gradient(180deg, #ffe9ec 0%, #fecdd3 100%);
   box-shadow:
-    0 0 14px rgba(239, 68, 68, 0.34),
-    0 4px 10px rgba(239, 68, 68, 0.14);
+    inset 0 2px 1px rgba(255, 255, 255, 0.92),
+    0 4px 0 #dd8388,
+    0 8px 16px rgba(220, 38, 38, 0.24);
 }
 
 .office-icon-btn:disabled {

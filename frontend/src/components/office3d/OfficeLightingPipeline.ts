@@ -29,6 +29,8 @@ export const SPRITE_HUD_LAYER = 2
 export interface OfficeLightingPipelineHandle {
   render: () => void
   setSize: (width: number, height: number, pixelRatio: number) => void
+  syncCamera: () => void
+  setNightEnvironment: (night: boolean) => void
   applyAtmosphere: (palette: AtmosphereLightPalette, mode: CampusViewMode) => void
   dispose: () => void
 }
@@ -45,11 +47,11 @@ export function getContactShadowTexture(): THREE.CanvasTexture | null {
   const ctx = canvas.getContext('2d')
   if (!ctx) return null
 
-  const grad = ctx.createRadialGradient(64, 64, 8, 64, 64, 60)
-  grad.addColorStop(0, 'rgba(38, 24, 12, 0.36)')
-  grad.addColorStop(0.45, 'rgba(46, 30, 16, 0.18)')
-  grad.addColorStop(0.8, 'rgba(52, 34, 18, 0.05)')
-  grad.addColorStop(1, 'rgba(52, 34, 18, 0)')
+  const grad = ctx.createRadialGradient(64, 64, 6, 64, 64, 60)
+  grad.addColorStop(0, 'rgba(42, 24, 10, 0.54)')
+  grad.addColorStop(0.45, 'rgba(50, 30, 14, 0.26)')
+  grad.addColorStop(0.8, 'rgba(56, 34, 16, 0.08)')
+  grad.addColorStop(1, 'rgba(56, 34, 16, 0)')
   ctx.fillStyle = grad
   ctx.fillRect(0, 0, 128, 128)
 
@@ -62,7 +64,7 @@ export function getContactShadowTexture(): THREE.CanvasTexture | null {
 export function createOfficeLightingPipeline(
   renderer: THREE.WebGLRenderer,
   scene: THREE.Scene,
-  camera: THREE.PerspectiveCamera,
+  camera: THREE.Camera,
 ): OfficeLightingPipelineHandle {
   camera.layers.enable(OVERLAY_NO_AO_LAYER)
   camera.layers.enable(SPRITE_HUD_LAYER)
@@ -193,6 +195,33 @@ export function createOfficeLightingPipeline(
       }
       if (bloomPass) {
         bloomPass.resolution.set(w * pixelRatio, h * pixelRatio)
+      }
+    },
+    syncCamera() {
+      if (!gtaoPass) return
+      const gm = (gtaoPass as any).gtaoMaterial
+      const pm = (gtaoPass as any).pdMaterial
+      if (gm?.uniforms?.cameraProjectionMatrix?.value) {
+        gm.uniforms.cameraProjectionMatrix.value.copy(camera.projectionMatrix)
+      }
+      if (gm?.uniforms?.cameraProjectionMatrixInverse?.value) {
+        gm.uniforms.cameraProjectionMatrixInverse.value.copy(camera.projectionMatrixInverse)
+      }
+      if (pm?.uniforms?.cameraProjectionMatrixInverse?.value) {
+        pm.uniforms.cameraProjectionMatrixInverse.value.copy(camera.projectionMatrixInverse)
+      }
+    },
+    setNightEnvironment(night: boolean) {
+      if (envRT) {
+        scene.environment = night ? null : envRT.texture
+        ;(scene as any).environmentIntensity = night ? 0 : 0.12
+      }
+      if (gtaoPass) {
+        gtaoPass.blendIntensity = night ? 0.56 : 0.68
+      }
+      if (bloomPass) {
+        bloomPass.strength = night ? 0.24 : 0.08
+        bloomPass.threshold = night ? 0.88 : 1.18
       }
     },
     applyAtmosphere(palette: AtmosphereLightPalette, mode: CampusViewMode) {

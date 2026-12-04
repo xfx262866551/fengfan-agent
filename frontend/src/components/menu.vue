@@ -1326,8 +1326,8 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
     min-width: 0;
     width: var(--sidebar-width, 260px);
     flex-shrink: 0;
-    padding: 8px 4px 6px;
-    background: var(--td-bg-color-sidebar);
+    padding: 8px 6px 6px;
+    background: var(--app-clay-shell);
     box-sizing: border-box;
     /* Avoid 100vh because <html> carries a `zoom` multiplier for font-size
        control; 100vh is evaluated against the unscaled viewport and then
@@ -1337,10 +1337,13 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
     overflow: visible;
     display: flex;
     flex-direction: column;
-    border-right: 1px solid var(--td-component-stroke);
-    box-shadow: 1px 0 0 rgba(0, 0, 0, 0.02);
+    border-right: 2px solid var(--app-surface-stroke);
+    box-shadow:
+        inset -2px 0 6px rgba(164, 126, 86, 0.14),
+        6px 0 22px rgba(62, 38, 16, 0.12);
     transition: width 0.25s ease, min-width 0.25s ease;
     position: relative;
+    z-index: 6;
 
     // macOS Wails 桌面：红绿灯位于 HiddenInset 标题栏区域，需让出顶部空间
     html.wails-desktop & {
@@ -1511,7 +1514,7 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
             position: sticky;
             top: 0;
             z-index: 2;
-            background: var(--td-bg-color-sidebar);
+            background: transparent;
         }
     }
 
@@ -1520,13 +1523,16 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
         color: var(--td-brand-color);
     }
 
-    .menu_item_active {
-        border-radius: var(--app-radius-xs);
-        background: var(--td-bg-color-secondarycontainer) !important;
+    .menu_item.menu_item_active {
+        border-radius: var(--app-radius-lg);
+        border: 1.5px solid #fff9f0;
+        background: var(--app-clay-card);
+        box-shadow: var(--app-clay-pill-shadow);
 
         .menu_icon,
         .menu_title {
-            color: var(--td-brand-color) !important;
+            color: var(--td-brand-color);
+            font-weight: 700;
         }
     }
 
@@ -1543,12 +1549,16 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        height: 34px;
+        height: 36px;
         padding: 6px 8px 6px var(--sidebar-inset-x);
         box-sizing: border-box;
-        margin-bottom: 1px;
-        border-radius: var(--app-radius-xs);
-        transition: background-color var(--app-motion-base) ease;
+        margin-bottom: 4px;
+        border: 1.5px solid transparent;
+        border-radius: var(--app-radius-lg);
+        transition:
+            background-color var(--app-motion-base) ease,
+            box-shadow var(--app-motion-fast) ease,
+            border-color var(--app-motion-fast) ease;
 
         .menu_item-box {
             display: flex;
@@ -1556,8 +1566,10 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
         }
 
         &:hover {
-            border-radius: var(--app-radius-xs);
-            background: var(--td-bg-color-container-hover);
+            border-radius: var(--app-radius-lg);
+            border-color: rgba(255, 249, 240, 0.85);
+            background: rgba(255, 254, 251, 0.72);
+            box-shadow: 0 2px 6px rgba(62, 38, 16, 0.08);
 
             .menu_icon,
             .menu_title {
