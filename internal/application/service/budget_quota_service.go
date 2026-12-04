@@ -1437,12 +1437,17 @@ func (s *BudgetQuotaService) Evaluate(
 		}
 	}
 
+	// P0-B fix：所有非 block 路径都必须释放 inflight 预留，否则预留在 Redis
+	// 中累积（TTL=600s），逐步污染 effectiveTokens 计算，最终导致降级池误重定向
+	// 或永久阻断。只有真正阻断时才跳过释放（调用方不会继续消费 token）。
+	if len(reservedKeys) > 0 {
+		if bestDecision == nil || !bestDecision.Blocked {
+			s.releaseInflightKeys(ctx, reservedKeys, defaultBudgetPredeductTokens)
+		}
+	}
+
 	if bestDecision == nil {
 		return &types.BudgetDecision{}, nil
-	}
-	if bestDecision.Blocked && len(reservedKeys) > 0 {
-		// 多档配额中若较后一层触发阻断，立即退回同次 Evaluate 在前一层预扣的在途额度。
-		s.releaseInflightKeys(ctx, reservedKeys, defaultBudgetPredeductTokens)
 	}
 	return bestDecision, nil
 }

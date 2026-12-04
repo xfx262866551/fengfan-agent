@@ -224,7 +224,10 @@ func (h *OfficeCollaborationHandler) StreamPresence(c *gin.Context) {
 			return
 		case <-heartbeat.C:
 			// SSE 注释行也是最轻的心跳：客户端会忽略，但连接不会空闲超时。
-			_, _ = c.Writer.WriteString(": ping\n\n")
+			// F1-fix：检测写入错误——客户端已断开时立即退出，释放并发槽位。
+			if _, err := c.Writer.WriteString(": ping\n\n"); err != nil {
+				return // client gone; defer will Unsubscribe
+			}
 			c.Writer.Flush()
 		case <-sub.Ch:
 			pending = true

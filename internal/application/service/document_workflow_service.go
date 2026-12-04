@@ -157,6 +157,10 @@ func (s *documentWorkflowService) reviewScopes(
 		if t == nil || t.ParentID == nil || *t.ParentID != caller.TenantID {
 			continue
 		}
+		// P1-B：停用部门不纳入跨部门审查范围，避免公司管理员无意间看到/操作冻结部门的公文。
+		if t.Status == types.DepartmentStatusDisabled {
+			continue
+		}
 		scopes = append(scopes, t.ID)
 	}
 	return scopes
@@ -273,6 +277,13 @@ func (s *documentWorkflowService) ListForScope(
 	if targetTenantID != 0 && targetTenantID != caller.TenantID {
 		if !uint64InSlice(scopes, targetTenantID) {
 			return nil, ErrDocForbidden
+		}
+		// P1-B：指定跨部门查看时也检查目标部门是否停用。
+		if s.tenants != nil {
+			if t, err := s.tenants.GetTenantByID(ctx, targetTenantID); err == nil &&
+				t != nil && t.ParentID != nil && t.Status == types.DepartmentStatusDisabled {
+				return nil, ErrDocForbidden
+			}
 		}
 		return s.repo.List(ctx, targetTenantID, owner, limit)
 	}

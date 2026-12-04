@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Tencent/WeKnora/internal/application/service"
+	werrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/gin-gonic/gin"
 )
@@ -18,12 +19,43 @@ import (
 
 // MarketingHandler 营销工具。
 type MarketingHandler struct {
-	svc service.MarketingService
+	svc    service.MarketingService
+	budget *service.BudgetQuotaService
 }
 
 // NewMarketingHandler constructs the handler.
-func NewMarketingHandler(svc service.MarketingService) *MarketingHandler {
-	return &MarketingHandler{svc: svc}
+func NewMarketingHandler(svc service.MarketingService, budget *service.BudgetQuotaService) *MarketingHandler {
+	return &MarketingHandler{svc: svc, budget: budget}
+}
+
+// checkBudget evaluates FinOps quota for the caller. Returns true (and writes
+// 429) when the caller is budget-blocked; returns false when the request may
+// proceed. Fail-open: evaluation errors are logged but do not block.
+//
+// P0-B fix: 将 BudgetDecision 存入 context，避免下游 GetChatModel 二次
+// Evaluate 导致 inflight 预留翻倍泄漏与降级池误重定向。
+func (h *MarketingHandler) checkBudget(c *gin.Context) bool {
+	if h.budget == nil {
+		return false
+	}
+	caller := types.CallerFromContext(c.Request.Context())
+	if caller.UserID == "" || caller.TenantID == 0 {
+		return false
+	}
+	dec, err := h.budget.Evaluate(c.Request.Context(), caller)
+	if err != nil || dec == nil {
+		return false
+	}
+	// 将决策存入 context，GetChatModel 检测到后跳过重复评估。
+	ctx := types.WithBudgetDecision(c.Request.Context(), dec)
+	c.Request = c.Request.WithContext(ctx)
+	if dec.Blocked {
+		appErr := werrors.NewTooManyRequestsError(dec.Message)
+		c.JSON(appErr.HTTPCode, gin.H{"success": false, "error": appErr.Message})
+		c.Abort()
+		return true
+	}
+	return false
 }
 
 // Config godoc
@@ -47,6 +79,9 @@ func (h *MarketingHandler) Config(c *gin.Context) {
 // @Tags 企业平台-营销工具
 // @Router /tenants/{id}/marketing/prompt/enhance [post]
 func (h *MarketingHandler) EnhancePrompt(c *gin.Context) {
+	if h.checkBudget(c) {
+		return
+	}
 	var in types.MarketingPromptInput
 	if err := c.ShouldBindJSON(&in); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
@@ -73,6 +108,9 @@ func (h *MarketingHandler) EnhancePrompt(c *gin.Context) {
 // @Tags 企业平台-营销工具
 // @Router /tenants/{id}/knowledge-bases/{kb_id}/marketing/prompt/enhance [post]
 func (h *MarketingHandler) EnhancePromptFromKB(c *gin.Context) {
+	if h.checkBudget(c) {
+		return
+	}
 	var in types.MarketingPromptInput
 	// 空 body 允许（brief 由 Validate 报"必填"），但坏 JSON 必须 400。
 	if err := c.ShouldBindJSON(&in); err != nil && !errors.Is(err, io.EOF) {
@@ -94,6 +132,9 @@ func (h *MarketingHandler) EnhancePromptFromKB(c *gin.Context) {
 // @Tags 企业平台-营销工具
 // @Router /tenants/{id}/marketing/images [post]
 func (h *MarketingHandler) GenerateImage(c *gin.Context) {
+	if h.checkBudget(c) {
+		return
+	}
 	var in types.MarketingImageInput
 	if err := c.ShouldBindJSON(&in); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})

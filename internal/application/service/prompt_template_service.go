@@ -493,6 +493,13 @@ func (s *PromptTemplateService) ListVisible(
 	if caller.TenantID != 0 && caller.TenantID != rootID {
 		deptID = caller.TenantID
 	}
+	// P1-B：停用部门的部门级模板不纳入可见列表。
+	if deptID != 0 && s.tenantRepo != nil {
+		if t, err := s.tenantRepo.GetTenantByID(ctx, deptID); err == nil &&
+			t != nil && t.Status == types.DepartmentStatusDisabled {
+			deptID = 0
+		}
+	}
 	return s.repo.ListVisible(ctx, rootID, deptID, caller.UserID)
 }
 
@@ -772,12 +779,22 @@ func (s *PromptTemplateService) ListEffectiveCards(
 		rootID = caller.TenantID
 	}
 	if caller.TenantID != 0 && caller.TenantID != rootID {
-		rows, err := s.cardRepo.ListEnabled(ctx, caller.TenantID)
-		if err != nil {
-			return nil, "", err
+		// P1-B：停用部门跳过部门级卡片，直接回退到公司级。
+		deptFrozen := false
+		if s.tenantRepo != nil {
+			if t, err := s.tenantRepo.GetTenantByID(ctx, caller.TenantID); err == nil &&
+				t != nil && t.Status == types.DepartmentStatusDisabled {
+				deptFrozen = true
+			}
 		}
-		if len(rows) > 0 {
-			return rows, "department", nil
+		if !deptFrozen {
+			rows, err := s.cardRepo.ListEnabled(ctx, caller.TenantID)
+			if err != nil {
+				return nil, "", err
+			}
+			if len(rows) > 0 {
+				return rows, "department", nil
+			}
 		}
 	}
 	rows, err := s.cardRepo.ListEnabled(ctx, rootID)
