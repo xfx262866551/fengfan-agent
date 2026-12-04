@@ -16,6 +16,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js'
 
 import type { AtmosphereLightPalette } from './officeAtmosphere'
 import type { CampusViewMode } from './officeCampusModel'
@@ -61,6 +62,59 @@ export function getContactShadowTexture(): THREE.CanvasTexture | null {
   return tex
 }
 
+/**
+ * 克制泥塑微缩摄影后处理着色器：
+ *   1. 轻微暗角（vignette）：柔和收束四角视觉，不发黑、不压暗主体；
+ *   2. 柔和微缩景深（tilt-shift edge softness）：画面中心 65% 绝对清晰，仅上下极边缘做 4-tap 轻柔景深过渡，
+ *      兼顾网页与移动端帧率。
+ */
+const ClayFinishShader = {
+  uniforms: {
+    tDiffuse: { value: null as THREE.Texture | null },
+    uResolution: { value: new THREE.Vector2(1024, 768) },
+    uVignetteStrength: { value: 0.14 },
+    uDofAmount: { value: 1.35 },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform vec2 uResolution;
+    uniform float uVignetteStrength;
+    uniform float uDofAmount;
+    varying vec2 vUv;
+
+    void main() {
+      vec2 texel = 1.0 / max(uResolution, vec2(1.0));
+      float edgeBand = smoothstep(0.32, 0.54, abs(vUv.y - 0.5));
+      float blurR = edgeBand * uDofAmount;
+
+      vec4 col = texture2D(tDiffuse, vUv);
+      if (blurR > 0.08) {
+        vec2 o1 = vec2(blurR, blurR * 0.45) * texel;
+        vec2 o2 = vec2(-blurR * 0.45, blurR) * texel;
+        vec4 acc = col * 0.36;
+        acc += texture2D(tDiffuse, vUv + o1) * 0.16;
+        acc += texture2D(tDiffuse, vUv - o1) * 0.16;
+        acc += texture2D(tDiffuse, vUv + o2) * 0.16;
+        acc += texture2D(tDiffuse, vUv - o2) * 0.16;
+        col = acc;
+      }
+
+      vec2 centered = (vUv - 0.5) * vec2(1.06, 1.0);
+      float dist = length(centered);
+      float vig = 1.0 - smoothstep(0.38, 0.88, dist) * uVignetteStrength;
+      col.rgb *= vig;
+      gl_FragColor = col;
+    }
+  `,
+}
+
 export function createOfficeLightingPipeline(
   renderer: THREE.WebGLRenderer,
   scene: THREE.Scene,
@@ -69,25 +123,26 @@ export function createOfficeLightingPipeline(
   camera.layers.enable(OVERLAY_NO_AO_LAYER)
   camera.layers.enable(SPRITE_HUD_LAYER)
 
-  // 1. 构建物理影棚 IBL 全局高光反射贴图（严格控制强度并在夜景关闭，杜绝白棚冲淡阴影与夜色）
+  // 1. 柔和泥塑棚拍漫反射 IBL（极低强度包裹曲面，杜绝强反光与金属感）
   let envRT: THREE.WebGLRenderTarget | null = null
   try {
     const pmrem = new THREE.PMREMGenerator(renderer)
     pmrem.compileEquirectangularShader()
     const roomEnv = new RoomEnvironment()
-    envRT = pmrem.fromScene(roomEnv, 0.045)
+    envRT = pmrem.fromScene(roomEnv, 0.06)
     scene.environment = envRT.texture
-    ;(scene as any).environmentIntensity = 0.14
+    ;(scene as any).environmentIntensity = 0.16
     roomEnv.dispose()
     pmrem.dispose()
   } catch {
     // 极端软件光栅降级时跳过 IBL，不阻断基础渲染
   }
 
-  // 2. 构建 4x MSAA 线性 HDR 后处理管线（RenderPass[NoToneMapping] -> GTAOPass -> UnrealBloomPass -> OutputPass[ACES] -> SpriteHUD）
+  // 2. 4x MSAA 线性 HDR 后处理管线：RenderPass -> GTAOPass -> 极淡边缘 Bloom -> OutputPass(ACES) -> 轻微暗角与柔和景深
   let composer: EffectComposer | null = null
   let gtaoPass: GTAOPass | null = null
   let bloomPass: UnrealBloomPass | null = null
+  let clayFinishPass: ShaderPass | null = null
   let msaaTarget: THREE.WebGLRenderTarget | null = null
 
   try {
@@ -121,11 +176,11 @@ export function createOfficeLightingPipeline(
     if (isWebGL2) {
       gtaoPass = new GTAOPass(scene, camera, Math.round(initW * 0.75), Math.round(initH * 0.75))
       gtaoPass.output = GTAOPass.OUTPUT.Default
-      gtaoPass.blendIntensity = 0.62
+      gtaoPass.blendIntensity = 0.72
       gtaoPass.updateGtaoMaterial({
-        radius: 0.48,
-        distanceExponent: 1.45,
-        thickness: 0.85,
+        radius: 0.56,
+        distanceExponent: 1.4,
+        thickness: 0.92,
         scale: 1.0,
         samples: 12,
         distanceFallOff: 1.0,
@@ -145,12 +200,17 @@ export function createOfficeLightingPipeline(
       composer.addPass(gtaoPass)
     }
 
-    // 阈值设为 > 1.0：仅对 HDR 自发光灯具、屏幕与全息环产生光学辉光，白桌与浅墙绝不泛白
-    bloomPass = new UnrealBloomPass(new THREE.Vector2(initW, initH), 0.08, 0.45, 1.18)
+    // 极淡边缘 Bloom：阈值 > 1.15，日常哑光陶土零泛白，仅暖灯与极亮边缘泛起微弱柔光
+    bloomPass = new UnrealBloomPass(new THREE.Vector2(initW, initH), 0.06, 0.55, 1.16)
     composer.addPass(bloomPass)
 
     const outputPass = new OutputPass()
     composer.addPass(outputPass)
+
+    // 轻微暗角 + 柔和边缘景深（克制使用，保留泥塑主体绝对锐利干净）
+    clayFinishPass = new ShaderPass(ClayFinishShader)
+    clayFinishPass.uniforms.uResolution.value.set(initW, initH)
+    composer.addPass(clayFinishPass)
   } catch (err) {
     console.warn('[office3d] 后处理管线初始化回退至标准前向渲染:', err)
     composer = null
@@ -196,6 +256,9 @@ export function createOfficeLightingPipeline(
       if (bloomPass) {
         bloomPass.resolution.set(w * pixelRatio, h * pixelRatio)
       }
+      if (clayFinishPass) {
+        clayFinishPass.uniforms.uResolution.value.set(w * pixelRatio, h * pixelRatio)
+      }
     },
     syncCamera() {
       if (!gtaoPass) return
@@ -213,15 +276,19 @@ export function createOfficeLightingPipeline(
     },
     setNightEnvironment(night: boolean) {
       if (envRT) {
-        scene.environment = night ? null : envRT.texture
-        ;(scene as any).environmentIntensity = night ? 0 : 0.12
+        scene.environment = envRT.texture
+        ;(scene as any).environmentIntensity = night ? 0.05 : 0.16
       }
       if (gtaoPass) {
-        gtaoPass.blendIntensity = night ? 0.56 : 0.68
+        gtaoPass.blendIntensity = night ? 0.58 : 0.72
       }
       if (bloomPass) {
-        bloomPass.strength = night ? 0.24 : 0.08
-        bloomPass.threshold = night ? 0.88 : 1.18
+        bloomPass.strength = night ? 0.15 : 0.06
+        bloomPass.threshold = night ? 0.94 : 1.16
+      }
+      if (clayFinishPass) {
+        clayFinishPass.uniforms.uVignetteStrength.value = night ? 0.2 : 0.13
+        clayFinishPass.uniforms.uDofAmount.value = night ? 1.25 : 1.35
       }
     },
     applyAtmosphere(palette: AtmosphereLightPalette, mode: CampusViewMode) {
@@ -252,6 +319,7 @@ export function createOfficeLightingPipeline(
       envRT?.dispose()
       gtaoPass?.dispose()
       bloomPass?.dispose()
+      clayFinishPass?.dispose()
       composer?.dispose()
       msaaTarget?.dispose()
     },

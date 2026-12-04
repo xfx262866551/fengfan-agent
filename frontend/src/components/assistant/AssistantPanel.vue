@@ -857,6 +857,11 @@ onUnmounted(() => {
   min-height: 0;
   box-sizing: border-box;
   background: var(--td-bg-color-container);
+  color: var(--td-text-color-primary);
+  transition:
+    background-color var(--app-motion-base) ease,
+    border-color var(--app-motion-base) ease,
+    color var(--app-motion-base) ease;
 
   &.is-open {
     display: flex;
@@ -878,7 +883,7 @@ onUnmounted(() => {
     max-width: calc(100% - 24px);
     z-index: 2400;
     border: 1px solid var(--td-component-stroke);
-    border-radius: var(--app-radius-lg);
+    border-radius: var(--app-radius-xl, 16px);
     box-shadow: var(--td-shadow-3);
     overflow: hidden;
 
@@ -1295,6 +1300,246 @@ html.has-assistant-dock {
 
   .t-drawer--right:not(.t-drawer--attach):not(.chat-artifacts-drawer) {
     right: var(--assistant-dock-width);
+  }
+}
+
+/* ==================== 风帆助手对话框 4A 办公室日间/夜间风格统一 ==================== */
+html[data-office-theme="day"] .assistant-panel {
+  --td-bg-color-container: #fbf7f1;
+  --td-bg-color-container-hover: #f2e8da;
+  --td-bg-color-container-active: #e8dac6;
+  --td-bg-color-secondarycontainer: #f2e9dc;
+  --td-bg-color-secondarycontainer-hover: #e9dcc9;
+  --td-bg-color-component: #ece1d1;
+  --td-bg-color-component-hover: #e2d3be;
+  --td-component-stroke: rgba(186, 160, 128, 0.42);
+  --td-component-border: rgba(176, 148, 114, 0.56);
+  --td-text-color-primary: #2c2219;
+  --td-text-color-secondary: #5e5043;
+  --td-text-color-placeholder: #8a7968;
+  --td-brand-color: #2563eb;
+  --td-brand-color-light: rgba(37, 99, 235, 0.1);
+
+  background: linear-gradient(180deg, #fffdf9 0%, #f6ede0 100%);
+  box-shadow:
+    inset 1px 0 0 rgba(255, 255, 255, 0.85),
+    -10px 0 28px rgba(56, 36, 14, 0.12);
+
+  &.is-docked {
+    border-left: 1.5px solid rgba(203, 178, 147, 0.65);
+  }
+
+  &.is-floating {
+    border: 1.5px solid #fff9f0;
+    box-shadow:
+      inset 0 2px 2px rgba(255, 255, 255, 0.94),
+      0 18px 42px rgba(52, 30, 10, 0.24);
+  }
+
+  .assistant-panel__header {
+    background: linear-gradient(180deg, rgba(255, 254, 251, 0.94) 0%, rgba(246, 236, 222, 0.9) 100%);
+    border-bottom: 1px solid rgba(196, 170, 138, 0.42);
+  }
+
+  .assistant-panel__header-icon {
+    border-radius: var(--app-radius-md);
+    background: linear-gradient(180deg, #8ec9bf 0%, #5da89b 100%);
+    color: #ffffff;
+    box-shadow: 0 2px 6px rgba(66, 131, 119, 0.28);
+  }
+
+  .assistant-panel__title {
+    font-weight: 700;
+    letter-spacing: 0.01em;
+  }
+
+  .assistant-suggestions {
+    background: rgba(255, 252, 246, 0.85);
+    border-bottom: 1px solid rgba(196, 170, 138, 0.36);
+  }
+
+  .assistant-starter {
+    border-radius: var(--app-radius-lg);
+    border-color: rgba(196, 170, 138, 0.5);
+    background: linear-gradient(180deg, #ffffff 0%, #f6ece0 100%);
+    box-shadow: 0 2px 0 rgba(203, 178, 147, 0.55);
+
+    &:hover:not(:disabled) {
+      border-color: #3b82f6;
+      background: linear-gradient(180deg, #ffffff 0%, #eff6ff 100%);
+      color: #1d4ed8;
+    }
+  }
+
+  .chat.is-embedded,
+  .chat_scroll_box {
+    background: transparent;
+  }
+
+  .user_msg {
+    background: linear-gradient(180deg, #f3e7d6 0%, #ead9c3 100%);
+    border: 1px solid rgba(196, 170, 138, 0.45);
+    color: #2c2219;
+    border-radius: var(--app-radius-xl);
+  }
+
+  .rich-input-container {
+    background: #fffefb;
+    border-color: rgba(196, 170, 138, 0.58);
+    border-radius: var(--app-radius-xl);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.92),
+      0 6px 18px rgba(56, 36, 14, 0.08);
+  }
+}
+
+html[data-office-theme="night"] .assistant-panel {
+  --td-bg-color-container: #151f33;
+  --td-bg-color-container-hover: #1e2c47;
+  --td-bg-color-container-active: #273859;
+  --td-bg-color-secondarycontainer: #1b2840;
+  --td-bg-color-secondarycontainer-hover: #243554;
+  --td-bg-color-component: #23324f;
+  --td-bg-color-component-hover: #2d4063;
+  --td-bg-color-component-disabled: #182338;
+  --td-component-stroke: rgba(148, 163, 184, 0.2);
+  --td-component-border: rgba(148, 163, 184, 0.28);
+  --td-text-color-primary: #f1f5f9;
+  --td-text-color-secondary: #cbd5e1;
+  --td-text-color-placeholder: #94a3b8;
+  --td-text-color-disabled: rgba(148, 163, 184, 0.42);
+  --td-brand-color: #60a5fa;
+  --td-brand-color-hover: #93c5fd;
+  --td-brand-color-active: #3b82f6;
+  --td-brand-color-light: rgba(59, 130, 246, 0.2);
+  --td-brand-color-2: rgba(96, 165, 250, 0.34);
+  --td-success-color: #34d399;
+  --td-warning-color: #fbbf24;
+  --td-error-color: #f87171;
+
+  background: linear-gradient(180deg, rgba(22, 32, 52, 0.98) 0%, rgba(13, 20, 36, 0.99) 100%);
+  color: #f1f5f9;
+  box-shadow:
+    inset 1px 0 0 rgba(255, 255, 255, 0.08),
+    -14px 0 36px rgba(2, 6, 23, 0.62);
+
+  &.is-docked {
+    border-left: 1px solid rgba(148, 163, 184, 0.22);
+  }
+
+  &.is-floating {
+    border: 1px solid rgba(148, 163, 184, 0.24);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.12),
+      0 22px 48px rgba(2, 6, 23, 0.72);
+  }
+
+  .assistant-panel__header {
+    background: linear-gradient(180deg, rgba(30, 43, 68, 0.95) 0%, rgba(20, 30, 49, 0.95) 100%);
+    border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+  }
+
+  .assistant-panel__header-icon {
+    border-radius: var(--app-radius-md);
+    background: linear-gradient(180deg, rgba(56, 189, 248, 0.28) 0%, rgba(37, 99, 235, 0.32) 100%);
+    border: 1px solid rgba(125, 211, 252, 0.32);
+    color: #7dd3fc;
+  }
+
+  .assistant-panel__title {
+    color: #f8fafc;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+  }
+
+  .assistant-panel__action {
+    color: #94a3b8;
+
+    &:hover:not(:disabled) {
+      background: rgba(148, 163, 184, 0.16);
+      color: #f8fafc;
+    }
+  }
+
+  .assistant-suggestions {
+    background: rgba(24, 35, 58, 0.85);
+    border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+
+    h3 {
+      color: #f8fafc;
+    }
+
+    p {
+      color: #94a3b8;
+    }
+  }
+
+  .assistant-starter {
+    border-radius: var(--app-radius-lg);
+    border-color: rgba(148, 163, 184, 0.24);
+    background: linear-gradient(180deg, rgba(35, 49, 77, 0.92) 0%, rgba(24, 34, 56, 0.92) 100%);
+    color: #e2e8f0;
+    box-shadow: 0 2px 0 rgba(2, 6, 23, 0.45);
+
+    &:hover:not(:disabled) {
+      border-color: rgba(96, 165, 250, 0.65);
+      background: linear-gradient(180deg, rgba(37, 99, 235, 0.26) 0%, rgba(30, 58, 138, 0.3) 100%);
+      color: #ffffff;
+    }
+  }
+
+  .assistant-welcome {
+    background: radial-gradient(ellipse 115% 65% at 50% 100%, rgba(56, 189, 248, 0.12), transparent 75%);
+  }
+
+  .chat.is-embedded,
+  .chat_scroll_box {
+    background: transparent;
+    color: #f1f5f9;
+  }
+
+  .user_msg {
+    background: linear-gradient(180deg, rgba(37, 99, 235, 0.28) 0%, rgba(29, 78, 216, 0.22) 100%);
+    border: 1px solid rgba(96, 165, 250, 0.34);
+    color: #f8fafc;
+    border-radius: var(--app-radius-xl);
+  }
+
+  .rich-input-container {
+    background: rgba(24, 35, 56, 0.96);
+    border-color: rgba(148, 163, 184, 0.28);
+    border-radius: var(--app-radius-xl);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.08),
+      0 8px 24px rgba(2, 6, 23, 0.44);
+  }
+
+  textarea,
+  input {
+    color: #f1f5f9;
+
+    &::placeholder {
+      color: #94a3b8;
+    }
+  }
+
+  .lp-trigger {
+    border-color: rgba(148, 163, 184, 0.26);
+    background: linear-gradient(180deg, #243350 0%, #1a253b 100%);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.1),
+      0 2px 0 rgba(2, 6, 23, 0.5);
+    color: #cbd5e1;
+
+    &:hover {
+      border-color: rgba(96, 165, 250, 0.6);
+      color: #93c5fd;
+    }
+  }
+
+  &::-webkit-scrollbar-thumb,
+  *::-webkit-scrollbar-thumb {
+    background-color: rgba(148, 163, 184, 0.3);
   }
 }
 </style>

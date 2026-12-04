@@ -32,12 +32,9 @@ const localProject = useLocalProjectStore()
   gap: 5px;
   height: 28px;
   padding: 0 10px;
-  border: 1px solid #e2d3bf;
+  border: 1px solid var(--td-component-border);
   border-radius: var(--app-radius-pill);
-  background: linear-gradient(180deg, #ffffff 0%, #f6eee2 100%);
-  box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.9),
-    0 2px 0 #dfd0bc;
+  background: var(--td-bg-color-secondarycontainer);
   color: var(--td-text-color-secondary);
   font-family: inherit;
   font-size: var(--app-text-xs);
@@ -45,16 +42,21 @@ const localProject = useLocalProjectStore()
   max-width: 168px;
   white-space: nowrap;
   cursor: pointer;
+  transition:
+    background-color var(--app-motion-fast) ease,
+    border-color var(--app-motion-fast) ease,
+    color var(--app-motion-fast) ease;
 }
 
 .lp-trigger:hover {
   border-color: var(--td-brand-color);
+  background: var(--td-bg-color-secondarycontainer-hover);
   color: var(--td-brand-color);
 }
 
 .lp-trigger.is-bound {
-  border-color: color-mix(in srgb, var(--td-success-color) 42%, #e2d3bf);
-  background: color-mix(in srgb, var(--td-success-color) 10%, var(--td-bg-color-container));
+  border-color: color-mix(in srgb, var(--td-success-color) 42%, var(--td-component-border));
+  background: color-mix(in srgb, var(--td-success-color) 12%, var(--td-bg-color-container));
   color: var(--td-text-color-primary);
 }
 

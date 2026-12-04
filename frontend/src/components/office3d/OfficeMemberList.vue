@@ -3,7 +3,7 @@
     模拟经营游戏风「团队花名册与态势指挥板」（OfficeMemberList）。
     顶部配备 4 枚珐琅态势统计牌，下方按部门绶带分组渲染角色工位名牌卡，支持本部门批量发令。
   -->
-  <div class="office-list">
+  <div class="office-list" :class="{ 'is-night': night }">
     <div class="office-list__container">
       <!-- 顶部模拟经营游戏态势统计四联牌 -->
       <section class="office-list__kpis" aria-label="团队态势概览">
@@ -145,6 +145,7 @@ import type { OfficePresenceItem } from '@/api/officeCollaboration'
 import { durationMinutes, statusTone } from '@/components/office3d/officeSceneModel'
 
 const props = defineProps<{
+  night?: boolean
   members: OfficePresenceItem[]
   selectedIds: string[]
   selectable: boolean
@@ -225,14 +226,16 @@ function durationOf(member: OfficePresenceItem): number {
   position: absolute;
   inset: 0;
   z-index: var(--office-z-alt-view, 10);
-  padding: 158px 28px 104px;
+  padding: 24px 28px 36px;
   overflow-y: auto;
-  background-color: #ece2d2;
+  background-color: #ebe3d6;
   background-image:
-    radial-gradient(circle at 50% 25%, rgba(255, 252, 246, 0.72), transparent 72%),
-    linear-gradient(rgba(138, 108, 76, 0.06) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(138, 108, 76, 0.06) 1px, transparent 1px);
-  background-size: 100% 100%, 28px 28px, 28px 28px;
+    radial-gradient(circle at 50% 20%, rgba(255, 252, 246, 0.65), transparent 72%),
+    linear-gradient(rgba(138, 108, 76, 0.09) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(138, 108, 76, 0.09) 1px, transparent 1px),
+    linear-gradient(rgba(138, 108, 76, 0.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(138, 108, 76, 0.04) 1px, transparent 1px);
+  background-size: 100% 100%, 80px 80px, 80px 80px, 16px 16px, 16px 16px;
 }
 
 .office-list__container {
@@ -563,11 +566,78 @@ function durationOf(member: OfficePresenceItem): number {
 
 @media (max-width: 767px) {
   .office-list {
-    padding: 144px var(--app-space-2) 196px;
+    padding: 16px var(--app-space-2) 32px;
   }
 
   .office-list__kpis {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+/* ==================== 编队列表视图夜间深色模式适配 ==================== */
+.office-list.is-night {
+  background-color: #0e172a;
+  background-image:
+    radial-gradient(circle at 50% 20%, rgba(30, 58, 138, 0.18), transparent 72%),
+    linear-gradient(rgba(148, 163, 184, 0.09) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(148, 163, 184, 0.09) 1px, transparent 1px),
+    linear-gradient(rgba(56, 189, 248, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(56, 189, 248, 0.035) 1px, transparent 1px);
+  color: #f1f5f9;
+}
+
+.office-list.is-night .office-list__kpi,
+.office-list.is-night .office-list__bulkbar,
+.office-list.is-night .office-list__item {
+  border-color: rgba(148, 163, 184, 0.22);
+  background: linear-gradient(180deg, rgba(30, 43, 68, 0.94) 0%, rgba(19, 28, 46, 0.96) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 4px 0 #090f1d,
+    0 12px 24px rgba(2, 6, 23, 0.45);
+}
+
+.office-list.is-night .office-list__item.is-ai {
+  border-color: rgba(56, 189, 248, 0.42);
+  background: linear-gradient(180deg, rgba(16, 44, 72, 0.94) 0%, rgba(12, 30, 52, 0.96) 100%);
+}
+
+.office-list.is-night .office-list__kpi-meta strong,
+.office-list.is-night .office-list__name {
+  color: #f8fafc;
+}
+
+.office-list.is-night .office-list__kpi-meta span,
+.office-list.is-night .office-list__bulk-count,
+.office-list.is-night .office-list__dept,
+.office-list.is-night .office-list__topic,
+.office-list.is-night .office-list__duration {
+  color: #94a3b8;
+}
+
+.office-list.is-night .office-list__section-ribbon {
+  border-color: rgba(229, 194, 122, 0.32);
+  background: linear-gradient(180deg, rgba(36, 49, 74, 0.95) 0%, rgba(22, 32, 52, 0.95) 100%);
+  box-shadow: 0 2px 0 #090f1d;
+  color: #f4dfab;
+}
+
+.office-list.is-night .office-list__section-count {
+  color: #cbd5e1;
+}
+
+.office-list.is-night .office-list__seat-pill {
+  background: rgba(148, 163, 184, 0.18);
+  color: #e2e8f0;
+}
+
+.office-list.is-night .office-list__ai-pill {
+  background: rgba(56, 189, 248, 0.22);
+  color: #7dd3fc;
+}
+
+.office-list.is-night .office-list__status {
+  background: rgba(15, 23, 42, 0.68);
+  border-color: rgba(148, 163, 184, 0.2);
 }
 </style>

@@ -4,7 +4,7 @@
     与 3D 沙盘 100% 同源快照：完整呈现多楼层翼楼、差异化房间地砖主题、门洞弧线、
     共享前厅水吧连廊、微缩桌椅工位、AI 全息工位与离线熄屏语义。
   -->
-  <div class="office-plan" role="list">
+  <div class="office-plan" :class="{ 'is-night': night }" role="list">
     <!-- L1 园区总览：双点式多楼层建筑平面沙盘 -->
     <div v-if="isOverview" class="office-campus">
       <section v-for="floor in groupedFloors" :key="floor.floorNo" class="office-campus__floor">
@@ -92,10 +92,10 @@
 
         <!-- 连通前厅与共享能量水吧长廊示意条 -->
         <footer class="office-campus__atrium" aria-hidden="true">
-          <span>🛋️ 灵感讨论沙发岛</span>
-          <span>🏛️ 前厅迎宾总台 · 暖木拱门连廊</span>
-          <span>☕ 意式咖啡吧 · 饮料贩卖机</span>
-          <span>🕰️ 庭院喷泉与钟楼</span>
+          <span>🛋️ 手捏软泥洽谈沙发岛</span>
+          <span>🏛️ 陶土迎宾接待台 · 砂岩步石连廊</span>
+          <span>☕ 手工陶艺手冲咖啡角</span>
+          <span>⛲ 素烧水景钵与复古陶土钟塔</span>
         </footer>
       </section>
 
@@ -218,6 +218,7 @@ import {
 } from '@/components/office3d/officeCampusModel'
 
 const props = defineProps<{
+  night?: boolean
   members: OfficePresenceItem[]
   screenSaver: 'fun' | 'business'
   selectedIds: string[]
@@ -301,13 +302,16 @@ function overviewDeskCount(room: CampusRoom): number {
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding: 158px 28px 104px;
+  padding: 24px 28px 36px;
   overflow: auto;
-  background-color: #ece2d2;
+  background-color: #ebe3d6;
+  /* 4A 建筑测绘双尺度坐标网格（16px 细格 + 80px 主轴线） */
   background-image:
-    linear-gradient(rgba(138, 108, 76, 0.08) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(138, 108, 76, 0.08) 1px, transparent 1px);
-  background-size: 28px 28px;
+    linear-gradient(rgba(138, 108, 76, 0.11) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(138, 108, 76, 0.11) 1px, transparent 1px),
+    linear-gradient(rgba(138, 108, 76, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(138, 108, 76, 0.045) 1px, transparent 1px);
+  background-size: 80px 80px, 80px 80px, 16px 16px, 16px 16px;
 }
 
 .office-campus {
@@ -415,25 +419,61 @@ function overviewDeskCount(room: CampusRoom): number {
 }
 
 .office-campus__room.is-style-executive_oak {
-  background-image: repeating-linear-gradient(
-    45deg,
-    rgba(184, 134, 78, 0.07) 0px,
-    rgba(184, 134, 78, 0.07) 8px,
-    transparent 8px,
-    transparent 16px
-  );
+  /* 人字拼胡桃木地板双向木纹 */
+  background-image:
+    repeating-linear-gradient(
+      45deg,
+      rgba(168, 118, 66, 0.09) 0px,
+      rgba(168, 118, 66, 0.09) 6px,
+      transparent 6px,
+      transparent 14px
+    ),
+    repeating-linear-gradient(
+      -45deg,
+      rgba(132, 92, 52, 0.055) 0px,
+      rgba(132, 92, 52, 0.055) 6px,
+      transparent 6px,
+      transparent 14px
+    );
 }
 
 .office-campus__room.is-style-tech_lab {
+  /* 精密工程双尺度蓝图网格 */
   background-image:
-    linear-gradient(rgba(56, 130, 246, 0.07) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(56, 130, 246, 0.07) 1px, transparent 1px);
-  background-size: 18px 18px;
+    linear-gradient(rgba(56, 130, 246, 0.11) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(56, 130, 246, 0.11) 1px, transparent 1px),
+    linear-gradient(rgba(56, 189, 248, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(56, 189, 248, 0.045) 1px, transparent 1px);
+  background-size: 48px 48px, 48px 48px, 12px 12px, 12px 12px;
 }
 
 .office-campus__room.is-style-creative_terrazzo {
-  background-image: radial-gradient(rgba(224, 122, 95, 0.15) 1.5px, transparent 1.5px);
-  background-size: 16px 16px;
+  /* 多色意大利水磨石骨料斑点纹理 */
+  background-image:
+    radial-gradient(rgba(212, 168, 96, 0.24) 1.6px, transparent 1.6px),
+    radial-gradient(rgba(110, 122, 138, 0.18) 1.3px, transparent 1.3px),
+    radial-gradient(rgba(205, 114, 88, 0.16) 1.4px, transparent 1.4px);
+  background-size: 22px 22px, 17px 17px, 29px 29px;
+  background-position: 0 0, 7px 9px, 13px 4px;
+}
+
+.office-campus__room.is-style-ops_carpet {
+  /* 设计师羊毛编织地毯十字微纹 */
+  background-image:
+    repeating-linear-gradient(
+      0deg,
+      rgba(120, 108, 92, 0.055) 0px,
+      rgba(120, 108, 92, 0.055) 2px,
+      transparent 2px,
+      transparent 6px
+    ),
+    repeating-linear-gradient(
+      90deg,
+      rgba(120, 108, 92, 0.055) 0px,
+      rgba(120, 108, 92, 0.055) 2px,
+      transparent 2px,
+      transparent 6px
+    );
 }
 
 .office-campus__room:hover {
@@ -598,14 +638,29 @@ function overviewDeskCount(room: CampusRoom): number {
 
 .office-campus__doorway {
   position: absolute;
-  bottom: -3px;
+  bottom: -4px;
   left: 50%;
   transform: translateX(-50%);
-  width: 44px;
-  height: 8px;
+  width: 48px;
+  height: 7px;
   border-radius: var(--app-radius-pill);
-  background: #f5dec0;
-  border: 1.5px solid #bc9364;
+  background: linear-gradient(90deg, #c9a662 0%, #e7cc90 50%, #c9a662 100%);
+  border: 1px solid #9e7c3e;
+  box-shadow: 0 2px 6px rgba(58, 38, 18, 0.18);
+}
+
+/* 建筑平面图四分之一圆门扇开启弧线 */
+.office-campus__doorway::after {
+  content: '';
+  position: absolute;
+  bottom: 5px;
+  left: 4px;
+  width: 24px;
+  height: 24px;
+  border-top: 1.5px dashed rgba(164, 128, 72, 0.62);
+  border-right: 1.5px dashed rgba(164, 128, 72, 0.62);
+  border-top-right-radius: 100%;
+  pointer-events: none;
 }
 
 .office-campus__atrium {
@@ -630,9 +685,17 @@ function overviewDeskCount(room: CampusRoom): number {
   margin: auto 0;
   padding: 20px 28px 28px;
   border-radius: var(--app-radius-xl);
-  border: 3px solid #c6ab88;
-  background:
-    radial-gradient(circle at 50% 45%, #f9f2e6 0%, #eadfce 100%);
+  border: 2.5px solid #c6ab88;
+  background-color: #f4ece0;
+  background-image:
+    repeating-linear-gradient(
+      45deg,
+      rgba(164, 118, 72, 0.055) 0px,
+      rgba(164, 118, 72, 0.055) 10px,
+      transparent 10px,
+      transparent 20px
+    ),
+    radial-gradient(circle at 50% 45%, rgba(255, 252, 246, 0.72) 0%, rgba(232, 218, 198, 0.78) 100%);
   box-shadow:
     inset 0 2px 0 #ffffff,
     0 6px 0 #b0936f,
@@ -661,9 +724,9 @@ function overviewDeskCount(room: CampusRoom): number {
 
 .office-plan__window-pane {
   flex: 1;
-  border-radius: var(--app-radius-sm);
-  border: 1.5px solid #9dc3db;
-  background: linear-gradient(180deg, #e0f2fe 0%, #bae6fd 100%);
+  border-radius: var(--app-radius-xs);
+  border: 2px solid #2b3444;
+  background: linear-gradient(160deg, #dbeefe 0%, #a9d6f2 55%, #cfe7f7 100%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85);
 }
 
@@ -807,24 +870,37 @@ function overviewDeskCount(room: CampusRoom): number {
   justify-content: center;
   gap: 8px;
   width: 96%;
-  height: 16px;
+  height: 18px;
   border-radius: var(--app-radius-sm);
-  background: linear-gradient(180deg, #e5be8d 0%, #cf9f69 100%);
-  box-shadow: 0 2.5px 0 #a87b49;
+  background-color: #c89d70;
+  background-image:
+    repeating-linear-gradient(
+      90deg,
+      rgba(96, 60, 26, 0.08) 0px,
+      rgba(96, 60, 26, 0.08) 3px,
+      transparent 3px,
+      transparent 11px
+    ),
+    linear-gradient(180deg, #dfb88c 0%, #bd8d5c 100%);
+  border: 1px solid #9e7246;
+  box-shadow: 0 2.5px 0 #8a623a;
 }
 
 .office-plan__kbd {
-  width: 34px;
-  height: 6px;
+  width: 40px;
+  height: 8px;
   border-radius: var(--app-radius-xs);
-  background: rgba(255, 252, 245, 0.82);
+  background: linear-gradient(180deg, #27303f 0%, #1b222e 100%);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
 }
 
 .office-plan__mouse {
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
   border-radius: var(--app-radius-pill);
-  background: rgba(255, 252, 245, 0.82);
+  background: #e2e8f0;
+  border: 1px solid #64748b;
 }
 
 .office-plan__nameplate {
@@ -980,5 +1056,122 @@ function overviewDeskCount(room: CampusRoom): number {
   .office-plan__grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+/* ==================== 手工陶土 2D 建筑蓝图夜间深色模式适配 ==================== */
+.office-plan.is-night {
+  background-color: #0e172a;
+  background-image:
+    linear-gradient(rgba(148, 163, 184, 0.1) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(148, 163, 184, 0.1) 1px, transparent 1px),
+    linear-gradient(rgba(56, 189, 248, 0.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(56, 189, 248, 0.04) 1px, transparent 1px);
+  color: #f1f5f9;
+}
+
+.office-plan.is-night .office-campus__floor,
+.office-plan.is-night .office-plan__room {
+  border-color: rgba(229, 194, 122, 0.28);
+  background-color: #162137;
+  background-image:
+    repeating-linear-gradient(
+      45deg,
+      rgba(229, 194, 122, 0.03) 0px,
+      rgba(229, 194, 122, 0.03) 10px,
+      transparent 10px,
+      transparent 20px
+    ),
+    linear-gradient(180deg, rgba(25, 36, 58, 0.96) 0%, rgba(16, 24, 42, 0.98) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 6px 0 #090f1d,
+    0 20px 44px rgba(2, 6, 23, 0.62);
+}
+
+.office-plan.is-night .office-campus__board-head {
+  border-bottom-color: rgba(148, 163, 184, 0.22);
+}
+
+.office-plan.is-night .office-campus__floor-title,
+.office-plan.is-night .office-campus__sign-name,
+.office-plan.is-night .office-plan__name {
+  color: #f8fafc;
+}
+
+.office-plan.is-night .office-campus__floor-meta,
+.office-plan.is-night .office-campus__style-tag,
+.office-plan.is-night .office-campus__empty,
+.office-plan.is-night .office-plan__dept {
+  color: #94a3b8;
+}
+
+.office-plan.is-night .office-campus__compass,
+.office-plan.is-night .office-campus__atrium,
+.office-plan.is-night .office-plan__amenities {
+  border-color: rgba(148, 163, 184, 0.22);
+  background: rgba(15, 23, 42, 0.72);
+  color: #cbd5e1;
+}
+
+.office-plan.is-night .office-campus__room {
+  border-color: color-mix(in srgb, var(--room-accent) 62%, rgba(229, 194, 122, 0.36));
+  background-color: color-mix(in srgb, var(--room-accent) 11%, #1b2842);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 4px 0 #0b1120,
+    0 10px 22px rgba(2, 6, 23, 0.45);
+}
+
+.office-plan.is-night .office-campus__room.is-empty {
+  background-color: rgba(24, 34, 54, 0.78);
+}
+
+.office-plan.is-night .office-campus__stat {
+  background: rgba(15, 23, 42, 0.72);
+  border-color: rgba(148, 163, 184, 0.24);
+  color: #cbd5e1;
+}
+
+.office-plan.is-night .office-campus__stat.is-working {
+  color: #34d399;
+}
+
+.office-plan.is-night .office-campus__stat.is-ai {
+  color: #7dd3fc;
+}
+
+.office-plan.is-night .office-campus__desks {
+  background: rgba(11, 18, 32, 0.56);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+.office-plan.is-night .office-plan__window-pane {
+  border-color: #0f172a;
+  background: linear-gradient(160deg, #1d3252 0%, #101f38 100%);
+  box-shadow: inset 0 1px 0 rgba(125, 211, 252, 0.18);
+}
+
+.office-plan.is-night .office-plan__desk {
+  border-color: rgba(148, 163, 184, 0.22);
+  background: linear-gradient(180deg, #21304d 0%, #162137 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 3px 0 #0a101d,
+    0 8px 18px rgba(2, 6, 23, 0.42);
+}
+
+.office-plan.is-night .office-plan__desk.is-ai-seat {
+  border-color: rgba(56, 189, 248, 0.42);
+  background: linear-gradient(180deg, #142c47 0%, #0f2036 100%);
+}
+
+.office-plan.is-night .office-plan__nameplate {
+  border-color: rgba(148, 163, 184, 0.2);
+  background: rgba(15, 23, 42, 0.78);
+}
+
+.office-plan.is-night .office-plan__ai-badge {
+  background: rgba(56, 189, 248, 0.22);
+  color: #7dd3fc;
 }
 </style>

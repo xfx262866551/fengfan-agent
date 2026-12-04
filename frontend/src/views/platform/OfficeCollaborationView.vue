@@ -2,7 +2,6 @@
   <div
     class="office-view"
     :class="{ 'is-night': isNightMode }"
-    @keydown="onGlobalKeydown"
   >
     <!-- ==================== 1. 顶部毛玻璃统计与控制栏（三列对称网格，搜索框严格居中） ==================== -->
     <header class="office-topbar glass-panel">
@@ -343,6 +342,10 @@
             :disabled="!simSnapshot.selection"
             @click="onFocusSelected"
           />
+          <div class="office-cam-hint" title="按键盘方向键 ↑ ↓ ← → 平滑移动镜头，按住 Shift 加速，按 R 重置">
+            <span class="office-cam-hint__keys" aria-hidden="true">↑↓←→</span>
+            <span class="office-cam-hint__text">移动镜头</span>
+          </div>
         </div>
 
         <!-- 舞台右上常驻：实时时钟 + 四段昼夜（晨曦/暖阳/黄昏/星夜）+ 四态天气（晴/风/雨/雪）陶土胶囊 -->
@@ -421,9 +424,14 @@
             <button
               type="button"
               class="office-clay-capsule"
+              :title="
+                selectedEmployee.isAI
+                  ? '唤起风帆助手向该 AI 数字员工派发任务或查询运行摘要'
+                  : '唤起风帆助手围绕该员工起草批示、查推进或获取协同建议（非真人即时聊天）'
+              "
               @click="mentionSelectedInAssistant(selectedEmployee)"
             >
-              <span>💬 @TA 对话</span>
+              <span>{{ selectedEmployee.isAI ? '🤖 助手派单' : '✨ 助手协同' }}</span>
             </button>
 
             <button
@@ -493,6 +501,7 @@
         <Office2DFloorPlan
           v-if="effectiveMode === '2d'"
           class="office-embedded-alt"
+          :night="isNightMode"
           :members="simMappedMembers"
           :screen-saver="screenSaver"
           :selected-ids="selectedIds"
@@ -508,6 +517,7 @@
         <OfficeMemberList
           v-else-if="effectiveMode === 'list'"
           class="office-embedded-alt"
+          :night="isNightMode"
           :members="simMappedMembers"
           :selected-ids="selectedIds"
           :selectable="canBatch"
@@ -1551,7 +1561,95 @@ function selectEmployee(empId: string) {
 
 function mentionSelectedInAssistant(emp: SimEmployee) {
   charQuickBarOpen.value = false
-  assistantStore.open({ query: `@${emp.name} ` })
+  const deptName = selectedEmployeeDept.value?.name || scopeName.value || '本部门'
+  if (!assistantStore.pageAccess) {
+    assistantStore.open()
+    return
+  }
+
+  if (emp.isAI) {
+    assistantStore.showActionSuggestions({
+      label: `与风帆助手协同 · AI 数字员工「${emp.name}」`,
+      actions: [
+        {
+          key: `ai-delegate-${emp.id}`,
+          label: `向「${emp.name}」派发任务指令`,
+          query: `请向「${deptName}」的共享 AI 数字员工「${emp.name}」创建一条任务指令，请先帮我确认任务目标、输入材料与预期产出。`,
+        },
+        {
+          key: `ai-status-${emp.id}`,
+          label: `查看「${emp.name}」近 7 日运行摘要`,
+          query: `请帮我查看共享 AI 数字员工「${emp.name}」当前的在岗状态与近 7 日运行摘要。`,
+        },
+        {
+          key: `ai-guide-${emp.id}`,
+          label: '了解它适合承接哪些工作',
+          query: `共享 AI 数字员工「${emp.name}」派驻在「${deptName}」，它适合协助我们处理哪些高频业务场景？`,
+        },
+      ],
+    })
+    return
+  }
+
+  const isSelf = Boolean(emp.backendUserId && emp.backendUserId === authStore.user?.id)
+  if (isSelf) {
+    assistantStore.showActionSuggestions({
+      label: `风帆助手 · 我的工作协同（${emp.name}）`,
+      actions: [
+        {
+          key: `self-inbox-${emp.id}`,
+          label: '盘点我的待办批示与回复优先级',
+          query: '请帮我盘点我当前收到的待办工作批示，并按紧急程度梳理回复建议。',
+        },
+        {
+          key: `self-summary-${emp.id}`,
+          label: '总结我近 7 日工作推进',
+          query: '请结合办公室态势与工作流记录，帮我整理一份近 7 日个人工作推进摘要。',
+        },
+      ],
+    })
+    return
+  }
+
+  if (canAudit.value) {
+    assistantStore.showActionSuggestions({
+      label: `风帆助手定向协同 · ${emp.name}（${deptName}）`,
+      actions: [
+        {
+          key: `human-directive-${emp.id}`,
+          label: `起草并下发工作批示给「${emp.name}」`,
+          query: `请帮我给「${deptName}」的「${emp.name}」拟定一条工作批示（含具体要求与反馈时效），我确认后再正式下发。`,
+        },
+        {
+          key: `human-timeline-${emp.id}`,
+          label: `查看「${emp.name}」近 7 日推进摘要`,
+          query: `请帮我查看「${emp.name}」当前的在岗态势与近 7 日脱敏工作推进时间轴摘要。`,
+        },
+        {
+          key: `human-pending-${emp.id}`,
+          label: `盘点发给「${emp.name}」的往来批示`,
+          query: `请帮我查询并汇总目前发给「${emp.name}」的往来工作批示与回执状态。`,
+        },
+      ],
+    })
+    return
+  }
+
+  assistantStore.showActionSuggestions({
+    label: `风帆助手协作建议 · ${emp.name}（${deptName}）`,
+    actions: [
+      {
+        key: `peer-collab-${emp.id}`,
+        label: `围绕「${emp.name}」岗位起草协作沟通提纲`,
+        query: `我需要和「${deptName}」的同事「${emp.name}」（岗位：${emp.role || '成员'}，当前状态：${emp.screenBadge || EMPLOYEE_STATUS_META[emp.status].label}）对接工作，请帮我起草一份简洁清晰的协作沟通要点。`,
+      },
+      {
+        key: `peer-kb-${emp.id}`,
+        label: '检索本部门共享知识库与流程规范',
+        query: `请检索「${deptName}」相关的部门共享知识库与协作规范，帮助我准备与同事的对接材料。`,
+      },
+    ],
+  })
 }
 
 function onSearchInput(ev: Event) {
@@ -1586,6 +1684,16 @@ watch([effectiveTimePhase, weatherMode], ([phase, weather]) => {
   isoStage.value?.setAtmosphere(phase, weather)
 })
 
+watch(
+  isNightMode,
+  (night) => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.dataset.officeTheme = night ? 'night' : 'day'
+    }
+  },
+  { immediate: true },
+)
+
 function onFocusSelected() {
   if (simSnapshot.value.selection) {
     isoStage.value?.focusEntity(simSnapshot.value.selection)
@@ -1593,11 +1701,15 @@ function onFocusSelected() {
 }
 
 function onGlobalKeydown(ev: KeyboardEvent) {
-  const tag = (ev.target as HTMLElement | null)?.tagName
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+  const el = ev.target as HTMLElement | null
+  const tag = el?.tagName
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el?.isContentEditable) {
     if (ev.key === 'Escape') {
-      ;(ev.target as HTMLElement).blur()
+      el?.blur()
     }
+    return
+  }
+  if (el?.closest?.('.assistant-panel, .t-dialog, .t-drawer')) {
     return
   }
   if (ev.key === 'Escape') {
@@ -2537,6 +2649,9 @@ onMounted(async () => {
     mobileQuery = window.matchMedia(MOBILE_QUERY)
     mobileQuery.addEventListener('change', onMobileViewportChange)
   }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('keydown', onGlobalKeydown)
+  }
   if (typeof document !== 'undefined') {
     onDocumentVisibilityChange()
     document.addEventListener('visibilitychange', onDocumentVisibilityChange)
@@ -2557,9 +2672,15 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   unsubscribeSim()
+  if (typeof document !== 'undefined') {
+    delete document.documentElement.dataset.officeTheme
+  }
   if (mobileQuery) {
     mobileQuery.removeEventListener('change', onMobileViewportChange)
     mobileQuery = null
+  }
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('keydown', onGlobalKeydown)
   }
   if (typeof document !== 'undefined') {
     document.removeEventListener('visibilitychange', onDocumentVisibilityChange)
@@ -2592,35 +2713,51 @@ export default { name: 'OfficeCollaborationView' }
   --office-z-modal: 50;
 
   --office-btn-fg: #3b2f24;
-  --office-btn-bg: linear-gradient(180deg, #fffefb 0%, #f1e2ce 100%);
-  --office-btn-hover-bg: linear-gradient(180deg, #ffffff 0%, #f6ebdb 100%);
-  --office-btn-border: #fff9f0;
+  --office-btn-hover-fg: #2563eb;
+  --office-btn-bg: linear-gradient(180deg, #ffffff 0%, #f6ebdc 52%, #e9d5bc 100%);
+  --office-btn-hover-bg: linear-gradient(180deg, #ffffff 0%, #fbf3e8 55%, #f0dfc8 100%);
+  --office-btn-border: #fffaf2;
+  --office-btn-hover-border: #ffffff;
+  --office-btn-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.72) 0%, rgba(255, 255, 255, 0) 100%);
+  --office-btn-icon-shadow: drop-shadow(0 1px 0 rgba(255, 255, 255, 0.72));
   --office-btn-shadow:
-    inset 0 2px 1px rgba(255, 255, 255, 0.96),
-    inset 0 -2px 3px rgba(164, 126, 86, 0.2),
-    0 3px 0 #cbb293,
-    0 6px 12px rgba(62, 38, 16, 0.16);
-  --office-btn-ghost-border: rgba(213, 191, 163, 0.55);
+    inset 0 2.5px 1.5px rgba(255, 255, 255, 0.98),
+    inset 0 -3.5px 5px rgba(154, 115, 74, 0.28),
+    0 4.5px 0 #c2a582,
+    0 9px 18px rgba(56, 34, 12, 0.2),
+    0 3px 6px rgba(56, 34, 12, 0.12);
+  --office-btn-hover-shadow:
+    inset 0 2.5px 2px rgba(255, 255, 255, 0.99),
+    inset 0 -3.5px 5px rgba(154, 115, 74, 0.24),
+    0 5.5px 0 #bda07c,
+    0 12px 22px rgba(59, 130, 246, 0.2),
+    0 5px 10px rgba(56, 34, 12, 0.16);
+  --office-btn-active-shadow:
+    inset 0 2px 3px rgba(86, 58, 32, 0.22),
+    0 1.5px 0 #c2a582,
+    0 2px 5px rgba(56, 34, 12, 0.16);
+  --office-btn-ghost-border: rgba(213, 191, 163, 0.62);
   --office-btn-ghost-bg: linear-gradient(
     180deg,
-    rgba(255, 254, 251, 0.82) 0%,
-    rgba(244, 232, 215, 0.82) 100%
+    rgba(255, 254, 251, 0.92) 0%,
+    rgba(240, 224, 203, 0.92) 100%
   );
   --office-btn-ghost-shadow:
-    inset 0 1.5px 1px rgba(255, 255, 255, 0.86),
-    0 2px 0 rgba(203, 178, 147, 0.72),
-    0 4px 8px rgba(62, 38, 16, 0.08);
+    inset 0 2px 1px rgba(255, 255, 255, 0.88),
+    inset 0 -2.5px 4px rgba(154, 115, 74, 0.2),
+    0 3.5px 0 rgba(196, 168, 134, 0.85),
+    0 6px 12px rgba(56, 34, 12, 0.12);
 
   position: relative;
   isolation: isolate;
   width: 100%;
   height: 100%;
   min-height: 0;
-  padding: 16px;
+  padding: 14px 16px;
   box-sizing: border-box;
   display: grid;
-  grid-template-rows: 58px minmax(0, 1fr) 50px;
-  gap: 16px;
+  grid-template-rows: 64px minmax(0, 1fr) 58px;
+  gap: 14px;
   overflow: hidden;
   background: radial-gradient(circle at 50% 35%, #f4ebe0 0%, #e1d2be 100%);
   color: #2c2219;
@@ -2628,20 +2765,35 @@ export default { name: 'OfficeCollaborationView' }
 
 .office-view.is-night {
   --office-btn-fg: #e2e8f0;
-  --office-btn-bg: linear-gradient(180deg, #2b3954 0%, #1d283d 100%);
-  --office-btn-hover-bg: linear-gradient(180deg, #334463 0%, #24324c 100%);
-  --office-btn-border: rgba(255, 255, 255, 0.2);
+  --office-btn-hover-fg: #93c5fd;
+  --office-btn-bg: linear-gradient(180deg, #334566 0%, #24334e 52%, #192439 100%);
+  --office-btn-hover-bg: linear-gradient(180deg, #3c5177 0%, #2b3d5c 52%, #1f2d47 100%);
+  --office-btn-border: rgba(255, 255, 255, 0.22);
+  --office-btn-hover-border: rgba(147, 197, 253, 0.55);
+  --office-btn-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.18) 0%, rgba(255, 255, 255, 0) 100%);
+  --office-btn-icon-shadow: drop-shadow(0 1px 1px rgba(2, 6, 23, 0.65));
   --office-btn-shadow:
-    inset 0 1.5px 1px rgba(255, 255, 255, 0.18),
-    inset 0 -2px 4px rgba(2, 6, 23, 0.55),
-    0 3px 0 #0f172a,
-    0 8px 16px rgba(2, 6, 23, 0.48);
-  --office-btn-ghost-border: rgba(148, 163, 184, 0.28);
-  --office-btn-ghost-bg: linear-gradient(180deg, #27344d 0%, #1a2438 100%);
+    inset 0 2px 1.5px rgba(255, 255, 255, 0.22),
+    inset 0 -3.5px 6px rgba(2, 6, 23, 0.65),
+    0 4.5px 0 #09101f,
+    0 10px 20px rgba(2, 6, 23, 0.58);
+  --office-btn-hover-shadow:
+    inset 0 2px 2px rgba(255, 255, 255, 0.26),
+    inset 0 -3.5px 6px rgba(2, 6, 23, 0.62),
+    0 5.5px 0 #070d19,
+    0 12px 24px rgba(37, 99, 235, 0.28),
+    0 6px 14px rgba(2, 6, 23, 0.55);
+  --office-btn-active-shadow:
+    inset 0 2px 4px rgba(2, 6, 23, 0.72),
+    0 1.5px 0 #09101f,
+    0 3px 8px rgba(2, 6, 23, 0.5);
+  --office-btn-ghost-border: rgba(148, 163, 184, 0.3);
+  --office-btn-ghost-bg: linear-gradient(180deg, #2d3e5b 0%, #1d2940 100%);
   --office-btn-ghost-shadow:
-    inset 0 1.5px 1px rgba(255, 255, 255, 0.14),
-    0 2.5px 0 #0b1120,
-    0 6px 12px rgba(2, 6, 23, 0.42);
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.16),
+    inset 0 -2.5px 4px rgba(2, 6, 23, 0.55),
+    0 3.5px 0 #09101f,
+    0 8px 14px rgba(2, 6, 23, 0.46);
 
   background: radial-gradient(circle at 50% 35%, #1e293b 0%, #0f172a 100%);
   color: #f1f5f9;
@@ -2673,15 +2825,15 @@ export default { name: 'OfficeCollaborationView' }
   color: #f1f5f9;
 }
 
-/* ==================== 顶部栏（三列对称网格，搜索框永远水平+垂直绝对居中） ==================== */
+/* ==================== 顶部栏（左右自适应 + 中间搜索槽防碰撞居中） ==================== */
 .office-topbar {
   z-index: var(--office-z-hud);
   box-sizing: border-box;
-  height: 58px;
+  height: 64px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 16px;
+  gap: 12px;
   padding: 0 16px;
 }
 
@@ -2800,7 +2952,8 @@ export default { name: 'OfficeCollaborationView' }
 .office-topbar__search {
   justify-self: center;
   box-sizing: border-box;
-  width: clamp(184px, 18vw, 248px);
+  width: min(248px, 100%);
+  min-width: 0;
   height: 36px;
   padding: 0 8px 0 14px;
   display: flex;
@@ -2844,15 +2997,26 @@ export default { name: 'OfficeCollaborationView' }
   line-height: 34px;
 }
 
+.office-topbar__search :deep(.office-icon-btn.is-sm) {
+  width: 26px;
+  height: 26px;
+  border-radius: var(--app-radius-pill);
+}
+
+.office-topbar__search :deep(.office-icon-btn.is-sm .office-icon-btn__svg) {
+  width: 14px;
+  height: 14px;
+}
+
 .office-topbar__actions {
   justify-self: end;
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
-/* 顶栏立体陶土业务胶囊按钮（部门空间 / 下发批示 / 我的批示 / 历史台账） */
+/* 顶栏立体陶土业务胶囊按钮（与 38px 立体图标键帽严格同高、同浮雕厚度） */
 .office-clay-capsule {
   flex: 0 0 auto;
   box-sizing: border-box;
@@ -2860,16 +3024,16 @@ export default { name: 'OfficeCollaborationView' }
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 34px;
-  padding: 0 12px;
+  height: 38px;
+  padding: 0 14px;
   border-radius: var(--app-radius-pill);
-  border: 1.5px solid #fff9f0;
-  background: linear-gradient(180deg, #fffefb 0%, #f1e2ce 100%);
+  border: 1.5px solid #fffaf2;
+  background: linear-gradient(180deg, #ffffff 0%, #f6ebdc 52%, #e9d5bc 100%);
   box-shadow:
-    inset 0 2px 1px rgba(255, 255, 255, 0.96),
-    inset 0 -2px 3px rgba(164, 126, 86, 0.2),
-    0 3px 0 #cbb293,
-    0 6px 12px rgba(62, 38, 16, 0.16);
+    inset 0 2.5px 1.5px rgba(255, 255, 255, 0.98),
+    inset 0 -3px 5px rgba(154, 115, 74, 0.24),
+    0 4px 0 #c2a582,
+    0 8px 16px rgba(56, 34, 12, 0.18);
   color: #3b2f24;
   font-family: inherit;
   font-size: var(--app-text-xs);
@@ -3031,7 +3195,7 @@ export default { name: 'OfficeCollaborationView' }
 .office-view-group {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   padding: 0;
 }
 
@@ -3422,7 +3586,49 @@ export default { name: 'OfficeCollaborationView' }
   z-index: var(--office-z-hud);
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+}
+
+.office-cam-hint {
+  box-sizing: border-box;
+  height: 36px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: var(--app-radius-pill);
+  border: 1px solid rgba(255, 249, 240, 0.85);
+  background: rgba(255, 252, 246, 0.78);
+  backdrop-filter: blur(14px) saturate(1.3);
+  -webkit-backdrop-filter: blur(14px) saturate(1.3);
+  box-shadow: 0 4px 12px rgba(52, 30, 10, 0.12);
+  color: #5c4b3a;
+  font-size: var(--app-text-2xs);
+  font-weight: 600;
+  user-select: none;
+}
+
+.office-cam-hint__keys {
+  padding: 1px 6px;
+  border-radius: var(--app-radius-sm);
+  background: rgba(164, 126, 86, 0.16);
+  font-family: var(--app-font-family-mono);
+  font-size: var(--app-text-2xs);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #3b2f24;
+}
+
+.office-view.is-night .office-cam-hint {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(20, 29, 48, 0.78);
+  box-shadow: 0 6px 16px rgba(2, 6, 23, 0.45);
+  color: #cbd5e1;
+}
+
+.office-view.is-night .office-cam-hint__keys {
+  background: rgba(148, 163, 184, 0.18);
+  color: #f8fafc;
 }
 
 /* 舞台右上常驻：实时时钟 + 四段昼夜 + 四态天气立体陶土胶囊 */
@@ -3658,73 +3864,111 @@ export default { name: 'OfficeCollaborationView' }
   color: #64748b;
 }
 
-/* CSS2DRenderer 浮动房间陶土门牌与小人/AI 头顶陶土气泡样式 */
+/* CSS2DRenderer 4A 磨砂玻璃悬浮房间铭牌与员工状态胶囊（日夜自适应，轻盈通透不遮挡建筑纹理） */
 .office-view__stage :deep(.iso-room-card) {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 13px;
-  border-radius: var(--app-radius-xl);
-  border: 1.5px solid #fff9f0;
-  background: linear-gradient(180deg, #fffefb 0%, #f3e4d1 100%);
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--app-radius-pill);
+  border: 1px solid rgba(255, 250, 242, 0.82);
+  background: rgba(255, 253, 249, 0.84);
+  backdrop-filter: blur(12px) saturate(1.35);
+  -webkit-backdrop-filter: blur(12px) saturate(1.35);
   box-shadow:
-    inset 0 2px 1px rgba(255, 255, 255, 0.98),
-    inset 0 -2.5px 4px rgba(164, 126, 86, 0.2),
-    0 3.5px 0 #cab090,
-    0 10px 22px rgba(52, 30, 10, 0.24);
-  color: #2c2219;
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 6px 16px rgba(38, 24, 10, 0.16);
+  color: #261e16;
   white-space: nowrap;
   z-index: 6;
+  transition:
+    background-color var(--app-motion-base) ease,
+    border-color var(--app-motion-base) ease,
+    box-shadow var(--app-motion-base) ease;
+}
+
+.office-view.is-night .office-view__stage :deep(.iso-room-card) {
+  border-color: rgba(226, 200, 148, 0.28);
+  background: rgba(15, 23, 42, 0.82);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 8px 20px rgba(2, 6, 23, 0.56);
+  color: #f1f5f9;
 }
 
 .office-view__stage :deep(.iso-room-card.is-highlighted) {
   border-color: #60a5fa;
-  background: linear-gradient(180deg, #ffffff 0%, #eef5ff 100%);
+  background: rgba(239, 246, 255, 0.95);
   box-shadow:
-    inset 0 2px 1px rgba(255, 255, 255, 0.98),
-    0 3.5px 0 #60a5fa,
-    0 12px 24px rgba(37, 99, 235, 0.28);
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    0 8px 20px rgba(37, 99, 235, 0.26);
+}
+
+.office-view.is-night .office-view__stage :deep(.iso-room-card.is-highlighted) {
+  border-color: #60a5fa;
+  background: rgba(23, 37, 84, 0.92);
+  color: #eff6ff;
 }
 
 .office-view__stage :deep(.iso-room-card__dot) {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: var(--app-radius-pill);
 }
 
 .office-view__stage :deep(.iso-room-card__name) {
-  font-size: var(--app-text-sm);
+  font-size: var(--app-text-xs);
   font-weight: 700;
+  letter-spacing: 0.01em;
 }
 
 .office-view__stage :deep(.iso-room-card__ratio) {
-  font-size: var(--app-text-xs);
+  font-size: var(--app-text-2xs);
   font-weight: 700;
-  color: #475569;
+  color: #64748b;
   font-variant-numeric: tabular-nums;
 }
 
+.office-view.is-night .office-view__stage :deep(.iso-room-card__ratio) {
+  color: #cbd5e1;
+}
+
 .office-view__stage :deep(.iso-room-card__ai) {
-  padding: 2px 6px;
+  padding: 1px 6px;
   border-radius: var(--app-radius-pill);
-  background: rgba(56, 189, 248, 0.2);
+  background: rgba(56, 189, 248, 0.18);
   color: #0284c7;
   font-size: var(--app-text-2xs);
   font-weight: 700;
 }
 
+.office-view.is-night .office-view__stage :deep(.iso-room-card__ai) {
+  background: rgba(56, 189, 248, 0.22);
+  color: #7dd3fc;
+}
+
 .office-view__stage :deep(.iso-room-card__badge) {
-  padding: 2px 8px;
+  padding: 1px 7px;
   border-radius: var(--app-radius-pill);
-  background: rgba(143, 201, 190, 0.26);
+  background: rgba(16, 185, 129, 0.15);
   color: #0f766e;
   font-size: var(--app-text-2xs);
   font-weight: 700;
 }
 
+.office-view.is-night .office-view__stage :deep(.iso-room-card__badge) {
+  background: rgba(52, 211, 153, 0.2);
+  color: #6ee7b7;
+}
+
 .office-view__stage :deep(.iso-room-card__badge.is-empty) {
   background: rgba(148, 163, 184, 0.2);
   color: #64748b;
+}
+
+.office-view.is-night .office-view__stage :deep(.iso-room-card__badge.is-empty) {
+  background: rgba(148, 163, 184, 0.18);
+  color: #cbd5e1;
 }
 
 .office-view__stage :deep(.iso-room-card__badge.is-full) {
@@ -3735,20 +3979,26 @@ export default { name: 'OfficeCollaborationView' }
 .office-view__stage :deep(.iso-emp-bubble) {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
+  gap: 5px;
+  padding: 3px 8px;
   border-radius: var(--app-radius-pill);
-  border: 1.5px solid #fff9f0;
-  background: linear-gradient(180deg, #ffffff 0%, #f5e8d7 100%);
-  box-shadow:
-    inset 0 1.5px 1px rgba(255, 255, 255, 0.96),
-    0 2.5px 0 #cdb496,
-    0 6px 14px rgba(52, 30, 10, 0.20);
-  color: #2c2219;
+  border: 1px solid rgba(255, 250, 242, 0.85);
+  background: rgba(255, 253, 249, 0.86);
+  backdrop-filter: blur(10px) saturate(1.3);
+  -webkit-backdrop-filter: blur(10px) saturate(1.3);
+  box-shadow: 0 4px 12px rgba(38, 24, 10, 0.15);
+  color: #261e16;
   font-size: var(--app-text-2xs);
   font-weight: 700;
   white-space: nowrap;
   z-index: 10;
+}
+
+.office-view.is-night .office-view__stage :deep(.iso-emp-bubble) {
+  border-color: rgba(255, 255, 255, 0.16);
+  background: rgba(17, 25, 44, 0.84);
+  box-shadow: 0 5px 14px rgba(2, 6, 23, 0.52);
+  color: #f1f5f9;
 }
 
 .office-view__stage :deep(.iso-emp-bubble__name) {
@@ -3758,7 +4008,7 @@ export default { name: 'OfficeCollaborationView' }
 
 .office-view__stage :deep(.iso-emp-bubble.is-compact) {
   gap: 4px;
-  padding: 2.5px 7px;
+  padding: 2px 7px;
 }
 
 .office-view__stage :deep(.iso-emp-bubble.is-compact .iso-emp-bubble__name) {
@@ -3772,13 +4022,16 @@ export default { name: 'OfficeCollaborationView' }
 }
 
 .office-view__stage :deep(.iso-emp-bubble.is-ai-emp) {
-  border-color: #bae6fd;
-  background: linear-gradient(180deg, #f8fdff 0%, #e0f2fe 100%);
-  box-shadow:
-    inset 0 1.5px 1px rgba(255, 255, 255, 0.96),
-    0 2.5px 0 #7dd3fc,
-    0 6px 14px rgba(2, 132, 199, 0.22);
+  border-color: rgba(125, 211, 252, 0.72);
+  background: rgba(240, 249, 255, 0.9);
+  box-shadow: 0 5px 14px rgba(2, 132, 199, 0.18);
   color: #0369a1;
+}
+
+.office-view.is-night .office-view__stage :deep(.iso-emp-bubble.is-ai-emp) {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(12, 34, 58, 0.88);
+  color: #7dd3fc;
 }
 
 .office-view__stage :deep(.iso-emp-bubble.is-highlighted) {
@@ -3787,8 +4040,18 @@ export default { name: 'OfficeCollaborationView' }
   z-index: 28;
 }
 
+.office-view.is-night .office-view__stage :deep(.iso-emp-bubble.is-highlighted) {
+  border-color: #60a5fa;
+  background: rgba(30, 58, 138, 0.94);
+  color: #ffffff;
+}
+
 .office-view__stage :deep(.iso-emp-bubble__state) {
   color: #64748b;
+}
+
+.office-view.is-night .office-view__stage :deep(.iso-emp-bubble__state) {
+  color: #94a3b8;
 }
 
 /* ==================== 右侧详情抽屉 ==================== */
@@ -4071,13 +4334,16 @@ export default { name: 'OfficeCollaborationView' }
 .office-statusbar__stats {
   display: flex;
   align-items: center;
-  gap: 24px;
+  gap: clamp(10px, 1.5vw, 22px);
+  min-width: 0;
+  overflow: hidden;
 }
 
 .office-stat-item {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  white-space: nowrap;
 }
 
 .office-stat-item__dot {
@@ -4106,6 +4372,7 @@ export default { name: 'OfficeCollaborationView' }
   font-size: var(--app-text-xs);
   color: #64748b;
   text-align: left;
+  white-space: nowrap;
 }
 
 .office-view.is-night .office-stat-item__label {
@@ -4123,7 +4390,21 @@ export default { name: 'OfficeCollaborationView' }
 .office-statusbar__actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+}
+
+/* 左侧抽屉内紧凑行操作按钮保持克制尺寸，避免撑高列表卡片 */
+.office-dept-card__actions :deep(.office-icon-btn.is-sm),
+.office-mini-emp :deep(.office-icon-btn.is-sm) {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--app-radius-md);
+}
+
+.office-dept-card__actions :deep(.office-icon-btn.is-sm .office-icon-btn__svg),
+.office-mini-emp :deep(.office-icon-btn.is-sm .office-icon-btn__svg) {
+  width: 16px;
+  height: 16px;
 }
 
 .office-floating-chat {
@@ -4166,9 +4447,13 @@ export default { name: 'OfficeCollaborationView' }
   }
 }
 
-@media (max-width: 1120px) {
+@media (max-width: 1140px) {
+  .office-topbar__titles {
+    display: none;
+  }
+
   .office-topbar__search {
-    width: clamp(156px, 18vw, 208px);
+    max-width: 210px;
   }
 }
 
@@ -4178,13 +4463,9 @@ export default { name: 'OfficeCollaborationView' }
     gap: 8px;
   }
 
-  .office-topbar__titles {
-    display: none;
-  }
-
   .office-topbar__search {
     width: 100%;
-    max-width: 260px;
+    max-width: 240px;
   }
 }
 

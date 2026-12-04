@@ -18,7 +18,7 @@
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      stroke-width="2"
+      stroke-width="2.15"
       stroke-linecap="round"
       stroke-linejoin="round"
       aria-hidden="true"
@@ -304,68 +304,96 @@ onBeforeUnmount(() => {
   justify-content: center;
   padding: 0;
   border-radius: var(--app-radius-lg);
-  border: 1.5px solid var(--office-btn-border, #fff9f0);
-  background: var(--office-btn-bg, linear-gradient(180deg, #fffefb 0%, #f1e2ce 100%));
+  border: 1.5px solid var(--office-btn-border, #fffaf2);
+  background: var(--office-btn-bg, linear-gradient(180deg, #ffffff 0%, #f6ebdc 52%, #e9d5bc 100%));
   color: var(--office-btn-fg, #3b2f24);
   box-shadow: var(
     --office-btn-shadow,
-    inset 0 2px 1px rgba(255, 255, 255, 0.96),
-    inset 0 -2px 3px rgba(164, 126, 86, 0.2),
-    0 3px 0 #cbb293,
-    0 6px 12px rgba(62, 38, 16, 0.16)
+    inset 0 2.5px 1.5px rgba(255, 255, 255, 0.98),
+    inset 0 -3.5px 5px rgba(154, 115, 74, 0.28),
+    0 4.5px 0 #c2a582,
+    0 9px 18px rgba(56, 34, 12, 0.2),
+    0 3px 6px rgba(56, 34, 12, 0.12)
   );
   cursor: pointer;
   outline: none;
+  overflow: hidden;
   transition:
     transform var(--app-motion-instant) ease,
     box-shadow var(--app-motion-fast) ease,
     border-color var(--app-motion-fast) ease,
+    background var(--app-motion-fast) ease,
     color var(--app-motion-fast) ease;
 }
 
+/* 顶部柔和曲面高光罩，强化 3D 浮雕釉面/拉丝金属立体触感 */
+.office-icon-btn::before {
+  content: '';
+  position: absolute;
+  inset: 1px 2px auto 2px;
+  height: 46%;
+  border-radius: var(--app-radius-md) var(--app-radius-md) 50% 50%;
+  background: var(
+    --office-btn-sheen,
+    linear-gradient(180deg, rgba(255, 255, 255, 0.72) 0%, rgba(255, 255, 255, 0) 100%)
+  );
+  pointer-events: none;
+}
+
 .office-icon-btn.is-sm {
-  width: 32px;
-  height: 32px;
+  width: 38px;
+  height: 38px;
+  border-radius: var(--app-radius-lg);
 }
 
 .office-icon-btn.is-md {
-  width: 36px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--app-radius-xl);
 }
 
 .office-icon-btn.is-lg {
-  width: 40px;
-  height: 40px;
+  width: 48px;
+  height: 48px;
+  border-radius: var(--app-radius-xl);
 }
 
 .office-icon-btn__svg {
-  width: 18px;
-  height: 18px;
+  position: relative;
+  z-index: 1;
+  width: 22px;
+  height: 22px;
+  filter: var(--office-btn-icon-shadow, drop-shadow(0 1px 0 rgba(255, 255, 255, 0.65)));
   transition: transform var(--app-motion-fast) ease;
 }
 
 .office-icon-btn.is-sm .office-icon-btn__svg {
-  width: 16px;
-  height: 16px;
-}
-
-.office-icon-btn.is-lg .office-icon-btn__svg {
   width: 20px;
   height: 20px;
 }
 
-/* 规范 §6：hover 立体微抬 + 图标放大 1.1 倍；active 实体键帽按压回弹 */
+.office-icon-btn.is-lg .office-icon-btn__svg {
+  width: 24px;
+  height: 24px;
+}
+
+/* hover 立体微抬 + 图标放大 1.1 倍；active 实体键帽按压回弹 */
 .office-icon-btn:hover:not(:disabled) {
-  transform: translateY(-1px);
-  border-color: #ffffff;
-  background: var(--office-btn-hover-bg, linear-gradient(180deg, #ffffff 0%, #f6ebdb 100%));
-  color: #2563eb;
-  box-shadow:
-    inset 0 2px 1.5px rgba(255, 255, 255, 0.98),
-    inset 0 -2px 3px rgba(164, 126, 86, 0.18),
-    0 4px 0 #c5ab8b,
-    0 8px 16px rgba(59, 130, 246, 0.22),
-    0 4px 10px rgba(62, 38, 16, 0.14);
+  transform: translateY(-2px);
+  border-color: var(--office-btn-hover-border, #ffffff);
+  background: var(
+    --office-btn-hover-bg,
+    linear-gradient(180deg, #ffffff 0%, #fbf3e8 55%, #f0dfc8 100%)
+  );
+  color: var(--office-btn-hover-fg, #2563eb);
+  box-shadow: var(
+    --office-btn-hover-shadow,
+    inset 0 2.5px 2px rgba(255, 255, 255, 0.99),
+    inset 0 -3.5px 5px rgba(154, 115, 74, 0.24),
+    0 5.5px 0 #bda07c,
+    0 12px 22px rgba(59, 130, 246, 0.2),
+    0 5px 10px rgba(56, 34, 12, 0.16)
+  );
 }
 
 .office-icon-btn:hover:not(:disabled) .office-icon-btn__svg {
@@ -373,87 +401,105 @@ onBeforeUnmount(() => {
 }
 
 .office-icon-btn:active:not(:disabled) {
-  transform: translateY(2px) scale(0.96);
-  box-shadow:
-    inset 0 1.5px 2px rgba(86, 58, 32, 0.18),
-    0 1px 0 #cbb293,
-    0 2px 5px rgba(62, 38, 16, 0.14);
+  transform: translateY(3px) scale(0.97);
+  box-shadow: var(
+    --office-btn-active-shadow,
+    inset 0 2px 3px rgba(86, 58, 32, 0.22),
+    0 1.5px 0 #c2a582,
+    0 2px 5px rgba(56, 34, 12, 0.16)
+  );
 }
 
 .office-icon-btn.is-primary {
   border-color: #93c5fd;
-  background: linear-gradient(180deg, #74b0ff 0%, #3b7ef6 100%);
+  background: linear-gradient(180deg, #82b8ff 0%, #4b8bf7 52%, #2e6de8 100%);
   color: #ffffff;
   box-shadow:
-    inset 0 2px 1.5px rgba(255, 255, 255, 0.58),
-    inset 0 -2.5px 4px rgba(29, 78, 216, 0.34),
-    0 3px 0 #2353bf,
-    0 7px 14px rgba(37, 99, 235, 0.28);
+    inset 0 2.5px 1.5px rgba(255, 255, 255, 0.65),
+    inset 0 -3.5px 5px rgba(24, 62, 178, 0.42),
+    0 4.5px 0 #1e49b2,
+    0 10px 20px rgba(37, 99, 235, 0.34);
+}
+
+.office-icon-btn.is-primary .office-icon-btn__svg {
+  filter: drop-shadow(0 1px 1px rgba(15, 38, 110, 0.4));
 }
 
 .office-icon-btn.is-primary:hover:not(:disabled) {
   color: #ffffff;
   border-color: #bfdbfe;
-  background: linear-gradient(180deg, #82b8ff 0%, #2f6ee8 100%);
+  background: linear-gradient(180deg, #93c4ff 0%, #5694fb 52%, #2964df 100%);
   box-shadow:
-    inset 0 2px 1.5px rgba(255, 255, 255, 0.65),
-    inset 0 -2.5px 4px rgba(29, 78, 216, 0.35),
-    0 4px 0 #1e47a8,
-    0 9px 18px rgba(37, 99, 235, 0.36);
+    inset 0 2.5px 2px rgba(255, 255, 255, 0.72),
+    inset 0 -3.5px 5px rgba(24, 62, 178, 0.44),
+    0 5.5px 0 #193f9e,
+    0 12px 24px rgba(37, 99, 235, 0.42);
+}
+
+.office-icon-btn.is-primary:active:not(:disabled) {
+  box-shadow:
+    inset 0 2px 3px rgba(20, 50, 140, 0.45),
+    0 1.5px 0 #1e49b2,
+    0 3px 8px rgba(37, 99, 235, 0.28);
 }
 
 .office-icon-btn.is-active {
   border-color: #93c5fd;
-  background: linear-gradient(180deg, #eff6ff 0%, #dbeafe 100%);
+  background: linear-gradient(180deg, #f4f9ff 0%, #e0eeff 52%, #cfe3fe 100%);
   color: #1d4ed8;
   box-shadow:
-    inset 0 2px 1px rgba(255, 255, 255, 0.9),
-    inset 0 -2px 3px rgba(59, 130, 246, 0.18),
-    0 3px 0 #93c5fd,
-    0 6px 12px rgba(37, 99, 235, 0.18);
+    inset 0 2.5px 1.5px rgba(255, 255, 255, 0.94),
+    inset 0 -3px 4px rgba(59, 130, 246, 0.24),
+    0 4.5px 0 #8ab8f8,
+    0 9px 18px rgba(37, 99, 235, 0.22);
 }
 
 .office-icon-btn.is-ghost {
-  border-color: var(--office-btn-ghost-border, rgba(213, 191, 163, 0.45));
+  border-color: var(--office-btn-ghost-border, rgba(213, 191, 163, 0.58));
   background: var(
     --office-btn-ghost-bg,
-    linear-gradient(180deg, rgba(255, 254, 251, 0.72) 0%, rgba(244, 232, 215, 0.72) 100%)
+    linear-gradient(180deg, rgba(255, 254, 251, 0.92) 0%, rgba(240, 224, 203, 0.92) 100%)
   );
   color: var(--office-btn-fg, #4a3b2c);
   box-shadow: var(
     --office-btn-ghost-shadow,
-    inset 0 1.5px 1px rgba(255, 255, 255, 0.82),
-    0 2px 0 rgba(203, 178, 147, 0.65),
-    0 4px 8px rgba(62, 38, 16, 0.08)
+    inset 0 2px 1px rgba(255, 255, 255, 0.88),
+    inset 0 -2.5px 4px rgba(154, 115, 74, 0.2),
+    0 3.5px 0 rgba(196, 168, 134, 0.82),
+    0 6px 12px rgba(56, 34, 12, 0.12)
   );
 }
 
 .office-icon-btn.is-ghost:hover:not(:disabled) {
-  border-color: var(--office-btn-border, #fff9f0);
-  background: var(--office-btn-hover-bg, linear-gradient(180deg, #ffffff 0%, #f4e6d4 100%));
-  color: #3b82f6;
+  border-color: var(--office-btn-hover-border, #ffffff);
+  background: var(
+    --office-btn-hover-bg,
+    linear-gradient(180deg, #ffffff 0%, #f4e6d4 100%)
+  );
+  color: var(--office-btn-hover-fg, #2563eb);
 }
 
 /* 危险操作（删除）：珊瑚陶土立体键帽 */
 .office-icon-btn.is-danger {
   color: #dc2626;
   border-color: #fecdd3;
-  background: linear-gradient(180deg, #fff5f5 0%, #ffe0e3 100%);
+  background: linear-gradient(180deg, #fff7f7 0%, #ffe4e7 54%, #ffd0d5 100%);
   box-shadow:
-    inset 0 2px 1px rgba(255, 255, 255, 0.92),
-    inset 0 -2px 3px rgba(225, 29, 72, 0.14),
-    0 3px 0 #e5989b,
-    0 6px 12px rgba(185, 28, 28, 0.15);
+    inset 0 2.5px 1.5px rgba(255, 255, 255, 0.94),
+    inset 0 -3px 4px rgba(225, 29, 72, 0.2),
+    0 4.5px 0 #df8c91,
+    0 9px 18px rgba(185, 28, 28, 0.18);
 }
 
 .office-icon-btn.is-danger:hover:not(:disabled) {
   color: #b91c1c;
   border-color: #fda4af;
-  background: linear-gradient(180deg, #ffe9ec 0%, #fecdd3 100%);
+  background: linear-gradient(180deg, #ffecef 0%, #fecdd3 100%);
   box-shadow:
-    inset 0 2px 1px rgba(255, 255, 255, 0.92),
-    0 4px 0 #dd8388,
-    0 8px 16px rgba(220, 38, 38, 0.24);
+    inset 0 2.5px 1.5px rgba(255, 255, 255, 0.94),
+    inset 0 -3px 4px rgba(225, 29, 72, 0.24),
+    0 5.5px 0 #d57980,
+    0 11px 22px rgba(220, 38, 38, 0.26);
 }
 
 .office-icon-btn:disabled {

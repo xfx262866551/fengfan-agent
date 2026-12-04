@@ -1,0 +1,754 @@
+/**
+ * 手工黏土 / 陶土摆件风格程序化纹理与有机形变工厂（OfficeTextureFactory）：
+ *
+ * 严格遵循高级干净泥塑质感准则：
+ *   1. 全材质零金属度（metalness = 0）、无玻璃与强镜面反光；
+ *   2. 凹凸位置手工上色微偏移（clayColorShiftMap）：模拟矿物泥釉手工晕染的不均匀层次；
+ *   3. 细微捏痕与极克制的淡淡指纹凹凸贴图（clayPinchBumpMap）：少量干净，绝不显脏；
+ *   4. 高粗糙度 + 凸起边缘微弱提亮粗糙度贴图（clayRoughnessMap）：哑光绒面中带温柔边缘光；
+ *   5. 几何体手捏有机微形变工具（sculptClayGeometry）：打破工业 CAD 完美对称，保留圆润体积剪影。
+ */
+import * as THREE from 'three'
+
+export type StudioBoardTheme = 'hq' | 'tech' | 'design' | 'marketing'
+
+export interface OfficeTexturePack {
+  /** 手工上色不均的微色偏漫反射底图（中性高明度，与大地色相乘显色） */
+  clayColorShiftMap: THREE.CanvasTexture | null
+  /** 细微捏痕 + 稀疏淡淡指纹的通用泥塑凹凸贴图 */
+  clayPinchBumpMap: THREE.CanvasTexture | null
+  /** 高粗糙度底面 + 凸起微弱光滑提亮的粗糙度贴图 */
+  clayRoughnessMap: THREE.CanvasTexture | null
+  /** 手工雕刻木纹陶土板贴图（地板/桌面，哑光泥塑版） */
+  clayWoodMap: THREE.CanvasTexture | null
+  clayWoodBump: THREE.CanvasTexture | null
+  /** 手捏窑变石板 / 陶砖庭院铺装（低饱和大地色，柔软圆润勾缝） */
+  clayStoneTileMap: THREE.CanvasTexture | null
+  clayStoneTileBump: THREE.CanvasTexture | null
+  /** 手工捏制粗陶地毯编织凹凸贴图（哑光毛毡/针织泥感） */
+  clayRugMap: THREE.CanvasTexture | null
+  clayRugBump: THREE.CanvasTexture | null
+  /** 细微针织/软泥衣物凹凸贴图（小人毛衣与裤装） */
+  clayFabricBump: THREE.CanvasTexture | null
+  /** 手工绘制哑光陶彩水波纹（庭院浅水钵，零镜面反光） */
+  clayPondMap: THREE.CanvasTexture | null
+  /** 手工陶泥牌匾 / 迎宾台立面贴图 */
+  clayPlaqueMap: THREE.CanvasTexture | null
+  /** 部门手绘哑光水粉/陶彩小屏贴图（柔和低饱和插画风，无刺眼屏幕反光） */
+  screenTextures: Record<StudioBoardTheme, THREE.CanvasTexture | null>
+  /** 部门手捏软木/陶土墙面展板贴图 */
+  boardTextures: Record<StudioBoardTheme, THREE.CanvasTexture | null>
+  dispose: () => void
+}
+
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = Math.imul(a ^ (a >>> 15), 1 | a)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] | null {
+  if (typeof document === 'undefined') return null
+  const canvas = document.createElement('canvas')
+  canvas.width = w
+  canvas.height = h
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return null
+  return [canvas, ctx]
+}
+
+function wrapTexture(
+  canvas: HTMLCanvasElement,
+  repeatX: number,
+  repeatY: number,
+  srgb: boolean,
+  maxAniso: number,
+  registry: THREE.Texture[],
+): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.wrapS = THREE.RepeatWrapping
+  tex.wrapT = THREE.RepeatWrapping
+  tex.repeat.set(repeatX, repeatY)
+  tex.anisotropy = Math.min(4, Math.max(1, maxAniso))
+  tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace
+  tex.needsUpdate = true
+  registry.push(tex)
+  return tex
+}
+
+/**
+ * 手捏有机形变修饰器（拒绝工业 CAD 完美规整造型）：
+ * 对网格顶点施加极柔和、低频、连续的自然不对称起伏与微胖轮廓，再重算平滑法线，
+ * 既保证干净优雅的剪影与体积感，又带有真实手工捏塑的温度。
+ */
+export function sculptClayGeometry<T extends THREE.BufferGeometry>(
+  geometry: T,
+  options: {
+    amplitude?: number
+    frequency?: number
+    seed?: number
+    taperY?: number
+    pinchY?: number
+  } = {},
+): T {
+  const pos = geometry.getAttribute('position')
+  if (!pos) return geometry
+
+  const amp = options.amplitude ?? 0.016
+  const freq = options.frequency ?? 2.3
+  const seed = options.seed ?? 1.7
+  const taperY = options.taperY ?? 0
+  const pinchY = options.pinchY ?? 0
+
+  geometry.computeBoundingBox()
+  const bb = geometry.boundingBox
+  const minY = bb ? bb.min.y : -0.5
+  const heightY = bb ? Math.max(0.001, bb.max.y - bb.min.y) : 1
+
+  for (let i = 0; i < pos.count; i += 1) {
+    let x = pos.getX(i)
+    let y = pos.getY(i)
+    let z = pos.getZ(i)
+
+    const normY = (y - minY) / heightY // 0..1
+
+    // 轻微手工捏塑收腰/上窄下宽自然轮廓
+    if (taperY !== 0) {
+      const s = 1 + (0.5 - normY) * taperY
+      x *= s
+      z *= s
+    }
+    if (pinchY !== 0) {
+      const belly = Math.sin(normY * Math.PI) * pinchY
+      x *= 1 + belly
+      z *= 1 + belly
+    }
+
+    // 极柔和低频有机波（模拟手指按压与泥坯自然收缩，避免锯齿噪点）
+    const w1 = Math.sin(x * freq + seed * 1.3) * Math.cos(y * (freq * 0.9) + seed)
+    const w2 = Math.cos(z * freq - seed * 0.7) * Math.sin((x + z) * (freq * 0.65) + seed * 2.1)
+    const w3 = Math.sin((x - z) * (freq * 0.8) + y * 1.4 + seed)
+
+    x += (w1 * 0.6 + w3 * 0.4) * amp
+    y += (w2 * 0.45) * amp
+    z += (w2 * 0.6 - w1 * 0.4) * amp
+
+    pos.setXYZ(i, x, y, z)
+  }
+
+  pos.needsUpdate = true
+  geometry.computeVertexNormals()
+  return geometry
+}
+
+/** 将任意部门色柔化为低饱和高级大地陶土釉色，避免出现荧光或生硬纯色 */
+export function toEarthClayColor(hex: string, warmth = 0.28): THREE.Color {
+  const c = new THREE.Color(hex)
+  const hsl = { h: 0, s: 0, l: 0 }
+  c.getHSL(hsl)
+  // 压低饱和度至高级莫兰迪/大地陶土区间，并将明度收敛到温润干净的泥塑范围
+  const mutedS = Math.min(0.36, hsl.s * 0.64)
+  const mutedL = THREE.MathUtils.clamp(hsl.l * 0.84 + 0.11, 0.42, 0.74)
+  c.setHSL(hsl.h, mutedS, mutedL)
+  return c.lerp(new THREE.Color('#e3d4c0'), warmth)
+}
+
+/** 1. 手工上色不均微色偏贴图（凹凸位置带极其干净克制的暖赭/淡灰釉色偏移） */
+function createClayColorShiftMap(
+  maxAniso: number,
+  registry: THREE.Texture[],
+): THREE.CanvasTexture | null {
+  const pair = makeCanvas(512, 512)
+  if (!pair) return null
+  const [canvas, ctx] = pair
+  const rng = mulberry32(10139)
+
+  ctx.fillStyle = '#f6f3ee'
+  ctx.fillRect(0, 0, 512, 512)
+
+  // 柔和手工涂抹釉泥晕染块（极低对比度，保持干净高级）
+  for (let i = 0; i < 64; i += 1) {
+    const x = rng() * 512
+    const y = rng() * 512
+    const r = 46 + rng() * 98
+    const g = ctx.createRadialGradient(x, y, 4, x, y, r)
+    const warm = i % 3 !== 0
+    g.addColorStop(0, warm ? 'rgba(222, 202, 178, 0.14)' : 'rgba(255, 253, 249, 0.16)')
+    g.addColorStop(1, 'rgba(246, 243, 238, 0)')
+    ctx.fillStyle = g
+    ctx.fillRect(x - r, y - r, r * 2, r * 2)
+  }
+
+  // 极淡矿物细砂点（自然泥坯质感，密度克制不显脏）
+  for (let i = 0; i < 320; i += 1) {
+    const x = rng() * 512
+    const y = rng() * 512
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(138, 114, 92, 0.07)' : 'rgba(255, 255, 255, 0.11)'
+    ctx.fillRect(x, y, 1.4, 1.4)
+  }
+
+  return wrapTexture(canvas, 1.5, 1.5, true, maxAniso, registry)
+}
+
+/** 2. 细微手捏按痕 + 稀疏淡淡指纹凹凸贴图（克制干净，避免显脏） */
+function createClayPinchBumpMap(
+  maxAniso: number,
+  registry: THREE.Texture[],
+): THREE.CanvasTexture | null {
+  const pair = makeCanvas(512, 512)
+  if (!pair) return null
+  const [canvas, ctx] = pair
+  const rng = mulberry32(28411)
+
+  ctx.fillStyle = '#868686'
+  ctx.fillRect(0, 0, 512, 512)
+
+  // 少量柔和拇指轻压起伏（模拟手工捏坯微凹凸）
+  for (let i = 0; i < 24; i += 1) {
+    const x = rng() * 512
+    const y = rng() * 512
+    const rx = 28 + rng() * 56
+    const grad = ctx.createRadialGradient(x, y, 2, x, y, rx)
+    const pressed = i % 2 === 0
+    grad.addColorStop(0, pressed ? 'rgba(98, 98, 98, 0.24)' : 'rgba(176, 176, 176, 0.22)')
+    grad.addColorStop(0.65, pressed ? 'rgba(116, 116, 116, 0.08)' : 'rgba(154, 154, 154, 0.08)')
+    grad.addColorStop(1, 'rgba(134, 134, 134, 0)')
+    ctx.fillStyle = grad
+    ctx.fillRect(x - rx, y - rx, rx * 2, rx * 2)
+  }
+
+  // 仅 4 处极稀疏、极淡的手工指纹弧线（克制留白，绝不脏乱）
+  const prints: Array<[number, number, number, number]> = [
+    [118, 136, 0.35, 36],
+    [368, 172, -0.52, 32],
+    [194, 384, 0.78, 34],
+    [408, 392, -0.25, 30],
+  ]
+  for (const [cx, cy, angle, radius] of prints) {
+    ctx.save()
+    ctx.translate(cx, cy)
+    ctx.rotate(angle)
+    for (let r = 5; r <= radius; r += 4.2) {
+      const fade = 1 - r / (radius + 6)
+      ctx.strokeStyle = `rgba(182, 182, 182, ${(0.14 * fade).toFixed(3)})`
+      ctx.lineWidth = 1.25
+      ctx.beginPath()
+      ctx.ellipse(0, 0, r * 1.18, r * 0.72, 0, -Math.PI * 0.78, Math.PI * 0.62)
+      ctx.stroke()
+
+      ctx.strokeStyle = `rgba(92, 92, 92, ${(0.11 * fade).toFixed(3)})`
+      ctx.lineWidth = 1.0
+      ctx.beginPath()
+      ctx.ellipse(0, 1.4, r * 1.18, r * 0.72, 0, -Math.PI * 0.74, Math.PI * 0.58)
+      ctx.stroke()
+    }
+    ctx.restore()
+  }
+
+  return wrapTexture(canvas, 1.5, 1.5, false, maxAniso, registry)
+}
+
+/** 3. 高粗糙度泥塑粗糙度贴图（主体 0.86-0.93 柔哑，仅少量手捏微凸处柔和降至 ~0.76） */
+function createClayRoughnessMap(
+  maxAniso: number,
+  registry: THREE.Texture[],
+): THREE.CanvasTexture | null {
+  const pair = makeCanvas(256, 256)
+  if (!pair) return null
+  const [canvas, ctx] = pair
+  const rng = mulberry32(39017)
+
+  // 灰度 228/255 ≈ 0.89 柔和哑光底
+  ctx.fillStyle = 'rgb(228, 228, 228)'
+  ctx.fillRect(0, 0, 256, 256)
+
+  for (let i = 0; i < 28; i += 1) {
+    const x = rng() * 256
+    const y = rng() * 256
+    const r = 20 + rng() * 44
+    const g = ctx.createRadialGradient(x, y, 2, x, y, r)
+    // 凸起轻微抛光处略低粗糙度（~0.77），凹处略更哑（~0.95）
+    const raised = i % 2 === 0
+    g.addColorStop(0, raised ? 'rgba(196, 196, 196, 0.42)' : 'rgba(244, 244, 244, 0.36)')
+    g.addColorStop(1, 'rgba(228, 228, 228, 0)')
+    ctx.fillStyle = g
+    ctx.fillRect(x - r, y - r, r * 2, r * 2)
+  }
+
+  return wrapTexture(canvas, 1.5, 1.5, false, maxAniso, registry)
+}
+
+/** 4. 手工木纹陶土板（哑光暖木泥，无漆面反光，柔和手工刻槽） */
+function createClayWoodPair(
+  maxAniso: number,
+  registry: THREE.Texture[],
+): { map: THREE.CanvasTexture | null; bump: THREE.CanvasTexture | null } {
+  const albedo = makeCanvas(512, 512)
+  const bump = makeCanvas(512, 512)
+  if (!albedo || !bump) return { map: null, bump: null }
+  const [aCanvas, actx] = albedo
+  const [bCanvas, bctx] = bump
+  const rng = mulberry32(60143)
+
+  actx.fillStyle = '#d3b697'
+  actx.fillRect(0, 0, 512, 512)
+  bctx.fillStyle = '#929292'
+  bctx.fillRect(0, 0, 512, 512)
+
+  const rows = 6
+  const cols = 3
+  const ph = 512 / rows
+  const pw = 512 / cols
+  const earthWoods = ['#d5b99b', '#ccb091', '#dbc2a6', '#c6a786', '#d1b495']
+
+  for (let r = 0; r < rows; r += 1) {
+    const shift = (r % 2) * (pw * 0.5)
+    for (let c = -1; c <= cols; c += 1) {
+      const x = c * pw + shift
+      const y = r * ph
+      const tone = earthWoods[Math.floor(rng() * earthWoods.length)]!
+      actx.fillStyle = tone
+      actx.fillRect(x + 2, y + 2, pw - 4, ph - 4)
+
+      // 柔和泥塑手绘木纹（边缘柔和无锐利硬线）
+      for (let f = 0; f < 7; f += 1) {
+        const fy = y + 8 + (f / 7) * (ph - 16)
+        actx.strokeStyle = f % 2 === 0 ? 'rgba(118, 84, 54, 0.11)' : 'rgba(255, 245, 232, 0.09)'
+        actx.lineWidth = 1.6
+        actx.beginPath()
+        actx.moveTo(x + 4, fy)
+        actx.bezierCurveTo(
+          x + pw * 0.35,
+          fy + (rng() - 0.5) * 4,
+          x + pw * 0.7,
+          fy + (rng() - 0.5) * 4,
+          x + pw - 4,
+          fy,
+        )
+        actx.stroke()
+      }
+
+      // 圆润柔和板缝（模拟黏土压痕）
+      actx.strokeStyle = 'rgba(110, 82, 56, 0.22)'
+      actx.lineWidth = 2.6
+      actx.strokeRect(x + 1.5, y + 1.5, pw - 3, ph - 3)
+
+      bctx.fillStyle = '#b4b4b4'
+      bctx.fillRect(x + 3, y + 3, pw - 6, ph - 6)
+      bctx.strokeStyle = '#5c5c5c'
+      bctx.lineWidth = 3.2
+      bctx.strokeRect(x + 1.5, y + 1.5, pw - 3, ph - 3)
+    }
+  }
+
+  return {
+    map: wrapTexture(aCanvas, 2.5, 2.2, true, maxAniso, registry),
+    bump: wrapTexture(bCanvas, 2.5, 2.2, false, maxAniso, registry),
+  }
+}
+
+/** 5. 手工陶砖 / 粗砂石庭院铺装（暖砂岩大地色，柔和倒角缝隙） */
+function createClayStoneTilePair(
+  maxAniso: number,
+  registry: THREE.Texture[],
+): { map: THREE.CanvasTexture | null; bump: THREE.CanvasTexture | null } {
+  const albedo = makeCanvas(512, 512)
+  const bump = makeCanvas(512, 512)
+  if (!albedo || !bump) return { map: null, bump: null }
+  const [aCanvas, actx] = albedo
+  const [bCanvas, bctx] = bump
+  const rng = mulberry32(77351)
+
+  actx.fillStyle = '#dfd4c4'
+  actx.fillRect(0, 0, 512, 512)
+  bctx.fillStyle = '#828282'
+  bctx.fillRect(0, 0, 512, 512)
+
+  const grid = 4
+  const tile = 512 / grid
+  const shades = ['#e7ddce', '#e1d6c5', '#ebe2d4', '#dcd0be']
+  for (let gx = 0; gx < grid; gx += 1) {
+    for (let gy = 0; gy < grid; gy += 1) {
+      const x = gx * tile
+      const y = gy * tile
+      actx.fillStyle = shades[(gx * 3 + gy * 7) % shades.length]!
+      actx.beginPath()
+      actx.roundRect(x + 3, y + 3, tile - 6, tile - 6, 12)
+      actx.fill()
+
+      bctx.fillStyle = '#bcbcbc'
+      bctx.beginPath()
+      bctx.roundRect(x + 4, y + 4, tile - 8, tile - 8, 12)
+      bctx.fill()
+    }
+  }
+
+  // 极其柔和的手工陶泥晕染与细腻陶土矿点
+  for (let i = 0; i < 240; i += 1) {
+    const x = rng() * 512
+    const y = rng() * 512
+    const r = 1.0 + rng() * 2.4
+    actx.fillStyle = i % 3 === 0 ? 'rgba(154, 130, 106, 0.14)' : 'rgba(255, 252, 246, 0.22)'
+    actx.beginPath()
+    actx.arc(x, y, r, 0, Math.PI * 2)
+    actx.fill()
+  }
+
+  return {
+    map: wrapTexture(aCanvas, 4.5, 4.0, true, maxAniso, registry),
+    bump: wrapTexture(bCanvas, 4.5, 4.0, false, maxAniso, registry),
+  }
+}
+
+/** 6. 哑光毛毡 / 陶泥编织地毯（柔和针织纹，支持大地色系染色） */
+function createClayRugPair(
+  maxAniso: number,
+  registry: THREE.Texture[],
+): { map: THREE.CanvasTexture | null; bump: THREE.CanvasTexture | null } {
+  const albedo = makeCanvas(256, 256)
+  const bump = makeCanvas(256, 256)
+  if (!albedo || !bump) return { map: null, bump: null }
+  const [aCanvas, actx] = albedo
+  const [bCanvas, bctx] = bump
+  const rng = mulberry32(91127)
+
+  actx.fillStyle = '#f2eee7'
+  actx.fillRect(0, 0, 256, 256)
+  bctx.fillStyle = '#888888'
+  bctx.fillRect(0, 0, 256, 256)
+
+  for (let y = 0; y < 256; y += 6) {
+    for (let x = 0; x < 256; x += 6) {
+      const alt = ((x / 6 + y / 6) | 0) % 2 === 0
+      const shade = alt ? 240 + Math.floor(rng() * 10) : 226 + Math.floor(rng() * 10)
+      actx.fillStyle = `rgb(${shade},${shade - 2},${shade - 5})`
+      actx.fillRect(x, y, 5, 5)
+      const bv = alt ? 172 : 112
+      bctx.fillStyle = `rgb(${bv},${bv},${bv})`
+      bctx.fillRect(x, y, 5, 5)
+    }
+  }
+  // 温柔圆角手工包边线
+  actx.strokeStyle = 'rgba(255, 253, 248, 0.55)'
+  actx.lineWidth = 10
+  actx.strokeRect(12, 12, 232, 232)
+
+  return {
+    map: wrapTexture(aCanvas, 1.5, 1.5, true, maxAniso, registry),
+    bump: wrapTexture(bCanvas, 2.5, 2.5, false, maxAniso, registry),
+  }
+}
+
+/** 7. 细微毛衣针织与手捏衣物凹凸贴图 */
+function createClayFabricBump(
+  maxAniso: number,
+  registry: THREE.Texture[],
+): THREE.CanvasTexture | null {
+  const pair = makeCanvas(128, 128)
+  if (!pair) return null
+  const [canvas, ctx] = pair
+
+  ctx.fillStyle = '#828282'
+  ctx.fillRect(0, 0, 128, 128)
+  for (let y = 0; y < 128; y += 4) {
+    for (let x = 0; x < 128; x += 4) {
+      const alt = ((x / 4 + y / 4) | 0) % 2 === 0
+      ctx.fillStyle = alt ? '#a6a6a6' : '#646464'
+      ctx.fillRect(x, y, 3, 3)
+    }
+  }
+  return wrapTexture(canvas, 3.5, 3.5, false, maxAniso, registry)
+}
+
+/** 8. 手绘哑光陶彩静水池纹理（柔和低饱和鼠尾草蓝陶泥画感，绝非玻璃镜面） */
+function createClayPondMap(
+  maxAniso: number,
+  registry: THREE.Texture[],
+): THREE.CanvasTexture | null {
+  const pair = makeCanvas(256, 256)
+  if (!pair) return null
+  const [canvas, ctx] = pair
+
+  const grad = ctx.createRadialGradient(128, 128, 12, 128, 128, 128)
+  grad.addColorStop(0, '#9fc3c8')
+  grad.addColorStop(0.6, '#7ea6ae')
+  grad.addColorStop(1, '#648992')
+  ctx.fillStyle = grad
+  ctx.fillRect(0, 0, 256, 256)
+
+  for (const r of [28, 56, 86, 112]) {
+    ctx.strokeStyle = 'rgba(242, 246, 245, 0.28)'
+    ctx.lineWidth = 3.2
+    ctx.beginPath()
+    ctx.arc(128, 128, r, 0, Math.PI * 2)
+    ctx.stroke()
+  }
+  return wrapTexture(canvas, 1, 1, true, maxAniso, registry)
+}
+
+/** 9. 手工窑烧陶泥迎宾牌匾贴图（低饱和暖陶 + 浮雕刻字风） */
+function createClayPlaqueMap(
+  maxAniso: number,
+  registry: THREE.Texture[],
+): THREE.CanvasTexture | null {
+  const pair = makeCanvas(512, 160)
+  if (!pair) return null
+  const [canvas, ctx] = pair
+
+  ctx.fillStyle = '#e5d8c6'
+  ctx.fillRect(0, 0, 512, 160)
+  for (let x = 0; x < 512; x += 22) {
+    ctx.fillStyle = 'rgba(164, 134, 102, 0.14)'
+    ctx.fillRect(x, 0, 6, 160)
+  }
+  ctx.fillStyle = '#6c5a49'
+  ctx.beginPath()
+  ctx.roundRect(128, 36, 256, 88, 22)
+  ctx.fill()
+  ctx.strokeStyle = '#efe5d6'
+  ctx.lineWidth = 5
+  ctx.stroke()
+
+  ctx.fillStyle = '#f5ede0'
+  ctx.font = '700 28px "Segoe UI", "PingFang SC", sans-serif'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillText('风帆 · 陶土工坊', 256, 81)
+
+  return wrapTexture(canvas, 1, 1, true, maxAniso, registry)
+}
+
+/** 10. 部门手绘哑光水粉小屏画面（柔和温暖不刺眼，拒绝冷冽玻璃反光） */
+function createClayScreenTexture(
+  theme: StudioBoardTheme,
+  maxAniso: number,
+  registry: THREE.Texture[],
+): THREE.CanvasTexture | null {
+  const pair = makeCanvas(256, 144)
+  if (!pair) return null
+  const [canvas, ctx] = pair
+
+  // 柔和低饱和石板陶土底面
+  ctx.fillStyle = '#48505a'
+  ctx.fillRect(0, 0, 256, 144)
+  ctx.fillStyle = '#5a636e'
+  ctx.fillRect(0, 0, 256, 20)
+  for (const [idx, c] of ['#d68b7a', '#dfb874', '#8fb69c'].entries()) {
+    ctx.fillStyle = c
+    ctx.beginPath()
+    ctx.arc(14 + idx * 12, 10, 3.2, 0, Math.PI * 2)
+    ctx.fill()
+  }
+
+  if (theme === 'tech') {
+    const lines = ['#99c2bd', '#d9b98b', '#b8a9c9', '#9ab8cc', '#c9bdb0']
+    for (let i = 0; i < 6; i += 1) {
+      ctx.fillStyle = lines[i % lines.length]!
+      ctx.beginPath()
+      ctx.roundRect(22 + (i % 3) * 16, 32 + i * 16, 76 + ((i * 23) % 86), 8, 4)
+      ctx.fill()
+    }
+  } else if (theme === 'design') {
+    ctx.fillStyle = '#ece3d5'
+    ctx.beginPath()
+    ctx.roundRect(22, 30, 140, 96, 10)
+    ctx.fill()
+    ctx.fillStyle = '#c88066'
+    ctx.beginPath()
+    ctx.arc(76, 76, 26, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = '#87a896'
+    ctx.beginPath()
+    ctx.roundRect(114, 48, 34, 56, 8)
+    ctx.fill()
+    const dots = ['#d8b27c', '#c88066', '#87a896', '#8fa8bd']
+    dots.forEach((d, idx) => {
+      ctx.fillStyle = d
+      ctx.beginPath()
+      ctx.roundRect(180, 32 + idx * 24, 52, 16, 6)
+      ctx.fill()
+    })
+  } else if (theme === 'marketing') {
+    const bars = [28, 46, 38, 62, 52, 72]
+    bars.forEach((bh, bi) => {
+      ctx.fillStyle = bi % 2 === 0 ? '#d8b27c' : '#8fb69c'
+      ctx.beginPath()
+      ctx.roundRect(24 + bi * 35, 128 - bh, 22, bh, 6)
+      ctx.fill()
+    })
+  } else {
+    const cards = ['#95b5a2', '#d8b482', '#9fb3c4']
+    cards.forEach((col, ci) => {
+      ctx.fillStyle = '#58626e'
+      ctx.beginPath()
+      ctx.roundRect(14 + ci * 78, 30, 70, 38, 8)
+      ctx.fill()
+      ctx.fillStyle = col
+      ctx.beginPath()
+      ctx.roundRect(22 + ci * 78, 42, 42, 10, 5)
+      ctx.fill()
+    })
+    ctx.strokeStyle = '#e5ccb0'
+    ctx.lineWidth = 4
+    ctx.lineCap = 'round'
+    ctx.beginPath()
+    ctx.moveTo(22, 118)
+    ctx.quadraticCurveTo(96, 82, 232, 92)
+    ctx.stroke()
+  }
+
+  return wrapTexture(canvas, 1, 1, true, maxAniso, registry)
+}
+
+/** 11. 部门手绘哑光软木/陶土墙面故事板贴图（低饱和泥塑水粉质感） */
+function createClayBoardTexture(
+  theme: StudioBoardTheme,
+  maxAniso: number,
+  registry: THREE.Texture[],
+): THREE.CanvasTexture | null {
+  const pair = makeCanvas(512, 256)
+  if (!pair) return null
+  const [canvas, ctx] = pair
+
+  // 柔和暖亚麻泥板底色
+  ctx.fillStyle = '#efe6d8'
+  ctx.fillRect(0, 0, 512, 256)
+
+  if (theme === 'design') {
+    ctx.fillStyle = '#d2896e'
+    ctx.beginPath()
+    ctx.arc(110, 126, 56, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = '#8da89a'
+    ctx.beginPath()
+    ctx.roundRect(198, 40, 128, 174, 18)
+    ctx.fill()
+    ctx.fillStyle = '#dec08c'
+    ctx.beginPath()
+    ctx.arc(262, 112, 34, 0, Math.PI * 2)
+    ctx.fill()
+    const swatches = ['#c88066', '#8da89a', '#8c9fb0', '#d8b682']
+    swatches.forEach((sc, idx) => {
+      ctx.fillStyle = sc
+      ctx.beginPath()
+      ctx.roundRect(356, 36 + idx * 48, 120, 34, 10)
+      ctx.fill()
+    })
+  } else if (theme === 'tech') {
+    const nodes: Array<[number, number, string]> = [
+      [88, 128, '#8eaeb3'],
+      [256, 76, '#b7a6c4'],
+      [256, 180, '#8fb29b'],
+      [420, 128, '#d9b584'],
+    ]
+    ctx.strokeStyle = '#9a8c7c'
+    ctx.lineWidth = 6
+    ctx.lineCap = 'round'
+    ctx.beginPath()
+    ctx.moveTo(88, 128)
+    ctx.lineTo(256, 76)
+    ctx.moveTo(88, 128)
+    ctx.lineTo(256, 180)
+    ctx.moveTo(256, 76)
+    ctx.lineTo(420, 128)
+    ctx.moveTo(256, 180)
+    ctx.lineTo(420, 128)
+    ctx.stroke()
+    for (const [nx, ny, col] of nodes) {
+      ctx.fillStyle = col
+      ctx.beginPath()
+      ctx.roundRect(nx - 46, ny - 26, 92, 52, 16)
+      ctx.fill()
+    }
+  } else if (theme === 'marketing') {
+    const bars = ['#d2896e', '#8eaeb3', '#8fb29b', '#dec08c']
+    bars.forEach((col, i) => {
+      ctx.fillStyle = '#e0d4c2'
+      ctx.beginPath()
+      ctx.roundRect(32, 36 + i * 48, 286, 32, 12)
+      ctx.fill()
+      ctx.fillStyle = col
+      ctx.beginPath()
+      ctx.roundRect(48 + i * 24, 42 + i * 48, 130 + (i % 2) * 42, 20, 10)
+      ctx.fill()
+    })
+    ctx.lineWidth = 22
+    ctx.strokeStyle = '#d8ccb9'
+    ctx.beginPath()
+    ctx.arc(412, 128, 56, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.strokeStyle = '#8fb29b'
+    ctx.beginPath()
+    ctx.arc(412, 128, 56, -Math.PI / 2, Math.PI * 0.65)
+    ctx.stroke()
+    ctx.strokeStyle = '#d2896e'
+    ctx.beginPath()
+    ctx.arc(412, 128, 56, Math.PI * 0.72, Math.PI * 1.25)
+    ctx.stroke()
+  } else {
+    // 总公司极简大地色几何泥塑壁画
+    ctx.fillStyle = '#7b6c5c'
+    ctx.beginPath()
+    ctx.arc(154, 132, 68, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = '#d4b387'
+    ctx.beginPath()
+    ctx.roundRect(216, 46, 152, 164, 24)
+    ctx.fill()
+    ctx.fillStyle = '#c48367'
+    ctx.beginPath()
+    ctx.arc(366, 148, 50, 0, Math.PI * 2)
+    ctx.fill()
+  }
+
+  return wrapTexture(canvas, 1, 1, true, maxAniso, registry)
+}
+
+export function createOfficeTexturePack(maxAnisotropy = 4): OfficeTexturePack {
+  const registry: THREE.Texture[] = []
+
+  const clayColorShiftMap = createClayColorShiftMap(maxAnisotropy, registry)
+  const clayPinchBumpMap = createClayPinchBumpMap(maxAnisotropy, registry)
+  const clayRoughnessMap = createClayRoughnessMap(maxAnisotropy, registry)
+  const clayWood = createClayWoodPair(maxAnisotropy, registry)
+  const clayStone = createClayStoneTilePair(maxAnisotropy, registry)
+  const clayRug = createClayRugPair(maxAnisotropy, registry)
+  const clayFabricBump = createClayFabricBump(maxAnisotropy, registry)
+  const clayPondMap = createClayPondMap(maxAnisotropy, registry)
+  const clayPlaqueMap = createClayPlaqueMap(maxAnisotropy, registry)
+
+  const themes: StudioBoardTheme[] = ['hq', 'tech', 'design', 'marketing']
+  const screenTextures = {} as Record<StudioBoardTheme, THREE.CanvasTexture | null>
+  const boardTextures = {} as Record<StudioBoardTheme, THREE.CanvasTexture | null>
+  for (const th of themes) {
+    screenTextures[th] = createClayScreenTexture(th, maxAnisotropy, registry)
+    boardTextures[th] = createClayBoardTexture(th, maxAnisotropy, registry)
+  }
+
+  return {
+    clayColorShiftMap,
+    clayPinchBumpMap,
+    clayRoughnessMap,
+    clayWoodMap: clayWood.map,
+    clayWoodBump: clayWood.bump,
+    clayStoneTileMap: clayStone.map,
+    clayStoneTileBump: clayStone.bump,
+    clayRugMap: clayRug.map,
+    clayRugBump: clayRug.bump,
+    clayFabricBump,
+    clayPondMap,
+    clayPlaqueMap,
+    screenTextures,
+    boardTextures,
+    dispose() {
+      for (const tex of registry) {
+        tex.dispose()
+      }
+      registry.length = 0
+    },
+  }
+}
