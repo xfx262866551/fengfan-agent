@@ -111,6 +111,7 @@ func RegisterTenantRoutes(
 			tenantRoutes.GET("/departments/:id/managers", g.Viewer(), orgHandler.ListDepartmentManagers)
 			tenantRoutes.POST("/departments/:id/managers", g.Admin(), orgHandler.SetDepartmentManager)
 			tenantRoutes.DELETE("/departments/:id/managers/:user_id", g.Admin(), orgHandler.UnsetDepartmentManager)
+			tenantRoutes.POST("/departments/:id/members", g.Viewer(), orgHandler.AddDepartmentMember)
 			// 加入申请：任何登录用户可提交/查看自己的；列表与审批在公司管理者。
 			tenantRoutes.POST("/join-requests", g.Viewer(), orgHandler.CreateJoinRequest)
 			tenantRoutes.GET("/join-requests/mine", g.Viewer(), orgHandler.ListMyJoinRequests)

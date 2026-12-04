@@ -49,15 +49,34 @@
             </div>
           </div>
 
+          <div class="office-field-grid">
+            <label class="office-field">
+              <span class="office-field__label">空间人数上限</span>
+              <input
+                v-model.number="deptForm.capacity"
+                type="number"
+                min="1"
+                max="99"
+                class="office-field__input is-num"
+              />
+            </label>
+
+            <label class="office-field">
+              <span class="office-field__label">所在楼层</span>
+              <select v-model.number="deptForm.floorNo" class="office-field__select">
+                <option v-if="mode === 'dept-create'" :value="0">自动顺延楼层（每层 6 间）</option>
+                <option v-for="fl in [1, 2, 3, 4, 5, 6]" :key="fl" :value="fl">{{ fl }}F 楼层</option>
+              </select>
+            </label>
+          </div>
+
           <label class="office-field">
-            <span class="office-field__label">空间人数上限</span>
-            <input
-              v-model.number="deptForm.capacity"
-              type="number"
-              min="1"
-              max="99"
-              class="office-field__input is-num"
-            />
+            <span class="office-field__label">室内装潢风格</span>
+            <select v-model="deptForm.zoneStyle" class="office-field__select">
+              <option v-for="st in ZONE_STYLE_LIST" :key="st.value" :value="st.value">
+                {{ st.label }}
+              </option>
+            </select>
           </label>
 
           <label class="office-field">
@@ -71,6 +90,29 @@
               @keydown.enter.prevent="submitDept"
             />
           </label>
+
+          <div v-if="mode === 'dept-create' && companyAdmin && archivedDepts.length" class="office-sublist-box">
+            <div class="office-field__row">
+              <span class="office-field__label">已封存部门空间（可一键恢复启用）</span>
+              <span class="office-field__status-preview">{{ archivedDepts.length }} 间</span>
+            </div>
+            <div class="office-sublist">
+              <div v-for="ad in archivedDepts" :key="ad.id" class="office-sublist__row">
+                <div class="office-sublist__info">
+                  <strong>{{ ad.name }}</strong>
+                  <span>原成员 {{ ad.member_count }} 人 · 已封存冻结</span>
+                </div>
+                <OfficeIconButton
+                  icon="restore"
+                  :label="`恢复启用部门「${ad.name}」`"
+                  size="sm"
+                  variant="primary"
+                  :disabled="restoringDeptId === ad.id"
+                  @click="restoreArchivedDept(ad)"
+                />
+              </div>
+            </div>
+          </div>
         </div>
 
         <footer class="office-modal__foot">
@@ -146,6 +188,40 @@
 
         <template v-else>
           <div class="office-modal__body">
+            <!-- 待审批无部门员工入部申请闭环队列（公司管理员专属） -->
+            <div v-if="companyAdmin && pendingJoinRequests.length" class="office-sublist-box is-join">
+              <div class="office-field__row">
+                <span class="office-field__label">待审批入部申请</span>
+                <span class="office-field__status-preview">{{ pendingJoinRequests.length }} 条待办</span>
+              </div>
+              <div class="office-sublist">
+                <div v-for="jr in pendingJoinRequests" :key="jr.id" class="office-sublist__row">
+                  <div class="office-sublist__info">
+                    <strong>{{ jr.username || jr.email || jr.user_id }} → {{ deptNameById(jr.dept_tenant_id) }}</strong>
+                    <span>{{ jr.reason || '申请加入部门协同办公' }}</span>
+                  </div>
+                  <div class="office-status-icons">
+                    <OfficeIconButton
+                      icon="check"
+                      label="批准入驻并自动创建部门个人库"
+                      size="sm"
+                      variant="primary"
+                      :disabled="reviewingRequestId === jr.id"
+                      @click="handleJoinReview(jr, 'approve')"
+                    />
+                    <OfficeIconButton
+                      icon="close"
+                      label="驳回该入驻申请"
+                      size="sm"
+                      variant="danger"
+                      :disabled="reviewingRequestId === jr.id"
+                      @click="handleJoinReview(jr, 'reject')"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+
             <div v-if="canCreateSystemUser" class="office-mode-bar">
               <span class="office-field__label">入驻方式：{{ humanAddMode === 'create' ? '新建系统账号并入驻' : '邀请已有注册账号' }}</span>
               <div class="office-status-icons">
@@ -168,9 +244,13 @@
 
             <label class="office-field">
               <span class="office-field__label">入驻目标部门</span>
-              <select v-model.number="humanForm.deptTenantId" class="office-field__select">
+              <select
+                v-model.number="humanForm.deptTenantId"
+                class="office-field__select"
+                :disabled="!companyAdmin && selectableHumanDepts.length <= 1"
+              >
                 <option
-                  v-for="d in realDepartments"
+                  v-for="d in selectableHumanDepts"
                   :key="d.backendTenantId"
                   :value="d.backendTenantId"
                 >
@@ -218,7 +298,7 @@
                 <select v-model="humanForm.role" class="office-field__select">
                   <option value="contributor">部门成员（可协作/起草）</option>
                   <option value="viewer">只读成员</option>
-                  <option value="admin">部门管理员</option>
+                  <option v-if="companyAdmin" value="admin">部门管理员</option>
                 </select>
               </label>
 
@@ -263,6 +343,24 @@
         </header>
 
         <div class="office-modal__body">
+          <div v-if="companyAdmin && canToggleEditingEmpManager" class="office-mode-bar">
+            <span class="office-field__label">
+              组织权限：{{ isEditingEmpManager ? '🛡️ 本部门管理员' : '普通部门成员' }}
+            </span>
+            <OfficeIconButton
+              icon="shield"
+              size="sm"
+              :variant="isEditingEmpManager ? 'active' : 'primary'"
+              :disabled="togglingManager"
+              :label="
+                isEditingEmpManager
+                  ? '取消该员工的部门管理员权限（降为普通成员）'
+                  : '任命该员工为本部门管理员（立即生效）'
+              "
+              @click="toggleEditingEmpManager"
+            />
+          </div>
+
           <label class="office-field">
             <span class="office-field__label">岗位头衔</span>
             <input
@@ -485,8 +583,19 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 
-import { addMember, type TenantRole } from '@/api/tenant/members'
-import { createSystemUser } from '@/api/system'
+import type { TenantRole } from '@/api/tenant/members'
+import {
+  addDepartmentMember,
+  listDepartmentManagers,
+  listDepartments,
+  listPendingJoinRequests,
+  reviewJoinRequest,
+  setDepartmentManager,
+  setDepartmentStatus,
+  unsetDepartmentManager,
+  type Department,
+  type DepartmentJoinRequest,
+} from '@/api/organization/departments'
 import {
   getOfficeAISeats,
   OFFICE_AI_SEAT_LIMIT,
@@ -523,6 +632,14 @@ const JOB_CATEGORY_LIST: ReadonlyArray<{ value: OfficeJobCategory; label: string
   { value: 'general', label: '综合职能 · 治愈绿植' },
 ]
 
+const ZONE_STYLE_LIST: ReadonlyArray<{ value: string; label: string }> = [
+  { value: 'modern_glass', label: '现代通透玻璃 · 轻盈明亮' },
+  { value: 'warm_wood', label: '暖调原木工坊 · 温润亲和' },
+  { value: 'tech_lab', label: '极客研发实验舱 · 冷静专注' },
+  { value: 'creative_loft', label: '创意设计阁楼 · 灵动跳跃' },
+  { value: 'executive_oak', label: '高管胡桃木厅 · 稳重典雅' },
+]
+
 const props = defineProps<{
   mode: OfficeModalMode
   tenantId: number
@@ -541,7 +658,14 @@ const emit = defineEmits<{
   (e: 'close'): void
   (
     e: 'submit-dept',
-    payload: { name: string; color: string; capacity: number; description: string },
+    payload: {
+      name: string
+      color: string
+      capacity: number
+      description: string
+      floorNo: number
+      zoneStyle: string
+    },
   ): void
   (e: 'refresh-backend'): void
   (e: 'confirm-delete'): void
@@ -555,12 +679,39 @@ const realDepartments = computed(() =>
   props.departments.filter((d) => typeof d.backendTenantId === 'number' && d.backendTenantId > 0),
 )
 
-// 1. 部门表单
+const selectableHumanDepts = computed(() => {
+  if (props.companyAdmin) return realDepartments.value
+  const scoped = realDepartments.value.filter((d) => d.backendTenantId === props.tenantId)
+  return scoped.length ? scoped : realDepartments.value
+})
+
+// 1. 部门表单 + 已封存部门恢复列表
 const deptForm = reactive({
   name: '',
   color: MACARON_DEPT_COLORS[0] as string,
   capacity: 8,
+  floorNo: 0,
+  zoneStyle: 'modern_glass',
   description: '',
+})
+const allBackendDepts = ref<Department[]>([])
+const archivedDepts = computed(() =>
+  allBackendDepts.value.filter((d) => d.status === 'disabled'),
+)
+const restoringDeptId = ref<number | null>(null)
+
+// 待审批入驻申请（公司管理员可见）
+const pendingJoinRequests = ref<DepartmentJoinRequest[]>([])
+const reviewingRequestId = ref('')
+
+// 编辑员工时的部门管理员状态切换
+const isEditingEmpManager = ref(false)
+const togglingManager = ref(false)
+const canToggleEditingEmpManager = computed(() => {
+  const emp = props.editingEmp
+  if (!emp?.backendUserId || !emp.backendDeptTenantId) return false
+  const dept = props.departments.find((d) => d.backendTenantId === emp.backendDeptTenantId)
+  return Boolean(dept && !dept.isHq)
 })
 
 // 2. 真实员工账号入驻表单
@@ -621,10 +772,121 @@ const totalPickedAI = computed(
 )
 
 function defaultBackendDeptId(): number {
-  if (props.presetDeptTenantId && realDepartments.value.some((d) => d.backendTenantId === props.presetDeptTenantId)) {
+  const pool = props.mode === 'human-add' ? selectableHumanDepts.value : realDepartments.value
+  if (props.presetDeptTenantId && pool.some((d) => d.backendTenantId === props.presetDeptTenantId)) {
     return props.presetDeptTenantId
   }
-  return realDepartments.value[0]?.backendTenantId ?? props.tenantId
+  return pool[0]?.backendTenantId ?? props.tenantId
+}
+
+function deptNameById(deptTenantId: number): string {
+  const fromSim = props.departments.find((d) => d.backendTenantId === deptTenantId)
+  if (fromSim) return fromSim.name
+  const fromAll = allBackendDepts.value.find((d) => d.id === deptTenantId)
+  return fromAll?.name || `部门 #${deptTenantId}`
+}
+
+async function loadArchivedDepartments() {
+  if (!props.companyAdmin) {
+    allBackendDepts.value = []
+    return
+  }
+  try {
+    const res = await listDepartments()
+    allBackendDepts.value = Array.isArray(res?.departments) ? res.departments : []
+  } catch {
+    allBackendDepts.value = []
+  }
+}
+
+async function restoreArchivedDept(dept: Department) {
+  if (!dept?.id || restoringDeptId.value !== null) return
+  restoringDeptId.value = dept.id
+  try {
+    await setDepartmentStatus(dept.id, 'active')
+    MessagePlugin.success(`已恢复启用部门「${dept.name}」，3D 房间已重新显现`)
+    await loadArchivedDepartments()
+    emit('refresh-backend')
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || '恢复部门失败')
+  } finally {
+    restoringDeptId.value = null
+  }
+}
+
+async function loadJoinRequestsForAdmin() {
+  if (!props.companyAdmin) {
+    pendingJoinRequests.value = []
+    return
+  }
+  try {
+    const [reqRes, deptRes] = await Promise.all([
+      listPendingJoinRequests(),
+      listDepartments().catch(() => ({ departments: [] })),
+    ])
+    pendingJoinRequests.value = Array.isArray(reqRes?.requests) ? reqRes.requests : []
+    if (Array.isArray(deptRes?.departments)) {
+      allBackendDepts.value = deptRes.departments
+    }
+  } catch {
+    pendingJoinRequests.value = []
+  }
+}
+
+async function handleJoinReview(jr: DepartmentJoinRequest, action: 'approve' | 'reject') {
+  if (!jr?.id || reviewingRequestId.value) return
+  reviewingRequestId.value = jr.id
+  try {
+    await reviewJoinRequest(jr.id, action)
+    pendingJoinRequests.value = pendingJoinRequests.value.filter((item) => item.id !== jr.id)
+    MessagePlugin.success(
+      action === 'approve'
+        ? `已批准「${jr.username || jr.email || jr.user_id}」入驻部门`
+        : '已驳回该入驻申请',
+    )
+    emit('refresh-backend')
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || '审批入驻申请失败')
+  } finally {
+    reviewingRequestId.value = ''
+  }
+}
+
+async function loadEditingEmpManagerFlag() {
+  isEditingEmpManager.value = false
+  const emp = props.editingEmp
+  if (!props.companyAdmin || !emp?.backendUserId || !emp.backendDeptTenantId || !canToggleEditingEmpManager.value) {
+    return
+  }
+  try {
+    const res = await listDepartmentManagers(emp.backendDeptTenantId)
+    const managers = Array.isArray(res?.managers) ? res.managers : []
+    isEditingEmpManager.value = managers.some((m: any) => m.user_id === emp.backendUserId)
+  } catch {
+    isEditingEmpManager.value = false
+  }
+}
+
+async function toggleEditingEmpManager() {
+  const emp = props.editingEmp
+  if (!emp?.backendUserId || !emp.backendDeptTenantId || togglingManager.value) return
+  togglingManager.value = true
+  try {
+    if (isEditingEmpManager.value) {
+      await unsetDepartmentManager(emp.backendDeptTenantId, emp.backendUserId)
+      isEditingEmpManager.value = false
+      MessagePlugin.success(`已将「${emp.name}」调整为普通部门成员`)
+    } else {
+      await setDepartmentManager(emp.backendDeptTenantId, emp.backendUserId)
+      isEditingEmpManager.value = true
+      MessagePlugin.success(`已任命「${emp.name}」为本部门管理员`)
+    }
+    emit('refresh-backend')
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || '调整部门管理员权限失败')
+  } finally {
+    togglingManager.value = false
+  }
 }
 
 watch(
@@ -637,11 +899,16 @@ watch(
       deptForm.color =
         MACARON_DEPT_COLORS[props.departments.length % MACARON_DEPT_COLORS.length]!
       deptForm.capacity = 8
+      deptForm.floorNo = 0
+      deptForm.zoneStyle = 'modern_glass'
       deptForm.description = ''
+      void loadArchivedDepartments()
     } else if (m === 'dept-edit' && props.editingDept) {
       deptForm.name = props.editingDept.name
       deptForm.color = props.editingDept.color
       deptForm.capacity = props.editingDept.capacity
+      deptForm.floorNo = props.editingDept.floorNo || 1
+      deptForm.zoneStyle = props.editingDept.zoneStyle || 'modern_glass'
       deptForm.description = props.editingDept.description
     } else if (m === 'human-add') {
       humanAddMode.value = props.canCreateSystemUser ? 'create' : 'invite'
@@ -651,10 +918,12 @@ watch(
       humanForm.password = ''
       humanForm.role = 'contributor'
       humanForm.jobTitle = ''
+      void loadJoinRequestsForAdmin()
     } else if (m === 'human-edit' && props.editingEmp) {
       profileForm.jobTitle = props.editingEmp.role === '部门成员' ? '' : props.editingEmp.role
       profileForm.jobCategory = (props.editingEmp.jobCategory as OfficeJobCategory) || 'general'
       profileForm.seatIndex = props.editingEmp.seatIndex ?? 0
+      void loadEditingEmpManagerFlag()
     } else if (m === 'ai-seats') {
       aiDeptTenantId.value = defaultBackendDeptId()
       quickAgent.name = ''
@@ -683,6 +952,8 @@ function submitDept() {
     color: deptForm.color,
     capacity: Math.max(1, Math.min(99, Number(deptForm.capacity) || 8)),
     description: deptForm.description.trim(),
+    floorNo: Math.max(0, Math.min(20, Math.round(Number(deptForm.floorNo) || 0))),
+    zoneStyle: deptForm.zoneStyle || 'modern_glass',
   })
 }
 
@@ -692,49 +963,31 @@ async function submitHumanAdd() {
   try {
     const email = humanForm.email.trim()
     const targetDeptId = humanForm.deptTenantId
-    let generatedPassword: string | undefined
-    let createdUserId = ''
+    const isCreate = humanAddMode.value === 'create' && props.canCreateSystemUser
+    const effectiveRole: 'contributor' | 'viewer' | 'admin' =
+      !props.companyAdmin || humanForm.role === 'owner'
+        ? humanForm.role === 'viewer'
+          ? 'viewer'
+          : 'contributor'
+        : humanForm.role
 
-    if (humanAddMode.value === 'create' && props.canCreateSystemUser) {
-      const payload: { username: string; email: string; password?: string } = {
-        username: humanForm.username.trim(),
-        email,
-      }
-      if (humanForm.password.trim()) {
-        payload.password = humanForm.password.trim()
-      }
-      const userRes = (await createSystemUser(payload as any)) as any
-      const userData = userRes?.data || userRes
-      createdUserId = userData?.user?.id || userData?.id || ''
-      generatedPassword = userData?.generated_password || userData?.generatedPassword
-    }
-
-    // 将真实系统账号加入目标部门空间（POST /api/v1/tenants/:id/members）
-    const memberRes = await addMember(targetDeptId, {
+    const res = await addDepartmentMember(targetDeptId, {
       email,
-      role: humanForm.role,
+      role: effectiveRole,
+      create_account: isCreate,
+      username: isCreate ? humanForm.username.trim() : undefined,
+      password: isCreate && humanForm.password.trim() ? humanForm.password.trim() : undefined,
+      job_title: humanForm.jobTitle.trim() || undefined,
+      job_category: 'general',
     })
-    const finalUserId = memberRes?.data?.user_id || createdUserId
-
-    // 如有填写岗位头衔则同步落库 user_office_profiles
-    if (finalUserId && humanForm.jobTitle.trim()) {
-      try {
-        await updateOfficeMemberProfile(props.tenantId, finalUserId, {
-          job_title: humanForm.jobTitle.trim(),
-          job_category: 'general',
-          seat_index: 0,
-          target_tenant_id: targetDeptId,
-        })
-      } catch {
-        // 成员已成功入驻，岗位补充失败不回滚入驻
-      }
-    }
+    const resultData = res?.data || (res as any)
+    const generatedPassword = resultData?.generated_password
 
     emit('refresh-backend')
 
     if (generatedPassword) {
       createdCredentials.value = {
-        username: humanForm.username.trim(),
+        username: resultData?.username || humanForm.username.trim(),
         email,
         password: generatedPassword,
       }
@@ -1138,6 +1391,58 @@ async function submitAISeats() {
   font-size: var(--app-text-sm);
   font-weight: 700;
   color: #047857;
+}
+
+.office-sublist-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  border-radius: var(--app-radius-lg);
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  background: rgba(248, 250, 252, 0.85);
+}
+
+.office-sublist-box.is-join {
+  border-color: rgba(59, 130, 246, 0.34);
+  background: rgba(239, 246, 255, 0.72);
+}
+
+.office-sublist {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 152px;
+  overflow-y: auto;
+}
+
+.office-sublist__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--app-radius-md);
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+}
+
+.office-sublist__info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.office-sublist__info strong {
+  font-size: var(--app-text-xs);
+  color: #0f172a;
+}
+
+.office-sublist__info span {
+  font-size: var(--app-text-2xs);
+  color: #64748b;
 }
 
 .office-modal__foot {

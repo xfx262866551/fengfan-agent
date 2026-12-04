@@ -132,9 +132,14 @@
             />
             <OfficeIconButton
               icon="user-plus"
-              label="添加真实员工账号入驻部门"
+              :label="
+                pendingJoinCount > 0
+                  ? `添加真实员工入驻（有 ${pendingJoinCount} 条待审批申请）`
+                  : '添加真实员工账号入驻部门'
+              "
               shortcut="E"
               size="sm"
+              :variant="pendingJoinCount > 0 ? 'active' : 'default'"
               :disabled="!simSnapshot.departments.length"
               @click="openHumanAddModal()"
             />
@@ -429,7 +434,13 @@
             </span>
             <div class="office-detail__identity">
               <h3 class="office-detail__name">{{ selectedEmployee.name }}</h3>
-              <span class="office-detail__sub">{{ selectedEmployee.role }}</span>
+              <span class="office-detail__sub">
+                {{
+                  selectedEmployee.backendUserId && selectedDeptManagerIds.has(selectedEmployee.backendUserId)
+                    ? `🛡️ 部门管理员 · ${selectedEmployee.role}`
+                    : selectedEmployee.role
+                }}
+              </span>
             </div>
           </div>
 
@@ -472,7 +483,9 @@
                 :label="
                   selectedEmployee.backendUserId === authStore.user?.id
                     ? '打开我的个人控制台'
-                    : '查看推进时间轴与下发工作批示'
+                    : canAudit
+                      ? '查看推进时间轴与下发工作批示'
+                      : '查看同僚工作状态摘要'
                 "
                 size="md"
                 variant="primary"
@@ -484,6 +497,18 @@
                 label="修改员工岗位头衔与固定工位"
                 size="md"
                 @click="openHumanEditModal(selectedEmployee)"
+              />
+              <OfficeIconButton
+                v-if="authStore.isCompanyAdmin && !selectedEmployeeDept?.isHq && selectedEmployee.backendUserId"
+                icon="shield"
+                :variant="selectedDeptManagerIds.has(selectedEmployee.backendUserId) ? 'active' : 'default'"
+                :label="
+                  selectedDeptManagerIds.has(selectedEmployee.backendUserId)
+                    ? '取消该员工的部门管理员权限'
+                    : '任命该员工为本部门管理员'
+                "
+                size="md"
+                @click="toggleSelectedEmployeeManager"
               />
               <OfficeIconButton
                 v-if="authStore.isCompanyAdmin && selectedEmployee.backendUserId !== authStore.user?.id"
@@ -888,7 +913,14 @@ import {
 } from '@/components/office3d/officeBrandModel'
 import type { OfficePresenceItem, SupervisorDirective } from '@/api/officeCollaboration'
 import { getDirectiveInbox } from '@/api/officeCollaboration'
-import { createDepartment, setDepartmentStatus } from '@/api/organization/departments'
+import {
+  createDepartment,
+  listDepartmentManagers,
+  listPendingJoinRequests,
+  setDepartmentManager,
+  setDepartmentStatus,
+  unsetDepartmentManager,
+} from '@/api/organization/departments'
 import {
   getOfficeAISeats,
   updateOfficeAISeats,
@@ -927,8 +959,10 @@ const lifecycleMode = ref<'transfer' | 'offboard'>('transfer')
 const lifecycleTarget = ref<LifecycleMemberTarget | null>(null)
 
 const canCreateSystemUser = computed(() =>
-  Boolean(authStore.hasRole('admin') || authStore.isCompanyAdmin),
+  Boolean(authStore.isCompanyAdmin || authStore.isSystemAdmin),
 )
+const pendingJoinCount = ref(0)
+const selectedDeptManagerIds = ref<Set<string>>(new Set())
 
 const nowRef = ref(new Date())
 let clockTimer: number | null = null
@@ -1079,6 +1113,8 @@ async function handleDeptSubmit(payload: {
   color: string
   capacity: number
   description: string
+  floorNo: number
+  zoneStyle: string
 }) {
   const currentMode = modalMode.value
   modalMode.value = 'none'
@@ -1087,10 +1123,18 @@ async function handleDeptSubmit(payload: {
   if (currentMode === 'dept-create') {
     try {
       const res = await createDepartment(payload.name)
-      const newTenantId = Number(
-        res?.department?.id ?? res?.data?.department?.id ?? res?.id ?? res?.data?.id ?? 0,
-      )
+      const createdDept = res?.department ?? res?.data?.department ?? res?.data ?? res
+      const newTenantId = Number(createdDept?.id ?? 0)
       if (newTenantId > 0) {
+        const createdCfg = createdDept?.office_config
+        const resolvedFloor =
+          payload.floorNo >= 1
+            ? payload.floorNo
+            : (createdCfg?.floor_no && createdCfg.floor_no >= 1 ? createdCfg.floor_no : 1)
+        const resolvedSort =
+          typeof createdCfg?.sort_order === 'number'
+            ? createdCfg.sort_order
+            : (simSnapshot.value.departments.length + 1) * 10
         simEngine.setDepartmentRoomMeta(newTenantId, {
           capacity: payload.capacity,
           description: payload.description,
@@ -1099,8 +1143,9 @@ async function handleDeptSubmit(payload: {
           name: payload.name,
           office_config: {
             zone_color: payload.color,
-            floor_no: 1,
-            sort_order: (simSnapshot.value.departments.length + 1) * 10,
+            floor_no: resolvedFloor,
+            sort_order: resolvedSort,
+            zone_style: payload.zoneStyle || createdCfg?.zone_style || 'modern_glass',
           },
         })
         await onConfigUpdated()
@@ -1112,6 +1157,12 @@ async function handleDeptSubmit(payload: {
     }
   } else if (currentMode === 'dept-edit' && editingDept.value?.backendTenantId) {
     const targetId = editingDept.value.backendTenantId
+    const preservedFloor =
+      payload.floorNo >= 1 ? payload.floorNo : (editingDept.value.floorNo || 1)
+    const preservedSort =
+      typeof editingDept.value.sortOrder === 'number' ? editingDept.value.sortOrder : 10
+    const preservedStyle =
+      payload.zoneStyle || editingDept.value.zoneStyle || 'modern_glass'
     try {
       simEngine.setDepartmentRoomMeta(targetId, {
         capacity: payload.capacity,
@@ -1121,8 +1172,9 @@ async function handleDeptSubmit(payload: {
         name: payload.name,
         office_config: {
           zone_color: payload.color,
-          floor_no: 1,
-          sort_order: 10,
+          floor_no: preservedFloor,
+          sort_order: preservedSort,
+          zone_style: preservedStyle,
         },
       })
       await onConfigUpdated()
@@ -1469,9 +1521,10 @@ const simMappedZones = computed(() =>
   simSnapshot.value.departments.map((d, idx) => ({
     tenant_id: d.backendTenantId ?? idx + 100,
     name: d.name,
-    floor_no: 1,
-    sort_order: idx + 1,
+    floor_no: d.floorNo ?? 1,
+    sort_order: d.sortOrder ?? idx + 1,
     zone_color: d.color,
+    zone_style: d.zoneStyle,
     is_hq: Boolean(d.isHq),
     total_members: d.memberCount,
     working_members: d.workingCount,
@@ -1914,10 +1967,65 @@ function openBulkDrawer() {
   drawerVisible.value = true
 }
 
+async function refreshSelectedDeptManagers() {
+  const dept = selectedEmployeeDept.value || selectedDepartment.value
+  if (!authStore.isCompanyAdmin || !dept?.backendTenantId || dept.isHq) {
+    selectedDeptManagerIds.value = new Set()
+    return
+  }
+  try {
+    const res = await listDepartmentManagers(dept.backendTenantId)
+    const managers = Array.isArray(res?.managers) ? res.managers : []
+    selectedDeptManagerIds.value = new Set(
+      managers.map((m: any) => String(m.user_id || '')).filter(Boolean),
+    )
+  } catch {
+    selectedDeptManagerIds.value = new Set()
+  }
+}
+
+async function toggleSelectedEmployeeManager() {
+  const emp = selectedEmployee.value
+  const dept = selectedEmployeeDept.value
+  if (!authStore.isCompanyAdmin || !emp?.backendUserId || !dept?.backendTenantId || dept.isHq) return
+  try {
+    if (selectedDeptManagerIds.value.has(emp.backendUserId)) {
+      await unsetDepartmentManager(dept.backendTenantId, emp.backendUserId)
+      MessagePlugin.success(`已取消「${emp.name}」的部门管理员权限`)
+    } else {
+      await setDepartmentManager(dept.backendTenantId, emp.backendUserId)
+      MessagePlugin.success(`已任命「${emp.name}」为「${dept.name}」部门管理员`)
+    }
+    await refreshSelectedDeptManagers()
+    await onConfigUpdated()
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || '变更部门管理员权限失败')
+  }
+}
+
+watch(
+  () => [selectedEmployeeDept.value?.backendTenantId, selectedDepartment.value?.backendTenantId] as const,
+  () => {
+    void refreshSelectedDeptManagers()
+  },
+)
+
 async function reload() {
   if (!tenantId.value) return
   await store.load(tenantId.value)
   simEngine.syncFromBackend(store.zones, store.items, scopeName.value)
+  if (authStore.isCompanyAdmin) {
+    listPendingJoinRequests()
+      .then((res) => {
+        pendingJoinCount.value = Array.isArray(res?.requests) ? res.requests.length : 0
+      })
+      .catch(() => {
+        pendingJoinCount.value = 0
+      })
+    void refreshSelectedDeptManagers()
+  } else {
+    pendingJoinCount.value = 0
+  }
 }
 
 function syncSceneStructure() {

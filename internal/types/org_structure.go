@@ -278,3 +278,29 @@ type TransferDepartmentResult struct {
 	MovedCustomAgentIDs     []string `json:"moved_custom_agent_ids"`
 	PreservedAgentIDs       []string `json:"preserved_agent_ids,omitempty"`
 }
+
+// AddDepartmentMemberRequest 部门真实员工账号入驻请求（任务195/A106）。
+//   - CreateAccount=false：拉入已注册系统账号（公司管理员与本部门管理员可用）；
+//   - CreateAccount=true：新建系统员工账号并原子入驻目标部门（仅公司管理员可用）。
+type AddDepartmentMemberRequest struct {
+	Email         string      `json:"email" binding:"required,email"`
+	Role          TenantRole  `json:"role"`
+	CreateAccount bool        `json:"create_account"`
+	Username      string      `json:"username"`
+	Password      *string     `json:"password,omitempty"`
+	JobTitle      string      `json:"job_title"`
+	JobCategory   JobCategory `json:"job_category"`
+}
+
+// AddDepartmentMemberResult 部门真实员工账号入驻返回结果。
+type AddDepartmentMemberResult struct {
+	UserID            string      `json:"user_id"`
+	Username          string      `json:"username"`
+	Email             string      `json:"email"`
+	DepartmentID      uint64      `json:"department_id"`
+	DepartmentName    string      `json:"department_name"`
+	Role              TenantRole  `json:"role"`
+	JobTitle          string      `json:"job_title,omitempty"`
+	JobCategory       JobCategory `json:"job_category,omitempty"`
+	GeneratedPassword string      `json:"generated_password,omitempty"`
+}

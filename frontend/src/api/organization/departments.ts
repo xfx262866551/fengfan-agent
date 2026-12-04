@@ -117,6 +117,34 @@ export const setDepartmentManager = (id: number, userId: string): Promise<any> =
 export const unsetDepartmentManager = (id: number, userId: string): Promise<any> =>
   del(`/api/v1/tenants/departments/${id}/managers/${userId}`)
 
+export interface AddDepartmentMemberPayload {
+  email: string
+  role?: 'contributor' | 'viewer' | 'admin'
+  create_account?: boolean
+  username?: string
+  password?: string
+  job_title?: string
+  job_category?: string
+}
+
+export interface AddDepartmentMemberResult {
+  user_id: string
+  username: string
+  email: string
+  department_id: number
+  department_name: string
+  role: string
+  job_title?: string
+  job_category?: string
+  generated_password?: string
+}
+
+export const addDepartmentMember = (
+  id: number,
+  payload: AddDepartmentMemberPayload,
+): Promise<{ success?: boolean; data?: AddDepartmentMemberResult }> =>
+  post(`/api/v1/tenants/departments/${id}/members`, payload)
+
 export const listDepartmentKBs = (): Promise<any> => get('/api/v1/tenants/departments/kbs')
 
 // 任务70/A61：公司员工列表（设部门管理者下拉用；仅公司管理者可读）。

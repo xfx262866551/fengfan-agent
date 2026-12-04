@@ -93,6 +93,11 @@ type OrgStructureService interface {
 	// the user as a department member and provisions their personal KB in
 	// the department tenant (A51④ / design D3).
 	ReviewJoinRequest(ctx context.Context, caller types.Caller, requestID string, approve bool) (*types.DepartmentJoinRequest, error)
+
+	// AddDepartmentMember onboards a real user account into an active company
+	// department (or company HQ for CompanyAdmin), enforcing role boundaries,
+	// single-department membership, personal-KB provisioning, and audit logging.
+	AddDepartmentMember(ctx context.Context, caller types.Caller, departmentID uint64, req types.AddDepartmentMemberRequest) (*types.AddDepartmentMemberResult, error)
 }
 
 // KBBorrowService 阶段 1d 借调/分享/再分配（任务63/64，A56–A58）。

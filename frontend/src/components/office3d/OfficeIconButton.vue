@@ -155,6 +155,16 @@
         <rect x="9" y="9" width="13" height="13" rx="2" />
         <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
       </template>
+      <!-- 部门管理员权限盾牌 -->
+      <template v-else-if="icon === 'shield'">
+        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
+        <path d="M9 12l2 2 4-4" />
+      </template>
+      <!-- 恢复启用已封存部门 -->
+      <template v-else-if="icon === 'restore'">
+        <path d="M3 7v6h6" />
+        <path d="M21 17a9 9 0 0 0-15-6.7L3 13" />
+      </template>
       <!-- 确认勾号 -->
       <template v-else-if="icon === 'check'">
         <path d="M20 6L9 17l-5-5" />
@@ -190,6 +200,8 @@ export type OfficeIconName =
   | 'palette'
   | 'directive'
   | 'copy'
+  | 'shield'
+  | 'restore'
   | 'edit'
   | 'trash'
   | 'transfer'

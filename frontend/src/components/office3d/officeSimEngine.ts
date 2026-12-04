@@ -24,6 +24,9 @@ export interface SimDepartment {
   z: number
   backendTenantId?: number
   isHq?: boolean
+  floorNo?: number
+  sortOrder?: number
+  zoneStyle?: string
 }
 
 export interface SimEmployee {
@@ -156,6 +159,9 @@ export interface CreateDepartmentInput {
   description?: string
   backendTenantId?: number
   isHq?: boolean
+  floorNo?: number
+  sortOrder?: number
+  zoneStyle?: string
 }
 
 export interface UpdateDepartmentInput {
@@ -389,6 +395,9 @@ export class OfficeSimEngine {
         z: 0,
         backendTenantId: z.tenant_id,
         isHq: Boolean(z.is_hq),
+        floorNo: z.floor_no && z.floor_no >= 1 ? z.floor_no : 1,
+        sortOrder: typeof z.sort_order === 'number' ? z.sort_order : idx * 10,
+        zoneStyle: z.zone_style || 'modern_glass',
       }
     })
 

@@ -51,6 +51,37 @@ type reviewJoinRequestRequest struct {
 	Action string `json:"action" binding:"required,oneof=approve reject" extensions:"x-agent"` // approve 或 reject
 }
 
+// AddDepartmentMember godoc
+// @Summary      添加真实员工账号入驻部门
+// @Description  公司管理员可为全公司任一活跃部门（含直接新建系统员工账号或拉入已有账号）办理入驻；本部门管理员仅可将已注册账号作为成员拉入本部门。
+// @Tags         组织架构
+// @Accept       json
+// @Produce      json
+// @Param        id    path  string                            true  "目标部门 ID"
+// @Param        body  body  types.AddDepartmentMemberRequest  true  "入驻信息"
+// @Success      200   {object}  map[string]interface{}
+// @Failure      403   {object}  map[string]string
+// @Security     Bearer
+// @Router       /tenants/departments/{id}/members [post]
+func (h *OrgStructureHandler) AddDepartmentMember(c *gin.Context) {
+	ctx := c.Request.Context()
+	departmentID, ok := parseDepartmentID(c)
+	if !ok {
+		return
+	}
+	var req types.AddDepartmentMemberRequest
+	if !bindJSON(c, &req) {
+		return
+	}
+	res, err := h.orgService.AddDepartmentMember(ctx, orgCaller(c), departmentID, req)
+	if err != nil {
+		logger.ErrorWithFields(ctx, err, map[string]interface{}{"department_id": departmentID})
+		c.Error(err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": res})
+}
+
 func orgCaller(c *gin.Context) types.Caller {
 	return types.CallerFromContext(c.Request.Context())
 }
