@@ -1,5 +1,5 @@
 <template>
-  <div class="office-view">
+  <div class="office-view" :style="{ background: atmospherePalette.stageGradient }">
     <!-- 3D 画布容器（仅在 3d 模式与 WebGL 可用时渲染） -->
     <div ref="sceneHost" class="office-view__stage" :class="{ 'is-hidden': effectiveMode !== '3d' }"></div>
 
@@ -37,6 +37,8 @@
       v-model:search-keyword="searchKeyword"
       v-model:campus-view="campusView"
       v-model:active-floor="activeFloor"
+      v-model:time-mode="timeMode"
+      v-model:weather="weatherKind"
       :total-members="totalMembers"
       :working-members="workingMembers"
       :scope-name="scopeName"
@@ -47,6 +49,9 @@
       :floors="campusFloors"
       :rooms="campusRooms"
       :active-dept-name="activeDeptName"
+      :clock-text="clockSnapshot.clockText"
+      :atmosphere-summary="clockSnapshot.summaryLabel"
+      :architect-open="architectVisible"
       :can-audit="canAudit"
       :can-manage="canAudit"
       :avatar-skin="avatarSkin"
@@ -56,6 +61,7 @@
       :page-count="pageCount"
       @focus-member="onFocusMember"
       @pick-room="enterDepartment"
+      @toggle-architect="architectVisible = !architectVisible"
       @toggle-skin="onToggleSkin"
       @toggle-saver="onToggleSaver"
       @open-ledger="ledgerVisible = true"
@@ -102,6 +108,19 @@
       :company-admin="authStore.isCompanyAdmin"
       :department-admin="authStore.isDepartmentAdmin"
       @updated="onConfigUpdated"
+    />
+
+    <!-- 双点医院式实时区域蓝图与工位编排侧栏（非模态磨砂面板，保持 3D 沙盘实时联动） -->
+    <OfficeZoneArchitectDrawer
+      v-if="canAudit"
+      v-model:visible="architectVisible"
+      :tenant-id="tenantId"
+      :active-dept-tenant-id="activeDeptTenantId || undefined"
+      :company-admin="authStore.isCompanyAdmin"
+      :department-admin="authStore.isDepartmentAdmin"
+      @updated="onConfigUpdated"
+      @focus-room="enterDepartment"
+      @focus-member="onFocusMember"
     />
 
     <!-- 任务183/A94：指令追溯台账（多条件检索 + 安全导出） -->
@@ -204,6 +223,13 @@ import OfficeMemberList from '@/components/office3d/OfficeMemberList.vue'
 import EmployeeActivityDrawer from '@/components/office3d/EmployeeActivityDrawer.vue'
 import DirectiveAuditLedgerModal from '@/components/office3d/DirectiveAuditLedgerModal.vue'
 import OfficeConfigDrawer from '@/components/office3d/OfficeConfigDrawer.vue'
+import OfficeZoneArchitectDrawer from '@/components/office3d/OfficeZoneArchitectDrawer.vue'
+import {
+  atmospherePaletteFor,
+  buildClockSnapshot,
+  type TimeControlMode,
+  type WeatherKind,
+} from '@/components/office3d/officeAtmosphere'
 // 任务191/A102：办公室首页壳层的功能组件（菜单、控制台、接待工位）。
 import OfficeBottomChatBar from '@/components/office-shell/OfficeBottomChatBar.vue'
 import PersonalConsoleOverlay from '@/components/office-shell/PersonalConsoleOverlay.vue'
@@ -518,6 +544,41 @@ const streaming = computed(() => store.streaming)
 
 const tenantId = computed(() => authStore.effectiveTenantId ?? 0)
 const configVisible = ref(false)
+const architectVisible = ref(false)
+
+// 世界时钟、昼夜光影与天气持久化偏好
+const PREF_TIME_MODE = 'weknora:office-time-mode:v1'
+const PREF_WEATHER = 'weknora:office-weather:v1'
+const timeMode = ref<TimeControlMode>(
+  (localStorage.getItem(PREF_TIME_MODE) as TimeControlMode) || 'auto',
+)
+const weatherKind = ref<WeatherKind>(
+  (localStorage.getItem(PREF_WEATHER) as WeatherKind) || 'clear',
+)
+const clockNow = ref(new Date())
+let clockTimer: number | null = null
+
+const clockSnapshot = computed(() =>
+  buildClockSnapshot({ timeMode: timeMode.value, weather: weatherKind.value }, clockNow.value),
+)
+const atmospherePalette = computed(() =>
+  atmospherePaletteFor(clockSnapshot.value.phase, weatherKind.value),
+)
+
+watch(timeMode, (v) => {
+  try {
+    localStorage.setItem(PREF_TIME_MODE, v)
+  } catch {
+    // ignore
+  }
+})
+watch(weatherKind, (v) => {
+  try {
+    localStorage.setItem(PREF_WEATHER, v)
+  } catch {
+    // ignore
+  }
+})
 
 /**
  * 园区是否可用：需要有分区数据。
@@ -934,6 +995,9 @@ async function mountScene() {
     // 标签页已隐藏，创建出来的场景会从"未暂停"开始跑帧。这里立刻补一次，
     // 否则第一次 occluded 变化前会白跑若干帧。
     scene.value.setPaused(sceneOccluded.value || pageHidden.value)
+    scene.value.setAtmosphere(atmospherePalette.value)
+    scene.value.setClockAngles(clockSnapshot.value.hourHandRad, clockSnapshot.value.minuteHandRad)
+    scene.value.setBlueprintMode(architectVisible.value)
   } catch (err) {
     // 任何初始化异常（驱动不支持、context 创建失败、着色器编译失败）都降级。
     degraded.value = true
@@ -1199,6 +1263,20 @@ watch(screenSaver, (style) => {
   scene.value?.setScreenSaver(style)
 })
 
+// 昼夜天气、实时钟楼指针与双点蓝图测绘网格实时联动 3D 场景
+watch(atmospherePalette, (pal) => {
+  scene.value?.setAtmosphere(pal)
+})
+watch(
+  () => [clockSnapshot.value.hourHandRad, clockSnapshot.value.minuteHandRad] as const,
+  ([hRad, mRad]) => {
+    scene.value?.setClockAngles(hRad, mRad)
+  },
+)
+watch(architectVisible, (open) => {
+  scene.value?.setBlueprintMode(open)
+})
+
 /**
  * 任务193/A104 返工 P1-2：把 `OfficeScene.setPaused()` 真正接上。
  *
@@ -1262,6 +1340,9 @@ onMounted(async () => {
     onDocumentVisibilityChange()
     document.addEventListener('visibilitychange', onDocumentVisibilityChange)
   }
+  clockTimer = window.setInterval(() => {
+    clockNow.value = new Date()
+  }, 15000)
   await reload()
   // 部门管理员/员工没有全公司分区数据，直接落在本部门 L2。
   if (!canOverview.value) campusViewState.value = 'department'
@@ -1288,6 +1369,10 @@ onBeforeUnmount(() => {
   }
   if (typeof document !== 'undefined') {
     document.removeEventListener('visibilitychange', onDocumentVisibilityChange)
+  }
+  if (clockTimer !== null) {
+    window.clearInterval(clockTimer)
+    clockTimer = null
   }
   store.stopStream()
   unmountScene()

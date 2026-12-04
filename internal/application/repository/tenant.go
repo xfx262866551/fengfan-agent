@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -26,9 +27,20 @@ func NewTenantRepository(db *gorm.DB) interfaces.TenantRepository {
 	return &tenantRepository{db: db}
 }
 
-// CreateTenant creates tenant
+// CreateTenant creates tenant (self-heals PostgreSQL tenants_id_seq if explicit-ID seed rows left sequence behind MAX(id)).
 func (r *tenantRepository) CreateTenant(ctx context.Context, tenant *types.Tenant) error {
-	return r.db.WithContext(ctx).Create(tenant).Error
+	autoID := tenant != nil && tenant.ID == 0
+	err := r.db.WithContext(ctx).Create(tenant).Error
+	if err != nil && autoID && r.db.Dialector != nil && r.db.Dialector.Name() == "postgres" && strings.Contains(err.Error(), "tenants_pkey") {
+		logger.Warnf(ctx, "tenants_pkey conflict on auto-ID insert; syncing tenants_id_seq to MAX(id) and retrying once")
+		if seqErr := r.db.WithContext(ctx).Exec(
+			`SELECT setval(pg_get_serial_sequence('tenants', 'id'), COALESCE((SELECT MAX(id) FROM tenants), 1), true)`,
+		).Error; seqErr == nil {
+			tenant.ID = 0
+			return r.db.WithContext(ctx).Create(tenant).Error
+		}
+	}
+	return err
 }
 
 // GetTenantByID gets tenant by ID

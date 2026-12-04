@@ -17,7 +17,9 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import {
   CAMPUS_ROOMS_PER_FLOOR,
   type CampusRoom,
+  type CampusZoneStyle,
 } from './officeCampusModel'
+import type { AtmosphereLightPalette } from './officeAtmosphere'
 import {
   createClayMaterial,
   getSharedClayMaterial,
@@ -69,6 +71,9 @@ export interface CampusBuildHandle {
   updateRoom: (room: CampusRoom) => void
   setActiveRoom: (tenantId: number) => void
   roomCenter: (tenantId: number) => THREE.Vector3 | null
+  setClockAngles: (hourRad: number, minuteRad: number) => void
+  applyAtmosphere: (palette: AtmosphereLightPalette) => void
+  animate: (elapsedSec: number) => void
   dispose: () => void
 }
 
@@ -400,16 +405,34 @@ export function buildCampus(options: CampusBuildOptions): CampusBuildHandle {
   const podiumBiscuitMat = clayMat('#c59b73', 0.78)
   const hqFloorMat = track(
     new THREE.MeshStandardMaterial({
-      color: '#f3e7d6',
-      roughness: 0.84,
+      color: '#f5ecde',
+      roughness: 0.82,
       metalness: 0.01,
     }),
   )
-  void loadOfficeTexture('carpet-texture.png', { repeat: [6, 4] }).then((tex) => {
+  void loadOfficeTexture('plaza-cobblestone.jpg', { repeat: [10, 6] }).then((tex) => {
+    if (!tex || disposed) return
+    plazaMat.map = tex
+    plazaMat.needsUpdate = true
+  })
+  void loadOfficeTexture('herringbone-oak.jpg', { repeat: [9, 6] }).then((tex) => {
     if (!tex || disposed) return
     hqFloorMat.map = tex
     hqFloorMat.needsUpdate = true
   })
+
+  const zoneFloorTextureMap: Record<CampusZoneStyle, string> = {
+    executive_oak: 'herringbone-oak.jpg',
+    tech_lab: 'tech-grid-tile.jpg',
+    creative_terrazzo: 'terrazzo-cream.jpg',
+    ops_carpet: 'carpet-texture.png',
+  }
+
+  const nightPointLights: THREE.PointLight[] = []
+  const animatedTrees: THREE.Group[] = []
+  const animatedKoi: Array<{ mesh: THREE.Object3D; baseAngle: number; radius: number }> = []
+  let clockHourPivot: THREE.Object3D | null = null
+  let clockMinutePivot: THREE.Object3D | null = null
 
   const creamWallMat = clayMat('#fbf3e4', 0.78)
   const terracottaTrimMat = clayMat('#de7a56', 0.74)
@@ -529,12 +552,12 @@ export function buildCampus(options: CampusBuildOptions): CampusBuildHandle {
     framingNode.add(stepMesh)
   }
 
-  // 前广场左侧：治愈系迷你陶土锦鲤水景池 + 原木公园长椅
+  // 前广场左侧：治愈系迷你陶土锦鲤水景池 + 双层雕塑喷泉（`courtyard-fountain.glb`）
   if (bldgWidth >= 26) {
     const pondGroup = new THREE.Group()
-    pondGroup.position.set(centerX - 11.5, -0.4, bldgMaxZ + 2.55)
+    pondGroup.position.set(centerX - 12.2, -0.4, bldgMaxZ + 2.55)
     const pondRim = new THREE.Mesh(
-      track(new THREE.CylinderGeometry(2.05, 2.2, 0.26, 24)),
+      track(new THREE.CylinderGeometry(2.15, 2.3, 0.28, 24)),
       creamWallMat,
     )
     pondRim.position.y = 0.1
@@ -542,36 +565,116 @@ export function buildCampus(options: CampusBuildOptions): CampusBuildHandle {
     pondRim.receiveShadow = true
     pondGroup.add(pondRim)
     const pondWater = new THREE.Mesh(
-      track(new THREE.CylinderGeometry(1.72, 1.72, 0.28, 24)),
+      track(new THREE.CylinderGeometry(1.82, 1.82, 0.3, 24)),
       pondWaterMat,
     )
     pondWater.position.y = 0.11
     pondGroup.add(pondWater)
+
+    // 2 尾游动的小锦鲤
+    const koiGeo = track(new THREE.CapsuleGeometry(0.09, 0.24, 4, 8))
+    const koiColors = ['#f97316', '#fb7185']
+    koiColors.forEach((kc, kIdx) => {
+      const koi = new THREE.Mesh(koiGeo, clayMat(kc, 0.55))
+      koi.rotation.x = Math.PI / 2
+      koi.position.set(0.85, 0.28, 0)
+      pondGroup.add(koi)
+      animatedKoi.push({ mesh: koi, baseAngle: kIdx * Math.PI, radius: 0.85 + kIdx * 0.32 })
+    })
     framingNode.add(pondGroup)
 
-    // 前广场右侧：圆润陶土企业图腾立牌 + 花坛
-    const totemGroup = new THREE.Group()
-    totemGroup.position.set(centerX + 10.2, -0.4, bldgMaxZ + 2.45)
-    const totemBase = new THREE.Mesh(
-      track(new RoundedBoxGeometry(3.2, 0.34, 1.2, 3, 0.12)),
+    // 挂载新建的双层庭院雕塑喷泉 `.glb`
+    void loadClayModelClone('courtyard-fountain.glb', { targetHeight: 2.15 }).then((clone) => {
+      if (!clone || disposed) return
+      clone.mesh.position.set(centerX - 7.8, -0.38, bldgMaxZ + 2.55)
+      framingNode.add(clone.mesh)
+    })
+
+    // 前广场右侧：实时走时的 3D 陶土广场钟楼（`campus-clock-tower`，真实旋转时针/分针！）
+    const clockTower = new THREE.Group()
+    clockTower.name = 'campus-clock-tower'
+    clockTower.position.set(centerX + 10.6, -0.4, bldgMaxZ + 2.45)
+
+    const ctPlinth = new THREE.Mesh(
+      track(new RoundedBoxGeometry(2.3, 0.38, 2.3, 3, 0.12)),
       podiumBiscuitMat,
     )
-    totemBase.position.y = 0.17
-    totemGroup.add(totemBase)
-    const totemBody = new THREE.Mesh(
-      track(new RoundedBoxGeometry(2.5, 2.05, 0.62, 4, 0.22)),
-      cobaltTotemMat,
+    ctPlinth.position.y = 0.19
+    ctPlinth.castShadow = true
+    clockTower.add(ctPlinth)
+
+    const ctBody = new THREE.Mesh(
+      track(new RoundedBoxGeometry(1.56, 3.05, 1.56, 4, 0.22)),
+      creamWallMat,
     )
-    totemBody.position.y = 1.28
-    totemBody.castShadow = true
-    totemGroup.add(totemBody)
-    const totemCrest = new THREE.Mesh(
-      track(new THREE.SphereGeometry(0.32, 14, 12)),
+    ctBody.position.y = 1.85
+    ctBody.castShadow = true
+    ctBody.receiveShadow = true
+    clockTower.add(ctBody)
+
+    const ctRoof = new THREE.Mesh(
+      track(new THREE.ConeGeometry(1.38, 1.05, 4)),
+      terracottaTrimMat,
+    )
+    ctRoof.position.y = 3.85
+    ctRoof.rotation.y = Math.PI / 4
+    ctRoof.castShadow = true
+    clockTower.add(ctRoof)
+
+    const ctFinial = new THREE.Mesh(
+      track(new THREE.SphereGeometry(0.2, 12, 10)),
       butterPillowMat,
     )
-    totemCrest.position.set(0, 1.65, 0.3)
-    totemGroup.add(totemCrest)
-    framingNode.add(totemGroup)
+    ctFinial.position.y = 4.42
+    clockTower.add(ctFinial)
+
+    // 金色圆表圈 + 白瓷钟面 + 12 刻度点 + 真实旋转时针/分针
+    const bezel = new THREE.Mesh(
+      track(new THREE.CylinderGeometry(0.58, 0.58, 0.14, 24)),
+      butterPillowMat,
+    )
+    bezel.rotation.x = Math.PI / 2
+    bezel.position.set(0, 2.55, 0.78)
+    clockTower.add(bezel)
+
+    const dial = new THREE.Mesh(
+      track(new THREE.CircleGeometry(0.48, 24)),
+      awningCreamMat,
+    )
+    dial.position.set(0, 2.55, 0.86)
+    clockTower.add(dial)
+
+    const tickGeo = track(new THREE.SphereGeometry(0.035, 6, 6))
+    for (let tIdx = 0; tIdx < 12; tIdx += 1) {
+      const ang = (tIdx / 12) * Math.PI * 2
+      const tickDot = new THREE.Mesh(tickGeo, cocoaWoodMat)
+      tickDot.position.set(Math.sin(ang) * 0.38, 2.55 + Math.cos(ang) * 0.38, 0.875)
+      clockTower.add(tickDot)
+    }
+
+    const hourPivot = new THREE.Group()
+    hourPivot.position.set(0, 2.55, 0.89)
+    const hourBar = new THREE.Mesh(
+      track(new RoundedBoxGeometry(0.065, 0.24, 0.03, 2, 0.02)),
+      slateCabinetMat,
+    )
+    hourBar.position.y = 0.1
+    hourPivot.add(hourBar)
+    clockTower.add(hourPivot)
+    clockHourPivot = hourPivot
+
+    const minPivot = new THREE.Group()
+    minPivot.position.set(0, 2.55, 0.905)
+    const minBar = new THREE.Mesh(
+      track(new RoundedBoxGeometry(0.048, 0.34, 0.03, 2, 0.015)),
+      berryClayMat,
+    )
+    minBar.position.y = 0.15
+    minPivot.add(minBar)
+    clockTower.add(minPivot)
+    clockMinutePivot = minPivot
+
+    framingNode.add(clockTower)
   }
 
   // 园区四周：8 棵饱满团簇陶土树 + 花球灌木 + 暖光庭院小灯柱
@@ -630,6 +733,7 @@ export function buildCampus(options: CampusBuildOptions): CampusBuildHandle {
       tree.add(fl)
     }
     root.add(tree)
+    animatedTrees.push(tree)
   })
 
   // 正门两侧圆润修剪绿篱与暖黄陶土庭院灯
@@ -649,6 +753,11 @@ export function buildCampus(options: CampusBuildOptions): CampusBuildHandle {
     const orb = new THREE.Mesh(bollardOrbGeo, lanternGlowMat)
     orb.position.set(centerX + dir * 5.2, 0.48, bldgMaxZ + 1.65)
     framingNode.add(orb)
+
+    const porchLamp = new THREE.PointLight('#ffb86c', 0, 14, 1.5)
+    porchLamp.position.set(centerX + dir * 5.2, 1.2, bldgMaxZ + 1.65)
+    framingNode.add(porchLamp)
+    nightPointLights.push(porchLamp)
   }
 
   // =========================================================================
@@ -850,7 +959,16 @@ export function buildCampus(options: CampusBuildOptions): CampusBuildHandle {
     coffeeTable.castShadow = true
     framingNode.add(coffeeTable)
 
-    // 大堂东翼：圆润陶土意式咖啡水吧岛 + 红色咖啡机 + 高脚圆凳 + 数智看板
+    void loadClayModelClone('cozy-sofa.glb', { targetHeight: 1.55 }).then((clone) => {
+      if (!clone || disposed) return
+      clone.mesh.position.set(westX, 0.03, lobbyCenterZ + 2.05)
+      clone.mesh.rotation.y = Math.PI
+      sofaMain.visible = false
+      sofaBack.visible = false
+      framingNode.add(clone.mesh)
+    })
+
+    // 大堂东翼：圆润陶土意式咖啡水吧岛 + 双点医院风自动贩卖机 (`vending-machine.glb`) + 桶装饮水机 (`water-cooler.glb`)
     const eastX = centerX + Math.min(14.6, bldgWidth * 0.28)
     const cafeIsland = new THREE.Mesh(
       track(new RoundedBoxGeometry(4.0, 1.02, 1.35, 4, 0.26)),
@@ -874,6 +992,22 @@ export function buildCampus(options: CampusBuildOptions): CampusBuildHandle {
     espressoClay.position.set(eastX - 1.05, 1.46, lobbyCenterZ + 1.55)
     espressoClay.castShadow = true
     framingNode.add(espressoClay)
+
+    void loadClayModelClone('vending-machine.glb', { targetHeight: 2.35 }).then((clone) => {
+      if (!clone || disposed) return
+      clone.mesh.position.set(eastX - 3.35, 0.03, lobbyCenterZ + 1.35)
+      framingNode.add(clone.mesh)
+    })
+    void loadClayModelClone('water-cooler.glb', { targetHeight: 1.85 }).then((clone) => {
+      if (!clone || disposed) return
+      clone.mesh.position.set(eastX - 4.85, 0.03, lobbyCenterZ + 1.35)
+      framingNode.add(clone.mesh)
+    })
+
+    const lobbyLamp = new THREE.PointLight('#ffbe76', 0, 18, 1.4)
+    lobbyLamp.position.set(centerX, 2.8, lobbyCenterZ + 0.8)
+    framingNode.add(lobbyLamp)
+    nightPointLights.push(lobbyLamp)
 
     const stoolGeo = track(new THREE.CylinderGeometry(0.34, 0.28, 0.64, 14))
     for (const dx of [-1.1, 0, 1.1]) {
@@ -937,14 +1071,34 @@ export function buildCampus(options: CampusBuildOptions): CampusBuildHandle {
     const wallHeight = 2.68
     const wallThick = 0.56
 
-    // 套间暖米地板（实心接地 y = 0.03）+ 大面积柔和主题色圆角编织地毯
+    // 套间专属主题地砖（按 `room.zoneStyle` 差异化加载人字木拼/极客方砖/水磨石/静音织毯，告别千篇一律方盒）
+    const suiteFloorMat = track(
+      new THREE.MeshStandardMaterial({
+        color: '#f7efe3',
+        roughness: 0.84,
+        metalness: 0.01,
+      }),
+    )
+    const floorTexFile = zoneFloorTextureMap[room.zoneStyle] || 'carpet-texture.png'
+    void loadOfficeTexture(floorTexFile, { repeat: [4, 3] }).then((tex) => {
+      if (!tex || disposed) return
+      suiteFloorMat.map = tex
+      suiteFloorMat.needsUpdate = true
+    })
+
     const suiteFloor = new THREE.Mesh(
       track(new THREE.BoxGeometry(room.rect.width - 0.36, 0.06, room.rect.depth - 0.36)),
-      clayMat('#f5ecde', 0.88),
+      suiteFloorMat,
     )
     suiteFloor.position.y = 0.03
     suiteFloor.receiveShadow = true
     group.add(suiteFloor)
+
+    // 夜晚/黄昏室内温馨暖光顶灯（白天自动熄灭，黄昏渐亮，夜景温暖通透）
+    const roomWarmLight = new THREE.PointLight('#ffb35c', 0, 17, 1.45)
+    roomWarmLight.position.set(0, 2.55, 0)
+    group.add(roomWarmLight)
+    nightPointLights.push(roomWarmLight)
 
     const rugTint = new THREE.Color(room.isEmpty ? '#dfd9cf' : room.zoneColor)
     rugTint.lerp(new THREE.Color('#f7efe2'), room.isEmpty ? 0.52 : 0.38)
@@ -997,21 +1151,80 @@ export function buildCampus(options: CampusBuildOptions): CampusBuildHandle {
     )
     allPlantPositions.push([room.rect.x - halfW + 1.25, room.rect.z + halfD - 1.35])
 
-    const sideGeo = track(new RoundedBoxGeometry(wallThick, wallHeight, room.rect.depth, 4, 0.16))
-    const sideCapGeo = track(
+    // 双点医院式开放连通翼楼：相邻部门之间开启 4.8m 暖木门廊拱洞 + 连廊地垫，外侧山墙挂圆角陶土窗花箱！
+    const archSpan = 4.8
+    const segDepth = (room.rect.depth - archSpan) / 2
+    const solidSideGeo = track(new RoundedBoxGeometry(wallThick, wallHeight, room.rect.depth, 4, 0.16))
+    const solidSideCapGeo = track(
       new RoundedBoxGeometry(wallThick + 0.16, 0.26, room.rect.depth + 0.16, 4, 0.12),
     )
-    for (const sx of [-1, 1]) {
-      const sw = new THREE.Mesh(sideGeo, creamWallMat)
-      sw.position.set(sx * halfW, wallHeight / 2, 0)
-      sw.castShadow = true
-      sw.receiveShadow = true
-      group.add(sw)
+    const splitSideGeo = track(new RoundedBoxGeometry(wallThick, wallHeight, segDepth, 4, 0.16))
+    const archLintelGeo = track(new RoundedBoxGeometry(wallThick + 0.12, 0.56, archSpan + 0.4, 4, 0.16))
 
-      const sc = new THREE.Mesh(sideCapGeo, capMat)
-      sc.position.set(sx * halfW, wallHeight + 0.1, 0)
-      sc.castShadow = true
-      group.add(sc)
+    for (const sx of [-1, 1] as const) {
+      const neighbor = options.rooms.find(
+        (other) =>
+          other.tenantId !== room.tenantId &&
+          Math.abs(other.rect.z - room.rect.z) < 1.0 &&
+          Math.abs(other.rect.x - (room.rect.x + sx * (room.rect.width + 2.6))) < 2.2,
+      )
+
+      if (neighbor) {
+        // 相邻房间侧：前后两段矮实墙 + 顶部连通横梁门楣，形成宽敞跨部门拱门通道
+        for (const zSign of [-1, 1]) {
+          const seg = new THREE.Mesh(splitSideGeo, creamWallMat)
+          seg.position.set(sx * halfW, wallHeight / 2, zSign * (halfD - segDepth / 2))
+          seg.castShadow = true
+          seg.receiveShadow = true
+          group.add(seg)
+        }
+        const lintel = new THREE.Mesh(archLintelGeo, honeyOakMat)
+        lintel.position.set(sx * halfW, wallHeight - 0.22, 0)
+        lintel.castShadow = true
+        group.add(lintel)
+
+        const sc = new THREE.Mesh(solidSideCapGeo, capMat)
+        sc.position.set(sx * halfW, wallHeight + 0.1, 0)
+        sc.castShadow = true
+        group.add(sc)
+
+        // 仅在右侧接缝绘一次跨部门连廊木踏板 + 共享水吧点缀，避免成对重复创建
+        if (sx === 1) {
+          const gapBridge = new THREE.Mesh(
+            track(new RoundedBoxGeometry(2.7, 0.065, 4.2, 3, 0.025)),
+            honeyOakMat,
+          )
+          gapBridge.position.set(halfW + 1.3, 0.035, 0)
+          gapBridge.receiveShadow = true
+          group.add(gapBridge)
+        }
+      } else {
+        // 建筑外侧端墙：完整圆角墙 + 动森风外挂陶土窗台花箱
+        const sw = new THREE.Mesh(solidSideGeo, creamWallMat)
+        sw.position.set(sx * halfW, wallHeight / 2, 0)
+        sw.castShadow = true
+        sw.receiveShadow = true
+        group.add(sw)
+
+        const sc = new THREE.Mesh(solidSideCapGeo, capMat)
+        sc.position.set(sx * halfW, wallHeight + 0.1, 0)
+        sc.castShadow = true
+        group.add(sc)
+
+        const planter = new THREE.Mesh(
+          track(new RoundedBoxGeometry(0.68, 0.46, 3.8, 3, 0.14)),
+          terracottaTrimMat,
+        )
+        planter.position.set(sx * (halfW + 0.36), 0.72, 0)
+        planter.castShadow = true
+        group.add(planter)
+        for (const fz of [-1.2, 0, 1.2]) {
+          const bush = new THREE.Mesh(flowerGeo, fz === 0 ? flowerMats[0]! : foliageMats[1]!)
+          bush.scale.setScalar(1.35)
+          bush.position.set(sx * (halfW + 0.38), 1.06, fz)
+          group.add(bush)
+        }
+      }
     }
 
     // 前侧圆角矮墙 + 通透玻璃窗 + 宽敞拱门感迎宾门洞
@@ -1416,6 +1629,39 @@ export function buildCampus(options: CampusBuildOptions): CampusBuildHandle {
       const handle = roomByTenant.get(tenantId)
       if (!handle) return null
       return new THREE.Vector3(handle.room.rect.x, 0, handle.room.rect.z)
+    },
+    setClockAngles(hourRad: number, minuteRad: number) {
+      if (clockHourPivot) clockHourPivot.rotation.z = hourRad
+      if (clockMinutePivot) clockMinutePivot.rotation.z = minuteRad
+    },
+    applyAtmosphere(palette: AtmosphereLightPalette) {
+      hemisphere.color.set(palette.hemiSkyHex)
+      hemisphere.groundColor.set(palette.hemiGroundHex)
+      hemisphere.intensity = palette.hemiIntensity
+      dirLight.color.set(palette.sunHex)
+      dirLight.intensity = palette.sunIntensity
+      dirLight.position.set(
+        centerX + palette.sunPosition[0],
+        palette.sunPosition[1] + 4,
+        centerZ + palette.sunPosition[2],
+      )
+      ambient.color.set(palette.ambientHex)
+      ambient.intensity = palette.ambientIntensity
+      lanternGlowMat.color.set(palette.isNightLike ? '#ffd166' : '#ffe8a8')
+      for (const pl of nightPointLights) {
+        pl.intensity = palette.warmLampIntensity
+      }
+    },
+    animate(elapsedSec: number) {
+      animatedTrees.forEach((tr, idx) => {
+        tr.rotation.z = Math.sin(elapsedSec * 1.15 + idx * 0.9) * 0.022
+      })
+      animatedKoi.forEach((k, idx) => {
+        const a = k.baseAngle + elapsedSec * (0.55 + idx * 0.12)
+        k.mesh.position.x = Math.cos(a) * k.radius
+        k.mesh.position.z = Math.sin(a) * k.radius
+        k.mesh.rotation.z = -a
+      })
     },
     dispose() {
       disposed = true

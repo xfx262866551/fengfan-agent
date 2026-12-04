@@ -15,8 +15,10 @@ import * as THREE from 'three'
 import {
   getSharedClayMaterial,
   loadClayModelAsset,
+  loadClayModelClone,
   loadOfficeTexture,
 } from './OfficeAssetLoader'
+import type { AtmosphereLightPalette } from './officeAtmosphere'
 
 const ROOM_WIDTH = 13.0
 const ROOM_DEPTH = 10.6
@@ -127,6 +129,7 @@ export interface OfficeRoomHandles {
   root: THREE.Group
   floor: THREE.Mesh
   size: { width: number; depth: number; height: number }
+  applyAtmosphere: (palette: AtmosphereLightPalette) => void
   dispose: () => void
 }
 
@@ -826,10 +829,34 @@ export function buildOfficeRoom(): OfficeRoomHandles {
   const ambient = new THREE.AmbientLight('#fff9f0', 0.42)
   root.add(ambient)
 
+  // L2 室内茶水能量吧夜景暖灯（与左侧钓鱼落地灯 `loungeWarmLight` 协同响应昼夜切换）
+  const pantryWarmLight = new THREE.PointLight('#ffbe76', 0, 12, 1.4)
+  pantryWarmLight.position.set(5.2, 2.35, -0.5)
+  root.add(pantryWarmLight)
+
+  // 挂载新建的双点风零食饮料贩卖机 `.glb`（置于右侧茶水能量吧旁）
+  void loadClayModelClone('vending-machine.glb', { targetHeight: 1.95 }).then((clone) => {
+    if (!clone || disposed) return
+    clone.mesh.position.set(5.55, 0, 1.95)
+    clone.mesh.rotation.y = -Math.PI / 2
+    root.add(clone.mesh)
+  })
+
   return {
     root,
     floor,
     size: { width: ROOM_WIDTH, depth: ROOM_DEPTH, height: ROOM_HEIGHT },
+    applyAtmosphere(palette: AtmosphereLightPalette) {
+      hemisphereLight.color.set(palette.hemiSkyHex)
+      hemisphereLight.groundColor.set(palette.hemiGroundHex)
+      hemisphereLight.intensity = palette.hemiIntensity
+      sunLight.color.set(palette.sunHex)
+      sunLight.intensity = palette.sunIntensity * 1.08
+      ambient.color.set(palette.ambientHex)
+      ambient.intensity = palette.ambientIntensity
+      loungeWarmLight.intensity = 0.85 + palette.warmLampIntensity * 0.9
+      pantryWarmLight.intensity = palette.warmLampIntensity * 0.85
+    },
     dispose: () => {
       disposed = true
       for (const resource of disposables) resource.dispose()

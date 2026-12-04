@@ -33,13 +33,17 @@
           </div>
         </div>
         <div class="console__hero-right">
-          <LocalProjectTriggerButton />
-          <div class="console__usage-pill">
-            <span class="console__usage-label">{{ t('officeShell.console.usageLabel') }}</span>
-            <strong class="console__usage-value">
-              {{ t('officeShell.console.usageValue', { tokens: formatTokens(usageTokens) }) }}
-            </strong>
-          </div>
+          <t-tooltip content="关联本机目录或在会话内创建代码/文档项目，支持 AI 协同增删查改" placement="bottom">
+            <span><LocalProjectTriggerButton /></span>
+          </t-tooltip>
+          <t-tooltip content="当前空间内你本人累计消耗的大模型 Token 数" placement="bottom">
+            <div class="console__usage-pill">
+              <span class="console__usage-label">{{ t('officeShell.console.usageLabel') }}</span>
+              <strong class="console__usage-value">
+                {{ t('officeShell.console.usageValue', { tokens: formatTokens(usageTokens) }) }}
+              </strong>
+            </div>
+          </t-tooltip>
         </div>
       </section>
 
@@ -48,7 +52,10 @@
         <!-- 左：我的事 -->
         <section class="console__card console__todos">
           <header class="console__card-header">
-            <span class="console__card-title">{{ t('officeShell.console.myTasks') }}</span>
+            <div class="console__card-head-main">
+              <span class="console__card-title">{{ t('officeShell.console.myTasks') }}</span>
+              <span class="console__card-tip">待读批示、入部与借调审批，可一键交由助手拟办</span>
+            </div>
             <t-button variant="text" size="small" :loading="todosLoading" @click="loadTodos">
               {{ t('common.refresh') }}
             </t-button>
@@ -78,7 +85,10 @@
         <!-- 右：对话（置顶优先前 4 条） -->
         <section class="console__card console__conversations">
           <header class="console__card-header">
-            <span class="console__card-title">{{ t('officeShell.console.conversations') }}</span>
+            <div class="console__card-head-main">
+              <span class="console__card-title">{{ t('officeShell.console.conversations') }}</span>
+              <span class="console__card-tip">置顶优先展示最近 4 条会话，点击无缝续聊</span>
+            </div>
             <t-button variant="text" size="small" @click="newConversation">
               {{ t('officeShell.chat.newSession') }}
             </t-button>
@@ -100,47 +110,60 @@
         </section>
       </div>
 
-      <!-- 第二屏：功能卡片网格（无权限灰调 + 悬停提示） -->
+      <!-- 第二屏：按业务场景分区的 3D 键帽功能台（每项直显一句话用途 + 悬停详述与助手示例） -->
       <section class="console__cards">
         <header class="console__card-header">
-          <span class="console__card-title">{{ t('officeShell.console.features') }}</span>
+          <div class="console__card-head-main">
+            <span class="console__card-title">{{ t('officeShell.console.features') }}</span>
+            <span class="console__card-tip">点卡片上半部进入对应模块；点底部「✦ 让助手处理」直接用对话代办</span>
+          </div>
         </header>
-        <div class="console__grid">
-          <t-tooltip
-            v-for="(card, idx) in featureCards"
-            :key="card.key"
-            :content="card.allowed ? '' : t('officeShell.console.roleRequired', { role: card.requiredRoleLabel })"
-            :disabled="card.allowed"
-            placement="top"
-          >
-            <div
-              class="console__feature-wrap"
-              :class="[`is-tone-${idx % 5}`, { 'is-disabled': !card.allowed }]"
+
+        <div v-for="grp in groupedFeatureCards" :key="grp.key" class="console__group">
+          <div class="console__group-head">
+            <strong class="console__group-title">{{ grp.title }}</strong>
+            <span class="console__group-hint">{{ grp.hint }}</span>
+          </div>
+          <div class="console__grid">
+            <t-tooltip
+              v-for="card in grp.items"
+              :key="card.key"
+              :content="
+                card.allowed
+                  ? `${card.detailTip}（点击「让助手处理」示例：“${card.fallbackPrompt}”）`
+                  : `${t('officeShell.console.roleRequired', { role: card.requiredRoleLabel })} · ${card.capabilityTip}`
+              "
+              placement="top"
             >
-              <button
-                type="button"
-                class="console__feature"
-                :class="{ 'is-disabled': !card.allowed }"
-                :disabled="!card.allowed"
-                @click="openFeature(card)"
+              <div
+                class="console__feature-wrap"
+                :class="[`is-tone-${card.toneIndex}`, { 'is-disabled': !card.allowed }]"
               >
-                <span class="console__feature-icon" :class="`is-tone-${idx % 5}`">
-                  <t-icon :name="card.icon" size="20px" />
-                </span>
-                <span class="console__feature-label">{{ card.label }}</span>
-              </button>
-              <!-- 任务193/A104：「让助手做」——每条卡片一个入口，开新会话。 -->
-              <button
-                type="button"
-                class="console__feature-ask"
-                :disabled="!card.allowed"
-                :aria-label="t('officeShell.console.askAssistant')"
-                @click.stop="askCardAssistant(card)"
-              >
-                ✦ {{ t('officeShell.console.askAssistant') }}
-              </button>
-            </div>
-          </t-tooltip>
+                <button
+                  type="button"
+                  class="console__feature"
+                  :class="{ 'is-disabled': !card.allowed }"
+                  :disabled="!card.allowed"
+                  @click="openFeature(card)"
+                >
+                  <span class="console__feature-icon" :class="`is-tone-${card.toneIndex}`">
+                    <t-icon :name="card.icon" size="20px" />
+                  </span>
+                  <span class="console__feature-label">{{ card.label }}</span>
+                  <span class="console__feature-tip">{{ card.capabilityTip }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="console__feature-ask"
+                  :disabled="!card.allowed"
+                  :aria-label="t('officeShell.console.askAssistant')"
+                  @click.stop="askCardAssistant(card)"
+                >
+                  ✦ {{ t('officeShell.console.askAssistant') }}
+                </button>
+              </div>
+            </t-tooltip>
+          </div>
         </div>
       </section>
     </div>
@@ -158,7 +181,7 @@ import { getSessionsList, type SessionSummary } from '@/api/chat'
 // 任务191/A102 复核返工（P1-3）：用量必须来自真实接口。
 import { getMyBudgetStatus } from '@/api/budget-quota'
 import { toHistoryItems, topSessionHistory } from '@/utils/sessionHistory'
-import { consoleFeatureCards } from '@/config/officeConsoleCatalog'
+import { CONSOLE_GROUP_META, consoleFeatureCards } from '@/config/officeConsoleCatalog'
 import LocalProjectTriggerButton from '@/components/LocalProjectTriggerButton.vue'
 
 const props = defineProps<{ visible: boolean }>()
@@ -173,19 +196,12 @@ const router = useRouter()
 const authStore = useAuthStore()
 const assistant = useAssistantStore()
 
-const COMPACT_DIALOG_QUERY = '(max-width: 920px)'
-const isCompactViewport = ref(
-  typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-    ? window.matchMedia(COMPACT_DIALOG_QUERY).matches
-    : false,
-)
-let compactMediaQuery: MediaQueryList | null = null
-function onCompactViewportChange(ev: MediaQueryListEvent) {
-  isCompactViewport.value = ev.matches
+const viewportWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 1280)
+function onWindowResize() {
+  if (typeof window !== 'undefined') viewportWidth.value = window.innerWidth
 }
-/** 任务195/A106：TDesign t-dialog 用确定 px 宽 + attach="body" + placement="center"，
- * 确保桌面端 860px 与移动端 358px（390px 视口留白 16px/侧）双端不透明、严密居中。 */
-const dialogWidth = computed(() => (isCompactViewport.value ? '358px' : '860px'))
+/** 桌面端最大 860px、窄分屏/平板自动留 32px 安全边距（如 873px -> 841px，390px -> 358px），消除 768–920px 双列挤压。 */
+const dialogWidth = computed(() => `${Math.min(860, Math.max(320, viewportWidth.value - 32))}px`)
 
 const todos = ref<MyTodoItem[]>([])
 const todosLoading = ref(false)
@@ -226,8 +242,9 @@ const recentSessions = computed(() => topSessionHistory(toHistoryItems(sessions.
  * 并按当前身份算 allowed。无「数字员工办公室」重复卡（spec 要求）。
  */
 const featureCards = computed(() =>
-  consoleFeatureCards.map((card) => ({
+  consoleFeatureCards.map((card, idx) => ({
     ...card,
+    toneIndex: idx % 5,
     label: te(card.labelKey) ? t(card.labelKey) : card.fallbackLabel,
     requiredRoleLabel: te(card.requiredRoleLabelKey)
       ? t(card.requiredRoleLabelKey)
@@ -238,6 +255,13 @@ const featureCards = computed(() =>
       hasRole: (role) => authStore.hasRole(role as 'viewer' | 'contributor' | 'admin' | 'owner'),
     }),
   })),
+)
+
+const groupedFeatureCards = computed(() =>
+  CONSOLE_GROUP_META.map((grp) => ({
+    ...grp,
+    items: featureCards.value.filter((c) => c.group === grp.key),
+  })).filter((grp) => grp.items.length > 0),
 )
 
 /**
@@ -381,10 +405,9 @@ watch(
 )
 
 onMounted(() => {
-  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-    compactMediaQuery = window.matchMedia(COMPACT_DIALOG_QUERY)
-    isCompactViewport.value = compactMediaQuery.matches
-    compactMediaQuery.addEventListener('change', onCompactViewportChange)
+  if (typeof window !== 'undefined') {
+    viewportWidth.value = window.innerWidth
+    window.addEventListener('resize', onWindowResize)
   }
   if (props.visible) {
     void loadTodos()
@@ -394,9 +417,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  if (compactMediaQuery) {
-    compactMediaQuery.removeEventListener('change', onCompactViewportChange)
-    compactMediaQuery = null
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('resize', onWindowResize)
   }
 })
 </script>
@@ -483,6 +505,8 @@ onBeforeUnmount(() => {
 }
 
 .console__card {
+  min-width: 0;
+  overflow: hidden;
   border: 1.5px solid var(--app-surface-stroke);
   border-radius: var(--app-radius-xl);
   padding: var(--app-space-3) var(--app-space-4);
@@ -619,12 +643,53 @@ onBeforeUnmount(() => {
 .console__cards {
   display: flex;
   flex-direction: column;
+  gap: var(--app-space-3);
+}
+
+.console__card-head-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.console__card-tip {
+  font-size: var(--app-text-2xs);
+  font-weight: 400;
+  color: var(--td-text-color-placeholder);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.console__group {
+  display: flex;
+  flex-direction: column;
   gap: var(--app-space-2);
+}
+
+.console__group-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--app-space-2);
+  flex-wrap: wrap;
+}
+
+.console__group-title {
+  font-size: var(--app-text-sm);
+  font-weight: 700;
+  color: var(--td-text-color-primary);
+}
+
+.console__group-hint {
+  font-size: var(--app-text-2xs);
+  color: var(--td-text-color-placeholder);
 }
 
 .console__grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(144px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(154px, 1fr));
   gap: var(--app-space-3);
 }
 
@@ -708,12 +773,23 @@ onBeforeUnmount(() => {
 }
 
 .console__feature-label {
-  line-height: 1.35;
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.console__feature-tip {
+  font-size: var(--app-text-2xs);
+  font-weight: 400;
+  line-height: 1.38;
+  color: var(--td-text-color-secondary);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  word-break: break-word;
 }
 
 .console__feature.is-disabled {
@@ -754,7 +830,7 @@ onBeforeUnmount(() => {
   color: var(--td-text-color-primary);
 }
 
-@media (max-width: 767px) {
+@media (max-width: 820px) {
   .console__first-screen {
     grid-template-columns: minmax(0, 1fr);
   }

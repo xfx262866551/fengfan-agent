@@ -19,6 +19,11 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 
 import { buildOfficeRoom, createSunBeam } from './OfficeRoomBuilder'
 import { buildCampus, type CampusBuildHandle } from './OfficeCampusBuilder'
+import {
+  atmospherePaletteFor,
+  type AtmosphereLightPalette,
+} from './officeAtmosphere'
+import { createOfficeWeatherLayer } from './OfficeWeatherLayer'
 import { subscribeClayAssetReady } from './OfficeAssetLoader'
 import {
   buildWorkstationGrid,
@@ -158,6 +163,12 @@ export interface OfficeSceneHandle {
   updateCampusRoom: (room: CampusRoom) => void
   /** 任务193/A104：暂停/恢复渲染帧循环（全屏管理页打开时暂停）。 */
   setPaused: (paused: boolean) => void
+  /** 实时切换昼夜与天气光影调色板 + 粒子系统。 */
+  setAtmosphere: (palette: AtmosphereLightPalette) => void
+  /** 驱动园区 3D 广场钟楼时针与分针旋转。 */
+  setClockAngles: (hourRad: number, minuteRad: number) => void
+  /** 开启/关闭双点医院式区域编排蓝图测绘网格。 */
+  setBlueprintMode: (enabled: boolean) => void
   /** 任务187/A98：刷新品牌层（品牌变更后重建背景墙与门蚀刻）。 */
   setBrand: (
     brand: OfficeBrandInput | null,
@@ -214,16 +225,22 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
   const { container } = options
 
   const scene = new THREE.Scene()
-  // 任务195/A106：暖陶土日光底色，与 3D 陶土角色、暖米地毯及毛玻璃壳层视觉统一。
-  scene.background = new THREE.Color('#f2ede6')
-  scene.fog = new THREE.Fog('#f2ede6', 28, 52)
+  let activePalette: AtmosphereLightPalette = atmospherePaletteFor('day', 'clear')
+  let lastOverviewDist = 56
+  let lastClockAngles: [number, number] = [0, 0]
+  let blueprintMode = false
+
+  // 任务195/A106：暖陶土日光底色，随昼夜天气实时过渡。
+  scene.background = new THREE.Color(activePalette.bgHex)
+  scene.fog = new THREE.Fog(activePalette.fogHex, 28, 52)
 
   /** 按视图与实际取景距离切换雾距（L1 园区旋转/拉远时保持远端房间与门牌通透清晰，绝不发灰泛白）。 */
-  function applyFogFor(mode: CampusViewMode, overviewDist = 56) {
+  function applyFogFor(mode: CampusViewMode, overviewDist = lastOverviewDist) {
+    lastOverviewDist = overviewDist
     scene.fog =
       mode === 'overview'
-        ? new THREE.Fog('#f2ede6', Math.max(210, overviewDist * 3.0), Math.max(460, overviewDist * 6.5))
-        : new THREE.Fog('#f2ede6', 32, 64)
+        ? new THREE.Fog(activePalette.fogHex, Math.max(210, overviewDist * 3.0), Math.max(460, overviewDist * 6.5))
+        : new THREE.Fog(activePalette.fogHex, 32, 64)
   }
 
   // 40° 竖直视野：比默认 50° 更"长焦"，工位在画面里更大、透视变形更小，
@@ -266,11 +283,13 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
   controls.maxPolarAngle = THREE.MathUtils.degToRad(MAX_POLAR_DEG)
   controls.update()
 
-  // ---- 房间（L2 单部门）----
+  // ---- 房间（L2 单部门）+ 全场天气粒子与双点蓝图网格层 ----
   const room = buildOfficeRoom()
   scene.add(room.root)
   const sunBeam = createSunBeam()
   scene.add(sunBeam)
+  const weatherLayer = createOfficeWeatherLayer()
+  scene.add(weatherLayer.root)
 
   // ---- 品牌层（任务187/A98 + 任务195/A106 8-DEF-4）：抬升至后墙中上部避开两侧矮柜 ----
   let brandLayer: OfficeBrandLayer | null = buildOfficeBrandLayer({
@@ -329,6 +348,8 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
     campus = buildCampusFor(rooms)
     campusRoomKeys = key
     campus.root.visible = viewMode === 'overview'
+    campus.applyAtmosphere(activePalette)
+    campus.setClockAngles(lastClockAngles[0], lastClockAngles[1])
     return campus
   }
 
@@ -743,14 +764,20 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
       clock.getDelta()
       return
     }
-    const elapsed = clock.getElapsedTime()
+    const delta = clock.getDelta()
+    const elapsed = clock.elapsedTime
     const now = performance.now()
 
     stepFlight(now)
     controls.update()
+    weatherLayer.animate(elapsed, delta)
     if (viewMode === 'department') {
       grid.animate(elapsed)
-      ;(sunBeam.userData.animate as ((t: number) => void) | undefined)?.(elapsed)
+      if (!activePalette.isNightLike) {
+        ;(sunBeam.userData.animate as ((t: number) => void) | undefined)?.(elapsed)
+      }
+    } else if (campus) {
+      campus.animate(elapsed)
     }
     stepBeacons(now)
 
@@ -861,6 +888,27 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
         scheduleImmediateRender()
       }
     },
+    setAtmosphere(palette: AtmosphereLightPalette) {
+      activePalette = palette
+      scene.background = new THREE.Color(palette.bgHex)
+      renderer.toneMappingExposure = palette.exposure
+      applyFogFor(viewMode, lastOverviewDist)
+      room.applyAtmosphere(palette)
+      campus?.applyAtmosphere(palette)
+      sunBeam.visible = viewMode === 'department' && !palette.isNightLike && palette.weather === 'clear'
+      weatherLayer.setWeather(palette.weather, viewMode)
+      scheduleImmediateRender()
+    },
+    setClockAngles(hourRad: number, minuteRad: number) {
+      lastClockAngles = [hourRad, minuteRad]
+      campus?.setClockAngles(hourRad, minuteRad)
+      scheduleImmediateRender()
+    },
+    setBlueprintMode(enabled: boolean) {
+      blueprintMode = enabled
+      weatherLayer.setBlueprintMode(enabled, viewMode)
+      scheduleImmediateRender()
+    },
     setBrand(
       brand: OfficeBrandInput | null,
       logoBitmap?: (CanvasImageSource & { width: number; height: number }) | null,
@@ -942,6 +990,8 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
       if (brandLayer) brandLayer.root.visible = false
       next.root.visible = true
       viewMode = 'overview'
+      weatherLayer.setWeather(activePalette.weather, 'overview')
+      weatherLayer.setBlueprintMode(blueprintMode, 'overview')
       const pose = computeOverviewCameraPose(next.framingNode)
       applyFogFor('overview', pose.dist)
       applyOverviewControls(pose.dist)
@@ -964,10 +1014,12 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
       rebuildGrid({ members, skin })
       if (campus) campus.root.visible = false
       room.root.visible = true
-      sunBeam.visible = true
+      sunBeam.visible = !activePalette.isNightLike && activePalette.weather === 'clear'
       if (brandLayer) brandLayer.root.visible = true
       grid.root.visible = true
       viewMode = 'department'
+      weatherLayer.setWeather(activePalette.weather, 'department')
+      weatherLayer.setBlueprintMode(blueprintMode, 'department')
       applyFogFor('department')
       applyDepartmentControls()
       flight = null
@@ -1005,6 +1057,7 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
       grid.dispose()
       room.dispose()
       campus?.dispose()
+      weatherLayer.dispose()
       brandLayer?.dispose()
       brandLayer = null
       // 岗位道具的共享几何/材质与整场景同寿命，在此统一释放。

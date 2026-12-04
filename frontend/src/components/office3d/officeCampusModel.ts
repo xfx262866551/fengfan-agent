@@ -44,6 +44,34 @@ export const CAMPUS_SLOTS_PER_PAGE = 24
 /** 视图模式：园区总览 vs 单部门特写。 */
 export type CampusViewMode = 'overview' | 'department'
 
+/** 双点式部门区域建筑与地砖主题风格。 */
+export type CampusZoneStyle =
+  | 'executive_oak'
+  | 'tech_lab'
+  | 'creative_terrazzo'
+  | 'ops_carpet'
+
+export function resolveCampusZoneStyle(zone: {
+  zone_style?: string
+  is_hq?: boolean
+  name?: string
+}): CampusZoneStyle {
+  const raw = (zone.zone_style || '').trim()
+  if (
+    raw === 'executive_oak' ||
+    raw === 'tech_lab' ||
+    raw === 'creative_terrazzo' ||
+    raw === 'ops_carpet'
+  ) {
+    return raw
+  }
+  if (zone.is_hq) return 'executive_oak'
+  const n = zone.name || ''
+  if (/研发|技术|工程|算法|算力|AI/i.test(n)) return 'tech_lab'
+  if (/市场|品牌|设计|创意|营销|销售/i.test(n)) return 'creative_terrazzo'
+  return 'ops_carpet'
+}
+
 /** 一个房间在世界坐标里的平面矩形。 */
 export interface CampusRect {
   /** 房间中心 X。 */
@@ -61,6 +89,7 @@ export interface CampusRoom {
   floorNo: number
   sortOrder: number
   zoneColor: string
+  zoneStyle: CampusZoneStyle
   isHq: boolean
   totalMembers: number
   workingMembers: number
@@ -184,6 +213,7 @@ export function campusPlanForFloor(
         floorNo: activeFloor,
         sortOrder: zone.sort_order,
         zoneColor: zone.zone_color || (ZONE_PALETTE[index % ZONE_PALETTE.length] as string),
+        zoneStyle: resolveCampusZoneStyle(zone),
         isHq: !!zone.is_hq,
         totalMembers: total,
         workingMembers: Math.max(0, zone.working_members || 0),
@@ -368,6 +398,7 @@ export function campusRoomsKey(rooms: readonly CampusRoom[]): string {
       [
         room.tenantId,
         room.zoneColor,
+        room.zoneStyle,
         room.isEmpty ? '1' : '0',
         room.isHq ? '1' : '0',
         // 概览最多摆 CAMPUS_OVERVIEW_SLOTS 个桌位，有效档位按它截断：

@@ -29,14 +29,21 @@ export interface ConsoleIdentity {
  * `presentation` 决定行为，旧路由深链 100% 保持可达。
  */
 export type ConsoleCardPresentation = 'panel' | 'fullscreen'
+export type ConsoleCardGroup = 'workspace' | 'automation' | 'governance'
 
 export interface ConsoleFeatureCard {
   /** 稳定键（单测与埋点用）。 */
   key: string
+  /** 所属业务分组（供个人控制台清晰分区陈列）。 */
+  group: ConsoleCardGroup
   /** i18n 文案键（沿用既有 `menu.*`）。 */
   labelKey: string
   /** 未登记时的中文兜底（灰度期可见）。 */
   fallbackLabel: string
+  /** 卡片内直显的一句话通俗用途说明（解决用户不知该入口能做什么的问题）。 */
+  capabilityTip: string
+  /** 悬停气泡详述（说明核心场景与「让助手处理」效果）。 */
+  detailTip: string
   /** TDesign 图标名。 */
   icon: string
   /** `/platform/<path>` 的 path 段。 */
@@ -72,8 +79,11 @@ function companyAdminOnly(identity: ConsoleIdentity): boolean {
 export const consoleFeatureCards: ConsoleFeatureCard[] = [
   {
     key: 'knowledge-bases',
+    group: 'workspace',
     labelKey: 'menu.knowledgeBase',
     fallbackLabel: '知识库',
+    capabilityTip: '沉淀制度与业务资料，问答自动溯源',
+    detailTip: '上传与管理公司/部门/个人文档库，助手回答时自动引用原文段落与页码，支持跨部门申请借调。',
     icon: 'book',
     path: 'knowledge-bases',
     requiredRoleLabelKey: 'officeShell.console.roles.viewer',
@@ -86,8 +96,11 @@ export const consoleFeatureCards: ConsoleFeatureCard[] = [
   },
   {
     key: 'agents',
+    group: 'workspace',
     labelKey: 'menu.agents',
     fallbackLabel: '智能体',
+    capabilityTip: '定制专属岗位助手并派驻部门工位',
+    detailTip: '配置具备特定提示词、知识库范围与工具权限的岗位智能体，可设为部门共享并派驻到 3D 办公室工位。',
     icon: 'robot',
     path: 'agents',
     requiredRoleLabelKey: 'officeShell.console.roles.viewer',
@@ -99,8 +112,11 @@ export const consoleFeatureCards: ConsoleFeatureCard[] = [
   },
   {
     key: 'document-workflows',
+    group: 'workspace',
     labelKey: 'menu.documentWorkflows',
     fallbackLabel: '文档工作流',
+    capabilityTip: '按国标起草公文报告并在线送审',
+    detailTip: '支持通知、请示、纪要等标准公文 AI 拟稿、版式校验、多级流转审批与归档入库。',
     icon: 'file',
     path: 'document-workflows',
     requiredRoleLabelKey: 'officeShell.console.roles.viewer',
@@ -112,8 +128,11 @@ export const consoleFeatureCards: ConsoleFeatureCard[] = [
   },
   {
     key: 'my-collaboration',
+    group: 'workspace',
     labelKey: 'menu.myCollaboration',
     fallbackLabel: '我的协同与批示',
+    capabilityTip: '查收回复上级工作批示与交办事项',
+    detailTip: '集中处理收到的工作批示、催办提醒与任务交办，一键标记已读、填写回执或交由助手拟写进展汇报。',
     icon: 'chat',
     path: 'my-collaboration',
     requiredRoleLabelKey: 'officeShell.console.roles.viewer',
@@ -125,8 +144,11 @@ export const consoleFeatureCards: ConsoleFeatureCard[] = [
   },
   {
     key: 'automations',
+    group: 'automation',
     labelKey: 'menu.automations',
     fallbackLabel: '自动化',
+    capabilityTip: '配置定时巡检、周报汇总与触发流',
+    detailTip: '按 Cron 计划或事件自动执行日报汇总、数据巡检与通知推送，支持人工确认门禁与办公室工位可视化运行。',
     icon: 'time',
     path: 'automations',
     requiredRoleLabelKey: 'officeShell.console.roles.admin',
@@ -138,23 +160,27 @@ export const consoleFeatureCards: ConsoleFeatureCard[] = [
   },
   {
     key: 'artifacts',
+    group: 'workspace',
     labelKey: 'menu.artifacts',
     fallbackLabel: '产物',
+    capabilityTip: '浏览下载会话生成的海报、表格与文档',
+    detailTip: '统一归档你在对话中生成的品牌宣传海报、Word/PDF 公文草稿、图表与分析报告，支持在线预览与二次编辑。',
     icon: 'layers',
     path: 'artifacts',
     requiredRoleLabelKey: 'officeShell.console.roles.admin',
     fallbackRoleLabel: '管理员',
     isAllowed: roleAtLeast('admin'),
-    // 产物库是带文件列表与大预览的重型页，塞进内嵌面板只能看到一个空壳；
-    // 走全屏并挂迷你窗，用户一键就能回办公室。
     presentation: 'fullscreen' as const,
     assistantPromptKey: 'officeShell.console.prompts.artifacts',
     fallbackPrompt: '列出我最近生成的产物',
   },
   {
     key: 'toolbox',
+    group: 'automation',
     labelKey: 'toolbox.title',
     fallbackLabel: '工具箱',
+    capabilityTip: '管理内置技能包、MCP 服务与沙箱插件',
+    detailTip: '查看与启停企业技能包（Skills）、外部 MCP 工具服务及代码执行沙箱能力，扩展助手的执行边界。',
     icon: 'tools',
     path: 'toolbox',
     requiredRoleLabelKey: 'officeShell.console.roles.admin',
@@ -166,8 +192,11 @@ export const consoleFeatureCards: ConsoleFeatureCard[] = [
   },
   {
     key: 'operations',
+    group: 'governance',
     labelKey: 'menu.operations',
     fallbackLabel: '运营统计',
+    capabilityTip: '洞察团队问答活跃度、采纳率与效能',
+    detailTip: '按部门与时间段查看知识问答频次、公文流转效率、模型调用趋势及成员活跃概况。',
     icon: 'chart',
     path: 'operations',
     requiredRoleLabelKey: 'officeShell.console.roles.deptAdmin',
@@ -179,8 +208,11 @@ export const consoleFeatureCards: ConsoleFeatureCard[] = [
   },
   {
     key: 'external-data-sources',
+    group: 'automation',
     labelKey: 'menu.externalDataSources',
     fallbackLabel: '数据中台',
+    capabilityTip: '只读直连 OA/ERP 业务库实现自然语言问数',
+    detailTip: '安全接入企业外部数据库与业务只读视图，支持在对话中直接用大白话查询经营指标、库存与审批台账。',
     icon: 'data',
     path: 'external-data-sources',
     requiredRoleLabelKey: 'officeShell.console.roles.companyAdmin',
@@ -192,8 +224,11 @@ export const consoleFeatureCards: ConsoleFeatureCard[] = [
   },
   {
     key: 'knowledge-quality',
+    group: 'governance',
     labelKey: 'menu.knowledgeQuality',
     fallbackLabel: '知识质量治理',
+    capabilityTip: '体检过期制度、零命中冷门文档与负反馈',
+    detailTip: '自动识别长期未被检索、即将过期或被员工点踩的知识条目，闭环提升企业知识库准确率。',
     icon: 'filter',
     path: 'knowledge-quality',
     requiredRoleLabelKey: 'officeShell.console.roles.companyAdmin',
@@ -205,8 +240,11 @@ export const consoleFeatureCards: ConsoleFeatureCard[] = [
   },
   {
     key: 'health',
+    group: 'governance',
     labelKey: 'menu.healthOverview',
     fallbackLabel: '平台健康体检',
+    capabilityTip: '实时巡检模型池、存储队列与依赖状态',
+    detailTip: '一览数据库、向量引擎、模型池节点健康度与后台解析队列负载，异常项支持一键自检诊断。',
     icon: 'heart',
     path: 'health',
     requiredRoleLabelKey: 'officeShell.console.roles.companyAdmin',
@@ -218,8 +256,11 @@ export const consoleFeatureCards: ConsoleFeatureCard[] = [
   },
   {
     key: 'organizations',
+    group: 'governance',
     labelKey: 'menu.organizations',
     fallbackLabel: '组织架构',
+    capabilityTip: '管理跨部门空间共享、成员角色与授权',
+    detailTip: '配置多部门组织树、共享空间成员权限与跨部门知识协作边界。',
     icon: 'usergroup',
     path: 'organizations',
     requiredRoleLabelKey: 'officeShell.console.roles.companyAdmin',
@@ -231,8 +272,11 @@ export const consoleFeatureCards: ConsoleFeatureCard[] = [
   },
   {
     key: 'settings',
+    group: 'governance',
     labelKey: 'menu.settings',
     fallbackLabel: '系统设置',
+    capabilityTip: '配置模型池、预算配额、IM 同步与个人偏好',
+    detailTip: '集中管理大模型接入密钥、租户 Token 配额、企微/飞书/钉钉组织同步、安全审计与个人账号设置。',
     icon: 'setting',
     path: 'settings',
     requiredRoleLabelKey: 'officeShell.console.roles.viewer',
@@ -242,6 +286,16 @@ export const consoleFeatureCards: ConsoleFeatureCard[] = [
     assistantPromptKey: 'officeShell.console.prompts.settings',
     fallbackPrompt: '我可以在系统设置里配置什么',
   },
+]
+
+export const CONSOLE_GROUP_META: ReadonlyArray<{
+  key: ConsoleCardGroup
+  title: string
+  hint: string
+}> = [
+  { key: 'workspace', title: '日常办公与知识创作', hint: '查制度、写公文、回复批示与管理生成产物' },
+  { key: 'automation', title: '智能连接与流程自动化', hint: '定时自动巡检、外部业务库问数与技能扩展' },
+  { key: 'governance', title: '企业运营与系统治理', hint: '团队效能统计、知识体检、组织与系统全局设置' },
 ]
 
 /** 目录里**不得**出现的卡（自检用：办公室自己不该再出现一次）。 */

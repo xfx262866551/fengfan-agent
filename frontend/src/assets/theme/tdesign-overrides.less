@@ -81,3 +81,69 @@
   background: var(--app-clay-shell);
   border-left: 1.5px solid var(--app-surface-stroke);
 }
+
+// 全局 TDesign 按钮圆润立体美化（根治默认平涂 #0052d9 直角蓝块与暖陶土/磨砂界面割裂的问题）
+.t-button {
+  border-radius: var(--app-radius-pill);
+  font-weight: 600;
+  transition:
+    transform var(--app-motion-instant) ease,
+    background-color var(--app-motion-fast) ease,
+    border-color var(--app-motion-fast) ease,
+    box-shadow var(--app-motion-fast) ease;
+}
+
+.t-button.t-button--theme-primary.t-button--variant-base:not(.t-is-disabled) {
+  border-color: #2b5fd1;
+  background: linear-gradient(180deg, #528bfa 0%, #2f66db 100%);
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.45),
+    0 2.5px 0 #1f48a8,
+    0 6px 14px rgba(47, 102, 219, 0.22);
+}
+
+.t-button.t-button--theme-primary.t-button--variant-base:not(.t-is-disabled):hover {
+  border-color: #2454bf;
+  background: linear-gradient(180deg, #5e94fc 0%, #285bc9 100%);
+  transform: translateY(-1px);
+}
+
+.t-button.t-button--theme-primary.t-button--variant-base:not(.t-is-disabled):active {
+  transform: translateY(1px);
+}
+
+.t-button.t-button--variant-outline:not(.t-is-disabled),
+.t-button.t-button--theme-default.t-button--variant-base:not(.t-is-disabled) {
+  border-color: var(--app-surface-stroke);
+  background: var(--app-clay-card);
+  box-shadow: var(--app-clay-pill-shadow);
+  color: var(--td-text-color-primary);
+}
+
+.t-button.t-button--variant-outline:not(.t-is-disabled):hover,
+.t-button.t-button--theme-default.t-button--variant-base:not(.t-is-disabled):hover {
+  border-color: var(--td-brand-color);
+  color: var(--td-brand-color);
+  transform: translateY(-1px);
+}
+
+.t-button.t-button--theme-danger.t-button--variant-base:not(.t-is-disabled) {
+  border-color: #c94038;
+  background: linear-gradient(180deg, #f26d63 0%, #d6453d 100%);
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.4),
+    0 2.5px 0 #a32c26;
+}
+
+.t-button.t-button--theme-warning.t-button--variant-base:not(.t-is-disabled) {
+  border-color: #cf7921;
+  background: linear-gradient(180deg, #f7a84b 0%, #de8124 100%);
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.42),
+    0 2.5px 0 #ad5d12;
+}
+
+.t-button.t-button--variant-text {
+  border-radius: var(--app-radius-pill);
+  box-shadow: none;
+}

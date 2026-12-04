@@ -154,57 +154,111 @@
       </div>
     </div>
 
-    <!-- 实时态势智能简报条（桌面端展示：感知待回复批示、聚焦工位、当前部门并给出高价值一键动作） -->
-    <div
-      class="office-chatbar__briefing office-chatbar__hide-xs"
-      :class="`is-${smartBriefing.tone}`"
-    >
-      <span class="office-chatbar__briefing-badge">{{ smartBriefing.badge }}</span>
-      <span class="office-chatbar__briefing-text">{{ smartBriefing.summary }}</span>
-      <button
-        type="button"
-        class="office-chatbar__briefing-cta"
-        @click="triggerBriefingAction"
-      >
-        <span>{{ smartBriefing.actionLabel }}</span>
-        <t-icon name="chevron-right" size="14px" />
-      </button>
-    </div>
-
-    <!-- 第 1 层：当前情境/目标芯片 + 角色/场景自适应快捷引导胶囊 -->
-    <div class="office-chatbar__chips">
-      <span v-if="selectedTarget" class="office-chatbar__target is-picked">
-        <span class="office-chatbar__target-dot" :class="`is-${selectedTarget.kind}`"></span>
-        <span>@{{ selectedTarget.name }}</span>
+    <!-- 弹出层 4：上滑磨砂玻璃快捷百宝箱抽屉（收纳态势简报、场景引导胶囊与低频会话工具，让主对话条极致清爽） -->
+    <div v-if="popupMode === 'drawer'" class="office-chatbar__popup office-chatbar__drawer">
+      <div class="office-chatbar__popup-head">
+        <span class="office-chatbar__popup-title">✦ 智能引导与会话工具箱</span>
         <button
           type="button"
-          class="office-chatbar__target-clear"
+          class="office-chatbar__tpl-close"
           :aria-label="t('common.close')"
-          @click="selectedTarget = null"
+          @click="closePopup"
         >
           ×
         </button>
-      </span>
-      <span v-else class="office-chatbar__target">
-        <span class="office-chatbar__target-dot"></span>
-        <span>{{ activeSceneLabel }}</span>
-      </span>
+      </div>
 
-      <div class="office-chatbar__quick" role="list">
-        <button
-          v-for="chip in quickChips"
-          :key="chip.key"
-          type="button"
-          class="office-chatbar__quick-chip"
-          :class="{ 'is-highlight': chip.highlight }"
-          @click="triggerGuidanceChip(chip)"
-        >
-          {{ chip.label }}
-        </button>
+      <div class="office-chatbar__drawer-body">
+        <!-- 实时态势主动教练条 -->
+        <div class="office-chatbar__briefing" :class="`is-${smartBriefing.tone}`">
+          <span class="office-chatbar__briefing-badge">{{ smartBriefing.badge }}</span>
+          <span class="office-chatbar__briefing-text">{{ smartBriefing.summary }}</span>
+          <button
+            type="button"
+            class="office-chatbar__briefing-cta"
+            @click="triggerBriefingAction"
+          >
+            <span>{{ smartBriefing.actionLabel }}</span>
+            <t-icon name="chevron-right" size="14px" />
+          </button>
+        </div>
+
+        <!-- 角色与场景自适应快捷引导胶囊 -->
+        <div class="office-chatbar__drawer-section">
+          <span class="office-chatbar__drawer-label">场景快捷发起（{{ activeSceneLabel }}）</span>
+          <div class="office-chatbar__quick" role="list">
+            <button
+              v-for="chip in quickChips"
+              :key="chip.key"
+              type="button"
+              class="office-chatbar__quick-chip"
+              :class="{ 'is-highlight': chip.highlight }"
+              @click="triggerGuidanceChip(chip)"
+            >
+              {{ chip.label }}
+            </button>
+          </div>
+        </div>
+
+        <!-- 会话能力与权限配置行 -->
+        <div class="office-chatbar__drawer-tools">
+          <button
+            type="button"
+            class="office-chatbar__tool-pill"
+            @mousedown.prevent
+            @click="toggleSlashPopup"
+          >
+            <span class="office-chatbar__tool-symbol">/</span>
+            <span class="office-chatbar__tool-text">业务指令菜单</span>
+          </button>
+
+          <button
+            type="button"
+            class="office-chatbar__tool-pill"
+            @mousedown.prevent
+            @click="toggleTemplatePopup"
+          >
+            <t-icon name="lightbulb" size="14px" />
+            <span class="office-chatbar__tool-text">公文/批示填空模板</span>
+          </button>
+
+          <button
+            type="button"
+            class="office-chatbar__tool-pill"
+            @mousedown.prevent
+            @click="openCmdk"
+          >
+            <t-icon name="search" size="14px" />
+            <span class="office-chatbar__tool-text">全局搜索 ⌘K</span>
+          </button>
+
+          <button
+            type="button"
+            class="office-chatbar__tool-pill"
+            @click="openHistory"
+          >
+            <t-icon name="history" size="14px" />
+            <span class="office-chatbar__tool-text">{{ t('assistant.history') }}</span>
+          </button>
+
+          <button
+            type="button"
+            class="office-chatbar__tool-pill"
+            @click="newConversation"
+          >
+            <t-icon name="chat-add" size="14px" />
+            <span class="office-chatbar__tool-text">{{ t('officeShell.chat.newSession') }}</span>
+          </button>
+
+          <div class="office-chatbar__picker-wrap">
+            <AssistantAccessPicker />
+            <AssistantContextMenu />
+          </div>
+        </div>
       </div>
     </div>
 
-    <!-- 输入实时意图识别提示条（匹配公文/批示/AI 派单/制度查询关键词时智能浮现） -->
+    <!-- 输入实时意图识别提示条（仅在用户打字命中关键词时轻巧浮现） -->
     <button
       v-if="liveIntentHint && popupMode === 'none'"
       type="button"
@@ -215,108 +269,79 @@
       <span>{{ liveIntentHint.label }}</span>
     </button>
 
-    <!-- 第 2 层：多行自适应输入框 -->
-    <div class="office-chatbar__composer">
-      <textarea
-        ref="textareaRef"
-        v-model="draft"
-        class="office-chatbar__textarea"
-        rows="1"
-        :placeholder="composerPlaceholder"
-        :disabled="!assistantEnabled"
-        @input="onInput"
-        @keydown="onKeydown"
-      ></textarea>
-    </div>
-
-    <!-- 第 3 层：多功能工具甲板 -->
-    <div class="office-chatbar__deck">
+    <!-- 精简常驻单行磨砂主舱：左百宝箱抽屉/@点名/本地项目 + 中自适应输入 + 右展开/发送 -->
+    <div class="office-chatbar__main-row">
       <div class="office-chatbar__tools-left">
         <button
           type="button"
+          class="office-chatbar__tool-pill office-chatbar__drawer-trigger"
+          :class="{ 'is-active': popupMode === 'drawer' }"
+          title="展开快捷场景引导、实时态势提醒与会话工具抽屉"
+          @mousedown.prevent
+          @click="toggleDrawerPopup"
+        >
+          <t-icon name="app" size="14px" />
+          <span class="office-chatbar__tool-text office-chatbar__hide-xs">百宝箱</span>
+          <span
+            v-if="smartBriefing.tone === 'warning'"
+            class="office-chatbar__notify-dot"
+            aria-hidden="true"
+          ></span>
+        </button>
+
+        <span v-if="selectedTarget" class="office-chatbar__target is-picked">
+          <span class="office-chatbar__target-dot" :class="`is-${selectedTarget.kind}`"></span>
+          <span>@{{ selectedTarget.name }}</span>
+          <button
+            type="button"
+            class="office-chatbar__target-clear"
+            :aria-label="t('common.close')"
+            @click="selectedTarget = null"
+          >
+            ×
+          </button>
+        </span>
+        <button
+          v-else
+          type="button"
           class="office-chatbar__tool-pill"
           :class="{ 'is-active': popupMode === 'mention' }"
+          title="@ 点名同事、AI 工位或知识库定向提问"
           @mousedown.prevent
           @click="toggleMentionPopup"
         >
           <span class="office-chatbar__tool-symbol">@</span>
-          <span class="office-chatbar__tool-text">点名</span>
-        </button>
-
-        <button
-          type="button"
-          class="office-chatbar__tool-pill"
-          :class="{ 'is-active': popupMode === 'slash' }"
-          @mousedown.prevent
-          @click="toggleSlashPopup"
-        >
-          <span class="office-chatbar__tool-symbol">/</span>
-          <span class="office-chatbar__tool-text">指令</span>
-        </button>
-
-        <button
-          type="button"
-          class="office-chatbar__tool-pill office-chatbar__hide-xs"
-          :class="{ 'is-active': popupMode === 'template' }"
-          @mousedown.prevent
-          @click="toggleTemplatePopup"
-        >
-          <t-icon name="lightbulb" size="14px" />
-          <span class="office-chatbar__tool-text">智能引导</span>
+          <span class="office-chatbar__tool-text office-chatbar__hide-xs">点名</span>
         </button>
 
         <LocalProjectTriggerButton class="office-chatbar__hide-xs" />
+      </div>
 
-        <button
-          type="button"
-          class="office-chatbar__tool-pill office-chatbar__hide-xs"
-          @mousedown.prevent
-          @click="openCmdk"
-        >
-          <t-icon name="search" size="14px" />
-          <span class="office-chatbar__tool-text">⌘K</span>
-        </button>
-
-        <span class="office-chatbar__divider office-chatbar__hide-xs" aria-hidden="true"></span>
-
-        <div class="office-chatbar__picker-wrap office-chatbar__hide-xs">
-          <AssistantAccessPicker />
-          <AssistantContextMenu />
-        </div>
+      <div class="office-chatbar__composer">
+        <textarea
+          ref="textareaRef"
+          v-model="draft"
+          class="office-chatbar__textarea"
+          rows="1"
+          :placeholder="composerPlaceholder"
+          :disabled="!assistantEnabled"
+          @input="onInput"
+          @keydown="onKeydown"
+        ></textarea>
       </div>
 
       <div class="office-chatbar__tools-right">
-        <t-tooltip :content="t('assistant.history')" placement="top">
+        <t-tooltip :content="assistant.visible ? '收起右侧会话面板' : '展开右侧完整会话面板'" placement="top">
           <button
             type="button"
-            class="office-chatbar__icon-btn"
-            :aria-label="t('assistant.history')"
-            @click="openHistory"
+            class="office-chatbar__panel-btn office-chatbar__hide-xs"
+            :class="{ 'is-open': assistant.visible }"
+            @click="assistant.toggle()"
           >
-            <t-icon name="history" size="16px" />
+            <t-icon name="chat" size="14px" />
+            <span>{{ assistant.visible ? '收起' : '对话窗' }}</span>
           </button>
         </t-tooltip>
-
-        <t-tooltip :content="t('officeShell.chat.newSession')" placement="top">
-          <button
-            type="button"
-            class="office-chatbar__icon-btn"
-            :aria-label="t('officeShell.chat.newSession')"
-            @click="newConversation"
-          >
-            <t-icon name="chat-add" size="16px" />
-          </button>
-        </t-tooltip>
-
-        <button
-          type="button"
-          class="office-chatbar__panel-btn office-chatbar__hide-xs"
-          :class="{ 'is-open': assistant.visible }"
-          @click="assistant.toggle()"
-        >
-          <t-icon name="chat" size="14px" />
-          <span>{{ assistant.visible ? '收起对话' : '展开对话' }}</span>
-        </button>
 
         <button
           type="button"
@@ -378,7 +403,7 @@ const textareaRef = ref<HTMLTextAreaElement | null>(null)
 const draft = ref('')
 const submitting = ref(false)
 
-const popupMode = ref<'none' | 'mention' | 'slash' | 'template'>('none')
+const popupMode = ref<'none' | 'drawer' | 'mention' | 'slash' | 'template'>('none')
 const popupFilter = ref('')
 const activeIndex = ref(0)
 const selectedTarget = ref<MentionCandidate | null>(null)
@@ -402,11 +427,7 @@ function onCompactMediaChange(ev: MediaQueryListEvent) {
   isCompact.value = ev.matches
 }
 
-const composerPlaceholder = computed(() =>
-  isCompact.value
-    ? t('officeShell.chat.placeholder')
-    : `${t('officeShell.chat.placeholder')}（@ 点名 · / 指令 · ✦ 智能引导）`,
-)
+const composerPlaceholder = computed(() => t('officeShell.chat.placeholder'))
 
 const guidanceIdentity = computed<GuidanceIdentity>(() => ({
   isCompanyAdmin: authStore.isCompanyAdmin,
@@ -673,6 +694,14 @@ function openTemplate(key: SmartTemplateKey, seedTopic = '') {
   popupMode.value = 'template'
 }
 
+function toggleDrawerPopup() {
+  if (popupMode.value === 'drawer') {
+    closePopup()
+    return
+  }
+  popupMode.value = 'drawer'
+}
+
 function toggleTemplatePopup() {
   if (popupMode.value === 'template') {
     closePopup()
@@ -765,6 +794,7 @@ function applySlashAction(act: BusinessAction) {
 
 function triggerBriefingAction() {
   const brief = smartBriefing.value
+  closePopup()
   if (brief.templateKey) {
     openTemplate(brief.templateKey)
     return
@@ -773,6 +803,7 @@ function triggerBriefingAction() {
 }
 
 function triggerGuidanceChip(chip: QuickGuidanceChip) {
+  closePopup()
   if (chip.templateKey) {
     openTemplate(chip.templateKey)
     return
@@ -918,19 +949,80 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-/* 陶土 3D 统一助手指令舱（深浅色主题自适应，与全站面板/菜单陶土立体风格一致） */
+/* 轻透磨砂玻璃单行胶囊对话舱（平时仅 52px 高、绝不遮挡 3D 沙盘；点击「百宝箱」上滑磨砂引导抽屉） */
 .office-chatbar {
   position: relative;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: var(--app-space-2) var(--app-space-3);
-  border: 1.5px solid var(--app-surface-stroke);
-  border-radius: var(--app-radius-xl);
-  background: var(--app-clay-shell);
-  backdrop-filter: blur(18px) saturate(1.3);
-  box-shadow: var(--app-clay-shadow);
+  padding: 7px 10px;
+  border: 1.5px solid rgba(255, 255, 255, 0.76);
+  border-radius: var(--app-radius-pill);
+  background: color-mix(in srgb, var(--td-bg-color-container) 74%, rgba(255, 250, 242, 0.72));
+  backdrop-filter: blur(24px) saturate(1.5);
+  -webkit-backdrop-filter: blur(24px) saturate(1.5);
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.88),
+    0 3px 0 rgba(188, 166, 140, 0.45),
+    0 14px 34px rgba(42, 30, 18, 0.14);
   z-index: var(--office-z-assistant, 30);
+}
+
+.office-chatbar__main-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.office-chatbar__main-row .office-chatbar__composer {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0 4px;
+}
+
+.office-chatbar__notify-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--app-radius-pill);
+  background: var(--td-warning-color);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.9);
+}
+
+.office-chatbar__popup.office-chatbar__drawer {
+  max-height: 360px;
+  background: color-mix(in srgb, var(--td-bg-color-container) 80%, rgba(255, 251, 245, 0.78));
+  backdrop-filter: blur(28px) saturate(1.55);
+  -webkit-backdrop-filter: blur(28px) saturate(1.55);
+  border: 1.5px solid rgba(255, 255, 255, 0.78);
+}
+
+.office-chatbar__drawer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  overflow-y: auto;
+}
+
+.office-chatbar__drawer-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.office-chatbar__drawer-label {
+  font-size: var(--app-text-2xs);
+  font-weight: 600;
+  color: var(--td-text-color-placeholder);
+}
+
+.office-chatbar__drawer-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--td-component-stroke);
 }
 
 /* 实时态势主动教练条 */

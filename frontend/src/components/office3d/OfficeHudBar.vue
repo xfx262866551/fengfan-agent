@@ -118,8 +118,63 @@
   </div>
 
   <div class="office-hud office-hud--tr">
-    <!-- 右上角悬浮工具栏：查找员工 / 视图切换 / 皮肤与屏保 / 追溯台账 -->
+    <!-- 右上角磨砂精简工具栏：实时时钟天气舱 / 查找员工 / 视图切换 / 双点区域编排 / 外观管理抽屉菜单 -->
     <div class="office-hud__glass office-hud__glass--toolbar">
+      <!-- 世界时钟 + 昼夜光影 + 动态天气控制器 -->
+      <t-popup
+        v-if="showViewSwitcher && clockText"
+        v-model:visible="atmoMenuVisible"
+        trigger="click"
+        placement="bottom"
+        overlay-class-name="wk-popover"
+      >
+        <button
+          type="button"
+          class="office-hud__clay-btn office-hud__atmo-btn"
+          title="点击切换清晨/正午/黄昏/夜景光照与晴雨雪樱天气"
+        >
+          <span class="office-hud__atmo-badge" aria-hidden="true">{{ weatherBadge }}</span>
+          <strong class="office-hud__clock-num">{{ clockText }}</strong>
+          <span class="office-hud__atmo-label">{{ atmosphereSummary }}</span>
+        </button>
+        <template #content>
+          <div class="office-hud__popover">
+            <div class="office-hud__pop-sec">
+              <span class="office-hud__pop-title">时间与昼夜光影（联动 3D 钟楼与暖灯）</span>
+              <div class="office-hud__pop-grid">
+                <button
+                  v-for="tm in TIME_MODE_OPTIONS"
+                  :key="tm.value"
+                  type="button"
+                  class="office-hud__pop-chip"
+                  :class="{ 'is-active': timeMode === tm.value }"
+                  :title="tm.hint"
+                  @click="emit('update:timeMode', tm.value)"
+                >
+                  <span>{{ tm.label }}</span>
+                </button>
+              </div>
+            </div>
+            <div class="office-hud__pop-sec">
+              <span class="office-hud__pop-title">园区天气氛围</span>
+              <div class="office-hud__pop-grid">
+                <button
+                  v-for="wt in WEATHER_OPTIONS"
+                  :key="wt.value"
+                  type="button"
+                  class="office-hud__pop-chip"
+                  :class="{ 'is-active': weather === wt.value }"
+                  :title="wt.hint"
+                  @click="emit('update:weather', wt.value)"
+                >
+                  <span>{{ wt.badge }} {{ wt.label }}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </template>
+      </t-popup>
+
       <div class="office-hud__search">
         <t-input
           :model-value="searchKeyword"
@@ -162,61 +217,107 @@
         <t-radio-button value="list">{{ t('officeCollaboration.hud.viewList') }}</t-radio-button>
       </t-radio-group>
 
+      <!-- 双点医院式「区域与人员编排」模式入口 -->
       <button
-        v-if="showViewSwitcher"
+        v-if="canManage && showViewSwitcher"
         type="button"
-        class="office-hud__clay-btn"
-        @click="emit('toggle-skin')"
-      >
-        <span class="office-hud__btn-dot is-terra">
-          <t-icon name="smile" size="13px" />
-        </span>
-        <span>{{
-          avatarSkin === 'pets'
-            ? t('officeCollaboration.hud.skinHumanoid')
-            : t('officeCollaboration.hud.skinPets')
-        }}</span>
-      </button>
-
-      <button
-        v-if="showViewSwitcher"
-        type="button"
-        class="office-hud__clay-btn"
-        @click="emit('toggle-saver')"
-      >
-        <span class="office-hud__btn-dot is-amber">
-          <t-icon name="desktop" size="13px" />
-        </span>
-        <span>{{
-          screenSaver === 'fun'
-            ? t('officeCollaboration.hud.saverBusiness')
-            : t('officeCollaboration.hud.saverFun')
-        }}</span>
-      </button>
-
-      <button
-        v-if="canManage"
-        type="button"
-        class="office-hud__clay-btn"
-        @click="emit('open-config')"
+        class="office-hud__clay-btn office-hud__arch-btn"
+        :class="{ 'is-active': architectOpen }"
+        title="开启蓝图测绘网格，直接在办公室新建/装潢部门区域、排布工位与派驻 AI 员工"
+        @click="emit('toggle-architect')"
       >
         <span class="office-hud__btn-dot is-sky">
-          <t-icon name="palette" size="13px" />
+          <t-icon name="view-module" size="13px" />
         </span>
-        <span>{{ t('officeCollaboration.hud.open') }}</span>
+        <span>{{ architectOpen ? '退出编排' : '区域编排' }}</span>
       </button>
 
-      <button
-        v-if="canAudit"
-        type="button"
-        class="office-hud__clay-btn"
-        @click="emit('open-ledger')"
+      <!-- 低频外观切换与管理台账收纳进磨砂抽屉菜单（附一句话说明，点击任意项立即自动收起） -->
+      <t-popup
+        v-if="showViewSwitcher || canManage || canAudit"
+        v-model:visible="manageMenuVisible"
+        trigger="click"
+        placement="bottom-right"
+        overlay-class-name="wk-popover"
       >
-        <span class="office-hud__btn-dot is-sage">
-          <t-icon name="file" size="13px" />
-        </span>
-        <span>{{ t('officeCollaboration.hud.ledger') }}</span>
-      </button>
+        <button type="button" class="office-hud__clay-btn">
+          <span class="office-hud__btn-dot is-terra">
+            <t-icon name="setting" size="13px" />
+          </span>
+          <span>外观与管理</span>
+        </button>
+        <template #content>
+          <div class="office-hud__menu">
+            <button
+              v-if="showViewSwitcher"
+              type="button"
+              class="office-hud__menu-item"
+              @click="runManageAction(() => emit('toggle-skin'))"
+            >
+              <span class="office-hud__btn-dot is-terra">
+                <t-icon name="smile" size="13px" />
+              </span>
+              <div class="office-hud__menu-body">
+                <strong>{{
+                  avatarSkin === 'pets'
+                    ? t('officeCollaboration.hud.skinHumanoid')
+                    : t('officeCollaboration.hud.skinPets')
+                }}</strong>
+                <span>切换全员 3D 工位玩偶造型（萌宠雕塑 / Q 版人偶）</span>
+              </div>
+            </button>
+
+            <button
+              v-if="showViewSwitcher"
+              type="button"
+              class="office-hud__menu-item"
+              @click="runManageAction(() => emit('toggle-saver'))"
+            >
+              <span class="office-hud__btn-dot is-amber">
+                <t-icon name="desktop" size="13px" />
+              </span>
+              <div class="office-hud__menu-body">
+                <strong>{{
+                  screenSaver === 'fun'
+                    ? t('officeCollaboration.hud.saverBusiness')
+                    : t('officeCollaboration.hud.saverFun')
+                }}</strong>
+                <span>切换工位电脑显示器空闲待机画面风格</span>
+              </div>
+            </button>
+
+            <button
+              v-if="canManage"
+              type="button"
+              class="office-hud__menu-item"
+              @click="runManageAction(() => emit('open-config'))"
+            >
+              <span class="office-hud__btn-dot is-sky">
+                <t-icon name="palette" size="13px" />
+              </span>
+              <div class="office-hud__menu-body">
+                <strong>{{ t('officeCollaboration.hud.open') }}</strong>
+                <span>修改企业品牌名称、主色、Logo 与共享坐席</span>
+              </div>
+            </button>
+
+            <button
+              v-if="canAudit"
+              type="button"
+              class="office-hud__menu-item"
+              @click="runManageAction(() => emit('open-ledger'))"
+            >
+              <span class="office-hud__btn-dot is-sage">
+                <t-icon name="file" size="13px" />
+              </span>
+              <div class="office-hud__menu-body">
+                <strong>{{ t('officeCollaboration.hud.ledger') }}</strong>
+                <span>多条件检索并导出上级工作批示与状态流水</span>
+              </div>
+            </button>
+          </div>
+        </template>
+      </t-popup>
 
       <span class="office-hud__stream" :class="{ 'is-live': streaming }">
         {{ streaming
@@ -229,10 +330,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { OfficeDepartmentRef, OfficePresenceItem } from '@/api/officeCollaboration'
+import {
+  TIME_MODE_OPTIONS,
+  WEATHER_OPTIONS,
+  type TimeControlMode,
+  type WeatherKind,
+} from '@/components/office3d/officeAtmosphere'
 import type { CampusRoom, CampusViewMode } from '@/components/office3d/officeCampusModel'
 import { matchMember, statusTone } from '@/components/office3d/officeSceneModel'
 
@@ -274,6 +381,12 @@ const props = defineProps<{
   rooms?: CampusRoom[]
   /** 当前部门名（面包屑末端）。 */
   activeDeptName?: string
+  /** 实时世界时钟与天气状态。 */
+  clockText?: string
+  atmosphereSummary?: string
+  timeMode?: TimeControlMode
+  weather?: WeatherKind
+  architectOpen?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -283,6 +396,9 @@ const emit = defineEmits<{
   (e: 'update:searchKeyword', value: string): void
   (e: 'update:campusView', value: CampusViewMode): void
   (e: 'update:activeFloor', value: number): void
+  (e: 'update:timeMode', value: TimeControlMode): void
+  (e: 'update:weather', value: WeatherKind): void
+  (e: 'toggle-architect'): void
   (e: 'pick-room', tenantId: number): void
   (e: 'focus-member', userId: string): void
   (e: 'toggle-skin'): void
@@ -292,6 +408,13 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const atmoMenuVisible = ref(false)
+const manageMenuVisible = ref(false)
+
+function runManageAction(action: () => void) {
+  manageMenuVisible.value = false
+  action()
+}
 
 const scopeLabel = computed(() => props.scopeName || t('officeCollaboration.hud.allDepartments'))
 const campusView = computed<CampusViewMode>(() => props.campusView ?? 'department')
@@ -299,6 +422,9 @@ const floors = computed(() => props.floors ?? [])
 const floorCount = computed(() => floors.value.length)
 const activeFloor = computed(() => props.activeFloor ?? 1)
 const rooms = computed(() => props.rooms ?? [])
+const weatherBadge = computed(
+  () => WEATHER_OPTIONS.find((w) => w.value === props.weather)?.badge ?? '☀️',
+)
 
 /** 搜索结果上限 6 条：再多会盖住办公室画面。 */
 const searchResults = computed(() => {
@@ -373,14 +499,135 @@ function onSearchInput(value: any) {
   gap: var(--app-space-3);
 }
 
-/* 陶土 3D（Claymorphism）立体玩具牌匾 HUD */
+/* 陶土磨砂立体牌匾 HUD（轻透玻璃磨砂底 + 润白内高光） */
 .office-hud__glass {
   pointer-events: auto;
   padding: var(--app-space-2) var(--app-space-3);
   border-radius: var(--app-radius-xl);
-  border: 1.5px solid var(--app-surface-stroke);
-  background: var(--app-clay-shell);
-  box-shadow: var(--app-clay-shadow);
+  border: 1.5px solid rgba(255, 255, 255, 0.76);
+  background: color-mix(in srgb, var(--td-bg-color-container) 78%, rgba(255, 250, 242, 0.75));
+  backdrop-filter: blur(22px) saturate(1.45);
+  -webkit-backdrop-filter: blur(22px) saturate(1.45);
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.88),
+    0 3px 0 rgba(190, 168, 142, 0.42),
+    0 12px 26px rgba(42, 30, 18, 0.12);
+}
+
+.office-hud__atmo-btn {
+  padding: 0 11px;
+  gap: 5px;
+}
+
+.office-hud__atmo-badge {
+  font-size: var(--app-text-sm);
+}
+
+.office-hud__clock-num {
+  font-variant-numeric: tabular-nums;
+  font-size: var(--app-text-xs);
+  font-weight: 700;
+  color: var(--td-text-color-primary);
+}
+
+.office-hud__atmo-label {
+  font-size: var(--app-text-2xs);
+  color: var(--td-text-color-secondary);
+}
+
+.office-hud__arch-btn.is-active {
+  border-color: #0284c7;
+  background: linear-gradient(180deg, #38bdf8 0%, #0284c7 100%);
+  color: #ffffff;
+  box-shadow: 0 2px 0 #0369a1;
+}
+
+.office-hud__popover {
+  width: 296px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.office-hud__pop-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.office-hud__pop-title {
+  font-size: var(--app-text-2xs);
+  font-weight: 600;
+  color: var(--td-text-color-placeholder);
+}
+
+.office-hud__pop-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.office-hud__pop-chip {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--app-surface-stroke);
+  border-radius: var(--app-radius-pill);
+  background: var(--td-bg-color-container);
+  color: var(--td-text-color-primary);
+  font-family: inherit;
+  font-size: var(--app-text-2xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.office-hud__pop-chip.is-active {
+  border-color: var(--td-brand-color);
+  background: linear-gradient(180deg, #4f86f7 0%, var(--td-brand-color) 100%);
+  color: #ffffff;
+}
+
+.office-hud__menu {
+  width: 280px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.office-hud__menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--app-radius-md);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.office-hud__menu-item:hover {
+  background: var(--td-bg-color-container-hover);
+}
+
+.office-hud__menu-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.office-hud__menu-body strong {
+  font-size: var(--app-text-xs);
+  color: var(--td-text-color-primary);
+}
+
+.office-hud__menu-body span {
+  font-size: var(--app-text-2xs);
+  color: var(--td-text-color-placeholder);
+  line-height: 1.35;
 }
 
 .office-hud__glass--toolbar {
