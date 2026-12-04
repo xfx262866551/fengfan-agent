@@ -205,6 +205,7 @@
                 </div>
               </template>
               <template #controls>
+                <LocalProjectTriggerButton />
                 <AssistantContextMenu />
                 <AssistantAccessPicker />
               </template>
@@ -227,6 +228,7 @@ import ChildAgentTabBar from '@/views/chat/components/ChildAgentTabBar.vue'
 import { createChildAgentTabs, childAgentTabsKey } from '@/composables/useChildAgentTabs'
 import { useFloatingPreviewDrag } from '@/composables/useFloatingPreviewDrag'
 import InputField from '@/components/Input-field.vue'
+import LocalProjectTriggerButton from '@/components/LocalProjectTriggerButton.vue'
 import PanelResizeHandle from '@/components/PanelResizeHandle.vue'
 import ResourceIcon from '@/components/icons/ResourceIcon.vue'
 import AssistantContextMenu from './AssistantContextMenu.vue'

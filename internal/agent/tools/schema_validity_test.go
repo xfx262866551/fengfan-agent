@@ -24,6 +24,11 @@ func TestBuiltInToolSchemasAreValidJSON(t *testing.T) {
 	static[ToolReadPage] = NewReadPageTool(nil).Parameters()
 	static[ToolSelectTab] = NewSelectTabTool(nil).Parameters()
 	static[ToolFillPage] = NewFillPageTool(nil).Parameters()
+	static[ToolLocalProjectList] = NewLocalProjectListTool(nil).Parameters()
+	static[ToolLocalProjectRead] = NewLocalProjectReadTool(nil).Parameters()
+	static[ToolLocalProjectWrite] = NewLocalProjectWriteTool(nil).Parameters()
+	static[ToolLocalProjectEdit] = NewLocalProjectEditTool(nil).Parameters()
+	static[ToolLocalProjectDelete] = NewLocalProjectDeleteTool(nil).Parameters()
 
 	for name, schema := range static {
 		var parsed map[string]interface{}

@@ -18,10 +18,12 @@ import {
   type DirectiveCreateInput,
   type DirectiveEvent,
   type DirectiveListQuery,
+  type OfficeDepartmentRef,
   type OfficeMemberTimeline,
   type OfficePresenceFrame,
   type OfficePresenceItem,
   type OfficePresenceSnapshot,
+  type OfficeZoneRef,
   type SupervisorDirective,
 } from '@/api/officeCollaboration'
 import { getApiBaseUrl } from '@/utils/api-base'
@@ -98,8 +100,69 @@ export const useOfficeCollaborationStore = defineStore('officeCollaboration', ()
   const items = computed<OfficePresenceItem[]>(() => snapshot.value?.items ?? [])
   const totalMembers = computed(() => snapshot.value?.total_members ?? items.value.length)
   const workingMembers = computed(() => snapshot.value?.working_members ?? 0)
-  const departments = computed(() => snapshot.value?.departments ?? [])
   const scope = computed(() => snapshot.value?.scope ?? 'self')
+
+  /**
+   * 缓存全公司分区与全量可切换部门列表（修复下钻 L2 后单部门快照返回空 departments，
+   * 导致左上切换器退化显示数字 ID 且无法直切其他部门的断链问题）。
+   */
+  const cachedCompanyTenantId = ref(0)
+  const cachedCompanyZones = ref<OfficeZoneRef[]>([])
+  const cachedCompanyDepartments = ref<OfficeDepartmentRef[]>([])
+
+  function syncCompanyDirectoryCache(snap: OfficePresenceSnapshot | null) {
+    if (!snap) return
+    if (snap.company_tenant_id && cachedCompanyTenantId.value && snap.company_tenant_id !== cachedCompanyTenantId.value) {
+      cachedCompanyZones.value = []
+      cachedCompanyDepartments.value = []
+    }
+    if (snap.company_tenant_id) cachedCompanyTenantId.value = snap.company_tenant_id
+
+    const rawZones = snap.zones ?? []
+    const rawDepts = snap.departments ?? []
+    const isFullCompanySnapshot =
+      deptTenantId.value === 0 && (snap.scope === 'company' || rawZones.length > 1)
+
+    if (isFullCompanySnapshot && rawZones.length > 0) {
+      // 全公司总览快照：整份刷新全量分区基准
+      cachedCompanyZones.value = [...rawZones]
+    } else if (rawZones.length > 0 && cachedCompanyZones.value.length > 0) {
+      // 单部门 L2 快照或 SSE 帧（deptTenantId > 0）：仅按 tenant_id 原地更新当前部门人数，保留全部兄弟部门！
+      const patchById = new Map(rawZones.map((z) => [z.tenant_id, z]))
+      cachedCompanyZones.value = cachedCompanyZones.value.map((z) => patchById.get(z.tenant_id) ?? z)
+    }
+
+    if (cachedCompanyZones.value.length > 0 || rawDepts.length > 0) {
+      // 合并 zones（含总公司 HQ 房间）与 departments，保证总公司与各子部门均可一键互切
+      const merged = new Map<number, OfficeDepartmentRef>()
+      for (const z of cachedCompanyZones.value) {
+        merged.set(z.tenant_id, {
+          tenant_id: z.tenant_id,
+          name: z.name,
+          total_members: z.total_members,
+          working_count: z.working_members,
+        })
+      }
+      for (const d of rawDepts) {
+        merged.set(d.tenant_id, d)
+      }
+      if (merged.size > 0) {
+        cachedCompanyDepartments.value = [...merged.values()]
+      }
+    }
+  }
+
+  const zones = computed<OfficeZoneRef[]>(() => {
+    const live = snapshot.value?.zones ?? []
+    if (live.length > 1) return live
+    if (cachedCompanyZones.value.length > 0) return cachedCompanyZones.value
+    return live
+  })
+
+  const departments = computed<OfficeDepartmentRef[]>(() => {
+    if (cachedCompanyDepartments.value.length > 0) return cachedCompanyDepartments.value
+    return snapshot.value?.departments ?? []
+  })
 
   /** 当前可见成员的 user_id 集合（3D 只渲染这些工位）。 */
   const memberIds = computed(() => new Set(items.value.map((item) => item.user_id)))
@@ -126,6 +189,7 @@ export const useOfficeCollaborationStore = defineStore('officeCollaboration', ()
     try {
       const resp = await getOfficePresence(tenantId, deptTenantId.value || undefined)
       snapshot.value = resp.data
+      syncCompanyDirectoryCache(snapshot.value)
     } catch (err: any) {
       // 403/404 都不该在这里重试：由页面渲染空态提示，交给上层决定文案。
       lastError.value = err?.message || ''
@@ -190,6 +254,7 @@ export const useOfficeCollaborationStore = defineStore('officeCollaboration', ()
         org_version: frame.org_version ?? 0,
         company_brand: frame.company_brand ?? null,
       }
+      syncCompanyDirectoryCache(snapshot.value)
       lastUpdatedAt.value = generatedAt
       return
     }
@@ -220,6 +285,8 @@ export const useOfficeCollaborationStore = defineStore('officeCollaboration', ()
     ).length
     snapshot.value = {
       ...base,
+      ...(frame.scope ? { scope: frame.scope } : {}),
+      ...(frame.scope_tenant_id ? { scope_tenant_id: frame.scope_tenant_id } : {}),
       items: nextItems,
       total_members: frame.total_members ?? (hasItems ? nextItems.length : base.total_members),
       working_members: frame.working_members ?? (hasItems ? working : base.working_members),
@@ -235,6 +302,7 @@ export const useOfficeCollaborationStore = defineStore('officeCollaboration', ()
         ? { company_brand: frame.company_brand }
         : {}),
     }
+    syncCompanyDirectoryCache(snapshot.value)
     lastUpdatedAt.value = generatedAt
   }
 
@@ -502,6 +570,7 @@ export const useOfficeCollaborationStore = defineStore('officeCollaboration', ()
     totalMembers,
     workingMembers,
     departments,
+    zones,
     scope,
     memberIds,
     // actions

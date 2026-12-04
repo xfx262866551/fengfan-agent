@@ -62,6 +62,7 @@
                 <!-- 智能结构化引导快选条：与办公室指令舱共享同一套角色自适应填空模板 -->
                 <div class="smart-tpl-bar">
                     <div class="smart-tpl-bar__pills">
+                        <LocalProjectTriggerButton />
                         <span class="smart-tpl-bar__badge">✦ 智能引导</span>
                         <button
                             v-for="tpl in chatTemplates"
@@ -144,6 +145,7 @@
 <script setup lang="ts">
 import { ref, watch, onMounted, nextTick, computed } from 'vue';
 import ContextualGuide from '@/components/ContextualGuide.vue';
+import LocalProjectTriggerButton from '@/components/LocalProjectTriggerButton.vue';
 import InputField from '@/components/Input-field.vue';
 import MyBudgetQuotaBar from '@/components/MyBudgetQuotaBar.vue';
 import { createSessions } from "@/api/chat/index";

@@ -491,6 +491,9 @@ const campusView = computed<CampusViewMode>({
 const deptTenantId = computed({
   get: () => store.deptTenantId,
   set: (value: number) => {
+    if (!value && campusViewState.value !== 'overview' && canOverview.value) {
+      campusViewState.value = 'overview'
+    }
     store.setDept(value)
     store.stopStream()
     activePage.value = 0
@@ -523,7 +526,7 @@ const configVisible = ref(false)
  * 他们不该看到「全公司总览」（RBAC），所以仅公司管理员进总览，
  * 其余角色直落 L2 本部门。
  */
-const zones = computed(() => store.snapshot?.zones ?? [])
+const zones = computed(() => store.zones)
 const showCampusNav = computed(() => zones.value.length > 0)
 const canOverview = computed(() => authStore.isCompanyAdmin && showCampusNav.value)
 
@@ -1409,14 +1412,12 @@ export default { name: 'OfficeCollaborationView' }
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 6px;
-  border: 1.5px solid var(--app-surface-stroke, var(--td-component-stroke));
+  padding: 6px 8px;
+  border: 1.5px solid var(--app-surface-stroke);
   border-radius: var(--app-radius-xl);
-  background: var(--app-surface-glass, var(--td-bg-color-container));
+  background: var(--app-clay-shell);
   backdrop-filter: blur(14px);
-  box-shadow:
-    0 3px 0 color-mix(in srgb, var(--td-text-color-primary) 7%, transparent),
-    0 10px 24px color-mix(in srgb, var(--td-text-color-primary) 12%, transparent);
+  box-shadow: var(--app-clay-shadow);
 }
 
 .office-view__cam-btn {
@@ -1425,21 +1426,22 @@ export default { name: 'OfficeCollaborationView' }
   gap: 4px;
   height: 28px;
   padding: 0 10px;
-  border: 0;
-  border-radius: var(--app-radius-md);
-  background: transparent;
+  border: 1px solid var(--app-surface-stroke);
+  border-radius: var(--app-radius-pill);
+  background: var(--app-clay-card);
+  box-shadow: var(--app-clay-pill-shadow);
   color: var(--td-text-color-primary);
   font-family: inherit;
   font-size: var(--app-text-xs);
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
-  transition: background var(--app-motion-fast) ease, color var(--app-motion-fast) ease;
+  transition: transform var(--app-motion-instant) ease, color var(--app-motion-fast) ease;
 }
 
 .office-view__cam-btn:hover {
-  background: color-mix(in srgb, var(--td-brand-color) 10%, var(--td-bg-color-container-hover));
   color: var(--td-brand-color);
+  transform: translateY(-1px);
 }
 
 .office-view__console-trigger {
@@ -1450,19 +1452,17 @@ export default { name: 'OfficeCollaborationView' }
   display: inline-flex;
   align-items: center;
   gap: var(--app-space-2);
-  height: 40px;
-  padding: 0 14px 0 8px;
-  border: 1.5px solid var(--app-surface-stroke, var(--td-component-stroke));
+  height: 42px;
+  padding: 0 16px 0 8px;
+  border: 1.5px solid var(--app-surface-stroke);
   border-radius: var(--app-radius-pill);
-  background: var(--app-surface-glass, var(--td-bg-color-container));
+  background: var(--app-clay-shell);
   backdrop-filter: blur(14px);
-  box-shadow:
-    0 3px 0 color-mix(in srgb, var(--td-text-color-primary) 7%, transparent),
-    0 10px 24px color-mix(in srgb, var(--td-text-color-primary) 12%, transparent);
+  box-shadow: var(--app-clay-shadow);
   color: var(--td-text-color-primary);
   font-family: inherit;
   font-size: var(--app-text-sm);
-  font-weight: 600;
+  font-weight: 700;
   white-space: nowrap;
   cursor: pointer;
   transition: transform var(--app-motion-instant) ease, border-color var(--app-motion-fast) ease;
@@ -1477,11 +1477,14 @@ export default { name: 'OfficeCollaborationView' }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   border-radius: var(--app-radius-pill);
-  background: var(--td-brand-color);
-  color: var(--td-text-color-anti);
+  background: linear-gradient(180deg, #ffba7a 0%, #e07a3c 100%);
+  box-shadow:
+    inset 0 2px 1px rgba(255, 255, 255, 0.55),
+    0 2px 0 #b85c24;
+  color: #ffffff;
 }
 
 @container (max-width: 1180px) {

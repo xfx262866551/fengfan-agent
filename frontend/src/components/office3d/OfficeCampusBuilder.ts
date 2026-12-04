@@ -1,25 +1,44 @@
 /**
- * 企业总部园区 3D 模拟经营沙盘（L1 园区总览）：
+ * 陶土定格动画风（Claymation 3D）企业总部园区沙盘（L1 园区总览）：
  *
- * 核心架构与防滞空几何契约：
- *   1. 严格以 `options.rooms` 全部房间的真实世界包围盒 `[roomsMinX..roomsMaxX] × [roomsMinZ..roomsMaxZ]`
- *      为唯一几何基准，向外对称延展「企业前厅大堂（+9.2m）+ 环形走廊 + 外立面幕墙 + 阶梯花岗岩基座 + 园林广场」，
- *      从数学上根除任何房间数（1–6 间）或 360° 旋转视角下的房间悬空外探；
- *   2. 企业化场景分区：入口纪念碑立牌与迎宾台阶 → 曲面企业前台与访客洽谈大堂 → 茶水吧与企业数智大屏 →
- *      按部门职能差异化精装的玻璃隔断办公套间（HQ 董事会议桌 / 研发部 AI 机柜与敏捷看板 / 市场部创意圆桌）；
- *   3. 游戏化微缩表现：多色坐姿小人、AI 全息蓝环工位、发光双联屏、立体彩色屋檐收口与超宽不截断徽章门牌。
+ * 核心视觉与几何契约：
+ *   1. 严格按 `options.rooms` 真实包围盒动态构建多层圆角黏土台基（草坪岛 → 暖陶鹅卵石广场 →
+ *      胡桃木圆角基座 → y=0 主楼实心地板），数学锁死 1–6 间任意布局与 360° 视角下零滞空；
+ *   2. 全面摒弃尖锐硬边薄盒与深灰细铁条：墙体、桌台、沙发、雨棚与基座统一采用 `RoundedBoxGeometry`
+ *      圆润倒角黏土块 + 暖奶油/赤陶/鼠尾草/琥珀马卡龙陶土釉色；
+ *   3. 深度接入本地全套 TripoSR `.glb` 雕塑资产（8 款萌宠员工 `red-panda`/`corgi`/`shiba-inu`/
+ *      `panda`/`lop-rabbit`/`orange-cat`/`husky`/`raccoon`、`ai-digital-employee`、`bookshelf-cabinet`、
+ *      `potted-plant` 及部门专属 `prop-executive`/`prop-engineering`/`prop-sales`/`prop-ops`），
+ *      以微缩玩具英雄比例（Hero Scale）饱满陈设于各部门套间与前厅大堂，告别空旷简陋感。
  */
 import * as THREE from 'three'
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 
 import {
   CAMPUS_ROOMS_PER_FLOOR,
-  campusOverviewSlotOffsets,
   type CampusRoom,
 } from './officeCampusModel'
-import { getSharedClayMaterial, loadClayModelAsset } from './OfficeAssetLoader'
+import {
+  createClayMaterial,
+  getSharedClayMaterial,
+  loadClayModelAsset,
+  loadClayModelClone,
+  loadOfficeTexture,
+} from './OfficeAssetLoader'
 
-export const SIGN_CANVAS_WIDTH = 880
-export const SIGN_CANVAS_HEIGHT = 264
+export const SIGN_CANVAS_WIDTH = 1024
+export const SIGN_CANVAS_HEIGHT = 256
+
+const L1_PET_SLUGS = [
+  'red-panda.glb',
+  'corgi.glb',
+  'shiba-inu.glb',
+  'panda.glb',
+  'lop-rabbit.glb',
+  'orange-cat.glb',
+  'husky.glb',
+  'raccoon.glb',
+] as const
 
 export interface CampusRoomHandle {
   tenantId: number
@@ -44,7 +63,7 @@ export interface CampusBuildOptions {
 
 export interface CampusBuildHandle {
   root: THREE.Group
-  /** 供自适应镜头取景使用的核心建筑包围节点（不含外围大草坪边缘，确保镜头饱满聚焦主楼）。 */
+  /** 供自适应镜头取景使用的核心建筑包围节点（聚焦主楼与前广场）。 */
   framingNode: THREE.Object3D
   rooms: CampusRoomHandle[]
   updateRoom: (room: CampusRoom) => void
@@ -75,7 +94,7 @@ function roundRect(
   ctx.closePath()
 }
 
-/** 绘制企业级模拟经营立体门牌：820px 超宽画布，确保「风帆科技（总公司）」等长名称完整清晰零截断。 */
+/** 绘制陶土玩具立体胶囊门牌：880×264 超宽画布 + 高光内缘 + 厚底唇阴影，长名称完整不截断。 */
 export function drawRoomSign(
   canvas: HTMLCanvasElement,
   room: CampusRoom,
@@ -90,59 +109,65 @@ export function drawRoomSign(
 
   ctx.clearRect(0, 0, width, height)
 
-  // 底部立体阴影唇边（牌匾厚度感）
-  ctx.fillStyle = 'rgba(30, 41, 59, 0.24)'
-  roundRect(ctx, 12, 16, width - 24, height - 20, 36)
+  // 厚实陶土底唇阴影
+  ctx.fillStyle = 'rgba(92, 62, 36, 0.28)'
+  roundRect(ctx, 12, 20, width - 24, height - 24, 44)
   ctx.fill()
 
-  // 暖象牙白企业牌匾主体 + 部门主题色描边
-  ctx.fillStyle = '#fffdf9'
-  roundRect(ctx, 12, 8, width - 24, height - 24, 36)
+  // 暖杏仁奶油陶土牌匾主体
+  ctx.fillStyle = '#fffaf2'
+  roundRect(ctx, 12, 8, width - 24, height - 28, 44)
   ctx.fill()
   ctx.strokeStyle = accent
-  ctx.lineWidth = 5.5
+  ctx.lineWidth = 6.5
   ctx.stroke()
 
-  // 顶部细高光装饰线
-  ctx.fillStyle = accent
-  roundRect(ctx, 42, 8, width - 84, 7, 3.5)
+  // 顶部奶油高光弧线（还原手作黏土釉面圆润反光）
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.88)'
+  ctx.lineWidth = 4
+  roundRect(ctx, 20, 15, width - 40, height - 42, 38)
+  ctx.stroke()
+
+  // 左侧彩色火漆印章风立体圆徽
+  const badgeCx = 78
+  const badgeCy = height / 2 - 4
+  ctx.fillStyle = 'rgba(60, 40, 20, 0.18)'
+  ctx.beginPath()
+  ctx.arc(badgeCx, badgeCy + 5, 40, 0, Math.PI * 2)
   ctx.fill()
 
-  // 左侧部门彩色立体圆章
-  const badgeCx = 74
-  const badgeCy = height / 2 - 2
   ctx.fillStyle = accent
   ctx.beginPath()
-  ctx.arc(badgeCx, badgeCy, 38, 0, Math.PI * 2)
+  ctx.arc(badgeCx, badgeCy, 40, 0, Math.PI * 2)
   ctx.fill()
 
   ctx.fillStyle = '#ffffff'
-  ctx.font = '700 36px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
+  ctx.font = '700 38px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   const initial = (room.name || '部').trim().slice(0, 1)
   ctx.fillText(initial, badgeCx, badgeCy + 2)
 
-  // 总部 HQ 皇冠金章
+  // 总部 HQ 琥珀金泥章
   const hasHqPill = room.isHq
   if (hasHqPill) {
-    ctx.fillStyle = '#d97706'
-    roundRect(ctx, width - 118, 26, 86, 38, 19)
+    ctx.fillStyle = '#e07a3c'
+    roundRect(ctx, width - 130, 26, 98, 40, 20)
     ctx.fill()
     ctx.fillStyle = '#ffffff'
-    ctx.font = '700 22px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
-    ctx.fillText('HQ 总部', width - 75, 46)
+    ctx.font = '700 23px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
+    ctx.fillText('HQ 总部', width - 81, 47)
   }
 
-  // 部门名称（自动字号自适应 + 宽画布，杜绝常见企业部门名被截断）
+  // 部门名称
   ctx.textAlign = 'left'
   ctx.textBaseline = 'middle'
-  ctx.fillStyle = '#182230'
-  const maxTitleWidth = width - (hasHqPill ? 262 : 162)
-  let fontSize = 42
+  ctx.fillStyle = '#2d2219'
+  const maxTitleWidth = width - (hasHqPill ? 278 : 170)
+  let fontSize = 44
   ctx.font = `700 ${fontSize}px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif`
   if (ctx.measureText(title).width > maxTitleWidth) {
-    fontSize = 36
+    fontSize = 38
     ctx.font = `700 ${fontSize}px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif`
   }
   let shown = title
@@ -152,43 +177,42 @@ export function drawRoomSign(
     }
     shown = `${shown}…`
   }
-  ctx.fillText(shown, 132, height * 0.37)
+  ctx.fillText(shown, 138, height * 0.36)
 
-  // 第二行：实时在岗态势胶囊条
+  // 在岗态势圆润凹槽条
   if (room.isEmpty) {
-    ctx.fillStyle = '#64748b'
-    ctx.font = '700 29px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
-    ctx.fillText(lines.empty, 132, height * 0.72)
+    ctx.fillStyle = '#7c6f62'
+    ctx.font = '700 31px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
+    ctx.fillText(lines.empty, 138, height * 0.71)
   } else {
-    ctx.fillStyle = '#f1f5f9'
-    roundRect(ctx, 130, height * 0.56, width - 158, 48, 24)
+    ctx.fillStyle = '#f3eadc'
+    roundRect(ctx, 136, height * 0.55, width - 168, 52, 26)
     ctx.fill()
 
-    // 在岗呼吸绿点 / 待命蓝灰点
-    ctx.fillStyle = room.workingMembers > 0 ? '#16a34a' : '#3b82f6'
+    ctx.fillStyle = room.workingMembers > 0 ? '#22a06b' : '#4a86e8'
     ctx.beginPath()
-    ctx.arc(154, height * 0.56 + 24, 9, 0, Math.PI * 2)
+    ctx.arc(162, height * 0.55 + 26, 10, 0, Math.PI * 2)
     ctx.fill()
 
-    ctx.fillStyle = '#0f172a'
+    ctx.fillStyle = '#3b2e22'
     ctx.font = '700 33px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
-    ctx.fillText(lines.subtitle, 174, height * 0.56 + 26)
+    ctx.fillText(lines.subtitle, 184, height * 0.55 + 27)
 
     if (room.aiSeatCount > 0) {
       const aiText = `AI×${room.aiSeatCount}`
-      ctx.fillStyle = '#e0f2fe'
-      roundRect(ctx, width - 134, height * 0.56 + 7, 94, 34, 17)
+      ctx.fillStyle = '#dff2fe'
+      roundRect(ctx, width - 142, height * 0.55 + 8, 98, 36, 18)
       ctx.fill()
       ctx.fillStyle = '#0284c7'
-      ctx.font = '700 23px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
+      ctx.font = '700 24px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
       ctx.textAlign = 'center'
-      ctx.fillText(aiText, width - 87, height * 0.56 + 25)
+      ctx.fillText(aiText, width - 93, height * 0.55 + 27)
       ctx.textAlign = 'left'
     } else if (lines.overflow) {
       ctx.fillStyle = accent
-      ctx.font = '700 26px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
+      ctx.font = '700 27px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
       ctx.textAlign = 'right'
-      ctx.fillText(lines.overflow, width - 42, height * 0.56 + 25)
+      ctx.fillText(lines.overflow, width - 46, height * 0.55 + 27)
       ctx.textAlign = 'left'
     }
   }
@@ -198,14 +222,49 @@ export function drawRoomSign(
 function createSignTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
   const texture = new THREE.CanvasTexture(canvas)
   texture.colorSpace = THREE.SRGBColorSpace
-  texture.minFilter = THREE.LinearFilter
+  // 使用 2 的幂次（1024×256）画布配合三线性 Mipmap 过滤，彻底消除中远景缩放下的汉字笔画锯齿与像素块
+  texture.generateMipmaps = true
+  texture.minFilter = THREE.LinearMipmapLinearFilter
   texture.magFilter = THREE.LinearFilter
-  texture.anisotropy = 4
-  texture.generateMipmaps = false
+  texture.anisotropy = 8
   return texture
 }
 
-/** 计算当前楼层所有房间的精确平面包围盒（空列表时回退标准 3 列首排范围）。 */
+/** 生成暖陶鹅卵石庭院程序化贴图（Node 测试环境无 2D context 时安全降级纯色）。 */
+function createClayCobbleTexture(): THREE.Texture | null {
+  if (typeof document === 'undefined') return null
+  const canvas = document.createElement('canvas')
+  canvas.width = 256
+  canvas.height = 256
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return null
+
+  ctx.fillStyle = '#eadcc9'
+  ctx.fillRect(0, 0, 256, 256)
+  const palette = ['#e2cfb6', '#eddcc8', '#dfc5a8', '#f2e6d6', '#d8bea2']
+  let seed = 1337
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647
+    return (seed - 1) / 2147483646
+  }
+  for (let row = 0; row < 8; row += 1) {
+    for (let col = 0; col < 8; col += 1) {
+      const x = col * 32 + (row % 2 ? 12 : 4)
+      const y = row * 32 + 4
+      ctx.fillStyle = palette[Math.floor(rand() * palette.length)] as string
+      roundRect(ctx, x % 232, y, 26, 22, 9)
+      ctx.fill()
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.wrapS = THREE.RepeatWrapping
+  tex.wrapT = THREE.RepeatWrapping
+  tex.repeat.set(8, 5)
+  return tex
+}
+
+/** 计算当前楼层所有房间的精确平面包围盒。 */
 export function computeCampusBuildingBounds(rooms: readonly CampusRoom[]): {
   roomsMinX: number
   roomsMaxX: number
@@ -235,7 +294,6 @@ export function computeCampusBuildingBounds(rooms: readonly CampusRoom[]): {
       roomsMinZ = Math.min(roomsMinZ, r.rect.z - r.rect.depth / 2)
       roomsMaxZ = Math.max(roomsMaxZ, r.rect.z + r.rect.depth / 2)
     }
-    // 单房间时保证主楼至少具备端庄的总部横向面宽（>= 30m）
     const spanX = roomsMaxX - roomsMinX
     if (spanX < 28) {
       const pad = (28 - spanX) / 2
@@ -244,9 +302,9 @@ export function computeCampusBuildingBounds(rooms: readonly CampusRoom[]): {
     }
   }
 
-  const sideMargin = 2.8
-  const backMargin = 2.4
-  const lobbyDepth = 9.2
+  const sideMargin = 2.9
+  const backMargin = 2.5
+  const lobbyDepth = 9.4
 
   const bldgMinX = roomsMinX - sideMargin
   const bldgMaxX = roomsMaxX + sideMargin
@@ -268,12 +326,30 @@ export function computeCampusBuildingBounds(rooms: readonly CampusRoom[]): {
   }
 }
 
+/** 构造英雄比例（Hero Scale）两排或单排工位坐标，让套间内部饱满充实不空旷。 */
+function heroRoomDeskOffsets(count: number): Array<{ x: number; z: number }> {
+  const n = Math.max(1, Math.min(count, 6))
+  const cols = Math.min(3, Math.ceil(n / 2))
+  const rows = Math.ceil(n / cols)
+  const stepX = 3.25
+  const stepZ = 3.65
+  const out: Array<{ x: number; z: number }> = []
+  for (let i = 0; i < n; i += 1) {
+    const r = Math.floor(i / cols)
+    const c = i % cols
+    const colsInRow = r === rows - 1 ? n - r * cols : cols
+    out.push({
+      x: -2.0 + (c - (colsInRow - 1) / 2) * stepX,
+      z: (r - (rows - 1) / 2) * stepZ + 0.15,
+    })
+  }
+  return out
+}
+
 export function buildCampus(options: CampusBuildOptions): CampusBuildHandle {
   const root = new THREE.Group()
   root.name = 'office-campus'
 
-  // 核心建筑与房间挂在 framingNode 下，外围园林草坪挂在 root 下：
-  // 既保证任意旋转视角草坪饱满托底，又让默认镜头聚焦在核心主楼上。
   const framingNode = new THREE.Group()
   framingNode.name = 'campus-core-bounds'
   root.add(framingNode)
@@ -298,142 +374,142 @@ export function buildCampus(options: CampusBuildOptions): CampusBuildHandle {
     centerZ,
   } = bounds
 
-  // ---- 共享企业建筑与沙盘材质 ----
-  const lawnMaterial = track(
-    new THREE.MeshStandardMaterial({ color: '#bfd0a8', roughness: 0.94 }),
+  // ---- 陶土哑光玩具材质体系（温润高饱和奶油/赤陶/鼠尾草/蜂蜜橡木） ----
+  const clayMat = (color: string | THREE.Color, roughness = 0.8) =>
+    track(
+      createClayMaterial({
+        vertexColors: false,
+        color,
+        roughness,
+        metalness: 0.01,
+      }),
+    )
+
+  const lawnMat = clayMat('#9ec47c', 0.9)
+  const cobbleTex = createClayCobbleTexture()
+  if (cobbleTex) track(cobbleTex)
+  const plazaMat = track(
+    new THREE.MeshStandardMaterial({
+      color: '#f2e6d6',
+      map: cobbleTex ?? null,
+      roughness: 0.88,
+      metalness: 0.01,
+    }),
   )
-  const plazaStoneMaterial = track(
-    new THREE.MeshStandardMaterial({ color: '#dfd7ca', roughness: 0.86 }),
+  const podiumWalnutMat = clayMat('#7c563c', 0.82)
+  const podiumBiscuitMat = clayMat('#c59b73', 0.78)
+  const hqFloorMat = track(
+    new THREE.MeshStandardMaterial({
+      color: '#f3e7d6',
+      roughness: 0.84,
+      metalness: 0.01,
+    }),
   )
-  const podiumGraniteMaterial = track(
-    new THREE.MeshStandardMaterial({ color: '#5c4d42', roughness: 0.84 }),
-  )
-  const podiumTrimMaterial = track(
-    new THREE.MeshStandardMaterial({ color: '#8c6d53', roughness: 0.78 }),
-  )
-  const hqFloorMaterial = track(
-    new THREE.MeshStandardMaterial({ color: '#ede3d4', roughness: 0.82 }),
-  )
-  const facadeStoneMaterial = track(
-    new THREE.MeshStandardMaterial({ color: '#f3ece1', roughness: 0.8 }),
-  )
-  const roofBronzeMaterial = track(
-    new THREE.MeshStandardMaterial({ color: '#3b4252', roughness: 0.55, metalness: 0.3 }),
-  )
-  const wallBodyMaterial = track(
-    new THREE.MeshStandardMaterial({ color: '#faf6ef', roughness: 0.82 }),
-  )
-  const woodOakMaterial = track(
-    new THREE.MeshStandardMaterial({ color: '#d8b48a', roughness: 0.72 }),
-  )
-  const woodWalnutMaterial = track(
-    new THREE.MeshStandardMaterial({ color: '#6f4e37', roughness: 0.74 }),
-  )
-  const corridorRugMaterial = track(
-    new THREE.MeshStandardMaterial({ color: '#c87352', roughness: 0.92 }),
-  )
-  const vipNavyMaterial = track(
-    new THREE.MeshStandardMaterial({ color: '#1e3a8a', roughness: 0.62, metalness: 0.15 }),
-  )
-  const sofaSageMaterial = track(
-    new THREE.MeshStandardMaterial({ color: '#6b9b8a', roughness: 0.84 }),
-  )
-  const serverSlateMaterial = track(
-    new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.5, metalness: 0.35 }),
-  )
+  void loadOfficeTexture('carpet-texture.png', { repeat: [6, 4] }).then((tex) => {
+    if (!tex || disposed) return
+    hqFloorMat.map = tex
+    hqFloorMat.needsUpdate = true
+  })
+
+  const creamWallMat = clayMat('#fbf3e4', 0.78)
+  const terracottaTrimMat = clayMat('#de7a56', 0.74)
+  const awningCreamMat = clayMat('#fff9ef', 0.76)
+  const honeyOakMat = clayMat('#dfb788', 0.74)
+  const cocoaWoodMat = clayMat('#8a5d3e', 0.76)
+  const runnerTerracottaMat = clayMat('#d47553', 0.88)
+  const sageSofaMat = clayMat('#73ab8e', 0.82)
+  const peachPillowMat = clayMat('#f29e79', 0.8)
+  const butterPillowMat = clayMat('#f4ca6c', 0.8)
+  const berryClayMat = clayMat('#c85a48', 0.72)
+  const slateCabinetMat = clayMat('#35475e', 0.65)
+  const cobaltTotemMat = clayMat('#3563b8', 0.68)
+
   const glassMaterial = track(
     new THREE.MeshPhysicalMaterial({
-      color: '#cbe5f6',
+      color: '#cde8f8',
       transparent: true,
-      opacity: 0.38,
-      roughness: 0.08,
+      opacity: 0.36,
+      roughness: 0.1,
+      metalness: 0.04,
+      transmission: 0.34,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  )
+  const pondWaterMat = track(
+    new THREE.MeshStandardMaterial({
+      color: '#6ec6d8',
+      roughness: 0.22,
       metalness: 0.08,
-      transmission: 0.36,
-      side: THREE.DoubleSide,
-      depthWrite: false,
     }),
   )
-  const frostedBandMaterial = track(
-    new THREE.MeshBasicMaterial({
-      color: '#f8fafc',
-      transparent: true,
-      opacity: 0.52,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    }),
-  )
-  const deskMaterial = track(
-    new THREE.MeshStandardMaterial({ color: '#e8d3b0', roughness: 0.74 }),
-  )
-  const monitorBezelMaterial = track(
-    new THREE.MeshStandardMaterial({ color: '#1f2937', roughness: 0.58 }),
-  )
-  const screenCyanMaterial = track(new THREE.MeshBasicMaterial({ color: '#38bdf8' }))
-  const screenEmeraldMaterial = track(new THREE.MeshBasicMaterial({ color: '#34d399' }))
-  const screenAmberMaterial = track(new THREE.MeshBasicMaterial({ color: '#fbbf24' }))
-  const aiHaloMaterial = track(
+  const screenSkyMat = track(new THREE.MeshBasicMaterial({ color: '#4cc9f0' }))
+  const screenMintMat = track(new THREE.MeshBasicMaterial({ color: '#38d399' }))
+  const screenGoldMat = track(new THREE.MeshBasicMaterial({ color: '#fbbf24' }))
+  const lanternGlowMat = track(new THREE.MeshBasicMaterial({ color: '#ffe08a' }))
+  const aiHaloMat = track(
     new THREE.MeshBasicMaterial({
       color: '#38bdf8',
       transparent: true,
-      opacity: 0.65,
+      opacity: 0.7,
       side: THREE.DoubleSide,
       depthWrite: false,
     }),
   )
   const emptyOutlineMaterial = track(
-    new THREE.LineBasicMaterial({ color: '#94a3b8', transparent: true, opacity: 0.6 }),
+    new THREE.LineBasicMaterial({ color: '#b5a898', transparent: true, opacity: 0.65 }),
   )
   const outlineMaterial = track(
     new THREE.LineBasicMaterial({ color: '#f59e0b', transparent: true, opacity: 0.98 }),
   )
 
   // =========================================================================
-  // 1. 多层级实心园区地基（彻底消灭房间悬空：所有房间严格落在 hqFloor 内部）
+  // 1. 圆润厚实陶土沙盘岛屿台基（100% 包络所有房间，彻底杜绝滞空）
   // =========================================================================
-  const parkWidth = bldgWidth + 12.0
-  const parkDepth = bldgDepth + 13.0
+  const parkWidth = bldgWidth + 13.5
+  const parkDepth = bldgDepth + 14.5
   const parkLawn = new THREE.Mesh(
-    track(new THREE.BoxGeometry(parkWidth, 0.24, parkDepth)),
-    lawnMaterial,
+    track(new RoundedBoxGeometry(parkWidth, 0.44, parkDepth, 4, 0.2)),
+    lawnMat,
   )
   parkLawn.name = 'campus-park-lawn'
-  parkLawn.position.set(centerX, -0.64, centerZ + 1.0)
+  parkLawn.position.set(centerX, -0.72, centerZ + 1.1)
   parkLawn.receiveShadow = true
   root.add(parkLawn)
 
-  // 园林环道与入口前广场石材铺装
+  // 暖陶鹅卵石庭院前广场与环道
   const perimeterWalk = new THREE.Mesh(
-    track(new THREE.BoxGeometry(bldgWidth + 5.2, 0.06, bldgDepth + 6.4)),
-    plazaStoneMaterial,
+    track(new RoundedBoxGeometry(bldgWidth + 5.8, 0.16, bldgDepth + 7.2, 4, 0.08)),
+    plazaMat,
   )
-  perimeterWalk.position.set(centerX, -0.5, centerZ + 0.8)
+  perimeterWalk.position.set(centerX, -0.48, centerZ + 0.95)
   perimeterWalk.receiveShadow = true
   root.add(perimeterWalk)
 
-  // 下层花岗岩建筑台基（顶面 y = -0.24，底面 y = -0.52 嵌入石材广场）
+  // 下层深胡桃圆角陶土基座
   const podiumLower = new THREE.Mesh(
-    track(new THREE.BoxGeometry(bldgWidth + 1.5, 0.28, bldgDepth + 1.5)),
-    podiumGraniteMaterial,
+    track(new RoundedBoxGeometry(bldgWidth + 1.8, 0.34, bldgDepth + 1.8, 4, 0.15)),
+    podiumWalnutMat,
   )
   podiumLower.name = 'campus-podium-lower'
-  podiumLower.position.set(centerX, -0.38, centerZ)
+  podiumLower.position.set(centerX, -0.37, centerZ)
   podiumLower.receiveShadow = true
   podiumLower.castShadow = true
   framingNode.add(podiumLower)
 
-  // 中层暖木腰线台基（顶面 y = -0.10）
+  // 中层饼干色圆角腰线基座
   const podiumMid = new THREE.Mesh(
-    track(new THREE.BoxGeometry(bldgWidth + 0.6, 0.16, bldgDepth + 0.6)),
-    podiumTrimMaterial,
+    track(new RoundedBoxGeometry(bldgWidth + 0.8, 0.2, bldgDepth + 0.8, 4, 0.1)),
+    podiumBiscuitMat,
   )
   podiumMid.position.set(centerX, -0.18, centerZ)
   podiumMid.receiveShadow = true
   framingNode.add(podiumMid)
 
-  // 主楼室内总地板（顶面严格对齐 y = 0.00！）
+  // 主楼室内实心总地板（顶面严格对齐 y = 0.00！）
   const hqSlab = new THREE.Mesh(
-    track(new THREE.BoxGeometry(bldgWidth, 0.22, bldgDepth)),
-    hqFloorMaterial,
+    track(BoxGeometryTopAligned(bldgWidth, 0.22, bldgDepth)),
+    hqFloorMat,
   )
   hqSlab.name = 'campus-hq-slab'
   hqSlab.position.set(centerX, -0.11, centerZ)
@@ -441,355 +517,412 @@ export function buildCampus(options: CampusBuildOptions): CampusBuildHandle {
   hqSlab.castShadow = true
   framingNode.add(hqSlab)
 
-  // 正门三层迎宾石阶（衔接 y=-0.50 前广场与 y=0.00 大堂正门）
+  // 正门三层圆润迎宾陶土台阶
   for (let s = 0; s < 3; s += 1) {
-    const stepW = 9.2 + s * 0.9
-    const stepD = 0.85 + s * 0.55
     const stepMesh = new THREE.Mesh(
-      track(new THREE.BoxGeometry(stepW, 0.14, stepD)),
-      s === 0 ? hqFloorMaterial : plazaStoneMaterial,
+      track(new RoundedBoxGeometry(9.6 + s * 1.1, 0.16, 1.0 + s * 0.65, 3, 0.07)),
+      s === 0 ? podiumBiscuitMat : plazaMat,
     )
-    stepMesh.position.set(centerX, -0.12 - s * 0.14, bldgMaxZ + 0.55 + s * 0.45)
+    stepMesh.position.set(centerX, -0.11 - s * 0.14, bldgMaxZ + 0.6 + s * 0.52)
     stepMesh.receiveShadow = true
     stepMesh.castShadow = true
     framingNode.add(stepMesh)
   }
 
-  // 前广场右侧：企业精神堡垒（Monument Sign）与景观灌木篱
-  const monumentGroup = new THREE.Group()
-  monumentGroup.position.set(centerX + 8.4, -0.48, bldgMaxZ + 2.5)
-  const monumentBase = new THREE.Mesh(
-    track(new THREE.BoxGeometry(2.8, 0.26, 0.9)),
-    podiumGraniteMaterial,
-  )
-  monumentBase.position.y = 0.13
-  monumentGroup.add(monumentBase)
-  const monumentPillar = new THREE.Mesh(
-    track(new THREE.BoxGeometry(2.3, 1.85, 0.42)),
-    vipNavyMaterial,
-  )
-  monumentPillar.position.y = 1.15
-  monumentPillar.castShadow = true
-  monumentGroup.add(monumentPillar)
-  const monumentGlow = new THREE.Mesh(
-    track(new THREE.BoxGeometry(1.75, 0.14, 0.46)),
-    screenCyanMaterial,
-  )
-  monumentGlow.position.y = 1.65
-  monumentGroup.add(monumentGlow)
-  framingNode.add(monumentGroup)
+  // 前广场左侧：治愈系迷你陶土锦鲤水景池 + 原木公园长椅
+  if (bldgWidth >= 26) {
+    const pondGroup = new THREE.Group()
+    pondGroup.position.set(centerX - 11.5, -0.4, bldgMaxZ + 2.55)
+    const pondRim = new THREE.Mesh(
+      track(new THREE.CylinderGeometry(2.05, 2.2, 0.26, 24)),
+      creamWallMat,
+    )
+    pondRim.position.y = 0.1
+    pondRim.castShadow = true
+    pondRim.receiveShadow = true
+    pondGroup.add(pondRim)
+    const pondWater = new THREE.Mesh(
+      track(new THREE.CylinderGeometry(1.72, 1.72, 0.28, 24)),
+      pondWaterMat,
+    )
+    pondWater.position.y = 0.11
+    pondGroup.add(pondWater)
+    framingNode.add(pondGroup)
 
-  // 外围景观树与修剪绿篱（四角与前广场对称点缀）
-  const hedgeMaterial = track(
-    new THREE.MeshStandardMaterial({ color: '#4d8755', roughness: 0.86, flatShading: true }),
-  )
-  const treeCrownMaterial = track(
-    new THREE.MeshStandardMaterial({ color: '#3f7a49', roughness: 0.84, flatShading: true }),
-  )
-  const hedgeGeo = track(new THREE.BoxGeometry(5.2, 0.55, 0.95))
-  for (const sx of [-1, 1]) {
-    const hedge = new THREE.Mesh(hedgeGeo, hedgeMaterial)
-    hedge.position.set(centerX + sx * 10.6, -0.2, bldgMaxZ + 1.55)
+    // 前广场右侧：圆润陶土企业图腾立牌 + 花坛
+    const totemGroup = new THREE.Group()
+    totemGroup.position.set(centerX + 10.2, -0.4, bldgMaxZ + 2.45)
+    const totemBase = new THREE.Mesh(
+      track(new RoundedBoxGeometry(3.2, 0.34, 1.2, 3, 0.12)),
+      podiumBiscuitMat,
+    )
+    totemBase.position.y = 0.17
+    totemGroup.add(totemBase)
+    const totemBody = new THREE.Mesh(
+      track(new RoundedBoxGeometry(2.5, 2.05, 0.62, 4, 0.22)),
+      cobaltTotemMat,
+    )
+    totemBody.position.y = 1.28
+    totemBody.castShadow = true
+    totemGroup.add(totemBody)
+    const totemCrest = new THREE.Mesh(
+      track(new THREE.SphereGeometry(0.32, 14, 12)),
+      butterPillowMat,
+    )
+    totemCrest.position.set(0, 1.65, 0.3)
+    totemGroup.add(totemCrest)
+    framingNode.add(totemGroup)
+  }
+
+  // 园区四周：8 棵饱满团簇陶土树 + 花球灌木 + 暖光庭院小灯柱
+  const foliageMats = [
+    clayMat('#69a35b', 0.85),
+    clayMat('#84b96c', 0.85),
+    clayMat('#518749', 0.85),
+    clayMat('#9bc675', 0.85),
+  ]
+  const flowerMats = [clayMat('#f28482', 0.82), clayMat('#f6bd60', 0.82)]
+  const trunkGeo = track(new THREE.CylinderGeometry(0.24, 0.38, 1.45, 10))
+  const puffBigGeo = track(new THREE.SphereGeometry(1.02, 14, 12))
+  const puffMidGeo = track(new THREE.SphereGeometry(0.76, 12, 10))
+  const flowerGeo = track(new THREE.SphereGeometry(0.26, 10, 8))
+
+  const treeSpots: Array<[number, number, number]> = [
+    [bldgMinX - 3.0, bldgMaxZ + 2.0, 1.08],
+    [bldgMaxX + 3.0, bldgMaxZ + 2.0, 1.05],
+    [bldgMinX - 3.2, centerZ, 0.96],
+    [bldgMaxX + 3.2, centerZ, 1.02],
+    [bldgMinX - 2.9, bldgMinZ - 1.2, 1.12],
+    [bldgMaxX + 2.9, bldgMinZ - 1.2, 1.06],
+  ]
+  treeSpots.forEach(([tx, tz, sc], idx) => {
+    const tree = new THREE.Group()
+    tree.position.set(tx, -0.48, tz)
+    tree.scale.setScalar(sc)
+    const trunk = new THREE.Mesh(trunkGeo, cocoaWoodMat)
+    trunk.position.y = 0.72
+    trunk.castShadow = true
+    tree.add(trunk)
+
+    const puffs: Array<[number, number, number, THREE.BufferGeometry]> = [
+      [0, 1.85, 0, puffBigGeo],
+      [-0.55, 1.55, 0.35, puffMidGeo],
+      [0.58, 1.6, -0.28, puffMidGeo],
+      [0.12, 2.38, 0.15, puffMidGeo],
+    ]
+    puffs.forEach(([px, py, pz, geo], pIdx) => {
+      const puff = new THREE.Mesh(
+        geo,
+        foliageMats[(idx + pIdx) % foliageMats.length]!,
+      )
+      puff.position.set(px, py, pz)
+      puff.castShadow = true
+      tree.add(puff)
+    })
+
+    // 树根小花球
+    for (const [fx, fz] of [
+      [-0.55, 0.45],
+      [0.52, 0.4],
+    ] as Array<[number, number]>) {
+      const fl = new THREE.Mesh(flowerGeo, flowerMats[(idx + (fx > 0 ? 1 : 0)) % 2]!)
+      fl.position.set(fx, 0.22, fz)
+      tree.add(fl)
+    }
+    root.add(tree)
+  })
+
+  // 正门两侧圆润修剪绿篱与暖黄陶土庭院灯
+  const hedgeGeo = track(new RoundedBoxGeometry(4.6, 0.68, 1.15, 4, 0.3))
+  const bollardPoleGeo = track(new THREE.CylinderGeometry(0.1, 0.14, 0.85, 10))
+  const bollardOrbGeo = track(new THREE.SphereGeometry(0.24, 12, 10))
+  for (const dir of [-1, 1]) {
+    const hedge = new THREE.Mesh(hedgeGeo, foliageMats[0]!)
+    hedge.position.set(centerX + dir * 7.8, -0.14, bldgMaxZ + 1.45)
     hedge.castShadow = true
     hedge.receiveShadow = true
     framingNode.add(hedge)
-  }
 
-  const treeTrunkGeo = track(new THREE.CylinderGeometry(0.18, 0.24, 1.3, 8))
-  const treeCrownGeo = track(new THREE.DodecahedronGeometry(1.05, 1))
-  const outdoorTreeSpots: Array<[number, number]> = [
-    [bldgMinX - 2.6, bldgMaxZ + 1.2],
-    [bldgMaxX + 2.6, bldgMaxZ + 1.2],
-    [bldgMinX - 2.6, bldgMinZ + 2.2],
-    [bldgMaxX + 2.6, bldgMinZ + 2.2],
-  ]
-  for (const [tx, tz] of outdoorTreeSpots) {
-    const trunk = new THREE.Mesh(treeTrunkGeo, woodWalnutMaterial)
-    trunk.position.set(tx, 0.15, tz)
-    trunk.castShadow = true
-    root.add(trunk)
-    const crown = new THREE.Mesh(treeCrownGeo, treeCrownMaterial)
-    crown.position.set(tx, 1.45, tz)
-    crown.castShadow = true
-    root.add(crown)
+    const pole = new THREE.Mesh(bollardPoleGeo, cocoaWoodMat)
+    pole.position.set(centerX + dir * 5.2, -0.05, bldgMaxZ + 1.65)
+    framingNode.add(pole)
+    const orb = new THREE.Mesh(bollardOrbGeo, lanternGlowMat)
+    orb.position.set(centerX + dir * 5.2, 0.48, bldgMaxZ + 1.65)
+    framingNode.add(orb)
   }
 
   // =========================================================================
-  // 2. 企业总部大楼剖面外立面（后幕墙 + 两侧石材立柱窗墙 + 前入口雨棚门厅）
+  // 2. 圆润厚边奶油陶土大楼外墙 + 赤陶白条纹迎宾雨棚（彻底告别黑铁框）
   // =========================================================================
-  const extWallH = 3.18
-  // 后侧玻璃幕墙裙房与屋檐横梁
+  const extWallH = 3.05
+  // 后侧厚实奶油矮墙 + 全景圆拱柱廊窗 + 赤陶圆润屋檐
   const rearSkirt = new THREE.Mesh(
-    track(new THREE.BoxGeometry(bldgWidth, 0.62, 0.34)),
-    facadeStoneMaterial,
+    track(new RoundedBoxGeometry(bldgWidth, 0.78, 0.62, 4, 0.18)),
+    creamWallMat,
   )
-  rearSkirt.position.set(centerX, 0.31, bldgMinZ + 0.17)
+  rearSkirt.position.set(centerX, 0.39, bldgMinZ + 0.31)
   rearSkirt.castShadow = true
   rearSkirt.receiveShadow = true
   framingNode.add(rearSkirt)
 
   const rearGlass = new THREE.Mesh(
-    track(new THREE.BoxGeometry(bldgWidth - 0.6, extWallH - 0.82, 0.1)),
+    track(new THREE.BoxGeometry(bldgWidth - 1.2, extWallH - 1.05, 0.12)),
     glassMaterial,
   )
-  rearGlass.position.set(centerX, 0.62 + (extWallH - 0.82) / 2, bldgMinZ + 0.17)
+  rearGlass.position.set(centerX, 0.78 + (extWallH - 1.05) / 2, bldgMinZ + 0.31)
   framingNode.add(rearGlass)
 
-  const rearBeam = new THREE.Mesh(
-    track(new THREE.BoxGeometry(bldgWidth + 0.3, 0.24, 0.44)),
-    roofBronzeMaterial,
+  const rearCoping = new THREE.Mesh(
+    track(new RoundedBoxGeometry(bldgWidth + 0.5, 0.36, 0.78, 4, 0.16)),
+    terracottaTrimMat,
   )
-  rearBeam.position.set(centerX, extWallH - 0.08, bldgMinZ + 0.17)
-  rearBeam.castShadow = true
-  framingNode.add(rearBeam)
+  rearCoping.position.set(centerX, extWallH - 0.1, bldgMinZ + 0.31)
+  rearCoping.castShadow = true
+  framingNode.add(rearCoping)
 
-  // 后幕墙石材结构立柱
-  const colGeo = track(new THREE.BoxGeometry(0.42, extWallH, 0.42))
-  const colSteps = Math.max(4, Math.round(bldgWidth / 8))
+  const mullionPillarGeo = track(new RoundedBoxGeometry(0.66, extWallH, 0.68, 4, 0.18))
+  const colSteps = Math.max(4, Math.round(bldgWidth / 9))
   for (let i = 0; i <= colSteps; i += 1) {
     const cx = bldgMinX + (bldgWidth / colSteps) * i
-    const col = new THREE.Mesh(colGeo, facadeStoneMaterial)
-    col.position.set(cx, extWallH / 2, bldgMinZ + 0.18)
+    const col = new THREE.Mesh(mullionPillarGeo, creamWallMat)
+    col.position.set(cx, extWallH / 2, bldgMinZ + 0.32)
     col.castShadow = true
     framingNode.add(col)
   }
 
-  // 左右两侧剖面山墙（后高前低阶梯剖面，既具大楼体量又不遮挡斜侧观察视野）
-  const sideWallGeo = track(new THREE.BoxGeometry(0.34, 1.55, bldgDepth))
-  const sideCapGeo = track(new THREE.BoxGeometry(0.42, 0.14, bldgDepth + 0.1))
-  for (const sx of [bldgMinX + 0.17, bldgMaxX - 0.17]) {
-    const sw = new THREE.Mesh(sideWallGeo, facadeStoneMaterial)
-    sw.position.set(sx, 0.775, centerZ)
+  // 左右两侧圆润厚陶土护墙 + 暖木圆顶压条
+  const sideWallGeo = track(new RoundedBoxGeometry(0.62, 1.62, bldgDepth, 4, 0.18))
+  const sideTrimGeo = track(new RoundedBoxGeometry(0.74, 0.24, bldgDepth + 0.2, 4, 0.11))
+  for (const sx of [bldgMinX + 0.31, bldgMaxX - 0.31]) {
+    const sw = new THREE.Mesh(sideWallGeo, creamWallMat)
+    sw.position.set(sx, 0.81, centerZ)
     sw.castShadow = true
     sw.receiveShadow = true
     framingNode.add(sw)
-    const sc = new THREE.Mesh(sideCapGeo, roofBronzeMaterial)
-    sc.position.set(sx, 1.58, centerZ)
-    framingNode.add(sc)
+    const st = new THREE.Mesh(sideTrimGeo, honeyOakMat)
+    st.position.set(sx, 1.68, centerZ)
+    framingNode.add(st)
   }
 
-  // 前立面低矮通透玻璃栏板 + 中央企业大门悬挑雨棚
-  const portalW = 8.4
-  const frontWingW = Math.max(2, (bldgWidth - portalW) / 2)
-  const frontCurbGeo = track(new THREE.BoxGeometry(frontWingW, 0.38, 0.3))
-  const frontBalustradeGeo = track(new THREE.BoxGeometry(frontWingW, 0.72, 0.08))
+  // 前立面低矮奶油陶土花池围栏 + 中央红白条纹陶土屋檐门廊
+  const portalW = 9.0
+  const frontWingW = Math.max(2.2, (bldgWidth - portalW) / 2)
+  const frontCurbGeo = track(new RoundedBoxGeometry(frontWingW, 0.58, 0.56, 4, 0.18))
+  const frontTrimGeo = track(new RoundedBoxGeometry(frontWingW + 0.1, 0.18, 0.64, 3, 0.08))
   for (const dir of [-1, 1]) {
     const fx = centerX + dir * (portalW / 2 + frontWingW / 2)
-    const curb = new THREE.Mesh(frontCurbGeo, facadeStoneMaterial)
-    curb.position.set(fx, 0.19, bldgMaxZ - 0.15)
+    const curb = new THREE.Mesh(frontCurbGeo, creamWallMat)
+    curb.position.set(fx, 0.29, bldgMaxZ - 0.28)
     curb.castShadow = true
     framingNode.add(curb)
-    const bal = new THREE.Mesh(frontBalustradeGeo, glassMaterial)
-    bal.position.set(fx, 0.74, bldgMaxZ - 0.15)
-    framingNode.add(bal)
+    const trim = new THREE.Mesh(frontTrimGeo, honeyOakMat)
+    trim.position.set(fx, 0.62, bldgMaxZ - 0.28)
+    framingNode.add(trim)
   }
 
-  // 中央迎宾门廊立柱与雨棚
-  const canopyPillarGeo = track(new THREE.BoxGeometry(0.42, 2.35, 0.42))
+  // 门廊圆木立柱 + 动森风红白相间圆角陶土瓦雨棚
+  const porchPostGeo = track(new THREE.CylinderGeometry(0.24, 0.28, 2.45, 12))
   for (const dir of [-1, 1]) {
-    const p = new THREE.Mesh(canopyPillarGeo, roofBronzeMaterial)
-    p.position.set(centerX + dir * (portalW / 2 - 0.2), 1.175, bldgMaxZ - 0.15)
-    p.castShadow = true
-    framingNode.add(p)
+    const post = new THREE.Mesh(porchPostGeo, cocoaWoodMat)
+    post.position.set(centerX + dir * (portalW / 2 - 0.35), 1.22, bldgMaxZ - 0.22)
+    post.castShadow = true
+    framingNode.add(post)
   }
-  const canopyRoof = new THREE.Mesh(
-    track(new THREE.BoxGeometry(portalW + 0.8, 0.2, 2.2)),
-    roofBronzeMaterial,
-  )
-  canopyRoof.position.set(centerX, 2.4, bldgMaxZ + 0.45)
-  canopyRoof.castShadow = true
-  framingNode.add(canopyRoof)
+  const stripeCount = 7
+  const stripeW = (portalW + 1.1) / stripeCount
+  const stripeGeo = track(new RoundedBoxGeometry(stripeW + 0.06, 0.34, 2.45, 4, 0.14))
+  for (let s = 0; s < stripeCount; s += 1) {
+    const stripe = new THREE.Mesh(
+      stripeGeo,
+      s % 2 === 0 ? terracottaTrimMat : awningCreamMat,
+    )
+    stripe.position.set(
+      centerX - ((stripeCount - 1) / 2) * stripeW + s * stripeW,
+      2.52,
+      bldgMaxZ + 0.35,
+    )
+    stripe.rotation.x = 0.12
+    stripe.castShadow = true
+    framingNode.add(stripe)
+  }
 
   // =========================================================================
-  // 3. 企业前厅大堂（接待总台 + 访客沙发岛 + 企业茶水吧与 KPI 数智屏）
+  // 3. 饱满温馨企业前厅大堂（圆角接待岛台 + 陶土萌宠前台 + 沙发岛 + 咖啡吧）
   // =========================================================================
   const lobbyCenterZ = roomsMaxZ + (bldgMaxZ - roomsMaxZ) / 2
-  // 东西向主走廊迎宾长毯 + 正门至总台中轴红毯
   const ewCorridorRug = new THREE.Mesh(
-    track(new THREE.BoxGeometry(bldgWidth - 4.4, 0.025, 1.7)),
-    corridorRugMaterial,
+    track(new RoundedBoxGeometry(bldgWidth - 4.8, 0.05, 1.95, 3, 0.02)),
+    runnerTerracottaMat,
   )
-  ewCorridorRug.position.set(centerX, 0.02, roomsMaxZ + 1.55)
+  ewCorridorRug.position.set(centerX, 0.025, roomsMaxZ + 1.65)
   ewCorridorRug.receiveShadow = true
   framingNode.add(ewCorridorRug)
 
   const entryAxisRug = new THREE.Mesh(
-    track(new THREE.BoxGeometry(3.8, 0.028, bldgMaxZ - roomsMaxZ - 2.4)),
-    corridorRugMaterial,
+    track(new RoundedBoxGeometry(4.2, 0.055, bldgMaxZ - roomsMaxZ - 2.2, 3, 0.02)),
+    runnerTerracottaMat,
   )
-  entryAxisRug.position.set(centerX, 0.022, lobbyCenterZ + 0.6)
+  entryAxisRug.position.set(centerX, 0.028, lobbyCenterZ + 0.55)
   entryAxisRug.receiveShadow = true
   framingNode.add(entryAxisRug)
 
-  // 中央弧形企业接待总台（Reception Desk）
+  // 圆润双层陶土企业接待岛台
   const receptionGroup = new THREE.Group()
-  receptionGroup.position.set(centerX, 0, lobbyCenterZ + 0.45)
-  const recMain = new THREE.Mesh(
-    track(new THREE.CylinderGeometry(2.3, 2.3, 0.92, 24, 1, false, -Math.PI * 0.38, Math.PI * 0.76)),
-    woodWalnutMaterial,
+  receptionGroup.position.set(centerX, 0, lobbyCenterZ + 0.35)
+  const recBase = new THREE.Mesh(
+    track(new RoundedBoxGeometry(4.8, 0.96, 1.65, 4, 0.32)),
+    honeyOakMat,
   )
-  recMain.position.set(0, 0.46, -0.8)
-  recMain.castShadow = true
-  receptionGroup.add(recMain)
-  const recCounterTop = new THREE.Mesh(
-    track(new THREE.BoxGeometry(3.8, 0.12, 0.95)),
-    wallBodyMaterial,
+  recBase.position.set(0, 0.48, 0.45)
+  recBase.castShadow = true
+  recBase.receiveShadow = true
+  receptionGroup.add(recBase)
+
+  const recTop = new THREE.Mesh(
+    track(new RoundedBoxGeometry(5.05, 0.18, 1.85, 4, 0.08)),
+    creamWallMat,
   )
-  recCounterTop.position.set(0, 0.94, 0.95)
-  recCounterTop.castShadow = true
-  receptionGroup.add(recCounterTop)
-  const recFrontSign = new THREE.Mesh(
-    track(new THREE.BoxGeometry(2.2, 0.22, 0.08)),
-    screenCyanMaterial,
+  recTop.position.set(0, 1.0, 0.45)
+  recTop.castShadow = true
+  receptionGroup.add(recTop)
+
+  // 前台异步挂载真实 TripoSR 橘猫专员 + 运营道具
+  const recFallbackPawn = new THREE.Mesh(
+    track(new THREE.SphereGeometry(0.52, 12, 10)),
+    peachPillowMat,
   )
-  recFrontSign.position.set(0, 0.56, 1.44)
-  receptionGroup.add(recFrontSign)
-  // 前台值班专员迷你小人
-  const recStaffBody = new THREE.Mesh(
-    track(new THREE.CapsuleGeometry(0.22, 0.28, 4, 10)),
-    vipNavyMaterial,
-  )
-  recStaffBody.position.set(0, 0.84, 0.25)
-  receptionGroup.add(recStaffBody)
-  const recStaffHead = new THREE.Mesh(
-    track(new THREE.SphereGeometry(0.26, 12, 10)),
-    track(new THREE.MeshStandardMaterial({ color: '#f3cfa4', roughness: 0.75 })),
-  )
-  recStaffHead.position.set(0, 1.32, 0.25)
-  receptionGroup.add(recStaffHead)
+  recFallbackPawn.position.set(0, 1.15, -0.55)
+  receptionGroup.add(recFallbackPawn)
+
+  void loadClayModelClone('orange-cat.glb', { targetHeight: 2.15 }).then((clone) => {
+    if (!clone || disposed) return
+    clone.mesh.position.set(0, 0.02, -0.65)
+    recFallbackPawn.visible = false
+    receptionGroup.add(clone.mesh)
+  })
+  void loadClayModelClone('prop-ops.glb', { targetHeight: 0.95 }).then((clone) => {
+    if (!clone || disposed) return
+    clone.mesh.position.set(1.35, 1.08, 0.45)
+    receptionGroup.add(clone.mesh)
+  })
   framingNode.add(receptionGroup)
 
-  // 大堂西翼：高管与访客洽谈沙发区（仅当楼宽充足时铺开）
   if (bldgWidth >= 26) {
-    const westX = centerX - Math.min(14.5, bldgWidth * 0.28)
+    // 大堂西翼：胖墩墩圆角鼠尾草双人沙发组 + 抱枕 + 圆木茶几
+    const westX = centerX - Math.min(14.6, bldgWidth * 0.28)
     const loungeRug = new THREE.Mesh(
-      track(new THREE.CylinderGeometry(2.6, 2.6, 0.022, 28)),
-      track(new THREE.MeshStandardMaterial({ color: '#dfd3c0', roughness: 0.94 })),
+      track(new THREE.CylinderGeometry(3.05, 3.05, 0.04, 28)),
+      clayMat('#ebdcc7', 0.92),
     )
-    loungeRug.position.set(westX, 0.018, lobbyCenterZ + 0.8)
+    loungeRug.position.set(westX, 0.02, lobbyCenterZ + 0.75)
     loungeRug.receiveShadow = true
     framingNode.add(loungeRug)
 
-    const lSofaA = new THREE.Mesh(track(new THREE.BoxGeometry(2.8, 0.58, 0.92)), sofaSageMaterial)
-    lSofaA.position.set(westX, 0.29, lobbyCenterZ + 2.05)
-    lSofaA.castShadow = true
-    framingNode.add(lSofaA)
-
-    const lSofaB = new THREE.Mesh(track(new THREE.BoxGeometry(0.92, 0.58, 2.2)), sofaSageMaterial)
-    lSofaB.position.set(westX - 1.45, 0.29, lobbyCenterZ + 0.85)
-    lSofaB.castShadow = true
-    framingNode.add(lSofaB)
-
-    const lTable = new THREE.Mesh(
-      track(new THREE.CylinderGeometry(0.85, 0.82, 0.42, 20)),
-      woodOakMaterial,
+    const sofaMain = new THREE.Mesh(
+      track(new RoundedBoxGeometry(3.4, 0.68, 1.25, 4, 0.26)),
+      sageSofaMat,
     )
-    lTable.position.set(westX + 0.2, 0.21, lobbyCenterZ + 0.75)
-    lTable.castShadow = true
-    framingNode.add(lTable)
+    sofaMain.position.set(westX, 0.34, lobbyCenterZ + 2.1)
+    sofaMain.castShadow = true
+    framingNode.add(sofaMain)
 
-    // 大堂东翼：企业咖啡水吧岛 + 数智运营立式大屏
-    const eastX = centerX + Math.min(14.5, bldgWidth * 0.28)
-    const cafeBar = new THREE.Mesh(
-      track(new THREE.BoxGeometry(3.4, 0.92, 1.05)),
-      woodOakMaterial,
+    const sofaBack = new THREE.Mesh(
+      track(new RoundedBoxGeometry(3.4, 0.62, 0.48, 4, 0.22)),
+      sageSofaMat,
     )
-    cafeBar.position.set(eastX, 0.46, lobbyCenterZ + 1.45)
-    cafeBar.castShadow = true
-    framingNode.add(cafeBar)
+    sofaBack.position.set(westX, 0.78, lobbyCenterZ + 2.48)
+    sofaBack.castShadow = true
+    framingNode.add(sofaBack)
+
+    const sofaSide = new THREE.Mesh(
+      track(new RoundedBoxGeometry(1.25, 0.68, 2.4, 4, 0.26)),
+      sageSofaMat,
+    )
+    sofaSide.position.set(westX - 1.75, 0.34, lobbyCenterZ + 0.65)
+    sofaSide.castShadow = true
+    framingNode.add(sofaSide)
+
+    const coffeeTable = new THREE.Mesh(
+      track(new THREE.CylinderGeometry(1.05, 0.98, 0.48, 20)),
+      honeyOakMat,
+    )
+    coffeeTable.position.set(westX + 0.35, 0.24, lobbyCenterZ + 0.65)
+    coffeeTable.castShadow = true
+    framingNode.add(coffeeTable)
+
+    // 大堂东翼：圆润陶土意式咖啡水吧岛 + 红色咖啡机 + 高脚圆凳 + 数智看板
+    const eastX = centerX + Math.min(14.6, bldgWidth * 0.28)
+    const cafeIsland = new THREE.Mesh(
+      track(new RoundedBoxGeometry(4.0, 1.02, 1.35, 4, 0.26)),
+      honeyOakMat,
+    )
+    cafeIsland.position.set(eastX, 0.51, lobbyCenterZ + 1.55)
+    cafeIsland.castShadow = true
+    framingNode.add(cafeIsland)
+
     const cafeTop = new THREE.Mesh(
-      track(new THREE.BoxGeometry(3.52, 0.08, 1.16)),
-      wallBodyMaterial,
+      track(new RoundedBoxGeometry(4.2, 0.16, 1.52, 4, 0.07)),
+      creamWallMat,
     )
-    cafeTop.position.set(eastX, 0.94, lobbyCenterZ + 1.45)
+    cafeTop.position.set(eastX, 1.06, lobbyCenterZ + 1.55)
     framingNode.add(cafeTop)
-    const espressoMini = new THREE.Mesh(
-      track(new THREE.BoxGeometry(0.55, 0.48, 0.44)),
-      track(new THREE.MeshStandardMaterial({ color: '#c84b31', roughness: 0.45 })),
-    )
-    espressoMini.position.set(eastX - 0.9, 1.2, lobbyCenterZ + 1.45)
-    framingNode.add(espressoMini)
 
-    // 数智看板立柱
-    const kpiStand = new THREE.Mesh(
-      track(new THREE.BoxGeometry(2.1, 1.95, 0.22)),
-      serverSlateMaterial,
+    const espressoClay = new THREE.Mesh(
+      track(new RoundedBoxGeometry(0.85, 0.72, 0.66, 4, 0.16)),
+      berryClayMat,
     )
-    kpiStand.position.set(eastX + 2.4, 0.98, lobbyCenterZ + 0.4)
-    kpiStand.rotation.y = -0.35
-    kpiStand.castShadow = true
-    framingNode.add(kpiStand)
-    const kpiScreen = new THREE.Mesh(
-      track(new THREE.PlaneGeometry(1.82, 1.12)),
-      screenEmeraldMaterial,
+    espressoClay.position.set(eastX - 1.05, 1.46, lobbyCenterZ + 1.55)
+    espressoClay.castShadow = true
+    framingNode.add(espressoClay)
+
+    const stoolGeo = track(new THREE.CylinderGeometry(0.34, 0.28, 0.64, 14))
+    for (const dx of [-1.1, 0, 1.1]) {
+      const stool = new THREE.Mesh(stoolGeo, butterPillowMat)
+      stool.position.set(eastX + dx, 0.32, lobbyCenterZ + 0.38)
+      stool.castShadow = true
+      framingNode.add(stool)
+    }
+
+    const kpiTotem = new THREE.Mesh(
+      track(new RoundedBoxGeometry(2.4, 2.25, 0.44, 4, 0.16)),
+      slateCabinetMat,
     )
-    kpiScreen.position.set(eastX + 2.35, 1.25, lobbyCenterZ + 0.52)
-    kpiScreen.rotation.y = -0.35
-    framingNode.add(kpiScreen)
+    kpiTotem.position.set(eastX + 2.8, 1.12, lobbyCenterZ + 0.35)
+    kpiTotem.rotation.y = -0.35
+    kpiTotem.castShadow = true
+    framingNode.add(kpiTotem)
+    const kpiGlow = new THREE.Mesh(
+      track(new THREE.PlaneGeometry(1.95, 1.25)),
+      screenMintMat,
+    )
+    kpiGlow.position.set(eastX + 2.71, 1.38, lobbyCenterZ + 0.56)
+    kpiGlow.rotation.y = -0.35
+    framingNode.add(kpiGlow)
   }
 
-  // 大堂盆栽阵列（异步升级为陶土 potted-plant.glb）
-  const planterMaterial = track(
-    new THREE.MeshStandardMaterial({ color: '#f5efe6', roughness: 0.78 }),
-  )
-  const potGeometry = track(new THREE.CylinderGeometry(0.42, 0.34, 0.62, 14))
-  const leafGeometry = track(new THREE.IcosahedronGeometry(0.62, 1))
-  const planterCoords: Array<[number, number]> = [
-    [centerX - portalW / 2 - 1.1, bldgMaxZ - 1.15],
-    [centerX + portalW / 2 + 1.1, bldgMaxZ - 1.15],
-    [bldgMinX + 1.45, roomsMaxZ + 1.6],
-    [bldgMaxX - 1.45, roomsMaxZ + 1.6],
-  ]
-  const fallbackPlanters = new THREE.Group()
-  for (const [px, pz] of planterCoords) {
-    const pot = new THREE.Mesh(potGeometry, planterMaterial)
-    pot.position.set(px, 0.31, pz)
-    pot.castShadow = true
-    fallbackPlanters.add(pot)
-    const crown = new THREE.Mesh(leafGeometry, hedgeMaterial)
-    crown.position.set(px, 1.12, pz)
-    crown.castShadow = true
-    fallbackPlanters.add(crown)
-  }
-  framingNode.add(fallbackPlanters)
-
-  void loadClayModelAsset('potted-plant.glb').then((asset) => {
-    if (!asset || disposed) return
-    const mesh = new THREE.InstancedMesh(
-      asset.geometry,
-      getSharedClayMaterial(),
-      planterCoords.length,
-    )
-    const dummy = new THREE.Object3D()
-    const scale = 1.85 / Math.max(asset.size.height, 0.1)
-    planterCoords.forEach(([px, pz], idx) => {
-      dummy.position.set(px, 0.01, pz)
-      dummy.rotation.set(0, idx * 0.9, 0)
-      dummy.scale.setScalar(scale)
-      dummy.updateMatrix()
-      mesh.setMatrixAt(idx, dummy.matrix)
-    })
-    mesh.instanceMatrix.needsUpdate = true
-    mesh.castShadow = true
-    fallbackPlanters.visible = false
-    framingNode.add(mesh)
-  })
-
   // =========================================================================
-  // 4. 各部门精装办公套间（工位集群 + 会议/机柜/创意专区 + 玻璃走廊隔断 + 门牌）
+  // 4. 各部门圆润陶土办公套间（英雄比例工位 + TripoSR 陶土动物/书柜/绿植/道具）
   // =========================================================================
-  const deskGeometry = track(new THREE.BoxGeometry(1.62, 0.14, 0.88))
-  const deskLegGeometry = track(new THREE.BoxGeometry(1.42, 0.56, 0.68))
-  const miniMonitorGeo = track(new THREE.BoxGeometry(0.82, 0.44, 0.08))
-  const miniScreenGeo = track(new THREE.PlaneGeometry(0.74, 0.36))
-  const miniChairGeo = track(new THREE.CylinderGeometry(0.28, 0.25, 0.48, 12))
-  const miniPawnBodyGeo = track(new THREE.CapsuleGeometry(0.22, 0.25, 4, 10))
-  const miniPawnHeadGeo = track(new THREE.SphereGeometry(0.28, 12, 10))
+  const heroDeskTopGeo = track(new RoundedBoxGeometry(2.38, 0.22, 1.26, 4, 0.1))
+  const heroDeskBaseGeo = track(new RoundedBoxGeometry(2.05, 0.72, 0.92, 4, 0.14))
+  const heroMonitorGeo = track(new RoundedBoxGeometry(1.22, 0.68, 0.14, 3, 0.06))
+  const heroScreenGeo = track(new THREE.PlaneGeometry(1.08, 0.52))
+  const heroChairGeo = track(new THREE.CylinderGeometry(0.46, 0.42, 0.62, 14))
+  const fallbackBodyGeo = track(new THREE.CapsuleGeometry(0.36, 0.38, 6, 12))
+  const fallbackHeadGeo = track(new THREE.SphereGeometry(0.46, 14, 12))
   const pickGeometry = track(new THREE.PlaneGeometry(1, 1))
 
-  const pawnBodyColors = ['#2563eb', '#0d9488', '#d97706', '#7c3aed', '#db2777', '#475569']
-  const pawnHeadColors = ['#d97745', '#f3ece2', '#e5a952', '#c06c47', '#f5d0a9', '#8d5524']
-  const chairColors = ['#7fa88e', '#8db3e2', '#e89f85', '#b8a2df', '#dfbe73', '#7ec0b6']
+  const chairPalette = ['#84b895', '#8ab4e6', '#f0a288', '#bfa4e4', '#ebc676', '#7fc4b8']
+  const fallbackFurPalette = ['#d66f3e', '#e5a952', '#f3ede4', '#c57b57', '#6c8ebf', '#de8f4e']
+
+  // 收集全园区 potted-plant 与 bookshelf-cabinet 点位，统一走 InstancedMesh 零额外负担
+  const allPlantPositions: Array<[number, number]> = [
+    [centerX - portalW / 2 - 1.25, bldgMaxZ - 1.25],
+    [centerX + portalW / 2 + 1.25, bldgMaxZ - 1.25],
+    [bldgMinX + 1.65, roomsMaxZ + 1.65],
+    [bldgMaxX - 1.65, roomsMaxZ + 1.65],
+  ]
+  const allShelfTransforms: Array<{ x: number; z: number; rotY: number }> = []
 
   const rooms: CampusRoomHandle[] = []
   const roomByTenant = new Map<number, CampusRoomHandle>()
@@ -802,39 +935,33 @@ export function buildCampus(options: CampusBuildOptions): CampusBuildHandle {
     const halfW = room.rect.width / 2
     const halfD = room.rect.depth / 2
     const wallHeight = 2.68
-    const wallThick = 0.28
+    const wallThick = 0.56
 
-    // 房间主木纹底板（实心接地 y = 0.03）+ 工位区编织地毯
-    const suiteFloorColor = new THREE.Color('#efe6d8')
+    // 套间暖米地板（实心接地 y = 0.03）+ 大面积柔和主题色圆角编织地毯
     const suiteFloor = new THREE.Mesh(
-      track(new THREE.BoxGeometry(room.rect.width - 0.32, 0.05, room.rect.depth - 0.32)),
-      track(new THREE.MeshStandardMaterial({ color: suiteFloorColor, roughness: 0.88 })),
+      track(new THREE.BoxGeometry(room.rect.width - 0.36, 0.06, room.rect.depth - 0.36)),
+      clayMat('#f5ecde', 0.88),
     )
-    suiteFloor.position.y = 0.025
+    suiteFloor.position.y = 0.03
     suiteFloor.receiveShadow = true
     group.add(suiteFloor)
 
-    const rugTint = new THREE.Color(room.isEmpty ? '#dce2e8' : room.zoneColor)
-    rugTint.lerp(new THREE.Color('#f3ede2'), room.isEmpty ? 0.55 : 0.45)
+    const rugTint = new THREE.Color(room.isEmpty ? '#dfd9cf' : room.zoneColor)
+    rugTint.lerp(new THREE.Color('#f7efe2'), room.isEmpty ? 0.52 : 0.38)
     const zoneRug = new THREE.Mesh(
-      track(new THREE.BoxGeometry(room.rect.width * 0.58, 0.025, room.rect.depth * 0.68)),
-      track(new THREE.MeshStandardMaterial({ color: rugTint, roughness: 0.94 })),
+      track(new RoundedBoxGeometry(room.rect.width * 0.66, 0.05, room.rect.depth * 0.76, 4, 0.02)),
+      clayMat(rugTint, 0.92),
     )
-    zoneRug.position.set(-room.rect.width * 0.13, 0.055, 0.2)
+    zoneRug.position.set(-1.55, 0.065, 0.25)
     zoneRug.receiveShadow = true
     group.add(zoneRug)
 
-    const capMaterial = track(
-      new THREE.MeshStandardMaterial({
-        color: room.isEmpty ? '#94a3b8' : room.zoneColor,
-        roughness: 0.58,
-      }),
-    )
+    const capMat = clayMat(room.isEmpty ? '#b8aea0' : room.zoneColor, 0.68)
 
-    // 后墙 + 左右剖面隔墙 + 部门主题色压顶线
+    // 圆润厚实奶油陶土隔墙 + 胖墩墩彩色压顶收口条
     const backWall = new THREE.Mesh(
-      track(new THREE.BoxGeometry(room.rect.width, wallHeight, wallThick)),
-      wallBodyMaterial,
+      track(new RoundedBoxGeometry(room.rect.width, wallHeight, wallThick, 4, 0.16)),
+      creamWallMat,
     )
     backWall.position.set(0, wallHeight / 2, -halfD)
     backWall.castShadow = true
@@ -842,285 +969,283 @@ export function buildCampus(options: CampusBuildOptions): CampusBuildHandle {
     group.add(backWall)
 
     const backCap = new THREE.Mesh(
-      track(new THREE.BoxGeometry(room.rect.width + 0.08, 0.11, wallThick + 0.08)),
-      capMaterial,
+      track(new RoundedBoxGeometry(room.rect.width + 0.18, 0.26, wallThick + 0.16, 4, 0.12)),
+      capMat,
     )
-    backCap.position.set(0, wallHeight + 0.055, -halfD)
+    backCap.position.set(0, wallHeight + 0.1, -halfD)
+    backCap.castShadow = true
     group.add(backCap)
 
-    // 后墙企业文化大屏 + 两侧文件书柜
+    // 后墙圆角企业数智看板
     const wallBoard = new THREE.Mesh(
-      track(new THREE.BoxGeometry(3.6, 1.15, 0.1)),
-      serverSlateMaterial,
+      track(new RoundedBoxGeometry(4.2, 1.32, 0.22, 3, 0.08)),
+      slateCabinetMat,
     )
-    wallBoard.position.set(-1.6, 1.62, -halfD + 0.2)
+    wallBoard.position.set(-1.8, 1.62, -halfD + 0.36)
     group.add(wallBoard)
     const wallBoardGlow = new THREE.Mesh(
-      track(new THREE.PlaneGeometry(3.32, 0.92)),
-      room.isHq ? screenAmberMaterial : screenCyanMaterial,
+      track(new THREE.PlaneGeometry(3.8, 0.98)),
+      room.isHq ? screenGoldMat : screenSkyMat,
     )
-    wallBoardGlow.position.set(-1.6, 1.62, -halfD + 0.26)
+    wallBoardGlow.position.set(-1.8, 1.62, -halfD + 0.48)
     group.add(wallBoardGlow)
 
-    for (const cabX of [-halfW + 1.8, halfW - 1.8]) {
-      const credenza = new THREE.Mesh(
-        track(new THREE.BoxGeometry(2.2, 0.92, 0.62)),
-        woodOakMaterial,
-      )
-      credenza.position.set(cabX, 0.46, -halfD + 0.48)
-      credenza.castShadow = true
-      group.add(credenza)
-    }
+    // 登记后墙两侧 TripoSR 陶土书柜与套间角落绿植点位
+    allShelfTransforms.push(
+      { x: room.rect.x - halfW + 2.35, z: room.rect.z - halfD + 0.95, rotY: 0 },
+      { x: room.rect.x + halfW - 2.35, z: room.rect.z - halfD + 0.95, rotY: 0 },
+    )
+    allPlantPositions.push([room.rect.x - halfW + 1.25, room.rect.z + halfD - 1.35])
 
-    const sideGeo = track(new THREE.BoxGeometry(wallThick, wallHeight, room.rect.depth))
-    const sideCapGeo = track(new THREE.BoxGeometry(wallThick + 0.08, 0.11, room.rect.depth + 0.08))
+    const sideGeo = track(new RoundedBoxGeometry(wallThick, wallHeight, room.rect.depth, 4, 0.16))
+    const sideCapGeo = track(
+      new RoundedBoxGeometry(wallThick + 0.16, 0.26, room.rect.depth + 0.16, 4, 0.12),
+    )
     for (const sx of [-1, 1]) {
-      const sw = new THREE.Mesh(sideGeo, wallBodyMaterial)
+      const sw = new THREE.Mesh(sideGeo, creamWallMat)
       sw.position.set(sx * halfW, wallHeight / 2, 0)
       sw.castShadow = true
       sw.receiveShadow = true
       group.add(sw)
 
-      const sc = new THREE.Mesh(sideCapGeo, capMaterial)
-      sc.position.set(sx * halfW, wallHeight + 0.055, 0)
+      const sc = new THREE.Mesh(sideCapGeo, capMat)
+      sc.position.set(sx * halfW, wallHeight + 0.1, 0)
+      sc.castShadow = true
       group.add(sc)
     }
 
-    // 前排企业级铝框玻璃隔断 + 磨砂腰线 + 双开门洞
-    const doorWidth = 4.2
+    // 前侧圆角矮墙 + 通透玻璃窗 + 宽敞拱门感迎宾门洞
+    const doorWidth = 4.4
     const wingW = (room.rect.width - doorWidth) / 2
-    const frontLowGeo = track(new THREE.BoxGeometry(wingW, 0.76, wallThick))
-    const frontGlassGeo = track(new THREE.BoxGeometry(wingW, wallHeight - 0.76, 0.08))
-    const frostGeo = track(new THREE.PlaneGeometry(wingW - 0.2, 0.36))
-    const frontCapGeo = track(new THREE.BoxGeometry(wingW + 0.06, 0.11, wallThick + 0.06))
+    const frontLowGeo = track(new RoundedBoxGeometry(wingW, 0.88, wallThick, 4, 0.16))
+    const frontGlassGeo = track(new THREE.BoxGeometry(wingW - 0.2, wallHeight - 0.96, 0.1))
+    const frontCapGeo = track(
+      new RoundedBoxGeometry(wingW + 0.14, 0.26, wallThick + 0.14, 4, 0.12),
+    )
     for (const sx of [-1, 1]) {
       const wx = sx * (halfW - wingW / 2)
-      const low = new THREE.Mesh(frontLowGeo, wallBodyMaterial)
-      low.position.set(wx, 0.38, halfD)
+      const low = new THREE.Mesh(frontLowGeo, creamWallMat)
+      low.position.set(wx, 0.44, halfD)
       low.castShadow = true
       group.add(low)
 
       const gl = new THREE.Mesh(frontGlassGeo, glassMaterial)
-      gl.position.set(wx, 0.76 + (wallHeight - 0.76) / 2, halfD)
+      gl.position.set(wx, 0.88 + (wallHeight - 0.96) / 2, halfD)
       group.add(gl)
 
-      const frost = new THREE.Mesh(frostGeo, frostedBandMaterial)
-      frost.position.set(wx, 1.42, halfD + 0.05)
-      group.add(frost)
-
-      const fc = new THREE.Mesh(frontCapGeo, capMaterial)
-      fc.position.set(wx, wallHeight + 0.055, halfD)
+      const fc = new THREE.Mesh(frontCapGeo, capMat)
+      fc.position.set(wx, wallHeight + 0.1, halfD)
       group.add(fc)
     }
 
-    // 门洞上方横梁 + 地面部门迎宾垫
-    const lintel = new THREE.Mesh(
-      track(new THREE.BoxGeometry(doorWidth + 0.2, 0.14, wallThick + 0.06)),
-      capMaterial,
-    )
-    lintel.position.set(0, wallHeight + 0.04, halfD)
-    group.add(lintel)
-
     const doormat = new THREE.Mesh(
-      track(new THREE.BoxGeometry(3.2, 0.04, 1.15)),
-      capMaterial,
+      track(new RoundedBoxGeometry(3.5, 0.07, 1.3, 3, 0.03)),
+      capMat,
     )
-    doormat.position.set(0, 0.045, halfD + 0.18)
+    doormat.position.set(0, 0.055, halfD + 0.18)
     group.add(doormat)
 
-    // ---- 房间左侧/中部：核心工位矩阵 ----
-    const workAreaRect = {
-      x: -1.85,
-      z: 0.15,
-      width: room.rect.width * 0.66,
-      depth: room.rect.depth * 0.78,
-    }
-
+    // ---- 套间主工作区：英雄比例圆角木桌 + 真实 TripoSR 陶土动物员工 ----
     if (room.isEmpty) {
-      const outlineGeo = track(new THREE.EdgesGeometry(new THREE.BoxGeometry(1.55, 0.12, 0.86)))
-      const offsets = campusOverviewSlotOffsets(6, workAreaRect)
-      for (const offset of offsets) {
-        const ghost = new THREE.LineSegments(outlineGeo, emptyOutlineMaterial)
-        ghost.position.set(offset.x, 0.68, offset.z)
+      const ghostGeo = track(EdgesGeometryFromBox(2.2, 0.18, 1.15))
+      for (const off of heroRoomDeskOffsets(4)) {
+        const ghost = new THREE.LineSegments(ghostGeo, emptyOutlineMaterial)
+        ghost.position.set(off.x, 0.82, off.z)
         group.add(ghost)
       }
     } else {
-      const deskSlots = Math.min(Math.max(room.totalMembers + 2, 6), 8)
-      const offsets = campusOverviewSlotOffsets(deskSlots, workAreaRect)
-      if (offsets.length) {
-        const desks = new THREE.InstancedMesh(deskGeometry, deskMaterial, offsets.length)
-        const bases = new THREE.InstancedMesh(deskLegGeometry, wallBodyMaterial, offsets.length)
-        const monitors = new THREE.InstancedMesh(miniMonitorGeo, monitorBezelMaterial, offsets.length)
-        const screens = new THREE.InstancedMesh(
-          miniScreenGeo,
-          room.workingMembers > 0 ? screenEmeraldMaterial : screenCyanMaterial,
-          offsets.length,
+      const deskCount = Math.min(Math.max(room.totalMembers + 2, 4), 6)
+      const offsets = heroRoomDeskOffsets(deskCount)
+      const desks = new THREE.InstancedMesh(heroDeskTopGeo, honeyOakMat, offsets.length)
+      const bases = new THREE.InstancedMesh(heroDeskBaseGeo, creamWallMat, offsets.length)
+      const monitors = new THREE.InstancedMesh(heroMonitorGeo, slateCabinetMat, offsets.length)
+      const screens = new THREE.InstancedMesh(
+        heroScreenGeo,
+        room.workingMembers > 0 ? screenMintMat : screenSkyMat,
+        offsets.length,
+      )
+      const chairInstMat = track(
+        createClayMaterial({ vertexColors: false, color: '#ffffff', roughness: 0.8 }),
+      )
+      const chairs = new THREE.InstancedMesh(heroChairGeo, chairInstMat, offsets.length)
+
+      const dummy = new THREE.Object3D()
+      const tmpColor = new THREE.Color()
+      offsets.forEach((off, index) => {
+        dummy.position.set(off.x, 0.84, off.z)
+        dummy.rotation.set(0, 0, 0)
+        dummy.scale.setScalar(1)
+        dummy.updateMatrix()
+        desks.setMatrixAt(index, dummy.matrix)
+
+        dummy.position.set(off.x, 0.42, off.z)
+        dummy.updateMatrix()
+        bases.setMatrixAt(index, dummy.matrix)
+
+        dummy.position.set(off.x, 1.32, off.z - 0.25)
+        dummy.updateMatrix()
+        monitors.setMatrixAt(index, dummy.matrix)
+
+        dummy.position.set(off.x, 1.32, off.z - 0.17)
+        dummy.updateMatrix()
+        screens.setMatrixAt(index, dummy.matrix)
+
+        dummy.position.set(off.x, 0.36, off.z + 1.05)
+        dummy.updateMatrix()
+        chairs.setMatrixAt(index, dummy.matrix)
+        chairs.setColorAt(
+          index,
+          tmpColor.set(chairPalette[(index + room.slotIndex) % chairPalette.length]!),
         )
-        const chairInstMat = track(
-          new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.8 }),
+      })
+      desks.instanceMatrix.needsUpdate = true
+      bases.instanceMatrix.needsUpdate = true
+      monitors.instanceMatrix.needsUpdate = true
+      screens.instanceMatrix.needsUpdate = true
+      chairs.instanceMatrix.needsUpdate = true
+      if (chairs.instanceColor) chairs.instanceColor.needsUpdate = true
+      desks.castShadow = true
+      desks.receiveShadow = true
+      bases.castShadow = true
+      group.add(bases, desks, monitors, screens, chairs)
+
+      // 坐姿陶土角色：先放饱满黏土兜底偶，异步替换为真实 TripoSR 8 款陶土动物 `.glb`！
+      const charCount = Math.min(Math.max(room.totalMembers, 2), offsets.length)
+      for (let i = 0; i < charCount; i += 1) {
+        const off = offsets[i]
+        if (!off) continue
+        const isLastAI = room.aiSeatCount > 0 && i === charCount - 1
+        const fallbackGroup = new THREE.Group()
+        fallbackGroup.position.set(off.x, 0, off.z + 1.05)
+        const fMat = clayMat(
+          isLastAI
+            ? '#5bc0eb'
+            : fallbackFurPalette[(i + room.slotIndex * 2) % fallbackFurPalette.length]!,
+          0.78,
         )
-        const chairs = new THREE.InstancedMesh(miniChairGeo, chairInstMat, offsets.length)
+        const fb = new THREE.Mesh(fallbackBodyGeo, fMat)
+        fb.position.y = 0.92
+        fb.castShadow = true
+        const fh = new THREE.Mesh(fallbackHeadGeo, fMat)
+        fh.position.y = 1.56
+        fh.castShadow = true
+        fallbackGroup.add(fb, fh)
+        group.add(fallbackGroup)
 
-        const dummy = new THREE.Object3D()
-        const tmpColor = new THREE.Color()
-        offsets.forEach((offset, index) => {
-          dummy.position.set(offset.x, 0.68, offset.z)
-          dummy.rotation.set(0, 0, 0)
-          dummy.scale.setScalar(1)
-          dummy.updateMatrix()
-          desks.setMatrixAt(index, dummy.matrix)
-
-          dummy.position.set(offset.x, 0.34, offset.z)
-          dummy.updateMatrix()
-          bases.setMatrixAt(index, dummy.matrix)
-
-          dummy.position.set(offset.x, 1.0, offset.z - 0.18)
-          dummy.updateMatrix()
-          monitors.setMatrixAt(index, dummy.matrix)
-
-          dummy.position.set(offset.x, 1.0, offset.z - 0.13)
-          dummy.updateMatrix()
-          screens.setMatrixAt(index, dummy.matrix)
-
-          dummy.position.set(offset.x, 0.3, offset.z + 0.72)
-          dummy.updateMatrix()
-          chairs.setMatrixAt(index, dummy.matrix)
-          chairs.setColorAt(
-            index,
-            tmpColor.set(chairColors[(index + room.slotIndex) % chairColors.length] as string),
+        if (isLastAI) {
+          const halo = new THREE.Mesh(
+            track(new THREE.RingGeometry(0.68, 0.92, 28)),
+            aiHaloMat,
           )
+          halo.rotation.x = -Math.PI / 2
+          halo.position.set(off.x, 0.08, off.z + 1.05)
+          group.add(halo)
+        }
+
+        const modelSlug = isLastAI
+          ? 'ai-digital-employee.glb'
+          : L1_PET_SLUGS[(i + room.slotIndex * 3) % L1_PET_SLUGS.length]!
+
+        void loadClayModelClone(modelSlug, { targetHeight: 2.15 }).then((clone) => {
+          if (!clone || disposed) return
+          clone.mesh.position.set(off.x, 0.04, off.z + 1.05)
+          clone.mesh.rotation.y = Math.PI
+          if (room.tenantId) clone.mesh.userData.roomTenantId = room.tenantId
+          fallbackGroup.visible = false
+          group.add(clone.mesh)
         })
-        desks.instanceMatrix.needsUpdate = true
-        bases.instanceMatrix.needsUpdate = true
-        monitors.instanceMatrix.needsUpdate = true
-        screens.instanceMatrix.needsUpdate = true
-        chairs.instanceMatrix.needsUpdate = true
-        if (chairs.instanceColor) chairs.instanceColor.needsUpdate = true
-        desks.castShadow = true
-        desks.receiveShadow = true
-        group.add(bases, desks, monitors, screens, chairs)
-
-        // 真实在册员工 + 部门代表坐姿小人（多色服装与萌宠头色）
-        const occupied = Math.min(Math.max(room.totalMembers, 2), offsets.length)
-        const bodyMat = track(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.78 }))
-        const headMat = track(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.76 }))
-        const bodies = new THREE.InstancedMesh(miniPawnBodyGeo, bodyMat, occupied)
-        const heads = new THREE.InstancedMesh(miniPawnHeadGeo, headMat, occupied)
-        for (let i = 0; i < occupied; i += 1) {
-          const off = offsets[i]
-          if (!off) continue
-          dummy.position.set(off.x, 0.8, off.z + 0.7)
-          dummy.rotation.set(0, 0, 0)
-          dummy.updateMatrix()
-          bodies.setMatrixAt(i, dummy.matrix)
-          bodies.setColorAt(
-            i,
-            tmpColor.set(pawnBodyColors[(i + room.slotIndex * 2) % pawnBodyColors.length] as string),
-          )
-
-          dummy.position.set(off.x, 1.24, off.z + 0.7)
-          dummy.updateMatrix()
-          heads.setMatrixAt(i, dummy.matrix)
-          heads.setColorAt(
-            i,
-            tmpColor.set(pawnHeadColors[(i + room.slotIndex) % pawnHeadColors.length] as string),
-          )
-        }
-        bodies.instanceMatrix.needsUpdate = true
-        heads.instanceMatrix.needsUpdate = true
-        if (bodies.instanceColor) bodies.instanceColor.needsUpdate = true
-        if (heads.instanceColor) heads.instanceColor.needsUpdate = true
-        bodies.castShadow = true
-        heads.castShadow = true
-        group.add(bodies, heads)
-
-        // 若该部门配有 AI 数字员工工位，在排尾工位叠加冰蓝全息光环！
-        if (room.aiSeatCount > 0) {
-          const aiSlot = offsets[Math.min(occupied, offsets.length - 1)]
-          if (aiSlot) {
-            const aiRing = new THREE.Mesh(
-              track(new THREE.RingGeometry(0.45, 0.62, 24)),
-              aiHaloMaterial,
-            )
-            aiRing.rotation.x = -Math.PI / 2
-            aiRing.position.set(aiSlot.x, 0.08, aiSlot.z + 0.7)
-            group.add(aiRing)
-          }
-        }
       }
     }
 
-    // ---- 房间右侧专区：按部门职能定制企业设施（告别千篇一律空盒） ----
-    const zoneX = halfW - 2.65
+    // ---- 套间右侧职能特色陶土专区 + TripoSR 主题雕塑道具 ----
+    const zoneX = halfW - 2.75
     if (room.isHq) {
-      // 总部专区：胡桃木长条董事会议桌 + 6 把高管椅
+      // 总部：圆角胡桃木董事会议长桌 + 6 把陶土圆椅 + `prop-executive.glb` 奖杯雕塑
       const boardTable = new THREE.Mesh(
-        track(new THREE.BoxGeometry(2.1, 0.74, 4.8)),
-        woodWalnutMaterial,
+        track(new RoundedBoxGeometry(2.35, 0.82, 5.2, 4, 0.22)),
+        cocoaWoodMat,
       )
-      boardTable.position.set(zoneX, 0.37, 0.4)
+      boardTable.position.set(zoneX, 0.41, 0.45)
       boardTable.castShadow = true
       group.add(boardTable)
-      for (const dz of [-1.5, 0, 1.5]) {
-        for (const dx of [-1.35, 1.35]) {
-          const execChair = new THREE.Mesh(miniChairGeo, vipNavyMaterial)
-          execChair.position.set(zoneX + dx, 0.28, 0.4 + dz)
-          group.add(execChair)
+      for (const dz of [-1.65, 0, 1.65]) {
+        for (const dx of [-1.45, 1.45]) {
+          const ch = new THREE.Mesh(heroChairGeo, cobaltTotemMat)
+          ch.scale.setScalar(0.82)
+          ch.position.set(zoneX + dx, 0.3, 0.45 + dz)
+          group.add(ch)
         }
       }
+      void loadClayModelClone('prop-executive.glb', { targetHeight: 1.15 }).then((clone) => {
+        if (!clone || disposed) return
+        clone.mesh.position.set(zoneX, 0.84, 0.45)
+        group.add(clone.mesh)
+      })
     } else if (room.slotIndex % 2 === 1) {
-      // 研发 / 技术套间：双联 AI 算力服务器机柜 + 敏捷冲刺白板
-      for (const dz of [-1.6, -0.35]) {
+      // 研发部：圆角石板蓝 AI 服务器机柜 + 彩色便利贴冲刺看板 + `prop-engineering.glb`
+      for (const dz of [-1.75, -0.25]) {
         const rack = new THREE.Mesh(
-          track(new THREE.BoxGeometry(1.15, 2.05, 0.95)),
-          serverSlateMaterial,
+          track(new RoundedBoxGeometry(1.35, 2.12, 1.12, 4, 0.18)),
+          slateCabinetMat,
         )
-        rack.position.set(zoneX + 0.6, 1.025, dz)
+        rack.position.set(zoneX + 0.45, 1.06, dz)
         rack.castShadow = true
         group.add(rack)
         const led = new THREE.Mesh(
-          track(new THREE.PlaneGeometry(0.14, 1.5)),
-          screenEmeraldMaterial,
+          track(new THREE.PlaneGeometry(0.18, 1.45)),
+          screenMintMat,
         )
-        led.position.set(zoneX, 1.05, dz)
+        led.position.set(zoneX - 0.24, 1.1, dz)
         led.rotation.y = -Math.PI / 2
         group.add(led)
       }
-      const sprintBoard = new THREE.Mesh(
-        track(new THREE.BoxGeometry(0.12, 1.35, 2.2)),
-        wallBodyMaterial,
+      const kanban = new THREE.Mesh(
+        track(new RoundedBoxGeometry(1.85, 0.84, 1.45, 4, 0.16)),
+        honeyOakMat,
       )
-      sprintBoard.position.set(zoneX + 1.0, 1.25, 2.1)
-      group.add(sprintBoard)
+      kanban.position.set(zoneX, 0.42, 2.55)
+      kanban.castShadow = true
+      group.add(kanban)
+      void loadClayModelClone('prop-engineering.glb', { targetHeight: 1.18 }).then((clone) => {
+        if (!clone || disposed) return
+        clone.mesh.position.set(zoneX, 0.85, 2.55)
+        group.add(clone.mesh)
+      })
     } else {
-      // 市场 / 综合套间：圆桌头脑风暴区 + 休闲洽谈沙发
+      // 市场 / 综合部门：胖圆木创意圆桌 + 马卡龙圆凳 + 休闲沙发 + `prop-sales.glb`
       const roundTable = new THREE.Mesh(
-        track(new THREE.CylinderGeometry(1.22, 1.18, 0.72, 22)),
-        woodOakMaterial,
+        track(new THREE.CylinderGeometry(1.42, 1.32, 0.8, 24)),
+        honeyOakMat,
       )
-      roundTable.position.set(zoneX, 0.36, -0.4)
+      roundTable.position.set(zoneX, 0.4, -0.45)
       roundTable.castShadow = true
       group.add(roundTable)
       for (const [cx, cz] of [
-        [-1.45, -0.4],
-        [1.45, -0.4],
-        [0, -1.85],
-        [0, 1.05],
+        [-1.68, -0.45],
+        [1.68, -0.45],
+        [0, -2.1],
+        [0, 1.2],
       ] as Array<[number, number]>) {
-        const c = new THREE.Mesh(miniChairGeo, sofaSageMaterial)
-        c.position.set(zoneX + cx, 0.28, cz)
+        const c = new THREE.Mesh(heroChairGeo, peachPillowMat)
+        c.scale.setScalar(0.82)
+        c.position.set(zoneX + cx, 0.3, cz)
         group.add(c)
       }
       const miniSofa = new THREE.Mesh(
-        track(new THREE.BoxGeometry(2.2, 0.56, 0.9)),
-        sofaSageMaterial,
+        track(new RoundedBoxGeometry(2.5, 0.66, 1.15, 4, 0.24)),
+        sageSofaMat,
       )
-      miniSofa.position.set(zoneX, 0.28, 3.1)
+      miniSofa.position.set(zoneX, 0.33, 3.15)
       miniSofa.castShadow = true
       group.add(miniSofa)
+      void loadClayModelClone('prop-sales.glb', { targetHeight: 1.15 }).then((clone) => {
+        if (!clone || disposed) return
+        clone.mesh.position.set(zoneX, 0.82, -0.45)
+        group.add(clone.mesh)
+      })
     }
 
-    // 悬浮立体企业徽章门牌（宽幅不截断）
+    // 悬浮陶土徽章门牌
     const signCanvas = document.createElement('canvas')
     signCanvas.width = SIGN_CANVAS_WIDTH
     signCanvas.height = SIGN_CANVAS_HEIGHT
@@ -1137,16 +1262,16 @@ export function buildCampus(options: CampusBuildOptions): CampusBuildHandle {
       }),
     )
     const sign = new THREE.Sprite(signMaterial)
-    const signWidth = 10.6
+    const signWidth = 12.8
     sign.scale.set(signWidth, signWidth / (SIGN_CANVAS_WIDTH / SIGN_CANVAS_HEIGHT), 1)
-    sign.position.set(0, wallHeight + 1.28, halfD - 0.4)
+    sign.position.set(0, wallHeight + 1.42, halfD - 0.35)
     sign.renderOrder = 20
     group.add(sign)
 
-    // 悬停金色高亮外框
+    // 悬停金色高亮外框（严格底面对齐 y = 0.0）
     const outlineGeometry = track(
       new THREE.EdgesGeometry(
-        new THREE.BoxGeometry(room.rect.width + 0.5, wallHeight + 0.36, room.rect.depth + 0.5),
+        new THREE.BoxGeometry(room.rect.width + 0.6, wallHeight + 0.36, room.rect.depth + 0.6),
       ),
     )
     const outline = new THREE.LineSegments(outlineGeometry, outlineMaterial)
@@ -1181,11 +1306,77 @@ export function buildCampus(options: CampusBuildOptions): CampusBuildHandle {
     roomByTenant.set(room.tenantId, handle)
   }
 
-  // ---- 5. 园区暖阳沙盘光影（覆盖完整建筑与前厅阴影包围盒） ----
-  const hemisphere = new THREE.HemisphereLight('#f6f9ff', '#d6c1a6', 1.55)
+  // 合批挂载全园区 TripoSR `potted-plant.glb` 与 `bookshelf-cabinet.glb`
+  const fallbackPlants = new THREE.Group()
+  const potGeo = track(new THREE.CylinderGeometry(0.46, 0.36, 0.68, 12))
+  for (const [px, pz] of allPlantPositions) {
+    const pot = new THREE.Mesh(potGeo, creamWallMat)
+    pot.position.set(px, 0.34, pz)
+    const bush = new THREE.Mesh(puffMidGeo, foliageMats[1]!)
+    bush.position.set(px, 1.15, pz)
+    fallbackPlants.add(pot, bush)
+  }
+  framingNode.add(fallbackPlants)
+
+  void loadClayModelAsset('potted-plant.glb').then((asset) => {
+    if (!asset || disposed || !allPlantPositions.length) return
+    const mesh = new THREE.InstancedMesh(
+      asset.geometry,
+      getSharedClayMaterial(),
+      allPlantPositions.length,
+    )
+    const dummy = new THREE.Object3D()
+    const scale = 2.05 / Math.max(asset.size.height, 0.1)
+    allPlantPositions.forEach(([px, pz], idx) => {
+      dummy.position.set(px, 0.04, pz)
+      dummy.rotation.set(0, idx * 1.05, 0)
+      dummy.scale.setScalar(scale)
+      dummy.updateMatrix()
+      mesh.setMatrixAt(idx, dummy.matrix)
+    })
+    mesh.instanceMatrix.needsUpdate = true
+    mesh.castShadow = true
+    fallbackPlants.visible = false
+    framingNode.add(mesh)
+  })
+
+  const fallbackShelves = new THREE.Group()
+  const shelfBoxGeo = track(new RoundedBoxGeometry(2.3, 1.45, 0.72, 3, 0.12))
+  for (const s of allShelfTransforms) {
+    const m = new THREE.Mesh(shelfBoxGeo, honeyOakMat)
+    m.position.set(s.x, 0.75, s.z)
+    m.castShadow = true
+    fallbackShelves.add(m)
+  }
+  framingNode.add(fallbackShelves)
+
+  void loadClayModelAsset('bookshelf-cabinet.glb').then((asset) => {
+    if (!asset || disposed || !allShelfTransforms.length) return
+    const mesh = new THREE.InstancedMesh(
+      asset.geometry,
+      getSharedClayMaterial(),
+      allShelfTransforms.length,
+    )
+    const dummy = new THREE.Object3D()
+    const scale = 2.15 / Math.max(asset.size.height, 0.1)
+    allShelfTransforms.forEach((s, idx) => {
+      dummy.position.set(s.x, 0.04, s.z)
+      dummy.rotation.set(0, s.rotY, 0)
+      dummy.scale.setScalar(scale)
+      dummy.updateMatrix()
+      mesh.setMatrixAt(idx, dummy.matrix)
+    })
+    mesh.instanceMatrix.needsUpdate = true
+    mesh.castShadow = true
+    fallbackShelves.visible = false
+    framingNode.add(mesh)
+  })
+
+  // ---- 5. 黄金午后暖调陶土光影 ----
+  const hemisphere = new THREE.HemisphereLight('#fff8ee', '#d8be9e', 1.6)
   root.add(hemisphere)
-  const dirLight = new THREE.DirectionalLight('#fff2da', 1.72)
-  dirLight.position.set(centerX - 18, 38, centerZ + 22)
+  const dirLight = new THREE.DirectionalLight('#fff0d2', 1.78)
+  dirLight.position.set(centerX - 18, 38, centerZ + 24)
   dirLight.target.position.set(centerX, 0, centerZ)
   dirLight.castShadow = true
   dirLight.shadow.mapSize.set(2048, 2048)
@@ -1196,11 +1387,11 @@ export function buildCampus(options: CampusBuildOptions): CampusBuildHandle {
   dirLight.shadow.camera.top = shadowHalfZ
   dirLight.shadow.camera.bottom = -shadowHalfZ
   dirLight.shadow.camera.near = 4
-  dirLight.shadow.camera.far = 110
+  dirLight.shadow.camera.far = 115
   dirLight.shadow.bias = -0.0012
   root.add(dirLight)
   root.add(dirLight.target)
-  const ambient = new THREE.AmbientLight('#fffaf2', 0.46)
+  const ambient = new THREE.AmbientLight('#fff9f0', 0.48)
   root.add(ambient)
 
   return {
@@ -1218,7 +1409,7 @@ export function buildCampus(options: CampusBuildOptions): CampusBuildHandle {
       for (const handle of rooms) {
         const active = handle.tenantId === tenantId
         handle.outline.visible = active
-        handle.sign.position.y = 2.68 + (active ? 1.52 : 1.28)
+        handle.sign.position.y = 2.68 + (active ? 1.58 : 1.36)
       }
     },
     roomCenter(tenantId: number) {
@@ -1231,6 +1422,17 @@ export function buildCampus(options: CampusBuildOptions): CampusBuildHandle {
       for (const resource of disposables) resource.dispose()
     },
   }
+}
+
+function BoxGeometryTopAligned(w: number, h: number, d: number): THREE.BoxGeometry {
+  return new THREE.BoxGeometry(w, h, d)
+}
+
+function EdgesGeometryFromBox(w: number, h: number, d: number): THREE.EdgesGeometry {
+  const box = new THREE.BoxGeometry(w, h, d)
+  const edges = new THREE.EdgesGeometry(box)
+  box.dispose()
+  return edges
 }
 
 export const CAMPUS_FLOOR_ROOM_LIMIT = CAMPUS_ROOMS_PER_FLOOR

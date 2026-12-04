@@ -115,6 +115,7 @@ async function fixture(
     '@/composables/useChildAgentTabs': childAgentTabs,
     '@/composables/useFloatingPreviewDrag': floatingDrag,
     '@/components/Input-field.vue': emptyComponent,
+    '@/components/LocalProjectTriggerButton.vue': emptyComponent,
     '@/components/PanelResizeHandle.vue': emptyComponent,
     '@/components/icons/ResourceIcon.vue': emptyComponent,
     './AssistantContextMenu.vue': emptyComponent,

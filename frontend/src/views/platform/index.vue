@@ -24,6 +24,8 @@
         <UploadTasksPanel />
         <!-- 带遮罩层的新手引导：首次进入自动开启，可从用户菜单顶部昵称旁帮助按钮重新打开 -->
         <NewUserGuide />
+        <!-- 浏览器授权本地项目文件夹工作区弹窗（全站会话与控制台共用） -->
+        <LocalProjectWorkspaceModal />
     </div>
 </template>
 <script setup lang="ts">
@@ -38,6 +40,7 @@ import AssistantLauncher from '@/components/assistant/AssistantLauncher.vue'
 import AssistantPageBridge from '@/components/assistant/AssistantPageBridge.vue'
 import UploadTasksPanel from '@/components/upload-tasks/UploadTasksPanel.vue'
 import NewUserGuide from '@/components/NewUserGuide.vue'
+import LocalProjectWorkspaceModal from '@/components/LocalProjectWorkspaceModal.vue'
 import OfficeMiniPiP from '@/components/office-shell/OfficeMiniPiP.vue'
 import PlatformTopNav from '@/components/office-shell/PlatformTopNav.vue'
 import { useCommandPaletteStore } from '@/stores/commandPalette'

@@ -265,6 +265,8 @@
           <span class="office-chatbar__tool-text">智能引导</span>
         </button>
 
+        <LocalProjectTriggerButton class="office-chatbar__hide-xs" />
+
         <button
           type="button"
           class="office-chatbar__tool-pill office-chatbar__hide-xs"
@@ -335,6 +337,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { useI18n } from 'vue-i18n'
 
 import { listKnowledgeBases } from '@/api/knowledge-base'
+import LocalProjectTriggerButton from '@/components/LocalProjectTriggerButton.vue'
 import AssistantAccessPicker from '@/components/assistant/AssistantAccessPicker.vue'
 import AssistantContextMenu from '@/components/assistant/AssistantContextMenu.vue'
 import { useAssistantStore } from '@/stores/assistant'
@@ -915,20 +918,18 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-/* 统一企业级玻璃指令舱（深浅色主题自适应，与全站面板/菜单风格一致） */
+/* 陶土 3D 统一助手指令舱（深浅色主题自适应，与全站面板/菜单陶土立体风格一致） */
 .office-chatbar {
   position: relative;
   display: flex;
   flex-direction: column;
   gap: 6px;
   padding: var(--app-space-2) var(--app-space-3);
-  border: 1.5px solid var(--app-surface-stroke, var(--td-component-border));
+  border: 1.5px solid var(--app-surface-stroke);
   border-radius: var(--app-radius-xl);
-  background: var(--app-surface-glass, color-mix(in srgb, var(--td-bg-color-container) 94%, transparent));
+  background: var(--app-clay-shell);
   backdrop-filter: blur(18px) saturate(1.3);
-  box-shadow:
-    0 3px 0 color-mix(in srgb, var(--td-text-color-primary) 7%, transparent),
-    0 14px 34px color-mix(in srgb, var(--td-text-color-primary) 12%, transparent);
+  box-shadow: var(--app-clay-shadow);
   z-index: var(--office-z-assistant, 30);
 }
 
@@ -1183,11 +1184,12 @@ onBeforeUnmount(() => {
   gap: 4px;
   height: 28px;
   padding: 0 var(--app-space-2);
-  border: 1px solid var(--td-component-stroke);
-  border-radius: var(--app-radius-md);
+  border: 1px solid var(--app-surface-stroke);
+  border-radius: var(--app-radius-pill);
   outline: none;
-  background: var(--td-bg-color-container);
-  color: var(--td-text-color-secondary);
+  background: var(--app-clay-card);
+  box-shadow: var(--app-clay-pill-shadow);
+  color: var(--td-text-color-primary);
   font-family: inherit;
   font-size: var(--app-text-xs);
   font-weight: 600;
@@ -1237,13 +1239,14 @@ onBeforeUnmount(() => {
   gap: 5px;
   height: 28px;
   padding: 0 10px;
-  border: 1px solid var(--td-component-stroke);
-  border-radius: var(--app-radius-md);
-  background: var(--td-bg-color-container);
+  border: 1px solid var(--app-surface-stroke);
+  border-radius: var(--app-radius-pill);
+  background: var(--app-clay-card);
+  box-shadow: var(--app-clay-pill-shadow);
   color: var(--td-text-color-primary);
   font-family: inherit;
   font-size: var(--app-text-xs);
-  font-weight: 500;
+  font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
 }
@@ -1261,9 +1264,11 @@ onBeforeUnmount(() => {
   height: 30px;
   padding: 0 14px;
   border: 0;
-  border-radius: var(--app-radius-md);
-  background: var(--td-brand-color);
-  box-shadow: 0 2px 0 var(--td-brand-color-active);
+  border-radius: var(--app-radius-pill);
+  background: linear-gradient(180deg, #3b82f6 0%, var(--td-brand-color) 100%);
+  box-shadow:
+    inset 0 2px 1px rgba(255, 255, 255, 0.42),
+    0 3px 0 var(--td-brand-color-active);
   color: var(--td-text-color-anti);
   font-family: inherit;
   font-size: var(--app-text-sm);
@@ -1290,10 +1295,10 @@ onBeforeUnmount(() => {
   max-height: 280px;
   display: flex;
   flex-direction: column;
-  border: 1.5px solid var(--app-surface-stroke, var(--td-component-border));
+  border: 1.5px solid var(--app-surface-stroke);
   border-radius: var(--app-radius-xl);
-  background: var(--td-bg-color-container);
-  box-shadow: 0 14px 36px color-mix(in srgb, var(--td-text-color-primary) 16%, transparent);
+  background: var(--app-clay-shell);
+  box-shadow: var(--app-clay-shadow);
   overflow: hidden;
 }
 

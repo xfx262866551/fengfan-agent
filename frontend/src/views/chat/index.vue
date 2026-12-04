@@ -219,7 +219,10 @@
                         <template v-if="backgroundItems.length" #background-work>
                             <BackgroundWorkChip :items="backgroundItems" :cancel-work="onCancelWork" @view="openWorkOutput" />
                         </template>
-                        <template v-if="$slots['composer-controls']" #controls><slot name="composer-controls" /></template>
+                        <template #controls>
+                            <LocalProjectTriggerButton />
+                            <slot name="composer-controls" />
+                        </template>
                     </InputField>
                 </div>
             </div>
@@ -261,6 +264,7 @@ import { storeToRefs } from 'pinia';
 import { inject, ref, onMounted, onBeforeMount, onUnmounted, nextTick, watch, reactive, computed, provide } from 'vue';
 import { useRoute, useRouter, onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router';
 import InputField from '../../components/Input-field.vue';
+import LocalProjectTriggerButton from '@/components/LocalProjectTriggerButton.vue';
 import HostApprovalCard from './components/HostApprovalCard.vue';
 import {
     clearComposerApproval,

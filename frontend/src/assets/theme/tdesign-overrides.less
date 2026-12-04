@@ -68,3 +68,16 @@
 .t-select-option.t-is-selected:not(.t-is-disabled):not(:has(.t-checkbox)) {
   gap: 8px;
 }
+
+// 统一弹窗与右侧抽屉的陶土 3D 温润圆角壳层（避免白底细黑线割裂感）
+.t-dialog__ctx .t-dialog {
+  border-radius: var(--app-radius-xl);
+  border: 1.5px solid var(--app-surface-stroke);
+  background: var(--app-clay-shell);
+  box-shadow: var(--app-clay-shadow);
+}
+
+.t-drawer .t-drawer__content-wrapper {
+  background: var(--app-clay-shell);
+  border-left: 1.5px solid var(--app-surface-stroke);
+}

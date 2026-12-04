@@ -1,40 +1,43 @@
 <template>
+  <div class="office-hud-row">
   <div class="office-hud office-hud--tl">
-    <!-- 左上角毛玻璃状态卡：风帆数字办公室 / 部门名 + N 位员工 · M 位工作中 -->
+    <!-- 左上角陶土状态卡：标题面包屑与人数同行紧凑排布，物理避让后墙灯箱与右侧工具栏 -->
     <div class="office-hud__glass">
-      <div class="office-hud__title-row">
-        <span class="office-hud__mark" aria-hidden="true"></span>
-        <div class="office-hud__titles">
-          <div class="office-hud__title">{{ t('officeCollaboration.hud.title') }}</div>
-          <!-- 任务186/A97：面包屑「园区总览 1F › 研发部」，点击上级可回退 -->
-          <nav class="office-hud__crumbs" :aria-label="t('officeCollaboration.campus.breadcrumb')">
-            <template v-if="showCampusNav">
-              <button
-                type="button"
-                class="office-hud__crumb"
-                :class="{ 'is-current': campusView === 'overview' }"
-                @click="emit('update:campusView', 'overview')"
-              >
-                {{ t('officeCollaboration.campus.overview') }}
-              </button>
-              <span v-if="campusView === 'department'" class="office-hud__crumb-sep" aria-hidden="true">›</span>
-              <span v-if="campusView === 'department'" class="office-hud__crumb is-current">
-                {{ activeDeptName }}
-              </span>
-              <span v-if="campusView === 'overview' && floorCount > 1" class="office-hud__floor">
-                {{ t('officeCollaboration.campus.floorLabel', { floor: activeFloor }) }}
-              </span>
-            </template>
-            <span v-else class="office-hud__subtitle">{{ scopeLabel }}</span>
-          </nav>
+      <div class="office-hud__head-inline">
+        <div class="office-hud__title-row">
+          <span class="office-hud__mark" aria-hidden="true"></span>
+          <div class="office-hud__titles">
+            <div class="office-hud__title">{{ t('officeCollaboration.hud.title') }}</div>
+            <!-- 任务186/A97：面包屑「园区总览 1F › 研发部」，点击上级可回退 -->
+            <nav class="office-hud__crumbs" :aria-label="t('officeCollaboration.campus.breadcrumb')">
+              <template v-if="showCampusNav">
+                <button
+                  type="button"
+                  class="office-hud__crumb"
+                  :class="{ 'is-current': campusView === 'overview' }"
+                  @click="emit('update:campusView', 'overview')"
+                >
+                  {{ t('officeCollaboration.campus.overview') }}
+                </button>
+                <span v-if="campusView === 'department'" class="office-hud__crumb-sep" aria-hidden="true">›</span>
+                <span v-if="campusView === 'department'" class="office-hud__crumb is-current">
+                  {{ activeDeptName }}
+                </span>
+                <span v-if="campusView === 'overview' && floorCount > 1" class="office-hud__floor">
+                  {{ t('officeCollaboration.campus.floorLabel', { floor: activeFloor }) }}
+                </span>
+              </template>
+              <span v-else class="office-hud__subtitle">{{ scopeLabel }}</span>
+            </nav>
+          </div>
         </div>
-      </div>
 
-      <div class="office-hud__count">
-        <strong class="office-hud__count-num">{{ workingMembers }}</strong>
-        <span class="office-hud__count-label">{{
-          t('officeCollaboration.hud.workingCount', { total: totalMembers, working: workingMembers })
-        }}</span>
+        <div class="office-hud__count">
+          <strong class="office-hud__count-num">{{ workingMembers }}</strong>
+          <span class="office-hud__count-label">{{
+            t('officeCollaboration.hud.workingCount', { total: totalMembers, working: workingMembers })
+          }}</span>
+        </div>
       </div>
 
       <!-- 楼层切换器：公司活跃部门超过 6 个（即需要 2F 起）才出现 -->
@@ -51,14 +54,27 @@
         </t-radio-group>
       </div>
 
-      <!-- 园区总览下的部门快速跳转芯片 -->
-      <div v-if="showCampusNav && campusView === 'overview' && rooms.length" class="office-hud__chips">
+      <!-- 园区总览与单部门共用的陶土 3D 部门直切胶囊组（无需先退回总览即可一键跨部门切换！） -->
+      <div v-if="showCampusNav && rooms && rooms.length" class="office-hud__chips">
+        <button
+          v-if="showDeptSwitcher"
+          type="button"
+          class="office-hud__chip"
+          :class="{ 'is-active': campusView === 'overview' }"
+          @click="emit('update:campusView', 'overview')"
+        >
+          <t-icon name="view-module" size="13px" />
+          <span class="office-hud__chip-name">{{ t('officeCollaboration.campus.overview') }}</span>
+        </button>
         <button
           v-for="room in rooms"
           :key="room.tenantId"
           type="button"
           class="office-hud__chip"
-          :class="{ 'is-empty': room.isEmpty }"
+          :class="{
+            'is-empty': room.isEmpty,
+            'is-active': campusView === 'department' && deptTenantId === room.tenantId,
+          }"
           @click="emit('pick-room', room.tenantId)"
         >
           <span class="office-hud__chip-dot" :style="{ background: room.zoneColor }" aria-hidden="true"></span>
@@ -67,10 +83,10 @@
         </button>
       </div>
 
-      <!-- 公司管理员可下钻部门；部门管理员与员工不显示 -->
-      <div v-if="showDeptSwitcher && campusView === 'department'" class="office-hud__dept">
+      <!-- 超过 6 个部门的多楼层大型组织额外保留完整下拉快选 -->
+      <div v-if="showDeptSwitcher && departments.length > 6" class="office-hud__dept">
         <t-select
-          :model-value="deptTenantId"
+          :model-value="campusView === 'overview' ? 0 : deptTenantId"
           size="small"
           :placeholder="t('officeCollaboration.hud.deptPlaceholder')"
           @update:model-value="onDeptChange"
@@ -146,40 +162,61 @@
         <t-radio-button value="list">{{ t('officeCollaboration.hud.viewList') }}</t-radio-button>
       </t-radio-group>
 
-      <t-button
+      <button
         v-if="showViewSwitcher"
-        size="small"
-        variant="outline"
+        type="button"
+        class="office-hud__clay-btn"
         @click="emit('toggle-skin')"
       >
-        {{ avatarSkin === 'pets'
-          ? t('officeCollaboration.hud.skinHumanoid')
-          : t('officeCollaboration.hud.skinPets') }}
-      </t-button>
+        <span class="office-hud__btn-dot is-terra">
+          <t-icon name="smile" size="13px" />
+        </span>
+        <span>{{
+          avatarSkin === 'pets'
+            ? t('officeCollaboration.hud.skinHumanoid')
+            : t('officeCollaboration.hud.skinPets')
+        }}</span>
+      </button>
 
-      <t-button v-if="showViewSwitcher" size="small" variant="outline" @click="emit('toggle-saver')">
-        {{ screenSaver === 'fun'
-          ? t('officeCollaboration.hud.saverBusiness')
-          : t('officeCollaboration.hud.saverFun') }}
-      </t-button>
+      <button
+        v-if="showViewSwitcher"
+        type="button"
+        class="office-hud__clay-btn"
+        @click="emit('toggle-saver')"
+      >
+        <span class="office-hud__btn-dot is-amber">
+          <t-icon name="desktop" size="13px" />
+        </span>
+        <span>{{
+          screenSaver === 'fun'
+            ? t('officeCollaboration.hud.saverBusiness')
+            : t('officeCollaboration.hud.saverFun')
+        }}</span>
+      </button>
 
-      <t-button
+      <button
         v-if="canManage"
-        size="small"
-        variant="outline"
+        type="button"
+        class="office-hud__clay-btn"
         @click="emit('open-config')"
       >
-        {{ t('officeCollaboration.hud.open') }}
-      </t-button>
+        <span class="office-hud__btn-dot is-sky">
+          <t-icon name="palette" size="13px" />
+        </span>
+        <span>{{ t('officeCollaboration.hud.open') }}</span>
+      </button>
 
-      <t-button
+      <button
         v-if="canAudit"
-        size="small"
-        variant="outline"
+        type="button"
+        class="office-hud__clay-btn"
         @click="emit('open-ledger')"
       >
-        {{ t('officeCollaboration.hud.ledger') }}
-      </t-button>
+        <span class="office-hud__btn-dot is-sage">
+          <t-icon name="file" size="13px" />
+        </span>
+        <span>{{ t('officeCollaboration.hud.ledger') }}</span>
+      </button>
 
       <span class="office-hud__stream" :class="{ 'is-live': streaming }">
         {{ streaming
@@ -187,6 +224,7 @@
           : t('officeCollaboration.hud.offline') }}
       </span>
     </div>
+  </div>
   </div>
 </template>
 
@@ -295,39 +333,54 @@ function onSearchInput(value: any) {
 </script>
 
 <style scoped>
-.office-hud {
+.office-hud-row {
   position: absolute;
+  top: var(--app-space-3);
+  left: var(--app-space-4);
+  right: var(--app-space-4);
+  z-index: var(--office-z-hud, 20);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--app-space-3);
+  pointer-events: none;
+}
+
+.office-hud {
   /* 任务190/A101（8-DEF-1）：用办公室壳层的局部层级令牌，不再借用
      全局 `--z-popover`（3000）。后者会压过 TDesign 抽屉（2500），
-     把抽屉标题/关闭钮/页签与列表批量操作栏整块吞掉。
-     令牌在 OfficeCollaborationView 的 `.office-view` 上声明；
-     组件单独渲染（无父级）时回落到一个仍低于 2500 的安全值。 */
+     把抽屉标题/关闭钮/页签与列表批量操作栏整块吞掉。 */
   z-index: var(--office-z-hud, 20);
   pointer-events: none;
 }
 
 .office-hud--tl {
-  top: var(--app-space-4);
-  left: var(--app-space-4);
+  flex: 0 0 auto;
+  max-width: 400px;
 }
 
 .office-hud--tr {
-  top: var(--app-space-4);
-  right: var(--app-space-4);
-  max-width: calc(100% - 380px);
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  justify-content: flex-end;
 }
 
-/* 统一企业级玻璃 HUD 面板：与全站顶栏、指令舱及抽屉共享表面令牌 */
+.office-hud__head-inline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--app-space-3);
+}
+
+/* 陶土 3D（Claymorphism）立体玩具牌匾 HUD */
 .office-hud__glass {
   pointer-events: auto;
-  padding: var(--app-space-3) var(--app-space-4);
+  padding: var(--app-space-2) var(--app-space-3);
   border-radius: var(--app-radius-xl);
-  border: 1.5px solid var(--app-surface-stroke, var(--td-component-stroke));
-  background: var(--app-surface-glass, var(--td-bg-color-container));
-  backdrop-filter: blur(16px) saturate(1.3);
-  box-shadow:
-    0 3px 0 color-mix(in srgb, var(--td-text-color-primary) 7%, transparent),
-    0 12px 28px color-mix(in srgb, var(--td-text-color-primary) 12%, transparent);
+  border: 1.5px solid var(--app-surface-stroke);
+  background: var(--app-clay-shell);
+  box-shadow: var(--app-clay-shadow);
 }
 
 .office-hud__glass--toolbar {
@@ -338,11 +391,60 @@ function onSearchInput(value: any) {
   padding: var(--app-space-2) var(--app-space-3);
 }
 
-.office-hud__glass--toolbar :deep(.t-button) {
+.office-hud__clay-btn {
   flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px 0 6px;
+  border: 1px solid var(--app-surface-stroke);
+  border-radius: var(--app-radius-pill);
+  background: var(--app-clay-card);
+  box-shadow: var(--app-clay-pill-shadow);
+  color: var(--td-text-color-primary);
+  font-family: inherit;
+  font-size: var(--app-text-xs);
+  font-weight: 700;
   white-space: nowrap;
-  border-radius: var(--app-radius-md);
-  font-weight: 600;
+  cursor: pointer;
+  transition: transform var(--app-motion-instant) ease, border-color var(--app-motion-fast) ease;
+}
+
+.office-hud__clay-btn:hover {
+  border-color: var(--td-brand-color);
+  transform: translateY(-1px);
+}
+
+.office-hud__clay-btn:active {
+  transform: translateY(1px);
+}
+
+.office-hud__btn-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--app-radius-pill);
+  color: #ffffff;
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.55);
+}
+
+.office-hud__btn-dot.is-terra {
+  background: linear-gradient(180deg, #f09273 0%, #d96b4b 100%);
+}
+
+.office-hud__btn-dot.is-amber {
+  background: linear-gradient(180deg, #f6bd60 0%, #e09132 100%);
+}
+
+.office-hud__btn-dot.is-sky {
+  background: linear-gradient(180deg, #63b3ed 0%, #3182ce 100%);
+}
+
+.office-hud__btn-dot.is-sage {
+  background: linear-gradient(180deg, #7bc49a 0%, #48956d 100%);
 }
 
 /* 任务195/A106（8-DEF-4）：theme.css 把蓝底涂在内层 .t-radio-button__label 上，
@@ -433,22 +535,23 @@ function onSearchInput(value: any) {
 .office-hud__chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 8px;
-  max-width: 360px;
+  gap: 5px;
+  margin-top: 6px;
+  max-width: 380px;
 }
 
 .office-hud__chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
+  gap: 5px;
+  padding: 3px 9px;
   border-radius: var(--app-radius-pill);
-  border: 1px solid color-mix(in srgb, #b87b4b 24%, var(--td-component-stroke));
-  background: var(--td-bg-color-container);
-  box-shadow: 0 2px 0 color-mix(in srgb, #7a4f2b 12%, transparent);
+  border: 1px solid var(--app-surface-stroke);
+  background: var(--app-clay-card);
+  box-shadow: var(--app-clay-pill-shadow);
+  font-family: inherit;
   font-size: var(--app-text-xs);
-  font-weight: 600;
+  font-weight: 700;
   color: var(--td-text-color-primary);
   cursor: pointer;
   transition: transform var(--app-motion-instant) ease, border-color var(--app-motion-fast) ease;
@@ -457,6 +560,17 @@ function onSearchInput(value: any) {
 .office-hud__chip:hover {
   border-color: var(--td-brand-color);
   transform: translateY(-1px);
+}
+
+.office-hud__chip.is-active {
+  border-color: var(--td-brand-color);
+  background: linear-gradient(180deg, #4f86f7 0%, var(--td-brand-color) 100%);
+  color: var(--td-text-color-anti);
+  box-shadow: 0 2px 0 var(--td-brand-color-active);
+}
+
+.office-hud__chip.is-active .office-hud__chip-count {
+  color: rgba(255, 255, 255, 0.85);
 }
 
 .office-hud__chip.is-empty {
@@ -478,27 +592,29 @@ function onSearchInput(value: any) {
 .office-hud__count {
   display: flex;
   align-items: center;
-  gap: var(--app-space-3);
-  margin-top: 10px;
+  gap: 6px;
+  margin-top: 0;
+  flex-shrink: 0;
 }
 
 .office-hud__count-num {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 32px;
-  padding: 3px var(--app-space-2);
+  min-width: 26px;
+  padding: 2px 6px;
   border-radius: var(--app-radius-sm);
   background: color-mix(in srgb, var(--td-brand-color) 12%, transparent);
-  font-size: var(--app-text-2xl);
+  font-size: var(--app-text-lg);
   font-weight: 700;
   color: var(--td-brand-color);
-  line-height: 1;
+  line-height: 1.1;
 }
 
 .office-hud__count-label {
-  font-size: var(--app-text-sm);
+  font-size: var(--app-text-xs);
   color: var(--td-text-color-secondary);
+  white-space: nowrap;
 }
 
 .office-hud__dept {
@@ -618,32 +734,31 @@ function onSearchInput(value: any) {
 }
 
 @media (max-width: 1280px) {
-  .office-hud--tr {
-    max-width: calc(100% - 310px);
-  }
-
   .office-hud__search {
-    width: 164px;
+    width: 148px;
   }
 
   .office-hud__glass--toolbar {
-    gap: 6px;
+    justify-content: flex-end;
+    gap: 5px;
     padding: var(--app-space-2);
   }
 }
 
 @media (max-width: 767px) {
-  .office-hud--tl {
+  .office-hud-row {
     top: var(--app-space-2);
     left: var(--app-space-2);
     right: var(--app-space-2);
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--app-space-2);
   }
 
+  .office-hud--tl,
   .office-hud--tr {
-    top: 84px;
-    left: var(--app-space-2);
-    right: var(--app-space-2);
     max-width: none;
+    justify-content: stretch;
   }
 
   .office-hud--tl .office-hud__glass {

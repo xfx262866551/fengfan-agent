@@ -23,6 +23,12 @@ const (
 	// PageActionSelect opens a tab the page is already showing. It changes
 	// which panel is visible and nothing else.
 	PageActionSelect = "select"
+	// Browser-authorized local project folder operations (Proposal §9).
+	PageActionLocalList   = "local_list"
+	PageActionLocalRead   = "local_read"
+	PageActionLocalWrite  = "local_write"
+	PageActionLocalEdit   = "local_edit"
+	PageActionLocalDelete = "local_delete"
 )
 
 // Operations of a PageTextEdit.
@@ -86,6 +92,19 @@ type PageNavigateTarget struct {
 	MCPServiceID string `json:"mcp_service_id,omitempty"`
 }
 
+// LocalFSAction describes a bounded operation inside the user's browser-authorized local folder.
+type LocalFSAction struct {
+	Path       string `json:"path,omitempty"`
+	Query      string `json:"query,omitempty"`
+	Recursive  bool   `json:"recursive,omitempty"`
+	StartLine  int    `json:"start_line,omitempty"`
+	LineCount  int    `json:"line_count,omitempty"`
+	Content    string `json:"content,omitempty"`
+	OldText    string `json:"old_text,omitempty"`
+	NewText    string `json:"new_text,omitempty"`
+	CreateDirs bool   `json:"create_dirs,omitempty"`
+}
+
 // PageActionPromptRequest is the Request of an AgentPromptKindPageAction.
 type PageActionPromptRequest struct {
 	Action string `json:"action"`
@@ -96,6 +115,8 @@ type PageActionPromptRequest struct {
 	Changes   []PageFillChange `json:"changes,omitempty"`
 	// Target is where a navigate goes; the page is read once it is there.
 	Target *PageNavigateTarget `json:"target,omitempty"`
+	// LocalFS carries parameters for local_list/local_read/local_write/local_edit/local_delete.
+	LocalFS *LocalFSAction `json:"local_fs,omitempty"`
 }
 
 // PageFillApplied describes one field a fill changed, for the model and the
@@ -156,15 +177,85 @@ func (r *PageActionPromptRequest) Validate() error {
 		}
 		return nil
 	case PageActionSelect:
-		if len(r.Changes) > 0 || r.Target != nil || r.StartLine != 0 || r.LineCount != 0 {
+		if len(r.Changes) > 0 || r.Target != nil || r.StartLine != 0 || r.LineCount != 0 || r.LocalFS != nil {
 			return errors.New("a select takes only a ref")
 		}
 		if !pageRefRE.MatchString(r.Ref) {
 			return fmt.Errorf("ref %q is not a reference like e12", r.Ref)
 		}
 		return nil
+	case PageActionLocalList, PageActionLocalRead, PageActionLocalWrite, PageActionLocalEdit, PageActionLocalDelete:
+		if r.Ref != "" || len(r.Changes) > 0 || r.Target != nil || r.StartLine != 0 || r.LineCount != 0 {
+			return errors.New("a local project action takes only local_fs")
+		}
+		return validateLocalFSAction(r.Action, r.LocalFS)
 	default:
 		return fmt.Errorf("unknown page action %q", r.Action)
+	}
+}
+
+// ValidateRelativeProjectPath enforces directory traversal protection (Proposal §9):
+// only clean relative paths inside the authorized directory are allowed.
+func ValidateRelativeProjectPath(raw string, allowEmpty bool) (string, error) {
+	trimmed := strings.TrimSpace(strings.ReplaceAll(raw, "\\", "/"))
+	trimmed = strings.TrimPrefix(trimmed, "./")
+	trimmed = strings.TrimSuffix(trimmed, "/")
+	if trimmed == "" || trimmed == "." {
+		if allowEmpty {
+			return "", nil
+		}
+		return "", errors.New("path is required")
+	}
+	if strings.HasPrefix(trimmed, "/") || strings.Contains(trimmed, ":") || strings.ContainsAny(trimmed, "\x00\r\n") {
+		return "", errors.New("absolute or unsafe path is forbidden; use a path relative to the project root")
+	}
+	parts := strings.Split(trimmed, "/")
+	for _, part := range parts {
+		if part == "" || part == "." || part == ".." {
+			return "", errors.New("directory traversal (..) is forbidden")
+		}
+	}
+	return trimmed, nil
+}
+
+func validateLocalFSAction(action string, fs *LocalFSAction) error {
+	if fs == nil {
+		return errors.New("local_fs payload is required")
+	}
+	isWrite := action == PageActionLocalWrite || action == PageActionLocalEdit || action == PageActionLocalDelete
+	cleanPath, err := ValidateRelativeProjectPath(fs.Path, action == PageActionLocalList || (action == PageActionLocalRead && strings.TrimSpace(fs.Query) != ""))
+	if err != nil {
+		return err
+	}
+	if isWrite && (cleanPath == ".git" || strings.HasPrefix(cleanPath, ".git/")) {
+		return errors.New("modifying .git internals is forbidden")
+	}
+	fs.Path = cleanPath
+	switch action {
+	case PageActionLocalList:
+		return nil
+	case PageActionLocalRead:
+		if fs.LineCount < 0 || fs.LineCount > PageReadMaxLineCount || fs.StartLine < 0 {
+			return fmt.Errorf("invalid line bounds (max %d lines)", PageReadMaxLineCount)
+		}
+		return nil
+	case PageActionLocalWrite:
+		if utf8.RuneCountInString(fs.Content) > PageFillMaxTotalRunes {
+			return fmt.Errorf("content exceeds %d characters", PageFillMaxTotalRunes)
+		}
+		return nil
+	case PageActionLocalEdit:
+		if fs.OldText == "" {
+			return errors.New("local_edit requires non-empty old_text")
+		}
+		if utf8.RuneCountInString(fs.OldText)+utf8.RuneCountInString(fs.NewText) > PageFillMaxTotalRunes {
+			return fmt.Errorf("edit text exceeds %d characters", PageFillMaxTotalRunes)
+		}
+		return nil
+	case PageActionLocalDelete:
+		return nil
+	default:
+		return fmt.Errorf("unknown local action %q", action)
 	}
 }
 
@@ -306,7 +397,9 @@ func (r *PageActionPromptRequest) ValidateAnswer(a *PageActionPromptResponse) er
 		}
 		return nil
 	}
-	if r.Action == PageActionRead || r.Action == PageActionSelect {
+	if r.Action == PageActionRead || r.Action == PageActionSelect ||
+		r.Action == PageActionLocalList || r.Action == PageActionLocalRead ||
+		r.Action == PageActionLocalWrite || r.Action == PageActionLocalEdit || r.Action == PageActionLocalDelete {
 		if len(a.Applied) > 0 {
 			return errors.New("this action applies nothing")
 		}

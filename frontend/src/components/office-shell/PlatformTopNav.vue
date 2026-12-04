@@ -37,6 +37,8 @@
     </div>
 
     <div class="platform-topnav__right">
+      <LocalProjectTriggerButton class="platform-topnav__hide-sm" />
+
       <button
         type="button"
         class="platform-topnav__pill"
@@ -98,6 +100,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 
+import LocalProjectTriggerButton from '@/components/LocalProjectTriggerButton.vue'
 import PersonalConsoleOverlay from '@/components/office-shell/PersonalConsoleOverlay.vue'
 import { useAssistantStore } from '@/stores/assistant'
 import { useAuthStore } from '@/stores/auth'

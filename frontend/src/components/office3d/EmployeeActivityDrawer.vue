@@ -9,6 +9,26 @@
     @close="emit('update:visible', false)"
   >
     <div class="emp-drawer">
+      <!-- 陶土 3D 员工/AI 角色铭牌卡片 -->
+      <div v-if="current" class="emp-drawer__hero" :class="{ 'is-ai': isAISeat }">
+        <span class="emp-drawer__hero-medallion" :class="{ 'is-ai': isAISeat }" aria-hidden="true">
+          <t-icon :name="isAISeat ? 'robot' : 'smile'" size="22px" />
+        </span>
+        <div class="emp-drawer__hero-meta">
+          <div class="emp-drawer__hero-name-row">
+            <strong class="emp-drawer__hero-name">{{ current.user_name || props.targetUserId }}</strong>
+            <span v-if="current.dept_name" class="emp-drawer__hero-dept">{{ current.dept_name }}</span>
+          </div>
+          <p class="emp-drawer__hero-sub">
+            {{ isAISeat ? aiSeatKindLabel : (current.job_title || current.screen_badge) }}
+          </p>
+        </div>
+        <span class="emp-drawer__hero-status" :class="`is-${currentTone}`">
+          <span class="emp-drawer__dot" :class="`is-${currentTone}`"></span>
+          <span>{{ current.screen_badge }}</span>
+        </span>
+      </div>
+
       <!-- AI 数字员工工位：只读脱敏运行抽屉（任务187/A98） -->
       <section v-if="isAISeat" class="emp-drawer__block">
         <t-alert theme="info" :message="t('officeCollaboration.drawer.aiSeat.notice')" />
@@ -935,7 +955,99 @@ async function loadAIDirectives() {
 .emp-drawer {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 18px;
+}
+
+.emp-drawer__hero {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--app-radius-xl);
+  border: 1.5px solid var(--app-surface-stroke);
+  background: var(--app-clay-card);
+  box-shadow: var(--app-clay-pill-shadow);
+}
+
+.emp-drawer__hero.is-ai {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--app-accent-blue) 12%, var(--td-bg-color-container)) 0%,
+    var(--td-bg-color-container) 100%
+  );
+}
+
+.emp-drawer__hero-medallion {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--app-radius-lg);
+  background: linear-gradient(180deg, #ffba7a 0%, #e07a3c 100%);
+  color: #ffffff;
+  box-shadow:
+    inset 0 2px 2px rgba(255, 255, 255, 0.55),
+    0 3px 0 #b85c24,
+    0 6px 12px rgba(184, 92, 36, 0.24);
+}
+
+.emp-drawer__hero-medallion.is-ai {
+  background: linear-gradient(180deg, #56c2ff 0%, #2575fc 100%);
+  box-shadow:
+    inset 0 2px 2px rgba(255, 255, 255, 0.55),
+    0 3px 0 #1b56bd,
+    0 6px 12px rgba(27, 86, 189, 0.24);
+}
+
+.emp-drawer__hero-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.emp-drawer__hero-name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.emp-drawer__hero-name {
+  font-size: var(--app-text-lg);
+  font-weight: 700;
+  color: var(--td-text-color-primary);
+}
+
+.emp-drawer__hero-dept {
+  padding: 2px 8px;
+  border-radius: var(--app-radius-pill);
+  border: 1px solid var(--app-surface-stroke);
+  background: var(--td-bg-color-secondarycontainer);
+  font-size: var(--app-text-2xs);
+  font-weight: 600;
+  color: var(--td-text-color-secondary);
+}
+
+.emp-drawer__hero-sub {
+  margin: 3px 0 0;
+  font-size: var(--app-text-xs);
+  color: var(--td-text-color-secondary);
+}
+
+.emp-drawer__hero-status {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--app-radius-pill);
+  border: 1px solid var(--app-surface-stroke);
+  background: var(--td-bg-color-container);
+  box-shadow: var(--app-clay-pill-shadow);
+  font-size: var(--app-text-xs);
+  font-weight: 600;
+  color: var(--td-text-color-primary);
 }
 
 .emp-drawer__block {
@@ -947,7 +1059,7 @@ async function loadAIDirectives() {
 .emp-drawer__h3 {
   margin: 0;
   font-size: var(--app-text-lg);
-  font-weight: 600;
+  font-weight: 700;
   color: var(--td-text-color-primary);
 }
 
@@ -977,9 +1089,10 @@ async function loadAIDirectives() {
   flex-direction: column;
   gap: 2px;
   padding: 10px 12px;
-  border-radius: var(--app-radius-md);
-  border: 1px solid var(--td-component-stroke);
-  background: var(--td-bg-color-secondarycontainer);
+  border-radius: var(--app-radius-lg);
+  border: 1px solid var(--app-surface-stroke);
+  background: var(--app-clay-card);
+  box-shadow: var(--app-clay-pill-shadow);
 }
 
 .emp-drawer__ai-counter strong {
@@ -1030,23 +1143,32 @@ async function loadAIDirectives() {
   color: var(--td-warning-color-7);
 }
 
-/* 当前推进卡片：底色跟状态基调联动，与 3D 看板同一套语义 */
+/* 当前推进卡片：陶土软浮雕圆角盒，底色跟状态基调联动 */
 .emp-drawer__current {
   padding: 14px 16px;
-  border-radius: var(--app-radius-md);
-  border: 1px solid var(--td-component-stroke);
-  background: var(--td-bg-color-secondarycontainer);
+  border-radius: var(--app-radius-lg);
+  border: 1.5px solid var(--app-surface-stroke);
+  background: var(--app-clay-card);
+  box-shadow: var(--app-clay-pill-shadow);
 }
 
 .emp-drawer__current.is-pending_directive,
 .emp-drawer__current.is-approval {
-  border-color: color-mix(in srgb, var(--td-warning-color) 42%, transparent);
-  background: color-mix(in srgb, var(--td-warning-color) 8%, var(--td-bg-color-container));
+  border-color: color-mix(in srgb, var(--td-warning-color) 48%, transparent);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--td-warning-color) 12%, var(--td-bg-color-container)) 0%,
+    color-mix(in srgb, var(--td-warning-color) 5%, var(--td-bg-color-container)) 100%
+  );
 }
 
 .emp-drawer__current.is-blocked {
-  border-color: color-mix(in srgb, var(--td-error-color) 42%, transparent);
-  background: color-mix(in srgb, var(--td-error-color) 8%, var(--td-bg-color-container));
+  border-color: color-mix(in srgb, var(--td-error-color) 48%, transparent);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--td-error-color) 12%, var(--td-bg-color-container)) 0%,
+    color-mix(in srgb, var(--td-error-color) 5%, var(--td-bg-color-container)) 100%
+  );
 }
 
 .emp-drawer__current-head {
@@ -1102,7 +1224,7 @@ async function loadAIDirectives() {
   color: var(--td-warning-color);
 }
 
-/* 计数格子 */
+/* 计数格子：圆润陶土凸起方块 */
 .emp-drawer__counters {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
@@ -1113,10 +1235,12 @@ async function loadAIDirectives() {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
-  padding: 8px 4px;
-  border-radius: var(--app-radius-sm);
-  background: var(--td-bg-color-secondarycontainer);
+  gap: 3px;
+  padding: 10px 4px;
+  border-radius: var(--app-radius-lg);
+  border: 1px solid var(--app-surface-stroke);
+  background: var(--app-clay-card);
+  box-shadow: var(--app-clay-pill-shadow);
 }
 
 .emp-drawer__counter-num {
@@ -1202,9 +1326,11 @@ async function loadAIDirectives() {
 
 /* 发令表单 */
 .emp-drawer__form {
-  padding: 12px;
-  border-radius: var(--app-radius-md);
-  border: 1px solid var(--td-component-stroke);
+  padding: 14px;
+  border-radius: var(--app-radius-xl);
+  border: 1.5px solid var(--app-surface-stroke);
+  background: var(--app-clay-card);
+  box-shadow: var(--app-clay-pill-shadow);
 }
 
 /* 往来指令 */
@@ -1218,10 +1344,11 @@ async function loadAIDirectives() {
 }
 
 .emp-drawer__directive {
-  padding: 12px;
-  border-radius: var(--app-radius-md);
-  border: 1px solid var(--td-component-stroke);
-  background: var(--td-bg-color-container);
+  padding: 14px;
+  border-radius: var(--app-radius-lg);
+  border: 1.5px solid var(--app-surface-stroke);
+  background: var(--app-clay-card);
+  box-shadow: var(--app-clay-pill-shadow);
 }
 
 .emp-drawer__directive-head {

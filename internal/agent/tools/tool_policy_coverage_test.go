@@ -57,6 +57,11 @@ func TestEveryBuiltInToolDeclaresAModelHandlePolicy(t *testing.T) {
 		ToolReadPage,
 		ToolSelectTab,
 		ToolFillPage,
+		ToolLocalProjectList,
+		ToolLocalProjectRead,
+		ToolLocalProjectWrite,
+		ToolLocalProjectEdit,
+		ToolLocalProjectDelete,
 		ToolSearchWeKnoraDocs,
 		ToolReadWeKnoraDoc,
 	}

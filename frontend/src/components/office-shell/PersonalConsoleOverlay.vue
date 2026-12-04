@@ -19,6 +19,30 @@
     @close="emit('update:visible', false)"
   >
     <div class="console">
+      <!-- 顶部陶土 3D 个人铭牌与本地项目快捷坞 -->
+      <section class="console__hero">
+        <div class="console__hero-user">
+          <span class="console__hero-avatar">
+            <t-icon name="smile" size="20px" />
+          </span>
+          <div class="console__hero-meta">
+            <span class="console__hero-name">
+              {{ authStore.user?.username || authStore.user?.email || t('officeShell.console.title') }}
+            </span>
+            <span class="console__hero-sub">{{ authStore.tenant?.name || '数字办公空间' }}</span>
+          </div>
+        </div>
+        <div class="console__hero-right">
+          <LocalProjectTriggerButton />
+          <div class="console__usage-pill">
+            <span class="console__usage-label">{{ t('officeShell.console.usageLabel') }}</span>
+            <strong class="console__usage-value">
+              {{ t('officeShell.console.usageValue', { tokens: formatTokens(usageTokens) }) }}
+            </strong>
+          </div>
+        </div>
+      </section>
+
       <!-- 第一屏 -->
       <div class="console__first-screen">
         <!-- 左：我的事 -->
@@ -83,13 +107,16 @@
         </header>
         <div class="console__grid">
           <t-tooltip
-            v-for="card in featureCards"
+            v-for="(card, idx) in featureCards"
             :key="card.key"
             :content="card.allowed ? '' : t('officeShell.console.roleRequired', { role: card.requiredRoleLabel })"
             :disabled="card.allowed"
             placement="top"
           >
-            <div class="console__feature-wrap" :class="{ 'is-disabled': !card.allowed }">
+            <div
+              class="console__feature-wrap"
+              :class="[`is-tone-${idx % 5}`, { 'is-disabled': !card.allowed }]"
+            >
               <button
                 type="button"
                 class="console__feature"
@@ -97,7 +124,7 @@
                 :disabled="!card.allowed"
                 @click="openFeature(card)"
               >
-                <span class="console__feature-icon">
+                <span class="console__feature-icon" :class="`is-tone-${idx % 5}`">
                   <t-icon :name="card.icon" size="20px" />
                 </span>
                 <span class="console__feature-label">{{ card.label }}</span>
@@ -110,19 +137,11 @@
                 :aria-label="t('officeShell.console.askAssistant')"
                 @click.stop="askCardAssistant(card)"
               >
-                {{ t('officeShell.console.askAssistant') }}
+                ✦ {{ t('officeShell.console.askAssistant') }}
               </button>
             </div>
           </t-tooltip>
         </div>
-      </section>
-
-      <!-- 用量：只显本人消耗 -->
-      <section class="console__usage">
-        <span class="console__usage-label">{{ t('officeShell.console.usageLabel') }}</span>
-        <span class="console__usage-value">
-          {{ t('officeShell.console.usageValue', { tokens: formatTokens(usageTokens) }) }}
-        </span>
       </section>
     </div>
   </t-dialog>
@@ -140,6 +159,7 @@ import { getSessionsList, type SessionSummary } from '@/api/chat'
 import { getMyBudgetStatus } from '@/api/budget-quota'
 import { toHistoryItems, topSessionHistory } from '@/utils/sessionHistory'
 import { consoleFeatureCards } from '@/config/officeConsoleCatalog'
+import LocalProjectTriggerButton from '@/components/LocalProjectTriggerButton.vue'
 
 const props = defineProps<{ visible: boolean }>()
 const emit = defineEmits<{
@@ -387,9 +407,73 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: var(--app-space-3);
-  max-height: calc(100vh - 152px);
+  max-height: calc(100vh - 148px);
   overflow-y: auto;
-  padding-right: 6px;
+  padding: 2px 6px 6px 2px;
+}
+
+.console__hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--app-space-3);
+  padding: var(--app-space-3) var(--app-space-4);
+  border-radius: var(--app-radius-xl);
+  border: 1.5px solid var(--app-surface-stroke);
+  background: var(--app-clay-card);
+  box-shadow: var(--app-clay-pill-shadow);
+}
+
+.console__hero-user,
+.console__hero-right {
+  display: flex;
+  align-items: center;
+  gap: var(--app-space-2);
+  flex-wrap: wrap;
+}
+
+.console__hero-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--app-radius-lg);
+  background: linear-gradient(180deg, #f29a76 0%, #d96946 100%);
+  color: #ffffff;
+  box-shadow:
+    inset 0 2px 2px rgba(255, 255, 255, 0.52),
+    0 3px 0 #b34d2e;
+}
+
+.console__hero-meta {
+  display: flex;
+  flex-direction: column;
+}
+
+.console__hero-name {
+  font-size: var(--app-text-base);
+  font-weight: 700;
+  color: var(--td-text-color-primary);
+}
+
+.console__hero-sub {
+  font-size: var(--app-text-xs);
+  color: var(--td-text-color-secondary);
+}
+
+.console__usage-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--app-radius-pill);
+  border: 1px solid var(--app-surface-stroke);
+  background: linear-gradient(180deg, #fff8e6 0%, #f7e6c4 100%);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.85), 0 2px 0 #dfcaa3;
+  font-size: var(--app-text-xs);
 }
 
 .console__first-screen {
@@ -399,11 +483,12 @@ onBeforeUnmount(() => {
 }
 
 .console__card {
-  border: 1px solid color-mix(in srgb, #c8643c 16%, var(--td-component-stroke));
-  border-radius: var(--app-radius-lg);
+  border: 1.5px solid var(--app-surface-stroke);
+  border-radius: var(--app-radius-xl);
   padding: var(--app-space-3) var(--app-space-4);
-  background: color-mix(in srgb, var(--td-bg-color-container) 94%, color-mix(in srgb, #e5c3a6 12%, transparent));
-  min-height: 224px;
+  background: var(--app-clay-card);
+  box-shadow: var(--app-clay-pill-shadow);
+  min-height: 208px;
   display: flex;
   flex-direction: column;
   gap: var(--app-space-2);
@@ -449,14 +534,17 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: var(--app-space-2);
-  padding: 6px var(--app-space-2);
-  border-radius: var(--app-radius-sm);
-  transition: background var(--app-motion-fast) ease;
+  padding: 7px 10px;
+  border: 1px solid var(--app-surface-stroke);
+  border-radius: var(--app-radius-md);
+  background: var(--td-bg-color-container);
+  transition: transform var(--app-motion-instant) ease, border-color var(--app-motion-fast) ease;
 }
 
 .console__todo:hover,
 .console__session:hover {
-  background: var(--td-bg-color-container-hover);
+  border-color: var(--td-brand-color);
+  transform: translateY(-1px);
 }
 
 .console__todo-urgency {
@@ -536,29 +624,37 @@ onBeforeUnmount(() => {
 
 .console__grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
-  gap: var(--app-space-2);
+  grid-template-columns: repeat(auto-fill, minmax(144px, 1fr));
+  gap: var(--app-space-3);
 }
 
 .console__feature-wrap {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--app-surface-stroke, var(--td-component-stroke));
-  border-radius: var(--app-radius-md);
-  background: var(--td-bg-color-container);
-  overflow: hidden;
-  transition: border-color var(--app-motion-fast) ease, box-shadow var(--app-motion-fast) ease, transform var(--app-motion-fast) ease;
+  padding: 4px;
+  border: 1.5px solid var(--app-surface-stroke);
+  border-radius: var(--app-radius-xl);
+  background: var(--app-clay-card);
+  box-shadow:
+    inset 0 2px 2px rgba(255, 255, 255, 0.94),
+    0 4px 0 #dbd0be,
+    0 8px 16px rgba(86, 58, 32, 0.08);
+  transition: transform var(--app-motion-instant) ease, border-color var(--app-motion-fast) ease;
 }
 
 .console__feature-wrap:hover:not(.is-disabled) {
   border-color: var(--td-brand-color);
-  box-shadow: 0 4px 14px color-mix(in srgb, var(--td-text-color-primary) 10%, transparent);
-  transform: translateY(-1px);
+  transform: translateY(-2px);
+}
+
+.console__feature-wrap:active:not(.is-disabled) {
+  transform: translateY(1px);
 }
 
 .console__feature-wrap.is-disabled {
   border-style: dashed;
   background: var(--td-bg-color-secondarycontainer);
+  box-shadow: none;
   opacity: 0.56;
 }
 
@@ -567,14 +663,16 @@ onBeforeUnmount(() => {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 8px;
   flex: 1 1 auto;
   width: 100%;
   padding: var(--app-space-3) var(--app-space-2) var(--app-space-2);
   border: 0;
   background: transparent;
   color: var(--td-text-color-primary);
+  font-family: inherit;
   font-size: var(--app-text-sm);
+  font-weight: 700;
   text-align: center;
   cursor: pointer;
 }
@@ -583,11 +681,30 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
-  border-radius: var(--app-radius-md);
-  background: color-mix(in srgb, var(--td-brand-color) 10%, var(--td-bg-color-secondarycontainer));
-  color: var(--td-brand-color);
+  width: 42px;
+  height: 42px;
+  border-radius: var(--app-radius-lg);
+  background: linear-gradient(180deg, #63b3ed 0%, #3182ce 100%);
+  color: #ffffff;
+  box-shadow:
+    inset 0 2px 2px rgba(255, 255, 255, 0.52),
+    0 3px 0 rgba(30, 58, 95, 0.24);
+}
+
+.console__feature-icon.is-tone-1 {
+  background: linear-gradient(180deg, #f29675 0%, #d96643 100%);
+}
+
+.console__feature-icon.is-tone-2 {
+  background: linear-gradient(180deg, #79c499 0%, #44926a 100%);
+}
+
+.console__feature-icon.is-tone-3 {
+  background: linear-gradient(180deg, #f6bd60 0%, #dd8d2b 100%);
+}
+
+.console__feature-icon.is-tone-4 {
+  background: linear-gradient(180deg, #a288eb 0%, #7457c9 100%);
 }
 
 .console__feature-label {
@@ -607,37 +724,25 @@ onBeforeUnmount(() => {
   width: 100%;
   padding: 5px var(--app-space-2);
   border: 0;
-  border-top: 1px solid var(--td-component-stroke);
-  background: color-mix(in srgb, var(--td-brand-color) 5%, var(--td-bg-color-secondarycontainer));
+  border-radius: var(--app-radius-md);
+  background: color-mix(in srgb, var(--td-brand-color) 8%, var(--td-bg-color-secondarycontainer));
   color: var(--td-brand-color);
+  font-family: inherit;
   font-size: var(--app-text-xs);
-  font-weight: 500;
+  font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  transition: background var(--app-motion-fast) ease;
 }
 
 .console__feature-ask:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--td-brand-color) 12%, var(--td-bg-color-secondarycontainer));
+  background: color-mix(in srgb, var(--td-brand-color) 16%, var(--td-bg-color-secondarycontainer));
 }
 
 .console__feature-ask:disabled {
   color: var(--td-text-color-disabled);
   cursor: not-allowed;
-}
-
-.console__usage {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--app-space-2);
-  padding: var(--app-space-2) var(--app-space-3);
-  border-radius: var(--app-radius-md);
-  background: var(--td-bg-color-secondarycontainer);
-  color: var(--td-text-color-secondary);
-  font-size: var(--app-text-sm);
 }
 
 .console__usage-label {

@@ -117,10 +117,27 @@
     opacity: 0.9;
 }
 
-/* 全局 t-radio-button outline 选中态：填充品牌色（绿底白字） */
+/* 全局 t-radio-button 陶土胶囊选中态（修复 label 左右留白缺失导致蓝底窄于文字的裁切缺陷） */
+.t-radio-group.t-radio-group--filled {
+    padding: 3px;
+    border-radius: var(--app-radius-pill);
+    background: color-mix(in srgb, #d8c5ad 36%, var(--td-bg-color-secondarycontainer));
+    box-shadow: inset 0 2px 4px rgba(110, 78, 46, 0.12);
+}
 .t-radio-group .t-radio-button {
+    padding: 0;
+    border-radius: var(--app-radius-pill);
     border-color: var(--td-component-stroke);
-    transition: all 0.2s ease;
+    transition: background-color 0.18s ease, color 0.18s ease;
+}
+.t-radio-group .t-radio-button .t-radio-button__label {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 100%;
+    padding: 0 12px;
+    border-radius: var(--app-radius-pill);
+    white-space: nowrap;
 }
 .t-radio-group .t-radio-button:hover:not(.t-is-disabled) {
     border-color: var(--td-brand-color);
@@ -129,9 +146,11 @@
 .t-radio-group .t-radio-button.t-is-checked,
 .t-radio-group .t-radio-button.t-is-checked .t-radio-button__label,
 .t-radio-group .t-radio-button.t-is-checked > span {
-    background: var(--td-brand-color);
+    border-radius: var(--app-radius-pill);
+    background: linear-gradient(180deg, #4f86f7 0%, var(--td-brand-color) 100%);
     border-color: var(--td-brand-color);
     color: var(--td-text-color-anti);
+    box-shadow: 0 2px 0 var(--td-brand-color-active);
 }
 .t-radio-group .t-radio-button.t-is-checked:hover:not(.t-is-disabled),
 .t-radio-group .t-radio-button.t-is-checked:hover:not(.t-is-disabled) .t-radio-button__label,
@@ -297,16 +316,32 @@ select:-webkit-autofill {
     --z-popover: 3000;
     --z-toast: 5000;
 
-    /* 统一企业工作台表面与玻璃质感令牌（全站菜单、浮层、子页面与数字办公室共用） */
-    --app-surface-page: #f5f2ec;
-    --app-surface-glass: color-mix(in srgb, var(--td-bg-color-container) 92%, #faf6ee);
-    --app-surface-stroke: color-mix(in srgb, #9a7b5c 18%, var(--td-component-border));
-    --app-office-floor-bg: linear-gradient(180deg, #f6f2ea 0%, #ece4d7 100%);
+    /* 统一陶土 3D（Claymorphism）表面、圆润内高光与厚底唇阴影令牌 */
+    --app-surface-page: #f5efe6;
+    --app-surface-glass: linear-gradient(180deg, rgba(255, 253, 249, 0.96) 0%, rgba(247, 238, 226, 0.95) 100%);
+    --app-surface-stroke: #e3d2bc;
+    --app-clay-shell: linear-gradient(180deg, #fffdf9 0%, #f6ede0 100%);
+    --app-clay-card: linear-gradient(180deg, #ffffff 0%, #faf3e8 100%);
+    --app-clay-shadow:
+        inset 0 2px 2px rgba(255, 255, 255, 0.94),
+        inset 0 -3px 6px rgba(176, 140, 102, 0.15),
+        0 5px 0 #dcd0be,
+        0 14px 28px rgba(86, 58, 32, 0.14);
+    --app-clay-pill-shadow:
+        inset 0 2px 1px rgba(255, 255, 255, 0.92),
+        inset 0 -2px 4px rgba(176, 140, 102, 0.14),
+        0 3px 0 #d9c8b2,
+        0 6px 12px rgba(86, 58, 32, 0.08);
+    --app-office-floor-bg: linear-gradient(180deg, #f6f0e6 0%, #ebe1d2 100%);
 }
 
 :root[theme-mode="dark"] {
     --app-surface-page: #18191c;
-    --app-surface-glass: color-mix(in srgb, var(--td-bg-color-container) 92%, transparent);
+    --app-surface-glass: color-mix(in srgb, var(--td-bg-color-container) 94%, transparent);
     --app-surface-stroke: var(--td-component-border);
+    --app-clay-shell: var(--td-bg-color-container);
+    --app-clay-card: var(--td-bg-color-secondarycontainer);
+    --app-clay-shadow: 0 10px 28px rgba(0, 0, 0, 0.36);
+    --app-clay-pill-shadow: 0 3px 8px rgba(0, 0, 0, 0.28);
     --app-office-floor-bg: linear-gradient(180deg, #1d1f24 0%, #15171b 100%);
 }

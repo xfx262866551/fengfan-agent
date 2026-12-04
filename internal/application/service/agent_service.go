@@ -559,6 +559,7 @@ func (s *agentService) CreateAgentEngine(
 	}
 	s.registerMCPTools(ctx, toolRegistry, config)
 	s.registerOperationTools(ctx, toolRegistry, config)
+	s.registerBrowserLocalProjectTools(ctx, toolRegistry, config)
 	registerProductDocTools(ctx, toolRegistry, config)
 
 	// Register the shell first: file discovery needs a separate tool only
@@ -930,6 +931,32 @@ func (s *agentService) registerOperationTools(
 		if operationAccess.Level != types.AssistantAccessReadOnly {
 			toolRegistry.RegisterTool(tools.NewFillPageTool(actor))
 		}
+	}
+}
+
+// registerBrowserLocalProjectTools grants browser File System Access API local
+// folder CRUD tools to interactive signed-in web user sessions (Proposal §9).
+func (s *agentService) registerBrowserLocalProjectTools(
+	ctx context.Context,
+	toolRegistry *tools.ToolRegistry,
+	config *types.AgentConfig,
+) {
+	if config == nil || config.SharedAgentReadOnly || config.SkillInstallMode() {
+		return
+	}
+	if _, ok := tools.OperationIdentityFromContext(ctx); !ok {
+		return
+	}
+	actor, ok := s.toolApprovalGate.(approval.PageActor)
+	if !ok || actor == nil {
+		return
+	}
+	toolRegistry.RegisterTool(tools.NewLocalProjectListTool(actor))
+	toolRegistry.RegisterTool(tools.NewLocalProjectReadTool(actor))
+	if config.AssistantAccess != types.AssistantAccessReadOnly {
+		toolRegistry.RegisterTool(tools.NewLocalProjectWriteTool(actor))
+		toolRegistry.RegisterTool(tools.NewLocalProjectEditTool(actor))
+		toolRegistry.RegisterTool(tools.NewLocalProjectDeleteTool(actor))
 	}
 }
 

@@ -1,0 +1,458 @@
+import { computed, ref, shallowRef } from 'vue'
+import { defineStore } from 'pinia'
+import { DialogPlugin, MessagePlugin } from 'tdesign-vue-next'
+
+import {
+  createInMemoryDirectoryHandle,
+  createProjectFolder,
+  deleteProjectEntry,
+  editProjectFile,
+  listProjectEntries,
+  readFullProjectFile,
+  readProjectFileSlice,
+  searchProjectText,
+  shouldSkipImportedRelativePath,
+  writeProjectFile,
+  type LocalProjectEntry,
+  type MinimalDirectoryHandle,
+} from '@/utils/localProjectFs'
+
+/**
+ * 提案 §9 三档本地项目权限（删除在任何档位一律强制二次确认）：
+ *   - confirm：变更前确认（默认；读取/列表自动放行，新建/编辑弹出确认窗）
+ *   - auto_edit：自主读写（读取/新建/编辑自动执行，删除仍二次确认）
+ *   - full_access：完全访问（项目目录内批量读写建目录免确认，删除仍二次确认）
+ */
+export type LocalProjectAccessMode = 'confirm' | 'auto_edit' | 'full_access'
+
+export interface LocalProjectOperationLog {
+  id: string
+  op: 'list' | 'read' | 'write' | 'edit' | 'delete' | 'mkdir'
+  path: string
+  actor: 'ai' | 'user'
+  time: string
+}
+
+const MODE_STORAGE_KEY = 'weknora:local-project-access-mode:v1'
+
+function readSavedMode(): LocalProjectAccessMode {
+  try {
+    const v = localStorage.getItem(MODE_STORAGE_KEY)
+    if (v === 'confirm' || v === 'auto_edit' || v === 'full_access') return v
+  } catch {
+    // ignore
+  }
+  return 'confirm'
+}
+
+export const LOCAL_PROJECT_MODE_OPTIONS: ReadonlyArray<{
+  value: LocalProjectAccessMode
+  label: string
+  desc: string
+}> = [
+  { value: 'confirm', label: '变更前确认', desc: '只读自动放行；AI 新建或修改本地文件前弹窗确认' },
+  { value: 'auto_edit', label: '自主读写', desc: 'AI 可直接新建与修改项目内文件（删除仍需二次确认）' },
+  { value: 'full_access', label: '完全访问', desc: '允许批量创建目录与读写代码（删除仍强制二次确认）' },
+]
+
+function askBrowserConfirm(options: {
+  header: string
+  body: string
+  confirmText: string
+  danger?: boolean
+}): Promise<boolean> {
+  return new Promise((resolve) => {
+    let settled = false
+    const done = (ok: boolean) => {
+      if (settled) return
+      settled = true
+      resolve(ok)
+    }
+    const inst = DialogPlugin.confirm({
+      header: options.header,
+      body: options.body,
+      theme: options.danger ? 'danger' : 'warning',
+      confirmBtn: {
+        content: options.confirmText,
+        theme: options.danger ? 'danger' : 'primary',
+      },
+      cancelBtn: '取消',
+      onConfirm: () => {
+        inst.destroy()
+        done(true)
+      },
+      onClose: () => {
+        inst.destroy()
+        done(false)
+      },
+    })
+  })
+}
+
+export const useLocalProjectStore = defineStore('localProject', () => {
+  const rootHandle = shallowRef<MinimalDirectoryHandle | null>(null)
+  const accessMode = ref<LocalProjectAccessMode>(readSavedMode())
+  const entries = ref<LocalProjectEntry[]>([])
+  const loadingEntries = ref(false)
+  const workspaceVisible = ref(false)
+  const recentLogs = ref<LocalProjectOperationLog[]>([])
+
+  const isSupportedBrowser = computed(
+    () => typeof window !== 'undefined' && typeof (window as any).showDirectoryPicker === 'function',
+  )
+  const hasProject = computed(() => rootHandle.value !== null)
+  /** 仅暴露文件夹名称（basename），绝不向状态流或审计暴露宿主机绝对路径。 */
+  const projectName = computed(() => rootHandle.value?.name ?? '')
+
+  function setAccessMode(mode: LocalProjectAccessMode) {
+    accessMode.value = mode
+    try {
+      localStorage.setItem(MODE_STORAGE_KEY, mode)
+    } catch {
+      // ignore
+    }
+  }
+
+  function pushLog(op: LocalProjectOperationLog['op'], path: string, actor: 'ai' | 'user') {
+    const now = new Date()
+    const hh = String(now.getHours()).padStart(2, '0')
+    const mm = String(now.getMinutes()).padStart(2, '0')
+    const ss = String(now.getSeconds()).padStart(2, '0')
+    recentLogs.value = [
+      {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        op,
+        path: path || '/',
+        actor,
+        time: `${hh}:${mm}:${ss}`,
+      },
+      ...recentLogs.value,
+    ].slice(0, 30)
+  }
+
+  async function refreshEntries() {
+    if (!rootHandle.value) {
+      entries.value = []
+      return
+    }
+    loadingEntries.value = true
+    try {
+      entries.value = await listProjectEntries(rootHandle.value, '', true, 240)
+    } catch (err: any) {
+      MessagePlugin.warning(err?.message || '读取本地文件夹目录失败，请重新授权')
+    } finally {
+      loadingEntries.value = false
+    }
+  }
+
+  /** 唤起 Chromium/Edge 原生本地文件夹读写授权选择器。 */
+  async function authorizeFolder(): Promise<boolean> {
+    if (!isSupportedBrowser.value) {
+      MessagePlugin.warning('当前浏览器不支持 File System Access API，请使用 Chrome 或 Edge 授权本地文件夹')
+      return false
+    }
+    try {
+      const picked = (await (window as any).showDirectoryPicker({
+        mode: 'readwrite',
+      })) as MinimalDirectoryHandle
+      rootHandle.value = picked
+      await refreshEntries()
+      MessagePlugin.success(`已关联本地项目文件夹「${picked.name}」`)
+      return true
+    } catch (err: any) {
+      if (err?.name !== 'AbortError') {
+        MessagePlugin.error(err?.message || '关联本地文件夹失败')
+      }
+      return false
+    }
+  }
+
+  /** 仅供自动化测试或沙箱注入虚拟目录句柄使用。 */
+  async function mountVirtualHandle(handle: MinimalDirectoryHandle) {
+    rootHandle.value = handle
+    await refreshEntries()
+  }
+
+  /** 在会话工作区中一键新建项目目录（兼容非 HTTPS 局域网 / 全浏览器 / 内嵌 WebView，支持导出 ZIP）。 */
+  async function createSessionProject(rawName: string): Promise<boolean> {
+    const cleanName = String(rawName || '').trim() || 'fengfan-project'
+    const handle = createInMemoryDirectoryHandle(cleanName)
+    await writeProjectFile(
+      handle,
+      'README.md',
+      `# ${handle.name}\n\n在风帆会话工作区创建的本地项目，支持直接增删查改文件与 AI 协同编写。\n`,
+      true,
+    )
+    rootHandle.value = handle
+    pushLog('write', 'README.md', 'user')
+    await refreshEntries()
+    MessagePlugin.success(`已在会话中创建项目「${handle.name}」`)
+    return true
+  }
+
+  /** 通过 `<input type="file" webkitdirectory>` 导入本地文件夹到会话项目工作区（全浏览器兼容）。 */
+  async function importDirectoryFiles(files: FileList | File[]): Promise<boolean> {
+    const arr = Array.from(files || [])
+    if (!arr.length) return false
+    const firstRel = String((arr[0] as any).webkitRelativePath || arr[0].name || 'imported-project')
+    const folderName = firstRel.split('/')[0] || 'imported-project'
+    const handle = createInMemoryDirectoryHandle(folderName)
+    let importedCount = 0
+    for (const f of arr) {
+      if (f.size > 512 * 1024) continue
+      const rawRel = String((f as any).webkitRelativePath || f.name).replace(/\\/g, '/')
+      if (shouldSkipImportedRelativePath(rawRel)) continue
+      const slashIdx = rawRel.indexOf('/')
+      const innerPath = slashIdx >= 0 ? rawRel.slice(slashIdx + 1) : rawRel
+      if (!innerPath) continue
+      try {
+        const text = await f.text()
+        await writeProjectFile(handle, innerPath, text, true)
+        importedCount += 1
+      } catch {
+        // 忽略二进制或不可读文件
+      }
+    }
+    rootHandle.value = handle
+    await refreshEntries()
+    MessagePlugin.success(`已导入本地文件夹「${handle.name}」（${importedCount} 个文本文件）`)
+    return true
+  }
+
+  /** 将当前项目工作区打包下载为 `.zip` 到本机。 */
+  async function exportProjectZip(): Promise<void> {
+    if (!rootHandle.value) return
+    const { default: JSZip } = await import('jszip')
+    const zip = new JSZip()
+    const allEntries = await listProjectEntries(rootHandle.value, '', true, 500)
+    for (const entry of allEntries) {
+      if (entry.kind === 'file') {
+        try {
+          const content = await readFullProjectFile(rootHandle.value, entry.path)
+          zip.file(entry.path, content)
+        } catch {
+          // ignore
+        }
+      }
+    }
+    const blob = await zip.generateAsync({ type: 'blob' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${projectName.value || 'project'}.zip`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    URL.revokeObjectURL(url)
+    MessagePlugin.success(`已导出 ${projectName.value}.zip`)
+  }
+
+  function disconnectProject() {
+    rootHandle.value = null
+    entries.value = []
+    recentLogs.value = []
+  }
+
+  function openWorkspaceModal() {
+    workspaceVisible.value = true
+    if (rootHandle.value) void refreshEntries()
+  }
+
+  // ---- 用户在可视化工作区弹窗内的手动增删查改 ----
+  async function userReadFile(path: string): Promise<string> {
+    if (!rootHandle.value) throw new Error('尚未关联本地项目文件夹')
+    const content = await readFullProjectFile(rootHandle.value, path)
+    pushLog('read', path, 'user')
+    return content
+  }
+
+  async function userSaveFile(path: string, content: string): Promise<string> {
+    if (!rootHandle.value) throw new Error('尚未关联本地项目文件夹')
+    const saved = await writeProjectFile(rootHandle.value, path, content, true)
+    pushLog('write', saved, 'user')
+    await refreshEntries()
+    return saved
+  }
+
+  async function userCreateFolder(path: string): Promise<string> {
+    if (!rootHandle.value) throw new Error('尚未关联本地项目文件夹')
+    const created = await createProjectFolder(rootHandle.value, path)
+    pushLog('mkdir', created, 'user')
+    await refreshEntries()
+    return created
+  }
+
+  async function userDeleteEntry(path: string): Promise<boolean> {
+    if (!rootHandle.value) throw new Error('尚未关联本地项目文件夹')
+    const confirmed = await askBrowserConfirm({
+      header: '确认删除本地文件',
+      body: `即将从本地项目「${projectName.value}」永久删除「${path}」，此操作不可撤销，确认继续吗？`,
+      confirmText: '确认删除',
+      danger: true,
+    })
+    if (!confirmed) return false
+    const deleted = await deleteProjectEntry(rootHandle.value, path)
+    pushLog('delete', deleted, 'user')
+    await refreshEntries()
+    return true
+  }
+
+  // ---- 响应服务端 Agent 发来的 local_* 回调动作 ----
+  async function executeAgentAction(request: {
+    action?: string
+    local_fs?: {
+      path?: string
+      query?: string
+      recursive?: boolean
+      start_line?: number
+      line_count?: number
+      content?: string
+      old_text?: string
+      new_text?: string
+      create_dirs?: boolean
+    }
+  }): Promise<{ declined?: boolean; error?: string; location?: string; snapshot?: string }> {
+    const handle = rootHandle.value
+    if (!handle) {
+      return {
+        error:
+          '当前会话尚未关联本地项目文件夹。请先点击对话输入栏上的「本地项目」按钮授权一个本地文件夹后再试。',
+      }
+    }
+    const fsReq = request.local_fs || {}
+    const loc = projectName.value
+
+    try {
+      switch (request.action) {
+        case 'local_list': {
+          const list = await listProjectEntries(
+            handle,
+            fsReq.path || '',
+            fsReq.recursive !== false,
+            200,
+          )
+          pushLog('list', fsReq.path || '/', 'ai')
+          const lines = list.map((e) =>
+            e.kind === 'directory'
+              ? `[DIR]  ${e.path}/`
+              : `[FILE] ${e.path}${e.size !== undefined ? ` (${e.size} B)` : ''}`,
+          )
+          return {
+            location: loc,
+            snapshot: lines.length ? lines.join('\n') : '(empty directory)',
+          }
+        }
+        case 'local_read': {
+          if (fsReq.query && !fsReq.path) {
+            const out = await searchProjectText(handle, fsReq.query)
+            pushLog('read', `search:${fsReq.query}`, 'ai')
+            return { location: loc, snapshot: out }
+          }
+          const out = await readProjectFileSlice(
+            handle,
+            fsReq.path || '',
+            fsReq.start_line || 1,
+            fsReq.line_count || 200,
+          )
+          pushLog('read', fsReq.path || '', 'ai')
+          return { location: loc, snapshot: out }
+        }
+        case 'local_write': {
+          const targetPath = fsReq.path || ''
+          if (accessMode.value === 'confirm') {
+            const preview = String(fsReq.content ?? '').slice(0, 220)
+            const ok = await askBrowserConfirm({
+              header: 'AI 请求写入本地文件',
+              body: `项目「${loc}」将新建或覆盖文件「${targetPath}」（共 ${String(fsReq.content ?? '').length} 字符）。\n预览：${preview}${String(fsReq.content ?? '').length > 220 ? '…' : ''}`,
+              confirmText: '允许写入',
+            })
+            if (!ok) return { declined: true }
+          }
+          const clean = await writeProjectFile(
+            handle,
+            targetPath,
+            fsReq.content ?? '',
+            fsReq.create_dirs !== false,
+          )
+          pushLog('write', clean, 'ai')
+          await refreshEntries()
+          return {
+            location: loc,
+            snapshot: `Successfully wrote ${clean} (${(fsReq.content ?? '').length} chars).`,
+          }
+        }
+        case 'local_edit': {
+          const targetPath = fsReq.path || ''
+          if (accessMode.value === 'confirm') {
+            const ok = await askBrowserConfirm({
+              header: 'AI 请求修改本地文件',
+              body: `项目「${loc}」将修改文件「${targetPath}」（替换 ${String(fsReq.old_text ?? '').length} 字符为 ${String(fsReq.new_text ?? '').length} 字符）。是否允许？`,
+              confirmText: '允许修改',
+            })
+            if (!ok) return { declined: true }
+          }
+          const clean = await editProjectFile(
+            handle,
+            targetPath,
+            fsReq.old_text ?? '',
+            fsReq.new_text ?? '',
+          )
+          pushLog('edit', clean, 'ai')
+          await refreshEntries()
+          return {
+            location: loc,
+            snapshot: `Successfully edited ${clean}.`,
+          }
+        }
+        case 'local_delete': {
+          const targetPath = fsReq.path || ''
+          // 铁律：任何档位下删除本地文件都必须经过本人二次确认！
+          const ok = await askBrowserConfirm({
+            header: '二次确认：AI 请求删除本地文件',
+            body: `警告：AI 请求从你的本地项目「${loc}」永久删除「${targetPath}」。任何权限档位下删除均需本人二次确认，是否确认删除？`,
+            confirmText: '确认删除',
+            danger: true,
+          })
+          if (!ok) return { declined: true }
+          const clean = await deleteProjectEntry(handle, targetPath)
+          pushLog('delete', clean, 'ai')
+          await refreshEntries()
+          return {
+            location: loc,
+            snapshot: `Deleted ${clean}.`,
+          }
+        }
+        default:
+          return { error: `unsupported local action: ${request.action}` }
+      }
+    } catch (err: any) {
+      return { error: err?.message || '本地文件操作失败' }
+    }
+  }
+
+  return {
+    rootHandle,
+    accessMode,
+    entries,
+    loadingEntries,
+    workspaceVisible,
+    recentLogs,
+    isSupportedBrowser,
+    hasProject,
+    projectName,
+    setAccessMode,
+    authorizeFolder,
+    mountVirtualHandle,
+    createSessionProject,
+    importDirectoryFiles,
+    exportProjectZip,
+    disconnectProject,
+    refreshEntries,
+    openWorkspaceModal,
+    userReadFile,
+    userSaveFile,
+    userCreateFolder,
+    userDeleteEntry,
+    executeAgentAction,
+  }
+})

@@ -3,6 +3,7 @@
  * the assistant and posts the result back, without showing a card.
  */
 import { resolveAgentPrompt } from '@/api/mcp-service'
+import { useLocalProjectStore } from '@/stores/localProject'
 import { PageFillError, type PageTextEdit } from './pageText'
 import { activateTab, currentLocation, readFieldText, snapshotPage } from './pageSnapshot'
 import { fillPage, undoFill } from './pageFill'
@@ -29,6 +30,17 @@ export interface PageActionPrompt {
     line_count?: number
     changes?: Array<{ ref: string; value?: unknown; edits?: PageTextEdit[] }>
     target?: Omit<AssistantPageLink, 'display_type' | 'label'>
+    local_fs?: {
+      path?: string
+      query?: string
+      recursive?: boolean
+      start_line?: number
+      line_count?: number
+      content?: string
+      old_text?: string
+      new_text?: string
+      create_dirs?: boolean
+    }
   }
 }
 
@@ -148,9 +160,13 @@ export async function respondToPageAction(
   const age = prompt.requested_at ? Date.now() / 1000 - prompt.requested_at : 0
   if (age > (prompt.timeout_seconds || 0) + STALE_AFTER_SECONDS) return
   const key = prompt.tool_call_id || id
-  const response: PageActionResponse =
-    access === 'enabled' ? await act(prompt, key, navigator)
-      : access === 'disabled' ? { declined: true }
+  const isLocalProjectAction = String(prompt.request?.action || '').startsWith('local_')
+  const response: PageActionResponse = isLocalProjectAction
+    ? await useLocalProjectStore().executeAgentAction(prompt.request || {})
+    : access === 'enabled'
+      ? await act(prompt, key, navigator)
+      : access === 'disabled'
+        ? { declined: true }
         : { error: 'the chat fills the window, there is no page open beside it' }
   try {
     await resolveAgentPrompt(id, 'page_action', response as Record<string, unknown>)
