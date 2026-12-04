@@ -345,6 +345,128 @@
           />
         </div>
 
+        <!-- 舞台右上常驻：实时时钟 + 四段昼夜（晨曦/暖阳/黄昏/星夜）+ 四态天气（晴/风/雨/雪）陶土胶囊 -->
+        <div v-if="effectiveMode === '3d'" class="office-env-hud">
+          <button
+            type="button"
+            class="office-env-pill"
+            title="点击切换时段氛围：实时跟随 → 晨曦 → 暖阳 → 黄昏 → 星夜"
+            @click="cycleTimePhase"
+          >
+            <span class="office-env-pill__icon">{{ activePhaseMeta.icon }}</span>
+            <span class="office-env-pill__clock">{{ liveClockHM }}</span>
+            <span class="office-env-pill__tag">{{ activePhaseMeta.label }}</span>
+          </button>
+
+          <div class="office-env-weather" role="radiogroup" aria-label="园区天气切换">
+            <button
+              v-for="w in WEATHER_OPTIONS"
+              :key="w.value"
+              type="button"
+              class="office-env-weather__btn"
+              :class="{ 'is-active': weatherMode === w.value }"
+              :title="w.title"
+              @click="setWeather(w.value)"
+            >
+              <span>{{ w.icon }}</span>
+              <span class="office-env-weather__label">{{ w.short }}</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 点击 3D 小人或头顶气泡立即弹出的陶土角色快捷交互条（零视线跳跃！） -->
+        <div
+          v-if="selectedEmployee && charQuickBarOpen"
+          class="office-char-pop glass-panel"
+          role="region"
+          aria-label="选中角色快捷交互"
+        >
+          <div class="office-char-pop__who">
+            <span
+              class="office-char-pop__avatar"
+              :class="{ 'is-ai': selectedEmployee.isAI }"
+              :style="!selectedEmployee.isAI ? { backgroundColor: selectedEmployeeDept?.color || '#8FC9BE' } : undefined"
+            >
+              {{ selectedEmployee.isAI ? '🤖' : selectedEmployee.name.slice(0, 1) }}
+            </span>
+            <div class="office-char-pop__meta">
+              <strong>{{ selectedEmployee.name }}</strong>
+              <span>
+                {{ selectedEmployeeDept?.name || '园区' }} ·
+                {{ selectedEmployee.screenBadge || EMPLOYEE_STATUS_META[selectedEmployee.status].label }}
+              </span>
+            </div>
+          </div>
+
+          <div class="office-char-pop__actions">
+            <button
+              v-if="selectedEmployee.backendUserId"
+              type="button"
+              class="office-clay-capsule is-primary"
+              @click="openDirectiveDrawerFor(selectedEmployee.backendUserId)"
+            >
+              <span>
+                {{
+                  selectedEmployee.isAI
+                    ? '🤖 派发 AI 指令'
+                    : selectedEmployee.backendUserId === authStore.user?.id
+                      ? '📬 我的批示与时间轴'
+                      : canAudit
+                        ? '📨 下发批示 · 时间轴'
+                        : '👀 查看工作状态'
+                }}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              class="office-clay-capsule"
+              @click="mentionSelectedInAssistant(selectedEmployee)"
+            >
+              <span>💬 @TA 对话</span>
+            </button>
+
+            <button
+              v-if="canAudit"
+              type="button"
+              class="office-clay-capsule"
+              @click="
+                selectedEmployee.isAI
+                  ? openAISeatModal(selectedEmployee.backendDeptTenantId)
+                  : openHumanEditModal(selectedEmployee)
+              "
+            >
+              <span>{{ selectedEmployee.isAI ? '⚙️ 席位管理' : '✏️ 岗位工位' }}</span>
+            </button>
+
+            <button
+              v-if="selectedEmployee.backendUserId"
+              type="button"
+              class="office-clay-capsule"
+              @click="openLedger(selectedEmployee.backendUserId)"
+            >
+              <span>📜 历史台账</span>
+            </button>
+
+            <button
+              type="button"
+              class="office-clay-capsule"
+              title="展开右侧完整员工管理面板（管理员任免 / 调岗 / 离职交接）"
+              @click="rightDrawerOpen = true"
+            >
+              <span>更多</span>
+            </button>
+
+            <OfficeIconButton
+              icon="close"
+              label="收起快捷交互卡"
+              size="sm"
+              variant="ghost"
+              @click="charQuickBarOpen = false"
+            />
+          </div>
+        </div>
+
         <div v-if="simSnapshot.departments.length === 0 && !loading" class="office-empty-guide glass-panel">
           <div class="office-empty-guide__badge" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8">
@@ -1031,7 +1153,12 @@ import {
   type SimEmployeeStatus,
   type SimRenderSnapshot,
 } from '@/components/office3d/officeSimEngine'
-import type { OfficeIsometricStageHandle } from '@/components/office3d/OfficeIsometricStage'
+import type {
+  IsometricTimePhase,
+  IsometricWeather,
+  OfficeIsometricStageHandle,
+} from '@/components/office3d/OfficeIsometricStage'
+import { useUIStore } from '@/stores/ui'
 import OfficeBottomChatBar from '@/components/office-shell/OfficeBottomChatBar.vue'
 import PersonalConsoleOverlay from '@/components/office-shell/PersonalConsoleOverlay.vue'
 import OfficeBusinessPanel from '@/components/office-shell/OfficeBusinessPanel.vue'
@@ -1069,6 +1196,7 @@ const store = useOfficeCollaborationStore()
 const authStore = useAuthStore()
 const assistantStore = useAssistantStore()
 const localProjectStore = useLocalProjectStore()
+const uiStore = useUIStore()
 const { t, te } = useI18n()
 const router = useRouter()
 const route = useRoute()
@@ -1086,7 +1214,51 @@ const configInitialTab = ref<'brand' | 'seats'>('brand')
 const chatDockOpen = ref(false)
 const leftDrawerOpen = ref(false)
 const rightDrawerOpen = ref(false)
-const isNightMode = ref(false)
+const charQuickBarOpen = ref(false)
+const timeMode = ref<'auto' | IsometricTimePhase>('auto')
+const weatherMode = ref<IsometricWeather>('clear')
+
+const WEATHER_OPTIONS: ReadonlyArray<{
+  value: IsometricWeather
+  icon: string
+  short: string
+  title: string
+}> = [
+  { value: 'clear', icon: '☀️', short: '晴', title: '晴朗暖阳（金色阳光浮尘）' },
+  { value: 'breeze', icon: '🌸', short: '风', title: '微风拂面（落英花瓣轻舞）' },
+  { value: 'rain', icon: '🌧️', short: '雨', title: '微风细雨（雨丝淅沥 + 室内暖灯亮起）' },
+  { value: 'snow', icon: '❄️', short: '雪', title: '冬日瑞雪（晶莹雪绒飘落）' },
+]
+
+function resolveAutoTimePhase(d: Date): IsometricTimePhase {
+  const h = d.getHours()
+  if (h >= 6 && h < 10) return 'morning'
+  if (h >= 10 && h < 17) return 'day'
+  if (h >= 17 && h < 20) return 'dusk'
+  return 'night'
+}
+
+const effectiveTimePhase = computed<IsometricTimePhase>(() =>
+  timeMode.value === 'auto' ? resolveAutoTimePhase(nowRef.value) : timeMode.value,
+)
+
+const isNightMode = computed(() => effectiveTimePhase.value === 'night')
+
+const activePhaseMeta = computed(() => {
+  const map: Record<IsometricTimePhase, { icon: string; label: string }> = {
+    morning: { icon: '🌅', label: timeMode.value === 'auto' ? '实时·晨曦' : '晨曦' },
+    day: { icon: '☀️', label: timeMode.value === 'auto' ? '实时·暖阳' : '暖阳' },
+    dusk: { icon: '🌇', label: timeMode.value === 'auto' ? '实时·黄昏' : '黄昏' },
+    night: { icon: '🌙', label: timeMode.value === 'auto' ? '实时·星夜' : '星夜' },
+  }
+  return map[effectiveTimePhase.value]
+})
+
+const liveClockHM = computed(() => {
+  const d = nowRef.value
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${p(d.getHours())}:${p(d.getMinutes())}`
+})
 
 // 原有真实员工跨部门调岗与离职向导状态
 const lifecycleVisible = ref(false)
@@ -1365,6 +1537,7 @@ async function handleConfirmDelete() {
 
 function selectDepartment(deptId: string) {
   simEngine.select({ kind: 'department', id: deptId })
+  charQuickBarOpen.value = false
   leftDrawerOpen.value = false
   rightDrawerOpen.value = true
 }
@@ -1372,7 +1545,13 @@ function selectDepartment(deptId: string) {
 function selectEmployee(empId: string) {
   simEngine.select({ kind: 'employee', id: empId })
   leftDrawerOpen.value = false
-  rightDrawerOpen.value = true
+  charQuickBarOpen.value = true
+  rightDrawerOpen.value = false
+}
+
+function mentionSelectedInAssistant(emp: SimEmployee) {
+  charQuickBarOpen.value = false
+  assistantStore.open({ query: `@${emp.name} ` })
 }
 
 function onSearchInput(ev: Event) {
@@ -1387,9 +1566,25 @@ function clearSearch() {
 }
 
 function toggleNightMode() {
-  isNightMode.value = !isNightMode.value
-  isoStage.value?.setNightMode(isNightMode.value)
+  timeMode.value = effectiveTimePhase.value === 'night' ? 'day' : 'night'
+  isoStage.value?.setAtmosphere(effectiveTimePhase.value, weatherMode.value)
 }
+
+function cycleTimePhase() {
+  const order: Array<'auto' | IsometricTimePhase> = ['auto', 'morning', 'day', 'dusk', 'night']
+  const idx = order.indexOf(timeMode.value)
+  timeMode.value = order[(idx + 1) % order.length]!
+  isoStage.value?.setAtmosphere(effectiveTimePhase.value, weatherMode.value)
+}
+
+function setWeather(next: IsometricWeather) {
+  weatherMode.value = next
+  isoStage.value?.setAtmosphere(effectiveTimePhase.value, weatherMode.value)
+}
+
+watch([effectiveTimePhase, weatherMode], ([phase, weather]) => {
+  isoStage.value?.setAtmosphere(phase, weather)
+})
 
 function onFocusSelected() {
   if (simSnapshot.value.selection) {
@@ -1408,6 +1603,7 @@ function onGlobalKeydown(ev: KeyboardEvent) {
   if (ev.key === 'Escape') {
     if (modalMode.value !== 'none') modalMode.value = 'none'
     else if (chatDockOpen.value) chatDockOpen.value = false
+    else if (charQuickBarOpen.value) charQuickBarOpen.value = false
     else if (leftDrawerOpen.value) leftDrawerOpen.value = false
     else if (rightDrawerOpen.value) rightDrawerOpen.value = false
     return
@@ -1960,28 +2156,34 @@ async function mountIsometricStage() {
       container: sceneHost.value,
       onSelect(picked) {
         if (!picked) {
+          charQuickBarOpen.value = false
           leftDrawerOpen.value = false
           rightDrawerOpen.value = false
           return
         }
         if (picked.kind === 'department') {
           simEngine.select({ kind: 'department', id: picked.id })
+          charQuickBarOpen.value = false
+          leftDrawerOpen.value = false
+          rightDrawerOpen.value = true
         } else {
           simEngine.select({ kind: 'employee', id: picked.id })
+          leftDrawerOpen.value = false
+          rightDrawerOpen.value = false
+          charQuickBarOpen.value = true
         }
-        leftDrawerOpen.value = false
-        rightDrawerOpen.value = true
       },
       onDoubleSelect(picked) {
         if (picked.kind === 'employee') {
           const emp = simSnapshot.value.employees.find((e) => e.id === picked.id)
           if (emp?.backendUserId) {
+            charQuickBarOpen.value = false
             openDirectiveDrawerFor(emp.backendUserId)
           }
         }
       },
     })
-    isoStage.value.setNightMode(isNightMode.value)
+    isoStage.value.setAtmosphere(effectiveTimePhase.value, weatherMode.value)
     isoStage.value.setPaused(sceneOccluded.value || pageHidden.value)
     isoStage.value.syncFromSnapshot(simSnapshot.value)
   } catch (err) {
@@ -2047,6 +2249,7 @@ function openDirectiveDrawerFor(userId: string) {
   if (!userId) return
   batchMode.value = false
   drawerUserId.value = userId
+  charQuickBarOpen.value = false
   rightDrawerOpen.value = false
   drawerVisible.value = true
   onFocusMember(userId)
@@ -2321,6 +2524,9 @@ watch(
 )
 
 onMounted(async () => {
+  if (uiStore.classicSidebarVisible) {
+    uiStore.setClassicSidebarVisible(false)
+  }
   if (route.query.console === '1') {
     consoleVisible.value = true
     const next = { ...route.query }
@@ -2394,6 +2600,16 @@ export default { name: 'OfficeCollaborationView' }
     inset 0 -2px 3px rgba(164, 126, 86, 0.2),
     0 3px 0 #cbb293,
     0 6px 12px rgba(62, 38, 16, 0.16);
+  --office-btn-ghost-border: rgba(213, 191, 163, 0.55);
+  --office-btn-ghost-bg: linear-gradient(
+    180deg,
+    rgba(255, 254, 251, 0.82) 0%,
+    rgba(244, 232, 215, 0.82) 100%
+  );
+  --office-btn-ghost-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.86),
+    0 2px 0 rgba(203, 178, 147, 0.72),
+    0 4px 8px rgba(62, 38, 16, 0.08);
 
   position: relative;
   isolation: isolate;
@@ -2420,6 +2636,12 @@ export default { name: 'OfficeCollaborationView' }
     inset 0 -2px 4px rgba(2, 6, 23, 0.55),
     0 3px 0 #0f172a,
     0 8px 16px rgba(2, 6, 23, 0.48);
+  --office-btn-ghost-border: rgba(148, 163, 184, 0.28);
+  --office-btn-ghost-bg: linear-gradient(180deg, #27344d 0%, #1a2438 100%);
+  --office-btn-ghost-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.14),
+    0 2.5px 0 #0b1120,
+    0 6px 12px rgba(2, 6, 23, 0.42);
 
   background: radial-gradient(circle at 50% 35%, #1e293b 0%, #0f172a 100%);
   color: #f1f5f9;
@@ -3203,6 +3425,195 @@ export default { name: 'OfficeCollaborationView' }
   gap: 8px;
 }
 
+/* 舞台右上常驻：实时时钟 + 四段昼夜 + 四态天气立体陶土胶囊 */
+.office-env-hud {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  z-index: var(--office-z-hud);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.office-env-pill {
+  box-sizing: border-box;
+  height: 34px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: var(--app-radius-pill);
+  border: 1.5px solid #fff9f0;
+  background: linear-gradient(180deg, #fffefb 0%, #f2e3cf 100%);
+  box-shadow:
+    inset 0 2px 1px rgba(255, 255, 255, 0.96),
+    inset 0 -2px 3px rgba(164, 126, 86, 0.2),
+    0 3px 0 #cbb293,
+    0 8px 18px rgba(52, 30, 10, 0.2);
+  color: #3b2f24;
+  font-family: inherit;
+  font-size: var(--app-text-xs);
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform var(--app-motion-instant) ease;
+}
+
+.office-env-pill:hover {
+  transform: translateY(-1px);
+}
+
+.office-env-pill:active {
+  transform: translateY(2px);
+}
+
+.office-view.is-night .office-env-pill {
+  border-color: rgba(255, 255, 255, 0.2);
+  background: linear-gradient(180deg, #2b3954 0%, #1d283d 100%);
+  color: #f1f5f9;
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.16),
+    0 3px 0 #0b1120,
+    0 8px 18px rgba(2, 6, 23, 0.5);
+}
+
+.office-env-pill__clock {
+  font-family: var(--app-font-family-mono);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.office-env-pill__tag {
+  padding: 2px 7px;
+  border-radius: var(--app-radius-pill);
+  background: rgba(164, 126, 86, 0.16);
+  font-size: var(--app-text-2xs);
+}
+
+.office-view.is-night .office-env-pill__tag {
+  background: rgba(56, 189, 248, 0.2);
+  color: #bae6fd;
+}
+
+.office-env-weather {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--app-radius-pill);
+  border: 1.5px solid #fff9f0;
+  background: linear-gradient(180deg, #fffefb 0%, #f1e2ce 100%);
+  box-shadow:
+    inset 0 2px 1px rgba(255, 255, 255, 0.96),
+    0 3px 0 #cbb293,
+    0 8px 18px rgba(52, 30, 10, 0.18);
+}
+
+.office-view.is-night .office-env-weather {
+  border-color: rgba(255, 255, 255, 0.2);
+  background: linear-gradient(180deg, #2b3954 0%, #1d283d 100%);
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.14),
+    0 3px 0 #0b1120;
+}
+
+.office-env-weather__btn {
+  height: 26px;
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border: 0;
+  border-radius: var(--app-radius-pill);
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: var(--app-text-2xs);
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color var(--app-motion-fast) ease;
+}
+
+.office-env-weather__btn:hover {
+  background: rgba(255, 255, 255, 0.65);
+}
+
+.office-view.is-night .office-env-weather__btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.office-env-weather__btn.is-active {
+  background: linear-gradient(180deg, #74b0ff 0%, #3b7ef6 100%);
+  color: #ffffff;
+  box-shadow: 0 2px 0 #2353bf;
+}
+
+/* 点击小人/头顶气泡弹出的舞台下方居中陶土角色快捷交互舱 */
+.office-char-pop {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  z-index: var(--office-z-assistant);
+  max-width: calc(100% - 32px);
+  padding: 10px 14px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.office-char-pop__who {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.office-char-pop__avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--app-radius-lg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  font-size: var(--app-text-base);
+  font-weight: 800;
+  box-shadow: inset 0 1.5px 1px rgba(255, 255, 255, 0.55), 0 2px 0 rgba(0, 0, 0, 0.14);
+}
+
+.office-char-pop__avatar.is-ai {
+  background: linear-gradient(180deg, #38bdf8 0%, #0284c7 100%);
+}
+
+.office-char-pop__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.office-char-pop__meta strong {
+  font-size: var(--app-text-sm);
+  line-height: 1.2;
+}
+
+.office-char-pop__meta span {
+  font-size: var(--app-text-2xs);
+  color: #64748b;
+}
+
+.office-view.is-night .office-char-pop__meta span {
+  color: #cbd5e1;
+}
+
+.office-char-pop__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .office-embedded-alt {
   padding: 24px;
   scrollbar-width: thin;
@@ -3252,7 +3663,7 @@ export default { name: 'OfficeCollaborationView' }
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 7px 14px;
+  padding: 6px 13px;
   border-radius: var(--app-radius-xl);
   border: 1.5px solid #fff9f0;
   background: linear-gradient(180deg, #fffefb 0%, #f3e4d1 100%);
@@ -3263,7 +3674,7 @@ export default { name: 'OfficeCollaborationView' }
     0 10px 22px rgba(52, 30, 10, 0.24);
   color: #2c2219;
   white-space: nowrap;
-  z-index: 3;
+  z-index: 6;
 }
 
 .office-view__stage :deep(.iso-room-card.is-highlighted) {
@@ -3337,7 +3748,27 @@ export default { name: 'OfficeCollaborationView' }
   font-size: var(--app-text-2xs);
   font-weight: 700;
   white-space: nowrap;
-  z-index: 2;
+  z-index: 10;
+}
+
+.office-view__stage :deep(.iso-emp-bubble__name) {
+  display: inline-block;
+  vertical-align: middle;
+}
+
+.office-view__stage :deep(.iso-emp-bubble.is-compact) {
+  gap: 4px;
+  padding: 2.5px 7px;
+}
+
+.office-view__stage :deep(.iso-emp-bubble.is-compact .iso-emp-bubble__name) {
+  max-width: 68px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.office-view__stage :deep(.iso-emp-bubble.is-compact .iso-emp-bubble__state) {
+  display: none;
 }
 
 .office-view__stage :deep(.iso-emp-bubble.is-ai-emp) {
@@ -3353,6 +3784,7 @@ export default { name: 'OfficeCollaborationView' }
 .office-view__stage :deep(.iso-emp-bubble.is-highlighted) {
   border-color: #3b82f6;
   background: #eff6ff;
+  z-index: 28;
 }
 
 .office-view__stage :deep(.iso-emp-bubble__state) {

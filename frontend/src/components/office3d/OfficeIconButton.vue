@@ -414,19 +414,24 @@ onBeforeUnmount(() => {
 }
 
 .office-icon-btn.is-ghost {
-  border-color: rgba(213, 191, 163, 0.45);
-  background: linear-gradient(180deg, rgba(255, 254, 251, 0.72) 0%, rgba(244, 232, 215, 0.72) 100%);
+  border-color: var(--office-btn-ghost-border, rgba(213, 191, 163, 0.45));
+  background: var(
+    --office-btn-ghost-bg,
+    linear-gradient(180deg, rgba(255, 254, 251, 0.72) 0%, rgba(244, 232, 215, 0.72) 100%)
+  );
   color: var(--office-btn-fg, #4a3b2c);
-  box-shadow:
+  box-shadow: var(
+    --office-btn-ghost-shadow,
     inset 0 1.5px 1px rgba(255, 255, 255, 0.82),
     0 2px 0 rgba(203, 178, 147, 0.65),
-    0 4px 8px rgba(62, 38, 16, 0.08);
+    0 4px 8px rgba(62, 38, 16, 0.08)
+  );
 }
 
 .office-icon-btn.is-ghost:hover:not(:disabled) {
-  border-color: #fff9f0;
-  background: var(--office-btn-bg, linear-gradient(180deg, #ffffff 0%, #f4e6d4 100%));
-  color: #2563eb;
+  border-color: var(--office-btn-border, #fff9f0);
+  background: var(--office-btn-hover-bg, linear-gradient(180deg, #ffffff 0%, #f4e6d4 100%));
+  color: #3b82f6;
 }
 
 /* 危险操作（删除）：珊瑚陶土立体键帽 */

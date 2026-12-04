@@ -1,7 +1,7 @@
 <template>
-    <div class="main" ref="dropzone" :style="{ '--sidebar-width': uiStore.classicSidebarVisible ? `${uiStore.sidebarDisplayWidth}px` : '0px' }">
-        <!-- 任务193/A104（D4）：左栏收敛。默认隐藏（办公室成为壳），系统设置可恢复。 -->
-        <Menu v-if="uiStore.classicSidebarVisible"></Menu>
+    <div class="main" ref="dropzone" :style="{ '--sidebar-width': showClassicSidebar ? `${uiStore.sidebarDisplayWidth}px` : '0px' }">
+        <!-- 任务193/A104（D4）：左栏收敛。数字办公室首页永不挂载旧侧栏；其余子页默认隐藏。 -->
+        <Menu v-if="showClassicSidebar"></Menu>
         <div v-if="isRouterAlive" class="platform-route-outlet">
             <PlatformTopNav v-if="showPlatformTopNav" />
             <RouterView />
@@ -75,6 +75,10 @@ const isHeavyManagementRoute = computed(() => route.meta?.heavyManagement === tr
  * `my-collaboration` / `document-workflows` / `audit` / 主聊天页等页面就
  * **没有任何回办公室的入口**（页面被困）。所以左栏隐藏时全量挂载。
  */
+const showClassicSidebar = computed(
+  () => route.name !== 'officeCollaboration' && uiStore.classicSidebarVisible,
+)
+
 const showPlatformTopNav = computed(
   () => route.name !== 'officeCollaboration' && route.name !== 'settings',
 )
