@@ -147,3 +147,77 @@
   border-radius: var(--app-radius-pill);
   box-shadow: none;
 }
+
+// 全局输入框与下拉选择框垂直居中对齐与温润凹槽质感（修复下拉框文字偏上/偏下不居中的问题）
+select {
+  padding-top: 0;
+  padding-bottom: 0;
+  line-height: 1.2;
+}
+
+.t-input__wrap .t-input,
+.t-select-input .t-input {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--app-radius-md);
+  border-color: var(--app-surface-stroke);
+  background: var(--app-clay-card);
+  box-shadow:
+    inset 0 1.5px 3px rgba(86, 58, 32, 0.08),
+    0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+:root[theme-mode="dark"] .t-input__wrap .t-input,
+:root[theme-mode="dark"] .t-select-input .t-input {
+  background: var(--td-bg-color-container);
+  box-shadow: none;
+}
+
+.t-input__wrap .t-input .t-input__inner,
+.t-select-input .t-input .t-input__inner {
+  display: inline-flex;
+  align-items: center;
+  height: 100%;
+  margin-top: 0;
+  margin-bottom: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  line-height: 1.2;
+}
+
+.t-select-input .t-input .t-input__prefix,
+.t-select-input .t-input .t-select__single,
+.t-select-input .t-input .t-select__placeholder {
+  display: inline-flex;
+  align-items: center;
+  height: 100%;
+  margin-top: 0;
+  margin-bottom: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  line-height: 1.2;
+}
+
+.t-input .t-input__prefix,
+.t-input .t-input__suffix,
+.t-input .t-input__suffix-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  line-height: 1;
+}
+
+.t-select__dropdown .t-select-option {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  border-radius: var(--app-radius-sm);
+  line-height: 1.25;
+}
+
+.t-select__dropdown .t-select-option > span {
+  display: inline-flex;
+  align-items: center;
+  line-height: 1.25;
+}

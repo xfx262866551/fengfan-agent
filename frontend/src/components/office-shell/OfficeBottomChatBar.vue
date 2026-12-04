@@ -949,23 +949,34 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-/* 轻透磨砂玻璃单行胶囊对话舱（平时仅 52px 高、绝不遮挡 3D 沙盘；点击「百宝箱」上滑磨砂引导抽屉） */
+/* 模拟经营游戏双层包边指挥舱（平时单行 ~52px 绝不遮挡 3D 沙盘；内嵌羊皮输入槽 + 立体键帽按钮） */
 .office-chatbar {
   position: relative;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 7px 10px;
-  border: 1.5px solid rgba(255, 255, 255, 0.76);
+  padding: 7px 11px;
+  border: 2px solid #c9ae8c;
   border-radius: var(--app-radius-pill);
-  background: color-mix(in srgb, var(--td-bg-color-container) 74%, rgba(255, 250, 242, 0.72));
-  backdrop-filter: blur(24px) saturate(1.5);
-  -webkit-backdrop-filter: blur(24px) saturate(1.5);
+  background: linear-gradient(
+    180deg,
+    rgba(255, 253, 248, 0.96) 0%,
+    rgba(246, 235, 219, 0.95) 100%
+  );
+  backdrop-filter: blur(22px) saturate(1.45);
+  -webkit-backdrop-filter: blur(22px) saturate(1.45);
   box-shadow:
-    inset 0 1.5px 1px rgba(255, 255, 255, 0.88),
-    0 3px 0 rgba(188, 166, 140, 0.45),
-    0 14px 34px rgba(42, 30, 18, 0.14);
+    inset 0 2px 0 rgba(255, 255, 255, 0.96),
+    inset 0 -2px 0 rgba(210, 184, 150, 0.5),
+    0 4px 0 #b3946e,
+    0 16px 32px rgba(46, 30, 14, 0.2);
   z-index: var(--office-z-assistant, 30);
+}
+
+:root[theme-mode="dark"] .office-chatbar {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(30, 32, 36, 0.92);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.44);
 }
 
 .office-chatbar__main-row {
@@ -977,7 +988,19 @@ onBeforeUnmount(() => {
 .office-chatbar__main-row .office-chatbar__composer {
   flex: 1 1 auto;
   min-width: 0;
-  padding: 0 4px;
+  padding: 2px 12px;
+  border-radius: var(--app-radius-pill);
+  border: 1px solid rgba(188, 158, 122, 0.52);
+  background: rgba(237, 224, 206, 0.6);
+  box-shadow:
+    inset 0 2px 4px rgba(86, 58, 32, 0.11),
+    0 1px 0 rgba(255, 255, 255, 0.88);
+}
+
+:root[theme-mode="dark"] .office-chatbar__main-row .office-chatbar__composer {
+  border-color: var(--td-component-border);
+  background: var(--td-bg-color-secondarycontainer);
+  box-shadow: none;
 }
 
 .office-chatbar__notify-dot {
@@ -1274,31 +1297,42 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 28px;
-  padding: 0 var(--app-space-2);
-  border: 1px solid var(--app-surface-stroke);
+  height: 30px;
+  padding: 0 10px;
+  border: 1.5px solid #cfb492;
   border-radius: var(--app-radius-pill);
   outline: none;
-  background: var(--app-clay-card);
-  box-shadow: var(--app-clay-pill-shadow);
-  color: var(--td-text-color-primary);
+  background: linear-gradient(180deg, #ffffff 0%, #f8efe2 100%);
+  box-shadow:
+    inset 0 1.5px 0 #ffffff,
+    0 2.5px 0 #b89a74;
+  color: #3a2a1b;
   font-family: inherit;
   font-size: var(--app-text-xs);
-  font-weight: 600;
+  font-weight: 700;
   white-space: nowrap;
   cursor: pointer;
+  transition: transform var(--app-motion-instant) ease, border-color var(--app-motion-fast) ease;
+}
+
+:root[theme-mode="dark"] .office-chatbar__tool-pill {
+  border-color: var(--td-component-border);
+  background: var(--td-bg-color-secondarycontainer);
+  box-shadow: none;
+  color: var(--td-text-color-primary);
 }
 
 .office-chatbar__tool-pill:hover {
   border-color: var(--td-brand-color);
   color: var(--td-brand-color);
-  background: color-mix(in srgb, var(--td-brand-color) 6%, var(--td-bg-color-container));
+  transform: translateY(-1px);
 }
 
 .office-chatbar__tool-pill.is-active {
-  border-color: var(--td-brand-color);
-  color: var(--td-brand-color);
-  background: color-mix(in srgb, var(--td-brand-color) 14%, var(--td-bg-color-container));
+  border-color: #1d4ed8;
+  color: #ffffff;
+  background: linear-gradient(180deg, #4f86f7 0%, var(--td-brand-color) 100%);
+  box-shadow: 0 2px 0 #1e3a8a;
 }
 
 .office-chatbar__tool-symbol {
@@ -1329,44 +1363,57 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--app-surface-stroke);
+  height: 30px;
+  padding: 0 11px;
+  border: 1.5px solid #cfb492;
   border-radius: var(--app-radius-pill);
-  background: var(--app-clay-card);
-  box-shadow: var(--app-clay-pill-shadow);
-  color: var(--td-text-color-primary);
+  background: linear-gradient(180deg, #ffffff 0%, #f8efe2 100%);
+  box-shadow:
+    inset 0 1.5px 0 #ffffff,
+    0 2.5px 0 #b89a74;
+  color: #3a2a1b;
   font-family: inherit;
   font-size: var(--app-text-xs);
-  font-weight: 600;
+  font-weight: 700;
   white-space: nowrap;
   cursor: pointer;
+  transition: transform var(--app-motion-instant) ease, border-color var(--app-motion-fast) ease;
+}
+
+:root[theme-mode="dark"] .office-chatbar__panel-btn {
+  border-color: var(--td-component-border);
+  background: var(--td-bg-color-secondarycontainer);
+  box-shadow: none;
+  color: var(--td-text-color-primary);
 }
 
 .office-chatbar__panel-btn:hover,
 .office-chatbar__panel-btn.is-open {
   border-color: var(--td-brand-color);
   color: var(--td-brand-color);
+  transform: translateY(-1px);
 }
 
 .office-chatbar__send-btn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 30px;
-  padding: 0 14px;
-  border: 0;
+  height: 32px;
+  padding: 0 15px;
+  border: 1.5px solid #1d4ed8;
   border-radius: var(--app-radius-pill);
-  background: linear-gradient(180deg, #3b82f6 0%, var(--td-brand-color) 100%);
+  background: linear-gradient(180deg, #528bfa 0%, #2563eb 100%);
   box-shadow:
-    inset 0 2px 1px rgba(255, 255, 255, 0.42),
-    0 3px 0 var(--td-brand-color-active);
+    inset 0 2px 1px rgba(255, 255, 255, 0.48),
+    0 3px 0 #1e3a8a,
+    0 6px 12px rgba(37, 99, 235, 0.24);
   color: var(--td-text-color-anti);
   font-family: inherit;
   font-size: var(--app-text-sm);
-  font-weight: 600;
+  font-weight: 700;
   white-space: nowrap;
   cursor: pointer;
+  transition: transform var(--app-motion-instant) ease, background-color var(--app-motion-fast) ease;
 }
 
 .office-chatbar__send-btn:hover:not(:disabled) {

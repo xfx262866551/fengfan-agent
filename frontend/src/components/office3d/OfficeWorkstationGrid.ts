@@ -18,6 +18,7 @@ import * as THREE from 'three'
 
 import { workstationSlot, type AvatarSkin } from './officeSceneModel'
 import { buildOfficeAvatar, type OfficeAvatar } from './AvatarBuilder'
+import { getContactShadowTexture, SPRITE_HUD_LAYER } from './OfficeLightingPipeline'
 import {
   buildOfficeJobProps,
   JOB_CATEGORY_COLORS,
@@ -953,9 +954,11 @@ export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWo
         transparent: true,
         depthWrite: false,
         depthTest: false,
+        toneMapped: false,
       }),
     )
     const nameplate = new THREE.Sprite(nameplateMaterial)
+    nameplate.layers.set(SPRITE_HUD_LAYER)
     nameplate.scale.set(1.18, 1.18 / nameplateTexture.aspect, 1)
     nameplate.position.set(position.x, 0.68, position.z + 1.12)
     nameplate.renderOrder = 10
@@ -964,6 +967,25 @@ export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWo
     nameplate.userData.canvas = nameplateTexture.texture.image as HTMLCanvasElement
     nameplate.userData.texture = nameplateTexture.texture
     root.add(nameplate)
+
+    // 工位底部柔和接触环境光遮蔽（Contact AO Decal）
+    const aoTex = getContactShadowTexture()
+    if (aoTex) {
+      const deskAo = new THREE.Mesh(
+        track(new THREE.PlaneGeometry(2.55, 2.35)),
+        track(
+          new THREE.MeshBasicMaterial({
+            map: aoTex,
+            transparent: true,
+            opacity: 0.72,
+            depthWrite: false,
+          }),
+        ),
+      )
+      deskAo.rotation.x = -Math.PI / 2
+      deskAo.position.set(position.x, 0.008, position.z + 0.35)
+      root.add(deskAo)
+    }
 
     // 头顶右肩侧浮动游戏状态气泡（避开正前方显示器看板画面）
     const bubbleTex = createStatusBubbleTexture(member)
@@ -974,9 +996,11 @@ export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWo
         transparent: true,
         depthWrite: false,
         depthTest: false,
+        toneMapped: false,
       }),
     )
     const statusBubble = new THREE.Sprite(bubbleMat)
+    statusBubble.layers.set(SPRITE_HUD_LAYER)
     statusBubble.scale.set(0.86, 0.86 / bubbleTex.aspect, 1)
     statusBubble.position.set(position.x + 0.42, 1.64, position.z + 1.06)
     statusBubble.renderOrder = 12

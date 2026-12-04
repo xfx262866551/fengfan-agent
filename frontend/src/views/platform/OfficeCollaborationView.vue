@@ -36,7 +36,7 @@
       v-model:active-page="activePage"
       v-model:search-keyword="searchKeyword"
       v-model:campus-view="campusView"
-      v-model:active-floor="activeFloor"
+      :active-floor="activeFloor"
       v-model:time-mode="timeMode"
       v-model:weather="weatherKind"
       :total-members="totalMembers"
@@ -59,6 +59,7 @@
       :streaming="streaming"
       :members="items"
       :page-count="pageCount"
+      @update:active-floor="onHudFloorSelect"
       @focus-member="onFocusMember"
       @pick-room="enterDepartment"
       @toggle-architect="architectVisible = !architectVisible"
@@ -118,9 +119,11 @@
       :active-dept-tenant-id="activeDeptTenantId || undefined"
       :company-admin="authStore.isCompanyAdmin"
       :department-admin="authStore.isDepartmentAdmin"
+      :zones="zones"
       @updated="onConfigUpdated"
       @focus-room="enterDepartment"
       @focus-member="onFocusMember"
+      @switch-floor="onSwitchFloor"
     />
 
     <!-- 任务183/A94：指令追溯台账（多条件检索 + 安全导出） -->
@@ -207,13 +210,16 @@ import { isWorkingStatus } from '@/components/office3d/officeSceneModel'
 import type { MonitorTextProvider } from '@/components/office3d/MonitorScreenRenderer'
 import {
   assignCampusSeats,
+  campusFloorAssignments,
   campusFloors as buildCampusFloors,
   campusLayoutSignature,
   campusPageCount,
   campusPageOfSlot,
   campusPlanForFloor,
+  campusRoomsKey,
   campusSeatSortKey,
   CAMPUS_SLOTS_PER_PAGE,
+  resolveCampusZoneStyle,
   type CampusRoom,
   type CampusViewMode,
 } from '@/components/office3d/officeCampusModel'
@@ -620,6 +626,12 @@ const peerMode = computed(() => store.scope === 'department_peer')
 
 const campusFloors = computed(() => buildCampusFloors(zones.value))
 
+watch(campusFloors, (fls) => {
+  if (fls.length && !fls.includes(activeFloor.value)) {
+    activeFloor.value = fls[0]!
+  }
+})
+
 const campusPlan = computed(() => campusPlanForFloor(zones.value, activeFloor.value))
 const campusRooms = computed<CampusRoom[]>(() => campusPlan.value.rooms)
 
@@ -809,6 +821,23 @@ function onFocusMySeat() {
   if (myId) onFocusMember(myId)
 }
 
+function onSwitchFloor(floorNo: number) {
+  if (floorNo >= 1) {
+    activeFloor.value = floorNo
+  }
+}
+
+function onHudFloorSelect(floorNo: number) {
+  if (floorNo < 1) return
+  activeFloor.value = floorNo
+  if (campusView.value === 'department' && canOverview.value) {
+    const floorRooms = campusPlanForFloor(zones.value, floorNo).rooms
+    if (!floorRooms.some((r) => r.tenantId === activeDeptTenantId.value)) {
+      backToOverview()
+    }
+  }
+}
+
 async function onConfigUpdated() {
   await reload()
   if (tenantId.value) store.startStream(tenantId.value, deptTenantId.value)
@@ -941,6 +970,10 @@ function campusSignLines(room: CampusRoom) {
 /** 进入某部门（L1 点击房间 / 芯片 / 2D 卡片）。部门管理员直落本部门。 */
 function enterDepartment(targetTenantId: number) {
   if (!targetTenantId) return
+  const assignedFloor = campusFloorAssignments(zones.value).get(targetTenantId)
+  if (assignedFloor && assignedFloor !== activeFloor.value) {
+    activeFloor.value = assignedFloor
+  }
   campusViewState.value = 'department'
   activePage.value = 0
   if (targetTenantId !== deptTenantId.value) {
@@ -1040,6 +1073,7 @@ const layoutSignature = computed(() =>
     })),
     skin: avatarSkin.value,
     brandVersion: brandVersion.value,
+    roomsKey: campusRoomsKey(campusRooms.value),
   }),
 )
 
@@ -1176,14 +1210,34 @@ async function reload() {
  * 这是 6d P1-4 的最终修复点：旧实现 watch(pagedMembers) 每次 SSE 都整场重建，
  * 相机飞行被打断、画面闪一下。现在只有 layoutSignature 变才动结构。
  */
+const activeDeptTheme = computed(() => {
+  const id = activeDeptTenantId.value
+  const z = zones.value.find((item) => item.tenant_id === id)
+  return {
+    zoneColor: z?.zone_color || '#c29564',
+    zoneStyle: resolveCampusZoneStyle({
+      zone_style: z?.zone_style,
+      is_hq: z?.is_hq,
+      name: z?.name,
+    }),
+  }
+})
+
 async function syncSceneStructure() {
   if (effectiveMode.value !== '3d' || !scene.value) return
   if (campusView.value === 'overview') {
     scene.value.showOverview(campusRooms.value, activeFloor.value)
     return
   }
+  scene.value.setDepartmentTheme(activeDeptTheme.value.zoneColor, activeDeptTheme.value.zoneStyle)
   scene.value.showDepartment(visibleMembers.value.map(toScreenState), avatarSkin.value)
 }
+
+watch(activeDeptTheme, (th) => {
+  if (campusView.value === 'department') {
+    scene.value?.setDepartmentTheme(th.zoneColor, th.zoneStyle)
+  }
+})
 
 /**
  * 状态增量：只刷受影响的屏幕与铭牌。
@@ -1497,34 +1551,58 @@ export default { name: 'OfficeCollaborationView' }
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 8px;
-  border: 1.5px solid var(--app-surface-stroke);
+  padding: 6px 9px;
+  border: 2px solid #c9ae8c;
   border-radius: var(--app-radius-xl);
-  background: var(--app-clay-shell);
-  backdrop-filter: blur(14px);
-  box-shadow: var(--app-clay-shadow);
+  background: linear-gradient(
+    180deg,
+    rgba(255, 253, 248, 0.96) 0%,
+    rgba(246, 235, 219, 0.95) 100%
+  );
+  backdrop-filter: blur(18px);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.96),
+    inset 0 -2px 0 rgba(210, 184, 150, 0.5),
+    0 4px 0 #b3946e,
+    0 14px 28px rgba(46, 30, 14, 0.18);
+}
+
+:root[theme-mode="dark"] .office-view__cam-bar {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(30, 32, 36, 0.92);
+  box-shadow: 0 12px 26px rgba(0, 0, 0, 0.42);
 }
 
 .office-view__cam-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--app-surface-stroke);
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
+  border: 1.5px solid #cfb492;
   border-radius: var(--app-radius-pill);
-  background: var(--app-clay-card);
-  box-shadow: var(--app-clay-pill-shadow);
-  color: var(--td-text-color-primary);
+  background: linear-gradient(180deg, #ffffff 0%, #f8efe2 100%);
+  box-shadow:
+    inset 0 1.5px 0 #ffffff,
+    0 2.5px 0 #b89a74;
+  color: #3a2a1b;
   font-family: inherit;
   font-size: var(--app-text-xs);
-  font-weight: 600;
+  font-weight: 700;
   white-space: nowrap;
   cursor: pointer;
-  transition: transform var(--app-motion-instant) ease, color var(--app-motion-fast) ease;
+  transition: transform var(--app-motion-instant) ease, color var(--app-motion-fast) ease, border-color var(--app-motion-fast) ease;
+}
+
+:root[theme-mode="dark"] .office-view__cam-btn {
+  border-color: var(--td-component-border);
+  background: var(--td-bg-color-secondarycontainer);
+  box-shadow: none;
+  color: var(--td-text-color-primary);
 }
 
 .office-view__cam-btn:hover {
+  border-color: var(--td-brand-color);
   color: var(--td-brand-color);
   transform: translateY(-1px);
 }
@@ -1537,20 +1615,35 @@ export default { name: 'OfficeCollaborationView' }
   display: inline-flex;
   align-items: center;
   gap: var(--app-space-2);
-  height: 42px;
+  height: 44px;
   padding: 0 16px 0 8px;
-  border: 1.5px solid var(--app-surface-stroke);
+  border: 2px solid #c9ae8c;
   border-radius: var(--app-radius-pill);
-  background: var(--app-clay-shell);
-  backdrop-filter: blur(14px);
-  box-shadow: var(--app-clay-shadow);
-  color: var(--td-text-color-primary);
+  background: linear-gradient(
+    180deg,
+    rgba(255, 253, 248, 0.96) 0%,
+    rgba(246, 235, 219, 0.95) 100%
+  );
+  backdrop-filter: blur(18px);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.96),
+    inset 0 -2px 0 rgba(210, 184, 150, 0.5),
+    0 4px 0 #b3946e,
+    0 14px 28px rgba(46, 30, 14, 0.2);
+  color: #3a2a1b;
   font-family: inherit;
   font-size: var(--app-text-sm);
-  font-weight: 700;
+  font-weight: 800;
   white-space: nowrap;
   cursor: pointer;
   transition: transform var(--app-motion-instant) ease, border-color var(--app-motion-fast) ease;
+}
+
+:root[theme-mode="dark"] .office-view__console-trigger {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(30, 32, 36, 0.92);
+  box-shadow: 0 12px 26px rgba(0, 0, 0, 0.42);
+  color: var(--td-text-color-primary);
 }
 
 .office-view__console-trigger:hover {

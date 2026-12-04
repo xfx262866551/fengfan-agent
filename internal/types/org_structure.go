@@ -31,12 +31,14 @@ const (
 
 // DepartmentSummary 部门列表视图。MemberCount 是该部门租户内 active 成员数。
 type DepartmentSummary struct {
-	ID          uint64    `json:"id" extensions:"x-agent"`
-	Name        string    `json:"name" extensions:"x-agent"`
-	ParentID    *uint64   `json:"parent_id,omitempty" extensions:"x-agent"`
-	Status      string    `json:"status" extensions:"x-agent"`
-	MemberCount int64     `json:"member_count" extensions:"x-agent"`
-	CreatedAt   time.Time `json:"created_at" extensions:"x-agent"`
+	ID           uint64              `json:"id" extensions:"x-agent"`
+	Name         string              `json:"name" extensions:"x-agent"`
+	ParentID     *uint64             `json:"parent_id,omitempty" extensions:"x-agent"`
+	IsHQ         bool                `json:"is_hq,omitempty"`
+	Status       string              `json:"status" extensions:"x-agent"`
+	MemberCount  int64               `json:"member_count" extensions:"x-agent"`
+	OfficeConfig *TenantOfficeConfig `json:"office_config,omitempty"`
+	CreatedAt    time.Time           `json:"created_at" extensions:"x-agent"`
 }
 
 // DepartmentManagerInfo 部门管理者视图（公司管理员设置页用）。

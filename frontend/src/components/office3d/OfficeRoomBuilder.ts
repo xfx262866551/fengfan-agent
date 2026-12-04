@@ -19,6 +19,7 @@ import {
   loadOfficeTexture,
 } from './OfficeAssetLoader'
 import type { AtmosphereLightPalette } from './officeAtmosphere'
+import type { CampusZoneStyle } from './officeCampusModel'
 
 const ROOM_WIDTH = 13.0
 const ROOM_DEPTH = 10.6
@@ -130,6 +131,7 @@ export interface OfficeRoomHandles {
   floor: THREE.Mesh
   size: { width: number; depth: number; height: number }
   applyAtmosphere: (palette: AtmosphereLightPalette) => void
+  setDepartmentTheme: (zoneColor: string, zoneStyle: CampusZoneStyle) => void
   dispose: () => void
 }
 
@@ -562,9 +564,10 @@ export function buildOfficeRoom(): OfficeRoomHandles {
   rugOuter.receiveShadow = true
   loungeZone.add(rugOuter)
 
+  const rugInnerMat = track(new THREE.MeshStandardMaterial({ color: '#d58b68', roughness: 0.92 }))
   const rugInner = new THREE.Mesh(
     track(new THREE.CylinderGeometry(1.08, 1.08, 0.022, 32)),
-    track(new THREE.MeshStandardMaterial({ color: '#d58b68', roughness: 0.95 })),
+    rugInnerMat,
   )
   rugInner.position.set(lx + 0.25, 0.012, lz)
   rugInner.receiveShadow = true
@@ -826,8 +829,13 @@ export function buildOfficeRoom(): OfficeRoomHandles {
   root.add(sunLight)
   root.add(sunLight.target)
 
-  const ambient = new THREE.AmbientLight('#fff9f0', 0.42)
+  const ambient = new THREE.AmbientLight('#fff9f0', 0.38)
   root.add(ambient)
+
+  // 反向室内地面漫反射柔光补光（提升陶土玩偶与家具暗部立体层次）
+  const fillLight = new THREE.DirectionalLight('#ffe4c4', 0.42)
+  fillLight.position.set(5.5, 7.5, 6.2)
+  root.add(fillLight)
 
   // L2 室内茶水能量吧夜景暖灯（与左侧钓鱼落地灯 `loungeWarmLight` 协同响应昼夜切换）
   const pantryWarmLight = new THREE.PointLight('#ffbe76', 0, 12, 1.4)
@@ -842,6 +850,14 @@ export function buildOfficeRoom(): OfficeRoomHandles {
     root.add(clone.mesh)
   })
 
+  const l2FloorMap: Record<CampusZoneStyle, string> = {
+    executive_oak: 'herringbone-oak.jpg',
+    tech_lab: 'tech-grid-tile.jpg',
+    creative_terrazzo: 'terrazzo-cream.jpg',
+    ops_carpet: 'carpet-texture.png',
+  }
+  let activeThemeToken = 0
+
   return {
     root,
     floor,
@@ -851,11 +867,29 @@ export function buildOfficeRoom(): OfficeRoomHandles {
       hemisphereLight.groundColor.set(palette.hemiGroundHex)
       hemisphereLight.intensity = palette.hemiIntensity
       sunLight.color.set(palette.sunHex)
-      sunLight.intensity = palette.sunIntensity * 1.08
+      sunLight.intensity = palette.sunIntensity * 1.05
+      fillLight.intensity = palette.phase === 'night' ? 0.05 : palette.isNightLike ? 0.14 : 0.3
       ambient.color.set(palette.ambientHex)
       ambient.intensity = palette.ambientIntensity
-      loungeWarmLight.intensity = 0.85 + palette.warmLampIntensity * 0.9
-      pantryWarmLight.intensity = palette.warmLampIntensity * 0.85
+      loungeWarmLight.intensity = 0.85 + palette.warmLampIntensity * 0.95
+      pantryWarmLight.intensity = palette.warmLampIntensity * 0.9
+    },
+    setDepartmentTheme(zoneColor: string, zoneStyle: CampusZoneStyle) {
+      const hex = /^#[0-9a-fA-F]{6}$/.test(zoneColor) ? zoneColor : '#c29564'
+      const trimTint = new THREE.Color(hex).lerp(new THREE.Color('#c89c6c'), 0.22)
+      trimMaterial.color.copy(trimTint)
+      rugInnerMat.color.set(hex)
+      sofaMat.color.copy(new THREE.Color(hex).lerp(new THREE.Color('#7fa88e'), 0.35))
+
+      const token = ++activeThemeToken
+      const texFile = l2FloorMap[zoneStyle] || 'carpet-texture.png'
+      const repeat: [number, number] = zoneStyle === 'creative_terrazzo' ? [7, 5] : [5, 4]
+      floorMaterial.color.set(zoneStyle === 'creative_terrazzo' ? '#f0e8dc' : '#f7f1e7')
+      void loadOfficeTexture(texFile, { repeat }).then((tex) => {
+        if (!tex || disposed || token !== activeThemeToken) return
+        floorMaterial.map = tex
+        floorMaterial.needsUpdate = true
+      })
     },
     dispose: () => {
       disposed = true

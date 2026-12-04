@@ -77,10 +77,18 @@
               placeholder="输入新部门名称，如：设计创意部 / AI 创新室"
               @keydown.enter.prevent="handleCreateZone"
             />
-            <select v-model.number="newZone.floor_no" class="arch-select arch-select--narrow" aria-label="楼层">
-              <option :value="1">1F</option>
-              <option :value="2">2F</option>
-            </select>
+            <div class="arch-floor-pills" role="radiogroup" aria-label="目标楼层">
+              <button
+                v-for="fl in [1, 2, 3]"
+                :key="fl"
+                type="button"
+                class="arch-floor-pill"
+                :class="{ 'is-active': newZone.floor_no === fl }"
+                @click="newZone.floor_no = fl"
+              >
+                {{ fl }}F
+              </button>
+            </div>
           </div>
 
           <div class="arch-style-grid">
@@ -128,9 +136,9 @@
           <button type="button" class="arch-link-btn" @click="refreshAll">刷新</button>
         </div>
 
-        <div v-if="departments.length" class="arch-zone-list">
+        <div v-if="sortedDepartments.length" class="arch-zone-list">
           <div
-            v-for="(dept, idx) in sortedDepartments"
+            v-for="dept in sortedDepartments"
             :key="dept.id"
             class="arch-card arch-zone-item"
             :class="{ 'is-disabled': dept.status !== 'active' }"
@@ -146,7 +154,9 @@
                 type="text"
                 class="arch-zone-item__name-input"
                 maxlength="64"
+                @keydown.enter.prevent="saveZoneDraft(dept.id)"
               />
+              <span v-if="dept.is_hq" class="arch-hq-tag">HQ</span>
               <span class="arch-zone-item__meta">{{ dept.member_count }} 人</span>
               <button
                 v-if="dept.status === 'active'"
@@ -188,32 +198,39 @@
                 </div>
 
                 <div class="arch-zone-item__ops">
-                  <select
-                    v-model.number="zoneDrafts[dept.id].floor_no"
-                    class="arch-select arch-select--tiny"
-                    @change="saveZoneDraft(dept.id)"
-                  >
-                    <option :value="1">1F</option>
-                    <option :value="2">2F</option>
-                  </select>
-                  <button
-                    type="button"
-                    class="arch-mini-btn"
-                    :disabled="idx === 0 || savingZoneId === dept.id"
-                    title="向前调整房间排位"
-                    @click="nudgeZoneOrder(dept.id, -1)"
-                  >
-                    ◀
-                  </button>
-                  <button
-                    type="button"
-                    class="arch-mini-btn"
-                    :disabled="idx === sortedDepartments.length - 1 || savingZoneId === dept.id"
-                    title="向后调整房间排位"
-                    @click="nudgeZoneOrder(dept.id, 1)"
-                  >
-                    ▶
-                  </button>
+                  <div class="arch-floor-pills is-sm" role="radiogroup" aria-label="区域所在楼层">
+                    <button
+                      v-for="fl in [1, 2, 3]"
+                      :key="fl"
+                      type="button"
+                      class="arch-floor-pill"
+                      :class="{ 'is-active': zoneDrafts[dept.id].floor_no === fl }"
+                      :disabled="savingZoneId === dept.id"
+                      @click="pickZoneFloor(dept.id, fl)"
+                    >
+                      {{ fl }}F
+                    </button>
+                  </div>
+                  <template v-if="!dept.is_hq">
+                    <button
+                      type="button"
+                      class="arch-mini-btn"
+                      :disabled="!canMoveZone(dept.id, -1) || savingZoneId === dept.id"
+                      title="在当前楼层向前对调位置"
+                      @click="nudgeZoneOrder(dept.id, -1)"
+                    >
+                      ◀
+                    </button>
+                    <button
+                      type="button"
+                      class="arch-mini-btn"
+                      :disabled="!canMoveZone(dept.id, 1) || savingZoneId === dept.id"
+                      title="在当前楼层向后对调位置"
+                      @click="nudgeZoneOrder(dept.id, 1)"
+                    >
+                      ▶
+                    </button>
+                  </template>
                   <button
                     type="button"
                     class="arch-mini-btn is-primary"
@@ -223,6 +240,7 @@
                     保存
                   </button>
                   <button
+                    v-if="!dept.is_hq"
                     type="button"
                     class="arch-mini-btn is-danger"
                     title="封存停用该部门区域"
@@ -480,8 +498,11 @@ import {
   validateDepartmentSpace,
   validateMemberProfile,
 } from './officeConfigForm'
+import type { OfficeZoneRef } from '@/api/officeCollaboration'
 import { resolveCampusZoneStyle, type CampusZoneStyle } from './officeCampusModel'
 import { useAuthStore } from '@/stores/auth'
+
+type EditableZoneRow = Department & { is_hq?: boolean }
 
 const props = defineProps<{
   visible: boolean
@@ -489,6 +510,7 @@ const props = defineProps<{
   activeDeptTenantId?: number
   companyAdmin: boolean
   departmentAdmin: boolean
+  zones?: OfficeZoneRef[]
 }>()
 
 const emit = defineEmits<{
@@ -496,6 +518,7 @@ const emit = defineEmits<{
   (e: 'updated'): void
   (e: 'focus-room', deptTenantId: number): void
   (e: 'focus-member', userId: string): void
+  (e: 'switch-floor', floorNo: number): void
 }>()
 
 const router = useRouter()
@@ -554,7 +577,7 @@ const JOB_PROP_OPTIONS: ReadonlyArray<{ value: OfficeJobCategory; label: string 
 
 const activeTab = ref<'zones' | 'roster' | 'ai'>(props.companyAdmin ? 'zones' : 'roster')
 
-const departments = ref<Department[]>([])
+const departments = ref<EditableZoneRow[]>([])
 const pendingJoinRequests = ref<DepartmentJoinRequest[]>([])
 const companyMembers = ref<CompanyMember[]>([])
 const memberKeyword = ref('')
@@ -617,10 +640,13 @@ const activeDeptCount = computed(() => activeDepartments.value.length)
 const sortedDepartments = computed(() =>
   [...departments.value].sort((a, b) => {
     if ((a.status === 'active') !== (b.status === 'active')) return a.status === 'active' ? -1 : 1
-    const fa = a.office_config?.floor_no || 1
-    const fb = b.office_config?.floor_no || 1
+    const fa = zoneDrafts.value[a.id]?.floor_no ?? a.office_config?.floor_no ?? 1
+    const fb = zoneDrafts.value[b.id]?.floor_no ?? b.office_config?.floor_no ?? 1
     if (fa !== fb) return fa - fb
-    return (a.office_config?.sort_order ?? 0) - (b.office_config?.sort_order ?? 0) || a.id - b.id
+    if (!!a.is_hq !== !!b.is_hq) return a.is_hq ? -1 : 1
+    const sa = zoneDrafts.value[a.id]?.sort_order ?? a.office_config?.sort_order ?? a.id
+    const sb = zoneDrafts.value[b.id]?.sort_order ?? b.office_config?.sort_order ?? b.id
+    return sa - sb || a.id - b.id
   }),
 )
 
@@ -649,19 +675,49 @@ async function refreshAll() {
       props.companyAdmin ? listDepartments() : Promise.resolve(null),
       listPendingJoinRequests().catch(() => null),
     ])
-    const deptList: Department[] = deptResp?.data?.departments || deptResp?.departments || []
-    departments.value = deptList
+    const rawChildDepts: Department[] = deptResp?.data?.departments || deptResp?.departments || []
+    const hqZone = (props.zones ?? []).find((z) => z.is_hq)
+    const mergedDepts: EditableZoneRow[] = []
+    if (props.companyAdmin && hqZone) {
+      mergedDepts.push({
+        id: hqZone.tenant_id,
+        name: hqZone.name,
+        is_hq: true,
+        status: 'active',
+        member_count: hqZone.total_members,
+        office_config: {
+          zone_color: hqZone.zone_color || GLAZE_SWATCHES[0],
+          floor_no: hqZone.floor_no || 1,
+          sort_order: 0,
+          zone_style: hqZone.zone_style,
+        },
+      })
+    }
+    for (const cd of rawChildDepts) {
+      const liveZone = (props.zones ?? []).find((z) => z.tenant_id === cd.id)
+      mergedDepts.push({
+        ...cd,
+        office_config: {
+          zone_color: cd.office_config?.zone_color || liveZone?.zone_color,
+          floor_no: cd.office_config?.floor_no || liveZone?.floor_no || 1,
+          sort_order: cd.office_config?.sort_order ?? liveZone?.sort_order ?? cd.id,
+          zone_style: cd.office_config?.zone_style || liveZone?.zone_style,
+        },
+      })
+    }
+    departments.value = mergedDepts
     pendingJoinRequests.value = joinResp?.data?.requests || joinResp?.requests || []
 
     const nextZoneDrafts: typeof zoneDrafts.value = {}
-    deptList.forEach((d, index) => {
+    mergedDepts.forEach((d, index) => {
       nextZoneDrafts[d.id] = {
         name: d.name,
         zone_color: d.office_config?.zone_color || GLAZE_SWATCHES[index % GLAZE_SWATCHES.length]!,
         floor_no: d.office_config?.floor_no || 1,
-        sort_order: d.office_config?.sort_order ?? index,
+        sort_order: d.office_config?.sort_order ?? d.id,
         zone_style: resolveCampusZoneStyle({
           zone_style: d.office_config?.zone_style,
+          is_hq: d.is_hq,
           name: d.name,
         }),
       }
@@ -689,10 +745,11 @@ async function refreshAll() {
     )
 
     if (!aiTargetDeptId.value) {
+      const childActives = mergedDepts.filter((d) => !d.is_hq && d.status === 'active')
       aiTargetDeptId.value =
-        props.activeDeptTenantId && deptList.some((d) => d.id === props.activeDeptTenantId)
+        props.activeDeptTenantId && childActives.some((d) => d.id === props.activeDeptTenantId)
           ? props.activeDeptTenantId
-          : deptList.find((d) => d.status === 'active')?.id || (props.departmentAdmin ? props.tenantId : 0)
+          : childActives[0]?.id || (props.departmentAdmin ? props.tenantId : 0)
     }
     if (aiTargetDeptId.value) {
       await loadAISeatsForDept()
@@ -707,6 +764,22 @@ async function handleCreateZone() {
   if (!name || creatingZone.value) return
   creatingZone.value = true
   try {
+    // 统计创建前各楼层已占用的活跃房间数，若所选楼层已满 6 间则自动顺延至下一空闲楼层，绝不把旧房间挤走！
+    const floorCounts = new Map<number, number>()
+    let maxExistingSort = 10
+    for (const d of activeDepartments.value) {
+      const fl = zoneDrafts.value[d.id]?.floor_no ?? d.office_config?.floor_no ?? 1
+      floorCounts.set(fl, (floorCounts.get(fl) ?? 0) + 1)
+      const so = zoneDrafts.value[d.id]?.sort_order ?? d.office_config?.sort_order ?? d.id
+      if (so > maxExistingSort) maxExistingSort = so
+      if (d.id > maxExistingSort) maxExistingSort = d.id
+    }
+    let targetFloor = newZone.floor_no || 1
+    const autoOverflowed = (floorCounts.get(targetFloor) ?? 0) >= 6
+    while ((floorCounts.get(targetFloor) ?? 0) >= 6 && targetFloor < 20) {
+      targetFloor += 1
+    }
+
     const res = await createDepartment(name)
     const createdId = Number(
       res?.department?.id || res?.data?.id || res?.data?.department?.id || res?.id || 0,
@@ -718,16 +791,21 @@ async function handleCreateZone() {
         name,
         office_config: {
           zone_color: newZone.zone_color,
-          floor_no: newZone.floor_no,
-          sort_order: activeDepartments.value.length,
+          floor_no: targetFloor,
+          sort_order: Math.min(999, maxExistingSort + 10),
           zone_style: newZone.zone_style,
         },
       })
       await refreshAll()
     }
     newZone.name = ''
-    MessagePlugin.success(`已划定新办公区域「${name}」`)
     emit('updated')
+    emit('switch-floor', targetFloor)
+    if (autoOverflowed) {
+      MessagePlugin.success(`1F 已满 6 间，新区域「${name}」已自动落座 ${targetFloor}F（1F 原有办公室保持不变）`)
+    } else {
+      MessagePlugin.success(`已在 ${targetFloor}F 划定新办公区域「${name}」`)
+    }
   } catch (err: any) {
     MessagePlugin.error(err?.message || '创建办公区域失败')
   } finally {
@@ -749,11 +827,69 @@ function pickZoneColor(deptId: number, hex: string) {
   void saveZoneDraft(deptId)
 }
 
-async function nudgeZoneOrder(deptId: number, delta: number) {
+function pickZoneFloor(deptId: number, floorNo: number) {
   const draft = zoneDrafts.value[deptId]
-  if (!draft) return
-  draft.sort_order = Math.max(0, (draft.sort_order ?? 0) + delta)
-  await saveZoneDraft(deptId)
+  if (!draft || draft.floor_no === floorNo) return
+  draft.floor_no = floorNo
+  void saveZoneDraft(deptId).then(() => {
+    emit('switch-floor', floorNo)
+  })
+}
+
+function sameFloorMovablePeers(deptId: number): EditableZoneRow[] {
+  const draft = zoneDrafts.value[deptId]
+  if (!draft) return []
+  return sortedDepartments.value.filter(
+    (d) =>
+      !d.is_hq &&
+      d.status === 'active' &&
+      (zoneDrafts.value[d.id]?.floor_no ?? 1) === draft.floor_no,
+  )
+}
+
+function canMoveZone(deptId: number, delta: -1 | 1): boolean {
+  const peers = sameFloorMovablePeers(deptId)
+  const idx = peers.findIndex((p) => p.id === deptId)
+  if (idx < 0) return false
+  const nextIdx = idx + delta
+  return nextIdx >= 0 && nextIdx < peers.length
+}
+
+async function nudgeZoneOrder(deptId: number, delta: -1 | 1) {
+  const peers = sameFloorMovablePeers(deptId)
+  const idx = peers.findIndex((p) => p.id === deptId)
+  const targetIdx = idx + delta
+  if (idx < 0 || targetIdx < 0 || targetIdx >= peers.length) return
+  const reordered = [...peers]
+  const [moved] = reordered.splice(idx, 1)
+  if (!moved) return
+  reordered.splice(targetIdx, 0, moved)
+
+  savingZoneId.value = deptId
+  try {
+    await Promise.all(
+      reordered.map((row, pos) => {
+        const d = zoneDrafts.value[row.id]
+        const nextOrder = (pos + 1) * 10
+        if (d) d.sort_order = nextOrder
+        return updateOfficeDepartment(props.tenantId, row.id, {
+          name: (d?.name || row.name).trim(),
+          office_config: {
+            zone_color: d?.zone_color || '#6AA9E9',
+            floor_no: d?.floor_no || 1,
+            sort_order: nextOrder,
+            zone_style: d?.zone_style || 'ops_carpet',
+          },
+        })
+      }),
+    )
+    await refreshAll()
+    emit('updated')
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || '调整区域顺序失败')
+  } finally {
+    savingZoneId.value = 0
+  }
 }
 
 async function saveZoneDraft(deptId: number) {
@@ -905,21 +1041,32 @@ watch(
 <style scoped>
 .arch-drawer {
   position: absolute;
-  top: 76px;
+  top: 78px;
   right: var(--app-space-4);
   bottom: 84px;
-  width: min(416px, calc(100% - 32px));
+  width: min(420px, calc(100% - 32px));
   z-index: var(--office-z-drawer, 40);
   display: flex;
   flex-direction: column;
   border-radius: var(--app-radius-xl);
-  border: 1.5px solid rgba(255, 255, 255, 0.72);
-  background: color-mix(in srgb, var(--td-bg-color-container) 82%, rgba(255, 250, 242, 0.78));
+  border: 2px solid #c9ae8c;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 253, 248, 0.96) 0%,
+    rgba(246, 236, 220, 0.95) 100%
+  );
   backdrop-filter: blur(24px) saturate(1.45);
   box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.85),
-    0 18px 42px rgba(32, 24, 16, 0.18);
+    inset 0 2px 0 rgba(255, 255, 255, 0.95),
+    0 5px 0 #b3946e,
+    0 20px 44px rgba(32, 24, 16, 0.22);
   overflow: hidden;
+}
+
+:root[theme-mode="dark"] .arch-drawer {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(30, 32, 36, 0.94);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.45);
 }
 
 .arch-drawer__head {
@@ -1078,14 +1225,85 @@ watch(
 .arch-input,
 .arch-select {
   height: 30px;
+  line-height: 1.2;
   padding: 0 10px;
-  border: 1px solid var(--app-surface-stroke);
+  border: 1.5px solid #cfb492;
   border-radius: var(--app-radius-md);
-  background: var(--td-bg-color-container);
+  background-color: var(--td-bg-color-container);
+  box-shadow:
+    inset 0 1.5px 3px rgba(86, 58, 32, 0.08),
+    0 1px 0 rgba(255, 255, 255, 0.85);
   color: var(--td-text-color-primary);
   font-family: inherit;
   font-size: var(--app-text-xs);
   outline: none;
+}
+
+:root[theme-mode="dark"] .arch-input,
+:root[theme-mode="dark"] .arch-select {
+  border-color: var(--td-component-border);
+  box-shadow: none;
+}
+
+.arch-select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-top: 0;
+  padding-bottom: 0;
+  padding-right: 24px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23786a5c' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 7px center;
+  cursor: pointer;
+}
+
+.arch-floor-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--app-surface-stroke);
+  border-radius: var(--app-radius-pill);
+  background: var(--td-bg-color-secondarycontainer);
+}
+
+.arch-floor-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--app-radius-pill);
+  background: transparent;
+  color: var(--td-text-color-secondary);
+  font-family: inherit;
+  font-size: var(--app-text-2xs);
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.arch-floor-pills.is-sm .arch-floor-pill {
+  height: 20px;
+  padding: 0 6px;
+}
+
+.arch-floor-pill.is-active {
+  background: linear-gradient(180deg, #4b84f5 0%, var(--td-brand-color) 100%);
+  color: #ffffff;
+  box-shadow: 0 1.5px 0 var(--td-brand-color-active);
+}
+
+.arch-hq-tag {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--app-radius-pill);
+  background: linear-gradient(180deg, #f6bd60 0%, #e07a3c 100%);
+  color: #ffffff;
+  font-size: var(--app-text-2xs);
+  font-weight: 700;
+  line-height: 1.2;
 }
 
 .arch-input {

@@ -19,6 +19,11 @@ import {
   type CampusRoom,
   type CampusZoneStyle,
 } from './officeCampusModel'
+import {
+  getContactShadowTexture,
+  OVERLAY_NO_AO_LAYER,
+  SPRITE_HUD_LAYER,
+} from './OfficeLightingPipeline'
 import type { AtmosphereLightPalette } from './officeAtmosphere'
 import {
   createClayMaterial,
@@ -469,7 +474,14 @@ export function buildCampus(options: CampusBuildOptions): CampusBuildHandle {
   const screenSkyMat = track(new THREE.MeshBasicMaterial({ color: '#4cc9f0' }))
   const screenMintMat = track(new THREE.MeshBasicMaterial({ color: '#38d399' }))
   const screenGoldMat = track(new THREE.MeshBasicMaterial({ color: '#fbbf24' }))
-  const lanternGlowMat = track(new THREE.MeshBasicMaterial({ color: '#ffe08a' }))
+  const lanternGlowMat = track(
+    new THREE.MeshStandardMaterial({
+      color: '#fff3c4',
+      emissive: '#ffb703',
+      emissiveIntensity: 0.22,
+      roughness: 0.3,
+    }),
+  )
   const aiHaloMat = track(
     new THREE.MeshBasicMaterial({
       color: '#38bdf8',
@@ -1101,18 +1113,31 @@ export function buildCampus(options: CampusBuildOptions): CampusBuildHandle {
     nightPointLights.push(roomWarmLight)
 
     const rugTint = new THREE.Color(room.isEmpty ? '#dfd9cf' : room.zoneColor)
-    rugTint.lerp(new THREE.Color('#f7efe2'), room.isEmpty ? 0.52 : 0.38)
-    const zoneRug = new THREE.Mesh(
-      track(new RoundedBoxGeometry(room.rect.width * 0.66, 0.05, room.rect.depth * 0.76, 4, 0.02)),
-      clayMat(rugTint, 0.92),
+    rugTint.lerp(new THREE.Color('#fffaf2'), room.isEmpty ? 0.52 : 0.16)
+    const zoneRugBorder = new THREE.Mesh(
+      track(new RoundedBoxGeometry(room.rect.width * 0.68, 0.045, room.rect.depth * 0.78, 4, 0.02)),
+      awningCreamMat,
     )
-    zoneRug.position.set(-1.55, 0.065, 0.25)
+    zoneRugBorder.position.set(-1.55, 0.055, 0.25)
+    zoneRugBorder.receiveShadow = true
+    group.add(zoneRugBorder)
+
+    const zoneRug = new THREE.Mesh(
+      track(new RoundedBoxGeometry(room.rect.width * 0.63, 0.055, room.rect.depth * 0.72, 4, 0.02)),
+      clayMat(rugTint, 0.86),
+    )
+    zoneRug.position.set(-1.55, 0.068, 0.25)
     zoneRug.receiveShadow = true
     group.add(zoneRug)
 
-    const capMat = clayMat(room.isEmpty ? '#b8aea0' : room.zoneColor, 0.68)
+    const capMat = clayMat(room.isEmpty ? '#b8aea0' : room.zoneColor, 0.58)
+    const wallAccentTint = new THREE.Color(room.isEmpty ? '#e5ded4' : room.zoneColor).lerp(
+      new THREE.Color('#fff9f0'),
+      0.26,
+    )
+    const wallAccentMat = clayMat(wallAccentTint, 0.72)
 
-    // 圆润厚实奶油陶土隔墙 + 胖墩墩彩色压顶收口条
+    // 圆润厚实奶油陶土隔墙 + 室内高辨识度主题护墙裙板 + 胖墩墩彩色压顶收口条
     const backWall = new THREE.Mesh(
       track(new RoundedBoxGeometry(room.rect.width, wallHeight, wallThick, 4, 0.16)),
       creamWallMat,
@@ -1121,6 +1146,14 @@ export function buildCampus(options: CampusBuildOptions): CampusBuildHandle {
     backWall.castShadow = true
     backWall.receiveShadow = true
     group.add(backWall)
+
+    const backWainscot = new THREE.Mesh(
+      track(new RoundedBoxGeometry(room.rect.width - 0.8, 1.38, 0.14, 3, 0.06)),
+      wallAccentMat,
+    )
+    backWainscot.position.set(0, 0.72, -halfD + wallThick / 2 + 0.05)
+    backWainscot.receiveShadow = true
+    group.add(backWainscot)
 
     const backCap = new THREE.Mesh(
       track(new RoundedBoxGeometry(room.rect.width + 0.18, 0.26, wallThick + 0.16, 4, 0.12)),
@@ -1308,9 +1341,26 @@ export function buildCampus(options: CampusBuildOptions): CampusBuildHandle {
         chairs.setMatrixAt(index, dummy.matrix)
         chairs.setColorAt(
           index,
-          tmpColor.set(chairPalette[(index + room.slotIndex) % chairPalette.length]!),
+          tmpColor.set(room.zoneColor || chairPalette[(index + room.slotIndex) % chairPalette.length]!),
         )
       })
+      const contactShadowTex = getContactShadowTexture()
+      if (contactShadowTex) {
+        const aoPlane = new THREE.Mesh(
+          track(new THREE.PlaneGeometry(room.rect.width * 0.62, room.rect.depth * 0.68)),
+          track(
+            new THREE.MeshBasicMaterial({
+              map: contactShadowTex,
+              transparent: true,
+              opacity: 0.55,
+              depthWrite: false,
+            }),
+          ),
+        )
+        aoPlane.rotation.x = -Math.PI / 2
+        aoPlane.position.set(-1.55, 0.098, 0.35)
+        group.add(aoPlane)
+      }
       desks.instanceMatrix.needsUpdate = true
       bases.instanceMatrix.needsUpdate = true
       monitors.instanceMatrix.needsUpdate = true
@@ -1370,10 +1420,10 @@ export function buildCampus(options: CampusBuildOptions): CampusBuildHandle {
       }
     }
 
-    // ---- 套间右侧职能特色陶土专区 + TripoSR 主题雕塑道具 ----
+    // ---- 套间右侧职能特色陶土专区（严格随 `room.zoneStyle` 切换建筑陈设，改风格即换全套特色家具！） ----
     const zoneX = halfW - 2.75
-    if (room.isHq) {
-      // 总部：圆角胡桃木董事会议长桌 + 6 把陶土圆椅 + `prop-executive.glb` 奖杯雕塑
+    if (room.zoneStyle === 'executive_oak') {
+      // 胡桃木行政厅：圆角胡桃木董事会议长桌 + 6 把主题色陶土圆椅 + `prop-executive.glb` 领航奖杯雕塑
       const boardTable = new THREE.Mesh(
         track(new RoundedBoxGeometry(2.35, 0.82, 5.2, 4, 0.22)),
         cocoaWoodMat,
@@ -1383,32 +1433,36 @@ export function buildCampus(options: CampusBuildOptions): CampusBuildHandle {
       group.add(boardTable)
       for (const dz of [-1.65, 0, 1.65]) {
         for (const dx of [-1.45, 1.45]) {
-          const ch = new THREE.Mesh(heroChairGeo, cobaltTotemMat)
+          const ch = new THREE.Mesh(heroChairGeo, capMat)
           ch.scale.setScalar(0.82)
           ch.position.set(zoneX + dx, 0.3, 0.45 + dz)
+          ch.castShadow = true
           group.add(ch)
         }
       }
-      void loadClayModelClone('prop-executive.glb', { targetHeight: 1.15 }).then((clone) => {
+      void loadClayModelClone('prop-executive.glb', { targetHeight: 1.18 }).then((clone) => {
         if (!clone || disposed) return
         clone.mesh.position.set(zoneX, 0.84, 0.45)
         group.add(clone.mesh)
       })
-    } else if (room.slotIndex % 2 === 1) {
-      // 研发部：圆角石板蓝 AI 服务器机柜 + 彩色便利贴冲刺看板 + `prop-engineering.glb`
-      for (const dz of [-1.75, -0.25]) {
+    } else if (room.zoneStyle === 'tech_lab') {
+      // 极客算力工坊：双联石板蓝 AI 服务器机柜（带冰蓝/翠绿发光灯带）+ 冲刺白板 + `prop-engineering.glb`
+      for (const [dz, glowMat] of [
+        [-1.75, screenMintMat],
+        [-0.25, screenSkyMat],
+      ] as const) {
         const rack = new THREE.Mesh(
-          track(new RoundedBoxGeometry(1.35, 2.12, 1.12, 4, 0.18)),
+          track(new RoundedBoxGeometry(1.38, 2.18, 1.15, 4, 0.18)),
           slateCabinetMat,
         )
-        rack.position.set(zoneX + 0.45, 1.06, dz)
+        rack.position.set(zoneX + 0.45, 1.09, dz)
         rack.castShadow = true
         group.add(rack)
         const led = new THREE.Mesh(
-          track(new THREE.PlaneGeometry(0.18, 1.45)),
-          screenMintMat,
+          track(new THREE.PlaneGeometry(0.2, 1.5)),
+          glowMat,
         )
-        led.position.set(zoneX - 0.24, 1.1, dz)
+        led.position.set(zoneX - 0.25, 1.12, dz)
         led.rotation.y = -Math.PI / 2
         group.add(led)
       }
@@ -1419,46 +1473,80 @@ export function buildCampus(options: CampusBuildOptions): CampusBuildHandle {
       kanban.position.set(zoneX, 0.42, 2.55)
       kanban.castShadow = true
       group.add(kanban)
-      void loadClayModelClone('prop-engineering.glb', { targetHeight: 1.18 }).then((clone) => {
+      void loadClayModelClone('prop-engineering.glb', { targetHeight: 1.2 }).then((clone) => {
         if (!clone || disposed) return
         clone.mesh.position.set(zoneX, 0.85, 2.55)
         group.add(clone.mesh)
       })
-    } else {
-      // 市场 / 综合部门：胖圆木创意圆桌 + 马卡龙圆凳 + 休闲沙发 + `prop-sales.glb`
+    } else if (room.zoneStyle === 'creative_terrazzo') {
+      // 灵感水磨石室：创意脑暴大圆桌 + 4 把撞色圆凳 + 棉花糖休闲沙发 (`cozy-sofa.glb`) + `prop-design.glb`
       const roundTable = new THREE.Mesh(
         track(new THREE.CylinderGeometry(1.42, 1.32, 0.8, 24)),
         honeyOakMat,
       )
-      roundTable.position.set(zoneX, 0.4, -0.45)
+      roundTable.position.set(zoneX, 0.4, -0.55)
       roundTable.castShadow = true
       group.add(roundTable)
       for (const [cx, cz] of [
-        [-1.68, -0.45],
-        [1.68, -0.45],
-        [0, -2.1],
-        [0, 1.2],
+        [-1.68, -0.55],
+        [1.68, -0.55],
+        [0, -2.18],
+        [0, 1.1],
       ] as Array<[number, number]>) {
-        const c = new THREE.Mesh(heroChairGeo, peachPillowMat)
+        const c = new THREE.Mesh(heroChairGeo, capMat)
         c.scale.setScalar(0.82)
         c.position.set(zoneX + cx, 0.3, cz)
+        c.castShadow = true
         group.add(c)
       }
-      const miniSofa = new THREE.Mesh(
+      const fallbackSofa = new THREE.Mesh(
         track(new RoundedBoxGeometry(2.5, 0.66, 1.15, 4, 0.24)),
         sageSofaMat,
       )
-      miniSofa.position.set(zoneX, 0.33, 3.15)
-      miniSofa.castShadow = true
-      group.add(miniSofa)
-      void loadClayModelClone('prop-sales.glb', { targetHeight: 1.15 }).then((clone) => {
+      fallbackSofa.position.set(zoneX, 0.33, 3.1)
+      fallbackSofa.castShadow = true
+      group.add(fallbackSofa)
+      void loadClayModelClone('cozy-sofa.glb', { targetHeight: 1.35 }).then((clone) => {
         if (!clone || disposed) return
-        clone.mesh.position.set(zoneX, 0.82, -0.45)
+        clone.mesh.position.set(zoneX, 0.04, 3.1)
+        clone.mesh.rotation.y = Math.PI
+        fallbackSofa.visible = false
+        group.add(clone.mesh)
+      })
+      void loadClayModelClone('prop-design.glb', { targetHeight: 1.15 }).then((clone) => {
+        if (!clone || disposed) return
+        clone.mesh.position.set(zoneX, 0.82, -0.55)
+        group.add(clone.mesh)
+      })
+    } else {
+      // 敏捷协同大厅（`ops_carpet`）：套间专属能量补给站（自动贩卖机 + 饮水机）+ 实时效能立屏 + `prop-ops.glb`
+      const opsBar = new THREE.Mesh(
+        track(new RoundedBoxGeometry(2.15, 0.92, 1.25, 4, 0.2)),
+        honeyOakMat,
+      )
+      opsBar.position.set(zoneX, 0.46, 2.35)
+      opsBar.castShadow = true
+      group.add(opsBar)
+      void loadClayModelClone('vending-machine.glb', { targetHeight: 2.15 }).then((clone) => {
+        if (!clone || disposed) return
+        clone.mesh.position.set(zoneX + 0.35, 0.04, -1.55)
+        clone.mesh.rotation.y = -Math.PI / 2
+        group.add(clone.mesh)
+      })
+      void loadClayModelClone('water-cooler.glb', { targetHeight: 1.72 }).then((clone) => {
+        if (!clone || disposed) return
+        clone.mesh.position.set(zoneX + 0.35, 0.04, 0.15)
+        clone.mesh.rotation.y = -Math.PI / 2
+        group.add(clone.mesh)
+      })
+      void loadClayModelClone('prop-ops.glb', { targetHeight: 1.1 }).then((clone) => {
+        if (!clone || disposed) return
+        clone.mesh.position.set(zoneX, 0.94, 2.35)
         group.add(clone.mesh)
       })
     }
 
-    // 悬浮陶土徽章门牌
+    // 悬浮陶土徽章门牌（归入 OVERLAY_NO_AO_LAYER 避免 GTAO 深度黑框）
     const signCanvas = document.createElement('canvas')
     signCanvas.width = SIGN_CANVAS_WIDTH
     signCanvas.height = SIGN_CANVAS_HEIGHT
@@ -1472,9 +1560,11 @@ export function buildCampus(options: CampusBuildOptions): CampusBuildHandle {
         depthWrite: false,
         depthTest: false,
         fog: false,
+        toneMapped: false,
       }),
     )
     const sign = new THREE.Sprite(signMaterial)
+    sign.layers.set(SPRITE_HUD_LAYER)
     const signWidth = 12.8
     sign.scale.set(signWidth, signWidth / (SIGN_CANVAS_WIDTH / SIGN_CANVAS_HEIGHT), 1)
     sign.position.set(0, wallHeight + 1.42, halfD - 0.35)
@@ -1488,6 +1578,7 @@ export function buildCampus(options: CampusBuildOptions): CampusBuildHandle {
       ),
     )
     const outline = new THREE.LineSegments(outlineGeometry, outlineMaterial)
+    outline.layers.set(OVERLAY_NO_AO_LAYER)
     outline.position.set(0, (wallHeight + 0.36) / 2, 0)
     outline.visible = false
     outline.renderOrder = 6
@@ -1601,10 +1692,19 @@ export function buildCampus(options: CampusBuildOptions): CampusBuildHandle {
   dirLight.shadow.camera.bottom = -shadowHalfZ
   dirLight.shadow.camera.near = 4
   dirLight.shadow.camera.far = 115
-  dirLight.shadow.bias = -0.0012
+  dirLight.shadow.bias = -0.0008
+  dirLight.shadow.normalBias = 0.022
   root.add(dirLight)
   root.add(dirLight.target)
-  const ambient = new THREE.AmbientLight('#fff9f0', 0.48)
+
+  // 反向暖调天光漫反射补光（模拟地面与邻墙二次弹射柔光，消除死黑背光面）
+  const bounceLight = new THREE.DirectionalLight('#ffdfba', 0.46)
+  bounceLight.position.set(centerX + 22, 18, centerZ - 20)
+  bounceLight.target.position.set(centerX, 0, centerZ)
+  root.add(bounceLight)
+  root.add(bounceLight.target)
+
+  const ambient = new THREE.AmbientLight('#fff9f0', 0.42)
   root.add(ambient)
 
   return {
@@ -1647,7 +1747,10 @@ export function buildCampus(options: CampusBuildOptions): CampusBuildHandle {
       )
       ambient.color.set(palette.ambientHex)
       ambient.intensity = palette.ambientIntensity
-      lanternGlowMat.color.set(palette.isNightLike ? '#ffd166' : '#ffe8a8')
+      bounceLight.color.set(palette.phase === 'night' ? '#4a629e' : '#ffdfba')
+      bounceLight.intensity =
+        palette.phase === 'night' ? 0.05 : palette.phase === 'dusk' ? 0.18 : 0.3
+      lanternGlowMat.emissiveIntensity = palette.phase === 'night' ? 2.6 : palette.isNightLike ? 1.5 : 0.22
       for (const pl of nightPointLights) {
         pl.intensity = palette.warmLampIntensity
       }

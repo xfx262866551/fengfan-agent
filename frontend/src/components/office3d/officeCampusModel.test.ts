@@ -373,10 +373,14 @@ test('部门成员排序：按 seat_index 稳定，未钉工位的按 user_id �
 // 总部标记、人数档位变化时总览不重建 —— 地毯、待位轮廓、桌位全停在旧状态。
 // ---------------------------------------------------------------------------
 
-test('campusRoomsKey：改部门配色必须改变签名（地毯要重刷）', () => {
-  const base = campusPlanForFloor([zone({ tenant_id: 2, zone_color: '#8ec5e8' })], 1).rooms
-  const recolored = campusPlanForFloor([zone({ tenant_id: 2, zone_color: '#f2b0b0' })], 1).rooms
+test('campusRoomsKey：改部门配色、风格或名称必须改变签名（地毯/内饰/门牌要重刷）', () => {
+  const base = campusPlanForFloor([zone({ tenant_id: 2, zone_color: '#8ec5e8', zone_style: 'tech_lab' })], 1).rooms
+  const recolored = campusPlanForFloor([zone({ tenant_id: 2, zone_color: '#f2b0b0', zone_style: 'tech_lab' })], 1).rooms
+  const restyled = campusPlanForFloor([zone({ tenant_id: 2, zone_color: '#8ec5e8', zone_style: 'creative_terrazzo' })], 1).rooms
+  const renamed = campusPlanForFloor([zone({ tenant_id: 2, name: 'AI 创新中心', zone_color: '#8ec5e8', zone_style: 'tech_lab' })], 1).rooms
   assert.notEqual(campusRoomsKey(base), campusRoomsKey(recolored), '改配色必须重建园区')
+  assert.notEqual(campusRoomsKey(base), campusRoomsKey(restyled), '改建筑风格必须重建园区')
+  assert.notEqual(campusRoomsKey(base), campusRoomsKey(renamed), '改名称必须重建园区')
   assert.equal(
     campusRoomsKey(base),
     campusRoomsKey(base.map((room) => ({ ...room }))),

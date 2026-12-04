@@ -37,7 +37,7 @@ func (s *orgStructureService) UpdateDepartment(
 	if err := s.requireCompanyAdmin(ctx, caller); err != nil {
 		return nil, err
 	}
-	dept, err := s.GetDepartmentByID(ctx, departmentID)
+	root, err := s.EnsureCompanyRoot(ctx, "")
 	if err != nil {
 		return nil, err
 	}
@@ -45,12 +45,18 @@ func (s *orgStructureService) UpdateDepartment(
 		return nil, werrors.NewValidationError("没有需要更新的部门字段")
 	}
 
-	root, err := s.EnsureCompanyRoot(ctx, "")
-	if err != nil {
-		return nil, err
-	}
-	if dept.ParentID == nil || *dept.ParentID != root.ID {
-		return nil, werrors.NewForbiddenError("仅可修改本公司的部门")
+	var dept *types.Tenant
+	isRootHQ := departmentID == root.ID
+	if isRootHQ {
+		dept = root
+	} else {
+		dept, err = s.GetDepartmentByID(ctx, departmentID)
+		if err != nil {
+			return nil, err
+		}
+		if dept.ParentID == nil || *dept.ParentID != root.ID {
+			return nil, werrors.NewForbiddenError("仅可修改本公司的部门")
+		}
 	}
 
 	changes := make(map[string]interface{})
@@ -59,7 +65,7 @@ func (s *orgStructureService) UpdateDepartment(
 		if name == "" || utf8.RuneCountInString(name) > departmentNameMaxRunes {
 			return nil, werrors.NewValidationError("部门名称不能为空且最长 64 个字符")
 		}
-		if !strings.EqualFold(name, dept.Name) {
+		if !isRootHQ && !strings.EqualFold(name, dept.Name) {
 			children, listErr := s.tenantRepo.ListChildTenants(ctx, root.ID)
 			if listErr != nil {
 				return nil, listErr
@@ -94,12 +100,21 @@ func (s *orgStructureService) UpdateDepartment(
 		if utf8.RuneCountInString(cfg.ZoneStyle) > 32 {
 			return nil, werrors.NewValidationError("分区风格标识最长 32 个字符")
 		}
-		// 根租户品牌字段不应随部门 PATCH 混入，避免空间配置承载无关数据。
-		cfg.BrandLogoURL = ""
-		cfg.BrandLogoFile = ""
-		cfg.BrandSlogan = ""
-		cfg.AccentColor = ""
-		cfg.ThemePreset = ""
+		if isRootHQ && dept.OfficeConfig != nil {
+			// 根租户同时承载公司品牌字段，更新总部房间配色/风格时必须完整保留品牌字段。
+			cfg.BrandLogoURL = dept.OfficeConfig.BrandLogoURL
+			cfg.BrandLogoFile = dept.OfficeConfig.BrandLogoFile
+			cfg.BrandSlogan = dept.OfficeConfig.BrandSlogan
+			cfg.AccentColor = dept.OfficeConfig.AccentColor
+			cfg.ThemePreset = dept.OfficeConfig.ThemePreset
+		} else {
+			// 子部门清空根租户专属品牌字段。
+			cfg.BrandLogoURL = ""
+			cfg.BrandLogoFile = ""
+			cfg.BrandSlogan = ""
+			cfg.AccentColor = ""
+			cfg.ThemePreset = ""
+		}
 		dept.OfficeConfig = &cfg
 		changes["office_config"] = cfg
 	}

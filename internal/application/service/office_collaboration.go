@@ -669,7 +669,7 @@ func (s *OfficeCollaborationService) officeZones(
 			if tenant.OfficeConfig.FloorNo > 0 {
 				zone.FloorNo = tenant.OfficeConfig.FloorNo
 			}
-			if tenant.OfficeConfig.SortOrder != 0 {
+			if !zone.IsHQ {
 				zone.SortOrder = tenant.OfficeConfig.SortOrder
 			}
 			if tenant.OfficeConfig.ZoneColor != "" {

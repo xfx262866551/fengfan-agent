@@ -9,6 +9,7 @@
  */
 import * as THREE from 'three'
 
+import { OVERLAY_NO_AO_LAYER } from './OfficeLightingPipeline'
 import type { WeatherKind } from './officeAtmosphere'
 import type { CampusViewMode } from './officeCampusModel'
 
@@ -67,19 +68,23 @@ export function createOfficeWeatherLayer(): OfficeWeatherLayerHandle {
 
   const points = new THREE.Points(geometry, material)
   points.frustumCulled = false
+  points.layers.set(OVERLAY_NO_AO_LAYER)
   root.add(points)
 
   // 双点医院式建筑测绘蓝图网格（默认隐藏，进入「区域与人员编排」模式时点亮）
   const blueprintGroup = new THREE.Group()
   blueprintGroup.name = 'office-blueprint-grid'
   blueprintGroup.visible = false
+  blueprintGroup.layers.set(OVERLAY_NO_AO_LAYER)
 
   const overviewGrid = new THREE.GridHelper(78, 39, '#0ea5e9', '#38bdf8')
+  overviewGrid.layers.set(OVERLAY_NO_AO_LAYER)
   overviewGrid.position.set(0, 0.045, -4)
   ;(overviewGrid.material as THREE.Material).transparent = true
   ;(overviewGrid.material as THREE.Material).opacity = 0.34
 
   const deptGrid = new THREE.GridHelper(13.2, 22, '#0ea5e9', '#38bdf8')
+  deptGrid.layers.set(OVERLAY_NO_AO_LAYER)
   deptGrid.position.set(0, 0.025, 0)
   ;(deptGrid.material as THREE.Material).transparent = true
   ;(deptGrid.material as THREE.Material).opacity = 0.36

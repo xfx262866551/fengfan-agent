@@ -1,13 +1,51 @@
 <template>
   <div class="office-hud-row">
   <div class="office-hud office-hud--tl">
-    <!-- 左上角陶土状态卡：标题面包屑与人数同行紧凑排布，物理避让后墙灯箱与右侧工具栏 -->
-    <div class="office-hud__glass">
+    <!-- 左上角模拟经营游戏主铭牌：3D 珐琅徽章 + 面包屑 + 电梯楼层键 + 资源计数球 + 部门键帽 -->
+    <div class="office-hud__glass office-hud__glass--hq">
       <div class="office-hud__head-inline">
         <div class="office-hud__title-row">
-          <span class="office-hud__mark" aria-hidden="true"></span>
+          <span class="office-hud__crest" aria-hidden="true">
+            <svg viewBox="0 0 20 20" width="16" height="16" fill="none">
+              <path
+                d="M3 8.2L10 3l7 5.2V16a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8.2Z"
+                fill="currentColor"
+                fill-opacity="0.24"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linejoin="round"
+              />
+              <path
+                d="M7.5 17v-5h5v5M7 8.5h6"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </span>
           <div class="office-hud__titles">
-            <div class="office-hud__title">{{ t('officeCollaboration.hud.title') }}</div>
+            <div class="office-hud__title-line">
+              <span class="office-hud__title">{{ t('officeCollaboration.hud.title') }}</span>
+              <!-- 多楼层电梯快捷按键：无论总览还是单部门特写均可一键升降 1F/2F -->
+              <div
+                v-if="showCampusNav && floorCount > 1"
+                class="office-hud__elevator"
+                role="radiogroup"
+                aria-label="园区楼层切换"
+              >
+                <button
+                  v-for="floor in floors"
+                  :key="floor"
+                  type="button"
+                  class="office-hud__floor-btn"
+                  :class="{ 'is-active': activeFloor === floor }"
+                  @click="onFloorChange(floor)"
+                >
+                  {{ t('officeCollaboration.campus.floorLabel', { floor }) }}
+                </button>
+              </div>
+            </div>
             <!-- 任务186/A97：面包屑「园区总览 1F › 研发部」，点击上级可回退 -->
             <nav class="office-hud__crumbs" :aria-label="t('officeCollaboration.campus.breadcrumb')">
               <template v-if="showCampusNav">
@@ -23,9 +61,6 @@
                 <span v-if="campusView === 'department'" class="office-hud__crumb is-current">
                   {{ activeDeptName }}
                 </span>
-                <span v-if="campusView === 'overview' && floorCount > 1" class="office-hud__floor">
-                  {{ t('officeCollaboration.campus.floorLabel', { floor: activeFloor }) }}
-                </span>
               </template>
               <span v-else class="office-hud__subtitle">{{ scopeLabel }}</span>
             </nav>
@@ -38,20 +73,6 @@
             t('officeCollaboration.hud.workingCount', { total: totalMembers, working: workingMembers })
           }}</span>
         </div>
-      </div>
-
-      <!-- 楼层切换器：公司活跃部门超过 6 个（即需要 2F 起）才出现 -->
-      <div v-if="showCampusNav && campusView === 'overview' && floorCount > 1" class="office-hud__floors">
-        <t-radio-group
-          :model-value="activeFloor"
-          size="small"
-          variant="default-filled"
-          @update:model-value="onFloorChange"
-        >
-          <t-radio-button v-for="floor in floors" :key="floor" :value="floor">
-            {{ t('officeCollaboration.campus.floorLabel', { floor }) }}
-          </t-radio-button>
-        </t-radio-group>
       </div>
 
       <!-- 园区总览与单部门共用的陶土 3D 部门直切胶囊组（无需先退回总览即可一键跨部门切换！） -->
@@ -422,9 +443,15 @@ const floors = computed(() => props.floors ?? [])
 const floorCount = computed(() => floors.value.length)
 const activeFloor = computed(() => props.activeFloor ?? 1)
 const rooms = computed(() => props.rooms ?? [])
-const weatherBadge = computed(
-  () => WEATHER_OPTIONS.find((w) => w.value === props.weather)?.badge ?? '☀️',
-)
+const weatherBadge = computed(() => {
+  const w = props.weather ?? 'clear'
+  if (w === 'clear') {
+    const summary = props.atmosphereSummary ?? ''
+    if (summary.endsWith('夜晚')) return '🌙'
+    if (summary.endsWith('黄昏')) return '🌇'
+  }
+  return WEATHER_OPTIONS.find((opt) => opt.value === w)?.badge ?? '☀️'
+})
 
 /** 搜索结果上限 6 条：再多会盖住办公室画面。 */
 const searchResults = computed(() => {
@@ -482,7 +509,7 @@ function onSearchInput(value: any) {
 
 .office-hud--tl {
   flex: 0 0 auto;
-  max-width: 400px;
+  max-width: 450px;
 }
 
 .office-hud--tr {
@@ -499,55 +526,94 @@ function onSearchInput(value: any) {
   gap: var(--app-space-3);
 }
 
-/* 陶土磨砂立体牌匾 HUD（轻透玻璃磨砂底 + 润白内高光） */
+/* 模拟经营游戏双层包边立体铭牌 HUD（暖象牙羊皮底 + 胡桃木黄铜双倒角 + 立体厚底唇） */
 .office-hud__glass {
   pointer-events: auto;
-  padding: var(--app-space-2) var(--app-space-3);
+  padding: 9px 13px;
   border-radius: var(--app-radius-xl);
-  border: 1.5px solid rgba(255, 255, 255, 0.76);
-  background: color-mix(in srgb, var(--td-bg-color-container) 78%, rgba(255, 250, 242, 0.75));
-  backdrop-filter: blur(22px) saturate(1.45);
-  -webkit-backdrop-filter: blur(22px) saturate(1.45);
+  border: 2px solid #c9ae8c;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 253, 248, 0.96) 0%,
+    rgba(246, 235, 219, 0.94) 100%
+  );
+  backdrop-filter: blur(20px) saturate(1.4);
+  -webkit-backdrop-filter: blur(20px) saturate(1.4);
   box-shadow:
-    inset 0 1.5px 1px rgba(255, 255, 255, 0.88),
-    0 3px 0 rgba(190, 168, 142, 0.42),
-    0 12px 26px rgba(42, 30, 18, 0.12);
+    inset 0 2px 0 rgba(255, 255, 255, 0.96),
+    inset 0 -2px 0 rgba(210, 184, 150, 0.52),
+    0 4px 0 #b3946e,
+    0 14px 28px rgba(46, 30, 14, 0.2);
 }
 
-.office-hud__atmo-btn {
-  padding: 0 11px;
-  gap: 5px;
+:root[theme-mode="dark"] .office-hud__glass {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(30, 32, 36, 0.92);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.42);
+}
+
+/* 右上角游戏时钟与天气罗盘胶囊（深焙胡桃黑金高对比表盘） */
+.office-hud__clay-btn.office-hud__atmo-btn {
+  height: 32px;
+  padding: 0 12px;
+  gap: 6px;
+  border: 1.5px solid #bfa07a;
+  background: linear-gradient(180deg, #42352b 0%, #2a211a 100%);
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 242, 220, 0.24),
+    0 3px 0 #1b140f,
+    0 6px 12px rgba(32, 20, 10, 0.18);
+  color: #fff6e6;
+}
+
+.office-hud__clay-btn.office-hud__atmo-btn:hover {
+  border-color: #e5b879;
 }
 
 .office-hud__atmo-badge {
   font-size: var(--app-text-sm);
+  line-height: 1;
 }
 
 .office-hud__clock-num {
   font-variant-numeric: tabular-nums;
-  font-size: var(--app-text-xs);
-  font-weight: 700;
-  color: var(--td-text-color-primary);
+  font-size: var(--app-text-sm);
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: #fff7e8;
 }
 
 .office-hud__atmo-label {
+  padding-left: 5px;
+  border-left: 1px solid rgba(255, 236, 204, 0.22);
   font-size: var(--app-text-2xs);
-  color: var(--td-text-color-secondary);
+  font-weight: 600;
+  color: #f5cd8b;
 }
 
-.office-hud__arch-btn.is-active {
-  border-color: #0284c7;
+.office-hud__clay-btn.office-hud__arch-btn.is-active {
+  border-color: #0369a1;
   background: linear-gradient(180deg, #38bdf8 0%, #0284c7 100%);
   color: #ffffff;
-  box-shadow: 0 2px 0 #0369a1;
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.48),
+    0 3px 0 #075985;
 }
 
 .office-hud__popover {
-  width: 296px;
-  padding: 12px 14px;
+  width: 302px;
+  padding: 13px 15px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 11px;
+  background: linear-gradient(180deg, #fffefb 0%, #f6ede0 100%);
+  border: 1.5px solid #cbb08e;
+  border-radius: var(--app-radius-xl);
+}
+
+:root[theme-mode="dark"] .office-hud__popover {
+  background: #222428;
+  border-color: rgba(255, 255, 255, 0.14);
 }
 
 .office-hud__pop-sec {
@@ -558,8 +624,12 @@ function onSearchInput(value: any) {
 
 .office-hud__pop-title {
   font-size: var(--app-text-2xs);
-  font-weight: 600;
-  color: var(--td-text-color-placeholder);
+  font-weight: 800;
+  color: #5b4631;
+}
+
+:root[theme-mode="dark"] .office-hud__pop-title {
+  color: var(--td-text-color-secondary);
 }
 
 .office-hud__pop-grid {
@@ -569,30 +639,47 @@ function onSearchInput(value: any) {
 }
 
 .office-hud__pop-chip {
-  height: 26px;
-  padding: 0 10px;
-  border: 1px solid var(--app-surface-stroke);
+  height: 27px;
+  padding: 0 11px;
+  border: 1.5px solid #cfb492;
   border-radius: var(--app-radius-pill);
-  background: var(--td-bg-color-container);
-  color: var(--td-text-color-primary);
+  background: linear-gradient(180deg, #ffffff 0%, #f8efe2 100%);
+  box-shadow: 0 1.5px 0 #bfa382;
+  color: #3a2a1b;
   font-family: inherit;
   font-size: var(--app-text-2xs);
-  font-weight: 600;
+  font-weight: 700;
   cursor: pointer;
 }
 
+:root[theme-mode="dark"] .office-hud__pop-chip {
+  border-color: var(--td-component-border);
+  background: var(--td-bg-color-secondarycontainer);
+  box-shadow: none;
+  color: var(--td-text-color-primary);
+}
+
 .office-hud__pop-chip.is-active {
-  border-color: var(--td-brand-color);
+  border-color: #1d4ed8;
   background: linear-gradient(180deg, #4f86f7 0%, var(--td-brand-color) 100%);
+  box-shadow: 0 1.5px 0 #1e3a8a;
   color: #ffffff;
 }
 
 .office-hud__menu {
-  width: 280px;
-  padding: 8px;
+  width: 286px;
+  padding: 9px;
   display: flex;
   flex-direction: column;
   gap: 4px;
+  background: linear-gradient(180deg, #fffefb 0%, #f6ede0 100%);
+  border: 1.5px solid #cbb08e;
+  border-radius: var(--app-radius-xl);
+}
+
+:root[theme-mode="dark"] .office-hud__menu {
+  background: #222428;
+  border-color: rgba(255, 255, 255, 0.14);
 }
 
 .office-hud__menu-item {
@@ -631,11 +718,14 @@ function onSearchInput(value: any) {
 }
 
 .office-hud__glass--toolbar {
+  width: fit-content;
+  max-width: 100%;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--app-space-2);
-  padding: var(--app-space-2) var(--app-space-3);
+  justify-content: flex-end;
+  gap: 7px;
+  padding: 8px 12px;
 }
 
 .office-hud__clay-btn {
@@ -643,19 +733,29 @@ function onSearchInput(value: any) {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 30px;
-  padding: 0 11px 0 6px;
-  border: 1px solid var(--app-surface-stroke);
+  height: 32px;
+  padding: 0 12px 0 6px;
+  border: 1.5px solid #cfb492;
   border-radius: var(--app-radius-pill);
-  background: var(--app-clay-card);
-  box-shadow: var(--app-clay-pill-shadow);
-  color: var(--td-text-color-primary);
+  background: linear-gradient(180deg, #ffffff 0%, #f8efe2 100%);
+  box-shadow:
+    inset 0 2px 0 #ffffff,
+    0 3px 0 #b89a74,
+    0 5px 10px rgba(68, 44, 20, 0.1);
+  color: #3a2a1b;
   font-family: inherit;
   font-size: var(--app-text-xs);
   font-weight: 700;
   white-space: nowrap;
   cursor: pointer;
   transition: transform var(--app-motion-instant) ease, border-color var(--app-motion-fast) ease;
+}
+
+:root[theme-mode="dark"] .office-hud__clay-btn {
+  border-color: var(--td-component-border);
+  background: var(--td-bg-color-secondarycontainer);
+  box-shadow: none;
+  color: var(--td-text-color-primary);
 }
 
 .office-hud__clay-btn:hover {
@@ -671,11 +771,13 @@ function onSearchInput(value: any) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   border-radius: var(--app-radius-pill);
   color: #ffffff;
-  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.55);
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.55),
+    0 1.5px 0 rgba(52, 32, 14, 0.2);
 }
 
 .office-hud__btn-dot.is-terra {
@@ -721,30 +823,87 @@ function onSearchInput(value: any) {
   gap: 10px;
 }
 
-.office-hud__mark {
-  width: 8px;
-  height: 24px;
-  border-radius: var(--app-radius-pill);
-  background: linear-gradient(180deg, #c8643c, var(--td-brand-color));
+.office-hud__crest {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--app-radius-lg);
+  border: 1.5px solid #fff7eb;
+  background: linear-gradient(180deg, #f7a955 0%, #d96936 100%);
+  color: #ffffff;
+  box-shadow:
+    inset 0 2px 1px rgba(255, 255, 255, 0.52),
+    0 3px 0 #a64a20,
+    0 5px 10px rgba(166, 74, 32, 0.24);
+}
+
+.office-hud__title-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .office-hud__title {
   font-size: var(--app-text-lg);
-  font-weight: 600;
+  font-weight: 800;
+  letter-spacing: 0.01em;
   color: var(--td-text-color-primary);
   line-height: 1.2;
 }
 
+/* 电梯楼层立体升降键（1F / 2F / 3F） */
+.office-hud__elevator {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px;
+  border-radius: var(--app-radius-pill);
+  border: 1px solid rgba(186, 156, 120, 0.65);
+  background: rgba(228, 212, 190, 0.72);
+  box-shadow: inset 0 1.5px 3px rgba(86, 58, 32, 0.14);
+}
+
+.office-hud__floor-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 20px;
+  min-width: 28px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: var(--app-radius-pill);
+  background: transparent;
+  color: #6b533b;
+  font-family: inherit;
+  font-size: var(--app-text-2xs);
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  transition: transform var(--app-motion-instant) ease, background-color var(--app-motion-fast) ease;
+}
+
+.office-hud__floor-btn.is-active {
+  background: linear-gradient(180deg, #f59e0b 0%, #d97706 100%);
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.5),
+    0 1.5px 0 #92400e;
+}
+
 .office-hud__subtitle {
   margin-top: 2px;
-  font-size: var(--app-text-sm);
+  font-size: var(--app-text-xs);
+  font-weight: 600;
   color: var(--td-text-color-secondary);
 }
 
 .office-hud__crumbs {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   margin-top: 2px;
 }
 
@@ -752,56 +911,58 @@ function onSearchInput(value: any) {
   padding: 0;
   border: none;
   background: none;
-  font-size: var(--app-text-sm);
+  font-size: var(--app-text-xs);
+  font-weight: 700;
   color: var(--td-brand-color);
   cursor: pointer;
 }
 
 .office-hud__crumb.is-current {
-  color: var(--td-text-color-primary);
+  color: var(--td-text-color-secondary);
   cursor: default;
 }
 
 .office-hud__crumb-sep {
-  font-size: var(--app-text-sm);
+  font-size: var(--app-text-xs);
   color: var(--td-text-color-placeholder);
-}
-
-.office-hud__floor {
-  padding: 0 6px;
-  border-radius: var(--app-radius-xs);
-  background: color-mix(in srgb, var(--td-brand-color) 12%, transparent);
-  font-size: var(--app-text-2xs);
-  color: var(--td-brand-color);
-}
-
-.office-hud__floors {
-  margin-top: 8px;
 }
 
 .office-hud__chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
-  margin-top: 6px;
-  max-width: 380px;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px dashed rgba(190, 162, 128, 0.55);
+  max-width: 424px;
 }
 
 .office-hud__chip {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 3px 9px;
+  height: 27px;
+  padding: 0 9px;
   border-radius: var(--app-radius-pill);
-  border: 1px solid var(--app-surface-stroke);
-  background: var(--app-clay-card);
-  box-shadow: var(--app-clay-pill-shadow);
+  border: 1.5px solid #d4bb9c;
+  background: linear-gradient(180deg, #ffffff 0%, #f8efe2 100%);
+  box-shadow:
+    inset 0 1.5px 0 #ffffff,
+    0 2.5px 0 #bfa382;
   font-family: inherit;
   font-size: var(--app-text-xs);
   font-weight: 700;
-  color: var(--td-text-color-primary);
+  color: #3a2a1b;
+  line-height: 1;
   cursor: pointer;
   transition: transform var(--app-motion-instant) ease, border-color var(--app-motion-fast) ease;
+}
+
+:root[theme-mode="dark"] .office-hud__chip {
+  border-color: var(--td-component-border);
+  background: var(--td-bg-color-secondarycontainer);
+  box-shadow: none;
+  color: var(--td-text-color-primary);
 }
 
 .office-hud__chip:hover {
@@ -810,14 +971,17 @@ function onSearchInput(value: any) {
 }
 
 .office-hud__chip.is-active {
-  border-color: var(--td-brand-color);
+  border-color: #1d4ed8;
   background: linear-gradient(180deg, #4f86f7 0%, var(--td-brand-color) 100%);
   color: var(--td-text-color-anti);
-  box-shadow: 0 2px 0 var(--td-brand-color-active);
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.42),
+    0 2.5px 0 #1e3a8a;
 }
 
 .office-hud__chip.is-active .office-hud__chip-count {
-  color: rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
 }
 
 .office-hud__chip.is-empty {
@@ -826,22 +990,48 @@ function onSearchInput(value: any) {
 }
 
 .office-hud__chip-dot {
-  width: 8px;
-  height: 8px;
+  width: 9px;
+  height: 9px;
   flex: none;
   border-radius: var(--app-radius-pill);
+  border: 1.5px solid rgba(255, 255, 255, 0.92);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
 }
 
 .office-hud__chip-count {
-  color: var(--td-text-color-placeholder);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: var(--app-radius-pill);
+  background: rgba(186, 156, 120, 0.22);
+  font-size: var(--app-text-2xs);
+  font-weight: 800;
+  color: #6f563d;
 }
 
+/* 模拟经营资源仪表槽（内凹羊皮底 + 珐琅宝石计数球） */
 .office-hud__count {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   margin-top: 0;
+  padding: 3px 10px 3px 4px;
+  border-radius: var(--app-radius-pill);
+  border: 1px solid rgba(188, 158, 122, 0.55);
+  background: rgba(235, 221, 202, 0.65);
+  box-shadow:
+    inset 0 2px 3px rgba(86, 58, 32, 0.12),
+    0 1px 0 rgba(255, 255, 255, 0.86);
   flex-shrink: 0;
+}
+
+:root[theme-mode="dark"] .office-hud__count {
+  border-color: var(--td-component-border);
+  background: var(--td-bg-color-secondarycontainer);
+  box-shadow: none;
 }
 
 .office-hud__count-num {
@@ -849,23 +1039,32 @@ function onSearchInput(value: any) {
   align-items: center;
   justify-content: center;
   min-width: 26px;
-  padding: 2px 6px;
-  border-radius: var(--app-radius-sm);
-  background: color-mix(in srgb, var(--td-brand-color) 12%, transparent);
-  font-size: var(--app-text-lg);
-  font-weight: 700;
-  color: var(--td-brand-color);
-  line-height: 1.1;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: var(--app-radius-pill);
+  background: linear-gradient(180deg, #528bfa 0%, #2563eb 100%);
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.5),
+    0 2px 0 #1e40af;
+  font-size: var(--app-text-sm);
+  font-weight: 800;
+  color: #ffffff;
+  line-height: 1;
 }
 
 .office-hud__count-label {
   font-size: var(--app-text-xs);
-  color: var(--td-text-color-secondary);
+  font-weight: 700;
+  color: #5b4631;
   white-space: nowrap;
 }
 
+:root[theme-mode="dark"] .office-hud__count-label {
+  color: var(--td-text-color-secondary);
+}
+
 .office-hud__dept {
-  margin-top: 10px;
+  margin-top: 8px;
   min-width: 200px;
 }
 
@@ -875,7 +1074,23 @@ function onSearchInput(value: any) {
 
 .office-hud__search {
   position: relative;
-  width: 200px;
+  width: 186px;
+}
+
+.office-hud__search :deep(.t-input) {
+  height: 30px;
+  border-radius: var(--app-radius-pill);
+  border-color: #cbb08e;
+  background: rgba(236, 223, 205, 0.62);
+  box-shadow:
+    inset 0 2px 4px rgba(86, 58, 32, 0.12),
+    0 1px 0 rgba(255, 255, 255, 0.88);
+}
+
+:root[theme-mode="dark"] .office-hud__search :deep(.t-input) {
+  border-color: var(--td-component-border);
+  background: var(--td-bg-color-secondarycontainer);
+  box-shadow: none;
 }
 
 .office-hud__results {
@@ -959,25 +1174,32 @@ function onSearchInput(value: any) {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 2px var(--app-space-2);
+  height: 28px;
+  padding: 0 10px;
   border-radius: var(--app-radius-pill);
-  background: color-mix(in srgb, var(--td-text-color-placeholder) 10%, transparent);
+  border: 1px solid rgba(160, 148, 134, 0.35);
+  background: rgba(236, 228, 216, 0.65);
   font-size: var(--app-text-2xs);
+  font-weight: 800;
   color: var(--td-text-color-placeholder);
   white-space: nowrap;
 }
 
 .office-hud__stream::before {
   content: '';
-  width: 6px;
-  height: 6px;
+  width: 7px;
+  height: 7px;
   border-radius: var(--app-radius-pill);
   background: currentColor;
 }
 
 .office-hud__stream.is-live {
-  background: color-mix(in srgb, var(--td-success-color) 12%, transparent);
-  color: var(--td-success-color);
+  border-color: rgba(16, 185, 129, 0.42);
+  background: linear-gradient(180deg, #ecfdf5 0%, #d1fae5 100%);
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    0 2px 0 rgba(16, 185, 129, 0.24);
+  color: #047857;
 }
 
 @media (max-width: 1280px) {
@@ -1027,7 +1249,7 @@ function onSearchInput(value: any) {
   }
 
   .office-hud__chips,
-  .office-hud__floors,
+  .office-hud__elevator,
   .office-hud__dept {
     display: none;
   }

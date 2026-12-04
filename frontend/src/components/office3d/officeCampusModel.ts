@@ -348,6 +348,7 @@ export interface CampusLayoutInput {
   members: ReadonlyArray<{ user_id: string; seat_index?: number; job_category?: string; seat_kind?: string }>
   skin: string
   brandVersion: string
+  roomsKey?: string
 }
 
 export function campusLayoutSignature(input: CampusLayoutInput): string {
@@ -361,7 +362,7 @@ export function campusLayoutSignature(input: CampusLayoutInput): string {
     })
     .sort()
     .join(',')
-  return [
+  const parts = [
     `org:${input.orgVersion}`,
     `view:${input.viewMode}`,
     `floor:${input.floorNo}`,
@@ -369,7 +370,11 @@ export function campusLayoutSignature(input: CampusLayoutInput): string {
     `skin:${input.skin}`,
     `brand:${input.brandVersion}`,
     `roster:${roster}`,
-  ].join('|')
+  ]
+  if (input.roomsKey !== undefined) {
+    parts.push(`rooms:${input.roomsKey}`)
+  }
+  return parts.join('|')
 }
 
 /** 部门房间的 HUD 徽标文案数据（组件层负责套 i18n）。 */
@@ -397,6 +402,7 @@ export function campusRoomsKey(rooms: readonly CampusRoom[]): string {
     .map((room) =>
       [
         room.tenantId,
+        room.name,
         room.zoneColor,
         room.zoneStyle,
         room.isEmpty ? '1' : '0',

@@ -19,6 +19,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 
 import { buildOfficeRoom, createSunBeam } from './OfficeRoomBuilder'
 import { buildCampus, type CampusBuildHandle } from './OfficeCampusBuilder'
+import { createOfficeLightingPipeline } from './OfficeLightingPipeline'
 import {
   atmospherePaletteFor,
   type AtmosphereLightPalette,
@@ -49,7 +50,7 @@ import {
 import { resolveCssVarColor, toneColorToken } from './officeCanvasColor'
 import { createFrameGate } from './officeSceneFrameGate'
 import { disposeBeaconObjects } from './officeBeaconDisposal'
-import type { CampusRoom, CampusViewMode } from './officeCampusModel'
+import type { CampusRoom, CampusViewMode, CampusZoneStyle } from './officeCampusModel'
 import { campusRoomsKey } from './officeCampusModel'
 import {
   buildOfficeBrandLayer,
@@ -169,6 +170,8 @@ export interface OfficeSceneHandle {
   setClockAngles: (hourRad: number, minuteRad: number) => void
   /** 开启/关闭双点医院式区域编排蓝图测绘网格。 */
   setBlueprintMode: (enabled: boolean) => void
+  /** 同步 L2 单部门房间的主题地砖与墙线/地毯釉色。 */
+  setDepartmentTheme: (zoneColor: string, zoneStyle: CampusZoneStyle) => void
   /** 任务187/A98：刷新品牌层（品牌变更后重建背景墙与门蚀刻）。 */
   setBrand: (
     brand: OfficeBrandInput | null,
@@ -257,9 +260,9 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFSoftShadowMap
-  // ACES 轻度电影级色调映射（曝光 1.12）：增强暖光与阴影冷暖层次，告别寡淡平板画面。
+  // ACES 电影级色调映射（单次 OutputPass 曝光 0.98）：增强暖光与阴影冷暖层次，杜绝泛白过曝。
   renderer.toneMapping = THREE.ACESFilmicToneMapping
-  renderer.toneMappingExposure = 1.12
+  renderer.toneMappingExposure = 0.98
   renderer.outputColorSpace = THREE.SRGBColorSpace
   if (renderer.domElement) {
     renderer.domElement.style.display = 'block'
@@ -290,6 +293,7 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
   scene.add(sunBeam)
   const weatherLayer = createOfficeWeatherLayer()
   scene.add(weatherLayer.root)
+  const lighting = createOfficeLightingPipeline(renderer, scene, camera)
 
   // ---- 品牌层（任务187/A98 + 任务195/A106 8-DEF-4）：抬升至后墙中上部避开两侧矮柜 ----
   let brandLayer: OfficeBrandLayer | null = buildOfficeBrandLayer({
@@ -396,8 +400,9 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
 
   if (viewMode === 'overview') grid.root.visible = false
 
-  // ---- 拾取 ----
+  // ---- 拾取（开启全图层命中，确保 OVERLAY_NO_AO_LAYER 门牌/气泡可点） ----
   const raycaster = new THREE.Raycaster()
+  raycaster.layers.enableAll()
   const pointer = new THREE.Vector2()
   let pointerDownAt: { x: number; y: number; time: number } | null = null
 
@@ -706,7 +711,10 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
     const height = container.clientHeight || 1
     camera.aspect = width / height
     camera.updateProjectionMatrix()
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, 2)
+    renderer.setPixelRatio(pixelRatio)
     renderer.setSize(width, height, false)
+    lighting.setSize(width, height, pixelRatio)
     // 总览态视口变化（如 1440×900 ↔ 1280×720 或右侧助手栏展开/收起）实时重算自适应取景。
     if (viewMode === 'overview' && campus && !flight) {
       const pose = computeOverviewCameraPose(campus.framingNode)
@@ -718,7 +726,7 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
     }
     // setSize 会清空 HTML5 canvas 缓冲区；暂停态或切分辨率后立刻补绘一帧，根除空白灰屏。
     if (sceneReady && !disposed) {
-      renderer.render(scene, camera)
+      lighting.render()
     }
   }
   sceneReady = true
@@ -740,7 +748,7 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
       pendingSnapshotRender = false
       // 单次静态快照补帧（资产落盘或显式切场）：不转动 60fps 帧循环，但保证暂停态/后台窗口画面即时同步。
       if (sceneReady && !disposed) {
-        renderer.render(scene, camera)
+        lighting.render()
       }
     })
   }
@@ -807,7 +815,7 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
       }
     }
 
-    renderer.render(scene, camera)
+    lighting.render()
   }
   rafId = requestAnimationFrame(frame)
 
@@ -895,6 +903,7 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
       applyFogFor(viewMode, lastOverviewDist)
       room.applyAtmosphere(palette)
       campus?.applyAtmosphere(palette)
+      lighting.applyAtmosphere(palette, viewMode)
       sunBeam.visible = viewMode === 'department' && !palette.isNightLike && palette.weather === 'clear'
       weatherLayer.setWeather(palette.weather, viewMode)
       scheduleImmediateRender()
@@ -907,6 +916,10 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
     setBlueprintMode(enabled: boolean) {
       blueprintMode = enabled
       weatherLayer.setBlueprintMode(enabled, viewMode)
+      scheduleImmediateRender()
+    },
+    setDepartmentTheme(zoneColor: string, zoneStyle: CampusZoneStyle) {
+      room.setDepartmentTheme(zoneColor, zoneStyle)
       scheduleImmediateRender()
     },
     setBrand(
@@ -992,6 +1005,7 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
       viewMode = 'overview'
       weatherLayer.setWeather(activePalette.weather, 'overview')
       weatherLayer.setBlueprintMode(blueprintMode, 'overview')
+      lighting.applyAtmosphere(activePalette, 'overview')
       const pose = computeOverviewCameraPose(next.framingNode)
       applyFogFor('overview', pose.dist)
       applyOverviewControls(pose.dist)
@@ -1000,14 +1014,14 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
         camera.position.copy(pose.pos)
         controls.target.copy(pose.target)
         controls.update()
-        renderer.render(scene, camera)
+        lighting.render()
         return
       }
       camera.position.copy(pose.target).lerp(pose.pos, 0.88)
       controls.target.copy(pose.target)
       controls.update()
       flyTo(pose.pos, pose.target, 520, () => applyOverviewControls(pose.dist))
-      renderer.render(scene, camera)
+      lighting.render()
     },
     showDepartment(members: MonitorScreenState[], skin: AvatarSkin) {
       const wasOverview = viewMode === 'overview'
@@ -1020,6 +1034,7 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
       viewMode = 'department'
       weatherLayer.setWeather(activePalette.weather, 'department')
       weatherLayer.setBlueprintMode(blueprintMode, 'department')
+      lighting.applyAtmosphere(activePalette, 'department')
       applyFogFor('department')
       applyDepartmentControls()
       flight = null
@@ -1027,7 +1042,7 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
         camera.position.copy(CAMERA_HOME)
         controls.target.copy(CAMERA_TARGET)
         controls.update()
-        renderer.render(scene, camera)
+        lighting.render()
         return
       }
       // 从 L1 园区（54m 远）下钻时，先落到 L2 雾距以内的近景俯视切入位再柔滑推近，
@@ -1039,7 +1054,7 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
         controls.update()
       }
       flyTo(CAMERA_HOME.clone(), CAMERA_TARGET.clone(), 520, applyDepartmentControls)
-      renderer.render(scene, camera)
+      lighting.render()
     },
     updateCampusRoom(target: CampusRoom) {
       campus?.updateRoom(target)
@@ -1058,6 +1073,7 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
       room.dispose()
       campus?.dispose()
       weatherLayer.dispose()
+      lighting.dispose()
       brandLayer?.dispose()
       brandLayer = null
       // 岗位道具的共享几何/材质与整场景同寿命，在此统一释放。

@@ -266,9 +266,22 @@ func (h *OrgStructureHandler) GetDepartment(c *gin.Context) {
 		c.Error(err)
 		return
 	}
+	var officeCfg *types.TenantOfficeConfig
+	if dept.OfficeConfig != nil {
+		floor := dept.OfficeConfig.FloorNo
+		if floor < 1 {
+			floor = 1
+		}
+		officeCfg = &types.TenantOfficeConfig{
+			ZoneColor: dept.OfficeConfig.ZoneColor,
+			FloorNo:   floor,
+			SortOrder: dept.OfficeConfig.SortOrder,
+			ZoneStyle: dept.OfficeConfig.ZoneStyle,
+		}
+	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": types.DepartmentSummary{
 		ID: dept.ID, Name: dept.Name, ParentID: dept.ParentID,
-		Status: dept.Status, CreatedAt: dept.CreatedAt,
+		Status: dept.Status, OfficeConfig: officeCfg, CreatedAt: dept.CreatedAt,
 	}})
 }
 

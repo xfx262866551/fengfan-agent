@@ -290,8 +290,54 @@ func (s *orgStructureService) CreateDepartment(ctx context.Context, caller types
 		return nil, err
 	}
 	parentID := root.ID
+	// 计算新部门初始楼层与稳定递增排位：
+	//   1. 新部门排位严格排在现有全部部门之后（maxSort + 10），绝不因默认 0 插队到老部门前面；
+	//   2. 每层最多容纳 6 间（含 1F 的总公司 HQ），当 1F 已满 6 间时新部门自动顺延落到 2F/3F，
+	//      绝不把 1F 原有部门挤上 2F。
+	const roomsPerFloor = 6
+	floorCounts := map[int]int{}
+	rootFloor := 1
+	if root.OfficeConfig != nil && root.OfficeConfig.FloorNo >= 1 {
+		rootFloor = root.OfficeConfig.FloorNo
+	}
+	floorCounts[rootFloor] = 1
+	maxSort := int(root.ID)
+	if existingChildren, listErr := s.tenantRepo.ListChildTenants(ctx, root.ID); listErr == nil {
+		for _, ch := range existingChildren {
+			if ch == nil {
+				continue
+			}
+			effSort := int(ch.ID)
+			effFloor := 1
+			if ch.OfficeConfig != nil {
+				effSort = ch.OfficeConfig.SortOrder
+				if ch.OfficeConfig.FloorNo >= 1 {
+					effFloor = ch.OfficeConfig.FloorNo
+				}
+			}
+			if effSort > maxSort {
+				maxSort = effSort
+			}
+			if ch.Status == types.DepartmentStatusActive {
+				floorCounts[effFloor]++
+			}
+		}
+	}
+	targetFloor := 1
+	for floorCounts[targetFloor] >= roomsPerFloor && targetFloor < 20 {
+		targetFloor++
+	}
+	initOfficeCfg := &types.TenantOfficeConfig{
+		FloorNo:   targetFloor,
+		SortOrder: maxSort + 10,
+	}
+
 	// CreateTenant（service 层）已含三级租户校验：root 本身是根租户，必过。
-	dept, err := s.tenantSvc.CreateTenant(ctx, &types.Tenant{Name: name, ParentID: &parentID})
+	dept, err := s.tenantSvc.CreateTenant(ctx, &types.Tenant{
+		Name:         name,
+		ParentID:     &parentID,
+		OfficeConfig: initOfficeCfg,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -321,15 +367,35 @@ func (s *orgStructureService) ListDepartments(ctx context.Context) ([]*types.Dep
 			return nil, err
 		}
 		summaries = append(summaries, &types.DepartmentSummary{
-			ID:          dept.ID,
-			Name:        dept.Name,
-			ParentID:    dept.ParentID,
-			Status:      dept.Status,
-			MemberCount: int64(len(members)),
-			CreatedAt:   dept.CreatedAt,
+			ID:           dept.ID,
+			Name:         dept.Name,
+			ParentID:     dept.ParentID,
+			Status:       dept.Status,
+			MemberCount:  int64(len(members)),
+			OfficeConfig: sanitizeZoneOfficeConfig(dept.OfficeConfig, int(dept.ID)),
+			CreatedAt:    dept.CreatedAt,
 		})
 	}
 	return summaries, nil
+}
+
+func sanitizeZoneOfficeConfig(cfg *types.TenantOfficeConfig, fallbackSort int) *types.TenantOfficeConfig {
+	if cfg == nil {
+		return &types.TenantOfficeConfig{
+			FloorNo:   1,
+			SortOrder: fallbackSort,
+		}
+	}
+	floor := cfg.FloorNo
+	if floor < 1 {
+		floor = 1
+	}
+	return &types.TenantOfficeConfig{
+		ZoneColor: cfg.ZoneColor,
+		FloorNo:   floor,
+		SortOrder: cfg.SortOrder,
+		ZoneStyle: cfg.ZoneStyle,
+	}
 }
 
 // ListCompanyDepartmentKBs 任务62/A55：部门库列表全公司可见。

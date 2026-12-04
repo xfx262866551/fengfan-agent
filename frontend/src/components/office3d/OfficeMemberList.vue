@@ -1,78 +1,139 @@
 <template>
   <!--
-    任务182/A93：列表视图（与 3D / 2D 共用同一份 presence 快照）。
-    这是最末一级降级：即使 2D 平面图因为极窄屏或样式问题不好用，
-    列表也保证老板能把每个人"是谁、在干什么、有没有待批示"看全。
-    同时它也是多选批量发令的入口（本部门内多选）。
+    模拟经营游戏风「团队花名册与态势指挥板」（OfficeMemberList）。
+    顶部配备 4 枚珐琅态势统计牌，下方按部门绶带分组渲染角色工位名牌卡，支持本部门批量发令。
   -->
   <div class="office-list">
-    <div v-if="selectable && members.length" class="office-list__bulkbar">
-      <t-checkbox
-        :checked="allSelected"
-        :indeterminate="someSelected && !allSelected"
-        @change="onToggleAll"
-      >
-        {{ t('officeCollaboration.list.selectAll') }}
-      </t-checkbox>
-      <span class="office-list__bulk-count">
-        {{ t('officeCollaboration.list.selectedCount', { count: selectedIds.length }) }}
-      </span>
-      <t-button
-        size="small"
-        theme="primary"
-        :disabled="!selectedIds.length"
-        @click="emit('bulk-directive')"
-      >
-        {{ t('officeCollaboration.list.bulkDirective') }}
-      </t-button>
-    </div>
+    <div class="office-list__container">
+      <!-- 顶部模拟经营游戏态势统计四联牌 -->
+      <section class="office-list__kpis" aria-label="团队态势概览">
+        <div class="office-list__kpi">
+          <span class="office-list__kpi-orb is-blue"><t-icon name="usergroup" size="18px" /></span>
+          <div class="office-list__kpi-meta">
+            <strong>{{ members.length }}</strong>
+            <span>总在编席位</span>
+          </div>
+        </div>
+        <div class="office-list__kpi">
+          <span class="office-list__kpi-orb is-green"><t-icon name="play-circle" size="18px" /></span>
+          <div class="office-list__kpi-meta">
+            <strong>{{ workingCount }}</strong>
+            <span>正在推进任务</span>
+          </div>
+        </div>
+        <div class="office-list__kpi">
+          <span class="office-list__kpi-orb is-cyan"><t-icon name="robot" size="18px" /></span>
+          <div class="office-list__kpi-meta">
+            <strong>{{ aiSeatCount }}</strong>
+            <span>AI 数字员工</span>
+          </div>
+        </div>
+        <div class="office-list__kpi">
+          <span class="office-list__kpi-orb is-amber"><t-icon name="notification" size="18px" /></span>
+          <div class="office-list__kpi-meta">
+            <strong>{{ pendingTotal }}</strong>
+            <span>待处理批示</span>
+          </div>
+        </div>
+      </section>
 
-    <ul class="office-list__items">
-      <template v-for="group in groupedSections" :key="group.key">
-        <li v-if="group.title" class="office-list__section">
-          <span class="office-list__section-name">{{ group.title }}</span>
-          <span class="office-list__section-count">
-            {{ t('officeCollaboration.campus.roomTotal', { count: group.members.length }) }}
-          </span>
-        </li>
-        <li
-          v-for="member in group.members"
-          :key="member.user_id"
-          class="office-list__item"
-          :class="{ 'is-selected': isSelected(member.user_id) }"
+      <!-- 本部门多选批量发令控制板 -->
+      <div v-if="selectable && members.length" class="office-list__bulkbar">
+        <t-checkbox
+          :checked="allSelected"
+          :indeterminate="someSelected && !allSelected"
+          @change="onToggleAll"
         >
-          <t-checkbox
-            v-if="selectable"
-            :checked="isSelected(member.user_id)"
-            @change="() => emit('toggle-select', member.user_id)"
-          />
-          <button type="button" class="office-list__main" @click="emit('pick', member.user_id)">
-            <span class="office-list__dot" :class="`is-${statusTone(member)}`"></span>
-            <span class="office-list__identity">
-              <span class="office-list__name">{{ member.user_name }}</span>
-              <!-- 任务187/A98：第二行优先展示岗位称谓（未配置回退部门名） -->
-              <span class="office-list__dept">{{ member.job_title || member.dept_name }}</span>
-            </span>
-            <span class="office-list__status">
-              <t-tag size="small" variant="light" :theme="tagTheme(member)">
-                {{ member.screen_badge }}
-              </t-tag>
-              <span class="office-list__topic">{{ member.topic_label }}</span>
-            </span>
-            <span v-if="member.pending_directive_count > 0" class="office-list__pending">
-              {{ t('officeCollaboration.list.pendingBadge', { count: member.pending_directive_count }) }}
-            </span>
-            <span class="office-list__duration">
-              {{ t('officeCollaboration.list.sinceMinutes', { minutes: durationOf(member) }) }}
-            </span>
-          </button>
-        </li>
-      </template>
-    </ul>
+          {{ t('officeCollaboration.list.selectAll') }}
+        </t-checkbox>
+        <span class="office-list__bulk-count">
+          {{ t('officeCollaboration.list.selectedCount', { count: selectedIds.length }) }}
+        </span>
+        <t-button
+          size="small"
+          theme="primary"
+          :disabled="!selectedIds.length"
+          @click="emit('bulk-directive')"
+        >
+          {{ t('officeCollaboration.list.bulkDirective') }}
+        </t-button>
+      </div>
 
-    <p v-if="!members.length" class="office-list__empty">
-      {{ t('officeCollaboration.list.empty') }}
-    </p>
+      <!-- 按部门绶带分栏的花名册卡片流 -->
+      <ul class="office-list__items">
+        <template v-for="group in groupedSections" :key="group.key">
+          <li v-if="group.title" class="office-list__section">
+            <span class="office-list__section-ribbon">
+              <t-icon name="view-module" size="14px" />
+              <span class="office-list__section-name">{{ group.title }}</span>
+            </span>
+            <span class="office-list__section-count">
+              {{ t('officeCollaboration.campus.roomTotal', { count: group.members.length }) }}
+            </span>
+          </li>
+
+          <li
+            v-for="member in group.members"
+            :key="member.user_id"
+            class="office-list__item"
+            :class="{
+              'is-selected': isSelected(member.user_id),
+              'is-ai': isAIMember(member),
+            }"
+          >
+            <t-checkbox
+              v-if="selectable"
+              :checked="isSelected(member.user_id)"
+              @change="() => emit('toggle-select', member.user_id)"
+            />
+            <button type="button" class="office-list__main" @click="emit('pick', member.user_id)">
+              <!-- 3D 珐琅角色头像徽章 -->
+              <span class="office-list__avatar" :class="{ 'is-ai': isAIMember(member) }">
+                <t-icon v-if="isAIMember(member)" name="robot" size="18px" />
+                <span v-else class="office-list__avatar-char">
+                  {{ (member.user_name || '?').slice(0, 1) }}
+                </span>
+                <span class="office-list__dot" :class="`is-${statusTone(member)}`"></span>
+              </span>
+
+              <span class="office-list__identity">
+                <span class="office-list__name-row">
+                  <span class="office-list__name">{{ member.user_name }}</span>
+                  <span v-if="isAIMember(member)" class="office-list__ai-pill">AI 坐席</span>
+                  <span v-else-if="member.seat_index" class="office-list__seat-pill">
+                    #{{ member.seat_index }}号位
+                  </span>
+                </span>
+                <span class="office-list__dept">
+                  {{ member.job_title || member.dept_name }}
+                  <template v-if="member.job_title && member.dept_name"> · {{ member.dept_name }}</template>
+                </span>
+              </span>
+
+              <!-- 迷你屏幕看板胶囊 -->
+              <span class="office-list__status">
+                <t-tag size="small" variant="light" :theme="tagTheme(member)">
+                  {{ member.screen_badge }}
+                </t-tag>
+                <span class="office-list__topic">{{ member.topic_label || '当前工位待命，点击可查看推进时间轴或下发工作批示' }}</span>
+              </span>
+
+              <span v-if="member.pending_directive_count > 0" class="office-list__pending">
+                {{ t('officeCollaboration.list.pendingBadge', { count: member.pending_directive_count }) }}
+              </span>
+
+              <span class="office-list__duration">
+                {{ t('officeCollaboration.list.sinceMinutes', { minutes: durationOf(member) }) }}
+              </span>
+            </button>
+          </li>
+        </template>
+      </ul>
+
+      <p v-if="!members.length" class="office-list__empty">
+        {{ t('officeCollaboration.list.empty') }}
+      </p>
+    </div>
   </div>
 </template>
 
@@ -103,12 +164,18 @@ const allSelected = computed(
 )
 const someSelected = computed(() => props.selectedIds.length > 0)
 
-/**
- * 任务186/A97：列表按部门分组。
- *
- * 只在「跨部门」数据里插分组标题——单部门视图（L2）插标题纯属噪音，
- * 所以部门数 ≤1 时返回一个无标题分组，DOM 结构与改动前一致。
- */
+function isAIMember(member: OfficePresenceItem): boolean {
+  return (member.seat_kind ?? 'human') !== 'human'
+}
+
+const workingCount = computed(
+  () => props.members.filter((m) => m.status !== 'idle' && m.status !== 'error').length,
+)
+const aiSeatCount = computed(() => props.members.filter((m) => isAIMember(m)).length)
+const pendingTotal = computed(
+  () => props.members.reduce((sum, m) => sum + (m.pending_directive_count || 0), 0),
+)
+
 const groupedSections = computed(() => {
   const members = props.members
   const depts = new Set(members.map((member) => member.dept_tenant_id))
@@ -157,74 +224,180 @@ function durationOf(member: OfficePresenceItem): number {
 .office-list {
   position: absolute;
   inset: 0;
-  /* 任务190/A101（8-DEF-1）：列表视图与 2D 同处第二档，位于画布之上、
-     HUD 之下。显式声明后，批量操作栏不会再被其它浮层靠 DOM 顺序压住。 */
   z-index: var(--office-z-alt-view, 10);
-  /* 顶部留 132px 避开 HUD，底部留 104px 避开悬浮底部对话栏。 */
-  padding: 132px 32px 104px;
+  padding: 158px 28px 104px;
   overflow-y: auto;
-  background: var(--app-office-floor-bg);
+  background-color: #ece2d2;
+  background-image:
+    radial-gradient(circle at 50% 25%, rgba(255, 252, 246, 0.72), transparent 72%),
+    linear-gradient(rgba(138, 108, 76, 0.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(138, 108, 76, 0.06) 1px, transparent 1px);
+  background-size: 100% 100%, 28px 28px, 28px 28px;
+}
+
+.office-list__container {
+  max-width: 1140px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.office-list__kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.office-list__kpi {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: var(--app-radius-xl);
+  border: 2px solid #cbb08e;
+  background: linear-gradient(180deg, #fffdf9 0%, #f5ebdc 100%);
+  box-shadow:
+    inset 0 2px 0 #ffffff,
+    0 4px 0 #bda280,
+    0 10px 20px rgba(58, 38, 18, 0.08);
+}
+
+.office-list__kpi-orb {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--app-radius-lg);
+  color: #ffffff;
+  box-shadow: inset 0 2px 1px rgba(255, 255, 255, 0.5);
+}
+
+.office-list__kpi-orb.is-blue {
+  background: linear-gradient(180deg, #5691f5 0%, #2f66db 100%);
+  box-shadow: inset 0 2px 1px rgba(255, 255, 255, 0.5), 0 2.5px 0 #1e46a3;
+}
+
+.office-list__kpi-orb.is-green {
+  background: linear-gradient(180deg, #4ade80 0%, #16a34a 100%);
+  box-shadow: inset 0 2px 1px rgba(255, 255, 255, 0.5), 0 2.5px 0 #15803d;
+}
+
+.office-list__kpi-orb.is-cyan {
+  background: linear-gradient(180deg, #38bdf8 0%, #0284c7 100%);
+  box-shadow: inset 0 2px 1px rgba(255, 255, 255, 0.5), 0 2.5px 0 #0369a1;
+}
+
+.office-list__kpi-orb.is-amber {
+  background: linear-gradient(180deg, #fbbf24 0%, #d97706 100%);
+  box-shadow: inset 0 2px 1px rgba(255, 255, 255, 0.5), 0 2.5px 0 #b45309;
+}
+
+.office-list__kpi-meta {
+  display: flex;
+  flex-direction: column;
+}
+
+.office-list__kpi-meta strong {
+  font-size: var(--app-text-2xl);
+  font-weight: 800;
+  line-height: 1.1;
+  color: var(--td-text-color-primary);
+}
+
+.office-list__kpi-meta span {
+  font-size: var(--app-text-2xs);
+  font-weight: 600;
+  color: var(--td-text-color-secondary);
 }
 
 .office-list__bulkbar {
   display: flex;
   align-items: center;
   gap: 16px;
-  max-width: 1100px;
-  margin: 0 auto 12px;
   padding: 10px 16px;
-  border-radius: var(--app-radius-md);
-  border: 1px solid var(--td-component-stroke);
-  background: var(--td-bg-color-container);
+  border-radius: var(--app-radius-xl);
+  border: 2px solid #cbb08e;
+  background: linear-gradient(180deg, #fffdf9 0%, #f5ebdc 100%);
+  box-shadow: inset 0 1.5px 0 #ffffff, 0 3px 0 #bda280;
 }
 
 .office-list__bulk-count {
-  font-size: var(--app-text-sm);  color: var(--td-text-color-secondary);
+  font-size: var(--app-text-sm);
+  font-weight: 600;
+  color: var(--td-text-color-secondary);
 }
 
 .office-list__items {
-  max-width: 1100px;
-  margin: 0 auto;
+  margin: 0;
   padding: 0;
   list-style: none;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
+}
+
+.office-list__section {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.office-list__section-ribbon {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: var(--app-radius-pill);
+  border: 1.5px solid #cbb08e;
+  background: linear-gradient(180deg, #fff9ee 0%, #eedec6 100%);
+  box-shadow: 0 2px 0 #bfa382;
+  color: #5c4329;
+}
+
+.office-list__section-name {
+  font-size: var(--app-text-sm);
+  font-weight: 800;
+}
+
+.office-list__section-count {
+  font-size: var(--app-text-xs);
+  font-weight: 700;
+  color: #7c6348;
 }
 
 .office-list__item {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 0 16px 0 12px;
-  border-radius: var(--app-radius-md);
-  border: 1px solid var(--td-component-stroke);
-  background: var(--td-bg-color-container);
+  padding: 0 18px 0 14px;
+  border-radius: var(--app-radius-xl);
+  border: 2px solid #d8c3a8;
+  background: linear-gradient(180deg, #ffffff 0%, #f8f0e4 100%);
+  box-shadow:
+    inset 0 2px 0 #ffffff,
+    0 3.5px 0 #c6ae90,
+    0 8px 18px rgba(58, 38, 18, 0.07);
+  transition: transform var(--app-motion-instant) ease, border-color var(--app-motion-fast) ease;
 }
 
-/* 任务186/A97：跨部门分组标题（单部门视图不渲染） */
-.office-list__section {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin-top: 6px;
-  padding: 0 4px;
+.office-list__item:hover {
+  transform: translateY(-1px);
+  border-color: var(--td-brand-color);
 }
 
-.office-list__section-name {
-  font-size: var(--app-text-sm);
-  font-weight: 600;
-  color: var(--td-text-color-primary);
-}
-
-.office-list__section-count {
-  font-size: var(--app-text-2xs);
-  color: var(--td-text-color-placeholder);
+.office-list__item.is-ai {
+  border-color: #7dd3fc;
+  background: linear-gradient(180deg, #f8fdff 0%, #eaf6fe 100%);
 }
 
 .office-list__item.is-selected {
   border-color: var(--td-brand-color);
-  box-shadow: 0 0 0 1px var(--td-brand-color);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--td-brand-color) 24%, transparent);
 }
 
 .office-list__main {
@@ -241,11 +414,38 @@ function durationOf(member: OfficePresenceItem): number {
   cursor: pointer;
 }
 
-.office-list__dot {
-  width: 10px;
-  height: 10px;
+.office-list__avatar {
+  position: relative;
   flex: none;
+  width: 38px;
+  height: 38px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--app-radius-lg);
+  background: linear-gradient(180deg, #f5a96e 0%, #d96f32 100%);
+  box-shadow: inset 0 1.5px 1px rgba(255, 255, 255, 0.5), 0 2.5px 0 #ab4f1b;
+  color: #ffffff;
+}
+
+.office-list__avatar.is-ai {
+  background: linear-gradient(180deg, #38bdf8 0%, #0284c7 100%);
+  box-shadow: inset 0 1.5px 1px rgba(255, 255, 255, 0.5), 0 2.5px 0 #0369a1;
+}
+
+.office-list__avatar-char {
+  font-size: var(--app-text-base);
+  font-weight: 800;
+}
+
+.office-list__dot {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 11px;
+  height: 11px;
   border-radius: var(--app-radius-pill);
+  border: 2px solid #ffffff;
   background: var(--td-text-color-placeholder);
 }
 
@@ -265,18 +465,43 @@ function durationOf(member: OfficePresenceItem): number {
 .office-list__identity {
   display: flex;
   flex-direction: column;
-  min-width: 132px;
+  gap: 2px;
+  min-width: 164px;
+}
+
+.office-list__name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .office-list__name {
   font-size: var(--app-text-base);
-  font-weight: 600;
+  font-weight: 800;
   color: var(--td-text-color-primary);
+}
+
+.office-list__seat-pill,
+.office-list__ai-pill {
+  padding: 1px 7px;
+  border-radius: var(--app-radius-pill);
+  font-size: var(--app-text-2xs);
+  font-weight: 700;
+}
+
+.office-list__seat-pill {
+  background: #f2e6d5;
+  color: #7a5c3d;
+}
+
+.office-list__ai-pill {
+  background: #e0f2fe;
+  color: #0369a1;
 }
 
 .office-list__dept {
   font-size: var(--app-text-xs);
-  color: var(--td-text-color-placeholder);
+  color: var(--td-text-color-secondary);
 }
 
 .office-list__status {
@@ -285,10 +510,14 @@ function durationOf(member: OfficePresenceItem): number {
   align-items: center;
   gap: 10px;
   min-width: 0;
+  padding: 6px 12px;
+  border-radius: var(--app-radius-lg);
+  background: rgba(244, 236, 224, 0.65);
+  border: 1px solid #e5d6c1;
 }
 
 .office-list__topic {
-  font-size: var(--app-text-sm);
+  font-size: var(--app-text-xs);
   color: var(--td-text-color-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -297,12 +526,13 @@ function durationOf(member: OfficePresenceItem): number {
 
 .office-list__pending {
   flex: none;
-  padding: 2px 10px;
+  padding: 3px 10px;
   border-radius: var(--app-radius-pill);
-  background: color-mix(in srgb, var(--td-warning-color) 18%, transparent);
-  color: var(--td-warning-color);
+  background: linear-gradient(180deg, #fef3c7 0%, #fde68a 100%);
+  border: 1px solid #f59e0b;
+  color: #b45309;
   font-size: var(--app-text-xs);
-  font-weight: 600;
+  font-weight: 800;
 }
 
 .office-list__duration {
@@ -310,20 +540,20 @@ function durationOf(member: OfficePresenceItem): number {
   min-width: 72px;
   text-align: right;
   font-size: var(--app-text-xs);
+  font-weight: 600;
   color: var(--td-text-color-placeholder);
 }
 
 .office-list__empty {
-  max-width: 1100px;
   margin: 40px auto 0;
   text-align: center;
   color: var(--td-text-color-secondary);
   font-size: var(--app-text-md);
 }
 
-@media (max-width: 1280px) {
-  .office-list {
-    padding: 124px 20px 96px;
+@media (max-width: 1180px) {
+  .office-list__kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .office-list__topic {
@@ -336,29 +566,8 @@ function durationOf(member: OfficePresenceItem): number {
     padding: 144px var(--app-space-2) 196px;
   }
 
-  .office-list__bulkbar {
-    flex-wrap: wrap;
-    gap: var(--app-space-2);
-    padding: var(--app-space-2) var(--app-space-3);
-  }
-
-  .office-list__item {
-    gap: var(--app-space-2);
-    padding: 0 var(--app-space-3) 0 var(--app-space-2);
-  }
-
-  .office-list__main {
-    gap: var(--app-space-2);
-    padding: 10px 0;
-  }
-
-  .office-list__identity {
-    min-width: 96px;
-    flex: 1 1 auto;
-  }
-
-  .office-list__duration {
-    min-width: auto;
+  .office-list__kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 </style>
