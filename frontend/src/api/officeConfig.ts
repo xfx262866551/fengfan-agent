@@ -75,6 +75,10 @@ export interface OfficeAISeatConfig {
 export interface OfficeAISeatUpdate {
   agent_ids: string[]
   automation_ids: string[]
+  create_agent?: {
+    name: string
+    description?: string
+  }
 }
 
 type ApiEnvelope<T> = { success: boolean; data: T; message?: string }

@@ -4,6 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
 
 	werrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -60,10 +64,23 @@ func (s *OfficeAISeatService) UpdateAISeats(
 	if err != nil {
 		return nil, err
 	}
-	if len(req.AgentIDs)+len(req.AutomationIDs) > officeAISeatMaxPerDepartment {
+	agentIDs := append([]string(nil), req.AgentIDs...)
+	var quickName, quickDesc string
+	if req.CreateAgent != nil {
+		quickName = strings.TrimSpace(req.CreateAgent.Name)
+		quickDesc = strings.TrimSpace(req.CreateAgent.Description)
+		if quickName == "" || utf8.RuneCountInString(quickName) > 64 {
+			return nil, werrors.NewValidationError("共享智能体名称不能为空且不超过 64 个字符")
+		}
+	}
+	extraCount := 0
+	if quickName != "" {
+		extraCount = 1
+	}
+	if len(agentIDs)+extraCount+len(req.AutomationIDs) > officeAISeatMaxPerDepartment {
 		return nil, werrors.NewValidationError("单个部门最多启用 8 个 AI 工位")
 	}
-	if err := validateUniqueAISeatIDs(req.AgentIDs); err != nil {
+	if err := validateUniqueAISeatIDs(agentIDs); err != nil {
 		return nil, err
 	}
 	if err := validateUniqueAISeatIDs(req.AutomationIDs); err != nil {
@@ -73,25 +90,54 @@ func (s *OfficeAISeatService) UpdateAISeats(
 		return nil, werrors.NewServiceUnavailableError("AI 工位存储服务未配置")
 	}
 
+	caller := types.CallerFromContext(ctx)
+
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var department types.Tenant
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("id = ? AND parent_id IS NOT NULL", scope.DeptTenantID).
+			Where("id = ?", scope.DeptTenantID).
 			First(&department).Error; err != nil {
 			return err
+		}
+		isValidOrgUnit := department.ID == scope.CompanyTenantID ||
+			(department.ParentID != nil && *department.ParentID == scope.CompanyTenantID)
+		if !isValidOrgUnit {
+			return werrors.NewForbiddenError("仅可管理本公司及下属部门的 AI 工位")
 		}
 		if !isOfficeTenantActive(department.Status) {
 			return werrors.NewForbiddenError("目标部门已停用")
 		}
-		if len(req.AgentIDs) > 0 {
+		if quickName != "" {
+			if quickDesc == "" {
+				quickDesc = quickName + "（部门共享 AI 数字员工）"
+			}
+			newAgent := &types.CustomAgent{
+				ID:                uuid.NewString(),
+				Name:              quickName,
+				Description:       quickDesc,
+				TenantID:          scope.DeptTenantID,
+				CreatedBy:         caller.UserID,
+				Visibility:        types.AgentVisibilityDepartment,
+				OfficeSeatEnabled: true,
+				Config: types.CustomAgentConfig{
+					AgentMode:       types.AgentModeSmartReasoning,
+					KBSelectionMode: "all",
+				},
+			}
+			if err := tx.Create(newAgent).Error; err != nil {
+				return err
+			}
+			agentIDs = append(agentIDs, newAgent.ID)
+		}
+		if len(agentIDs) > 0 {
 			var matched int64
 			if err := tx.Model(&types.CustomAgent{}).
 				Where("tenant_id = ? AND id IN ? AND visibility = ? AND is_builtin = ?",
-					scope.DeptTenantID, req.AgentIDs, types.AgentVisibilityDepartment, false).
+					scope.DeptTenantID, agentIDs, types.AgentVisibilityDepartment, false).
 				Count(&matched).Error; err != nil {
 				return err
 			}
-			if matched != int64(len(req.AgentIDs)) {
+			if matched != int64(len(agentIDs)) {
 				return werrors.NewForbiddenError("仅可启用本部门非内置的共享智能体")
 			}
 		}
@@ -111,9 +157,9 @@ func (s *OfficeAISeatService) UpdateAISeats(
 			Update("office_seat_enabled", false).Error; err != nil {
 			return err
 		}
-		if len(req.AgentIDs) > 0 {
+		if len(agentIDs) > 0 {
 			if err := tx.Model(&types.CustomAgent{}).
-				Where("tenant_id = ? AND id IN ?", scope.DeptTenantID, req.AgentIDs).
+				Where("tenant_id = ? AND id IN ?", scope.DeptTenantID, agentIDs).
 				Update("office_seat_enabled", true).Error; err != nil {
 				return err
 			}
@@ -130,13 +176,13 @@ func (s *OfficeAISeatService) UpdateAISeats(
 				return err
 			}
 		}
+		req.AgentIDs = agentIDs
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	caller := types.CallerFromContext(ctx)
 	details, _ := json.Marshal(map[string]any{
 		"dept_tenant_id": scope.DeptTenantID,
 		"agent_ids":      req.AgentIDs, "automation_ids": req.AutomationIDs,

@@ -77,10 +77,17 @@ type OfficeAISeatOptions struct {
 	Automations []OfficeAISeatCandidate `json:"automations"`
 }
 
+// OfficeQuickSharedAgent 支持管理员在部门 AI 工位面板一键创建并上架部门共享智能体。
+type OfficeQuickSharedAgent struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+}
+
 // OfficeAISeatUpdate 是 AI 工位勾选写入契约。
 type OfficeAISeatUpdate struct {
-	AgentIDs      []string `json:"agent_ids"`
-	AutomationIDs []string `json:"automation_ids"`
+	AgentIDs      []string                `json:"agent_ids"`
+	AutomationIDs []string                `json:"automation_ids"`
+	CreateAgent   *OfficeQuickSharedAgent `json:"create_agent,omitempty"`
 }
 
 // OfficeZoneRef 是一个活跃部门分区（或总部专区）的白名单 DTO。

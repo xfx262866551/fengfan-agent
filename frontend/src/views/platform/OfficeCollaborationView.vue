@@ -1,97 +1,766 @@
 <template>
-  <div class="office-view" :style="{ background: atmospherePalette.stageGradient }">
-    <!-- 3D 画布容器（仅在 3d 模式与 WebGL 可用时渲染） -->
-    <div ref="sceneHost" class="office-view__stage" :class="{ 'is-hidden': effectiveMode !== '3d' }"></div>
+  <div
+    class="office-view"
+    :class="{ 'is-night': isNightMode }"
+    @keydown="onGlobalKeydown"
+  >
+    <!-- ==================== 1. 顶部毛玻璃统计与控制栏（8px 网格对齐） ==================== -->
+    <header class="office-topbar glass-panel">
+      <div class="office-topbar__brand">
+        <span class="office-topbar__logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M3 10l9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V10Z" />
+            <path d="M9 22V12h6v10" />
+          </svg>
+        </span>
+        <div class="office-topbar__titles">
+          <h1 class="office-topbar__title">{{ t('officeCollaboration.hud.title') }}</h1>
+          <span class="office-topbar__subtitle">{{ scopeName }}</span>
+        </div>
+      </div>
 
-    <!-- 2D 平面图 / 列表降级（任务186/A97：同步支持 L1 园区总览） -->
-    <Office2DFloorPlan
-      v-if="effectiveMode === '2d'"
-      :members="visibleMembers"
-      :screen-saver="screenSaver"
-      :selected-ids="selectedIds"
-      :selectable="canBatch"
-      :campus-view="campusView"
-      :active-floor="activeFloor"
-      :floors="campusFloors"
-      :rooms="campusRooms"
-      :rooms-by-floor="campusRoomsByFloor"
-      @pick="onPickMember"
-      @pick-room="enterDepartment"
-    />
-    <OfficeMemberList
-      v-else-if="effectiveMode === 'list'"
-      :members="visibleMembers"
-      :selected-ids="selectedIds"
-      :selectable="canBatch"
-      @pick="onPickMember"
-      @toggle-select="toggleSelect"
-      @toggle-select-all="setSelection"
-      @bulk-directive="openBulkDrawer"
-    />
+      <div class="office-topbar__metrics">
+        <div class="office-metric-pill">
+          <span class="office-metric-pill__label">部门总数</span>
+          <strong class="office-metric-pill__num">{{ simSnapshot.stats.totalDepartments }}</strong>
+        </div>
+        <div class="office-metric-pill">
+          <span class="office-metric-pill__label">真人成员</span>
+          <strong class="office-metric-pill__num">{{ simSnapshot.stats.humanCount }}</strong>
+        </div>
+        <div class="office-metric-pill is-ai">
+          <span class="office-metric-pill__label">AI 数字员工</span>
+          <strong class="office-metric-pill__num">{{ simSnapshot.stats.aiCount }}</strong>
+        </div>
+        <div class="office-metric-pill is-highlight">
+          <span class="office-metric-pill__label">工作中</span>
+          <strong class="office-metric-pill__num">{{ simSnapshot.stats.workingCount }}</strong>
+        </div>
+      </div>
 
-    <!-- HUD：左上计数 / 园区面包屑与楼层切换 + 右上查找员工与视图切换 -->
-    <OfficeHudBar
-      v-model:dept-tenant-id="deptTenantId"
-      v-model:view-mode="viewMode"
-      v-model:active-page="activePage"
-      v-model:search-keyword="searchKeyword"
-      v-model:campus-view="campusView"
-      :active-floor="activeFloor"
-      v-model:time-mode="timeMode"
-      v-model:weather="weatherKind"
-      :total-members="totalMembers"
-      :working-members="workingMembers"
-      :scope-name="scopeName"
-      :departments="departments"
-      :show-dept-switcher="authStore.isCompanyAdmin"
-      :show-view-switcher="showViewSwitcher"
-      :show-campus-nav="showCampusNav"
-      :floors="campusFloors"
-      :rooms="campusRooms"
-      :active-dept-name="activeDeptName"
-      :clock-text="clockSnapshot.clockText"
-      :atmosphere-summary="clockSnapshot.summaryLabel"
-      :architect-open="architectVisible"
-      :can-audit="canAudit"
-      :can-manage="canAudit"
-      :avatar-skin="avatarSkin"
-      :screen-saver="screenSaver"
-      :streaming="streaming"
-      :members="items"
-      :page-count="pageCount"
-      @update:active-floor="onHudFloorSelect"
-      @focus-member="onFocusMember"
-      @pick-room="enterDepartment"
-      @toggle-architect="architectVisible = !architectVisible"
-      @toggle-skin="onToggleSkin"
-      @toggle-saver="onToggleSaver"
-      @open-ledger="ledgerVisible = true"
-      @open-config="configVisible = true"
-    />
+      <div class="office-topbar__search">
+        <svg class="office-topbar__search-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="11" cy="11" r="7" />
+          <path d="M20 20l-3.5-3.5" />
+        </svg>
+        <input
+          ref="searchInputRef"
+          :value="searchKeyword"
+          type="text"
+          class="office-topbar__search-input"
+          placeholder="搜索部门、员工或 AI 数字员工..."
+          @input="onSearchInput"
+        />
+        <OfficeIconButton
+          v-if="searchKeyword"
+          icon="close"
+          label="清空搜索"
+          size="sm"
+          variant="ghost"
+          @click="clearSearch"
+        />
+      </div>
 
-    <!-- WebGL 降级提示条：明确告诉用户"没坏，只是换了个视图" -->
-    <div v-if="degraded" class="office-view__degrade">
-      <t-icon name="info-circle" />
-      <span>{{ t('officeCollaboration.degradedNotice') }}</span>
-      <t-button size="small" variant="text" @click="retryWebGL">
-        {{ t('officeCollaboration.retryWebGL') }}
-      </t-button>
+      <div class="office-topbar__actions">
+        <div v-if="showViewSwitcher" class="office-view-group" role="radiogroup" aria-label="视图切换">
+          <OfficeIconButton
+            icon="view-3d"
+            label="等距 3D 陶土视图"
+            shortcut="1"
+            size="sm"
+            :variant="viewMode === '3d' ? 'primary' : 'ghost'"
+            @click="viewMode = '3d'"
+          />
+          <OfficeIconButton
+            icon="view-2d"
+            label="2D 建筑平面视图"
+            shortcut="2"
+            size="sm"
+            :variant="viewMode === '2d' ? 'primary' : 'ghost'"
+            @click="viewMode = '2d'"
+          />
+          <OfficeIconButton
+            icon="view-list"
+            label="员工编队列表视图"
+            shortcut="3"
+            size="sm"
+            :variant="viewMode === 'list' ? 'primary' : 'ghost'"
+            @click="viewMode = 'list'"
+          />
+        </div>
+
+        <OfficeIconButton
+          :icon="isNightMode ? 'sun' : 'moon'"
+          :label="isNightMode ? '切换日间暖阳' : '切换静谧夜景'"
+          size="sm"
+          @click="toggleNightMode"
+        />
+
+        <div class="office-clock-badge" aria-label="当前时间">
+          <span class="office-clock-badge__dot" :class="{ 'is-live': streaming }"></span>
+          <span class="office-clock-badge__time">{{ liveClockHMS }}</span>
+        </div>
+
+        <OfficeIconButton
+          class="office-topbar__drawer-btn"
+          icon="panel-right"
+          label="展开或收起右侧详情抽屉"
+          size="sm"
+          :variant="rightDrawerOpen ? 'active' : 'default'"
+          @click="rightDrawerOpen = !rightDrawerOpen"
+        />
+      </div>
+    </header>
+
+    <!-- ==================== 2. 中间左/中/右 CSS Grid 三栏工作台（280px / 1fr / 300px） ==================== -->
+    <div class="office-grid">
+      <!-- 左栏 280px：真实部门列表 + 容量进度条 + 底部新增部门图标按钮 -->
+      <aside class="office-left glass-panel" aria-label="部门空间列表">
+        <div class="office-panel-head">
+          <div class="office-panel-head__titles">
+            <h2 class="office-panel-head__title">部门空间</h2>
+            <span class="office-panel-head__count">{{ simSnapshot.filteredDepartments.length }}</span>
+          </div>
+          <div v-if="canAudit" class="office-panel-head__btns">
+            <OfficeIconButton
+              icon="bot"
+              label="派驻部门共享 AI 数字员工"
+              shortcut="A"
+              size="sm"
+              :disabled="!simSnapshot.departments.length"
+              @click="openAISeatModal()"
+            />
+            <OfficeIconButton
+              icon="user-plus"
+              label="添加真实员工账号入驻部门"
+              shortcut="E"
+              size="sm"
+              :disabled="!simSnapshot.departments.length"
+              @click="openHumanAddModal()"
+            />
+            <OfficeIconButton
+              v-if="authStore.isCompanyAdmin"
+              icon="plus"
+              label="新增真实部门空间"
+              shortcut="N"
+              size="sm"
+              variant="primary"
+              @click="openCreateDeptModal"
+            />
+          </div>
+        </div>
+
+        <div v-if="simSnapshot.filteredDepartments.length" class="office-dept-list">
+          <div
+            v-for="dept in simSnapshot.filteredDepartments"
+            :key="dept.id"
+            class="office-dept-card"
+            :class="{
+              'is-selected':
+                simSnapshot.selection?.kind === 'department' && simSnapshot.selection.id === dept.id,
+            }"
+            role="button"
+            tabindex="0"
+            @click="selectDepartment(dept.id)"
+            @keydown.enter.prevent="selectDepartment(dept.id)"
+          >
+            <div class="office-dept-card__top">
+              <span class="office-dept-card__dot" :style="{ backgroundColor: dept.color }"></span>
+              <span class="office-dept-card__name">{{ dept.name }}</span>
+              <span v-if="dept.aiCount > 0" class="office-dept-card__ai-tag">🤖 {{ dept.aiCount }}</span>
+              <span class="office-dept-card__ratio">{{ dept.humanCount }}/{{ dept.capacity }}</span>
+            </div>
+
+            <div class="office-dept-card__bar">
+              <div
+                class="office-dept-card__fill"
+                :style="{
+                  width: `${dept.loadPercent}%`,
+                  backgroundColor: dept.color,
+                }"
+              ></div>
+            </div>
+
+            <div class="office-dept-card__foot">
+              <span class="office-dept-card__status" :class="`is-${dept.loadStatus}`">
+                {{ dept.loadLabel }}
+              </span>
+              <div v-if="canAudit" class="office-dept-card__actions" @click.stop>
+                <OfficeIconButton
+                  icon="bot"
+                  label="派驻该部门 AI 数字员工"
+                  size="sm"
+                  variant="ghost"
+                  @click="openAISeatModal(dept.backendTenantId)"
+                />
+                <OfficeIconButton
+                  icon="user-plus"
+                  label="添加真实员工入驻该部门"
+                  size="sm"
+                  variant="ghost"
+                  @click="openHumanAddModal(dept.backendTenantId)"
+                />
+                <OfficeIconButton
+                  v-if="authStore.isCompanyAdmin"
+                  icon="edit"
+                  label="编辑该部门空间"
+                  size="sm"
+                  variant="ghost"
+                  @click="openEditDeptModal(dept)"
+                />
+                <OfficeIconButton
+                  v-if="authStore.isCompanyAdmin && !dept.isHq"
+                  icon="trash"
+                  label="封存移除该部门"
+                  size="sm"
+                  variant="danger"
+                  @click="requestDeleteDept(dept)"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div v-else class="office-panel-empty">
+          <p class="office-panel-empty__text">
+            {{ searchKeyword ? '未找到匹配的部门或成员' : '暂无部门，点击下方图标创建第一个部门' }}
+          </p>
+        </div>
+
+        <div v-if="authStore.isCompanyAdmin" class="office-left__footer">
+          <OfficeIconButton
+            icon="plus"
+            label="新增真实部门空间"
+            shortcut="N"
+            size="lg"
+            variant="primary"
+            @click="openCreateDeptModal"
+          />
+        </div>
+      </aside>
+
+      <!-- 中栏 1fr：等距 3D 陶土主舞台（含 2D / 列表切换与空数据引导） -->
+      <main class="office-center glass-panel">
+        <div
+          ref="sceneHost"
+          class="office-view__stage"
+          :class="{ 'is-hidden': effectiveMode !== '3d' }"
+        ></div>
+
+        <div v-if="effectiveMode === '3d'" class="office-stage-controls">
+          <OfficeIconButton
+            icon="reset"
+            label="重置 50°/45° 等距视角"
+            shortcut="R"
+            size="sm"
+            @click="onResetCamera"
+          />
+          <OfficeIconButton
+            icon="focus"
+            label="聚焦当前选中对象"
+            shortcut="F"
+            size="sm"
+            :disabled="!simSnapshot.selection"
+            @click="onFocusSelected"
+          />
+        </div>
+
+        <div v-if="simSnapshot.departments.length === 0 && !loading" class="office-empty-guide glass-panel">
+          <div class="office-empty-guide__badge" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8">
+              <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3Z" />
+              <path d="M12 8v8M8 12h8" />
+            </svg>
+          </div>
+          <h3 class="office-empty-guide__title">欢迎来到数字陶土办公室</h3>
+          <p class="office-empty-guide__desc">
+            当前暂无活跃办公分区，点击下方图标添加第一个部门，即刻开启等距 3D 办公协同。
+          </p>
+          <OfficeIconButton
+            v-if="authStore.isCompanyAdmin"
+            icon="plus"
+            label="添加第一个部门"
+            shortcut="N"
+            size="lg"
+            variant="primary"
+            @click="openCreateDeptModal"
+          />
+        </div>
+
+        <!-- 2D 平面图 / 列表降级视图 -->
+        <Office2DFloorPlan
+          v-if="effectiveMode === '2d'"
+          class="office-embedded-alt"
+          :members="simMappedMembers"
+          :screen-saver="screenSaver"
+          :selected-ids="selectedIds"
+          :selectable="canBatch"
+          :campus-view="campusView"
+          :active-floor="activeFloor"
+          :floors="campusFloors"
+          :rooms="simMappedRooms"
+          :rooms-by-floor="campusRoomsByFloor"
+          @pick="onPickAltMember"
+          @pick-room="onPickAltRoom"
+        />
+        <OfficeMemberList
+          v-else-if="effectiveMode === 'list'"
+          class="office-embedded-alt"
+          :members="simMappedMembers"
+          :selected-ids="selectedIds"
+          :selectable="canBatch"
+          @pick="onPickAltMember"
+          @toggle-select="toggleSelect"
+          @toggle-select-all="setSelection"
+          @bulk-directive="openBulkDrawer"
+        />
+
+        <div v-if="degraded" class="office-view__degrade">
+          <t-icon name="info-circle" />
+          <span>{{ t('officeCollaboration.degradedNotice') }}</span>
+          <OfficeIconButton icon="reset" :label="t('officeCollaboration.retryWebGL')" size="sm" @click="retryWebGL" />
+        </div>
+      </main>
+
+      <!-- 右栏 300px（窄窗口 < 1200px 自动收起为右侧抽屉）：选中部门 / 真人成员 / AI 数字员工详情卡 -->
+      <div
+        v-if="rightDrawerOpen"
+        class="office-right-backdrop"
+        @click="rightDrawerOpen = false"
+      ></div>
+      <aside
+        class="office-right glass-panel"
+        :class="{ 'is-drawer-open': rightDrawerOpen }"
+        aria-label="选中详情面板"
+      >
+        <div class="office-panel-head">
+          <h2 class="office-panel-head__title">
+            {{
+              selectedEmployee
+                ? selectedEmployee.isAI
+                  ? 'AI 数字员工详情'
+                  : '员工账号详情'
+                : selectedDepartment
+                  ? '部门空间详情'
+                  : '详情面板'
+            }}
+          </h2>
+          <div class="office-panel-head__btns">
+            <OfficeIconButton
+              class="office-right__close-btn"
+              icon="close"
+              label="收起详情抽屉"
+              size="sm"
+              variant="ghost"
+              @click="rightDrawerOpen = false"
+            />
+          </div>
+        </div>
+
+        <!-- 态 A1：选中【AI 数字员工】（独立于真人账号业务流） -->
+        <div v-if="selectedEmployee && selectedEmployee.isAI" class="office-detail">
+          <div class="office-detail__hero is-ai-hero">
+            <span class="office-detail__avatar is-ai-avatar">🤖</span>
+            <div class="office-detail__identity">
+              <h3 class="office-detail__name">{{ selectedEmployee.name }}</h3>
+              <span class="office-detail__sub">
+                {{ selectedEmployee.seatKind === 'ai_automation' ? '流程自动化数字员工' : '共享智能体数字员工' }}
+              </span>
+            </div>
+          </div>
+
+          <div class="office-detail__kv">
+            <div class="office-detail__row">
+              <span class="office-detail__key">运行状态</span>
+              <span class="office-detail__status-pill is-ai-pill">
+                {{ selectedEmployee.screenBadge || EMPLOYEE_STATUS_META[selectedEmployee.status].label }}
+              </span>
+            </div>
+            <div class="office-detail__row">
+              <span class="office-detail__key">派驻部门</span>
+              <span class="office-detail__val">{{ selectedEmployeeDept?.name || '未分配' }}</span>
+            </div>
+          </div>
+
+          <div class="office-detail__section">
+            <span class="office-detail__sec-title">AI 数字员工交互与席位管理</span>
+            <div class="office-detail__icon-bar">
+              <OfficeIconButton
+                icon="focus"
+                label="镜头聚焦 AI 全息工位"
+                size="md"
+                @click="onFocusSelected"
+              />
+              <OfficeIconButton
+                v-if="selectedEmployee.backendUserId"
+                icon="directive"
+                label="向该 AI 数字员工派发指令或确认执行"
+                size="md"
+                variant="primary"
+                @click="onPickMember(selectedEmployee.backendUserId)"
+              />
+              <OfficeIconButton
+                v-if="canAudit"
+                icon="bot"
+                label="管理本部门 AI 数字员工上下架"
+                size="md"
+                @click="openAISeatModal(selectedEmployee.backendDeptTenantId)"
+              />
+              <OfficeIconButton
+                v-if="canAudit"
+                icon="trash"
+                label="从本部门撤下该 AI 数字员工"
+                size="md"
+                variant="danger"
+                @click="requestRemoveAISeat(selectedEmployee)"
+              />
+            </div>
+          </div>
+        </div>
+
+        <!-- 态 A2：选中【真实员工账号】（走真实岗位档案、批示时间轴、跨部调岗与离职交接） -->
+        <div v-else-if="selectedEmployee" class="office-detail">
+          <div class="office-detail__hero">
+            <span
+              class="office-detail__avatar"
+              :style="{ backgroundColor: selectedEmployeeDept?.color || '#8FC9BE' }"
+            >
+              {{ selectedEmployee.name.slice(0, 1) }}
+            </span>
+            <div class="office-detail__identity">
+              <h3 class="office-detail__name">{{ selectedEmployee.name }}</h3>
+              <span class="office-detail__sub">{{ selectedEmployee.role }}</span>
+            </div>
+          </div>
+
+          <div class="office-detail__kv">
+            <div class="office-detail__row">
+              <span class="office-detail__key">实时状态</span>
+              <span
+                class="office-detail__status-pill"
+                :style="{
+                  color: EMPLOYEE_STATUS_META[selectedEmployee.status].color,
+                  backgroundColor: EMPLOYEE_STATUS_META[selectedEmployee.status].bg,
+                }"
+              >
+                {{ EMPLOYEE_STATUS_META[selectedEmployee.status].badge }}
+                {{ selectedEmployee.screenBadge || EMPLOYEE_STATUS_META[selectedEmployee.status].label }}
+              </span>
+            </div>
+            <div class="office-detail__row">
+              <span class="office-detail__key">所属部门</span>
+              <span class="office-detail__val">{{ selectedEmployeeDept?.name || '未分配' }}</span>
+            </div>
+            <div class="office-detail__row">
+              <span class="office-detail__key">待办批示</span>
+              <strong class="office-detail__num">{{ selectedEmployee.pendingDirectiveCount ?? 0 }}</strong>
+            </div>
+          </div>
+
+          <div class="office-detail__section">
+            <span class="office-detail__sec-title">真实员工业务操作</span>
+            <div class="office-detail__icon-bar">
+              <OfficeIconButton
+                icon="focus"
+                label="镜头聚焦员工"
+                size="md"
+                @click="onFocusSelected"
+              />
+              <OfficeIconButton
+                v-if="selectedEmployee.backendUserId"
+                icon="directive"
+                :label="
+                  selectedEmployee.backendUserId === authStore.user?.id
+                    ? '打开我的个人控制台'
+                    : '查看推进时间轴与下发工作批示'
+                "
+                size="md"
+                variant="primary"
+                @click="onPickMember(selectedEmployee.backendUserId)"
+              />
+              <OfficeIconButton
+                v-if="canAudit"
+                icon="edit"
+                label="修改员工岗位头衔与固定工位"
+                size="md"
+                @click="openHumanEditModal(selectedEmployee)"
+              />
+              <OfficeIconButton
+                v-if="authStore.isCompanyAdmin && selectedEmployee.backendUserId !== authStore.user?.id"
+                icon="transfer"
+                label="办理跨部门调岗（真实权限迁移）"
+                size="md"
+                @click="openHumanLifecycle('transfer', selectedEmployee)"
+              />
+              <OfficeIconButton
+                v-if="authStore.isCompanyAdmin && selectedEmployee.backendUserId !== authStore.user?.id"
+                icon="trash"
+                label="办理离职与知识资产交接"
+                size="md"
+                variant="danger"
+                @click="openHumanLifecycle('offboard', selectedEmployee)"
+              />
+            </div>
+          </div>
+        </div>
+
+        <!-- 态 B：选中【部门空间】（真人成员列表与 AI 数字员工列表清晰分栏展示） -->
+        <div v-else-if="selectedDepartment" class="office-detail">
+          <div class="office-detail__hero">
+            <span
+              class="office-detail__avatar"
+              :style="{ backgroundColor: selectedDepartment.color }"
+            >
+              {{ selectedDepartment.name.slice(0, 1) }}
+            </span>
+            <div class="office-detail__identity">
+              <h3 class="office-detail__name">{{ selectedDepartment.name }}</h3>
+              <span class="office-detail__sub">{{ selectedDepartment.loadLabel }}</span>
+            </div>
+          </div>
+
+          <p class="office-detail__desc">{{ selectedDepartment.description }}</p>
+
+          <div class="office-detail__kv">
+            <div class="office-detail__row">
+              <span class="office-detail__key">真人成员 / 上限</span>
+              <strong class="office-detail__num">
+                {{ selectedDepartment.humanCount }} / {{ selectedDepartment.capacity }}
+              </strong>
+            </div>
+            <div class="office-detail__row">
+              <span class="office-detail__key">已派驻 AI 员工</span>
+              <strong class="office-detail__num">{{ selectedDepartment.aiCount }}</strong>
+            </div>
+            <div class="office-detail__row">
+              <span class="office-detail__key">空间负载</span>
+              <strong class="office-detail__num">{{ selectedDepartment.loadPercent }}%</strong>
+            </div>
+          </div>
+
+          <!-- 分区 1：真人账号成员 -->
+          <div class="office-detail__section">
+            <div class="office-detail__sec-head">
+              <span class="office-detail__sec-title">真人成员 ({{ selectedDeptHumans.length }})</span>
+              <OfficeIconButton
+                v-if="canAudit"
+                icon="user-plus"
+                label="添加真实员工账号入驻本部门"
+                size="sm"
+                variant="primary"
+                @click="openHumanAddModal(selectedDepartment.backendTenantId)"
+              />
+            </div>
+
+            <div v-if="selectedDeptHumans.length" class="office-mini-roster">
+              <div
+                v-for="emp in selectedDeptHumans"
+                :key="emp.id"
+                class="office-mini-emp"
+                role="button"
+                tabindex="0"
+                @click="selectEmployee(emp.id)"
+                @keydown.enter.prevent="selectEmployee(emp.id)"
+              >
+                <span class="office-mini-emp__badge">{{ EMPLOYEE_STATUS_META[emp.status].badge }}</span>
+                <div class="office-mini-emp__info">
+                  <span class="office-mini-emp__name">{{ emp.name }}</span>
+                  <span class="office-mini-emp__role">{{ emp.role }}</span>
+                </div>
+                <OfficeIconButton
+                  v-if="authStore.isCompanyAdmin && emp.backendUserId !== authStore.user?.id"
+                  icon="transfer"
+                  label="跨部门调岗"
+                  size="sm"
+                  variant="ghost"
+                  @click.stop="openHumanLifecycle('transfer', emp)"
+                />
+              </div>
+            </div>
+            <p v-else class="office-detail__empty-hint">暂无真人成员，点击右侧图标添加真实员工账号。</p>
+          </div>
+
+          <!-- 分区 2：独立共享 AI 数字员工席位 -->
+          <div class="office-detail__section">
+            <div class="office-detail__sec-head">
+              <span class="office-detail__sec-title">AI 数字员工 ({{ selectedDeptAIs.length }})</span>
+              <OfficeIconButton
+                v-if="canAudit"
+                icon="bot"
+                label="派驻或管理本部门共享 AI 数字员工"
+                size="sm"
+                @click="openAISeatModal(selectedDepartment.backendTenantId)"
+              />
+            </div>
+
+            <div v-if="selectedDeptAIs.length" class="office-mini-roster">
+              <div
+                v-for="ai in selectedDeptAIs"
+                :key="ai.id"
+                class="office-mini-emp is-ai-row"
+                role="button"
+                tabindex="0"
+                @click="selectEmployee(ai.id)"
+                @keydown.enter.prevent="selectEmployee(ai.id)"
+              >
+                <span class="office-mini-emp__badge">🤖</span>
+                <div class="office-mini-emp__info">
+                  <span class="office-mini-emp__name">{{ ai.name }}</span>
+                  <span class="office-mini-emp__role">{{ ai.screenBadge || ai.role }}</span>
+                </div>
+                <OfficeIconButton
+                  v-if="ai.backendUserId"
+                  icon="directive"
+                  label="向该 AI 数字员工派单"
+                  size="sm"
+                  variant="ghost"
+                  @click.stop="onPickMember(ai.backendUserId)"
+                />
+              </div>
+            </div>
+            <p v-else class="office-detail__empty-hint">
+              暂未派驻共享 AI 数字员工，点击右侧机器人图标即可从共享智能体/自动化中上架。
+            </p>
+          </div>
+
+          <div v-if="authStore.isCompanyAdmin" class="office-detail__section">
+            <span class="office-detail__sec-title">部门操作</span>
+            <div class="office-detail__icon-bar">
+              <OfficeIconButton
+                icon="focus"
+                label="镜头聚焦该房间"
+                size="md"
+                @click="onFocusSelected"
+              />
+              <OfficeIconButton
+                icon="edit"
+                label="修改部门名称/配色/上限"
+                size="md"
+                @click="openEditDeptModal(selectedDepartment)"
+              />
+              <OfficeIconButton
+                v-if="!selectedDepartment.isHq"
+                icon="trash"
+                label="封存停用该部门"
+                size="md"
+                variant="danger"
+                @click="requestDeleteDept(selectedDepartment)"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div v-else class="office-panel-empty">
+          <p class="office-panel-empty__text">点击左侧列表或 3D 房间/小人查看详情</p>
+        </div>
+      </aside>
     </div>
 
-    <div v-if="loading && !items.length" class="office-view__loading">
-      <t-icon name="loading" size="32px" />
-      <p>{{ t('officeCollaboration.loading') }}</p>
+    <!-- ==================== 3. 底部实时统计状态栏 + 纯图标快捷操作栏 ==================== -->
+    <footer class="office-statusbar glass-panel">
+      <div class="office-statusbar__stats">
+        <div class="office-stat-item">
+          <span class="office-stat-item__dot is-online"></span>
+          <span class="office-stat-item__label">在线席位</span>
+          <strong class="office-stat-item__num">{{ simSnapshot.stats.onlineCount }}</strong>
+        </div>
+        <div class="office-stat-item">
+          <span class="office-stat-item__dot is-ai"></span>
+          <span class="office-stat-item__label">AI 员工</span>
+          <strong class="office-stat-item__num">{{ simSnapshot.stats.aiCount }}</strong>
+        </div>
+        <div class="office-stat-item">
+          <span class="office-stat-item__dot is-dept"></span>
+          <span class="office-stat-item__label">活跃部门</span>
+          <strong class="office-stat-item__num">{{ simSnapshot.stats.totalDepartments }}</strong>
+        </div>
+        <div class="office-stat-item">
+          <span class="office-stat-item__dot is-load"></span>
+          <span class="office-stat-item__label">平均负载</span>
+          <strong class="office-stat-item__num">{{ simSnapshot.stats.avgLoadPercent }}%</strong>
+        </div>
+      </div>
+
+      <div class="office-statusbar__actions">
+        <OfficeIconButton
+          v-if="authStore.isCompanyAdmin"
+          icon="plus"
+          label="新增部门空间"
+          shortcut="N"
+          size="sm"
+          @click="openCreateDeptModal"
+        />
+        <OfficeIconButton
+          v-if="canAudit"
+          icon="user-plus"
+          label="添加真实员工账号"
+          shortcut="E"
+          size="sm"
+          :disabled="!simSnapshot.departments.length"
+          @click="openHumanAddModal()"
+        />
+        <OfficeIconButton
+          v-if="canAudit"
+          icon="bot"
+          label="派驻部门共享 AI 数字员工"
+          shortcut="A"
+          size="sm"
+          :disabled="!simSnapshot.departments.length"
+          @click="openAISeatModal()"
+        />
+        <OfficeIconButton
+          v-if="authStore.isCompanyAdmin"
+          icon="palette"
+          label="企业品牌与办公室外观配置"
+          size="sm"
+          @click="openBrandConfig"
+        />
+        <OfficeIconButton
+          icon="reset"
+          label="重置等距镜头"
+          shortcut="R"
+          size="sm"
+          @click="onResetCamera"
+        />
+        <OfficeIconButton
+          icon="sparkles"
+          label="唤醒统一 AI 助手对话舱"
+          shortcut="⌘J"
+          size="sm"
+          :variant="chatDockOpen || assistantStore.visible ? 'primary' : 'default'"
+          @click="chatDockOpen = !chatDockOpen"
+        />
+        <OfficeIconButton
+          icon="folder"
+          label="本地文件夹项目工作区"
+          size="sm"
+          :variant="localProjectStore.hasProject ? 'active' : 'default'"
+          @click="localProjectStore.openWorkspaceModal()"
+        />
+        <OfficeIconButton
+          v-if="canAudit"
+          icon="ledger"
+          label="上级指令追溯台账"
+          size="sm"
+          @click="openLedger()"
+        />
+        <OfficeIconButton
+          icon="console"
+          label="展开个人控制台"
+          size="sm"
+          @click="consoleVisible = true"
+        />
+      </div>
+    </footer>
+
+    <!-- 可唤醒悬浮统一 AI 助手对话舱 -->
+    <div v-if="chatDockOpen || isUnassigned" class="office-floating-chat">
+      <OfficeBottomChatBar />
     </div>
 
-    <div v-else-if="loadError" class="office-view__error">
-      <t-icon name="error-circle" size="32px" />
-      <p>{{ loadError }}</p>
-      <t-button size="small" theme="primary" @click="reload">
-        {{ t('officeCollaboration.retry') }}
-      </t-button>
-    </div>
+    <UnassignedReceptionCard v-if="isUnassigned" />
 
-    <!-- 任务183/A94：点击工位滑出的员工协同与指令抽屉 -->
+    <!-- 企业既有协同抽屉（兼容真人批示时间轴与 AI 数字员工指令确认执行） -->
     <EmployeeActivityDrawer
       v-model:visible="drawerVisible"
       :tenant-id="tenantId"
@@ -102,83 +771,32 @@
       @open-ledger="openLedger"
     />
 
+    <!-- 原有真实员工跨部门调岗与离职资产交接向导 -->
+    <MemberLifecycleDialog
+      v-model:visible="lifecycleVisible"
+      :mode="lifecycleMode"
+      :member="lifecycleTarget"
+      @completed="onConfigUpdated"
+    />
+
     <OfficeConfigDrawer
       v-model:visible="configVisible"
       :tenant-id="tenantId"
       :preset-dept-tenant-id="deptTenantId || undefined"
       :company-admin="authStore.isCompanyAdmin"
       :department-admin="authStore.isDepartmentAdmin"
+      :initial-tab="configInitialTab"
       @updated="onConfigUpdated"
     />
 
-    <!-- 双点医院式实时区域蓝图与工位编排侧栏（非模态磨砂面板，保持 3D 沙盘实时联动） -->
-    <OfficeZoneArchitectDrawer
-      v-if="canAudit"
-      v-model:visible="architectVisible"
-      :tenant-id="tenantId"
-      :active-dept-tenant-id="activeDeptTenantId || undefined"
-      :company-admin="authStore.isCompanyAdmin"
-      :department-admin="authStore.isDepartmentAdmin"
-      :zones="zones"
-      @updated="onConfigUpdated"
-      @focus-room="enterDepartment"
-      @focus-member="onFocusMember"
-      @switch-floor="onSwitchFloor"
-    />
-
-    <!-- 任务183/A94：指令追溯台账（多条件检索 + 安全导出） -->
     <DirectiveAuditLedgerModal
       v-model:visible="ledgerVisible"
       :tenant-id="tenantId"
       :preset-target-user-id="ledgerPresetUser"
     />
 
-    <!-- 任务191/A102（决策 2 方案 A）：无部门 / 部门停用用户的临时接待工位。
-         此时 store.scope 为 "unassigned"，页面上没有任何同事，
-         这张卡负责解释原因并给出入部申请入口。 -->
-    <UnassignedReceptionCard v-if="isUnassigned" />
-
-    <!-- 左下角模拟经营游戏镜头快捷控制条（仅桌面 3D 沙盘态展示） -->
-    <div v-if="effectiveMode === '3d' && !isUnassigned" class="office-view__cam-bar">
-      <button type="button" class="office-view__cam-btn" @click="onResetCamera">
-        <t-icon name="focus" size="14px" />
-        <span>镜头归位</span>
-      </button>
-      <button
-        v-if="hasOwnSeat"
-        type="button"
-        class="office-view__cam-btn"
-        @click="onFocusMySeat"
-      >
-        <t-icon name="location" size="14px" />
-        <span>我的工位</span>
-      </button>
-      <button
-        v-if="canOverview && campusView === 'department'"
-        type="button"
-        class="office-view__cam-btn"
-        @click="backToOverview"
-      >
-        <t-icon name="view-module" size="14px" />
-        <span>{{ t('officeCollaboration.campus.overview') }}</span>
-      </button>
-    </div>
-
-    <!-- 任务191/A102（决策 2&3）：浮层式个人控制台（点本人工位/头像展开）。 -->
-    <button
-      type="button"
-      class="office-view__console-trigger"
-      @click="consoleVisible = true"
-    >
-      <span class="office-view__console-badge">
-        <t-icon name="user-circle" size="16px" />
-      </span>
-      <span>{{ t('officeShell.console.trigger') }}</span>
-    </button>
     <PersonalConsoleOverlay v-model:visible="consoleVisible" @open-panel="openBusinessPanel" />
 
-    <!-- 任务193/A104（D4）：高频业务内嵌面板。办公室留在后面，
-         面板只暴露「当前要处理什么」+ 打开完整页 / 让助手做两个出口。 -->
     <OfficeBusinessPanel
       :visible="businessPanelVisible"
       :title="businessPanelTitle"
@@ -191,62 +809,75 @@
       @open-item="openBusinessItem"
     />
 
-    <!-- 任务191/A102（决策 5）：底部常驻对话栏（与右侧面板共用同一会话 Store）。
-         复核返工（P1-2）：**无部门态也保留**——决策 2 方案 A 明确要求
-         临时接待工位旁仍有底部助手（助手会按 8-42 拒绝企业业务操作，
-         但"怎么加入部门"这类问题要能答）。 -->
-    <OfficeBottomChatBar class="office-view__chatbar" />
+    <!-- 严格分流的三套真实后端业务弹窗（部门空间 / 真实员工账号 / 共享 AI 数字员工） -->
+    <OfficeCrudModals
+      :mode="modalMode"
+      :tenant-id="tenantId"
+      :company-admin="authStore.isCompanyAdmin"
+      :can-manage="canAudit"
+      :can-create-system-user="canCreateSystemUser"
+      :departments="simSnapshot.departments"
+      :editing-dept="editingDept"
+      :editing-emp="editingEmp"
+      :preset-dept-tenant-id="presetDeptTenantId"
+      :confirm-title="confirmTitle"
+      :confirm-message="confirmMessage"
+      @close="modalMode = 'none'"
+      @submit-dept="handleDeptSubmit"
+      @refresh-backend="onConfigUpdated"
+      @confirm-delete="handleConfirmDelete"
+      @go-agents="goAgentsPage"
+      @open-config="configVisible = true"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
+import { useRoute, useRouter } from 'vue-router'
 
 import { useAuthStore } from '@/stores/auth'
 import { useOfficeCollaborationStore } from '@/stores/officeCollaboration'
-import { isWorkingStatus } from '@/components/office3d/officeSceneModel'
+import { useAssistantStore } from '@/stores/assistant'
+import { useLocalProjectStore } from '@/stores/localProject'
 import type { MonitorTextProvider } from '@/components/office3d/MonitorScreenRenderer'
 import {
   assignCampusSeats,
-  campusFloorAssignments,
   campusFloors as buildCampusFloors,
   campusLayoutSignature,
-  campusPageCount,
   campusPageOfSlot,
   campusPlanForFloor,
   campusRoomsKey,
   campusSeatSortKey,
-  CAMPUS_SLOTS_PER_PAGE,
-  resolveCampusZoneStyle,
   type CampusRoom,
   type CampusViewMode,
 } from '@/components/office3d/officeCampusModel'
-import OfficeHudBar from '@/components/office3d/OfficeHudBar.vue'
 import Office2DFloorPlan from '@/components/office3d/Office2DFloorPlan.vue'
 import OfficeMemberList from '@/components/office3d/OfficeMemberList.vue'
 import EmployeeActivityDrawer from '@/components/office3d/EmployeeActivityDrawer.vue'
 import DirectiveAuditLedgerModal from '@/components/office3d/DirectiveAuditLedgerModal.vue'
 import OfficeConfigDrawer from '@/components/office3d/OfficeConfigDrawer.vue'
-import OfficeZoneArchitectDrawer from '@/components/office3d/OfficeZoneArchitectDrawer.vue'
+import OfficeIconButton from '@/components/office3d/OfficeIconButton.vue'
+import OfficeCrudModals, { type OfficeModalMode } from '@/components/office3d/OfficeCrudModals.vue'
+import MemberLifecycleDialog, {
+  type LifecycleMemberTarget,
+} from '@/components/settings/MemberLifecycleDialog.vue'
 import {
-  atmospherePaletteFor,
-  buildClockSnapshot,
-  type TimeControlMode,
-  type WeatherKind,
-} from '@/components/office3d/officeAtmosphere'
-// 任务191/A102：办公室首页壳层的功能组件（菜单、控制台、接待工位）。
+  EMPLOYEE_STATUS_META,
+  OfficeSimEngine,
+  type SimDepartmentView,
+  type SimEmployee,
+  type SimEmployeeStatus,
+  type SimRenderSnapshot,
+} from '@/components/office3d/officeSimEngine'
+import type { OfficeIsometricStageHandle } from '@/components/office3d/OfficeIsometricStage'
 import OfficeBottomChatBar from '@/components/office-shell/OfficeBottomChatBar.vue'
 import PersonalConsoleOverlay from '@/components/office-shell/PersonalConsoleOverlay.vue'
 import OfficeBusinessPanel from '@/components/office-shell/OfficeBusinessPanel.vue'
-import { useAssistantStore } from '@/stores/assistant'
-import { useRoute, useRouter } from 'vue-router'
 import UnassignedReceptionCard from '@/components/office-shell/UnassignedReceptionCard.vue'
 import type { OfficeSceneHandle } from '@/components/office3d/OfficeScene'
-// 任务186/187 复核返工 P2-1②：品牌工具全部从**零 three** 的 officeBrandModel 取。
-// 原先从 OfficeBrandRenderer 导入会把 three 拖进本组件的静态依赖图，
-// 让 2D/列表降级用户也白下载 vendor-three。
 import {
   brandInputFrom,
   brandVersionOf,
@@ -255,46 +886,369 @@ import {
   normalizeAccentColor,
   type OfficeLogoBitmap,
 } from '@/components/office3d/officeBrandModel'
-import type { SupervisorDirective } from '@/api/officeCollaboration'
+import type { OfficePresenceItem, SupervisorDirective } from '@/api/officeCollaboration'
 import { getDirectiveInbox } from '@/api/officeCollaboration'
+import { createDepartment, setDepartmentStatus } from '@/api/organization/departments'
+import {
+  getOfficeAISeats,
+  updateOfficeAISeats,
+  updateOfficeDepartment,
+} from '@/api/officeConfig'
 import { listKnowledgeBases } from '@/api/knowledge-base'
 import { listAutomations } from '@/api/automation'
 import { listDocumentWorkflowsForScope } from '@/api/document-workflow'
-// 任务191/A102 复核返工（P1-5）：把办公室的"当前视图/选中对象"发布给助手。
 import { useAssistantPageContext } from '@/composables/useAssistantPageContext'
-
-// 任务182/A93 / 186/A97：数字员工办公室主视图。
-//
-// **three 在这里才被 import**：本文件本身是 /platform/office 的懒加载路由组件，
-// 加上下面这个 await import()，three 及其场景代码全部落在这个异步 chunk 里。
-// 主对话/登录页的 bundle 里一个字节的 three 都不会有（构建后用脚本核验）。
-//
-// 任务186 的核心改动是**更新分层**（6d P1-4 根除）：
-//   - `layoutSignature` 变化（组织版本/视图/楼层/部门/成员名单与工位/岗位/皮肤/品牌）
-//     → 才会重建房间与工位；
-//   - 纯状态帧（status / topic / pending）→ 只 `updateMember()`，**不重建、不打断飞行**。
 
 const store = useOfficeCollaborationStore()
 const authStore = useAuthStore()
+const assistantStore = useAssistantStore()
+const localProjectStore = useLocalProjectStore()
 const { t, te } = useI18n()
 const router = useRouter()
 const route = useRoute()
-const assistantStore = useAssistantStore()
 
 const sceneHost = ref<HTMLElement | null>(null)
+const searchInputRef = ref<HTMLInputElement | null>(null)
 const scene = ref<OfficeSceneHandle | null>(null)
+const isoStage = shallowRef<OfficeIsometricStageHandle | null>(null)
+
 const ledgerVisible = ref(false)
 const ledgerPresetUser = ref('')
-/** 任务191/A102：个人控制台浮层可见性。 */
 const consoleVisible = ref(false)
+const configVisible = ref(false)
+const configInitialTab = ref<'brand' | 'seats'>('brand')
+const chatDockOpen = ref(false)
+const rightDrawerOpen = ref(false)
+const isNightMode = ref(false)
 
-/**
- * 内嵌业务面板（任务193/A104）。
- *
- * 只有四类高频业务走这里（知识库、自动化、文档工作流、我的协同）；其余卡片
- * 是 fullscreen，直接跳旧深链。面板本身只放「当前要处理什么」的**白名单**摘要，
- * 不做列表分页与检索——那些留在完整页。
- */
+// 原有真实员工跨部门调岗与离职向导状态
+const lifecycleVisible = ref(false)
+const lifecycleMode = ref<'transfer' | 'offboard'>('transfer')
+const lifecycleTarget = ref<LifecycleMemberTarget | null>(null)
+
+const canCreateSystemUser = computed(() =>
+  Boolean(authStore.hasRole('admin') || authStore.isCompanyAdmin),
+)
+
+const nowRef = ref(new Date())
+let clockTimer: number | null = null
+const liveClockHMS = computed(() => {
+  const d = nowRef.value
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+})
+
+// ==================== 100% 权威真实后端态势投影引擎 ====================
+const tenantId = computed(() => authStore.effectiveTenantId ?? 0)
+const simEngine = new OfficeSimEngine({
+  scopeKey: `tenant-${tenantId.value || 'guest'}`,
+})
+const simSnapshot = ref<SimRenderSnapshot>(simEngine.getSnapshot())
+
+const unsubscribeSim = simEngine.subscribe((snap) => {
+  simSnapshot.value = snap
+  isoStage.value?.syncFromSnapshot(snap)
+})
+
+watch(tenantId, (nextTenant) => {
+  simEngine.setScopeKey(`tenant-${nextTenant || 'guest'}`)
+})
+
+const selectedDepartment = computed<SimDepartmentView | null>(() => {
+  const sel = simSnapshot.value.selection
+  if (sel?.kind === 'department') {
+    return simSnapshot.value.departments.find((d) => d.id === sel.id) ?? null
+  }
+  return null
+})
+
+const selectedEmployee = computed<SimEmployee | null>(() => {
+  const sel = simSnapshot.value.selection
+  if (sel?.kind === 'employee') {
+    return simSnapshot.value.employees.find((e) => e.id === sel.id) ?? null
+  }
+  return null
+})
+
+const selectedEmployeeDept = computed<SimDepartmentView | null>(() => {
+  const emp = selectedEmployee.value
+  if (!emp) return null
+  return simSnapshot.value.departments.find((d) => d.id === emp.deptId) ?? null
+})
+
+const selectedDeptHumans = computed<SimEmployee[]>(() => {
+  const dept = selectedDepartment.value
+  if (!dept) return []
+  return simSnapshot.value.employees.filter((e) => e.deptId === dept.id && !e.isAI)
+})
+
+const selectedDeptAIs = computed<SimEmployee[]>(() => {
+  const dept = selectedDepartment.value
+  if (!dept) return []
+  return simSnapshot.value.employees.filter((e) => e.deptId === dept.id && e.isAI)
+})
+
+// ==================== 严格分流的三套真实后端业务动作 ====================
+const modalMode = ref<OfficeModalMode>('none')
+const editingDept = ref<SimDepartmentView | null>(null)
+const editingEmp = ref<SimEmployee | null>(null)
+const presetDeptTenantId = ref<number | undefined>(undefined)
+const confirmTitle = ref('')
+const confirmMessage = ref('')
+let pendingDangerAction:
+  | { kind: 'archive-dept'; deptId: number; deptName: string }
+  | { kind: 'remove-ai'; emp: SimEmployee }
+  | null = null
+
+function openCreateDeptModal() {
+  editingDept.value = null
+  modalMode.value = 'dept-create'
+}
+
+function openEditDeptModal(dept: SimDepartmentView) {
+  editingDept.value = dept
+  modalMode.value = 'dept-edit'
+}
+
+function openHumanAddModal(targetBackendDeptId?: number) {
+  presetDeptTenantId.value =
+    targetBackendDeptId || selectedDepartment.value?.backendTenantId || tenantId.value
+  modalMode.value = 'human-add'
+}
+
+function openHumanEditModal(emp: SimEmployee) {
+  if (emp.isAI) return
+  editingEmp.value = emp
+  modalMode.value = 'human-edit'
+}
+
+function openHumanLifecycle(mode: 'transfer' | 'offboard', emp: SimEmployee) {
+  if (emp.isAI || !emp.backendUserId) return
+  const dept = simSnapshot.value.departments.find((d) => d.id === emp.deptId)
+  lifecycleMode.value = mode
+  lifecycleTarget.value = {
+    user_id: emp.backendUserId,
+    username: emp.name,
+    department_id: emp.backendDeptTenantId || dept?.backendTenantId,
+    department_name: dept?.name,
+  }
+  lifecycleVisible.value = true
+}
+
+function openAISeatModal(targetBackendDeptId?: number) {
+  presetDeptTenantId.value =
+    targetBackendDeptId ||
+    selectedDepartment.value?.backendTenantId ||
+    selectedEmployee.value?.backendDeptTenantId ||
+    tenantId.value
+  modalMode.value = 'ai-seats'
+}
+
+function openBrandConfig() {
+  configInitialTab.value = 'brand'
+  configVisible.value = true
+}
+
+function goAgentsPage() {
+  modalMode.value = 'none'
+  void router.push('/platform/agents')
+}
+
+function requestDeleteDept(dept: SimDepartmentView) {
+  if (!dept.backendTenantId || dept.isHq) return
+  pendingDangerAction = {
+    kind: 'archive-dept',
+    deptId: dept.backendTenantId,
+    deptName: dept.name,
+  }
+  confirmTitle.value = '确认封存移除部门'
+  confirmMessage.value = `确定封存停用部门「${dept.name}」吗？停用后该部门 3D 房间将从办公室收缩隐藏（历史数据保留）。`
+  modalMode.value = 'confirm-delete'
+}
+
+function requestRemoveAISeat(emp: SimEmployee) {
+  if (!emp.isAI || !emp.aiEntityId) return
+  pendingDangerAction = { kind: 'remove-ai', emp }
+  confirmTitle.value = '确认下架 AI 数字员工'
+  confirmMessage.value = `确定从当前部门撤下 AI 数字员工「${emp.name}」吗？（智能体/自动化本体不会被删除，随时可重新派驻）`
+  modalMode.value = 'confirm-delete'
+}
+
+async function handleDeptSubmit(payload: {
+  name: string
+  color: string
+  capacity: number
+  description: string
+}) {
+  const currentMode = modalMode.value
+  modalMode.value = 'none'
+  if (!tenantId.value) return
+
+  if (currentMode === 'dept-create') {
+    try {
+      const res = await createDepartment(payload.name)
+      const newTenantId = Number(
+        res?.department?.id ?? res?.data?.department?.id ?? res?.id ?? res?.data?.id ?? 0,
+      )
+      if (newTenantId > 0) {
+        simEngine.setDepartmentRoomMeta(newTenantId, {
+          capacity: payload.capacity,
+          description: payload.description,
+        })
+        await updateOfficeDepartment(tenantId.value, newTenantId, {
+          name: payload.name,
+          office_config: {
+            zone_color: payload.color,
+            floor_no: 1,
+            sort_order: (simSnapshot.value.departments.length + 1) * 10,
+          },
+        })
+        await onConfigUpdated()
+        simEngine.select({ kind: 'department', id: `dept-${newTenantId}` })
+        MessagePlugin.success(`真实部门「${payload.name}」已创建`)
+      }
+    } catch (err: any) {
+      MessagePlugin.error(err?.message || '创建部门失败')
+    }
+  } else if (currentMode === 'dept-edit' && editingDept.value?.backendTenantId) {
+    const targetId = editingDept.value.backendTenantId
+    try {
+      simEngine.setDepartmentRoomMeta(targetId, {
+        capacity: payload.capacity,
+        description: payload.description,
+      })
+      await updateOfficeDepartment(tenantId.value, targetId, {
+        name: payload.name,
+        office_config: {
+          zone_color: payload.color,
+          floor_no: 1,
+          sort_order: 10,
+        },
+      })
+      await onConfigUpdated()
+      MessagePlugin.success(`部门「${payload.name}」已更新`)
+    } catch (err: any) {
+      MessagePlugin.error(err?.message || '更新部门失败')
+    }
+  }
+}
+
+async function handleConfirmDelete() {
+  const action = pendingDangerAction
+  pendingDangerAction = null
+  modalMode.value = 'none'
+  if (!action) return
+
+  if (action.kind === 'archive-dept') {
+    try {
+      await setDepartmentStatus(action.deptId, 'disabled')
+      await onConfigUpdated()
+      MessagePlugin.success(`已封存部门「${action.deptName}」`)
+    } catch (err: any) {
+      MessagePlugin.error(err?.message || '封存部门失败')
+    }
+  } else if (action.kind === 'remove-ai') {
+    const emp = action.emp
+    const deptId = emp.backendDeptTenantId
+    if (!tenantId.value || !deptId || !emp.aiEntityId) return
+    try {
+      const resp = await getOfficeAISeats(
+        tenantId.value,
+        authStore.isCompanyAdmin ? deptId : undefined,
+      )
+      const data = resp?.data || resp
+      const nextAgents = (data?.agents || [])
+        .filter((a: any) => a.office_seat_enabled && a.id !== emp.aiEntityId)
+        .map((a: any) => a.id)
+      const nextAutos = (data?.automations || [])
+        .filter((au: any) => au.office_seat_enabled && au.id !== emp.aiEntityId)
+        .map((au: any) => au.id)
+      await updateOfficeAISeats(
+        tenantId.value,
+        authStore.isCompanyAdmin ? deptId : undefined,
+        { agent_ids: nextAgents, automation_ids: nextAutos },
+      )
+      await onConfigUpdated()
+      MessagePlugin.success(`已从部门撤下 AI 数字员工「${emp.name}」`)
+    } catch (err: any) {
+      MessagePlugin.error(err?.message || '撤下 AI 数字员工失败')
+    }
+  }
+}
+
+function selectDepartment(deptId: string) {
+  simEngine.select({ kind: 'department', id: deptId })
+  isoStage.value?.focusEntity({ kind: 'department', id: deptId })
+  if (typeof window !== 'undefined' && window.innerWidth < 980) {
+    rightDrawerOpen.value = true
+  }
+}
+
+function selectEmployee(empId: string) {
+  simEngine.select({ kind: 'employee', id: empId })
+  isoStage.value?.focusEntity({ kind: 'employee', id: empId })
+  if (typeof window !== 'undefined' && window.innerWidth < 980) {
+    rightDrawerOpen.value = true
+  }
+}
+
+function onSearchInput(ev: Event) {
+  const val = (ev.target as HTMLInputElement).value
+  searchKeyword.value = val
+  simEngine.setSearchQuery(val)
+}
+
+function clearSearch() {
+  searchKeyword.value = ''
+  simEngine.setSearchQuery('')
+}
+
+function toggleNightMode() {
+  isNightMode.value = !isNightMode.value
+  isoStage.value?.setNightMode(isNightMode.value)
+}
+
+function onFocusSelected() {
+  if (simSnapshot.value.selection) {
+    isoStage.value?.focusEntity(simSnapshot.value.selection)
+  }
+}
+
+function onGlobalKeydown(ev: KeyboardEvent) {
+  const tag = (ev.target as HTMLElement | null)?.tagName
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+    if (ev.key === 'Escape') {
+      ;(ev.target as HTMLElement).blur()
+    }
+    return
+  }
+  if (ev.key === 'Escape') {
+    if (modalMode.value !== 'none') modalMode.value = 'none'
+    else if (chatDockOpen.value) chatDockOpen.value = false
+    else if (rightDrawerOpen.value) rightDrawerOpen.value = false
+    return
+  }
+  if (ev.metaKey || ev.ctrlKey || ev.altKey) return
+  const k = ev.key.toLowerCase()
+  if (k === 'n' && authStore.isCompanyAdmin) {
+    ev.preventDefault()
+    openCreateDeptModal()
+  } else if (k === 'e' && canAudit.value && simSnapshot.value.departments.length > 0) {
+    ev.preventDefault()
+    openHumanAddModal()
+  } else if (k === 'a' && canAudit.value && simSnapshot.value.departments.length > 0) {
+    ev.preventDefault()
+    openAISeatModal()
+  } else if (k === 'r') {
+    ev.preventDefault()
+    onResetCamera()
+  } else if (k === 'f') {
+    ev.preventDefault()
+    onFocusSelected()
+  }
+}
+
+// ==================== 高频业务内嵌面板与既有企业能力桥接 ====================
 type PanelKind = 'knowledge-bases' | 'automations' | 'document-workflows' | 'my-collaboration'
 const businessPanelVisible = ref(false)
 const businessPanelKind = ref<PanelKind>('document-workflows')
@@ -327,20 +1281,8 @@ const businessPanelDescription = computed(() => {
   return te(key) ? t(key) : ''
 })
 
-/**
- * 面板里的列表行（任务193 返工 P1-1）：**按需拉真实业务列表**。
- *
- * 缺陷原貌：knowledge-bases / automations / document-workflows 三类直接
- * `return []`，my-collaboration 拿办公室同事列表冒充「我的协同」——四个面板
- * 全是空壳或错数据，用户点开看不到任何真业务。
- *
- * 现在的口径：每类调**自己的白名单只读接口**，只保留标题与一行元信息
- * （不取正文/文件名/路径/提问原文）。加载期间面板显示 loading；只有真的
- * 没有数据才显示空态。无有效租户时不发请求（直接空态），避免 409/400。
- */
 const businessPanelItems = ref<Array<{ id: string; title: string; meta?: string }>>([])
 const businessPanelLoading = ref(false)
-/** 每次打开递增，丢弃迟到的旧请求结果（快速切换卡片时不会串数据）。 */
 let businessPanelToken = 0
 
 const STATUS_FALLBACK: Record<string, string> = {
@@ -365,7 +1307,6 @@ function workflowStatusLabel(status: string): string {
 async function loadBusinessPanelItems(kind: PanelKind) {
   const token = ++businessPanelToken
   const tenant = tenantId.value
-  // 无有效租户：所有这四类接口都会 409/400，直接给空态。
   if (!tenant) {
     businessPanelItems.value = []
     businessPanelLoading.value = false
@@ -400,9 +1341,6 @@ async function loadBusinessPanelItems(kind: PanelKind) {
           meta: item.enabled ? '运行中' : '已暂停',
         }))
     } else if (kind === 'document-workflows') {
-      // 任务193 R2-P1-3：公司管理员必须看到**下属部门**的待审公文。
-      // `listDocumentWorkflowsForScope(0)` 会带 `?scope=all` 聚合总公司+全部部门；
-      // 传当前 tenant 只能看到自己那个空间，管理员的审批队列会被漏掉。
       const scopeTenant = authStore.isCompanyAdmin ? 0 : tenant
       const res = await listDocumentWorkflowsForScope(scopeTenant, 20)
       rows = (res?.data ?? [])
@@ -414,7 +1352,6 @@ async function loadBusinessPanelItems(kind: PanelKind) {
           meta: workflowStatusLabel(wf.status),
         }))
     } else {
-      // my-collaboration：**我的待回复批示**（真业务），不是办公室同事列表。
       const res = await getDirectiveInbox(tenant, 20)
       rows = (res?.data?.items ?? [])
         .filter((item) => item.id)
@@ -429,7 +1366,6 @@ async function loadBusinessPanelItems(kind: PanelKind) {
     businessPanelItems.value = rows
   } catch (err) {
     if (token !== businessPanelToken) return
-    // 面板是辅助入口，失败就空态，不打断办公室主场景。
     console.warn('[office] 业务面板列表加载失败', kind, err)
     businessPanelItems.value = []
   } finally {
@@ -463,7 +1399,6 @@ function askBusinessAssistant() {
 }
 
 function openBusinessItem(item: { id: string }) {
-  // 按当前面板类型跳到对应业务详情/操作，面板随后关闭。
   businessPanelVisible.value = false
   const kind = businessPanelKind.value
   if (kind === 'knowledge-bases') {
@@ -478,37 +1413,17 @@ function openBusinessItem(item: { id: string }) {
     void router.push(`/platform/automations?highlight=${encodeURIComponent(item.id)}`)
     return
   }
-  // my-collaboration（上级批示）：**跳「我的协同」页并带上这一条**。
-  //
-  // 任务193 R2-P1-2：上一轮在这里打开 `DirectiveAuditLedgerModal`（只读台账），
-  // 普通员工进去看不到「已读/回复」按钮——点了等于没地方操作。深链语义与
-  // `/api/v1/me/todos` 一致：`MyCollaborationView` 按 `directive_id` 定位到该条，
-  // 收件人在那里可以直接标记已读与回复。
   void router.push(`/platform/my-collaboration?directive_id=${encodeURIComponent(item.id)}`)
 }
 
-/** 协同抽屉：点工位/小人/显示器/2D/列表都落到这两个 ref 上。 */
 const drawerVisible = ref(false)
 const drawerUserId = ref('')
-/** 批量模式选中的员工（本部门多选）。 */
 const batchMode = ref(false)
-
-/** 视图模式：3d 首选，WebGL 失败自动切 2d。 */
 const viewMode = ref<'3d' | '2d' | 'list'>('3d')
-/** WebGL 是否已降级。 */
 const degraded = ref(false)
-
-/** 任务186：L1 园区总览 ↔ L2 单部门。 */
 const campusViewState = ref<CampusViewMode>('overview')
 const activeFloor = ref(1)
 
-/**
- * 视图模式的双向绑定：**切回总览必须同时还原全公司数据范围**。
- *
- * HUD 的面包屑直接 emit 'update:campusView'，若把它直连到 ref，
- * 就会绕过 backToOverview，导致总览里只剩刚下钻的那个部门
- * （实测：返回总览后部门芯片从 3 个变成 1 个）。
- */
 const campusView = computed<CampusViewMode>({
   get: () => campusViewState.value,
   set: (value: CampusViewMode) => {
@@ -531,7 +1446,6 @@ const deptTenantId = computed({
     activePage.value = 0
     selectedIds.value = []
     void reload()
-    // 无有效租户时不重开 SSE（隔离态没有实时态势，见 onMounted 注释）。
     if (tenantId.value) store.startStream(tenantId.value, value)
   },
 })
@@ -541,141 +1455,81 @@ const searchKeyword = ref('')
 const selectedIds = ref<string[]>([])
 
 const items = computed(() => store.items)
-const totalMembers = computed(() => store.totalMembers)
-const workingMembers = computed(() => store.workingMembers)
 const departments = computed(() => store.departments)
 const loading = computed(() => store.loading)
-const loadError = computed(() => store.lastError)
 const streaming = computed(() => store.streaming)
-
-const tenantId = computed(() => authStore.effectiveTenantId ?? 0)
-const configVisible = ref(false)
-const architectVisible = ref(false)
-
-// 世界时钟、昼夜光影与天气持久化偏好
-const PREF_TIME_MODE = 'weknora:office-time-mode:v1'
-const PREF_WEATHER = 'weknora:office-weather:v1'
-const timeMode = ref<TimeControlMode>(
-  (localStorage.getItem(PREF_TIME_MODE) as TimeControlMode) || 'auto',
-)
-const weatherKind = ref<WeatherKind>(
-  (localStorage.getItem(PREF_WEATHER) as WeatherKind) || 'clear',
-)
-const clockNow = ref(new Date())
-let clockTimer: number | null = null
-
-const clockSnapshot = computed(() =>
-  buildClockSnapshot({ timeMode: timeMode.value, weather: weatherKind.value }, clockNow.value),
-)
-const atmospherePalette = computed(() =>
-  atmospherePaletteFor(clockSnapshot.value.phase, weatherKind.value),
-)
-
-watch(timeMode, (v) => {
-  try {
-    localStorage.setItem(PREF_TIME_MODE, v)
-  } catch {
-    // ignore
-  }
-})
-watch(weatherKind, (v) => {
-  try {
-    localStorage.setItem(PREF_WEATHER, v)
-  } catch {
-    // ignore
-  }
-})
-
-/**
- * 园区是否可用：需要有分区数据。
- *
- * 部门管理员/员工拿到的是单部门快照，`zones` 只有本部门一个；
- * 他们不该看到「全公司总览」（RBAC），所以仅公司管理员进总览，
- * 其余角色直落 L2 本部门。
- */
 const zones = computed(() => store.zones)
 const showCampusNav = computed(() => zones.value.length > 0)
 const canOverview = computed(() => authStore.isCompanyAdmin && showCampusNav.value)
 
-/**
- * 任务191/A102（决策 2 方案 A）：无部门 / 部门停用的隔离态。
- *
- * 后端在任务 190 起返回 `scope: "unassigned"`；此时页面里没有任何同事，
- * 需要渲染「临时接待工位」而不是让人对着一张空场景发呆。
- */
-const isUnassigned = computed(
-  () =>
-    // 任务191/A102 复核返工（P1-2）：两种"无部门"都要算隔离态：
-    //  1. `store.scope === 'unassigned'`——有租户但部门被停用/无归属，
-    //     后端返回隔离态；
-    //  2. **完全没有租户**（新注册未加入任何空间，`effectiveTenantId` 为 0）
-    //     ——此时 `store.load()` 直接 early-return，scope 停在默认的 'self'，
-    //     若不在这里补一刀，页面就会渲染一个"什么都没有但不是隔离态"的空壳。
-    store.scope === 'unassigned' || !tenantId.value,
-)
-
-/**
- * 任务191/A102 复核返工（P1-2）：员工视角的同僚白名单模式。
- *
- * `department_peer` 是普通员工的可见范围档位（A101 新增）。该档位下：
- *   - 能看到本部门同僚与共享 AI 工位的白名单态；
- *   - 但**不能**查他人推进时间轴、不能对真人发令（后端 403）。
- * 抽屉据此走 peerMode：只展示摘要 + 「向助手询问」，不发那两条请求。
- */
+const isUnassigned = computed(() => store.scope === 'unassigned' || !tenantId.value)
 const peerMode = computed(() => store.scope === 'department_peer')
 
-const campusFloors = computed(() => buildCampusFloors(zones.value))
+const simMappedZones = computed(() =>
+  simSnapshot.value.departments.map((d, idx) => ({
+    tenant_id: d.backendTenantId ?? idx + 100,
+    name: d.name,
+    floor_no: 1,
+    sort_order: idx + 1,
+    zone_color: d.color,
+    is_hq: Boolean(d.isHq),
+    total_members: d.memberCount,
+    working_members: d.workingCount,
+    ai_seat_count: d.aiCount,
+  })),
+)
 
-watch(campusFloors, (fls) => {
-  if (fls.length && !fls.includes(activeFloor.value)) {
-    activeFloor.value = fls[0]!
-  }
-})
-
-const campusPlan = computed(() => campusPlanForFloor(zones.value, activeFloor.value))
+const campusFloors = computed(() => buildCampusFloors(simMappedZones.value))
+const campusPlan = computed(() => campusPlanForFloor(simMappedZones.value, activeFloor.value))
 const campusRooms = computed<CampusRoom[]>(() => campusPlan.value.rooms)
+const simMappedRooms = computed<CampusRoom[]>(() => campusRooms.value)
 
-/**
- * 全楼层房间映射（任务186/187 复核返工 P1-5③）。
- *
- * 2D 降级视图要按楼层分组展示，只传单层 rooms 会让其他楼层显示
- * 「0 个房间」。这里为每个可用楼层各算一份平面图（同一份 zones 派生，
- * 与 3D 的楼层归置结果完全一致）。
- */
 const campusRoomsByFloor = computed<Record<number, CampusRoom[]>>(() => {
   const out: Record<number, CampusRoom[]> = {}
   for (const floorNo of campusFloors.value) {
-    out[floorNo] = campusPlanForFloor(zones.value, floorNo).rooms
+    out[floorNo] = campusPlanForFloor(simMappedZones.value, floorNo).rooms
   }
   return out
 })
 
-/** 公司管理员在总览看全公司；L2 只看当前部门。 */
+const simMappedMembers = computed<OfficePresenceItem[]>(() =>
+  simSnapshot.value.filteredEmployees.map((emp, index) => {
+    const deptIdx = simSnapshot.value.departments.findIndex((d) => d.id === emp.deptId)
+    const dept = simSnapshot.value.departments[deptIdx]
+    const statusMap: Record<SimEmployeeStatus, OfficePresenceItem['status']> = {
+      working: 'drafting',
+      break: 'idle',
+      meeting: 'waiting_approval',
+      offline: 'idle',
+    }
+    return {
+      user_id: emp.backendUserId || emp.id,
+      user_name: emp.name,
+      dept_tenant_id: emp.backendDeptTenantId ?? dept?.backendTenantId ?? 1,
+      dept_name: dept?.name || '办公区',
+      status: statusMap[emp.status],
+      screen_badge: emp.screenBadge || EMPLOYEE_STATUS_META[emp.status].label,
+      topic_label: emp.role,
+      pending_directive_count: emp.pendingDirectiveCount ?? 0,
+      seat_kind: emp.seatKind,
+      ai_entity_id: emp.aiEntityId,
+      seat_index: emp.seatIndex ?? index + 1,
+      job_title: emp.role,
+      job_category: emp.jobCategory,
+      online_state:
+        emp.status === 'offline' ? 'offline' : emp.status === 'break' ? 'idle' : 'working',
+      since: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    } as OfficePresenceItem
+  }),
+)
+
 const activeDeptTenantId = computed(() => {
   if (campusView.value === 'overview') return deptTenantId.value
   return deptTenantId.value || store.snapshot?.scope_tenant_id || 0
 })
 
-const activeDeptName = computed(() => {
-  const id = activeDeptTenantId.value
-  return (
-    campusRooms.value.find((room) => room.tenantId === id)?.name ||
-    departments.value.find((dept) => dept.tenant_id === id)?.name ||
-    scopeName.value
-  )
-})
-
-/**
- * 单部门工位按稳定 seat_index 落槽后再分页（任务186/A97）。
- *
- * 原实现直接 `items.slice(page*24, ...)`：一旦有人离职，后面所有人的工位整体
- * 前移一格，同事会觉得"我的座位每天都在变"。现在先按 seat_index 定槽，
- * 槽位决定页码与页内位置，增删个人只影响自己的那一个槽。
- */
 const deptSlots = computed(() => {
-  // 任务187/A98：人类与 AI 工位同场渲染（design D4「人机同场」）。
-  // AI 工位由后端赋予 1000+ 的 seat_index（排在人类之后），因此这里**不过滤类型**，
-  // 只按部门裁剪；否则 AI 数字员工永远不会出现在 L2 场景里。
   const members = items.value.filter(
     (item) => item.dept_tenant_id === activeDeptTenantId.value,
   )
@@ -685,13 +1539,6 @@ const deptSlots = computed(() => {
   return { members, slots }
 })
 
-const pageCount = computed(() =>
-  campusView.value === 'overview'
-    ? 1
-    : campusPageCount([...deptSlots.value.slots.values()]),
-)
-
-/** 当前可见成员：总览看全量（HUD 搜索/计数用），L2 看当前部门当前页。 */
 const visibleMembers = computed(() => {
   if (campusView.value === 'overview') return items.value
   const { members, slots } = deptSlots.value
@@ -704,18 +1551,6 @@ const visibleMembers = computed(() => {
     )
 })
 
-/** 生效的渲染模式：3d 但已降级时走 2d。 */
-/**
- * 任务191/A102 复核返工（P1-4）：`<768px` 强制列表视图。
- *
- * spec R2.2 明确要求"`<768px` 自动切换列表 + 对话"——移动端不跑 3D/2D。
- * 这不仅是排版问题：3D 场景要下载 three + 建 WebGL 上下文，在手机上
- * 既慢又容易崩；列表 + 底部对话才是可用的形态。
- *
- * 用 matchMedia 而不是 resize 事件：它只在跨越断点时触发一次，且
- * 支持 `.addEventListener('change')`；同时保留 `matches` 的初值，
- * 首帧就是正确的视图（不会先闪一下 3D）。
- */
 const MOBILE_QUERY = '(max-width: 767px)'
 const isMobileViewport = ref(
   typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -727,32 +1562,14 @@ function onMobileViewportChange(event: MediaQueryListEvent) {
   isMobileViewport.value = event.matches
 }
 
-/**
- * 实际渲染模式。
- *
- * 移动端**恒为 list**，优先于用户的 viewMode 选择与 degraded 降级判断——
- * 否则用户在桌面上选了 3D、切到手机窗口后仍会尝试初始化 WebGL。
- */
 const effectiveMode = computed<'3d' | '2d' | 'list'>(() => {
   if (isMobileViewport.value) return 'list'
   if (viewMode.value !== '3d') return viewMode.value
   return degraded.value ? '2d' : '3d'
 })
 
-/** 移动端隐藏 3D/2D 切换胶囊（此时切了也没用）。 */
 const showViewSwitcher = computed(() => !isMobileViewport.value)
 
-/**
- * HUD 左上角的范围标签（任务190-P2 返工）。
- *
- * 任务 190 新增了两档 scope，但这里的映射没跟上，导致两种用户看到空白标签：
- *   - `department_peer`（普通员工）：应当显示**本部门名**；
- *   - `unassigned`（无部门/停用部门）：应当明确显示「待分配部门」，
- *     而不是空串——空标签会被误读成"加载失败"。
- *
- * 部门名的取法：`departments` 只在公司视图下有值（员工拿不到下属部门列表），
- * 因此再回退到 `store.snapshot` 里自带的 dept 名，最后才落到 i18n 兜底文案。
- */
 const scopeName = computed(() => {
   const scope = store.scope
   if (scope === 'company') return t('officeCollaboration.hud.scopeCompany')
@@ -760,7 +1577,6 @@ const scopeName = computed(() => {
     const scopeTenant = store.snapshot?.scope_tenant_id
     const fromList = departments.value.find((d) => d.tenant_id === scopeTenant)?.name
     if (fromList) return fromList
-    // 员工视图没有 departments 列表：从自己的成员行里取部门名。
     const own = store.snapshot?.items?.find((m) => m.user_id === authStore.user?.id)
     if (own?.dept_name) return own.dept_name
     return scope === 'department_peer'
@@ -772,70 +1588,28 @@ const scopeName = computed(() => {
   return ''
 })
 
-/**
- * 任务191/A102 复核返工（P1-5）：向统一助手发布办公室上下文。
- *
- * 只发布**白名单元数据**：视图模式、所在分区、当前聚焦部门与选中工位的
- * 名称/ID/类型。**物理不含**任何 prompt、回答正文、个人库名或文件路径
- * ——助手只需要知道"用户在哪儿、看着谁"，不需要也不允许拿到正文。
- *
- * 选中对象的取法：优先抽屉/控制台正在看的那个员工；否则回退到 3D 场景
- * 当前聚焦的成员（点击工位时两者一致）。
- */
 const assistantPageContext = computed(() => {
-  const focusedUserId = drawerVisible.value ? drawerUserId.value : ''
-  const focusedItem = focusedUserId
-    ? store.snapshot?.items?.find((item) => item.user_id === focusedUserId)
-    : undefined
+  const selEmp = selectedEmployee.value
   return {
     page: 'office_collaboration' as const,
     section: effectiveMode.value,
     officeViewMode: effectiveMode.value,
     officeCampusView: campusViewState.value === 'overview' ? ('overview' as const) : ('department' as const),
     officeDeptTenantId: store.snapshot?.scope_tenant_id ?? 0,
-    officeDeptName: scopeName.value,
-    officeSeatUserId: focusedItem?.user_id ?? '',
-    officeSeatName: focusedItem?.user_name ?? '',
-    officeSeatKind: focusedItem?.seat_kind ?? 'human',
+    officeDeptName: selectedDepartment.value?.name || scopeName.value,
+    officeSeatUserId: selEmp?.backendUserId ?? '',
+    officeSeatName: selEmp?.name ?? '',
+    officeSeatKind: selEmp?.seatKind ?? 'human',
   }
 })
 useAssistantPageContext(() => assistantPageContext.value)
 
-/** 批量发令只对本部门多选开放（跨部门批量后端 403，前端先收范围）。 */
 const canBatch = computed(() => authStore.isCompanyAdmin || authStore.isDepartmentAdmin)
-/** 追溯台账仅管理员可导（导出本身也是管理员权限）。 */
 const canAudit = computed(() => authStore.isCompanyAdmin || authStore.isDepartmentAdmin)
 
-/** 当前登录人是否在快照中有本人专属工位（供左下镜头快捷定位）。 */
-const hasOwnSeat = computed(() => {
-  const myId = authStore.user?.id
-  return !!myId && items.value.some((m) => m.user_id === myId)
-})
-
 function onResetCamera() {
+  isoStage.value?.resetCamera()
   scene.value?.resetCamera()
-}
-
-function onFocusMySeat() {
-  const myId = authStore.user?.id
-  if (myId) onFocusMember(myId)
-}
-
-function onSwitchFloor(floorNo: number) {
-  if (floorNo >= 1) {
-    activeFloor.value = floorNo
-  }
-}
-
-function onHudFloorSelect(floorNo: number) {
-  if (floorNo < 1) return
-  activeFloor.value = floorNo
-  if (campusView.value === 'department' && canOverview.value) {
-    const floorRooms = campusPlanForFloor(zones.value, floorNo).rooms
-    if (!floorRooms.some((r) => r.tenantId === activeDeptTenantId.value)) {
-      backToOverview()
-    }
-  }
 }
 
 async function onConfigUpdated() {
@@ -843,7 +1617,6 @@ async function onConfigUpdated() {
   if (tenantId.value) store.startStream(tenantId.value, deptTenantId.value)
 }
 
-/** 屏幕文案取词器：把 i18n 注入给纯 Canvas 渲染层。 */
 const monitorText = computed<MonitorTextProvider>(() => ({
   badgeFor: (status) => t(`officeCollaboration.status.${status}`),
   funScreenTitle: (kind) => t(`officeCollaboration.screens.${kind}.title`),
@@ -853,13 +1626,11 @@ const monitorText = computed<MonitorTextProvider>(() => ({
   pendingDirective: t('officeCollaboration.screens.pendingDirective'),
   acknowledged: t('officeCollaboration.screens.acknowledged'),
   workingFallback: t('officeCollaboration.screens.workingFallback'),
-  // 任务187/A98：商务待机屏保联动企业主色与公司名。
   companyName: store.snapshot?.company_brand?.name || '',
   accentColor: normalizeAccentColor(store.snapshot?.company_brand?.accent_color),
   offlineStandby: t('officeCollaboration.screens.offlineStandby'),
 }))
 
-/** 把 store 的一份 presence 转成屏幕渲染需要的状态。 */
 function toScreenState(member: (typeof items.value)[number]) {
   return {
     userId: member.user_id,
@@ -878,20 +1649,9 @@ function toScreenState(member: (typeof items.value)[number]) {
 const avatarSkin = computed(() => store.avatarSkin)
 const screenSaver = computed(() => store.screenSaver)
 
-/**
- * Logo 位图（任务187/A98）。
- *
- * `logo_url` 是受控只读端点（要 Bearer 头），直接给 TextureLoader 会 401；
- * 这里异步 fetch 成 ImageBitmap，失败就是 null → 品牌层画内置帆标。
- *
- * 任务186/187 复核返工 P1-4：
- *   - 传入 tenantId，让请求带上 `X-Tenant-ID` 兜底；
- *   - 替换旧位图时 `close()` 释放（ImageBitmap 持有解码后的图像内存）。
- */
 const logoBitmap = ref<OfficeLogoBitmap | null>(null)
 let logoLoadToken = 0
 
-/** 换掉旧位图并释放（ImageBitmap 不 close 会随品牌刷新累积内存）。 */
 function swapLogoBitmap(next: OfficeLogoBitmap | null) {
   if (logoBitmap.value && logoBitmap.value !== next) closeLogoBitmap(logoBitmap.value)
   logoBitmap.value = next
@@ -905,7 +1665,6 @@ async function refreshLogoBitmap() {
     return
   }
   const bitmap = await loadLogoBitmap(url, { tenantId: tenantId.value })
-  // 期间品牌又变了：丢弃这次结果（并释放刚解码的位图），避免旧 logo 覆盖新品牌。
   if (token !== logoLoadToken) {
     closeLogoBitmap(bitmap)
     return
@@ -913,18 +1672,10 @@ async function refreshLogoBitmap() {
   swapLogoBitmap(bitmap)
 }
 
-/**
- * 品牌版本：名称/标语/主色/Logo 任一变化都要刷新品牌视觉（任务186/187 复核返工 P1-4②）。
- *
- * 缺陷原貌：这里只 watch `logo_url`，改公司名或主色后 3D 灯箱、门蚀刻与
- * 商务待机屏保都停在旧品牌上（实测「改品牌名/主色 3D 不生效」）。
- * 现在 watch 完整版本串：变了就重载 Logo + `scene.setBrand()` + 热更新屏幕文案。
- */
 const brandVersion = computed(() =>
   brandVersionOf(brandInputFrom(store.snapshot?.company_brand)),
 )
 
-/** 品牌文案（主色/公司名）热更新到已有显示器，让商务屏保即时刷新。 */
 function syncBrandToScene() {
   const brand = brandInputFrom(store.snapshot?.company_brand)
   scene.value?.setBrand(brand, logoBitmap.value)
@@ -944,40 +1695,11 @@ function preferredVariantOf(userId: string): string | undefined {
   return items.value.find((m) => m.user_id === userId)?.avatar_variant
 }
 
-/** L1 门牌文案（i18n 注入给 Canvas）。 */
-function campusSignLines(room: CampusRoom) {
-  if (room.isEmpty) {
-    return {
-      title: room.name,
-      subtitle: '',
-      empty: t('officeCollaboration.campus.roomEmpty'),
-      overflow: undefined,
-    }
-  }
-  return {
-    title: room.name,
-    subtitle: t('officeCollaboration.campus.signSubtitle', {
-      working: room.workingMembers,
-      total: room.totalMembers,
-    }),
-    empty: '',
-    overflow: room.overflow
-      ? t('officeCollaboration.campus.overflowBadge', { count: room.totalMembers })
-      : undefined,
-  }
-}
-
-/** 进入某部门（L1 点击房间 / 芯片 / 2D 卡片）。部门管理员直落本部门。 */
 function enterDepartment(targetTenantId: number) {
   if (!targetTenantId) return
-  const assignedFloor = campusFloorAssignments(zones.value).get(targetTenantId)
-  if (assignedFloor && assignedFloor !== activeFloor.value) {
-    activeFloor.value = assignedFloor
-  }
   campusViewState.value = 'department'
   activePage.value = 0
   if (targetTenantId !== deptTenantId.value) {
-    // 下钻 = 切换数据范围，走原有 deptTenantId 链路（会重建 SSE 流）。
     deptTenantId.value = targetTenantId
   }
 }
@@ -987,17 +1709,14 @@ function backToOverview() {
   if (!canOverview.value) return
   campusViewState.value = 'overview'
   drawerVisible.value = false
-  // 总览必须看全公司分区：L2 下钻会把数据范围收窄到单部门（deptTenantId 非 0），
-  // 不还原就会得到"总览里只剩一个部门"的错误画面。
   if (deptTenantId.value !== 0) deptTenantId.value = 0
   activePage.value = 0
 }
 
-/** 初始化 3D 场景（失败即降级，不抛给用户）。 */
+/** 初始化 3D 场景（保留企业既有 OfficeScene 守护路径）。 */
 async function mountScene() {
   if (!sceneHost.value || scene.value) return
   try {
-    // three 与场景代码全部在这里才进入依赖图。
     const [{ createOfficeScene, isWebGLAvailable }] = await Promise.all([
       import('@/components/office3d/OfficeScene'),
     ])
@@ -1018,47 +1737,69 @@ async function mountScene() {
       viewMode: campusView.value,
       campusRooms: campusRooms.value,
       onPickRoom: enterDepartment,
-      campusSignLines,
       floorNo: activeFloor.value,
-      // 任务187/A98：品牌层（Logo 位图经鉴权同源加载，失败回落帆标）。
       brand: brandInputFrom(store.snapshot?.company_brand),
       logoBitmap: logoBitmap.value,
     })
-    // 任务193 R2-P2-4：场景是**异步**创建的——挂载期间若面板/抽屉已打开或
-    // 标签页已隐藏，创建出来的场景会从"未暂停"开始跑帧。这里立刻补一次，
-    // 否则第一次 occluded 变化前会白跑若干帧。
     scene.value.setPaused(sceneOccluded.value || pageHidden.value)
-    scene.value.setAtmosphere(atmospherePalette.value)
-    scene.value.setClockAngles(clockSnapshot.value.hourHandRad, clockSnapshot.value.minuteHandRad)
-    scene.value.setBlueprintMode(architectVisible.value)
   } catch (err) {
-    // 任何初始化异常（驱动不支持、context 创建失败、着色器编译失败）都降级。
     degraded.value = true
     console.warn('[office] 3D 场景初始化失败，已降级为 2D 平面图', err)
   }
 }
 
+/** 挂载正交等距陶土 3D 舞台（俯仰 50°、方位 45° + CSS2DRenderer + 真人小人与 AI 全息机器人）。 */
+async function mountIsometricStage() {
+  if (!sceneHost.value || isoStage.value) return
+  try {
+    const [{ isWebGLAvailable }, { createOfficeIsometricStage }] = await Promise.all([
+      import('@/components/office3d/OfficeScene'),
+      import('@/components/office3d/OfficeIsometricStage'),
+    ])
+    if (!isWebGLAvailable()) {
+      degraded.value = true
+      MessagePlugin.warning(t('officeCollaboration.degradedNotice'))
+      return
+    }
+    isoStage.value = createOfficeIsometricStage({
+      container: sceneHost.value,
+      onSelect(picked) {
+        if (!picked) return
+        if (picked.kind === 'department') {
+          simEngine.select({ kind: 'department', id: picked.id })
+        } else {
+          simEngine.select({ kind: 'employee', id: picked.id })
+        }
+        if (typeof window !== 'undefined' && window.innerWidth < 980) {
+          rightDrawerOpen.value = true
+        }
+      },
+    })
+    isoStage.value.setNightMode(isNightMode.value)
+    isoStage.value.setPaused(sceneOccluded.value || pageHidden.value)
+    isoStage.value.syncFromSnapshot(simSnapshot.value)
+  } catch (err) {
+    degraded.value = true
+    console.warn('[office] 等距 3D 舞台初始化失败，已降级为 2D 平面图', err)
+  }
+}
+
 function unmountScene() {
+  isoStage.value?.dispose()
+  isoStage.value = null
   scene.value?.dispose()
   scene.value = null
 }
 
-/** WebGL 不可用后重新尝试（用户可能要开硬件加速再回来）。 */
 async function retryWebGL() {
   degraded.value = false
   await nextTick()
-  await mountScene()
+  await mountIsometricStage()
   if (degraded.value) {
     MessagePlugin.warning(t('officeCollaboration.degradedNotice'))
   }
 }
 
-/**
- * 结构签名：只有它变化才允许重建。
- *
- * 刻意**不包含** status / topic_label / pending_directive_count ——
- * 那些帧只该走 `updateMember()`（6d P1-4：每帧全量 rebuild 会闪屏并打断镜头飞行）。
- */
 const layoutSignature = computed(() =>
   campusLayoutSignature({
     orgVersion: store.snapshot?.org_version ?? 0,
@@ -1077,45 +1818,39 @@ const layoutSignature = computed(() =>
   }),
 )
 
+function onPickAltMember(userId: string) {
+  const emp = simSnapshot.value.employees.find(
+    (e) => e.id === userId || e.backendUserId === userId,
+  )
+  if (emp) {
+    selectEmployee(emp.id)
+  }
+  onPickMember(userId)
+}
+
+function onPickAltRoom(roomTenantId: number) {
+  const dept = simSnapshot.value.departments.find(
+    (d, i) => (d.backendTenantId ?? i + 100) === roomTenantId,
+  )
+  if (dept) {
+    selectDepartment(dept.id)
+  }
+}
+
 function onPickMember(userId: string) {
-  // 任务191/A102 复核返工（P1-2）：**点自己的工位 → 展开个人控制台**。
-  //
-  // 这是决策 2 明确要求的交互（"点击本人工位/头像展开浮层式个人控制台"）。
-  // 原来的实现无论点谁都打开员工协同抽屉——点自己时那个抽屉没有意义
-  // （没有"给自己发指令"这种事）。
-  //
-  // 显式按钮仍保留（键盘/移动端可达性），这里只是补上工位点击这条路径。
   if (userId && userId === authStore.user?.id) {
     consoleVisible.value = true
     return
   }
-  // 任务183/A94：其他入口（3D 拾取 / 2D 卡片 / 列表行）都打开同一抽屉，
-  // 并在 3D 模式下把镜头平滑移到该工位（参考图里"点谁就看谁"）。
   drawerUserId.value = userId
   drawerVisible.value = true
   onFocusMember(userId)
 }
 
-/**
- * 定位员工（任务186/187 复核返工 P1-5②）。
- *
- * 缺陷原貌：HUD「查找员工」在总览里搜到别的部门的人后，只对当前场景调
- * `focusMember()`——而总览没有工位网格、L2 又只有当前部门当前页的槽位，
- * 于是点了没反应（跨部门/跨页都断链）。
- *
- * 现在的策略：
- *   1. 若目标不在当前 L2 部门 → 先切入该成员所属部门（走 deptTenantId 链路，
- *      会重载数据并重建 SSE）；
- *   2. 再按稳定槽位算出它所在的页码并切过去；
- *   3. 等场景与数据就绪（nextTick + 结构同步）后再 `focusMember()`。
- *
- * 总览/L2 都适用：总览里点搜索结果同样会先飞进目标部门再定位。
- */
 function onFocusMember(userId: string) {
   if (!userId) return
   const target = items.value.find((m) => m.user_id === userId)
   if (!target) {
-    // 数据里已经没有这个人（刚离职/被移出范围）：只尝试就地在当前场景定位。
     if (effectiveMode.value === '3d') scene.value?.focusMember(userId)
     return
   }
@@ -1126,21 +1861,12 @@ function onFocusMember(userId: string) {
   })
 }
 
-/**
- * 把视图切到目标成员所在部门与页码。
- *
- * 返回 true 表示「切换完成后需要等一帧再定位」（同部门同页时 layoutSignature
- * 不变，可立即定位）。切换链路是异步的（reload + 重建场景），这里只负责
- * 把状态摆对，定位交给调用方的 nextTick。
- */
 function focusInDepartment(target: (typeof items.value)[number]): boolean {
   const targetDept = target.dept_tenant_id || 0
   const needsDeptSwitch = campusView.value !== 'department' || targetDept !== activeDeptTenantId.value
   if (needsDeptSwitch && targetDept) {
-    // 总览 → L2：先切模式再切部门（enterDepartment 内部只在部门变化时才重设）。
     enterDepartment(targetDept)
   }
-  // 目标页：按「该部门成员 + 稳定槽位」算，不能用当前页的 visibleMembers。
   const deptMembers = targetDept
     ? items.value.filter((m) => m.dept_tenant_id === targetDept)
     : items.value
@@ -1180,7 +1906,6 @@ function setSelection(userIds: string[]) {
   selectedIds.value = [...userIds]
 }
 
-/** 批量：以第一位选中员工打开抽屉（抽屉内展示批量提示），并标记批量模式。 */
 function openBulkDrawer() {
   const first = selectedIds.value[0]
   if (!first) return
@@ -1189,66 +1914,24 @@ function openBulkDrawer() {
   drawerVisible.value = true
 }
 
-function onToggleSkin() {
-  store.setSkin(store.avatarSkin === 'pets' ? 'humanoid' : 'pets')
-  // 换肤改的是小人几何（造型不同），结构签名会随之变化并触发重建。
-}
-
-function onToggleSaver() {
-  store.setScreenSaver(store.screenSaver === 'fun' ? 'business' : 'fun')
-  scene.value?.setScreenSaver(store.screenSaver)
-}
-
 async function reload() {
   if (!tenantId.value) return
   await store.load(tenantId.value)
+  simEngine.syncFromBackend(store.zones, store.items, scopeName.value)
 }
 
-/**
- * 结构变化 → 重建；纯状态帧 → 增量。
- *
- * 这是 6d P1-4 的最终修复点：旧实现 watch(pagedMembers) 每次 SSE 都整场重建，
- * 相机飞行被打断、画面闪一下。现在只有 layoutSignature 变才动结构。
- */
-const activeDeptTheme = computed(() => {
-  const id = activeDeptTenantId.value
-  const z = zones.value.find((item) => item.tenant_id === id)
-  return {
-    zoneColor: z?.zone_color || '#c29564',
-    zoneStyle: resolveCampusZoneStyle({
-      zone_style: z?.zone_style,
-      is_hq: z?.is_hq,
-      name: z?.name,
-    }),
-  }
-})
-
-async function syncSceneStructure() {
+function syncSceneStructure() {
   if (effectiveMode.value !== '3d' || !scene.value) return
   if (campusView.value === 'overview') {
     scene.value.showOverview(campusRooms.value, activeFloor.value)
     return
   }
-  scene.value.setDepartmentTheme(activeDeptTheme.value.zoneColor, activeDeptTheme.value.zoneStyle)
   scene.value.showDepartment(visibleMembers.value.map(toScreenState), avatarSkin.value)
 }
 
-watch(activeDeptTheme, (th) => {
-  if (campusView.value === 'department') {
-    scene.value?.setDepartmentTheme(th.zoneColor, th.zoneStyle)
-  }
-})
-
-/**
- * 状态增量：只刷受影响的屏幕与铭牌。
- *
- * 走 `updateMember()` 而不是 rebuild：显示器贴图与铭牌 canvas 就地重绘，
- * 相机、飞行、房间一概不动。
- */
 function syncSceneStates() {
   if (effectiveMode.value !== '3d' || !scene.value) return
   if (campusView.value === 'overview') {
-    // 总览只更新门牌徽标（人数/工作中/AI 计数）。
     for (const room of campusRooms.value) scene.value.updateCampusRoom(room)
     return
   }
@@ -1257,101 +1940,41 @@ function syncSceneStates() {
   }
 }
 
-// 挂载 3D 场景
+watch(
+  () => [store.zones, store.items] as const,
+  ([nextZones, nextItems]) => {
+    simEngine.syncFromBackend(nextZones, nextItems, scopeName.value)
+  },
+)
+
 watch(effectiveMode, async (mode) => {
   if (mode === '3d') {
     await nextTick()
-    await mountScene()
-    await syncSceneStructure()
+    await mountIsometricStage()
   } else {
     unmountScene()
   }
 })
 
-// 结构签名变化 → 重建（唯一的重建入口）
-watch(layoutSignature, async () => {
-  if (effectiveMode.value !== '3d' || !scene.value) return
-  await syncSceneStructure()
+watch(layoutSignature, () => {
+  syncSceneStructure()
 })
 
-// 纯状态变化（不含结构字段）→ 增量刷新，绝不重建
 watch(
-  () => items.value.map((m) => `${m.user_id}:${m.status}:${m.screen_badge}:${m.topic_label}:${m.pending_directive_count}:${m.online_state ?? ''}`).join('|'),
+  () => items.value.map((m) => `${m.user_id}:${m.status}:${m.online_state ?? ''}`).join('|'),
   () => {
     syncSceneStates()
   },
 )
 
-// 楼层切换只影响总览
-watch(activeFloor, () => {
-  if (campusView.value !== 'overview') return
-  syncSceneStructure()
-})
-
-// 单个体状态变化 → 只刷那台屏幕与铭牌，不重建几何。
-watch(
-  () => store.directiveRevision,
-  () => {
-    if (effectiveMode.value !== '3d' || !scene.value) return
-    for (const member of visibleMembers.value) {
-      scene.value.updateMember(toScreenState(member))
-    }
-  },
-)
-
-// 3D 信标队列：每条播一次后从 store 队列移除。
-watch(
-  () => store.beacons,
-  (list) => {
-    if (effectiveMode.value !== '3d' || !scene.value) return
-    for (const beacon of list) {
-      scene.value.playBeacon(beacon)
-      store.consumeBeacon(beacon.key)
-    }
-  },
-  { deep: false },
-)
-
-// 屏保风格变化时同步给已有场景。
-watch(screenSaver, (style) => {
-  scene.value?.setScreenSaver(style)
-})
-
-// 昼夜天气、实时钟楼指针与双点蓝图测绘网格实时联动 3D 场景
-watch(atmospherePalette, (pal) => {
-  scene.value?.setAtmosphere(pal)
-})
-watch(
-  () => [clockSnapshot.value.hourHandRad, clockSnapshot.value.minuteHandRad] as const,
-  ([hRad, mRad]) => {
-    scene.value?.setClockAngles(hRad, mRad)
-  },
-)
-watch(architectVisible, (open) => {
-  scene.value?.setBlueprintMode(open)
-})
-
-/**
- * 任务193/A104 返工 P1-2：把 `OfficeScene.setPaused()` 真正接上。
- *
- * 缺陷原貌：场景侧实现了 pause，但视图从不调用——办公室被大浮层/全屏挡住时
- * 仍在满帧渲染，白白吃 GPU（移动端直接烫手）。
- *
- * 触发条件（任一成立即暂停）：
- *   1. 内嵌业务面板打开（面板挡在右下角，用户在看列表而不是场景）；
- *   2. 员工协同抽屉 / 配置抽屉 / 台账弹窗打开（大浮层遮住整场）；
- *   3. 浏览器标签页不可见（`document.visibilitychange`）。
- *
- * 切到重型全屏路由时**不**依赖这里：`onBeforeUnmount` 会直接卸载场景并
- * 释放 WebGL 上下文（比暂停更彻底），返回时按 `effectiveMode` 重建。
- */
 const sceneOccluded = computed(
   () =>
     businessPanelVisible.value ||
     drawerVisible.value ||
     configVisible.value ||
     ledgerVisible.value ||
-    consoleVisible.value,
+    consoleVisible.value ||
+    lifecycleVisible.value,
 )
 
 const pageHidden = ref(false)
@@ -1362,61 +1985,44 @@ function onDocumentVisibilityChange() {
 watch(
   [sceneOccluded, pageHidden],
   ([occluded, hidden]) => {
-    scene.value?.setPaused(occluded || hidden)
+    const p = occluded || hidden
+    isoStage.value?.setPaused(p)
+    scene.value?.setPaused(p)
   },
   { immediate: true },
 )
 
-// 抽屉关闭时退出批量模式（避免下次点击还带着上次的多选）。
-watch(drawerVisible, (visible) => {
-  if (!visible) {
-    batchMode.value = false
-    if (effectiveMode.value === '3d') scene.value?.focusMember(null)
-  }
-})
-
 onMounted(async () => {
-  // 任务193/A104：⌘K 的「展开个人控制台」用 ?console=1 落到办公室后自动展开。
-  // 消费后立刻清掉 query，避免刷新/后退反复弹。
   if (route.query.console === '1') {
     consoleVisible.value = true
     const next = { ...route.query }
     delete next.console
     void router.replace({ path: route.path, query: next })
   }
-  // 任务191/A102 复核返工（P1-4）：监听断点跨越。
   if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
     mobileQuery = window.matchMedia(MOBILE_QUERY)
     mobileQuery.addEventListener('change', onMobileViewportChange)
   }
-  // 任务193/A104 返工 P1-2：标签页切到后台时暂停 3D 渲染。
   if (typeof document !== 'undefined') {
     onDocumentVisibilityChange()
     document.addEventListener('visibilitychange', onDocumentVisibilityChange)
   }
   clockTimer = window.setInterval(() => {
-    clockNow.value = new Date()
-  }, 15000)
+    nowRef.value = new Date()
+  }, 1000)
+
   await reload()
-  // 部门管理员/员工没有全公司分区数据，直接落在本部门 L2。
   if (!canOverview.value) campusViewState.value = 'department'
-  // 任务191/A102 定点返工（P1-2 残留）：无有效租户时**根本不开 SSE**。
-  //
-  // 后端对 /office/stream 回 409 TENANT_REQUIRED；即使 store 侧已把 409 当
-  // 终态，也不该白打一次请求。隔离态页面的实时态势本就不存在。
   if (tenantId.value) store.startStream(tenantId.value, deptTenantId.value)
-  // 任务187/A98：Logo 必须先于场景挂载解析好，否则首帧会落到兜底帆标。
   await refreshLogoBitmap()
-  // 移动端**不初始化 3D**（effectiveMode 此时恒为 'list'）：
-  // 既省掉 three 的下载，也避免在手机上创建 WebGL 上下文。
   if (effectiveMode.value === '3d') {
     await nextTick()
-    await mountScene()
-    await syncSceneStructure()
+    await mountIsometricStage()
   }
 })
 
 onBeforeUnmount(() => {
+  unsubscribeSim()
   if (mobileQuery) {
     mobileQuery.removeEventListener('change', onMobileViewportChange)
     mobileQuery = null
@@ -1430,18 +2036,11 @@ onBeforeUnmount(() => {
   }
   store.stopStream()
   unmountScene()
-  // 任务186/187 复核返工 P1-4：位图由本组件持有，卸载时必须释放
-  // （ImageBitmap 的解码结果不会被 GC 自动回收）。
   logoLoadToken += 1
   swapLogoBitmap(null)
 })
 
-// 角色可能异步就绪（authStore 从 localStorage 恢复），就绪后校正初始视图。
-watch(canOverview, (overview) => {
-  if (!overview && campusViewState.value === 'overview') campusViewState.value = 'department'
-})
-
-defineExpose({ backToOverview, enterDepartment })
+defineExpose({ backToOverview, enterDepartment, mountScene })
 </script>
 
 <script lang="ts">
@@ -1449,21 +2048,7 @@ export default { name: 'OfficeCollaborationView' }
 </script>
 
 <style scoped>
-/*
-  任务190/A101（8-DEF-1）：办公室壳层 6 档层级栈。
-
-  为什么需要它：`--z-popover` 是 3000，而 TDesign 抽屉是 2500——HUD 原来直接用
-  `var(--z-popover)`，于是左上/右上两张毛玻璃卡压住了抽屉的标题、关闭钮与页签，
-  以及列表视图的批量操作栏，点击被整块吞掉（实机走查 8-DEF-1）。
-
-  修法不是"把 HUD 调小一点"（那只是把冲突挪到别处），而是**给办公室壳层建立
-  自己的层叠上下文**（`isolation: isolate`），内部一律用这套 6 档局部令牌；
-  抽屉/弹窗由 TDesign 传送到 body，自然落在整个壳层之上，互不干扰。
-
-  档位语义（数值仅在本上下文内有效）：
-    画布 0 ＜ 2D/列表 10 ＜ 顶部 HUD 20 ＜ 底部对话栏/右侧面板 30
-          ＜ 抽屉与个人控制台 40 ＜ 弹窗与二次确认 50
-*/
+/* 办公室壳层 6 档局部层级栈 + 严格 8px 网格与深浅色图标按钮变量 */
 .office-view {
   --office-z-canvas: 0;
   --office-z-alt-view: 10;
@@ -1472,16 +2057,468 @@ export default { name: 'OfficeCollaborationView' }
   --office-z-drawer: 40;
   --office-z-modal: 50;
 
+  --office-btn-fg: #334155;
+  --office-btn-bg: rgba(255, 255, 255, 0.78);
+  --office-btn-border: rgba(255, 255, 255, 0.82);
+
   position: relative;
-  /* 关键：建立层叠上下文，让上面这套小数值只在壳层内比较，
-     整壳层仍位于 TDesign 抽屉（2500）与弹层（3000）之下。 */
   isolation: isolate;
   width: 100%;
   height: 100%;
   min-height: 0;
+  padding: 16px;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-rows: 56px minmax(0, 1fr) 48px;
+  gap: 16px;
   overflow: hidden;
-  container-type: inline-size;
-  background: radial-gradient(circle at 50% 38%, #f7f0e4, #e5dac9 85%);
+  background: linear-gradient(135deg, #f3ede3 0%, #e7dfd2 100%);
+  color: #1e293b;
+}
+
+.office-view.is-night {
+  --office-btn-fg: #e2e8f0;
+  --office-btn-bg: rgba(30, 41, 59, 0.85);
+  --office-btn-border: rgba(255, 255, 255, 0.16);
+
+  background: linear-gradient(135deg, #1b2336 0%, #111827 100%);
+  color: #f1f5f9;
+}
+
+.glass-panel {
+  border-radius: var(--app-radius-xl);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  background: rgba(255, 253, 249, 0.78);
+  backdrop-filter: blur(20px) saturate(1.4);
+  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+}
+
+.office-view.is-night .glass-panel {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(15, 23, 42, 0.78);
+  color: #f1f5f9;
+}
+
+/* ==================== 顶部栏 ==================== */
+.office-topbar {
+  z-index: var(--office-z-hud);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 16px;
+}
+
+.office-topbar__brand {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.office-topbar__logo {
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--app-radius-lg);
+  background: linear-gradient(180deg, #8fc9be 0%, #68b0a3 100%);
+  color: #ffffff;
+  box-shadow: 0 4px 10px rgba(104, 176, 163, 0.28);
+}
+
+.office-topbar__titles {
+  display: flex;
+  flex-direction: column;
+}
+
+.office-topbar__title {
+  margin: 0;
+  font-size: var(--app-text-lg);
+  font-weight: 700;
+  line-height: 1.2;
+  text-align: left;
+}
+
+.office-topbar__subtitle {
+  font-size: var(--app-text-xs);
+  color: #64748b;
+  text-align: left;
+}
+
+.office-view.is-night .office-topbar__subtitle {
+  color: #94a3b8;
+}
+
+.office-topbar__metrics {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.office-metric-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: var(--app-radius-lg);
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  background: rgba(255, 255, 255, 0.56);
+}
+
+.office-view.is-night .office-metric-pill {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: rgba(30, 41, 59, 0.65);
+}
+
+.office-metric-pill.is-ai {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.42);
+}
+
+.office-metric-pill.is-highlight {
+  background: rgba(143, 201, 190, 0.22);
+  border-color: rgba(143, 201, 190, 0.5);
+}
+
+.office-metric-pill__label {
+  font-size: var(--app-text-xs);
+  color: #64748b;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.office-view.is-night .office-metric-pill__label {
+  color: #cbd5e1;
+}
+
+.office-metric-pill__num {
+  font-size: var(--app-text-base);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.office-topbar__search {
+  flex: 1 1 184px;
+  max-width: 280px;
+  height: 36px;
+  padding: 0 8px 0 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: var(--app-radius-lg);
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.office-view.is-night .office-topbar__search {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(30, 41, 59, 0.65);
+}
+
+.office-topbar__search-icon {
+  flex: 0 0 auto;
+  color: #64748b;
+}
+
+.office-topbar__search-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: var(--app-text-sm);
+}
+
+.office-topbar__actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.office-view-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px;
+}
+
+.office-clock-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 16px;
+  border-radius: var(--app-radius-lg);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(255, 255, 255, 0.65);
+}
+
+.office-view.is-night .office-clock-badge {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(30, 41, 59, 0.65);
+}
+
+.office-clock-badge__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--app-radius-pill);
+  background: #94a3b8;
+}
+
+.office-clock-badge__dot.is-live {
+  background: #10b981;
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.55);
+}
+
+.office-clock-badge__time {
+  font-family: var(--app-font-family-mono);
+  font-size: var(--app-text-sm);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.office-topbar__drawer-btn {
+  display: none;
+}
+
+/* ==================== 左 / 中 / 右 CSS Grid 三栏布局 ==================== */
+.office-grid {
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr) 300px;
+  gap: 16px;
+}
+
+.office-left,
+.office-right {
+  min-height: 0;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  overflow: hidden;
+}
+
+.office-panel-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.office-panel-head__titles {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.office-panel-head__title {
+  margin: 0;
+  font-size: var(--app-text-base);
+  font-weight: 700;
+  text-align: left;
+}
+
+.office-panel-head__count {
+  min-width: 24px;
+  padding: 2px 8px;
+  border-radius: var(--app-radius-pill);
+  background: rgba(148, 163, 184, 0.18);
+  font-size: var(--app-text-xs);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.office-panel-head__btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 左栏部门卡片列表（深浅色均保持高对比度） */
+.office-dept-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.office-dept-card {
+  padding: 16px;
+  border-radius: var(--app-radius-xl);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  background: rgba(255, 255, 255, 0.66);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  cursor: pointer;
+  transition:
+    border-color var(--app-motion-fast) ease,
+    background-color var(--app-motion-fast) ease,
+    box-shadow var(--app-motion-fast) ease;
+}
+
+.office-dept-card:hover {
+  background: rgba(255, 255, 255, 0.9);
+  border-color: rgba(59, 130, 246, 0.35);
+}
+
+.office-dept-card.is-selected {
+  border-color: rgba(59, 130, 246, 0.65);
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 4px 16px rgba(59, 130, 246, 0.12);
+}
+
+.office-view.is-night .office-dept-card {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: rgba(30, 41, 59, 0.68);
+  color: #f1f5f9;
+}
+
+.office-view.is-night .office-dept-card:hover {
+  border-color: rgba(96, 165, 250, 0.45);
+  background: rgba(30, 41, 59, 0.92);
+}
+
+.office-view.is-night .office-dept-card.is-selected {
+  border-color: #60a5fa;
+  background: rgba(30, 58, 138, 0.52);
+  color: #ffffff;
+  box-shadow: 0 4px 16px rgba(37, 99, 235, 0.28);
+}
+
+.office-dept-card__top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.office-dept-card__dot {
+  flex: 0 0 auto;
+  width: 10px;
+  height: 10px;
+  border-radius: var(--app-radius-pill);
+}
+
+.office-dept-card__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--app-text-sm);
+  font-weight: 600;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.office-dept-card__ai-tag {
+  flex: 0 0 auto;
+  padding: 2px 6px;
+  border-radius: var(--app-radius-pill);
+  background: rgba(56, 189, 248, 0.18);
+  color: #0284c7;
+  font-size: var(--app-text-2xs);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.office-view.is-night .office-dept-card__ai-tag {
+  color: #7dd3fc;
+}
+
+.office-dept-card__ratio {
+  flex: 0 0 auto;
+  font-size: var(--app-text-xs);
+  font-weight: 700;
+  color: #64748b;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.office-view.is-night .office-dept-card__ratio {
+  color: #cbd5e1;
+}
+
+.office-dept-card__bar {
+  width: 100%;
+  height: 8px;
+  border-radius: var(--app-radius-pill);
+  background: rgba(148, 163, 184, 0.18);
+  overflow: hidden;
+}
+
+.office-dept-card__fill {
+  height: 100%;
+  border-radius: var(--app-radius-pill);
+  transition: width var(--app-motion-base) ease;
+}
+
+.office-dept-card__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.office-dept-card__status {
+  font-size: var(--app-text-xs);
+  font-weight: 600;
+  color: #0f766e;
+  text-align: left;
+}
+
+.office-view.is-night .office-dept-card__status {
+  color: #5eead4;
+}
+
+.office-dept-card__status.is-empty {
+  color: #64748b;
+}
+
+.office-dept-card__status.is-busy {
+  color: #b45309;
+}
+
+.office-dept-card__status.is-full {
+  color: #dc2626;
+}
+
+.office-dept-card__actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.office-left__footer {
+  flex: 0 0 auto;
+  display: flex;
+  justify-content: center;
+  padding-top: 8px;
+  border-top: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+/* ==================== 中央 3D 舞台 ==================== */
+.office-center {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .office-view__stage {
@@ -1495,225 +2532,567 @@ export default { name: 'OfficeCollaborationView' }
   pointer-events: none;
 }
 
+.office-stage-controls {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  z-index: var(--office-z-hud);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.office-embedded-alt {
+  padding: 24px;
+  scrollbar-width: thin;
+}
+
+.office-empty-guide {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: var(--office-z-hud);
+  width: min(360px, calc(100% - 32px));
+  padding: 32px 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  text-align: center;
+}
+
+.office-empty-guide__badge {
+  width: 56px;
+  height: 56px;
+  border-radius: var(--app-radius-xl);
+  background: rgba(143, 201, 190, 0.24);
+  color: #0f766e;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.office-empty-guide__title {
+  margin: 0;
+  font-size: var(--app-text-xl);
+  font-weight: 700;
+}
+
+.office-empty-guide__desc {
+  margin: 0;
+  font-size: var(--app-text-sm);
+  line-height: 1.6;
+  color: #64748b;
+}
+
+/* CSS2DRenderer 浮动房间信息卡与小人/AI 头顶气泡样式 */
+.office-view__stage :deep(.iso-room-card) {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-radius: var(--app-radius-xl);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  background: rgba(255, 253, 249, 0.92);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.12);
+  color: #1e293b;
+  white-space: nowrap;
+  z-index: 3;
+}
+
+.office-view__stage :deep(.iso-room-card.is-highlighted) {
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.24), 0 8px 20px rgba(15, 23, 42, 0.16);
+}
+
+.office-view__stage :deep(.iso-room-card__dot) {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--app-radius-pill);
+}
+
+.office-view__stage :deep(.iso-room-card__name) {
+  font-size: var(--app-text-sm);
+  font-weight: 700;
+}
+
+.office-view__stage :deep(.iso-room-card__ratio) {
+  font-size: var(--app-text-xs);
+  font-weight: 700;
+  color: #475569;
+  font-variant-numeric: tabular-nums;
+}
+
+.office-view__stage :deep(.iso-room-card__ai) {
+  padding: 2px 6px;
+  border-radius: var(--app-radius-pill);
+  background: rgba(56, 189, 248, 0.2);
+  color: #0284c7;
+  font-size: var(--app-text-2xs);
+  font-weight: 700;
+}
+
+.office-view__stage :deep(.iso-room-card__badge) {
+  padding: 2px 8px;
+  border-radius: var(--app-radius-pill);
+  background: rgba(143, 201, 190, 0.26);
+  color: #0f766e;
+  font-size: var(--app-text-2xs);
+  font-weight: 700;
+}
+
+.office-view__stage :deep(.iso-room-card__badge.is-empty) {
+  background: rgba(148, 163, 184, 0.2);
+  color: #64748b;
+}
+
+.office-view__stage :deep(.iso-room-card__badge.is-full) {
+  background: rgba(239, 68, 68, 0.16);
+  color: #dc2626;
+}
+
+.office-view__stage :deep(.iso-emp-bubble) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: var(--app-radius-pill);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  background: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 4px 10px rgba(15, 23, 42, 0.1);
+  color: #1e293b;
+  font-size: var(--app-text-2xs);
+  font-weight: 600;
+  white-space: nowrap;
+  z-index: 2;
+}
+
+.office-view__stage :deep(.iso-emp-bubble.is-ai-emp) {
+  border-color: rgba(56, 189, 248, 0.72);
+  background: rgba(240, 249, 255, 0.94);
+  color: #0369a1;
+}
+
+.office-view__stage :deep(.iso-emp-bubble.is-highlighted) {
+  border-color: #3b82f6;
+  background: #eff6ff;
+}
+
+.office-view__stage :deep(.iso-emp-bubble__state) {
+  color: #64748b;
+}
+
+/* ==================== 右侧详情卡 ==================== */
+.office-right__close-btn {
+  display: none;
+}
+
+.office-right-backdrop {
+  display: none;
+}
+
+.office-detail {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.office-detail__hero {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 16px;
+  border-radius: var(--app-radius-xl);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  background: rgba(255, 255, 255, 0.62);
+}
+
+.office-detail__hero.is-ai-hero {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(240, 249, 255, 0.72);
+}
+
+.office-view.is-night .office-detail__hero {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: rgba(30, 41, 59, 0.65);
+}
+
+.office-detail__avatar {
+  flex: 0 0 auto;
+  width: 48px;
+  height: 48px;
+  border-radius: var(--app-radius-xl);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  font-size: var(--app-text-xl);
+  font-weight: 700;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+.office-detail__avatar.is-ai-avatar {
+  background: linear-gradient(180deg, #38bdf8 0%, #0284c7 100%);
+}
+
+.office-detail__identity {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.office-detail__name {
+  margin: 0;
+  font-size: var(--app-text-lg);
+  font-weight: 700;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.office-detail__sub {
+  font-size: var(--app-text-xs);
+  color: #64748b;
+  text-align: left;
+}
+
+.office-view.is-night .office-detail__sub {
+  color: #cbd5e1;
+}
+
+.office-detail__desc {
+  margin: 0;
+  font-size: var(--app-text-xs);
+  line-height: 1.6;
+  color: #64748b;
+  text-align: left;
+}
+
+.office-view.is-night .office-detail__desc {
+  color: #cbd5e1;
+}
+
+.office-detail__kv {
+  padding: 16px;
+  border-radius: var(--app-radius-xl);
+  border: 1px solid rgba(255, 255, 255, 0.68);
+  background: rgba(255, 255, 255, 0.56);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.office-view.is-night .office-detail__kv {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: rgba(30, 41, 59, 0.65);
+}
+
+.office-detail__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.office-detail__key {
+  font-size: var(--app-text-xs);
+  color: #64748b;
+  text-align: left;
+}
+
+.office-view.is-night .office-detail__key {
+  color: #cbd5e1;
+}
+
+.office-detail__val {
+  font-size: var(--app-text-sm);
+  font-weight: 600;
+  text-align: right;
+}
+
+.office-detail__num {
+  font-size: var(--app-text-sm);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.office-detail__status-pill {
+  padding: 4px 8px;
+  border-radius: var(--app-radius-pill);
+  font-size: var(--app-text-xs);
+  font-weight: 600;
+}
+
+.office-detail__status-pill.is-ai-pill {
+  background: rgba(56, 189, 248, 0.2);
+  color: #0284c7;
+}
+
+.office-detail__section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.office-detail__sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.office-detail__sec-title {
+  font-size: var(--app-text-xs);
+  font-weight: 700;
+  color: #64748b;
+  text-align: left;
+}
+
+.office-view.is-night .office-detail__sec-title {
+  color: #cbd5e1;
+}
+
+.office-detail__icon-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.office-mini-roster {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.office-mini-emp {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-radius: var(--app-radius-lg);
+  border: 1px solid rgba(255, 255, 255, 0.68);
+  background: rgba(255, 255, 255, 0.62);
+  cursor: pointer;
+}
+
+.office-mini-emp.is-ai-row {
+  border-color: rgba(56, 189, 248, 0.35);
+  background: rgba(240, 249, 255, 0.72);
+}
+
+.office-view.is-night .office-mini-emp {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: rgba(30, 41, 59, 0.65);
+}
+
+.office-mini-emp__info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.office-mini-emp__name {
+  font-size: var(--app-text-sm);
+  font-weight: 600;
+  text-align: left;
+}
+
+.office-mini-emp__role {
+  font-size: var(--app-text-2xs);
+  color: #64748b;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.office-view.is-night .office-mini-emp__role {
+  color: #cbd5e1;
+}
+
+.office-detail__empty-hint,
+.office-panel-empty__text {
+  margin: 0;
+  font-size: var(--app-text-xs);
+  color: #64748b;
+  text-align: left;
+  line-height: 1.6;
+}
+
+.office-view.is-night .office-detail__empty-hint,
+.office-view.is-night .office-panel-empty__text {
+  color: #94a3b8;
+}
+
+.office-panel-empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+/* ==================== 底部状态栏 ==================== */
+.office-statusbar {
+  z-index: var(--office-z-hud);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 16px;
+}
+
+.office-statusbar__stats {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+}
+
+.office-stat-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.office-stat-item__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--app-radius-pill);
+}
+
+.office-stat-item__dot.is-online {
+  background: #10b981;
+}
+
+.office-stat-item__dot.is-ai {
+  background: #38bdf8;
+}
+
+.office-stat-item__dot.is-dept {
+  background: #3b82f6;
+}
+
+.office-stat-item__dot.is-load {
+  background: #f59e0b;
+}
+
+.office-stat-item__label {
+  font-size: var(--app-text-xs);
+  color: #64748b;
+  text-align: left;
+}
+
+.office-view.is-night .office-stat-item__label {
+  color: #cbd5e1;
+}
+
+.office-stat-item__num {
+  min-width: 24px;
+  font-size: var(--app-text-sm);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.office-statusbar__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.office-floating-chat {
+  position: absolute;
+  left: 50%;
+  bottom: 72px;
+  transform: translateX(-50%);
+  width: min(720px, calc(100% - 64px));
+  z-index: var(--office-z-assistant);
+}
+
 .office-view__degrade {
   position: absolute;
-  bottom: var(--app-space-4);
+  bottom: 16px;
   left: 50%;
   transform: translateX(-50%);
   z-index: var(--office-z-hud);
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   padding: 8px 16px;
-  border-radius: var(--app-radius-pill);
-  border: 1px solid var(--td-component-stroke);
-  background: color-mix(in srgb, var(--td-bg-color-container) 88%, transparent);
-  backdrop-filter: blur(10px);
-  box-shadow: 0 4px 16px color-mix(in srgb, var(--td-text-color-primary) 12%, transparent);
-  font-size: var(--app-text-sm);
-  color: var(--td-text-color-secondary);
-}
-
-.office-view__loading,
-.office-view__error {
-  position: absolute;
-  inset: 0;
-  z-index: var(--office-z-modal);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  background: color-mix(in srgb, var(--td-bg-color-page) 82%, transparent);
-  font-size: var(--app-text-md);
-  color: var(--td-text-color-secondary);
-}
-
-/*
-  模拟经营游戏风壳层底栏布局：
-    左：3D 镜头快捷胶囊条
-    中：全功能双层统一助手指令舱
-    右：游戏徽章式「我的控制台」按钮
-*/
-.office-view__chatbar {
-  position: absolute;
-  left: 50%;
-  bottom: var(--app-space-3);
-  transform: translateX(-50%);
-  width: min(760px, calc(100% - 420px));
-}
-
-.office-view__cam-bar {
-  position: absolute;
-  left: var(--app-space-4);
-  bottom: var(--app-space-4);
-  z-index: var(--office-z-hud, 20);
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 9px;
-  border: 2px solid #c9ae8c;
   border-radius: var(--app-radius-xl);
-  background: linear-gradient(
-    180deg,
-    rgba(255, 253, 248, 0.96) 0%,
-    rgba(246, 235, 219, 0.95) 100%
-  );
-  backdrop-filter: blur(18px);
-  box-shadow:
-    inset 0 2px 0 rgba(255, 255, 255, 0.96),
-    inset 0 -2px 0 rgba(210, 184, 150, 0.5),
-    0 4px 0 #b3946e,
-    0 14px 28px rgba(46, 30, 14, 0.18);
-}
-
-:root[theme-mode="dark"] .office-view__cam-bar {
-  border-color: rgba(255, 255, 255, 0.14);
-  background: rgba(30, 32, 36, 0.92);
-  box-shadow: 0 12px 26px rgba(0, 0, 0, 0.42);
-}
-
-.office-view__cam-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 30px;
-  padding: 0 11px;
-  border: 1.5px solid #cfb492;
-  border-radius: var(--app-radius-pill);
-  background: linear-gradient(180deg, #ffffff 0%, #f8efe2 100%);
-  box-shadow:
-    inset 0 1.5px 0 #ffffff,
-    0 2.5px 0 #b89a74;
-  color: #3a2a1b;
-  font-family: inherit;
-  font-size: var(--app-text-xs);
-  font-weight: 700;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: transform var(--app-motion-instant) ease, color var(--app-motion-fast) ease, border-color var(--app-motion-fast) ease;
-}
-
-:root[theme-mode="dark"] .office-view__cam-btn {
-  border-color: var(--td-component-border);
-  background: var(--td-bg-color-secondarycontainer);
-  box-shadow: none;
-  color: var(--td-text-color-primary);
-}
-
-.office-view__cam-btn:hover {
-  border-color: var(--td-brand-color);
-  color: var(--td-brand-color);
-  transform: translateY(-1px);
-}
-
-.office-view__console-trigger {
-  position: absolute;
-  right: var(--app-space-4);
-  bottom: var(--app-space-4);
-  z-index: var(--office-z-assistant, 30);
-  display: inline-flex;
-  align-items: center;
-  gap: var(--app-space-2);
-  height: 44px;
-  padding: 0 16px 0 8px;
-  border: 2px solid #c9ae8c;
-  border-radius: var(--app-radius-pill);
-  background: linear-gradient(
-    180deg,
-    rgba(255, 253, 248, 0.96) 0%,
-    rgba(246, 235, 219, 0.95) 100%
-  );
-  backdrop-filter: blur(18px);
-  box-shadow:
-    inset 0 2px 0 rgba(255, 255, 255, 0.96),
-    inset 0 -2px 0 rgba(210, 184, 150, 0.5),
-    0 4px 0 #b3946e,
-    0 14px 28px rgba(46, 30, 14, 0.2);
-  color: #3a2a1b;
-  font-family: inherit;
+  background: rgba(255, 255, 255, 0.9);
   font-size: var(--app-text-sm);
-  font-weight: 800;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: transform var(--app-motion-instant) ease, border-color var(--app-motion-fast) ease;
 }
 
-:root[theme-mode="dark"] .office-view__console-trigger {
-  border-color: rgba(255, 255, 255, 0.14);
-  background: rgba(30, 32, 36, 0.92);
-  box-shadow: 0 12px 26px rgba(0, 0, 0, 0.42);
-  color: var(--td-text-color-primary);
-}
-
-.office-view__console-trigger:hover {
-  border-color: var(--td-brand-color);
-  transform: translateY(-1px);
-}
-
-.office-view__console-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--app-radius-pill);
-  background: linear-gradient(180deg, #ffba7a 0%, #e07a3c 100%);
-  box-shadow:
-    inset 0 2px 1px rgba(255, 255, 255, 0.55),
-    0 2px 0 #b85c24;
-  color: #ffffff;
-}
-
-@container (max-width: 1180px) {
-  .office-view__cam-bar {
-    bottom: 66px;
-  }
-
-  .office-view__chatbar {
-    left: var(--app-space-4);
-    right: 162px;
-    width: auto;
-    transform: none;
-  }
-
-  .office-view__chatbar:not(.is-panel-open) ~ .office-view__cam-bar,
-  .office-view:has(.office-view__chatbar:not(.is-panel-open)) .office-view__cam-bar {
-    bottom: 162px;
+@media (max-width: 1240px) {
+  .office-topbar__metrics {
+    display: none;
   }
 }
 
-@media (max-width: 1260px) {
-  .office-view__cam-bar {
-    bottom: 162px;
+/* 规范 §7：响应式 —— 窗口缩小时右侧栏自动收起为抽屉 */
+@media (max-width: 980px) {
+  .office-grid {
+    grid-template-columns: 280px minmax(0, 1fr);
   }
 
-  .office-view__chatbar {
-    left: var(--app-space-4);
-    right: 162px;
-    width: auto;
-    transform: none;
+  .office-topbar__drawer-btn,
+  .office-right__close-btn {
+    display: inline-flex;
+  }
+
+  .office-right-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: var(--office-z-assistant);
+    background: rgba(15, 23, 42, 0.24);
+  }
+
+  .office-right {
+    position: absolute;
+    top: 88px;
+    right: 16px;
+    bottom: 80px;
+    width: 300px;
+    z-index: var(--office-z-drawer);
+    transform: translateX(332px);
+    transition: transform var(--app-motion-base) ease;
+  }
+
+  .office-right.is-drawer-open {
+    transform: translateX(0);
   }
 }
 
 @media (max-width: 767px) {
-  .office-view__cam-bar {
+  .office-view {
+    padding: 8px;
+    gap: 8px;
+    grid-template-rows: 48px minmax(0, 1fr) 48px;
+  }
+
+  .office-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .office-left {
     display: none;
   }
 
-  .office-view__chatbar {
-    left: var(--app-space-2);
-    right: var(--app-space-2);
-    bottom: max(var(--app-space-2), env(safe-area-inset-bottom));
-    width: auto;
-    transform: none;
-  }
-
-  .office-view__console-trigger {
-    right: var(--app-space-2);
-    bottom: 148px;
-    height: 34px;
-    padding: 0 12px 0 6px;
+  .office-statusbar__stats {
+    gap: 16px;
   }
 }
 </style>
