@@ -19,7 +19,9 @@
         </div>
         <div class="lifecycle-member-card__meta">
           <span v-if="member.email">{{ member.email }}</span>
-          <span v-if="member.department_name"> · {{ member.department_name }}</span>
+          <span v-if="member.department_name">
+            <template v-if="member.email"> · </template>{{ member.department_name }}
+          </span>
         </div>
       </div>
 

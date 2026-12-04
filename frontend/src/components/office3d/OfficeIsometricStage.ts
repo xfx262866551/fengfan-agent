@@ -312,6 +312,9 @@ export function createOfficeIsometricStage(
 
   let targetPlinthSize = new THREE.Vector2(22, 19)
   const currentPlinthSize = new THREE.Vector2(22, 19)
+  const targetPlinthCenter = new THREE.Vector2(0, 0)
+  const currentPlinthCenter = new THREE.Vector2(0, 0)
+  let hasInitialFramed = false
 
   // 共享接触阴影与圆角共享几何（房间内用 InstancedMesh 合批渲染桌椅与绿植）
   const contactTex = getContactShadowTexture()
@@ -1009,11 +1012,12 @@ export function createOfficeIsometricStage(
   }
 
   /**
-   * 按当前活跃房间包围盒与容器宽高比精确反算正交相机目标中心与缩放比（留足 20% 安全边距，彻底消除边角裁切）。
+   * 按当前活跃房间+底座+顶部浮动门牌的真实等距相机平面投影包围盒，精确反算正交相机中心与缩放比（水平/垂直均严格 0px 偏移居中）。
    */
   function updatePlinthTargetFromRooms(depts: SimDepartmentView[]): void {
     if (depts.length === 0) {
       targetPlinthSize.set(18, 15)
+      targetPlinthCenter.set(0, 0)
       desiredTarget.copy(homeTarget)
       desiredZoom = 1.05
       return
@@ -1033,28 +1037,67 @@ export function createOfficeIsometricStage(
     const spanX = Math.max(15, maxX - minX + 5.8)
     const spanZ = Math.max(13, maxZ - minZ + 5.8)
     targetPlinthSize.set(spanX, spanZ)
+    targetPlinthCenter.set(cx, cz)
 
-    desiredTarget.set(cx, 0.85, cz)
+    // 计算正交等距相机（方位 45°、俯仰 50°）的正交屏幕基向量 camRight / camUp
+    const viewDir = isometricOffset(1).normalize()
+    const worldUp = new THREE.Vector3(0, 1, 0)
+    const camRight = new THREE.Vector3().crossVectors(worldUp, viewDir).normalize()
+    const camUp = new THREE.Vector3().crossVectors(viewDir, camRight).normalize()
 
-    // 投影等距 45°/50° 下的世界包围盒到正交相机平面，确保任意长宽比视口完整框入全部房间与门牌
-    const w = Math.max(320, container.clientWidth || 820)
+    const origin = new THREE.Vector3(cx, 0, cz)
+    const samplePt = new THREE.Vector3()
+    let uMin = Infinity
+    let uMax = -Infinity
+    let vMin = Infinity
+    let vMax = -Infinity
+
+    const pushPoint = (wx: number, wy: number, wz: number) => {
+      samplePt.set(wx, wy, wz).sub(origin)
+      const u = samplePt.dot(camRight)
+      const v = samplePt.dot(camUp)
+      if (u < uMin) uMin = u
+      if (u > uMax) uMax = u
+      if (v < vMin) vMin = v
+      if (v > vMax) vMax = v
+    }
+
+    // 纳入全部活跃房间本体与上方浮动信息卡高度区间
+    for (const d of depts) {
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          pushPoint(d.x + (sx * SIM_ROOM_WIDTH) / 2, -0.3, d.z + (sz * SIM_ROOM_DEPTH) / 2)
+          pushPoint(d.x + (sx * SIM_ROOM_WIDTH) / 2, 3.85, d.z + (sz * SIM_ROOM_DEPTH) / 2)
+        }
+      }
+    }
+    // 纳入草坪沙盘外缘四角，确保底座左右上下完全对称留白
+    const meadowHalfX = (spanX + 5.2) / 2
+    const meadowHalfZ = (spanZ + 5.2) / 2
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        pushPoint(cx + sx * meadowHalfX, -0.72, cz + sz * meadowHalfZ)
+        pushPoint(cx + sx * (spanX / 2 + 1.8), 1.9, cz + sz * (spanZ / 2 + 1.8))
+      }
+    }
+
+    const uMid = (uMin + uMax) / 2
+    const vMid = (vMin + vMax) / 2
+    desiredTarget
+      .copy(origin)
+      .addScaledVector(camRight, uMid)
+      .addScaledVector(camUp, vMid)
+
+    const w = Math.max(320, container.clientWidth || 960)
     const h = Math.max(240, container.clientHeight || 640)
     const asp = w / h
-    const azim = THREE.MathUtils.degToRad(AZIMUTH_DEG)
-    const elev = THREE.MathUtils.degToRad(ELEVATION_DEG)
-    const halfWorldX = spanX / 2 + 2.6
-    const halfWorldZ = spanZ / 2 + 2.6
-    const maxWorldY = 4.6
+    // 为 CSS2D 房间卡片左右宽度额外留出安全屏幕像素换算余量，彻底杜绝贴边裁切
+    const projHalfW = Math.max(1, (uMax - uMin) / 2 + 2.4)
+    const projHalfH = Math.max(1, (vMax - vMin) / 2 + 1.4)
 
-    const projHalfW =
-      Math.abs(Math.cos(azim)) * halfWorldX + Math.abs(Math.sin(azim)) * halfWorldZ
-    const projHalfH =
-      Math.sin(elev) * (Math.abs(Math.sin(azim)) * halfWorldX + Math.abs(Math.cos(azim)) * halfWorldZ) +
-      Math.cos(elev) * (maxWorldY * 0.65)
-
-    const zoomX = (BASE_FRUSTUM_HALF_H * asp * 0.84) / Math.max(1, projHalfW)
-    const zoomY = (BASE_FRUSTUM_HALF_H * 0.82) / Math.max(1, projHalfH)
-    desiredZoom = Math.min(1.3, Math.max(0.44, Math.min(zoomX, zoomY)))
+    const zoomX = (BASE_FRUSTUM_HALF_H * asp * 0.86) / projHalfW
+    const zoomY = (BASE_FRUSTUM_HALF_H * 0.86) / projHalfH
+    desiredZoom = Math.min(1.26, Math.max(0.42, Math.min(zoomX, zoomY)))
   }
 
   function syncFromSnapshot(snapshot: SimRenderSnapshot): void {
@@ -1109,6 +1152,32 @@ export function createOfficeIsometricStage(
     }
 
     updatePlinthTargetFromRooms(snapshot.departments)
+    if (!hasInitialFramed && snapshot.departments.length > 0) {
+      hasInitialFramed = true
+      currentPlinthSize.copy(targetPlinthSize)
+      currentPlinthCenter.copy(targetPlinthCenter)
+      baseGroup.position.set(currentPlinthCenter.x, 0, currentPlinthCenter.y)
+      meadowSlab.scale.set(currentPlinthSize.x + 5.2, 1, currentPlinthSize.y + 5.2)
+      courtyardRim.scale.set(currentPlinthSize.x + 1.4, 1, currentPlinthSize.y + 1.4)
+      courtyardTop.scale.set(currentPlinthSize.x, 1, currentPlinthSize.y)
+      const hx0 = currentPlinthSize.x / 2 + 1.4
+      const hz0 = currentPlinthSize.y / 2 + 1.4
+      const initTreeCoords: Array<[number, number]> = [
+        [currentPlinthCenter.x - hx0, currentPlinthCenter.y - hz0],
+        [currentPlinthCenter.x + hx0, currentPlinthCenter.y - hz0],
+        [currentPlinthCenter.x - hx0, currentPlinthCenter.y + hz0],
+        [currentPlinthCenter.x + hx0, currentPlinthCenter.y + hz0],
+      ]
+      cornerTrees.forEach((tr, idx) => {
+        const [tx, tz] = initTreeCoords[idx]!
+        tr.position.set(tx, -0.3, tz)
+      })
+      controls.target.copy(desiredTarget)
+      camera.position.copy(desiredTarget).add(isometricOffset(CAMERA_DIST))
+      camera.zoom = desiredZoom
+      camera.updateProjectionMatrix()
+      controls.update()
+    }
 
     // 标记已删除员工进入淡出动画（立即隐藏头顶气泡，并挂墙钟保底销毁）
     const activeEmpIds = new Set(snapshot.employees.map((e) => e.id))
@@ -1226,6 +1295,9 @@ export function createOfficeIsometricStage(
   }
 
   function onPointerMove(ev: PointerEvent): void {
+    if (pointerDownPos && Math.hypot(ev.clientX - pointerDownPos.x, ev.clientY - pointerDownPos.y) > 6) {
+      cameraAutoFraming = false
+    }
     const hit = pickAtClient(ev.clientX, ev.clientY)
     const changed = hit?.kind !== hoveredPick?.kind || hit?.id !== hoveredPick?.id
     if (changed) {
@@ -1238,6 +1310,9 @@ export function createOfficeIsometricStage(
 
   function onPointerDown(ev: PointerEvent): void {
     pointerDownPos = { x: ev.clientX, y: ev.clientY, time: performance.now() }
+  }
+
+  function onWheel(): void {
     cameraAutoFraming = false
   }
 
@@ -1248,14 +1323,13 @@ export function createOfficeIsometricStage(
     if (Math.hypot(ev.clientX - down.x, ev.clientY - down.y) > 6) return
     if (performance.now() - down.time > 450) return
     const hit = pickAtClient(ev.clientX, ev.clientY)
-    if (hit) {
-      options.onSelect?.(hit)
-    }
+    options.onSelect?.(hit)
   }
 
   renderer.domElement.addEventListener('pointermove', onPointerMove)
   renderer.domElement.addEventListener('pointerdown', onPointerDown)
   renderer.domElement.addEventListener('pointerup', onPointerUp)
+  renderer.domElement.addEventListener('wheel', onWheel, { passive: true })
 
   function resize(): void {
     if (disposed) return
@@ -1291,8 +1365,10 @@ export function createOfficeIsometricStage(
     const elapsed = clock.elapsedTime
     const smoothLerp = 1 - Math.pow(0.0012, dt)
 
-    // 1. 沙盘底座平滑伸缩与四角陶土树跟随摆动
+    // 1. 沙盘底座平滑伸缩与四角陶土树跟随摆动（始终与房间包围盒几何中心严格对齐）
     currentPlinthSize.lerp(targetPlinthSize, smoothLerp)
+    currentPlinthCenter.lerp(targetPlinthCenter, smoothLerp)
+    baseGroup.position.set(currentPlinthCenter.x, 0, currentPlinthCenter.y)
     meadowSlab.scale.set(currentPlinthSize.x + 5.2, 1, currentPlinthSize.y + 5.2)
     courtyardRim.scale.set(currentPlinthSize.x + 1.4, 1, currentPlinthSize.y + 1.4)
     courtyardTop.scale.set(currentPlinthSize.x, 1, currentPlinthSize.y)
@@ -1300,10 +1376,10 @@ export function createOfficeIsometricStage(
     const hx = currentPlinthSize.x / 2 + 1.4
     const hz = currentPlinthSize.y / 2 + 1.4
     const treeCoords: Array<[number, number]> = [
-      [-hx, -hz],
-      [hx, -hz],
-      [-hx, hz],
-      [hx, hz],
+      [currentPlinthCenter.x - hx, currentPlinthCenter.y - hz],
+      [currentPlinthCenter.x + hx, currentPlinthCenter.y - hz],
+      [currentPlinthCenter.x - hx, currentPlinthCenter.y + hz],
+      [currentPlinthCenter.x + hx, currentPlinthCenter.y + hz],
     ]
     cornerTrees.forEach((tr, idx) => {
       const [tx, tz] = treeCoords[idx]!
@@ -1450,18 +1526,21 @@ export function createOfficeIsometricStage(
     },
     focusEntity(target: SimSelection) {
       if (!target) return
+      const w = Math.max(320, container.clientWidth || 960)
+      const h = Math.max(240, container.clientHeight || 640)
+      const asp = w / h
       if (target.kind === 'department') {
         const r = roomActors.get(target.id)
         if (!r) return
-        desiredTarget.set(r.targetPos.x, 0.4, r.targetPos.z)
-        desiredZoom = 1.32
+        desiredTarget.set(r.targetPos.x, 1.15, r.targetPos.z)
+        desiredZoom = Math.min(1.28, Math.max(0.75, asp * 1.05))
         camera.position.copy(desiredTarget).add(isometricOffset(CAMERA_DIST))
         cameraAutoFraming = true
       } else {
         const e = employeeActors.get(target.id)
         if (!e) return
-        desiredTarget.set(e.group.position.x, 0.5, e.group.position.z)
-        desiredZoom = 1.55
+        desiredTarget.set(e.group.position.x, 0.85, e.group.position.z)
+        desiredZoom = Math.min(1.5, Math.max(0.95, asp * 1.25))
         camera.position.copy(desiredTarget).add(isometricOffset(CAMERA_DIST))
         cameraAutoFraming = true
       }
@@ -1494,6 +1573,7 @@ export function createOfficeIsometricStage(
       renderer.domElement.removeEventListener('pointermove', onPointerMove)
       renderer.domElement.removeEventListener('pointerdown', onPointerDown)
       renderer.domElement.removeEventListener('pointerup', onPointerUp)
+      renderer.domElement.removeEventListener('wheel', onWheel)
       controls.dispose()
       for (const r of roomActors.values()) disposeRoomActor(r)
       roomActors.clear()

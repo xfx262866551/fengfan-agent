@@ -1241,21 +1241,30 @@ async function submitAISeats() {
 
 .office-field__input,
 .office-field__select {
+  box-sizing: border-box;
+  width: 100%;
   height: 40px;
+  margin: 0;
   padding: 0 16px;
   border-radius: var(--app-radius-lg);
   border: 1px solid rgba(148, 163, 184, 0.38);
-  background: rgba(255, 255, 255, 0.94);
+  background-color: rgba(255, 255, 255, 0.94);
   color: #1e293b;
   font-family: inherit;
   font-size: var(--app-text-sm);
-  line-height: 1.2;
+  line-height: 38px;
+  vertical-align: middle;
   outline: none;
   transition: border-color var(--app-motion-fast) ease;
 }
 
+.office-field__select {
+  padding-right: 12px;
+  cursor: pointer;
+}
+
 .office-field__input.is-num {
-  text-align: right;
+  text-align: left;
   font-variant-numeric: tabular-nums;
 }
 

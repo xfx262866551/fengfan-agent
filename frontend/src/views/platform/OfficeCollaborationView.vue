@@ -4,37 +4,48 @@
     :class="{ 'is-night': isNightMode }"
     @keydown="onGlobalKeydown"
   >
-    <!-- ==================== 1. 顶部毛玻璃统计与控制栏（8px 网格对齐） ==================== -->
+    <!-- ==================== 1. 顶部毛玻璃统计与控制栏（三列对称网格，搜索框严格居中） ==================== -->
     <header class="office-topbar glass-panel">
-      <div class="office-topbar__brand">
-        <span class="office-topbar__logo" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M3 10l9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V10Z" />
-            <path d="M9 22V12h6v10" />
-          </svg>
-        </span>
-        <div class="office-topbar__titles">
-          <h1 class="office-topbar__title">{{ t('officeCollaboration.hud.title') }}</h1>
-          <span class="office-topbar__subtitle">{{ scopeName }}</span>
+      <div class="office-topbar__left">
+        <div class="office-topbar__brand">
+          <span class="office-topbar__logo" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M3 10l9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V10Z" />
+              <path d="M9 22V12h6v10" />
+            </svg>
+          </span>
+          <div class="office-topbar__titles">
+            <h1 class="office-topbar__title">{{ t('officeCollaboration.hud.title') }}</h1>
+            <span class="office-topbar__subtitle">{{ scopeName }}</span>
+          </div>
         </div>
-      </div>
 
-      <div class="office-topbar__metrics">
-        <div class="office-metric-pill">
-          <span class="office-metric-pill__label">部门总数</span>
-          <strong class="office-metric-pill__num">{{ simSnapshot.stats.totalDepartments }}</strong>
-        </div>
-        <div class="office-metric-pill">
-          <span class="office-metric-pill__label">真人成员</span>
-          <strong class="office-metric-pill__num">{{ simSnapshot.stats.humanCount }}</strong>
-        </div>
-        <div class="office-metric-pill is-ai">
-          <span class="office-metric-pill__label">AI 数字员工</span>
-          <strong class="office-metric-pill__num">{{ simSnapshot.stats.aiCount }}</strong>
-        </div>
-        <div class="office-metric-pill is-highlight">
-          <span class="office-metric-pill__label">工作中</span>
-          <strong class="office-metric-pill__num">{{ simSnapshot.stats.workingCount }}</strong>
+        <OfficeIconButton
+          icon="panel-left"
+          label="展开或收起部门空间列表"
+          shortcut="D"
+          size="sm"
+          :variant="leftDrawerOpen ? 'primary' : 'default'"
+          @click="leftDrawerOpen = !leftDrawerOpen"
+        />
+
+        <div class="office-topbar__metrics">
+          <div class="office-metric-pill">
+            <span class="office-metric-pill__label">部门总数</span>
+            <strong class="office-metric-pill__num">{{ simSnapshot.stats.totalDepartments }}</strong>
+          </div>
+          <div class="office-metric-pill">
+            <span class="office-metric-pill__label">真人成员</span>
+            <strong class="office-metric-pill__num">{{ simSnapshot.stats.humanCount }}</strong>
+          </div>
+          <div class="office-metric-pill is-ai">
+            <span class="office-metric-pill__label">AI 数字员工</span>
+            <strong class="office-metric-pill__num">{{ simSnapshot.stats.aiCount }}</strong>
+          </div>
+          <div class="office-metric-pill is-highlight">
+            <span class="office-metric-pill__label">工作中</span>
+            <strong class="office-metric-pill__num">{{ simSnapshot.stats.workingCount }}</strong>
+          </div>
         </div>
       </div>
 
@@ -102,27 +113,36 @@
         </div>
 
         <OfficeIconButton
-          class="office-topbar__drawer-btn"
           icon="panel-right"
           label="展开或收起右侧详情抽屉"
           size="sm"
-          :variant="rightDrawerOpen ? 'active' : 'default'"
+          :variant="rightDrawerOpen ? 'primary' : 'default'"
           @click="rightDrawerOpen = !rightDrawerOpen"
         />
       </div>
     </header>
 
-    <!-- ==================== 2. 中间左/中/右 CSS Grid 三栏工作台（280px / 1fr / 300px） ==================== -->
+    <!-- ==================== 2. 全幅居中 3D 主舞台 + 左右按需滑出的毛玻璃悬浮抽屉 ==================== -->
     <div class="office-grid">
-      <!-- 左栏 280px：真实部门列表 + 容量进度条 + 底部新增部门图标按钮 -->
-      <aside class="office-left glass-panel" aria-label="部门空间列表">
+      <div
+        v-if="leftDrawerOpen"
+        class="office-drawer-backdrop"
+        @click="leftDrawerOpen = false"
+      ></div>
+      <!-- 左侧悬浮抽屉（默认收起不常驻，按 D 或点击顶栏/舞台按钮展开）：真实部门空间列表 -->
+      <aside
+        class="office-left glass-panel"
+        :class="{ 'is-drawer-open': leftDrawerOpen }"
+        aria-label="部门空间列表"
+      >
         <div class="office-panel-head">
           <div class="office-panel-head__titles">
             <h2 class="office-panel-head__title">部门空间</h2>
             <span class="office-panel-head__count">{{ simSnapshot.filteredDepartments.length }}</span>
           </div>
-          <div v-if="canAudit" class="office-panel-head__btns">
+          <div class="office-panel-head__btns">
             <OfficeIconButton
+              v-if="canAudit"
               icon="bot"
               label="派驻部门共享 AI 数字员工"
               shortcut="A"
@@ -131,6 +151,7 @@
               @click="openAISeatModal()"
             />
             <OfficeIconButton
+              v-if="canAudit"
               icon="user-plus"
               :label="
                 pendingJoinCount > 0
@@ -151,6 +172,14 @@
               size="sm"
               variant="primary"
               @click="openCreateDeptModal"
+            />
+            <OfficeIconButton
+              icon="close"
+              label="收起部门空间抽屉"
+              shortcut="Esc"
+              size="sm"
+              variant="ghost"
+              @click="leftDrawerOpen = false"
             />
           </div>
         </div>
@@ -254,15 +283,23 @@
 
         <div v-if="effectiveMode === '3d'" class="office-stage-controls">
           <OfficeIconButton
+            icon="panel-left"
+            label="部门空间抽屉"
+            shortcut="D"
+            size="sm"
+            :variant="leftDrawerOpen ? 'primary' : 'default'"
+            @click="leftDrawerOpen = !leftDrawerOpen"
+          />
+          <OfficeIconButton
             icon="reset"
-            label="重置 50°/45° 等距视角"
+            label="重置 50°/45° 等距居中视角"
             shortcut="R"
             size="sm"
             @click="onResetCamera"
           />
           <OfficeIconButton
             icon="focus"
-            label="聚焦当前选中对象"
+            label="特写聚焦当前选中对象"
             shortcut="F"
             size="sm"
             :disabled="!simSnapshot.selection"
@@ -950,6 +987,7 @@ const consoleVisible = ref(false)
 const configVisible = ref(false)
 const configInitialTab = ref<'brand' | 'seats'>('brand')
 const chatDockOpen = ref(false)
+const leftDrawerOpen = ref(false)
 const rightDrawerOpen = ref(false)
 const isNightMode = ref(false)
 
@@ -1230,18 +1268,14 @@ async function handleConfirmDelete() {
 
 function selectDepartment(deptId: string) {
   simEngine.select({ kind: 'department', id: deptId })
-  isoStage.value?.focusEntity({ kind: 'department', id: deptId })
-  if (typeof window !== 'undefined' && window.innerWidth < 980) {
-    rightDrawerOpen.value = true
-  }
+  leftDrawerOpen.value = false
+  rightDrawerOpen.value = true
 }
 
 function selectEmployee(empId: string) {
   simEngine.select({ kind: 'employee', id: empId })
-  isoStage.value?.focusEntity({ kind: 'employee', id: empId })
-  if (typeof window !== 'undefined' && window.innerWidth < 980) {
-    rightDrawerOpen.value = true
-  }
+  leftDrawerOpen.value = false
+  rightDrawerOpen.value = true
 }
 
 function onSearchInput(ev: Event) {
@@ -1277,12 +1311,16 @@ function onGlobalKeydown(ev: KeyboardEvent) {
   if (ev.key === 'Escape') {
     if (modalMode.value !== 'none') modalMode.value = 'none'
     else if (chatDockOpen.value) chatDockOpen.value = false
+    else if (leftDrawerOpen.value) leftDrawerOpen.value = false
     else if (rightDrawerOpen.value) rightDrawerOpen.value = false
     return
   }
   if (ev.metaKey || ev.ctrlKey || ev.altKey) return
   const k = ev.key.toLowerCase()
-  if (k === 'n' && authStore.isCompanyAdmin) {
+  if (k === 'd') {
+    ev.preventDefault()
+    leftDrawerOpen.value = !leftDrawerOpen.value
+  } else if (k === 'n' && authStore.isCompanyAdmin) {
     ev.preventDefault()
     openCreateDeptModal()
   } else if (k === 'e' && canAudit.value && simSnapshot.value.departments.length > 0) {
@@ -1817,15 +1855,18 @@ async function mountIsometricStage() {
     isoStage.value = createOfficeIsometricStage({
       container: sceneHost.value,
       onSelect(picked) {
-        if (!picked) return
+        if (!picked) {
+          leftDrawerOpen.value = false
+          rightDrawerOpen.value = false
+          return
+        }
         if (picked.kind === 'department') {
           simEngine.select({ kind: 'department', id: picked.id })
         } else {
           simEngine.select({ kind: 'employee', id: picked.id })
         }
-        if (typeof window !== 'undefined' && window.innerWidth < 980) {
-          rightDrawerOpen.value = true
-        }
+        leftDrawerOpen.value = false
+        rightDrawerOpen.value = true
       },
     })
     isoStage.value.setNightMode(isNightMode.value)
@@ -2208,14 +2249,24 @@ export default { name: 'OfficeCollaborationView' }
   color: #f1f5f9;
 }
 
-/* ==================== 顶部栏 ==================== */
+/* ==================== 顶部栏（三列对称网格，搜索框永远水平+垂直绝对居中） ==================== */
 .office-topbar {
   z-index: var(--office-z-hud);
+  box-sizing: border-box;
+  height: 56px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+  padding: 0 16px;
+}
+
+.office-topbar__left {
+  justify-self: start;
+  min-width: 0;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 8px 16px;
+  gap: 8px;
 }
 
 .office-topbar__brand {
@@ -2312,10 +2363,11 @@ export default { name: 'OfficeCollaborationView' }
 }
 
 .office-topbar__search {
-  flex: 1 1 184px;
-  max-width: 280px;
+  justify-self: center;
+  box-sizing: border-box;
+  width: clamp(224px, 26vw, 336px);
   height: 36px;
-  padding: 0 8px 0 16px;
+  padding: 0 8px 0 14px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2331,22 +2383,28 @@ export default { name: 'OfficeCollaborationView' }
 
 .office-topbar__search-icon {
   flex: 0 0 auto;
+  display: block;
   color: #64748b;
 }
 
 .office-topbar__search-input {
+  box-sizing: border-box;
   flex: 1;
   min-width: 0;
-  height: 100%;
+  height: 34px;
+  margin: 0;
+  padding: 0;
   border: 0;
   outline: none;
   background: transparent;
   color: inherit;
   font-family: inherit;
   font-size: var(--app-text-sm);
+  line-height: 34px;
 }
 
 .office-topbar__actions {
+  justify-self: end;
   flex: 0 0 auto;
   display: flex;
   align-items: center;
@@ -2361,11 +2419,12 @@ export default { name: 'OfficeCollaborationView' }
 }
 
 .office-clock-badge {
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   gap: 8px;
   height: 32px;
-  padding: 0 16px;
+  padding: 0 12px;
   border-radius: var(--app-radius-lg);
   border: 1px solid rgba(148, 163, 184, 0.25);
   background: rgba(255, 255, 255, 0.65);
@@ -2396,26 +2455,75 @@ export default { name: 'OfficeCollaborationView' }
   text-align: right;
 }
 
-.office-topbar__drawer-btn {
-  display: none;
-}
-
-/* ==================== 左 / 中 / 右 CSS Grid 三栏布局 ==================== */
+/* ==================== 全幅居中 3D 主舞台 + 左右磨砂玻璃抽屉 ==================== */
 .office-grid {
+  position: relative;
   min-height: 0;
   display: grid;
-  grid-template-columns: 280px minmax(0, 1fr) 300px;
-  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.office-drawer-backdrop,
+.office-right-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: var(--office-z-assistant);
+  border-radius: var(--app-radius-xl);
+  background: rgba(15, 23, 42, 0.08);
 }
 
 .office-left,
 .office-right {
+  position: absolute;
+  top: 16px;
+  bottom: 16px;
+  z-index: var(--office-z-drawer);
+  box-sizing: border-box;
   min-height: 0;
   padding: 16px;
   display: flex;
   flex-direction: column;
   gap: 16px;
   overflow: hidden;
+  background: rgba(255, 253, 249, 0.9);
+  backdrop-filter: blur(24px) saturate(1.5);
+  -webkit-backdrop-filter: blur(24px) saturate(1.5);
+  box-shadow: 0 16px 40px rgba(15, 23, 42, 0.14);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    transform var(--app-motion-base) ease,
+    opacity var(--app-motion-fast) ease;
+}
+
+.office-view.is-night .office-left,
+.office-view.is-night .office-right {
+  background: rgba(15, 23, 42, 0.9);
+  box-shadow: 0 16px 40px rgba(2, 6, 23, 0.45);
+}
+
+.office-left {
+  left: 16px;
+  width: min(312px, calc(100% - 32px));
+  transform: translateX(-344px);
+}
+
+.office-left.is-drawer-open {
+  transform: translateX(0);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.office-right {
+  right: 16px;
+  width: min(312px, calc(100% - 32px));
+  transform: translateX(344px);
+}
+
+.office-right.is-drawer-open {
+  transform: translateX(0);
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .office-panel-head {
@@ -2427,9 +2535,11 @@ export default { name: 'OfficeCollaborationView' }
 }
 
 .office-panel-head__titles {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 8px;
+  white-space: nowrap;
 }
 
 .office-panel-head__title {
@@ -2437,9 +2547,13 @@ export default { name: 'OfficeCollaborationView' }
   font-size: var(--app-text-base);
   font-weight: 700;
   text-align: left;
+  white-space: nowrap;
 }
 
 .office-panel-head__count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-width: 24px;
   padding: 2px 8px;
   border-radius: var(--app-radius-pill);
@@ -2447,13 +2561,14 @@ export default { name: 'OfficeCollaborationView' }
   font-size: var(--app-text-xs);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  text-align: right;
+  text-align: center;
 }
 
 .office-panel-head__btns {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
 }
 
 /* 左栏部门卡片列表（深浅色均保持高对比度） */
@@ -2792,13 +2907,9 @@ export default { name: 'OfficeCollaborationView' }
   color: #64748b;
 }
 
-/* ==================== 右侧详情卡 ==================== */
+/* ==================== 右侧详情抽屉 ==================== */
 .office-right__close-btn {
-  display: none;
-}
-
-.office-right-backdrop {
-  display: none;
+  display: inline-flex;
 }
 
 .office-detail {
@@ -3143,44 +3254,25 @@ export default { name: 'OfficeCollaborationView' }
   font-size: var(--app-text-sm);
 }
 
-@media (max-width: 1240px) {
+@media (max-width: 1380px) {
   .office-topbar__metrics {
     display: none;
   }
 }
 
-/* 规范 §7：响应式 —— 窗口缩小时右侧栏自动收起为抽屉 */
-@media (max-width: 980px) {
-  .office-grid {
-    grid-template-columns: 280px minmax(0, 1fr);
+@media (max-width: 900px) {
+  .office-topbar {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 8px;
   }
 
-  .office-topbar__drawer-btn,
-  .office-right__close-btn {
-    display: inline-flex;
+  .office-topbar__titles {
+    display: none;
   }
 
-  .office-right-backdrop {
-    display: block;
-    position: fixed;
-    inset: 0;
-    z-index: var(--office-z-assistant);
-    background: rgba(15, 23, 42, 0.24);
-  }
-
-  .office-right {
-    position: absolute;
-    top: 88px;
-    right: 16px;
-    bottom: 80px;
-    width: 300px;
-    z-index: var(--office-z-drawer);
-    transform: translateX(332px);
-    transition: transform var(--app-motion-base) ease;
-  }
-
-  .office-right.is-drawer-open {
-    transform: translateX(0);
+  .office-topbar__search {
+    width: 100%;
+    max-width: 260px;
   }
 }
 
@@ -3191,11 +3283,7 @@ export default { name: 'OfficeCollaborationView' }
     grid-template-rows: 48px minmax(0, 1fr) 48px;
   }
 
-  .office-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .office-left {
+  .office-clock-badge {
     display: none;
   }
 
