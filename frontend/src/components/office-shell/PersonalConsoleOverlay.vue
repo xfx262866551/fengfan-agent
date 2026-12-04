@@ -12,7 +12,9 @@
   <t-dialog
     :visible="visible"
     :header="t('officeShell.console.title')"
-    width="880px"
+    :width="dialogWidth"
+    placement="center"
+    attach="body"
     :footer="false"
     @close="emit('update:visible', false)"
   >
@@ -87,7 +89,7 @@
             :disabled="card.allowed"
             placement="top"
           >
-            <div class="console__feature-wrap">
+            <div class="console__feature-wrap" :class="{ 'is-disabled': !card.allowed }">
               <button
                 type="button"
                 class="console__feature"
@@ -95,8 +97,10 @@
                 :disabled="!card.allowed"
                 @click="openFeature(card)"
               >
-                <t-icon :name="card.icon" size="20px" />
-                <span>{{ card.label }}</span>
+                <span class="console__feature-icon">
+                  <t-icon :name="card.icon" size="20px" />
+                </span>
+                <span class="console__feature-label">{{ card.label }}</span>
               </button>
               <!-- 任务193/A104：「让助手做」——每条卡片一个入口，开新会话。 -->
               <button
@@ -125,7 +129,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
@@ -148,6 +152,20 @@ const { t, te } = useI18n()
 const router = useRouter()
 const authStore = useAuthStore()
 const assistant = useAssistantStore()
+
+const COMPACT_DIALOG_QUERY = '(max-width: 920px)'
+const isCompactViewport = ref(
+  typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia(COMPACT_DIALOG_QUERY).matches
+    : false,
+)
+let compactMediaQuery: MediaQueryList | null = null
+function onCompactViewportChange(ev: MediaQueryListEvent) {
+  isCompactViewport.value = ev.matches
+}
+/** 任务195/A106：TDesign t-dialog 用确定 px 宽 + attach="body" + placement="center"，
+ * 确保桌面端 860px 与移动端 358px（390px 视口留白 16px/侧）双端不透明、严密居中。 */
+const dialogWidth = computed(() => (isCompactViewport.value ? '358px' : '860px'))
 
 const todos = ref<MyTodoItem[]>([])
 const todosLoading = ref(false)
@@ -343,32 +361,49 @@ watch(
 )
 
 onMounted(() => {
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    compactMediaQuery = window.matchMedia(COMPACT_DIALOG_QUERY)
+    isCompactViewport.value = compactMediaQuery.matches
+    compactMediaQuery.addEventListener('change', onCompactViewportChange)
+  }
   if (props.visible) {
     void loadTodos()
     void loadSessions()
     void loadUsage()
   }
 })
+
+onBeforeUnmount(() => {
+  if (compactMediaQuery) {
+    compactMediaQuery.removeEventListener('change', onCompactViewportChange)
+    compactMediaQuery = null
+  }
+})
 </script>
 
 <style scoped>
+/* 任务195/A106：个人控制台暖陶土扁平精修、紧急度层级、双栏卡片质感与移动端单列响应。 */
 .console {
   display: flex;
   flex-direction: column;
   gap: var(--app-space-3);
+  max-height: calc(100vh - 152px);
+  overflow-y: auto;
+  padding-right: 6px;
 }
 
 .console__first-screen {
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
   gap: var(--app-space-3);
 }
 
 .console__card {
-  border: 1px solid var(--td-component-stroke);
-  border-radius: var(--app-radius-md);
-  padding: var(--app-space-3);
-  min-height: 220px;
+  border: 1px solid color-mix(in srgb, #c8643c 16%, var(--td-component-stroke));
+  border-radius: var(--app-radius-lg);
+  padding: var(--app-space-3) var(--app-space-4);
+  background: color-mix(in srgb, var(--td-bg-color-container) 94%, color-mix(in srgb, #e5c3a6 12%, transparent));
+  min-height: 224px;
   display: flex;
   flex-direction: column;
   gap: var(--app-space-2);
@@ -379,15 +414,20 @@ onMounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: var(--app-space-2);
+  padding-bottom: var(--app-space-1);
+  border-bottom: 1px solid var(--td-component-stroke);
 }
 
 .console__card-title {
   font-size: var(--app-text-md);
   font-weight: 600;
+  color: var(--td-text-color-primary);
 }
 
 .console__empty {
-  margin: 0;
+  margin: auto 0;
+  padding: var(--app-space-4) 0;
+  text-align: center;
   color: var(--td-text-color-placeholder);
   font-size: var(--app-text-sm);
 }
@@ -408,34 +448,47 @@ onMounted(() => {
 .console__session {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--app-space-2);
+  padding: 6px var(--app-space-2);
+  border-radius: var(--app-radius-sm);
+  transition: background var(--app-motion-fast) ease;
+}
+
+.console__todo:hover,
+.console__session:hover {
+  background: var(--td-bg-color-container-hover);
 }
 
 .console__todo-urgency {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--app-radius-pill);
   flex: 0 0 auto;
   background: var(--td-text-color-placeholder);
 }
 
 .console__todo-urgency.is-critical {
   background: var(--td-error-color);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--td-error-color) 18%, transparent);
 }
 
 .console__todo-urgency.is-high {
   background: var(--td-warning-color);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--td-warning-color) 18%, transparent);
 }
 
 .console__todo-body {
   display: flex;
   flex-direction: column;
+  gap: 2px;
   min-width: 0;
   flex: 1 1 auto;
 }
 
 .console__todo-title {
   font-size: var(--app-text-sm);
+  font-weight: 500;
+  color: var(--td-text-color-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -453,6 +506,7 @@ onMounted(() => {
   display: flex;
   gap: 2px;
   flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .console__session-select {
@@ -474,10 +528,38 @@ onMounted(() => {
   color: var(--td-brand-color);
 }
 
+.console__cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--app-space-2);
+}
+
 .console__grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
   gap: var(--app-space-2);
+}
+
+.console__feature-wrap {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid color-mix(in srgb, #c8643c 14%, var(--td-component-stroke));
+  border-radius: var(--app-radius-md);
+  background: var(--td-bg-color-container);
+  overflow: hidden;
+  transition: border-color var(--app-motion-fast) ease, box-shadow var(--app-motion-fast) ease, transform var(--app-motion-fast) ease;
+}
+
+.console__feature-wrap:hover:not(.is-disabled) {
+  border-color: color-mix(in srgb, #c8643c 45%, var(--td-brand-color));
+  box-shadow: 0 4px 14px color-mix(in srgb, #5a3825 10%, transparent);
+  transform: translateY(-1px);
+}
+
+.console__feature-wrap.is-disabled {
+  border-style: dashed;
+  background: var(--td-bg-color-secondarycontainer);
+  opacity: 0.56;
 }
 
 .console__feature {
@@ -486,36 +568,99 @@ onMounted(() => {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: var(--app-space-3) var(--app-space-2);
-  border: 1px solid var(--td-component-stroke);
-  border-radius: var(--app-radius-sm);
-  background: var(--td-bg-color-container);
+  flex: 1 1 auto;
+  width: 100%;
+  padding: var(--app-space-3) var(--app-space-2) var(--app-space-2);
+  border: 0;
+  background: transparent;
   color: var(--td-text-color-primary);
   font-size: var(--app-text-sm);
+  text-align: center;
   cursor: pointer;
 }
 
+.console__feature-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--app-radius-md);
+  background: color-mix(in srgb, #c8643c 10%, var(--td-bg-color-secondarycontainer));
+  color: var(--td-brand-color);
+}
+
+.console__feature-label {
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
 .console__feature.is-disabled {
-  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.console__feature-ask {
+  width: 100%;
+  padding: 5px var(--app-space-2);
+  border: 0;
+  border-top: 1px solid var(--td-component-stroke);
+  background: color-mix(in srgb, var(--td-brand-color) 5%, var(--td-bg-color-secondarycontainer));
+  color: var(--td-brand-color);
+  font-size: var(--app-text-xs);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background var(--app-motion-fast) ease;
+}
+
+.console__feature-ask:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--td-brand-color) 12%, var(--td-bg-color-secondarycontainer));
+}
+
+.console__feature-ask:disabled {
+  color: var(--td-text-color-disabled);
   cursor: not-allowed;
 }
 
 .console__usage {
   display: flex;
-  align-items: baseline;
+  align-items: center;
+  justify-content: space-between;
   gap: var(--app-space-2);
-  padding-top: var(--app-space-2);
-  border-top: 1px solid var(--td-component-stroke);
+  padding: var(--app-space-2) var(--app-space-3);
+  border-radius: var(--app-radius-md);
+  background: color-mix(in srgb, #c8643c 6%, var(--td-bg-color-secondarycontainer));
   color: var(--td-text-color-secondary);
   font-size: var(--app-text-sm);
 }
 
 .console__usage-label {
-  color: var(--td-text-color-placeholder);
+  color: var(--td-text-color-secondary);
 }
 
 .console__usage-value {
   font-weight: 600;
   color: var(--td-text-color-primary);
+}
+
+@media (max-width: 767px) {
+  .console__first-screen {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .console__card {
+    min-height: 160px;
+    padding: var(--app-space-3);
+  }
+
+  .console__grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 </style>

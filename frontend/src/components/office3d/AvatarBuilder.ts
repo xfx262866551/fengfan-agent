@@ -15,7 +15,63 @@
  */
 import * as THREE from 'three'
 
+import { loadClayModelClone } from './OfficeAssetLoader'
 import type { PetVariant } from './officeSceneModel'
+
+/** 全部 8 款陶土动物模型文件前缀（《美术资产清单》§二）。 */
+export const CLAY_PET_SLUGS = [
+  'red-panda',
+  'lop-rabbit',
+  'panda',
+  'shiba-inu',
+  'orange-cat',
+  'corgi',
+  'husky',
+  'raccoon',
+] as const
+
+export type ClayPetSlug = (typeof CLAY_PET_SLUGS)[number]
+
+/**
+ * 将 6 档标准萌宠造型键（及扩展偏好值）稳定映射到全部 8 款陶土动物 `.glb`。
+ * 保持 `officeSceneModel.PET_VARIANTS` 6 档契约不变的同时，通过 `colorIndex`
+ * 将 `fox` 稳定分散到 `corgi` / `husky` / `raccoon` 三款模型。
+ */
+export function resolvePetModelSlug(variant: PetVariant | string, colorIndex = 0): ClayPetSlug {
+  switch (variant) {
+    case 'red_panda':
+    case 'red-panda':
+      return 'red-panda'
+    case 'rabbit':
+    case 'lop-rabbit':
+      return 'lop-rabbit'
+    case 'panda':
+      return 'panda'
+    case 'shiba':
+    case 'shiba-inu':
+      return 'shiba-inu'
+    case 'orange_cat':
+    case 'orange-cat':
+      return 'orange-cat'
+    case 'corgi':
+      return 'corgi'
+    case 'husky':
+      return 'husky'
+    case 'raccoon':
+      return 'raccoon'
+    case 'fox': {
+      const extras: readonly ClayPetSlug[] = ['corgi', 'husky', 'raccoon']
+      return extras[Math.abs(colorIndex) % extras.length] as ClayPetSlug
+    }
+    default:
+      return CLAY_PET_SLUGS[Math.abs(colorIndex) % CLAY_PET_SLUGS.length] as ClayPetSlug
+  }
+}
+
+export interface BuildAvatarOptions {
+  /** 角色 `.glb` 自带转椅加载就位后回调，用于隐藏该工位的独立转椅避免双椅重影。 */
+  onIntegratedChairLoaded?: () => void
+}
 
 /** 小人句柄。 */
 export interface OfficeAvatar {
@@ -346,38 +402,87 @@ export function buildOfficeAvatar(
   skin: 'pets' | 'humanoid',
   variant: PetVariant | 'humanoid',
   colorIndex = 0,
+  options: BuildAvatarOptions = {},
 ): OfficeAvatar {
   const built =
     skin === 'humanoid'
       ? buildHumanoid(colorIndex)
       : buildPet((variant === 'humanoid' ? 'orange_cat' : variant) as PetVariant)
 
-  const group = built.group
-  const materials = built.materials
-  const arms = (group.userData.arms ?? []) as THREE.Mesh[]
-  const baseY = group.position.y
+  const group = new THREE.Group()
+  group.name = built.group.name
+  const visualRoot = new THREE.Group()
+  visualRoot.name = 'avatar-visual-root'
+  visualRoot.add(built.group)
+  group.add(visualRoot)
+
+  const materials = [...built.materials]
+  const arms = (built.group.userData.arms ?? []) as THREE.Mesh[]
+  let clayMesh: THREE.Mesh | null = null
+  let clayBaseScale = 1
+  let disposed = false
   let lastWorking = true
+
+  if (skin === 'pets') {
+    const slug = resolvePetModelSlug(variant === 'humanoid' ? 'orange_cat' : variant, colorIndex)
+    // 8 款陶土动物模型已含坐姿角色与脚轮转椅：父级 group 位于 y=0.5 且 scale=1.15、rotation.y=PI，
+    // 因此子网格下移 -0.5/1.15 使脚轮贴地（世界 y=0）、旋转 PI 抵消父级翻转使角色面向显示器。
+    const targetLocalHeight = 1.36 / 1.15
+    void loadClayModelClone(`${slug}.glb`, {
+      targetHeight: targetLocalHeight,
+      ownMaterial: true,
+      castShadow: true,
+      receiveShadow: true,
+    }).then((loaded) => {
+      if (!loaded) return
+      if (disposed) {
+        if (loaded.ownMaterial) loaded.material.dispose()
+        return
+      }
+      loaded.mesh.name = `clay-avatar-${slug}`
+      loaded.mesh.position.set(0, -0.5 / 1.15, 0)
+      loaded.mesh.rotation.y = Math.PI
+      if (group.userData.userId) loaded.mesh.userData.userId = group.userData.userId
+      if (group.userData.pickable) loaded.mesh.userData.pickable = group.userData.pickable
+      // 若角色在异步加载前已应用离线姿态，立即可继承离线降亮色罩（无透明自排序伪影）。
+      if (group.userData.__offlineActive) {
+        loaded.material.color.set('#a8a098')
+        loaded.material.userData.__offlineTintRestore = true
+      }
+      built.group.visible = false
+      visualRoot.add(loaded.mesh)
+      clayMesh = loaded.mesh
+      clayBaseScale = loaded.mesh.scale.x
+      if (loaded.ownMaterial) materials.push(loaded.material)
+      options.onIntegratedChairLoaded?.()
+    })
+  }
 
   return {
     group,
     animate(elapsed: number, working: boolean) {
-      // 呼吸：整棵树轻微上下 + 缩放；敲键盘：手部小幅度上下。
-      // 幅度刻意压得很小（±0.008m），远看是"活着"而不是"在抖"。
+      // 呼吸：陶土模型做轻量 Y 轴呼吸缩放保持脚轮贴地；程序化模型做微幅位移 + 手部敲键盘。
       const breath = Math.sin(elapsed * (working ? 2.4 : 1.1)) * 0.008
-      group.position.y = baseY + breath
-      if (working !== lastWorking) {
-        lastWorking = working
-        group.scale.setScalar(working ? 1.03 : 1)
+      if (clayMesh) {
+        const stretch = 1 + breath * 1.6 + (working ? 0.015 : 0)
+        clayMesh.scale.set(clayBaseScale, clayBaseScale * stretch, clayBaseScale)
+      } else {
+        visualRoot.position.y = breath
+        if (working !== lastWorking) {
+          lastWorking = working
+          visualRoot.scale.setScalar(working ? 1.03 : 1)
+        }
+        const typing = working ? Math.sin(elapsed * 9) * 0.026 : 0
+        arms.forEach((arm, index) => {
+          const sign = index === 0 ? 1 : -1
+          arm.rotation.x = typing * sign
+        })
       }
-      const typing = working ? Math.sin(elapsed * 9) * 0.026 : 0
-      arms.forEach((arm, index) => {
-        const sign = index === 0 ? 1 : -1
-        arm.rotation.x = typing * sign
-      })
     },
     dispose() {
+      disposed = true
       for (const m of materials) m.dispose()
-      // 几何是共享的，由 disposeAvatarSharedGeometry() 统一释放。
+      // 几何是共享的，由 disposeAvatarSharedGeometry() 与 OfficeAssetLoader 缓存统一管理。
     },
   }
 }

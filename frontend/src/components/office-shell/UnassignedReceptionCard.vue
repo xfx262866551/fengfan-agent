@@ -9,7 +9,9 @@
     助手在同状态下会拒绝企业业务操作并说明原因（见 officeShell.welcome 文案）。
   -->
   <section class="reception">
-    <t-icon name="user-add" size="28px" />
+    <span class="reception__badge" aria-hidden="true">
+      <t-icon name="user-add" size="26px" />
+    </span>
     <h3 class="reception__title">{{ t('officeShell.reception.title') }}</h3>
     <p class="reception__hint">{{ t('officeShell.reception.hint') }}</p>
     <div class="reception__actions">
@@ -61,6 +63,7 @@ function askAssistant() {
 </script>
 
 <style scoped>
+/* 任务195/A106：暖陶土临时接待工位卡片，兼顾桌面端与 390×844 移动端。 */
 .reception {
   position: absolute;
   top: 50%;
@@ -71,31 +74,47 @@ function askAssistant() {
   flex-direction: column;
   align-items: center;
   gap: var(--app-space-2);
-  max-width: 420px;
-  padding: var(--app-space-5);
+  width: min(440px, calc(100vw - 32px));
+  padding: var(--app-space-6) var(--app-space-5);
   text-align: center;
-  border: 1px dashed var(--td-component-stroke);
-  border-radius: var(--app-radius-lg);
-  background: color-mix(in srgb, var(--td-bg-color-container) 92%, transparent);
-  backdrop-filter: blur(10px);
+  border: 1px solid color-mix(in srgb, #c8643c 24%, var(--td-component-stroke));
+  border-radius: var(--app-radius-xl);
+  background: color-mix(in srgb, var(--td-bg-color-container) 92%, color-mix(in srgb, #e5c3a6 16%, transparent));
+  backdrop-filter: blur(14px);
+  box-shadow: 0 12px 32px color-mix(in srgb, #5a3825 14%, transparent);
+}
+
+.reception__badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  border-radius: var(--app-radius-pill);
+  background: color-mix(in srgb, #c8643c 14%, var(--td-bg-color-secondarycontainer));
+  color: #c8643c;
+  margin-bottom: var(--app-space-1);
 }
 
 .reception__title {
   margin: 0;
-  font-size: var(--app-text-lg);
+  font-size: var(--app-text-xl);
   font-weight: 600;
+  color: var(--td-text-color-primary);
 }
 
 .reception__hint {
   margin: 0;
   color: var(--td-text-color-secondary);
   font-size: var(--app-text-sm);
-  line-height: 1.6;
+  line-height: 1.65;
 }
 
 .reception__actions {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: var(--app-space-2);
-  margin-top: var(--app-space-2);
+  margin-top: var(--app-space-3);
 }
 </style>

@@ -1299,7 +1299,7 @@ export default { name: 'OfficeCollaborationView' }
   height: 100%;
   min-height: 0;
   overflow: hidden;
-  background: linear-gradient(180deg, #f6f8fa, #e7ebee);
+  background: linear-gradient(180deg, #f6f1ea, #ebe2d7);
 }
 
 .office-view__stage {
@@ -1348,21 +1348,51 @@ export default { name: 'OfficeCollaborationView' }
 }
 
 /*
-  任务191/A102：底部对话栏与个人控制台入口。
-  两者都在壳层层级栈的「助手档」（第 4 档），高于 HUD、低于抽屉。
-  位置只是"能用"的程度，留白与质感在任务 195 统一精修。
+  任务191/A102 + 任务195/A106：底部悬浮毛玻璃对话坞与个人控制台触发胶囊。
+  居中悬浮不压满整条底边，移动端贴边自适应安全区，均严守壳层 6 档层级栈。
 */
 .office-view__chatbar {
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  left: 50%;
+  bottom: var(--app-space-4);
+  transform: translateX(-50%);
+  width: min(760px, calc(100% - 32px));
 }
 
 .office-view__console-trigger {
   position: absolute;
   right: var(--app-space-4);
-  bottom: 76px;
-  z-index: var(--office-z-hud, 20);
+  bottom: var(--app-space-4);
+  z-index: var(--office-z-assistant, 30);
+  border-radius: var(--app-radius-pill);
+  border-color: color-mix(in srgb, #c8643c 28%, var(--td-component-stroke));
+  background: color-mix(in srgb, var(--td-bg-color-container) 88%, color-mix(in srgb, #e5c3a6 18%, transparent));
+  backdrop-filter: blur(12px);
+  box-shadow: 0 6px 20px color-mix(in srgb, #5a3825 14%, transparent);
+  white-space: nowrap;
+}
+
+@media (max-width: 1120px) {
+  .office-view__chatbar {
+    left: var(--app-space-4);
+    right: 148px;
+    width: auto;
+    transform: none;
+  }
+}
+
+@media (max-width: 767px) {
+  .office-view__chatbar {
+    left: var(--app-space-2);
+    right: var(--app-space-2);
+    bottom: max(var(--app-space-2), env(safe-area-inset-bottom));
+    width: auto;
+    transform: none;
+  }
+
+  .office-view__console-trigger {
+    right: var(--app-space-2);
+    bottom: 68px;
+  }
 }
 </style>

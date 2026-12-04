@@ -185,15 +185,19 @@
       <p class="section-desc">{{ t('officeCollaboration.config.members.hint') }}</p>
       <t-table
         v-if="companyMembers.length"
+        class="dept-members-table"
         size="small"
         row-key="user_id"
+        table-layout="fixed"
         :data="companyMembers"
         :columns="companyMemberColumns"
         :bordered="false"
       >
         <template #employee="{ row }">
-          <span>{{ row.username || row.email || row.user_id }}</span>
-          <span v-if="row.email && row.username" class="org-member-email"> ({{ row.email }})</span>
+          <div class="org-member-cell" :title="row.email ? `${row.username || ''} (${row.email})` : (row.username || row.user_id)">
+            <span class="org-member-name">{{ row.username || row.email || row.user_id }}</span>
+            <span v-if="row.email && row.username" class="org-member-email">{{ row.email }}</span>
+          </div>
         </template>
         <template #role="{ row }">{{ memberRoleLabel(row.role) }}</template>
         <template #profile="{ row }">
@@ -227,28 +231,29 @@
           <!-- 任务184/185 复核返工 P1-2：外层条件曾把部门管理员本人行的保存按钮一起隐藏。
                岗位编辑按 canEditProfile 判定（后端允许部门管理员改自己），
                只有调岗/离职这类高危操作才排除本人行。 -->
-          <t-space
+          <div
             v-if="canEditProfile(row) || (isCompanyAdmin && row.user_id !== currentUserId)"
-            size="8px"
+            class="dept-member-actions"
           >
             <t-button
               v-if="canEditProfile(row)"
               variant="text"
               size="small"
+              class="dept-action-btn"
               :loading="savingProfileId === row.user_id"
               @click="saveProfile(row)"
             >
               {{ t('officeCollaboration.config.save') }}
             </t-button>
             <template v-if="isCompanyAdmin && row.user_id !== currentUserId">
-              <t-button variant="text" size="small" @click="openLifecycle('transfer', row)">
+              <t-button variant="text" size="small" class="dept-action-btn" @click="openLifecycle('transfer', row)">
                 {{ t('orgLifecycle.transfer.button') }}
               </t-button>
-              <t-button theme="danger" variant="text" size="small" @click="openLifecycle('offboard', row)">
+              <t-button theme="danger" variant="text" size="small" class="dept-action-btn" @click="openLifecycle('offboard', row)">
                 {{ t('orgLifecycle.offboard.button') }}
               </t-button>
             </template>
-          </t-space>
+          </div>
         </template>
       </t-table>
       <div v-else class="org-empty">{{ t('orgLifecycle.emptyMembers') }}</div>
@@ -579,12 +584,13 @@ function requesterLabel(row: { username?: string; email?: string; requester_user
   return id ? `${id.slice(0, 8)}…` : '-'
 }
 
+// 任务195/A106（8-DEF-5）：收敛列宽适配设置弹窗（1440×900 下零横向滚动条，操作列完整直达）。
 const companyMemberColumns = computed(() => [
-  { colKey: 'employee', title: t('orgLifecycle.columns.employee'), ellipsis: true },
-  { colKey: 'department_name', title: t('orgLifecycle.columns.department'), width: 140 },
-  { colKey: 'role', title: t('orgLifecycle.columns.role'), width: 110 },
-  { colKey: 'profile', title: t('officeCollaboration.config.members.profile'), width: 320 },
-  { colKey: 'actions', title: t('orgLifecycle.columns.actions'), width: isCompanyAdmin.value ? 220 : 80 },
+  { colKey: 'employee', title: t('orgLifecycle.columns.employee'), minWidth: 108, ellipsis: true },
+  { colKey: 'department_name', title: t('orgLifecycle.columns.department'), width: 90, ellipsis: true },
+  { colKey: 'role', title: t('orgLifecycle.columns.role'), width: 76, ellipsis: true },
+  { colKey: 'profile', title: t('officeCollaboration.config.members.profile'), width: 266 },
+  { colKey: 'actions', title: t('orgLifecycle.columns.actions'), width: isCompanyAdmin.value ? 142 : 68 },
 ])
 
 function memberRoleLabel(role?: string): string {
@@ -1070,9 +1076,49 @@ onMounted(async () => {
 
 .profile-editor {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 96px;
-  gap: var(--app-space-2);
+  grid-template-columns: minmax(74px, 1fr) minmax(80px, 1fr) 58px;
+  gap: var(--app-space-1);
   align-items: center;
+}
+
+.profile-editor :deep(.t-input-number),
+.profile-editor :deep(.t-input),
+.profile-editor :deep(.t-select) {
+  width: 100%;
+  min-width: 0;
+}
+
+.dept-members-table :deep(.t-table__cell),
+.dept-members-table :deep(th),
+.dept-members-table :deep(td) {
+  padding-left: var(--app-space-2);
+  padding-right: var(--app-space-2);
+}
+
+.dept-member-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 2px;
+}
+
+.dept-action-btn {
+  padding-left: var(--app-space-1);
+  padding-right: var(--app-space-1);
+  min-width: auto;
+}
+
+.org-member-cell {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.35;
+}
+
+.org-member-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .config-color-row {
@@ -1092,6 +1138,9 @@ onMounted(async () => {
 
 .org-member-email {
   color: var(--td-text-color-secondary);
-  font-size: var(--app-text-sm);
+  font-size: var(--app-text-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>

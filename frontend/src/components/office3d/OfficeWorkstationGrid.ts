@@ -84,6 +84,8 @@ export interface OfficeSlot {
    * 重建整场会闪屏并打断相机飞行，只改屏幕与铭牌又会留下"人还端坐着"的错画面。
    */
   setOffline: (offline: boolean) => void
+  /** 任务195/A106：AI 工位实时切换执行中流光态。 */
+  setAIExecuting?: (executing: boolean) => void
   /**
    * 已反馈绿色脉冲的截止时间（performance.now() 毫秒）。
    * 画面循环到点后回落常态色——「已反馈」只是瞬时提示，不能长期绿色。
@@ -152,40 +154,40 @@ function drawNameplate(
   // 状态点
   ctx.fillStyle = dotColor
   ctx.beginPath()
-  ctx.arc(46, height / 2, 15, 0, Math.PI * 2)
+  ctx.arc(38, height / 2, 13, 0, Math.PI * 2)
   ctx.fill()
 
   // 底部岗位色条（从状态点右侧到最后，高 6px）
   if (categoryColor) {
     ctx.fillStyle = categoryColor
-    ctx.fillRect(78, height - 12, width - 100, 5)
+    ctx.fillRect(68, height - 12, width - 92, 5)
   }
 
-  // 第 1 行：姓名
+  // 第 1 行：姓名（紧凑 2.8:1 画布比例，确保 1280×720 下主副两行清晰锐利无大块空白）
   ctx.textAlign = 'left'
   ctx.textBaseline = 'middle'
   ctx.fillStyle = offline ? '#6b7785' : '#1f2933'
-  ctx.font = '600 42px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
+  ctx.font = '700 38px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
   const nameText = name || ''
-  const nameLimit = width - (aiSeat ? 200 : 130)
+  const nameLimit = width - (aiSeat ? 148 : 88)
   const nameWidth = Math.min(ctx.measureText(nameText).width, nameLimit)
   const twoLine = !!subtitle
   ctx.save()
   ctx.beginPath()
-  ctx.rect(78, 0, nameWidth + 4, height)
+  ctx.rect(68, 0, nameWidth + 4, height)
   ctx.clip()
-  ctx.fillText(nameText, 78, height / 2 - (twoLine ? 14 : 0))
+  ctx.fillText(nameText, 68, height / 2 - (twoLine ? 14 : 0))
   ctx.restore()
 
-  // 第 2 行：岗位（次级）
+  // 第 2 行：岗位（次级，保留清晰行距避免 1280×720 下双行贴叠）
   if (subtitle) {
-    ctx.font = '400 27px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
-    ctx.fillStyle = offline ? '#9aa4ae' : '#5f7080'
+    ctx.font = '600 28px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
+    ctx.fillStyle = offline ? '#7c8996' : '#334155'
     ctx.save()
     ctx.beginPath()
-    ctx.rect(78, 0, width - 110, height)
+    ctx.rect(68, 0, width - 88, height)
     ctx.clip()
-    ctx.fillText(subtitle, 78, height / 2 + 20)
+    ctx.fillText(subtitle, 68, height / 2 + 20)
     ctx.restore()
   }
 
@@ -246,7 +248,7 @@ function roundRect(
 function createNameplateTexture(
   content: NameplateContent,
 ): { texture: THREE.CanvasTexture; aspect: number } {
-  const width = 512
+  const width = 360
   const height = 128
   const canvas = document.createElement('canvas')
   canvas.width = width
@@ -310,30 +312,30 @@ export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWo
     return resource
   }
 
-  // ---- 共享材质 ----
+  // ---- 任务195/A106：暖陶土哑光家具材质（与 8 款陶土动物/AI/盆栽/道具 .glb 视觉统一） ----
   const deskMaterial = track(
-    new THREE.MeshStandardMaterial({ color: '#f0ede7', roughness: 0.62 }),
+    new THREE.MeshStandardMaterial({ color: '#e4d2bc', roughness: 0.82, metalness: 0.02 }),
   )
   const legMaterial = track(
-    new THREE.MeshStandardMaterial({ color: '#8f9aa3', roughness: 0.45, metalness: 0.35 }),
+    new THREE.MeshStandardMaterial({ color: '#a59b90', roughness: 0.72, metalness: 0.1 }),
   )
   const keyboardMaterial = track(
-    new THREE.MeshStandardMaterial({ color: '#e8eaea', roughness: 0.55 }),
+    new THREE.MeshStandardMaterial({ color: '#f3ede4', roughness: 0.8 }),
   )
   const darkPlasticMaterial = track(
-    new THREE.MeshStandardMaterial({ color: '#2c3238', roughness: 0.5 }),
+    new THREE.MeshStandardMaterial({ color: '#5c534c', roughness: 0.78 }),
   )
   const chairMaterial = track(
-    new THREE.MeshStandardMaterial({ color: '#3d454e', roughness: 0.75 }),
+    new THREE.MeshStandardMaterial({ color: '#6b5e54', roughness: 0.84 }),
   )
   const chairBaseMaterial = track(
-    new THREE.MeshStandardMaterial({ color: '#b9c0c6', roughness: 0.4, metalness: 0.4 }),
+    new THREE.MeshStandardMaterial({ color: '#b5aca2', roughness: 0.65, metalness: 0.15 }),
   )
   const bezelMaterial = track(
-    new THREE.MeshStandardMaterial({ color: '#20262c', roughness: 0.55 }),
+    new THREE.MeshStandardMaterial({ color: '#ede5da', roughness: 0.8 }),
   )
   const screenBackMaterial = track(
-    new THREE.MeshStandardMaterial({ color: '#cfd6dc', roughness: 0.6 }),
+    new THREE.MeshStandardMaterial({ color: '#dfd6c8', roughness: 0.82 }),
   )
 
   // ---- 共享几何 ----
@@ -494,7 +496,7 @@ export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWo
   const seatTransforms = slotPositions.map((p, index) => ({
     x: p.x,
     y: 0.46,
-    z: p.z + 1.0,
+    z: p.z + 1.08,
     ry: 0,
     index,
   }))
@@ -504,44 +506,79 @@ export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWo
   const chairBackTransforms = slotPositions.map((p, index) => ({
     x: p.x,
     y: 0.83,
-    z: p.z + 1.25,
+    z: p.z + 1.33,
     ry: 0,
     index,
   }))
   const chairBackMesh = makeInstanced(backGeometry, chairMaterial, chairBackTransforms)
   if (chairBackMesh) root.add(chairBackMesh)
 
+  const slotChairOffline = Array.from({ length: total }, () => false)
+  const slotChairHidden = Array.from({ length: total }, () => false)
+
   /**
-   * 把第 index 个工位的椅面/椅背写成「离线微侧」或「归位直立」。
-   *
-   * 椅背随椅面绕椅子中心（z+1.0）旋转：角度为 0 时必须还原成建场时的
-   * 静态位置（z+1.25），否则人一上线椅子会留在偏了 22° 的位置。
+   * 把第 index 个工位的椅面/椅背写成「离线微侧」或「归位直立」；
+   * 若该槽位的陶土角色/AI 数字员工模型已自带转椅（slotChairHidden[index]），
+   * 则将该槽位的独立椅子实例缩放到 0 隐藏，杜绝双椅叠穿。
    */
   function applyChairRotation(index: number, offline: boolean) {
     const position = slotPositions[index]
     if (!position) return
+    slotChairOffline[index] = offline
+    const hidden = slotChairHidden[index] === true
     const angle = offline ? OFFLINE_CHAIR_ROTATION : 0
     const dummy = new THREE.Object3D()
+
     if (seatMesh) {
-      dummy.position.set(position.x, 0.46, position.z + 1.0)
+      dummy.position.set(position.x, 0.46, position.z + 1.08)
       dummy.rotation.set(0, angle, 0)
+      dummy.scale.setScalar(hidden ? 0 : 1)
       dummy.updateMatrix()
       seatMesh.setMatrixAt(index, dummy.matrix)
       seatMesh.instanceMatrix.needsUpdate = true
     }
     if (chairBackMesh) {
-      // 椅背中心距椅子中心 0.25m：随椅面同步旋转后位置随之偏移。
       const offsetZ = 0.25
       dummy.position.set(
         position.x + Math.sin(angle) * offsetZ,
         0.83,
-        position.z + 1.0 + Math.cos(angle) * offsetZ,
+        position.z + 1.08 + Math.cos(angle) * offsetZ,
       )
       dummy.rotation.set(0, angle, 0)
+      dummy.scale.setScalar(hidden ? 0 : 1)
       dummy.updateMatrix()
       chairBackMesh.setMatrixAt(index, dummy.matrix)
       chairBackMesh.instanceMatrix.needsUpdate = true
     }
+    if (poleMesh) {
+      dummy.position.set(position.x, 0.25, position.z + 1.08)
+      dummy.rotation.set(0, 0, 0)
+      dummy.scale.setScalar(hidden ? 0 : 1)
+      dummy.updateMatrix()
+      poleMesh.setMatrixAt(index, dummy.matrix)
+      poleMesh.instanceMatrix.needsUpdate = true
+    }
+    if (wheelMesh) {
+      for (let i = 0; i < 5; i += 1) {
+        const wAngle = (i / 5) * Math.PI * 2
+        dummy.position.set(
+          position.x + Math.cos(wAngle) * 0.26,
+          0.055,
+          position.z + 1.08 + Math.sin(wAngle) * 0.26,
+        )
+        dummy.rotation.set(0, 0, 0)
+        dummy.scale.setScalar(hidden ? 0 : 1)
+        dummy.updateMatrix()
+        wheelMesh.setMatrixAt(index * 5 + i, dummy.matrix)
+      }
+      wheelMesh.instanceMatrix.needsUpdate = true
+    }
+  }
+
+  function setChairHidden(index: number, hidden: boolean) {
+    if (index < 0 || index >= total || slotChairHidden[index] === hidden) return
+    slotChairHidden[index] = hidden
+    applyChairRotation(index, slotChairOffline[index] === true)
   }
 
   const wheelTransforms: Array<{ x: number; y: number; z: number }> = []
@@ -551,7 +588,7 @@ export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWo
       wheelTransforms.push({
         x: p.x + Math.cos(angle) * 0.26,
         y: 0.055,
-        z: p.z + 1.0 + Math.sin(angle) * 0.26,
+        z: p.z + 1.08 + Math.sin(angle) * 0.26,
       })
     }
   }
@@ -561,7 +598,7 @@ export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWo
   if (wheelMesh) root.add(wheelMesh)
 
   // 椅子的气压杆
-  const poleTransforms = slotPositions.map((p) => ({ x: p.x, y: 0.25, z: p.z + 1.0 }))
+  const poleTransforms = slotPositions.map((p) => ({ x: p.x, y: 0.25, z: p.z + 1.08 }))
   const poleMesh = makeInstanced(
     track(new THREE.CylinderGeometry(0.04, 0.04, 0.42, 8)),
     chairBaseMaterial,
@@ -602,15 +639,19 @@ export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWo
     root.add(screenMesh)
     monitors.push(screenMesh)
 
+    const isAISeat = (member.seatKind ?? 'human') !== 'human'
+
     // 小人：坐在椅子上，背对相机面向窗户。
     // 略微放大（1.15×）以匹配参考图里"角色占桌面高度一半"的比例。
     const resolved = options.variantOf(member.userId)
+    const seatIndex = index
     const avatar = buildOfficeAvatar(
       skin,
       resolved.variant as any,
       resolved.colorIndex,
+      isAISeat ? {} : { onIntegratedChairLoaded: () => setChairHidden(seatIndex, true) },
     )
-    avatar.group.position.set(position.x, 0.5, position.z + 0.95)
+    avatar.group.position.set(position.x, 0.5, position.z + 1.04)
     avatar.group.scale.setScalar(1.15)
     // 面向 -Z（窗户方向）：three 里默认朝 +Z，绕 Y 转 π。
     avatar.group.rotation.y = Math.PI
@@ -626,14 +667,10 @@ export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWo
     root.add(avatar.group)
     avatars.push(avatar)
 
-    const isAISeat = (member.seatKind ?? 'human') !== 'human'
-
     // 任务186/187 复核返工 P2-1①：离线姿态做成可切换的闭包。
     // 初值按当前 online_state 应用；之后 SSE 翻态时由 updateMember 调用。
     const offlinePose = isAISeat ? null : createOfflinePose(avatar.group)
     let offlineApplied = false
-    /** 椅面/椅背实例索引（离线微侧要改写这两批 InstancedMesh 的矩阵）。 */
-    const seatIndex = index
     const applyOffline = (offline: boolean) => {
       if (!offlinePose || offline === offlineApplied) return
       offlineApplied = offline
@@ -642,12 +679,11 @@ export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWo
       applyChairRotation(index, offline)
     }
 
-    // 任务187/A98：AI 工位在椅子位置叠一层冰蓝全息造型（人类小人保留，
-    // 这样"人机同场"仍然能看出这里有个工位，而不是凭空多一个机器人）。
+    // 任务187/A98 + 任务195/A106：AI 工位叠加陶土数字员工 + 冰蓝全息底座与执行流光。
     let aiFigure: OfficeAISeatFigure | null = null
     if (isAISeat) {
       aiFigure = buildOfficeAISeatFigure()
-      aiFigure.group.position.set(position.x, 0.02, position.z + 0.95)
+      aiFigure.group.position.set(position.x, 0.02, position.z + 1.04)
       aiFigure.group.userData.userId = member.userId
       aiFigure.group.userData.pickable = 'ai-seat'
       aiFigure.group.traverse((child) => {
@@ -656,6 +692,8 @@ export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWo
           child.userData.pickable = 'ai-seat'
         }
       })
+      aiFigure.onIntegratedChairLoaded(() => setChairHidden(seatIndex, true))
+      aiFigure.setExecuting(member.status !== 'idle' && member.status !== 'error')
       // 人类小人让位：AI 工位不显示萌宠造型，避免"两个人抢一个座位"。
       avatar.group.visible = false
       root.add(aiFigure.group)
@@ -665,14 +703,10 @@ export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWo
       applyOffline(true)
     }
 
-    // 岗位道具（任务187/A98）：按 job_category 加程序化桌面特征件。
-    // AI 工位不摆人类道具（它们由 AI 工位造型单独呈现）。
+    // 岗位道具（任务187/A98 + 任务195/A106）：同步程序化兜底 + 异步陶土 .glb 道具。
     if (!isAISeat) {
       const props = buildOfficeJobProps(member.jobCategory || 'general')
-      // 任务187 复核返工 P1-3：道具子网格**自己**已经按桌面高度定位
-      // （OfficeJobProps 里 base y 从 0.76 起，对应 DESK_HEIGHT = 0.74）。
-      // 旧实现又叠加了一次 DESK_HEIGHT，导致 8 类道具整体悬空 0.74m
-      // （:18081 实测：双屏/数位板都飘在桌面上方一人高处）。
+      for (const resource of props.resources) track(resource)
       props.group.position.set(position.x, 0, position.z)
       props.group.userData.userId = member.userId
       props.group.userData.pickable = 'props'
@@ -707,8 +741,8 @@ export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWo
       }),
     )
     const nameplate = new THREE.Sprite(nameplateMaterial)
-    nameplate.scale.set(1.16, 1.16 / nameplateTexture.aspect, 1)
-    nameplate.position.set(position.x, 0.3, position.z + 1.62)
+    nameplate.scale.set(1.48, 1.48 / nameplateTexture.aspect, 1)
+    nameplate.position.set(position.x, 0.3, position.z + 1.78)
     nameplate.renderOrder = 10
     nameplate.userData.userId = member.userId
     nameplate.userData.pickable = 'nameplate'
@@ -751,11 +785,13 @@ export function buildWorkstationGrid(options: BuildWorkstationOptions): OfficeWo
       setOffline(offline: boolean) {
         applyOffline(offline)
       },
+      setAIExecuting: aiFigure
+        ? (executing: boolean) => {
+            aiFigure?.setExecuting(executing)
+          }
+        : undefined,
     })
   })
-
-  // 拾取统一在这里挂一次：任何带 userData.pickable 的对象命中都回调。
-  root.userData.onPick = onPick
 
   // 拾取统一在这里挂一次：任何带 userData.pickable 的对象命中都回调。
   root.userData.onPick = onPick

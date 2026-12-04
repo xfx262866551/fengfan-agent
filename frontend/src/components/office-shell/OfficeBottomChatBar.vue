@@ -79,21 +79,35 @@ function newConversation() {
 </script>
 
 <style scoped>
+/* 任务195/A106：底部居中悬浮暖陶土毛玻璃输入坞，6 语言按钮不折行、移动端自适应。 */
 .office-chatbar {
   display: flex;
   align-items: center;
   gap: var(--app-space-2);
   padding: var(--app-space-2) var(--app-space-3);
-  border-top: 1px solid var(--td-component-stroke);
-  background: color-mix(in srgb, var(--td-bg-color-container) 92%, transparent);
-  backdrop-filter: blur(8px);
-  /* 任务190 建立的壳层层级栈第 4 档（底部对话栏/右侧面板）。
-     任务195 会统一精修毛玻璃与留白。 */
+  border: 1px solid color-mix(in srgb, #c8643c 20%, var(--td-component-stroke));
+  border-radius: var(--app-radius-xl);
+  background: color-mix(in srgb, var(--td-bg-color-container) 88%, color-mix(in srgb, #e5c3a6 16%, transparent));
+  backdrop-filter: blur(16px) saturate(1.3);
+  box-shadow: 0 10px 30px color-mix(in srgb, #5a3825 14%, transparent);
   z-index: var(--office-z-assistant, 30);
 }
 
 .office-chatbar__input {
   flex: 1 1 auto;
   min-width: 0;
+}
+
+.office-chatbar :deep(.t-button) {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+@media (max-width: 767px) {
+  .office-chatbar {
+    gap: var(--app-space-1);
+    padding: 6px var(--app-space-2);
+    border-radius: var(--app-radius-lg);
+  }
 }
 </style>

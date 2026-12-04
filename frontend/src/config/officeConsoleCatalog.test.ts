@@ -9,6 +9,7 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import * as tdesignIcons from 'tdesign-icons-vue-next'
 
 import {
   consoleFeatureCards,
@@ -99,4 +100,18 @@ test('角色门：员工看不到公司管理员专属卡，管理员能看到�
   assert.equal(deptAllowed.includes('health'), false)
 
   assert.deepEqual(allowedKeys(companyAdmin).sort(), consoleFeatureCards.map((card) => card.key).sort())
+})
+
+test('13 张功能卡片的图标名全部为合法 TDesign 图标（杜绝空白方框）', () => {
+  const iconExports = tdesignIcons as Record<string, unknown>
+  for (const card of consoleFeatureCards) {
+    const pascal = `${card.icon
+      .split('-')
+      .map((seg) => (seg ? seg[0].toUpperCase() + seg.slice(1) : ''))
+      .join('')}Icon`
+    assert.ok(
+      pascal in iconExports,
+      `卡片 ${card.key} 使用了无效图标名 "${card.icon}"（未在 tdesign-icons-vue-next 中找到 ${pascal}）`,
+    )
+  }
 })

@@ -313,10 +313,14 @@ watch(
   }
 
   &__catalog {
-    flex: 0 0 260px;
+    flex: 0 0 268px;
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: var(--app-space-3);
+    padding: var(--app-space-3);
+    border: 1px solid var(--td-component-stroke);
+    border-radius: var(--app-radius-lg);
+    background: var(--td-bg-color-container);
   }
 
   &__section-label {
@@ -333,7 +337,8 @@ watch(
   &__page {
     flex: 1;
     min-width: 0;
-    padding: 20px;
+    padding: var(--app-space-6);
+    border: 1px solid var(--td-component-stroke);
     border-radius: var(--app-radius-lg);
     background: var(--td-bg-color-container);
   }
@@ -369,25 +374,58 @@ watch(
   }
 }
 
-.portal-node {
+/* 任务195/A106（8-DEF-3）：PortalCatalog 是内联子组件，必须通过 :deep() 穿透 scoped，
+   彻底去除目录按钮浏览器原生灰框，补齐柔和悬停态与左侧品牌激活指示条。 */
+:deep(.portal-node-list) {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+:deep(.portal-node) {
+  position: relative;
   display: block;
   width: 100%;
-  padding: 6px 8px;
+  padding: 7px 10px;
   border: 0;
+  outline: none;
+  appearance: none;
   border-radius: var(--app-radius-sm);
   background: transparent;
   color: var(--td-text-color-primary);
+  font-family: inherit;
   font-size: var(--app-text-sm);
+  line-height: 1.45;
   text-align: left;
   cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: background var(--app-motion-fast) ease, color var(--app-motion-fast) ease;
 
   &:hover {
     background: var(--td-bg-color-container-hover);
   }
 
+  &:focus-visible {
+    box-shadow: inset 0 0 0 2px var(--td-brand-color);
+  }
+
   &.is-active {
-    background: var(--td-brand-color-light);
+    background: color-mix(in srgb, var(--td-brand-color) 10%, transparent);
     color: var(--td-brand-color);
+    font-weight: 600;
+
+    &::before {
+      content: '';
+      position: absolute;
+      left: 0;
+      top: 6px;
+      bottom: 6px;
+      width: 3px;
+      border-radius: var(--app-radius-pill);
+      background: var(--td-brand-color);
+    }
   }
 }
 

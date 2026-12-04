@@ -123,17 +123,17 @@ function drawBrandBackdrop(
   ctx.fillStyle = glow
   ctx.fillRect(0, 0, width, height)
 
-  // 主色横向光条（顶部与底部）
+  // 主色横向光条（顶部与底部边缘留白，不遮文字）
   ctx.fillStyle = accent
-  ctx.fillRect(width * 0.18, height * 0.1, width * 0.64, 3)
-  ctx.globalAlpha = 0.5
-  ctx.fillRect(width * 0.28, height * 0.86, width * 0.44, 2)
+  ctx.fillRect(width * 0.16, height * 0.08, width * 0.68, 4)
+  ctx.globalAlpha = 0.55
+  ctx.fillRect(width * 0.26, height * 0.9, width * 0.48, 3)
   ctx.globalAlpha = 1
 
   // Logo：有图用图，无图/加载失败画内置帆标
-  const logoSize = height * 0.34
+  const logoSize = height * 0.3
   const logoCx = width / 2
-  const logoCy = height * 0.34
+  const logoCy = height * 0.29
   if (logo) {
     const ratio = logo.width && logo.height ? logo.width / logo.height : 1
     const drawW = logoSize * Math.min(1.6, Math.max(0.7, ratio))
@@ -147,26 +147,34 @@ function drawBrandBackdrop(
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   ctx.fillStyle = '#f7fafc'
-  ctx.font = '700 58px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
+  ctx.font = '700 56px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
   const name = brand.name || ''
   if (name) {
     let shown = name
-    const maxWidth = width * 0.8
+    const maxWidth = width * 0.82
     if (ctx.measureText(shown).width > maxWidth) {
       while (shown.length > 1 && ctx.measureText(`${shown}…`).width > maxWidth) {
         shown = shown.slice(0, -1)
       }
       shown = `${shown}…`
     }
-    ctx.fillText(shown, width / 2, height * 0.62)
+    ctx.fillText(shown, width / 2, height * 0.57)
   }
 
-  // 标语
+  // 标语（自动截断保护，确保完整落于灯箱可视区内）
   const slogan = brand.slogan || ''
   if (slogan) {
-    ctx.fillStyle = '#a9bbcb'
-    ctx.font = '400 32px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
-    ctx.fillText(slogan, width / 2, height * 0.75)
+    ctx.fillStyle = '#c4d4e2'
+    ctx.font = '500 32px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
+    let shownSlogan = slogan
+    const maxSloganWidth = width * 0.84
+    if (ctx.measureText(shownSlogan).width > maxSloganWidth) {
+      while (shownSlogan.length > 1 && ctx.measureText(`${shownSlogan}…`).width > maxSloganWidth) {
+        shownSlogan = shownSlogan.slice(0, -1)
+      }
+      shownSlogan = `${shownSlogan}…`
+    }
+    ctx.fillText(shownSlogan, width / 2, height * 0.77)
   }
 }
 
@@ -225,6 +233,8 @@ export interface BrandLayerOptions {
   /** 背景墙尺寸（米）。 */
   wallWidth?: number
   wallHeight?: number
+  /** 任务195/A106（8-DEF-4）：背景墙灯箱中心高度（米），显式高于后墙柜体与档案盒。 */
+  wallCenterY?: number
   /**
    * 背景墙贴在哪一面（米）。
    *
@@ -247,6 +257,7 @@ export function buildOfficeBrandLayer(options: BrandLayerOptions = {}): OfficeBr
   const accent = normalizeAccentColor(brand.accentColor)
   const wallWidth = options.wallWidth ?? 11.5
   const wallHeight = options.wallHeight ?? 3.1
+  const wallCenterY = options.wallCenterY ?? wallHeight * 0.55
   const wallZ = options.wallZ ?? -4.86
   const doorPosition = options.doorPosition ?? { x: -4.6, y: 1.6, z: 2.4 }
 
@@ -275,20 +286,21 @@ export function buildOfficeBrandLayer(options: BrandLayerOptions = {}): OfficeBr
     new THREE.MeshBasicMaterial({ map: backdropTexture, toneMapped: false }),
   )
   const backdrop = new THREE.Mesh(track(new THREE.PlaneGeometry(wallWidth, wallHeight)), backdropMaterial)
-  // 贴在后墙（房间后侧），朝 +Z 面对相机。
-  // 高度取 0.55×墙高：正好压在「窗户上方的墙 + 窗玻璃上缘」，不会被窗下柜体挡住。
-  backdrop.position.set(0, wallHeight * 0.55, wallZ)
+  // 任务195/A106（8-DEF-4）：贴在后墙中上部（wallCenterY = 2.52m），高于两侧矮柜（≤1.1m），
+  // 从 52° 俯视机位看公司名与标语 100% 无遮挡。
+  backdrop.position.set(0, wallCenterY, wallZ)
   backdrop.name = 'brand-backdrop'
   root.add(backdrop)
 
-  // 主色灯带：背景墙上下各一条，给「发光字」的观感。
+  // 主色灯带：沿灯箱上下外框边缘排布（不压过中间 Logo 与标语文字）。
   const stripMaterial = track(
     new THREE.MeshBasicMaterial({ color: accent, transparent: true, opacity: 0.85 }),
   )
-  const stripGeometry = track(new THREE.BoxGeometry(wallWidth * 0.82, 0.05, 0.05))
-  for (const offset of [0.32, -0.32]) {
+  const stripGeometry = track(new THREE.BoxGeometry(wallWidth * 0.94, 0.045, 0.045))
+  const edgeOffset = Math.max(0.28, wallHeight / 2 - 0.04)
+  for (const offset of [edgeOffset, -edgeOffset]) {
     const strip = new THREE.Mesh(stripGeometry, stripMaterial)
-    strip.position.set(0, wallHeight * 0.55 + offset, wallZ + 0.04)
+    strip.position.set(0, wallCenterY + offset, wallZ + 0.03)
     root.add(strip)
   }
 

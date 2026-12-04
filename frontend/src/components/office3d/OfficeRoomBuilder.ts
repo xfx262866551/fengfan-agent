@@ -16,6 +16,12 @@
  */
 import * as THREE from 'three'
 
+import {
+  getSharedClayMaterial,
+  loadClayModelAsset,
+  loadOfficeTexture,
+} from './OfficeAssetLoader'
+
 /** 房间尺寸（米）：宽 11.5 × 深 10 × 高 4.2。
  *
  * 尺寸按「相机视野内刚好填满」倒推：参考图里工位几乎铺满画面，
@@ -26,11 +32,11 @@ const ROOM_WIDTH = 11.5
 const ROOM_DEPTH = 10
 const ROOM_HEIGHT = 4.2
 
-/** 参考图的暖灰地毯与浅木色。 */
-const CARPET_COLOR = '#cfc8bd'
+/** 暖调陶土定格动画室内色板：暖灰米地毯、暖橡木色、柔奶油墙面。 */
+const CARPET_COLOR = '#d8cec1'
 const WOOD_COLOR = '#c9a274'
 const WOOD_DARK = '#a9835a'
-const WALL_COLOR = '#eef0f2'
+const WALL_COLOR = '#f4efe8'
 
 /**
  * 确定性伪随机（LCG）。
@@ -139,6 +145,7 @@ export function buildOfficeRoom(): OfficeRoomHandles {
   root.name = 'office-room'
 
   const disposables: Array<{ dispose: () => void }> = []
+  let disposed = false
   const track = <T extends { dispose: () => void }>(resource: T): T => {
     disposables.push(resource)
     return resource
@@ -149,10 +156,16 @@ export function buildOfficeRoom(): OfficeRoomHandles {
   const floorMaterial = track(
     new THREE.MeshStandardMaterial({
       map: carpetTexture,
-      roughness: 0.95,
+      roughness: 0.92,
       metalness: 0,
     }),
   )
+  // 任务195/A106：异步升级为陶土地毯纹理（2048×2048，模块级缓存，不随房间销毁释放）。
+  void loadOfficeTexture('carpet-texture.png', { repeat: [3, 3] }).then((tex) => {
+    if (!tex || disposed) return
+    floorMaterial.map = tex
+    floorMaterial.needsUpdate = true
+  })
   const floorGeometry = track(new THREE.PlaneGeometry(ROOM_WIDTH, ROOM_DEPTH))
   const floor = new THREE.Mesh(floorGeometry, floorMaterial)
   floor.rotation.x = -Math.PI / 2
@@ -233,23 +246,36 @@ export function buildOfficeRoom(): OfficeRoomHandles {
   }
   const outsideTexture = track(new THREE.CanvasTexture(outsideCanvas))
   outsideTexture.colorSpace = THREE.SRGBColorSpace
+  const outsideMaterial = track(new THREE.MeshBasicMaterial({ map: outsideTexture }))
+  // 任务195/A106：窗外绿植板严格收口在房间宽内（ROOM_WIDTH - 0.1），消除左右上角戳出墙体的穿帮。
   const outsidePlane = new THREE.Mesh(
-    track(new THREE.PlaneGeometry(ROOM_WIDTH + 4, 3.4)),
-    track(new THREE.MeshBasicMaterial({ map: outsideTexture })),
+    track(new THREE.PlaneGeometry(ROOM_WIDTH - 0.1, 3.2)),
+    outsideMaterial,
   )
-  outsidePlane.position.set(0, 1.9, -ROOM_DEPTH / 2 - 0.6)
+  outsidePlane.position.set(0, 1.68, -ROOM_DEPTH / 2 - 0.08)
   root.add(outsidePlane)
 
-  // ---- 侧墙 ----
-  // 参考图是「高角度俯视看进去」，画面里除了后墙落地窗看不到别的墙体。
-  // 保留一面很矮的右墙裙（0.9m）只是为了避免地面右边"凭空截断"，
-  // 不建前墙、不建完整侧墙：它们在俯视角下只会变成挡视线的白板。
+  // 任务195/A106：异步升级为陶土窗外绿植全景贴图。
+  void loadOfficeTexture('outdoor-greenery.png').then((tex) => {
+    if (!tex || disposed) return
+    outsideMaterial.map = tex
+    outsideMaterial.needsUpdate = true
+  })
+
+  // ---- 左右对称低墙裙 ----
   const sideWall = new THREE.Mesh(
     track(new THREE.BoxGeometry(0.18, 0.9, ROOM_DEPTH)),
     wallMaterial,
   )
   sideWall.position.set(ROOM_WIDTH / 2, 0.45, 0)
   root.add(sideWall)
+
+  const leftSideWall = new THREE.Mesh(
+    track(new THREE.BoxGeometry(0.18, 0.9, ROOM_DEPTH)),
+    wallMaterial,
+  )
+  leftSideWall.position.set(-ROOM_WIDTH / 2, 0.45, 0)
+  root.add(leftSideWall)
 
   // ---- 左侧磨砂玻璃隔断门（参考图左下角那片半透明白）----
   const frostedMaterial = track(
@@ -287,51 +313,48 @@ export function buildOfficeRoom(): OfficeRoomHandles {
   cabinetGroup.name = 'window-cabinet'
 
   /**
-   * 一组长条矮柜。参考图里是两段：中间一段长、右侧一段短。
-   * 柜体本身用 InstancedMesh 意义不大（只有 2 段、每段 1 个 box），
-   * 但要保证柜门缝清晰，所以拆成「柜体 + 门板条」两块。
+   * 任务195/A106（8-DEF-4）：两组靠窗矮柜向左右两侧外移并压低高度（≤1.08m），
+   * 完整让出后墙中央迎宾品牌灯箱（x ∈ [-3.4, +3.4], y ≥ 1.56m），
+   * 杜绝 52° 俯视机位下柜体/档案盒遮挡公司名与品牌标语。
    */
   const cabinetSpecs: Array<{ x: number; width: number }> = [
-    { x: -2.9, width: 3.6 },
-    { x: 3.1, width: 3.0 },
+    { x: -4.1, width: 2.1 },
+    { x: 4.1, width: 2.1 },
   ]
   for (const spec of cabinetSpecs) {
     const body = new THREE.Mesh(
-      track(new THREE.BoxGeometry(spec.width, 1.0, 0.62)),
+      track(new THREE.BoxGeometry(spec.width, 0.84, 0.56)),
       woodMaterial,
     )
-    // 柜体贴着后墙内侧摆：参考图里它们就在窗下、工位后方。
-    body.position.set(spec.x, 0.5, -ROOM_DEPTH / 2 + 0.75)
+    body.position.set(spec.x, 0.42, -ROOM_DEPTH / 2 + 0.62)
     body.castShadow = true
     body.receiveShadow = true
     cabinetGroup.add(body)
 
-    // 门板缝：每 0.7m 一条细缝，用深色薄板压在柜体正面。
     const seams = Math.max(2, Math.round(spec.width / 0.7))
     for (let i = 1; i < seams; i += 1) {
       const seam = new THREE.Mesh(
-        track(new THREE.BoxGeometry(0.012, 0.9, 0.02)),
+        track(new THREE.BoxGeometry(0.012, 0.76, 0.02)),
         woodDarkMaterial,
       )
       seam.position.set(
         spec.x - spec.width / 2 + (spec.width / seams) * i,
-        0.5,
-        -ROOM_DEPTH / 2 + 0.75 + 0.32,
+        0.42,
+        -ROOM_DEPTH / 2 + 0.62 + 0.29,
       )
       cabinetGroup.add(seam)
     }
 
-    // 柜面上的黑色档案盒（参考图里一排竖立的黑盒子）。
-    const boxCount = Math.max(2, Math.round(spec.width / 1.1))
+    const boxCount = Math.max(2, Math.round(spec.width / 1.0))
     for (let i = 0; i < boxCount; i += 1) {
       const boxMaterial = track(
         new THREE.MeshStandardMaterial({ color: '#2b2f36', roughness: 0.55 }),
       )
-      const box = new THREE.Mesh(track(new THREE.BoxGeometry(0.26, 0.36, 0.44)), boxMaterial)
+      const box = new THREE.Mesh(track(new THREE.BoxGeometry(0.22, 0.24, 0.36)), boxMaterial)
       box.position.set(
         spec.x - spec.width / 2 + (spec.width / (boxCount + 1)) * (i + 1),
-        1.0 + 0.18,
-        -ROOM_DEPTH / 2 + 0.7,
+        0.84 + 0.12,
+        -ROOM_DEPTH / 2 + 0.58,
       )
       box.castShadow = true
       cabinetGroup.add(box)
@@ -339,7 +362,7 @@ export function buildOfficeRoom(): OfficeRoomHandles {
   }
   root.add(cabinetGroup)
 
-  // 绿植：白陶盆 + 深绿色球簇（参考图里两株落地盆栽，其中一株在柜体两侧）。
+  // 绿植：白陶盆 + 深绿色球簇（同步兜底，异步升级为 potted-plant.glb），对称不拥挤分布。
   const potMaterial = track(new THREE.MeshStandardMaterial({ color: '#f0ece6', roughness: 0.8 }))
   const leafMaterials = [
     track(new THREE.MeshStandardMaterial({ color: '#3f7a4b', roughness: 0.85, flatShading: true })),
@@ -347,17 +370,18 @@ export function buildOfficeRoom(): OfficeRoomHandles {
     track(new THREE.MeshStandardMaterial({ color: '#356a42', roughness: 0.85, flatShading: true })),
   ]
   const plantPositions: Array<[number, number]> = [
-    [-4.6, -ROOM_DEPTH / 2 + 0.9],
-    [4.8, -ROOM_DEPTH / 2 + 0.9],
-    [-ROOM_WIDTH / 2 + 0.9, -ROOM_DEPTH / 2 + 2.4],
+    [-5.05, -ROOM_DEPTH / 2 + 1.1],
+    [5.05, -ROOM_DEPTH / 2 + 1.1],
+    [5.0, 2.8],
   ]
+  const proceduralPlants = new THREE.Group()
+  proceduralPlants.name = 'procedural-plants'
   for (const [px, pz] of plantPositions) {
     const plant = new THREE.Group()
     const pot = new THREE.Mesh(track(new THREE.CylinderGeometry(0.3, 0.24, 0.5, 14)), potMaterial)
     pot.position.y = 0.25
     pot.castShadow = true
     plant.add(pot)
-    // 三团低面球簇，错落叠出树冠形状。
     const blobs: Array<[number, number, number, number]> = [
       [0, 0.95, 0, 0.52],
       [0.26, 1.22, 0.1, 0.36],
@@ -374,28 +398,43 @@ export function buildOfficeRoom(): OfficeRoomHandles {
       plant.add(blob)
     })
     plant.position.set(px, 0, pz)
-    root.add(plant)
+    proceduralPlants.add(plant)
   }
+  root.add(proceduralPlants)
 
-  // ---- 光照 ----
-  // 三个光源各司其职：
-  //   1) hemisphere：整体环境基调（天光偏冷、地面反射偏暖）；
-  //   2) directional：窗外斜射主光，负责参考图里那条硬阴影与阳光条纹；
-  //   3) ambient：补暗部，避免北墙工位发黑。
-  const hemisphereLight = new THREE.HemisphereLight('#eaf3fb', '#c8bda9', 1.55)
+  void loadClayModelAsset('potted-plant.glb').then((asset) => {
+    if (!asset || disposed) return
+    const mesh = new THREE.InstancedMesh(
+      asset.geometry,
+      getSharedClayMaterial(),
+      plantPositions.length,
+    )
+    mesh.name = 'clay-potted-plants'
+    const dummy = new THREE.Object3D()
+    const scale = 1.44 / Math.max(asset.size.height, 0.1)
+    plantPositions.forEach(([px, pz], idx) => {
+      dummy.position.set(px, 0, pz)
+      dummy.rotation.set(0, idx * 0.9, 0)
+      dummy.scale.setScalar(scale)
+      dummy.updateMatrix()
+      mesh.setMatrixAt(idx, dummy.matrix)
+    })
+    mesh.instanceMatrix.needsUpdate = true
+    mesh.castShadow = true
+    mesh.receiveShadow = true
+    proceduralPlants.visible = false
+    root.add(mesh)
+  })
+
+  // ---- 光照：暖调陶土定格动画日光 ----
+  const hemisphereLight = new THREE.HemisphereLight('#f2f6fb', '#d8c5ae', 1.55)
   root.add(hemisphereLight)
 
-  const sunLight = new THREE.DirectionalLight('#fff4e2', 2.0)
-  // 光源位置决定影子方向与长度：太阳越垂直影子越短。参考图里桌影只是
-  // 桌面正下方一小片，所以把光源放到接近正上方、略偏左后。
+  const sunLight = new THREE.DirectionalLight('#fff3df', 2.05)
   sunLight.position.set(-2.0, 16.0, -2.0)
   sunLight.target.position.set(0, 0, 1.5)
   sunLight.castShadow = true
   sunLight.shadow.mapSize.set(2048, 2048)
-  // 阴影正交相机贴合房间范围：太大浪费分辨率，太小边缘缺影。
-  // near/far 必须覆盖「光源 → 地面」的整段距离——光源在 y=16，
-  // 原来 near=1/far=34 虽够，但 left/right 取 ±11 让房间只占中间一小块，
-  // 有效分辨率被摊薄，阴影边缘发虚、拖影。
   sunLight.shadow.camera.left = -8.5
   sunLight.shadow.camera.right = 8.5
   sunLight.shadow.camera.top = 8.5
@@ -407,7 +446,7 @@ export function buildOfficeRoom(): OfficeRoomHandles {
   root.add(sunLight)
   root.add(sunLight.target)
 
-  const ambient = new THREE.AmbientLight('#ffffff', 0.42)
+  const ambient = new THREE.AmbientLight('#fffaf2', 0.44)
   root.add(ambient)
 
   return {
@@ -415,6 +454,7 @@ export function buildOfficeRoom(): OfficeRoomHandles {
     floor,
     size: { width: ROOM_WIDTH, depth: ROOM_DEPTH, height: ROOM_HEIGHT },
     dispose: () => {
+      disposed = true
       for (const resource of disposables) resource.dispose()
     },
   }

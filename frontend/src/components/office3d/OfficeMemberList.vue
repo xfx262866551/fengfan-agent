@@ -160,11 +160,10 @@ function durationOf(member: OfficePresenceItem): number {
   /* 任务190/A101（8-DEF-1）：列表视图与 2D 同处第二档，位于画布之上、
      HUD 之下。显式声明后，批量操作栏不会再被其它浮层靠 DOM 顺序压住。 */
   z-index: var(--office-z-alt-view, 10);
-  /* 顶部留 128px：左上毛玻璃 HUD 卡与右上工具栏都压在画面上方，
-     列表内容从它们下方开始，避免批量工具条被 HUD 盖住。 */
-  padding: 132px 32px 32px;
+  /* 顶部留 132px 避开 HUD，底部留 104px 避开悬浮底部对话栏。 */
+  padding: 132px 32px 104px;
   overflow-y: auto;
-  background: var(--td-bg-color-page);
+  background: linear-gradient(180deg, #f6f1ea, #ebe2d7);
 }
 
 .office-list__bulkbar {
@@ -324,11 +323,42 @@ function durationOf(member: OfficePresenceItem): number {
 
 @media (max-width: 1280px) {
   .office-list {
-    padding: 124px 20px 20px;
+    padding: 124px 20px 96px;
   }
 
   .office-list__topic {
     display: none;
+  }
+}
+
+@media (max-width: 767px) {
+  .office-list {
+    padding: 144px var(--app-space-2) 124px;
+  }
+
+  .office-list__bulkbar {
+    flex-wrap: wrap;
+    gap: var(--app-space-2);
+    padding: var(--app-space-2) var(--app-space-3);
+  }
+
+  .office-list__item {
+    gap: var(--app-space-2);
+    padding: 0 var(--app-space-3) 0 var(--app-space-2);
+  }
+
+  .office-list__main {
+    gap: var(--app-space-2);
+    padding: 10px 0;
+  }
+
+  .office-list__identity {
+    min-width: 96px;
+    flex: 1 1 auto;
+  }
+
+  .office-list__duration {
+    min-width: auto;
   }
 }
 </style>

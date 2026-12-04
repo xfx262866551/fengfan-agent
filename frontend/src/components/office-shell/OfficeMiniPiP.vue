@@ -54,30 +54,34 @@ function back() {
 .office-mini-pip__button {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 10px 14px;
-  border: 1px solid var(--td-component-border);
-  border-radius: var(--app-radius-lg);
-  background: var(--td-bg-color-container);
-  box-shadow: var(--td-shadow-2);
+  gap: var(--app-space-2);
+  padding: var(--app-space-2) var(--app-space-3);
+  border: 1px solid color-mix(in srgb, #c8643c 24%, var(--td-component-stroke));
+  border-radius: var(--app-radius-pill);
+  background: color-mix(in srgb, var(--td-bg-color-container) 92%, color-mix(in srgb, #e5c3a6 16%, transparent));
+  backdrop-filter: blur(12px);
+  box-shadow: 0 8px 24px color-mix(in srgb, #5a3825 14%, transparent);
   color: var(--td-text-color-primary);
   font-size: var(--app-text-sm);
+  font-weight: 500;
   cursor: pointer;
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
+  transition: transform var(--app-motion-fast) ease, box-shadow var(--app-motion-fast) ease, border-color var(--app-motion-fast) ease;
 }
 
 .office-mini-pip__button:hover {
-  transform: translateY(-1px);
+  transform: translateY(-2px);
+  border-color: #c8643c;
+  box-shadow: 0 10px 28px color-mix(in srgb, #5a3825 18%, transparent);
 }
 
 .office-mini-pip__badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
-  border-radius: var(--app-radius-sm);
-  background: var(--td-brand-color);
+  width: 24px;
+  height: 24px;
+  border-radius: var(--app-radius-pill);
+  background: linear-gradient(135deg, #c8643c, var(--td-brand-color));
   color: var(--td-text-color-anti);
   font-weight: 600;
   font-size: var(--app-text-xs);

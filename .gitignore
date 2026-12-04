@@ -72,3 +72,6 @@ miniprogram/project.private.config.json
 
 # Locally built BrowserSkill runtime and extension bundles
 /artifacts/browserskill/
+
+# Office 3D dev-only AI concept PNGs (~35 MB reference art; excluded from production bundle & git)
+frontend/public/office-assets/concepts/

@@ -60,13 +60,18 @@ export { resolveCssVarColor } from './officeCanvasColor'
  * 对标参考图的关键参数是**俯角约 52°** 且**距离足够近**——工位要铺满画面，
  * 而不是缩在中间一小条。fov 收到 40° 让透视更"紧"，接近参考图的紧凑构图。
  */
-// 任务187/A98：机位整体后移一点，让后墙品牌灯箱进入画面上部（此前被裁到视野外，
-// 只能看到一条深色边缘）。工位仍落在画面中下部，与参考图构图一致。
-const CAMERA_HOME = new THREE.Vector3(0.3, 13.6, 10.2)
-const CAMERA_TARGET = new THREE.Vector3(0, 0.6, 0.2)
+// 任务187/A98 + 任务195/A106（8-DEF-4）：机位兼顾抬升后的后墙品牌灯箱与全部前排工位铭牌，
+// 在顶部 HUD 与底部悬浮对话栏之间保留完整视野。
+const CAMERA_HOME = new THREE.Vector3(0.2, 13.4, 10.8)
+const CAMERA_TARGET = new THREE.Vector3(0, 0.95, 0.15)
 /** 俯仰角限制（度）。上限压到 66°：再高就变成俯视平面图，失去参考图的室内感。 */
 const MIN_POLAR_DEG = 30
 const MAX_POLAR_DEG = 66
+
+/** 任务195/A106（8-DEF-4）：L1 品牌墙尺寸与避让高度常量（底边 y=1.56m > 矮柜 1.08m）。 */
+const BRAND_WALL_WIDTH = 6.8
+const BRAND_WALL_HEIGHT = 1.92
+const BRAND_WALL_CENTER_Y = 2.52
 
 /**
  * L1 园区总览机位：高角度俯瞰整层。
@@ -207,20 +212,16 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
   const { container } = options
 
   const scene = new THREE.Scene()
-  // 背景用极浅的冷白：参考图窗外透进来的天光，不是暗色科幻。
-  scene.background = new THREE.Color('#eef2f5')
-  // 轻雾：让远处（窗与墙）柔和一点，制造参考图那种日照泛白感。
-  //
-  // 注意雾距必须按视图区分：L1 总览相机在原点上方 46m、前方 34m（距目标 ~57m），
-  // 若沿用 L2 的 far=46，整层园区会全部落在雾外而被涂成背景色（表现为"白屏"）。
-  scene.fog = new THREE.Fog('#eef2f5', 26, 46)
+  // 任务195/A106：暖陶土日光底色，与 3D 陶土角色、暖米地毯及毛玻璃壳层视觉统一。
+  scene.background = new THREE.Color('#f2ede6')
+  scene.fog = new THREE.Fog('#f2ede6', 28, 52)
 
-  /** 按视图切换雾距。 */
-  function applyFogFor(mode: CampusViewMode) {
+  /** 按视图与实际取景距离切换雾距（避免宽屏/窄屏拉远总览相机时远端房间发白）。 */
+  function applyFogFor(mode: CampusViewMode, overviewDist = 56) {
     scene.fog =
       mode === 'overview'
-        ? new THREE.Fog('#eef2f5', 90, 190)
-        : new THREE.Fog('#eef2f5', 26, 46)
+        ? new THREE.Fog('#f2ede6', Math.max(90, overviewDist * 1.45), Math.max(195, overviewDist * 3.2))
+        : new THREE.Fog('#f2ede6', 28, 52)
   }
 
   // 40° 竖直视野：比默认 50° 更"长焦"，工位在画面里更大、透视变形更小，
@@ -268,15 +269,14 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
   const sunBeam = createSunBeam()
   scene.add(sunBeam)
 
-  // ---- 品牌层（任务187/A98）：前台背景墙灯箱 + 入口玻璃门蚀刻 ----
-  // 跟随 L2 房间一起显示/隐藏（总览下读不出品牌细节）。
+  // ---- 品牌层（任务187/A98 + 任务195/A106 8-DEF-4）：抬升至后墙中上部避开两侧矮柜 ----
   let brandLayer: OfficeBrandLayer | null = buildOfficeBrandLayer({
     brand: options.brand ?? {},
     logoBitmap: options.logoBitmap ?? null,
-    // 灯箱只占窗户下方的实墙高度（约 2.2m），宽度略窄于房间以留出边距。
-    wallWidth: room.size.width - 1.4,
-    wallHeight: 2.6,
-    wallZ: -(room.size.depth / 2) + 0.2,
+    wallWidth: BRAND_WALL_WIDTH,
+    wallHeight: BRAND_WALL_HEIGHT,
+    wallCenterY: BRAND_WALL_CENTER_Y,
+    wallZ: -(room.size.depth / 2) + 0.18,
     doorPosition: { x: -(room.size.width / 2) + 1.4, y: 1.6, z: 2.4 },
   })
   scene.add(brandLayer.root)
@@ -588,20 +588,105 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
     }
   }
 
+  /**
+   * 任务195/A106（8-DEF-4）：按当前楼层全部房间的真实世界包围盒与实际可视画布尺寸
+   * （扣除顶部 HUD 与底部对话栏安全留白、自适应右侧助手栏挤压后的宽高比）计算 L1 总览机位，
+   * 确保 1440×900 与 1280×720 下 1F 全部 3 房间与门牌完整入镜、零裁切。
+   */
+  function computeOverviewCameraPose(campusRoot: THREE.Object3D): {
+    pos: THREE.Vector3
+    target: THREE.Vector3
+    dist: number
+  } {
+    const width = Math.max(container.clientWidth || 1, 1)
+    const height = Math.max(container.clientHeight || 1, 1)
+    const aspect = Math.max(width / height, 0.5)
+
+    campusRoot.updateWorldMatrix(true, true)
+    const box = new THREE.Box3().setFromObject(campusRoot)
+    if (box.isEmpty()) {
+      return {
+        pos: OVERVIEW_CAMERA_POS.clone(),
+        target: OVERVIEW_CAMERA_TARGET.clone(),
+        dist: OVERVIEW_CAMERA_POS.distanceTo(OVERVIEW_CAMERA_TARGET),
+      }
+    }
+
+    // 预留门牌 Sprite 悬浮在房间前沿上方（Sprite 不完全计入 Box3 顶边）及悬停描边余量。
+    box.expandByVector(new THREE.Vector3(1.6, 2.2, 1.4))
+    const center = new THREE.Vector3()
+    box.getCenter(center)
+
+    // 52° 斜俯视视线方向（相机位于 +Y/+Z 朝向中心）
+    const elevRad = THREE.MathUtils.degToRad(52)
+    const viewDir = new THREE.Vector3(0, Math.sin(elevRad), Math.cos(elevRad)).normalize()
+    const camRight = new THREE.Vector3(1, 0, 0)
+    const camUp = new THREE.Vector3().crossVectors(viewDir, camRight).normalize()
+
+    let maxRight = 0
+    let maxUp = 0
+    let maxForward = 0
+    const corner = new THREE.Vector3()
+    for (const x of [box.min.x, box.max.x]) {
+      for (const y of [box.min.y, box.max.y]) {
+        for (const z of [box.min.z, box.max.z]) {
+          corner.set(x - center.x, y - center.y, z - center.z)
+          maxRight = Math.max(maxRight, Math.abs(corner.dot(camRight)))
+          maxUp = Math.max(maxUp, Math.abs(corner.dot(camUp)))
+          maxForward = Math.max(maxForward, Math.abs(corner.dot(viewDir)))
+        }
+      }
+    }
+
+    // 扣除顶部 HUD（左上计数+芯片/右上工具栏）与底部对话栏所占像素，确保 3 房间落在净可视区中央。
+    const topInset = Math.min(height * 0.24, 136)
+    const bottomInset = Math.min(height * 0.14, 84)
+    const usableVFrac = Math.max(0.46, (height - topInset - bottomInset) / height) * 0.9
+    const usableHFrac = 0.86
+
+    const tanHalfV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))
+    const tanHalfH = tanHalfV * aspect
+    const distV = maxUp / (tanHalfV * usableVFrac) + maxForward
+    const distH = maxRight / (tanHalfH * usableHFrac) + maxForward
+    const dist = Math.max(distV, distH, 36)
+
+    // topInset > bottomInset：将目标点沿 +camUp 微调，使画面投影整体下沉居中于 HUD 与底栏之间。
+    const verticalBias = ((topInset - bottomInset) / height) * dist * tanHalfV
+    const target = center.clone().addScaledVector(camUp, verticalBias)
+    const pos = target.clone().addScaledVector(viewDir, dist)
+    return { pos, target, dist }
+  }
+
   // ---- 尺寸 ----
+  let sceneReady = false
+  let disposed = false
   function resize() {
     const width = container.clientWidth || 1
     const height = container.clientHeight || 1
     camera.aspect = width / height
     camera.updateProjectionMatrix()
     renderer.setSize(width, height, false)
-  }  resize()
+    // 总览态视口变化（如 1440×900 ↔ 1280×720 或右侧助手栏展开/收起）实时重算自适应取景。
+    if (viewMode === 'overview' && campus && !flight) {
+      const pose = computeOverviewCameraPose(campus.root)
+      camera.position.copy(pose.pos)
+      controls.target.copy(pose.target)
+      applyOverviewControls(pose.dist)
+      applyFogFor('overview', pose.dist)
+      controls.update()
+    }
+    // setSize 会清空 HTML5 canvas 缓冲区；暂停态或切分辨率后立刻补绘一帧，根除空白灰屏。
+    if (sceneReady && !disposed) {
+      renderer.render(scene, camera)
+    }
+  }
+  sceneReady = true
+  resize()
   const resizeObserver = new ResizeObserver(() => resize())
   resizeObserver.observe(container)
 
   // ---- 渲染循环 ----
   let rafId = 0
-  let disposed = false
   // 任务193/A104：全屏打开重型管理页时暂停渲染帧循环。
   // RAF 链保持不动（避免重建与状态重活），只跳过动画与绘制开销。
   // 暂停语义抽在 officeSceneFrameGate 里，便于在 Node 中断言。
@@ -658,9 +743,9 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
   rafId = requestAnimationFrame(frame)
 
   /** 进入/退出总览时的相机与轨道参数切换（飞行落地后执行）。 */
-  function applyOverviewControls() {
+  function applyOverviewControls(overviewDist = 56) {
     controls.minDistance = 18
-    controls.maxDistance = 120
+    controls.maxDistance = Math.max(120, overviewDist * 2.2)
     controls.minPolarAngle = THREE.MathUtils.degToRad(OVERVIEW_MIN_POLAR_DEG)
     controls.maxPolarAngle = THREE.MathUtils.degToRad(OVERVIEW_MAX_POLAR_DEG)
   }
@@ -732,9 +817,10 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
       const next = buildOfficeBrandLayer({
         brand: brand ?? {},
         logoBitmap: logoBitmap ?? null,
-        wallWidth: room.size.width - 1.4,
-        wallHeight: 2.6,
-        wallZ: -(room.size.depth / 2) + 0.2,
+        wallWidth: BRAND_WALL_WIDTH,
+        wallHeight: BRAND_WALL_HEIGHT,
+        wallCenterY: BRAND_WALL_CENTER_Y,
+        wallZ: -(room.size.depth / 2) + 0.18,
         doorPosition: { x: -(room.size.width / 2) + 1.4, y: 1.6, z: 2.4 },
       })
       const wasVisible = brandLayer?.root.visible ?? true
@@ -759,7 +845,9 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
       // 离线姿态（半透明离席 + 转椅 22°）必须跟着切换/复原。旧实现只在建场时
       // 应用一次，人一上线椅子仍歪着、人一离线却还端坐着。
       slot.setOffline(member.onlineState === 'offline')
-      slot.working = member.status !== 'idle' && member.status !== 'error'
+      const isActive = member.status !== 'idle' && member.status !== 'error'
+      slot.working = isActive
+      slot.setAIExecuting?.(isActive)
       setSlotNameplateColor(slot, {
         ...nameplateContentOf(member),
         dotColor: slot.acknowledgedUntil
@@ -790,10 +878,10 @@ export function createOfficeScene(options: OfficeSceneOptions): OfficeSceneHandl
       if (brandLayer) brandLayer.root.visible = false
       next.root.visible = true
       viewMode = 'overview'
-      applyFogFor('overview')
+      const pose = computeOverviewCameraPose(next.root)
+      applyFogFor('overview', pose.dist)
       flight = null
-      // 飞向总览机位（略高于房间阵列，保留一点透视）。
-      flyTo(OVERVIEW_CAMERA_POS.clone(), OVERVIEW_CAMERA_TARGET.clone(), 680, applyOverviewControls)
+      flyTo(pose.pos, pose.target, 680, () => applyOverviewControls(pose.dist))
     },
     showDepartment(members: MonitorScreenState[], skin: AvatarSkin) {
       rebuildGrid({ members, skin })

@@ -132,9 +132,10 @@
       </div>
 
       <!-- 任务191/A102 复核返工（P1-4）：移动端隐藏 3D/2D 切换胶囊。
-           此时视图被强制为列表，留着切换器只会让用户点了没反应。 -->
+           任务195/A106（8-DEF-4）：显式分段切换胶囊左右 padding ≥ 8px，避免 3D 选中态贴边。 -->
       <t-radio-group
         v-if="showViewSwitcher"
+        class="office-hud__view-switch"
         :model-value="viewMode"
         size="small"
         variant="default-filled"
@@ -146,6 +147,7 @@
       </t-radio-group>
 
       <t-button
+        v-if="showViewSwitcher"
         size="small"
         variant="outline"
         @click="emit('toggle-skin')"
@@ -155,7 +157,7 @@
           : t('officeCollaboration.hud.skinPets') }}
       </t-button>
 
-      <t-button size="small" variant="outline" @click="emit('toggle-saver')">
+      <t-button v-if="showViewSwitcher" size="small" variant="outline" @click="emit('toggle-saver')">
         {{ screenSaver === 'fun'
           ? t('officeCollaboration.hud.saverBusiness')
           : t('officeCollaboration.hud.saverFun') }}
@@ -315,23 +317,49 @@ function onSearchInput(value: any) {
   max-width: calc(100% - 380px);
 }
 
-/* 毛玻璃：半透明白 + 背景模糊，参考图左上那张卡就是这个质感 */
+/* 任务195/A106：暖陶土毛玻璃质感，兼顾浅色暖白与深色主题自适应 */
 .office-hud__glass {
   pointer-events: auto;
-  padding: 14px 16px;
-  border-radius: var(--app-radius-lg);
-  border: 1px solid var(--td-component-stroke);
-  background: color-mix(in srgb, var(--td-bg-color-container) 72%, transparent);
-  backdrop-filter: blur(14px) saturate(1.4);
-  box-shadow: 0 6px 24px color-mix(in srgb, var(--td-text-color-primary) 12%, transparent);
+  padding: var(--app-space-3) var(--app-space-4);
+  border-radius: var(--app-radius-xl);
+  border: 1px solid color-mix(in srgb, #c8643c 18%, var(--td-component-stroke));
+  background: color-mix(in srgb, var(--td-bg-color-container) 84%, color-mix(in srgb, #e5c3a6 18%, transparent));
+  backdrop-filter: blur(16px) saturate(1.35);
+  box-shadow: 0 8px 26px color-mix(in srgb, #5a3825 12%, transparent);
 }
 
 .office-hud__glass--toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
+  gap: var(--app-space-2);
+  padding: var(--app-space-2) var(--app-space-3);
+}
+
+.office-hud__glass--toolbar :deep(.t-button) {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+/* 任务195/A106（8-DEF-4）：theme.css 把蓝底涂在内层 .t-radio-button__label 上，
+   因此左右 padding 必须直接加在 label 自身，确保 3D/2D/列表 蓝色选中胶囊可视左右内边距均为 12px（>=8px）。 */
+.office-hud__view-switch :deep(.t-radio-button),
+.office-hud__floors :deep(.t-radio-button),
+.office-hud__pages :deep(.t-radio-button) {
+  padding: 0;
+  white-space: nowrap;
+}
+
+.office-hud__view-switch :deep(.t-radio-button__label),
+.office-hud__floors :deep(.t-radio-button__label),
+.office-hud__pages :deep(.t-radio-button__label) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: 0 var(--app-space-3);
+  border-radius: var(--app-radius-xs);
+  white-space: nowrap;
 }
 
 .office-hud__title-row {
@@ -342,13 +370,9 @@ function onSearchInput(value: any) {
 
 .office-hud__mark {
   width: 8px;
-  height: 22px;
+  height: 24px;
   border-radius: var(--app-radius-pill);
-  background: linear-gradient(
-    180deg,
-    var(--td-brand-color),
-    color-mix(in srgb, var(--td-brand-color) 45%, transparent)
-  );
+  background: linear-gradient(180deg, #c8643c, var(--td-brand-color));
 }
 
 .office-hud__title {
@@ -445,13 +469,20 @@ function onSearchInput(value: any) {
 
 .office-hud__count {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
+  align-items: center;
+  gap: var(--app-space-3);
   margin-top: 10px;
 }
 
 .office-hud__count-num {
-  font-size: var(--app-text-4xl);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  padding: 3px var(--app-space-2);
+  border-radius: var(--app-radius-sm);
+  background: color-mix(in srgb, var(--td-brand-color) 12%, transparent);
+  font-size: var(--app-text-2xl);
   font-weight: 700;
   color: var(--td-brand-color);
   line-height: 1;
@@ -553,14 +584,94 @@ function onSearchInput(value: any) {
 }
 
 .office-hud__stream {
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
-  padding: 0 8px;
+  gap: 5px;
+  padding: 2px var(--app-space-2);
+  border-radius: var(--app-radius-pill);
+  background: color-mix(in srgb, var(--td-text-color-placeholder) 10%, transparent);
   font-size: var(--app-text-2xs);
   color: var(--td-text-color-placeholder);
+  white-space: nowrap;
+}
+
+.office-hud__stream::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: var(--app-radius-pill);
+  background: currentColor;
 }
 
 .office-hud__stream.is-live {
+  background: color-mix(in srgb, var(--td-success-color) 12%, transparent);
   color: var(--td-success-color);
+}
+
+@media (max-width: 1280px) {
+  .office-hud--tr {
+    max-width: calc(100% - 310px);
+  }
+
+  .office-hud__search {
+    width: 164px;
+  }
+
+  .office-hud__glass--toolbar {
+    gap: 6px;
+    padding: var(--app-space-2);
+  }
+}
+
+@media (max-width: 767px) {
+  .office-hud--tl {
+    top: var(--app-space-2);
+    left: var(--app-space-2);
+    right: var(--app-space-2);
+  }
+
+  .office-hud--tr {
+    top: 84px;
+    left: var(--app-space-2);
+    right: var(--app-space-2);
+    max-width: none;
+  }
+
+  .office-hud--tl .office-hud__glass {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--app-space-2);
+    padding: var(--app-space-2) var(--app-space-3);
+  }
+
+  .office-hud__count {
+    margin-top: 0;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .office-hud__count-num {
+    font-size: var(--app-text-xl);
+  }
+
+  .office-hud__chips,
+  .office-hud__floors,
+  .office-hud__dept {
+    display: none;
+  }
+
+  .office-hud__glass--toolbar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding: var(--app-space-1) var(--app-space-2);
+  }
+
+  .office-hud__search {
+    flex: 1 1 130px;
+    min-width: 120px;
+    width: auto;
+  }
 }
 </style>

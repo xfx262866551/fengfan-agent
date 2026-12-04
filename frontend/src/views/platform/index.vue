@@ -291,6 +291,13 @@ onUnmounted(() => {
     background: var(--td-bg-color-container);
 }
 
+/* 任务195/A106：<768px 移动端解除 600px 最小宽限制，杜绝 390×844 横向溢出与控件裁切。 */
+@media (max-width: 767px) {
+    .main {
+        min-width: 0;
+    }
+}
+
 /* 右侧路由区：占满剩余宽度与整列高度，并把 min-height:0 传给子页面以便内部 flex 滚动 */
 .platform-route-outlet {
     flex: 1;

@@ -95,59 +95,77 @@ void props
 </script>
 
 <style scoped>
+/* 任务195/A106：暖陶土毛玻璃内嵌业务面板，上移 bottom 避让底部对话坞。 */
 .office-business-panel {
   position: fixed;
-  right: 24px;
-  bottom: 24px;
-  width: min(380px, calc(100vw - 32px));
+  right: var(--app-space-6);
+  bottom: 84px;
+  width: min(392px, calc(100vw - 24px));
   max-height: min(60vh, 520px);
   display: flex;
   flex-direction: column;
   z-index: var(--app-z-overlay, 40);
-  background: var(--td-bg-color-container);
-  border: 1px solid var(--td-component-border);
-  border-radius: var(--app-radius-lg);
-  box-shadow: var(--td-shadow-2);
+  background: color-mix(in srgb, var(--td-bg-color-container) 94%, color-mix(in srgb, #e5c3a6 12%, transparent));
+  backdrop-filter: blur(14px);
+  border: 1px solid color-mix(in srgb, #c8643c 20%, var(--td-component-stroke));
+  border-radius: var(--app-radius-xl);
+  box-shadow: 0 12px 32px color-mix(in srgb, #5a3825 14%, transparent);
+  overflow: hidden;
 }
 
 .office-business-panel__head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 14px;
-  border-bottom: 1px solid var(--td-component-border);
+  padding: var(--app-space-3) var(--app-space-4);
+  border-bottom: 1px solid var(--td-component-stroke);
 }
 
 .office-business-panel__title {
+  font-size: var(--app-text-base);
   font-weight: 600;
   color: var(--td-text-color-primary);
 }
 
 .office-business-panel__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
   border: 0;
+  border-radius: var(--app-radius-sm);
   background: transparent;
   color: var(--td-text-color-secondary);
   cursor: pointer;
   font-size: var(--app-text-sm);
+  transition: background var(--app-motion-fast) ease, color var(--app-motion-fast) ease;
+}
+
+.office-business-panel__close:hover {
+  background: var(--td-bg-color-container-hover);
+  color: var(--td-text-color-primary);
 }
 
 .office-business-panel__body {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding: 10px 14px;
+  padding: var(--app-space-3) var(--app-space-4);
 }
 
 .office-business-panel__desc {
-  margin: 0 0 8px;
+  margin: 0 0 var(--app-space-2);
   color: var(--td-text-color-secondary);
   font-size: var(--app-text-sm);
+  line-height: 1.5;
 }
 
 .office-business-panel__loading {
   display: flex;
   align-items: center;
   gap: 6px;
+  padding: var(--app-space-3) 0;
   color: var(--td-text-color-secondary);
   font-size: var(--app-text-sm);
 }
@@ -156,6 +174,9 @@ void props
   margin: 0;
   padding: 0;
   list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--app-space-1);
 }
 
 .office-business-panel__item-main {
@@ -163,35 +184,46 @@ void props
   width: 100%;
   flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
-  padding: 8px;
-  border: 0;
-  border-radius: var(--app-radius-sm);
+  gap: 3px;
+  padding: var(--app-space-2) 10px;
+  border: 1px solid transparent;
+  border-radius: var(--app-radius-md);
   background: transparent;
   text-align: left;
   cursor: pointer;
+  transition: background var(--app-motion-fast) ease, border-color var(--app-motion-fast) ease;
 }
 
 .office-business-panel__item-main:hover {
   background: var(--td-bg-color-container-hover);
+  border-color: var(--td-component-stroke);
 }
 
 .office-business-panel__item-title {
   color: var(--td-text-color-primary);
   font-size: var(--app-text-md);
+  font-weight: 500;
 }
 
 .office-business-panel__item-meta,
 .office-business-panel__empty {
   color: var(--td-text-color-secondary);
-  font-size: var(--app-text-sm);
+  font-size: var(--app-text-xs);
 }
 
 .office-business-panel__foot {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
-  padding: 10px 14px;
-  border-top: 1px solid var(--td-component-border);
+  gap: var(--app-space-2);
+  padding: var(--app-space-3) var(--app-space-4);
+  border-top: 1px solid var(--td-component-stroke);
+  background: var(--td-bg-color-secondarycontainer);
+}
+
+@media (max-width: 767px) {
+  .office-business-panel {
+    right: var(--app-space-3);
+    bottom: 72px;
+  }
 }
 </style>

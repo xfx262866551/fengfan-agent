@@ -100,6 +100,7 @@
             :class="[
               `is-${statusTone(member)}`,
               member.online_state === 'offline' ? 'is-offline' : `is-saver-${screenSaver}`,
+              { 'has-pending': member.pending_directive_count > 0 },
             ]"
           >
             <span class="office-plan__monitor-badge">{{ member.screen_badge }}</span>
@@ -112,15 +113,22 @@
             </span>
           </span>
           <span class="office-plan__desk-surface" aria-hidden="true"></span>
-          <!-- 白色圆角胶囊铭牌：任务187 起第二行优先展示岗位称谓 -->
-          <span class="office-plan__nameplate">
-            <span
-              class="office-plan__dot"
-              :class="member.online_state === 'offline' ? 'is-offline' : `is-${statusTone(member)}`"
-            ></span>
-            <span class="office-plan__name">{{ member.user_name }}</span>
-            <span class="office-plan__dept">{{ member.job_title || member.dept_name }}</span>
-          </span>
+          <!-- 任务195/A106（8-DEF-5）：双行姓名 + Tooltip 完整显示，AI 徽标与岗位副标题分层不贴叠 -->
+          <t-tooltip :content="nameplateTooltip(member)" placement="top">
+            <span class="office-plan__nameplate">
+              <span
+                class="office-plan__dot"
+                :class="member.online_state === 'offline' ? 'is-offline' : `is-${statusTone(member)}`"
+              ></span>
+              <span class="office-plan__meta">
+                <span class="office-plan__name-row">
+                  <span class="office-plan__name">{{ member.user_name }}</span>
+                  <span v-if="(member.seat_kind ?? 'human') !== 'human'" class="office-plan__ai-badge">AI</span>
+                </span>
+                <span class="office-plan__dept">{{ member.job_title || member.dept_name }}</span>
+              </span>
+            </span>
+          </t-tooltip>
           <span v-if="selectable" class="office-plan__check" :class="{ 'is-on': isSelected(member.user_id) }">
             <t-icon v-if="isSelected(member.user_id)" name="check" />
           </span>
@@ -223,6 +231,12 @@ function onDeskClick(userId: string) {
   emit('pick', userId)
 }
 
+/** 铭牌悬停完整提示（满足 8-DEF-5 长 AI 名称完整可读）。 */
+function nameplateTooltip(member: OfficePresenceItem): string {
+  const subtitle = member.job_title || member.dept_name
+  return subtitle ? `${member.user_name} · ${subtitle}` : member.user_name
+}
+
 /** 概览卡片里画几个桌面轮廓：有人就按人数（上限），空部门只画 2 个虚线位。 */
 function overviewDeskCount(room: CampusRoom): number {
   if (room.isEmpty) return 2
@@ -240,10 +254,10 @@ function overviewDeskCount(room: CampusRoom): number {
   display: flex;
   align-items: center;
   justify-content: center;
-  /* 顶部留 132px：避开左上 HUD 卡与右上工具栏。 */
-  padding: 132px 32px 32px;
+  /* 顶部留 132px 避开 HUD，底部留 104px 避开悬浮底部对话栏。 */
+  padding: 132px 32px 104px;
   overflow: auto;
-  background: linear-gradient(180deg, #f4f6f8, #e9ecef);
+  background: linear-gradient(180deg, #f6f1ea, #ebe2d7);
 }
 
 .office-campus {
@@ -392,10 +406,10 @@ function overviewDeskCount(room: CampusRoom): number {
 .office-plan__room {
   position: relative;
   width: min(1080px, 100%);
-  padding: 56px 40px 40px;
+  padding: 56px 36px 36px;
   border-radius: var(--app-radius-xl);
-  background: #cfc8bd;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--td-text-color-primary) 8%, transparent);
+  background: #d8cec1;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, #5a3825 10%, transparent);
 }
 
 .office-plan__window {
@@ -422,16 +436,25 @@ function overviewDeskCount(room: CampusRoom): number {
 }
 
 .office-plan__desk {
+  box-sizing: border-box;
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
-  padding: 0;
+  gap: var(--app-space-2);
+  min-width: 0;
+  padding: var(--app-space-2);
   border: none;
-  background: none;
+  border-radius: var(--app-radius-lg);
+  background: color-mix(in srgb, #fffaf4 42%, transparent);
   cursor: pointer;
   font: inherit;
+  transition: transform var(--app-motion-fast) ease, background var(--app-motion-fast) ease;
+}
+
+.office-plan__desk:hover {
+  transform: translateY(-2px);
+  background: color-mix(in srgb, #fffaf4 68%, transparent);
 }
 
 .office-plan__desk:focus-visible {
@@ -441,20 +464,25 @@ function overviewDeskCount(room: CampusRoom): number {
 }
 
 .office-plan__monitor {
+  box-sizing: border-box;
   position: relative;
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 3px;
+  gap: 4px;
   width: 100%;
-  min-height: 74px;
+  min-height: 76px;
   padding: 10px 12px;
-  border-radius: var(--app-radius-sm);
+  border-radius: var(--app-radius-md);
   background: linear-gradient(160deg, #13476f, #0b2b46);
-  border: 2px solid #20262c;
+  border: 2px solid #2a3138;
   color: #f2f6fa;
   text-align: left;
   overflow: hidden;
+}
+
+.office-plan__monitor.has-pending {
+  padding-right: 36px;
 }
 
 .office-plan__monitor.is-approval,
@@ -517,30 +545,60 @@ function overviewDeskCount(room: CampusRoom): number {
 }
 
 .office-plan__desk-surface {
-  width: 92%;
-  height: 14px;
-  border-radius: 0 0 var(--app-radius-sm) var(--app-radius-sm);
-  background: #f0ede7;
-  box-shadow: 0 3px 0 color-mix(in srgb, var(--td-text-color-primary) 10%, transparent);
+  width: 94%;
+  height: 12px;
+  border-radius: var(--app-radius-xs);
+  background: linear-gradient(180deg, #e7d5be, #d4bc9e);
+  box-shadow: 0 3px 0 color-mix(in srgb, #5a3825 14%, transparent);
 }
 
 .office-plan__nameplate {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  padding: 3px 10px;
-  border-radius: var(--app-radius-pill);
-  background: #ffffff;
-  box-shadow: 0 2px 8px color-mix(in srgb, var(--td-text-color-primary) 14%, transparent);
+  box-sizing: border-box;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--app-space-2);
+  width: 100%;
+  padding: var(--app-space-2) 10px;
+  border-radius: var(--app-radius-md);
+  background: #fffdfb;
+  text-align: left;
+  box-shadow: 0 2px 10px color-mix(in srgb, #5a3825 12%, transparent);
 }
 
 .office-plan__dot {
   width: 8px;
   height: 8px;
+  margin-top: 5px;
   flex: none;
   border-radius: var(--app-radius-pill);
   background: var(--td-text-color-placeholder);
+}
+
+.office-plan__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.office-plan__name-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.office-plan__ai-badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--app-radius-pill);
+  background: color-mix(in srgb, #38bdf8 20%, transparent);
+  color: #0369a1;
+  font-size: var(--app-text-2xs);
+  font-weight: 700;
+  line-height: 1.4;
 }
 
 .office-plan__dot.is-working {
@@ -573,14 +631,18 @@ function overviewDeskCount(room: CampusRoom): number {
 .office-plan__name {
   font-size: var(--app-text-sm);
   font-weight: 600;
+  line-height: 1.35;
   color: #1f2933;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
+  word-break: break-word;
 }
 
 .office-plan__dept {
   font-size: var(--app-text-2xs);
+  line-height: 1.35;
   color: #6b7785;
   white-space: nowrap;
   overflow: hidden;
@@ -591,10 +653,11 @@ function overviewDeskCount(room: CampusRoom): number {
   box-shadow: 0 0 0 3px var(--td-brand-color);
 }
 
+/* 勾选钮置于左上角，与显示器右上角的橙色待确认角标左右分离零重叠 */
 .office-plan__check {
   position: absolute;
-  top: -6px;
-  right: -6px;
+  top: 4px;
+  left: 4px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -604,6 +667,7 @@ function overviewDeskCount(room: CampusRoom): number {
   border: 1px solid var(--td-component-stroke);
   background: var(--td-bg-color-container);
   color: transparent;
+  box-shadow: 0 1px 4px color-mix(in srgb, var(--td-text-color-primary) 16%, transparent);
 }
 
 .office-plan__check.is-on {
@@ -621,7 +685,7 @@ function overviewDeskCount(room: CampusRoom): number {
 
 @media (max-width: 1280px) {
   .office-plan {
-    padding: 124px 20px 20px;
+    padding: 124px 20px 96px;
   }
 
   .office-campus__rooms {

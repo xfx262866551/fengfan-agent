@@ -25,7 +25,12 @@
         <div class="portal-settings__field">
           <span class="portal-settings__label">{{ $t('portalSettings.fieldAccessMode') }}</span>
           <t-radio-group v-model="accessMode" :disabled="!editable" class="portal-settings__modes">
-            <div v-for="mode in accessModes" :key="mode.value" class="portal-access-option">
+            <div
+              v-for="mode in accessModes"
+              :key="mode.value"
+              class="portal-access-option"
+              :class="{ 'is-selected': accessMode === mode.value }"
+            >
               <t-radio :value="mode.value">{{ $t(mode.labelKey) }}</t-radio>
               <p class="portal-access-option__desc">{{ $t(mode.descKey) }}</p>
             </div>
@@ -310,7 +315,9 @@ watch(() => props.kbId, () => {
   &__modes {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    align-items: stretch;
+    width: 100%;
+    gap: var(--app-space-2);
   }
 
   &__status {
@@ -352,10 +359,33 @@ watch(() => props.kbId, () => {
   }
 }
 
+/* 任务195/A106（8-DEF-2）：消除 TDesign t-radio-group 内联流产生的阶梯缩进，
+   全部访问模式卡片统一左对齐并清晰区分选中态。 */
 .portal-access-option {
+  width: 100%;
+  margin: 0;
+  padding: var(--app-space-3);
+  border: 1px solid var(--td-component-stroke);
+  border-radius: var(--app-radius-md);
+  background: var(--td-bg-color-container);
+  transition: border-color var(--app-motion-fast) ease, background var(--app-motion-fast) ease;
+
+  &.is-selected {
+    border-color: var(--td-brand-color);
+    background: color-mix(in srgb, var(--td-brand-color) 6%, var(--td-bg-color-container));
+  }
+
+  :deep(.t-radio) {
+    display: flex;
+    align-items: center;
+    margin: 0;
+    padding: 0;
+    width: 100%;
+  }
+
   &__desc {
-    margin: 2px 0 0 24px;
-    color: var(--td-text-color-placeholder);
+    margin: var(--app-space-1) 0 0 24px;
+    color: var(--td-text-color-secondary);
     font-size: var(--app-text-sm);
     line-height: 1.5;
   }

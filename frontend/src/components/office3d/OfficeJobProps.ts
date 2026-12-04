@@ -12,6 +12,23 @@
  */
 import * as THREE from 'three'
 
+import { loadClayModelClone } from './OfficeAssetLoader'
+
+/** 8 类岗位大类对应的陶土 `.glb` 桌面道具（《美术资产清单》§三b，精致摆件比例避开中央屏幕）。 */
+export const JOB_PROP_MODELS: Record<
+  OfficeJobCategory,
+  { file: string; x: number; z: number; height: number; ry?: number }
+> = {
+  engineering: { file: 'prop-engineering.glb', x: 0.84, z: 0.14, height: 0.22, ry: -0.22 },
+  design: { file: 'prop-design.glb', x: 0.84, z: 0.18, height: 0.19, ry: -0.15 },
+  product: { file: 'prop-product.glb', x: -0.84, z: 0.12, height: 0.24, ry: 0.24 },
+  ops: { file: 'prop-ops.glb', x: 0.84, z: 0.12, height: 0.22, ry: -0.24 },
+  sales: { file: 'prop-sales.glb', x: 0.84, z: 0.16, height: 0.22, ry: -0.18 },
+  finance_hr: { file: 'prop-finance.glb', x: -0.84, z: 0.18, height: 0.19, ry: 0.16 },
+  executive: { file: 'prop-executive.glb', x: -0.84, z: 0.14, height: 0.24, ry: 0.12 },
+  general: { file: 'prop-general.glb', x: 0.84, z: 0.18, height: 0.18, ry: -0.12 },
+}
+
 /** 岗位大类（与后端 JobCategory 8 值白名单一致）。 */
 export type OfficeJobCategory =
   | 'engineering'
@@ -118,7 +135,16 @@ export function buildOfficeJobProps(category: string): OfficeJobProps {
   const normalized = normalizeJobCategory(category)
   const group = new THREE.Group()
   group.name = `job-props-${normalized}`
+  const fallbackGroup = new THREE.Group()
+  fallbackGroup.name = `job-props-fallback-${normalized}`
+  group.add(fallbackGroup)
   const resources: Array<{ dispose: () => void }> = []
+  let disposed = false
+  resources.push({
+    dispose() {
+      disposed = true
+    },
+  })
 
   const flatDark = () => sharedMaterial('prop-dark', () => standardMaterial('#2c3238', { roughness: 0.5 }))
   const flatLight = () => sharedMaterial('prop-light', () => standardMaterial('#e9ecef', { roughness: 0.55 }))
@@ -320,6 +346,30 @@ export function buildOfficeJobProps(category: string): OfficeJobProps {
     pane.rotation.y = 0.2
     group.add(pane)
   }
+
+  // 将程序化子网格统一移入 fallbackGroup，以便异步加载陶土道具 .glb 后零残留切换，
+  // 同时保持同步构建出的 Box3 严格位于桌面高度（Node 单测 100% 兼容）。
+  const proceduralChildren = group.children.filter((child) => child !== fallbackGroup)
+  for (const child of proceduralChildren) {
+    fallbackGroup.add(child)
+  }
+
+  const claySpec = JOB_PROP_MODELS[normalized]
+  void loadClayModelClone(claySpec.file, {
+    targetHeight: claySpec.height,
+    ownMaterial: false,
+    castShadow: true,
+    receiveShadow: true,
+  }).then((loaded) => {
+    if (!loaded || disposed) return
+    loaded.mesh.name = `clay-prop-${normalized}`
+    loaded.mesh.position.set(claySpec.x, 0.755, claySpec.z)
+    if (claySpec.ry) loaded.mesh.rotation.y = claySpec.ry
+    if (group.userData.userId) loaded.mesh.userData.userId = group.userData.userId
+    if (group.userData.pickable) loaded.mesh.userData.pickable = group.userData.pickable
+    fallbackGroup.visible = false
+    group.add(loaded.mesh)
+  })
 
   return { group, resources }
 }

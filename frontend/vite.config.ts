@@ -1,6 +1,6 @@
 import { fileURLToPath, URL } from 'node:url'
 import { resolve, dirname } from 'node:path'
-import { existsSync } from 'node:fs'
+import { existsSync, rmSync } from 'node:fs'
 import { execSync } from 'node:child_process'
 import { copyPdfJsAssets } from './scripts/copy-pdfjs-wasm.mjs'
 import { createRequire } from 'node:module'
@@ -88,6 +88,22 @@ function pdfJsAssets(): Plugin {
   }
 }
 
+function excludeOfficeConcepts(): Plugin {
+  let conceptsDir = ''
+  return {
+    name: 'exclude-office-concepts',
+    apply: 'build',
+    configResolved(config) {
+      conceptsDir = resolve(config.root, config.build.outDir, 'office-assets', 'concepts')
+    },
+    closeBundle() {
+      if (conceptsDir && existsSync(conceptsDir)) {
+        rmSync(conceptsDir, { recursive: true, force: true })
+      }
+    },
+  }
+}
+
 export default defineConfig({
   base: process.env.VITE_BASE_PATH || '/',
   define: {
@@ -151,6 +167,7 @@ export default defineConfig({
     vueJsx(),
     embedHtmlDevFallback(),
     pdfJsAssets(),
+    excludeOfficeConcepts(),
   ],
   resolve: {
     dedupe: ['vue', 'vue-demi'],
