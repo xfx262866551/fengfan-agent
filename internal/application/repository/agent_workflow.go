@@ -122,6 +122,8 @@ func (r *AgentWorkflowRepository) UpdateDefinition(ctx context.Context, def *typ
 			"trigger_type":   def.TriggerType,
 			"trigger_config": def.TriggerConfig,
 			"version":        def.Version,
+			"is_published":   def.IsPublished,
+			"published_by":   def.PublishedBy,
 			"updated_at":     time.Now(),
 		})
 	if res.Error != nil {
@@ -133,12 +135,17 @@ func (r *AgentWorkflowRepository) UpdateDefinition(ctx context.Context, def *typ
 	return nil
 }
 
-// SetPublished toggles publication state and optionally updates the webhook secret.
+// SetPublished toggles publication state, records published_by, and optionally updates the webhook secret.
 func (r *AgentWorkflowRepository) SetPublished(
-	ctx context.Context, tenantID uint64, id string, published bool, webhookSecret *string,
+	ctx context.Context, tenantID uint64, id string, published bool, publishedBy string, webhookSecret *string,
 ) error {
+	pubActor := ""
+	if published {
+		pubActor = publishedBy
+	}
 	updates := map[string]any{
 		"is_published": published,
+		"published_by": pubActor,
 		"updated_at":   time.Now(),
 	}
 	if webhookSecret != nil {
@@ -201,6 +208,13 @@ func (r *AgentWorkflowRepository) GetRun(
 func (r *AgentWorkflowRepository) ListRuns(
 	ctx context.Context, tenantID uint64, workflowID string, page, pageSize int,
 ) ([]types.WorkflowRun, int64, error) {
+	return r.ListRunsFiltered(ctx, tenantID, workflowID, "", page, pageSize)
+}
+
+// ListRunsFiltered lists execution history for a workflow in a tenant with optional created_by filter.
+func (r *AgentWorkflowRepository) ListRunsFiltered(
+	ctx context.Context, tenantID uint64, workflowID, createdBy string, page, pageSize int,
+) ([]types.WorkflowRun, int64, error) {
 	if page <= 0 {
 		page = 1
 	}
@@ -209,6 +223,9 @@ func (r *AgentWorkflowRepository) ListRuns(
 	}
 	q := r.db.WithContext(ctx).Model(&types.WorkflowRun{}).
 		Where("tenant_id = ? AND workflow_id = ?", tenantID, workflowID)
+	if createdBy != "" {
+		q = q.Where("created_by = ?", createdBy)
+	}
 	var total int64
 	if err := q.Count(&total).Error; err != nil {
 		return nil, 0, err
@@ -369,4 +386,161 @@ func (r *AgentWorkflowRepository) ResolveApproval(
 		return nil, err
 	}
 	return &updated, nil
+}
+
+// WorkflowWaitingApprovalItem represents a pending S1 human_approval node joined with run and workflow metadata.
+type WorkflowWaitingApprovalItem struct {
+	ExecutionID  string
+	RunID        string
+	WorkflowID   string
+	WorkflowName string
+	TenantID     uint64
+	NodeID       string
+	NodeLabel    string
+	Input        types.WorkflowJSON
+	RunCreatedBy string
+	Graph        types.WorkflowGraph
+	CreatedAt    time.Time
+}
+
+// GetNodeExecutionByID fetches a single WorkflowNodeExecution by primary key scoped to tenantID.
+func (r *AgentWorkflowRepository) GetNodeExecutionByID(
+	ctx context.Context, tenantID uint64, execID string,
+) (*types.WorkflowNodeExecution, error) {
+	var exec types.WorkflowNodeExecution
+	err := r.db.WithContext(ctx).
+		Where("id = ? AND tenant_id = ?", execID, tenantID).
+		First(&exec).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrWorkflowApprovalState
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &exec, nil
+}
+
+// ListWaitingApprovals lists pending human_approval node executions in a tenant.
+func (r *AgentWorkflowRepository) ListWaitingApprovals(
+	ctx context.Context, tenantID uint64, limit int,
+) ([]WorkflowWaitingApprovalItem, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	var execs []types.WorkflowNodeExecution
+	if err := r.db.WithContext(ctx).
+		Where("tenant_id = ? AND status = ?", tenantID, types.WorkflowNodeStatusWaitingApproval).
+		Order("created_at DESC").
+		Limit(limit).
+		Find(&execs).Error; err != nil {
+		return nil, err
+	}
+	if len(execs) == 0 {
+		return nil, nil
+	}
+	runIDs := make([]string, 0, len(execs))
+	for _, e := range execs {
+		runIDs = append(runIDs, e.RunID)
+	}
+	var runs []types.WorkflowRun
+	if err := r.db.WithContext(ctx).
+		Where("tenant_id = ? AND id IN ? AND status = ?", tenantID, runIDs, types.WorkflowRunWaitingApproval).
+		Find(&runs).Error; err != nil {
+		return nil, err
+	}
+	runMap := make(map[string]types.WorkflowRun, len(runs))
+	wfIDs := make([]string, 0, len(runs))
+	for _, run := range runs {
+		runMap[run.ID] = run
+		wfIDs = append(wfIDs, run.WorkflowID)
+	}
+	if len(runMap) == 0 {
+		return nil, nil
+	}
+	var defs []types.WorkflowDefinition
+	_ = r.db.WithContext(ctx).
+		Where("tenant_id = ? AND id IN ?", tenantID, wfIDs).
+		Find(&defs).Error
+	defMap := make(map[string]types.WorkflowDefinition, len(defs))
+	for _, d := range defs {
+		defMap[d.ID] = d
+	}
+
+	out := make([]WorkflowWaitingApprovalItem, 0, len(execs))
+	for _, e := range execs {
+		run, ok := runMap[e.RunID]
+		if !ok {
+			continue
+		}
+		def := defMap[run.WorkflowID]
+		graph := run.GraphSnapshot
+		if len(graph.Nodes) == 0 {
+			graph = def.Graph
+		}
+		out = append(out, WorkflowWaitingApprovalItem{
+			ExecutionID:  e.ID,
+			RunID:        e.RunID,
+			WorkflowID:   run.WorkflowID,
+			WorkflowName: def.Name,
+			TenantID:     e.TenantID,
+			NodeID:       e.NodeID,
+			NodeLabel:    e.NodeLabel,
+			Input:        e.Input,
+			RunCreatedBy: run.CreatedBy,
+			Graph:        graph,
+			CreatedAt:    e.CreatedAt,
+		})
+	}
+	return out, nil
+}
+
+// ReapZombieAndExpiredRuns marks abandoned running runs (older than runningCutoff) and
+// expired waiting_approval runs (older than approvalCutoff) as failed so cron/workers never wedge.
+func (r *AgentWorkflowRepository) ReapZombieAndExpiredRuns(
+	ctx context.Context, now, runningCutoff, approvalCutoff time.Time,
+) error {
+	var staleRunIDs []string
+	_ = r.db.WithContext(ctx).Model(&types.WorkflowRun{}).
+		Where("(status IN ? AND updated_at < ?) OR (status = ? AND updated_at < ?)",
+			[]string{types.WorkflowRunPending, types.WorkflowRunRunning}, runningCutoff,
+			types.WorkflowRunWaitingApproval, approvalCutoff,
+		).
+		Pluck("id", &staleRunIDs).Error
+	if len(staleRunIDs) == 0 {
+		return nil
+	}
+	_ = r.db.WithContext(ctx).Model(&types.WorkflowNodeExecution{}).
+		Where("run_id IN ? AND status IN ?", staleRunIDs, []string{
+			types.WorkflowNodeStatusRunning,
+			types.WorkflowNodeStatusWaitingApproval,
+		}).
+		Updates(map[string]any{
+			"status":        types.WorkflowNodeStatusFailed,
+			"error_message": "workflow timed out or worker interrupted",
+			"completed_at":  &now,
+			"updated_at":    now,
+		}).Error
+	return r.db.WithContext(ctx).Model(&types.WorkflowRun{}).
+		Where("id IN ? AND status IN ?", staleRunIDs, []string{
+			types.WorkflowRunPending,
+			types.WorkflowRunRunning,
+			types.WorkflowRunWaitingApproval,
+		}).
+		Updates(map[string]any{
+			"status":        types.WorkflowRunFailed,
+			"error_message": "workflow timed out or approval expired",
+			"completed_at":  &now,
+			"updated_at":    now,
+		}).Error
+}
+
+// PruneExpiredTerminalRuns removes terminal workflow_runs older than retentionCutoff (ON DELETE CASCADE cleans node rows).
+func (r *AgentWorkflowRepository) PruneExpiredTerminalRuns(ctx context.Context, retentionCutoff time.Time) error {
+	return r.db.WithContext(ctx).
+		Where("status IN ? AND completed_at IS NOT NULL AND completed_at < ?", []string{
+			types.WorkflowRunCompleted,
+			types.WorkflowRunFailed,
+			types.WorkflowRunCancelled,
+		}, retentionCutoff).
+		Delete(&types.WorkflowRun{}).Error
 }

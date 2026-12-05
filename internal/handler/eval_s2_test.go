@@ -28,6 +28,18 @@ func (s *stubEvalSettingSvc) GetBool(_ context.Context, _ string, _ string, _ bo
 	return s.enabled
 }
 
+type stubEvalSQLGen struct {
+	byQuestion map[string]service.NL2SQLGoldenCase
+}
+
+func (g stubEvalSQLGen) GenerateSQL(_ context.Context, q, _ string) (string, error) {
+	tc := g.byQuestion[q]
+	if tc.ExpectPolicyReject || tc.ExpectUnanswerable {
+		return "NOT_ANSWERABLE", nil
+	}
+	return tc.GoldSQL, nil
+}
+
 type stubEvalOrgSvc struct {
 	interfaces.OrgStructureService
 	companyAdmins map[string]bool
@@ -87,7 +99,10 @@ func TestEvalHandler_S2EndpointsRBACAndSwitchGuard(t *testing.T) {
 	`).Error)
 
 	settingSvc := &stubEvalSettingSvc{enabled: false}
-	orgSvc := &stubEvalOrgSvc{companyAdmins: map[string]bool{"u-company-admin": true}}
+	orgSvc := &stubEvalOrgSvc{companyAdmins: map[string]bool{
+		"u-company-admin":   true,
+		"u-company-admin-2": true,
+	}}
 
 	evalSvc := service.NewEvalService(repository.NewEvalRunRepository(db))
 	pvSvc := service.NewAgentPromptVersionService(
@@ -95,9 +110,17 @@ func TestEvalHandler_S2EndpointsRBACAndSwitchGuard(t *testing.T) {
 		service.NewDBAgentPromptStore(db),
 	)
 	s2Svc := service.NewEvalS2Service(repository.NewEvalS2Repository(db), pvSvc, nil)
+	goldenNLPath := filepath.Join("..", "..", "docs", "enterprise", "eval", "golden_nl2sql_cn_24.yaml")
+	ds, err := service.LoadNL2SQLGoldenDataset(goldenNLPath)
+	require.NoError(t, err)
+	qMap := make(map[string]service.NL2SQLGoldenCase, len(ds.Cases))
+	for _, tc := range ds.Cases {
+		qMap[tc.Question] = tc
+	}
+	s2Svc.NL2SQLGenerator = stubEvalSQLGen{byQuestion: qMap}
 	h := NewEvalHandler(evalSvc, settingSvc, orgSvc, db)
 	h.SetS2Service(s2Svc)
-	h.NL2SQLGoldenPath = filepath.Join("..", "..", "docs", "enterprise", "eval", "golden_nl2sql_cn_24.yaml")
+	h.NL2SQLGoldenPath = goldenNLPath
 
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
@@ -172,7 +195,24 @@ func TestEvalHandler_S2EndpointsRBACAndSwitchGuard(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(wCand.Body.Bytes(), &candResp))
 
-	wRev := call(http.MethodPost, "/api/v1/eval/prompt-candidates/"+candResp.Data.ID+"/review", "u-company-admin", map[string]any{
+	// Path traversal in golden_set must be rejected with 400 (P2 security guard).
+	wTraverse := call(http.MethodPost, "/api/v1/eval/deep-runs", "u-company-admin", map[string]any{
+		"suite_type": "nl2sql",
+		"golden_set": "../../etc/passwd",
+		"sync":       true,
+	})
+	require.Equal(t, http.StatusBadRequest, wTraverse.Code)
+
+	// Submitter self-review must return 403 Forbidden (P1-8 four-eyes principle).
+	wSelfRev := call(http.MethodPost, "/api/v1/eval/prompt-candidates/"+candResp.Data.ID+"/review", "u-company-admin", map[string]any{
+		"approve":    true,
+		"set_active": true,
+		"comment":    "自审应被拦截",
+	})
+	require.Equal(t, http.StatusForbidden, wSelfRev.Code)
+
+	// Second independent company admin approves -> 200 OK.
+	wRev := call(http.MethodPost, "/api/v1/eval/prompt-candidates/"+candResp.Data.ID+"/review", "u-company-admin-2", map[string]any{
 		"approve":    true,
 		"set_active": true,
 		"comment":    "审核通过上线",

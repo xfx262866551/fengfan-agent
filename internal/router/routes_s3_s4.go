@@ -17,12 +17,12 @@ func RegisterPromptVersionRoutes(
 	}
 	pv := agentsGroup.Group("/:id/prompt-versions")
 	pv.GET("", g.Viewer(), h.ListVersions)
-	pv.POST("", g.Contributor(), h.CreateVersion)
+	pv.POST("", g.OwnedAgentOrAdmin(), h.CreateVersion)
 	pv.GET("/:version", g.Viewer(), h.GetVersion)
 
-	agentsGroup.PUT("/:id/active-prompt-version", g.Contributor(), h.SetActiveVersion)
+	agentsGroup.PUT("/:id/active-prompt-version", g.OwnedAgentOrAdmin(), h.SetActiveVersion)
 	agentsGroup.GET("/:id/ab-test", g.Viewer(), h.GetABTest)
-	agentsGroup.PUT("/:id/ab-test", g.Contributor(), h.SetABTest)
+	agentsGroup.PUT("/:id/ab-test", g.OwnedAgentOrAdmin(), h.SetABTest)
 }
 
 // RegisterAgentAPIReferenceRoutes 注册 S3-A8 Per-Agent API 参考文档端点。

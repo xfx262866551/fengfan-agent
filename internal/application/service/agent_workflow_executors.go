@@ -113,6 +113,7 @@ func (s *AgentWorkflowService) resolveChatModel(
 	if s.modelService == nil {
 		return nil, "", errors.New("model service is not configured")
 	}
+
 	modelID := strings.TrimSpace(requestedID)
 	if modelID == "" {
 		models, err := s.modelService.ListModels(ctx)
@@ -139,7 +140,24 @@ func (s *AgentWorkflowService) resolveChatModel(
 	if modelID == "" {
 		return nil, "", errors.New("no chat model available; please configure a default chat model first")
 	}
-	chatCtx := types.WithChatMetering(types.WithUsageScene(ctx, types.SceneChatAgent))
+
+	// GAP-1: 预算守卫——若上层尚未评估配额，单次评估并写入 WithBudgetDecision，避免 GetChatModel 二次扣减并保留 100% 降级池策略。
+	if s.budgetService != nil && types.BudgetDecisionFromContext(ctx) == nil {
+		caller := types.CallerFromContext(ctx)
+		if caller.UserID != "" && caller.TenantID != 0 {
+			if dec, err := s.budgetService.Evaluate(ctx, caller); err == nil && dec != nil {
+				ctx = types.WithBudgetDecision(ctx, dec)
+				if dec.Blocked {
+					return nil, "", fmt.Errorf("budget blocked: %s", dec.Message)
+				}
+				if dec.DowngradePoolID != "" && !types.IsPoolRef(modelID) {
+					modelID = types.PoolRefPrefix + dec.DowngradePoolID
+				}
+			}
+		}
+	}
+
+	chatCtx := types.WithChatMetering(types.EnsureUsageScene(ctx, types.SceneWorkflow))
 	m, err := s.modelService.GetChatModel(chatCtx, modelID)
 	if err != nil {
 		return nil, "", fmt.Errorf("load chat model %q: %w", modelID, err)
@@ -154,6 +172,9 @@ func (s *AgentWorkflowService) execLLMNode(
 	userPrompt := RenderWorkflowTemplate(getConfigString(cfg, "prompt", ""), ec.State)
 	if strings.TrimSpace(userPrompt) == "" {
 		return nil, nil, errors.New("llm node requires a non-empty prompt")
+	}
+	if err := CheckAgentInputGuardrail(ctx, s.systemSettings, s.auditService, userPrompt, "s1_workflow_llm", ec.RunID); err != nil {
+		return map[string]any{"prompt": userPrompt}, nil, err
 	}
 	modelID := strings.TrimSpace(getConfigString(cfg, "model_id", ""))
 	temp := 0.3
@@ -187,12 +208,13 @@ func (s *AgentWorkflowService) execLLMNode(
 	if maxTokens > 0 {
 		opts.MaxTokens = maxTokens
 	}
-	chatCtx := types.WithChatMetering(types.WithUsageScene(ctx, types.SceneChatAgent))
+	chatCtx := types.WithChatMetering(types.EnsureUsageScene(ctx, types.SceneWorkflow))
 	resp, err := model.Chat(chatCtx, messages, opts)
 	if err != nil {
 		return nodeIn, nil, fmt.Errorf("llm chat failed: %w", err)
 	}
 	text := strings.TrimSpace(resp.Content)
+	text, _ = ApplyAgentOutputGuardrail(ctx, s.systemSettings, s.auditService, text, ec.RunID, "llm")
 	out := map[string]any{
 		"text":     text,
 		"model_id": resolvedID,
@@ -368,7 +390,7 @@ func (s *AgentWorkflowService) execCodeNode(
 	ctx context.Context, ec *workflowExecContext, cfg map[string]any,
 ) (map[string]any, map[string]any, error) {
 	lang := strings.TrimSpace(getConfigString(cfg, "language", "python"))
-	code := RenderWorkflowTemplate(getConfigString(cfg, "code", ""), ec.State)
+	code := RenderSafeCodeTemplate(getConfigString(cfg, "code", ""), ec.State)
 	nodeIn := map[string]any{"language": lang, "code": code}
 	if strings.TrimSpace(code) == "" {
 		return nodeIn, nil, errors.New("code node requires non-empty code")
@@ -377,7 +399,17 @@ func (s *AgentWorkflowService) execCodeNode(
 		return nodeIn, nil, errors.New(
 			"code node requires an isolated sandbox runner; host execution is forbidden")
 	}
-	res, err := s.codeRunner.ExecuteWorkflowCode(ctx, ec.TenantID, lang, code, ec.State.Input)
+	execInputs := map[string]any{
+		"input": ec.State.SnapshotInput(),
+		"vars":  map[string]any(ec.State.SnapshotVars()),
+		"nodes": ec.State.SnapshotNodeOutputs(),
+	}
+	for k, v := range ec.State.SnapshotInput() {
+		if _, exists := execInputs[k]; !exists {
+			execInputs[k] = v
+		}
+	}
+	res, err := s.codeRunner.ExecuteWorkflowCode(ctx, ec.TenantID, lang, code, execInputs)
 	if err != nil {
 		return nodeIn, nil, fmt.Errorf("sandbox code execution failed: %w", err)
 	}
@@ -505,6 +537,42 @@ func (s *AgentWorkflowService) execLoopNode(
 
 	results := make([]any, 0)
 	truncated := capped
+	bodyCfg, _ := cfg["body_node"].(map[string]any)
+	stepType := strings.TrimSpace(getConfigString(cfg, "step_type", ""))
+	if bodyCfg != nil && stepType == "" {
+		stepType = strings.TrimSpace(getConfigString(bodyCfg, "type", ""))
+	}
+
+	runLoopIteration := func(iterState *workflowRuntimeState) (any, error) {
+		if stepType != "" && stepType != types.WorkflowNodeLoop && stepType != types.WorkflowNodeTrigger && stepType != types.WorkflowNodeHumanApproval {
+			stepConfig := bodyCfg
+			if stepConfig == nil {
+				stepConfig = cfg
+			}
+			iterEC := &workflowExecContext{
+				TenantID: ec.TenantID,
+				ActorID:  ec.ActorID,
+				RunID:    ec.RunID,
+				Trigger:  ec.Trigger,
+				State:    iterState,
+			}
+			_, stepOut, err := s.executeNode(ctx, iterEC, types.WorkflowNode{
+				ID:     "_loop_body",
+				Type:   stepType,
+				Config: stepConfig,
+			})
+			if err != nil {
+				return nil, err
+			}
+			for k, v := range iterState.SnapshotVars() {
+				if !strings.HasPrefix(k, "_loop_") {
+					ec.State.SetVar(k, v)
+				}
+			}
+			return stepOut, nil
+		}
+		return RenderWorkflowTemplate(itemTemplate, iterState), nil
+	}
 
 	if mode == "while" {
 		leftExpr := getConfigString(cfg, "left_expr", "")
@@ -514,9 +582,9 @@ func (s *AgentWorkflowService) execLoopNode(
 			if ctx.Err() != nil {
 				return nodeIn, nil, ctx.Err()
 			}
-			ec.State.SetVar("_loop_index", i)
-			leftVal := ResolveWorkflowExpr(leftExpr, ec.State)
-			rightVal := ResolveWorkflowExpr(rightExpr, ec.State)
+			iterState := ec.State.CloneForIteration(i, nil)
+			leftVal := ResolveWorkflowExpr(leftExpr, iterState)
+			rightVal := ResolveWorkflowExpr(rightExpr, iterState)
 			ok, err := compareConditionValues(op, leftVal, rightVal)
 			if err != nil {
 				return nodeIn, nil, err
@@ -524,7 +592,11 @@ func (s *AgentWorkflowService) execLoopNode(
 			if !ok {
 				break
 			}
-			results = append(results, RenderWorkflowTemplate(itemTemplate, ec.State))
+			iterOut, iterErr := runLoopIteration(iterState)
+			if iterErr != nil {
+				return nodeIn, nil, iterErr
+			}
+			results = append(results, iterOut)
 			if i == maxIter-1 {
 				truncated = true
 			}
@@ -549,9 +621,12 @@ func (s *AgentWorkflowService) execLoopNode(
 		if ctx.Err() != nil {
 			return nodeIn, nil, ctx.Err()
 		}
-		ec.State.SetVar("_loop_index", idx)
-		ec.State.SetVar("_loop_item", item)
-		results = append(results, RenderWorkflowTemplate(itemTemplate, ec.State))
+		iterState := ec.State.CloneForIteration(idx, item)
+		iterOut, iterErr := runLoopIteration(iterState)
+		if iterErr != nil {
+			return nodeIn, nil, iterErr
+		}
+		results = append(results, iterOut)
 	}
 	return nodeIn, map[string]any{
 		"mode":      "for_each",
@@ -609,10 +684,14 @@ func (s *AgentWorkflowService) execHumanApprovalNode(
 	title := RenderWorkflowTemplate(getConfigString(cfg, "title", "需要人工审批"), ec.State)
 	prompt := RenderWorkflowTemplate(getConfigString(cfg, "prompt", "请确认是否继续执行下游节点"), ec.State)
 	summary := RenderWorkflowTemplate(getConfigString(cfg, "summary", ""), ec.State)
+	approverIDs := getConfigStringSlice(cfg, "approver_ids")
+	approverRoles := getConfigStringSlice(cfg, "approver_roles")
 	payload := map[string]any{
-		"title":   title,
-		"prompt":  prompt,
-		"summary": summary,
+		"title":          title,
+		"prompt":         prompt,
+		"summary":        summary,
+		"approver_ids":   approverIDs,
+		"approver_roles": approverRoles,
 	}
 	return payload, nil, &errWorkflowWaitingApproval{Payload: payload}
 }
@@ -630,6 +709,9 @@ func (s *AgentWorkflowService) execSubAgentNode(
 	}
 	nodeIn := map[string]any{"agent_id": agentID, "prompt": prompt}
 
+	if err := CheckAgentInputGuardrail(ctx, s.systemSettings, s.auditService, prompt, "s1_workflow_sub_agent", ec.RunID); err != nil {
+		return nodeIn, nil, err
+	}
 	if s.customAgentService == nil {
 		return nodeIn, nil, errors.New("custom agent service is not configured")
 	}
@@ -637,6 +719,16 @@ func (s *AgentWorkflowService) execSubAgentNode(
 	agentDef, err := s.customAgentService.GetAgentByID(ctx, agentID)
 	if err != nil || agentDef == nil {
 		return nodeIn, nil, fmt.Errorf("sub-agent %q is inaccessible or not found: %w", agentID, err)
+	}
+	if !types.IsBuiltinAgentID(agentDef.ID) && agentDef.TenantID != ec.TenantID {
+		return nodeIn, nil, fmt.Errorf("sub-agent %q is inaccessible or not found", agentID)
+	}
+	if agentDef.Visibility == types.AgentVisibilityPrivate {
+		caller := types.CallerFromContext(ctx)
+		isAdmin := caller.Role == types.TenantRoleAdmin || caller.Role == types.TenantRoleOwner
+		if !isAdmin && ec.ActorID != agentDef.CreatedBy {
+			return nodeIn, nil, fmt.Errorf("sub-agent %q is inaccessible (private agent)", agentID)
+		}
 	}
 
 	// Optional knowledge context from sub-agent's configured KBs (also permission-gated).
@@ -672,6 +764,18 @@ func (s *AgentWorkflowService) execSubAgentNode(
 	}
 
 	sysPrompt := strings.TrimSpace(agentDef.Config.SystemPrompt)
+
+	// GAP-2: S4 prompt 版本——如果子 Agent 配置了版本化 prompt 或 A/B 测试，
+	// 使用版本化内容覆盖 Config.SystemPrompt，保持与对话路径行为一致。
+	// 工作流 run ID 作为 sessionID 用于 A/B 分割哈希（同一次 run 内一致）。
+	if s.promptVersionSvc != nil && ec.RunID != "" {
+		if content, _, _, pvErr := s.promptVersionSvc.ResolvePromptForSession(
+			ctx, agentDef.TenantID, agentDef.ID, ec.RunID,
+		); pvErr == nil && content != "" {
+			sysPrompt = content
+		}
+	}
+
 	if sysPrompt == "" {
 		sysPrompt = fmt.Sprintf("你是企业专属子智能体「%s」，请基于给定任务输出准确、结构化的专业结论。", agentDef.Name)
 	}
@@ -680,7 +784,7 @@ func (s *AgentWorkflowService) execSubAgentNode(
 		userMsg = fmt.Sprintf("参考知识片段：\n%s\n\n任务：%s", strings.Join(kbContext, "\n"), prompt)
 	}
 
-	chatCtx := types.WithChatMetering(types.WithUsageScene(ctx, types.SceneChatAgent))
+	chatCtx := types.WithChatMetering(types.WithUsageAgent(types.EnsureUsageScene(ctx, types.SceneWorkflow), agentDef.ID, agentDef.Name))
 	resp, err := model.Chat(chatCtx, []chat.Message{
 		{Role: "system", Content: sysPrompt},
 		{Role: "user", Content: userMsg},
@@ -688,12 +792,14 @@ func (s *AgentWorkflowService) execSubAgentNode(
 	if err != nil {
 		return nodeIn, nil, fmt.Errorf("sub-agent %q execution failed: %w", agentDef.Name, err)
 	}
+	subText := strings.TrimSpace(resp.Content)
+	subText, _ = ApplyAgentOutputGuardrail(ctx, s.systemSettings, s.auditService, subText, ec.RunID, agentDef.ID)
 
 	return nodeIn, map[string]any{
 		"agent_id":   agentDef.ID,
 		"agent_name": agentDef.Name,
 		"model_id":   resolvedModelID,
-		"text":       strings.TrimSpace(resp.Content),
+		"text":       subText,
 		"references": refs,
 	}, nil
 }
@@ -717,19 +823,19 @@ func (s *AgentWorkflowService) execVariableNode(
 			val := ResolveWorkflowExpr(valExpr, ec.State)
 			switch mode {
 			case "append":
-				prev, _ := ec.State.ResolvePath("vars." + key)
-				next := workflowValueToString(prev) + workflowValueToString(val)
-				ec.State.SetVar(key, next)
+				next := ec.State.MutateVar(key, func(prev any) any {
+					return workflowValueToString(prev) + workflowValueToString(val)
+				})
 				updated[key] = next
 			case "increment":
-				prev, _ := ec.State.ResolvePath("vars." + key)
-				pf, _ := workflowValueToFloat(prev)
 				delta, okDelta := workflowValueToFloat(val)
 				if !okDelta {
 					delta = 1
 				}
-				next := pf + delta
-				ec.State.SetVar(key, next)
+				next := ec.State.MutateVar(key, func(prev any) any {
+					pf, _ := workflowValueToFloat(prev)
+					return pf + delta
+				})
 				updated[key] = next
 			default:
 				ec.State.SetVar(key, val)

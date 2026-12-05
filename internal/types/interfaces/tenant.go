@@ -93,6 +93,7 @@ type TenantAPIKeyCreateRequest struct {
 	KnowledgeBaseIDs []string
 	AgentIDs         []string
 	Capabilities     []string
+	CreatedBy        string
 	ExpiresAt        *time.Time
 }
 

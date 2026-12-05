@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Tencent/WeKnora/internal/agent"
 	"github.com/Tencent/WeKnora/internal/event"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -19,13 +20,35 @@ import (
 // ErrOpenAIAgentNotFound indicates the requested model/agent does not exist in the tenant.
 var ErrOpenAIAgentNotFound = errors.New("agent not found")
 
+type openAIConversationKeyCtx struct{}
+
+// WithOpenAIConversationKey attaches a caller-scoped conversation/user key so S3 can
+// deterministically reuse one Session across multi-turn API calls and stabilize A/B bucketing.
+func WithOpenAIConversationKey(ctx context.Context, key string) context.Context {
+	trimmed := strings.TrimSpace(key)
+	if trimmed == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, openAIConversationKeyCtx{}, trimmed)
+}
+
+func openAIConversationKeyFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	v, _ := ctx.Value(openAIConversationKeyCtx{}).(string)
+	return strings.TrimSpace(v)
+}
+
 // SimpleChatService bridges S3 OpenAI-compatible /v1/chat/completions requests
 // into the real AgentQA / KnowledgeQA execution pipeline with full streaming support.
 type SimpleChatService struct {
-	sessionSvc interfaces.SessionService
-	messageSvc interfaces.MessageService
-	agentSvc   interfaces.CustomAgentService
-	tenantSvc  interfaces.TenantService
+	sessionSvc     interfaces.SessionService
+	messageSvc     interfaces.MessageService
+	agentSvc       interfaces.CustomAgentService
+	tenantSvc      interfaces.TenantService
+	systemSettings interfaces.SystemSettingService
+	auditSvc       interfaces.AuditLogService
 }
 
 // NewSimpleChatService constructs the real S3 chat bridge service.
@@ -43,9 +66,19 @@ func NewSimpleChatService(
 	}
 }
 
-// ExecuteChat resolves the tenant-scoped agent, creates an API session, executes the
-// real AgentQA or KnowledgeQA pipeline over an EventBus, streams incremental answer
-// deltas via onDelta (when non-nil), and returns the final content and token usage.
+// SetGuardrails wires Phase 1c input/output security guardrails and audit service into S3.
+func (s *SimpleChatService) SetGuardrails(
+	settings interfaces.SystemSettingService, audit interfaces.AuditLogService,
+) {
+	if s != nil {
+		s.systemSettings = settings
+		s.auditSvc = audit
+	}
+}
+
+// ExecuteChat resolves the tenant-scoped agent, creates or reuses a stable API session,
+// enforces Phase 1c input/output guardrails, executes AgentQA or KnowledgeQA over an EventBus,
+// streams deduplicated answer deltas via onDelta, and returns content + token usage.
 func (s *SimpleChatService) ExecuteChat(
 	ctx context.Context,
 	tenantID uint64,
@@ -57,6 +90,7 @@ func (s *SimpleChatService) ExecuteChat(
 		return nil, errors.New("missing tenant context")
 	}
 	ctx = ensureTenantContextForAPI(ctx, tenantID, s.tenantSvc)
+	ctx = types.WithUsageScene(ctx, types.SceneAPI)
 
 	agentDef, err := s.resolveTenantAgent(ctx, tenantID, agentID)
 	if err != nil {
@@ -77,34 +111,29 @@ func (s *SimpleChatService) ExecuteChat(
 	}
 	userQuery := strings.TrimSpace(messages[lastUserIdx].Content)
 
-	// Extract optional caller system instruction to prepend to user query if supplied.
-	var extraSystem []string
-	for i := 0; i < lastUserIdx; i++ {
-		if strings.EqualFold(strings.TrimSpace(messages[i].Role), "system") {
+	// P0-6: External API callers must NOT override or inject system instructions;
+	// caller-supplied "system" role messages are intentionally dropped, and all user turns
+	// pass through Phase 1c prompt-injection filtering before session creation or LLM execution.
+	effectiveQuery := userQuery
+	for i := 0; i <= lastUserIdx; i++ {
+		if strings.EqualFold(strings.TrimSpace(messages[i].Role), "user") {
 			if txt := strings.TrimSpace(messages[i].Content); txt != "" {
-				extraSystem = append(extraSystem, txt)
+				if gErr := CheckAgentInputGuardrail(ctx, s.systemSettings, s.auditSvc, txt, "s3_openai_api", ""); gErr != nil {
+					return nil, gErr
+				}
 			}
 		}
 	}
-	effectiveQuery := userQuery
-	if len(extraSystem) > 0 {
-		effectiveQuery = fmt.Sprintf("[Caller Context]\n%s\n\n%s", strings.Join(extraSystem, "\n"), userQuery)
-	}
 
-	// Create an ephemeral API session stamped with the caller principal.
-	session := &types.Session{
-		ID:       uuid.NewString(),
-		TenantID: tenantID,
-		Title:    fmt.Sprintf("API: %s", agentDef.Name),
-	}
-	types.StampSessionOwnerSource(ctx, session)
-	createdSession, err := s.sessionSvc.CreateSession(ctx, session)
+	// P1-16: Reuse a deterministic session when caller supplies user/session key or multi-turn history,
+	// preventing unbounded sessions-table growth and keeping S4 A/B bucketing sticky across turns.
+	createdSession, reusedSession, err := s.resolveOrCreateAPISession(ctx, tenantID, agentDef, messages[:lastUserIdx])
 	if err != nil {
 		return nil, fmt.Errorf("create session: %w", err)
 	}
 
-	// Persist multi-turn history messages (if caller passed prior turns) before this turn.
-	if s.messageSvc != nil {
+	// Persist multi-turn history messages only when initializing a brand-new session.
+	if s.messageSvc != nil && !reusedSession {
 		for i := 0; i < lastUserIdx; i++ {
 			role := strings.ToLower(strings.TrimSpace(messages[i].Role))
 			content := strings.TrimSpace(messages[i].Content)
@@ -141,6 +170,19 @@ func (s *SimpleChatService) ExecuteChat(
 		})
 	}
 
+	maskStreamChunks := readGuardrailBool(ctx, s.systemSettings, "enterprise.agent_output_guard", "ENTERPRISE_AGENT_OUTPUT_GUARD", false) &&
+		readGuardrailString(ctx, s.systemSettings, "enterprise.agent_output_guard_mode", "ENTERPRISE_AGENT_OUTPUT_GUARD_MODE", "record") == "mask"
+
+	emitChunk := func(chunk string) {
+		if onDelta == nil || chunk == "" {
+			return
+		}
+		if maskStreamChunks {
+			chunk = agent.MaskSensitiveOutput(chunk)
+		}
+		onDelta(chunk)
+	}
+
 	bus := event.NewEventBus()
 	var (
 		mu            sync.Mutex
@@ -155,22 +197,33 @@ func (s *SimpleChatService) ExecuteChat(
 		if !ok {
 			return nil
 		}
+		var chunkToEmit string
 		mu.Lock()
 		if data.Content != "" {
 			if data.Replace {
+				// P1-15: Replace carries the full replacement text, not an incremental delta.
+				// Only emit the unstreamed suffix (or full text if nothing was streamed yet) so SSE clients never duplicate content.
+				prev := answerBuilder.String()
 				answerBuilder.Reset()
+				answerBuilder.WriteString(data.Content)
+				if !deltaEmitted {
+					chunkToEmit = data.Content
+					deltaEmitted = true
+				} else if strings.HasPrefix(data.Content, prev) {
+					chunkToEmit = data.Content[len(prev):]
+				}
+			} else {
+				answerBuilder.WriteString(data.Content)
+				chunkToEmit = data.Content
+				deltaEmitted = true
 			}
-			answerBuilder.WriteString(data.Content)
-			deltaEmitted = true
 		}
 		if u, okU := data.Usage.(*types.TokenUsage); okU && u != nil {
 			cp := *u
 			usage = &cp
 		}
 		mu.Unlock()
-		if onDelta != nil && data.Content != "" {
-			onDelta(data.Content)
-		}
+		emitChunk(chunkToEmit)
 		return nil
 	})
 
@@ -193,9 +246,7 @@ func (s *SimpleChatService) ExecuteChat(
 			usage = &cp
 		}
 		mu.Unlock()
-		if onDelta != nil && lateDelta != "" {
-			onDelta(lateDelta)
-		}
+		emitChunk(lateDelta)
 		return nil
 	})
 
@@ -237,6 +288,9 @@ func (s *SimpleChatService) ExecuteChat(
 	capturedUsage := usage
 	mu.Unlock()
 
+	// P0-6: Apply Phase 1c output review/masking before persisting and returning.
+	finalText, _ = ApplyAgentOutputGuardrail(ctx, s.systemSettings, s.auditSvc, finalText, createdSession.ID, assistantMsgID)
+
 	if assistantMsg != nil && s.messageSvc != nil {
 		assistantMsg.Content = finalText
 		assistantMsg.IsCompleted = true
@@ -251,11 +305,8 @@ func (s *SimpleChatService) ExecuteChat(
 		cancel()
 	}
 
-	if runErr != nil {
-		return nil, runErr
-	}
-
 	inTok, outTok, totalTok := 0, 0, 0
+	isEstimated := false
 	if capturedUsage != nil {
 		inTok = capturedUsage.PromptTokens
 		outTok = capturedUsage.CompletionTokens
@@ -264,20 +315,75 @@ func (s *SimpleChatService) ExecuteChat(
 			totalTok = inTok + outTok
 		}
 	}
-	// If upstream model did not report usage, record conservative rune-based estimates.
-	if totalTok == 0 {
+	// P1-17: Even on error/disconnect, preserve real captured usage (or partial output estimate)
+	// and explicitly flag IsEstimated so api_key_usage_records reconciles with llm_usage.
+	if totalTok == 0 && (runErr == nil || finalText != "") {
 		inTok = estimateApproxTokens(effectiveQuery)
 		outTok = estimateApproxTokens(finalText)
 		totalTok = inTok + outTok
+		if totalTok > 0 {
+			isEstimated = true
+		}
 	}
 
-	return &types.OpenAIChatResult{
+	partialOrFinal := &types.OpenAIChatResult{
 		Content:      finalText,
 		InputTokens:  inTok,
 		OutputTokens: outTok,
 		TotalTokens:  totalTok,
+		IsEstimated:  isEstimated,
+		SessionID:    createdSession.ID,
 		AgentName:    agentDef.Name,
-	}, nil
+	}
+	if runErr != nil {
+		return partialOrFinal, runErr
+	}
+	return partialOrFinal, nil
+}
+
+func (s *SimpleChatService) resolveOrCreateAPISession(
+	ctx context.Context,
+	tenantID uint64,
+	agentDef *types.CustomAgent,
+	priorMessages []types.OpenAIChatMessage,
+) (*types.Session, bool, error) {
+	convKey := openAIConversationKeyFromContext(ctx)
+	if convKey == "" && len(priorMessages) > 0 {
+		for _, m := range priorMessages {
+			if strings.EqualFold(strings.TrimSpace(m.Role), "user") && strings.TrimSpace(m.Content) != "" {
+				convKey = "hist:" + strings.TrimSpace(m.Content)
+				break
+			}
+		}
+	}
+
+	sessionID := ""
+	if convKey != "" {
+		callerSubject := types.CallerFromContext(ctx).UserID
+		if scope, isKey := types.TenantAPIKeyScopeFromContext(ctx); isKey {
+			callerSubject = fmt.Sprintf("key:%d", scope.KeyID)
+		}
+		seed := fmt.Sprintf("s3:%d:%s:%s:%s", tenantID, callerSubject, agentDef.ID, convKey)
+		sessionID = uuid.NewSHA1(uuid.NameSpaceOID, []byte(seed)).String()
+		if existing, err := s.sessionSvc.GetSession(ctx, sessionID); err == nil && existing != nil && existing.TenantID == tenantID {
+			return existing, true, nil
+		}
+	}
+	if sessionID == "" {
+		sessionID = uuid.NewString()
+	}
+
+	session := &types.Session{
+		ID:       sessionID,
+		TenantID: tenantID,
+		Title:    fmt.Sprintf("API: %s", agentDef.Name),
+	}
+	types.StampSessionOwnerSource(ctx, session)
+	created, err := s.sessionSvc.CreateSession(ctx, session)
+	if err != nil {
+		return nil, false, err
+	}
+	return created, false, nil
 }
 
 func (s *SimpleChatService) resolveTenantAgent(
@@ -297,10 +403,19 @@ func (s *SimpleChatService) resolveTenantAgent(
 	if err != nil || ag == nil {
 		return nil, ErrOpenAIAgentNotFound
 	}
-	// Enforce Task 171 private agent visibility for non-admin JWT callers.
+	// Enforce Task 171 private agent visibility — applies to BOTH JWT and API key callers (GAP-4 / A2).
 	if ag.Visibility == types.AgentVisibilityPrivate {
-		if _, isAPIKey := types.TenantAPIKeyScopeFromContext(ctx); !isAPIKey {
-			caller := types.CallerFromContext(ctx)
+		scope, isAPIKey := types.TenantAPIKeyScopeFromContext(ctx)
+		caller := types.CallerFromContext(ctx)
+
+		if isAPIKey {
+			// API key path: allow if explicitly listed in AgentIDs OR the key creator is the agent's owner.
+			explicitlyGranted := len(scope.AgentIDs) > 0 && scope.HasAgentAccessByScope(ag.ID)
+			creatorOwned := scope.CreatedBy != "" && ag.CreatedBy != "" && scope.CreatedBy == ag.CreatedBy
+			if !explicitlyGranted && !creatorOwned {
+				return nil, ErrOpenAIAgentNotFound
+			}
+		} else {
 			isAdmin := caller.Role == types.TenantRoleAdmin || caller.Role == types.TenantRoleOwner
 			if !isAdmin && caller.UserID != ag.CreatedBy {
 				return nil, ErrOpenAIAgentNotFound

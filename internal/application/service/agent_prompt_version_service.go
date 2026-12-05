@@ -2,14 +2,25 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	werrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/types/interfaces"
+)
+
+const maxPromptVersionRunes = 64000
+
+const (
+	auditPromptVersionCreated   types.AuditAction = "prompt_version.created"
+	auditPromptVersionActivated types.AuditAction = "prompt_version.activated"
+	auditPromptVersionABUpdated types.AuditAction = "prompt_version.ab_updated"
 )
 
 // AgentServiceForPrompt is the narrow tenant-scoped store interface needed by S4.
@@ -19,10 +30,11 @@ type AgentServiceForPrompt interface {
 }
 
 // AgentPromptVersionService manages immutable prompt versions and A/B traffic splitting
-// with strict tenant and private-agent visibility isolation.
+// with strict tenant, owner-or-admin, archive read-only, and audit trail guarantees.
 type AgentPromptVersionService struct {
 	repo     *repository.AgentPromptVersionRepository
 	agentSvc AgentServiceForPrompt
+	auditSvc interfaces.AuditLogService
 }
 
 // NewAgentPromptVersionService constructs the service.
@@ -31,6 +43,13 @@ func NewAgentPromptVersionService(
 	agentSvc AgentServiceForPrompt,
 ) *AgentPromptVersionService {
 	return &AgentPromptVersionService{repo: repo, agentSvc: agentSvc}
+}
+
+// SetAuditService attaches enterprise audit logging for S4 prompt governance operations.
+func (s *AgentPromptVersionService) SetAuditService(audit interfaces.AuditLogService) {
+	if s != nil {
+		s.auditSvc = audit
+	}
 }
 
 // loadAuthorizedAgent verifies the agent exists inside tenantID and enforces Task 171
@@ -47,44 +66,90 @@ func (s *AgentPromptVersionService) loadAuthorizedAgent(
 	}
 	if agent.Visibility == types.AgentVisibilityPrivate {
 		caller := types.CallerFromContext(ctx)
-		isAdmin := caller.Role == types.TenantRoleAdmin || caller.Role == types.TenantRoleOwner
+		isAdmin := caller.Role == types.TenantRoleAdmin || caller.Role == types.TenantRoleOwner || types.IsSystemAdminFromContext(ctx)
 		if !isAdmin && (caller.UserID == "" || caller.UserID != agent.CreatedBy) {
-			// Return not found to avoid leaking existence of another user's private agent.
 			return nil, ErrPromptAgentNotFound
 		}
 	}
 	return agent, nil
 }
 
-// CreateVersion creates a new immutable prompt version with monotonic version_number.
+// loadEditableAgent enforces P1-18: mutations on prompt versions / active pointer / A/B test
+// require Agent owner or Admin/Owner (matching PUT /agents/:id) and reject archived read-only agents.
+func (s *AgentPromptVersionService) loadEditableAgent(
+	ctx context.Context, tenantID uint64, agentID string,
+) (*types.CustomAgent, error) {
+	agent, err := s.loadAuthorizedAgent(ctx, tenantID, agentID)
+	if err != nil {
+		return nil, err
+	}
+	if agent.Config.ArchivedReadOnly {
+		return nil, werrors.NewForbiddenError("该智能体已归档为只读，无法修改提示词版本")
+	}
+	caller := types.CallerFromContext(ctx)
+	actorID := caller.UserID
+	if actorID == "" {
+		actorID, _ = types.UserIDFromContext(ctx)
+	}
+	isAdmin := caller.Role == types.TenantRoleAdmin || caller.Role == types.TenantRoleOwner || types.IsSystemAdminFromContext(ctx)
+	// Enforce owner-or-admin when caller role/identity is present in context.
+	if !isAdmin && (caller.Role != "" || actorID != "") {
+		if actorID == "" || agent.CreatedBy == "" || actorID != agent.CreatedBy {
+			return nil, werrors.NewForbiddenError("仅智能体创建者或管理员可管理生产提示词版本与 A/B 实验")
+		}
+	}
+	return agent, nil
+}
+
+// CreateVersion creates a new immutable prompt version with monotonic version_number and unique-conflict retry.
 func (s *AgentPromptVersionService) CreateVersion(
 	ctx context.Context, tenantID uint64, agentID, content, description, createdBy string,
 ) (*types.AgentPromptVersion, error) {
 	if strings.TrimSpace(content) == "" {
 		return nil, werrors.NewBadRequestError("prompt content cannot be empty")
 	}
+	if strings.ContainsRune(content, '\x00') {
+		return nil, werrors.NewBadRequestError("prompt content contains invalid NUL control characters")
+	}
+	if utf8.RuneCountInString(content) > maxPromptVersionRunes {
+		return nil, werrors.NewBadRequestError("prompt content exceeds maximum length (64000 characters)")
+	}
 	if isBuiltinAgentID(agentID) {
 		return nil, ErrPromptBuiltinImmutable
 	}
-	if _, err := s.loadAuthorizedAgent(ctx, tenantID, agentID); err != nil {
+	if _, err := s.loadEditableAgent(ctx, tenantID, agentID); err != nil {
 		return nil, err
 	}
-	latest, err := s.repo.GetLatestVersionNumber(ctx, tenantID, agentID)
-	if err != nil {
-		return nil, fmt.Errorf("get latest version: %w", err)
+
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		latest, err := s.repo.GetLatestVersionNumber(ctx, tenantID, agentID)
+		if err != nil {
+			return nil, fmt.Errorf("get latest version: %w", err)
+		}
+		v := &types.AgentPromptVersion{
+			AgentID:       agentID,
+			TenantID:      tenantID,
+			VersionNumber: latest + 1,
+			Content:       content,
+			Description:   strings.TrimSpace(description),
+			CreatedBy:     createdBy,
+		}
+		if err := s.repo.Create(ctx, v); err != nil {
+			lastErr = err
+			errLower := strings.ToLower(err.Error())
+			if strings.Contains(errLower, "unique") || strings.Contains(errLower, "duplicate") {
+				continue
+			}
+			return nil, fmt.Errorf("create prompt version: %w", err)
+		}
+		s.emitAudit(ctx, tenantID, createdBy, auditPromptVersionCreated, agentID, map[string]any{
+			"version_number": v.VersionNumber,
+			"description":    v.Description,
+		})
+		return v, nil
 	}
-	v := &types.AgentPromptVersion{
-		AgentID:       agentID,
-		TenantID:      tenantID,
-		VersionNumber: latest + 1,
-		Content:       content,
-		Description:   strings.TrimSpace(description),
-		CreatedBy:     createdBy,
-	}
-	if err := s.repo.Create(ctx, v); err != nil {
-		return nil, fmt.Errorf("create prompt version: %w", err)
-	}
-	return v, nil
+	return nil, werrors.NewConflictError(fmt.Sprintf("concurrent prompt version creation conflict: %v", lastErr))
 }
 
 // ListVersions lists all immutable versions for an agent in tenantID (newest first).
@@ -107,25 +172,40 @@ func (s *AgentPromptVersionService) GetVersion(
 	return s.repo.GetByVersion(ctx, tenantID, agentID, versionNumber)
 }
 
-// SetActiveVersion switches the production active_prompt_version pointer for an agent.
+// SetActiveVersion switches the production active_prompt_version pointer for an agent
+// and synchronizes Config.SystemPrompt. Rejects silent no-op switches while an A/B test is active (P1-19).
 func (s *AgentPromptVersionService) SetActiveVersion(
 	ctx context.Context, tenantID uint64, agentID string, versionNumber int,
 ) error {
 	if isBuiltinAgentID(agentID) {
 		return ErrPromptBuiltinImmutable
 	}
-	if _, err := s.loadAuthorizedAgent(ctx, tenantID, agentID); err != nil {
+	agent, err := s.loadEditableAgent(ctx, tenantID, agentID)
+	if err != nil {
 		return err
 	}
-	if _, err := s.repo.GetByVersion(ctx, tenantID, agentID, versionNumber); err != nil {
+	if agent.ABTestConfig != nil && agent.ABTestConfig.Control > 0 {
+		return werrors.NewConflictError("当前智能体正在进行 A/B 实验，请先结束 A/B 实验后再切换生效版本")
+	}
+	ver, err := s.repo.GetByVersion(ctx, tenantID, agentID, versionNumber)
+	if err != nil {
 		if errors.Is(err, repository.ErrPromptVersionNotFound) {
 			return werrors.NewNotFoundError("prompt version not found")
 		}
 		return err
 	}
-	return s.agentSvc.UpdateAgentFields(ctx, tenantID, agentID, map[string]interface{}{
+	updatedCfg := agent.Config
+	updatedCfg.SystemPrompt = ver.Content
+	if err := s.agentSvc.UpdateAgentFields(ctx, tenantID, agentID, map[string]interface{}{
 		"active_prompt_version": versionNumber,
+		"config":                updatedCfg,
+	}); err != nil {
+		return err
+	}
+	s.emitAudit(ctx, tenantID, "", auditPromptVersionActivated, agentID, map[string]any{
+		"active_version": versionNumber,
 	})
+	return nil
 }
 
 // GetActiveVersion returns the current active_prompt_version pointer (nil if unset).
@@ -146,12 +226,15 @@ func (s *AgentPromptVersionService) SetABTest(
 	if isBuiltinAgentID(agentID) {
 		return ErrPromptBuiltinImmutable
 	}
-	if _, err := s.loadAuthorizedAgent(ctx, tenantID, agentID); err != nil {
+	if _, err := s.loadEditableAgent(ctx, tenantID, agentID); err != nil {
 		return err
 	}
 	if config != nil {
 		if config.Control <= 0 || config.Variant <= 0 {
 			return werrors.NewBadRequestError("control and variant version numbers must be positive")
+		}
+		if config.Control == config.Variant {
+			return werrors.NewBadRequestError("control and variant versions must be distinct")
 		}
 		if _, err := s.repo.GetByVersion(ctx, tenantID, agentID, config.Control); err != nil {
 			return werrors.NewBadRequestError("control version not found")
@@ -167,9 +250,19 @@ func (s *AgentPromptVersionService) SetABTest(
 	if config != nil {
 		configVal = *config
 	}
-	return s.agentSvc.UpdateAgentFields(ctx, tenantID, agentID, map[string]interface{}{
+	if err := s.agentSvc.UpdateAgentFields(ctx, tenantID, agentID, map[string]interface{}{
 		"ab_test_config": configVal,
-	})
+	}); err != nil {
+		return err
+	}
+	details := map[string]any{"enabled": config != nil}
+	if config != nil {
+		details["control"] = config.Control
+		details["variant"] = config.Variant
+		details["split"] = config.Split
+	}
+	s.emitAudit(ctx, tenantID, "", auditPromptVersionABUpdated, agentID, details)
+	return nil
 }
 
 // GetABTest returns the active A/B test configuration for an agent in tenantID (nil if off).
@@ -226,4 +319,36 @@ func (s *AgentPromptVersionService) ResolvePromptForSession(
 	}
 
 	return "", "", 0, nil
+}
+
+func (s *AgentPromptVersionService) emitAudit(
+	ctx context.Context, tenantID uint64, explicitActor string, action types.AuditAction, agentID string, details map[string]any,
+) {
+	if s.auditSvc == nil {
+		return
+	}
+	caller := types.CallerFromContext(ctx)
+	actorID := strings.TrimSpace(explicitActor)
+	if actorID == "" {
+		actorID = caller.UserID
+	}
+	if actorID == "" {
+		actorID, _ = types.UserIDFromContext(ctx)
+	}
+	var raw types.JSON
+	if len(details) > 0 {
+		if b, err := json.Marshal(details); err == nil {
+			raw = types.JSON(b)
+		}
+	}
+	_ = s.auditSvc.Log(ctx, &types.AuditLog{
+		TenantID:    tenantID,
+		ActorUserID: actorID,
+		ActorRole:   string(caller.Role),
+		Action:      action,
+		TargetType:  "custom_agent",
+		TargetID:    agentID,
+		Outcome:     types.AuditOutcomeSuccess,
+		Details:     raw,
+	})
 }

@@ -766,12 +766,31 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// S4: Prompt 版本管理与 A/B 测试（编译期强类型注入，零运行期类型断言）。
 	must(container.Provide(repository.NewAgentPromptVersionRepository))
 	must(container.Provide(service.NewDBAgentPromptStore))
-	must(container.Provide(service.NewAgentPromptVersionService))
+	must(container.Provide(func(
+		repo *repository.AgentPromptVersionRepository,
+		store service.AgentServiceForPrompt,
+		auditSvc interfaces.AuditLogService,
+	) *service.AgentPromptVersionService {
+		pvs := service.NewAgentPromptVersionService(repo, store)
+		pvs.SetAuditService(auditSvc)
+		return pvs
+	}))
 	must(container.Provide(handler.NewAgentPromptVersionHandler))
 
-	// S3: Agent API 对外发布（OpenAI 兼容补全 + 用量统计）
+	// S3: Agent API 对外发布（OpenAI 兼容补全 + 用量统计 + 阶段 1c 安全护栏下沉）
 	must(container.Provide(repository.NewAPIKeyUsageRepository))
-	must(container.Provide(service.NewSimpleChatService))
+	must(container.Provide(func(
+		sessionSvc interfaces.SessionService,
+		messageSvc interfaces.MessageService,
+		agentSvc interfaces.CustomAgentService,
+		tenantSvc interfaces.TenantService,
+		settingSvc interfaces.SystemSettingService,
+		auditSvc interfaces.AuditLogService,
+	) *service.SimpleChatService {
+		scs := service.NewSimpleChatService(sessionSvc, messageSvc, agentSvc, tenantSvc)
+		scs.SetGuardrails(settingSvc, auditSvc)
+		return scs
+	}))
 	must(container.Provide(func(
 		scs *service.SimpleChatService,
 		usageRepo *repository.APIKeyUsageRepository,
@@ -920,7 +939,6 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Invoke(func(svc interfaces.AgentService, wf *service.AgentWorkflowService) {
 		service.WireAgentWorkflows(svc, wf)
 	}))
-	must(container.Invoke(startAgentWorkflowScheduler))
 	must(container.Provide(func() service.AutomationPusher {
 		return service.NewAutomationWebhookPusher()
 	}))
@@ -1139,6 +1157,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		automations *service.AutomationService,
 		notifications *service.NotificationService,
 		pendingPrompts service.PendingPromptLister,
+		workflows *service.AgentWorkflowService,
 	) *handler.MyTodoHandler {
 		aggregator := service.NewMyTodoAggregator(
 			directives,
@@ -1146,7 +1165,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 			service.NewMyTodoAgentPromptAdapter(pendingPrompts),
 			automations,
 			notifications,
-		)
+		).WithWorkflowApprovals(workflows)
 		return handler.NewMyTodoHandler(aggregator)
 	}))
 	// 任务190/A101：把「按 userID 查 pending Agent prompt」单独做成一个
@@ -1356,7 +1375,16 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		svc.KeepRuns = 50
 		return svc
 	}))
-	must(container.Provide(service.NewEvalS2Service))
+	must(container.Provide(func(
+		repo *repository.EvalS2Repository,
+		promptSvc *service.AgentPromptVersionService,
+		modelSvc interfaces.ModelService,
+		auditSvc interfaces.AuditLogService,
+	) *service.EvalS2Service {
+		svc := service.NewEvalS2Service(repo, promptSvc, modelSvc)
+		svc.SetAuditService(auditSvc)
+		return svc
+	}))
 	must(container.Provide(newEvalHandler))
 	must(container.Provide(handler.NewInitializationHandler))
 	must(container.Provide(handler.NewAuthHandler))
@@ -1668,6 +1696,44 @@ func BuildContainer(container *dig.Container) *dig.Container {
 			th.SetCustomAgentService(agentSvc)
 		}
 	}))
+	// S1 + GAP-1/2/3: 在 BudgetQuotaService 等治理依赖注册完成后统一完成工作流依赖接线并启动调度器，防止 dig Invoke 顺序 panic。
+	must(container.Invoke(func(
+		wf *service.AgentWorkflowService,
+		sched *service.AgentWorkflowScheduler,
+		budgetSvc *service.BudgetQuotaService,
+		pvs *service.AgentPromptVersionService,
+		tenantSvc interfaces.TenantService,
+		userSvc interfaces.UserService,
+		memberSvc interfaces.TenantMemberService,
+		settingSvc interfaces.SystemSettingService,
+		sandboxResolver sandbox.TenantSandboxResolver,
+		sandboxCfgRepo repository.TenantSandboxConfigRepository,
+		sandboxPolicy service.WorkspaceSandboxPolicy,
+		hostSandbox service.HostSandboxManager,
+		imCards *service.IMApprovalCardService,
+		redisClient *redis.Client,
+	) {
+		if budgetSvc != nil {
+			wf.SetBudgetService(budgetSvc)
+		}
+		if pvs != nil {
+			wf.SetPromptVersionService(pvs)
+		}
+		wf.SetTenantService(tenantSvc)
+		wf.SetIdentityValidators(userSvc, memberSvc)
+		wf.SetSystemSettingService(settingSvc)
+		wf.SetCodeRunner(service.NewTenantSandboxWorkflowCodeRunner(
+			sandboxResolver, sandboxCfgRepo, sandboxPolicy, hostSandbox,
+		))
+		if imCards != nil {
+			wf.SetIMApprovalDispatcher(imCards)
+			imCards.WithAgentWorkflowService(wf)
+		}
+		if sched != nil {
+			sched.SetRedisClient(redisClient)
+		}
+	}))
+	must(container.Invoke(startAgentWorkflowScheduler))
 
 	// 任务156/A82：知识质量运营治理——零命中巡检与点踩转 FAQ 的依赖接线。
 	must(container.Provide(repository.NewKnowledgeQualityRepository))

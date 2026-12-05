@@ -36,6 +36,16 @@
     </div>
 
     <template v-else>
+      <t-alert v-if="abEnabled" theme="warning" style="margin-bottom: 12px;">
+        <template #message>
+          当前线上提示词由 A/B 实验分流接管（对照组 v{{ abControl }} vs 实验组 v{{ abVariant }}）。若需直接切换单一线上生效版本，请先关闭下方 A/B 实验开关。
+        </template>
+      </t-alert>
+      <t-alert v-else-if="activeVersion && activeVersion > 0" theme="info" style="margin-bottom: 12px;">
+        <template #message>
+          当前线上生效版本为 v{{ activeVersion }}。上方提示词输入框仅用于编辑新版本快照草稿，点击「保存快照」并「设为生效」后才会更新线上提示词。
+        </template>
+      </t-alert>
       <div class="pv-list">
         <div
           v-for="item in versions"
@@ -60,7 +70,7 @@
                 v-if="activeVersion !== item.version_number"
                 size="small"
                 variant="outline"
-                :disabled="isReadOnly"
+                :disabled="isReadOnly || abEnabled"
                 :loading="activatingVersion === item.version_number"
                 @click="handleActivate(item.version_number)"
               >

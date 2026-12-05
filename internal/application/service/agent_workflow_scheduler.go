@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -10,18 +11,30 @@ import (
 	"github.com/Tencent/WeKnora/internal/automation"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/redis/go-redis/v9"
+)
+
+const (
+	defaultWorkflowZombieRunningTTL  = 15 * time.Minute
+	defaultWorkflowApprovalExpireTTL = 7 * 24 * time.Hour
+	defaultWorkflowRunRetention      = 90 * 24 * time.Hour
+	workflowCronLockTTL              = 55 * time.Second
 )
 
 // AgentWorkflowScheduler periodically scans published cron-triggered workflows and
 // dispatches due runs via AgentWorkflowService using internal/automation/trigger.go.
 type AgentWorkflowScheduler struct {
-	repo     *repository.AgentWorkflowRepository
-	svc      *AgentWorkflowService
-	interval time.Duration
+	repo            *repository.AgentWorkflowRepository
+	svc             *AgentWorkflowService
+	redisClient     *redis.Client
+	interval        time.Duration
+	runningTTL      time.Duration
+	approvalTimeout time.Duration
 
-	mu      sync.Mutex
-	started bool
-	cancel  context.CancelFunc
+	mu        sync.Mutex
+	started   bool
+	cancel    context.CancelFunc
+	lastPrune time.Time
 }
 
 // NewAgentWorkflowScheduler constructs a cron scheduler for S1 workflows.
@@ -30,9 +43,18 @@ func NewAgentWorkflowScheduler(
 	svc *AgentWorkflowService,
 ) *AgentWorkflowScheduler {
 	return &AgentWorkflowScheduler{
-		repo:     repo,
-		svc:      svc,
-		interval: 30 * time.Second,
+		repo:            repo,
+		svc:             svc,
+		interval:        30 * time.Second,
+		runningTTL:      defaultWorkflowZombieRunningTTL,
+		approvalTimeout: defaultWorkflowApprovalExpireTTL,
+	}
+}
+
+// SetRedisClient attaches Redis for multi-replica cron deduplication locks.
+func (s *AgentWorkflowScheduler) SetRedisClient(rc *redis.Client) {
+	if s != nil {
+		s.redisClient = rc
 	}
 }
 
@@ -78,6 +100,26 @@ func (s *AgentWorkflowScheduler) Tick(ctx context.Context, now time.Time) int {
 	if s.repo == nil || s.svc == nil {
 		return 0
 	}
+	// Reap zombie pending/running runs and expired waiting_approval runs first so schedules never wedge permanently.
+	runningTTL := s.runningTTL
+	if runningTTL <= 0 {
+		runningTTL = defaultWorkflowZombieRunningTTL
+	}
+	approvalTTL := s.approvalTimeout
+	if approvalTTL <= 0 {
+		approvalTTL = defaultWorkflowApprovalExpireTTL
+	}
+	_ = s.repo.ReapZombieAndExpiredRuns(ctx, now, now.Add(-runningTTL), now.Add(-approvalTTL))
+	s.mu.Lock()
+	shouldPrune := s.lastPrune.IsZero() || now.Sub(s.lastPrune) >= time.Hour
+	if shouldPrune {
+		s.lastPrune = now
+	}
+	s.mu.Unlock()
+	if shouldPrune {
+		_ = s.repo.PruneExpiredTerminalRuns(ctx, now.Add(-defaultWorkflowRunRetention))
+	}
+
 	defs, err := s.repo.ListPublishedScheduledDefinitions(ctx)
 	if err != nil {
 		logger.Warnf(ctx, "[AgentWorkflowScheduler] list scheduled workflows failed: %v", err)
@@ -103,8 +145,10 @@ func (s *AgentWorkflowScheduler) Tick(ctx context.Context, now time.Time) int {
 		base := def.UpdatedAt.UTC()
 		latest, latestErr := s.repo.LatestScheduledRun(ctx, def.TenantID, def.ID)
 		if latestErr == nil && latest != nil {
-			if !types.WorkflowRunTerminal(latest.Status) {
-				// Skip overlapping run while previous scheduled run is still active/waiting approval.
+			// Only skip overlap when an execution is actively pending/running within TTL;
+			// waiting_approval runs do not wedge future scheduled cycles.
+			if (latest.Status == types.WorkflowRunPending || latest.Status == types.WorkflowRunRunning) &&
+				now.Sub(latest.UpdatedAt.UTC()) < runningTTL {
 				continue
 			}
 			base = latest.CreatedAt.UTC()
@@ -113,11 +157,31 @@ func (s *AgentWorkflowScheduler) Tick(ctx context.Context, now time.Time) int {
 		if nextDue == nil || nextDue.After(now) {
 			continue
 		}
-		runCtx := ensureTenantUserContext(ctx, def.TenantID, def.CreatedBy)
+
+		// Multi-replica Redis distributed slot lock (slot = workflow_id + nextDue).
+		if s.redisClient != nil {
+			lockKey := fmt.Sprintf("weknora:workflow:cron:%s:%d", def.ID, nextDue.Unix())
+			ok, lockErr := s.redisClient.SetNX(ctx, lockKey, "1", workflowCronLockTTL).Result()
+			if lockErr == nil && !ok {
+				continue
+			}
+		}
+
+		actorID := def.EffectivePublisher()
+		runCtx := types.WithUsageScene(ensureTenantUserContext(ctx, def.TenantID, actorID), types.SceneWorkflow)
+
+		// GAP-3: 检查工作流所属租户（部门）是否已停用。
+		if s.svc.tenantService != nil {
+			if tenant, tErr := s.svc.tenantService.GetTenantByID(runCtx, def.TenantID); tErr == nil &&
+				tenant != nil && tenant.ParentID != nil && tenant.Status == types.DepartmentStatusDisabled {
+				continue
+			}
+		}
+
 		_, runErr := s.svc.StartRun(
 			runCtx,
 			def.TenantID,
-			def.CreatedBy,
+			actorID,
 			def.ID,
 			types.WorkflowTriggerScheduled,
 			map[string]any{"scheduled_at": nextDue.Format(time.RFC3339)},

@@ -233,6 +233,7 @@ type WorkflowDefinition struct {
 	HasWebhookKey bool           `json:"has_webhook_secret" gorm:"-"`
 	Version       int            `json:"version" gorm:"not null;default:1" extensions:"x-agent"`
 	IsPublished   bool           `json:"is_published" gorm:"not null;default:false" extensions:"x-agent"`
+	PublishedBy   string         `json:"published_by" gorm:"type:varchar(36);not null;default:''"`
 	CreatedBy     string         `json:"created_by" gorm:"type:varchar(36);not null;default:''"`
 	CreatedAt     time.Time      `json:"created_at"`
 	UpdatedAt     time.Time      `json:"updated_at"`
@@ -241,6 +242,15 @@ type WorkflowDefinition struct {
 
 // TableName returns the database table name.
 func (WorkflowDefinition) TableName() string { return "workflow_definitions" }
+
+// EffectivePublisher returns the publisher identity for unattended triggers (Cron/Webhook),
+// falling back to CreatedBy on legacy published rows prior to migration 000186/000090.
+func (w WorkflowDefinition) EffectivePublisher() string {
+	if w.PublishedBy != "" {
+		return w.PublishedBy
+	}
+	return w.CreatedBy
+}
 
 // BeforeCreate ensures a UUID is populated before insert.
 func (w *WorkflowDefinition) BeforeCreate(*gorm.DB) error {
@@ -258,6 +268,7 @@ type WorkflowRun struct {
 	ID              string                  `json:"id" gorm:"type:varchar(36);primaryKey" extensions:"x-agent=run_id"`
 	WorkflowID      string                  `json:"workflow_id" gorm:"type:varchar(36);not null;index" extensions:"x-agent"`
 	WorkflowVersion int                     `json:"workflow_version" gorm:"not null;default:1"`
+	GraphSnapshot   WorkflowGraph           `json:"-" gorm:"column:graph_snapshot;not null"`
 	TenantID        uint64                  `json:"tenant_id" gorm:"not null;index"`
 	TriggerType     string                  `json:"trigger_type" gorm:"type:varchar(32);not null;default:'manual'" extensions:"x-agent"`
 	Status          string                  `json:"status" gorm:"type:varchar(32);not null;default:'pending'" extensions:"x-agent"`

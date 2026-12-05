@@ -88,16 +88,23 @@ func (h *EvalHandler) TriggerDeepRun(c *gin.Context) {
 	}
 
 	if suite == types.EvalSuiteNL2SQL {
-		if req.GoldenSet == "" {
-			req.GoldenSet = h.NL2SQLGoldenPath
-			if req.GoldenSet == "" {
-				req.GoldenSet = service.DefaultNL2SQLGoldenPath()
-			}
+		defaultNL := h.NL2SQLGoldenPath
+		if defaultNL == "" {
+			defaultNL = service.DefaultNL2SQLGoldenPath()
 		}
+		validatedPath, pathErr := service.ValidateGoldenSetPath(req.GoldenSet, defaultNL)
+		if pathErr != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": pathErr.Error()})
+			return
+		}
+		req.GoldenSet = validatedPath
 	} else {
-		if req.GoldenSet == "" {
-			req.GoldenSet = h.GoldenPath
+		validatedPath, pathErr := service.ValidateGoldenSetPath(req.GoldenSet, h.GoldenPath)
+		if pathErr != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": pathErr.Error()})
+			return
 		}
+		req.GoldenSet = validatedPath
 		if h.PrepareCases != nil && req.GoldenSet != "" {
 			cases, err := h.PrepareCases(ctx, tenantID, req.GoldenSet)
 			if err != nil {
@@ -236,6 +243,16 @@ func (h *EvalHandler) CreatePromptCandidate(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
 		return
 	}
+	var evalCases []service.EvalCase
+	var superviseKBs []string
+	if h.PrepareCases != nil && h.GoldenPath != "" {
+		if cases, prepErr := h.PrepareCases(ctx, evalTenantID(ctx), h.GoldenPath); prepErr == nil && len(cases) > 0 {
+			evalCases = cases
+			if h.SuperviseKBsFor != nil {
+				superviseKBs = h.SuperviseKBsFor(ctx, evalTenantID(ctx), cases)
+			}
+		}
+	}
 	cand, err := h.s2Svc.CreatePromptCandidate(ctx, service.CreatePromptCandidateInput{
 		TenantID:        evalTenantID(ctx),
 		AgentID:         body.AgentID,
@@ -248,6 +265,8 @@ func (h *EvalHandler) CreatePromptCandidate(c *gin.Context) {
 		Rationale:       body.Rationale,
 		Metrics:         body.Metrics,
 		CreatedBy:       types.CallerFromContext(ctx).UserID,
+		EvalCases:       evalCases,
+		SuperviseKBIDs:  superviseKBs,
 	})
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
@@ -299,6 +318,10 @@ func (h *EvalHandler) ReviewPromptCandidate(c *gin.Context) {
 		}
 		if errors.Is(err, repository.ErrEvalCandidateNotPending) {
 			c.JSON(http.StatusConflict, gin.H{"success": false, "error": err.Error()})
+			return
+		}
+		if errors.Is(err, service.ErrEvalSelfReviewForbidden) {
+			c.JSON(http.StatusForbidden, gin.H{"success": false, "error": err.Error()})
 			return
 		}
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})

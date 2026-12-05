@@ -568,6 +568,11 @@ func (s *orgLifecycleService) OffboardMember(
 			}
 		}
 
+		// S1/S3 离职级联回收（P0-4）：下线该员工创建或发布的自动工作流、取消其在途运行、吊销其创建的 API Key。
+		if err := revokeWorkflowsAndAPIKeysOnLifecycle(tx, companyTenantIDs, target.ID, now, "member offboarded"); err != nil {
+			return err
+		}
+
 		return nil
 	})
 	if err != nil {
@@ -858,6 +863,13 @@ func (s *orgLifecycleService) TransferDepartment(
 			result.RevokedGrantsCount = res.RowsAffected
 		}
 
+		// S1/S3 调岗级联回收（P0-4）：员工离开原部门后，下线其在原部门发布的自动工作流、取消原部门在途运行、吊销其在原部门创建的 API Key。
+		if len(fromDeptIDs) > 0 {
+			if err := revokeWorkflowsAndAPIKeysOnLifecycle(tx, fromDeptIDs, target.ID, now, "member transferred out of department"); err != nil {
+				return err
+			}
+		}
+
 		return nil
 	})
 	if err != nil {
@@ -942,4 +954,63 @@ func countActiveSystemAdminsExclude(admins []types.User, excludeID string) int {
 		}
 	}
 	return n
+}
+
+// revokeWorkflowsAndAPIKeysOnLifecycle cascades member offboarding/transfer onto S1 workflows and S3 API keys.
+// Guarded by Migrator().HasTable / HasColumn so partial-schema unit tests remain unaffected.
+func revokeWorkflowsAndAPIKeysOnLifecycle(
+	tx *gorm.DB, tenantIDs []uint64, targetUserID string, now time.Time, reason string,
+) error {
+	if len(tenantIDs) == 0 || targetUserID == "" {
+		return nil
+	}
+	if tx.Migrator().HasTable("workflow_definitions") {
+		updates := map[string]any{
+			"is_published": false,
+			"updated_at":   now,
+		}
+		hasPubCol := tx.Migrator().HasColumn(&types.WorkflowDefinition{}, "published_by")
+		if hasPubCol {
+			updates["published_by"] = ""
+			if err := tx.Table("workflow_definitions").
+				Where("tenant_id IN ? AND (created_by = ? OR published_by = ?) AND deleted_at IS NULL",
+					tenantIDs, targetUserID, targetUserID).
+				Updates(updates).Error; err != nil {
+				return err
+			}
+		} else {
+			if err := tx.Table("workflow_definitions").
+				Where("tenant_id IN ? AND created_by = ? AND deleted_at IS NULL", tenantIDs, targetUserID).
+				Updates(updates).Error; err != nil {
+				return err
+			}
+		}
+	}
+	if tx.Migrator().HasTable("workflow_runs") {
+		if err := tx.Table("workflow_runs").
+			Where("tenant_id IN ? AND created_by = ? AND status IN ?", tenantIDs, targetUserID, []string{
+				types.WorkflowRunPending,
+				types.WorkflowRunRunning,
+				types.WorkflowRunWaitingApproval,
+			}).
+			Updates(map[string]any{
+				"status":        types.WorkflowRunCancelled,
+				"error_message": reason,
+				"completed_at":  &now,
+				"updated_at":    now,
+			}).Error; err != nil {
+			return err
+		}
+	}
+	if tx.Migrator().HasTable("tenant_api_keys") && tx.Migrator().HasColumn("tenant_api_keys", "created_by") {
+		if err := tx.Table("tenant_api_keys").
+			Where("tenant_id IN ? AND created_by = ? AND revoked_at IS NULL", tenantIDs, targetUserID).
+			Updates(map[string]any{
+				"revoked_at": &now,
+				"updated_at": now,
+			}).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }

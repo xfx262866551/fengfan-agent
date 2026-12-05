@@ -67,6 +67,72 @@ func (s *workflowRuntimeState) SnapshotVars() types.WorkflowJSON {
 	return out
 }
 
+func (s *workflowRuntimeState) SnapshotInput() map[string]any {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make(map[string]any, len(s.Input))
+	for k, v := range s.Input {
+		out[k] = v
+	}
+	return out
+}
+
+func (s *workflowRuntimeState) SnapshotNodeOutputs() map[string]any {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make(map[string]any, len(s.NodeOutputs))
+	for k, v := range s.NodeOutputs {
+		inner := make(map[string]any, len(v))
+		for ik, iv := range v {
+			inner[ik] = iv
+		}
+		out[k] = inner
+	}
+	return out
+}
+
+// MutateVar performs an atomic read-modify-write on s.Vars under write lock,
+// eliminating data races when multiple variable nodes run in the same wave.
+func (s *workflowRuntimeState) MutateVar(key string, fn func(prev any) any) any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := fn(s.Vars[key])
+	s.Vars[key] = next
+	return next
+}
+
+// CloneForIteration snapshots the current runtime state for a single loop iteration
+// so concurrent loop nodes never overwrite each other's _loop_index / _loop_item.
+func (s *workflowRuntimeState) CloneForIteration(loopIndex int, loopItem any) *workflowRuntimeState {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	inCopy := make(map[string]any, len(s.Input))
+	for k, v := range s.Input {
+		inCopy[k] = v
+	}
+	varsCopy := make(map[string]any, len(s.Vars)+2)
+	for k, v := range s.Vars {
+		varsCopy[k] = v
+	}
+	varsCopy["_loop_index"] = loopIndex
+	if loopItem != nil {
+		varsCopy["_loop_item"] = loopItem
+	}
+	nodesCopy := make(map[string]map[string]any, len(s.NodeOutputs))
+	for k, v := range s.NodeOutputs {
+		inner := make(map[string]any, len(v))
+		for ik, iv := range v {
+			inner[ik] = iv
+		}
+		nodesCopy[k] = inner
+	}
+	return &workflowRuntimeState{
+		Input:       inCopy,
+		Vars:        varsCopy,
+		NodeOutputs: nodesCopy,
+	}
+}
+
 func (s *workflowRuntimeState) ResolvePath(path string) (any, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -160,6 +226,38 @@ func RenderWorkflowTemplate(tmpl string, state *workflowRuntimeState) string {
 		}
 		return workflowValueToString(val)
 	})
+}
+
+// RenderSafeCodeTemplate interpolates "{{path}}" placeholders inside code strings while escaping
+// quotes, backslashes, backticks, and line breaks so untrusted input cannot break out of string literals.
+func RenderSafeCodeTemplate(tmpl string, state *workflowRuntimeState) string {
+	if state == nil || !strings.Contains(tmpl, "{{") {
+		return tmpl
+	}
+	return workflowTemplateRe.ReplaceAllStringFunc(tmpl, func(match string) string {
+		sub := workflowTemplateRe.FindStringSubmatch(match)
+		if len(sub) < 2 {
+			return match
+		}
+		val, ok := state.ResolvePath(sub[1])
+		if !ok || val == nil {
+			return ""
+		}
+		return escapeCodeLiteralInterpolation(workflowValueToString(val))
+	})
+}
+
+func escapeCodeLiteralInterpolation(raw string) string {
+	r := strings.NewReplacer(
+		`\`, `\\`,
+		`'`, `\'`,
+		`"`, `\"`,
+		"`", "\\`",
+		"\n", `\n`,
+		"\r", `\r`,
+		"\x00", "",
+	)
+	return r.Replace(raw)
 }
 
 func workflowValueToString(v any) string {
@@ -349,6 +447,42 @@ func ValidateWorkflowGraph(graph types.WorkflowGraph) types.WorkflowValidationRe
 		addErr("", "", "CYCLE_DETECTED",
 			fmt.Sprintf("工作流图存在循环依赖（涉及节点：%s），请移除回边后重试", strings.Join(cyclic, ", ")))
 		return types.WorkflowValidationResult{Valid: false, Errors: issues}
+	}
+
+	// Reachability check: when exactly 1 trigger exists, every other node must be reachable from it.
+	if triggerCount == 1 {
+		var triggerID string
+		for id, n := range nodeByID {
+			if n.Type == types.WorkflowNodeTrigger {
+				triggerID = id
+				break
+			}
+		}
+		reachable := make(map[string]bool, len(nodeByID))
+		bfs := []string{triggerID}
+		reachable[triggerID] = true
+		for len(bfs) > 0 {
+			curr := bfs[0]
+			bfs = bfs[1:]
+			for _, nxt := range adj[curr] {
+				if !reachable[nxt] {
+					reachable[nxt] = true
+					bfs = append(bfs, nxt)
+				}
+			}
+		}
+		var isolated []string
+		for id := range nodeByID {
+			if !reachable[id] {
+				isolated = append(isolated, id)
+			}
+		}
+		if len(isolated) > 0 {
+			sort.Strings(isolated)
+			for _, id := range isolated {
+				addErr(id, "", "UNREACHABLE_NODE", fmt.Sprintf("节点 %q 未从触发器连通（孤立不可达）", id))
+			}
+		}
 	}
 
 	return types.WorkflowValidationResult{

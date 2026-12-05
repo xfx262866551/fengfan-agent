@@ -41,13 +41,14 @@ type JudgeScoreResult struct {
 
 // JudgeEvalOutput holds aggregate S2-a Judge scores and metadata-only per-case results.
 type JudgeEvalOutput struct {
-	EngineSource   string
-	Total          int
-	Passed         int
-	Failed         int
-	SummaryMetrics map[string]float64
-	CaseMetrics    []types.EvalDeepCaseMetric
-	LangfuseSynced bool
+	EngineSource     string
+	Total            int
+	Passed           int
+	Failed           int
+	SummaryMetrics   map[string]float64
+	CaseMetrics      []types.EvalDeepCaseMetric
+	LangfuseSynced   bool
+	BudgetBlockedErr error
 }
 
 const judgeRubricSystemPrompt = `You are a strict enterprise RAG quality judge.
@@ -67,6 +68,8 @@ func EvaluateLLMJudge(
 	judgeModel chat.Chat,
 	lfMgr *langfuse.Manager,
 ) *JudgeEvalOutput {
+	// P0-9: Always suppress raw document chunk export to Langfuse even when EvaluateLLMJudge is called directly.
+	ctx = types.WithSuppressLangfuseContent(ctx)
 	engineSource := "deterministic_judge"
 	if judgeModel != nil {
 		engineSource = "llm_judge"
@@ -99,6 +102,8 @@ func EvaluateLLMJudge(
 	}
 	slots := make([]judgeSlot, len(inputs))
 	var llmSucceeded atomic.Int64
+	var budgetErrMu sync.Mutex
+	var firstBudgetErr error
 
 	// 使用 4 路受控并发池加速真实 LLM Judge 批评（34 题从 ~200s 降至 ~40s，且按索引回填保证顺序确定）。
 	const maxJudgeConcurrency = 4
@@ -117,10 +122,17 @@ func EvaluateLLMJudge(
 			usedLLM := false
 
 			if judgeModel != nil {
-				if llmScore, err := scoreWithLLM(ctx, judgeModel, it); err == nil {
+				llmScore, err := scoreWithLLM(ctx, judgeModel, it)
+				if err == nil {
 					score = llmScore
 					usedLLM = true
 					llmSucceeded.Add(1)
+				} else if isJudgeBudgetBlockedError(err) {
+					budgetErrMu.Lock()
+					if firstBudgetErr == nil {
+						firstBudgetErr = err
+					}
+					budgetErrMu.Unlock()
 				}
 			}
 			if !usedLLM {
@@ -185,6 +197,7 @@ func EvaluateLLMJudge(
 	if judgeModel != nil && llmSucceeded.Load() == 0 && len(inputs) > 0 {
 		out.EngineSource = "deterministic_fallback"
 	}
+	out.BudgetBlockedErr = firstBudgetErr
 
 	n := float64(len(inputs))
 	avgCorr := ratioPct(sumCorr, n)
@@ -230,6 +243,14 @@ func judgeCategory(expectNoAnswer bool) string {
 		return "negative_control"
 	}
 	return "positive_rag"
+}
+
+func isJudgeBudgetBlockedError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "budget") || strings.Contains(msg, "quota") || strings.Contains(msg, "429")
 }
 
 func scoreWithLLM(ctx context.Context, model chat.Chat, item JudgeCaseInput) (JudgeScoreResult, error) {

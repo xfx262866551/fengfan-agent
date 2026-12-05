@@ -469,6 +469,12 @@ func (s *customAgentService) UpdateAgent(
 	if err := s.checkSharedAgentKBScope(ctx, existingAgent, agent.Config); err != nil {
 		return nil, err
 	}
+	// P1-19: 当该智能体已由 S4 活跃版本或 A/B 实验接管线上提示词时，保存常规编辑项不覆盖受管 SystemPrompt，
+	// 避免编辑页与 S4 版本双入口静默互相覆盖。
+	if (existingAgent.ActivePromptVersion != nil && *existingAgent.ActivePromptVersion > 0) ||
+		(existingAgent.ABTestConfig != nil && existingAgent.ABTestConfig.Control > 0) {
+		agent.Config.SystemPrompt = existingAgent.Config.SystemPrompt
+	}
 	existingAgent.Config = agent.Config
 	existingAgent.Config.ArchivedReadOnly = false
 	// 任务171/A67 去模型化：非 Admin/Owner 的更新不得钉具体模型。

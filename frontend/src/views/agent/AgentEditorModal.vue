@@ -579,7 +579,7 @@
             v-if="editorMode === 'edit' && editorAgent?.id && !isBuiltinAgent"
             :agent-id="editorAgent.id"
             :current-prompt="formData.config.system_prompt || ''"
-            :read-only="isBuiltinAgent"
+            :read-only="isBuiltinAgent || Boolean((editorAgent as any)?.config?.archived_read_only)"
             @apply-prompt="(content: string) => { formData.config.system_prompt = content }"
           />
         </div>

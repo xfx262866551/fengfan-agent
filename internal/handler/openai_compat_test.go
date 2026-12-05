@@ -99,14 +99,17 @@ func openAPIUsageTestDB(t *testing.T) *gorm.DB {
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(1)
 	require.NoError(t, db.Exec(`
-		CREATE TABLE api_key_usage_records (
+		CREATE TABLE IF NOT EXISTS api_key_usage_records (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			api_key_id INTEGER NOT NULL,
 			tenant_id INTEGER NOT NULL,
-			agent_id VARCHAR(36) NOT NULL DEFAULT '',
+			agent_id VARCHAR(128) NOT NULL DEFAULT '',
+			session_id VARCHAR(64) NOT NULL DEFAULT '',
+			request_id VARCHAR(64) NOT NULL DEFAULT '',
 			input_tokens INTEGER NOT NULL DEFAULT 0,
 			output_tokens INTEGER NOT NULL DEFAULT 0,
 			total_tokens INTEGER NOT NULL DEFAULT 0,
+			is_estimated INTEGER NOT NULL DEFAULT 0,
 			duration_ms INTEGER NOT NULL DEFAULT 0,
 			status VARCHAR(16) NOT NULL DEFAULT 'ok',
 			error_message TEXT DEFAULT '',

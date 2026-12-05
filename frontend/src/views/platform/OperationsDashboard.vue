@@ -177,6 +177,9 @@ const sceneLabels = computed<Record<string, string>>(() => ({
   kb_rerank: t('operations.scenes.kbRerank'),
   vlm_vision: t('operations.scenes.vlmVision'),
   asr_voice: t('operations.scenes.asrVoice'),
+  workflow: 'Agent 工作流',
+  eval: '深度评测',
+  api: '对外 API',
   // 历史数据里的旧标签，保留映射避免显示生肉。
   knowledge_qa: t('operations.scenes.chatRag'),
 }))

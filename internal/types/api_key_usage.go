@@ -8,10 +8,13 @@ type APIKeyUsageRecord struct {
 	ID           int64     `json:"id" gorm:"primaryKey;autoIncrement"`
 	APIKeyID     int64     `json:"api_key_id" gorm:"not null;index:idx_api_key_usage_key_time"`
 	TenantID     uint64    `json:"tenant_id" gorm:"not null;index:idx_api_key_usage_tenant_time"`
-	AgentID      string    `json:"agent_id" gorm:"type:varchar(36);not null;default:''"`
+	AgentID      string    `json:"agent_id" gorm:"type:varchar(128);not null;default:''"`
+	SessionID    string    `json:"session_id,omitempty" gorm:"type:varchar(64);not null;default:''"`
+	RequestID    string    `json:"request_id,omitempty" gorm:"type:varchar(64);not null;default:'';index"`
 	InputTokens  int       `json:"input_tokens" gorm:"not null;default:0"`
 	OutputTokens int       `json:"output_tokens" gorm:"not null;default:0"`
 	TotalTokens  int       `json:"total_tokens" gorm:"not null;default:0"`
+	IsEstimated  bool      `json:"is_estimated" gorm:"not null;default:false"`
 	DurationMs   int       `json:"duration_ms" gorm:"not null;default:0"`
 	Status       string    `json:"status" gorm:"type:varchar(16);not null;default:'ok'"`
 	ErrorMessage string    `json:"error_message,omitempty" gorm:"type:text;default:''"`
@@ -43,5 +46,7 @@ type OpenAIChatResult struct {
 	InputTokens  int
 	OutputTokens int
 	TotalTokens  int
+	IsEstimated  bool
+	SessionID    string
 	AgentName    string
 }

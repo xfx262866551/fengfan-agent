@@ -2,22 +2,112 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/application/repository"
+	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/models/chat"
 	"github.com/Tencent/WeKnora/internal/tracing/langfuse"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"gorm.io/gorm"
 )
+
+// ErrEvalSelfReviewForbidden enforces four-eyes separation on candidate prompt approval (P1-8).
+var ErrEvalSelfReviewForbidden = errors.New("forbidden: candidate submitter cannot review own prompt candidate")
+
+// ErrInvalidGoldenSetPath indicates an unsafe or out-of-bounds golden_set path (P2 path traversal guard).
+var ErrInvalidGoldenSetPath = errors.New("invalid golden_set path: must reside under docs/enterprise with .yaml/.yml/.json extension")
+
+const (
+	auditEvalDeepRunFinished   types.AuditAction = "eval.deep_run_finished"
+	auditEvalCandidateCreated  types.AuditAction = "eval.prompt_candidate_created"
+	auditEvalCandidateReviewed types.AuditAction = "eval.prompt_candidate_reviewed"
+)
+
+// ValidateGoldenSetPath confines user-supplied golden_set paths to docs/enterprise/ (or exact configured defaultPath),
+// blocking path traversal and arbitrary host file reads regardless of process working directory.
+func ValidateGoldenSetPath(requested, defaultPath string) (string, error) {
+	req := strings.TrimSpace(requested)
+	def := strings.TrimSpace(defaultPath)
+	if req == "" {
+		if def == "" {
+			return "", nil
+		}
+		if absDef, err := filepath.Abs(def); err == nil {
+			return absDef, nil
+		}
+		return def, nil
+	}
+	if def != "" {
+		if absReq, err1 := filepath.Abs(req); err1 == nil {
+			if absDef, err2 := filepath.Abs(def); err2 == nil && absReq == absDef {
+				return absDef, nil
+			}
+		}
+	}
+	ext := strings.ToLower(filepath.Ext(req))
+	if ext != ".yaml" && ext != ".yml" && ext != ".json" {
+		return "", ErrInvalidGoldenSetPath
+	}
+	absReq, err := filepath.Abs(req)
+	if err != nil {
+		return "", ErrInvalidGoldenSetPath
+	}
+	if realReq, lErr := filepath.EvalSymlinks(absReq); lErr == nil {
+		absReq = realReq
+	}
+
+	var allowedRoots []string
+	if def != "" {
+		if absDef, dErr := filepath.Abs(def); dErr == nil {
+			allowedRoots = append(allowedRoots, filepath.Dir(absDef))
+		}
+	}
+	if cwd, cErr := os.Getwd(); cErr == nil {
+		dir := cwd
+		for i := 0; i < 6; i++ {
+			candidate := filepath.Join(dir, "docs", "enterprise")
+			if st, sErr := os.Stat(candidate); sErr == nil && st.IsDir() {
+				allowedRoots = append(allowedRoots, candidate)
+				break
+			}
+			parent := filepath.Dir(dir)
+			if parent == dir {
+				break
+			}
+			dir = parent
+		}
+	}
+	allowedRoots = append(allowedRoots, "docs/enterprise")
+
+	for _, root := range allowedRoots {
+		absRoot, rErr := filepath.Abs(root)
+		if rErr != nil {
+			continue
+		}
+		if realRoot, lErr := filepath.EvalSymlinks(absRoot); lErr == nil {
+			absRoot = realRoot
+		}
+		rel, relErr := filepath.Rel(absRoot, absReq)
+		if relErr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return absReq, nil
+		}
+	}
+	return "", ErrInvalidGoldenSetPath
+}
 
 // DeepEvalRunRequest configures an S2 deep evaluation run (rag_judge | nl2sql | ragas).
 type DeepEvalRunRequest struct {
 	TenantID       uint64
+	AgentID        string
 	SuiteType      types.EvalSuiteType
 	TriggerKind    types.EvalTriggerKind
 	TriggeredBy    string
@@ -39,6 +129,8 @@ type CreatePromptCandidateInput struct {
 	Rationale       string
 	Metrics         map[string]float64
 	CreatedBy       string
+	EvalCases       []EvalCase
+	SuperviseKBIDs  []string
 }
 
 // ReviewPromptCandidateInput approves or rejects a candidate prompt, optionally publishing to S4.
@@ -56,10 +148,12 @@ type EvalS2Service struct {
 	ragasClient     *RAGASClient
 	promptSvc       *AgentPromptVersionService
 	modelSvc        interfaces.ModelService
+	auditSvc        interfaces.AuditLogService
 	langfuseMgr     *langfuse.Manager
 	RunnerFactory   func(ctx context.Context, tenantID uint64) (*EvalRunner, error)
 	NL2SQLGenerator SQLGenerator
 	JudgeModel      chat.Chat
+	AnswerModel     chat.Chat
 	KeepRuns        int
 }
 
@@ -84,6 +178,13 @@ func (s *EvalS2Service) SetRAGASClient(c *RAGASClient) { s.ragasClient = c }
 
 // SetLangfuseManager overrides the global Langfuse manager (used in tests).
 func (s *EvalS2Service) SetLangfuseManager(m *langfuse.Manager) { s.langfuseMgr = m }
+
+// SetAuditService attaches audit trail logging for S2 deep runs and candidate reviews.
+func (s *EvalS2Service) SetAuditService(audit interfaces.AuditLogService) {
+	if s != nil {
+		s.auditSvc = audit
+	}
+}
 
 // RecoverInterruptedRuns clears zombie running deep-eval locks left over from a prior server restart.
 func (s *EvalS2Service) RecoverInterruptedRuns(ctx context.Context) {
@@ -154,6 +255,9 @@ func (s *EvalS2Service) RunDeepSync(ctx context.Context, req DeepEvalRunRequest)
 
 func (s *EvalS2Service) executeDeepRun(ctx context.Context, run *types.EvalDeepRun, req DeepEvalRunRequest) {
 	started := time.Now()
+	// P0-9 & P1-12: Suppress raw KB chunk export to Langfuse and meter under SceneEval.
+	ctx = s.buildEvalExecutionContext(ctx, req.TenantID, req.TriggeredBy)
+
 	defer func() {
 		if r := recover(); r != nil {
 			logger.Errorf(ctx, "[eval-s2] run %s panicked: %v", run.ID, r)
@@ -180,9 +284,11 @@ func (s *EvalS2Service) executeDeepRun(ctx context.Context, run *types.EvalDeepR
 }
 
 func (s *EvalS2Service) execNL2SQL(ctx context.Context, run *types.EvalDeepRun, req DeepEvalRunRequest, started time.Time) {
-	path := strings.TrimSpace(req.GoldenSet)
-	if path == "" {
-		path = DefaultNL2SQLGoldenPath()
+	path, pathErr := ValidateGoldenSetPath(req.GoldenSet, DefaultNL2SQLGoldenPath())
+	if pathErr != nil {
+		_ = s.repo.FinishDeepRun(ctx, run.ID, types.EvalRunFailed, "error", 0, 0, 0, nil, nil, false,
+			time.Since(started).Milliseconds(), pathErr.Error())
+		return
 	}
 	ds, err := LoadNL2SQLGoldenDataset(path)
 	if err != nil {
@@ -192,9 +298,21 @@ func (s *EvalS2Service) execNL2SQL(ctx context.Context, run *types.EvalDeepRun, 
 	}
 	gen := s.NL2SQLGenerator
 	if gen == nil {
-		if m := s.resolveDefaultChatModel(ctx, req.TenantID); m != nil {
+		m, mErr := s.resolveEvalChatModel(ctx, req.TenantID)
+		if mErr != nil {
+			_ = s.repo.FinishDeepRun(ctx, run.ID, types.EvalRunFailed, "budget_blocked", 0, 0, 0, nil, nil, false,
+				time.Since(started).Milliseconds(), mErr.Error())
+			return
+		}
+		if m != nil {
 			gen = NewLLMSQLGenerator(m)
 		}
+	}
+	// P1-9: Never fake 100% by substituting gold SQL when no generator/chat model is configured.
+	if gen == nil {
+		_ = s.repo.FinishDeepRun(ctx, run.ID, types.EvalRunFailed, "no_generator", len(ds.Cases), 0, len(ds.Cases), nil, nil, false,
+			time.Since(started).Milliseconds(), "no NL2SQL generator or chat model configured")
+		return
 	}
 	res, err := EvaluateNL2SQLDataset(ctx, ds, gen, s.activeLangfuse())
 	if err != nil {
@@ -205,27 +323,45 @@ func (s *EvalS2Service) execNL2SQL(ctx context.Context, run *types.EvalDeepRun, 
 	_ = s.repo.FinishDeepRun(ctx, run.ID, types.EvalRunCompleted, res.EngineSource,
 		res.Total, res.Passed, res.Failed, res.SummaryMetrics, res.CaseMetrics,
 		res.LangfuseSynced, time.Since(started).Milliseconds(), "")
+	s.emitAudit(ctx, req.TenantID, req.TriggeredBy, auditEvalDeepRunFinished, run.ID, map[string]any{
+		"suite_type": req.SuiteType, "engine_source": res.EngineSource, "passed": res.Passed, "total": res.Total,
+	})
 }
 
 func (s *EvalS2Service) execRAGJudge(ctx context.Context, run *types.EvalDeepRun, req DeepEvalRunRequest, started time.Time) {
-	inputs, err := s.collectRAGCaseInputs(ctx, req)
+	judgeModel := s.JudgeModel
+	if judgeModel == nil {
+		var mErr error
+		judgeModel, mErr = s.resolveEvalChatModel(ctx, req.TenantID)
+		if mErr != nil {
+			_ = s.repo.FinishDeepRun(ctx, run.ID, types.EvalRunFailed, "budget_blocked", 0, 0, 0, nil, nil, false,
+				time.Since(started).Milliseconds(), mErr.Error())
+			return
+		}
+	}
+	inputs, err := s.collectRAGCaseInputs(ctx, req, "")
 	if err != nil {
 		_ = s.repo.FinishDeepRun(ctx, run.ID, types.EvalRunFailed, "error", 0, 0, 0, nil, nil, false,
 			time.Since(started).Milliseconds(), err.Error())
 		return
 	}
-	judgeModel := s.JudgeModel
-	if judgeModel == nil {
-		judgeModel = s.resolveDefaultChatModel(ctx, req.TenantID)
-	}
 	res := EvaluateLLMJudge(ctx, inputs, judgeModel, s.activeLangfuse())
+	if res.BudgetBlockedErr != nil {
+		_ = s.repo.FinishDeepRun(ctx, run.ID, types.EvalRunFailed, "budget_blocked",
+			res.Total, 0, res.Total, nil, nil, false,
+			time.Since(started).Milliseconds(), res.BudgetBlockedErr.Error())
+		return
+	}
 	_ = s.repo.FinishDeepRun(ctx, run.ID, types.EvalRunCompleted, res.EngineSource,
 		res.Total, res.Passed, res.Failed, res.SummaryMetrics, res.CaseMetrics,
 		res.LangfuseSynced, time.Since(started).Milliseconds(), "")
+	s.emitAudit(ctx, req.TenantID, req.TriggeredBy, auditEvalDeepRunFinished, run.ID, map[string]any{
+		"suite_type": req.SuiteType, "engine_source": res.EngineSource, "passed": res.Passed, "total": res.Total,
+	})
 }
 
 func (s *EvalS2Service) execRAGAS(ctx context.Context, run *types.EvalDeepRun, req DeepEvalRunRequest, started time.Time) {
-	inputs, err := s.collectRAGCaseInputs(ctx, req)
+	inputs, err := s.collectRAGCaseInputs(ctx, req, "")
 	if err != nil {
 		_ = s.repo.FinishDeepRun(ctx, run.ID, types.EvalRunFailed, "error", 0, 0, 0, nil, nil, false,
 			time.Since(started).Milliseconds(), err.Error())
@@ -250,8 +386,9 @@ func (s *EvalS2Service) execRAGAS(ctx context.Context, run *types.EvalDeepRun, r
 	if s.ragasClient != nil {
 		if resp, callErr := s.ragasClient.Evaluate(ctx, items); callErr == nil && resp != nil && len(resp.Items) == len(items) {
 			ragasResp = resp
-			if resp.Engine != "" {
-				engineSource = "python_ragas"
+			if strings.TrimSpace(resp.Engine) != "" {
+				// P1-9: Record the genuine engine reported by the sidecar rather than hardcoding "python_ragas".
+				engineSource = strings.TrimSpace(resp.Engine)
 			}
 		} else if callErr != nil {
 			logger.Warnf(ctx, "[eval-s2] python ragas sidecar unavailable (%v), falling back to go_fallback", callErr)
@@ -351,9 +488,14 @@ func (s *EvalS2Service) execRAGAS(ctx context.Context, run *types.EvalDeepRun, r
 	_ = s.repo.FinishDeepRun(ctx, run.ID, types.EvalRunCompleted, engineSource,
 		len(inputs), passed, failed, summary, caseMetrics,
 		langfuseSynced, time.Since(started).Milliseconds(), "")
+	s.emitAudit(ctx, req.TenantID, req.TriggeredBy, auditEvalDeepRunFinished, run.ID, map[string]any{
+		"suite_type": req.SuiteType, "engine_source": engineSource, "passed": passed, "total": len(inputs),
+	})
 }
 
-func (s *EvalS2Service) collectRAGCaseInputs(ctx context.Context, req DeepEvalRunRequest) ([]JudgeCaseInput, error) {
+func (s *EvalS2Service) collectRAGCaseInputs(
+	ctx context.Context, req DeepEvalRunRequest, systemPromptOverride string,
+) ([]JudgeCaseInput, error) {
 	if len(req.RAGCases) == 0 {
 		return nil, errors.New("eval s2: no RAG golden cases provided")
 	}
@@ -365,6 +507,31 @@ func (s *EvalS2Service) collectRAGCaseInputs(ctx context.Context, req DeepEvalRu
 			return nil, fmt.Errorf("build eval runner: %w", err)
 		}
 	}
+
+	// P0-7: Resolve real answer generation model + Agent system prompt so Judge/RAGAS evaluate
+	// the Agent's actual generated response instead of concatenating top-2 retrieved chunks!
+	qaModel := s.AnswerModel
+	if qaModel == nil {
+		m, mErr := s.resolveEvalChatModel(ctx, req.TenantID)
+		if mErr != nil {
+			return nil, mErr
+		}
+		qaModel = m
+	}
+	sysPrompt := strings.TrimSpace(systemPromptOverride)
+	if sysPrompt == "" && req.AgentID != "" && s.promptSvc != nil {
+		if resolved, _, _, pvErr := s.promptSvc.ResolvePromptForSession(ctx, req.TenantID, req.AgentID, "eval-baseline"); pvErr == nil && resolved != "" {
+			sysPrompt = resolved
+		} else if s.promptSvc.agentSvc != nil {
+			if ag, agErr := s.promptSvc.agentSvc.GetAgent(ctx, req.TenantID, req.AgentID); agErr == nil && ag != nil {
+				sysPrompt = strings.TrimSpace(ag.Config.SystemPrompt)
+			}
+		}
+	}
+	if sysPrompt == "" {
+		sysPrompt = "你是企业智能知识助手。请严格依据提供的参考知识片段准确回答问题；若参考资料中无相关信息，请明确说明无法回答，切勿编造。"
+	}
+
 	runCtx := superviseContext(ctx, req.SuperviseKBIDs)
 	out := make([]JudgeCaseInput, 0, len(req.RAGCases))
 	for i, ec := range req.RAGCases {
@@ -395,7 +562,7 @@ func (s *EvalS2Service) collectRAGCaseInputs(ctx context.Context, req DeepEvalRu
 				contexts = append(contexts, txt)
 			}
 		}
-		answer := synthesizeGroundedAnswer(ec, contexts)
+		answer := s.generateCandidateAnswer(ctx, qaModel, sysPrompt, ec, contexts)
 		out = append(out, JudgeCaseInput{
 			CaseIndex:          i,
 			Question:           ec.Question,
@@ -411,6 +578,31 @@ func (s *EvalS2Service) collectRAGCaseInputs(ctx context.Context, req DeepEvalRu
 	return out, nil
 }
 
+func (s *EvalS2Service) generateCandidateAnswer(
+	ctx context.Context, qaModel chat.Chat, sysPrompt string, ec EvalCase, contexts []string,
+) string {
+	if qaModel != nil {
+		ctxBlock := "（未检索到相关知识片段）"
+		if len(contexts) > 0 {
+			limit := 5
+			if len(contexts) < limit {
+				limit = len(contexts)
+			}
+			ctxBlock = truncateUTF8Runes(strings.Join(contexts[:limit], "\n---\n"), 1800)
+		}
+		callCtx, cancel := context.WithTimeout(types.WithSuppressLangfuseContent(ctx), 25*time.Second)
+		resp, err := qaModel.Chat(callCtx, []chat.Message{
+			{Role: "system", Content: sysPrompt},
+			{Role: "user", Content: fmt.Sprintf("参考知识片段：\n%s\n\n问题：%s", ctxBlock, ec.Question)},
+		}, &chat.ChatOptions{Temperature: 0.1, MaxTokens: 512})
+		cancel()
+		if err == nil && resp != nil && strings.TrimSpace(resp.Content) != "" {
+			return strings.TrimSpace(resp.Content)
+		}
+	}
+	return synthesizeGroundedAnswer(ec, contexts)
+}
+
 func synthesizeGroundedAnswer(ec EvalCase, contexts []string) string {
 	if len(contexts) == 0 {
 		if ec.ExpectNoAnswer {
@@ -418,7 +610,6 @@ func synthesizeGroundedAnswer(ec EvalCase, contexts []string) string {
 		}
 		return ""
 	}
-	// Compose concise grounded summary strictly from retrieved chunks (never persisted to DB).
 	limit := 2
 	if len(contexts) < limit {
 		limit = len(contexts)
@@ -442,31 +633,74 @@ func truncateUTF8Runes(s string, maxRunes int) string {
 	return string(runes[:maxRunes])
 }
 
-func (s *EvalS2Service) resolveDefaultChatModel(ctx context.Context, tenantID uint64) chat.Chat {
-	if s.modelSvc == nil {
-		return nil
-	}
-	// Resolve tenant default KnowledgeQA chat model if configured; nil falls back cleanly.
+func (s *EvalS2Service) buildEvalExecutionContext(ctx context.Context, tenantID uint64, actorID string) context.Context {
+	ctx = types.WithSuppressLangfuseContent(ctx)
+	ctx = types.WithChatMetering(types.WithUsageScene(ctx, types.SceneEval))
 	ctx = context.WithValue(ctx, types.TenantIDContextKey, tenantID)
-	models, err := s.modelSvc.ListModels(ctx)
+	if actorID != "" {
+		ctx = context.WithValue(ctx, types.UserIDContextKey, actorID)
+		caller := types.CallerFromContext(ctx)
+		if caller.UserID == "" || caller.TenantID == 0 {
+			ctx = types.WithCaller(ctx, types.Caller{
+				TenantID: tenantID,
+				UserID:   actorID,
+				Role:     caller.Role,
+			})
+		}
+	}
+	return ctx
+}
+
+// resolveEvalChatModel resolves the tenant's active KnowledgeQA chat model with SceneEval metering
+// and propagates FinOps budget-block errors instead of swallowing them silently (P1-12).
+func (s *EvalS2Service) resolveEvalChatModel(ctx context.Context, tenantID uint64) (chat.Chat, error) {
+	if s.modelSvc == nil {
+		return nil, nil
+	}
+	evalCtx := types.WithSuppressLangfuseContent(types.WithChatMetering(types.WithUsageScene(ctx, types.SceneEval)))
+	evalCtx = context.WithValue(evalCtx, types.TenantIDContextKey, tenantID)
+	models, err := s.modelSvc.ListModels(evalCtx)
 	if err != nil {
-		return nil
+		return nil, nil
+	}
+	var lastBudgetErr error
+	checkErr := func(cerr error) bool {
+		if cerr == nil {
+			return false
+		}
+		if appErr, ok := apperrors.IsAppError(cerr); ok && appErr.HTTPCode == 429 {
+			lastBudgetErr = cerr
+			return true
+		}
+		if strings.Contains(strings.ToLower(cerr.Error()), "budget") {
+			lastBudgetErr = cerr
+			return true
+		}
+		return false
 	}
 	for _, m := range models {
 		if m != nil && m.Type == types.ModelTypeKnowledgeQA && m.Status == types.ModelStatusActive && m.IsDefault {
-			if c, cerr := s.modelSvc.GetChatModel(ctx, m.ID); cerr == nil {
-				return c
+			c, cerr := s.modelSvc.GetChatModel(evalCtx, m.ID)
+			if cerr == nil {
+				return c, nil
+			}
+			if checkErr(cerr) {
+				return nil, lastBudgetErr
 			}
 		}
 	}
 	for _, m := range models {
 		if m != nil && m.Type == types.ModelTypeKnowledgeQA && m.Status == types.ModelStatusActive {
-			if c, cerr := s.modelSvc.GetChatModel(ctx, m.ID); cerr == nil {
-				return c
+			c, cerr := s.modelSvc.GetChatModel(evalCtx, m.ID)
+			if cerr == nil {
+				return c, nil
+			}
+			if checkErr(cerr) {
+				return nil, lastBudgetErr
 			}
 		}
 	}
-	return nil
+	return nil, lastBudgetErr
 }
 
 func (s *EvalS2Service) activeLangfuse() *langfuse.Manager {
@@ -490,11 +724,13 @@ func (s *EvalS2Service) GetDeepRun(
 	return s.repo.GetDeepRun(ctx, tenantID, runID)
 }
 
-// CreatePromptCandidate registers an offline-optimized candidate prompt (e.g. from DSPy MIPROv2).
+// CreatePromptCandidate registers a candidate prompt and, whenever golden cases are available,
+// runs platform-side evaluation rather than blindly trusting CLI self-reported scores (P0-7).
 func (s *EvalS2Service) CreatePromptCandidate(
 	ctx context.Context, in CreatePromptCandidateInput,
 ) (*types.EvalPromptCandidate, error) {
-	if strings.TrimSpace(in.AgentID) == "" {
+	agentID := strings.TrimSpace(in.AgentID)
+	if agentID == "" {
 		return nil, errors.New("agent_id is required")
 	}
 	if strings.TrimSpace(in.ProposedPrompt) == "" {
@@ -508,23 +744,77 @@ func (s *EvalS2Service) CreatePromptCandidate(
 	if !suite.IsValid() {
 		suite = types.EvalSuiteRAGJudge
 	}
+
+	metrics := make(map[string]float64, len(in.Metrics)+3)
+	for k, v := range in.Metrics {
+		metrics[k] = v
+	}
+	metrics["cli_reported_baseline_score"] = roundMetric(in.BaselineScore)
+	metrics["cli_reported_candidate_score"] = roundMetric(in.CandidateScore)
+	metrics["server_verified"] = 0
+
+	baselineVer := in.BaselineVersion
+	if s.promptSvc != nil {
+		if active, err := s.promptSvc.GetActiveVersion(ctx, in.TenantID, agentID); err == nil && active != nil && *active > 0 {
+			baselineVer = *active
+		}
+	}
+
+	baseScore := roundMetric(in.BaselineScore)
+	candScore := roundMetric(in.CandidateScore)
+
+	// P0-7: When server golden cases + runner are available, re-evaluate both baseline and proposed prompt server-side!
+	if len(in.EvalCases) > 0 && s.RunnerFactory != nil {
+		evalCtx := s.buildEvalExecutionContext(ctx, in.TenantID, in.CreatedBy)
+		judgeModel := s.JudgeModel
+		if judgeModel == nil {
+			judgeModel, _ = s.resolveEvalChatModel(evalCtx, in.TenantID)
+		}
+		baseInputs, bErr := s.collectRAGCaseInputs(evalCtx, DeepEvalRunRequest{
+			TenantID:       in.TenantID,
+			AgentID:        agentID,
+			SuiteType:      types.EvalSuiteRAGJudge,
+			RAGCases:       in.EvalCases,
+			SuperviseKBIDs: in.SuperviseKBIDs,
+		}, "")
+		candInputs, cErr := s.collectRAGCaseInputs(evalCtx, DeepEvalRunRequest{
+			TenantID:       in.TenantID,
+			AgentID:        agentID,
+			SuiteType:      types.EvalSuiteRAGJudge,
+			RAGCases:       in.EvalCases,
+			SuperviseKBIDs: in.SuperviseKBIDs,
+		}, in.ProposedPrompt)
+		if bErr == nil && cErr == nil {
+			baseRes := EvaluateLLMJudge(evalCtx, baseInputs, judgeModel, nil)
+			candRes := EvaluateLLMJudge(evalCtx, candInputs, judgeModel, nil)
+			baseScore = baseRes.SummaryMetrics["overall"]
+			candScore = candRes.SummaryMetrics["overall"]
+			metrics["server_verified"] = 1
+			metrics["verified_groundedness"] = candRes.SummaryMetrics["groundedness"]
+			metrics["verified_correctness"] = candRes.SummaryMetrics["correctness"]
+		}
+	}
+
 	cand := &types.EvalPromptCandidate{
 		TenantID:        in.TenantID,
-		AgentID:         strings.TrimSpace(in.AgentID),
+		AgentID:         agentID,
 		Optimizer:       opt,
 		SuiteType:       suite,
-		BaselineVersion: in.BaselineVersion,
-		BaselineScore:   roundMetric(in.BaselineScore),
-		CandidateScore:  roundMetric(in.CandidateScore),
+		BaselineVersion: baselineVer,
+		BaselineScore:   baseScore,
+		CandidateScore:  candScore,
 		ProposedPrompt:  in.ProposedPrompt,
 		Rationale:       strings.TrimSpace(in.Rationale),
-		Metrics:         in.Metrics,
+		Metrics:         metrics,
 		Status:          types.EvalCandidatePending,
 		CreatedBy:       in.CreatedBy,
 	}
 	if err := s.repo.CreateCandidate(ctx, cand); err != nil {
 		return nil, err
 	}
+	s.emitAudit(ctx, in.TenantID, in.CreatedBy, auditEvalCandidateCreated, cand.ID, map[string]any{
+		"agent_id": agentID, "baseline_version": baselineVer, "server_verified": metrics["server_verified"] == 1,
+	})
 	return cand, nil
 }
 
@@ -535,8 +825,8 @@ func (s *EvalS2Service) ListPromptCandidates(
 	return s.repo.ListCandidates(ctx, tenantID, status, agentID, limit)
 }
 
-// ReviewPromptCandidate approves or rejects a candidate prompt. On approval it atomically creates
-// a new S4 immutable prompt version and optionally activates it or enables an S4 A/B split.
+// ReviewPromptCandidate enforces four-eyes separation (P1-8), uses the live active version as A/B control (P0-8),
+// executes version publish + review status transition inside one atomic DB transaction, and writes an audit log.
 func (s *EvalS2Service) ReviewPromptCandidate(
 	ctx context.Context,
 	tenantID uint64,
@@ -551,58 +841,145 @@ func (s *EvalS2Service) ReviewPromptCandidate(
 	if cand.Status != types.EvalCandidatePending {
 		return nil, repository.ErrEvalCandidateNotPending
 	}
+	// P1-8: Four-eyes principle — candidate submitter cannot review/approve their own candidate.
+	if cand.CreatedBy != "" && reviewerID != "" && cand.CreatedBy == reviewerID {
+		return nil, ErrEvalSelfReviewForbidden
+	}
 
 	if !in.Approve {
-		return s.repo.MarkCandidateReviewed(
+		updated, rErr := s.repo.MarkCandidateReviewed(
 			ctx, tenantID, candidateID, types.EvalCandidateRejected, reviewerID, in.Comment, 0, false,
 		)
+		if rErr == nil {
+			s.emitAudit(ctx, tenantID, reviewerID, auditEvalCandidateReviewed, candidateID, map[string]any{
+				"agent_id": cand.AgentID, "decision": "rejected", "submitted_by": cand.CreatedBy,
+			})
+		}
+		return updated, rErr
 	}
 
-	publishedVer := 0
-	abEnabled := false
-	if s.promptSvc != nil {
-		desc := fmt.Sprintf("[S2 %s] %.1f -> %.1f", cand.Optimizer, cand.BaselineScore, cand.CandidateScore)
-		if strings.TrimSpace(in.Comment) != "" {
-			desc += " · " + strings.TrimSpace(in.Comment)
+	var reviewedOut *types.EvalPromptCandidate
+	txErr := s.repo.RunInTransaction(ctx, func(tx *gorm.DB) error {
+		txEvalRepo := repository.NewEvalS2Repository(tx)
+		txPromptSvc := s.promptSvc
+		if tx != nil && s.promptSvc != nil {
+			txPromptSvc = NewAgentPromptVersionService(
+				repository.NewAgentPromptVersionRepository(tx),
+				NewDBAgentPromptStore(tx),
+			)
 		}
-		ver, cerr := s.promptSvc.CreateVersion(ctx, tenantID, cand.AgentID, cand.ProposedPrompt, desc, reviewerID)
-		if cerr != nil {
-			return nil, fmt.Errorf("publish to S4 prompt versions: %w", cerr)
-		}
-		publishedVer = ver.VersionNumber
 
-		if in.SetActive {
-			if aerr := s.promptSvc.SetActiveVersion(ctx, tenantID, cand.AgentID, publishedVer); aerr != nil {
-				return nil, fmt.Errorf("activate S4 prompt version: %w", aerr)
-			}
+		// Claim pending row FIRST inside transaction via CAS WHERE status = 'pending' so concurrent reviews fail fast!
+		claimed, cErr := txEvalRepo.MarkCandidateReviewed(
+			ctx, tenantID, candidateID, types.EvalCandidateApproved, reviewerID, in.Comment, 0, false,
+		)
+		if cErr != nil {
+			return cErr
 		}
-		if in.EnableABTest {
-			controlVer := cand.BaselineVersion
-			if controlVer <= 0 {
-				if active, _ := s.promptSvc.GetActiveVersion(ctx, tenantID, cand.AgentID); active != nil && *active > 0 {
-					controlVer = *active
-				} else if publishedVer > 1 {
-					controlVer = publishedVer - 1
-				} else {
-					controlVer = publishedVer
+
+		publishedVer := 0
+		abEnabled := false
+		if txPromptSvc != nil {
+			// P0-8: Resolve current LIVE active version BEFORE creating the new version so A/B control never regresses to stale v1!
+			controlVer := 0
+			if active, aErr := txPromptSvc.GetActiveVersion(ctx, tenantID, cand.AgentID); aErr == nil && active != nil && *active > 0 {
+				controlVer = *active
+			} else if in.EnableABTest {
+				// If agent has no S4 active version yet, snapshot its current SystemPrompt as baseline version first.
+				if ag, agErr := txPromptSvc.agentSvc.GetAgent(ctx, tenantID, cand.AgentID); agErr == nil && ag != nil &&
+					strings.TrimSpace(ag.Config.SystemPrompt) != "" {
+					if baseV, bErr := txPromptSvc.CreateVersion(ctx, tenantID, cand.AgentID, ag.Config.SystemPrompt, "[S2 基线快照]", reviewerID); bErr == nil {
+						controlVer = baseV.VersionNumber
+					}
 				}
 			}
-			split := in.ABSplit
-			if split <= 0 || split > 1 {
-				split = 0.2
+
+			desc := fmt.Sprintf("[S2 %s] %.1f -> %.1f", cand.Optimizer, cand.BaselineScore, cand.CandidateScore)
+			if strings.TrimSpace(in.Comment) != "" {
+				desc += " · " + strings.TrimSpace(in.Comment)
 			}
-			if aberr := s.promptSvc.SetABTest(ctx, tenantID, cand.AgentID, &types.ABTestConfig{
-				Control: controlVer,
-				Variant: publishedVer,
-				Split:   split,
-			}); aberr != nil {
-				return nil, fmt.Errorf("enable S4 A/B test: %w", aberr)
+			ver, cerr := txPromptSvc.CreateVersion(ctx, tenantID, cand.AgentID, cand.ProposedPrompt, desc, reviewerID)
+			if cerr != nil {
+				return fmt.Errorf("publish to S4 prompt versions: %w", cerr)
 			}
-			abEnabled = true
+			publishedVer = ver.VersionNumber
+
+			if in.EnableABTest {
+				if controlVer <= 0 || controlVer == publishedVer {
+					if publishedVer > 1 {
+						controlVer = publishedVer - 1
+					} else {
+						return errors.New("cannot enable A/B test without a distinct baseline control version")
+					}
+				}
+				split := in.ABSplit
+				if split <= 0 || split > 1 {
+					split = 0.2
+				}
+				if aberr := txPromptSvc.SetABTest(ctx, tenantID, cand.AgentID, &types.ABTestConfig{
+					Control: controlVer,
+					Variant: publishedVer,
+					Split:   split,
+				}); aberr != nil {
+					return fmt.Errorf("enable S4 A/B test: %w", aberr)
+				}
+				abEnabled = true
+			} else if in.SetActive {
+				// Clear any running A/B test first if reviewer explicitly chose direct full activation.
+				_ = txPromptSvc.SetABTest(ctx, tenantID, cand.AgentID, nil)
+				if aerr := txPromptSvc.SetActiveVersion(ctx, tenantID, cand.AgentID, publishedVer); aerr != nil {
+					return fmt.Errorf("activate S4 prompt version: %w", aerr)
+				}
+			}
+
+			if err := tx.Model(&types.EvalPromptCandidate{}).
+				Where("id = ? AND tenant_id = ?", candidateID, tenantID).
+				Updates(map[string]any{
+					"published_version": publishedVer,
+					"ab_test_enabled":   abEnabled,
+				}).Error; err != nil {
+				return err
+			}
+			claimed.PublishedVersion = publishedVer
+			claimed.ABTestEnabled = abEnabled
 		}
+		reviewedOut = claimed
+		return nil
+	})
+	if txErr != nil {
+		return nil, txErr
 	}
 
-	return s.repo.MarkCandidateReviewed(
-		ctx, tenantID, candidateID, types.EvalCandidateApproved, reviewerID, in.Comment, publishedVer, abEnabled,
-	)
+	s.emitAudit(ctx, tenantID, reviewerID, auditEvalCandidateReviewed, candidateID, map[string]any{
+		"agent_id":          cand.AgentID,
+		"decision":          "approved",
+		"submitted_by":      cand.CreatedBy,
+		"published_version": reviewedOut.PublishedVersion,
+		"ab_test_enabled":   reviewedOut.ABTestEnabled,
+	})
+	return reviewedOut, nil
+}
+
+func (s *EvalS2Service) emitAudit(
+	ctx context.Context, tenantID uint64, actorID string, action types.AuditAction, targetID string, details map[string]any,
+) {
+	if s.auditSvc == nil {
+		return
+	}
+	var raw types.JSON
+	if len(details) > 0 {
+		if b, err := json.Marshal(details); err == nil {
+			raw = types.JSON(b)
+		}
+	}
+	_ = s.auditSvc.Log(ctx, &types.AuditLog{
+		TenantID:    tenantID,
+		ActorUserID: actorID,
+		ActorRole:   string(types.CallerFromContext(ctx).Role),
+		Action:      action,
+		TargetType:  "eval_s2",
+		TargetID:    targetID,
+		Outcome:     types.AuditOutcomeSuccess,
+		Details:     raw,
+	})
 }

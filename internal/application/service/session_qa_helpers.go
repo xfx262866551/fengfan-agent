@@ -8,6 +8,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/models/api"
+	"github.com/Tencent/WeKnora/internal/tracing/langfuse"
 	"github.com/Tencent/WeKnora/internal/types"
 	secutils "github.com/Tencent/WeKnora/internal/utils"
 )
@@ -280,6 +281,20 @@ func (s *sessionService) applyAgentOverridesToChatManage(
 	if systemPrompt != "" {
 		cm.SummaryConfig.Prompt = systemPrompt
 		logger.Infof(ctx, "Using custom agent's system_prompt")
+	}
+	// P1-20: S4 Prompt 版本与 A/B 分流同样覆盖 KnowledgeQA（normal 模式），保持与 AgentQA 一致。
+	if s.promptVersionSvc != nil && cm.SessionID != "" {
+		if pvContent, variantLabel, verNum, pvErr := s.promptVersionSvc.ResolvePromptForSession(
+			ctx, customAgent.TenantID, customAgent.ID, cm.SessionID,
+		); pvErr == nil && pvContent != "" {
+			cm.SummaryConfig.Prompt = pvContent
+			if tr, ok := langfuse.TraceFromContext(ctx); ok {
+				tr.AddMetadata(map[string]interface{}{
+					"prompt_variant": variantLabel,
+					"prompt_version": verNum,
+				})
+			}
+		}
 	}
 	if contextTemplate != "" {
 		cm.SummaryConfig.ContextTemplate = contextTemplate

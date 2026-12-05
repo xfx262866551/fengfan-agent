@@ -752,6 +752,14 @@ func attachAPIKeyAuthContext(
 		return
 	}
 
+	// GAP-3: API Key 路径也检查部门停用状态。
+	// 停用部门的 API Key 不应继续工作，与 JWT 路径行为一致。
+	if t.ParentID != nil && t.Status == types.DepartmentStatusDisabled {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Forbidden: department is disabled"})
+		c.Abort()
+		return
+	}
+
 	var user *types.User
 	var principal types.Principal
 	var authSource string
@@ -763,17 +771,35 @@ func attachAPIKeyAuthContext(
 		user.TenantID = tenantID
 		authSource = types.AuthSourceAPIPlatformKey
 	} else {
-		user, err = userService.GetUserByTenantID(c.Request.Context(), tenantID)
-		if err != nil || user == nil {
-			user = &types.User{
-				ID:       fmt.Sprintf("system-%d", tenantID),
-				Username: fmt.Sprintf("system-%d", tenantID),
-				Email:    fmt.Sprintf("system-%d@api-key.local", tenantID),
-				TenantID: tenantID,
-				IsActive: true,
+		// P0-4: If the API key records a human creator, verify the creator account is still active.
+		if key != nil && key.CreatedBy != "" && userService != nil {
+			if creator, cErr := userService.GetUserByID(c.Request.Context(), key.CreatedBy); cErr == nil &&
+				creator != nil && !creator.IsActive {
+				c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized: API key creator account is inactive"})
+				c.Abort()
+				return
 			}
-			logger.Infof(c.Request.Context(),
-				"No user found for tenant %d via API key, using synthetic system user %s", tenantID, user.ID)
+		}
+
+		// P0-5: Bind tenant API keys to a dedicated synthetic machine user rather than
+		// GetUserByTenantID (the earliest registered human user), preventing confused-deputy
+		// leakage of that human user's personal KBs, tool grants, private agents, and user quota.
+		syntheticID := fmt.Sprintf("system-%d", tenantID)
+		syntheticName := syntheticID
+		if key != nil && key.ID > 0 {
+			syntheticID = fmt.Sprintf("apikey:%d", key.ID)
+			if strings.TrimSpace(key.Name) != "" {
+				syntheticName = fmt.Sprintf("apikey:%s", strings.TrimSpace(key.Name))
+			} else {
+				syntheticName = syntheticID
+			}
+		}
+		user = &types.User{
+			ID:       syntheticID,
+			Username: syntheticName,
+			Email:    fmt.Sprintf("system-%d@api-key.local", tenantID),
+			TenantID: tenantID,
+			IsActive: true,
 		}
 
 		var principalErr error
@@ -785,14 +811,11 @@ func attachAPIKeyAuthContext(
 		}
 	}
 
-	// This role context exists only for legacy guard compatibility after
-	// RequireRole short-circuits API-key principals. The API key's real
-	// authority is FullAccess + Capabilities + KnowledgeBaseIDs.
+	// P0-5: Never elevate workspace API keys to TenantRoleOwner; RequireRole/RequireOwnershipOrRole
+	// already short-circuit API-key principals onto APIKeyRouteAuthorizer, while keeping Viewer
+	// prevents service-layer Owner/Admin checks from treating machine keys as human workspace owners.
 	apiKeyTenantRoleContext := types.TenantRoleViewer
 	fullAccess := key != nil && key.FullAccess && !key.IsPlatform()
-	if fullAccess {
-		apiKeyTenantRoleContext = types.TenantRoleOwner
-	}
 	session := authSession{
 		User:       user,
 		Principal:  principal,
@@ -810,6 +833,7 @@ func attachAPIKeyAuthContext(
 			KnowledgeBaseIDs: key.KnowledgeBaseIDs,
 			Capabilities:     key.Capabilities,
 			AgentIDs:         key.AgentIDs, // S3：Agent 范围限定
+			CreatedBy:        key.CreatedBy,
 		}
 	}
 	applyAuthSession(c, session)

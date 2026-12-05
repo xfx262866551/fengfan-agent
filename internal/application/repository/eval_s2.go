@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
@@ -69,9 +70,10 @@ func (r *EvalS2Repository) RecoverInterruptedRuns(ctx context.Context) error {
 		}).Error
 }
 
-// StartDeepRun atomically checks for a fresh running deep run in the tenant and inserts a new running row.
+// StartDeepRun atomically checks for any active running evaluation (both S2 eval_deep_runs and Phase 2b eval_runs)
+// in the tenant and inserts a new running row (backed by partial unique index uq_eval_deep_runs_tenant_running).
 func (r *EvalS2Repository) StartDeepRun(ctx context.Context, run *types.EvalDeepRun) error {
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		staleCutoff := time.Now().UTC().Add(-15 * time.Minute)
 		_ = tx.Model(&types.EvalDeepRun{}).
 			Where("tenant_id = ? AND status = ? AND created_at < ?", run.TenantID, types.EvalRunRunning, staleCutoff).
@@ -90,11 +92,28 @@ func (r *EvalS2Repository) StartDeepRun(ctx context.Context, run *types.EvalDeep
 		if count > 0 {
 			return ErrEvalDeepRunRunning
 		}
+		// Sec 3: Share concurrency lock with Phase 2b eval_runs when table exists.
+		if tx.Migrator().HasTable("eval_runs") {
+			var p2Count int64
+			if err := tx.Table("eval_runs").
+				Where("tenant_id = ? AND status = ? AND created_at >= ?", run.TenantID, types.EvalRunRunning, staleCutoff).
+				Count(&p2Count).Error; err == nil && p2Count > 0 {
+				return ErrEvalDeepRunRunning
+			}
+		}
 		return tx.Create(run).Error
 	})
+	if err != nil {
+		lower := strings.ToLower(err.Error())
+		if strings.Contains(lower, "unique") || strings.Contains(lower, "duplicate") {
+			return ErrEvalDeepRunRunning
+		}
+	}
+	return err
 }
 
-// FinishDeepRun updates the completed/failed status, metrics JSON, and duration.
+// FinishDeepRun updates the completed/failed status, metrics JSON, and duration ONLY if the run is still 'running',
+// preventing a timed-out failed run from being silently overwritten back to completed (P1-11).
 func (r *EvalS2Repository) FinishDeepRun(
 	ctx context.Context,
 	runID string,
@@ -117,7 +136,7 @@ func (r *EvalS2Repository) FinishDeepRun(
 	}
 	now := time.Now().UTC()
 	return r.db.WithContext(ctx).Model(&types.EvalDeepRun{}).
-		Where("id = ?", runID).
+		Where("id = ? AND status = ?", runID, types.EvalRunRunning).
 		Updates(map[string]any{
 			"status":               status,
 			"engine_source":        engineSource,
@@ -131,6 +150,11 @@ func (r *EvalS2Repository) FinishDeepRun(
 			"error_message":        errMsg,
 			"finished_at":          now,
 		}).Error
+}
+
+// RunInTransaction executes fn inside a GORM database transaction for atomic candidate review + S4 publish (P1-8).
+func (r *EvalS2Repository) RunInTransaction(ctx context.Context, fn func(tx *gorm.DB) error) error {
+	return r.db.WithContext(ctx).Transaction(fn)
 }
 
 // ListDeepRuns lists recent deep evaluation runs for a tenant (optionally filtered by suite_type).

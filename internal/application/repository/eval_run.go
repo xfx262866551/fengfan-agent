@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
@@ -54,6 +55,16 @@ func (r *EvalRunRepository) StartRun(
 		if len(runningRows) > 0 {
 			return ErrEvalRunAlreadyRunning
 		}
+		// Sec 3: 双向共用评测运行锁——若 S2 eval_deep_runs 存在活跃任务（15m 内），同样返回 409。
+		if tx.Migrator().HasTable("eval_deep_runs") {
+			staleCutoff := time.Now().UTC().Add(-15 * time.Minute)
+			var s2Count int64
+			if err := tx.Table("eval_deep_runs").
+				Where("tenant_id = ? AND status = ? AND created_at >= ?", run.TenantID, types.EvalRunRunning, staleCutoff).
+				Count(&s2Count).Error; err == nil && s2Count > 0 {
+				return ErrEvalRunAlreadyRunning
+			}
+		}
 		if run.StartedAt.IsZero() {
 			run.StartedAt = time.Now().UTC()
 		}
@@ -63,6 +74,10 @@ func (r *EvalRunRepository) StartRun(
 		return tx.Create(run).Error
 	})
 	if err != nil {
+		lower := strings.ToLower(err.Error())
+		if strings.Contains(lower, "unique") || strings.Contains(lower, "duplicate") {
+			return nil, ErrEvalRunAlreadyRunning
+		}
 		return nil, err
 	}
 	return run, nil

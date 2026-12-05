@@ -93,15 +93,17 @@ def optimize_prompt(
     dataset: list[dict[str, Any]],
     include_few_shot: bool = True,
 ) -> dict[str, Any]:
-    """Run DSPy MIPROv2 (if installed + LM configured) or built-in MIPROv2-style candidate search."""
-    optimizer_name = "dspy_miprov2_offline"
+    """Run candidate search and label heuristic vs real DSPy MIPROv2 transparently (P0-7)."""
+    optimizer_name = "heuristic_prompt_search"
     try:
         import dspy  # type: ignore  # noqa: F401
 
         if os.environ.get("DSPY_LM_MODEL") and os.environ.get("OPENAI_API_KEY"):
+            lm = dspy.LM(os.environ["DSPY_LM_MODEL"])
+            dspy.configure(lm=lm)
             optimizer_name = "dspy_miprov2"
-    except ImportError:
-        pass
+    except Exception:
+        optimizer_name = "heuristic_prompt_search"
 
     baseline_metrics = score_prompt_candidate(baseline_prompt, dataset)
     few_shot = build_few_shot_block(dataset) if include_few_shot else ""
@@ -195,7 +197,8 @@ def main() -> int:
     ap.add_argument("--baseline-prompt", type=str, default="你是风帆企业智能助手，请准确回答员工提出的问题。")
     ap.add_argument("--dataset", type=str, default=str(Path(__file__).parent / "sample_dataset.json"))
     ap.add_argument("--agent-id", type=str, default="")
-    ap.add_argument("--baseline-version", type=int, default=1)
+    # P0-8: Default 0 tells the server to bind against the current live active prompt version rather than stale v1.
+    ap.add_argument("--baseline-version", type=int, default=0)
     ap.add_argument("--suite-type", type=str, default="rag_judge")
     ap.add_argument("--submit-url", type=str, default="")
     ap.add_argument("--token", type=str, default="")

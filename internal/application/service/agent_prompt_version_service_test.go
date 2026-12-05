@@ -20,7 +20,7 @@ func openPromptVersionTestDB(t *testing.T) *gorm.DB {
 	sqlDB.SetMaxOpenConns(1)
 
 	require.NoError(t, db.Exec(`
-		CREATE TABLE custom_agents (
+		CREATE TABLE IF NOT EXISTS custom_agents (
 			id VARCHAR(36) NOT NULL,
 			name VARCHAR(255) NOT NULL,
 			description TEXT,
@@ -38,7 +38,7 @@ func openPromptVersionTestDB(t *testing.T) *gorm.DB {
 			deleted_at DATETIME NULL,
 			PRIMARY KEY (id, tenant_id)
 		);
-		CREATE TABLE agent_prompt_versions (
+		CREATE TABLE IF NOT EXISTS agent_prompt_versions (
 			id VARCHAR(36) PRIMARY KEY,
 			agent_id VARCHAR(36) NOT NULL,
 			tenant_id INTEGER NOT NULL,

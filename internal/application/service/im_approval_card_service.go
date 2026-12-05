@@ -81,21 +81,22 @@ type ApprovalSecretResolver func(ctx context.Context, channel string) (approvalc
 // IMApprovalCardService orchestrates interactive IM approval card creation, delivery with
 // plain-text fallback, and four-gate zero-trust replay-protected callbacks (任务159/A85).
 type IMApprovalCardService struct {
-	db             *gorm.DB
-	cardRepo       repository.IMApprovalCardRepository
-	identityRepo   interfaces.ExternalIdentityRepository
-	userRepo       interfaces.UserRepository
-	tenantRepo     interfaces.TenantRepository
-	memberSvc      interfaces.TenantMemberService
-	orgSvc         interfaces.OrgStructureService
-	borrowSvc      interfaces.KBBorrowService
-	docWorkflowSvc DocumentWorkflowService
-	directiveSvc   *SupervisorDirectiveService
-	auditSvc       interfaces.AuditLogService
-	secretResolver ApprovalSecretResolver
-	cardSender     ApprovalCardSender
-	deliverWG      sync.WaitGroup
-	deliverSem     chan struct{}
+	db               *gorm.DB
+	cardRepo         repository.IMApprovalCardRepository
+	identityRepo     interfaces.ExternalIdentityRepository
+	userRepo         interfaces.UserRepository
+	tenantRepo       interfaces.TenantRepository
+	memberSvc        interfaces.TenantMemberService
+	orgSvc           interfaces.OrgStructureService
+	borrowSvc        interfaces.KBBorrowService
+	docWorkflowSvc   DocumentWorkflowService
+	directiveSvc     *SupervisorDirectiveService
+	agentWorkflowSvc *AgentWorkflowService
+	auditSvc         interfaces.AuditLogService
+	secretResolver   ApprovalSecretResolver
+	cardSender       ApprovalCardSender
+	deliverWG        sync.WaitGroup
+	deliverSem       chan struct{}
 }
 
 // NewIMApprovalCardService constructs IMApprovalCardService.
@@ -166,6 +167,14 @@ func (s *IMApprovalCardService) WithCardSender(sender ApprovalCardSender) *IMApp
 func (s *IMApprovalCardService) WithDirectiveService(svc *SupervisorDirectiveService) *IMApprovalCardService {
 	if svc != nil {
 		s.directiveSvc = svc
+	}
+	return s
+}
+
+// WithAgentWorkflowService wires S1 visual agent workflow approval execution onto IM interactive cards.
+func (s *IMApprovalCardService) WithAgentWorkflowService(svc *AgentWorkflowService) *IMApprovalCardService {
+	if s != nil && svc != nil {
+		s.agentWorkflowSvc = svc
 	}
 	return s
 }
@@ -553,6 +562,22 @@ func (s *IMApprovalCardService) authorizeAndBuildContext(
 			return types.Caller{}, nil, ErrApprovalForbidden
 		}
 
+	case types.IMApprovalTypeAgentWorkflow:
+		// S1 人工审批节点：支持指定审批人（Contributor 及以上）或默认管理员，细粒度节点级审批人与禁自审在 ReviewByExecutionID 复核。
+		if card.TenantID > 0 {
+			if m := findActiveMembership(card.TenantID); m != nil && m.Role.HasPermission(types.TenantRoleContributor) {
+				effectiveTenantID = card.TenantID
+				effectiveRole = m.Role
+			}
+		}
+		if effectiveRole == "" && user.IsSystemAdmin {
+			effectiveTenantID = card.TenantID
+			effectiveRole = types.TenantRoleOwner
+		}
+		if effectiveRole == "" {
+			return types.Caller{}, nil, ErrApprovalForbidden
+		}
+
 	default:
 		return types.Caller{}, nil, ErrApprovalBadRequest
 	}
@@ -627,6 +652,12 @@ func (s *IMApprovalCardService) executeBusinessApproval(
 		})
 		return err
 
+	case types.IMApprovalTypeAgentWorkflow:
+		if s.agentWorkflowSvc == nil {
+			return errors.New("im approval: agent workflow service unavailable")
+		}
+		return s.agentWorkflowSvc.ReviewByExecutionID(ctx, caller.TenantID, caller.UserID, card.BusinessID, approve, "IM 卡片审批")
+
 	default:
 		return ErrApprovalBadRequest
 	}
@@ -643,6 +674,9 @@ func detachedFinalizeContext(ctx context.Context) (context.Context, context.Canc
 func isAlreadyHandledBusinessError(err error) bool {
 	if err == nil {
 		return false
+	}
+	if errors.Is(err, repository.ErrWorkflowApprovalState) {
+		return true
 	}
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "not under review") ||

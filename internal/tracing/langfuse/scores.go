@@ -61,29 +61,46 @@ func (m *Manager) ReportScore(ctx context.Context, sc ScoreInput) error {
 		return fmt.Errorf("langfuse: marshal score: %w", err)
 	}
 	endpoint := strings.TrimRight(m.cfg.Host, "/") + "/api/public/scores"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
-	if err != nil {
-		return fmt.Errorf("langfuse: build score request: %w", err)
-	}
-	creds := m.cfg.PublicKey + ":" + m.cfg.SecretKey
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(creds)))
-
 	timeout := m.cfg.RequestTimeout
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
 	client := &http.Client{Timeout: timeout}
-	resp, err := client.Do(req)
-	if err != nil {
-		return fmt.Errorf("langfuse: post score %q: %w", sc.Name, err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+	creds := m.cfg.PublicKey + ":" + m.cfg.SecretKey
+	authHeader := "Basic " + base64.StdEncoding.EncodeToString([]byte(creds))
+
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(time.Duration(attempt*150) * time.Millisecond):
+			}
+		}
+		req, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+		if reqErr != nil {
+			return fmt.Errorf("langfuse: build score request: %w", reqErr)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", authHeader)
+
+		resp, doErr := client.Do(req)
+		if doErr != nil {
+			lastErr = fmt.Errorf("langfuse: post score %q: %w", sc.Name, doErr)
+			continue
+		}
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return fmt.Errorf("langfuse: post score %q status=%d body=%s", sc.Name, resp.StatusCode, strings.TrimSpace(string(body)))
+		resp.Body.Close()
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			return nil
+		}
+		lastErr = fmt.Errorf("langfuse: post score %q status=%d body=%s", sc.Name, resp.StatusCode, strings.TrimSpace(string(body)))
+		if resp.StatusCode < 500 && resp.StatusCode != http.StatusTooManyRequests {
+			return lastErr
+		}
 	}
-	return nil
+	return lastErr
 }
 
 // DefaultJudgeTemplates returns the four standard S2-a LLM-as-Judge evaluator templates

@@ -27,11 +27,16 @@ func (l *langfuseChat) Chat(ctx context.Context, messages []Message, opts *ChatO
 		return l.inner.Chat(ctx, messages, opts)
 	}
 
+	suppressBody := types.SuppressLangfuseContentFromContext(ctx)
+	var lfInput interface{} = "[redacted: enterprise privacy policy]"
+	if !suppressBody {
+		lfInput = buildLangfuseMessages(messages)
+	}
 	purpose, prefixFingerprint := types.LLMCallMetadataFromContext(ctx)
 	genCtx, gen := mgr.StartGeneration(ctx, langfuse.GenerationOptions{
 		Name:            "chat.completion",
 		Model:           l.inner.GetModelName(),
-		Input:           buildLangfuseMessages(messages),
+		Input:           lfInput,
 		ModelParameters: buildLangfuseModelParams(opts),
 		Metadata:        buildLangfuseChatMetadata(l.inner.GetModelID(), purpose, prefixFingerprint, false, opts),
 	})
@@ -42,9 +47,13 @@ func (l *langfuseChat) Chat(ctx context.Context, messages []Message, opts *ChatO
 	var output interface{}
 	if resp != nil {
 		usage = convertUsage(&resp.Usage)
-		output = buildLangfuseGenerationOutput(
-			resp.Content, resp.ReasoningContent, resp.FinishReason, resp.ToolCalls,
-		)
+		if suppressBody {
+			output = "[redacted: enterprise privacy policy]"
+		} else {
+			output = buildLangfuseGenerationOutput(
+				resp.Content, resp.ReasoningContent, resp.FinishReason, resp.ToolCalls,
+			)
+		}
 	}
 	gen.Finish(output, usage, err)
 	return resp, err
@@ -56,11 +65,16 @@ func (l *langfuseChat) ChatStream(ctx context.Context, messages []Message, opts 
 		return l.inner.ChatStream(ctx, messages, opts)
 	}
 
+	suppressBody := types.SuppressLangfuseContentFromContext(ctx)
+	var lfInput interface{} = "[redacted: enterprise privacy policy]"
+	if !suppressBody {
+		lfInput = buildLangfuseMessages(messages)
+	}
 	purpose, prefixFingerprint := types.LLMCallMetadataFromContext(ctx)
 	genCtx, gen := mgr.StartGeneration(ctx, langfuse.GenerationOptions{
 		Name:            "chat.completion.stream",
 		Model:           l.inner.GetModelName(),
-		Input:           buildLangfuseMessages(messages),
+		Input:           lfInput,
 		ModelParameters: buildLangfuseModelParams(opts),
 		Metadata:        buildLangfuseChatMetadata(l.inner.GetModelID(), purpose, prefixFingerprint, true, opts),
 	})
@@ -120,9 +134,12 @@ func (l *langfuseChat) ChatStream(ctx context.Context, messages []Message, opts 
 			wrapped <- resp
 		}
 
-		output := buildLangfuseGenerationOutput(
-			string(contentBuf), string(reasoningBuf), finishReason, toolCalls,
-		)
+		var output interface{} = "[redacted: enterprise privacy policy]"
+		if !suppressBody {
+			output = buildLangfuseGenerationOutput(
+				string(contentBuf), string(reasoningBuf), finishReason, toolCalls,
+			)
+		}
 		gen.Finish(output, convertUsage(usage), streamErr)
 	}()
 	return wrapped, nil

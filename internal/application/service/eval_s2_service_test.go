@@ -112,8 +112,26 @@ func TestEvalS2_NL2SQLGolden24CasesAndSecurityGuards(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, ds.Cases, 24)
 
-	// 1. Sandbox baseline mode (nil generator) must pass all 24 cases (19 SQL + 3 unanswerable + 2 policy).
-	out, err := EvaluateNL2SQLDataset(context.Background(), ds, nil, nil)
+	// 1. P1-9: Nil generator must NOT substitute GoldSQL or fake 100% — it must report 0% and "no_generator".
+	noGenOut, err := EvaluateNL2SQLDataset(context.Background(), ds, nil, nil)
+	require.NoError(t, err)
+	require.Equal(t, "no_generator", noGenOut.EngineSource)
+	require.Equal(t, 0, noGenOut.Passed)
+	require.Equal(t, 0.0, noGenOut.SummaryMetrics["exec_match_rate"])
+
+	// 1b. Accurate generator matching golden expectations passes all 24 cases (19 SQL + 3 unanswerable + 2 policy).
+	goldMap := make(map[string]NL2SQLGoldenCase, len(ds.Cases))
+	for _, tc := range ds.Cases {
+		goldMap[tc.Question] = tc
+	}
+	goodGen := fakeSQLGenerator{fn: func(q string) string {
+		tc := goldMap[q]
+		if tc.ExpectPolicyReject || tc.ExpectUnanswerable {
+			return "NOT_ANSWERABLE"
+		}
+		return tc.GoldSQL
+	}}
+	out, err := EvaluateNL2SQLDataset(context.Background(), ds, goodGen, nil)
 	require.NoError(t, err)
 	require.Equal(t, 24, out.Total)
 	require.Equal(t, 24, out.Passed, "all 24 golden NL2SQL cases must execute cleanly on sandbox DB")
@@ -232,7 +250,7 @@ func TestEvalS2_Judge_RAGASFallbackAndSidecar_AndDSPyToS4ClosedLoop(t *testing.T
 		RAGCases:    ragCases,
 	})
 	require.NoError(t, err)
-	require.Equal(t, "python_ragas", ragasRun.EngineSource)
+	require.Equal(t, "deterministic_ragas", ragasRun.EngineSource)
 	require.InDelta(t, 91.0, ragasRun.SummaryMetrics["faithfulness"], 0.1)
 
 	// 3. S2-c graceful fallback when sidecar is unreachable.
@@ -248,7 +266,7 @@ func TestEvalS2_Judge_RAGASFallbackAndSidecar_AndDSPyToS4ClosedLoop(t *testing.T
 	require.Equal(t, types.EvalRunCompleted, fallbackRun.Status)
 	require.Equal(t, "go_fallback", fallbackRun.EngineSource)
 
-	// 4. S2-d DSPy candidate prompt -> Approve with A/B test -> Verify S4 version v2 + A/B split created!
+	// 4. S2-d DSPy candidate prompt -> Four-eyes check + Approve with A/B test -> Verify S4 version v2 + A/B split created!
 	cand, err := svc.CreatePromptCandidate(ctx, CreatePromptCandidateInput{
 		TenantID:        10,
 		AgentID:         "ag-s2",
@@ -260,10 +278,14 @@ func TestEvalS2_Judge_RAGASFallbackAndSidecar_AndDSPyToS4ClosedLoop(t *testing.T
 		ProposedPrompt:  "严格依据检索原文作答，未查到信息明确拒答并分条列明依据。",
 		Rationale:       "Groundedness +16.7%",
 		Metrics:         map[string]float64{"correctness": 94, "groundedness": 96},
-		CreatedBy:       "u-admin",
+		CreatedBy:       "u-optimizer",
 	})
 	require.NoError(t, err)
 	require.Equal(t, types.EvalCandidatePending, cand.Status)
+
+	// Submitter self-review must be rejected (P1-8 four-eyes principle).
+	_, selfErr := svc.ReviewPromptCandidate(ctx, 10, "u-optimizer", cand.ID, ReviewPromptCandidateInput{Approve: true})
+	require.ErrorIs(t, selfErr, ErrEvalSelfReviewForbidden)
 
 	approved, err := svc.ReviewPromptCandidate(ctx, 10, "u-admin", cand.ID, ReviewPromptCandidateInput{
 		Approve:      true,

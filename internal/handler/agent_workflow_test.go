@@ -33,6 +33,12 @@ func setupWorkflowHandlerTest(t *testing.T) (*gin.Engine, *AgentWorkflowHandler)
 	ddl, err := os.ReadFile(migPath)
 	require.NoError(t, err)
 	require.NoError(t, db.Exec(string(ddl)).Error)
+	if !db.Migrator().HasColumn("workflow_definitions", "published_by") {
+		require.NoError(t, db.Exec("ALTER TABLE workflow_definitions ADD COLUMN published_by VARCHAR(36) NOT NULL DEFAULT ''").Error)
+	}
+	if !db.Migrator().HasColumn("workflow_runs", "graph_snapshot") {
+		require.NoError(t, db.Exec("ALTER TABLE workflow_runs ADD COLUMN graph_snapshot TEXT NOT NULL DEFAULT '{\"nodes\":[],\"edges\":[]}'").Error)
+	}
 
 	repo := repository.NewAgentWorkflowRepository(db)
 	svc := service.NewAgentWorkflowService(repo, nil, nil, nil, nil, nil, nil)

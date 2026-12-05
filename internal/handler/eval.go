@@ -118,9 +118,10 @@ func (h *EvalHandler) TriggerRun(c *gin.Context) {
 		GoldenSet string `json:"golden_set"`
 	}
 	_ = c.ShouldBindJSON(&body) // 允许空 body，用默认黄金集
-	golden := body.GoldenSet
-	if golden == "" {
-		golden = h.GoldenPath
+	golden, pathErr := service.ValidateGoldenSetPath(body.GoldenSet, h.GoldenPath)
+	if pathErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": pathErr.Error()})
+		return
 	}
 	if golden == "" || h.PrepareCases == nil || h.RunnerFactory == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "eval runner is not configured"})

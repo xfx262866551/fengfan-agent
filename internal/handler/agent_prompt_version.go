@@ -190,15 +190,33 @@ func (h *AgentPromptVersionHandler) SetABTest(c *gin.Context) {
 		return
 	}
 	agentID := c.Param("id")
+	var rawBody struct {
+		Control        int     `json:"control"`
+		Variant        int     `json:"variant"`
+		Split          float64 `json:"split"`
+		PromoteVersion int     `json:"promote_version"`
+	}
 	var body *types.ABTestConfig
-	if err := c.ShouldBindJSON(&body); err != nil {
-		body = nil
-	} else if body != nil && body.Control == 0 && body.Variant == 0 && body.Split == 0 {
-		// Explicit empty JSON object {} clears A/B testing.
-		body = nil
+	if err := c.ShouldBindJSON(&rawBody); err == nil {
+		if rawBody.Control > 0 || rawBody.Variant > 0 || rawBody.Split > 0 {
+			body = &types.ABTestConfig{
+				Control: rawBody.Control,
+				Variant: rawBody.Variant,
+				Split:   rawBody.Split,
+			}
+		}
 	}
 	if err := h.svc.SetABTest(c.Request.Context(), tenantID, agentID, body); err != nil {
 		writePromptVersionError(c, err)
+		return
+	}
+	// S4 P2: Optional atomic winner promotion when closing an A/B experiment.
+	if body == nil && rawBody.PromoteVersion > 0 {
+		if err := h.svc.SetActiveVersion(c.Request.Context(), tenantID, agentID, rawBody.PromoteVersion); err != nil {
+			writePromptVersionError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"success": true, "data": nil, "active_version": rawBody.PromoteVersion})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": body})

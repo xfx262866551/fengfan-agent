@@ -121,7 +121,10 @@ def compute_answer_relevancy(question: str, answer: str) -> float:
 
 
 def _llm_judge_ragas_item(item: dict[str, Any]) -> dict[str, float] | None:
-    """Optional OpenAI-compatible LLM-backed RAGAS scorer when EVAL_LLM_BASE_URL + EVAL_LLM_API_KEY are set."""
+    """Optional OpenAI-compatible LLM-backed RAGAS scorer when EVAL_LLM_BASE_URL + EVAL_LLM_API_KEY
+    AND explicit privacy opt-in EVAL_ALLOW_EXTERNAL_CONTEXT=true are set (A72 privacy redline)."""
+    if os.environ.get("EVAL_ALLOW_EXTERNAL_CONTEXT", "").strip().lower() not in ("1", "true", "yes"):
+        return None
     base = os.environ.get("EVAL_LLM_BASE_URL", "").strip().rstrip("/")
     api_key = os.environ.get("EVAL_LLM_API_KEY", "").strip()
     if not base or not api_key:
@@ -175,7 +178,11 @@ def _llm_judge_ragas_item(item: dict[str, Any]) -> dict[str, float] | None:
 
 
 def active_engine_name() -> str:
-    if os.environ.get("EVAL_LLM_BASE_URL", "").strip() and os.environ.get("EVAL_LLM_API_KEY", "").strip():
+    if (
+        os.environ.get("EVAL_ALLOW_EXTERNAL_CONTEXT", "").strip().lower() in ("1", "true", "yes")
+        and os.environ.get("EVAL_LLM_BASE_URL", "").strip()
+        and os.environ.get("EVAL_LLM_API_KEY", "").strip()
+    ):
         return "llm+ragas"
     try:
         import ragas  # type: ignore  # noqa: F401
@@ -235,8 +242,9 @@ def evaluate_batch(items: list[dict[str, Any]]) -> dict[str, Any]:
 
 def check_bearer_auth(auth_header: str) -> bool:
     expected = os.environ.get("EVAL_RAGAS_API_KEY", "").strip()
+    # P1-13: Fail-closed when EVAL_RAGAS_API_KEY is unset or empty.
     if not expected:
-        return True
+        return False
     prefix = "Bearer "
     if not auth_header.startswith(prefix):
         return False
@@ -316,7 +324,7 @@ except ImportError:
 
 
 if __name__ == "__main__":
-    bind_host = os.environ.get("EVAL_RAGAS_HOST", "0.0.0.0")
+    bind_host = os.environ.get("EVAL_RAGAS_HOST", "127.0.0.1")
     bind_port = int(os.environ.get("EVAL_RAGAS_PORT", "8022"))
     try:
         if app is not None:

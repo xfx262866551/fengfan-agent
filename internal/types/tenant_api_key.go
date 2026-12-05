@@ -32,6 +32,7 @@ type TenantAPIKey struct {
 	// (KnowledgeBaseIDs) still applies on top where a route targets knowledge
 	// bases.
 	Capabilities StringArray `json:"capabilities" gorm:"type:jsonb;not null;default:'[]'"`
+	CreatedBy    string      `json:"created_by,omitempty" gorm:"type:varchar(36);not null;default:'';index"`
 	LastUsedAt   *time.Time  `json:"last_used_at,omitempty"`
 	ExpiresAt    *time.Time  `json:"expires_at,omitempty"`
 	RevokedAt    *time.Time  `json:"revoked_at,omitempty" gorm:"index"`
@@ -292,8 +293,9 @@ type TenantAPIKeyScope struct {
 	FullAccess       bool
 	KnowledgeBaseIDs StringArray
 	Capabilities     StringArray
-	// S3：限定 API Key 只能访问的 Agent ID 列表。空列表表示不限。
-	AgentIDs StringArray
+	// S3：限定 API Key 只能访问的 Agent ID 列表。空列表表示不限（仅公开 Agent）。
+	AgentIDs  StringArray
+	CreatedBy string
 }
 
 func WithTenantAPIKeyScope(ctx context.Context, scope TenantAPIKeyScope) context.Context {
@@ -320,6 +322,7 @@ func (s TenantAPIKeyScope) Normalize() TenantAPIKeyScope {
 		KnowledgeBaseIDs: normalizeIDArray(s.KnowledgeBaseIDs),
 		Capabilities:     NormalizeAPIKeyCapabilities(s.Capabilities),
 		AgentIDs:         normalizeIDArray(s.AgentIDs),
+		CreatedBy:        strings.TrimSpace(s.CreatedBy),
 	}
 }
 

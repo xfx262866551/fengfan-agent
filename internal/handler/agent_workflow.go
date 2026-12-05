@@ -172,6 +172,10 @@ func (h *AgentWorkflowHandler) GetWorkflow(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"success": false, "error": err.Error()})
 		return
 	}
+	if errors.Is(err, service.ErrWorkflowForbidden) {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "error": err.Error()})
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
 		return
@@ -207,6 +211,10 @@ func (h *AgentWorkflowHandler) UpdateWorkflow(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"success": false, "error": err.Error()})
 		return
 	}
+	if errors.Is(err, service.ErrWorkflowForbidden) {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "error": err.Error()})
+		return
+	}
 	if errors.Is(err, service.ErrWorkflowValidationFailed) {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"success":    false,
@@ -240,6 +248,10 @@ func (h *AgentWorkflowHandler) DeleteWorkflow(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"success": false, "error": err.Error()})
 		return
 	}
+	if errors.Is(err, service.ErrWorkflowForbidden) {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "error": err.Error()})
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
 		return
@@ -268,6 +280,10 @@ func (h *AgentWorkflowHandler) PublishWorkflow(c *gin.Context) {
 	res, err := h.svc.Publish(c.Request.Context(), tenantID, userID, c.Param("id"), published, body.RotateSecret)
 	if errors.Is(err, repository.ErrWorkflowNotFound) {
 		c.JSON(http.StatusNotFound, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	if errors.Is(err, service.ErrWorkflowForbidden) {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "error": err.Error()})
 		return
 	}
 	if errors.Is(err, service.ErrWorkflowValidationFailed) {
@@ -300,6 +316,10 @@ func (h *AgentWorkflowHandler) RunWorkflow(c *gin.Context) {
 		c.Request.Context(), tenantID, userID, c.Param("id"), types.WorkflowTriggerManual, body.Inputs, body.Sync)
 	if errors.Is(err, repository.ErrWorkflowNotFound) {
 		c.JSON(http.StatusNotFound, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	if errors.Is(err, service.ErrWorkflowForbidden) {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "error": err.Error()})
 		return
 	}
 	if errors.Is(err, service.ErrWorkflowValidationFailed) {
@@ -350,6 +370,14 @@ func (h *AgentWorkflowHandler) ListRuns(c *gin.Context) {
 	}
 	page, pageSize := parsePageQuery(c)
 	items, total, err := h.svc.ListRuns(c.Request.Context(), tenantID, c.Param("id"), page, pageSize)
+	if errors.Is(err, repository.ErrWorkflowNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	if errors.Is(err, service.ErrWorkflowForbidden) {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "error": err.Error()})
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
 		return
@@ -380,6 +408,10 @@ func (h *AgentWorkflowHandler) GetRun(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"success": false, "error": err.Error()})
 		return
 	}
+	if errors.Is(err, service.ErrWorkflowForbidden) {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "error": err.Error()})
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
 		return
@@ -400,6 +432,10 @@ func (h *AgentWorkflowHandler) StreamRun(c *gin.Context) {
 	run, err := h.svc.GetRun(c.Request.Context(), tenantID, runID)
 	if errors.Is(err, repository.ErrWorkflowRunNotFound) {
 		c.JSON(http.StatusNotFound, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	if errors.Is(err, service.ErrWorkflowForbidden) {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "error": err.Error()})
 		return
 	}
 	if err != nil {
@@ -472,6 +508,10 @@ func (h *AgentWorkflowHandler) CancelRun(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"success": false, "error": err.Error()})
 		return
 	}
+	if errors.Is(err, service.ErrWorkflowForbidden) {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "error": err.Error()})
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
 		return
@@ -498,6 +538,10 @@ func (h *AgentWorkflowHandler) ApproveNode(c *gin.Context) {
 		c.Request.Context(), tenantID, userID, c.Param("run_id"), c.Param("node_id"), body.Comment, body.Sync)
 	if errors.Is(err, repository.ErrWorkflowRunNotFound) {
 		c.JSON(http.StatusNotFound, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	if errors.Is(err, service.ErrWorkflowForbidden) {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "error": err.Error()})
 		return
 	}
 	if errors.Is(err, repository.ErrWorkflowApprovalState) {
@@ -530,6 +574,10 @@ func (h *AgentWorkflowHandler) RejectNode(c *gin.Context) {
 		c.Request.Context(), tenantID, userID, c.Param("run_id"), c.Param("node_id"), body.Comment, body.Sync)
 	if errors.Is(err, repository.ErrWorkflowRunNotFound) {
 		c.JSON(http.StatusNotFound, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	if errors.Is(err, service.ErrWorkflowForbidden) {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "error": err.Error()})
 		return
 	}
 	if errors.Is(err, repository.ErrWorkflowApprovalState) {

@@ -408,6 +408,20 @@
           />
         </div>
         <div class="wf-field">
+          <label class="wf-label">单步执行方式</label>
+          <t-select
+            :model-value="cfg.step_type || ''"
+            :options="[
+              { label: '模板字符串渲染（默认）', value: '' },
+              { label: '调用子智能体 (sub_agent)', value: 'sub_agent' },
+              { label: '调用大模型 (llm)', value: 'llm' },
+              { label: '隔离沙箱脚本 (code)', value: 'code' },
+              { label: '写入运行变量 (variable)', value: 'variable' },
+            ]"
+            @update:model-value="(v: any) => patchConfig('step_type', v)"
+          />
+        </div>
+        <div class="wf-field">
           <label class="wf-label">单次输出模板（可用 &#123;&#123;vars._loop_index&#125;&#125; / &#123;&#123;vars._loop_item&#125;&#125;）</label>
           <t-textarea
             :model-value="cfg.item_template || ''"
@@ -425,6 +439,28 @@
             :model-value="cfg.title || ''"
             placeholder="高风险合同待审批：{{vars.review_title}}"
             @update:model-value="(v: any) => patchConfig('title', v)"
+          />
+        </div>
+        <div class="wf-field">
+          <label class="wf-label">允许审批的角色（留空默认仅管理员 Admin / Owner）</label>
+          <t-select
+            multiple
+            :model-value="Array.isArray(cfg.approver_roles) ? cfg.approver_roles : []"
+            :options="[
+              { label: '工作区所有者 (owner)', value: 'owner' },
+              { label: '部门/公司管理员 (admin)', value: 'admin' },
+              { label: '正式成员 (contributor)', value: 'contributor' },
+            ]"
+            placeholder="默认仅管理员可审批"
+            @update:model-value="(v: any) => patchConfig('approver_roles', v)"
+          />
+        </div>
+        <div class="wf-field">
+          <label class="wf-label">指定审批人用户 ID（可选，英文逗号分隔，优先级高于角色）</label>
+          <t-input
+            :model-value="Array.isArray(cfg.approver_ids) ? cfg.approver_ids.join(',') : (cfg.approver_ids || '')"
+            placeholder="如 user-legal-1,user-director-2（严禁发起人自审）"
+            @update:model-value="(v: any) => patchConfig('approver_ids', String(v).split(',').map((s) => s.trim()).filter(Boolean))"
           />
         </div>
         <div class="wf-field">

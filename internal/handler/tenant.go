@@ -16,6 +16,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/handler/dto"
 	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/middleware"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	secutils "github.com/Tencent/WeKnora/internal/utils"
@@ -676,7 +677,7 @@ func (h *TenantHandler) CreateAPIKey(c *gin.Context) {
 		c.Error(err)
 		return
 	}
-	if err := validateTenantAPIKeyAgentIDs(ctx, h.agentService, id, req.AgentIDs); err != nil {
+	if err := validateTenantAPIKeyAgentScope(ctx, h.agentService, id, req.FullAccess, req.Capabilities, req.AgentIDs); err != nil {
 		c.Error(err)
 		return
 	}
@@ -689,6 +690,10 @@ func (h *TenantHandler) CreateAPIKey(c *gin.Context) {
 		}
 		expiresAt = &t
 	}
+	callerUserID := types.CallerFromContext(ctx).UserID
+	if callerUserID == "" {
+		callerUserID, _ = types.UserIDFromContext(ctx)
+	}
 	result, err := h.apiKeyService.CreateAPIKey(ctx, interfaces.TenantAPIKeyCreateRequest{
 		TenantID:         id,
 		Name:             req.Name,
@@ -696,12 +701,19 @@ func (h *TenantHandler) CreateAPIKey(c *gin.Context) {
 		KnowledgeBaseIDs: req.KnowledgeBaseIDs,
 		AgentIDs:         req.AgentIDs,
 		Capabilities:     req.Capabilities,
+		CreatedBy:        callerUserID,
 		ExpiresAt:        expiresAt,
 	})
 	if err != nil {
 		c.Error(errors.NewInternalServerError("Failed to create API key").WithDetails(err.Error()))
 		return
 	}
+	recordTenantAPIKeyAudit(c, id, "api_key.created", strconv.FormatUint(result.APIKey.ID, 10), map[string]any{
+		"name":         result.APIKey.Name,
+		"full_access":  result.APIKey.FullAccess,
+		"agent_ids":    result.APIKey.AgentIDs,
+		"capabilities": result.APIKey.Capabilities,
+	})
 	c.JSON(http.StatusCreated, gin.H{
 		"success": true,
 		"data": tenantAPIKeyCreateResponse{
@@ -734,7 +746,7 @@ func (h *TenantHandler) UpdateAPIKey(c *gin.Context) {
 		c.Error(appErr)
 		return
 	}
-	if appErr := validateTenantAPIKeyAgentIDs(ctx, h.agentService, tenantID, req.AgentIDs); appErr != nil {
+	if appErr := validateTenantAPIKeyAgentScope(ctx, h.agentService, tenantID, req.FullAccess, req.Capabilities, req.AgentIDs); appErr != nil {
 		c.Error(appErr)
 		return
 	}
@@ -753,6 +765,12 @@ func (h *TenantHandler) UpdateAPIKey(c *gin.Context) {
 		c.Error(errors.NewNotFoundError("API key not found"))
 		return
 	}
+	recordTenantAPIKeyAudit(c, tenantID, "api_key.updated", strconv.FormatUint(keyID, 10), map[string]any{
+		"name":         updated.Name,
+		"full_access":  updated.FullAccess,
+		"agent_ids":    updated.AgentIDs,
+		"capabilities": updated.Capabilities,
+	})
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": tenantAPIKeyForResponse(updated)})
 }
 
@@ -772,12 +790,76 @@ func (h *TenantHandler) DeleteAPIKey(c *gin.Context) {
 		c.Error(errors.NewNotFoundError("API key not found"))
 		return
 	}
+	recordTenantAPIKeyAudit(c, tenantID, "api_key.revoked", strconv.FormatUint(keyID, 10), nil)
 	c.JSON(http.StatusOK, gin.H{"success": true})
 }
 
 // SetCustomAgentService injects CustomAgentService so API key agent_ids can be validated.
 func (h *TenantHandler) SetCustomAgentService(svc interfaces.CustomAgentService) {
 	h.agentService = svc
+}
+
+func validateTenantAPIKeyAgentScope(
+	ctx context.Context,
+	agentService interfaces.CustomAgentService,
+	tenantID uint64,
+	fullAccess bool,
+	capabilities []string,
+	agentIDs []string,
+) *errors.AppError {
+	if agentService == nil {
+		return nil
+	}
+	if !fullAccess {
+		caps := types.NormalizeAPIKeyCapabilities(types.StringArray(capabilities))
+		hasChat := false
+		for _, cp := range caps {
+			if cp == string(types.APIKeyCapabilityChat) {
+				hasChat = true
+				break
+			}
+		}
+		nonEmptyAgents := 0
+		for _, raw := range agentIDs {
+			if strings.TrimSpace(raw) != "" {
+				nonEmptyAgents++
+			}
+		}
+		if hasChat && nonEmptyAgents == 0 {
+			return errors.NewValidationError("agent_ids is required when chat capability is enabled")
+		}
+	}
+	return validateTenantAPIKeyAgentIDs(ctx, agentService, tenantID, agentIDs)
+}
+
+func recordTenantAPIKeyAudit(c *gin.Context, tenantID uint64, action string, keyID string, details map[string]any) {
+	auditSvc := middleware.AuditServiceFromContext(c)
+	if auditSvc == nil {
+		return
+	}
+	caller := types.CallerFromContext(c.Request.Context())
+	actorID := caller.UserID
+	if actorID == "" {
+		actorID, _ = types.UserIDFromContext(c.Request.Context())
+	}
+	var raw types.JSON
+	if len(details) > 0 {
+		if b, err := json.Marshal(details); err == nil {
+			raw = types.JSON(b)
+		}
+	}
+	_ = auditSvc.Log(c.Request.Context(), &types.AuditLog{
+		TenantID:      tenantID,
+		ActorUserID:   actorID,
+		ActorRole:     string(caller.Role),
+		Action:        types.AuditAction(action),
+		TargetType:    "tenant_api_key",
+		TargetID:      keyID,
+		RequestPath:   c.FullPath(),
+		RequestMethod: c.Request.Method,
+		Outcome:       types.AuditOutcomeSuccess,
+		Details:       raw,
+	})
 }
 
 func validateTenantAPIKeyAgentIDs(

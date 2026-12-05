@@ -35,13 +35,19 @@ const (
 	SceneVLMVision = "vlm_vision"
 	// SceneASRVoice 按住说话语音转写。
 	SceneASRVoice = "asr_voice"
+	// SceneWorkflow 可视化 Agent 工作流（S1）。
+	SceneWorkflow = "workflow"
+	// SceneEval 评测平台 Judge 打分与生成（S2）。
+	SceneEval = "eval"
+	// SceneAPI 对外 OpenAI 兼容 Agent API 调用（S3）。
+	SceneAPI = "api"
 )
 
 // AllScenes is the enumerated set, used by tests and by the dashboard filter.
 var AllScenes = []string{
 	SceneChatRAG, SceneChatAgent, SceneDocWorkflow, SceneExternalDB,
 	SceneMarketingImage, SceneAutomation, SceneKBIngest, SceneKBRerank,
-	SceneVLMVision, SceneASRVoice,
+	SceneVLMVision, SceneASRVoice, SceneWorkflow, SceneEval, SceneAPI,
 }
 
 // 计量上下文键：随请求传递「谁、在哪、用什么、做了什么」。
@@ -52,7 +58,23 @@ type (
 	usageReasoningEffortKey struct{}
 	usageToolsUsedKey       struct{}
 	chatMeteringKey         struct{}
+	suppressLangfuseBodyKey struct{}
 )
+
+// WithSuppressLangfuseContent marks a context so Langfuse wrappers record only model/latency/token
+// telemetry without exporting raw prompt or KB context text (A72 privacy redline for S2 eval).
+func WithSuppressLangfuseContent(ctx context.Context) context.Context {
+	return context.WithValue(ctx, suppressLangfuseBodyKey{}, true)
+}
+
+// SuppressLangfuseContentFromContext reports whether raw prompt/completion capture must be suppressed.
+func SuppressLangfuseContentFromContext(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(suppressLangfuseBodyKey{}).(bool)
+	return v
+}
 
 // WithChatMetering 要求模型解析层给返回的 chat 实例套上计量装饰器。
 //

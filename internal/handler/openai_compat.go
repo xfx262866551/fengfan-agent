@@ -12,6 +12,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/application/service"
+	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -58,6 +59,7 @@ type openAIRequest struct {
 	Model    string                    `json:"model" binding:"required"`
 	Messages []types.OpenAIChatMessage `json:"messages" binding:"required,min=1"`
 	Stream   bool                      `json:"stream"`
+	User     string                    `json:"user"`
 }
 
 // ChatCompletions godoc
@@ -126,9 +128,15 @@ func (h *OpenAIChatHandler) ChatCompletions(c *gin.Context) {
 
 	completionID := "chatcmpl-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
 	createdUnix := time.Now().Unix()
+	convKey := firstNonEmptyOpenAIHeader(c, req.User)
+	if convKey != "" {
+		ctx = service.WithOpenAIConversationKey(ctx, convKey)
+		c.Request = c.Request.WithContext(ctx)
+	}
+	reqID := extractOpenAIRequestID(c, completionID)
 
 	if req.Stream {
-		h.handleStreamingCompletion(c, start, completionID, createdUnix, req, tenantID, apiKeyID, agentID)
+		h.handleStreamingCompletion(c, start, completionID, reqID, createdUnix, req, tenantID, apiKeyID, agentID)
 		return
 	}
 
@@ -137,21 +145,32 @@ func (h *OpenAIChatHandler) ChatCompletions(c *gin.Context) {
 
 	inTok, outTok := 0, 0
 	content := ""
+	sessionID := ""
+	isEstimated := false
 	if res != nil {
 		inTok, outTok, content = res.InputTokens, res.OutputTokens, res.Content
+		sessionID = res.SessionID
+		isEstimated = res.IsEstimated
 	}
-	go h.recordUsage(apiKeyID, tenantID, agentID, inTok, outTok, durationMs, err)
+	go h.recordUsage(apiKeyID, tenantID, agentID, sessionID, reqID, inTok, outTok, isEstimated, durationMs, err)
 
 	if err != nil {
-		if errors.Is(err, service.ErrOpenAIAgentNotFound) {
-			c.JSON(http.StatusNotFound, openAIError("invalid_request_error", fmt.Sprintf("agent %q not found", agentID)))
-			return
+		code, errType, pubMsg := classifyOpenAIError(agentID, err)
+		if code >= http.StatusInternalServerError {
+			logger.Errorf(ctx, "S3 OpenAI chat error: %v", err)
 		}
-		logger.Errorf(ctx, "S3 OpenAI chat error: %v", err)
-		c.JSON(http.StatusInternalServerError, openAIError("server_error", err.Error()))
+		c.JSON(code, openAIError(errType, pubMsg))
 		return
 	}
 
+	usagePayload := gin.H{
+		"prompt_tokens":     inTok,
+		"completion_tokens": outTok,
+		"total_tokens":      inTok + outTok,
+	}
+	if isEstimated {
+		usagePayload["x_is_estimated"] = true
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"id":      completionID,
 		"object":  "chat.completion",
@@ -162,11 +181,7 @@ func (h *OpenAIChatHandler) ChatCompletions(c *gin.Context) {
 			"message":       gin.H{"role": "assistant", "content": content},
 			"finish_reason": "stop",
 		}},
-		"usage": gin.H{
-			"prompt_tokens":     inTok,
-			"completion_tokens": outTok,
-			"total_tokens":      inTok + outTok,
-		},
+		"usage": usagePayload,
 	})
 }
 
@@ -174,6 +189,7 @@ func (h *OpenAIChatHandler) handleStreamingCompletion(
 	c *gin.Context,
 	start time.Time,
 	completionID string,
+	reqID string,
 	createdUnix int64,
 	req openAIRequest,
 	tenantID, apiKeyID uint64,
@@ -236,28 +252,31 @@ func (h *OpenAIChatHandler) handleStreamingCompletion(
 
 	durationMs := int(time.Since(start).Milliseconds())
 	inTok, outTok := 0, 0
+	sessionID := ""
+	isEstimated := false
 	if res != nil {
 		inTok, outTok = res.InputTokens, res.OutputTokens
+		sessionID = res.SessionID
+		isEstimated = res.IsEstimated
 	}
-	go h.recordUsage(apiKeyID, tenantID, agentID, inTok, outTok, durationMs, err)
+	go h.recordUsage(apiKeyID, tenantID, agentID, sessionID, reqID, inTok, outTok, isEstimated, durationMs, err)
 
 	if err != nil {
+		code, errType, pubMsg := classifyOpenAIError(agentID, err)
 		if !streamStarted {
-			if errors.Is(err, service.ErrOpenAIAgentNotFound) {
-				c.JSON(http.StatusNotFound, openAIError("invalid_request_error", fmt.Sprintf("agent %q not found", agentID)))
-				return
+			if code >= http.StatusInternalServerError {
+				logger.Errorf(ctx, "S3 OpenAI stream error: %v", err)
 			}
-			logger.Errorf(ctx, "S3 OpenAI stream error: %v", err)
-			c.JSON(http.StatusInternalServerError, openAIError("server_error", err.Error()))
+			c.JSON(code, openAIError(errType, pubMsg))
 			return
 		}
-		// Stream already opened: emit structured error chunk then [DONE].
+		// Stream already opened: emit sanitized structured error chunk then [DONE].
 		writeChunk(map[string]any{
 			"id":      completionID,
 			"object":  "chat.completion.chunk",
 			"created": createdUnix,
 			"model":   req.Model,
-			"error":   map[string]any{"message": err.Error(), "type": "server_error"},
+			"error":   map[string]any{"message": pubMsg, "type": errType},
 			"choices": []map[string]any{{
 				"index":         0,
 				"delta":         map[string]any{},
@@ -271,6 +290,14 @@ func (h *OpenAIChatHandler) handleStreamingCompletion(
 		return
 	}
 
+	streamUsage := map[string]any{
+		"prompt_tokens":     inTok,
+		"completion_tokens": outTok,
+		"total_tokens":      inTok + outTok,
+	}
+	if isEstimated {
+		streamUsage["x_is_estimated"] = true
+	}
 	writeChunk(map[string]any{
 		"id":      completionID,
 		"object":  "chat.completion.chunk",
@@ -281,11 +308,7 @@ func (h *OpenAIChatHandler) handleStreamingCompletion(
 			"delta":         map[string]any{},
 			"finish_reason": "stop",
 		}},
-		"usage": map[string]any{
-			"prompt_tokens":     inTok,
-			"completion_tokens": outTok,
-			"total_tokens":      inTok + outTok,
-		},
+		"usage": streamUsage,
 	})
 	_, _ = fmt.Fprint(c.Writer, "data: [DONE]\n\n")
 	if flusher != nil {
@@ -295,10 +318,10 @@ func (h *OpenAIChatHandler) handleStreamingCompletion(
 
 // recordUsage persists one usage row asynchronously with a bounded 5s timeout and warning logs.
 func (h *OpenAIChatHandler) recordUsage(
-	apiKeyID uint64, tenantID uint64, agentID string,
-	inputTokens, outputTokens, durationMs int, chatErr error,
+	apiKeyID uint64, tenantID uint64, agentID, sessionID, reqID string,
+	inputTokens, outputTokens int, isEstimated bool, durationMs int, chatErr error,
 ) {
-	if h.usageRepo == nil {
+	if h.usageRepo == nil || apiKeyID == 0 {
 		return
 	}
 	status := "ok"
@@ -307,13 +330,24 @@ func (h *OpenAIChatHandler) recordUsage(
 		status = "error"
 		errMsg = chatErr.Error()
 	}
+	safeAgentID := agentID
+	if r := []rune(safeAgentID); len(r) > 128 {
+		safeAgentID = string(r[:128])
+	}
+	safeReqID := reqID
+	if r := []rune(safeReqID); len(r) > 64 {
+		safeReqID = string(r[:64])
+	}
 	rec := &types.APIKeyUsageRecord{
 		APIKeyID:     int64(apiKeyID),
 		TenantID:     tenantID,
-		AgentID:      agentID,
+		AgentID:      safeAgentID,
+		SessionID:    sessionID,
+		RequestID:    safeReqID,
 		InputTokens:  inputTokens,
 		OutputTokens: outputTokens,
 		TotalTokens:  inputTokens + outputTokens,
+		IsEstimated:  isEstimated,
 		DurationMs:   durationMs,
 		Status:       status,
 		ErrorMessage: errMsg,
@@ -322,8 +356,50 @@ func (h *OpenAIChatHandler) recordUsage(
 	defer cancel()
 	if err := h.usageRepo.Record(ctx, rec); err != nil {
 		logger.Warnf(ctx, "S3 API key usage record failed (tenant=%d key=%d agent=%s): %v",
-			tenantID, apiKeyID, agentID, err)
+			tenantID, apiKeyID, safeAgentID, err)
 	}
+}
+
+func firstNonEmptyOpenAIHeader(c *gin.Context, userField string) string {
+	for _, v := range []string{
+		c.GetHeader("X-Session-ID"),
+		c.GetHeader("X-Conversation-ID"),
+		userField,
+	} {
+		if s := strings.TrimSpace(v); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func extractOpenAIRequestID(c *gin.Context, fallback string) string {
+	if reqID, ok := c.Request.Context().Value(types.RequestIDContextKey).(string); ok && strings.TrimSpace(reqID) != "" {
+		return strings.TrimSpace(reqID)
+	}
+	if h := strings.TrimSpace(c.GetHeader("X-Request-ID")); h != "" {
+		return h
+	}
+	return fallback
+}
+
+func classifyOpenAIError(agentID string, err error) (int, string, string) {
+	if errors.Is(err, service.ErrOpenAIAgentNotFound) {
+		return http.StatusNotFound, "invalid_request_error", fmt.Sprintf("agent %q not found", agentID)
+	}
+	if appErr, ok := apperrors.IsAppError(err); ok {
+		code := appErr.HTTPCode
+		if code == http.StatusForbidden {
+			return http.StatusForbidden, "content_filter_error", appErr.Message
+		}
+		if code == http.StatusTooManyRequests {
+			return http.StatusTooManyRequests, "rate_limit_error", appErr.Message
+		}
+		if code >= 400 && code < 500 {
+			return code, "invalid_request_error", appErr.Message
+		}
+	}
+	return http.StatusInternalServerError, "server_error", "internal server error"
 }
 
 func parseUsageTimeRange(c *gin.Context) (time.Time, time.Time, error) {

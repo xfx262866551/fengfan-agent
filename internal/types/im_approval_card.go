@@ -13,6 +13,8 @@ const (
 	// IMApprovalTypeSupervisorDirective 是上级交互指令的 IM 卡片（任务181/A92）。
 	// 与审批卡区分开：统计与清理口径不同，混用会污染审批台账。
 	IMApprovalTypeSupervisorDirective = "supervisor_directive"
+	// IMApprovalTypeAgentWorkflow 是 S1 可视化 Agent 工作流人工审批节点的 IM 卡片。
+	IMApprovalTypeAgentWorkflow = "agent_workflow"
 
 	IMApprovalStatusPending    = "pending"
 	IMApprovalStatusProcessing = "processing"

@@ -38,6 +38,8 @@ const (
 	MyTodoKindAgentPrompt MyTodoKind = "agent_prompt"
 	// MyTodoKindAutomationApproval：待我授权的自动化审批。
 	MyTodoKindAutomationApproval MyTodoKind = "automation_approval"
+	// MyTodoKindWorkflowApproval：待我审批的 S1 可视化 Agent 工作流节点。
+	MyTodoKindWorkflowApproval MyTodoKind = "workflow_approval"
 	// MyTodoKindNotification：未读站内通知。
 	MyTodoKindNotification MyTodoKind = "notification"
 )
@@ -126,14 +128,20 @@ type MyTodoNotificationSource interface {
 	List(ctx context.Context, limit int, unreadOnly bool, cursor string) (*NotificationPage, error)
 }
 
-// MyTodoAggregator 聚合五路待办。
+// MyTodoWorkflowApprovalSource 提供「待我审批的 S1 可视化工作流人工审批节点」。
+type MyTodoWorkflowApprovalSource interface {
+	ListPendingWorkflowApprovalsForUser(ctx context.Context, limit int) ([]WorkflowWaitingApprovalTodo, error)
+}
+
+// MyTodoAggregator 聚合多路待办。
 type MyTodoAggregator struct {
-	directives    MyTodoDirectiveSource
-	documents     MyTodoDocumentSource
-	agentPrompts  MyTodoAgentPromptSource
-	automations   MyTodoAutomationSource
-	notifications MyTodoNotificationSource
-	now           func() time.Time
+	directives        MyTodoDirectiveSource
+	documents         MyTodoDocumentSource
+	agentPrompts      MyTodoAgentPromptSource
+	automations       MyTodoAutomationSource
+	workflowApprovals MyTodoWorkflowApprovalSource
+	notifications     MyTodoNotificationSource
+	now               func() time.Time
 }
 
 // myTodoPerSourceLimit 是每路的取数上限。
@@ -163,6 +171,14 @@ func NewMyTodoAggregator(
 	}
 }
 
+// WithWorkflowApprovals 挂载 S1 工作流人工审批节点待办源（保持原五参数构造函数兼容既有测试）。
+func (a *MyTodoAggregator) WithWorkflowApprovals(src MyTodoWorkflowApprovalSource) *MyTodoAggregator {
+	if a != nil {
+		a.workflowApprovals = src
+	}
+	return a
+}
+
 // List 并发拉取五路待办并统一排序。
 func (a *MyTodoAggregator) List(ctx context.Context) (*MyTodoList, error) {
 	out := &MyTodoList{Items: []*MyTodo{}, Counts: map[string]int{}}
@@ -181,25 +197,31 @@ func (a *MyTodoAggregator) List(ctx context.Context) (*MyTodoList, error) {
 		items []*MyTodo
 		err   error
 	}
-	ch := make(chan result, 5)
-	collect := func(kind MyTodoKind, fn func() ([]*MyTodo, error)) {
-		items, err := fn()
-		ch <- result{kind: kind, items: items, err: err}
+	type sourceTask struct {
+		kind MyTodoKind
+		fn   func() ([]*MyTodo, error)
+	}
+	tasks := []sourceTask{
+		{MyTodoKindDirective, func() ([]*MyTodo, error) { return a.listDirectives(ctx) }},
+		{MyTodoKindDocumentReview, func() ([]*MyTodo, error) { return a.listDocuments(ctx) }},
+		{MyTodoKindAgentPrompt, func() ([]*MyTodo, error) { return a.listAgentPrompts(ctx) }},
+		{MyTodoKindAutomationApproval, func() ([]*MyTodo, error) { return a.listAutomations(ctx) }},
+		{MyTodoKindWorkflowApproval, func() ([]*MyTodo, error) { return a.listWorkflowApprovals(ctx) }},
+		{MyTodoKindNotification, func() ([]*MyTodo, error) { return a.listNotifications(ctx) }},
 	}
 
-	go func() { collect(MyTodoKindDirective, func() ([]*MyTodo, error) { return a.listDirectives(ctx) }) }()
-	go func() { collect(MyTodoKindDocumentReview, func() ([]*MyTodo, error) { return a.listDocuments(ctx) }) }()
-	go func() { collect(MyTodoKindAgentPrompt, func() ([]*MyTodo, error) { return a.listAgentPrompts(ctx) }) }()
-	go func() {
-		collect(MyTodoKindAutomationApproval, func() ([]*MyTodo, error) { return a.listAutomations(ctx) })
-	}()
-	go func() {
-		collect(MyTodoKindNotification, func() ([]*MyTodo, error) { return a.listNotifications(ctx) })
-	}()
+	ch := make(chan result, len(tasks))
+	for _, tk := range tasks {
+		tk := tk
+		go func() {
+			items, err := tk.fn()
+			ch <- result{kind: tk.kind, items: items, err: err}
+		}()
+	}
 
 	// 必须在**固定次数**的接收之后才返回：任何一条路径提前 return 就会
 	// 留下仍在跑的 goroutine，向已无接收者的 channel 写入会永久阻塞（泄漏）。
-	for i := 0; i < 5; i++ {
+	for i := 0; i < len(tasks); i++ {
 		res := <-ch
 		if res.err != nil {
 			// 单路失败只降级，不清空整页（首页全空比少一类更糟）。
@@ -423,6 +445,37 @@ func (a *MyTodoAggregator) listNotifications(ctx context.Context) ([]*MyTodo, er
 			DeepLink:  link,
 			// 通知本身可能已含摘要，预填词保持泛化，避免把正文带进对话。
 			AssistantPrompt: "帮我看看这条通知需要我做什么",
+		})
+	}
+	return out, nil
+}
+
+func (a *MyTodoAggregator) listWorkflowApprovals(ctx context.Context) ([]*MyTodo, error) {
+	if a.workflowApprovals == nil {
+		return nil, nil
+	}
+	rows, err := a.workflowApprovals.ListPendingWorkflowApprovalsForUser(ctx, myTodoPerSourceLimit)
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	out := make([]*MyTodo, 0, len(rows))
+	for _, row := range rows {
+		if row.ExecutionID == "" || row.WorkflowID == "" || row.RunID == "" {
+			continue
+		}
+		summary := ""
+		if strings.TrimSpace(row.NodeLabel) != "" {
+			summary = "审批节点：" + strings.TrimSpace(row.NodeLabel)
+		}
+		out = append(out, &MyTodo{
+			ID:              row.ExecutionID,
+			Kind:            MyTodoKindWorkflowApproval,
+			Urgency:         MyTodoUrgencyHigh,
+			Title:           truncateMyTodoRunes(firstNonEmptyStr(row.Title, "工作流人工审批待处理"), 120),
+			Summary:         truncateMyTodoRunes(summary, 200),
+			CreatedAt:       formatTodoTime(row.CreatedAt),
+			DeepLink:        "/platform/workflows?id=" + row.WorkflowID + "&run_id=" + row.RunID,
+			AssistantPrompt: "帮我查看这条待审批的工作流运行状态",
 		})
 	}
 	return out, nil
