@@ -289,10 +289,26 @@ function toRfc3339(date: string, endOfDay: boolean): string {
   return Number.isFinite(parsed.getTime()) ? parsed.toISOString() : ''
 }
 
+function parseAITargetFilter(raw: string): {
+  target_user_id?: string
+  target_kind?: 'ai_agent' | 'ai_automation'
+  target_entity_id?: string
+} {
+  const trimmed = (raw || '').trim()
+  if (!trimmed) return {}
+  const m = trimmed.match(/^(?:ai:)?(ai_agent|ai_automation|ai-agent|ai-automation):(.+)$/)
+  if (m) {
+    const kind = m[1]!.replace('-', '_') as 'ai_agent' | 'ai_automation'
+    return { target_kind: kind, target_entity_id: m[2]!.trim() }
+  }
+  return { target_user_id: trimmed }
+}
+
 function currentQuery(includeLimit = true): DirectiveListQuery {
+  const parsedTarget = parseAITargetFilter(filters.target_user_id)
   return {
     sender_user_id: filters.sender_user_id || undefined,
-    target_user_id: filters.target_user_id || undefined,
+    ...parsedTarget,
     directive_type: filters.directive_type || undefined,
     status: filters.status || undefined,
     since: toRfc3339(sinceDate.value, false) || undefined,

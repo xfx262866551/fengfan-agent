@@ -3310,6 +3310,12 @@ export function createOfficeIsometricStage(
     if (activeRooms.length > 0 && cameraAutoFraming) {
       updatePlinthTargetFromRooms(activeRooms)
     }
+    if (paused) {
+      controls.update()
+      lightingPipeline.render()
+      labelRenderer.render(scene, camera)
+      deoverlapLabels(0.28)
+    }
   }
 
   const resizeObserver = new ResizeObserver(() => resize())

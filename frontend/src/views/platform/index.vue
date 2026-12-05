@@ -76,7 +76,7 @@ const isHeavyManagementRoute = computed(() => route.meta?.heavyManagement === tr
  * **没有任何回办公室的入口**（页面被困）。所以左栏隐藏时全量挂载。
  */
 const showClassicSidebar = computed(
-  () => route.name !== 'officeCollaboration' && uiStore.classicSidebarVisible,
+  () => uiStore.classicSidebarVisible,
 )
 
 const showPlatformTopNav = computed(

@@ -674,3 +674,68 @@ func TestLifecycleClosesActiveHumanAndAIDirectives(t *testing.T) {
 	assert.Equal(t, "本周五前完成交接", gotHuman.Content)
 	assert.Contains(t, gotHuman.ReplySummary, "member offboarded")
 }
+
+func TestAIAutomationDirectiveExecutesAsSenderNotOwnerAndDefaultLedgerIncludesOwnAI(t *testing.T) {
+	env := newAIDirectiveTestEnv(t)
+	env.sessions.qaDone = make(chan struct{})
+	lisiCtx := aiCallerCtx(11, "u-lisi", types.TenantRoleViewer)
+	adminCtx := aiCallerCtx(11, "u-dept-admin", types.TenantRoleAdmin)
+
+	// auto-rd-on is owned by u-dept-admin, while u-lisi (viewer) sends & confirms the directive.
+	created, err := env.svc.CreateAIDirective(lisiCtx, types.DirectiveCreateInput{
+		TargetKind:     types.DirectiveTargetAIAutomation,
+		TargetEntityID: "auto-rd-on",
+		Title:          "按指令汇总今日异常单",
+		Content:        "AUTOMATION_SECRET_BODY_ONLY_FOR_LISI",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, types.DirectiveStatusPendingConfirmation, created.Status)
+
+	env.presence.TouchUserActivity(11, "u-lisi")
+	confirmed, err := env.svc.ConfirmAIDirective(lisiCtx, created.ID)
+	require.NoError(t, err)
+	assert.NotEmpty(t, confirmed.ExecutionSessionID)
+
+	select {
+	case <-env.sessions.qaDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for automation directive AgentQA")
+	}
+
+	require.Eventually(t, func() bool {
+		r, gErr := env.svc.repo.GetDirective(context.Background(), created.ID)
+		return gErr == nil && r != nil && r.Status == types.DirectiveStatusCompleted
+	}, 2*time.Second, 20*time.Millisecond)
+
+	// 1) Must execute strictly as u-lisi (viewer), NEVER escalating to u-dept-admin (automation owner).
+	env.sessions.mu.Lock()
+	require.NotEmpty(t, env.sessions.createdSession)
+	lastSess := env.sessions.createdSession[len(env.sessions.createdSession)-1]
+	lastCaller := env.sessions.qaCaller[len(env.sessions.qaCaller)-1]
+	env.sessions.mu.Unlock()
+	assert.Equal(t, "u-lisi", lastSess.UserID)
+	assert.Equal(t, "u-lisi", lastCaller.UserID)
+	assert.Equal(t, types.TenantRoleViewer, lastCaller.Role)
+
+	// 2) Directive content must be included in user message, and hidden from non-sender admin.
+	env.messages.mu.Lock()
+	require.NotEmpty(t, env.messages.created)
+	assert.Contains(t, env.messages.created[0].Content, "AUTOMATION_SECRET_BODY_ONLY_FOR_LISI")
+	env.messages.mu.Unlock()
+
+	adminRows, _, err := env.svc.ListDirectives(adminCtx, types.DirectiveListQuery{
+		TargetKind:     types.DirectiveTargetAIAutomation,
+		TargetEntityID: "auto-rd-on",
+	})
+	require.NoError(t, err)
+	require.Len(t, adminRows, 1)
+	assert.Empty(t, adminRows[0].Content)
+	assert.Empty(t, adminRows[0].ExecutionSessionID)
+
+	// 3) Employee opening default ledger (no filters) sees both human directives to them AND their own AI directives.
+	defaultRows, _, err := env.svc.ListDirectives(lisiCtx, types.DirectiveListQuery{})
+	require.NoError(t, err)
+	require.Len(t, defaultRows, 1)
+	assert.Equal(t, created.ID, defaultRows[0].ID)
+	assert.Contains(t, defaultRows[0].Content, "AUTOMATION_SECRET_BODY_ONLY_FOR_LISI")
+}

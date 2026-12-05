@@ -750,12 +750,16 @@ func (s *SupervisorDirectiveService) ListDirectives(
 			return nil, 0, types.ErrDirectiveForbidden
 		}
 		// 任务194/A105：普通员工查 AI 工位指令（按 target_kind / target_entity_id / 本人 sender_user_id）
-		// 时锁定为「本人发出 + 本部门」，否则保持既有行为「只看发给本人的真人批示」。
+		// 时锁定为「本人发出 + 本部门」；显式查 target_user_id=本人时仅返回发给本人的真人批示；
+		// 无目标筛选打开默认台账时联合返回「发给本人的真人批示 + 本人向本部门 AI 发出的指令」。
 		if q.TargetKind.IsAITarget() || q.TargetEntityID != "" || (q.SenderUserID == caller.UserID && q.TargetUserID == "") {
 			q.SenderUserID = caller.UserID
 			q.TargetDeptTenantID = caller.TenantID
-		} else {
+		} else if q.TargetUserID == caller.UserID {
 			q.TargetUserID = caller.UserID
+		} else {
+			q.EmployeeDefaultUserID = caller.UserID
+			q.EmployeeDefaultDeptID = caller.TenantID
 		}
 	}
 	rows, total, err := s.repo.ListDirectives(ctx, q)

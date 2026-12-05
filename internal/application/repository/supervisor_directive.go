@@ -154,14 +154,24 @@ func (r *supervisorDirectiveRepository) ListDirectives(
 ) ([]*types.SupervisorDirective, int64, error) {
 	query := r.db.WithContext(ctx).Model(&types.SupervisorDirective{}).
 		Where("company_tenant_id = ?", q.CompanyTenantID)
-	if q.TargetDeptTenantID != 0 {
-		query = query.Where("target_dept_tenant_id = ?", q.TargetDeptTenantID)
-	}
-	if q.TargetUserID != "" {
-		query = query.Where("target_user_id = ?", q.TargetUserID)
-	}
-	if q.SenderUserID != "" {
-		query = query.Where("sender_user_id = ?", q.SenderUserID)
+	if q.EmployeeDefaultUserID != "" {
+		query = query.Where(
+			"(target_user_id = ?) OR (sender_user_id = ? AND target_dept_tenant_id = ? AND target_kind IN ?)",
+			q.EmployeeDefaultUserID,
+			q.EmployeeDefaultUserID,
+			q.EmployeeDefaultDeptID,
+			[]string{string(types.DirectiveTargetAIAgent), string(types.DirectiveTargetAIAutomation)},
+		)
+	} else {
+		if q.TargetDeptTenantID != 0 {
+			query = query.Where("target_dept_tenant_id = ?", q.TargetDeptTenantID)
+		}
+		if q.TargetUserID != "" {
+			query = query.Where("target_user_id = ?", q.TargetUserID)
+		}
+		if q.SenderUserID != "" {
+			query = query.Where("sender_user_id = ?", q.SenderUserID)
+		}
 	}
 	if q.TargetKind != "" {
 		query = query.Where("target_kind = ?", string(q.TargetKind))

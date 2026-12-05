@@ -501,9 +501,18 @@
 
           <div class="office-char-pop__actions">
             <button
-              v-if="selectedEmployee.backendUserId"
+              v-if="selectedEmployee.backendUserId === authStore.user?.id"
               type="button"
               class="office-clay-capsule is-primary"
+              @click="charQuickBarOpen = false; consoleVisible = true"
+            >
+              <span>个人控制台</span>
+            </button>
+            <button
+              v-if="selectedEmployee.backendUserId"
+              type="button"
+              class="office-clay-capsule"
+              :class="{ 'is-primary': selectedEmployee.backendUserId !== authStore.user?.id }"
               @click="openDirectiveDrawerFor(selectedEmployee.backendUserId)"
             >
               <span>
@@ -596,15 +605,20 @@
         </div>
 
         <!-- 2D 平面图 / 列表降级视图 -->
+        <div v-if="effectiveMode === '2d' && plan2dDeptId > 0" class="office-2d-back-bar">
+          <button type="button" class="office-clay-capsule" @click="plan2dDeptId = 0">
+            <span>← 返回园区平面总览</span>
+          </button>
+        </div>
         <Office2DFloorPlan
           v-if="effectiveMode === '2d'"
           class="office-embedded-alt"
           :night="isNightMode"
-          :members="simMappedMembers"
+          :members="plan2dDeptId > 0 ? simMappedMembers.filter((m) => m.dept_tenant_id === plan2dDeptId) : simMappedMembers"
           :screen-saver="screenSaver"
           :selected-ids="selectedIds"
           :selectable="canBatch"
-          :campus-view="campusView"
+          :campus-view="plan2dDeptId > 0 ? 'department' : campusView"
           :active-floor="activeFloor"
           :floors="campusFloors"
           :rooms="simMappedRooms"
@@ -1333,7 +1347,8 @@ const ledgerPresetUser = ref('')
 const consoleVisible = ref(false)
 const configVisible = ref(false)
 const configInitialTab = ref<'brand' | 'seats'>('brand')
-const chatDockOpen = ref(false)
+const chatDockOpen = ref(true)
+const plan2dDeptId = ref(0)
 const leftDrawerOpen = ref(false)
 const rightDrawerOpen = ref(false)
 const charQuickBarOpen = ref(false)
@@ -1871,6 +1886,9 @@ function syncStageAtmosphere() {
 
 async function refreshRealWeather() {
   if (!useRealWeather.value) return
+  if (typeof window !== 'undefined' && (window as any).__RUNTIME_CONFIG__?.ENABLE_EXTERNAL_WEATHER !== 'true') {
+    return
+  }
   const snap = await fetchRealWeather()
   if (snap) {
     realWeather.value = snap
@@ -2207,8 +2225,14 @@ const campusRoomsByFloor = computed<Record<number, CampusRoom[]>>(() => {
   return out
 })
 
-const simMappedMembers = computed<OfficePresenceItem[]>(() =>
-  simSnapshot.value.filteredEmployees.map((emp, index) => {
+const simMappedMembers = computed<OfficePresenceItem[]>(() => {
+  const rawById = new Map<string, OfficePresenceItem>()
+  for (const it of items.value) {
+    if (it.user_id) rawById.set(it.user_id, it)
+  }
+  return simSnapshot.value.filteredEmployees.map((emp, index) => {
+    const uid = emp.backendUserId || emp.id
+    const raw = rawById.get(uid)
     const deptIdx = simSnapshot.value.departments.findIndex((d) => d.id === emp.deptId)
     const dept = simSnapshot.value.departments[deptIdx]
     const statusMap: Record<SimEmployeeStatus, OfficePresenceItem['status']> = {
@@ -2218,26 +2242,27 @@ const simMappedMembers = computed<OfficePresenceItem[]>(() =>
       offline: 'idle',
     }
     return {
-      user_id: emp.backendUserId || emp.id,
-      user_name: emp.name,
-      dept_tenant_id: emp.backendDeptTenantId ?? dept?.backendTenantId ?? 1,
-      dept_name: dept?.name || '办公区',
-      status: statusMap[emp.status],
-      screen_badge: emp.screenBadge || EMPLOYEE_STATUS_META[emp.status].label,
-      topic_label: emp.role,
-      pending_directive_count: emp.pendingDirectiveCount ?? 0,
-      seat_kind: emp.seatKind,
-      ai_entity_id: emp.aiEntityId,
-      seat_index: emp.seatIndex ?? index + 1,
-      job_title: emp.role,
-      job_category: emp.jobCategory,
+      user_id: uid,
+      user_name: raw?.user_name || emp.name,
+      dept_tenant_id: raw?.dept_tenant_id ?? emp.backendDeptTenantId ?? dept?.backendTenantId ?? 1,
+      dept_name: raw?.dept_name || dept?.name || '办公区',
+      status: raw?.status || statusMap[emp.status],
+      screen_badge: raw?.screen_badge || emp.screenBadge || EMPLOYEE_STATUS_META[emp.status].label,
+      topic_label: raw?.topic_label || emp.role,
+      pending_directive_count: raw?.pending_directive_count ?? emp.pendingDirectiveCount ?? 0,
+      seat_kind: raw?.seat_kind ?? emp.seatKind,
+      ai_entity_id: raw?.ai_entity_id ?? emp.aiEntityId,
+      seat_index: raw?.seat_index ?? emp.seatIndex ?? index + 1,
+      job_title: raw?.job_title || emp.role,
+      job_category: raw?.job_category || emp.jobCategory,
       online_state:
-        emp.status === 'offline' ? 'offline' : emp.status === 'break' ? 'idle' : 'working',
-      since: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
+        raw?.online_state ||
+        (emp.status === 'offline' ? 'offline' : emp.status === 'break' ? 'idle' : 'working'),
+      since: raw?.since || new Date().toISOString(),
+      updated_at: raw?.updated_at || new Date().toISOString(),
     } as OfficePresenceItem
-  }),
-)
+  })
+})
 
 const activeDeptTenantId = computed(() => {
   if (campusView.value === 'overview') return deptTenantId.value
@@ -2568,6 +2593,9 @@ function onPickAltMember(userId: string) {
 }
 
 function onPickAltRoom(roomTenantId: number) {
+  if (effectiveMode.value === '2d' && roomTenantId > 0) {
+    plan2dDeptId.value = roomTenantId
+  }
   const dept = simSnapshot.value.departments.find(
     (d, i) => (d.backendTenantId ?? i + 100) === roomTenantId,
   )
@@ -2583,7 +2611,10 @@ function openDirectiveDrawerFor(userId: string) {
   charQuickBarOpen.value = false
   rightDrawerOpen.value = false
   drawerVisible.value = true
-  onFocusMember(userId)
+  const emp = simSnapshot.value.employees.find((e) => e.backendUserId === userId)
+  if (emp) {
+    simEngine.select({ kind: 'employee', id: emp.id })
+  }
 }
 
 function onDrawerSwitchTarget(nextUserId: string) {
@@ -2703,14 +2734,22 @@ function openLedger(userId?: string) {
   ledgerVisible.value = true
 }
 
+function isHumanSelectableId(userId: string): boolean {
+  if (!userId || userId.startsWith('ai:')) return false
+  const found = items.value.find((m) => m.user_id === userId)
+  if (found && found.seat_kind && found.seat_kind !== 'human') return false
+  return true
+}
+
 function toggleSelect(userId: string) {
+  if (!isHumanSelectableId(userId)) return
   const index = selectedIds.value.indexOf(userId)
   if (index >= 0) selectedIds.value.splice(index, 1)
   else selectedIds.value.push(userId)
 }
 
 function setSelection(userIds: string[]) {
-  selectedIds.value = [...userIds]
+  selectedIds.value = userIds.filter(isHumanSelectableId)
 }
 
 function openBulkDrawer() {
@@ -4787,11 +4826,24 @@ export default { name: 'OfficeCollaborationView' }
   }
 }
 
+.office-2d-back-bar {
+  position: absolute;
+  top: 12px;
+  left: 16px;
+  z-index: var(--office-z-hud);
+}
+
 @media (max-width: 767px) {
   .office-view {
     padding: 8px;
     gap: 8px;
-    grid-template-rows: 48px minmax(0, 1fr) 48px;
+    grid-template-rows: auto minmax(0, 1fr) 48px;
+  }
+
+  .office-topbar {
+    flex-wrap: wrap;
+    overflow-x: auto;
+    max-width: 100%;
   }
 
   .office-clock-badge {

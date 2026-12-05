@@ -86,7 +86,7 @@ func (e *RealDirectiveAIExecutor) ExecuteAIDirective(
 	case types.DirectiveTargetAIAgent:
 		return e.executeAgent(ctx, directive, callerUserID, onComplete)
 	case types.DirectiveTargetAIAutomation:
-		return e.executeAutomation(ctx, directive, onComplete)
+		return e.executeAutomation(ctx, directive, callerUserID, onComplete)
 	default:
 		return "", types.ErrDirectiveInvalid
 	}
@@ -253,8 +253,162 @@ func (e *RealDirectiveAIExecutor) executeAgent(
 func (e *RealDirectiveAIExecutor) executeAutomation(
 	ctx context.Context,
 	directive *types.SupervisorDirective,
+	callerUserID string,
 	onComplete DirectiveAICompleteFunc,
 ) (string, error) {
+	// 优先走发起人本人归属的独立助手会话执行（R5.2 / R5.3：严禁切换为自动化属主身份提权，
+	// 确保指令标题与正文真实传入、会话与产出仅归属发起人本人可见）。
+	if e.db != nil && e.sessions != nil && e.messages != nil {
+		caller := types.CallerFromContext(ctx)
+		if caller.UserID == "" || caller.UserID != callerUserID || caller.TenantID == 0 {
+			return "", werrors.NewUnauthorizedError("missing sender caller identity")
+		}
+		var auto types.Automation
+		if err := e.db.WithContext(ctx).
+			Where("id = ? AND tenant_id = ? AND enabled = ? AND office_seat_enabled = ? AND deleted_at IS NULL",
+				directive.TargetEntityID, directive.TargetDeptTenantID, true, true).
+			First(&auto).Error; err != nil {
+			return "", werrors.NewForbiddenError("target AI automation is no longer eligible")
+		}
+
+		now := e.now()
+		session := &types.Session{
+			ID:       uuid.NewString(),
+			TenantID: caller.TenantID,
+			UserID:   caller.UserID,
+			Kind:     types.SessionKindAssistant,
+			Title:    clipRunes(directive.Title, 200),
+			LastRequestState: &types.SessionLastRequestState{
+				AgentID:      types.BuiltinSmartReasoningID,
+				AgentEnabled: true,
+				ModelID:      auto.ModelID,
+			},
+			CreatedAt: now,
+			UpdatedAt: now,
+		}
+		createdSession, err := e.sessions.CreateSession(ctx, session)
+		if err != nil {
+			return "", fmt.Errorf("create automation directive session: %w", err)
+		}
+
+		var qParts []string
+		if baseInst := strings.TrimSpace(auto.Instruction); baseInst != "" {
+			qParts = append(qParts, fmt.Sprintf("【部门自动化基线：%s】\n%s", auto.Name, baseInst))
+		}
+		directiveText := strings.TrimSpace(directive.Title)
+		if body := strings.TrimSpace(directive.Content); body != "" {
+			directiveText = directiveText + "\n\n" + body
+		}
+		qParts = append(qParts, "【本次指令】\n"+directiveText)
+		query := strings.Join(qParts, "\n\n")
+
+		requestID := uuid.NewString()
+		userMsg, err := e.messages.CreateMessage(ctx, &types.Message{
+			SessionID:   createdSession.ID,
+			RequestID:   requestID,
+			Role:        "user",
+			Content:     query,
+			IsCompleted: true,
+			CreatedAt:   now,
+			Channel:     types.ChannelWeb,
+		})
+		if err != nil {
+			return "", fmt.Errorf("create automation directive user message: %w", err)
+		}
+		answer, err := e.messages.CreateMessage(ctx, &types.Message{
+			SessionID:     createdSession.ID,
+			RequestID:     requestID,
+			Role:          "assistant",
+			IsCompleted:   false,
+			CreatedAt:     now,
+			Channel:       types.ChannelWeb,
+			AgentID:       types.BuiltinSmartReasoningID,
+			AgentTenantID: auto.TenantID,
+		})
+		if err != nil {
+			return "", fmt.Errorf("create automation directive assistant message: %w", err)
+		}
+
+		bgBase := context.WithoutCancel(ctx)
+		directiveID := directive.ID
+		modelID := auto.ModelID
+		go func() {
+			runCtx, cancel := context.WithTimeout(bgBase, aiDirectiveExecTimeout)
+			defer cancel()
+
+			bus := event.NewEventBus()
+			var mu sync.Mutex
+			var runErr error
+			bus.On(event.EventAgentComplete, func(_ context.Context, evt event.Event) error {
+				data, ok := evt.Data.(event.AgentCompleteData)
+				if !ok {
+					return nil
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				answer.Content = data.FinalAnswer
+				answer.AgentDurationMs = data.TotalDurationMs
+				if steps, ok := data.AgentSteps.([]types.AgentStep); ok {
+					answer.AgentSteps = tools.SanitizeAgentStepsForStorage(steps)
+				}
+				if u, ok := data.Usage.(*types.TokenUsage); ok {
+					answer.Usage = u
+				}
+				return nil
+			})
+			bus.On(event.EventError, func(_ context.Context, evt event.Event) error {
+				if data, ok := evt.Data.(event.ErrorData); ok {
+					mu.Lock()
+					runErr = fmt.Errorf("%s", data.Error)
+					mu.Unlock()
+				}
+				return nil
+			})
+
+			qaErr := func() (err error) {
+				defer func() {
+					if p := recover(); p != nil {
+						err = fmt.Errorf("automation directive panicked: %v", p)
+					}
+				}()
+				return e.sessions.AgentQA(runCtx, &types.QARequest{
+					Session:            createdSession,
+					Query:              query,
+					AssistantMessageID: answer.ID,
+					UserMessageID:      userMsg.ID,
+					SummaryModelID:     modelID,
+					Mode:               types.RunModeAttended,
+				}, bus)
+			}()
+
+			mu.Lock()
+			if qaErr == nil {
+				qaErr = runErr
+			}
+			answer.IsCompleted = true
+			answer.UpdatedAt = e.now()
+			if qaErr != nil && strings.TrimSpace(answer.Content) == "" {
+				answer.Content = "AI 指令执行失败，请稍后重试。"
+			}
+			mu.Unlock()
+
+			persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(runCtx), 10*time.Second)
+			defer persistCancel()
+			if updateErr := e.messages.UpdateMessage(persistCtx, answer); updateErr != nil {
+				logger.Warnf(persistCtx, "update AI automation directive answer failed directive=%s: %v", directiveID, updateErr)
+			}
+			if onComplete != nil {
+				if qaErr != nil {
+					onComplete(persistCtx, directiveID, types.DirectiveStatusFailed, "", "automation_execution_failed")
+				} else {
+					onComplete(persistCtx, directiveID, types.DirectiveStatusCompleted, createdSession.ID, "automation_execution_completed")
+				}
+			}
+		}()
+
+		return createdSession.ID, nil
+	}
+
 	if e.automations == nil {
 		return "", werrors.NewServiceUnavailableError("automation subsystem is not configured")
 	}
@@ -285,7 +439,8 @@ func (e *RealDirectiveAIExecutor) executeAutomation(
 					case types.AutomationRunSucceeded:
 						onComplete(context.WithoutCancel(watchCtx), directiveID, types.DirectiveStatusCompleted, cur.SessionID, "automation_execution_completed")
 						return
-					case types.AutomationRunFailed, types.AutomationRunCancelled:
+					case types.AutomationRunFailed, types.AutomationRunCancelled,
+						types.AutomationRunSkipped, types.AutomationRunNeedsAttention:
 						onComplete(context.WithoutCancel(watchCtx), directiveID, types.DirectiveStatusFailed, cur.SessionID, "automation_execution_failed")
 						return
 					}

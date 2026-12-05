@@ -258,6 +258,10 @@ type DirectiveListQuery struct {
 	Until  time.Time
 	Limit  int
 	Offset int
+	// EmployeeDefaultUserID / EmployeeDefaultDeptID 由服务端在普通员工未指定目标筛选时自动注入，
+	// 联合返回「发给本人的真人批示」与「本人在本部门向共享 AI 工位发出的指令」。
+	EmployeeDefaultUserID string
+	EmployeeDefaultDeptID uint64
 }
 
 // DirectiveAuditAction 是审计动作名。
