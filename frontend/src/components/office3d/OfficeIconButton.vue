@@ -304,16 +304,14 @@ onBeforeUnmount(() => {
   justify-content: center;
   padding: 0;
   border-radius: var(--app-radius-lg);
-  border: 1.5px solid var(--office-btn-border, #fffaf2);
-  background: var(--office-btn-bg, linear-gradient(180deg, #ffffff 0%, #f6ebdc 52%, #e9d5bc 100%));
-  color: var(--office-btn-fg, #3b2f24);
+  border: 1px solid var(--office-btn-border, #e2d2bc);
+  background: var(--office-btn-bg, linear-gradient(180deg, #fcf9f4 0%, #f1e6d7 100%));
+  color: var(--office-btn-fg, #2e251d);
   box-shadow: var(
     --office-btn-shadow,
-    inset 0 2.5px 1.5px rgba(255, 255, 255, 0.98),
-    inset 0 -3.5px 5px rgba(154, 115, 74, 0.28),
-    0 4.5px 0 #c2a582,
-    0 9px 18px rgba(56, 34, 12, 0.2),
-    0 3px 6px rgba(56, 34, 12, 0.12)
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 2px 0 #cbb497,
+    0 4px 10px rgba(46, 37, 29, 0.1)
   );
   cursor: pointer;
   outline: none;
@@ -326,16 +324,16 @@ onBeforeUnmount(() => {
     color var(--app-motion-fast) ease;
 }
 
-/* 顶部柔和曲面高光罩，强化 3D 浮雕釉面/拉丝金属立体触感 */
+/* 顶部克制哑光陶釉边缘微光（收敛塑料反光感，保留柔和陶瓷质感） */
 .office-icon-btn::before {
   content: '';
   position: absolute;
   inset: 1px 2px auto 2px;
-  height: 46%;
+  height: 36%;
   border-radius: var(--app-radius-md) var(--app-radius-md) 50% 50%;
   background: var(
     --office-btn-sheen,
-    linear-gradient(180deg, rgba(255, 255, 255, 0.72) 0%, rgba(255, 255, 255, 0) 100%)
+    linear-gradient(180deg, rgba(255, 255, 255, 0.32) 0%, rgba(255, 255, 255, 0) 100%)
   );
   pointer-events: none;
 }
@@ -377,129 +375,120 @@ onBeforeUnmount(() => {
   height: 24px;
 }
 
-/* hover 立体微抬 + 图标放大 1.1 倍；active 实体键帽按压回弹 */
+/* hover 轻柔微抬 + 克制响应；active 细腻按压反馈 */
 .office-icon-btn:hover:not(:disabled) {
-  transform: translateY(-2px);
-  border-color: var(--office-btn-hover-border, #ffffff);
+  transform: translateY(-1px);
+  border-color: var(--office-btn-hover-border, #c8b295);
   background: var(
     --office-btn-hover-bg,
-    linear-gradient(180deg, #ffffff 0%, #fbf3e8 55%, #f0dfc8 100%)
+    linear-gradient(180deg, #ffffff 0%, #f5ece0 100%)
   );
-  color: var(--office-btn-hover-fg, #2563eb);
+  color: var(--office-btn-hover-fg, #2f5d62);
   box-shadow: var(
     --office-btn-hover-shadow,
-    inset 0 2.5px 2px rgba(255, 255, 255, 0.99),
-    inset 0 -3.5px 5px rgba(154, 115, 74, 0.24),
-    0 5.5px 0 #bda07c,
-    0 12px 22px rgba(59, 130, 246, 0.2),
-    0 5px 10px rgba(56, 34, 12, 0.16)
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 3px 0 #bfa688,
+    0 6px 14px rgba(46, 37, 29, 0.14)
   );
 }
 
 .office-icon-btn:hover:not(:disabled) .office-icon-btn__svg {
-  transform: scale(1.1);
+  transform: scale(1.03);
 }
 
 .office-icon-btn:active:not(:disabled) {
-  transform: translateY(3px) scale(0.97);
+  transform: translateY(1.5px);
   box-shadow: var(
     --office-btn-active-shadow,
-    inset 0 2px 3px rgba(86, 58, 32, 0.22),
-    0 1.5px 0 #c2a582,
-    0 2px 5px rgba(56, 34, 12, 0.16)
+    inset 0 1px 2px rgba(46, 37, 29, 0.16),
+    0 1px 0 #c2a582
   );
 }
 
+/* 主强调键帽：青瓷深釉（Celadon Glaze），与素胎暖石自然呼应 */
 .office-icon-btn.is-primary {
-  border-color: #93c5fd;
-  background: linear-gradient(180deg, #82b8ff 0%, #4b8bf7 52%, #2e6de8 100%);
-  color: #ffffff;
+  border-color: #4f7f85;
+  background: linear-gradient(180deg, #386b71 0%, #2a5358 100%);
+  color: #f8faf9;
   box-shadow:
-    inset 0 2.5px 1.5px rgba(255, 255, 255, 0.65),
-    inset 0 -3.5px 5px rgba(24, 62, 178, 0.42),
-    0 4.5px 0 #1e49b2,
-    0 10px 20px rgba(37, 99, 235, 0.34);
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 2px 0 #1e3e42,
+    0 5px 12px rgba(31, 65, 69, 0.24);
 }
 
 .office-icon-btn.is-primary .office-icon-btn__svg {
-  filter: drop-shadow(0 1px 1px rgba(15, 38, 110, 0.4));
+  filter: none;
 }
 
 .office-icon-btn.is-primary:hover:not(:disabled) {
   color: #ffffff;
-  border-color: #bfdbfe;
-  background: linear-gradient(180deg, #93c4ff 0%, #5694fb 52%, #2964df 100%);
+  border-color: #5e9197;
+  background: linear-gradient(180deg, #3f767c 0%, #2e5b60 100%);
   box-shadow:
-    inset 0 2.5px 2px rgba(255, 255, 255, 0.72),
-    inset 0 -3.5px 5px rgba(24, 62, 178, 0.44),
-    0 5.5px 0 #193f9e,
-    0 12px 24px rgba(37, 99, 235, 0.42);
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 3px 0 #1b383b,
+    0 7px 14px rgba(31, 65, 69, 0.28);
 }
 
 .office-icon-btn.is-primary:active:not(:disabled) {
   box-shadow:
-    inset 0 2px 3px rgba(20, 50, 140, 0.45),
-    0 1.5px 0 #1e49b2,
-    0 3px 8px rgba(37, 99, 235, 0.28);
+    inset 0 1px 2px rgba(15, 36, 39, 0.36),
+    0 1px 0 #1e3e42;
 }
 
 .office-icon-btn.is-active {
-  border-color: #93c5fd;
-  background: linear-gradient(180deg, #f4f9ff 0%, #e0eeff 52%, #cfe3fe 100%);
-  color: #1d4ed8;
+  border-color: #9bbab9;
+  background: linear-gradient(180deg, #eef5f4 0%, #ddeae9 100%);
+  color: #24494d;
   box-shadow:
-    inset 0 2.5px 1.5px rgba(255, 255, 255, 0.94),
-    inset 0 -3px 4px rgba(59, 130, 246, 0.24),
-    0 4.5px 0 #8ab8f8,
-    0 9px 18px rgba(37, 99, 235, 0.22);
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 2px 0 #9bbab9,
+    0 4px 10px rgba(36, 73, 77, 0.14);
 }
 
 .office-icon-btn.is-ghost {
   border-color: var(--office-btn-ghost-border, rgba(213, 191, 163, 0.58));
   background: var(
     --office-btn-ghost-bg,
-    linear-gradient(180deg, rgba(255, 254, 251, 0.92) 0%, rgba(240, 224, 203, 0.92) 100%)
+    linear-gradient(180deg, rgba(252, 249, 244, 0.92) 0%, rgba(240, 228, 212, 0.92) 100%)
   );
   color: var(--office-btn-fg, #4a3b2c);
   box-shadow: var(
     --office-btn-ghost-shadow,
-    inset 0 2px 1px rgba(255, 255, 255, 0.88),
-    inset 0 -2.5px 4px rgba(154, 115, 74, 0.2),
-    0 3.5px 0 rgba(196, 168, 134, 0.82),
-    0 6px 12px rgba(56, 34, 12, 0.12)
+    inset 0 1px 0 rgba(255, 255, 255, 0.82),
+    0 2px 0 rgba(196, 168, 134, 0.72),
+    0 3px 8px rgba(46, 37, 29, 0.08)
   );
 }
 
 .office-icon-btn.is-ghost:hover:not(:disabled) {
-  border-color: var(--office-btn-hover-border, #ffffff);
+  border-color: var(--office-btn-hover-border, #c8b295);
   background: var(
     --office-btn-hover-bg,
-    linear-gradient(180deg, #ffffff 0%, #f4e6d4 100%)
+    linear-gradient(180deg, #ffffff 0%, #f4eadc 100%)
   );
-  color: var(--office-btn-hover-fg, #2563eb);
+  color: var(--office-btn-hover-fg, #2f5d62);
 }
 
-/* 危险操作（删除）：珊瑚陶土立体键帽 */
+/* 危险操作（删除）：克制赭红陶土键帽 */
 .office-icon-btn.is-danger {
-  color: #dc2626;
-  border-color: #fecdd3;
-  background: linear-gradient(180deg, #fff7f7 0%, #ffe4e7 54%, #ffd0d5 100%);
+  color: #b53a32;
+  border-color: #e6b8b3;
+  background: linear-gradient(180deg, #fdf6f5 0%, #f5e2df 100%);
   box-shadow:
-    inset 0 2.5px 1.5px rgba(255, 255, 255, 0.94),
-    inset 0 -3px 4px rgba(225, 29, 72, 0.2),
-    0 4.5px 0 #df8c91,
-    0 9px 18px rgba(185, 28, 28, 0.18);
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 2px 0 #d49b95,
+    0 4px 10px rgba(150, 46, 40, 0.12);
 }
 
 .office-icon-btn.is-danger:hover:not(:disabled) {
-  color: #b91c1c;
-  border-color: #fda4af;
-  background: linear-gradient(180deg, #ffecef 0%, #fecdd3 100%);
+  color: #992b24;
+  border-color: #d99a93;
+  background: linear-gradient(180deg, #fdf0ee 0%, #f0d5d1 100%);
   box-shadow:
-    inset 0 2.5px 1.5px rgba(255, 255, 255, 0.94),
-    inset 0 -3px 4px rgba(225, 29, 72, 0.24),
-    0 5.5px 0 #d57980,
-    0 11px 22px rgba(220, 38, 38, 0.26);
+    inset 0 1px 0 rgba(255, 255, 255, 0.88),
+    0 3px 0 #c7857e,
+    0 6px 12px rgba(150, 46, 40, 0.16);
 }
 
 .office-icon-btn:disabled {

@@ -1056,13 +1056,17 @@ export function createOfficeIsometricStage(
     const statusClass = `is-${dept.loadStatus}`
     const layout = resolveRoomLayoutSpec(dept.capacity, dept.memberCount)
     const aiPill =
-      dept.aiCount > 0 ? `<span class="iso-room-card__ai">🤖 ${dept.aiCount}</span>` : ''
+      dept.aiCount > 0 ? `<span class="iso-room-card__ai">AI ${dept.aiCount}</span>` : ''
+    const statusBadge =
+      dept.loadStatus === 'busy' || dept.loadStatus === 'full'
+        ? `<span class="iso-room-card__badge ${statusClass}">${dept.loadLabel}</span>`
+        : ''
     el.innerHTML = `
       <span class="iso-room-card__dot" style="background:${dotColor}"></span>
       <span class="iso-room-card__name"></span>
       <span class="iso-room-card__ratio" title="${layout.tierLabel}">${dept.humanCount}/${dept.capacity}</span>
       ${aiPill}
-      <span class="iso-room-card__badge ${statusClass}">${dept.loadLabel}</span>
+      ${statusBadge}
     `
     const nameNode = el.querySelector('.iso-room-card__name')
     if (nameNode) nameNode.textContent = dept.name
@@ -1078,10 +1082,9 @@ export function createOfficeIsometricStage(
     const aiClass = emp.isAI ? ' is-ai-emp' : ''
     const compactClass = compact && !highlighted ? ' is-compact' : ''
     el.className = `iso-emp-bubble is-${emp.status}${aiClass}${highlighted ? ' is-highlighted' : ''}${compactClass}`
-    const icon = emp.isAI ? '🤖' : meta.badge
     const stateText = emp.isAI ? (emp.screenBadge || 'AI 待命') : meta.label
     el.innerHTML = `
-      <span class="iso-emp-bubble__icon">${icon}</span>
+      <span class="iso-emp-bubble__dot"></span>
       <span class="iso-emp-bubble__name"></span>
       <span class="iso-emp-bubble__state">${stateText}</span>
     `
@@ -3784,8 +3787,8 @@ export function createOfficeIsometricStage(
         rainRippleMat.color.set(phase === 'night' ? '#93c5fd' : '#3b82f6')
         rainRippleMat.opacity = phase === 'night' ? 0.62 : 0.56
         targetCloudVisibleCount = 8
-        targetCloudScaleMul = 1.42
-        cloudClayMat.color.set(phase === 'night' ? '#2c3950' : phase === 'dusk' ? '#6a788b' : '#8596ab')
+        targetCloudScaleMul = 1.38
+        cloudClayMat.color.set(phase === 'night' ? '#36465f' : phase === 'dusk' ? '#8c99a8' : '#a8b7c7')
       } else if (weather === 'snow') {
         weatherParticleMat.color.set('#ffffff')
         weatherParticleMat.opacity = 0.96

@@ -19,7 +19,7 @@
             </h3>
           </div>
           <div class="office-campus__compass" aria-hidden="true">
-            <span>🧭 N ↑ · 建筑平面测绘图</span>
+            <span>N ↑ 建筑平面图</span>
           </div>
         </header>
 
@@ -57,13 +57,13 @@
             </span>
             <span v-else class="office-campus__stats">
               <span class="office-campus__stat">
-                👥 {{ t('officeCollaboration.campus.roomTotal', { count: room.totalMembers }) }}
+                {{ t('officeCollaboration.campus.roomTotal', { count: room.totalMembers }) }}
               </span>
               <span class="office-campus__stat is-working">
-                ⚡ {{ t('officeCollaboration.campus.roomWorking', { count: room.workingMembers }) }}
+                {{ t('officeCollaboration.campus.roomWorking', { count: room.workingMembers }) }}
               </span>
               <span v-if="room.aiSeatCount > 0" class="office-campus__stat is-ai">
-                🤖 {{ t('officeCollaboration.campus.roomAI', { count: room.aiSeatCount }) }}
+                {{ t('officeCollaboration.campus.roomAI', { count: room.aiSeatCount }) }}
               </span>
             </span>
 
@@ -90,12 +90,12 @@
           </button>
         </div>
 
-        <!-- 连通前厅与共享能量水吧长廊示意条 -->
+        <!-- 连通前厅与公共连廊区 -->
         <footer class="office-campus__atrium" aria-hidden="true">
-          <span>🛋️ 手捏软泥洽谈沙发岛</span>
-          <span>🏛️ 陶土迎宾接待台 · 砂岩步石连廊</span>
-          <span>☕ 手工陶艺手冲咖啡角</span>
-          <span>⛲ 素烧水景钵与复古陶土钟塔</span>
+          <span>洽谈区</span>
+          <span>接待台与主连廊</span>
+          <span>茶水角</span>
+          <span>中庭水景</span>
         </footer>
       </section>
 
@@ -107,17 +107,17 @@
     <!-- L2 单部门：游戏微缩室内俯视工位沙盘 -->
     <div v-else class="office-plan__room">
       <div class="office-plan__window-bar" aria-hidden="true">
-        <span class="office-plan__corner-plant">🌿</span>
+        <span class="office-plan__corner-plant"></span>
         <div class="office-plan__window">
           <span v-for="n in 6" :key="n" class="office-plan__window-pane"></span>
         </div>
-        <span class="office-plan__corner-plant">🪴</span>
+        <span class="office-plan__corner-plant"></span>
       </div>
 
       <div class="office-plan__amenities" aria-hidden="true">
-        <span class="office-plan__amenity">🛋️ 灵感沙发讨论角</span>
-        <span class="office-plan__amenity">📋 项目冲刺白板</span>
-        <span class="office-plan__amenity">☕ 咖啡水吧 · 自动贩卖机</span>
+        <span class="office-plan__amenity">讨论区</span>
+        <span class="office-plan__amenity">项目白板</span>
+        <span class="office-plan__amenity">茶水间</span>
       </div>
 
       <div class="office-plan__grid">

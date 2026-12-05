@@ -3117,11 +3117,11 @@ const getToolSummary = (event: any): string => {
       const completed = steps.filter((s: any) => s.status === 'completed').length;
 
       const parts = [];
-      if (inProgress > 0) parts.push(`🚀 ${t('agentStream.plan.inProgress')} ${inProgress}`);
-      if (pending > 0) parts.push(`📋 ${t('agentStream.plan.pending')} ${pending}`);
-      if (completed > 0) parts.push(`✅ ${t('agentStream.plan.completed')} ${completed}`);
+      if (inProgress > 0) parts.push(`${t('agentStream.plan.inProgress')} ${inProgress}`);
+      if (pending > 0) parts.push(`${t('agentStream.plan.pending')} ${pending}`);
+      if (completed > 0) parts.push(`${t('agentStream.plan.completed')} ${completed}`);
 
-      return parts.join(' · ');
+      return parts.join(' / ');
     }
   } else if (toolName === 'thinking') {
     // Return truthy value to trigger rendering, actual content rendered in template
@@ -3188,10 +3188,10 @@ const getPlanStatusItems = (event: any) => {
 const getPlanStatusSummary = (event: any): string => {
   const parts = getPlanStatusParts(event);
   const textParts = [];
-  if (parts.inProgress > 0) textParts.push(`🚀 ${t('agentStream.plan.inProgress')} ${parts.inProgress}`);
-  if (parts.pending > 0) textParts.push(`📋 ${t('agentStream.plan.pending')} ${parts.pending}`);
-  if (parts.completed > 0) textParts.push(`✅ ${t('agentStream.plan.completed')} ${parts.completed}`);
-  return textParts.length > 0 ? textParts.join(' · ') : '';
+  if (parts.inProgress > 0) textParts.push(`${t('agentStream.plan.inProgress')} ${parts.inProgress}`);
+  if (parts.pending > 0) textParts.push(`${t('agentStream.plan.pending')} ${parts.pending}`);
+  if (parts.completed > 0) textParts.push(`${t('agentStream.plan.completed')} ${parts.completed}`);
+  return textParts.length > 0 ? textParts.join(' / ') : '';
 };
 
 /**

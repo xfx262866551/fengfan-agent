@@ -157,7 +157,7 @@
     <!-- 弹出层 4：上滑磨砂玻璃快捷百宝箱抽屉（收纳态势简报、场景引导胶囊与低频会话工具，让主对话条极致清爽） -->
     <div v-if="popupMode === 'drawer'" class="office-chatbar__popup office-chatbar__drawer">
       <div class="office-chatbar__popup-head">
-        <span class="office-chatbar__popup-title">✦ 智能引导与会话工具箱</span>
+        <span class="office-chatbar__popup-title">快捷指令与工具</span>
         <button
           type="button"
           class="office-chatbar__tpl-close"

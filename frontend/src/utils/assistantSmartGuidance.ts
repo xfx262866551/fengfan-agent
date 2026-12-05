@@ -388,7 +388,7 @@ export function buildContextualQuickActions(input: OfficeGuidanceInput): QuickGu
   if (input.identity.isAdmin) {
     chips.push({
       key: 'tpl.directive',
-      label: '下发工作批示 ✦',
+      label: '下发工作批示',
       prompt: '帮我给部门同事下发一条结构化批示',
       templateKey: 'office.directive',
     })
@@ -402,7 +402,7 @@ export function buildContextualQuickActions(input: OfficeGuidanceInput): QuickGu
 
   chips.push({
     key: 'tpl.doc_submit',
-    label: '智能起草公文 ✦',
+    label: '起草公文',
     prompt: '帮我起草一份标准公文并进入审批',
     templateKey: 'docs.submit',
   })
@@ -416,7 +416,7 @@ export function buildContextualQuickActions(input: OfficeGuidanceInput): QuickGu
   } else {
     chips.push({
       key: 'tpl.ai_delegate',
-      label: '指派 AI 员工 ✦',
+      label: '指派 AI 员工',
       prompt: '向本部门共享 AI 数字员工派发受控任务',
       templateKey: 'ai.delegate',
     })
@@ -424,7 +424,7 @@ export function buildContextualQuickActions(input: OfficeGuidanceInput): QuickGu
 
   chips.push({
     key: 'tpl.kb_ask',
-    label: '制度循证问答 ✦',
+    label: '制度问答',
     prompt: '检索可见知识库并附制度依据作答',
     templateKey: 'kb.ask',
   })

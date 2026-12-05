@@ -54,7 +54,6 @@
           <header class="console__card-header">
             <div class="console__card-head-main">
               <span class="console__card-title">{{ t('officeShell.console.myTasks') }}</span>
-              <span class="console__card-tip">待读批示、入部与借调审批，可一键交由助手拟办</span>
             </div>
             <t-button variant="text" size="small" :loading="todosLoading" @click="loadTodos">
               {{ t('common.refresh') }}
@@ -87,7 +86,6 @@
           <header class="console__card-header">
             <div class="console__card-head-main">
               <span class="console__card-title">{{ t('officeShell.console.conversations') }}</span>
-              <span class="console__card-tip">置顶优先展示最近 4 条会话，点击无缝续聊</span>
             </div>
             <t-button variant="text" size="small" @click="newConversation">
               {{ t('officeShell.chat.newSession') }}
@@ -115,7 +113,6 @@
         <header class="console__card-header">
           <div class="console__card-head-main">
             <span class="console__card-title">{{ t('officeShell.console.features') }}</span>
-            <span class="console__card-tip">点卡片上半部进入对应模块；点底部「✦ 让助手处理」直接用对话代办</span>
           </div>
         </header>
 
@@ -159,7 +156,7 @@
                   :aria-label="t('officeShell.console.askAssistant')"
                   @click.stop="askCardAssistant(card)"
                 >
-                  ✦ {{ t('officeShell.console.askAssistant') }}
+                  {{ t('officeShell.console.askAssistant') }}
                 </button>
               </div>
             </t-tooltip>

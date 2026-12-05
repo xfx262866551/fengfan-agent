@@ -115,27 +115,27 @@ export const EMPLOYEE_STATUS_META: Record<
 > = {
   working: {
     label: '工作中',
-    badge: '💻',
-    color: '#0f766e',
-    bg: 'rgba(143, 201, 190, 0.28)',
+    badge: '●',
+    color: '#2f5d62',
+    bg: 'rgba(47, 93, 98, 0.14)',
   },
   break: {
     label: '待命休息',
-    badge: '☕',
-    color: '#b45309',
-    bg: 'rgba(238, 208, 138, 0.32)',
+    badge: '●',
+    color: '#a16207',
+    bg: 'rgba(202, 138, 4, 0.16)',
   },
   meeting: {
     label: '协作审批',
-    badge: '💬',
-    color: '#4338ca',
-    bg: 'rgba(195, 177, 232, 0.32)',
+    badge: '●',
+    color: '#4f5d75',
+    bg: 'rgba(79, 93, 117, 0.16)',
   },
   offline: {
     label: '离线',
-    badge: '💤',
-    color: '#64748b',
-    bg: 'rgba(148, 163, 184, 0.24)',
+    badge: '○',
+    color: '#786655',
+    bg: 'rgba(120, 102, 85, 0.14)',
   },
 }
 

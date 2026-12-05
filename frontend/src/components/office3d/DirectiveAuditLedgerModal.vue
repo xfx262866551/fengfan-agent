@@ -133,7 +133,7 @@
         <template #target_user_id="{ row }">
           {{
             row.target_kind && row.target_kind !== 'human'
-              ? `🤖 ${resolveDisplayName(row.target_user_id || row.target_entity_id || row.target_kind, true)}`
+              ? `[AI] ${resolveDisplayName(row.target_user_id || row.target_entity_id || row.target_kind, true)}`
               : resolveDisplayName(row.target_user_id, false)
           }}
         </template>

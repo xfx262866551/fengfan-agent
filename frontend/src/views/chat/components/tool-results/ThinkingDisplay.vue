@@ -1,7 +1,6 @@
 <template>
   <div class="thinking-display">
     <div class="thinking-content">
-      <div class="thinking-icon" aria-hidden="true">💭</div>
       <div class="thinking-text">{{ data.thought }}</div>
     </div>
   </div>

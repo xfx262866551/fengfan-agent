@@ -62,7 +62,7 @@
         </t-button>
         <t-button variant="outline" size="small" :loading="validating" @click="handleValidate">
           <template #icon><t-icon name="check-circle" /></template>
-          校验 DAG
+          检查连线
         </t-button>
         <t-tooltip :content="canEditWorkflow ? '保存当前工作流草稿' : '只读成员无法保存或修改工作流'">
           <t-button variant="outline" size="small" :loading="saving" :disabled="!canEditWorkflow" @click="handleSave">
@@ -80,12 +80,12 @@
             @click="handleTogglePublish"
           >
             <template #icon><t-icon :name="isPublished ? 'pause-circle' : 'upload'" /></template>
-            {{ isPublished ? '取消发布' : '发布上线' }}
+            {{ isPublished ? '下线' : '发布' }}
           </t-button>
         </t-tooltip>
         <t-button theme="primary" size="small" @click="runDrawerVisible = true">
           <template #icon><t-icon name="play-circle" /></template>
-          {{ canEditWorkflow ? '试运行 / 追踪' : '运行历史' }}
+          {{ canEditWorkflow ? '试运行' : '运行记录' }}
         </t-button>
       </div>
     </header>
@@ -94,7 +94,7 @@
     <div v-if="validationErrors.length > 0" class="wf-val-banner">
       <div class="wf-val-banner-left">
         <t-icon name="error-circle-filled" size="16px" />
-        <span>DAG 校验发现 {{ validationErrors.length }} 项问题：{{ validationErrors[0].message }}</span>
+        <span>连线检查发现 {{ validationErrors.length }} 项问题：{{ validationErrors[0].message }}</span>
       </div>
       <t-button size="small" variant="text" @click="validationErrors = []">关闭</t-button>
     </div>
@@ -104,8 +104,7 @@
       <!-- Left: 12-Node Palette -->
       <aside class="wf-palette">
         <div class="wf-palette-head">
-          <span class="wf-palette-title">节点组件库 (12)</span>
-          <span class="wf-palette-hint">拖拽或点击添加到画布</span>
+          <span class="wf-palette-title">节点</span>
         </div>
         <div class="wf-palette-scroll">
           <div

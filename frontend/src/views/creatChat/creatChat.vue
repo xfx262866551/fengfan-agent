@@ -63,7 +63,7 @@
                 <div class="smart-tpl-bar">
                     <div class="smart-tpl-bar__pills">
                         <LocalProjectTriggerButton />
-                        <span class="smart-tpl-bar__badge">✦ 智能引导</span>
+                        <span class="smart-tpl-bar__badge">快捷模板</span>
                         <button
                             v-for="tpl in chatTemplates"
                             :key="tpl.key"

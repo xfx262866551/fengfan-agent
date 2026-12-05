@@ -57,9 +57,9 @@
           </button>
         </div>
         <div class="lp-empty__rules">
-          <span>🛡 默认「变更前确认」</span>
-          <span>⚠️ 删除文件任何档位均强制二次确认</span>
-          <span>🔒 严格防 `..` 目录越界</span>
+          <span>默认开启「变更前确认」</span>
+          <span>删除文件始终需要二次确认</span>
+          <span>禁止访问项目目录之外的路径</span>
         </div>
       </div>
 
@@ -193,7 +193,7 @@
                   class="lp-clay-pill"
                   @click="askAIAboutProject"
                 >
-                  ✦ 让 AI 助手读写此项目
+                  让助手读写此项目
                 </button>
                 <button
                   v-if="activeFilePath"

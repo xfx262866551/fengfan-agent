@@ -13,7 +13,7 @@
         </div>
         <span class="step-description" :class="{ 'completed': step.status === 'completed' }">
           {{ step.description }}
-          <span v-if="step.status === 'in_progress'" class="sparkle">✨</span>
+          <span v-if="step.status === 'in_progress'" class="sparkle" aria-hidden="true"></span>
         </span>
       </div>
     </div>

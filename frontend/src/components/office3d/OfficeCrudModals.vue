@@ -345,7 +345,7 @@
         <div class="office-modal__body">
           <div v-if="companyAdmin && canToggleEditingEmpManager" class="office-mode-bar">
             <span class="office-field__label">
-              组织权限：{{ isEditingEmpManager ? '🛡️ 本部门管理员' : '普通部门成员' }}
+              组织权限：{{ isEditingEmpManager ? '本部门管理员' : '普通部门成员' }}
             </span>
             <OfficeIconButton
               icon="shield"
@@ -499,7 +499,7 @@
                   :value="ag.id"
                   :disabled="!selectedAgentIds.includes(ag.id) && totalPickedAI >= OFFICE_AI_SEAT_LIMIT"
                 />
-                <span class="office-ai-option__badge">🤖</span>
+                <span class="office-ai-option__badge">AI</span>
                 <div class="office-ai-option__info">
                   <strong>{{ ag.name }}</strong>
                   <span>共享智能体 · 入驻后全部门成员可点名协同与确认派单</span>
@@ -525,7 +525,7 @@
                   :value="au.id"
                   :disabled="!selectedAutomationIds.includes(au.id) && totalPickedAI >= OFFICE_AI_SEAT_LIMIT"
                 />
-                <span class="office-ai-option__badge">⚡</span>
+                <span class="office-ai-option__badge">自动</span>
                 <div class="office-ai-option__info">
                   <strong>{{ au.name }}</strong>
                   <span>流程自动化 · 定时或触发执行时在 3D 房间亮起运行态</span>
