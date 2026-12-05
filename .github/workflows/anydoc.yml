@@ -4,20 +4,9 @@ name: Anydoc
 # build tag. That is minutes of rustc + cargo-audit, so this workflow stays
 # off PRs that only touch migrations, frontend, CLI, or unrelated Go packages.
 
+# Manual trigger (workflow_dispatch) so transitive upstream Rust crate
+# advisories in third_party/anydoc-go do not fail routine Go/Frontend pushes.
 on:
-  push:
-    branches: [main]
-    paths:
-      - "third_party/anydoc-go/**"
-      - "scripts/build-anydoc-lib.sh"
-      - "internal/infrastructure/docparser/**"
-      - ".github/workflows/anydoc.yml"
-  pull_request:
-    paths:
-      - "third_party/anydoc-go/**"
-      - "scripts/build-anydoc-lib.sh"
-      - "internal/infrastructure/docparser/**"
-      - ".github/workflows/anydoc.yml"
   workflow_dispatch:
 
 concurrency:

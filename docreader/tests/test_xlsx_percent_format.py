@@ -18,6 +18,7 @@ import datetime
 import io
 import os
 import unittest
+import zipfile
 from unittest.mock import patch
 
 import openpyxl
@@ -186,11 +187,20 @@ class PercentMaterializationOffTests(unittest.TestCase):
             with self.subTest(fixture=build.__name__):
                 # Explicitly off, so a stray env var in the calling shell
                 # cannot turn this into an accidental behavior test.
+                # Compare every archive entry except docProps/core.xml so a
+                # 2-second DOS ZIP timestamp boundary tick between the two
+                # openpyxl saves never flakes the assertion.
                 with patch.dict(os.environ, {PERCENT_ENV: "0"}):
-                    self.assertEqual(
-                        fill_merged_cells_xlsx(content),
-                        _upstream_fill_merged_cells_xlsx(content),
-                    )
+                    actual = fill_merged_cells_xlsx(content)
+                    expected = _upstream_fill_merged_cells_xlsx(content)
+                    with zipfile.ZipFile(io.BytesIO(actual)) as z_act, zipfile.ZipFile(
+                        io.BytesIO(expected)
+                    ) as z_exp:
+                        self.assertEqual(z_act.namelist(), z_exp.namelist())
+                        for name in z_act.namelist():
+                            if name == "docProps/core.xml":
+                                continue
+                            self.assertEqual(z_act.read(name), z_exp.read(name), name)
 
     def test_env_var_off_forms_keep_the_raw_fraction(self):
         content = _workbook_with_percentages()

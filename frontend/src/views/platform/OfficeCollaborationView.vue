@@ -405,8 +405,9 @@
               :key="w.value"
               type="button"
               class="office-env-weather__btn"
-              :class="{ 'is-active': weatherMode === w.value }"
-              :title="w.title"
+              :class="{ 'is-active': weatherSelectMode === w.value }"
+              :aria-label="w.value === 'auto' ? realWeather.description : w.title"
+              :title="w.value === 'auto' ? `实况天气：${realWeather.description}` : w.title"
               @click="setWeather(w.value)"
             >
               <span>{{ w.icon }}</span>
@@ -1213,7 +1214,14 @@ import type {
   IsometricTimePhase,
   IsometricWeather,
   OfficeIsometricStageHandle,
+  RealWeatherVisualModifiers,
 } from '@/components/office3d/OfficeIsometricStage'
+import {
+  defaultWeatherSnapshot,
+  fetchRealWeather,
+  mapWeatherKindToIsometric,
+  type RealWeatherSnapshot,
+} from '@/components/office3d/officeRealWeather'
 import { useUIStore } from '@/stores/ui'
 import OfficeBottomChatBar from '@/components/office-shell/OfficeBottomChatBar.vue'
 import PersonalConsoleOverlay from '@/components/office-shell/PersonalConsoleOverlay.vue'
@@ -1272,14 +1280,34 @@ const leftDrawerOpen = ref(false)
 const rightDrawerOpen = ref(false)
 const charQuickBarOpen = ref(false)
 const timeMode = ref<'auto' | IsometricTimePhase>('auto')
-const weatherMode = ref<IsometricWeather>('clear')
+type WeatherControlMode = 'auto' | IsometricWeather
+const weatherSelectMode = ref<WeatherControlMode>('auto')
+const realWeather = ref<RealWeatherSnapshot>(defaultWeatherSnapshot())
+const useRealWeather = computed(() => weatherSelectMode.value === 'auto')
+const weatherMode = computed<IsometricWeather>(() =>
+  weatherSelectMode.value === 'auto'
+    ? mapWeatherKindToIsometric(realWeather.value.weatherKind)
+    : weatherSelectMode.value,
+)
+const activeWeatherModifiers = computed<RealWeatherVisualModifiers | undefined>(() =>
+  useRealWeather.value
+    ? {
+        colorTempShift: realWeather.value.colorTempShift,
+        fogDensityMultiplier: realWeather.value.fogDensityMultiplier,
+        particleSpeedMultiplier: realWeather.value.particleSpeedMultiplier,
+        particleDensityMultiplier: realWeather.value.particleDensityMultiplier,
+        exposureOffset: realWeather.value.exposureOffset,
+      }
+    : undefined,
+)
 
 const WEATHER_OPTIONS: ReadonlyArray<{
-  value: IsometricWeather
+  value: WeatherControlMode
   icon: string
   short: string
   title: string
 }> = [
+  { value: 'auto', icon: '🌍', short: '实况', title: '跟随真实天气（Open-Meteo API）' },
   { value: 'clear', icon: '☀️', short: '晴', title: '晴朗暖阳（金色阳光浮尘）' },
   { value: 'breeze', icon: '🌸', short: '风', title: '微风拂面（落英花瓣轻舞）' },
   { value: 'rain', icon: '🌧️', short: '雨', title: '微风细雨（雨丝淅沥 + 室内暖灯亮起）' },
@@ -1775,25 +1803,45 @@ function clearSearch() {
   simEngine.setSearchQuery('')
 }
 
+function syncStageAtmosphere() {
+  isoStage.value?.setAtmosphere(
+    effectiveTimePhase.value,
+    weatherMode.value,
+    activeWeatherModifiers.value,
+  )
+}
+
+async function refreshRealWeather() {
+  if (!useRealWeather.value) return
+  const snap = await fetchRealWeather()
+  if (snap) {
+    realWeather.value = snap
+    syncStageAtmosphere()
+  }
+}
+
 function toggleNightMode() {
   timeMode.value = effectiveTimePhase.value === 'night' ? 'day' : 'night'
-  isoStage.value?.setAtmosphere(effectiveTimePhase.value, weatherMode.value)
+  syncStageAtmosphere()
 }
 
 function cycleTimePhase() {
   const order: Array<'auto' | IsometricTimePhase> = ['auto', 'morning', 'day', 'dusk', 'night']
   const idx = order.indexOf(timeMode.value)
   timeMode.value = order[(idx + 1) % order.length]!
-  isoStage.value?.setAtmosphere(effectiveTimePhase.value, weatherMode.value)
+  syncStageAtmosphere()
 }
 
-function setWeather(next: IsometricWeather) {
-  weatherMode.value = next
-  isoStage.value?.setAtmosphere(effectiveTimePhase.value, weatherMode.value)
+function setWeather(next: WeatherControlMode) {
+  weatherSelectMode.value = next
+  if (next === 'auto') {
+    void refreshRealWeather()
+  }
+  syncStageAtmosphere()
 }
 
-watch([effectiveTimePhase, weatherMode], ([phase, weather]) => {
-  isoStage.value?.setAtmosphere(phase, weather)
+watch([effectiveTimePhase, weatherMode, activeWeatherModifiers], () => {
+  syncStageAtmosphere()
 })
 
 watch(
@@ -2408,7 +2456,7 @@ async function mountIsometricStage() {
         }
       },
     })
-    isoStage.value.setAtmosphere(effectiveTimePhase.value, weatherMode.value)
+    syncStageAtmosphere()
     isoStage.value.setPaused(sceneOccluded.value || pageHidden.value)
     isoStage.value.syncFromSnapshot(stageSnapshot.value)
   } catch (err) {
@@ -2748,6 +2796,8 @@ watch(
   { immediate: true },
 )
 
+let realWeatherTimer: number | null = null
+
 onMounted(async () => {
   if (route.query.console === '1') {
     consoleVisible.value = true
@@ -2769,6 +2819,10 @@ onMounted(async () => {
   clockTimer = window.setInterval(() => {
     nowRef.value = new Date()
   }, 1000)
+  void refreshRealWeather()
+  realWeatherTimer = window.setInterval(() => {
+    void refreshRealWeather()
+  }, 5 * 60 * 1000)
 
   await reload()
   if (!canOverview.value) campusViewState.value = 'department'
@@ -2798,6 +2852,10 @@ onBeforeUnmount(() => {
   if (clockTimer !== null) {
     window.clearInterval(clockTimer)
     clockTimer = null
+  }
+  if (realWeatherTimer !== null) {
+    window.clearInterval(realWeatherTimer)
+    realWeatherTimer = null
   }
   store.stopStream()
   unmountScene()

@@ -3,7 +3,6 @@ package pool
 import (
 	"context"
 	"errors"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -169,8 +168,6 @@ func TestFailoverVLMSwitchesAndStopsOnFatal(t *testing.T) {
 
 	// 400 fatal stops immediately
 	schedFatal := NewScheduler(Config{PoolID: "pool-vlm-f", Members: twoMembers()})
-	var mu sync.Mutex
-	_ = mu
 	fvFatal, err := NewFailoverVLM(schedFatal, []vlm.VLM{
 		&fakeVLM{id: "m-primary", err: &api.HTTPError{StatusCode: 400, Body: "bad image"}},
 		&fakeVLM{id: "m-backup"},

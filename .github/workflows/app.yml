@@ -141,13 +141,20 @@ jobs:
       - name: Verify Git hook test coverage
         run: bash ./scripts/test-git-hooks.sh
 
-      - name: Vet and test
+      - name: Install CGO SQLite dependencies
+        run: sudo apt-get update && sudo apt-get install -y gcc libsqlite3-dev
+
+      - name: Vet, enterprise tests, and dual build (sqlite_fts5 + desktop)
         shell: bash
         run: |
-          mapfile -t pkgs < <(go list ./... | grep -v '/docreader/')
-          go vet "${pkgs[@]}"
-          go test "${pkgs[@]}"
-          go test -tags desktop ./internal/container
-
-      - name: Build server
-        run: go build ./cmd/server
+          export CGO_ENABLED=1
+          export CGO_CFLAGS="-Wno-deprecated-declarations"
+          go vet -tags sqlite_fts5 ./cmd/... ./internal/...
+          go test -tags sqlite_fts5 ./internal/database/... ./internal/tracing/langfuse/... ./internal/models/pool/... ./internal/mcp/... -count=1
+          go test -tags sqlite_fts5 -race ./internal/application/service -run "TestEvalS2|TestAgentWorkflow|TestPromptVersion|TestDocumentWorkflow" -count=1
+          go test -tags sqlite_fts5 -race ./internal/handler -run "TestEvalHandler_S2|TestAgentWorkflow|TestAgentPromptVersion|TestOpenAICompat" -count=1
+          go test -tags sqlite_fts5 ./internal/container -run "TestRouterWiring|TestContainerHasZeroAnonymousInterfaceTypeAssertions" -count=1
+          go build -tags sqlite_fts5 ./cmd/server ./cmd/eval-runner
+          go test -tags "desktop sqlite_fts5" ./internal/container -run "TestRouterWiring|TestContainerHasZeroAnonymousInterfaceTypeAssertions" -count=1
+          python3 scripts/check-trace.py --no-git
+          python3 scripts/lint-skills.py

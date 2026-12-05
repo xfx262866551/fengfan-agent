@@ -292,7 +292,7 @@ func (r *IMDirectorySyncStatusReader) All() []IMDirectorySyncStatus {
 // 的语义，而不是排队等待——手动触发按钮连点两下应该立刻得到明确反馈。
 type IMDirectorySyncSingleflight struct {
 	locks map[string]chan struct{}
-	mu    syncMutex
+	mu    *syncMutex
 }
 
 // syncMutex 是最小互斥面（避免直接依赖 sync 包的类型名冲突）。
@@ -300,8 +300,8 @@ type syncMutex struct {
 	ch chan struct{}
 }
 
-func newSyncMutex() syncMutex {
-	m := syncMutex{ch: make(chan struct{}, 1)}
+func newSyncMutex() *syncMutex {
+	m := &syncMutex{ch: make(chan struct{}, 1)}
 	m.ch <- struct{}{}
 	return m
 }
@@ -319,7 +319,7 @@ func NewIMDirectorySyncSingleflight() *IMDirectorySyncSingleflight {
 
 // TryAcquire 尝试占用某渠道；成功返回释放函数，失败（已在跑）返回 nil。
 func (f *IMDirectorySyncSingleflight) TryAcquire(provider string) func() {
-	if f == nil {
+	if f == nil || f.mu == nil {
 		return func() {}
 	}
 	f.mu.Lock()

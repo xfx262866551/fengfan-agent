@@ -53,13 +53,34 @@ export interface OfficeIsometricStageOptions {
 export type IsometricTimePhase = 'morning' | 'day' | 'dusk' | 'night'
 export type IsometricWeather = 'clear' | 'breeze' | 'rain' | 'snow'
 
+/** 真实天气物理数据派生的 3D 视觉氛围调节参数（色温 / 雾感 / 粒子速度与密度 / 曝光）。 */
+export interface RealWeatherVisualModifiers {
+  colorTempShift: number
+  fogDensityMultiplier: number
+  particleSpeedMultiplier: number
+  particleDensityMultiplier: number
+  exposureOffset: number
+}
+
+const NEUTRAL_WEATHER_MODIFIERS: RealWeatherVisualModifiers = {
+  colorTempShift: 0,
+  fogDensityMultiplier: 1,
+  particleSpeedMultiplier: 1,
+  particleDensityMultiplier: 1,
+  exposureOffset: 0,
+}
+
 export interface OfficeIsometricStageHandle {
   syncFromSnapshot: (snapshot: SimRenderSnapshot) => void
   resetCamera: () => void
   focusEntity: (target: SimSelection) => void
   panByScreenDelta: (dx: number, dy: number) => void
   setNightMode: (night: boolean) => void
-  setAtmosphere: (phase: IsometricTimePhase, weather: IsometricWeather) => void
+  setAtmosphere: (
+    phase: IsometricTimePhase,
+    weather: IsometricWeather,
+    modifiers?: RealWeatherVisualModifiers,
+  ) => void
   setPaused: (paused: boolean) => void
   resize: () => void
   dispose: () => void
@@ -208,6 +229,8 @@ export function createOfficeIsometricStage(
   let nightMode = false
   let currentPhase: IsometricTimePhase = 'day'
   let currentWeather: IsometricWeather = 'clear'
+  let currentWeatherModifiers: RealWeatherVisualModifiers = { ...NEUTRAL_WEATHER_MODIFIERS }
+  let weatherElapsed = 0
 
   const scene = new THREE.Scene()
   const initBgColor = new THREE.Color('#e6ded2')
@@ -2972,28 +2995,46 @@ export function createOfficeIsometricStage(
     const weatherSpanZ = Math.max(76, currentPlinthSize.y * 1.5, viewSpan)
     const anchorX = controls.target.x
     const anchorZ = controls.target.z
+    weatherElapsed += dt * currentWeatherModifiers.particleSpeedMultiplier
+    const densityMul = currentWeatherModifiers.particleDensityMultiplier
+    const activePrecip = Math.min(WEATHER_COUNT, Math.max(180, Math.round(520 * densityMul)))
+    const activePetals = Math.min(WEATHER_COUNT, Math.max(160, Math.round(480 * densityMul)))
+    const baseClearCount = currentPhase === 'night' ? 320 : currentPhase === 'day' ? 260 : 240
+    const activeClearCount = Math.min(WEATHER_COUNT, Math.max(120, Math.round(baseClearCount * densityMul)))
 
     for (let i = 0; i < WEATHER_COUNT; i += 1) {
       const s = weatherSeeds[i]!
       const baseX = s.ux * weatherSpanX
       const baseZ = s.uz * weatherSpanZ
       if (currentWeather === 'rain') {
-        const y = 21.5 - (((elapsed * 16.5 * s.speed + s.uy * 22.0) % 22.2 + 22.2) % 22.2)
-        const driftX = (21.5 - y) * 0.24
-        const x = anchorX + ((((baseX - driftX + weatherSpanX * 0.5) % weatherSpanX) + weatherSpanX) % weatherSpanX) - weatherSpanX * 0.5
-        const z = anchorZ + baseZ
-        weatherDummy.position.set(x, y, z)
-        weatherDummy.rotation.set(0, 0, -0.24)
-        weatherDummy.scale.set(0.045 * s.jitter, 1.18 * s.jitter, 0.045 * s.jitter)
+        if (i >= activePrecip) {
+          weatherDummy.scale.setScalar(0.0001)
+          weatherDummy.position.set(0, -30, 0)
+        } else {
+          const y = 21.5 - (((weatherElapsed * 16.5 * s.speed + s.uy * 22.0) % 22.2 + 22.2) % 22.2)
+          const driftX = (21.5 - y) * 0.24
+          const x =
+            anchorX +
+            ((((baseX - driftX + weatherSpanX * 0.5) % weatherSpanX) + weatherSpanX) % weatherSpanX) -
+            weatherSpanX * 0.5
+          const z = anchorZ + baseZ
+          weatherDummy.position.set(x, y, z)
+          weatherDummy.rotation.set(0, 0, -0.24)
+          weatherDummy.scale.set(0.045 * s.jitter, 1.18 * s.jitter, 0.045 * s.jitter)
+        }
       } else if (currentWeather === 'snow') {
-        const y = 20.5 - (((elapsed * 2.7 * s.speed + s.uy * 21.0) % 21.2 + 21.2) % 21.2)
-        const x = anchorX + baseX + Math.sin(elapsed * 1.35 + s.phase) * 1.15
-        const z = anchorZ + baseZ + Math.cos(elapsed * 1.05 + s.phase) * 0.9
-        weatherDummy.position.set(x, y, z)
-        weatherDummy.rotation.set(0, 0, 0)
-        weatherDummy.scale.setScalar(0.115 * s.jitter)
+        if (i >= activePrecip) {
+          weatherDummy.scale.setScalar(0.0001)
+          weatherDummy.position.set(0, -30, 0)
+        } else {
+          const y = 20.5 - (((weatherElapsed * 2.7 * s.speed + s.uy * 21.0) % 21.2 + 21.2) % 21.2)
+          const x = anchorX + baseX + Math.sin(weatherElapsed * 1.35 + s.phase) * 1.15
+          const z = anchorZ + baseZ + Math.cos(weatherElapsed * 1.05 + s.phase) * 0.9
+          weatherDummy.position.set(x, y, z)
+          weatherDummy.rotation.set(0, 0, 0)
+          weatherDummy.scale.setScalar(0.115 * s.jitter)
+        }
       } else if (currentWeather === 'breeze') {
-        const activePetals = 480
         if (i >= activePetals) {
           weatherDummy.scale.setScalar(0.0001)
           weatherDummy.position.set(0, -30, 0)
@@ -3001,24 +3042,23 @@ export function createOfficeIsometricStage(
           const x =
             anchorX -
             weatherSpanX * 0.5 +
-            ((((elapsed * 4.4 * s.speed + (s.ux + 0.5) * weatherSpanX) % weatherSpanX) + weatherSpanX) %
+            ((((weatherElapsed * 4.4 * s.speed + (s.ux + 0.5) * weatherSpanX) % weatherSpanX) + weatherSpanX) %
               weatherSpanX)
-          const y = 0.9 + ((s.uy * 13.5 + Math.sin(elapsed * 1.7 + s.phase) * 1.35) % 13.5)
-          const z = anchorZ + baseZ + Math.cos(elapsed * 1.4 + s.phase) * 1.25
+          const y = 0.9 + ((s.uy * 13.5 + Math.sin(weatherElapsed * 1.7 + s.phase) * 1.35) % 13.5)
+          const z = anchorZ + baseZ + Math.cos(weatherElapsed * 1.4 + s.phase) * 1.25
           weatherDummy.position.set(x, y, z)
-          weatherDummy.rotation.set(elapsed * 2.1 + s.phase, elapsed * 1.45, 0.42)
+          weatherDummy.rotation.set(weatherElapsed * 2.1 + s.phase, weatherElapsed * 1.45, 0.42)
           weatherDummy.scale.set(0.145 * s.jitter, 0.036, 0.098 * s.jitter)
         }
       } else {
         // 晴朗空气浮尘 / 晨露微芒 / 星夜萤火（全视口柔和飘浮）
-        const activeCount = currentPhase === 'night' ? 320 : currentPhase === 'day' ? 260 : 240
-        if (i >= activeCount) {
+        if (i >= activeClearCount) {
           weatherDummy.scale.setScalar(0.0001)
           weatherDummy.position.set(0, -30, 0)
         } else {
-          const y = 0.7 + ((s.uy * 11.5 + elapsed * 0.42 * s.speed) % 11.5)
-          const x = anchorX + baseX + Math.sin(elapsed * 0.65 + s.phase) * 0.75
-          const z = anchorZ + baseZ + Math.cos(elapsed * 0.58 + s.phase) * 0.75
+          const y = 0.7 + ((s.uy * 11.5 + weatherElapsed * 0.42 * s.speed) % 11.5)
+          const x = anchorX + baseX + Math.sin(weatherElapsed * 0.65 + s.phase) * 0.75
+          const z = anchorZ + baseZ + Math.cos(weatherElapsed * 0.58 + s.phase) * 0.75
           weatherDummy.position.set(x, y, z)
           weatherDummy.rotation.set(0, 0, 0)
           const pulse = (0.052 + Math.abs(Math.sin(elapsed * 2.0 + s.phase)) * 0.042) * s.jitter
@@ -3387,12 +3427,25 @@ export function createOfficeIsometricStage(
       labelRenderer.render(scene, camera)
     },
     setNightMode(night: boolean) {
-      this.setAtmosphere(night ? 'night' : 'day', currentWeather)
+      this.setAtmosphere(night ? 'night' : 'day', currentWeather, currentWeatherModifiers)
     },
-    setAtmosphere(phase: IsometricTimePhase, weather: IsometricWeather) {
+    setAtmosphere(
+      phase: IsometricTimePhase,
+      weather: IsometricWeather,
+      modifiers?: RealWeatherVisualModifiers,
+    ) {
       currentPhase = phase
       currentWeather = weather
       nightMode = phase === 'night'
+      currentWeatherModifiers = modifiers
+        ? {
+            colorTempShift: THREE.MathUtils.clamp(modifiers.colorTempShift, -1, 1),
+            fogDensityMultiplier: THREE.MathUtils.clamp(modifiers.fogDensityMultiplier, 0.6, 2.0),
+            particleSpeedMultiplier: THREE.MathUtils.clamp(modifiers.particleSpeedMultiplier, 0.5, 3.0),
+            particleDensityMultiplier: THREE.MathUtils.clamp(modifiers.particleDensityMultiplier, 0.5, 2.0),
+            exposureOffset: THREE.MathUtils.clamp(modifiers.exposureOffset, -0.15, 0.1),
+          }
+        : { ...NEUTRAL_WEATHER_MODIFIERS }
 
       const palettes: Record<
         IsometricTimePhase,
@@ -3513,11 +3566,24 @@ export function createOfficeIsometricStage(
       }
       scene.background = bgCol
       sceneFog.color.copy(bgCol)
-      sceneFog.density = weather === 'rain' || weather === 'snow' ? p.fogDensity * 1.28 : p.fogDensity
+      const baseFogDensity = weather === 'rain' || weather === 'snow' ? p.fogDensity * 1.28 : p.fogDensity
+      sceneFog.density = THREE.MathUtils.clamp(
+        baseFogDensity * currentWeatherModifiers.fogDensityMultiplier,
+        0.001,
+        0.016,
+      )
       hemiLight.color.set(p.hemiSky)
       hemiLight.groundColor.set(p.hemiGround)
       hemiLight.intensity = weather === 'rain' ? p.hemiInt * 1.08 : p.hemiInt
       mainDirLight.color.set(p.dirColor)
+      if (Math.abs(currentWeatherModifiers.colorTempShift) > 0.005) {
+        const tempTint = new THREE.Color(
+          currentWeatherModifiers.colorTempShift < 0 ? '#cfe4ff' : '#ffd9a8',
+        )
+        const blend = Math.abs(currentWeatherModifiers.colorTempShift) * 0.22
+        hemiLight.color.lerp(tempTint, blend)
+        mainDirLight.color.lerp(tempTint, blend * 0.72)
+      }
       mainDirLight.intensity = weather === 'rain' ? p.dirInt * 0.72 : p.dirInt
       mainDirLight.position.set(
         currentPlinthCenter.x + p.sunOffset[0],
@@ -3528,7 +3594,11 @@ export function createOfficeIsometricStage(
       bounceDirLight.intensity = p.bounceInt
       baseMeadowMat.color.set(p.meadowTint)
       basePlinthMat.color.set(p.plinthTint)
-      renderer.toneMappingExposure = p.exposure
+      renderer.toneMappingExposure = THREE.MathUtils.clamp(
+        p.exposure + currentWeatherModifiers.exposureOffset,
+        0.76,
+        1.15,
+      )
       lightingPipeline.setNightEnvironment(phase === 'night')
 
       // 更新天气粒子颜色与透明度

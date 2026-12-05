@@ -613,6 +613,10 @@ def main() -> int:
             "src/views/platform/officeR2Panel.test.ts",
             # 任务194/A105：AI 工位抽屉实体 ID、本人确认/会话跳转守卫、普通员工发令与台账展示。
             "src/components/office3d/aiDirectiveDrawer.test.ts",
+            # S2 评测四页签 + 真实天气视觉映射 + 空间设置水印兼容守卫。
+            "src/views/settings/evalPanelS2.test.ts",
+            "src/components/office3d/officeRealWeather.test.ts",
+            "src/views/settings/TenantInfo.test.ts",
         ]
         for glob_pat in ["AgentStreamDisplay.*.test.*"]:
             for m in sorted((fe_dir / "src" / "views" / "chat" / "components").glob(glob_pat)):

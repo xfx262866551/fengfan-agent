@@ -16,6 +16,22 @@ test('assistant profile changes refresh the workspace page without discarding an
     '@/api/tenant/members': { fetchAllTenantMembers: async () => [{ user_id: 'owner', role: 'owner' }] },
     '@/stores/auth': { useAuthStore: () => auth },
     '@/composables/useRoleLabel': { useRoleLabel: () => ({ formatRole: String }), useHomeTenant: () => ({ homeTenantId: ref(7) }) },
+    '@/composables/useWatermark': {
+      useWatermark: () => ({
+        state: reactive({
+          enabled: false,
+          displayName: '',
+          email: '',
+          ownerUserId: '',
+          loadedAt: 0,
+          loaded: true,
+          loading: false,
+        }),
+        loadWatermarkSetting: async () => ({}),
+        setWatermarkEnabled: async () => false,
+        resetWatermarkState: () => {},
+      }),
+    },
     '@/utils/tenantSwitch': {},
     '@/utils/authRefresh': {
       redirectToLogin: t.mock.fn(),
