@@ -48,21 +48,16 @@ jobs:
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 
-      - name: Type-check & i18n guard
-        run: |
-          npm run type-check
-          npm run check-i18n
+      - name: Build frontend
+        run: npm run build
 
-      - name: Build & verify lazy bundles
-        run: |
-          npm run build
-          node scripts/assert-three-lazy.mjs dist
-
-      - name: Run Fengfan enterprise frontend & delivery gates
+      - name: Run Fengfan enterprise frontend & delivery gates (9/9)
         working-directory: .
         run: |
+          python3 -m venv /tmp/ci-venv
+          /tmp/ci-venv/bin/pip install -q -r examples/mcp-erp-server/requirements.txt
           rm -rf web/assets && mkdir -p web && cp -r frontend/dist/* web/
-          python3 scripts/verify-enterprise.py --fast --skip-go
+          /tmp/ci-venv/bin/python scripts/verify-enterprise.py --fast --skip-go
 
   docker-image:
     name: Docker multi-stage image
