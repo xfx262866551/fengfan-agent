@@ -39,6 +39,8 @@ type SupervisorDirectiveRepository interface {
 	AppendEvent(ctx context.Context, e *types.DirectiveEvent) error
 	// ListEvents 按指令取事件流水（时间正序）。
 	ListEvents(ctx context.Context, directiveID string) ([]*types.DirectiveEvent, error)
+	// ListExpiredAIDirectives 查询超过确认或执行 TTL 的非终态 AI 指令（供后台定时回收）。
+	ListExpiredAIDirectives(ctx context.Context, confirmBefore, executingBefore time.Time, limit int) ([]*types.SupervisorDirective, error)
 }
 
 type supervisorDirectiveRepository struct {
@@ -235,6 +237,32 @@ func (r *supervisorDirectiveRepository) ListEvents(
 		Where("directive_id = ?", directiveID).
 		Order("created_at ASC").
 		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+func (r *supervisorDirectiveRepository) ListExpiredAIDirectives(
+	ctx context.Context, confirmBefore, executingBefore time.Time, limit int,
+) ([]*types.SupervisorDirective, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	var rows []*types.SupervisorDirective
+	err := r.db.WithContext(ctx).
+		Where("target_kind IN ?", []string{
+			string(types.DirectiveTargetAIAgent),
+			string(types.DirectiveTargetAIAutomation),
+		}).
+		Where(
+			"(status = ? AND updated_at <= ?) OR (status = ? AND updated_at <= ?)",
+			string(types.DirectiveStatusPendingConfirmation), confirmBefore,
+			string(types.DirectiveStatusExecuting), executingBefore,
+		).
+		Order("updated_at ASC").
+		Limit(limit).
+		Find(&rows).Error
+	if err != nil {
 		return nil, err
 	}
 	return rows, nil

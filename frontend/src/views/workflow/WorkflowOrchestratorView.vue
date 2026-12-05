@@ -5,22 +5,22 @@
       <div class="wf-topbar-left">
         <t-button variant="outline" size="small" @click="goBackOffice">
           <template #icon><t-icon name="chevron-left" /></template>
-          返回办公室
+          {{ copy.topbar.backOffice }}
         </t-button>
 
         <t-button variant="outline" size="small" @click="listDrawerVisible = true">
           <template #icon><t-icon name="view-list" /></template>
-          工作流列表 ({{ workflows.length }})
+          {{ copy.topbar.workflowList }} ({{ workflows.length }})
         </t-button>
 
         <t-button
           variant="outline"
           size="small"
-          :disabled="!canEditWorkflow"
+          :disabled="!canCreateWorkflow"
           @click="templateDialogVisible = true"
         >
           <template #icon><t-icon name="app" /></template>
-          从模板创建
+          {{ copy.topbar.createFromTemplate }}
         </t-button>
 
         <div class="wf-title-wrap">
@@ -29,7 +29,7 @@
             size="small"
             class="wf-name-input"
             :disabled="!canEditWorkflow"
-            placeholder="输入工作流名称..."
+            :placeholder="copy.topbar.namePlaceholder"
           />
           <t-tag size="small" variant="light" theme="primary">v{{ currentVersion }}</t-tag>
           <t-tag
@@ -37,40 +37,55 @@
             variant="light"
             :theme="isPublished ? 'success' : 'warning'"
           >
-            {{ isPublished ? '已发布' : '草稿' }}
+            {{ isPublished ? copy.topbar.published : copy.topbar.draft }}
           </t-tag>
-          <t-tag v-if="!canEditWorkflow" size="small" variant="light" theme="default">
-            只读预览
+          <t-tag v-if="isDirty" size="small" variant="outline" theme="warning">
+            {{ copy.topbar.unsaved }}
           </t-tag>
+          <t-tooltip v-if="!canEditWorkflow" :content="copy.topbar.readOnlyOwnerHint">
+            <t-tag size="small" variant="light" theme="default">
+              {{ copy.topbar.readOnlyBadge }}
+            </t-tag>
+          </t-tooltip>
         </div>
       </div>
 
       <div class="wf-topbar-right">
-        <t-tooltip content="撤销 (Undo)">
+        <t-button
+          v-if="selectedEdgeId && canEditWorkflow"
+          theme="danger"
+          variant="outline"
+          size="small"
+          @click="handleDeleteSelectedEdge"
+        >
+          <template #icon><t-icon name="delete" /></template>
+          {{ copy.topbar.deleteSelectedEdge }}
+        </t-button>
+        <t-tooltip :content="copy.topbar.undo">
           <t-button variant="outline" size="small" :disabled="!canEditWorkflow || !canUndo" @click="handleUndo">
             <template #icon><t-icon name="rollback" /></template>
           </t-button>
         </t-tooltip>
-        <t-tooltip content="重做 (Redo)">
+        <t-tooltip :content="copy.topbar.redo">
           <t-button variant="outline" size="small" :disabled="!canEditWorkflow || !canRedo" @click="handleRedo">
             <template #icon><t-icon name="rollfront" /></template>
           </t-button>
         </t-tooltip>
         <t-button variant="outline" size="small" :disabled="!canEditWorkflow" @click="handleAutoLayout">
           <template #icon><t-icon name="view-module" /></template>
-          自动布局
+          {{ copy.topbar.autoLayout }}
         </t-button>
         <t-button variant="outline" size="small" :loading="validating" @click="handleValidate">
           <template #icon><t-icon name="check-circle" /></template>
-          检查连线
+          {{ copy.topbar.validate }}
         </t-button>
-        <t-tooltip :content="canEditWorkflow ? '保存当前工作流草稿' : '只读成员无法保存或修改工作流'">
-          <t-button variant="outline" size="small" :loading="saving" :disabled="!canEditWorkflow" @click="handleSave">
+        <t-tooltip :content="canEditWorkflow ? copy.topbar.saveTipEditable : copy.topbar.saveTipReadOnly">
+          <t-button variant="outline" size="small" :loading="saving" :disabled="!canEditWorkflow" @click="handleSave()">
             <template #icon><t-icon name="save" /></template>
-            保存
+            {{ copy.topbar.save }}
           </t-button>
         </t-tooltip>
-        <t-tooltip :content="canAdminWorkflow ? '发布后可被助手与 Webhook 触发' : '仅空间管理员可发布或取消发布工作流'">
+        <t-tooltip :content="canAdminWorkflow ? copy.topbar.publishTipAdmin : copy.topbar.publishTipNonAdmin">
           <t-button
             variant="outline"
             size="small"
@@ -80,12 +95,12 @@
             @click="handleTogglePublish"
           >
             <template #icon><t-icon :name="isPublished ? 'pause-circle' : 'upload'" /></template>
-            {{ isPublished ? '下线' : '发布' }}
+            {{ isPublished ? copy.topbar.unpublish : copy.topbar.publish }}
           </t-button>
         </t-tooltip>
         <t-button theme="primary" size="small" @click="runDrawerVisible = true">
           <template #icon><t-icon name="play-circle" /></template>
-          {{ canEditWorkflow ? '试运行' : '运行记录' }}
+          {{ canCreateWorkflow ? copy.topbar.testRun : copy.topbar.runHistory }}
         </t-button>
       </div>
     </header>
@@ -94,9 +109,9 @@
     <div v-if="validationErrors.length > 0" class="wf-val-banner">
       <div class="wf-val-banner-left">
         <t-icon name="error-circle-filled" size="16px" />
-        <span>连线检查发现 {{ validationErrors.length }} 项问题：{{ validationErrors[0].message }}</span>
+        <span>{{ formatWfText(copy.overview.validationBanner, { count: validationErrors.length, message: validationErrors[0].message }) }}</span>
       </div>
-      <t-button size="small" variant="text" @click="validationErrors = []">关闭</t-button>
+      <t-button size="small" variant="text" @click="validationErrors = []">{{ copy.overview.close }}</t-button>
     </div>
 
     <!-- Main 3-column Studio Body -->
@@ -104,7 +119,7 @@
       <!-- Left: 12-Node Palette -->
       <aside class="wf-palette">
         <div class="wf-palette-head">
-          <span class="wf-palette-title">节点</span>
+          <span class="wf-palette-title">{{ copy.overview.paletteTitle }}</span>
         </div>
         <div class="wf-palette-scroll">
           <div
@@ -112,7 +127,7 @@
             :key="cat.key"
             class="wf-cat-group"
           >
-            <div class="wf-cat-label">{{ cat.label }}</div>
+            <div class="wf-cat-label">{{ copy.categories[cat.key] || cat.label }}</div>
             <div class="wf-cat-items">
               <button
                 v-for="spec in specsByCategory(cat.key)"
@@ -129,8 +144,8 @@
                   <t-icon :name="spec.icon" size="15px" />
                 </span>
                 <span class="wf-palette-text">
-                  <span class="wf-palette-name">{{ spec.label }}</span>
-                  <span class="wf-palette-desc">{{ spec.shortDesc }}</span>
+                  <span class="wf-palette-name">{{ copy.nodes[spec.type]?.label || spec.label }}</span>
+                  <span class="wf-palette-desc">{{ copy.nodes[spec.type]?.shortDesc || spec.shortDesc }}</span>
                 </span>
               </button>
             </div>
@@ -154,7 +169,8 @@
           class="wf-vue-flow"
           @connect="onConnect"
           @node-click="onNodeClick"
-          @pane-click="selectedNodeId = ''"
+          @edge-click="onEdgeClick"
+          @pane-click="onPaneClick"
           @node-drag-stop="pushUndoSnapshot"
         >
           <Background pattern-color="var(--td-component-border)" :gap="22" />
@@ -173,8 +189,8 @@
         <!-- Active Run Floating Pill on Canvas -->
         <div v-if="activeRun" class="wf-canvas-run-pill" @click="runDrawerVisible = true">
           <span class="wf-pill-dot" :class="`dot-${activeRun.status}`" />
-          <span>最近运行：{{ runStatusLabel(activeRun.status) }}</span>
-          <t-button size="small" variant="text" @click.stop="clearRunOverlay">清除高亮</t-button>
+          <span>{{ copy.overview.latestRun }}：{{ runStatusLabel(activeRun.status) }}</span>
+          <t-button size="small" variant="text" @click.stop="clearRunOverlay">{{ copy.overview.clearOverlay }}</t-button>
         </div>
       </main>
 
@@ -187,52 +203,53 @@
           :workflow-id="currentWorkflowId"
           :knowledge-bases="knowledgeBases"
           :agents="agents"
+          :models="chatModels"
+          :data-sources="dataSources"
+          :members="workspaceMembers"
           :read-only="!canEditWorkflow"
           @update-node="handleUpdateNode"
           @delete-node="handleDeleteNode"
         />
         <div v-else class="wf-overview-panel">
-          <div class="wf-overview-title">工作流概览</div>
+          <div class="wf-overview-title">{{ copy.overview.title }}</div>
           <div class="wf-field">
-            <label class="wf-label">工作流说明</label>
+            <label class="wf-label">{{ copy.overview.descLabel }}</label>
             <t-textarea
               v-model="workflowDescription"
               :disabled="!canEditWorkflow"
               :autosize="{ minRows: 3, maxRows: 6 }"
-              placeholder="简要描述该工作流的业务目标、触发条件与使用方式..."
+              :placeholder="copy.overview.descPlaceholder"
             />
           </div>
 
           <div class="wf-stats-grid">
             <div class="wf-stat-box">
               <div class="wf-stat-val">{{ flowNodes.length }}</div>
-              <div class="wf-stat-key">节点数</div>
+              <div class="wf-stat-key">{{ copy.overview.nodeCount }}</div>
             </div>
             <div class="wf-stat-box">
               <div class="wf-stat-val">{{ flowEdges.length }}</div>
-              <div class="wf-stat-key">连线数</div>
+              <div class="wf-stat-key">{{ copy.overview.edgeCount }}</div>
             </div>
           </div>
 
           <div v-if="currentWorkflowId && isPublished" class="wf-webhook-box">
-            <div class="wf-label">发布状态</div>
+            <div class="wf-label">{{ copy.overview.publishStatus }}</div>
             <div class="wf-hint-text">
-              该工作流已发布：风帆助手可直接通过内置工具 `run_agent_workflow` 发现并调用它。
+              {{ copy.overview.publishedHint }}
             </div>
             <div v-if="currentTriggerType === 'webhook'" class="wf-webhook-url">
               <code>POST /api/v1/workflows/{{ currentWorkflowId }}/webhook</code>
               <t-button v-if="canAdminWorkflow" size="small" variant="outline" @click="handleRotateSecret">
-                重置 Webhook 密钥
+                {{ copy.overview.rotateSecret }}
               </t-button>
             </div>
           </div>
 
           <div class="wf-guide-card">
-            <div class="wf-label">编排提示</div>
+            <div class="wf-label">{{ copy.overview.guideTitle }}</div>
             <ul class="wf-guide-list">
-              <li>点击画布上任意节点即可配置提示词、知识库、条件分支或审批门禁。</li>
-              <li>从节点右侧端口拖拽到目标节点左侧端口建立连线；连线自动实时防环。</li>
-              <li>点击「试运行 / 追踪」可在画布上实时查看 SSE 节点高亮与人工审批续跑。</li>
+              <li v-for="(tip, idx) in copy.overview.guides" :key="idx">{{ tip }}</li>
             </ul>
           </div>
         </div>
@@ -242,22 +259,22 @@
     <!-- Workflow List Drawer -->
     <t-drawer
       v-model:visible="listDrawerVisible"
-      header="工作区工作流列表"
+      :header="copy.drawers.listHeader"
       size="420px"
       :footer="false"
     >
       <div class="wf-list-drawer">
         <div class="wf-list-actions">
-          <t-button theme="primary" size="small" :disabled="!canEditWorkflow" @click="createBlankDraft">
+          <t-button theme="primary" size="small" :disabled="!canCreateWorkflow" @click="createBlankDraft()">
             <template #icon><t-icon name="add" /></template>
-            新建空白工作流
+            {{ copy.drawers.newBlank }}
           </t-button>
-          <t-button variant="outline" size="small" :disabled="!canEditWorkflow" @click="openTemplatePickerFromDrawer">
-            从模板新建
+          <t-button variant="outline" size="small" :disabled="!canCreateWorkflow" @click="openTemplatePickerFromDrawer">
+            {{ copy.drawers.newFromTemplate }}
           </t-button>
         </div>
         <div v-if="workflows.length === 0" class="wf-empty-list">
-          当前工作区还没有保存的工作流，可以从模板快速开始。
+          {{ copy.drawers.emptyList }}
         </div>
         <div v-else class="wf-list-items">
           <div
@@ -270,20 +287,20 @@
             <div class="wf-list-card-top">
               <span class="wf-list-card-name">{{ wf.name }}</span>
               <t-tag size="small" :theme="wf.is_published ? 'success' : 'default'">
-                {{ wf.is_published ? '已发布' : '草稿' }}
+                {{ wf.is_published ? copy.topbar.published : copy.topbar.draft }}
               </t-tag>
             </div>
-            <div class="wf-list-card-desc">{{ wf.description || '暂无描述' }}</div>
+            <div class="wf-list-card-desc">{{ wf.description || copy.drawers.noDesc }}</div>
             <div class="wf-list-card-foot">
-              <span>v{{ wf.version }} · {{ wf.trigger_type }} · {{ wf.graph?.nodes?.length || 0 }} 节点</span>
+              <span>v{{ wf.version }} · {{ wf.trigger_type }} · {{ wf.graph?.nodes?.length || 0 }} {{ copy.drawers.nodesUnit }}</span>
               <t-button
-                v-if="canAdminWorkflow"
+                v-if="canManageWorkflowItem(wf)"
                 size="small"
                 theme="danger"
                 variant="text"
                 @click.stop="handleDeleteWorkflow(wf)"
               >
-                删除
+                {{ copy.drawers.delete }}
               </t-button>
             </div>
           </div>
@@ -294,7 +311,7 @@
     <!-- Starter Templates Dialog -->
     <t-dialog
       v-model:visible="templateDialogVisible"
-      header="选择企业工作流模板"
+      :header="copy.drawers.tplHeader"
       width="720px"
       :footer="false"
     >
@@ -306,12 +323,12 @@
         >
           <div class="wf-tpl-top">
             <t-tag size="small" theme="primary" variant="light">{{ tpl.category }}</t-tag>
-            <span class="wf-tpl-nodes">{{ tpl.graph.nodes.length }} 个节点</span>
+            <span class="wf-tpl-nodes">{{ tpl.graph.nodes.length }} {{ copy.drawers.nodesUnit }}</span>
           </div>
           <div class="wf-tpl-name">{{ tpl.name }}</div>
           <div class="wf-tpl-desc">{{ tpl.description }}</div>
           <t-button theme="primary" size="small" block @click="applyTemplate(tpl)">
-            使用此模板创建
+            {{ copy.drawers.useTemplate }}
           </t-button>
         </div>
       </div>
@@ -320,16 +337,16 @@
     <!-- Webhook Secret One-Time Reveal Dialog -->
     <t-dialog
       v-model:visible="secretDialogVisible"
-      header="Webhook 密钥（仅展示一次，请妥善保存）"
+      :header="copy.drawers.secretHeader"
       width="520px"
       :cancel-btn="null"
-      confirm-btn="我已保存"
+      :confirm-btn="copy.drawers.secretConfirm"
       @confirm="secretDialogVisible = false"
     >
       <div class="wf-secret-body">
-        <p>调用外部 Webhook 触发该工作流时，请携带请求头 <code>X-Workflow-Secret</code>：</p>
+        <p>{{ copy.drawers.secretHint }}</p>
         <div class="wf-secret-code">{{ revealedSecret }}</div>
-        <t-button size="small" variant="outline" @click="copySecret">复制密钥</t-button>
+        <t-button size="small" variant="outline" @click="copySecret">{{ copy.drawers.copySecret }}</t-button>
       </div>
     </t-dialog>
 
@@ -339,7 +356,7 @@
       :workflow-id="currentWorkflowId"
       :graph="currentGraph"
       :before-run="ensureSavedBeforeRun"
-      :read-only="!canEditWorkflow"
+      :read-only="!canCreateWorkflow"
       @close="runDrawerVisible = false"
       @run-updated="handleRunUpdated"
     />
@@ -347,8 +364,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, shallowRef, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { VueFlow, MarkerType, useVueFlow, type Connection, type Edge, type Node } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
@@ -377,6 +395,9 @@ import {
   type WorkflowTemplate,
   type WorkflowValidationIssue,
 } from '@/api/agentWorkflow'
+import { listExternalDataSources } from '@/api/external-datasource'
+import { listMembers } from '@/api/tenant/members'
+import { formatWfText, getWorkflowStudioCopy } from '@/i18n/workflowStudioCopy'
 import { get } from '@/utils/request'
 import { useAuthStore } from '@/stores/auth'
 import WorkflowNodeCard from '@/components/workflow/WorkflowNodeCard.vue'
@@ -394,24 +415,45 @@ import {
 
 const route = useRoute()
 const router = useRouter()
+const { locale } = useI18n()
 const authStore = useAuthStore()
 const { screenToFlowCoordinate, fitView } = useVueFlow()
 
-const canEditWorkflow = computed(() => authStore.hasRole('contributor') || authStore.isCompanyAdmin)
+const copy = computed(() => getWorkflowStudioCopy(locale.value))
+
+const canCreateWorkflow = computed(() => authStore.hasRole('contributor') || authStore.isCompanyAdmin)
 const canAdminWorkflow = computed(() => authStore.hasRole('admin') || authStore.isCompanyAdmin)
 
 const workflows = ref<WorkflowDefinition[]>([])
 const templates = ref<WorkflowTemplate[]>([])
 const knowledgeBases = ref<Array<{ id: string; name: string }>>([])
 const agents = ref<Array<{ id: string; name: string }>>([])
+const chatModels = ref<Array<{ id: string; name: string }>>([])
+const dataSources = ref<Array<{ id: string; name: string; driver?: string }>>([])
+const workspaceMembers = ref<Array<{ user_id: string; username: string; email?: string; role?: string }>>([])
 
 const currentWorkflowId = ref('')
-const workflowName = ref('未命名工作流')
+const currentCreatedBy = ref('')
+const workflowName = ref('')
 const workflowDescription = ref('')
 const currentVersion = ref(1)
 const isPublished = ref(false)
 const selectedNodeId = ref('')
+const selectedEdgeId = ref('')
+const savedBaseline = ref('')
 const validationErrors = ref<WorkflowValidationIssue[]>([])
+
+const canEditWorkflow = computed(() => {
+  if (!canCreateWorkflow.value) return false
+  if (!currentWorkflowId.value) return true
+  if (canAdminWorkflow.value) return true
+  return Boolean(currentCreatedBy.value && currentCreatedBy.value === authStore.currentUserId)
+})
+
+function canManageWorkflowItem(wf: WorkflowDefinition): boolean {
+  if (canAdminWorkflow.value) return true
+  return Boolean(wf.created_by && wf.created_by === authStore.currentUserId)
+}
 
 const flowNodes = shallowRef<Node[]>([])
 const flowEdges = shallowRef<Edge[]>([])
@@ -504,12 +546,37 @@ function serializeGraph(graph: WorkflowGraph): string {
   return JSON.stringify(graph)
 }
 
+function computeDraftFingerprint(): string {
+  return JSON.stringify({
+    name: workflowName.value.trim(),
+    description: workflowDescription.value.trim(),
+    graph: currentGraph.value,
+  })
+}
+
+function markCleanBaseline() {
+  savedBaseline.value = computeDraftFingerprint()
+}
+
+const isDirty = computed(() => {
+  if (!canEditWorkflow.value || !savedBaseline.value) return false
+  return computeDraftFingerprint() !== savedBaseline.value
+})
+
+function confirmDiscardIfDirty(): boolean {
+  if (!isDirty.value) return true
+  if (typeof window === 'undefined') return true
+  return window.confirm(copy.value.drawers.unsavedConfirm)
+}
+
 function loadGraphToCanvas(graph: WorkflowGraph, resetHistory = true) {
   flowNodes.value = toFlowNodes(graph.nodes || [], activeRun.value)
   flowEdges.value = toFlowEdges(graph.edges || [])
+  selectedEdgeId.value = ''
   if (resetHistory) {
     undoStack.value = [serializeGraph(currentGraph.value)]
     redoStack.value = []
+    markCleanBaseline()
   }
   setTimeout(() => {
     void fitView({ padding: 0.2 })
@@ -543,13 +610,54 @@ function handleRedo() {
 
 function onNodeClick(evt: { node: Node }) {
   selectedNodeId.value = evt.node.id
+  selectedEdgeId.value = ''
+}
+
+function onEdgeClick(evt: { edge: Edge }) {
+  selectedEdgeId.value = evt.edge.id
+}
+
+function onPaneClick() {
+  selectedNodeId.value = ''
+  selectedEdgeId.value = ''
+}
+
+function handleDeleteSelectedEdge() {
+  if (!canEditWorkflow.value || !selectedEdgeId.value) return
+  flowEdges.value = flowEdges.value.filter((e) => e.id !== selectedEdgeId.value)
+  selectedEdgeId.value = ''
+  pushUndoSnapshot()
+  MessagePlugin.success(copy.value.toasts.edgeDeleted)
+}
+
+function onKeyDown(evt: KeyboardEvent) {
+  if (!canEditWorkflow.value || !selectedEdgeId.value) return
+  if (evt.key !== 'Delete' && evt.key !== 'Backspace') return
+  const target = evt.target as HTMLElement | null
+  if (
+    target &&
+    (target.tagName === 'INPUT' ||
+      target.tagName === 'TEXTAREA' ||
+      target.tagName === 'SELECT' ||
+      target.isContentEditable)
+  ) {
+    return
+  }
+  evt.preventDefault()
+  handleDeleteSelectedEdge()
+}
+
+function onBeforeUnload(evt: BeforeUnloadEvent) {
+  if (!isDirty.value) return
+  evt.preventDefault()
+  evt.returnValue = ''
 }
 
 function onConnect(conn: Connection) {
   if (!canEditWorkflow.value) return
   if (!conn.source || !conn.target) return
   if (wouldCreateCycle(currentGraph.value.edges, conn.source, conn.target)) {
-    MessagePlugin.warning('检测到回环依赖，已自动拦截该连线（DAG 不允许成环）')
+    MessagePlugin.warning(copy.value.toasts.cycleBlocked)
     return
   }
   const sourceHandle = conn.sourceHandle || 'default'
@@ -581,7 +689,7 @@ function onConnect(conn: Connection) {
 function addNodeToCanvas(type: WorkflowNodeType, pos?: { x: number; y: number }) {
   if (!canEditWorkflow.value) return
   if (type === 'trigger' && currentGraph.value.nodes.some((n) => n.type === 'trigger')) {
-    MessagePlugin.warning('每个工作流仅允许包含 1 个触发器节点')
+    MessagePlugin.warning(copy.value.toasts.singleTrigger)
     return
   }
   const node = createWorkflowNode(type, currentGraph.value.nodes, pos)
@@ -639,7 +747,7 @@ function handleAutoLayout() {
   const laidOut = autoLayoutGraph(currentGraph.value)
   loadGraphToCanvas(laidOut, false)
   pushUndoSnapshot()
-  MessagePlugin.success('已按 DAG 拓扑层级自动排版')
+  MessagePlugin.success(copy.value.toasts.autoLaidOut)
 }
 
 async function handleValidate(): Promise<boolean> {
@@ -648,24 +756,33 @@ async function handleValidate(): Promise<boolean> {
     const res = await validateWorkflowGraph(currentGraph.value)
     if (res.valid) {
       validationErrors.value = []
-      MessagePlugin.success(`DAG 校验通过（共 ${res.topological_order?.length || 0} 个节点，无环路）`)
+      MessagePlugin.success(
+        formatWfText(copy.value.toasts.validOk, { count: res.topological_order?.length || 0 }),
+      )
       return true
     }
     validationErrors.value = res.errors || []
-    MessagePlugin.error(res.errors?.[0]?.message || '工作流 DAG 校验未通过')
+    MessagePlugin.error(res.errors?.[0]?.message || copy.value.toasts.validFailed)
     return false
   } catch (err: any) {
-    MessagePlugin.error(err?.message || '校验失败')
+    MessagePlugin.error(err?.message || copy.value.toasts.validFailed)
     return false
   } finally {
     validating.value = false
   }
 }
 
-async function handleSave(): Promise<string | null> {
+async function handleSave(opts?: { skipPublishedConfirm?: boolean }): Promise<string | null> {
+  if (!canEditWorkflow.value) return currentWorkflowId.value || null
   if (!workflowName.value.trim()) {
-    MessagePlugin.warning('请填写工作流名称')
+    MessagePlugin.warning(copy.value.toasts.nameRequired)
     return null
+  }
+  const wasPublished = Boolean(currentWorkflowId.value && isPublished.value)
+  if (wasPublished && !opts?.skipPublishedConfirm && typeof window !== 'undefined') {
+    if (!window.confirm(copy.value.drawers.savePublishedConfirm)) {
+      return null
+    }
   }
   saving.value = true
   try {
@@ -683,18 +800,25 @@ async function handleSave(): Promise<string | null> {
         graph: currentGraph.value,
       })
       currentWorkflowId.value = saved.id
+      currentCreatedBy.value = saved.created_by || authStore.currentUserId
       void router.replace(`/platform/workflows/${encodeURIComponent(saved.id)}`)
     }
     currentVersion.value = saved.version
     isPublished.value = saved.is_published
+    currentCreatedBy.value = saved.created_by || currentCreatedBy.value
     validationErrors.value = []
-    MessagePlugin.success(`已保存工作流（v${saved.version}）`)
+    markCleanBaseline()
+    if (wasPublished && !saved.is_published) {
+      MessagePlugin.warning(formatWfText(copy.value.toasts.savedRevertedDraft, { version: saved.version }))
+    } else {
+      MessagePlugin.success(formatWfText(copy.value.toasts.saved, { version: saved.version }))
+    }
     await refreshWorkflowList()
     return saved.id
   } catch (err: any) {
     const issues = err?.validation?.errors
     if (Array.isArray(issues)) validationErrors.value = issues
-    MessagePlugin.error(err?.error || err?.message || '保存工作流失败')
+    MessagePlugin.error(err?.error || err?.message || copy.value.toasts.saveFailed)
     return null
   } finally {
     saving.value = false
@@ -702,6 +826,8 @@ async function handleSave(): Promise<string | null> {
 }
 
 async function ensureSavedBeforeRun(): Promise<string | null> {
+  if (!canEditWorkflow.value) return currentWorkflowId.value || null
+  if (currentWorkflowId.value && !isDirty.value) return currentWorkflowId.value
   return handleSave()
 }
 
@@ -716,10 +842,10 @@ async function handleTogglePublish() {
       revealedSecret.value = res.webhook_secret
       secretDialogVisible.value = true
     }
-    MessagePlugin.success(target ? '工作流已发布上线' : '工作流已取消发布')
+    MessagePlugin.success(target ? copy.value.toasts.publishedOk : copy.value.toasts.unpublishedOk)
     await refreshWorkflowList()
   } catch (err: any) {
-    MessagePlugin.error(err?.error || err?.message || '更新发布状态失败')
+    MessagePlugin.error(err?.error || err?.message || copy.value.toasts.publishFailed)
   } finally {
     publishing.value = false
   }
@@ -733,18 +859,18 @@ async function handleRotateSecret() {
       revealedSecret.value = res.webhook_secret
       secretDialogVisible.value = true
     }
-    MessagePlugin.success('已重新生成 Webhook 密钥')
+    MessagePlugin.success(copy.value.toasts.secretRotated)
   } catch (err: any) {
-    MessagePlugin.error(err?.error || err?.message || '重置密钥失败')
+    MessagePlugin.error(err?.error || err?.message || copy.value.toasts.publishFailed)
   }
 }
 
 async function copySecret() {
   try {
     await navigator.clipboard.writeText(revealedSecret.value)
-    MessagePlugin.success('密钥已复制到剪贴板')
+    MessagePlugin.success(copy.value.toasts.secretCopied)
   } catch {
-    MessagePlugin.info('请手动选中复制')
+    MessagePlugin.info(copy.value.toasts.manualCopy)
   }
 }
 
@@ -785,13 +911,16 @@ function clearRunOverlay() {
   flowEdges.value = flowEdges.value.map((e) => ({ ...e, animated: false }))
 }
 
-function createBlankDraft() {
+function createBlankDraft(skipDirtyCheck = false) {
+  if (!skipDirtyCheck && !confirmDiscardIfDirty()) return
   currentWorkflowId.value = ''
-  workflowName.value = '新 Agent 工作流'
+  currentCreatedBy.value = authStore.currentUserId
+  workflowName.value = copy.value.toasts.newWorkflow
   workflowDescription.value = ''
   currentVersion.value = 1
   isPublished.value = false
   selectedNodeId.value = ''
+  selectedEdgeId.value = ''
   activeRun.value = null
   validationErrors.value = []
   loadGraphToCanvas(createStarterBlankGraph(), true)
@@ -804,29 +933,35 @@ function openTemplatePickerFromDrawer() {
   templateDialogVisible.value = true
 }
 
-function applyTemplate(tpl: WorkflowTemplate) {
+function applyTemplate(tpl: WorkflowTemplate, skipDirtyCheck = false) {
+  if (!skipDirtyCheck && !confirmDiscardIfDirty()) return
   currentWorkflowId.value = ''
+  currentCreatedBy.value = authStore.currentUserId
   workflowName.value = tpl.name
   workflowDescription.value = tpl.description
   currentVersion.value = 1
   isPublished.value = false
   selectedNodeId.value = ''
+  selectedEdgeId.value = ''
   activeRun.value = null
   validationErrors.value = []
   loadGraphToCanvas(JSON.parse(JSON.stringify(tpl.graph)), true)
   templateDialogVisible.value = false
-  MessagePlugin.success(`已载入模板「${tpl.name}」，可直接保存或试运行`)
+  MessagePlugin.success(formatWfText(copy.value.toasts.tplLoaded, { name: tpl.name }))
 }
 
-async function selectWorkflow(id: string) {
+async function selectWorkflow(id: string, skipDirtyCheck = false) {
+  if (!skipDirtyCheck && id !== currentWorkflowId.value && !confirmDiscardIfDirty()) return
   try {
     const def = await getWorkflow(id)
     currentWorkflowId.value = def.id
+    currentCreatedBy.value = def.created_by || ''
     workflowName.value = def.name
     workflowDescription.value = def.description
     currentVersion.value = def.version
     isPublished.value = def.is_published
     selectedNodeId.value = ''
+    selectedEdgeId.value = ''
     activeRun.value = null
     validationErrors.value = []
     loadGraphToCanvas(def.graph, true)
@@ -835,20 +970,20 @@ async function selectWorkflow(id: string) {
       void router.replace(`/platform/workflows/${encodeURIComponent(def.id)}`)
     }
   } catch (err: any) {
-    MessagePlugin.error(err?.error || err?.message || '加载工作流失败')
+    MessagePlugin.error(err?.error || err?.message || copy.value.toasts.loadFailed)
   }
 }
 
 async function handleDeleteWorkflow(wf: WorkflowDefinition) {
   try {
     await deleteWorkflow(wf.id)
-    MessagePlugin.success(`已删除「${wf.name}」`)
+    MessagePlugin.success(formatWfText(copy.value.toasts.deleted, { name: wf.name }))
     if (wf.id === currentWorkflowId.value) {
-      createBlankDraft()
+      createBlankDraft(true)
     }
     await refreshWorkflowList()
   } catch (err: any) {
-    MessagePlugin.error(err?.error || err?.message || '删除工作流失败（需要管理员权限）')
+    MessagePlugin.error(err?.error || err?.message || copy.value.toasts.deleteFailed)
   }
 }
 
@@ -878,6 +1013,47 @@ async function loadAuxiliaryCatalogs() {
   } catch {
     // Optional helper dropdown
   }
+  try {
+    const modelRes = await get<{ data?: Array<{ id: string; name: string; display_name?: string; type?: string }> }>(
+      '/api/v1/models',
+    )
+    if (Array.isArray(modelRes.data)) {
+      chatModels.value = modelRes.data
+        .filter((m) => !m.type || m.type === 'KnowledgeQA')
+        .map((m) => ({ id: m.id, name: (m.display_name || m.name || m.id).trim() }))
+    }
+  } catch {
+    // Optional helper dropdown
+  }
+  const tid = authStore.effectiveTenantId
+  if (tid) {
+    try {
+      const dsRes = await listExternalDataSources(tid)
+      if (Array.isArray(dsRes.data)) {
+        dataSources.value = dsRes.data
+          .filter((d) => d.enabled !== false)
+          .map((d) => ({ id: d.id, name: d.name, driver: d.driver }))
+      }
+    } catch {
+      // Optional helper dropdown
+    }
+    try {
+      const memRes = await listMembers(Number(tid), { page: 1, page_size: 100 })
+      const list = memRes.data?.members
+      if (Array.isArray(list)) {
+        workspaceMembers.value = list
+          .filter((m) => m.status === 'active')
+          .map((m) => ({
+            user_id: m.user_id,
+            username: m.username,
+            email: m.email,
+            role: m.role,
+          }))
+      }
+    } catch {
+      // Optional helper dropdown
+    }
+  }
 }
 
 function goBackOffice() {
@@ -885,27 +1061,27 @@ function goBackOffice() {
 }
 
 function runStatusLabel(status: string): string {
-  const map: Record<string, string> = {
-    pending: '排队中',
-    running: '运行中',
-    waiting_approval: '待人工审批',
-    completed: '已完成',
-    failed: '执行失败',
-    cancelled: '已取消',
-  }
-  return map[status] || status
+  return copy.value.runDrawer.statuses[status] || status
 }
+
+onBeforeRouteLeave(() => {
+  return confirmDiscardIfDirty()
+})
 
 watch(
   () => route.params.workflowId,
   (wfId) => {
     if (typeof wfId === 'string' && wfId && wfId !== currentWorkflowId.value) {
-      void selectWorkflow(wfId)
+      void selectWorkflow(wfId, true)
     }
   },
 )
 
 onMounted(async () => {
+  window.addEventListener('keydown', onKeyDown)
+  window.addEventListener('beforeunload', onBeforeUnload)
+  workflowName.value = copy.value.toasts.untitledWorkflow
+
   const [tplList] = await Promise.all([
     listWorkflowTemplates().catch(() => []),
     refreshWorkflowList(),
@@ -915,14 +1091,19 @@ onMounted(async () => {
 
   const paramId = typeof route.params.workflowId === 'string' ? route.params.workflowId : ''
   if (paramId) {
-    await selectWorkflow(paramId)
+    await selectWorkflow(paramId, true)
   } else if (workflows.value.length > 0) {
-    await selectWorkflow(workflows.value[0].id)
+    await selectWorkflow(workflows.value[0].id, true)
   } else if (templates.value.length > 0) {
-    applyTemplate(templates.value[0])
+    applyTemplate(templates.value[0], true)
   } else {
-    createBlankDraft()
+    createBlankDraft(true)
   }
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeyDown)
+  window.removeEventListener('beforeunload', onBeforeUnload)
 })
 </script>
 

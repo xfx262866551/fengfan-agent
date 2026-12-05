@@ -66,13 +66,18 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
+import { getS2S4PolishCopy } from '@/i18n/s2s4PolishCopy'
 import { getAgentAPIReference, type AgentAPIReferenceDoc } from '@/api/agentPromptAndPublish'
 
 const props = defineProps<{
   agentId: string
 }>()
+
+const { locale } = useI18n()
+const copy = computed(() => getS2S4PolishCopy(locale.value))
 
 const loading = ref(false)
 const doc = ref<AgentAPIReferenceDoc | null>(null)
@@ -95,9 +100,9 @@ watch(() => props.agentId, () => { void loadDoc() }, { immediate: true })
 async function copyText(text: string) {
   try {
     await navigator.clipboard.writeText(text)
-    MessagePlugin.success('已复制到剪贴板')
+    MessagePlugin.success(copy.value.apiRef.copied)
   } catch {
-    MessagePlugin.info('请手动选中复制')
+    MessagePlugin.info(copy.value.apiRef.manualCopy)
   }
 }
 </script>

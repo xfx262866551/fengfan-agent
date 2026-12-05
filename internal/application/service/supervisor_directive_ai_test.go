@@ -547,3 +547,130 @@ func TestAIDirectivePrivacyIsolationInPresenceLedgerExportEvents(t *testing.T) {
 	assert.Contains(t, ownRows[0].Content, secretPrompt)
 	assert.Equal(t, sessionID, ownRows[0].ExecutionSessionID)
 }
+
+func TestAIDirectiveTTLReaperExpiresPendingAndExecuting(t *testing.T) {
+	env := newAIDirectiveTestEnv(t)
+	lisiCtx := aiCallerCtx(11, "u-lisi", types.TenantRoleViewer)
+	adminCtx := aiCallerCtx(11, "u-dept-admin", types.TenantRoleAdmin)
+
+	baseNow := time.Now().UTC()
+
+	// 1) Stale pending_confirmation (>24h)
+	stalePending, err := env.svc.CreateAIDirective(lisiCtx, types.DirectiveCreateInput{
+		TargetKind:     types.DirectiveTargetAIAgent,
+		TargetEntityID: "ag-rd-shared",
+		Title:          "超时未确认标题",
+		Content:        "超时未确认正文-不可篡改",
+	})
+	require.NoError(t, err)
+	require.NoError(t, env.db.Table("supervisor_directives").
+		Where("id = ?", stalePending.ID).
+		Update("updated_at", baseNow.Add(-25*time.Hour)).Error)
+
+	// 2) Stale executing (>30m)
+	staleExec, err := env.svc.CreateAIDirective(lisiCtx, types.DirectiveCreateInput{
+		TargetKind:     types.DirectiveTargetAIAgent,
+		TargetEntityID: "ag-rd-shared",
+		Title:          "超时卡死标题",
+		Content:        "超时卡死正文-不可篡改",
+	})
+	require.NoError(t, err)
+	require.NoError(t, env.db.Table("supervisor_directives").
+		Where("id = ?", staleExec.ID).
+		Updates(map[string]any{
+			"status":     string(types.DirectiveStatusExecuting),
+			"updated_at": baseNow.Add(-35 * time.Minute),
+		}).Error)
+
+	// 3) Fresh pending_confirmation (5m old -> must NOT be reaped)
+	freshPending, err := env.svc.CreateAIDirective(lisiCtx, types.DirectiveCreateInput{
+		TargetKind:     types.DirectiveTargetAIAgent,
+		TargetEntityID: "ag-rd-shared",
+		Title:          "新鲜待确认",
+		Content:        "不应被回收",
+	})
+	require.NoError(t, err)
+
+	reaped := env.svc.ReapExpiredAIDirectives(context.Background(), baseNow)
+	assert.Equal(t, 2, reaped)
+
+	// Idempotent second pass reaps 0.
+	assert.Equal(t, 0, env.svc.ReapExpiredAIDirectives(context.Background(), baseNow))
+
+	r1, err := env.svc.repo.GetDirective(context.Background(), stalePending.ID)
+	require.NoError(t, err)
+	assert.Equal(t, types.DirectiveStatusFailed, r1.Status)
+	assert.Equal(t, "超时未确认标题", r1.Title)
+	assert.Equal(t, "超时未确认正文-不可篡改", r1.Content)
+	ev1, err := env.svc.ListEvents(adminCtx, stalePending.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "ai_confirmation_timeout", ev1[len(ev1)-1].Note)
+
+	r2, err := env.svc.repo.GetDirective(context.Background(), staleExec.ID)
+	require.NoError(t, err)
+	assert.Equal(t, types.DirectiveStatusFailed, r2.Status)
+	assert.Equal(t, "超时卡死正文-不可篡改", r2.Content)
+	ev2, err := env.svc.ListEvents(adminCtx, staleExec.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "ai_execution_timeout", ev2[len(ev2)-1].Note)
+
+	r3, err := env.svc.repo.GetDirective(context.Background(), freshPending.ID)
+	require.NoError(t, err)
+	assert.Equal(t, types.DirectiveStatusPendingConfirmation, r3.Status)
+}
+
+func TestLifecycleClosesActiveHumanAndAIDirectives(t *testing.T) {
+	env := newAIDirectiveTestEnv(t)
+	lisiCtx := aiCallerCtx(11, "u-lisi", types.TenantRoleViewer)
+
+	aiPending, err := env.svc.CreateAIDirective(lisiCtx, types.DirectiveCreateInput{
+		TargetKind:     types.DirectiveTargetAIAgent,
+		TargetEntityID: "ag-rd-shared",
+		Title:          "离职前AI指令",
+		Content:        "离职前AI正文",
+	})
+	require.NoError(t, err)
+
+	sentAt := time.Now().UTC()
+	humanRow := &types.SupervisorDirective{
+		ID:                 "dir-human-lisi-1",
+		CompanyTenantID:    1,
+		SenderUserID:       "u-dept-admin",
+		SenderRole:         string(types.TenantRoleAdmin),
+		TargetUserID:       "u-lisi",
+		TargetDeptTenantID: 11,
+		DirectiveType:      types.DirectiveTypeUrge,
+		Title:              "请交接研发文档",
+		Content:            "本周五前完成交接",
+		Status:             types.DirectiveStatusDelivered,
+		TargetKind:         types.DirectiveTargetHuman,
+		SentAt:             sentAt,
+		CreatedAt:          sentAt,
+		UpdatedAt:          sentAt,
+	}
+	require.NoError(t, env.svc.repo.CreateDirective(context.Background(), humanRow))
+
+	cntBefore, err := env.svc.CountPendingForUser(context.Background(), "u-lisi")
+	require.NoError(t, err)
+	assert.Equal(t, 1, cntBefore)
+
+	now := time.Now().UTC()
+	require.NoError(t, env.db.Transaction(func(tx *gorm.DB) error {
+		return closeActiveDirectivesOnLifecycle(tx, []uint64{11}, "u-lisi", now, "member offboarded")
+	}))
+
+	cntAfter, err := env.svc.CountPendingForUser(context.Background(), "u-lisi")
+	require.NoError(t, err)
+	assert.Equal(t, 0, cntAfter, "offboarded user must have 0 pending directives")
+
+	gotAI, err := env.svc.repo.GetDirective(context.Background(), aiPending.ID)
+	require.NoError(t, err)
+	assert.Equal(t, types.DirectiveStatusFailed, gotAI.Status)
+	assert.Equal(t, "离职前AI正文", gotAI.Content)
+
+	gotHuman, err := env.svc.repo.GetDirective(context.Background(), humanRow.ID)
+	require.NoError(t, err)
+	assert.Equal(t, types.DirectiveStatusCompleted, gotHuman.Status)
+	assert.Equal(t, "本周五前完成交接", gotHuman.Content)
+	assert.Contains(t, gotHuman.ReplySummary, "member offboarded")
+}

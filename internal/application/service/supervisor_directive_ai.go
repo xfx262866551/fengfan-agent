@@ -370,12 +370,73 @@ func (s *SupervisorDirectiveService) completeAIDirective(
 	}
 }
 
+const (
+	// DefaultAIDirectiveConfirmTTL 待确认 AI 指令默认超时上限（超时未确认自动转 failed 释放挂起态）。
+	DefaultAIDirectiveConfirmTTL = 24 * time.Hour
+	// DefaultAIDirectiveExecutingTTL 执行中 AI 指令默认兜底超时上限（防止回调丢失导致永久卡在 executing）。
+	DefaultAIDirectiveExecutingTTL = 30 * time.Minute
+)
+
+// ReapExpiredAIDirectives 扫描并回收超时的待确认/执行中 AI 指令（使用默认 TTL）。
+func (s *SupervisorDirectiveService) ReapExpiredAIDirectives(ctx context.Context, now time.Time) int {
+	return s.ReapExpiredAIDirectivesWithTTL(ctx, now, DefaultAIDirectiveConfirmTTL, DefaultAIDirectiveExecutingTTL)
+}
+
+// ReapExpiredAIDirectivesWithTTL 按指定 TTL 回收超时 AI 指令，全程走 CAS 抢占保证多副本幂等。
+func (s *SupervisorDirectiveService) ReapExpiredAIDirectivesWithTTL(
+	ctx context.Context, now time.Time, confirmTTL, executingTTL time.Duration,
+) int {
+	if s == nil || s.repo == nil {
+		return 0
+	}
+	if confirmTTL <= 0 {
+		confirmTTL = DefaultAIDirectiveConfirmTTL
+	}
+	if executingTTL <= 0 {
+		executingTTL = DefaultAIDirectiveExecutingTTL
+	}
+	expired, err := s.repo.ListExpiredAIDirectives(ctx, now.Add(-confirmTTL), now.Add(-executingTTL), 100)
+	if err != nil {
+		logger.Warnf(ctx, "list expired AI directives failed: %v", err)
+		return 0
+	}
+	reaped := 0
+	for _, row := range expired {
+		if row == nil {
+			continue
+		}
+		note := "ai_execution_timeout"
+		if row.Status == types.DirectiveStatusPendingConfirmation {
+			note = "ai_confirmation_timeout"
+		}
+		prev := row.Status
+		affected, casErr := s.repo.CASAdvanceStatus(ctx, row.ID, prev, types.DirectiveStatusFailed, now)
+		if casErr != nil || affected == 0 {
+			continue
+		}
+		row.Status = types.DirectiveStatusFailed
+		row.UpdatedAt = now
+		s.appendEvent(ctx, row.ID, row.SenderUserID, string(types.DirectiveStatusFailed),
+			types.DirectiveChannelWebSSE, note)
+		s.emitAIAudit(ctx, types.DirectiveAuditFailed, row, note)
+		if s.notify != nil {
+			_ = s.notify.NotifyDirective(ctx, row, types.DirectiveChannelWebSSE)
+		}
+		reaped++
+	}
+	if reaped > 0 && s.presence != nil {
+		s.presence.NotifyChanged()
+	}
+	return reaped
+}
+
 // sanitizeAIEventNote 保证事件备注只含白名单短标识，绝不把原文/错误栈写入事件流。
 func sanitizeAIEventNote(note string, status types.DirectiveStatus) string {
 	switch strings.TrimSpace(note) {
 	case "agent_execution_completed", "agent_execution_failed",
 		"automation_execution_completed", "automation_execution_failed",
-		"automation_execution_timeout", "ai_execution_launch_failed":
+		"automation_execution_timeout", "ai_execution_launch_failed",
+		"ai_confirmation_timeout", "ai_execution_timeout", "ai_cancelled_on_lifecycle":
 		return strings.TrimSpace(note)
 	default:
 		return "ai_" + string(status)

@@ -238,10 +238,11 @@ export async function getRAGASHealth(): Promise<RAGASHealthStatus> {
 
 export async function triggerDeepEvalRun(
   suiteType: EvalSuiteType,
-  opts?: { goldenSet?: string; sync?: boolean },
+  opts?: { agentId?: string; goldenSet?: string; sync?: boolean },
 ): Promise<EvalDeepRun> {
   const resp: any = await post('/api/v1/eval/deep-runs', {
     suite_type: suiteType,
+    agent_id: opts?.agentId || '',
     golden_set: opts?.goldenSet || '',
     sync: Boolean(opts?.sync),
   })

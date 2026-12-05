@@ -77,7 +77,7 @@ export const WORKFLOW_NODE_SPECS: ReadonlyArray<WorkflowNodeSpec> = [
     outputKeys: ['text', 'parsed', 'model_id'],
     defaultConfig: () => ({
       model_id: '',
-      system_prompt: '你是风帆企业级智能助手，请输出准确、结构化的中文结论。',
+      system_prompt: '你是企业级智能知识助手，请输出准确、结构化的结论。',
       prompt: '请分析以下内容：{{input.query}}',
       temperature: 0.3,
       json_mode: false,

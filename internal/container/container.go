@@ -1711,6 +1711,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		sandboxPolicy service.WorkspaceSandboxPolicy,
 		hostSandbox service.HostSandboxManager,
 		imCards *service.IMApprovalCardService,
+		directives *service.SupervisorDirectiveService,
 		redisClient *redis.Client,
 	) {
 		if budgetSvc != nil {
@@ -1731,6 +1732,9 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		}
 		if sched != nil {
 			sched.SetRedisClient(redisClient)
+			if directives != nil {
+				sched.SetDirectiveReaper(directives)
+			}
 		}
 	}))
 	must(container.Invoke(startAgentWorkflowScheduler))

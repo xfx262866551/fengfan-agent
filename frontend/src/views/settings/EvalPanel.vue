@@ -75,16 +75,31 @@
       </div>
     </div>
 
-    <!-- Agent 执行轨迹（任务130/A72②）：工具调用链 + 耗时 + 重试。 -->
+    <!-- Agent 执行轨迹（任务130/A72②）：工具调用链 + 耗时 + 重试 + 筛选与步骤明细。 -->
     <div class="eval-toolbar eval-toolbar--trajectories">
       <t-button variant="outline" size="small" :loading="loadingTrajectories" @click="toggleTrajectories">
         <template #icon><t-icon name="history" /></template>
         {{ showTrajectories ? t('evalPanel.trajectories.collapse') : t('evalPanel.trajectories.open') }}
       </t-button>
+      <template v-if="showTrajectories">
+        <t-select
+          v-model="trajectoryOutcomeFilter"
+          size="small"
+          style="width: 148px;"
+          :options="trajectoryOutcomeOptions"
+        />
+        <t-input
+          v-model="trajectoryKeyword"
+          size="small"
+          clearable
+          style="width: 210px;"
+          :placeholder="polishCopy.eval.trajSearchPlaceholder"
+        />
+      </template>
       <span class="eval-muted">{{ t('evalPanel.trajectories.hint') }}</span>
     </div>
     <div v-if="showTrajectories" class="eval-trajectories">
-      <div v-if="!trajectories.length && !loadingTrajectories" class="eval-empty">
+      <div v-if="!filteredTrajectories.length && !loadingTrajectories" class="eval-empty">
         {{ t('evalPanel.trajectories.empty') }}
       </div>
       <table v-else class="eval-table">
@@ -96,21 +111,58 @@
             <th>{{ t('evalPanel.trajectories.columns.retries') }}</th>
             <th>{{ t('evalPanel.trajectories.columns.duration') }}</th>
             <th>{{ t('evalPanel.trajectories.columns.outcome') }}</th>
+            <th></th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="row in trajectories" :key="row.id">
-            <td class="eval-cell--time">{{ formatTime(row.created_at) }}</td>
-            <td class="eval-cell--chain">{{ toolChain(row) }}</td>
-            <td>{{ row.total_steps }}</td>
-            <td>{{ row.retry_count }}</td>
-            <td class="eval-cell--dur">{{ formatDuration(row.total_duration_ms) }}</td>
-            <td>
-              <span :class="row.outcome === 'completed' ? 'eval-pass-text' : 'eval-fail-text'">
-                {{ t(`evalPanel.trajectories.outcomes.${row.outcome}`) }}
-              </span>
-            </td>
-          </tr>
+          <template v-for="row in filteredTrajectories" :key="row.id">
+            <tr>
+              <td class="eval-cell--time">{{ formatTime(row.created_at) }}</td>
+              <td class="eval-cell--chain">
+                <div>{{ toolChain(row) }}</div>
+                <div v-if="row.agent_id" class="eval-s2-score-chips">Agent: {{ row.agent_id }}</div>
+              </td>
+              <td>{{ row.total_steps }}</td>
+              <td>{{ row.retry_count }}</td>
+              <td class="eval-cell--dur">{{ formatDuration(row.total_duration_ms) }}</td>
+              <td>
+                <span :class="row.outcome === 'completed' ? 'eval-pass-text' : 'eval-fail-text'">
+                  {{ t(`evalPanel.trajectories.outcomes.${row.outcome}`) }}
+                </span>
+              </td>
+              <td class="eval-cell--action">
+                <t-button variant="text" size="small" @click="toggleTrajectoryRow(row.id)">
+                  {{
+                    expandedTrajectoryId === row.id
+                      ? polishCopy.eval.trajCollapseSteps
+                      : polishCopy.eval.trajExpandSteps
+                  }}
+                </t-button>
+              </td>
+            </tr>
+            <tr v-if="expandedTrajectoryId === row.id">
+              <td colspan="7" class="eval-traj-steps-cell">
+                <div class="eval-traj-steps">
+                  <div
+                    v-for="st in parseTrajectorySteps(row)"
+                    :key="st.step"
+                    class="eval-traj-step-row"
+                  >
+                    <span class="eval-traj-step-idx">#{{ st.step }}</span>
+                    <strong class="eval-traj-step-tool">{{ st.tool }}</strong>
+                    <t-tag v-if="st.retry_attempt > 1" size="small" theme="warning" variant="light">
+                      {{ fmtPolish(polishCopy.eval.trajRetryTag, { attempt: st.retry_attempt }) }}
+                    </t-tag>
+                    <span :class="st.success ? 'eval-pass-text' : 'eval-fail-text'">
+                      {{ st.success ? t('evalPanel.pass') : t('evalPanel.fail') }}
+                    </span>
+                    <span class="eval-muted">{{ formatDuration(st.duration_ms) }}</span>
+                    <code v-if="st.args_digest" class="eval-traj-digest">{{ st.args_digest }}</code>
+                  </div>
+                </div>
+              </td>
+            </tr>
+          </template>
         </tbody>
       </table>
     </div>
@@ -262,6 +314,15 @@
     <!-- ==================== Tab 2: S2-a LLM-as-Judge & S2-c RAGAS 深度评测 ==================== -->
     <template v-else-if="activeTab === 'quality'">
       <div class="eval-toolbar">
+        <t-select
+          v-model="selectedEvalAgentId"
+          clearable
+          filterable
+          size="small"
+          style="width: 240px;"
+          :options="evalAgentOptions"
+          :placeholder="polishCopy.eval.targetAgentPlaceholder"
+        />
         <t-button theme="primary" :loading="deepRunning" @click="triggerDeepSuite('rag_judge')">
           <template #icon><t-icon name="play-circle" /></template>
           {{ t('evalPanel.s2.runJudge') }}
@@ -328,6 +389,32 @@
       </t-loading>
 
       <div v-if="expandedDeepRun && (expandedDeepRun.suite_type === 'rag_judge' || expandedDeepRun.suite_type === 'ragas')" class="eval-detail">
+        <div v-if="expandedDeepDiff" class="eval-compare">
+          <p class="eval-compare__summary">
+            {{ polishCopy.eval.prevRunCompare }}
+            <span :class="expandedDeepDiff.delta >= 0 ? 'eval-delta--up' : 'eval-delta--down'">
+              {{ expandedDeepDiff.delta >= 0 ? '+' : '' }}{{ expandedDeepDiff.delta }}
+            </span>
+          </p>
+          <div v-if="expandedDeepDiff.regressions.length" class="eval-diff eval-diff--regression">
+            <p class="eval-diff__title">
+              <t-icon name="error-circle-filled" size="14px" />
+              {{ polishCopy.eval.regressionsLabel }} ({{ expandedDeepDiff.regressions.length }})
+            </p>
+            <ul>
+              <li v-for="q in expandedDeepDiff.regressions" :key="q">{{ q }}</li>
+            </ul>
+          </div>
+          <div v-if="expandedDeepDiff.fixes.length" class="eval-diff eval-diff--fix">
+            <p class="eval-diff__title">
+              <t-icon name="check-circle-filled" size="14px" />
+              {{ polishCopy.eval.fixesLabel }} ({{ expandedDeepDiff.fixes.length }})
+            </p>
+            <ul>
+              <li v-for="q in expandedDeepDiff.fixes" :key="q">{{ q }}</li>
+            </ul>
+          </div>
+        </div>
         <p class="eval-cases__title">{{ t('evalPanel.casesTitle') }} ({{ expandedDeepRun.case_metrics?.length || 0 }})</p>
         <table class="eval-table eval-table--cases">
           <thead>
@@ -412,6 +499,32 @@
       </t-loading>
 
       <div v-if="expandedDeepRun && expandedDeepRun.suite_type === 'nl2sql'" class="eval-detail">
+        <div v-if="expandedDeepDiff" class="eval-compare">
+          <p class="eval-compare__summary">
+            {{ polishCopy.eval.prevRunCompare }}
+            <span :class="expandedDeepDiff.delta >= 0 ? 'eval-delta--up' : 'eval-delta--down'">
+              {{ expandedDeepDiff.delta >= 0 ? '+' : '' }}{{ expandedDeepDiff.delta }}
+            </span>
+          </p>
+          <div v-if="expandedDeepDiff.regressions.length" class="eval-diff eval-diff--regression">
+            <p class="eval-diff__title">
+              <t-icon name="error-circle-filled" size="14px" />
+              {{ polishCopy.eval.regressionsLabel }} ({{ expandedDeepDiff.regressions.length }})
+            </p>
+            <ul>
+              <li v-for="q in expandedDeepDiff.regressions" :key="q">{{ q }}</li>
+            </ul>
+          </div>
+          <div v-if="expandedDeepDiff.fixes.length" class="eval-diff eval-diff--fix">
+            <p class="eval-diff__title">
+              <t-icon name="check-circle-filled" size="14px" />
+              {{ polishCopy.eval.fixesLabel }} ({{ expandedDeepDiff.fixes.length }})
+            </p>
+            <ul>
+              <li v-for="q in expandedDeepDiff.fixes" :key="q">{{ q }}</li>
+            </ul>
+          </div>
+        </div>
         <p class="eval-cases__title">{{ t('evalPanel.casesTitle') }} ({{ expandedDeepRun.case_metrics?.length || 0 }})</p>
         <table class="eval-table eval-table--cases">
           <thead>
@@ -476,11 +589,42 @@
               <span class="eval-muted">{{ formatTime(cand.created_at) }}</span>
             </div>
             <p v-if="cand.rationale" class="eval-s2-cand-rationale">{{ cand.rationale }}</p>
-            <pre class="eval-s2-cand-prompt">{{ cand.proposed_prompt }}</pre>
+            <div class="eval-s2-cand-toolbar">
+              <span v-if="cand.agent_id" class="eval-muted">Agent: {{ cand.agent_id }}</span>
+              <t-button
+                v-if="cand.agent_id"
+                size="small"
+                variant="text"
+                :loading="loadingCandidateDiffId === cand.id"
+                @click="toggleCandidateDiff(cand)"
+              >
+                {{
+                  openCandidateDiffId === cand.id
+                    ? polishCopy.eval.hidePromptDiff
+                    : polishCopy.eval.showPromptDiff
+                }}
+              </t-button>
+            </div>
+            <div v-if="openCandidateDiffId === cand.id && candidateDiffMap[cand.id]" class="eval-s2-diff-box">
+              <div
+                v-for="(line, idx) in candidateDiffMap[cand.id]"
+                :key="idx"
+                class="eval-s2-diff-line"
+                :class="`is-${line.type}`"
+              >
+                <span class="eval-s2-diff-sign">{{ line.type === 'add' ? '+' : line.type === 'del' ? '-' : ' ' }}</span>
+                <span>{{ line.text || ' ' }}</span>
+              </div>
+            </div>
+            <pre v-else class="eval-s2-cand-prompt">{{ cand.proposed_prompt }}</pre>
+            <div v-if="cand.status === 'pending' && isOwnCandidate(cand)" class="eval-s2-self-hint">
+              {{ polishCopy.eval.selfReviewBlocked }}
+            </div>
             <div v-if="cand.status === 'pending'" class="eval-s2-cand-actions">
               <t-button
                 size="small"
                 theme="primary"
+                :disabled="isOwnCandidate(cand)"
                 :loading="reviewingId === cand.id"
                 @click="handleReviewCandidate(cand, { approve: true, set_active: true })"
               >
@@ -489,6 +633,7 @@
               <t-button
                 size="small"
                 variant="outline"
+                :disabled="isOwnCandidate(cand)"
                 :loading="reviewingId === cand.id"
                 @click="handleReviewCandidate(cand, { approve: true, enable_ab_test: true, ab_split: 0.2 })"
               >
@@ -498,6 +643,7 @@
                 size="small"
                 theme="danger"
                 variant="text"
+                :disabled="isOwnCandidate(cand)"
                 :loading="reviewingId === cand.id"
                 @click="handleReviewCandidate(cand, { approve: false })"
               >
@@ -512,9 +658,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
+import { useAuthStore } from '@/stores/auth'
+import { get } from '@/utils/request'
+import { listAgentPromptVersions } from '@/api/agentPromptAndPublish'
+import { fmtPolish, getS2S4PolishCopy } from '@/i18n/s2s4PolishCopy'
+import { computePromptLineDiff, type PromptDiffLine } from '@/utils/promptDiff'
 import {
   compareEvalRun,
   getDeepEvalRunDetail,
@@ -542,7 +693,31 @@ import {
   type RAGASHealthStatus,
 } from '@/api/eval'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const authStore = useAuthStore()
+const polishCopy = computed(() => getS2S4PolishCopy(locale.value))
+
+const evalAgents = ref<Array<{ id: string; name: string }>>([])
+const selectedEvalAgentId = ref('')
+const evalAgentOptions = computed(() => [
+  { label: polishCopy.value.eval.allDefaultAgent, value: '' },
+  ...evalAgents.value.map((a) => ({ label: a.name, value: a.id })),
+])
+
+const trajectoryOutcomeFilter = ref<string>('all')
+const trajectoryKeyword = ref('')
+const expandedTrajectoryId = ref<number | null>(null)
+const trajectoryOutcomeOptions = computed(() => [
+  { label: polishCopy.value.eval.trajOutcomeAll, value: 'all' },
+  { label: t('evalPanel.trajectories.outcomes.completed'), value: 'completed' },
+  { label: t('evalPanel.trajectories.outcomes.failed'), value: 'failed' },
+  { label: t('evalPanel.trajectories.outcomes.aborted'), value: 'aborted' },
+])
+
+const openCandidateDiffId = ref<string | null>(null)
+const loadingCandidateDiffId = ref<string | null>(null)
+const candidateDiffMap = reactive<Record<string, PromptDiffLine[]>>({})
+const previousDeepRunDetail = ref<EvalDeepRun | null>(null)
 
 const runs = ref<EvalRun[]>([])
 const cases = ref<EvalCaseResult[]>([])
@@ -678,10 +853,95 @@ const startDeepPolling = (runId: string) => {
   }, 2500)
 }
 
+const loadEvalAgents = async () => {
+  try {
+    const res = await get<{ data?: Array<{ id: string; name: string }> }>('/api/v1/agents')
+    if (Array.isArray(res.data)) {
+      evalAgents.value = res.data.map((a) => ({ id: a.id, name: a.name }))
+    }
+  } catch {
+    // Optional dropdown
+  }
+}
+
+const isOwnCandidate = (cand: EvalPromptCandidate): boolean => {
+  return Boolean(cand.created_by && authStore.currentUserId && cand.created_by === authStore.currentUserId)
+}
+
+const toggleCandidateDiff = async (cand: EvalPromptCandidate) => {
+  if (openCandidateDiffId.value === cand.id) {
+    openCandidateDiffId.value = null
+    return
+  }
+  if (candidateDiffMap[cand.id]) {
+    openCandidateDiffId.value = cand.id
+    return
+  }
+  loadingCandidateDiffId.value = cand.id
+  try {
+    const res = await listAgentPromptVersions(cand.agent_id)
+    const baseVer =
+      res.versions.find((v) => v.version_number === (cand.baseline_version || res.activeVersion)) ||
+      res.versions.find((v) => v.version_number === res.activeVersion) ||
+      res.versions[0]
+    candidateDiffMap[cand.id] = computePromptLineDiff(baseVer?.content || '', cand.proposed_prompt)
+    openCandidateDiffId.value = cand.id
+  } catch {
+    candidateDiffMap[cand.id] = computePromptLineDiff('', cand.proposed_prompt)
+    openCandidateDiffId.value = cand.id
+  } finally {
+    loadingCandidateDiffId.value = null
+  }
+}
+
+const loadPreviousDeepSibling = async (current: EvalDeepRun | null) => {
+  previousDeepRunDetail.value = null
+  if (!current || current.status !== 'completed') return
+  const sameSuite = deepRuns.value.filter(
+    (r) => r.suite_type === current.suite_type && r.status === 'completed',
+  )
+  const idx = sameSuite.findIndex((r) => r.id === current.id)
+  const prev = idx >= 0 ? sameSuite[idx + 1] : undefined
+  if (!prev) return
+  try {
+    previousDeepRunDetail.value = await getDeepEvalRunDetail(prev.id)
+  } catch {
+    previousDeepRunDetail.value = null
+  }
+}
+
+const expandedDeepDiff = computed(() => {
+  const cur = expandedDeepRun.value
+  const prev = previousDeepRunDetail.value
+  if (!cur || !prev || !Array.isArray(cur.case_metrics) || !Array.isArray(prev.case_metrics)) {
+    return null
+  }
+  const prevMap = new Map<string, boolean>()
+  for (const c of prev.case_metrics) {
+    prevMap.set(c.question, Boolean(c.passed))
+  }
+  const regressions: string[] = []
+  const fixes: string[] = []
+  for (const c of cur.case_metrics) {
+    if (!prevMap.has(c.question)) continue
+    const wasPass = prevMap.get(c.question)!
+    if (wasPass && !c.passed) regressions.push(c.question)
+    else if (!wasPass && c.passed) fixes.push(c.question)
+  }
+  return {
+    delta: cur.passed_cases - prev.passed_cases,
+    regressions,
+    fixes,
+  }
+})
+
 const triggerDeepSuite = async (suite: EvalSuiteType) => {
   deepRunning.value = true
   try {
-    const run = await triggerDeepEvalRun(suite, { sync: false })
+    const run = await triggerDeepEvalRun(suite, {
+      agentId: suite === 'nl2sql' ? '' : selectedEvalAgentId.value,
+      sync: false,
+    })
     MessagePlugin.success(t('evalPanel.s2.startedDeep'))
     await loadS2Data()
     if (run?.id) {
@@ -691,6 +951,7 @@ const triggerDeepSuite = async (suite: EvalSuiteType) => {
       } else {
         deepRunning.value = false
         expandedDeepRun.value = await getDeepEvalRunDetail(run.id)
+        await loadPreviousDeepSibling(expandedDeepRun.value)
       }
     } else {
       deepRunning.value = false
@@ -705,11 +966,13 @@ const toggleDeepRun = async (run: EvalDeepRun) => {
   if (expandedDeepId.value === run.id) {
     expandedDeepId.value = null
     expandedDeepRun.value = null
+    previousDeepRunDetail.value = null
     return
   }
   expandedDeepId.value = run.id
   try {
     expandedDeepRun.value = await getDeepEvalRunDetail(run.id)
+    await loadPreviousDeepSibling(expandedDeepRun.value)
   } catch (err: any) {
     MessagePlugin.error(err?.message || String(err))
   }
@@ -801,6 +1064,33 @@ const toggleTrajectories = async () => {
     loadingTrajectories.value = false
   }
 }
+
+const parseTrajectorySteps = (row: AgentTrajectory): AgentToolStep[] => {
+  if (!row.tool_sequence) return []
+  try {
+    const steps = JSON.parse(row.tool_sequence) as AgentToolStep[]
+    return Array.isArray(steps) ? steps : []
+  } catch {
+    return []
+  }
+}
+
+const toggleTrajectoryRow = (id: number) => {
+  expandedTrajectoryId.value = expandedTrajectoryId.value === id ? null : id
+}
+
+const filteredTrajectories = computed(() => {
+  const kw = trajectoryKeyword.value.trim().toLowerCase()
+  return trajectories.value.filter((row) => {
+    if (trajectoryOutcomeFilter.value !== 'all' && row.outcome !== trajectoryOutcomeFilter.value) {
+      return false
+    }
+    if (!kw) return true
+    const chain = toolChain(row).toLowerCase()
+    const ag = (row.agent_id || '').toLowerCase()
+    return chain.includes(kw) || ag.includes(kw)
+  })
+})
 
 /** 把一条轨迹的 tool_sequence 渲染成「a → b → c」调用链。 */
 const toolChain = (row: AgentTrajectory): string => {
@@ -903,6 +1193,7 @@ const formatDuration = (ms: number): string => {
 }
 
 onMounted(async () => {
+  void loadEvalAgents()
   await loadRuns()
   if (running.value) startPolling()
 })
@@ -1290,5 +1581,85 @@ onUnmounted(() => {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.eval-s2-cand-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.eval-s2-self-hint {
+  font-size: var(--app-text-xs);
+  color: var(--td-warning-color);
+}
+
+.eval-s2-diff-box {
+  border: 1px solid var(--app-surface-stroke);
+  border-radius: var(--app-radius-md);
+  background: var(--td-bg-color-container);
+  max-height: 220px;
+  overflow-y: auto;
+  font-family: var(--app-font-family-mono);
+  font-size: var(--app-text-xs);
+  line-height: 1.5;
+}
+
+.eval-s2-diff-line {
+  display: flex;
+  gap: 8px;
+  padding: 2px 10px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.eval-s2-diff-line.is-add {
+  background: color-mix(in srgb, var(--td-success-color) 14%, transparent);
+  color: var(--td-success-color);
+}
+
+.eval-s2-diff-line.is-del {
+  background: color-mix(in srgb, var(--td-error-color) 14%, transparent);
+  color: var(--td-error-color);
+}
+
+.eval-s2-diff-sign {
+  flex-shrink: 0;
+  width: 12px;
+  font-weight: 600;
+  user-select: none;
+}
+
+.eval-traj-steps-cell {
+  background: var(--td-bg-color-secondarycontainer);
+}
+
+.eval-traj-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px 0;
+}
+
+.eval-traj-step-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: var(--app-text-xs);
+}
+
+.eval-traj-step-idx {
+  color: var(--td-text-color-placeholder);
+  min-width: 24px;
+}
+
+.eval-traj-digest {
+  padding: 1px 6px;
+  border-radius: var(--app-radius-sm);
+  background: var(--td-bg-color-container);
+  border: 1px solid var(--td-component-border);
+  font-size: var(--app-text-2xs);
 }
 </style>

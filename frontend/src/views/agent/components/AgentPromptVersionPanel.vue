@@ -26,6 +26,10 @@
       </div>
     </div>
 
+    <div v-if="isReadOnly" class="pv-readonly-banner">
+      {{ copy.promptVersions.readOnlyOwnerNote }}
+    </div>
+
     <div v-if="loading" class="pv-empty">
       <t-loading size="small" />
       <span>{{ $t('common.loading') }}</span>
@@ -38,12 +42,12 @@
     <template v-else>
       <t-alert v-if="abEnabled" theme="warning" style="margin-bottom: 12px;">
         <template #message>
-          当前线上提示词由 A/B 实验分流接管（对照组 v{{ abControl }} vs 实验组 v{{ abVariant }}）。若需直接切换单一线上生效版本，请先关闭下方 A/B 实验开关。
+          {{ fmtPolish(copy.promptVersions.abBanner, { control: abControl, variant: abVariant }) }}
         </template>
       </t-alert>
       <t-alert v-else-if="activeVersion && activeVersion > 0" theme="info" style="margin-bottom: 12px;">
         <template #message>
-          当前线上生效版本为 v{{ activeVersion }}。上方提示词输入框仅用于编辑新版本快照草稿，点击「保存快照」并「设为生效」后才会更新线上提示词。
+          {{ fmtPolish(copy.promptVersions.activeBanner, { version: activeVersion }) }}
         </template>
       </t-alert>
       <div class="pv-list">
@@ -63,7 +67,31 @@
               <span class="pv-item-time">{{ formatTime(item.created_at) }}</span>
             </div>
             <div class="pv-item-actions">
-              <t-button size="small" variant="text" @click="$emit('apply-prompt', item.content)">
+              <t-button
+                v-if="activeVersion && activeVersion !== item.version_number"
+                size="small"
+                variant="text"
+                @click="toggleDiff(item.version_number)"
+              >
+                {{
+                  diffVersion === item.version_number
+                    ? copy.promptVersions.hideDiff
+                    : fmtPolish(copy.promptVersions.diffVsActive, { version: activeVersion })
+                }}
+              </t-button>
+              <t-button
+                v-if="item.content.length > 160 || item.content.includes('\n')"
+                size="small"
+                variant="text"
+                @click="toggleExpand(item.version_number)"
+              >
+                {{
+                  expandedVersions[item.version_number]
+                    ? copy.promptVersions.collapseFull
+                    : copy.promptVersions.expandFull
+                }}
+              </t-button>
+              <t-button size="small" variant="text" :disabled="isReadOnly" @click="$emit('apply-prompt', item.content)">
                 {{ $t('agentEditor.promptVersions.loadIntoEditor') }}
               </t-button>
               <t-button
@@ -78,7 +106,23 @@
               </t-button>
             </div>
           </div>
-          <pre class="pv-item-preview">{{ item.content }}</pre>
+
+          <div v-if="diffVersion === item.version_number && activePromptContent !== null" class="pv-diff-box">
+            <div
+              v-for="(line, idx) in getVersionDiffLines(item.content)"
+              :key="idx"
+              class="pv-diff-line"
+              :class="`pv-diff-line--${line.type}`"
+            >
+              <span class="pv-diff-sign">{{ line.type === 'add' ? '+' : line.type === 'del' ? '-' : ' ' }}</span>
+              <span>{{ line.text || ' ' }}</span>
+            </div>
+          </div>
+          <pre
+            v-else
+            class="pv-item-preview"
+            :class="{ 'is-expanded': Boolean(expandedVersions[item.version_number]) }"
+          >{{ item.content }}</pre>
         </div>
       </div>
 
@@ -113,9 +157,21 @@
             <span class="pv-ab-summary">
               Control v{{ abControl }} ({{ 100 - abSplitPercent }}%) / Variant v{{ abVariant }} ({{ abSplitPercent }}%) · Langfuse `prompt_variant`
             </span>
-            <t-button theme="primary" size="small" :disabled="isReadOnly" :loading="savingAB" @click="handleSaveAB">
-              {{ $t('agentEditor.promptVersions.saveAB') }}
-            </t-button>
+            <div class="pv-ab-btns">
+              <t-button
+                theme="success"
+                variant="outline"
+                size="small"
+                :disabled="isReadOnly"
+                :loading="promotingAB"
+                @click="handlePromoteVariant"
+              >
+                {{ fmtPolish(copy.promptVersions.promoteVariantBtn, { variant: abVariant }) }}
+              </t-button>
+              <t-button theme="primary" size="small" :disabled="isReadOnly" :loading="savingAB" @click="handleSaveAB">
+                {{ $t('agentEditor.promptVersions.saveAB') }}
+              </t-button>
+            </div>
           </div>
         </div>
       </div>
@@ -124,9 +180,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useAuthStore } from '@/stores/auth'
+import { fmtPolish, getS2S4PolishCopy } from '@/i18n/s2s4PolishCopy'
+import { computePromptLineDiff, type PromptDiffLine } from '@/utils/promptDiff'
 import {
   createAgentPromptVersion,
   getAgentABTest,
@@ -139,26 +198,56 @@ import {
 
 const props = defineProps<{
   agentId: string
+  createdBy?: string
   currentPrompt: string
   readOnly?: boolean
 }>()
 
+const { locale } = useI18n()
 const authStore = useAuthStore()
-const isReadOnly = computed(
-  () => Boolean(props.readOnly) || (!authStore.hasRole('contributor') && !authStore.isCompanyAdmin),
-)
+const copy = computed(() => getS2S4PolishCopy(locale.value))
 
-defineEmits<{
+const canManageAgent = computed(() => {
+  if (authStore.hasRole('admin') || authStore.isCompanyAdmin) return true
+  if (!authStore.hasRole('contributor')) return false
+  if (!props.createdBy) return true
+  return props.createdBy === authStore.currentUserId
+})
+
+const isReadOnly = computed(() => Boolean(props.readOnly) || !canManageAgent.value)
+
+const emit = defineEmits<{
   (e: 'apply-prompt', content: string): void
 }>()
 
 const loading = ref(false)
 const creating = ref(false)
 const savingAB = ref(false)
+const promotingAB = ref(false)
 const activatingVersion = ref<number | null>(null)
 const versions = ref<AgentPromptVersion[]>([])
 const activeVersion = ref<number | null>(null)
 const versionNote = ref('')
+const diffVersion = ref<number | null>(null)
+const expandedVersions = reactive<Record<number, boolean>>({})
+
+const activePromptContent = computed<string | null>(() => {
+  if (!activeVersion.value) return null
+  const found = versions.value.find((v) => v.version_number === activeVersion.value)
+  return found ? found.content : null
+})
+
+function toggleDiff(vNum: number) {
+  diffVersion.value = diffVersion.value === vNum ? null : vNum
+}
+
+function toggleExpand(vNum: number) {
+  expandedVersions[vNum] = !expandedVersions[vNum]
+}
+
+function getVersionDiffLines(candidateContent: string): PromptDiffLine[] {
+  return computePromptLineDiff(activePromptContent.value || '', candidateContent)
+}
 
 const abEnabled = ref(false)
 const abControl = ref<number>(1)
@@ -196,7 +285,7 @@ async function loadAll() {
       }
     }
   } catch (err: any) {
-    MessagePlugin.error(err?.error || err?.message || '加载 Prompt 版本失败')
+    MessagePlugin.error(err?.error || err?.message || copy.value.promptVersions.loadFailed)
   } finally {
     loading.value = false
   }
@@ -207,7 +296,7 @@ watch(() => props.agentId, () => { void loadAll() }, { immediate: true })
 async function handleCreateVersion() {
   const content = (props.currentPrompt || '').trim()
   if (!content) {
-    MessagePlugin.warning('请先在上方填写系统提示词内容')
+    MessagePlugin.warning(copy.value.promptVersions.emptyPromptWarn)
     return
   }
   creating.value = true
@@ -217,10 +306,10 @@ async function handleCreateVersion() {
       description: versionNote.value.trim(),
     })
     versionNote.value = ''
-    MessagePlugin.success(`已保存不可变版本 v${created.version_number}`)
+    MessagePlugin.success(fmtPolish(copy.value.promptVersions.savedSnapshot, { version: created.version_number }))
     await loadAll()
   } catch (err: any) {
-    MessagePlugin.error(err?.error || err?.message || '保存版本失败')
+    MessagePlugin.error(err?.error || err?.message || copy.value.promptVersions.saveFailed)
   } finally {
     creating.value = false
   }
@@ -231,9 +320,12 @@ async function handleActivate(versionNumber: number) {
   try {
     await setActiveAgentPromptVersion(props.agentId, versionNumber)
     activeVersion.value = versionNumber
-    MessagePlugin.success(`已切换当前生产版本为 v${versionNumber}`)
+    diffVersion.value = null
+    const target = versions.value.find((v) => v.version_number === versionNumber)
+    if (target) emit('apply-prompt', target.content)
+    MessagePlugin.success(fmtPolish(copy.value.promptVersions.activatedOk, { version: versionNumber }))
   } catch (err: any) {
-    MessagePlugin.error(err?.error || err?.message || '切换活跃版本失败')
+    MessagePlugin.error(err?.error || err?.message || copy.value.promptVersions.activateFailed)
   } finally {
     activatingVersion.value = null
   }
@@ -244,9 +336,9 @@ async function handleToggleAB(enabled: any) {
     savingAB.value = true
     try {
       await setAgentABTest(props.agentId, null)
-      MessagePlugin.success('已关闭 A/B 测试，恢复使用活跃版本')
+      MessagePlugin.success(copy.value.promptVersions.abClosedOk)
     } catch (err: any) {
-      MessagePlugin.error(err?.error || err?.message || '关闭 A/B 测试失败')
+      MessagePlugin.error(err?.error || err?.message || copy.value.promptVersions.abCloseFailed)
       abEnabled.value = true
     } finally {
       savingAB.value = false
@@ -254,6 +346,25 @@ async function handleToggleAB(enabled: any) {
   } else if (versions.value.length > 0) {
     abControl.value = activeVersion.value || versions.value[versions.value.length - 1].version_number
     abVariant.value = versions.value[0].version_number
+  }
+}
+
+async function handlePromoteVariant() {
+  if (isReadOnly.value || !abVariant.value) return
+  promotingAB.value = true
+  try {
+    const targetVer = abVariant.value
+    const res = await setAgentABTest(props.agentId, null, targetVer)
+    abEnabled.value = false
+    activeVersion.value = res.activeVersion ?? targetVer
+    diffVersion.value = null
+    const promoted = versions.value.find((v) => v.version_number === activeVersion.value)
+    if (promoted) emit('apply-prompt', promoted.content)
+    MessagePlugin.success(fmtPolish(copy.value.promptVersions.promotedOk, { version: activeVersion.value }))
+  } catch (err: any) {
+    MessagePlugin.error(err?.error || err?.message || copy.value.promptVersions.activateFailed)
+  } finally {
+    promotingAB.value = false
   }
 }
 
@@ -267,9 +378,11 @@ async function handleSaveAB() {
   savingAB.value = true
   try {
     await setAgentABTest(props.agentId, draft)
-    MessagePlugin.success(`A/B 流量分割已保存（Variant v${draft.variant} 占 ${abSplitPercent.value}%）`)
+    MessagePlugin.success(
+      fmtPolish(copy.value.promptVersions.abSavedOk, { variant: draft.variant, percent: abSplitPercent.value }),
+    )
   } catch (err: any) {
-    MessagePlugin.error(err?.error || err?.message || '保存 A/B 配置失败')
+    MessagePlugin.error(err?.error || err?.message || copy.value.promptVersions.abSaveFailed)
   } finally {
     savingAB.value = false
   }
@@ -461,6 +574,61 @@ function formatTime(iso: string): string {
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
+}
+
+.pv-item-preview.is-expanded {
+  max-height: 360px;
+}
+
+.pv-readonly-banner {
+  padding: 8px 12px;
+  border-radius: var(--app-radius-md);
+  border: 1px solid var(--td-component-border);
+  background: var(--td-bg-color-container);
+  color: var(--td-text-color-secondary);
+  font-size: var(--app-text-xs);
+}
+
+.pv-diff-box {
+  border: 1px solid var(--td-component-border);
+  border-radius: var(--app-radius-sm);
+  background: var(--td-bg-color-secondarycontainer);
+  max-height: 240px;
+  overflow-y: auto;
+  font-family: var(--app-font-family-mono);
+  font-size: var(--app-text-xs);
+  line-height: 1.5;
+}
+
+.pv-diff-line {
+  display: flex;
+  gap: 8px;
+  padding: 2px 10px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.pv-diff-line--add {
+  background: color-mix(in srgb, var(--td-success-color) 14%, transparent);
+  color: var(--td-success-color);
+}
+
+.pv-diff-line--del {
+  background: color-mix(in srgb, var(--td-error-color) 14%, transparent);
+  color: var(--td-error-color);
+}
+
+.pv-diff-sign {
+  flex-shrink: 0;
+  width: 12px;
+  user-select: none;
+  font-weight: 600;
+}
+
+.pv-ab-btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .pv-ab-summary {

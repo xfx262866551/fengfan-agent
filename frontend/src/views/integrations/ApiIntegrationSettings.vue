@@ -567,9 +567,12 @@
           />
         </div>
 
-        <div v-if="!apiKeyFullAccessEnabled" class="api-key-dialog-row">
+        <div class="api-key-dialog-row">
           <div class="api-key-dialog-row__label">
-            <label>{{ $t('integrations.api.apiKeyAgentScope') }}</label>
+            <label>
+              {{ $t('integrations.api.apiKeyAgentScope') }}
+              <span v-if="createRequiresAgentScope" class="required">*</span>
+            </label>
           </div>
           <t-select
             v-model="apiKeyForm.agent_ids"
@@ -580,7 +583,15 @@
             :options="agentScopeOptions"
             :placeholder="$t('integrations.api.apiKeyAgentScopePlaceholder')"
           />
-          <p class="scope-hint">{{ $t('integrations.api.apiKeyAgentScopeHint') }}</p>
+          <p class="scope-hint">
+            {{
+              createRequiresAgentScope
+                ? polishCopy.apiKey.agentScopeRequiredHint
+                : apiKeyFullAccessEnabled
+                  ? polishCopy.apiKey.agentScopeOptionalFullHint
+                  : $t('integrations.api.apiKeyAgentScopeHint')
+            }}
+          </p>
         </div>
       </div>
     </SettingDrawer>
@@ -687,9 +698,12 @@
           <p class="scope-hint">{{ $t('integrations.api.editApiKeyScopeHint') }}</p>
         </div>
 
-        <div v-if="!editingAPIKeyFullAccessEnabled" class="api-key-dialog-row">
+        <div class="api-key-dialog-row">
           <div class="api-key-dialog-row__label">
-            <label>{{ $t('integrations.api.apiKeyAgentScope') }}</label>
+            <label>
+              {{ $t('integrations.api.apiKeyAgentScope') }}
+              <span v-if="editRequiresAgentScope" class="required">*</span>
+            </label>
           </div>
           <t-select
             v-model="editingAPIKeyForm.agent_ids"
@@ -700,7 +714,15 @@
             :options="agentScopeOptions"
             :placeholder="$t('integrations.api.apiKeyAgentScopePlaceholder')"
           />
-          <p class="scope-hint">{{ $t('integrations.api.apiKeyAgentScopeHint') }}</p>
+          <p class="scope-hint">
+            {{
+              editRequiresAgentScope
+                ? polishCopy.apiKey.agentScopeRequiredHint
+                : editingAPIKeyFullAccessEnabled
+                  ? polishCopy.apiKey.agentScopeOptionalFullHint
+                  : $t('integrations.api.apiKeyAgentScopeHint')
+            }}
+          </p>
         </div>
       </div>
     </SettingDrawer>
@@ -773,8 +795,10 @@ import {
 import { normalizeAPIKeyKnowledgeBaseIDs } from './apiKeyScope'
 import { consumeApiPlaygroundSSE } from './apiPlaygroundSSE'
 import { docsUrl } from '@/utils/docsUrl'
+import { getS2S4PolishCopy } from '@/i18n/s2s4PolishCopy'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const polishCopy = computed(() => getS2S4PolishCopy(locale.value))
 
 const DEFAULT_DIRECT_HEADER_NAME = 'X-External-User-ID'
 const DEFAULT_TOKEN_HEADER_NAME = 'X-External-User-Token'
@@ -863,6 +887,10 @@ const editingKnowledgeScopeApplies = computed(() => (
   !editingAPIKeyFullAccessEnabled.value
   && editingSelectedCapabilities.value.some((capability) => KB_SCOPED_CAPABILITIES.has(capability))
 ))
+const editRequiresAgentScope = computed(() => (
+  !editingAPIKeyFullAccessEnabled.value
+  && editingSelectedCapabilities.value.includes('chat')
+))
 
 watch(editingKnowledgeScopeApplies, (applies) => {
   if (!applies) editingAPIKeyForm.knowledge_base_ids = []
@@ -907,7 +935,7 @@ async function openAPIKeyUsage(key: TenantAPIKey) {
     if (resp.success && resp.data) {
       usageSummary.value = resp.data
     } else {
-      MessagePlugin.error(resp.message || '加载用量统计失败')
+      MessagePlugin.error(resp.message || t('integrations.api.loadFailed'))
     }
   } finally {
     usageLoading.value = false
@@ -925,6 +953,10 @@ const selectedCapabilityValues = computed(() => API_KEY_CAPABILITIES.filter((cap
 const apiKeyKnowledgeScopeApplies = computed(() => (
   !apiKeyFullAccessEnabled.value
   && selectedCapabilityValues.value.some((capability) => KB_SCOPED_CAPABILITIES.has(capability))
+))
+const createRequiresAgentScope = computed(() => (
+  !apiKeyFullAccessEnabled.value
+  && selectedCapabilityValues.value.includes('chat')
 ))
 
 watch(() => apiKeyForm.tenant_full_enabled, (enabled) => {
@@ -1559,6 +1591,10 @@ async function createScopedAPIKey() {
     MessagePlugin.error(t('integrations.api.apiKeyCapabilitiesRequired'))
     return
   }
+  if (createRequiresAgentScope.value && apiKeyForm.agent_ids.length === 0) {
+    MessagePlugin.warning(polishCopy.value.apiKey.agentScopeRequired)
+    return
+  }
   apiKeyCreating.value = true
   try {
     const resp = await createTenantAPIKey(tenantId.value, {
@@ -1566,7 +1602,7 @@ async function createScopedAPIKey() {
       full_access: apiKeyFullAccessEnabled.value,
       // KB scoping only applies to capabilities that touch knowledge bases.
       knowledge_base_ids: apiKeyKnowledgeScopeApplies.value ? apiKeyForm.knowledge_base_ids : [],
-      agent_ids: apiKeyFullAccessEnabled.value ? [] : apiKeyForm.agent_ids,
+      agent_ids: apiKeyForm.agent_ids,
       // Capabilities only matter below full access; full access already covers them all.
       capabilities: apiKeyFullAccessEnabled.value ? [] : selectedCapabilities(),
     })
@@ -1617,6 +1653,10 @@ async function saveAPIKeyConfiguration() {
     MessagePlugin.error(t('integrations.api.apiKeyCapabilitiesRequired'))
     return
   }
+  if (editRequiresAgentScope.value && editingAPIKeyForm.agent_ids.length === 0) {
+    MessagePlugin.warning(polishCopy.value.apiKey.agentScopeRequired)
+    return
+  }
   apiKeyScopeSaving.value = true
   try {
     const resp = await updateTenantAPIKey(tenantId.value, key.id, {
@@ -1624,7 +1664,7 @@ async function saveAPIKeyConfiguration() {
       full_access: editingAPIKeyFullAccessEnabled.value,
       capabilities: editingAPIKeyFullAccessEnabled.value ? [] : editingSelectedCapabilities.value,
       knowledge_base_ids: editingKnowledgeScopeApplies.value ? editingAPIKeyForm.knowledge_base_ids : [],
-      agent_ids: editingAPIKeyFullAccessEnabled.value ? [] : editingAPIKeyForm.agent_ids,
+      agent_ids: editingAPIKeyForm.agent_ids,
       expires_at_unix: editingAPIKeyForm.expires_at_unix,
     })
     if (!resp.success || !resp.data) {

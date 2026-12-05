@@ -1,55 +1,55 @@
 <template>
   <t-drawer
     :visible="visible"
-    header="试运行与执行追踪"
+    :header="copy.runDrawer.header"
     size="520px"
     :footer="false"
     @close="$emit('close')"
   >
     <div class="wf-run-drawer">
       <t-tabs v-model="activeTab" size="medium">
-        <t-tab-panel value="run" label="试运行与实时状态">
+        <t-tab-panel value="run" :label="copy.runDrawer.tabRun">
           <div class="wf-run-section">
-            <div class="wf-section-title">触发入参</div>
+            <div class="wf-section-title">{{ copy.runDrawer.inputTitle }}</div>
             <div v-if="inputFields.length > 0" class="wf-input-grid">
               <div v-for="field in inputFields" :key="field.key" class="wf-field">
                 <label class="wf-label">{{ field.label || field.key }} ({{ field.key }})</label>
                 <t-input
                   v-model="formInputs[field.key]"
-                  :placeholder="`输入 ${field.label || field.key}`"
+                  :placeholder="field.label || field.key"
                 />
               </div>
             </div>
             <div v-else class="wf-field">
-              <label class="wf-label">JSON 入参</label>
+              <label class="wf-label">{{ copy.runDrawer.jsonInputLabel }}</label>
               <t-textarea
                 v-model="rawJsonInput"
                 :autosize="{ minRows: 3, maxRows: 6 }"
-                placeholder='{"query": "请总结最新制度要点"}'
+                placeholder='{"query": "summary"}'
               />
             </div>
 
-            <div v-if="readOnly" class="wf-readonly-hint">
-              当前账号为只读成员，仅可查看历史运行与执行轨迹，无法发起运行或执行审批。
+            <div v-if="!canRunWorkflow" class="wf-readonly-hint">
+              {{ copy.runDrawer.readOnlyHint }}
             </div>
             <div class="wf-run-actions">
               <t-button
                 theme="primary"
                 :loading="starting"
-                :disabled="!workflowId || readOnly"
+                :disabled="!workflowId || !canRunWorkflow"
                 @click="handleStartRun"
               >
                 <template #icon><t-icon name="play" /></template>
-                立即运行工作流
+                {{ copy.runDrawer.startBtn }}
               </t-button>
               <t-button
                 v-if="currentRun && isActiveRun(currentRun.status)"
                 theme="danger"
                 variant="outline"
-                :disabled="readOnly"
+                :disabled="!canCancelCurrentRun"
                 @click="handleCancel"
               >
-                取消运行
+                {{ copy.runDrawer.cancelBtn }}
               </t-button>
             </div>
           </div>
@@ -57,7 +57,7 @@
           <div v-if="currentRun" class="wf-run-section">
             <div class="wf-run-banner" :class="`banner-${currentRun.status}`">
               <div>
-                <div class="wf-banner-status">状态：{{ statusLabel(currentRun.status) }}</div>
+                <div class="wf-banner-status">{{ copy.runDrawer.statusPrefix }}{{ statusLabel(currentRun.status) }}</div>
                 <div class="wf-banner-id">Run ID: {{ currentRun.id }}</div>
               </div>
               <t-tag size="small" :theme="statusTheme(currentRun.status)">
@@ -77,42 +77,45 @@
             >
               <div class="wf-approval-head">
                 <t-icon name="user-checked" size="16px" />
-                <span>{{ node.input?.title || node.node_label || '人工审批节点' }}</span>
+                <span>{{ node.input?.title || node.node_label || copy.runDrawer.approvalFallbackTitle }}</span>
               </div>
-              <div class="wf-approval-prompt">{{ node.input?.prompt || '请审批是否继续执行下游节点。' }}</div>
+              <div class="wf-approval-prompt">{{ node.input?.prompt || copy.runDrawer.approvalFallbackPrompt }}</div>
               <div v-if="node.input?.summary" class="wf-approval-summary">
                 {{ node.input.summary }}
+              </div>
+              <div v-if="isSelfApprovalBlocked" class="wf-readonly-hint">
+                {{ copy.runDrawer.selfApprovalBlockedHint }}
               </div>
               <t-input
                 v-model="approvalComments[node.node_id]"
                 size="small"
-                :disabled="readOnly"
-                placeholder="填写审批意见（选填）"
+                :disabled="isApprovalDisabled"
+                :placeholder="copy.runDrawer.commentPlaceholder"
               />
               <div class="wf-approval-btns">
                 <t-button
                   theme="primary"
                   size="small"
-                  :disabled="readOnly"
+                  :disabled="isApprovalDisabled"
                   :loading="resolvingNodeId === node.node_id"
                   @click="handleApprove(node.node_id)"
                 >
-                  批准并续跑
+                  {{ copy.runDrawer.approveBtn }}
                 </t-button>
                 <t-button
                   theme="danger"
                   variant="outline"
                   size="small"
-                  :disabled="readOnly"
+                  :disabled="isApprovalDisabled"
                   :loading="resolvingNodeId === node.node_id"
                   @click="handleReject(node.node_id)"
                 >
-                  驳回
+                  {{ copy.runDrawer.rejectBtn }}
                 </t-button>
               </div>
             </div>
 
-            <div class="wf-section-title">节点执行轨迹 ({{ (currentRun.nodes || []).length }})</div>
+            <div class="wf-section-title">{{ copy.runDrawer.traceTitle }} ({{ (currentRun.nodes || []).length }})</div>
             <div class="wf-trace-list">
               <div
                 v-for="n in currentRun.nodes || []"
@@ -131,26 +134,26 @@
                 </div>
                 <div v-if="n.error_message" class="wf-trace-err">{{ n.error_message }}</div>
                 <details v-if="hasKeys(n.output)" class="wf-trace-details">
-                  <summary>查看节点输出 JSON</summary>
+                  <summary>{{ copy.runDrawer.viewNodeJson }}</summary>
                   <pre class="wf-json-pre">{{ formatJSON(n.output) }}</pre>
                 </details>
               </div>
             </div>
 
             <div v-if="hasKeys(currentRun.output)" class="wf-output-box">
-              <div class="wf-section-title">最终输出</div>
+              <div class="wf-section-title">{{ copy.runDrawer.finalOutputTitle }}</div>
               <pre class="wf-json-pre">{{ formatJSON(currentRun.output) }}</pre>
             </div>
           </div>
         </t-tab-panel>
 
-        <t-tab-panel value="history" label="运行历史">
+        <t-tab-panel value="history" :label="copy.runDrawer.tabHistory">
           <div class="wf-history-head">
-            <span class="wf-label">最近运行记录 ({{ historyRuns.length }})</span>
-            <t-button size="small" variant="text" @click="refreshHistory">刷新</t-button>
+            <span class="wf-label">{{ copy.runDrawer.recentRuns }} ({{ historyRuns.length }})</span>
+            <t-button size="small" variant="text" @click="refreshHistory">{{ copy.runDrawer.refresh }}</t-button>
           </div>
           <div v-if="historyRuns.length === 0" class="wf-empty-hist">
-            暂无运行记录，请先保存并试运行一次。
+            {{ copy.runDrawer.emptyHistory }}
           </div>
           <div v-else class="wf-history-list">
             <button
@@ -176,7 +179,10 @@
 
 <script setup lang="ts">
 import { computed, onUnmounted, reactive, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
+import { useAuthStore } from '@/stores/auth'
+import { getWorkflowStudioCopy } from '@/i18n/workflowStudioCopy'
 import {
   approveWorkflowNode,
   cancelWorkflowRun,
@@ -198,6 +204,24 @@ const props = defineProps<{
   readOnly?: boolean
 }>()
 
+const { locale } = useI18n()
+const authStore = useAuthStore()
+const copy = computed(() => getWorkflowStudioCopy(locale.value))
+
+const canRunWorkflow = computed(() => authStore.hasRole('contributor') || authStore.isCompanyAdmin)
+const isSelfApprovalBlocked = computed(() => {
+  const run = currentRun.value
+  if (!run || !authStore.currentUserId) return false
+  const isManualOrTool = !run.trigger_type || run.trigger_type === 'manual' || run.trigger_type === 'tool'
+  return isManualOrTool && run.created_by === authStore.currentUserId
+})
+const isApprovalDisabled = computed(() => !canRunWorkflow.value || isSelfApprovalBlocked.value)
+const canCancelCurrentRun = computed(() => {
+  const run = currentRun.value
+  if (!run) return false
+  return authStore.hasRole('admin') || authStore.isCompanyAdmin || run.created_by === authStore.currentUserId
+})
+
 const emit = defineEmits<{
   (e: 'close'): void
   (e: 'run-updated', run: WorkflowRun | null): void
@@ -209,7 +233,7 @@ const resolvingNodeId = ref('')
 const currentRun = ref<WorkflowRun | null>(null)
 const historyRuns = ref<WorkflowRun[]>([])
 const formInputs = reactive<Record<string, string>>({})
-const rawJsonInput = ref('{"query": "请汇总本周重点进展"}')
+const rawJsonInput = ref('{"query": ""}')
 const approvalComments = reactive<Record<string, string>>({})
 
 let stopStream: (() => void) | null = null
@@ -346,7 +370,7 @@ async function handleStartRun() {
       if (savedId) wfId = savedId
     }
     if (!wfId) {
-      MessagePlugin.warning('请先保存工作流后再试运行')
+      MessagePlugin.warning(copy.value.toasts.saveFirst)
       return
     }
     const payload = parseInputPayload()
@@ -356,7 +380,7 @@ async function handleStartRun() {
     attachStream(run.id)
     void refreshHistory()
   } catch (err: any) {
-    MessagePlugin.error(err?.message || '启动工作流运行失败')
+    MessagePlugin.error(err?.error || err?.message || copy.value.toasts.runFailed)
   } finally {
     starting.value = false
   }
@@ -366,17 +390,17 @@ async function handleCancel() {
   if (!currentRun.value) return
   try {
     await cancelWorkflowRun(currentRun.value.id)
-    MessagePlugin.success('已发送取消指令')
+    MessagePlugin.success(copy.value.toasts.cancelSent)
     const fresh = await getWorkflowRun(currentRun.value.id)
     currentRun.value = fresh
     emit('run-updated', fresh)
   } catch (err: any) {
-    MessagePlugin.error(err?.message || '取消失败')
+    MessagePlugin.error(err?.error || err?.message || copy.value.toasts.actionFailed)
   }
 }
 
 async function handleApprove(nodeId: string) {
-  if (!currentRun.value) return
+  if (!currentRun.value || isApprovalDisabled.value) return
   resolvingNodeId.value = nodeId
   try {
     const updated = await approveWorkflowNode(
@@ -387,31 +411,31 @@ async function handleApprove(nodeId: string) {
     )
     currentRun.value = updated
     emit('run-updated', updated)
-    MessagePlugin.success('已批准并续跑下游节点')
+    MessagePlugin.success(copy.value.toasts.approvedOk)
     void refreshHistory()
   } catch (err: any) {
-    MessagePlugin.error(err?.message || '审批操作失败')
+    MessagePlugin.error(err?.error || err?.message || copy.value.toasts.actionFailed)
   } finally {
     resolvingNodeId.value = ''
   }
 }
 
 async function handleReject(nodeId: string) {
-  if (!currentRun.value) return
+  if (!currentRun.value || isApprovalDisabled.value) return
   resolvingNodeId.value = nodeId
   try {
     const updated = await rejectWorkflowNode(
       currentRun.value.id,
       nodeId,
-      approvalComments[nodeId] || '审批未通过',
+      approvalComments[nodeId] || copy.value.runDrawer.rejectBtn,
       true,
     )
     currentRun.value = updated
     emit('run-updated', updated)
-    MessagePlugin.warning('已驳回该审批节点')
+    MessagePlugin.warning(copy.value.toasts.rejectedOk)
     void refreshHistory()
   } catch (err: any) {
-    MessagePlugin.error(err?.message || '驳回操作失败')
+    MessagePlugin.error(err?.error || err?.message || copy.value.toasts.actionFailed)
   } finally {
     resolvingNodeId.value = ''
   }
@@ -437,7 +461,7 @@ async function selectHistoryRun(runId: string) {
       attachStream(full.id)
     }
   } catch (err: any) {
-    MessagePlugin.error(err?.message || '加载运行明细失败')
+    MessagePlugin.error(err?.error || err?.message || copy.value.toasts.loadFailed)
   }
 }
 
@@ -459,16 +483,7 @@ function formatTime(iso?: string): string {
 }
 
 function statusLabel(status: string): string {
-  const map: Record<string, string> = {
-    pending: '排队中',
-    running: '运行中',
-    waiting_approval: '等待人工审批',
-    completed: '已完成',
-    failed: '失败',
-    skipped: '已跳过',
-    cancelled: '已取消',
-  }
-  return map[status] || status
+  return copy.value.runDrawer.statuses[status] || status
 }
 
 function statusTheme(status: string): 'default' | 'primary' | 'warning' | 'danger' | 'success' {

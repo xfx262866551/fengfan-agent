@@ -73,12 +73,17 @@ export async function getAgentABTest(agentId: string): Promise<AgentABTestConfig
 export async function setAgentABTest(
   agentId: string,
   config: AgentABTestConfig | null,
-): Promise<AgentABTestConfig | null> {
-  const res = await put<{ success: boolean; data?: AgentABTestConfig | null }>(
+  promoteVersion?: number,
+): Promise<{ config: AgentABTestConfig | null; activeVersion?: number }> {
+  const payload = config ? config : promoteVersion && promoteVersion > 0 ? { promote_version: promoteVersion } : {}
+  const res = await put<{ success: boolean; data?: AgentABTestConfig | null; active_version?: number }>(
     `/api/v1/agents/${encodeURIComponent(agentId)}/ab-test`,
-    config ?? {},
+    payload,
   )
-  return res.data ?? null
+  return {
+    config: res.data ?? null,
+    activeVersion: typeof res.active_version === 'number' ? res.active_version : undefined,
+  }
 }
 
 export async function getAgentAPIReference(agentId: string): Promise<AgentAPIReferenceDoc> {

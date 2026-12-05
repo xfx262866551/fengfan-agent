@@ -6,7 +6,7 @@
           <t-icon :name="spec.icon" size="16px" />
         </span>
         <div>
-          <div class="wf-insp-title">{{ spec.label }}</div>
+          <div class="wf-insp-title">{{ nodeSpecCopy.label }}</div>
           <div class="wf-insp-id">ID: {{ node.id }}</div>
         </div>
       </div>
@@ -18,25 +18,26 @@
         @click="$emit('delete-node', node.id)"
       >
         <template #icon><t-icon name="delete" /></template>
-        删除
+        {{ copy.inspector.deleteNode }}
       </t-button>
     </div>
 
     <div class="wf-insp-scroll" :class="{ 'is-readonly': readOnly }">
       <div v-if="readOnly" class="wf-readonly-note">
-        当前账号为只读权限，节点配置仅可查看。
+        {{ copy.inspector.readOnlyNote }}
       </div>
       <div class="wf-field">
-        <label class="wf-label">节点名称</label>
+        <label class="wf-label">{{ copy.inspector.nodeName }}</label>
         <t-input
           :model-value="node.label"
-          placeholder="输入节点名称"
+          :disabled="readOnly"
+          :placeholder="copy.inspector.nodeNamePlaceholder"
           @update:model-value="(v: any) => emitLabel(String(v))"
         />
       </div>
 
       <div v-if="variableChips.length > 0 && node.type !== 'trigger'" class="wf-chips-box">
-        <div class="wf-chips-title">上游可用变量（点击复制插值表达式）</div>
+        <div class="wf-chips-title">{{ copy.inspector.upstreamVars }}</div>
         <div class="wf-chips-list">
           <button
             v-for="chip in variableChips"
@@ -54,8 +55,9 @@
       <!-- 1. TRIGGER -->
       <template v-if="node.type === 'trigger'">
         <div class="wf-field">
-          <label class="wf-label">触发方式</label>
+          <label class="wf-label">{{ copy.inspector.triggerMode }}</label>
           <t-select
+            :disabled="readOnly"
             :model-value="cfg.trigger_type || 'manual'"
             :options="triggerTypeOptions"
             @update:model-value="(v: any) => patchConfig('trigger_type', v)"
@@ -63,16 +65,18 @@
         </div>
         <template v-if="cfg.trigger_type === 'scheduled'">
           <div class="wf-field">
-            <label class="wf-label">Cron 表达式（5 段或 6 段）</label>
+            <label class="wf-label">{{ copy.inspector.cronLabel }}</label>
             <t-input
+              :disabled="readOnly"
               :model-value="cfg.cron || ''"
               placeholder="0 9 * * 1-5"
               @update:model-value="(v: any) => patchConfig('cron', v)"
             />
           </div>
           <div class="wf-field">
-            <label class="wf-label">时区</label>
+            <label class="wf-label">{{ copy.inspector.timezoneLabel }}</label>
             <t-input
+              :disabled="readOnly"
               :model-value="cfg.timezone || 'Asia/Shanghai'"
               placeholder="Asia/Shanghai"
               @update:model-value="(v: any) => patchConfig('timezone', v)"
@@ -80,12 +84,14 @@
           </div>
         </template>
         <div v-if="cfg.trigger_type === 'webhook'" class="wf-callout">
-          发布工作流后自动生成独立 `X-Workflow-Secret` 密钥，支持外部系统 POST 调用 `/api/v1/workflows/{{ workflowId || ':id' }}/webhook`。
+          {{ copy.inspector.webhookCallout }}
         </div>
         <div class="wf-field">
           <div class="wf-row-head">
-            <label class="wf-label">输入参数定义</label>
-            <t-button size="small" variant="text" @click="addInputSchemaField">+ 字段</t-button>
+            <label class="wf-label">{{ copy.inspector.inputSchema }}</label>
+            <t-button size="small" variant="text" :disabled="readOnly" @click="addInputSchemaField">
+              {{ copy.inspector.addField }}
+            </t-button>
           </div>
           <div
             v-for="(item, idx) in inputSchemaList"
@@ -94,24 +100,27 @@
           >
             <t-input
               size="small"
+              :disabled="readOnly"
               :model-value="item.key"
-              placeholder="字段键名 (如 query)"
+              :placeholder="copy.inspector.keyPlaceholder"
               @update:model-value="(v: any) => updateArrayItem('input_schema', idx, 'key', v)"
             />
             <t-input
               size="small"
+              :disabled="readOnly"
               :model-value="item.label"
-              placeholder="展示名"
+              :placeholder="copy.inspector.labelPlaceholder"
               @update:model-value="(v: any) => updateArrayItem('input_schema', idx, 'label', v)"
             />
             <t-input
               size="small"
+              :disabled="readOnly"
               :model-value="String(item.default ?? '')"
-              placeholder="试运行默认值"
+              :placeholder="copy.inspector.defaultPlaceholder"
               @update:model-value="(v: any) => updateArrayItem('input_schema', idx, 'default', v)"
             />
-            <t-button size="small" theme="danger" variant="text" @click="removeArrayItem('input_schema', idx)">
-              移除
+            <t-button size="small" theme="danger" variant="text" :disabled="readOnly" @click="removeArrayItem('input_schema', idx)">
+              {{ copy.inspector.remove }}
             </t-button>
           </div>
         </div>
@@ -120,35 +129,51 @@
       <!-- 2. LLM -->
       <template v-else-if="node.type === 'llm'">
         <div class="wf-field">
-          <label class="wf-label">指定模型 ID（留空自动跟随工作区默认模型）</label>
-          <t-input
+          <label class="wf-label">{{ copy.inspector.modelLabel }}</label>
+          <t-select
+            v-if="modelOptions.length > 0"
+            clearable
+            filterable
+            creatable
+            :disabled="readOnly"
             :model-value="cfg.model_id || ''"
-            placeholder="留空默认使用公司主模型"
+            :options="modelOptions"
+            :placeholder="copy.inspector.modelPlaceholder"
+            @update:model-value="(v: any) => patchConfig('model_id', v || '')"
+          />
+          <t-input
+            v-else
+            :disabled="readOnly"
+            :model-value="cfg.model_id || ''"
+            :placeholder="copy.inspector.modelPlaceholder"
             @update:model-value="(v: any) => patchConfig('model_id', v)"
           />
         </div>
         <div class="wf-field">
-          <label class="wf-label">系统提示词（System Prompt）</label>
+          <label class="wf-label">{{ copy.inspector.sysPromptLabel }}</label>
           <t-textarea
+            :disabled="readOnly"
             :model-value="cfg.system_prompt || ''"
             :autosize="{ minRows: 2, maxRows: 5 }"
-            placeholder="设定角色与输出规范..."
+            :placeholder="copy.inspector.sysPromptPlaceholder"
             @update:model-value="(v: any) => patchConfig('system_prompt', v)"
           />
         </div>
         <div class="wf-field">
-          <label class="wf-label">用户提示词（支持 &#123;&#123;变量&#125;&#125; 插值）</label>
+          <label class="wf-label">{{ copy.inspector.userPromptLabel }}</label>
           <t-textarea
+            :disabled="readOnly"
             :model-value="cfg.prompt || ''"
             :autosize="{ minRows: 4, maxRows: 8 }"
-            placeholder="例如：请结合 {{kb_1.context_text}} 总结 {{input.query}}"
+            :placeholder="copy.inspector.userPromptPlaceholder"
             @update:model-value="(v: any) => patchConfig('prompt', v)"
           />
         </div>
         <div class="wf-field-inline">
           <div class="wf-field">
-            <label class="wf-label">温度 (0–2)</label>
+            <label class="wf-label">{{ copy.inspector.temperatureLabel }}</label>
             <t-input-number
+              :disabled="readOnly"
               :model-value="Number(cfg.temperature ?? 0.3)"
               :min="0"
               :max="2"
@@ -158,8 +183,9 @@
             />
           </div>
           <div class="wf-field">
-            <label class="wf-label">JSON 解析模式</label>
+            <label class="wf-label">{{ copy.inspector.jsonModeLabel }}</label>
             <t-switch
+              :disabled="readOnly"
               :model-value="Boolean(cfg.json_mode)"
               @update:model-value="(v: any) => patchConfig('json_mode', Boolean(v))"
             />
@@ -170,35 +196,40 @@
       <!-- 3. KB RETRIEVAL -->
       <template v-else-if="node.type === 'kb_retrieval'">
         <div class="wf-field">
-          <label class="wf-label">检索词（支持变量插值）</label>
+          <label class="wf-label">{{ copy.inspector.queryLabel }}</label>
           <t-input
+            :disabled="readOnly"
             :model-value="cfg.query || ''"
             placeholder="{{input.query}}"
             @update:model-value="(v: any) => patchConfig('query', v)"
           />
         </div>
         <div class="wf-field">
-          <label class="wf-label">目标知识库（留空自动在可读库中检索）</label>
+          <label class="wf-label">{{ copy.inspector.targetKbLabel }}</label>
           <t-select
             v-if="knowledgeBases.length > 0"
             multiple
             clearable
+            filterable
+            :disabled="readOnly"
             :model-value="Array.isArray(cfg.kb_ids) ? cfg.kb_ids : []"
             :options="knowledgeBases.map((kb) => ({ label: kb.name, value: kb.id }))"
-            placeholder="选择有权限的知识库"
+            :placeholder="copy.inspector.targetKbPlaceholder"
             @update:model-value="(v: any) => patchConfig('kb_ids', v)"
           />
           <t-input
             v-else
+            :disabled="readOnly"
             :model-value="Array.isArray(cfg.kb_ids) ? cfg.kb_ids.join(',') : ''"
-            placeholder="逗号分隔知识库 ID（留空自动选择可读库）"
+            :placeholder="copy.inspector.targetKbPlaceholder"
             @update:model-value="(v: any) => patchConfig('kb_ids', String(v).split(',').map((s) => s.trim()).filter(Boolean))"
           />
         </div>
         <div class="wf-field-inline">
           <div class="wf-field">
-            <label class="wf-label">Top-K (1–30)</label>
+            <label class="wf-label">{{ copy.inspector.topKLabel }}</label>
             <t-input-number
+              :disabled="readOnly"
               :model-value="Number(cfg.top_k ?? 5)"
               :min="1"
               :max="30"
@@ -207,8 +238,9 @@
             />
           </div>
           <div class="wf-field">
-            <label class="wf-label">相似度阈值</label>
+            <label class="wf-label">{{ copy.inspector.thresholdLabel }}</label>
             <t-input-number
+              :disabled="readOnly"
               :model-value="Number(cfg.threshold ?? 0.25)"
               :min="0"
               :max="1"
@@ -223,30 +255,45 @@
       <!-- 4. EXTERNAL DB -->
       <template v-else-if="node.type === 'external_db'">
         <div class="wf-field">
-          <label class="wf-label">数据源 ID（留空自动匹配已启用白名单库）</label>
-          <t-input
+          <label class="wf-label">{{ copy.inspector.datasourceLabel }}</label>
+          <t-select
+            v-if="dataSourceOptions.length > 0"
+            clearable
+            filterable
+            creatable
+            :disabled="readOnly"
             :model-value="cfg.datasource_id || ''"
-            placeholder="可选，指定外部数据源 ID"
+            :options="dataSourceOptions"
+            :placeholder="copy.inspector.datasourcePlaceholder"
+            @update:model-value="(v: any) => patchConfig('datasource_id', v || '')"
+          />
+          <t-input
+            v-else
+            :disabled="readOnly"
+            :model-value="cfg.datasource_id || ''"
+            :placeholder="copy.inspector.datasourcePlaceholder"
             @update:model-value="(v: any) => patchConfig('datasource_id', v)"
           />
         </div>
         <div class="wf-field">
-          <label class="wf-label">自然语言查询问题</label>
+          <label class="wf-label">{{ copy.inspector.nlQuestionLabel }}</label>
           <t-textarea
+            :disabled="readOnly"
             :model-value="cfg.question || ''"
             :autosize="{ minRows: 3, maxRows: 6 }"
-            placeholder="例如：查询本周审批超时的采购单数量"
+            :placeholder="copy.inspector.nlQuestionPlaceholder"
             @update:model-value="(v: any) => patchConfig('question', v)"
           />
         </div>
-        <div class="wf-callout">严格复用平台只读 NL2SQL 安全检查器与表白名单，禁止任何写操作或平台敏感表访问。</div>
+        <div class="wf-callout">{{ copy.inspector.externalDbCallout }}</div>
       </template>
 
       <!-- 5. CODE -->
       <template v-else-if="node.type === 'code'">
         <div class="wf-field">
-          <label class="wf-label">脚本语言</label>
+          <label class="wf-label">{{ copy.inspector.scriptLangLabel }}</label>
           <t-select
+            :disabled="readOnly"
             :model-value="cfg.language || 'python'"
             :options="[
               { label: 'Python', value: 'python' },
@@ -256,31 +303,34 @@
           />
         </div>
         <div class="wf-field">
-          <label class="wf-label">脚本内容</label>
+          <label class="wf-label">{{ copy.inspector.scriptContentLabel }}</label>
           <t-textarea
+            :disabled="readOnly"
             :model-value="cfg.code || ''"
             :autosize="{ minRows: 5, maxRows: 10 }"
-            placeholder="在隔离沙箱中执行的清洗脚本..."
+            :placeholder="copy.inspector.scriptPlaceholder"
             @update:model-value="(v: any) => patchConfig('code', v)"
           />
         </div>
-        <div class="wf-callout">安全红线：代码节点仅允许在隔离沙箱执行；未配置沙箱时将明确报错，绝不在宿主机裸跑。</div>
+        <div class="wf-callout">{{ copy.inspector.codeCallout }}</div>
       </template>
 
       <!-- 6. HTTP REQUEST -->
       <template v-else-if="node.type === 'http_request'">
         <div class="wf-field-inline">
           <div class="wf-field">
-            <label class="wf-label">请求方法</label>
+            <label class="wf-label">{{ copy.inspector.httpMethodLabel }}</label>
             <t-select
+              :disabled="readOnly"
               :model-value="cfg.method || 'POST'"
               :options="['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((m) => ({ label: m, value: m }))"
               @update:model-value="(v: any) => patchConfig('method', v)"
             />
           </div>
           <div class="wf-field">
-            <label class="wf-label">超时（秒，≤30）</label>
+            <label class="wf-label">{{ copy.inspector.httpTimeoutLabel }}</label>
             <t-input-number
+              :disabled="readOnly"
               :model-value="Number(cfg.timeout_sec ?? 15)"
               :min="1"
               :max="30"
@@ -290,16 +340,45 @@
           </div>
         </div>
         <div class="wf-field">
-          <label class="wf-label">目标 URL（支持变量插值，内置 SSRF 拦截）</label>
+          <label class="wf-label">{{ copy.inspector.httpUrlLabel }}</label>
           <t-input
+            :disabled="readOnly"
             :model-value="cfg.url || ''"
             placeholder="https://api.example.com/hook"
             @update:model-value="(v: any) => patchConfig('url', v)"
           />
         </div>
         <div class="wf-field">
-          <label class="wf-label">请求体（Body）</label>
+          <div class="wf-row-head">
+            <label class="wf-label">{{ copy.inspector.httpHeadersLabel }}</label>
+            <t-button size="small" variant="text" :disabled="readOnly" @click="addHttpHeader">
+              {{ copy.inspector.addHeader }}
+            </t-button>
+          </div>
+          <div v-for="(hItem, idx) in httpHeaderRows" :key="idx" class="wf-kv-card">
+            <t-input
+              size="small"
+              :disabled="readOnly"
+              :model-value="hItem.key"
+              :placeholder="copy.inspector.headerKeyPlaceholder"
+              @update:model-value="(v: any) => updateHttpHeaderRow(idx, 'key', String(v))"
+            />
+            <t-input
+              size="small"
+              :disabled="readOnly"
+              :model-value="hItem.value"
+              :placeholder="copy.inspector.headerValPlaceholder"
+              @update:model-value="(v: any) => updateHttpHeaderRow(idx, 'value', String(v))"
+            />
+            <t-button size="small" theme="danger" variant="text" :disabled="readOnly" @click="removeHttpHeaderRow(idx)">
+              {{ copy.inspector.remove }}
+            </t-button>
+          </div>
+        </div>
+        <div class="wf-field">
+          <label class="wf-label">{{ copy.inspector.httpBodyLabel }}</label>
           <t-textarea
+            :disabled="readOnly"
             :model-value="cfg.body || ''"
             :autosize="{ minRows: 3, maxRows: 7 }"
             placeholder='{"message": "{{llm_1.text}}"}'
@@ -311,19 +390,21 @@
       <!-- 7. CONDITION -->
       <template v-else-if="node.type === 'condition'">
         <div class="wf-field">
-          <label class="wf-label">分支模式</label>
+          <label class="wf-label">{{ copy.inspector.branchModeLabel }}</label>
           <t-select
+            :disabled="readOnly"
             :model-value="cfg.mode || 'if_else'"
             :options="[
-              { label: 'If / Else 二元分支', value: 'if_else' },
-              { label: 'Switch 多路分支', value: 'switch' },
+              { label: copy.inspector.ifElseOption, value: 'if_else' },
+              { label: copy.inspector.switchOption, value: 'switch' },
             ]"
             @update:model-value="(v: any) => patchConfig('mode', v)"
           />
         </div>
         <div class="wf-field">
-          <label class="wf-label">左值表达式</label>
+          <label class="wf-label">{{ copy.inspector.leftExprLabel }}</label>
           <t-input
+            :disabled="readOnly"
             :model-value="cfg.left_expr || ''"
             placeholder="{{vars.risk_level}}"
             @update:model-value="(v: any) => patchConfig('left_expr', v)"
@@ -331,18 +412,20 @@
         </div>
         <template v-if="(cfg.mode || 'if_else') === 'if_else'">
           <div class="wf-field">
-            <label class="wf-label">比较运算符</label>
+            <label class="wf-label">{{ copy.inspector.operatorLabel }}</label>
             <t-select
+              :disabled="readOnly"
               :model-value="cfg.operator || 'not_empty'"
               :options="conditionOperatorOptions"
               @update:model-value="(v: any) => patchConfig('operator', v)"
             />
           </div>
           <div v-if="!['is_empty', 'not_empty'].includes(cfg.operator)" class="wf-field">
-            <label class="wf-label">右值对比</label>
+            <label class="wf-label">{{ copy.inspector.rightExprLabel }}</label>
             <t-input
+              :disabled="readOnly"
               :model-value="cfg.right_expr || ''"
-              placeholder="60 或关键字"
+              placeholder="60"
               @update:model-value="(v: any) => patchConfig('right_expr', v)"
             />
           </div>
@@ -350,24 +433,28 @@
         <template v-else>
           <div class="wf-field">
             <div class="wf-row-head">
-              <label class="wf-label">Switch 分支项</label>
-              <t-button size="small" variant="text" @click="addSwitchCase">+ 分支</t-button>
+              <label class="wf-label">{{ copy.inspector.switchCasesLabel }}</label>
+              <t-button size="small" variant="text" :disabled="readOnly" @click="addSwitchCase">
+                {{ copy.inspector.addBranch }}
+              </t-button>
             </div>
             <div v-for="(item, idx) in switchCases" :key="idx" class="wf-kv-card">
               <t-input
                 size="small"
+                :disabled="readOnly"
                 :model-value="item.value"
-                placeholder="匹配值"
+                :placeholder="copy.inspector.matchValPlaceholder"
                 @update:model-value="(v: any) => updateArrayItem('cases', idx, 'value', v)"
               />
               <t-input
                 size="small"
+                :disabled="readOnly"
                 :model-value="item.handle"
-                placeholder="端口名 (如 high)"
+                :placeholder="copy.inspector.handlePlaceholder"
                 @update:model-value="(v: any) => updateArrayItem('cases', idx, 'handle', v)"
               />
-              <t-button size="small" theme="danger" variant="text" @click="removeArrayItem('cases', idx)">
-                移除
+              <t-button size="small" theme="danger" variant="text" :disabled="readOnly" @click="removeArrayItem('cases', idx)">
+                {{ copy.inspector.remove }}
               </t-button>
             </div>
           </div>
@@ -378,19 +465,21 @@
       <template v-else-if="node.type === 'loop'">
         <div class="wf-field-inline">
           <div class="wf-field">
-            <label class="wf-label">循环模式</label>
+            <label class="wf-label">{{ copy.inspector.loopModeLabel }}</label>
             <t-select
+              :disabled="readOnly"
               :model-value="cfg.mode || 'for_each'"
               :options="[
-                { label: 'For-Each 遍历数组', value: 'for_each' },
-                { label: 'While 条件循环', value: 'while' },
+                { label: copy.inspector.forEachOption, value: 'for_each' },
+                { label: copy.inspector.whileOption, value: 'while' },
               ]"
               @update:model-value="(v: any) => patchConfig('mode', v)"
             />
           </div>
           <div class="wf-field">
-            <label class="wf-label">最大次数（≤50）</label>
+            <label class="wf-label">{{ copy.inspector.maxIterLabel }}</label>
             <t-input-number
+              :disabled="readOnly"
               :model-value="Number(cfg.max_iterations ?? 10)"
               :min="1"
               :max="50"
@@ -400,30 +489,33 @@
           </div>
         </div>
         <div v-if="(cfg.mode || 'for_each') === 'for_each'" class="wf-field">
-          <label class="wf-label">遍历集合表达式</label>
+          <label class="wf-label">{{ copy.inspector.itemsExprLabel }}</label>
           <t-input
+            :disabled="readOnly"
             :model-value="cfg.items_expr || ''"
-            placeholder="{{db_1.rows}} 或 {{input.items}}"
+            placeholder="{{db_1.rows}}"
             @update:model-value="(v: any) => patchConfig('items_expr', v)"
           />
         </div>
         <div class="wf-field">
-          <label class="wf-label">单步执行方式</label>
+          <label class="wf-label">{{ copy.inspector.stepTypeLabel }}</label>
           <t-select
+            :disabled="readOnly"
             :model-value="cfg.step_type || ''"
             :options="[
-              { label: '模板字符串渲染（默认）', value: '' },
-              { label: '调用子智能体 (sub_agent)', value: 'sub_agent' },
-              { label: '调用大模型 (llm)', value: 'llm' },
-              { label: '隔离沙箱脚本 (code)', value: 'code' },
-              { label: '写入运行变量 (variable)', value: 'variable' },
+              { label: copy.inspector.stepTypes.tpl, value: '' },
+              { label: copy.inspector.stepTypes.sub_agent, value: 'sub_agent' },
+              { label: copy.inspector.stepTypes.llm, value: 'llm' },
+              { label: copy.inspector.stepTypes.code, value: 'code' },
+              { label: copy.inspector.stepTypes.variable, value: 'variable' },
             ]"
             @update:model-value="(v: any) => patchConfig('step_type', v)"
           />
         </div>
         <div class="wf-field">
-          <label class="wf-label">单次输出模板（可用 &#123;&#123;vars._loop_index&#125;&#125; / &#123;&#123;vars._loop_item&#125;&#125;）</label>
+          <label class="wf-label">{{ copy.inspector.itemTplLabel }}</label>
           <t-textarea
+            :disabled="readOnly"
             :model-value="cfg.item_template || ''"
             :autosize="{ minRows: 2, maxRows: 5 }"
             @update:model-value="(v: any) => patchConfig('item_template', v)"
@@ -434,80 +526,102 @@
       <!-- 9. HUMAN APPROVAL -->
       <template v-else-if="node.type === 'human_approval'">
         <div class="wf-field">
-          <label class="wf-label">审批单标题</label>
+          <label class="wf-label">{{ copy.inspector.approvalTitleLabel }}</label>
           <t-input
+            :disabled="readOnly"
             :model-value="cfg.title || ''"
-            placeholder="高风险合同待审批：{{vars.review_title}}"
+            placeholder="{{vars.review_title}}"
             @update:model-value="(v: any) => patchConfig('title', v)"
           />
         </div>
         <div class="wf-field">
-          <label class="wf-label">允许审批的角色（留空默认仅管理员 Admin / Owner）</label>
+          <label class="wf-label">{{ copy.inspector.approvalRolesLabel }}</label>
           <t-select
             multiple
+            clearable
+            :disabled="readOnly"
             :model-value="Array.isArray(cfg.approver_roles) ? cfg.approver_roles : []"
             :options="[
-              { label: '工作区所有者 (owner)', value: 'owner' },
-              { label: '部门/公司管理员 (admin)', value: 'admin' },
-              { label: '正式成员 (contributor)', value: 'contributor' },
+              { label: copy.inspector.roleOwner, value: 'owner' },
+              { label: copy.inspector.roleAdmin, value: 'admin' },
+              { label: copy.inspector.roleContributor, value: 'contributor' },
             ]"
-            placeholder="默认仅管理员可审批"
+            :placeholder="copy.inspector.approvalRolesPlaceholder"
             @update:model-value="(v: any) => patchConfig('approver_roles', v)"
           />
         </div>
         <div class="wf-field">
-          <label class="wf-label">指定审批人用户 ID（可选，英文逗号分隔，优先级高于角色）</label>
+          <label class="wf-label">{{ copy.inspector.approverUsersLabel }}</label>
+          <t-select
+            v-if="memberOptions.length > 0"
+            multiple
+            clearable
+            filterable
+            creatable
+            :disabled="readOnly"
+            :model-value="approverIdList"
+            :options="memberOptions"
+            :placeholder="copy.inspector.approverUsersPlaceholder"
+            @update:model-value="(v: any) => patchConfig('approver_ids', Array.isArray(v) ? v : [])"
+          />
           <t-input
-            :model-value="Array.isArray(cfg.approver_ids) ? cfg.approver_ids.join(',') : (cfg.approver_ids || '')"
-            placeholder="如 user-legal-1,user-director-2（严禁发起人自审）"
+            v-else
+            :disabled="readOnly"
+            :model-value="approverIdList.join(',')"
+            :placeholder="copy.inspector.approverUsersPlaceholder"
             @update:model-value="(v: any) => patchConfig('approver_ids', String(v).split(',').map((s) => s.trim()).filter(Boolean))"
           />
         </div>
         <div class="wf-field">
-          <label class="wf-label">审批指引说明</label>
+          <label class="wf-label">{{ copy.inspector.approvalPromptLabel }}</label>
           <t-textarea
+            :disabled="readOnly"
             :model-value="cfg.prompt || ''"
             :autosize="{ minRows: 2, maxRows: 5 }"
             @update:model-value="(v: any) => patchConfig('prompt', v)"
           />
         </div>
         <div class="wf-field">
-          <label class="wf-label">待审材料摘要（支持插值）</label>
+          <label class="wf-label">{{ copy.inspector.approvalSummaryLabel }}</label>
           <t-textarea
+            :disabled="readOnly"
             :model-value="cfg.summary || ''"
             :autosize="{ minRows: 3, maxRows: 6 }"
             @update:model-value="(v: any) => patchConfig('summary', v)"
           />
         </div>
-        <div class="wf-callout">执行到此节点将自动持久化暂停（waiting_approval），审批人点击批准/驳回后自动续跑下游分支。</div>
+        <div class="wf-callout">{{ copy.inspector.approvalCallout }}</div>
       </template>
 
       <!-- 10. SUB AGENT -->
       <template v-else-if="node.type === 'sub_agent'">
         <div class="wf-field">
-          <label class="wf-label">目标子智能体（仅限本租户可见）</label>
+          <label class="wf-label">{{ copy.inspector.subAgentLabel }}</label>
           <t-select
             v-if="agents.length > 0"
             filterable
             creatable
+            :disabled="readOnly"
             :model-value="cfg.agent_id || ''"
             :options="agents.map((a) => ({ label: a.name, value: a.id }))"
-            placeholder="选择专属子智能体"
+            :placeholder="copy.inspector.subAgentPlaceholder"
             @update:model-value="(v: any) => patchConfig('agent_id', v)"
           />
           <t-input
             v-else
+            :disabled="readOnly"
             :model-value="cfg.agent_id || ''"
-            placeholder="输入智能体 ID (如 builtin-smart-reasoning)"
+            placeholder="builtin-smart-reasoning"
             @update:model-value="(v: any) => patchConfig('agent_id', v)"
           />
         </div>
         <div class="wf-field">
-          <label class="wf-label">委派任务指令</label>
+          <label class="wf-label">{{ copy.inspector.subAgentPromptLabel }}</label>
           <t-textarea
+            :disabled="readOnly"
             :model-value="cfg.prompt || ''"
             :autosize="{ minRows: 3, maxRows: 7 }"
-            placeholder="请基于 {{input.topic}} 输出专业分析..."
+            placeholder="{{input.query}}"
             @update:model-value="(v: any) => patchConfig('prompt', v)"
           />
         </div>
@@ -517,34 +631,39 @@
       <template v-else-if="node.type === 'variable'">
         <div class="wf-field">
           <div class="wf-row-head">
-            <label class="wf-label">变量赋值清单（写入 vars.*）</label>
-            <t-button size="small" variant="text" @click="addAssignment">+ 变量</t-button>
+            <label class="wf-label">{{ copy.inspector.varListLabel }}</label>
+            <t-button size="small" variant="text" :disabled="readOnly" @click="addAssignment">
+              {{ copy.inspector.addVar }}
+            </t-button>
           </div>
           <div v-for="(item, idx) in assignmentList" :key="idx" class="wf-kv-card">
             <t-input
               size="small"
+              :disabled="readOnly"
               :model-value="item.key"
-              placeholder="变量名"
+              :placeholder="copy.inspector.keyPlaceholder"
               @update:model-value="(v: any) => updateArrayItem('assignments', idx, 'key', v)"
             />
             <t-select
               size="small"
+              :disabled="readOnly"
               :model-value="item.mode || 'set'"
               :options="[
-                { label: '覆盖 (set)', value: 'set' },
-                { label: '拼接 (append)', value: 'append' },
-                { label: '累加 (increment)', value: 'increment' },
+                { label: copy.inspector.varModeSet, value: 'set' },
+                { label: copy.inspector.varModeAppend, value: 'append' },
+                { label: copy.inspector.varModeIncr, value: 'increment' },
               ]"
               @update:model-value="(v: any) => updateArrayItem('assignments', idx, 'mode', v)"
             />
             <t-input
               size="small"
+              :disabled="readOnly"
               :model-value="item.value_expr"
-              placeholder="值或 {{表达式}}"
+              :placeholder="copy.inspector.valExprPlaceholder"
               @update:model-value="(v: any) => updateArrayItem('assignments', idx, 'value_expr', v)"
             />
-            <t-button size="small" theme="danger" variant="text" @click="removeArrayItem('assignments', idx)">
-              移除
+            <t-button size="small" theme="danger" variant="text" :disabled="readOnly" @click="removeArrayItem('assignments', idx)">
+              {{ copy.inspector.remove }}
             </t-button>
           </div>
         </div>
@@ -554,24 +673,28 @@
       <template v-else-if="node.type === 'output'">
         <div class="wf-field">
           <div class="wf-row-head">
-            <label class="wf-label">最终输出字段映射</label>
-            <t-button size="small" variant="text" @click="addOutputField">+ 字段</t-button>
+            <label class="wf-label">{{ copy.inspector.outputMapLabel }}</label>
+            <t-button size="small" variant="text" :disabled="readOnly" @click="addOutputField">
+              {{ copy.inspector.addField }}
+            </t-button>
           </div>
           <div v-for="(item, idx) in outputList" :key="idx" class="wf-kv-card">
             <t-input
               size="small"
+              :disabled="readOnly"
               :model-value="item.key"
-              placeholder="输出键名"
+              :placeholder="copy.inspector.outputKeyPlaceholder"
               @update:model-value="(v: any) => updateArrayItem('outputs', idx, 'key', v)"
             />
             <t-input
               size="small"
+              :disabled="readOnly"
               :model-value="item.value_expr"
-              placeholder="取值表达式 (如 {{llm_1.text}})"
+              :placeholder="copy.inspector.outputExprPlaceholder"
               @update:model-value="(v: any) => updateArrayItem('outputs', idx, 'value_expr', v)"
             />
-            <t-button size="small" theme="danger" variant="text" @click="removeArrayItem('outputs', idx)">
-              移除
+            <t-button size="small" theme="danger" variant="text" :disabled="readOnly" @click="removeArrayItem('outputs', idx)">
+              {{ copy.inspector.remove }}
             </t-button>
           </div>
         </div>
@@ -582,8 +705,10 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import type { WorkflowGraph, WorkflowNode } from '@/api/agentWorkflow'
+import { formatWfText, getWorkflowStudioCopy } from '@/i18n/workflowStudioCopy'
 import { collectUpstreamVariableChips, getNodeSpec } from './workflowModel'
 
 const props = defineProps<{
@@ -592,6 +717,9 @@ const props = defineProps<{
   workflowId?: string
   knowledgeBases: Array<{ id: string; name: string }>
   agents: Array<{ id: string; name: string }>
+  models?: Array<{ id: string; name: string }>
+  dataSources?: Array<{ id: string; name: string; driver?: string }>
+  members?: Array<{ user_id: string; username: string; email?: string; role?: string }>
   readOnly?: boolean
 }>()
 
@@ -600,32 +728,95 @@ const emit = defineEmits<{
   (e: 'delete-node', nodeId: string): void
 }>()
 
+const { locale } = useI18n()
+const copy = computed(() => getWorkflowStudioCopy(locale.value))
+
 const spec = computed(() => getNodeSpec(props.node?.type || 'trigger'))
+const nodeSpecCopy = computed(() => {
+  const t = props.node?.type || 'trigger'
+  return copy.value.nodes[t] || { label: spec.value.label, shortDesc: spec.value.shortDesc }
+})
 const cfg = computed<Record<string, any>>(() => props.node?.config || {})
 const variableChips = computed(() =>
   props.node ? collectUpstreamVariableChips(props.graph, props.node.id) : [],
 )
 
-const triggerTypeOptions = [
-  { label: '手动 / 助手触发 (manual)', value: 'manual' },
-  { label: '定时计划 (scheduled Cron)', value: 'scheduled' },
-  { label: '外部 Webhook 触发 (webhook)', value: 'webhook' },
-  { label: '事件驱动 (event)', value: 'event' },
-]
+const modelOptions = computed(() =>
+  (props.models || []).map((m) => ({ label: m.name, value: m.id })),
+)
 
-const conditionOperatorOptions = [
-  { label: '非空 (not_empty)', value: 'not_empty' },
-  { label: '为空 (is_empty)', value: 'is_empty' },
-  { label: '等于 (eq)', value: 'eq' },
-  { label: '不等于 (neq)', value: 'neq' },
-  { label: '包含 (contains)', value: 'contains' },
-  { label: '不包含 (not_contains)', value: 'not_contains' },
-  { label: '大于 (gt)', value: 'gt' },
-  { label: '大于等于 (gte)', value: 'gte' },
-  { label: '小于 (lt)', value: 'lt' },
-  { label: '小于等于 (lte)', value: 'lte' },
-  { label: '正则匹配 (regex)', value: 'regex' },
-]
+const dataSourceOptions = computed(() =>
+  (props.dataSources || []).map((ds) => ({
+    label: ds.driver ? `${ds.name} (${ds.driver})` : ds.name,
+    value: ds.id,
+  })),
+)
+
+const memberOptions = computed(() =>
+  (props.members || []).map((m) => ({
+    label: `${m.username || m.email || m.user_id}${m.role ? ` · ${m.role}` : ''}`,
+    value: m.user_id,
+  })),
+)
+
+const approverIdList = computed<string[]>(() => {
+  if (Array.isArray(cfg.value.approver_ids)) {
+    return cfg.value.approver_ids.map((s: any) => String(s).trim()).filter(Boolean)
+  }
+  if (typeof cfg.value.approver_ids === 'string' && cfg.value.approver_ids.trim()) {
+    return cfg.value.approver_ids.split(',').map((s: string) => s.trim()).filter(Boolean)
+  }
+  return []
+})
+
+const httpHeaderRows = computed<Array<{ key: string; value: string }>>(() => {
+  if (Array.isArray(cfg.value.header_rows)) {
+    return cfg.value.header_rows
+  }
+  const raw = cfg.value.headers
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    return Object.entries(raw).map(([k, v]) => ({ key: k, value: String(v ?? '') }))
+  }
+  return []
+})
+
+function syncHttpHeaders(rows: Array<{ key: string; value: string }>) {
+  if (!props.node || props.readOnly) return
+  const headersObj: Record<string, string> = {}
+  for (const r of rows) {
+    const k = r.key.trim()
+    if (k) headersObj[k] = r.value
+  }
+  emit('update-node', props.node.id, {
+    config: { ...(props.node.config || {}), headers: headersObj, header_rows: rows },
+  })
+}
+
+function addHttpHeader() {
+  syncHttpHeaders([...httpHeaderRows.value, { key: '', value: '' }])
+}
+
+function updateHttpHeaderRow(idx: number, field: 'key' | 'value', val: string) {
+  const next = httpHeaderRows.value.map((r, i) => (i === idx ? { ...r, [field]: val } : { ...r }))
+  syncHttpHeaders(next)
+}
+
+function removeHttpHeaderRow(idx: number) {
+  syncHttpHeaders(httpHeaderRows.value.filter((_, i) => i !== idx))
+}
+
+const triggerTypeOptions = computed(() => [
+  { label: copy.value.inspector.triggerOptions.manual, value: 'manual' },
+  { label: copy.value.inspector.triggerOptions.scheduled, value: 'scheduled' },
+  { label: copy.value.inspector.triggerOptions.webhook, value: 'webhook' },
+  { label: copy.value.inspector.triggerOptions.event, value: 'event' },
+])
+
+const conditionOperatorOptions = computed(() =>
+  ['not_empty', 'is_empty', 'eq', 'neq', 'contains', 'not_contains', 'gt', 'gte', 'lt', 'lte', 'regex'].map(
+    (op) => ({ label: copy.value.inspector.operators[op] || op, value: op }),
+  ),
+)
 
 const inputSchemaList = computed<any[]>(() =>
   Array.isArray(cfg.value.input_schema) ? cfg.value.input_schema : [],
@@ -653,7 +844,7 @@ function patchConfig(key: string, value: any) {
 }
 
 function updateArrayItem(listKey: string, idx: number, field: string, value: any) {
-  if (!props.node) return
+  if (!props.node || props.readOnly) return
   const list = Array.isArray(cfg.value[listKey]) ? cfg.value[listKey].map((x: any) => ({ ...x })) : []
   if (!list[idx]) return
   list[idx][field] = value
@@ -661,7 +852,7 @@ function updateArrayItem(listKey: string, idx: number, field: string, value: any
 }
 
 function removeArrayItem(listKey: string, idx: number) {
-  if (!props.node) return
+  if (!props.node || props.readOnly) return
   const list = Array.isArray(cfg.value[listKey]) ? cfg.value[listKey].filter((_: any, i: number) => i !== idx) : []
   patchConfig(listKey, list)
 }
@@ -669,7 +860,7 @@ function removeArrayItem(listKey: string, idx: number) {
 function addInputSchemaField() {
   patchConfig('input_schema', [
     ...inputSchemaList.value,
-    { key: `param_${inputSchemaList.value.length + 1}`, label: '新字段', default: '' },
+    { key: `param_${inputSchemaList.value.length + 1}`, label: `param_${inputSchemaList.value.length + 1}`, default: '' },
   ])
 }
 
@@ -695,9 +886,9 @@ function addOutputField() {
 async function copyExpr(expr: string) {
   try {
     await navigator.clipboard.writeText(expr)
-    MessagePlugin.success(`已复制变量 ${expr}`)
+    MessagePlugin.success(formatWfText(copy.value.toasts.copiedVar, { expr }))
   } catch {
-    MessagePlugin.info(`变量表达式：${expr}`)
+    MessagePlugin.info(expr)
   }
 }
 </script>

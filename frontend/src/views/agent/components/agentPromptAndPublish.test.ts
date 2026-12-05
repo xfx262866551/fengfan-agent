@@ -26,5 +26,26 @@ test('ApiIntegrationSettings exposes agent_ids scoping and per-key usage modal',
   )
   assert.match(apiViewSrc, /apiKeyForm\.agent_ids/)
   assert.match(apiViewSrc, /editingAPIKeyForm\.agent_ids/)
+  assert.match(apiViewSrc, /createRequiresAgentScope/)
   assert.match(apiViewSrc, /getTenantAPIKeyUsage/)
+})
+
+test('S1-S4 UX polish wires A/B winner promotion, prompt diff, workflow selectors, and 6-locale bundles', () => {
+  const pvSrc = readFileSync(new URL('./AgentPromptVersionPanel.vue', import.meta.url), 'utf8')
+  assert.match(pvSrc, /handlePromoteVariant/)
+  assert.match(pvSrc, /computePromptLineDiff/)
+
+  const evalSrc = readFileSync(new URL('../../settings/EvalPanel.vue', import.meta.url), 'utf8')
+  assert.match(evalSrc, /selectedEvalAgentId/)
+  assert.match(evalSrc, /isOwnCandidate/)
+  assert.match(evalSrc, /toggleCandidateDiff/)
+
+  const wfInspSrc = readFileSync(
+    new URL('../../../components/workflow/WorkflowNodeInspector.vue', import.meta.url),
+    'utf8',
+  )
+  assert.match(wfInspSrc, /modelOptions/)
+  assert.match(wfInspSrc, /dataSourceOptions/)
+  assert.match(wfInspSrc, /memberOptions/)
+  assert.match(wfInspSrc, /httpHeaderRows/)
 })

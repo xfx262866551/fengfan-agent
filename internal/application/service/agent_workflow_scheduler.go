@@ -21,12 +21,18 @@ const (
 	workflowCronLockTTL              = 55 * time.Second
 )
 
+// AIDirectiveReaper reaps expired pending_confirmation / executing AI directives on scheduler ticks.
+type AIDirectiveReaper interface {
+	ReapExpiredAIDirectives(ctx context.Context, now time.Time) int
+}
+
 // AgentWorkflowScheduler periodically scans published cron-triggered workflows and
 // dispatches due runs via AgentWorkflowService using internal/automation/trigger.go.
 type AgentWorkflowScheduler struct {
 	repo            *repository.AgentWorkflowRepository
 	svc             *AgentWorkflowService
 	redisClient     *redis.Client
+	directiveReaper AIDirectiveReaper
 	interval        time.Duration
 	runningTTL      time.Duration
 	approvalTimeout time.Duration
@@ -55,6 +61,13 @@ func NewAgentWorkflowScheduler(
 func (s *AgentWorkflowScheduler) SetRedisClient(rc *redis.Client) {
 	if s != nil {
 		s.redisClient = rc
+	}
+}
+
+// SetDirectiveReaper attaches the AI directive TTL reaper to piggyback on scheduler ticks.
+func (s *AgentWorkflowScheduler) SetDirectiveReaper(r AIDirectiveReaper) {
+	if s != nil {
+		s.directiveReaper = r
 	}
 }
 
@@ -110,6 +123,9 @@ func (s *AgentWorkflowScheduler) Tick(ctx context.Context, now time.Time) int {
 		approvalTTL = defaultWorkflowApprovalExpireTTL
 	}
 	_ = s.repo.ReapZombieAndExpiredRuns(ctx, now, now.Add(-runningTTL), now.Add(-approvalTTL))
+	if s.directiveReaper != nil {
+		_ = s.directiveReaper.ReapExpiredAIDirectives(ctx, now)
+	}
 	s.mu.Lock()
 	shouldPrune := s.lastPrune.IsZero() || now.Sub(s.lastPrune) >= time.Hour
 	if shouldPrune {

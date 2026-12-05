@@ -23,8 +23,8 @@
           <t-icon :name="spec.icon" size="15px" />
         </span>
         <div class="wf-node-titles">
-          <div class="wf-node-label" :title="label">{{ label || spec.label }}</div>
-          <div class="wf-node-type">{{ spec.label }} · {{ id }}</div>
+          <div class="wf-node-label" :title="displayLabel">{{ displayLabel }}</div>
+          <div class="wf-node-type">{{ nodeSpecCopy.label }} · {{ id }}</div>
         </div>
         <span v-if="execStatus" class="wf-status-pill" :class="`pill-${execStatus}`">
           <t-icon :name="statusIcon" size="12px" />
@@ -37,7 +37,7 @@
       </div>
 
       <div v-if="durationMs !== undefined && execStatus === 'completed'" class="wf-node-meta">
-        耗时 {{ durationMs }} ms
+        {{ copy.card.durationPrefix }} {{ durationMs }} ms
       </div>
       <div v-else-if="execError && execStatus === 'failed'" class="wf-node-error" :title="execError">
         {{ execError }}
@@ -75,8 +75,10 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { Handle, Position } from '@vue-flow/core'
 import type { WorkflowNodeStatus, WorkflowNodeType } from '@/api/agentWorkflow'
+import { getWorkflowStudioCopy } from '@/i18n/workflowStudioCopy'
 import { getNodeSpec } from './workflowModel'
 
 interface NodeData {
@@ -94,9 +96,14 @@ const props = defineProps<{
   selected?: boolean
 }>()
 
+const { locale } = useI18n()
+const copy = computed(() => getWorkflowStudioCopy(locale.value))
+
 const nodeType = computed<WorkflowNodeType>(() => props.data?.nodeType || 'trigger')
 const label = computed(() => props.data?.label || '')
 const spec = computed(() => getNodeSpec(nodeType.value))
+const nodeSpecCopy = computed(() => copy.value.nodes[nodeType.value] || { label: spec.value.label, shortDesc: spec.value.shortDesc })
+const displayLabel = computed(() => label.value || nodeSpecCopy.value.label)
 const execStatus = computed(() => props.data?.execStatus)
 const durationMs = computed(() => props.data?.durationMs)
 const execError = computed(() => props.data?.execError)
@@ -108,8 +115,20 @@ const handles = computed(() => {
     const list = cases
       .filter((c: any) => c && (c.handle || c.value))
       .map((c: any) => ({ id: String(c.handle || c.value), label: String(c.value || c.handle) }))
-    list.push({ id: 'default', label: '默认 (Default)' })
+    list.push({ id: 'default', label: copy.value.card.defaultBranch })
     return list
+  }
+  if (nodeType.value === 'condition') {
+    return [
+      { id: 'true', label: copy.value.card.trueHandle },
+      { id: 'false', label: copy.value.card.falseHandle },
+    ]
+  }
+  if (nodeType.value === 'human_approval') {
+    return [
+      { id: 'approved', label: copy.value.card.approveHandle },
+      { id: 'rejected', label: copy.value.card.rejectHandle },
+    ]
   }
   return spec.value.sourceHandles || []
 })
@@ -118,16 +137,14 @@ const summaryLine = computed(() => {
   const cfg = props.data?.config || {}
   switch (nodeType.value) {
     case 'trigger':
-      if (cfg.trigger_type === 'scheduled') return `Cron: ${cfg.cron || '未配置'}`
-      if (cfg.trigger_type === 'webhook') return '外部 Webhook 触发'
-      if (cfg.trigger_type === 'event') return '事件驱动触发'
-      return '手动 / 助手触发'
+      if (cfg.trigger_type === 'scheduled') return `Cron: ${cfg.cron || copy.value.card.unconfigured}`
+      return copy.value.inspector.triggerOptions[(cfg.trigger_type || 'manual') as 'manual' | 'scheduled' | 'webhook' | 'event'] || nodeSpecCopy.value.shortDesc
     case 'llm':
-      return cfg.prompt ? String(cfg.prompt).slice(0, 48) : '未配置提示词'
+      return cfg.prompt ? String(cfg.prompt).slice(0, 48) : nodeSpecCopy.value.shortDesc
     case 'kb_retrieval':
-      return cfg.query ? `检索: ${String(cfg.query).slice(0, 42)}` : '混合检索知识库'
+      return cfg.query ? String(cfg.query).slice(0, 48) : nodeSpecCopy.value.shortDesc
     case 'external_db':
-      return cfg.question ? `问数: ${String(cfg.question).slice(0, 42)}` : '只读 NL2SQL 查询'
+      return cfg.question ? String(cfg.question).slice(0, 48) : nodeSpecCopy.value.shortDesc
     case 'http_request':
       return `${cfg.method || 'GET'} ${String(cfg.url || '').slice(0, 38)}`
     case 'condition':
@@ -135,23 +152,23 @@ const summaryLine = computed(() => {
         ? `Switch(${cfg.left_expr || ''})`
         : `${cfg.left_expr || '?'} ${cfg.operator || 'not_empty'} ${cfg.right_expr || ''}`
     case 'loop':
-      return `${cfg.mode || 'for_each'} · 上限 ${Math.min(50, Number(cfg.max_iterations || 10))} 次`
+      return `${cfg.mode || 'for_each'} · ≤${Math.min(50, Number(cfg.max_iterations || 10))}`
     case 'human_approval':
-      return cfg.title ? String(cfg.title).slice(0, 46) : '等待人工审批'
+      return cfg.title ? String(cfg.title).slice(0, 46) : nodeSpecCopy.value.shortDesc
     case 'sub_agent':
-      return cfg.agent_id ? `Agent: ${cfg.agent_id}` : '选择子智能体'
+      return cfg.agent_id ? `Agent: ${cfg.agent_id}` : nodeSpecCopy.value.shortDesc
     case 'code':
-      return `${cfg.language || 'python'} 沙箱脚本`
+      return `${cfg.language || 'python'} · sandbox`
     case 'variable': {
       const count = Array.isArray(cfg.assignments) ? cfg.assignments.length : 0
-      return `写入 ${count} 个共享变量`
+      return `vars (${count})`
     }
     case 'output': {
       const count = Array.isArray(cfg.outputs) ? cfg.outputs.length : 0
-      return count > 0 ? `映射 ${count} 个输出字段` : '汇总最终结果'
+      return count > 0 ? `outputs (${count})` : nodeSpecCopy.value.shortDesc
     }
     default:
-      return spec.value.shortDesc
+      return nodeSpecCopy.value.shortDesc
   }
 })
 
@@ -173,22 +190,8 @@ const statusIcon = computed(() => {
 })
 
 const statusText = computed(() => {
-  switch (execStatus.value) {
-    case 'running':
-      return '执行中'
-    case 'completed':
-      return '完成'
-    case 'waiting_approval':
-      return '待审批'
-    case 'failed':
-      return '失败'
-    case 'skipped':
-      return '跳过'
-    case 'cancelled':
-      return '已取消'
-    default:
-      return '等待'
-  }
+  const s = execStatus.value || 'pending'
+  return copy.value.card.statuses[s] || copy.value.card.statuses.pending
 })
 </script>
 

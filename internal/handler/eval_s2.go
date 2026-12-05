@@ -66,6 +66,7 @@ func (h *EvalHandler) TriggerDeepRun(c *gin.Context) {
 
 	var body struct {
 		SuiteType string `json:"suite_type" binding:"required"`
+		AgentID   string `json:"agent_id"`
 		GoldenSet string `json:"golden_set"`
 		Sync      bool   `json:"sync"`
 	}
@@ -81,6 +82,7 @@ func (h *EvalHandler) TriggerDeepRun(c *gin.Context) {
 
 	req := service.DeepEvalRunRequest{
 		TenantID:    tenantID,
+		AgentID:     strings.TrimSpace(body.AgentID),
 		SuiteType:   suite,
 		TriggerKind: types.EvalTriggerManual,
 		TriggeredBy: types.CallerFromContext(ctx).UserID,

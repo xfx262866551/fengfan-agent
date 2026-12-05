@@ -14,6 +14,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -1010,6 +1011,115 @@ func revokeWorkflowsAndAPIKeysOnLifecycle(
 				"updated_at": now,
 			}).Error; err != nil {
 			return err
+		}
+	}
+	if err := closeActiveDirectivesOnLifecycle(tx, tenantIDs, targetUserID, now, reason); err != nil {
+		return err
+	}
+	return nil
+}
+
+// closeActiveDirectivesOnLifecycle advances in-flight AI directives initiated by targetUserID to failed,
+// and in-flight human directives targeting targetUserID in left departments to completed (preserving immutable content/title).
+func closeActiveDirectivesOnLifecycle(
+	tx *gorm.DB, tenantIDs []uint64, targetUserID string, now time.Time, reason string,
+) error {
+	if !tx.Migrator().HasTable("supervisor_directives") {
+		return nil
+	}
+	hasEvents := tx.Migrator().HasTable("directive_events")
+	hasTargetKind := tx.Migrator().HasColumn("supervisor_directives", "target_kind")
+
+	if hasTargetKind {
+		var aiRows []struct {
+			ID string `gorm:"column:id"`
+		}
+		if err := tx.Table("supervisor_directives").
+			Select("id").
+			Where("target_dept_tenant_id IN ? AND sender_user_id = ? AND target_kind IN ? AND status IN ?",
+				tenantIDs, targetUserID,
+				[]string{string(types.DirectiveTargetAIAgent), string(types.DirectiveTargetAIAutomation)},
+				[]string{string(types.DirectiveStatusPendingConfirmation), string(types.DirectiveStatusExecuting)},
+			).
+			Find(&aiRows).Error; err != nil {
+			return err
+		}
+		if len(aiRows) > 0 {
+			ids := make([]string, 0, len(aiRows))
+			for _, r := range aiRows {
+				ids = append(ids, r.ID)
+			}
+			if err := tx.Table("supervisor_directives").
+				Where("id IN ?", ids).
+				Updates(map[string]any{
+					"status":     string(types.DirectiveStatusFailed),
+					"updated_at": now,
+				}).Error; err != nil {
+				return err
+			}
+			if hasEvents {
+				for _, id := range ids {
+					if err := tx.Create(&types.DirectiveEvent{
+						ID:          uuid.NewString(),
+						DirectiveID: id,
+						ActorUserID: targetUserID,
+						EventType:   string(types.DirectiveStatusFailed),
+						Channel:     types.DirectiveChannelWebSSE,
+						Note:        "ai_cancelled_on_lifecycle",
+						CreatedAt:   now,
+					}).Error; err != nil {
+						return err
+					}
+				}
+			}
+		}
+	}
+
+	humanQuery := tx.Table("supervisor_directives").
+		Select("id, reply_summary").
+		Where("target_dept_tenant_id IN ? AND target_user_id = ? AND status IN ?",
+			tenantIDs, targetUserID,
+			[]string{
+				string(types.DirectiveStatusSent),
+				string(types.DirectiveStatusDelivered),
+				string(types.DirectiveStatusRead),
+				string(types.DirectiveStatusReplied),
+			})
+	if hasTargetKind {
+		humanQuery = humanQuery.Where("target_kind = ? OR target_kind = ''", string(types.DirectiveTargetHuman))
+	}
+	var humanRows []struct {
+		ID           string `gorm:"column:id"`
+		ReplySummary string `gorm:"column:reply_summary"`
+	}
+	if err := humanQuery.Find(&humanRows).Error; err != nil {
+		return err
+	}
+	autoSummary := "[系统自动结案：" + reason + "]"
+	for _, r := range humanRows {
+		patch := map[string]any{
+			"status":       string(types.DirectiveStatusCompleted),
+			"completed_at": &now,
+			"updated_at":   now,
+		}
+		if strings.TrimSpace(r.ReplySummary) == "" {
+			patch["reply_summary"] = autoSummary
+		}
+		if err := tx.Table("supervisor_directives").Where("id = ?", r.ID).Updates(patch).Error; err != nil {
+			return err
+		}
+		if hasEvents {
+			if err := tx.Create(&types.DirectiveEvent{
+				ID:          uuid.NewString(),
+				DirectiveID: r.ID,
+				ActorUserID: targetUserID,
+				EventType:   string(types.DirectiveStatusCompleted),
+				Channel:     types.DirectiveChannelWebSSE,
+				Note:        reason,
+				CreatedAt:   now,
+			}).Error; err != nil {
+				return err
+			}
 		}
 	}
 	return nil

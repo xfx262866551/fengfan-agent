@@ -15,16 +15,17 @@
         class="emp-drawer__switcher"
       >
         <label class="emp-drawer__switcher-label" for="emp-drawer-target-select">
-          当前协同对象
+          {{ polishCopy.drawer.currentTargetLabel }}
         </label>
         <select
           id="emp-drawer-target-select"
           class="emp-drawer__switcher-select"
+          :aria-label="polishCopy.drawer.currentTargetLabel"
           :value="props.targetUserId"
           @change="onSwitchTargetChange"
         >
           <option v-for="m in switchableMembers" :key="m.user_id" :value="m.user_id">
-            {{ m.dept_name ? `【${m.dept_name}】` : '' }}{{ m.user_name }}{{ (m.seat_kind ?? 'human') !== 'human' ? '（🤖 AI 数字员工）' : '' }}{{ m.pending_directive_count > 0 ? ` · 待办 ${m.pending_directive_count}` : '' }}
+            {{ m.dept_name ? `[${m.dept_name}] ` : '' }}{{ m.user_name }}{{ (m.seat_kind ?? 'human') !== 'human' ? polishCopy.drawer.aiSeatSuffix : '' }}{{ m.pending_directive_count > 0 ? fmtPolish(polishCopy.drawer.pendingCountSuffix, { count: m.pending_directive_count }) : '' }}
           </option>
         </select>
       </div>
@@ -43,8 +44,8 @@
             {{ isAISeat ? aiSeatKindLabel : (current.job_title || current.screen_badge) }}
           </p>
         </div>
-        <span class="emp-drawer__hero-status" :class="`is-${currentTone}`">
-          <span class="emp-drawer__dot" :class="`is-${currentTone}`"></span>
+        <span class="emp-drawer__hero-status" :class="`is-${currentTone}`" role="status" aria-live="polite">
+          <span class="emp-drawer__dot" :class="`is-${currentTone}`" aria-hidden="true"></span>
           <span>{{ current.screen_badge }}</span>
         </span>
       </div>
@@ -209,11 +210,11 @@
       />
 
       <!-- ① 当前正在推进（与 3D 显示器同源摘要） -->
-      <section class="emp-drawer__block">
+      <section class="emp-drawer__block" role="region" :aria-label="t('officeCollaboration.drawer.currentTitle')">
         <h3 class="emp-drawer__h3">{{ t('officeCollaboration.drawer.currentTitle') }}</h3>
-        <div v-if="current" class="emp-drawer__current" :class="`is-${currentTone}`">
+        <div v-if="current" class="emp-drawer__current" :class="`is-${currentTone}`" aria-live="polite">
           <div class="emp-drawer__current-head">
-            <span class="emp-drawer__dot" :class="`is-${currentTone}`"></span>
+            <span class="emp-drawer__dot" :class="`is-${currentTone}`" aria-hidden="true"></span>
             <span class="emp-drawer__current-badge">{{ current.screen_badge }}</span>
             <span class="emp-drawer__current-duration">
               {{ t('officeCollaboration.drawer.currentDuration', { duration: currentDuration }) }}
@@ -367,6 +368,8 @@
               <t-button
                 size="small"
                 variant="text"
+                :aria-expanded="Boolean(expandedEvents[d.id])"
+                :aria-controls="`dir-events-${d.id}`"
                 @click="toggleEvents(d.id)"
               >
                 {{ t('officeCollaboration.drawer.directiveEvents') }}
@@ -419,7 +422,7 @@
               </t-button>
             </div>
 
-            <ul v-if="expandedEvents[d.id]" class="emp-drawer__events">
+            <ul v-if="expandedEvents[d.id]" :id="`dir-events-${d.id}`" class="emp-drawer__events">
               <li v-for="ev in eventsById[d.id] || []" :key="ev.id" class="emp-drawer__event-row">
                 <span class="emp-drawer__event-row-type">
                   {{ t(`officeCollaboration.drawer.events.${ev.event_type}`) }}
@@ -446,6 +449,7 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
+import { fmtPolish, getS2S4PolishCopy } from '@/i18n/s2s4PolishCopy'
 
 import {
   canReplyToDirective,
@@ -504,7 +508,8 @@ const emit = defineEmits<{
   (e: 'switch-target', userId: string): void
 }>()
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const polishCopy = computed(() => getS2S4PolishCopy(locale.value))
 const store = useOfficeCollaborationStore()
 const authStore = useAuthStore()
 const assistant = useAssistantStore()
