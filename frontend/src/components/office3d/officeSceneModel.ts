@@ -119,6 +119,18 @@ export function statusTone(item: {
   return 'working'
 }
 
+/**
+ * 头像角标只在需要关注时出现（受阻 / 有待处理批示 / 待审批），
+ * 正常工作与空闲不显示，避免无意义的小圆点干扰。返回空串表示不显示。
+ */
+export function attentionLabel(item: Parameters<typeof statusTone>[0]): string {
+  const tone = statusTone(item)
+  if (tone === 'blocked') return '受阻'
+  if (tone === 'pending_directive') return '有待处理批示'
+  if (tone === 'approval') return '待审批'
+  return ''
+}
+
 /** 是否算「工作中」（左上角 HUD 的 N 位员工 · M 位工作中 的 M）。 */
 export function isWorkingStatus(status: OfficePresenceStatus): boolean {
   return status !== 'idle' && status !== 'error'

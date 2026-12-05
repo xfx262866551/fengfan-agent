@@ -5,6 +5,7 @@ import {
   OFFICE_MAX_WORKSTATIONS_PER_VIEW,
   PET_VARIANTS,
   assignPetVariant,
+  attentionLabel,
   durationMinutes,
   funScreenFor,
   isWorkingStatus,
@@ -166,4 +167,12 @@ test('持续时长：非法时间返回 0，正常时间按分钟取整', () => 
   assert.equal(durationMinutes('2026-12-01T11:30:00Z', now), 30)
   // 未来时间不应出现负时长
   assert.equal(durationMinutes('2026-12-01T13:00:00Z', now), 0)
+})
+
+test('attentionLabel：头像角标只在受阻/待批示/待审批时出现，工作中与空闲不显示', () => {
+  assert.equal(attentionLabel({ status: 'error' }), '受阻')
+  assert.equal(attentionLabel({ status: 'drafting', pending_directive_count: 2 }), '有待处理批示')
+  assert.equal(attentionLabel({ status: 'waiting_approval' }), '待审批')
+  assert.equal(attentionLabel({ status: 'idle' }), '')
+  assert.equal(attentionLabel({ status: 'drafting' }), '')
 })

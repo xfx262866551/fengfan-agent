@@ -176,8 +176,10 @@
                   size="14px"
                 />
                 <span
+                  v-if="attentionLabel(member)"
                   class="office-plan__dot"
-                  :class="member.online_state === 'offline' ? 'is-offline' : `is-${statusTone(member)}`"
+                  :class="`is-${statusTone(member)}`"
+                  :title="attentionLabel(member)"
                 ></span>
               </span>
               <span class="office-plan__meta">
@@ -208,7 +210,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { OfficePresenceItem } from '@/api/officeCollaboration'
-import { statusTone } from '@/components/office3d/officeSceneModel'
+import { attentionLabel, statusTone } from '@/components/office3d/officeSceneModel'
 import {
   CAMPUS_OVERVIEW_SLOTS,
   type CampusFloorPlan,

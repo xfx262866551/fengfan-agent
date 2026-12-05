@@ -93,7 +93,12 @@
                 <span v-else class="office-list__avatar-char">
                   {{ (member.user_name || '?').slice(0, 1) }}
                 </span>
-                <span class="office-list__dot" :class="`is-${statusTone(member)}`"></span>
+                <span
+                  v-if="attentionLabel(member)"
+                  class="office-list__dot"
+                  :class="`is-${statusTone(member)}`"
+                  :title="attentionLabel(member)"
+                ></span>
               </span>
 
               <span class="office-list__identity">
@@ -142,7 +147,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { OfficePresenceItem } from '@/api/officeCollaboration'
-import { durationMinutes, statusTone } from '@/components/office3d/officeSceneModel'
+import { attentionLabel, durationMinutes, statusTone } from '@/components/office3d/officeSceneModel'
 
 const props = defineProps<{
   night?: boolean

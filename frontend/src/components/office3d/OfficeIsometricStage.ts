@@ -310,7 +310,8 @@ export function createOfficeIsometricStage(
   controls.panSpeed = 0.72
   controls.rotateSpeed = 0.5
   controls.zoomSpeed = 0.82
-  controls.minZoom = 0.22
+  // 初始 minZoom 设为保守值，首次 autoFrameCamera 执行后会立即更新为全景缩放值。
+  controls.minZoom = 0.5
   controls.maxZoom = 2.65
   controls.minPolarAngle = THREE.MathUtils.degToRad(24)
   controls.maxPolarAngle = THREE.MathUtils.degToRad(68)
@@ -2897,7 +2898,13 @@ export function createOfficeIsometricStage(
 
     const zoomX = (BASE_FRUSTUM_HALF_H * asp * 0.94) / projHalfW
     const zoomY = (BASE_FRUSTUM_HALF_H * 0.94) / projHalfH
-    desiredZoom = Math.min(1.52, Math.max(0.24, Math.min(zoomX, zoomY)))
+    // 恰好装下全部部门的缩放值——这就是全景。
+    const fitZoom = Math.min(zoomX, zoomY)
+    // 上限：不超过 1.52 避免太贴近；下限：0.35 绝对保底（空园区等极端情况）。
+    desiredZoom = Math.min(1.52, Math.max(0.35, fitZoom))
+    // 最小缩放 = 全景缩放，用户缩到最小就是当前全貌，不能再远。
+    // 稍微留 5% 余量让全景时边缘不紧贴视口。
+    controls.minZoom = Math.max(0.35, desiredZoom * 0.95)
   }
 
   function syncFromSnapshot(snapshot: SimRenderSnapshot): void {
