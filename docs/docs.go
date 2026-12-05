@@ -1349,6 +1349,40 @@ const docTemplate = `{
                 "x-agent-hint": "Changes the listed settings of an agent; a field left out is kept. agent_mode is quick-answer or smart-reasoning; MCP services and skills only run in smart-reasoning, and switching to it turns multi-turn on. system_prompt replaces the whole prompt, so start from the full prompt agent.get returns. Take model_id from model.list (a KnowledgeQA model) and rerank_model_id from a Rerank model in that list. Empty rerank_model_id clears the selection; omitting it preserves the saved value. For knowledge-search agents, report a missing chat or rerank model explicitly instead of claiming setup is complete. Take knowledge base ids from knowledge_base.list and MCP service ids from mcp_service.list. Take web_search_provider_id from web_search_provider.list; an empty value follows the workspace default, and selecting a provider does not change web_search_enabled. Take skill names exactly from skill.list with the agent's sandbox_config_id. knowledge_base_ids, mcp_service_ids or selected_skills alone also switch that scope to selected."
             }
         },
+        "/agents/{id}/ab-test": {
+            "get": {
+                "tags": [
+                    "S4-Prompt版本"
+                ],
+                "summary": "获取 Agent 的 A/B 测试配置",
+                "responses": {}
+            },
+            "put": {
+                "tags": [
+                    "S4-Prompt版本"
+                ],
+                "summary": "设置或清除 Agent 的 A/B 测试配置",
+                "responses": {}
+            }
+        },
+        "/agents/{id}/active-prompt-version": {
+            "put": {
+                "tags": [
+                    "S4-Prompt版本"
+                ],
+                "summary": "设置 Agent 的活跃 prompt 版本",
+                "responses": {}
+            }
+        },
+        "/agents/{id}/api-reference": {
+            "get": {
+                "tags": [
+                    "S3-AgentAPI发布"
+                ],
+                "summary": "获取指定 Agent 的 OpenAI 兼容对外发布 API 参考文档",
+                "responses": {}
+            }
+        },
         "/agents/{id}/copy": {
             "post": {
                 "security": [
@@ -1419,6 +1453,31 @@ const docTemplate = `{
                     "target": "agent.get"
                 },
                 "x-agent-hint": "Copies an agent, settings included; the copy belongs to the user."
+            }
+        },
+        "/agents/{id}/prompt-versions": {
+            "get": {
+                "tags": [
+                    "S4-Prompt版本"
+                ],
+                "summary": "列出 Agent 的所有 prompt 版本",
+                "responses": {}
+            },
+            "post": {
+                "tags": [
+                    "S4-Prompt版本"
+                ],
+                "summary": "创建新的 prompt 版本（不可变）",
+                "responses": {}
+            }
+        },
+        "/agents/{id}/prompt-versions/{version}": {
+            "get": {
+                "tags": [
+                    "S4-Prompt版本"
+                ],
+                "summary": "获取指定 prompt 版本",
+                "responses": {}
             }
         },
         "/agents/{id}/shares": {
@@ -3553,6 +3612,15 @@ const docTemplate = `{
                     "risk": "read"
                 },
                 "x-agent-hint": "Lists an automation's runs, newest first, with status, error and the start of the answer."
+            }
+        },
+        "/chat/completions": {
+            "post": {
+                "tags": [
+                    "S3-AgentAPI发布"
+                ],
+                "summary": "OpenAI 兼容 Agent 对话补全（支持 stream=false / stream=true SSE）",
+                "responses": {}
             }
         },
         "/chunker/preview": {
@@ -24980,6 +25048,62 @@ const docTemplate = `{
                 "x-agent-hint": "Removes a department manager. Company admins only; always asks first."
             }
         },
+        "/tenants/departments/{id}/members": {
+            "post": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "description": "公司管理员可为全公司任一活跃部门（含直接新建系统员工账号或拉入已有账号）办理入驻；本部门管理员仅可将已注册账号作为成员拉入本部门。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "组织架构"
+                ],
+                "summary": "添加真实员工账号入驻部门",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "目标部门 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "入驻信息",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.AddDepartmentMemberRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/tenants/departments/{id}/status": {
             "put": {
                 "security": [
@@ -26107,6 +26231,15 @@ const docTemplate = `{
                 "x-agent-hint": "Documents nobody retrieved in the window, zero-hit first, with hit counts. Company admins only. Reads metadata, never file contents."
             }
         },
+        "/tenants/{id}/api-keys/{key_id}/usage": {
+            "get": {
+                "tags": [
+                    "S3-AgentAPI发布"
+                ],
+                "summary": "按 API Key 查询时间范围内的调用用量统计（租户隔离）",
+                "responses": {}
+            }
+        },
         "/tenants/{id}/api-principal-config": {
             "get": {
                 "security": [
@@ -26304,6 +26437,15 @@ const docTemplate = `{
                         }
                     }
                 }
+            }
+        },
+        "/tenants/{id}/api-usage/summary": {
+            "get": {
+                "tags": [
+                    "S3-AgentAPI发布"
+                ],
+                "summary": "按租户聚合查询所有 API Key 的调用用量统计",
+                "responses": {}
             }
         },
         "/tenants/{id}/audit-log": {
@@ -30087,6 +30229,74 @@ const docTemplate = `{
                 "responses": {}
             }
         },
+        "/tenants/{id}/operations/blind-spots": {
+            "get": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "description": "聚合周期内检索零命中原因分布、点踩反馈分类与非个人库零命中文档（部门管理员物理隔离员工原始提问）。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "运营统计"
+                ],
+                "summary": "知识库零命中与点踩高频盲区榜",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "x-agent": "dept_tenant_id",
+                        "description": "空间ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "x-agent": true,
+                        "x-agent-maximum": "365",
+                        "description": "统计天数（1-365，默认 30）",
+                        "name": "days",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "x-agent": true,
+                        "description": "部门空间ID过滤",
+                        "name": "department_tenant_id",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/internal_handler.DataResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_application_repository.OpsBlindSpotSummary"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                },
+                "x-agent": {
+                    "id": "ops.blind_spots",
+                    "risk": "read",
+                    "role": "viewer"
+                },
+                "x-agent-hint": "Knowledge blind-spot summary: unanswered query reason counts, thumbs-down feedback categories, and zero-hit KB documents."
+            }
+        },
         "/tenants/{id}/operations/departments": {
             "get": {
                 "security": [
@@ -30135,6 +30345,74 @@ const docTemplate = `{
                     "role": "admin"
                 },
                 "x-agent-hint": "Usage rolled up per department: tokens, searches and unanswered counts. Company admins see every department; a department admin sees their own."
+            }
+        },
+        "/tenants/{id}/operations/outcomes": {
+            "get": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "description": "汇总周期内公文审结、工作流完结、自动化成功、人机指令结案、Agent 自主完结率及单闭环任务平均 Token 与微元成本。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "运营统计"
+                ],
+                "summary": "真实业务成果核算与单任务成本",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "x-agent": "dept_tenant_id",
+                        "description": "空间ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "x-agent": true,
+                        "x-agent-maximum": "365",
+                        "description": "统计天数（1-365，默认 30）",
+                        "name": "days",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "x-agent": true,
+                        "description": "部门空间ID过滤",
+                        "name": "department_tenant_id",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/internal_handler.DataResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_application_repository.OpsOutcomeSummary"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                },
+                "x-agent": {
+                    "id": "ops.outcomes",
+                    "risk": "read",
+                    "role": "viewer"
+                },
+                "x-agent-hint": "Real closed-loop business task outcomes (approved docs, completed workflows, automations, directives, autonomous completion rate) and unit cost per closed task."
             }
         },
         "/tenants/{id}/operations/stats": {
@@ -30190,6 +30468,195 @@ const docTemplate = `{
                     "role": "admin"
                 },
                 "x-agent-hint": "Token usage, search volume and unanswered-question breakdown for the last N days. Admin view: one department, or the whole company in the company workspace."
+            }
+        },
+        "/tenants/{id}/operations/traces": {
+            "get": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "description": "按权限范围列出近期 Agent 回合与工作流运行摘要（支持按状态、慢请求阈值、容灾切换筛选，零对话正文）。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "运营统计"
+                ],
+                "summary": "近期执行轨迹排障列表",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "x-agent": "dept_tenant_id",
+                        "description": "空间ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "x-agent": true,
+                        "x-agent-maximum": "365",
+                        "description": "统计天数（1-365，默认 30）",
+                        "name": "days",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "x-agent": true,
+                        "description": "部门空间ID过滤",
+                        "name": "department_tenant_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "x-agent": true,
+                        "description": "终点状态过滤（completed|failed|aborted）",
+                        "name": "outcome",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "x-agent": true,
+                        "description": "最低耗时毫秒过滤",
+                        "name": "min_duration_ms",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "x-agent": true,
+                        "description": "仅看发生模型容灾切备的记录",
+                        "name": "has_failover",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "x-agent": true,
+                        "description": "按会话ID精确过滤",
+                        "name": "session_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "x-agent": true,
+                        "description": "按请求ID精确过滤",
+                        "name": "request_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "x-agent": true,
+                        "x-agent-maximum": "100",
+                        "description": "返回条数上限（默认 50，最大 100）",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/internal_handler.DataResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_application_repository.OpsTraceListItem"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                },
+                "x-agent": {
+                    "id": "ops.traces",
+                    "max_items": 100,
+                    "risk": "read",
+                    "role": "viewer"
+                },
+                "x-agent-hint": "List recent agent turns and workflow execution traces with latency, retries, model failovers, and token cost (privacy-redacted, no raw prompts)."
+            }
+        },
+        "/tenants/{id}/operations/traces/timeline": {
+            "get": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "description": "按 session_id、request_id 或 workflow_run_id 串联工具轨迹、工作流节点、模型计量与审计事件，定位耗时瓶颈与失败根因（零原文泄露）。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "运营统计"
+                ],
+                "summary": "跨表统一排障时间线",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "x-agent": "dept_tenant_id",
+                        "description": "空间ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "x-agent": true,
+                        "description": "会话ID",
+                        "name": "session_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "x-agent": true,
+                        "description": "请求ID",
+                        "name": "request_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "x-agent": true,
+                        "description": "工作流运行ID",
+                        "name": "workflow_run_id",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/internal_handler.DataResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_application_repository.OpsTraceTimeline"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                },
+                "x-agent": {
+                    "id": "ops.trace_timeline",
+                    "risk": "read",
+                    "role": "viewer"
+                },
+                "x-agent-hint": "Build a unified troubleshooting timeline across tool steps, workflow nodes, LLM calls, and audit events for a session_id, request_id, or workflow_run_id."
             }
         },
         "/tenants/{id}/sessions/{session_id}/files": {
@@ -31711,6 +32178,144 @@ const docTemplate = `{
                     }
                 }
             }
+        },
+        "/workflow-runs/{run_id}": {
+            "get": {
+                "tags": [
+                    "S1-工作流编排"
+                ],
+                "summary": "获取单次工作流运行详情及全部节点执行日志",
+                "responses": {}
+            }
+        },
+        "/workflow-runs/{run_id}/cancel": {
+            "post": {
+                "tags": [
+                    "S1-工作流编排"
+                ],
+                "summary": "取消执行中或待审批的工作流运行",
+                "responses": {}
+            }
+        },
+        "/workflow-runs/{run_id}/nodes/{node_id}/approve": {
+            "post": {
+                "tags": [
+                    "S1-工作流编排"
+                ],
+                "summary": "批准人工审批节点并从断点续跑下游 DAG",
+                "responses": {}
+            }
+        },
+        "/workflow-runs/{run_id}/nodes/{node_id}/reject": {
+            "post": {
+                "tags": [
+                    "S1-工作流编排"
+                ],
+                "summary": "驳回人工审批节点",
+                "responses": {}
+            }
+        },
+        "/workflow-runs/{run_id}/stream": {
+            "get": {
+                "tags": [
+                    "S1-工作流编排"
+                ],
+                "summary": "SSE 实时推送工作流运行与节点状态变化",
+                "responses": {}
+            }
+        },
+        "/workflows": {
+            "get": {
+                "tags": [
+                    "S1-工作流编排"
+                ],
+                "summary": "分页列出本租户可视化 Agent 工作流",
+                "responses": {}
+            },
+            "post": {
+                "tags": [
+                    "S1-工作流编排"
+                ],
+                "summary": "创建可视化工作流草稿",
+                "responses": {}
+            }
+        },
+        "/workflows/templates": {
+            "get": {
+                "tags": [
+                    "S1-工作流编排"
+                ],
+                "summary": "获取内置可视化工作流起步模板",
+                "responses": {}
+            }
+        },
+        "/workflows/validate": {
+            "post": {
+                "tags": [
+                    "S1-工作流编排"
+                ],
+                "summary": "校验可视化工作流 DAG 结构（防环/节点/边检查）",
+                "responses": {}
+            }
+        },
+        "/workflows/{id}": {
+            "get": {
+                "tags": [
+                    "S1-工作流编排"
+                ],
+                "summary": "获取单个可视化工作流定义详情",
+                "responses": {}
+            },
+            "put": {
+                "tags": [
+                    "S1-工作流编排"
+                ],
+                "summary": "更新可视化工作流定义（版本递增）",
+                "responses": {}
+            },
+            "delete": {
+                "tags": [
+                    "S1-工作流编排"
+                ],
+                "summary": "软删除可视化工作流",
+                "responses": {}
+            }
+        },
+        "/workflows/{id}/publish": {
+            "post": {
+                "tags": [
+                    "S1-工作流编排"
+                ],
+                "summary": "发布或取消发布可视化工作流（支持 Webhook 密钥生成/轮换）",
+                "responses": {}
+            }
+        },
+        "/workflows/{id}/run": {
+            "post": {
+                "tags": [
+                    "S1-工作流编排"
+                ],
+                "summary": "运行指定可视化工作流",
+                "responses": {}
+            }
+        },
+        "/workflows/{id}/runs": {
+            "get": {
+                "tags": [
+                    "S1-工作流编排"
+                ],
+                "summary": "查询某工作流的历史运行列表",
+                "responses": {}
+            }
+        },
+        "/workflows/{id}/webhook": {
+            "post": {
+                "tags": [
+                    "S1-工作流编排"
+                ],
+                "summary": "通过 Webhook 密钥触发已发布的外部工作流",
+                "responses": {}
+            }
         }
     },
     "definitions": {
@@ -31797,6 +32402,461 @@ const docTemplate = `{
                 "CapGraph",
                 "CapFAQ"
             ]
+        },
+        "github_com_Tencent_WeKnora_internal_application_repository.OpsBlindSpotSummary": {
+            "type": "object",
+            "properties": {
+                "no_answer_by_reason": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_application_repository.OpsReasonCount"
+                    },
+                    "x-agent": true
+                },
+                "pending_thumbs_down": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "promoted_faq_count": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "thumbs_down_by_reason": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_application_repository.OpsReasonCount"
+                    },
+                    "x-agent": true
+                },
+                "top_unanswered_clusters": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_application_repository.OpsUnansweredCluster"
+                    }
+                },
+                "total_no_answer": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "total_thumbs_down": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "zero_hit_doc_count": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "zero_hit_docs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_application_repository.OpsZeroHitDocBrief"
+                    },
+                    "x-agent": true
+                }
+            }
+        },
+        "github_com_Tencent_WeKnora_internal_application_repository.OpsOutcomeSummary": {
+            "type": "object",
+            "properties": {
+                "agent_completed_turns": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "agent_total_turns": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "ai_directives_completed": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "automation_runs_failed": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "automation_runs_succeeded": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "autonomous_completion_rate": {
+                    "type": "number",
+                    "x-agent": true
+                },
+                "avg_cost_micros_per_closed_task": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "avg_tokens_per_closed_task": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "doc_approved_or_published": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "doc_in_review": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "human_directives_completed": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "scene_breakdown": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_application_repository.OpsSceneCostRow"
+                    },
+                    "x-agent": true
+                },
+                "total_closed_tasks": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "total_cost_micros": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "total_tokens": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "workflow_runs_completed": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "workflow_runs_failed": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "workflow_success_rate": {
+                    "type": "number",
+                    "x-agent": true
+                }
+            }
+        },
+        "github_com_Tencent_WeKnora_internal_application_repository.OpsReasonCount": {
+            "type": "object",
+            "properties": {
+                "count": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "reason": {
+                    "type": "string",
+                    "x-agent": true
+                }
+            }
+        },
+        "github_com_Tencent_WeKnora_internal_application_repository.OpsSceneCostRow": {
+            "type": "object",
+            "properties": {
+                "calls": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "estimated_cost_micros": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "scene": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "total_tokens": {
+                    "type": "integer",
+                    "x-agent": true
+                }
+            }
+        },
+        "github_com_Tencent_WeKnora_internal_application_repository.OpsTimelineEvent": {
+            "type": "object",
+            "properties": {
+                "attempt": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "digest": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "duration_ms": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "error_summary": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "estimated_cost_micros": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "failover_from_model_id": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "input_tokens": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "kind": {
+                    "description": "\"tool_step\" | \"workflow_node\" | \"llm_call\" | \"audit_event\"",
+                    "type": "string",
+                    "x-agent": true
+                },
+                "model": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "model_id": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "node_id": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "node_type": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "output_tokens": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "scene": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "status": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "timestamp": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "title": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "workflow_run_id": {
+                    "type": "string",
+                    "x-agent": true
+                }
+            }
+        },
+        "github_com_Tencent_WeKnora_internal_application_repository.OpsTraceListItem": {
+            "type": "object",
+            "properties": {
+                "agent_id": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "created_at": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "duration_ms": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "estimated_cost_micros": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "failover_count": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "outcome": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "request_id": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "retry_count": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "session_id": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "source_kind": {
+                    "description": "\"agent_turn\" | \"workflow_run\"",
+                    "type": "string",
+                    "x-agent": true
+                },
+                "tenant_id": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "total_steps": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "total_tokens": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "trace_key": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "workflow_run_id": {
+                    "type": "string",
+                    "x-agent": true
+                }
+            }
+        },
+        "github_com_Tencent_WeKnora_internal_application_repository.OpsTraceSummary": {
+            "type": "object",
+            "properties": {
+                "audit_event_count": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "bottleneck_duration_ms": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "bottleneck_kind": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "bottleneck_name": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "estimated_cost_micros": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "failure_summary": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "llm_call_count": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "model_failover_count": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "request_id": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "session_id": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "tool_retry_count": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "tool_step_count": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "total_duration_ms": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "total_input_tokens": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "total_output_tokens": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "workflow_node_count": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "workflow_run_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "x-agent": true
+                }
+            }
+        },
+        "github_com_Tencent_WeKnora_internal_application_repository.OpsTraceTimeline": {
+            "type": "object",
+            "properties": {
+                "events": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_application_repository.OpsTimelineEvent"
+                    },
+                    "x-agent": true
+                },
+                "summary": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_application_repository.OpsTraceSummary"
+                        }
+                    ],
+                    "x-agent": true
+                }
+            }
+        },
+        "github_com_Tencent_WeKnora_internal_application_repository.OpsUnansweredCluster": {
+            "type": "object",
+            "properties": {
+                "count": {
+                    "type": "integer"
+                },
+                "dominant_reason": {
+                    "type": "string"
+                },
+                "last_seen_at": {
+                    "type": "string"
+                },
+                "question_masked": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_Tencent_WeKnora_internal_application_repository.OpsZeroHitDocBrief": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "expires_at": {
+                    "type": "string"
+                },
+                "hit_count": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "knowledge_base_id": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "knowledge_id": {
+                    "type": "string",
+                    "x-agent": true
+                },
+                "tenant_id": {
+                    "type": "integer",
+                    "x-agent": true
+                },
+                "title": {
+                    "type": "string",
+                    "x-agent": true
+                }
+            }
         },
         "github_com_Tencent_WeKnora_internal_application_service.AutomationGrant": {
             "type": "object",
@@ -34241,6 +35301,23 @@ const docTemplate = `{
                 }
             }
         },
+        "github_com_Tencent_WeKnora_internal_types.ABTestConfig": {
+            "type": "object",
+            "properties": {
+                "control": {
+                    "description": "control 版本号",
+                    "type": "integer"
+                },
+                "split": {
+                    "description": "variant 流量比例 (0.0-1.0)",
+                    "type": "number"
+                },
+                "variant": {
+                    "description": "variant 版本号",
+                    "type": "integer"
+                }
+            }
+        },
         "github_com_Tencent_WeKnora_internal_types.APIKeyScopeType": {
             "type": "string",
             "enum": [
@@ -34282,6 +35359,35 @@ const docTemplate = `{
                     "description": "Model that transcribes audio. model.list returns the ids.",
                     "type": "string",
                     "x-agent": "asr_model_id"
+                }
+            }
+        },
+        "github_com_Tencent_WeKnora_internal_types.AddDepartmentMemberRequest": {
+            "type": "object",
+            "required": [
+                "email"
+            ],
+            "properties": {
+                "create_account": {
+                    "type": "boolean"
+                },
+                "email": {
+                    "type": "string"
+                },
+                "job_category": {
+                    "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.JobCategory"
+                },
+                "job_title": {
+                    "type": "string"
+                },
+                "password": {
+                    "type": "string"
+                },
+                "role": {
+                    "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.TenantRole"
+                },
+                "username": {
+                    "type": "string"
                 }
             }
         },
@@ -36511,6 +37617,18 @@ const docTemplate = `{
         "github_com_Tencent_WeKnora_internal_types.CustomAgent": {
             "type": "object",
             "properties": {
+                "ab_test_config": {
+                    "description": "ABTestConfig 存储 A/B 测试配置 JSON；nil 表示关闭。",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.ABTestConfig"
+                        }
+                    ]
+                },
+                "active_prompt_version": {
+                    "description": "S4：Prompt 版本管理与 A/B 测试。\nActivePromptVersion 指向 agent_prompt_versions 中的 version_number；\nnil 表示使用 Config.SystemPrompt（向后兼容）。",
+                    "type": "integer"
+                },
                 "avatar": {
                     "description": "Avatar/Icon of the agent (emoji or icon name)",
                     "type": "string"
@@ -37106,6 +38224,9 @@ const docTemplate = `{
                     "type": "integer",
                     "x-agent": true
                 },
+                "is_hq": {
+                    "type": "boolean"
+                },
                 "member_count": {
                     "type": "integer",
                     "x-agent": true
@@ -37113,6 +38234,9 @@ const docTemplate = `{
                 "name": {
                     "type": "string",
                     "x-agent": true
+                },
+                "office_config": {
+                    "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.TenantOfficeConfig"
                 },
                 "parent_id": {
                     "type": "integer",
@@ -42488,6 +43612,9 @@ const docTemplate = `{
                     "items": {
                         "type": "string"
                     }
+                },
+                "create_agent": {
+                    "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_types.OfficeQuickSharedAgent"
                 }
             }
         },
@@ -42702,6 +43829,17 @@ const docTemplate = `{
                 "OfficeStatusWaitingApproval",
                 "OfficeStatusError"
             ]
+        },
+        "github_com_Tencent_WeKnora_internal_types.OfficeQuickSharedAgent": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
         },
         "github_com_Tencent_WeKnora_internal_types.OfficeSeatKind": {
             "type": "string",
@@ -54542,6 +55680,12 @@ const docTemplate = `{
         "internal_handler.tenantAPIKeyCreateResponse": {
             "type": "object",
             "properties": {
+                "agent_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "api_key": {
                     "type": "string"
                 },
@@ -54586,6 +55730,12 @@ const docTemplate = `{
         "internal_handler.tenantAPIKeyResponse": {
             "type": "object",
             "properties": {
+                "agent_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "api_key": {
                     "type": "string"
                 },

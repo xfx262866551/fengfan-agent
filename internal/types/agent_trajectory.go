@@ -18,6 +18,7 @@ type AgentTrajectory struct {
 	ID         int64  `gorm:"column:id;primaryKey;autoIncrement" json:"id"`
 	TenantID   uint64 `gorm:"column:tenant_id;not null;default:0" json:"tenant_id"`
 	SessionID  string `gorm:"column:session_id;type:varchar(64)" json:"session_id,omitempty"`
+	RequestID  string `gorm:"column:request_id;type:varchar(64);not null;default:''" json:"request_id,omitempty"`
 	MessageID  string `gorm:"column:message_id;type:varchar(64)" json:"message_id,omitempty"`
 	UserID     string `gorm:"column:user_id;type:varchar(64)" json:"user_id,omitempty"`
 	AgentID    string `gorm:"column:agent_id;type:varchar(64)" json:"agent_id,omitempty"`

@@ -1,6 +1,7 @@
 import { fetchEventSource } from '@microsoft/fetch-event-source'
 import { del, get, post, put } from '@/utils/request'
 import { getApiBaseUrl } from '@/utils/api-base'
+import type { ReleaseGateVerdict } from '@/api/eval'
 
 export type WorkflowNodeType =
   | 'trigger'
@@ -350,4 +351,11 @@ export function streamWorkflowRun(
   })
 
   return () => controller.abort()
+}
+
+export async function previewWorkflowReleaseGate(workflowId: string): Promise<ReleaseGateVerdict> {
+  const res = await get<{ success: boolean; data: ReleaseGateVerdict }>(
+    `/api/v1/workflows/${encodeURIComponent(workflowId)}/release-gate`,
+  )
+  return res.data
 }

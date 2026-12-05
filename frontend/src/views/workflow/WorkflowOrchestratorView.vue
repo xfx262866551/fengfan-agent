@@ -85,6 +85,14 @@
             {{ copy.topbar.save }}
           </t-button>
         </t-tooltip>
+        <t-tag
+          v-if="workflowGateVerdict?.gate_enabled && !isPublished"
+          size="small"
+          variant="light"
+          :theme="workflowGateVerdict.passed ? 'success' : workflowGateVerdict.reason === 'missing_eval_run' ? 'warning' : 'danger'"
+        >
+          {{ formatWorkflowGateBadge(workflowGateVerdict) }}
+        </t-tag>
         <t-tooltip :content="canAdminWorkflow ? copy.topbar.publishTipAdmin : copy.topbar.publishTipNonAdmin">
           <t-button
             variant="outline"
@@ -360,6 +368,12 @@
       @close="runDrawerVisible = false"
       @run-updated="handleRunUpdated"
     />
+
+    <ReleaseGateBlockedDialog
+      :visible="Boolean(blockedWorkflowGate)"
+      :verdict="blockedWorkflowGate"
+      @close="blockedWorkflowGate = null"
+    />
   </div>
 </template>
 
@@ -383,6 +397,7 @@ import {
   getWorkflow,
   listWorkflowTemplates,
   listWorkflows,
+  previewWorkflowReleaseGate,
   publishWorkflow,
   updateWorkflow,
   validateWorkflowGraph,
@@ -395,6 +410,9 @@ import {
   type WorkflowTemplate,
   type WorkflowValidationIssue,
 } from '@/api/agentWorkflow'
+import type { ReleaseGateVerdict } from '@/api/eval'
+import ReleaseGateBlockedDialog from '@/components/ReleaseGateBlockedDialog.vue'
+import { fmtAgentOps, getAgentOpsCopy } from '@/i18n/agentOpsCopy'
 import { listExternalDataSources } from '@/api/external-datasource'
 import { listMembers } from '@/api/tenant/members'
 import { formatWfText, getWorkflowStudioCopy } from '@/i18n/workflowStudioCopy'
@@ -420,6 +438,32 @@ const authStore = useAuthStore()
 const { screenToFlowCoordinate, fitView } = useVueFlow()
 
 const copy = computed(() => getWorkflowStudioCopy(locale.value))
+const opsCopy = computed(() => getAgentOpsCopy(locale.value))
+const workflowGateVerdict = ref<ReleaseGateVerdict | null>(null)
+const blockedWorkflowGate = ref<ReleaseGateVerdict | null>(null)
+
+function formatWorkflowGateBadge(v: ReleaseGateVerdict): string {
+  if (v.passed) return opsCopy.value.gate.badgeReady
+  if (v.reason === 'safety_below_100') {
+    return fmtAgentOps(opsCopy.value.gate.badgeBlockedSafety, { score: v.safety_score.toFixed(0) })
+  }
+  if (v.reason === 'case_regressions') {
+    return fmtAgentOps(opsCopy.value.gate.badgeBlockedRegressions, { count: v.regressions?.length || 0 })
+  }
+  return opsCopy.value.gate.badgeMissingEval
+}
+
+async function refreshWorkflowGate() {
+  if (!currentWorkflowId.value || !canAdminWorkflow.value) {
+    workflowGateVerdict.value = null
+    return
+  }
+  try {
+    workflowGateVerdict.value = await previewWorkflowReleaseGate(currentWorkflowId.value)
+  } catch {
+    workflowGateVerdict.value = null
+  }
+}
 
 const canCreateWorkflow = computed(() => authStore.hasRole('contributor') || authStore.isCompanyAdmin)
 const canAdminWorkflow = computed(() => authStore.hasRole('admin') || authStore.isCompanyAdmin)
@@ -437,6 +481,10 @@ const currentCreatedBy = ref('')
 const workflowName = ref('')
 const workflowDescription = ref('')
 const currentVersion = ref(1)
+
+watch([currentWorkflowId, currentVersion], () => {
+  void refreshWorkflowGate()
+})
 const isPublished = ref(false)
 const selectedNodeId = ref('')
 const selectedEdgeId = ref('')
@@ -814,6 +862,7 @@ async function handleSave(opts?: { skipPublishedConfirm?: boolean }): Promise<st
       MessagePlugin.success(formatWfText(copy.value.toasts.saved, { version: saved.version }))
     }
     await refreshWorkflowList()
+    void refreshWorkflowGate()
     return saved.id
   } catch (err: any) {
     const issues = err?.validation?.errors
@@ -844,7 +893,12 @@ async function handleTogglePublish() {
     }
     MessagePlugin.success(target ? copy.value.toasts.publishedOk : copy.value.toasts.unpublishedOk)
     await refreshWorkflowList()
+    void refreshWorkflowGate()
   } catch (err: any) {
+    if (err?.status === 409 && err?.gate_result) {
+      blockedWorkflowGate.value = err.gate_result
+      return
+    }
     MessagePlugin.error(err?.error || err?.message || copy.value.toasts.publishFailed)
   } finally {
     publishing.value = false

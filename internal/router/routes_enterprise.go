@@ -89,6 +89,10 @@ func RegisterEnterpriseRoutes(
 		operations.GET("/users", h.Ops.Users)
 		operations.GET("/users/:user_id/activities", h.Ops.UserActivities)
 		operations.GET("/models", h.Ops.Models)
+		operations.GET("/traces", g.Viewer(), h.Ops.Traces)
+		operations.GET("/traces/timeline", g.Viewer(), h.Ops.TraceTimeline)
+		operations.GET("/outcomes", g.Viewer(), h.Ops.Outcomes)
+		operations.GET("/blind-spots", g.Viewer(), h.Ops.BlindSpots)
 	}
 
 	// 会话级临时文件（任务15 / A20）：成员即可上传/查看（会话内问答用）

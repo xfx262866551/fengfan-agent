@@ -63,6 +63,14 @@
               <t-tag v-if="activeVersion === item.version_number" size="small" theme="success" variant="light">
                 {{ $t('agentEditor.promptVersions.activeBadge') }}
               </t-tag>
+              <t-tag
+                v-else-if="versionGateMap[item.version_number]?.gate_enabled"
+                size="small"
+                variant="light"
+                :theme="versionGateMap[item.version_number]?.passed ? 'success' : versionGateMap[item.version_number]?.reason === 'missing_eval_run' ? 'warning' : 'danger'"
+              >
+                {{ formatGateBadge(versionGateMap[item.version_number]!) }}
+              </t-tag>
               <span class="pv-item-note">{{ item.description || $t('agentEditor.promptVersions.noNote') }}</span>
               <span class="pv-item-time">{{ formatTime(item.created_at) }}</span>
             </div>
@@ -176,6 +184,12 @@
         </div>
       </div>
     </template>
+
+    <ReleaseGateBlockedDialog
+      :visible="Boolean(blockedGateVerdict)"
+      :verdict="blockedGateVerdict"
+      @close="blockedGateVerdict = null"
+    />
   </div>
 </template>
 
@@ -184,12 +198,16 @@ import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useAuthStore } from '@/stores/auth'
+import { fmtAgentOps, getAgentOpsCopy } from '@/i18n/agentOpsCopy'
 import { fmtPolish, getS2S4PolishCopy } from '@/i18n/s2s4PolishCopy'
 import { computePromptLineDiff, type PromptDiffLine } from '@/utils/promptDiff'
+import ReleaseGateBlockedDialog from '@/components/ReleaseGateBlockedDialog.vue'
+import type { ReleaseGateVerdict } from '@/api/eval'
 import {
   createAgentPromptVersion,
   getAgentABTest,
   listAgentPromptVersions,
+  previewAgentPromptReleaseGate,
   setActiveAgentPromptVersion,
   setAgentABTest,
   validateABTestDraft,
@@ -206,6 +224,33 @@ const props = defineProps<{
 const { locale } = useI18n()
 const authStore = useAuthStore()
 const copy = computed(() => getS2S4PolishCopy(locale.value))
+const opsCopy = computed(() => getAgentOpsCopy(locale.value))
+const versionGateMap = reactive<Record<number, ReleaseGateVerdict>>({})
+const blockedGateVerdict = ref<ReleaseGateVerdict | null>(null)
+
+function formatGateBadge(v: ReleaseGateVerdict): string {
+  if (v.passed) return opsCopy.value.gate.badgeReady
+  if (v.reason === 'safety_below_100') {
+    return fmtAgentOps(opsCopy.value.gate.badgeBlockedSafety, { score: v.safety_score.toFixed(0) })
+  }
+  if (v.reason === 'case_regressions') {
+    return fmtAgentOps(opsCopy.value.gate.badgeBlockedRegressions, { count: v.regressions?.length || 0 })
+  }
+  return opsCopy.value.gate.badgeMissingEval
+}
+
+async function refreshGateBadges() {
+  if (!props.agentId || versions.value.length === 0) return
+  await Promise.all(
+    versions.value.slice(0, 8).map(async (item) => {
+      try {
+        versionGateMap[item.version_number] = await previewAgentPromptReleaseGate(props.agentId, item.version_number)
+      } catch {
+        // Ignore preview error when gate is unconfigured
+      }
+    }),
+  )
+}
 
 const canManageAgent = computed(() => {
   if (authStore.hasRole('admin') || authStore.isCompanyAdmin) return true
@@ -272,6 +317,7 @@ async function loadAll() {
     ])
     versions.value = listRes.versions
     activeVersion.value = listRes.activeVersion
+    void refreshGateBadges()
     if (abRes && abRes.control > 0 && abRes.variant > 0) {
       abEnabled.value = true
       abControl.value = abRes.control
@@ -324,7 +370,12 @@ async function handleActivate(versionNumber: number) {
     const target = versions.value.find((v) => v.version_number === versionNumber)
     if (target) emit('apply-prompt', target.content)
     MessagePlugin.success(fmtPolish(copy.value.promptVersions.activatedOk, { version: versionNumber }))
+    void refreshGateBadges()
   } catch (err: any) {
+    if (err?.status === 409 && err?.gate_result) {
+      blockedGateVerdict.value = err.gate_result
+      return
+    }
     MessagePlugin.error(err?.error || err?.message || copy.value.promptVersions.activateFailed)
   } finally {
     activatingVersion.value = null
@@ -361,7 +412,12 @@ async function handlePromoteVariant() {
     const promoted = versions.value.find((v) => v.version_number === activeVersion.value)
     if (promoted) emit('apply-prompt', promoted.content)
     MessagePlugin.success(fmtPolish(copy.value.promptVersions.promotedOk, { version: activeVersion.value }))
+    void refreshGateBadges()
   } catch (err: any) {
+    if (err?.status === 409 && err?.gate_result) {
+      blockedGateVerdict.value = err.gate_result
+      return
+    }
     MessagePlugin.error(err?.error || err?.message || copy.value.promptVersions.activateFailed)
   } finally {
     promotingAB.value = false

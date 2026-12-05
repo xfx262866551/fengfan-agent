@@ -40,12 +40,15 @@ type OpsScope struct {
 	ManagedDepartmentIDs []uint64
 }
 
-// OpsService 提供运营看板的四类查询。
+// OpsService 提供运营看板的四类查询及阶段 10 AgentOps 轨迹/成果/盲区聚合。
 type OpsService struct {
-	ops     repository.OpsRepository
-	tenants interfaces.TenantService
-	members interfaces.TenantMemberService
-	users   interfaces.UserService
+	ops       repository.OpsRepository
+	tenants   interfaces.TenantService
+	members   interfaces.TenantMemberService
+	users     interfaces.UserService
+	analytics *repository.OpsAnalyticsRepository
+	quality   interfaces.KnowledgeQualityRepository
+	audit     interfaces.AuditLogService
 }
 
 // NewOpsService constructs the service.

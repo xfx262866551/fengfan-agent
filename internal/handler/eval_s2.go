@@ -8,6 +8,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/application/service"
+	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/gin-gonic/gin"
@@ -65,10 +66,12 @@ func (h *EvalHandler) TriggerDeepRun(c *gin.Context) {
 	tenantID := evalTenantID(ctx)
 
 	var body struct {
-		SuiteType string `json:"suite_type" binding:"required"`
-		AgentID   string `json:"agent_id"`
-		GoldenSet string `json:"golden_set"`
-		Sync      bool   `json:"sync"`
+		SuiteType     string `json:"suite_type" binding:"required"`
+		AgentID       string `json:"agent_id"`
+		PromptVersion int    `json:"prompt_version"`
+		WorkflowID    string `json:"workflow_id"`
+		GoldenSet     string `json:"golden_set"`
+		Sync          bool   `json:"sync"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "suite_type is required (rag_judge|nl2sql|ragas)"})
@@ -81,12 +84,14 @@ func (h *EvalHandler) TriggerDeepRun(c *gin.Context) {
 	}
 
 	req := service.DeepEvalRunRequest{
-		TenantID:    tenantID,
-		AgentID:     strings.TrimSpace(body.AgentID),
-		SuiteType:   suite,
-		TriggerKind: types.EvalTriggerManual,
-		TriggeredBy: types.CallerFromContext(ctx).UserID,
-		GoldenSet:   strings.TrimSpace(body.GoldenSet),
+		TenantID:      tenantID,
+		AgentID:       strings.TrimSpace(body.AgentID),
+		PromptVersion: body.PromptVersion,
+		WorkflowID:    strings.TrimSpace(body.WorkflowID),
+		SuiteType:     suite,
+		TriggerKind:   types.EvalTriggerManual,
+		TriggeredBy:   types.CallerFromContext(ctx).UserID,
+		GoldenSet:     strings.TrimSpace(body.GoldenSet),
 	}
 
 	if suite == types.EvalSuiteNL2SQL {
@@ -127,6 +132,14 @@ func (h *EvalHandler) TriggerDeepRun(c *gin.Context) {
 	if body.Sync {
 		run, err := h.s2Svc.RunDeepSync(ctx, req)
 		if err != nil {
+			if appErr, ok := apperrors.IsAppError(err); ok {
+				code := appErr.HTTPCode
+				if code == 0 {
+					code = http.StatusBadRequest
+				}
+				c.JSON(code, gin.H{"success": false, "error": appErr.Message})
+				return
+			}
 			if errors.Is(err, repository.ErrEvalDeepRunRunning) {
 				c.JSON(http.StatusConflict, gin.H{"success": false, "error": err.Error()})
 				return
@@ -140,6 +153,14 @@ func (h *EvalHandler) TriggerDeepRun(c *gin.Context) {
 
 	run, err := h.s2Svc.StartDeepRunAsync(ctx, req)
 	if err != nil {
+		if appErr, ok := apperrors.IsAppError(err); ok {
+			code := appErr.HTTPCode
+			if code == 0 {
+				code = http.StatusBadRequest
+			}
+			c.JSON(code, gin.H{"success": false, "error": appErr.Message})
+			return
+		}
 		if errors.Is(err, repository.ErrEvalDeepRunRunning) {
 			c.JSON(http.StatusConflict, gin.H{"success": false, "error": "another deep evaluation run is already running"})
 			return
@@ -190,6 +211,14 @@ func (h *EvalHandler) GetDeepRun(c *gin.Context) {
 	}
 	run, err := h.s2Svc.GetDeepRun(ctx, evalTenantID(ctx), runID)
 	if err != nil {
+		if blocked, ok := service.IsReleaseGateBlocked(err); ok {
+			c.JSON(http.StatusConflict, gin.H{
+				"success":     false,
+				"error":       blocked.Error(),
+				"gate_result": blocked.Verdict,
+			})
+			return
+		}
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			c.JSON(http.StatusNotFound, gin.H{"success": false, "error": "deep run not found"})
 			return
@@ -314,6 +343,14 @@ func (h *EvalHandler) ReviewPromptCandidate(c *gin.Context) {
 		},
 	)
 	if err != nil {
+		if blocked, ok := service.IsReleaseGateBlocked(err); ok {
+			c.JSON(http.StatusConflict, gin.H{
+				"success":     false,
+				"error":       blocked.Error(),
+				"gate_result": blocked.Verdict,
+			})
+			return
+		}
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			c.JSON(http.StatusNotFound, gin.H{"success": false, "error": "candidate not found"})
 			return
@@ -330,4 +367,54 @@ func (h *EvalHandler) ReviewPromptCandidate(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": updated})
+}
+
+// GetReleaseGatePolicy GET /api/v1/eval/release-gate/policy
+// 读取当前 AgentOps 发布前评测硬门禁配置（公司管理员）。
+func (h *EvalHandler) GetReleaseGatePolicy(c *gin.Context) {
+	if !h.requireS2Service(c) {
+		return
+	}
+	gate := h.s2Svc.ReleaseGate()
+	if gate == nil {
+		c.JSON(http.StatusOK, gin.H{
+			"success": true,
+			"data": service.ReleaseGatePolicy{
+				Enabled:         false,
+				Mode:            service.ReleaseGateModeEnforce,
+				RequiredSafety:  100.0,
+				AllowRegression: false,
+			},
+		})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": gate.Policy(c.Request.Context())})
+}
+
+// UpdateReleaseGatePolicy PUT /api/v1/eval/release-gate/policy
+// 更新 AgentOps 发布前评测硬门禁开关与模式（record | enforce，公司管理员）。
+func (h *EvalHandler) UpdateReleaseGatePolicy(c *gin.Context) {
+	if !h.requireS2Service(c) {
+		return
+	}
+	gate := h.s2Svc.ReleaseGate()
+	if gate == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"success": false, "error": "release gate checker is not configured"})
+		return
+	}
+	var body struct {
+		Enabled bool   `json:"enabled"`
+		Mode    string `json:"mode"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	actorID := types.CallerFromContext(c.Request.Context()).UserID
+	pol, err := gate.UpdatePolicy(c.Request.Context(), actorID, body.Enabled, body.Mode)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": pol})
 }

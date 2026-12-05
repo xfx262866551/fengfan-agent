@@ -444,7 +444,6 @@ func parseUsageTimeRange(c *gin.Context) (time.Time, time.Time, error) {
 // UsageSummary godoc
 // @Summary 按 API Key 查询时间范围内的调用用量统计（租户隔离）
 // @Tags S3-AgentAPI发布
-// @x-agent read
 // @Router /tenants/{id}/api-keys/{key_id}/usage [get]
 func (h *OpenAIChatHandler) UsageSummary(c *gin.Context) {
 	tenantID, err := strconv.ParseUint(c.Param("id"), 10, 64)
@@ -499,7 +498,6 @@ func (h *OpenAIChatHandler) UsageSummary(c *gin.Context) {
 // TenantUsageSummary godoc
 // @Summary 按租户聚合查询所有 API Key 的调用用量统计
 // @Tags S3-AgentAPI发布
-// @x-agent read
 // @Router /tenants/{id}/api-usage/summary [get]
 func (h *OpenAIChatHandler) TenantUsageSummary(c *gin.Context) {
 	tenantID, err := strconv.ParseUint(c.Param("id"), 10, 64)
@@ -530,7 +528,6 @@ func (h *OpenAIChatHandler) TenantUsageSummary(c *gin.Context) {
 // AgentAPIReference godoc
 // @Summary 获取指定 Agent 的 OpenAI 兼容对外发布 API 参考文档
 // @Tags S3-AgentAPI发布
-// @x-agent read
 // @Router /agents/{id}/api-reference [get]
 func (h *OpenAIChatHandler) AgentAPIReference(c *gin.Context) {
 	ctx := c.Request.Context()

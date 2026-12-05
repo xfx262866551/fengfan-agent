@@ -95,9 +95,10 @@ type UserSandboxReleaserTarget interface {
 	WithSandboxReleaser(r SandboxOwnerReleaser)
 }
 
-// AgentSecretHandlesTarget 挂载安全凭证句柄存储（credential.HandleStore 未启用时由容器跳过）。
+// AgentSecretHandlesTarget 挂载安全凭证句柄存储与检索零命中记录器。
 type AgentSecretHandlesTarget interface {
 	SetSecretHandles(h tools.SecretHandles)
+	SetSearchZeroHitRecorder(r tools.ZeroHitRecorder)
 }
 
 // ApprovalCardAware 挂载钉钉/飞书/企微交互式审批卡片分发器（任务 159 / 任务 174 批 2）。

@@ -237,6 +237,26 @@ var registry = map[string]settingSpec{
 			"不暴露存在性），页面入口隐藏。命令行 eval-runner 不受此开关影响，始终可用。" +
 			"默认 false：评测是运维动作，不该默认暴露给所有部署。",
 	},
+	"enterprise.eval_release_gate": {
+		Type:     "bool",
+		EnvName:  "ENTERPRISE_EVAL_RELEASE_GATE",
+		Default:  false,
+		Category: "operations",
+		Description: "AgentOps 发布前评测硬门禁（任务200/A107 / PRD 7.2-74）。开启后：S4 激活 Prompt 版本、" +
+			"S4 A/B 胜者转正、S2-d 候选直发与 S1 工作流上架（published=true）前，强制校验目标最近一次已完成黄金集深度评测" +
+			"安全分 = 100 且零 pass->fail 用例退化；按 enterprise.eval_release_gate_mode 决定仅记审计或 409 拦截。" +
+			"工作流下架退回草稿（published=false）豁免拦截以便紧急止损。修改后立即生效。",
+	},
+	"enterprise.eval_release_gate_mode": {
+		Type:     "string",
+		EnvName:  "ENTERPRISE_EVAL_RELEASE_GATE_MODE",
+		Default:  "enforce",
+		Enum:     []string{"record", "enforce"},
+		Category: "operations",
+		Description: "AgentOps 发布前评测门禁模式（任务200/A107）。enforce = 不达标直接返回 409 Conflict 并附退化清单及 " +
+			"eval.release_gate_blocked 审计（默认，非法值按 enforce fail-closed 处理）；" +
+			"record = 只记 eval.release_gate_recorded 审计（would_block=true）并放行，供试点观察期使用。",
+	},
 	"enterprise.agent_tool_whitelist_mode": {
 		Type:     "string",
 		EnvName:  "ENTERPRISE_AGENT_TOOL_WHITELIST_MODE",

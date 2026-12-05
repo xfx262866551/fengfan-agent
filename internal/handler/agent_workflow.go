@@ -57,7 +57,6 @@ func parsePageQuery(c *gin.Context) (int, int) {
 // ListTemplates godoc
 // @Summary 获取内置可视化工作流起步模板
 // @Tags S1-工作流编排
-// @x-agent read
 // @Router /workflows/templates [get]
 func (h *AgentWorkflowHandler) ListTemplates(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
@@ -69,7 +68,6 @@ func (h *AgentWorkflowHandler) ListTemplates(c *gin.Context) {
 // ValidateGraph godoc
 // @Summary 校验可视化工作流 DAG 结构（防环/节点/边检查）
 // @Tags S1-工作流编排
-// @x-agent read
 // @Router /workflows/validate [post]
 func (h *AgentWorkflowHandler) ValidateGraph(c *gin.Context) {
 	var body struct {
@@ -89,7 +87,6 @@ func (h *AgentWorkflowHandler) ValidateGraph(c *gin.Context) {
 // ListWorkflows godoc
 // @Summary 分页列出本租户可视化 Agent 工作流
 // @Tags S1-工作流编排
-// @x-agent read
 // @Router /workflows [get]
 func (h *AgentWorkflowHandler) ListWorkflows(c *gin.Context) {
 	tenantID, _, ok := workflowCallerScope(c)
@@ -117,7 +114,6 @@ func (h *AgentWorkflowHandler) ListWorkflows(c *gin.Context) {
 // CreateWorkflow godoc
 // @Summary 创建可视化工作流草稿
 // @Tags S1-工作流编排
-// @x-agent write
 // @Router /workflows [post]
 func (h *AgentWorkflowHandler) CreateWorkflow(c *gin.Context) {
 	tenantID, userID, ok := workflowCallerScope(c)
@@ -160,7 +156,6 @@ func (h *AgentWorkflowHandler) CreateWorkflow(c *gin.Context) {
 // GetWorkflow godoc
 // @Summary 获取单个可视化工作流定义详情
 // @Tags S1-工作流编排
-// @x-agent read
 // @Router /workflows/{id} [get]
 func (h *AgentWorkflowHandler) GetWorkflow(c *gin.Context) {
 	tenantID, _, ok := workflowCallerScope(c)
@@ -186,7 +181,6 @@ func (h *AgentWorkflowHandler) GetWorkflow(c *gin.Context) {
 // UpdateWorkflow godoc
 // @Summary 更新可视化工作流定义（版本递增）
 // @Tags S1-工作流编排
-// @x-agent write
 // @Router /workflows/{id} [put]
 func (h *AgentWorkflowHandler) UpdateWorkflow(c *gin.Context) {
 	tenantID, userID, ok := workflowCallerScope(c)
@@ -278,6 +272,14 @@ func (h *AgentWorkflowHandler) PublishWorkflow(c *gin.Context) {
 		published = *body.Published
 	}
 	res, err := h.svc.Publish(c.Request.Context(), tenantID, userID, c.Param("id"), published, body.RotateSecret)
+	if blocked, ok := service.IsReleaseGateBlocked(err); ok {
+		c.JSON(http.StatusConflict, gin.H{
+			"success":     false,
+			"error":       blocked.Error(),
+			"gate_result": blocked.Verdict,
+		})
+		return
+	}
 	if errors.Is(err, repository.ErrWorkflowNotFound) {
 		c.JSON(http.StatusNotFound, gin.H{"success": false, "error": err.Error()})
 		return
@@ -297,10 +299,28 @@ func (h *AgentWorkflowHandler) PublishWorkflow(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": res})
 }
 
+// PreviewReleaseGate GET /api/v1/workflows/:id/release-gate
+// 只读预检当前工作流定义版本的发布前评测门禁状态。
+func (h *AgentWorkflowHandler) PreviewReleaseGate(c *gin.Context) {
+	tenantID, _, ok := workflowCallerScope(c)
+	if !ok {
+		return
+	}
+	verdict, err := h.svc.PreviewReleaseGate(c.Request.Context(), tenantID, c.Param("id"))
+	if errors.Is(err, repository.ErrWorkflowNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": verdict})
+}
+
 // RunWorkflow godoc
 // @Summary 运行指定可视化工作流
 // @Tags S1-工作流编排
-// @x-agent write
 // @Router /workflows/{id}/run [post]
 func (h *AgentWorkflowHandler) RunWorkflow(c *gin.Context) {
 	tenantID, userID, ok := workflowCallerScope(c)
@@ -361,7 +381,6 @@ func (h *AgentWorkflowHandler) TriggerWebhook(c *gin.Context) {
 // ListRuns godoc
 // @Summary 查询某工作流的历史运行列表
 // @Tags S1-工作流编排
-// @x-agent read
 // @Router /workflows/{id}/runs [get]
 func (h *AgentWorkflowHandler) ListRuns(c *gin.Context) {
 	tenantID, _, ok := workflowCallerScope(c)
@@ -396,7 +415,6 @@ func (h *AgentWorkflowHandler) ListRuns(c *gin.Context) {
 // GetRun godoc
 // @Summary 获取单次工作流运行详情及全部节点执行日志
 // @Tags S1-工作流编排
-// @x-agent read
 // @Router /workflow-runs/{run_id} [get]
 func (h *AgentWorkflowHandler) GetRun(c *gin.Context) {
 	tenantID, _, ok := workflowCallerScope(c)
@@ -496,7 +514,6 @@ func (h *AgentWorkflowHandler) StreamRun(c *gin.Context) {
 // CancelRun godoc
 // @Summary 取消执行中或待审批的工作流运行
 // @Tags S1-工作流编排
-// @x-agent write
 // @Router /workflow-runs/{run_id}/cancel [post]
 func (h *AgentWorkflowHandler) CancelRun(c *gin.Context) {
 	tenantID, _, ok := workflowCallerScope(c)
@@ -522,7 +539,6 @@ func (h *AgentWorkflowHandler) CancelRun(c *gin.Context) {
 // ApproveNode godoc
 // @Summary 批准人工审批节点并从断点续跑下游 DAG
 // @Tags S1-工作流编排
-// @x-agent write
 // @Router /workflow-runs/{run_id}/nodes/{node_id}/approve [post]
 func (h *AgentWorkflowHandler) ApproveNode(c *gin.Context) {
 	tenantID, userID, ok := workflowCallerScope(c)
@@ -558,7 +574,6 @@ func (h *AgentWorkflowHandler) ApproveNode(c *gin.Context) {
 // RejectNode godoc
 // @Summary 驳回人工审批节点
 // @Tags S1-工作流编排
-// @x-agent write
 // @Router /workflow-runs/{run_id}/nodes/{node_id}/reject [post]
 func (h *AgentWorkflowHandler) RejectNode(c *gin.Context) {
 	tenantID, userID, ok := workflowCallerScope(c)

@@ -1370,6 +1370,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// service.SearchCitations 与 ResolveKBRefs，保证两个入口口径一致。
 	must(container.Provide(repository.NewEvalRunRepository))
 	must(container.Provide(repository.NewEvalS2Repository))
+	must(container.Provide(service.NewReleaseGateChecker))
 	must(container.Provide(func(repo *repository.EvalRunRepository) *service.EvalService {
 		svc := service.NewEvalService(repo)
 		svc.KeepRuns = 50
@@ -1378,11 +1379,17 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(func(
 		repo *repository.EvalS2Repository,
 		promptSvc *service.AgentPromptVersionService,
+		wfRepo *repository.AgentWorkflowRepository,
+		tenantSvc interfaces.TenantService,
+		gate *service.ReleaseGateChecker,
 		modelSvc interfaces.ModelService,
 		auditSvc interfaces.AuditLogService,
 	) *service.EvalS2Service {
 		svc := service.NewEvalS2Service(repo, promptSvc, modelSvc)
 		svc.SetAuditService(auditSvc)
+		svc.SetWorkflowRepository(wfRepo)
+		svc.SetTenantService(tenantSvc)
+		svc.SetReleaseGate(gate)
 		return svc
 	}))
 	must(container.Provide(newEvalHandler))
@@ -1405,7 +1412,14 @@ func BuildContainer(container *dig.Container) *dig.Container {
 			WithGrants(grants).WithSecureForms(secureForms)
 	}))
 	must(container.Provide(handler.NewCredentialVaultHandler))
-	must(container.Invoke(func(secretTarget service.AgentSecretHandlesTarget, handles *credential.HandleStore) {
+	must(container.Invoke(func(
+		secretTarget service.AgentSecretHandlesTarget,
+		handles *credential.HandleStore,
+		noAnswerRepo interfaces.NoAnswerRecordRepository,
+	) {
+		if noAnswerRepo != nil {
+			secretTarget.SetSearchZeroHitRecorder(service.NewSearchZeroHitRecorder(noAnswerRepo))
+		}
 		if handles == nil {
 			return
 		}
@@ -1633,10 +1647,29 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(service.NewUsageDepartmentService))
 	must(container.Provide(handler.NewKBTierAdminHandler))
 	must(container.Provide(handler.NewOperationsStatsHandler))
-	// 任务149/A75：运营看板（4 视图 + 部门隔离）。
+	// 任务149/A75 + 阶段10 任务201-202：运营看板（4 视图 + 跨表轨迹时间线 + 成果核算 + 知识盲区榜）。
 	must(container.Provide(repository.NewOpsRepository))
+	must(container.Provide(repository.NewOpsAnalyticsRepository))
 	must(container.Provide(service.NewOpsService))
 	must(container.Provide(handler.NewOpsHandler))
+	must(container.Invoke(func(
+		opsSvc *service.OpsService,
+		analyticsRepo *repository.OpsAnalyticsRepository,
+		db *gorm.DB,
+		auditSvc interfaces.AuditLogService,
+		statsHandler *handler.OperationsStatsHandler,
+	) {
+		if opsSvc != nil {
+			opsSvc.SetAnalyticsRepository(analyticsRepo)
+			if db != nil {
+				opsSvc.SetKnowledgeQualityRepository(repository.NewKnowledgeQualityRepository(db))
+			}
+			opsSvc.SetAuditService(auditSvc)
+			if statsHandler != nil {
+				statsHandler.SetOpsService(opsSvc)
+			}
+		}
+	}))
 	must(container.Provide(handler.NewEphemeralFileHandler))
 	must(container.Provide(handler.NewMemoryArbitrationHandler))
 	must(container.Provide(handler.NewFeedbackHandler))
@@ -1702,6 +1735,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		sched *service.AgentWorkflowScheduler,
 		budgetSvc *service.BudgetQuotaService,
 		pvs *service.AgentPromptVersionService,
+		gate *service.ReleaseGateChecker,
 		tenantSvc interfaces.TenantService,
 		userSvc interfaces.UserService,
 		memberSvc interfaces.TenantMemberService,
@@ -1718,8 +1752,10 @@ func BuildContainer(container *dig.Container) *dig.Container {
 			wf.SetBudgetService(budgetSvc)
 		}
 		if pvs != nil {
+			pvs.SetReleaseGate(gate)
 			wf.SetPromptVersionService(pvs)
 		}
+		wf.SetReleaseGate(gate)
 		wf.SetTenantService(tenantSvc)
 		wf.SetIdentityValidators(userSvc, memberSvc)
 		wf.SetSystemSettingService(settingSvc)

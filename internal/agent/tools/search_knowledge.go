@@ -129,6 +129,18 @@ type SearchKnowledgeTool struct {
 	vectorThresholdOverride  float64
 	keywordThresholdOverride float64
 	rerankThresholdOverride  float64
+	zeroHitRecorder          ZeroHitRecorder
+}
+
+// ZeroHitRecorder records zero-hit knowledge base queries from Agent mode into no_answer_records (任务202/A109).
+type ZeroHitRecorder interface {
+	RecordSearchZeroHit(ctx context.Context, query string, rerankRejected int)
+}
+
+// WithZeroHitRecorder attaches an optional zero-hit recorder without changing NewSearchKnowledgeTool's signature.
+func (t *SearchKnowledgeTool) WithZeroHitRecorder(r ZeroHitRecorder) *SearchKnowledgeTool {
+	t.zeroHitRecorder = r
+	return t
 }
 
 // WithFAQPriority enables FAQ composite-score boosting during rerank.
@@ -371,6 +383,9 @@ func (t *SearchKnowledgeTool) Execute(ctx context.Context, args json.RawMessage)
 	}
 	if len(final) == 0 {
 		result.Output = emptySearchStatement(query, result.Data, len(kbIDs))
+		if len(kbIDs) > 0 && t.zeroHitRecorder != nil {
+			t.zeroHitRecorder.RecordSearchZeroHit(ctx, query, rerankRejected)
+		}
 	}
 	return result, nil
 }

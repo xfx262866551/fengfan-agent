@@ -32,9 +32,10 @@ type AgentServiceForPrompt interface {
 // AgentPromptVersionService manages immutable prompt versions and A/B traffic splitting
 // with strict tenant, owner-or-admin, archive read-only, and audit trail guarantees.
 type AgentPromptVersionService struct {
-	repo     *repository.AgentPromptVersionRepository
-	agentSvc AgentServiceForPrompt
-	auditSvc interfaces.AuditLogService
+	repo        *repository.AgentPromptVersionRepository
+	agentSvc    AgentServiceForPrompt
+	auditSvc    interfaces.AuditLogService
+	releaseGate PromptReleaseGate
 }
 
 // NewAgentPromptVersionService constructs the service.
@@ -50,6 +51,44 @@ func (s *AgentPromptVersionService) SetAuditService(audit interfaces.AuditLogSer
 	if s != nil {
 		s.auditSvc = audit
 	}
+}
+
+// SetReleaseGate attaches the AgentOps pre-release evaluation gate (任务200/A107).
+func (s *AgentPromptVersionService) SetReleaseGate(gate PromptReleaseGate) {
+	if s != nil {
+		s.releaseGate = gate
+	}
+}
+
+// PreviewReleaseGate returns the current release-gate readiness verdict for (agentID, versionNumber).
+func (s *AgentPromptVersionService) PreviewReleaseGate(
+	ctx context.Context, tenantID uint64, agentID string, versionNumber int,
+) (*ReleaseGateVerdict, error) {
+	agent, err := s.loadAuthorizedAgent(ctx, tenantID, agentID)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.repo.GetByVersion(ctx, tenantID, agentID, versionNumber); err != nil {
+		if errors.Is(err, repository.ErrPromptVersionNotFound) {
+			return nil, werrors.NewNotFoundError("prompt version not found")
+		}
+		return nil, err
+	}
+	activeVer := 0
+	if agent.ActivePromptVersion != nil {
+		activeVer = *agent.ActivePromptVersion
+	}
+	if s.releaseGate == nil {
+		return &ReleaseGateVerdict{
+			GateEnabled:   false,
+			Mode:          ReleaseGateModeOff,
+			Passed:        true,
+			TargetKind:    ReleaseGateTargetAgentPrompt,
+			TargetID:      agentID,
+			TargetVersion: versionNumber,
+		}, nil
+	}
+	return s.releaseGate.PreviewAgentPromptGate(ctx, tenantID, agentID, versionNumber, activeVer)
 }
 
 // loadAuthorizedAgent verifies the agent exists inside tenantID and enforces Task 171
@@ -194,6 +233,16 @@ func (s *AgentPromptVersionService) SetActiveVersion(
 		}
 		return err
 	}
+	if s.releaseGate != nil {
+		activeVer := 0
+		if agent.ActivePromptVersion != nil {
+			activeVer = *agent.ActivePromptVersion
+		}
+		actorID := types.CallerFromContext(ctx).UserID
+		if gErr := s.releaseGate.EnforceAgentPromptRelease(ctx, tenantID, actorID, agentID, versionNumber, activeVer); gErr != nil {
+			return gErr
+		}
+	}
 	updatedCfg := agent.Config
 	updatedCfg.SystemPrompt = ver.Content
 	if err := s.agentSvc.UpdateAgentFields(ctx, tenantID, agentID, map[string]interface{}{
@@ -204,6 +253,53 @@ func (s *AgentPromptVersionService) SetActiveVersion(
 	}
 	s.emitAudit(ctx, tenantID, "", auditPromptVersionActivated, agentID, map[string]any{
 		"active_version": versionNumber,
+	})
+	return nil
+}
+
+// PromoteABWinner atomically validates the release gate FIRST (preserving the running A/B experiment if blocked),
+// then clears ab_test_config and promotes promoteVersion to active_prompt_version in a single update.
+func (s *AgentPromptVersionService) PromoteABWinner(
+	ctx context.Context, tenantID uint64, agentID string, promoteVersion int,
+) error {
+	if isBuiltinAgentID(agentID) {
+		return ErrPromptBuiltinImmutable
+	}
+	agent, err := s.loadEditableAgent(ctx, tenantID, agentID)
+	if err != nil {
+		return err
+	}
+	ver, err := s.repo.GetByVersion(ctx, tenantID, agentID, promoteVersion)
+	if err != nil {
+		if errors.Is(err, repository.ErrPromptVersionNotFound) {
+			return werrors.NewNotFoundError("prompt version not found")
+		}
+		return err
+	}
+	if s.releaseGate != nil {
+		baselineVer := 0
+		if agent.ABTestConfig != nil && agent.ABTestConfig.Control > 0 {
+			baselineVer = agent.ABTestConfig.Control
+		} else if agent.ActivePromptVersion != nil {
+			baselineVer = *agent.ActivePromptVersion
+		}
+		actorID := types.CallerFromContext(ctx).UserID
+		if gErr := s.releaseGate.EnforceAgentPromptRelease(ctx, tenantID, actorID, agentID, promoteVersion, baselineVer); gErr != nil {
+			return gErr
+		}
+	}
+	updatedCfg := agent.Config
+	updatedCfg.SystemPrompt = ver.Content
+	if err := s.agentSvc.UpdateAgentFields(ctx, tenantID, agentID, map[string]interface{}{
+		"ab_test_config":        nil,
+		"active_prompt_version": promoteVersion,
+		"config":                updatedCfg,
+	}); err != nil {
+		return err
+	}
+	s.emitAudit(ctx, tenantID, "", auditPromptVersionActivated, agentID, map[string]any{
+		"active_version":   promoteVersion,
+		"promoted_from_ab": true,
 	})
 	return nil
 }

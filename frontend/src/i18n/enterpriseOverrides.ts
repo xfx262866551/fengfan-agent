@@ -125,6 +125,20 @@ const PLATFORM_OVERRIDES: LocaleOverrides = {
     auth: {
       subtitle: '企业制度问答、部门知识库与智能办公协作平台',
     },
+    agentStream: {
+      operations: {
+        names: {
+          ops: {
+            stats: '查看运营统计报表',
+            department_stats: '查看部门消耗统计',
+            traces: '查询近期执行轨迹',
+            trace_timeline: '查看跨表排障时间线',
+            outcomes: '查看业务成果与单任务成本',
+            blind_spots: '查看知识库盲区榜',
+          },
+        },
+      },
+    },
   },
   'zh-TW': {
     platform: {
@@ -161,6 +175,20 @@ const PLATFORM_OVERRIDES: LocaleOverrides = {
     },
     auth: {
       subtitle: '企業制度問答、部門知識庫與智能辦公協作平台',
+    },
+    agentStream: {
+      operations: {
+        names: {
+          ops: {
+            stats: '查看營運統計報表',
+            department_stats: '查看部門消耗統計',
+            traces: '查詢近期執行軌跡',
+            trace_timeline: '查看跨表排障時間線',
+            outcomes: '查看業務成果與單任務成本',
+            blind_spots: '查看知識庫盲區榜',
+          },
+        },
+      },
     },
   },
   'en-US': {
@@ -199,6 +227,20 @@ const PLATFORM_OVERRIDES: LocaleOverrides = {
     auth: {
       subtitle: 'Enterprise policy Q&A, department knowledge bases & smart office collaboration',
     },
+    agentStream: {
+      operations: {
+        names: {
+          ops: {
+            stats: 'Get operations stats',
+            department_stats: 'Get department usage stats',
+            traces: 'List execution traces',
+            trace_timeline: 'Get unified trace timeline',
+            outcomes: 'Get business outcomes & unit cost',
+            blind_spots: 'Get knowledge blind spots',
+          },
+        },
+      },
+    },
   },
   'ja-JP': {
     platform: {
@@ -235,6 +277,20 @@ const PLATFORM_OVERRIDES: LocaleOverrides = {
     },
     auth: {
       subtitle: '社内規程Q&A、部門別ナレッジベース＆スマート業務協働プラットフォーム',
+    },
+    agentStream: {
+      operations: {
+        names: {
+          ops: {
+            stats: '運用統計を表示',
+            department_stats: '部門別利用統計を表示',
+            traces: '実行トレース一覧を取得',
+            trace_timeline: '横断トレースタイムラインを取得',
+            outcomes: '業務成果・タスク単価を取得',
+            blind_spots: 'ナレッジ空白地帯を取得',
+          },
+        },
+      },
     },
   },
   'ko-KR': {
@@ -273,6 +329,20 @@ const PLATFORM_OVERRIDES: LocaleOverrides = {
     auth: {
       subtitle: '사내 규정 Q&A, 부서별 지식 베이스 및 스마트 오피스 협업 플랫폼',
     },
+    agentStream: {
+      operations: {
+        names: {
+          ops: {
+            stats: '운영 통계 조회',
+            department_stats: '부서별 사용량 통계 조회',
+            traces: '실행 궤적 목록 조회',
+            trace_timeline: '통합 추적 타임라인 조회',
+            outcomes: '업무 성과 및 건당 비용 조회',
+            blind_spots: '지식 사각지대 보드 조회',
+          },
+        },
+      },
+    },
   },
   'ru-RU': {
     platform: {
@@ -309,6 +379,20 @@ const PLATFORM_OVERRIDES: LocaleOverrides = {
     },
     auth: {
       subtitle: 'Вопросы по регламентам, базы знаний отделов и умная корпоративная платформа',
+    },
+    agentStream: {
+      operations: {
+        names: {
+          ops: {
+            stats: 'Статистика эксплуатации',
+            department_stats: 'Статистика по отделам',
+            traces: 'Список трассировок выполнения',
+            trace_timeline: 'Единый таймлайн трассировки',
+            outcomes: 'Бизнес-результаты и стоимость задачи',
+            blind_spots: 'Слепые зоны базы знаний',
+          },
+        },
+      },
     },
   },
 }

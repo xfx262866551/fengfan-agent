@@ -12,6 +12,26 @@
       </p>
     </div>
 
+    <!-- 阶段 10（任务 200 / A107）：AgentOps 发布前评测硬门禁配置条 -->
+    <div class="eval-gate-bar" data-testid="eval-release-gate-policy-bar">
+      <div class="eval-gate-bar__info">
+        <div class="eval-gate-bar__title">{{ opsCopy.gate.policyTitle }}</div>
+        <div class="eval-gate-bar__hint">{{ opsCopy.gate.policyHint }}</div>
+      </div>
+      <div class="eval-gate-bar__controls">
+        <span class="eval-gate-bar__label">{{ opsCopy.gate.enabledLabel }}</span>
+        <t-switch v-model="gatePolicy.enabled" :loading="savingGatePolicy" @change="saveGatePolicy" />
+        <t-select
+          v-model="gatePolicy.mode"
+          size="small"
+          class="eval-gate-mode-select"
+          :disabled="!gatePolicy.enabled || savingGatePolicy"
+          :options="gateModeOptions"
+          @change="saveGatePolicy"
+        />
+      </div>
+    </div>
+
     <!-- S2 评测模式切换（保留既有知识库回归，扩展 LLM-as-Judge / RAGAS / NL2SQL / DSPy 审核） -->
     <div class="eval-mode-bar" role="tablist">
       <button
@@ -319,9 +339,29 @@
           clearable
           filterable
           size="small"
-          style="width: 240px;"
+          class="eval-target-select"
           :options="evalAgentOptions"
           :placeholder="polishCopy.eval.targetAgentPlaceholder"
+          @change="handleEvalAgentChange"
+        />
+        <t-select
+          v-if="selectedEvalAgentId"
+          v-model="selectedEvalPromptVersion"
+          clearable
+          size="small"
+          class="eval-ver-select"
+          :options="evalPromptVersionOptions"
+          :placeholder="opsCopy.gate.targetVersionPlaceholder"
+        />
+        <t-select
+          v-model="selectedEvalWorkflowId"
+          clearable
+          filterable
+          size="small"
+          class="eval-target-select"
+          :options="evalWorkflowOptions"
+          :placeholder="opsCopy.gate.targetWorkflowPlaceholder"
+          @change="handleEvalWorkflowChange"
         />
         <t-button theme="primary" :loading="deepRunning" @click="triggerDeepSuite('rag_judge')">
           <template #icon><t-icon name="play-circle" /></template>
@@ -449,6 +489,35 @@
     <!-- ==================== Tab 3: S2-b NL2SQL 24 题企业问数评测 ==================== -->
     <template v-else-if="activeTab === 'nl2sql'">
       <div class="eval-toolbar">
+        <t-select
+          v-model="selectedEvalAgentId"
+          clearable
+          filterable
+          size="small"
+          class="eval-target-select"
+          :options="evalAgentOptions"
+          :placeholder="polishCopy.eval.targetAgentPlaceholder"
+          @change="handleEvalAgentChange"
+        />
+        <t-select
+          v-if="selectedEvalAgentId"
+          v-model="selectedEvalPromptVersion"
+          clearable
+          size="small"
+          class="eval-ver-select"
+          :options="evalPromptVersionOptions"
+          :placeholder="opsCopy.gate.targetVersionPlaceholder"
+        />
+        <t-select
+          v-model="selectedEvalWorkflowId"
+          clearable
+          filterable
+          size="small"
+          class="eval-target-select"
+          :options="evalWorkflowOptions"
+          :placeholder="opsCopy.gate.targetWorkflowPlaceholder"
+          @change="handleEvalWorkflowChange"
+        />
         <t-button theme="primary" :loading="deepRunning" @click="triggerDeepSuite('nl2sql')">
           <template #icon><t-icon name="play-circle" /></template>
           {{ t('evalPanel.s2.runNl2sql') }}
@@ -654,6 +723,12 @@
         </div>
       </t-loading>
     </template>
+
+    <ReleaseGateBlockedDialog
+      :visible="Boolean(blockedCandidateVerdict)"
+      :verdict="blockedCandidateVerdict"
+      @close="blockedCandidateVerdict = null"
+    />
   </div>
 </template>
 
@@ -664,6 +739,9 @@ import { MessagePlugin } from 'tdesign-vue-next'
 import { useAuthStore } from '@/stores/auth'
 import { get } from '@/utils/request'
 import { listAgentPromptVersions } from '@/api/agentPromptAndPublish'
+import { listWorkflows } from '@/api/agentWorkflow'
+import ReleaseGateBlockedDialog from '@/components/ReleaseGateBlockedDialog.vue'
+import { getAgentOpsCopy } from '@/i18n/agentOpsCopy'
 import { fmtPolish, getS2S4PolishCopy } from '@/i18n/s2s4PolishCopy'
 import { computePromptLineDiff, type PromptDiffLine } from '@/utils/promptDiff'
 import {
@@ -673,6 +751,7 @@ import {
   getEvalStatus,
   getLangfuseTemplates,
   getRAGASHealth,
+  getReleaseGatePolicy,
   listAgentTrajectories,
   listDeepEvalRuns,
   listEvalRuns,
@@ -680,6 +759,7 @@ import {
   reviewPromptCandidate,
   triggerDeepEvalRun,
   triggerEvalRun,
+  updateReleaseGatePolicy,
   type AgentToolStep,
   type AgentTrajectory,
   type EvalCaseResult,
@@ -691,14 +771,99 @@ import {
   type EvalSuiteType,
   type LangfuseTemplatesPayload,
   type RAGASHealthStatus,
+  type ReleaseGatePolicy,
+  type ReleaseGateVerdict,
 } from '@/api/eval'
 
 const { t, locale } = useI18n()
 const authStore = useAuthStore()
 const polishCopy = computed(() => getS2S4PolishCopy(locale.value))
+const opsCopy = computed(() => getAgentOpsCopy(locale.value))
+
+const gatePolicy = reactive<ReleaseGatePolicy>({
+  enabled: false,
+  mode: 'enforce',
+  required_safety: 100,
+  allow_regression: false,
+})
+const savingGatePolicy = ref(false)
+const blockedCandidateVerdict = ref<ReleaseGateVerdict | null>(null)
+const gateModeOptions = computed(() => [
+  { label: opsCopy.value.gate.modeEnforce, value: 'enforce' },
+  { label: opsCopy.value.gate.modeRecord, value: 'record' },
+])
 
 const evalAgents = ref<Array<{ id: string; name: string }>>([])
 const selectedEvalAgentId = ref('')
+const selectedEvalPromptVersion = ref<number | undefined>(undefined)
+const evalPromptVersions = ref<Array<{ version_number: number; description?: string }>>([])
+const evalWorkflows = ref<Array<{ id: string; name: string; version: number }>>([])
+const selectedEvalWorkflowId = ref('')
+
+const evalPromptVersionOptions = computed(() => [
+  { label: opsCopy.value.gate.allActivePrompt, value: 0 },
+  ...evalPromptVersions.value.map((v) => ({
+    label: `v${v.version_number}${v.description ? ` · ${v.description}` : ''}`,
+    value: v.version_number,
+  })),
+])
+const evalWorkflowOptions = computed(() => [
+  { label: opsCopy.value.gate.noWorkflowSelected, value: '' },
+  ...evalWorkflows.value.map((w) => ({ label: `${w.name} (v${w.version})`, value: w.id })),
+])
+
+async function loadGatePolicyAndTargets() {
+  try {
+    const pol = await getReleaseGatePolicy()
+    gatePolicy.enabled = Boolean(pol.enabled)
+    gatePolicy.mode = pol.mode === 'record' ? 'record' : 'enforce'
+  } catch {
+    // ignore if unavailable
+  }
+  try {
+    const wfRes = await listWorkflows({ page: 1, page_size: 50 })
+    evalWorkflows.value = (wfRes.items || []).map((w) => ({ id: w.id, name: w.name, version: w.version }))
+  } catch {
+    evalWorkflows.value = []
+  }
+}
+
+async function saveGatePolicy() {
+  savingGatePolicy.value = true
+  try {
+    const pol = await updateReleaseGatePolicy(gatePolicy.enabled, gatePolicy.mode)
+    gatePolicy.enabled = pol.enabled
+    gatePolicy.mode = pol.mode
+    MessagePlugin.success(opsCopy.value.gate.policySaved)
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || opsCopy.value.gate.policySaveFailed)
+  } finally {
+    savingGatePolicy.value = false
+  }
+}
+
+async function handleEvalAgentChange() {
+  selectedEvalPromptVersion.value = undefined
+  evalPromptVersions.value = []
+  if (selectedEvalAgentId.value) {
+    selectedEvalWorkflowId.value = ''
+  }
+  if (!selectedEvalAgentId.value) return
+  try {
+    const res = await listAgentPromptVersions(selectedEvalAgentId.value)
+    evalPromptVersions.value = res.versions || []
+  } catch {
+    evalPromptVersions.value = []
+  }
+}
+
+function handleEvalWorkflowChange() {
+  if (selectedEvalWorkflowId.value) {
+    selectedEvalAgentId.value = ''
+    selectedEvalPromptVersion.value = undefined
+    evalPromptVersions.value = []
+  }
+}
 const evalAgentOptions = computed(() => [
   { label: polishCopy.value.eval.allDefaultAgent, value: '' },
   ...evalAgents.value.map((a) => ({ label: a.name, value: a.id })),
@@ -939,7 +1104,9 @@ const triggerDeepSuite = async (suite: EvalSuiteType) => {
   deepRunning.value = true
   try {
     const run = await triggerDeepEvalRun(suite, {
-      agentId: suite === 'nl2sql' ? '' : selectedEvalAgentId.value,
+      agentId: selectedEvalAgentId.value || '',
+      promptVersion: selectedEvalAgentId.value ? (selectedEvalPromptVersion.value || 0) : 0,
+      workflowId: selectedEvalWorkflowId.value || '',
       sync: false,
     })
     MessagePlugin.success(t('evalPanel.s2.startedDeep'))
@@ -998,6 +1165,10 @@ const handleReviewCandidate = async (
     MessagePlugin.success(t('evalPanel.s2.reviewDone'))
     await loadCandidates()
   } catch (err: any) {
+    if (err?.status === 409 && err?.gate_result) {
+      blockedCandidateVerdict.value = err.gate_result
+      return
+    }
     MessagePlugin.error(err?.message || String(err))
   } finally {
     reviewingId.value = null
@@ -1194,6 +1365,7 @@ const formatDuration = (ms: number): string => {
 
 onMounted(async () => {
   void loadEvalAgents()
+  void loadGatePolicyAndTargets()
   await loadRuns()
   if (running.value) startPolling()
 })
@@ -1207,6 +1379,60 @@ onUnmounted(() => {
 <style scoped>
 .eval-panel {
   padding: 4px 0;
+}
+
+.eval-gate-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 16px;
+  margin-bottom: 14px;
+  border: 1px solid var(--td-component-stroke);
+  border-radius: var(--app-radius-md);
+  background: var(--td-bg-color-container);
+}
+
+.eval-gate-bar__info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 720px;
+}
+
+.eval-gate-bar__title {
+  font-size: var(--app-text-sm);
+  font-weight: 600;
+  color: var(--td-text-color-primary);
+}
+
+.eval-gate-bar__hint {
+  font-size: var(--app-text-xs);
+  color: var(--td-text-color-secondary);
+}
+
+.eval-gate-bar__controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.eval-gate-bar__label {
+  font-size: var(--app-text-xs);
+  color: var(--td-text-color-secondary);
+}
+
+.eval-gate-mode-select {
+  width: 196px;
+}
+
+.eval-target-select {
+  width: 215px;
+}
+
+.eval-ver-select {
+  width: 175px;
 }
 
 .eval-scope-note {

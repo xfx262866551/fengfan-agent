@@ -90,6 +90,7 @@ func newLLMUsageWithCtx(
 	if types.IsPoolRef(modelID) {
 		modelID = ""
 	}
+	reqID, _ := types.RequestIDFromContext(ctx)
 	return &types.LLMUsage{
 		ID:                  uuid.NewString(),
 		TenantID:            chatManage.TenantID,
@@ -101,6 +102,7 @@ func newLLMUsageWithCtx(
 		CacheCreationTokens: int64(usage.CacheWriteTokens),
 		Scene:               meteringScene,
 		SessionID:           chatManage.SessionID,
+		RequestID:           reqID,
 		// 任务149/A75：真实命中的 models.id 与类型。
 		ModelID:         modelID,
 		ModelType:       string(types.ModelTypeKnowledgeQA),

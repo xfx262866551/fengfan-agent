@@ -167,6 +167,8 @@ type agentService struct {
 	resourceCatalog interfaces.ResourceCatalog
 	// trajectories 任务130/A72②：Agent 回合轨迹记录器。nil = 不记录。
 	trajectories *AgentTrajectoryRecorder
+	// zeroHitRecorder 任务202/A109：Agent 模式检索零命中记录器。nil = 不记录。
+	zeroHitRecorder tools.ZeroHitRecorder
 }
 
 // lastImageCache 线程安全地返回跨回合共享的「上一张」图片缓存（任务136/审计#7）。
@@ -200,6 +202,13 @@ func (s *agentService) WithResourceCatalog(catalog interfaces.ResourceCatalog) *
 // WireResourceCatalog 注入资源目录服务（nil 时静默跳过）。
 func (s *agentService) WireResourceCatalog(catalog interfaces.ResourceCatalog) {
 	s.resourceCatalog = catalog
+}
+
+// SetSearchZeroHitRecorder implements AgentSecretHandlesTarget for compile-time container wiring (任务202/A109).
+func (s *agentService) SetSearchZeroHitRecorder(r tools.ZeroHitRecorder) {
+	if s != nil {
+		s.zeroHitRecorder = r
+	}
 }
 
 // WireAgentTrajectory 注入回合轨迹记录器（任务130/A72②）。
@@ -1870,7 +1879,8 @@ func (s *agentService) registerTools(
 					config.VectorThreshold,
 					config.KeywordThreshold,
 					config.RerankThreshold,
-				)
+				).
+				WithZeroHitRecorder(s.zeroHitRecorder)
 		case tools.ToolReadDocument:
 			toolToRegister = tools.NewReadDocumentTool(s.knowledgeService, s.chunkService, config.SearchTargets)
 		case tools.ToolListDocuments:

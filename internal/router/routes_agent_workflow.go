@@ -81,6 +81,7 @@ func RegisterAgentWorkflowRoutes(v1 *gin.RouterGroup, h *handler.AgentWorkflowHa
 	wf.PUT("/:id", g.Contributor(), h.UpdateWorkflow)
 	wf.DELETE("/:id", g.Admin(), h.DeleteWorkflow)
 	wf.POST("/:id/publish", g.Admin(), h.PublishWorkflow)
+	wf.GET("/:id/release-gate", g.Admin(), h.PreviewReleaseGate)
 	wf.POST("/:id/run", g.Contributor(), h.RunWorkflow)
 	wf.GET("/:id/runs", g.Viewer(), h.ListRuns)
 

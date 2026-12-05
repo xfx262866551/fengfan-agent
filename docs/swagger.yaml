@@ -62,6 +62,335 @@ definitions:
     - CapWiki
     - CapGraph
     - CapFAQ
+  github_com_Tencent_WeKnora_internal_application_repository.OpsBlindSpotSummary:
+    properties:
+      no_answer_by_reason:
+        items:
+          $ref: '#/definitions/github_com_Tencent_WeKnora_internal_application_repository.OpsReasonCount'
+        type: array
+        x-agent: true
+      pending_thumbs_down:
+        type: integer
+        x-agent: true
+      promoted_faq_count:
+        type: integer
+        x-agent: true
+      thumbs_down_by_reason:
+        items:
+          $ref: '#/definitions/github_com_Tencent_WeKnora_internal_application_repository.OpsReasonCount'
+        type: array
+        x-agent: true
+      top_unanswered_clusters:
+        items:
+          $ref: '#/definitions/github_com_Tencent_WeKnora_internal_application_repository.OpsUnansweredCluster'
+        type: array
+      total_no_answer:
+        type: integer
+        x-agent: true
+      total_thumbs_down:
+        type: integer
+        x-agent: true
+      zero_hit_doc_count:
+        type: integer
+        x-agent: true
+      zero_hit_docs:
+        items:
+          $ref: '#/definitions/github_com_Tencent_WeKnora_internal_application_repository.OpsZeroHitDocBrief'
+        type: array
+        x-agent: true
+    type: object
+  github_com_Tencent_WeKnora_internal_application_repository.OpsOutcomeSummary:
+    properties:
+      agent_completed_turns:
+        type: integer
+        x-agent: true
+      agent_total_turns:
+        type: integer
+        x-agent: true
+      ai_directives_completed:
+        type: integer
+        x-agent: true
+      automation_runs_failed:
+        type: integer
+        x-agent: true
+      automation_runs_succeeded:
+        type: integer
+        x-agent: true
+      autonomous_completion_rate:
+        type: number
+        x-agent: true
+      avg_cost_micros_per_closed_task:
+        type: integer
+        x-agent: true
+      avg_tokens_per_closed_task:
+        type: integer
+        x-agent: true
+      doc_approved_or_published:
+        type: integer
+        x-agent: true
+      doc_in_review:
+        type: integer
+        x-agent: true
+      human_directives_completed:
+        type: integer
+        x-agent: true
+      scene_breakdown:
+        items:
+          $ref: '#/definitions/github_com_Tencent_WeKnora_internal_application_repository.OpsSceneCostRow'
+        type: array
+        x-agent: true
+      total_closed_tasks:
+        type: integer
+        x-agent: true
+      total_cost_micros:
+        type: integer
+        x-agent: true
+      total_tokens:
+        type: integer
+        x-agent: true
+      workflow_runs_completed:
+        type: integer
+        x-agent: true
+      workflow_runs_failed:
+        type: integer
+        x-agent: true
+      workflow_success_rate:
+        type: number
+        x-agent: true
+    type: object
+  github_com_Tencent_WeKnora_internal_application_repository.OpsReasonCount:
+    properties:
+      count:
+        type: integer
+        x-agent: true
+      reason:
+        type: string
+        x-agent: true
+    type: object
+  github_com_Tencent_WeKnora_internal_application_repository.OpsSceneCostRow:
+    properties:
+      calls:
+        type: integer
+        x-agent: true
+      estimated_cost_micros:
+        type: integer
+        x-agent: true
+      scene:
+        type: string
+        x-agent: true
+      total_tokens:
+        type: integer
+        x-agent: true
+    type: object
+  github_com_Tencent_WeKnora_internal_application_repository.OpsTimelineEvent:
+    properties:
+      attempt:
+        type: integer
+        x-agent: true
+      digest:
+        type: string
+        x-agent: true
+      duration_ms:
+        type: integer
+        x-agent: true
+      error_summary:
+        type: string
+        x-agent: true
+      estimated_cost_micros:
+        type: integer
+        x-agent: true
+      failover_from_model_id:
+        type: string
+        x-agent: true
+      input_tokens:
+        type: integer
+        x-agent: true
+      kind:
+        description: '"tool_step" | "workflow_node" | "llm_call" | "audit_event"'
+        type: string
+        x-agent: true
+      model:
+        type: string
+        x-agent: true
+      model_id:
+        type: string
+        x-agent: true
+      node_id:
+        type: string
+        x-agent: true
+      node_type:
+        type: string
+        x-agent: true
+      output_tokens:
+        type: integer
+        x-agent: true
+      scene:
+        type: string
+        x-agent: true
+      status:
+        type: string
+        x-agent: true
+      timestamp:
+        type: string
+        x-agent: true
+      title:
+        type: string
+        x-agent: true
+      workflow_run_id:
+        type: string
+        x-agent: true
+    type: object
+  github_com_Tencent_WeKnora_internal_application_repository.OpsTraceListItem:
+    properties:
+      agent_id:
+        type: string
+        x-agent: true
+      created_at:
+        type: string
+        x-agent: true
+      duration_ms:
+        type: integer
+        x-agent: true
+      estimated_cost_micros:
+        type: integer
+        x-agent: true
+      failover_count:
+        type: integer
+        x-agent: true
+      outcome:
+        type: string
+        x-agent: true
+      request_id:
+        type: string
+        x-agent: true
+      retry_count:
+        type: integer
+        x-agent: true
+      session_id:
+        type: string
+        x-agent: true
+      source_kind:
+        description: '"agent_turn" | "workflow_run"'
+        type: string
+        x-agent: true
+      tenant_id:
+        type: integer
+        x-agent: true
+      total_steps:
+        type: integer
+        x-agent: true
+      total_tokens:
+        type: integer
+        x-agent: true
+      trace_key:
+        type: string
+        x-agent: true
+      workflow_run_id:
+        type: string
+        x-agent: true
+    type: object
+  github_com_Tencent_WeKnora_internal_application_repository.OpsTraceSummary:
+    properties:
+      audit_event_count:
+        type: integer
+        x-agent: true
+      bottleneck_duration_ms:
+        type: integer
+        x-agent: true
+      bottleneck_kind:
+        type: string
+        x-agent: true
+      bottleneck_name:
+        type: string
+        x-agent: true
+      estimated_cost_micros:
+        type: integer
+        x-agent: true
+      failure_summary:
+        type: string
+        x-agent: true
+      llm_call_count:
+        type: integer
+        x-agent: true
+      model_failover_count:
+        type: integer
+        x-agent: true
+      request_id:
+        type: string
+        x-agent: true
+      session_id:
+        type: string
+        x-agent: true
+      tool_retry_count:
+        type: integer
+        x-agent: true
+      tool_step_count:
+        type: integer
+        x-agent: true
+      total_duration_ms:
+        type: integer
+        x-agent: true
+      total_input_tokens:
+        type: integer
+        x-agent: true
+      total_output_tokens:
+        type: integer
+        x-agent: true
+      workflow_node_count:
+        type: integer
+        x-agent: true
+      workflow_run_ids:
+        items:
+          type: string
+        type: array
+        x-agent: true
+    type: object
+  github_com_Tencent_WeKnora_internal_application_repository.OpsTraceTimeline:
+    properties:
+      events:
+        items:
+          $ref: '#/definitions/github_com_Tencent_WeKnora_internal_application_repository.OpsTimelineEvent'
+        type: array
+        x-agent: true
+      summary:
+        allOf:
+        - $ref: '#/definitions/github_com_Tencent_WeKnora_internal_application_repository.OpsTraceSummary'
+        x-agent: true
+    type: object
+  github_com_Tencent_WeKnora_internal_application_repository.OpsUnansweredCluster:
+    properties:
+      count:
+        type: integer
+      dominant_reason:
+        type: string
+      last_seen_at:
+        type: string
+      question_masked:
+        type: string
+    type: object
+  github_com_Tencent_WeKnora_internal_application_repository.OpsZeroHitDocBrief:
+    properties:
+      created_at:
+        type: string
+        x-agent: true
+      expires_at:
+        type: string
+      hit_count:
+        type: integer
+        x-agent: true
+      knowledge_base_id:
+        type: string
+        x-agent: true
+      knowledge_id:
+        type: string
+        x-agent: true
+      tenant_id:
+        type: integer
+        x-agent: true
+      title:
+        type: string
+        x-agent: true
+    type: object
   github_com_Tencent_WeKnora_internal_application_service.AutomationGrant:
     properties:
       created_at:
@@ -1799,6 +2128,18 @@ definitions:
         type: array
         x-agent: true
     type: object
+  github_com_Tencent_WeKnora_internal_types.ABTestConfig:
+    properties:
+      control:
+        description: control 版本号
+        type: integer
+      split:
+        description: variant 流量比例 (0.0-1.0)
+        type: number
+      variant:
+        description: variant 版本号
+        type: integer
+    type: object
   github_com_Tencent_WeKnora_internal_types.APIKeyScopeType:
     enum:
     - tenant
@@ -1832,6 +2173,25 @@ definitions:
         description: Model that transcribes audio. model.list returns the ids.
         type: string
         x-agent: asr_model_id
+    type: object
+  github_com_Tencent_WeKnora_internal_types.AddDepartmentMemberRequest:
+    properties:
+      create_account:
+        type: boolean
+      email:
+        type: string
+      job_category:
+        $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.JobCategory'
+      job_title:
+        type: string
+      password:
+        type: string
+      role:
+        $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.TenantRole'
+      username:
+        type: string
+    required:
+    - email
     type: object
   github_com_Tencent_WeKnora_internal_types.AdminCreateUserRequest:
     properties:
@@ -3645,6 +4005,16 @@ definitions:
     type: object
   github_com_Tencent_WeKnora_internal_types.CustomAgent:
     properties:
+      ab_test_config:
+        allOf:
+        - $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.ABTestConfig'
+        description: ABTestConfig 存储 A/B 测试配置 JSON；nil 表示关闭。
+      active_prompt_version:
+        description: |-
+          S4：Prompt 版本管理与 A/B 测试。
+          ActivePromptVersion 指向 agent_prompt_versions 中的 version_number；
+          nil 表示使用 Config.SystemPrompt（向后兼容）。
+        type: integer
       avatar:
         description: Avatar/Icon of the agent (emoji or icon name)
         type: string
@@ -4210,12 +4580,16 @@ definitions:
       id:
         type: integer
         x-agent: true
+      is_hq:
+        type: boolean
       member_count:
         type: integer
         x-agent: true
       name:
         type: string
         x-agent: true
+      office_config:
+        $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.TenantOfficeConfig'
       parent_id:
         type: integer
         x-agent: true
@@ -8436,6 +8810,8 @@ definitions:
         items:
           type: string
         type: array
+      create_agent:
+        $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.OfficeQuickSharedAgent'
     type: object
   github_com_Tencent_WeKnora_internal_types.OfficeBrandUpdate:
     properties:
@@ -8591,6 +8967,13 @@ definitions:
     - OfficeStatusGeneratingImage
     - OfficeStatusWaitingApproval
     - OfficeStatusError
+  github_com_Tencent_WeKnora_internal_types.OfficeQuickSharedAgent:
+    properties:
+      description:
+        type: string
+      name:
+        type: string
+    type: object
   github_com_Tencent_WeKnora_internal_types.OfficeSeatKind:
     enum:
     - human
@@ -17529,6 +17912,10 @@ definitions:
     type: object
   internal_handler.tenantAPIKeyCreateResponse:
     properties:
+      agent_ids:
+        items:
+          type: string
+        type: array
       api_key:
         type: string
       capabilities:
@@ -17558,6 +17945,10 @@ definitions:
     type: object
   internal_handler.tenantAPIKeyResponse:
     properties:
+      agent_ids:
+        items:
+          type: string
+        type: array
       api_key:
         type: string
       capabilities:
@@ -18782,6 +19173,29 @@ paths:
       summary: 更新智能体
       tags:
       - 智能体
+  /agents/{id}/ab-test:
+    get:
+      responses: {}
+      summary: 获取 Agent 的 A/B 测试配置
+      tags:
+      - S4-Prompt版本
+    put:
+      responses: {}
+      summary: 设置或清除 Agent 的 A/B 测试配置
+      tags:
+      - S4-Prompt版本
+  /agents/{id}/active-prompt-version:
+    put:
+      responses: {}
+      summary: 设置 Agent 的活跃 prompt 版本
+      tags:
+      - S4-Prompt版本
+  /agents/{id}/api-reference:
+    get:
+      responses: {}
+      summary: 获取指定 Agent 的 OpenAI 兼容对外发布 API 参考文档
+      tags:
+      - S3-AgentAPI发布
   /agents/{id}/copy:
     post:
       consumes:
@@ -18826,6 +19240,23 @@ paths:
         risk: write
         target: agent.get
       x-agent-hint: Copies an agent, settings included; the copy belongs to the user.
+  /agents/{id}/prompt-versions:
+    get:
+      responses: {}
+      summary: 列出 Agent 的所有 prompt 版本
+      tags:
+      - S4-Prompt版本
+    post:
+      responses: {}
+      summary: 创建新的 prompt 版本（不可变）
+      tags:
+      - S4-Prompt版本
+  /agents/{id}/prompt-versions/{version}:
+    get:
+      responses: {}
+      summary: 获取指定 prompt 版本
+      tags:
+      - S4-Prompt版本
   /agents/{id}/shares:
     get:
       parameters:
@@ -20273,6 +20704,12 @@ paths:
         risk: probe
       x-agent-hint: Checks a trigger and returns its next three run times in UTC;
         convert them to the trigger's timezone for the user.
+  /chat/completions:
+    post:
+      responses: {}
+      summary: OpenAI 兼容 Agent 对话补全（支持 stream=false / stream=true SSE）
+      tags:
+      - S3-AgentAPI发布
   /chunker/preview:
     post:
       consumes:
@@ -34003,6 +34440,12 @@ paths:
         role: admin
       x-agent-hint: Documents nobody retrieved in the window, zero-hit first, with
         hit counts. Company admins only. Reads metadata, never file contents.
+  /tenants/{id}/api-keys/{key_id}/usage:
+    get:
+      responses: {}
+      summary: 按 API Key 查询时间范围内的调用用量统计（租户隔离）
+      tags:
+      - S3-AgentAPI发布
   /tenants/{id}/api-principal-config:
     get:
       consumes:
@@ -34122,6 +34565,12 @@ paths:
       summary: 生成 API Playground 测试 JWT
       tags:
       - 空间管理
+  /tenants/{id}/api-usage/summary:
+    get:
+      responses: {}
+      summary: 按租户聚合查询所有 API Key 的调用用量统计
+      tags:
+      - S3-AgentAPI发布
   /tenants/{id}/audit-log:
     get:
       description: 返回该空间最近的审计事件，按 id 倒序。游标分页：将上次响应的 next_cursor 作为下一次请求的 after_id。
@@ -36620,6 +37069,50 @@ paths:
       summary: 团队实时态势 SSE（心跳 + 350ms 节流合并，单用户 ≤3 路）
       tags:
       - OfficeCollaboration
+  /tenants/{id}/operations/blind-spots:
+    get:
+      description: 聚合周期内检索零命中原因分布、点踩反馈分类与非个人库零命中文档（部门管理员物理隔离员工原始提问）。
+      parameters:
+      - description: 空间ID
+        in: path
+        name: id
+        required: true
+        type: string
+        x-agent: dept_tenant_id
+      - description: 统计天数（1-365，默认 30）
+        in: query
+        name: days
+        type: integer
+        x-agent: true
+        x-agent-maximum: "365"
+      - description: 部门空间ID过滤
+        in: query
+        name: department_tenant_id
+        type: integer
+        x-agent: true
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/internal_handler.DataResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/github_com_Tencent_WeKnora_internal_application_repository.OpsBlindSpotSummary'
+              type: object
+      security:
+      - Bearer: []
+      summary: 知识库零命中与点踩高频盲区榜
+      tags:
+      - 运营统计
+      x-agent:
+        id: ops.blind_spots
+        risk: read
+        role: viewer
+      x-agent-hint: 'Knowledge blind-spot summary: unanswered query reason counts,
+        thumbs-down feedback categories, and zero-hit KB documents.'
   /tenants/{id}/operations/departments:
     get:
       description: 把 llm_usage 按部门子租户分组汇总；根部门置顶，无用量部门补 0 行。
@@ -36656,6 +37149,51 @@ paths:
       x-agent-hint: 'Usage rolled up per department: tokens, searches and unanswered
         counts. Company admins see every department; a department admin sees their
         own.'
+  /tenants/{id}/operations/outcomes:
+    get:
+      description: 汇总周期内公文审结、工作流完结、自动化成功、人机指令结案、Agent 自主完结率及单闭环任务平均 Token 与微元成本。
+      parameters:
+      - description: 空间ID
+        in: path
+        name: id
+        required: true
+        type: string
+        x-agent: dept_tenant_id
+      - description: 统计天数（1-365，默认 30）
+        in: query
+        name: days
+        type: integer
+        x-agent: true
+        x-agent-maximum: "365"
+      - description: 部门空间ID过滤
+        in: query
+        name: department_tenant_id
+        type: integer
+        x-agent: true
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/internal_handler.DataResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/github_com_Tencent_WeKnora_internal_application_repository.OpsOutcomeSummary'
+              type: object
+      security:
+      - Bearer: []
+      summary: 真实业务成果核算与单任务成本
+      tags:
+      - 运营统计
+      x-agent:
+        id: ops.outcomes
+        risk: read
+        role: viewer
+      x-agent-hint: Real closed-loop business task outcomes (approved docs, completed
+        workflows, automations, directives, autonomous completion rate) and unit cost
+        per closed task.
   /tenants/{id}/operations/stats:
     get:
       description: 返回时间窗内的 token 计量、服务端搜索次数、无答案记录按原因分布。
@@ -36695,6 +37233,132 @@ paths:
       x-agent-hint: 'Token usage, search volume and unanswered-question breakdown
         for the last N days. Admin view: one department, or the whole company in the
         company workspace.'
+  /tenants/{id}/operations/traces:
+    get:
+      description: 按权限范围列出近期 Agent 回合与工作流运行摘要（支持按状态、慢请求阈值、容灾切换筛选，零对话正文）。
+      parameters:
+      - description: 空间ID
+        in: path
+        name: id
+        required: true
+        type: string
+        x-agent: dept_tenant_id
+      - description: 统计天数（1-365，默认 30）
+        in: query
+        name: days
+        type: integer
+        x-agent: true
+        x-agent-maximum: "365"
+      - description: 部门空间ID过滤
+        in: query
+        name: department_tenant_id
+        type: integer
+        x-agent: true
+      - description: 终点状态过滤（completed|failed|aborted）
+        in: query
+        name: outcome
+        type: string
+        x-agent: true
+      - description: 最低耗时毫秒过滤
+        in: query
+        name: min_duration_ms
+        type: integer
+        x-agent: true
+      - description: 仅看发生模型容灾切备的记录
+        in: query
+        name: has_failover
+        type: boolean
+        x-agent: true
+      - description: 按会话ID精确过滤
+        in: query
+        name: session_id
+        type: string
+        x-agent: true
+      - description: 按请求ID精确过滤
+        in: query
+        name: request_id
+        type: string
+        x-agent: true
+      - description: 返回条数上限（默认 50，最大 100）
+        in: query
+        name: limit
+        type: integer
+        x-agent: true
+        x-agent-maximum: "100"
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/internal_handler.DataResponse'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/github_com_Tencent_WeKnora_internal_application_repository.OpsTraceListItem'
+                  type: array
+              type: object
+      security:
+      - Bearer: []
+      summary: 近期执行轨迹排障列表
+      tags:
+      - 运营统计
+      x-agent:
+        id: ops.traces
+        max_items: 100
+        risk: read
+        role: viewer
+      x-agent-hint: List recent agent turns and workflow execution traces with latency,
+        retries, model failovers, and token cost (privacy-redacted, no raw prompts).
+  /tenants/{id}/operations/traces/timeline:
+    get:
+      description: 按 session_id、request_id 或 workflow_run_id 串联工具轨迹、工作流节点、模型计量与审计事件，定位耗时瓶颈与失败根因（零原文泄露）。
+      parameters:
+      - description: 空间ID
+        in: path
+        name: id
+        required: true
+        type: string
+        x-agent: dept_tenant_id
+      - description: 会话ID
+        in: query
+        name: session_id
+        type: string
+        x-agent: true
+      - description: 请求ID
+        in: query
+        name: request_id
+        type: string
+        x-agent: true
+      - description: 工作流运行ID
+        in: query
+        name: workflow_run_id
+        type: string
+        x-agent: true
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/internal_handler.DataResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/github_com_Tencent_WeKnora_internal_application_repository.OpsTraceTimeline'
+              type: object
+      security:
+      - Bearer: []
+      summary: 跨表统一排障时间线
+      tags:
+      - 运营统计
+      x-agent:
+        id: ops.trace_timeline
+        risk: read
+        role: viewer
+      x-agent-hint: Build a unified troubleshooting timeline across tool steps, workflow
+        nodes, LLM calls, and audit events for a session_id, request_id, or workflow_run_id.
   /tenants/{id}/sessions/{session_id}/files:
     get:
       description: 返回指定会话的临时文件元数据（不含正文）
@@ -37136,6 +37800,42 @@ paths:
         target: org.department_get
       x-agent-hint: Removes a department manager. Company admins only; always asks
         first.
+  /tenants/departments/{id}/members:
+    post:
+      consumes:
+      - application/json
+      description: 公司管理员可为全公司任一活跃部门（含直接新建系统员工账号或拉入已有账号）办理入驻；本部门管理员仅可将已注册账号作为成员拉入本部门。
+      parameters:
+      - description: 目标部门 ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 入驻信息
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.AddDepartmentMemberRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "403":
+          description: Forbidden
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - Bearer: []
+      summary: 添加真实员工账号入驻部门
+      tags:
+      - 组织架构
   /tenants/departments/{id}/status:
     put:
       consumes:
@@ -38567,6 +39267,99 @@ paths:
       summary: Cross-KB wiki search
       tags:
       - Wiki
+  /workflow-runs/{run_id}:
+    get:
+      responses: {}
+      summary: 获取单次工作流运行详情及全部节点执行日志
+      tags:
+      - S1-工作流编排
+  /workflow-runs/{run_id}/cancel:
+    post:
+      responses: {}
+      summary: 取消执行中或待审批的工作流运行
+      tags:
+      - S1-工作流编排
+  /workflow-runs/{run_id}/nodes/{node_id}/approve:
+    post:
+      responses: {}
+      summary: 批准人工审批节点并从断点续跑下游 DAG
+      tags:
+      - S1-工作流编排
+  /workflow-runs/{run_id}/nodes/{node_id}/reject:
+    post:
+      responses: {}
+      summary: 驳回人工审批节点
+      tags:
+      - S1-工作流编排
+  /workflow-runs/{run_id}/stream:
+    get:
+      responses: {}
+      summary: SSE 实时推送工作流运行与节点状态变化
+      tags:
+      - S1-工作流编排
+  /workflows:
+    get:
+      responses: {}
+      summary: 分页列出本租户可视化 Agent 工作流
+      tags:
+      - S1-工作流编排
+    post:
+      responses: {}
+      summary: 创建可视化工作流草稿
+      tags:
+      - S1-工作流编排
+  /workflows/{id}:
+    delete:
+      responses: {}
+      summary: 软删除可视化工作流
+      tags:
+      - S1-工作流编排
+    get:
+      responses: {}
+      summary: 获取单个可视化工作流定义详情
+      tags:
+      - S1-工作流编排
+    put:
+      responses: {}
+      summary: 更新可视化工作流定义（版本递增）
+      tags:
+      - S1-工作流编排
+  /workflows/{id}/publish:
+    post:
+      responses: {}
+      summary: 发布或取消发布可视化工作流（支持 Webhook 密钥生成/轮换）
+      tags:
+      - S1-工作流编排
+  /workflows/{id}/run:
+    post:
+      responses: {}
+      summary: 运行指定可视化工作流
+      tags:
+      - S1-工作流编排
+  /workflows/{id}/runs:
+    get:
+      responses: {}
+      summary: 查询某工作流的历史运行列表
+      tags:
+      - S1-工作流编排
+  /workflows/{id}/webhook:
+    post:
+      responses: {}
+      summary: 通过 Webhook 密钥触发已发布的外部工作流
+      tags:
+      - S1-工作流编排
+  /workflows/templates:
+    get:
+      responses: {}
+      summary: 获取内置可视化工作流起步模板
+      tags:
+      - S1-工作流编排
+  /workflows/validate:
+    post:
+      responses: {}
+      summary: 校验可视化工作流 DAG 结构（防环/节点/边检查）
+      tags:
+      - S1-工作流编排
 securityDefinitions:
   ApiKeyAuth:
     description: API Key 认证：空间 Key 固定访问所属空间；平台 Key 调用空间接口时需同时传 X-Tenant-ID

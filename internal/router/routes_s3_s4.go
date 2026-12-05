@@ -23,6 +23,7 @@ func RegisterPromptVersionRoutes(
 	agentsGroup.PUT("/:id/active-prompt-version", g.OwnedAgentOrAdmin(), h.SetActiveVersion)
 	agentsGroup.GET("/:id/ab-test", g.Viewer(), h.GetABTest)
 	agentsGroup.PUT("/:id/ab-test", g.OwnedAgentOrAdmin(), h.SetABTest)
+	agentsGroup.GET("/:id/release-gate", g.OwnedAgentOrAdmin(), h.PreviewReleaseGate)
 }
 
 // RegisterAgentAPIReferenceRoutes 注册 S3-A8 Per-Agent API 参考文档端点。

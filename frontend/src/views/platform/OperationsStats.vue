@@ -158,7 +158,8 @@ onMounted(load)
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 12px 16px;
 }
 
 .title-row h2 {
@@ -166,6 +167,7 @@ onMounted(load)
   align-items: center;
   gap: 8px;
   margin: 0;
+  white-space: nowrap;
   font-size: var(--app-text-4xl);
   font-weight: 600;
 }
@@ -179,9 +181,20 @@ onMounted(load)
   display: flex;
   align-items: center;
   gap: 12px;
-  /* 任务175/P2：时间窗按钮组与刷新按钮在窄视口（1280）下不换行、不错位。 */
+  /* 任务175/P2：时间窗按钮组与刷新按钮在桌面窄视口（1280）下不换行、不错位。 */
   flex-wrap: nowrap;
   white-space: nowrap;
+}
+
+@media (max-width: 767px) {
+  .operations-container {
+    padding: var(--app-space-4, 16px) 12px var(--app-space-6, 24px);
+  }
+
+  .header-actions {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
 }
 
 .header-subtitle {

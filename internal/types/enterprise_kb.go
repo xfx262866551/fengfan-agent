@@ -234,6 +234,7 @@ type LLMUsage struct {
 	WebFetchRequests    int       `json:"web_fetch_requests"  gorm:"not null;default:0"`
 	Scene               string    `json:"scene"      gorm:"type:varchar(64);index"`
 	SessionID           string    `json:"session_id" gorm:"type:varchar(64)"`
+	RequestID           string    `json:"request_id,omitempty" gorm:"column:request_id;type:varchar(64);not null;default:''"`
 	CreatedAt           time.Time `json:"created_at" gorm:"index:idx_llm_usage_tenant_time,priority:2"`
 
 	// 任务148/149 增量列（全部可空/默认 0，历史数据不破）。

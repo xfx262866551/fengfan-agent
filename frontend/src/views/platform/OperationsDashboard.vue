@@ -85,6 +85,13 @@
       </t-table>
     </div>
 
+    <!-- 阶段 10（任务 201-202 / A108-A109）：真实业务成果核算、知识盲区榜与跨表统一排障轨迹时间线 -->
+    <AgentOpsGovernancePanel
+      ref="governanceRef"
+      :days="props.days"
+      :department-tenant-id="authStore.isCompanyAdmin ? departmentFilter : undefined"
+    />
+
     <!-- 视图三：单人行为流水抽屉 -->
     <t-drawer v-model:visible="activitiesVisible" size="900px"
       :header="activityHeader" :footer="false">
@@ -115,6 +122,8 @@ import { MessagePlugin } from 'tdesign-vue-next'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
 import { listDepartments, type Department } from '@/api/organization/departments'
+import { getAgentOpsCopy } from '@/i18n/agentOpsCopy'
+import AgentOpsGovernancePanel from './AgentOpsGovernancePanel.vue'
 import {
   buildCsv,
   downloadCsv,
@@ -137,8 +146,9 @@ import {
  */
 const props = defineProps<{ days: number }>()
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const authStore = useAuthStore()
+const opsCopy = computed(() => getAgentOpsCopy(locale.value))
 
 const overview = ref<OpsOverview | null>(null)
 const users = ref<OpsUserRow[]>([])
@@ -155,6 +165,7 @@ const userSearch = ref('')
 const userOrder = ref('cost')
 const departmentFilter = ref<number | undefined>(undefined)
 const departments = ref<Department[]>([])
+const governanceRef = ref<InstanceType<typeof AgentOpsGovernancePanel> | null>(null)
 
 const formatNumber = (value: number | undefined): string =>
   typeof value === 'number' ? value.toLocaleString() : '0'
@@ -177,9 +188,9 @@ const sceneLabels = computed<Record<string, string>>(() => ({
   kb_rerank: t('operations.scenes.kbRerank'),
   vlm_vision: t('operations.scenes.vlmVision'),
   asr_voice: t('operations.scenes.asrVoice'),
-  workflow: 'Agent 工作流',
-  eval: '深度评测',
-  api: '对外 API',
+  workflow: opsCopy.value.outcomes.sceneWorkflow,
+  eval: opsCopy.value.outcomes.sceneEval,
+  api: opsCopy.value.outcomes.sceneApi,
   // 历史数据里的旧标签，保留映射避免显示生肉。
   knowledge_qa: t('operations.scenes.chatRag'),
 }))
@@ -406,7 +417,7 @@ async function loadDepartments() {
 }
 
 async function reloadAll() {
-  await Promise.all([loadOverview(), loadUsers(), loadModels()])
+  await Promise.all([loadOverview(), loadUsers(), loadModels(), governanceRef.value?.reload?.()])
 }
 
 defineExpose({ reload: reloadAll })

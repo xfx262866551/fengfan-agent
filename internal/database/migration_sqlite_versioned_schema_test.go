@@ -87,6 +87,7 @@ var versionedSQLiteTables = []string{
 	// 000089 S2 evaluation platform deepening (versioned 000185)
 	"eval_deep_runs",
 	"eval_prompt_candidates",
+	"agent_trajectories",
 }
 
 // versionedSQLiteColumns maps each existing table to the columns that the
@@ -102,7 +103,10 @@ var versionedSQLiteColumns = map[string][]string{
 	"tenant_api_keys":       {"agent_ids", "created_by"},                                                                                    // 000088 (S3), 000090
 	"api_key_usage_records": {"session_id", "request_id", "is_estimated"},                                                                   // 000090 (S3)
 	"workflow_definitions":  {"published_by"},                                                                                               // 000090 (S1)
-	"workflow_runs":         {"graph_snapshot"},                                                                                             // 000090 (S1)
+	"workflow_runs":         {"graph_snapshot", "session_id", "request_id"},                                                                 // 000090 (S1), 000091 (任务201)
+	"eval_deep_runs":        {"agent_id", "prompt_version", "workflow_id", "workflow_version"},                                              // 000091 (任务200/A107)
+	"agent_trajectories":    {"request_id"},                                                                                                 // 000091 (任务201/A108)
+	"llm_usage":             {"request_id"},                                                                                                 // 000091 (任务201/A108)
 	"automations":           {"model_id", "office_seat_enabled"},                                                                            // 000049, 000085
 	"supervisor_directives": {"target_kind", "target_entity_id", "execution_session_id"},                                                    // 000086 (任务194/A105)
 	"users":                 {"is_system_admin", "tokens_revoked_after"},                                                                    // 000053, 000171
@@ -159,7 +163,8 @@ var versionedSQLiteColumns = map[string][]string{
 // S3+S4 新增 000088_s3_s4_api_and_prompt_versions → 87 升到 88。
 // S2 新增 000089_eval_platform_s2 → 88 升到 89。
 // S1-S4 审计修复新增 000090_s1_s4_audit_remediation → 89 升到 90。
-const expectedSQLiteMigrationVersion = 90
+// 阶段10 任务200-201 新增 000091_agentops_gate_and_trace → 90 升到 91。
+const expectedSQLiteMigrationVersion = 91
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)

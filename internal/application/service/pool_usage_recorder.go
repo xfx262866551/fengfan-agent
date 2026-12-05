@@ -136,6 +136,7 @@ func (r *poolUsageRecorder) toRow(ctx context.Context, rec pool.UsageRecord) *ty
 		scene = types.SceneChatRAG
 	}
 	sessionID, _ := types.SessionIDFromContext(ctx)
+	reqID, _ := types.RequestIDFromContext(ctx)
 	// 任务149：模型类型与单位数由上报方给出。聊天池不填 → KnowledgeQA + 0，
 	// 与改动前完全一致；Embedding/Rerank/VLM/ASR 各填自己的类型与非 Token 单位。
 	modelType := rec.ModelType
@@ -155,6 +156,7 @@ func (r *poolUsageRecorder) toRow(ctx context.Context, rec pool.UsageRecord) *ty
 		CacheCreationTokens: int64(rec.Usage.CacheWriteTokens),
 		Scene:               scene,
 		SessionID:           sessionID,
+		RequestID:           reqID,
 		CreatedAt:           time.Now(),
 		// 任务148 新增：真实成员归因（绝不含 pool:<id>）。
 		ModelID:             rec.MemberID,

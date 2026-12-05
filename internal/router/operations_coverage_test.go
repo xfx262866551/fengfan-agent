@@ -52,9 +52,13 @@ var requiredEnterpriseOperations = map[string]operations.Risk{
 	"document_workflow.reject":     operations.RiskWrite,
 	"document_workflow.publish":    operations.RiskWrite,
 
-	// 3) 运营/预算/质量/健康/审计（读为主，点踩转 FAQ 为写）
+	// 3) 运营/预算/质量/健康/审计（读为主，点踩转 FAQ 为写；含阶段 10 跨表轨迹、成果核算与盲区榜）
 	"ops.stats":              operations.RiskRead,
 	"ops.department_stats":   operations.RiskRead,
+	"ops.traces":             operations.RiskRead,
+	"ops.trace_timeline":     operations.RiskRead,
+	"ops.outcomes":           operations.RiskRead,
+	"ops.blind_spots":        operations.RiskRead,
 	"quality.zero_hit_docs":  operations.RiskRead,
 	"audit.list":             operations.RiskRead,
 	"budget.my_status":       operations.RiskRead,

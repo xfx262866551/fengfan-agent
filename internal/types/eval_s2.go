@@ -35,6 +35,10 @@ const (
 type EvalDeepRun struct {
 	ID                 string          `gorm:"column:id;type:varchar(36);primaryKey" json:"id"`
 	TenantID           uint64          `gorm:"column:tenant_id;not null;index" json:"tenant_id"`
+	AgentID            string          `gorm:"column:agent_id;type:varchar(64);not null;default:''" json:"agent_id,omitempty"`
+	PromptVersion      int             `gorm:"column:prompt_version;not null;default:0" json:"prompt_version,omitempty"`
+	WorkflowID         string          `gorm:"column:workflow_id;type:varchar(64);not null;default:''" json:"workflow_id,omitempty"`
+	WorkflowVersion    int             `gorm:"column:workflow_version;not null;default:0" json:"workflow_version,omitempty"`
 	SuiteType          EvalSuiteType   `gorm:"column:suite_type;type:varchar(32);not null" json:"suite_type"`
 	GoldenSet          string          `gorm:"column:golden_set;type:varchar(255);not null;default:''" json:"golden_set"`
 	Status             EvalRunStatus   `gorm:"column:status;type:varchar(16);not null;default:'running'" json:"status"`

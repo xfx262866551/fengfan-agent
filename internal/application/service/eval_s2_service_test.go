@@ -56,6 +56,10 @@ func openEvalS2TestDB(t *testing.T) *gorm.DB {
 		CREATE TABLE eval_deep_runs (
 			id TEXT PRIMARY KEY,
 			tenant_id INTEGER NOT NULL DEFAULT 0,
+			agent_id TEXT NOT NULL DEFAULT '',
+			prompt_version INTEGER NOT NULL DEFAULT 0,
+			workflow_id TEXT NOT NULL DEFAULT '',
+			workflow_version INTEGER NOT NULL DEFAULT 0,
 			suite_type TEXT NOT NULL,
 			golden_set TEXT NOT NULL DEFAULT '',
 			status TEXT NOT NULL DEFAULT 'running',

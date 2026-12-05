@@ -197,6 +197,121 @@ func (r *EvalS2Repository) GetDeepRun(
 	return &row, nil
 }
 
+// FindLatestCompletedAgentRun returns the most recent completed deep evaluation run
+// bound to (agentID, promptVersion) within tenantIDs, hydrated with summary and case metrics.
+func (r *EvalS2Repository) FindLatestCompletedAgentRun(
+	ctx context.Context,
+	tenantIDs []uint64,
+	agentID string,
+	promptVersion int,
+) (*types.EvalDeepRun, error) {
+	if len(tenantIDs) == 0 || strings.TrimSpace(agentID) == "" || promptVersion <= 0 {
+		return nil, gorm.ErrRecordNotFound
+	}
+	var row types.EvalDeepRun
+	if err := r.db.WithContext(ctx).
+		Where("tenant_id IN ? AND agent_id = ? AND prompt_version = ? AND status = ?",
+			tenantIDs, strings.TrimSpace(agentID), promptVersion, types.EvalRunCompleted).
+		Order("created_at DESC, id DESC").
+		First(&row).Error; err != nil {
+		return nil, err
+	}
+	hydrateDeepRun(&row, true)
+	return &row, nil
+}
+
+// FindBaselineAgentRun resolves the comparison baseline run for an agent prompt release:
+// prefers preferVersion (e.g. currently active version) on the same suiteType, falling back to
+// the latest completed run of another version on the same suiteType.
+func (r *EvalS2Repository) FindBaselineAgentRun(
+	ctx context.Context,
+	tenantIDs []uint64,
+	agentID string,
+	suiteType types.EvalSuiteType,
+	excludeRunID string,
+	candidateVersion int,
+	preferVersion int,
+) (*types.EvalDeepRun, error) {
+	if len(tenantIDs) == 0 || strings.TrimSpace(agentID) == "" {
+		return nil, gorm.ErrRecordNotFound
+	}
+	agentID = strings.TrimSpace(agentID)
+	if preferVersion > 0 && preferVersion != candidateVersion {
+		var preferred types.EvalDeepRun
+		err := r.db.WithContext(ctx).
+			Where("tenant_id IN ? AND agent_id = ? AND prompt_version = ? AND suite_type = ? AND status = ? AND id <> ?",
+				tenantIDs, agentID, preferVersion, suiteType, types.EvalRunCompleted, excludeRunID).
+			Order("created_at DESC, id DESC").
+			First(&preferred).Error
+		if err == nil {
+			hydrateDeepRun(&preferred, true)
+			return &preferred, nil
+		}
+	}
+	var fallback types.EvalDeepRun
+	q := r.db.WithContext(ctx).
+		Where("tenant_id IN ? AND agent_id = ? AND suite_type = ? AND status = ? AND id <> ?",
+			tenantIDs, agentID, suiteType, types.EvalRunCompleted, excludeRunID)
+	if candidateVersion > 0 {
+		q = q.Where("prompt_version <> ?", candidateVersion)
+	}
+	if err := q.Order("created_at DESC, id DESC").First(&fallback).Error; err != nil {
+		return nil, err
+	}
+	hydrateDeepRun(&fallback, true)
+	return &fallback, nil
+}
+
+// FindLatestCompletedWorkflowRun returns the most recent completed deep evaluation run
+// bound to (workflowID, workflowVersion) within tenantIDs.
+func (r *EvalS2Repository) FindLatestCompletedWorkflowRun(
+	ctx context.Context,
+	tenantIDs []uint64,
+	workflowID string,
+	workflowVersion int,
+) (*types.EvalDeepRun, error) {
+	if len(tenantIDs) == 0 || strings.TrimSpace(workflowID) == "" || workflowVersion <= 0 {
+		return nil, gorm.ErrRecordNotFound
+	}
+	var row types.EvalDeepRun
+	if err := r.db.WithContext(ctx).
+		Where("tenant_id IN ? AND workflow_id = ? AND workflow_version = ? AND status = ?",
+			tenantIDs, strings.TrimSpace(workflowID), workflowVersion, types.EvalRunCompleted).
+		Order("created_at DESC, id DESC").
+		First(&row).Error; err != nil {
+		return nil, err
+	}
+	hydrateDeepRun(&row, true)
+	return &row, nil
+}
+
+// FindBaselineWorkflowRun returns the latest completed deep evaluation run of an earlier
+// workflow version on the same suiteType within tenantIDs.
+func (r *EvalS2Repository) FindBaselineWorkflowRun(
+	ctx context.Context,
+	tenantIDs []uint64,
+	workflowID string,
+	suiteType types.EvalSuiteType,
+	excludeRunID string,
+	currentVersion int,
+) (*types.EvalDeepRun, error) {
+	if len(tenantIDs) == 0 || strings.TrimSpace(workflowID) == "" {
+		return nil, gorm.ErrRecordNotFound
+	}
+	q := r.db.WithContext(ctx).
+		Where("tenant_id IN ? AND workflow_id = ? AND suite_type = ? AND status = ? AND id <> ?",
+			tenantIDs, strings.TrimSpace(workflowID), suiteType, types.EvalRunCompleted, excludeRunID)
+	if currentVersion > 1 {
+		q = q.Where("workflow_version < ? AND workflow_version > 0", currentVersion)
+	}
+	var row types.EvalDeepRun
+	if err := q.Order("workflow_version DESC, created_at DESC, id DESC").First(&row).Error; err != nil {
+		return nil, err
+	}
+	hydrateDeepRun(&row, true)
+	return &row, nil
+}
+
 // PruneDeepRuns keeps at most keep latest deep runs per tenant.
 func (r *EvalS2Repository) PruneDeepRuns(ctx context.Context, tenantID uint64, keep int) error {
 	if keep <= 0 {

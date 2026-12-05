@@ -117,6 +117,30 @@ func TestEnterpriseReadOperationsProjectRealResponses(t *testing.T) {
 			body:   `{"success":true,"data":[{"grant_key":"g1","label":"读取客户表","risk":"write","lapse":"审批已过期"}]}`,
 			fields: []string{"读取客户表"},
 		},
+		{
+			// 阶段10 任务201：近期执行轨迹摘要投影。
+			id:     "ops.traces",
+			body:   `{"success":true,"data":[{"trace_key":"traj:1","source_kind":"agent_turn","tenant_id":11,"session_id":"sess-1","request_id":"req-1","outcome":"completed","total_steps":3,"retry_count":1,"failover_count":0,"total_tokens":420,"estimated_cost_micros":840,"duration_ms":1250,"created_at":"2026-12-06T00:00:00Z"}]}`,
+			fields: []string{"sess-1", "agent_turn"},
+		},
+		{
+			// 阶段10 任务201：跨表统一排障时间线投影。
+			id:     "ops.trace_timeline",
+			body:   `{"success":true,"data":{"summary":{"session_id":"sess-1","total_duration_ms":980,"bottleneck_kind":"tool_step","bottleneck_name":"search_knowledge","bottleneck_duration_ms":650},"events":[{"kind":"tool_step","title":"search_knowledge","status":"completed","duration_ms":650,"timestamp":"2026-12-06T00:00:00Z"}]}}`,
+			fields: []string{"search_knowledge", "tool_step"},
+		},
+		{
+			// 阶段10 任务202：真实业务成果核算与单任务成本投影。
+			id:     "ops.outcomes",
+			body:   `{"success":true,"data":{"doc_approved_or_published":5,"workflow_runs_completed":8,"automation_runs_succeeded":3,"human_directives_completed":4,"ai_directives_completed":2,"agent_completed_turns":10,"agent_total_turns":10,"autonomous_completion_rate":100,"total_closed_tasks":32,"total_tokens":64000,"total_cost_micros":128000,"avg_tokens_per_closed_task":2000,"avg_cost_micros_per_closed_task":4000,"scene_breakdown":[{"scene":"chat_agent","calls":20,"total_tokens":40000,"estimated_cost_micros":80000}]}}`,
+			fields: []string{"chat_agent", "4000"},
+		},
+		{
+			// 阶段10 任务202：知识盲区榜投影（确保 top_unanswered_clusters 不被暴露进投影）。
+			id:     "ops.blind_spots",
+			body:   `{"success":true,"data":{"total_no_answer":6,"no_answer_by_reason":[{"reason":"no_results","count":4}],"total_thumbs_down":3,"pending_thumbs_down":2,"promoted_faq_count":1,"thumbs_down_by_reason":[{"reason":"outdated","count":2}],"zero_hit_doc_count":1,"zero_hit_docs":[{"knowledge_id":"k1","title":"报销制度2024","knowledge_base_id":"kb1","tenant_id":11,"hit_count":0,"created_at":"2026-12-06T00:00:00Z"}],"top_unanswered_clusters":[{"question_masked":"机密员工提问不应进助手投影","count":4,"dominant_reason":"no_results","last_seen_at":"2026-12-06T00:00:00Z"}]}}`,
+			fields: []string{"报销制度2024", "no_results"},
+		},
 	}
 
 	for _, tc := range cases {
@@ -124,6 +148,9 @@ func TestEnterpriseReadOperationsProjectRealResponses(t *testing.T) {
 			got := projectSample(t, tc.id, tc.body)
 			for _, field := range tc.fields {
 				assert.Contains(t, got, field, "%s 投影丢失关键字段 %q", tc.id, field)
+			}
+			if tc.id == "ops.blind_spots" {
+				assert.NotContains(t, got, "机密员工提问不应进助手投影", "ops.blind_spots 严禁将用户提问文本暴露进 @x-agent 投影")
 			}
 		})
 	}

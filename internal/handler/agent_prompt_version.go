@@ -41,6 +41,14 @@ func promptVersionScope(c *gin.Context) (uint64, string, bool) {
 }
 
 func writePromptVersionError(c *gin.Context, err error) {
+	if blocked, ok := service.IsReleaseGateBlocked(err); ok {
+		c.JSON(http.StatusConflict, gin.H{
+			"success":     false,
+			"error":       blocked.Error(),
+			"gate_result": blocked.Verdict,
+		})
+		return
+	}
 	if errors.Is(err, service.ErrPromptAgentNotFound) || errors.Is(err, repository.ErrPromptVersionNotFound) {
 		c.JSON(http.StatusNotFound, gin.H{"success": false, "error": err.Error()})
 		return
@@ -63,7 +71,6 @@ func writePromptVersionError(c *gin.Context, err error) {
 // ListVersions godoc
 // @Summary 列出 Agent 的所有 prompt 版本
 // @Tags S4-Prompt版本
-// @x-agent read
 // @Router /agents/{id}/prompt-versions [get]
 func (h *AgentPromptVersionHandler) ListVersions(c *gin.Context) {
 	tenantID, _, ok := promptVersionScope(c)
@@ -87,7 +94,6 @@ func (h *AgentPromptVersionHandler) ListVersions(c *gin.Context) {
 // CreateVersion godoc
 // @Summary 创建新的 prompt 版本（不可变）
 // @Tags S4-Prompt版本
-// @x-agent write
 // @Router /agents/{id}/prompt-versions [post]
 func (h *AgentPromptVersionHandler) CreateVersion(c *gin.Context) {
 	tenantID, userID, ok := promptVersionScope(c)
@@ -114,7 +120,6 @@ func (h *AgentPromptVersionHandler) CreateVersion(c *gin.Context) {
 // GetVersion godoc
 // @Summary 获取指定 prompt 版本
 // @Tags S4-Prompt版本
-// @x-agent read
 // @Router /agents/{id}/prompt-versions/{version} [get]
 func (h *AgentPromptVersionHandler) GetVersion(c *gin.Context) {
 	tenantID, _, ok := promptVersionScope(c)
@@ -138,7 +143,6 @@ func (h *AgentPromptVersionHandler) GetVersion(c *gin.Context) {
 // SetActiveVersion godoc
 // @Summary 设置 Agent 的活跃 prompt 版本
 // @Tags S4-Prompt版本
-// @x-agent write
 // @Router /agents/{id}/active-prompt-version [put]
 func (h *AgentPromptVersionHandler) SetActiveVersion(c *gin.Context) {
 	tenantID, _, ok := promptVersionScope(c)
@@ -163,7 +167,6 @@ func (h *AgentPromptVersionHandler) SetActiveVersion(c *gin.Context) {
 // GetABTest godoc
 // @Summary 获取 Agent 的 A/B 测试配置
 // @Tags S4-Prompt版本
-// @x-agent read
 // @Router /agents/{id}/ab-test [get]
 func (h *AgentPromptVersionHandler) GetABTest(c *gin.Context) {
 	tenantID, _, ok := promptVersionScope(c)
@@ -182,7 +185,6 @@ func (h *AgentPromptVersionHandler) GetABTest(c *gin.Context) {
 // SetABTest godoc
 // @Summary 设置或清除 Agent 的 A/B 测试配置
 // @Tags S4-Prompt版本
-// @x-agent write
 // @Router /agents/{id}/ab-test [put]
 func (h *AgentPromptVersionHandler) SetABTest(c *gin.Context) {
 	tenantID, _, ok := promptVersionScope(c)
@@ -206,18 +208,39 @@ func (h *AgentPromptVersionHandler) SetABTest(c *gin.Context) {
 			}
 		}
 	}
-	if err := h.svc.SetABTest(c.Request.Context(), tenantID, agentID, body); err != nil {
-		writePromptVersionError(c, err)
-		return
-	}
-	// S4 P2: Optional atomic winner promotion when closing an A/B experiment.
+	// S4 P2 + 任务200/A107: Atomic winner promotion checks release gate BEFORE clearing running A/B test.
 	if body == nil && rawBody.PromoteVersion > 0 {
-		if err := h.svc.SetActiveVersion(c.Request.Context(), tenantID, agentID, rawBody.PromoteVersion); err != nil {
+		if err := h.svc.PromoteABWinner(c.Request.Context(), tenantID, agentID, rawBody.PromoteVersion); err != nil {
 			writePromptVersionError(c, err)
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"success": true, "data": nil, "active_version": rawBody.PromoteVersion})
 		return
 	}
+	if err := h.svc.SetABTest(c.Request.Context(), tenantID, agentID, body); err != nil {
+		writePromptVersionError(c, err)
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": body})
+}
+
+// PreviewReleaseGate GET /api/v1/agents/:id/release-gate?version=N
+// 只读预检指定候选 Prompt 版本的发布前评测门禁状态。
+func (h *AgentPromptVersionHandler) PreviewReleaseGate(c *gin.Context) {
+	tenantID, _, ok := promptVersionScope(c)
+	if !ok {
+		return
+	}
+	agentID := c.Param("id")
+	versionNum, err := strconv.Atoi(c.Query("version"))
+	if err != nil || versionNum <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "positive query param version is required"})
+		return
+	}
+	verdict, err := h.svc.PreviewReleaseGate(c.Request.Context(), tenantID, agentID, versionNum)
+	if err != nil {
+		writePromptVersionError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": verdict})
 }

@@ -1,4 +1,5 @@
 import { get, post, put } from '@/utils/request'
+import type { ReleaseGateVerdict } from '@/api/eval'
 
 export interface AgentPromptVersion {
   id: string
@@ -89,6 +90,17 @@ export async function setAgentABTest(
 export async function getAgentAPIReference(agentId: string): Promise<AgentAPIReferenceDoc> {
   const res = await get<{ success: boolean; data: AgentAPIReferenceDoc }>(
     `/api/v1/agents/${encodeURIComponent(agentId)}/api-reference`,
+  )
+  return res.data
+}
+
+export async function previewAgentPromptReleaseGate(
+  agentId: string,
+  version: number,
+): Promise<ReleaseGateVerdict> {
+  const res = await get<{ success: boolean; data: ReleaseGateVerdict }>(
+    `/api/v1/agents/${encodeURIComponent(agentId)}/release-gate`,
+    { params: { version } },
   )
   return res.data
 }

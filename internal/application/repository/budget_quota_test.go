@@ -69,6 +69,7 @@ func setupBudgetQuotaTestDB(t *testing.T) *gorm.DB {
 			web_fetch_requests INTEGER NOT NULL DEFAULT 0,
 			scene VARCHAR(64),
 			session_id VARCHAR(64),
+			request_id VARCHAR(64) NOT NULL DEFAULT '',
 			created_at DATETIME NOT NULL,
 			model_id VARCHAR(64),
 			model_type VARCHAR(24),

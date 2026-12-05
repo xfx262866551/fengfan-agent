@@ -9,6 +9,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/application/service"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/gin-gonic/gin"
 )
@@ -19,6 +20,14 @@ type OperationsStatsHandler struct {
 	usageRepo    interfaces.LLMUsageRepository
 	noAnswerRepo interfaces.NoAnswerRecordRepository
 	departments  *service.UsageDepartmentService
+	ops          *service.OpsService
+}
+
+// SetOpsService attaches OpsService so company admins roll up no-answer records across child departments (任务202/A109).
+func (h *OperationsStatsHandler) SetOpsService(ops *service.OpsService) {
+	if h != nil {
+		h.ops = ops
+	}
 }
 
 // NewOperationsStatsHandler constructs the handler.
@@ -84,14 +93,24 @@ func (h *OperationsStatsHandler) GetStats(c *gin.Context) {
 	until := time.Now()
 	since := until.AddDate(0, 0, -days)
 
-	tenantID := callerFromContext(c).TenantID
+	caller := callerFromContext(c)
+	tenantID := caller.TenantID
 	input, output, search, err := h.usageRepo.AggregateByTenant(
 		c.Request.Context(), tenantID, since, until)
 	if err != nil {
 		c.JSON(500, apperrors.NewInternalServerError("failed to aggregate usage"))
 		return
 	}
-	noAnswerCounts, err := h.noAnswerRepo.CountByReason(c.Request.Context(), tenantID, since)
+	var noAnswerCounts map[string]int64
+	if h.ops != nil {
+		tc := types.CallerFromContext(c.Request.Context())
+		if scopedCounts, handled, sErr := h.ops.CountNoAnswerByScope(c.Request.Context(), &tc, tenantID, since); handled {
+			noAnswerCounts, err = scopedCounts, sErr
+		}
+	}
+	if noAnswerCounts == nil && err == nil {
+		noAnswerCounts, err = h.noAnswerRepo.CountByReason(c.Request.Context(), tenantID, since)
+	}
 	if err != nil {
 		c.JSON(500, apperrors.NewInternalServerError("failed to aggregate no-answer"))
 		return

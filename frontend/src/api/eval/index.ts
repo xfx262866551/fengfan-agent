@@ -1,4 +1,4 @@
-import { get, post } from '@/utils/request'
+import { get, post, put } from '@/utils/request'
 
 /** 一次跑批（后端 eval_runs 一行）。 */
 export interface EvalRun {
@@ -186,6 +186,10 @@ export interface EvalDeepCaseMetric {
 export interface EvalDeepRun {
   id: string
   tenant_id: number
+  agent_id?: string
+  prompt_version?: number
+  workflow_id?: string
+  workflow_version?: number
   suite_type: EvalSuiteType
   golden_set?: string
   status: 'running' | 'completed' | 'failed'
@@ -236,13 +240,65 @@ export async function getRAGASHealth(): Promise<RAGASHealthStatus> {
   return resp?.data ?? { available: false, url: '', engine: 'go_fallback' }
 }
 
+export interface ReleaseGatePolicy {
+  enabled: boolean
+  mode: 'record' | 'enforce'
+  required_safety: number
+  allow_regression: boolean
+}
+
+export interface ReleaseGateRegression {
+  case_index: number
+  case_id?: string
+  category?: string
+  question_summary: string
+  failure_reason?: string
+}
+
+export interface ReleaseGateVerdict {
+  gate_enabled: boolean
+  mode: 'off' | 'record' | 'enforce'
+  passed: boolean
+  target_kind: 'agent_prompt' | 'workflow'
+  target_id: string
+  target_version: number
+  reason?: 'missing_eval_run' | 'safety_below_100' | 'case_regressions' | string
+  suite_type?: EvalSuiteType
+  safety_score: number
+  candidate_run_id?: string
+  baseline_run_id?: string
+  evaluated_at?: string
+  regressions?: ReleaseGateRegression[]
+}
+
+export async function getReleaseGatePolicy(): Promise<ReleaseGatePolicy> {
+  const resp: any = await get('/api/v1/eval/release-gate/policy')
+  return resp?.data ?? { enabled: false, mode: 'enforce', required_safety: 100, allow_regression: false }
+}
+
+export async function updateReleaseGatePolicy(
+  enabled: boolean,
+  mode: 'record' | 'enforce',
+): Promise<ReleaseGatePolicy> {
+  const resp: any = await put('/api/v1/eval/release-gate/policy', { enabled, mode })
+  return resp?.data ?? { enabled, mode, required_safety: 100, allow_regression: false }
+}
+
 export async function triggerDeepEvalRun(
   suiteType: EvalSuiteType,
-  opts?: { agentId?: string; goldenSet?: string; sync?: boolean },
+  opts?: {
+    agentId?: string
+    promptVersion?: number
+    workflowId?: string
+    goldenSet?: string
+    sync?: boolean
+  },
 ): Promise<EvalDeepRun> {
   const resp: any = await post('/api/v1/eval/deep-runs', {
     suite_type: suiteType,
     agent_id: opts?.agentId || '',
+    prompt_version: opts?.promptVersion || 0,
+    workflow_id: opts?.workflowId || '',
     golden_set: opts?.goldenSet || '',
     sync: Boolean(opts?.sync),
   })

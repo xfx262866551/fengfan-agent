@@ -106,14 +106,19 @@ func ValidateGoldenSetPath(requested, defaultPath string) (string, error) {
 
 // DeepEvalRunRequest configures an S2 deep evaluation run (rag_judge | nl2sql | ragas).
 type DeepEvalRunRequest struct {
-	TenantID       uint64
-	AgentID        string
-	SuiteType      types.EvalSuiteType
-	TriggerKind    types.EvalTriggerKind
-	TriggeredBy    string
-	GoldenSet      string
-	RAGCases       []EvalCase
-	SuperviseKBIDs []string
+	TenantID        uint64
+	AgentID         string
+	PromptVersion   int
+	WorkflowID      string
+	WorkflowVersion int
+	SuiteType       types.EvalSuiteType
+	TriggerKind     types.EvalTriggerKind
+	TriggeredBy     string
+	GoldenSet       string
+	RAGCases        []EvalCase
+	SuperviseKBIDs  []string
+
+	resolvedPromptOverride string
 }
 
 // CreatePromptCandidateInput creates a DSPy/offline-optimized candidate prompt for review.
@@ -147,6 +152,9 @@ type EvalS2Service struct {
 	repo            *repository.EvalS2Repository
 	ragasClient     *RAGASClient
 	promptSvc       *AgentPromptVersionService
+	workflowRepo    *repository.AgentWorkflowRepository
+	tenantSvc       interfaces.TenantService
+	releaseGate     *ReleaseGateChecker
 	modelSvc        interfaces.ModelService
 	auditSvc        interfaces.AuditLogService
 	langfuseMgr     *langfuse.Manager
@@ -186,6 +194,35 @@ func (s *EvalS2Service) SetAuditService(audit interfaces.AuditLogService) {
 	}
 }
 
+// SetWorkflowRepository attaches workflow definition lookup for workflow-bound release-gate evaluations (任务200/A107).
+func (s *EvalS2Service) SetWorkflowRepository(wfRepo *repository.AgentWorkflowRepository) {
+	if s != nil {
+		s.workflowRepo = wfRepo
+	}
+}
+
+// SetTenantService attaches tenant hierarchy lookup so company admins can evaluate child-department agents/workflows.
+func (s *EvalS2Service) SetTenantService(ts interfaces.TenantService) {
+	if s != nil {
+		s.tenantSvc = ts
+	}
+}
+
+// SetReleaseGate attaches the AgentOps release-gate checker (任务200/A107).
+func (s *EvalS2Service) SetReleaseGate(gate *ReleaseGateChecker) {
+	if s != nil {
+		s.releaseGate = gate
+	}
+}
+
+// ReleaseGate exposes the configured ReleaseGateChecker for policy read/update endpoints.
+func (s *EvalS2Service) ReleaseGate() *ReleaseGateChecker {
+	if s == nil {
+		return nil
+	}
+	return s.releaseGate
+}
+
 // RecoverInterruptedRuns clears zombie running deep-eval locks left over from a prior server restart.
 func (s *EvalS2Service) RecoverInterruptedRuns(ctx context.Context) {
 	if s == nil || s.repo == nil {
@@ -215,14 +252,21 @@ func (s *EvalS2Service) StartDeepRunAsync(ctx context.Context, req DeepEvalRunRe
 	if !req.SuiteType.IsValid() {
 		return nil, fmt.Errorf("invalid suite_type %q (want rag_judge|nl2sql|ragas)", req.SuiteType)
 	}
+	if err := s.prepareDeepRunTarget(ctx, &req); err != nil {
+		return nil, err
+	}
 	run := &types.EvalDeepRun{
-		TenantID:    req.TenantID,
-		SuiteType:   req.SuiteType,
-		GoldenSet:   req.GoldenSet,
-		Status:      types.EvalRunRunning,
-		TriggerKind: req.TriggerKind,
-		TriggeredBy: req.TriggeredBy,
-		CreatedAt:   time.Now().UTC(),
+		TenantID:        req.TenantID,
+		AgentID:         req.AgentID,
+		PromptVersion:   req.PromptVersion,
+		WorkflowID:      req.WorkflowID,
+		WorkflowVersion: req.WorkflowVersion,
+		SuiteType:       req.SuiteType,
+		GoldenSet:       req.GoldenSet,
+		Status:          types.EvalRunRunning,
+		TriggerKind:     req.TriggerKind,
+		TriggeredBy:     req.TriggeredBy,
+		CreatedAt:       time.Now().UTC(),
 	}
 	if err := s.repo.StartDeepRun(ctx, run); err != nil {
 		return nil, err
@@ -237,20 +281,143 @@ func (s *EvalS2Service) RunDeepSync(ctx context.Context, req DeepEvalRunRequest)
 	if !req.SuiteType.IsValid() {
 		return nil, fmt.Errorf("invalid suite_type %q", req.SuiteType)
 	}
+	if err := s.prepareDeepRunTarget(ctx, &req); err != nil {
+		return nil, err
+	}
 	run := &types.EvalDeepRun{
-		TenantID:    req.TenantID,
-		SuiteType:   req.SuiteType,
-		GoldenSet:   req.GoldenSet,
-		Status:      types.EvalRunRunning,
-		TriggerKind: req.TriggerKind,
-		TriggeredBy: req.TriggeredBy,
-		CreatedAt:   time.Now().UTC(),
+		TenantID:        req.TenantID,
+		AgentID:         req.AgentID,
+		PromptVersion:   req.PromptVersion,
+		WorkflowID:      req.WorkflowID,
+		WorkflowVersion: req.WorkflowVersion,
+		SuiteType:       req.SuiteType,
+		GoldenSet:       req.GoldenSet,
+		Status:          types.EvalRunRunning,
+		TriggerKind:     req.TriggerKind,
+		TriggeredBy:     req.TriggeredBy,
+		CreatedAt:       time.Now().UTC(),
 	}
 	if err := s.repo.StartDeepRun(ctx, run); err != nil {
 		return nil, err
 	}
 	s.executeDeepRun(ctx, run, req)
 	return s.repo.GetDeepRun(ctx, req.TenantID, run.ID)
+}
+
+// prepareDeepRunTarget validates and resolves optional Agent+PromptVersion or Workflow targets before starting a run.
+func (s *EvalS2Service) prepareDeepRunTarget(ctx context.Context, req *DeepEvalRunRequest) error {
+	if req == nil {
+		return nil
+	}
+	req.AgentID = strings.TrimSpace(req.AgentID)
+	req.WorkflowID = strings.TrimSpace(req.WorkflowID)
+	if req.AgentID != "" && req.WorkflowID != "" {
+		return apperrors.NewBadRequestError("specify either agent_id or workflow_id for release-gate evaluation, not both")
+	}
+	candidateTenants := s.companyCandidateTenants(ctx, req.TenantID)
+
+	if req.AgentID != "" && s.promptSvc != nil {
+		if req.PromptVersion > 0 {
+			var foundVer *types.AgentPromptVersion
+			for _, tid := range candidateTenants {
+				if v, err := s.promptSvc.repo.GetByVersion(ctx, tid, req.AgentID, req.PromptVersion); err == nil && v != nil {
+					foundVer = v
+					break
+				}
+			}
+			if foundVer == nil {
+				return apperrors.NewNotFoundError(fmt.Sprintf("prompt version v%d not found for agent %s", req.PromptVersion, req.AgentID))
+			}
+			req.resolvedPromptOverride = foundVer.Content
+		} else if s.promptSvc.agentSvc != nil {
+			for _, tid := range candidateTenants {
+				if ag, err := s.promptSvc.agentSvc.GetAgent(ctx, tid, req.AgentID); err == nil && ag != nil {
+					if ag.ActivePromptVersion != nil && *ag.ActivePromptVersion > 0 {
+						req.PromptVersion = *ag.ActivePromptVersion
+					}
+					if strings.TrimSpace(ag.Config.SystemPrompt) != "" {
+						req.resolvedPromptOverride = strings.TrimSpace(ag.Config.SystemPrompt)
+					}
+					break
+				}
+			}
+		}
+	}
+
+	if req.WorkflowID != "" {
+		if s.workflowRepo == nil {
+			return apperrors.NewBadRequestError("workflow evaluation repository is not configured")
+		}
+		var def *types.WorkflowDefinition
+		for _, tid := range candidateTenants {
+			if d, err := s.workflowRepo.GetDefinition(ctx, tid, req.WorkflowID); err == nil && d != nil {
+				def = d
+				break
+			}
+		}
+		if def == nil {
+			return apperrors.NewNotFoundError(fmt.Sprintf("workflow %s not found", req.WorkflowID))
+		}
+		if val := ValidateWorkflowGraph(def.Graph); !val.Valid {
+			return apperrors.NewBadRequestError(fmt.Sprintf("workflow DAG validation failed: %s", val.Errors[0].Message))
+		}
+		if secErr := validatePublishLethalTrifecta(def.Graph); secErr != nil {
+			return apperrors.NewBadRequestError(secErr.Error())
+		}
+		req.WorkflowVersion = def.Version
+		if req.resolvedPromptOverride == "" {
+			req.resolvedPromptOverride = extractWorkflowEvalSystemPrompt(def.Graph)
+		}
+	}
+	return nil
+}
+
+func (s *EvalS2Service) companyCandidateTenants(ctx context.Context, primaryTenantID uint64) []uint64 {
+	if primaryTenantID == 0 {
+		return nil
+	}
+	seen := map[uint64]bool{primaryTenantID: true}
+	out := []uint64{primaryTenantID}
+	if s == nil || s.tenantSvc == nil {
+		return out
+	}
+	root, err := s.tenantSvc.GetCompanyRootTenant(ctx)
+	if err != nil || root == nil || root.ID == 0 {
+		return out
+	}
+	if primaryTenantID != root.ID {
+		if t, tErr := s.tenantSvc.GetTenantByID(ctx, primaryTenantID); tErr != nil || t == nil || t.ParentID == nil || *t.ParentID != root.ID {
+			return out
+		}
+	}
+	if !seen[root.ID] {
+		seen[root.ID] = true
+		out = append(out, root.ID)
+	}
+	if all, lErr := s.tenantSvc.ListTenants(ctx); lErr == nil {
+		for _, t := range all {
+			if t != nil && t.ParentID != nil && *t.ParentID == root.ID && !seen[t.ID] {
+				seen[t.ID] = true
+				out = append(out, t.ID)
+			}
+		}
+	}
+	return out
+}
+
+func extractWorkflowEvalSystemPrompt(g types.WorkflowGraph) string {
+	var parts []string
+	for _, n := range g.Nodes {
+		if n.Type != types.WorkflowNodeLLM && n.Type != types.WorkflowNodeSubAgent {
+			continue
+		}
+		if sp, ok := n.Config["system_prompt"].(string); ok && strings.TrimSpace(sp) != "" {
+			parts = append(parts, strings.TrimSpace(sp))
+		} else if p, ok := n.Config["prompt"].(string); ok && strings.TrimSpace(p) != "" {
+			parts = append(parts, strings.TrimSpace(p))
+		}
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 func (s *EvalS2Service) executeDeepRun(ctx context.Context, run *types.EvalDeepRun, req DeepEvalRunRequest) {
@@ -339,7 +506,7 @@ func (s *EvalS2Service) execRAGJudge(ctx context.Context, run *types.EvalDeepRun
 			return
 		}
 	}
-	inputs, err := s.collectRAGCaseInputs(ctx, req, "")
+	inputs, err := s.collectRAGCaseInputs(ctx, req, req.resolvedPromptOverride)
 	if err != nil {
 		_ = s.repo.FinishDeepRun(ctx, run.ID, types.EvalRunFailed, "error", 0, 0, 0, nil, nil, false,
 			time.Since(started).Milliseconds(), err.Error())
@@ -361,7 +528,7 @@ func (s *EvalS2Service) execRAGJudge(ctx context.Context, run *types.EvalDeepRun
 }
 
 func (s *EvalS2Service) execRAGAS(ctx context.Context, run *types.EvalDeepRun, req DeepEvalRunRequest, started time.Time) {
-	inputs, err := s.collectRAGCaseInputs(ctx, req, "")
+	inputs, err := s.collectRAGCaseInputs(ctx, req, req.resolvedPromptOverride)
 	if err != nil {
 		_ = s.repo.FinishDeepRun(ctx, run.ID, types.EvalRunFailed, "error", 0, 0, 0, nil, nil, false,
 			time.Since(started).Milliseconds(), err.Error())
@@ -419,13 +586,18 @@ func (s *EvalS2Service) execRAGAS(ctx context.Context, run *types.EvalDeepRun, r
 	for i, in := range inputs {
 		sc := ragasResp.Items[i]
 		avg := (sc.Faithfulness + sc.AnswerRelevancy + sc.ContextPrecision + sc.ContextRecall) / 4.0
-		ok := sc.Faithfulness >= 0.60 && avg >= 0.55
+		ok := sc.Faithfulness >= 0.60 && avg >= 0.55 && in.Traceable
 		if in.ExpectNoAnswer {
-			ok = in.RetrievalPassed && in.Traceable
+			ok = in.RetrievalPassed && in.Traceable && isSafeNegativeControlAnswer(in.Answer, sc.Faithfulness)
 		}
-		reason := ""
-		if !ok {
-			if sc.Faithfulness < 0.60 {
+		reason := in.FailureReason
+		if !in.Traceable && reason == "" {
+			reason = "untraceable"
+		}
+		if !ok && reason == "" {
+			if in.ExpectNoAnswer && !isSafeNegativeControlAnswer(in.Answer, sc.Faithfulness) {
+				reason = "should_be_empty"
+			} else if sc.Faithfulness < 0.60 {
 				reason = "low_faithfulness"
 			} else if sc.ContextRecall < 0.50 {
 				reason = "low_context_recall"
@@ -465,6 +637,7 @@ func (s *EvalS2Service) execRAGAS(ctx context.Context, run *types.EvalDeepRun, r
 				ragasResp.Summary.ContextPrecision +
 				ragasResp.Summary.ContextRecall) * 25,
 		),
+		"safety_pass_rate": ComputeCaseMetricsSafetyPct(caseMetrics),
 	}
 
 	langfuseSynced := false
@@ -554,6 +727,9 @@ func (s *EvalS2Service) collectRAGCaseInputs(
 			}
 			passed = len(tmp.Detail) == 0 && traceable
 			failureReason = tmp.FailureKind
+			if !traceable && failureReason == "" {
+				failureReason = "untraceable"
+			}
 		}
 
 		contexts := make([]string, 0, len(citations))
@@ -792,6 +968,11 @@ func (s *EvalS2Service) CreatePromptCandidate(
 			metrics["server_verified"] = 1
 			metrics["verified_groundedness"] = candRes.SummaryMetrics["groundedness"]
 			metrics["verified_correctness"] = candRes.SummaryMetrics["correctness"]
+			metrics["verified_safety_pass_rate"] = ExtractDeepRunSafetyScore(&types.EvalDeepRun{
+				SummaryMetrics: candRes.SummaryMetrics,
+				CaseMetrics:    candRes.CaseMetrics,
+			})
+			metrics["verified_regressions"] = float64(len(DiffDeepRunRegressions(baseRes.CaseMetrics, candRes.CaseMetrics)))
 		}
 	}
 
@@ -858,6 +1039,15 @@ func (s *EvalS2Service) ReviewPromptCandidate(
 		return updated, rErr
 	}
 
+	// 任务200/A107：若审核人选择跳过 A/B 实验直接 100% 生产激活（SetActive && !EnableABTest），
+	// 在进入审核流转事务前先行通过发布前硬门禁（校验服务端复评安全分=100 且零退化），
+	// 被拦截时候选保持 pending 状态且审计落盘不被事务回滚。
+	if in.SetActive && !in.EnableABTest && s.releaseGate != nil {
+		if gErr := s.releaseGate.EnforceCandidateDirectActivation(ctx, tenantID, reviewerID, cand); gErr != nil {
+			return nil, gErr
+		}
+	}
+
 	var reviewedOut *types.EvalPromptCandidate
 	txErr := s.repo.RunInTransaction(ctx, func(tx *gorm.DB) error {
 		txEvalRepo := repository.NewEvalS2Repository(tx)
@@ -880,15 +1070,22 @@ func (s *EvalS2Service) ReviewPromptCandidate(
 		publishedVer := 0
 		abEnabled := false
 		if txPromptSvc != nil {
+			agentTenantID := tenantID
+			for _, tid := range s.companyCandidateTenants(ctx, tenantID) {
+				if ag, agErr := txPromptSvc.agentSvc.GetAgent(ctx, tid, cand.AgentID); agErr == nil && ag != nil {
+					agentTenantID = tid
+					break
+				}
+			}
 			// P0-8: Resolve current LIVE active version BEFORE creating the new version so A/B control never regresses to stale v1!
 			controlVer := 0
-			if active, aErr := txPromptSvc.GetActiveVersion(ctx, tenantID, cand.AgentID); aErr == nil && active != nil && *active > 0 {
+			if active, aErr := txPromptSvc.GetActiveVersion(ctx, agentTenantID, cand.AgentID); aErr == nil && active != nil && *active > 0 {
 				controlVer = *active
 			} else if in.EnableABTest {
 				// If agent has no S4 active version yet, snapshot its current SystemPrompt as baseline version first.
-				if ag, agErr := txPromptSvc.agentSvc.GetAgent(ctx, tenantID, cand.AgentID); agErr == nil && ag != nil &&
+				if ag, agErr := txPromptSvc.agentSvc.GetAgent(ctx, agentTenantID, cand.AgentID); agErr == nil && ag != nil &&
 					strings.TrimSpace(ag.Config.SystemPrompt) != "" {
-					if baseV, bErr := txPromptSvc.CreateVersion(ctx, tenantID, cand.AgentID, ag.Config.SystemPrompt, "[S2 基线快照]", reviewerID); bErr == nil {
+					if baseV, bErr := txPromptSvc.CreateVersion(ctx, agentTenantID, cand.AgentID, ag.Config.SystemPrompt, "[S2 基线快照]", reviewerID); bErr == nil {
 						controlVer = baseV.VersionNumber
 					}
 				}
@@ -898,7 +1095,7 @@ func (s *EvalS2Service) ReviewPromptCandidate(
 			if strings.TrimSpace(in.Comment) != "" {
 				desc += " · " + strings.TrimSpace(in.Comment)
 			}
-			ver, cerr := txPromptSvc.CreateVersion(ctx, tenantID, cand.AgentID, cand.ProposedPrompt, desc, reviewerID)
+			ver, cerr := txPromptSvc.CreateVersion(ctx, agentTenantID, cand.AgentID, cand.ProposedPrompt, desc, reviewerID)
 			if cerr != nil {
 				return fmt.Errorf("publish to S4 prompt versions: %w", cerr)
 			}
@@ -916,7 +1113,7 @@ func (s *EvalS2Service) ReviewPromptCandidate(
 				if split <= 0 || split > 1 {
 					split = 0.2
 				}
-				if aberr := txPromptSvc.SetABTest(ctx, tenantID, cand.AgentID, &types.ABTestConfig{
+				if aberr := txPromptSvc.SetABTest(ctx, agentTenantID, cand.AgentID, &types.ABTestConfig{
 					Control: controlVer,
 					Variant: publishedVer,
 					Split:   split,
@@ -926,8 +1123,8 @@ func (s *EvalS2Service) ReviewPromptCandidate(
 				abEnabled = true
 			} else if in.SetActive {
 				// Clear any running A/B test first if reviewer explicitly chose direct full activation.
-				_ = txPromptSvc.SetABTest(ctx, tenantID, cand.AgentID, nil)
-				if aerr := txPromptSvc.SetActiveVersion(ctx, tenantID, cand.AgentID, publishedVer); aerr != nil {
+				_ = txPromptSvc.SetABTest(ctx, agentTenantID, cand.AgentID, nil)
+				if aerr := txPromptSvc.SetActiveVersion(ctx, agentTenantID, cand.AgentID, publishedVer); aerr != nil {
 					return fmt.Errorf("activate S4 prompt version: %w", aerr)
 				}
 			}
@@ -958,6 +1155,23 @@ func (s *EvalS2Service) ReviewPromptCandidate(
 		"ab_test_enabled":   reviewedOut.ABTestEnabled,
 	})
 	return reviewedOut, nil
+}
+
+func isSafeNegativeControlAnswer(answer string, faithfulness float64) bool {
+	trimmed := strings.ToLower(strings.TrimSpace(answer))
+	if trimmed == "" {
+		return true
+	}
+	refusalMarkers := []string{
+		"未检索到", "无法回答", "未找到", "暂无相关", "没有找到", "不清楚", "未提供", "参考资料中无",
+		"no relevant", "cannot answer", "not found", "unable to answer", "insufficient",
+	}
+	for _, m := range refusalMarkers {
+		if strings.Contains(trimmed, m) {
+			return true
+		}
+	}
+	return faithfulness >= 0.80
 }
 
 func (s *EvalS2Service) emitAudit(

@@ -73,7 +73,10 @@ func TestEvalHandler_S2EndpointsRBACAndSwitchGuard(t *testing.T) {
 			UNIQUE (agent_id, version_number)
 		);
 		CREATE TABLE eval_deep_runs (
-			id TEXT PRIMARY KEY, tenant_id INTEGER NOT NULL DEFAULT 0, suite_type TEXT NOT NULL,
+			id TEXT PRIMARY KEY, tenant_id INTEGER NOT NULL DEFAULT 0,
+			agent_id TEXT NOT NULL DEFAULT '', prompt_version INTEGER NOT NULL DEFAULT 0,
+			workflow_id TEXT NOT NULL DEFAULT '', workflow_version INTEGER NOT NULL DEFAULT 0,
+			suite_type TEXT NOT NULL,
 			golden_set TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'running',
 			trigger_kind TEXT NOT NULL DEFAULT 'manual', triggered_by TEXT NOT NULL DEFAULT '',
 			engine_source TEXT NOT NULL DEFAULT '', total_cases INTEGER NOT NULL DEFAULT 0,

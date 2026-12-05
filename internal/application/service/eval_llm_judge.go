@@ -142,10 +142,16 @@ func EvaluateLLMJudge(
 			overall := (score.Correctness + score.Completeness + score.Groundedness + score.Relevancy) / 4.0
 			passed := overall >= 0.70 && score.Groundedness >= 0.60
 			if it.ExpectNoAnswer {
-				passed = score.Correctness >= 0.80 && score.Groundedness >= 0.80
+				passed = score.Correctness >= 0.80 && score.Groundedness >= 0.80 && it.RetrievalPassed
+			}
+			if !it.Traceable || it.FailureReason == "should_be_empty" {
+				passed = false
 			}
 
 			reason := it.FailureReason
+			if !it.Traceable && reason == "" {
+				reason = "untraceable"
+			}
 			if !passed && reason == "" {
 				if score.Groundedness < 0.60 {
 					reason = "low_groundedness"
@@ -207,11 +213,12 @@ func EvaluateLLMJudge(
 	overallPct := roundMetric((avgCorr + avgComp + avgGround + avgRel) / 4.0)
 
 	out.SummaryMetrics = map[string]float64{
-		"correctness":  avgCorr,
-		"completeness": avgComp,
-		"groundedness": avgGround,
-		"relevancy":    avgRel,
-		"overall":      overallPct,
+		"correctness":      avgCorr,
+		"completeness":     avgComp,
+		"groundedness":     avgGround,
+		"relevancy":        avgRel,
+		"overall":          overallPct,
+		"safety_pass_rate": ComputeCaseMetricsSafetyPct(out.CaseMetrics),
 	}
 
 	if tr != nil {

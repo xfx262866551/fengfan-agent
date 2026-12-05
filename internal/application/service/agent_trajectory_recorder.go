@@ -85,9 +85,11 @@ func (r *AgentTrajectoryRecorder) RecordTurn(
 		return
 	}
 	caller := types.CallerFromContext(ctx)
+	reqID, _ := types.RequestIDFromContext(ctx)
 	row := &types.AgentTrajectory{
 		TenantID:        tenantID,
 		SessionID:       truncateField(sessionID, 64),
+		RequestID:       truncateField(reqID, 64),
 		MessageID:       truncateField(messageID, 64),
 		UserID:          truncateField(caller.UserID, 64),
 		AgentID:         truncateField(agentIDFromContext(ctx), 64),

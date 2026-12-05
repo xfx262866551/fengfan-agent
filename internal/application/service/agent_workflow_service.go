@@ -152,6 +152,7 @@ type AgentWorkflowService struct {
 	memberService  interfaces.TenantMemberService
 	systemSettings interfaces.SystemSettingService
 	imDispatcher   IMApprovalCardDispatcher
+	releaseGate    WorkflowReleaseGate
 }
 
 // NewAgentWorkflowService constructs an AgentWorkflowService with strongly typed dependencies.
@@ -203,6 +204,34 @@ func (s *AgentWorkflowService) SetTenantService(ts interfaces.TenantService) {
 	if s != nil {
 		s.tenantService = ts
 	}
+}
+
+// SetReleaseGate attaches the AgentOps pre-publish evaluation gate (任务200/A107).
+func (s *AgentWorkflowService) SetReleaseGate(gate WorkflowReleaseGate) {
+	if s != nil {
+		s.releaseGate = gate
+	}
+}
+
+// PreviewReleaseGate returns the current release-gate readiness verdict for a workflow definition.
+func (s *AgentWorkflowService) PreviewReleaseGate(
+	ctx context.Context, tenantID uint64, workflowID string,
+) (*ReleaseGateVerdict, error) {
+	def, err := s.repo.GetDefinition(ctx, tenantID, workflowID)
+	if err != nil {
+		return nil, err
+	}
+	if s.releaseGate == nil {
+		return &ReleaseGateVerdict{
+			GateEnabled:   false,
+			Mode:          ReleaseGateModeOff,
+			Passed:        true,
+			TargetKind:    ReleaseGateTargetWorkflow,
+			TargetID:      def.ID,
+			TargetVersion: def.Version,
+		}, nil
+	}
+	return s.releaseGate.PreviewWorkflowGate(ctx, tenantID, def.ID, def.Version)
 }
 
 // SetIdentityValidators attaches user and membership lookups so async/cron/webhook runs verify active staff status.
@@ -366,6 +395,11 @@ func (s *AgentWorkflowService) Publish(
 		if secErr := validatePublishLethalTrifecta(def.Graph); secErr != nil {
 			return nil, fmt.Errorf("%w: %s", ErrWorkflowValidationFailed, secErr.Error())
 		}
+		if s.releaseGate != nil {
+			if gErr := s.releaseGate.EnforceWorkflowRelease(ctx, tenantID, actorID, def.ID, def.Version); gErr != nil {
+				return nil, gErr
+			}
+		}
 	}
 	var newSecretPtr *string
 	var exposedSecret string
@@ -425,12 +459,22 @@ func (s *AgentWorkflowService) StartRun(
 	if inputs == nil {
 		inputs = map[string]any{}
 	}
+	sessID, _ := types.SessionIDFromContext(ctx)
+	reqID, _ := types.RequestIDFromContext(ctx)
+	if len(sessID) > 64 {
+		sessID = sessID[:64]
+	}
+	if len(reqID) > 64 {
+		reqID = reqID[:64]
+	}
 	run := &types.WorkflowRun{
 		ID:              uuid.NewString(),
 		WorkflowID:      def.ID,
 		WorkflowVersion: def.Version,
 		GraphSnapshot:   def.Graph,
 		TenantID:        tenantID,
+		SessionID:       sessID,
+		RequestID:       reqID,
 		TriggerType:     triggerType,
 		Status:          types.WorkflowRunPending,
 		Input:           types.WorkflowJSON(inputs),
@@ -830,6 +874,14 @@ func (s *AgentWorkflowService) executeRun(
 		return s.failRun(ctx, run, actorErr.Error())
 	}
 	ctx = hydratedCtx
+	// Always stamp the run's authoritative SessionID / RequestID onto execution context
+	// so approval resumes never overwrite the original trace correlation with approver HTTP request IDs.
+	if run.SessionID != "" {
+		ctx = context.WithValue(ctx, types.SessionIDContextKey, run.SessionID)
+	}
+	if run.RequestID != "" {
+		ctx = context.WithValue(ctx, types.RequestIDContextKey, run.RequestID)
+	}
 
 	def, defErr := s.repo.GetDefinition(ctx, tenantID, run.WorkflowID)
 	// P1-1: Prefer immutable GraphSnapshot frozen at StartRun; fallback to def.Graph only for pre-000186 runs.

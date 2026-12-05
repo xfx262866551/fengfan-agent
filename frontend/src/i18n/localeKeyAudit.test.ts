@@ -467,6 +467,9 @@ test('enterprise components contain no dead literal t() or $t() keys across all 
     // 列入审计后由本测试永久锁死（key 必须在 6 个语言包顶层真实存在）。
     'views/knowledge/PortalSettings.vue',
     'views/knowledge/PortalView.vue',
+    // 阶段10 任务200-202（A107-A109）：AgentOps 门禁弹窗与成果/盲区/跨表轨迹治理面板。
+    'components/ReleaseGateBlockedDialog.vue',
+    'views/platform/AgentOpsGovernancePanel.vue',
     ...OFFICE_COLLABORATION_VUE_FILES,
   ]
   const literalKeyRe = /(?:\$t|i18n\.global\.t|(?<![.\w])t)\(\s*['"]([a-zA-Z0-9_.-]+)['"]/g
