@@ -232,6 +232,14 @@ export function createOfficeIsometricStage(
   let currentWeather: IsometricWeather = 'clear'
   let currentWeatherModifiers: RealWeatherVisualModifiers = { ...NEUTRAL_WEATHER_MODIFIERS }
   let weatherElapsed = 0
+  let currentColdFactor = 0
+  let currentWarmFactor = 0
+  let currentWetness = 0
+  let currentMistStrength = 0
+  let currentIsCloudyWmo = false
+  let currentBaseDirInt = 2.08
+  let currentSunBeamPeakOpacity = 0
+  let currentWindRibbonPeakOpacity = 0
 
   const scene = new THREE.Scene()
   const initBgColor = new THREE.Color('#e6ded2')
@@ -729,14 +737,303 @@ export function createOfficeIsometricStage(
   }
   scene.add(plazaGroup)
 
-  // 6c. 全视口实时 3D 天气粒子系统（晴空浮尘 / 微风花瓣 / 细雨银丝 / 瑞雪雪绒，随镜头目标动态铺满全屏，运行于 OVERLAY_NO_AO_LAYER）
-  const WEATHER_COUNT = 720
-  const weatherParticleGeo = trackShared(new THREE.SphereGeometry(1, 7, 7))
+  // 6c. 程序化高精软边天气与大气贴图工厂（零硬边多边形/零噪点圆球，全部由 trackShared 统一回收）
+  interface WeatherTextureSet {
+    rainStreakTex: THREE.CanvasTexture | null
+    snowCrystalTex: THREE.CanvasTexture | null
+    blossomPetalTex: THREE.CanvasTexture | null
+    sunBokehTex: THREE.CanvasTexture | null
+    rainRippleTex: THREE.CanvasTexture | null
+    mistCloudTex: THREE.CanvasTexture | null
+    sunBeamTex: THREE.CanvasTexture | null
+    windRibbonTex: THREE.CanvasTexture | null
+  }
+
+  function makeCanvasTex(
+    w: number,
+    h: number,
+    draw: (ctx: CanvasRenderingContext2D, width: number, height: number) => void,
+  ): THREE.CanvasTexture | null {
+    if (typeof document === 'undefined') return null
+    const canvas = document.createElement('canvas')
+    canvas.width = w
+    canvas.height = h
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return null
+    draw(ctx, w, h)
+    const tex = new THREE.CanvasTexture(canvas)
+    tex.colorSpace = THREE.SRGBColorSpace
+    tex.generateMipmaps = true
+    tex.minFilter = THREE.LinearMipmapLinearFilter
+    tex.magFilter = THREE.LinearFilter
+    tex.needsUpdate = true
+    return trackShared(tex)
+  }
+
+  function createWeatherTextureSet(): WeatherTextureSet {
+    // 1) 细雨渐隐银丝：下端珠光凝滴 + 向上轻柔拖尾 + 左右高斯软边
+    const rainStreakTex = makeCanvasTex(64, 256, (ctx, w, h) => {
+      const cx = w / 2
+      const outer = ctx.createLinearGradient(0, h * 0.04, 0, h * 0.96)
+      outer.addColorStop(0, 'rgba(220,238,255,0)')
+      outer.addColorStop(0.55, 'rgba(225,242,255,0.28)')
+      outer.addColorStop(0.86, 'rgba(248,252,255,0.88)')
+      outer.addColorStop(0.95, 'rgba(255,255,255,0.96)')
+      outer.addColorStop(1, 'rgba(255,255,255,0)')
+      ctx.fillStyle = outer
+      ctx.beginPath()
+      ctx.moveTo(cx, h * 0.04)
+      ctx.quadraticCurveTo(cx + 5.5, h * 0.72, cx + 4.5, h * 0.92)
+      ctx.arc(cx, h * 0.92, 4.5, 0, Math.PI)
+      ctx.quadraticCurveTo(cx - 5.5, h * 0.72, cx, h * 0.04)
+      ctx.closePath()
+      ctx.fill()
+
+      const core = ctx.createLinearGradient(0, h * 0.2, 0, h * 0.94)
+      core.addColorStop(0, 'rgba(255,255,255,0)')
+      core.addColorStop(0.75, 'rgba(255,255,255,0.75)')
+      core.addColorStop(0.95, 'rgba(255,255,255,1)')
+      core.addColorStop(1, 'rgba(255,255,255,0)')
+      ctx.fillStyle = core
+      ctx.fillRect(cx - 1.4, h * 0.2, 2.8, h * 0.74)
+
+      ctx.globalCompositeOperation = 'destination-in'
+      const hMask = ctx.createLinearGradient(cx - 14, 0, cx + 14, 0)
+      hMask.addColorStop(0, 'rgba(0,0,0,0)')
+      hMask.addColorStop(0.32, 'rgba(0,0,0,0.85)')
+      hMask.addColorStop(0.5, 'rgba(0,0,0,1)')
+      hMask.addColorStop(0.68, 'rgba(0,0,0,0.85)')
+      hMask.addColorStop(1, 'rgba(0,0,0,0)')
+      ctx.fillStyle = hMask
+      ctx.fillRect(0, 0, w, h)
+    })
+
+    // 2) 六瓣柔焦雪晶：柔光景深散景晕 + 六向精致霜晶枝杈
+    const snowCrystalTex = makeCanvasTex(128, 128, (ctx, w, h) => {
+      const cx = w / 2
+      const cy = h / 2
+      const halo = ctx.createRadialGradient(cx, cy, 0, cx, cy, 58)
+      halo.addColorStop(0, 'rgba(255,255,255,0.96)')
+      halo.addColorStop(0.24, 'rgba(250,253,255,0.68)')
+      halo.addColorStop(0.54, 'rgba(235,246,255,0.22)')
+      halo.addColorStop(0.84, 'rgba(225,242,255,0.05)')
+      halo.addColorStop(1, 'rgba(255,255,255,0)')
+      ctx.fillStyle = halo
+      ctx.fillRect(0, 0, w, h)
+
+      ctx.save()
+      ctx.translate(cx, cy)
+      ctx.strokeStyle = 'rgba(255,255,255,0.86)'
+      ctx.lineCap = 'round'
+      ctx.shadowBlur = 5
+      ctx.shadowColor = 'rgba(255,255,255,0.9)'
+      for (let i = 0; i < 6; i += 1) {
+        ctx.save()
+        ctx.rotate((i * Math.PI) / 3)
+        ctx.lineWidth = 2.6
+        ctx.beginPath()
+        ctx.moveTo(0, 0)
+        ctx.lineTo(0, -40)
+        ctx.stroke()
+
+        ctx.lineWidth = 1.8
+        for (const [ry, len] of [
+          [-18, 10],
+          [-29, 7.5],
+        ] as const) {
+          ctx.beginPath()
+          ctx.moveTo(0, ry)
+          ctx.lineTo(-len * 0.72, ry - len * 0.65)
+          ctx.moveTo(0, ry)
+          ctx.lineTo(len * 0.72, ry - len * 0.65)
+          ctx.stroke()
+        }
+        ctx.restore()
+      }
+      ctx.restore()
+    })
+
+    // 3) 手绘微风落樱花瓣：柔弧缺口轮廓 + 象牙粉晕染
+    const blossomPetalTex = makeCanvasTex(128, 128, (ctx, w, h) => {
+      const grad = ctx.createLinearGradient(w * 0.5, h * 0.16, w * 0.5, h * 0.88)
+      grad.addColorStop(0, 'rgba(255,205,216,0.96)')
+      grad.addColorStop(0.55, 'rgba(255,232,238,0.94)')
+      grad.addColorStop(1, 'rgba(255,252,250,0.86)')
+      ctx.save()
+      ctx.shadowBlur = 4
+      ctx.shadowColor = 'rgba(255,220,228,0.45)'
+      ctx.fillStyle = grad
+      ctx.beginPath()
+      ctx.moveTo(64, 106)
+      ctx.bezierCurveTo(28, 92, 18, 46, 42, 22)
+      ctx.quadraticCurveTo(56, 14, 64, 30)
+      ctx.quadraticCurveTo(72, 14, 86, 22)
+      ctx.bezierCurveTo(110, 46, 100, 92, 64, 106)
+      ctx.closePath()
+      ctx.fill()
+
+      ctx.strokeStyle = 'rgba(255,255,255,0.42)'
+      ctx.lineWidth = 1.6
+      ctx.beginPath()
+      ctx.moveTo(64, 100)
+      ctx.quadraticCurveTo(64, 64, 64, 36)
+      ctx.stroke()
+      ctx.restore()
+    })
+
+    // 4) 柔和暖阳散景浮尘光斑
+    const sunBokehTex = makeCanvasTex(128, 128, (ctx, w, h) => {
+      const cx = w / 2
+      const cy = h / 2
+      const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, 58)
+      g.addColorStop(0, 'rgba(255,255,255,0.94)')
+      g.addColorStop(0.24, 'rgba(255,255,255,0.52)')
+      g.addColorStop(0.52, 'rgba(255,255,255,0.16)')
+      g.addColorStop(0.8, 'rgba(255,255,255,0.03)')
+      g.addColorStop(1, 'rgba(255,255,255,0)')
+      ctx.fillStyle = g
+      ctx.fillRect(0, 0, w, h)
+    })
+
+    // 5) 雨落石砖双层柔羽水波涟漪（零锯齿硬蓝圆环）
+    const rainRippleTex = makeCanvasTex(128, 128, (ctx, w, h) => {
+      const cx = w / 2
+      const cy = h / 2
+      ctx.save()
+      ctx.shadowBlur = 5
+      ctx.shadowColor = 'rgba(255,255,255,0.62)'
+      ctx.strokeStyle = 'rgba(255,255,255,0.34)'
+      ctx.lineWidth = 2.2
+      ctx.beginPath()
+      ctx.arc(cx, cy, 48, 0, Math.PI * 2)
+      ctx.stroke()
+
+      ctx.strokeStyle = 'rgba(255,255,255,0.8)'
+      ctx.lineWidth = 3.0
+      ctx.beginPath()
+      ctx.arc(cx, cy, 31, 0, Math.PI * 2)
+      ctx.stroke()
+      ctx.restore()
+
+      const drop = ctx.createRadialGradient(cx, cy, 0, cx, cy, 9)
+      drop.addColorStop(0, 'rgba(255,255,255,0.62)')
+      drop.addColorStop(0.55, 'rgba(255,255,255,0.18)')
+      drop.addColorStop(1, 'rgba(255,255,255,0)')
+      ctx.fillStyle = drop
+      ctx.fillRect(cx - 10, cy - 10, 20, 20)
+    })
+
+    // 6) 多层丝质贴地薄雾纹理（20 组柔和流云高斯团 + 圆形柔和边界遮罩，100% 隐去贴图边缘）
+    const mistCloudTex = makeCanvasTex(256, 256, (ctx, w, h) => {
+      const cx = w / 2
+      const cy = h / 2
+      for (let i = 0; i < 20; i += 1) {
+        const ang = (i * 2.39996) % (Math.PI * 2)
+        const dist = (i % 4 === 0 ? 0.12 : 0.22 + (i % 5) * 0.08) * (w * 0.43)
+        const px = cx + Math.cos(ang) * dist * 1.18
+        const py = cy + Math.sin(ang) * dist * 0.82
+        const rad = 46 + ((i * 19) % 34)
+        const alpha = 0.24 + ((i * 7) % 10) * 0.015
+        const pg = ctx.createRadialGradient(px, py, 0, px, py, rad)
+        pg.addColorStop(0, `rgba(255,255,255,${alpha.toFixed(3)})`)
+        pg.addColorStop(0.5, `rgba(255,255,255,${(alpha * 0.52).toFixed(3)})`)
+        pg.addColorStop(1, 'rgba(255,255,255,0)')
+        ctx.fillStyle = pg
+        ctx.fillRect(px - rad, py - rad, rad * 2, rad * 2)
+      }
+      ctx.globalCompositeOperation = 'destination-in'
+      const edgeMask = ctx.createRadialGradient(cx, cy, w * 0.08, cx, cy, w * 0.48)
+      edgeMask.addColorStop(0, 'rgba(0,0,0,1)')
+      edgeMask.addColorStop(0.58, 'rgba(0,0,0,0.88)')
+      edgeMask.addColorStop(0.86, 'rgba(0,0,0,0.24)')
+      edgeMask.addColorStop(1, 'rgba(0,0,0,0)')
+      ctx.fillStyle = edgeMask
+      ctx.fillRect(0, 0, w, h)
+    })
+
+    // 7) 晴暖丁达尔斜射体积光束纹理（三缕柔和细光束叠加 + 上下左右羽化）
+    const sunBeamTex = makeCanvasTex(128, 256, (ctx, w, h) => {
+      const rays: ReadonlyArray<[number, number, number]> = [
+        [0.5, 0.34, 0.86],
+        [0.32, 0.18, 0.46],
+        [0.68, 0.2, 0.52],
+      ]
+      for (const [ux, uw, strength] of rays) {
+        const rx = w * ux
+        const rw = w * uw
+        const rg = ctx.createLinearGradient(rx - rw, 0, rx + rw, 0)
+        rg.addColorStop(0, 'rgba(255,255,255,0)')
+        rg.addColorStop(0.5, `rgba(255,252,240,${strength})`)
+        rg.addColorStop(1, 'rgba(255,255,255,0)')
+        ctx.fillStyle = rg
+        ctx.fillRect(rx - rw, 0, rw * 2, h)
+      }
+      ctx.globalCompositeOperation = 'destination-in'
+      const vMask = ctx.createLinearGradient(0, 0, 0, h)
+      vMask.addColorStop(0, 'rgba(0,0,0,0)')
+      vMask.addColorStop(0.16, 'rgba(0,0,0,0.92)')
+      vMask.addColorStop(0.52, 'rgba(0,0,0,0.58)')
+      vMask.addColorStop(0.86, 'rgba(0,0,0,0.14)')
+      vMask.addColorStop(1, 'rgba(0,0,0,0)')
+      ctx.fillStyle = vMask
+      ctx.fillRect(0, 0, w, h)
+    })
+
+    // 8) 微风丝带气流线（柔弧 S 曲线主丝带 + 伴生轻缕 + 两端羽化消失）
+    const windRibbonTex = makeCanvasTex(256, 64, (ctx, w, h) => {
+      ctx.save()
+      ctx.lineCap = 'round'
+      ctx.shadowBlur = 7
+      ctx.shadowColor = 'rgba(255,255,255,0.75)'
+      ctx.strokeStyle = 'rgba(255,255,255,0.88)'
+      ctx.lineWidth = 3.2
+      ctx.beginPath()
+      ctx.moveTo(10, h * 0.54)
+      ctx.bezierCurveTo(w * 0.32, h * 0.22, w * 0.66, h * 0.82, w - 10, h * 0.44)
+      ctx.stroke()
+
+      ctx.strokeStyle = 'rgba(255,255,255,0.44)'
+      ctx.lineWidth = 1.7
+      ctx.beginPath()
+      ctx.moveTo(28, h * 0.68)
+      ctx.bezierCurveTo(w * 0.38, h * 0.4, w * 0.64, h * 0.9, w - 26, h * 0.58)
+      ctx.stroke()
+      ctx.restore()
+
+      ctx.globalCompositeOperation = 'destination-in'
+      const hTaper = ctx.createLinearGradient(0, 0, w, 0)
+      hTaper.addColorStop(0, 'rgba(0,0,0,0)')
+      hTaper.addColorStop(0.24, 'rgba(0,0,0,0.95)')
+      hTaper.addColorStop(0.76, 'rgba(0,0,0,0.95)')
+      hTaper.addColorStop(1, 'rgba(0,0,0,0)')
+      ctx.fillStyle = hTaper
+      ctx.fillRect(0, 0, w, h)
+    })
+
+    return {
+      rainStreakTex,
+      snowCrystalTex,
+      blossomPetalTex,
+      sunBokehTex,
+      rainRippleTex,
+      mistCloudTex,
+      sunBeamTex,
+      windRibbonTex,
+    }
+  }
+
+  const weatherTex = createWeatherTextureSet()
+
+  // 6c-1. 面向镜头的软贴图 3D 天气粒子系统（雨丝 / 六瓣雪晶 / 落樱花瓣 / 暖阳或寒霜微芒）
+  const WEATHER_COUNT = 760
+  const weatherParticleGeo = trackShared(new THREE.PlaneGeometry(1, 1))
   const weatherParticleMat = trackShared(
     new THREE.MeshBasicMaterial({
+      map: weatherTex.sunBokehTex,
       color: '#ffdf75',
       transparent: true,
-      opacity: 0.58,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
       depthWrite: false,
     }),
   )
@@ -745,6 +1042,7 @@ export function createOfficeIsometricStage(
   )
   weatherInst.layers.set(OVERLAY_NO_AO_LAYER)
   weatherInst.frustumCulled = false
+  weatherInst.renderOrder = 12
   const weatherSeeds = Array.from({ length: WEATHER_COUNT }, (_, i) => ({
     ux: (hashString(`wx-${i}`) % 10000) / 10000 - 0.5,
     uy: (hashString(`wy-${i}`) % 10000) / 10000,
@@ -754,16 +1052,20 @@ export function createOfficeIsometricStage(
     jitter: 0.78 + (hashString(`wj-${i}`) % 48) / 100,
   }))
   const weatherDummy = new THREE.Object3D()
+  const weatherRollQuat = new THREE.Quaternion()
+  const weatherZAxis = new THREE.Vector3(0, 0, 1)
+  const weatherEuler = new THREE.Euler()
   scene.add(weatherInst)
 
-  // 6d. 雨天庭院水波涟漪（36 个轻柔扩散陶蓝水环，仅雨天显示，增强雨滴落地的空间反馈）
-  const RAIN_RIPPLE_COUNT = 36
-  const rainRippleGeo = trackShared(new THREE.RingGeometry(0.72, 1.0, 20))
+  // 6c-2. 雨天庭院双环柔羽水波涟漪（56 组柔和扩散水纹，替代硬边圆环）
+  const RAIN_RIPPLE_COUNT = 56
+  const rainRippleGeo = trackShared(new THREE.PlaneGeometry(2.1, 2.1))
   const rainRippleMat = trackShared(
     new THREE.MeshBasicMaterial({
-      color: '#5fa4f5',
+      map: weatherTex.rainRippleTex,
+      color: '#d8ecfa',
       transparent: true,
-      opacity: 0.54,
+      opacity: 0.68,
       side: THREE.DoubleSide,
       depthWrite: false,
     }),
@@ -774,14 +1076,145 @@ export function createOfficeIsometricStage(
   rainRippleInst.layers.set(OVERLAY_NO_AO_LAYER)
   rainRippleInst.frustumCulled = false
   rainRippleInst.visible = false
+  rainRippleInst.renderOrder = 6
   const rainRippleSeeds = Array.from({ length: RAIN_RIPPLE_COUNT }, (_, i) => ({
     ux: (hashString(`rrx-${i}`) % 10000) / 10000 - 0.5,
     uz: (hashString(`rrz-${i}`) % 10000) / 10000 - 0.5,
     offset: (hashString(`rro-${i}`) % 1000) / 1000,
-    rate: 0.85 + (hashString(`rrs-${i}`) % 45) / 100,
+    rate: 0.8 + (hashString(`rrs-${i}`) % 45) / 100,
   }))
   const rainRippleDummy = new THREE.Object3D()
   scene.add(rainRippleInst)
+
+  // 6c-3. 湿度视觉层：三层 14 片贴地流动丝雾纱（高湿/阴雨/冷雾下可见流动薄雾，干燥晴空自动隐退）
+  const MIST_VEIL_COUNT = 14
+  const mistPlaneGeo = trackShared(new THREE.PlaneGeometry(1, 1))
+  const mistTierMats = [
+    trackShared(
+      new THREE.MeshBasicMaterial({
+        map: weatherTex.mistCloudTex,
+        color: '#e6eff7',
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    ),
+    trackShared(
+      new THREE.MeshBasicMaterial({
+        map: weatherTex.mistCloudTex,
+        color: '#dde9f5',
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    ),
+    trackShared(
+      new THREE.MeshBasicMaterial({
+        map: weatherTex.mistCloudTex,
+        color: '#d6e4f2',
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    ),
+  ] as const
+  const mistVeilGroup = new THREE.Group()
+  mistVeilGroup.visible = false
+  const mistVeils = Array.from({ length: MIST_VEIL_COUNT }, (_, i) => {
+    const tier: 0 | 1 | 2 = i < 6 ? 0 : i < 11 ? 1 : 2
+    const mesh = new THREE.Mesh(mistPlaneGeo, mistTierMats[tier])
+    mesh.rotation.x = -Math.PI / 2
+    mesh.layers.set(OVERLAY_NO_AO_LAYER)
+    mesh.renderOrder = 8 + tier
+    mistVeilGroup.add(mesh)
+    const yBase = tier === 0 ? 0.24 + (i % 3) * 0.11 : tier === 1 ? 1.18 + (i % 3) * 0.26 : 2.5 + (i % 3) * 0.38
+    const scaleX = tier === 0 ? 15 + (i % 4) * 3.4 : tier === 1 ? 20 + (i % 3) * 4.2 : 25 + (i % 3) * 4.5
+    const scaleZ = scaleX * (0.68 + ((i * 13) % 24) / 100)
+    return {
+      mesh,
+      tier,
+      ux: (hashString(`mvx-${i}`) % 10000) / 10000 - 0.5,
+      uz: (hashString(`mvz-${i}`) % 10000) / 10000 - 0.5,
+      yBase,
+      scaleX,
+      scaleZ,
+      speed: (tier === 0 ? 0.55 : tier === 1 ? 0.85 : 1.15) * (0.8 + (hashString(`mvs-${i}`) % 42) / 100),
+      phase: (hashString(`mvp-${i}`) % 628) / 100,
+    }
+  })
+  scene.add(mistVeilGroup)
+
+  // 6c-4. 气温/晴暖视觉层：7 缕丁达尔斜射体积光束（严格沿真实太阳方位角投射）
+  const SUN_BEAM_COUNT = 7
+  const sunBeamGeo = trackShared(new THREE.PlaneGeometry(6.4, 30))
+  const sunBeamGroup = new THREE.Group()
+  sunBeamGroup.visible = false
+  const sunBeams = Array.from({ length: SUN_BEAM_COUNT }, (_, i) => {
+    const mat = trackShared(
+      new THREE.MeshBasicMaterial({
+        map: weatherTex.sunBeamTex,
+        color: '#ffe2a8',
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    )
+    const mesh = new THREE.Mesh(sunBeamGeo, mat)
+    mesh.layers.set(OVERLAY_NO_AO_LAYER)
+    mesh.renderOrder = 10
+    sunBeamGroup.add(mesh)
+    return {
+      mesh,
+      mat,
+      ux: -0.42 + (i / (SUN_BEAM_COUNT - 1)) * 0.84,
+      uz: ((i % 3) - 1) * 0.28,
+      widthScale: 0.78 + ((i * 17) % 45) / 100,
+      phase: i * 1.18,
+    }
+  })
+  const sunDirScratch = new THREE.Vector3()
+  const camViewScratch = new THREE.Vector3()
+  const beamRightScratch = new THREE.Vector3()
+  const beamNormalScratch = new THREE.Vector3()
+  const beamBasisScratch = new THREE.Matrix4()
+  scene.add(sunBeamGroup)
+
+  // 6c-5. 风速/微风视觉层：10 条丝带气流线（微风模式或实况大风下掠过园区）
+  const WIND_RIBBON_COUNT = 10
+  const windRibbonGeo = trackShared(new THREE.PlaneGeometry(11.8, 1.5))
+  const windRibbonMat = trackShared(
+    new THREE.MeshBasicMaterial({
+      map: weatherTex.windRibbonTex,
+      color: '#fff1f2',
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  )
+  const windRibbonGroup = new THREE.Group()
+  windRibbonGroup.visible = false
+  const windRibbons = Array.from({ length: WIND_RIBBON_COUNT }, (_, i) => {
+    const mesh = new THREE.Mesh(windRibbonGeo, windRibbonMat)
+    mesh.layers.set(OVERLAY_NO_AO_LAYER)
+    mesh.renderOrder = 11
+    windRibbonGroup.add(mesh)
+    return {
+      mesh,
+      ux: (hashString(`wrx-${i}`) % 10000) / 10000,
+      uz: (hashString(`wrz-${i}`) % 10000) / 10000 - 0.5,
+      yBase: 1.5 + (i % 5) * 0.92,
+      speed: 0.82 + (hashString(`wrs-${i}`) % 52) / 100,
+      scaleLen: 0.78 + (hashString(`wrl-${i}`) % 48) / 100,
+      phase: (hashString(`wrp-${i}`) % 628) / 100,
+    }
+  })
+  scene.add(windRibbonGroup)
 
   // 当前太阳方位偏移与室内暖光强度（由 setAtmosphere 统一驱动，updatePlinthTargetFromRooms 始终尊重当前时段方位）
   let currentSunOffset: [number, number, number] = [-20, 36, 20]
@@ -2912,7 +3345,7 @@ export function createOfficeIsometricStage(
     fountainCrest.position.y = 1.06 + crestBreath * 0.032
     fountainCrest.scale.set(1 + crestBreath * 0.018, 1 - crestBreath * 0.018, 1 + crestBreath * 0.018)
 
-    // 1c. 全视口实时 3D 天气粒子动画（随镜头平移与缩放自适应铺满整个视口边缘，绝不局限于中间小方块）
+    // 1c. 全视口实时 3D 天气粒子动画（面向正交相机软贴图，随镜头缩放自动补偿）
     const curW = Math.max(320, container.clientWidth || 960)
     const curH = Math.max(240, container.clientHeight || 640)
     const curAsp = curW / curH
@@ -2921,14 +3354,18 @@ export function createOfficeIsometricStage(
     const weatherSpanZ = Math.max(76, currentPlinthSize.y * 1.5, viewSpan)
     const anchorX = controls.target.x
     const anchorZ = controls.target.z
-    // 随正交镜头 zoom 反向补偿粒子尺寸，确保 10–25 部门全景拉远视角下天气粒子与云朵依然清晰可见
     const zoomComp = THREE.MathUtils.clamp(1 / Math.pow(Math.max(0.24, camera.zoom), 0.76), 0.85, 2.75)
     weatherElapsed += dt * currentWeatherModifiers.particleSpeedMultiplier
     const densityMul = currentWeatherModifiers.particleDensityMultiplier
-    const activePrecip = Math.min(WEATHER_COUNT, Math.max(220, Math.round(540 * densityMul)))
-    const activePetals = Math.min(WEATHER_COUNT, Math.max(180, Math.round(480 * densityMul)))
-    const baseClearCount = currentPhase === 'night' ? 320 : currentPhase === 'day' ? 280 : 260
-    const activeClearCount = Math.min(WEATHER_COUNT, Math.max(140, Math.round(baseClearCount * densityMul)))
+    const activePrecip = Math.min(WEATHER_COUNT, Math.max(260, Math.round(580 * densityMul)))
+    const activePetals = Math.min(WEATHER_COUNT, Math.max(200, Math.round(460 * densityMul)))
+    const activeClearCount =
+      currentColdFactor > 0.22
+        ? Math.min(180, Math.round(140 * densityMul))
+        : currentIsCloudyWmo
+          ? Math.min(64, Math.round(48 * densityMul))
+          : Math.min(260, Math.round((currentPhase === 'night' ? 240 : 200) * densityMul))
+    const rainTilt = -0.21 - THREE.MathUtils.clamp((currentWeatherModifiers.particleSpeedMultiplier - 1) * 0.08, -0.04, 0.16)
 
     for (let i = 0; i < WEATHER_COUNT; i += 1) {
       const s = weatherSeeds[i]!
@@ -2939,19 +3376,21 @@ export function createOfficeIsometricStage(
           weatherDummy.scale.setScalar(0.0001)
           weatherDummy.position.set(0, -30, 0)
         } else {
-          const y = 21.5 - (((weatherElapsed * 16.5 * s.speed + s.uy * 22.0) % 22.2 + 22.2) % 22.2)
-          const driftX = (21.5 - y) * 0.24
+          const y = 22.0 - (((weatherElapsed * 17.5 * s.speed + s.uy * 22.5) % 22.8 + 22.8) % 22.8)
+          const driftX = (22.0 - y) * 0.28
           const x =
             anchorX +
             ((((baseX - driftX + weatherSpanX * 0.5) % weatherSpanX) + weatherSpanX) % weatherSpanX) -
             weatherSpanX * 0.5
           const z = anchorZ + baseZ
           weatherDummy.position.set(x, y, z)
-          weatherDummy.rotation.set(0, 0, -0.24)
+          weatherDummy.quaternion
+            .copy(camera.quaternion)
+            .multiply(weatherRollQuat.setFromAxisAngle(weatherZAxis, rainTilt))
           weatherDummy.scale.set(
-            0.082 * zoomComp * s.jitter,
-            2.25 * zoomComp * s.jitter,
-            0.082 * zoomComp * s.jitter,
+            0.34 * zoomComp * s.jitter,
+            3.15 * zoomComp * s.jitter,
+            1,
           )
         }
       } else if (currentWeather === 'snow') {
@@ -2959,12 +3398,16 @@ export function createOfficeIsometricStage(
           weatherDummy.scale.setScalar(0.0001)
           weatherDummy.position.set(0, -30, 0)
         } else {
-          const y = 20.5 - (((weatherElapsed * 2.7 * s.speed + s.uy * 21.0) % 21.2 + 21.2) % 21.2)
-          const x = anchorX + baseX + Math.sin(weatherElapsed * 1.35 + s.phase) * 1.35
-          const z = anchorZ + baseZ + Math.cos(weatherElapsed * 1.05 + s.phase) * 1.05
+          const y = 21.0 - (((weatherElapsed * 2.55 * s.speed + s.uy * 21.5) % 21.8 + 21.8) % 21.8)
+          const x = anchorX + baseX + Math.sin(weatherElapsed * 1.25 + s.phase) * 1.55
+          const z = anchorZ + baseZ + Math.cos(weatherElapsed * 0.98 + s.phase) * 1.15
           weatherDummy.position.set(x, y, z)
-          weatherDummy.rotation.set(0, 0, 0)
-          weatherDummy.scale.setScalar(0.215 * zoomComp * s.jitter)
+          weatherDummy.quaternion
+            .copy(camera.quaternion)
+            .multiply(weatherRollQuat.setFromAxisAngle(weatherZAxis, weatherElapsed * 0.65 * s.speed + s.phase))
+          const depthScale = i % 5 === 0 ? 1.52 : i % 3 === 0 ? 1.12 : 0.78
+          const flakeSize = 0.44 * depthScale * zoomComp * s.jitter
+          weatherDummy.scale.set(flakeSize, flakeSize, 1)
         }
       } else if (currentWeather === 'breeze') {
         if (i >= activePetals) {
@@ -2974,31 +3417,47 @@ export function createOfficeIsometricStage(
           const x =
             anchorX -
             weatherSpanX * 0.5 +
-            ((((weatherElapsed * 4.6 * s.speed + (s.ux + 0.5) * weatherSpanX) % weatherSpanX) + weatherSpanX) %
+            ((((weatherElapsed * 5.2 * s.speed + (s.ux + 0.5) * weatherSpanX) % weatherSpanX) + weatherSpanX) %
               weatherSpanX)
           const y = 0.9 + ((s.uy * 13.5 + Math.sin(weatherElapsed * 1.7 + s.phase) * 1.35) % 13.5)
           const z = anchorZ + baseZ + Math.cos(weatherElapsed * 1.4 + s.phase) * 1.25
           weatherDummy.position.set(x, y, z)
-          weatherDummy.rotation.set(weatherElapsed * 2.1 + s.phase, weatherElapsed * 1.45, 0.42)
+          weatherEuler.set(
+            weatherElapsed * 1.9 + s.phase,
+            weatherElapsed * 1.35 + s.phase * 0.6,
+            0.42 + Math.sin(weatherElapsed * 2.0 + s.phase) * 0.36,
+          )
+          weatherDummy.quaternion.setFromEuler(weatherEuler)
           weatherDummy.scale.set(
-            0.31 * zoomComp * s.jitter,
-            0.062 * zoomComp,
-            0.2 * zoomComp * s.jitter,
+            0.54 * zoomComp * s.jitter,
+            0.42 * zoomComp * s.jitter,
+            1,
           )
         }
       } else {
-        // 晴朗暖金微光粒子 / 晨露微芒 / 星夜萤火（全视口柔和飘浮 + 镜头缩放补偿）
+        // 低温清冷霜晶 / 多云极淡轻芒 / 晴空暖金散景光斑（彻底杜绝灰暗杂点）
         if (i >= activeClearCount) {
           weatherDummy.scale.setScalar(0.0001)
           weatherDummy.position.set(0, -30, 0)
         } else {
-          const y = 0.7 + ((s.uy * 11.5 + weatherElapsed * 0.45 * s.speed) % 11.5)
-          const x = anchorX + baseX + Math.sin(weatherElapsed * 0.65 + s.phase) * 0.85
-          const z = anchorZ + baseZ + Math.cos(weatherElapsed * 0.58 + s.phase) * 0.85
+          const isFrostAir = currentColdFactor > 0.22
+          const y = isFrostAir
+            ? 17.5 - (((weatherElapsed * 0.75 * s.speed + s.uy * 17.0) % 17.2 + 17.2) % 17.2)
+            : 0.7 + ((s.uy * 11.8 + weatherElapsed * 0.42 * s.speed) % 11.8)
+          const x = anchorX + baseX + Math.sin(weatherElapsed * 0.65 + s.phase) * 0.95
+          const z = anchorZ + baseZ + Math.cos(weatherElapsed * 0.58 + s.phase) * 0.95
           weatherDummy.position.set(x, y, z)
-          weatherDummy.rotation.set(0, 0, 0)
-          const pulse = (0.095 + Math.abs(Math.sin(elapsed * 2.0 + s.phase)) * 0.068) * zoomComp * s.jitter
-          weatherDummy.scale.setScalar(pulse)
+          weatherDummy.quaternion
+            .copy(camera.quaternion)
+            .multiply(
+              weatherRollQuat.setFromAxisAngle(
+                weatherZAxis,
+                isFrostAir ? weatherElapsed * 0.4 + s.phase : 0,
+              ),
+            )
+          const pulse = Math.abs(Math.sin(elapsed * 1.85 + s.phase))
+          const moteSize = (isFrostAir ? 0.24 + pulse * 0.14 : 0.26 + pulse * 0.18) * zoomComp * s.jitter
+          weatherDummy.scale.set(moteSize, moteSize, 1)
         }
       }
       weatherDummy.updateMatrix()
@@ -3006,24 +3465,93 @@ export function createOfficeIsometricStage(
     }
     weatherInst.instanceMatrix.needsUpdate = true
 
-    // 1d. 雨天庭院地面涟漪扩散动画
+    // 1d. 雨天庭院地面柔羽双环水波涟漪
     if (currentWeather === 'rain') {
       rainRippleInst.visible = true
-      const rippleSpanX = Math.max(currentPlinthSize.x * 0.92, weatherSpanX * 0.42)
-      const rippleSpanZ = Math.max(currentPlinthSize.y * 0.92, weatherSpanZ * 0.42)
+      const rippleSpanX = Math.max(currentPlinthSize.x * 0.94, 24)
+      const rippleSpanZ = Math.max(currentPlinthSize.y * 0.94, 20)
       for (let r = 0; r < RAIN_RIPPLE_COUNT; r += 1) {
         const rs = rainRippleSeeds[r]!
-        const cycle = ((weatherElapsed * 1.15 * rs.rate + rs.offset) % 1 + 1) % 1
-        const ringScale = (0.14 + cycle * 1.15) * (0.7 + zoomComp * 0.32)
-        rainRippleDummy.position.set(anchorX + rs.ux * rippleSpanX, 0.055, anchorZ + rs.uz * rippleSpanZ)
+        const cycle = ((weatherElapsed * 0.92 * rs.rate + rs.offset) % 1 + 1) % 1
+        const envelope = Math.sin(cycle * Math.PI)
+        const ringScale = (0.28 + cycle * 1.15) * (0.72 + zoomComp * 0.28) * Math.min(1, envelope * 2.4)
+        rainRippleDummy.position.set(
+          currentPlinthCenter.x + rs.ux * rippleSpanX,
+          0.048,
+          currentPlinthCenter.y + rs.uz * rippleSpanZ,
+        )
         rainRippleDummy.rotation.set(-Math.PI / 2, 0, 0)
-        rainRippleDummy.scale.setScalar(cycle > 0.88 ? 0.0001 : ringScale)
+        rainRippleDummy.scale.setScalar(ringScale < 0.03 ? 0.0001 : ringScale)
         rainRippleDummy.updateMatrix()
         rainRippleInst.setMatrixAt(r, rainRippleDummy.matrix)
       }
       rainRippleInst.instanceMatrix.needsUpdate = true
     } else if (rainRippleInst.visible) {
       rainRippleInst.visible = false
+    }
+
+    // 1e. 湿度流动丝雾纱（高湿 / 阴云 / 雨雪下沿风向缓缓流淌过庭院与墙顶）
+    if (mistVeilGroup.visible && currentMistStrength > 0.02) {
+      const mistSpanX = Math.max(currentPlinthSize.x * 1.65, 42)
+      const mistSpanZ = Math.max(currentPlinthSize.y * 1.55, 34)
+      const windPush = 0.55 + currentWeatherModifiers.particleSpeedMultiplier * 0.55
+      for (const mv of mistVeils) {
+        const rawX = (mv.ux + 0.5) * mistSpanX + elapsed * mv.speed * windPush
+        const wx = currentPlinthCenter.x + (((rawX % mistSpanX) + mistSpanX) % mistSpanX) - mistSpanX * 0.5
+        const wz = currentPlinthCenter.y + mv.uz * mistSpanZ + Math.sin(elapsed * 0.35 + mv.phase) * 1.4
+        const breath = 1 + Math.sin(elapsed * 0.52 + mv.phase) * 0.08
+        const spanBoost = THREE.MathUtils.clamp(currentPlinthSize.x / 28, 0.9, 1.8)
+        mv.mesh.position.set(wx, mv.yBase + Math.sin(elapsed * 0.4 + mv.phase) * 0.14, wz)
+        mv.mesh.scale.set(mv.scaleX * spanBoost * breath, mv.scaleZ * spanBoost * breath, 1)
+      }
+    }
+
+    // 1f. 晴暖丁达尔斜射体积光束（严格对齐太阳光线方向并面向相机）
+    if (sunBeamGroup.visible && currentSunBeamPeakOpacity > 0.005) {
+      sunDirScratch.set(currentSunOffset[0], currentSunOffset[1], currentSunOffset[2]).normalize()
+      camera.getWorldDirection(camViewScratch).negate()
+      beamRightScratch.crossVectors(sunDirScratch, camViewScratch)
+      if (beamRightScratch.lengthSq() < 1e-4) {
+        beamRightScratch.set(1, 0, 0)
+      } else {
+        beamRightScratch.normalize()
+      }
+      beamNormalScratch.crossVectors(beamRightScratch, sunDirScratch).normalize()
+      beamBasisScratch.makeBasis(beamRightScratch, sunDirScratch, beamNormalScratch)
+      const beamSpanX = Math.max(currentPlinthSize.x * 1.15, 28)
+      const beamSpanZ = Math.max(currentPlinthSize.y * 0.95, 22)
+      const beamLenScale = THREE.MathUtils.clamp(currentPlinthSize.x / 26, 1.0, 1.85)
+      for (const sb of sunBeams) {
+        sb.mesh.position.set(
+          currentPlinthCenter.x + sb.ux * beamSpanX + sunDirScratch.x * 4.5,
+          9.6,
+          currentPlinthCenter.y + sb.uz * beamSpanZ + sunDirScratch.z * 4.5,
+        )
+        sb.mesh.quaternion.setFromRotationMatrix(beamBasisScratch)
+        sb.mesh.scale.set(sb.widthScale * beamLenScale, beamLenScale, 1)
+        sb.mat.opacity = currentSunBeamPeakOpacity * (0.74 + 0.26 * Math.sin(elapsed * 0.85 + sb.phase))
+      }
+    }
+
+    // 1g. 微风与大风丝带气流线（横向掠过园区，直观展现风向与风速）
+    if (windRibbonGroup.visible && currentWindRibbonPeakOpacity > 0.005) {
+      const ribbonSpanX = Math.max(weatherSpanX * 0.95, currentPlinthSize.x * 1.55)
+      const ribbonSpanZ = Math.max(currentPlinthSize.y * 1.15, 26)
+      windRibbonMat.opacity = currentWindRibbonPeakOpacity * (0.84 + 0.16 * Math.sin(elapsed * 2.1))
+      for (const wr of windRibbons) {
+        const travel = (((weatherElapsed * 9.8 * wr.speed + wr.ux * ribbonSpanX) % ribbonSpanX) + ribbonSpanX) % ribbonSpanX
+        const rx = anchorX - ribbonSpanX * 0.5 + travel
+        const rz = anchorZ + wr.uz * ribbonSpanZ + Math.sin(elapsed * 1.65 + wr.phase) * 0.9
+        const ry = wr.yBase + Math.cos(elapsed * 1.9 + wr.phase) * 0.35
+        wr.mesh.position.set(rx, ry, rz)
+        wr.mesh.rotation.set(-Math.PI * 0.32, 0.12, Math.sin(elapsed * 2.2 + wr.phase) * 0.08)
+        wr.mesh.scale.set(wr.scaleLen * zoomComp, (0.85 + zoomComp * 0.25), 1)
+      }
+    }
+
+    // 1h. 多云实况下的轻柔流云光影起伏（自然云翳扫过庭院的呼吸感）
+    if (currentIsCloudyWmo && currentWeather === 'clear') {
+      mainDirLight.intensity = currentBaseDirInt * (0.88 + 0.12 * Math.sin(elapsed * 0.45))
     }
 
     // 每 16 帧按镜头位置重排 6 盏动态 PointLight 预算，确保漫游 20+ 部门园区时镜头周边房间始终柔亮
@@ -3512,116 +4040,305 @@ export function createOfficeIsometricStage(
       currentSunOffset = p.sunOffset
       currentRoomLampIntensity = p.roomLamp
 
+      const hasRealModifiers = Boolean(modifiers)
       const bgCol = new THREE.Color(p.bg)
       const isCloudyWmo =
         currentWeatherModifiers.wmoCode !== undefined &&
         currentWeatherModifiers.wmoCode >= 1 &&
         currentWeatherModifiers.wmoCode <= 48
+      const isFogWmo =
+        currentWeatherModifiers.wmoCode === 45 || currentWeatherModifiers.wmoCode === 48
+      currentIsCloudyWmo = isCloudyWmo
+
+      // 物理派生视觉因子：寒霜冷度 / 晴暖热度 / 地表湿润度 / 湿度雾纱浓度
+      const rawCold = THREE.MathUtils.clamp(-currentWeatherModifiers.colorTempShift, 0, 1)
+      const coldFactor = weather === 'snow' ? Math.max(0.88, rawCold) : rawCold
+      const rawWarm = THREE.MathUtils.clamp(currentWeatherModifiers.colorTempShift, 0, 1)
+      const warmFactor =
+        !hasRealModifiers && (weather === 'clear' || weather === 'breeze')
+          ? Math.max(rawWarm, phase === 'day' ? 0.28 : phase === 'dusk' ? 0.32 : phase === 'morning' ? 0.16 : 0)
+          : rawWarm
+      const wetness =
+        weather === 'snow'
+          ? 0
+          : weather === 'rain'
+            ? 0.9
+            : hasRealModifiers
+              ? THREE.MathUtils.clamp((currentWeatherModifiers.fogDensityMultiplier - 1.04) * 0.9, 0, 0.58)
+              : 0
+      let mistStrength = hasRealModifiers
+        ? THREE.MathUtils.clamp((currentWeatherModifiers.fogDensityMultiplier - 0.72) / 1.05, 0, 0.92)
+        : 0
+      if (weather === 'rain') mistStrength = Math.max(mistStrength, 0.68)
+      else if (weather === 'snow') mistStrength = Math.max(mistStrength, 0.44)
+      if (isFogWmo) mistStrength = Math.max(mistStrength, 0.88)
+      else if (isCloudyWmo) mistStrength = Math.max(mistStrength, 0.36)
+
+      currentColdFactor = coldFactor
+      currentWarmFactor = warmFactor
+      currentWetness = wetness
+      currentMistStrength = mistStrength
+
       if (weather === 'rain') {
         bgCol.lerp(
-          new THREE.Color(phase === 'night' ? '#121a2b' : phase === 'dusk' ? '#6d7a8c' : '#8ea2b8'),
-          0.46,
+          new THREE.Color(phase === 'night' ? '#10192b' : phase === 'dusk' ? '#5e7087' : '#8299b3'),
+          0.52,
         )
       } else if (weather === 'snow') {
-        // 冬雪采用偏冷灰蓝底色，让纯白陶土雪绒清晰跳出，避免白底白雪隐身
-        bgCol.lerp(new THREE.Color(phase === 'night' ? '#1c283d' : '#b7c7d9'), 0.58)
+        // 冬雪采用清冷银蓝底色，让六瓣柔焦雪晶清晰跳出
+        bgCol.lerp(new THREE.Color(phase === 'night' ? '#17253d' : '#a8bfd6'), 0.64)
       }
 
-      // 真实天气物理温湿度与云量偏移（低温偏清冷冬蓝，高温偏暖陶橙，高湿/多云呈柔和雾霾层次）
-      if (currentWeatherModifiers.colorTempShift < -0.05) {
-        const coldBlend = Math.abs(currentWeatherModifiers.colorTempShift) * 0.42
-        bgCol.lerp(new THREE.Color(phase === 'night' ? '#132036' : '#c4d5e6'), coldBlend)
-      } else if (currentWeatherModifiers.colorTempShift > 0.05) {
-        const warmBlend = currentWeatherModifiers.colorTempShift * 0.28
-        bgCol.lerp(new THREE.Color(phase === 'night' ? '#242234' : '#f7dec0'), warmBlend)
-      }
-      if (isCloudyWmo || currentWeatherModifiers.fogDensityMultiplier > 1.05) {
-        const mistBlend = Math.min(
-          0.38,
-          Math.max(0, (currentWeatherModifiers.fogDensityMultiplier - 0.85) * 0.32) +
-            (isCloudyWmo ? 0.18 : 0),
+      // 气温色温强感知：使用非线性冷感曲线跨过橙蓝灰区，使 5°C 凛冬冷调与室内暖灯形成鲜明冷暖反差
+      const coldCurve = coldFactor > 0 ? Math.pow(coldFactor, 0.72) : 0
+      if (coldCurve > 0.05) {
+        const coldSky = new THREE.Color(
+          phase === 'night' ? '#0f203b' : phase === 'dusk' ? '#89a7c7' : '#a8c3df',
         )
-        bgCol.lerp(new THREE.Color(phase === 'night' ? '#1c2638' : '#c9d4e0'), mistBlend)
+        bgCol.lerp(coldSky, Math.min(0.86, coldCurve * 0.82))
+      } else if (warmFactor > 0.05) {
+        const warmSky = new THREE.Color(
+          phase === 'night' ? '#242236' : phase === 'dusk' ? '#e8b38c' : '#f7dec0',
+        )
+        bgCol.lerp(warmSky, warmFactor * 0.36)
+      }
+      if (mistStrength > 0.15) {
+        const mistSky = new THREE.Color(phase === 'night' ? '#1a273d' : '#cfe0ee')
+        bgCol.lerp(mistSky, Math.min(0.32, mistStrength * 0.34))
       }
 
       scene.background = bgCol
       sceneFog.color.copy(bgCol)
       const baseFogDensity =
         weather === 'rain' || weather === 'snow'
-          ? Math.max(0.0062, p.fogDensity * 1.45)
+          ? Math.max(0.0056, p.fogDensity * 1.35)
           : isCloudyWmo
-            ? Math.max(0.0052, p.fogDensity * 1.35)
+            ? Math.max(0.0046, p.fogDensity * 1.25)
             : p.fogDensity
       sceneFog.density = THREE.MathUtils.clamp(
         baseFogDensity * currentWeatherModifiers.fogDensityMultiplier,
         0.0012,
-        0.016,
+        0.014,
       )
+
       hemiLight.color.set(p.hemiSky)
       hemiLight.groundColor.set(p.hemiGround)
-      hemiLight.intensity = weather === 'rain' ? p.hemiInt * 1.08 : p.hemiInt
+      hemiLight.intensity = weather === 'rain' ? p.hemiInt * 1.06 : p.hemiInt
       mainDirLight.color.set(p.dirColor)
-      if (Math.abs(currentWeatherModifiers.colorTempShift) > 0.005) {
-        const tempTint = new THREE.Color(
-          currentWeatherModifiers.colorTempShift < 0 ? '#bfd9ff' : '#ffd59c',
-        )
-        const blend = Math.abs(currentWeatherModifiers.colorTempShift) * 0.28
-        hemiLight.color.lerp(tempTint, blend)
-        mainDirLight.color.lerp(tempTint, blend * 0.78)
+      bounceDirLight.color.set(p.bounceColor)
+      bounceDirLight.intensity = p.bounceInt
+
+      if (coldCurve > 0.05) {
+        hemiLight.color.lerp(new THREE.Color('#cde6ff'), Math.min(0.84, coldCurve * 0.78))
+        hemiLight.groundColor.lerp(new THREE.Color('#6b849e'), Math.min(0.68, coldCurve * 0.62))
+        mainDirLight.color.lerp(new THREE.Color('#cce2ff'), Math.min(0.76, coldCurve * 0.72))
+        bounceDirLight.color.lerp(new THREE.Color('#95c2f8'), Math.min(0.85, coldCurve * 0.78))
+        bounceDirLight.intensity = p.bounceInt + coldCurve * 0.34
+      } else if (warmFactor > 0.05) {
+        hemiLight.color.lerp(new THREE.Color('#fff1d2'), warmFactor * 0.34)
+        mainDirLight.color.lerp(new THREE.Color('#ffcf86'), warmFactor * 0.42)
+        bounceDirLight.color.lerp(new THREE.Color('#ffd9a8'), warmFactor * 0.4)
       }
-      mainDirLight.intensity = weather === 'rain' ? p.dirInt * 0.72 : isCloudyWmo ? p.dirInt * 0.86 : p.dirInt
+
+      const baseDirInt =
+        (weather === 'rain' ? p.dirInt * 0.68 : isCloudyWmo ? p.dirInt * 0.84 : p.dirInt) *
+        (1 + warmFactor * 0.18 - coldFactor * 0.08)
+      currentBaseDirInt = baseDirInt
+      mainDirLight.intensity = baseDirInt
       mainDirLight.position.set(
         currentPlinthCenter.x + p.sunOffset[0],
         p.sunOffset[1],
         currentPlinthCenter.y + p.sunOffset[2],
       )
-      bounceDirLight.color.set(p.bounceColor)
-      bounceDirLight.intensity = p.bounceInt
+
+      // 重置沙盘实体材质基线（防止反复切换天气造成颜色/粗糙度漂移），再叠加寒霜/温热/湿润物理质感
       baseMeadowMat.color.set(p.meadowTint)
       basePlinthMat.color.set(p.plinthTint)
-      if (currentWeatherModifiers.colorTempShift < -0.05) {
-        const coolGround = Math.abs(currentWeatherModifiers.colorTempShift)
-        baseMeadowMat.color.lerp(new THREE.Color('#aebdb6'), coolGround * 0.36)
-        basePlinthMat.color.lerp(new THREE.Color('#dfe5ec'), coolGround * 0.32)
+      basePlinthMat.roughness = 1.0
+      basePlinthMat.clearcoat = 0
+      basePlinthMat.clearcoatRoughness = 0.24
+      baseRimMat.color.set('#c9b39a')
+      baseRimMat.roughness = 1.0
+      baseRimMat.clearcoat = 0
+      corridorRunnerMat.color.set('#d8c5ae')
+      corridorRunnerMat.roughness = 1.0
+      corridorRunnerMat.clearcoat = 0
+      corridorRunnerMat.clearcoatRoughness = 0.22
+      clockRoofMat.color.set('#86a296')
+      const baseLeafHexes = ['#7d987e', '#91ab8b', '#6d8872'] as const
+      for (let ti = 0; ti < treeLeafMats.length; ti += 1) {
+        treeLeafMats[ti]!.color.set(baseLeafHexes[ti % baseLeafHexes.length]!)
       }
+      waterMat.color.set('#d8e6e8')
+      waterMat.roughness = 0.78
+      waterMat.clearcoat = 0.12
+
+      if (coldCurve > 0.08) {
+        // 低温凝霜釉感：草坪外缘结白霜、石台转冷青釉、水景钵覆寒冰光泽
+        baseMeadowMat.color.lerp(
+          new THREE.Color(phase === 'night' ? '#6d8299' : '#ddeaf5'),
+          Math.min(0.92, coldCurve * 0.88),
+        )
+        baseRimMat.color.lerp(
+          new THREE.Color(phase === 'night' ? '#5c7086' : '#cfe0ee'),
+          Math.min(0.84, coldCurve * 0.78),
+        )
+        basePlinthMat.color.lerp(
+          new THREE.Color(phase === 'night' ? '#8fa2b6' : '#e0ebf5'),
+          Math.min(0.72, coldCurve * 0.64),
+        )
+        clockRoofMat.color.lerp(new THREE.Color('#dcecf7'), Math.min(0.82, coldCurve * 0.74))
+        for (const lm of treeLeafMats) {
+          lm.color.lerp(new THREE.Color('#c2d9e4'), Math.min(0.78, coldCurve * 0.68))
+        }
+        waterMat.color.lerp(new THREE.Color('#e2f4ff'), Math.min(0.9, coldCurve * 0.85))
+        waterMat.roughness = THREE.MathUtils.lerp(0.78, 0.18, coldCurve)
+        waterMat.clearcoat = coldCurve * 0.82
+      } else if (warmFactor > 0.08) {
+        baseMeadowMat.color.lerp(new THREE.Color('#cfc99b'), warmFactor * 0.34)
+        basePlinthMat.color.lerp(new THREE.Color('#f7e8cf'), warmFactor * 0.28)
+      }
+
+      if (wetness > 0.05) {
+        // 高湿/雨天湿润陶砖：表面色泽加深并浮现柔和釉面湿光
+        basePlinthMat.color.lerp(new THREE.Color('#7f756b'), wetness * 0.28)
+        basePlinthMat.roughness = THREE.MathUtils.lerp(1.0, 0.36, wetness)
+        basePlinthMat.clearcoat = wetness * 0.62
+        baseRimMat.roughness = THREE.MathUtils.lerp(1.0, 0.48, wetness)
+        baseRimMat.clearcoat = wetness * 0.42
+        corridorRunnerMat.color.lerp(new THREE.Color('#746558'), wetness * 0.34)
+        corridorRunnerMat.roughness = THREE.MathUtils.lerp(1.0, 0.32, wetness)
+        corridorRunnerMat.clearcoat = wetness * 0.68
+        waterMat.roughness = 0.26
+        waterMat.clearcoat = 0.68
+      }
+
       renderer.toneMappingExposure = THREE.MathUtils.clamp(
         p.exposure + currentWeatherModifiers.exposureOffset,
-        0.76,
-        1.15,
+        0.78,
+        1.14,
       )
       lightingPipeline.setNightEnvironment(phase === 'night')
 
-      // 更新天气粒子颜色与对比度
+      // 更新软贴图天气粒子材质与混合模式（彻底淘汰硬质圆球）
       if (weather === 'rain') {
-        weatherParticleMat.color.set(phase === 'night' || phase === 'dusk' ? '#93c5fd' : '#3b82f6')
-        weatherParticleMat.opacity = phase === 'dusk' ? 0.9 : 0.86
-        rainRippleMat.color.set(phase === 'night' ? '#93c5fd' : '#3b82f6')
-        rainRippleMat.opacity = phase === 'night' ? 0.62 : 0.56
+        weatherParticleMat.map = weatherTex.rainStreakTex
+        weatherParticleMat.blending = THREE.NormalBlending
+        weatherParticleMat.color.set(phase === 'night' || phase === 'dusk' ? '#d4e8ff' : '#e6f3ff')
+        weatherParticleMat.opacity = phase === 'night' ? 0.78 : 0.84
+        rainRippleMat.color.set(phase === 'night' ? '#a5cdfa' : '#d6eaf8')
+        rainRippleMat.opacity = phase === 'night' ? 0.62 : 0.72
       } else if (weather === 'snow') {
+        weatherParticleMat.map = weatherTex.snowCrystalTex
+        weatherParticleMat.blending = THREE.NormalBlending
         weatherParticleMat.color.set('#ffffff')
-        weatherParticleMat.opacity = 0.96
+        weatherParticleMat.opacity = 0.94
       } else if (weather === 'breeze') {
-        weatherParticleMat.color.set(phase === 'night' ? '#fda4af' : '#f43f5e')
+        weatherParticleMat.map = weatherTex.blossomPetalTex
+        weatherParticleMat.blending = THREE.NormalBlending
+        weatherParticleMat.color.set(phase === 'night' ? '#fecdd3' : '#ffdbe2')
         weatherParticleMat.opacity = 0.92
+      } else if (coldFactor > 0.22) {
+        // 低温无降水实况：微光寒霜冰晶轻浮，杜绝灰暗杂点
+        weatherParticleMat.map = weatherTex.snowCrystalTex
+        weatherParticleMat.blending = THREE.AdditiveBlending
+        weatherParticleMat.color.set(phase === 'night' ? '#bae6fd' : '#e2f3ff')
+        weatherParticleMat.opacity = phase === 'night' ? 0.64 : 0.56
       } else if (isCloudyWmo) {
-        weatherParticleMat.color.set(phase === 'night' ? '#cbd5e1' : '#64748b')
-        weatherParticleMat.opacity = phase === 'night' ? 0.68 : 0.55
+        // 温和多云实况：极稀疏轻柔浅雾芒，由流动丝雾纱与流云光影主导氛围
+        weatherParticleMat.map = weatherTex.sunBokehTex
+        weatherParticleMat.blending = THREE.NormalBlending
+        weatherParticleMat.color.set(phase === 'night' ? '#cbd5e1' : '#f1f5f9')
+        weatherParticleMat.opacity = 0.22
       } else {
+        // 晴朗暖阳 / 星夜萤火：柔和叠加散景光斑
+        weatherParticleMat.map = weatherTex.sunBokehTex
+        weatherParticleMat.blending = THREE.AdditiveBlending
         weatherParticleMat.color.set(
-          phase === 'night' ? '#fde047' : phase === 'morning' ? '#f59e0b' : '#ea8a1a',
+          phase === 'night' ? '#fde68a' : phase === 'morning' ? '#ffd08a' : '#ffe49e',
         )
-        weatherParticleMat.opacity = phase === 'night' ? 0.86 : 0.78
+        weatherParticleMat.opacity = phase === 'night' ? 0.76 : 0.68
+      }
+      weatherParticleMat.needsUpdate = true
+
+      // 更新湿度三层流动丝雾纱可见性与色调（高湿 70%+ 时柔白丝雾清晰漫过庭院与墙缘）
+      mistVeilGroup.visible = mistStrength > 0.02
+      if (mistVeilGroup.visible) {
+        const mistTint =
+          phase === 'night'
+            ? '#47628c'
+            : weather === 'rain'
+              ? '#d4e2ef'
+              : coldFactor > 0.2
+                ? '#e6f2fc'
+                : phase === 'dusk'
+                  ? '#ece4e6'
+                  : '#f2f7fc'
+        mistTierMats[0].color.set(mistTint)
+        mistTierMats[1].color.set(mistTint)
+        mistTierMats[2].color.set(mistTint)
+        mistTierMats[0].opacity = Math.min(0.62, mistStrength * 0.66)
+        mistTierMats[1].opacity = Math.min(0.48, mistStrength * 0.5)
+        mistTierMats[2].opacity = Math.min(0.36, mistStrength * 0.36)
+      } else {
+        mistTierMats[0].opacity = 0
+        mistTierMats[1].opacity = 0
+        mistTierMats[2].opacity = 0
       }
 
-      const warmOn = phase === 'dusk' || phase === 'night' || weather === 'rain'
-      lampBulbMat.emissiveIntensity = warmOn ? 1.15 : phase === 'morning' ? 0.62 : 0.22
-      clockFaceMat.emissiveIntensity = warmOn ? 0.42 : phase === 'morning' ? 0.22 : 0.1
-      for (const sl of streetLights) {
-        sl.intensity = p.streetLamp
+      // 更新晴暖丁达尔斜射体积光束
+      const showSunBeams =
+        phase !== 'night' &&
+        (weather === 'clear' || weather === 'breeze') &&
+        !isCloudyWmo &&
+        coldFactor < 0.35
+      sunBeamGroup.visible = showSunBeams
+      if (showSunBeams) {
+        const beamHex = phase === 'morning' ? '#ffcba0' : phase === 'dusk' ? '#ffa263' : '#ffe2a6'
+        currentSunBeamPeakOpacity = Math.min(0.38, 0.22 + warmFactor * 0.16)
+        for (const sb of sunBeams) {
+          sb.mat.color.set(beamHex)
+          sb.mat.opacity = currentSunBeamPeakOpacity
+        }
+      } else {
+        currentSunBeamPeakOpacity = 0
       }
+
+      // 更新微风与大风丝带气流线
+      const windSpeedMul = currentWeatherModifiers.particleSpeedMultiplier
+      const showWindRibbons = weather === 'breeze' || (hasRealModifiers && windSpeedMul >= 1.05)
+      windRibbonGroup.visible = showWindRibbons
+      if (showWindRibbons) {
+        if (weather === 'breeze') {
+          windRibbonMat.color.set(phase === 'night' ? '#e2e8f0' : '#fff0f3')
+          currentWindRibbonPeakOpacity = phase === 'night' ? 0.32 : 0.42
+        } else {
+          windRibbonMat.color.set(coldFactor > 0.25 ? '#dbeeff' : '#e8f1f8')
+          currentWindRibbonPeakOpacity = THREE.MathUtils.clamp((windSpeedMul - 1.0) * 0.28, 0.16, 0.36)
+        }
+        windRibbonMat.opacity = currentWindRibbonPeakOpacity
+      } else {
+        currentWindRibbonPeakOpacity = 0
+      }
+
+      // 低温、雨雪或黄昏星夜点亮温暖室内灯火，形成冷暖视觉反差
+      const warmOn = phase === 'dusk' || phase === 'night' || weather === 'rain' || coldFactor > 0.38
+      lampBulbMat.emissiveIntensity = warmOn ? 1.18 : phase === 'morning' ? 0.62 : 0.22
+      clockFaceMat.emissiveIntensity = warmOn ? 0.44 : phase === 'morning' ? 0.22 : 0.1
+      for (const sl of streetLights) {
+        sl.intensity = warmOn ? Math.max(0.85, p.streetLamp) : p.streetLamp
+      }
+      const boostIndoor = weather === 'rain' || coldFactor > 0.38
       for (const room of roomActors.values()) {
-        room.windowGlassMat.emissiveIntensity = weather === 'rain' ? Math.max(0.32, p.windowEmissive) : p.windowEmissive
-        room.coveLightMat.emissiveIntensity = weather === 'rain' ? Math.max(0.68, p.coveEmissive) : p.coveEmissive
+        room.windowGlassMat.emissiveIntensity = boostIndoor
+          ? Math.max(0.36, p.windowEmissive)
+          : p.windowEmissive
+        room.coveLightMat.emissiveIntensity = boostIndoor
+          ? Math.max(0.72, p.coveEmissive)
+          : p.coveEmissive
+      }
+      if (boostIndoor && currentRoomLampIntensity < 0.72) {
+        currentRoomLampIntensity = 0.72
       }
       syncRoomLightBudget()
     },

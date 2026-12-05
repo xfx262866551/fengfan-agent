@@ -212,3 +212,57 @@ test('officeSimEngine：不同人数上限映射到可分辨的 3D 房间物理�
     '扩容后与相邻房间仍保持走廊净间距',
   )
 })
+
+test('officeSimEngine：已有 8 名真实成员时将空间人数上限下调至小于 8，保留全部成员与 8 个物理工位并标记超编运行', () => {
+  const storage = createMemoryStorage()
+  const engine = new OfficeSimEngine({ scopeKey: 'overcap-8', storage })
+
+  const humans = Array.from({ length: 8 }, (_, idx) => ({
+    user_id: `u-real-${idx + 1}`,
+    user_name: `成员${idx + 1}`,
+    dept_tenant_id: 21,
+    dept_name: '核心研发部',
+    status: 'drafting' as const,
+    screen_badge: '起草中',
+    topic_label: '',
+    pending_directive_count: 0,
+    seat_kind: 'human' as const,
+    online_state: 'working' as const,
+    since: '2026-12-05T00:00:00Z',
+    updated_at: '2026-12-05T00:00:00Z',
+  }))
+
+  engine.syncFromBackend(
+    [
+      {
+        tenant_id: 21,
+        name: '核心研发部',
+        floor_no: 1,
+        sort_order: 1,
+        zone_color: '#95BBE8',
+        is_hq: false,
+        total_members: 8,
+        working_members: 8,
+        ai_seat_count: 0,
+      },
+    ],
+    humans,
+  )
+
+  engine.updateDepartment('dept-21', { capacity: 4 })
+  const snap = engine.getSnapshot()
+  const dept = snap.departments.find((d) => d.id === 'dept-21')
+
+  assert.ok(dept)
+  assert.equal(snap.employees.length, 8, '调低空间人数上限不得移除任何真实成员')
+  assert.equal(dept.humanCount, 8)
+  assert.equal(dept.capacity, 4)
+  assert.equal(dept.loadPercent, 100)
+  assert.equal(dept.loadStatus, 'full')
+  assert.equal(dept.loadLabel, '超编运行')
+  assert.equal(
+    resolveRoomLayoutSpec(dept.capacity, dept.memberCount).deskCount,
+    8,
+    '3D 物理房间工位数以实际在编人数兜底，确保 8 名成员均有独立工位',
+  )
+})

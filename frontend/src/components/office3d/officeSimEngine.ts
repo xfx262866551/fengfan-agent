@@ -801,6 +801,9 @@ export class OfficeSimEngine {
       if (memberCount === 0) {
         loadStatus = 'empty'
         loadLabel = '待入驻'
+      } else if (memberCount > dept.capacity || humanCount > dept.capacity) {
+        loadStatus = 'full'
+        loadLabel = '超编运行'
       } else if (memberCount >= dept.capacity) {
         loadStatus = 'full'
         loadLabel = '满编运行'

@@ -70,6 +70,10 @@
             </label>
           </div>
 
+          <p v-if="deptEditOverCapHint" class="office-field__capacity-note">
+            {{ deptEditOverCapHint }}
+          </p>
+
           <label class="office-field">
             <span class="office-field__label">室内装潢风格</span>
             <select v-model="deptForm.zoneStyle" class="office-field__select">
@@ -258,6 +262,10 @@
                 </option>
               </select>
             </label>
+
+            <p v-if="humanAddTargetOverCapHint" class="office-field__capacity-note">
+              {{ humanAddTargetOverCapHint }}
+            </p>
 
             <label v-if="humanAddMode === 'create' && canCreateSystemUser" class="office-field">
               <span class="office-field__label">员工真实姓名（账号用户名）</span>
@@ -608,6 +616,7 @@ import { aiSeatSelection, eligibleSeatEntities } from './officeConfigForm'
 import OfficeIconButton from './OfficeIconButton.vue'
 import {
   MACARON_DEPT_COLORS,
+  resolveRoomLayoutSpec,
   type SimDepartmentView,
   type SimEmployee,
 } from './officeSimEngine'
@@ -753,6 +762,25 @@ const canSubmitHumanAdd = computed(() => {
     return humanForm.username.trim().length > 0
   }
   return true
+})
+
+const deptEditOverCapHint = computed(() => {
+  if (props.mode !== 'dept-edit' || !props.editingDept) return ''
+  const nextCap = Math.max(1, Math.round(Number(deptForm.capacity) || 0))
+  if (nextCap >= props.editingDept.memberCount && nextCap >= props.editingDept.humanCount) return ''
+  const keptDesks = resolveRoomLayoutSpec(nextCap, props.editingDept.memberCount).deskCount
+  const aiSuffix = props.editingDept.aiCount > 0 ? `与 ${props.editingDept.aiCount} 名 AI ` : ''
+  return `当前已有 ${props.editingDept.humanCount} 名真人${aiSuffix}在编：调低上限不会移除现有成员，3D 房间会自动保留 ${keptDesks} 个实体工位并标记「超编运行」。`
+})
+
+const humanAddTargetOverCapHint = computed(() => {
+  if (props.mode !== 'human-add') return ''
+  const targetDept = selectableHumanDepts.value.find((d) => d.backendTenantId === humanForm.deptTenantId)
+  if (!targetDept) return ''
+  if (targetDept.memberCount < targetDept.capacity && targetDept.humanCount < targetDept.capacity) {
+    return ''
+  }
+  return `该部门当前编制已满（真人 ${targetDept.humanCount} / 上限 ${targetDept.capacity}），继续入驻将自动扩容 3D 实体工位并标记「超编运行」。`
 })
 
 // 3. 真实员工岗位档案表单
@@ -1291,6 +1319,17 @@ async function submitAISeats() {
 .office-field__input:focus,
 .office-field__select:focus {
   border-color: #3b82f6;
+}
+
+.office-field__capacity-note {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--app-radius-md);
+  font-size: var(--app-text-xs);
+  line-height: 1.5;
+  color: #7c4a1d;
+  background: rgba(245, 158, 11, 0.1);
+  border: 1px solid rgba(217, 119, 6, 0.26);
 }
 
 .office-swatch-row {
