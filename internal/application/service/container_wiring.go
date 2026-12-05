@@ -84,9 +84,10 @@ type WiredMarketingService interface {
 	)
 }
 
-// SessionWorkspaceCleanerTarget 挂载用户态沙箱工作区清理器（Lite/无 remote resolver 时由容器刻意跳过）。
+// SessionWorkspaceCleanerTarget 挂载用户态沙箱工作区清理器与 S4 Prompt 版本服务。
 type SessionWorkspaceCleanerTarget interface {
 	WithWorkspaceCleaner(c *sandboxalloc.WorkspaceCleaner)
+	SetPromptVersionService(pvs *AgentPromptVersionService)
 }
 
 // UserSandboxReleaserTarget 挂载用户注销时的沙箱回收器（Lite/无 remote resolver 时由容器刻意跳过）。

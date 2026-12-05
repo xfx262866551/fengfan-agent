@@ -174,6 +174,12 @@ const router = createRouter({
           meta: { heavyManagement: true, requiresInit: true, requiresAuth: true }
         },
         {
+          path: "workflows/:workflowId?",
+          name: "agentWorkflowOrchestrator",
+          component: () => import("../views/workflow/WorkflowOrchestratorView.vue"),
+          meta: { heavyManagement: true, requiresInit: true, requiresAuth: true }
+        },
+        {
           path: "operations",
           name: "operationsStats",
           component: () => import("../views/platform/OperationsStats.vue"),

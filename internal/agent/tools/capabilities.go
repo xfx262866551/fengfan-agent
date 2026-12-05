@@ -65,6 +65,8 @@ var ToolCapabilityRequirements = map[string]ToolRequirement{
 	"generate_marketing_image": {},
 	// 文档工作流（阶段2/任务116）：不依赖 KB；正文由对话起草传参。
 	"submit_document_workflow": {},
+	// 可视化 Agent 工作流编排执行（S1）：不依赖 KB；参数为 workflow_id 与 inputs。
+	"run_agent_workflow": {},
 	// 外部 OA 库只读查询（阶段3/任务40）：不依赖 KB。
 	"query_external_db": {},
 

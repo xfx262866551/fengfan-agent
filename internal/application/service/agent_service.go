@@ -161,6 +161,8 @@ type agentService struct {
 	marketingImageLastOnce sync.Once
 	// docWorkflows 文档工作流服务（任务116/A67①②）。nil = 不注册该工具。
 	docWorkflows tools.DocumentWorkflowCreator
+	// agentWorkflows S1 可视化 Agent 工作流服务。nil = 不注册 run_agent_workflow 工具。
+	agentWorkflows tools.AgentWorkflowRunner
 	// resourceCatalog 任务136/P1-1：工具产物资源目录，用于在无沙箱部署下登记与绑定产物消息归属。
 	resourceCatalog interfaces.ResourceCatalog
 	// trajectories 任务130/A72②：Agent 回合轨迹记录器。nil = 不记录。
@@ -236,6 +238,11 @@ func (s *agentService) WireDocumentWorkflows(svc tools.DocumentWorkflowCreator) 
 	s.docWorkflows = svc
 }
 
+// WireAgentWorkflows 注入 S1 可视化工作流运行器（nil 时不注册 run_agent_workflow 工具）。
+func (s *agentService) WireAgentWorkflows(runner tools.AgentWorkflowRunner) {
+	s.agentWorkflows = runner
+}
+
 // WireAgentAudit 注入工具调用审计（nil 时静默跳过）。
 // 与 kb_tier_gate 的 WireEnterpriseTierGate 同一风格：容器装好依赖后调用一次，
 // 而不是继续膨胀已有 24 个参数的构造函数。
@@ -276,6 +283,16 @@ func WireDocumentWorkflows(svc interfaces.AgentService, w tools.DocumentWorkflow
 	}
 	if ww, ok := svc.(wirable); ok {
 		ww.WireDocumentWorkflows(w)
+	}
+}
+
+// WireAgentWorkflows 把 S1 可视化工作流运行器接到 agent。
+func WireAgentWorkflows(svc interfaces.AgentService, runner tools.AgentWorkflowRunner) {
+	type wirable interface {
+		WireAgentWorkflows(tools.AgentWorkflowRunner)
+	}
+	if ww, ok := svc.(wirable); ok {
+		ww.WireAgentWorkflows(runner)
 	}
 }
 
@@ -1892,6 +1909,12 @@ func (s *agentService) registerTools(
 			toolToRegister = tools.NewDocumentWorkflowTool(s.docWorkflows).
 				WithArtifactPersister(s.toolArtifactPersister())
 			logger.Infof(ctx, "Registered submit_document_workflow tool for session: %s", sessionID)
+		case tools.ToolRunAgentWorkflow:
+			if s.agentWorkflows == nil {
+				continue
+			}
+			toolToRegister = tools.NewAgentWorkflowTool(s.agentWorkflows)
+			logger.Infof(ctx, "Registered run_agent_workflow tool for session: %s", sessionID)
 		case tools.ToolQueryExternalDB:
 			// 阶段3 任务40 / 任务154返工：通过 AllowedTools 白名单控制，仅勾选且注入 runner 时注册。
 			if s.externalDB == nil {

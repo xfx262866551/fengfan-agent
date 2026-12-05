@@ -183,6 +183,12 @@ type RouterParams struct {
 	EnterpriseGrants    middleware.EnterpriseGrantChecker
 	HostSandbox         service.HostSandboxManager
 	OperationDispatcher *operations.HandlerDispatcher
+	// S4: Prompt 版本管理与 A/B 测试 handler（nil 时不注册路由）。
+	PromptVersionHandler *handler.AgentPromptVersionHandler
+	// S3: OpenAI 兼容 Agent API 发布 handler（nil 时不注册路由）。
+	OpenAIChatHandler *handler.OpenAIChatHandler
+	// S1: 可视化 Agent 工作流编排器 handler（nil 时不注册路由）。
+	AgentWorkflowHandler *handler.AgentWorkflowHandler
 }
 
 // NewRouter 创建新的路由
@@ -330,6 +336,10 @@ func NewRouter(params RouterParams) *gin.Engine {
 	if params.WikiPortalHandler != nil {
 		RegisterPublicPortalRoutes(r.Group("/api/v1"), params.WikiPortalHandler,
 			params.UserService, params.TenantService, params.TenantMemberService)
+	}
+	// S1: 外部 Webhook 触发端点走独立 X-Workflow-Secret 常量时间鉴权，必须在全局 Auth 之前挂载。
+	if params.AgentWorkflowHandler != nil {
+		RegisterAgentWorkflowPublicRoutes(r, params.AgentWorkflowHandler)
 	}
 
 	// 认证中间件（任务157/A83：接入用户令牌吊销水位检查）
@@ -494,6 +504,19 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterVectorStoreRoutes(v1, params.VectorStoreHandler, rbacGuards)
 		RegisterStorageBackendRoutes(v1, params.StorageBackendHandler, rbacGuards)
 		RegisterCustomAgentRoutes(v1, params.CustomAgentHandler, rbacGuards)
+
+		// S4 & S3-A8: Prompt 版本路由与 API 参考文档挂在 /agents 路径组下。
+		if params.PromptVersionHandler != nil || params.OpenAIChatHandler != nil {
+			agents := v1.Group("/agents")
+			RegisterPromptVersionRoutes(agents, params.PromptVersionHandler, rbacGuards)
+			RegisterAgentAPIReferenceRoutes(agents, params.OpenAIChatHandler, rbacGuards)
+		}
+
+		// S3: OpenAI 兼容 Agent API 发布端点（/api/v1/chat/completions 与 /v1/chat/completions）。
+		if params.OpenAIChatHandler != nil {
+			RegisterOpenAIChatRoutes(r, v1, params.OpenAIChatHandler, rbacGuards, middleware.OpenAIChatRateLimit())
+		}
+
 		RegisterUserFavoriteRoutes(v1, params.UserFavoriteHandler, rbacGuards)
 		RegisterSkillRoutes(v1, params.SkillHandler, rbacGuards)
 		if params.PersonalSkillHandler != nil {
@@ -511,6 +534,8 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterWikiPageRoutes(v1, params.WikiPageHandler, rbacGuards)
 		RegisterMemoryRoutes(v1, params.MemoryHandler, rbacGuards)
 		RegisterAutomationRoutes(v1, params.AutomationHandler, rbacGuards)
+		// S1: 可视化 Agent 工作流编排器（12 类节点 DAG + SSE + 人工审批）。
+		RegisterAgentWorkflowRoutes(v1, params.AgentWorkflowHandler, rbacGuards)
 		RegisterEnterpriseRoutes(v1, EnterpriseHandlers{
 			KBTier:               params.KBTierAdminHandler,
 			Stats:                params.OperationsStatsHandler,
@@ -534,6 +559,13 @@ func NewRouter(params RouterParams) *gin.Engine {
 			// 任务189/A100：三端 IM 组织同步状态与手动触发。
 			IMDirectorySync: params.IMDirectorySyncHandler,
 		}, rbacGuards)
+
+		// S3: API Key 用量统计端点（企业管理后台内）。
+		if params.OpenAIChatHandler != nil {
+			tenants := v1.Group("/tenants/:id")
+			RegisterAPIUsageRoutes(tenants, params.OpenAIChatHandler, rbacGuards)
+		}
+
 		RegisterChunkerDebugRoutes(v1, rbacGuards)
 
 		// Fail fast if any declared API-key policy points at a route

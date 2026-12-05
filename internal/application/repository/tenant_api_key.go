@@ -69,6 +69,7 @@ func (r *tenantAPIKeyRepository) UpdateAPIKey(
 			"name":               update.Name,
 			"full_access":        update.FullAccess,
 			"knowledge_base_ids": update.KnowledgeBaseIDs,
+			"agent_ids":          update.AgentIDs,
 			"capabilities":       update.Capabilities,
 			"expires_at":         update.ExpiresAt,
 		})

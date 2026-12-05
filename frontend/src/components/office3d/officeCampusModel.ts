@@ -94,6 +94,8 @@ export interface CampusRoom {
   totalMembers: number
   workingMembers: number
   aiSeatCount: number
+  /** 房间额定人数上限（用于在 2D 建筑平面图中动态映射微缩工位数量） */
+  capacity?: number
   /** 人数超过单页 24 人时，总览徽标展示总人数。 */
   overflow: boolean
   /** 0 人空部门：渲染成整洁待入驻玻璃房。 */
@@ -232,6 +234,10 @@ export function campusPlanForFloor(
         totalMembers: total,
         workingMembers: Math.max(0, zone.working_members || 0),
         aiSeatCount: Math.max(0, zone.ai_seat_count || 0),
+        capacity:
+          typeof (zone as OfficeZoneRef & { capacity?: number }).capacity === 'number'
+            ? (zone as OfficeZoneRef & { capacity?: number }).capacity
+            : undefined,
         overflow: total > CAMPUS_SLOTS_PER_PAGE,
         isEmpty: total === 0,
         rect,

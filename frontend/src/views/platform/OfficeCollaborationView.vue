@@ -1,7 +1,7 @@
 <template>
   <div
     class="office-view"
-    :class="{ 'is-night': isNightMode }"
+    :class="[`phase-${effectiveTimePhase}`, { 'is-night': isNightMode }]"
   >
     <!-- ==================== 1. 顶部毛玻璃统计与控制栏（三列对称网格，搜索框严格居中） ==================== -->
     <header class="office-topbar glass-panel">
@@ -94,6 +94,22 @@
           <strong v-if="totalPendingDirectives > 0" class="office-clay-capsule__badge">
             {{ totalPendingDirectives }}
           </strong>
+        </button>
+
+        <button
+          v-if="!isUnassigned"
+          type="button"
+          class="office-clay-capsule"
+          title="打开可视化 Agent 工作流编排器（12 类多节点 DAG 画布）"
+          @click="router.push('/platform/workflows')"
+        >
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <rect x="3" y="4" width="6" height="5" rx="1.5" />
+            <rect x="15" y="4" width="6" height="5" rx="1.5" />
+            <rect x="9" y="15" width="6" height="5" rx="1.5" />
+            <path d="M9 6.5h6M12 6.5V15" />
+          </svg>
+          <span>工作流编排</span>
         </button>
 
         <button
@@ -346,6 +362,28 @@
             <span class="office-cam-hint__keys" aria-hidden="true">↑↓←→</span>
             <span class="office-cam-hint__text">移动镜头</span>
           </div>
+        </div>
+
+        <!-- 超过 8 个部门时自动显现的园区楼层/分区筛选胶囊（兼顾 20+ 部门全景与单翼楼聚焦） -->
+        <div
+          v-if="effectiveMode === '3d' && campusWingOptions.length > 1"
+          class="office-wing-bar"
+          role="tablist"
+          aria-label="园区楼层分区筛选"
+        >
+          <button
+            v-for="wing in campusWingOptions"
+            :key="wing.key"
+            type="button"
+            role="tab"
+            class="office-wing-pill"
+            :class="{ 'is-active': activeWingKey === wing.key }"
+            :aria-selected="activeWingKey === wing.key"
+            @click="activeWingKey = wing.key"
+          >
+            <span>{{ wing.label }}</span>
+            <strong class="office-wing-pill__count">{{ wing.count }}</strong>
+          </button>
         </div>
 
         <!-- 舞台右上常驻：实时时钟 + 四段昼夜（晨曦/暖阳/黄昏/星夜）+ 四态天气（晴/风/雨/雪）陶土胶囊 -->
@@ -798,6 +836,12 @@
               </strong>
             </div>
             <div class="office-detail__row">
+              <span class="office-detail__key">空间规格</span>
+              <span class="office-detail__val">
+                {{ resolveRoomLayoutSpec(selectedDepartment.capacity, selectedDepartment.memberCount).tierLabel }}
+              </span>
+            </div>
+            <div class="office-detail__row">
               <span class="office-detail__key">已派驻 AI 员工</span>
               <strong class="office-detail__num">{{ selectedDepartment.aiCount }}</strong>
             </div>
@@ -1156,8 +1200,10 @@ import MemberLifecycleDialog, {
   type LifecycleMemberTarget,
 } from '@/components/settings/MemberLifecycleDialog.vue'
 import {
+  computeCompactRoomGrid,
   EMPLOYEE_STATUS_META,
   OfficeSimEngine,
+  resolveRoomLayoutSpec,
   type SimDepartmentView,
   type SimEmployee,
   type SimEmployeeStatus,
@@ -1295,10 +1341,76 @@ const simEngine = new OfficeSimEngine({
   scopeKey: `tenant-${tenantId.value || 'guest'}`,
 })
 const simSnapshot = ref<SimRenderSnapshot>(simEngine.getSnapshot())
+const activeWingKey = ref<string>('all')
+
+const WING_BATCH_SIZE = 8
+const campusWingOptions = computed<Array<{ key: string; label: string; count: number; deptIds?: Set<string> }>>(() => {
+  const depts = simSnapshot.value.departments
+  if (depts.length <= WING_BATCH_SIZE) {
+    return [{ key: 'all', label: '全部园区', count: depts.length }]
+  }
+  const distinctFloors = [...new Set(depts.map((d) => d.floorNo ?? 1))].sort((a, b) => a - b)
+  const opts: Array<{ key: string; label: string; count: number; deptIds?: Set<string> }> = [
+    { key: 'all', label: '全景', count: depts.length },
+  ]
+  if (distinctFloors.length >= 2) {
+    for (const fl of distinctFloors) {
+      const ids = new Set(depts.filter((d) => (d.floorNo ?? 1) === fl).map((d) => d.id))
+      opts.push({ key: `floor-${fl}`, label: `${fl}F 翼楼`, count: ids.size, deptIds: ids })
+    }
+  } else {
+    const wingCount = Math.ceil(depts.length / WING_BATCH_SIZE)
+    for (let i = 0; i < wingCount; i += 1) {
+      const slice = depts.slice(i * WING_BATCH_SIZE, (i + 1) * WING_BATCH_SIZE)
+      const ids = new Set(slice.map((d) => d.id))
+      opts.push({
+        key: `wing-${i + 1}`,
+        label: `分区 ${i + 1}`,
+        count: ids.size,
+        deptIds: ids,
+      })
+    }
+  }
+  return opts
+})
+
+const stageSnapshot = computed<SimRenderSnapshot>(() => {
+  const snap = simSnapshot.value
+  if (activeWingKey.value === 'all' || snap.departments.length <= WING_BATCH_SIZE) {
+    return snap
+  }
+  const wing = campusWingOptions.value.find((w) => w.key === activeWingKey.value)
+  if (!wing?.deptIds) return snap
+  const subDeptsRaw = snap.departments.filter((d) => wing.deptIds!.has(d.id))
+  const memberCounts = new Map(subDeptsRaw.map((d) => [d.id, d.memberCount]))
+  const laidOut = computeCompactRoomGrid(subDeptsRaw, memberCounts)
+  const posMap = new Map(laidOut.map((d) => [d.id, d]))
+  const subDepts: SimDepartmentView[] = subDeptsRaw.map((d) => {
+    const pos = posMap.get(d.id)
+    return pos ? { ...d, x: pos.x, z: pos.z, gridCol: pos.gridCol, gridRow: pos.gridRow } : d
+  })
+  const subEmps = snap.employees.filter((e) => wing.deptIds!.has(e.deptId))
+  return {
+    ...snap,
+    departments: subDepts,
+    filteredDepartments: snap.filteredDepartments.filter((d) => wing.deptIds!.has(d.id)),
+    employees: subEmps,
+    filteredEmployees: snap.filteredEmployees.filter((e) => wing.deptIds!.has(e.deptId)),
+  }
+})
+
+watch(campusWingOptions, (opts) => {
+  if (!opts.some((w) => w.key === activeWingKey.value)) {
+    activeWingKey.value = 'all'
+  }
+})
+
+watch(stageSnapshot, (nextSnap) => {
+  isoStage.value?.syncFromSnapshot(nextSnap)
+})
 
 const unsubscribeSim = simEngine.subscribe((snap) => {
   simSnapshot.value = snap
-  isoStage.value?.syncFromSnapshot(snap)
 })
 
 watch(tenantId, (nextTenant) => {
@@ -1972,6 +2084,7 @@ const simMappedZones = computed(() =>
     total_members: d.memberCount,
     working_members: d.workingCount,
     ai_seat_count: d.aiCount,
+    capacity: d.capacity,
   })),
 )
 
@@ -2297,7 +2410,7 @@ async function mountIsometricStage() {
     })
     isoStage.value.setAtmosphere(effectiveTimePhase.value, weatherMode.value)
     isoStage.value.setPaused(sceneOccluded.value || pageHidden.value)
-    isoStage.value.syncFromSnapshot(simSnapshot.value)
+    isoStage.value.syncFromSnapshot(stageSnapshot.value)
   } catch (err) {
     degraded.value = true
     console.warn('[office] 等距 3D 舞台初始化失败，已降级为 2D 平面图', err)
@@ -2636,9 +2749,6 @@ watch(
 )
 
 onMounted(async () => {
-  if (uiStore.classicSidebarVisible) {
-    uiStore.setClassicSidebarVisible(false)
-  }
   if (route.query.console === '1') {
     consoleVisible.value = true
     const next = { ...route.query }
@@ -2759,8 +2869,68 @@ export default { name: 'OfficeCollaborationView' }
   grid-template-rows: 64px minmax(0, 1fr) 58px;
   gap: 14px;
   overflow: hidden;
-  background: radial-gradient(circle at 50% 35%, #f4ebe0 0%, #e1d2be 100%);
+  background: radial-gradient(circle at 50% 35%, #f6ebd4 0%, #e7d4b3 100%);
   color: #2c2219;
+}
+
+.office-view.phase-morning {
+  background: radial-gradient(circle at 50% 30%, #dde8f4 0%, #c6d5e6 100%);
+}
+
+.office-view.phase-dusk {
+  background: radial-gradient(circle at 50% 35%, #e5c3ab 0%, #cca286 100%);
+}
+
+.office-wing-bar {
+  position: absolute;
+  top: 62px;
+  left: 16px;
+  z-index: var(--office-z-hud);
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: min(560px, calc(100% - 260px));
+  padding: 5px 8px;
+  border-radius: var(--app-radius-pill);
+  border: 1.5px solid var(--app-surface-stroke);
+  background: var(--app-surface-glass);
+  box-shadow: var(--app-clay-pill-shadow);
+}
+
+.office-wing-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: var(--app-radius-pill);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--office-btn-fg);
+  font-size: var(--app-text-xs);
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color var(--app-motion-fast) ease,
+    border-color var(--app-motion-fast) ease,
+    color var(--app-motion-fast) ease;
+}
+
+.office-wing-pill:hover {
+  background: color-mix(in srgb, var(--app-surface-stroke) 32%, transparent);
+}
+
+.office-wing-pill.is-active {
+  background: var(--app-clay-card);
+  border-color: var(--app-surface-stroke);
+  color: var(--td-brand-color);
+  font-weight: 600;
+  box-shadow: var(--app-clay-pill-shadow);
+}
+
+.office-wing-pill__count {
+  font-size: var(--app-text-2xs);
+  opacity: 0.78;
 }
 
 .office-view.is-night {

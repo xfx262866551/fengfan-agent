@@ -344,9 +344,10 @@ const handleFontSizeChange = (val: FontSizeKey) => {
 .font-preview {
   width: 280px;
   padding: 8px 12px;
-  border: 1px solid var(--td-component-stroke);
-  border-radius: var(--td-radius-medium);
-  background: var(--td-bg-color-container);
+  border: 1px solid var(--app-surface-stroke);
+  border-radius: var(--app-radius-md);
+  background: var(--app-clay-card);
+  box-shadow: inset 0 1px 2px rgba(86, 58, 32, 0.06);
   color: var(--td-text-color-primary);
   font-size: var(--app-text-base);
   line-height: 1.4;

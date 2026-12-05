@@ -139,11 +139,172 @@ export const EMPLOYEE_STATUS_META: Record<
   },
 }
 
-/** 单个等距陶土房间世界尺寸与走廊间距（米） */
+/** 单个标准等距陶土房间参考尺寸与走廊间距（米） */
 export const SIM_ROOM_WIDTH = 12.6
 export const SIM_ROOM_DEPTH = 10.6
 export const SIM_ROOM_GAP_X = 3.0
 export const SIM_ROOM_GAP_Z = 3.4
+
+export type RoomCapacityTier = 'compact' | 'standard' | 'expanded' | 'hall'
+
+export interface RoomLayoutSpec {
+  tier: RoomCapacityTier
+  tierLabel: string
+  layoutKey: string
+  deskCount: number
+  cols: number
+  rows: number
+  width: number
+  depth: number
+  deskSlots: ReadonlyArray<[number, number]>
+  aisleSpots: ReadonlyArray<[number, number, number]>
+  pendantZRows: ReadonlyArray<number>
+  pendantWidth: number
+  rugWidth: number
+  rugDepth: number
+  rugCenterZ: number
+}
+
+function buildDeskGrid(xs: readonly number[], zs: readonly number[]): Array<[number, number]> {
+  const out: Array<[number, number]> = []
+  for (const z of zs) {
+    for (const x of xs) {
+      out.push([x, z])
+    }
+  }
+  return out
+}
+
+function buildAisleSpots(width: number, depth: number, zs: readonly number[]): Array<[number, number, number]> {
+  const midZ = zs.length >= 2 ? (zs[0]! + zs[1]!) * 0.5 : 0
+  const frontZ = Math.min(depth / 2 - 1.85, (zs[zs.length - 1] ?? 0.72) + 1.55)
+  const aisleX = Math.min(width * 0.22, 2.2)
+  return [
+    [-aisleX, midZ, 0],
+    [aisleX, midZ, 0],
+    [-aisleX * 1.05, frontZ, Math.PI * 0.15],
+    [0, Math.min(depth / 2 - 1.55, frontZ + 0.2), Math.PI],
+    [aisleX * 0.95, frontZ, -Math.PI * 0.25],
+  ]
+}
+
+const LAYOUT_SPECS: Record<string, RoomLayoutSpec> = {
+  'compact-4': {
+    tier: 'compact',
+    tierLabel: '4席精品间',
+    layoutKey: 'compact-4',
+    deskCount: 4,
+    cols: 2,
+    rows: 2,
+    width: 10.6,
+    depth: 9.4,
+    deskSlots: buildDeskGrid([-1.75, 1.75], [-2.0, 0.65]),
+    aisleSpots: buildAisleSpots(10.6, 9.4, [-2.0, 0.65]),
+    pendantZRows: [-2.0, 0.65],
+    pendantWidth: 4.6,
+    rugWidth: 6.4,
+    rugDepth: 4.8,
+    rugCenterZ: -0.65,
+  },
+  'standard-6': {
+    tier: 'standard',
+    tierLabel: '6席标准间',
+    layoutKey: 'standard-6',
+    deskCount: 6,
+    cols: 3,
+    rows: 2,
+    width: 12.6,
+    depth: 10.6,
+    deskSlots: buildDeskGrid([-3.25, 0.0, 3.25], [-2.35, 0.72]),
+    aisleSpots: buildAisleSpots(12.6, 10.6, [-2.35, 0.72]),
+    pendantZRows: [-2.35, 0.72],
+    pendantWidth: 6.8,
+    rugWidth: 9.0,
+    rugDepth: 5.7,
+    rugCenterZ: -0.78,
+  },
+  'standard-8': {
+    tier: 'standard',
+    tierLabel: '8席标准间',
+    layoutKey: 'standard-8',
+    deskCount: 8,
+    cols: 4,
+    rows: 2,
+    width: 15.2,
+    depth: 10.8,
+    deskSlots: buildDeskGrid([-4.5, -1.5, 1.5, 4.5], [-2.35, 0.72]),
+    aisleSpots: buildAisleSpots(15.2, 10.8, [-2.35, 0.72]),
+    pendantZRows: [-2.35, 0.72],
+    pendantWidth: 9.2,
+    rugWidth: 11.4,
+    rugDepth: 5.8,
+    rugCenterZ: -0.78,
+  },
+  'expanded-12': {
+    tier: 'expanded',
+    tierLabel: '12席扩编厅',
+    layoutKey: 'expanded-12',
+    deskCount: 12,
+    cols: 4,
+    rows: 3,
+    width: 15.8,
+    depth: 13.8,
+    deskSlots: buildDeskGrid([-4.65, -1.55, 1.55, 4.65], [-3.7, -0.9, 1.9]),
+    aisleSpots: buildAisleSpots(15.8, 13.8, [-3.7, -0.9, 1.9]),
+    pendantZRows: [-3.7, -0.9, 1.9],
+    pendantWidth: 9.6,
+    rugWidth: 11.8,
+    rugDepth: 8.2,
+    rugCenterZ: -0.85,
+  },
+  'hall-16': {
+    tier: 'hall',
+    tierLabel: '16席旗舰厅',
+    layoutKey: 'hall-16',
+    deskCount: 16,
+    cols: 4,
+    rows: 4,
+    width: 16.6,
+    depth: 16.6,
+    deskSlots: buildDeskGrid([-4.8, -1.6, 1.6, 4.8], [-5.1, -2.35, 0.4, 3.15]),
+    aisleSpots: buildAisleSpots(16.6, 16.6, [-5.1, -2.35, 0.4, 3.15]),
+    pendantZRows: [-5.1, -2.35, 0.4, 3.15],
+    pendantWidth: 10.2,
+    rugWidth: 12.4,
+    rugDepth: 10.8,
+    rugCenterZ: -0.95,
+  },
+  'hall-20': {
+    tier: 'hall',
+    tierLabel: '20席事业部大厅',
+    layoutKey: 'hall-20',
+    deskCount: 20,
+    cols: 5,
+    rows: 4,
+    width: 19.6,
+    depth: 16.8,
+    deskSlots: buildDeskGrid([-6.2, -3.1, 0.0, 3.1, 6.2], [-5.15, -2.4, 0.35, 3.1]),
+    aisleSpots: buildAisleSpots(19.6, 16.8, [-5.15, -2.4, 0.35, 3.1]),
+    pendantZRows: [-5.15, -2.4, 0.35, 3.1],
+    pendantWidth: 12.8,
+    rugWidth: 15.2,
+    rugDepth: 10.9,
+    rugCenterZ: -0.98,
+  },
+}
+
+/**
+ * 按房间配置容量与实际在场成员数，解析出差异化的 3D 房间物理尺寸、工位阵列与灯光地毯规格。
+ */
+export function resolveRoomLayoutSpec(capacity: number, memberCount = 0): RoomLayoutSpec {
+  const target = Math.max(1, Math.round(Number(capacity) || 8), Math.round(Number(memberCount) || 0))
+  if (target <= 4) return LAYOUT_SPECS['compact-4']!
+  if (target <= 6) return LAYOUT_SPECS['standard-6']!
+  if (target <= 8) return LAYOUT_SPECS['standard-8']!
+  if (target <= 14) return LAYOUT_SPECS['expanded-12']!
+  if (target <= 18) return LAYOUT_SPECS['hall-16']!
+  return LAYOUT_SPECS['hall-20']!
+}
 
 const ROOM_META_KEY_PREFIX = 'weknora:office-room-meta:v1:'
 
@@ -215,28 +376,64 @@ function mapBackendStatus(item: OfficePresenceItem): SimEmployeeStatus {
 }
 
 /**
- * 紧凑对称网格排布（3–4 间采用 2 列聚落而非细长单排，配合正交相机自动取景杜绝边角裁切）。
+ * 紧凑对称网格排布（支持各房间按容量动态变尺寸：按每列最大宽与每行最大深累加走廊间距，彻底杜绝大房间与相邻部门穿模碰撞）。
  */
-export function computeCompactRoomGrid(departments: SimDepartment[]): SimDepartment[] {
+export function computeCompactRoomGrid(
+  departments: SimDepartment[],
+  memberCounts?: ReadonlyMap<string, number>,
+): SimDepartment[] {
   const count = departments.length
   if (count === 0) return []
   const cols = count <= 1 ? 1 : count <= 4 ? 2 : Math.ceil(Math.sqrt(count))
   const rows = Math.ceil(count / cols)
-  const stepX = SIM_ROOM_WIDTH + SIM_ROOM_GAP_X
-  const stepZ = SIM_ROOM_DEPTH + SIM_ROOM_GAP_Z
+
+  const specs = departments.map((dept) =>
+    resolveRoomLayoutSpec(dept.capacity, memberCounts?.get(dept.id) ?? 0),
+  )
+
+  const rowHeights = Array.from({ length: rows }, () => 0)
+  for (let i = 0; i < count; i += 1) {
+    const r = Math.floor(i / cols)
+    rowHeights[r] = Math.max(rowHeights[r]!, specs[i]!.depth)
+  }
+
+  const totalDepth =
+    rowHeights.reduce((sum, h) => sum + h, 0) + Math.max(0, rows - 1) * SIM_ROOM_GAP_Z
+  const rowCentersZ: number[] = []
+  let zCursor = -totalDepth / 2
+  for (let r = 0; r < rows; r += 1) {
+    const h = rowHeights[r]!
+    rowCentersZ.push(zCursor + h / 2)
+    zCursor += h + SIM_ROOM_GAP_Z
+  }
+
+  // 每行按该行实际房间宽度紧凑居中排布（含固定走廊间距），避免末行宽窄不一时偏心或重叠
+  const centersX = new Array<number>(count).fill(0)
+  for (let r = 0; r < rows; r += 1) {
+    const startIdx = r * cols
+    const endIdx = Math.min(count, startIdx + cols)
+    const inRowCount = endIdx - startIdx
+    let rowTotalW = Math.max(0, inRowCount - 1) * SIM_ROOM_GAP_X
+    for (let idx = startIdx; idx < endIdx; idx += 1) {
+      rowTotalW += specs[idx]!.width
+    }
+    let xCursor = -rowTotalW / 2
+    for (let idx = startIdx; idx < endIdx; idx += 1) {
+      const w = specs[idx]!.width
+      centersX[idx] = xCursor + w / 2
+      xCursor += w + SIM_ROOM_GAP_X
+    }
+  }
 
   return departments.map((dept, index) => {
     const gridRow = Math.floor(index / cols)
     const inRow = index % cols
-    const colsInThisRow = gridRow === rows - 1 ? count - gridRow * cols : cols
-    const centeredColOffset = inRow - (colsInThisRow - 1) / 2
-    const centeredRowOffset = gridRow - (rows - 1) / 2
     return {
       ...dept,
       gridCol: inRow,
       gridRow,
-      x: Number((centeredColOffset * stepX).toFixed(3)),
-      z: Number((centeredRowOffset * stepZ).toFixed(3)),
+      x: Number(centersX[index]!.toFixed(3)),
+      z: Number(rowCentersZ[gridRow]!.toFixed(3)),
     }
   })
 }
@@ -321,6 +518,14 @@ export class OfficeSimEngine {
     }
   }
 
+  private recomputeLayout(): void {
+    const counts = new Map<string, number>()
+    for (const emp of this.employees) {
+      counts.set(emp.deptId, (counts.get(emp.deptId) ?? 0) + 1)
+    }
+    this.departments = computeCompactRoomGrid(this.departments, counts)
+  }
+
   /** 保存某个真实部门的扩展容量与描述元数据 */
   setDepartmentRoomMeta(deptIdOrTenantId: string | number, meta: RoomCustomMeta): void {
     const key =
@@ -336,6 +541,7 @@ export class OfficeSimEngine {
       if (meta.description !== undefined && meta.description.trim()) {
         existing.description = meta.description.trim()
       }
+      this.recomputeLayout()
     }
     this.persistRoomMeta()
     this.render()
@@ -440,6 +646,8 @@ export class OfficeSimEngine {
     }
 
     this.employees = nextEmployees
+    this.departments = nextDepts
+    this.recomputeLayout()
     this.ensureValidSelection()
     this.render()
   }
@@ -471,7 +679,8 @@ export class OfficeSimEngine {
       backendTenantId: input.backendTenantId,
       isHq: input.isHq,
     }
-    this.departments = computeCompactRoomGrid([...this.departments.filter((d) => d.id !== id), dept])
+    this.departments = [...this.departments.filter((d) => d.id !== id), dept]
+    this.recomputeLayout()
     const laidOut = this.departments.find((d) => d.id === id)!
     this.selection = { kind: 'department', id }
     this.render()
@@ -489,8 +698,10 @@ export class OfficeSimEngine {
     }
     this.roomMeta[deptId] = { capacity: target.capacity, description: target.description }
     this.persistRoomMeta()
+    this.recomputeLayout()
+    const updated = this.departments.find((d) => d.id === deptId) ?? target
     this.render()
-    return { ...target }
+    return { ...updated }
   }
 
   deleteDepartment(deptId: string): boolean {
@@ -498,7 +709,7 @@ export class OfficeSimEngine {
     if (idx < 0) return false
     this.employees = this.employees.filter((e) => e.deptId !== deptId)
     this.departments.splice(idx, 1)
-    this.departments = computeCompactRoomGrid(this.departments)
+    this.recomputeLayout()
     this.ensureValidSelection()
     this.render()
     return true

@@ -48,6 +48,7 @@ type AsynqTaskParams struct {
 	WikiIngest           interfaces.TaskHandler `name:"wikiIngest"`
 	TemporaryDocument    interfaces.TemporaryDocumentService
 	MemoryService        interfaces.MemoryService
+	AgentWorkflowService *service.AgentWorkflowService `optional:"true"`
 	DeadLetterRepo       interfaces.TaskDeadLetterRepository
 	SpanTracker          service.SpanTracker
 }
@@ -319,6 +320,11 @@ func RunAsynqServer(params AsynqTaskParams) *asynq.ServeMux {
 
 	// Register long-term memory distillation handler
 	mux.HandleFunc(types.TypeMemoryExtract, params.MemoryService.Handle)
+
+	// S1: Register visual agent workflow async DAG runner
+	if params.AgentWorkflowService != nil {
+		mux.HandleFunc(types.TypeAgentWorkflowRun, params.AgentWorkflowService.Handle)
+	}
 
 	// Run the same mux on every pool. Shared and dedicated servers intentionally
 	// overlap, but Redis dequeue is atomic, so each task still executes once.

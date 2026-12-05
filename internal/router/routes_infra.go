@@ -150,6 +150,15 @@ func RegisterEvalConsoleRoutes(r *gin.RouterGroup, h *handler.EvalHandler) {
 		// 任务130/A72②：最近 Agent 执行轨迹（工具调用链/耗时/重试）。
 		// 与评测中台同一开关与角色门（公司管理员 + eval_console 开启）。
 		routes.GET("/trajectories", h.ListTrajectories)
+		// S2 评测平台深化（LLM-as-Judge / NL2SQL / RAGAS / DSPy 候选 Prompt 审核闭环）。
+		routes.GET("/langfuse-templates", h.GetLangfuseTemplates)
+		routes.GET("/ragas/health", h.GetRAGASHealth)
+		routes.POST("/deep-runs", h.TriggerDeepRun)
+		routes.GET("/deep-runs", h.ListDeepRuns)
+		routes.GET("/deep-runs/:id", h.GetDeepRun)
+		routes.GET("/prompt-candidates", h.ListPromptCandidates)
+		routes.POST("/prompt-candidates", h.CreatePromptCandidate)
+		routes.POST("/prompt-candidates/:id/review", h.ReviewPromptCandidate)
 	}
 }
 

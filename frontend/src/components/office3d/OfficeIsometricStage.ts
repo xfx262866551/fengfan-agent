@@ -28,8 +28,10 @@ import {
 } from './OfficeTextureFactory'
 import {
   EMPLOYEE_STATUS_META,
+  resolveRoomLayoutSpec,
   SIM_ROOM_DEPTH,
   SIM_ROOM_WIDTH,
+  type RoomLayoutSpec,
   type SimDepartmentView,
   type SimEmployee,
   type SimRenderSnapshot,
@@ -112,6 +114,7 @@ const HAIR_CLAY_TONES = ['#5a4538', '#443832', '#7e5a44', '#504e54', '#6b4e3d'] 
 interface RoomActor {
   id: string
   data: SimDepartmentView
+  layout: RoomLayoutSpec
   group: THREE.Group
   targetPos: THREE.Vector3
   carpetMat: THREE.MeshPhysicalMaterial
@@ -219,14 +222,14 @@ export function createOfficeIsometricStage(
   const isCompactDevice = initW < 820
   const initPixelRatio = Math.min(window.devicePixelRatio || 1, isCompactDevice ? 1.35 : 1.75)
 
-  // 1. 正交等距相机：严格俯仰 50°、方位 45°（正值 near/far 确保 24-bit 深度缓冲与 GTAO 遮蔽精度）
+  // 1. 正交等距相机：严格俯仰 50°、方位 45°（正值 near/far 确保 24-bit 深度缓冲与 GTAO 遮蔽精度；far=280 支持 25+ 部门大园区）
   const camera = new THREE.OrthographicCamera(
     -BASE_FRUSTUM_HALF_H * aspect,
     BASE_FRUSTUM_HALF_H * aspect,
     BASE_FRUSTUM_HALF_H,
     -BASE_FRUSTUM_HALF_H,
     2.0,
-    165.0,
+    280.0,
   )
   const homeTarget = new THREE.Vector3(0, 0.4, 0)
   camera.position.copy(homeTarget).add(isometricOffset(CAMERA_DIST))
@@ -275,7 +278,7 @@ export function createOfficeIsometricStage(
   controls.panSpeed = 0.72
   controls.rotateSpeed = 0.5
   controls.zoomSpeed = 0.82
-  controls.minZoom = 0.44
+  controls.minZoom = 0.22
   controls.maxZoom = 2.65
   controls.minPolarAngle = THREE.MathUtils.degToRad(24)
   controls.maxPolarAngle = THREE.MathUtils.degToRad(68)
@@ -778,14 +781,14 @@ export function createOfficeIsometricStage(
   }
   scene.add(plazaGroup)
 
-  // 6c. 实时 3D 天气粒子系统（晴空浮尘 / 微风花瓣 / 细雨雨丝 / 瑞雪雪绒，运行于 OVERLAY_NO_AO_LAYER）
-  const WEATHER_COUNT = 220
-  const weatherParticleGeo = trackShared(new THREE.SphereGeometry(1, 8, 8))
+  // 6c. 全视口实时 3D 天气粒子系统（晴空浮尘 / 微风花瓣 / 细雨银丝 / 瑞雪雪绒，随镜头目标动态铺满全屏，运行于 OVERLAY_NO_AO_LAYER）
+  const WEATHER_COUNT = 720
+  const weatherParticleGeo = trackShared(new THREE.SphereGeometry(1, 7, 7))
   const weatherParticleMat = trackShared(
     new THREE.MeshBasicMaterial({
-      color: '#fff8dc',
+      color: '#ffdf75',
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.58,
       depthWrite: false,
     }),
   )
@@ -795,13 +798,21 @@ export function createOfficeIsometricStage(
   weatherInst.layers.set(OVERLAY_NO_AO_LAYER)
   weatherInst.frustumCulled = false
   const weatherSeeds = Array.from({ length: WEATHER_COUNT }, (_, i) => ({
-    ox: ((hashString(`wx-${i}`) % 1000) / 1000 - 0.5) * 38,
-    oy: ((hashString(`wy-${i}`) % 1000) / 1000) * 16 + 0.5,
-    oz: ((hashString(`wz-${i}`) % 1000) / 1000 - 0.5) * 34,
-    phase: ((hashString(`wp-${i}`) % 628) / 100),
-    speed: 0.75 + ((hashString(`ws-${i}`) % 50) / 100),
+    ux: (hashString(`wx-${i}`) % 10000) / 10000 - 0.5,
+    uy: (hashString(`wy-${i}`) % 10000) / 10000,
+    uz: (hashString(`wz-${i}`) % 10000) / 10000 - 0.5,
+    phase: (hashString(`wp-${i}`) % 628) / 100,
+    speed: 0.72 + (hashString(`ws-${i}`) % 56) / 100,
+    jitter: 0.78 + (hashString(`wj-${i}`) % 48) / 100,
   }))
+  const weatherDummy = new THREE.Object3D()
   scene.add(weatherInst)
+
+  // 当前太阳方位偏移与室内暖光强度（由 setAtmosphere 统一驱动，updatePlinthTargetFromRooms 始终尊重当前时段方位）
+  let currentSunOffset: [number, number, number] = [-20, 36, 20]
+  let currentRoomLampIntensity = 0
+  const MAX_ACTIVE_ROOM_LIGHTS = 6
+  let animFrameCounter = 0
 
   let targetPlinthSize = new THREE.Vector2(22, 19)
   const currentPlinthSize = new THREE.Vector2(22, 19)
@@ -937,12 +948,13 @@ export function createOfficeIsometricStage(
     el.className = `iso-room-card${highlighted ? ' is-highlighted' : ''}`
     const dotColor = dept.color
     const statusClass = `is-${dept.loadStatus}`
+    const layout = resolveRoomLayoutSpec(dept.capacity, dept.memberCount)
     const aiPill =
       dept.aiCount > 0 ? `<span class="iso-room-card__ai">🤖 ${dept.aiCount}</span>` : ''
     el.innerHTML = `
       <span class="iso-room-card__dot" style="background:${dotColor}"></span>
       <span class="iso-room-card__name"></span>
-      <span class="iso-room-card__ratio">${dept.humanCount}/${dept.capacity}</span>
+      <span class="iso-room-card__ratio" title="${layout.tierLabel}">${dept.humanCount}/${dept.capacity}</span>
       ${aiPill}
       <span class="iso-room-card__badge ${statusClass}">${dept.loadLabel}</span>
     `
@@ -971,6 +983,147 @@ export function createOfficeIsometricStage(
     if (nameNode) nameNode.textContent = emp.name
   }
 
+  // 6d. 按房间容量档位（layoutKey）缓存手工捏塑建筑壳体几何，20+ 部门同屏加载零重复雕刻卡顿
+  interface RoomShellGeoBundle {
+    roomAoGeo: THREE.PlaneGeometry
+    slabGeo: THREE.BufferGeometry
+    parquetGeo: THREE.BufferGeometry
+    backWallZGeo: THREE.BufferGeometry
+    backTrimZGeo: THREE.BufferGeometry
+    coveStripZGeo: THREE.BufferGeometry
+    baseboardZGeo: THREE.BufferGeometry
+    backWallXGeo: THREE.BufferGeometry
+    backTrimXGeo: THREE.BufferGeometry
+    baseboardXGeo: THREE.BufferGeometry
+    frontWingGeo: THREE.BufferGeometry
+    wingCapGeo: THREE.BufferGeometry
+    rightCurbGeo: THREE.BufferGeometry
+    pendantBarGeo: THREE.BufferGeometry
+    pendantDiffuserGeo: THREE.BufferGeometry
+    innerRugGeo: THREE.BufferGeometry
+    highlightPlaneGeo: THREE.BufferGeometry
+    pickPlaneGeo: THREE.PlaneGeometry
+  }
+  const roomShellGeoCache = new Map<string, RoomShellGeoBundle>()
+
+  // 房间内固定尺寸手捏道具几何全局共享（避免每个房间重复 sculptClayGeometry）
+  const sharedWinBorderGeo = trackShared(
+    sculptClayGeometry(new RoundedBoxGeometry(0.11, 1.52, 2.75, 4, 0.05), { amplitude: 0.01, seed: 41.1 }),
+  )
+  const sharedWinPaneGeo = trackShared(new RoundedBoxGeometry(0.12, 1.3, 2.52, 3, 0.04))
+  const sharedWinVMullionGeo = trackShared(new RoundedBoxGeometry(0.145, 1.36, 0.085, 3, 0.03))
+  const sharedWinHMullionGeo = trackShared(new RoundedBoxGeometry(0.145, 0.085, 2.58, 3, 0.03))
+  const sharedBoardFrameGeo = trackShared(
+    sculptClayGeometry(new RoundedBoxGeometry(3.1, 1.4, 0.1, 4, 0.048), { amplitude: 0.01, seed: 41.2 }),
+  )
+  const sharedBoardFaceGeo = trackShared(new THREE.PlaneGeometry(2.86, 1.18))
+  const sharedSconceGeo = trackShared(
+    sculptClayGeometry(new THREE.SphereGeometry(0.12, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.68), {
+      amplitude: 0.008,
+      seed: 41.3,
+    }),
+  )
+  const sharedSconceBulbGeo = trackShared(new THREE.SphereGeometry(0.072, 10, 10))
+  const sharedWelcomeMatGeo = trackShared(
+    sculptClayGeometry(new RoundedBoxGeometry(2.55, 0.06, 0.82, 4, 0.03), { amplitude: 0.008, seed: 41.4 }),
+  )
+  const sharedPendantRodGeo = trackShared(new THREE.CylinderGeometry(0.022, 0.022, 0.42, 8))
+  const sharedFurnAoGeo = trackShared(new THREE.PlaneGeometry(1, 1))
+  const sharedShelfBackGeo = trackShared(new RoundedBoxGeometry(2.18, 1.66, 0.1, 3, 0.04))
+  const sharedShelfStileGeo = trackShared(new RoundedBoxGeometry(0.13, 1.66, 0.44, 3, 0.045))
+  const sharedShelfPlankGeo = trackShared(new RoundedBoxGeometry(2.16, 0.09, 0.44, 3, 0.035))
+  const sharedBookGeo = trackShared(
+    sculptClayGeometry(new RoundedBoxGeometry(0.12, 0.35, 0.28, 3, 0.032), { amplitude: 0.007, seed: 41.5 }),
+  )
+  const sharedTrophyGeo = trackShared(
+    sculptClayGeometry(new THREE.CylinderGeometry(0.12, 0.08, 0.27, 14, 3), { amplitude: 0.008, seed: 41.6 }),
+  )
+  const sharedBookMats = BOOK_SPINE_PALETTE.map((hex) =>
+    createClayMat({ color: toEarthClayColor(hex, 0.25), bumpScale: 0.012 }),
+  )
+  const sharedCouchSeatGeo = trackShared(
+    sculptClayGeometry(new RoundedBoxGeometry(0.88, 0.36, 2.26, 4, 0.14), { amplitude: 0.018, seed: 41.7 }),
+  )
+  const sharedCouchBackGeo = trackShared(
+    sculptClayGeometry(new RoundedBoxGeometry(0.28, 0.68, 2.26, 4, 0.12), { amplitude: 0.016, seed: 41.8 }),
+  )
+  const sharedPillowGeo = trackShared(
+    sculptClayGeometry(new RoundedBoxGeometry(0.19, 0.28, 0.44, 4, 0.08), { amplitude: 0.015, seed: 41.9 }),
+  )
+  const sharedSideTableTopGeo = trackShared(
+    sculptClayGeometry(new THREE.CylinderGeometry(0.34, 0.34, 0.07, 20, 2), { amplitude: 0.008, seed: 42.1 }),
+  )
+  const sharedSideTableLegGeo = trackShared(new THREE.CylinderGeometry(0.06, 0.09, 0.44, 12))
+  const sharedCoolerBodyGeo = trackShared(
+    sculptClayGeometry(new RoundedBoxGeometry(0.7, 0.78, 0.94, 4, 0.1), { amplitude: 0.014, seed: 42.2 }),
+  )
+  const sharedBarCounterTopGeo = trackShared(new RoundedBoxGeometry(0.76, 0.08, 1.0, 3, 0.035))
+  const sharedEspressoBodyGeo = trackShared(
+    sculptClayGeometry(new RoundedBoxGeometry(0.38, 0.36, 0.42, 4, 0.08), { amplitude: 0.01, seed: 42.3 }),
+  )
+  const sharedEspressoTrimGeo = trackShared(new RoundedBoxGeometry(0.4, 0.08, 0.28, 3, 0.03))
+  const sharedPillowMat = createClayMat({
+    color: '#ece1cf',
+    map: texPack.clayRugMap,
+    bumpMap: texPack.clayFabricBump,
+    bumpScale: 0.016,
+  })
+
+  function getOrCreateRoomShellGeos(layout: RoomLayoutSpec): RoomShellGeoBundle {
+    const cached = roomShellGeoCache.get(layout.layoutKey)
+    if (cached) return cached
+    const w = layout.width
+    const d = layout.depth
+    const wallH = 2.68
+    const wallT = 0.42
+    const doorGap = Math.min(3.6, Math.max(2.8, w * 0.24))
+    const wingW = (w - doorGap) / 2
+    const seed = (hashString(layout.layoutKey) % 53) * 0.41
+
+    const bundle: RoomShellGeoBundle = {
+      roomAoGeo: trackShared(new THREE.PlaneGeometry(w + 2.4, d + 2.4)),
+      slabGeo: trackShared(
+        sculptClayGeometry(new RoundedBoxGeometry(w, 0.18, d, 4, 0.09), { amplitude: 0.01, seed: seed + 1 }),
+      ),
+      parquetGeo: trackShared(new RoundedBoxGeometry(w - 0.32, 0.06, d - 0.32, 4, 0.03)),
+      backWallZGeo: trackShared(
+        sculptClayGeometry(new RoundedBoxGeometry(w, wallH, wallT, 4, 0.14), { amplitude: 0.016, seed: seed + 2 }),
+      ),
+      backTrimZGeo: trackShared(
+        sculptClayGeometry(new RoundedBoxGeometry(w + 0.08, 0.16, wallT + 0.08, 4, 0.075), {
+          amplitude: 0.01,
+          seed: seed + 3,
+        }),
+      ),
+      coveStripZGeo: trackShared(new RoundedBoxGeometry(w - 1.1, 0.06, 0.08, 3, 0.025)),
+      baseboardZGeo: trackShared(new RoundedBoxGeometry(w - 0.55, 0.15, 0.09, 3, 0.035)),
+      backWallXGeo: trackShared(
+        sculptClayGeometry(new RoundedBoxGeometry(wallT, wallH, d, 4, 0.14), { amplitude: 0.016, seed: seed + 4 }),
+      ),
+      backTrimXGeo: trackShared(
+        sculptClayGeometry(new RoundedBoxGeometry(wallT + 0.08, 0.16, d + 0.08, 4, 0.075), {
+          amplitude: 0.01,
+          seed: seed + 5,
+        }),
+      ),
+      baseboardXGeo: trackShared(new RoundedBoxGeometry(0.09, 0.15, d - 0.55, 3, 0.035)),
+      frontWingGeo: trackShared(
+        sculptClayGeometry(new RoundedBoxGeometry(wingW, 0.56, 0.36, 4, 0.14), { amplitude: 0.014, seed: seed + 6 }),
+      ),
+      wingCapGeo: trackShared(new RoundedBoxGeometry(wingW + 0.06, 0.1, 0.4, 3, 0.045)),
+      rightCurbGeo: trackShared(
+        sculptClayGeometry(new RoundedBoxGeometry(0.32, 0.48, d - 0.65, 4, 0.13), { amplitude: 0.012, seed: seed + 7 }),
+      ),
+      pendantBarGeo: trackShared(new RoundedBoxGeometry(layout.pendantWidth, 0.11, 0.18, 4, 0.055)),
+      pendantDiffuserGeo: trackShared(new RoundedBoxGeometry(Math.max(2.4, layout.pendantWidth - 0.3), 0.05, 0.13, 3, 0.02)),
+      innerRugGeo: trackShared(new RoundedBoxGeometry(layout.rugWidth, 0.045, layout.rugDepth, 4, 0.03)),
+      highlightPlaneGeo: trackShared(new RoundedBoxGeometry(w + 0.45, 0.08, d + 0.45, 4, 0.14)),
+      pickPlaneGeo: trackShared(new THREE.PlaneGeometry(w, d)),
+    }
+    roomShellGeoCache.set(layout.layoutKey, bundle)
+    return bundle
+  }
+
   function createRoomActor(dept: SimDepartmentView): RoomActor {
     const disposables: Array<{ dispose: () => void }> = []
     const track = <T extends { dispose: () => void }>(res: T): T => {
@@ -978,12 +1131,15 @@ export function createOfficeIsometricStage(
       return res
     }
 
+    const layout = resolveRoomLayoutSpec(dept.capacity, dept.memberCount)
+    const shell = getOrCreateRoomShellGeos(layout)
+
     const group = new THREE.Group()
     group.position.set(dept.x, 0, dept.z)
     group.scale.setScalar(0.02)
 
-    const w = SIM_ROOM_WIDTH
-    const d = SIM_ROOM_DEPTH
+    const w = layout.width
+    const d = layout.depth
     const wallH = 2.68
     const wallT = 0.42
     const roomSeed = (hashString(dept.id) % 97) * 0.37
@@ -1000,7 +1156,7 @@ export function createOfficeIsometricStage(
     // 房间底部接触阴影（杜绝悬浮感，放入 OVERLAY_NO_AO_LAYER 跳过深度法线通道）
     if (contactTex) {
       const roomAo = new THREE.Mesh(
-        track(new THREE.PlaneGeometry(w + 2.4, d + 2.4)),
+        shell.roomAoGeo,
         track(
           new THREE.MeshBasicMaterial({
             map: contactTex,
@@ -1016,25 +1172,14 @@ export function createOfficeIsometricStage(
       group.add(roomAo)
     }
 
-    // 手工圆角陶土地台 + 手工刻纹哑光木泥地板
-    const slab = new THREE.Mesh(
-      track(
-        sculptClayGeometry(new RoundedBoxGeometry(w, 0.18, d, 4, 0.09), {
-          amplitude: 0.01,
-          seed: roomSeed + 1,
-        }),
-      ),
-      rawLinenClayMat,
-    )
+    // 手工圆角陶土地台 + 手工刻纹哑光木泥地板（按容量档位复用雕刻缓存）
+    const slab = new THREE.Mesh(shell.slabGeo, rawLinenClayMat)
     slab.position.y = 0.09
     slab.receiveShadow = true
     slab.castShadow = true
     group.add(slab)
 
-    const parquetFloor = new THREE.Mesh(
-      track(new RoundedBoxGeometry(w - 0.32, 0.06, d - 0.32, 4, 0.03)),
-      woodFloorSharedMat,
-    )
+    const parquetFloor = new THREE.Mesh(shell.parquetGeo, woodFloorSharedMat)
     parquetFloor.position.y = 0.18
     parquetFloor.receiveShadow = true
     group.add(parquetFloor)
@@ -1063,7 +1208,7 @@ export function createOfficeIsometricStage(
       {
         color: '#dde6ea',
         emissive: '#ffd59c',
-        emissiveIntensity: nightMode ? 0.44 : 0.08,
+        emissiveIntensity: nightMode ? 0.44 : currentPhase === 'morning' ? 0.24 : 0.08,
         bumpScale: 0.006,
       },
       track,
@@ -1072,138 +1217,71 @@ export function createOfficeIsometricStage(
       {
         color: '#fff4df',
         emissive: '#ffc87a',
-        emissiveIntensity: nightMode ? 1.15 : 0.24,
+        emissiveIntensity: nightMode ? 1.15 : currentPhase === 'morning' ? 0.52 : 0.2,
         bumpScale: 0.005,
       },
       track,
     )
 
-    const backWallZ = new THREE.Mesh(
-      track(
-        sculptClayGeometry(new RoundedBoxGeometry(w, wallH, wallT, 4, 0.14), {
-          amplitude: 0.016,
-          seed: roomSeed + 2,
-        }),
-      ),
-      sharedWallCreamMat,
-    )
+    const backWallZ = new THREE.Mesh(shell.backWallZGeo, sharedWallCreamMat)
     backWallZ.position.set(0, wallH / 2 + 0.08, -d / 2 + wallT / 2)
     backWallZ.castShadow = true
     backWallZ.receiveShadow = true
     group.add(backWallZ)
 
-    // 后墙圆润陶泥压顶冠条 + 柔和内嵌暖灯泥槽
-    const backTrimZ = new THREE.Mesh(
-      track(
-        sculptClayGeometry(new RoundedBoxGeometry(w + 0.08, 0.16, wallT + 0.08, 4, 0.075), {
-          amplitude: 0.01,
-          seed: roomSeed + 3,
-        }),
-      ),
-      trimMat,
-    )
+    const backTrimZ = new THREE.Mesh(shell.backTrimZGeo, trimMat)
     backTrimZ.position.set(0, wallH + 0.12, -d / 2 + wallT / 2)
     backTrimZ.castShadow = true
     backTrimZ.receiveShadow = true
     group.add(backTrimZ)
 
-    const coveStripZ = new THREE.Mesh(
-      track(new RoundedBoxGeometry(w - 1.1, 0.06, 0.08, 3, 0.025)),
-      coveLightMat,
-    )
+    const coveStripZ = new THREE.Mesh(shell.coveStripZGeo, coveLightMat)
     coveStripZ.position.set(0, wallH - 0.09, -d / 2 + wallT + 0.03)
     group.add(coveStripZ)
 
-    // 手工木泥圆角踢脚线
-    const baseboardZ = new THREE.Mesh(
-      track(new RoundedBoxGeometry(w - 0.55, 0.15, 0.09, 3, 0.035)),
-      sharedDarkOakMat,
-    )
+    const baseboardZ = new THREE.Mesh(shell.baseboardZGeo, sharedDarkOakMat)
     baseboardZ.position.set(0, 0.27, -d / 2 + wallT + 0.025)
     group.add(baseboardZ)
 
-    const backWallX = new THREE.Mesh(
-      track(
-        sculptClayGeometry(new RoundedBoxGeometry(wallT, wallH, d, 4, 0.14), {
-          amplitude: 0.016,
-          seed: roomSeed + 4,
-        }),
-      ),
-      sharedWallCreamMat,
-    )
+    const backWallX = new THREE.Mesh(shell.backWallXGeo, sharedWallCreamMat)
     backWallX.position.set(-w / 2 + wallT / 2, wallH / 2 + 0.08, 0)
     backWallX.castShadow = true
     backWallX.receiveShadow = true
     group.add(backWallX)
 
-    const backTrimX = new THREE.Mesh(
-      track(
-        sculptClayGeometry(new RoundedBoxGeometry(wallT + 0.08, 0.16, d + 0.08, 4, 0.075), {
-          amplitude: 0.01,
-          seed: roomSeed + 5,
-        }),
-      ),
-      trimMat,
-    )
+    const backTrimX = new THREE.Mesh(shell.backTrimXGeo, trimMat)
     backTrimX.position.set(-w / 2 + wallT / 2, wallH + 0.12, 0)
     backTrimX.castShadow = true
     backTrimX.receiveShadow = true
     group.add(backTrimX)
 
-    const baseboardX = new THREE.Mesh(
-      track(new RoundedBoxGeometry(0.09, 0.15, d - 0.55, 3, 0.035)),
-      sharedDarkOakMat,
-    )
+    const baseboardX = new THREE.Mesh(shell.baseboardXGeo, sharedDarkOakMat)
     baseboardX.position.set(-w / 2 + wallT + 0.025, 0.27, 0)
     group.add(baseboardX)
 
     // 左墙手捏陶木窗框 + 柔和透光暖纸泥窗扇（无玻璃反光）
     const winFrame = new THREE.Group()
-    winFrame.position.set(-w / 2 + wallT + 0.03, 1.54, -1.35)
-    const winBorder = new THREE.Mesh(
-      track(
-        sculptClayGeometry(new RoundedBoxGeometry(0.11, 1.52, 2.75, 4, 0.05), {
-          amplitude: 0.01,
-          seed: roomSeed + 6,
-        }),
-      ),
-      sharedDarkOakMat,
-    )
+    winFrame.position.set(-w / 2 + wallT + 0.03, 1.54, -d * 0.14)
+    const winBorder = new THREE.Mesh(sharedWinBorderGeo, sharedDarkOakMat)
     winBorder.castShadow = true
     winFrame.add(winBorder)
-    const winPane = new THREE.Mesh(
-      track(new RoundedBoxGeometry(0.12, 1.3, 2.52, 3, 0.04)),
-      windowGlassMat,
-    )
+    const winPane = new THREE.Mesh(sharedWinPaneGeo, windowGlassMat)
     winFrame.add(winPane)
     for (const mz of [-0.62, 0.62]) {
-      const vMullion = new THREE.Mesh(
-        track(new RoundedBoxGeometry(0.145, 1.36, 0.085, 3, 0.03)),
-        sharedWallCreamMat,
-      )
+      const vMullion = new THREE.Mesh(sharedWinVMullionGeo, sharedWallCreamMat)
       vMullion.position.z = mz
       winFrame.add(vMullion)
     }
-    const hMullion = new THREE.Mesh(
-      track(new RoundedBoxGeometry(0.145, 0.085, 2.58, 3, 0.03)),
-      sharedWallCreamMat,
-    )
+    const hMullion = new THREE.Mesh(sharedWinHMullionGeo, sharedWallCreamMat)
     hMullion.position.y = 0.12
     winFrame.add(hMullion)
     group.add(winFrame)
 
     // 后墙手工陶木框主题画板（哑光水粉/泥塑壁画，无反光金属框）
+    const boardX = Math.min(2.1, w * 0.13)
     const boardGroup = new THREE.Group()
-    boardGroup.position.set(1.55, 1.58, -d / 2 + wallT + 0.06)
-    const boardFrame = new THREE.Mesh(
-      track(
-        sculptClayGeometry(new RoundedBoxGeometry(3.1, 1.4, 0.1, 4, 0.048), {
-          amplitude: 0.01,
-          seed: roomSeed + 7,
-        }),
-      ),
-      sharedDarkOakMat,
-    )
+    boardGroup.position.set(boardX, 1.58, -d / 2 + wallT + 0.06)
+    const boardFrame = new THREE.Mesh(sharedBoardFrameGeo, sharedDarkOakMat)
     boardFrame.castShadow = true
     boardGroup.add(boardFrame)
     const boardTex = texPack.boardTextures[studioTheme]
@@ -1216,110 +1294,78 @@ export function createOfficeIsometricStage(
       },
       track,
     )
-    const boardFace = new THREE.Mesh(track(new THREE.PlaneGeometry(2.86, 1.18)), boardFaceMat)
+    const boardFace = new THREE.Mesh(sharedBoardFaceGeo, boardFaceMat)
     boardFace.position.z = 0.056
     boardGroup.add(boardFace)
     group.add(boardGroup)
 
-    // 后墙顶缘 2 盏圆润小陶钟罩壁灯（替代冰冷工业射灯）
-    const sconceGeo = track(
-      sculptClayGeometry(new THREE.SphereGeometry(0.12, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.68), {
-        amplitude: 0.008,
-        seed: roomSeed + 8,
-      }),
-    )
+    // 后墙顶缘 2 盏圆润小陶钟罩壁灯
     for (const sx of [-0.95, 0.95]) {
-      const sconce = new THREE.Mesh(sconceGeo, terracottaClayMat)
-      sconce.position.set(1.55 + sx, wallH - 0.25, -d / 2 + wallT + 0.22)
+      const sconce = new THREE.Mesh(sharedSconceGeo, terracottaClayMat)
+      sconce.position.set(boardX + sx, wallH - 0.25, -d / 2 + wallT + 0.22)
       sconce.castShadow = true
       group.add(sconce)
-      const bulb = new THREE.Mesh(track(new THREE.SphereGeometry(0.072, 10, 10)), coveLightMat)
-      bulb.position.set(1.55 + sx, wallH - 0.3, -d / 2 + wallT + 0.22)
+      const bulb = new THREE.Mesh(sharedSconceBulbGeo, coveLightMat)
+      bulb.position.set(boardX + sx, wallH - 0.3, -d / 2 + wallT + 0.22)
       group.add(bulb)
     }
 
-    // 前侧(+Z)圆润手捏陶土低护墙 + 素烧陶泥迎宾垫（彻底移除玻璃隔断）
-    const doorGap = 3.2
+    // 前侧(+Z)圆润手捏陶土低护墙 + 素烧陶泥迎宾垫
+    const doorGap = Math.min(3.6, Math.max(2.8, w * 0.24))
     const wingW = (w - doorGap) / 2
-    const frontWingGeo = track(
-      sculptClayGeometry(new RoundedBoxGeometry(wingW, 0.56, 0.36, 4, 0.14), {
-        amplitude: 0.014,
-        seed: roomSeed + 9,
-      }),
-    )
-    const wingCapGeo = track(new RoundedBoxGeometry(wingW + 0.06, 0.1, 0.4, 3, 0.045))
     for (const dir of [-1, 1]) {
       const wx = dir * (doorGap / 2 + wingW / 2)
-      const wing = new THREE.Mesh(frontWingGeo, sharedWallCreamMat)
+      const wing = new THREE.Mesh(shell.frontWingGeo, sharedWallCreamMat)
       wing.position.set(wx, 0.35, d / 2 - 0.18)
       wing.castShadow = true
       wing.receiveShadow = true
       group.add(wing)
 
-      const cap = new THREE.Mesh(wingCapGeo, trimMat)
+      const cap = new THREE.Mesh(shell.wingCapGeo, trimMat)
       cap.position.set(wx, 0.66, d / 2 - 0.18)
       cap.castShadow = true
       group.add(cap)
     }
-    const welcomeMat = new THREE.Mesh(
-      track(
-        sculptClayGeometry(new RoundedBoxGeometry(2.55, 0.06, 0.82, 4, 0.03), {
-          amplitude: 0.008,
-          seed: roomSeed + 10,
-        }),
-      ),
-      terracottaClayMat,
-    )
+    const welcomeMat = new THREE.Mesh(sharedWelcomeMatGeo, terracottaClayMat)
     welcomeMat.position.set(0, 0.21, d / 2 - 0.52)
     welcomeMat.receiveShadow = true
     group.add(welcomeMat)
 
     // 右侧柔和圆润陶土矮边栏
-    const rightCurb = new THREE.Mesh(
-      track(
-        sculptClayGeometry(new RoundedBoxGeometry(0.32, 0.48, d - 0.65, 4, 0.13), {
-          amplitude: 0.012,
-          seed: roomSeed + 11,
-        }),
-      ),
-      sharedWallCreamMat,
-    )
+    const rightCurb = new THREE.Mesh(shell.rightCurbGeo, sharedWallCreamMat)
     rightCurb.position.set(w / 2 - 0.16, 0.32, 0)
     rightCurb.castShadow = true
     rightCurb.receiveShadow = true
     group.add(rightCurb)
 
-    // 悬吊圆润暖陶云朵长条灯（带柔和麻绳泥色吊杆）
-    const pendantBarGeo = track(new RoundedBoxGeometry(6.8, 0.11, 0.18, 4, 0.055))
-    const pendantDiffuserGeo = track(new RoundedBoxGeometry(6.5, 0.05, 0.13, 3, 0.02))
-    const pendantRodGeo = track(new THREE.CylinderGeometry(0.022, 0.022, 0.42, 8))
-    for (const pz of [-2.35, 0.72]) {
-      const pHousing = new THREE.Mesh(pendantBarGeo, rawLinenClayMat)
+    // 悬吊圆润暖陶云朵长条灯（按容量档位行数动态挂载 2~4 排吊灯）
+    const rodHalfX = Math.max(1.5, layout.pendantWidth * 0.38)
+    for (const pz of layout.pendantZRows) {
+      const pHousing = new THREE.Mesh(shell.pendantBarGeo, rawLinenClayMat)
       pHousing.position.set(0, 2.66, pz)
       pHousing.castShadow = true
       group.add(pHousing)
-      const pDiffuser = new THREE.Mesh(pendantDiffuserGeo, coveLightMat)
+      const pDiffuser = new THREE.Mesh(shell.pendantDiffuserGeo, coveLightMat)
       pDiffuser.position.set(0, 2.61, pz)
       group.add(pDiffuser)
-      for (const rx of [-2.6, 2.6]) {
-        const rod = new THREE.Mesh(pendantRodGeo, darkClayMat)
+      for (const rx of [-rodHalfX, rodHalfX]) {
+        const rod = new THREE.Mesh(sharedPendantRodGeo, darkClayMat)
         rod.position.set(rx, 2.88, pz)
         group.add(rod)
       }
     }
 
-    // 部门色圆角手工羊毛泥地毯
-    const innerRug = new THREE.Mesh(
-      track(new RoundedBoxGeometry(9.0, 0.045, 5.7, 4, 0.03)),
-      carpetMat,
-    )
-    innerRug.position.set(0, 0.215, -0.78)
+    // 部门色圆角手工羊毛泥地毯（随房间尺寸自适应铺展）
+    const innerRug = new THREE.Mesh(shell.innerRugGeo, carpetMat)
+    innerRug.position.set(0, 0.215, layout.rugCenterZ)
     innerRug.receiveShadow = true
     group.add(innerRug)
 
-    // InstancedMesh 纯手工陶土圆润工位组（零金属零玻璃反光）
-    const deskOffsets = ROOM_DESK_SLOTS
+    // InstancedMesh 纯手工陶土圆润工位组（严格按容量档位动态生成 4 / 6 / 8 / 12 / 16 / 20 套工位！）
+    const deskOffsets = layout.deskSlots
     const deskCount = deskOffsets.length
+    const lampCount = Math.max(1, Math.ceil(deskCount / 2))
+    const laptopCount = Math.max(1, Math.floor(deskCount / 2))
     const deskTopInst = track(new THREE.InstancedMesh(sharedDeskTopGeo, sharedDeskWoodMat, deskCount))
     const deskPadMat = createClayMat(
       { color: earthAccent.clone().lerp(new THREE.Color('#8f7f6d'), 0.45), bumpScale: 0.012 },
@@ -1345,9 +1391,9 @@ export function createOfficeIsometricStage(
     const screenInst = track(new THREE.InstancedMesh(sharedScreenFaceGeo, screenGlowMat, deskCount))
     const kbdInst = track(new THREE.InstancedMesh(sharedKeyboardGeo, sharedKeyboardMat, deskCount))
     const mugInst = track(new THREE.InstancedMesh(sharedMugGeo, sharedMugMat, deskCount))
-    const lampStemInst = track(new THREE.InstancedMesh(sharedLampStemGeo, terracottaClayMat, 3))
-    const lampDomeInst = track(new THREE.InstancedMesh(sharedLampDomeGeo, coveLightMat, 3))
-    const laptopInst = track(new THREE.InstancedMesh(sharedLaptopGeo, rawLinenClayMat, 3))
+    const lampStemInst = track(new THREE.InstancedMesh(sharedLampStemGeo, terracottaClayMat, lampCount))
+    const lampDomeInst = track(new THREE.InstancedMesh(sharedLampDomeGeo, coveLightMat, lampCount))
+    const laptopInst = track(new THREE.InstancedMesh(sharedLaptopGeo, rawLinenClayMat, laptopCount))
 
     const chairMat = createClayMat(
       {
@@ -1505,8 +1551,8 @@ export function createOfficeIsometricStage(
     group.add(bushInst)
 
     // 家具底部真实接地接触阴影垫（InstancedMesh 合批）
+    const shelfX = -Math.min(3.2, w * 0.24)
     if (contactTex) {
-      const furnAoGeo = track(new THREE.PlaneGeometry(1, 1))
       const furnAoMat = track(
         new THREE.MeshBasicMaterial({
           map: contactTex,
@@ -1519,10 +1565,10 @@ export function createOfficeIsometricStage(
         ...deskOffsets.map(([dx, dz]): [number, number, number, number] => [dx, dz + 0.2, 2.35, 2.0]),
         ...plantOffsets.map(([px, pz]): [number, number, number, number] => [px, pz, 1.1, 1.1]),
         [w / 2 - 1.65, d / 2 - 1.65, 2.1, 2.1],
-        [-2.75, -d / 2 + 0.72, 2.55, 1.0],
-        [-w / 2 + 0.92, 1.15, 1.35, 2.65],
+        [shelfX, -d / 2 + 0.72, 2.55, 1.0],
+        [-w / 2 + 0.92, d * 0.11, 1.35, 2.65],
       ]
-      const furnAoInst = track(new THREE.InstancedMesh(furnAoGeo, furnAoMat, furnAoSpots.length))
+      const furnAoInst = track(new THREE.InstancedMesh(sharedFurnAoGeo, furnAoMat, furnAoSpots.length))
       furnAoInst.layers.set(OVERLAY_NO_AO_LAYER)
       furnAoSpots.forEach(([ax, az, sx, sz], idx) => {
         dummy.position.set(ax, 0.205, az)
@@ -1535,48 +1581,27 @@ export function createOfficeIsometricStage(
       group.add(furnAoInst)
     }
 
-    // 手捏圆润木泥展示书柜（手工微倾彩泥书脊 + 素烧红陶奖杯）
+    // 手捏圆润木泥展示书柜（复用共享几何，零逐房重复雕刻）
     const shelfGroup = new THREE.Group()
-    shelfGroup.position.set(-2.75, 0.2, -d / 2 + 0.66)
-    const shelfBack = new THREE.Mesh(
-      track(new RoundedBoxGeometry(2.18, 1.66, 0.1, 3, 0.04)),
-      sharedDarkOakMat,
-    )
+    shelfGroup.position.set(shelfX, 0.2, -d / 2 + 0.66)
+    const shelfBack = new THREE.Mesh(sharedShelfBackGeo, sharedDarkOakMat)
     shelfBack.position.set(0, 0.83, -0.18)
     shelfBack.castShadow = true
     shelfGroup.add(shelfBack)
     for (const side of [-1.02, 1.02]) {
-      const stile = new THREE.Mesh(
-        track(new RoundedBoxGeometry(0.13, 1.66, 0.44, 3, 0.045)),
-        sharedDeskWoodMat,
-      )
+      const stile = new THREE.Mesh(sharedShelfStileGeo, sharedDeskWoodMat)
       stile.position.set(side, 0.83, 0)
       stile.castShadow = true
       shelfGroup.add(stile)
     }
     for (const sy of [0.08, 0.58, 1.08, 1.58]) {
-      const plank = new THREE.Mesh(
-        track(new RoundedBoxGeometry(2.16, 0.09, 0.44, 3, 0.035)),
-        sharedDeskWoodMat,
-      )
+      const plank = new THREE.Mesh(sharedShelfPlankGeo, sharedDeskWoodMat)
       plank.position.set(0, sy, 0)
       plank.castShadow = true
       shelfGroup.add(plank)
     }
-    const bookGeo = track(
-      sculptClayGeometry(new RoundedBoxGeometry(0.12, 0.35, 0.28, 3, 0.032), { amplitude: 0.007, seed: roomSeed + 12 }),
-    )
     for (let bi = 0; bi < 10; bi += 1) {
-      const book = new THREE.Mesh(
-        bookGeo,
-        createClayMat(
-          {
-            color: toEarthClayColor(BOOK_SPINE_PALETTE[bi % BOOK_SPINE_PALETTE.length]!, 0.25),
-            bumpScale: 0.012,
-          },
-          track,
-        ),
-      )
+      const book = new THREE.Mesh(sharedBookGeo, sharedBookMats[bi % sharedBookMats.length]!)
       const tier = bi < 5 ? 0.31 : 0.81
       const col = bi % 5
       book.position.set(-0.72 + col * 0.34, tier, 0.02)
@@ -1584,10 +1609,7 @@ export function createOfficeIsometricStage(
       book.castShadow = true
       shelfGroup.add(book)
     }
-    const trophyCup = new THREE.Mesh(
-      track(sculptClayGeometry(new THREE.CylinderGeometry(0.12, 0.08, 0.27, 14, 3), { amplitude: 0.008, seed: roomSeed + 13 })),
-      warmOchreClayMat,
-    )
+    const trophyCup = new THREE.Mesh(sharedTrophyGeo, warmOchreClayMat)
     trophyCup.position.set(0.35, 1.75, 0)
     trophyCup.castShadow = true
     shelfGroup.add(trophyCup)
@@ -1595,104 +1617,48 @@ export function createOfficeIsometricStage(
 
     // 靠左墙胖墩手捏软泥沙发 + 圆润抱枕 + 陶泥边几
     const couchGroup = new THREE.Group()
-    couchGroup.position.set(-w / 2 + 0.92, 0.2, 1.15)
-    const couchSeat = new THREE.Mesh(
-      track(
-        sculptClayGeometry(new RoundedBoxGeometry(0.88, 0.36, 2.26, 4, 0.14), {
-          amplitude: 0.018,
-          seed: roomSeed + 14,
-        }),
-      ),
-      chairMat,
-    )
+    couchGroup.position.set(-w / 2 + 0.92, 0.2, d * 0.11)
+    const couchSeat = new THREE.Mesh(sharedCouchSeatGeo, chairMat)
     couchSeat.position.y = 0.19
     couchSeat.castShadow = true
     couchSeat.receiveShadow = true
     couchGroup.add(couchSeat)
-    const couchBack = new THREE.Mesh(
-      track(
-        sculptClayGeometry(new RoundedBoxGeometry(0.28, 0.68, 2.26, 4, 0.12), {
-          amplitude: 0.016,
-          seed: roomSeed + 15,
-        }),
-      ),
-      chairMat,
-    )
+    const couchBack = new THREE.Mesh(sharedCouchBackGeo, chairMat)
     couchBack.position.set(-0.3, 0.44, 0)
     couchBack.castShadow = true
     couchGroup.add(couchBack)
-    const pillowMat = createClayMat(
-      { color: '#ece1cf', map: texPack.clayRugMap, bumpMap: texPack.clayFabricBump, bumpScale: 0.016 },
-      track,
-    )
     for (const pz of [-0.62, 0.62]) {
-      const pillow = new THREE.Mesh(
-        track(
-          sculptClayGeometry(new RoundedBoxGeometry(0.19, 0.28, 0.44, 4, 0.08), {
-            amplitude: 0.015,
-            seed: roomSeed + 16 + pz,
-          }),
-        ),
-        pillowMat,
-      )
+      const pillow = new THREE.Mesh(sharedPillowGeo, sharedPillowMat)
       pillow.position.set(-0.08, 0.46, pz)
       pillow.rotation.z = -0.22
       couchGroup.add(pillow)
     }
-    const sideTableTop = new THREE.Mesh(
-      track(sculptClayGeometry(new THREE.CylinderGeometry(0.34, 0.34, 0.07, 20, 2), { amplitude: 0.008, seed: roomSeed + 17 })),
-      rawLinenClayMat,
-    )
+    const sideTableTop = new THREE.Mesh(sharedSideTableTopGeo, rawLinenClayMat)
     sideTableTop.position.set(0.08, 0.46, 1.46)
     sideTableTop.castShadow = true
     couchGroup.add(sideTableTop)
-    const sideTableLeg = new THREE.Mesh(
-      track(new THREE.CylinderGeometry(0.06, 0.09, 0.44, 12)),
-      sharedDarkOakMat,
-    )
+    const sideTableLeg = new THREE.Mesh(sharedSideTableLegGeo, sharedDarkOakMat)
     sideTableLeg.position.set(0.08, 0.22, 1.46)
     couchGroup.add(sideTableLeg)
     group.add(couchGroup)
 
-    // 手工陶艺手冲咖啡角（木泥柜 + 素陶台面 + 圆润红陶咖啡壶与马克杯）
+    // 手工陶艺手冲咖啡角
     const coolerGroup = new THREE.Group()
-    coolerGroup.position.set(w / 2 - 0.82, 0.2, -2.55)
-    const coolerBody = new THREE.Mesh(
-      track(
-        sculptClayGeometry(new RoundedBoxGeometry(0.7, 0.78, 0.94, 4, 0.1), {
-          amplitude: 0.014,
-          seed: roomSeed + 18,
-        }),
-      ),
-      sharedDarkOakMat,
-    )
+    coolerGroup.position.set(w / 2 - 0.82, 0.2, -d * 0.24)
+    const coolerBody = new THREE.Mesh(sharedCoolerBodyGeo, sharedDarkOakMat)
     coolerBody.position.y = 0.39
     coolerBody.castShadow = true
     coolerBody.receiveShadow = true
     coolerGroup.add(coolerBody)
-    const barCounterTop = new THREE.Mesh(
-      track(new RoundedBoxGeometry(0.76, 0.08, 1.0, 3, 0.035)),
-      rawLinenClayMat,
-    )
+    const barCounterTop = new THREE.Mesh(sharedBarCounterTopGeo, rawLinenClayMat)
     barCounterTop.position.y = 0.81
     barCounterTop.castShadow = true
     coolerGroup.add(barCounterTop)
-    const espressoMachine = new THREE.Mesh(
-      track(
-        sculptClayGeometry(new RoundedBoxGeometry(0.38, 0.36, 0.42, 4, 0.08), {
-          amplitude: 0.01,
-          seed: roomSeed + 19,
-        }),
-      ),
-      darkClayMat,
-    )
+    const espressoMachine = new THREE.Mesh(sharedEspressoBodyGeo, darkClayMat)
     espressoMachine.position.set(0.04, 1.01, -0.14)
     espressoMachine.castShadow = true
     coolerGroup.add(espressoMachine)
-    const espressoTrim = new THREE.Mesh(
-      track(new RoundedBoxGeometry(0.4, 0.08, 0.28, 3, 0.03)),
-      terracottaClayMat,
-    )
+    const espressoTrim = new THREE.Mesh(sharedEspressoTrimGeo, terracottaClayMat)
     espressoTrim.position.set(0.04, 1.18, -0.14)
     coolerGroup.add(espressoTrim)
     const barCup = new THREE.Mesh(sharedMugGeo, sharedMugMat)
@@ -1865,22 +1831,20 @@ export function createOfficeIsometricStage(
         depthWrite: false,
       }),
     )
-    const highlightPlane = new THREE.Mesh(
-      track(new RoundedBoxGeometry(w + 0.45, 0.08, d + 0.45, 4, 0.14)),
-      highlightRingMat,
-    )
+    const highlightPlane = new THREE.Mesh(shell.highlightPlaneGeo, highlightRingMat)
     highlightPlane.position.y = 0.05
     highlightPlane.layers.set(OVERLAY_NO_AO_LAYER)
     group.add(highlightPlane)
 
-    // 夜景室内暖光灯
-    const roomLight = new THREE.PointLight('#ffbe76', nightMode ? 2.4 : 0, 16, 1.45)
+    // 夜景/晨曦室内暖光灯（由 syncRoomLightBudget 按上限 6 盏动态启用，20+ 部门绝不突破 WebGL Shader 光源配额）
+    const roomLight = new THREE.PointLight('#ffbe76', 0, Math.max(16, Math.max(w, d) * 1.25), 1.45)
     roomLight.position.set(0, 2.6, 0)
+    roomLight.visible = false
     group.add(roomLight)
 
     // 射线拾取透明顶面
     const pickMesh = new THREE.Mesh(
-      track(new THREE.PlaneGeometry(w, d)),
+      shell.pickPlaneGeo,
       track(new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })),
     )
     pickMesh.rotation.x = -Math.PI / 2
@@ -1923,6 +1887,7 @@ export function createOfficeIsometricStage(
     return {
       id: dept.id,
       data: dept,
+      layout,
       group,
       targetPos: new THREE.Vector3(dept.x, 0, dept.z),
       carpetMat,
@@ -1953,9 +1918,14 @@ export function createOfficeIsometricStage(
     }
   }
 
-  /** 计算成员在所属房间内的稳定无碰撞工位坐标（面向显示器 yaw = Math.PI） */
-  function deskSeatPosInRoom(roomPos: THREE.Vector3, slotIdx: number): THREE.Vector3 {
-    const [dx, dz] = ROOM_DESK_SLOTS[Math.abs(slotIdx) % ROOM_DESK_SLOTS.length]!
+  /** 计算成员在所属房间内的稳定无碰撞工位坐标（按当前房间的动态容量工位阵列落座） */
+  function deskSeatPosInRoom(
+    roomPos: THREE.Vector3,
+    slotIdx: number,
+    layout?: RoomLayoutSpec,
+  ): THREE.Vector3 {
+    const slots = layout?.deskSlots ?? ROOM_DESK_SLOTS
+    const [dx, dz] = slots[Math.abs(slotIdx) % slots.length]!
     return new THREE.Vector3(roomPos.x + dx, 0.2, roomPos.z + dz + 0.56)
   }
 
@@ -1965,20 +1935,23 @@ export function createOfficeIsometricStage(
     status: SimEmployee['status'],
     slotIdx: number,
     seed: number,
+    layout?: RoomLayoutSpec,
   ): THREE.Vector3 {
     if (status === 'offline') {
-      return deskSeatPosInRoom(roomPos, slotIdx)
+      return deskSeatPosInRoom(roomPos, slotIdx, layout)
     }
     if (status === 'working' && seed % 3 !== 0) {
-      return deskSeatPosInRoom(roomPos, slotIdx)
+      return deskSeatPosInRoom(roomPos, slotIdx, layout)
     }
-    const [ax, az] = ROOM_SAFE_AISLE_SPOTS[Math.abs(seed + slotIdx) % ROOM_SAFE_AISLE_SPOTS.length]!
+    const aisles = layout?.aisleSpots ?? ROOM_SAFE_AISLE_SPOTS
+    const [ax, az] = aisles[Math.abs(seed + slotIdx) % aisles.length]!
     return new THREE.Vector3(roomPos.x + ax, 0.2, roomPos.z + az)
   }
 
-  function resolveSlotIndexForEmp(emp: SimEmployee): number {
+  function resolveSlotIndexForEmp(emp: SimEmployee, room?: RoomActor): number {
+    const slotCount = room?.layout.deskSlots.length ?? ROOM_DESK_SLOTS.length
     if (emp.seatIndex && emp.seatIndex > 0 && emp.seatIndex < 900) {
-      return (emp.seatIndex - 1) % ROOM_DESK_SLOTS.length
+      return (emp.seatIndex - 1) % slotCount
     }
     const used = new Set<number>()
     for (const other of employeeActors.values()) {
@@ -1986,10 +1959,41 @@ export function createOfficeIsometricStage(
         used.add(other.slotIdx)
       }
     }
-    for (let s = 0; s < ROOM_DESK_SLOTS.length; s += 1) {
+    for (let s = 0; s < slotCount; s += 1) {
       if (!used.has(s)) return s
     }
-    return hashString(emp.id) % ROOM_DESK_SLOTS.length
+    return hashString(emp.id) % slotCount
+  }
+
+  /** 20+ 部门 WebGL 性能预算：动态只激活离镜头最近/选中的至多 6 盏室内点光源，其余房间由零开销自发光灯槽维持温馨暖光 */
+  function syncRoomLightBudget(): void {
+    const rooms = [...roomActors.values()].filter((r) => !r.removing)
+    if (currentRoomLampIntensity <= 0.01) {
+      for (const r of rooms) {
+        r.roomLight.intensity = 0
+        r.roomLight.visible = false
+      }
+      return
+    }
+    const ranked = rooms
+      .map((r) => {
+        const isSel = currentSelection?.kind === 'department' && currentSelection.id === r.id
+        const isHov = hoveredPick?.kind === 'department' && hoveredPick.id === r.id
+        const dx = r.group.position.x - controls.target.x
+        const dz = r.group.position.z - controls.target.z
+        const score = (isSel ? -1e6 : 0) + (isHov ? -5e5 : 0) + (dx * dx + dz * dz)
+        return { r, score }
+      })
+      .sort((a, b) => a.score - b.score)
+    ranked.forEach(({ r }, idx) => {
+      if (idx < MAX_ACTIVE_ROOM_LIGHTS) {
+        r.roomLight.visible = true
+        r.roomLight.intensity = currentRoomLampIntensity
+      } else {
+        r.roomLight.intensity = 0
+        r.roomLight.visible = false
+      }
+    })
   }
 
   function createEmployeeActor(emp: SimEmployee, room: RoomActor | undefined): EmployeeActor {
@@ -2000,20 +2004,21 @@ export function createOfficeIsometricStage(
     }
 
     const h = hashString(emp.id)
-    const slotIdx = resolveSlotIndexForEmp(emp)
+    const slotIdx = resolveSlotIndexForEmp(emp, room)
     const sweaterHex = SWEATER_MACARONS[(h + slotIdx) % SWEATER_MACARONS.length]!
     const hairHex = HAIR_CLAY_TONES[h % HAIR_CLAY_TONES.length]!
 
     const group = new THREE.Group()
     const startCenter = room ? room.targetPos : new THREE.Vector3(0, 0, 0)
+    const aisles = room?.layout.aisleSpots ?? ROOM_SAFE_AISLE_SPOTS
     const initPos =
       emp.isAI
         ? new THREE.Vector3(
-            startCenter.x + ROOM_SAFE_AISLE_SPOTS[slotIdx % ROOM_SAFE_AISLE_SPOTS.length]![0],
+            startCenter.x + aisles[slotIdx % aisles.length]![0],
             0.2,
-            startCenter.z + ROOM_SAFE_AISLE_SPOTS[slotIdx % ROOM_SAFE_AISLE_SPOTS.length]![1],
+            startCenter.z + aisles[slotIdx % aisles.length]![1],
           )
-        : deskSeatPosInRoom(startCenter, slotIdx)
+        : deskSeatPosInRoom(startCenter, slotIdx, room?.layout)
     group.position.copy(initPos)
     group.scale.setScalar(0.02)
 
@@ -2287,7 +2292,7 @@ export function createOfficeIsometricStage(
     scene.add(group)
 
     const shouldWalkInitially = emp.status === 'break' || emp.status === 'meeting' || isAI
-    const nextTarget = safeSpotInRoom(startCenter, emp.status, slotIdx, h + 5)
+    const nextTarget = safeSpotInRoom(startCenter, emp.status, slotIdx, h + 5, room?.layout)
     return {
       id: emp.id,
       data: emp,
@@ -2393,10 +2398,11 @@ export function createOfficeIsometricStage(
     let minZ = Infinity
     let maxZ = -Infinity
     for (const d of depts) {
-      minX = Math.min(minX, d.x - SIM_ROOM_WIDTH / 2)
-      maxX = Math.max(maxX, d.x + SIM_ROOM_WIDTH / 2)
-      minZ = Math.min(minZ, d.z - SIM_ROOM_DEPTH / 2)
-      maxZ = Math.max(maxZ, d.z + SIM_ROOM_DEPTH / 2)
+      const spec = resolveRoomLayoutSpec(d.capacity, d.memberCount)
+      minX = Math.min(minX, d.x - spec.width / 2)
+      maxX = Math.max(maxX, d.x + spec.width / 2)
+      minZ = Math.min(minZ, d.z - spec.depth / 2)
+      maxZ = Math.max(maxZ, d.z + spec.depth / 2)
     }
     const cx = (minX + maxX) / 2
     // 为前庭钟楼+涌泉广场在 +Z 侧预留优雅前院空间
@@ -2409,15 +2415,16 @@ export function createOfficeIsometricStage(
     plazaGroup.position.set(cx, 0, maxZ + 2.35)
     plazaGroup.visible = true
 
-    // 动态紧包主光源正交阴影相机范围（提高约 8 倍阴影贴图纹素密度，墙体/桌椅/绿植/小人投射出清晰柔和真实 3D 阴影）
-    const shadowHalf = Math.max(16, Math.hypot(spanX, spanZ) * 0.58)
+    // 动态紧包主光源正交阴影相机范围，并尊重当前时段太阳方位角（晨曦东斜 / 暖阳高悬 / 黄昏西斜）
+    const shadowHalf = Math.max(18, Math.hypot(spanX, spanZ) * 0.58)
     mainDirLight.target.position.set(cx, 0, cz)
     mainDirLight.target.updateMatrixWorld()
-    mainDirLight.position.set(cx - 24, 34, cz + 18)
+    mainDirLight.position.set(cx + currentSunOffset[0], currentSunOffset[1], cz + currentSunOffset[2])
     mainDirLight.shadow.camera.left = -shadowHalf
     mainDirLight.shadow.camera.right = shadowHalf
     mainDirLight.shadow.camera.top = shadowHalf
     mainDirLight.shadow.camera.bottom = -shadowHalf
+    mainDirLight.shadow.camera.far = Math.max(130, shadowHalf * 3.4)
     mainDirLight.shadow.camera.updateProjectionMatrix()
 
     // 计算正交等距相机（方位 45°、俯仰 50°）的正交屏幕基向量 camRight / camUp
@@ -2443,12 +2450,13 @@ export function createOfficeIsometricStage(
       if (v > vMax) vMax = v
     }
 
-    // 纳入全部活跃房间本体与上方浮动信息卡高度区间
+    // 纳入全部活跃房间本体与上方浮动信息卡高度区间（使用各房间动态容量尺寸）
     for (const d of depts) {
+      const spec = resolveRoomLayoutSpec(d.capacity, d.memberCount)
       for (const sx of [-1, 1]) {
         for (const sz of [-1, 1]) {
-          pushPoint(d.x + (sx * SIM_ROOM_WIDTH) / 2, -0.3, d.z + (sz * SIM_ROOM_DEPTH) / 2)
-          pushPoint(d.x + (sx * SIM_ROOM_WIDTH) / 2, 3.85, d.z + (sz * SIM_ROOM_DEPTH) / 2)
+          pushPoint(d.x + (sx * spec.width) / 2, -0.3, d.z + (sz * spec.depth) / 2)
+          pushPoint(d.x + (sx * spec.width) / 2, 3.85, d.z + (sz * spec.depth) / 2)
         }
       }
     }
@@ -2478,7 +2486,7 @@ export function createOfficeIsometricStage(
 
     const zoomX = (BASE_FRUSTUM_HALF_H * asp * 0.94) / projHalfW
     const zoomY = (BASE_FRUSTUM_HALF_H * 0.94) / projHalfH
-    desiredZoom = Math.min(1.52, Math.max(0.55, Math.min(zoomX, zoomY)))
+    desiredZoom = Math.min(1.52, Math.max(0.24, Math.min(zoomX, zoomY)))
   }
 
   function syncFromSnapshot(snapshot: SimRenderSnapshot): void {
@@ -2509,9 +2517,11 @@ export function createOfficeIsometricStage(
       }
     }
 
-    // 新增或实时更新房间
+    // 新增或实时更新房间（当容量档位变化时，即时重建 3D 房间物理尺寸与工位阵列，带柔和软泥回弹动画）
+    const rebuiltRoomIds = new Set<string>()
     for (const dept of snapshot.departments) {
       const existing = roomActors.get(dept.id)
+      const nextLayout = resolveRoomLayoutSpec(dept.capacity, dept.memberCount)
       if (!existing || existing.removing) {
         if (existing) {
           disposeRoomActor(existing)
@@ -2519,6 +2529,16 @@ export function createOfficeIsometricStage(
         }
         const created = createRoomActor(dept)
         roomActors.set(dept.id, created)
+      } else if (existing.layout.layoutKey !== nextLayout.layoutKey) {
+        const prevPos = existing.group.position.clone()
+        disposeRoomActor(existing)
+        const rebuilt = createRoomActor(dept)
+        rebuilt.group.position.copy(prevPos)
+        rebuilt.targetPos.set(dept.x, 0, dept.z)
+        rebuilt.spawnProgress = 0.65
+        rebuilt.squishVel = 1.5
+        roomActors.set(dept.id, rebuilt)
+        rebuiltRoomIds.add(dept.id)
       } else {
         existing.data = dept
         existing.targetPos.set(dept.x, 0, dept.z)
@@ -2528,6 +2548,7 @@ export function createOfficeIsometricStage(
         existing.chairMat.color.copy(nextEarth.clone().lerp(new THREE.Color('#efe7dc'), 0.22))
       }
     }
+    syncRoomLightBudget()
 
     updatePlinthTargetFromRooms(snapshot.departments)
     if (!hasInitialFramed && snapshot.departments.length > 0) {
@@ -2607,7 +2628,7 @@ export function createOfficeIsometricStage(
               new THREE.Vector3(
                 oldRoom.targetPos.x,
                 0.2,
-                oldRoom.targetPos.z + SIM_ROOM_DEPTH / 2 + 1.15,
+                oldRoom.targetPos.z + oldRoom.layout.depth / 2 + 1.15,
               ),
             )
           }
@@ -2615,27 +2636,49 @@ export function createOfficeIsometricStage(
             new THREE.Vector3(
               targetRoom.targetPos.x,
               0.2,
-              targetRoom.targetPos.z + SIM_ROOM_DEPTH / 2 + 1.15,
+              targetRoom.targetPos.z + targetRoom.layout.depth / 2 + 1.15,
             ),
           )
+          existing.slotIdx = resolveSlotIndexForEmp(emp, targetRoom)
           path.push(
             safeSpotInRoom(
               targetRoom.targetPos,
               emp.status,
               existing.slotIdx,
               hashString(emp.id) + (Date.now() % 97),
+              targetRoom.layout,
             ),
           )
           existing.waypoints = path
           existing.atDesk = false
           existing.pauseTimer = 0
           existing.currentDeptId = emp.deptId
+        } else if (rebuiltRoomIds.has(emp.deptId) && targetRoom) {
+          existing.slotIdx = resolveSlotIndexForEmp(emp, targetRoom)
+          existing.waypoints = [
+            safeSpotInRoom(
+              targetRoom.targetPos,
+              emp.status,
+              existing.slotIdx,
+              hashString(emp.id) + 11,
+              targetRoom.layout,
+            ),
+          ]
+          existing.pauseTimer = 0
         } else if (prevStatus !== emp.status && targetRoom) {
           if (emp.status === 'offline' && !existing.isAI) {
-            existing.waypoints = [deskSeatPosInRoom(targetRoom.targetPos, existing.slotIdx)]
+            existing.waypoints = [
+              deskSeatPosInRoom(targetRoom.targetPos, existing.slotIdx, targetRoom.layout),
+            ]
           } else {
             existing.waypoints = [
-              safeSpotInRoom(targetRoom.targetPos, emp.status, existing.slotIdx, hashString(emp.id) + 19),
+              safeSpotInRoom(
+                targetRoom.targetPos,
+                emp.status,
+                existing.slotIdx,
+                hashString(emp.id) + 19,
+                targetRoom.layout,
+              ),
             ]
           }
           existing.pauseTimer = 0
@@ -2920,54 +2963,78 @@ export function createOfficeIsometricStage(
     fountainCrest.position.y = 1.06 + crestBreath * 0.032
     fountainCrest.scale.set(1 + crestBreath * 0.018, 1 - crestBreath * 0.018, 1 + crestBreath * 0.018)
 
-    // 1c. 实时 3D 天气粒子动画（晴空金尘 / 微风花瓣 / 细雨银丝 / 瑞雪绒球）
-    const pDummy = new THREE.Object3D()
+    // 1c. 全视口实时 3D 天气粒子动画（随镜头平移与缩放自适应铺满整个视口边缘，绝不局限于中间小方块）
+    const curW = Math.max(320, container.clientWidth || 960)
+    const curH = Math.max(240, container.clientHeight || 640)
+    const curAsp = curW / curH
+    const viewSpan = (BASE_FRUSTUM_HALF_H * 3.1) / Math.max(0.22, camera.zoom)
+    const weatherSpanX = Math.max(82, currentPlinthSize.x * 1.5, viewSpan * curAsp)
+    const weatherSpanZ = Math.max(76, currentPlinthSize.y * 1.5, viewSpan)
+    const anchorX = controls.target.x
+    const anchorZ = controls.target.z
+
     for (let i = 0; i < WEATHER_COUNT; i += 1) {
       const s = weatherSeeds[i]!
+      const baseX = s.ux * weatherSpanX
+      const baseZ = s.uz * weatherSpanZ
       if (currentWeather === 'rain') {
-        const y = 15.5 - (((elapsed * 14.5 * s.speed + s.oy) % 16.2 + 16.2) % 16.2)
-        const x = currentPlinthCenter.x + s.ox - (15.5 - y) * 0.22
-        const z = currentPlinthCenter.y + s.oz
-        pDummy.position.set(x, y, z)
-        pDummy.rotation.set(0, 0, -0.22)
-        pDummy.scale.set(0.038, 0.84, 0.038)
+        const y = 21.5 - (((elapsed * 16.5 * s.speed + s.uy * 22.0) % 22.2 + 22.2) % 22.2)
+        const driftX = (21.5 - y) * 0.24
+        const x = anchorX + ((((baseX - driftX + weatherSpanX * 0.5) % weatherSpanX) + weatherSpanX) % weatherSpanX) - weatherSpanX * 0.5
+        const z = anchorZ + baseZ
+        weatherDummy.position.set(x, y, z)
+        weatherDummy.rotation.set(0, 0, -0.24)
+        weatherDummy.scale.set(0.045 * s.jitter, 1.18 * s.jitter, 0.045 * s.jitter)
       } else if (currentWeather === 'snow') {
-        const y = 15.0 - (((elapsed * 2.4 * s.speed + s.oy) % 15.6 + 15.6) % 15.6)
-        const x = currentPlinthCenter.x + s.ox + Math.sin(elapsed * 1.4 + s.phase) * 0.85
-        const z = currentPlinthCenter.y + s.oz + Math.cos(elapsed * 1.1 + s.phase) * 0.65
-        pDummy.position.set(x, y, z)
-        pDummy.rotation.set(0, 0, 0)
-        pDummy.scale.setScalar(0.095)
+        const y = 20.5 - (((elapsed * 2.7 * s.speed + s.uy * 21.0) % 21.2 + 21.2) % 21.2)
+        const x = anchorX + baseX + Math.sin(elapsed * 1.35 + s.phase) * 1.15
+        const z = anchorZ + baseZ + Math.cos(elapsed * 1.05 + s.phase) * 0.9
+        weatherDummy.position.set(x, y, z)
+        weatherDummy.rotation.set(0, 0, 0)
+        weatherDummy.scale.setScalar(0.115 * s.jitter)
       } else if (currentWeather === 'breeze') {
-        const x =
-          currentPlinthCenter.x -
-          19 +
-          (((elapsed * 3.2 * s.speed + s.ox + 19) % 38 + 38) % 38)
-        const y = 1.2 + ((s.oy + Math.sin(elapsed * 1.8 + s.phase) * 1.1) % 9.5)
-        const z = currentPlinthCenter.y + s.oz * 0.85 + Math.cos(elapsed * 1.5 + s.phase) * 0.9
-        pDummy.position.set(x, y, z)
-        pDummy.rotation.set(elapsed * 2 + s.phase, elapsed * 1.4, 0.4)
-        pDummy.scale.set(0.11, 0.03, 0.075)
-      } else {
-        // 晴朗暖阳浮尘 / 星夜萤火微光
-        const activeCount = currentPhase === 'night' ? 75 : 55
-        if (i >= activeCount) {
-          pDummy.scale.setScalar(0.0001)
-          pDummy.position.set(0, -20, 0)
+        const activePetals = 480
+        if (i >= activePetals) {
+          weatherDummy.scale.setScalar(0.0001)
+          weatherDummy.position.set(0, -30, 0)
         } else {
-          const y = 0.8 + ((s.oy * 0.55 + elapsed * 0.35 * s.speed) % 7.5)
-          const x = currentPlinthCenter.x + s.ox * 0.72 + Math.sin(elapsed * 0.7 + s.phase) * 0.5
-          const z = currentPlinthCenter.y + s.oz * 0.72 + Math.cos(elapsed * 0.6 + s.phase) * 0.5
-          pDummy.position.set(x, y, z)
-          pDummy.rotation.set(0, 0, 0)
-          const pulse = 0.045 + Math.abs(Math.sin(elapsed * 2.1 + s.phase)) * 0.032
-          pDummy.scale.setScalar(pulse)
+          const x =
+            anchorX -
+            weatherSpanX * 0.5 +
+            ((((elapsed * 4.4 * s.speed + (s.ux + 0.5) * weatherSpanX) % weatherSpanX) + weatherSpanX) %
+              weatherSpanX)
+          const y = 0.9 + ((s.uy * 13.5 + Math.sin(elapsed * 1.7 + s.phase) * 1.35) % 13.5)
+          const z = anchorZ + baseZ + Math.cos(elapsed * 1.4 + s.phase) * 1.25
+          weatherDummy.position.set(x, y, z)
+          weatherDummy.rotation.set(elapsed * 2.1 + s.phase, elapsed * 1.45, 0.42)
+          weatherDummy.scale.set(0.145 * s.jitter, 0.036, 0.098 * s.jitter)
+        }
+      } else {
+        // 晴朗空气浮尘 / 晨露微芒 / 星夜萤火（全视口柔和飘浮）
+        const activeCount = currentPhase === 'night' ? 320 : currentPhase === 'day' ? 260 : 240
+        if (i >= activeCount) {
+          weatherDummy.scale.setScalar(0.0001)
+          weatherDummy.position.set(0, -30, 0)
+        } else {
+          const y = 0.7 + ((s.uy * 11.5 + elapsed * 0.42 * s.speed) % 11.5)
+          const x = anchorX + baseX + Math.sin(elapsed * 0.65 + s.phase) * 0.75
+          const z = anchorZ + baseZ + Math.cos(elapsed * 0.58 + s.phase) * 0.75
+          weatherDummy.position.set(x, y, z)
+          weatherDummy.rotation.set(0, 0, 0)
+          const pulse = (0.052 + Math.abs(Math.sin(elapsed * 2.0 + s.phase)) * 0.042) * s.jitter
+          weatherDummy.scale.setScalar(pulse)
         }
       }
-      pDummy.updateMatrix()
-      weatherInst.setMatrixAt(i, pDummy.matrix)
+      weatherDummy.updateMatrix()
+      weatherInst.setMatrixAt(i, weatherDummy.matrix)
     }
     weatherInst.instanceMatrix.needsUpdate = true
+
+    // 每 16 帧按镜头位置重排 6 盏动态 PointLight 预算，确保漫游 20+ 部门园区时镜头周边房间始终柔亮
+    animFrameCounter += 1
+    if (animFrameCounter % 16 === 0 && currentRoomLampIntensity > 0.01) {
+      syncRoomLightBudget()
+    }
 
     // 2. 房间弹性生成、删除收缩、软泥点击/拖拽阻尼回弹与平滑位移聚拢
     for (const [id, actor] of [...roomActors.entries()]) {
@@ -3076,7 +3143,7 @@ export function createOfficeIsometricStage(
           actor.waypoints.shift()
           if (actor.waypoints.length === 0) {
             if (room && !actor.isAI) {
-              const deskPt = deskSeatPosInRoom(room.targetPos, actor.slotIdx)
+              const deskPt = deskSeatPosInRoom(room.targetPos, actor.slotIdx, room.layout)
               actor.atDesk = Math.hypot(actor.group.position.x - deskPt.x, actor.group.position.z - deskPt.z) < 0.35
             }
             actor.pauseTimer = 2.6 + (hashString(actor.id + String(Math.floor(elapsed))) % 18) * 0.22
@@ -3116,7 +3183,9 @@ export function createOfficeIsometricStage(
         actor.pauseTimer -= dt
         if (actor.pauseTimer <= 0 && room) {
           const nextSeed = hashString(actor.id) + Math.floor(elapsed * 13.7)
-          actor.waypoints.push(safeSpotInRoom(room.group.position, actor.data.status, actor.slotIdx, nextSeed))
+          actor.waypoints.push(
+            safeSpotInRoom(room.group.position, actor.data.status, actor.slotIdx, nextSeed, room.layout),
+          )
           actor.atDesk = false
         }
       }
@@ -3192,12 +3261,23 @@ export function createOfficeIsometricStage(
       pinned: boolean
     }> = []
 
+    const hidePassiveBubbles =
+      (roomActors.size >= 10 && camera.zoom < 0.72) ||
+      (employeeActors.size >= 24 && camera.zoom < 0.82)
+
     for (const emp of employeeActors.values()) {
       if (emp.removing) continue
       const isSel = currentSelection?.kind === 'employee' && currentSelection.id === emp.id
       const isHov = hoveredPick?.kind === 'employee' && hoveredPick.id === emp.id
       const isMatch = searchActive && matchedEmployeeIds.has(emp.id)
+      const isInSelectedDept =
+        currentSelection?.kind === 'department' && currentSelection.id === emp.currentDeptId
       const highlighted = isSel || isHov || isMatch
+      if (hidePassiveBubbles && !highlighted && !isInSelectedDept) {
+        if (emp.bubbleEl.style.display !== 'none') emp.bubbleEl.style.display = 'none'
+        continue
+      }
+      if (emp.bubbleEl.style.display === 'none') emp.bubbleEl.style.display = ''
       const wantCompact = compactZoom && !highlighted
       if (emp.bubbleEl.classList.contains('is-compact') !== wantCompact) {
         emp.bubbleEl.classList.toggle('is-compact', wantCompact)
@@ -3323,52 +3403,80 @@ export function createOfficeIsometricStage(
           hemiInt: number
           dirColor: string
           dirInt: number
+          sunOffset: [number, number, number]
+          bounceColor: string
           bounceInt: number
+          meadowTint: string
+          plinthTint: string
           roomLamp: number
           streetLamp: number
+          coveEmissive: number
+          windowEmissive: number
           exposure: number
           fogDensity: number
         }
       > = {
+        // 晨曦：清冽淡蓝晨雾天光 + 东方低角度玫瑰蜜桃朝霞长影 + 室内微暖早灯（与暖阳肉眼一眼可辨）
         morning: {
-          bg: '#ece0d4',
-          hemiSky: '#fff8f0',
-          hemiGround: '#bfa48a',
-          hemiInt: 0.66,
-          dirColor: '#ffe3c2',
-          dirInt: 1.92,
-          bounceInt: 0.32,
-          roomLamp: 0.28,
-          streetLamp: 0.22,
-          exposure: 0.96,
-          fogDensity: 0.0044,
+          bg: '#d4e1f0',
+          hemiSky: '#e2edff',
+          hemiGround: '#b79e92',
+          hemiInt: 0.78,
+          dirColor: '#ffba8f',
+          dirInt: 1.72,
+          sunOffset: [34, 15.0, 18],
+          bounceColor: '#c8ddff',
+          bounceInt: 0.42,
+          meadowTint: '#b8c6bd',
+          plinthTint: '#e8e5e0',
+          roomLamp: 0.74,
+          streetLamp: 0.58,
+          coveEmissive: 0.52,
+          windowEmissive: 0.24,
+          exposure: 0.94,
+          fogDensity: 0.0068,
         },
+        // 暖阳：澄澈晴空金杏日光 + 西南高角度饱满艳阳短影 + 通透清澈空气
         day: {
-          bg: '#e6ded2',
-          hemiSky: '#fdf9f2',
-          hemiGround: '#b39980',
-          hemiInt: 0.64,
-          dirColor: '#fff2dd',
-          dirInt: 2.08,
-          bounceInt: 0.3,
+          bg: '#f3e1c2',
+          hemiSky: '#fff6de',
+          hemiGround: '#c4986a',
+          hemiInt: 0.68,
+          dirColor: '#ffdf94',
+          dirInt: 2.48,
+          sunOffset: [-20, 36.0, 20],
+          bounceColor: '#ffe4b0',
+          bounceInt: 0.36,
+          meadowTint: '#c9cba7',
+          plinthTint: '#f5ebd8',
           roomLamp: 0,
           streetLamp: 0,
-          exposure: 0.96,
-          fogDensity: 0.0042,
+          coveEmissive: 0.14,
+          windowEmissive: 0.04,
+          exposure: 1.04,
+          fogDensity: 0.002,
         },
+        // 黄昏：落日熔金琥珀长影 + 室内晚灯渐亮
         dusk: {
-          bg: '#d9c4b4',
-          hemiSky: '#ffdac0',
-          hemiGround: '#8e6e58',
+          bg: '#d9b196',
+          hemiSky: '#ffd6b8',
+          hemiGround: '#8b6852',
           hemiInt: 0.54,
-          dirColor: '#ffa86e',
-          dirInt: 1.72,
-          bounceInt: 0.24,
-          roomLamp: 1.35,
-          streetLamp: 1.55,
-          exposure: 0.95,
-          fogDensity: 0.0048,
+          dirColor: '#ff8a47',
+          dirInt: 1.84,
+          sunOffset: [-36, 13.0, 14],
+          bounceColor: '#f5b58a',
+          bounceInt: 0.26,
+          meadowTint: '#b5aa8e',
+          plinthTint: '#e6d3bd',
+          roomLamp: 1.45,
+          streetLamp: 1.65,
+          coveEmissive: 0.76,
+          windowEmissive: 0.42,
+          exposure: 0.96,
+          fogDensity: 0.0052,
         },
+        // 星夜：静谧深蓝月光 + 室内暖橘灯火通明
         night: {
           bg: '#192234',
           hemiSky: '#526b9c',
@@ -3376,63 +3484,81 @@ export function createOfficeIsometricStage(
           hemiInt: 0.38,
           dirColor: '#8ba8e8',
           dirInt: 0.62,
+          sunOffset: [-22, 30.0, -18],
+          bounceColor: '#4c6596',
           bounceInt: 0.14,
+          meadowTint: '#919c8e',
+          plinthTint: '#d6cfc3',
           roomLamp: 2.55,
           streetLamp: 2.15,
+          coveEmissive: 1.15,
+          windowEmissive: 0.48,
           exposure: 0.95,
           fogDensity: 0.0054,
         },
       }
 
       const p = palettes[phase]
+      currentSunOffset = p.sunOffset
+      currentRoomLampIntensity = p.roomLamp
+
       const bgCol = new THREE.Color(p.bg)
       if (weather === 'rain') {
         bgCol.lerp(
-          new THREE.Color(phase === 'night' ? '#131b2b' : phase === 'dusk' ? '#7b8796' : '#9eabba'),
-          0.32,
+          new THREE.Color(phase === 'night' ? '#131b2b' : phase === 'dusk' ? '#7b8796' : '#96a8ba'),
+          0.34,
         )
       } else if (weather === 'snow') {
-        bgCol.lerp(new THREE.Color(phase === 'night' ? '#202b3e' : '#ece9e4'), 0.24)
+        bgCol.lerp(new THREE.Color(phase === 'night' ? '#202b3e' : '#edf0f2'), 0.28)
       }
       scene.background = bgCol
       sceneFog.color.copy(bgCol)
-      sceneFog.density = weather === 'rain' || weather === 'snow' ? p.fogDensity * 1.24 : p.fogDensity
+      sceneFog.density = weather === 'rain' || weather === 'snow' ? p.fogDensity * 1.28 : p.fogDensity
       hemiLight.color.set(p.hemiSky)
       hemiLight.groundColor.set(p.hemiGround)
       hemiLight.intensity = weather === 'rain' ? p.hemiInt * 1.08 : p.hemiInt
       mainDirLight.color.set(p.dirColor)
       mainDirLight.intensity = weather === 'rain' ? p.dirInt * 0.72 : p.dirInt
+      mainDirLight.position.set(
+        currentPlinthCenter.x + p.sunOffset[0],
+        p.sunOffset[1],
+        currentPlinthCenter.y + p.sunOffset[2],
+      )
+      bounceDirLight.color.set(p.bounceColor)
       bounceDirLight.intensity = p.bounceInt
+      baseMeadowMat.color.set(p.meadowTint)
+      basePlinthMat.color.set(p.plinthTint)
       renderer.toneMappingExposure = p.exposure
       lightingPipeline.setNightEnvironment(phase === 'night')
 
       // 更新天气粒子颜色与透明度
       if (weather === 'rain') {
-        weatherParticleMat.color.set('#e0f2fe')
-        weatherParticleMat.opacity = phase === 'dusk' ? 0.86 : 0.78
+        weatherParticleMat.color.set('#dff2ff')
+        weatherParticleMat.opacity = phase === 'dusk' ? 0.88 : 0.82
       } else if (weather === 'snow') {
         weatherParticleMat.color.set('#ffffff')
-        weatherParticleMat.opacity = 0.88
+        weatherParticleMat.opacity = 0.92
       } else if (weather === 'breeze') {
-        weatherParticleMat.color.set('#fbcfe8')
-        weatherParticleMat.opacity = 0.82
+        weatherParticleMat.color.set(phase === 'morning' ? '#ffd6e5' : '#fbcfe8')
+        weatherParticleMat.opacity = 0.86
       } else {
-        weatherParticleMat.color.set(phase === 'night' ? '#fde047' : '#fff7d6')
-        weatherParticleMat.opacity = phase === 'night' ? 0.78 : 0.52
+        weatherParticleMat.color.set(
+          phase === 'night' ? '#fde047' : phase === 'morning' ? '#ffe8db' : '#ffdf78',
+        )
+        weatherParticleMat.opacity = phase === 'night' ? 0.82 : phase === 'morning' ? 0.62 : 0.58
       }
 
       const warmOn = phase === 'dusk' || phase === 'night' || weather === 'rain'
-      lampBulbMat.emissiveIntensity = warmOn ? 1.15 : 0.26
-      clockFaceMat.emissiveIntensity = warmOn ? 0.42 : 0.1
+      lampBulbMat.emissiveIntensity = warmOn ? 1.15 : phase === 'morning' ? 0.62 : 0.22
+      clockFaceMat.emissiveIntensity = warmOn ? 0.42 : phase === 'morning' ? 0.22 : 0.1
       for (const sl of streetLights) {
         sl.intensity = p.streetLamp
       }
       for (const room of roomActors.values()) {
-        room.roomLight.intensity = p.roomLamp
-        room.windowGlassMat.emissiveIntensity = warmOn ? 0.46 : 0.08
-        room.coveLightMat.emissiveIntensity =
-          phase === 'night' ? 1.15 : phase === 'dusk' || weather === 'rain' ? 0.72 : 0.24
+        room.windowGlassMat.emissiveIntensity = weather === 'rain' ? Math.max(0.32, p.windowEmissive) : p.windowEmissive
+        room.coveLightMat.emissiveIntensity = weather === 'rain' ? Math.max(0.68, p.coveEmissive) : p.coveEmissive
       }
+      syncRoomLightBudget()
     },
     setPaused(next: boolean) {
       paused = next

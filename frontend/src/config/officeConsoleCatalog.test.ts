@@ -32,8 +32,8 @@ function identity(options: {
   }
 }
 
-test('目录恰好 13 张卡，且不含办公室自身的重复卡', () => {
-  assert.equal(consoleFeatureCards.length, 13)
+test('目录恰好 14 张卡，且不含办公室自身的重复卡', () => {
+  assert.equal(consoleFeatureCards.length, 14)
   for (const forbidden of forbiddenConsoleCardPaths) {
     assert.equal(
       consoleFeatureCards.some((card) => card.path === forbidden),
@@ -42,7 +42,7 @@ test('目录恰好 13 张卡，且不含办公室自身的重复卡', () => {
     )
   }
   // key 必须唯一（单测与埋点都依赖它）。
-  assert.equal(new Set(consoleFeatureCards.map((card) => card.key)).size, 13)
+  assert.equal(new Set(consoleFeatureCards.map((card) => card.key)).size, 14)
 })
 
 test('四类高频业务走内嵌面板；产物与其余重型页走全屏', () => {
@@ -89,7 +89,7 @@ test('角色门：员工看不到公司管理员专属卡，管理员能看到�
     assert.equal(viewerAllowed.includes(key), false, `员工不应看到 ${key}`)
   }
   // 员工必须能看到的高频卡。
-  for (const key of ['knowledge-bases', 'document-workflows', 'my-collaboration', 'agents', 'settings']) {
+  for (const key of ['knowledge-bases', 'document-workflows', 'my-collaboration', 'agents', 'workflows', 'settings']) {
     assert.equal(viewerAllowed.includes(key), true, `员工应看到 ${key}`)
   }
 

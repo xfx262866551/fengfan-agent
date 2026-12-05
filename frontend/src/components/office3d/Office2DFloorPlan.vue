@@ -289,7 +289,11 @@ function nameplateTooltip(member: OfficePresenceItem): string {
 }
 
 function overviewDeskCount(room: CampusRoom): number {
-  if (room.isEmpty) return 3
+  const cap = typeof room.capacity === 'number' && room.capacity > 0 ? room.capacity : 0
+  if (cap > 0) {
+    return Math.min(16, Math.max(4, Math.max(cap, room.totalMembers)))
+  }
+  if (room.isEmpty) return 4
   return Math.min(CAMPUS_OVERVIEW_SLOTS, Math.max(4, room.totalMembers + 2))
 }
 </script>

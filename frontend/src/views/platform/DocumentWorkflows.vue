@@ -12,6 +12,16 @@
         </t-button>
       </div>
 
+      <div class="docwf-orchestrator-banner">
+        <div class="docwf-orchestrator-banner__text">
+          <t-icon name="info-circle" />
+          <span>当前为「公文起草与送审台账」（通知 / 请示 / 纪要审签下发）。如需拖拽编排 12 类多节点 AI DAG 流程，请前往可视化工作流编排器。</span>
+        </div>
+        <t-button size="small" variant="outline" @click="router.push('/platform/workflows')">
+          前往工作流编排器 →
+        </t-button>
+      </div>
+
       <!-- 任务127/A67：总公司管理员的审批部门视角（任务116 后端的跨子租户审批
            在页面的入口）。部门管理员/成员看不到这个选择器。 -->
       <div v-if="authStore.isCompanyAdmin && departments.length" class="docwf-scope">
@@ -192,6 +202,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useAuthStore } from '@/stores/auth'
@@ -213,6 +224,7 @@ import {
 import { listDepartments } from '@/api/organization/departments'
 
 const { t } = useI18n()
+const router = useRouter()
 const authStore = useAuthStore()
 
 const DOC_TYPES: DocumentType[] = ['general', 'gongwen', 'weekly', 'report', 'contract']
@@ -590,6 +602,28 @@ async function copyExport() {
   margin: 0;
   color: var(--td-text-color-secondary);
   font-size: var(--app-text-md);
+}
+
+.docwf-orchestrator-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+  padding: 10px 14px;
+  border-radius: var(--app-radius-lg);
+  border: 1px solid var(--app-surface-stroke);
+  background: var(--app-clay-card);
+  color: var(--td-text-color-secondary);
+  font-size: var(--app-text-sm);
+}
+
+.docwf-orchestrator-banner__text {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--td-text-color-primary);
 }
 
 .docwf-empty {

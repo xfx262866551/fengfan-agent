@@ -142,9 +142,10 @@ function showBadge(item: SettingsModalNavItem): boolean {
     max-width: 1080px;
     height: 780px;
     max-height: calc(100vh - 40px);
-    background: var(--td-bg-color-container);
+    background: var(--app-clay-shell);
+    border: 1.5px solid var(--app-surface-stroke);
     border-radius: var(--app-radius-xl);
-    box-shadow: var(--td-shadow-3);
+    box-shadow: var(--app-clay-shadow);
     overflow: hidden;
     display: flex;
     flex-direction: column;
@@ -157,7 +158,7 @@ function showBadge(item: SettingsModalNavItem): boolean {
     display: flex;
     align-items: center;
     justify-content: center;
-    background: var(--td-bg-color-container);
+    background: var(--app-clay-shell);
   }
 
   .close-btn {
@@ -166,19 +167,25 @@ function showBadge(item: SettingsModalNavItem): boolean {
     right: 16px;
     width: 32px;
     height: 32px;
-    border: none;
+    border: 1px solid transparent;
     background: transparent;
-    border-radius: var(--app-radius-sm);
+    border-radius: var(--app-radius-pill);
     cursor: pointer;
     display: flex;
     align-items: center;
     justify-content: center;
     color: var(--td-text-color-secondary);
-    transition: background var(--app-motion-base) ease, color var(--app-motion-base) ease;
+    transition:
+      background-color var(--app-motion-base) ease,
+      border-color var(--app-motion-base) ease,
+      box-shadow var(--app-motion-base) ease,
+      color var(--app-motion-base) ease;
     z-index: 10;
 
     &:hover {
-      background: var(--td-bg-color-container-hover);
+      background: var(--app-clay-card);
+      border-color: var(--app-surface-stroke);
+      box-shadow: var(--app-clay-pill-shadow);
       color: var(--td-text-color-primary);
     }
   }
@@ -191,9 +198,9 @@ function showBadge(item: SettingsModalNavItem): boolean {
   }
 
   .settings-sidebar {
-    width: 208px;
-    background-color: var(--td-bg-color-settings-modal);
-    border-right: 1px solid var(--td-component-stroke);
+    width: 216px;
+    background: color-mix(in srgb, var(--app-surface-page) 82%, var(--td-bg-color-container));
+    border-right: 1px solid var(--app-surface-stroke);
     flex-shrink: 0;
     display: flex;
     flex-direction: column;
@@ -202,7 +209,7 @@ function showBadge(item: SettingsModalNavItem): boolean {
 
   .sidebar-header {
     padding: 16px 14px 12px;
-    border-bottom: 1px solid var(--td-component-stroke);
+    border-bottom: 1px solid var(--app-surface-stroke);
     flex-shrink: 0;
   }
 
@@ -252,24 +259,35 @@ function showBadge(item: SettingsModalNavItem): boolean {
   .nav-item {
     display: flex;
     align-items: center;
-    padding: 6px 12px;
-    margin-bottom: 2px;
-    border-radius: var(--app-radius-sm);
+    padding: 7px 12px;
+    margin-bottom: 3px;
+    border: 1px solid transparent;
+    border-radius: var(--app-radius-md);
     cursor: pointer;
-    transition: background-color var(--app-motion-base) ease, color var(--app-motion-base) ease;
+    transition:
+      background-color var(--app-motion-base) ease,
+      border-color var(--app-motion-base) ease,
+      box-shadow var(--app-motion-base) ease,
+      color var(--app-motion-base) ease;
     font-size: var(--app-text-base);
     color: var(--td-text-color-primary);
     user-select: none;
 
     &:hover {
-      background-color: var(--td-bg-color-container-hover);
+      background-color: color-mix(in srgb, var(--app-surface-stroke) 28%, transparent);
       color: var(--td-text-color-primary);
     }
 
     &.active {
-      background-color: var(--td-bg-color-secondarycontainer);
-      color: var(--td-brand-color);
-      font-weight: 500;
+      background: var(--app-clay-card);
+      border-color: var(--app-surface-stroke);
+      box-shadow: var(--app-clay-pill-shadow);
+      color: var(--td-text-color-primary);
+      font-weight: 600;
+
+      .nav-icon {
+        color: var(--td-brand-color);
+      }
     }
   }
 
@@ -321,7 +339,7 @@ function showBadge(item: SettingsModalNavItem): boolean {
     min-width: 0;
     min-height: 0;
     overflow: hidden;
-    background-color: var(--td-bg-color-container);
+    background: color-mix(in srgb, var(--td-bg-color-container) 56%, var(--app-surface-page));
   }
 
   // 既是滚动容器，也是 flex 列：消费方的 .content-wrapper 想自己滚动时设 flex:1 + overflow:auto，
@@ -353,13 +371,13 @@ function showBadge(item: SettingsModalNavItem): boolean {
 
   .settings-footer {
     padding: 12px 40px;
-    border-top: 1px solid var(--td-component-stroke);
+    border-top: 1px solid var(--app-surface-stroke);
     display: flex;
     align-items: center;
     justify-content: flex-end;
     gap: 16px;
     flex-shrink: 0;
-    background-color: var(--td-bg-color-container);
+    background: color-mix(in srgb, var(--app-surface-page) 72%, var(--td-bg-color-container));
   }
 
   .settings-footer-note {

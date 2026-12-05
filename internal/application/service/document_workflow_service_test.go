@@ -128,6 +128,18 @@ func (f *fakeDocTenants) ListTenants(context.Context) ([]*types.Tenant, error) {
 	return f.tenantRows, nil
 }
 
+func (f *fakeDocTenants) GetTenantByID(_ context.Context, id uint64) (*types.Tenant, error) {
+	for _, row := range f.tenantRows {
+		if row != nil && row.ID == id {
+			return row, nil
+		}
+	}
+	if f.root != nil && f.root.ID == id {
+		return f.root, nil
+	}
+	return nil, nil
+}
+
 func docCtx(tenant uint64, user string, role types.TenantRole) context.Context {
 	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, tenant)
 	return types.WithCaller(ctx, types.Caller{TenantID: tenant, UserID: user, Role: role})

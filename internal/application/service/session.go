@@ -188,6 +188,9 @@ type sessionService struct {
 	workspaceCleaner *sandboxalloc.WorkspaceCleaner
 	background       *BackgroundWork
 	budgetService    *BudgetQuotaService
+	// S4：Prompt 版本管理与 A/B 测试服务。
+	// Nil = 不启用版本化 prompt（向后兼容）。
+	promptVersionSvc *AgentPromptVersionService
 }
 
 // NewSessionService creates a new session service instance with all required dependencies
@@ -283,6 +286,13 @@ func newSessionService(cfg *config.Config,
 func (s *sessionService) SetBudgetService(b *BudgetQuotaService) {
 	if s != nil {
 		s.budgetService = b
+	}
+}
+
+// SetPromptVersionService attaches S4 prompt version management for A/B testing.
+func (s *sessionService) SetPromptVersionService(pvs *AgentPromptVersionService) {
+	if s != nil {
+		s.promptVersionSvc = pvs
 	}
 }
 

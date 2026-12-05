@@ -575,6 +575,13 @@
 
             </div>
           </div>
+          <AgentPromptVersionPanel
+            v-if="editorMode === 'edit' && editorAgent?.id && !isBuiltinAgent"
+            :agent-id="editorAgent.id"
+            :current-prompt="formData.config.system_prompt || ''"
+            :read-only="isBuiltinAgent"
+            @apply-prompt="(content: string) => { formData.config.system_prompt = content }"
+          />
         </div>
       </div>
 
@@ -1952,6 +1959,7 @@
       <div v-if="editorMode === 'edit' && editorAgent?.id && !editorAgent?.is_builtin"
         v-show="currentSection === 'share'" class="section">
         <AgentShareSettings :agent-id="editorAgent.id" :agent="editorAgent" />
+        <AgentApiReferencePanel :agent-id="editorAgent.id" />
       </div>
     </div>
 
@@ -2058,6 +2066,8 @@ import SandboxSkillsPanel from '@/components/SandboxSkillsPanel.vue';
 import SettingDrawer from '@/components/settings/SettingDrawer.vue';
 import KBParserSettings, { type ParserEngineRule } from '@/views/knowledge/settings/KBParserSettings.vue';
 import AgentShareSettings from '@/components/AgentShareSettings.vue';
+import AgentPromptVersionPanel from './components/AgentPromptVersionPanel.vue';
+import AgentApiReferencePanel from './components/AgentApiReferencePanel.vue';
 import { SKILL_ICON } from '@/types/mention';
 import { listEmbedChannels } from '@/api/embed';
 // 任务172/A67：个人技能。它按人隔离，所以编辑器只列「当前登录者」自己的。

@@ -762,6 +762,25 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		return svc
 	}))
 	must(container.Provide(handler.NewMarketingHandler))
+
+	// S4: Prompt 版本管理与 A/B 测试（编译期强类型注入，零运行期类型断言）。
+	must(container.Provide(repository.NewAgentPromptVersionRepository))
+	must(container.Provide(service.NewDBAgentPromptStore))
+	must(container.Provide(service.NewAgentPromptVersionService))
+	must(container.Provide(handler.NewAgentPromptVersionHandler))
+
+	// S3: Agent API 对外发布（OpenAI 兼容补全 + 用量统计）
+	must(container.Provide(repository.NewAPIKeyUsageRepository))
+	must(container.Provide(service.NewSimpleChatService))
+	must(container.Provide(func(
+		scs *service.SimpleChatService,
+		usageRepo *repository.APIKeyUsageRepository,
+		apiKeySvc interfaces.TenantAPIKeyService,
+		agentSvc interfaces.CustomAgentService,
+	) *handler.OpenAIChatHandler {
+		return handler.NewOpenAIChatHandler(scs, usageRepo, apiKeySvc, agentSvc)
+	}))
+
 	// 营销出图 tool（阶段2a 任务77/A68①）：把出图服务接到 agent 工具注册表。
 	// 未配 MARKETING_IMAGE_BASE_URL 的部署，agent 里勾了也不会注册。
 	must(container.Invoke(func(svc interfaces.AgentService, m service.MarketingService) {
@@ -890,6 +909,18 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(func(q *service.ExternalDBQueryService) service.AutomationDBQueryRunner {
 		return q
 	}))
+	must(container.Provide(func(q *service.ExternalDBQueryService) service.WorkflowExternalDBRunner {
+		return q
+	}))
+	// S1: 可视化 Agent 工作流编排器（DAG 协调器 + 12 类节点执行器 + Cron 调度 + 内置工具）。
+	must(container.Provide(repository.NewAgentWorkflowRepository))
+	must(container.Provide(service.NewAgentWorkflowService))
+	must(container.Provide(service.NewAgentWorkflowScheduler))
+	must(container.Provide(handler.NewAgentWorkflowHandler))
+	must(container.Invoke(func(svc interfaces.AgentService, wf *service.AgentWorkflowService) {
+		service.WireAgentWorkflows(svc, wf)
+	}))
+	must(container.Invoke(startAgentWorkflowScheduler))
 	must(container.Provide(func() service.AutomationPusher {
 		return service.NewAutomationWebhookPusher()
 	}))
@@ -1319,11 +1350,13 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// handler 的 PrepareCases / RunnerFactory 在这里装配，与 CLI 共用
 	// service.SearchCitations 与 ResolveKBRefs，保证两个入口口径一致。
 	must(container.Provide(repository.NewEvalRunRepository))
+	must(container.Provide(repository.NewEvalS2Repository))
 	must(container.Provide(func(repo *repository.EvalRunRepository) *service.EvalService {
 		svc := service.NewEvalService(repo)
 		svc.KeepRuns = 50
 		return svc
 	}))
+	must(container.Provide(service.NewEvalS2Service))
 	must(container.Provide(newEvalHandler))
 	must(container.Provide(handler.NewInitializationHandler))
 	must(container.Provide(handler.NewAuthHandler))
@@ -1619,6 +1652,20 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		}
 		if cleaner != nil {
 			cleaner.RegisterWithName("BudgetQuotaService", budgetSvc.Close)
+		}
+	}))
+
+	// S4: 将 PromptVersionService 通过编译期窄接口注入 sessionService，启用 A/B 分割。
+	must(container.Invoke(func(
+		pvs *service.AgentPromptVersionService,
+		sessionTarget service.SessionWorkspaceCleanerTarget,
+	) {
+		sessionTarget.SetPromptVersionService(pvs)
+	}))
+	// S3: 为 TenantHandler 注入 CustomAgentService，在创建/更新 API Key 时校验 agent_ids 归属。
+	must(container.Invoke(func(th *handler.TenantHandler, agentSvc interfaces.CustomAgentService) {
+		if th != nil {
+			th.SetCustomAgentService(agentSvc)
 		}
 	}))
 
@@ -3189,6 +3236,17 @@ func startHousekeepingService(svc *service.HousekeepingService, cleaner interfac
 	})
 }
 
+func startAgentWorkflowScheduler(sched *service.AgentWorkflowScheduler, cleaner interfaces.ResourceCleaner) {
+	if sched == nil {
+		return
+	}
+	sched.Start(context.Background())
+	cleaner.RegisterWithName("AgentWorkflowScheduler", func() error {
+		sched.Stop()
+		return nil
+	})
+}
+
 // startTenantSkillReaper starts the stuck-install / orphan-snapshot cron and
 // registers cleanup. Best-effort: a startup error is logged but does NOT abort
 // the container — the rest of the system stays usable.
@@ -3422,6 +3480,7 @@ func startIMDirectorySync(
 // 这样「网页跑」与「命令行跑」在判定和检索上完全同源，只剩触发方式不同。
 func newEvalHandler(
 	evalSvc *service.EvalService,
+	evalS2Svc *service.EvalS2Service,
 	settingSvc interfaces.SystemSettingService,
 	orgSvc interfaces.OrgStructureService,
 	kbSvc interfaces.KnowledgeBaseService,
@@ -3475,6 +3534,12 @@ func newEvalHandler(
 	// 只放这几个库——越权负对照的靶子（市场部库）不在其中，负对照仍然有效。
 	h.SuperviseKBsFor = func(ctx context.Context, tenantID uint64, cases []service.EvalCase) []string {
 		return service.SupervisedDeptKBIDs(ctx, db, tenantID, cases)
+	}
+	if evalS2Svc != nil {
+		evalS2Svc.RecoverInterruptedRuns(context.Background())
+		evalS2Svc.RunnerFactory = h.RunnerFactory
+		h.SetS2Service(evalS2Svc)
+		h.NL2SQLGoldenPath = service.DefaultNL2SQLGoldenPath()
 	}
 	return h
 }

@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { OfficeSimEngine, type StorageLike } from './officeSimEngine.ts'
+import {
+  OfficeSimEngine,
+  resolveRoomLayoutSpec,
+  SIM_ROOM_GAP_X,
+  SIM_ROOM_GAP_Z,
+  type StorageLike,
+} from './officeSimEngine.ts'
 
 function createMemoryStorage(): StorageLike {
   const map = new Map<string, string>()
@@ -135,4 +141,74 @@ test('officeSimEngine：100% 权威同步后端真实部门、真人成员与 AI
   assert.equal(reloaded.getSnapshot().departments.length, 1)
   assert.equal(reloaded.getSnapshot().departments[0]?.capacity, 12)
   assert.ok(renderCalls >= 2)
+})
+
+test('officeSimEngine：不同人数上限映射到可分辨的 3D 房间物理尺寸与工位数，24 个混编部门零重叠', () => {
+  const s4 = resolveRoomLayoutSpec(4)
+  const s6 = resolveRoomLayoutSpec(6)
+  const s8 = resolveRoomLayoutSpec(8)
+  const s12 = resolveRoomLayoutSpec(12)
+  const s16 = resolveRoomLayoutSpec(16)
+  const s24 = resolveRoomLayoutSpec(24)
+
+  assert.equal(s4.deskCount, 4)
+  assert.equal(s6.deskCount, 6)
+  assert.equal(s8.deskCount, 8)
+  assert.equal(s12.deskCount, 12)
+  assert.equal(s16.deskCount, 16)
+  assert.equal(s24.deskCount, 20)
+  assert.ok(s4.width < s6.width && s6.width < s8.width && s8.width < s16.width && s16.width < s24.width)
+  assert.ok(s4.depth < s6.depth && s8.depth < s12.depth && s12.depth < s16.depth)
+
+  // 24 个混编容量部门（4 / 8 / 12 / 16 / 24 席交替）
+  const storage = createMemoryStorage()
+  const engine = new OfficeSimEngine({ scopeKey: 'campus-24', storage })
+  const caps = [4, 8, 12, 16, 24]
+  const zones = Array.from({ length: 24 }, (_, idx) => {
+    const tid = idx + 101
+    engine.setDepartmentRoomMeta(tid, { capacity: caps[idx % caps.length]! })
+    return {
+      tenant_id: tid,
+      name: `业务部门 ${idx + 1}`,
+      floor_no: Math.floor(idx / 8) + 1,
+      sort_order: idx + 1,
+      zone_color: '#8FC9BE',
+      is_hq: idx === 0,
+      total_members: 2,
+      working_members: 1,
+      ai_seat_count: 1,
+    }
+  })
+
+  engine.syncFromBackend(zones, [])
+  const depts = engine.getSnapshot().departments
+  assert.equal(depts.length, 24)
+
+  // 断言任意两间房的物理包围盒严格不重叠（含走廊净间距）
+  for (let i = 0; i < depts.length; i += 1) {
+    const a = depts[i]!
+    const sa = resolveRoomLayoutSpec(a.capacity, a.memberCount)
+    for (let j = i + 1; j < depts.length; j += 1) {
+      const b = depts[j]!
+      const sb = resolveRoomLayoutSpec(b.capacity, b.memberCount)
+      const sepX = Math.abs(a.x - b.x) >= (sa.width + sb.width) / 2 + SIM_ROOM_GAP_X - 0.05
+      const sepZ = Math.abs(a.z - b.z) >= (sa.depth + sb.depth) / 2 + SIM_ROOM_GAP_Z - 0.05
+      assert.ok(sepX || sepZ, `房间 ${a.id} 与 ${b.id} 发生碰撞或走廊不足`)
+    }
+  }
+
+  // 动态调整第一个部门容量 4 -> 20，相邻房间坐标应向右动态避让且全园区仍保持零碰撞
+  const beforeNeighborX = depts[1]!.x
+  engine.setDepartmentRoomMeta(101, { capacity: 20 })
+  const afterDepts = engine.getSnapshot().departments
+  assert.equal(afterDepts[0]!.capacity, 20)
+  assert.ok(afterDepts[1]!.x > beforeNeighborX + 3, '容量扩容后相邻房间应动态向右重算避让')
+  const a0 = afterDepts[0]!
+  const a1 = afterDepts[1]!
+  const s0 = resolveRoomLayoutSpec(a0.capacity, a0.memberCount)
+  const s1 = resolveRoomLayoutSpec(a1.capacity, a1.memberCount)
+  assert.ok(
+    Math.abs(a1.x - a0.x) >= (s0.width + s1.width) / 2 + SIM_ROOM_GAP_X - 0.05,
+    '扩容后与相邻房间仍保持走廊净间距',
+  )
 })

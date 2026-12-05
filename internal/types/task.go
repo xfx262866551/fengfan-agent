@@ -62,7 +62,7 @@ type QueueDefinition struct {
 
 var queueDefinitions = []QueueDefinition{
 	{Name: QueueDefault, Pool: WorkerPoolCore, Weight: 1, SharedWeight: 3, TaskTypes: []string{
-		TypeDocumentProcess, TypeManualProcess,
+		TypeDocumentProcess, TypeManualProcess, TypeAgentWorkflowRun,
 	}},
 	// Interactive chat attachment parsing: higher core weight than the default
 	// queue so a large KB import cannot make chat uploads queue behind it.
@@ -255,7 +255,19 @@ const (
 	TypeTemporaryDocumentProcess = "temporary_document:process" // 会话临时文档解析任务
 	// TypeMemoryExtract 长期记忆抽取任务（会话轮次防抖后异步执行）
 	TypeMemoryExtract = "memory:extract"
+	// TypeAgentWorkflowRun S1 可视化 Agent 工作流异步执行任务
+	TypeAgentWorkflowRun = "agent_workflow:run"
 )
+
+// AgentWorkflowRunPayload carries the tenant and run identifiers required by
+// background workers (Asynq or Lite SyncExecutor) to execute or resume a workflow run.
+type AgentWorkflowRunPayload struct {
+	TracingContext
+	TenantID   uint64 `json:"tenant_id"`
+	RunID      string `json:"run_id"`
+	WorkflowID string `json:"workflow_id"`
+	ActorID    string `json:"actor_id,omitempty"`
+}
 
 // MemoryExtractPayload carries everything the background distillation task
 // needs. Scope (tenant + subject) travels in the payload rather than being

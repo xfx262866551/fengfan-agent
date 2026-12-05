@@ -16,6 +16,8 @@ const (
 	ToolAskUser = "ask_user"
 	// ToolSubmitDocumentWorkflow 文档工作流进对话（任务116/A67①②）。
 	ToolSubmitDocumentWorkflow = "submit_document_workflow"
+	// ToolRunAgentWorkflow S1 可视化 Agent 工作流发现与执行工具（能力接入三分法）。
+	ToolRunAgentWorkflow = "run_agent_workflow"
 	// ToolGenerateMarketingImage 生成营销/产品图（阶段2a 任务77/A68①）。
 	// 文生图 + reference_image 图生图；结果实时展示并推入右侧画布。
 	ToolGenerateMarketingImage = "generate_marketing_image"
@@ -140,6 +142,12 @@ func AvailableToolDefinitions() []AvailableTool {
 			Name:        ToolSubmitDocumentWorkflow,
 			Label:       "提交文档审批",
 			Description: "把对话里起草的公文/周报等落库建单并提交进入人审（审批由管理员在文档工作流页完成）",
+			Group:       ToolGroupBase,
+		},
+		{
+			Name:        ToolRunAgentWorkflow,
+			Label:       "运行可视化工作流",
+			Description: "列出或运行当前工作区已发布的可视化 Agent 工作流（DAG 编排流水线）",
 			Group:       ToolGroupBase,
 		},
 		{

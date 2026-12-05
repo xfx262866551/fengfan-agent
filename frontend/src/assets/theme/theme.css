@@ -117,47 +117,80 @@
     opacity: 0.9;
 }
 
-/* 全局 t-radio-button 陶土胶囊选中态（修复 label 左右留白缺失导致蓝底窄于文字的裁切缺陷） */
+/* 全局 t-radio-button 陶土分段胶囊槽（统一默认与填充两种变体，消除生硬矩形白框+突兀蓝块割裂感） */
+.t-radio-group:has(.t-radio-button),
 .t-radio-group.t-radio-group--filled {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
     padding: 3px;
     border-radius: var(--app-radius-pill);
-    background: color-mix(in srgb, #d8c5ad 36%, var(--td-bg-color-secondarycontainer));
-    box-shadow: inset 0 2px 4px rgba(110, 78, 46, 0.12);
+    border: 1px solid var(--app-surface-stroke);
+    background: color-mix(in srgb, var(--app-surface-stroke) 34%, var(--app-surface-page));
+    box-shadow: inset 0 1.5px 3px rgba(86, 58, 32, 0.1);
 }
 .t-radio-group .t-radio-button {
     padding: 0;
     border-radius: var(--app-radius-pill);
-    border-color: var(--td-component-stroke);
-    transition: background-color 0.18s ease, color 0.18s ease;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--td-text-color-secondary);
+    transition:
+        background-color var(--app-motion-fast) ease,
+        border-color var(--app-motion-fast) ease,
+        box-shadow var(--app-motion-fast) ease,
+        color var(--app-motion-fast) ease;
+}
+.t-radio-group .t-radio-button::before {
+    opacity: 0;
+    width: 0;
 }
 .t-radio-group .t-radio-button .t-radio-button__label {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     height: 100%;
-    padding: 0 12px;
+    padding: 0 14px;
     border-radius: var(--app-radius-pill);
     white-space: nowrap;
 }
-.t-radio-group .t-radio-button:hover:not(.t-is-disabled) {
-    border-color: var(--td-brand-color);
-    color: var(--td-brand-color);
+.t-radio-group .t-radio-button:hover:not(.t-is-disabled):not(.t-is-checked) {
+    border-color: transparent;
+    color: var(--td-text-color-primary);
+    background: color-mix(in srgb, var(--app-surface-stroke) 26%, transparent);
 }
-.t-radio-group .t-radio-button.t-is-checked,
+.t-radio-group .t-radio-button.t-is-checked {
+    border-radius: var(--app-radius-pill);
+    background: var(--app-clay-card);
+    border-color: var(--app-surface-stroke);
+    color: var(--td-brand-color);
+    font-weight: 600;
+    box-shadow: var(--app-clay-pill-shadow);
+}
 .t-radio-group .t-radio-button.t-is-checked .t-radio-button__label,
 .t-radio-group .t-radio-button.t-is-checked > span {
     border-radius: var(--app-radius-pill);
-    background: linear-gradient(180deg, #4f86f7 0%, var(--td-brand-color) 100%);
-    border-color: var(--td-brand-color);
-    color: var(--td-text-color-anti);
-    box-shadow: 0 2px 0 var(--td-brand-color-active);
+    background: transparent;
+    border-color: transparent;
+    color: inherit;
+    box-shadow: none;
 }
-.t-radio-group .t-radio-button.t-is-checked:hover:not(.t-is-disabled),
-.t-radio-group .t-radio-button.t-is-checked:hover:not(.t-is-disabled) .t-radio-button__label,
-.t-radio-group .t-radio-button.t-is-checked:hover:not(.t-is-disabled) > span {
-    background: var(--td-brand-color-active);
-    border-color: var(--td-brand-color-active);
-    color: var(--td-text-color-anti);
+.t-radio-group .t-radio-button.t-is-checked:hover:not(.t-is-disabled) {
+    background: var(--app-clay-card);
+    border-color: var(--td-brand-color);
+    color: var(--td-brand-color);
+}
+:root[theme-mode="dark"] .t-radio-group:has(.t-radio-button),
+:root[theme-mode="dark"] .t-radio-group.t-radio-group--filled {
+    background: var(--td-bg-color-secondarycontainer);
+    border-color: var(--td-component-border);
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+:root[theme-mode="dark"] .t-radio-group .t-radio-button.t-is-checked {
+    background: var(--td-bg-color-component);
+    border-color: var(--td-brand-color);
+    color: var(--td-brand-color-8);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.32);
 }
 .t-radio-group .t-radio-button.t-is-disabled {
     background: var(--td-bg-color-component-disabled);

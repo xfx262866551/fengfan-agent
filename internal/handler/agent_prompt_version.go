@@ -1,0 +1,205 @@
+package handler
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+
+	"github.com/Tencent/WeKnora/internal/application/repository"
+	"github.com/Tencent/WeKnora/internal/application/service"
+	werrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/gin-gonic/gin"
+)
+
+// AgentPromptVersionHandler manages S4 immutable prompt versions and A/B test config.
+type AgentPromptVersionHandler struct {
+	svc *service.AgentPromptVersionService
+}
+
+// NewAgentPromptVersionHandler constructs the handler.
+func NewAgentPromptVersionHandler(svc *service.AgentPromptVersionService) *AgentPromptVersionHandler {
+	return &AgentPromptVersionHandler{svc: svc}
+}
+
+func promptVersionScope(c *gin.Context) (uint64, string, bool) {
+	ctx := c.Request.Context()
+	tenantID, ok := types.TenantIDFromContext(ctx)
+	if !ok || tenantID == 0 {
+		caller := types.CallerFromContext(ctx)
+		if caller.TenantID == 0 {
+			c.JSON(http.StatusUnauthorized, gin.H{"success": false, "error": "missing tenant context"})
+			return 0, "", false
+		}
+		tenantID = caller.TenantID
+	}
+	userID, _ := types.UserIDFromContext(ctx)
+	if userID == "" {
+		userID = types.CallerFromContext(ctx).UserID
+	}
+	return tenantID, userID, true
+}
+
+func writePromptVersionError(c *gin.Context, err error) {
+	if errors.Is(err, service.ErrPromptAgentNotFound) || errors.Is(err, repository.ErrPromptVersionNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	if errors.Is(err, service.ErrPromptBuiltinImmutable) {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	if appErr, ok := werrors.IsAppError(err); ok {
+		code := appErr.HTTPCode
+		if code == 0 {
+			code = http.StatusBadRequest
+		}
+		c.JSON(code, gin.H{"success": false, "error": appErr.Message})
+		return
+	}
+	c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
+}
+
+// ListVersions godoc
+// @Summary 列出 Agent 的所有 prompt 版本
+// @Tags S4-Prompt版本
+// @x-agent read
+// @Router /agents/{id}/prompt-versions [get]
+func (h *AgentPromptVersionHandler) ListVersions(c *gin.Context) {
+	tenantID, _, ok := promptVersionScope(c)
+	if !ok {
+		return
+	}
+	agentID := c.Param("id")
+	versions, err := h.svc.ListVersions(c.Request.Context(), tenantID, agentID)
+	if err != nil {
+		writePromptVersionError(c, err)
+		return
+	}
+	activeVersion, _ := h.svc.GetActiveVersion(c.Request.Context(), tenantID, agentID)
+	c.JSON(http.StatusOK, gin.H{
+		"success":        true,
+		"data":           versions,
+		"active_version": activeVersion,
+	})
+}
+
+// CreateVersion godoc
+// @Summary 创建新的 prompt 版本（不可变）
+// @Tags S4-Prompt版本
+// @x-agent write
+// @Router /agents/{id}/prompt-versions [post]
+func (h *AgentPromptVersionHandler) CreateVersion(c *gin.Context) {
+	tenantID, userID, ok := promptVersionScope(c)
+	if !ok {
+		return
+	}
+	agentID := c.Param("id")
+	var body struct {
+		Content     string `json:"content" binding:"required"`
+		Description string `json:"description"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	v, err := h.svc.CreateVersion(c.Request.Context(), tenantID, agentID, body.Content, body.Description, userID)
+	if err != nil {
+		writePromptVersionError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{"success": true, "data": v})
+}
+
+// GetVersion godoc
+// @Summary 获取指定 prompt 版本
+// @Tags S4-Prompt版本
+// @x-agent read
+// @Router /agents/{id}/prompt-versions/{version} [get]
+func (h *AgentPromptVersionHandler) GetVersion(c *gin.Context) {
+	tenantID, _, ok := promptVersionScope(c)
+	if !ok {
+		return
+	}
+	agentID := c.Param("id")
+	versionNum, err := strconv.Atoi(c.Param("version"))
+	if err != nil || versionNum <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "invalid version number"})
+		return
+	}
+	v, err := h.svc.GetVersion(c.Request.Context(), tenantID, agentID, versionNum)
+	if err != nil {
+		writePromptVersionError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": v})
+}
+
+// SetActiveVersion godoc
+// @Summary 设置 Agent 的活跃 prompt 版本
+// @Tags S4-Prompt版本
+// @x-agent write
+// @Router /agents/{id}/active-prompt-version [put]
+func (h *AgentPromptVersionHandler) SetActiveVersion(c *gin.Context) {
+	tenantID, _, ok := promptVersionScope(c)
+	if !ok {
+		return
+	}
+	agentID := c.Param("id")
+	var body struct {
+		Version int `json:"version" binding:"required,min=1"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	if err := h.svc.SetActiveVersion(c.Request.Context(), tenantID, agentID, body.Version); err != nil {
+		writePromptVersionError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "active_version": body.Version})
+}
+
+// GetABTest godoc
+// @Summary 获取 Agent 的 A/B 测试配置
+// @Tags S4-Prompt版本
+// @x-agent read
+// @Router /agents/{id}/ab-test [get]
+func (h *AgentPromptVersionHandler) GetABTest(c *gin.Context) {
+	tenantID, _, ok := promptVersionScope(c)
+	if !ok {
+		return
+	}
+	agentID := c.Param("id")
+	config, err := h.svc.GetABTest(c.Request.Context(), tenantID, agentID)
+	if err != nil {
+		writePromptVersionError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": config})
+}
+
+// SetABTest godoc
+// @Summary 设置或清除 Agent 的 A/B 测试配置
+// @Tags S4-Prompt版本
+// @x-agent write
+// @Router /agents/{id}/ab-test [put]
+func (h *AgentPromptVersionHandler) SetABTest(c *gin.Context) {
+	tenantID, _, ok := promptVersionScope(c)
+	if !ok {
+		return
+	}
+	agentID := c.Param("id")
+	var body *types.ABTestConfig
+	if err := c.ShouldBindJSON(&body); err != nil {
+		body = nil
+	} else if body != nil && body.Control == 0 && body.Variant == 0 && body.Split == 0 {
+		// Explicit empty JSON object {} clears A/B testing.
+		body = nil
+	}
+	if err := h.svc.SetABTest(c.Request.Context(), tenantID, agentID, body); err != nil {
+		writePromptVersionError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": body})
+}

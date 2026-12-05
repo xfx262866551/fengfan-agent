@@ -151,12 +151,23 @@
                         <span class="api-key-knowledge-scope">
                           {{ formatKeyKnowledgeScope(key.knowledge_base_ids) }}
                         </span>
+                        <div v-if="key.agent_ids && key.agent_ids.length > 0" class="api-key-agent-scope">
+                          {{ $t('integrations.api.apiKeyAgentScopeCount', { count: key.agent_ids.length }) }}
+                        </div>
                       </td>
                       <td>
                         <span class="api-key-created-at">{{ formatDate(key.created_at) }}</span>
                       </td>
                       <td>
                         <div class="api-key-table__actions">
+                          <t-button
+                            shape="square"
+                            variant="text"
+                            :title="$t('integrations.api.viewApiKeyUsage')"
+                            @click="openAPIKeyUsage(key)"
+                          >
+                            <t-icon name="chart" />
+                          </t-button>
                           <t-button
                             shape="square"
                             variant="text"
@@ -555,6 +566,22 @@
             :placeholder="$t('integrations.api.apiKeyKnowledgeScopePlaceholder')"
           />
         </div>
+
+        <div v-if="!apiKeyFullAccessEnabled" class="api-key-dialog-row">
+          <div class="api-key-dialog-row__label">
+            <label>{{ $t('integrations.api.apiKeyAgentScope') }}</label>
+          </div>
+          <t-select
+            v-model="apiKeyForm.agent_ids"
+            multiple
+            filterable
+            clearable
+            :loading="agentsLoading"
+            :options="agentScopeOptions"
+            :placeholder="$t('integrations.api.apiKeyAgentScopePlaceholder')"
+          />
+          <p class="scope-hint">{{ $t('integrations.api.apiKeyAgentScopeHint') }}</p>
+        </div>
       </div>
     </SettingDrawer>
 
@@ -659,8 +686,54 @@
           />
           <p class="scope-hint">{{ $t('integrations.api.editApiKeyScopeHint') }}</p>
         </div>
+
+        <div v-if="!editingAPIKeyFullAccessEnabled" class="api-key-dialog-row">
+          <div class="api-key-dialog-row__label">
+            <label>{{ $t('integrations.api.apiKeyAgentScope') }}</label>
+          </div>
+          <t-select
+            v-model="editingAPIKeyForm.agent_ids"
+            multiple
+            filterable
+            clearable
+            :loading="agentsLoading"
+            :options="agentScopeOptions"
+            :placeholder="$t('integrations.api.apiKeyAgentScopePlaceholder')"
+          />
+          <p class="scope-hint">{{ $t('integrations.api.apiKeyAgentScopeHint') }}</p>
+        </div>
       </div>
     </SettingDrawer>
+
+    <t-dialog
+      v-model:visible="usageDialogVisible"
+      :header="$t('integrations.api.usageDialogTitle', { name: usageTargetKey?.name || '' })"
+      width="480px"
+      :footer="false"
+    >
+      <div v-if="usageLoading" class="api-key-usage-loading">
+        <t-loading size="small" />
+        <span>{{ $t('integrations.api.loading') }}</span>
+      </div>
+      <div v-else-if="usageSummary" class="api-key-usage-grid">
+        <div class="api-key-usage-stat">
+          <div class="api-key-usage-val">{{ usageSummary.total_calls }}</div>
+          <div class="api-key-usage-lbl">{{ $t('integrations.api.usageTotalCalls') }}</div>
+        </div>
+        <div class="api-key-usage-stat">
+          <div class="api-key-usage-val">{{ usageSummary.total_tokens }}</div>
+          <div class="api-key-usage-lbl">{{ $t('integrations.api.usageTotalTokens') }}</div>
+        </div>
+        <div class="api-key-usage-stat">
+          <div class="api-key-usage-val">{{ usageSummary.error_count }}</div>
+          <div class="api-key-usage-lbl">{{ $t('integrations.api.usageErrorCount') }}</div>
+        </div>
+        <div class="api-key-usage-stat">
+          <div class="api-key-usage-val">{{ usageSummary.avg_duration_ms }} ms</div>
+          <div class="api-key-usage-lbl">{{ $t('integrations.api.usageAvgDuration') }}</div>
+        </div>
+      </div>
+    </t-dialog>
 
   </div>
 </template>
@@ -679,9 +752,11 @@ import {
   deleteTenantAPIKey,
   createAPIPrincipalTestToken,
   getAPIPrincipalConfig,
+  getTenantAPIKeyUsage,
   listTenantAPIKeys,
   updateTenantAPIKey,
   updateAPIPrincipalConfig,
+  type APIKeyUsageSummary,
   type APIPrincipalConfig,
   type APIPrincipalMode,
   type TenantAPIKey,
@@ -769,6 +844,7 @@ const editingCapabilitySelections = reactive<Record<TenantAPIKeyCapability, bool
 const editingAPIKeyForm = reactive({
   name: '',
   knowledge_base_ids: [] as string[],
+  agent_ids: [] as string[],
   tenant_full_enabled: false,
   expires_at_unix: undefined as number | undefined,
 })
@@ -805,11 +881,38 @@ function toggleEditingCapabilityGroup(group: ApiKeyCapabilityGroup, selected: bo
 const apiKeyForm = reactive({
   name: '',
   knowledge_base_ids: [] as string[],
+  agent_ids: [] as string[],
   // Tenant-full keys already cover every capability. Scoped keys default to
   // retrieval + chat + agent reads so a fresh integration can ask questions
   // and present an agent picker immediately.
   tenant_full_enabled: false,
 })
+
+const agentScopeOptions = computed(() =>
+  agents.value.map((a) => ({ label: a.name || a.id, value: a.id })),
+)
+
+const usageDialogVisible = ref(false)
+const usageLoading = ref(false)
+const usageTargetKey = ref<TenantAPIKey | null>(null)
+const usageSummary = ref<APIKeyUsageSummary | null>(null)
+
+async function openAPIKeyUsage(key: TenantAPIKey) {
+  usageTargetKey.value = key
+  usageSummary.value = null
+  usageDialogVisible.value = true
+  usageLoading.value = true
+  try {
+    const resp = await getTenantAPIKeyUsage(tenantId.value, key.id)
+    if (resp.success && resp.data) {
+      usageSummary.value = resp.data
+    } else {
+      MessagePlugin.error(resp.message || '加载用量统计失败')
+    }
+  } finally {
+    usageLoading.value = false
+  }
+}
 
 const apiKeyFullAccessEnabled = computed(() => apiKeyForm.tenant_full_enabled)
 const apiKeyAccessMode = computed<'scoped' | 'full'>({
@@ -1437,12 +1540,14 @@ function openApiDoc() {
 function openCreateAPIKeyDialog() {
   apiKeyForm.name = ''
   apiKeyForm.knowledge_base_ids = []
+  apiKeyForm.agent_ids = []
   apiKeyForm.tenant_full_enabled = false
   API_KEY_CAPABILITIES.forEach((capability) => {
     capabilitySelections[capability] = DEFAULT_API_KEY_CAPABILITIES.has(capability)
   })
   apiKeyDialogVisible.value = true
   void loadKnowledgeBaseOptions()
+  if (agents.value.length === 0) void loadAgents()
 }
 
 async function createScopedAPIKey() {
@@ -1461,6 +1566,7 @@ async function createScopedAPIKey() {
       full_access: apiKeyFullAccessEnabled.value,
       // KB scoping only applies to capabilities that touch knowledge bases.
       knowledge_base_ids: apiKeyKnowledgeScopeApplies.value ? apiKeyForm.knowledge_base_ids : [],
+      agent_ids: apiKeyFullAccessEnabled.value ? [] : apiKeyForm.agent_ids,
       // Capabilities only matter below full access; full access already covers them all.
       capabilities: apiKeyFullAccessEnabled.value ? [] : selectedCapabilities(),
     })
@@ -1485,6 +1591,7 @@ function openEditAPIKeyScope(key: TenantAPIKey) {
   editingAPIKeyForm.name = key.name
   editingAPIKeyForm.tenant_full_enabled = key.full_access
   editingAPIKeyForm.knowledge_base_ids = normalizeAPIKeyKnowledgeBaseIDs(key.knowledge_base_ids)
+  editingAPIKeyForm.agent_ids = Array.isArray(key.agent_ids) ? [...key.agent_ids] : []
   const expiresAt = key.expires_at ? Date.parse(key.expires_at) : Number.NaN
   editingAPIKeyForm.expires_at_unix = Number.isNaN(expiresAt)
     ? undefined
@@ -1495,6 +1602,7 @@ function openEditAPIKeyScope(key: TenantAPIKey) {
   })
   apiKeyScopeDialogVisible.value = true
   void loadKnowledgeBaseOptions()
+  if (agents.value.length === 0) void loadAgents()
 }
 
 // 保存完整配置后刷新列表，确保鉴权范围与界面立即一致。
@@ -1516,6 +1624,7 @@ async function saveAPIKeyConfiguration() {
       full_access: editingAPIKeyFullAccessEnabled.value,
       capabilities: editingAPIKeyFullAccessEnabled.value ? [] : editingSelectedCapabilities.value,
       knowledge_base_ids: editingKnowledgeScopeApplies.value ? editingAPIKeyForm.knowledge_base_ids : [],
+      agent_ids: editingAPIKeyFullAccessEnabled.value ? [] : editingAPIKeyForm.agent_ids,
       expires_at_unix: editingAPIKeyForm.expires_at_unix,
     })
     if (!resp.success || !resp.data) {
@@ -2619,5 +2728,47 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   min-width: 0;
+}
+
+.api-key-agent-scope {
+  margin-top: 2px;
+  font-size: var(--app-text-2xs);
+  color: var(--td-brand-color);
+}
+
+.api-key-usage-loading {
+  padding: 20px 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: var(--app-text-xs);
+  color: var(--td-text-color-placeholder);
+}
+
+.api-key-usage-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+}
+
+.api-key-usage-stat {
+  padding: 14px;
+  border-radius: var(--app-radius-md);
+  border: 1px solid var(--td-component-stroke);
+  background: var(--td-bg-color-secondarycontainer);
+  text-align: center;
+}
+
+.api-key-usage-val {
+  font-size: var(--app-text-xl);
+  font-weight: 700;
+  color: var(--td-text-color-primary);
+}
+
+.api-key-usage-lbl {
+  margin-top: 4px;
+  font-size: var(--app-text-xs);
+  color: var(--td-text-color-secondary);
 }
 </style>

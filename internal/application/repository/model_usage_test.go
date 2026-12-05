@@ -26,6 +26,9 @@ CREATE TABLE IF NOT EXISTS custom_agents (
     visibility VARCHAR(32) NOT NULL DEFAULT 'department',
     -- 任务184/A95：AI 工位开关；仓库模型引用扫描会 SELECT 该列。
     office_seat_enabled BOOLEAN NOT NULL DEFAULT 0,
+    -- S4：Prompt 版本与 A/B 测试配置列。
+    active_prompt_version INTEGER,
+    ab_test_config TEXT,
     config TEXT NOT NULL DEFAULT '{}',
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,

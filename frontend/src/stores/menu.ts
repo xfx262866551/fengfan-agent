@@ -34,6 +34,8 @@ export const useMenuStore = defineStore('menuStore', () => {
     // Artifacts only exist where skills run in a sandbox.
     { title: '', titleKey: 'menu.artifacts', icon: 'artifact', path: 'artifacts', requiredCapability: 'settings.sandbox' },
     { title: '', titleKey: 'menu.agents', icon: 'agent', path: 'agents', requiredCapability: 'agents' },
+    // S1 可视化 Agent 工作流编排器（12 类多节点 DAG 画布；Viewer 只读预览，Contributor 编辑运行，Admin 发布删除）。
+    { title: '', titleKey: 'menu.workflows', icon: 'workflow', path: 'workflows' },
     { title: '', titleKey: 'menu.automations', icon: 'automation', path: 'automations' },
     { title: '', titleKey: 'toolbox.title', icon: 'toolbox', path: 'toolbox' },
     { title: '', titleKey: 'menu.operations', icon: 'operations', path: 'operations' },

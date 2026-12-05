@@ -12,6 +12,24 @@
       </p>
     </div>
 
+    <!-- S2 评测模式切换（保留既有知识库回归，扩展 LLM-as-Judge / RAGAS / NL2SQL / DSPy 审核） -->
+    <div class="eval-mode-bar" role="tablist">
+      <button
+        v-for="tab in evalTabs"
+        :key="tab.value"
+        type="button"
+        role="tab"
+        :aria-selected="activeTab === tab.value"
+        class="eval-mode-tab"
+        :class="{ 'eval-mode-tab--active': activeTab === tab.value }"
+        @click="selectTab(tab.value)"
+      >
+        {{ t(tab.labelKey) }}
+      </button>
+    </div>
+
+    <!-- ==================== Tab 1: 阶段 2b 知识库检索回归（完整保留） ==================== -->
+    <template v-if="activeTab === 'kb'">
     <!-- 顶部：跑一次 + 状态 -->
     <div class="eval-toolbar">
       <t-button theme="primary" :loading="running" :disabled="running" @click="runOnce">
@@ -239,6 +257,257 @@
         </table>
       </div>
     </div>
+    </template>
+
+    <!-- ==================== Tab 2: S2-a LLM-as-Judge & S2-c RAGAS 深度评测 ==================== -->
+    <template v-else-if="activeTab === 'quality'">
+      <div class="eval-toolbar">
+        <t-button theme="primary" :loading="deepRunning" @click="triggerDeepSuite('rag_judge')">
+          <template #icon><t-icon name="play-circle" /></template>
+          {{ t('evalPanel.s2.runJudge') }}
+        </t-button>
+        <t-button variant="outline" :loading="deepRunning" @click="triggerDeepSuite('ragas')">
+          <template #icon><t-icon name="chart-bar" /></template>
+          {{ t('evalPanel.s2.runRagas') }}
+        </t-button>
+        <t-button variant="outline" @click="copyLangfuseTemplates">
+          <template #icon><t-icon name="copy" /></template>
+          {{ t('evalPanel.s2.copyLangfuseTpl') }}
+        </t-button>
+        <t-tag size="small" variant="light" :theme="ragasHealth?.available ? 'success' : 'warning'">
+          {{ ragasHealth?.available ? t('evalPanel.s2.ragasOnline') : t('evalPanel.s2.ragasFallback') }}
+        </t-tag>
+        <t-tag size="small" variant="light" :theme="langfuseInfo.langfuse_enabled ? 'success' : 'default'">
+          {{ langfuseInfo.langfuse_enabled ? t('evalPanel.s2.langfuseOn') : t('evalPanel.s2.langfuseOff') }}
+        </t-tag>
+      </div>
+
+      <div v-if="latestQualityMetrics.length" class="eval-scores">
+        <div v-for="m in latestQualityMetrics" :key="m.key" class="eval-score-card">
+          <span class="eval-score-card__label">{{ m.label }}</span>
+          <span class="eval-score-card__value">{{ m.value.toFixed(1) }}</span>
+        </div>
+      </div>
+
+      <t-loading :loading="loadingDeep" size="small">
+        <div v-if="!qualityRuns.length" class="eval-empty">{{ t('evalPanel.s2.emptyDeep') }}</div>
+        <table v-else class="eval-table">
+          <thead>
+            <tr>
+              <th>{{ t('evalPanel.columns.time') }}</th>
+              <th>{{ t('evalPanel.s2.suiteCol') }}</th>
+              <th>{{ t('evalPanel.s2.engineCol') }}</th>
+              <th>{{ t('evalPanel.columns.result') }}</th>
+              <th>{{ t('evalPanel.s2.langfuseCol') }}</th>
+              <th>{{ t('evalPanel.columns.duration') }}</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="run in qualityRuns" :key="run.id" :class="{ 'eval-row--active': expandedDeepId === run.id }">
+              <td class="eval-cell--time">{{ formatTime(run.created_at) }}</td>
+              <td><t-tag size="small" variant="light" theme="primary">{{ run.suite_type }}</t-tag></td>
+              <td>{{ run.engine_source || '—' }}</td>
+              <td>
+                <span v-if="run.status === 'running'" class="eval-running-text">{{ t('evalPanel.statusRunning') }}</span>
+                <span v-else-if="run.status === 'failed'" class="eval-fail-text">{{ t('evalPanel.statusFailed') }}</span>
+                <span v-else :class="run.failed_cases > 0 ? 'eval-partial-text' : 'eval-pass-text'">
+                  {{ run.passed_cases }}/{{ run.total_cases }}
+                </span>
+              </td>
+              <td>{{ run.langfuse_synced ? '✓' : '—' }}</td>
+              <td class="eval-cell--dur">{{ formatDuration(run.duration_ms) }}</td>
+              <td class="eval-cell--action">
+                <t-button variant="text" size="small" @click="toggleDeepRun(run)">
+                  {{ expandedDeepId === run.id ? t('evalPanel.collapse') : t('evalPanel.detail') }}
+                </t-button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </t-loading>
+
+      <div v-if="expandedDeepRun && (expandedDeepRun.suite_type === 'rag_judge' || expandedDeepRun.suite_type === 'ragas')" class="eval-detail">
+        <p class="eval-cases__title">{{ t('evalPanel.casesTitle') }} ({{ expandedDeepRun.case_metrics?.length || 0 }})</p>
+        <table class="eval-table eval-table--cases">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>{{ t('evalPanel.columns.question') }}</th>
+              <th>{{ t('evalPanel.columns.result') }}</th>
+              <th>{{ t('evalPanel.columns.reason') }}</th>
+              <th>{{ t('evalPanel.columns.duration') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in expandedDeepRun.case_metrics || []" :key="row.case_index">
+              <td class="eval-cell--idx">{{ row.case_index + 1 }}</td>
+              <td>
+                <div>{{ row.question }}</div>
+                <div class="eval-s2-score-chips">{{ formatCaseScores(row.scores) }}</div>
+              </td>
+              <td>
+                <span :class="row.passed ? 'eval-pass-text' : 'eval-fail-text'">
+                  {{ row.passed ? t('evalPanel.pass') : t('evalPanel.fail') }}
+                </span>
+              </td>
+              <td>{{ row.failure_reason || '—' }}</td>
+              <td class="eval-cell--dur">{{ formatDuration(row.duration_ms) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </template>
+
+    <!-- ==================== Tab 3: S2-b NL2SQL 24 题企业问数评测 ==================== -->
+    <template v-else-if="activeTab === 'nl2sql'">
+      <div class="eval-toolbar">
+        <t-button theme="primary" :loading="deepRunning" @click="triggerDeepSuite('nl2sql')">
+          <template #icon><t-icon name="play-circle" /></template>
+          {{ t('evalPanel.s2.runNl2sql') }}
+        </t-button>
+      </div>
+
+      <div v-if="latestNL2SQLMetrics.length" class="eval-scores">
+        <div v-for="m in latestNL2SQLMetrics" :key="m.key" class="eval-score-card">
+          <span class="eval-score-card__label">{{ m.label }}</span>
+          <span class="eval-score-card__value">{{ m.value.toFixed(1) }}%</span>
+        </div>
+      </div>
+
+      <t-loading :loading="loadingDeep" size="small">
+        <div v-if="!nl2sqlRuns.length" class="eval-empty">{{ t('evalPanel.s2.emptyDeep') }}</div>
+        <table v-else class="eval-table">
+          <thead>
+            <tr>
+              <th>{{ t('evalPanel.columns.time') }}</th>
+              <th>{{ t('evalPanel.s2.engineCol') }}</th>
+              <th>{{ t('evalPanel.columns.result') }}</th>
+              <th>{{ t('evalPanel.s2.metrics.exec_match_rate') }}</th>
+              <th>{{ t('evalPanel.s2.metrics.component_f1') }}</th>
+              <th>{{ t('evalPanel.columns.duration') }}</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="run in nl2sqlRuns" :key="run.id" :class="{ 'eval-row--active': expandedDeepId === run.id }">
+              <td class="eval-cell--time">{{ formatTime(run.created_at) }}</td>
+              <td>{{ run.engine_source || '—' }}</td>
+              <td>
+                <span :class="run.failed_cases > 0 ? 'eval-partial-text' : 'eval-pass-text'">
+                  {{ run.passed_cases }}/{{ run.total_cases }}
+                </span>
+              </td>
+              <td>{{ (run.summary_metrics?.exec_match_rate ?? 0).toFixed(1) }}%</td>
+              <td>{{ (run.summary_metrics?.component_f1 ?? 0).toFixed(1) }}%</td>
+              <td class="eval-cell--dur">{{ formatDuration(run.duration_ms) }}</td>
+              <td class="eval-cell--action">
+                <t-button variant="text" size="small" @click="toggleDeepRun(run)">
+                  {{ expandedDeepId === run.id ? t('evalPanel.collapse') : t('evalPanel.detail') }}
+                </t-button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </t-loading>
+
+      <div v-if="expandedDeepRun && expandedDeepRun.suite_type === 'nl2sql'" class="eval-detail">
+        <p class="eval-cases__title">{{ t('evalPanel.casesTitle') }} ({{ expandedDeepRun.case_metrics?.length || 0 }})</p>
+        <table class="eval-table eval-table--cases">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>{{ t('evalPanel.columns.question') }}</th>
+              <th>{{ t('evalPanel.columns.result') }}</th>
+              <th>{{ t('evalPanel.columns.reason') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in expandedDeepRun.case_metrics || []" :key="row.case_index">
+              <td class="eval-cell--idx">{{ row.case_id || row.case_index + 1 }}</td>
+              <td>
+                <div>{{ row.question }}</div>
+                <div class="eval-s2-score-chips">{{ formatCaseScores(row.scores) }}</div>
+              </td>
+              <td>
+                <span :class="row.passed ? 'eval-pass-text' : 'eval-fail-text'">
+                  {{ row.passed ? t('evalPanel.pass') : t('evalPanel.fail') }}
+                </span>
+              </td>
+              <td>{{ row.failure_reason || '—' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </template>
+
+    <!-- ==================== Tab 4: S2-d DSPy 候选 Prompt 审核台（联动 S4） ==================== -->
+    <template v-else>
+      <t-loading :loading="loadingCandidates" size="small">
+        <div v-if="!candidates.length" class="eval-empty">{{ t('evalPanel.s2.candidatesEmpty') }}</div>
+        <div v-else class="eval-s2-cand-list">
+          <div v-for="cand in candidates" :key="cand.id" class="eval-s2-cand-card">
+            <div class="eval-s2-cand-head">
+              <div class="eval-s2-cand-meta">
+                <t-tag
+                  size="small"
+                  variant="light"
+                  :theme="cand.status === 'approved' ? 'success' : cand.status === 'rejected' ? 'danger' : 'warning'"
+                >
+                  {{
+                    cand.status === 'approved'
+                      ? t('evalPanel.s2.statusApproved')
+                      : cand.status === 'rejected'
+                        ? t('evalPanel.s2.statusRejected')
+                        : t('evalPanel.s2.statusPending')
+                  }}
+                </t-tag>
+                <t-tag size="small" variant="outline">{{ cand.optimizer }}</t-tag>
+                <span class="eval-s2-cand-score">
+                  {{ cand.baseline_score.toFixed(1) }} → <strong>{{ cand.candidate_score.toFixed(1) }}</strong>
+                </span>
+                <t-tag v-if="cand.published_version" size="small" theme="primary" variant="light">
+                  {{ t('evalPanel.s2.publishedTag', { version: cand.published_version }) }}
+                </t-tag>
+                <t-tag v-if="cand.ab_test_enabled" size="small" theme="success" variant="light">
+                  {{ t('evalPanel.s2.abTag') }}
+                </t-tag>
+              </div>
+              <span class="eval-muted">{{ formatTime(cand.created_at) }}</span>
+            </div>
+            <p v-if="cand.rationale" class="eval-s2-cand-rationale">{{ cand.rationale }}</p>
+            <pre class="eval-s2-cand-prompt">{{ cand.proposed_prompt }}</pre>
+            <div v-if="cand.status === 'pending'" class="eval-s2-cand-actions">
+              <t-button
+                size="small"
+                theme="primary"
+                :loading="reviewingId === cand.id"
+                @click="handleReviewCandidate(cand, { approve: true, set_active: true })"
+              >
+                {{ t('evalPanel.s2.approvePublish') }}
+              </t-button>
+              <t-button
+                size="small"
+                variant="outline"
+                :loading="reviewingId === cand.id"
+                @click="handleReviewCandidate(cand, { approve: true, enable_ab_test: true, ab_split: 0.2 })"
+              >
+                {{ t('evalPanel.s2.approveAB') }}
+              </t-button>
+              <t-button
+                size="small"
+                theme="danger"
+                variant="text"
+                :loading="reviewingId === cand.id"
+                @click="handleReviewCandidate(cand, { approve: false })"
+              >
+                {{ t('evalPanel.s2.reject') }}
+              </t-button>
+            </div>
+          </div>
+        </div>
+      </t-loading>
+    </template>
   </div>
 </template>
 
@@ -248,17 +517,29 @@ import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import {
   compareEvalRun,
+  getDeepEvalRunDetail,
   getEvalRunDetail,
   getEvalStatus,
+  getLangfuseTemplates,
+  getRAGASHealth,
   listAgentTrajectories,
+  listDeepEvalRuns,
   listEvalRuns,
+  listPromptCandidates,
+  reviewPromptCandidate,
+  triggerDeepEvalRun,
   triggerEvalRun,
   type AgentToolStep,
   type AgentTrajectory,
   type EvalCaseResult,
   type EvalCompare,
+  type EvalDeepRun,
+  type EvalPromptCandidate,
   type EvalRun,
   type EvalScores,
+  type EvalSuiteType,
+  type LangfuseTemplatesPayload,
+  type RAGASHealthStatus,
 } from '@/api/eval'
 
 const { t } = useI18n()
@@ -277,7 +558,198 @@ const trajectories = ref<AgentTrajectory[]>([])
 const showTrajectories = ref(false)
 const loadingTrajectories = ref(false)
 
+// S2 评测平台深化状态（LLM-as-Judge / NL2SQL / RAGAS / DSPy 候选审核）
+type EvalTabKey = 'kb' | 'quality' | 'nl2sql' | 'candidates'
+const evalTabs: Array<{ value: EvalTabKey; labelKey: string }> = [
+  { value: 'kb', labelKey: 'evalPanel.s2.tabs.kb' },
+  { value: 'quality', labelKey: 'evalPanel.s2.tabs.quality' },
+  { value: 'nl2sql', labelKey: 'evalPanel.s2.tabs.nl2sql' },
+  { value: 'candidates', labelKey: 'evalPanel.s2.tabs.candidates' },
+]
+const activeTab = ref<EvalTabKey>('kb')
+const deepRuns = ref<EvalDeepRun[]>([])
+const loadingDeep = ref(false)
+const deepRunning = ref(false)
+const expandedDeepId = ref<string | null>(null)
+const expandedDeepRun = ref<EvalDeepRun | null>(null)
+const ragasHealth = ref<RAGASHealthStatus | null>(null)
+const langfuseInfo = ref<LangfuseTemplatesPayload>({
+  langfuse_enabled: false,
+  langfuse_host: '',
+  templates: [],
+})
+const candidates = ref<EvalPromptCandidate[]>([])
+const loadingCandidates = ref(false)
+const reviewingId = ref<string | null>(null)
+
+const qualityRuns = computed(() =>
+  deepRuns.value.filter((r) => r.suite_type === 'rag_judge' || r.suite_type === 'ragas'),
+)
+const nl2sqlRuns = computed(() => deepRuns.value.filter((r) => r.suite_type === 'nl2sql'))
+
+const latestQualityMetrics = computed(() => {
+  const latest = qualityRuns.value.find((r) => r.status === 'completed' && r.summary_metrics)
+  if (!latest?.summary_metrics) return []
+  const keys =
+    latest.suite_type === 'ragas'
+      ? ['faithfulness', 'answer_relevancy', 'context_precision', 'context_recall']
+      : ['correctness', 'completeness', 'groundedness', 'relevancy']
+  return keys
+    .filter((k) => typeof latest.summary_metrics?.[k] === 'number')
+    .map((k) => ({ key: k, label: t(`evalPanel.s2.metrics.${k}`), value: latest.summary_metrics![k]! }))
+})
+
+const latestNL2SQLMetrics = computed(() => {
+  const latest = nl2sqlRuns.value.find((r) => r.status === 'completed' && r.summary_metrics)
+  if (!latest?.summary_metrics) return []
+  const keys = ['exec_match_rate', 'component_f1', 'safety_pass_rate', 'unanswerable_pass_rate']
+  return keys
+    .filter((k) => typeof latest.summary_metrics?.[k] === 'number')
+    .map((k) => ({ key: k, label: t(`evalPanel.s2.metrics.${k}`), value: latest.summary_metrics![k]! }))
+})
+
+const loadS2Data = async () => {
+  loadingDeep.value = true
+  try {
+    const [runsRes, healthRes, lfRes] = await Promise.all([
+      listDeepEvalRuns(undefined, 30),
+      getRAGASHealth().catch(() => null),
+      getLangfuseTemplates().catch(() => ({ langfuse_enabled: false, langfuse_host: '', templates: [] })),
+    ])
+    deepRuns.value = runsRes
+    ragasHealth.value = healthRes
+    langfuseInfo.value = lfRes
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || String(err))
+  } finally {
+    loadingDeep.value = false
+  }
+}
+
+const loadCandidates = async () => {
+  loadingCandidates.value = true
+  try {
+    candidates.value = await listPromptCandidates({ limit: 30 })
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || String(err))
+  } finally {
+    loadingCandidates.value = false
+  }
+}
+
+const selectTab = (tab: EvalTabKey) => {
+  if (activeTab.value === tab) return
+  activeTab.value = tab
+  onTabChange()
+}
+
+const onTabChange = () => {
+  if (activeTab.value === 'quality' || activeTab.value === 'nl2sql') {
+    void loadS2Data()
+  } else if (activeTab.value === 'candidates') {
+    void loadCandidates()
+  }
+}
+
+const stopDeepPolling = () => {
+  if (deepPollTimer) {
+    clearInterval(deepPollTimer)
+    deepPollTimer = null
+  }
+}
+
+const startDeepPolling = (runId: string) => {
+  stopDeepPolling()
+  deepPollTimer = setInterval(async () => {
+    try {
+      const detail = await getDeepEvalRunDetail(runId)
+      if (!detail || detail.status !== 'running') {
+        deepRunning.value = false
+        stopDeepPolling()
+        await loadS2Data()
+        if (detail) {
+          expandedDeepId.value = detail.id
+          expandedDeepRun.value = detail
+        }
+      }
+    } catch {
+      // ignore transient poll error
+    }
+  }, 2500)
+}
+
+const triggerDeepSuite = async (suite: EvalSuiteType) => {
+  deepRunning.value = true
+  try {
+    const run = await triggerDeepEvalRun(suite, { sync: false })
+    MessagePlugin.success(t('evalPanel.s2.startedDeep'))
+    await loadS2Data()
+    if (run?.id) {
+      expandedDeepId.value = run.id
+      if (run.status === 'running') {
+        startDeepPolling(run.id)
+      } else {
+        deepRunning.value = false
+        expandedDeepRun.value = await getDeepEvalRunDetail(run.id)
+      }
+    } else {
+      deepRunning.value = false
+    }
+  } catch (err: any) {
+    deepRunning.value = false
+    MessagePlugin.error(err?.message || String(err))
+  }
+}
+
+const toggleDeepRun = async (run: EvalDeepRun) => {
+  if (expandedDeepId.value === run.id) {
+    expandedDeepId.value = null
+    expandedDeepRun.value = null
+    return
+  }
+  expandedDeepId.value = run.id
+  try {
+    expandedDeepRun.value = await getDeepEvalRunDetail(run.id)
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || String(err))
+  }
+}
+
+const copyLangfuseTemplates = async () => {
+  try {
+    const jsonText = JSON.stringify(langfuseInfo.value.templates, null, 2)
+    await navigator.clipboard.writeText(jsonText)
+    MessagePlugin.success(t('evalPanel.s2.copiedTpl'))
+  } catch {
+    MessagePlugin.warning(t('evalPanel.s2.copiedTpl'))
+  }
+}
+
+const handleReviewCandidate = async (
+  cand: EvalPromptCandidate,
+  payload: { approve: boolean; set_active?: boolean; enable_ab_test?: boolean; ab_split?: number },
+) => {
+  reviewingId.value = cand.id
+  try {
+    await reviewPromptCandidate(cand.id, payload)
+    MessagePlugin.success(t('evalPanel.s2.reviewDone'))
+    await loadCandidates()
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || String(err))
+  } finally {
+    reviewingId.value = null
+  }
+}
+
+const formatCaseScores = (scores: Record<string, number> | undefined): string => {
+  if (!scores) return ''
+  return Object.entries(scores)
+    .map(([k, v]) => `${k}: ${(v <= 1 ? v * 100 : v).toFixed(0)}%`)
+    .join(' · ')
+}
+
 let pollTimer: ReturnType<typeof setInterval> | null = null
+let deepPollTimer: ReturnType<typeof setInterval> | null = null
 
 const lastFinished = computed<EvalRun | null>(() => {
   return runs.value.find((r) => r.status === 'completed') ?? null
@@ -435,7 +907,10 @@ onMounted(async () => {
   if (running.value) startPolling()
 })
 
-onUnmounted(stopPolling)
+onUnmounted(() => {
+  stopPolling()
+  stopDeepPolling()
+})
 </script>
 
 <style scoped>
@@ -644,22 +1119,23 @@ onUnmounted(stopPolling)
   margin-bottom: 8px;
 }
 
-/* 任务130/A72②：三维评分卡 + Agent 轨迹面板 */
+/* 任务130/A72② + S2：三/四维评分卡 + Agent 轨迹面板 */
 .eval-scores {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: var(--app-space-md);
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  gap: 12px;
   margin: 16px 0;
 }
 
 .eval-score-card {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: var(--app-space-md);
+  gap: 6px;
+  padding: 12px 14px;
   border-radius: var(--app-radius-lg);
-  border: 1px solid var(--td-component-stroke);
-  background: var(--td-bg-color-container);
+  border: 1px solid var(--app-surface-stroke);
+  background: var(--app-clay-card);
+  min-width: 0;
 }
 
 /* 越权泄露：安全性归零，卡片整体标红提示。 */
@@ -697,5 +1173,122 @@ onUnmounted(stopPolling)
 .eval-cell--chain {
   max-width: 420px;
   overflow-wrap: anywhere;
+}
+
+.eval-mode-bar {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 4px;
+  margin: 12px 0 8px;
+  padding: 4px;
+  max-width: 100%;
+  overflow-x: auto;
+  border-radius: var(--app-radius-pill);
+  border: 1px solid var(--app-surface-stroke);
+  background: color-mix(in srgb, var(--app-surface-stroke) 32%, var(--app-surface-page));
+  box-shadow: inset 0 1.5px 3px rgba(86, 58, 32, 0.08);
+}
+
+.eval-mode-tab {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--td-text-color-secondary);
+  font-size: var(--app-text-sm);
+  font-weight: 500;
+  line-height: 1.4;
+  padding: 6px 14px;
+  border-radius: var(--app-radius-pill);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--app-motion-fast) ease,
+    border-color var(--app-motion-fast) ease,
+    box-shadow var(--app-motion-fast) ease,
+    color var(--app-motion-fast) ease;
+}
+
+.eval-mode-tab:hover:not(.eval-mode-tab--active) {
+  color: var(--td-text-color-primary);
+  background: color-mix(in srgb, var(--app-surface-stroke) 26%, transparent);
+}
+
+.eval-mode-tab--active {
+  color: var(--td-brand-color);
+  font-weight: 600;
+  border-color: var(--app-surface-stroke);
+  background: var(--app-clay-card);
+  box-shadow: 0 2px 6px rgba(86, 58, 32, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+
+.eval-s2-score-chips {
+  margin-top: 4px;
+  font-size: var(--app-text-xs);
+  color: var(--td-text-color-secondary);
+}
+
+.eval-s2-cand-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.eval-s2-cand-card {
+  padding: 14px 16px;
+  border-radius: var(--app-radius-lg);
+  border: 1px solid var(--app-surface-stroke);
+  background: var(--app-clay-card);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.eval-s2-cand-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.eval-s2-cand-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.eval-s2-cand-score {
+  font-size: var(--app-text-sm);
+  color: var(--td-text-color-primary);
+}
+
+.eval-s2-cand-rationale {
+  margin: 0;
+  font-size: var(--app-text-sm);
+  color: var(--td-text-color-secondary);
+}
+
+.eval-s2-cand-prompt {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--app-radius-md);
+  border: 1px solid var(--app-surface-stroke);
+  background: var(--td-bg-color-container);
+  color: var(--td-text-color-primary);
+  font-size: var(--app-text-xs);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.eval-s2-cand-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 </style>

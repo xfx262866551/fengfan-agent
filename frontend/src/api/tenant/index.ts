@@ -100,6 +100,7 @@ export interface TenantAPIKey {
   api_key: string
   full_access: boolean
   knowledge_base_ids: string[] | null
+  agent_ids?: string[] | null
   capabilities?: TenantAPIKeyCapability[]
   last_used_at?: string
   expires_at?: string
@@ -114,6 +115,7 @@ export interface CreateTenantAPIKeyPayload {
   name: string
   full_access?: boolean
   knowledge_base_ids?: string[]
+  agent_ids?: string[]
   capabilities?: TenantAPIKeyCapability[]
   expires_at_unix?: number
 }
@@ -122,8 +124,19 @@ export interface UpdateTenantAPIKeyPayload {
   name: string
   full_access: boolean
   knowledge_base_ids: string[]
+  agent_ids?: string[]
   capabilities: TenantAPIKeyCapability[]
   expires_at_unix?: number
+}
+
+export interface APIKeyUsageSummary {
+  api_key_id: number
+  total_calls: number
+  total_input_tokens: number
+  total_output_tokens: number
+  total_tokens: number
+  error_count: number
+  avg_duration_ms: number
 }
 
 // 搜索空间参数
@@ -263,6 +276,37 @@ export async function deleteTenantAPIKey(
     return {
       success: false,
       message: error.message || t('error.tenant.deleteApiKeyFailed'),
+    }
+  }
+}
+
+export async function getTenantAPIKeyUsage(
+  tenantId: number,
+  keyId: number,
+  params?: { from?: string; to?: string },
+): Promise<{ success: boolean; data?: APIKeyUsageSummary; message?: string }> {
+  try {
+    const response = await get(`/api/v1/tenants/${tenantId}/api-keys/${keyId}/usage`, { params })
+    return response as unknown as { success: boolean; data?: APIKeyUsageSummary; message?: string }
+  } catch (error: any) {
+    return {
+      success: false,
+      message: error?.error || error?.message || 'load api key usage failed',
+    }
+  }
+}
+
+export async function getTenantAPIUsageSummary(
+  tenantId: number,
+  params?: { from?: string; to?: string },
+): Promise<{ success: boolean; data?: APIKeyUsageSummary[]; message?: string }> {
+  try {
+    const response = await get(`/api/v1/tenants/${tenantId}/api-usage/summary`, { params })
+    return response as unknown as { success: boolean; data?: APIKeyUsageSummary[]; message?: string }
+  } catch (error: any) {
+    return {
+      success: false,
+      message: error?.error || error?.message || 'load api usage summary failed',
     }
   }
 }

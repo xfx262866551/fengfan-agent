@@ -150,6 +150,13 @@ const visibleNavTabs = computed<NavTab[]>(() => {
       pathPrefix: '/platform/agents',
     },
     {
+      key: 'workflows',
+      label: t('menu.workflows'),
+      icon: 'share',
+      to: '/platform/workflows',
+      pathPrefix: '/platform/workflows',
+    },
+    {
       key: 'docwf',
       label: t('menu.documentWorkflows'),
       icon: 'file',

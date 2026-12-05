@@ -77,11 +77,13 @@ func (s *tenantAPIKeyService) CreateAPIKey(
 		APIKey:           apiKeyHint(token),
 		FullAccess:       req.FullAccess,
 		KnowledgeBaseIDs: normalizeAPIKeyIDs(req.KnowledgeBaseIDs),
+		AgentIDs:         normalizeAPIKeyIDs(req.AgentIDs),
 		Capabilities:     capabilities,
 		ExpiresAt:        expiresAt,
 	}
 	if key.FullAccess {
 		key.KnowledgeBaseIDs = nil
+		key.AgentIDs = nil
 		key.Capabilities = nil
 	}
 	if err := s.repo.CreateAPIKey(ctx, key); err != nil {
@@ -169,11 +171,13 @@ func (s *tenantAPIKeyService) UpdateAPIKey(
 		Name:             name,
 		FullAccess:       req.FullAccess,
 		KnowledgeBaseIDs: normalizeAPIKeyIDs(req.KnowledgeBaseIDs),
+		AgentIDs:         normalizeAPIKeyIDs(req.AgentIDs),
 		Capabilities:     capabilities,
 		ExpiresAt:        expiresAt,
 	}
 	if key.FullAccess {
 		key.KnowledgeBaseIDs = nil
+		key.AgentIDs = nil
 		key.Capabilities = nil
 	}
 	return s.repo.UpdateAPIKey(ctx, req.TenantID, req.APIKeyID, key)

@@ -140,3 +140,167 @@ export async function getEvalStatus(): Promise<EvalStatus> {
   const resp: any = await get('/api/v1/eval/status')
   return resp?.data ?? { running: false }
 }
+
+// ==================== S2 评测平台深化 API ====================
+
+export type EvalSuiteType = 'rag_judge' | 'nl2sql' | 'ragas'
+
+export interface LangfuseJudgeTemplate {
+  id: string
+  name: string
+  score_name: string
+  description: string
+  scale_min: number
+  scale_max: number
+  variables: string[]
+  system_prompt: string
+  user_prompt_template: string
+}
+
+export interface LangfuseTemplatesPayload {
+  langfuse_enabled: boolean
+  langfuse_host: string
+  templates: LangfuseJudgeTemplate[]
+}
+
+export interface RAGASHealthStatus {
+  available: boolean
+  url: string
+  engine: string
+  service?: string
+  error?: string
+}
+
+export interface EvalDeepCaseMetric {
+  case_index: number
+  case_id?: string
+  category?: string
+  question: string
+  passed: boolean
+  failure_reason?: string
+  scores: Record<string, number>
+  duration_ms: number
+  trace_id?: string
+}
+
+export interface EvalDeepRun {
+  id: string
+  tenant_id: number
+  suite_type: EvalSuiteType
+  golden_set?: string
+  status: 'running' | 'completed' | 'failed'
+  trigger_kind: 'manual' | 'cli' | 'api'
+  triggered_by?: string
+  engine_source: string
+  total_cases: number
+  passed_cases: number
+  failed_cases: number
+  summary_metrics?: Record<string, number>
+  case_metrics?: EvalDeepCaseMetric[]
+  langfuse_synced: boolean
+  duration_ms: number
+  error_message?: string
+  created_at: string
+  finished_at?: string
+}
+
+export interface EvalPromptCandidate {
+  id: string
+  tenant_id: number
+  agent_id: string
+  optimizer: string
+  suite_type: EvalSuiteType
+  baseline_version: number
+  baseline_score: number
+  candidate_score: number
+  proposed_prompt: string
+  rationale: string
+  metrics?: Record<string, number>
+  status: 'pending' | 'approved' | 'rejected'
+  review_comment?: string
+  reviewed_by?: string
+  reviewed_at?: string
+  published_version?: number
+  ab_test_enabled: boolean
+  created_by?: string
+  created_at: string
+}
+
+export async function getLangfuseTemplates(): Promise<LangfuseTemplatesPayload> {
+  const resp: any = await get('/api/v1/eval/langfuse-templates')
+  return resp?.data ?? { langfuse_enabled: false, langfuse_host: '', templates: [] }
+}
+
+export async function getRAGASHealth(): Promise<RAGASHealthStatus> {
+  const resp: any = await get('/api/v1/eval/ragas/health')
+  return resp?.data ?? { available: false, url: '', engine: 'go_fallback' }
+}
+
+export async function triggerDeepEvalRun(
+  suiteType: EvalSuiteType,
+  opts?: { goldenSet?: string; sync?: boolean },
+): Promise<EvalDeepRun> {
+  const resp: any = await post('/api/v1/eval/deep-runs', {
+    suite_type: suiteType,
+    golden_set: opts?.goldenSet || '',
+    sync: Boolean(opts?.sync),
+  })
+  return resp?.data ?? resp
+}
+
+export async function listDeepEvalRuns(
+  suiteType?: EvalSuiteType,
+  limit = 20,
+): Promise<EvalDeepRun[]> {
+  const q = new URLSearchParams({ limit: String(limit) })
+  if (suiteType) q.set('suite_type', suiteType)
+  const resp: any = await get(`/api/v1/eval/deep-runs?${q.toString()}`)
+  return resp?.data ?? []
+}
+
+export async function getDeepEvalRunDetail(runId: string): Promise<EvalDeepRun | null> {
+  const resp: any = await get(`/api/v1/eval/deep-runs/${encodeURIComponent(runId)}`)
+  return resp?.data ?? null
+}
+
+export async function listPromptCandidates(
+  opts?: { status?: string; agentId?: string; limit?: number },
+): Promise<EvalPromptCandidate[]> {
+  const q = new URLSearchParams({ limit: String(opts?.limit ?? 30) })
+  if (opts?.status) q.set('status', opts.status)
+  if (opts?.agentId) q.set('agent_id', opts.agentId)
+  const resp: any = await get(`/api/v1/eval/prompt-candidates?${q.toString()}`)
+  return resp?.data ?? []
+}
+
+export async function createPromptCandidate(payload: {
+  agent_id: string
+  optimizer?: string
+  suite_type?: EvalSuiteType
+  baseline_version?: number
+  baseline_score?: number
+  candidate_score?: number
+  proposed_prompt: string
+  rationale?: string
+  metrics?: Record<string, number>
+}): Promise<EvalPromptCandidate> {
+  const resp: any = await post('/api/v1/eval/prompt-candidates', payload)
+  return resp?.data ?? resp
+}
+
+export async function reviewPromptCandidate(
+  candidateId: string,
+  payload: {
+    approve: boolean
+    comment?: string
+    set_active?: boolean
+    enable_ab_test?: boolean
+    ab_split?: number
+  },
+): Promise<EvalPromptCandidate> {
+  const resp: any = await post(
+    `/api/v1/eval/prompt-candidates/${encodeURIComponent(candidateId)}/review`,
+    payload,
+  )
+  return resp?.data ?? resp
+}

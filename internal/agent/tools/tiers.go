@@ -45,6 +45,8 @@ func ToolTierCatalog() map[string]ToolTier {
 		// 定为 write。审批本身不是工具——职责分离（作者不能自批）由 service
 		// 强制，审批是管理员的人工决策。
 		ToolSubmitDocumentWorkflow: ToolTierWrite,
+		// S1 可视化工作流执行工具：触发工作流运行并可能写库/发审批，定为 write。
+		ToolRunAgentWorkflow: ToolTierWrite,
 		// 可写
 		ToolTodoWrite:       ToolTierWrite,
 		ToolDataAnalysis:    ToolTierWrite,

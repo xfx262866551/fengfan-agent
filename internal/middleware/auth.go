@@ -238,10 +238,16 @@ func AuthWithRevocation(
 			return
 		}
 
-		// 尝试JWT Token认证
+		// 尝试JWT Token认证（S3：sk- 前缀的 Bearer Token 直接走 API Key 认证，兼容 OpenAI SDK）
 		bearerPresented := false
 		if token, ok := bearerToken(c); ok {
 			bearerPresented = true
+			if strings.HasPrefix(strings.TrimSpace(token), "sk-") && apiKeyService != nil {
+				if authenticateAPIKeyRequest(c, tenantService, userService, apiKeyService, strings.TrimSpace(token)) {
+					c.Next()
+				}
+				return
+			}
 			user, jwtTenantID, err := userService.ValidateToken(c.Request.Context(), token)
 			if err == nil && user != nil {
 				_, iatUnix, hasClaims := extractJWTSubjectAndIAT(token)
@@ -710,6 +716,7 @@ func attachPlatformAPIKeyAuthContext(c *gin.Context, key *types.TenantAPIKey) {
 			ScopeType:    types.APIKeyScopePlatform,
 			FullAccess:   false,
 			Capabilities: key.Capabilities,
+			AgentIDs:     key.AgentIDs, // S3：Agent 范围限定
 		},
 		AuthSource: types.AuthSourceAPIPlatformKey,
 	})
@@ -802,6 +809,7 @@ func attachAPIKeyAuthContext(
 			FullAccess:       fullAccess,
 			KnowledgeBaseIDs: key.KnowledgeBaseIDs,
 			Capabilities:     key.Capabilities,
+			AgentIDs:         key.AgentIDs, // S3：Agent 范围限定
 		}
 	}
 	applyAuthSession(c, session)

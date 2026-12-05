@@ -10,6 +10,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -30,6 +31,8 @@ import (
 func main() {
 	goldenPath := flag.String("golden", os.Getenv("GOLDEN"),
 		"黄金集 YAML 路径（或环境变量 GOLDEN）")
+	suiteMode := flag.String("suite", "kb",
+		"评测套件类型：kb（默认检索回归）| nl2sql（S2-b 问数黄金集）| rag_judge（S2-a 四维 Judge）| ragas（S2-c RAGAS）")
 	tenantID := flag.Uint64("tenant", envUint64("TENANT", 1), "跑批租户 ID")
 	matchCount := flag.Int("match-count", 5, "每个知识库每题返回的 chunk 数")
 	// 任务130/A72②：Pass@K 稳定性检验（PRD 7.2-44③）。默认 1 = 单轮。
@@ -43,9 +46,38 @@ func main() {
 			"个人库只对 creator 可读，用一个泛化身份跑批会把个人库题全判失败。")
 	flag.Parse()
 
+	if *suiteMode == "nl2sql" && *goldenPath == "" {
+		*goldenPath = service.DefaultNL2SQLGoldenPath()
+	}
 	if *goldenPath == "" {
 		fmt.Fprintln(os.Stderr, "eval-runner: --golden is required")
 		os.Exit(2)
+	}
+	// S2-b NL2SQL 独立沙箱模式：无需连接全套知识库即可在本地/CI 直接跑 24 题黄金集并落 JSON。
+	if *suiteMode == "nl2sql" {
+		ds, err := service.LoadNL2SQLGoldenDataset(*goldenPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "eval-runner(nl2sql): %v\n", err)
+			os.Exit(2)
+		}
+		res, err := service.EvaluateNL2SQLDataset(context.Background(), ds, nil, nil)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "eval-runner(nl2sql): %v\n", err)
+			os.Exit(2)
+		}
+		raw, _ := json.MarshalIndent(res, "", "  ")
+		if *outPath != "" {
+			if err := os.WriteFile(*outPath, raw, 0o644); err != nil {
+				fmt.Fprintf(os.Stderr, "write report: %v\n", err)
+				os.Exit(2)
+			}
+		} else {
+			fmt.Println(string(raw))
+		}
+		if res.Failed > 0 {
+			os.Exit(1)
+		}
+		os.Exit(0)
 	}
 	// 与 server 相同的启动前置：dotenv → logger → 容器
 	if err := envfile.Load(false); err != nil {

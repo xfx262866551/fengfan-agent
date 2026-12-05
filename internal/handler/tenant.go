@@ -30,6 +30,7 @@ type TenantHandler struct {
 	userService    interfaces.UserService
 	memberService  interfaces.TenantMemberService
 	kbService      interfaces.KnowledgeBaseService
+	agentService   interfaces.CustomAgentService
 	messageService interfaces.MessageService
 	config         *config.Config
 	// systemSettingSvc resolves runtime tenant policies and limits.
@@ -153,6 +154,7 @@ type tenantAPIKeyCreateRequest struct {
 	Name             string   `json:"name"`
 	FullAccess       bool     `json:"full_access"`
 	KnowledgeBaseIDs []string `json:"knowledge_base_ids"`
+	AgentIDs         []string `json:"agent_ids"`
 	Capabilities     []string `json:"capabilities"`
 	ExpiresAt        *int64   `json:"expires_at_unix"`
 }
@@ -162,6 +164,7 @@ type tenantAPIKeyUpdateRequest struct {
 	Name             string   `json:"name"`
 	FullAccess       bool     `json:"full_access"`
 	KnowledgeBaseIDs []string `json:"knowledge_base_ids"`
+	AgentIDs         []string `json:"agent_ids"`
 	Capabilities     []string `json:"capabilities"`
 	ExpiresAt        *int64   `json:"expires_at_unix"`
 }
@@ -173,6 +176,7 @@ type tenantAPIKeyResponse struct {
 	APIKey           string                `json:"api_key"`
 	FullAccess       bool                  `json:"full_access"`
 	KnowledgeBaseIDs types.StringArray     `json:"knowledge_base_ids"`
+	AgentIDs         types.StringArray     `json:"agent_ids"`
 	Capabilities     types.StringArray     `json:"capabilities"`
 	LastUsedAt       *time.Time            `json:"last_used_at,omitempty"`
 	ExpiresAt        *time.Time            `json:"expires_at,omitempty"`
@@ -672,6 +676,10 @@ func (h *TenantHandler) CreateAPIKey(c *gin.Context) {
 		c.Error(err)
 		return
 	}
+	if err := validateTenantAPIKeyAgentIDs(ctx, h.agentService, id, req.AgentIDs); err != nil {
+		c.Error(err)
+		return
+	}
 	var expiresAt *time.Time
 	if req.ExpiresAt != nil {
 		t := time.Unix(*req.ExpiresAt, 0).UTC()
@@ -686,6 +694,7 @@ func (h *TenantHandler) CreateAPIKey(c *gin.Context) {
 		Name:             req.Name,
 		FullAccess:       req.FullAccess,
 		KnowledgeBaseIDs: req.KnowledgeBaseIDs,
+		AgentIDs:         req.AgentIDs,
 		Capabilities:     req.Capabilities,
 		ExpiresAt:        expiresAt,
 	})
@@ -725,6 +734,10 @@ func (h *TenantHandler) UpdateAPIKey(c *gin.Context) {
 		c.Error(appErr)
 		return
 	}
+	if appErr := validateTenantAPIKeyAgentIDs(ctx, h.agentService, tenantID, req.AgentIDs); appErr != nil {
+		c.Error(appErr)
+		return
+	}
 	var expiresAt *time.Time
 	if req.ExpiresAt != nil {
 		t := time.Unix(*req.ExpiresAt, 0).UTC()
@@ -733,7 +746,8 @@ func (h *TenantHandler) UpdateAPIKey(c *gin.Context) {
 
 	updated, err := h.apiKeyService.UpdateAPIKey(ctx, interfaces.TenantAPIKeyUpdateRequest{
 		TenantID: tenantID, APIKeyID: keyID, Name: req.Name, FullAccess: req.FullAccess,
-		KnowledgeBaseIDs: req.KnowledgeBaseIDs, Capabilities: req.Capabilities, ExpiresAt: expiresAt,
+		KnowledgeBaseIDs: req.KnowledgeBaseIDs, AgentIDs: req.AgentIDs,
+		Capabilities: req.Capabilities, ExpiresAt: expiresAt,
 	})
 	if err != nil {
 		c.Error(errors.NewNotFoundError("API key not found"))
@@ -761,6 +775,33 @@ func (h *TenantHandler) DeleteAPIKey(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true})
 }
 
+// SetCustomAgentService injects CustomAgentService so API key agent_ids can be validated.
+func (h *TenantHandler) SetCustomAgentService(svc interfaces.CustomAgentService) {
+	h.agentService = svc
+}
+
+func validateTenantAPIKeyAgentIDs(
+	ctx context.Context,
+	agentService interfaces.CustomAgentService,
+	tenantID uint64,
+	agentIDs []string,
+) *errors.AppError {
+	if len(agentIDs) == 0 || agentService == nil {
+		return nil
+	}
+	for _, raw := range agentIDs {
+		id := strings.TrimSpace(raw)
+		if id == "" || types.IsBuiltinAgentID(id) || strings.HasPrefix(id, "builtin-") {
+			continue
+		}
+		ag, err := agentService.GetAgentByIDAndTenant(ctx, id, tenantID)
+		if err != nil || ag == nil {
+			return errors.NewValidationError("agent_ids contains an agent that does not belong to this workspace")
+		}
+	}
+	return nil
+}
+
 func tenantAPIKeyForResponse(key *types.TenantAPIKey) tenantAPIKeyResponse {
 	if key == nil {
 		return tenantAPIKeyResponse{}
@@ -772,6 +813,7 @@ func tenantAPIKeyForResponse(key *types.TenantAPIKey) tenantAPIKeyResponse {
 		APIKey:           key.APIKey,
 		FullAccess:       key.FullAccess,
 		KnowledgeBaseIDs: key.KnowledgeBaseIDs,
+		AgentIDs:         key.AgentIDs,
 		Capabilities:     types.NormalizeAPIKeyCapabilities(key.Capabilities),
 		LastUsedAt:       key.LastUsedAt,
 		ExpiresAt:        key.ExpiresAt,

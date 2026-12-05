@@ -34,6 +34,9 @@ const (
 	// 任务189/A100：IM 组织同步手动触发（每用户每分钟 3 次足够）。
 	officeSyncRateLimitWindow = 60 * time.Second
 	officeSyncRateLimitMax    = 3
+	// S3-A7：OpenAI 兼容 Agent API 按 Key 滑动窗口限流（默认每 Key 每分钟 60 次）。
+	openAIChatRateLimitWindow = 60 * time.Second
+	openAIChatRateLimitMax    = 60
 )
 
 var (
@@ -175,6 +178,9 @@ var (
 
 	healthProbeLimiterOnce sync.Once
 	healthProbeLimiterInst *ratelimit.Limiter
+
+	openAIChatLimiterOnce sync.Once
+	openAIChatLimiterInst *ratelimit.Limiter
 )
 
 func getPublicAuthLimiter() *ratelimit.Limiter {
@@ -343,5 +349,32 @@ func HealthProbeRateLimit() gin.HandlerFunc {
 		func() int { return envIntOrDefault("RATE_LIMIT_HEALTH_PROBE_MAX", healthProbeRateLimitMax) },
 		userOrIPKey,
 		"too many health probe requests; please retry shortly",
+	)
+}
+
+func getOpenAIChatLimiter() *ratelimit.Limiter {
+	openAIChatLimiterOnce.Do(func() {
+		win := envWindowOrDefault("OPENAI_API_RATE_LIMIT_WINDOW_SEC", openAIChatRateLimitWindow)
+		openAIChatLimiterInst = registerRateLimiter("weknora:rl:openai_chat:", win)
+	})
+	return openAIChatLimiterInst
+}
+
+// OpenAIChatRateLimit enforces a Redis-backed (with local mutex fallback) sliding-window
+// rate limit per API key ID (or user/IP fallback) for S3 OpenAI-compatible completions.
+func OpenAIChatRateLimit() gin.HandlerFunc {
+	lim := getOpenAIChatLimiter()
+	return NewSlidingWindowRateLimit(
+		lim,
+		func() int { return envIntOrDefault("OPENAI_API_RATE_LIMIT_MAX", openAIChatRateLimitMax) },
+		func(c *gin.Context) string {
+			if c != nil {
+				if scope, ok := types.TenantAPIKeyScopeFromContext(c.Request.Context()); ok && scope.KeyID > 0 {
+					return "apikey:" + strconv.FormatUint(scope.KeyID, 10)
+				}
+			}
+			return userOrIPKey(c)
+		},
+		"rate limit exceeded for agent API; please retry shortly",
 	)
 }

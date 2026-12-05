@@ -1,0 +1,163 @@
+package handler
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/Tencent/WeKnora/internal/application/repository"
+	"github.com/Tencent/WeKnora/internal/application/service"
+	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+)
+
+func setupWorkflowHandlerTest(t *testing.T) (*gin.Engine, *AgentWorkflowHandler) {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+
+	db, err := gorm.Open(sqlite.Open("file::memory:?cache=shared&_busy_timeout=5000"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+
+	migPath := filepath.Join("..", "..", "migrations", "sqlite", "000087_agent_workflows.up.sql")
+	ddl, err := os.ReadFile(migPath)
+	require.NoError(t, err)
+	require.NoError(t, db.Exec(string(ddl)).Error)
+
+	repo := repository.NewAgentWorkflowRepository(db)
+	svc := service.NewAgentWorkflowService(repo, nil, nil, nil, nil, nil, nil)
+	h := NewAgentWorkflowHandler(svc)
+
+	r := gin.New()
+	r.POST("/api/v1/workflows/:id/webhook", h.TriggerWebhook)
+
+	auth := r.Group("/api/v1", func(c *gin.Context) {
+		ctx := context.WithValue(c.Request.Context(), types.TenantIDContextKey, uint64(42))
+		ctx = context.WithValue(ctx, types.UserIDContextKey, "tester-1")
+		c.Request = c.Request.WithContext(ctx)
+		c.Next()
+	})
+	auth.GET("/workflows/templates", h.ListTemplates)
+	auth.POST("/workflows/validate", h.ValidateGraph)
+	auth.GET("/workflows", h.ListWorkflows)
+	auth.POST("/workflows", h.CreateWorkflow)
+	auth.GET("/workflows/:id", h.GetWorkflow)
+	auth.PUT("/workflows/:id", h.UpdateWorkflow)
+	auth.DELETE("/workflows/:id", h.DeleteWorkflow)
+	auth.POST("/workflows/:id/publish", h.PublishWorkflow)
+	auth.POST("/workflows/:id/run", h.RunWorkflow)
+	auth.GET("/workflows/:id/runs", h.ListRuns)
+	auth.GET("/workflow-runs/:run_id", h.GetRun)
+	auth.GET("/workflow-runs/:run_id/stream", h.StreamRun)
+	auth.POST("/workflow-runs/:run_id/cancel", h.CancelRun)
+	auth.POST("/workflow-runs/:run_id/nodes/:node_id/approve", h.ApproveNode)
+	auth.POST("/workflow-runs/:run_id/nodes/:node_id/reject", h.RejectNode)
+	return r, h
+}
+
+func TestAgentWorkflowHandler_LifecycleAndSSEAndWebhook(t *testing.T) {
+	r, _ := setupWorkflowHandlerTest(t)
+
+	// 1. Templates endpoint
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/workflows/templates", nil))
+	require.Equal(t, http.StatusOK, w.Code)
+
+	// 2. Create webhook + approval workflow
+	createBody := map[string]any{
+		"name":        "API闭环测试流",
+		"description": "验证创建、发布、运行、审批、SSE与Webhook",
+		"graph": map[string]any{
+			"nodes": []map[string]any{
+				{"id": "t1", "type": "trigger", "label": "开始", "config": map[string]any{"trigger_type": "webhook"}},
+				{"id": "a1", "type": "human_approval", "label": "审批", "config": map[string]any{"title": "请审"}},
+				{"id": "o1", "type": "output", "label": "输出", "config": map[string]any{"template": "done-{{input.k}}"}},
+			},
+			"edges": []map[string]any{
+				{"id": "e1", "source": "t1", "target": "a1"},
+				{"id": "e2", "source": "a1", "target": "o1"},
+			},
+		},
+	}
+	raw, _ := json.Marshal(createBody)
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v1/workflows", bytes.NewReader(raw)))
+	require.Equal(t, http.StatusCreated, w.Code)
+	var createdResp struct {
+		Data struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &createdResp))
+	wfID := createdResp.Data.ID
+	require.NotEmpty(t, wfID)
+
+	// 3. Publish generates webhook secret
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v1/workflows/"+wfID+"/publish", bytes.NewReader([]byte(`{"published":true}`))))
+	require.Equal(t, http.StatusOK, w.Code)
+	var pubResp struct {
+		Data struct {
+			WebhookSecret string `json:"webhook_secret"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &pubResp))
+	require.NotEmpty(t, pubResp.Data.WebhookSecret)
+
+	// 4. Webhook with wrong secret -> 401
+	reqBad := httptest.NewRequest(http.MethodPost, "/api/v1/workflows/"+wfID+"/webhook?sync=true", bytes.NewReader([]byte(`{"k":"v1"}`)))
+	reqBad.Header.Set("X-Workflow-Secret", "invalid")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, reqBad)
+	require.Equal(t, http.StatusUnauthorized, w.Code)
+
+	// 5. Webhook with valid secret -> 202 and pauses at human_approval
+	reqOK := httptest.NewRequest(http.MethodPost, "/api/v1/workflows/"+wfID+"/webhook?sync=true", bytes.NewReader([]byte(`{"k":"v1"}`)))
+	reqOK.Header.Set("X-Workflow-Secret", pubResp.Data.WebhookSecret)
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, reqOK)
+	require.Equal(t, http.StatusAccepted, w.Code)
+	var runResp struct {
+		Data struct {
+			ID     string `json:"id"`
+			Status string `json:"status"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &runResp))
+	require.Equal(t, types.WorkflowRunWaitingApproval, runResp.Data.Status)
+
+	// 6. Approve resumes run to completed
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(
+		http.MethodPost,
+		"/api/v1/workflow-runs/"+runResp.Data.ID+"/nodes/a1/approve",
+		bytes.NewReader([]byte(`{"comment":"批准","sync":true}`)),
+	))
+	require.Equal(t, http.StatusOK, w.Code)
+	var approvedResp struct {
+		Data struct {
+			Status string         `json:"status"`
+			Output map[string]any `json:"output"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &approvedResp))
+	require.Equal(t, types.WorkflowRunCompleted, approvedResp.Data.Status)
+	require.Equal(t, "done-v1", approvedResp.Data.Output["result"])
+
+	// 7. SSE stream for terminal run emits snapshot and exits cleanly
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/workflow-runs/"+runResp.Data.ID+"/stream", nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Contains(t, w.Body.String(), "event: snapshot")
+	require.Contains(t, w.Body.String(), "done-v1")
+}

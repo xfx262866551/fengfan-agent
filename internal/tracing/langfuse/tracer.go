@@ -3,6 +3,7 @@ package langfuse
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -20,8 +21,10 @@ type Trace struct {
 	ID      string
 	span    trace.Span
 	manager *Manager
-	// metadata holds the metadata set at StartTrace so Finish can merge (not
-	// overwrite) the finish-time metadata into it before serializing.
+	// mu guards metadata against concurrent AddMetadata / Finish calls.
+	mu sync.Mutex
+	// metadata holds the metadata set at StartTrace and via AddMetadata so Finish
+	// can merge (not overwrite) finish-time metadata into it before serializing.
 	metadata map[string]interface{}
 }
 
@@ -126,6 +129,22 @@ func (m *Manager) StartTrace(ctx context.Context, opts TraceOptions) (context.Co
 	return withTrace(ctx, t), t
 }
 
+// AddMetadata attaches extra runtime metadata (such as S4 prompt_variant and
+// prompt_version) onto an active trace. Safe to call on a nil or disabled trace;
+// keys are preserved across Finish and written to the underlying OTel span.
+func (t *Trace) AddMetadata(kv map[string]interface{}) {
+	if t == nil || len(kv) == 0 {
+		return
+	}
+	t.mu.Lock()
+	t.metadata = mergeMetadata(t.metadata, kv)
+	snapshot := mergeMetadata(nil, t.metadata)
+	t.mu.Unlock()
+	if t.manager != nil && t.manager.Enabled() && t.span != nil && snapshot != nil {
+		t.span.SetAttributes(jsonAttr(attrTraceMetadata, snapshot))
+	}
+}
+
 // Finish updates the trace with its final output and merges any finish-time
 // metadata into the metadata set at StartTrace. Safe to call on a disabled
 // trace (no-op). Finish keys are merged on top of the open-time correlation
@@ -135,8 +154,11 @@ func (t *Trace) Finish(output interface{}, metadata map[string]interface{}) {
 	if t == nil || t.manager == nil || !t.manager.Enabled() || t.span == nil {
 		return
 	}
+	t.mu.Lock()
+	merged := mergeMetadata(t.metadata, metadata)
+	t.mu.Unlock()
 	attrs := []attribute.KeyValue{jsonAttr(attrTraceOutput, output)}
-	if merged := mergeMetadata(t.metadata, metadata); merged != nil {
+	if merged != nil {
 		attrs = append(attrs, jsonAttr(attrTraceMetadata, merged))
 	}
 	t.span.SetAttributes(attrs...)

@@ -91,6 +91,7 @@ type TenantAPIKeyCreateRequest struct {
 	Name             string
 	FullAccess       bool
 	KnowledgeBaseIDs []string
+	AgentIDs         []string
 	Capabilities     []string
 	ExpiresAt        *time.Time
 }
@@ -108,6 +109,7 @@ type TenantAPIKeyUpdateRequest struct {
 	Name             string
 	FullAccess       bool
 	KnowledgeBaseIDs []string
+	AgentIDs         []string
 	Capabilities     []string
 	ExpiresAt        *time.Time
 }

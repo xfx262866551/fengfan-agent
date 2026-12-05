@@ -11,6 +11,10 @@
             :placeholder="t('menu.search')" :aria-label="t('menu.search')" clearable>
             <template #prefix-icon><t-icon name="search" size="16px" /></template>
           </t-input>
+          <t-button variant="outline" size="small" @click="router.push('/platform/workflows')">
+            <template #icon><t-icon name="share" size="15px" /></template>
+            {{ t('menu.workflows') }}
+          </t-button>
           <t-button variant="text" theme="default" size="small" class="automation-page__add" @click="startCreate">
             <template #icon><t-icon name="add" size="16px" /></template>
             {{ t('automation.add') }}

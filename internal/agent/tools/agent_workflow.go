@@ -1,0 +1,151 @@
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/utils"
+)
+
+// AgentWorkflowSummary is the compact workflow list item exposed to the LLM.
+type AgentWorkflowSummary struct {
+	ID          string `json:"workflow_id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	TriggerType string `json:"trigger_type"`
+	Version     int    `json:"version"`
+}
+
+// AgentWorkflowRunSummary is the structured execution result returned to the LLM.
+type AgentWorkflowRunSummary struct {
+	RunID        string         `json:"run_id"`
+	WorkflowID   string         `json:"workflow_id"`
+	WorkflowName string         `json:"workflow_name"`
+	Status       string         `json:"status"`
+	Output       map[string]any `json:"output,omitempty"`
+	ErrorMessage string         `json:"error_message,omitempty"`
+}
+
+// AgentWorkflowRunner is the narrow interface implemented by service.AgentWorkflowService.
+type AgentWorkflowRunner interface {
+	ListPublishedWorkflowsForTool(ctx context.Context) ([]AgentWorkflowSummary, error)
+	RunWorkflowForTool(ctx context.Context, workflowID string, inputs map[string]any) (*AgentWorkflowRunSummary, error)
+}
+
+// AgentWorkflowToolInput defines the JSON schema for run_agent_workflow.
+type AgentWorkflowToolInput struct {
+	Action     string         `json:"action" jsonschema:"one of 'list' (list published workflows) or 'run' (execute a workflow by workflow_id)"`
+	WorkflowID string         `json:"workflow_id,omitempty" jsonschema:"required when action is 'run'"`
+	Inputs     map[string]any `json:"inputs,omitempty" jsonschema:"optional key-value inputs passed into the workflow trigger node"`
+}
+
+var runAgentWorkflowBaseTool = BaseTool{
+	name: ToolRunAgentWorkflow,
+	description: `List or execute published visual Agent Workflows (可视化工作流) in the current workspace.
+
+Use this tool when the user asks to run an automated workflow, check available workflows,
+or delegate a multi-step enterprise pipeline (e.g. compliance approval, KB research brief,
+data inspection) instead of asking them to click buttons manually.
+
+Parameters:
+- action (required): "list" to inspect published workflows in this workspace, or "run" to execute one.
+- workflow_id: target workflow UUID (required when action is "run").
+- inputs: optional JSON object of input fields passed to the workflow's trigger node.
+
+If the workflow pauses at a human_approval node, report the run_id and guide the approver
+to review it in the workflow console.`,
+	schema: utils.GenerateSchema[AgentWorkflowToolInput](),
+}
+
+// AgentWorkflowTool implements the built-in run_agent_workflow tool (S1-A14 / 能力接入三分法).
+type AgentWorkflowTool struct {
+	BaseTool
+	runner AgentWorkflowRunner
+}
+
+// NewAgentWorkflowTool constructs the built-in workflow tool.
+func NewAgentWorkflowTool(runner AgentWorkflowRunner) *AgentWorkflowTool {
+	return &AgentWorkflowTool{
+		BaseTool: runAgentWorkflowBaseTool,
+		runner:   runner,
+	}
+}
+
+// Execute runs either "list" or "run" against the tenant-scoped workflow service.
+func (t *AgentWorkflowTool) Execute(ctx context.Context, args json.RawMessage) (*types.ToolResult, error) {
+	if t.runner == nil {
+		return &types.ToolResult{
+			Success: false,
+			Error:   "agent workflow engine is not enabled in this workspace",
+		}, nil
+	}
+	var in AgentWorkflowToolInput
+	if err := json.Unmarshal(args, &in); err != nil {
+		return &types.ToolResult{Success: false, Error: "invalid arguments: " + err.Error()}, nil
+	}
+	switch strings.ToLower(strings.TrimSpace(in.Action)) {
+	case "", "list":
+		items, err := t.runner.ListPublishedWorkflowsForTool(ctx)
+		if err != nil {
+			return &types.ToolResult{Success: false, Error: err.Error()}, nil
+		}
+		if len(items) == 0 {
+			return &types.ToolResult{
+				Success: true,
+				Output:  "当前工作区暂无已发布的可视化工作流。",
+				Data:    map[string]any{"workflows": []any{}},
+			}, nil
+		}
+		var sb strings.Builder
+		sb.WriteString(fmt.Sprintf("当前工作区共有 %d 条已发布工作流：\n", len(items)))
+		for _, item := range items {
+			sb.WriteString(fmt.Sprintf("- %s (id: %s, v%d, trigger: %s): %s\n",
+				item.Name, item.ID, item.Version, item.TriggerType, item.Description))
+		}
+		return &types.ToolResult{
+			Success: true,
+			Output:  sb.String(),
+			Data:    map[string]any{"workflows": items},
+		}, nil
+
+	case "run":
+		wfID := strings.TrimSpace(in.WorkflowID)
+		if wfID == "" {
+			return &types.ToolResult{Success: false, Error: "workflow_id is required when action is 'run'"}, nil
+		}
+		res, err := t.runner.RunWorkflowForTool(ctx, wfID, in.Inputs)
+		if err != nil {
+			return &types.ToolResult{Success: false, Error: err.Error()}, nil
+		}
+		rawOut, _ := json.Marshal(res.Output)
+		summary := fmt.Sprintf("工作流「%s」运行状态：%s（run_id: %s）", res.WorkflowName, res.Status, res.RunID)
+		if res.Status == types.WorkflowRunWaitingApproval {
+			summary += "。流程已暂停在人工审批节点，请审批人前往工作流编排器完成审批后续跑。"
+		} else if res.ErrorMessage != "" {
+			summary += "。错误：" + res.ErrorMessage
+		} else if len(res.Output) > 0 {
+			summary += "\n输出：" + string(rawOut)
+		}
+		return &types.ToolResult{
+			Success: res.Status != types.WorkflowRunFailed,
+			Output:  summary,
+			Data: map[string]any{
+				"run_id":        res.RunID,
+				"workflow_id":   res.WorkflowID,
+				"workflow_name": res.WorkflowName,
+				"status":        res.Status,
+				"output":        res.Output,
+			},
+			Error: res.ErrorMessage,
+		}, nil
+
+	default:
+		return &types.ToolResult{
+			Success: false,
+			Error:   fmt.Sprintf("unsupported action %q; expected 'list' or 'run'", in.Action),
+		}, nil
+	}
+}

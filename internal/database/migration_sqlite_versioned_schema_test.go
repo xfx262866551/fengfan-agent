@@ -77,6 +77,16 @@ var versionedSQLiteTables = []string{
 	"budget_alert_events",
 	// 000078 im approval cards (versioned 000172, 任务159)
 	"im_approval_cards",
+	// 000087 agent workflows (versioned 000184, S1)
+	"workflow_definitions",
+	"workflow_runs",
+	"workflow_node_executions",
+	// 000088 S3 + S4 (versioned 000182 + 000183)
+	"api_key_usage_records",
+	"agent_prompt_versions",
+	// 000089 S2 evaluation platform deepening (versioned 000185)
+	"eval_deep_runs",
+	"eval_prompt_candidates",
 }
 
 // versionedSQLiteColumns maps each existing table to the columns that the
@@ -88,7 +98,8 @@ var versionedSQLiteColumns = map[string][]string{
 	"memory_items":          {"replaces_id"},                                                                                                // 000094
 	"tenants":               {"api_principal_config", "parent_id", "office_config"},                                                         // 000064, versioned 000149, 000085
 	"tenant_members":        {"job_title", "job_category", "seat_index"},                                                                    // 000085
-	"custom_agents":         {"office_seat_enabled"},                                                                                        // 000085
+	"custom_agents":         {"office_seat_enabled", "active_prompt_version", "ab_test_config"},                                             // 000085, 000088 (S4)
+	"tenant_api_keys":       {"agent_ids"},                                                                                                  // 000088 (S3)
 	"automations":           {"model_id", "office_seat_enabled"},                                                                            // 000049, 000085
 	"supervisor_directives": {"target_kind", "target_entity_id", "execution_session_id"},                                                    // 000086 (任务194/A105)
 	"users":                 {"is_system_admin", "tokens_revoked_after"},                                                                    // 000053, 000171
@@ -141,7 +152,10 @@ var versionedSQLiteColumns = map[string][]string{
 // 任务181 新增 000084_supervisor_directives → 83 升到 84。
 // 任务184 新增 000085_office_campus_and_profiles → 84 升到 85。
 // 任务194 新增 000086_supervisor_directives_ai_target → 85 升到 86。
-const expectedSQLiteMigrationVersion = 86
+// S1 新增 000087_agent_workflows → 86 升到 87。
+// S3+S4 新增 000088_s3_s4_api_and_prompt_versions → 87 升到 88。
+// S2 新增 000089_eval_platform_s2 → 88 升到 89。
+const expectedSQLiteMigrationVersion = 89
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)

@@ -220,6 +220,8 @@ var toolHandlePolicies = map[string]toolHandlePolicy{
 	// 纯文本标题/正文，返回工作流 ID 与状态——不携带任何工作区标识符，
 	// 与 thinking/todo_write 同类的直通策略。
 	"submit_document_workflow": {},
+	// run_agent_workflow（S1）：发现并运行租户内已发布的可视化工作流，输出为工作流摘要。
+	"run_agent_workflow": {},
 	// query_external_db（阶段3 任务40 / 阶段5 补全目录）：只读查询已授权外部库，
 	// 输出为外部表结构化结果或错误信息，不包含内部知识库 handle。
 	"query_external_db": {},

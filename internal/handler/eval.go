@@ -40,6 +40,15 @@ type EvalHandler struct {
 	SuperviseKBsFor func(ctx context.Context, tenantID uint64, cases []service.EvalCase) []string
 	// GoldenPath 是默认黄金集路径（可由请求覆盖）。
 	GoldenPath string
+	// S2 深度评测服务（LLM-as-Judge / NL2SQL / RAGAS / DSPy 候选审核）。
+	s2Svc *service.EvalS2Service
+	// NL2SQLGoldenPath 是 S2-b 默认 NL2SQL 黄金集路径。
+	NL2SQLGoldenPath string
+}
+
+// SetS2Service 挂载 S2 深度评测服务（与阶段 2b 评测中台共用同一开关与管理员权限门）。
+func (h *EvalHandler) SetS2Service(s2 *service.EvalS2Service) {
+	h.s2Svc = s2
 }
 
 // NewEvalHandler 构造 handler。

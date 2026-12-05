@@ -24,6 +24,8 @@ type TenantAPIKey struct {
 	APIKey           string          `json:"api_key" gorm:"column:api_key;type:text;not null;default:''"`
 	FullAccess       bool            `json:"full_access" gorm:"not null;default:false"`
 	KnowledgeBaseIDs StringArray     `json:"knowledge_base_ids" gorm:"type:jsonb;not null;default:'[]'"`
+	// S3：限定 API Key 只能访问的 Agent ID 列表。空数组表示不限。
+	AgentIDs StringArray `json:"agent_ids" gorm:"type:jsonb;not null;default:'[]'"`
 	// Capabilities are bounded grants for non-full-access keys. Each
 	// capability maps to an integration persona (retrieval, chat, ingest,
 	// tenant infrastructure management, and history access). KB scoping
@@ -62,6 +64,23 @@ func (k *TenantAPIKey) TenantIDValue() uint64 {
 		return 0
 	}
 	return *k.TenantID
+}
+
+// HasAgentAccess checks whether this key is allowed to access the given agent.
+// An empty AgentIDs list means unrestricted; FullAccess keys bypass the check.
+func (k *TenantAPIKey) HasAgentAccess(agentID string) bool {
+	if k == nil {
+		return false
+	}
+	if k.FullAccess || len(k.AgentIDs) == 0 {
+		return true
+	}
+	for _, id := range k.AgentIDs {
+		if id == agentID {
+			return true
+		}
+	}
+	return false
 }
 
 func (TenantAPIKey) TableName() string {
@@ -273,6 +292,8 @@ type TenantAPIKeyScope struct {
 	FullAccess       bool
 	KnowledgeBaseIDs StringArray
 	Capabilities     StringArray
+	// S3：限定 API Key 只能访问的 Agent ID 列表。空列表表示不限。
+	AgentIDs StringArray
 }
 
 func WithTenantAPIKeyScope(ctx context.Context, scope TenantAPIKeyScope) context.Context {
@@ -298,7 +319,22 @@ func (s TenantAPIKeyScope) Normalize() TenantAPIKeyScope {
 		FullAccess:       s.FullAccess,
 		KnowledgeBaseIDs: normalizeIDArray(s.KnowledgeBaseIDs),
 		Capabilities:     NormalizeAPIKeyCapabilities(s.Capabilities),
+		AgentIDs:         normalizeIDArray(s.AgentIDs),
 	}
+}
+
+// HasAgentAccessByScope checks whether this scope is allowed to access the given agent.
+// An empty AgentIDs list means unrestricted; FullAccess keys bypass the check.
+func (s TenantAPIKeyScope) HasAgentAccessByScope(agentID string) bool {
+	if s.FullAccess || len(s.AgentIDs) == 0 {
+		return true
+	}
+	for _, id := range s.AgentIDs {
+		if id == agentID {
+			return true
+		}
+	}
+	return false
 }
 
 func (s TenantAPIKeyScope) IsPlatform() bool {

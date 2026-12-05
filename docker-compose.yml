@@ -158,6 +158,8 @@ services:
       - ENTERPRISE_AGENT_TOOL_WHITELIST=${ENTERPRISE_AGENT_TOOL_WHITELIST:-true}
       - ENTERPRISE_AGENT_CONFIRM_RISKY=${ENTERPRISE_AGENT_CONFIRM_RISKY:-true}
       - ENTERPRISE_EVAL_CONSOLE=${ENTERPRISE_EVAL_CONSOLE:-false}
+      - EVAL_RAGAS_URL=${EVAL_RAGAS_URL:-http://eval-ragas:8022}
+      - EVAL_RAGAS_API_KEY=${EVAL_RAGAS_API_KEY:-}
       - ENABLE_DEMO_SEED=${ENABLE_DEMO_SEED:-false}
       # 营销出图（阶段2a）：不配 BASE_URL 时出图工具不注册，其余能力不受影响
       - MARKETING_IMAGE_BASE_URL=${MARKETING_IMAGE_BASE_URL:-}
@@ -1218,6 +1220,38 @@ services:
     profiles:
       - erp
       - oa
+      - full
+
+  # ---------------------------------------------------------------------------
+  # S2-c RAGAS 评测微服务（FastAPI + RAGAS 四维指标，--profile eval 或 --profile full）
+  # ---------------------------------------------------------------------------
+  eval-ragas:
+    image: fengfan-eval-ragas:${FENGFAN_VERSION:-latest}
+    build:
+      context: ./services/eval-ragas
+      dockerfile: Dockerfile
+    container_name: fengfan-eval-ragas
+    ports:
+      - "${EVAL_RAGAS_BIND:-127.0.0.1}:${EVAL_RAGAS_PORT:-8022}:8022"
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - EVAL_RAGAS_HOST=0.0.0.0
+      - EVAL_RAGAS_PORT=8022
+      - EVAL_RAGAS_API_KEY=${EVAL_RAGAS_API_KEY:-}
+      - EVAL_LLM_BASE_URL=${EVAL_LLM_BASE_URL:-}
+      - EVAL_LLM_API_KEY=${EVAL_LLM_API_KEY:-}
+      - EVAL_LLM_MODEL=${EVAL_LLM_MODEL:-}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8022/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - WeKnora-network
+    restart: unless-stopped
+    profiles:
+      - eval
       - full
 
 networks:

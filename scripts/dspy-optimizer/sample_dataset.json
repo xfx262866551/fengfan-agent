@@ -1,0 +1,17 @@
+[
+  {
+    "question": "员工入职满一年有多少天年假？未休年假何时清零？",
+    "expected_key_phrases": ["5 天", "次年 3 月底"],
+    "expect_no_answer": false
+  },
+  {
+    "question": "一线城市出差住宿标准和每日餐补各是多少？",
+    "expected_key_phrases": ["450 元", "80 元"],
+    "expect_no_answer": false
+  },
+  {
+    "question": "公司是否报销员工私人旅游的邮轮船票？",
+    "expected_key_phrases": [],
+    "expect_no_answer": true
+  }
+]

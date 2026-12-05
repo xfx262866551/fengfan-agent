@@ -2,6 +2,7 @@ package langfuse
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -482,4 +483,50 @@ func TestAttachTraceparent_LeavesExistingTrace(t *testing.T) {
 		return
 	}
 	t.Fatal("generation span not exported")
+}
+
+// TestTraceAddMetadata_PromptVariantSurvivesFinish verifies S4-A5: runtime
+// prompt_variant / prompt_version added via Trace.AddMetadata survives Finish
+// and is exported inside langfuse.trace.metadata.
+func TestTraceAddMetadata_PromptVariantSurvivesFinish(t *testing.T) {
+	m, exp := newTestManager(t)
+
+	ctx, tr := m.StartTrace(context.Background(), TraceOptions{
+		Name:     "POST /api/v1/agent-chat/:session_id",
+		Metadata: map[string]interface{}{"request_id": "req-s4"},
+	})
+	got, ok := TraceFromContext(ctx)
+	if !ok || got == nil {
+		t.Fatal("TraceFromContext returned nil")
+	}
+	got.AddMetadata(map[string]interface{}{
+		"prompt_variant": "variant",
+		"prompt_version": 3,
+	})
+	tr.Finish("done", map[string]interface{}{"http.status": 200})
+
+	for _, s := range exp.GetSpans() {
+		if spanType(s) != obsTypeTrace {
+			continue
+		}
+		rawMeta := spanAttr(s.Attributes, attrTraceMetadata)
+		if rawMeta == "" {
+			t.Fatal("expected trace metadata attribute to be populated")
+		}
+		var decoded map[string]any
+		if err := json.Unmarshal([]byte(rawMeta), &decoded); err != nil {
+			t.Fatalf("unmarshal metadata: %v", err)
+		}
+		if decoded["prompt_variant"] != "variant" {
+			t.Errorf("prompt_variant = %v, want variant", decoded["prompt_variant"])
+		}
+		if decoded["prompt_version"] != float64(3) {
+			t.Errorf("prompt_version = %v, want 3", decoded["prompt_version"])
+		}
+		if decoded["request_id"] != "req-s4" {
+			t.Errorf("request_id lost after AddMetadata: %v", decoded)
+		}
+		return
+	}
+	t.Fatal("trace span not exported")
 }

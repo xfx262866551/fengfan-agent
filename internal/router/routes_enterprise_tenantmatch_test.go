@@ -96,7 +96,7 @@ func TestEnterpriseRemainingRoutesPathTenantMatch(t *testing.T) {
 			DocWorkflows: handler.NewDocumentWorkflowHandler(
 				service.NewDocumentWorkflowService(
 					repository.NewDocumentWorkflowRepository(db), nil, &memoryAdminAudit{}, nil)),
-			Marketing:    handler.NewMarketingHandler(nil),
+			Marketing:    handler.NewMarketingHandler(nil, nil),
 			OfficeConfig: handler.NewOfficeConfigHandler(nil, nil),
 		}, g)
 		return r

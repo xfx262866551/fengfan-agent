@@ -98,7 +98,7 @@
                         <div class="menu_item-box">
                             <div class="menu_icon" :class="`menu_icon--${item.icon}`">
                                 <img class="icon"
-                                    :src="getImgSrc(item.icon == 'zhishiku' ? knowledgeIcon : item.icon == 'agent' ? agentIcon : item.icon == 'artifact' ? artifactIcon : item.icon == 'automation' ? automationIcon : item.icon == 'toolbox' ? toolboxIcon : item.icon == 'organization' ? organizationIcon : item.icon == 'operations' ? operationsIcon : item.icon == 'logout' ? logoutIcon : item.icon == 'setting' ? settingIcon : prefixIcon)"
+                                    :src="getImgSrc(item.icon == 'zhishiku' ? knowledgeIcon : item.icon == 'agent' ? agentIcon : item.icon == 'workflow' ? workflowIcon : item.icon == 'artifact' ? artifactIcon : item.icon == 'automation' ? automationIcon : item.icon == 'toolbox' ? toolboxIcon : item.icon == 'organization' ? organizationIcon : item.icon == 'operations' ? operationsIcon : item.icon == 'logout' ? logoutIcon : item.icon == 'setting' ? settingIcon : prefixIcon)"
                                     alt="">
                             </div>
                             <template v-if="!uiStore.sidebarCollapsed">
@@ -478,6 +478,8 @@ const isMenuItemActive = (itemPath: string): boolean => {
                 currentRoute === 'knowledgeBaseSettings';
         case 'agents':
             return currentRoute === 'agentList';
+        case 'workflows':
+            return currentRoute === 'agentWorkflowOrchestrator';
         case 'toolbox':
             return currentRoute === 'toolbox';
         case 'artifacts':
@@ -518,7 +520,7 @@ const getIconActiveState = (itemPath: string) => {
 // 分离上下两部分菜单（使用 visibleMenuArr 以便 lite 模式过滤 logout）
 // 注意：新增的顶层入口必须登记在这里，否则会被归到 bottomMenuItems
 // （头像下拉区），表现为"菜单明明加了却看不见"。
-const TOP_MENU_PATHS = new Set(['office', 'creatChat', 'knowledge-bases', 'artifacts', 'agents', 'automations', 'toolbox', 'operations', 'knowledge-quality', 'audit', 'health', 'external-data-sources', 'document-workflows', 'marketing', 'organizations', 'my-collaboration']);
+const TOP_MENU_PATHS = new Set(['office', 'creatChat', 'knowledge-bases', 'artifacts', 'agents', 'workflows', 'automations', 'toolbox', 'operations', 'knowledge-quality', 'audit', 'health', 'external-data-sources', 'document-workflows', 'marketing', 'organizations', 'my-collaboration']);
 
 const topMenuItems = computed<MenuItem[]>(() => {
     return (visibleMenuArr.value as unknown as MenuItem[]).filter((item: MenuItem) => TOP_MENU_PATHS.has(item.path));
@@ -1175,6 +1177,7 @@ let prefixIcon = ref('prefixIcon.svg');
 let logoutIcon = ref('logout.svg');
 let settingIcon = ref('setting.svg');
 let agentIcon = ref('agent.svg');
+let workflowIcon = ref('automation.svg');
 let artifactIcon = ref('artifact.svg');
 let toolboxIcon = ref('toolbox.svg');
 let automationIcon = ref('automation.svg');
@@ -1200,6 +1203,7 @@ const getIcon = (path: string) => {
     artifactIcon.value = artifactsActiveState ? 'artifact-green.svg' : 'artifact.svg';
 
     toolboxIcon.value = route.name === 'toolbox' ? 'toolbox-green.svg' : 'toolbox.svg';
+    workflowIcon.value = route.name === 'agentWorkflowOrchestrator' ? 'automation-green.svg' : 'automation.svg';
     automationIcon.value = route.name === 'automationList' ? 'automation-green.svg' : 'automation.svg';
 
     // 组织图标：只在组织页面显示绿色

@@ -205,6 +205,13 @@ type CustomAgent struct {
 	// 任务184/A95：仅 department 可见的共享智能体可显式入驻 AI 工位。
 	OfficeSeatEnabled bool `yaml:"office_seat_enabled" json:"office_seat_enabled" gorm:"not null;default:false"`
 
+	// S4：Prompt 版本管理与 A/B 测试。
+	// ActivePromptVersion 指向 agent_prompt_versions 中的 version_number；
+	// nil 表示使用 Config.SystemPrompt（向后兼容）。
+	ActivePromptVersion *int `yaml:"active_prompt_version" json:"active_prompt_version,omitempty" gorm:"column:active_prompt_version"`
+	// ABTestConfig 存储 A/B 测试配置 JSON；nil 表示关闭。
+	ABTestConfig *ABTestConfig `yaml:"ab_test_config" json:"ab_test_config,omitempty" gorm:"column:ab_test_config"`
+
 	// Agent configuration
 	Config CustomAgentConfig `yaml:"config" json:"config" gorm:"type:json" extensions:"x-agent"`
 
