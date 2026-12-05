@@ -60,6 +60,7 @@ export interface RealWeatherVisualModifiers {
   particleSpeedMultiplier: number
   particleDensityMultiplier: number
   exposureOffset: number
+  wmoCode?: number
 }
 
 const NEUTRAL_WEATHER_MODIFIERS: RealWeatherVisualModifiers = {
@@ -830,6 +831,88 @@ export function createOfficeIsometricStage(
   }))
   const weatherDummy = new THREE.Object3D()
   scene.add(weatherInst)
+
+  // 6d. 手捏哑光陶土浮云团（8 朵环绕园区天空外缘缓飘，严格 metalness=0 哑光泥塑，按天气与实况 WMO 云量动态显隐与调色）
+  const CLOUD_COUNT = 8
+  const cloudPuffGeo = trackShared(
+    sculptClayGeometry(new THREE.SphereGeometry(1, 16, 14), { amplitude: 0.06, frequency: 2.6, seed: 19.4 }),
+  )
+  const cloudClayMat = createClayMat({
+    color: '#f6f2ea',
+    roughness: 1.0,
+    sheen: 0.1,
+    bumpScale: 0.012,
+  })
+  const cloudGroup = new THREE.Group()
+  cloudGroup.name = 'office-clay-clouds'
+  interface ClayCloudSpec {
+    group: THREE.Group
+    orbitAngle: number
+    radiusMul: number
+    baseY: number
+    speed: number
+    phase: number
+    baseScale: number
+  }
+  const clayClouds: ClayCloudSpec[] = []
+  const cloudPuffOffsets: ReadonlyArray<[number, number, number, number, number, number]> = [
+    [0, 0.08, 0, 1.35, 0.78, 1.05],
+    [-1.08, -0.14, 0.12, 0.96, 0.64, 0.88],
+    [1.12, -0.1, -0.14, 1.02, 0.68, 0.92],
+    [0.18, 0.44, -0.18, 0.82, 0.56, 0.76],
+  ]
+  for (let c = 0; c < CLOUD_COUNT; c += 1) {
+    const cg = new THREE.Group()
+    cg.layers.set(OVERLAY_NO_AO_LAYER)
+    for (const [px, py, pz, sx, sy, sz] of cloudPuffOffsets) {
+      const puff = new THREE.Mesh(cloudPuffGeo, cloudClayMat)
+      puff.position.set(px, py, pz)
+      puff.scale.set(sx, sy, sz)
+      puff.layers.set(OVERLAY_NO_AO_LAYER)
+      cg.add(puff)
+    }
+    const angle = (c / CLOUD_COUNT) * Math.PI * 2 + 0.35
+    clayClouds.push({
+      group: cg,
+      orbitAngle: angle,
+      radiusMul: 0.42 + (c % 3) * 0.075,
+      baseY: 11.2 + (c % 3) * 1.65,
+      speed: 0.022 + (c % 4) * 0.006,
+      phase: c * 1.17,
+      baseScale: 0.9 + (c % 3) * 0.18,
+    })
+    cloudGroup.add(cg)
+  }
+  scene.add(cloudGroup)
+  let targetCloudVisibleCount = 3
+  let targetCloudScaleMul = 0.9
+
+  // 6e. 雨天庭院水波涟漪（36 个轻柔扩散陶蓝水环，仅雨天显示，增强雨滴落地的空间反馈）
+  const RAIN_RIPPLE_COUNT = 36
+  const rainRippleGeo = trackShared(new THREE.RingGeometry(0.72, 1.0, 20))
+  const rainRippleMat = trackShared(
+    new THREE.MeshBasicMaterial({
+      color: '#5fa4f5',
+      transparent: true,
+      opacity: 0.54,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  )
+  const rainRippleInst = trackShared(
+    new THREE.InstancedMesh(rainRippleGeo, rainRippleMat, RAIN_RIPPLE_COUNT),
+  )
+  rainRippleInst.layers.set(OVERLAY_NO_AO_LAYER)
+  rainRippleInst.frustumCulled = false
+  rainRippleInst.visible = false
+  const rainRippleSeeds = Array.from({ length: RAIN_RIPPLE_COUNT }, (_, i) => ({
+    ux: (hashString(`rrx-${i}`) % 10000) / 10000 - 0.5,
+    uz: (hashString(`rrz-${i}`) % 10000) / 10000 - 0.5,
+    offset: (hashString(`rro-${i}`) % 1000) / 1000,
+    rate: 0.85 + (hashString(`rrs-${i}`) % 45) / 100,
+  }))
+  const rainRippleDummy = new THREE.Object3D()
+  scene.add(rainRippleInst)
 
   // 当前太阳方位偏移与室内暖光强度（由 setAtmosphere 统一驱动，updatePlinthTargetFromRooms 始终尊重当前时段方位）
   let currentSunOffset: [number, number, number] = [-20, 36, 20]
@@ -2995,12 +3078,14 @@ export function createOfficeIsometricStage(
     const weatherSpanZ = Math.max(76, currentPlinthSize.y * 1.5, viewSpan)
     const anchorX = controls.target.x
     const anchorZ = controls.target.z
+    // 随正交镜头 zoom 反向补偿粒子尺寸，确保 10–25 部门全景拉远视角下天气粒子与云朵依然清晰可见
+    const zoomComp = THREE.MathUtils.clamp(1 / Math.pow(Math.max(0.24, camera.zoom), 0.76), 0.85, 2.75)
     weatherElapsed += dt * currentWeatherModifiers.particleSpeedMultiplier
     const densityMul = currentWeatherModifiers.particleDensityMultiplier
-    const activePrecip = Math.min(WEATHER_COUNT, Math.max(180, Math.round(520 * densityMul)))
-    const activePetals = Math.min(WEATHER_COUNT, Math.max(160, Math.round(480 * densityMul)))
-    const baseClearCount = currentPhase === 'night' ? 320 : currentPhase === 'day' ? 260 : 240
-    const activeClearCount = Math.min(WEATHER_COUNT, Math.max(120, Math.round(baseClearCount * densityMul)))
+    const activePrecip = Math.min(WEATHER_COUNT, Math.max(220, Math.round(540 * densityMul)))
+    const activePetals = Math.min(WEATHER_COUNT, Math.max(180, Math.round(480 * densityMul)))
+    const baseClearCount = currentPhase === 'night' ? 320 : currentPhase === 'day' ? 280 : 260
+    const activeClearCount = Math.min(WEATHER_COUNT, Math.max(140, Math.round(baseClearCount * densityMul)))
 
     for (let i = 0; i < WEATHER_COUNT; i += 1) {
       const s = weatherSeeds[i]!
@@ -3020,7 +3105,11 @@ export function createOfficeIsometricStage(
           const z = anchorZ + baseZ
           weatherDummy.position.set(x, y, z)
           weatherDummy.rotation.set(0, 0, -0.24)
-          weatherDummy.scale.set(0.045 * s.jitter, 1.18 * s.jitter, 0.045 * s.jitter)
+          weatherDummy.scale.set(
+            0.082 * zoomComp * s.jitter,
+            2.25 * zoomComp * s.jitter,
+            0.082 * zoomComp * s.jitter,
+          )
         }
       } else if (currentWeather === 'snow') {
         if (i >= activePrecip) {
@@ -3028,11 +3117,11 @@ export function createOfficeIsometricStage(
           weatherDummy.position.set(0, -30, 0)
         } else {
           const y = 20.5 - (((weatherElapsed * 2.7 * s.speed + s.uy * 21.0) % 21.2 + 21.2) % 21.2)
-          const x = anchorX + baseX + Math.sin(weatherElapsed * 1.35 + s.phase) * 1.15
-          const z = anchorZ + baseZ + Math.cos(weatherElapsed * 1.05 + s.phase) * 0.9
+          const x = anchorX + baseX + Math.sin(weatherElapsed * 1.35 + s.phase) * 1.35
+          const z = anchorZ + baseZ + Math.cos(weatherElapsed * 1.05 + s.phase) * 1.05
           weatherDummy.position.set(x, y, z)
           weatherDummy.rotation.set(0, 0, 0)
-          weatherDummy.scale.setScalar(0.115 * s.jitter)
+          weatherDummy.scale.setScalar(0.215 * zoomComp * s.jitter)
         }
       } else if (currentWeather === 'breeze') {
         if (i >= activePetals) {
@@ -3042,26 +3131,30 @@ export function createOfficeIsometricStage(
           const x =
             anchorX -
             weatherSpanX * 0.5 +
-            ((((weatherElapsed * 4.4 * s.speed + (s.ux + 0.5) * weatherSpanX) % weatherSpanX) + weatherSpanX) %
+            ((((weatherElapsed * 4.6 * s.speed + (s.ux + 0.5) * weatherSpanX) % weatherSpanX) + weatherSpanX) %
               weatherSpanX)
           const y = 0.9 + ((s.uy * 13.5 + Math.sin(weatherElapsed * 1.7 + s.phase) * 1.35) % 13.5)
           const z = anchorZ + baseZ + Math.cos(weatherElapsed * 1.4 + s.phase) * 1.25
           weatherDummy.position.set(x, y, z)
           weatherDummy.rotation.set(weatherElapsed * 2.1 + s.phase, weatherElapsed * 1.45, 0.42)
-          weatherDummy.scale.set(0.145 * s.jitter, 0.036, 0.098 * s.jitter)
+          weatherDummy.scale.set(
+            0.31 * zoomComp * s.jitter,
+            0.062 * zoomComp,
+            0.2 * zoomComp * s.jitter,
+          )
         }
       } else {
-        // 晴朗空气浮尘 / 晨露微芒 / 星夜萤火（全视口柔和飘浮）
+        // 晴朗暖金微光粒子 / 晨露微芒 / 星夜萤火（全视口柔和飘浮 + 镜头缩放补偿）
         if (i >= activeClearCount) {
           weatherDummy.scale.setScalar(0.0001)
           weatherDummy.position.set(0, -30, 0)
         } else {
-          const y = 0.7 + ((s.uy * 11.5 + weatherElapsed * 0.42 * s.speed) % 11.5)
-          const x = anchorX + baseX + Math.sin(weatherElapsed * 0.65 + s.phase) * 0.75
-          const z = anchorZ + baseZ + Math.cos(weatherElapsed * 0.58 + s.phase) * 0.75
+          const y = 0.7 + ((s.uy * 11.5 + weatherElapsed * 0.45 * s.speed) % 11.5)
+          const x = anchorX + baseX + Math.sin(weatherElapsed * 0.65 + s.phase) * 0.85
+          const z = anchorZ + baseZ + Math.cos(weatherElapsed * 0.58 + s.phase) * 0.85
           weatherDummy.position.set(x, y, z)
           weatherDummy.rotation.set(0, 0, 0)
-          const pulse = (0.052 + Math.abs(Math.sin(elapsed * 2.0 + s.phase)) * 0.042) * s.jitter
+          const pulse = (0.095 + Math.abs(Math.sin(elapsed * 2.0 + s.phase)) * 0.068) * zoomComp * s.jitter
           weatherDummy.scale.setScalar(pulse)
         }
       }
@@ -3069,6 +3162,55 @@ export function createOfficeIsometricStage(
       weatherInst.setMatrixAt(i, weatherDummy.matrix)
     }
     weatherInst.instanceMatrix.needsUpdate = true
+
+    // 1d. 手捏陶土浮云团环绕园区边缘缓缓飘浮（随镜头中心与缩放自然构图，不遮挡中央部门交互）
+    const cloudRadiusX = Math.max(currentPlinthSize.x * 0.64, weatherSpanX * 0.34)
+    const cloudRadiusZ = Math.max(currentPlinthSize.y * 0.64, weatherSpanZ * 0.34)
+    for (let c = 0; c < CLOUD_COUNT; c += 1) {
+      const cl = clayClouds[c]!
+      const visible = c < targetCloudVisibleCount
+      cl.group.visible = visible
+      if (!visible) continue
+      const ang = cl.orbitAngle + weatherElapsed * cl.speed
+      cl.group.position.set(
+        anchorX + Math.cos(ang) * cloudRadiusX * (0.85 + cl.radiusMul * 0.45),
+        cl.baseY + Math.sin(elapsed * 0.7 + cl.phase) * 0.45,
+        anchorZ + Math.sin(ang) * cloudRadiusZ * (0.85 + cl.radiusMul * 0.45),
+      )
+      cl.group.rotation.y = -ang + Math.PI * 0.3
+      cl.group.scale.setScalar(cl.baseScale * targetCloudScaleMul * (0.65 + zoomComp * 0.42))
+    }
+
+    // 1e. 雨天庭院地面涟漪扩散动画 + 微风/强风陶土橄榄树柔和摇曳
+    if (currentWeather === 'rain') {
+      rainRippleInst.visible = true
+      const rippleSpanX = Math.max(currentPlinthSize.x * 0.92, weatherSpanX * 0.42)
+      const rippleSpanZ = Math.max(currentPlinthSize.y * 0.92, weatherSpanZ * 0.42)
+      for (let r = 0; r < RAIN_RIPPLE_COUNT; r += 1) {
+        const rs = rainRippleSeeds[r]!
+        const cycle = ((weatherElapsed * 1.15 * rs.rate + rs.offset) % 1 + 1) % 1
+        const ringScale = (0.14 + cycle * 1.15) * (0.7 + zoomComp * 0.32)
+        rainRippleDummy.position.set(anchorX + rs.ux * rippleSpanX, 0.055, anchorZ + rs.uz * rippleSpanZ)
+        rainRippleDummy.rotation.set(-Math.PI / 2, 0, 0)
+        rainRippleDummy.scale.setScalar(cycle > 0.88 ? 0.0001 : ringScale)
+        rainRippleDummy.updateMatrix()
+        rainRippleInst.setMatrixAt(r, rainRippleDummy.matrix)
+      }
+      rainRippleInst.instanceMatrix.needsUpdate = true
+    } else if (rainRippleInst.visible) {
+      rainRippleInst.visible = false
+    }
+
+    const windSwayAmp =
+      currentWeather === 'breeze'
+        ? 0.075
+        : currentWeather === 'rain' || currentWeatherModifiers.particleSpeedMultiplier > 1.4
+          ? 0.052
+          : 0.018
+    for (let tIdx = 0; tIdx < cornerTrees.length; tIdx += 1) {
+      const tree = cornerTrees[tIdx]!
+      tree.rotation.z = Math.sin(weatherElapsed * 2.1 + tIdx * 1.4) * windSwayAmp
+    }
 
     // 每 16 帧按镜头位置重排 6 盏动态 PointLight 预算，确保漫游 20+ 部门园区时镜头周边房间始终柔亮
     animFrameCounter += 1
@@ -3444,6 +3586,7 @@ export function createOfficeIsometricStage(
             particleSpeedMultiplier: THREE.MathUtils.clamp(modifiers.particleSpeedMultiplier, 0.5, 3.0),
             particleDensityMultiplier: THREE.MathUtils.clamp(modifiers.particleDensityMultiplier, 0.5, 2.0),
             exposureOffset: THREE.MathUtils.clamp(modifiers.exposureOffset, -0.15, 0.1),
+            wmoCode: modifiers.wmoCode,
           }
         : { ...NEUTRAL_WEATHER_MODIFIERS }
 
@@ -3556,20 +3699,48 @@ export function createOfficeIsometricStage(
       currentRoomLampIntensity = p.roomLamp
 
       const bgCol = new THREE.Color(p.bg)
+      const isCloudyWmo =
+        currentWeatherModifiers.wmoCode !== undefined &&
+        currentWeatherModifiers.wmoCode >= 1 &&
+        currentWeatherModifiers.wmoCode <= 48
       if (weather === 'rain') {
         bgCol.lerp(
-          new THREE.Color(phase === 'night' ? '#131b2b' : phase === 'dusk' ? '#7b8796' : '#96a8ba'),
-          0.34,
+          new THREE.Color(phase === 'night' ? '#121a2b' : phase === 'dusk' ? '#6d7a8c' : '#8ea2b8'),
+          0.46,
         )
       } else if (weather === 'snow') {
-        bgCol.lerp(new THREE.Color(phase === 'night' ? '#202b3e' : '#edf0f2'), 0.28)
+        // 冬雪采用偏冷灰蓝底色，让纯白陶土雪绒清晰跳出，避免白底白雪隐身
+        bgCol.lerp(new THREE.Color(phase === 'night' ? '#1c283d' : '#b7c7d9'), 0.58)
       }
+
+      // 真实天气物理温湿度与云量偏移（低温偏清冷冬蓝，高温偏暖陶橙，高湿/多云呈柔和雾霾层次）
+      if (currentWeatherModifiers.colorTempShift < -0.05) {
+        const coldBlend = Math.abs(currentWeatherModifiers.colorTempShift) * 0.42
+        bgCol.lerp(new THREE.Color(phase === 'night' ? '#132036' : '#c4d5e6'), coldBlend)
+      } else if (currentWeatherModifiers.colorTempShift > 0.05) {
+        const warmBlend = currentWeatherModifiers.colorTempShift * 0.28
+        bgCol.lerp(new THREE.Color(phase === 'night' ? '#242234' : '#f7dec0'), warmBlend)
+      }
+      if (isCloudyWmo || currentWeatherModifiers.fogDensityMultiplier > 1.05) {
+        const mistBlend = Math.min(
+          0.38,
+          Math.max(0, (currentWeatherModifiers.fogDensityMultiplier - 0.85) * 0.32) +
+            (isCloudyWmo ? 0.18 : 0),
+        )
+        bgCol.lerp(new THREE.Color(phase === 'night' ? '#1c2638' : '#c9d4e0'), mistBlend)
+      }
+
       scene.background = bgCol
       sceneFog.color.copy(bgCol)
-      const baseFogDensity = weather === 'rain' || weather === 'snow' ? p.fogDensity * 1.28 : p.fogDensity
+      const baseFogDensity =
+        weather === 'rain' || weather === 'snow'
+          ? Math.max(0.0062, p.fogDensity * 1.45)
+          : isCloudyWmo
+            ? Math.max(0.0052, p.fogDensity * 1.35)
+            : p.fogDensity
       sceneFog.density = THREE.MathUtils.clamp(
         baseFogDensity * currentWeatherModifiers.fogDensityMultiplier,
-        0.001,
+        0.0012,
         0.016,
       )
       hemiLight.color.set(p.hemiSky)
@@ -3578,13 +3749,13 @@ export function createOfficeIsometricStage(
       mainDirLight.color.set(p.dirColor)
       if (Math.abs(currentWeatherModifiers.colorTempShift) > 0.005) {
         const tempTint = new THREE.Color(
-          currentWeatherModifiers.colorTempShift < 0 ? '#cfe4ff' : '#ffd9a8',
+          currentWeatherModifiers.colorTempShift < 0 ? '#bfd9ff' : '#ffd59c',
         )
-        const blend = Math.abs(currentWeatherModifiers.colorTempShift) * 0.22
+        const blend = Math.abs(currentWeatherModifiers.colorTempShift) * 0.28
         hemiLight.color.lerp(tempTint, blend)
-        mainDirLight.color.lerp(tempTint, blend * 0.72)
+        mainDirLight.color.lerp(tempTint, blend * 0.78)
       }
-      mainDirLight.intensity = weather === 'rain' ? p.dirInt * 0.72 : p.dirInt
+      mainDirLight.intensity = weather === 'rain' ? p.dirInt * 0.72 : isCloudyWmo ? p.dirInt * 0.86 : p.dirInt
       mainDirLight.position.set(
         currentPlinthCenter.x + p.sunOffset[0],
         p.sunOffset[1],
@@ -3594,6 +3765,11 @@ export function createOfficeIsometricStage(
       bounceDirLight.intensity = p.bounceInt
       baseMeadowMat.color.set(p.meadowTint)
       basePlinthMat.color.set(p.plinthTint)
+      if (currentWeatherModifiers.colorTempShift < -0.05) {
+        const coolGround = Math.abs(currentWeatherModifiers.colorTempShift)
+        baseMeadowMat.color.lerp(new THREE.Color('#aebdb6'), coolGround * 0.36)
+        basePlinthMat.color.lerp(new THREE.Color('#dfe5ec'), coolGround * 0.32)
+      }
       renderer.toneMappingExposure = THREE.MathUtils.clamp(
         p.exposure + currentWeatherModifiers.exposureOffset,
         0.76,
@@ -3601,21 +3777,42 @@ export function createOfficeIsometricStage(
       )
       lightingPipeline.setNightEnvironment(phase === 'night')
 
-      // 更新天气粒子颜色与透明度
+      // 更新天气粒子颜色、对比度与手捏陶土浮云团配置
       if (weather === 'rain') {
-        weatherParticleMat.color.set('#dff2ff')
-        weatherParticleMat.opacity = phase === 'dusk' ? 0.88 : 0.82
+        weatherParticleMat.color.set(phase === 'night' || phase === 'dusk' ? '#93c5fd' : '#3b82f6')
+        weatherParticleMat.opacity = phase === 'dusk' ? 0.9 : 0.86
+        rainRippleMat.color.set(phase === 'night' ? '#93c5fd' : '#3b82f6')
+        rainRippleMat.opacity = phase === 'night' ? 0.62 : 0.56
+        targetCloudVisibleCount = 8
+        targetCloudScaleMul = 1.42
+        cloudClayMat.color.set(phase === 'night' ? '#2c3950' : phase === 'dusk' ? '#6a788b' : '#8596ab')
       } else if (weather === 'snow') {
         weatherParticleMat.color.set('#ffffff')
-        weatherParticleMat.opacity = 0.92
+        weatherParticleMat.opacity = 0.96
+        targetCloudVisibleCount = 8
+        targetCloudScaleMul = 1.38
+        cloudClayMat.color.set(phase === 'night' ? '#36455d' : '#d2dce6')
       } else if (weather === 'breeze') {
-        weatherParticleMat.color.set(phase === 'morning' ? '#ffd6e5' : '#fbcfe8')
-        weatherParticleMat.opacity = 0.86
+        weatherParticleMat.color.set(phase === 'night' ? '#fda4af' : '#f43f5e')
+        weatherParticleMat.opacity = 0.92
+        targetCloudVisibleCount = 5
+        targetCloudScaleMul = 1.12
+        cloudClayMat.color.set(phase === 'night' ? '#3d4861' : '#f7ebe8')
+      } else if (isCloudyWmo) {
+        // 实况少云/多云/有雾：呈现 7 朵饱满哑光陶土云团 + 清冷柔和微光粒子
+        weatherParticleMat.color.set(phase === 'night' ? '#cbd5e1' : '#64748b')
+        weatherParticleMat.opacity = phase === 'night' ? 0.68 : 0.55
+        targetCloudVisibleCount = 7
+        targetCloudScaleMul = 1.32
+        cloudClayMat.color.set(phase === 'night' ? '#3b4a64' : '#e2e8f0')
       } else {
         weatherParticleMat.color.set(
-          phase === 'night' ? '#fde047' : phase === 'morning' ? '#ffe8db' : '#ffdf78',
+          phase === 'night' ? '#fde047' : phase === 'morning' ? '#f59e0b' : '#ea8a1a',
         )
-        weatherParticleMat.opacity = phase === 'night' ? 0.82 : phase === 'morning' ? 0.62 : 0.58
+        weatherParticleMat.opacity = phase === 'night' ? 0.86 : 0.78
+        targetCloudVisibleCount = 3
+        targetCloudScaleMul = 0.88
+        cloudClayMat.color.set(phase === 'night' ? '#34425c' : '#faf4e8')
       }
 
       const warmOn = phase === 'dusk' || phase === 'night' || weather === 'rain'

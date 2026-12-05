@@ -1297,6 +1297,7 @@ const activeWeatherModifiers = computed<RealWeatherVisualModifiers | undefined>(
         particleSpeedMultiplier: realWeather.value.particleSpeedMultiplier,
         particleDensityMultiplier: realWeather.value.particleDensityMultiplier,
         exposureOffset: realWeather.value.exposureOffset,
+        wmoCode: realWeather.value.wmoCode,
       }
     : undefined,
 )
