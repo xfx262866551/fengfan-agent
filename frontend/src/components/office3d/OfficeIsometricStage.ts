@@ -445,87 +445,11 @@ export function createOfficeIsometricStage(
   scene.add(baseGroup)
 
   const contactTex = getContactShadowTexture()
-
-  // 四角手捏圆润陶土橄榄树（不对称手工捏塑树冠 + 红陶花盆 + 柔和呼吸感）
-  const cornerTreeGroup = new THREE.Group()
-  const treeTrunkGeo = trackShared(
-    sculptClayGeometry(new THREE.CylinderGeometry(0.13, 0.22, 1.24, 14, 4), { amplitude: 0.024, seed: 4.2 }),
-  )
-  const treePuffGeo = trackShared(
-    sculptClayGeometry(new THREE.SphereGeometry(0.72, 18, 16), { amplitude: 0.045, frequency: 3.1, seed: 5.5 }),
-  )
-  const treePlanterGeo = trackShared(
-    sculptClayGeometry(new THREE.CylinderGeometry(0.62, 0.48, 0.44, 18, 4), {
-      amplitude: 0.018,
-      pinchY: 0.06,
-      seed: 6.1,
-    }),
-  )
-  const treeTrunkMat = createClayMat({ color: '#8f6b50', bumpScale: 0.02 })
-  const treePlanterMat = terracottaClayMat
   const treeLeafMats = [
     createClayMat({ color: '#7d987e', bumpScale: 0.02 }),
     createClayMat({ color: '#91ab8b', bumpScale: 0.02 }),
     createClayMat({ color: '#6d8872', bumpScale: 0.02 }),
   ]
-  const cornerTrees: THREE.Group[] = []
-  for (let i = 0; i < 4; i += 1) {
-    const t = new THREE.Group()
-    const planter = new THREE.Mesh(treePlanterGeo, treePlanterMat)
-    planter.position.y = 0.22
-    planter.castShadow = true
-    planter.receiveShadow = true
-    t.add(planter)
-
-    const trunk = new THREE.Mesh(treeTrunkGeo, treeTrunkMat)
-    trunk.position.y = 0.82
-    trunk.rotation.z = (i % 2 === 0 ? 1 : -1) * 0.045
-    trunk.castShadow = true
-    trunk.receiveShadow = true
-    t.add(trunk)
-
-    const p1 = new THREE.Mesh(treePuffGeo, treeLeafMats[i % 3]!)
-    p1.scale.set(1.06, 0.94, 1.02)
-    p1.position.set(0.03 * (i % 2 === 0 ? 1 : -1), 1.66, 0)
-    p1.castShadow = true
-    p1.receiveShadow = true
-    t.add(p1)
-
-    const p2 = new THREE.Mesh(treePuffGeo, treeLeafMats[(i + 1) % 3]!)
-    p2.scale.set(0.78, 0.72, 0.76)
-    p2.position.set(0.44, 1.38, 0.26)
-    p2.castShadow = true
-    p2.receiveShadow = true
-    t.add(p2)
-
-    const p3 = new THREE.Mesh(treePuffGeo, treeLeafMats[(i + 2) % 3]!)
-    p3.scale.set(0.66, 0.64, 0.68)
-    p3.position.set(-0.36, 1.32, -0.22)
-    p3.castShadow = true
-    p3.receiveShadow = true
-    t.add(p3)
-
-    if (contactTex) {
-      const treeAo = new THREE.Mesh(
-        trackShared(new THREE.PlaneGeometry(2.5, 2.5)),
-        trackShared(
-          new THREE.MeshBasicMaterial({
-            map: contactTex,
-            transparent: true,
-            opacity: 0.72,
-            depthWrite: false,
-          }),
-        ),
-      )
-      treeAo.rotation.x = -Math.PI / 2
-      treeAo.position.y = 0.02
-      treeAo.layers.set(OVERLAY_NO_AO_LAYER)
-      t.add(treeAo)
-    }
-    cornerTrees.push(t)
-    cornerTreeGroup.add(t)
-  }
-  scene.add(cornerTreeGroup)
 
   // 6b. 园区前庭手工陶土微缩庭院：手捏素烧钟塔 + 哑光陶彩水景钵 + 手捏原木泥长椅 + 陶土迎宾台 + 纸灯笼地灯
   const plazaGroup = new THREE.Group()
@@ -832,62 +756,7 @@ export function createOfficeIsometricStage(
   const weatherDummy = new THREE.Object3D()
   scene.add(weatherInst)
 
-  // 6d. 手捏哑光陶土浮云团（8 朵环绕园区天空外缘缓飘，严格 metalness=0 哑光泥塑，按天气与实况 WMO 云量动态显隐与调色）
-  const CLOUD_COUNT = 8
-  const cloudPuffGeo = trackShared(
-    sculptClayGeometry(new THREE.SphereGeometry(1, 16, 14), { amplitude: 0.06, frequency: 2.6, seed: 19.4 }),
-  )
-  const cloudClayMat = createClayMat({
-    color: '#f6f2ea',
-    roughness: 1.0,
-    sheen: 0.1,
-    bumpScale: 0.012,
-  })
-  const cloudGroup = new THREE.Group()
-  cloudGroup.name = 'office-clay-clouds'
-  interface ClayCloudSpec {
-    group: THREE.Group
-    orbitAngle: number
-    radiusMul: number
-    baseY: number
-    speed: number
-    phase: number
-    baseScale: number
-  }
-  const clayClouds: ClayCloudSpec[] = []
-  const cloudPuffOffsets: ReadonlyArray<[number, number, number, number, number, number]> = [
-    [0, 0.08, 0, 1.35, 0.78, 1.05],
-    [-1.08, -0.14, 0.12, 0.96, 0.64, 0.88],
-    [1.12, -0.1, -0.14, 1.02, 0.68, 0.92],
-    [0.18, 0.44, -0.18, 0.82, 0.56, 0.76],
-  ]
-  for (let c = 0; c < CLOUD_COUNT; c += 1) {
-    const cg = new THREE.Group()
-    cg.layers.set(OVERLAY_NO_AO_LAYER)
-    for (const [px, py, pz, sx, sy, sz] of cloudPuffOffsets) {
-      const puff = new THREE.Mesh(cloudPuffGeo, cloudClayMat)
-      puff.position.set(px, py, pz)
-      puff.scale.set(sx, sy, sz)
-      puff.layers.set(OVERLAY_NO_AO_LAYER)
-      cg.add(puff)
-    }
-    const angle = (c / CLOUD_COUNT) * Math.PI * 2 + 0.35
-    clayClouds.push({
-      group: cg,
-      orbitAngle: angle,
-      radiusMul: 0.42 + (c % 3) * 0.075,
-      baseY: 11.2 + (c % 3) * 1.65,
-      speed: 0.022 + (c % 4) * 0.006,
-      phase: c * 1.17,
-      baseScale: 0.9 + (c % 3) * 0.18,
-    })
-    cloudGroup.add(cg)
-  }
-  scene.add(cloudGroup)
-  let targetCloudVisibleCount = 3
-  let targetCloudScaleMul = 0.9
-
-  // 6e. 雨天庭院水波涟漪（36 个轻柔扩散陶蓝水环，仅雨天显示，增强雨滴落地的空间反馈）
+  // 6d. 雨天庭院水波涟漪（36 个轻柔扩散陶蓝水环，仅雨天显示，增强雨滴落地的空间反馈）
   const RAIN_RIPPLE_COUNT = 36
   const rainRippleGeo = trackShared(new THREE.RingGeometry(0.72, 1.0, 20))
   const rainRippleMat = trackShared(
@@ -2670,18 +2539,6 @@ export function createOfficeIsometricStage(
       courtyardTop.scale.set(currentPlinthSize.x, 1, currentPlinthSize.y)
       corridorRunnerX.scale.set(Math.max(4, currentPlinthSize.x - 2.6), 1, 1)
       corridorRunnerX.position.set(0, 0.01, currentPlinthSize.y * 0.22)
-      const hx0 = currentPlinthSize.x / 2 + 1.4
-      const hz0 = currentPlinthSize.y / 2 + 1.4
-      const initTreeCoords: Array<[number, number]> = [
-        [currentPlinthCenter.x - hx0, currentPlinthCenter.y - hz0],
-        [currentPlinthCenter.x + hx0, currentPlinthCenter.y - hz0],
-        [currentPlinthCenter.x - hx0, currentPlinthCenter.y + hz0],
-        [currentPlinthCenter.x + hx0, currentPlinthCenter.y + hz0],
-      ]
-      cornerTrees.forEach((tr, idx) => {
-        const [tx, tz] = initTreeCoords[idx]!
-        tr.position.set(tx, -0.3, tz)
-      })
       controls.target.copy(desiredTarget)
       camera.position.copy(desiredTarget).add(isometricOffset(CAMERA_DIST))
       camera.zoom = desiredZoom
@@ -3041,23 +2898,6 @@ export function createOfficeIsometricStage(
     corridorRunnerX.scale.set(Math.max(4, currentPlinthSize.x - 2.6), 1, 1)
     corridorRunnerX.position.set(0, 0.01, currentPlinthSize.y * 0.22)
 
-    const hx = currentPlinthSize.x / 2 + 1.4
-    const hz = currentPlinthSize.y / 2 + 1.4
-    const treeCoords: Array<[number, number]> = [
-      [currentPlinthCenter.x - hx, currentPlinthCenter.y - hz],
-      [currentPlinthCenter.x + hx, currentPlinthCenter.y - hz],
-      [currentPlinthCenter.x - hx, currentPlinthCenter.y + hz],
-      [currentPlinthCenter.x + hx, currentPlinthCenter.y + hz],
-    ]
-    cornerTrees.forEach((tr, idx) => {
-      const [tx, tz] = treeCoords[idx]!
-      tr.position.set(tx, -0.3, tz)
-      tr.rotation.z = Math.sin(elapsed * 1.15 + idx) * 0.022
-      // 泥塑绿植缓慢细微呼吸微动（保持体积守恒）
-      const breath = Math.sin(elapsed * 1.45 + idx * 1.3) * 0.014
-      tr.scale.set(1 - breath * 0.5, 1 + breath, 1 - breath * 0.5)
-    })
-
     // 1b. 复古陶土钟楼实时走针（读取系统真实时/分/秒）与庭院陶环雕塑缓慢呼吸浮动
     const now = new Date()
     const secFrac = now.getSeconds() + now.getMilliseconds() / 1000
@@ -3166,25 +3006,7 @@ export function createOfficeIsometricStage(
     }
     weatherInst.instanceMatrix.needsUpdate = true
 
-    // 1d. 手捏陶土浮云团环绕园区边缘缓缓飘浮（随镜头中心与缩放自然构图，不遮挡中央部门交互）
-    const cloudRadiusX = Math.max(currentPlinthSize.x * 0.64, weatherSpanX * 0.34)
-    const cloudRadiusZ = Math.max(currentPlinthSize.y * 0.64, weatherSpanZ * 0.34)
-    for (let c = 0; c < CLOUD_COUNT; c += 1) {
-      const cl = clayClouds[c]!
-      const visible = c < targetCloudVisibleCount
-      cl.group.visible = visible
-      if (!visible) continue
-      const ang = cl.orbitAngle + weatherElapsed * cl.speed
-      cl.group.position.set(
-        anchorX + Math.cos(ang) * cloudRadiusX * (0.85 + cl.radiusMul * 0.45),
-        cl.baseY + Math.sin(elapsed * 0.7 + cl.phase) * 0.45,
-        anchorZ + Math.sin(ang) * cloudRadiusZ * (0.85 + cl.radiusMul * 0.45),
-      )
-      cl.group.rotation.y = -ang + Math.PI * 0.3
-      cl.group.scale.setScalar(cl.baseScale * targetCloudScaleMul * (0.65 + zoomComp * 0.42))
-    }
-
-    // 1e. 雨天庭院地面涟漪扩散动画 + 微风/强风陶土橄榄树柔和摇曳
+    // 1d. 雨天庭院地面涟漪扩散动画
     if (currentWeather === 'rain') {
       rainRippleInst.visible = true
       const rippleSpanX = Math.max(currentPlinthSize.x * 0.92, weatherSpanX * 0.42)
@@ -3202,17 +3024,6 @@ export function createOfficeIsometricStage(
       rainRippleInst.instanceMatrix.needsUpdate = true
     } else if (rainRippleInst.visible) {
       rainRippleInst.visible = false
-    }
-
-    const windSwayAmp =
-      currentWeather === 'breeze'
-        ? 0.075
-        : currentWeather === 'rain' || currentWeatherModifiers.particleSpeedMultiplier > 1.4
-          ? 0.052
-          : 0.018
-    for (let tIdx = 0; tIdx < cornerTrees.length; tIdx += 1) {
-      const tree = cornerTrees[tIdx]!
-      tree.rotation.z = Math.sin(weatherElapsed * 2.1 + tIdx * 1.4) * windSwayAmp
     }
 
     // 每 16 帧按镜头位置重排 6 盏动态 PointLight 预算，确保漫游 20+ 部门园区时镜头周边房间始终柔亮
@@ -3780,42 +3591,26 @@ export function createOfficeIsometricStage(
       )
       lightingPipeline.setNightEnvironment(phase === 'night')
 
-      // 更新天气粒子颜色、对比度与手捏陶土浮云团配置
+      // 更新天气粒子颜色与对比度
       if (weather === 'rain') {
         weatherParticleMat.color.set(phase === 'night' || phase === 'dusk' ? '#93c5fd' : '#3b82f6')
         weatherParticleMat.opacity = phase === 'dusk' ? 0.9 : 0.86
         rainRippleMat.color.set(phase === 'night' ? '#93c5fd' : '#3b82f6')
         rainRippleMat.opacity = phase === 'night' ? 0.62 : 0.56
-        targetCloudVisibleCount = 8
-        targetCloudScaleMul = 1.38
-        cloudClayMat.color.set(phase === 'night' ? '#36465f' : phase === 'dusk' ? '#8c99a8' : '#a8b7c7')
       } else if (weather === 'snow') {
         weatherParticleMat.color.set('#ffffff')
         weatherParticleMat.opacity = 0.96
-        targetCloudVisibleCount = 8
-        targetCloudScaleMul = 1.38
-        cloudClayMat.color.set(phase === 'night' ? '#36455d' : '#d2dce6')
       } else if (weather === 'breeze') {
         weatherParticleMat.color.set(phase === 'night' ? '#fda4af' : '#f43f5e')
         weatherParticleMat.opacity = 0.92
-        targetCloudVisibleCount = 5
-        targetCloudScaleMul = 1.12
-        cloudClayMat.color.set(phase === 'night' ? '#3d4861' : '#f7ebe8')
       } else if (isCloudyWmo) {
-        // 实况少云/多云/有雾：呈现 7 朵饱满哑光陶土云团 + 清冷柔和微光粒子
         weatherParticleMat.color.set(phase === 'night' ? '#cbd5e1' : '#64748b')
         weatherParticleMat.opacity = phase === 'night' ? 0.68 : 0.55
-        targetCloudVisibleCount = 7
-        targetCloudScaleMul = 1.32
-        cloudClayMat.color.set(phase === 'night' ? '#3b4a64' : '#e2e8f0')
       } else {
         weatherParticleMat.color.set(
           phase === 'night' ? '#fde047' : phase === 'morning' ? '#f59e0b' : '#ea8a1a',
         )
         weatherParticleMat.opacity = phase === 'night' ? 0.86 : 0.78
-        targetCloudVisibleCount = 3
-        targetCloudScaleMul = 0.88
-        cloudClayMat.color.set(phase === 'night' ? '#34425c' : '#faf4e8')
       }
 
       const warmOn = phase === 'dusk' || phase === 'night' || weather === 'rain'
