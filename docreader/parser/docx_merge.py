@@ -19,6 +19,56 @@ _GRID_SPAN = f"{_W}gridSpan"
 _TR_PR = f"{_W}trPr"
 _GRID_BEFORE = f"{_W}gridBefore"
 _VAL = f"{_W}val"
+DOCX_CELL_PIPE_SENTINEL = "\ue07c"
+
+
+def escape_table_cell_pipes_docx(content: bytes) -> bytes:
+    """Replace literal '|' inside DOCX table cells with a PUA sentinel so MarkItDown keeps cell columns intact."""
+    source = io.BytesIO(content)
+    if not zipfile.is_zipfile(source):
+        return content
+
+    with zipfile.ZipFile(source, "r") as archive:
+        normalized_names = {
+            info.filename.replace("\\", "/") for info in archive.infolist()
+        }
+        if "word/document.xml" not in normalized_names:
+            return content
+
+        rewritten_parts: dict[str, bytes] = {}
+        for info in archive.infolist():
+            name = info.filename.replace("\\", "/")
+            if not name.startswith("word/") or not name.endswith(".xml"):
+                continue
+            data = archive.read(info.filename)
+            if b"|" not in data or b"<w:tbl" not in data:
+                continue
+            parser = etree.XMLParser(resolve_entities=False, no_network=True)
+            try:
+                root = etree.fromstring(data, parser=parser)
+            except etree.XMLSyntaxError:
+                continue
+            changed = False
+            for t_node in root.xpath(".//w:tbl//w:tc//w:t", namespaces={"w": _WORD_NAMESPACE}):
+                if t_node.text and "|" in t_node.text:
+                    t_node.text = t_node.text.replace("|", DOCX_CELL_PIPE_SENTINEL)
+                    changed = True
+            if changed:
+                rewritten_parts[info.filename] = etree.tostring(
+                    root, xml_declaration=True, encoding="UTF-8"
+                )
+
+        if not rewritten_parts:
+            return content
+
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w") as rewritten_archive:
+            for info in archive.infolist():
+                data = rewritten_parts.get(info.filename)
+                if data is None:
+                    data = archive.read(info.filename)
+                rewritten_archive.writestr(info, data)
+    return output.getvalue()
 
 
 def fill_vertical_merged_cells_docx(content: bytes) -> bytes:

@@ -3,6 +3,7 @@ package im
 import (
 	"context"
 	"encoding/json"
+	"mime/multipart"
 	"sync"
 	"testing"
 	"time"
@@ -250,4 +251,132 @@ func TestIMZeroTrustHandleMessageBlocksUnmappedAndAudits(t *testing.T) {
 		UserID:   "user-rd-viewer",
 		Role:     types.TenantRoleViewer,
 	}, searchSess.lastCaller)
+}
+
+type stubKBWriteTierChecker struct {
+	fn func(ctx context.Context, kbID string, kbTenantID uint64) (bool, error)
+}
+
+func (c *stubKBWriteTierChecker) CheckWritableForKB(ctx context.Context, kbID string, kbTenantID uint64) (bool, error) {
+	return c.fn(ctx, kbID, kbTenantID)
+}
+
+type recordingIMKnowledgeService struct {
+	interfaces.KnowledgeService
+	mu        sync.Mutex
+	createdKB []string
+	createdFn []string
+}
+
+func (s *recordingIMKnowledgeService) CreateKnowledgeFromFile(
+	_ context.Context,
+	kbID string,
+	fh *multipart.FileHeader,
+	_ map[string]string,
+	_ *bool,
+	_ string,
+	_ []string,
+	_ string,
+	_ *types.KnowledgeProcessOverrides,
+) (*types.Knowledge, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.createdKB = append(s.createdKB, kbID)
+	s.createdFn = append(s.createdFn, fh.Filename)
+	return &types.Knowledge{ID: "kn-1", KnowledgeBaseID: kbID, FileName: fh.Filename}, nil
+}
+
+type scopedInfoKBService struct {
+	interfaces.KnowledgeBaseService
+}
+
+func (s *scopedInfoKBService) ListKnowledgeBases(ctx context.Context) ([]*types.KnowledgeBase, error) {
+	uid, _ := types.UserIDFromContext(ctx)
+	all := []*types.KnowledgeBase{
+		{ID: "kb-dept-11", Name: "研发部公共规范库", TenantID: 11},
+	}
+	if uid == "user-rd-viewer" {
+		all = append(all, &types.KnowledgeBase{ID: "kb-personal-viewer", Name: "我的个人笔记库", TenantID: 11})
+	}
+	// 同部门其他同事（如 user-colleague）的私有库不会出现在 ListKnowledgeBases(ctx) 中
+	return all, nil
+}
+
+func TestIMZeroTrustBlocksViewerFileIngestionAndAllowsAdmin(t *testing.T) {
+	knSvc := &recordingIMKnowledgeService{}
+	svc := &Service{
+		tenantService: &zeroTrustTenantLookup{
+			tenants: map[uint64]*types.Tenant{
+				11: {ID: 11, Name: "研发部"},
+			},
+		},
+		knowledgeService: knSvc,
+	}
+	svc.SetKBWriteChecker(&stubKBWriteTierChecker{
+		fn: func(ctx context.Context, _ string, kbTenantID uint64) (bool, error) {
+			caller := types.CallerFromContext(ctx)
+			return caller.TenantID == kbTenantID && caller.Role.HasPermission(types.TenantRoleAdmin), nil
+		},
+	})
+
+	ch := &IMChannel{
+		ID:              "ch-dept-11",
+		TenantID:        11,
+		Platform:        string(PlatformDingtalk),
+		KnowledgeBaseID: "kb-dept-11",
+		Enabled:         true,
+	}
+	attachment := &imDownloadedAttachment{
+		fileName: "draft-note.md",
+		content:  []byte("# 临时讨论记录"),
+	}
+
+	// 1) 普通部门员工（Viewer）发文件：仅作当轮附件，严禁写入部门知识库（P0-1）
+	viewerCtx := types.WithCaller(context.Background(), types.Caller{TenantID: 11, UserID: "user-rd-viewer", Role: types.TenantRoleViewer})
+	svc.processDownloadedFileToKnowledgeBase(viewerCtx, ch, attachment)
+	assert.Empty(t, knSvc.createdKB, "viewer must never ingest chat attachments into department KB")
+
+	// 2) 跨部门管理员（TenantID=12 Admin）发文件：同样严禁写入研发部知识库
+	otherAdminCtx := types.WithCaller(context.Background(), types.Caller{TenantID: 12, UserID: "user-hr-admin", Role: types.TenantRoleAdmin})
+	svc.processDownloadedFileToKnowledgeBase(otherAdminCtx, ch, attachment)
+	assert.Empty(t, knSvc.createdKB, "cross-department admin must never ingest into another department KB")
+
+	// 3) 本部门管理员（TenantID=11 Admin）发文件：通过写门禁，正常入库
+	deptAdminCtx := types.WithCaller(context.Background(), types.Caller{TenantID: 11, UserID: "user-rd-admin", Role: types.TenantRoleAdmin})
+	svc.processDownloadedFileToKnowledgeBase(deptAdminCtx, ch, attachment)
+	require.Equal(t, []string{"kb-dept-11"}, knSvc.createdKB)
+	assert.Equal(t, []string{"draft-note.md"}, knSvc.createdFn)
+}
+
+func TestIMZeroTrustInfoIsolatesPersonalKBAndAuditDedups(t *testing.T) {
+	infoCmd := newInfoCommand(&scopedInfoKBService{})
+	callerCtx := context.WithValue(context.Background(), types.UserIDContextKey, "user-rd-viewer")
+	callerCtx = context.WithValue(callerCtx, types.TenantIDContextKey, uint64(11))
+
+	res, err := infoCmd.Execute(callerCtx, &CommandContext{
+		TenantID:  11,
+		AgentName: "研发助手",
+		CustomAgent: &types.CustomAgent{
+			Name:   "研发助手",
+			Config: types.CustomAgentConfig{KBSelectionMode: "all"},
+		},
+	}, nil)
+	require.NoError(t, err)
+	assert.Contains(t, res.Content, "研发部公共规范库")
+	assert.Contains(t, res.Content, "我的个人笔记库")
+	assert.NotContains(t, res.Content, "同事私密库")
+
+	audit := &recordingIMAuditService{}
+	svc := &Service{}
+	svc.SetAuditLogger(audit)
+	ch := &IMChannel{ID: "ch-1", TenantID: 1, Platform: string(PlatformDingtalk)}
+	deny := IdentityResolution{Allowed: false, ZeroTrust: true, DenyReason: IMDenyUnmappedIdentity}
+
+	// 60s 内同一外部成员重复触发拒绝只记 1 条审计，不同外部成员正常记录（P2-1）
+	svc.recordIMAccessDenied(context.Background(), ch, &IncomingMessage{UserID: "spammer-1", ChatType: ChatTypeGroup}, deny)
+	svc.recordIMAccessDenied(context.Background(), ch, &IncomingMessage{UserID: "spammer-1", ChatType: ChatTypeGroup}, deny)
+	assert.Len(t, audit.logs, 1)
+
+	svc.recordIMAccessDenied(context.Background(), ch, &IncomingMessage{UserID: "spammer-2", ChatType: ChatTypeGroup}, deny)
+	assert.Len(t, audit.logs, 2)
 }

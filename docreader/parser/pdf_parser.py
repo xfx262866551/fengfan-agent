@@ -139,6 +139,12 @@ MAX_FIGURE_HEIGHT_RATIO = _env_float("DOCREADER_PDF_MAX_FIGURE_HEIGHT_RATIO", 0.
 # with a low-quality or misleading text layer (web-print, scanned, image-heavy).
 # Can be overridden per-upload via parser_engine_overrides.pdf_force_scanned.
 FORCE_SCANNED_PDF = _env_bool("DOCREADER_PDF_FORCE_SCANNED", False)
+# Local RapidOCR + red-seal suppression on real document-sized scanned PDF pages (任务206/A112).
+SCANNED_PDF_LOCAL_OCR = _env_bool("DOCREADER_PDF_SCANNED_LOCAL_OCR", True)
+SCANNED_OCR_MIN_PAGE_PT = _env_float("DOCREADER_PDF_SCANNED_OCR_MIN_PT", 200.0)
+_CN_STRUCT_HEADING_RE = re.compile(
+    r"^\s*第[ \t]*[一二三四五六七八九十百千零〇0-9]+[ \t]*(?:章|节|節|篇|部分)\b"
+)
 
 # --- Source locators ---------------------------------------------------------
 # Record where each paragraph of a native text page sits on the page, so a
@@ -1144,11 +1150,12 @@ def _segments_to_markdown(lines: list) -> str:
 
     def level(ln) -> int:
         txt = ln["text"]
+        min_chars = 4 if _CN_STRUCT_HEADING_RE.match(txt) else MIN_HEADING_LINE_CHARS
         if (
             not DETECT_HEADINGS
             or body <= 0
             or len(txt) > 80
-            or len(txt) < MIN_HEADING_LINE_CHARS
+            or len(txt) < min_chars
         ):
             return 0
         if txt[-1:] in ".。!！?？,，;；:：":
@@ -1248,6 +1255,423 @@ def _structured_numeric_rows(text: str) -> list:
 
 def _normalized_numeric_value(value: str) -> str:
     return value.replace(",", "").lower()
+
+
+def _is_prose_reading_column(col_chars: list, width: float) -> bool:
+    """Return True when a full-height glyph column looks like body prose rather than a narrow table column."""
+    if not col_chars or width <= 0:
+        return False
+    if _column_x_span(col_chars) < width * 0.24:
+        return False
+    col_lines = _group_lines(col_chars)
+    if len(col_lines) < 3:
+        return False
+    texts = [ln["text"].strip() for ln in col_lines if ln["text"].strip()]
+    if len(texts) < 3:
+        return False
+    punct_lines = sum(1 for t in texts if any(p in t for p in "。！？；.!?;"))
+    numeric_lines = sum(1 for t in texts if _is_numeric_value_line(t))
+    avg_len = sum(len(t) for t in texts) / len(texts)
+    if numeric_lines / len(texts) >= 0.35:
+        return False
+    return punct_lines >= max(2, len(texts) // 4) or avg_len >= 18.0
+
+
+def _reconstruct_pdf_markdown_tables(page, raw) -> tuple[str | None, list[dict]]:
+    """Detect >=3-column aligned tabular grids on a native PDF page and render them as GFM pipe tables (任务206/A112).
+
+    Returns ``(markdown_text, row_line_boxes)`` when at least one genuine >=3-column table block
+    (>=3 aligned rows) is present; otherwise ``(None, [])`` so prose/two-column pages keep their
+    exact existing extraction path.
+    """
+    textpage = None
+    try:
+        textpage = page.get_textpage()
+        chars, width = _page_chars(textpage, page, raw)
+        if len(chars) < 18 or width <= 0:
+            return None, []
+
+        heights = [c["y1"] - c["y0"] for c in chars if c["y1"] - c["y0"] > 0]
+        med_h = statistics.median(heights) if heights else 10.0
+
+        # Guard against multi-column prose articles/newsletters (P1-3): when full-height gutters
+        # divide the page into >=2 wide prose columns without aligned numeric table columns,
+        # keep column-wise reading order instead of stitching across column gutters.
+        cols = _split_columns(chars, med_h, width)
+        non_artifact_cols = [c for c in cols if not _is_artifact_column(c, width)]
+        if (
+            len(non_artifact_cols) >= 2
+            and _find_numeric_table_columns(chars, med_h, width, non_artifact_cols) is None
+            and sum(1 for col in non_artifact_cols if _is_prose_reading_column(col, width)) >= 2
+        ):
+            return None, []
+        non_space = [c for c in chars if not c["ch"].isspace() and c["x1"] > c["x0"]]
+        if not non_space:
+            return None, []
+        med_w = statistics.median(c["x1"] - c["x0"] for c in non_space)
+        cell_gap = max(med_w * 1.75, width * 0.018, 6.0)
+
+        ordered = sorted(chars, key=lambda c: -(c["y0"] + c["y1"]) / 2.0)
+        visual_rows: list[list[dict]] = []
+        ref_y = None
+        for c in ordered:
+            yc = (c["y0"] + c["y1"]) / 2.0
+            if ref_y is not None and abs(yc - ref_y) <= 0.55 * med_h:
+                visual_rows[-1].append(c)
+            else:
+                visual_rows.append([c])
+                ref_y = yc
+
+        parsed_rows: list[dict] = []
+        for r_chars in visual_rows:
+            ns = sorted([c for c in r_chars if not c["ch"].isspace()], key=lambda c: c["x0"])
+            if not ns:
+                continue
+            cell_groups: list[list[dict]] = [[ns[0]]]
+            for prev, cur in zip(ns, ns[1:]):
+                if cur["x0"] - prev["x1"] > cell_gap:
+                    cell_groups.append([cur])
+                else:
+                    cell_groups[-1].append(cur)
+            cells = []
+            for cg in cell_groups:
+                txt = _join_line_glyphs(cg).strip()
+                if txt:
+                    cells.append(
+                        {
+                            "x0": min(x["x0"] for x in cg),
+                            "x1": max(x["x1"] for x in cg),
+                            "xc": (min(x["x0"] for x in cg) + max(x["x1"] for x in cg)) / 2.0,
+                            "text": txt,
+                        }
+                    )
+            if not cells:
+                continue
+            full_txt = _join_line_glyphs(sorted(r_chars, key=lambda c: c["x0"])).strip()
+            bbox = (
+                min(x["x0"] for x in ns),
+                min(x["y0"] for x in ns),
+                max(x["x1"] for x in ns),
+                max(x["y1"] for x in ns),
+            )
+            parsed_rows.append({"cells": cells, "full_text": full_txt, "bbox": bbox})
+
+        # Find contiguous runs of multi-cell table rows (allowing wrapped 1-2 cell continuation lines
+        # and 2-row merged headers / summary rows inside the table block).
+        n_rows = len(parsed_rows)
+        is_core = [len(r["cells"]) >= 3 for r in parsed_rows]
+        summary_kws = ("合计", "汇总", "总计", "小计")
+
+        def _is_wrapped_or_aux_table_row(ri: int) -> bool:
+            r = parsed_rows[ri]
+            nc = len(r["cells"])
+            span_w = r["bbox"][2] - r["bbox"][0]
+            if any(kw in r["full_text"] for kw in summary_kws) and nc >= 2:
+                return True
+            # Wrapped cell continuation line (e.g. "容-01") or 2-row sub-header: narrow horizontal span
+            # sitting close below/above a core >=3-cell table row.
+            if 1 <= nc <= 2 and span_w <= width * 0.55 and len(r["full_text"]) <= 28:
+                prev_close = (
+                    ri > 0
+                    and (parsed_rows[ri - 1]["bbox"][1] - r["bbox"][3]) <= med_h * 2.4
+                )
+                next_close = (
+                    ri + 1 < n_rows
+                    and is_core[ri + 1]
+                    and (r["bbox"][1] - parsed_rows[ri + 1]["bbox"][3]) <= med_h * 2.4
+                )
+                return prev_close or next_close
+            return False
+
+        blocks: list[tuple[int, int, bool]] = []
+        idx = 0
+        found_table = False
+        while idx < n_rows:
+            if not is_core[idx]:
+                if (
+                    len(parsed_rows[idx]["cells"]) >= 2
+                    and idx + 2 < n_rows
+                    and (is_core[idx + 1] or is_core[idx + 2])
+                ):
+                    start = idx
+                    idx += 1
+                else:
+                    blocks.append((idx, idx + 1, False))
+                    idx += 1
+                    continue
+            else:
+                start = idx
+
+            end = idx
+            while end < n_rows:
+                if is_core[end] or _is_wrapped_or_aux_table_row(end):
+                    end += 1
+                else:
+                    break
+
+            core_in_span = [parsed_rows[k] for k in range(start, end) if len(parsed_rows[k]["cells"]) >= 3]
+            if len(core_in_span) >= 3:
+                blocks.append((start, end, True))
+                found_table = True
+                idx = end
+                continue
+
+            for k in range(start, end):
+                blocks.append((k, k + 1, False))
+            idx = end
+
+        if not found_table:
+            return None, []
+
+        out_parts: list[str] = []
+        out_boxes: list[dict] = []
+
+        for b_start, b_end, is_tbl in blocks:
+            if not is_tbl:
+                r = parsed_rows[b_start]
+                out_parts.append(r["full_text"])
+                out_boxes.append({"text": r["full_text"], "bbox": r["bbox"]})
+                continue
+
+            span_rows = parsed_rows[b_start:b_end]
+            core_rows = [r for r in span_rows if len(r["cells"]) >= 3]
+
+            # Project narrow cells across all core_rows onto X to discover all true columns
+            # (immune to vertically merged col-0 gaps where 2/3 of rows have N-1 cells!).
+            cand_intervals = sorted(
+                (c["x0"], c["x1"])
+                for r in core_rows
+                for c in r["cells"]
+                if (c["x1"] - c["x0"]) <= width * 0.36
+            )
+            bands: list[list[float]] = []
+            for x0, x1 in cand_intervals:
+                if bands and x0 <= bands[-1][1] + cell_gap * 0.45:
+                    bands[-1][1] = max(bands[-1][1], x1)
+                else:
+                    bands.append([x0, x1])
+            # Drop any wide spanning group-header artifact band if finer sub-bands exist inside it
+            mode_cols = len(bands)
+            if mode_cols < 3:
+                for r in span_rows:
+                    out_parts.append(r["full_text"])
+                    out_boxes.append({"text": r["full_text"], "bbox": r["bbox"]})
+                continue
+            # Secondary prose-block guard (e.g. spanning title above 2-3 prose columns):
+            # table cells rarely end with full-stop sentence punctuation on >=25% of cells.
+            core_cells = [c["text"] for r in core_rows for c in r["cells"] if c["text"]]
+            if (
+                mode_cols <= 3
+                and core_cells
+                and sum(1 for t in core_cells if t[-1:] in "。！？.!?") / len(core_cells) >= 0.25
+            ):
+                for r in span_rows:
+                    out_parts.append(r["full_text"])
+                    out_boxes.append({"text": r["full_text"], "bbox": r["bbox"]})
+                continue
+            col_centers = [(b[0] + b[1]) / 2.0 for b in bands]
+
+            raw_grid: list[list[str]] = []
+            raw_bboxes: list[tuple[float, float, float, float]] = []
+            raw_cell_counts: list[int] = []
+            for r in span_rows:
+                slots = [""] * mode_cols
+                for cell in r["cells"]:
+                    best_ci = min(range(mode_cols), key=lambda ci: abs(cell["xc"] - col_centers[ci]))
+                    escaped = cell["text"].replace("|", r"\|")
+                    slots[best_ci] = (slots[best_ci] + " " + escaped).strip() if slots[best_ci] else escaped
+                raw_grid.append(slots)
+                raw_bboxes.append(r["bbox"])
+                raw_cell_counts.append(len(r["cells"]))
+
+            # 1) Merge optional 2-row grouped header (e.g. Row 0 has cols 0..2 + group title, Row 1 has leaf cols 3..5)
+            row_idx = 0
+            grid: list[list[str]] = []
+            row_bboxes: list[tuple[float, float, float, float]] = []
+            if (
+                len(raw_grid) >= 3
+                and not any(any(ch.isdigit() for ch in c) for c in raw_grid[1] if c)
+                and sum(1 for c in raw_grid[1] if c) < mode_cols
+                and sum(1 for ci in range(mode_cols) if (raw_grid[0][ci] or raw_grid[1][ci])) >= mode_cols - 1
+            ):
+                merged_hdr = [
+                    (raw_grid[1][ci] if raw_grid[1][ci] else raw_grid[0][ci])
+                    for ci in range(mode_cols)
+                ]
+                hb0, hb1 = raw_bboxes[0], raw_bboxes[1]
+                grid.append(merged_hdr)
+                row_bboxes.append((min(hb0[0], hb1[0]), min(hb0[1], hb1[1]), max(hb0[2], hb1[2]), max(hb0[3], hb1[3])))
+                row_idx = 2
+
+            # 2) Fold wrapped 1-2 cell continuation lines (e.g. "容-01") into the preceding row's column slot
+            while row_idx < len(raw_grid):
+                slots = raw_grid[row_idx]
+                bb = raw_bboxes[row_idx]
+                non_empty_cols = [ci for ci, v in enumerate(slots) if v]
+                is_summary = any(kw in "".join(slots) for kw in summary_kws)
+                if (
+                    grid
+                    and len(grid) >= 2  # after header row
+                    and 1 <= len(non_empty_cols) <= 2
+                    and not is_summary
+                    and sum(len(slots[ci]) for ci in non_empty_cols) <= 24
+                ):
+                    for ci in non_empty_cols:
+                        prev_val = grid[-1][ci]
+                        cur_val = slots[ci]
+                        # Join CJK/code continuations without inserting spurious spaces
+                        sep = "" if (not prev_val or ord(prev_val[-1]) > 127 or ord(cur_val[0]) > 127 or cur_val.startswith("-")) else " "
+                        grid[-1][ci] = prev_val + sep + cur_val
+                    pb = row_bboxes[-1]
+                    row_bboxes[-1] = (min(pb[0], bb[0]), min(pb[1], bb[1]), max(pb[2], bb[2]), max(pb[3], bb[3]))
+                else:
+                    grid.append(slots)
+                    row_bboxes.append(bb)
+                row_idx += 1
+
+            # Recover vertically merged category column (column 0): LibreOffice/Word PDFs emit
+            # the merged master text on either the top row or the vertically centered middle row
+            # of the merged group while leaving column 0 empty on sibling data rows.
+            data_start = 1
+            data_end = len(grid)
+            if data_end > data_start and any(kw in "".join(grid[-1]) for kw in summary_kws):
+                data_end -= 1
+
+            # Backward-fill leading empty col-0 slots before the first centered label (bounded <=3 rows),
+            # then forward-fill subsequent empty col-0 slots.
+            first_nonempty = next(
+                (ri for ri in range(data_start, data_end) if grid[ri][0].strip()),
+                None,
+            )
+            if first_nonempty is not None and first_nonempty - data_start <= 3:
+                for ri in range(data_start, first_nonempty):
+                    if grid[ri][1].strip():
+                        grid[ri][0] = grid[first_nonempty][0]
+            last_cat = ""
+            for ri in range(data_start, data_end):
+                if grid[ri][0].strip():
+                    last_cat = grid[ri][0]
+                elif last_cat and any(c.strip() for c in grid[ri][1:]):
+                    grid[ri][0] = last_cat
+
+            md_lines = ["| " + " | ".join(grid[0]) + " |"]
+            md_lines.append("| " + " | ".join("---" for _ in range(mode_cols)) + " |")
+            out_boxes.append({"text": md_lines[0], "bbox": row_bboxes[0]})
+            for r_slots, r_bb in zip(grid[1:], row_bboxes[1:]):
+                ln = "| " + " | ".join(r_slots) + " |"
+                md_lines.append(ln)
+                out_boxes.append({"text": ln, "bbox": r_bb})
+            out_parts.append("\n".join(md_lines))
+
+        if not any(ln.startswith("| ") for part in out_parts for ln in part.splitlines()):
+            return None, []
+        return "\n\n".join(out_parts), out_boxes
+    except Exception:
+        logger.debug("PDF markdown table reconstruction skipped", exc_info=True)
+        return None, []
+    finally:
+        _close_pdfium_resource(textpage)
+
+
+def _propagate_cross_page_table_headers(texts: list[str], classes: list[str]) -> list[str]:
+    """Propagate a page-ending Markdown pipe table's header onto the next page's continuation table (任务206/A112)."""
+    if len(texts) < 2:
+        return texts
+    sep_re = re.compile(r"^\|\s*(?::?-{2,}:?\s*\|\s*)+$")
+
+    def _pipe_cols(line: str) -> list[str]:
+        s = line.strip()
+        if not (s.startswith("|") and s.endswith("|")):
+            return []
+        return [c.strip() for c in re.split(r"(?<!\\)\|", s)[1:-1]]
+
+    active_header: tuple[int, str, str, list[str]] | None = None
+    out = list(texts)
+
+    for i, (txt, cls) in enumerate(zip(out, classes)):
+        if cls != "text" or not txt.strip():
+            active_header = None
+            continue
+        lines = txt.splitlines()
+        # Check if this page starts with (or after 1 short running-title/续表 line) a pipe table
+        first_pipe_idx = None
+        for li, ln in enumerate(lines[:4]):
+            s = ln.strip()
+            if not s:
+                continue
+            if s.startswith("|") and s.endswith("|"):
+                first_pipe_idx = li
+                break
+            if len(s) > 45 and "续表" not in s:
+                break
+
+        if (
+            active_header is not None
+            and first_pipe_idx is not None
+            and first_pipe_idx + 1 < len(lines)
+            and sep_re.match(lines[first_pipe_idx + 1].strip())
+        ):
+            prev_ncols, prev_hdr_line, prev_sep_line, prev_hdr_cells = active_header
+            cur_first_cells = _pipe_cols(lines[first_pipe_idx])
+            # Continuation table without repeated header: column count matches and row 0 looks like data (not header)
+            if (
+                len(cur_first_cells) == prev_ncols
+                and cur_first_cells != prev_hdr_cells
+                and any(any(ch.isdigit() for ch in cell) for cell in cur_first_cells)
+            ):
+                # Demote lines[first_pipe_idx] back to data row and prepend Page i's real header + separator!
+                rebuilt = (
+                    lines[:first_pipe_idx]
+                    + [prev_hdr_line, prev_sep_line, lines[first_pipe_idx]]
+                    + lines[first_pipe_idx + 2 :]
+                )
+                out[i] = "\n".join(rebuilt)
+                lines = rebuilt
+
+        # Record the last pipe table on this page if it reaches near the bottom of the page
+        last_pipe_end = None
+        for li in range(len(lines) - 1, -1, -1):
+            if not lines[li].strip():
+                continue
+            if lines[li].strip().startswith("|") and lines[li].strip().endswith("|"):
+                last_pipe_end = li
+            break
+
+        if last_pipe_end is not None:
+            tbl_start = last_pipe_end
+            while tbl_start > 0 and lines[tbl_start - 1].strip().startswith("|"):
+                tbl_start -= 1
+            if tbl_start + 1 <= last_pipe_end and sep_re.match(lines[tbl_start + 1].strip()):
+                hdr_cells = _pipe_cols(lines[tbl_start])
+                if len(hdr_cells) >= 3:
+                    active_header = (
+                        len(hdr_cells),
+                        lines[tbl_start].strip(),
+                        lines[tbl_start + 1].strip(),
+                        hdr_cells,
+                    )
+                    continue
+        active_header = None
+
+    return out
+
+
+def _render_page_bgr_for_ocr(page, scale: float, max_edge: int):
+    """Render a document-sized scanned PDF page to a clamped BGR ndarray inside _PDFIUM_LOCK (P1-2)."""
+    import numpy as np
+
+    bmp = None
+    try:
+        eff_scale = _effective_scale(page, max(scale, 200.0 / 72.0), max_edge)
+        bmp = page.render(scale=eff_scale)
+        pil_img = bmp.to_pil().convert("RGB")
+        rgb = np.asarray(pil_img, dtype=np.uint8)
+        return rgb[:, :, ::-1].copy()
+    except Exception:
+        logger.debug("render scanned PDF page for local OCR failed", exc_info=True)
+        return None
+    finally:
+        _close_pdfium_resource(bmp)
 
 
 def _plain_is_well_formed(plain: str) -> bool:
@@ -2257,10 +2681,9 @@ class PDFParser(BaseParser):
             return stream
 
         try:
-            with _PDFIUM_LOCK:
-                document, scanned_indices = self._route_locked(
-                    content, include_scanned_images=False
-                )
+            document, scanned_indices = self._prepare_routed_pdf(
+                content, include_scanned_images=False
+            )
         except Exception:
             logger.exception(
                 "PDFParser: per-page streaming preparation failed for %s; "
@@ -2299,17 +2722,42 @@ class PDFParser(BaseParser):
         )
 
     def _route(self, content: bytes) -> Document:
-        # Serialize all pdfium work: see _PDFIUM_LOCK. Holding it for the whole
-        # route (both the text pass and the render pass) is what prevents the
-        # concurrent-upload deadlock; the trailing markdown assembly is cheap
-        # pure-Python so keeping it inside the lock costs nothing meaningful.
-        with _PDFIUM_LOCK:
-            document, _scanned_indices = self._route_locked(content)
+        document, _scanned_indices = self._prepare_routed_pdf(
+            content, include_scanned_images=True
+        )
         return document
 
-    def _route_locked(
+    def _prepare_routed_pdf(
         self, content: bytes, *, include_scanned_images: bool = True
     ) -> tuple[Document, list[int]]:
+        # Hold _PDFIUM_LOCK strictly for pypdfium2 extraction/rendering; run CPU-bound
+        # RapidOCR outside _PDFIUM_LOCK so concurrent PDF uploads never block on OCR (P1-2).
+        with _PDFIUM_LOCK:
+            state = self._extract_pdf_locked(
+                content, include_scanned_images=include_scanned_images
+            )
+
+        scanned_ocr_lines: dict[int, list[dict]] = {}
+        pending_ocr_bgr: dict = state.pop("pending_ocr_bgr", {})
+        if pending_ocr_bgr:
+            from docreader.parser.image_preprocess import ocr_scanned_page_lines
+
+            for page_idx in sorted(list(pending_ocr_bgr.keys())):
+                bgr = pending_ocr_bgr.pop(page_idx)
+                try:
+                    lines = ocr_scanned_page_lines(bgr)
+                    if lines:
+                        scanned_ocr_lines[page_idx] = lines
+                except Exception:
+                    logger.debug(
+                        "local scanned PDF OCR failed on page %d", page_idx, exc_info=True
+                    )
+
+        return self._assemble_routed_document(state, scanned_ocr_lines)
+
+    def _extract_pdf_locked(
+        self, content: bytes, *, include_scanned_images: bool = True
+    ) -> dict:
         import pypdfium2 as pdfium
         import pypdfium2.raw as pdfium_r
 
@@ -2328,6 +2776,7 @@ class PDFParser(BaseParser):
             vector_clips: dict = {}
             line_boxes: dict = {}
             geometries: dict = {}
+            pending_ocr_bgr: dict = {}
             for i in range(page_count):
                 page = pdf[i]
                 try:
@@ -2335,9 +2784,16 @@ class PDFParser(BaseParser):
                     plain = _extract_page_text(page)
                     ratio = _page_image_area_ratio(page, pdfium_r)
                     cls = _classify_page(ratio, len(plain.strip()))
+                    table_md, table_boxes = (None, [])
+                    if cls == "text" and LAYOUT_ORDERING:
+                        table_md, table_boxes = _reconstruct_pdf_markdown_tables(
+                            page, pdfium_r
+                        )
                     # Layout reconstruction only pays off (and is only spent) on
                     # native text pages; scanned pages are rendered, not read.
-                    if cls == "text" and LAYOUT_ORDERING:
+                    if cls == "text" and table_md is not None:
+                        text = table_md
+                    elif cls == "text" and LAYOUT_ORDERING:
                         plain_well_formed = _plain_is_well_formed(plain)
                         if plain_well_formed and not _page_has_filtered_text(
                             page, pdfium_r
@@ -2378,17 +2834,29 @@ class PDFParser(BaseParser):
                                 images[ref_path] = b64
                     text = _postprocess_pdf_text(text)
                     if cls == "text" and SOURCE_BOXES:
-                        line_boxes[i] = _page_line_boxes(page, pdfium_r)
+                        line_boxes[i] = table_boxes if table_boxes else _page_line_boxes(page, pdfium_r)
                     if cls == "text" and vector_clips.get(i):
                         text = _inject_figure_markdown_before_captions(
                             text, vector_clips[i]
                         )
+                    if (
+                        cls == "scanned"
+                        and SCANNED_PDF_LOCAL_OCR
+                        and geometries[i] is not None
+                        and min(geometries[i].width, geometries[i].height) >= SCANNED_OCR_MIN_PAGE_PT
+                    ):
+                        bgr = _render_page_bgr_for_ocr(
+                            page, scale, CONFIG.pdf_render_max_edge
+                        )
+                        if bgr is not None:
+                            pending_ocr_bgr[i] = bgr
                 finally:
                     _close_pdfium_resource(page)
                 texts.append(text)
                 classes.append(cls)
 
             texts = _strip_repeating_lines(texts, classes)
+            texts = _propagate_cross_page_table_headers(texts, classes)
             scanned_indices = [i for i, c in enumerate(classes) if c == "scanned"]
 
             # Pass 2: render only the scanned pages (heavy work, rate-limited).
@@ -2420,6 +2888,34 @@ class PDFParser(BaseParser):
         finally:
             _close_pdfium_resource(pdf)
 
+        return {
+            "base_name": base_name,
+            "page_count": page_count,
+            "texts": texts,
+            "classes": classes,
+            "scanned_indices": scanned_indices,
+            "vector_clips": vector_clips,
+            "line_boxes": line_boxes,
+            "geometries": geometries,
+            "embedded": embedded,
+            "images": images,
+            "pending_ocr_bgr": pending_ocr_bgr,
+        }
+
+    def _assemble_routed_document(
+        self, state: dict, scanned_ocr_lines: dict[int, list[dict]]
+    ) -> tuple[Document, list[int]]:
+        base_name = state["base_name"]
+        page_count = state["page_count"]
+        texts = state["texts"]
+        classes = state["classes"]
+        scanned_indices = state["scanned_indices"]
+        vector_clips = state["vector_clips"]
+        line_boxes = state["line_boxes"]
+        geometries = state["geometries"]
+        embedded = state["embedded"]
+        images = state["images"]
+
         # Assemble markdown in reading order, recording where each page's
         # text lands so citations can point back at the page (and paragraph).
         embedded_count = 0
@@ -2441,12 +2937,33 @@ class PDFParser(BaseParser):
         for i in range(page_count):
             page_only = {"type": "pdf", "page": i + 1, "mapping": "exact"}
             if classes[i] == "scanned":
+                ocr_items = scanned_ocr_lines.get(i)
+                if ocr_items:
+                    ocr_text = "\n".join(item["text"] for item in ocr_items if item.get("text"))
+                    if ocr_text.strip():
+                        ocr_start = place(ocr_text)
+                        cur_pos = ocr_start
+                        for li_idx, item in enumerate(ocr_items):
+                            ln_t = item.get("text") or ""
+                            if not ln_t:
+                                continue
+                            loc = {
+                                "type": "pdf",
+                                "page": i + 1,
+                                "mapping": "exact",
+                                "bbox": item["bbox"],
+                                "source_id": f"pdf:{i + 1}:ocr:{li_idx}",
+                            }
+                            source_blocks.append(
+                                {"start": cur_pos, "end": cur_pos + len(ln_t), "locator": loc}
+                            )
+                            cur_pos += len(ln_t) + 1  # +1 for "\n"
                 page_filename = f"{base_name}_page_{i+1}.jpg"
                 image_source_types[f"images/{page_filename}"] = "scanned_pdf"
                 part = f"![{page_filename}](images/{page_filename})"
                 start = place(part)
                 source_blocks.append(
-                    {"start": start, "end": start + len(part), "locator": page_only}
+                    {"start": start, "end": start + len(part), "locator": dict(page_only)}
                 )
             else:
                 stripped = texts[i].strip()

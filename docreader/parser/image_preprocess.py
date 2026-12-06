@@ -377,6 +377,146 @@ def rec_score(img):
         return 0.0, 0
 
 
+def suppress_red_seal_and_watermark(bgr: "np.ndarray") -> "np.ndarray":
+    """Colorimetrically lift red official seals and faint neutral watermarks while preserving underlying black text strokes (任务206/A112)."""
+    if bgr is None or bgr.ndim != 3 or bgr.shape[2] != 3:
+        return bgr
+    out = bgr.copy()
+    b = out[:, :, 0].astype(np.int16)
+    g = out[:, :, 1].astype(np.int16)
+    r = out[:, :, 2].astype(np.int16)
+
+    # 1. Red official seal mask: high red dominance (R - max(G, B) >= 26 and R >= 105).
+    # Under alpha-blended red ink over white paper vs black text, the red channel R stays
+    # bright (~210-245) over paper and drops (~130-185) over underlying dark text strokes.
+    max_gb = np.maximum(g, b)
+    seal_mask = (r >= 105) & ((r - max_gb) >= 26)
+    if np.any(seal_mask):
+        r_seal = r[seal_mask].astype(np.float32)
+        r_paper = float(np.clip(np.percentile(r_seal, 92), 190.0, 248.0))
+        floor = r_paper - 88.0
+        rec = np.clip((r_seal - floor) * (255.0 / 88.0), 18.0, 255.0).astype(np.uint8)
+        out[seal_mask, 0] = rec
+        out[seal_mask, 1] = rec
+        out[seal_mask, 2] = rec
+
+    # 2. Faint neutral grey watermark suppression (leaves dark/mid text anti-aliasing < 192 intact)
+    min_rgb = np.minimum(np.minimum(r, g), b)
+    max_rgb = np.maximum(np.maximum(r, g), b)
+    wm_mask = (~seal_mask) & (min_rgb >= 198) & ((max_rgb - min_rgb) <= 18)
+    if np.any(wm_mask):
+        out[wm_mask] = 252
+    return out
+
+
+def ocr_scanned_page_lines(bgr: "np.ndarray") -> list[dict]:
+    """Run red-seal/watermark suppression + gentle deskew + RapidOCR and return ordered lines with normalized [0..1] bbox."""
+    if bgr is None or bgr.size == 0:
+        return []
+    h_orig, w_orig = bgr.shape[:2]
+    if h_orig < 64 or w_orig < 64:
+        return []
+
+    cleaned = suppress_red_seal_and_watermark(bgr)
+    work_img = cleaned
+    inv_mat = None
+
+    try:
+        first_res = _engine()(cleaned, use_cls=True)
+    except Exception:
+        logger.warning("RapidOCR failed on scanned page", exc_info=True)
+        return []
+
+    res = first_res
+    try:
+        first_boxes = getattr(first_res, "boxes", None)
+        first_scores = getattr(first_res, "scores", None)
+        if first_boxes is not None and first_scores is not None and len(first_boxes) > 0:
+            probe_items = [
+                (np.array(b, "float32"), float(s))
+                for b, s in zip(first_boxes, first_scores)
+                if float(s) >= MIN_SCORE
+            ]
+            if len(probe_items) >= 3:
+                theta = dominant_angle(probe_items)
+                # Small-to-moderate scanner skew (-18..+18 deg around horizontal):
+                # only re-run OCR when affine deskew is actually needed.
+                skew = wrap90(theta)
+                if 0.55 <= abs(skew) <= 18.0:
+                    center = (w_orig / 2.0, h_orig / 2.0)
+                    mat = cv2.getRotationMatrix2D(center, skew, 1.0)
+                    work_img = cv2.warpAffine(
+                        cleaned,
+                        mat,
+                        (w_orig, h_orig),
+                        flags=cv2.INTER_LINEAR,
+                        borderMode=cv2.BORDER_CONSTANT,
+                        borderValue=(255, 255, 255),
+                    )
+                    inv_mat = cv2.invertAffineTransform(mat)
+                    res = _engine()(work_img, use_cls=True)
+    except Exception:
+        logger.debug("scanned page deskew skipped", exc_info=True)
+        res = first_res
+        inv_mat = None
+
+    boxes = getattr(res, "boxes", None)
+    txts = getattr(res, "txts", None)
+    scores = getattr(res, "scores", None)
+    if res is None or boxes is None or txts is None or scores is None or len(boxes) == 0:
+        return []
+
+    raw_items: list[dict] = []
+    for box, txt, sc in zip(res.boxes, res.txts, res.scores):
+        if float(sc) < 0.38 or not (txt or "").strip():
+            continue
+        pts = np.asarray(box, dtype=np.float32).reshape(-1, 2)
+        wx0, wy0 = float(pts[:, 0].min()), float(pts[:, 1].min())
+        wx1, wy1 = float(pts[:, 0].max()), float(pts[:, 1].max())
+        if inv_mat is not None:
+            orig_pts = cv2.transform(pts.reshape(-1, 1, 2), inv_mat).reshape(-1, 2)
+        else:
+            orig_pts = pts
+        ox0 = float(np.clip(orig_pts[:, 0].min() / w_orig, 0.0, 1.0))
+        oy0 = float(np.clip(orig_pts[:, 1].min() / h_orig, 0.0, 1.0))
+        ox1 = float(np.clip(orig_pts[:, 0].max() / w_orig, 0.0, 1.0))
+        oy1 = float(np.clip(orig_pts[:, 1].max() / h_orig, 0.0, 1.0))
+        if ox1 <= ox0 or oy1 <= oy0:
+            continue
+        raw_items.append(
+            {
+                "text": txt.strip(),
+                "wyc": (wy0 + wy1) / 2.0,
+                "wh": max(1.0, wy1 - wy0),
+                "wx0": wx0,
+                "bbox": [round(ox0, 4), round(oy0, 4), round(ox1, 4), round(oy1, 4)],
+            }
+        )
+
+    if not raw_items:
+        return []
+
+    med_h = float(np.median([it["wh"] for it in raw_items]))
+    raw_items.sort(key=lambda it: (it["wyc"], it["wx0"]))
+    merged_rows: list[list[dict]] = []
+    for it in raw_items:
+        if merged_rows and abs(it["wyc"] - merged_rows[-1][0]["wyc"]) <= 0.52 * med_h:
+            merged_rows[-1].append(it)
+        else:
+            merged_rows.append([it])
+
+    out_lines: list[dict] = []
+    for grp in merged_rows:
+        grp.sort(key=lambda it: it["wx0"])
+        line_txt = " ".join(it["text"] for it in grp).strip()
+        bx0 = min(it["bbox"][0] for it in grp)
+        by0 = min(it["bbox"][1] for it in grp)
+        bx1 = max(it["bbox"][2] for it in grp)
+        by1 = max(it["bbox"][3] for it in grp)
+        out_lines.append({"text": line_txt, "bbox": [bx0, by0, bx1, by1]})
+    return out_lines
+
+
 def preprocess(bgr: "np.ndarray") -> dict:
     """Straighten and crop one photographed page (R22 end to end).
 

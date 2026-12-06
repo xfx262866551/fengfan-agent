@@ -49,6 +49,11 @@ type ZeroTrustIdentityBridge interface {
 	ResolveCaller(ctx context.Context, channel *IMChannel, msg *IncomingMessage) IdentityResolution
 }
 
+// KBWriteTierChecker 窄接口：在 IM 渠道自动把聊天附件落入 channel.KnowledgeBaseID 前校验调用者真实层级写权限（任务204 P0-1）。
+type KBWriteTierChecker interface {
+	CheckWritableForKB(ctx context.Context, kbID string, kbTenantID uint64) (bool, error)
+}
+
 // resolveOnlyAdapter adapts a bare resolve function to the bridge port (test/legacy compatibility).
 type resolveOnlyAdapter struct {
 	resolve func(ctx context.Context, source, externalUserID string) string

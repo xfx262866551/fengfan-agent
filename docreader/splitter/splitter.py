@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field, PrivateAttr
 from docreader.splitter.header_hook import (
     HeaderTracker,
     header_column_mismatch,
+    is_bare_structural_heading,
 )
 from docreader.utils.split import split_by_char, split_by_sep
 
@@ -129,6 +130,12 @@ class TextSplitter(BaseModel, Generic[T]):
         if text == "":
             return []
 
+        # Reset header tracking state per document so reusing a TextSplitter instance
+        # never leaks headings from a previous document (P1-4).
+        self.header_hook = HeaderTracker(
+            header_hook_configs=self.header_hook.header_hook_configs
+        )
+
         # Step 1: Split text by separators recursively
         splits = self._split(text)
         # Step 2: Extract protected content positions
@@ -224,9 +231,19 @@ class TextSplitter(BaseModel, Generic[T]):
                     f"larger than chunk size {self.chunk_size}.",
                 )
 
-            # Update header tracking with current split
+            # Update header tracking: capture active headers BEFORE applying a new split's
+            # chapter/section transition so continuation sub-items inherit the right parent clause,
+            # while a split that itself opens a new chapter uses the updated state.
+            pre_headers = self.header_hook.get_headers()
             self.header_hook.update(split)
-            if self.header_hook.header_ended_this_unit and len(cur_chunk) > 0:
+            has_body_prose = any(
+                e > s and not is_bare_structural_heading(txt)
+                for s, e, txt in cur_chunk
+            )
+            if (
+                self.header_hook.header_ended_this_unit
+                or (has_body_prose and is_bare_structural_heading(split))
+            ) and any(e > s for s, e, _ in cur_chunk):
                 chunks.append(
                     (
                         cur_chunk[0][0],
@@ -236,7 +253,10 @@ class TextSplitter(BaseModel, Generic[T]):
                 )
                 cur_chunk = []
                 cur_len = 0
-            cur_headers = self.header_hook.get_headers()
+            post_headers = self.header_hook.get_headers()
+            # If the current split opens a brand-new chapter/section, do not prepend stale clause headers;
+            # otherwise if it's a continuation split without its own heading, post_headers == pre_headers.
+            cur_headers = post_headers if post_headers != pre_headers else pre_headers
             cur_headers_len = self.len_function(cur_headers)
 
             # If headers are too large, skip them to avoid oversized chunks
@@ -250,8 +270,20 @@ class TextSplitter(BaseModel, Generic[T]):
             # Check if adding this split would exceed chunk size
             # If so, finalize current chunk and start a new one with overlap
             if cur_len + split_len + cur_headers_len > self.chunk_size:
-                # Finalize the previous chunk if it has content
-                if len(cur_chunk) > 0:
+                # Prevent orphan trailing bare headings (e.g. "第三章 ...") at the tail of a chunk:
+                # detach trailing bare heading splits so they start the next chunk with their body,
+                # while always retaining at least one real span (end > start) in cur_chunk (P1-4).
+                carried_headings: List[Tuple[int, int, str]] = []
+                real_piece_count = sum(1 for s, e, _ in cur_chunk if e > s)
+                while real_piece_count > 1 and is_bare_structural_heading(cur_chunk[-1][2]):
+                    popped = cur_chunk.pop()
+                    cur_len -= self.len_function(popped[2])
+                    if popped[1] > popped[0]:
+                        real_piece_count -= 1
+                    carried_headings.insert(0, popped)
+
+                # Finalize the previous chunk if it still holds at least one real text span
+                if any(e > s for s, e, _ in cur_chunk):
                     chunks.append(
                         (
                             cur_chunk[0][0],  # Start position of first element
@@ -260,13 +292,21 @@ class TextSplitter(BaseModel, Generic[T]):
                         )
                     )
 
+                # When a structural heading boundary occurs (either via detached bare headings
+                # or a new heading inside `split`), drop stale previous-section overlap so the
+                # new section's breadcrumb is never prepended above previous-section prose (P1-4).
+                if carried_headings or post_headers != pre_headers:
+                    cur_chunk = []
+                    cur_len = 0
+
                 # Start a new chunk with overlap from previous chunk
                 # Keep popping off the first element of the previous chunk until:
                 #   1. the current chunk length is less than chunk overlap
                 #   2. the total length is less than chunk size
+                carried_len = sum(self.len_function(h[2]) for h in carried_headings)
                 while cur_chunk and (
                     cur_len > self.chunk_overlap
-                    or cur_len + split_len + cur_headers_len > self.chunk_size
+                    or cur_len + carried_len + split_len + cur_headers_len > self.chunk_size
                 ):
                     # Remove the first element to reduce overlap.
                     # If the first element is a prepended header (start==end), also remove it.
@@ -279,14 +319,19 @@ class TextSplitter(BaseModel, Generic[T]):
                         first_chunk = cur_chunk.pop(0)
                         cur_len -= self.len_function(first_chunk[2])
 
+                for h_item in carried_headings:
+                    cur_chunk.append(h_item)
+                    cur_len += self.len_function(h_item[2])
+
                 # Prepend headers to new chunk if:
                 # 1. Headers exist
                 # 2. Headers + split fit in chunk size
-                # 3. Headers are not already in the split
+                # 3. Headers are not already in the split or carried headings
+                combined_existing = "".join(c[2] for c in cur_chunk) + split
                 if (
                     cur_headers
-                    and split_len + cur_headers_len < self.chunk_size
-                    and cur_headers not in split
+                    and cur_len + split_len + cur_headers_len <= self.chunk_size
+                    and cur_headers.strip() not in combined_existing
                     and not header_column_mismatch(cur_headers, split)
                 ):
                     next_start = cur_chunk[0][0] if cur_chunk else cur_start

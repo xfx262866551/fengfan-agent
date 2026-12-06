@@ -322,9 +322,11 @@ type Service struct {
 	oauthManager *mcppkg.OAuthManager
 
 	// identityBridge 渠道身份桥（M2 任务15/16 & 阶段11a 任务204）：外部 ID → 内部在职员工与实时部门角色。
-	// nil = 未接线，走上游合成用户（向后兼容）。
-	identityBridge IdentityBridge
-	auditLogger    interfaces.AuditLogService
+	// nil = 未接线，走上游合成用户（向后兼容）。均经 s.mu 保护并发读写。
+	identityBridge   IdentityBridge
+	auditLogger      interfaces.AuditLogService
+	kbWriteChecker   KBWriteTierChecker
+	deniedAuditDedup sync.Map // key: channelID:extUserID:reason -> time.Time
 
 	// streamManager writes/reads QA events for distributed stop detection,
 	// consistent with the web StopSession mechanism. May be nil in Lite mode
@@ -468,12 +470,41 @@ func withIMIdentity(ctx context.Context, channel *IMChannel, msg *IncomingMessag
 // SetIdentityBridge wires the channel identity bridge (M2 任务15/16 & 任务204).
 // Passing nil keeps the upstream synthetic-identity behavior.
 func (s *Service) SetIdentityBridge(bridge IdentityBridge) {
+	s.mu.Lock()
 	s.identityBridge = bridge
+	s.mu.Unlock()
 }
 
 // SetAuditLogger wires the enterprise audit log service for zero-trust IM denials (任务204/A110).
 func (s *Service) SetAuditLogger(audit interfaces.AuditLogService) {
+	s.mu.Lock()
 	s.auditLogger = audit
+	s.mu.Unlock()
+}
+
+// SetKBWriteChecker wires the enterprise KB write-tier gate so non-admin IM users cannot pollute channel KBs (任务204 P0-1).
+func (s *Service) SetKBWriteChecker(checker KBWriteTierChecker) {
+	s.mu.Lock()
+	s.kbWriteChecker = checker
+	s.mu.Unlock()
+}
+
+func (s *Service) getIdentityBridge() IdentityBridge {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.identityBridge
+}
+
+func (s *Service) getAuditLogger() interfaces.AuditLogService {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.auditLogger
+}
+
+func (s *Service) getKBWriteChecker() KBWriteTierChecker {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.kbWriteChecker
 }
 
 func (s *Service) recordIMAccessDenied(
@@ -482,7 +513,8 @@ func (s *Service) recordIMAccessDenied(
 	msg *IncomingMessage,
 	res IdentityResolution,
 ) {
-	if s == nil || s.auditLogger == nil || channel == nil {
+	audit := s.getAuditLogger()
+	if s == nil || audit == nil || channel == nil {
 		return
 	}
 	platform := channel.Platform
@@ -495,6 +527,16 @@ func (s *Service) recordIMAccessDenied(
 		extUID = sanitizeIMAuditIdent(msg.UserID)
 		chatType = string(msg.ChatType)
 	}
+	// 60s 滑窗去重，防止群内未绑定成员刷屏打满 audit_logs（P2-1）
+	dedupKey := fmt.Sprintf("%s:%s:%s", channel.ID, extUID, res.DenyReason)
+	now := time.Now()
+	if prev, ok := s.deniedAuditDedup.Load(dedupKey); ok {
+		if prevTime, ok2 := prev.(time.Time); ok2 && now.Sub(prevTime) < time.Minute {
+			return
+		}
+	}
+	s.deniedAuditDedup.Store(dedupKey, now)
+
 	details, err := json.Marshal(map[string]any{
 		"platform":         platform,
 		"channel_id":       channel.ID,
@@ -505,7 +547,7 @@ func (s *Service) recordIMAccessDenied(
 	if err != nil {
 		return
 	}
-	if err := s.auditLogger.Log(ctx, &types.AuditLog{
+	if err := audit.Log(ctx, &types.AuditLog{
 		TenantID:    channel.TenantID,
 		ActorUserID: res.UserID,
 		Action:      types.AuditActionIMAccessDenied,
@@ -1818,10 +1860,11 @@ func (s *Service) HandleMessage(ctx context.Context, msg *IncomingMessage, chann
 	}
 
 	// Rate limit: enforce per-user sliding window to prevent abuse.
-	// Slash-commands (/stop, /clear, etc.) bypass rate limiting so the user
-	// always retains control over the bot even under heavy messaging.
-	isCommand := s.cmdRegistry.IsRegistered(msg.Content)
-	if !isCommand {
+	// Only /stop bypasses rate limiting so a user can always abort an in-flight stream;
+	// /search, /info, etc. remain rate-limited so unmapped group users cannot spam DB queries.
+	parsedCmd, _, hasCmd := s.cmdRegistry.Parse(msg.Content)
+	isStopCmd := hasCmd && parsedCmd != nil && parsedCmd.Name() == "stop"
+	if !isStopCmd {
 		rateLimitKey := makeUserKey(channelID, msg.UserID, msg.ChatID, threadID)
 		if !s.rateLimiter.Allow(ctx, rateLimitKey, s.rateLimitMax) {
 			logger.Warnf(ctx, "[IM] Rate limited: channel=%s user=%s chat=%s", channelID, msg.UserID, msg.ChatID)
@@ -1873,7 +1916,7 @@ func (s *Service) HandleMessage(ctx context.Context, msg *IncomingMessage, chann
 	}
 	sessionCtx := context.WithValue(ctx, types.TenantInfoContextKey, tenant)
 	var identityRes IdentityResolution
-	sessionCtx, identityRes = EvaluateIMCaller(ctx, s.identityBridge, channel, msg, sessionCtx, tenant)
+	sessionCtx, identityRes = EvaluateIMCaller(ctx, s.getIdentityBridge(), channel, msg, sessionCtx, tenant)
 	if !identityRes.Allowed {
 		logger.Warnf(ctx, "[IM] Zero-trust gate denied access: channel=%s platform=%s ext_user=%s user=%s reason=%s",
 			channelID, msg.Platform, sanitizeIMAuditIdent(msg.UserID), identityRes.UserID, identityRes.DenyReason)
@@ -2234,10 +2277,14 @@ func (s *Service) handleCommand(
 		agentName = customAgent.Name
 	}
 
+	effectiveTenantID := channel.TenantID
+	if ctxTenantID, ok := types.TenantIDFromContext(ctx); ok && ctxTenantID != 0 {
+		effectiveTenantID = ctxTenantID
+	}
 	cmdCtx := &CommandContext{
 		Incoming:          msg,
 		Session:           channelSession,
-		TenantID:          channel.TenantID,
+		TenantID:          effectiveTenantID,
 		AgentName:         agentName,
 		CustomAgent:       customAgent,
 		ChannelOutputMode: channel.OutputMode,
@@ -3559,6 +3606,16 @@ func fileMessageQAContent(msg *IncomingMessage) string {
 func (s *Service) processDownloadedFileToKnowledgeBase(ctx context.Context, channel *IMChannel, file *imDownloadedAttachment) {
 	kbID := channel.KnowledgeBaseID
 	tenantID := channel.TenantID
+
+	// 任务204 P0-1：在将聊天附件自动落入渠道知识库前，使用未被覆盖的调用者真实身份校验层级写门禁。
+	// 普通员工（Viewer/Contributor）或跨部门员工在群内发文件仅作当轮对话附件，严禁静默写入部门库/企业库。
+	if wChecker := s.getKBWriteChecker(); wChecker != nil {
+		writable, wErr := wChecker.CheckWritableForKB(ctx, kbID, tenantID)
+		if wErr != nil || !writable {
+			logger.Infof(ctx, "[IM] Skipping KB file ingestion: caller lacks write permission (kb=%s err=%v)", kbID, wErr)
+			return
+		}
+	}
 
 	// Build context with tenant info for the knowledge service
 	tenant, err := s.tenantService.GetTenantByID(ctx, tenantID)

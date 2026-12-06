@@ -126,8 +126,9 @@ RUN apt-get update && \
 # Then switch to mirror if specified and install other packages
 RUN if [ -n "$APK_MIRROR_ARG" ]; then \
         sed -i "s@deb.debian.org@${APK_MIRROR_ARG}@g" /etc/apt/sources.list.d/debian.sources; \
+    else \
+        sed -i "s@http://@https://@g" /etc/apt/sources.list.d/debian.sources; \
     fi && \
-    sed -i "s@http://@https://@g" /etc/apt/sources.list.d/debian.sources && \
     apt-get -o Acquire::Retries=3 -o Acquire::http::Pipeline-Depth=0 update && \
     apt-get -o Acquire::Retries=3 -o Acquire::http::Pipeline-Depth=0 install -y --fix-missing --no-install-recommends \
         build-essential postgresql-client default-mysql-client tzdata sed curl bash vim wget \

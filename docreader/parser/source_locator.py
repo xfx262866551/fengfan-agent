@@ -130,6 +130,24 @@ def _numeric_safe_matches(text: str, key: str) -> List[int]:
     return out
 
 
+def _whole_line_norm_hits(page_text: str, pos: List[int], occ_list: List[int], key_len: int) -> List[int]:
+    """Return occurrences where the entire source line in ``page_text`` normalizes to ``key``."""
+    exact: List[int] = []
+    n_text = len(page_text)
+    for hit in occ_list:
+        if hit + key_len > len(pos):
+            continue
+        ch_start = pos[hit]
+        ch_end = pos[hit + key_len - 1] + 1
+        line_start = page_text.rfind("\n", 0, ch_start) + 1
+        line_end = page_text.find("\n", ch_end)
+        if line_end < 0:
+            line_end = n_text
+        if len(normalize(page_text[line_start:line_end])) == key_len:
+            exact.append(hit)
+    return exact
+
+
 def locate_lines(
     page_text: str,
     line_texts: Sequence[str],
@@ -151,14 +169,27 @@ def locate_lines(
     cursor = 0
     counts = Counter(normalize(line) for line in line_texts)
     occurrences = {key: _numeric_safe_matches(norm, key) for key in counts}
+    used_hits: set[int] = set()
     for idx, line in enumerate(line_texts):
         key = normalize(line)
-        if len(unicodedata.normalize("NFC", key)) < _MIN_KEY_CHARS or len(occurrences[key]) != counts[key] or (
-            _key_weight(key) < _SHORT_KEY_WEIGHT and len(occurrences[key]) > 1
+        occ_list = occurrences[key]
+        if len(unicodedata.normalize("NFC", key)) < _MIN_KEY_CHARS or len(occ_list) < counts[key] or (
+            _key_weight(key) < _SHORT_KEY_WEIGHT and len(occ_list) > 1
         ):
             hits.append(None)
             ends.append(None)
             continue
+        if len(occ_list) > counts[key]:
+            if _key_weight(key) < _SHORT_KEY_WEIGHT:
+                hits.append(None)
+                ends.append(None)
+                continue
+            whole_hits = _whole_line_norm_hits(page_text, pos, occ_list, len(key))
+            if len(whole_hits) != counts[key]:
+                hits.append(None)
+                ends.append(None)
+                continue
+            occ_list = whole_hits
         cursors = [cursor]
         if boxes is not None:
             column = _column_cursor(boxes, idx, ends)
@@ -166,17 +197,22 @@ def locate_lines(
                 cursors.insert(0, column)
         at = -1
         for start_at in cursors:
-            at = next((hit for hit in occurrences[key] if start_at <= hit <= start_at + _SEARCH_WINDOW), -1)
-            if at >= 0:
+            candidates = [
+                hit for hit in occ_list
+                if hit not in used_hits and start_at <= hit <= start_at + _SEARCH_WINDOW
+            ]
+            if candidates:
+                at = candidates[0]
                 break
         if at < 0:
-            at = occurrences[key][0] if len(occurrences[key]) == 1 else -1
+            at = occ_list[0] if len(occ_list) == 1 and occ_list[0] not in used_hits else -1
             if at < 0:
                 hits.append(None)
                 ends.append(None)
                 continue
         else:
             cursor = at + len(key)
+        used_hits.add(at)
         ends.append(at + len(key))
         start = pos[at]
         # Pull in leading punctuation or markup on the same text line

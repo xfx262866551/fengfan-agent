@@ -56,32 +56,35 @@ func (c *InfoCommand) Execute(ctx context.Context, cmdCtx *CommandContext, _ []s
 	}
 
 	// ── Knowledge bases ──
-	// KBSelectionMode: "all" uses every KB under the tenant (IDs list is empty),
-	// "selected" uses the explicit KnowledgeBases list, "none"/empty means disabled.
+	// 任务204 P2-1：统一走 ListKnowledgeBases(ctx)（受企业分层门与个人库隔离保护），
+	// 严禁按裸 TenantID 全量枚举泄露同部门其他同事的 personal 私有库标题。
 	sb.WriteString("\n📚 **知识库**\n")
 	if cfg.KBSelectionMode == "all" {
-		kbs, err := c.kbService.ListKnowledgeBasesByTenantID(ctx, cmdCtx.TenantID)
+		kbs, err := c.kbService.ListKnowledgeBases(ctx)
 		if err == nil && len(kbs) > 0 {
 			for _, kb := range kbs {
 				sb.WriteString(fmt.Sprintf("  · %s\n", kb.Name))
 			}
-			sb.WriteString(fmt.Sprintf("  共 %d 个（全部启用）\n", len(kbs)))
+			sb.WriteString(fmt.Sprintf("  共 %d 个（当前权限可见）\n", len(kbs)))
 		} else {
-			sb.WriteString("  全部启用\n")
+			sb.WriteString("  全部启用（按个人权限范围检索）\n")
 		}
 	} else if len(cfg.KnowledgeBases) > 0 {
-		kbs, err := c.kbService.ListKnowledgeBasesByTenantID(ctx, cmdCtx.TenantID)
+		kbs, err := c.kbService.ListKnowledgeBases(ctx)
 		if err == nil {
 			nameMap := make(map[string]string, len(kbs))
 			for _, kb := range kbs {
 				nameMap[kb.ID] = kb.Name
 			}
+			visibleCount := 0
 			for _, id := range cfg.KnowledgeBases {
-				label := id
 				if n, ok := nameMap[id]; ok {
-					label = n
+					sb.WriteString(fmt.Sprintf("  · %s\n", n))
+					visibleCount++
 				}
-				sb.WriteString(fmt.Sprintf("  · %s\n", label))
+			}
+			if visibleCount == 0 {
+				sb.WriteString(fmt.Sprintf("  已关联 %d 个知识库（按个人权限过滤）\n", len(cfg.KnowledgeBases)))
 			}
 		} else {
 			sb.WriteString(fmt.Sprintf("  已选择 %d 个\n", len(cfg.KnowledgeBases)))

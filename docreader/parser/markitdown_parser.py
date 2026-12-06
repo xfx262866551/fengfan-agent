@@ -10,7 +10,11 @@ from docreader.parser.base_parser import BaseParser
 from docreader.parser.chain_parser import PipelineParser
 from docreader.parser.concurrency import parser_worker_limit
 from docreader.parser.csv_converter import EscapedCSVConverter
-from docreader.parser.docx_merge import fill_vertical_merged_cells_docx
+from docreader.parser.docx_merge import (
+    DOCX_CELL_PIPE_SENTINEL,
+    escape_table_cell_pipes_docx,
+    fill_vertical_merged_cells_docx,
+)
 from docreader.parser.markdown_parser import MarkdownParser
 from docreader.parser.ppt_convert import normalize_ppt_bytes
 from docreader.parser.pptx_converter import EscapedPptxConverter
@@ -60,6 +64,7 @@ class StdMarkitdownParser(BaseParser):
             ft = "pptx"
         elif ft == "docx":
             content = fill_vertical_merged_cells_docx(content)
+            content = escape_table_cell_pipes_docx(content)
         elif xlsx:
             # MarkItDown reads spreadsheets through pandas/openpyxl, so the
             # ranges openpyxl cannot parse (#3599) and the non-conforming
@@ -141,6 +146,8 @@ class StdMarkitdownParser(BaseParser):
         if result is None:
             raise RuntimeError(f"MarkItDown conversion failed for {ft or ext or 'document'}")
         text = result.text_content
+        if ft == "docx" and DOCX_CELL_PIPE_SENTINEL in text:
+            text = text.replace(DOCX_CELL_PIPE_SENTINEL, r"\|")
         images: dict[str, str] = {}
         if pptx_bytes is not None and markdown_needs_pptx_media_attach(text):
             text, images = attach_pptx_media_to_markdown(text, pptx_bytes)

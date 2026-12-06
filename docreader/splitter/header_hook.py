@@ -65,6 +65,33 @@ DEFAULT_CONFIGS.sort(key=lambda x: -x.priority)
 _TABLE_ROW_PATTERN = re.compile(r"^\s*(?:\|[^|\n]*)+\|\s*$", re.MULTILINE)
 _MARKDOWN_TABLE_PRIORITY = 15
 
+# 中文政企制度五级层级（第X章 -> 第X节 -> 第X条）追踪正则（任务206/A112）
+_CN_CHAPTER_RE = re.compile(
+    r"^\s*#{0,6}\s*(第[ \t]*[一二三四五六七八九十百千零〇0-9]+[ \t]*(?:章|篇|部分)(?:[ \t:：、]+[^\n。！？；!?;\r]{1,36})?)\s*$",
+    re.MULTILINE,
+)
+_CN_SECTION_RE = re.compile(
+    r"^\s*#{0,6}\s*(第[ \t]*[一二三四五六七八九十百千零〇0-9]+[ \t]*[节節](?:[ \t:：、]+[^\n。！？；!?;\r]{1,36})?)\s*$",
+    re.MULTILINE,
+)
+_CN_CLAUSE_RE = re.compile(
+    r"^\s*#{0,6}\s*(第[ \t]*[一二三四五六七八九十百千零〇0-9]+[ \t]*[条條])(?=[ \t:：、，。]|$)",
+    re.MULTILINE,
+)
+_BARE_HEADING_SPLIT_RE = re.compile(
+    r"^\s*(?:#{1,6}\s+[^\n]{1,60}|第[ \t]*[一二三四五六七八九十百千零〇0-9]+[ \t]*(?:章|篇|部分|节|節)(?:[ \t:：、]+[^\n。！？；]{0,36})?)\s*$"
+)
+
+
+def is_bare_structural_heading(text: str) -> bool:
+    """Return True when a split unit is a standalone chapter/section/ATX heading with no body sentence."""
+    if not text or not text.strip():
+        return False
+    stripped = text.strip()
+    if "\n" in stripped:
+        return False
+    return bool(_BARE_HEADING_SPLIT_RE.match(stripped))
+
 
 def _is_empty_table_header_row(header: str) -> bool:
     """True when the column-name line is only pipes/whitespace (MarkItDown quirk)."""
@@ -134,6 +161,9 @@ class HeaderTracker(BaseModel):
     pending_extend: Dict[int, bool] = Field(default_factory=dict)
     pending_table_break: bool = Field(default=False)
     header_ended_this_unit: bool = Field(default=False)
+    cn_chapter: str = Field(default="")
+    cn_section: str = Field(default="")
+    cn_clause: str = Field(default="")
 
     def _clear_table_header(self) -> None:
         self.ended_headers.add(_MARKDOWN_TABLE_PRIORITY)
@@ -203,14 +233,41 @@ class HeaderTracker(BaseModel):
         if not self.active_headers:
             self.ended_headers.clear()
 
+        # 5. 更新中文政企制度「章 -> 节 -> 条」层级上下文（任务206/A112）
+        for raw_line in split.splitlines():
+            m_ch = _CN_CHAPTER_RE.match(raw_line)
+            if m_ch:
+                self.cn_chapter = re.sub(r"\s+", " ", m_ch.group(1)).strip()
+                self.cn_section = ""
+                self.cn_clause = ""
+                continue
+            m_sec = _CN_SECTION_RE.match(raw_line)
+            if m_sec:
+                self.cn_section = re.sub(r"\s+", " ", m_sec.group(1)).strip()
+                self.cn_clause = ""
+                continue
+            m_cl = _CN_CLAUSE_RE.match(raw_line)
+            if m_cl:
+                self.cn_clause = re.sub(r"\s+", "", m_cl.group(1)).strip()
+
         return new_headers
+
+    def get_cn_policy_breadcrumb(self) -> str:
+        parts = [p for p in (self.cn_chapter, self.cn_section, self.cn_clause) if p]
+        if not parts:
+            return ""
+        return f"[章节上下文：{' > '.join(parts)}]\n"
 
     def get_headers(self) -> str:
         """获取当前所有活跃表头的拼接文本（按优先级排序）"""
-        # 按优先级降序排列表头
+        out_parts: List[str] = []
+        cn_bc = self.get_cn_policy_breadcrumb()
+        if cn_bc:
+            out_parts.append(cn_bc.rstrip("\n"))
         sorted_headers = sorted(self.active_headers.items(), key=lambda x: -x[0])
-        return (
-            "\n".join([header for _, header in sorted_headers])
-            if sorted_headers
-            else ""
-        )
+        for _, header in sorted_headers:
+            out_parts.append(header)
+        if not out_parts:
+            return ""
+        joined = "\n".join(out_parts)
+        return joined if joined.endswith("\n") else joined + "\n"

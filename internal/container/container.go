@@ -1815,11 +1815,10 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// Wiki page handler
 	must(container.Provide(handler.NewWikiPageHandler))
 	// IM integration
+	// 任务204 P1-1 & P0-1：必须在 registerIMService（LoadAndStartChannels 启动长连接协程）之前
+	// 装配零信任身份桥、审计日志与知识库层级写门，杜绝启动窗口期 Fail-Open 与并发竞态。
 	logger.Debugf(ctx, "[Container] Registering IM integration...")
 	must(container.Provide(imPkg.NewService))
-	must(container.Invoke(registerIMService))
-	// M2 任务15/16 & 阶段11a 任务204（A110）：渠道零信任身份桥
-	// （强校 external_identities + users.is_active + tenant_members 实时部门与角色，拦截未绑定外部群成员并记 im.access_denied 审计）。
 	must(container.Invoke(func(
 		svc *imPkg.Service,
 		identities interfaces.ExternalIdentityRepository,
@@ -1828,10 +1827,15 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		tenants interfaces.TenantRepository,
 		settings interfaces.SystemSettingService,
 		audit interfaces.AuditLogService,
+		kbs interfaces.KnowledgeBaseService,
 	) {
 		svc.SetIdentityBridge(imPkg.NewEnterpriseIdentityBridge(identities, users, members, tenants, settings))
 		svc.SetAuditLogger(audit)
+		if checker, ok := kbs.(service.KBTierWriteChecker); ok {
+			svc.SetKBWriteChecker(checker)
+		}
 	}))
+	must(container.Invoke(registerIMService))
 	must(container.Provide(handler.NewIMHandler))
 	must(container.Provide(handler.NewEmbedChannelHandler))
 	must(container.Provide(handler.NewMCPEndpointHandler))

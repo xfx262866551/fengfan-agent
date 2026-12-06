@@ -28,21 +28,34 @@ type boundary struct {
 	headingText  string // trimmed heading text (capped for ContextHeader breadcrumbs)
 }
 
-var chineseSubUnitRe = regexp.MustCompile(`第[ \t]*[一二三四五六七八九十百千零〇0-9]+[ \t]*(?:节|節|条|條)`)
+var (
+	chineseSubSectionRe   = regexp.MustCompile(`^第[ \t]*[一二三四五六七八九十百千零〇0-9]+[ \t]*(?:节|節)`)
+	chineseClausePrefixRe = regexp.MustCompile(`^(第[ \t]*[一二三四五六七八九十百千零〇0-9]+[ \t]*(?:条|條))`)
+)
 
 const maxPromotedHeadingRunes = 50
 
 func classifyChapterHeading(line string) (int, string) {
+	trimmed := strings.TrimSpace(line)
 	text := promotableHeadingText(line)
 	if IsChineseSectionHeading(line) {
-		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "（") || strings.HasPrefix(trimmed, "(") {
-			return 3, text
+			return 4, text
 		}
-		return 2, text
+		return 3, text
 	}
-	if ChineseChapterPattern.MatchString(line) && chineseSubUnitRe.MatchString(strings.TrimSpace(line)) {
-		return 2, text
+	if ChineseChapterPattern.MatchString(line) {
+		if m := chineseClausePrefixRe.FindStringSubmatch(trimmed); len(m) >= 2 {
+			// 提取内联条款号（如“第十二条 单笔采购预算在...” -> “第十二条”），避免因句号被丢弃导致长条款跨块丢失条号面包屑
+			clauseTag := strings.Join(strings.Fields(m[1]), "")
+			if text != "" {
+				return 3, text
+			}
+			return 3, clauseTag
+		}
+		if chineseSubSectionRe.MatchString(trimmed) {
+			return 2, text
+		}
 	}
 	return 1, text
 }
@@ -84,7 +97,7 @@ func promotableHeadingText(line string) string {
 }
 
 func heuristicContextHeaderAt(bounds []boundary, chunkStart int) string {
-	var h1, h2, h3 string
+	var h1, h2, h3, h4 string
 	for _, b := range bounds {
 		if b.runeStart > chunkStart {
 			break
@@ -95,16 +108,19 @@ func heuristicContextHeaderAt(bounds []boundary, chunkStart int) string {
 		switch b.headingLevel {
 		case 1:
 			h1 = b.headingText
-			h2, h3 = "", ""
+			h2, h3, h4 = "", "", ""
 		case 2:
 			h2 = b.headingText
-			h3 = ""
+			h3, h4 = "", ""
 		case 3:
 			h3 = b.headingText
+			h4 = ""
+		case 4:
+			h4 = b.headingText
 		}
 	}
-	parts := make([]string, 0, 3)
-	for _, p := range []string{h1, h2, h3} {
+	parts := make([]string, 0, 4)
+	for _, p := range []string{h1, h2, h3, h4} {
 		if p != "" {
 			parts = append(parts, p)
 		}

@@ -1,0 +1,714 @@
+{
+  "suite_name": "Fengfan Enterprise Complex Chinese Document POC Benchmark v1.0",
+  "document_count": 27,
+  "citation_probes_total": 28,
+  "baseline_summary": {
+    "document_count": 27,
+    "total_elapsed_s": 7.38,
+    "metrics": {
+      "table_structure_fidelity_pct": 37.01,
+      "stamped_ocr_keyword_recall_pct": 8.33,
+      "nested_policy_clause_breadcrumb_pct": 54.45,
+      "citation_page_accuracy_pct": 60.71,
+      "citation_bbox_coverage_pct": 64.29,
+      "citation_combined_score_pct": 62.14
+    },
+    "overall_score_pct": 40.48,
+    "citation_probes_total": 28,
+    "citation_page_hits": 17,
+    "citation_bbox_hits": 18
+  },
+  "tuned_summary": {
+    "document_count": 27,
+    "total_elapsed_s": 78.27,
+    "metrics": {
+      "table_structure_fidelity_pct": 87.11,
+      "stamped_ocr_keyword_recall_pct": 100.0,
+      "nested_policy_clause_breadcrumb_pct": 85.19,
+      "citation_page_accuracy_pct": 100.0,
+      "citation_bbox_coverage_pct": 100.0,
+      "citation_combined_score_pct": 100.0
+    },
+    "overall_score_pct": 93.07,
+    "citation_probes_total": 28,
+    "citation_page_hits": 28,
+    "citation_bbox_hits": 28
+  },
+  "delta_pct": {
+    "overall_score_pct": 52.59,
+    "table_structure_fidelity_pct": 50.1,
+    "stamped_ocr_keyword_recall_pct": 91.67,
+    "nested_policy_clause_breadcrumb_pct": 30.74,
+    "citation_page_accuracy_pct": 39.29,
+    "citation_bbox_coverage_pct": 35.71,
+    "citation_combined_score_pct": 37.86
+  },
+  "tuned_documents": [
+    {
+      "id": "table_01_docx",
+      "filename": "table_01_group_budget_approval.docx",
+      "category": "cross_page_merged_table",
+      "elapsed_ms": 465.2,
+      "content_chars": 2628,
+      "chunk_count": 10,
+      "source_block_count": 0,
+      "score": 100.0,
+      "pipe_row_count": 41,
+      "matching_width_rows": 41,
+      "col_consistency": 100.0,
+      "vmerge_recall": 100.0,
+      "hmerge_alignment": 100.0,
+      "cross_page_row_recall": 100.0,
+      "tail_chunk_header_preserved": 100.0,
+      "citation_checks": []
+    },
+    {
+      "id": "table_01_pdf",
+      "filename": "table_01_group_budget_approval.pdf",
+      "category": "cross_page_merged_table",
+      "elapsed_ms": 59.4,
+      "content_chars": 2589,
+      "chunk_count": 10,
+      "source_block_count": 2,
+      "score": 64.31,
+      "pipe_row_count": 41,
+      "matching_width_rows": 18,
+      "col_consistency": 43.9,
+      "vmerge_recall": 100.0,
+      "hmerge_alignment": 100.0,
+      "cross_page_row_recall": 66.67,
+      "tail_chunk_header_preserved": 0.0,
+      "citation_checks": [
+        {
+          "probe": "RD-038",
+          "expected_page": ">=2",
+          "actual_page": 2,
+          "page_ok": true,
+          "bbox_ok": true
+        }
+      ]
+    },
+    {
+      "id": "table_03_docx",
+      "filename": "table_03_travel_reimbursement.docx",
+      "category": "cross_page_merged_table",
+      "elapsed_ms": 484.3,
+      "content_chars": 3015,
+      "chunk_count": 8,
+      "source_block_count": 0,
+      "score": 85.0,
+      "pipe_row_count": 43,
+      "matching_width_rows": 43,
+      "col_consistency": 100.0,
+      "vmerge_recall": 100.0,
+      "hmerge_alignment": 100.0,
+      "cross_page_row_recall": 100.0,
+      "tail_chunk_header_preserved": 0.0,
+      "citation_checks": []
+    },
+    {
+      "id": "table_03_pdf",
+      "filename": "table_03_travel_reimbursement.pdf",
+      "category": "cross_page_merged_table",
+      "elapsed_ms": 62.9,
+      "content_chars": 3089,
+      "chunk_count": 8,
+      "source_block_count": 3,
+      "score": 64.64,
+      "pipe_row_count": 42,
+      "matching_width_rows": 19,
+      "col_consistency": 45.24,
+      "vmerge_recall": 100.0,
+      "hmerge_alignment": 100.0,
+      "cross_page_row_recall": 66.67,
+      "tail_chunk_header_preserved": 0.0,
+      "citation_checks": [
+        {
+          "probe": "TRV-040",
+          "expected_page": ">=2",
+          "actual_page": 2,
+          "page_ok": true,
+          "bbox_ok": true
+        }
+      ]
+    },
+    {
+      "id": "table_05_docx",
+      "filename": "table_05_vendor_kpi_matrix.docx",
+      "category": "cross_page_merged_table",
+      "elapsed_ms": 472.3,
+      "content_chars": 2920,
+      "chunk_count": 11,
+      "source_block_count": 0,
+      "score": 100.0,
+      "pipe_row_count": 45,
+      "matching_width_rows": 45,
+      "col_consistency": 100.0,
+      "vmerge_recall": 100.0,
+      "hmerge_alignment": 100.0,
+      "cross_page_row_recall": 100.0,
+      "tail_chunk_header_preserved": 100.0,
+      "citation_checks": []
+    },
+    {
+      "id": "table_05_pdf",
+      "filename": "table_05_vendor_kpi_matrix.pdf",
+      "category": "cross_page_merged_table",
+      "elapsed_ms": 58.0,
+      "content_chars": 2990,
+      "chunk_count": 12,
+      "source_block_count": 4,
+      "score": 100.0,
+      "pipe_row_count": 46,
+      "matching_width_rows": 46,
+      "col_consistency": 100.0,
+      "vmerge_recall": 100.0,
+      "hmerge_alignment": 100.0,
+      "cross_page_row_recall": 100.0,
+      "tail_chunk_header_preserved": 100.0,
+      "citation_checks": [
+        {
+          "probe": "KPI-042",
+          "expected_page": ">=2",
+          "actual_page": 2,
+          "page_ok": true,
+          "bbox_ok": true
+        }
+      ]
+    },
+    {
+      "id": "table_07_docx",
+      "filename": "table_07_it_asset_ledger.docx",
+      "category": "cross_page_merged_table",
+      "elapsed_ms": 461.6,
+      "content_chars": 2781,
+      "chunk_count": 11,
+      "source_block_count": 0,
+      "score": 100.0,
+      "pipe_row_count": 41,
+      "matching_width_rows": 41,
+      "col_consistency": 100.0,
+      "vmerge_recall": 100.0,
+      "hmerge_alignment": 100.0,
+      "cross_page_row_recall": 100.0,
+      "tail_chunk_header_preserved": 100.0,
+      "citation_checks": []
+    },
+    {
+      "id": "table_07_pdf",
+      "filename": "table_07_it_asset_ledger.pdf",
+      "category": "cross_page_merged_table",
+      "elapsed_ms": 55.6,
+      "content_chars": 2862,
+      "chunk_count": 9,
+      "source_block_count": 3,
+      "score": 85.0,
+      "pipe_row_count": 43,
+      "matching_width_rows": 43,
+      "col_consistency": 100.0,
+      "vmerge_recall": 100.0,
+      "hmerge_alignment": 100.0,
+      "cross_page_row_recall": 100.0,
+      "tail_chunk_header_preserved": 0.0,
+      "citation_checks": [
+        {
+          "probe": "AST-038",
+          "expected_page": ">=2",
+          "actual_page": 2,
+          "page_ok": true,
+          "bbox_ok": true
+        }
+      ]
+    },
+    {
+      "id": "table_09_pdf",
+      "filename": "table_09_hr_salary_band.pdf",
+      "category": "cross_page_merged_table",
+      "elapsed_ms": 60.5,
+      "content_chars": 3248,
+      "chunk_count": 10,
+      "source_block_count": 5,
+      "score": 85.0,
+      "pipe_row_count": 55,
+      "matching_width_rows": 55,
+      "col_consistency": 100.0,
+      "vmerge_recall": 100.0,
+      "hmerge_alignment": 100.0,
+      "cross_page_row_recall": 100.0,
+      "tail_chunk_header_preserved": 0.0,
+      "citation_checks": [
+        {
+          "probe": "BAND-052",
+          "expected_page": ">=2",
+          "actual_page": 2,
+          "page_ok": true,
+          "bbox_ok": true
+        }
+      ]
+    },
+    {
+      "id": "stamp_01",
+      "filename": "stamp_01_contract_seal_amount.pdf",
+      "category": "stamped_scanned_pdf",
+      "elapsed_ms": 17332.1,
+      "content_chars": 656,
+      "chunk_count": 2,
+      "source_block_count": 25,
+      "score": 100.0,
+      "matched_keywords": [
+        "HT-2026-1108",
+        "1380000",
+        "2026年11月18日",
+        "BH-2026-9921",
+        "99.95%"
+      ],
+      "missing_keywords": [],
+      "citation_checks": [
+        {
+          "probe": "HT-2026-1108",
+          "expected_page": 1,
+          "actual_page": 1,
+          "page_ok": true,
+          "bbox_ok": true
+        },
+        {
+          "probe": "BH-2026-9921",
+          "expected_page": 2,
+          "actual_page": 2,
+          "page_ok": true,
+          "bbox_ok": true
+        }
+      ]
+    },
+    {
+      "id": "stamp_02",
+      "filename": "stamp_02_redhead_notice_scan.pdf",
+      "category": "stamped_scanned_pdf",
+      "elapsed_ms": 7336.7,
+      "content_chars": 320,
+      "chunk_count": 1,
+      "source_block_count": 15,
+      "score": 100.0,
+      "matched_keywords": [
+        "风帆政发2026第42号",
+        "2026年12月15日",
+        "零信任身份门禁",
+        "2026年12月01日"
+      ],
+      "missing_keywords": [],
+      "citation_checks": [
+        {
+          "probe": "2026年12月15日",
+          "expected_page": 1,
+          "actual_page": 1,
+          "page_ok": true,
+          "bbox_ok": true
+        }
+      ]
+    },
+    {
+      "id": "stamp_03",
+      "filename": "stamp_03_hybrid_project_approval.pdf",
+      "category": "stamped_scanned_pdf",
+      "elapsed_ms": 7151.4,
+      "content_chars": 448,
+      "chunk_count": 1,
+      "source_block_count": 15,
+      "score": 100.0,
+      "matched_keywords": [
+        "人工智能平台研发部",
+        "LX-2026-0903",
+        "326.50万元",
+        "2026年11月25日"
+      ],
+      "missing_keywords": [],
+      "citation_checks": [
+        {
+          "probe": "人工智能平台研发部",
+          "expected_page": 1,
+          "actual_page": 1,
+          "page_ok": true,
+          "bbox_ok": true
+        },
+        {
+          "probe": "LX-2026-0903",
+          "expected_page": 2,
+          "actual_page": 2,
+          "page_ok": true,
+          "bbox_ok": true
+        }
+      ]
+    },
+    {
+      "id": "stamp_04",
+      "filename": "stamp_04_watermark_skew_audit.pdf",
+      "category": "stamped_scanned_pdf",
+      "elapsed_ms": 6873.6,
+      "content_chars": 264,
+      "chunk_count": 1,
+      "source_block_count": 10,
+      "score": 100.0,
+      "matched_keywords": [
+        "NS-2026-077",
+        "15个工作日",
+        "FF-88021",
+        "2026年12月28日"
+      ],
+      "missing_keywords": [],
+      "citation_checks": [
+        {
+          "probe": "NS-2026-077",
+          "expected_page": 1,
+          "actual_page": 1,
+          "page_ok": true,
+          "bbox_ok": true
+        }
+      ]
+    },
+    {
+      "id": "stamp_05",
+      "filename": "stamp_05_hybrid_bid_award.pdf",
+      "category": "stamped_scanned_pdf",
+      "elapsed_ms": 7617.7,
+      "content_chars": 357,
+      "chunk_count": 1,
+      "source_block_count": 13,
+      "score": 100.0,
+      "matched_keywords": [
+        "综合评分法",
+        "ZB-2026-117",
+        "512.80万元",
+        "36个月"
+      ],
+      "missing_keywords": [],
+      "citation_checks": [
+        {
+          "probe": "综合评分法",
+          "expected_page": 1,
+          "actual_page": 1,
+          "page_ok": true,
+          "bbox_ok": true
+        },
+        {
+          "probe": "ZB-2026-117",
+          "expected_page": 2,
+          "actual_page": 2,
+          "page_ok": true,
+          "bbox_ok": true
+        }
+      ]
+    },
+    {
+      "id": "stamp_06",
+      "filename": "stamp_06_finance_voucher_seal.pdf",
+      "category": "stamped_scanned_pdf",
+      "elapsed_ms": 6854.2,
+      "content_chars": 231,
+      "chunk_count": 1,
+      "source_block_count": 8,
+      "score": 100.0,
+      "matched_keywords": [
+        "FK-20261201-09",
+        "845000",
+        "张江高科技园区支行",
+        "CAPEX-2026-DC04"
+      ],
+      "missing_keywords": [],
+      "citation_checks": [
+        {
+          "probe": "FK-20261201-09",
+          "expected_page": 1,
+          "actual_page": 1,
+          "page_ok": true,
+          "bbox_ok": true
+        }
+      ]
+    },
+    {
+      "id": "stamp_07",
+      "filename": "stamp_07_quality_cert_scan.pdf",
+      "category": "stamped_scanned_pdf",
+      "elapsed_ms": 6749.6,
+      "content_chars": 234,
+      "chunk_count": 1,
+      "source_block_count": 8,
+      "score": 100.0,
+      "matched_keywords": [
+        "DJBH-310115-2026088",
+        "第三级",
+        "93.5分",
+        "2029年11月30日"
+      ],
+      "missing_keywords": [],
+      "citation_checks": [
+        {
+          "probe": "DJBH-310115-2026088",
+          "expected_page": 1,
+          "actual_page": 1,
+          "page_ok": true,
+          "bbox_ok": true
+        }
+      ]
+    },
+    {
+      "id": "stamp_08",
+      "filename": "stamp_08_hybrid_hr_appoint.pdf",
+      "category": "stamped_scanned_pdf",
+      "elapsed_ms": 6828.3,
+      "content_chars": 328,
+      "chunk_count": 1,
+      "source_block_count": 9,
+      "score": 100.0,
+      "matched_keywords": [
+        "赵明辉",
+        "SQ-2026-055",
+        "150万元",
+        "2027年12月31日"
+      ],
+      "missing_keywords": [],
+      "citation_checks": [
+        {
+          "probe": "赵明辉",
+          "expected_page": 1,
+          "actual_page": 1,
+          "page_ok": true,
+          "bbox_ok": true
+        },
+        {
+          "probe": "SQ-2026-055",
+          "expected_page": 2,
+          "actual_page": 2,
+          "page_ok": true,
+          "bbox_ok": true
+        }
+      ]
+    },
+    {
+      "id": "stamp_09",
+      "filename": "stamp_09_double_stamp_agreement.pdf",
+      "category": "stamped_scanned_pdf",
+      "elapsed_ms": 7634.1,
+      "content_chars": 297,
+      "chunk_count": 1,
+      "source_block_count": 10,
+      "score": 100.0,
+      "matched_keywords": [
+        "IP-2026-309",
+        "10年",
+        "500万元",
+        "上海知识产权法院"
+      ],
+      "missing_keywords": [],
+      "citation_checks": [
+        {
+          "probe": "上海知识产权法院",
+          "expected_page": 1,
+          "actual_page": 1,
+          "page_ok": true,
+          "bbox_ok": true
+        }
+      ]
+    },
+    {
+      "id": "policy_01",
+      "filename": "policy_01_pdf.pdf",
+      "category": "nested_chinese_policy",
+      "elapsed_ms": 64.8,
+      "content_chars": 1139,
+      "chunk_count": 7,
+      "source_block_count": 27,
+      "score": 100.0,
+      "chapter_recall": 100.0,
+      "deep_clause_breadcrumb_recall": 100.0,
+      "orphan_heading_count": 0,
+      "citation_checks": [
+        {
+          "probe": "异地评标专家抽取须在开标前4小时内由系统",
+          "expected_page": 3,
+          "actual_page": 3,
+          "page_ok": true,
+          "bbox_ok": true
+        },
+        {
+          "probe": "第一章 总则",
+          "expected_page": 1,
+          "actual_page": 1,
+          "page_ok": true,
+          "bbox_ok": true
+        }
+      ]
+    },
+    {
+      "id": "policy_02",
+      "filename": "policy_02_pdf.pdf",
+      "category": "nested_chinese_policy",
+      "elapsed_ms": 63.9,
+      "content_chars": 1139,
+      "chunk_count": 7,
+      "source_block_count": 27,
+      "score": 100.0,
+      "chapter_recall": 100.0,
+      "deep_clause_breadcrumb_recall": 100.0,
+      "orphan_heading_count": 0,
+      "citation_checks": [
+        {
+          "probe": "涉密知识库开启企业协议门禁后，任何未签署",
+          "expected_page": 3,
+          "actual_page": 3,
+          "page_ok": true,
+          "bbox_ok": true
+        },
+        {
+          "probe": "第一章 总则",
+          "expected_page": 1,
+          "actual_page": 1,
+          "page_ok": true,
+          "bbox_ok": true
+        }
+      ]
+    },
+    {
+      "id": "policy_03",
+      "filename": "policy_03_pdf.pdf",
+      "category": "nested_chinese_policy",
+      "elapsed_ms": 63.0,
+      "content_chars": 1149,
+      "chunk_count": 7,
+      "source_block_count": 27,
+      "score": 100.0,
+      "chapter_recall": 100.0,
+      "deep_clause_breadcrumb_recall": 100.0,
+      "orphan_heading_count": 0,
+      "citation_checks": [
+        {
+          "probe": "因紧急客户保障任务确需改签高舱位机票的，",
+          "expected_page": 3,
+          "actual_page": 3,
+          "page_ok": true,
+          "bbox_ok": true
+        },
+        {
+          "probe": "第一章 总则",
+          "expected_page": 1,
+          "actual_page": 1,
+          "page_ok": true,
+          "bbox_ok": true
+        }
+      ]
+    },
+    {
+      "id": "policy_04",
+      "filename": "policy_04_pdf.pdf",
+      "category": "nested_chinese_policy",
+      "elapsed_ms": 119.6,
+      "content_chars": 1155,
+      "chunk_count": 7,
+      "source_block_count": 27,
+      "score": 100.0,
+      "chapter_recall": 100.0,
+      "deep_clause_breadcrumb_recall": 100.0,
+      "orphan_heading_count": 0,
+      "citation_checks": [
+        {
+          "probe": "紧急安全补丁直发须经发布前评测硬门禁校验",
+          "expected_page": 3,
+          "actual_page": 3,
+          "page_ok": true,
+          "bbox_ok": true
+        },
+        {
+          "probe": "第一章 总则",
+          "expected_page": 1,
+          "actual_page": 1,
+          "page_ok": true,
+          "bbox_ok": true
+        }
+      ]
+    },
+    {
+      "id": "policy_05",
+      "filename": "policy_05_pdf.pdf",
+      "category": "nested_chinese_policy",
+      "elapsed_ms": 66.7,
+      "content_chars": 1140,
+      "chunk_count": 7,
+      "source_block_count": 27,
+      "score": 100.0,
+      "chapter_recall": 100.0,
+      "deep_clause_breadcrumb_recall": 100.0,
+      "orphan_heading_count": 0,
+      "citation_checks": [
+        {
+          "probe": "确需携带实体印章赴政企客户现场开标用印的",
+          "expected_page": 3,
+          "actual_page": 3,
+          "page_ok": true,
+          "bbox_ok": true
+        },
+        {
+          "probe": "第一章 总则",
+          "expected_page": 1,
+          "actual_page": 1,
+          "page_ok": true,
+          "bbox_ok": true
+        }
+      ]
+    },
+    {
+      "id": "policy_06",
+      "filename": "policy_06_docx.docx",
+      "category": "nested_chinese_policy",
+      "elapsed_ms": 259.3,
+      "content_chars": 1148,
+      "chunk_count": 3,
+      "source_block_count": 0,
+      "score": 66.67,
+      "chapter_recall": 100.0,
+      "deep_clause_breadcrumb_recall": 33.33,
+      "orphan_heading_count": 0,
+      "citation_checks": []
+    },
+    {
+      "id": "policy_07",
+      "filename": "policy_07_docx.docx",
+      "category": "nested_chinese_policy",
+      "elapsed_ms": 291.8,
+      "content_chars": 1154,
+      "chunk_count": 3,
+      "source_block_count": 0,
+      "score": 66.67,
+      "chapter_recall": 100.0,
+      "deep_clause_breadcrumb_recall": 33.33,
+      "orphan_heading_count": 0,
+      "citation_checks": []
+    },
+    {
+      "id": "policy_08",
+      "filename": "policy_08_docx.docx",
+      "category": "nested_chinese_policy",
+      "elapsed_ms": 337.0,
+      "content_chars": 1149,
+      "chunk_count": 3,
+      "source_block_count": 0,
+      "score": 66.67,
+      "chapter_recall": 100.0,
+      "deep_clause_breadcrumb_recall": 33.33,
+      "orphan_heading_count": 0,
+      "citation_checks": []
+    },
+    {
+      "id": "policy_09",
+      "filename": "policy_09_docx.docx",
+      "category": "nested_chinese_policy",
+      "elapsed_ms": 278.3,
+      "content_chars": 1163,
+      "chunk_count": 3,
+      "source_block_count": 0,
+      "score": 66.67,
+      "chapter_recall": 100.0,
+      "deep_clause_breadcrumb_recall": 33.33,
+      "orphan_heading_count": 0,
+      "citation_checks": []
+    }
+  ]
+}

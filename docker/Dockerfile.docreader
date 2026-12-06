@@ -12,7 +12,9 @@ RUN if [ -n "$APT_MIRROR" ]; then \
 WORKDIR /app
 
 # 安装构建依赖
-RUN apt-get update && apt-get install -y \
+RUN if [ -z "$APT_MIRROR" ]; then sed -i "s@http://@https://@g" /etc/apt/sources.list.d/debian.sources; fi && \
+    apt-get -o Acquire::Retries=3 -o Acquire::http::Pipeline-Depth=0 update && \
+    apt-get -o Acquire::Retries=3 -o Acquire::http::Pipeline-Depth=0 install -y --fix-missing \
     gcc \
     python3-dev \
     libjpeg-dev \
@@ -94,7 +96,9 @@ RUN if [ -n "$APT_MIRROR" ]; then \
 WORKDIR /app
 
 # 安装运行时依赖（已移除 OCR/PaddleOCR 相关依赖）
-RUN apt-get update && apt-get install -y \
+RUN if [ -z "$APT_MIRROR" ]; then sed -i "s@http://@https://@g" /etc/apt/sources.list.d/debian.sources; fi && \
+    apt-get -o Acquire::Retries=3 -o Acquire::http::Pipeline-Depth=0 update && \
+    apt-get -o Acquire::Retries=3 -o Acquire::http::Pipeline-Depth=0 install -y --fix-missing \
     libjpeg62-turbo \
     wget \
     gnupg \
