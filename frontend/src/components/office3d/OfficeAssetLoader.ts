@@ -197,6 +197,67 @@ export function normalizeTripoGeometry(rawGeometry: THREE.BufferGeometry): Norma
   return { geometry, size: { width, height, depth } }
 }
 
+/**
+ * 归一化 Blender 标准 glTF 导出的陶土几何体（Y-up + 法线 + Linear RGB 顶点色）：
+ *   1. 保持标准右手 Y-up 坐标轴不变（不做 TripoSR 的 X↔Y 置换与二次 Gamma 变换）；
+ *   2. 若 COLOR_0 为 4 通道 RGBA 则裁剪为 3 通道 RGB Float32Array，3 通道则直接复用；
+ *   3. 缺失法线时自动补算平滑法线；
+ *   4. 水平居中（X/Z=0）、底部严格接地（min.y=0）、最大维度等比归一至 1.0。
+ */
+export function normalizeBlenderClayGeometry(
+  rawGeometry: THREE.BufferGeometry,
+): NormalizedClayGeometry {
+  const geometry = rawGeometry.clone()
+
+  const rawColor = geometry.getAttribute('color')
+  if (rawColor && rawColor.count > 0 && rawColor.itemSize !== 3) {
+    const out = new Float32Array(rawColor.count * 3)
+    for (let i = 0; i < rawColor.count; i += 1) {
+      let r = rawColor.getX(i)
+      let g = rawColor.getY(i)
+      let b = rawColor.getZ(i)
+      if (r > 1 || g > 1 || b > 1) {
+        r /= 255
+        g /= 255
+        b /= 255
+      }
+      out[i * 3] = THREE.MathUtils.clamp(r, 0, 1)
+      out[i * 3 + 1] = THREE.MathUtils.clamp(g, 0, 1)
+      out[i * 3 + 2] = THREE.MathUtils.clamp(b, 0, 1)
+    }
+    geometry.setAttribute('color', new THREE.BufferAttribute(out, 3))
+  }
+
+  if (!geometry.getAttribute('normal')) {
+    geometry.computeVertexNormals()
+  }
+  geometry.computeBoundingBox()
+  const box = geometry.boundingBox
+  let width = 1
+  let height = 1
+  let depth = 1
+  if (box && !box.isEmpty()) {
+    const cx = (box.min.x + box.max.x) / 2
+    const cz = (box.min.z + box.max.z) / 2
+    const minY = box.min.y
+    const sx = Math.max(box.max.x - box.min.x, 1e-5)
+    const sy = Math.max(box.max.y - box.min.y, 1e-5)
+    const sz = Math.max(box.max.z - box.min.z, 1e-5)
+    const maxDim = Math.max(sx, sy, sz)
+
+    geometry.translate(-cx, -minY, -cz)
+    geometry.scale(1 / maxDim, 1 / maxDim, 1 / maxDim)
+    geometry.computeBoundingBox()
+    geometry.computeBoundingSphere()
+
+    width = sx / maxDim
+    height = sy / maxDim
+    depth = sz / maxDim
+  }
+
+  return { geometry, size: { width, height, depth } }
+}
+
 /** 根据运行时 Vite BASE_URL 解析 `/office-assets/...` 静态路径。 */
 export function resolveOfficeAssetUrl(relativePath: string): string {
   const env = (import.meta as unknown as { env?: { BASE_URL?: string } }).env
@@ -257,7 +318,13 @@ export function loadClayModelAsset(modelFile: string): Promise<NormalizedClayGeo
         }
       })
       if (!picked) return null
-      const normalized = normalizeTripoGeometry(picked)
+      const pickedGeo = picked as THREE.BufferGeometry
+      const isBlenderStandard = Boolean(
+        pickedGeo.getAttribute('normal') || pickedGeo.getAttribute('uv'),
+      )
+      const normalized = isBlenderStandard
+        ? normalizeBlenderClayGeometry(pickedGeo)
+        : normalizeTripoGeometry(pickedGeo)
       // 释放 gltf.scene 临时持有的原始几何与材质，只保留归一化后的共享几何。
       gltf.scene.traverse((child) => {
         const mesh = child as THREE.Mesh

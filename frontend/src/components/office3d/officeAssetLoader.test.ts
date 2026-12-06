@@ -8,6 +8,7 @@ import {
   createClayMaterial,
   loadClayModelAsset,
   loadOfficeTexture,
+  normalizeBlenderClayGeometry,
   normalizeTripoGeometry,
   resolveOfficeAssetUrl,
 } from './OfficeAssetLoader.ts'
@@ -108,5 +109,34 @@ test('8 款陶土动物模型与 8 类岗位道具 .glb 映射完整无遗漏', 
     const spec = JOB_PROP_MODELS[cat]
     assert.ok(spec && spec.file.endsWith('.glb'), `岗位 ${cat} 必须映射 .glb 道具`)
     assert.ok(spec.height > 0.1 && spec.height < 0.6, `岗位 ${cat} 道具高度异常: ${spec.height}`)
+  }
+})
+
+test('normalizeBlenderClayGeometry：保持 Blender 标准 Y-up 坐标轴不翻转且保留线性顶点色', () => {
+  const raw = new THREE.BoxGeometry(0.8, 1.6, 0.4)
+  raw.translate(0.2, 0.5, -0.3)
+  const count = raw.getAttribute('position').count
+  const rgb = new Float32Array(count * 3)
+  for (let i = 0; i < count; i += 1) {
+    rgb[i * 3] = 0.83
+    rgb[i * 3 + 1] = 0.58
+    rgb[i * 3 + 2] = 0.28
+  }
+  raw.setAttribute('color', new THREE.BufferAttribute(rgb, 3))
+
+  const normalized = normalizeBlenderClayGeometry(raw)
+  try {
+    const box = normalized.geometry.boundingBox
+    assert.ok(box)
+    assert.ok(Math.abs(box.min.y) < 1e-5, '底部必须接地到 y=0')
+    assert.ok(Math.abs(normalized.size.height - 1.0) < 1e-5, 'Y 轴最大维度归一为 1.0（未与 X 轴互换）')
+    assert.ok(Math.abs(normalized.size.width - 0.5) < 1e-5, 'X 轴宽度比例保持 0.8/1.6 = 0.5')
+    assert.ok(Math.abs(normalized.size.depth - 0.25) < 1e-5, 'Z 轴深度比例保持 0.4/1.6 = 0.25')
+    const colorAttr = normalized.geometry.getAttribute('color')
+    assert.equal(colorAttr.itemSize, 3)
+    assert.ok(Math.abs(colorAttr.getX(0) - 0.83) < 1e-4, '线性 RGB 顶点色不得被重复 Gamma 压暗')
+  } finally {
+    raw.dispose()
+    normalized.geometry.dispose()
   }
 })

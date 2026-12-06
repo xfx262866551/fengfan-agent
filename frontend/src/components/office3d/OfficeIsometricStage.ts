@@ -16,6 +16,12 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js'
 
 import {
+  getSharedClayMaterial,
+  loadClayModelAsset,
+  loadClayModelClone,
+  subscribeClayAssetReady,
+} from './OfficeAssetLoader'
+import {
   createOfficeLightingPipeline,
   getContactShadowTexture,
   OVERLAY_NO_AO_LAYER,
@@ -83,6 +89,7 @@ export interface OfficeIsometricStageHandle {
     modifiers?: RealWeatherVisualModifiers,
   ) => void
   setBrand?: (brand: { name?: string; slogan?: string; primaryColor?: string }) => void
+  setAvatarSkin?: (skin: 'pets' | 'humanoid') => void
   setPaused: (paused: boolean) => void
   resize: () => void
   dispose: () => void
@@ -134,6 +141,43 @@ const SWEATER_MACARONS = [
 
 const HAIR_CLAY_TONES = ['#5a4538', '#443832', '#7e5a44', '#504e54', '#6b4e3d'] as const
 
+const BLENDER_PET_MODELS = [
+  'shiba-inu.glb',
+  'corgi.glb',
+  'panda.glb',
+  'red-panda.glb',
+  'orange-cat.glb',
+  'husky.glb',
+  'lop-rabbit.glb',
+  'raccoon.glb',
+] as const
+
+function resolveDepartmentPropModel(dept: SimDepartmentView, zStyle: string): string {
+  const n = dept.name || ''
+  if (dept.isHq || zStyle === 'executive_oak' || /总经|管理|高管|总裁|董事|总办/i.test(n)) {
+    return 'prop-executive.glb'
+  }
+  if (zStyle === 'tech_lab' || zStyle === 'modern_glass' || /研发|技术|工程|AI|算法|数据|IT/i.test(n)) {
+    return 'prop-engineering.glb'
+  }
+  if (zStyle === 'creative_terrazzo' || zStyle === 'creative_loft' || /设计|创意|美术|视觉|UI|UX/i.test(n)) {
+    return 'prop-design.glb'
+  }
+  if (/产品|策划|体验|项目/i.test(n)) {
+    return 'prop-product.glb'
+  }
+  if (/财务|审计|风控|采购|会计|投融资/i.test(n)) {
+    return 'prop-finance.glb'
+  }
+  if (/销售|市场|商务|营销|公关|增长|品牌/i.test(n)) {
+    return 'prop-sales.glb'
+  }
+  if (/运营|客服|人事|HR|人力|行政|法务|后勤/i.test(n)) {
+    return 'prop-ops.glb'
+  }
+  return 'prop-general.glb'
+}
+
 interface RoomActor {
   id: string
   data: SimDepartmentView
@@ -167,6 +211,12 @@ interface EmployeeActor {
   currentDeptId: string
   group: THREE.Group
   bodyGroup: THREE.Group
+  proceduralBodyGroup: THREE.Group
+  glbPetGroup: THREE.Group
+  glbAiGroup: THREE.Group
+  petLoaded: boolean
+  aiLoaded: boolean
+  glbMat: THREE.MeshStandardMaterial | null
   sweaterMat: THREE.MeshPhysicalMaterial
   headMat: THREE.MeshPhysicalMaterial
   leftArmPivot: THREE.Group
@@ -229,6 +279,21 @@ export function createOfficeIsometricStage(
   let disposed = false
   let paused = false
   let nightMode = false
+  let currentAvatarSkin: 'pets' | 'humanoid' = 'pets'
+
+  function syncActorSkinVisibility(actor: EmployeeActor): void {
+    if (actor.isAI) {
+      const useGlbAi = actor.aiLoaded
+      actor.glbAiGroup.visible = useGlbAi
+      actor.glbPetGroup.visible = false
+      actor.proceduralBodyGroup.visible = !useGlbAi
+      return
+    }
+    const useGlbPet = currentAvatarSkin === 'pets' && actor.petLoaded
+    actor.glbPetGroup.visible = useGlbPet
+    actor.glbAiGroup.visible = false
+    actor.proceduralBodyGroup.visible = !useGlbPet
+  }
   let currentPhase: IsometricTimePhase = 'day'
   let currentWeather: IsometricWeather = 'clear'
   let currentWeatherModifiers: RealWeatherVisualModifiers = { ...NEUTRAL_WEATHER_MODIFIERS }
@@ -585,9 +650,12 @@ export function createOfficeIsometricStage(
   }
   plazaGroup.add(clockTower)
 
-  // 手工捏塑椭圆陶土水景钵 + 哑光陶彩水波 + 素烧卵石小雕塑（拒绝玻璃镜面水池）
+  // 手工捏塑椭圆陶土水景钵 + 哑光陶彩水波 + 素烧卵石小雕塑（加载 Blender 庭院喷泉后无缝切换）
   const fountainGroup = new THREE.Group()
   fountainGroup.position.set(0, 0, 0.12)
+  const proceduralFountain = new THREE.Group()
+  fountainGroup.add(proceduralFountain)
+
   const fountainBasin = new THREE.Mesh(
     trackShared(
       sculptClayGeometry(new THREE.CylinderGeometry(1.52, 1.62, 0.36, 26, 4), {
@@ -601,7 +669,7 @@ export function createOfficeIsometricStage(
   fountainBasin.position.y = 0.18
   fountainBasin.castShadow = true
   fountainBasin.receiveShadow = true
-  fountainGroup.add(fountainBasin)
+  proceduralFountain.add(fountainBasin)
 
   const fountainWater = new THREE.Mesh(
     trackShared(new THREE.CylinderGeometry(1.36, 1.36, 0.08, 26)),
@@ -610,7 +678,7 @@ export function createOfficeIsometricStage(
   fountainWater.scale.set(1.14, 1, 0.84)
   fountainWater.position.y = 0.33
   fountainWater.receiveShadow = true
-  fountainGroup.add(fountainWater)
+  proceduralFountain.add(fountainWater)
 
   const fountainPillar = new THREE.Mesh(
     trackShared(
@@ -624,7 +692,7 @@ export function createOfficeIsometricStage(
   )
   fountainPillar.position.y = 0.52
   fountainPillar.castShadow = true
-  fountainGroup.add(fountainPillar)
+  proceduralFountain.add(fountainPillar)
 
   // 手捏圆润软陶圆环雕塑（缓慢呼吸浮动）
   const fountainCrest = new THREE.Mesh(
@@ -634,7 +702,13 @@ export function createOfficeIsometricStage(
   fountainCrest.position.y = 1.06
   fountainCrest.rotation.y = Math.PI * 0.25
   fountainCrest.castShadow = true
-  fountainGroup.add(fountainCrest)
+  proceduralFountain.add(fountainCrest)
+
+  void loadClayModelClone('courtyard-fountain.glb', { targetWidth: 3.15 }).then((clone) => {
+    if (disposed || !clone) return
+    fountainGroup.add(clone.mesh)
+    proceduralFountain.visible = false
+  })
   plazaGroup.add(fountainGroup)
 
   // 手工木泥休闲长椅（胖墩圆角木板 + 软泥靠垫）
@@ -738,6 +812,13 @@ export function createOfficeIsometricStage(
     plazaGroup.add(lamp)
   }
   scene.add(plazaGroup)
+
+  const unsubClayAssetReady = subscribeClayAssetReady(() => {
+    if (!disposed && paused) {
+      lightingPipeline.render()
+      labelRenderer.render(scene, camera)
+    }
+  })
 
   // 6c. 程序化高精软边天气与大气贴图工厂（零硬边多边形/零噪点圆球，全部由 trackShared 统一回收）
   interface WeatherTextureSet {
@@ -1538,7 +1619,14 @@ export function createOfficeIsometricStage(
   }
 
   function createRoomActor(dept: SimDepartmentView): RoomActor {
-    const disposables: Array<{ dispose: () => void }> = []
+    let isRoomDisposed = false
+    const disposables: Array<{ dispose: () => void }> = [
+      {
+        dispose() {
+          isRoomDisposed = true
+        },
+      },
+    ]
     const track = <T extends { dispose: () => void }>(res: T): T => {
       disposables.push(res)
       return res
@@ -1916,6 +2004,7 @@ export function createOfficeIsometricStage(
       chairBackInst.setMatrixAt(i, dummy.matrix)
     })
 
+    const proceduralDesksGroup = new THREE.Group()
     for (const inst of [
       deskTopInst,
       deskMatInst,
@@ -1936,15 +2025,97 @@ export function createOfficeIsometricStage(
       inst.instanceMatrix.needsUpdate = true
       inst.castShadow = true
       inst.receiveShadow = true
-      group.add(inst)
+      proceduralDesksGroup.add(inst)
     }
+    group.add(proceduralDesksGroup)
 
-    // InstancedMesh 多簇圆润陶土盆栽（3 株角落点缀，每盆双层错落叶片）
+    const deptPropFile = resolveDepartmentPropModel(dept, zStyle)
+    void Promise.all([
+      loadClayModelAsset('office-desk.glb'),
+      loadClayModelAsset('monitor-keyboard.glb'),
+      loadClayModelAsset('office-chair.glb'),
+      loadClayModelAsset(deptPropFile),
+      loadClayModelAsset('prop-general.glb'),
+    ]).then(([deskAsset, monAsset, chairAsset, deptPropAsset, genPropAsset]) => {
+      if (disposed || isRoomDisposed || !deskAsset || !monAsset || !chairAsset) return
+      const glbDesksGroup = new THREE.Group()
+      const glbMat = getSharedClayMaterial()
+      const glbDeskInst = track(new THREE.InstancedMesh(deskAsset.geometry, glbMat, deskCount))
+      const glbMonInst = track(new THREE.InstancedMesh(monAsset.geometry, glbMat, deskCount))
+      const glbChairInst = track(new THREE.InstancedMesh(chairAsset.geometry, glbMat, deskCount))
+
+      const primaryProp = deptPropAsset || genPropAsset
+      const secondaryProp = genPropAsset || deptPropAsset
+      const evenPropCount = Math.ceil(deskCount / 2)
+      const oddPropCount = Math.floor(deskCount / 2)
+      const evenPropInst = primaryProp
+        ? track(new THREE.InstancedMesh(primaryProp.geometry, glbMat, evenPropCount))
+        : null
+      const oddPropInst =
+        secondaryProp && oddPropCount > 0
+          ? track(new THREE.InstancedMesh(secondaryProp.geometry, glbMat, oddPropCount))
+          : null
+
+      const sDesk = 1.94 / Math.max(deskAsset.size.width, 1e-4)
+      const deskTopY = 0.205 + deskAsset.size.height * sDesk
+      const sMon = 0.56 / Math.max(monAsset.size.height, 1e-4)
+      const sChair = 0.94 / Math.max(chairAsset.size.height, 1e-4)
+      const sPrimaryProp = primaryProp ? 0.3 / Math.max(primaryProp.size.height, 1e-4) : 1
+      const sSecondaryProp = secondaryProp ? 0.3 / Math.max(secondaryProp.size.height, 1e-4) : 1
+
+      const glbDummy = new THREE.Object3D()
+      deskOffsets.forEach(([dx, dz], i) => {
+        glbDummy.position.set(dx, 0.205, dz)
+        glbDummy.rotation.set(0, 0, 0)
+        glbDummy.scale.setScalar(sDesk)
+        glbDummy.updateMatrix()
+        glbDeskInst.setMatrixAt(i, glbDummy.matrix)
+
+        glbDummy.position.set(dx + 0.08, deskTopY - 0.006, dz - 0.02)
+        glbDummy.rotation.set(0, 0, 0)
+        glbDummy.scale.setScalar(sMon)
+        glbDummy.updateMatrix()
+        glbMonInst.setMatrixAt(i, glbDummy.matrix)
+
+        glbDummy.position.set(dx, 0.205, dz + 0.88)
+        glbDummy.rotation.set(0, Math.PI, 0)
+        glbDummy.scale.setScalar(sChair)
+        glbDummy.updateMatrix()
+        glbChairInst.setMatrixAt(i, glbDummy.matrix)
+
+        if (i % 2 === 0 && evenPropInst) {
+          glbDummy.position.set(dx - 0.62, deskTopY - 0.005, dz - 0.08)
+          glbDummy.rotation.set(0, 0.22, 0)
+          glbDummy.scale.setScalar(sPrimaryProp)
+          glbDummy.updateMatrix()
+          evenPropInst.setMatrixAt(i / 2, glbDummy.matrix)
+        } else if (i % 2 === 1 && oddPropInst) {
+          glbDummy.position.set(dx - 0.62, deskTopY - 0.005, dz - 0.08)
+          glbDummy.rotation.set(0, -0.26, 0)
+          glbDummy.scale.setScalar(sSecondaryProp)
+          glbDummy.updateMatrix()
+          oddPropInst.setMatrixAt((i - 1) / 2, glbDummy.matrix)
+        }
+      })
+
+      for (const inst of [glbDeskInst, glbMonInst, glbChairInst, evenPropInst, oddPropInst]) {
+        if (!inst) continue
+        inst.instanceMatrix.needsUpdate = true
+        inst.castShadow = true
+        inst.receiveShadow = true
+        glbDesksGroup.add(inst)
+      }
+      group.add(glbDesksGroup)
+      proceduralDesksGroup.visible = false
+    })
+
+    // InstancedMesh 多簇圆润陶土盆栽（优先加载 Blender potted-plant.glb）
     const plantOffsets: Array<[number, number]> = [
       [-w / 2 + 0.95, -d / 2 + 0.95],
       [w / 2 - 0.95, -d / 2 + 0.95],
       [-w / 2 + 0.95, d / 2 - 1.05],
     ]
+    const proceduralPlantsGroup = new THREE.Group()
     const potInst = track(new THREE.InstancedMesh(sharedPotGeo, sharedTerracottaPotMat, plantOffsets.length))
     const bushInst = track(new THREE.InstancedMesh(sharedPlantBushGeo, sharedPlantLeafMat, plantOffsets.length * 2))
     plantOffsets.forEach(([px, pz], idx) => {
@@ -1970,8 +2141,30 @@ export function createOfficeIsometricStage(
     potInst.receiveShadow = true
     bushInst.castShadow = true
     bushInst.receiveShadow = true
-    group.add(potInst)
-    group.add(bushInst)
+    proceduralPlantsGroup.add(potInst)
+    proceduralPlantsGroup.add(bushInst)
+    group.add(proceduralPlantsGroup)
+
+    void loadClayModelAsset('potted-plant.glb').then((plantAsset) => {
+      if (disposed || isRoomDisposed || !plantAsset) return
+      const plantGlbInst = track(
+        new THREE.InstancedMesh(plantAsset.geometry, getSharedClayMaterial(), plantOffsets.length),
+      )
+      const sPlant = 1.12 / Math.max(plantAsset.size.height, 1e-4)
+      const pDummy = new THREE.Object3D()
+      plantOffsets.forEach(([px, pz], idx) => {
+        pDummy.position.set(px, 0.205, pz)
+        pDummy.rotation.set(0, idx * 2.1, 0)
+        pDummy.scale.setScalar(sPlant)
+        pDummy.updateMatrix()
+        plantGlbInst.setMatrixAt(idx, pDummy.matrix)
+      })
+      plantGlbInst.instanceMatrix.needsUpdate = true
+      plantGlbInst.castShadow = true
+      plantGlbInst.receiveShadow = true
+      group.add(plantGlbInst)
+      proceduralPlantsGroup.visible = false
+    })
 
     // 家具底部真实接地接触阴影垫（InstancedMesh 合批）
     const shelfX = -Math.min(3.2, w * 0.24)
@@ -2004,24 +2197,26 @@ export function createOfficeIsometricStage(
       group.add(furnAoInst)
     }
 
-    // 手捏圆润木泥展示书柜（复用共享几何，零逐房重复雕刻）
+    // 手捏圆润木泥展示书柜（优先加载双联 Blender bookshelf-cabinet.glb）
     const shelfGroup = new THREE.Group()
     shelfGroup.position.set(shelfX, 0.2, -d / 2 + 0.66)
+    const proceduralShelf = new THREE.Group()
+    shelfGroup.add(proceduralShelf)
     const shelfBack = new THREE.Mesh(sharedShelfBackGeo, sharedDarkOakMat)
     shelfBack.position.set(0, 0.83, -0.18)
     shelfBack.castShadow = true
-    shelfGroup.add(shelfBack)
+    proceduralShelf.add(shelfBack)
     for (const side of [-1.02, 1.02]) {
       const stile = new THREE.Mesh(sharedShelfStileGeo, sharedDeskWoodMat)
       stile.position.set(side, 0.83, 0)
       stile.castShadow = true
-      shelfGroup.add(stile)
+      proceduralShelf.add(stile)
     }
     for (const sy of [0.08, 0.58, 1.08, 1.58]) {
       const plank = new THREE.Mesh(sharedShelfPlankGeo, sharedDeskWoodMat)
       plank.position.set(0, sy, 0)
       plank.castShadow = true
-      shelfGroup.add(plank)
+      proceduralShelf.add(plank)
     }
     for (let bi = 0; bi < 10; bi += 1) {
       const book = new THREE.Mesh(sharedBookGeo, sharedBookMats[bi % sharedBookMats.length]!)
@@ -2030,31 +2225,47 @@ export function createOfficeIsometricStage(
       book.position.set(-0.72 + col * 0.34, tier, 0.02)
       if (bi === 4 || bi === 9) book.rotation.z = 0.22
       book.castShadow = true
-      shelfGroup.add(book)
+      proceduralShelf.add(book)
     }
     const trophyCup = new THREE.Mesh(sharedTrophyGeo, warmOchreClayMat)
     trophyCup.position.set(0.35, 1.75, 0)
     trophyCup.castShadow = true
-    shelfGroup.add(trophyCup)
+    proceduralShelf.add(trophyCup)
+
+    void loadClayModelAsset('bookshelf-cabinet.glb').then((shelfAsset) => {
+      if (disposed || isRoomDisposed || !shelfAsset) return
+      const sShelf = 1.78 / Math.max(shelfAsset.size.height, 1e-4)
+      for (const sx of [-0.56, 0.56]) {
+        const cab = new THREE.Mesh(shelfAsset.geometry, getSharedClayMaterial())
+        cab.scale.setScalar(sShelf)
+        cab.position.set(sx, 0.005, -0.02)
+        cab.castShadow = true
+        cab.receiveShadow = true
+        shelfGroup.add(cab)
+      }
+      proceduralShelf.visible = false
+    })
     group.add(shelfGroup)
 
-    // 靠左墙胖墩手捏软泥沙发 + 圆润抱枕 + 陶泥边几
+    // 靠左墙胖墩手捏软泥沙发 + 陶泥边几（优先加载 Blender cozy-sofa.glb）
     const couchGroup = new THREE.Group()
     couchGroup.position.set(-w / 2 + 0.92, 0.2, d * 0.11)
+    const proceduralSofa = new THREE.Group()
+    couchGroup.add(proceduralSofa)
     const couchSeat = new THREE.Mesh(sharedCouchSeatGeo, chairMat)
     couchSeat.position.y = 0.19
     couchSeat.castShadow = true
     couchSeat.receiveShadow = true
-    couchGroup.add(couchSeat)
+    proceduralSofa.add(couchSeat)
     const couchBack = new THREE.Mesh(sharedCouchBackGeo, chairMat)
     couchBack.position.set(-0.3, 0.44, 0)
     couchBack.castShadow = true
-    couchGroup.add(couchBack)
+    proceduralSofa.add(couchBack)
     for (const pz of [-0.62, 0.62]) {
       const pillow = new THREE.Mesh(sharedPillowGeo, sharedPillowMat)
       pillow.position.set(-0.08, 0.46, pz)
       pillow.rotation.z = -0.22
-      couchGroup.add(pillow)
+      proceduralSofa.add(pillow)
     }
     const sideTableTop = new THREE.Mesh(sharedSideTableTopGeo, rawLinenClayMat)
     sideTableTop.position.set(0.08, 0.46, 1.46)
@@ -2063,30 +2274,58 @@ export function createOfficeIsometricStage(
     const sideTableLeg = new THREE.Mesh(sharedSideTableLegGeo, sharedDarkOakMat)
     sideTableLeg.position.set(0.08, 0.22, 1.46)
     couchGroup.add(sideTableLeg)
+
+    void loadClayModelClone('cozy-sofa.glb', { targetWidth: 2.16 }).then((sofaClone) => {
+      if (disposed || isRoomDisposed || !sofaClone) return
+      sofaClone.mesh.rotation.y = Math.PI / 2
+      sofaClone.mesh.position.set(-0.04, 0.005, 0)
+      couchGroup.add(sofaClone.mesh)
+      proceduralSofa.visible = false
+    })
     group.add(couchGroup)
 
-    // 手工陶艺手冲咖啡角
+    // 茶水补给角（加载 Blender water-cooler.glb + vending-machine.glb）
     const coolerGroup = new THREE.Group()
     coolerGroup.position.set(w / 2 - 0.82, 0.2, -d * 0.24)
+    const proceduralCooler = new THREE.Group()
+    coolerGroup.add(proceduralCooler)
     const coolerBody = new THREE.Mesh(sharedCoolerBodyGeo, sharedDarkOakMat)
     coolerBody.position.y = 0.39
     coolerBody.castShadow = true
     coolerBody.receiveShadow = true
-    coolerGroup.add(coolerBody)
+    proceduralCooler.add(coolerBody)
     const barCounterTop = new THREE.Mesh(sharedBarCounterTopGeo, rawLinenClayMat)
     barCounterTop.position.y = 0.81
     barCounterTop.castShadow = true
-    coolerGroup.add(barCounterTop)
+    proceduralCooler.add(barCounterTop)
     const espressoMachine = new THREE.Mesh(sharedEspressoBodyGeo, darkClayMat)
     espressoMachine.position.set(0.04, 1.01, -0.14)
     espressoMachine.castShadow = true
-    coolerGroup.add(espressoMachine)
+    proceduralCooler.add(espressoMachine)
     const espressoTrim = new THREE.Mesh(sharedEspressoTrimGeo, terracottaClayMat)
     espressoTrim.position.set(0.04, 1.18, -0.14)
-    coolerGroup.add(espressoTrim)
+    proceduralCooler.add(espressoTrim)
     const barCup = new THREE.Mesh(sharedMugGeo, sharedMugMat)
     barCup.position.set(-0.08, 0.91, 0.24)
-    coolerGroup.add(barCup)
+    proceduralCooler.add(barCup)
+
+    void Promise.all([
+      loadClayModelClone('water-cooler.glb', { targetHeight: 1.26 }),
+      loadClayModelClone('vending-machine.glb', { targetHeight: 1.58 }),
+    ]).then(([coolerClone, vendingClone]) => {
+      if (disposed || isRoomDisposed || (!coolerClone && !vendingClone)) return
+      if (coolerClone) {
+        coolerClone.mesh.rotation.y = -Math.PI / 2
+        coolerClone.mesh.position.set(0.05, 0.005, -0.52)
+        coolerGroup.add(coolerClone.mesh)
+      }
+      if (vendingClone) {
+        vendingClone.mesh.rotation.y = -Math.PI / 2
+        vendingClone.mesh.position.set(0.02, 0.005, 0.34)
+        coolerGroup.add(vendingClone.mesh)
+      }
+      proceduralCooler.visible = false
+    })
     group.add(coolerGroup)
 
     // 部门差异化专属右下陶土雕塑主题角（全材质零金属零玻璃）
@@ -2420,7 +2659,14 @@ export function createOfficeIsometricStage(
   }
 
   function createEmployeeActor(emp: SimEmployee, room: RoomActor | undefined): EmployeeActor {
-    const disposables: Array<{ dispose: () => void }> = []
+    let isEmpDisposed = false
+    const disposables: Array<{ dispose: () => void }> = [
+      {
+        dispose() {
+          isEmpDisposed = true
+        },
+      },
+    ]
     const track = <T extends { dispose: () => void }>(res: T): T => {
       disposables.push(res)
       return res
@@ -2472,6 +2718,13 @@ export function createOfficeIsometricStage(
     bodyGroup.rotation.y = emp.isAI ? 0.35 : Math.PI
     group.add(bodyGroup)
 
+    const proceduralBodyGroup = new THREE.Group()
+    const glbPetGroup = new THREE.Group()
+    const glbAiGroup = new THREE.Group()
+    bodyGroup.add(proceduralBodyGroup)
+    bodyGroup.add(glbPetGroup)
+    bodyGroup.add(glbAiGroup)
+
     const isAI = emp.isAI
     let aiHaloMesh: THREE.Mesh | null = null
     let aiOuterRingMesh: THREE.Mesh | null = null
@@ -2516,6 +2769,8 @@ export function createOfficeIsometricStage(
       },
       track,
     )
+    sweaterMat.opacity = emp.status === 'offline' ? 0.58 : 1
+    sweaterMat.transparent = emp.status === 'offline'
     const headMat = createClayMat(
       {
         color: isAI ? '#f4efe6' : '#f2d3bc',
@@ -2535,13 +2790,13 @@ export function createOfficeIsometricStage(
     torso.position.y = 0.56
     torso.castShadow = true
     torso.receiveShadow = true
-    bodyGroup.add(torso)
+    proceduralBodyGroup.add(torso)
 
     // 精致衬衫白领圈 + 胸前工牌/AI 能量核
     const collar = new THREE.Mesh(charCollarGeo, charWhiteMat)
     collar.rotation.x = Math.PI / 2
     collar.position.y = 0.76
-    bodyGroup.add(collar)
+    proceduralBodyGroup.add(collar)
 
     if (isAI) {
       const core = new THREE.Mesh(
@@ -2550,12 +2805,12 @@ export function createOfficeIsometricStage(
       )
       core.rotation.x = Math.PI / 2
       core.position.set(0, 0.58, 0.22)
-      bodyGroup.add(core)
+      proceduralBodyGroup.add(core)
     } else {
       const badge = new THREE.Mesh(charBadgeGeo, charWhiteMat)
       badge.position.set(0.08, 0.58, 0.215)
       badge.rotation.z = -0.08
-      bodyGroup.add(badge)
+      proceduralBodyGroup.add(badge)
     }
 
     const headGroup = new THREE.Group()
@@ -2619,7 +2874,7 @@ export function createOfficeIsometricStage(
         headGroup.add(blush)
       }
     }
-    bodyGroup.add(headGroup)
+    proceduralBodyGroup.add(headGroup)
 
     // 左右手臂关节 + 圆润肤色手掌
     const leftArmPivot = new THREE.Group()
@@ -2631,7 +2886,7 @@ export function createOfficeIsometricStage(
     const leftHand = new THREE.Mesh(charHandGeo, headMat)
     leftHand.position.y = -0.27
     leftArmPivot.add(leftHand)
-    bodyGroup.add(leftArmPivot)
+    proceduralBodyGroup.add(leftArmPivot)
 
     const rightArmPivot = new THREE.Group()
     rightArmPivot.position.set(0.29, 0.72, 0)
@@ -2642,7 +2897,7 @@ export function createOfficeIsometricStage(
     const rightHand = new THREE.Mesh(charHandGeo, headMat)
     rightHand.position.y = -0.27
     rightArmPivot.add(rightHand)
-    bodyGroup.add(rightArmPivot)
+    proceduralBodyGroup.add(rightArmPivot)
 
     // 左右腿关节 + 圆头陶土鞋
     const leftLegPivot = new THREE.Group()
@@ -2655,7 +2910,7 @@ export function createOfficeIsometricStage(
     leftShoe.position.set(0, -0.26, 0.03)
     leftShoe.castShadow = true
     leftLegPivot.add(leftShoe)
-    bodyGroup.add(leftLegPivot)
+    proceduralBodyGroup.add(leftLegPivot)
 
     const rightLegPivot = new THREE.Group()
     rightLegPivot.position.set(0.1, 0.34, 0)
@@ -2667,7 +2922,7 @@ export function createOfficeIsometricStage(
     rightShoe.position.set(0, -0.26, 0.03)
     rightShoe.castShadow = true
     rightLegPivot.add(rightShoe)
-    bodyGroup.add(rightLegPivot)
+    proceduralBodyGroup.add(rightLegPivot)
 
     // 宽裕射线拾取包围盒（半径扩大至 0.68，点击小人百发百中！）
     const pickMesh = new THREE.Mesh(
@@ -2716,7 +2971,7 @@ export function createOfficeIsometricStage(
 
     const shouldWalkInitially = emp.status === 'break' || emp.status === 'meeting' || isAI
     const nextTarget = safeSpotInRoom(startCenter, emp.status, slotIdx, h + 5, room?.layout)
-    return {
+    const actor: EmployeeActor = {
       id: emp.id,
       data: emp,
       isAI,
@@ -2724,6 +2979,12 @@ export function createOfficeIsometricStage(
       currentDeptId: emp.deptId,
       group,
       bodyGroup,
+      proceduralBodyGroup,
+      glbPetGroup,
+      glbAiGroup,
+      petLoaded: false,
+      aiLoaded: false,
+      glbMat: null,
       sweaterMat,
       headMat,
       leftArmPivot,
@@ -2749,6 +3010,50 @@ export function createOfficeIsometricStage(
       squishVal: 0,
       squishVel: 0,
     }
+    syncActorSkinVisibility(actor)
+
+    if (isAI) {
+      void loadClayModelClone('ai-digital-employee.glb', {
+        targetHeight: 0.96,
+        ownMaterial: true,
+      }).then((clone) => {
+        if (!clone) return
+        if (disposed || isEmpDisposed) {
+          clone.material.dispose()
+          return
+        }
+        track(clone.material)
+        const isOffline = actor.data.status === 'offline'
+        clone.material.opacity = isOffline ? 0.58 : 1
+        clone.material.transparent = isOffline
+        glbAiGroup.add(clone.mesh)
+        actor.glbMat = clone.material
+        actor.aiLoaded = true
+        syncActorSkinVisibility(actor)
+      })
+    } else {
+      const petModelFile = BLENDER_PET_MODELS[(h + slotIdx) % BLENDER_PET_MODELS.length]!
+      void loadClayModelClone(petModelFile, {
+        targetHeight: 0.84,
+        ownMaterial: true,
+      }).then((clone) => {
+        if (!clone) return
+        if (disposed || isEmpDisposed) {
+          clone.material.dispose()
+          return
+        }
+        track(clone.material)
+        const isOffline = actor.data.status === 'offline'
+        clone.material.opacity = isOffline ? 0.58 : 1
+        clone.material.transparent = isOffline
+        glbPetGroup.add(clone.mesh)
+        actor.glbMat = clone.material
+        actor.petLoaded = true
+        syncActorSkinVisibility(actor)
+      })
+    }
+
+    return actor
   }
 
   function disposeEmployeeActor(actor: EmployeeActor): void {
@@ -3036,8 +3341,13 @@ export function createOfficeIsometricStage(
       } else {
         const prevStatus = existing.data.status
         existing.data = emp
-        existing.sweaterMat.opacity = emp.status === 'offline' ? 0.58 : 1
-        existing.sweaterMat.transparent = emp.status === 'offline'
+        const isOffline = emp.status === 'offline'
+        existing.sweaterMat.opacity = isOffline ? 0.58 : 1
+        existing.sweaterMat.transparent = isOffline
+        if (existing.glbMat) {
+          existing.glbMat.opacity = isOffline ? 0.58 : 1
+          existing.glbMat.transparent = isOffline
+        }
 
         if (emp.deptId !== existing.currentDeptId && targetRoom) {
           // 换部门：规划从旧房间门口 -> 走廊 -> 新房间门口 -> 新房间内部的真实行走路径
@@ -3682,7 +3992,7 @@ export function createOfficeIsometricStage(
           while (deltaYaw < -Math.PI) deltaYaw += Math.PI * 2
           actor.bodyGroup.rotation.y += deltaYaw * Math.min(1, dt * 10)
 
-          // 腿臂交替摆动 + 身体轻快上下微跳
+          // 腿臂交替摆动 + 身体轻快上下微跳（萌宠模式下叠加可爱左右摇摆步态）
           actor.walkPhase += dt * (isTransferring ? 13 : 9.2)
           const swing = Math.sin(actor.walkPhase)
           actor.leftLegPivot.rotation.x = swing * 0.56
@@ -3690,6 +4000,8 @@ export function createOfficeIsometricStage(
           actor.leftArmPivot.rotation.x = -swing * 0.46
           actor.rightArmPivot.rotation.x = swing * 0.46
           actor.bodyGroup.position.y = Math.abs(swing) * 0.075
+          actor.bodyGroup.rotation.z =
+            !actor.isAI && currentAvatarSkin === 'pets' && actor.petLoaded ? swing * 0.085 : 0
         } else {
           actor.waypoints.shift()
           if (actor.waypoints.length === 0) {
@@ -3708,6 +4020,7 @@ export function createOfficeIsometricStage(
           while (deltaYaw < -Math.PI) deltaYaw += Math.PI * 2
           actor.bodyGroup.rotation.y += deltaYaw * Math.min(1, dt * 8)
         }
+        actor.bodyGroup.rotation.z *= 0.82
 
         if (actor.data.status === 'offline') {
           actor.bodyGroup.position.y = 0
@@ -4383,6 +4696,16 @@ export function createOfficeIsometricStage(
         lightingPipeline.render()
       }
     },
+    setAvatarSkin(skin: 'pets' | 'humanoid') {
+      currentAvatarSkin = skin === 'humanoid' ? 'humanoid' : 'pets'
+      for (const emp of employeeActors.values()) {
+        syncActorSkinVisibility(emp)
+      }
+      if (paused) {
+        lightingPipeline.render()
+        labelRenderer.render(scene, camera)
+      }
+    },
     setPaused(next: boolean) {
       paused = next
       if (next) {
@@ -4394,6 +4717,7 @@ export function createOfficeIsometricStage(
     resize,
     dispose() {
       disposed = true
+      unsubClayAssetReady()
       cancelAnimationFrame(rafId)
       resizeObserver.disconnect()
       window.removeEventListener('keydown', onStageKeyDown)

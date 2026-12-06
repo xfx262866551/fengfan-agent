@@ -2410,6 +2410,10 @@ function toScreenState(member: (typeof items.value)[number]) {
 const avatarSkin = computed(() => store.avatarSkin)
 const screenSaver = computed(() => store.screenSaver)
 
+watch(avatarSkin, (nextSkin) => {
+  isoStage.value?.setAvatarSkin?.(nextSkin)
+})
+
 const logoBitmap = ref<OfficeLogoBitmap | null>(null)
 let logoLoadToken = 0
 
@@ -2530,6 +2534,7 @@ async function mountIsometricStage() {
     syncStageAtmosphere()
     syncBrandToScene()
     isoStage.value.setPaused(sceneOccluded.value || pageHidden.value)
+    isoStage.value.setAvatarSkin?.(avatarSkin.value)
     isoStage.value.syncFromSnapshot(stageSnapshot.value)
   } catch (err) {
     if (!isComponentUnmounted) {
