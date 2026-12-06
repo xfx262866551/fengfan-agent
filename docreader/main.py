@@ -18,6 +18,7 @@ from docreader.config import CONFIG
 from docreader.parser import Parser
 from docreader.parser.stream import ParsedDocumentStream
 from docreader.preprocess import PreprocessLimits, PreprocessRunner
+from docreader.scanned_ocr_worker import close_scanned_ocr_runner
 from docreader.proto import docreader_pb2_grpc
 from docreader.parser.registry import registry
 from docreader.proto.docreader_pb2 import (
@@ -191,6 +192,7 @@ class DocReaderServicer(docreader_pb2_grpc.DocReaderServicer):
 
     def close(self):
         self._preprocess_runner.close()
+        close_scanned_ocr_runner()
         self._preprocess_executor.shutdown(wait=True, cancel_futures=True)
 
     def GetInfo(self, request, context):

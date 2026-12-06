@@ -1,0 +1,193 @@
+"""Isolated child-process runner & worker for scanned PDF page OCR (任务206/A112).
+
+Like ``docreader.preprocess_worker``, RapidOCR / ONNX Runtime MUST NOT run inside
+the main gRPC server's worker threads: ONNX Runtime retains ~50 MiB of native C++
+arena memory per thread that glibc ``malloc_trim`` cannot reclaim, violating the
+idle-RSS invariant enforced by ``test_docreader_memory.py``. Running scanned-page
+OCR in a bounded child process keeps the gRPC server's anonymous RSS flat and lets
+idle children exit after ``WORKER_IDLE_SECONDS`` to return model memory to the OS.
+"""
+
+from __future__ import annotations
+
+import atexit
+import json
+import logging
+import os
+import queue
+import socket
+import sys
+import threading
+import time
+
+from docreader.config import CONFIG
+from docreader.preprocess import (
+    MAX_IMAGE_BYTES,
+    WORKER_IDLE_SECONDS,
+    PreprocessLimits,
+    PreprocessRunner,
+    _Channel,
+    _Stopped,
+)
+
+logger = logging.getLogger(__name__)
+
+_RUNNER_LOCK = threading.Lock()
+_RUNNER: "ScannedOCRRunner | None" = None
+
+
+class ScannedOCRRunner(PreprocessRunner):
+    """Single-worker supervised child process dedicated to scanned PDF line OCR."""
+
+    def __init__(self, limits: PreprocessLimits):
+        super().__init__(limits, worker_module="docreader.scanned_ocr_worker")
+
+    def run_ocr(self, image_jpeg: bytes) -> list[dict]:
+        deadline = time.monotonic() + self.limits.timeout_seconds
+        worker = None
+        reusable = False
+        acquired = False
+        try:
+            self._check_request(None, deadline)
+            if not image_jpeg or len(image_jpeg) > MAX_IMAGE_BYTES:
+                return []
+            wait_sec = max(0.5, min(15.0, deadline - time.monotonic()))
+            try:
+                worker = self._idle.get(timeout=wait_sec)
+            except queue.Empty:
+                raise _Stopped("busy") from None
+            acquired = True
+            if worker is not None and worker.process.poll() is not None:
+                if not self._discard(worker):
+                    acquired = False
+                    raise _Stopped("worker_failed")
+                worker = None
+            if worker is None:
+                worker = self._start_worker()
+            check = self._supervisor(worker, None, deadline)
+            if not worker.ready:
+                if worker.connection.recv_bytes(check=check) != b"ready":
+                    raise _Stopped("worker_failed")
+                worker.ready = True
+            worker.connection.send_bytes(image_jpeg, check=check)
+            raw_resp = worker.connection.recv_bytes(check=check)
+            payload = json.loads(raw_resp.decode("utf-8"))
+            status = payload.get("status", "failed")
+            reusable = status not in ("memory_limit", "failed")
+            if status == "ok":
+                return payload.get("lines") or []
+            return []
+        except _Stopped as exc:
+            logger.debug("ScannedOCRRunner skipped (%s)", exc)
+            return []
+        except Exception:
+            logger.warning("ScannedOCRRunner failed; falling back to page image only", exc_info=True)
+            return []
+        finally:
+            if acquired:
+                if not reusable or self._closed.is_set():
+                    reaped = self._discard(worker)
+                    worker = None
+                else:
+                    reaped = True
+                if reaped and not self._closed.is_set():
+                    self._idle.put_nowait(worker)
+
+
+def _get_runner() -> ScannedOCRRunner:
+    global _RUNNER
+    with _RUNNER_LOCK:
+        if _RUNNER is None:
+            _RUNNER = ScannedOCRRunner(PreprocessLimits.from_config(CONFIG))
+        return _RUNNER
+
+
+def close_scanned_ocr_runner() -> None:
+    """Shut down the global scanned-OCR worker child process if running."""
+    global _RUNNER
+    with _RUNNER_LOCK:
+        runner = _RUNNER
+        _RUNNER = None
+    if runner is not None:
+        runner.close()
+
+
+atexit.register(close_scanned_ocr_runner)
+
+
+def ocr_scanned_jpeg_isolated(image_jpeg: bytes) -> list[dict]:
+    """Run red-seal suppression + deskew + RapidOCR outside the gRPC worker thread."""
+    if not image_jpeg:
+        return []
+    if os.name == "posix":
+        return _get_runner().run_ocr(image_jpeg)
+
+    # Non-POSIX local development fallback (Windows host outside Docker)
+    import cv2
+    import numpy as np
+    from docreader.parser.image_preprocess import ocr_scanned_page_lines
+
+    bgr = cv2.imdecode(np.frombuffer(image_jpeg, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if bgr is None:
+        return []
+    return ocr_scanned_page_lines(bgr)
+
+
+def _process_page_jpeg(image_jpeg: bytes, limits: PreprocessLimits) -> dict:
+    import cv2
+    import numpy as np
+    from PIL import Image, UnidentifiedImageError
+    import io
+
+    from docreader.parser.image_preprocess import ocr_scanned_page_lines
+
+    try:
+        try:
+            with Image.open(io.BytesIO(image_jpeg)) as header:
+                width, height = header.size
+                if width * height > limits.max_pixels:
+                    return {"status": "image_too_large", "lines": []}
+        except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
+            return {"status": "undecodable", "lines": []}
+
+        bgr = cv2.imdecode(np.frombuffer(image_jpeg, dtype=np.uint8), cv2.IMREAD_COLOR)
+        if bgr is None:
+            return {"status": "undecodable", "lines": []}
+        height, width = bgr.shape[:2]
+        if width * height > limits.max_pixels:
+            return {"status": "image_too_large", "lines": []}
+        lines = ocr_scanned_page_lines(bgr)
+        return {"status": "ok", "lines": lines}
+    except MemoryError:
+        return {"status": "memory_limit", "lines": []}
+    except Exception:
+        logger.exception("scanned_ocr_worker failed")
+        return {"status": "failed", "lines": []}
+
+
+def main() -> None:
+    from docreader.preprocess_worker import apply_process_limits
+
+    limits = PreprocessLimits(**json.loads(sys.argv[2]))
+    connection = _Channel(socket.socket(fileno=int(sys.argv[1])))
+    try:
+        apply_process_limits(limits, int(sys.argv[3]))
+        import cv2
+
+        cv2.setNumThreads(limits.threads)
+        logging.basicConfig(level=logging.INFO)
+        connection.send_bytes(b"ready")
+        while connection.poll(WORKER_IDLE_SECONDS):
+            image_jpeg = connection.recv_bytes()
+            result = _process_page_jpeg(image_jpeg, limits)
+            connection.send_bytes(json.dumps(result, ensure_ascii=False).encode("utf-8"))
+            if result["status"] in ("memory_limit", "failed"):
+                break
+    except (EOFError, BrokenPipeError):
+        pass
+    finally:
+        connection.close()
+
+
+if __name__ == "__main__":
+    main()

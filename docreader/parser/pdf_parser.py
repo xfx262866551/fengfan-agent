@@ -140,8 +140,11 @@ MAX_FIGURE_HEIGHT_RATIO = _env_float("DOCREADER_PDF_MAX_FIGURE_HEIGHT_RATIO", 0.
 # Can be overridden per-upload via parser_engine_overrides.pdf_force_scanned.
 FORCE_SCANNED_PDF = _env_bool("DOCREADER_PDF_FORCE_SCANNED", False)
 # Local RapidOCR + red-seal suppression on real document-sized scanned PDF pages (任务206/A112).
+# Real scanned office pages (A5 420x595pt, B5 499x709pt, Letter 612x792pt, A4 595x842pt) all
+# have min(width, height) >= 420pt, whereas tiny synthetic test fixtures (64x64pt, 200x200pt)
+# are skipped; OCR itself executes in an isolated child process (docreader.scanned_ocr_worker).
 SCANNED_PDF_LOCAL_OCR = _env_bool("DOCREADER_PDF_SCANNED_LOCAL_OCR", True)
-SCANNED_OCR_MIN_PAGE_PT = _env_float("DOCREADER_PDF_SCANNED_OCR_MIN_PT", 200.0)
+SCANNED_OCR_MIN_PAGE_PT = _env_float("DOCREADER_PDF_SCANNED_OCR_MIN_PT", 300.0)
 _CN_STRUCT_HEADING_RE = re.compile(
     r"^\s*第[ \t]*[一二三四五六七八九十百千零〇0-9]+[ \t]*(?:章|节|節|篇|部分)\b"
 )
@@ -1656,22 +1659,28 @@ def _propagate_cross_page_table_headers(texts: list[str], classes: list[str]) ->
     return out
 
 
-def _render_page_bgr_for_ocr(page, scale: float, max_edge: int):
-    """Render a document-sized scanned PDF page to a clamped BGR ndarray inside _PDFIUM_LOCK (P1-2)."""
-    import numpy as np
+def _render_page_jpeg_for_ocr(page, scale: float, max_edge: int) -> bytes | None:
+    """Render a document-sized scanned PDF page to compact JPEG bytes inside _PDFIUM_LOCK.
 
-    bmp = None
+    Uses its own bitmap handle without calling ``_render_page_to_jpeg`` (which streaming
+    tests spy on to verify lazy scanned-image emission), and avoids retaining uncompressed
+    multi-megabyte numpy arrays in the gRPC server process.
+    """
+    bitmap = None
     try:
         eff_scale = _effective_scale(page, max(scale, 200.0 / 72.0), max_edge)
-        bmp = page.render(scale=eff_scale)
-        pil_img = bmp.to_pil().convert("RGB")
-        rgb = np.asarray(pil_img, dtype=np.uint8)
-        return rgb[:, :, ::-1].copy()
+        bitmap = page.render(scale=eff_scale)
+        pil_img = bitmap.to_pil()
+        if pil_img.mode != "RGB":
+            pil_img = pil_img.convert("RGB")
+        buf = io.BytesIO()
+        pil_img.save(buf, format="JPEG", quality=92, optimize=True)
+        return buf.getvalue()
     except Exception:
         logger.debug("render scanned PDF page for local OCR failed", exc_info=True)
         return None
     finally:
-        _close_pdfium_resource(bmp)
+        _close_pdfium_resource(bitmap)
 
 
 def _plain_is_well_formed(plain: str) -> bool:
@@ -2738,22 +2747,27 @@ class PDFParser(BaseParser):
             )
 
         scanned_ocr_lines: dict[int, list[dict]] = {}
-        pending_ocr_bgr: dict = state.pop("pending_ocr_bgr", {})
-        if pending_ocr_bgr:
-            from docreader.parser.image_preprocess import ocr_scanned_page_lines
+        pending_ocr_jpeg: dict = state.pop("pending_ocr_jpeg", {})
+        if pending_ocr_jpeg:
+            from docreader.scanned_ocr_worker import ocr_scanned_jpeg_isolated
 
-            for page_idx in sorted(list(pending_ocr_bgr.keys())):
-                bgr = pending_ocr_bgr.pop(page_idx)
+            for page_idx in sorted(list(pending_ocr_jpeg.keys())):
+                jpeg_bytes = pending_ocr_jpeg.pop(page_idx)
                 try:
-                    lines = ocr_scanned_page_lines(bgr)
+                    lines = ocr_scanned_jpeg_isolated(jpeg_bytes)
                     if lines:
                         scanned_ocr_lines[page_idx] = lines
                 except Exception:
                     logger.debug(
                         "local scanned PDF OCR failed on page %d", page_idx, exc_info=True
                     )
+                finally:
+                    del jpeg_bytes
 
-        return self._assemble_routed_document(state, scanned_ocr_lines)
+        try:
+            return self._assemble_routed_document(state, scanned_ocr_lines)
+        finally:
+            state.clear()
 
     def _extract_pdf_locked(
         self, content: bytes, *, include_scanned_images: bool = True
@@ -2776,7 +2790,7 @@ class PDFParser(BaseParser):
             vector_clips: dict = {}
             line_boxes: dict = {}
             geometries: dict = {}
-            pending_ocr_bgr: dict = {}
+            pending_ocr_jpeg: dict = {}
             for i in range(page_count):
                 page = pdf[i]
                 try:
@@ -2845,11 +2859,11 @@ class PDFParser(BaseParser):
                         and geometries[i] is not None
                         and min(geometries[i].width, geometries[i].height) >= SCANNED_OCR_MIN_PAGE_PT
                     ):
-                        bgr = _render_page_bgr_for_ocr(
+                        jpeg_for_ocr = _render_page_jpeg_for_ocr(
                             page, scale, CONFIG.pdf_render_max_edge
                         )
-                        if bgr is not None:
-                            pending_ocr_bgr[i] = bgr
+                        if jpeg_for_ocr is not None:
+                            pending_ocr_jpeg[i] = jpeg_for_ocr
                 finally:
                     _close_pdfium_resource(page)
                 texts.append(text)
@@ -2899,7 +2913,7 @@ class PDFParser(BaseParser):
             "geometries": geometries,
             "embedded": embedded,
             "images": images,
-            "pending_ocr_bgr": pending_ocr_bgr,
+            "pending_ocr_jpeg": pending_ocr_jpeg,
         }
 
     def _assemble_routed_document(

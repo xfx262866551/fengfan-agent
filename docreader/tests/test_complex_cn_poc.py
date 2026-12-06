@@ -193,6 +193,24 @@ class ComplexChinesePOCTest(unittest.TestCase):
         self.assertEqual(len(lines), 3)
         self.assertIn("326.50万元", lines[2]["text"])
 
+    def test_scanned_ocr_isolated_worker_runs_out_of_process(self):
+        from PIL import Image, ImageDraw
+        from docreader.scanned_ocr_worker import close_scanned_ocr_runner, ocr_scanned_jpeg_isolated
+
+        canvas = Image.new("RGB", (640, 240), (255, 255, 255))
+        draw = ImageDraw.Draw(canvas)
+        draw.text((40, 60), "LX-2026-0903", fill=(10, 10, 10))
+        draw.text((40, 120), "BUDGET 326.50", fill=(10, 10, 10))
+        buf = io.BytesIO()
+        canvas.save(buf, format="JPEG", quality=92)
+        try:
+            lines = ocr_scanned_jpeg_isolated(buf.getvalue())
+            joined = " ".join(item["text"] for item in lines)
+            self.assertIn("2026", joined)
+            self.assertIn("326.50", joined)
+        finally:
+            close_scanned_ocr_runner()
+
 
 if __name__ == "__main__":
     unittest.main()
