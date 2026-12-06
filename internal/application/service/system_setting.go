@@ -168,6 +168,16 @@ var registry = map[string]settingSpec{
 			"关闭后回到旧流程：注册即建租户+自动个人库、部门管理页隐藏、建库层级固定 personal。" +
 			"修改后对新请求立即生效。",
 	},
+	types.IMZeroTrustSettingKey: {
+		Type:     "bool",
+		EnvName:  types.IMZeroTrustEnvName,
+		Default:  true,
+		Category: "security",
+		Description: "IM 机器人渠道零信任身份门禁（任务204/A110 / PRD 7.2-77）。开启后（默认开启）：" +
+			"钉钉/飞书/企微等 IM 群聊与单聊消息必须已绑定内部在职账号且具备活跃部门成员身份；" +
+			"未绑定外部群成员、离职停用账号、无部门/停用部门成员及跨部门专属机器人越权调用一律在会话创建与检索前拦截并落 im.access_denied 审计；" +
+			"已绑定员工按 tenant_members 实时解析真实所属部门与角色（废除硬编码 Contributor）。修改后立即生效。",
+	},
 	"enterprise.agent_input_filter": {
 		Type:     "bool",
 		EnvName:  "ENTERPRISE_AGENT_INPUT_FILTER",

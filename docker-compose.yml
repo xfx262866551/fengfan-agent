@@ -40,6 +40,7 @@ services:
       dockerfile: docker/Dockerfile.app
       args:
         - APK_MIRROR_ARG=${APK_MIRROR_ARG:-}
+        - GOPROXY_ARG=${GOPROXY_ARG:-}
         - WITH_ANYDOC=${WITH_ANYDOC:-1}
         # Build metadata shown on the system-info page. start_all.sh injects
         # these from git and the VERSION file; with a plain `docker compose
@@ -157,6 +158,7 @@ services:
       - ENTERPRISE_AGENT_OUTPUT_GUARD=${ENTERPRISE_AGENT_OUTPUT_GUARD:-true}
       - ENTERPRISE_AGENT_TOOL_WHITELIST=${ENTERPRISE_AGENT_TOOL_WHITELIST:-true}
       - ENTERPRISE_AGENT_CONFIRM_RISKY=${ENTERPRISE_AGENT_CONFIRM_RISKY:-true}
+      - ENTERPRISE_IM_ZERO_TRUST=${ENTERPRISE_IM_ZERO_TRUST:-true}
       - ENTERPRISE_EVAL_CONSOLE=${ENTERPRISE_EVAL_CONSOLE:-false}
       - EVAL_RAGAS_URL=${EVAL_RAGAS_URL:-http://eval-ragas:8022}
       - EVAL_RAGAS_API_KEY=${EVAL_RAGAS_API_KEY:-}
@@ -641,10 +643,10 @@ services:
       # 只挂 Unix socket；不带 -h 时 pg_isready 走 socket 会误判 Healthy，
       # app 便抢跑连 TCP 5432 被拒并中断 frontend 依赖启动。
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${DB_USER} -d ${DB_NAME}"]
-      interval: 10s # 增加时间间隔
-      timeout: 10s # 增加超时时间
-      retries: 3 # 减少重试次数，让失败更快反馈
-      start_period: 30s # 给予初始启动更多时间
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 90s # ParadeDB 空卷首次执行 10_bootstrap_paradedb.sh 加载多库扩展约需 60-85s
     restart: unless-stopped
     # 添加停机时的优雅退出时间
     stop_grace_period: 1m

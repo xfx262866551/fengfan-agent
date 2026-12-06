@@ -129,7 +129,7 @@ docker compose up -d
 - **Web 工作台与 3D 数字办公室**：`http://localhost:18080`（或通过 Nginx 反向代理入口 `http://localhost`）
 - **健康检查**：`http://localhost:18080/health`
 
-首次进入注册首个管理员账号后，可在「系统设置 → 模型管理」配置企业对话、Embedding 与 Rerank 模型，并创建部门与容灾模型池。
+首次进入注册首个管理员账号后，可在「系统设置 → 模型管理」配置企业对话、Embedding 与 Rerank 模型，并创建部门与容灾模型池。客户试点或私有化生产进场所需的外部凭据准备与两段式冷启动建管流程详见 [私有化交付外部凭据与环境准入清单](docs/enterprise/私有化交付外部凭据与环境准入清单.md) 与 [生产联调验收 Runbook](docs/enterprise/阶段5-生产联调验收Runbook.md)。
 
 ### 方式二：本地源码开发与发布门禁验证
 

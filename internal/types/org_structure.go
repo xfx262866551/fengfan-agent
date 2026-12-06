@@ -13,6 +13,10 @@ import (
 const (
 	OrgStructureSettingKey = "enterprise.org_structure"
 	OrgStructureEnvName    = "ENTERPRISE_ORG_STRUCTURE"
+
+	// 阶段 11a（任务204/A110）：IM 机器人渠道零信任身份门禁开关（生产默认开启）。
+	IMZeroTrustSettingKey = "enterprise.im_zero_trust"
+	IMZeroTrustEnvName    = "ENTERPRISE_IM_ZERO_TRUST"
 )
 
 // DepartmentStatus 取值。部门只有启用/停用两态：不可删除、不可改名（A49③）。

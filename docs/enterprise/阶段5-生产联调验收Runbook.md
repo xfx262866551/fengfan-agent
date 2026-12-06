@@ -1,6 +1,7 @@
 # 阶段 5 生产联调验收 Runbook（OA/ERP · 钉钉/飞书/企微 · 平台健康体检）
 
 > 适用范围：风帆（WeKnora Enterprise Platform）阶段 3–5 企业级扩展能力的真环境联调、上线前准入核验与运维排障。
+> 实施现场供客户 IT / DBA / IM 管理员填表核对的完整凭据清单见：[私有化交付外部凭据与环境准入清单.md](私有化交付外部凭据与环境准入清单.md)。
 
 ---
 
@@ -105,11 +106,10 @@
 注册接口会因找不到任何系统管理员而返回 `403`，且 `WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_EMAIL`
 日志报 `user not found`。正确步骤：
 
-1. **首次启动前**临时置 `DISABLE_REGISTRATION=false`，并设
-   `WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_EMAIL=<管理员邮箱>`；
-2. 启动后打开 `/register` 注册该邮箱的**第一个用户**——首个用户会按
-   `BOOTSTRAP_SYSTEM_ADMIN_EMAIL` 自动提权为公司管理员；
-3. **立即改回** `DISABLE_REGISTRATION=true` 并 `docker compose up -d` 重启；
+1. **首次启动前（`users=0, tenants=0` 空库）**临时置 `DISABLE_REGISTRATION=false` 与 `ENTERPRISE_ORG_STRUCTURE=false`，并设
+   `WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_EMAIL=<管理员邮箱>`（使首个管理员注册时一步创建公司根工作区 `parent_id=NULL` 并成为 `Owner`）；
+2. 启动后打开 `/register` 注册该邮箱的**第一个用户**；
+3. **立即改回** `DISABLE_REGISTRATION=true` 与 `ENTERPRISE_ORG_STRUCTURE=true`，执行 `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --no-build app frontend` 重启（同步激活 `is_system_admin=true` 提权并刷新 Nginx 上游容器 IP；带 `--no-build` 避免重复编译镜像）；
 4. 验证：`POST /api/v1/auth/register` 返回 **403**（注册入口已封死），
    用该管理员账号登录 `/platform/settings` 检查成员管理、部门管理可用。
 

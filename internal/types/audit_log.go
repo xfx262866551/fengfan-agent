@@ -371,6 +371,10 @@ const (
 	// AuditActionIMSyncTriggered 记录公司管理员手动触发一次同步。
 	// Details: {provider, trigger:"manual"}；不记凭据、不记同步内容。
 	AuditActionIMSyncTriggered AuditAction = "im_sync.triggered"
+
+	// 阶段 11a（任务204/A110）：IM 机器人渠道零信任身份门禁拒绝审计。
+	// Details: {platform, channel_id, external_user_id, reason}；绝不记录消息正文。
+	AuditActionIMAccessDenied AuditAction = "im.access_denied"
 )
 
 // AuditOutcome separates asynchronous acceptance from terminal business

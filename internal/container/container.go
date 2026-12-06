@@ -1818,16 +1818,19 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	logger.Debugf(ctx, "[Container] Registering IM integration...")
 	must(container.Provide(imPkg.NewService))
 	must(container.Invoke(registerIMService))
-	// M2 任务15/16：渠道身份桥（外部 ID → 内部用户；未映射保持合成用户）。
-	must(container.Invoke(func(svc *imPkg.Service, repo interfaces.ExternalIdentityRepository) {
-		svc.SetIdentityBridge(imPkg.NewIdentityBridge(
-			func(ctx context.Context, source, externalUserID string) string {
-				identity, err := repo.FindByExternalUserID(ctx, source, externalUserID)
-				if err != nil || identity == nil {
-					return ""
-				}
-				return identity.UserID
-			}))
+	// M2 任务15/16 & 阶段11a 任务204（A110）：渠道零信任身份桥
+	// （强校 external_identities + users.is_active + tenant_members 实时部门与角色，拦截未绑定外部群成员并记 im.access_denied 审计）。
+	must(container.Invoke(func(
+		svc *imPkg.Service,
+		identities interfaces.ExternalIdentityRepository,
+		users interfaces.UserRepository,
+		members interfaces.TenantMemberRepository,
+		tenants interfaces.TenantRepository,
+		settings interfaces.SystemSettingService,
+		audit interfaces.AuditLogService,
+	) {
+		svc.SetIdentityBridge(imPkg.NewEnterpriseIdentityBridge(identities, users, members, tenants, settings))
+		svc.SetAuditLogger(audit)
 	}))
 	must(container.Provide(handler.NewIMHandler))
 	must(container.Provide(handler.NewEmbedChannelHandler))

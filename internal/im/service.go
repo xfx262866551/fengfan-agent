@@ -321,9 +321,10 @@ type Service struct {
 	// prompt). May be nil, in which case a generic console hint is shown instead.
 	oauthManager *mcppkg.OAuthManager
 
-	// identityBridge 渠道身份桥（M2 任务15/16）：外部 ID → 内部 user_id。
+	// identityBridge 渠道身份桥（M2 任务15/16 & 阶段11a 任务204）：外部 ID → 内部在职员工与实时部门角色。
 	// nil = 未接线，走上游合成用户（向后兼容）。
 	identityBridge IdentityBridge
+	auditLogger    interfaces.AuditLogService
 
 	// streamManager writes/reads QA events for distributed stop detection,
 	// consistent with the web StopSession mechanism. May be nil in Lite mode
@@ -464,10 +465,77 @@ func withIMIdentity(ctx context.Context, channel *IMChannel, msg *IncomingMessag
 	return ctx
 }
 
-// SetIdentityBridge wires the channel identity bridge (M2 任务15/16).
+// SetIdentityBridge wires the channel identity bridge (M2 任务15/16 & 任务204).
 // Passing nil keeps the upstream synthetic-identity behavior.
 func (s *Service) SetIdentityBridge(bridge IdentityBridge) {
 	s.identityBridge = bridge
+}
+
+// SetAuditLogger wires the enterprise audit log service for zero-trust IM denials (任务204/A110).
+func (s *Service) SetAuditLogger(audit interfaces.AuditLogService) {
+	s.auditLogger = audit
+}
+
+func (s *Service) recordIMAccessDenied(
+	ctx context.Context,
+	channel *IMChannel,
+	msg *IncomingMessage,
+	res IdentityResolution,
+) {
+	if s == nil || s.auditLogger == nil || channel == nil {
+		return
+	}
+	platform := channel.Platform
+	extUID := ""
+	chatType := ""
+	if msg != nil {
+		if msg.Platform != "" {
+			platform = string(msg.Platform)
+		}
+		extUID = sanitizeIMAuditIdent(msg.UserID)
+		chatType = string(msg.ChatType)
+	}
+	details, err := json.Marshal(map[string]any{
+		"platform":         platform,
+		"channel_id":       channel.ID,
+		"external_user_id": extUID,
+		"chat_type":        chatType,
+		"reason":           string(res.DenyReason),
+	})
+	if err != nil {
+		return
+	}
+	if err := s.auditLogger.Log(ctx, &types.AuditLog{
+		TenantID:    channel.TenantID,
+		ActorUserID: res.UserID,
+		Action:      types.AuditActionIMAccessDenied,
+		ScopeType:   "im_channel",
+		ScopeID:     channel.ID,
+		Outcome:     types.AuditOutcomeDenied,
+		Details:     types.JSON(details),
+	}); err != nil {
+		logger.Warnf(ctx, "[IM] Failed to write im.access_denied audit log: %v", err)
+	}
+}
+
+func sanitizeIMAuditIdent(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	var b strings.Builder
+	count := 0
+	for _, r := range trimmed {
+		if r < 0x20 || r == 0x7f {
+			continue
+		}
+		b.WriteRune(r)
+		count++
+		if count >= 64 {
+			break
+		}
+	}
+	return b.String()
 }
 
 // imMCPAuthService identifies an OAuth-enabled MCP service that the IM user has
@@ -1798,14 +1866,36 @@ func (s *Service) HandleMessage(ctx context.Context, msg *IncomingMessage, chann
 		return nil
 	}
 
-	// 1. Get tenant
+	// 1. Get tenant & enforce zero-trust caller identity resolution (任务204/A110)
 	tenant, err := s.tenantService.GetTenantByID(ctx, tenantID)
 	if err != nil {
 		return fmt.Errorf("get tenant: %w", err)
 	}
 	sessionCtx := context.WithValue(ctx, types.TenantInfoContextKey, tenant)
-	// M2 任务15/16：已映射的外部身份替换合成用户（未映射保持上游行为）
-	sessionCtx = ResolveWithBridge(ctx, s.identityBridge, channel, msg, sessionCtx)
+	var identityRes IdentityResolution
+	sessionCtx, identityRes = EvaluateIMCaller(ctx, s.identityBridge, channel, msg, sessionCtx, tenant)
+	if !identityRes.Allowed {
+		logger.Warnf(ctx, "[IM] Zero-trust gate denied access: channel=%s platform=%s ext_user=%s user=%s reason=%s",
+			channelID, msg.Platform, sanitizeIMAuditIdent(msg.UserID), identityRes.UserID, identityRes.DenyReason)
+		s.recordIMAccessDenied(ctx, channel, msg, identityRes)
+		replyText := strings.TrimSpace(identityRes.ReplyMessage)
+		if replyText == "" {
+			replyText = "⚠️ 您的账号暂无权限使用该 IM 机器人。"
+		}
+		if sendErr := adapter.SendReply(ctx, msg, &ReplyMessage{
+			Content: replyText,
+			IsFinal: true,
+		}); sendErr != nil {
+			logger.Warnf(ctx, "[IM] Failed to send zero-trust deny reply: %v", sendErr)
+		}
+		return nil
+	}
+	if identityRes.TenantID != 0 {
+		tenantID = identityRes.TenantID
+	}
+	if identityRes.Tenant != nil {
+		tenant = identityRes.Tenant
+	}
 
 	// 2. Resolve or create a WeKnora session
 	channelSession, err := s.resolveSession(sessionCtx, msg, tenantID, agentID, channelID, channel.SessionMode)
@@ -1817,6 +1907,15 @@ func (s *Service) HandleMessage(ctx context.Context, msg *IncomingMessage, chann
 	var customAgent *types.CustomAgent
 	if agentID != "" {
 		agent, err := s.agentService.GetAgentByID(sessionCtx, agentID)
+		if err != nil && tenantID != channel.TenantID {
+			// 公司根租户公共机器人绑定了根租户共享智能体，而员工解析到了子部门工作区时，
+			// 允许按渠道根租户加载非 private 智能体配置，检索与工具仍严格在员工自身 sessionCtx 下执行。
+			channelLookupCtx := context.WithValue(sessionCtx, types.TenantIDContextKey, channel.TenantID)
+			if chAgent, chErr := s.agentService.GetAgentByID(channelLookupCtx, agentID); chErr == nil &&
+				chAgent != nil && chAgent.Visibility != types.AgentVisibilityPrivate {
+				agent, err = chAgent, nil
+			}
+		}
 		if err != nil {
 			logger.Warnf(ctx, "[IM] Failed to get agent %s: %v, using default", agentID, err)
 		} else {

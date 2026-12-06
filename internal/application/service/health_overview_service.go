@@ -23,7 +23,7 @@ import (
 	"gorm.io/gorm"
 )
 
-const defaultHealthProbeTimeout = 2500 * time.Millisecond
+const defaultHealthProbeTimeout = 6000 * time.Millisecond
 
 const healthSecretKeyPattern = `[a-z0-9_-]*(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|encrypt[_-]?key|aes[_-]?key|authorization|credential|dsn)[a-z0-9_-]*`
 
