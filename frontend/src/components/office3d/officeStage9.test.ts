@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 
 import {
   CAMPUS_ZONE_STYLE_OPTIONS,
@@ -44,4 +47,33 @@ test('阶段9C：10 款 Blender 设计师手办真人形象 + 8 款萌宠目录�
   assert.equal(resolveOfficeAvatarOption('pet:capybara')?.modelFile, 'capybara.glb')
   assert.equal(resolveOfficeAvatarOption('fox')?.modelFile, 'shiba-inu.glb')
   assert.equal(resolveOfficeAvatarOption('../evil.glb'), null)
+})
+
+test('阶段9D：Blender 精雕 AI 数字员工、自动化数字员工与统一 Q 版中性同事模型齐备且单网格顶点色合规', () => {
+  const here = path.dirname(fileURLToPath(import.meta.url))
+  const modelsDir = path.resolve(here, '../../../public/office-assets/models')
+  for (const file of [
+    'ai-digital-employee.glb',
+    'ai-automation-bot.glb',
+    'avatar-colleague-uniform.glb',
+  ]) {
+    const full = path.join(modelsDir, file)
+    assert.equal(fs.existsSync(full), true, `缺少模型文件 ${file}`)
+    const buf = fs.readFileSync(full)
+    assert.equal(buf.subarray(0, 4).toString('ascii'), 'glTF')
+    assert.equal(buf.readUInt32LE(4), 2)
+    const jsonLen = buf.readUInt32LE(12)
+    const gltfJson = JSON.parse(buf.subarray(20, 20 + jsonLen).toString('utf8'))
+    assert.equal(gltfJson.meshes?.length, 1, `${file} 须合并为单网格以兼容 OfficeAssetLoader`)
+    assert.equal(gltfJson.meshes[0].primitives?.length, 1)
+    const attrs = gltfJson.meshes[0].primitives[0].attributes
+    assert.ok('POSITION' in attrs && 'NORMAL' in attrs && 'COLOR_0' in attrs, `${file} 须含法线与 COLOR_0`)
+  }
+})
+
+test('阶段9D：管理员岗位编辑弹窗移除代改他人 3D 形象入口，仅保留本人 avatar-self 独立换装', () => {
+  const here = path.dirname(fileURLToPath(import.meta.url))
+  const modalSrc = fs.readFileSync(path.join(here, 'OfficeCrudModals.vue'), 'utf8')
+  assert.equal(modalSrc.includes('profileForm.avatarVariant'), false, 'human-edit 不得包含他人形象字段')
+  assert.equal(modalSrc.includes('updateMyOfficeAvatar'), true, '本人自助换装接口须完整保留')
 })

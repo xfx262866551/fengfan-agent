@@ -49,4 +49,9 @@ func registerEnterpriseOperationAreas(v1 *gin.RouterGroup, g *rbacGuards) {
 	health := &handler.HealthOverviewHandler{}
 	v1.GET("/system/health-overview", g.Viewer(), health.GetHealthOverview)
 	v1.POST("/system/health-overview/probe", g.Viewer(), health.ProbeHealthOverview)
+
+	// 任务210/A116：个人控制台统一待办（me.todos）与可视化工作流（workflow.list）路由校验挂载。
+	myTodo := &handler.MyTodoHandler{}
+	v1.GET("/me/todos", g.Viewer(), myTodo.List)
+	RegisterAgentWorkflowRoutes(v1, &handler.AgentWorkflowHandler{}, g)
 }

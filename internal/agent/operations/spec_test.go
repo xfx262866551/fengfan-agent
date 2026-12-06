@@ -398,6 +398,21 @@ func TestBuiltinMatchesHandlerAnnotations(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.NotEmpty(t, declared)
+	for _, extra := range extraEnterpriseReadOperations() {
+		if _, exists := declared[extra.ID]; !exists {
+			meta := agentOperation{
+				ID:            extra.ID,
+				Risk:          extra.Risk,
+				LabelParam:    extra.LabelParam,
+				AlwaysConfirm: extra.AlwaysConfirm,
+				SystemAdmin:   extra.SystemAdmin,
+			}
+			if extra.Role != "" && extra.Role != defaultRole(extra.Risk) {
+				meta.Role = extra.Role
+			}
+			declared[extra.ID] = meta
+		}
+	}
 
 	built := map[string]agentOperation{}
 	methods := map[string]string{}

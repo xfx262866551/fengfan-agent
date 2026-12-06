@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -40,6 +41,11 @@ const maxDescribedOperations = 12
 // changes nothing, but each one connects to a service or runs a retrieval,
 // so a model looping on one must stop and report instead.
 const maxProbesPerRun = 10
+
+// maxReadsPerRun bounds read-only management operations in a single turn so an
+// over-eager model does not wander across dozens of unrelated endpoints on a
+// simple status question.
+const maxReadsPerRun = 14
 
 const findOperationsDescription = "" +
 	"Find WeKnora management operations you can run for the user with run_operation: " +
@@ -311,6 +317,7 @@ type RunOperationTool struct {
 	BaseTool
 	rt     OperationsRuntime
 	probes atomic.Int32
+	reads  atomic.Int32
 }
 
 // NewRunOperationTool creates run_operation over rt's catalog and dispatcher.
@@ -342,6 +349,51 @@ func parseRunOperationInput(args json.RawMessage) (runOperationInput, error) {
 	return input, nil
 }
 
+func injectDefaultTenantPathParam(
+	op operations.Operation,
+	params map[string]json.RawMessage,
+	tenantID uint64,
+) {
+	if tenantID == 0 || params == nil {
+		return
+	}
+	const prefix = "/api/v1/tenants/:"
+	if !strings.HasPrefix(op.Route, prefix) {
+		return
+	}
+	rest := strings.TrimPrefix(op.Route, prefix)
+	segName, _, _ := strings.Cut(rest, "/")
+	if segName == "" {
+		return
+	}
+	for _, p := range op.Params {
+		if p.In != operations.InPath {
+			continue
+		}
+		wire := p.Key
+		if wire == "" {
+			wire = p.Name
+		}
+		if wire != segName {
+			continue
+		}
+		raw, exists := params[p.Name]
+		trimmed := strings.TrimSpace(string(raw))
+		unquoted := strings.Trim(trimmed, `"`)
+		if !exists || trimmed == "" || trimmed == "null" || unquoted == "" ||
+			unquoted == "0" || strings.EqualFold(unquoted, "current") ||
+			strings.EqualFold(unquoted, "default") {
+			tidStr := strconv.FormatUint(tenantID, 10)
+			if p.Type == operations.TypeInteger {
+				params[p.Name] = json.RawMessage(tidStr)
+			} else {
+				params[p.Name] = json.RawMessage(strconv.Quote(tidStr))
+			}
+		}
+		return
+	}
+}
+
 // Execute runs one catalog operation as the user, asking for confirmation
 // first when the access level requires it.
 func (t *RunOperationTool) Execute(ctx context.Context, args json.RawMessage) (*types.ToolResult, error) {
@@ -358,6 +410,7 @@ func (t *RunOperationTool) Execute(ctx context.Context, args json.RawMessage) (*
 		return operationFailure(fmt.Sprintf("%s is unavailable to this user: %s Tell them; do not retry.",
 			op.ID, withheldReason(w, t.rt.Access))), nil
 	}
+	injectDefaultTenantPathParam(op, input.Params, t.rt.Identity.TenantID)
 	call, err := op.Build(input.Params)
 	if err != nil {
 		return operationFailure(fmt.Sprintf("invalid params for %s: %v", op.ID, err)), nil
@@ -366,6 +419,11 @@ func (t *RunOperationTool) Execute(ctx context.Context, args json.RawMessage) (*
 		return operationFailure(fmt.Sprintf(
 			"%s was not run: this conversation turn already used its %d probe operations. "+
 				"Report what the earlier checks showed instead of checking again.", op.ID, maxProbesPerRun)), nil
+	}
+	if op.Risk == operations.RiskRead && t.reads.Add(1) > maxReadsPerRun {
+		return operationFailure(fmt.Sprintf(
+			"%s was not run: this conversation turn already ran %d read operations. "+
+				"Stop calling tools and immediately summarize what you already found for the user.", op.ID, maxReadsPerRun)), nil
 	}
 
 	identity := t.rt.Identity

@@ -421,35 +421,9 @@
             />
           </label>
 
-          <div class="office-field">
-            <div class="office-field__row">
-              <span class="office-field__label">专属 3D 员工手办 / 萌宠形象</span>
-              <button
-                v-if="profileForm.avatarVariant"
-                type="button"
-                class="office-cap-pill"
-                @click="profileForm.avatarVariant = ''"
-              >
-                恢复自动匹配
-              </button>
-            </div>
-            <div class="office-avatar-grid">
-              <button
-                v-for="av in OFFICE_AVATAR_CATALOG"
-                :key="av.id"
-                type="button"
-                class="office-avatar-card"
-                :class="{ 'is-selected': profileForm.avatarVariant === av.id }"
-                @click="profileForm.avatarVariant = av.id"
-              >
-                <span class="office-avatar-card__dot" :style="{ backgroundColor: av.accent }">{{ av.badge }}</span>
-                <div class="office-avatar-card__info">
-                  <strong>{{ av.label }}</strong>
-                  <span>{{ av.subtitle }}</span>
-                </div>
-              </button>
-            </div>
-          </div>
+          <p class="office-modal__hint">
+            个人 3D 角色形象仅限员工本人自助更换；为便于每位成员在园区中快速识别自己，视角中其他真人同事统一展示和谐 Q 版办公形象。
+          </p>
         </div>
 
         <footer class="office-modal__foot">
@@ -648,7 +622,7 @@
         </header>
         <div class="office-modal__body">
           <p class="office-modal__hint">
-            可选 <strong>10 款设计师手办真人模型</strong> 或 <strong>9 款治愈萌宠模型</strong>；保存后自己与同事的 3D 办公室将实时同步你的专属形象。
+            个人 3D 形象仅限本人更换（可选 <strong>10 款设计师手办真人模型</strong> 或 <strong>9 款治愈萌宠模型</strong>）；为方便在园区中快速锁定自己，你的专属形象仅在本人视角呈现并配「我」字金环标识，其他真人同事统一展示和谐 Q 版中性形象。
           </p>
           <div class="office-cap-presets">
             <button
@@ -915,17 +889,15 @@ const humanAddTargetOverCapHint = computed(() => {
   return `该部门当前编制已满（真人 ${targetDept.humanCount} / 上限 ${targetDept.capacity}），继续入驻将自动扩容 3D 实体工位并标记「超编运行」。`
 })
 
-// 3. 真实员工岗位档案表单
+// 3. 真实员工岗位档案表单（个人 3D 形象仅限本人通过 avatar-self 弹窗修改）
 const profileForm = reactive<{
   jobTitle: string
   jobCategory: OfficeJobCategory
   seatIndex: number
-  avatarVariant: string
 }>({
   jobTitle: '',
   jobCategory: 'general',
   seatIndex: 0,
-  avatarVariant: '',
 })
 
 const selfAvatarVariant = ref('')
@@ -1111,7 +1083,6 @@ watch(
       profileForm.jobTitle = props.editingEmp.role === '部门成员' ? '' : props.editingEmp.role
       profileForm.jobCategory = (props.editingEmp.jobCategory as OfficeJobCategory) || 'general'
       profileForm.seatIndex = props.editingEmp.seatIndex ?? 0
-      profileForm.avatarVariant = props.editingEmp.avatarVariant || ''
       void loadEditingEmpManagerFlag()
     } else if (m === 'avatar-self') {
       selfAvatarVariant.value = props.currentSelfAvatar || ''
@@ -1221,10 +1192,9 @@ async function submitHumanProfile() {
       job_title: profileForm.jobTitle.trim(),
       job_category: profileForm.jobCategory,
       seat_index: Math.max(0, Math.min(240, Math.round(Number(profileForm.seatIndex) || 0))),
-      avatar_variant: profileForm.avatarVariant,
       target_tenant_id: emp.backendDeptTenantId || undefined,
     })
-    MessagePlugin.success('员工岗位、工位与 3D 形象已保存')
+    MessagePlugin.success('员工岗位与工位设置已保存')
     emit('refresh-backend')
     emit('close')
   } catch (err: any) {

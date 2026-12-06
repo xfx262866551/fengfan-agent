@@ -277,18 +277,18 @@ export function createOfficeLightingPipeline(
     setNightEnvironment(night: boolean) {
       if (envRT) {
         scene.environment = envRT.texture
-        ;(scene as any).environmentIntensity = night ? 0.05 : 0.16
+        ;(scene as any).environmentIntensity = night ? 0.12 : 0.16
       }
       if (gtaoPass) {
-        gtaoPass.blendIntensity = night ? 0.58 : 0.72
+        gtaoPass.blendIntensity = night ? 0.42 : 0.72
       }
       if (bloomPass) {
-        bloomPass.strength = night ? 0.15 : 0.06
-        bloomPass.threshold = night ? 0.94 : 1.16
+        bloomPass.strength = night ? 0.14 : 0.06
+        bloomPass.threshold = night ? 0.96 : 1.16
       }
       if (clayFinishPass) {
-        clayFinishPass.uniforms.uVignetteStrength.value = night ? 0.2 : 0.13
-        clayFinishPass.uniforms.uDofAmount.value = night ? 1.25 : 1.35
+        clayFinishPass.uniforms.uVignetteStrength.value = night ? 0.12 : 0.13
+        clayFinishPass.uniforms.uDofAmount.value = night ? 1.18 : 1.35
       }
     },
     applyAtmosphere(palette: AtmosphereLightPalette, mode: CampusViewMode) {

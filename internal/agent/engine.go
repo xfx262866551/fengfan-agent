@@ -627,6 +627,11 @@ type loopGuards struct {
 	failedToolCallSignature    string
 	consecutiveFailedToolCalls int
 	failedToolCallNudged       bool
+	// consecutiveAllFailedRounds counts rounds in a row where every tool call
+	// failed (including cyclic A->B->C->D retry-ledger refusals), forcing a
+	// clean text synthesis instead of spinning forever on UnlimitedIterations.
+	consecutiveAllFailedRounds int
+	forceTextSynthesis         bool
 }
 
 // recordFailedToolCall tracks consecutive failures of the same model-facing
@@ -989,7 +994,7 @@ func (e *AgentEngine) runReActIteration(
 			return iterOutcomeBreak, err
 		}
 	}
-	if guards.childAnswerRevised {
+	if guards.childAnswerRevised || guards.forceTextSynthesis {
 		tools = nil
 	}
 	// Background-work context rides the same boundary for the same reasons,
@@ -1444,11 +1449,22 @@ func (e *AgentEngine) runReActIteration(
 	var (
 		failedToolName     string
 		failedToolAttempts int
+		anySucceeded       bool
 	)
 	for _, toolCall := range step.ToolCalls {
+		if toolCall.Result != nil && toolCall.Result.Success {
+			anySucceeded = true
+		}
 		if name, attempts, shouldNudge := guards.recordFailedToolCall(toolCall); shouldNudge {
 			failedToolName = name
 			failedToolAttempts = attempts
+		}
+	}
+	if len(step.ToolCalls) > 0 {
+		if anySucceeded {
+			guards.consecutiveAllFailedRounds = 0
+		} else {
+			guards.consecutiveAllFailedRounds++
 		}
 	}
 
@@ -1465,6 +1481,19 @@ func (e *AgentEngine) runReActIteration(
 			failedToolName, failedToolAttempts,
 		)
 		*messagesPtr = append(*messagesPtr, chat.Message{Role: "user", Content: guidance})
+	}
+	if guards.consecutiveAllFailedRounds >= 5 {
+		guards.forceTextSynthesis = true
+		logger.Warnf(ctx, "[Agent][Round-%d] %d consecutive rounds had only failed/refused tool calls; "+
+			"disabling tools for final synthesis", round, guards.consecutiveAllFailedRounds)
+		*messagesPtr = append(*messagesPtr, chat.Message{
+			Role: "user",
+			Content: "<runtime_event type=\"tool_budget_exhausted\">Tool calls have failed or hit the per-turn " +
+				"duplicate cap for 5 consecutive rounds. Tool calling is now closed for this turn. " +
+				"Immediately write a clear, helpful final answer for the user using the tool results already " +
+				"collected above; if an operation could not run due to permissions or missing setup, state " +
+				"that concisely.</runtime_event>",
+		})
 	}
 	common.PipelineInfo(ctx, "Agent", "round_end", map[string]interface{}{
 		"iteration":   state.CurrentRound,

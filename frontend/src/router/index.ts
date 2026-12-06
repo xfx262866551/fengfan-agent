@@ -159,7 +159,7 @@ const router = createRouter({
           path: "artifacts",
           name: "artifactLibrary",
           component: () => import("../views/artifacts/ArtifactLibrary.vue"),
-          meta: { heavyManagement: true, requiresInit: true, requiresAuth: true, requiredCapability: 'settings.sandbox' }
+          meta: { heavyManagement: true, requiresInit: true, requiresAuth: true }
         },
         {
           path: "toolbox/:section?",
@@ -539,6 +539,31 @@ router.afterEach((to) => {
   if (to.path === '/login') return
   if (!to.path.startsWith('/platform')) return
   sessionStorage.setItem(LITE_LAST_PATH_KEY, to.fullPath)
+})
+
+const CHUNK_RELOAD_GUARD_KEY = 'weknora_chunk_reload_guard'
+router.onError((error, to) => {
+  const msg = String((error as Error | undefined)?.message || error || '')
+  const isDynamicImportError =
+    msg.includes('Failed to fetch dynamically imported module') ||
+    msg.includes('Importing a module script failed') ||
+    msg.includes('Unable to preload CSS') ||
+    msg.includes('ChunkLoadError')
+  if (isDynamicImportError && typeof window !== 'undefined' && to?.fullPath) {
+    try {
+      const last = Number(sessionStorage.getItem(CHUNK_RELOAD_GUARD_KEY) || '0')
+      const now = Date.now()
+      if (now - last > 10_000) {
+        sessionStorage.setItem(CHUNK_RELOAD_GUARD_KEY, String(now))
+        window.location.assign(to.fullPath)
+        return
+      }
+    } catch {
+      window.location.assign(to.fullPath)
+      return
+    }
+  }
+  console.error('[router] navigation error:', error)
 })
 
 export default router

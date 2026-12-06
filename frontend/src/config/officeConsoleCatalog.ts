@@ -92,7 +92,7 @@ export const consoleFeatureCards: ConsoleFeatureCard[] = [
     // 高频：在办公室里就地看到知识库列表（R4.2/D4）。
     presentation: 'panel' as const,
     assistantPromptKey: 'officeShell.console.prompts.knowledgeBase',
-    fallbackPrompt: '帮我找一下公司制度里关于这件事的规定',
+    fallbackPrompt: '请列出当前我可访问的知识库与共享知识库概况，并告诉我如何快速检索制度或上传文档',
   },
   {
     key: 'agents',
@@ -108,7 +108,7 @@ export const consoleFeatureCards: ConsoleFeatureCard[] = [
     isAllowed: roleAtLeast('viewer'),
     presentation: 'fullscreen' as const,
     assistantPromptKey: 'officeShell.console.prompts.agents',
-    fallbackPrompt: '有哪些智能体能帮我处理这类任务',
+    fallbackPrompt: '请列出当前工作区可用的内置与自定义智能体清单，并简要说明各自擅长的办公场景',
   },
   {
     key: 'document-workflows',
@@ -124,7 +124,7 @@ export const consoleFeatureCards: ConsoleFeatureCard[] = [
     isAllowed: roleAtLeast('viewer'),
     presentation: 'panel' as const,
     assistantPromptKey: 'officeShell.console.prompts.documentWorkflows',
-    fallbackPrompt: '列出等我审批的公文',
+    fallbackPrompt: '请查询当前工作区的公文工作流列表，汇总待审批和起草中的公文状态',
   },
   {
     key: 'my-collaboration',
@@ -140,7 +140,7 @@ export const consoleFeatureCards: ConsoleFeatureCard[] = [
     isAllowed: roleAtLeast('viewer'),
     presentation: 'panel' as const,
     assistantPromptKey: 'officeShell.console.prompts.myCollaboration',
-    fallbackPrompt: '列出等我处理的事项和待回复的批示',
+    fallbackPrompt: '请查看我的统一待办与收到的工作批示收件箱，汇总当前需要我跟进回复的事项',
   },
   {
     key: 'automations',
@@ -156,7 +156,7 @@ export const consoleFeatureCards: ConsoleFeatureCard[] = [
     isAllowed: roleAtLeast('admin'),
     presentation: 'panel' as const,
     assistantPromptKey: 'officeShell.console.prompts.automations',
-    fallbackPrompt: '列出等我授权的自动化运行',
+    fallbackPrompt: '请列出我当前的定时自动化任务及待处理事项，并汇总各任务的启停与运行概况',
   },
   {
     key: 'workflows',
@@ -172,7 +172,7 @@ export const consoleFeatureCards: ConsoleFeatureCard[] = [
     isAllowed: roleAtLeast('viewer'),
     presentation: 'fullscreen' as const,
     assistantPromptKey: 'officeShell.console.prompts.workflows',
-    fallbackPrompt: '列出当前工作区已发布的可视化工作流',
+    fallbackPrompt: '请查询当前工作区的可视化工作流编排列表，汇总各工作流的发布状态与触发方式',
   },
   {
     key: 'artifacts',
@@ -183,12 +183,12 @@ export const consoleFeatureCards: ConsoleFeatureCard[] = [
     detailTip: '统一归档你在对话中生成的品牌宣传海报、Word/PDF 公文草稿、图表与分析报告，支持在线预览与二次编辑。',
     icon: 'layers',
     path: 'artifacts',
-    requiredRoleLabelKey: 'officeShell.console.roles.admin',
-    fallbackRoleLabel: '管理员',
-    isAllowed: roleAtLeast('admin'),
+    requiredRoleLabelKey: 'officeShell.console.roles.viewer',
+    fallbackRoleLabel: '成员',
+    isAllowed: roleAtLeast('viewer'),
     presentation: 'fullscreen' as const,
     assistantPromptKey: 'officeShell.console.prompts.artifacts',
-    fallbackPrompt: '列出我最近生成的产物',
+    fallbackPrompt: '请列出我最近在对话中生成的产物文件清单，并提供打开产物库入口',
   },
   {
     key: 'toolbox',

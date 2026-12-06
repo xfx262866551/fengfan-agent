@@ -77,6 +77,18 @@
         <t-icon name="chat" size="14px" />
         <span class="platform-topnav__hide-sm">{{ t('assistant.title') }}</span>
       </button>
+
+      <t-tooltip :content="`${authStore.user?.username || authStore.user?.email || ''} · ${t('menu.logout')}`" placement="bottom">
+        <button
+          type="button"
+          class="platform-topnav__logout-btn"
+          :aria-label="t('menu.logout')"
+          @click="handleTopNavLogout"
+        >
+          <t-icon name="logout" size="15px" />
+          <span class="platform-topnav__hide-sm">{{ t('auth.logout') }}</span>
+        </button>
+      </t-tooltip>
     </div>
 
     <PersonalConsoleOverlay v-model:visible="consoleVisible" @open-panel="onConsoleOpenPanel" />
@@ -87,7 +99,9 @@
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
+import { MessagePlugin } from 'tdesign-vue-next'
 
+import { logout as logoutApi } from '@/api/auth'
 import LocalProjectTriggerButton from '@/components/LocalProjectTriggerButton.vue'
 import PersonalConsoleOverlay from '@/components/office-shell/PersonalConsoleOverlay.vue'
 import { useAssistantStore } from '@/stores/assistant'
@@ -183,6 +197,17 @@ function onConsoleOpenPanel(path: string) {
   consoleVisible.value = false
   void router.push(`/platform/${path}`)
 }
+
+async function handleTopNavLogout() {
+  try {
+    await logoutApi()
+  } catch {
+    // 清理本地令牌并回退登录页
+  }
+  authStore.logout()
+  MessagePlugin.success(t('menu.logoutSuccess'))
+  await router.replace('/login')
+}
 </script>
 
 <style scoped>
@@ -219,6 +244,27 @@ function onConsoleOpenPanel(path: string) {
   display: flex;
   align-items: center;
   gap: var(--app-space-2);
+}
+
+.platform-topnav__logout-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: var(--app-radius-pill);
+  border: 1.5px solid rgba(220, 38, 38, 0.28);
+  background: rgba(254, 242, 242, 0.9);
+  color: #b91c1c;
+  font-family: inherit;
+  font-size: var(--app-text-xs);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.platform-topnav__logout-btn:hover {
+  background: #fee2e2;
+  border-color: rgba(220, 38, 38, 0.5);
 }
 
 .platform-topnav__home {

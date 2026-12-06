@@ -27,6 +27,99 @@ export interface NormalizedClayGeometry {
   }
 }
 
+export interface ClayWalkUniforms {
+  uWalkPhase: { value: number }
+  uWalkAmount: { value: number }
+  uWorkTyping: { value: number }
+}
+
+/**
+ * 为归一化 [0, 1] 陶土/手办角色材质挂载 GPU 顶点骨骼自然步态着色器：
+ *   1. 左右双腿绕髋关节（y=0.35）交替前后迈步 + 前迈脚自然微抬膝，根绝整尊模型硬跳的“僵尸跳”；
+ *   2. 左右双臂绕肩关节（y=0.61）与双腿反相自然摆臂，并在工位办公时切换为轻柔敲键盘微动；
+ *   3. 腰肩轻微反向协调扭转（Contrapposto），按 mode 共享编译缓存，零额外 DrawCall。
+ */
+export function attachClayWalkRig(
+  material: THREE.MeshStandardMaterial,
+  mode: 'human' | 'ai' | 'pet' = 'human',
+): ClayWalkUniforms {
+  const existing = material.userData?.walkUniforms as ClayWalkUniforms | undefined
+  if (existing) return existing
+
+  const uniforms: ClayWalkUniforms = {
+    uWalkPhase: { value: 0 },
+    uWalkAmount: { value: 0 },
+    uWorkTyping: { value: 0 },
+  }
+  material.userData.walkUniforms = uniforms
+
+  const legAmp = mode === 'ai' ? '0.24' : mode === 'pet' ? '0.46' : '0.56'
+  const armAmp = mode === 'ai' ? '0.38' : mode === 'pet' ? '0.28' : '0.48'
+  material.customProgramCacheKey = () => `clay-walk-rig-v1-${mode}`
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uWalkPhase = uniforms.uWalkPhase
+    shader.uniforms.uWalkAmount = uniforms.uWalkAmount
+    shader.uniforms.uWorkTyping = uniforms.uWorkTyping
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform float uWalkPhase;
+uniform float uWalkAmount;
+uniform float uWorkTyping;`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+if (uWalkAmount > 0.001 || uWorkTyping > 0.001) {
+  float side = clamp(transformed.x / 0.048, -1.0, 1.0);
+  float stride = sin(uWalkPhase);
+  float legWeight = (1.0 - smoothstep(0.26, 0.37, transformed.y)) * abs(side) * uWalkAmount;
+  if (legWeight > 0.001) {
+    float hipY = 0.35;
+    float legAng = side * stride * ${legAmp} * legWeight;
+    float cL = cos(legAng);
+    float sL = sin(legAng);
+    float dy = transformed.y - hipY;
+    float dz = transformed.z;
+    transformed.y = hipY + dy * cL - dz * sL;
+    transformed.z = dy * sL + dz * cL;
+    transformed.y += max(0.0, side * cos(uWalkPhase)) * 0.032 * legWeight;
+  }
+  float armMask = smoothstep(0.33, 0.42, transformed.y)
+    * (1.0 - smoothstep(0.58, 0.66, transformed.y))
+    * smoothstep(0.12, 0.19, abs(transformed.x));
+  if (armMask > 0.001) {
+    float shY = 0.61;
+    float walkArmAng = -side * stride * ${armAmp} * uWalkAmount;
+    float typeArmAng = (-0.25 + sin(uWalkPhase * 2.1 + side * 1.57) * 0.11) * uWorkTyping;
+    float armAng = (walkArmAng + typeArmAng) * armMask;
+    float cA = cos(armAng);
+    float sA = sin(armAng);
+    float dyA = transformed.y - shY;
+    float dzA = transformed.z;
+    transformed.y = shY + dyA * cA - dzA * sA;
+    transformed.z = dyA * sA + dzA * cA;
+  }
+  float torsoTwist = stride * 0.065 * uWalkAmount
+    * smoothstep(0.30, 0.58, transformed.y)
+    * (1.0 - smoothstep(0.62, 0.72, transformed.y));
+  if (abs(torsoTwist) > 0.0005) {
+    float cT = cos(torsoTwist);
+    float sT = sin(torsoTwist);
+    float tx = transformed.x;
+    float tz = transformed.z;
+    transformed.x = tx * cT - tz * sT;
+    transformed.z = tx * sT + tz * cT;
+  }
+}`,
+      )
+  }
+  material.needsUpdate = true
+  return uniforms
+}
+
 /** 陶土材质推荐参数（《美术资产清单》§四，适度提亮玩具釉面感）。 */
 export function createClayMaterial(
   overrides: Partial<THREE.MeshStandardMaterialParameters> = {},

@@ -107,3 +107,18 @@ func TestOfficeAvatarServiceWhitelistAndBroadcast(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "", gotReset)
 }
+
+func TestUpdateProfileForbidsEditingOtherUserAvatar(t *testing.T) {
+	svc := &tenantMemberService{}
+	ctx := types.WithCaller(context.Background(), types.Caller{
+		UserID:   "admin-1",
+		TenantID: 1,
+		Role:     types.TenantRoleOwner,
+	})
+	av := "avatar-03-blazer"
+	_, err := svc.UpdateProfile(ctx, "emp-other", 1, types.MemberProfileUpdate{
+		AvatarVariant: &av,
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "仅限员工本人修改")
+}

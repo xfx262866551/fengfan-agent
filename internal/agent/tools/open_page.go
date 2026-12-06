@@ -51,6 +51,7 @@ const (
 	openPageHealth              = "health"
 	openPageAudit               = "audit"
 	openPageWorkflows           = "workflows"
+	openPageArtifacts           = "artifacts"
 )
 
 var openPages = []string{
@@ -58,7 +59,7 @@ var openPages = []string{
 	openPageSettings, openPageToolbox, openPageAgents, openPageKnowledgeBases, openPageOrganizations,
 	openPageAutomations, openPageOffice, openPageMyCollaboration, openPageDocumentWorkflows,
 	openPageExternalDataSources, openPageOperations, openPageKnowledgeQuality, openPageHealth,
-	openPageAudit, openPageWorkflows,
+	openPageAudit, openPageWorkflows, openPageArtifacts,
 }
 
 type openPageSection struct{ zh, en string }
@@ -207,7 +208,7 @@ const openPageSchema = `{
       "enum": ["knowledge_base", "wiki", "agent_editor", "settings_models", "mcp_services",
         "settings", "toolbox", "agents", "knowledge_bases", "organizations", "automations",
         "office", "my_collaboration", "document_workflows", "external_data_sources",
-        "operations", "knowledge_quality", "health", "audit", "workflows"],
+        "operations", "knowledge_quality", "health", "audit", "workflows", "artifacts"],
       "description": "Which page to open. ` +
 	`For a model or MCP service use settings_models or mcp_services, which can open one."
     },
@@ -455,7 +456,7 @@ func validateOpenPageInput(in openPageInput) error {
 	case openPageAgents, openPageKnowledgeBases, openPageOrganizations,
 		openPageOffice, openPageMyCollaboration, openPageDocumentWorkflows,
 		openPageExternalDataSources, openPageOperations, openPageKnowledgeQuality,
-		openPageHealth, openPageAudit, openPageWorkflows:
+		openPageHealth, openPageAudit, openPageWorkflows, openPageArtifacts:
 		return only()
 	case openPageAutomations:
 		return only("automation_id")
@@ -719,6 +720,8 @@ func (t *OpenPageTool) resolve(ctx context.Context, in openPageInput) (*OpenPage
 		link.Label = pick("业务数据中台", "External Data Sources")
 	case openPageWorkflows:
 		link.Label = pick("工作流编排", "Workflow Studio")
+	case openPageArtifacts:
+		link.Label = pick("产物库", "Artifacts")
 	case openPageOperations:
 		caller := types.CallerFromContext(ctx)
 		if caller.Role != types.TenantRoleAdmin && caller.Role != types.TenantRoleOwner {

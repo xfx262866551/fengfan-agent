@@ -44,6 +44,15 @@
               </strong>
             </div>
           </t-tooltip>
+          <button
+            type="button"
+            class="console__logout-btn"
+            :disabled="loggingOut"
+            @click="handleLogout"
+          >
+            <t-icon name="logout" size="14px" />
+            <span>{{ t('menu.logout') }}</span>
+          </button>
         </div>
       </section>
 
@@ -135,13 +144,14 @@
               <div
                 class="console__feature-wrap"
                 :class="[`is-tone-${card.toneIndex}`, { 'is-disabled': !card.allowed }]"
+                @click="card.allowed && openFeature(card)"
               >
                 <button
                   type="button"
                   class="console__feature"
                   :class="{ 'is-disabled': !card.allowed }"
                   :disabled="!card.allowed"
-                  @click="openFeature(card)"
+                  @click.stop="openFeature(card)"
                 >
                   <span class="console__feature-icon" :class="`is-tone-${card.toneIndex}`">
                     <t-icon :name="card.icon" size="20px" />
@@ -171,6 +181,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
+import { MessagePlugin } from 'tdesign-vue-next'
+import { logout as logoutApi } from '@/api/auth'
 import { useAuthStore } from '@/stores/auth'
 import { useAssistantStore } from '@/stores/assistant'
 import { getMyTodos, type MyTodoItem } from '@/api/myTodos'
@@ -204,6 +216,23 @@ const todos = ref<MyTodoItem[]>([])
 const todosLoading = ref(false)
 const sessions = ref<SessionSummary[]>([])
 const sessionsLoading = ref(false)
+const loggingOut = ref(false)
+
+async function handleLogout() {
+  if (loggingOut.value) return
+  loggingOut.value = true
+  try {
+    await logoutApi()
+  } catch {
+    // 即使后端会话已过期也必须清理本地登录态并回到登录页
+  } finally {
+    loggingOut.value = false
+  }
+  emit('update:visible', false)
+  authStore.logout()
+  MessagePlugin.success(t('menu.logoutSuccess'))
+  await router.replace('/login')
+}
 /**
  * 本人已消耗 token（任务191/A102 复核返工 P1-3）。
  *
@@ -375,7 +404,18 @@ function openFeature(card: { path: string; presentation: 'panel' | 'fullscreen' 
     emit('openPanel', card.path)
     return
   }
-  router.push(`/platform/${card.path}`)
+  const targetPath = `/platform/${card.path}`
+  void router.push(targetPath).catch((err) => {
+    const msg = String((err as Error | undefined)?.message || err || '')
+    if (
+      typeof window !== 'undefined' &&
+      (msg.includes('Failed to fetch dynamically imported module') ||
+        msg.includes('Importing a module script failed') ||
+        msg.includes('ChunkLoadError'))
+    ) {
+      window.location.assign(targetPath)
+    }
+  })
 }
 
 /**
@@ -493,6 +533,27 @@ onBeforeUnmount(() => {
   background: linear-gradient(180deg, #fff8e6 0%, #f7e6c4 100%);
   box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.85), 0 2px 0 #dfcaa3;
   font-size: var(--app-text-xs);
+}
+
+.console__logout-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: var(--app-radius-pill);
+  border: 1px solid rgba(220, 38, 38, 0.28);
+  background: rgba(254, 242, 242, 0.92);
+  color: #b91c1c;
+  font-family: inherit;
+  font-size: var(--app-text-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.console__logout-btn:hover:not(:disabled) {
+  background: #fee2e2;
+  border-color: rgba(220, 38, 38, 0.5);
 }
 
 .console__first-screen {

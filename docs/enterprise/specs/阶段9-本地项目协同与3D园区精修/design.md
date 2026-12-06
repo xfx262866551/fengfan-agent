@@ -30,4 +30,21 @@
   - 双库迁移 `000189_member_avatar_variant`（PG）与 `000093_member_avatar_variant`（SQLite，`expectedSQLiteMigrationVersion = 93`）为 `users` 表新增 `avatar_variant VARCHAR(64) NOT NULL DEFAULT ''`。后端新增 `PUT /api/v1/me/office-avatar`（登录用户本人随时自助换装，校验 18 款合法白名单 ID 或空串重置）并在 `UpdateProfile` 中允许管理员同步设置；`OfficeCollaborationService.Presence` 从 `userRows[m.UserID].AvatarVariant` 填充 `PresenceItem.AvatarVariant` 并调用 `NotifyOrgChanged` 实时刷新全员画面。
 - **底部零遮挡与天气代理**：
   - `OfficeCollaborationView.vue` 为 `.office-char-pop` 绑定 `:class="{ 'is-above-chat': chatDockOpen || isUnassigned }"`，开启底部助手栏时 `bottom: 88px`（窄屏自适应 `bottom: 82px`），与 `.office-floating-chat` 留出清晰呼吸间距。
-  - 后端新增 `GET /api/v1/office/weather`（`internal/handler/office_weather.go`）：仅按预设城市经纬度（或标准城市枚举，拒绝任意 URL/Host 入参）服务端请求国内高可用天气源（`wttr.in` JSON + `open-meteo` 双源竞速与 15 分钟内存缓存，超时 3.5s 失败即返回节气实时推算兜底，`HTTP 200` 永不报错），前端 `officeRealWeather.ts` 优先走同源 `/api/v1/office/weather`，并在 `.office-env-pill` 内显示实时气温与天气短语（如 `19°C 晴`）。
+  - 后端新增 `GET /api/v1/office/weather`（`internal/handler/office_collaboration.go`）：仅按预设城市经纬度服务端请求国内高可用天气源（`wttr.in` JSON + `open-meteo` 双源竞速与 15 分钟内存缓存，超时 3.2s 失败即返回节气实时推算兜底，`HTTP 200` 永不报错），前端 `officeRealWeather.ts` 优先走同源 `/api/v1/office/weather`。
+
+### D4 头顶胶囊稳点、`7.5x` 微距特写、Blender AI 数字员工重塑、本人专属形象识别、星夜暖光、个人控制台/助手闭环、退出登录与 Q 版关节步态（对应 A116）
+- **胶囊零抖动稳点**：①将呼吸与挤压动画从父级 `actor.group.scale` 下沉至 `actor.bodyGroup.scale`，确保 `CSS2DObject` 头顶胶囊基准高度恒定；②`deoverlapLabels` 中彻底解耦 `hoveredPick` 与 `pinned`/`wantCompact` 状态，防止悬停改变宽度或锚定态引发 `pointerenter`↔`pointerleave` 30Hz 死循环震荡；③当指针悬停在任一胶囊上时（`hoveredBubbleId`）冻结该角色行走与胶囊避让偏移，并在左键 `pointerdown` 即刻响应选中（450ms 点击去重）。
+- **`7.5x` 微距特写镜头与缩放保持**：将 `controls.maxZoom` 从 `2.65` 提升至 `7.5`，正交相机 `near` 扩至 `-140` 防近裁切，人物 `focusEntity` 默认特写倍率提升至 `4.25`，新增 HUD `−`/`+` 缩放按钮与快捷键，并通过 `autoFrameMode: 'overview' | 'entity' | 'manual'` 防止后台 SSE `syncFromSnapshot` 重置用户微距视角。
+- **Blender 5.3 潮玩机甲 AI 数字员工与统一 Q 版中性同事模型**：
+  - 使用 Blender 5.3 全新精雕 `ai-digital-employee.glb`（珍珠白圆润潮玩机甲机身、黑曜石内凹全景曲面 LED 面罩、冰蓝发光像素微笑眼、双侧青光通讯耳舱、水晶光环天线、胸口发光反应核与悬浮推进靴）与 `ai-automation-bot.glb`（薄荷翡翠绿双天线自动化机器人变体），一眼即可分辨 AI 数字员工与真人。
+  - 使用 Blender 5.3 精雕 `avatar-colleague-uniform.glb`（温暖燕麦米灰简约针织衫、浓缩咖短发、柔和五官的统一 Q 版职场同事形象）。
+- **本人形象独占修改与快速识别**：
+  - 后端 `tenantMemberService.UpdateProfile` 拦截非本人修改 `avatar_variant`（当 `req.AvatarVariant != nil && caller.UserID != userID` 时一律返回 `403 Forbidden`），`OfficeCollaborationService.Presence` 对非本人成员克隆掩码 `AvatarVariant = ""`，前端移除管理员编辑他人弹窗中的 3D 形象选择器，个人形象严格只能通过本人 `PUT /api/v1/me/office-avatar` 修改。
+  - 3D 舞台传入 `viewerUserId`：**仅当前登录用户本人渲染其选定的个性化 Q 版模板形象**，并在头顶胶囊展示醒目的 `我` 角标与脚下 `#f59e0b` 暖金光圈；其他所有真实人类同事一律统一渲染 `avatar-colleague-uniform.glb`。
+- **星夜办公室室内暖光提亮**：将星夜模式 `roomLamp` 点光源强度提升至 `14.5`（低衰减点光源，激活上限扩至 `16` 间），为各房间内墙、地板与地毯注入 `0.15` 暖金漫反射反弹，并在 `OfficeLightingPipeline.ts` 将夜间 `environmentIntensity` 调至 `0.12`、`gtaoPass.blendIntensity` 降至 `0.42`、`uVignetteStrength` 降至 `0.12`，呈现通透温暖的微缩夜间灯火质感。
+- **个人控制台全链路核查修复与「让助手处理」防死循环闭环**：
+  - 放开 `artifacts`（产物库）对 `viewer` 普通员工的浏览权限并移除 `/platform/artifacts` 错误绑定的 `settings.sandbox` 门禁，新增 `router.onError` 异步分块加载失败兜底与 `open_page: artifacts` 页面直达。
+  - 在 `internal/agent/engine.go` 新增 `consecutiveAllFailedRounds >= 5` 熔断收敛（清空 `tools` 强制模型基于已有上下文给出明确中文答复，根治 `UnlimitedIterations` 下轮询工具死循环）；在 `internal/agent/tools/operations.go` 新增 `/api/v1/tenants/:id` 路径参数自动回填当前租户 ID 与单轮 `maxReadsPerRun = 14` 上限；在 `operations/catalog.go` 与 `builtin.go` 注册只读 `me.todos` 与 `workflow.list`（无裸 `@x-agent` 破坏 `swag init`），并将 `zh-CN.ts` 全部 14 条控制台「让助手处理」预置话术改写为自包含具象查询。
+- **三处显式账号退出登录与 GPU 关节自然步态**：
+  - 在 `OfficeCollaborationView.vue` 右上顶栏、`PlatformTopNav.vue` 全站顶栏与 `PersonalConsoleOverlay.vue` 个人控制台头部补齐醒目的「退出 / 退出登录」按钮。
+  - 在 `OfficeAssetLoader.ts` 实现 `attachClayWalkRig(material, mode)`（`onBeforeCompile` 归一化模型空间顶点着色器，围绕髋部 `y=0.35` 交替迈腿、肩部 `y=0.61` 反相摆臂、腰部微扭与工位敲击键盘律动，共享 `customProgramCacheKey`），配合 `OfficeIsometricStage.ts` 的 `5mm` 双步频自然重心起伏，彻底消除 `7.5cm` 僵硬「僵尸跳」。

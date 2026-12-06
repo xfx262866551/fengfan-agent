@@ -452,6 +452,10 @@ func (s *tenantMemberService) UpdateProfile(
 	auditDetails := make(map[string]any)
 	var cleanAvatarVariant *string
 	if req.AvatarVariant != nil {
+		// 任务210/A116：个人 3D 角色形象严格仅限员工本人修改，禁止管理员或他人代改。
+		if caller.UserID != userID {
+			return nil, werrors.NewForbiddenError("个人 3D 形象仅限员工本人修改")
+		}
 		av := strings.TrimSpace(*req.AvatarVariant)
 		if !types.IsValidOfficeAvatarVariant(av) {
 			return nil, werrors.NewValidationError("3D 角色形象不在白名单内")

@@ -385,6 +385,7 @@ var allowedRouteAreas = map[string]bool{
 	"im-sync":          true,
 	"operations":       true,
 	"eval":             true,
+	"workflows":        true,
 }
 
 // tenantRouteRules gates the /tenants/:id/* sub-areas the catalog reaches.
@@ -438,6 +439,8 @@ var readOnlyRouteAreas = map[string]bool{
 	"sessions":  true,
 	"messages":  true,
 	"artifacts": true,
+	"workflows": true,
+	"me":        true,
 	"system":    true, // Only info and parser-engines are reachable; see parseRoute.
 }
 
@@ -948,6 +951,7 @@ func parseRoute(route string) (map[string]bool, string, error) {
 		// 任务192/A103 返工：健康概览/探活是 companyAdmin 的运行维护读面
 		// （路由层 Viewer + service 判公司管理员），不属 SystemAdmin 专属。
 		rest == "system/health-overview" || rest == "system/health-overview/probe" ||
+		rest == "me/todos" ||
 		currentWorkspace || systemAdminReadRoute(rest)
 	if !allowed || (area == "sandbox-configs" && !sandboxSkillsRoute(rest)) {
 		return nil, "", fmt.Errorf("route %q is outside the areas an agent may reach", route)

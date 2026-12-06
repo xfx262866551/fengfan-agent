@@ -473,6 +473,7 @@ func (s *OfficeCollaborationService) Presence(
 	deptNames := s.departmentNames(ctx, active, scope.CompanyTenantID)
 	aiSeats := s.visibleAISeats(ctx, scope)
 
+	callerUserID := types.CallerFromContext(ctx).UserID
 	for _, m := range active {
 		item := s.presence.SnapshotFor(m.TenantID, m.UserID, now)
 		if item == nil {
@@ -488,8 +489,14 @@ func (s *OfficeCollaborationService) Presence(
 		}
 		item.SeatIndex = m.SeatIndex
 		item.SeatKind = types.OfficeSeatKindHuman
-		if u := userRows[m.UserID]; u != nil && u.AvatarVariant != "" {
-			item.AvatarVariant = u.AvatarVariant
+		// 任务210/A116：为让用户在办公室一眼识别自己，仅对当前登录人本人透出自定义 Q 版形象模板；
+		// 其他真实人类同事不透出自定义模板，统一渲染清爽 Q 版中性职场形象。
+		if callerUserID != "" && m.UserID == callerUserID {
+			if u := userRows[m.UserID]; u != nil && u.AvatarVariant != "" {
+				item.AvatarVariant = u.AvatarVariant
+			}
+		} else {
+			item.AvatarVariant = ""
 		}
 		item.PendingDirectiveCount = s.pendingDirectiveCount(ctx, m.UserID)
 		snapshot.Items = append(snapshot.Items, item)

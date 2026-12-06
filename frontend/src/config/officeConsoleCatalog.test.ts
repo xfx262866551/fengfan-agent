@@ -85,11 +85,11 @@ test('角色门：员工看不到公司管理员专属卡，管理员能看到�
     consoleFeatureCards.filter((card) => card.isAllowed(who)).map((card) => card.key)
 
   const viewerAllowed = allowedKeys(viewer)
-  for (const key of ['external-data-sources', 'knowledge-quality', 'health', 'organizations', 'toolbox', 'automations', 'artifacts']) {
+  for (const key of ['external-data-sources', 'knowledge-quality', 'health', 'organizations', 'toolbox', 'automations']) {
     assert.equal(viewerAllowed.includes(key), false, `员工不应看到 ${key}`)
   }
-  // 员工必须能看到的高频卡。
-  for (const key of ['knowledge-bases', 'document-workflows', 'my-collaboration', 'agents', 'workflows', 'settings']) {
+  // 员工必须能看到的高频卡（含本人会话产物库）。
+  for (const key of ['knowledge-bases', 'document-workflows', 'my-collaboration', 'agents', 'workflows', 'artifacts', 'settings']) {
     assert.equal(viewerAllowed.includes(key), true, `员工应看到 ${key}`)
   }
 

@@ -16,10 +16,12 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js'
 
 import {
+  attachClayWalkRig,
   getSharedClayMaterial,
   loadClayModelAsset,
   loadClayModelClone,
   subscribeClayAssetReady,
+  type ClayWalkUniforms,
 } from './OfficeAssetLoader'
 import {
   CAMPUS_ZONE_STYLE_OPTIONS,
@@ -57,6 +59,7 @@ export interface IsometricPickEvent {
 
 export interface OfficeIsometricStageOptions {
   container: HTMLElement
+  viewerUserId?: string
   onSelect?: (picked: IsometricPickEvent | null) => void
   onDoubleSelect?: (picked: IsometricPickEvent) => void
   onHoverChange?: (hovered: IsometricPickEvent | null) => void
@@ -87,6 +90,7 @@ export interface OfficeIsometricStageHandle {
   syncFromSnapshot: (snapshot: SimRenderSnapshot) => void
   resetCamera: () => void
   focusEntity: (target: SimSelection) => void
+  zoomBy?: (factor: number) => void
   panByScreenDelta: (dx: number, dy: number) => void
   setNightMode: (night: boolean) => void
   setAtmosphere: (
@@ -96,6 +100,7 @@ export interface OfficeIsometricStageHandle {
   ) => void
   setBrand?: (brand: { name?: string; slogan?: string; primaryColor?: string }) => void
   setAvatarSkin?: (skin: 'pets' | 'humanoid') => void
+  setViewerUserId?: (userId: string) => void
   setPaused: (paused: boolean) => void
   resize: () => void
   dispose: () => void
@@ -147,31 +152,6 @@ const SWEATER_MACARONS = [
 
 const HAIR_CLAY_TONES = ['#5a4538', '#443832', '#7e5a44', '#504e54', '#6b4e3d'] as const
 
-const BLENDER_PET_MODELS = [
-  'shiba-inu.glb',
-  'corgi.glb',
-  'panda.glb',
-  'red-panda.glb',
-  'orange-cat.glb',
-  'husky.glb',
-  'lop-rabbit.glb',
-  'raccoon.glb',
-  'capybara.glb',
-] as const
-
-const BLENDER_HUMAN_MODELS = [
-  'avatar-01-hoodie.glb',
-  'avatar-02-beret.glb',
-  'avatar-03-blazer.glb',
-  'avatar-04-ponytail.glb',
-  'avatar-05-glasses.glb',
-  'avatar-06-twinbuns.glb',
-  'avatar-07-turtleneck.glb',
-  'avatar-08-cardigan.glb',
-  'avatar-09-street.glb',
-  'avatar-10-hanfu.glb',
-] as const
-
 function resolveDepartmentSetpieceModel(style: CampusZoneStyle): string {
   const found = CAMPUS_ZONE_STYLE_OPTIONS.find((item) => item.value === style)
   return found?.setpieceModel || 'dept-setpiece-product.glb'
@@ -198,6 +178,7 @@ interface RoomActor {
   layout: RoomLayoutSpec
   group: THREE.Group
   targetPos: THREE.Vector3
+  roomWallMat: THREE.MeshPhysicalMaterial
   carpetMat: THREE.MeshPhysicalMaterial
   trimMat: THREE.MeshPhysicalMaterial
   chairMat: THREE.MeshPhysicalMaterial
@@ -236,6 +217,8 @@ interface EmployeeActor {
   activeAvatarSignature: string
   glbMat: THREE.MeshStandardMaterial | null
   glbHumanMat: THREE.MeshStandardMaterial | null
+  glbWalkUniforms: ClayWalkUniforms | null
+  glbHumanWalkUniforms: ClayWalkUniforms | null
   sweaterMat: THREE.MeshPhysicalMaterial
   headMat: THREE.MeshPhysicalMaterial
   leftArmPivot: THREE.Group
@@ -244,6 +227,7 @@ interface EmployeeActor {
   rightLegPivot: THREE.Group
   aiHaloMesh: THREE.Mesh | null
   aiOuterRingMesh: THREE.Mesh | null
+  selfHaloMesh: THREE.Mesh | null
   ringMat: THREE.MeshBasicMaterial
   bubbleObj: CSS2DObject
   bubbleEl: HTMLDivElement
@@ -299,6 +283,11 @@ export function createOfficeIsometricStage(
   let paused = false
   let nightMode = false
   let currentAvatarSkin: 'pets' | 'humanoid' = 'pets'
+  let currentViewerUserId = (options.viewerUserId || '').trim()
+
+  function isSelfEmployee(emp: SimEmployee): boolean {
+    return Boolean(!emp.isAI && currentViewerUserId && emp.backendUserId === currentViewerUserId)
+  }
 
   function syncActorSkinVisibility(actor: EmployeeActor): void {
     if (actor.isAI) {
@@ -307,9 +296,21 @@ export function createOfficeIsometricStage(
       actor.glbPetGroup.visible = false
       actor.glbHumanGroup.visible = false
       actor.proceduralBodyGroup.visible = !useGlbAi
+      if (actor.selfHaloMesh) actor.selfHaloMesh.visible = false
       return
     }
     actor.glbAiGroup.visible = false
+    const selfFlag = isSelfEmployee(actor.data)
+    if (actor.selfHaloMesh) {
+      actor.selfHaloMesh.visible = selfFlag
+    }
+    // 其他真人同事统一展示和谐 Q 版中性人物（avatar-colleague-uniform.glb），仅本人展示自定义模板或萌宠
+    if (!selfFlag) {
+      actor.glbHumanGroup.visible = actor.humanLoaded
+      actor.glbPetGroup.visible = false
+      actor.proceduralBodyGroup.visible = !actor.humanLoaded
+      return
+    }
     const customOpt = resolveOfficeAvatarOption(actor.data.avatarVariant)
     if (customOpt?.kind === 'human') {
       actor.glbHumanGroup.visible = actor.humanLoaded
@@ -418,7 +419,7 @@ export function createOfficeIsometricStage(
   controls.zoomSpeed = 0.82
   // 初始 minZoom 设为保守值，首次 autoFrameCamera 执行后会立即更新为全景缩放值。
   controls.minZoom = 0.5
-  controls.maxZoom = 2.65
+  controls.maxZoom = 7.5
   controls.minPolarAngle = THREE.MathUtils.degToRad(24)
   controls.maxPolarAngle = THREE.MathUtils.degToRad(68)
   controls.update()
@@ -1508,7 +1509,7 @@ export function createOfficeIsometricStage(
   // 当前太阳方位偏移与室内暖光强度（由 setAtmosphere 统一驱动，updatePlinthTargetFromRooms 始终尊重当前时段方位）
   let currentSunOffset: [number, number, number] = [-20, 36, 20]
   let currentRoomLampIntensity = 0
-  const MAX_ACTIVE_ROOM_LIGHTS = 6
+  const MAX_ACTIVE_ROOM_LIGHTS = 16
   let animFrameCounter = 0
 
   let targetPlinthSize = new THREE.Vector2(22, 19)
@@ -1601,6 +1602,7 @@ export function createOfficeIsometricStage(
   const charShoeGeo = trackShared(new RoundedBoxGeometry(0.155, 0.095, 0.225, 3, 0.045))
   const charShadowGeo = trackShared(new THREE.PlaneGeometry(1.26, 1.26))
   const charRingGeo = trackShared(new THREE.RingGeometry(0.48, 0.64, 32))
+  const selfHaloRingGeo = trackShared(new THREE.RingGeometry(0.4, 0.53, 32))
   const aiHaloRingGeo = trackShared(new THREE.TorusGeometry(0.48, 0.036, 10, 32))
   const aiOuterHaloGeo = trackShared(new THREE.TorusGeometry(0.62, 0.022, 10, 32))
   const aiVisorGeo = trackShared(new RoundedBoxGeometry(0.38, 0.17, 0.15, 4, 0.065))
@@ -1632,14 +1634,18 @@ export function createOfficeIsometricStage(
 
   let currentSelection: SimSelection = null
   let hoveredPick: IsometricPickEvent | null = null
+  let hoveredBubbleId: string | null = null
+  let lastBubblePointerDownId = ''
+  let lastBubblePointerDownAt = 0
   let matchedDeptIds = new Set<string>()
   let matchedEmployeeIds = new Set<string>()
   let searchActive = false
 
-  // 相机平滑推拉动画状态
+  // 相机平滑推拉动画状态（区分全景自动构图与角色微距特写，防止 SSE 快照刷新把特写拉回全景）
   let desiredZoom = 1.0
   let desiredTarget = homeTarget.clone()
   let cameraAutoFraming = true
+  let autoFrameMode: 'overview' | 'entity' | 'manual' = 'overview'
 
   function updateRoomCardDOM(el: HTMLDivElement, dept: SimDepartmentView, highlighted: boolean): void {
     el.className = `iso-room-card${highlighted ? ' is-highlighted' : ''}`
@@ -1668,13 +1674,19 @@ export function createOfficeIsometricStage(
     emp: SimEmployee,
     highlighted: boolean,
     compact = false,
+    isSelf = false,
+    pinnedOpen = false,
   ): void {
     const meta = EMPLOYEE_STATUS_META[emp.status]
     const aiClass = emp.isAI ? ' is-ai-emp' : ''
-    const compactClass = compact && !highlighted ? ' is-compact' : ''
-    el.className = `iso-emp-bubble is-${emp.status}${aiClass}${highlighted ? ' is-highlighted' : ''}${compactClass}`
+    const selfClass = isSelf ? ' is-self-emp' : ''
+    // 悬停（highlighted && !pinnedOpen）严禁展开紧凑模式，防止悬停瞬间宽度翻倍触发避让跳变
+    const compactClass = compact && !pinnedOpen && !isSelf ? ' is-compact' : ''
+    el.className = `iso-emp-bubble is-${emp.status}${aiClass}${selfClass}${highlighted ? ' is-highlighted' : ''}${compactClass}`
     const stateText = emp.isAI ? (emp.screenBadge || 'AI 待命') : meta.label
+    const selfPill = isSelf ? '<span class="iso-emp-bubble__me">我</span>' : ''
     el.innerHTML = `
+      ${selfPill}
       <span class="iso-emp-bubble__dot"></span>
       <span class="iso-emp-bubble__name"></span>
       <span class="iso-emp-bubble__state">${stateText}</span>
@@ -1917,8 +1929,14 @@ export function createOfficeIsometricStage(
       ops_carpet: { wallHex: '#f2eadf', rugHex: '#efe7dc', trimHex: '#bfa88e' },
     }
     const archPal = STYLE_ARCH_PALETTE[resolvedStyle] || STYLE_ARCH_PALETTE.product_atelier
+    const initIndoorBounce = currentPhase === 'night' ? 0.15 : currentPhase === 'dusk' ? 0.05 : 0
     const roomWallMat = createClayMat(
-      { color: archPal.wallHex, bumpScale: 0.015 },
+      {
+        color: archPal.wallHex,
+        bumpScale: 0.015,
+        emissive: '#ffdfba',
+        emissiveIntensity: initIndoorBounce,
+      },
       track,
     )
     const styleBaseHex = archPal.rugHex
@@ -1929,6 +1947,8 @@ export function createOfficeIsometricStage(
         map: texPack.clayRugMap,
         bumpMap: texPack.clayRugBump,
         bumpScale: 0.02,
+        emissive: '#ffd8ac',
+        emissiveIntensity: initIndoorBounce * 0.85,
       },
       track,
     )
@@ -2613,9 +2633,9 @@ export function createOfficeIsometricStage(
     highlightPlane.layers.set(OVERLAY_NO_AO_LAYER)
     group.add(highlightPlane)
 
-    // 夜景/晨曦室内暖光灯（由 syncRoomLightBudget 按上限 6 盏动态启用，20+ 部门绝不突破 WebGL Shader 光源配额）
-    const roomLight = new THREE.PointLight('#ffbe76', 0, Math.max(16, Math.max(w, d) * 1.25), 1.45)
-    roomLight.position.set(0, 2.6, 0)
+    // 夜景/晨曦室内宽域柔暖主灯（低衰减柔和覆盖全房桌面与地毯，syncRoomLightBudget 按 16 盏预算动态管理）
+    const roomLight = new THREE.PointLight('#ffdca4', 0, Math.max(26, Math.max(w, d) * 1.85), 0.88)
+    roomLight.position.set(0, 3.1, 0.2)
     roomLight.visible = false
     group.add(roomLight)
 
@@ -2667,6 +2687,7 @@ export function createOfficeIsometricStage(
       layout,
       group,
       targetPos: new THREE.Vector3(dept.x, 0, dept.z),
+      roomWallMat,
       carpetMat,
       trimMat,
       chairMat,
@@ -2843,16 +2864,18 @@ export function createOfficeIsometricStage(
     bodyGroup.add(glbAiGroup)
 
     const isAI = emp.isAI
+    const isAutoBot = isAI && emp.seatKind === 'ai_automation'
     let aiHaloMesh: THREE.Mesh | null = null
     let aiOuterRingMesh: THREE.Mesh | null = null
+    let selfHaloMesh: THREE.Mesh | null = null
 
     if (isAI) {
-      // AI 数字员工专属双层全息冰蓝星环
+      // AI 数字员工专属双层全息星环（智能体冰川青蓝 / 流程自动化翡翠绿）
       const aiHaloMat = track(
         new THREE.MeshBasicMaterial({
-          color: '#38bdf8',
+          color: isAutoBot ? '#34d399' : '#38bdf8',
           transparent: true,
-          opacity: 0.85,
+          opacity: 0.86,
           depthWrite: false,
         }),
       )
@@ -2864,9 +2887,9 @@ export function createOfficeIsometricStage(
 
       const aiOuterMat = track(
         new THREE.MeshBasicMaterial({
-          color: '#7dd3fc',
+          color: isAutoBot ? '#6ee7b7' : '#7dd3fc',
           transparent: true,
-          opacity: 0.45,
+          opacity: 0.48,
           depthWrite: false,
         }),
       )
@@ -2875,6 +2898,23 @@ export function createOfficeIsometricStage(
       aiOuterRingMesh.position.y = 0.035
       aiOuterRingMesh.layers.set(OVERLAY_NO_AO_LAYER)
       group.add(aiOuterRingMesh)
+    } else {
+      // 本人角色专属香槟暖金脚底定位光环（仅当 isSelfEmployee 为真时可见，一眼识别自己）
+      const selfHaloMat = track(
+        new THREE.MeshBasicMaterial({
+          color: '#f59e0b',
+          transparent: true,
+          opacity: 0.78,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      )
+      selfHaloMesh = new THREE.Mesh(selfHaloRingGeo, selfHaloMat)
+      selfHaloMesh.rotation.x = -Math.PI / 2
+      selfHaloMesh.position.y = 0.034
+      selfHaloMesh.layers.set(OVERLAY_NO_AO_LAYER)
+      selfHaloMesh.visible = isSelfEmployee(emp)
+      group.add(selfHaloMesh)
     }
 
     const sweaterMat = createClayMat(
@@ -3052,13 +3092,26 @@ export function createOfficeIsometricStage(
     pickMesh.userData.pickId = emp.id
     group.add(pickMesh)
 
-    // CSS2DObject 头顶状态气泡：错层高度防遮挡 + 直接开启鼠标点击/双击/悬停事件！
+    // CSS2DObject 头顶状态气泡：错层高度防遮挡 + pointerdown 瞬时点选 + 悬停防抖冻结！
     const bubbleEl = document.createElement('div')
     bubbleEl.style.pointerEvents = 'auto'
     bubbleEl.style.cursor = 'pointer'
-    bubbleEl.addEventListener('pointerdown', (ev) => ev.stopPropagation())
+    bubbleEl.addEventListener('pointerdown', (ev) => {
+      ev.stopPropagation()
+      if (ev.button === 0) {
+        lastBubblePointerDownId = emp.id
+        lastBubblePointerDownAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
+        const clickedEmp = employeeActors.get(emp.id)
+        if (clickedEmp) clickedEmp.squishVel = 2.6
+        options.onSelect?.({ kind: 'employee', id: emp.id })
+      }
+    })
     bubbleEl.addEventListener('click', (ev) => {
       ev.stopPropagation()
+      const nowTs = typeof performance !== 'undefined' ? performance.now() : Date.now()
+      if (lastBubblePointerDownId === emp.id && nowTs - lastBubblePointerDownAt < 450) {
+        return
+      }
       const clickedEmp = employeeActors.get(emp.id)
       if (clickedEmp) clickedEmp.squishVel = 2.6
       options.onSelect?.({ kind: 'employee', id: emp.id })
@@ -3068,20 +3121,31 @@ export function createOfficeIsometricStage(
       options.onDoubleSelect?.({ kind: 'employee', id: emp.id })
     })
     bubbleEl.addEventListener('pointerenter', () => {
+      hoveredBubbleId = emp.id
       hoveredPick = { kind: 'employee', id: emp.id }
       refreshHighlights()
       options.onHoverChange?.(hoveredPick)
     })
     bubbleEl.addEventListener('pointerleave', () => {
+      if (hoveredBubbleId === emp.id) {
+        hoveredBubbleId = null
+      }
       if (hoveredPick?.kind === 'employee' && hoveredPick.id === emp.id) {
         hoveredPick = null
         refreshHighlights()
         options.onHoverChange?.(null)
       }
     })
-    updateEmployeeBubbleDOM(bubbleEl, emp, false, camera.zoom < 1.18)
+    updateEmployeeBubbleDOM(
+      bubbleEl,
+      emp,
+      false,
+      camera.zoom < 1.18,
+      isSelfEmployee(emp),
+      false,
+    )
     const bubbleObj = new CSS2DObject(bubbleEl)
-    bubbleObj.position.set(0, isAI ? 1.56 : 1.42, 0)
+    bubbleObj.position.set(0, isAI ? 1.62 : 1.48, 0)
     group.add(bubbleObj)
 
     scene.add(group)
@@ -3107,6 +3171,8 @@ export function createOfficeIsometricStage(
       activeAvatarSignature: '',
       glbMat: null,
       glbHumanMat: null,
+      glbWalkUniforms: null,
+      glbHumanWalkUniforms: null,
       sweaterMat,
       headMat,
       leftArmPivot,
@@ -3115,6 +3181,7 @@ export function createOfficeIsometricStage(
       rightLegPivot,
       aiHaloMesh,
       aiOuterRingMesh,
+      selfHaloMesh,
       ringMat,
       bubbleObj,
       bubbleEl,
@@ -3135,8 +3202,9 @@ export function createOfficeIsometricStage(
     syncActorSkinVisibility(actor)
 
     if (isAI) {
-      void loadClayModelClone('ai-digital-employee.glb', {
-        targetHeight: 0.96,
+      const aiModelFile = isAutoBot ? 'ai-automation-bot.glb' : 'ai-digital-employee.glb'
+      void loadClayModelClone(aiModelFile, {
+        targetHeight: 1.08,
         ownMaterial: true,
       }).then((clone) => {
         if (!clone) return
@@ -3145,9 +3213,14 @@ export function createOfficeIsometricStage(
           return
         }
         track(clone.material)
+        clone.material.roughness = 0.62
+        clone.material.metalness = 0.06
+        clone.material.emissive.set(isAutoBot ? '#063b2d' : '#0a2e4a')
+        clone.material.emissiveIntensity = 0.15
         const isOffline = actor.data.status === 'offline'
         clone.material.opacity = isOffline ? 0.58 : 1
         clone.material.transparent = isOffline
+        actor.glbWalkUniforms = attachClayWalkRig(clone.material, 'ai')
         glbAiGroup.add(clone.mesh)
         actor.glbMat = clone.material
         actor.aiLoaded = true
@@ -3164,16 +3237,19 @@ export function createOfficeIsometricStage(
     actor: EmployeeActor,
     checkDisposed?: () => boolean,
   ): void {
-    const customOpt = resolveOfficeAvatarOption(actor.data.avatarVariant)
-    const humanFile =
-      customOpt?.kind === 'human'
+    const selfFlag = isSelfEmployee(actor.data)
+    const customOpt = selfFlag ? resolveOfficeAvatarOption(actor.data.avatarVariant) : null
+    const humanFile = selfFlag
+      ? customOpt?.kind === 'human'
         ? customOpt.modelFile
-        : BLENDER_HUMAN_MODELS[(actor.hashSeed + actor.slotIdx) % BLENDER_HUMAN_MODELS.length]!
-    const petFile =
-      customOpt?.kind === 'pet'
+        : 'avatar-01-hoodie.glb'
+      : 'avatar-colleague-uniform.glb'
+    const petFile = selfFlag
+      ? customOpt?.kind === 'pet'
         ? customOpt.modelFile
-        : BLENDER_PET_MODELS[(actor.hashSeed + actor.slotIdx) % BLENDER_PET_MODELS.length]!
-    const nextSig = `${humanFile}|${petFile}`
+        : 'shiba-inu.glb'
+      : ''
+    const nextSig = `${selfFlag ? 'self' : 'peer'}:${humanFile}|${petFile}`
     if (actor.activeAvatarSignature === nextSig) {
       syncActorSkinVisibility(actor)
       return
@@ -3188,6 +3264,8 @@ export function createOfficeIsometricStage(
     releaseTrackedMat(actor.glbHumanMat)
     actor.glbMat = null
     actor.glbHumanMat = null
+    actor.glbWalkUniforms = null
+    actor.glbHumanWalkUniforms = null
     actor.activeAvatarSignature = nextSig
     actor.petLoaded = false
     actor.humanLoaded = false
@@ -3195,29 +3273,32 @@ export function createOfficeIsometricStage(
     actor.glbHumanGroup.clear()
     syncActorSkinVisibility(actor)
 
-    void loadClayModelClone(petFile, {
-      targetHeight: 0.84,
-      ownMaterial: true,
-    }).then((clone) => {
-      if (!clone) return
-      if (disposed || checkDisposed?.() || actor.activeAvatarSignature !== nextSig) {
-        clone.material.dispose()
-        return
-      }
-      actor.disposables.push(clone.material)
-      const isOffline = actor.data.status === 'offline'
-      clone.material.opacity = isOffline ? 0.58 : 1
-      clone.material.transparent = isOffline
-      actor.glbPetGroup.clear()
-      actor.glbPetGroup.add(clone.mesh)
-      actor.glbMat = clone.material
-      actor.petLoaded = true
-      syncActorSkinVisibility(actor)
-      lightingPipeline.render()
-    })
+    if (petFile) {
+      void loadClayModelClone(petFile, {
+        targetHeight: 0.88,
+        ownMaterial: true,
+      }).then((clone) => {
+        if (!clone) return
+        if (disposed || checkDisposed?.() || actor.activeAvatarSignature !== nextSig) {
+          clone.material.dispose()
+          return
+        }
+        actor.disposables.push(clone.material)
+        const isOffline = actor.data.status === 'offline'
+        clone.material.opacity = isOffline ? 0.58 : 1
+        clone.material.transparent = isOffline
+        actor.glbWalkUniforms = attachClayWalkRig(clone.material, 'pet')
+        actor.glbPetGroup.clear()
+        actor.glbPetGroup.add(clone.mesh)
+        actor.glbMat = clone.material
+        actor.petLoaded = true
+        syncActorSkinVisibility(actor)
+        lightingPipeline.render()
+      })
+    }
 
     void loadClayModelClone(humanFile, {
-      targetHeight: 1.08,
+      targetHeight: selfFlag ? 1.1 : 1.04,
       ownMaterial: true,
     }).then((clone) => {
       if (!clone) return
@@ -3229,6 +3310,7 @@ export function createOfficeIsometricStage(
       const isOffline = actor.data.status === 'offline'
       clone.material.opacity = isOffline ? 0.58 : 1
       clone.material.transparent = isOffline
+      actor.glbHumanWalkUniforms = attachClayWalkRig(clone.material, 'human')
       actor.glbHumanGroup.clear()
       actor.glbHumanGroup.add(clone.mesh)
       actor.glbHumanMat = clone.material
@@ -3239,6 +3321,9 @@ export function createOfficeIsometricStage(
   }
 
   function disposeEmployeeActor(actor: EmployeeActor): void {
+    if (hoveredBubbleId === actor.id) {
+      hoveredBubbleId = null
+    }
     actor.group.remove(actor.bubbleObj)
     actor.bubbleEl.remove()
     scene.remove(actor.group)
@@ -3270,6 +3355,7 @@ export function createOfficeIsometricStage(
       const isSelected = currentSelection?.kind === 'employee' && currentSelection.id === emp.id
       const isHovered = hoveredPick?.kind === 'employee' && hoveredPick.id === emp.id
       const isMatched = searchActive && matchedEmployeeIds.has(emp.id)
+      const isSelf = isSelfEmployee(emp.data)
 
       if (isSelected || isMatched) {
         emp.ringMat.color.set(isMatched ? '#10b981' : '#3b82f6')
@@ -3281,13 +3367,15 @@ export function createOfficeIsometricStage(
         emp.bubbleEl.style.zIndex = '26'
       } else {
         emp.ringMat.opacity = 0
-        emp.bubbleEl.style.zIndex = '10'
+        emp.bubbleEl.style.zIndex = isSelf ? '22' : '10'
       }
       updateEmployeeBubbleDOM(
         emp.bubbleEl,
         emp.data,
         isSelected || isMatched || isHovered,
         camera.zoom < 1.18,
+        isSelf,
+        isSelected || isMatched,
       )
     }
   }
@@ -3295,12 +3383,17 @@ export function createOfficeIsometricStage(
   /**
    * 按当前活跃房间+底座+顶部浮动门牌的真实等距相机平面投影包围盒，精确反算正交相机中心与缩放比（水平/垂直均严格 0px 偏移居中）。
    */
-  function updatePlinthTargetFromRooms(depts: SimDepartmentView[]): void {
+  function updatePlinthTargetFromRooms(
+    depts: SimDepartmentView[],
+    applyCameraTarget = true,
+  ): void {
     if (depts.length === 0) {
       targetPlinthSize.set(18, 15)
       targetPlinthCenter.set(0, 0)
-      desiredTarget.copy(homeTarget)
-      desiredZoom = 1.05
+      if (applyCameraTarget) {
+        desiredTarget.copy(homeTarget)
+        desiredZoom = 1.05
+      }
       return
     }
     let minX = Infinity
@@ -3383,10 +3476,6 @@ export function createOfficeIsometricStage(
 
     const uMid = (uMin + uMax) / 2
     const vMid = (vMin + vMax) / 2
-    desiredTarget
-      .copy(origin)
-      .addScaledVector(camRight, uMid)
-      .addScaledVector(camUp, vMid)
 
     const w = Math.max(320, container.clientWidth || 960)
     const h = Math.max(240, container.clientHeight || 640)
@@ -3399,11 +3488,17 @@ export function createOfficeIsometricStage(
     const zoomY = (BASE_FRUSTUM_HALF_H * 0.94) / projHalfH
     // 恰好装下全部部门的缩放值——这就是全景。
     const fitZoom = Math.min(zoomX, zoomY)
-    // 上限：不超过 1.52 避免太贴近；下限：0.35 绝对保底（空园区等极端情况）。
-    desiredZoom = Math.min(1.52, Math.max(0.35, fitZoom))
+    const overviewZoom = Math.min(1.52, Math.max(0.35, fitZoom))
     // 最小缩放 = 全景缩放，用户缩到最小就是当前全貌，不能再远。
     // 稍微留 5% 余量让全景时边缘不紧贴视口。
-    controls.minZoom = Math.max(0.35, desiredZoom * 0.95)
+    controls.minZoom = Math.max(0.35, overviewZoom * 0.95)
+    if (applyCameraTarget) {
+      desiredTarget
+        .copy(origin)
+        .addScaledVector(camRight, uMid)
+        .addScaledVector(camUp, vMid)
+      desiredZoom = overviewZoom
+    }
   }
 
   function syncFromSnapshot(snapshot: SimRenderSnapshot): void {
@@ -3506,7 +3601,10 @@ export function createOfficeIsometricStage(
     }
     syncRoomLightBudget()
 
-    updatePlinthTargetFromRooms(snapshot.departments)
+    updatePlinthTargetFromRooms(
+      snapshot.departments,
+      !hasInitialFramed || autoFrameMode === 'overview',
+    )
     if (!hasInitialFramed && snapshot.departments.length > 0) {
       hasInitialFramed = true
       currentPlinthSize.copy(targetPlinthSize)
@@ -3706,6 +3804,7 @@ export function createOfficeIsometricStage(
 
   function onWheel(): void {
     cameraAutoFraming = false
+    autoFrameMode = 'manual'
   }
 
   let plazaCheerTimer = 0
@@ -3782,6 +3881,7 @@ export function createOfficeIsometricStage(
   function applyScreenPlanePan(screenRightUnits: number, screenUpUnits: number): void {
     if (Math.abs(screenRightUnits) < 1e-6 && Math.abs(screenUpUnits) < 1e-6) return
     cameraAutoFraming = false
+    autoFrameMode = 'manual'
     camera.getWorldDirection(panForwardScratch)
     panForwardScratch.y = 0
     if (panForwardScratch.lengthSq() < 1e-6) {
@@ -3875,7 +3975,7 @@ export function createOfficeIsometricStage(
     labelRenderer.setSize(w, h)
     const activeRooms = [...roomActors.values()].filter((r) => !r.removing).map((r) => r.data)
     if (activeRooms.length > 0 && cameraAutoFraming) {
-      updatePlinthTargetFromRooms(activeRooms)
+      updatePlinthTargetFromRooms(activeRooms, autoFrameMode === 'overview')
     }
     if (paused) {
       controls.update()
@@ -3888,16 +3988,15 @@ export function createOfficeIsometricStage(
   const resizeObserver = new ResizeObserver(() => resize())
   resizeObserver.observe(container)
 
-  // 主动画帧循环（缓动缩放、房间平滑聚拢、小人走路摆臂踢腿动画）
+  // 主动画帧循环（缓动缩放、房间平滑聚拢、小人走路摆臂踢腿动画；附低功耗 rAF 挂起兜底确保滚轮与天气切换 0ms 响应）
   const clock = new THREE.Clock()
   let rafId = 0
+  let lastStepWallMs = typeof performance !== 'undefined' ? performance.now() : Date.now()
 
-  function animate(): void {
-    if (disposed) return
-    rafId = requestAnimationFrame(animate)
-    if (paused) return
-
-    const dt = Math.min(0.05, clock.getDelta())
+  function stepStage(dtInput: number): void {
+    if (disposed || paused) return
+    lastStepWallMs = typeof performance !== 'undefined' ? performance.now() : Date.now()
+    const dt = Math.min(0.05, Math.max(0.001, dtInput))
     const elapsed = clock.elapsedTime
     const smoothLerp = 1 - Math.pow(0.0012, dt)
 
@@ -3939,7 +4038,10 @@ export function createOfficeIsometricStage(
     const weatherSpanZ = Math.max(76, currentPlinthSize.y * 1.5, viewSpan)
     const anchorX = controls.target.x
     const anchorZ = controls.target.z
-    const zoomComp = THREE.MathUtils.clamp(1 / Math.pow(Math.max(0.24, camera.zoom), 0.76), 0.85, 2.75)
+    const zoomComp =
+      camera.zoom > 2.0
+        ? Math.max(0.28, 0.88 / Math.pow(camera.zoom / 2.0, 0.88))
+        : THREE.MathUtils.clamp(1 / Math.pow(Math.max(0.24, camera.zoom), 0.76), 0.85, 2.75)
     weatherElapsed += dt * currentWeatherModifiers.particleSpeedMultiplier
     const densityMul = currentWeatherModifiers.particleDensityMultiplier
     const activePrecip = Math.min(WEATHER_COUNT, Math.max(260, Math.round(580 * densityMul)))
@@ -4206,11 +4308,13 @@ export function createOfficeIsometricStage(
       const empBaseScale = actor.spawnProgress < 1
         ? ((actor.spawnProgress = Math.min(1, actor.spawnProgress + dt / 0.36)), Math.max(0.02, easeOutBack(actor.spawnProgress)))
         : 1
-      // 缓慢细微呼吸微动 + 点击软泥挤压回弹（体积守恒）
+      // 呼吸与点击 Q 弹只作用于 bodyGroup，绝不牵连父节点上的头顶气泡（bubbleObj）上下晃动
       const idleBreath = actor.data.status === 'offline' ? 0 : Math.sin(elapsed * 1.9 + actor.walkPhase) * 0.016
-      const sy = empBaseScale * (1 - actor.squishVal + idleBreath)
-      const sxz = empBaseScale * (1 + actor.squishVal * 0.55 - idleBreath * 0.45)
-      actor.group.scale.set(sxz, sy, sxz)
+      const bodyBase = 1.34
+      const sy = bodyBase * (1 - actor.squishVal + idleBreath)
+      const sxz = bodyBase * (1 + actor.squishVal * 0.55 - idleBreath * 0.45)
+      actor.group.scale.setScalar(empBaseScale)
+      actor.bodyGroup.scale.set(sxz, sy, sxz)
 
       if (actor.aiHaloMesh) {
         actor.aiHaloMesh.rotation.z += dt * 1.4
@@ -4221,7 +4325,8 @@ export function createOfficeIsometricStage(
 
       const room = roomActors.get(actor.currentDeptId)
       const targetWp = actor.waypoints[0]
-      if (targetWp) {
+      const freezeForHover = hoveredBubbleId === actor.id && actor.waypoints.length <= 1
+      if (targetWp && !freezeForHover) {
         const dx = targetWp.x - actor.group.position.x
         const dz = targetWp.z - actor.group.position.z
         const dist = Math.hypot(dx, dz)
@@ -4240,16 +4345,42 @@ export function createOfficeIsometricStage(
           while (deltaYaw < -Math.PI) deltaYaw += Math.PI * 2
           actor.bodyGroup.rotation.y += deltaYaw * Math.min(1, dt * 10)
 
-          // 腿臂交替摆动 + 身体轻快上下微跳（萌宠模式下叠加可爱左右摇摆步态）
-          actor.walkPhase += dt * (isTransferring ? 13 : 9.2)
+          // 自然双足交替迈步 + 反向摆臂（GPU 顶点骨骼驱动，彻底告别整尊硬跳的“僵尸跳”！）
+          actor.walkPhase += dt * (isTransferring ? 11.2 : 7.8)
           const swing = Math.sin(actor.walkPhase)
           actor.leftLegPivot.rotation.x = swing * 0.56
           actor.rightLegPivot.rotation.x = -swing * 0.56
           actor.leftArmPivot.rotation.x = -swing * 0.46
           actor.rightArmPivot.rotation.x = swing * 0.46
-          actor.bodyGroup.position.y = Math.abs(swing) * 0.075
-          actor.bodyGroup.rotation.z =
-            !actor.isAI && currentAvatarSkin === 'pets' && actor.petLoaded ? swing * 0.085 : 0
+
+          const gaitBlend = Math.min(1, dt * 12)
+          for (const wu of [actor.glbWalkUniforms, actor.glbHumanWalkUniforms]) {
+            if (!wu) continue
+            wu.uWalkPhase.value = actor.walkPhase
+            wu.uWalkAmount.value = THREE.MathUtils.lerp(
+              wu.uWalkAmount.value,
+              actor.isAI ? 0.62 : 1.0,
+              gaitBlend,
+            )
+            wu.uWorkTyping.value = THREE.MathUtils.lerp(wu.uWorkTyping.value, 0, gaitBlend)
+          }
+
+          if (actor.isAI) {
+            // AI 数字员工推进靴微悬浮顺滑滑行 + 轻柔前倾
+            actor.bodyGroup.position.y = 0.024 + Math.sin(elapsed * 2.8 + actor.hashSeed) * 0.012
+            actor.bodyGroup.rotation.x = THREE.MathUtils.lerp(actor.bodyGroup.rotation.x, 0.06, gaitBlend)
+            actor.bodyGroup.rotation.z = swing * 0.018
+          } else if (actor.glbPetGroup.visible && actor.petLoaded) {
+            // 萌宠小碎步轻快摇摆
+            actor.bodyGroup.position.y = (1 - Math.cos(actor.walkPhase * 2)) * 0.008
+            actor.bodyGroup.rotation.x = THREE.MathUtils.lerp(actor.bodyGroup.rotation.x, 0.03, gaitBlend)
+            actor.bodyGroup.rotation.z = swing * 0.065
+          } else {
+            // Q 版真人自然步幅微起伏（仅 5mm 脚跟脚尖过渡，零弹跳感）+ 协调微倾
+            actor.bodyGroup.position.y = (1 - Math.cos(actor.walkPhase * 2)) * 0.005
+            actor.bodyGroup.rotation.x = THREE.MathUtils.lerp(actor.bodyGroup.rotation.x, 0.042, gaitBlend)
+            actor.bodyGroup.rotation.z = swing * 0.022
+          }
         } else {
           actor.waypoints.shift()
           if (actor.waypoints.length === 0) {
@@ -4268,7 +4399,23 @@ export function createOfficeIsometricStage(
           while (deltaYaw < -Math.PI) deltaYaw += Math.PI * 2
           actor.bodyGroup.rotation.y += deltaYaw * Math.min(1, dt * 8)
         }
+        actor.bodyGroup.rotation.x *= 0.82
         actor.bodyGroup.rotation.z *= 0.82
+
+        const restBlend = Math.min(1, dt * 10)
+        const isTypingAtDesk = !actor.isAI && actor.data.status === 'working' && actor.atDesk
+        for (const wu of [actor.glbWalkUniforms, actor.glbHumanWalkUniforms]) {
+          if (!wu) continue
+          wu.uWalkAmount.value = THREE.MathUtils.lerp(wu.uWalkAmount.value, 0, restBlend)
+          wu.uWorkTyping.value = THREE.MathUtils.lerp(
+            wu.uWorkTyping.value,
+            isTypingAtDesk ? 1.0 : 0,
+            restBlend,
+          )
+          if (isTypingAtDesk) {
+            wu.uWalkPhase.value = elapsed * 3.8 + (actor.hashSeed % 17)
+          }
+        }
 
         if (actor.data.status === 'offline') {
           actor.bodyGroup.position.y = 0
@@ -4279,8 +4426,10 @@ export function createOfficeIsometricStage(
           continue
         }
 
-        // 驻足工作敲键盘 / 交流微动，倒计时结束后前往下一个无碰撞安全点
-        actor.bodyGroup.position.y = Math.sin(elapsed * 2.6 + actor.walkPhase) * 0.018
+        // 驻足呼吸与工位轻敲键盘微动（仅 6mm 极微起伏），倒计时结束后前往下一个安全点
+        actor.bodyGroup.position.y = actor.isAI
+          ? 0.018 + Math.sin(elapsed * 2.4 + actor.walkPhase) * 0.01
+          : Math.sin(elapsed * 2.2 + actor.walkPhase) * 0.006
         actor.leftLegPivot.rotation.x *= 0.82
         actor.rightLegPivot.rotation.x *= 0.82
         actor.leftArmPivot.rotation.x =
@@ -4382,15 +4531,18 @@ export function createOfficeIsometricStage(
       const isSel = currentSelection?.kind === 'employee' && currentSelection.id === emp.id
       const isHov = hoveredPick?.kind === 'employee' && hoveredPick.id === emp.id
       const isMatch = searchActive && matchedEmployeeIds.has(emp.id)
+      const isSelf = isSelfEmployee(emp.data)
       const isInSelectedDept =
         currentSelection?.kind === 'department' && currentSelection.id === emp.currentDeptId
       const highlighted = isSel || isHov || isMatch
-      if (hidePassiveBubbles && !highlighted && !isInSelectedDept) {
+      if (hidePassiveBubbles && !highlighted && !isSelf && !isInSelectedDept) {
         if (emp.bubbleEl.style.display !== 'none') emp.bubbleEl.style.display = 'none'
         continue
       }
       if (emp.bubbleEl.style.display === 'none') emp.bubbleEl.style.display = ''
-      const wantCompact = compactZoom && !highlighted
+      // 关键防抖：悬停（isHov）绝不改变 is-compact 宽度，也不切换 pinned 权重，彻底根除指针临界点 30Hz 上下抖动！
+      const pinnedOpen = isSel || isMatch
+      const wantCompact = compactZoom && !pinnedOpen && !isSelf
       if (emp.bubbleEl.classList.contains('is-compact') !== wantCompact) {
         emp.bubbleEl.classList.toggle('is-compact', wantCompact)
       }
@@ -4398,29 +4550,31 @@ export function createOfficeIsometricStage(
       projScratch.project(camera)
       const bx = (projScratch.x * 0.5 + 0.5) * viewW
       const by = (-projScratch.y * 0.5 + 0.5) * viewH
-      const nameLen = (emp.data.name || '').length
+      const nameLen = (emp.data.name || '').length + (isSelf ? 1.5 : 0)
       const estHalfW = wantCompact
-        ? Math.max(46, Math.min(82, nameLen * 8 + 18))
-        : Math.max(76, Math.min(108, nameLen * 8.5 + 42))
+        ? Math.max(46, Math.min(86, nameLen * 8 + 18))
+        : Math.max(76, Math.min(114, nameLen * 8.5 + 42))
+      const frozenHover = hoveredBubbleId === emp.id
       empNodes.push({
         actor: emp,
         baseX: bx,
         baseY: by,
-        x: bx,
-        y: by,
+        x: frozenHover ? bx + emp.nudgeX : bx,
+        y: frozenHover ? by + emp.nudgeY : by,
         hw: estHalfW,
         hh: 15,
-        pinned: highlighted,
+        pinned: pinnedOpen || frozenHover,
       })
     }
 
-    for (let iter = 0; iter < 5; iter += 1) {
+    for (let iter = 0; iter < 10; iter += 1) {
       for (const n of empNodes) {
+        if (n.pinned && hoveredBubbleId === n.actor.id) continue
         for (const rr of roomRects) {
           const ox = n.hw + rr.hw + 8 - Math.abs(n.x - rr.x)
           const oy = n.hh + rr.hh + 6 - Math.abs(n.y - rr.y)
           if (ox > 0 && oy > 0) {
-            if (oy <= ox * 0.85) {
+            if (oy <= ox * 0.95) {
               n.y += (n.y >= rr.y ? 1 : -1) * oy
             } else {
               n.x += (n.x >= rr.x ? 1 : -1) * ox
@@ -4433,13 +4587,13 @@ export function createOfficeIsometricStage(
         for (let j = i + 1; j < empNodes.length; j += 1) {
           const b = empNodes[j]!
           const ox = a.hw + b.hw + 8 - Math.abs(a.x - b.x)
-          const oy = a.hh + b.hh + 6 - Math.abs(a.y - b.y)
+          const oy = a.hh + b.hh + 7 - Math.abs(a.y - b.y)
           if (ox > 0 && oy > 0) {
             const dirY = a.y === b.y ? (i % 2 === 0 ? -1 : 1) : a.y < b.y ? -1 : 1
             const dirX = a.x === b.x ? (i % 2 === 0 ? -1 : 1) : a.x < b.x ? -1 : 1
-            const wA = a.pinned ? 0 : b.pinned ? 1.0 : 0.56
-            const wB = b.pinned ? 0 : a.pinned ? 1.0 : 0.56
-            if (oy <= ox) {
+            const wA = a.pinned ? 0 : b.pinned ? 1.0 : 0.58
+            const wB = b.pinned ? 0 : a.pinned ? 1.0 : 0.58
+            if (oy <= ox * 1.15) {
               a.y += dirY * oy * wA
               b.y -= dirY * oy * wB
             } else {
@@ -4452,14 +4606,51 @@ export function createOfficeIsometricStage(
     }
 
     for (const n of empNodes) {
-      const targetNx = THREE.MathUtils.clamp(n.x - n.baseX, -88, 88)
-      const targetNy = THREE.MathUtils.clamp(n.y - n.baseY, -50, 50)
-      n.actor.nudgeX = alpha >= 1 ? targetNx : THREE.MathUtils.lerp(n.actor.nudgeX, targetNx, alpha)
-      n.actor.nudgeY = alpha >= 1 ? targetNy : THREE.MathUtils.lerp(n.actor.nudgeY, targetNy, alpha)
-      n.actor.bubbleEl.style.marginLeft = `${n.actor.nudgeX.toFixed(1)}px`
-      n.actor.bubbleEl.style.marginTop = `${n.actor.nudgeY.toFixed(1)}px`
+      // 鼠标正悬停在该胶囊上时完全冻结位移，点击百发百中零抖动
+      if (hoveredBubbleId === n.actor.id) {
+        continue
+      }
+      const targetNx = THREE.MathUtils.clamp(n.x - n.baseX, -118, 118)
+      const targetNy = THREE.MathUtils.clamp(n.y - n.baseY, -96, 96)
+      const nextNx = alpha >= 1 ? targetNx : THREE.MathUtils.lerp(n.actor.nudgeX, targetNx, alpha)
+      const nextNy = alpha >= 1 ? targetNy : THREE.MathUtils.lerp(n.actor.nudgeY, targetNy, alpha)
+      if (Math.abs(nextNx - n.actor.nudgeX) >= 0.6 || alpha >= 1) {
+        n.actor.nudgeX = nextNx
+        n.actor.bubbleEl.style.marginLeft = `${n.actor.nudgeX.toFixed(1)}px`
+      }
+      if (Math.abs(nextNy - n.actor.nudgeY) >= 0.6 || alpha >= 1) {
+        n.actor.nudgeY = nextNy
+        n.actor.bubbleEl.style.marginTop = `${n.actor.nudgeY.toFixed(1)}px`
+      }
     }
   }
+
+  function animate(): void {
+    if (disposed) return
+    rafId = requestAnimationFrame(animate)
+    if (paused) return
+    stepStage(clock.getDelta())
+  }
+
+  const onControlsChange = () => {
+    if (disposed || paused) return
+    const nowWall = typeof performance !== 'undefined' ? performance.now() : Date.now()
+    if (nowWall - lastStepWallMs > 48) {
+      lightingPipeline.syncCamera()
+      lightingPipeline.render()
+      labelRenderer.render(scene, camera)
+      deoverlapLabels(0.45)
+    }
+  }
+  controls.addEventListener('change', onControlsChange)
+
+  const fallbackTimerId = window.setInterval(() => {
+    if (disposed || paused) return
+    const nowWall = typeof performance !== 'undefined' ? performance.now() : Date.now()
+    if (nowWall - lastStepWallMs > 180) {
+      stepStage(Math.min(0.05, Math.max(0.016, clock.getDelta())))
+    }
+  }, 80)
 
   rafId = requestAnimationFrame(animate)
 
@@ -4467,32 +4658,66 @@ export function createOfficeIsometricStage(
     syncFromSnapshot,
     resetCamera() {
       clearPressedArrowKeys()
+      autoFrameMode = 'overview'
       desiredTarget.copy(homeTarget)
       const activeRooms = [...roomActors.values()].filter((r) => !r.removing).map((r) => r.data)
-      updatePlinthTargetFromRooms(activeRooms)
+      updatePlinthTargetFromRooms(activeRooms, true)
       camera.position.copy(desiredTarget).add(isometricOffset(CAMERA_DIST))
       cameraAutoFraming = true
     },
     focusEntity(target: SimSelection) {
       if (!target) return
       clearPressedArrowKeys()
+      autoFrameMode = 'entity'
       const w = Math.max(320, container.clientWidth || 960)
       const h = Math.max(240, container.clientHeight || 640)
       const asp = w / h
       if (target.kind === 'department') {
         const r = roomActors.get(target.id)
         if (!r) return
-        desiredTarget.set(r.targetPos.x, 1.15, r.targetPos.z)
-        desiredZoom = Math.min(1.45, Math.max(0.85, asp * 1.15))
+        desiredTarget.set(r.targetPos.x, 1.1, r.targetPos.z)
+        desiredZoom = Math.min(2.15, Math.max(1.25, asp * 1.45))
         camera.position.copy(desiredTarget).add(isometricOffset(CAMERA_DIST))
         cameraAutoFraming = true
       } else {
         const e = employeeActors.get(target.id)
         if (!e) return
-        desiredTarget.set(e.group.position.x, 0.85, e.group.position.z)
-        desiredZoom = Math.min(1.65, Math.max(1.05, asp * 1.35))
+        desiredTarget.set(e.group.position.x, 0.72, e.group.position.z)
+        desiredZoom = Math.min(5.2, Math.max(3.8, asp * 3.4))
         camera.position.copy(desiredTarget).add(isometricOffset(CAMERA_DIST))
         cameraAutoFraming = true
+      }
+      controls.target.lerp(desiredTarget, 0.78)
+      camera.position.copy(controls.target).add(isometricOffset(CAMERA_DIST))
+      camera.zoom = THREE.MathUtils.lerp(camera.zoom, desiredZoom, 0.78)
+      camera.updateProjectionMatrix()
+      lightingPipeline.syncCamera()
+      controls.update()
+      if (!paused) {
+        lightingPipeline.render()
+        labelRenderer.render(scene, camera)
+        deoverlapLabels(0.65)
+      }
+    },
+    zoomBy(factor: number) {
+      if (!Number.isFinite(factor) || factor <= 0) return
+      clearPressedArrowKeys()
+      cameraAutoFraming = false
+      autoFrameMode = 'manual'
+      const nextZoom = THREE.MathUtils.clamp(
+        camera.zoom * factor,
+        controls.minZoom,
+        controls.maxZoom,
+      )
+      camera.zoom = nextZoom
+      desiredZoom = nextZoom
+      camera.updateProjectionMatrix()
+      lightingPipeline.syncCamera()
+      controls.update()
+      if (!paused) {
+        lightingPipeline.render()
+        labelRenderer.render(scene, camera)
+        deoverlapLabels(0.55)
       }
     },
     panByScreenDelta(dx: number, dy: number) {
@@ -4606,25 +4831,25 @@ export function createOfficeIsometricStage(
           exposure: 0.96,
           fogDensity: 0.0052,
         },
-        // 星夜：静谧深蓝月光 + 室内暖橘灯火通明
+        // 星夜：通透靛蓝月光天幕 + 部门办公室内部暖琥珀灯火通明（彻底告别夜间室内发黑看不清）
         night: {
-          bg: '#192234',
-          hemiSky: '#526b9c',
-          hemiGround: '#1a1e2c',
-          hemiInt: 0.38,
-          dirColor: '#8ba8e8',
-          dirInt: 0.62,
+          bg: '#23314c',
+          hemiSky: '#8faee6',
+          hemiGround: '#5c5046',
+          hemiInt: 0.96,
+          dirColor: '#a4bef2',
+          dirInt: 1.24,
           sunOffset: [-22, 30.0, -18],
-          bounceColor: '#4c6596',
-          bounceInt: 0.14,
-          meadowTint: '#919c8e',
-          plinthTint: '#d6cfc3',
-          roomLamp: 2.55,
-          streetLamp: 2.15,
-          coveEmissive: 1.15,
-          windowEmissive: 0.48,
-          exposure: 0.95,
-          fogDensity: 0.0054,
+          bounceColor: '#ffdba8',
+          bounceInt: 0.52,
+          meadowTint: '#9aa89b',
+          plinthTint: '#dfd8cc',
+          roomLamp: 14.5,
+          streetLamp: 4.2,
+          coveEmissive: 1.32,
+          windowEmissive: 0.68,
+          exposure: 1.06,
+          fogDensity: 0.0036,
         },
       }
 
@@ -4685,9 +4910,9 @@ export function createOfficeIsometricStage(
       const coldCurve = coldFactor > 0 ? Math.pow(coldFactor, 0.72) : 0
       if (coldCurve > 0.05) {
         const coldSky = new THREE.Color(
-          phase === 'night' ? '#0f203b' : phase === 'dusk' ? '#89a7c7' : '#a8c3df',
+          phase === 'night' ? '#1b2b46' : phase === 'dusk' ? '#89a7c7' : '#a8c3df',
         )
-        bgCol.lerp(coldSky, Math.min(0.86, coldCurve * 0.82))
+        bgCol.lerp(coldSky, phase === 'night' ? Math.min(0.24, coldCurve * 0.24) : Math.min(0.86, coldCurve * 0.82))
       } else if (warmFactor > 0.05) {
         const warmSky = new THREE.Color(
           phase === 'night' ? '#242236' : phase === 'dusk' ? '#e8b38c' : '#f7dec0',
@@ -4933,6 +5158,9 @@ export function createOfficeIsometricStage(
         sl.intensity = warmOn ? Math.max(0.85, p.streetLamp) : p.streetLamp
       }
       const boostIndoor = weather === 'rain' || coldFactor > 0.38
+      const indoorBounceEmissive = phase === 'night' ? 0.15 : phase === 'dusk' ? 0.05 : 0
+      woodFloorSharedMat.emissive.set('#ffdcb0')
+      woodFloorSharedMat.emissiveIntensity = indoorBounceEmissive
       for (const room of roomActors.values()) {
         room.windowGlassMat.emissiveIntensity = boostIndoor
           ? Math.max(0.36, p.windowEmissive)
@@ -4940,11 +5168,18 @@ export function createOfficeIsometricStage(
         room.coveLightMat.emissiveIntensity = boostIndoor
           ? Math.max(0.72, p.coveEmissive)
           : p.coveEmissive
+        room.roomWallMat.emissive.set('#ffdfba')
+        room.roomWallMat.emissiveIntensity = indoorBounceEmissive
+        room.carpetMat.emissive.set('#ffd8ac')
+        room.carpetMat.emissiveIntensity = indoorBounceEmissive * 0.85
       }
-      if (boostIndoor && currentRoomLampIntensity < 0.72) {
-        currentRoomLampIntensity = 0.72
+      if (boostIndoor && currentRoomLampIntensity < 1.8) {
+        currentRoomLampIntensity = 1.8
       }
       syncRoomLightBudget()
+      if (!paused && hasInitialFramed) {
+        stepStage(0.016)
+      }
     },
     setBrand(brand: { name?: string; slogan?: string; primaryColor?: string }) {
       if (brand?.primaryColor) {
@@ -4970,6 +5205,21 @@ export function createOfficeIsometricStage(
         labelRenderer.render(scene, camera)
       }
     },
+    setViewerUserId(userId: string) {
+      const nextId = (userId || '').trim()
+      if (nextId === currentViewerUserId) return
+      currentViewerUserId = nextId
+      for (const emp of employeeActors.values()) {
+        if (!emp.isAI) {
+          refreshActorHumanAndPetModels(emp, () => emp.removing)
+        }
+      }
+      refreshHighlights()
+      if (paused) {
+        lightingPipeline.render()
+        labelRenderer.render(scene, camera)
+      }
+    },
     setPaused(next: boolean) {
       paused = next
       if (next) {
@@ -4983,6 +5233,8 @@ export function createOfficeIsometricStage(
       disposed = true
       unsubClayAssetReady()
       cancelAnimationFrame(rafId)
+      window.clearInterval(fallbackTimerId)
+      controls.removeEventListener('change', onControlsChange)
       resizeObserver.disconnect()
       window.removeEventListener('keydown', onStageKeyDown)
       window.removeEventListener('keyup', onStageKeyUp)

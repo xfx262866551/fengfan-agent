@@ -172,6 +172,21 @@
           :variant="rightDrawerOpen ? 'primary' : 'default'"
           @click="rightDrawerOpen = !rightDrawerOpen"
         />
+
+        <button
+          type="button"
+          class="office-clay-capsule office-logout-pill"
+          :title="`当前账号：${authStore.user?.username || authStore.user?.email || '已登录'} · 点击退出登录`"
+          aria-label="退出登录"
+          @click="handleOfficeLogout"
+        >
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+            <polyline points="16 17 21 12 16 7" />
+            <line x1="21" y1="12" x2="9" y2="12" />
+          </svg>
+          <span>退出</span>
+        </button>
       </div>
     </header>
 
@@ -358,7 +373,27 @@
             :disabled="!simSnapshot.selection"
             @click="onFocusSelected"
           />
-          <div class="office-cam-hint" title="按键盘方向键 ↑ ↓ ← → 平滑移动镜头，按住 Shift 加速，按 R 重置">
+          <div class="office-zoom-group" role="group" aria-label="镜头微距缩放">
+            <button
+              type="button"
+              class="office-zoom-btn"
+              title="拉远镜头 (−)"
+              aria-label="拉远镜头"
+              @click="onZoomStage(0.76)"
+            >
+              −
+            </button>
+            <button
+              type="button"
+              class="office-zoom-btn"
+              title="微距放大看清 Q 版角色细节 (+)"
+              aria-label="微距放大镜头"
+              @click="onZoomStage(1.34)"
+            >
+              +
+            </button>
+          </div>
+          <div class="office-cam-hint" title="按键盘方向键 ↑ ↓ ← → 平滑移动镜头，滚轮或 +/− 微距放大至 7.5x，按 R 重置">
             <span class="office-cam-hint__keys" aria-hidden="true">↑↓←→</span>
             <span class="office-cam-hint__text">移动镜头</span>
           </div>
@@ -1265,6 +1300,7 @@ import { MessagePlugin } from 'tdesign-vue-next'
 import { useRoute, useRouter } from 'vue-router'
 
 import { useAuthStore } from '@/stores/auth'
+import { logout as logoutApi } from '@/api/auth'
 import { useOfficeCollaborationStore } from '@/stores/officeCollaboration'
 import { useAssistantStore } from '@/stores/assistant'
 import { useLocalProjectStore } from '@/stores/localProject'
@@ -1981,6 +2017,10 @@ function onFocusSelected() {
   }
 }
 
+function onZoomStage(factor: number) {
+  isoStage.value?.zoomBy?.(factor)
+}
+
 function onGlobalKeydown(ev: KeyboardEvent) {
   const el = ev.target as HTMLElement | null
   const tag = el?.tagName
@@ -2021,6 +2061,12 @@ function onGlobalKeydown(ev: KeyboardEvent) {
   } else if (k === 'f') {
     ev.preventDefault()
     onFocusSelected()
+  } else if (ev.key === '+' || ev.key === '=') {
+    ev.preventDefault()
+    onZoomStage(1.34)
+  } else if (ev.key === '-' || ev.key === '_') {
+    ev.preventDefault()
+    onZoomStage(0.76)
   }
 }
 
@@ -2404,6 +2450,17 @@ function onResetCamera() {
   isoStage.value?.resetCamera()
 }
 
+async function handleOfficeLogout() {
+  try {
+    await logoutApi()
+  } catch {
+    // 清理本地会话状态并跳转登录
+  }
+  authStore.logout()
+  MessagePlugin.success(t('menu.logoutSuccess'))
+  await router.replace('/login')
+}
+
 async function onConfigUpdated() {
   await reload()
   if (tenantId.value) store.startStream(tenantId.value, deptTenantId.value)
@@ -2444,6 +2501,13 @@ const screenSaver = computed(() => store.screenSaver)
 watch(avatarSkin, (nextSkin) => {
   isoStage.value?.setAvatarSkin?.(nextSkin)
 })
+
+watch(
+  () => authStore.user?.id,
+  (nextUid) => {
+    isoStage.value?.setViewerUserId?.(nextUid || '')
+  },
+)
 
 const logoBitmap = ref<OfficeLogoBitmap | null>(null)
 let logoLoadToken = 0
@@ -2537,6 +2601,7 @@ async function mountIsometricStage() {
     }
     isoStage.value = createOfficeIsometricStage({
       container: sceneHost.value,
+      viewerUserId: authStore.user?.id || '',
       onSelect(picked) {
         if (!picked) {
           charQuickBarOpen.value = false
@@ -3056,6 +3121,15 @@ export default { name: 'OfficeCollaborationView' }
   border: 1.5px solid var(--app-surface-stroke);
   background: var(--app-surface-glass);
   box-shadow: var(--app-clay-pill-shadow);
+}
+
+.office-view.is-night .office-wing-bar {
+  border-color: rgba(255, 255, 255, 0.2);
+  background: linear-gradient(180deg, #2b3954 0%, #1d283d 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 2px 0 #0b1120,
+    0 6px 14px rgba(2, 6, 23, 0.45);
 }
 
 .office-wing-pill {
@@ -3911,7 +3985,52 @@ export default { name: 'OfficeCollaborationView' }
   z-index: var(--office-z-hud);
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+}
+
+.office-zoom-group {
+  display: inline-flex;
+  align-items: center;
+  height: 36px;
+  padding: 2px;
+  border-radius: var(--app-radius-pill);
+  border: 1px solid rgba(255, 249, 240, 0.85);
+  background: rgba(255, 252, 246, 0.84);
+  box-shadow: 0 4px 12px rgba(52, 30, 10, 0.12);
+}
+
+.office-view.is-night .office-zoom-group {
+  border-color: rgba(255, 255, 255, 0.18);
+  background: rgba(20, 29, 48, 0.84);
+  box-shadow: 0 6px 16px rgba(2, 6, 23, 0.45);
+}
+
+.office-zoom-btn {
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: var(--app-radius-pill);
+  background: transparent;
+  color: #4a3a2a;
+  font-size: var(--app-text-base);
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.office-zoom-btn:hover {
+  background: rgba(164, 126, 86, 0.16);
+}
+
+.office-view.is-night .office-zoom-btn {
+  color: #f1f5f9;
+}
+
+.office-view.is-night .office-zoom-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
 }
 
 .office-cam-hint {
@@ -4114,9 +4233,19 @@ export default { name: 'OfficeCollaborationView' }
   padding: 10px 14px;
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
   flex-wrap: wrap;
   transition: bottom var(--app-motion-fast) ease;
+}
+
+@media (min-width: 1120px) {
+  .office-char-pop {
+    flex-wrap: nowrap;
+    white-space: nowrap;
+  }
+  .office-char-pop__actions {
+    flex-wrap: nowrap;
+  }
 }
 
 .office-char-pop.is-above-chat {
@@ -4177,6 +4306,32 @@ export default { name: 'OfficeCollaborationView' }
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+@media (min-width: 1120px) {
+  .office-char-pop__actions {
+    flex-wrap: nowrap;
+  }
+}
+
+.office-logout-pill {
+  color: #991b1b;
+  border-color: rgba(220, 38, 38, 0.25);
+}
+
+.office-logout-pill:hover {
+  border-color: rgba(220, 38, 38, 0.5);
+  background: rgba(254, 242, 242, 0.96);
+}
+
+.office-view.is-night .office-logout-pill {
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.32);
+}
+
+.office-view.is-night .office-logout-pill:hover {
+  background: rgba(127, 29, 29, 0.55);
+  color: #fef2f2;
 }
 
 .office-embedded-alt {
@@ -4412,6 +4567,37 @@ export default { name: 'OfficeCollaborationView' }
   border-color: rgba(56, 189, 248, 0.45);
   background: rgba(12, 34, 58, 0.88);
   color: #7dd3fc;
+}
+
+.office-view__stage :deep(.iso-emp-bubble.is-self-emp) {
+  border-color: rgba(217, 119, 6, 0.72);
+  background: rgba(255, 251, 235, 0.95);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 5px 14px rgba(180, 83, 9, 0.22);
+  z-index: 22;
+}
+
+.office-view.is-night .office-view__stage :deep(.iso-emp-bubble.is-self-emp) {
+  border-color: rgba(251, 191, 36, 0.65);
+  background: rgba(54, 38, 16, 0.92);
+  box-shadow: 0 6px 16px rgba(2, 6, 23, 0.56);
+  color: #fef3c7;
+}
+
+.office-view__stage :deep(.iso-emp-bubble__me) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 5px;
+  height: 16px;
+  border-radius: var(--app-radius-pill);
+  background: linear-gradient(180deg, #f59e0b 0%, #d97706 100%);
+  color: #ffffff;
+  font-size: var(--app-text-2xs);
+  font-weight: 800;
+  line-height: 1;
+  flex-shrink: 0;
 }
 
 .office-view__stage :deep(.iso-emp-bubble.is-highlighted) {
