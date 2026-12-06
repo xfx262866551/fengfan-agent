@@ -190,6 +190,8 @@ type RouterParams struct {
 	OpenAIChatHandler *handler.OpenAIChatHandler
 	// S1: 可视化 Agent 工作流编排器 handler（nil 时不注册路由）。
 	AgentWorkflowHandler *handler.AgentWorkflowHandler
+	// 任务218/A124：企业云文档连接器与文档级 ACL 管理 handler（nil 时不注册路由）。
+	CloudConnectorHandler *handler.CloudConnectorHandler
 }
 
 // NewRouter 创建新的路由
@@ -544,8 +546,19 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterWikiPageRoutes(v1, params.WikiPageHandler, rbacGuards)
 		RegisterMemoryRoutes(v1, params.MemoryHandler, rbacGuards)
 		RegisterAutomationRoutes(v1, params.AutomationHandler, rbacGuards)
-		// S1: 可视化 Agent 工作流编排器（12 类节点 DAG + SSE + 人工审批）。
+		// S1: 可视化 Agent 工作流编排器（12 类节点 DAG + SSE + 人工审批 + 单节点 debug-run）。
 		RegisterAgentWorkflowRoutes(v1, params.AgentWorkflowHandler, rbacGuards)
+		if params.CloudConnectorHandler != nil {
+			connGrp := v1.Group("/cloud-connectors")
+			connGrp.GET("", rbacGuards.Viewer(), params.CloudConnectorHandler.ListConnectors)
+			connGrp.POST("", rbacGuards.Contributor(), params.CloudConnectorHandler.CreateConnector)
+			connGrp.DELETE("/:id", rbacGuards.Contributor(), params.CloudConnectorHandler.DeleteConnector)
+			connGrp.POST("/:id/sync", rbacGuards.Contributor(), params.CloudConnectorHandler.SyncConnector)
+
+			docACLGrp := v1.Group("/knowledge-bases/:id/documents/:doc_id")
+			docACLGrp.GET("/acl", rbacGuards.OwnedKBOrAdmin(), rbacGuards.KBAccessWrite("id"), params.CloudConnectorHandler.GetDocumentACL)
+			docACLGrp.PUT("/acl", rbacGuards.OwnedKBOrAdmin(), rbacGuards.KBAccessWrite("id"), params.CloudConnectorHandler.UpsertDocumentACL)
+		}
 		RegisterEnterpriseRoutes(v1, EnterpriseHandlers{
 			KBTier:               params.KBTierAdminHandler,
 			Stats:                params.OperationsStatsHandler,

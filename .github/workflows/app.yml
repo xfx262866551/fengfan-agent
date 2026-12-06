@@ -154,8 +154,8 @@ jobs:
           go test -tags sqlite_fts5 -race ./internal/agent/... -count=1
           go test -tags sqlite_fts5 -race ./internal/middleware/... -count=1
           go test -tags sqlite_fts5 -race ./internal/application/repository/... -count=1
-          go test -tags sqlite_fts5 -race ./internal/application/service -run "TestStageA|TestStageB|TestBlockPolicyPrededuct|TestBudgetQuota|TestEvalS2|TestEvalReleaseGate|TestOps|TestResolveScope|TestAgentWorkflow|TestPromptVersion|TestDocumentWorkflow|TestS1Audit|TestS2AndS4Audit|TestS3Audit|TestDirective|TestOrgLifecycle|TestSQLChecker|TestSQLServerReadOnly|TestDingTalk|TestOffice" -count=1
-          go test -tags sqlite_fts5 -race ./internal/handler -run "TestStageA|TestEvalHandler_S2|TestAgentWorkflow|TestAgentPromptVersion|TestOpenAICompat|TestBudgetQuota|TestOfficeConfig|TestDingTalkCallback|TestWebhookCallback" -count=1
+          go test -tags sqlite_fts5 -race ./internal/application/service -run "TestStageA|TestStageB|TestStageC|TestBlockPolicyPrededuct|TestBudgetQuota|TestEvalS2|TestEvalReleaseGate|TestOps|TestResolveScope|TestAgentWorkflow|TestPromptVersion|TestDocumentWorkflow|TestS1Audit|TestS2AndS4Audit|TestS3Audit|TestDirective|TestOrgLifecycle|TestSQLChecker|TestSQLServerReadOnly|TestDingTalk|TestOffice" -count=1
+          go test -tags sqlite_fts5 -race ./internal/handler -run "TestStageA|TestStageC|TestEvalHandler_S2|TestAgentWorkflow|TestAgentPromptVersion|TestOpenAICompat|TestBudgetQuota|TestOfficeConfig|TestDingTalkCallback|TestWebhookCallback" -count=1
           go test -tags sqlite_fts5 ./internal/router -run "TestStageB|TestOperations|TestEnterprise|TestBuiltinOperation" -count=1
           go test -tags sqlite_fts5 ./internal/container -run "TestRouterWiring|TestContainerHasZeroAnonymousInterfaceTypeAssertions" -count=1
           go build -tags sqlite_fts5 ./cmd/server ./cmd/eval-runner

@@ -12,6 +12,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/agent"
 	"github.com/Tencent/WeKnora/internal/event"
 	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/models/chat"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/google/uuid"
@@ -21,6 +22,27 @@ import (
 var ErrOpenAIAgentNotFound = errors.New("agent not found")
 
 type openAIConversationKeyCtx struct{}
+type openAIChatOptionsCtx struct{}
+
+// OpenAIChatOptions carries optional external tool specifications (`tools`, `tool_choice`)
+// and streaming tool-call delta hooks for POST /v1/chat/completions (Task 219 / A125).
+type OpenAIChatOptions struct {
+	Tools            []types.OpenAIToolSpec
+	ToolChoice       string
+	OnToolCallsDelta func(calls []types.OpenAIToolCall)
+}
+
+func WithOpenAIChatOptions(ctx context.Context, opts OpenAIChatOptions) context.Context {
+	return context.WithValue(ctx, openAIChatOptionsCtx{}, opts)
+}
+
+func OpenAIChatOptionsFromContext(ctx context.Context) (OpenAIChatOptions, bool) {
+	if ctx == nil {
+		return OpenAIChatOptions{}, false
+	}
+	v, ok := ctx.Value(openAIChatOptionsCtx{}).(OpenAIChatOptions)
+	return v, ok
+}
 
 // WithOpenAIConversationKey attaches a caller-scoped conversation/user key so S3 can
 // deterministically reuse one Session across multi-turn API calls and stabilize A/B bucketing.
@@ -43,12 +65,14 @@ func openAIConversationKeyFromContext(ctx context.Context) string {
 // SimpleChatService bridges S3 OpenAI-compatible /v1/chat/completions requests
 // into the real AgentQA / KnowledgeQA execution pipeline with full streaming support.
 type SimpleChatService struct {
-	sessionSvc     interfaces.SessionService
-	messageSvc     interfaces.MessageService
-	agentSvc       interfaces.CustomAgentService
-	tenantSvc      interfaces.TenantService
-	systemSettings interfaces.SystemSettingService
-	auditSvc       interfaces.AuditLogService
+	sessionSvc      interfaces.SessionService
+	messageSvc      interfaces.MessageService
+	agentSvc        interfaces.CustomAgentService
+	tenantSvc       interfaces.TenantService
+	modelSvc        interfaces.ModelService
+	systemSettings  interfaces.SystemSettingService
+	auditSvc        interfaces.AuditLogService
+	testChatFactory func(ctx context.Context, modelID string) (chat.Chat, error)
 }
 
 // NewSimpleChatService constructs the real S3 chat bridge service.
@@ -76,6 +100,22 @@ func (s *SimpleChatService) SetGuardrails(
 	}
 }
 
+// WithModelService wires ModelService so `/v1/chat/completions` can forward native `tools` / `tool_choice`
+// directly to the agent's underlying LLM (Task 219 / A125).
+func (s *SimpleChatService) WithModelService(modelSvc interfaces.ModelService) *SimpleChatService {
+	if s != nil {
+		s.modelSvc = modelSvc
+	}
+	return s
+}
+
+// SetChatFactoryForTest injects a deterministic chat.Chat factory in unit tests.
+func (s *SimpleChatService) SetChatFactoryForTest(fn func(ctx context.Context, modelID string) (chat.Chat, error)) {
+	if s != nil {
+		s.testChatFactory = fn
+	}
+}
+
 // ExecuteChat resolves the tenant-scoped agent, creates or reuses a stable API session,
 // enforces Phase 1c input/output guardrails, executes AgentQA or KnowledgeQA over an EventBus,
 // streams deduplicated answer deltas via onDelta, and returns content + token usage.
@@ -97,11 +137,16 @@ func (s *SimpleChatService) ExecuteChat(
 		return nil, err
 	}
 
+	chatOpts, hasChatOpts := OpenAIChatOptionsFromContext(ctx)
+	if hasChatOpts && len(chatOpts.Tools) > 0 && chatOpts.ToolChoice != "none" {
+		return s.executeDirectToolChat(ctx, tenantID, agentDef, messages, chatOpts, onDelta)
+	}
+
 	// Split prior conversation history and final user message.
 	lastUserIdx := -1
 	for i := len(messages) - 1; i >= 0; i-- {
 		if strings.EqualFold(strings.TrimSpace(messages[i].Role), "user") &&
-			strings.TrimSpace(messages[i].Content) != "" {
+			(strings.TrimSpace(messages[i].Content) != "" || len(messages[i].ImageURLs) > 0) {
 			lastUserIdx = i
 			break
 		}
@@ -110,6 +155,10 @@ func (s *SimpleChatService) ExecuteChat(
 		return nil, errors.New("no user message found")
 	}
 	userQuery := strings.TrimSpace(messages[lastUserIdx].Content)
+	userImages := append([]string(nil), messages[lastUserIdx].ImageURLs...)
+	if userQuery == "" && len(userImages) > 0 {
+		userQuery = "请分析附图内容并回答。"
+	}
 
 	// P0-6: External API callers must NOT override or inject system instructions;
 	// caller-supplied "system" role messages are intentionally dropped, and all user turns
@@ -294,6 +343,7 @@ func (s *SimpleChatService) ExecuteChat(
 		CustomAgent:        &agentCopy,
 		SummaryModelID:     agentCopy.Config.ModelID,
 		WebSearchEnabled:   agentCopy.Config.WebSearchEnabled,
+		ImageURLs:          userImages,
 		Mode:               types.RunModeUnattended,
 	}
 
@@ -482,4 +532,319 @@ func estimateApproxTokens(s string) int {
 		return 1
 	}
 	return est
+}
+
+func (s *SimpleChatService) resolveDirectChatModel(ctx context.Context, modelID string) (chat.Chat, error) {
+	if s.testChatFactory != nil {
+		return s.testChatFactory(ctx, modelID)
+	}
+	if s.modelSvc == nil {
+		return nil, errors.New("model service is not configured for tool-calling completion")
+	}
+	resolvedID := strings.TrimSpace(modelID)
+	if resolvedID == "" {
+		models, err := s.modelSvc.ListModels(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("list models: %w", err)
+		}
+		var fallbackID string
+		for _, m := range models {
+			if m == nil || m.Type != types.ModelTypeKnowledgeQA {
+				continue
+			}
+			if m.IsDefault {
+				resolvedID = m.ID
+				break
+			}
+			if fallbackID == "" {
+				fallbackID = m.ID
+			}
+		}
+		if resolvedID == "" {
+			resolvedID = fallbackID
+		}
+	}
+	if resolvedID == "" {
+		return nil, errors.New("no chat model configured for agent")
+	}
+	return s.modelSvc.GetChatModel(ctx, resolvedID)
+}
+
+func (s *SimpleChatService) executeDirectToolChat(
+	ctx context.Context,
+	tenantID uint64,
+	agentDef *types.CustomAgent,
+	messages []types.OpenAIChatMessage,
+	opts OpenAIChatOptions,
+	onDelta func(delta string),
+) (*types.OpenAIChatResult, error) {
+	// P0-6: Enforce input guardrails on ALL caller-supplied non-system messages (including assistant history & tool args); drop external system overrides.
+	for _, m := range messages {
+		role := strings.ToLower(strings.TrimSpace(m.Role))
+		if role == "system" || role == "developer" {
+			continue
+		}
+		if txt := strings.TrimSpace(m.Content); txt != "" {
+			if gErr := CheckAgentInputGuardrail(ctx, s.systemSettings, s.auditSvc, txt, "s3_openai_api", ""); gErr != nil {
+				return nil, gErr
+			}
+		}
+		for _, tc := range m.ToolCalls {
+			if argTxt := strings.TrimSpace(tc.Function.Arguments); argTxt != "" {
+				if gErr := CheckAgentInputGuardrail(ctx, s.systemSettings, s.auditSvc, argTxt, "s3_openai_api", ""); gErr != nil {
+					return nil, gErr
+				}
+			}
+		}
+	}
+
+	ctx = types.WithChatMetering(types.WithUsageAgent(ctx, agentDef.ID, agentDef.Name))
+	chatModel, err := s.resolveDirectChatModel(ctx, agentDef.Config.ModelID)
+	if err != nil {
+		return nil, err
+	}
+
+	chatMsgs := make([]chat.Message, 0, len(messages)+1)
+	if sysPrompt := strings.TrimSpace(agentDef.Config.SystemPrompt); sysPrompt != "" {
+		chatMsgs = append(chatMsgs, chat.Message{
+			Role:    "system",
+			Content: sysPrompt,
+		})
+	}
+	var promptAccum strings.Builder
+	for _, m := range messages {
+		role := strings.ToLower(strings.TrimSpace(m.Role))
+		if role == "system" || role == "developer" {
+			continue
+		}
+		promptAccum.WriteString(m.Content)
+		cm := chat.Message{
+			Role:       role,
+			Content:    m.Content,
+			Name:       m.Name,
+			ToolCallID: m.ToolCallID,
+		}
+		if len(m.ContentParts) > 0 {
+			for _, p := range m.ContentParts {
+				switch strings.ToLower(strings.TrimSpace(p.Type)) {
+				case "text":
+					cm.MultiContent = append(cm.MultiContent, chat.MessageContentPart{
+						Type: "text",
+						Text: p.Text,
+					})
+				case "image_url":
+					if p.ImageURL != nil {
+						cm.MultiContent = append(cm.MultiContent, chat.MessageContentPart{
+							Type:     "image_url",
+							ImageURL: &chat.ImageURL{URL: p.ImageURL.URL, Detail: p.ImageURL.Detail},
+						})
+					}
+				}
+			}
+		} else if len(m.ImageURLs) > 0 {
+			cm.Images = append([]string(nil), m.ImageURLs...)
+		}
+		if len(m.ToolCalls) > 0 {
+			for _, tc := range m.ToolCalls {
+				tType := tc.Type
+				if tType == "" {
+					tType = "function"
+				}
+				cm.ToolCalls = append(cm.ToolCalls, chat.ToolCall{
+					ID:   tc.ID,
+					Type: tType,
+					Function: chat.FunctionCall{
+						Name:      tc.Function.Name,
+						Arguments: tc.Function.Arguments,
+					},
+				})
+			}
+		}
+		chatMsgs = append(chatMsgs, cm)
+	}
+
+	apiTools := make([]chat.Tool, 0, len(opts.Tools))
+	for _, t := range opts.Tools {
+		params := t.Function.Parameters
+		if len(params) == 0 {
+			params = []byte(`{"type":"object","properties":{}}`)
+		}
+		apiTools = append(apiTools, chat.Tool{
+			Type: "function",
+			Function: chat.FunctionDef{
+				Name:        t.Function.Name,
+				Description: t.Function.Description,
+				Parameters:  params,
+			},
+		})
+	}
+	modelOpts := &chat.ChatOptions{
+		Temperature: agentDef.Config.Temperature,
+		Tools:       apiTools,
+		ToolChoice:  opts.ToolChoice,
+	}
+
+	maskStreamChunks := readGuardrailBool(ctx, s.systemSettings, "enterprise.agent_output_guard", "ENTERPRISE_AGENT_OUTPUT_GUARD", false) &&
+		readGuardrailString(ctx, s.systemSettings, "enterprise.agent_output_guard_mode", "ENTERPRISE_AGENT_OUTPUT_GUARD_MODE", "record") == "mask"
+
+	convertLLMToolCalls := func(src []types.LLMToolCall) []types.OpenAIToolCall {
+		if len(src) == 0 {
+			return nil
+		}
+		out := make([]types.OpenAIToolCall, len(src))
+		for i, tc := range src {
+			idx := i
+			tType := tc.Type
+			if tType == "" {
+				tType = "function"
+			}
+			argsStr := tc.Function.Arguments
+			if maskStreamChunks && argsStr != "" {
+				argsStr = agent.MaskSensitiveOutput(argsStr)
+			}
+			out[i] = types.OpenAIToolCall{
+				Index: &idx,
+				ID:    tc.ID,
+				Type:  tType,
+				Function: types.OpenAIToolCallFunction{
+					Name:      tc.Function.Name,
+					Arguments: argsStr,
+				},
+			}
+		}
+		return out
+	}
+
+	sanitizeToolCallsGuardrail := func(calls []types.OpenAIToolCall) []types.OpenAIToolCall {
+		for i := range calls {
+			if calls[i].Function.Arguments != "" {
+				masked, _ := ApplyAgentOutputGuardrail(ctx, s.systemSettings, s.auditSvc, calls[i].Function.Arguments, "", "")
+				calls[i].Function.Arguments = masked
+			}
+		}
+		return calls
+	}
+
+	if onDelta != nil {
+		streamCh, sErr := chatModel.ChatStream(ctx, chatMsgs, modelOpts)
+		if sErr != nil {
+			return nil, sErr
+		}
+		var (
+			ansBuilder strings.Builder
+			accByIndex = make(map[int]types.OpenAIToolCall)
+			orderedIdx []int
+			lastUsage  *types.TokenUsage
+			finishRsn  string
+		)
+		for evt := range streamCh {
+			if evt.Content != "" && evt.ResponseType == types.ResponseTypeAnswer {
+				ansBuilder.WriteString(evt.Content)
+				chunk := evt.Content
+				if maskStreamChunks {
+					chunk = agent.MaskSensitiveOutput(chunk)
+				}
+				onDelta(chunk)
+			}
+			if len(evt.ToolCalls) > 0 {
+				converted := convertLLMToolCalls(evt.ToolCalls)
+				for _, tc := range converted {
+					idx := 0
+					if tc.Index != nil {
+						idx = *tc.Index
+					}
+					existing, ok := accByIndex[idx]
+					if !ok {
+						orderedIdx = append(orderedIdx, idx)
+						accByIndex[idx] = tc
+					} else {
+						if tc.ID != "" {
+							existing.ID = tc.ID
+						}
+						if tc.Function.Name != "" {
+							existing.Function.Name = tc.Function.Name
+						}
+						if tc.Function.Arguments != "" {
+							// StreamResponse from assembleStream may carry full assembled arguments or delta; avoid double-prefixing identical full JSON.
+							if strings.HasPrefix(tc.Function.Arguments, existing.Function.Arguments) {
+								existing.Function.Arguments = tc.Function.Arguments
+							} else {
+								existing.Function.Arguments += tc.Function.Arguments
+							}
+						}
+						accByIndex[idx] = existing
+					}
+				}
+				if opts.OnToolCallsDelta != nil {
+					opts.OnToolCallsDelta(converted)
+				}
+			}
+			if evt.Usage != nil {
+				cp := *evt.Usage
+				lastUsage = &cp
+			}
+			if evt.FinishReason != "" {
+				finishRsn = evt.FinishReason
+			}
+		}
+		finalCalls := make([]types.OpenAIToolCall, 0, len(orderedIdx))
+		for _, idx := range orderedIdx {
+			finalCalls = append(finalCalls, accByIndex[idx])
+		}
+		finalCalls = sanitizeToolCallsGuardrail(finalCalls)
+		finalText, _ := ApplyAgentOutputGuardrail(ctx, s.systemSettings, s.auditSvc, strings.TrimSpace(ansBuilder.String()), "", "")
+		inTok, outTok, isEst := 0, 0, false
+		if lastUsage != nil {
+			inTok, outTok = lastUsage.PromptTokens, lastUsage.CompletionTokens
+		} else {
+			inTok = estimateApproxTokens(promptAccum.String())
+			outTok = estimateApproxTokens(finalText) + len(finalCalls)*12
+			isEst = true
+		}
+		if len(finalCalls) > 0 {
+			finishRsn = "tool_calls"
+		} else if finishRsn == "" {
+			finishRsn = "stop"
+		}
+		return &types.OpenAIChatResult{
+			Content:      finalText,
+			ToolCalls:    finalCalls,
+			FinishReason: finishRsn,
+			InputTokens:  inTok,
+			OutputTokens: outTok,
+			TotalTokens:  inTok + outTok,
+			IsEstimated:  isEst,
+			AgentName:    agentDef.Name,
+		}, nil
+	}
+
+	resp, cErr := chatModel.Chat(ctx, chatMsgs, modelOpts)
+	if cErr != nil {
+		return nil, cErr
+	}
+	finalText, _ := ApplyAgentOutputGuardrail(ctx, s.systemSettings, s.auditSvc, strings.TrimSpace(resp.Content), "", "")
+	outCalls := sanitizeToolCallsGuardrail(convertLLMToolCalls(resp.ToolCalls))
+	finishRsn := resp.FinishReason
+	if len(outCalls) > 0 {
+		finishRsn = "tool_calls"
+	} else if finishRsn == "" {
+		finishRsn = "stop"
+	}
+	inTok, outTok := resp.Usage.PromptTokens, resp.Usage.CompletionTokens
+	isEst := false
+	if inTok == 0 && outTok == 0 {
+		inTok = estimateApproxTokens(promptAccum.String())
+		outTok = estimateApproxTokens(finalText) + len(outCalls)*12
+		isEst = true
+	}
+	return &types.OpenAIChatResult{
+		Content:      finalText,
+		ToolCalls:    outCalls,
+		FinishReason: finishRsn,
+		InputTokens:  inTok,
+		OutputTokens: outTok,
+		TotalTokens:  inTok + outTok,
+		IsEstimated:  isEst,
+		AgentName:    agentDef.Name,
+	}, nil
 }

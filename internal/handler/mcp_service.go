@@ -713,6 +713,18 @@ func (h *MCPServiceHandler) GetMCPServiceTools(c *gin.Context) {
 
 	tools, err := h.mcpServiceService.GetMCPServiceTools(ctx, tenantID, serviceID)
 	if err != nil {
+		if stderrors.Is(err, mcpsecurity.ErrMCPGovernanceForbidden) {
+			c.Error(errors.NewForbiddenError(err.Error()))
+			return
+		}
+		if stderrors.Is(err, mcpsecurity.ErrMCPSchemaDrift) {
+			c.Error(errors.NewConflictError(err.Error()))
+			return
+		}
+		if stderrors.Is(err, mcpsecurity.ErrMCPGovernanceRateLimited) {
+			c.Error(errors.NewTooManyRequestsError(err.Error()))
+			return
+		}
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{"service_id": secutils.SanitizeForLog(serviceID)})
 		c.Error(errors.NewInternalServerError("Failed to get MCP service tools: " + err.Error()))
 		return
@@ -1064,4 +1076,67 @@ func (h *MCPServiceHandler) ResolveAgentPrompt(c *gin.Context) {
 		Response:  body.Response,
 	})
 	h.finishResolve(c, promptID, res, err)
+}
+
+// UpdateMCPGovernance godoc
+// @Summary      更新MCP服务安全治理策略（Schema锁定/部门角色白名单/RPM限流）
+// @Tags         MCP服务
+// @Router       /mcp-services/{id}/governance [put]
+func (h *MCPServiceHandler) UpdateMCPGovernance(c *gin.Context) {
+	ctx := c.Request.Context()
+	serviceID := secutils.SanitizeForLog(c.Param("id"))
+	tenantID := c.GetUint64(types.TenantIDContextKey.String())
+	if tenantID == 0 {
+		c.Error(errors.NewBadRequestError("Workspace ID cannot be empty"))
+		return
+	}
+	var cfg types.MCPGovernanceConfig
+	if err := c.ShouldBindJSON(&cfg); err != nil {
+		c.Error(errors.NewBadRequestError(err.Error()))
+		return
+	}
+	updated, err := h.mcpServiceService.UpdateMCPGovernance(ctx, tenantID, serviceID, &cfg)
+	if err != nil {
+		if stderrors.Is(err, mcpsecurity.ErrMCPInvalidGovernance) {
+			c.Error(errors.NewBadRequestError(err.Error()))
+			return
+		}
+		if strings.Contains(strings.ToLower(err.Error()), "not found") {
+			c.Error(errors.NewNotFoundError("MCP service not found"))
+			return
+		}
+		c.Error(errors.NewBadRequestError(err.Error()))
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data":    dto.NewMCPServiceResponse(ctx, updated),
+	})
+}
+
+// PinMCPServiceSchemas godoc
+// @Summary      一键拉取并锁定MCP服务当前工具Schema SHA-256指纹（防Tool Poisoning / Rug-Pull）
+// @Tags         MCP服务
+// @Router       /mcp-services/{id}/pin-schemas [post]
+func (h *MCPServiceHandler) PinMCPServiceSchemas(c *gin.Context) {
+	ctx := c.Request.Context()
+	serviceID := secutils.SanitizeForLog(c.Param("id"))
+	tenantID := c.GetUint64(types.TenantIDContextKey.String())
+	if tenantID == 0 {
+		c.Error(errors.NewBadRequestError("Workspace ID cannot be empty"))
+		return
+	}
+	updated, err := h.mcpServiceService.PinMCPServiceSchemas(ctx, tenantID, serviceID)
+	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "not found") {
+			c.Error(errors.NewNotFoundError("MCP service not found"))
+			return
+		}
+		c.Error(errors.NewBadRequestError(err.Error()))
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data":    dto.NewMCPServiceResponse(ctx, updated),
+	})
 }

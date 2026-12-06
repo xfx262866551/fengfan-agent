@@ -1652,23 +1652,33 @@ export function createOfficeIsometricStage(
   function updateRoomCardDOM(el: HTMLDivElement, dept: SimDepartmentView, highlighted: boolean): void {
     el.className = `iso-room-card${highlighted ? ' is-highlighted' : ''}`
     const dotColor = dept.color
-    const statusClass = `is-${dept.loadStatus}`
+    const statusClass =
+      dept.loadStatus === 'busy' || dept.loadStatus === 'full' ? `is-${dept.loadStatus}` : ''
     const layout = resolveRoomLayoutSpec(dept.capacity, dept.memberCount)
-    const aiPill =
-      dept.aiCount > 0 ? `<span class="iso-room-card__ai">AI ${dept.aiCount}</span>` : ''
-    const statusBadge =
-      dept.loadStatus === 'busy' || dept.loadStatus === 'full'
-        ? `<span class="iso-room-card__badge ${statusClass}">${dept.loadLabel}</span>`
-        : ''
+    const aiPill = dept.aiCount > 0 ? '<span class="iso-room-card__ai"></span>' : ''
+    const statusBadge = statusClass
+      ? `<span class="iso-room-card__badge ${statusClass}"></span>`
+      : ''
     el.innerHTML = `
-      <span class="iso-room-card__dot" style="background:${dotColor}"></span>
+      <span class="iso-room-card__dot"></span>
       <span class="iso-room-card__name"></span>
-      <span class="iso-room-card__ratio" title="${layout.tierLabel}">${dept.humanCount}/${dept.capacity}</span>
+      <span class="iso-room-card__ratio"></span>
       ${aiPill}
       ${statusBadge}
     `
+    const dotNode = el.querySelector<HTMLElement>('.iso-room-card__dot')
+    if (dotNode) dotNode.style.background = dotColor
     const nameNode = el.querySelector('.iso-room-card__name')
     if (nameNode) nameNode.textContent = dept.name
+    const ratioNode = el.querySelector<HTMLElement>('.iso-room-card__ratio')
+    if (ratioNode) {
+      ratioNode.title = layout.tierLabel
+      ratioNode.textContent = `${dept.humanCount}/${dept.capacity}`
+    }
+    const aiNode = el.querySelector('.iso-room-card__ai')
+    if (aiNode) aiNode.textContent = `AI ${dept.aiCount}`
+    const badgeNode = el.querySelector('.iso-room-card__badge')
+    if (badgeNode) badgeNode.textContent = dept.loadLabel
   }
 
   function updateEmployeeBubbleDOM(
@@ -1687,14 +1697,20 @@ export function createOfficeIsometricStage(
     el.className = `iso-emp-bubble is-${emp.status}${aiClass}${selfClass}${highlighted ? ' is-highlighted' : ''}${compactClass}`
     const stateText = emp.isAI ? (emp.screenBadge || 'AI 待命') : meta.label
     const selfPill = isSelf ? '<span class="iso-emp-bubble__me">我</span>' : ''
+    const isAIRunning = Boolean(emp.isAI && emp.status !== 'offline' && emp.status !== 'break')
+    const statusIndicator = isAIRunning
+      ? '<span class="office-ai-progress-ring" aria-hidden="true"><svg viewBox="0 0 16 16" width="12" height="12"><circle class="ring-track" cx="8" cy="8" r="5.5" /><circle class="ring-arc" cx="8" cy="8" r="5.5" /></svg></span>'
+      : '<span class="iso-emp-bubble__dot"></span>'
     el.innerHTML = `
       ${selfPill}
-      <span class="iso-emp-bubble__dot"></span>
+      ${statusIndicator}
       <span class="iso-emp-bubble__name"></span>
-      <span class="iso-emp-bubble__state">${stateText}</span>
+      <span class="iso-emp-bubble__state"></span>
     `
     const nameNode = el.querySelector('.iso-emp-bubble__name')
     if (nameNode) nameNode.textContent = emp.name
+    const stateNode = el.querySelector('.iso-emp-bubble__state')
+    if (stateNode) stateNode.textContent = stateText
   }
 
   // 6d. 按房间容量档位（layoutKey）缓存手工捏塑建筑壳体几何，20+ 部门同屏加载零重复雕刻卡顿

@@ -198,6 +198,12 @@ func (t *MCPTool) Execute(ctx context.Context, args json.RawMessage) (*types.Too
 	if result, err := checkMCPCallGuard(ctx, t.service.ID, t.mcpTool.Name, args); result != nil || err != nil {
 		return result, err
 	}
+	if govErr := mcp.EnforcePreApprovalGovernance(ctx, t.service, t.mcpTool); govErr != nil {
+		return &types.ToolResult{
+			Success: false,
+			Error:   govErr.Error(),
+		}, nil
+	}
 
 	// The post-approval ctx is derived from ApprovalCtx, which does not carry
 	// the exec metadata; read it once here so the OAuth prompt still works
@@ -375,6 +381,18 @@ func (t *MCPTool) Execute(ctx context.Context, args json.RawMessage) (*types.Too
 		if err := hitl.CheckDelegation(callCtx); err != nil {
 			return nil, err
 		}
+		if rlErr := mcp.CheckRateLimit(callCtx, t.service, time.Now()); rlErr != nil {
+			return nil, rlErr
+		}
+		if t.service != nil && t.service.GovernanceConfig != nil && t.service.GovernanceConfig.PinToolSchemas {
+			liveTools, listErr := client.ListTools(callCtx)
+			if listErr != nil {
+				return nil, fmt.Errorf("MCP governance live schema check failed: %w", listErr)
+			}
+			if pinErr := mcp.VerifyPinnedTools(callCtx, t.service, liveTools); pinErr != nil {
+				return nil, pinErr
+			}
+		}
 		result, err := client.CallTool(callCtx, t.mcpTool.Name, input)
 		if err != nil && !isStdio && callCtx.Err() == nil && mcp.IsToolCallRetrySafe(err) {
 			logger.GetLogger(callCtx).Warnf("MCP tool call failed, retrying with fresh connection: %v", err)
@@ -390,12 +408,22 @@ func (t *MCPTool) Execute(ctx context.Context, args json.RawMessage) (*types.Too
 			if err := hitl.CheckDelegation(callCtx); err != nil {
 				return nil, err
 			}
+			if t.service != nil && t.service.GovernanceConfig != nil && t.service.GovernanceConfig.PinToolSchemas {
+				liveTools, listErr := client.ListTools(callCtx)
+				if listErr != nil {
+					return nil, fmt.Errorf("MCP governance live schema check failed: %w", listErr)
+				}
+				if pinErr := mcp.VerifyPinnedTools(callCtx, t.service, liveTools); pinErr != nil {
+					return nil, pinErr
+				}
+			}
 			result, err = client.CallTool(callCtx, t.mcpTool.Name, input)
 		}
 		return result, err
 	}
 
 	result, err := connectAndCall(ctx)
+	mcp.RecordToolInvokedAudit(ctx, t.service, t.mcpTool.Name, err == nil && (result == nil || !result.IsError))
 	if err != nil {
 		logger.GetLogger(ctx).Errorf("MCP tool call failed: %v", err)
 		message := oauthAwareConnectError(t.service, err)
@@ -706,7 +734,14 @@ func loadMCPDirectory(
 	live bool,
 ) (*mcpDirectory, error) {
 	if metadata == nil || metadata.Get == nil {
-		return loadMCPServiceTools(loadCtx, service, mcpManager, gate, oauthSess)
+		dir, err := loadMCPServiceTools(loadCtx, service, mcpManager, gate, oauthSess)
+		if err != nil {
+			return nil, err
+		}
+		if govErr := mcp.EnforceDiscoveryGovernance(loadCtx, service, dir.tools); govErr != nil {
+			return nil, govErr
+		}
+		return dir, nil
 	}
 	tenant, _ := types.TenantIDFromContext(loadCtx)
 	if !live {
@@ -718,6 +753,9 @@ func loadMCPDirectory(
 			return nil, fmt.Errorf("MCP directory is stale; refresh Tools in Settings > MCP management")
 		}
 		if snapshot != nil {
+			if govErr := mcp.EnforceDiscoveryGovernance(loadCtx, service, snapshot.Tools); govErr != nil {
+				return nil, govErr
+			}
 			return &mcpDirectory{
 				tools:        snapshot.Tools,
 				instructions: snapshot.Instructions,
@@ -740,6 +778,9 @@ func loadMCPDirectory(
 	directory, err := loadMCPServiceTools(loadCtx, service, mcpManager, gate, oauthSess)
 	if err != nil {
 		return nil, err
+	}
+	if govErr := mcp.EnforceDiscoveryGovernance(loadCtx, service, directory.tools); govErr != nil {
+		return nil, govErr
 	}
 	if metadata.Put != nil {
 		if persistErr := metadata.Put(
@@ -771,6 +812,9 @@ func relistMCPDirectory(
 	current, err := mcpManager.ReadDirectory(ctx, service)
 	if err != nil {
 		return nil, err
+	}
+	if govErr := mcp.EnforceDiscoveryGovernance(ctx, service, current.Tools); govErr != nil {
+		return nil, govErr
 	}
 	server := types.MCPServerInfo{
 		Name:        current.Initialize.ServerInfo.Name,

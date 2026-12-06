@@ -1880,7 +1880,8 @@ func (s *agentService) registerTools(
 					config.KeywordThreshold,
 					config.RerankThreshold,
 				).
-				WithZeroHitRecorder(s.zeroHitRecorder)
+				WithZeroHitRecorder(s.zeroHitRecorder).
+				WithAgenticRAG(true)
 		case tools.ToolReadDocument:
 			toolToRegister = tools.NewReadDocumentTool(s.knowledgeService, s.chunkService, config.SearchTargets)
 		case tools.ToolListDocuments:

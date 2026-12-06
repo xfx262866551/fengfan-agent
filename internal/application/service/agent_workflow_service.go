@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"sync"
@@ -1894,17 +1895,44 @@ func redactWorkflowDefinitionCopy(def *types.WorkflowDefinition) *types.Workflow
 	return &cp
 }
 
-func mergePreservedHeaders(incomingRaw, existingRaw any) {
+func canonicalStaticWorkflowOrigin(rawURL any) (string, bool) {
+	s := strings.TrimSpace(workflowValueToString(rawURL))
+	if s == "" || strings.Contains(s, "{{") || strings.Contains(s, "}}") {
+		return "", false
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return "", false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return "", false
+	}
+	return scheme + "://" + strings.ToLower(u.Host), true
+}
+
+func sameStaticWorkflowOrigin(incomingURL, existingURL any) bool {
+	inOrig, okIn := canonicalStaticWorkflowOrigin(incomingURL)
+	exOrig, okEx := canonicalStaticWorkflowOrigin(existingURL)
+	return okIn && okEx && inOrig == exOrig
+}
+
+func mergePreservedHeaders(incomingRaw, existingRaw any, allowRestore bool) {
 	inMap, okIn := incomingRaw.(map[string]any)
 	exMap, okEx := existingRaw.(map[string]any)
-	if !okIn || !okEx {
+	if !okIn {
 		return
 	}
 	for k, v := range inMap {
 		if strings.TrimSpace(workflowValueToString(v)) == redactedWorkflowHeaderPlaceholder {
-			if prev, exists := exMap[k]; exists {
-				inMap[k] = prev
+			if allowRestore && okEx {
+				if prev, exists := exMap[k]; exists {
+					inMap[k] = prev
+					continue
+				}
 			}
+			// Origin changed or node type changed: drop redacted placeholder instead of restoring stored secret!
+			delete(inMap, k)
 		}
 	}
 }
@@ -1922,15 +1950,61 @@ func restoreRedactedWorkflowHeaders(incoming, existing types.WorkflowGraph) type
 		if !ok || incoming.Nodes[i].Config == nil || exNode.Config == nil {
 			continue
 		}
-		mergePreservedHeaders(incoming.Nodes[i].Config["headers"], exNode.Config["headers"])
-		mergePreservedHeaders(incoming.Nodes[i].Config["body_node"], exNode.Config["body_node"])
+		sameType := incoming.Nodes[i].Type == "" || incoming.Nodes[i].Type == exNode.Type
+		sameStepSubtype := workflowValueToString(incoming.Nodes[i].Config["step_type"]) == "" ||
+			workflowValueToString(incoming.Nodes[i].Config["step_type"]) == workflowValueToString(exNode.Config["step_type"])
+		allowTopHeaders := sameType && sameStepSubtype && sameStaticWorkflowOrigin(incoming.Nodes[i].Config["url"], exNode.Config["url"])
+		mergePreservedHeaders(incoming.Nodes[i].Config["headers"], exNode.Config["headers"], allowTopHeaders)
 		if inBody, okIn := incoming.Nodes[i].Config["body_node"].(map[string]any); okIn {
-			if exBody, okEx := exNode.Config["body_node"].(map[string]any); okEx {
-				mergePreservedHeaders(inBody["headers"], exBody["headers"])
+			var exBody map[string]any
+			if eb, okEx := exNode.Config["body_node"].(map[string]any); okEx {
+				exBody = eb
 			}
+			sameBodyType := exBody != nil && (workflowValueToString(inBody["type"]) == "" ||
+				workflowValueToString(inBody["type"]) == workflowValueToString(exBody["type"]))
+			allowBodyHeaders := sameType && sameBodyType && sameStaticWorkflowOrigin(inBody["url"], exBody["url"])
+			mergePreservedHeaders(inBody["headers"], exBody["headers"], allowBodyHeaders)
 		}
 	}
 	return incoming
+}
+
+func sanitizeWorkflowDebugMap(in map[string]any) map[string]any {
+	if len(in) == 0 {
+		return in
+	}
+	out := make(map[string]any, len(in))
+	for k, v := range in {
+		lk := strings.ToLower(strings.TrimSpace(k))
+		if lk == "headers" {
+			if m, ok := v.(map[string]any); ok {
+				masked := make(map[string]any, len(m))
+				for hk := range m {
+					masked[hk] = redactedWorkflowHeaderPlaceholder
+				}
+				out[k] = masked
+				continue
+			}
+			if mStr, ok := v.(map[string]string); ok {
+				masked := make(map[string]string, len(mStr))
+				for hk := range mStr {
+					masked[hk] = redactedWorkflowHeaderPlaceholder
+				}
+				out[k] = masked
+				continue
+			}
+		}
+		if strings.Contains(lk, "secret") || strings.Contains(lk, "token") || strings.Contains(lk, "authorization") || strings.Contains(lk, "api_key") || strings.Contains(lk, "cookie") {
+			out[k] = redactedWorkflowHeaderPlaceholder
+			continue
+		}
+		if sub, ok := v.(map[string]any); ok {
+			out[k] = sanitizeWorkflowDebugMap(sub)
+			continue
+		}
+		out[k] = v
+	}
+	return out
 }
 
 // validatePublishLethalTrifecta blocks workflows where an external HTTP egress node (http_request,
@@ -2159,6 +2233,193 @@ type WorkflowWaitingApprovalTodo struct {
 	NodeLabel    string
 	Title        string
 	CreatedAt    time.Time
+}
+
+// WorkflowNodeDebugInput carries mock input variables and an optional unsaved node config override for `DebugRunNode`.
+type WorkflowNodeDebugInput struct {
+	MockInputs   map[string]any            `json:"mock_inputs"`
+	MockVars     map[string]any            `json:"mock_vars,omitempty"`
+	UpstreamData map[string]map[string]any `json:"upstream,omitempty"`
+	NodeOverride *types.WorkflowNode       `json:"node_override,omitempty"`
+}
+
+// WorkflowNodeDebugResult is the ephemeral single-node execution result (does not pollute `workflow_runs`).
+type WorkflowNodeDebugResult struct {
+	NodeID     string         `json:"node_id"`
+	NodeType   string         `json:"node_type"`
+	Status     string         `json:"status"`
+	Input      map[string]any `json:"input,omitempty"`
+	Output     map[string]any `json:"output,omitempty"`
+	DurationMs int64          `json:"duration_ms"`
+	Error      string         `json:"error,omitempty"`
+}
+
+// DebugRunNode executes a single workflow node in an isolated 30s sandbox using mock upstream inputs
+// while strictly enforcing department status, owner/admin RBAC, SSRF, and lethal-trifecta guards (Task 219 / A125).
+func (s *AgentWorkflowService) DebugRunNode(
+	ctx context.Context,
+	tenantID uint64,
+	actorID, workflowID, nodeID string,
+	in WorkflowNodeDebugInput,
+) (*WorkflowNodeDebugResult, error) {
+	if err := s.checkDepartmentEnabled(ctx, tenantID); err != nil {
+		return nil, err
+	}
+	runCtx, err := s.validateAndHydrateActorContext(ctx, tenantID, actorID)
+	if err != nil {
+		return nil, err
+	}
+	def, err := s.repo.GetDefinition(runCtx, tenantID, workflowID)
+	if err != nil {
+		return nil, err
+	}
+	// Published workflows require Admin/Owner to debug-run (mirroring Delete & design.md §D3);
+	// unpublished drafts allow creator or Admin/Owner.
+	if def.IsPublished {
+		_, role, hasRole := s.resolveCallerIdentity(runCtx, tenantID)
+		if !hasRole || !s.isAdminRole(runCtx, role) {
+			return nil, ErrWorkflowForbidden
+		}
+	} else if !s.isWorkflowOwnerOrAdmin(runCtx, tenantID, actorID, def.CreatedBy) {
+		return nil, ErrWorkflowForbidden
+	}
+
+	effectiveGraph := def.Graph
+	var targetNode *types.WorkflowNode
+	nodeIndex := -1
+	for i := range effectiveGraph.Nodes {
+		if effectiveGraph.Nodes[i].ID == nodeID {
+			nodeIndex = i
+			cp := effectiveGraph.Nodes[i]
+			targetNode = &cp
+			break
+		}
+	}
+	if targetNode == nil {
+		if in.NodeOverride != nil && strings.TrimSpace(in.NodeOverride.ID) == nodeID {
+			cp := *in.NodeOverride
+			targetNode = &cp
+			effectiveGraph.Nodes = append(append([]types.WorkflowNode(nil), effectiveGraph.Nodes...), cp)
+		} else {
+			return nil, fmt.Errorf("workflow node %q not found", nodeID)
+		}
+	} else if in.NodeOverride != nil {
+		// Lock NodeOverride.Type to the stored node's Type BEFORE restoring headers so a caller
+		// can never transmute an `http_request` node into `condition`/`variable` to echo secrets.
+		lockedOverride := *in.NodeOverride
+		lockedOverride.ID = nodeID
+		lockedOverride.Type = targetNode.Type
+		overrideGraph := types.WorkflowGraph{
+			Nodes: []types.WorkflowNode{lockedOverride},
+		}
+		restored := restoreRedactedWorkflowHeaders(overrideGraph, def.Graph)
+		cp := restored.Nodes[0]
+		targetNode = &cp
+		nodesCopy := append([]types.WorkflowNode(nil), effectiveGraph.Nodes...)
+		nodesCopy[nodeIndex] = cp
+		effectiveGraph.Nodes = nodesCopy
+	}
+
+	if secErr := validatePublishLethalTrifecta(effectiveGraph); secErr != nil {
+		return nil, fmt.Errorf("%w: %s", ErrWorkflowValidationFailed, secErr.Error())
+	}
+
+	inputVars := make(map[string]any)
+	runtimeVars := make(map[string]any)
+	for k, v := range in.MockVars {
+		runtimeVars[k] = v
+	}
+	nodeIDSet := make(map[string]struct{}, len(effectiveGraph.Nodes))
+	for _, n := range effectiveGraph.Nodes {
+		nodeIDSet[n.ID] = struct{}{}
+	}
+	for k, v := range in.MockInputs {
+		if k == "vars" {
+			if sub, ok := v.(map[string]any); ok {
+				for vk, vv := range sub {
+					runtimeVars[vk] = vv
+				}
+				continue
+			}
+		}
+		if _, isNode := nodeIDSet[k]; isNode {
+			if sub, ok := v.(map[string]any); ok {
+				if in.UpstreamData == nil {
+					in.UpstreamData = make(map[string]map[string]any)
+				}
+				in.UpstreamData[k] = sub
+				continue
+			}
+		}
+		inputVars[k] = v
+	}
+
+	state := newWorkflowRuntimeState(inputVars, runtimeVars)
+	for upNodeID, upOut := range in.UpstreamData {
+		state.SetNodeOutput(upNodeID, upOut)
+	}
+
+	started := time.Now()
+	if targetNode.Type == types.WorkflowNodeHumanApproval {
+		dur := time.Since(started).Milliseconds()
+		out := map[string]any{
+			"preview_only": true,
+			"title":        getConfigString(targetNode.Config, "title", targetNode.Label),
+			"status":       types.WorkflowNodeStatusWaitingApproval,
+		}
+		s.recordAudit(runCtx, tenantID, actorID, "workflow.node_debug_run", def.ID, map[string]any{
+			"node_id": nodeID, "node_type": targetNode.Type, "status": types.WorkflowNodeStatusWaitingApproval,
+		})
+		return &WorkflowNodeDebugResult{
+			NodeID:     nodeID,
+			NodeType:   targetNode.Type,
+			Status:     types.WorkflowNodeStatusWaitingApproval,
+			Input:      inputVars,
+			Output:     out,
+			DurationMs: dur,
+		}, nil
+	}
+
+	debugCtx, cancel := context.WithTimeout(runCtx, 30*time.Second)
+	defer cancel()
+	ec := &workflowExecContext{
+		TenantID: tenantID,
+		ActorID:  actorID,
+		RunID:    "debug-" + uuid.NewString(),
+		Trigger:  types.WorkflowTriggerManual,
+		State:    state,
+	}
+
+	nodeIn, nodeOut, execErr := s.executeNode(debugCtx, ec, *targetNode)
+	safeNodeIn := sanitizeWorkflowDebugMap(nodeIn)
+	safeNodeOut := sanitizeWorkflowDebugMap(nodeOut)
+	dur := time.Since(started).Milliseconds()
+	if execErr != nil {
+		s.recordAudit(runCtx, tenantID, actorID, "workflow.node_debug_run", def.ID, map[string]any{
+			"node_id": nodeID, "node_type": targetNode.Type, "status": types.WorkflowNodeStatusFailed,
+		})
+		return &WorkflowNodeDebugResult{
+			NodeID:     nodeID,
+			NodeType:   targetNode.Type,
+			Status:     types.WorkflowNodeStatusFailed,
+			Input:      safeNodeIn,
+			Output:     safeNodeOut,
+			DurationMs: dur,
+			Error:      execErr.Error(),
+		}, nil
+	}
+
+	s.recordAudit(runCtx, tenantID, actorID, "workflow.node_debug_run", def.ID, map[string]any{
+		"node_id": nodeID, "node_type": targetNode.Type, "status": types.WorkflowNodeStatusCompleted, "duration_ms": dur,
+	})
+	return &WorkflowNodeDebugResult{
+		NodeID:     nodeID,
+		NodeType:   targetNode.Type,
+		Status:     types.WorkflowNodeStatusCompleted,
+		Input:      safeNodeIn,
+		Output:     safeNodeOut,
+		DurationMs: dur,
+	}, nil
 }
 
 func generateWebhookSecret() string {

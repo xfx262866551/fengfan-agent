@@ -209,6 +209,7 @@
           :node="selectedWorkflowNode"
           :graph="currentGraph"
           :workflow-id="currentWorkflowId"
+          :before-debug-run="ensureSavedBeforeRun"
           :knowledge-bases="knowledgeBases"
           :agents="agents"
           :models="chatModels"
@@ -636,11 +637,13 @@ function loadGraphToCanvas(graph: WorkflowGraph, resetHistory = true) {
   }, 60)
 }
 
+const MAX_WORKFLOW_UNDO_STEPS = 20
+
 function pushUndoSnapshot() {
   const snap = serializeGraph(currentGraph.value)
   if (undoStack.value[undoStack.value.length - 1] === snap) return
   undoStack.value.push(snap)
-  if (undoStack.value.length > 40) undoStack.value.shift()
+  if (undoStack.value.length > MAX_WORKFLOW_UNDO_STEPS + 1) undoStack.value.shift()
   redoStack.value = []
 }
 
@@ -683,21 +686,68 @@ function handleDeleteSelectedEdge() {
   MessagePlugin.success(copy.value.toasts.edgeDeleted)
 }
 
+function isEditableFocusTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null
+  if (!el) return false
+  const tag = el.tagName
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable) {
+    return true
+  }
+  return Boolean(el.closest?.('input, textarea, select, [contenteditable="true"]'))
+}
+
 function onKeyDown(evt: KeyboardEvent) {
-  if (!canEditWorkflow.value || !selectedEdgeId.value) return
-  if (evt.key !== 'Delete' && evt.key !== 'Backspace') return
-  const target = evt.target as HTMLElement | null
+  if (!canEditWorkflow.value || evt.isComposing) return
   if (
-    target &&
-    (target.tagName === 'INPUT' ||
-      target.tagName === 'TEXTAREA' ||
-      target.tagName === 'SELECT' ||
-      target.isContentEditable)
+    listDrawerVisible.value ||
+    templateDialogVisible.value ||
+    runDrawerVisible.value ||
+    secretDialogVisible.value ||
+    Boolean(blockedWorkflowGate.value)
   ) {
     return
   }
-  evt.preventDefault()
-  handleDeleteSelectedEdge()
+  const mod = evt.ctrlKey || evt.metaKey
+
+  // Ctrl/Cmd + S: save workflow anywhere in studio
+  if (mod && evt.key.toLowerCase() === 's') {
+    evt.preventDefault()
+    if (!saving.value) {
+      void handleSave()
+    }
+    return
+  }
+
+  if (isEditableFocusTarget(evt.target)) return
+
+  // Ctrl/Cmd + Z / Ctrl/Cmd + Shift + Z / Ctrl + Y: Undo & Redo
+  if (mod && evt.key.toLowerCase() === 'z') {
+    evt.preventDefault()
+    if (evt.shiftKey) {
+      handleRedo()
+    } else {
+      handleUndo()
+    }
+    return
+  }
+  if (mod && evt.key.toLowerCase() === 'y') {
+    evt.preventDefault()
+    handleRedo()
+    return
+  }
+
+  // Delete / Backspace: delete selected edge OR selected non-trigger node
+  if (evt.key === 'Delete' || evt.key === 'Backspace') {
+    if (selectedEdgeId.value) {
+      evt.preventDefault()
+      handleDeleteSelectedEdge()
+      return
+    }
+    if (selectedNodeId.value && selectedWorkflowNode.value && selectedWorkflowNode.value.type !== 'trigger') {
+      evt.preventDefault()
+      handleDeleteNode(selectedNodeId.value)
+    }
+  }
 }
 
 function onBeforeUnload(evt: BeforeUnloadEvent) {

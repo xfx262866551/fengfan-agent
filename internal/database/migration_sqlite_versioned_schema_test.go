@@ -88,6 +88,9 @@ var versionedSQLiteTables = []string{
 	"eval_deep_runs",
 	"eval_prompt_candidates",
 	"agent_trajectories",
+	// 000094 Stage C cloud connectors & document ACL (versioned 000190, 任务218)
+	"cloud_knowledge_connectors",
+	"kb_document_acl_rules",
 }
 
 // versionedSQLiteColumns maps each existing table to the columns that the
@@ -121,16 +124,16 @@ var versionedSQLiteColumns = map[string][]string{
 		"host_workspace_dir",       // 000029
 		"owner_auth_source",        // 000046
 	},
-	"session_sandbox_assignments": {"released_at", "cleanup_due_at"},    // 000047
-	"tenant_invitations":          {"token", "accepted_count"},          // 000054
-	"embed_channels":              {"allow_memory"},                     // 000060
-	"im_channels":                 {"locale"},                           // 000030
-	"chunks":                      {"source_locators"},                  // 000033
-	"mcp_oauth_tokens":            {"principal_type", "principal_id"},   // 000064
-	"message_feedback":            {"reason"},                           // 000169
-	"mcp_tool_approvals":          {"enabled", "risk", "observed_risk"}, // 000091, 000126
-	"mcp_services":                {"usage_instructions"},               // 000092
-	"message_artifacts":           {"deleted_at"},                       // 000107
+	"session_sandbox_assignments": {"released_at", "cleanup_due_at"},           // 000047
+	"tenant_invitations":          {"token", "accepted_count"},                 // 000054
+	"embed_channels":              {"allow_memory"},                            // 000060
+	"im_channels":                 {"locale"},                                  // 000030
+	"chunks":                      {"source_locators"},                         // 000033
+	"mcp_oauth_tokens":            {"principal_type", "principal_id"},          // 000064
+	"message_feedback":            {"reason"},                                  // 000169
+	"mcp_tool_approvals":          {"enabled", "risk", "observed_risk"},        // 000091, 000126
+	"mcp_services":                {"usage_instructions", "governance_config"}, // 000092, 000094 (任务219)
+	"message_artifacts":           {"deleted_at"},                              // 000107
 	"tenant_skills": {
 		"envs", "served", "catalog_id", "install_session_id", "install_message_id",
 	}, // 000028
@@ -166,7 +169,8 @@ var versionedSQLiteColumns = map[string][]string{
 // 阶段10 任务200-201 新增 000091_agentops_gate_and_trace → 90 升到 91。
 // 任务203 R2 审计加固新增 000092_audit_r2_hardening → 91 升到 92。
 // 任务209 新增 000093_member_avatar_variant → 92 升到 93。
-const expectedSQLiteMigrationVersion = 93
+// 阶段14 任务218-219 新增 000094_cloud_connectors_and_mcp_governance → 93 升到 94。
+const expectedSQLiteMigrationVersion = 94
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)

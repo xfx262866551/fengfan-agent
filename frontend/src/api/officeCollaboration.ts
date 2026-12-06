@@ -487,3 +487,52 @@ export async function exportDirectivesBlob(
   }
   return response.blob()
 }
+
+/** 任务220/A126：3D 数字办公室「空间轻协同（Knock Huddle）」白名单 DTO。 */
+export interface OfficeKnockItem {
+  id: string
+  company_tenant_id: number
+  sender_user_id: string
+  sender_name: string
+  sender_dept_id: number
+  target_user_id: string
+  topic: string
+  knowledge_id?: string
+  knowledge_base_id?: string
+  knowledge_title?: string
+  canvas_title?: string
+  session_hint?: string
+  status: 'pending' | 'accepted' | 'dismissed'
+  created_at: string
+  expires_at: string
+}
+
+export async function sendOfficeKnock(
+  tenantId: number | string,
+  payload: {
+    target_user_id: string
+    topic: string
+    knowledge_id?: string
+    canvas_title?: string
+    session_hint?: string
+  },
+): Promise<{ success: boolean; data: OfficeKnockItem }> {
+  return post(`/api/v1/tenants/${encodeURIComponent(String(tenantId))}/office/knocks`, payload)
+}
+
+export async function listOfficeKnocksInbox(
+  tenantId: number | string,
+): Promise<{ success: boolean; data: OfficeKnockItem[] }> {
+  return get(`/api/v1/tenants/${encodeURIComponent(String(tenantId))}/office/knocks/inbox`)
+}
+
+export async function ackOfficeKnock(
+  tenantId: number | string,
+  knockId: string,
+  action: 'accepted' | 'dismissed',
+): Promise<{ success: boolean; data: OfficeKnockItem }> {
+  return post(
+    `/api/v1/tenants/${encodeURIComponent(String(tenantId))}/office/knocks/${encodeURIComponent(knockId)}/ack`,
+    { action },
+  )
+}

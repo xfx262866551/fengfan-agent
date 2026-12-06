@@ -57,13 +57,13 @@ var GermanChapterPattern = regexp.MustCompile(`(?m)^[ \t]*(?:Kapitel|Abschnitt|T
 // EnglishChapterPattern matches English chapter / section markers.
 var EnglishChapterPattern = regexp.MustCompile(`(?m)^[ \t]*(?:Chapter|Section|Part)\s+(?:[0-9]+|[IVX]{1,5})[\.: ].{0,200}$`)
 
-// ChineseChapterPattern matches CJK chapter / section / clause markers like 第一章,
-// 第3节, 第四条, 第 1 章 (whitespace between 第 / numeral / unit is tolerated).
-var ChineseChapterPattern = regexp.MustCompile(`(?m)^[ \t]*第[ \t]*[一二三四五六七八九十百千零〇0-9]+[ \t]*(?:章|节|節|部分|篇|条|條)[ \t]?.{0,200}$`)
+// ChineseChapterPattern matches CJK chapter / section / clause / sub-clause markers like 第一章,
+// 第3节, 第四条, 第一款, 第 1 章 (whitespace between 第 / numeral / unit is tolerated).
+var ChineseChapterPattern = regexp.MustCompile(`(?m)^[ \t]*第[ \t]*[一二三四五六七八九十百千零〇0-9]+[ \t]*(?:章|节|節|部分|篇|条|條|款)[ \t]?.{0,200}$`)
 
 // ChineseSectionHeadingPattern matches Chinese outline headings such as "一、适用范围"
 // or "（一）报销条件".
-var ChineseSectionHeadingPattern = regexp.MustCompile(`(?m)^[ \t]*(?:[一二三四五六七八九十百千]+[、.]|[（(][一二三四五六七八九十百千]+[）)])[ \t]*\S.{0,120}$`)
+var ChineseSectionHeadingPattern = regexp.MustCompile(`(?m)^[ \t]*(?:[一二三四五六七八九十百千]+[、.]|[（(][一二三四五六七八九十百千0-9]+[）)])[ \t]*\S.{0,120}$`)
 
 // chineseNumericRangePattern matches enumeration phrases like "一、二线城市" or "三、四季度"
 // that look like an outline prefix only because of the Chinese enumeration comma "、".

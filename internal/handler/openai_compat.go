@@ -2,9 +2,11 @@ package handler
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -16,6 +18,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	secutils "github.com/Tencent/WeKnora/internal/utils"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 )
@@ -56,10 +59,195 @@ func NewOpenAIChatHandler(
 }
 
 type openAIRequest struct {
-	Model    string                    `json:"model" binding:"required"`
-	Messages []types.OpenAIChatMessage `json:"messages" binding:"required,min=1"`
-	Stream   bool                      `json:"stream"`
-	User     string                    `json:"user"`
+	Model      string                    `json:"model" binding:"required"`
+	Messages   []types.OpenAIChatMessage `json:"messages" binding:"required,min=1"`
+	Stream     bool                      `json:"stream"`
+	User       string                    `json:"user"`
+	Tools      []types.OpenAIToolSpec    `json:"tools,omitempty"`
+	ToolChoice json.RawMessage           `json:"tool_choice,omitempty"`
+}
+
+const (
+	maxOpenAIRequestBodyBytes          = 32 << 20 // 32 MiB hard request body ceiling
+	maxOpenAIImagesPerMessage          = 5
+	maxOpenAITotalImagesPerRequest     = 8
+	maxOpenAIDecodedImageSize          = 10 << 20 // 10 MiB per image
+	maxOpenAITotalImageBytesPerRequest = 20 << 20 // 20 MiB across entire request
+)
+
+var allowedOpenAIDataImagePrefixes = []string{
+	"data:image/png;base64,",
+	"data:image/jpeg;base64,",
+	"data:image/jpg;base64,",
+	"data:image/webp;base64,",
+	"data:image/gif;base64,",
+}
+
+var allowedOpenAIRemoteImageMIMEs = map[string]string{
+	"image/png":  "image/png",
+	"image/jpeg": "image/jpeg",
+	"image/jpg":  "image/jpeg",
+	"image/webp": "image/webp",
+	"image/gif":  "image/gif",
+}
+
+func validateAndNormalizeOpenAIImageURL(ctx context.Context, raw string) (string, int, error) {
+	u := strings.TrimSpace(raw)
+	if u == "" {
+		return "", 0, errors.New("image_url cannot be empty")
+	}
+	lower := strings.ToLower(u)
+	if strings.HasPrefix(lower, "data:") {
+		matchedPrefix := ""
+		for _, pfx := range allowedOpenAIDataImagePrefixes {
+			if strings.HasPrefix(lower, pfx) {
+				matchedPrefix = pfx
+				break
+			}
+		}
+		if matchedPrefix == "" {
+			return "", 0, errors.New("unsupported data URI MIME type (allowed: image/png, image/jpeg, image/webp, image/gif)")
+		}
+		b64 := strings.TrimSpace(u[len(matchedPrefix):])
+		if b64 == "" {
+			return "", 0, errors.New("empty base64 image payload")
+		}
+		approxBytes := len(b64) * 3 / 4
+		if approxBytes > maxOpenAIDecodedImageSize {
+			return "", 0, errors.New("base64 image exceeds 10 MiB limit")
+		}
+		decoded, err := base64.StdEncoding.DecodeString(b64)
+		if err != nil {
+			var rawErr error
+			decoded, rawErr = base64.RawStdEncoding.DecodeString(b64)
+			if rawErr != nil {
+				return "", 0, errors.New("invalid base64 image payload")
+			}
+		}
+		return u, len(decoded), nil
+	}
+	if !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://") {
+		return "", 0, fmt.Errorf("disallowed image_url scheme in %q", u)
+	}
+	if err := secutils.ValidateURLForSSRF(u); err != nil {
+		return "", 0, fmt.Errorf("image_url rejected by SSRF guard: %w", err)
+	}
+	// Fetch remote image once via SSRF-safe dialer (preventing DNS rebinding & second-order VLM SSRF)
+	// and convert into a validated data:image/*;base64 URI.
+	ssrfCfg := secutils.DefaultSSRFSafeHTTPClientConfig()
+	ssrfCfg.Timeout = 10 * time.Second
+	ssrfCfg.SameOriginRedirectsOnly = true
+	client := secutils.NewSSRFSafeHTTPClient(ssrfCfg)
+	fetchCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	httpReq, reqErr := http.NewRequestWithContext(fetchCtx, http.MethodGet, u, nil)
+	if reqErr != nil {
+		return "", 0, fmt.Errorf("invalid image_url: %w", reqErr)
+	}
+	resp, doErr := client.Do(httpReq)
+	if doErr != nil {
+		return "", 0, fmt.Errorf("failed to fetch image_url safely: %w", doErr)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", 0, fmt.Errorf("image_url returned HTTP %d", resp.StatusCode)
+	}
+	data, readErr := io.ReadAll(io.LimitReader(resp.Body, maxOpenAIDecodedImageSize+1))
+	if readErr != nil {
+		return "", 0, fmt.Errorf("failed to read image_url body: %w", readErr)
+	}
+	if len(data) == 0 || len(data) > maxOpenAIDecodedImageSize {
+		return "", 0, errors.New("remote image is empty or exceeds 10 MiB limit")
+	}
+	sniffed := strings.ToLower(strings.Split(http.DetectContentType(data), ";")[0])
+	canonicalMIME, ok := allowedOpenAIRemoteImageMIMEs[sniffed]
+	if !ok {
+		headerCT := strings.ToLower(strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0]))
+		canonicalMIME, ok = allowedOpenAIRemoteImageMIMEs[headerCT]
+		if !ok {
+			return "", 0, fmt.Errorf("unsupported remote image content-type %q", sniffed)
+		}
+	}
+	inlined := "data:" + canonicalMIME + ";base64," + base64.StdEncoding.EncodeToString(data)
+	return inlined, len(data), nil
+}
+
+func normalizeOpenAIToolChoice(raw json.RawMessage) (string, error) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return "", nil
+	}
+	if strings.HasPrefix(trimmed, "\"") {
+		var s string
+		if err := json.Unmarshal(raw, &s); err != nil {
+			return "", err
+		}
+		s = strings.ToLower(strings.TrimSpace(s))
+		switch s {
+		case "auto", "none", "required":
+			return s, nil
+		default:
+			return "", fmt.Errorf("unsupported tool_choice %q", s)
+		}
+	}
+	var obj struct {
+		Type     string `json:"type"`
+		Function struct {
+			Name string `json:"name"`
+		} `json:"function"`
+	}
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return "", fmt.Errorf("invalid tool_choice object: %w", err)
+	}
+	if strings.TrimSpace(obj.Function.Name) == "" {
+		return "", errors.New("tool_choice function.name is required")
+	}
+	return strings.TrimSpace(obj.Function.Name), nil
+}
+
+func validateOpenAIRequestMessagesAndTools(ctx context.Context, req *openAIRequest) (string, error) {
+	totalImages := 0
+	totalImageBytes := 0
+	for idx := range req.Messages {
+		m := &req.Messages[idx]
+		if len(m.ImageURLs) > maxOpenAIImagesPerMessage {
+			return "", fmt.Errorf("message[%d] exceeds max %d images", idx, maxOpenAIImagesPerMessage)
+		}
+		totalImages += len(m.ImageURLs)
+		if totalImages > maxOpenAITotalImagesPerRequest {
+			return "", fmt.Errorf("request exceeds max %d total images", maxOpenAITotalImagesPerRequest)
+		}
+		for j, imgURL := range m.ImageURLs {
+			normalized, nBytes, err := validateAndNormalizeOpenAIImageURL(ctx, imgURL)
+			if err != nil {
+				return "", err
+			}
+			totalImageBytes += nBytes
+			if totalImageBytes > maxOpenAITotalImageBytesPerRequest {
+				return "", errors.New("total decoded image payload exceeds 20 MiB per request")
+			}
+			m.ImageURLs[j] = normalized
+		}
+		if len(m.ContentParts) > 0 {
+			imgCursor := 0
+			for pIdx := range m.ContentParts {
+				if strings.EqualFold(strings.TrimSpace(m.ContentParts[pIdx].Type), "image_url") &&
+					m.ContentParts[pIdx].ImageURL != nil && imgCursor < len(m.ImageURLs) {
+					m.ContentParts[pIdx].ImageURL.URL = m.ImageURLs[imgCursor]
+					imgCursor++
+				}
+			}
+		}
+	}
+	for idx, t := range req.Tools {
+		if t.Type != "" && !strings.EqualFold(strings.TrimSpace(t.Type), "function") {
+			return "", fmt.Errorf("tools[%d].type must be 'function'", idx)
+		}
+		if strings.TrimSpace(t.Function.Name) == "" {
+			return "", fmt.Errorf("tools[%d].function.name is required", idx)
+		}
+	}
+	return normalizeOpenAIToolChoice(req.ToolChoice)
 }
 
 // ChatCompletions godoc
@@ -68,6 +256,9 @@ type openAIRequest struct {
 // @Router /chat/completions [post]
 func (h *OpenAIChatHandler) ChatCompletions(c *gin.Context) {
 	start := time.Now()
+	if c.Request != nil && c.Request.Body != nil {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxOpenAIRequestBodyBytes)
+	}
 
 	var req openAIRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -113,15 +304,25 @@ func (h *OpenAIChatHandler) ChatCompletions(c *gin.Context) {
 		return
 	}
 
-	hasUserMsg := false
+	toolChoice, valErr := validateOpenAIRequestMessagesAndTools(ctx, &req)
+	if valErr != nil {
+		c.JSON(http.StatusBadRequest, openAIError("invalid_request_error", valErr.Error()))
+		return
+	}
+
+	hasTurnInput := false
 	for i := len(req.Messages) - 1; i >= 0; i-- {
-		if strings.EqualFold(strings.TrimSpace(req.Messages[i].Role), "user") &&
-			strings.TrimSpace(req.Messages[i].Content) != "" {
-			hasUserMsg = true
+		r := strings.ToLower(strings.TrimSpace(req.Messages[i].Role))
+		if r == "user" && (strings.TrimSpace(req.Messages[i].Content) != "" || len(req.Messages[i].ImageURLs) > 0) {
+			hasTurnInput = true
+			break
+		}
+		if r == "tool" && len(req.Tools) > 0 && strings.TrimSpace(req.Messages[i].ToolCallID) != "" {
+			hasTurnInput = true
 			break
 		}
 	}
-	if !hasUserMsg {
+	if !hasTurnInput {
 		c.JSON(http.StatusBadRequest, openAIError("invalid_request_error", "no user message found"))
 		return
 	}
@@ -131,8 +332,14 @@ func (h *OpenAIChatHandler) ChatCompletions(c *gin.Context) {
 	convKey := firstNonEmptyOpenAIHeader(c, req.User)
 	if convKey != "" {
 		ctx = service.WithOpenAIConversationKey(ctx, convKey)
-		c.Request = c.Request.WithContext(ctx)
 	}
+	if len(req.Tools) > 0 || toolChoice != "" {
+		ctx = service.WithOpenAIChatOptions(ctx, service.OpenAIChatOptions{
+			Tools:      req.Tools,
+			ToolChoice: toolChoice,
+		})
+	}
+	c.Request = c.Request.WithContext(ctx)
 	reqID := extractOpenAIRequestID(c, completionID)
 
 	if req.Stream {
@@ -171,6 +378,17 @@ func (h *OpenAIChatHandler) ChatCompletions(c *gin.Context) {
 	if isEstimated {
 		usagePayload["x_is_estimated"] = true
 	}
+	finishReason := "stop"
+	msgPayload := gin.H{"role": "assistant", "content": content}
+	if res != nil && len(res.ToolCalls) > 0 {
+		finishReason = "tool_calls"
+		if content == "" {
+			msgPayload["content"] = nil
+		}
+		msgPayload["tool_calls"] = res.ToolCalls
+	} else if res != nil && res.FinishReason != "" {
+		finishReason = res.FinishReason
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"id":      completionID,
 		"object":  "chat.completion",
@@ -178,8 +396,8 @@ func (h *OpenAIChatHandler) ChatCompletions(c *gin.Context) {
 		"model":   req.Model,
 		"choices": []gin.H{{
 			"index":         0,
-			"message":       gin.H{"role": "assistant", "content": content},
-			"finish_reason": "stop",
+			"message":       msgPayload,
+			"finish_reason": finishReason,
 		}},
 		"usage": usagePayload,
 	})
@@ -236,7 +454,30 @@ func (h *OpenAIChatHandler) handleStreamingCompletion(
 		}
 	}
 
-	res, err := h.sessionSvc.ExecuteChat(ctx, tenantID, agentID, req.Messages, func(delta string) {
+	toolDeltaEmitted := false
+	streamCtx := ctx
+	if curOpts, hasOpts := service.OpenAIChatOptionsFromContext(ctx); hasOpts {
+		curOpts.OnToolCallsDelta = func(calls []types.OpenAIToolCall) {
+			if len(calls) == 0 {
+				return
+			}
+			toolDeltaEmitted = true
+			writeChunk(map[string]any{
+				"id":      completionID,
+				"object":  "chat.completion.chunk",
+				"created": createdUnix,
+				"model":   req.Model,
+				"choices": []map[string]any{{
+					"index":         0,
+					"delta":         map[string]any{"tool_calls": calls},
+					"finish_reason": nil,
+				}},
+			})
+		}
+		streamCtx = service.WithOpenAIChatOptions(ctx, curOpts)
+	}
+
+	res, err := h.sessionSvc.ExecuteChat(streamCtx, tenantID, agentID, req.Messages, func(delta string) {
 		writeChunk(map[string]any{
 			"id":      completionID,
 			"object":  "chat.completion.chunk",
@@ -298,6 +539,33 @@ func (h *OpenAIChatHandler) handleStreamingCompletion(
 	if isEstimated {
 		streamUsage["x_is_estimated"] = true
 	}
+	if res != nil && len(res.ToolCalls) > 0 && !toolDeltaEmitted {
+		streamCalls := make([]types.OpenAIToolCall, len(res.ToolCalls))
+		for i, tc := range res.ToolCalls {
+			idx := i
+			streamCalls[i] = tc
+			if streamCalls[i].Index == nil {
+				streamCalls[i].Index = &idx
+			}
+		}
+		writeChunk(map[string]any{
+			"id":      completionID,
+			"object":  "chat.completion.chunk",
+			"created": createdUnix,
+			"model":   req.Model,
+			"choices": []map[string]any{{
+				"index":         0,
+				"delta":         map[string]any{"tool_calls": streamCalls},
+				"finish_reason": nil,
+			}},
+		})
+	}
+	streamFinishReason := "stop"
+	if res != nil && len(res.ToolCalls) > 0 {
+		streamFinishReason = "tool_calls"
+	} else if res != nil && res.FinishReason != "" {
+		streamFinishReason = res.FinishReason
+	}
 	writeChunk(map[string]any{
 		"id":      completionID,
 		"object":  "chat.completion.chunk",
@@ -306,7 +574,7 @@ func (h *OpenAIChatHandler) handleStreamingCompletion(
 		"choices": []map[string]any{{
 			"index":         0,
 			"delta":         map[string]any{},
-			"finish_reason": "stop",
+			"finish_reason": streamFinishReason,
 		}},
 		"usage": streamUsage,
 	})

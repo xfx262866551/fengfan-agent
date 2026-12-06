@@ -208,6 +208,9 @@ func applyKnowledgeListFilter(query *gorm.DB, filter types.KnowledgeListFilter) 
 			)
 		}
 	}
+	if len(filter.ExcludeKnowledgeIDs) > 0 {
+		query = query.Where("id NOT IN (?)", filter.ExcludeKnowledgeIDs)
+	}
 	return query
 }
 
@@ -274,13 +277,15 @@ func (r *knowledgeRepository) ListKnowledgeFolderCounts(
 	kbID string,
 ) ([]*types.KnowledgeFolderCount, error) {
 	var counts []*types.KnowledgeFolderCount
-	if err := r.db.WithContext(ctx).
+	q := r.db.WithContext(ctx).
 		Model(&types.Knowledge{}).
 		Select("folder_path AS folder_path, COUNT(*) AS count").
 		Where("tenant_id = ? AND knowledge_base_id = ? AND parse_status <> ?",
-			tenantID, kbID, types.ParseStatusDeleting).
-		Group("folder_path").
-		Find(&counts).Error; err != nil {
+			tenantID, kbID, types.ParseStatusDeleting)
+	if excluded := types.ExcludedKnowledgeIDsFromContext(ctx); len(excluded) > 0 {
+		q = q.Where("id NOT IN (?)", excluded)
+	}
+	if err := q.Group("folder_path").Find(&counts).Error; err != nil {
 		return nil, err
 	}
 	return counts, nil
@@ -1218,6 +1223,9 @@ func (r *knowledgeRepository) SearchKnowledgeInScopes(
 		Where(scopeCondition, args...).
 		Where("knowledge_bases.type = ?", types.KnowledgeBaseTypeDocument).
 		Where("knowledges.deleted_at IS NULL")
+	if excluded := types.ExcludedKnowledgeIDsFromContext(ctx); len(excluded) > 0 {
+		query = query.Where("knowledges.id NOT IN (?)", excluded)
+	}
 
 	if keyword != "" {
 		escaped := strings.ToLower(escapeLikeKeyword(keyword))

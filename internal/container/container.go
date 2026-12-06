@@ -777,19 +777,54 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	}))
 	must(container.Provide(handler.NewAgentPromptVersionHandler))
 
-	// S3: Agent API 对外发布（OpenAI 兼容补全 + 用量统计 + 阶段 1c 安全护栏下沉）
+	// S3: Agent API 对外发布（OpenAI 兼容补全 + 用量统计 + 阶段 1c 安全护栏下沉 + 阶段C原生 Tool-Calling）
 	must(container.Provide(repository.NewAPIKeyUsageRepository))
 	must(container.Provide(func(
 		sessionSvc interfaces.SessionService,
 		messageSvc interfaces.MessageService,
 		agentSvc interfaces.CustomAgentService,
 		tenantSvc interfaces.TenantService,
+		modelSvc interfaces.ModelService,
 		settingSvc interfaces.SystemSettingService,
 		auditSvc interfaces.AuditLogService,
 	) *service.SimpleChatService {
 		scs := service.NewSimpleChatService(sessionSvc, messageSvc, agentSvc, tenantSvc)
 		scs.SetGuardrails(settingSvc, auditSvc)
+		scs.WithModelService(modelSvc)
 		return scs
+	}))
+	must(container.Invoke(func(auditSvc interfaces.AuditLogService, redisClient *redis.Client) {
+		mcp.SetGovernanceAuditSink(auditSvc)
+		mcp.SetGovernanceRedisClient(redisClient)
+	}))
+	// 任务218/A124：企业云文档增量连接器与文档级细粒度 ACL 镜像守卫。
+	must(container.Provide(repository.NewCloudConnectorRepository))
+	must(container.Provide(func(
+		repo *repository.CloudConnectorRepository,
+		kbRepo interfaces.KnowledgeBaseRepository,
+		kgRepo interfaces.KnowledgeRepository,
+		memberSvc interfaces.TenantMemberService,
+		tenantSvc interfaces.TenantService,
+		extRepo interfaces.ExternalIdentityRepository,
+		kgSvc interfaces.KnowledgeService,
+		auditSvc interfaces.AuditLogService,
+	) *service.CloudConnectorService {
+		svc := service.NewCloudConnectorService(repo, kbRepo, memberSvc, tenantSvc, auditSvc)
+		svc.WithKnowledgeRepository(kgRepo)
+		svc.WithExternalIdentityReader(extRepo)
+		svc.WithDocumentWriter(kgSvc)
+		return svc
+	}))
+	must(container.Provide(handler.NewCloudConnectorHandler))
+	must(container.Invoke(func(
+		kbSvc interfaces.KnowledgeBaseService,
+		kgSvc interfaces.KnowledgeService,
+		chunkSvc interfaces.ChunkService,
+		cloudSvc *service.CloudConnectorService,
+	) {
+		service.WireKnowledgeBaseDocumentACL(kbSvc, cloudSvc)
+		service.WireKnowledgeServiceDocumentACL(kgSvc, cloudSvc)
+		service.WireChunkServiceDocumentACL(chunkSvc, cloudSvc)
 	}))
 	must(container.Provide(func(
 		scs *service.SimpleChatService,
@@ -1563,11 +1598,36 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	}))
 	must(container.Provide(func(
 		svc *service.OfficeCollaborationService,
+		members interfaces.TenantMemberService,
+		users interfaces.UserService,
+		kgRepo interfaces.KnowledgeRepository,
+		kbSvc interfaces.KnowledgeBaseService,
+		cloudSvc *service.CloudConnectorService,
+		presence *service.TeamPresenceAggregator,
+		audit interfaces.AuditLogService,
+		redisClient *redis.Client,
+	) *service.OfficeKnockService {
+		return service.NewOfficeKnockService(
+			svc,
+			members,
+			users,
+			kgRepo,
+			service.ResolveOfficeKBReadAuthorizer(kbSvc),
+			cloudSvc,
+			presence,
+			audit,
+		).WithRedis(redisClient)
+	}))
+	must(container.Provide(func(
+		svc *service.OfficeCollaborationService,
 		presence *service.TeamPresenceAggregator,
 		weather *service.OfficeWeatherService,
 		avatars *service.OfficeAvatarService,
+		knocks *service.OfficeKnockService,
 	) *handler.OfficeCollaborationHandler {
-		return handler.NewOfficeCollaborationHandler(svc, presence).WithWeatherAndAvatar(weather, avatars)
+		return handler.NewOfficeCollaborationHandler(svc, presence).
+			WithWeatherAndAvatar(weather, avatars).
+			WithKnocks(knocks)
 	}))
 	// 订阅 EventBus 上的检索/对话节点，把「谁在做什么」转成脱敏态势。
 	// 只取身份与动作类型，事件载荷里的原文不进入聚合器。

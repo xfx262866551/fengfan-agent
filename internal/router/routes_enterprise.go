@@ -144,6 +144,10 @@ func RegisterEnterpriseRoutes(
 			office.GET("/members/:user_id/timeline", h.Office.GetMemberTimeline)
 			// 任务187/A98：AI 数字员工工位的只读脱敏运行摘要（近 7 日）。
 			office.GET("/ai-seats/:user_id/activity", h.Office.GetAISeatActivity)
+			// 任务220/A126：空间轻协同（在线同事一键敲门轻会话与零信任卡片共享）。
+			office.POST("/knocks", h.Office.SendKnock)
+			office.GET("/knocks/inbox", h.Office.ListKnocksInbox)
+			office.POST("/knocks/:knock_id/ack", h.Office.AckKnock)
 		}
 		if h.OfficeConfig != nil {
 			office.GET("/brand", h.OfficeConfig.GetBrand)

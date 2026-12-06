@@ -102,6 +102,11 @@ func authorizeLoadedKnowledge(
 	if !allowed {
 		return nil, fmt.Errorf("document %s is not within the current @mention scope", knowledge.ID)
 	}
+	if guard, ok := knowledgeService.(interfaces.DocumentACLGuard); ok && guard != nil {
+		if aclErr := guard.CheckDocumentACL(ctx, knowledge.KnowledgeBaseID, knowledge.ID); aclErr != nil {
+			return nil, fmt.Errorf("document %s access denied by ACL: %w", knowledge.ID, aclErr)
+		}
+	}
 	return knowledge, nil
 }
 
@@ -144,6 +149,11 @@ func authorizeChunkInSearchTargets(
 	}
 	if !allowed {
 		return nil, fmt.Errorf("chunk %s is not within the current @mention scope", chunk.ID)
+	}
+	if guard, ok := knowledgeService.(interfaces.DocumentACLGuard); ok && guard != nil {
+		if aclErr := guard.CheckDocumentACL(ctx, chunk.KnowledgeBaseID, chunk.KnowledgeID); aclErr != nil {
+			return nil, fmt.Errorf("chunk %s access denied by document ACL: %w", chunk.ID, aclErr)
+		}
 	}
 	return chunk, nil
 }

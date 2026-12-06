@@ -37,6 +37,19 @@ type chunkService struct {
 	ownership       retriever.TenantStoreOwnership
 	task            interfaces.TaskEnqueuer
 	spanTracker     SpanTracker
+	docACLChecker   DocumentACLChecker
+}
+
+func (s *chunkService) WireDocumentACLChecker(checker DocumentACLChecker) {
+	if s != nil {
+		s.docACLChecker = checker
+	}
+}
+
+func WireChunkServiceDocumentACL(svc interfaces.ChunkService, checker DocumentACLChecker) {
+	if w, ok := svc.(DocumentACLWirable); ok {
+		w.WireDocumentACLChecker(checker)
+	}
 }
 
 // NewChunkService creates a new chunk service
@@ -224,8 +237,16 @@ func (s *chunkService) ListImagesByKnowledgeBaseID(
 	filter *types.ImageListFilter,
 ) (*types.PageResult, error) {
 	tenantID := types.MustTenantIDFromContext(ctx)
+	assetQuery := buildImageAssetQuery(filter, page)
+	if s.docACLChecker != nil {
+		denied, aclErr := s.docACLChecker.DeniedKnowledgeIDsForCaller(ctx, []string{kbID})
+		if aclErr != nil {
+			return nil, aclErr
+		}
+		assetQuery.ExcludeKnowledgeIDs = denied
+	}
 
-	rows, total, err := s.chunkRepository.ListImageAssets(ctx, tenantID, kbID, buildImageAssetQuery(filter, page))
+	rows, total, err := s.chunkRepository.ListImageAssets(ctx, tenantID, kbID, assetQuery)
 	if err != nil {
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{"kb_id": kbID, "tenant_id": tenantID})
 		return nil, err

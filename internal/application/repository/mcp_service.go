@@ -132,6 +132,9 @@ func (r *mcpServiceRepository) Update(ctx context.Context, service *types.MCPSer
 	if service.AdvancedConfig != nil {
 		updateMap["advanced_config"] = service.AdvancedConfig
 	}
+	if service.GovernanceConfig != nil {
+		updateMap["governance_config"] = service.GovernanceConfig
+	}
 
 	return r.db.WithContext(ctx).
 		Model(&types.MCPService{}).

@@ -434,3 +434,34 @@ func (s *knowledgeBaseService) allKBsGranted(
 	}
 	return granted
 }
+
+// AuthorizeCallerKBRead checks whether the caller on `ctx` has read permission on `kbID`
+// across own-tenant, organization shares, approved borrow grants, and enterprise tier rules (Task 220 / A126).
+func (s *knowledgeBaseService) AuthorizeCallerKBRead(ctx context.Context, kbID string) error {
+	if s == nil || kbID == "" {
+		return apperrors.NewForbiddenError("knowledge base access denied")
+	}
+	kbs, err := s.repo.GetKnowledgeBaseByIDs(ctx, []string{kbID})
+	if err != nil || len(kbs) == 0 || kbs[0] == nil {
+		return apperrors.NewForbiddenError("knowledge base not found")
+	}
+	kb := kbs[0]
+	// Personal KB strict isolation when tierMetaLookup / enterpriseTierGate is not wired in unit tests:
+	if kb.Hierarchy == types.KBHierarchyPersonal {
+		caller := types.CallerFromContext(ctx)
+		if caller.UserID == "" || (kb.CreatorID != "" && kb.CreatorID != caller.UserID) {
+			if !s.allKBsGranted(ctx, kbs) && (s.enterpriseTierGate == nil) {
+				return apperrors.NewForbiddenError("personal knowledge base access denied")
+			}
+		}
+	}
+	return s.authorizeKBAccessWithTiers(ctx, kbs)
+}
+
+// ResolveOfficeKBReadAuthorizer adapts KnowledgeBaseService to OfficeKBReadAuthorizer without anonymous assertions.
+func ResolveOfficeKBReadAuthorizer(svc interfaces.KnowledgeBaseService) OfficeKBReadAuthorizer {
+	if a, ok := svc.(OfficeKBReadAuthorizer); ok {
+		return a
+	}
+	return nil
+}

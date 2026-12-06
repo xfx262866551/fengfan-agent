@@ -130,6 +130,7 @@ type SearchKnowledgeTool struct {
 	keywordThresholdOverride float64
 	rerankThresholdOverride  float64
 	zeroHitRecorder          ZeroHitRecorder
+	agenticRAGEnabled        bool
 }
 
 // ZeroHitRecorder records zero-hit knowledge base queries from Agent mode into no_answer_records (任务202/A109).
@@ -140,6 +141,13 @@ type ZeroHitRecorder interface {
 // WithZeroHitRecorder attaches an optional zero-hit recorder without changing NewSearchKnowledgeTool's signature.
 func (t *SearchKnowledgeTool) WithZeroHitRecorder(r ZeroHitRecorder) *SearchKnowledgeTool {
 	t.zeroHitRecorder = r
+	return t
+}
+
+// WithAgenticRAG enables parallel compound sub-query decomposition (<=3) and at most 1 post-rerank
+// corrective follow-up hop (`MaxAgenticCorrectiveHops == 1`, Task 218 / A124).
+func (t *SearchKnowledgeTool) WithAgenticRAG(enabled bool) *SearchKnowledgeTool {
+	t.agenticRAGEnabled = enabled
 	return t
 }
 
@@ -291,8 +299,71 @@ func (t *SearchKnowledgeTool) Execute(ctx context.Context, args json.RawMessage)
 		"[Tool][SearchKnowledge] query=%q mode=%s limit=%d top_k=%d targets=%d kbs=%d",
 		query, mode, limit, topK, len(searchTargets), len(kbIDs))
 
-	allResults, searchFailures, searchCalls, embedFallbacks := t.concurrentSearchByTargets(ctx, query, mode,
-		kbModes, searchTargets, kbList, topK, vectorThreshold, keywordThreshold, kbTypeMap)
+	subQueries := []string{query}
+	if t.agenticRAGEnabled && mode != SearchModeKeyword && t.patternFilter == nil {
+		if decomposed := searchutil.DecomposeCompoundQuery(query); len(decomposed) > 0 {
+			subQueries = decomposed
+		}
+	}
+
+	var (
+		allResults     []*searchResultWithMeta
+		searchFailures []string
+		searchCalls    int
+		embedFallbacks map[string]string
+	)
+	if len(subQueries) <= 1 {
+		allResults, searchFailures, searchCalls, embedFallbacks = t.concurrentSearchByTargets(ctx, query, mode,
+			kbModes, searchTargets, kbList, topK, vectorThreshold, keywordThreshold, kbTypeMap)
+	} else {
+		type subOut struct {
+			rows      []*searchResultWithMeta
+			failures  []string
+			calls     int
+			fallbacks map[string]string
+		}
+		outs := make([]subOut, len(subQueries))
+		var sqWg sync.WaitGroup
+		for idx, sq := range subQueries {
+			sqWg.Add(1)
+			go func(i int, subQ string) {
+				defer sqWg.Done()
+				r, f, c, fb := t.concurrentSearchByTargets(ctx, subQ, mode,
+					kbModes, searchTargets, kbList, topK, vectorThreshold, keywordThreshold, kbTypeMap)
+				outs[i] = subOut{rows: r, failures: f, calls: c, fallbacks: fb}
+			}(idx, sq)
+		}
+		sqWg.Wait()
+		metaByID := make(map[string]*searchResultWithMeta)
+		listsForRRF := make([][]*types.SearchResult, 0, len(outs))
+		for _, o := range outs {
+			plainList := make([]*types.SearchResult, 0, len(o.rows))
+			for _, rm := range o.rows {
+				if rm != nil && rm.SearchResult != nil {
+					plainList = append(plainList, rm.SearchResult)
+					if _, seen := metaByID[rm.ID]; !seen {
+						metaByID[rm.ID] = rm
+					}
+				}
+			}
+			listsForRRF = append(listsForRRF, plainList)
+			searchFailures = append(searchFailures, o.failures...)
+			searchCalls += o.calls
+			for k, v := range o.fallbacks {
+				if embedFallbacks == nil {
+					embedFallbacks = make(map[string]string)
+				}
+				embedFallbacks[k] = v
+			}
+		}
+		for _, fusedRow := range searchutil.FuseSearchResultListsRRF(listsForRRF, topK*2) {
+			if baseMeta, ok := metaByID[fusedRow.ID]; ok {
+				cp := *baseMeta
+				cp.SearchResult = fusedRow
+				allResults = append(allResults, &cp)
+			}
+		}
+	}
 	// A hybrid search that ran keyword-only is reported like any other mode
 	// fallback, so an empty result is not read as "no semantic match".
 	for kbID, reason := range embedFallbacks {
@@ -320,6 +391,42 @@ func (t *SearchKnowledgeTool) Execute(ctx context.Context, args json.RawMessage)
 			if len(reranked) == 0 {
 				rerankRejected = len(deduplicated)
 			}
+		}
+	}
+
+	// 任务218/A124：Rerank 后充分性自检（物理硬上限 `MaxAgenticCorrectiveHops == 1` 跳补搜）。
+	if t.agenticRAGEnabled && mode != SearchModeKeyword && t.patternFilter == nil {
+		for hop := 0; hop < searchutil.MaxAgenticCorrectiveHops; hop++ {
+			plain := make([]*types.SearchResult, 0, len(ranked))
+			for _, item := range ranked {
+				if item != nil && item.SearchResult != nil {
+					plain = append(plain, item.SearchResult)
+				}
+			}
+			floor := t.rerankThresholdOverride
+			if floor <= 0 {
+				floor = searchutil.DefaultSufficiencyScoreFloor
+			}
+			followup, needed := searchutil.BuildCorrectiveFollowupQuery(query, subQueries, plain, floor)
+			if !needed || followup == "" || strings.EqualFold(followup, query) {
+				break
+			}
+			hopRows, _, _, _ := t.concurrentSearchByTargets(ctx, followup, mode,
+				kbModes, searchTargets, kbList, topK, vectorThreshold, keywordThreshold, kbTypeMap)
+			if len(hopRows) > 0 {
+				mergedPool := t.deduplicateResultsForRerank(append(allResults, hopRows...))
+				if t.rerankModel != nil {
+					if hopReranked, rErr := t.rerankResults(ctx, query, mergedPool, false); rErr == nil {
+						ranked = hopReranked
+						if len(hopReranked) > 0 {
+							rerankRejected = 0
+						}
+					}
+				} else {
+					ranked = mergedPool
+				}
+			}
+			break
 		}
 	}
 

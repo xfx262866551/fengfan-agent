@@ -77,6 +77,12 @@ func (h *ChunkHandler) GetChunkByIDOnly(c *gin.Context) {
 		c.Error(errors.NewInternalServerError(err.Error()))
 		return
 	}
+	if guard, ok := h.kgService.(interfaces.DocumentACLGuard); ok && guard != nil && chunk != nil {
+		if aclErr := guard.CheckDocumentACL(ctx, chunk.KnowledgeBaseID, chunk.KnowledgeID); aclErr != nil {
+			c.Error(errors.NewForbiddenError("document access restricted by ACL policy"))
+			return
+		}
+	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
@@ -140,6 +146,15 @@ func (h *ChunkHandler) ListKnowledgeChunks(c *gin.Context) {
 		}
 	}
 
+	if guard, ok := h.kgService.(interfaces.DocumentACLGuard); ok && guard != nil && h.kgService != nil {
+		if k, kErr := h.kgService.GetKnowledgeByIDOnly(ctx, knowledgeID); kErr == nil && k != nil {
+			if aclErr := guard.CheckDocumentACL(ctx, k.KnowledgeBaseID, k.ID); aclErr != nil {
+				c.Error(errors.NewForbiddenError("document access restricted by ACL policy"))
+				return
+			}
+		}
+	}
+
 	// The route-level guard has rewritten the request's tenant context
 	// to the effective tenant for shared KBs.
 	result, err := h.service.ListPagedChunksByKnowledgeID(ctx, knowledgeID, &pagination, chunkType)
@@ -199,6 +214,11 @@ func (h *ChunkHandler) fetchChunkAndVerifyOwnership(c *gin.Context) (*types.Chun
 	if chunk.KnowledgeID != knowledgeID {
 		logger.Warnf(ctx, "Chunk does not belong to knowledge, knowledge ID: %s, chunk ID: %s", knowledgeID, id)
 		return nil, knowledgeID, errors.NewForbiddenError("No permission to access this chunk")
+	}
+	if guard, ok := h.kgService.(interfaces.DocumentACLGuard); ok && guard != nil {
+		if aclErr := guard.CheckDocumentACL(ctx, chunk.KnowledgeBaseID, chunk.KnowledgeID); aclErr != nil {
+			return nil, knowledgeID, errors.NewForbiddenError("document access restricted by ACL policy")
+		}
 	}
 	return chunk, knowledgeID, nil
 }

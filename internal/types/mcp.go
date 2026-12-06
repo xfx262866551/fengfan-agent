@@ -31,22 +31,23 @@ type MCPService struct {
 	// UsageInstructions is maintained locally and is not overwritten by directory refresh.
 	UsageInstructions string `json:"usage_instructions" gorm:"type:text;not null;default:''"`
 
-	ID             string             `json:"id"                     gorm:"type:varchar(36);primaryKey"`
-	TenantID       uint64             `json:"tenant_id"              gorm:"uniqueIndex:idx_tenant_name"`
-	Name           string             `json:"name"                   gorm:"type:varchar(255);not null;uniqueIndex:idx_tenant_name"`
-	Description    string             `json:"description"            gorm:"type:text"`
-	Enabled        bool               `json:"enabled"                gorm:"index"`
-	TransportType  MCPTransportType   `json:"transport_type"         gorm:"type:varchar(50);not null"`
-	URL            *string            `json:"url,omitempty"          gorm:"type:varchar(512)"` // Optional: required for SSE/HTTP Streamable
-	Headers        MCPHeaders         `json:"headers"                gorm:"type:json"`
-	AuthConfig     *MCPAuthConfig     `json:"auth_config"            gorm:"type:json"`
-	AdvancedConfig *MCPAdvancedConfig `json:"advanced_config"        gorm:"type:json"`
-	StdioConfig    *MCPStdioConfig    `json:"stdio_config,omitempty" gorm:"type:json"`     // Required for stdio transport
-	EnvVars        MCPEnvVars         `json:"env_vars,omitempty"     gorm:"type:json"`     // Environment variables for stdio
-	IsBuiltin      bool               `json:"is_builtin"             gorm:"default:false"` // Whether this is a builtin MCP service (visible to all workspaces)
-	CreatedAt      time.Time          `json:"created_at"`
-	UpdatedAt      time.Time          `json:"updated_at"`
-	DeletedAt      gorm.DeletedAt     `json:"deleted_at"             gorm:"index"`
+	ID               string               `json:"id"                     gorm:"type:varchar(36);primaryKey"`
+	TenantID         uint64               `json:"tenant_id"              gorm:"uniqueIndex:idx_tenant_name"`
+	Name             string               `json:"name"                   gorm:"type:varchar(255);not null;uniqueIndex:idx_tenant_name"`
+	Description      string               `json:"description"            gorm:"type:text"`
+	Enabled          bool                 `json:"enabled"                gorm:"index"`
+	TransportType    MCPTransportType     `json:"transport_type"         gorm:"type:varchar(50);not null"`
+	URL              *string              `json:"url,omitempty"          gorm:"type:varchar(512)"` // Optional: required for SSE/HTTP Streamable
+	Headers          MCPHeaders           `json:"headers"                gorm:"type:json"`
+	AuthConfig       *MCPAuthConfig       `json:"auth_config"            gorm:"type:json"`
+	AdvancedConfig   *MCPAdvancedConfig   `json:"advanced_config"        gorm:"type:json"`
+	StdioConfig      *MCPStdioConfig      `json:"stdio_config,omitempty"      gorm:"type:json"`     // Required for stdio transport
+	EnvVars          MCPEnvVars           `json:"env_vars,omitempty"          gorm:"type:json"`     // Environment variables for stdio
+	GovernanceConfig *MCPGovernanceConfig `json:"governance_config,omitempty" gorm:"type:json"`     // Task 219 / A125: Schema pinning, RBAC & RPM limit
+	IsBuiltin        bool                 `json:"is_builtin"                  gorm:"default:false"` // Whether this is a builtin MCP service (visible to all workspaces)
+	CreatedAt        time.Time            `json:"created_at"`
+	UpdatedAt        time.Time            `json:"updated_at"`
+	DeletedAt        gorm.DeletedAt       `json:"deleted_at"             gorm:"index"`
 }
 
 // EffectiveUsageInstructions preserves documentation on legacy services until
@@ -394,6 +395,47 @@ func (e *MCPEnvVars) Scan(value interface{}) error {
 		return nil
 	}
 	return json.Unmarshal(b, e)
+}
+
+// MCPGovernanceConfig holds tenant security governance policies for an MCP service (Task 219 / A125).
+type MCPGovernanceConfig struct {
+	PinToolSchemas   bool              `json:"pin_tool_schemas"`
+	PinnedSchemaHash string            `json:"pinned_schema_hash,omitempty"`
+	PinnedToolHashes map[string]string `json:"pinned_tool_hashes,omitempty"`
+	AllowedDeptIDs   []uint64          `json:"allowed_dept_ids,omitempty"`
+	MinRole          string            `json:"min_role,omitempty"`
+	MaxRPM           int               `json:"max_rpm,omitempty"`
+	PinnedAt         *time.Time        `json:"pinned_at,omitempty"`
+}
+
+func (c *MCPGovernanceConfig) Value() (driver.Value, error) {
+	if c == nil {
+		return "{}", nil
+	}
+	b, err := json.Marshal(c)
+	if err != nil {
+		return nil, err
+	}
+	return string(b), nil
+}
+
+func (c *MCPGovernanceConfig) Scan(value interface{}) error {
+	if value == nil {
+		return nil
+	}
+	var raw []byte
+	switch v := value.(type) {
+	case []byte:
+		raw = v
+	case string:
+		raw = []byte(v)
+	default:
+		return nil
+	}
+	if len(strings.TrimSpace(string(raw))) == 0 || strings.TrimSpace(string(raw)) == "{}" {
+		return nil
+	}
+	return json.Unmarshal(raw, c)
 }
 
 // GetDefaultAdvancedConfig returns default advanced configuration

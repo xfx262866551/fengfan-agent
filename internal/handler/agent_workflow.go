@@ -623,3 +623,40 @@ func (h *AgentWorkflowHandler) RejectNode(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": run})
 }
+
+// DebugRunNode godoc
+// @Summary 单节点独立沙箱调试运行（不写入正式运行历史，复用租户/致命三角与SSRF门禁）
+// @Tags S1-工作流编排
+// @Router /workflows/{id}/nodes/{node_id}/debug-run [post]
+func (h *AgentWorkflowHandler) DebugRunNode(c *gin.Context) {
+	tenantID, userID, ok := workflowCallerScope(c)
+	if !ok {
+		return
+	}
+	var body service.WorkflowNodeDebugInput
+	if c.Request.ContentLength > 0 {
+		if err := c.ShouldBindJSON(&body); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
+			return
+		}
+	}
+	res, err := h.svc.DebugRunNode(
+		c.Request.Context(), tenantID, userID, c.Param("id"), c.Param("node_id"), body)
+	if errors.Is(err, repository.ErrWorkflowNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	if errors.Is(err, service.ErrWorkflowForbidden) {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	if errors.Is(err, service.ErrWorkflowValidationFailed) {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": res})
+}

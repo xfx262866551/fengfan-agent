@@ -36,6 +36,11 @@ import numpy as np
 from rapidocr import RapidOCR
 
 from docreader.config import CONFIG
+from docreader.parser.table_structure import (
+    filter_red_seal_mask_preserving_red_headers,
+    reconstruct_scanned_tables_from_ocr_items,
+    reorder_two_column_ocr_items,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -433,7 +438,8 @@ def suppress_red_seal_and_watermark(bgr: "np.ndarray") -> "np.ndarray":
     # Under alpha-blended red ink over white paper vs black text, the red channel R stays
     # bright (~210-245) over paper and drops (~130-185) over underlying dark text strokes.
     max_gb = np.maximum(g, b)
-    seal_mask = (r >= 105) & ((r - max_gb) >= 26)
+    raw_red_mask = (r >= 105) & ((r - max_gb) >= 26)
+    seal_mask = filter_red_seal_mask_preserving_red_headers(raw_red_mask)
     if np.any(seal_mask):
         r_seal = r[seal_mask].astype(np.float32)
         r_paper = float(np.clip(np.percentile(r_seal, 92), 190.0, 248.0))
@@ -514,12 +520,16 @@ def ocr_scanned_page_lines(bgr: "np.ndarray") -> list[dict]:
         if float(sc) < 0.38 or not (txt or "").strip():
             continue
         pts = np.asarray(box, dtype=np.float32).reshape(-1, 2)
+        if not np.isfinite(pts).all():
+            continue
         wx0, wy0 = float(pts[:, 0].min()), float(pts[:, 1].min())
         wx1, wy1 = float(pts[:, 0].max()), float(pts[:, 1].max())
         if inv_mat is not None:
             orig_pts = cv2.transform(pts.reshape(-1, 1, 2), inv_mat).reshape(-1, 2)
         else:
             orig_pts = pts
+        if not np.isfinite(orig_pts).all():
+            continue
         ox0 = float(np.clip(orig_pts[:, 0].min() / w_orig, 0.0, 1.0))
         oy0 = float(np.clip(orig_pts[:, 1].min() / h_orig, 0.0, 1.0))
         ox1 = float(np.clip(orig_pts[:, 0].max() / w_orig, 0.0, 1.0))
@@ -532,6 +542,7 @@ def ocr_scanned_page_lines(bgr: "np.ndarray") -> list[dict]:
                 "wyc": (wy0 + wy1) / 2.0,
                 "wh": max(1.0, wy1 - wy0),
                 "wx0": wx0,
+                "wx1": wx1,
                 "bbox": [round(ox0, 4), round(oy0, 4), round(ox1, 4), round(oy1, 4)],
             }
         )
@@ -540,6 +551,17 @@ def ocr_scanned_page_lines(bgr: "np.ndarray") -> list[dict]:
         return []
 
     med_h = float(np.median([it["wh"] for it in raw_items]))
+
+    # 1. Scanned wireless/bordered table structure reconstruction into GFM pipe tables (Task 217 / A123)
+    table_lines = reconstruct_scanned_tables_from_ocr_items(raw_items, float(w_orig), med_h)
+    if table_lines is not None:
+        return table_lines
+
+    # 2. Two-column academic/bulletin XY-cut reading-order recovery (Header -> Left -> Right -> Footer)
+    two_col_ordered = reorder_two_column_ocr_items(raw_items, float(w_orig))
+    if two_col_ordered is not None:
+        return [{"text": it["text"], "bbox": it["bbox"]} for it in two_col_ordered]
+
     raw_items.sort(key=lambda it: (it["wyc"], it["wx0"]))
     merged_rows: list[list[dict]] = []
     for it in raw_items:

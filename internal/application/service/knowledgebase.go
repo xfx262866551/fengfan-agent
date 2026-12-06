@@ -120,6 +120,20 @@ type knowledgeBaseService struct {
 	// 窄接口：只汇报「谁在做什么」的动作类型，主题留空——
 	// 检索词与结果原文不进入态势系统。
 	presenceReporter OfficePresenceReporter
+	// docACLChecker 任务218/A124：企业云文档级细粒度 ACL 交集守卫（nil = 未接线）。
+	docACLChecker DocumentACLChecker
+}
+
+func (s *knowledgeBaseService) WireDocumentACLChecker(checker DocumentACLChecker) {
+	if s != nil {
+		s.docACLChecker = checker
+	}
+}
+
+func WireKnowledgeBaseDocumentACL(svc interfaces.KnowledgeBaseService, checker DocumentACLChecker) {
+	if w, ok := svc.(DocumentACLWirable); ok {
+		w.WireDocumentACLChecker(checker)
+	}
 }
 
 // OfficePresenceReporter 是业务侧上报态势的窄接口（任务180/A91）。

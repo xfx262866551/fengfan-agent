@@ -65,7 +65,7 @@ DEFAULT_CONFIGS.sort(key=lambda x: -x.priority)
 _TABLE_ROW_PATTERN = re.compile(r"^\s*(?:\|[^|\n]*)+\|\s*$", re.MULTILINE)
 _MARKDOWN_TABLE_PRIORITY = 15
 
-# 中文政企制度五级层级（第X章 -> 第X节 -> 第X条）追踪正则（任务206/A112）
+# 中文政企制度五级层级（第X章 -> 第X节 -> 第X条 -> 一、 -> （一）/第X款）追踪正则（任务206/A112 + 任务217/A123）
 _CN_CHAPTER_RE = re.compile(
     r"^\s*#{0,6}\s*(第[ \t]*[一二三四五六七八九十百千零〇0-9]+[ \t]*(?:章|篇|部分)(?:[ \t:：、]+[^\n。！？；!?;\r]{1,36})?)\s*$",
     re.MULTILINE,
@@ -75,7 +75,15 @@ _CN_SECTION_RE = re.compile(
     re.MULTILINE,
 )
 _CN_CLAUSE_RE = re.compile(
-    r"^\s*#{0,6}\s*(第[ \t]*[一二三四五六七八九十百千零〇0-9]+[ \t]*[条條])(?=[ \t:：、，。]|$)",
+    r"^\s*#{0,6}\s*(第[ \t]*[一二三四五六七八九十百千零〇0-9]+[ \t]*[条條](?:[ \t:：、]+[^\n。！？；!?;\r]{1,28})?)(?=[ \t:：、，。]|$)",
+    re.MULTILINE,
+)
+_CN_OUTLINE_MAJOR_RE = re.compile(
+    r"^\s*#{0,6}\s*([一二三四五六七八九十百千]+、(?![一二三四五六七八九十])[^\n。！？；!?;\r]{1,36})(?=[ \t:：、，。！？；!?;]|$)",
+    re.MULTILINE,
+)
+_CN_OUTLINE_MINOR_RE = re.compile(
+    r"^\s*#{0,6}\s*((?:[（(][一二三四五六七八九十百千0-9]+[）)]|第[ \t]*[一二三四五六七八九十百千0-9]+[ \t]*款)(?:[ \t:：、]*[^\n。！？；!?;\r]{0,32})?)(?=[ \t:：、，。！？；!?;]|$)",
     re.MULTILINE,
 )
 _BARE_HEADING_SPLIT_RE = re.compile(
@@ -164,6 +172,8 @@ class HeaderTracker(BaseModel):
     cn_chapter: str = Field(default="")
     cn_section: str = Field(default="")
     cn_clause: str = Field(default="")
+    cn_outline_major: str = Field(default="")
+    cn_outline_minor: str = Field(default="")
 
     def _clear_table_header(self) -> None:
         self.ended_headers.add(_MARKDOWN_TABLE_PRIORITY)
@@ -233,27 +243,52 @@ class HeaderTracker(BaseModel):
         if not self.active_headers:
             self.ended_headers.clear()
 
-        # 5. 更新中文政企制度「章 -> 节 -> 条」层级上下文（任务206/A112）
+        # 5. 更新中文政企制度五级层级树「章 -> 节 -> 条 -> 一、 -> （一）/第X款」（任务217/A123）
         for raw_line in split.splitlines():
             m_ch = _CN_CHAPTER_RE.match(raw_line)
             if m_ch:
                 self.cn_chapter = re.sub(r"\s+", " ", m_ch.group(1)).strip()
                 self.cn_section = ""
                 self.cn_clause = ""
+                self.cn_outline_major = ""
+                self.cn_outline_minor = ""
                 continue
             m_sec = _CN_SECTION_RE.match(raw_line)
             if m_sec:
                 self.cn_section = re.sub(r"\s+", " ", m_sec.group(1)).strip()
                 self.cn_clause = ""
+                self.cn_outline_major = ""
+                self.cn_outline_minor = ""
                 continue
             m_cl = _CN_CLAUSE_RE.match(raw_line)
             if m_cl:
-                self.cn_clause = re.sub(r"\s+", "", m_cl.group(1)).strip()
+                self.cn_clause = re.sub(r"\s+", " ", m_cl.group(1)).strip()
+                self.cn_outline_major = ""
+                self.cn_outline_minor = ""
+                continue
+            m_maj = _CN_OUTLINE_MAJOR_RE.match(raw_line)
+            if m_maj:
+                self.cn_outline_major = re.sub(r"\s+", " ", m_maj.group(1)).strip()
+                self.cn_outline_minor = ""
+                continue
+            m_min = _CN_OUTLINE_MINOR_RE.match(raw_line)
+            if m_min:
+                self.cn_outline_minor = re.sub(r"\s+", " ", m_min.group(1)).strip()
 
         return new_headers
 
     def get_cn_policy_breadcrumb(self) -> str:
-        parts = [p for p in (self.cn_chapter, self.cn_section, self.cn_clause) if p]
+        parts = [
+            p
+            for p in (
+                self.cn_chapter,
+                self.cn_section,
+                self.cn_clause,
+                self.cn_outline_major,
+                self.cn_outline_minor,
+            )
+            if p
+        ]
         if not parts:
             return ""
         return f"[章节上下文：{' > '.join(parts)}]\n"

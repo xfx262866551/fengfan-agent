@@ -770,6 +770,12 @@ func (h *KnowledgeHandler) GetKnowledgeSpans(c *gin.Context) {
 		c.Error(err)
 		return
 	}
+	if guard, ok := h.kgService.(interfaces.DocumentACLGuard); ok && guard != nil && knowledge != nil {
+		if aclErr := guard.CheckDocumentACL(ctx, knowledge.KnowledgeBaseID, knowledge.ID); aclErr != nil {
+			c.Error(errors.NewForbiddenError("document access restricted by ACL policy"))
+			return
+		}
+	}
 
 	// Pick attempt: explicit ?attempt=N wins; otherwise pull the
 	// latest attempt from the spans table. Lite-mode / fresh installs
@@ -1965,7 +1971,7 @@ func (h *KnowledgeHandler) BatchDeleteKnowledge(c *gin.Context) {
 	}
 
 	// Validate KB access (editor or admin) using the kb_id from body.
-	_, kbID, effectiveTenantID, permission, err := h.validateKnowledgeBaseWriteAccessWithKBID(c, req.KBID)
+	kb, kbID, effectiveTenantID, permission, err := h.validateKnowledgeBaseWriteAccessWithKBID(c, req.KBID)
 	if err != nil {
 		c.Error(err)
 		return
@@ -1979,6 +1985,9 @@ func (h *KnowledgeHandler) BatchDeleteKnowledge(c *gin.Context) {
 		return
 	}
 	ctx = types.WithExecutionTenant(c.Request.Context(), effectiveTenantID)
+	if permission == types.OrgRoleAdmin && kb != nil && kb.TenantID == c.GetUint64(types.TenantIDContextKey.String()) {
+		ctx = types.WithKBAdminMaintenanceScope(ctx)
+	}
 
 	// Single batch fetch to validate that every id exists and belongs to the
 	// requested KB before admitting a task with that exact KB scope.
@@ -2055,7 +2064,7 @@ func (h *KnowledgeHandler) ClearKnowledgeBaseContents(c *gin.Context) {
 		return
 	}
 
-	ctx = types.WithExecutionTenant(c.Request.Context(), effectiveTenantID)
+	ctx = types.WithKBAdminMaintenanceScope(types.WithExecutionTenant(c.Request.Context(), effectiveTenantID))
 
 	knowledgeList, err := h.kgService.ListKnowledgeByKnowledgeBaseID(ctx, kbID)
 	if err != nil {
@@ -2136,6 +2145,11 @@ func (h *KnowledgeHandler) DownloadKnowledgeFile(c *gin.Context) {
 
 	file, filename, err := h.kgService.GetKnowledgeFile(effCtx, id)
 	if err != nil {
+		var appErr *errors.AppError
+		if goerrors.As(err, &appErr) {
+			c.Error(appErr)
+			return
+		}
 		logger.ErrorWithFields(ctx, err, nil)
 		c.Error(errors.NewInternalServerError("Failed to retrieve file").WithDetails(err.Error()))
 		return
@@ -2179,6 +2193,11 @@ func (h *KnowledgeHandler) PreviewKnowledgeFile(c *gin.Context) {
 
 	file, filename, err := h.kgService.GetKnowledgeFile(effCtx, id)
 	if err != nil {
+		var appErr *errors.AppError
+		if goerrors.As(err, &appErr) {
+			c.Error(appErr)
+			return
+		}
 		logger.ErrorWithFields(ctx, err, nil)
 		c.Error(errors.NewInternalServerError("Failed to retrieve file").WithDetails(err.Error()))
 		return
@@ -3477,7 +3496,7 @@ func (h *KnowledgeHandler) BatchReparseKnowledge(c *gin.Context) {
 		return
 	}
 
-	_, kbID, effectiveTenantID, permission, err := h.validateKnowledgeBaseWriteAccessWithKBID(c, req.KBID)
+	kb, kbID, effectiveTenantID, permission, err := h.validateKnowledgeBaseWriteAccessWithKBID(c, req.KBID)
 	if err != nil {
 		c.Error(err)
 		return
@@ -3491,6 +3510,9 @@ func (h *KnowledgeHandler) BatchReparseKnowledge(c *gin.Context) {
 		return
 	}
 	ctx = types.WithExecutionTenant(c.Request.Context(), effectiveTenantID)
+	if permission == types.OrgRoleAdmin && kb != nil && kb.TenantID == c.GetUint64(types.TenantIDContextKey.String()) {
+		ctx = types.WithKBAdminMaintenanceScope(ctx)
+	}
 
 	knowledgeList, err := h.kgService.GetKnowledgeBatch(ctx, effectiveTenantID, ids)
 	if err != nil {
@@ -3560,7 +3582,7 @@ func (h *KnowledgeHandler) RebuildKnowledgeBaseIndex(c *gin.Context) {
 		return
 	}
 
-	_, _, effectiveTenantID, permission, err := h.validateKnowledgeBaseWriteAccessWithKBID(c, kbID)
+	kb, _, effectiveTenantID, permission, err := h.validateKnowledgeBaseWriteAccessWithKBID(c, kbID)
 	if err != nil {
 		_ = c.Error(err)
 		return
@@ -3574,6 +3596,9 @@ func (h *KnowledgeHandler) RebuildKnowledgeBaseIndex(c *gin.Context) {
 		return
 	}
 	ctx := types.WithExecutionTenant(c.Request.Context(), effectiveTenantID)
+	if permission == types.OrgRoleAdmin && kb != nil && kb.TenantID == c.GetUint64(types.TenantIDContextKey.String()) {
+		ctx = types.WithKBAdminMaintenanceScope(ctx)
+	}
 
 	knowledges, err := h.kgService.ListKnowledgeByKnowledgeBaseID(ctx, kbID)
 	if err != nil {

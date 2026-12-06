@@ -65,6 +65,22 @@
           </p>
         </div>
 
+        <!-- 任务220/A126：最新运行脱敏步骤进度与产出摘要预览卡 -->
+        <div v-if="aiActivities.length > 0 || (current && current.status !== 'idle')" class="emp-drawer__ai-preview-card">
+          <div class="emp-drawer__ai-preview-head">
+            <span class="emp-drawer__ai-preview-title">{{ t('officeCollaboration.drawer.knock.aiPreviewTitle') }}</span>
+            <t-tag v-if="current && current.status !== 'idle'" size="small" theme="primary" variant="light">
+              {{ current.screen_badge }}
+            </t-tag>
+            <t-tag v-else-if="aiActivities[0]" size="small" variant="light" :theme="aiActivities[0].outcome === 'success' ? 'success' : aiActivities[0].outcome === 'failed' ? 'danger' : 'warning'">
+              {{ t(`officeCollaboration.aiOffice.outcome.${aiActivities[0].outcome}`) }}
+            </t-tag>
+          </div>
+          <p class="emp-drawer__ai-preview-body">
+            {{ aiActivities[0] ? `${t(aiActivities[0].label)}（${formatAiTime(aiActivities[0].at)}）` : (current?.topic_label || '') }}
+          </p>
+        </div>
+
         <!-- 近 7 日成功/失败/AI 运行计数（脱敏元数据） -->
         <div class="emp-drawer__ai-counters">
           <div class="emp-drawer__ai-counter is-success">
@@ -189,16 +205,25 @@
         :message="t('officeCollaboration.drawer.peerNotice')"
         :description="t('officeCollaboration.drawer.peerHint')"
       />
-      <t-button
-        v-if="peerMode"
-        theme="primary"
-        variant="outline"
-        block
-        class="emp-drawer__peer-ask"
-        @click="askAssistantAboutPeer"
-      >
-        {{ t('officeCollaboration.drawer.peerAskAssistant') }}
-      </t-button>
+      <div v-if="peerMode" class="emp-drawer__peer-actions">
+        <t-button
+          theme="primary"
+          block
+          class="emp-drawer__peer-ask"
+          @click="emit('knock-peer', props.targetUserId)"
+        >
+          {{ t('officeCollaboration.drawer.knock.btn') }}
+        </t-button>
+        <t-button
+          theme="primary"
+          variant="outline"
+          block
+          class="emp-drawer__peer-ask"
+          @click="askAssistantAboutPeer"
+        >
+          {{ t('officeCollaboration.drawer.peerAskAssistant') }}
+        </t-button>
+      </div>
       <!-- 批量模式提示：本部门多选后下发同一内容 -->
       <t-alert
         v-if="isBatch"
@@ -506,6 +531,7 @@ const emit = defineEmits<{
   (e: 'directive-sent', directive: SupervisorDirective): void
   (e: 'open-ledger', userId: string): void
   (e: 'switch-target', userId: string): void
+  (e: 'knock-peer', userId: string): void
 }>()
 
 const { t, locale } = useI18n()

@@ -84,6 +84,7 @@ func RegisterAgentWorkflowRoutes(v1 *gin.RouterGroup, h *handler.AgentWorkflowHa
 	wf.GET("/:id/release-gate", g.Admin(), h.PreviewReleaseGate)
 	wf.POST("/:id/run", g.Contributor(), h.RunWorkflow)
 	wf.GET("/:id/runs", g.Viewer(), h.ListRuns)
+	wf.POST("/:id/nodes/:node_id/debug-run", g.Contributor(), h.DebugRunNode)
 
 	runs := v1.Group("/workflow-runs")
 	runs.GET("/:run_id", g.Viewer(), h.GetRun)

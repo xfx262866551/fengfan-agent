@@ -1362,8 +1362,21 @@ def _reconstruct_pdf_markdown_tables(page, raw) -> tuple[str | None, list[dict]]
 
         # Find contiguous runs of multi-cell table rows (allowing wrapped 1-2 cell continuation lines
         # and 2-row merged headers / summary rows inside the table block).
+        def _is_kv_pair_row(r: dict) -> bool:
+            if len(r["cells"]) != 2:
+                return False
+            c0, c1 = r["cells"][0], r["cells"][1]
+            if (c0["x1"] - c0["x0"]) > width * 0.35:
+                return False
+            t0, t1 = c0["text"].strip(), c1["text"].strip()
+            if not t0 or not t1 or len(t0) > 22:
+                return False
+            if any(p in t0 for p in "。！？!?；;") or t1[-1:] in "。！？!?":
+                return False
+            return (c1["x0"] - c0["x1"]) >= cell_gap * 1.1
+
         n_rows = len(parsed_rows)
-        is_core = [len(r["cells"]) >= 3 for r in parsed_rows]
+        is_core = [len(r["cells"]) >= 3 or _is_kv_pair_row(r) for r in parsed_rows]
         summary_kws = ("合计", "汇总", "总计", "小计")
 
         def _is_wrapped_or_aux_table_row(ri: int) -> bool:
@@ -1413,8 +1426,15 @@ def _reconstruct_pdf_markdown_tables(page, raw) -> tuple[str | None, list[dict]]
                 else:
                     break
 
-            core_in_span = [parsed_rows[k] for k in range(start, end) if len(parsed_rows[k]["cells"]) >= 3]
-            if len(core_in_span) >= 3:
+            core_3plus = [parsed_rows[k] for k in range(start, end) if len(parsed_rows[k]["cells"]) >= 3]
+            kv_2col = [parsed_rows[k] for k in range(start, end) if _is_kv_pair_row(parsed_rows[k])]
+            is_aligned_kv = False
+            if len(kv_2col) >= 3 and not core_3plus:
+                lx0 = [r["cells"][0]["x0"] for r in kv_2col]
+                rx0 = [r["cells"][1]["x0"] for r in kv_2col]
+                if (max(lx0) - min(lx0)) <= width * 0.045 and (max(rx0) - min(rx0)) <= width * 0.065:
+                    is_aligned_kv = True
+            if len(core_3plus) >= 3 or is_aligned_kv:
                 blocks.append((start, end, True))
                 found_table = True
                 idx = end
@@ -1439,14 +1459,18 @@ def _reconstruct_pdf_markdown_tables(page, raw) -> tuple[str | None, list[dict]]
 
             span_rows = parsed_rows[b_start:b_end]
             core_rows = [r for r in span_rows if len(r["cells"]) >= 3]
+            is_kv_block = len(core_rows) == 0
+            if is_kv_block:
+                core_rows = [r for r in span_rows if len(r["cells"]) == 2]
 
             # Project narrow cells across all core_rows onto X to discover all true columns
             # (immune to vertically merged col-0 gaps where 2/3 of rows have N-1 cells!).
+            max_band_w = width * 0.68 if is_kv_block else width * 0.36
             cand_intervals = sorted(
                 (c["x0"], c["x1"])
                 for r in core_rows
                 for c in r["cells"]
-                if (c["x1"] - c["x0"]) <= width * 0.36
+                if (c["x1"] - c["x0"]) <= max_band_w
             )
             bands: list[list[float]] = []
             for x0, x1 in cand_intervals:
@@ -1456,7 +1480,8 @@ def _reconstruct_pdf_markdown_tables(page, raw) -> tuple[str | None, list[dict]]
                     bands.append([x0, x1])
             # Drop any wide spanning group-header artifact band if finer sub-bands exist inside it
             mode_cols = len(bands)
-            if mode_cols < 3:
+            min_required_cols = 2 if is_kv_block else 3
+            if mode_cols < min_required_cols:
                 for r in span_rows:
                     out_parts.append(r["full_text"])
                     out_boxes.append({"text": r["full_text"], "bbox": r["bbox"]})
@@ -2519,7 +2544,7 @@ class PDFScannedParser(BaseParser):
                         CONFIG.pdf_render_max_edge,
                         CONFIG.pdf_render_parallelism,
                     ):
-                        images[img_chunk.url_ref] = base64.b64encode(img_chunk.data).decode("ascii")
+                        images[img_chunk.ref_path] = base64.b64encode(img_chunk.image_data).decode("ascii")
                 finally:
                     _unlink_pdf_temp_file(pdf_path)
             for i in range(page_count):

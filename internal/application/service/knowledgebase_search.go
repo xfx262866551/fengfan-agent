@@ -270,6 +270,33 @@ func (s *knowledgeBaseService) HybridSearch(ctx context.Context,
 	// copy, so this stays local to the call.
 	params.MatchCount = normalizedMatchCount(params.MatchCount)
 
+	// 任务218/A124：可选轻量 Agentic RAG（并行子查询拆解 <=3 + 最多 1 跳充分性纠偏补搜）。
+	if params.EnableAgenticRAG && agenticRAGDepth(ctx) == 0 && strings.TrimSpace(params.QueryText) != "" {
+		s.reportPresence(ctx, types.PresenceEventSearchStart, "")
+		innerCtx := withAgenticRAGDepth(ctx, 1)
+		fused, _, _, cErr := ExecuteCorrectiveSearch(
+			innerCtx,
+			params.QueryText,
+			params.MatchCount,
+			defaultSufficiencyScoreFloor,
+			func(subCtx context.Context, subQuery string) ([]*types.SearchResult, error) {
+				subParams := params
+				subParams.EnableAgenticRAG = false
+				subParams.QueryText = subQuery
+				if subQuery != params.QueryText {
+					subParams.QueryEmbedding = nil
+				}
+				return s.HybridSearch(subCtx, id, subParams)
+			},
+		)
+		if cErr != nil {
+			s.reportPresence(ctx, types.PresenceEventSearchEnd, "failed")
+			return nil, cErr
+		}
+		s.reportPresence(ctx, types.PresenceEventSearchEnd, "success")
+		return fused, nil
+	}
+
 	// 任务180/A91 返工 P1-2：真实业务上报（design D5 的「挂接检索节点」）。
 	// 只在**有身份的请求上下文**里上报；后台/系统调用自然跳过。
 	s.reportPresence(ctx, types.PresenceEventSearchStart, "")
@@ -659,6 +686,11 @@ func (s *knowledgeBaseService) buildRetrievalParams(
 	// 引擎侧管不到，那里还有一道 processSearchResults 的兜底门。
 	// 一次算好复用给向量与关键词两份参数（同一批库，不必各查一遍 DB）。
 	expiredIDs := s.expiredKnowledgeIDs(ctx, groupKBs)
+	deniedACLIDs, aclErr := s.deniedACLKnowledgeIDs(ctx, groupKBs)
+	if aclErr != nil {
+		return nil, aclErr
+	}
+	excludedKnowledgeIDs := mergeUniqueKnowledgeIDs(expiredIDs, deniedACLIDs)
 
 	// Add vector retrieval params if supported
 	if retrieveEngine.SupportRetriever(types.VectorRetrieverType) && !params.DisableVectorMatch &&
@@ -682,7 +714,7 @@ func (s *knowledgeBaseService) buildRetrievalParams(
 				TagIDs:                        params.TagIDs,
 				KnowledgeType:                 knowledgeType,
 				ExcludeGeneratedQuestionKBIDs: generatedQuestionKBIDs(kbIDs, questionOffKBIDs),
-				ExcludeKnowledgeIDs:           expiredIDs,
+				ExcludeKnowledgeIDs:           excludedKnowledgeIDs,
 			})
 		}
 
@@ -712,12 +744,63 @@ func (s *knowledgeBaseService) buildRetrievalParams(
 			KnowledgeIDs:                  params.KnowledgeIDs,
 			TagIDs:                        params.TagIDs,
 			ExcludeGeneratedQuestionKBIDs: generatedQuestionKBIDs(docKeywordKBIDs, questionOffKBIDs),
-			ExcludeKnowledgeIDs:           expiredIDs,
+			ExcludeKnowledgeIDs:           excludedKnowledgeIDs,
 		})
 		logger.Info(ctx, "Keyword retrieval parameters setup completed")
 	}
 
 	return retrieveParams, nil
+}
+
+func (s *knowledgeBaseService) deniedACLKnowledgeIDs(
+	ctx context.Context, groupKBs []*types.KnowledgeBase,
+) ([]string, error) {
+	if s == nil || s.docACLChecker == nil || len(groupKBs) == 0 {
+		return nil, nil
+	}
+	kbIDs := make([]string, 0, len(groupKBs))
+	for _, kb := range groupKBs {
+		if kb != nil && kb.ID != "" {
+			kbIDs = append(kbIDs, kb.ID)
+		}
+	}
+	if len(kbIDs) == 0 {
+		return nil, nil
+	}
+	return s.docACLChecker.DeniedKnowledgeIDsForCaller(ctx, kbIDs)
+}
+
+func mergeUniqueKnowledgeIDs(a, b []string) []string {
+	if len(a) == 0 && len(b) == 0 {
+		return nil
+	}
+	if len(b) == 0 {
+		return a
+	}
+	if len(a) == 0 {
+		return b
+	}
+	seen := make(map[string]struct{}, len(a)+len(b))
+	out := make([]string, 0, len(a)+len(b))
+	for _, id := range a {
+		if id == "" {
+			continue
+		}
+		if _, dup := seen[id]; !dup {
+			seen[id] = struct{}{}
+			out = append(out, id)
+		}
+	}
+	for _, id := range b {
+		if id == "" {
+			continue
+		}
+		if _, dup := seen[id]; !dup {
+			seen[id] = struct{}{}
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // generatedQuestionKBIDs keeps the off-switch ids that this retrieval param

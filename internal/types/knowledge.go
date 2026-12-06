@@ -1,6 +1,7 @@
 package types
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -127,6 +128,44 @@ type KnowledgeListFilter struct {
 	SortBy KnowledgeListSortField
 	// SortOrder 指定升序或降序；零值与 desc 等价。
 	SortOrder KnowledgeListSortOrder
+	// ExcludeKnowledgeIDs excludes specific restricted documents in SQL before COUNT/LIMIT/OFFSET (Task 218 / A124).
+	ExcludeKnowledgeIDs []string `form:"-" json:"-"`
+}
+
+type excludedKnowledgeIDsKey struct{}
+
+// WithExcludedKnowledgeIDs attaches document-level ACL excluded knowledge IDs to ctx for repository queries.
+func WithExcludedKnowledgeIDs(ctx context.Context, ids []string) context.Context {
+	if len(ids) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, excludedKnowledgeIDsKey{}, ids)
+}
+
+// ExcludedKnowledgeIDsFromContext reads document-level ACL excluded knowledge IDs from ctx.
+func ExcludedKnowledgeIDsFromContext(ctx context.Context) []string {
+	if ctx == nil {
+		return nil
+	}
+	v, _ := ctx.Value(excludedKnowledgeIDsKey{}).([]string)
+	return v
+}
+
+type kbAdminMaintenanceScopeKey struct{}
+
+// WithKBAdminMaintenanceScope marks a context verified at the handler boundary as an owning-tenant
+// KB Admin (`OrgRoleAdmin` on `kb.TenantID == effectiveTenantID`) performing KB-wide maintenance
+// (rebuild-index, clear-contents, admin batch reparse/delete) without leaking document bodies.
+func WithKBAdminMaintenanceScope(ctx context.Context) context.Context {
+	return context.WithValue(ctx, kbAdminMaintenanceScopeKey{}, true)
+}
+
+func IsKBAdminMaintenanceScope(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(kbAdminMaintenanceScopeKey{}).(bool)
+	return v
 }
 
 // KnowledgeExpiryWarningWindow 是「即将到期」的提前量（7 天，任务156/A82）。

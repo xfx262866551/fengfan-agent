@@ -114,6 +114,10 @@ func (d imageAssetDialect) where(
 		clauses = append(clauses, "i.knowledge_id IN ?")
 		args = append(args, q.KnowledgeIDs)
 	}
+	if len(q.ExcludeKnowledgeIDs) > 0 {
+		clauses = append(clauses, "i.knowledge_id NOT IN ?")
+		args = append(args, q.ExcludeKnowledgeIDs)
+	}
 	if kw := strings.TrimSpace(q.Keyword); kw != "" {
 		pattern := "%" + escapeLikeKeyword(kw) + "%"
 		var matches []string
@@ -159,11 +163,22 @@ func (d imageAssetDialect) where(
 		args = append(append(args, onArgs...), offArgs...)
 	}
 	filtered = len(clauses) > 2
-	winner := winnerClause
+	winnerConds := []string{
+		"o.knowledge_base_id = i.knowledge_base_id",
+		"o.tenant_id = i.tenant_id",
+		"o.image_key = i.image_key",
+	}
 	if len(q.KnowledgeIDs) > 0 {
-		winner = scopedWinnerClause
+		winnerConds = append(winnerConds, "o.knowledge_id IN ?")
 		args = append(args, q.KnowledgeIDs)
 	}
+	if len(q.ExcludeKnowledgeIDs) > 0 {
+		winnerConds = append(winnerConds, "o.knowledge_id NOT IN ?")
+		args = append(args, q.ExcludeKnowledgeIDs)
+	}
+	winner := "NOT EXISTS (SELECT 1 FROM chunk_images o WHERE " +
+		strings.Join(winnerConds, " AND ") +
+		" AND (o.updated_at > i.updated_at OR (o.updated_at = i.updated_at AND (o.chunk_id < i.chunk_id OR (o.chunk_id = i.chunk_id AND o.image_index < i.image_index)))))"
 	return strings.Join(append(clauses, winner), " AND "), args, filtered
 }
 

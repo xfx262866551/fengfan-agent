@@ -604,7 +604,7 @@ func runCaptionAction(ctx context.Context, r *runContext) error {
 			"status": r.out[keyCaptionResult], "chars": r.out[keyCaptionChars],
 		})
 	}
-	raw, err := r.predictCaption(ctx, buildVLMCaptionPrompt(ctx, r.vlmCfg), "image_caption")
+	raw, err := r.predictCaption(ctx, buildVLMCaptionPrompt(ctx, r.vlmCfg, r.payload.ImageSourceType), "image_caption")
 	if err != nil {
 		// Only recorded, not logged: an observation failure below is the same
 		// kind of event and logs its own line, and a caption miss must not be
@@ -651,7 +651,7 @@ func runObservationCaptionAction(ctx context.Context, r *runContext) error {
 		r.tracker.EndSpan(ctx, obsSpan, types.JSONMap{"status": "succeeded"})
 	}
 	raw, err := r.predictCaption(ctx,
-		buildImageAttrsPrompt(ctx, r.vlmCfg, types.PreprocessObservesGeometry(r.preprocessMode())),
+		buildImageAttrsPromptWithSource(ctx, r.vlmCfg, types.PreprocessObservesGeometry(r.preprocessMode()), r.payload.ImageSourceType),
 		"image_observation")
 	if err != nil {
 		logger.Warnf(ctx, "[ImageMultimodal] Describe and observe failed for %s: %v", r.payload.ImageURL, err)

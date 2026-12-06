@@ -164,6 +164,33 @@ export interface WorkflowPublishResponse {
   webhook_secret?: string
 }
 
+export interface WorkflowNodeDebugResult {
+  node_id: string
+  node_type: string
+  status: WorkflowNodeStatus
+  input?: Record<string, any>
+  output?: Record<string, any>
+  duration_ms: number
+  error?: string
+}
+
+export async function debugRunWorkflowNode(
+  workflowId: string,
+  nodeId: string,
+  payload: {
+    mock_inputs?: Record<string, any>
+    mock_vars?: Record<string, any>
+    upstream?: Record<string, Record<string, any>>
+    node_override?: WorkflowNode
+  } = {},
+): Promise<WorkflowNodeDebugResult> {
+  const res = await post<{ success: boolean; data: WorkflowNodeDebugResult }>(
+    `/api/v1/workflows/${encodeURIComponent(workflowId)}/nodes/${encodeURIComponent(nodeId)}/debug-run`,
+    payload,
+  )
+  return res.data
+}
+
 export async function listWorkflowTemplates(): Promise<WorkflowTemplate[]> {
   const res = await get<{ success: boolean; data: WorkflowTemplate[] }>('/api/v1/workflows/templates')
   return res.data || []

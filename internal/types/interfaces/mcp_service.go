@@ -87,4 +87,10 @@ type MCPServiceService interface {
 	// Implementations MUST close any active MCP client connection for this
 	// service. Clearing a field that is already empty is a no-op (no error).
 	ClearMCPCredential(ctx context.Context, tenantID uint64, id, field string) error
+
+	// UpdateMCPGovernance updates security governance rules (dept/role allowlist, max_rpm, schema pin toggle).
+	UpdateMCPGovernance(ctx context.Context, tenantID uint64, id string, cfg *types.MCPGovernanceConfig) (*types.MCPService, error)
+
+	// PinMCPServiceSchemas fetches current remote tools, computes canonical SHA-256 digests, and locks pin_tool_schemas=true.
+	PinMCPServiceSchemas(ctx context.Context, tenantID uint64, id string) (*types.MCPService, error)
 }

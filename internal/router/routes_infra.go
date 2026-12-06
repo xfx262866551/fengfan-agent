@@ -251,6 +251,9 @@ func RegisterMCPServiceRoutes(
 		// MCP tool human approval (issue #1173) — Viewer+ to read, Admin+ to set policy
 		mcpServices.GET("/:id/tool-approvals", g.Viewer(), handler.ListMCPToolApprovals)
 		mcpServices.PUT("/:id/tool-approvals/:tool_name", g.Admin(), handler.SetMCPToolApproval)
+		// Task 219 / A125: Enterprise MCP governance gateway (Schema SHA-256 pinning, dept/role RBAC & RPM limit) — Admin+
+		mcpServices.PUT("/:id/governance", g.Admin(), handler.UpdateMCPGovernance)
+		mcpServices.POST("/:id/pin-schemas", g.Admin(), handler.PinMCPServiceSchemas)
 		// Per-user OAuth authorization. Viewer+ may authorize/inspect/revoke
 		// their own token, through the browser flow (authorize-url and the
 		// public callback registered above) or with an assertion.

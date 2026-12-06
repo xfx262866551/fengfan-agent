@@ -699,15 +699,57 @@
           </div>
         </div>
       </template>
+
+      <!-- 任务219/A125：单节点独立沙箱调试与重放面板 -->
+      <div v-if="!readOnly" class="wf-debug-card">
+        <div class="wf-row-head">
+          <label class="wf-label">{{ t('officeCollaboration.drawer.knock.wfDebugTitle') }}</label>
+          <t-button
+            size="small"
+            theme="primary"
+            variant="outline"
+            :loading="debugRunning"
+            @click="handleDebugRunNode"
+          >
+            <template #icon><t-icon name="play-circle" /></template>
+            {{ t('officeCollaboration.drawer.knock.wfDebugRunBtn') }}
+          </t-button>
+        </div>
+        <div class="wf-hint-mini">{{ t('officeCollaboration.drawer.knock.wfDebugHint') }}</div>
+        <t-textarea
+          v-model="debugMockJson"
+          :autosize="{ minRows: 2, maxRows: 5 }"
+          placeholder='{"query": "示例测试问题"}'
+        />
+        <div v-if="debugResult" class="wf-debug-result" :class="`is-${debugResult.status}`">
+          <div class="wf-debug-meta">
+            <t-tag
+              size="small"
+              variant="light"
+              :theme="debugResult.status === 'completed' ? 'success' : debugResult.status === 'failed' ? 'danger' : 'warning'"
+            >
+              {{ debugResult.status }}
+            </t-tag>
+            <span>{{ debugResult.duration_ms }} ms</span>
+          </div>
+          <div v-if="debugResult.error" class="wf-debug-error">{{ debugResult.error }}</div>
+          <pre class="wf-debug-json">{{ JSON.stringify(debugResult.output || {}, null, 2) }}</pre>
+        </div>
+      </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
-import type { WorkflowGraph, WorkflowNode } from '@/api/agentWorkflow'
+import {
+  debugRunWorkflowNode,
+  type WorkflowGraph,
+  type WorkflowNode,
+  type WorkflowNodeDebugResult,
+} from '@/api/agentWorkflow'
 import { formatWfText, getWorkflowStudioCopy } from '@/i18n/workflowStudioCopy'
 import { collectUpstreamVariableChips, getNodeSpec } from './workflowModel'
 
@@ -715,6 +757,7 @@ const props = defineProps<{
   node: WorkflowNode | null
   graph: WorkflowGraph
   workflowId?: string
+  beforeDebugRun?: () => Promise<string | null>
   knowledgeBases: Array<{ id: string; name: string }>
   agents: Array<{ id: string; name: string }>
   models?: Array<{ id: string; name: string }>
@@ -728,7 +771,7 @@ const emit = defineEmits<{
   (e: 'delete-node', nodeId: string): void
 }>()
 
-const { locale } = useI18n()
+const { t, locale } = useI18n()
 const copy = computed(() => getWorkflowStudioCopy(locale.value))
 
 const spec = computed(() => getNodeSpec(props.node?.type || 'trigger'))
@@ -891,6 +934,55 @@ async function copyExpr(expr: string) {
     MessagePlugin.info(expr)
   }
 }
+
+const debugRunning = ref(false)
+const debugMockJson = ref('{\n  "query": "测试示例提问"\n}')
+const debugResult = ref<WorkflowNodeDebugResult | null>(null)
+
+watch(
+  () => props.node?.id,
+  () => {
+    debugResult.value = null
+  },
+)
+
+async function handleDebugRunNode() {
+  if (!props.node || debugRunning.value) return
+  let parsedInputs: Record<string, any> = {}
+  const raw = debugMockJson.value.trim()
+  if (raw) {
+    try {
+      const obj = JSON.parse(raw)
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+        MessagePlugin.warning(t('officeCollaboration.drawer.knock.wfDebugInvalidJson'))
+        return
+      }
+      parsedInputs = obj
+    } catch {
+      MessagePlugin.warning(t('officeCollaboration.drawer.knock.wfDebugInvalidJson'))
+      return
+    }
+  }
+  debugRunning.value = true
+  try {
+    let wfId = props.workflowId || ''
+    if (!wfId && props.beforeDebugRun) {
+      wfId = (await props.beforeDebugRun()) || ''
+    }
+    if (!wfId) {
+      MessagePlugin.warning(copy.value.toasts.saveFirst)
+      return
+    }
+    debugResult.value = await debugRunWorkflowNode(wfId, props.node.id, {
+      mock_inputs: parsedInputs,
+      node_override: props.node,
+    })
+  } catch (err: any) {
+    MessagePlugin.error(err?.error || err?.message || copy.value.toasts.runFailed)
+  } finally {
+    debugRunning.value = false
+  }
+}
 </script>
 
 <style scoped>
@@ -947,6 +1039,58 @@ async function copyExpr(expr: string) {
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+.wf-debug-card {
+  margin-top: 6px;
+  padding: 12px;
+  border-radius: var(--app-radius-md);
+  border: 1px solid var(--td-component-stroke);
+  background: var(--td-bg-color-secondarycontainer);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wf-hint-mini {
+  font-size: var(--app-text-2xs);
+  color: var(--td-text-color-secondary);
+  line-height: 1.4;
+}
+
+.wf-debug-result {
+  padding: 8px 10px;
+  border-radius: var(--app-radius-sm);
+  background: var(--td-bg-color-container);
+  border: 1px solid var(--td-component-stroke);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wf-debug-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--app-text-xs);
+  color: var(--td-text-color-secondary);
+}
+
+.wf-debug-error {
+  font-size: var(--app-text-xs);
+  color: var(--td-error-color);
+  word-break: break-word;
+}
+
+.wf-debug-json {
+  margin: 0;
+  max-height: 180px;
+  overflow: auto;
+  font-size: var(--app-text-2xs);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--td-text-color-primary);
 }
 
 .wf-field {

@@ -22,22 +22,23 @@ import (
 // only a boolean per credential field so the frontend can render a
 // "configured / not configured" badge without an additional round-trip.
 type MCPServiceResponse struct {
-	UsageInstructions string                   `json:"usage_instructions"`
-	ID                string                   `json:"id" extensions:"x-agent=mcp_service_id"`
-	TenantID          uint64                   `json:"tenant_id"`
-	Name              string                   `json:"name" extensions:"x-agent"`
-	Description       string                   `json:"description" extensions:"x-agent"`
-	Enabled           bool                     `json:"enabled" extensions:"x-agent"`
-	TransportType     types.MCPTransportType   `json:"transport_type" extensions:"x-agent"`
-	URL               *string                  `json:"url,omitempty"`
-	Headers           types.MCPHeaders         `json:"headers,omitempty"`
-	AuthConfig        *MCPAuthConfigResponse   `json:"auth_config,omitempty" extensions:"x-agent"`
-	AdvancedConfig    *types.MCPAdvancedConfig `json:"advanced_config,omitempty"`
-	StdioConfig       *types.MCPStdioConfig    `json:"stdio_config,omitempty"`
-	EnvVars           types.MCPEnvVars         `json:"env_vars,omitempty"`
-	IsBuiltin         bool                     `json:"is_builtin" extensions:"x-agent"`
-	CreatedAt         time.Time                `json:"created_at"`
-	UpdatedAt         time.Time                `json:"updated_at"`
+	UsageInstructions string                     `json:"usage_instructions"`
+	ID                string                     `json:"id" extensions:"x-agent=mcp_service_id"`
+	TenantID          uint64                     `json:"tenant_id"`
+	Name              string                     `json:"name" extensions:"x-agent"`
+	Description       string                     `json:"description" extensions:"x-agent"`
+	Enabled           bool                       `json:"enabled" extensions:"x-agent"`
+	TransportType     types.MCPTransportType     `json:"transport_type" extensions:"x-agent"`
+	URL               *string                    `json:"url,omitempty"`
+	Headers           types.MCPHeaders           `json:"headers,omitempty"`
+	AuthConfig        *MCPAuthConfigResponse     `json:"auth_config,omitempty" extensions:"x-agent"`
+	AdvancedConfig    *types.MCPAdvancedConfig   `json:"advanced_config,omitempty"`
+	GovernanceConfig  *types.MCPGovernanceConfig `json:"governance_config,omitempty"`
+	StdioConfig       *types.MCPStdioConfig      `json:"stdio_config,omitempty"`
+	EnvVars           types.MCPEnvVars           `json:"env_vars,omitempty"`
+	IsBuiltin         bool                       `json:"is_builtin" extensions:"x-agent"`
+	CreatedAt         time.Time                  `json:"created_at"`
+	UpdatedAt         time.Time                  `json:"updated_at"`
 	// Credentials is the per-field "configured?" map. Embedded on the main
 	// response so the credential UI doesn't need a follow-up GET. The
 	// frontend never sees the actual secret value — only whether one is
@@ -98,6 +99,7 @@ func NewMCPServiceResponse(ctx context.Context, svc *types.MCPService) *MCPServi
 		URL:               svc.URL,
 		Headers:           svc.Headers,
 		AdvancedConfig:    svc.AdvancedConfig,
+		GovernanceConfig:  svc.GovernanceConfig,
 		StdioConfig:       svc.StdioConfig,
 		EnvVars:           svc.EnvVars,
 		IsBuiltin:         svc.IsBuiltin,
@@ -110,6 +112,7 @@ func NewMCPServiceResponse(ctx context.Context, svc *types.MCPService) *MCPServi
 		resp.URL = nil
 		resp.StdioConfig = nil
 		resp.AdvancedConfig = nil
+		resp.GovernanceConfig = nil
 	}
 	if svc.AuthConfig != nil {
 		auth := &MCPAuthConfigResponse{
@@ -133,6 +136,7 @@ func NewMCPServiceResponse(ctx context.Context, svc *types.MCPService) *MCPServi
 		resp.EnvVars = nil
 		resp.StdioConfig = nil
 		resp.AuthConfig = nil
+		resp.GovernanceConfig = nil
 	} else {
 		resp.Credentials = map[string]CredentialFieldMetadata{
 			"api_key":       {Configured: svc.AuthConfig != nil && svc.AuthConfig.APIKey != ""},

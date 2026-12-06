@@ -126,12 +126,44 @@ func (s *knowledgeBaseService) processSearchResultsAtRevisions(
 
 	// Cancellation preserves partial index data for a later retry. Exclude
 	// those hits before they can take a result slot or supply enrichment.
+	// 任务218/A124：后置文档级 ACL 二次校验（兜底 FAQ/别名扩展/图谱/父块直查路径，失败严格阻断）。
+	var aclDenied map[string]struct{}
+	if s.docACLChecker != nil && len(knowledgeMap) > 0 {
+		kbSet := make(map[string]struct{}, len(knowledgeMap))
+		kbList := make([]string, 0, len(knowledgeMap))
+		for _, k := range knowledgeMap {
+			if k != nil && k.KnowledgeBaseID != "" {
+				if _, seen := kbSet[k.KnowledgeBaseID]; !seen {
+					kbSet[k.KnowledgeBaseID] = struct{}{}
+					kbList = append(kbList, k.KnowledgeBaseID)
+				}
+			}
+		}
+		if len(kbList) > 0 {
+			deniedIDs, aclErr := s.docACLChecker.DeniedKnowledgeIDsForCaller(ctx, kbList)
+			if aclErr != nil {
+				return nil, aclErr
+			}
+			if len(deniedIDs) > 0 {
+				aclDenied = make(map[string]struct{}, len(deniedIDs))
+				for _, did := range deniedIDs {
+					aclDenied[did] = struct{}{}
+				}
+			}
+		}
+	}
+
 	candidates := make([]*types.IndexWithScore, 0, len(chunks))
 	chunkIDs := make([]string, 0, len(chunks))
 	for _, chunk := range chunks {
 		knowledge := knowledgeMap[chunk.KnowledgeID]
 		if knowledge == nil || knowledge.ParseStatus == types.ParseStatusCancelled {
 			continue
+		}
+		if aclDenied != nil {
+			if _, denied := aclDenied[chunk.KnowledgeID]; denied {
+				continue
+			}
 		}
 		candidates = append(candidates, chunk)
 		chunkIDs = append(chunkIDs, chunk.ChunkID)

@@ -272,3 +272,42 @@ func TestSplitByHeuristics_ChineseOutlineHierarchyAndNonHeadingGuards(t *testing
 		t.Fatalf("expected nested breadcrumb '一、差旅标准 > （一）住宿上限', chunks=%+v", chunks)
 	}
 }
+
+func TestSplitByHeuristics_FiveLevelChinesePolicyTree(t *testing.T) {
+	pad := strings.Repeat("投标供应商应当提供完整的国产软硬件兼容互认证书原件备查。", 5)
+	doc := "第三章 采购管理\n" +
+		"第二节 评标细则\n" +
+		"第十二条 评分构成\n" +
+		"一、技术评审\n" +
+		"（一）信创兼容要求\n" +
+		pad + "\n" +
+		"第二款 扣分情形\n" +
+		pad
+
+	chunks := Split(doc, SplitterConfig{
+		ChunkSize:    150,
+		ChunkOverlap: 15,
+		Separators:   []string{"\n\n", "\n", "。"},
+		Strategy:     StrategyAuto,
+		Languages:    []string{LangChinese},
+	})
+	if len(chunks) < 2 {
+		t.Fatalf("expected >= 2 chunks, got %d", len(chunks))
+	}
+	sawFullFive := false
+	sawSubClause := false
+	for _, c := range chunks {
+		if c.ContextHeader == "第三章 采购管理 > 第二节 评标细则 > 第十二条 评分构成 > 一、技术评审 > （一）信创兼容要求" {
+			sawFullFive = true
+		}
+		if c.ContextHeader == "第三章 采购管理 > 第二节 评标细则 > 第十二条 评分构成 > 一、技术评审 > 第二款 扣分情形" {
+			sawSubClause = true
+		}
+	}
+	if !sawFullFive {
+		t.Fatalf("expected full 5-level Chinese policy breadcrumb, chunks=%+v", chunks)
+	}
+	if !sawSubClause {
+		t.Fatalf("expected 第X款 sub-clause level-5 breadcrumb, chunks=%+v", chunks)
+	}
+}

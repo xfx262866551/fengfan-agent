@@ -501,6 +501,9 @@ func (s *mcpServiceService) GetMCPServiceTools(
 	if err != nil {
 		return nil, fmt.Errorf("failed to list tools: %w", err)
 	}
+	if govErr := mcp.EnforceDiscoveryGovernance(ctx, service, tools); govErr != nil {
+		return nil, govErr
+	}
 
 	return tools, nil
 }
@@ -650,4 +653,78 @@ func (s *mcpServiceService) GetMCPServiceResources(
 	}
 
 	return resources, nil
+}
+
+// UpdateMCPGovernance updates security governance policies on a workspace MCP service (Task 219 / A125).
+func (s *mcpServiceService) UpdateMCPGovernance(
+	ctx context.Context, tenantID uint64, id string, cfg *types.MCPGovernanceConfig,
+) (*types.MCPService, error) {
+	if cfg == nil {
+		cfg = &types.MCPGovernanceConfig{}
+	}
+	if err := mcp.ValidateGovernanceConfig(cfg); err != nil {
+		return nil, err
+	}
+	existing, err := s.mcpServiceRepo.GetByID(ctx, tenantID, id)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get MCP service: %w", err)
+	}
+	if existing == nil {
+		return nil, fmt.Errorf("MCP service not found")
+	}
+	if existing.IsBuiltin {
+		return nil, fmt.Errorf("builtin MCP services cannot have governance modified")
+	}
+	if cfg.PinToolSchemas && len(cfg.PinnedToolHashes) == 0 && existing.GovernanceConfig != nil && len(existing.GovernanceConfig.PinnedToolHashes) > 0 {
+		cfg.PinnedToolHashes = existing.GovernanceConfig.PinnedToolHashes
+		cfg.PinnedSchemaHash = existing.GovernanceConfig.PinnedSchemaHash
+		cfg.PinnedAt = existing.GovernanceConfig.PinnedAt
+	}
+	existing.GovernanceConfig = cfg
+	existing.UpdatedAt = time.Now()
+	if err := s.mcpServiceRepo.Update(ctx, existing); err != nil {
+		return nil, fmt.Errorf("failed to update MCP governance: %w", err)
+	}
+	return existing, nil
+}
+
+// PinMCPServiceSchemas connects to the MCP server, computes canonical SHA-256 digests for all exposed tools,
+// and activates `pin_tool_schemas = true` (Task 219 / A125).
+func (s *mcpServiceService) PinMCPServiceSchemas(
+	ctx context.Context, tenantID uint64, id string,
+) (*types.MCPService, error) {
+	existing, err := s.mcpServiceRepo.GetByID(ctx, tenantID, id)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get MCP service: %w", err)
+	}
+	if existing == nil {
+		return nil, fmt.Errorf("MCP service not found")
+	}
+	if existing.IsBuiltin {
+		return nil, fmt.Errorf("builtin MCP services cannot be pinned")
+	}
+	client, err := s.mcpManager.GetOrCreateClient(ctx, existing)
+	if err != nil {
+		return nil, fmt.Errorf("failed to connect MCP client for schema pinning: %w", err)
+	}
+	tools, err := client.ListTools(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list tools for schema pinning: %w", err)
+	}
+	catHash, perTool := mcp.ComputeCatalogFingerprint(tools)
+	now := time.Now()
+	gov := existing.GovernanceConfig
+	if gov == nil {
+		gov = &types.MCPGovernanceConfig{}
+	}
+	gov.PinToolSchemas = true
+	gov.PinnedSchemaHash = catHash
+	gov.PinnedToolHashes = perTool
+	gov.PinnedAt = &now
+	existing.GovernanceConfig = gov
+	existing.UpdatedAt = now
+	if err := s.mcpServiceRepo.Update(ctx, existing); err != nil {
+		return nil, fmt.Errorf("failed to persist pinned MCP schemas: %w", err)
+	}
+	return existing, nil
 }

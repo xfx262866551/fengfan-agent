@@ -62,12 +62,20 @@ type OfficeAvatarSelfUpdater interface {
 	UpdateSelfAvatar(ctx context.Context, userID, variant string) (string, error)
 }
 
+// OfficeKnockPort 任务220/A126：3D 数字办公室「空间轻协同（敲门轻会话与安全卡片共享）」窄接口。
+type OfficeKnockPort interface {
+	SendKnock(ctx context.Context, pathTenantID uint64, req types.OfficeKnockCreateRequest) (*types.OfficeKnockItem, error)
+	ListInbox(ctx context.Context, pathTenantID uint64) ([]*types.OfficeKnockItem, error)
+	AckKnock(ctx context.Context, pathTenantID uint64, knockID, action string) (*types.OfficeKnockItem, error)
+}
+
 // OfficeCollaborationHandler 暴露实时态势与时间轴。
 type OfficeCollaborationHandler struct {
 	service OfficeCollaborationServicePort
 	stream  OfficeStreamSource
 	weather OfficeWeatherPort
 	avatars OfficeAvatarSelfUpdater
+	knocks  OfficeKnockPort
 }
 
 // NewOfficeCollaborationHandler 构造处理器。
@@ -86,6 +94,12 @@ func (h *OfficeCollaborationHandler) WithWeatherAndAvatar(
 	return h
 }
 
+// WithKnocks 任务220/A126：可选注入空间轻协同敲门服务。
+func (h *OfficeCollaborationHandler) WithKnocks(knocks OfficeKnockPort) *OfficeCollaborationHandler {
+	h.knocks = knocks
+	return h
+}
+
 // writeOfficeError 把服务层错误映射成 HTTP 状态。
 func (h *OfficeCollaborationHandler) writeOfficeError(c *gin.Context, err error) {
 	ctx := c.Request.Context()
@@ -95,6 +109,11 @@ func (h *OfficeCollaborationHandler) writeOfficeError(c *gin.Context, err error)
 		c.Error(apperrors.NewForbiddenError(service.ErrOfficeForbidden.Error()))
 	case errors.Is(err, service.ErrOfficeInvalid):
 		c.Error(apperrors.NewBadRequestError(service.ErrOfficeInvalid.Error()))
+	case errors.Is(err, service.ErrOfficeKnockNotFound):
+		c.Error(apperrors.NewNotFoundError(service.ErrOfficeKnockNotFound.Error()))
+	case errors.Is(err, service.ErrOfficeKnockRateLimited):
+		c.Header("Retry-After", "30")
+		c.Error(apperrors.NewTooManyRequestsError(service.ErrOfficeKnockRateLimited.Error()))
 	default:
 		if appErr, ok := err.(*apperrors.AppError); ok {
 			c.Error(appErr)
@@ -463,4 +482,71 @@ func (h *OfficeCollaborationHandler) UpdateMyAvatar(c *gin.Context) {
 		"success": true,
 		"data":    gin.H{"avatar_variant": saved},
 	})
+}
+
+// SendKnock 任务220/A126：向可见范围内的在线真人同事发送「敲门轻会话」及零信任校验后的知识卡/画布引用。
+func (h *OfficeCollaborationHandler) SendKnock(c *gin.Context) {
+	if h.knocks == nil {
+		c.Error(apperrors.NewInternalServerError("office knock service unavailable"))
+		return
+	}
+	tenantID, ok := officePathTenantID(c)
+	if !ok {
+		c.Error(apperrors.NewBadRequestError("invalid tenant id"))
+		return
+	}
+	var req types.OfficeKnockCreateRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.Error(apperrors.NewBadRequestError(err.Error()))
+		return
+	}
+	created, err := h.knocks.SendKnock(c.Request.Context(), tenantID, req)
+	if err != nil {
+		h.writeOfficeError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{"success": true, "data": created})
+}
+
+// ListKnocksInbox 任务220/A126：查询当前登录员工收到的待响应敲门轻会话卡片。
+func (h *OfficeCollaborationHandler) ListKnocksInbox(c *gin.Context) {
+	if h.knocks == nil {
+		c.JSON(http.StatusOK, gin.H{"success": true, "data": []*types.OfficeKnockItem{}})
+		return
+	}
+	tenantID, ok := officePathTenantID(c)
+	if !ok {
+		c.Error(apperrors.NewBadRequestError("invalid tenant id"))
+		return
+	}
+	items, err := h.knocks.ListInbox(c.Request.Context(), tenantID)
+	if err != nil {
+		h.writeOfficeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": items})
+}
+
+// AckKnock 任务220/A126：接收方接受或忽略一条敲门轻会话邀请。
+func (h *OfficeCollaborationHandler) AckKnock(c *gin.Context) {
+	if h.knocks == nil {
+		c.Error(apperrors.NewInternalServerError("office knock service unavailable"))
+		return
+	}
+	tenantID, ok := officePathTenantID(c)
+	if !ok {
+		c.Error(apperrors.NewBadRequestError("invalid tenant id"))
+		return
+	}
+	var req types.OfficeKnockAckRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.Error(apperrors.NewBadRequestError(err.Error()))
+		return
+	}
+	updated, err := h.knocks.AckKnock(c.Request.Context(), tenantID, c.Param("knock_id"), req.Action)
+	if err != nil {
+		h.writeOfficeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": updated})
 }

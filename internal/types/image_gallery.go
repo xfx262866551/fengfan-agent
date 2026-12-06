@@ -126,11 +126,12 @@ type ImageAssetQuery struct {
 	IsEnabled *bool
 	// KnowledgeIDs, when non-empty, restricts to images owned by these
 	// knowledge items.
-	KnowledgeIDs []string
-	SortField    ImageAssetField
-	SortDesc     bool
-	Offset       int
-	Limit        int
+	KnowledgeIDs        []string
+	ExcludeKnowledgeIDs []string
+	SortField           ImageAssetField
+	SortDesc            bool
+	Offset              int
+	Limit               int
 }
 
 // ImageAssetRow is one de-duplicated image as the repository returns it: a

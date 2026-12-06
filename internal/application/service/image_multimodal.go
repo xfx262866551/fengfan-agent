@@ -54,12 +54,18 @@ const (
 		"</instructions>"
 )
 
-func buildVLMCaptionPrompt(ctx context.Context, cfg types.VLMConfig) string {
+func buildVLMCaptionPrompt(ctx context.Context, cfg types.VLMConfig, sourceType ...string) string {
 	language := strings.TrimSpace(cfg.DescriptionLanguage)
 	if language == "" {
 		language = types.LanguageNameFromContext(ctx)
 	}
 	prompt := fmt.Sprintf("Provide a brief and concise description of the main content of the image in %s.", language)
+	if len(sourceType) > 0 && sourceType[0] == "pdf_chart_figure" {
+		prompt = fmt.Sprintf(
+			"Summarize this chart, diagram, or figure in %s, explicitly listing its title, axes/categories, key numerical metrics, and main trend or structural relationships for search indexing.",
+			language,
+		)
+	}
 	return types.AppendCustomPromptInstructions(prompt, cfg.CustomInstructions, "image_description")
 }
 
@@ -536,6 +542,10 @@ func (s *ImageMultimodalService) processImage(
 // knowledge base that does not use them pays neither prompt length nor a
 // chance of answer drift.
 func buildImageAttrsPrompt(ctx context.Context, cfg types.VLMConfig, onDemand bool) string {
+	return buildImageAttrsPromptWithSource(ctx, cfg, onDemand, "")
+}
+
+func buildImageAttrsPromptWithSource(ctx context.Context, cfg types.VLMConfig, onDemand bool, sourceType string) string {
 	language := strings.TrimSpace(cfg.DescriptionLanguage)
 	if language == "" {
 		language = types.LanguageNameFromContext(ctx)
@@ -561,6 +571,9 @@ func buildImageAttrsPrompt(ctx context.Context, cfg types.VLMConfig, onDemand bo
 			continue
 		}
 		fmt.Fprintf(&b, "- %s: %s\n", spec.Name, spec.Question)
+	}
+	if strings.EqualFold(strings.TrimSpace(sourceType), "pdf_chart_figure") {
+		b.WriteString("- For charts, statistical plots, or architecture diagrams, include chart type, axes/legend metrics, and key extreme values or topology in DESCRIPTION.\n")
 	}
 	b.WriteString("- Output only those lines. No preamble, no summary, no extra commentary.\n")
 	return types.AppendCustomPromptInstructions(b.String(), cfg.CustomInstructions, "image_description")

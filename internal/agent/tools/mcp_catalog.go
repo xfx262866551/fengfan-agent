@@ -14,6 +14,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/agent/approval"
 	"github.com/Tencent/WeKnora/internal/agent/policy"
+	"github.com/Tencent/WeKnora/internal/mcp"
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
@@ -212,6 +213,9 @@ func newMCPCatalog(
 	c.oauthPrincipal = types.MCPOAuthPrincipalFromContext(ctx).StorageID()
 	for _, service := range services {
 		if service == nil || !service.Enabled || service.ID == "" {
+			continue
+		}
+		if err := mcp.CheckCallerAuthorization(ctx, service); err != nil {
 			continue
 		}
 		if _, exists := c.servers[service.ID]; !exists {
@@ -694,6 +698,12 @@ func (t *MCPDiscoverTool) Execute(ctx context.Context, raw json.RawMessage) (*ty
 			return mcpDiscoveryFailure(fmt.Errorf("list_servers accepts only cursor and limit"), "error")
 		}
 		for id, entry := range t.catalog.servers {
+			entry.mu.Lock()
+			svc := entry.service
+			entry.mu.Unlock()
+			if err := mcp.CheckCallerAuthorization(ctx, svc); err != nil {
+				continue
+			}
 			row := entry.summary(id)
 			if row.Instructions != "" {
 				page.Notice = mcpExternalDataNotice

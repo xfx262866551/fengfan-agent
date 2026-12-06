@@ -29,8 +29,12 @@ type boundary struct {
 }
 
 var (
-	chineseSubSectionRe   = regexp.MustCompile(`^第[ \t]*[一二三四五六七八九十百千零〇0-9]+[ \t]*(?:节|節)`)
-	chineseClausePrefixRe = regexp.MustCompile(`^(第[ \t]*[一二三四五六七八九十百千零〇0-9]+[ \t]*(?:条|條))`)
+	chineseChapterPrefixRe      = regexp.MustCompile(`^(第[ \t]*[一二三四五六七八九十百千零〇0-9]+[ \t]*(?:章|部分|篇))`)
+	chineseSubSectionRe         = regexp.MustCompile(`^(第[ \t]*[一二三四五六七八九十百千零〇0-9]+[ \t]*(?:节|節))`)
+	chineseClausePrefixRe       = regexp.MustCompile(`^(第[ \t]*[一二三四五六七八九十百千零〇0-9]+[ \t]*(?:条|條))`)
+	chineseSubClausePrefixRe    = regexp.MustCompile(`^(第[ \t]*[一二三四五六七八九十百千零〇0-9]+[ \t]*款)`)
+	chineseMajorOutlinePrefixRe = regexp.MustCompile(`^([一二三四五六七八九十百千]+[、.])`)
+	chineseMinorOutlinePrefixRe = regexp.MustCompile(`^([（(][一二三四五六七八九十百千0-9]+[）)])`)
 )
 
 const maxPromotedHeadingRunes = 50
@@ -40,11 +44,30 @@ func classifyChapterHeading(line string) (int, string) {
 	text := promotableHeadingText(line)
 	if IsChineseSectionHeading(line) {
 		if strings.HasPrefix(trimmed, "（") || strings.HasPrefix(trimmed, "(") {
+			if text != "" {
+				return 5, text
+			}
+			if m := chineseMinorOutlinePrefixRe.FindStringSubmatch(trimmed); len(m) >= 2 {
+				return 5, m[1]
+			}
+			return 5, ""
+		}
+		if text != "" {
 			return 4, text
 		}
-		return 3, text
+		if m := chineseMajorOutlinePrefixRe.FindStringSubmatch(trimmed); len(m) >= 2 {
+			return 4, m[1]
+		}
+		return 4, ""
 	}
 	if ChineseChapterPattern.MatchString(line) {
+		if m := chineseSubClausePrefixRe.FindStringSubmatch(trimmed); len(m) >= 2 {
+			subClauseTag := strings.Join(strings.Fields(m[1]), "")
+			if text != "" {
+				return 5, text
+			}
+			return 5, subClauseTag
+		}
 		if m := chineseClausePrefixRe.FindStringSubmatch(trimmed); len(m) >= 2 {
 			// 提取内联条款号（如“第十二条 单笔采购预算在...” -> “第十二条”），避免因句号被丢弃导致长条款跨块丢失条号面包屑
 			clauseTag := strings.Join(strings.Fields(m[1]), "")
@@ -53,8 +76,14 @@ func classifyChapterHeading(line string) (int, string) {
 			}
 			return 3, clauseTag
 		}
-		if chineseSubSectionRe.MatchString(trimmed) {
-			return 2, text
+		if m := chineseSubSectionRe.FindStringSubmatch(trimmed); len(m) >= 2 {
+			if text != "" {
+				return 2, text
+			}
+			return 2, strings.Join(strings.Fields(m[1]), "")
+		}
+		if m := chineseChapterPrefixRe.FindStringSubmatch(trimmed); len(m) >= 2 && text == "" {
+			return 1, strings.Join(strings.Fields(m[1]), "")
 		}
 	}
 	return 1, text
@@ -97,30 +126,33 @@ func promotableHeadingText(line string) string {
 }
 
 func heuristicContextHeaderAt(bounds []boundary, chunkStart int) string {
-	var h1, h2, h3, h4 string
+	var h1, h2, h3, h4, h5 string
 	for _, b := range bounds {
 		if b.runeStart > chunkStart {
 			break
 		}
-		if b.headingText == "" {
+		if b.headingLevel <= 0 || b.headingText == "" {
 			continue
 		}
 		switch b.headingLevel {
 		case 1:
 			h1 = b.headingText
-			h2, h3, h4 = "", "", ""
+			h2, h3, h4, h5 = "", "", "", ""
 		case 2:
 			h2 = b.headingText
-			h3, h4 = "", ""
+			h3, h4, h5 = "", "", ""
 		case 3:
 			h3 = b.headingText
-			h4 = ""
+			h4, h5 = "", ""
 		case 4:
 			h4 = b.headingText
+			h5 = ""
+		case 5:
+			h5 = b.headingText
 		}
 	}
-	parts := make([]string, 0, 4)
-	for _, p := range []string{h1, h2, h3, h4} {
+	parts := make([]string, 0, 5)
+	for _, p := range []string{h1, h2, h3, h4, h5} {
 		if p != "" {
 			parts = append(parts, p)
 		}

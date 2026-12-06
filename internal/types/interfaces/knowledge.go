@@ -10,6 +10,12 @@ import (
 	"github.com/hibiken/asynq"
 )
 
+// DocumentACLGuard is a narrow optional capability implemented by KnowledgeService
+// to enforce per-document fine-grained ACL narrowing (`kb_document_acl_rules`, Task 218 / A124).
+type DocumentACLGuard interface {
+	CheckDocumentACL(ctx context.Context, kbID, knowledgeID string) error
+}
+
 // KnowledgeService defines the interface for knowledge services.
 type KnowledgeService interface {
 	// ReplaceKnowledgeFromDataSource atomically retires the previous row and inserts

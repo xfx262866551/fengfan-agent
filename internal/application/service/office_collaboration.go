@@ -436,6 +436,25 @@ func (s *OfficeCollaborationService) visibleMembers(
 	}
 }
 
+// FindVisibleHumanMember verifies whether `targetUserID` is an active human colleague inside `scope` (Task 220 / A126).
+func (s *OfficeCollaborationService) FindVisibleHumanMember(
+	ctx context.Context, scope *OfficeScope, targetUserID string,
+) (*types.TenantMember, error) {
+	if s == nil || scope == nil || scope.Unassigned || strings.TrimSpace(targetUserID) == "" {
+		return nil, ErrOfficeForbidden
+	}
+	members, err := s.visibleMembers(ctx, scope)
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range members {
+		if m != nil && m.Status == types.TenantMemberStatusActive && m.UserID == targetUserID {
+			return m, nil
+		}
+	}
+	return nil, ErrOfficeForbidden
+}
+
 func presenceScopeCacheKey(scope *OfficeScope) (string, bool) {
 	if scope == nil || scope.Unassigned {
 		return "", false

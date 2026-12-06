@@ -127,7 +127,65 @@
                 {{ t('chat.canvas.dataView.exportCsv') }}
               </t-button>
             </div>
-            <pre v-else-if="canvas.content.kind === 'text'" class="canvas-text">{{ canvas.content.data }}</pre>
+            <div v-else-if="canvas.content.kind === 'text'" class="canvas-doc-editor-wrap">
+              <div class="canvas-doc-toolbar">
+                <div class="canvas-doc-toolbar__left">
+                  <t-button
+                    size="small"
+                    :variant="isEditingDoc ? 'base' : 'outline'"
+                    :theme="isEditingDoc ? 'primary' : 'default'"
+                    @click="toggleDocEdit"
+                  >
+                    {{ isEditingDoc ? t('officeCollaboration.drawer.knock.canvasEditing') : t('officeCollaboration.drawer.knock.canvasEditBtn') }}
+                  </t-button>
+                  <t-button
+                    v-if="canShowRevisionDiff"
+                    size="small"
+                    :variant="showRevisionDiff ? 'base' : 'outline'"
+                    :theme="showRevisionDiff ? 'primary' : 'default'"
+                    @click="showRevisionDiff = !showRevisionDiff"
+                  >
+                    {{ t('officeCollaboration.drawer.knock.canvasDiffBtn') }}
+                  </t-button>
+                  <span v-if="showRevisionDiff" class="canvas-diff-stats">
+                    <span class="is-add">+{{ revisionDiffStats.added }}</span>
+                    <span class="is-del">-{{ revisionDiffStats.deleted }}</span>
+                  </span>
+                </div>
+                <div v-if="isEditingDoc" class="canvas-doc-toolbar__right">
+                  <t-button size="small" variant="text" @click="cancelDocEdit">
+                    {{ t('officeCollaboration.drawer.knock.canvasCancelBtn') }}
+                  </t-button>
+                  <t-button
+                    size="small"
+                    theme="primary"
+                    :disabled="docDraftText === canvas.content.data"
+                    @click="saveDocRevisionAsNewVersion"
+                  >
+                    {{ t('officeCollaboration.drawer.knock.canvasSaveVersionBtn') }}
+                  </t-button>
+                </div>
+              </div>
+
+              <div v-if="showRevisionDiff && canShowRevisionDiff" class="canvas-diff-view" role="region" :aria-label="t('officeCollaboration.drawer.knock.canvasDiffBtn')">
+                <div
+                  v-for="(line, lIdx) in revisionDiffLines"
+                  :key="lIdx"
+                  class="canvas-diff-line"
+                  :class="`is-${line.type}`"
+                >
+                  <span class="canvas-diff-prefix">{{ line.type === 'add' ? '+' : line.type === 'del' ? '-' : ' ' }}</span>
+                  <span class="canvas-diff-content">{{ line.text || ' ' }}</span>
+                </div>
+              </div>
+              <textarea
+                v-else-if="isEditingDoc"
+                v-model="docDraftText"
+                class="canvas-editor-textarea"
+                spellcheck="false"
+              />
+              <pre v-else class="canvas-text">{{ canvas.content.data }}</pre>
+            </div>
             <iframe v-else-if="canvas.content.kind === 'webpage'" class="canvas-webpage"
                 :src="safeWebpageSrc" :title="canvas.content.title"
                 referrerpolicy="no-referrer" sandbox="allow-scripts allow-forms" />
@@ -176,6 +234,7 @@ import { getEnterpriseCopy } from '@/i18n/enterpriseOverrides'
 import { shouldShowWorkflowGate } from '@/utils/canvasGate'
 import { buildCanvasImageTarget, createCanvasImageLoader, isDirectDisplayImageUrl, resolveCanvasImageUrl } from '@/utils/protectedImageLoader'
 import { normalizeSafeExternalHttpUrl } from '@/utils/canvasSafeUrl'
+import { diffWikiLines } from '@/utils/wikiLineDiff'
 
 const { t, locale } = useI18n()
 const canvas = useChatCanvasStore()
@@ -343,6 +402,93 @@ function handleImageError() {
 }
 
 const title = computed(() => canvas.content?.title ?? '')
+
+// ---- 任务219/A125：公文/Markdown 产物在线修订与行级差异对比（复用 diffWikiLines） ----
+const isEditingDoc = ref(false)
+const showRevisionDiff = ref(false)
+const docDraftText = ref('')
+
+watch(
+  () => [canvas.currentVersionId, canvas.content?.data, canvas.content?.kind] as const,
+  ([_verId, data, kind]) => {
+    isEditingDoc.value = false
+    showRevisionDiff.value = false
+    docDraftText.value = kind === 'text' ? String(data ?? '') : ''
+  },
+  { immediate: true },
+)
+
+const previousComparableText = computed<string | null>(() => {
+  if (canvas.content?.kind !== 'text') return null
+  if (isEditingDoc.value) {
+    return canvas.content.data
+  }
+  const validTextVersions = canvas.versions.filter((v) => v.kind === 'text' && !v.contentCleared)
+  if (validTextVersions.length < 2) return null
+  const activeIdx = canvas.currentVersionId
+    ? validTextVersions.findIndex((v) => v.id === canvas.currentVersionId)
+    : validTextVersions.length - 1
+  if (activeIdx <= 0) return null
+  return validTextVersions[activeIdx - 1].data
+})
+
+const canShowRevisionDiff = computed(() => previousComparableText.value !== null)
+
+const revisionDiffLines = computed(() => {
+  const base = previousComparableText.value
+  if (base === null || canvas.content?.kind !== 'text') return []
+  const target = isEditingDoc.value ? docDraftText.value : canvas.content.data
+  return diffWikiLines(base, target)
+})
+
+const revisionDiffStats = computed(() => {
+  let added = 0
+  let deleted = 0
+  for (const row of revisionDiffLines.value) {
+    if (row.type === 'add') added++
+    else if (row.type === 'del') deleted++
+  }
+  return { added, deleted }
+})
+
+function toggleDocEdit() {
+  if (!canvas.content || canvas.content.kind !== 'text') return
+  if (isEditingDoc.value) {
+    cancelDocEdit()
+    return
+  }
+  docDraftText.value = canvas.content.data
+  isEditingDoc.value = true
+}
+
+function cancelDocEdit() {
+  docDraftText.value = canvas.content?.data ?? ''
+  isEditingDoc.value = false
+  showRevisionDiff.value = false
+}
+
+function saveDocRevisionAsNewVersion() {
+  const cur = canvas.content
+  if (!cur || cur.kind !== 'text') return
+  if (docDraftText.value === cur.data) {
+    isEditingDoc.value = false
+    return
+  }
+  // Security invariant: editing an approved/in_review workflow document resets it to unsubmitted draft
+  // so human approval gate cannot be bypassed via client-side edits.
+  const hadWorkflow = Boolean(cur.workflowId || cur.workflowStatus || cur.docType)
+  canvas.openWith({
+    kind: 'text',
+    title: cur.title,
+    data: docDraftText.value,
+    docType: cur.docType,
+    workflowId: undefined,
+    workflowStatus: hadWorkflow ? 'draft' : undefined,
+  })
+  isEditingDoc.value = false
+  showRevisionDiff.value = false
+  MessagePlugin.success(t('officeCollaboration.drawer.knock.canvasSavedToast'))
+}
 
 /** 版本回看中 = 当前激活版本不是最新一个。 */
 const isLatestActive = computed(() => {
@@ -751,6 +897,96 @@ function stopResize() {
   width: 100%;
   border: 0;
   background: #fff;
+}
+
+.canvas-doc-editor-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.canvas-doc-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--td-component-stroke);
+  background: var(--td-bg-color-secondarycontainer);
+  flex-shrink: 0;
+
+  &__left,
+  &__right {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+}
+
+.canvas-diff-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--app-text-xs);
+  font-weight: 600;
+
+  .is-add { color: var(--td-success-color); }
+  .is-del { color: var(--td-error-color); }
+}
+
+.canvas-editor-textarea {
+  flex: 1;
+  width: 100%;
+  min-height: 260px;
+  padding: 14px 16px;
+  border: 0;
+  outline: none;
+  resize: none;
+  font-family: var(--td-font-family-code, monospace);
+  font-size: var(--app-text-sm);
+  line-height: 1.65;
+  color: var(--td-text-color-primary);
+  background: var(--td-bg-color-container);
+}
+
+.canvas-diff-view {
+  flex: 1;
+  overflow: auto;
+  padding: 8px 0;
+  font-family: var(--td-font-family-code, monospace);
+  font-size: var(--app-text-xs);
+  line-height: 1.6;
+  background: var(--td-bg-color-container);
+}
+
+.canvas-diff-line {
+  display: flex;
+  padding: 1px 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+
+  &.is-add {
+    background: rgba(43, 164, 113, 0.12);
+    color: var(--td-text-color-primary);
+  }
+  &.is-del {
+    background: rgba(213, 73, 65, 0.12);
+    color: var(--td-text-color-secondary);
+    text-decoration: line-through;
+  }
+}
+
+.canvas-diff-prefix {
+  width: 18px;
+  flex-shrink: 0;
+  user-select: none;
+  font-weight: 600;
+}
+
+.canvas-diff-content {
+  flex: 1;
+  min-width: 0;
 }
 
 .canvas-image-wrap {

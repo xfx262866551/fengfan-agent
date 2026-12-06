@@ -299,6 +299,9 @@ type SearchParams struct {
 	// truncating to MatchCount. Only the hybrid-search API reads it; internal
 	// callers rerank on their own.
 	Rerank *RerankOptions `json:"rerank,omitempty"`
+	// EnableAgenticRAG opts into parallel compound query decomposition (<=3) and
+	// at most 1-hop post-retrieval corrective follow-up (Task 218 / A124).
+	EnableAgenticRAG bool `json:"enable_agentic_rag,omitempty"`
 }
 
 // Value implements the driver.Valuer interface, used to convert SearchResult to database value

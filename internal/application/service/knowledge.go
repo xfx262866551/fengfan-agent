@@ -86,6 +86,8 @@ type knowledgeService struct {
 	audit       interfaces.AuditLogService
 	// userQuotaSvc 个人库按人额度（任务36/A36）；nil = 不做个人记账。
 	userQuotaSvc UserStorageQuotaService
+	// docACLChecker 任务218/A124：文档级细粒度 ACL 读守卫（nil = 未接线）。
+	docACLChecker DocumentACLChecker
 
 	// In-memory transfer progress fallbacks for Lite / Desktop mode (no Redis)
 	memKBCloneProgress       sync.Map // taskID -> memProgressEntry[types.KBCloneProgress]
@@ -625,6 +627,15 @@ func (s *knowledgeService) GetKnowledgeByID(ctx context.Context, id string) (*ty
 		})
 		return nil, err
 	}
+	if s.docACLChecker != nil && knowledge != nil {
+		allowed, aclErr := s.docACLChecker.CanCallerReadKnowledge(ctx, knowledge.KnowledgeBaseID, knowledge.ID)
+		if aclErr != nil {
+			return nil, aclErr
+		}
+		if !allowed {
+			return nil, werrors.NewForbiddenError("document access restricted by ACL policy")
+		}
+	}
 
 	// Load tags for this knowledge
 	tagMap, err := s.repo.GetKnowledgeTags(ctx, []string{knowledge.ID})
@@ -641,6 +652,76 @@ func (s *knowledgeService) GetKnowledgeByID(ctx context.Context, id string) (*ty
 // GetKnowledgeByIDOnly retrieves knowledge by ID without tenant filter (for permission resolution).
 func (s *knowledgeService) GetKnowledgeByIDOnly(ctx context.Context, id string) (*types.Knowledge, error) {
 	return s.repo.GetKnowledgeByIDOnly(ctx, id)
+}
+
+func (s *knowledgeService) WireDocumentACLChecker(checker DocumentACLChecker) {
+	if s != nil {
+		s.docACLChecker = checker
+	}
+}
+
+// CheckDocumentACL implements interfaces.DocumentACLGuard for Agent tools, chunk handlers, and file preview.
+func (s *knowledgeService) CheckDocumentACL(ctx context.Context, kbID, knowledgeID string) error {
+	if s == nil || s.docACLChecker == nil || kbID == "" || knowledgeID == "" {
+		return nil
+	}
+	allowed, err := s.docACLChecker.CanCallerReadKnowledge(ctx, kbID, knowledgeID)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return werrors.NewForbiddenError("document access restricted by ACL policy")
+	}
+	return nil
+}
+
+func (s *knowledgeService) filterKnowledgeSliceByACL(ctx context.Context, rows []*types.Knowledge) ([]*types.Knowledge, int, error) {
+	if s == nil || s.docACLChecker == nil || len(rows) == 0 || types.IsKBAdminMaintenanceScope(ctx) {
+		return rows, 0, nil
+	}
+	kbSet := make(map[string]struct{}, len(rows))
+	kbIDs := make([]string, 0, len(rows))
+	for _, k := range rows {
+		if k != nil && k.KnowledgeBaseID != "" {
+			if _, ok := kbSet[k.KnowledgeBaseID]; !ok {
+				kbSet[k.KnowledgeBaseID] = struct{}{}
+				kbIDs = append(kbIDs, k.KnowledgeBaseID)
+			}
+		}
+	}
+	if len(kbIDs) == 0 {
+		return rows, 0, nil
+	}
+	denied, err := s.docACLChecker.DeniedKnowledgeIDsForCaller(ctx, kbIDs)
+	if err != nil {
+		return nil, 0, err
+	}
+	if len(denied) == 0 {
+		return rows, 0, nil
+	}
+	deniedSet := make(map[string]struct{}, len(denied))
+	for _, id := range denied {
+		deniedSet[id] = struct{}{}
+	}
+	filtered := make([]*types.Knowledge, 0, len(rows))
+	dropped := 0
+	for _, k := range rows {
+		if k == nil {
+			continue
+		}
+		if _, blocked := deniedSet[k.ID]; blocked {
+			dropped++
+			continue
+		}
+		filtered = append(filtered, k)
+	}
+	return filtered, dropped, nil
+}
+
+func WireKnowledgeServiceDocumentACL(svc interfaces.KnowledgeService, checker DocumentACLChecker) {
+	if w, ok := svc.(DocumentACLWirable); ok {
+		w.WireDocumentACLChecker(checker)
+	}
 }
 
 // GetOwningKBCreatorID walks knowledge_id -> kb_id -> KB.CreatorID for
@@ -678,17 +759,38 @@ func (s *knowledgeService) GetOwningKBCreatorID(ctx context.Context, knowledgeID
 func (s *knowledgeService) ListKnowledgeByKnowledgeBaseID(ctx context.Context,
 	kbID string,
 ) ([]*types.Knowledge, error) {
-	return s.repo.ListKnowledgeByKnowledgeBaseID(ctx, ctx.Value(types.TenantIDContextKey).(uint64), kbID)
+	rows, err := s.repo.ListKnowledgeByKnowledgeBaseID(ctx, ctx.Value(types.TenantIDContextKey).(uint64), kbID)
+	if err != nil {
+		return nil, err
+	}
+	filtered, _, aclErr := s.filterKnowledgeSliceByACL(ctx, rows)
+	if aclErr != nil {
+		return nil, aclErr
+	}
+	return filtered, nil
 }
 
 // ListPagedKnowledgeByKnowledgeBaseID returns paginated knowledge entries in a knowledge base
 func (s *knowledgeService) ListPagedKnowledgeByKnowledgeBaseID(ctx context.Context,
 	kbID string, page *types.Pagination, filter types.KnowledgeListFilter,
 ) (*types.PageResult, error) {
+	if s.docACLChecker != nil {
+		denied, aclErr := s.docACLChecker.DeniedKnowledgeIDsForCaller(ctx, []string{kbID})
+		if aclErr != nil {
+			return nil, aclErr
+		}
+		if len(denied) > 0 {
+			filter.ExcludeKnowledgeIDs = append(append([]string(nil), filter.ExcludeKnowledgeIDs...), denied...)
+		}
+	}
 	knowledges, total, err := s.repo.ListPagedKnowledgeByKnowledgeBaseID(ctx,
 		ctx.Value(types.TenantIDContextKey).(uint64), kbID, page, filter)
 	if err != nil {
 		return nil, err
+	}
+	knowledges, _, aclErr := s.filterKnowledgeSliceByACL(ctx, knowledges)
+	if aclErr != nil {
+		return nil, aclErr
 	}
 
 	// Batch load tags for all knowledge entries
@@ -719,7 +821,15 @@ func (s *knowledgeService) ListPagedKnowledgeByKnowledgeBaseID(ctx context.Conte
 func (s *knowledgeService) ListKnowledgeFolderTree(ctx context.Context,
 	kbID string,
 ) (*types.KnowledgeFolderTree, error) {
-	counts, err := s.repo.ListKnowledgeFolderCounts(ctx,
+	queryCtx := ctx
+	if s.docACLChecker != nil {
+		denied, aclErr := s.docACLChecker.DeniedKnowledgeIDsForCaller(ctx, []string{kbID})
+		if aclErr != nil {
+			return nil, aclErr
+		}
+		queryCtx = types.WithExcludedKnowledgeIDs(ctx, denied)
+	}
+	counts, err := s.repo.ListKnowledgeFolderCounts(queryCtx,
 		ctx.Value(types.TenantIDContextKey).(uint64), kbID)
 	if err != nil {
 		return nil, err
@@ -832,6 +942,9 @@ func (s *knowledgeService) GetKnowledgeFile(ctx context.Context, id string) (io.
 	if err != nil {
 		return nil, "", err
 	}
+	if aclErr := s.CheckDocumentACL(ctx, knowledge.KnowledgeBaseID, knowledge.ID); aclErr != nil {
+		return nil, "", aclErr
+	}
 
 	// Manual knowledge stores content in Metadata — stream it directly as a .md file.
 	if knowledge.IsManual() {
@@ -942,14 +1055,23 @@ func sameExpiry(a, b *time.Time) bool {
 	return a.Truncate(time.Second).Equal(b.Truncate(time.Second))
 }
 
-// GetKnowledgeBatch retrieves multiple knowledge entries by their IDs
+// GetKnowledgeBatch retrieves multiple knowledge entries by their IDs, filtering out any restricted documents
+// denied to the caller when DocumentACLChecker is wired.
 func (s *knowledgeService) GetKnowledgeBatch(ctx context.Context,
 	tenantID uint64, ids []string,
 ) ([]*types.Knowledge, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	return s.repo.GetKnowledgeBatch(ctx, tenantID, ids)
+	rows, err := s.repo.GetKnowledgeBatch(ctx, tenantID, ids)
+	if err != nil {
+		return nil, err
+	}
+	filtered, _, aclErr := s.filterKnowledgeSliceByACL(ctx, rows)
+	if aclErr != nil {
+		return nil, aclErr
+	}
+	return filtered, nil
 }
 
 // GetKnowledgeBatchWithSharedAccess retrieves knowledge by IDs, including items from shared KBs the user has access to.
@@ -973,8 +1095,10 @@ func (s *knowledgeService) GetKnowledgeBatchWithSharedAccess(ctx context.Context
 		}
 		allowed, err := permissions.Check(k.KnowledgeBaseID, k.TenantID, types.OrgRoleViewer)
 		if err == nil && allowed {
-			ownList = append(ownList, k)
-			foundSet[k.ID] = true
+			if aclErr := s.CheckDocumentACL(ctx, k.KnowledgeBaseID, k.ID); aclErr == nil {
+				ownList = append(ownList, k)
+				foundSet[k.ID] = true
+			}
 		}
 	}
 	for _, k := range rows {
@@ -1250,7 +1374,29 @@ func (s *knowledgeService) SearchKnowledge(ctx context.Context, keyword string, 
 	if len(scopes) == 0 {
 		return nil, false, 0, nil
 	}
-	return s.repo.SearchKnowledgeInScopes(ctx, scopes, keyword, offset, limit, fileTypes)
+	searchCtx := ctx
+	if s.docACLChecker != nil {
+		scopeKBs := make([]string, 0, len(scopes))
+		for _, sc := range scopes {
+			if sc.KBID != "" {
+				scopeKBs = append(scopeKBs, sc.KBID)
+			}
+		}
+		denied, aclErr := s.docACLChecker.DeniedKnowledgeIDsForCaller(ctx, scopeKBs)
+		if aclErr != nil {
+			return nil, false, 0, aclErr
+		}
+		searchCtx = types.WithExcludedKnowledgeIDs(ctx, denied)
+	}
+	rows, hasMore, total, err := s.repo.SearchKnowledgeInScopes(searchCtx, scopes, keyword, offset, limit, fileTypes)
+	if err != nil {
+		return nil, false, 0, err
+	}
+	filtered, _, aclErr := s.filterKnowledgeSliceByACL(ctx, rows)
+	if aclErr != nil {
+		return nil, false, 0, aclErr
+	}
+	return filtered, hasMore, total, nil
 }
 
 // SearchKnowledgeForScopes searches knowledge within the given scopes (e.g. for shared agent context).
@@ -1258,5 +1404,27 @@ func (s *knowledgeService) SearchKnowledgeForScopes(ctx context.Context, scopes 
 	if len(scopes) == 0 {
 		return nil, false, 0, nil
 	}
-	return s.repo.SearchKnowledgeInScopes(ctx, scopes, keyword, offset, limit, fileTypes)
+	searchCtx := ctx
+	if s.docACLChecker != nil {
+		scopeKBs := make([]string, 0, len(scopes))
+		for _, sc := range scopes {
+			if sc.KBID != "" {
+				scopeKBs = append(scopeKBs, sc.KBID)
+			}
+		}
+		denied, aclErr := s.docACLChecker.DeniedKnowledgeIDsForCaller(ctx, scopeKBs)
+		if aclErr != nil {
+			return nil, false, 0, aclErr
+		}
+		searchCtx = types.WithExcludedKnowledgeIDs(ctx, denied)
+	}
+	rows, hasMore, total, err := s.repo.SearchKnowledgeInScopes(searchCtx, scopes, keyword, offset, limit, fileTypes)
+	if err != nil {
+		return nil, false, 0, err
+	}
+	filtered, _, aclErr := s.filterKnowledgeSliceByACL(ctx, rows)
+	if aclErr != nil {
+		return nil, false, 0, aclErr
+	}
+	return filtered, hasMore, total, nil
 }
