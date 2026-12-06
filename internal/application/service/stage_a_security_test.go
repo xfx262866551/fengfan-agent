@@ -284,10 +284,12 @@ func TestStageALogoutMarksRevocationStoreAndSameSecondReloginClearsIt(t *testing
 	require.NoError(t, svc.Logout(ctx, acc1))
 	assert.True(t, revStore.IsRevoked(ctx, u.ID, time.Now().Unix()))
 
-	// Immediate re-login within the same Unix second clears ephemeral watermark so new token validates!
+	// Immediate re-login within the same Unix second mints a monotonic post-logout iat_ns token:
+	// pre-logout acc1 stays permanently revoked while fresh acc2 validates immediately!
 	acc2, _, err := svc.GenerateTokens(ctx, u)
 	require.NoError(t, err)
-	assert.False(t, revStore.IsRevoked(ctx, u.ID, time.Now().Unix()))
+	_, _, errOld := svc.ValidateToken(ctx, acc1)
+	require.Error(t, errOld, "pre-logout token acc1 must stay revoked after re-login")
 	validatedUser, _, err := svc.ValidateToken(ctx, acc2)
 	require.NoError(t, err)
 	assert.Equal(t, u.ID, validatedUser.ID)

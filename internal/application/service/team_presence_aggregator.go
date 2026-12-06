@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"sort"
 	"strings"
 	"sync"
@@ -11,6 +12,8 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
 )
 
 // 任务180/A91：团队实时工作态势聚合器（design D5）。
@@ -109,7 +112,22 @@ func (s *PresenceSubscriber) closeOnce() {
 	close(s.Ch)
 }
 
-// TeamPresenceAggregator 聚合团队实时态势与脱敏时间轴。
+const presencePubSubChannel = "weknora:office:presence:v1"
+
+type presenceClusterMessage struct {
+	Origin     string                        `json:"origin"`
+	Kind       string                        `json:"kind"` // report | touch | notify | org_changed
+	TenantID   uint64                        `json:"tenant_id,omitempty"`
+	UserID     string                        `json:"user_id,omitempty"`
+	Status     types.OfficePresenceStatus    `json:"status,omitempty"`
+	EventKind  types.OfficePresenceEventKind `json:"event_kind,omitempty"`
+	TopicLabel string                        `json:"topic_label,omitempty"`
+	Outcome    string                        `json:"outcome,omitempty"`
+	OrgVersion uint64                        `json:"org_version,omitempty"`
+	AtUnixNano int64                         `json:"at_ns,omitempty"`
+}
+
+// TeamPresenceAggregator 聚合团队实时态势与脱敏时间轴（任务215/A121：支持 Redis Pub/Sub 多副本同步）。
 type TeamPresenceAggregator struct {
 	mu        sync.RWMutex
 	entries   map[string]*presenceEntry
@@ -121,9 +139,14 @@ type TeamPresenceAggregator struct {
 	now func() time.Time
 	// orgVersion 单调递增，组织/成员变更时推进（任务184/A95）。
 	orgVersion atomic.Uint64
+	// stateSeq 单调递增，任何工作态/在线活跃度/订阅/通知变更时推进，供快照合并缓存精准失效。
+	stateSeq atomic.Uint64
 	// lastSeen 记录人类员工最近活跃请求时间；每用户 60s 最多写一次。
-	lastSeen map[string]time.Time
-	seq      uint64
+	lastSeen   map[string]time.Time
+	seq        uint64
+	instanceID string
+	redis      *redis.Client
+	bridgeOnce sync.Once
 }
 
 // NewTeamPresenceAggregatorForContainer 构造聚合器（容器用；无外部依赖）。
@@ -135,6 +158,149 @@ func NewTeamPresenceAggregatorForContainer() *TeamPresenceAggregator {
 		subscriberCount: make(map[string]int),
 		lastSeen:        make(map[string]time.Time),
 		now:             time.Now,
+		instanceID:      uuid.NewString(),
+	}
+}
+
+// SetRedisClient 注入可选 Redis 客户端以启用多副本实时态势同步（Lite 模式下 nil 无损退化为单机）。
+func (a *TeamPresenceAggregator) SetRedisClient(rdb *redis.Client) {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	a.redis = rdb
+	if a.instanceID == "" {
+		a.instanceID = uuid.NewString()
+	}
+	a.mu.Unlock()
+}
+
+// StartRedisBridge 启动跨副本 Pub/Sub 监听协程，直到 ctx 取消自动退出。
+func (a *TeamPresenceAggregator) StartRedisBridge(ctx context.Context) {
+	if a == nil {
+		return
+	}
+	a.mu.RLock()
+	rdb := a.redis
+	a.mu.RUnlock()
+	if rdb == nil {
+		return
+	}
+	a.bridgeOnce.Do(func() {
+		pubsub := rdb.Subscribe(ctx, presencePubSubChannel)
+		// Wait briefly for subscription confirmation so immediate tests observe zero race.
+		_, _ = pubsub.ReceiveTimeout(ctx, 200*time.Millisecond)
+		ch := pubsub.Channel()
+		go func() {
+			defer func() { _ = pubsub.Close() }()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case msg, ok := <-ch:
+					if !ok {
+						return
+					}
+					a.applyClusterMessage(msg.Payload)
+				}
+			}
+		}()
+	})
+}
+
+func (a *TeamPresenceAggregator) publishCluster(msg presenceClusterMessage) {
+	a.mu.RLock()
+	rdb := a.redis
+	origin := a.instanceID
+	a.mu.RUnlock()
+	if rdb == nil {
+		return
+	}
+	msg.Origin = origin
+	raw, err := json.Marshal(msg)
+	if err != nil {
+		return
+	}
+	pctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+	_ = rdb.Publish(pctx, presencePubSubChannel, raw).Err()
+}
+
+func (a *TeamPresenceAggregator) applyClusterMessage(payload string) {
+	var msg presenceClusterMessage
+	if err := json.Unmarshal([]byte(payload), &msg); err != nil {
+		return
+	}
+	a.mu.RLock()
+	selfID := a.instanceID
+	a.mu.RUnlock()
+	if msg.Origin == "" || msg.Origin == selfID {
+		return
+	}
+	at := a.now()
+	if msg.AtUnixNano > 0 {
+		at = time.Unix(0, msg.AtUnixNano)
+	}
+
+	switch msg.Kind {
+	case "report":
+		if msg.UserID == "" {
+			return
+		}
+		key := presenceKey(msg.TenantID, msg.UserID)
+		a.mu.Lock()
+		a.lastSeen[key] = at
+		prev, ok := a.entries[key]
+		if ok && prev.status == msg.Status && msg.Status != types.OfficeStatusIdle {
+			prev.updatedAt = at
+			if msg.TopicLabel != "" {
+				prev.topicLabel = msg.TopicLabel
+			}
+		} else {
+			a.entries[key] = &presenceEntry{
+				userID:     msg.UserID,
+				tenantID:   msg.TenantID,
+				status:     msg.Status,
+				topicLabel: msg.TopicLabel,
+				since:      at,
+				updatedAt:  at,
+			}
+		}
+		if msg.Status != types.OfficeStatusIdle || msg.EventKind != "" {
+			a.appendTimelineLocked(types.OfficePresenceReport{
+				TenantID: msg.TenantID,
+				UserID:   msg.UserID,
+				Kind:     msg.EventKind,
+				Outcome:  msg.Outcome,
+				At:       at,
+			}, msg.TopicLabel, at)
+		}
+		a.mu.Unlock()
+		a.stateSeq.Add(1)
+		a.fanout()
+	case "touch":
+		if msg.TenantID != 0 && msg.UserID != "" {
+			a.mu.Lock()
+			a.lastSeen[presenceKey(msg.TenantID, msg.UserID)] = at
+			a.mu.Unlock()
+			a.stateSeq.Add(1)
+		}
+	case "org_changed":
+		for {
+			cur := a.orgVersion.Load()
+			target := msg.OrgVersion
+			if target <= cur {
+				target = cur + 1
+			}
+			if a.orgVersion.CompareAndSwap(cur, target) {
+				break
+			}
+		}
+		a.stateSeq.Add(1)
+		a.fanout()
+	case "notify":
+		a.stateSeq.Add(1)
+		a.fanout()
 	}
 }
 
@@ -184,8 +350,19 @@ func (a *TeamPresenceAggregator) Report(ctx context.Context, report types.Office
 		a.appendTimelineLocked(report, topic, at)
 	}
 	a.mu.Unlock()
+	a.stateSeq.Add(1)
 
 	a.fanout()
+	a.publishCluster(presenceClusterMessage{
+		Kind:       "report",
+		TenantID:   report.TenantID,
+		UserID:     report.UserID,
+		Status:     status,
+		EventKind:  report.Kind,
+		TopicLabel: topic,
+		Outcome:    report.Outcome,
+		AtUnixNano: at.UnixNano(),
+	})
 }
 
 // appendTimelineLocked 追加一条时间轴事件并修剪（调用方持锁）。
@@ -494,6 +671,7 @@ func (a *TeamPresenceAggregator) Subscribe(tenantID uint64, userID string) *Pres
 	sub := &PresenceSubscriber{Ch: make(chan struct{}, 1), TenantID: tenantID, UserID: userID}
 	a.subscribers[sub] = struct{}{}
 	a.subscriberCount[key]++
+	a.stateSeq.Add(1)
 	return sub
 }
 
@@ -515,6 +693,7 @@ func (a *TeamPresenceAggregator) Unsubscribe(sub *PresenceSubscriber) {
 	if a.subscriberCount[key] == 0 {
 		delete(a.subscriberCount, key)
 	}
+	a.stateSeq.Add(1)
 	// 用 closeOnce 而不是裸 close：fanout 可能正在锁外对同一个 sub 发送。
 	sub.closeOnce()
 }
@@ -538,7 +717,9 @@ func (a *TeamPresenceAggregator) NotifyChanged() {
 	if a == nil {
 		return
 	}
+	a.stateSeq.Add(1)
 	a.fanout()
+	a.publishCluster(presenceClusterMessage{Kind: "notify"})
 }
 
 // TouchUserActivity 记录人类员工最近活跃时间（任务184/A95）。
@@ -556,6 +737,13 @@ func (a *TeamPresenceAggregator) TouchUserActivity(tenantID uint64, userID strin
 	}
 	a.lastSeen[key] = now
 	a.mu.Unlock()
+	a.stateSeq.Add(1)
+	a.publishCluster(presenceClusterMessage{
+		Kind:       "touch",
+		TenantID:   tenantID,
+		UserID:     userID,
+		AtUnixNano: now.UnixNano(),
+	})
 }
 
 // IsUserOnline 判断员工是否在线：最近活跃 10 分钟内或存在活跃 SSE 订阅。
@@ -576,10 +764,16 @@ func (a *TeamPresenceAggregator) NotifyOrgChanged(companyTenantID uint64, reason
 	if a == nil {
 		return
 	}
-	a.orgVersion.Add(1)
+	ver := a.orgVersion.Add(1)
+	a.stateSeq.Add(1)
 	logger.Infof(context.Background(), "office org changed: company=%d version=%d reason=%s",
-		companyTenantID, a.orgVersion.Load(), reason)
+		companyTenantID, ver, reason)
 	a.fanout()
+	a.publishCluster(presenceClusterMessage{
+		Kind:       "org_changed",
+		TenantID:   companyTenantID,
+		OrgVersion: ver,
+	})
 }
 
 // OrgVersion 返回当前单调组织版本。
@@ -588,6 +782,22 @@ func (a *TeamPresenceAggregator) OrgVersion() uint64 {
 		return 0
 	}
 	return a.orgVersion.Load()
+}
+
+// StateVersion 返回当前单调态势序列号（任意上报/活跃度/订阅/组织变化时递增）。
+func (a *TeamPresenceAggregator) StateVersion() uint64 {
+	if a == nil {
+		return 0
+	}
+	return a.stateSeq.Load()
+}
+
+// Now 返回当前聚合器时钟时间（nil 接收者或未注入时钟时安全回退 time.Now）。
+func (a *TeamPresenceAggregator) Now() time.Time {
+	if a == nil || a.now == nil {
+		return time.Now()
+	}
+	return a.now()
 }
 
 // fanout 通知所有订阅者「有变化」。非阻塞写：订阅者处理不过来时合并成一次。

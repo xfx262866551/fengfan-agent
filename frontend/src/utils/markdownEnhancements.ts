@@ -1,5 +1,5 @@
 import i18n from '@/i18n';
-import hljs from 'highlight.js';
+import hljs from '@/utils/hljsCore';
 import { openMermaidFullscreen } from '@/utils/mermaidViewer';
 import { copyToClipboard } from '@/utils/clipboard';
 

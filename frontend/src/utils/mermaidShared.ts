@@ -1,6 +1,6 @@
 import { mermaidConfig } from './mermaidConfig'
 import type { Tokens } from 'marked'
-import hljs from 'highlight.js'
+import hljs from '@/utils/hljsCore'
 import 'highlight.js/styles/github.css'
 import { openMermaidFullscreen } from '@/utils/mermaidViewer.ts'
 import {
@@ -19,7 +19,12 @@ let initPromise: Promise<void> | null = null
 
 async function getMermaid() {
   if (!mermaidMod) {
-    mermaidMod = await import('mermaid')
+    try {
+      mermaidMod = await import('mermaid')
+    } catch (err) {
+      mermaidMod = null
+      throw err
+    }
   }
   return mermaidMod.default
 }
@@ -56,7 +61,10 @@ export const ensureMermaidInitialized = () => {
         } as Parameters<typeof mermaid.initialize>[0])
         mermaidInitialized = true
       }
-    })()
+    })().catch((err) => {
+      initPromise = null
+      throw err
+    })
   }
 }
 
@@ -121,7 +129,7 @@ export const renderMermaidInContainer = async (
   await initPromise
 
   const mermaidElements = rootElement.querySelectorAll<HTMLElement>(
-    'pre[data-mermaid="false"], .chat-mermaid-block__canvas[data-mermaid="false"]',
+    'pre[data-mermaid="false"], .chat-mermaid-block__canvas[data-mermaid="false"], div.mermaid:not([data-mermaid="true"])',
   )
   for (const el of mermaidElements) {
     try {

@@ -1,0 +1,100 @@
+"""OOXML (.docx / .xlsx / .pptx) ZIP-bomb & archive safety guard (Task 215 / A121)."""
+
+from __future__ import annotations
+
+import io
+import zipfile
+import zlib
+
+from docreader.config import CONFIG
+
+DEFAULT_MAX_OOXML_ENTRIES = 10_000
+DEFAULT_MAX_OOXML_RATIO = 200
+RATIO_MIN_UNCOMPRESSED_BYTES = 16 * 1024 * 1024  # Only enforce ratio above 16 MiB to avoid tiny XML false positives
+_STREAM_READ_CHUNK = 65536
+
+
+class OOXMLArchiveSafetyError(ValueError):
+    """Raised when an OOXML archive exceeds entry-count, byte-budget, or bomb-ratio limits."""
+
+
+def validate_ooxml_zip_safety(
+    content: bytes,
+    *,
+    max_uncompressed_bytes: int | None = None,
+    max_entries: int = DEFAULT_MAX_OOXML_ENTRIES,
+    max_ratio: int = DEFAULT_MAX_OOXML_RATIO,
+) -> None:
+    """Validate ZIP central directory AND stream-verify actual decompressed byte budgets without RAM retention."""
+    if not content:
+        return
+
+    bio = io.BytesIO(content)
+    if not zipfile.is_zipfile(bio):
+        return
+    bio.seek(0)
+
+    budget = (
+        max_uncompressed_bytes
+        if max_uncompressed_bytes is not None and max_uncompressed_bytes > 0
+        else CONFIG.max_ooxml_uncompressed_bytes
+    )
+
+    try:
+        zf = zipfile.ZipFile(bio)
+    except zipfile.BadZipFile:
+        return
+
+    with zf:
+        infos = zf.infolist()
+        if len(infos) > max_entries:
+            raise OOXMLArchiveSafetyError(
+                f"OOXML archive contains {len(infos)} entries, exceeding limit {max_entries}"
+            )
+        declared_total = 0
+        for info in infos:
+            file_size = max(0, int(info.file_size or 0))
+            comp_size = max(1, int(info.compress_size or 0))
+            declared_total += file_size
+            if declared_total > budget:
+                raise OOXMLArchiveSafetyError(
+                    f"OOXML archive uncompressed size exceeds {budget} bytes limit"
+                )
+            if file_size >= RATIO_MIN_UNCOMPRESSED_BYTES and (file_size / comp_size) > max_ratio:
+                raise OOXMLArchiveSafetyError(
+                    f"OOXML entry {info.filename!r} exceeds compression ratio limit ({max_ratio}:1)"
+                )
+
+        # Stream-verify actual inflated bytes in 64 KiB chunks (zero heap accumulation) so spoofed
+        # Central Directory `file_size` headers or data-descriptor bombs cannot bypass the budget.
+        actual_total = 0
+        for info in infos:
+            if info.is_dir():
+                continue
+            comp_size = max(1, int(info.compress_size or 0))
+            entry_actual = 0
+            try:
+                with zf.open(info, "r") as fp:
+                    while True:
+                        chunk = fp.read(_STREAM_READ_CHUNK)
+                        if not chunk:
+                            break
+                        n = len(chunk)
+                        entry_actual += n
+                        actual_total += n
+                        if actual_total > budget:
+                            raise OOXMLArchiveSafetyError(
+                                f"OOXML archive actual inflated stream exceeds {budget} bytes limit"
+                            )
+                        if entry_actual >= RATIO_MIN_UNCOMPRESSED_BYTES and (entry_actual / comp_size) > max_ratio:
+                            raise OOXMLArchiveSafetyError(
+                                f"OOXML entry {info.filename!r} actual stream exceeds compression ratio limit ({max_ratio}:1)"
+                            )
+            except OOXMLArchiveSafetyError:
+                raise
+            except (zipfile.BadZipFile, zlib.error, RuntimeError, NotImplementedError) as exc:
+                raise OOXMLArchiveSafetyError(
+                    f"Malformed, encrypted, or unsupported OOXML entry {info.filename!r}: {exc}"
+                ) from exc
+            except Exception:
+                continue

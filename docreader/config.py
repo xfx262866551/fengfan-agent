@@ -92,6 +92,11 @@ class DocReaderConfig:
     # Temp image output directory (shared with Go app via volume, local mode fallback)
     image_output_dir: str
 
+    # Stage B (Task 215 / 216): scanned OCR worker pool, OOXML bomb cap & ONNX hardware provider
+    scanned_ocr_max_workers: int = 2
+    max_ooxml_uncompressed_bytes: int = 256 * 1024 * 1024
+    onnx_provider: str = "auto"
+
     @property
     def grpc_max_message_size_bytes(self) -> int:
         # Same bounded envelope allowance as the app's HTTP upload and gRPC
@@ -186,6 +191,9 @@ def load_config() -> DocReaderConfig:
         external_http_proxy=external_http_proxy,
         external_https_proxy=external_https_proxy,
         image_output_dir=image_output_dir,
+        scanned_ocr_max_workers=max(1, min(8, _positive_int("DOCREADER_SCANNED_OCR_MAX_WORKERS", 2))),
+        max_ooxml_uncompressed_bytes=_positive_int("DOCREADER_MAX_OOXML_UNCOMPRESSED_MB", 256) * 1024 * 1024,
+        onnx_provider=_get_str(["DOCREADER_ONNX_PROVIDER", "ONNX_PROVIDER"], "auto").strip().lower() or "auto",
     )
 
 
@@ -222,6 +230,9 @@ def dump_config(mask_secrets: bool = True) -> Dict[str, Any]:
         "DOCREADER_EXTERNAL_HTTP_PROXY": cfg.external_http_proxy,
         "DOCREADER_EXTERNAL_HTTPS_PROXY": cfg.external_https_proxy,
         "DOCREADER_IMAGE_OUTPUT_DIR": cfg.image_output_dir,
+        "DOCREADER_SCANNED_OCR_MAX_WORKERS": cfg.scanned_ocr_max_workers,
+        "DOCREADER_MAX_OOXML_UNCOMPRESSED_MB": cfg.max_ooxml_uncompressed_bytes // (1024 * 1024),
+        "DOCREADER_ONNX_PROVIDER": cfg.onnx_provider,
     }
     return d
 

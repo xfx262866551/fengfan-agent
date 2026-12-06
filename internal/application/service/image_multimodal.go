@@ -840,7 +840,7 @@ func (s *ImageMultimodalService) indexImageVector(
 	// A scanned page is text, which its OCR chunk already carries better
 	// than an image vector can: multimodal embeddings are weakest on dense
 	// text, and a document of such pages would cost a call each.
-	if payload.ImageSourceType == "scanned_pdf" {
+	if payload.ImageSourceType == "scanned_pdf" || payload.ImageSourceType == "scanned_page_ocr_done" {
 		return "skipped: scanned page"
 	}
 	// The chunk needs text for reranking and the answer context; the caption

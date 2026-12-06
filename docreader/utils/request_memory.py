@@ -7,7 +7,10 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 
 _LARGE_REQUEST_BYTES = 16 * 1024 * 1024
+_PERIODIC_TRIM_INTERVAL = 12
 _request_memory = threading.local()
+_task_counter_lock = threading.Lock()
+_task_counter = 0
 _malloc_trim = (
     getattr(ctypes.CDLL(None), "malloc_trim", None)
     if sys.platform.startswith("linux")
@@ -34,10 +37,18 @@ class RequestThreadPoolExecutor(ThreadPoolExecutor):
         try:
             return fn(*args, **kwargs)
         finally:
-            if getattr(_request_memory, "reclaim", False):
+            global _task_counter
+            should_trim = getattr(_request_memory, "reclaim", False)
+            if should_trim:
                 _request_memory.reclaim = False
-                # Inside the RPC handler, gRPC still owns the request argument.
-                # Here its worker has returned, so the input arena can be freed.
+            else:
+                with _task_counter_lock:
+                    _task_counter += 1
+                    if _task_counter >= _PERIODIC_TRIM_INTERVAL:
+                        _task_counter = 0
+                        should_trim = True
+            if should_trim:
+                # Reclaim cyclic wrappers and return fragmented sub-16MiB glibc arenas to OS.
                 gc.collect()
                 if _malloc_trim is not None:
                     _malloc_trim(0)

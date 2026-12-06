@@ -122,13 +122,56 @@ def effective_thresholds() -> dict:
 _ocr_local = threading.local()
 
 
+def resolve_preferred_onnx_provider(requested: str | None = None) -> str:
+    """Select best available ONNX Runtime ExecutionProvider (Ascend CANN / CUDA / CPU)."""
+    pref = (requested or CONFIG.onnx_provider or "auto").strip().lower()
+    if pref == "cpu":
+        return "CPUExecutionProvider"
+    try:
+        import onnxruntime as ort  # type: ignore
+
+        available = set(ort.get_available_providers() or [])
+    except Exception:
+        available = {"CPUExecutionProvider"}
+
+    if pref in ("cann", "ascend", "npu") and "CANNExecutionProvider" in available:
+        return "CANNExecutionProvider"
+    if pref in ("cuda", "gpu") and "CUDAExecutionProvider" in available:
+        return "CUDAExecutionProvider"
+    if pref == "auto":
+        if "CANNExecutionProvider" in available:
+            return "CANNExecutionProvider"
+        if "CUDAExecutionProvider" in available:
+            return "CUDAExecutionProvider"
+    return "CPUExecutionProvider"
+
+
 def _engine() -> "RapidOCR":
     engine = getattr(_ocr_local, "engine", None)
     if engine is None:
-        engine = RapidOCR(params={
+        base_params: dict = {
             "EngineConfig.onnxruntime.intra_op_num_threads": CONFIG.preprocess_threads,
             "EngineConfig.onnxruntime.inter_op_num_threads": 1,
-        })
+        }
+        provider = resolve_preferred_onnx_provider()
+        if provider == "CUDAExecutionProvider":
+            accel_params = dict(base_params)
+            accel_params["EngineConfig.onnxruntime.use_cuda"] = True
+            try:
+                engine = RapidOCR(params=accel_params)
+            except Exception:
+                logger.warning("Failed to init RapidOCR with CUDAExecutionProvider; falling back to CPU", exc_info=True)
+                engine = RapidOCR(params=base_params)
+        elif provider == "CANNExecutionProvider":
+            accel_params = dict(base_params)
+            accel_params["EngineConfig.onnxruntime.use_cann"] = True
+            try:
+                engine = RapidOCR(params=accel_params)
+            except Exception:
+                logger.warning("Failed to init RapidOCR with CANNExecutionProvider; falling back to CPU", exc_info=True)
+                engine = RapidOCR(params=base_params)
+        else:
+            engine = RapidOCR(params=base_params)
         _ocr_local.engine = engine
     return engine
 

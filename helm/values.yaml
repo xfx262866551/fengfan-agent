@@ -140,10 +140,10 @@ app:
     timeoutSeconds: 5
     failureThreshold: 3
 
-  # -- Readiness probe configuration
+  # -- Readiness probe configuration (Task 216 / A122: deep DB + Redis readiness check)
   readinessProbe:
     httpGet:
-      path: /health
+      path: /health/ready
       port: http
     initialDelaySeconds: 10
     periodSeconds: 5
@@ -245,14 +245,14 @@ docreader:
     # -- Image pull policy
     pullPolicy: IfNotPresent
 
-  # -- Resource requests and limits
+  # -- Resource requests and limits (Task 215 / A121: raised from 512Mi to prevent OOM on 100+ page scanned PDFs)
   resources:
     requests:
-      cpu: 100m
-      memory: 256Mi
-    limits:
-      cpu: 500m
+      cpu: 250m
       memory: 512Mi
+    limits:
+      cpu: "2"
+      memory: 3Gi
 
   # -- Container security context
   securityContext:

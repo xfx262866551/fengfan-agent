@@ -20,7 +20,9 @@ import sys
 import threading
 import time
 
+from dataclasses import replace
 from docreader.config import CONFIG
+from docreader.parser.image_preprocess import resolve_preferred_onnx_provider
 from docreader.preprocess import (
     MAX_IMAGE_BYTES,
     WORKER_IDLE_SECONDS,
@@ -37,21 +39,23 @@ _RUNNER: "ScannedOCRRunner | None" = None
 
 
 class ScannedOCRRunner(PreprocessRunner):
-    """Single-worker supervised child process dedicated to scanned PDF line OCR."""
+    """Multi-worker supervised child-process pool dedicated to scanned PDF line OCR."""
 
     def __init__(self, limits: PreprocessLimits):
         super().__init__(limits, worker_module="docreader.scanned_ocr_worker")
 
-    def run_ocr(self, image_jpeg: bytes) -> list[dict]:
-        deadline = time.monotonic() + self.limits.timeout_seconds
+    def run_ocr(self, image_jpeg: bytes, *, page_index: int | None = None) -> list[dict]:
+        timeout_budget = float(self.limits.timeout_seconds) if self.limits.timeout_seconds and self.limits.timeout_seconds > 0 else 30.0
+        deadline = time.monotonic() + timeout_budget
         worker = None
         reusable = False
         acquired = False
+        page_label = f"page={page_index + 1}" if page_index is not None else "page=?"
         try:
             self._check_request(None, deadline)
             if not image_jpeg or len(image_jpeg) > MAX_IMAGE_BYTES:
                 return []
-            wait_sec = max(0.5, min(15.0, deadline - time.monotonic()))
+            wait_sec = max(0.2, min(30.0, deadline - time.monotonic()))
             try:
                 worker = self._idle.get(timeout=wait_sec)
             except queue.Empty:
@@ -76,12 +80,18 @@ class ScannedOCRRunner(PreprocessRunner):
             reusable = status not in ("memory_limit", "failed")
             if status == "ok":
                 return payload.get("lines") or []
+            logger.warning("ScannedOCRRunner non-ok status=%s (%s)", status, page_label)
             return []
         except _Stopped as exc:
-            logger.debug("ScannedOCRRunner skipped (%s)", exc)
+            logger.warning(
+                "ScannedOCRRunner skipped %s (%s); consider raising DOCREADER_SCANNED_OCR_MAX_WORKERS (current=%d)",
+                page_label,
+                exc,
+                self.limits.max_workers,
+            )
             return []
         except Exception:
-            logger.warning("ScannedOCRRunner failed; falling back to page image only", exc_info=True)
+            logger.warning("ScannedOCRRunner failed on %s; falling back to page image only", page_label, exc_info=True)
             return []
         finally:
             if acquired:
@@ -98,7 +108,9 @@ def _get_runner() -> ScannedOCRRunner:
     global _RUNNER
     with _RUNNER_LOCK:
         if _RUNNER is None:
-            _RUNNER = ScannedOCRRunner(PreprocessLimits.from_config(CONFIG))
+            base_limits = PreprocessLimits.from_config(CONFIG)
+            pool_limits = replace(base_limits, max_workers=max(1, CONFIG.scanned_ocr_max_workers))
+            _RUNNER = ScannedOCRRunner(pool_limits)
         return _RUNNER
 
 
@@ -115,12 +127,12 @@ def close_scanned_ocr_runner() -> None:
 atexit.register(close_scanned_ocr_runner)
 
 
-def ocr_scanned_jpeg_isolated(image_jpeg: bytes) -> list[dict]:
+def ocr_scanned_jpeg_isolated(image_jpeg: bytes, *, page_index: int | None = None) -> list[dict]:
     """Run red-seal suppression + deskew + RapidOCR outside the gRPC worker thread."""
     if not image_jpeg:
         return []
     if os.name == "posix":
-        return _get_runner().run_ocr(image_jpeg)
+        return _get_runner().run_ocr(image_jpeg, page_index=page_index)
 
     # Non-POSIX local development fallback (Windows host outside Docker)
     import cv2
@@ -176,6 +188,7 @@ def main() -> None:
 
         cv2.setNumThreads(limits.threads)
         logging.basicConfig(level=logging.INFO)
+        logger.info("scanned_ocr_worker initialized with ONNX provider=%s", resolve_preferred_onnx_provider())
         connection.send_bytes(b"ready")
         while connection.poll(WORKER_IDLE_SECONDS):
             image_jpeg = connection.recv_bytes()

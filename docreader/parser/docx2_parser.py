@@ -3,12 +3,17 @@ import logging
 from docreader.parser.chain_parser import FirstParser
 from docreader.parser.docx_parser import DocxParser
 from docreader.parser.markitdown_parser import MarkitdownParser
+from docreader.utils.ooxml_guard import validate_ooxml_zip_safety
 
 logger = logging.getLogger(__name__)
 
 
 class Docx2Parser(FirstParser):
     _parser_cls = (MarkitdownParser, DocxParser)
+
+    def parse_into_text(self, content: bytes):
+        validate_ooxml_zip_safety(content)
+        return super().parse_into_text(content)
 
 
 if __name__ == "__main__":

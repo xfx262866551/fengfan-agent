@@ -2,7 +2,7 @@ import { createApp } from "vue";
 import { createPinia } from "pinia";
 import App from "./App.vue";
 import router from "./router";
-import TDesign from "tdesign-vue-next";
+import { installMainTDesign } from "@/plugins/tdesign";
 // 引入组件库的少量全局样式变量
 import "tdesign-vue-next/dist/tdesign.css";
 import "@/assets/theme/theme.css";
@@ -14,7 +14,7 @@ import "@/components/css/assistant-page-fill.less";
 // RecycleScroller/DynamicScroller to size their viewport correctly.
 // Without it the scroller computes 0 height and renders no items.
 import "vue-virtual-scroller/dist/vue-virtual-scroller.css";
-import i18n from "./i18n";
+import i18n, { ensureLocaleLoaded } from "./i18n";
 import { initTheme } from "@/composables/useTheme";
 import { initFont } from "@/composables/useFont";
 import { installTDesignIconOfflineGuard } from "@/utils/tdesign-icon-offline";
@@ -35,23 +35,30 @@ async function bootstrap() {
     console.error("[WeKnora] Unhandled Vue error:", err, "\nComponent:", instance, "\nInfo:", info);
   };
 
-  app.use(TDesign);
+  installMainTDesign(app);
   const pinia = createPinia();
   app.use(pinia);
 
-  // Capabilities (can_create_tenant, auto_accept_invitation) are not cached
-  // in localStorage — reconcile once before first paint when a session exists.
+  // 任务214/A120：本地已缓存 weknora_user 时改为后台非阻塞对账 /auth/me，提前 200–600ms 完成首屏挂载；
+  // 仅当有 token 但无本地用户快照时阻塞拉取，避免闪烁。
   const authStore = useAuthStore();
   if (localStorage.getItem("weknora_token")) {
-    try {
-      await authStore.refreshFromAuthMe();
-    } catch {
-      // best-effort; capabilities stay at defaults until the next refresh
+    if (localStorage.getItem("weknora_user")) {
+      void authStore.refreshFromAuthMe().catch(() => {
+        // best-effort background reconcile
+      });
+    } else {
+      try {
+        await authStore.refreshFromAuthMe();
+      } catch {
+        // best-effort; capabilities stay at defaults until the next refresh
+      }
     }
   }
 
   app.use(router);
   app.use(i18n);
+  await ensureLocaleLoaded(String(i18n.global.locale.value || "zh-CN"));
 
   // 等首屏路由（含导航守卫、Lite 自动登录）完成后再挂载，避免先闪默认页再跳转
   await router.isReady();

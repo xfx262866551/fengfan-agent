@@ -6,7 +6,7 @@ import { ref, shallowRef, watch, onMounted, onUnmounted, onErrorCaptured, nextTi
 import { getKnowledgeDetails, listKnowledgeFiles, previewKnowledgeFile } from '@/api/knowledge-base/index';
 import { previewTemporaryAttachment } from '@/api/chat/temporary-attachments';
 import { downloadArtifact } from '@/api/chat';
-import hljs from 'highlight.js';
+import hljs from '@/utils/hljsCore';
 import 'highlight.js/styles/github.css';
 import 'katex/dist/katex.min.css';
 import { useI18n } from 'vue-i18n';

@@ -34,6 +34,7 @@ import {
   getContactShadowTexture,
   OVERLAY_NO_AO_LAYER,
 } from './OfficeLightingPipeline'
+import type { OfficeQualityPreference } from './officeQualityGovernor'
 import {
   createOfficeTexturePack,
   sculptClayGeometry,
@@ -101,6 +102,7 @@ export interface OfficeIsometricStageHandle {
   setBrand?: (brand: { name?: string; slogan?: string; primaryColor?: string }) => void
   setAvatarSkin?: (skin: 'pets' | 'humanoid') => void
   setViewerUserId?: (userId: string) => void
+  setQualityPreference?: (pref: OfficeQualityPreference) => void
   setPaused: (paused: boolean) => void
   resize: () => void
   dispose: () => void
@@ -5227,6 +5229,9 @@ export function createOfficeIsometricStage(
       } else {
         clock.getDelta()
       }
+    },
+    setQualityPreference(pref: OfficeQualityPreference) {
+      lightingPipeline.setQualityPreference(pref)
     },
     resize,
     dispose() {

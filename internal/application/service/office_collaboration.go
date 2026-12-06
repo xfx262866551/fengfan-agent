@@ -3,13 +3,16 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	werrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"golang.org/x/sync/singleflight"
 )
 
 // 任务180/A91：实时态势的**范围裁剪**与快照组装（design D5）。
@@ -96,6 +99,17 @@ type OfficePendingDirectiveCounter interface {
 	CountPendingForUser(ctx context.Context, userID string) (int, error)
 }
 
+const officePresenceSnapshotCoalesceTTL = 250 * time.Millisecond
+
+type cachedPresenceBase struct {
+	snapshot     *types.OfficePresenceSnapshot
+	avatars      map[string]string
+	orgVersion   uint64
+	stateVersion uint64
+	builtAt      time.Time
+	expiresAt    time.Time
+}
+
 // OfficeCollaborationService 组装实时态势快照与时间轴。
 type OfficeCollaborationService struct {
 	presence *TeamPresenceAggregator
@@ -109,6 +123,11 @@ type OfficeCollaborationService struct {
 	aiSeats OfficeAISeatReader
 	// aiRuns 是任务187/A98：AI 工位只读脱敏运行摘要（nil = 未接线，摘要为空）。
 	aiRuns OfficeAIRunSummaryReader
+
+	// 任务215/A121：同范围 SSE 350ms 刷新合并（singleflight + 250ms 底座缓存 + 调用者独立 AvatarVariant 克隆）。
+	snapMu    sync.RWMutex
+	snapCache map[string]*cachedPresenceBase
+	snapSF    singleflight.Group
 }
 
 // WithOfficeAIRunSummaryReader 装配 AI 工位运行摘要数据面（任务187/A98）。
@@ -417,14 +436,147 @@ func (s *OfficeCollaborationService) visibleMembers(
 	}
 }
 
-// Presence 组装 /presence 响应（已按 scope 裁剪）。
+func presenceScopeCacheKey(scope *OfficeScope) (string, bool) {
+	if scope == nil || scope.Unassigned {
+		return "", false
+	}
+	// Pure SelfOnly (non-PeerVisible) scopes only fetch 1 member row; only multi-member scopes benefit from coalescing.
+	if scope.SelfOnly && !scope.PeerVisible {
+		return "", false
+	}
+	return fmt.Sprintf(
+		"%s:%d:%d:%d:%t:%t",
+		scope.Kind, scope.CompanyTenantID, scope.DeptTenantID, scope.CallerTenantID, scope.SelfOnly, scope.PeerVisible,
+	), true
+}
+
+func personalizePresenceSnapshot(
+	base *types.OfficePresenceSnapshot,
+	avatars map[string]string,
+	callerUserID string,
+) *types.OfficePresenceSnapshot {
+	if base == nil {
+		return nil
+	}
+	cp := *base
+	if len(base.Items) > 0 {
+		items := make([]*types.PresenceItem, len(base.Items))
+		for i, src := range base.Items {
+			if src == nil {
+				continue
+			}
+			row := *src
+			if row.SeatKind == types.OfficeSeatKindHuman {
+				if callerUserID != "" && row.UserID == callerUserID {
+					row.AvatarVariant = avatars[callerUserID]
+				} else {
+					row.AvatarVariant = ""
+				}
+			}
+			items[i] = &row
+		}
+		cp.Items = items
+	}
+	return &cp
+}
+
+// Presence 组装 /presence 响应（已按 scope 裁剪，多连接共享 250ms 底座快照并按调用者隔离个人手办模板）。
 func (s *OfficeCollaborationService) Presence(
 	ctx context.Context, scope *OfficeScope,
 ) (*types.OfficePresenceSnapshot, error) {
-	now := s.presence.now()
-	members, err := s.visibleMembers(ctx, scope)
+	callerUserID := types.CallerFromContext(ctx).UserID
+	if callerUserID == "" && scope != nil {
+		callerUserID = scope.CallerUserID
+	}
+
+	cacheKey, coalesce := presenceScopeCacheKey(scope)
+	if !coalesce {
+		base, avatars, err := s.computePresenceBase(ctx, scope)
+		if err != nil {
+			return nil, err
+		}
+		return personalizePresenceSnapshot(base, avatars, callerUserID), nil
+	}
+
+	now := s.presence.Now()
+	curOrgVer := s.presence.OrgVersion()
+	curStateVer := s.presence.StateVersion()
+
+	s.snapMu.RLock()
+	if s.snapCache != nil {
+		if entry, ok := s.snapCache[cacheKey]; ok && entry != nil &&
+			entry.orgVersion == curOrgVer && entry.stateVersion == curStateVer &&
+			!now.Before(entry.builtAt) && now.Before(entry.expiresAt) {
+			s.snapMu.RUnlock()
+			return personalizePresenceSnapshot(entry.snapshot, entry.avatars, callerUserID), nil
+		}
+	}
+	s.snapMu.RUnlock()
+
+	val, err, _ := s.snapSF.Do(cacheKey, func() (any, error) {
+		// Re-check inside singleflight
+		nowInner := s.presence.Now()
+		verInner := s.presence.OrgVersion()
+		stateInner := s.presence.StateVersion()
+		s.snapMu.RLock()
+		if s.snapCache != nil {
+			if entry, ok := s.snapCache[cacheKey]; ok && entry != nil &&
+				entry.orgVersion == verInner && entry.stateVersion == stateInner &&
+				!nowInner.Before(entry.builtAt) && nowInner.Before(entry.expiresAt) {
+				s.snapMu.RUnlock()
+				return entry, nil
+			}
+		}
+		s.snapMu.RUnlock()
+
+		// Detach cancellation so one disconnecting SSE client cannot abort a shared snapshot build.
+		bgCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		sharedScope := *scope
+		sharedScope.CallerUserID = ""
+
+		base, avatars, computeErr := s.computePresenceBase(bgCtx, &sharedScope)
+		if computeErr != nil {
+			return nil, computeErr
+		}
+		builtNow := s.presence.Now()
+		entry := &cachedPresenceBase{
+			snapshot:     base,
+			avatars:      avatars,
+			orgVersion:   s.presence.OrgVersion(),
+			stateVersion: stateInner,
+			builtAt:      builtNow,
+			expiresAt:    builtNow.Add(officePresenceSnapshotCoalesceTTL),
+		}
+		s.snapMu.Lock()
+		if s.snapCache == nil {
+			s.snapCache = make(map[string]*cachedPresenceBase)
+		}
+		if len(s.snapCache) > 256 {
+			for k, v := range s.snapCache {
+				if v == nil || !nowInner.Before(v.expiresAt) {
+					delete(s.snapCache, k)
+				}
+			}
+		}
+		s.snapCache[cacheKey] = entry
+		s.snapMu.Unlock()
+		return entry, nil
+	})
 	if err != nil {
 		return nil, err
+	}
+	entry := val.(*cachedPresenceBase)
+	return personalizePresenceSnapshot(entry.snapshot, entry.avatars, callerUserID), nil
+}
+
+func (s *OfficeCollaborationService) computePresenceBase(
+	ctx context.Context, scope *OfficeScope,
+) (*types.OfficePresenceSnapshot, map[string]string, error) {
+	now := s.presence.Now()
+	members, err := s.visibleMembers(ctx, scope)
+	if err != nil {
+		return nil, nil, err
 	}
 	snapshot := &types.OfficePresenceSnapshot{
 		CompanyTenantID: scope.CompanyTenantID,
@@ -440,8 +592,6 @@ func (s *OfficeCollaborationService) Presence(
 		snapshot.ScopeTenantID = scope.CompanyTenantID
 	}
 
-	// 只保留活跃成员（停用/待审批的不是「在场员工」）。
-	// 任务182/A93：按 user_id 去重，确保「一人一工位」。
 	active := make([]*types.TenantMember, 0, len(members))
 	seen := make(map[string]struct{}, len(members))
 	userIDs := make([]string, 0, len(members))
@@ -457,23 +607,25 @@ func (s *OfficeCollaborationService) Presence(
 		userIDs = append(userIDs, m.UserID)
 	}
 
-	// 成员行活跃 ≠ 账号可用：离职/冻结账号不出现在看板。
 	userRows := s.userRows(ctx, userIDs)
 	alive := active[:0]
+	avatars := make(map[string]string, len(active))
 	for _, m := range active {
 		u := userRows[m.UserID]
 		if u != nil && !u.IsActive {
 			continue
 		}
+		if u != nil && u.AvatarVariant != "" {
+			avatars[m.UserID] = u.AvatarVariant
+		}
 		alive = append(alive, m)
 	}
 	active = alive
 
-	names := s.displayNames(ctx, active)
+	names := displayNamesFromUserRows(active, userRows)
 	deptNames := s.departmentNames(ctx, active, scope.CompanyTenantID)
 	aiSeats := s.visibleAISeats(ctx, scope)
 
-	callerUserID := types.CallerFromContext(ctx).UserID
 	for _, m := range active {
 		item := s.presence.SnapshotFor(m.TenantID, m.UserID, now)
 		if item == nil {
@@ -489,15 +641,7 @@ func (s *OfficeCollaborationService) Presence(
 		}
 		item.SeatIndex = m.SeatIndex
 		item.SeatKind = types.OfficeSeatKindHuman
-		// 任务210/A116：为让用户在办公室一眼识别自己，仅对当前登录人本人透出自定义 Q 版形象模板；
-		// 其他真实人类同事不透出自定义模板，统一渲染清爽 Q 版中性职场形象。
-		if callerUserID != "" && m.UserID == callerUserID {
-			if u := userRows[m.UserID]; u != nil && u.AvatarVariant != "" {
-				item.AvatarVariant = u.AvatarVariant
-			}
-		} else {
-			item.AvatarVariant = ""
-		}
+		item.AvatarVariant = ""
 		item.PendingDirectiveCount = s.pendingDirectiveCount(ctx, m.UserID)
 		snapshot.Items = append(snapshot.Items, item)
 	}
@@ -545,7 +689,7 @@ func (s *OfficeCollaborationService) Presence(
 	if scope.Kind == "company" && scope.CompanyTenantID != 0 {
 		snapshot.Departments = s.departmentRefs(ctx, scope.CompanyTenantID, snapshot.Items)
 	}
-	return snapshot, nil
+	return snapshot, avatars, nil
 }
 
 // visibleAISeats 返回当前作用域内显式启用的 AI 工位（任务184/A95）。
@@ -829,6 +973,13 @@ func (s *OfficeCollaborationService) displayNames(
 	if err != nil {
 		return out
 	}
+	return displayNamesFromUserRows(members, rows)
+}
+
+func displayNamesFromUserRows(
+	members []*types.TenantMember, rows map[string]*types.User,
+) map[string]string {
+	out := make(map[string]string, len(members))
 	for _, u := range rows {
 		if u == nil {
 			continue

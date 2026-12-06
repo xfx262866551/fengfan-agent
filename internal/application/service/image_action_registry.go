@@ -864,6 +864,14 @@ func runOCRAction(ctx context.Context, r *runContext) error {
 	r.imageInfo.OCRText = ""
 	r.out[keyOCRChars] = 0
 
+	// Stage B (Task 215 / A121): when local ScannedOCRRunner already extracted clean text
+	// for this scanned PDF page, skip redundant remote VLM full-page OCR.
+	if r.payload.ImageSourceType == "scanned_page_ocr_done" {
+		r.out[keyOCRResult] = "skipped_local_ocr_done"
+		resolve()
+		return nil
+	}
+
 	// The OCR prompt is system-owned: knowledge base custom instructions must
 	// never reach it, or free-form business rules compete with the "No text
 	// content" contract and poison image_ocr chunks. buildVLMOCRPrompt picks

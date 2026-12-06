@@ -32,12 +32,18 @@ output_dir="$(cd "$output_dir" && pwd)"
 build_dir="$(mktemp -d /tmp/weknora-bsk-build.XXXXXX)"
 trap 'rm -rf "$build_dir"' EXIT
 
-git clone --no-checkout https://github.com/Tencent/BrowserSkill.git "$build_dir/source"
+bsk_git_url="${BROWSERSKILL_GIT_URL:-https://github.com/Tencent/BrowserSkill.git}"
+git clone --no-checkout "$bsk_git_url" "$build_dir/source"
 git -C "$build_dir/source" checkout --detach "$source_commit"
 (
   cd "$build_dir/source"
-  npx --yes pnpm@10.17.0 install --frozen-lockfile
-  npx --yes pnpm@10.17.0 ext:build:zip
+  npm_reg_args=()
+  if [ -n "${NPM_REGISTRY:-}" ]; then
+    export npm_config_registry="$NPM_REGISTRY"
+    npm_reg_args=(--registry "$NPM_REGISTRY")
+  fi
+  npx --yes "${npm_reg_args[@]}" pnpm@10.17.0 install --frozen-lockfile "${npm_reg_args[@]}"
+  npx --yes "${npm_reg_args[@]}" pnpm@10.17.0 ext:build:zip
 )
 cp "$build_dir/source/apps/extension/dist/browser-skillextension-${extension_version}-chrome.zip" "$output_dir/browser-skill-weknora-${extension_version}.zip"
 cp "$build_dir/source/LICENSE" "$output_dir/BrowserSkill-LICENSE"

@@ -26,6 +26,7 @@ from docreader.parser.xlsx_repair import (
     sanitize_xlsx_styles,
     strip_unreadable_ranges_xlsx,
 )
+from docreader.utils.ooxml_guard import validate_ooxml_zip_safety
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +105,7 @@ class ExcelParser(BaseParser):
         text: List[str] = []
         source_blocks: List[dict] = []
         start, end = 0, 0
+        validate_ooxml_zip_safety(content)
 
         excel_file = _open_excel_file(
             content,
@@ -282,12 +284,14 @@ def _open_excel_file(
                 raise ValueError(
                     "Excel file format cannot be determined, you must specify an engine manually."
                 ) from exc
+            validate_ooxml_zip_safety(data)
             converted_via_soffice = True
             continue
 
         if ext == "ods":
             converted = convert_excel_to_xlsx_bytes(data, suffix=".ods")
             if converted:
+                validate_ooxml_zip_safety(converted)
                 data = converted
                 continue
 
@@ -317,6 +321,7 @@ def _open_excel_file(
                 data = normalize_excel_bytes(content, file_type=file_type)
             except ValueError:
                 raise
+            validate_ooxml_zip_safety(data)
             converted_via_soffice = True
             continue
 

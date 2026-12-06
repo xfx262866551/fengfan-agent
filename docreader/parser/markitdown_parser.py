@@ -26,6 +26,7 @@ from docreader.parser.xlsx_repair import (
     sanitize_xlsx_styles,
     strip_unreadable_ranges_xlsx,
 )
+from docreader.utils.ooxml_guard import validate_ooxml_zip_safety
 
 logger = logging.getLogger(__name__)
 
@@ -58,8 +59,10 @@ class StdMarkitdownParser(BaseParser):
         pptx_bytes: bytes | None = None
         preprocess_started = time.monotonic()
         xlsx = ft in ("xlsx", "xlsm")
+        validate_ooxml_zip_safety(content)
         if ft in ("ppt", "pptx"):
             content, ext = normalize_ppt_bytes(content, ft)
+            validate_ooxml_zip_safety(content)
             pptx_bytes = content
             ft = "pptx"
         elif ft == "docx":

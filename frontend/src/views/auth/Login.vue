@@ -387,6 +387,7 @@ import {
 } from '@/api/auth'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
+import { ensureLocaleLoaded } from '@/i18n'
 import { getApiBaseUrl } from '@/utils/api-base'
 import { getEnterpriseCopy } from '@/i18n/enterpriseOverrides'
 import dingtalkLogo from '@/assets/img/im/dingtalk.svg'
@@ -572,10 +573,11 @@ const toggleLanguageMenu = () => {
 }
 
 // Select language
-const selectLanguage = (lang: string) => {
+const selectLanguage = async (lang: string) => {
+  showLanguageMenu.value = false
+  await ensureLocaleLoaded(lang)
   locale.value = lang
   localStorage.setItem('locale', lang)
-  showLanguageMenu.value = false
   MessagePlugin.success(t('language.languageSaved'))
 }
 

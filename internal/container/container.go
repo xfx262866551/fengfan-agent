@@ -1892,11 +1892,13 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// 放在最后：UserService 的依赖链很深（TenantService → 存储后端仓储等），
 	// 只有全部 Provider 注册完才能构建；过早 Invoke 会报 missing type。
 	// Redis 可用时跨实例一致（多副本部署必须）；nil 时退化为进程内计数。
+	// 账号系统 P0/P2 + 阶段 B 多副本 Redis Pub/Sub 总线装配
 	must(container.Invoke(func(
 		svc interfaces.UserService, rdb *redis.Client, audit interfaces.AuditLogService,
 		personalKB service.PersonalKBProvisioner, revocationStore *authrevocation.Store,
 		auditHandler *handler.AuditLogHandler, orgSvc interfaces.OrgStructureService,
 		retentionRunner *service.AuditLogRetentionRunner,
+		presence *service.TeamPresenceAggregator, wfSvc *service.AgentWorkflowService,
 	) {
 		service.WireUserLoginGuard(svc, service.NewLoginGuard(rdb))
 		service.WireUserLoginAudit(svc, audit)
@@ -1904,6 +1906,10 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		service.WireUserTokenRevocationStore(svc, revocationStore)
 		auditHandler.SetOrgService(orgSvc)
 		auditHandler.SetRetentionRunner(retentionRunner)
+		if rdb != nil {
+			presence.SetRedisClient(rdb)
+			wfSvc.SetRedisClient(rdb)
+		}
 	}))
 
 	// 延后挂载 IM 审批卡片分发器：等待全部服务 Provider 注册完毕后再 Invoke，避免 missing type。

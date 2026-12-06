@@ -11,6 +11,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/application/service"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/observability"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/gin-gonic/gin"
 )
@@ -201,6 +202,7 @@ func (h *OfficeCollaborationHandler) StreamPresence(c *gin.Context) {
 	c.Header("Cache-Control", "no-cache")
 	c.Header("Connection", "keep-alive")
 	c.Header("X-Accel-Buffering", "no")
+	defer observability.DefaultCollector.TrackSSEStream(c)()
 
 	ctx := c.Request.Context()
 	// 首帧：立刻给一份完整快照，前端不必再发一次请求。

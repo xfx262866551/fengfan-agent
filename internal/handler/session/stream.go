@@ -10,6 +10,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/event"
 	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/observability"
 	"github.com/Tencent/WeKnora/internal/storageurl"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -114,6 +115,20 @@ func (h *Handler) ContinueStream(c *gin.Context) {
 		return
 	}
 
+	// Subscribe BEFORE initial GetEvents(0) when Redis Pub/Sub wakeup is available so zero events
+	// can slip between initial replay and the live loop (Task 215 / A121).
+	type eventSubscribingStreamManager interface {
+		SubscribeEvents(ctx context.Context, sessionID, messageID string) (<-chan struct{}, func())
+	}
+	var notifyCh <-chan struct{}
+	pollInterval := 100 * time.Millisecond
+	if notifier, ok := h.streamManager.(eventSubscribingStreamManager); ok {
+		var unsub func()
+		notifyCh, unsub = notifier.SubscribeEvents(c.Request.Context(), sessionID, messageID)
+		defer unsub()
+		pollInterval = 2 * time.Second
+	}
+
 	// Get initial events from stream (offset 0)
 	events, currentOffset, err := h.streamManager.GetEvents(ctx, sessionID, messageID, 0)
 	if err != nil {
@@ -155,6 +170,7 @@ func (h *Handler) ContinueStream(c *gin.Context) {
 
 	// Set headers for SSE
 	setSSEHeaders(c)
+	defer observability.DefaultCollector.TrackSSEStream(c)()
 
 	// Check if stream is already completed
 	streamCompleted := false
@@ -182,12 +198,38 @@ func (h *Handler) ContinueStream(c *gin.Context) {
 		return
 	}
 
-	// Continue polling for new events
+	// Continue monitoring for new events (Pub/Sub event-driven wakeup + low-frequency reconciliation ticker)
 	logger.Debug(ctx, "Starting event update monitoring")
-	ticker := time.NewTicker(100 * time.Millisecond)
+	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
 	heartbeat := time.NewTicker(10 * time.Second)
 	defer heartbeat.Stop()
+
+	drainAndEmit := func() (done bool) {
+		newEvents, newOffset, err := h.streamManager.GetEvents(ctx, sessionID, messageID, currentOffset)
+		if err != nil {
+			logger.Errorf(ctx, "Failed to get new events: %v", err)
+			flushHeldStreamContent(ctx, c, message.RequestID, resourceRewriter)
+			return true
+		}
+		streamCompletedNow := false
+		for _, evt := range newEvents {
+			if evt.Type == "complete" {
+				streamCompletedNow = true
+			}
+			emitStreamEvent(ctx, c, evt, message.RequestID, resourceRewriter)
+			if isFinalPersistenceError(evt) {
+				return true
+			}
+		}
+		currentOffset = newOffset
+		if streamCompletedNow {
+			logger.Infof(ctx, "Stream completed, session ID: %s, message ID: %s", sessionID, messageID)
+			sendCompletionEvent(c, message.RequestID)
+			return true
+		}
+		return false
+	}
 
 	for {
 		select {
@@ -198,36 +240,18 @@ func (h *Handler) ContinueStream(c *gin.Context) {
 		case <-heartbeat.C:
 			c.SSEvent("message", gin.H{"response_type": "heartbeat"})
 			c.Writer.Flush()
-		case <-ticker.C:
-			// Get new events from current offset
-			newEvents, newOffset, err := h.streamManager.GetEvents(ctx, sessionID, messageID, currentOffset)
-			if err != nil {
-				logger.Errorf(ctx, "Failed to get new events: %v", err)
-				flushHeldStreamContent(ctx, c, message.RequestID, resourceRewriter)
+
+		case _, ok := <-notifyCh:
+			if !ok {
+				notifyCh = nil
+				continue
+			}
+			if drainAndEmit() {
 				return
 			}
 
-			// Send new events
-			streamCompletedNow := false
-			for _, evt := range newEvents {
-				// Check for completion event
-				if evt.Type == "complete" {
-					streamCompletedNow = true
-				}
-
-				emitStreamEvent(ctx, c, evt, message.RequestID, resourceRewriter)
-				if isFinalPersistenceError(evt) {
-					return
-				}
-			}
-
-			// Update offset
-			currentOffset = newOffset
-
-			// If stream completed, send final event and exit
-			if streamCompletedNow {
-				logger.Infof(ctx, "Stream completed, session ID: %s, message ID: %s", sessionID, messageID)
-				sendCompletionEvent(c, message.RequestID)
+		case <-ticker.C:
+			if drainAndEmit() {
 				return
 			}
 		}

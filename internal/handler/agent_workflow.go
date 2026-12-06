@@ -10,6 +10,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/application/service"
+	"github.com/Tencent/WeKnora/internal/observability"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/gin-gonic/gin"
 )
@@ -465,6 +466,7 @@ func (h *AgentWorkflowHandler) StreamRun(c *gin.Context) {
 	c.Header("Cache-Control", "no-cache")
 	c.Header("Connection", "keep-alive")
 	c.Header("X-Accel-Buffering", "no")
+	defer observability.DefaultCollector.TrackSSEStream(c)()
 
 	flusher, _ := c.Writer.(http.Flusher)
 	writeSSE := func(eventName string, payload any) {

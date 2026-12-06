@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/sirupsen/logrus"
@@ -268,20 +269,33 @@ func ConfigureFromEnv() {
 		forceColor = (fi.Mode() & os.ModeCharDevice) != 0
 	}
 
-	// 设置日志格式而不修改全局时区
+	// 设置日志格式：支持 json 结构化日志（WEKNORA_LOG_FORMAT=json 或 LOG_FORMAT=json）及自定义模板
 	tmpl := resolveLogFormatFromEnv()
-	appLogger.SetFormatter(&CustomFormatter{
-		ForceColor:   forceColor,
-		Template:     tmpl,
-		threadNeeded: strings.Contains(tmpl, "%thread"),
-	})
+	if strings.EqualFold(strings.TrimSpace(tmpl), "json") {
+		appLogger.SetFormatter(&logrus.JSONFormatter{
+			TimestampFormat: time.RFC3339Nano,
+			FieldMap: logrus.FieldMap{
+				logrus.FieldKeyTime:  "timestamp",
+				logrus.FieldKeyLevel: "level",
+				logrus.FieldKeyMsg:   "message",
+			},
+		})
+	} else {
+		appLogger.SetFormatter(&CustomFormatter{
+			ForceColor:   forceColor,
+			Template:     tmpl,
+			threadNeeded: strings.Contains(tmpl, "%thread"),
+		})
+	}
 	appLogger.SetReportCaller(false)
 }
 
 // GetLogger 获取日志实例
 func GetLogger(c context.Context) *logrus.Entry {
-	if logger := c.Value(types.LoggerContextKey); logger != nil {
-		return logger.(*logrus.Entry)
+	if c != nil {
+		if entry, ok := c.Value(types.LoggerContextKey).(*logrus.Entry); ok && entry != nil {
+			return entry
+		}
 	}
 	return logrus.NewEntry(appLogger)
 }
@@ -361,6 +375,9 @@ func resolveLogFormatFromEnv() string {
 	tmpl := strings.TrimSpace(raw)
 	if tmpl == "" {
 		return ""
+	}
+	if strings.EqualFold(tmpl, "json") {
+		return "json"
 	}
 	if !strings.Contains(tmpl, "%msg") {
 		fmt.Fprintf(os.Stderr, "logger: %s must contain %%msg; using the default log format\n", name)

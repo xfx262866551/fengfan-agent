@@ -4,9 +4,8 @@ import { marked } from "marked";
 import markedKatex from 'marked-katex-extension';
 import 'katex/dist/katex.min.css';
 
-import hljs from "highlight.js";
+import hljs from "@/utils/hljsCore";
 import "highlight.js/styles/github.css";
-import mermaid from "mermaid";
 import { onMounted, ref, nextTick, onUnmounted, watch, computed } from "vue";
 import {
   downKnowledgeDetails, deleteGeneratedQuestion, getChunkByIdOnly, previewKnowledgeFile,
@@ -15,11 +14,12 @@ import {
   KNOWLEDGE_CHUNK_PAGE_SIZE,
 } from "@/api/knowledge-base/index";
 import { MessagePlugin } from "tdesign-vue-next";
-import { sanitizeHTML, safeMarkdownToHTML, createSafeImage, isValidImageURL, hydrateProtectedFileImages, isValidURL } from '@/utils/security';
+import { sanitizeHTML, escapeHTML, safeMarkdownToHTML, createSafeImage, isValidImageURL, hydrateProtectedFileImages, isValidURL } from '@/utils/security';
 import { normalizeSpuriousTablePrefixes } from '@/utils/markdownTableNormalize';
 import { stripDuplicateLeadingH1 } from '@/utils/markdownTitleDedupe';
 import { ensureLiteralSingleTildeOnGlobalMarked } from '@/utils/markedLiteralTilde';
 import { openMermaidFullscreen } from '@/utils/mermaidViewer';
+import { renderMermaidInContainer } from '@/utils/mermaidShared';
 import { diffWikiLines, type WikiDiffLine } from '@/utils/wikiLineDiff';
 import { useI18n } from 'vue-i18n';
 import { useAuthStore } from '@/stores/auth';
@@ -211,37 +211,8 @@ const showSummarySection = computed(() =>
   || Boolean(props.details?.id && canEditContent.value),
 );
 
-// Mermaid 初始化计数器，用于生成唯一ID
+// Mermaid 初始化计数器，用于生成唯一ID（委托给 mermaidShared 按需异步加载，避免覆盖全局深浅色配置）
 let mermaidRenderCount = 0;
-
-// 初始化 Mermaid
-mermaid.initialize({
-  startOnLoad: false,
-  theme: 'default',
-  securityLevel: 'strict',
-  fontFamily: 'PingFang SC, Microsoft YaHei, sans-serif',
-  flowchart: {
-    useMaxWidth: true,
-    htmlLabels: true,
-    curve: 'basis'
-  },
-  sequence: {
-    useMaxWidth: true,
-    diagramMarginX: 8,
-    diagramMarginY: 8,
-    actorMargin: 50,
-    width: 150,
-    height: 65
-  },
-  gantt: {
-    useMaxWidth: true,
-    leftPadding: 75,
-    gridLineStartPadding: 35,
-    barHeight: 20,
-    barGap: 4,
-    topPadding: 50
-  }
-});
 const props = defineProps(["visible", "details", "knowledgeType", "sourceInfo", "canEditKB", "canDownloadKB", "parse_status", "kbId"]);
 const emit = defineEmits(["closeDoc", "getDoc", "questionDeleted", "summaryStateChange"]);
 const assistant = useAssistantStore();
@@ -696,12 +667,10 @@ renderer.code = function ({ text, lang }) {
     text = '';
   }
 
-  // Mermaid 图表处理
+  // Mermaid 图表处理（转义文本防止 sanitizeHTML 将 |x < y| 等箭头标注当成 HTML 标签剥除）
   if (lang === 'mermaid') {
-    // 生成唯一ID
     const id = `mermaid-${++mermaidRenderCount}`;
-    // 返回带有 mermaid 类的 div，后续由 mermaid.run() 处理
-    return `<div class="mermaid" id="${id}">${text}</div>`;
+    return `<div class="mermaid" id="${id}">${escapeHTML(text)}</div>`;
   }
 
   let detectedLang = lang;
@@ -859,14 +828,10 @@ watch(summaryStatusRefreshing, (refreshing) => {
 // 渲染 Mermaid 图表的函数
 const renderMermaidDiagrams = async () => {
   try {
-    const mermaidElements = getMarkdownRenderRoot()?.querySelectorAll('.mermaid');
-    console.log('[Mermaid] Found mermaid elements:', mermaidElements?.length);
-    if (mermaidElements && mermaidElements.length > 0) {
-      await mermaid.run({
-        nodes: mermaidElements
-      });
-      console.log('[Mermaid] Rendering complete');
-      // 渲染完成后绑定点击事件
+    const root = getMarkdownRenderRoot();
+    const mermaidElements = root?.querySelectorAll('.mermaid');
+    if (root && mermaidElements && mermaidElements.length > 0) {
+      await renderMermaidInContainer(root as HTMLElement);
       nextTick(() => {
         bindMermaidClickEvents();
       });

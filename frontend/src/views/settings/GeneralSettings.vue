@@ -145,6 +145,7 @@
 import { ref, onMounted, computed, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useI18n } from 'vue-i18n'
+import { ensureLocaleLoaded } from '@/i18n'
 import { useSettingsStore } from '@/stores/settings'
 import { useAuthStore } from '@/stores/auth'
 import { useTheme, type ThemeMode } from '@/composables/useTheme'
@@ -236,11 +237,13 @@ onMounted(() => {
 })
 
 // 处理语言变化
-const handleLanguageChange = () => {
-  locale.value = localLanguage.value
-  localStorage.setItem('locale', localLanguage.value)
+const handleLanguageChange = async () => {
+  const nextLang = localLanguage.value
+  await ensureLocaleLoaded(nextLang)
+  locale.value = nextLang
+  localStorage.setItem('locale', nextLang)
   MessagePlugin.success(t('language.languageSaved'))
-    }
+}
 
 // 处理主题变化
 const handleThemeChange = (val: ThemeMode) => {

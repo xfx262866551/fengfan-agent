@@ -15,6 +15,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	werrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/observability"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/redis/go-redis/v9"
@@ -1181,6 +1182,7 @@ func (s *BudgetQuotaService) RecordUsageDelta(row *types.LLMUsage) {
 	if s == nil || row == nil || row.TenantID == 0 {
 		return
 	}
+	observability.DefaultCollector.RecordLLMCall(int64(row.InputTokens), int64(row.OutputTokens), false)
 	deltaTokens := row.InputTokens + row.OutputTokens
 	deltaCost := row.EstimatedCostMicros
 	if deltaTokens <= 0 && deltaCost <= 0 {

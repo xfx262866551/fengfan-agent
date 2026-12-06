@@ -82,6 +82,8 @@ func main() {
 		resourceCleaner interfaces.ResourceCleaner,
 		systemSettingSvc interfaces.SystemSettingService,
 		modelCatalogSvc *service.ModelCatalogService,
+		presence *service.TeamPresenceAggregator,
+		wfSvc *service.AgentWorkflowService,
 	) error {
 		// Create HTTP server (with ReadHeaderTimeout / IdleTimeout to mitigate Slowloris while keeping SSE write unbounded)
 		server := &http.Server{
@@ -107,6 +109,8 @@ func main() {
 		if err := systemSettingSvc.SubscribeRedis(ctx); err != nil {
 			logger.Warnf(ctx, "[system_settings] subscribe failed: %v", err)
 		}
+		presence.StartRedisBridge(ctx)
+		wfSvc.StartRedisBridge(ctx)
 
 		signals := make(chan os.Signal, 1)
 		signal.Notify(signals, shutdownSignals...)

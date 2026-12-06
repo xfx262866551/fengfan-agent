@@ -1,4 +1,4 @@
-import hljs from 'highlight.js'
+import hljs from './hljsCore.ts'
 import { Marked, Renderer } from 'marked'
 import markedKatex from 'marked-katex-extension'
 

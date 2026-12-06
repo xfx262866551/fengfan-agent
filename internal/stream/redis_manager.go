@@ -68,6 +68,47 @@ func (r *RedisStreamManager) buildSteerKey(sessionID, messageID string) string {
 	return fmt.Sprintf("%s:%s:%s:steer", r.prefix, sessionID, messageID)
 }
 
+// buildNotifyChannel builds the Pub/Sub channel for real-time SSE wakeup (Task 215 / A121).
+func (r *RedisStreamManager) buildNotifyChannel(sessionID, messageID string) string {
+	return fmt.Sprintf("%s:notify:%s:%s", r.prefix, sessionID, messageID)
+}
+
+// SubscribeEvents subscribes to Redis Pub/Sub notifications for new stream events on (sessionID, messageID),
+// allowing SSE handlers to wake immediately instead of polling LRANGE every 100ms.
+func (r *RedisStreamManager) SubscribeEvents(
+	ctx context.Context, sessionID, messageID string,
+) (<-chan struct{}, func()) {
+	subCtx, cancel := context.WithCancel(ctx)
+	pubsub := r.client.Subscribe(subCtx, r.buildNotifyChannel(sessionID, messageID))
+	_, _ = pubsub.ReceiveTimeout(subCtx, 150*time.Millisecond)
+	srcCh := pubsub.Channel()
+	outCh := make(chan struct{}, 1)
+
+	go func() {
+		defer close(outCh)
+		for {
+			select {
+			case <-subCtx.Done():
+				return
+			case _, ok := <-srcCh:
+				if !ok {
+					return
+				}
+				select {
+				case outCh <- struct{}{}:
+				default:
+				}
+			}
+		}
+	}()
+
+	cleanup := func() {
+		cancel()
+		_ = pubsub.Close()
+	}
+	return outCh, cleanup
+}
+
 // AppendEvent appends a single event to the stream using Redis RPush
 func (r *RedisStreamManager) AppendEvent(
 	ctx context.Context,
@@ -97,6 +138,7 @@ func (r *RedisStreamManager) AppendEvent(
 		return fmt.Errorf("failed to set TTL: %w", err)
 	}
 	r.touchLiveRun(ctx, sessionID)
+	_ = r.client.Publish(ctx, r.buildNotifyChannel(sessionID, messageID), "1").Err()
 
 	return nil
 }

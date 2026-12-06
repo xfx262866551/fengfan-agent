@@ -160,6 +160,16 @@
           @click="toggleNightMode"
         />
 
+        <button
+          v-if="effectiveMode === '3d'"
+          type="button"
+          class="office-clay-capsule"
+          :title="`切换 3D 渲染画质档位（当前：${qualityPreferenceLabel}，核显低于 35 FPS 自动降级）`"
+          @click="cycleQualityPreference"
+        >
+          <span>画质·{{ qualityPreferenceLabel }}</span>
+        </button>
+
         <div class="office-clock-badge" aria-label="当前时间">
           <span class="office-clock-badge__dot" :class="{ 'is-live': streaming }"></span>
           <span class="office-clock-badge__time">{{ liveClockHMS }}</span>
@@ -1342,6 +1352,7 @@ import type {
   OfficeIsometricStageHandle,
   RealWeatherVisualModifiers,
 } from '@/components/office3d/OfficeIsometricStage'
+import type { OfficeQualityPreference } from '@/components/office3d/officeQualityGovernor'
 import {
   defaultWeatherSnapshot,
   fetchRealWeather,
@@ -1407,6 +1418,34 @@ const leftDrawerOpen = ref(false)
 const rightDrawerOpen = ref(false)
 const charQuickBarOpen = ref(false)
 const timeMode = ref<'auto' | IsometricTimePhase>('auto')
+const OFFICE_QUALITY_STORAGE_KEY = 'weknora_office_quality_pref'
+const qualityPreference = ref<OfficeQualityPreference>(
+  (() => {
+    if (typeof localStorage === 'undefined') return 'auto'
+    const saved = localStorage.getItem(OFFICE_QUALITY_STORAGE_KEY)
+    return saved === 'high' || saved === 'balanced' || saved === 'saver' || saved === 'auto' ? saved : 'auto'
+  })(),
+)
+const qualityPreferenceLabel = computed(() => {
+  const map: Record<OfficeQualityPreference, string> = {
+    auto: '自动',
+    high: '高',
+    balanced: '均衡',
+    saver: '省电',
+  }
+  return map[qualityPreference.value]
+})
+function cycleQualityPreference() {
+  const order: OfficeQualityPreference[] = ['auto', 'high', 'balanced', 'saver']
+  const next = order[(order.indexOf(qualityPreference.value) + 1) % order.length]!
+  qualityPreference.value = next
+  try {
+    localStorage.setItem(OFFICE_QUALITY_STORAGE_KEY, next)
+  } catch {
+    // ignore storage quota errors
+  }
+  isoStage.value?.setQualityPreference?.(next)
+}
 type WeatherControlMode = 'auto' | IsometricWeather
 const weatherSelectMode = ref<WeatherControlMode>('auto')
 const realWeather = ref<RealWeatherSnapshot>(defaultWeatherSnapshot())
@@ -2634,6 +2673,7 @@ async function mountIsometricStage() {
     syncStageAtmosphere()
     syncBrandToScene()
     isoStage.value.setPaused(sceneOccluded.value || pageHidden.value)
+    isoStage.value.setQualityPreference?.(qualityPreference.value)
     isoStage.value.setAvatarSkin?.(avatarSkin.value)
     isoStage.value.syncFromSnapshot(stageSnapshot.value)
   } catch (err) {

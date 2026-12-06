@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -235,6 +236,130 @@ type userService struct {
 	personalKB PersonalKBProvisioner
 	// revocationStore 用户令牌吊销水位检查（任务157/A83）。nil = 仅依赖 DB。
 	revocationStore *authrevocation.Store
+	// tokenCache 有界 15s 短 TTL 访问令牌验证缓存（任务215/A121，仅在 revocationStore 已装配时启用以保障瞬时吊销）。
+	tokenCache validatedTokenCache
+}
+
+const (
+	defaultValidatedTokenCacheTTL = 15 * time.Second
+	maxValidatedTokenCacheEntries = 4096
+)
+
+type validatedTokenCacheEntry struct {
+	userID         string
+	user           types.User
+	activeTenantID uint64
+	userEpoch      int64
+	expiresAt      time.Time
+}
+
+type validatedTokenCache struct {
+	mu      sync.RWMutex
+	entries map[[32]byte]validatedTokenCacheEntry
+}
+
+func hashTokenForCache(tokenString string) [32]byte {
+	return sha256.Sum256([]byte(tokenString))
+}
+
+func cloneUserForTokenCache(u *types.User) types.User {
+	cp := *u
+	cp.Tenant = nil
+	if u.TokensRevokedAfter != nil {
+		t := *u.TokensRevokedAfter
+		cp.TokensRevokedAfter = &t
+	}
+	if u.Preferences.BrowserSearchInstructions != nil {
+		v := *u.Preferences.BrowserSearchInstructions
+		cp.Preferences.BrowserSearchInstructions = &v
+	}
+	if u.Preferences.LastActiveTenantID != nil {
+		v := *u.Preferences.LastActiveTenantID
+		cp.Preferences.LastActiveTenantID = &v
+	}
+	if u.Preferences.OidcOnlyLogin != nil {
+		v := *u.Preferences.OidcOnlyLogin
+		cp.Preferences.OidcOnlyLogin = &v
+	}
+	if u.Preferences.Gallery != nil {
+		g := &types.GalleryUserPrefs{Mode: u.Preferences.Gallery.Mode}
+		if u.Preferences.Gallery.Status != nil {
+			g.Status = make(map[string]string, len(u.Preferences.Gallery.Status))
+			for k, v := range u.Preferences.Gallery.Status {
+				g.Status[k] = v
+			}
+		}
+		cp.Preferences.Gallery = g
+	}
+	return cp
+}
+
+func (c *validatedTokenCache) get(tokenString string, expectedEpoch int64, now time.Time) (*types.User, uint64, bool) {
+	key := hashTokenForCache(tokenString)
+	c.mu.RLock()
+	entry, ok := c.entries[key]
+	c.mu.RUnlock()
+	if !ok || !now.Before(entry.expiresAt) || entry.userEpoch != expectedEpoch {
+		return nil, 0, false
+	}
+	cloned := cloneUserForTokenCache(&entry.user)
+	return &cloned, entry.activeTenantID, true
+}
+
+func (c *validatedTokenCache) put(tokenString string, user *types.User, activeTenantID uint64, userEpoch int64, expiresAt time.Time, now time.Time) {
+	if user == nil || !now.Before(expiresAt) {
+		return
+	}
+	key := hashTokenForCache(tokenString)
+	cloned := cloneUserForTokenCache(user)
+	c.mu.Lock()
+	if c.entries == nil {
+		c.entries = make(map[[32]byte]validatedTokenCacheEntry, 64)
+	}
+	if len(c.entries) >= maxValidatedTokenCacheEntries {
+		for k, v := range c.entries {
+			if !now.Before(v.expiresAt) {
+				delete(c.entries, k)
+			}
+		}
+		if len(c.entries) >= maxValidatedTokenCacheEntries {
+			for k := range c.entries {
+				delete(c.entries, k)
+				break
+			}
+		}
+	}
+	c.entries[key] = validatedTokenCacheEntry{
+		userID:         user.ID,
+		user:           cloned,
+		activeTenantID: activeTenantID,
+		userEpoch:      userEpoch,
+		expiresAt:      expiresAt,
+	}
+	c.mu.Unlock()
+}
+
+func (c *validatedTokenCache) invalidateToken(tokenString string) {
+	if strings.TrimSpace(tokenString) == "" {
+		return
+	}
+	key := hashTokenForCache(tokenString)
+	c.mu.Lock()
+	delete(c.entries, key)
+	c.mu.Unlock()
+}
+
+func (c *validatedTokenCache) invalidateUser(userID string) {
+	if strings.TrimSpace(userID) == "" {
+		return
+	}
+	c.mu.Lock()
+	for k, v := range c.entries {
+		if v.userID == userID {
+			delete(c.entries, k)
+		}
+	}
+	c.mu.Unlock()
 }
 
 // WireLoginGuard 注入登录失败保护。
@@ -905,7 +1030,14 @@ func (s *userService) GetUserByTenantID(ctx context.Context, tenantID uint64) (*
 // UpdateUser updates user information
 func (s *userService) UpdateUser(ctx context.Context, user *types.User) error {
 	user.UpdatedAt = time.Now()
-	return s.userRepo.UpdateUser(ctx, user)
+	if err := s.userRepo.UpdateUser(ctx, user); err != nil {
+		return err
+	}
+	s.tokenCache.invalidateUser(user.ID)
+	if s.revocationStore != nil {
+		s.revocationStore.BumpUserCacheEpoch(ctx, user.ID)
+	}
+	return nil
 }
 
 // Account-status errors share repository identity for errors.Is at the HTTP boundary.
@@ -922,8 +1054,13 @@ func (s *userService) SetUserActive(ctx context.Context, userID, actorID string,
 	if err != nil {
 		return nil, err
 	}
-	if active && s.revocationStore != nil {
-		_ = s.revocationStore.Clear(ctx, userID)
+	s.tokenCache.invalidateUser(userID)
+	if s.revocationStore != nil {
+		if active {
+			_ = s.revocationStore.Clear(ctx, userID)
+		} else {
+			_ = s.revocationStore.MarkRevoked(ctx, userID, s.revocationStore.NextRevocationTimeForUser(ctx, userID))
+		}
 	}
 	return u, nil
 }
@@ -958,7 +1095,14 @@ func (s *userService) ListSystemAdmins(
 // repository's transactional guard so concurrent revokes cannot remove
 // the final administrator.
 func (s *userService) RevokeSystemAdmin(ctx context.Context, userID, actorID string) (*types.User, error) {
-	return s.userRepo.RevokeSystemAdmin(ctx, userID, actorID)
+	u, err := s.userRepo.RevokeSystemAdmin(ctx, userID, actorID)
+	if err == nil {
+		s.tokenCache.invalidateUser(userID)
+		if s.revocationStore != nil {
+			s.revocationStore.BumpUserCacheEpoch(ctx, userID)
+		}
+	}
+	return u, err
 }
 
 // UpdateUserPreferences applies a partial update over the user's
@@ -1035,6 +1179,7 @@ func (s *userService) UpdateUserPreferences(
 	if err := s.userRepo.UpdateUser(ctx, user); err != nil {
 		return types.UserPreferences{}, err
 	}
+	s.tokenCache.invalidateUser(userID)
 	return merged, nil
 }
 
@@ -1060,6 +1205,10 @@ func (s *userService) DeleteUser(ctx context.Context, id string) error {
 			if err := retiring.DeleteUserRetiringSessions(ctx, id, time.Now()); err != nil {
 				return fmt.Errorf("release user sandboxes: %w", err)
 			}
+			s.tokenCache.invalidateUser(id)
+			if s.revocationStore != nil {
+				_ = s.revocationStore.MarkRevoked(ctx, id, time.Now().UTC())
+			}
 			bg := context.WithoutCancel(ctx)
 			go s.sandboxReleaser.ReclaimOwner(bg, id)
 			return nil
@@ -1070,6 +1219,10 @@ func (s *userService) DeleteUser(ctx context.Context, id string) error {
 	}
 	if err := s.userRepo.DeleteUser(ctx, id); err != nil {
 		return err
+	}
+	s.tokenCache.invalidateUser(id)
+	if s.revocationStore != nil {
+		_ = s.revocationStore.MarkRevoked(ctx, id, s.revocationStore.NextRevocationTimeForUser(ctx, id))
 	}
 	if s.sandboxReleaser != nil {
 		bg := context.WithoutCancel(ctx)
@@ -1122,7 +1275,14 @@ func (s *userService) ChangePassword(ctx context.Context, userID, oldPassword, n
 
 	// Invalidate every outstanding session so a stolen token cannot
 	// survive a password rotation.
-	return s.tokenRepo.RevokeTokensByUserID(ctx, userID)
+	if err := s.tokenRepo.RevokeTokensByUserID(ctx, userID); err != nil {
+		return err
+	}
+	s.tokenCache.invalidateUser(userID)
+	if s.revocationStore != nil {
+		_ = s.revocationStore.MarkRevoked(ctx, userID, s.revocationStore.NextRevocationTimeForUser(ctx, userID))
+	}
+	return nil
 }
 
 // AdminResetPassword replaces a user's password without checking the previous
@@ -1149,7 +1309,14 @@ func (s *userService) AdminResetPassword(ctx context.Context, userID, newPasswor
 		return err
 	}
 
-	return s.tokenRepo.RevokeTokensByUserID(ctx, userID)
+	if err := s.tokenRepo.RevokeTokensByUserID(ctx, userID); err != nil {
+		return err
+	}
+	s.tokenCache.invalidateUser(userID)
+	if s.revocationStore != nil {
+		_ = s.revocationStore.MarkRevoked(ctx, userID, s.revocationStore.NextRevocationTimeForUser(ctx, userID))
+	}
+	return nil
 }
 
 // AdminCreateUser provisions a new local user on behalf of a SystemAdmin.
@@ -1468,13 +1635,23 @@ func (s *userService) generateTokensForTenant(
 		return "", "", err
 	}
 
-	// Generate access token (expires in 24 hours)
+	// Generate access token (expires in 24 hours). Include nanosecond `iat_ns` so tokens minted
+	// after Logout/ChangePassword in the same Unix second strictly exceed the revocation watermark
+	// without ever erasing the watermark that blocks pre-logout/stolen tokens!
+	var issuedNano int64
+	if s.revocationStore != nil {
+		issuedNano = s.revocationStore.NextIssuedNanoForUser(ctx, user.ID)
+	} else {
+		issuedNano = authrevocation.NextMonotonicNano()
+	}
+	issuedAt := time.Unix(0, issuedNano).UTC()
 	accessClaims := jwt.MapClaims{
 		"user_id":   user.ID,
 		"email":     user.Email,
 		"tenant_id": activeTenantID,
-		"exp":       time.Now().Add(24 * time.Hour).Unix(),
-		"iat":       time.Now().Unix(),
+		"exp":       issuedAt.Add(24 * time.Hour).Unix(),
+		"iat":       issuedAt.Unix(),
+		"iat_ns":    strconv.FormatInt(issuedNano, 10),
 		"type":      "access",
 	}
 
@@ -1487,8 +1664,9 @@ func (s *userService) generateTokensForTenant(
 	// Generate refresh token (expires in 7 days)
 	refreshClaims := jwt.MapClaims{
 		"user_id": user.ID,
-		"exp":     time.Now().Add(7 * 24 * time.Hour).Unix(),
-		"iat":     time.Now().Unix(),
+		"exp":     issuedAt.Add(7 * 24 * time.Hour).Unix(),
+		"iat":     issuedAt.Unix(),
+		"iat_ns":  strconv.FormatInt(issuedNano, 10),
 		"type":    "refresh",
 	}
 
@@ -1528,11 +1706,6 @@ func (s *userService) generateTokensForTenant(
 	}
 	if err := s.tokenRepo.CreateToken(ctx, refreshTokenRecord); err != nil {
 		return "", "", fmt.Errorf("persist refresh token: %w", err)
-	}
-	// Clear ephemeral Logout watermark when minting fresh tokens for an active, non-frozen account,
-	// so Logout -> Login within the same Unix second never rejects the newly minted token.
-	if s.revocationStore != nil && user.IsActive && user.TokensRevokedAfter == nil {
-		_ = s.revocationStore.Clear(ctx, user.ID)
 	}
 
 	return accessToken, refreshToken, nil
@@ -1599,6 +1772,7 @@ func (s *userService) SwitchTenant(
 	if err != nil {
 		return nil, fmt.Errorf("generate tokens: %w", err)
 	}
+	s.tokenCache.invalidateUser(user.ID)
 
 	// Best-effort revoke of the previous refresh token. Failure is
 	// logged but not fatal — the new tokens are already issued and the
@@ -1680,9 +1854,21 @@ func (s *userService) ValidateToken(ctx context.Context, tokenString string) (*t
 	if isSandboxTerminalTicketClaims(claims) {
 		return nil, 0, errors.New("terminal ticket cannot be used as access token")
 	}
-	iatUnix := jwtIATFromClaims(claims)
-	if s.revocationStore != nil && s.revocationStore.IsRevoked(ctx, userID, iatUnix) {
-		return nil, 0, errors.New("token is revoked")
+	iatVal := jwtIssuedAtFromClaims(claims)
+	if s.revocationStore != nil {
+		if s.revocationStore.IsRevoked(ctx, userID, iatVal) || s.revocationStore.IsTokenRevoked(ctx, tokenString) {
+			s.tokenCache.invalidateToken(tokenString)
+			return nil, 0, errors.New("token is revoked")
+		}
+	}
+
+	now := time.Now()
+	var currentEpoch int64
+	if s.revocationStore != nil {
+		currentEpoch = s.revocationStore.UserCacheEpoch(ctx, userID)
+		if cachedUser, cachedTenantID, ok := s.tokenCache.get(tokenString, currentEpoch, now); ok {
+			return cachedUser, cachedTenantID, nil
+		}
 	}
 
 	// Check if token is revoked. A failed lookup is an infrastructure error and
@@ -1693,6 +1879,7 @@ func (s *userService) ValidateToken(ctx context.Context, tokenString string) (*t
 		return nil, 0, fmt.Errorf("look up token: %w", err)
 	}
 	if tokenRecord == nil || tokenRecord.IsRevoked {
+		s.tokenCache.invalidateToken(tokenString)
 		return nil, 0, errors.New("token is revoked")
 	}
 	if tokenRecord.TokenType == "refresh_token" {
@@ -1708,12 +1895,14 @@ func (s *userService) ValidateToken(ctx context.Context, tokenString string) (*t
 	// stop working even if revocation missed it. Login also rejects disabled
 	// accounts, but long-lived access tokens are checked here per request.
 	if !user.IsActive {
+		s.tokenCache.invalidateUser(user.ID)
 		return nil, 0, errors.New("account is disabled")
 	}
-	if user.TokensRevokedAfter != nil && authrevocation.IsIssuedBeforeRevocation(iatUnix, *user.TokensRevokedAfter) {
+	if user.TokensRevokedAfter != nil && authrevocation.IsIssuedBeforeRevocation(iatVal, *user.TokensRevokedAfter) {
 		if s.revocationStore != nil {
 			s.revocationStore.MarkLocal(user.ID, *user.TokensRevokedAfter)
 		}
+		s.tokenCache.invalidateUser(user.ID)
 		return nil, 0, errors.New("token is revoked")
 	}
 
@@ -1721,6 +1910,17 @@ func (s *userService) ValidateToken(ctx context.Context, tokenString string) (*t
 	// falls back to the user's home tenant so old tokens (and tokens issued
 	// by code paths that don't yet set the claim) keep working.
 	activeTenantID := tenantIDFromClaims(claims, user.TenantID)
+
+	if s.revocationStore != nil {
+		cacheExp := now.Add(defaultValidatedTokenCacheTTL)
+		if !tokenRecord.ExpiresAt.IsZero() && tokenRecord.ExpiresAt.Before(cacheExp) {
+			cacheExp = tokenRecord.ExpiresAt
+		}
+		if expTime, expErr := claims.GetExpirationTime(); expErr == nil && expTime != nil && expTime.Time.Before(cacheExp) {
+			cacheExp = expTime.Time
+		}
+		s.tokenCache.put(tokenString, user, activeTenantID, currentEpoch, cacheExp, now)
+	}
 
 	return user, activeTenantID, nil
 }
@@ -1828,6 +2028,30 @@ func tenantIDFromClaims(claims jwt.MapClaims, fallback uint64) uint64 {
 	return fallback
 }
 
+func jwtIssuedAtFromClaims(claims jwt.MapClaims) int64 {
+	if rawNs, ok := claims["iat_ns"]; ok {
+		switch v := rawNs.(type) {
+		case string:
+			if parsed, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil && parsed > 0 {
+				return parsed
+			}
+		case float64:
+			if v > 0 {
+				return int64(v)
+			}
+		case int64:
+			if v > 0 {
+				return v
+			}
+		case uint64:
+			if v > 0 {
+				return int64(v)
+			}
+		}
+	}
+	return jwtIATFromClaims(claims)
+}
+
 func jwtIATFromClaims(claims jwt.MapClaims) int64 {
 	raw, ok := claims["iat"]
 	if !ok {
@@ -1879,8 +2103,8 @@ func (s *userService) RefreshToken(
 	if !ok {
 		return "", "", errors.New("invalid user ID in token")
 	}
-	iatUnix := jwtIATFromClaims(claims)
-	if s.revocationStore != nil && s.revocationStore.IsRevoked(ctx, userID, iatUnix) {
+	iatVal := jwtIssuedAtFromClaims(claims)
+	if s.revocationStore != nil && (s.revocationStore.IsRevoked(ctx, userID, iatVal) || s.revocationStore.IsTokenRevoked(ctx, refreshTokenString)) {
 		return "", "", errors.New("refresh token is revoked")
 	}
 
@@ -1905,7 +2129,7 @@ func (s *userService) RefreshToken(
 	if !user.IsActive {
 		return "", "", errors.New("account is disabled")
 	}
-	if user.TokensRevokedAfter != nil && authrevocation.IsIssuedBeforeRevocation(iatUnix, *user.TokensRevokedAfter) {
+	if user.TokensRevokedAfter != nil && authrevocation.IsIssuedBeforeRevocation(iatVal, *user.TokensRevokedAfter) {
 		if s.revocationStore != nil {
 			s.revocationStore.MarkLocal(user.ID, *user.TokensRevokedAfter)
 		}
@@ -1928,6 +2152,10 @@ func (s *userService) RefreshToken(
 		}
 	}
 
+	s.tokenCache.invalidateToken(refreshTokenString)
+	if s.revocationStore != nil {
+		s.revocationStore.MarkTokenRevoked(ctx, refreshTokenString, 60*time.Second)
+	}
 	// Generate new tokens
 	return s.GenerateTokens(ctx, user)
 }
@@ -1950,14 +2178,16 @@ func (s *userService) Logout(ctx context.Context, tokenString string) error {
 	if err := s.tokenRepo.RevokeTokensByUserID(ctx, userID); err != nil {
 		return err
 	}
+	s.tokenCache.invalidateUser(userID)
 	if s.revocationStore != nil {
-		_ = s.revocationStore.MarkRevoked(ctx, userID, time.Now().UTC())
+		_ = s.revocationStore.MarkRevoked(ctx, userID, s.revocationStore.NextRevocationTimeForUser(ctx, userID))
 	}
 	return nil
 }
 
 // RevokeToken revokes a token
 func (s *userService) RevokeToken(ctx context.Context, tokenString string) error {
+	s.tokenCache.invalidateToken(tokenString)
 	tokenRecord, err := s.tokenRepo.GetTokenByValue(ctx, tokenString)
 	if err != nil {
 		return err
@@ -1966,7 +2196,13 @@ func (s *userService) RevokeToken(ctx context.Context, tokenString string) error
 	tokenRecord.IsRevoked = true
 	tokenRecord.UpdatedAt = time.Now()
 
-	return s.tokenRepo.UpdateToken(ctx, tokenRecord)
+	if err := s.tokenRepo.UpdateToken(ctx, tokenRecord); err != nil {
+		return err
+	}
+	if s.revocationStore != nil {
+		s.revocationStore.MarkTokenRevoked(ctx, tokenString, 60*time.Second)
+	}
+	return nil
 }
 
 // GetCurrentUser gets current user from context

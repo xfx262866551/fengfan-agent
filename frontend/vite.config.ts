@@ -140,6 +140,12 @@ export default defineConfig({
       },
       output: {
         manualChunks(id) {
+          if (id.includes('commonjsHelpers') || id.includes('vite/preload-helper')) {
+            return 'vendor-ui'
+          }
+          if (id.replace(/\\/g, '/').includes('/src/i18n/locales/zh-CN')) {
+            return 'locale-zh-CN'
+          }
           if (!id.includes('node_modules')) return
           // 任务182/A93：three 与它的 examples（OrbitControls 等）必须落在独立
           // 异步 chunk。它们在依赖图里只被 /platform/office 的懒加载组件引用，
@@ -149,7 +155,27 @@ export default defineConfig({
           if (id.includes('node_modules/three/')) {
             return 'vendor-three'
           }
-          if (id.includes('mermaid') || id.includes('/dagre') || id.includes('cytoscape')) {
+          if (
+            id.includes('node_modules/vue/')
+            || id.includes('node_modules/@vue/')
+            || id.includes('node_modules/pinia/')
+            || id.includes('node_modules/vue-router/')
+            || id.includes('node_modules/vue-i18n/')
+            || id.includes('node_modules/@intlify/')
+            || id.includes('node_modules/tdesign-vue-next/')
+            || id.includes('node_modules/tdesign-icons-vue-next/')
+            || id.includes('node_modules/lodash')
+            || id.includes('node_modules/dayjs/')
+            || id.includes('node_modules/dompurify/')
+          ) {
+            return 'vendor-ui'
+          }
+          if (
+            id.includes('node_modules/mermaid/')
+            || id.includes('node_modules/@mermaid-js/')
+            || id.includes('/dagre')
+            || id.includes('cytoscape')
+          ) {
             return 'vendor-mermaid'
           }
           if (id.includes('marked') || id.includes('katex')) {
@@ -171,10 +197,20 @@ export default defineConfig({
   ],
   resolve: {
     dedupe: ['vue', 'vue-demi'],
-    alias: {
-      '@': fileURLToPath(new URL('./src', import.meta.url)),
-      '@vue-office/pptx': resolveVueOfficePptxEntry(),
-    },
+    alias: [
+      {
+        find: /^tdesign-icons-vue-next$/,
+        replacement: resolve(__dirname, 'src/utils/tdesignIconsLite.ts'),
+      },
+      {
+        find: '@',
+        replacement: fileURLToPath(new URL('./src', import.meta.url)),
+      },
+      {
+        find: '@vue-office/pptx',
+        replacement: resolveVueOfficePptxEntry(),
+      },
+    ],
   },
   server: {
     port: 5173,
@@ -188,6 +224,13 @@ export default defineConfig({
         // Streamable HTTP may keep an SSE response open for long-running tools.
         timeout: 3_600_000,
         proxyTimeout: 3_600_000,
+      },
+      '/v1/': {
+        target: DEV_PROXY_TARGET,
+        changeOrigin: true,
+        secure: false,
+        timeout: 600_000,
+        proxyTimeout: 600_000,
       },
       '/api': {
         target: DEV_PROXY_TARGET,
@@ -221,6 +264,13 @@ export default defineConfig({
         secure: false,
         timeout: 3_600_000,
         proxyTimeout: 3_600_000,
+      },
+      '/v1/': {
+        target: DEV_PROXY_TARGET,
+        changeOrigin: true,
+        secure: false,
+        timeout: 600_000,
+        proxyTimeout: 600_000,
       },
       '/api': {
         target: DEV_PROXY_TARGET,

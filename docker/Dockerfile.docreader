@@ -1,12 +1,17 @@
 # =========================
-# 构建阶段（轻量化：仅文档解析 + 图片提取，无 OCR/VLM）
+# 构建阶段（支持全离线镜像源、uv 源与 GPU/昇腾 ONNX Profile，Task 216 / A122）
 # =========================
-FROM python:3.10.18-bookworm AS builder
+ARG PYTHON_IMAGE=python:3.10.18-bookworm
+FROM ${PYTHON_IMAGE} AS builder
 
 ARG APT_MIRROR=""
+ARG PIP_INDEX_URL=""
+ARG UV_INDEX_URL=""
+ARG PROTOC_URL=""
+ARG ONNX_PROVIDER="cpu"
 RUN if [ -n "$APT_MIRROR" ]; then \
-        sed -i "s@http://deb.debian.org@${APT_MIRROR}@g" /etc/apt/sources.list.d/debian.sources && \
-        sed -i "s@http://security.debian.org@${APT_MIRROR}@g" /etc/apt/sources.list.d/debian.sources; \
+        MIRROR_HOST="${APT_MIRROR#http://}"; MIRROR_HOST="${MIRROR_HOST#https://}"; \
+        sed -i "s@deb.debian.org@${MIRROR_HOST}@g; s@security.debian.org@${MIRROR_HOST}@g" /etc/apt/sources.list.d/debian.sources; \
     fi
 
 WORKDIR /app
@@ -58,17 +63,33 @@ RUN if [ -z "$TARGETARCH" ]; then \
         chmod +x /usr/local/bin/protoc && \
         rm -f /app/${PROTOC_PACKAGE}; \
     else \
-        echo "未发现本地protoc安装包，将进行在线安装"; \
-        curl -LO https://github.com/protocolbuffers/protobuf/releases/download/v3.19.4/${PROTOC_PACKAGE} && \
-        unzip -o ${PROTOC_PACKAGE} -d /usr/local && \
+        echo "未发现本地protoc安装包，将进行在线或镜像源安装"; \
+        PROTOC_DL="${PROTOC_URL:-https://github.com/protocolbuffers/protobuf/releases/download/v3.19.4/${PROTOC_PACKAGE}}" && \
+        curl -fsSL "${PROTOC_DL}" -o "${PROTOC_PACKAGE}" && \
+        unzip -o "${PROTOC_PACKAGE}" -d /usr/local && \
         chmod +x /usr/local/bin/protoc && \
-        rm -f ${PROTOC_PACKAGE}; \
+        rm -f "${PROTOC_PACKAGE}"; \
     fi
 
-# 复制依赖文件
+# 复制依赖文件（支持离线 PIP_INDEX_URL / UV_INDEX_URL 互为回退与 cuda / cann ONNX Runtime 加速档位）
 COPY docreader/pyproject.toml docreader/uv.lock ./
-RUN pip install uv --break-system-packages && \
-    python -m uv sync --locked --no-dev
+RUN PYPI_MIRROR="${UV_INDEX_URL:-$PIP_INDEX_URL}" && \
+    PIP_OPT="" && UV_IDX_OPT="" && \
+    if [ -n "$PYPI_MIRROR" ]; then PIP_OPT="-i $PYPI_MIRROR"; UV_IDX_OPT="--default-index $PYPI_MIRROR"; fi && \
+    pip install $PIP_OPT uv --break-system-packages && \
+    if [ -n "$PYPI_MIRROR" ]; then UV_INDEX_URL="$PYPI_MIRROR" python -m uv sync --locked --no-dev; \
+    else python -m uv sync --locked --no-dev; fi && \
+    if [ "$ONNX_PROVIDER" = "cuda" ]; then \
+        python -m uv pip uninstall --python /app/.venv/bin/python onnxruntime && \
+        python -m uv pip install --python /app/.venv/bin/python $UV_IDX_OPT onnxruntime-gpu; \
+    elif [ "$ONNX_PROVIDER" = "cann" ]; then \
+        python -m uv pip uninstall --python /app/.venv/bin/python onnxruntime && \
+        if ls /app/packages/onnxruntime*cann*.whl >/dev/null 2>&1; then \
+            python -m uv pip install --python /app/.venv/bin/python /app/packages/onnxruntime*cann*.whl; \
+        else \
+            python -m uv pip install --python /app/.venv/bin/python $UV_IDX_OPT onnxruntime-cann; \
+        fi; \
+    fi
 
 # 复制源代码和生成脚本
 COPY docreader docreader
@@ -79,18 +100,19 @@ RUN chmod +x docreader/scripts/generate_proto.sh && \
     bash docreader/scripts/generate_proto.sh
 
 # =========================
-# 运行阶段（轻量化）
+# 运行阶段（轻量化 + CJK 中文字体防方块字 + 非特权沙箱）
 # =========================
-FROM python:3.10.18-bookworm AS runner
+FROM ${PYTHON_IMAGE} AS runner
 
 ARG VERSION_ARG=unknown
 ARG COMMIT_ID_ARG=unknown
-ENV DOCREADER_VERSION=${VERSION_ARG} DOCREADER_COMMIT_ID=${COMMIT_ID_ARG}
+ARG ONNX_PROVIDER="cpu"
+ENV DOCREADER_VERSION=${VERSION_ARG} DOCREADER_COMMIT_ID=${COMMIT_ID_ARG} DOCREADER_ONNX_PROVIDER=${ONNX_PROVIDER}
 
 ARG APT_MIRROR=""
 RUN if [ -n "$APT_MIRROR" ]; then \
-        sed -i "s@http://deb.debian.org@${APT_MIRROR}@g" /etc/apt/sources.list.d/debian.sources && \
-        sed -i "s@http://security.debian.org@${APT_MIRROR}@g" /etc/apt/sources.list.d/debian.sources; \
+        MIRROR_HOST="${APT_MIRROR#http://}"; MIRROR_HOST="${MIRROR_HOST#https://}"; \
+        sed -i "s@deb.debian.org@${MIRROR_HOST}@g; s@security.debian.org@${MIRROR_HOST}@g" /etc/apt/sources.list.d/debian.sources; \
     fi
 
 WORKDIR /app
@@ -110,6 +132,8 @@ RUN if [ -z "$APT_MIRROR" ]; then sed -i "s@http://@https://@g" /etc/apt/sources
     dpkg \
     libxinerama1 \
     libfontconfig1 \
+    fontconfig \
+    fonts-noto-cjk \
     libdbus-glib-1-2 \
     libcairo2 \
     libcups2 \
@@ -117,11 +141,13 @@ RUN if [ -z "$APT_MIRROR" ]; then sed -i "s@http://@https://@g" /etc/apt/sources
     libsm6 \
     libreoffice \
     curl \
+    && fc-cache -fv \
     && rm -rf /var/lib/apt/lists/*
 
-# 安装 grpc_health_probe
+# 安装 grpc_health_probe（支持离线本地包 /app/packages/grpc_health_probe-linux-${ARCH} 或内网 GRPC_HEALTH_PROBE_URL）
 ARG TARGETARCH
-# 兼容 BuildKit 和传统构建：如果 TARGETARCH 为空，使用 uname 检测
+ARG GRPC_HEALTH_PROBE_URL=""
+COPY --from=builder /app/packages /tmp/offline-packages
 RUN if [ -z "$TARGETARCH" ]; then \
         case $(uname -m) in \
             "x86_64") TARGETARCH="amd64" ;; \
@@ -140,8 +166,15 @@ RUN if [ -z "$TARGETARCH" ]; then \
         "arm") ARCH="arm" ;; \
         *) echo "Unsupported architecture: $TARGETARCH" && exit 1 ;; \
     esac && \
-    wget -qO/bin/grpc_health_probe https://github.com/grpc-ecosystem/grpc-health-probe/releases/download/${GRPC_HEALTH_PROBE_VERSION}/grpc_health_probe-linux-${ARCH} && \
-    chmod +x /bin/grpc_health_probe
+    if [ -f "/tmp/offline-packages/grpc_health_probe-linux-${ARCH}" ]; then \
+        cp "/tmp/offline-packages/grpc_health_probe-linux-${ARCH}" /bin/grpc_health_probe; \
+    elif [ -n "$GRPC_HEALTH_PROBE_URL" ]; then \
+        wget -qO/bin/grpc_health_probe "${GRPC_HEALTH_PROBE_URL}"; \
+    else \
+        wget -qO/bin/grpc_health_probe "https://github.com/grpc-ecosystem/grpc-health-probe/releases/download/${GRPC_HEALTH_PROBE_VERSION}/grpc_health_probe-linux-${ARCH}"; \
+    fi && \
+    chmod +x /bin/grpc_health_probe && \
+    rm -rf /tmp/offline-packages
 
 # 从构建阶段复制已安装的依赖和生成的代码
 ENV VIRTUAL_ENV=/app/.venv

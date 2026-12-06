@@ -116,7 +116,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import hljs from 'highlight.js'
+import hljs from '@/utils/hljsCore'
 import 'katex/dist/katex.min.css'
 import { copyWithToast } from '@/utils/clipboard'
 import { getFileIcon } from '@/utils/files'

@@ -1,0 +1,213 @@
+#!/usr/bin/env bash
+# =============================================================================
+# scripts/prod-restore.sh — 风帆企业智能助手平台 · 生产灾备恢复与演练核验脚本（任务216 / A122）
+# =============================================================================
+# 功能：
+#   1. 与 scripts/prod-backup.sh 严格配对，安全解析 .env（零 source 注入风险）；
+#   2. 支持 --check-only 只读演练校验（核验 pg_dump 自定义格式目录清单与 tar.gz 完整性，不改动目标库）；
+#   3. 真实恢复强制要求 --confirm-restore 显式确认，防止运维误敲覆盖生产库；
+#   4. 兼容本地容器 fengfan-postgres（docker exec -i pg_restore）与云托管 RDS（直连 pg_restore）；
+#   5. 恢复完成后自动查询 schema_migrations 版本、tenants 与 users 行数输出验收摘要。
+#
+# 用法示例：
+#   # 仅校验备份归档完整性（推荐纳入每周自动灾备巡检）：
+#   bash scripts/prod-restore.sh --dump /var/backups/fengfan/postgres/fengfan_WeKnora_20261207.dump --check-only
+#
+#   # 在隔离演练环境执行全量恢复（数据库 + 本地上传文件归档）：
+#   bash scripts/prod-restore.sh \
+#     --dump /var/backups/fengfan/postgres/fengfan_WeKnora_20261207.dump \
+#     --files-tar /var/backups/fengfan/files/fengfan_files_20261207.tar.gz \
+#     --files-dest /var/lib/fengfan/files \
+#     --confirm-restore
+# =============================================================================
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+
+load_env_safely() {
+  local env_file="$1"
+  local line key val
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    line="${line%$'\r'}"
+    [[ -z "${line}" || "${line}" =~ ^[[:space:]]*# ]] && continue
+    if [[ "${line}" =~ ^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]]; then
+      key="${BASH_REMATCH[2]}"
+      val="${BASH_REMATCH[3]}"
+      if [[ -z "${!key+x}" ]]; then
+        if [[ "${val}" =~ ^\"(.*)\"$ ]]; then
+          val="${BASH_REMATCH[1]}"
+        elif [[ "${val}" =~ ^\'(.*)\'$ ]]; then
+          val="${BASH_REMATCH[1]}"
+        else
+          if [[ "${val}" =~ ^([^#]*[^[:space:]])[[:space:]]+#.*$ ]]; then
+            val="${BASH_REMATCH[1]}"
+          elif [[ "${val}" =~ ^[[:space:]]*#.*$ ]]; then
+            val=""
+          fi
+          val="${val#"${val%%[![:space:]]*}"}"
+          val="${val%"${val##*[![:space:]]}"}"
+        fi
+        export "${key}=${val}"
+      fi
+    fi
+  done < "${env_file}"
+}
+
+DUMP_FILE=""
+FILES_TAR=""
+FILES_DEST=""
+CHECK_ONLY="false"
+CONFIRM_RESTORE="false"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --dump)
+      [[ $# -ge 2 && -n "${2:-}" ]] || { echo "ERROR: --dump requires a path argument" >&2; exit 2; }
+      DUMP_FILE="$2"
+      shift 2
+      ;;
+    --files-tar)
+      [[ $# -ge 2 && -n "${2:-}" ]] || { echo "ERROR: --files-tar requires a path argument" >&2; exit 2; }
+      FILES_TAR="$2"
+      shift 2
+      ;;
+    --files-dest)
+      [[ $# -ge 2 && -n "${2:-}" ]] || { echo "ERROR: --files-dest requires a directory argument" >&2; exit 2; }
+      FILES_DEST="$2"
+      shift 2
+      ;;
+    --check-only)
+      CHECK_ONLY="true"
+      shift
+      ;;
+    --confirm-restore)
+      CONFIRM_RESTORE="true"
+      shift
+      ;;
+    -h|--help)
+      sed -n '2,23p' "${BASH_SOURCE[0]}"
+      exit 0
+      ;;
+    *)
+      echo "ERROR: unknown argument '$1' (use --help for usage)" >&2
+      exit 2
+      ;;
+  esac
+done
+
+if [[ -z "${DUMP_FILE}" ]]; then
+  echo "ERROR: --dump <path-to-fengfan.dump> is required" >&2
+  exit 2
+fi
+
+if [[ ! -s "${DUMP_FILE}" ]]; then
+  echo "ERROR: dump file does not exist or is empty: ${DUMP_FILE}" >&2
+  exit 1
+fi
+
+if [[ -n "${FILES_TAR}" && ! -s "${FILES_TAR}" ]]; then
+  echo "ERROR: files archive does not exist or is empty: ${FILES_TAR}" >&2
+  exit 1
+fi
+
+if [[ -f "${REPO_ROOT}/.env" ]]; then
+  load_env_safely "${REPO_ROOT}/.env"
+fi
+
+PG_CONTAINER="${PG_CONTAINER:-fengfan-postgres}"
+DB_HOST="${DB_HOST:-postgres}"
+DB_PORT="${DB_PORT:-5432}"
+DB_USER="${DB_USER:-postgres}"
+DB_NAME="${DB_NAME:-WeKnora}"
+DB_SSLMODE="${DB_SSLMODE:-disable}"
+
+use_local_pg_container() {
+  command -v docker >/dev/null 2>&1 && \
+    [[ "${DB_HOST}" == "postgres" || "${DB_HOST}" == "127.0.0.1" || "${DB_HOST}" == "localhost" ]] && \
+    docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "${PG_CONTAINER}"
+}
+
+verify_dump_header() {
+  # PostgreSQL custom dump (-Fc) starts with 5-byte magic "PGDMP"
+  local magic
+  magic="$(head -c 5 "${DUMP_FILE}" 2>/dev/null || true)"
+  if [[ "${magic}" != "PGDMP" ]]; then
+    echo "ERROR: ${DUMP_FILE} does not have PostgreSQL custom-format magic header 'PGDMP'!" >&2
+    return 1
+  fi
+  if command -v pg_restore >/dev/null 2>&1; then
+    local toc_out toc_lines
+    toc_out="$(pg_restore --list "${DUMP_FILE}")"
+    toc_lines="$(printf '%s\n' "${toc_out}" | grep -cv '^;' || true)"
+    if [[ "${toc_lines}" -le 0 ]]; then
+      echo "ERROR: pg_restore --list returned 0 catalog items for ${DUMP_FILE}" >&2
+      return 1
+    fi
+    echo "[OK] pg_restore TOC verified (${toc_lines} catalog items): ${DUMP_FILE}"
+  elif use_local_pg_container; then
+    local toc_out toc_lines
+    toc_out="$(docker exec -i "${PG_CONTAINER}" pg_restore --list < "${DUMP_FILE}")"
+    toc_lines="$(printf '%s\n' "${toc_out}" | grep -cv '^;' || true)"
+    if [[ "${toc_lines}" -le 0 ]]; then
+      echo "ERROR: container pg_restore --list returned 0 catalog items for ${DUMP_FILE}" >&2
+      return 1
+    fi
+    echo "[OK] container pg_restore TOC verified (${toc_lines} catalog items): ${DUMP_FILE}"
+  else
+    echo "[OK] PGDMP magic header & non-zero size verified: ${DUMP_FILE}"
+  fi
+}
+
+verify_files_tar() {
+  if [[ -z "${FILES_TAR}" ]]; then
+    return 0
+  fi
+  local count
+  count="$(tar -tzf "${FILES_TAR}" | wc -l | tr -d ' ')"
+  echo "[OK] files archive verified (${count} entries): ${FILES_TAR}"
+}
+
+echo "[$(date '+%Y-%m-%d %H:%M:%S')] Verifying backup artifact integrity..."
+verify_dump_header
+verify_files_tar
+
+if [[ "${CHECK_ONLY}" == "true" ]]; then
+  echo "[$(date '+%Y-%m-%d %H:%M:%S')] --check-only completed successfully (no data modified)."
+  exit 0
+fi
+
+if [[ "${CONFIRM_RESTORE}" != "true" ]]; then
+  echo "ERROR: destructive restore aborted — pass --confirm-restore to execute restore into database '${DB_NAME}'." >&2
+  exit 2
+fi
+
+echo "[$(date '+%Y-%m-%d %H:%M:%S')] Restoring PostgreSQL dump into database '${DB_NAME}'..."
+if use_local_pg_container; then
+  docker exec -i -e PGPASSWORD="${DB_PASSWORD:-}" "${PG_CONTAINER}" \
+    pg_restore -U "${DB_USER}" -d "${DB_NAME}" --clean --if-exists --no-owner --no-privileges --exit-on-error < "${DUMP_FILE}"
+  SUMMARY="$(docker exec -e PGPASSWORD="${DB_PASSWORD:-}" "${PG_CONTAINER}" \
+    psql -U "${DB_USER}" -d "${DB_NAME}" -Atc \
+    "SELECT (SELECT COALESCE(MAX(version),0) FROM schema_migrations) || '|' || (SELECT COUNT(*) FROM tenants) || '|' || (SELECT COUNT(*) FROM users);")"
+else
+  PGPASSWORD="${DB_PASSWORD:-}" PGSSLMODE="${DB_SSLMODE}" \
+    pg_restore -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_USER}" -d "${DB_NAME}" \
+    --clean --if-exists --no-owner --no-privileges --exit-on-error "${DUMP_FILE}"
+  SUMMARY="$(PGPASSWORD="${DB_PASSWORD:-}" PGSSLMODE="${DB_SSLMODE}" \
+    psql -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_USER}" -d "${DB_NAME}" -Atc \
+    "SELECT (SELECT COALESCE(MAX(version),0) FROM schema_migrations) || '|' || (SELECT COUNT(*) FROM tenants) || '|' || (SELECT COUNT(*) FROM users);")"
+fi
+
+if [[ -n "${FILES_TAR}" ]]; then
+  if [[ -z "${FILES_DEST}" ]]; then
+    echo "ERROR: --files-dest <target-dir> is required when restoring --files-tar" >&2
+    exit 2
+  fi
+  mkdir -p "${FILES_DEST}"
+  tar --no-same-owner --no-same-permissions -xzf "${FILES_TAR}" -C "${FILES_DEST}"
+  echo "[OK] Restored file attachments into ${FILES_DEST}"
+fi
+
+IFS='|' read -r MIG_VER TENANT_CNT USER_CNT <<< "${SUMMARY}"
+echo "[$(date '+%Y-%m-%d %H:%M:%S')] Restore completed & verified: schema_migrations=${MIG_VER}, tenants=${TENANT_CNT}, users=${USER_CNT}"

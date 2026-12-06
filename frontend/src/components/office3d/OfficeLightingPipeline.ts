@@ -20,6 +20,11 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js'
 
 import type { AtmosphereLightPalette } from './officeAtmosphere'
 import type { CampusViewMode } from './officeCampusModel'
+import {
+  AdaptiveQualityGovernor,
+  type OfficeQualityPreference,
+  type OfficeQualityTier,
+} from './officeQualityGovernor'
 
 /** 悬浮粒子与蓝图网格所在渲染层：主相机可见，但 GTAO 深度法线通道自动跳过。 */
 export const OVERLAY_NO_AO_LAYER = 1
@@ -33,6 +38,8 @@ export interface OfficeLightingPipelineHandle {
   syncCamera: () => void
   setNightEnvironment: (night: boolean) => void
   applyAtmosphere: (palette: AtmosphereLightPalette, mode: CampusViewMode) => void
+  setQualityPreference: (pref: OfficeQualityPreference) => void
+  getQualityTier: () => OfficeQualityTier
   dispose: () => void
 }
 
@@ -144,6 +151,37 @@ export function createOfficeLightingPipeline(
   let bloomPass: UnrealBloomPass | null = null
   let clayFinishPass: ShaderPass | null = null
   let msaaTarget: THREE.WebGLRenderTarget | null = null
+  const governor = new AdaptiveQualityGovernor()
+  let lastWidth = Math.max(2, renderer.domElement.width || 1024)
+  let lastHeight = Math.max(2, renderer.domElement.height || 768)
+  let requestedPixelRatio = 1
+  let baseDofAmount = 1.35
+
+  const applyQualitySpec = () => {
+    const spec = governor.getSpec()
+    const effectivePR = Math.min(requestedPixelRatio, spec.maxPixelRatio)
+    renderer.setPixelRatio(effectivePR)
+    if (!composer) return
+    composer.setPixelRatio(effectivePR)
+    composer.setSize(lastWidth, lastHeight)
+    if (gtaoPass) {
+      gtaoPass.enabled = spec.gtaoEnabled
+      if (spec.gtaoEnabled) {
+        gtaoPass.setSize(
+          Math.max(2, Math.round(lastWidth * effectivePR * spec.gtaoScale)),
+          Math.max(2, Math.round(lastHeight * effectivePR * spec.gtaoScale)),
+        )
+        gtaoPass.updateGtaoMaterial({ samples: spec.gtaoSamples })
+      }
+    }
+    if (bloomPass) {
+      bloomPass.resolution.set(lastWidth * effectivePR, lastHeight * effectivePR)
+    }
+    if (clayFinishPass) {
+      clayFinishPass.uniforms.uResolution.value.set(lastWidth * effectivePR, lastHeight * effectivePR)
+      clayFinishPass.uniforms.uDofAmount.value = baseDofAmount * spec.dofScale
+    }
+  }
 
   try {
     const isWebGL2 = Boolean(renderer.capabilities?.isWebGL2)
@@ -218,6 +256,10 @@ export function createOfficeLightingPipeline(
 
   return {
     render() {
+      const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now()
+      if (governor.recordFrame(nowMs)) {
+        applyQualitySpec()
+      }
       if (composer) {
         composer.render()
         // 末端高清叠加渲染 3D 门牌与工位铭牌：临时置空 scene.background 防止 WebGLBackground 清空已渲染 3D 画面！
@@ -245,20 +287,10 @@ export function createOfficeLightingPipeline(
       }
     },
     setSize(width: number, height: number, pixelRatio: number) {
-      const w = Math.max(2, Math.floor(width))
-      const h = Math.max(2, Math.floor(height))
-      if (!composer) return
-      composer.setPixelRatio(pixelRatio)
-      composer.setSize(w, h)
-      if (gtaoPass) {
-        gtaoPass.setSize(Math.max(2, Math.round(w * pixelRatio * 0.75)), Math.max(2, Math.round(h * pixelRatio * 0.75)))
-      }
-      if (bloomPass) {
-        bloomPass.resolution.set(w * pixelRatio, h * pixelRatio)
-      }
-      if (clayFinishPass) {
-        clayFinishPass.uniforms.uResolution.value.set(w * pixelRatio, h * pixelRatio)
-      }
+      lastWidth = Math.max(2, Math.floor(width))
+      lastHeight = Math.max(2, Math.floor(height))
+      requestedPixelRatio = Math.max(0.75, pixelRatio)
+      applyQualitySpec()
     },
     syncCamera() {
       if (!gtaoPass) return
@@ -287,8 +319,9 @@ export function createOfficeLightingPipeline(
         bloomPass.threshold = night ? 0.96 : 1.16
       }
       if (clayFinishPass) {
+        baseDofAmount = night ? 1.18 : 1.35
         clayFinishPass.uniforms.uVignetteStrength.value = night ? 0.12 : 0.13
-        clayFinishPass.uniforms.uDofAmount.value = night ? 1.18 : 1.35
+        clayFinishPass.uniforms.uDofAmount.value = baseDofAmount * governor.getSpec().dofScale
       }
     },
     applyAtmosphere(palette: AtmosphereLightPalette, mode: CampusViewMode) {
@@ -311,6 +344,14 @@ export function createOfficeLightingPipeline(
         bloomPass.strength = palette.phase === 'night' ? 0.32 : palette.phase === 'dusk' ? 0.18 : 0.08
         bloomPass.threshold = palette.phase === 'night' ? 0.92 : palette.phase === 'dusk' ? 1.04 : 1.18
       }
+    },
+    setQualityPreference(pref: OfficeQualityPreference) {
+      if (governor.setPreference(pref)) {
+        applyQualitySpec()
+      }
+    },
+    getQualityTier() {
+      return governor.getTier()
     },
     dispose() {
       if (scene.environment && envRT && scene.environment === envRT.texture) {

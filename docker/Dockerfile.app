@@ -1,30 +1,46 @@
+# Air-gapped / intranet parameterized base images & package mirrors (Task 216 / A122)
+ARG NODE_IMAGE=node:24-bookworm-slim@sha256:ba849c60be29959425b8734d57b8b4b7d56f98edd9504c9af091d5281095a71e
+ARG GOLANG_IMAGE=golang:1.26-bookworm
+ARG DEBIAN_IMAGE=debian:12.12-slim
+
 # Build extension and daemon from the same pinned source on the runtime architecture.
-FROM --platform=$TARGETPLATFORM node:24-bookworm-slim@sha256:ba849c60be29959425b8734d57b8b4b7d56f98edd9504c9af091d5281095a71e AS browserskill
+FROM --platform=$TARGETPLATFORM ${NODE_IMAGE} AS browserskill
 WORKDIR /build
 # Use the same optional Debian mirror as the Go builder and runtime stages.
-ARG APK_MIRROR_ARG
-# This base image has no CA certificates. Install them from the original HTTP
-# Debian source before swapping in a mirror: mirrors.tencent.com redirects
-# apt to HTTPS, and that handshake fails without a trust store.
-RUN if [ -n "$APK_MIRROR_ARG" ]; then \
+ARG APK_MIRROR_ARG=""
+ARG WITH_BROWSERSKILL=1
+ARG BROWSERSKILL_GIT_URL="https://github.com/Tencent/BrowserSkill.git"
+ARG NPM_REGISTRY=""
+ARG CARGO_REGISTRIES_CRATES_IO_INDEX=""
+ARG RUSTUP_DIST_SERVER=""
+ARG RUSTUP_UPDATE_ROOT=""
+ARG RUSTUP_INIT_URL="https://sh.rustup.rs"
+RUN if [ "$WITH_BROWSERSKILL" = "1" ]; then \
+        if [ -n "$APK_MIRROR_ARG" ]; then \
+            MIRROR_HOST="${APK_MIRROR_ARG#http://}"; MIRROR_HOST="${MIRROR_HOST#https://}"; \
+            sed -i "s@deb.debian.org@${MIRROR_HOST}@g; s@security.debian.org@${MIRROR_HOST}@g" /etc/apt/sources.list.d/debian.sources; \
+        fi && \
         apt-get update && \
-        apt-get install -y --no-install-recommends ca-certificates && \
-        rm -rf /var/lib/apt/lists/* && \
-        sed -i "s@deb.debian.org@${APK_MIRROR_ARG}@g" /etc/apt/sources.list.d/debian.sources; \
-    fi && \
-    apt-get update && \
-    apt-get install -y --no-install-recommends git python3 ca-certificates curl build-essential cmake pkg-config && \
-    rm -rf /var/lib/apt/lists/*
-ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo
+        apt-get install -y --no-install-recommends git python3 ca-certificates curl build-essential cmake pkg-config && \
+        rm -rf /var/lib/apt/lists/*; \
+    else \
+        mkdir -p /opt/weknora/browserskill; \
+    fi
+ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo \
+    RUSTUP_DIST_SERVER=${RUSTUP_DIST_SERVER} RUSTUP_UPDATE_ROOT=${RUSTUP_UPDATE_ROOT} \
+    BROWSERSKILL_GIT_URL=${BROWSERSKILL_GIT_URL} NPM_REGISTRY=${NPM_REGISTRY} \
+    CARGO_REGISTRIES_CRATES_IO_INDEX=${CARGO_REGISTRIES_CRATES_IO_INDEX}
 ENV PATH=/usr/local/cargo/bin:$PATH
-RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
 COPY scripts/build_browserskill.sh scripts/browserskill-release.json ./scripts/
 ARG TARGETOS
 ARG TARGETARCH
-RUN bash scripts/build_browserskill.sh /opt/weknora/browserskill "${TARGETOS}/${TARGETARCH}"
+RUN if [ "$WITH_BROWSERSKILL" = "1" ]; then \
+        curl --proto '=https' --tlsv1.2 -sSf "${RUSTUP_INIT_URL}" | sh -s -- -y --profile minimal --default-toolchain stable && \
+        bash scripts/build_browserskill.sh /opt/weknora/browserskill "${TARGETOS}/${TARGETARCH}"; \
+    fi
 
 # Build stage
-FROM golang:1.26-bookworm AS builder
+FROM ${GOLANG_IMAGE} AS builder
 
 WORKDIR /app
 
@@ -41,10 +57,12 @@ ENV GOSUMDB=${GOSUMDB_ARG}
 
 # Install dependencies
 RUN if [ -n "$APK_MIRROR_ARG" ]; then \
-        sed -i "s@deb.debian.org@${APK_MIRROR_ARG}@g" /etc/apt/sources.list.d/debian.sources; \
+        MIRROR_HOST="${APK_MIRROR_ARG#http://}"; MIRROR_HOST="${MIRROR_HOST#https://}"; \
+        sed -i "s@deb.debian.org@${MIRROR_HOST}@g; s@security.debian.org@${MIRROR_HOST}@g" /etc/apt/sources.list.d/debian.sources; \
     fi && \
     apt-get update && \
-    apt-get install -y git build-essential libsqlite3-dev curl
+    apt-get install -y git build-essential libsqlite3-dev curl && \
+    rm -rf /var/lib/apt/lists/*
 
 # Install migrate tool
 RUN go install -tags 'postgres' github.com/golang-migrate/migrate/v4/cmd/migrate@latest
@@ -56,8 +74,12 @@ COPY third_party/anydoc-go/go.mod third_party/anydoc-go/go.mod
 RUN --mount=type=cache,target=/go/pkg/mod \
     for attempt in 1 2 3 4; do GODEBUG=http2client=0 go mod download && break || sleep 2; done && \
     GODEBUG=http2client=0 go mod download
+ARG WITH_DUCKDB_EXT=1
+ARG DUCKDB_EXTENSION_REPO=""
 COPY cmd/download cmd/download
-RUN --mount=type=cache,target=/go/pkg/mod GODEBUG=http2client=0 go run cmd/download/duckdb/duckdb.go
+RUN --mount=type=cache,target=/go/pkg/mod \
+    mkdir -p /root/.duckdb && \
+    WITH_DUCKDB_EXT="${WITH_DUCKDB_EXT}" DUCKDB_EXTENSION_REPO="${DUCKDB_EXTENSION_REPO}" GODEBUG=http2client=0 go run cmd/download/duckdb/duckdb.go
 COPY . .
 RUN --mount=type=cache,target=/go/pkg/mod bash ./scripts/copy-licenses.sh /license-bundle
 
@@ -76,12 +98,19 @@ ENV BUILD_TIME=${BUILD_TIME_ARG}
 # engine; pass WITH_ANYDOC=0 to skip the Rust toolchain (~few minutes and
 # ~1 GB of build-stage layers).
 ARG WITH_ANYDOC=1
-ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo
+ARG ANYDOC_CRATE_URL=""
+ARG CARGO_REGISTRIES_CRATES_IO_INDEX=""
+ARG RUSTUP_DIST_SERVER=""
+ARG RUSTUP_UPDATE_ROOT=""
+ARG RUSTUP_INIT_URL="https://sh.rustup.rs"
+ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo \
+    RUSTUP_DIST_SERVER=${RUSTUP_DIST_SERVER} RUSTUP_UPDATE_ROOT=${RUSTUP_UPDATE_ROOT} \
+    ANYDOC_CRATE_URL=${ANYDOC_CRATE_URL} CARGO_REGISTRIES_CRATES_IO_INDEX=${CARGO_REGISTRIES_CRATES_IO_INDEX}
 ENV PATH=/usr/local/cargo/bin:$PATH
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     if [ "$WITH_ANYDOC" = "1" ]; then \
-        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+        curl --proto '=https' --tlsv1.2 -sSf "${RUSTUP_INIT_URL}" \
             | sh -s -- -y --profile minimal --default-toolchain stable && \
         ./scripts/build-anydoc-lib.sh; \
     fi
@@ -104,11 +133,12 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 RUN --mount=type=cache,target=/go/pkg/mod cp -r /go/pkg/mod/github.com/yanyiwu/ /app/yanyiwu/
 
 # Final stage
-FROM debian:12.12-slim
+FROM ${DEBIAN_IMAGE}
 
 WORKDIR /app
 
 ARG APK_MIRROR_ARG
+ARG PIP_INDEX_URL=""
 
 # Pairing derives the gateway URL from the user's page origin by default.
 ENV BROWSERSKILL_BINARY=/opt/weknora/browserskill/bsk \
@@ -118,31 +148,34 @@ COPY --from=browserskill /opt/weknora/browserskill /opt/weknora/browserskill
 # Create a non-root user first
 RUN useradd -m -s /bin/bash appuser
 
-# First, install ca-certificates without mirror to ensure HTTPS works
-RUN apt-get update && \
-    apt-get install -y --no-install-recommends ca-certificates && \
-    rm -rf /var/lib/apt/lists/*
-
-# Then switch to mirror if specified and install other packages
+# Apply mirror BEFORE any apt-get update so strict air-gapped builds never hit public deb.debian.org
 RUN if [ -n "$APK_MIRROR_ARG" ]; then \
-        sed -i "s@deb.debian.org@${APK_MIRROR_ARG}@g" /etc/apt/sources.list.d/debian.sources; \
+        MIRROR_HOST="${APK_MIRROR_ARG#http://}"; MIRROR_HOST="${MIRROR_HOST#https://}"; \
+        sed -i "s@deb.debian.org@${MIRROR_HOST}@g; s@security.debian.org@${MIRROR_HOST}@g" /etc/apt/sources.list.d/debian.sources; \
     else \
+        apt-get update && \
+        apt-get install -y --no-install-recommends ca-certificates && \
+        rm -rf /var/lib/apt/lists/* && \
         sed -i "s@http://@https://@g" /etc/apt/sources.list.d/debian.sources; \
     fi && \
     apt-get -o Acquire::Retries=3 -o Acquire::http::Pipeline-Depth=0 update && \
     apt-get -o Acquire::Retries=3 -o Acquire::http::Pipeline-Depth=0 install -y --fix-missing --no-install-recommends \
-        build-essential postgresql-client default-mysql-client tzdata sed curl bash vim wget \
+        ca-certificates build-essential postgresql-client default-mysql-client tzdata sed curl bash vim wget \
         libsqlite3-0 \
         python3 python3-pip python3-dev libffi-dev libssl-dev \
         nodejs npm \
         gosu \
         ffmpeg qpdf && \
-    python3 -m pip install --break-system-packages --upgrade pip setuptools wheel && \
+    PIP_INDEX_OPT="" && if [ -n "$PIP_INDEX_URL" ]; then PIP_INDEX_OPT="-i $PIP_INDEX_URL"; fi && \
+    python3 -m pip install --break-system-packages $PIP_INDEX_OPT --upgrade pip setuptools wheel uv && \
     mkdir -p /home/appuser/.local/bin && \
-    curl -LsSf https://astral.sh/uv/install.sh | CARGO_HOME=/home/appuser/.cargo UV_INSTALL_DIR=/home/appuser/.local/bin sh && \
+    if [ -x /usr/local/bin/uvx ]; then \
+        ln -sf /usr/local/bin/uvx /home/appuser/.local/bin/uvx; \
+    elif command -v uvx >/dev/null 2>&1; then \
+        ln -sf "$(command -v uvx)" /usr/local/bin/uvx && \
+        ln -sf "$(command -v uvx)" /home/appuser/.local/bin/uvx; \
+    fi && \
     chown -R appuser:appuser /home/appuser && \
-    ln -sf /home/appuser/.local/bin/uvx /usr/local/bin/uvx && \
-    chmod +x /usr/local/bin/uvx && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 

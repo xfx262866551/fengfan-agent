@@ -57,6 +57,8 @@ var (
 // 无需认证的API列表
 var noAuthAPI = map[string][]string{
 	"/health":                 {"GET"},
+	"/health/ready":           {"GET"},
+	"/metrics":                {"GET"},
 	"/api/v1/auth/register":   {"POST"},
 	"/api/v1/auth/login":      {"POST"},
 	"/api/v1/auth/auto-setup": {"POST"},
@@ -354,6 +356,20 @@ func extractJWTSubjectAndIAT(tokenString string) (userID string, iatUnix int64, 
 	uid = strings.TrimSpace(uid)
 	if uid == "" {
 		return "", 0, false
+	}
+	switch v := claims["iat_ns"].(type) {
+	case string:
+		if parsed, pErr := strconv.ParseInt(strings.TrimSpace(v), 10, 64); pErr == nil && parsed > 0 {
+			return uid, parsed, true
+		}
+	case float64:
+		if v > 0 {
+			return uid, int64(v), true
+		}
+	case int64:
+		if v > 0 {
+			return uid, v, true
+		}
 	}
 	switch v := claims["iat"].(type) {
 	case float64:

@@ -17,10 +17,12 @@ import (
 	"github.com/Tencent/WeKnora/internal/agent/tools"
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/observability"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/google/uuid"
 	"github.com/hibiken/asynq"
+	"github.com/redis/go-redis/v9"
 )
 
 // WorkflowAuditAction constants for audit trail consistency.
@@ -67,10 +69,35 @@ type WorkflowPublishResult struct {
 	WebhookSecret string                    `json:"webhook_secret,omitempty"`
 }
 
-// workflowEventHub manages in-process SSE subscribers keyed by runID.
+const (
+	workflowEventsPubSubChannel = "weknora:workflow:events:v1"
+	workflowCancelPubSubChannel = "weknora:workflow:cancel:v1"
+)
+
+type workflowEventClusterEnvelope struct {
+	Origin string                 `json:"origin"`
+	Event  types.WorkflowRunEvent `json:"event"`
+}
+
+type workflowCancelClusterEnvelope struct {
+	Origin string `json:"origin"`
+	RunID  string `json:"run_id"`
+}
+
+func isTerminalOrMilestoneWorkflowEvent(eventType string) bool {
+	switch eventType {
+	case "run_completed", "run_failed", "run_cancelled", "run_waiting_approval", "node_waiting_approval":
+		return true
+	default:
+		return false
+	}
+}
+
+// workflowEventHub manages in-process & optional Redis-bridged SSE subscribers keyed by runID.
 type workflowEventHub struct {
-	mu   sync.RWMutex
-	subs map[string]map[chan types.WorkflowRunEvent]struct{}
+	mu      sync.RWMutex
+	subs    map[string]map[chan types.WorkflowRunEvent]struct{}
+	forward func(evt types.WorkflowRunEvent)
 }
 
 func newWorkflowEventHub() *workflowEventHub {
@@ -104,7 +131,7 @@ func (h *workflowEventHub) Subscribe(runID string) (<-chan types.WorkflowRunEven
 	return ch, unsubscribe
 }
 
-func (h *workflowEventHub) Publish(evt types.WorkflowRunEvent) {
+func (h *workflowEventHub) publishLocal(evt types.WorkflowRunEvent) {
 	if evt.Timestamp.IsZero() {
 		evt.Timestamp = time.Now().UTC()
 	}
@@ -113,9 +140,48 @@ func (h *workflowEventHub) Publish(evt types.WorkflowRunEvent) {
 	for ch := range h.subs[evt.RunID] {
 		select {
 		case ch <- evt:
+			continue
 		default:
-			// Drop oldest burst if subscriber is slow so coordinator never blocks.
 		}
+		// Channel is full: never drop terminal/approval milestone events; evict oldest non-terminal frame first.
+		if isTerminalOrMilestoneWorkflowEvent(evt.Type) {
+			preserved := make([]types.WorkflowRunEvent, 0, 4)
+			evictedNonTerminal := false
+			for range cap(ch) {
+				select {
+				case old := <-ch:
+					if !evictedNonTerminal && !isTerminalOrMilestoneWorkflowEvent(old.Type) {
+						evictedNonTerminal = true
+						continue
+					}
+					preserved = append(preserved, old)
+				default:
+				}
+			}
+			for _, p := range preserved {
+				select {
+				case ch <- p:
+				default:
+				}
+			}
+			select {
+			case ch <- evt:
+			default:
+			}
+		}
+	}
+}
+
+func (h *workflowEventHub) Publish(evt types.WorkflowRunEvent) {
+	if evt.Timestamp.IsZero() {
+		evt.Timestamp = time.Now().UTC()
+	}
+	h.publishLocal(evt)
+	h.mu.RLock()
+	fwd := h.forward
+	h.mu.RUnlock()
+	if fwd != nil {
+		fwd(evt)
 	}
 }
 
@@ -140,6 +206,9 @@ type AgentWorkflowService struct {
 	activeCancels   map[string]context.CancelFunc
 	runTimeout      time.Duration
 	toolSyncTimeout time.Duration
+	instanceID      string
+	redis           *redis.Client
+	redisBridgeOnce sync.Once
 
 	// GAP-1: 预算守卫——LLM/子Agent 节点执行前评估配额。nil = 不检查（向后兼容）。
 	budgetService *BudgetQuotaService
@@ -177,7 +246,84 @@ func NewAgentWorkflowService(
 		activeCancels:      make(map[string]context.CancelFunc),
 		runTimeout:         5 * time.Minute,
 		toolSyncTimeout:    30 * time.Second,
+		instanceID:         uuid.NewString(),
 	}
+}
+
+// SetRedisClient enables cross-replica workflow SSE event forwarding and CancelRun signaling.
+func (s *AgentWorkflowService) SetRedisClient(rdb *redis.Client) {
+	if s == nil {
+		return
+	}
+	s.cancelMu.Lock()
+	s.redis = rdb
+	if s.instanceID == "" {
+		s.instanceID = uuid.NewString()
+	}
+	origin := s.instanceID
+	s.cancelMu.Unlock()
+
+	if rdb != nil && s.hub != nil {
+		s.hub.mu.Lock()
+		s.hub.forward = func(evt types.WorkflowRunEvent) {
+			raw, err := json.Marshal(workflowEventClusterEnvelope{Origin: origin, Event: evt})
+			if err != nil {
+				return
+			}
+			pctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+			defer cancel()
+			_ = rdb.Publish(pctx, workflowEventsPubSubChannel, raw).Err()
+		}
+		s.hub.mu.Unlock()
+	}
+}
+
+// StartRedisBridge subscribes to cluster workflow SSE events and CancelRun signals until ctx is cancelled.
+func (s *AgentWorkflowService) StartRedisBridge(ctx context.Context) {
+	if s == nil {
+		return
+	}
+	s.cancelMu.Lock()
+	rdb := s.redis
+	selfID := s.instanceID
+	s.cancelMu.Unlock()
+	if rdb == nil {
+		return
+	}
+	s.redisBridgeOnce.Do(func() {
+		pubsub := rdb.Subscribe(ctx, workflowEventsPubSubChannel, workflowCancelPubSubChannel)
+		_, _ = pubsub.ReceiveTimeout(ctx, 200*time.Millisecond)
+		ch := pubsub.Channel()
+		go func() {
+			defer func() { _ = pubsub.Close() }()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case msg, ok := <-ch:
+					if !ok {
+						return
+					}
+					switch msg.Channel {
+					case workflowEventsPubSubChannel:
+						var env workflowEventClusterEnvelope
+						if err := json.Unmarshal([]byte(msg.Payload), &env); err == nil && env.Origin != "" && env.Origin != selfID {
+							s.hub.publishLocal(env.Event)
+						}
+					case workflowCancelPubSubChannel:
+						var env workflowCancelClusterEnvelope
+						if err := json.Unmarshal([]byte(msg.Payload), &env); err == nil && env.Origin != "" && env.Origin != selfID && env.RunID != "" {
+							s.cancelMu.Lock()
+							if fn, exists := s.activeCancels[env.RunID]; exists {
+								fn()
+							}
+							s.cancelMu.Unlock()
+						}
+					}
+				}
+			}
+		}()
+	})
 }
 
 // SetCodeRunner injects an isolated sandbox code executor (named narrow interface).
@@ -520,6 +666,7 @@ func (s *AgentWorkflowService) StartRun(
 	if err := s.repo.CreateRun(runCtx, run); err != nil {
 		return nil, err
 	}
+	observability.DefaultCollector.IncWorkflowRuns()
 	s.recordAudit(runCtx, tenantID, actorID, auditWorkflowRunStart, run.ID, map[string]any{
 		"workflow_id": def.ID, "workflow_version": def.Version, "trigger_type": triggerType, "sync": syncMode,
 	})
@@ -613,7 +760,16 @@ func (s *AgentWorkflowService) CancelRun(ctx context.Context, tenantID uint64, r
 	if cancelFn, ok := s.activeCancels[runID]; ok {
 		cancelFn()
 	}
+	rdb := s.redis
+	origin := s.instanceID
 	s.cancelMu.Unlock()
+	if rdb != nil {
+		if raw, mErr := json.Marshal(workflowCancelClusterEnvelope{Origin: origin, RunID: runID}); mErr == nil {
+			pctx, pCancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+			_ = rdb.Publish(pctx, workflowCancelPubSubChannel, raw).Err()
+			pCancel()
+		}
+	}
 
 	actorID, _, _ := s.resolveCallerIdentity(ctx, tenantID)
 	s.recordAudit(ctx, tenantID, actorID, auditWorkflowCancelled, runID, map[string]any{

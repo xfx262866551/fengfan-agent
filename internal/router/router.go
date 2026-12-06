@@ -23,6 +23,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/mcpserver"
 	"github.com/Tencent/WeKnora/internal/middleware"
+	"github.com/Tencent/WeKnora/internal/observability"
 	"github.com/Tencent/WeKnora/internal/tracing/langfuse"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 
@@ -218,6 +219,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 	r.Use(cors.New(buildCORSConfigFromEnv(os.Getenv("CORS_ALLOWED_ORIGINS"), gin.Mode())))
 
 	// 基础中间件（不需要认证）
+	r.Use(observability.DefaultCollector.Middleware())
 	r.Use(middleware.RequestID())
 	r.Use(middleware.Language())
 	r.Use(middleware.Logger())
@@ -229,7 +231,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 		c.JSON(200, gin.H{"status": "ok"})
 	})
 	r.GET("/health/ready", func(c *gin.Context) {
-		pingCtx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
+		pingCtx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
 		defer cancel()
 
 		checks := gin.H{}
@@ -257,6 +259,9 @@ func NewRouter(params RouterParams) *gin.Engine {
 		}
 		c.JSON(200, gin.H{"status": "ok", "checks": checks})
 	})
+
+	// 任务216/A122：Prometheus 生产观测指标端点（默认仅允许内网/Loopback 或凭 METRICS_BEARER_TOKEN 抓取）
+	r.GET("/metrics", observability.DefaultCollector.Handler())
 
 	// Swagger API 文档（仅在非生产环境下启用）
 	// 通过 GIN_MODE 环境变量判断：release 模式下禁用 Swagger

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin, NotifyPlugin } from 'tdesign-vue-next'
@@ -13,14 +13,10 @@ import { consumePendingTenantSwitchToast } from '@/utils/tenantSwitch'
 import { useRoleLabel } from '@/composables/useRoleLabel'
 import { notifyLoginSuccess } from '@/utils/loginNotify'
 import { renderWorkspaceNotifyContent } from '@/utils/workspaceNotifyContent'
+import { ensureLocaleLoaded } from '@/i18n'
 
-// TDesign locale configs
-import enUSConfig from 'tdesign-vue-next/esm/locale/en_US'
+// Default zh-CN TDesign locale eager; other locales loaded lazily on switch (Task 214 / A120)
 import zhCNConfig from 'tdesign-vue-next/esm/locale/zh_CN'
-import koKRConfig from 'tdesign-vue-next/esm/locale/ko_KR'
-import jaJPConfig from 'tdesign-vue-next/esm/locale/ja_JP'
-import ruRUConfig from 'tdesign-vue-next/esm/locale/ru_RU'
-import zhTWConfig from 'tdesign-vue-next/esm/locale/zh_TW'
 
 const { locale, t, tm } = useI18n()
 const { formatRole, roleIcon } = useRoleLabel()
@@ -28,16 +24,15 @@ const router = useRouter()
 const authStore = useAuthStore()
 const settingsStore = useSettingsStore()
 
-const tdLocaleMap: Record<string, object> = {
-  'en-US': enUSConfig,
-  'zh-CN': zhCNConfig,
-  'zh-TW': zhTWConfig,
-  'ko-KR': koKRConfig,
-  'ja-JP': jaJPConfig,
-  'ru-RU': ruRUConfig,
+const TD_LOCALE_LOADERS: Record<string, () => Promise<{ default: object }>> = {
+  'en-US': () => import('tdesign-vue-next/esm/locale/en_US'),
+  'zh-TW': () => import('tdesign-vue-next/esm/locale/zh_TW'),
+  'ko-KR': () => import('tdesign-vue-next/esm/locale/ko_KR'),
+  'ja-JP': () => import('tdesign-vue-next/esm/locale/ja_JP'),
+  'ru-RU': () => import('tdesign-vue-next/esm/locale/ru_RU'),
 }
-
-const tdGlobalConfig = computed(() => tdLocaleMap[locale.value] || enUSConfig)
+const tdLocaleCache = shallowRef<Record<string, object>>({ 'zh-CN': zhCNConfig })
+const tdGlobalConfig = computed(() => tdLocaleCache.value[locale.value] || zhCNConfig)
 
 // A47: the product name lives in i18n, so the tab title and meta description
 // follow the active locale (index.html only carries the fallback).
@@ -46,7 +41,24 @@ const applyBrandDocument = () => {
   const meta = document.querySelector('meta[name="description"]')
   if (meta) meta.setAttribute('content', t('app.description'))
 }
-watch(locale, applyBrandDocument, { immediate: true })
+watch(
+  locale,
+  async (nextLocale) => {
+    await ensureLocaleLoaded(nextLocale)
+    if (locale.value !== nextLocale) return
+    if (!tdLocaleCache.value[nextLocale] && TD_LOCALE_LOADERS[nextLocale]) {
+      try {
+        const mod = await TD_LOCALE_LOADERS[nextLocale]()
+        if (locale.value !== nextLocale) return
+        tdLocaleCache.value = { ...tdLocaleCache.value, [nextLocale]: mod.default }
+      } catch {
+        // fallback to zhCNConfig
+      }
+    }
+    applyBrandDocument()
+  },
+  { immediate: true },
+)
 
 const decodeOIDCResult = (encoded: string) => {
   const normalized = encoded.replace(/-/g, '+').replace(/_/g, '/')

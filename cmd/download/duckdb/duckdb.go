@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"os"
+	"strings"
 
 	_ "github.com/duckdb/duckdb-go/v2"
 )
@@ -15,6 +17,10 @@ import (
 var duckdbExtensions = []string{"spatial", "excel"}
 
 func downloadExtensions() {
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("WITH_DUCKDB_EXT")), "0") ||
+		strings.EqualFold(strings.TrimSpace(os.Getenv("WITH_DUCKDB_EXT")), "false") {
+		return
+	}
 	ctx := context.Background()
 
 	sqlDB, err := sql.Open("duckdb", ":memory:")
@@ -22,6 +28,13 @@ func downloadExtensions() {
 		panic(err)
 	}
 	defer sqlDB.Close()
+
+	if customRepo := strings.TrimSpace(os.Getenv("DUCKDB_EXTENSION_REPO")); customRepo != "" {
+		escaped := strings.ReplaceAll(customRepo, "'", "''")
+		if _, err := sqlDB.ExecContext(ctx, fmt.Sprintf("SET custom_extension_repository = '%s';", escaped)); err != nil {
+			panic(fmt.Errorf("failed to set custom_extension_repository: %w", err))
+		}
+	}
 
 	for _, ext := range duckdbExtensions {
 		if _, err := sqlDB.ExecContext(ctx, fmt.Sprintf("INSTALL %s;", ext)); err != nil {

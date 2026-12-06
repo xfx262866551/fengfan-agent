@@ -73,7 +73,11 @@ prepare_patched_anydoc() {
   if [ -z "$src" ]; then
     local tarball="$crate_dir/.anydoc-$anydoc_version.crate"
     echo "Fetching anydoc $anydoc_version to patch document_to_markdown into the public API"
-    if ! curl -fsSL "https://rsproxy.cn/api/v1/crates/anydoc/$anydoc_version/download" -o "$tarball"; then
+    if [ -f "/app/packages/anydoc-$anydoc_version.crate" ]; then
+      cp "/app/packages/anydoc-$anydoc_version.crate" "$tarball"
+    elif [ -n "${ANYDOC_CRATE_URL:-}" ]; then
+      curl -fsSL "$ANYDOC_CRATE_URL" -o "$tarball"
+    elif ! curl -fsSL "https://rsproxy.cn/api/v1/crates/anydoc/$anydoc_version/download" -o "$tarball"; then
       curl -fsSL "https://static.crates.io/crates/anydoc/anydoc-$anydoc_version.crate" -o "$tarball"
     fi
     local unpack="$crate_dir/.anydoc-unpack"

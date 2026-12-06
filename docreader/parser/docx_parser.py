@@ -48,6 +48,7 @@ from docreader.config import CONFIG
 from docreader.models.document import Document as DocumentModel
 from docreader.parser.base_parser import BaseParser
 from docreader.utils import endecode
+from docreader.utils.ooxml_guard import validate_ooxml_zip_safety
 
 logger = logging.getLogger(__name__)
 
@@ -238,6 +239,7 @@ class DocxParser(BaseParser):
 
     def parse_into_text(self, content: bytes) -> DocumentModel:
         """Parse DOCX document, extract text content and image Markdown links"""
+        validate_ooxml_zip_safety(content)
         logger.info(f"Parsing DOCX document, content size: {len(content)} bytes")
         logger.info(f"Max pages limit set to: {self.max_pages}")
 

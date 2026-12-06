@@ -1,7 +1,7 @@
 import { createApp, h } from 'vue'
 import { createPinia } from 'pinia'
 import { createRouter, createWebHistory, RouterView } from 'vue-router'
-import TDesign from 'tdesign-vue-next'
+import { installEmbedTDesign } from '@/plugins/tdesignEmbed'
 import 'tdesign-vue-next/es/style/index.css'
 import '@/assets/theme/theme.css'
 import { installTDesignIconOfflineGuard } from '@/utils/tdesign-icon-offline'
@@ -25,7 +25,7 @@ const router = createRouter({
 // Runtime-only Vue build cannot compile string templates — use a render fn.
 const app = createApp({ render: () => [h(RouterView), h(ProtectedResourcePreview)] })
 
-app.use(TDesign)
+installEmbedTDesign(app)
 app.use(createPinia())
 app.use(router)
 app.use(i18n)

@@ -36,6 +36,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/models/api"
+	"github.com/Tencent/WeKnora/internal/observability"
 )
 
 // Member is one concrete model channel inside a pool.
@@ -597,6 +598,7 @@ func (s *Scheduler) RecordSuccess(ctx context.Context, memberID string) {
 func (s *Scheduler) RecordFailure(
 	ctx context.Context, memberID string, outcome Outcome, message string,
 ) Health {
+	observability.DefaultCollector.RecordLLMCall(0, 0, true)
 	h := s.health.RecordFailure(ctx, memberID, outcome, message, s.cfg.failureThreshold(), s.cfg.cooldown())
 	if outcome == OutcomeUnauthorized && h.Cooling {
 		// 401/402/403 不会自愈（Key 失效 / 欠费），首次即进入长冷却，异步推 IM 告警

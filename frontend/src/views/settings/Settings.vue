@@ -233,7 +233,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted, defineAsyncComponent } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { LocationQueryRaw } from 'vue-router'
 import { useUIStore } from '@/stores/ui'
@@ -246,39 +246,37 @@ import { useModalShell } from '@/composables/useModalShell'
 import { useAssistantPageContext } from '@/composables/useAssistantPageContext'
 import SettingsModalShell from '@/components/SettingsModalShell.vue'
 import ResourceIcon from '@/components/icons/ResourceIcon.vue'
-import SystemInfo from './SystemInfo.vue'
-import TenantInfo from './TenantInfo.vue'
-import UserProfile from './UserProfile.vue'
-// 任务172/A67：纯指令型个人技能。放在账户区而不是工具箱——
-// 普通员工的侧栏看不到 toolbox，而这是他们日常最可能用到的入口。
-import PersonalSkillSettings from './PersonalSkillSettings.vue'
 import GeneralSettings from './GeneralSettings.vue'
-import ModelSettings from './ModelSettings.vue'
-import ModelCatalog from '../system/ModelCatalog.vue'
-import OllamaSettings from './OllamaSettings.vue'
-import WebSearchSettings from './WebSearchSettings.vue'
-import ChatHistorySettings from './ChatHistorySettings.vue'
-import MemorySettings from './MemorySettings.vue'
-import EnvVarSettings from './EnvVarSettings.vue'
-import CredentialVaultSettings from './CredentialVaultSettings.vue'
-import MemoryWorkspaceSettings from './MemoryWorkspaceSettings.vue'
-import DefaultSettings from './DefaultSettings.vue'
-import AssistantSettings from './AssistantSettings.vue'
-import VectorStoreSettings from './VectorStoreSettings.vue'
-import ParserEngineSettings from './ParserEngineSettings.vue'
-import EvalPanel from './EvalPanel.vue'
-import StorageBackendSettings from './StorageBackendSettings.vue'
-import SandboxSettings from './SandboxSettings.vue'
-import WeKnoraCloudSettings from './WeKnoraCloudSettings.vue'
-import TenantMembers from './TenantMembers.vue'
-import Departments from './Departments.vue'
-import PromptTemplateSettings from './PromptTemplateSettings.vue'
-import ScenarioCardSettings from './ScenarioCardSettings.vue'
-import SystemSettings from '@/views/system/SystemSettings.vue'
-import RuntimeQueues from '@/views/system/RuntimeQueues.vue'
-import PlatformAPIKeys from '@/views/system/PlatformAPIKeys.vue'
-import SystemAuditLog from '@/views/system/SystemAuditLog.vue'
-import IntegrationSettingsSection from '@/views/integrations/IntegrationSettingsSection.vue'
+const SystemInfo = defineAsyncComponent(() => import('./SystemInfo.vue'))
+const TenantInfo = defineAsyncComponent(() => import('./TenantInfo.vue'))
+const UserProfile = defineAsyncComponent(() => import('./UserProfile.vue'))
+const PersonalSkillSettings = defineAsyncComponent(() => import('./PersonalSkillSettings.vue'))
+const ModelSettings = defineAsyncComponent(() => import('./ModelSettings.vue'))
+const ModelCatalog = defineAsyncComponent(() => import('../system/ModelCatalog.vue'))
+const OllamaSettings = defineAsyncComponent(() => import('./OllamaSettings.vue'))
+const WebSearchSettings = defineAsyncComponent(() => import('./WebSearchSettings.vue'))
+const ChatHistorySettings = defineAsyncComponent(() => import('./ChatHistorySettings.vue'))
+const MemorySettings = defineAsyncComponent(() => import('./MemorySettings.vue'))
+const EnvVarSettings = defineAsyncComponent(() => import('./EnvVarSettings.vue'))
+const CredentialVaultSettings = defineAsyncComponent(() => import('./CredentialVaultSettings.vue'))
+const MemoryWorkspaceSettings = defineAsyncComponent(() => import('./MemoryWorkspaceSettings.vue'))
+const DefaultSettings = defineAsyncComponent(() => import('./DefaultSettings.vue'))
+const AssistantSettings = defineAsyncComponent(() => import('./AssistantSettings.vue'))
+const VectorStoreSettings = defineAsyncComponent(() => import('./VectorStoreSettings.vue'))
+const ParserEngineSettings = defineAsyncComponent(() => import('./ParserEngineSettings.vue'))
+const EvalPanel = defineAsyncComponent(() => import('./EvalPanel.vue'))
+const StorageBackendSettings = defineAsyncComponent(() => import('./StorageBackendSettings.vue'))
+const SandboxSettings = defineAsyncComponent(() => import('./SandboxSettings.vue'))
+const WeKnoraCloudSettings = defineAsyncComponent(() => import('./WeKnoraCloudSettings.vue'))
+const TenantMembers = defineAsyncComponent(() => import('./TenantMembers.vue'))
+const Departments = defineAsyncComponent(() => import('./Departments.vue'))
+const PromptTemplateSettings = defineAsyncComponent(() => import('./PromptTemplateSettings.vue'))
+const ScenarioCardSettings = defineAsyncComponent(() => import('./ScenarioCardSettings.vue'))
+const SystemSettings = defineAsyncComponent(() => import('@/views/system/SystemSettings.vue'))
+const RuntimeQueues = defineAsyncComponent(() => import('@/views/system/RuntimeQueues.vue'))
+const PlatformAPIKeys = defineAsyncComponent(() => import('@/views/system/PlatformAPIKeys.vue'))
+const SystemAuditLog = defineAsyncComponent(() => import('@/views/system/SystemAuditLog.vue'))
+const IntegrationSettingsSection = defineAsyncComponent(() => import('@/views/integrations/IntegrationSettingsSection.vue'))
 import {
   INTEGRATION_PREVIEW_ITEMS,
   INTEGRATION_TAB_CAPABILITY,

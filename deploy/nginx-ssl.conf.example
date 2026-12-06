@@ -197,8 +197,14 @@ server {
         proxy_read_timeout    600s;
     }
 
-    location /health {
+    # ── 存活探针 (/health) 与深度就绪探针 (/health/ready)，注意不对外暴露 /metrics ──
+    location = /health {
         proxy_pass http://127.0.0.1:8080/health;
+        access_log off;
+    }
+
+    location = /health/ready {
+        proxy_pass http://127.0.0.1:8080/health/ready;
         access_log off;
     }
 
