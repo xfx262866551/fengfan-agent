@@ -4,10 +4,7 @@
 !.env.example
 !.gitignore
 !.github/
-!.zcode/
 !.githooks/
-# read-gate 会话标记（先读后做门槛，不入库）
-/.zcode/read-gate/
 
 # 敏感文件
 *.pem
@@ -59,13 +56,16 @@ WeKnora-Chrome-Extension
 packages/protoc-3.19.4-linux-x86_64.zip
 
 Claude.md
+/AGENTS.md
+/CLAUDE.md
+/templates/tierspec/
+/scripts/hooks/read-gate.py
+/scripts/install/
+nul
 
 # 本地测试脚本
 configure-ollama.sh
 fix-docker.sh
-
-# WeChat Mini Program local/private configuration
-miniprogram/project.private.config.json
 
 # Staging dir for the Docker sandbox self-check probe (removed after each run)
 .weknora-sandbox-check-*
