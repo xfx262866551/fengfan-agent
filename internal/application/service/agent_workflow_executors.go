@@ -142,6 +142,7 @@ func (s *AgentWorkflowService) resolveChatModel(
 	}
 
 	// GAP-1: 预算守卫——若上层尚未评估配额，单次评估并写入 WithBudgetDecision，避免 GetChatModel 二次扣减并保留 100% 降级池策略。
+	var localDec *types.BudgetDecision
 	if s.budgetService != nil && types.BudgetDecisionFromContext(ctx) == nil {
 		caller := types.CallerFromContext(ctx)
 		if caller.UserID != "" && caller.TenantID != 0 {
@@ -150,6 +151,7 @@ func (s *AgentWorkflowService) resolveChatModel(
 				if dec.Blocked {
 					return nil, "", fmt.Errorf("budget blocked: %s", dec.Message)
 				}
+				localDec = dec
 				if dec.DowngradePoolID != "" && !types.IsPoolRef(modelID) {
 					modelID = types.PoolRefPrefix + dec.DowngradePoolID
 				}
@@ -160,6 +162,7 @@ func (s *AgentWorkflowService) resolveChatModel(
 	chatCtx := types.WithChatMetering(types.EnsureUsageScene(ctx, types.SceneWorkflow))
 	m, err := s.modelService.GetChatModel(chatCtx, modelID)
 	if err != nil {
+		localDec.ReleaseInflight()
 		return nil, "", fmt.Errorf("load chat model %q: %w", modelID, err)
 	}
 	return m, modelID, nil
@@ -390,7 +393,7 @@ func (s *AgentWorkflowService) execCodeNode(
 	ctx context.Context, ec *workflowExecContext, cfg map[string]any,
 ) (map[string]any, map[string]any, error) {
 	lang := strings.TrimSpace(getConfigString(cfg, "language", "python"))
-	code := RenderSafeCodeTemplate(getConfigString(cfg, "code", ""), ec.State)
+	code := RenderSafeCodeTemplateForLanguage(lang, getConfigString(cfg, "code", ""), ec.State)
 	nodeIn := map[string]any{"language": lang, "code": code}
 	if strings.TrimSpace(code) == "" {
 		return nodeIn, nil, errors.New("code node requires non-empty code")
@@ -439,7 +442,7 @@ func (s *AgentWorkflowService) execHTTPRequestNode(
 		return nodeIn, nil, errors.New("http_request node only allows valid http/https URLs")
 	}
 	if !s.allowLoopbackHTTPForTest {
-		if err := utils.ValidateURLForSSRF(rawURL); err != nil {
+		if err := utils.ValidateWorkflowEgressURLForSSRF(rawURL); err != nil {
 			return nodeIn, nil, fmt.Errorf("http_request blocked by SSRF policy: %w", err)
 		}
 	}
@@ -469,9 +472,11 @@ func (s *AgentWorkflowService) execHTTPRequestNode(
 
 	client := s.httpClient
 	if client == nil {
-		ssrfCfg := utils.DefaultSSRFSafeHTTPClientConfig()
-		ssrfCfg.Timeout = time.Duration(timeoutSec) * time.Second
-		client = utils.NewSSRFSafeHTTPClient(ssrfCfg)
+		if s.allowLoopbackHTTPForTest {
+			client = &http.Client{Timeout: time.Duration(timeoutSec) * time.Second}
+		} else {
+			client = utils.NewWorkflowSSRFSafeHTTPClient(time.Duration(timeoutSec) * time.Second)
+		}
 	}
 
 	resp, err := client.Do(req)

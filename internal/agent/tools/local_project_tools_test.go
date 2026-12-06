@@ -38,8 +38,24 @@ func TestLocalProjectTools_CRUDAndPathGuard(t *testing.T) {
 	last := actor.got[len(actor.got)-1]
 	assert.Equal(t, types.PageActionLocalWrite, last.Action.Action)
 	assert.Equal(t, "docs/spec.md", last.Action.LocalFS.Path)
-	assert.True(t, last.Action.LocalFS.CreateDirs)
+	require.NotNil(t, last.Action.LocalFS.CreateDirs)
+	assert.True(t, *last.Action.LocalFS.CreateDirs)
 	assert.Contains(t, res.Output, `<local_project name="my-demo-project">`)
+
+	// 2b. Explicit false for create_dirs / recursive MUST survive JSON marshaling (任务203/R4-#23).
+	resFalse, err := writeTool.Execute(pageToolContext(), json.RawMessage(`{"path":"docs/no_mkdir.md","content":"x","create_dirs":false}`))
+	require.NoError(t, err)
+	require.True(t, resFalse.Success)
+	rawWriteJSON, err := json.Marshal(actor.got[len(actor.got)-1].Action.LocalFS)
+	require.NoError(t, err)
+	assert.Contains(t, string(rawWriteJSON), `"create_dirs":false`)
+
+	listFalseRes, err := NewLocalProjectListTool(actor).Execute(pageToolContext(), json.RawMessage(`{"recursive":false}`))
+	require.NoError(t, err)
+	require.True(t, listFalseRes.Success)
+	rawListJSON, err := json.Marshal(actor.got[len(actor.got)-1].Action.LocalFS)
+	require.NoError(t, err)
+	assert.Contains(t, string(rawListJSON), `"recursive":false`)
 
 	// 3. List, Read, Edit, Delete all validate and dispatch cleanly
 	listRes, err := NewLocalProjectListTool(actor).Execute(pageToolContext(), json.RawMessage(`{"recursive":true}`))

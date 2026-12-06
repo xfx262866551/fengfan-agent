@@ -489,6 +489,10 @@ func (h *AgentWorkflowHandler) StreamRun(c *gin.Context) {
 
 	keepalive := time.NewTicker(15 * time.Second)
 	defer keepalive.Stop()
+	// 任务203/R2-#11：跨实例或独立 Worker 执行时本机内存 hub 无事件，周期查库推送最新快照并在终态自动收流。
+	dbPoll := time.NewTicker(2 * time.Second)
+	defer dbPoll.Stop()
+	lastUpdatedAt := run.UpdatedAt
 
 	for {
 		select {
@@ -498,6 +502,18 @@ func (h *AgentWorkflowHandler) StreamRun(c *gin.Context) {
 			_, _ = fmt.Fprint(c.Writer, ": ping\n\n")
 			if flusher != nil {
 				flusher.Flush()
+			}
+		case <-dbPoll.C:
+			latest, pollErr := h.svc.GetRun(c.Request.Context(), tenantID, runID)
+			if pollErr != nil || latest == nil {
+				continue
+			}
+			if !latest.UpdatedAt.Equal(lastUpdatedAt) || types.WorkflowRunTerminal(latest.Status) {
+				lastUpdatedAt = latest.UpdatedAt
+				writeSSE("snapshot", latest)
+				if types.WorkflowRunTerminal(latest.Status) {
+					return
+				}
 			}
 		case evt, open := <-ch:
 			if !open {

@@ -518,11 +518,13 @@ func (s *kbBorrowService) ReviewBorrowRequest(
 		return nil, err
 	}
 
+	approvedBy := caller.UserID
 	grant := &types.KBBorrowGrant{
-		KBID:      req.KBID,
-		GrantKind: types.KBGrantKindBorrow,
-		GrantedBy: req.RequesterUserID,
-		ExpiresAt: grantExpiry(d),
+		KBID:       req.KBID,
+		GrantKind:  types.KBGrantKindBorrow,
+		GrantedBy:  caller.UserID,
+		ApprovedBy: &approvedBy,
+		ExpiresAt:  grantExpiry(d),
 	}
 	switch target {
 	case types.KBBorrowTargetSelf:
@@ -536,8 +538,6 @@ func (s *kbBorrowService) ReviewBorrowRequest(
 			return nil, werrors.NewConflictError("申请人尚未加入任何部门，无法借到部门")
 		}
 		grant.GranteeTenantID = &borrowerDept
-		approvedBy := caller.UserID
-		grant.ApprovedBy = &approvedBy
 	}
 	if err := s.grants.Create(ctx, grant); err != nil {
 		return nil, err
@@ -743,7 +743,7 @@ func (s *kbBorrowService) ListGrantedByMe(ctx context.Context, userID string) ([
 	}
 	var rows []*types.KBBorrowGrant
 	if err := s.db.WithContext(ctx).
-		Where("granted_by = ? AND status = ?", userID, types.KBGrantStatusActive).
+		Where("(granted_by = ? OR approved_by = ?) AND status = ?", userID, userID, types.KBGrantStatusActive).
 		Order("created_at DESC").
 		Find(&rows).Error; err != nil {
 		return nil, err
@@ -768,10 +768,20 @@ func (s *kbBorrowService) RevokeGrant(ctx context.Context, caller types.Caller, 
 	if grant.Status != types.KBGrantStatusActive {
 		return werrors.NewConflictError("该授权已失效")
 	}
-	allowed := grant.GrantedBy == caller.UserID
+	isSelfGrantee := grant.GranteeUserID != nil && *grant.GranteeUserID == caller.UserID
+	allowed := !isSelfGrantee && grant.GrantedBy == caller.UserID
 	if !allowed && grant.ApprovedBy != nil {
 		// 借调的授权方是审批的管理者（approved_by）。
 		allowed = *grant.ApprovedBy == caller.UserID
+	}
+	if !allowed && grant.GrantKind == types.KBGrantKindBorrow {
+		// 知识库所属部门的现任管理者同样有权收回本部门对外借出的授权。
+		var kb types.KnowledgeBase
+		if kbErr := s.db.WithContext(ctx).Select("tenant_id").Where("id = ?", grant.KBID).First(&kb).Error; kbErr == nil && kb.TenantID > 0 {
+			if deptMgr, mgrErr := s.isDepartmentManager(ctx, caller.UserID, kb.TenantID); mgrErr == nil && deptMgr {
+				allowed = true
+			}
+		}
 	}
 	if !allowed {
 		companyAdmin, adminErr := s.isCompanyAdmin(ctx, caller.UserID)

@@ -232,7 +232,7 @@ func (h *OpsHandler) resolveOptionalDepartment(c *gin.Context, scope *service.Op
 // @Param        limit                 query int    false "返回条数上限（默认 50，最大 100）" extensions(x-agent,x-agent-maximum=100)
 // @Success      200  {object}  handler.DataResponse{data=[]repository.OpsTraceListItem}
 // @Security     Bearer
-// @x-agent      {"id":"ops.traces","role":"viewer","risk":"read","max_items":100}
+// @x-agent      {"id":"ops.traces","role":"admin","risk":"read","max_items":100}
 // @x-agent-hint "List recent agent turns and workflow execution traces with latency, retries, model failovers, and token cost (privacy-redacted, no raw prompts)."
 // @Router       /tenants/{id}/operations/traces [get]
 func (h *OpsHandler) Traces(c *gin.Context) {
@@ -284,7 +284,7 @@ func (h *OpsHandler) Traces(c *gin.Context) {
 // @Param        workflow_run_id  query string false "工作流运行ID" extensions(x-agent)
 // @Success      200  {object}  handler.DataResponse{data=repository.OpsTraceTimeline}
 // @Security     Bearer
-// @x-agent      {"id":"ops.trace_timeline","role":"viewer","risk":"read"}
+// @x-agent      {"id":"ops.trace_timeline","role":"admin","risk":"read"}
 // @x-agent-hint "Build a unified troubleshooting timeline across tool steps, workflow nodes, LLM calls, and audit events for a session_id, request_id, or workflow_run_id."
 // @Router       /tenants/{id}/operations/traces/timeline [get]
 func (h *OpsHandler) TraceTimeline(c *gin.Context) {
@@ -324,7 +324,7 @@ func (h *OpsHandler) TraceTimeline(c *gin.Context) {
 // @Param        department_tenant_id  query int    false "部门空间ID过滤" extensions(x-agent)
 // @Success      200  {object}  handler.DataResponse{data=repository.OpsOutcomeSummary}
 // @Security     Bearer
-// @x-agent      {"id":"ops.outcomes","role":"viewer","risk":"read"}
+// @x-agent      {"id":"ops.outcomes","role":"admin","risk":"read"}
 // @x-agent-hint "Real closed-loop business task outcomes (approved docs, completed workflows, automations, directives, autonomous completion rate) and unit cost per closed task."
 // @Router       /tenants/{id}/operations/outcomes [get]
 func (h *OpsHandler) Outcomes(c *gin.Context) {
@@ -363,7 +363,7 @@ func (h *OpsHandler) Outcomes(c *gin.Context) {
 // @Param        department_tenant_id  query int    false "部门空间ID过滤" extensions(x-agent)
 // @Success      200  {object}  handler.DataResponse{data=repository.OpsBlindSpotSummary}
 // @Security     Bearer
-// @x-agent      {"id":"ops.blind_spots","role":"viewer","risk":"read"}
+// @x-agent      {"id":"ops.blind_spots","role":"admin","risk":"read"}
 // @x-agent-hint "Knowledge blind-spot summary: unanswered query reason counts, thumbs-down feedback categories, and zero-hit KB documents."
 // @Router       /tenants/{id}/operations/blind-spots [get]
 func (h *OpsHandler) BlindSpots(c *gin.Context) {

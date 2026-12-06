@@ -174,8 +174,8 @@ test('品牌刷新：watch 完整品牌版本并同步 3D 品牌层与屏幕文�
     /watch\(brandVersion, async \(\) => \{[\s\S]{0,200}syncBrandToScene\(\)/,
     '品牌版本变化必须触发场景品牌同步',
   )
-  assert.match(viewSource, /scene\.value\?\.setBrand\(brand, logoBitmap\.value\)/, '必须刷新品牌层')
-  assert.match(viewSource, /scene\.value\?\.setMonitorText\(monitorText\.value\)/, '必须刷新屏幕品牌文案')
+  assert.match(viewSource, /isoStage\.value\?\.setBrand\?\.\(/, '必须刷新等距 3D 舞台品牌层')
+  assert.match(viewSource, /primaryColor:\s*brand\.accentColor/, '必须同步规范化后的品牌主色')
   assert.match(viewSource, /brandVersion: brandVersion\.value/, '品牌版本必须参与结构签名')
 })
 
@@ -188,9 +188,9 @@ test('品牌位图：替换与卸载时都必须 close（ImageBitmap 不会被 G
     '迟到的过期结果必须释放掉',
   )
   const unmount = viewSource.slice(viewSource.indexOf('onBeforeUnmount('))
-  // 任务193：卸载钩子里还要解绑 matchMedia 与 visibilitychange 监听，
-  // 释放语句因此后移。窗口放宽到 800，断言仍限定在该钩子内部。
-  assert.match(unmount.slice(0, 800), /swapLogoBitmap\(null\)/, '卸载时必须释放位图')
+  // 任务193 / 任务203：卸载钩子里解绑监听并置位 isComponentUnmounted 守卫，
+  // 释放语句因此后移。窗口放宽到 1000，断言仍限定在该钩子内部。
+  assert.match(unmount.slice(0, 1000), /swapLogoBitmap\(null\)/, '卸载时必须释放位图')
 })
 
 test('2D 降级多楼层：传全楼层映射，不再让其他楼层显示 0 个房间', () => {

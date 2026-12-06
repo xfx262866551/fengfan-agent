@@ -34,6 +34,7 @@ test('quick config is administrator-only and reaches the drawer without eager th
   assert.match(view, /:can-manage="canAudit"/)
   assert.match(view, /@open-config="configVisible = true"/)
   assert.match(view, /<OfficeConfigDrawer/)
-  assert.match(view, /import\('@\/components\/office3d\/OfficeScene'\)/)
+  assert.match(view, /import\('@\/components\/office3d\/(?:OfficeScene|webglDetect)'\)/)
   assert.doesNotMatch(view, /^import (?!type)[^\n]*OfficeScene/m)
+  assert.doesNotMatch(view, /^import (?!type)[^\n]*OfficeIsometricStage/m)
 })

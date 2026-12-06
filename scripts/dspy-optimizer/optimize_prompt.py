@@ -93,22 +93,62 @@ def optimize_prompt(
     dataset: list[dict[str, Any]],
     include_few_shot: bool = True,
 ) -> dict[str, Any]:
-    """Run candidate search and label heuristic vs real DSPy MIPROv2 transparently (P0-7)."""
+    """Run candidate search and label heuristic vs real DSPy MIPROv2 transparently (任务203/R3-#18):
+    NEVER stamp 'dspy_miprov2' unless real dspy.MIPROv2 teleprompter compilation executed against an LM."""
     optimizer_name = "heuristic_prompt_search"
+    dspy_compiled_prompt = ""
     try:
-        import dspy  # type: ignore  # noqa: F401
+        import dspy  # type: ignore
 
-        if os.environ.get("DSPY_LM_MODEL") and os.environ.get("OPENAI_API_KEY"):
+        if os.environ.get("DSPY_LM_MODEL") and os.environ.get("OPENAI_API_KEY") and dataset:
             lm = dspy.LM(os.environ["DSPY_LM_MODEL"])
             dspy.configure(lm=lm)
-            optimizer_name = "dspy_miprov2"
+
+            class _QA(dspy.Signature):  # type: ignore[misc]
+                question: str = dspy.InputField()
+                answer: str = dspy.OutputField()
+
+            trainset = [
+                dspy.Example(
+                    question=str(d.get("question", "")),
+                    answer="；".join(str(x) for x in (d.get("expected_key_phrases") or ["未查到相关信息"])),
+                ).with_inputs("question")
+                for d in dataset[:12]
+                if d.get("question")
+            ]
+            if len(trainset) >= 2:
+                def _metric(example: Any, pred: Any, trace: Any = None) -> float:
+                    ans = str(getattr(pred, "answer", "") or "")
+                    exp = str(getattr(example, "answer", "") or "")
+                    return 1.0 if exp and any(tok in ans for tok in exp.split("；") if tok) else 0.0
+
+                student = dspy.Predict(_QA)
+                student.signature = student.signature.with_instructions(baseline_prompt)
+                tp = dspy.MIPROv2(metric=_metric, auto="light", num_threads=1)
+                compiled = tp.compile(student, trainset=trainset, requires_permission_to_run=False)
+                extracted = str(getattr(getattr(compiled, "signature", None), "instructions", "") or "").strip()
+                if extracted:
+                    dspy_compiled_prompt = extracted
+                    optimizer_name = "dspy_miprov2"
     except Exception:
         optimizer_name = "heuristic_prompt_search"
+        dspy_compiled_prompt = ""
 
     baseline_metrics = score_prompt_candidate(baseline_prompt, dataset)
     few_shot = build_few_shot_block(dataset) if include_few_shot else ""
 
     candidates: list[dict[str, Any]] = []
+    if dspy_compiled_prompt:
+        dm = score_prompt_candidate(dspy_compiled_prompt, dataset)
+        candidates.append(
+            {
+                "strategy": "dspy_miprov2_compiled",
+                "rationale": "DSPy MIPROv2 真实模型编译产出的演化系统提示词。",
+                "proposed_prompt": dspy_compiled_prompt,
+                "metrics": dm,
+                "score": dm["overall"],
+            }
+        )
     # Single-strategy candidates + combined MIPROv2 composite candidate
     for key, rationale, suffix in MUTATION_STRATEGIES:
         proposed = baseline_prompt.rstrip() + suffix + few_shot
@@ -165,8 +205,6 @@ def submit_candidate(
     result: dict[str, Any],
 ) -> dict[str, Any]:
     """POST the winning optimized prompt to Fengfan S2 review queue (/api/v1/eval/prompt-candidates)."""
-    for k in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
-        os.environ.pop(k, None)
     url = api_base.rstrip("/") + "/api/v1/eval/prompt-candidates"
     payload = {
         "agent_id": agent_id,
@@ -188,7 +226,8 @@ def submit_candidate(
         },
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=30) as resp:
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(req, timeout=30) as resp:
         return json.loads(resp.read().decode("utf-8", errors="replace"))
 
 

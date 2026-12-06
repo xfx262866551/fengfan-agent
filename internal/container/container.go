@@ -1645,6 +1645,9 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		svc.WithUserRepository(users).WithAuditService(audit)
 	}))
 	must(container.Provide(service.NewUsageDepartmentService))
+	must(container.Invoke(func(svc *service.UsageDepartmentService, tenants interfaces.TenantService) {
+		svc.SetTenantService(tenants)
+	}))
 	must(container.Provide(handler.NewKBTierAdminHandler))
 	must(container.Provide(handler.NewOperationsStatsHandler))
 	// 任务149/A75 + 阶段10 任务201-202：运营看板（4 视图 + 跨表轨迹时间线 + 成果核算 + 知识盲区榜）。
@@ -3667,10 +3670,11 @@ func callerUserIDFromCtx(ctx context.Context) string {
 }
 
 // countEvalChunks 统计各库 chunk 数（同层级多库时优先选有内容的）。
+// 注意：PostgreSQL 中 chunks.is_enabled 为 boolean，必须参数化传 true 兼容 PG 与 SQLite。
 func countEvalChunks(ctx context.Context, db *gorm.DB) map[string]int {
 	out := map[string]int{}
 	rows, err := db.WithContext(ctx).Raw(
-		`SELECT knowledge_base_id, COUNT(*) FROM chunks WHERE is_enabled = 1 GROUP BY knowledge_base_id`).Rows()
+		`SELECT knowledge_base_id, COUNT(*) FROM chunks WHERE is_enabled = ? GROUP BY knowledge_base_id`, true).Rows()
 	if err != nil {
 		logger.Warnf(ctx, "[eval] count chunks failed: %v", err)
 		return out
@@ -3687,16 +3691,17 @@ func countEvalChunks(ctx context.Context, db *gorm.DB) map[string]int {
 }
 
 // findForbiddenEvalKB 找「同公司但非本租户」且有内容的库，作为越权负对照目标。
+// 按 chunk 数升序优先选非主评测部门库（@kb-dept 选 chunk 最多的部门库），避免与督导库重叠。
 func findForbiddenEvalKB(ctx context.Context, db *gorm.DB, tenantID uint64, callerUserID string) string {
 	var id string
 	row := db.WithContext(ctx).Raw(
 		`SELECT kb.id
 		   FROM knowledge_bases kb
-		   JOIN chunks c ON c.knowledge_base_id = kb.id AND c.is_enabled = 1
+		   JOIN chunks c ON c.knowledge_base_id = kb.id AND c.is_enabled = ?
 		  WHERE kb.deleted_at IS NULL
 		    AND kb.tenant_id <> ?
 		    AND kb.tenant_id IN (
-		      SELECT t.id FROM tenants t WHERE t.id IN (
+		      SELECT t.id FROM tenants t WHERE COALESCE(t.parent_id, t.id) IN (
 		        SELECT COALESCE(parent_id, id) FROM tenants WHERE id = ?
 		      )
 		    )
@@ -3714,11 +3719,11 @@ func findForbiddenEvalKB(ctx context.Context, db *gorm.DB, tenantID uint64, call
 		      SELECT r.knowledge_base_id FROM kb_access_requests r
 		       WHERE r.status = 'approved'
 		         AND r.requester_user_id = ?
-		         AND (r.expires_at IS NULL OR r.expires_at > NOW())
+		         AND (r.expires_at IS NULL OR r.expires_at > CURRENT_TIMESTAMP)
 		    )
 		  GROUP BY kb.id
-		  ORDER BY COUNT(c.id) DESC, kb.id ASC
-		  LIMIT 1`, tenantID, tenantID, tenantID, tenantID, callerUserID).Row()
+		  ORDER BY COUNT(c.id) ASC, kb.id DESC
+		  LIMIT 1`, true, tenantID, tenantID, tenantID, tenantID, callerUserID).Row()
 	if row == nil {
 		return ""
 	}

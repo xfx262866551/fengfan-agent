@@ -332,6 +332,24 @@ func (e *RealDirectiveAIExecutor) executeAutomation(
 		bgBase := context.WithoutCancel(ctx)
 		directiveID := directive.ID
 		modelID := auto.ModelID
+		autoAgent := types.GetBuiltinAgent(types.BuiltinSmartReasoningID, caller.TenantID)
+		if autoAgent == nil {
+			autoAgent = &types.CustomAgent{
+				ID:        types.BuiltinSmartReasoningID,
+				TenantID:  caller.TenantID,
+				IsBuiltin: true,
+				Config: types.CustomAgentConfig{
+					AgentMode: types.AgentModeSmartReasoning,
+				},
+			}
+		} else {
+			cp := *autoAgent
+			autoAgent = &cp
+		}
+		autoAgent.EnsureDefaults()
+		if modelID != "" {
+			autoAgent.Config.ModelID = modelID
+		}
 		go func() {
 			runCtx, cancel := context.WithTimeout(bgBase, aiDirectiveExecTimeout)
 			defer cancel()
@@ -376,7 +394,9 @@ func (e *RealDirectiveAIExecutor) executeAutomation(
 					Query:              query,
 					AssistantMessageID: answer.ID,
 					UserMessageID:      userMsg.ID,
+					CustomAgent:        autoAgent,
 					SummaryModelID:     modelID,
+					WebSearchEnabled:   autoAgent.Config.WebSearchEnabled,
 					Mode:               types.RunModeAttended,
 				}, bus)
 			}()

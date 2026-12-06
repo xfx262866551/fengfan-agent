@@ -106,6 +106,15 @@ type BudgetDecision struct {
 	LimitTokens     int64                 `json:"limit_tokens"`
 	UsedCostMicros  int64                 `json:"used_cost_micros"`
 	LimitCostMicros int64                 `json:"limit_cost_micros"`
+	// Release 幂等归还本次 Evaluate 在 Redis 预扣的在途 token（由 sync.Once 保护，结算与异常收尾可安全重复调用）。
+	Release func() `json:"-"`
+}
+
+// ReleaseInflight 幂等释放本次判定持有的在途预留额度（nil 安全）。
+func (d *BudgetDecision) ReleaseInflight() {
+	if d != nil && d.Release != nil {
+		d.Release()
+	}
 }
 
 type budgetDecisionContextKeyType struct{}

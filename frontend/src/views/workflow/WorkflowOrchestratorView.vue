@@ -302,7 +302,7 @@
             <div class="wf-list-card-foot">
               <span>v{{ wf.version }} · {{ wf.trigger_type }} · {{ wf.graph?.nodes?.length || 0 }} {{ copy.drawers.nodesUnit }}</span>
               <t-button
-                v-if="canManageWorkflowItem(wf)"
+                v-if="canDeleteWorkflowItem(wf)"
                 size="small"
                 theme="danger"
                 variant="text"
@@ -501,6 +501,11 @@ const canEditWorkflow = computed(() => {
 function canManageWorkflowItem(wf: WorkflowDefinition): boolean {
   if (canAdminWorkflow.value) return true
   return Boolean(wf.created_by && wf.created_by === authStore.currentUserId)
+}
+
+function canDeleteWorkflowItem(wf: WorkflowDefinition): boolean {
+  if (wf.is_published) return canAdminWorkflow.value
+  return canManageWorkflowItem(wf)
 }
 
 const flowNodes = shallowRef<Node[]>([])

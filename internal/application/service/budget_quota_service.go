@@ -291,6 +291,26 @@ type alertDedupKey struct {
 	threshold int
 }
 
+const maxTrackedInflightRequests = 4096
+
+type inflightReservation struct {
+	keys      []string
+	expiresAt time.Time
+	once      sync.Once
+	releaseFn func()
+}
+
+func (r *inflightReservation) release() {
+	if r == nil {
+		return
+	}
+	r.once.Do(func() {
+		if r.releaseFn != nil {
+			r.releaseFn()
+		}
+	})
+}
+
 // BudgetQuotaService 提供 FinOps 月度预算配额管理、RBAC 守卫、短 TTL 缓存及 80%/100% 调控判定。
 type BudgetQuotaService struct {
 	repo    budgetQuotaStore
@@ -307,12 +327,13 @@ type BudgetQuotaService struct {
 	nowFn    func() time.Time
 	cacheTTL time.Duration
 
-	cacheMu     sync.RWMutex
-	quotasCache map[uint64]cachedBudgetQuotas
-	usageCache  map[usageCacheKey]cachedMonthlyUsage
-	scopeCache  map[uint64]cachedTenantScope
-	groupCache  map[uint64]cachedTenantGroup
-	alertedMem  map[alertDedupKey]struct{}
+	cacheMu      sync.RWMutex
+	quotasCache  map[uint64]cachedBudgetQuotas
+	usageCache   map[usageCacheKey]cachedMonthlyUsage
+	scopeCache   map[uint64]cachedTenantScope
+	groupCache   map[uint64]cachedTenantGroup
+	alertedMem   map[alertDedupKey]struct{}
+	inflightReqs map[string]*inflightReservation
 
 	wg     sync.WaitGroup
 	mu     sync.Mutex
@@ -357,13 +378,14 @@ func NewBudgetQuotaService(
 
 func newBudgetQuotaServiceCore() *BudgetQuotaService {
 	return &BudgetQuotaService{
-		nowFn:       time.Now,
-		cacheTTL:    defaultBudgetCacheTTL,
-		quotasCache: make(map[uint64]cachedBudgetQuotas),
-		usageCache:  make(map[usageCacheKey]cachedMonthlyUsage),
-		scopeCache:  make(map[uint64]cachedTenantScope),
-		groupCache:  make(map[uint64]cachedTenantGroup),
-		alertedMem:  make(map[alertDedupKey]struct{}),
+		nowFn:        time.Now,
+		cacheTTL:     defaultBudgetCacheTTL,
+		quotasCache:  make(map[uint64]cachedBudgetQuotas),
+		usageCache:   make(map[usageCacheKey]cachedMonthlyUsage),
+		scopeCache:   make(map[uint64]cachedTenantScope),
+		groupCache:   make(map[uint64]cachedTenantGroup),
+		alertedMem:   make(map[alertDedupKey]struct{}),
+		inflightReqs: make(map[string]*inflightReservation),
 	}
 }
 
@@ -1198,6 +1220,16 @@ func (s *BudgetQuotaService) RecordUsageDelta(row *types.LLMUsage) {
 			s.usageCache[key] = entry
 		}
 	}
+
+	reqID := strings.TrimSpace(row.RequestID)
+	if reqID != "" {
+		if res, ok := s.inflightReqs[reqID]; ok {
+			delete(s.inflightReqs, reqID)
+			go res.release()
+		}
+		return
+	}
+
 	rdb := s.redis
 	if rdb != nil {
 		keys := make([]string, 0, len(targets))
@@ -1214,7 +1246,73 @@ func (s *BudgetQuotaService) RecordUsageDelta(row *types.LLMUsage) {
 	}
 }
 
-// SetRedisClient 注入可选的 Redis 客户端供 block 策略实时在途预扣使用（#6）。
+func (s *BudgetQuotaService) readCurrentInflightTokens(
+	ctx context.Context, monthKey string, scopeType types.BudgetScopeType, scopeID string,
+) int64 {
+	s.cacheMu.RLock()
+	rdb := s.redis
+	s.cacheMu.RUnlock()
+	if rdb == nil {
+		return 0
+	}
+	v, err := rdb.Get(ctx, budgetInflightKey(monthKey, scopeType, scopeID)).Int64()
+	if err != nil || v < 0 {
+		return 0
+	}
+	return v
+}
+
+func (s *BudgetQuotaService) getActiveRequestReservation(reqID string, now time.Time) *inflightReservation {
+	if reqID == "" {
+		return nil
+	}
+	s.cacheMu.RLock()
+	res := s.inflightReqs[reqID]
+	s.cacheMu.RUnlock()
+	if res != nil && now.Before(res.expiresAt) {
+		return res
+	}
+	return nil
+}
+
+func (s *BudgetQuotaService) registerInflightReservation(
+	reqID string, keys []string, now time.Time,
+) *inflightReservation {
+	cp := append([]string(nil), keys...)
+	res := &inflightReservation{
+		keys:      cp,
+		expiresAt: now.Add(time.Duration(budgetInflightTTLSec) * time.Second),
+	}
+	res.releaseFn = func() {
+		if reqID != "" {
+			s.cacheMu.Lock()
+			if cur, ok := s.inflightReqs[reqID]; ok && cur == res {
+				delete(s.inflightReqs, reqID)
+			}
+			s.cacheMu.Unlock()
+		}
+		s.releaseInflightKeys(context.Background(), cp, defaultBudgetPredeductTokens)
+	}
+	if reqID != "" {
+		s.cacheMu.Lock()
+		if len(s.inflightReqs) >= maxTrackedInflightRequests {
+			for k, v := range s.inflightReqs {
+				if v == nil || !now.Before(v.expiresAt) {
+					delete(s.inflightReqs, k)
+				}
+			}
+			if len(s.inflightReqs) >= maxTrackedInflightRequests {
+				for k := range s.inflightReqs {
+					delete(s.inflightReqs, k)
+					break
+				}
+			}
+		}
+		s.inflightReqs[reqID] = res
+		s.cacheMu.Unlock()
+	}
+	return res
+}
 func (s *BudgetQuotaService) SetRedisClient(rdb *redis.Client) {
 	if s == nil {
 		return
@@ -1357,6 +1455,9 @@ func (s *BudgetQuotaService) Evaluate(
 
 	now := s.now()
 	monthKey, _, _ := monthWindowFor(now)
+	reqID, _ := types.RequestIDFromContext(ctx)
+	reqID = strings.TrimSpace(reqID)
+	existingRes := s.getActiveRequestReservation(reqID, now)
 
 	var bestDecision *types.BudgetDecision
 	bestStrictness := -1
@@ -1376,22 +1477,32 @@ func (s *BudgetQuotaService) Evaluate(
 		effectiveTokens := usedTokens
 		action := types.BudgetOverLimitAction(q.OverLimitAction)
 		// #6：仅 block 策略走 Redis 原子在途预扣，防 20s 缓存窗口内高并发超跑；Redis 异常自动 fail-open 走缓存值。
+		// 同一 request_id 在单轮请求内若已完成预扣则只读复用当前在途值，避免 handler -> service -> model 重复预扣。
 		if action == types.BudgetActionBlock && q.MonthlyTokenLimit > 0 {
-			rKey, allowed, inflightAfter, rErr := s.tryReserveInflightTokens(
-				ctx, monthKey, types.BudgetScopeType(q.ScopeType), q.ScopeID,
-				usedTokens, defaultBudgetPredeductTokens, q.MonthlyTokenLimit,
-			)
-			if rErr == nil {
-				if allowed {
-					reservedKeys = append(reservedKeys, rKey)
-					// 放行本次请求时以扣前在途量参与进度判定，避免恰好压线放行的请求被二次误判阻断。
-					priorInflight := inflightAfter - defaultBudgetPredeductTokens
-					if priorInflight < 0 {
-						priorInflight = 0
+			if existingRes != nil {
+				curInflight := s.readCurrentInflightTokens(ctx, monthKey, types.BudgetScopeType(q.ScopeType), q.ScopeID)
+				priorInflight := curInflight - defaultBudgetPredeductTokens
+				if priorInflight < 0 {
+					priorInflight = 0
+				}
+				effectiveTokens = usedTokens + priorInflight
+			} else {
+				rKey, allowed, inflightAfter, rErr := s.tryReserveInflightTokens(
+					ctx, monthKey, types.BudgetScopeType(q.ScopeType), q.ScopeID,
+					usedTokens, defaultBudgetPredeductTokens, q.MonthlyTokenLimit,
+				)
+				if rErr == nil {
+					if allowed {
+						reservedKeys = append(reservedKeys, rKey)
+						// 放行本次请求时以扣前在途量参与进度判定，避免恰好压线放行的请求被二次误判阻断。
+						priorInflight := inflightAfter - defaultBudgetPredeductTokens
+						if priorInflight < 0 {
+							priorInflight = 0
+						}
+						effectiveTokens = usedTokens + priorInflight
+					} else {
+						effectiveTokens = usedTokens + inflightAfter
 					}
-					effectiveTokens = usedTokens + priorInflight
-				} else {
-					effectiveTokens = usedTokens + inflightAfter
 				}
 			}
 		}
@@ -1437,17 +1548,24 @@ func (s *BudgetQuotaService) Evaluate(
 		}
 	}
 
-	// P0-B fix：所有非 block 路径都必须释放 inflight 预留，否则预留在 Redis
-	// 中累积（TTL=600s），逐步污染 effectiveTokens 计算，最终导致降级池误重定向
-	// 或永久阻断。只有真正阻断时才跳过释放（调用方不会继续消费 token）。
-	if len(reservedKeys) > 0 {
-		if bestDecision == nil || !bestDecision.Blocked {
+	// 任务203/R1-#1：仅当最终决策为 Blocked（HTTP 429 拒绝放行，不会进入下游 LLM 结算）时，
+	// 立即回滚本次循环已在父级作用域预扣成功的 reservedKeys，杜绝多档配额连坐泄漏；
+	// 放行路径保留在途预留直至首笔 RecordUsageDelta 结算或请求收尾 ReleaseInflight() 幂等释放。
+	if bestDecision != nil && bestDecision.Blocked {
+		if len(reservedKeys) > 0 {
 			s.releaseInflightKeys(ctx, reservedKeys, defaultBudgetPredeductTokens)
 		}
+		return bestDecision, nil
 	}
 
 	if bestDecision == nil {
-		return &types.BudgetDecision{}, nil
+		bestDecision = &types.BudgetDecision{}
+	}
+	if existingRes != nil {
+		bestDecision.Release = existingRes.release
+	} else if len(reservedKeys) > 0 {
+		res := s.registerInflightReservation(reqID, reservedKeys, now)
+		bestDecision.Release = res.release
 	}
 	return bestDecision, nil
 }

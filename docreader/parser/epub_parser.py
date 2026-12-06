@@ -49,8 +49,11 @@ class EPUBParser(BaseParser):
 
                 metadata["source_format"] = "epub"
                 metadata["file_size"] = len(content)
-                metadata["chapter_count"] = len(
-                    [part for part in markdown_content.split("\n## ") if part.strip()]
+                heading_chapters = sum(
+                    1 for line in markdown_content.splitlines() if line.startswith("## ")
+                )
+                metadata["chapter_count"] = (
+                    heading_chapters if heading_chapters > 0 else (1 if markdown_content.strip() else 0)
                 )
                 metadata["image_count"] = len(images)
                 return Document(
@@ -265,7 +268,7 @@ class EPUBParser(BaseParser):
                 # the top would put that text under it, so keep the order.
                 title_tag.name = "h2"
                 return self._html_to_markdown(
-                    str(soup.body),
+                    str(soup.body) if soup.body else str(soup),
                     image_aliases=image_aliases,
                     base_path=posixpath.dirname(html_item.get_name()),
                 )
@@ -276,7 +279,7 @@ class EPUBParser(BaseParser):
                 chapter_title = html_item.get_name().replace("/", "")
                 chapter_title = chapter_title.replace(".xhtml", "")
                 chapter_title = chapter_title.replace("-", " ").title()
-            body_html = str(soup.body) if soup.body else str(html_content)
+            body_html = str(soup.body) if soup.body else str(soup)
             chapter_md = self._html_to_markdown(
                 body_html,
                 image_aliases=image_aliases,

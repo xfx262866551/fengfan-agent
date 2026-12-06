@@ -44,7 +44,6 @@
           </t-form-item>
           <t-form-item :label="t('officeCollaboration.ledger.type')">
             <t-select v-model="filters.directive_type" clearable>
-              <t-option value="" :label="t('officeCollaboration.ledger.status')" disabled />
               <t-option
                 v-for="type in DIRECTIVE_TYPES"
                 :key="type"
@@ -389,7 +388,7 @@ watch(
   () => props.visible,
   (visible) => {
     if (!visible) return
-    if (props.presetTargetUserId) filters.target_user_id = props.presetTargetUserId
+    filters.target_user_id = props.presetTargetUserId || ''
     listCompanyMembers()
       .then((res) => {
         extraMembers.value = Array.isArray(res?.members) ? res.members : []

@@ -433,8 +433,8 @@
               type="button"
               class="office-env-weather__btn"
               :class="{ 'is-active': weatherSelectMode === w.value }"
-              :aria-label="w.value === 'auto' ? realWeather.description : w.title"
-              :title="w.value === 'auto' ? `实况天气：${realWeather.description}` : w.title"
+              :aria-label="w.value === 'auto' ? autoWeatherTitle : w.title"
+              :title="w.value === 'auto' ? autoWeatherTitle : w.title"
               @click="setWeather(w.value)"
             >
               <svg
@@ -1299,7 +1299,6 @@ import OfficeBottomChatBar from '@/components/office-shell/OfficeBottomChatBar.v
 import PersonalConsoleOverlay from '@/components/office-shell/PersonalConsoleOverlay.vue'
 import OfficeBusinessPanel from '@/components/office-shell/OfficeBusinessPanel.vue'
 import UnassignedReceptionCard from '@/components/office-shell/UnassignedReceptionCard.vue'
-import type { OfficeSceneHandle } from '@/components/office3d/OfficeScene'
 import {
   brandInputFrom,
   brandVersionOf,
@@ -1339,8 +1338,9 @@ const route = useRoute()
 
 const sceneHost = ref<HTMLElement | null>(null)
 const searchInputRef = ref<HTMLInputElement | null>(null)
-const scene = ref<OfficeSceneHandle | null>(null)
 const isoStage = shallowRef<OfficeIsometricStageHandle | null>(null)
+let isComponentUnmounted = false
+let stageMounting = false
 
 const ledgerVisible = ref(false)
 const ledgerPresetUser = ref('')
@@ -1375,17 +1375,32 @@ const activeWeatherModifiers = computed<RealWeatherVisualModifiers | undefined>(
     : undefined,
 )
 
-const WEATHER_OPTIONS: ReadonlyArray<{
-  value: WeatherControlMode
-  short: string
-  title: string
-}> = [
-  { value: 'auto', short: '实况', title: '跟随真实天气（Open-Meteo API）' },
+const externalWeatherEnabled = computed(
+  () => typeof window !== 'undefined' && (window as any).__RUNTIME_CONFIG__?.ENABLE_EXTERNAL_WEATHER === 'true',
+)
+const autoWeatherTitle = computed(() =>
+  externalWeatherEnabled.value
+    ? `实况天气：${realWeather.value.description}`
+    : '自动预设：内网离线晴朗暖光',
+)
+
+const WEATHER_OPTIONS = computed<
+  ReadonlyArray<{
+    value: WeatherControlMode
+    short: string
+    title: string
+  }>
+>(() => [
+  {
+    value: 'auto',
+    short: externalWeatherEnabled.value ? '实况' : '自动',
+    title: externalWeatherEnabled.value ? '跟随真实天气（Open-Meteo API）' : '自动预设天气（内网离线模式）',
+  },
   { value: 'clear', short: '晴', title: '晴朗暖阳' },
   { value: 'breeze', short: '风', title: '微风花瓣' },
   { value: 'rain', short: '雨', title: '细雨庭院' },
   { value: 'snow', short: '雪', title: '冬日落雪' },
-]
+])
 
 function resolveAutoTimePhase(d: Date): IsometricTimePhase {
   const h = d.getHours()
@@ -2356,7 +2371,6 @@ const totalPendingDirectives = computed(() =>
 
 function onResetCamera() {
   isoStage.value?.resetCamera()
-  scene.value?.resetCamera()
 }
 
 async function onConfigUpdated() {
@@ -2425,8 +2439,11 @@ const brandVersion = computed(() =>
 
 function syncBrandToScene() {
   const brand = brandInputFrom(store.snapshot?.company_brand)
-  scene.value?.setBrand(brand, logoBitmap.value)
-  scene.value?.setMonitorText(monitorText.value)
+  isoStage.value?.setBrand?.({
+    name: brand.name,
+    slogan: brand.slogan,
+    primaryColor: brand.accentColor,
+  })
 }
 
 watch(brandVersion, async () => {
@@ -2460,49 +2477,20 @@ function backToOverview() {
   activePage.value = 0
 }
 
-/** 初始化 3D 场景（保留企业既有 OfficeScene 守护路径）。 */
-async function mountScene() {
-  if (!sceneHost.value || scene.value) return
-  try {
-    const [{ createOfficeScene, isWebGLAvailable }] = await Promise.all([
-      import('@/components/office3d/OfficeScene'),
-    ])
-    if (!isWebGLAvailable()) {
-      degraded.value = true
-      MessagePlugin.warning(t('officeCollaboration.degradedNotice'))
-      return
-    }
-    scene.value = createOfficeScene({
-      container: sceneHost.value,
-      members: visibleMembers.value.map(toScreenState),
-      deptNameOf,
-      skin: avatarSkin.value,
-      screenSaver: screenSaver.value,
-      monitorText: monitorText.value,
-      preferredVariantOf,
-      onPick: onPickMember,
-      viewMode: campusView.value,
-      campusRooms: campusRooms.value,
-      onPickRoom: enterDepartment,
-      floorNo: activeFloor.value,
-      brand: brandInputFrom(store.snapshot?.company_brand),
-      logoBitmap: logoBitmap.value,
-    })
-    scene.value.setPaused(sceneOccluded.value || pageHidden.value)
-  } catch (err) {
-    degraded.value = true
-    console.warn('[office] 3D 场景初始化失败，已降级为 2D 平面图', err)
-  }
-}
-
-/** 挂载正交等距陶土 3D 舞台（俯仰 50°、方位 45° + CSS2DRenderer + 真人小人与 AI 全息机器人）。 */
+/** 挂载正交等距陶土 3D 舞台（俯仰 50°、方位 45° + CSS2DRenderer + 真人小人与 AI 全息机器人；单飞防重入与卸载守卫）。 */
 async function mountIsometricStage() {
-  if (!sceneHost.value || isoStage.value) return
+  if (isComponentUnmounted || stageMounting || !sceneHost.value || isoStage.value || effectiveMode.value !== '3d') {
+    return
+  }
+  stageMounting = true
   try {
     const [{ isWebGLAvailable }, { createOfficeIsometricStage }] = await Promise.all([
-      import('@/components/office3d/OfficeScene'),
+      import('@/components/office3d/webglDetect'),
       import('@/components/office3d/OfficeIsometricStage'),
     ])
+    if (isComponentUnmounted || !sceneHost.value || isoStage.value || effectiveMode.value !== '3d') {
+      return
+    }
     if (!isWebGLAvailable()) {
       degraded.value = true
       MessagePlugin.warning(t('officeCollaboration.degradedNotice'))
@@ -2540,19 +2528,22 @@ async function mountIsometricStage() {
       },
     })
     syncStageAtmosphere()
+    syncBrandToScene()
     isoStage.value.setPaused(sceneOccluded.value || pageHidden.value)
     isoStage.value.syncFromSnapshot(stageSnapshot.value)
   } catch (err) {
-    degraded.value = true
-    console.warn('[office] 等距 3D 舞台初始化失败，已降级为 2D 平面图', err)
+    if (!isComponentUnmounted) {
+      degraded.value = true
+      console.warn('[office] 等距 3D 舞台初始化失败，已降级为 2D 平面图', err)
+    }
+  } finally {
+    stageMounting = false
   }
 }
 
 function unmountScene() {
   isoStage.value?.dispose()
   isoStage.value = null
-  scene.value?.dispose()
-  scene.value = null
 }
 
 async function retryWebGL() {
@@ -2687,15 +2678,20 @@ function onPickMember(userId: string) {
 
 function onFocusMember(userId: string) {
   if (!userId) return
+  const simEmp = simSnapshot.value.employees.find(
+    (e) => e.id === userId || e.backendUserId === userId,
+  )
   const target = items.value.find((m) => m.user_id === userId)
   if (!target) {
-    if (effectiveMode.value === '3d') scene.value?.focusMember(userId)
+    if (effectiveMode.value === '3d' && simEmp) {
+      isoStage.value?.focusEntity({ kind: 'employee', id: simEmp.id })
+    }
     return
   }
   if (!focusInDepartment(target)) return
   void nextTick(() => {
-    if (effectiveMode.value !== '3d') return
-    scene.value?.focusMember(userId)
+    if (effectiveMode.value !== '3d' || !simEmp) return
+    isoStage.value?.focusEntity({ kind: 'employee', id: simEmp.id })
   })
 }
 
@@ -2821,26 +2817,6 @@ async function reload() {
   }
 }
 
-function syncSceneStructure() {
-  if (effectiveMode.value !== '3d' || !scene.value) return
-  if (campusView.value === 'overview') {
-    scene.value.showOverview(campusRooms.value, activeFloor.value)
-    return
-  }
-  scene.value.showDepartment(visibleMembers.value.map(toScreenState), avatarSkin.value)
-}
-
-function syncSceneStates() {
-  if (effectiveMode.value !== '3d' || !scene.value) return
-  if (campusView.value === 'overview') {
-    for (const room of campusRooms.value) scene.value.updateCampusRoom(room)
-    return
-  }
-  for (const member of visibleMembers.value) {
-    scene.value.updateMember(toScreenState(member))
-  }
-}
-
 watch(
   () => [store.zones, store.items] as const,
   ([nextZones, nextItems]) => {
@@ -2856,17 +2832,6 @@ watch(effectiveMode, async (mode) => {
     unmountScene()
   }
 })
-
-watch(layoutSignature, () => {
-  syncSceneStructure()
-})
-
-watch(
-  () => items.value.map((m) => `${m.user_id}:${m.status}:${m.online_state ?? ''}`).join('|'),
-  () => {
-    syncSceneStates()
-  },
-)
 
 const sceneOccluded = computed(
   () =>
@@ -2888,7 +2853,6 @@ watch(
   ([occluded, hidden]) => {
     const p = occluded || hidden
     isoStage.value?.setPaused(p)
-    scene.value?.setPaused(p)
   },
   { immediate: true },
 )
@@ -2932,6 +2896,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  isComponentUnmounted = true
   unsubscribeSim()
   if (typeof document !== 'undefined') {
     delete document.documentElement.dataset.officeTheme
@@ -2960,7 +2925,7 @@ onBeforeUnmount(() => {
   swapLogoBitmap(null)
 })
 
-defineExpose({ backToOverview, enterDepartment, mountScene })
+defineExpose({ backToOverview, enterDepartment, mountIsometricStage })
 </script>
 
 <script lang="ts">

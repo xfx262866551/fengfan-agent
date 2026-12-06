@@ -20,20 +20,26 @@ def _escape_cell(value: str) -> str:
 
 class EscapedCSVConverter(CsvConverter):
     def convert(self, file_stream, stream_info, **kwargs):
-        # Keep MarkItDown's charset selection and header-width policy. Escape
-        # individual parsed fields before joining them into Markdown rows.
+        # Keep MarkItDown's charset selection and header-width policy while handling
+        # leading blank lines and unrecognized byte encodings safely (任务203/R3-#19).
         data = file_stream.read()
-        content = (
-            data.decode(stream_info.charset)
-            if stream_info.charset
-            else str(from_bytes(data).best())
-        )
-        rows = list(csv.reader(io.StringIO(content)))
+        if not data:
+            return DocumentConverterResult(markdown="")
+        if stream_info.charset:
+            content = data.decode(stream_info.charset, errors="replace")
+        else:
+            best = from_bytes(data).best()
+            content = str(best) if best is not None else data.decode("utf-8", errors="replace")
+        all_rows = list(csv.reader(io.StringIO(content)))
+        rows = [r for r in all_rows if any(c.strip() for c in r)]
         if not rows:
             return DocumentConverterResult(markdown="")
-        width = len(rows[0])
+        width = max((len(r) for r in rows), default=0)
+        if width == 0:
+            return DocumentConverterResult(markdown="")
+        header = rows[0][:width] + [""] * max(0, width - len(rows[0]))
         output = [
-            "| " + " | ".join(_escape_cell(c) for c in rows[0]) + " |",
+            "| " + " | ".join(_escape_cell(c) for c in header) + " |",
             "| " + " | ".join(["---"] * width) + " |",
         ]
         for row in rows[1:]:

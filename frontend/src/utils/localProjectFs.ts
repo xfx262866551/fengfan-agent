@@ -10,8 +10,12 @@
 export interface MinimalFileHandle {
   kind: 'file'
   name: string
-  getFile(): Promise<{ text(): Promise<string>; size: number }>
-  createWritable(): Promise<{ write(data: string): Promise<void>; close(): Promise<void> }>
+  getFile(): Promise<{
+    text(): Promise<string>
+    arrayBuffer?(): Promise<ArrayBuffer>
+    size: number
+  }>
+  createWritable(): Promise<{ write(data: string | Uint8Array): Promise<void>; close(): Promise<void> }>
 }
 
 export interface MinimalDirectoryHandle {
@@ -68,10 +72,51 @@ export function normalizeRelativeProjectPath(raw: string, allowEmpty = false): s
   return segments.join('/')
 }
 
+const PROTECTED_WRITE_DIRS = new Set(['.git', '.husky', '.vscode', '.idea'])
+
+const SENSITIVE_FILE_PATTERNS: ReadonlyArray<RegExp> = [
+  /^\.env(?:\..+)?$/i,
+  /\.(?:pem|key|pfx|p12|kdbx|jks)$/i,
+  /^id_(?:rsa|dsa|ecdsa|ed25519)(?:\..+)?$/i,
+  /^\.(?:npmrc|pypirc|netrc|git-credentials|docker)$/i,
+  /^credentials(?:\..+)?$/i,
+]
+
+function hasGitSegmentCaseInsensitive(cleanPath: string): boolean {
+  if (!cleanPath) return false
+  return cleanPath.split('/').some((seg) => seg.toLowerCase() === '.git')
+}
+
+/** 判断相对路径是否属于高敏凭据/私钥文件（AI 读取前强制二次确认，全文搜索自动跳过）。 */
+export function isSensitiveCredentialProjectPath(raw: string): boolean {
+  const clean = normalizeRelativeProjectPath(raw, true)
+  if (!clean) return false
+  if (hasGitSegmentCaseInsensitive(clean)) return true
+  const parts = clean.split('/')
+  const base = parts[parts.length - 1] || ''
+  if (parts.some((seg) => seg.toLowerCase() === '.ssh' || seg.toLowerCase() === '.aws')) {
+    return true
+  }
+  return SENSITIVE_FILE_PATTERNS.some((re) => re.test(base))
+}
+
+export function assertReadableProjectPath(raw: string): string {
+  const clean = normalizeRelativeProjectPath(raw, false)
+  if (hasGitSegmentCaseInsensitive(clean)) {
+    throw new Error('安全策略禁止访问 .git 元数据目录')
+  }
+  return clean
+}
+
 export function assertWritableProjectPath(raw: string): string {
   const clean = normalizeRelativeProjectPath(raw, false)
-  if (clean === '.git' || clean.startsWith('.git/')) {
+  if (hasGitSegmentCaseInsensitive(clean)) {
     throw new Error('安全策略禁止直接修改或删除 .git 元数据目录')
+  }
+  for (const seg of clean.split('/')) {
+    if (PROTECTED_WRITE_DIRS.has(seg.toLowerCase())) {
+      throw new Error(`安全策略禁止自动修改受保护配置目录 (${seg})`)
+    }
   }
   return clean
 }
@@ -98,6 +143,9 @@ export async function listProjectEntries(
   maxEntries = 200,
 ): Promise<LocalProjectEntry[]> {
   const cleanDir = normalizeRelativeProjectPath(rawDir, true)
+  if (hasGitSegmentCaseInsensitive(cleanDir)) {
+    throw new Error('安全策略禁止访问 .git 元数据目录')
+  }
   let startDir = root
   if (cleanDir) {
     for (const seg of cleanDir.split('/')) {
@@ -119,7 +167,7 @@ export async function listProjectEntries(
 
     for (const entry of batch) {
       if (results.length >= maxEntries) break
-      if (entry.kind === 'directory' && IGNORED_DIRS.has(entry.name)) continue
+      if (entry.kind === 'directory' && IGNORED_DIRS.has(entry.name.toLowerCase())) continue
       const rel = prefix ? `${prefix}/${entry.name}` : entry.name
       if (entry.kind === 'directory') {
         results.push({ path: rel, name: entry.name, kind: 'directory' })
@@ -143,17 +191,37 @@ export async function listProjectEntries(
   return results
 }
 
-/** 读取完整文本文件内容（供本地工作区编辑器使用）。 */
+/** 读取完整文本文件内容（供本地工作区编辑器使用；拒绝 .git 与二进制文件）。 */
 export async function readFullProjectFile(
   root: MinimalDirectoryHandle,
   rawPath: string,
 ): Promise<string> {
-  const clean = normalizeRelativeProjectPath(rawPath, false)
+  const clean = assertReadableProjectPath(rawPath)
   const { parent, baseName } = await resolveParentDir(root, clean, false)
   const handle = await parent.getFileHandle(baseName, { create: false })
   const file = await handle.getFile()
   if (file.size > MAX_READABLE_BYTES) {
     throw new Error(`文件过大（${Math.round(file.size / 1024)} KB），仅支持读取 <= 512 KB 的文本文件`)
+  }
+  const text = await file.text()
+  if (text.includes('\x00')) {
+    throw new Error('当前文件为二进制格式，无法在文本编辑器中打开')
+  }
+  return text
+}
+
+/** 读取原始二进制/大文件对象（供导出 ZIP 使用，不经 UTF-8 破坏且不限 512KB）。 */
+export async function readRawProjectBlob(
+  root: MinimalDirectoryHandle,
+  rawPath: string,
+): Promise<Uint8Array | string> {
+  const clean = assertReadableProjectPath(rawPath)
+  const { parent, baseName } = await resolveParentDir(root, clean, false)
+  const handle = await parent.getFileHandle(baseName, { create: false })
+  const file = await handle.getFile()
+  if (typeof file.arrayBuffer === 'function') {
+    const buf = await file.arrayBuffer()
+    return new Uint8Array(buf)
   }
   return file.text()
 }
@@ -189,7 +257,13 @@ export async function searchProjectText(
   const hits: string[] = []
   for (const item of entries) {
     if (hits.length >= maxMatches) break
-    if (item.kind !== 'file' || (item.size !== undefined && item.size > MAX_READABLE_BYTES)) continue
+    if (
+      item.kind !== 'file' ||
+      (item.size !== undefined && item.size > MAX_READABLE_BYTES) ||
+      isSensitiveCredentialProjectPath(item.path)
+    ) {
+      continue
+    }
     try {
       const content = await readFullProjectFile(root, item.path)
       if (content.includes('\x00')) continue
@@ -261,14 +335,15 @@ export async function editProjectFile(
   return clean
 }
 
-/** 删除文件或空目录（调用方须先完成强制二次确认）。 */
+/** 删除文件或目录（调用方须先完成强制二次确认）。 */
 export async function deleteProjectEntry(
   root: MinimalDirectoryHandle,
   rawPath: string,
+  recursive = true,
 ): Promise<string> {
   const clean = assertWritableProjectPath(rawPath)
   const { parent, baseName } = await resolveParentDir(root, clean, false)
-  await parent.removeEntry(baseName, { recursive: false })
+  await parent.removeEntry(baseName, { recursive })
   return clean
 }
 
@@ -279,29 +354,33 @@ export async function deleteProjectEntry(
 export function createInMemoryDirectoryHandle(name = 'my-project'): MinimalDirectoryHandle {
   const cleanRootName = String(name || 'my-project').trim().replace(/[\\/:\x00\r\n]+/g, '-') || 'my-project'
   const dirs = new Map<string, MinimalDirectoryHandle>()
-  const files = new Map<string, string>()
+  const files = new Map<string, Uint8Array>()
   const encoder = new TextEncoder()
+  const decoder = new TextDecoder('utf-8')
 
   const makeFileHandle = (fileName: string): MinimalFileHandle => ({
     kind: 'file',
     name: fileName,
     async getFile() {
-      const text = files.get(fileName) ?? ''
+      const raw = files.get(fileName) ?? new Uint8Array(0)
       return {
-        size: encoder.encode(text).byteLength,
+        size: raw.byteLength,
         async text() {
-          return text
+          return decoder.decode(raw)
+        },
+        async arrayBuffer() {
+          return raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer
         },
       }
     },
     async createWritable() {
-      let buf = ''
+      let nextBytes = new Uint8Array(0)
       return {
-        async write(data: string) {
-          buf = data
+        async write(data: string | Uint8Array) {
+          nextBytes = typeof data === 'string' ? encoder.encode(data) : new Uint8Array(data)
         },
         async close() {
-          files.set(fileName, buf)
+          files.set(fileName, nextBytes)
         },
       }
     },
@@ -327,7 +406,7 @@ export function createInMemoryDirectoryHandle(name = 'my-project'): MinimalDirec
     async getFileHandle(fileName: string, options?: { create?: boolean }) {
       if (files.has(fileName)) return makeFileHandle(fileName)
       if (options?.create) {
-        files.set(fileName, '')
+        files.set(fileName, new Uint8Array(0))
         return makeFileHandle(fileName)
       }
       throw new Error(`文件不存在: ${fileName}`)
@@ -343,5 +422,5 @@ export function createInMemoryDirectoryHandle(name = 'my-project'): MinimalDirec
 /** 判断相对路径是否命中忽略目录（供 `<input webkitdirectory>` 导入过滤）。 */
 export function shouldSkipImportedRelativePath(relPath: string): boolean {
   const parts = relPath.replace(/\\/g, '/').split('/').filter(Boolean)
-  return parts.some((seg) => IGNORED_DIRS.has(seg))
+  return parts.some((seg) => IGNORED_DIRS.has(seg.toLowerCase()))
 }

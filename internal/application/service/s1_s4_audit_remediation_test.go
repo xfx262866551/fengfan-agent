@@ -357,6 +357,7 @@ func TestS3AuditRemediation_Guardrails_SystemDrop_PrivateAgent_StreamReplace_Ses
 				Data: event.AgentFinalAnswerData{
 					Content: "客服电话是 13800138000，请联系。",
 					Replace: true,
+					Done:    true,
 				},
 			})
 			return nil

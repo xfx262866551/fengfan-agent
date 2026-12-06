@@ -202,22 +202,7 @@ export interface RebuildOptions {
  * 这是降级链路的探测点：返回 false 时调用方切 2D 平面图 / 列表。
  * 探测完立刻释放（不保留 context），避免占掉浏览器 16 个名额中的一个。
  */
-export function isWebGLAvailable(): boolean {
-  try {
-    const canvas = document.createElement('canvas')
-    const context =
-      canvas.getContext('webgl2') ||
-      canvas.getContext('webgl') ||
-      canvas.getContext('experimental-webgl')
-    if (!context) return false
-    // 主动释放：WEBGL_lose_context 不是所有实现都有，缺了也不影响判定。
-    const lose = (context as WebGLRenderingContext).getExtension('WEBGL_lose_context')
-    lose?.loseContext()
-    return true
-  } catch {
-    return false
-  }
-}
+export { isWebGLAvailable } from './webglDetect'
 
 /**
  * 创建 3D 场景。

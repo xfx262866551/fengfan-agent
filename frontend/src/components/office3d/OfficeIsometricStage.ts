@@ -82,6 +82,7 @@ export interface OfficeIsometricStageHandle {
     weather: IsometricWeather,
     modifiers?: RealWeatherVisualModifiers,
   ) => void
+  setBrand?: (brand: { name?: string; slogan?: string; primaryColor?: string }) => void
   setPaused: (paused: boolean) => void
   resize: () => void
   dispose: () => void
@@ -1555,9 +1556,11 @@ export function createOfficeIsometricStage(
     const wallH = 2.68
     const wallT = 0.42
     const roomSeed = (hashString(dept.id) % 97) * 0.37
-    const isTechRoom = /研发|技术|工程|AI|算法|数据/i.test(dept.name)
-    const isDesignRoom = /设计|创意|产品|体验|美术/i.test(dept.name)
-    const studioTheme: StudioBoardTheme = dept.isHq
+    const zStyle = (dept.zoneStyle || '').trim()
+    const isTechRoom = zStyle === 'tech_lab' || zStyle === 'modern_glass' || (!zStyle && /研发|技术|工程|AI|算法|数据/i.test(dept.name))
+    const isDesignRoom = zStyle === 'creative_terrazzo' || zStyle === 'creative_loft' || (!zStyle && /设计|创意|产品|体验|美术/i.test(dept.name))
+    const isOakRoom = zStyle === 'executive_oak' || zStyle === 'warm_wood' || dept.isHq
+    const studioTheme: StudioBoardTheme = isOakRoom
       ? 'hq'
       : isTechRoom
         ? 'tech'
@@ -1597,10 +1600,18 @@ export function createOfficeIsometricStage(
     group.add(parquetFloor)
 
     // 低饱和大地陶土色毛毡地毯（手工编织微凹凸 + 零金属）
+    const styleBaseHex =
+      zStyle === 'executive_oak' || zStyle === 'warm_wood'
+        ? '#e4d3be'
+        : zStyle === 'tech_lab' || zStyle === 'modern_glass'
+          ? '#dce5ea'
+          : zStyle === 'creative_terrazzo' || zStyle === 'creative_loft'
+            ? '#f0e4d8'
+            : '#efe7dc'
     const earthAccent = toEarthClayColor(dept.color, 0.28)
     const carpetMat = createClayMat(
       {
-        color: earthAccent.clone().lerp(new THREE.Color('#efe7dc'), 0.36),
+        color: earthAccent.clone().lerp(new THREE.Color(styleBaseHex), 0.42),
         map: texPack.clayRugMap,
         bumpMap: texPack.clayRugBump,
         bumpScale: 0.02,
@@ -2947,7 +2958,10 @@ export function createOfficeIsometricStage(
         }
         const created = createRoomActor(dept)
         roomActors.set(dept.id, created)
-      } else if (existing.layout.layoutKey !== nextLayout.layoutKey) {
+      } else if (
+        existing.layout.layoutKey !== nextLayout.layoutKey ||
+        (existing.data.zoneStyle || '') !== (dept.zoneStyle || '')
+      ) {
         const prevPos = existing.group.position.clone()
         disposeRoomActor(existing)
         const rebuilt = createRoomActor(dept)
@@ -4354,6 +4368,20 @@ export function createOfficeIsometricStage(
         currentRoomLampIntensity = 0.72
       }
       syncRoomLightBudget()
+    },
+    setBrand(brand: { name?: string; slogan?: string; primaryColor?: string }) {
+      if (brand?.primaryColor) {
+        const accent = toEarthClayColor(brand.primaryColor, 0.32)
+        for (const r of roomActors.values()) {
+          if (r.data.isHq) {
+            r.trimMat.color.copy(accent.clone().lerp(new THREE.Color('#e6d7c3'), 0.16))
+            r.carpetMat.color.copy(accent.clone().lerp(new THREE.Color('#e4d3be'), 0.38))
+          }
+        }
+      }
+      if (!paused) {
+        lightingPipeline.render()
+      }
     },
     setPaused(next: boolean) {
       paused = next

@@ -344,6 +344,11 @@ async function confirmCreate() {
 
 async function onSelectEntry(item: LocalProjectEntry) {
   if (item.kind === 'directory') return
+  if (item.path === activeFilePath.value) return
+  if (editorDirty.value && typeof window !== 'undefined') {
+    const discard = window.confirm(`当前文件「${activeFilePath.value}」有未保存的修改，切换文件将丢弃修改，是否继续？`)
+    if (!discard) return
+  }
   try {
     const content = await localProject.userReadFile(item.path)
     activeFilePath.value = item.path

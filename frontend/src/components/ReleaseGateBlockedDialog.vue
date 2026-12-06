@@ -71,6 +71,7 @@ defineProps<{
 
 const emit = defineEmits<{
   (e: 'close'): void
+  (e: 'navigate-eval'): void
 }>()
 
 const { locale } = useI18n()
@@ -79,7 +80,8 @@ const copy = computed(() => getAgentOpsCopy(locale.value))
 
 function goEval() {
   emit('close')
-  void router.push('/platform/settings')
+  emit('navigate-eval')
+  void router.push({ path: '/platform/settings', query: { section: 'eval' } })
 }
 </script>
 

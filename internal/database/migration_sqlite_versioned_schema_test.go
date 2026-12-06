@@ -164,7 +164,8 @@ var versionedSQLiteColumns = map[string][]string{
 // S2 新增 000089_eval_platform_s2 → 88 升到 89。
 // S1-S4 审计修复新增 000090_s1_s4_audit_remediation → 89 升到 90。
 // 阶段10 任务200-201 新增 000091_agentops_gate_and_trace → 90 升到 91。
-const expectedSQLiteMigrationVersion = 91
+// 任务203 R2 审计加固新增 000092_audit_r2_hardening → 91 升到 92。
+const expectedSQLiteMigrationVersion = 92
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)
@@ -203,6 +204,8 @@ func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 
 	require.True(t, sqliteIndexExists(t, db, "idx_messages_session_created_id"),
 		"SQLite migrations must add the session/created_at index") // 000106
+	require.True(t, sqliteIndexExists(t, db, "uq_workflow_node_exec_run_node"),
+		"SQLite migrations must enforce unique (run_id, node_id) on workflow_node_executions") // 000092
 	require.True(t, sqliteIndexExists(t, db, "idx_messages_live_attachments"),
 		"SQLite migrations must index live user message references")
 

@@ -229,22 +229,77 @@ func RenderWorkflowTemplate(tmpl string, state *workflowRuntimeState) string {
 }
 
 // RenderSafeCodeTemplate interpolates "{{path}}" placeholders inside code strings while escaping
-// quotes, backslashes, backticks, and line breaks so untrusted input cannot break out of string literals.
+// quotes, backslashes, backticks, dollar signs, and line breaks so untrusted input cannot break out of string literals.
 func RenderSafeCodeTemplate(tmpl string, state *workflowRuntimeState) string {
+	return RenderSafeCodeTemplateForLanguage("python", tmpl, state)
+}
+
+// RenderSafeCodeTemplateForLanguage applies language-aware escaping (notably POSIX single-quote escaping
+// for bash/sh scripts so neither '$()', '${}', nor single quotes can break out into shell execution — 任务203/R1-#5).
+func RenderSafeCodeTemplateForLanguage(lang, tmpl string, state *workflowRuntimeState) string {
 	if state == nil || !strings.Contains(tmpl, "{{") {
 		return tmpl
 	}
-	return workflowTemplateRe.ReplaceAllStringFunc(tmpl, func(match string) string {
-		sub := workflowTemplateRe.FindStringSubmatch(match)
-		if len(sub) < 2 {
-			return match
+	isBash := normalizeWorkflowCodeLang(lang) == "bash"
+	locs := workflowTemplateRe.FindAllStringSubmatchIndex(tmpl, -1)
+	if len(locs) == 0 {
+		return tmpl
+	}
+	var out strings.Builder
+	out.Grow(len(tmpl) + 32)
+	cursor := 0
+	inSingleQuote := false
+	inDoubleQuote := false
+	escaped := false
+
+	advanceQuoteState := func(segment string) {
+		for i := 0; i < len(segment); i++ {
+			ch := segment[i]
+			if escaped {
+				escaped = false
+				continue
+			}
+			if ch == '\\' && !inSingleQuote {
+				escaped = true
+				continue
+			}
+			if ch == '\'' && !inDoubleQuote {
+				inSingleQuote = !inSingleQuote
+			} else if ch == '"' && !inSingleQuote {
+				inDoubleQuote = !inDoubleQuote
+			}
 		}
-		val, ok := state.ResolvePath(sub[1])
-		if !ok || val == nil {
-			return ""
+	}
+
+	for _, loc := range locs {
+		prefix := tmpl[cursor:loc[0]]
+		advanceQuoteState(prefix)
+		out.WriteString(prefix)
+
+		expr := tmpl[loc[2]:loc[3]]
+		val, ok := state.ResolvePath(expr)
+		if ok && val != nil {
+			rawStr := workflowValueToString(val)
+			if isBash {
+				if inSingleQuote {
+					// Inside POSIX single quotes, no character is special except ', which is escaped via '\'' .
+					rawStr = strings.ReplaceAll(rawStr, "\x00", "")
+					out.WriteString(strings.ReplaceAll(rawStr, `'`, `'\''`))
+				} else if inDoubleQuote {
+					out.WriteString(escapeBashDoubleQuoted(rawStr))
+				} else {
+					// Unquoted bash placeholder: wrap as a safe single-quoted POSIX token.
+					rawStr = strings.ReplaceAll(rawStr, "\x00", "")
+					out.WriteString("'" + strings.ReplaceAll(rawStr, `'`, `'\''`) + "'")
+				}
+			} else {
+				out.WriteString(escapeCodeLiteralInterpolation(rawStr))
+			}
 		}
-		return escapeCodeLiteralInterpolation(workflowValueToString(val))
-	})
+		cursor = loc[1]
+	}
+	out.WriteString(tmpl[cursor:])
+	return out.String()
 }
 
 func escapeCodeLiteralInterpolation(raw string) string {
@@ -253,8 +308,21 @@ func escapeCodeLiteralInterpolation(raw string) string {
 		`'`, `\'`,
 		`"`, `\"`,
 		"`", "\\`",
+		`$`, `\$`,
 		"\n", `\n`,
 		"\r", `\r`,
+		"\x00", "",
+	)
+	return r.Replace(raw)
+}
+
+func escapeBashDoubleQuoted(raw string) string {
+	r := strings.NewReplacer(
+		`\`, `\\`,
+		`"`, `\"`,
+		"`", "\\`",
+		`$`, `\$`,
+		`!`, `\!`,
 		"\x00", "",
 	)
 	return r.Replace(raw)
@@ -527,10 +595,49 @@ func validateHTTPNodeConfig(n types.WorkflowNode, addErr func(string, string, st
 	}
 }
 
+func extractLoopNestedStep(cfg map[string]any) (string, map[string]any) {
+	if cfg == nil {
+		return "", nil
+	}
+	bodyCfg, _ := cfg["body_node"].(map[string]any)
+	stepType := strings.TrimSpace(getConfigString(cfg, "step_type", ""))
+	if bodyCfg != nil && stepType == "" {
+		stepType = strings.TrimSpace(getConfigString(bodyCfg, "type", ""))
+	}
+	stepCfg := bodyCfg
+	if stepCfg == nil {
+		stepCfg = cfg
+	}
+	return stepType, stepCfg
+}
+
+func collectEffectiveNodeTypes(n types.WorkflowNode) []string {
+	res := []string{n.Type}
+	if n.Type == types.WorkflowNodeLoop {
+		if stepType, _ := extractLoopNestedStep(n.Config); stepType != "" {
+			res = append(res, stepType)
+		}
+	}
+	return res
+}
+
 func validateLoopNodeConfig(n types.WorkflowNode, addErr func(string, string, string, string)) {
 	if raw, ok := n.Config["max_iterations"]; ok {
 		if f, okNum := workflowValueToFloat(raw); okNum && f < 0 {
 			addErr(n.ID, "", "INVALID_LOOP_LIMIT", "循环节点 max_iterations 不能为负数")
+		}
+	}
+	stepType, stepCfg := extractLoopNestedStep(n.Config)
+	if stepType != "" {
+		if !types.ValidWorkflowNodeTypes[stepType] ||
+			stepType == types.WorkflowNodeLoop ||
+			stepType == types.WorkflowNodeTrigger ||
+			stepType == types.WorkflowNodeHumanApproval {
+			addErr(n.ID, "", "INVALID_LOOP_STEP_TYPE", fmt.Sprintf("循环节点不支持嵌套 %q 类型步骤", stepType))
+			return
+		}
+		if stepType == types.WorkflowNodeHTTPRequest {
+			validateHTTPNodeConfig(types.WorkflowNode{ID: n.ID, Type: stepType, Config: stepCfg}, addErr)
 		}
 	}
 }

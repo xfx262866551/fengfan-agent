@@ -65,6 +65,9 @@ export function resolveCampusZoneStyle(zone: {
   ) {
     return raw
   }
+  if (raw === 'warm_wood') return 'executive_oak'
+  if (raw === 'modern_glass') return 'tech_lab'
+  if (raw === 'creative_loft') return 'creative_terrazzo'
   if (zone.is_hq) return 'executive_oak'
   const n = zone.name || ''
   if (/研发|技术|工程|算法|算力|AI/i.test(n)) return 'tech_lab'

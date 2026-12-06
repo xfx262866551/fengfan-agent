@@ -498,6 +498,19 @@ func (s *AutomationService) runnableAssistant(ctx context.Context) (*types.Custo
 	return assistant, nil
 }
 
+func (s *AutomationService) modelBelongsToWorkspaceOrCompany(ctx context.Context, model *types.Model, tenantID uint64) bool {
+	if model.IsBuiltin || model.TenantID == tenantID {
+		return true
+	}
+	if s.db != nil && tenantID > 0 {
+		var cur types.Tenant
+		if err := s.db.WithContext(ctx).Select("id, parent_id").Where("id = ?", tenantID).First(&cur).Error; err == nil && cur.ParentID != nil && *cur.ParentID == model.TenantID {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *AutomationService) validateModel(ctx context.Context, id string, tenantID uint64) error {
 	if id == "" {
 		return nil
@@ -507,7 +520,7 @@ func (s *AutomationService) validateModel(ctx context.Context, id string, tenant
 	}
 	model, err := s.models.GetModelByID(ctx, id)
 	if err != nil || model == nil || model.DeletedAt.Valid ||
-		(!model.IsBuiltin && model.TenantID != tenantID) ||
+		!s.modelBelongsToWorkspaceOrCompany(ctx, model, tenantID) ||
 		model.Type != types.ModelTypeKnowledgeQA || model.Status != types.ModelStatusActive {
 		return errors.New("the selected chat model is unavailable in this workspace")
 	}

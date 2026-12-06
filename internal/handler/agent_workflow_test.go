@@ -23,7 +23,7 @@ func setupWorkflowHandlerTest(t *testing.T) (*gin.Engine, *AgentWorkflowHandler)
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 
-	db, err := gorm.Open(sqlite.Open("file::memory:?cache=shared&_busy_timeout=5000"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
@@ -39,6 +39,13 @@ func setupWorkflowHandlerTest(t *testing.T) (*gin.Engine, *AgentWorkflowHandler)
 	if !db.Migrator().HasColumn("workflow_runs", "graph_snapshot") {
 		require.NoError(t, db.Exec("ALTER TABLE workflow_runs ADD COLUMN graph_snapshot TEXT NOT NULL DEFAULT '{\"nodes\":[],\"edges\":[]}'").Error)
 	}
+	if !db.Migrator().HasColumn("workflow_runs", "session_id") {
+		require.NoError(t, db.Exec("ALTER TABLE workflow_runs ADD COLUMN session_id VARCHAR(64) NOT NULL DEFAULT ''").Error)
+	}
+	if !db.Migrator().HasColumn("workflow_runs", "request_id") {
+		require.NoError(t, db.Exec("ALTER TABLE workflow_runs ADD COLUMN request_id VARCHAR(64) NOT NULL DEFAULT ''").Error)
+	}
+	require.NoError(t, db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS uq_workflow_node_exec_run_node ON workflow_node_executions (run_id, node_id)").Error)
 
 	repo := repository.NewAgentWorkflowRepository(db)
 	svc := service.NewAgentWorkflowService(repo, nil, nil, nil, nil, nil, nil)

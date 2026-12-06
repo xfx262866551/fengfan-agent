@@ -1375,6 +1375,146 @@ func ValidateURLForSSRF(rawURL string) error {
 	return nil
 }
 
+// IsWorkflowHostAllowlisted checks the dedicated WORKFLOW_HTTP_ALLOWLIST env var
+// (separate from SSRF_WHITELIST / SSRF_WHITELIST_EXTRA so internal infrastructure sidecars
+// such as qdrant, weaviate, minio, doris, and internal MCP servers are NEVER reachable from
+// user-authored S1 workflow http_request nodes — 任务203/R1-#4).
+func IsWorkflowHostAllowlisted(hostname string) bool {
+	raw := strings.TrimSpace(os.Getenv("WORKFLOW_HTTP_ALLOWLIST"))
+	if raw == "" {
+		return false
+	}
+	wl := parseSSRFWhitelistRaw(raw)
+	return whitelistedByName(wl, hostname)
+}
+
+// ValidateWorkflowEgressURLForSSRF validates an outbound URL for user-authored workflow HTTP nodes,
+// ignoring internal system SSRF_WHITELIST / SSRF_WHITELIST_EXTRA entries.
+func ValidateWorkflowEgressURLForSSRF(rawURL string) error {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return fmt.Errorf("URL cannot be empty")
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return fmt.Errorf("invalid URL: %w", err)
+	}
+	hostname := parsed.Hostname()
+	if hostname == "" {
+		return fmt.Errorf("URL has no hostname")
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return fmt.Errorf("invalid scheme: %s (only http/https allowed)", scheme)
+	}
+	if IsWorkflowHostAllowlisted(hostname) {
+		return nil
+	}
+	if safe, reason := isSSRFSafeURL(trimmed); !safe {
+		return fmt.Errorf("workflow SSRF validation failed: %s", reason)
+	}
+	return nil
+}
+
+// WorkflowSSRFSafeDialContext pins DNS resolution and blocks private/loopback/link-local/restricted
+// infrastructure endpoints without exempting SSRF_WHITELIST_EXTRA sidecars.
+func WorkflowSSRFSafeDialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, fmt.Errorf("invalid address %s: %w", addr, err)
+	}
+	if IsSystemProxy(addr) || IsWorkflowHostAllowlisted(host) {
+		dialer := &net.Dialer{
+			Timeout:   OutboundDialTimeout(),
+			KeepAlive: 30 * time.Second,
+		}
+		return dialer.DialContext(ctx, network, addr)
+	}
+	if restrictedPorts[port] {
+		return nil, fmt.Errorf("connection blocked: port %s is restricted", port)
+	}
+	hostLower := strings.ToLower(host)
+	for _, restricted := range restrictedHostnames {
+		if hostLower == restricted {
+			return nil, fmt.Errorf("connection blocked: hostname %s is restricted", host)
+		}
+	}
+	for _, suffix := range restrictedHostSuffixes {
+		if strings.HasSuffix(hostLower, suffix) {
+			return nil, fmt.Errorf("connection blocked: hostname suffix %s is restricted", suffix)
+		}
+	}
+	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return nil, fmt.Errorf("DNS resolution failed for %s: %w", host, err)
+	}
+	if len(ips) == 0 {
+		return nil, fmt.Errorf("DNS resolution returned no addresses for %s", host)
+	}
+	for _, ipAddr := range ips {
+		if restricted, reason := isRestrictedIP(ipAddr.IP); restricted {
+			return nil, fmt.Errorf("connection blocked: %s resolves to restricted IP %s (%s)", host, ipAddr.IP.String(), reason)
+		}
+	}
+	dialer := &net.Dialer{
+		Timeout:   OutboundDialTimeout(),
+		KeepAlive: 30 * time.Second,
+	}
+	var lastErr error
+	for _, ipAddr := range ips {
+		conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ipAddr.IP.String(), port))
+		if dialErr == nil {
+			return conn, nil
+		}
+		lastErr = dialErr
+	}
+	return nil, fmt.Errorf("dial failed for %s: %w", host, lastErr)
+}
+
+type workflowSSRFValidatingRoundTripper struct {
+	Base http.RoundTripper
+}
+
+func (t *workflowSSRFValidatingRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req == nil || req.URL == nil {
+		return nil, fmt.Errorf("outbound request blocked: request URL is required")
+	}
+	if err := ValidateWorkflowEgressURLForSSRF(req.URL.String()); err != nil {
+		return nil, fmt.Errorf("outbound request blocked by workflow SSRF policy: %w", err)
+	}
+	return t.Base.RoundTrip(req)
+}
+
+// NewWorkflowSSRFSafeHTTPClient builds an outbound HTTP client for user workflows that blocks all
+// internal sidecar hosts in SSRF_WHITELIST_EXTRA as well as private/loopback redirects.
+func NewWorkflowSSRFSafeHTTPClient(timeout time.Duration) *http.Client {
+	if timeout <= 0 {
+		timeout = 15 * time.Second
+	}
+	base := &http.Transport{
+		DialContext: WorkflowSSRFSafeDialContext,
+	}
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: &workflowSSRFValidatingRoundTripper{Base: base},
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 5 {
+				return fmt.Errorf("stopped after 5 redirects")
+			}
+			if len(via) > 0 && !sameHTTPOrigin(via[0].URL, req.URL) {
+				if via[0].Method != http.MethodGet && via[0].Method != http.MethodHead || via[0].Body != nil {
+					return fmt.Errorf("%w: cross-origin request replay is forbidden", ErrSSRFRedirectBlocked)
+				}
+				stripRedirectSensitiveHeaders(req)
+			}
+			if err := ValidateWorkflowEgressURLForSSRF(req.URL.String()); err != nil {
+				return fmt.Errorf("%w: %w", ErrSSRFRedirectBlocked, err)
+			}
+			return nil
+		},
+	}
+}
+
 // IsSystemProxy 判断是否为系统代理
 func IsSystemProxy(host string) bool {
 	proxyCfg := httpproxy.FromEnvironment()

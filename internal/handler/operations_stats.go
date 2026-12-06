@@ -54,7 +54,7 @@ type opsStatsResponse struct {
 	CacheCreationTokens int64            `json:"cache_creation_tokens" extensions:"x-agent"`
 	CacheHitRate        float64          `json:"cache_hit_rate" extensions:"x-agent"`
 	WebSearchRequests   int64            `json:"web_search_requests" extensions:"x-agent"`
-	NoAnswerCounts      map[string]int64 `json:"no_answer_counts" extensions:"x-agent,x-agent-keys=no_knowledge,low_score,model_refused,other"`
+	NoAnswerCounts      map[string]int64 `json:"no_answer_counts" extensions:"x-agent,x-agent-keys=no_results|low_confidence|gated"`
 	TotalNoAnswer       int64            `json:"total_no_answer" extensions:"x-agent"`
 }
 
@@ -174,10 +174,37 @@ func (h *OperationsStatsHandler) GetDepartmentStats(c *gin.Context) {
 	}
 	until := time.Now()
 	since := until.AddDate(0, 0, -days)
+	ctx := c.Request.Context()
 	tenantID := callerFromContext(c).TenantID
 
+	// 任务203/R1-#7：强制接入 OpsService.ResolveScope 校验，公司管理员看全公司各部门，
+	// 子部门管理员仅返回所辖活跃部门统计，普通员工/跨部门一律 403，杜绝跨部门信息泄露。
+	if h.ops != nil {
+		tc := types.CallerFromContext(ctx)
+		scope, err := h.ops.ResolveScope(ctx, &tc)
+		if err != nil {
+			h.ops.EmitAccessDeniedAudit(ctx, "operations_departments", c.FullPath())
+			c.JSON(403, apperrors.NewForbiddenError("无权查看部门运营统计"))
+			return
+		}
+		var report *service.DepartmentUsageReport
+		if len(scope.TenantIDs) > 0 {
+			report, err = h.departments.ByScopedTenants(ctx, scope.TenantIDs, since, until, fmt.Sprintf("%dd", days))
+		} else if scope.IsCompanyAdmin {
+			report, err = h.departments.ByDepartment(ctx, tenantID, since, until, fmt.Sprintf("%dd", days))
+		} else {
+			report = &service.DepartmentUsageReport{Period: fmt.Sprintf("%dd", days), Departments: []service.DepartmentUsageRow{}}
+		}
+		if err != nil {
+			c.JSON(500, apperrors.NewInternalServerError("failed to aggregate department usage"))
+			return
+		}
+		c.JSON(200, gin.H{"success": true, "report": report})
+		return
+	}
+
 	report, err := h.departments.ByDepartment(
-		c.Request.Context(), tenantID, since, until, fmt.Sprintf("%dd", days))
+		ctx, tenantID, since, until, fmt.Sprintf("%dd", days))
 	if err != nil {
 		c.JSON(500, apperrors.NewInternalServerError("failed to aggregate department usage"))
 		return

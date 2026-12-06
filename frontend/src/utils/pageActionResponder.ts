@@ -161,13 +161,14 @@ export async function respondToPageAction(
   if (age > (prompt.timeout_seconds || 0) + STALE_AFTER_SECONDS) return
   const key = prompt.tool_call_id || id
   const isLocalProjectAction = String(prompt.request?.action || '').startsWith('local_')
-  const response: PageActionResponse = isLocalProjectAction
-    ? await useLocalProjectStore().executeAgentAction(prompt.request || {})
-    : access === 'enabled'
-      ? await act(prompt, key, navigator)
-      : access === 'disabled'
-        ? { declined: true }
-        : { error: 'the chat fills the window, there is no page open beside it' }
+  const response: PageActionResponse =
+    access === 'disabled'
+      ? { declined: true }
+      : isLocalProjectAction
+        ? await useLocalProjectStore().executeAgentAction(prompt.request || {})
+        : access === 'enabled'
+          ? await act(prompt, key, navigator)
+          : { error: 'the chat fills the window, there is no page open beside it' }
   try {
     await resolveAgentPrompt(id, 'page_action', response as Record<string, unknown>)
   } catch (err) {

@@ -89,15 +89,20 @@ func (c *RAGASClient) Health(ctx context.Context) RAGASHealthStatus {
 		return st
 	}
 	var body struct {
-		Status  string `json:"status"`
-		Service string `json:"service"`
-		Engine  string `json:"engine"`
+		Status         string `json:"status"`
+		Service        string `json:"service"`
+		Engine         string `json:"engine"`
+		AuthConfigured *bool  `json:"auth_configured"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 		st.Error = err.Error()
 		return st
 	}
-	st.Available = strings.EqualFold(body.Status, "ok")
+	authReady := body.AuthConfigured == nil || *body.AuthConfigured
+	st.Available = strings.EqualFold(body.Status, "ok") && authReady && strings.TrimSpace(c.APIKey) != ""
+	if !authReady || strings.TrimSpace(c.APIKey) == "" {
+		st.Error = "EVAL_RAGAS_API_KEY is not configured"
+	}
 	st.Service = body.Service
 	if body.Engine != "" {
 		st.Engine = body.Engine

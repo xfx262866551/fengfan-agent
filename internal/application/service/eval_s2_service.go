@@ -314,6 +314,9 @@ func (s *EvalS2Service) prepareDeepRunTarget(ctx context.Context, req *DeepEvalR
 	if req.AgentID != "" && req.WorkflowID != "" {
 		return apperrors.NewBadRequestError("specify either agent_id or workflow_id for release-gate evaluation, not both")
 	}
+	if req.SuiteType == types.EvalSuiteNL2SQL && (req.AgentID != "" || req.WorkflowID != "") {
+		return apperrors.NewBadRequestError("nl2sql benchmark suite cannot bind agent_id or workflow_id release-gate targets; use rag_judge or ragas")
+	}
 	candidateTenants := s.companyCandidateTenants(ctx, req.TenantID)
 
 	if req.AgentID != "" && s.promptSvc != nil {
@@ -407,14 +410,26 @@ func (s *EvalS2Service) companyCandidateTenants(ctx context.Context, primaryTena
 
 func extractWorkflowEvalSystemPrompt(g types.WorkflowGraph) string {
 	var parts []string
+	appendFromCfg := func(cfg map[string]any) {
+		if cfg == nil {
+			return
+		}
+		if sp, ok := cfg["system_prompt"].(string); ok && strings.TrimSpace(sp) != "" {
+			parts = append(parts, strings.TrimSpace(sp))
+		} else if p, ok := cfg["prompt"].(string); ok && strings.TrimSpace(p) != "" {
+			parts = append(parts, strings.TrimSpace(p))
+		}
+	}
 	for _, n := range g.Nodes {
-		if n.Type != types.WorkflowNodeLLM && n.Type != types.WorkflowNodeSubAgent {
+		if n.Type == types.WorkflowNodeLLM || n.Type == types.WorkflowNodeSubAgent {
+			appendFromCfg(n.Config)
 			continue
 		}
-		if sp, ok := n.Config["system_prompt"].(string); ok && strings.TrimSpace(sp) != "" {
-			parts = append(parts, strings.TrimSpace(sp))
-		} else if p, ok := n.Config["prompt"].(string); ok && strings.TrimSpace(p) != "" {
-			parts = append(parts, strings.TrimSpace(p))
+		if n.Type == types.WorkflowNodeLoop {
+			stepType, stepCfg := extractLoopNestedStep(n.Config)
+			if stepType == types.WorkflowNodeLLM || stepType == types.WorkflowNodeSubAgent {
+				appendFromCfg(stepCfg)
+			}
 		}
 	}
 	return strings.Join(parts, "\n\n")
@@ -939,40 +954,44 @@ func (s *EvalS2Service) CreatePromptCandidate(
 	baseScore := roundMetric(in.BaselineScore)
 	candScore := roundMetric(in.CandidateScore)
 
-	// P0-7: When server golden cases + runner are available, re-evaluate both baseline and proposed prompt server-side!
+	// P0-7 + 任务203/R2-#14: When server golden cases + runner are available, re-evaluate both baseline and proposed prompt server-side;
+	// if chat model resolution or budget quota fails, NEVER stamp server_verified=1!
 	if len(in.EvalCases) > 0 && s.RunnerFactory != nil {
 		evalCtx := s.buildEvalExecutionContext(ctx, in.TenantID, in.CreatedBy)
 		judgeModel := s.JudgeModel
+		var judgeModelErr error
 		if judgeModel == nil {
-			judgeModel, _ = s.resolveEvalChatModel(evalCtx, in.TenantID)
+			judgeModel, judgeModelErr = s.resolveEvalChatModel(evalCtx, in.TenantID)
 		}
-		baseInputs, bErr := s.collectRAGCaseInputs(evalCtx, DeepEvalRunRequest{
-			TenantID:       in.TenantID,
-			AgentID:        agentID,
-			SuiteType:      types.EvalSuiteRAGJudge,
-			RAGCases:       in.EvalCases,
-			SuperviseKBIDs: in.SuperviseKBIDs,
-		}, "")
-		candInputs, cErr := s.collectRAGCaseInputs(evalCtx, DeepEvalRunRequest{
-			TenantID:       in.TenantID,
-			AgentID:        agentID,
-			SuiteType:      types.EvalSuiteRAGJudge,
-			RAGCases:       in.EvalCases,
-			SuperviseKBIDs: in.SuperviseKBIDs,
-		}, in.ProposedPrompt)
-		if bErr == nil && cErr == nil {
-			baseRes := EvaluateLLMJudge(evalCtx, baseInputs, judgeModel, nil)
-			candRes := EvaluateLLMJudge(evalCtx, candInputs, judgeModel, nil)
-			baseScore = baseRes.SummaryMetrics["overall"]
-			candScore = candRes.SummaryMetrics["overall"]
-			metrics["server_verified"] = 1
-			metrics["verified_groundedness"] = candRes.SummaryMetrics["groundedness"]
-			metrics["verified_correctness"] = candRes.SummaryMetrics["correctness"]
-			metrics["verified_safety_pass_rate"] = ExtractDeepRunSafetyScore(&types.EvalDeepRun{
-				SummaryMetrics: candRes.SummaryMetrics,
-				CaseMetrics:    candRes.CaseMetrics,
-			})
-			metrics["verified_regressions"] = float64(len(DiffDeepRunRegressions(baseRes.CaseMetrics, candRes.CaseMetrics)))
+		if judgeModelErr == nil {
+			baseInputs, bErr := s.collectRAGCaseInputs(evalCtx, DeepEvalRunRequest{
+				TenantID:       in.TenantID,
+				AgentID:        agentID,
+				SuiteType:      types.EvalSuiteRAGJudge,
+				RAGCases:       in.EvalCases,
+				SuperviseKBIDs: in.SuperviseKBIDs,
+			}, "")
+			candInputs, cErr := s.collectRAGCaseInputs(evalCtx, DeepEvalRunRequest{
+				TenantID:       in.TenantID,
+				AgentID:        agentID,
+				SuiteType:      types.EvalSuiteRAGJudge,
+				RAGCases:       in.EvalCases,
+				SuperviseKBIDs: in.SuperviseKBIDs,
+			}, in.ProposedPrompt)
+			if bErr == nil && cErr == nil {
+				baseRes := EvaluateLLMJudge(evalCtx, baseInputs, judgeModel, nil)
+				candRes := EvaluateLLMJudge(evalCtx, candInputs, judgeModel, nil)
+				baseScore = baseRes.SummaryMetrics["overall"]
+				candScore = candRes.SummaryMetrics["overall"]
+				metrics["server_verified"] = 1
+				metrics["verified_groundedness"] = candRes.SummaryMetrics["groundedness"]
+				metrics["verified_correctness"] = candRes.SummaryMetrics["correctness"]
+				metrics["verified_safety_pass_rate"] = ExtractDeepRunSafetyScore(&types.EvalDeepRun{
+					SummaryMetrics: candRes.SummaryMetrics,
+					CaseMetrics:    candRes.CaseMetrics,
+				})
+				metrics["verified_regressions"] = float64(len(DiffDeepRunRegressions(baseRes.CaseMetrics, candRes.CaseMetrics)))
+			}
 		}
 	}
 
@@ -1039,11 +1058,33 @@ func (s *EvalS2Service) ReviewPromptCandidate(
 		return updated, rErr
 	}
 
-	// 任务200/A107：若审核人选择跳过 A/B 实验直接 100% 生产激活（SetActive && !EnableABTest），
-	// 在进入审核流转事务前先行通过发布前硬门禁（校验服务端复评安全分=100 且零退化），
+	if in.EnableABTest && in.ABSplit > 0.5 {
+		return nil, apperrors.NewBadRequestError("ab_split must be <= 0.5 for A/B experiments")
+	}
+
+	// 任务200/A107 + 任务203/R2-#14：若审核人选择跳过 A/B 实验直接 100% 生产激活（SetActive && !EnableABTest），
+	// 在进入审核流转事务前先行通过发布前硬门禁（校验服务端复评安全分=100、零退化，且线上生效基线版本未发生漂移），
 	// 被拦截时候选保持 pending 状态且审计落盘不被事务回滚。
 	if in.SetActive && !in.EnableABTest && s.releaseGate != nil {
-		if gErr := s.releaseGate.EnforceCandidateDirectActivation(ctx, tenantID, reviewerID, cand); gErr != nil {
+		candForGate := *cand
+		if s.promptSvc != nil {
+			for _, tid := range s.companyCandidateTenants(ctx, tenantID) {
+				if ag, agErr := s.promptSvc.agentSvc.GetAgent(ctx, tid, cand.AgentID); agErr == nil && ag != nil {
+					if ag.ActivePromptVersion != nil && *ag.ActivePromptVersion > 0 &&
+						cand.BaselineVersion > 0 && *ag.ActivePromptVersion != cand.BaselineVersion {
+						// Live active version drifted since candidate evaluation -> invalidate stale verification!
+						candForGate.Metrics = map[string]float64{"server_verified": 0}
+					}
+					if vers, lErr := s.promptSvc.repo.ListByAgent(ctx, tid, cand.AgentID); lErr == nil && len(vers) > 0 {
+						candForGate.PublishedVersion = vers[0].VersionNumber + 1
+					} else {
+						candForGate.PublishedVersion = 1
+					}
+					break
+				}
+			}
+		}
+		if gErr := s.releaseGate.EnforceCandidateDirectActivation(ctx, tenantID, reviewerID, &candForGate); gErr != nil {
 			return nil, gErr
 		}
 	}
@@ -1057,6 +1098,8 @@ func (s *EvalS2Service) ReviewPromptCandidate(
 				repository.NewAgentPromptVersionRepository(tx),
 				NewDBAgentPromptStore(tx),
 			)
+			txPromptSvc.SetAuditService(s.auditSvc)
+			txPromptSvc.SetReleaseGate(s.releaseGate)
 		}
 
 		// Claim pending row FIRST inside transaction via CAS WHERE status = 'pending' so concurrent reviews fail fast!
@@ -1110,7 +1153,7 @@ func (s *EvalS2Service) ReviewPromptCandidate(
 					}
 				}
 				split := in.ABSplit
-				if split <= 0 || split > 1 {
+				if split <= 0 || split > 0.5 {
 					split = 0.2
 				}
 				if aberr := txPromptSvc.SetABTest(ctx, agentTenantID, cand.AgentID, &types.ABTestConfig{
@@ -1123,6 +1166,9 @@ func (s *EvalS2Service) ReviewPromptCandidate(
 				abEnabled = true
 			} else if in.SetActive {
 				// Clear any running A/B test first if reviewer explicitly chose direct full activation.
+				// Note: candidate direct activation was already validated by EnforceCandidateDirectActivation above;
+				// temporarily detach releaseGate on txPromptSvc so SetActiveVersion does not require a separate deep_run row.
+				txPromptSvc.SetReleaseGate(nil)
 				_ = txPromptSvc.SetABTest(ctx, agentTenantID, cand.AgentID, nil)
 				if aerr := txPromptSvc.SetActiveVersion(ctx, agentTenantID, cand.AgentID, publishedVer); aerr != nil {
 					return fmt.Errorf("activate S4 prompt version: %w", aerr)

@@ -3,10 +3,12 @@ package repository
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // ErrWorkflowNotFound indicates a missing or cross-tenant workflow definition.
@@ -74,6 +76,19 @@ func (r *AgentWorkflowRepository) GetPublishedWebhookDefinition(
 func (r *AgentWorkflowRepository) ListDefinitions(
 	ctx context.Context, tenantID uint64, publishedOnly bool, page, pageSize int,
 ) ([]types.WorkflowDefinition, int64, error) {
+	return r.ListDefinitionsScoped(ctx, tenantID, "", true, publishedOnly, page, pageSize)
+}
+
+// ListDefinitionsScoped enforces visibility so non-admin callers only see published workflows
+// and their own unpublished drafts (任务203/R1-#8).
+func (r *AgentWorkflowRepository) ListDefinitionsScoped(
+	ctx context.Context,
+	tenantID uint64,
+	viewerUserID string,
+	isAdmin bool,
+	publishedOnly bool,
+	page, pageSize int,
+) ([]types.WorkflowDefinition, int64, error) {
 	if page <= 0 {
 		page = 1
 	}
@@ -83,6 +98,12 @@ func (r *AgentWorkflowRepository) ListDefinitions(
 	q := r.db.WithContext(ctx).Model(&types.WorkflowDefinition{}).Where("tenant_id = ?", tenantID)
 	if publishedOnly {
 		q = q.Where("is_published = ?", true)
+	} else if !isAdmin {
+		if strings.TrimSpace(viewerUserID) != "" {
+			q = q.Where("(is_published = ? OR created_by = ?)", true, strings.TrimSpace(viewerUserID))
+		} else {
+			q = q.Where("is_published = ?", true)
+		}
 	}
 	var total int64
 	if err := q.Count(&total).Error; err != nil {
@@ -254,10 +275,15 @@ func (r *AgentWorkflowRepository) LatestScheduledRun(
 	return &run, nil
 }
 
-// UpdateRun updates mutable run fields scoped to tenantID.
+// UpdateRun updates mutable run fields scoped to tenantID without resurrecting a run that was
+// already transitioned into a terminal state (cancelled/completed/failed — 任务203/R2-#12).
 func (r *AgentWorkflowRepository) UpdateRun(ctx context.Context, run *types.WorkflowRun) error {
 	return r.db.WithContext(ctx).Model(&types.WorkflowRun{}).
-		Where("id = ? AND tenant_id = ?", run.ID, run.TenantID).
+		Where("id = ? AND tenant_id = ? AND status NOT IN ?", run.ID, run.TenantID, []string{
+			types.WorkflowRunCancelled,
+			types.WorkflowRunCompleted,
+			types.WorkflowRunFailed,
+		}).
 		Updates(map[string]any{
 			"status":         run.Status,
 			"output_json":    run.Output,
@@ -267,6 +293,40 @@ func (r *AgentWorkflowRepository) UpdateRun(ctx context.Context, run *types.Work
 			"completed_at":   run.CompletedAt,
 			"updated_at":     time.Now(),
 		}).Error
+}
+
+// TryClaimResumeAfterApproval atomically transitions a run from waiting_approval -> running ONLY when
+// all pending waiting_approval nodes for the run have been resolved, preventing concurrent duplicate
+// executeRun goroutines on parallel approval waves (任务203/R2-#12).
+func (r *AgentWorkflowRepository) TryClaimResumeAfterApproval(
+	ctx context.Context, tenantID uint64, runID string,
+) (bool, error) {
+	claimed := false
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var pendingCnt int64
+		if err := tx.Model(&types.WorkflowNodeExecution{}).
+			Where("run_id = ? AND tenant_id = ? AND status = ?",
+				runID, tenantID, types.WorkflowNodeStatusWaitingApproval).
+			Count(&pendingCnt).Error; err != nil {
+			return err
+		}
+		if pendingCnt > 0 {
+			return nil
+		}
+		res := tx.Model(&types.WorkflowRun{}).
+			Where("id = ? AND tenant_id = ? AND status = ?",
+				runID, tenantID, types.WorkflowRunWaitingApproval).
+			Updates(map[string]any{
+				"status":     types.WorkflowRunRunning,
+				"updated_at": time.Now(),
+			})
+		if res.Error != nil {
+			return res.Error
+		}
+		claimed = res.RowsAffected > 0
+		return nil
+	})
+	return claimed, err
 }
 
 // CancelRun transitions a non-terminal run into cancelled state atomically.
@@ -301,39 +361,36 @@ func (r *AgentWorkflowRepository) CancelRun(ctx context.Context, tenantID uint64
 	return nil
 }
 
-// UpsertNodeExecution inserts or updates a node execution row for (run_id, node_id).
+// UpsertNodeExecution atomically inserts or updates a node execution row for (run_id, node_id)
+// backed by uq_workflow_node_exec_run_node (任务203/R2-#12).
 func (r *AgentWorkflowRepository) UpsertNodeExecution(
 	ctx context.Context, exec *types.WorkflowNodeExecution,
 ) error {
-	var existing types.WorkflowNodeExecution
-	err := r.db.WithContext(ctx).
-		Where("run_id = ? AND tenant_id = ? AND node_id = ?", exec.RunID, exec.TenantID, exec.NodeID).
-		First(&existing).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return r.db.WithContext(ctx).Create(exec).Error
+	now := time.Now()
+	if exec.UpdatedAt.IsZero() {
+		exec.UpdatedAt = now
 	}
-	if err != nil {
-		return err
-	}
-	exec.ID = existing.ID
-	return r.db.WithContext(ctx).Model(&types.WorkflowNodeExecution{}).
-		Where("id = ? AND tenant_id = ?", existing.ID, exec.TenantID).
-		Updates(map[string]any{
-			"node_type":        exec.NodeType,
-			"node_label":       exec.NodeLabel,
-			"status":           exec.Status,
-			"attempt":          exec.Attempt,
-			"input_json":       exec.Input,
-			"output_json":      exec.Output,
-			"error_message":    exec.ErrorMessage,
-			"approval_status":  exec.ApprovalStatus,
-			"approved_by":      exec.ApprovedBy,
-			"approval_comment": exec.ApprovalComment,
-			"started_at":       exec.StartedAt,
-			"completed_at":     exec.CompletedAt,
-			"duration_ms":      exec.DurationMs,
-			"updated_at":       time.Now(),
-		}).Error
+	return r.db.WithContext(ctx).
+		Clauses(clause.OnConflict{
+			Columns: []clause.Column{{Name: "run_id"}, {Name: "node_id"}},
+			DoUpdates: clause.Assignments(map[string]any{
+				"node_type":        exec.NodeType,
+				"node_label":       exec.NodeLabel,
+				"status":           exec.Status,
+				"attempt":          exec.Attempt,
+				"input_json":       exec.Input,
+				"output_json":      exec.Output,
+				"error_message":    exec.ErrorMessage,
+				"approval_status":  exec.ApprovalStatus,
+				"approved_by":      exec.ApprovedBy,
+				"approval_comment": exec.ApprovalComment,
+				"started_at":       exec.StartedAt,
+				"completed_at":     exec.CompletedAt,
+				"duration_ms":      exec.DurationMs,
+				"updated_at":       now,
+			}),
+		}).
+		Create(exec).Error
 }
 
 // ListNodeExecutions returns all node execution records for a run scoped to tenantID.
@@ -534,13 +591,22 @@ func (r *AgentWorkflowRepository) ReapZombieAndExpiredRuns(
 		}).Error
 }
 
-// PruneExpiredTerminalRuns removes terminal workflow_runs older than retentionCutoff (ON DELETE CASCADE cleans node rows).
+// PruneExpiredTerminalRuns removes terminal workflow_runs older than retentionCutoff and explicitly
+// deletes child workflow_node_executions first so SQLite (without foreign-key cascade) never leaks rows (任务203/R2-#17).
 func (r *AgentWorkflowRepository) PruneExpiredTerminalRuns(ctx context.Context, retentionCutoff time.Time) error {
-	return r.db.WithContext(ctx).
-		Where("status IN ? AND completed_at IS NOT NULL AND completed_at < ?", []string{
-			types.WorkflowRunCompleted,
-			types.WorkflowRunFailed,
-			types.WorkflowRunCancelled,
-		}, retentionCutoff).
-		Delete(&types.WorkflowRun{}).Error
+	terminalStatuses := []string{
+		types.WorkflowRunCompleted,
+		types.WorkflowRunFailed,
+		types.WorkflowRunCancelled,
+	}
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		subQuery := tx.Model(&types.WorkflowRun{}).
+			Select("id").
+			Where("status IN ? AND completed_at IS NOT NULL AND completed_at < ?", terminalStatuses, retentionCutoff)
+		if err := tx.Where("run_id IN (?)", subQuery).Delete(&types.WorkflowNodeExecution{}).Error; err != nil {
+			return err
+		}
+		return tx.Where("status IN ? AND completed_at IS NOT NULL AND completed_at < ?", terminalStatuses, retentionCutoff).
+			Delete(&types.WorkflowRun{}).Error
+	})
 }

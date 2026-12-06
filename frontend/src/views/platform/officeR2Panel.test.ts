@@ -65,11 +65,11 @@ test('公司管理员的 @ 文档工作流候选同口径走 scope=all，且无�
 })
 
 test('3D 场景异步创建后立刻套用当前暂停状态（避免初态空跑帧）', () => {
-  const fn = officeView.slice(officeView.indexOf('async function mountScene'))
-  const body = fn.slice(0, 2000)
+  const fn = officeView.slice(officeView.indexOf('async function mountIsometricStage'))
+  const body = fn.slice(0, 2200)
   assert.match(
     body,
-    /scene\.value = createOfficeScene\([\s\S]{0,900}scene\.value\.setPaused\(sceneOccluded\.value \|\| pageHidden\.value\)/,
-    'createOfficeScene 之后必须立刻 setPaused',
+    /isoStage\.value = createOfficeIsometricStage\([\s\S]{0,1200}isoStage\.value\.setPaused\(sceneOccluded\.value \|\| pageHidden\.value\)/,
+    'createOfficeIsometricStage 之后必须立刻 setPaused',
   )
 })

@@ -215,31 +215,59 @@ const DEFAULT_LON = 116.4
  * @param lat 纬度（默认北京 39.9）
  * @param lon 经度（默认北京 116.4）
  */
+let lastFailureAt = 0
+const NEGATIVE_CACHE_TTL_MS = 5 * 60 * 1000
+
 export async function fetchRealWeather(
-  lat = DEFAULT_LAT,
-  lon = DEFAULT_LON,
+  lat?: number,
+  lon?: number,
 ): Promise<RealWeatherSnapshot | null> {
   const now = Date.now()
   if (cachedSnapshot && now - cacheTimestamp < CACHE_TTL_MS) {
     return cachedSnapshot
   }
+  // 任务203/R5-#27：无外网/隔离内网失败后写入 5 分钟负缓存冷却，避免每次进页挂起 8 秒超时。
+  if (lastFailureAt > 0 && now - lastFailureAt < NEGATIVE_CACHE_TTL_MS) {
+    return null
+  }
+
+  const runtimeCfg =
+    typeof window !== 'undefined' ? (window as any).__RUNTIME_CONFIG__ : undefined
+  const effLat = Number.isFinite(Number(lat))
+    ? Number(lat)
+    : Number.isFinite(Number(runtimeCfg?.WEATHER_LAT))
+      ? Number(runtimeCfg.WEATHER_LAT)
+      : DEFAULT_LAT
+  const effLon = Number.isFinite(Number(lon))
+    ? Number(lon)
+    : Number.isFinite(Number(runtimeCfg?.WEATHER_LON))
+      ? Number(runtimeCfg.WEATHER_LON)
+      : DEFAULT_LON
 
   try {
-    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,is_day&timezone=auto`
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${effLat}&longitude=${effLon}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,is_day&timezone=auto`
 
     const resp = await fetch(url, { signal: AbortSignal.timeout(8000) })
-    if (!resp.ok) return null
+    if (!resp.ok) {
+      lastFailureAt = now
+      return null
+    }
 
     const data = await resp.json()
     const c = data?.current as RealWeatherRaw | undefined
-    if (!c) return null
+    if (!c) {
+      lastFailureAt = now
+      return null
+    }
 
     const snapshot = parseRealWeatherRaw(c)
 
     cachedSnapshot = snapshot
     cacheTimestamp = now
+    lastFailureAt = 0
     return snapshot
   } catch {
+    lastFailureAt = now
     return null
   }
 }
@@ -248,6 +276,7 @@ export async function fetchRealWeather(
 export function clearWeatherCache(): void {
   cachedSnapshot = null
   cacheTimestamp = 0
+  lastFailureAt = 0
 }
 
 /** 生成一个默认的晴朗快照（API 不可用时的降级值） */

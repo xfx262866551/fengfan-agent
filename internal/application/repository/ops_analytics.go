@@ -7,6 +7,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
@@ -22,7 +23,8 @@ import (
 //   - BlindSpot queries NEVER touch no_answer_records.question or message_feedback.question unless
 //     includeQuestionClusters == true (CompanyAdmin only), and apply caller-provided PII masking.
 type OpsAnalyticsRepository struct {
-	db *gorm.DB
+	db         *gorm.DB
+	tableCache sync.Map
 }
 
 // NewOpsAnalyticsRepository constructs an OpsAnalyticsRepository.
@@ -223,6 +225,17 @@ func (r *OpsAnalyticsRepository) ListTraces(
 		if f.RequestID != "" {
 			q = q.Where("request_id = ?", f.RequestID)
 		}
+		if f.HasFailover && r.hasTable("llm_usage") {
+			q = q.Where(`EXISTS (
+				SELECT 1 FROM llm_usage lu
+				WHERE lu.tenant_id = agent_trajectories.tenant_id
+				  AND lu.failover_from_model_id IS NOT NULL AND lu.failover_from_model_id <> ''
+				  AND (
+				    (agent_trajectories.request_id <> '' AND lu.request_id = agent_trajectories.request_id)
+				    OR (agent_trajectories.request_id = '' AND agent_trajectories.session_id <> '' AND lu.session_id = agent_trajectories.session_id)
+				  )
+			)`)
+		}
 		if err := q.Order("created_at DESC").Limit(limit * 2).Find(&rows).Error; err != nil {
 			return nil, err
 		}
@@ -276,6 +289,25 @@ func (r *OpsAnalyticsRepository) ListTraces(
 		}
 		if f.RequestID != "" {
 			wq = wq.Where("request_id = ?", f.RequestID)
+		}
+		if f.MinDurationMS > 0 {
+			wq = wq.Where("started_at IS NOT NULL AND completed_at IS NOT NULL")
+			if r.isPostgres() {
+				wq = wq.Where("EXTRACT(EPOCH FROM (completed_at - started_at)) * 1000 >= ?", f.MinDurationMS)
+			} else {
+				wq = wq.Where("(julianday(completed_at) - julianday(started_at)) * 86400000 >= ?", f.MinDurationMS)
+			}
+		}
+		if f.HasFailover && r.hasTable("llm_usage") {
+			wq = wq.Where(`EXISTS (
+				SELECT 1 FROM llm_usage lu
+				WHERE lu.tenant_id = workflow_runs.tenant_id
+				  AND lu.failover_from_model_id IS NOT NULL AND lu.failover_from_model_id <> ''
+				  AND (
+				    (workflow_runs.request_id <> '' AND lu.request_id = workflow_runs.request_id)
+				    OR (workflow_runs.request_id = '' AND workflow_runs.session_id <> '' AND lu.session_id = workflow_runs.session_id)
+				  )
+			)`)
 		}
 		if err := wq.Order("created_at DESC").Limit(limit).Scan(&wfRows).Error; err != nil {
 			return nil, err
@@ -405,10 +437,10 @@ func (r *OpsAnalyticsRepository) CheckTraceOutOfScope(
 	if len(allowedTenantIDs) == 0 {
 		return true, nil
 	}
-	keyOutOfScope := func(val string, checks [][2]string) bool {
+	keyOutOfScope := func(val string, checks [][2]string) (bool, error) {
 		val = strings.TrimSpace(val)
 		if val == "" {
-			return false
+			return false, nil
 		}
 		var inCnt, outCnt int64
 		for _, pair := range checks {
@@ -417,32 +449,36 @@ func (r *OpsAnalyticsRepository) CheckTraceOutOfScope(
 				continue
 			}
 			var cIn, cOut int64
-			_ = r.db.WithContext(ctx).Table(table).Where("tenant_id IN ? AND "+col+" = ?", allowedTenantIDs, val).Count(&cIn).Error
-			_ = r.db.WithContext(ctx).Table(table).Where("tenant_id NOT IN ? AND "+col+" = ?", allowedTenantIDs, val).Count(&cOut).Error
+			if err := r.db.WithContext(ctx).Table(table).Where(col+" = ? AND tenant_id IN ?", val, allowedTenantIDs).Count(&cIn).Error; err != nil {
+				return false, err
+			}
+			if err := r.db.WithContext(ctx).Table(table).Where(col+" = ? AND tenant_id NOT IN ?", val, allowedTenantIDs).Count(&cOut).Error; err != nil {
+				return false, err
+			}
 			inCnt += cIn
 			outCnt += cOut
 		}
-		return inCnt == 0 && outCnt > 0
+		return inCnt == 0 && outCnt > 0, nil
 	}
-	if keyOutOfScope(q.SessionID, [][2]string{
+	if out, err := keyOutOfScope(q.SessionID, [][2]string{
 		{"agent_trajectories", "session_id"},
 		{"workflow_runs", "session_id"},
 		{"llm_usage", "session_id"},
 		{"sessions", "id"},
-	}) {
-		return true, nil
+	}); err != nil || out {
+		return out, err
 	}
-	if keyOutOfScope(q.RequestID, [][2]string{
+	if out, err := keyOutOfScope(q.RequestID, [][2]string{
 		{"agent_trajectories", "request_id"},
 		{"workflow_runs", "request_id"},
 		{"llm_usage", "request_id"},
-	}) {
-		return true, nil
+	}); err != nil || out {
+		return out, err
 	}
-	if keyOutOfScope(q.WorkflowRunID, [][2]string{
+	if out, err := keyOutOfScope(q.WorkflowRunID, [][2]string{
 		{"workflow_runs", "id"},
-	}) {
-		return true, nil
+	}); err != nil || out {
+		return out, err
 	}
 	return false, nil
 }
@@ -488,6 +524,12 @@ func (r *OpsAnalyticsRepository) GetTraceTimeline(
 		}
 	}
 
+	var trajTotalDurMS int64
+	var toolStepSumDurMS int64
+	var wfRunWallDurMS int64
+	var wfNodeSumDurMS int64
+	var llmSumDurMS int64
+
 	// 1) Resolve workflow_runs strictly within allowedTenantIDs first (never pre-seeding unverified workflowRunID).
 	runIDSet := map[string]struct{}{}
 	if r.hasTable("workflow_runs") && (workflowRunID != "" || sessionID != "" || requestID != "") {
@@ -522,6 +564,9 @@ func (r *OpsAnalyticsRepository) GetTraceTimeline(
 			recordWindow(wr.CreatedAt)
 			if wr.CompletedAt != nil {
 				recordWindow(*wr.CompletedAt)
+				if wr.StartedAt != nil && wr.CompletedAt.After(*wr.StartedAt) {
+					wfRunWallDurMS += wr.CompletedAt.Sub(*wr.StartedAt).Milliseconds()
+				}
 			}
 			if sessionID == "" && wr.SessionID != "" {
 				sessionID = wr.SessionID
@@ -556,6 +601,7 @@ func (r *OpsAnalyticsRepository) GetTraceTimeline(
 		for _, tr := range trajs {
 			recordWindow(tr.CreatedAt.Add(-time.Duration(tr.TotalDurationMS) * time.Millisecond))
 			recordWindow(tr.CreatedAt)
+			trajTotalDurMS += tr.TotalDurationMS
 			if out.Summary.SessionID == "" && tr.SessionID != "" {
 				sessionID = tr.SessionID
 				out.Summary.SessionID = sessionID
@@ -582,7 +628,7 @@ func (r *OpsAnalyticsRepository) GetTraceTimeline(
 				ts := baseTime.Add(time.Duration(offsetMS) * time.Millisecond)
 				offsetMS += st.DurationMS
 				out.Summary.ToolStepCount++
-				out.Summary.TotalDurationMS += st.DurationMS
+				toolStepSumDurMS += st.DurationMS
 				recordBottleneck(&out.Summary, "tool_step", st.Tool, st.DurationMS)
 				out.Events = append(out.Events, OpsTimelineEvent{
 					Kind:         "tool_step",
@@ -639,7 +685,7 @@ func (r *OpsAnalyticsRepository) GetTraceTimeline(
 				out.Summary.FailureSummary = title + ": " + errSum
 			}
 			out.Summary.WorkflowNodeCount++
-			out.Summary.TotalDurationMS += nd.DurationMS
+			wfNodeSumDurMS += nd.DurationMS
 			recordBottleneck(&out.Summary, "workflow_node", title, nd.DurationMS)
 			out.Events = append(out.Events, OpsTimelineEvent{
 				Kind:          "workflow_node",
@@ -682,7 +728,11 @@ func (r *OpsAnalyticsRepository) GetTraceTimeline(
 			return nil, err
 		}
 		for _, c := range calls {
+			if c.DurationMS > 0 {
+				recordWindow(c.CreatedAt.Add(-time.Duration(c.DurationMS) * time.Millisecond))
+			}
 			recordWindow(c.CreatedAt)
+			llmSumDurMS += c.DurationMS
 			out.Summary.LLMCallCount++
 			out.Summary.TotalInputTokens += c.InputTokens
 			out.Summary.TotalOutputTokens += c.OutputTokens
@@ -778,6 +828,22 @@ func (r *OpsAnalyticsRepository) GetTraceTimeline(
 				Digest:    a.TargetType,
 			})
 		}
+	}
+
+	// 任务203/R2-#15：根轨迹总耗时按最外层执行跨度计算，避免嵌套工作流重复叠加且补齐纯问答 llm_call 耗时。
+	switch {
+	case trajTotalDurMS > 0:
+		out.Summary.TotalDurationMS = trajTotalDurMS
+	case toolStepSumDurMS > 0 && wfRunWallDurMS == 0:
+		out.Summary.TotalDurationMS = toolStepSumDurMS + llmSumDurMS
+	case wfRunWallDurMS > 0:
+		out.Summary.TotalDurationMS = wfRunWallDurMS
+	case wfNodeSumDurMS > 0:
+		out.Summary.TotalDurationMS = wfNodeSumDurMS
+	case llmSumDurMS > 0:
+		out.Summary.TotalDurationMS = llmSumDurMS
+	case !turnStart.IsZero() && turnEnd.After(turnStart):
+		out.Summary.TotalDurationMS = turnEnd.Sub(turnStart).Milliseconds()
 	}
 
 	sort.SliceStable(out.Events, func(i, j int) bool {
@@ -1103,8 +1169,22 @@ GROUP BY COALESCE(NULLIF(reason, ''), 'no_results')`,
 	return out, nil
 }
 
+func (r *OpsAnalyticsRepository) isPostgres() bool {
+	return r != nil && r.db != nil && r.db.Dialector != nil && r.db.Dialector.Name() == "postgres"
+}
+
 func (r *OpsAnalyticsRepository) hasTable(name string) bool {
-	return r != nil && r.db != nil && r.db.Migrator().HasTable(name)
+	if r == nil || r.db == nil {
+		return false
+	}
+	if _, ok := r.tableCache.Load(name); ok {
+		return true
+	}
+	if r.db.Migrator().HasTable(name) {
+		r.tableCache.Store(name, true)
+		return true
+	}
+	return false
 }
 
 func roundPct2(v float64) float64 {

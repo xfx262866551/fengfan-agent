@@ -2,10 +2,13 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
+  assertReadableProjectPath,
+  assertWritableProjectPath,
   createInMemoryDirectoryHandle,
   createProjectFolder,
   deleteProjectEntry,
   editProjectFile,
+  isSensitiveCredentialProjectPath,
   listProjectEntries,
   normalizeRelativeProjectPath,
   readProjectFileSlice,
@@ -22,6 +25,15 @@ test('相对路径防越界守卫：拦截 ..、绝对路径、Windows 盘符与
   for (const forbidden of ['../secret.env', 'src/../../etc/passwd', '/etc/hosts', 'E:\\My_Agent\\a.txt']) {
     assert.throws(() => normalizeRelativeProjectPath(forbidden))
   }
+  for (const gitBypass of ['.git/config', '.GIT/hooks/pre-commit', 'sub/.GiT/HEAD']) {
+    assert.throws(() => assertReadableProjectPath(gitBypass))
+    assert.throws(() => assertWritableProjectPath(gitBypass))
+  }
+  assert.throws(() => assertWritableProjectPath('.vscode/tasks.json'))
+  assert.equal(isSensitiveCredentialProjectPath('.env'), true)
+  assert.equal(isSensitiveCredentialProjectPath('config/.env.production'), true)
+  assert.equal(isSensitiveCredentialProjectPath('keys/server.pem'), true)
+  assert.equal(isSensitiveCredentialProjectPath('src/main.ts'), false)
 })
 
 test('本地项目文件夹完整增删查改（Create / List / Read / Search / Edit / Delete）闭环', async () => {

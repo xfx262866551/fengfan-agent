@@ -2,6 +2,7 @@ package handler
 
 import (
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 
@@ -199,13 +200,15 @@ func (h *AgentPromptVersionHandler) SetABTest(c *gin.Context) {
 		PromoteVersion int     `json:"promote_version"`
 	}
 	var body *types.ABTestConfig
-	if err := c.ShouldBindJSON(&rawBody); err == nil {
-		if rawBody.Control > 0 || rawBody.Variant > 0 || rawBody.Split > 0 {
-			body = &types.ABTestConfig{
-				Control: rawBody.Control,
-				Variant: rawBody.Variant,
-				Split:   rawBody.Split,
-			}
+	if err := c.ShouldBindJSON(&rawBody); err != nil && !errors.Is(err, io.EOF) {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "invalid A/B test payload: " + err.Error()})
+		return
+	}
+	if rawBody.Control > 0 || rawBody.Variant > 0 || rawBody.Split > 0 {
+		body = &types.ABTestConfig{
+			Control: rawBody.Control,
+			Variant: rawBody.Variant,
+			Split:   rawBody.Split,
 		}
 	}
 	// S4 P2 + 任务200/A107: Atomic winner promotion checks release gate BEFORE clearing running A/B test.

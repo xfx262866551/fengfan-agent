@@ -167,7 +167,9 @@ func (s *AgentWorkflowScheduler) Tick(ctx context.Context, now time.Time) int {
 				now.Sub(latest.UpdatedAt.UTC()) < runningTTL {
 				continue
 			}
-			base = latest.CreatedAt.UTC()
+			if latest.CreatedAt.UTC().After(base) {
+				base = latest.CreatedAt.UTC()
+			}
 		}
 		nextDue := sched.Next(base)
 		if nextDue == nil || nextDue.After(now) {

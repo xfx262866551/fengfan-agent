@@ -48,15 +48,17 @@ jobs:
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 
+      - name: Run Vitest unit tests
+        run: npm test
+
       - name: Build frontend
         run: npm run build
 
-      - name: Run Fengfan enterprise frontend & delivery gates (9/9)
+      - name: Run Fengfan enterprise frontend & delivery gates (verify committed web/ parity without overwriting first)
         working-directory: .
         run: |
           python3 -m venv /tmp/ci-venv
           /tmp/ci-venv/bin/pip install -q -r examples/mcp-erp-server/requirements.txt
-          rm -rf web/assets && mkdir -p web && cp -r frontend/dist/* web/
           /tmp/ci-venv/bin/python scripts/verify-enterprise.py --fast --skip-go
 
   docker-image:

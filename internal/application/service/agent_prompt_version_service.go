@@ -338,8 +338,8 @@ func (s *AgentPromptVersionService) SetABTest(
 		if _, err := s.repo.GetByVersion(ctx, tenantID, agentID, config.Variant); err != nil {
 			return werrors.NewBadRequestError("variant version not found")
 		}
-		if config.Split < 0 || config.Split > 1 {
-			return werrors.NewBadRequestError("split must be between 0.0 and 1.0")
+		if config.Split <= 0 || config.Split > 0.5 {
+			return werrors.NewBadRequestError("A/B experiment split must be > 0 and <= 0.5 (use promote_version or SetActiveVersion for 100% full production release)")
 		}
 	}
 	var configVal interface{}

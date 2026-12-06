@@ -1,15 +1,18 @@
-import { computed, ref, shallowRef } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { DialogPlugin, MessagePlugin } from 'tdesign-vue-next'
 
+import { useAuthStore } from '@/stores/auth'
 import {
   createInMemoryDirectoryHandle,
   createProjectFolder,
   deleteProjectEntry,
   editProjectFile,
+  isSensitiveCredentialProjectPath,
   listProjectEntries,
   readFullProjectFile,
   readProjectFileSlice,
+  readRawProjectBlob,
   searchProjectText,
   shouldSkipImportedRelativePath,
   writeProjectFile,
@@ -190,6 +193,9 @@ export const useLocalProjectStore = defineStore('localProject', () => {
     return true
   }
 
+  const MAX_IMPORT_FILES = 400
+  const MAX_ZIP_FILE_BYTES = 20 * 1024 * 1024
+
   /** 通过 `<input type="file" webkitdirectory>` 导入本地文件夹到会话项目工作区（全浏览器兼容）。 */
   async function importDirectoryFiles(files: FileList | File[]): Promise<boolean> {
     const arr = Array.from(files || [])
@@ -199,39 +205,53 @@ export const useLocalProjectStore = defineStore('localProject', () => {
     const handle = createInMemoryDirectoryHandle(folderName)
     let importedCount = 0
     for (const f of arr) {
-      if (f.size > 512 * 1024) continue
+      if (importedCount >= MAX_IMPORT_FILES) break
+      if (f.size > MAX_ZIP_FILE_BYTES) continue
       const rawRel = String((f as any).webkitRelativePath || f.name).replace(/\\/g, '/')
       if (shouldSkipImportedRelativePath(rawRel)) continue
       const slashIdx = rawRel.indexOf('/')
       const innerPath = slashIdx >= 0 ? rawRel.slice(slashIdx + 1) : rawRel
       if (!innerPath) continue
       try {
-        const text = await f.text()
-        await writeProjectFile(handle, innerPath, text, true)
+        const buf = new Uint8Array(await f.arrayBuffer())
+        const { parent, baseName } = await (async () => {
+          const parts = innerPath.split('/').filter(Boolean)
+          const leaf = parts.pop()!
+          let curr = handle
+          for (const d of parts) {
+            curr = await curr.getDirectoryHandle(d, { create: true })
+          }
+          return { parent: curr, baseName: leaf }
+        })()
+        const fh = await parent.getFileHandle(baseName, { create: true })
+        const w = await fh.createWritable()
+        await w.write(buf)
+        await w.close()
         importedCount += 1
       } catch {
-        // 忽略二进制或不可读文件
+        // 忽略受保护目录或不可读文件
       }
     }
     rootHandle.value = handle
     await refreshEntries()
-    MessagePlugin.success(`已导入本地文件夹「${handle.name}」（${importedCount} 个文本文件）`)
+    MessagePlugin.success(`已导入本地文件夹「${handle.name}」（${importedCount} 个文件）`)
     return true
   }
 
-  /** 将当前项目工作区打包下载为 `.zip` 到本机。 */
+  /** 将当前项目工作区打包下载为 `.zip` 到本机（保留原始二进制字节流）。 */
   async function exportProjectZip(): Promise<void> {
     if (!rootHandle.value) return
     const { default: JSZip } = await import('jszip')
     const zip = new JSZip()
-    const allEntries = await listProjectEntries(rootHandle.value, '', true, 500)
+    const allEntries = await listProjectEntries(rootHandle.value, '', true, 1000)
     for (const entry of allEntries) {
       if (entry.kind === 'file') {
+        if (entry.size !== undefined && entry.size > MAX_ZIP_FILE_BYTES) continue
         try {
-          const content = await readFullProjectFile(rootHandle.value, entry.path)
-          zip.file(entry.path, content)
+          const raw = await readRawProjectBlob(rootHandle.value, entry.path)
+          zip.file(entry.path, raw)
         } catch {
-          // ignore
+          // ignore unreadable entry
         }
       }
     }
@@ -251,7 +271,19 @@ export const useLocalProjectStore = defineStore('localProject', () => {
     rootHandle.value = null
     entries.value = []
     recentLogs.value = []
+    workspaceVisible.value = false
   }
+
+  // 任务203/R4-#23：登出或切换账号/租户空间时自动断开前一会话授权的本地项目目录句柄。
+  const authStore = useAuthStore()
+  watch(
+    () => `${authStore.currentUserId || ''}:${authStore.currentTenantId || ''}`,
+    (nextKey, prevKey) => {
+      if (prevKey && nextKey !== prevKey && rootHandle.value) {
+        disconnectProject()
+      }
+    },
+  )
 
   function openWorkspaceModal() {
     workspaceVisible.value = true
@@ -348,13 +380,24 @@ export const useLocalProjectStore = defineStore('localProject', () => {
             pushLog('read', `search:${fsReq.query}`, 'ai')
             return { location: loc, snapshot: out }
           }
+          const targetReadPath = fsReq.path || ''
+          // 任务203/R1-#9：读取 .env* / 私钥 / 凭据文件时强制本人弹窗二次确认，防范提示词注入静默窃取本地密钥。
+          if (isSensitiveCredentialProjectPath(targetReadPath)) {
+            const ok = await askBrowserConfirm({
+              header: '安全提醒：AI 请求读取敏感凭据文件',
+              body: `AI 请求读取本地项目「${loc}」中的敏感文件「${targetReadPath}」。该文件可能包含密钥或令牌，是否明确允许读取？`,
+              confirmText: '允许读取',
+              danger: true,
+            })
+            if (!ok) return { declined: true }
+          }
           const out = await readProjectFileSlice(
             handle,
-            fsReq.path || '',
+            targetReadPath,
             fsReq.start_line || 1,
             fsReq.line_count || 200,
           )
-          pushLog('read', fsReq.path || '', 'ai')
+          pushLog('read', targetReadPath, 'ai')
           return { location: loc, snapshot: out }
         }
         case 'local_write': {

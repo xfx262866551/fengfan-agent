@@ -267,9 +267,15 @@ class _RagasHTTPHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         if self.path.split("?", 1)[0] == "/healthz":
+            auth_ok = bool(os.environ.get("EVAL_RAGAS_API_KEY", "").strip())
             self._write_json(
                 200,
-                {"status": "ok", "service": SERVICE_NAME, "engine": active_engine_name()},
+                {
+                    "status": "ok" if auth_ok else "unconfigured",
+                    "service": SERVICE_NAME,
+                    "engine": active_engine_name(),
+                    "auth_configured": auth_ok,
+                },
             )
             return
         self._write_json(404, {"error": "not found"})
@@ -281,7 +287,11 @@ class _RagasHTTPHandler(BaseHTTPRequestHandler):
         if not check_bearer_auth(self.headers.get("Authorization", "")):
             self._write_json(401, {"error": "unauthorized"})
             return
-        length = int(self.headers.get("Content-Length", "0") or 0)
+        try:
+            length = int(self.headers.get("Content-Length", "0") or 0)
+        except ValueError:
+            self._write_json(400, {"error": "invalid Content-Length header"})
+            return
         if length <= 0 or length > 8 * 1024 * 1024:
             self._write_json(400, {"error": "invalid payload size"})
             return
@@ -291,8 +301,8 @@ class _RagasHTTPHandler(BaseHTTPRequestHandler):
             self._write_json(400, {"error": f"invalid json: {exc}"})
             return
         items = body.get("items")
-        if not isinstance(items, list):
-            self._write_json(400, {"error": "items array is required"})
+        if not isinstance(items, list) or len(items) > 200:
+            self._write_json(400, {"error": "items must be an array with at most 200 entries"})
             return
         self._write_json(200, evaluate_batch(items))
 
@@ -308,16 +318,22 @@ try:
     app = FastAPI(title="Fengfan Eval RAGAS Microservice", version="1.0.0")
 
     @app.get("/healthz")
-    def _healthz() -> dict[str, str]:
-        return {"status": "ok", "service": SERVICE_NAME, "engine": active_engine_name()}
+    def _healthz() -> dict[str, Any]:
+        auth_ok = bool(os.environ.get("EVAL_RAGAS_API_KEY", "").strip())
+        return {
+            "status": "ok" if auth_ok else "unconfigured",
+            "service": SERVICE_NAME,
+            "engine": active_engine_name(),
+            "auth_configured": auth_ok,
+        }
 
     @app.post("/v1/evaluate")
     def _evaluate(payload: dict[str, Any], authorization: str = Header(default="")) -> dict[str, Any]:
         if not check_bearer_auth(authorization):
             raise HTTPException(status_code=401, detail="unauthorized")
         items = payload.get("items")
-        if not isinstance(items, list):
-            raise HTTPException(status_code=400, detail="items array is required")
+        if not isinstance(items, list) or len(items) > 200:
+            raise HTTPException(status_code=400, detail="items must be an array with at most 200 entries")
         return evaluate_batch(items)
 except ImportError:
     app = None

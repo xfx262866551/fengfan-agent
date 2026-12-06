@@ -141,7 +141,7 @@
             <div class="pv-ab-title">{{ $t('agentEditor.promptVersions.abTitle') }}</div>
             <div class="pv-ab-hint">{{ $t('agentEditor.promptVersions.abHint') }}</div>
           </div>
-          <t-switch v-model="abEnabled" :disabled="isReadOnly" @change="handleToggleAB" />
+          <t-switch v-model="abEnabled" :disabled="isReadOnly || versions.length < 2" @change="handleToggleAB" />
         </div>
 
         <div v-if="abEnabled" class="pv-ab-form">
@@ -158,7 +158,7 @@
               <label class="pv-label">
                 {{ $t('agentEditor.promptVersions.splitRatio') }}: {{ Math.round(abSplit * 100) }}%
               </label>
-              <t-slider v-model="abSplitPercent" :disabled="isReadOnly" :min="0" :max="100" :step="5" />
+              <t-slider v-model="abSplitPercent" :disabled="isReadOnly" :min="5" :max="50" :step="5" />
             </div>
           </div>
           <div class="pv-ab-footer">
@@ -189,6 +189,7 @@
       :visible="Boolean(blockedGateVerdict)"
       :verdict="blockedGateVerdict"
       @close="blockedGateVerdict = null"
+      @navigate-eval="emit('close-modal')"
     />
   </div>
 </template>
@@ -239,12 +240,22 @@ function formatGateBadge(v: ReleaseGateVerdict): string {
   return opsCopy.value.gate.badgeMissingEval
 }
 
+let gateBadgeEpoch = 0
+
 async function refreshGateBadges() {
-  if (!props.agentId || versions.value.length === 0) return
+  const targetAgentId = props.agentId
+  const epoch = ++gateBadgeEpoch
+  for (const k of Object.keys(versionGateMap)) {
+    delete versionGateMap[Number(k)]
+  }
+  if (!targetAgentId || versions.value.length === 0) return
   await Promise.all(
-    versions.value.slice(0, 8).map(async (item) => {
+    versions.value.slice(0, 12).map(async (item) => {
       try {
-        versionGateMap[item.version_number] = await previewAgentPromptReleaseGate(props.agentId, item.version_number)
+        const verdict = await previewAgentPromptReleaseGate(targetAgentId, item.version_number)
+        if (epoch === gateBadgeEpoch && props.agentId === targetAgentId) {
+          versionGateMap[item.version_number] = verdict
+        }
       } catch {
         // Ignore preview error when gate is unconfigured
       }
@@ -263,6 +274,7 @@ const isReadOnly = computed(() => Boolean(props.readOnly) || !canManageAgent.val
 
 const emit = defineEmits<{
   (e: 'apply-prompt', content: string): void
+  (e: 'close-modal'): void
 }>()
 
 const loading = ref(false)
@@ -318,15 +330,18 @@ async function loadAll() {
     versions.value = listRes.versions
     activeVersion.value = listRes.activeVersion
     void refreshGateBadges()
-    if (abRes && abRes.control > 0 && abRes.variant > 0) {
+    if (abRes && abRes.control > 0 && abRes.variant > 0 && abRes.control !== abRes.variant) {
       abEnabled.value = true
       abControl.value = abRes.control
       abVariant.value = abRes.variant
-      abSplitPercent.value = Math.round(abRes.split * 100)
+      abSplitPercent.value = Math.min(50, Math.max(5, Math.round(abRes.split * 100)))
     } else {
       abEnabled.value = false
-      if (versions.value.length > 0) {
+      if (versions.value.length >= 2) {
         abControl.value = versions.value[versions.value.length - 1].version_number
+        abVariant.value = versions.value[0].version_number
+      } else if (versions.value.length === 1) {
+        abControl.value = versions.value[0].version_number
         abVariant.value = versions.value[0].version_number
       }
     }
@@ -337,7 +352,17 @@ async function loadAll() {
   }
 }
 
-watch(() => props.agentId, () => { void loadAll() }, { immediate: true })
+watch(
+  () => props.agentId,
+  () => {
+    for (const k of Object.keys(versionGateMap)) {
+      delete versionGateMap[Number(k)]
+    }
+    diffVersion.value = null
+    void loadAll()
+  },
+  { immediate: true },
+)
 
 async function handleCreateVersion() {
   const content = (props.currentPrompt || '').trim()
@@ -426,7 +451,16 @@ async function handlePromoteVariant() {
 
 async function handleSaveAB() {
   const draft = { control: abControl.value, variant: abVariant.value, split: abSplit.value }
-  const validationErr = validateABTestDraft(draft, versions.value.map((v) => v.version_number))
+  const validationErr = validateABTestDraft(
+    draft,
+    versions.value.map((v) => v.version_number),
+    {
+      invalidControl: copy.value.promptVersions.invalidControl,
+      invalidVariant: copy.value.promptVersions.invalidVariant,
+      sameVersion: copy.value.promptVersions.sameVersion,
+      invalidSplit: copy.value.promptVersions.invalidSplit,
+    },
+  )
   if (validationErr) {
     MessagePlugin.warning(validationErr)
     return

@@ -57,12 +57,12 @@ test('台账弹窗兼容 AI 目标列展示与 AI 指令状态配色', () => {
 })
 
 test('普通员工打开 AI 工位抽屉时先走 isAISeat 加载本人 AI 指令并跳过管理员摘要', () => {
-  const loadAllBlock = drawer.slice(drawer.indexOf('async function loadAll()'), drawer.indexOf('async function loadAIActivity()'))
+  const loadAllBlock = drawer.slice(drawer.indexOf('async function loadAll('), drawer.indexOf('async function loadAIActivity('))
   const aiIdx = loadAllBlock.indexOf('if (isAISeat.value)')
   const peerIdx = loadAllBlock.indexOf('if (props.peerMode)')
   assert.ok(aiIdx > 0 && peerIdx > 0, 'loadAll 必须同时包含 isAISeat 与 peerMode 分支')
   assert.ok(aiIdx < peerIdx, 'isAISeat 分支必须在 peerMode 早退之前，否则普通员工加载不到本人 AI 指令')
   const aiBranch = loadAllBlock.slice(aiIdx, peerIdx)
-  assert.match(aiBranch, /if \(!props\.peerMode\)\s*\{\s*await loadAIActivity\(\)/)
-  assert.match(aiBranch, /await loadAIDirectives\(\)/)
+  assert.match(aiBranch, /if \(!props\.peerMode\)\s*\{\s*await loadAIActivity\([^)]*\)/)
+  assert.match(aiBranch, /await loadAIDirectives\([^)]*\)/)
 })

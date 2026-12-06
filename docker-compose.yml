@@ -159,7 +159,7 @@ services:
       - ENTERPRISE_AGENT_CONFIRM_RISKY=${ENTERPRISE_AGENT_CONFIRM_RISKY:-true}
       - ENTERPRISE_EVAL_CONSOLE=${ENTERPRISE_EVAL_CONSOLE:-false}
       - EVAL_RAGAS_URL=${EVAL_RAGAS_URL:-http://eval-ragas:8022}
-      - EVAL_RAGAS_API_KEY=${EVAL_RAGAS_API_KEY:-fengfan-eval-ragas-internal-key}
+      - EVAL_RAGAS_API_KEY=${EVAL_RAGAS_API_KEY:-}
       - ENABLE_DEMO_SEED=${ENABLE_DEMO_SEED:-false}
       # 营销出图（阶段2a）：不配 BASE_URL 时出图工具不注册，其余能力不受影响
       - MARKETING_IMAGE_BASE_URL=${MARKETING_IMAGE_BASE_URL:-}
@@ -1237,7 +1237,7 @@ services:
       - TZ=${TZ:-Asia/Shanghai}
       - EVAL_RAGAS_HOST=${EVAL_RAGAS_HOST:-0.0.0.0}
       - EVAL_RAGAS_PORT=8022
-      - EVAL_RAGAS_API_KEY=${EVAL_RAGAS_API_KEY:-fengfan-eval-ragas-internal-key}
+      - EVAL_RAGAS_API_KEY=${EVAL_RAGAS_API_KEY:-}
       - EVAL_ALLOW_EXTERNAL_CONTEXT=${EVAL_ALLOW_EXTERNAL_CONTEXT:-false}
       - EVAL_LLM_BASE_URL=${EVAL_LLM_BASE_URL:-}
       - EVAL_LLM_API_KEY=${EVAL_LLM_API_KEY:-}

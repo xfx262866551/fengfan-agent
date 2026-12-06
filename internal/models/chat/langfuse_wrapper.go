@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -21,13 +22,25 @@ type langfuseChat struct {
 func (l *langfuseChat) GetModelName() string { return l.inner.GetModelName() }
 func (l *langfuseChat) GetModelID() string   { return l.inner.GetModelID() }
 
+// shouldSuppressLangfuseBody enforces enterprise privacy redline (A72⑧ / 8-49 / 任务203-R1-#9):
+// employee conversations, personal KB context, and workflow prompts are redacted by default unless
+// an operator explicitly opts in via LANGFUSE_CAPTURE_RAW_CONTENT=true AND the call has not set
+// SuppressLangfuseContent on its context.
+func shouldSuppressLangfuseBody(ctx context.Context) bool {
+	if types.SuppressLangfuseContentFromContext(ctx) {
+		return true
+	}
+	rawOptIn := strings.ToLower(strings.TrimSpace(os.Getenv("LANGFUSE_CAPTURE_RAW_CONTENT")))
+	return rawOptIn != "true" && rawOptIn != "1"
+}
+
 func (l *langfuseChat) Chat(ctx context.Context, messages []Message, opts *ChatOptions) (*types.ChatResponse, error) {
 	mgr := langfuse.GetManager()
 	if !mgr.Enabled() {
 		return l.inner.Chat(ctx, messages, opts)
 	}
 
-	suppressBody := types.SuppressLangfuseContentFromContext(ctx)
+	suppressBody := shouldSuppressLangfuseBody(ctx)
 	var lfInput interface{} = "[redacted: enterprise privacy policy]"
 	if !suppressBody {
 		lfInput = buildLangfuseMessages(messages)
@@ -65,7 +78,7 @@ func (l *langfuseChat) ChatStream(ctx context.Context, messages []Message, opts 
 		return l.inner.ChatStream(ctx, messages, opts)
 	}
 
-	suppressBody := types.SuppressLangfuseContentFromContext(ctx)
+	suppressBody := shouldSuppressLangfuseBody(ctx)
 	var lfInput interface{} = "[redacted: enterprise privacy policy]"
 	if !suppressBody {
 		lfInput = buildLangfuseMessages(messages)

@@ -36,18 +36,29 @@ var AgentEditorSections = []string{
 // Pages without a resource of their own: the settings dialog at a section,
 // the toolbox at a tool, and the lists in the sidebar.
 const (
-	openPageSettings       = "settings"
-	openPageToolbox        = "toolbox"
-	openPageAgents         = "agents"
-	openPageKnowledgeBases = "knowledge_bases"
-	openPageOrganizations  = "organizations"
-	openPageAutomations    = "automations"
+	openPageSettings            = "settings"
+	openPageToolbox             = "toolbox"
+	openPageAgents              = "agents"
+	openPageKnowledgeBases      = "knowledge_bases"
+	openPageOrganizations       = "organizations"
+	openPageAutomations         = "automations"
+	openPageOffice              = "office"
+	openPageMyCollaboration     = "my_collaboration"
+	openPageDocumentWorkflows   = "document_workflows"
+	openPageExternalDataSources = "external_data_sources"
+	openPageOperations          = "operations"
+	openPageKnowledgeQuality    = "knowledge_quality"
+	openPageHealth              = "health"
+	openPageAudit               = "audit"
+	openPageWorkflows           = "workflows"
 )
 
 var openPages = []string{
 	types.PageKnowledgeBase, types.PageWiki, types.PageAgentEditor, types.PageModelSettings, types.PageMCPServices,
 	openPageSettings, openPageToolbox, openPageAgents, openPageKnowledgeBases, openPageOrganizations,
-	openPageAutomations,
+	openPageAutomations, openPageOffice, openPageMyCollaboration, openPageDocumentWorkflows,
+	openPageExternalDataSources, openPageOperations, openPageKnowledgeQuality, openPageHealth,
+	openPageAudit, openPageWorkflows,
 }
 
 type openPageSection struct{ zh, en string }
@@ -61,7 +72,10 @@ var SettingsSections = map[string]openPageSection{
 	"mymemory":              {"我的记忆", "My memory"},
 	"envvars":               {"沙箱密钥", "Sandbox secrets"},
 	"tenant":                {"空间信息", "Workspace Info"},
+	"departments":           {"部门架构", "Departments"},
 	"members":               {"成员管理", "Members"},
+	"eval":                  {"评测中台", "Evaluation Hub"},
+	"budget":                {"预算配额", "Budget Quotas"},
 	"chathistory":           {"消息管理", "Message Management"},
 	"memory":                {"长期记忆", "Long-term memory"},
 	"models":                {"模型管理", "Model Management"},
@@ -191,7 +205,9 @@ const openPageSchema = `{
     "page": {
       "type": "string",
       "enum": ["knowledge_base", "wiki", "agent_editor", "settings_models", "mcp_services",
-        "settings", "toolbox", "agents", "knowledge_bases", "organizations", "automations"],
+        "settings", "toolbox", "agents", "knowledge_bases", "organizations", "automations",
+        "office", "my_collaboration", "document_workflows", "external_data_sources",
+        "operations", "knowledge_quality", "health", "audit", "workflows"],
       "description": "Which page to open. ` +
 	`For a model or MCP service use settings_models or mcp_services, which can open one."
     },
@@ -206,7 +222,7 @@ const openPageSchema = `{
 	`agent_editor: basic, prompts, model, multimodal, conversation, suggestions, tools, mcp, skills, ` +
 	`knowledge, websearch, retrieval, share. ` +
 	`settings: general (personal preferences: language, theme, font), userprofile, assistant, mymemory, ` +
-	`envvars, tenant, members, chathistory, memory, models, ollama, weknoracloud, websearch, vectorstore, ` +
+	`envvars, tenant, departments, members, eval, budget, chathistory, memory, models, ollama, weknoracloud, websearch, vectorstore, ` +
 	`parser, storage, sandbox, system (version), system-global, model-catalog, runtime-queues, ` +
 	`platform-api-keys, system-audit-log, integration-im, integration-embed, integration-api, ` +
 	`integration-mcpserver, integration-cli, integration-chrome, integration-claw; ` +
@@ -436,7 +452,10 @@ func validateOpenPageInput(in openPageInput) error {
 			return only("section", "panel")
 		}
 		return only("section")
-	case openPageAgents, openPageKnowledgeBases, openPageOrganizations:
+	case openPageAgents, openPageKnowledgeBases, openPageOrganizations,
+		openPageOffice, openPageMyCollaboration, openPageDocumentWorkflows,
+		openPageExternalDataSources, openPageOperations, openPageKnowledgeQuality,
+		openPageHealth, openPageAudit, openPageWorkflows:
 		return only()
 	case openPageAutomations:
 		return only("automation_id")
@@ -690,6 +709,40 @@ func (t *OpenPageTool) resolve(ctx context.Context, in openPageInput) (*OpenPage
 			link.AutomationID = in.AutomationID
 			link.Detail = firstNonEmpty(a.Label("name"), in.AutomationID)
 		}
+	case openPageOffice:
+		link.Label = pick("数字办公室", "Digital Office")
+	case openPageMyCollaboration:
+		link.Label = pick("我的协同", "My Collaboration")
+	case openPageDocumentWorkflows:
+		link.Label = pick("公文工作流", "Document Workflows")
+	case openPageExternalDataSources:
+		link.Label = pick("业务数据中台", "External Data Sources")
+	case openPageWorkflows:
+		link.Label = pick("工作流编排", "Workflow Studio")
+	case openPageOperations:
+		caller := types.CallerFromContext(ctx)
+		if caller.Role != types.TenantRoleAdmin && caller.Role != types.TenantRoleOwner {
+			return nil, operationFailure("operations dashboard requires workspace admin permissions")
+		}
+		link.Label = pick("运营与治理看板", "Operations & Governance")
+	case openPageKnowledgeQuality:
+		caller := types.CallerFromContext(ctx)
+		if caller.Role != types.TenantRoleAdmin && caller.Role != types.TenantRoleOwner {
+			return nil, operationFailure("knowledge quality requires workspace admin permissions")
+		}
+		link.Label = pick("知识质量治理", "Knowledge Quality")
+	case openPageHealth:
+		caller := types.CallerFromContext(ctx)
+		if caller.Role != types.TenantRoleAdmin && caller.Role != types.TenantRoleOwner {
+			return nil, operationFailure("health overview requires company admin permissions")
+		}
+		link.Label = pick("平台健康体检", "Platform Health")
+	case openPageAudit:
+		caller := types.CallerFromContext(ctx)
+		if caller.Role != types.TenantRoleAdmin && caller.Role != types.TenantRoleOwner {
+			return nil, operationFailure("audit log requires workspace admin permissions")
+		}
+		link.Label = pick("安全审计日志", "Security Audit Log")
 	}
 	return link, nil
 }

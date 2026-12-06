@@ -190,7 +190,14 @@ func (s *SimpleChatService) ExecuteChat(
 		deltaEmitted  bool
 		usage         *types.TokenUsage
 		pipelineErr   error
+		doneOnce      sync.Once
+		doneCh        = make(chan struct{})
 	)
+	markDone := func() {
+		doneOnce.Do(func() {
+			close(doneCh)
+		})
+	}
 
 	bus.On(event.EventAgentFinalAnswer, func(_ context.Context, evt event.Event) error {
 		data, ok := evt.Data.(event.AgentFinalAnswerData)
@@ -222,14 +229,19 @@ func (s *SimpleChatService) ExecuteChat(
 			cp := *u
 			usage = &cp
 		}
+		isDone := data.Done
 		mu.Unlock()
 		emitChunk(chunkToEmit)
+		if isDone {
+			markDone()
+		}
 		return nil
 	})
 
 	bus.On(event.EventAgentComplete, func(_ context.Context, evt event.Event) error {
 		data, ok := evt.Data.(event.AgentCompleteData)
 		if !ok {
+			markDone()
 			return nil
 		}
 		var lateDelta string
@@ -247,6 +259,17 @@ func (s *SimpleChatService) ExecuteChat(
 		}
 		mu.Unlock()
 		emitChunk(lateDelta)
+		markDone()
+		return nil
+	})
+
+	bus.On(event.EventChatComplete, func(_ context.Context, _ event.Event) error {
+		markDone()
+		return nil
+	})
+
+	bus.On(event.EventStop, func(_ context.Context, _ event.Event) error {
+		markDone()
 		return nil
 	})
 
@@ -258,6 +281,7 @@ func (s *SimpleChatService) ExecuteChat(
 			}
 			mu.Unlock()
 		}
+		markDone()
 		return nil
 	})
 
@@ -277,7 +301,17 @@ func (s *SimpleChatService) ExecuteChat(
 	if agentCopy.IsAgentMode() {
 		runErr = s.sessionSvc.AgentQA(ctx, qaReq, bus)
 	} else {
+		// KnowledgeQA spawns its CHAT_COMPLETION_STREAM reader goroutine and returns nil immediately;
+		// we must wait until the terminal Done=true answer chunk or EventError arrives before returning,
+		// otherwise c.Request.Context() cancels the stream mid-flight and returns empty content.
 		runErr = s.sessionSvc.KnowledgeQA(ctx, qaReq, bus)
+		if runErr == nil {
+			select {
+			case <-doneCh:
+			case <-ctx.Done():
+				runErr = ctx.Err()
+			}
+		}
 	}
 
 	mu.Lock()
@@ -345,17 +379,11 @@ func (s *SimpleChatService) resolveOrCreateAPISession(
 	ctx context.Context,
 	tenantID uint64,
 	agentDef *types.CustomAgent,
-	priorMessages []types.OpenAIChatMessage,
+	_ []types.OpenAIChatMessage,
 ) (*types.Session, bool, error) {
+	// 任务203/R1-#3：仅当调用方显式携带 X-Session-ID 或 user 标识时才跨轮次复用会话；
+	// 禁止按首条提问文本哈希派生确定性 sessionID，杜绝共用同一把租户 API Key 的不同终端用户串话泄密。
 	convKey := openAIConversationKeyFromContext(ctx)
-	if convKey == "" && len(priorMessages) > 0 {
-		for _, m := range priorMessages {
-			if strings.EqualFold(strings.TrimSpace(m.Role), "user") && strings.TrimSpace(m.Content) != "" {
-				convKey = "hist:" + strings.TrimSpace(m.Content)
-				break
-			}
-		}
-	}
 
 	sessionID := ""
 	if convKey != "" {
@@ -381,6 +409,11 @@ func (s *SimpleChatService) resolveOrCreateAPISession(
 	types.StampSessionOwnerSource(ctx, session)
 	created, err := s.sessionSvc.CreateSession(ctx, session)
 	if err != nil {
+		if convKey != "" {
+			if existing, getErr := s.sessionSvc.GetSession(ctx, sessionID); getErr == nil && existing != nil && existing.TenantID == tenantID {
+				return existing, true, nil
+			}
+		}
 		return nil, false, err
 	}
 	return created, false, nil

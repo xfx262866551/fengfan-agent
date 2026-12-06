@@ -550,7 +550,13 @@
               <td class="eval-cell--time">{{ formatTime(run.created_at) }}</td>
               <td>{{ run.engine_source || '—' }}</td>
               <td>
-                <span :class="run.failed_cases > 0 ? 'eval-partial-text' : 'eval-pass-text'">
+                <t-tag v-if="run.status === 'running'" size="small" theme="primary" variant="light">
+                  {{ t('evalPanel.statusRunning') }}
+                </t-tag>
+                <t-tag v-else-if="run.status === 'failed'" size="small" theme="danger" variant="light">
+                  {{ polishCopy.eval.statusFailed }}
+                </t-tag>
+                <span v-else :class="run.failed_cases > 0 ? 'eval-partial-text' : 'eval-pass-text'">
                   {{ run.passed_cases }}/{{ run.total_cases }}
                 </span>
               </td>
@@ -1010,6 +1016,7 @@ const startDeepPolling = (runId: string) => {
         if (detail) {
           expandedDeepId.value = detail.id
           expandedDeepRun.value = detail
+          await loadPreviousDeepSibling(detail)
         }
       }
     } catch {
@@ -1063,7 +1070,11 @@ const loadPreviousDeepSibling = async (current: EvalDeepRun | null) => {
   previousDeepRunDetail.value = null
   if (!current || current.status !== 'completed') return
   const sameSuite = deepRuns.value.filter(
-    (r) => r.suite_type === current.suite_type && r.status === 'completed',
+    (r) =>
+      r.suite_type === current.suite_type &&
+      r.status === 'completed' &&
+      (r.agent_id || '') === (current.agent_id || '') &&
+      (r.workflow_id || '') === (current.workflow_id || ''),
   )
   const idx = sameSuite.findIndex((r) => r.id === current.id)
   const prev = idx >= 0 ? sameSuite[idx + 1] : undefined
@@ -1301,7 +1312,7 @@ const runOnce = async () => {
     MessagePlugin.success(t('evalPanel.started', { id: run.id }))
     await loadRuns()
   } catch (error: any) {
-    const status = error?.response?.status
+    const status = error?.status ?? error?.response?.status
     if (status === 409) {
       MessagePlugin.warning(t('evalPanel.alreadyRunning'))
     } else if (status === 404) {

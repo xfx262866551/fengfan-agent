@@ -582,6 +582,7 @@
             :current-prompt="formData.config.system_prompt || ''"
             :read-only="isBuiltinAgent || Boolean((editorAgent as any)?.config?.archived_read_only)"
             @apply-prompt="(content: string) => { formData.config.system_prompt = content }"
+            @close-modal="handleClose"
           />
         </div>
       </div>

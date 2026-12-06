@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -210,8 +211,9 @@ func (r *EvalS2Repository) FindLatestCompletedAgentRun(
 	}
 	var row types.EvalDeepRun
 	if err := r.db.WithContext(ctx).
-		Where("tenant_id IN ? AND agent_id = ? AND prompt_version = ? AND status = ?",
-			tenantIDs, strings.TrimSpace(agentID), promptVersion, types.EvalRunCompleted).
+		Where("tenant_id IN ? AND agent_id = ? AND prompt_version = ? AND status = ? AND suite_type IN ?",
+			tenantIDs, strings.TrimSpace(agentID), promptVersion, types.EvalRunCompleted,
+			[]types.EvalSuiteType{types.EvalSuiteRAGJudge, types.EvalSuiteRAGAS}).
 		Order("created_at DESC, id DESC").
 		First(&row).Error; err != nil {
 		return nil, err
@@ -275,8 +277,9 @@ func (r *EvalS2Repository) FindLatestCompletedWorkflowRun(
 	}
 	var row types.EvalDeepRun
 	if err := r.db.WithContext(ctx).
-		Where("tenant_id IN ? AND workflow_id = ? AND workflow_version = ? AND status = ?",
-			tenantIDs, strings.TrimSpace(workflowID), workflowVersion, types.EvalRunCompleted).
+		Where("tenant_id IN ? AND workflow_id = ? AND workflow_version = ? AND status = ? AND suite_type IN ?",
+			tenantIDs, strings.TrimSpace(workflowID), workflowVersion, types.EvalRunCompleted,
+			[]types.EvalSuiteType{types.EvalSuiteRAGJudge, types.EvalSuiteRAGAS}).
 		Order("created_at DESC, id DESC").
 		First(&row).Error; err != nil {
 		return nil, err
@@ -312,20 +315,70 @@ func (r *EvalS2Repository) FindBaselineWorkflowRun(
 	return &row, nil
 }
 
-// PruneDeepRuns keeps at most keep latest deep runs per tenant.
+// PruneDeepRuns keeps at most keep latest unbound/redundant deep runs per tenant while ALWAYS
+// preserving the latest completed release-gate evidence run for every (agent_id, prompt_version)
+// and (workflow_id, workflow_version) so rollbacks and regression baselines never break (任务203/R2-#14).
 func (r *EvalS2Repository) PruneDeepRuns(ctx context.Context, tenantID uint64, keep int) error {
 	if keep <= 0 {
 		return nil
 	}
-	var ids []string
+	type liteRun struct {
+		ID              string
+		Status          types.EvalRunStatus
+		AgentID         string
+		PromptVersion   int
+		WorkflowID      string
+		WorkflowVersion int
+	}
+	var all []liteRun
 	if err := r.db.WithContext(ctx).Model(&types.EvalDeepRun{}).
+		Select("id, status, agent_id, prompt_version, workflow_id, workflow_version").
 		Where("tenant_id = ?", tenantID).
-		Order("created_at DESC").
-		Offset(keep).
-		Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
+		Order("created_at DESC, id DESC").
+		Scan(&all).Error; err != nil {
 		return err
 	}
-	return r.db.WithContext(ctx).Where("id IN ?", ids).Delete(&types.EvalDeepRun{}).Error
+	if len(all) <= keep {
+		return nil
+	}
+	seenAgentVer := make(map[string]bool)
+	seenWorkflowVer := make(map[string]bool)
+	protected := make(map[string]bool)
+	for _, item := range all {
+		if item.Status != types.EvalRunCompleted {
+			continue
+		}
+		if item.AgentID != "" && item.PromptVersion > 0 {
+			key := fmt.Sprintf("%s:%d", item.AgentID, item.PromptVersion)
+			if !seenAgentVer[key] {
+				seenAgentVer[key] = true
+				protected[item.ID] = true
+			}
+		}
+		if item.WorkflowID != "" && item.WorkflowVersion > 0 {
+			key := fmt.Sprintf("%s:%d", item.WorkflowID, item.WorkflowVersion)
+			if !seenWorkflowVer[key] {
+				seenWorkflowVer[key] = true
+				protected[item.ID] = true
+			}
+		}
+	}
+	var toDelete []string
+	keptUnprotected := 0
+	for _, item := range all {
+		if protected[item.ID] {
+			continue
+		}
+		if keptUnprotected < keep {
+			keptUnprotected++
+			continue
+		}
+		toDelete = append(toDelete, item.ID)
+	}
+	if len(toDelete) == 0 {
+		return nil
+	}
+	return r.db.WithContext(ctx).Where("id IN ?", toDelete).Delete(&types.EvalDeepRun{}).Error
 }
 
 // CreateCandidate inserts a new DSPy/offline-optimized candidate prompt.

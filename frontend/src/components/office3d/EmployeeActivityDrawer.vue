@@ -683,9 +683,13 @@ function canCompleteDirective(d: SupervisorDirective): boolean {
   return canSend.value && d.sender_user_id === authStore.currentUserId && d.status === 'replied'
 }
 
+let drawerLoadEpoch = 0
+
 /** 拉取抽屉所需的全部数据（时间轴 + 该员工的往来指令）。 */
 async function loadAll() {
   if (!props.visible || !props.tenantId || !props.targetUserId) return
+  const epoch = ++drawerLoadEpoch
+  const targetUser = props.targetUserId
   // AI 工位没有人类时间轴/真人指令：管理员拉只读脱敏运行摘要 + AI 指令；
   // 普通员工（peerMode）跳过管理员专属的 AI 运行摘要（免 403 噪音），仍拉取本人发出的 AI 指令（任务194/A105）。
   if (isAISeat.value) {
@@ -694,11 +698,12 @@ async function loadAll() {
     timelineLoading.value = false
     directivesLoading.value = false
     if (!props.peerMode) {
-      await loadAIActivity()
+      await loadAIActivity(epoch, targetUser)
     } else {
       aiActivity.value = null
       aiActivityError.value = ''
     }
+    if (epoch !== drawerLoadEpoch || props.targetUserId !== targetUser) return
     await loadAIDirectives()
     return
   }
@@ -716,16 +721,20 @@ async function loadAll() {
   directivesLoading.value = true
   try {
     const [tl, listed] = await Promise.all([
-      store.loadTimeline(props.tenantId, props.targetUserId),
-      listDirectives(props.tenantId, { target_user_id: props.targetUserId, limit: 20 }),
+      store.loadTimeline(props.tenantId, targetUser),
+      listDirectives(props.tenantId, { target_user_id: targetUser, limit: 20 }),
     ])
+    if (epoch !== drawerLoadEpoch || props.targetUserId !== targetUser) return
     timeline.value = tl
     directives.value = listed.data?.items ?? []
   } catch (err: any) {
+    if (epoch !== drawerLoadEpoch) return
     MessagePlugin.error(err?.message || t('officeCollaboration.drawer.directiveFailed'))
   } finally {
-    timelineLoading.value = false
-    directivesLoading.value = false
+    if (epoch === drawerLoadEpoch) {
+      timelineLoading.value = false
+      directivesLoading.value = false
+    }
   }
 }
 
@@ -737,25 +746,30 @@ const aiActivityError = ref('')
 const aiActivities = computed(() => aiActivity.value?.activities ?? [])
 
 /** 拉取 AI 工位近 7 日脱敏运行摘要。 */
-async function loadAIActivity() {
+async function loadAIActivity(epoch?: number, expectedUser?: string) {
   aiActivityLoading.value = true
   aiActivityError.value = ''
   try {
     const resp = await getOfficeAISeatActivity(
       props.tenantId,
-      props.targetUserId,
+      expectedUser || props.targetUserId,
       store.deptTenantId || undefined,
     )
+    if (epoch !== undefined && epoch !== drawerLoadEpoch) return
     aiActivity.value = resp.data
   } catch (err: any) {
+    if (epoch !== undefined && epoch !== drawerLoadEpoch) return
     aiActivity.value = null
     // 403 是权限边界（不是缺陷）：给一句明确说明而不是红色报错刷屏。
+    const code = err?.status ?? err?.response?.status
     aiActivityError.value =
-      err?.response?.status === 403
+      code === 403
         ? t('officeCollaboration.aiOffice.forbidden')
         : t('officeCollaboration.aiOffice.loadFailed')
   } finally {
-    aiActivityLoading.value = false
+    if (epoch === undefined || epoch === drawerLoadEpoch) {
+      aiActivityLoading.value = false
+    }
   }
 }
 
@@ -781,6 +795,15 @@ function formatAiTime(iso: string): string {
   if (!Number.isFinite(parsed)) return ''
   return new Date(parsed).toLocaleString()
 }
+
+watch(
+  () => props.targetUserId,
+  () => {
+    replyFor.value = ''
+    replyText.value = ''
+    expandedEvents.value = {}
+  },
+)
 
 watch(
   () => [props.visible, props.targetUserId, props.tenantId, store.directiveRevision],

@@ -117,8 +117,20 @@ export type AssistantPageDraft =
 export interface AssistantOpenRequest {
   /** Sent as the first message of a new conversation. */
   query?: string
+  /** Explicit @mentioned knowledge base IDs scoped to the first message. */
+  knowledgeBaseIds?: string[]
   /** Narrows the page context for that first message only. */
-  focus?: Pick<AssistantPageContext, 'wikiIssueIds'>
+  focus?: Pick<
+    AssistantPageContext,
+    | 'wikiIssueIds'
+    | 'knowledgeBaseId'
+    | 'knowledgeBaseName'
+    | 'officeSeatUserId'
+    | 'officeSeatName'
+    | 'officeSeatKind'
+    | 'officeDeptTenantId'
+    | 'officeDeptName'
+  >
 }
 
 export interface AssistantContextAction {

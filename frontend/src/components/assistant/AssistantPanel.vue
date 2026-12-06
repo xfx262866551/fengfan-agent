@@ -198,7 +198,7 @@
           <div class="assistant-welcome-composer">
             <InputField ref="welcomeInput" :embedded-mode="true" compact :auto-focus="assistant.visible"
               :default-model-id="defaultModelId"
-              @send-msg="(query) => startConversation(query)">
+              @send-msg="onWelcomeSendMsg">
               <template v-if="assistant.pageSelection" #chips>
                 <div class="assistant-composer-context">
                   <AssistantSelectionChip />
@@ -341,6 +341,7 @@ const starting = ref(false)
 const initialMessage = ref<{
   sessionId: string
   query: string
+  knowledgeBaseIds?: string[]
   focus?: AssistantOpenRequest['focus']
 } | null>(null)
 const initialQuery = computed(() => initialMessage.value?.sessionId === assistant.sessionId
@@ -478,15 +479,19 @@ const hostScope = () => {
   // A selection goes with one message; the next is about what is selected then.
   if (selection) assistant.setPageSelection(null)
   const focus = initialMessage.value?.sessionId === assistant.sessionId ? initialMessage.value.focus : undefined
+  const initKBs = initialMessage.value?.sessionId === assistant.sessionId ? (initialMessage.value.knowledgeBaseIds || []) : []
   initialMessage.value = null
   const assistantAccess = assistant.effectiveAccessLevel
-  if (!context && !title && !view && !selection) return { knowledgeBaseIds: [], pageContext: null, assistantAccess }
-  const pageContext: PageContextPayload = context ? toPageContextPayload(focus ? { ...context, ...focus } : context) : {}
+  if (!context && !title && !view && !selection && !focus) {
+    return { knowledgeBaseIds: initKBs, pageContext: null, assistantAccess }
+  }
+  const mergedCtx = context ? (focus ? { ...context, ...focus } : context) : (focus as any)
+  const pageContext: PageContextPayload = mergedCtx ? toPageContextPayload(mergedCtx) : {}
   if (title) pageContext.title = title
   if (view) pageContext.view = view
   if (selection) pageContext.selection = toPageSelectionPayload(selection)
   return {
-    knowledgeBaseIds: [],
+    knowledgeBaseIds: initKBs,
     pageContext,
     assistantAccess,
   }
@@ -499,7 +504,11 @@ watch(() => assistant.focusRequest, () => {
   if (!assistant.sessionId) welcomeInput.value?.focusInput?.()
 }, { flush: 'post' })
 
-async function startConversation(query: string, focus?: AssistantOpenRequest['focus']) {
+async function startConversation(
+  query: string,
+  focus?: AssistantOpenRequest['focus'],
+  knowledgeBaseIds?: string[],
+) {
   const text = query.trim()
   if (!text || starting.value) return
   const owner = conversationOwner.value
@@ -510,7 +519,7 @@ async function startConversation(query: string, focus?: AssistantOpenRequest['fo
     if (conversationOwner.value !== owner) return
     const sessionId = res?.data?.id
     if (!sessionId) throw new Error('missing session id')
-    initialMessage.value = { sessionId, query: text, focus }
+    initialMessage.value = { sessionId, query: text, focus, knowledgeBaseIds }
     showHistory.value = false
     assistant.setSession(sessionId)
   } catch (e) {
@@ -521,11 +530,32 @@ async function startConversation(query: string, focus?: AssistantOpenRequest['fo
   }
 }
 
+function onWelcomeSendMsg(
+  query: string,
+  _modelId?: string,
+  mentionedItems?: Array<{ id?: string; name?: string; type?: string }>,
+) {
+  const kbIds = (mentionedItems || [])
+    .filter((m) => (m.type === 'kb' || m.type === 'knowledgeBase') && m.id)
+    .map((m) => String(m.id))
+  const seatItem = (mentionedItems || []).find((m) => (m.type === 'colleague' || m.type === 'ai_seat') && m.id)
+  const focus: AssistantOpenRequest['focus'] | undefined = seatItem
+    ? {
+        officeSeatUserId: seatItem.id,
+        officeSeatName: seatItem.name,
+        officeSeatKind: seatItem.type === 'ai_seat' ? 'ai_agent' : 'human',
+      }
+    : kbIds.length === 1
+      ? { knowledgeBaseId: kbIds[0] }
+      : undefined
+  void startConversation(query, focus, kbIds.length ? kbIds : undefined)
+}
+
 watch(() => [assistant.visible, assistant.pendingRequest] as const, ([visible, request]) => {
   if (!visible || !request) return
-  const { query, focus } = assistant.takePendingRequest() || {}
+  const { query, focus, knowledgeBaseIds } = assistant.takePendingRequest() || {}
   assistant.restorePageContext()
-  if (query) void startConversation(query, focus)
+  if (query) void startConversation(query, focus, knowledgeBaseIds)
 }, { immediate: true })
 
 const showHistory = ref(false)

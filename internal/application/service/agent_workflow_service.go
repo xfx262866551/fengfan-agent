@@ -303,21 +303,41 @@ func (s *AgentWorkflowService) Create(
 	s.recordAudit(ctx, tenantID, actorID, auditWorkflowCreated, def.ID, map[string]any{
 		"name": def.Name, "trigger_type": def.TriggerType,
 	})
-	return def, &val, nil
+	return redactWorkflowDefinitionCopy(def), &val, nil
 }
 
-// Get retrieves one workflow definition strictly scoped to tenantID.
+// Get retrieves one workflow definition strictly scoped to tenantID, hiding other users' unpublished
+// drafts and masking static HTTP header secrets over the wire (任务203/R1-#8).
 func (s *AgentWorkflowService) Get(
 	ctx context.Context, tenantID uint64, id string,
 ) (*types.WorkflowDefinition, error) {
-	return s.repo.GetDefinition(ctx, tenantID, id)
+	def, err := s.repo.GetDefinition(ctx, tenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	actorID, _, _ := s.resolveCallerIdentity(ctx, tenantID)
+	if !def.IsPublished && !s.isWorkflowOwnerOrAdmin(ctx, tenantID, actorID, def.CreatedBy) {
+		return nil, ErrWorkflowForbidden
+	}
+	return redactWorkflowDefinitionCopy(def), nil
 }
 
-// List returns paginated workflow definitions for tenantID.
+// List returns paginated workflow definitions for tenantID, filtering out other users' unpublished
+// drafts for non-admins and masking static HTTP header secrets (任务203/R1-#8).
 func (s *AgentWorkflowService) List(
 	ctx context.Context, tenantID uint64, publishedOnly bool, page, pageSize int,
 ) ([]types.WorkflowDefinition, int64, error) {
-	return s.repo.ListDefinitions(ctx, tenantID, publishedOnly, page, pageSize)
+	actorID, role, hasRole := s.resolveCallerIdentity(ctx, tenantID)
+	isAdmin := hasRole && s.isAdminRole(ctx, role)
+	items, total, err := s.repo.ListDefinitionsScoped(ctx, tenantID, actorID, isAdmin, publishedOnly, page, pageSize)
+	if err != nil {
+		return nil, 0, err
+	}
+	for i := range items {
+		cp := redactWorkflowDefinitionCopy(&items[i])
+		items[i] = *cp
+	}
+	return items, total, nil
 }
 
 // Update validates and updates an existing workflow definition, incrementing its version.
@@ -339,15 +359,16 @@ func (s *AgentWorkflowService) Update(
 	if len([]rune(name)) > 200 {
 		return nil, nil, errors.New("workflow name cannot exceed 200 characters")
 	}
-	val := ValidateWorkflowGraph(in.Graph)
+	mergedGraph := restoreRedactedWorkflowHeaders(in.Graph, existing.Graph)
+	val := ValidateWorkflowGraph(mergedGraph)
 	if !val.Valid {
 		return nil, &val, ErrWorkflowValidationFailed
 	}
-	triggerType, triggerCfg := extractTriggerMeta(in.Graph)
+	triggerType, triggerCfg := extractTriggerMeta(mergedGraph)
 	wasPublished := existing.IsPublished
 	existing.Name = name
 	existing.Description = strings.TrimSpace(in.Description)
-	existing.Graph = in.Graph
+	existing.Graph = mergedGraph
 	existing.TriggerType = triggerType
 	existing.TriggerConfig = triggerCfg
 	existing.Version++
@@ -361,16 +382,22 @@ func (s *AgentWorkflowService) Update(
 	s.recordAudit(ctx, tenantID, actorID, auditWorkflowUpdated, existing.ID, map[string]any{
 		"version": existing.Version, "trigger_type": existing.TriggerType, "unpublished_on_edit": wasPublished,
 	})
-	return existing, &val, nil
+	return redactWorkflowDefinitionCopy(existing), &val, nil
 }
 
-// Delete soft-deletes a workflow definition in tenantID (owner or Admin/Owner).
+// Delete soft-deletes a workflow definition in tenantID: published workflows require Admin/Owner,
+// while unpublished drafts may be deleted by their creator or Admin/Owner (任务203/R4-#20).
 func (s *AgentWorkflowService) Delete(ctx context.Context, tenantID uint64, actorID, id string) error {
 	existing, err := s.repo.GetDefinition(ctx, tenantID, id)
 	if err != nil {
 		return err
 	}
-	if !s.isWorkflowOwnerOrAdmin(ctx, tenantID, actorID, existing.CreatedBy) {
+	if existing.IsPublished {
+		_, role, hasRole := s.resolveCallerIdentity(ctx, tenantID)
+		if !hasRole || !s.isAdminRole(ctx, role) {
+			return ErrWorkflowForbidden
+		}
+	} else if !s.isWorkflowOwnerOrAdmin(ctx, tenantID, actorID, existing.CreatedBy) {
 		return ErrWorkflowForbidden
 	}
 	if err := s.repo.SoftDeleteDefinition(ctx, tenantID, id); err != nil {
@@ -418,7 +445,7 @@ func (s *AgentWorkflowService) Publish(
 	s.recordAudit(ctx, tenantID, actorID, auditWorkflowPublish, id, map[string]any{
 		"is_published": published, "published_by": updated.PublishedBy, "rotated_secret": rotateSecret,
 	})
-	return &WorkflowPublishResult{Workflow: updated, WebhookSecret: exposedSecret}, nil
+	return &WorkflowPublishResult{Workflow: redactWorkflowDefinitionCopy(updated), WebhookSecret: exposedSecret}, nil
 }
 
 // StartRun creates a run record (freezing GraphSnapshot) and executes synchronously or asynchronously.
@@ -450,8 +477,16 @@ func (s *AgentWorkflowService) StartRun(
 	if err != nil {
 		return nil, err
 	}
+	// 任务203/R1-#8：未发布草稿仅允许创建者本人或管理员试运行，禁止同空间其他 Contributor 借用草稿凭据执行。
+	if !def.IsPublished && !s.isWorkflowOwnerOrAdmin(runCtx, tenantID, actorID, def.CreatedBy) {
+		return nil, ErrWorkflowForbidden
+	}
 	if val := ValidateWorkflowGraph(def.Graph); !val.Valid {
 		return nil, fmt.Errorf("%w: %s", ErrWorkflowValidationFailed, val.Errors[0].Message)
+	}
+	// 任务203/R1-#5：无论发布或手动草稿运行，统一强制执行致命三角门禁，禁止借草稿试运行绕过人工审批外发敏感数据。
+	if secErr := validatePublishLethalTrifecta(def.Graph); secErr != nil {
+		return nil, fmt.Errorf("%w: %s", ErrWorkflowValidationFailed, secErr.Error())
 	}
 	if triggerType == "" {
 		triggerType = types.WorkflowTriggerManual
@@ -658,9 +693,22 @@ func (s *AgentWorkflowService) resolveApprovalAndResume(
 		Output:    map[string]any(out),
 	})
 
-	run.Status = types.WorkflowRunRunning
-	if err := s.repo.UpdateRun(ctx, run); err != nil {
-		return nil, err
+	// 任务203/R2-#12：同波次并行人工审批节点在驳回时立即终结运行；批准时仅当本轮全部待审节点就绪且通过
+	// waiting_approval -> running 原子 CAS 抢占成功后，才拉起单个 executeRun 续跑协程。
+	if decision == types.WorkflowApprovalRejected {
+		// Reject immediately advances via TryClaim or force-transitions to running so executeRun records rejection failure.
+		run.Status = types.WorkflowRunRunning
+		if err := s.repo.UpdateRun(ctx, run); err != nil {
+			return nil, err
+		}
+	} else {
+		claimed, claimErr := s.repo.TryClaimResumeAfterApproval(ctx, tenantID, runID)
+		if claimErr != nil {
+			return nil, claimErr
+		}
+		if !claimed {
+			return s.repo.GetRun(ctx, tenantID, runID)
+		}
 	}
 
 	// P0-3: Resume downstream DAG execution strictly under the original initiator's identity (run.CreatedBy),
@@ -744,9 +792,6 @@ func (s *AgentWorkflowService) RunWorkflowForTool(
 	if waitLimit <= 0 {
 		waitLimit = 30 * time.Second
 	}
-	chSub, unsub := s.hub.Subscribe("")
-	_ = chSub
-	unsub()
 
 	run, err := s.StartRun(ctx, tenantID, actorID, def.ID, types.WorkflowTriggerAgentTool, inputs, false)
 	if err != nil {
@@ -755,28 +800,45 @@ func (s *AgentWorkflowService) RunWorkflowForTool(
 	events, cancelSub := s.hub.Subscribe(run.ID)
 	defer cancelSub()
 
+	buildRunSummary := func(r *types.WorkflowRun) *tools.AgentWorkflowRunSummary {
+		return &tools.AgentWorkflowRunSummary{
+			RunID:        r.ID,
+			WorkflowID:   r.WorkflowID,
+			WorkflowName: def.Name,
+			Status:       r.Status,
+			Output:       map[string]any(r.Output),
+			ErrorMessage: r.ErrorMessage,
+		}
+	}
+
 	// Check immediately in case fast workflow already finished before subscription.
 	if latest, getErr := s.repo.GetRun(ctx, tenantID, run.ID); getErr == nil && latest != nil {
 		if types.WorkflowRunTerminal(latest.Status) || latest.Status == types.WorkflowRunWaitingApproval {
-			return &tools.AgentWorkflowRunSummary{
-				RunID:        latest.ID,
-				WorkflowID:   latest.WorkflowID,
-				WorkflowName: def.Name,
-				Status:       latest.Status,
-				Output:       map[string]any(latest.Output),
-				ErrorMessage: latest.ErrorMessage,
-			}, nil
+			return buildRunSummary(latest), nil
 		}
 	}
 
 	timer := time.NewTimer(waitLimit)
 	defer timer.Stop()
+	// 任务203/R2-#11：增加跨实例/独立 Asynq Worker 场景下的轻量 DB 终态轮询兜底，避免仅靠本机内存 hub 卡满 30s。
+	pollTicker := time.NewTicker(500 * time.Millisecond)
+	defer pollTicker.Stop()
+
 	for {
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
+		case <-pollTicker.C:
+			if latest, getErr := s.repo.GetRun(ctx, tenantID, run.ID); getErr == nil && latest != nil {
+				if types.WorkflowRunTerminal(latest.Status) || latest.Status == types.WorkflowRunWaitingApproval {
+					return buildRunSummary(latest), nil
+				}
+			}
 		case <-timer.C:
 			latest, _ := s.repo.GetRun(ctx, tenantID, run.ID)
+			if latest != nil && (types.WorkflowRunTerminal(latest.Status) || latest.Status == types.WorkflowRunWaitingApproval) {
+				return buildRunSummary(latest), nil
+			}
 			st := types.WorkflowRunRunning
 			if latest != nil {
 				st = latest.Status
@@ -803,14 +865,7 @@ func (s *AgentWorkflowService) RunWorkflowForTool(
 						ErrorMessage: evt.Error,
 					}, nil
 				}
-				return &tools.AgentWorkflowRunSummary{
-					RunID:        latest.ID,
-					WorkflowID:   latest.WorkflowID,
-					WorkflowName: def.Name,
-					Status:       latest.Status,
-					Output:       map[string]any(latest.Output),
-					ErrorMessage: latest.ErrorMessage,
-				}, nil
+				return buildRunSummary(latest), nil
 			}
 		}
 	}
@@ -920,6 +975,10 @@ func (s *AgentWorkflowService) executeRun(
 	run.Status = types.WorkflowRunRunning
 	if err := s.repo.UpdateRun(execCtx, run); err != nil {
 		return err
+	}
+	// Re-check in case CancelRun won the race while the task was still queued.
+	if cur, gErr := s.repo.GetRun(context.WithoutCancel(ctx), tenantID, runID); gErr == nil && cur != nil && types.WorkflowRunTerminal(cur.Status) {
+		return nil
 	}
 	s.hub.Publish(types.WorkflowRunEvent{
 		Type:   "run_started",
@@ -1288,8 +1347,12 @@ func (s *AgentWorkflowService) executeRun(
 		}
 
 		if firstErr != nil {
+			checkCtx := context.WithoutCancel(ctx)
+			if cur, gErr := s.repo.GetRun(checkCtx, tenantID, run.ID); gErr == nil && cur != nil && cur.Status == types.WorkflowRunCancelled {
+				return nil
+			}
 			run.Variables = state.SnapshotVars()
-			return s.failRun(execCtx, run, fmt.Sprintf("node %s failed: %v", firstErrNode, firstErr))
+			return s.failRun(checkCtx, run, fmt.Sprintf("node %s failed: %v", firstErrNode, firstErr))
 		}
 	}
 
@@ -1603,33 +1666,178 @@ func (s *AgentWorkflowService) canCallerViewRun(
 	return false
 }
 
-// validatePublishLethalTrifecta blocks publishing workflows combining sensitive internal data
-// (kb_retrieval / external_db) + untrusted input/LLM generation (webhook / llm / sub_agent) +
-// external HTTP egress (http_request) unless a human_approval gate node is present in the graph.
+const redactedWorkflowHeaderPlaceholder = "******"
+
+func isSensitiveWorkflowHeaderName(name string) bool {
+	low := strings.ToLower(strings.TrimSpace(name))
+	if low == "" {
+		return false
+	}
+	switch low {
+	case "authorization", "proxy-authorization", "cookie", "set-cookie":
+		return true
+	}
+	for _, kw := range []string{"key", "token", "secret", "password", "passwd", "credential", "sig"} {
+		if strings.Contains(low, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+func redactHeadersMap(raw any) map[string]any {
+	src, ok := raw.(map[string]any)
+	if !ok || len(src) == 0 {
+		return nil
+	}
+	cp := make(map[string]any, len(src))
+	for k, v := range src {
+		valStr := strings.TrimSpace(workflowValueToString(v))
+		if isSensitiveWorkflowHeaderName(k) && valStr != "" && !(strings.HasPrefix(valStr, "{{") && strings.HasSuffix(valStr, "}}")) {
+			cp[k] = redactedWorkflowHeaderPlaceholder
+		} else {
+			cp[k] = v
+		}
+	}
+	return cp
+}
+
+func redactWorkflowDefinitionCopy(def *types.WorkflowDefinition) *types.WorkflowDefinition {
+	if def == nil {
+		return nil
+	}
+	cp := *def
+	if len(def.Graph.Nodes) > 0 {
+		nodes := make([]types.WorkflowNode, len(def.Graph.Nodes))
+		for i, n := range def.Graph.Nodes {
+			nodes[i] = n
+			if len(n.Config) == 0 {
+				continue
+			}
+			cfgCp := make(map[string]any, len(n.Config))
+			for k, v := range n.Config {
+				cfgCp[k] = v
+			}
+			if masked := redactHeadersMap(cfgCp["headers"]); masked != nil {
+				cfgCp["headers"] = masked
+			}
+			if bodyNode, ok := cfgCp["body_node"].(map[string]any); ok && len(bodyNode) > 0 {
+				bodyCp := make(map[string]any, len(bodyNode))
+				for bk, bv := range bodyNode {
+					bodyCp[bk] = bv
+				}
+				if masked := redactHeadersMap(bodyCp["headers"]); masked != nil {
+					bodyCp["headers"] = masked
+				}
+				cfgCp["body_node"] = bodyCp
+			}
+			nodes[i].Config = cfgCp
+		}
+		cp.Graph.Nodes = nodes
+	}
+	return &cp
+}
+
+func mergePreservedHeaders(incomingRaw, existingRaw any) {
+	inMap, okIn := incomingRaw.(map[string]any)
+	exMap, okEx := existingRaw.(map[string]any)
+	if !okIn || !okEx {
+		return
+	}
+	for k, v := range inMap {
+		if strings.TrimSpace(workflowValueToString(v)) == redactedWorkflowHeaderPlaceholder {
+			if prev, exists := exMap[k]; exists {
+				inMap[k] = prev
+			}
+		}
+	}
+}
+
+func restoreRedactedWorkflowHeaders(incoming, existing types.WorkflowGraph) types.WorkflowGraph {
+	if len(incoming.Nodes) == 0 || len(existing.Nodes) == 0 {
+		return incoming
+	}
+	exByID := make(map[string]types.WorkflowNode, len(existing.Nodes))
+	for _, n := range existing.Nodes {
+		exByID[n.ID] = n
+	}
+	for i := range incoming.Nodes {
+		exNode, ok := exByID[incoming.Nodes[i].ID]
+		if !ok || incoming.Nodes[i].Config == nil || exNode.Config == nil {
+			continue
+		}
+		mergePreservedHeaders(incoming.Nodes[i].Config["headers"], exNode.Config["headers"])
+		mergePreservedHeaders(incoming.Nodes[i].Config["body_node"], exNode.Config["body_node"])
+		if inBody, okIn := incoming.Nodes[i].Config["body_node"].(map[string]any); okIn {
+			if exBody, okEx := exNode.Config["body_node"].(map[string]any); okEx {
+				mergePreservedHeaders(inBody["headers"], exBody["headers"])
+			}
+		}
+	}
+	return incoming
+}
+
+// validatePublishLethalTrifecta blocks workflows where an external HTTP egress node (http_request,
+// top-level or nested inside loop) is reachable downstream from sensitive internal data
+// (kb_retrieval / external_db) in combination with untrusted input or LLM generation
+// (webhook / llm / sub_agent) without passing through a human_approval gate on the path (任务203/R1-#5).
 func validatePublishLethalTrifecta(graph types.WorkflowGraph) error {
-	hasSensitiveData := false
 	hasUntrustedOrLLM := false
-	hasExternalEgress := false
-	hasHumanApproval := false
+	sensitiveIDs := make([]string, 0)
+	egressSet := make(map[string]bool)
+	approvalSet := make(map[string]bool)
 
 	for _, n := range graph.Nodes {
-		switch n.Type {
-		case types.WorkflowNodeKBRetrieval, types.WorkflowNodeExternalDB:
-			hasSensitiveData = true
-		case types.WorkflowNodeLLM, types.WorkflowNodeSubAgent:
-			hasUntrustedOrLLM = true
-		case types.WorkflowNodeTrigger:
+		if n.Type == types.WorkflowNodeTrigger {
 			if strings.TrimSpace(getConfigString(n.Config, "trigger_type", "")) == types.WorkflowTriggerWebhook {
 				hasUntrustedOrLLM = true
 			}
-		case types.WorkflowNodeHTTPRequest:
-			hasExternalEgress = true
-		case types.WorkflowNodeHumanApproval:
-			hasHumanApproval = true
+		}
+		isSensitive := false
+		for _, effType := range collectEffectiveNodeTypes(n) {
+			switch effType {
+			case types.WorkflowNodeKBRetrieval, types.WorkflowNodeExternalDB:
+				isSensitive = true
+			case types.WorkflowNodeLLM, types.WorkflowNodeSubAgent:
+				hasUntrustedOrLLM = true
+			case types.WorkflowNodeHTTPRequest:
+				egressSet[n.ID] = true
+			case types.WorkflowNodeHumanApproval:
+				approvalSet[n.ID] = true
+			}
+		}
+		if isSensitive {
+			sensitiveIDs = append(sensitiveIDs, n.ID)
 		}
 	}
-	if hasSensitiveData && hasUntrustedOrLLM && hasExternalEgress && !hasHumanApproval {
-		return errors.New("流程同时包含敏感数据源（知识库/外部库）、不可信输入或模型节点及对外 HTTP 请求，存在数据外泄风险，发布前必须添加人工审批（human_approval）节点")
+	if len(sensitiveIDs) == 0 || len(egressSet) == 0 || !hasUntrustedOrLLM {
+		return nil
+	}
+
+	adj := make(map[string][]string, len(graph.Nodes))
+	for _, e := range graph.Edges {
+		if e.Source != "" && e.Target != "" {
+			adj[e.Source] = append(adj[e.Source], e.Target)
+		}
+	}
+
+	for _, src := range sensitiveIDs {
+		visited := map[string]bool{src: true}
+		queue := []string{src}
+		for len(queue) > 0 {
+			curr := queue[0]
+			queue = queue[1:]
+			if curr != src && egressSet[curr] {
+				return errors.New("流程存在从敏感数据源（知识库/外部库）通往对外 HTTP 请求的未审批路径，存在数据外泄风险，必须在路径中添加人工审批（human_approval）节点")
+			}
+			for _, nxt := range adj[curr] {
+				if approvalSet[nxt] || visited[nxt] {
+					continue
+				}
+				visited[nxt] = true
+				queue = append(queue, nxt)
+			}
+		}
 	}
 	return nil
 }

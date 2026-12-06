@@ -49,14 +49,10 @@ test('所有 Canvas2D 颜色都先经解析：不存在裸 toneColorToken 直传
   )
 })
 
-test('视图按 layoutSignature 分层：结构变化才重建，状态帧只走 updateMember', () => {
-  // 必须存在结构签名。
-  assert.match(view, /campusLayoutSignature\(/, '必须用结构签名驱动重建')
-  // 状态增量入口必须调用 updateMember。
-  assert.match(view, /scene\.value\.updateMember\(toScreenState\(member\)\)/)
-  // 结构重建与状态刷新必须是两个独立函数。
-  assert.match(view, /function syncSceneStructure/)
-  assert.match(view, /function syncSceneStates/)
+test('视图按 layoutSignature 与增量快照分层：禁止整场 rebuildScene 回退', () => {
+  // 必须存在结构签名与等距舞台增量快照同步。
+  assert.match(view, /campusLayoutSignature\(/, '必须用结构签名驱动分层')
+  assert.match(view, /isoStage\.value\??\.syncFromSnapshot\(stageSnapshot\.value\)/)
   // 禁止再出现「watch(pagedMembers) 直接 rebuild」的旧写法。
   assert.doesNotMatch(
     view,
@@ -104,7 +100,7 @@ test('返回总览必须还原全公司数据范围（否则总览只剩一个�
   // 实测缺陷：L2 下钻会把 deptTenantId 收窄到单部门，若"返回总览"只切视图模式，
   // 总览里的部门芯片会从 3 个掉到 1 个。
   const back = view.slice(view.indexOf('function backToOverview'))
-  const body = back.slice(0, back.indexOf('/** 初始化 3D 场景'))
+  const body = back.slice(0, 400)
   assert.match(body, /campusViewState\.value = 'overview'/, '必须切回总览')
   assert.match(body, /deptTenantId\.value = 0/, '必须把数据范围还原为全公司')
 })

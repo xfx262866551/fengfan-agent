@@ -865,9 +865,17 @@ const COPY_MAP: Record<BrandLocale, AgentOpsCopy> = {
 }
 
 export function getAgentOpsCopy(locale?: string): AgentOpsCopy {
-  if (locale && (BRAND_LOCALES as readonly string[]).includes(locale)) {
-    return COPY_MAP[locale as BrandLocale]
+  const raw = String(locale || '').trim()
+  if (raw && (BRAND_LOCALES as readonly string[]).includes(raw)) {
+    return COPY_MAP[raw as BrandLocale]
   }
+  const low = raw.toLowerCase()
+  if (low.startsWith('zh-tw') || low.startsWith('zh-hk') || low.startsWith('zh-hant')) return ZH_TW
+  if (low.startsWith('zh')) return ZH_CN
+  if (low.startsWith('en')) return EN_US
+  if (low.startsWith('ja')) return JA_JP
+  if (low.startsWith('ko')) return KO_KR
+  if (low.startsWith('ru')) return RU_RU
   return ZH_CN
 }
 

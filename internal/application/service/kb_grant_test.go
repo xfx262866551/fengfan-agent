@@ -398,3 +398,32 @@ func TestListPendingBorrowRequestsToleratesUnknownRequester(t *testing.T) {
 	assert.Equal(t, "ghost-user", pending[0].RequesterUserID)
 	assert.Equal(t, "", pending[0].Username, "no profile found → frontend falls back to the id")
 }
+
+// 任务203 真机核查回归：target=self 跨部门借调批准后，审批部门管理者必须在 ListGrantedByMe 可见且可随时调用 RevokeGrant 立即撤销，借阅人本人不得伪装授权方调用撤销。
+func TestSelfBorrowGrantRevocableByApprovingDeptManager(t *testing.T) {
+	svc, db, _ := kbGrantHarness(t)
+	ctx := context.Background()
+	empCaller := types.Caller{TenantID: 2, UserID: "emp"}
+	mgr3Caller := types.Caller{TenantID: 3, UserID: "mgr3"}
+
+	requests, err := svc.CreateBorrowRequest(ctx, empCaller, []string{"kb-dept3"}, intPtr(7), "联调借阅")
+	require.NoError(t, err)
+	approved, err := svc.ReviewBorrowRequest(ctx, mgr3Caller, requests[0].ID, true, types.KBBorrowTargetSelf, intPtr(7), "同意")
+	require.NoError(t, err)
+	require.NotNil(t, approved.GrantID)
+
+	grantedByMgr, err := svc.ListGrantedByMe(ctx, "mgr3")
+	require.NoError(t, err)
+	require.Len(t, grantedByMgr, 1)
+	assert.Equal(t, *approved.GrantID, grantedByMgr[0].ID)
+
+	// 借阅人本人不得调用管理侧取消授权
+	requireForbidden(t, svc.RevokeGrant(ctx, empCaller, *approved.GrantID))
+
+	// 审批部门管理者可立即取消授权，状态翻转为 revoked
+	require.NoError(t, svc.RevokeGrant(ctx, mgr3Caller, *approved.GrantID))
+	grantRepo := repository.NewKBAccessGrantRepository(db)
+	has, err := grantRepo.HasActiveGrantForUser(ctx, "emp", "kb-dept3")
+	require.NoError(t, err)
+	assert.False(t, has)
+}

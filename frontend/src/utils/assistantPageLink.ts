@@ -11,7 +11,7 @@ export interface AssistantPageLink {
     | 'knowledge_base' | 'wiki' | 'agent_editor' | 'settings_models' | 'mcp_services'
     | 'settings' | 'toolbox' | 'agents' | 'knowledge_bases' | 'organizations' | 'automations'
     | 'office' | 'my_collaboration' | 'document_workflows' | 'external_data_sources'
-    | 'operations' | 'knowledge_quality' | 'health' | 'audit'
+    | 'operations' | 'knowledge_quality' | 'health' | 'audit' | 'workflows'
   label: string
   detail?: string
   note?: string
@@ -121,6 +121,8 @@ export function pageLinkLocation(link: AssistantPageLink): PageLinkLocation | nu
       return { path: '/platform/health', query: {} }
     case 'audit':
       return { path: '/platform/audit', query: {} }
+    case 'workflows':
+      return { path: '/platform/workflows', query: {} }
     default:
       return null
   }

@@ -184,7 +184,8 @@ func buildSandboxWorkflowScript(language, code string) (string, string, error) {
 		preamble := "const INPUTS = JSON.parse(Buffer.from(process.env.WORKFLOW_INPUTS_B64 || 'e30=', 'base64').toString('utf8'));\n"
 		return "workflow_code.js", preamble + code, nil
 	case "bash":
-		return "workflow_code.sh", code, nil
+		preamble := "WORKFLOW_INPUTS_JSON=\"$(printf '%s' \"${WORKFLOW_INPUTS_B64:-e30=}\" | base64 -d 2>/dev/null || printf '{}')\"\nexport WORKFLOW_INPUTS_JSON\n"
+		return "workflow_code.sh", preamble + code, nil
 	default:
 		return "", "", fmt.Errorf("unsupported code node language %q (supported: python, javascript, bash)", language)
 	}

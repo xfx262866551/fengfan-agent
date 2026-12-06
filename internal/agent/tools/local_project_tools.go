@@ -250,18 +250,22 @@ func quoteLocalProjectOutput(project, body string) string {
 func (t *LocalProjectListTool) Execute(ctx context.Context, args json.RawMessage) (*types.ToolResult, error) {
 	var input struct {
 		Path      string `json:"path"`
-		Recursive bool   `json:"recursive"`
+		Recursive *bool  `json:"recursive"`
 	}
 	if len(bytes.TrimSpace(args)) > 0 {
 		if err := decodeStrict(args, &input); err != nil {
 			return operationFailure(fmt.Sprintf("invalid arguments: %v", err)), nil
 		}
 	}
+	recursive := true
+	if input.Recursive != nil {
+		recursive = *input.Recursive
+	}
 	return t.dispatch(ctx, types.PageActionPromptRequest{
 		Action: types.PageActionLocalList,
 		LocalFS: &types.LocalFSAction{
 			Path:      input.Path,
-			Recursive: input.Recursive,
+			Recursive: &recursive,
 		},
 	}, approval.DefaultPageActionTimeout, ToolLocalProjectList)
 }
@@ -316,7 +320,7 @@ func (t *LocalProjectWriteTool) Execute(ctx context.Context, args json.RawMessag
 		LocalFS: &types.LocalFSAction{
 			Path:       input.Path,
 			Content:    input.Content,
-			CreateDirs: createDirs,
+			CreateDirs: &createDirs,
 		},
 	}, localProjectInteractiveTimeout, ToolLocalProjectWrite)
 }

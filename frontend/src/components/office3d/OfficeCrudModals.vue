@@ -642,11 +642,10 @@ const JOB_CATEGORY_LIST: ReadonlyArray<{ value: OfficeJobCategory; label: string
 ]
 
 const ZONE_STYLE_LIST: ReadonlyArray<{ value: string; label: string }> = [
-  { value: 'modern_glass', label: '现代通透玻璃 · 轻盈明亮' },
-  { value: 'warm_wood', label: '暖调原木工坊 · 温润亲和' },
-  { value: 'tech_lab', label: '极客研发实验舱 · 冷静专注' },
-  { value: 'creative_loft', label: '创意设计阁楼 · 灵动跳跃' },
   { value: 'executive_oak', label: '高管胡桃木厅 · 稳重典雅' },
+  { value: 'tech_lab', label: '极客研发实验舱 · 冷静专注' },
+  { value: 'creative_terrazzo', label: '创意水磨石工坊 · 灵动跳跃' },
+  { value: 'ops_carpet', label: '暖调编织毛毡 · 温润亲和' },
 ]
 
 const props = defineProps<{

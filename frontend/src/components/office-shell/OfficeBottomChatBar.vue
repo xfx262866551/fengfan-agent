@@ -880,11 +880,23 @@ function submitPrompt(rawQuery: string) {
   if (!text || submitting.value) return
   submitting.value = true
   try {
+    const target = selectedTarget.value
     const prefix =
-      selectedTarget.value && !text.includes(`@${selectedTarget.value.name}`)
-        ? `@${selectedTarget.value.name} `
+      target && !text.includes(`@${target.name}`)
+        ? `@${target.name} `
         : ''
-    assistant.open({ query: `${prefix}${text}` })
+    const knowledgeBaseIds = target?.kind === 'knowledgeBase' && target.id ? [target.id] : undefined
+    const focus =
+      target?.kind === 'knowledgeBase' && target.id
+        ? { knowledgeBaseId: target.id, knowledgeBaseName: target.name }
+        : target && (target.kind === 'colleague' || target.kind === 'ai_seat') && target.id
+          ? {
+              officeSeatUserId: target.id,
+              officeSeatName: target.name,
+              officeSeatKind: (target.kind === 'ai_seat' ? 'ai_agent' : 'human') as 'ai_agent' | 'human',
+            }
+          : undefined
+    assistant.open({ query: `${prefix}${text}`, knowledgeBaseIds, focus })
     draft.value = ''
     selectedTarget.value = null
     closePopup()
@@ -1254,13 +1266,13 @@ onBeforeUnmount(() => {
   padding: 6px var(--app-space-3);
 }
 
-.office-chatbar.is-panel-open .office-chatbar__briefing,
-.office-chatbar.is-panel-open .office-chatbar__composer,
-.office-chatbar.is-panel-open .office-chatbar__intent-hint,
-.office-chatbar.is-panel-open .office-chatbar__picker-wrap,
-.office-chatbar.is-panel-open .office-chatbar__divider,
-.office-chatbar.is-panel-open .office-chatbar__send-btn,
-.office-chatbar.is-panel-open .office-chatbar__icon-btn {
+.office-chatbar.is-panel-open > .office-chatbar__briefing,
+.office-chatbar.is-panel-open > .office-chatbar__intent-hint,
+.office-chatbar.is-panel-open > .office-chatbar__main-row .office-chatbar__composer,
+.office-chatbar.is-panel-open > .office-chatbar__main-row .office-chatbar__picker-wrap,
+.office-chatbar.is-panel-open > .office-chatbar__main-row .office-chatbar__divider,
+.office-chatbar.is-panel-open > .office-chatbar__main-row .office-chatbar__send-btn,
+.office-chatbar.is-panel-open > .office-chatbar__main-row .office-chatbar__icon-btn {
   display: none;
 }
 

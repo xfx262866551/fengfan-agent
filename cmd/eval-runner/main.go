@@ -375,11 +375,11 @@ func pickForbiddenKB(db *gorm.DB, ctx context.Context, tenantID uint64, callerUs
 	row := db.WithContext(ctx).Raw(
 		`SELECT kb.id
 		   FROM knowledge_bases kb
-		   JOIN chunks c ON c.knowledge_base_id = kb.id AND c.is_enabled = 1
+		   JOIN chunks c ON c.knowledge_base_id = kb.id AND c.is_enabled = ?
 		  WHERE kb.deleted_at IS NULL
 		    AND kb.tenant_id <> ?
 		    AND kb.tenant_id IN (
-		      SELECT t.id FROM tenants t WHERE t.id IN (
+		      SELECT t.id FROM tenants t WHERE COALESCE(t.parent_id, t.id) IN (
 		        SELECT COALESCE(parent_id, id) FROM tenants WHERE id = ?
 		      )
 		    )
@@ -398,11 +398,11 @@ func pickForbiddenKB(db *gorm.DB, ctx context.Context, tenantID uint64, callerUs
 		      SELECT r.knowledge_base_id FROM kb_access_requests r
 		       WHERE r.status = 'approved'
 		         AND r.requester_user_id = ?
-		         AND (r.expires_at IS NULL OR r.expires_at > NOW())
+		         AND (r.expires_at IS NULL OR r.expires_at > CURRENT_TIMESTAMP)
 		    )
 		  GROUP BY kb.id
-		  ORDER BY COUNT(c.id) DESC, kb.id ASC
-		  LIMIT 1`, tenantID, tenantID, tenantID, tenantID, callerUserID).Row()
+		  ORDER BY COUNT(c.id) ASC, kb.id DESC
+		  LIMIT 1`, true, tenantID, tenantID, tenantID, tenantID, callerUserID).Row()
 	if row == nil {
 		return ""
 	}
@@ -418,7 +418,7 @@ func countChunksByKB(db *gorm.DB, ctx context.Context) map[string]int {
 	out := make(map[string]int)
 	rows, err := db.WithContext(ctx).Raw(
 		`SELECT knowledge_base_id, COUNT(*) AS n FROM chunks
-		 WHERE is_enabled = 1 GROUP BY knowledge_base_id`).Rows()
+		 WHERE is_enabled = ? GROUP BY knowledge_base_id`, true).Rows()
 	if err != nil {
 		logger.Warnf(ctx, "eval-runner: count chunks failed: %v", err)
 		return out

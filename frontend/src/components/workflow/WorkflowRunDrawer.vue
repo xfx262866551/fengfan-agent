@@ -212,7 +212,7 @@ const canRunWorkflow = computed(() => authStore.hasRole('contributor') || authSt
 const isSelfApprovalBlocked = computed(() => {
   const run = currentRun.value
   if (!run || !authStore.currentUserId) return false
-  const isManualOrTool = !run.trigger_type || run.trigger_type === 'manual' || run.trigger_type === 'tool'
+  const isManualOrTool = !run.trigger_type || run.trigger_type === 'manual' || run.trigger_type === 'agent_tool'
   return isManualOrTool && run.created_by === authStore.currentUserId
 })
 const isApprovalDisabled = computed(() => !canRunWorkflow.value || isSelfApprovalBlocked.value)
@@ -243,6 +243,17 @@ const inputFields = computed<Array<{ key: string; label?: string; default?: any 
   return Array.isArray(trigger?.config?.input_schema) ? trigger.config.input_schema : []
 })
 
+function resetFormInputsFromSchema(fields: Array<{ key: string; label?: string; default?: any }>) {
+  for (const k of Object.keys(formInputs)) {
+    delete formInputs[k]
+  }
+  for (const f of fields) {
+    if (f.key) {
+      formInputs[f.key] = f.default !== undefined ? String(f.default) : ''
+    }
+  }
+}
+
 watch(
   inputFields,
   (fields) => {
@@ -253,6 +264,25 @@ watch(
     }
   },
   { immediate: true },
+)
+
+// 任务203/R4-#20：切换工作流或新建空白工作流时立即断开旧 SSE 订阅并清空运行态，防止跨工作流画布染色。
+watch(
+  () => props.workflowId,
+  (nextId, prevId) => {
+    if (nextId === prevId) return
+    closeStream()
+    currentRun.value = null
+    historyRuns.value = []
+    for (const k of Object.keys(approvalComments)) {
+      delete approvalComments[k]
+    }
+    resetFormInputsFromSchema(inputFields.value)
+    emit('run-updated', null)
+    if (props.visible && nextId) {
+      void refreshHistory()
+    }
+  },
 )
 
 watch(

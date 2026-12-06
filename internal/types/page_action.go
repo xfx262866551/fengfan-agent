@@ -96,13 +96,13 @@ type PageNavigateTarget struct {
 type LocalFSAction struct {
 	Path       string `json:"path,omitempty"`
 	Query      string `json:"query,omitempty"`
-	Recursive  bool   `json:"recursive,omitempty"`
+	Recursive  *bool  `json:"recursive,omitempty"`
 	StartLine  int    `json:"start_line,omitempty"`
 	LineCount  int    `json:"line_count,omitempty"`
 	Content    string `json:"content,omitempty"`
 	OldText    string `json:"old_text,omitempty"`
 	NewText    string `json:"new_text,omitempty"`
-	CreateDirs bool   `json:"create_dirs,omitempty"`
+	CreateDirs *bool  `json:"create_dirs,omitempty"`
 }
 
 // PageActionPromptRequest is the Request of an AgentPromptKindPageAction.
@@ -227,8 +227,14 @@ func validateLocalFSAction(action string, fs *LocalFSAction) error {
 	if err != nil {
 		return err
 	}
-	if isWrite && (cleanPath == ".git" || strings.HasPrefix(cleanPath, ".git/")) {
-		return errors.New("modifying .git internals is forbidden")
+	for _, seg := range strings.Split(cleanPath, "/") {
+		low := strings.ToLower(seg)
+		if low == ".git" {
+			return errors.New("accessing or modifying .git internals is forbidden")
+		}
+		if isWrite && (low == ".husky" || low == ".vscode" || low == ".idea") {
+			return fmt.Errorf("modifying protected workspace config directory (%s) is forbidden", seg)
+		}
 	}
 	fs.Path = cleanPath
 	switch action {

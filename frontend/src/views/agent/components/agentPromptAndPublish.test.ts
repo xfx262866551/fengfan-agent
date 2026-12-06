@@ -4,13 +4,17 @@ import { test } from 'node:test'
 
 import { validateABTestDraft } from './promptVersionValidation.ts'
 
-test('validateABTestDraft validates version existence and split ratio bounds', () => {
+test('validateABTestDraft validates distinct versions and split ratio <= 50%', () => {
   assert.equal(validateABTestDraft(null, [1, 2]), null)
   assert.equal(validateABTestDraft({ control: 1, variant: 2, split: 0.25 }, [1, 2]), null)
+  assert.equal(validateABTestDraft({ control: 1, variant: 2, split: 0.5 }, [1, 2]), null)
+  assert.ok(validateABTestDraft({ control: 1, variant: 1, split: 0.2 }, [1, 2]))
   assert.ok(validateABTestDraft({ control: 9, variant: 2, split: 0.25 }, [1, 2]))
   assert.ok(validateABTestDraft({ control: 1, variant: 8, split: 0.25 }, [1, 2]))
+  assert.ok(validateABTestDraft({ control: 1, variant: 2, split: 0 }, [1, 2]))
   assert.ok(validateABTestDraft({ control: 1, variant: 2, split: -0.1 }, [1, 2]))
-  assert.ok(validateABTestDraft({ control: 1, variant: 2, split: 1.5 }, [1, 2]))
+  assert.ok(validateABTestDraft({ control: 1, variant: 2, split: 0.8 }, [1, 2]))
+  assert.ok(validateABTestDraft({ control: 1, variant: 2, split: 1.0 }, [1, 2]))
 })
 
 test('AgentEditorModal mounts S4 prompt version panel and S3 API reference panel', () => {
