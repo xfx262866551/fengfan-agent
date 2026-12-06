@@ -13,6 +13,7 @@ const { descriptor } = parse(source)
 const script = compileScript(descriptor, { id: 'assistant-settings-test' }).content
 const storeScript = readFileSync(new URL('../../stores/assistant.ts', import.meta.url), 'utf8')
 const apiScript = readFileSync(new URL('../../api/assistant.ts', import.meta.url), 'utf8')
+const payloadScript = readFileSync(new URL('../../utils/assistantPageContextPayload.ts', import.meta.url), 'utf8')
 
 function evaluate(source: string, dependencies: Record<string, unknown>, globals = {}) {
   const exports: any = {}
@@ -54,8 +55,10 @@ async function fixture() {
     },
   })
   const storage = { getItem: () => null, setItem() {}, removeItem() {} }
+  const payloadUtil = evaluate(payloadScript, {})
   const stores = evaluate(storeScript, {
     vue, pinia, './auth': { useAuthStore: () => auth }, '@/api/assistant': api,
+    '@/utils/assistantPageContextPayload': payloadUtil,
   }, { localStorage: storage, sessionStorage: storage })
   const root = pinia.createPinia()
   pinia.setActivePinia(root)

@@ -624,6 +624,8 @@ def main() -> int:
             "src/utils/promptDiff.test.ts",
             "src/views/agent/components/agentPromptAndPublish.test.ts",
             "src/components/office3d/officeSimEngine.test.ts",
+            "src/components/office3d/officeAssetLoader.test.ts",
+            "src/views/settings/AssistantSettings.test.ts",
         ]
         for glob_pat in ["AgentStreamDisplay.*.test.*"]:
             for m in sorted((fe_dir / "src" / "views" / "chat" / "components").glob(glob_pat)):

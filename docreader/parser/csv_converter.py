@@ -34,7 +34,7 @@ class EscapedCSVConverter(CsvConverter):
         rows = [r for r in all_rows if any(c.strip() for c in r)]
         if not rows:
             return DocumentConverterResult(markdown="")
-        width = max((len(r) for r in rows), default=0)
+        width = len(rows[0])
         if width == 0:
             return DocumentConverterResult(markdown="")
         header = rows[0][:width] + [""] * max(0, width - len(rows[0]))

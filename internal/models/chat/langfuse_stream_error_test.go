@@ -32,6 +32,7 @@ func (f *langfuseStreamChat) ChatStream(context.Context, []Message, *ChatOptions
 }
 
 func TestLangfuseChatStreamRecordsProviderError(t *testing.T) {
+	t.Setenv("LANGFUSE_CAPTURE_RAW_CONTENT", "true")
 	for _, fail := range []bool{false, true} {
 		name := "success"
 		if fail {
