@@ -327,7 +327,9 @@ func TestHostVersionDirSymlinksAreNotFollowed(t *testing.T) {
 	versionDir, outside := t.TempDir(), t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(outside, "cache"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(outside, "requirements.json"), []byte(`{"env":[]}`), 0o600))
-	require.NoError(t, os.Symlink(outside, filepath.Join(versionDir, ".weknora")))
+	if err := os.Symlink(outside, filepath.Join(versionDir, ".weknora")); err != nil {
+		t.Skipf("symlink privilege unavailable in current test environment: %v", err)
+	}
 
 	_, err := noSymlinkPath(versionDir, ".weknora", "cache")
 	require.Error(t, err)

@@ -120,7 +120,7 @@ func (s *Store) ClearLocal(userID string) {
 	s.mu.Unlock()
 }
 
-// Clear 清除本地与 Redis 中的吊销缓存条目（用于账号重新启用时刷新缓存）。
+// Clear 清除本地与 Redis 中的吊销缓存条目（用于账号重新启用或主动登出后同秒重登时刷新缓存）。
 func (s *Store) Clear(ctx context.Context, userID string) error {
 	if s == nil || strings.TrimSpace(userID) == "" {
 		return nil

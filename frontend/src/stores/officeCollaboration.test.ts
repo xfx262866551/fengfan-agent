@@ -81,6 +81,16 @@ function loadStore(api: Record<string, unknown>) {
       if (name === 'pinia') return pinia
       if (name === '@/api/officeCollaboration') return api
       if (name === '@/utils/api-base') return { getApiBaseUrl: () => '/prefix' }
+      if (name === '@/utils/authRefresh') {
+        return {
+          refreshAccessTokenShared: async () => {
+            const rt = localStorageMock.getItem('weknora_refresh_token')
+            if (!rt) throw new Error('no refresh token')
+            localStorageMock.setItem('weknora_token', 'refreshed-token')
+            return 'refreshed-token'
+          },
+        }
+      }
       if (name === '@/utils') return { generateRandomString: () => 'request-id' }
       if (name === '@/i18n') {
         return { __esModule: true, default: { global: { locale: { value: 'en-US' }, t: (key: string) => key } } }
@@ -368,4 +378,21 @@ test('a normal server close reconnects with the same department range', async ()
     '/prefix/api/v1/tenants/1/office/stream?dept_tenant_id=12',
   )
   store.stopStream()
+})
+
+test('SSE 401 with refresh_token refreshes once and reconnects, and resetState clears snapshot', async () => {
+  const store = createStore()
+  storage.set('weknora_refresh_token', 'rt-valid')
+  store.snapshot = snapshot([item('alice', 0)])
+  store.startStream(1, 12)
+
+  await transport.requests[0]!.options.onopen(new Response('', { status: 401 }))
+  await flush()
+  assert.equal(transport.requests.length, 2)
+  assert.equal(transport.requests[1]?.options.headers.Authorization, 'Bearer refreshed-token')
+
+  store.resetState()
+  assert.equal(store.snapshot, null)
+  assert.equal(store.streaming, false)
+  storage.delete('weknora_refresh_token')
 })

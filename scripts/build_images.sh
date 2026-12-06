@@ -139,6 +139,7 @@ build_app_image() {
         --build-arg BUILD_TIME_ARG="$BUILD_TIME" \
         --build-arg WITH_ANYDOC=${WITH_ANYDOC:-1} \
         -f docker/Dockerfile.app \
+        -t fengfan-app:${FENGFAN_VERSION:-latest} \
         -t wechatopenai/weknora-app:latest \
         .
     
@@ -170,6 +171,7 @@ build_docreader_image() {
         --build-arg VERSION_ARG="$VERSION" \
         --build-arg COMMIT_ID_ARG="$COMMIT_ID" \
         -f docker/Dockerfile.docreader \
+        -t fengfan-docreader:${FENGFAN_VERSION:-latest} \
         -t wechatopenai/weknora-docreader:latest \
         .
     
@@ -197,6 +199,7 @@ build_frontend_image() {
         ${NPM_REGISTRY:+--build-arg NPM_REGISTRY="$NPM_REGISTRY"} \
         ${NODE_MAX_OLD_SPACE_SIZE:+--build-arg NODE_MAX_OLD_SPACE_SIZE="$NODE_MAX_OLD_SPACE_SIZE"} \
         -f frontend/Dockerfile \
+        -t fengfan-ui:${FENGFAN_VERSION:-latest} \
         -t wechatopenai/weknora-ui:latest \
         frontend/
     

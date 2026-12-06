@@ -150,9 +150,12 @@ jobs:
           export CGO_ENABLED=1
           export CGO_CFLAGS="-Wno-deprecated-declarations"
           go vet -tags sqlite_fts5 ./cmd/... ./internal/...
-          go test -tags sqlite_fts5 ./internal/database/... ./internal/tracing/langfuse/... ./internal/models/pool/... ./internal/models/chat/... ./internal/mcp/... -count=1
-          go test -tags sqlite_fts5 -race ./internal/application/service -run "TestBlockPolicyPrededuct|TestBudgetQuota|TestEvalS2|TestEvalReleaseGate|TestOps|TestResolveScope|TestAgentWorkflow|TestPromptVersion|TestDocumentWorkflow|TestS1Audit|TestS2AndS4Audit|TestS3Audit|TestDirective|TestOrgLifecycle" -count=1
-          go test -tags sqlite_fts5 -race ./internal/handler -run "TestEvalHandler_S2|TestAgentWorkflow|TestAgentPromptVersion|TestOpenAICompat|TestBudgetQuota|TestOfficeConfig" -count=1
+          go test -tags sqlite_fts5 ./internal/database/... ./internal/tracing/langfuse/... ./internal/models/pool/... ./internal/models/chat/... ./internal/models/metering/... ./internal/mcp/... ./internal/authrevocation/... ./internal/ratelimit/... ./internal/stream/... ./internal/im/... ./internal/infrastructure/chunker/... ./internal/reranking/... ./internal/utils/... -count=1
+          go test -tags sqlite_fts5 -race ./internal/agent/... -count=1
+          go test -tags sqlite_fts5 -race ./internal/middleware/... -count=1
+          go test -tags sqlite_fts5 -race ./internal/application/repository/... -count=1
+          go test -tags sqlite_fts5 -race ./internal/application/service -run "TestStageA|TestBlockPolicyPrededuct|TestBudgetQuota|TestEvalS2|TestEvalReleaseGate|TestOps|TestResolveScope|TestAgentWorkflow|TestPromptVersion|TestDocumentWorkflow|TestS1Audit|TestS2AndS4Audit|TestS3Audit|TestDirective|TestOrgLifecycle|TestSQLChecker|TestSQLServerReadOnly|TestDingTalk|TestOffice" -count=1
+          go test -tags sqlite_fts5 -race ./internal/handler -run "TestStageA|TestEvalHandler_S2|TestAgentWorkflow|TestAgentPromptVersion|TestOpenAICompat|TestBudgetQuota|TestOfficeConfig|TestDingTalkCallback|TestWebhookCallback" -count=1
           go test -tags sqlite_fts5 ./internal/router -run "TestOperations|TestEnterprise|TestBuiltinOperation" -count=1
           go test -tags sqlite_fts5 ./internal/container -run "TestRouterWiring|TestContainerHasZeroAnonymousInterfaceTypeAssertions" -count=1
           go build -tags sqlite_fts5 ./cmd/server ./cmd/eval-runner

@@ -55,6 +55,22 @@ func (r *tenantMemberRepository) Create(ctx context.Context, member *types.Tenan
 func (r *tenantMemberRepository) Get(ctx context.Context, userID string, tenantID uint64) (*types.TenantMember, error) {
 	var member types.TenantMember
 	err := r.db.WithContext(ctx).
+		Where("user_id = ? AND tenant_id = ? AND status = ?", userID, tenantID, types.TenantMemberStatusActive).
+		First(&member).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &member, nil
+}
+
+// GetAnyStatus returns the non-deleted membership row regardless of status
+// (active, invited, suspended, etc.), used only by explicit lifecycle recovery paths.
+func (r *tenantMemberRepository) GetAnyStatus(ctx context.Context, userID string, tenantID uint64) (*types.TenantMember, error) {
+	var member types.TenantMember
+	err := r.db.WithContext(ctx).
 		Where("user_id = ? AND tenant_id = ?", userID, tenantID).
 		First(&member).Error
 	if err != nil {
@@ -66,13 +82,48 @@ func (r *tenantMemberRepository) Get(ctx context.Context, userID string, tenantI
 	return &member, nil
 }
 
+// Reactivate revives an inactive or soft-deleted (user_id, tenant_id) row back to active status.
+func (r *tenantMemberRepository) Reactivate(
+	ctx context.Context, userID string, tenantID uint64, role types.TenantRole, invitedBy *string,
+) (*types.TenantMember, error) {
+	var member types.TenantMember
+	err := r.db.WithContext(ctx).Unscoped().
+		Where("user_id = ? AND tenant_id = ?", userID, tenantID).
+		Order("id DESC").
+		First(&member).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	now := time.Now().UTC()
+	updates := map[string]any{
+		"role":       role,
+		"status":     types.TenantMemberStatusActive,
+		"deleted_at": nil,
+		"joined_at":  now,
+		"updated_at": now,
+	}
+	if invitedBy != nil {
+		updates["invited_by"] = *invitedBy
+	}
+	if err := r.db.WithContext(ctx).Unscoped().
+		Model(&types.TenantMember{}).
+		Where("id = ?", member.ID).
+		Updates(updates).Error; err != nil {
+		return nil, err
+	}
+	return r.Get(ctx, userID, tenantID)
+}
+
 // ListByUser returns every active membership owned by the user, ordered
 // by joined_at ascending so the home tenant (created at registration)
 // naturally appears first.
 func (r *tenantMemberRepository) ListByUser(ctx context.Context, userID string) ([]*types.TenantMember, error) {
 	var members []*types.TenantMember
 	err := r.db.WithContext(ctx).
-		Where("user_id = ?", userID).
+		Where("user_id = ? AND status = ?", userID, types.TenantMemberStatusActive).
 		Order("joined_at ASC, id ASC").
 		Find(&members).Error
 	if err != nil {
@@ -85,7 +136,7 @@ func (r *tenantMemberRepository) ListByUser(ctx context.Context, userID string) 
 func (r *tenantMemberRepository) ListByTenant(ctx context.Context, tenantID uint64) ([]*types.TenantMember, error) {
 	var members []*types.TenantMember
 	err := r.db.WithContext(ctx).
-		Where("tenant_id = ?", tenantID).
+		Where("tenant_id = ? AND status = ?", tenantID, types.TenantMemberStatusActive).
 		Order("joined_at ASC, id ASC").
 		Find(&members).Error
 	if err != nil {
@@ -101,7 +152,7 @@ func (r *tenantMemberRepository) CountFilteredByTenant(
 ) (int64, error) {
 	search = strings.TrimSpace(search)
 	q := r.db.WithContext(ctx).Model(&types.TenantMember{}).
-		Where("tenant_members.tenant_id = ?", tenantID)
+		Where("tenant_members.tenant_id = ? AND tenant_members.status = ?", tenantID, types.TenantMemberStatusActive)
 	var total int64
 	var err error
 	if search == "" {
@@ -125,7 +176,7 @@ func (r *tenantMemberRepository) ListPagedByTenant(
 	search = strings.TrimSpace(search)
 	var members []*types.TenantMember
 	q := r.db.WithContext(ctx).Model(&types.TenantMember{}).
-		Where("tenant_members.tenant_id = ?", tenantID).
+		Where("tenant_members.tenant_id = ? AND tenant_members.status = ?", tenantID, types.TenantMemberStatusActive).
 		Order("tenant_members.joined_at ASC, tenant_members.id ASC").
 		Offset(offset).
 		Limit(limit)
@@ -152,7 +203,7 @@ func (r *tenantMemberRepository) ListPagedByTenant(
 func (r *tenantMemberRepository) UpdateRole(ctx context.Context, userID string, tenantID uint64, role types.TenantRole) error {
 	res := r.db.WithContext(ctx).
 		Model(&types.TenantMember{}).
-		Where("user_id = ? AND tenant_id = ?", userID, tenantID).
+		Where("user_id = ? AND tenant_id = ? AND status = ?", userID, tenantID, types.TenantMemberStatusActive).
 		Updates(map[string]any{
 			"role":       role,
 			"updated_at": time.Now().UTC(),

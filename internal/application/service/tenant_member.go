@@ -200,6 +200,27 @@ func (s *tenantMemberService) AddMember(
 	if existing != nil {
 		return nil, ErrMembershipAlreadyExists
 	}
+	if anyRow, anyErr := s.repo.GetAnyStatus(ctx, userID, tenantID); anyErr != nil {
+		return nil, anyErr
+	} else if anyRow != nil {
+		revived, revErr := s.repo.Reactivate(ctx, userID, tenantID, role, invitedBy)
+		if revErr != nil {
+			return nil, revErr
+		}
+		if revived != nil {
+			s.emitAudit(ctx, &types.AuditLog{
+				TenantID:     tenantID,
+				ActorUserID:  auditActor(ctx),
+				ActorRole:    auditActorRole(ctx),
+				Action:       types.AuditActionMemberAdded,
+				TargetType:   "tenant_member",
+				TargetUserID: userID,
+				Outcome:      types.AuditOutcomeSuccess,
+			})
+			notifyMemberOrgChanged(ctx, s.notifier, s.rootRepo, "member.added")
+			return revived, nil
+		}
+	}
 	member := &types.TenantMember{
 		UserID:    userID,
 		TenantID:  tenantID,
@@ -209,12 +230,23 @@ func (s *tenantMemberService) AddMember(
 		JoinedAt:  time.Now(),
 	}
 	if err := s.repo.Create(ctx, member); err != nil {
-		// TOCTOU race: a concurrent AddMember / EnsureOwner slipped past
-		// the Get above. The DB's partial unique index on
-		// (user_id, tenant_id) WHERE deleted_at IS NULL caught it; map
-		// to the same sentinel the in-service check would have returned
-		// so callers get a clean 409 instead of an opaque 500.
 		if isDuplicateMembership(err) {
+			if activeRow, gErr := s.repo.Get(ctx, userID, tenantID); gErr == nil && activeRow != nil {
+				return nil, ErrMembershipAlreadyExists
+			}
+			if revived, revErr := s.repo.Reactivate(ctx, userID, tenantID, role, invitedBy); revErr == nil && revived != nil {
+				s.emitAudit(ctx, &types.AuditLog{
+					TenantID:     tenantID,
+					ActorUserID:  auditActor(ctx),
+					ActorRole:    auditActorRole(ctx),
+					Action:       types.AuditActionMemberAdded,
+					TargetType:   "tenant_member",
+					TargetUserID: userID,
+					Outcome:      types.AuditOutcomeSuccess,
+				})
+				notifyMemberOrgChanged(ctx, s.notifier, s.rootRepo, "member.added")
+				return revived, nil
+			}
 			return nil, ErrMembershipAlreadyExists
 		}
 		return nil, err
@@ -248,6 +280,18 @@ func (s *tenantMemberService) EnsureOwner(
 	if existing != nil {
 		return existing, nil
 	}
+	if anyRow, anyErr := s.repo.GetAnyStatus(ctx, userID, tenantID); anyErr != nil {
+		return nil, anyErr
+	} else if anyRow != nil {
+		revived, revErr := s.repo.Reactivate(ctx, userID, tenantID, types.TenantRoleOwner, nil)
+		if revErr != nil {
+			return nil, revErr
+		}
+		if revived != nil {
+			notifyMemberOrgChanged(ctx, s.notifier, s.rootRepo, "member.owner_ensured")
+			return revived, nil
+		}
+	}
 	member := &types.TenantMember{
 		UserID:   userID,
 		TenantID: tenantID,
@@ -256,18 +300,16 @@ func (s *tenantMemberService) EnsureOwner(
 		JoinedAt: time.Now(),
 	}
 	if err := s.repo.Create(ctx, member); err != nil {
-		// Idempotent contract: if a concurrent Ensure/AddMember beat us
-		// (two simultaneous registrations of the same user, or the
-		// orphan-tenant self-heal path firing on parallel JWTs), the
-		// partial unique index rejects the second insert. Re-read and
-		// return the winning row so EnsureOwner stays observably
-		// idempotent.
 		if isDuplicateMembership(err) {
 			if winner, getErr := s.repo.Get(ctx, userID, tenantID); getErr == nil && winner != nil {
 				logger.Infof(ctx,
 					"EnsureOwner lost race for user=%s tenant=%d, returning winning row (role=%s)",
 					userID, tenantID, winner.Role)
 				return winner, nil
+			}
+			if revived, revErr := s.repo.Reactivate(ctx, userID, tenantID, types.TenantRoleOwner, nil); revErr == nil && revived != nil {
+				notifyMemberOrgChanged(ctx, s.notifier, s.rootRepo, "member.owner_ensured")
+				return revived, nil
 			}
 		}
 		return nil, err

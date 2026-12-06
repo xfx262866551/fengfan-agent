@@ -150,26 +150,36 @@ ENV PATH="${VIRTUAL_ENV}/bin:${PATH}"
 
 COPY --from=builder /usr/local/bin /usr/local/bin
 
-# 安装 Playwright 浏览器（网页解析）。可在构建时切换为内部制品库或镜像源。
+# 安装 Playwright 浏览器（网页解析）。固定全局目录以便非 root 运行账号可访问。
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 ARG PLAYWRIGHT_DOWNLOAD_HOST=""
 ARG PLAYWRIGHT_WEBKIT_DOWNLOAD_HOST=""
-RUN if [ -n "$PLAYWRIGHT_WEBKIT_DOWNLOAD_HOST" ]; then \
+RUN mkdir -p /ms-playwright && \
+    if [ -n "$PLAYWRIGHT_WEBKIT_DOWNLOAD_HOST" ]; then \
         PLAYWRIGHT_WEBKIT_DOWNLOAD_HOST="$PLAYWRIGHT_WEBKIT_DOWNLOAD_HOST" python -m playwright install webkit; \
     elif [ -n "$PLAYWRIGHT_DOWNLOAD_HOST" ]; then \
         PLAYWRIGHT_DOWNLOAD_HOST="$PLAYWRIGHT_DOWNLOAD_HOST" python -m playwright install webkit; \
     else \
         python -m playwright install webkit; \
     fi
-RUN python -m playwright install-deps webkit
+RUN python -m playwright install-deps webkit && rm -rf /var/lib/apt/lists/*
 
 COPY docreader/pyproject.toml docreader/uv.lock ./
 COPY --from=builder /app/docreader docreader
 
-# 创建共享临时图片目录
-RUN mkdir -p /tmp/docreader
+# 创建非特权运行账号（UID/GID 10001）并授权共享临时图片与浏览器缓存目录
+RUN groupadd -g 10001 docreader && \
+    useradd -u 10001 -g docreader -m -d /home/docreader -s /usr/sbin/nologin docreader && \
+    mkdir -p /tmp/docreader && \
+    chmod 1777 /tmp/docreader && \
+    chown -R 10001:10001 /app /tmp/docreader /ms-playwright /home/docreader
+
+ENV HOME=/home/docreader
 
 # 暴露 gRPC 端口
 EXPOSE 50051
+
+USER 10001:10001
 
 # Probe ARM crypto instructions before importing native dependencies. The
 # entrypoint only enables portable OpenSSL implementations after a SIGILL.

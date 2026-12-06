@@ -47,10 +47,9 @@ server {
     ssl_session_timeout 1d;
     ssl_session_tickets off;
 
-    # ── 安全响应头 ────────────────────────────────────────────────────────
+    # ── 安全响应头（注意：不在 server 层写死 X-Frame-Options，以免覆盖 /embed/ 的跨域白名单 CSP）──
     add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
     add_header X-Content-Type-Options "nosniff" always;
-    add_header X-Frame-Options "SAMEORIGIN" always;
     add_header Referrer-Policy "strict-origin-when-cross-origin" always;
 
     # 上传大小上限（须 >= .env 中的 MAX_FILE_SIZE_MB / MAX_SKILL_BUNDLE_SIZE_MB）
@@ -111,6 +110,24 @@ server {
         proxy_request_buffering off;
     }
 
+    # ── S3 对外 OpenAI 兼容网关（/v1/chat/completions、/v1/models）─────────
+    location ^~ /v1/ {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Host  $host;
+        proxy_set_header Connection        "";
+        proxy_buffering off;
+        proxy_cache off;
+        chunked_transfer_encoding on;
+        proxy_connect_timeout 60s;
+        proxy_send_timeout    600s;
+        proxy_read_timeout    600s;
+    }
+
     # ── API 与 SSE 流式对话反向代理（直连后端或经 frontend 容器转发）──────
     location /api/ {
         proxy_pass http://127.0.0.1:8080;
@@ -144,6 +161,10 @@ server {
         proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header X-Forwarded-Host  $host;
+        add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "SAMEORIGIN" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
     }
 
     # ── 外部资源短链与公网 Streamable HTTP MCP 端点 ───────────────────────
@@ -153,6 +174,10 @@ server {
         proxy_set_header X-Real-IP         $remote_addr;
         proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto https;
+        add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "SAMEORIGIN" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
     }
 
     location ^~ /mcp/ {
@@ -177,13 +202,40 @@ server {
         access_log off;
     }
 
-    # ── 前端带哈希静态资源长期强缓存 ──────────────────────────────────────
+    # ── 前端带哈希静态资源长期强缓存（显式隐藏上游 Cache-Control 防止重复头，并补齐完整安全响应头）──
     location ~* ^/assets/.*\.(js|css|woff2?|ttf|eot|svg|png|jpg|jpeg|gif|ico|webp)$ {
         proxy_pass http://127.0.0.1:8081;
         proxy_set_header Host              $host;
         proxy_set_header X-Forwarded-Proto https;
+        proxy_hide_header Cache-Control;
         expires 365d;
-        add_header Cache-Control "public, max-age=31536000, immutable";
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
+        add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "SAMEORIGIN" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    }
+
+    # ── 第三方网页嵌入挂件（由 frontend 容器按渠道白名单下发 Content-Security-Policy frame-ancestors，不加 X-Frame-Options）──
+    location ^~ /embed/ {
+        proxy_pass http://127.0.0.1:8081;
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_buffering off;
+        add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    }
+
+    location = /weknora-widget.js {
+        proxy_pass http://127.0.0.1:8081;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Forwarded-Proto https;
+        add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
+        add_header X-Content-Type-Options "nosniff" always;
     }
 
     # ── 前端 SPA 入口 ─────────────────────────────────────────────────────
@@ -195,5 +247,9 @@ server {
         proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto https;
         proxy_buffering off;
+        add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "SAMEORIGIN" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
     }
 }

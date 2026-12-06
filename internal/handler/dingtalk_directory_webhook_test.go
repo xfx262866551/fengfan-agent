@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sort"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -54,7 +55,8 @@ func cbEncrypt(t *testing.T, aesKey43, msg, corp string) string {
 func cbBody(t *testing.T, cfg *service.DingTalkCallbackConfig, eventJSON string) []byte {
 	t.Helper()
 	enc := cbEncrypt(t, cfg.AESKey, eventJSON, cfg.CorpID)
-	ts, nonce := "1700000000", "n1"
+	ts := strconv.FormatInt(time.Now().Unix(), 10)
+	nonce := "n1"
 	// SHA-1 是钉钉开放平台协议规定的 msg_signature 算法（非本项目选择）：
 	// 测试必须复刻协议才能构造出生产环境会接受的合法回调。
 	parts := []string{cfg.Token, ts, nonce, enc}
@@ -119,10 +121,64 @@ func TestWebhookCallbackTriggersReconcile(t *testing.T) {
 
 	w := cbPost(h, cbBody(t, cfg, `{"EventType":"user_add_org","UserId":["u1"]}`))
 	require.Equal(t, http.StatusOK, w.Code)
-	assert.Contains(t, w.Body.String(), `"success":true`)
+	var ack map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &ack))
+	assert.Len(t, ack, 4, "DingTalk callback ACK must strictly contain the 4 string keys")
+	assert.NotEmpty(t, ack["msg_signature"])
+	assert.NotEmpty(t, ack["timeStamp"])
+	assert.NotEmpty(t, ack["nonce"])
+	assert.NotEmpty(t, ack["encrypt"])
 
 	require.Eventually(t, func() bool { return atomic.LoadInt64(&syncer.n) == 1 },
 		time.Second, 10*time.Millisecond)
+}
+
+func TestWebhookCallbackQueryParamsCheckURLAndReplayRejection(t *testing.T) {
+	cfg := cbTestConfig()
+	syncer := &cbCountingSyncer{}
+	deb := service.NewDirectorySyncDebouncer(syncer, 20*time.Millisecond)
+	t.Cleanup(deb.Stop)
+	h := NewDingTalkDirectoryWebhookHandler(cfg, deb)
+
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.POST("/cb", h.Callback)
+
+	// 1. check_url with URL query signature/timestamp/nonce returns 200 encrypted ACK without triggering syncer
+	encCheck := cbEncrypt(t, cfg.AESKey, `{"EventType":"check_url"}`, cfg.CorpID)
+	tsFresh := strconv.FormatInt(time.Now().UnixMilli(), 10)
+	nonce := "qnonce"
+	parts := []string{cfg.Token, tsFresh, nonce, encCheck}
+	sort.Strings(parts)
+	sig := fmt.Sprintf("%x", sha1.Sum([]byte(strings.Join(parts, ""))))
+	rawBody, _ := json.Marshal(map[string]string{"encrypt": encCheck})
+
+	req1 := httptest.NewRequest(
+		http.MethodPost,
+		fmt.Sprintf("/cb?signature=%s&timestamp=%s&nonce=%s", sig, tsFresh, nonce),
+		bytes.NewReader(rawBody),
+	)
+	req1.Header.Set("Content-Type", "application/json")
+	w1 := httptest.NewRecorder()
+	r.ServeHTTP(w1, req1)
+	require.Equal(t, http.StatusOK, w1.Code)
+	time.Sleep(50 * time.Millisecond)
+	assert.Equal(t, int64(0), atomic.LoadInt64(&syncer.n), "check_url must not trigger directory sync")
+
+	// 2. Stale timestamp (>5m) returns 401
+	tsStale := strconv.FormatInt(time.Now().Add(-10*time.Minute).UnixMilli(), 10)
+	partsStale := []string{cfg.Token, tsStale, nonce, encCheck}
+	sort.Strings(partsStale)
+	sigStale := fmt.Sprintf("%x", sha1.Sum([]byte(strings.Join(partsStale, ""))))
+	req2 := httptest.NewRequest(
+		http.MethodPost,
+		fmt.Sprintf("/cb?signature=%s&timestamp=%s&nonce=%s", sigStale, tsStale, nonce),
+		bytes.NewReader(rawBody),
+	)
+	req2.Header.Set("Content-Type", "application/json")
+	w2 := httptest.NewRecorder()
+	r.ServeHTTP(w2, req2)
+	assert.Equal(t, http.StatusUnauthorized, w2.Code)
 }
 
 // 超大请求体被判为无效（不因体积耗尽内存）

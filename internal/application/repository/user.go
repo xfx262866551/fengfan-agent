@@ -460,3 +460,20 @@ func (r *authTokenRepository) DeleteExpiredTokens(ctx context.Context) error {
 func (r *authTokenRepository) RevokeTokensByUserID(ctx context.Context, userID string) error {
 	return r.db.WithContext(ctx).Model(&types.AuthToken{}).Where("user_id = ?", userID).Update("is_revoked", true).Error
 }
+
+// RevokeUnrevokedRefreshToken atomically flips is_revoked=true on an active refresh token
+// (CAS semantics: RowsAffected==1 iff the caller won the rotation race).
+func (r *authTokenRepository) RevokeUnrevokedRefreshToken(ctx context.Context, tokenValue string) (bool, error) {
+	now := time.Now().UTC()
+	res := r.db.WithContext(ctx).
+		Model(&types.AuthToken{}).
+		Where("token = ? AND token_type = ? AND is_revoked = ? AND expires_at > ?", tokenValue, "refresh_token", false, now).
+		Updates(map[string]any{
+			"is_revoked": true,
+			"updated_at": now,
+		})
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected == 1, nil
+}

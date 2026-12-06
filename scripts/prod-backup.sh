@@ -18,14 +18,46 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
+# 安全逐行解析 .env（禁止裸 source .env 执行任意命令或被未转义特殊字符截断）
+load_env_safely() {
+  local env_file="$1"
+  local line key val
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    line="${line%$'\r'}"
+    [[ -z "${line}" || "${line}" =~ ^[[:space:]]*# ]] && continue
+    if [[ "${line}" =~ ^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]]; then
+      key="${BASH_REMATCH[2]}"
+      val="${BASH_REMATCH[3]}"
+      # 仅在当前环境未显式覆盖该变量时回填
+      if [[ -z "${!key+x}" ]]; then
+        if [[ "${val}" =~ ^\"(.*)\"$ ]]; then
+          val="${BASH_REMATCH[1]}"
+        elif [[ "${val}" =~ ^\'(.*)\'$ ]]; then
+          val="${BASH_REMATCH[1]}"
+        else
+          # 剥离行内空白引导注释（如 DB_HOST=postgres   # comment）并去除首尾空白
+          if [[ "${val}" =~ ^([^#]*[^[:space:]])[[:space:]]+#.*$ ]]; then
+            val="${BASH_REMATCH[1]}"
+          elif [[ "${val}" =~ ^[[:space:]]*#.*$ ]]; then
+            val=""
+          fi
+          val="${val#"${val%%[![:space:]]*}"}"
+          val="${val%"${val##*[![:space:]]}"}"
+        fi
+        export "${key}=${val}"
+      fi
+    fi
+  done < "${env_file}"
+}
+
 if [[ -f "${REPO_ROOT}/.env" ]]; then
-  set -a
-  # shellcheck disable=SC1091
-  source "${REPO_ROOT}/.env"
-  set +a
+  load_env_safely "${REPO_ROOT}/.env"
 fi
 
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/fengfan/postgres}"
+FILES_BACKUP_DIR="${FILES_BACKUP_DIR:-/var/backups/fengfan/files}"
+FILES_SOURCE_DIR="${FILES_SOURCE_DIR:-}"
+FILES_DOCKER_VOLUME="${FILES_DOCKER_VOLUME:-}"
 RETENTION_DAYS="${RETENTION_DAYS:-14}"
 PG_CONTAINER="${PG_CONTAINER:-fengfan-postgres}"
 DB_HOST="${DB_HOST:-postgres}"
@@ -87,10 +119,39 @@ fi
 FILE_SIZE="$(du -h "${BACKUP_FILE}" | awk '{print $1}')"
 echo "[$(date '+%Y-%m-%d %H:%M:%S')] Backup succeeded: ${BACKUP_FILE} (${FILE_SIZE})"
 
+# 可选备份本地上传文件目录或命名 Docker 卷（防止仅恢复数据库后知识库原文件丢失）
+FILES_ARCHIVE_NOTE=""
+if [[ -n "${FILES_SOURCE_DIR}" && -d "${FILES_SOURCE_DIR}" ]]; then
+  mkdir -p "${FILES_BACKUP_DIR}"
+  FILES_TAR="${FILES_BACKUP_DIR}/fengfan_files_${TIMESTAMP}.tar.gz"
+  if tar -czf "${FILES_TAR}" -C "${FILES_SOURCE_DIR}" .; then
+    FILES_ARCHIVE_NOTE=" + files($(du -h "${FILES_TAR}" | awk '{print $1}'))"
+    find "${FILES_BACKUP_DIR}" -maxdepth 1 -type f -name "fengfan_files_*.tar.gz" -mtime +"${RETENTION_DAYS}" -delete || true
+  else
+    rm -f "${FILES_TAR}"
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] ERROR: file directory archive failed (${FILES_SOURCE_DIR})!" >&2
+    send_dingtalk_msg "【风帆告警】附件目录备份失败" "- **目录**: ${FILES_SOURCE_DIR}\n- **数据库备份**: 已成功 (${FILE_SIZE})"
+    exit 1
+  fi
+elif [[ -n "${FILES_DOCKER_VOLUME}" ]] && command -v docker >/dev/null 2>&1 && docker volume inspect "${FILES_DOCKER_VOLUME}" >/dev/null 2>&1; then
+  mkdir -p "${FILES_BACKUP_DIR}"
+  FILES_TAR="${FILES_BACKUP_DIR}/fengfan_vol_${FILES_DOCKER_VOLUME}_${TIMESTAMP}.tar.gz"
+  if docker run --rm -v "${FILES_DOCKER_VOLUME}:/src:ro" -v "${FILES_BACKUP_DIR}:/dst" busybox:1.36 \
+    tar -czf "/dst/$(basename "${FILES_TAR}")" -C /src .; then
+    FILES_ARCHIVE_NOTE=" + volume:${FILES_DOCKER_VOLUME}($(du -h "${FILES_TAR}" | awk '{print $1}'))"
+    find "${FILES_BACKUP_DIR}" -maxdepth 1 -type f -name "fengfan_vol_*.tar.gz" -mtime +"${RETENTION_DAYS}" -delete || true
+  else
+    rm -f "${FILES_TAR}"
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] ERROR: Docker volume archive failed (${FILES_DOCKER_VOLUME})!" >&2
+    send_dingtalk_msg "【风帆告警】Docker 文件卷备份失败" "- **卷名**: ${FILES_DOCKER_VOLUME}\n- **数据库备份**: 已成功 (${FILE_SIZE})"
+    exit 1
+  fi
+fi
+
 # 清理超过 RETENTION_DAYS 的旧备份
 DELETED_COUNT="$(find "${BACKUP_DIR}" -maxdepth 1 -type f -name "fengfan_${DB_NAME}_*.dump" -mtime +"${RETENTION_DAYS}" -print -delete | wc -l | tr -d ' ')"
-echo "[$(date '+%Y-%m-%d %H:%M:%S')] Retention cleanup (> ${RETENTION_DAYS} days): removed ${DELETED_COUNT} old dump(s)."
+echo "[$(date '+%Y-%m-%d %H:%M:%S')] Retention cleanup (> ${RETENTION_DAYS} days): removed ${DELETED_COUNT} old dump(s).${FILES_ARCHIVE_NOTE}"
 
 if [[ "${NOTIFY_ON_SUCCESS}" == "true" ]]; then
-  send_dingtalk_msg "【风帆运维】数据库每日备份完成" "- **文件**: \`${BACKUP_FILE}\`\n- **大小**: ${FILE_SIZE}\n- **清理过期备份**: ${DELETED_COUNT} 份（保留 ${RETENTION_DAYS} 天）"
+  send_dingtalk_msg "【风帆运维】数据库每日备份完成" "- **文件**: \`${BACKUP_FILE}\`\n- **大小**: ${FILE_SIZE}${FILES_ARCHIVE_NOTE}\n- **清理过期备份**: ${DELETED_COUNT} 份（保留 ${RETENTION_DAYS} 天）"
 fi

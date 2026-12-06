@@ -2,7 +2,10 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/tls"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -127,6 +130,28 @@ func mysqlDialNetwork() string {
 	return utils.MySQLSSRFNetwork
 }
 
+var mysqlTLSRegMu sync.Mutex
+var mysqlTLSRegKeys = map[string]bool{}
+
+func registerMySQLTLSForHost(host string) (string, error) {
+	cleanHost := strings.TrimSpace(host)
+	sum := sha256.Sum256([]byte(cleanHost))
+	name := "fengfan_tls_" + hex.EncodeToString(sum[:8])
+	mysqlTLSRegMu.Lock()
+	defer mysqlTLSRegMu.Unlock()
+	if mysqlTLSRegKeys[name] {
+		return name, nil
+	}
+	if err := mysql.RegisterTLSConfig(name, &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		ServerName: cleanHost,
+	}); err != nil {
+		return "", err
+	}
+	mysqlTLSRegKeys[name] = true
+	return name, nil
+}
+
 func openMySQL(ds *types.ExternalDataSource, password string) (*sql.DB, error) {
 	cfg := mysql.NewConfig()
 	cfg.User = ds.Username
@@ -139,9 +164,24 @@ func openMySQL(ds *types.ExternalDataSource, password string) (*sql.DB, error) {
 	cfg.WriteTimeout = 20 * time.Second
 	cfg.AllowNativePasswords = true
 	cfg.ParseTime = true
-	// TLS：tls_mode 为空/disable 时不启用；true/preferred/skip-verify 按驱动语义传。
-	if mode := strings.TrimSpace(ds.TLSMode); mode != "" && mode != "disable" {
-		cfg.TLSConfig = mode
+	switch strings.ToLower(strings.TrimSpace(ds.TLSMode)) {
+	case "", "disable", "false":
+	case "skip-verify":
+		cfg.TLSConfig = "skip-verify"
+	case "preferred":
+		cfg.TLSConfig = "preferred"
+	case "true", "require", "verify-ca", "verify-full":
+		tlsName, err := registerMySQLTLSForHost(ds.Host)
+		if err != nil {
+			return nil, fmt.Errorf("%w: register mysql tls: %v", ErrExternalDBConnect, err)
+		}
+		cfg.TLSConfig = tlsName
+	default:
+		tlsName, err := registerMySQLTLSForHost(ds.Host)
+		if err != nil {
+			return nil, fmt.Errorf("%w: register mysql tls: %v", ErrExternalDBConnect, err)
+		}
+		cfg.TLSConfig = tlsName
 	}
 	return sql.Open("mysql", cfg.FormatDSN())
 }
@@ -227,13 +267,13 @@ func openSQLServer(ds *types.ExternalDataSource, password string) (*sql.DB, erro
 	q.Set("dial timeout", "8")
 	q.Set("app name", "FengfanReadOnlyConnector")
 	q.Set("ApplicationIntent", "ReadOnly")
-	switch strings.TrimSpace(ds.TLSMode) {
+	switch strings.ToLower(strings.TrimSpace(ds.TLSMode)) {
 	case "", "disable":
 		q.Set("encrypt", "disable")
-	case "require":
+	case "skip-verify":
 		q.Set("encrypt", "true")
 		q.Set("TrustServerCertificate", "true")
-	case "verify-ca", "verify-full":
+	case "require", "verify-ca", "verify-full":
 		q.Set("encrypt", "true")
 		q.Set("TrustServerCertificate", "false")
 	default:

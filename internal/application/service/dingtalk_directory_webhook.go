@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/rand"
 	"crypto/sha1"
 	"crypto/subtle"
 	"encoding/base64"
@@ -12,8 +13,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -63,64 +66,201 @@ func NewDingTalkCallbackConfigFromEnv() *DingTalkCallbackConfig {
 type dingTalkEncryptedCallback struct {
 	Encrypt      string `json:"encrypt"`
 	MsgSignature string `json:"msg_signature"`
+	Signature    string `json:"signature"`
 	TimeStamp    string `json:"timeStamp"`
+	Timestamp    string `json:"timestamp"`
 	Nonce        string `json:"nonce"`
 }
 
 // dingTalkDirectoryEvent 是解密后的通讯录事件载荷（只取需要的字段）。
 type dingTalkDirectoryEvent struct {
-	EventType string `json:"EventType"`
-	EventID   string `json:"EventId"`
-	CorpID    string `json:"CorpId"`
-	// 部门/用户事件的标识（不同事件字段名不同，统一扫描）。
-	DeptID []int64  `json:"DeptId"`
-	UserID []string `json:"UserId"`
+	EventType string   `json:"EventType"`
+	EventID   string   `json:"EventId"`
+	CorpID    string   `json:"CorpId"`
+	DeptID    []int64  `json:"DeptId"`
+	UserID    []string `json:"UserId"`
 }
 
-// VerifyAndDecrypt 校验签名并解密回调，返回事件列表。
-// 任何一步失败都返回 ErrInvalidDingTalkCallback（不区分原因，避免探测）。
+const dingTalkCallbackReplayWindow = 5 * time.Minute
+
+func parseDingTalkCallbackTimestamp(tsStr string) (time.Time, bool) {
+	tsStr = strings.TrimSpace(tsStr)
+	if tsStr == "" {
+		return time.Time{}, false
+	}
+	v, err := strconv.ParseInt(tsStr, 10, 64)
+	if err != nil || v <= 0 {
+		return time.Time{}, false
+	}
+	if v > 1_000_000_000_000 {
+		return time.UnixMilli(v), true
+	}
+	return time.Unix(v, 0), true
+}
+
+// VerifyAndDecrypt 兼容旧签名（无 URL Query 参数且不强制当前时间窗，供存量单测调用）。
 func (c *DingTalkCallbackConfig) VerifyAndDecrypt(body []byte) ([]dingTalkDirectoryEvent, error) {
+	events, _, err := c.verifyAndDecryptInternal("", "", "", body, time.Time{}, false)
+	return events, err
+}
+
+// VerifyAndDecryptRequest 合并钉钉开放平台 URL Query 参数（signature/timestamp/nonce）与请求体，
+// 强制 ±5 分钟防重放窗口，并识别 check_url 握手事件。
+func (c *DingTalkCallbackConfig) VerifyAndDecryptRequest(
+	querySig, queryTS, queryNonce string, body []byte, now time.Time,
+) ([]dingTalkDirectoryEvent, bool, error) {
+	if now.IsZero() {
+		now = time.Now()
+	}
+	return c.verifyAndDecryptInternal(querySig, queryTS, queryNonce, body, now, true)
+}
+
+func (c *DingTalkCallbackConfig) verifyAndDecryptInternal(
+	querySig, queryTS, queryNonce string, body []byte, now time.Time, enforceReplayWindow bool,
+) ([]dingTalkDirectoryEvent, bool, error) {
 	if c == nil || c.Token == "" || c.AESKey == "" {
-		return nil, ErrInvalidDingTalkCallback
+		return nil, false, ErrInvalidDingTalkCallback
 	}
 	var envelope dingTalkEncryptedCallback
 	if err := json.Unmarshal(body, &envelope); err != nil {
-		return nil, ErrInvalidDingTalkCallback
+		return nil, false, ErrInvalidDingTalkCallback
+	}
+	if envelope.MsgSignature == "" {
+		envelope.MsgSignature = envelope.Signature
+	}
+	if querySig != "" {
+		envelope.MsgSignature = querySig
+	}
+	if envelope.TimeStamp == "" {
+		envelope.TimeStamp = envelope.Timestamp
+	}
+	if queryTS != "" {
+		envelope.TimeStamp = queryTS
+	}
+	if queryNonce != "" {
+		envelope.Nonce = queryNonce
 	}
 	if envelope.Encrypt == "" || envelope.MsgSignature == "" {
-		return nil, ErrInvalidDingTalkCallback
+		return nil, false, ErrInvalidDingTalkCallback
+	}
+	if enforceReplayWindow {
+		if envelope.TimeStamp == "" || envelope.Nonce == "" {
+			return nil, false, ErrInvalidDingTalkCallback
+		}
+		ts, ok := parseDingTalkCallbackTimestamp(envelope.TimeStamp)
+		if !ok {
+			return nil, false, ErrInvalidDingTalkCallback
+		}
+		delta := now.Sub(ts)
+		if delta < 0 {
+			delta = -delta
+		}
+		if delta > dingTalkCallbackReplayWindow {
+			logger.Warnf(context.Background(), "[dingtalk-directory] callback timestamp outside replay window")
+			return nil, false, ErrInvalidDingTalkCallback
+		}
 	}
 	if !c.verifySignature(envelope) {
 		logger.Warnf(context.Background(), "[dingtalk-directory] callback signature mismatch")
-		return nil, ErrInvalidDingTalkCallback
+		return nil, false, ErrInvalidDingTalkCallback
 	}
 	plaintext, envelopeCorpID, err := c.decrypt(envelope.Encrypt)
 	if err != nil {
-		return nil, ErrInvalidDingTalkCallback
+		return nil, false, ErrInvalidDingTalkCallback
 	}
 	events, err := parseDingTalkEvents(plaintext)
 	if err != nil {
-		return nil, ErrInvalidDingTalkCallback
+		return nil, false, ErrInvalidDingTalkCallback
 	}
-	// corp_id 绑定（配置了才校验）：防止别家企业的合法回调打到本实例。
-	// 明文尾部是钉钉强制写入的 corpId，比事件 JSON 里的可选 CorpId 可信；
-	// 两者若有其一与本企业不符即拒绝。
 	if c.CorpID != "" {
 		if envelopeCorpID != "" && envelopeCorpID != c.CorpID {
 			logger.Warnf(context.Background(),
 				"[dingtalk-directory] callback envelope corp mismatch: got=%s want=%s",
 				envelopeCorpID, c.CorpID)
-			return nil, ErrInvalidDingTalkCallback
+			return nil, false, ErrInvalidDingTalkCallback
 		}
 		for _, ev := range events {
 			if ev.CorpID != "" && ev.CorpID != c.CorpID {
 				logger.Warnf(context.Background(),
 					"[dingtalk-directory] callback event corp mismatch: got=%s want=%s", ev.CorpID, c.CorpID)
-				return nil, ErrInvalidDingTalkCallback
+				return nil, false, ErrInvalidDingTalkCallback
 			}
 		}
 	}
-	return events, nil
+	isCheckURL := len(events) > 0
+	for _, ev := range events {
+		if ev.EventType != "check_url" {
+			isCheckURL = false
+			break
+		}
+	}
+	return events, isCheckURL, nil
+}
+
+// BuildEncryptedAck 生成钉钉开放平台订阅握手与回调要求的标准加密响应体（默认明文 "success"）。
+func (c *DingTalkCallbackConfig) BuildEncryptedAck(msg string, now time.Time) (map[string]string, error) {
+	if c == nil || c.Token == "" || c.AESKey == "" {
+		return nil, ErrInvalidDingTalkCallback
+	}
+	if msg == "" {
+		msg = "success"
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	key, err := base64.StdEncoding.DecodeString(c.AESKey + "=")
+	if err != nil {
+		if key, err = base64.StdEncoding.DecodeString(c.AESKey); err != nil {
+			return nil, err
+		}
+	}
+	if len(key) != 32 {
+		return nil, fmt.Errorf("dingtalk callback: aes key must be 32 bytes, got %d", len(key))
+	}
+	var random16 [16]byte
+	if _, err := io.ReadFull(rand.Reader, random16[:]); err != nil {
+		return nil, err
+	}
+	msgBytes := []byte(msg)
+	corpBytes := []byte(c.CorpID)
+	raw := make([]byte, 0, 16+4+len(msgBytes)+len(corpBytes)+aes.BlockSize)
+	raw = append(raw, random16[:]...)
+	var lenBuf [4]byte
+	binary.BigEndian.PutUint32(lenBuf[:], uint32(len(msgBytes)))
+	raw = append(raw, lenBuf[:]...)
+	raw = append(raw, msgBytes...)
+	raw = append(raw, corpBytes...)
+
+	padLen := aes.BlockSize - (len(raw) % aes.BlockSize)
+	if padLen == 0 {
+		padLen = aes.BlockSize
+	}
+	raw = append(raw, bytes.Repeat([]byte{byte(padLen)}, padLen)...)
+
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	ciphertext := make([]byte, len(raw))
+	cipher.NewCBCEncrypter(block, key[:aes.BlockSize]).CryptBlocks(ciphertext, raw)
+	encStr := base64.StdEncoding.EncodeToString(ciphertext)
+
+	var nonceBytes [8]byte
+	_, _ = io.ReadFull(rand.Reader, nonceBytes[:])
+	nonceStr := fmt.Sprintf("%x", nonceBytes[:])
+	tsStr := strconv.FormatInt(now.UnixMilli(), 10)
+
+	parts := []string{c.Token, tsStr, nonceStr, encStr}
+	sort.Strings(parts)
+	sum := sha1.Sum([]byte(strings.Join(parts, "")))
+	sig := fmt.Sprintf("%x", sum)
+
+	return map[string]string{
+		"msg_signature": sig,
+		"timeStamp":     tsStr,
+		"nonce":         nonceStr,
+		"encrypt":       encStr,
+	}, nil
 }
 
 // verifySignature 计算并恒时比较 msg_signature：

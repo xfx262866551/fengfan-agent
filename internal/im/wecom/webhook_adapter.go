@@ -27,6 +27,7 @@ import (
 	"net/url"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -150,9 +151,23 @@ func (a *WebhookAdapter) Platform() im.Platform {
 
 // VerifyCallback verifies the WeCom callback signature.
 func (a *WebhookAdapter) VerifyCallback(c *gin.Context) error {
-	timestamp := c.Query("timestamp")
-	nonce := c.Query("nonce")
-	msgSignature := c.Query("msg_signature")
+	timestamp := strings.TrimSpace(c.Query("timestamp"))
+	nonce := strings.TrimSpace(c.Query("nonce"))
+	msgSignature := strings.TrimSpace(c.Query("msg_signature"))
+	if timestamp == "" || nonce == "" || msgSignature == "" {
+		return fmt.Errorf("missing WeCom callback signature parameters")
+	}
+	tsSec, err := strconv.ParseInt(timestamp, 10, 64)
+	if err != nil || tsSec <= 0 {
+		return fmt.Errorf("invalid WeCom callback timestamp")
+	}
+	delta := time.Since(time.Unix(tsSec, 0))
+	if delta < 0 {
+		delta = -delta
+	}
+	if delta > 5*time.Minute {
+		return fmt.Errorf("WeCom callback timestamp outside replay window")
+	}
 
 	// For GET requests (URL verification), use echostr
 	// For POST requests (message callback), use request body's Encrypt field

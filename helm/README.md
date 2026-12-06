@@ -29,7 +29,8 @@ helm install weknora ./helm \
   --create-namespace \
   --set secrets.dbPassword=<your-db-password> \
   --set secrets.redisPassword=<your-redis-password> \
-  --set secrets.jwtSecret=<your-jwt-secret>
+  --set secrets.jwtSecret=<your-jwt-secret> \
+  --set secrets.systemAesKey=<your-32-byte-aes-key>
 ```
 
 ## Architecture
@@ -66,7 +67,8 @@ helm install weknora ./helm \
   --create-namespace \
   --set secrets.dbPassword=secure-password \
   --set secrets.redisPassword=secure-password \
-  --set secrets.jwtSecret=$(openssl rand -base64 32)
+  --set secrets.jwtSecret=$(openssl rand -base64 32) \
+  --set secrets.systemAesKey=$(openssl rand -hex 16)
 ```
 
 ### With Ingress
@@ -81,7 +83,8 @@ helm install weknora ./helm \
   --set ingress.tls.secretName=weknora-tls \
   --set secrets.dbPassword=secure-password \
   --set secrets.redisPassword=secure-password \
-  --set secrets.jwtSecret=$(openssl rand -base64 32)
+  --set secrets.jwtSecret=$(openssl rand -base64 32) \
+  --set secrets.systemAesKey=$(openssl rand -hex 16)
 ```
 
 ### With External LLM (Ollama)
@@ -96,7 +99,8 @@ helm install weknora ./helm \
   --set app.extraEnv[1].value=qwen2.5:7b \
   --set secrets.dbPassword=secure-password \
   --set secrets.redisPassword=secure-password \
-  --set secrets.jwtSecret=$(openssl rand -base64 32)
+  --set secrets.jwtSecret=$(openssl rand -base64 32) \
+  --set secrets.systemAesKey=$(openssl rand -hex 16)
 ```
 
 ### Production Installation
@@ -367,6 +371,7 @@ pre-existing Service name does not automatically transfer its ownership to Helm.
 | `secrets.dbName` | Database name | `weknora` |
 | `secrets.redisPassword` | Redis password | `""` (required) |
 | `secrets.jwtSecret` | JWT signing secret | `""` (required) |
+| `secrets.systemAesKey` | 32-byte AES-256 key for credential encryption | `""` (required unless `existingSecret` or cluster Secret exists) |
 | `secrets.existingSecret` | Use existing secret | `""` |
 
 ### Optional Components

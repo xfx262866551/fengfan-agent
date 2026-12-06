@@ -1,6 +1,7 @@
 import { fetchEventSource } from '@microsoft/fetch-event-source'
 import { del, get, post, put } from '@/utils/request'
 import { getApiBaseUrl } from '@/utils/api-base'
+import { refreshAccessTokenShared } from '@/utils/authRefresh'
 import type { ReleaseGateVerdict } from '@/api/eval'
 
 export type WorkflowNodeType =
@@ -307,49 +308,97 @@ export function streamWorkflowRun(
   const controller = new AbortController()
   const baseUrl = getApiBaseUrl()
   const url = `${baseUrl}/api/v1/workflow-runs/${encodeURIComponent(runId)}/stream`
+  let authRefreshed = false
+  let terminalFailure = false
+  let retryAttempt = 0
 
-  const headers: Record<string, string> = {
-    Accept: 'text/event-stream',
-  }
-  const token = localStorage.getItem('weknora_token')
-  if (token) {
-    headers.Authorization = `Bearer ${token}`
-  }
-  const selectedTenantId = localStorage.getItem('weknora_selected_tenant_id')
-  if (selectedTenantId) {
-    headers['X-Tenant-ID'] = selectedTenantId
-  }
+  const connect = (overrideToken?: string) => {
+    if (controller.signal.aborted) return
+    const attemptController = new AbortController()
+    const onOuterAbort = () => attemptController.abort()
+    controller.signal.addEventListener('abort', onOuterAbort, { once: true })
+    let refreshingAuth = false
 
-  void fetchEventSource(url, {
-    method: 'GET',
-    headers,
-    signal: controller.signal,
-    openWhenHidden: true,
-    onmessage(msg) {
-      if (!msg.data) return
-      try {
-        const parsed = JSON.parse(msg.data)
-        if (msg.event === 'snapshot') {
-          handlers.onSnapshot?.(parsed as WorkflowRun)
-        } else {
-          handlers.onEvent?.(parsed as WorkflowRunEvent)
+    const headers: Record<string, string> = {
+      Accept: 'text/event-stream',
+    }
+    const token = overrideToken || localStorage.getItem('weknora_token')
+    if (token) {
+      headers.Authorization = `Bearer ${token}`
+    }
+    const selectedTenantId = localStorage.getItem('weknora_selected_tenant_id')
+    if (selectedTenantId) {
+      headers['X-Tenant-ID'] = selectedTenantId
+    }
+
+    void fetchEventSource(url, {
+      method: 'GET',
+      headers,
+      signal: attemptController.signal,
+      openWhenHidden: true,
+      async onopen(res) {
+        if (res.ok) {
+          retryAttempt = 0
+          return
         }
-      } catch {
-        // Ignore non-JSON keepalive payloads
-      }
-    },
-    onclose() {
-      handlers.onClose?.()
-    },
-    onerror(err) {
-      handlers.onError?.(err)
-      // Do not infinitely retry on auth/404/terminal disconnect
-      throw err
-    },
-  }).catch(() => {
-    // Abort or explicit error handled via callbacks
-  })
+        if (
+          res.status === 401 &&
+          !authRefreshed &&
+          Boolean(localStorage.getItem('weknora_refresh_token'))
+        ) {
+          authRefreshed = true
+          try {
+            const fresh = await refreshAccessTokenShared()
+            if (fresh && !controller.signal.aborted) {
+              refreshingAuth = true
+              attemptController.abort()
+              connect(fresh)
+              return
+            }
+          } catch {
+            // fall through to terminal error
+          }
+        }
+        terminalFailure = res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429
+        throw new Error(`workflow stream HTTP ${res.status}`)
+      },
+      onmessage(msg) {
+        if (!msg.data || refreshingAuth) return
+        try {
+          const parsed = JSON.parse(msg.data)
+          if (msg.event === 'snapshot') {
+            handlers.onSnapshot?.(parsed as WorkflowRun)
+          } else {
+            handlers.onEvent?.(parsed as WorkflowRunEvent)
+          }
+        } catch {
+          // Ignore non-JSON keepalive payloads
+        }
+      },
+      onclose() {
+        if (refreshingAuth || controller.signal.aborted) return
+        handlers.onClose?.()
+      },
+      onerror(err) {
+        if (refreshingAuth) {
+          throw err
+        }
+        if (terminalFailure || controller.signal.aborted) {
+          handlers.onError?.(err)
+          throw err
+        }
+        return Math.min(1000 * 2 ** Math.min(retryAttempt++, 5), 30000)
+      },
+    })
+      .catch(() => {
+        // Abort or explicit error handled via callbacks
+      })
+      .finally(() => {
+        controller.signal.removeEventListener('abort', onOuterAbort)
+      })
+  }
 
+  connect()
   return () => controller.abort()
 }
 

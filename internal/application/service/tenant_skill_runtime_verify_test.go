@@ -26,7 +26,13 @@ func (m runtimeProbeManager) ExecShellCommandWithOptions(
 	command string,
 	_ sandbox.ShellExecOptions,
 ) (*sandbox.ExecuteResult, error) {
-	cmd := exec.Command("/bin/bash", "--noprofile", "--norc", "-c", command)
+	bashBin := "/bin/bash"
+	if _, err := os.Stat(bashBin); err != nil {
+		if lp, lErr := exec.LookPath("bash"); lErr == nil {
+			bashBin = lp
+		}
+	}
+	cmd := exec.Command(bashBin, "--noprofile", "--norc", "-c", command)
 	output, err := cmd.CombinedOutput()
 	code := 0
 	if err != nil {

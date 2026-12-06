@@ -22,6 +22,8 @@ type liveRunMarker struct {
 	requestID          string
 }
 
+const defaultMemoryStreamTTL = 30 * time.Minute
+
 // MemoryStreamManager implements StreamManager using in-memory storage
 type MemoryStreamManager struct {
 	// Map: sessionID -> messageID -> stream data
@@ -29,22 +31,62 @@ type MemoryStreamManager struct {
 	// Map: sessionID -> the run currently generating. Single-process only,
 	// which is exactly why the memory backend is not suitable for a
 	// multi-replica deployment (see stream.NewStreamManager).
-	liveRuns map[string]liveRunMarker
-	mu       sync.RWMutex
+	liveRuns  map[string]liveRunMarker
+	streamTTL time.Duration
+	lastSweep time.Time
+	mu        sync.RWMutex
 }
 
 // NewMemoryStreamManager creates a new in-memory stream manager
 func NewMemoryStreamManager() *MemoryStreamManager {
 	return &MemoryStreamManager{
-		streams:  make(map[string]map[string]*memoryStreamData),
-		liveRuns: make(map[string]liveRunMarker),
+		streams:   make(map[string]map[string]*memoryStreamData),
+		liveRuns:  make(map[string]liveRunMarker),
+		streamTTL: defaultMemoryStreamTTL,
 	}
+}
+
+func (m *MemoryStreamManager) evictExpiredStreamsLocked(now time.Time) {
+	ttl := m.streamTTL
+	if ttl <= 0 {
+		ttl = defaultMemoryStreamTTL
+	}
+	for sid, sessionMap := range m.streams {
+		liveMsgID := ""
+		if live, ok := m.liveRuns[sid]; ok {
+			liveMsgID = live.assistantMessageID
+		}
+		for mid, sd := range sessionMap {
+			if mid == liveMsgID || sd == nil {
+				continue
+			}
+			sd.mu.RLock()
+			expired := now.Sub(sd.lastUpdated) > ttl
+			sd.mu.RUnlock()
+			if expired {
+				delete(sessionMap, mid)
+			}
+		}
+		if len(sessionMap) == 0 && liveMsgID == "" {
+			delete(m.streams, sid)
+		}
+	}
+	m.lastSweep = now
 }
 
 // getOrCreateStream gets or creates stream data
 func (m *MemoryStreamManager) getOrCreateStream(sessionID, messageID string) *memoryStreamData {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+
+	now := time.Now()
+	sweepInterval := m.streamTTL / 2
+	if sweepInterval <= 0 || sweepInterval > time.Minute {
+		sweepInterval = time.Minute
+	}
+	if m.lastSweep.IsZero() || now.Sub(m.lastSweep) >= sweepInterval {
+		m.evictExpiredStreamsLocked(now)
+	}
 
 	if _, exists := m.streams[sessionID]; !exists {
 		m.streams[sessionID] = make(map[string]*memoryStreamData)
@@ -53,7 +95,7 @@ func (m *MemoryStreamManager) getOrCreateStream(sessionID, messageID string) *me
 	if _, exists := m.streams[sessionID][messageID]; !exists {
 		m.streams[sessionID][messageID] = &memoryStreamData{
 			events:      make([]interfaces.StreamEvent, 0),
-			lastUpdated: time.Now(),
+			lastUpdated: now,
 		}
 	}
 
@@ -319,6 +361,7 @@ func (m *MemoryStreamManager) ClearLiveRun(
 	if marker, ok := m.liveRuns[sessionID]; ok && marker.assistantMessageID == assistantMessageID {
 		delete(m.liveRuns, sessionID)
 	}
+	m.evictExpiredStreamsLocked(time.Now())
 	return nil
 }
 

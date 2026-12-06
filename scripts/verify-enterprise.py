@@ -345,7 +345,7 @@ def check_deploy_contract(repo_root: Path, run_compose: bool = True) -> tuple[bo
         errors.append("missing deploy/Caddyfile.example")
     else:
         c_txt = caddy.read_text(encoding="utf-8", errors="replace")
-        for tok in ("/api/*", "/files", "/mcp/*", "/health", "flush_interval -1"):
+        for tok in ("/api/*", "/v1/*", "/files", "/mcp/*", "/health", "flush_interval -1", "not path /embed/*"):
             if tok not in c_txt:
                 errors.append(f"deploy/Caddyfile.example missing route/stream directive: {tok}")
 
@@ -354,9 +354,18 @@ def check_deploy_contract(repo_root: Path, run_compose: bool = True) -> tuple[bo
         errors.append("missing deploy/nginx-ssl.conf.example")
     else:
         n_txt = nginx.read_text(encoding="utf-8", errors="replace")
-        for tok in ("location /api/", "location = /files", "location ^~ /mcp/", "proxy_set_header Upgrade", "proxy_buffering off"):
+        for tok in ("location /api/", "location ^~ /v1/", "location ^~ /embed/", "location = /files", "location ^~ /mcp/", "proxy_set_header Upgrade", "proxy_buffering off"):
             if tok not in n_txt:
                 errors.append(f"deploy/nginx-ssl.conf.example missing route/WS/SSE directive: {tok}")
+
+    fe_nginx = repo_root / "frontend" / "nginx.conf"
+    if not fe_nginx.is_file():
+        errors.append("missing frontend/nginx.conf")
+    else:
+        fn_txt = fe_nginx.read_text(encoding="utf-8", errors="replace")
+        for tok in ("location ^~ /v1/", "location ^~ /embed/"):
+            if tok not in fn_txt:
+                errors.append(f"frontend/nginx.conf missing route directive: {tok}")
 
     if run_compose:
         base_env = os.environ.copy()
@@ -370,17 +379,17 @@ def check_deploy_contract(repo_root: Path, run_compose: bool = True) -> tuple[bo
             (
                 "fengfan_only",
                 {"FENGFAN_VERSION": "v1.0.0-test"},
-                ("fengfan-app:v1.0.0-test", "fengfan-ui:v1.0.0-test", "wechatopenai/weknora-sandbox:latest", "wechatopenai/weknora-docreader:latest"),
+                ("fengfan-app:v1.0.0-test", "fengfan-ui:v1.0.0-test", "fengfan-docreader:v1.0.0-test", "wechatopenai/weknora-sandbox:latest"),
             ),
             (
                 "split",
                 {"FENGFAN_VERSION": "v1.0.0-test", "UPSTREAM_WEKNORA_VERSION": "v0.2.0-up"},
-                ("fengfan-app:v1.0.0-test", "wechatopenai/weknora-sandbox:v0.2.0-up", "wechatopenai/weknora-docreader:v0.2.0-up"),
+                ("fengfan-app:v1.0.0-test", "fengfan-docreader:v1.0.0-test", "wechatopenai/weknora-sandbox:v0.2.0-up"),
             ),
             (
                 "legacy_fallback",
                 {"WEKNORA_VERSION": "v0.1.9-legacy"},
-                ("fengfan-app:latest", "wechatopenai/weknora-sandbox:v0.1.9-legacy", "wechatopenai/weknora-docreader:v0.1.9-legacy"),
+                ("fengfan-app:latest", "fengfan-docreader:latest", "wechatopenai/weknora-sandbox:v0.1.9-legacy"),
             ),
         ]
         for label, extra, expected in cases:
@@ -461,16 +470,16 @@ def main() -> int:
                 ("chunker(-race)", 'go test -tags sqlite_fts5 -race ./internal/infrastructure/chunker -run "TestSplitByHeuristics_ChinesePolicyContextHeader|TestSplitByHeuristics_ChineseOutlineHierarchy" -count=1'),
                 ("reranking(-race)", 'go test -tags sqlite_fts5 -race ./internal/reranking -count=1'),
                 ("container", 'go test -tags sqlite_fts5 ./internal/container -run "TestPostgresDSNBuilderSupportsSSLMode|TestValidateStartupSecurity|TestAutoMigrateStrictFailFast|TestRouterWiring|TestContainerHasZeroAnonymousInterfaceTypeAssertions|TestContainerNarrowTargetsShareSingletonInstances" -count=1'),
-                ("service(-race)", 'go test -tags sqlite_fts5 -race ./internal/application/service -run "TestAuditR1R2Remediation|TestBlockPolicyPrededuct|TestEvalS2|TestEvalReleaseGate|TestAgentWorkflow|TestPromptVersion|TestS1Audit|TestS2AndS4Audit|TestS3Audit|TestAgentServiceMarketingImageLastConcurrentNoRace|TestDemoSeedDisabledInReleaseUnlessExplicitlyEnabled|TestUserServiceJWTSecretRejectedInReleaseMode|TestSQLChecker|TestUpdateConnectionTargetInvalidatesReadOnlyStatus|TestExternalDSDeptAdminWriteForbidden|TestRunQueryResolvesCompanyScopeFromDept|TestDingTalk|TestDocumentWorkflow|TestDeleteStore_Guard|TestCompanyParserEngineOverridesInheritsRootTenant|TestOps|TestResolveScope|TestPoolUsageRecorder|TestEstimateCost|TestEstimatedCost|TestChatRecording|TestChatResolver|TestPreferDefaultPool|TestPoolFor|TestMarketingLiveImageGen|TestCreateKnowledgeBaseBindsDefault|TestCreateKnowledgeBaseKeepsExplicit|TestCreateKnowledgeBaseSkipsEmbedding|TestCreateKnowledgeBaseWithout|TestPromptTemplate|TestExtractPromptTemplate|TestRenderPromptTemplate|TestScenarioCard|TestBudgetQuota|TestSessionApplyBudgetGuard|TestFeedback|TestPromoteToFAQ|TestZeroHitDocs|TestExpiry|TestOrgLifecycle|TestOrgJoinRequestListIncludesApplicantNameAndEmail|TestIMApproval|TestSanitizeHealthError|TestHealthOverview|TestBuildKBDocumentListing|TestDepartmentTenantInheritsCompanyRootSettings|TestKnowledgeBaseService_Embed|TestKnowledgeBaseService_EmptyEmbeddingNeverCached|TestFuseRetrievalResults_MultiTenantCompanyBeatsPersonalNoise|TestPersonalSkill|TestCreatePersonalSkill|TestParsePersonalSkillMarkdown|TestCallerPersonalSkillRows|TestMergePersonalSkills|TestSessionServiceWithPersonalSkillsStoresTheLister|TestUsesWorkspaceModelFallbackCoversCustomAgents|TestResolveAgentVLMModelID|TestCreateAgentVisibility|TestCreateAgentRejectsUnknownVisibility|TestUpdateAgentVisibilityRules|TestEnsureDefaultPersonalKB|TestAppendCompanyVisibleKnowledgeBases|TestListPendingBorrowRequests|TestEntityAlias|TestExpiryPolicy|TestExcludeDrops|TestExcludeNeverDeletes|TestDemoteWeights|TestRemindOnly|TestGroupExpiry|TestDropKnownExpired|TestProcessSearchResultsWires|TestGraphRecall|TestPortal|TestOffice|TestMemberProfile|TestSanitizePresenceTopic|TestDirective|TestPresenceStream|TestPresenceRejectsInvalid|TestSSEDirective|TestComposite|TestIMSSO|TestFeishu|TestWeCom|TestDirectiveDeepLink|TestDirectiveDetailURL|TestIMDirectory|TestInferJobCategory|TestFeishuDirectory|TestWeComDirectory|TestMyTodoAggregator|TestMyTodoDocumentReview|TestPortalManagement|TestOfficeScope|TestSessionPin|TestSessionRename|TestSessionDeleteCannot|TestSessionExportReads|TestListSessionsKindAll|TestSessionKindAll|TestPageContextOffice|TestResolveOfficeStruct|TestIsPageContextSection|TestIsPageContextPage|TestPageContextInTargets|TestPageContextUnknownPage" -count=1'),
+                ("service(-race)", 'go test -tags sqlite_fts5 -race ./internal/application/service -run "TestStageA|TestAuditR1R2Remediation|TestBlockPolicyPrededuct|TestEvalS2|TestEvalReleaseGate|TestAgentWorkflow|TestPromptVersion|TestS1Audit|TestS2AndS4Audit|TestS3Audit|TestAgentServiceMarketingImageLastConcurrentNoRace|TestDemoSeedDisabledInReleaseUnlessExplicitlyEnabled|TestUserServiceJWTSecretRejectedInReleaseMode|TestSQLChecker|TestUpdateConnectionTargetInvalidatesReadOnlyStatus|TestExternalDSDeptAdminWriteForbidden|TestRunQueryResolvesCompanyScopeFromDept|TestDingTalk|TestDocumentWorkflow|TestDeleteStore_Guard|TestCompanyParserEngineOverridesInheritsRootTenant|TestOps|TestResolveScope|TestPoolUsageRecorder|TestEstimateCost|TestEstimatedCost|TestChatRecording|TestChatResolver|TestPreferDefaultPool|TestPoolFor|TestMarketingLiveImageGen|TestCreateKnowledgeBaseBindsDefault|TestCreateKnowledgeBaseKeepsExplicit|TestCreateKnowledgeBaseSkipsEmbedding|TestCreateKnowledgeBaseWithout|TestPromptTemplate|TestExtractPromptTemplate|TestRenderPromptTemplate|TestScenarioCard|TestBudgetQuota|TestSessionApplyBudgetGuard|TestFeedback|TestPromoteToFAQ|TestZeroHitDocs|TestExpiry|TestOrgLifecycle|TestOrgJoinRequestListIncludesApplicantNameAndEmail|TestIMApproval|TestSanitizeHealthError|TestHealthOverview|TestBuildKBDocumentListing|TestDepartmentTenantInheritsCompanyRootSettings|TestKnowledgeBaseService_Embed|TestKnowledgeBaseService_EmptyEmbeddingNeverCached|TestFuseRetrievalResults_MultiTenantCompanyBeatsPersonalNoise|TestPersonalSkill|TestCreatePersonalSkill|TestParsePersonalSkillMarkdown|TestCallerPersonalSkillRows|TestMergePersonalSkills|TestSessionServiceWithPersonalSkillsStoresTheLister|TestUsesWorkspaceModelFallbackCoversCustomAgents|TestResolveAgentVLMModelID|TestCreateAgentVisibility|TestCreateAgentRejectsUnknownVisibility|TestUpdateAgentVisibilityRules|TestEnsureDefaultPersonalKB|TestAppendCompanyVisibleKnowledgeBases|TestListPendingBorrowRequests|TestEntityAlias|TestExpiryPolicy|TestExcludeDrops|TestExcludeNeverDeletes|TestDemoteWeights|TestRemindOnly|TestGroupExpiry|TestDropKnownExpired|TestProcessSearchResultsWires|TestGraphRecall|TestPortal|TestOffice|TestMemberProfile|TestSanitizePresenceTopic|TestDirective|TestPresenceStream|TestPresenceRejectsInvalid|TestSSEDirective|TestComposite|TestIMSSO|TestFeishu|TestWeCom|TestDirectiveDeepLink|TestDirectiveDetailURL|TestIMDirectory|TestInferJobCategory|TestFeishuDirectory|TestWeComDirectory|TestMyTodoAggregator|TestMyTodoDocumentReview|TestPortalManagement|TestOfficeScope|TestSessionPin|TestSessionRename|TestSessionDeleteCannot|TestSessionExportReads|TestListSessionsKindAll|TestSessionKindAll|TestPageContextOffice|TestResolveOfficeStruct|TestIsPageContextSection|TestIsPageContextPage|TestPageContextInTargets|TestPageContextUnknownPage" -count=1'),
                 ("chat_pipeline(-race)", 'go test -tags sqlite_fts5 -race ./internal/application/service/chat_pipeline -run "TestRecording|TestPipelineSkipsSecondUsage|TestPluginQueryUnderstand|TestBuildRewriteCacheKey|TestRAGSystemPromptStaysConstant|TestPrepareMessagesWithModelContextPreservesFAQPriority" -count=1'),
                 # 任务170/A17 返工：internal/mcp 整包 -race。此前 mcp-go 升级破坏
                 # OAuth/Session 语义导致该包 11 组测试失败却不在门禁内，回归被漏测；
                 # 现在整纳入（mcp-go 已回退 v1.1.1，实测 76 组全绿）。
                 ("mcp(-race)", 'go test -tags sqlite_fts5 -race ./internal/mcp/... -count=1'),
                 ("service(skills)", 'go test -tags sqlite_fts5 ./internal/application/service -run "TestUpgradeKeepsThePreviousVersionServingWhileItRuns|TestFailedUpgradeLeavesThePreviousVersionServing|TestFirstInstallServesNothingUntilItIsReady|TestAgentBrowserSkill|TestBuiltin|TestOfficeSkills|TestStage5" -count=1'),
-                ("repository", 'go test -tags sqlite_fts5 -race ./internal/application/repository -run "TestGetPreviousRun|TestKnowledgeBase_VectorStoreID|TestCountByVectorStoreID|TestListModelUsages_KnowledgeBase|TestCountByModelID_KnowledgeBase|TestQuestionModelUsageBlocksDeletionUntilUnbound|TestCreateWikiPageRequiresActiveKnowledgeBase|TestPool|TestEmbeddingPool|TestGetDefaultPool|TestBudgetQuota|TestExpiryRepo|TestZeroHitDocs|TestAuditLogRepositoryDeleteOlderThanForTenants|TestLLMUsageAndOpsStatsCacheTelemetry|TestCountByModelID_CustomAgent|TestListModelUsages_CustomAgent|TestTenantMemberRepositoryUpdateProfile" -count=1'),
-                ("retriever/postgres(-race)", 'go test -tags sqlite_fts5 -race ./internal/application/repository/retriever/postgres -run "TestBuildKeywordsCTE|TestCleanKeywordsQueryForBM25" -count=1'),
-                ("handler", 'go test -tags sqlite_fts5 -race ./internal/handler -run "TestEvalHandler_S2|TestAgentWorkflow|TestAgentPromptVersion|TestOpenAICompat|TestDeploymentCapabilityKeysMatchFrontend|TestBatchDownloadKnowledge|TestPool|TestCheckStorageEngine|TestUpdateTenantKV|TestListParserEngines|TestBudgetQuota|TestSecurityWatermark|TestAuditLogExport|TestIMApprovalCallbackHTTPZeroTrustStatuses|TestHealthOverviewHandlerRBACAndProbe|TestPersonalSkillHandler|TestListSkillsStillListsBuiltinAndPersonalWithoutSandboxConfig|TestCreateAgentHandler|TestUpdateAgentHandler|TestPatchAgentHandler|TestPresenceStream|TestMemberTimeline|TestOfficeConfig|TestTenantMember_UpdateProfile|TestAISeatActivity|TestParseAISeatUserID|TestIMSSO|TestIMSync|TestDingTalkCallback" -count=1'),
+                ("repository", 'go test -tags sqlite_fts5 -race ./internal/application/repository -run "TestStageA|TestGetPreviousRun|TestKnowledgeBase_VectorStoreID|TestCountByVectorStoreID|TestListModelUsages_KnowledgeBase|TestCountByModelID_KnowledgeBase|TestQuestionModelUsageBlocksDeletionUntilUnbound|TestCreateWikiPageRequiresActiveKnowledgeBase|TestPool|TestEmbeddingPool|TestGetDefaultPool|TestBudgetQuota|TestExpiryRepo|TestZeroHitDocs|TestAuditLogRepositoryDeleteOlderThanForTenants|TestLLMUsageAndOpsStatsCacheTelemetry|TestCountByModelID_CustomAgent|TestListModelUsages_CustomAgent|TestTenantMemberRepositoryUpdateProfile" -count=1'),
+                ("retriever/postgres(-race)", 'go test -tags sqlite_fts5 -race ./internal/application/repository/retriever/postgres -run "TestStageA|TestBuildKeywordsCTE|TestCleanKeywordsQueryForBM25" -count=1'),
+                ("handler", 'go test -tags sqlite_fts5 -race ./internal/handler -run "TestEvalHandler_S2|TestAgentWorkflow|TestAgentPromptVersion|TestOpenAICompat|TestDeploymentCapabilityKeysMatchFrontend|TestBatchDownloadKnowledge|TestPool|TestCheckStorageEngine|TestUpdateTenantKV|TestListParserEngines|TestBudgetQuota|TestSecurityWatermark|TestAuditLogExport|TestIMApprovalCallbackHTTPZeroTrustStatuses|TestHealthOverviewHandlerRBACAndProbe|TestPersonalSkillHandler|TestListSkillsStillListsBuiltinAndPersonalWithoutSandboxConfig|TestCreateAgentHandler|TestUpdateAgentHandler|TestPatchAgentHandler|TestPresenceStream|TestMemberTimeline|TestOfficeConfig|TestTenantMember_UpdateProfile|TestAISeatActivity|TestParseAISeatUserID|TestIMSSO|TestIMSync|TestDingTalkCallback|TestWebhookCallback" -count=1'),
                 ("handler/session", 'go test -tags sqlite_fts5 ./internal/handler/session -run "TestParseQARequestClearsClientSummaryModelID|TestUploadTemporaryDocument|TestAttachmentProcessor" -count=1'),
                 ("database", 'go test -tags sqlite_fts5 ./internal/database/... -count=1'),
                 ("types", 'go test -tags sqlite_fts5 ./internal/types -run "TestAgentTypePreset" -count=1'),
@@ -628,6 +637,7 @@ def main() -> int:
             "src/components/office3d/officeStage9.test.ts",
             "src/components/office3d/officeAssetLoader.test.ts",
             "src/views/settings/AssistantSettings.test.ts",
+            "src/utils/stageASecurity.test.ts",
         ]
         for glob_pat in ["AgentStreamDisplay.*.test.*"]:
             for m in sorted((fe_dir / "src" / "views" / "chat" / "components").glob(glob_pat)):

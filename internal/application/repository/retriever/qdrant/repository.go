@@ -284,7 +284,7 @@ func (q *qdrantRepository) Save(ctx context.Context,
 	}
 
 	collectionName := q.getCollectionName(dimension)
-	pointID := uuid.New().String()
+	pointID := qdrantDeterministicPointID(embeddingDB.SourceType, embeddingDB.SourceID, embeddingDB.ChunkID)
 	point := &qdrant.PointStruct{
 		Id:      qdrant.NewID(pointID),
 		Vectors: qdrant.NewVectors(embeddingDB.Embedding...),
@@ -304,6 +304,16 @@ func (q *qdrantRepository) Save(ctx context.Context,
 
 	log.Infof("[Qdrant] Successfully saved index for chunk ID: %s, point ID: %s", embedding.ChunkID, pointID)
 	return nil
+}
+
+// qdrantDeterministicPointID derives an idempotent UUIDv5 from (source_type, source_id)
+// so re-indexing or retry upserts overwrite the same point instead of leaving orphan duplicates.
+func qdrantDeterministicPointID(sourceType int, sourceID, chunkID string) string {
+	seed := fmt.Sprintf("fengfan-qdrant:%d:%s:%s", sourceType, strings.TrimSpace(sourceID), strings.TrimSpace(chunkID))
+	if strings.TrimSpace(sourceID) != "" {
+		seed = fmt.Sprintf("fengfan-qdrant:%d:%s", sourceType, strings.TrimSpace(sourceID))
+	}
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(seed)).String()
 }
 
 // BatchSave stores multiple points in Qdrant using batch upsert
@@ -330,7 +340,7 @@ func (q *qdrantRepository) BatchSave(ctx context.Context,
 
 		dimension := len(embeddingDB.Embedding)
 		point := &qdrant.PointStruct{
-			Id:      qdrant.NewID(uuid.New().String()),
+			Id:      qdrant.NewID(qdrantDeterministicPointID(embeddingDB.SourceType, embeddingDB.SourceID, embeddingDB.ChunkID)),
 			Vectors: qdrant.NewVectors(embeddingDB.Embedding...),
 			Payload: createPayload(embeddingDB),
 		}

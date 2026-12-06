@@ -94,6 +94,7 @@ var sqlForbiddenKeywords = []string{
 	// 现场测试发现 LOAD_FILE / SLEEP / BENCHMARK 全部漏网。
 	"LOAD_FILE", "SLEEP", "BENCHMARK", "PG_SLEEP", "WAITFOR", "DELAY",
 	"UTL_HTTP", "UTL_INADDR", "DBLINK", "COPY", "PG_READ_FILE",
+	"PG_READ_BINARY_FILE", "PG_LS_DIR", "PG_STAT_FILE", "LO_IMPORT", "LO_EXPORT", "SET_CONFIG",
 }
 
 // checkSQL 实现见下。流程：
@@ -266,6 +267,23 @@ func lexSQL(s string) ([]sqlSeg, error) {
 			segs = append(segs, sqlSeg{kind: segString, text: b.String()})
 			i = j
 
+		// PostgreSQL 美元引号字符串：$$...$$ 或 $tag$...$tag$
+		case ch == '$':
+			if tagLen, ok := matchPostgresDollarTag(s[i:]); ok {
+				flushCode()
+				tag := s[i : i+tagLen]
+				end := strings.Index(s[i+tagLen:], tag)
+				if end < 0 {
+					return nil, &SQLCheckError{Rule: "syntax", Detail: "unterminated dollar-quoted string literal"}
+				}
+				total := tagLen + end + tagLen
+				segs = append(segs, sqlSeg{kind: segString, text: s[i : i+total]})
+				i += total
+				continue
+			}
+			cur.WriteByte(ch)
+			i++
+
 		// 双引号 / 反引号 / 方括号标识符
 		case ch == '"' || ch == '`' || ch == '[':
 			flushCode()
@@ -287,6 +305,30 @@ func lexSQL(s string) ([]sqlSeg, error) {
 	}
 	flushCode()
 	return segs, nil
+}
+
+// matchPostgresDollarTag 识别 $$ 或 $[A-Za-z_][A-Za-z0-9_]*$ 标签并返回总长度（避免误吃 $1 占位符）。
+func matchPostgresDollarTag(rem string) (int, bool) {
+	if len(rem) < 2 || rem[0] != '$' {
+		return 0, false
+	}
+	if rem[1] == '$' {
+		return 2, true
+	}
+	first := rem[1]
+	if !((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') || first == '_') {
+		return 0, false
+	}
+	for k := 2; k < len(rem); k++ {
+		c := rem[k]
+		if c == '$' {
+			return k + 1, true
+		}
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_') {
+			return 0, false
+		}
+	}
+	return 0, false
 }
 
 // checkSingleStatement 拒绝多语句。允许末尾有且仅有一个分号。

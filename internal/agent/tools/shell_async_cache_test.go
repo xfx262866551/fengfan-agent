@@ -66,6 +66,9 @@ func (s *inlineCacheShell) SubmitShellJob(
 }
 
 func TestShellExecAsyncInlineResultInvalidatesReadCache(t *testing.T) {
+	if _, err := os.Stat("/bin/bash"); err != nil {
+		t.Skip("POSIX /bin/bash required for inline shell job test")
+	}
 	for _, exitCode := range []string{"0", "3"} {
 		t.Run("exit_"+exitCode, func(t *testing.T) {
 			root := t.TempDir()

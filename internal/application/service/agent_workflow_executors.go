@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/agent/tools"
@@ -17,6 +18,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/Tencent/WeKnora/internal/utils"
+	"github.com/google/uuid"
 )
 
 const (
@@ -109,16 +111,17 @@ func (s *AgentWorkflowService) execTriggerNode(
 
 func (s *AgentWorkflowService) resolveChatModel(
 	ctx context.Context, requestedID string,
-) (chat.Chat, string, error) {
+) (chat.Chat, string, context.Context, func(), error) {
+	noopRelease := func() {}
 	if s.modelService == nil {
-		return nil, "", errors.New("model service is not configured")
+		return nil, "", ctx, noopRelease, errors.New("model service is not configured")
 	}
 
 	modelID := strings.TrimSpace(requestedID)
 	if modelID == "" {
 		models, err := s.modelService.ListModels(ctx)
 		if err != nil {
-			return nil, "", fmt.Errorf("list models: %w", err)
+			return nil, "", ctx, noopRelease, fmt.Errorf("list models: %w", err)
 		}
 		var fallbackID string
 		for _, m := range models {
@@ -138,20 +141,33 @@ func (s *AgentWorkflowService) resolveChatModel(
 		}
 	}
 	if modelID == "" {
-		return nil, "", errors.New("no chat model available; please configure a default chat model first")
+		return nil, "", ctx, noopRelease, errors.New("no chat model available; please configure a default chat model first")
+	}
+
+	// Ensure a unique RequestID exists before budget evaluation so both RecordUsageDelta
+	// and defer ReleaseInflight() share the same reservation handle without leaking 600s TTL.
+	if reqID, _ := ctx.Value(types.RequestIDContextKey).(string); strings.TrimSpace(reqID) == "" {
+		ctx = context.WithValue(ctx, types.RequestIDContextKey, "wf-"+uuid.New().String())
 	}
 
 	// GAP-1: 预算守卫——若上层尚未评估配额，单次评估并写入 WithBudgetDecision，避免 GetChatModel 二次扣减并保留 100% 降级池策略。
 	var localDec *types.BudgetDecision
+	releaseFn := noopRelease
 	if s.budgetService != nil && types.BudgetDecisionFromContext(ctx) == nil {
 		caller := types.CallerFromContext(ctx)
 		if caller.UserID != "" && caller.TenantID != 0 {
 			if dec, err := s.budgetService.Evaluate(ctx, caller); err == nil && dec != nil {
 				ctx = types.WithBudgetDecision(ctx, dec)
 				if dec.Blocked {
-					return nil, "", fmt.Errorf("budget blocked: %s", dec.Message)
+					return nil, "", ctx, noopRelease, fmt.Errorf("budget blocked: %s", dec.Message)
 				}
 				localDec = dec
+				var once sync.Once
+				releaseFn = func() {
+					once.Do(func() {
+						localDec.ReleaseInflight()
+					})
+				}
 				if dec.DowngradePoolID != "" && !types.IsPoolRef(modelID) {
 					modelID = types.PoolRefPrefix + dec.DowngradePoolID
 				}
@@ -162,10 +178,10 @@ func (s *AgentWorkflowService) resolveChatModel(
 	chatCtx := types.WithChatMetering(types.EnsureUsageScene(ctx, types.SceneWorkflow))
 	m, err := s.modelService.GetChatModel(chatCtx, modelID)
 	if err != nil {
-		localDec.ReleaseInflight()
-		return nil, "", fmt.Errorf("load chat model %q: %w", modelID, err)
+		releaseFn()
+		return nil, "", ctx, noopRelease, fmt.Errorf("load chat model %q: %w", modelID, err)
 	}
-	return m, modelID, nil
+	return m, modelID, chatCtx, releaseFn, nil
 }
 
 func (s *AgentWorkflowService) execLLMNode(
@@ -197,10 +213,11 @@ func (s *AgentWorkflowService) execLLMNode(
 		"json_mode":     jsonMode,
 	}
 
-	model, resolvedID, err := s.resolveChatModel(ctx, modelID)
+	model, resolvedID, chatCtx, releaseBudget, err := s.resolveChatModel(ctx, modelID)
 	if err != nil {
 		return nodeIn, nil, err
 	}
+	defer releaseBudget()
 	var messages []chat.Message
 	if strings.TrimSpace(sysPrompt) != "" {
 		messages = append(messages, chat.Message{Role: "system", Content: sysPrompt})
@@ -211,7 +228,6 @@ func (s *AgentWorkflowService) execLLMNode(
 	if maxTokens > 0 {
 		opts.MaxTokens = maxTokens
 	}
-	chatCtx := types.WithChatMetering(types.EnsureUsageScene(ctx, types.SceneWorkflow))
 	resp, err := model.Chat(chatCtx, messages, opts)
 	if err != nil {
 		return nodeIn, nil, fmt.Errorf("llm chat failed: %w", err)
@@ -351,8 +367,9 @@ func (s *AgentWorkflowService) execExternalDBNode(
 	// Ensure a chat model ID is present in ctx for TenantLLMSQLGenerator when configured.
 	runCtx := ctx
 	if _, ok := runCtx.Value(types.ChatModelIDContextKey).(string); !ok && s.modelService != nil {
-		if _, resolvedID, err := s.resolveChatModel(ctx, getConfigString(cfg, "model_id", "")); err == nil {
-			runCtx = context.WithValue(runCtx, types.ChatModelIDContextKey, resolvedID)
+		if _, resolvedID, modelCtx, releaseBudget, err := s.resolveChatModel(ctx, getConfigString(cfg, "model_id", "")); err == nil {
+			defer releaseBudget()
+			runCtx = context.WithValue(modelCtx, types.ChatModelIDContextKey, resolvedID)
 		}
 	}
 
@@ -763,10 +780,11 @@ func (s *AgentWorkflowService) execSubAgentNode(
 		}
 	}
 
-	model, resolvedModelID, err := s.resolveChatModel(ctx, agentDef.Config.ModelID)
+	model, resolvedModelID, baseChatCtx, releaseBudget, err := s.resolveChatModel(ctx, agentDef.Config.ModelID)
 	if err != nil {
 		return nodeIn, nil, err
 	}
+	defer releaseBudget()
 
 	sysPrompt := strings.TrimSpace(agentDef.Config.SystemPrompt)
 
@@ -789,7 +807,7 @@ func (s *AgentWorkflowService) execSubAgentNode(
 		userMsg = fmt.Sprintf("参考知识片段：\n%s\n\n任务：%s", strings.Join(kbContext, "\n"), prompt)
 	}
 
-	chatCtx := types.WithChatMetering(types.WithUsageAgent(types.EnsureUsageScene(ctx, types.SceneWorkflow), agentDef.ID, agentDef.Name))
+	chatCtx := types.WithChatMetering(types.WithUsageAgent(types.EnsureUsageScene(baseChatCtx, types.SceneWorkflow), agentDef.ID, agentDef.Name))
 	resp, err := model.Chat(chatCtx, []chat.Message{
 		{Role: "system", Content: sysPrompt},
 		{Role: "user", Content: userMsg},

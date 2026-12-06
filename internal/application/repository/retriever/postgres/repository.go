@@ -297,10 +297,10 @@ func (g *pgRepository) KeywordsRetrieve(ctx context.Context,
 	// 见 buildKeywordsCTEQuery（实测分数与不带 NOT 时完全一致）。
 	// 无排除时保持原单层查询，不付任何额外代价。
 	var embeddingDBList []pgVectorWithScore
-	if exclusion := generatedQuestionExclusionClause(params.ExcludeGeneratedQuestionKBIDs); exclusion != nil {
+	if exclusion := buildKeywordExclusionClause(params); exclusion != nil {
 		expr, ok := exclusion.(clause.Expr)
 		if !ok {
-			return nil, fmt.Errorf("unexpected generated-question exclusion clause type %T", exclusion)
+			return nil, fmt.Errorf("unexpected keyword exclusion clause type %T", exclusion)
 		}
 		querySQL, queryArgs := buildKeywordsCTEQuery(params, scoreFunction, expr)
 		err = g.db.WithContext(ctx).Raw(querySQL, queryArgs...).Scan(&embeddingDBList).Error
@@ -445,6 +445,24 @@ func (g *pgRepository) VectorRetrieve(ctx context.Context,
 			strings.Join(placeholders, ", "),
 			types.GeneratedQuestionRowPredicate(""),
 		))
+	}
+	if len(params.ExcludeKnowledgeIDs) > 0 {
+		placeholders := make([]string, len(params.ExcludeKnowledgeIDs))
+		paramStart := len(allVars) + 1
+		for i, id := range params.ExcludeKnowledgeIDs {
+			placeholders[i] = fmt.Sprintf("$%d", paramStart+i)
+			allVars = append(allVars, id)
+		}
+		whereParts = append(whereParts, fmt.Sprintf("knowledge_id NOT IN (%s)", strings.Join(placeholders, ", ")))
+	}
+	if len(params.ExcludeChunkIDs) > 0 {
+		placeholders := make([]string, len(params.ExcludeChunkIDs))
+		paramStart := len(allVars) + 1
+		for i, id := range params.ExcludeChunkIDs {
+			placeholders[i] = fmt.Sprintf("$%d", paramStart+i)
+			allVars = append(allVars, id)
+		}
+		whereParts = append(whereParts, fmt.Sprintf("chunk_id NOT IN (%s)", strings.Join(placeholders, ", ")))
 	}
 
 	// Build WHERE clause string
@@ -838,6 +856,41 @@ func generatedQuestionExclusionClause(kbIDs []string) clause.Expression {
 			strings.Join(placeholders, ", "),
 			types.GeneratedQuestionRowPredicate(""),
 		),
+		Vars: vars,
+	}
+}
+
+func buildKeywordExclusionClause(params types.RetrieveParams) clause.Expression {
+	var sqlParts []string
+	var vars []interface{}
+
+	if gen := generatedQuestionExclusionClause(params.ExcludeGeneratedQuestionKBIDs); gen != nil {
+		if expr, ok := gen.(clause.Expr); ok {
+			sqlParts = append(sqlParts, expr.SQL)
+			vars = append(vars, expr.Vars...)
+		}
+	}
+	if len(params.ExcludeKnowledgeIDs) > 0 {
+		placeholders := make([]string, len(params.ExcludeKnowledgeIDs))
+		for i, id := range params.ExcludeKnowledgeIDs {
+			placeholders[i] = "?"
+			vars = append(vars, id)
+		}
+		sqlParts = append(sqlParts, fmt.Sprintf("knowledge_id NOT IN (%s)", strings.Join(placeholders, ", ")))
+	}
+	if len(params.ExcludeChunkIDs) > 0 {
+		placeholders := make([]string, len(params.ExcludeChunkIDs))
+		for i, id := range params.ExcludeChunkIDs {
+			placeholders[i] = "?"
+			vars = append(vars, id)
+		}
+		sqlParts = append(sqlParts, fmt.Sprintf("chunk_id NOT IN (%s)", strings.Join(placeholders, ", ")))
+	}
+	if len(sqlParts) == 0 {
+		return nil
+	}
+	return clause.Expr{
+		SQL:  strings.Join(sqlParts, " AND "),
 		Vars: vars,
 	}
 }

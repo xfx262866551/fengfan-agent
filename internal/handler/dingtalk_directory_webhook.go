@@ -3,6 +3,8 @@ package handler
 import (
 	"io"
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/gin-gonic/gin"
@@ -48,18 +50,32 @@ func (h *DingTalkDirectoryWebhookHandler) Callback(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false})
 		return
 	}
-	events, err := h.config.VerifyAndDecrypt(body)
+	querySig := strings.TrimSpace(c.Query("signature"))
+	if querySig == "" {
+		querySig = strings.TrimSpace(c.Query("msg_signature"))
+	}
+	queryTS := strings.TrimSpace(c.Query("timestamp"))
+	if queryTS == "" {
+		queryTS = strings.TrimSpace(c.Query("timeStamp"))
+	}
+	queryNonce := strings.TrimSpace(c.Query("nonce"))
+
+	now := time.Now()
+	_, isCheckURL, err := h.config.VerifyAndDecryptRequest(querySig, queryTS, queryNonce, body, now)
 	if err != nil {
 		// 不区分"签名错/解密失败/格式错"，避免回调地址被探测。
 		c.JSON(http.StatusUnauthorized, gin.H{"success": false})
 		return
 	}
-	if h.debouncer != nil {
+	if !isCheckURL && h.debouncer != nil {
 		h.debouncer.Trigger(c.Request.Context())
 	}
-	c.JSON(http.StatusOK, gin.H{
-		"success":      true,
-		"events":       len(events),
-		"reconcile_in": "debounce window",
-	})
+	ack, ackErr := h.config.BuildEncryptedAck("success", now)
+	if ackErr != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false})
+		return
+	}
+	// 严格按钉钉事件订阅协议仅返回 4 个字符串键（msg_signature / timeStamp / nonce / encrypt），
+	// 防止网关将额外布尔或数值字段按 Map<String,String> 反序列化时报错。
+	c.JSON(http.StatusOK, ack)
 }

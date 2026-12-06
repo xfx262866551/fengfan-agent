@@ -12,6 +12,8 @@ import { BUILTIN_QUICK_ANSWER_ID } from '@/api/agent'
 import { useChatResourcesStore } from '@/stores/chatResources'
 import { useEditorResourcesStore } from '@/stores/editorResources'
 import { useOrganizationStore } from '@/stores/organization'
+import { useOfficeCollaborationStore } from '@/stores/officeCollaboration'
+import { useChatCanvasStore } from '@/stores/chatCanvas'
 import { createSequencedRefresh } from '@/stores/sequencedRefresh'
 import { invalidateAuthRefresh } from '@/utils/authRefresh'
 import { resetWatermarkState } from '@/composables/useWatermark'
@@ -21,6 +23,8 @@ function clearSessionResourceCaches() {
   useChatResourcesStore().invalidate()
   useEditorResourcesStore().invalidate()
   useOrganizationStore().clearState()
+  useOfficeCollaborationStore().resetState()
+  useChatCanvasStore().clear()
   resetWatermarkState()
 }
 

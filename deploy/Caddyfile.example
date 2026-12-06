@@ -19,13 +19,14 @@ ai.your-company.com {
         max_size 256MB
     }
 
-    # 安全响应头
+    # 安全响应头（非 /embed/* 路径附加 X-Frame-Options: SAMEORIGIN，/embed/* 交由 frontend 容器按白名单下发 CSP frame-ancestors）
     header {
         Strict-Transport-Security "max-age=63072000; includeSubDomains"
         X-Content-Type-Options "nosniff"
-        X-Frame-Options "SAMEORIGIN"
         Referrer-Policy "strict-origin-when-cross-origin"
     }
+    @non_embed not path /embed/* /weknora-widget.js
+    header @non_embed X-Frame-Options "SAMEORIGIN"
 
     # 前端 Vite 带哈希静态资源长期强缓存（仅限 /assets/*，防止误缓存业务接口或用户图片路径）
     @hashed_assets path_regexp ^/assets/.*\.(js|css|woff2?|ttf|svg|png|jpg|jpeg|gif|ico|webp)$
@@ -35,8 +36,8 @@ ai.your-company.com {
     @blocked_internal path /api/v1/local-browser/internal
     respond @blocked_internal 404
 
-    # 后端 API、文件代理、MCP、短链与健康检查直通 app 容器（关闭缓冲以支持 SSE 流式问答）
-    @backend_paths path /api/* /r/* /files /mcp/* /health
+    # 后端 API、OpenAI 兼容 /v1/*、文件代理、MCP、短链与健康检查直通 app 容器（关闭缓冲以支持 SSE 流式问答）
+    @backend_paths path /api/* /v1/* /r/* /files /mcp/* /health
     handle @backend_paths {
         reverse_proxy 127.0.0.1:8080 {
             flush_interval -1

@@ -435,7 +435,8 @@ ingress:
 #   helm install weknora ./helm \
 #     --set secrets.dbPassword=<secure-password> \
 #     --set secrets.redisPassword=<secure-password> \
-#     --set secrets.jwtSecret=<secure-random-string>
+#     --set secrets.jwtSecret=<secure-random-string> \
+#     --set secrets.systemAesKey=<32-byte-aes-key>
 #
 secrets:
   # -- Database username
@@ -450,19 +451,13 @@ secrets:
   redisPassword: ""
   # -- JWT signing secret (REQUIRED: change in production)
   jwtSecret: ""
-  # -- System AES-256 key for database field encryption (must be exactly 32 bytes).
+  # -- System AES-256 key for database field encryption (REQUIRED on fresh install when existingSecret is unset; must be exactly 32 bytes).
   # Encrypts: tenants.api_key, model API keys, vector store credentials,
-  # web search provider keys, WeKnoraCloud.AppSecret.
-  # STRONGLY RECOMMENDED to set this explicitly in production. If left empty, a
-  # random 32-char value is generated on first install and reused on subsequent
-  # `helm upgrade` via Secret lookup. However, if the Secret is ever
-  # deleted/recreated (e.g. namespace recreated, GitOps prune, cluster rebuilt)
-  # a new random value will be generated and any data encrypted with the old
-  # key becomes UNRECOVERABLE (the UI will display ciphertext like "enc:v1:..."
-  # instead of plaintext).
-  # NOTE: TENANT_AES_KEY is deprecated since v0.4.0 — encryption now uses
-  # SYSTEM_AES_KEY exclusively. The Go app no longer reads TENANT_AES_KEY and
-  # it has been removed from the Secret.
+  # web search provider keys, MCP OAuth tokens/secrets, WeKnoraCloud.AppSecret.
+  # On `helm upgrade`, if left empty and an existing Secret already contains SYSTEM_AES_KEY,
+  # the existing 32-byte key is preserved via cluster lookup; offline `helm template` / GitOps
+  # renders require setting `secrets.systemAesKey` or `secrets.existingSecret` explicitly so
+  # SYSTEM_AES_KEY is never rotated randomly across syncs.
   systemAesKey: ""
 
   # -- Use existing secret instead of creating one

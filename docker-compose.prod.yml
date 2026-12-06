@@ -41,6 +41,10 @@ services:
       - MINIO_ACCESS_KEY_ID=${MINIO_ACCESS_KEY_ID:-}
       - MINIO_SECRET_ACCESS_KEY=${MINIO_SECRET_ACCESS_KEY:-}
 
+  docreader:
+    image: fengfan-docreader:${FENGFAN_VERSION:-latest}
+    pull_policy: build
+
   minio:
     ports: !override
       - "${MINIO_BIND:-127.0.0.1}:${MINIO_PORT:-9000}:9000"

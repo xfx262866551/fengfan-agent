@@ -63,7 +63,38 @@ func (r *fakeTenantMemberRepo) Get(ctx context.Context, userID string, tenantID 
 		return nil, r.failGet
 	}
 	for _, e := range r.rows {
+		if e.UserID == userID && e.TenantID == tenantID && !e.DeletedAt.Valid &&
+			(e.Status == "" || e.Status == types.TenantMemberStatusActive) {
+			cp := *e
+			return &cp, nil
+		}
+	}
+	return nil, nil
+}
+
+func (r *fakeTenantMemberRepo) GetAnyStatus(ctx context.Context, userID string, tenantID uint64) (*types.TenantMember, error) {
+	if r.failGet != nil {
+		return nil, r.failGet
+	}
+	for _, e := range r.rows {
 		if e.UserID == userID && e.TenantID == tenantID && !e.DeletedAt.Valid {
+			cp := *e
+			return &cp, nil
+		}
+	}
+	return nil, nil
+}
+
+func (r *fakeTenantMemberRepo) Reactivate(
+	ctx context.Context, userID string, tenantID uint64, role types.TenantRole, invitedBy *string,
+) (*types.TenantMember, error) {
+	for _, e := range r.rows {
+		if e.UserID == userID && e.TenantID == tenantID {
+			e.Role = role
+			e.Status = types.TenantMemberStatusActive
+			e.DeletedAt = gorm.DeletedAt{}
+			e.InvitedBy = invitedBy
+			e.JoinedAt = time.Now()
 			cp := *e
 			return &cp, nil
 		}

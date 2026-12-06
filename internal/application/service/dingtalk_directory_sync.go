@@ -499,21 +499,38 @@ func (s *dingTalkDirectorySync) ensureTenantMembership(
 	tx *gorm.DB, tenantID uint64, userID string, leader bool,
 ) (added bool, changed bool, err error) {
 	var member types.TenantMember
-	err = tx.Where("user_id = ? AND tenant_id = ?", userID, tenantID).First(&member).Error
+	err = tx.Unscoped().Where("user_id = ? AND tenant_id = ?", userID, tenantID).Order("id DESC").First(&member).Error
 	if err == nil {
-		// owner 是治理角色，同步永不改写（含 admin→owner 的"提升"也不做：
-		// 那同样是对既有治理结构的越权改动）。
+		wasInactive := member.DeletedAt.Valid || member.Status != types.TenantMemberStatusActive
+		// owner 是治理角色，同步永不改写角色本身，但若曾被软删或置为非活跃则必须恢复 active。
 		if member.Role == types.TenantRoleOwner {
+			if wasInactive {
+				if err := tx.Unscoped().Model(&types.TenantMember{}).Where("id = ?", member.ID).Updates(map[string]any{
+					"status":     types.TenantMemberStatusActive,
+					"deleted_at": nil,
+					"updated_at": time.Now().UTC(),
+				}).Error; err != nil {
+					return false, false, err
+				}
+				return true, false, nil
+			}
 			return false, false, nil
 		}
 		want := types.TenantRoleContributor
 		if leader {
 			want = types.TenantRoleAdmin
 		}
-		if member.Role != want {
-			member.Role = want
-			if err := tx.Save(&member).Error; err != nil {
+		if wasInactive || member.Role != want {
+			if err := tx.Unscoped().Model(&types.TenantMember{}).Where("id = ?", member.ID).Updates(map[string]any{
+				"role":       want,
+				"status":     types.TenantMemberStatusActive,
+				"deleted_at": nil,
+				"updated_at": time.Now().UTC(),
+			}).Error; err != nil {
 				return false, false, err
+			}
+			if wasInactive {
+				return true, false, nil
 			}
 			return false, true, nil
 		}
@@ -524,7 +541,7 @@ func (s *dingTalkDirectorySync) ensureTenantMembership(
 	}
 	member = types.TenantMember{
 		UserID: userID, TenantID: tenantID,
-		Role: types.TenantRoleContributor, Status: "active",
+		Role: types.TenantRoleContributor, Status: types.TenantMemberStatusActive,
 	}
 	if leader {
 		member.Role = types.TenantRoleAdmin

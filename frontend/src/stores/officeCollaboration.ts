@@ -27,6 +27,7 @@ import {
   type SupervisorDirective,
 } from '@/api/officeCollaboration'
 import { getApiBaseUrl } from '@/utils/api-base'
+import { refreshAccessTokenShared } from '@/utils/authRefresh'
 import { generateRandomString } from '@/utils'
 import i18n from '@/i18n'
 
@@ -347,6 +348,8 @@ export const useOfficeCollaborationStore = defineStore('officeCollaboration', ()
     streaming.value = true
     terminalStreamFailure = false
     const generation = ++streamGeneration
+    let reconnectAttempt = 0
+    let authRefreshAttempted = false
     const isCurrentStream = () =>
       generation === streamGeneration && streamAbort === controller && !controller.signal.aborted
 
@@ -365,16 +368,31 @@ export const useOfficeCollaborationStore = defineStore('officeCollaboration', ()
       onopen: async (response) => {
         if (!isCurrentStream()) return
         if (response.ok) {
+          reconnectAttempt = 0
           streaming.value = true
           return
         }
         streaming.value = false
-        // 任务191/A102 定点返工（P1-2 残留）：409 TENANT_REQUIRED 也是终态。
-        //
-        // 无有效租户（未加入任何空间）时后端对 /office/stream 回 409，而旧
-        // 实现只把 401/403 当终态，于是 fetchEventSource 每 2 秒重连一次，
-        // 在服务端打出无穷的 409 噪声。409 与其他 4xx（除 408/429）都不该
-        // 靠重试自愈——参数/身份问题重试一百次也还是错的。
+        // 任务213/A119：若持有 refresh_token 且尚未刷新重试，遇到 401 自动尝试单飞刷新后重连；
+        // 无 refresh_token 或刷新失败则标为终态，绝不死循环重试。
+        if (
+          response.status === 401 &&
+          !authRefreshAttempted &&
+          Boolean(localStorage.getItem('weknora_refresh_token'))
+        ) {
+          authRefreshAttempted = true
+          try {
+            const refreshed = await refreshAccessTokenShared()
+            if (refreshed && isCurrentStream()) {
+              controller.abort()
+              streamAbort = null
+              startStream(numeric, numericDeptTenantId)
+              return
+            }
+          } catch {
+            // fall through to terminal failure
+          }
+        }
         if (response.status >= 400 && response.status < 500 &&
             response.status !== 408 && response.status !== 429) {
           terminalStreamFailure = true
@@ -413,7 +431,7 @@ export const useOfficeCollaborationStore = defineStore('officeCollaboration', ()
         if (!isCurrentStream()) return
         // 服务端主动收尾（最长存活 30 分钟）——按设计重连。
         streaming.value = false
-        scheduleReconnect(numeric, numericDeptTenantId, generation)
+        scheduleReconnect(numeric, numericDeptTenantId, generation, reconnectAttempt++)
       },
       onerror() {
         if (!isCurrentStream()) return undefined
@@ -421,27 +439,38 @@ export const useOfficeCollaborationStore = defineStore('officeCollaboration', ()
         if (terminalStreamFailure) {
           throw new Error('office stream terminated after authentication or permission failure')
         }
-        // 非致命错误由 fetchEventSource 自己指数退避重连。
-        return undefined
+        // 显式返回带上限指数退避毫秒数（覆盖 fetchEventSource 默认固定 1000ms 重试）。
+        return Math.min(5000 * 2 ** Math.min(reconnectAttempt++, 3), 30000)
       },
     }).catch(() => {
       if (!isCurrentStream()) return
       streaming.value = false
       if (!terminalStreamFailure) {
-        scheduleReconnect(numeric, numericDeptTenantId, generation)
+        scheduleReconnect(numeric, numericDeptTenantId, generation, reconnectAttempt++)
       }
     })
   }
 
-  function scheduleReconnect(tenantId: number, deptTenantId: number, generation: number) {
+  function scheduleReconnect(tenantId: number, deptTenantId: number, generation: number, attempt = 0) {
     if (restartTimer !== null || terminalStreamFailure) return
     if (!streamAbort || generation !== streamGeneration) return
+    const delayMs = Math.min(5000 * 2 ** Math.max(0, Math.min(attempt, 3)), 30000)
     restartTimer = window.setTimeout(() => {
       restartTimer = null
       if (terminalStreamFailure || generation !== streamGeneration || !streamAbort) return
       streamAbort = null
       startStream(tenantId, deptTenantId)
-    }, 5000)
+    }, delayMs)
+  }
+
+  function resetState() {
+    stopStream()
+    snapshot.value = null
+    loading.value = false
+    lastError.value = ''
+    deptTenantId.value = 0
+    beacons.value = []
+    lastUpdatedAt.value = ''
   }
 
   function stopStream() {
@@ -584,6 +613,7 @@ export const useOfficeCollaborationStore = defineStore('officeCollaboration', ()
     consumeBeacon,
     startStream,
     stopStream,
+    resetState,
     sendDirective,
     loadInbox,
     searchDirectives,

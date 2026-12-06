@@ -93,28 +93,49 @@ func (v *externalDBReadOnlyVerifier) Verify(
 func checkMySQLGrants(ctx context.Context, db *sql.DB, res *ReadOnlyCheckResult) bool {
 	rows, err := db.QueryContext(ctx, "SHOW GRANTS FOR CURRENT_USER()")
 	if err != nil {
-		// 查不到就不作为拒绝依据（有些托管库限制该语句）。
-		res.Evidence = append(res.Evidence, "mysql: SHOW GRANTS unavailable, skipped")
+		// 任务212/A118：SHOW GRANTS 不可用时禁止盲目放行（fail-open），必须回退校验实例/会话级只读开关。
+		var globalRO, superRO, txRO int
+		roErr := db.QueryRowContext(ctx,
+			"SELECT COALESCE(@@global.read_only, 0), COALESCE(@@global.super_read_only, 0), COALESCE(@@session.tx_read_only, @@session.transaction_read_only, 0)",
+		).Scan(&globalRO, &superRO, &txRO)
+		if roErr != nil {
+			// 兼容 MySQL 8.0 移除了 tx_read_only 的情况再探一次 transaction_read_only
+			roErr = db.QueryRowContext(ctx,
+				"SELECT COALESCE(@@global.read_only, 0), COALESCE(@@global.super_read_only, 0), COALESCE(@@session.transaction_read_only, 0)",
+			).Scan(&globalRO, &superRO, &txRO)
+		}
+		if roErr != nil || (globalRO == 0 && superRO == 0 && txRO == 0) {
+			res.ReadOnly = false
+			res.Reason = "mysql: SHOW GRANTS unavailable and server/session is not read-only (fail-closed)"
+			res.Evidence = append(res.Evidence, "mysql: SHOW GRANTS failed and read_only=0")
+			return false
+		}
+		res.Evidence = append(res.Evidence, "mysql: SHOW GRANTS unavailable, verified server/session read_only=1")
 		return true
 	}
 	defer rows.Close()
 
-	// 写权限关键字。ALL PRIVILEGES 也含写权限。
+	// 写权限与存储过程执行关键字。ALL PRIVILEGES 也含写权限。
 	writePrivs := []string{
 		"INSERT", "UPDATE", "DELETE", "DROP", "ALTER", "CREATE",
-		"TRUNCATE", "GRANT OPTION", "ALL PRIVILEGES", "SUPER", "FILE",
+		"TRUNCATE", "EXECUTE", "GRANT OPTION", "ALL PRIVILEGES", "SUPER", "FILE",
 	}
 	var grants []string
 	for rows.Next() {
 		var g string
 		if err := rows.Scan(&g); err != nil {
-			continue
+			res.ReadOnly = false
+			res.Reason = "mysql: SHOW GRANTS scan failed (fail-closed)"
+			res.Evidence = append(res.Evidence, "mysql: SHOW GRANTS scan error: "+err.Error())
+			return false
 		}
 		grants = append(grants, g)
 	}
 	if err := rows.Err(); err != nil {
-		res.Evidence = append(res.Evidence, "mysql: SHOW GRANTS read error, skipped")
-		return true
+		res.ReadOnly = false
+		res.Reason = "mysql: SHOW GRANTS read error (fail-closed)"
+		res.Evidence = append(res.Evidence, "mysql: SHOW GRANTS rows error: "+err.Error())
+		return false
 	}
 
 	combined := strings.ToUpper(strings.Join(grants, " "))
@@ -197,27 +218,57 @@ func checkPostgresPrivileges(ctx context.Context, db *sql.DB, res *ReadOnlyCheck
 		}
 	}
 
-	// 找出当前用户可见的普通/分区表，带 schema 限定（任务111：非 public
-	// schema 的表此前会因表名歧义在探测时报错并被跳过）。
+	// 任务212/A118：移除 LIMIT 50 抽样盲区，单条 SQL 基于 c.oid 与 schema USAGE
+	// 全表评估 INSERT/UPDATE/DELETE/TRUNCATE 写权限（O(1) 往返，第 51+ 张表零遗漏）。
 	const q = `
-		SELECT quote_ident(n.nspname) || '.' || quote_ident(c.relname)
+		SELECT
+			quote_ident(n.nspname) || '.' || quote_ident(c.relname) AS full_name,
+			has_namespace_privilege(current_user, n.oid, 'USAGE') AND has_table_privilege(current_user, c.oid, 'INSERT') AS can_insert,
+			has_namespace_privilege(current_user, n.oid, 'USAGE') AND has_table_privilege(current_user, c.oid, 'UPDATE') AS can_update,
+			has_namespace_privilege(current_user, n.oid, 'USAGE') AND has_table_privilege(current_user, c.oid, 'DELETE') AS can_delete,
+			has_namespace_privilege(current_user, n.oid, 'USAGE') AND has_table_privilege(current_user, c.oid, 'TRUNCATE') AS can_truncate
 		FROM pg_class c
 		JOIN pg_namespace n ON n.oid = c.relnamespace
 		WHERE c.relkind IN ('r','p')
 		  AND n.nspname NOT IN ('pg_catalog','information_schema')
 		  AND n.nspname NOT LIKE 'pg_toast%'
-		LIMIT 50`
+		ORDER BY n.nspname, c.relname`
 	rows, err := db.QueryContext(ctx, q)
 	if err != nil {
 		// fail-closed（任务111）：查不到表清单就不能宣称只读。
 		return failClosed("postgres: table listing failed (fail-closed)",
 			"postgres: table listing error: "+err.Error())
 	}
-	var tables []string
+	tableCount := 0
 	for rows.Next() {
-		var t string
-		if err := rows.Scan(&t); err == nil {
-			tables = append(tables, t)
+		var (
+			table                                     string
+			canInsert, canUpdate, canDelete, canTrunc bool
+		)
+		if err := rows.Scan(&table, &canInsert, &canUpdate, &canDelete, &canTrunc); err != nil {
+			rows.Close()
+			return failClosed("postgres: table privilege scan failed (fail-closed)",
+				"postgres: table privilege scan error: "+err.Error())
+		}
+		tableCount++
+		if canInsert || canUpdate || canDelete || canTrunc {
+			rows.Close()
+			var which string
+			switch {
+			case canInsert:
+				which = "INSERT"
+			case canUpdate:
+				which = "UPDATE"
+			case canDelete:
+				which = "DELETE"
+			default:
+				which = "TRUNCATE"
+			}
+			res.ReadOnly = false
+			res.Reason = fmt.Sprintf("postgres: table %s grants %s", table, which)
+			res.Evidence = append(res.Evidence,
+				fmt.Sprintf("postgres: %s on %s", which, table))
+			return false
 		}
 	}
 	rows.Close()
@@ -226,7 +277,7 @@ func checkPostgresPrivileges(ctx context.Context, db *sql.DB, res *ReadOnlyCheck
 			"postgres: table rows error: "+err.Error())
 	}
 
-	if len(tables) == 0 {
+	if tableCount == 0 {
 		// 任务111：原先"空库跳过"直接放行——空库 + 可写主库是「先接入后建表
 		// 写入」的敞口。没有探测对象时必须有库级只读保证兜底。
 		if sessionReadOnly {
@@ -238,46 +289,8 @@ func checkPostgresPrivileges(ctx context.Context, db *sql.DB, res *ReadOnlyCheck
 			"postgres: empty schema on a writable primary cannot be verified read-only")
 	}
 
-	for _, table := range tables {
-		var canInsert, canUpdate, canDelete bool
-		err := db.QueryRowContext(ctx,
-			`SELECT has_table_privilege($1,'INSERT'),
-			        has_table_privilege($1,'UPDATE'),
-			        has_table_privilege($1,'DELETE')`, table).
-			Scan(&canInsert, &canUpdate, &canDelete)
-		if err != nil {
-			// PG 语义：对 schema 无 USAGE 时 has_table_privilege 报
-			// "permission denied for schema X"——该表对这个账号根本不可达，
-			// 不可达的表不可能被写。记录证据后跳过（错误消息由服务端产生，
-			// 只有账号真无 USAGE 才会出现，无法被客户端伪造）。
-			// 其余错误（连接断开等）一律 fail-closed（任务111）。
-			if strings.Contains(err.Error(), "permission denied for schema") {
-				res.Evidence = append(res.Evidence,
-					fmt.Sprintf("postgres: %s unreachable for this account (no schema USAGE), skipped", table))
-				continue
-			}
-			return failClosed(fmt.Sprintf("postgres: privilege probe on %s failed (fail-closed)", table),
-				fmt.Sprintf("postgres: has_table_privilege(%s) error: %v", table, err))
-		}
-		if canInsert || canUpdate || canDelete {
-			var which string
-			switch {
-			case canInsert:
-				which = "INSERT"
-			case canUpdate:
-				which = "UPDATE"
-			default:
-				which = "DELETE"
-			}
-			res.ReadOnly = false
-			res.Reason = fmt.Sprintf("postgres: table %s grants %s", table, which)
-			res.Evidence = append(res.Evidence,
-				fmt.Sprintf("postgres: %s on %s", which, table))
-			return false
-		}
-	}
 	res.Evidence = append(res.Evidence,
-		fmt.Sprintf("postgres: no write privilege on %d table(s)", len(tables)))
+		fmt.Sprintf("postgres: no write privilege on %d table(s)", tableCount))
 	return true
 }
 
@@ -399,9 +412,9 @@ func checkSQLServerPrivileges(ctx context.Context, db *sql.DB, res *ReadOnlyChec
 		res.Evidence = append(res.Evidence, "sqlserver: DATABASEPROPERTYEX Updateability=READ_ONLY")
 	}
 
-	// 用户表级写权限探测
+	// 用户表级写权限探测（任务212/A118：移除 TOP 50 抽样上限，全表扫描）
 	const tablePermQuery = `
-		SELECT TOP (50)
+		SELECT
 			QUOTENAME(s.name) + '.' + QUOTENAME(t.name) AS full_name,
 			COALESCE(HAS_PERMS_BY_NAME(QUOTENAME(s.name) + '.' + QUOTENAME(t.name), 'OBJECT', 'INSERT'), 0),
 			COALESCE(HAS_PERMS_BY_NAME(QUOTENAME(s.name) + '.' + QUOTENAME(t.name), 'OBJECT', 'UPDATE'), 0),

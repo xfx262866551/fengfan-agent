@@ -18,6 +18,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -27,6 +28,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -269,6 +271,11 @@ func (a *Adapter) VerifyCallback(c *gin.Context) error {
 		Encrypt string `json:"encrypt"`
 	}
 	if err := json.Unmarshal(bodyBytes, &encryptedBody); err == nil && encryptedBody.Encrypt != "" {
+		if a.encryptKey != "" {
+			if err := a.verifyEncryptedSignature(c, bodyBytes); err != nil {
+				return err
+			}
+		}
 		decrypted, err := a.decrypt(encryptedBody.Encrypt)
 		if err != nil {
 			return fmt.Errorf("decrypt event for verification: %w", err)
@@ -292,8 +299,42 @@ func (a *Adapter) VerifyCallback(c *gin.Context) error {
 	return nil
 }
 
+// verifyEncryptedSignature verifies Feishu's X-Lark-Signature header and ±5m timestamp replay window.
+func (a *Adapter) verifyEncryptedSignature(c *gin.Context, rawBody []byte) error {
+	tsStr := strings.TrimSpace(c.GetHeader("X-Lark-Request-Timestamp"))
+	nonce := strings.TrimSpace(c.GetHeader("X-Lark-Request-Nonce"))
+	sig := strings.TrimSpace(c.GetHeader("X-Lark-Signature"))
+	if tsStr == "" || nonce == "" || sig == "" {
+		return fmt.Errorf("missing Feishu signature headers")
+	}
+	tsSec, err := strconv.ParseInt(tsStr, 10, 64)
+	if err != nil || tsSec <= 0 {
+		return fmt.Errorf("invalid Feishu request timestamp")
+	}
+	delta := time.Since(time.Unix(tsSec, 0))
+	if delta < 0 {
+		delta = -delta
+	}
+	if delta > 5*time.Minute {
+		return fmt.Errorf("Feishu request timestamp outside replay window")
+	}
+	h := sha256.New()
+	h.Write([]byte(tsStr))
+	h.Write([]byte(nonce))
+	h.Write([]byte(a.encryptKey))
+	h.Write(rawBody)
+	expected := fmt.Sprintf("%x", h.Sum(nil))
+	if subtle.ConstantTimeCompare([]byte(strings.ToLower(sig)), []byte(expected)) != 1 {
+		return fmt.Errorf("invalid Feishu X-Lark-Signature")
+	}
+	return nil
+}
+
 // HandleURLVerification handles the Feishu URL verification challenge.
 func (a *Adapter) HandleURLVerification(c *gin.Context) bool {
+	if a.verificationToken == "" {
+		return false
+	}
 	im.LimitWebhookBody(c)
 	bodyBytes, err := io.ReadAll(c.Request.Body)
 	if err != nil {
@@ -304,11 +345,16 @@ func (a *Adapter) HandleURLVerification(c *gin.Context) bool {
 	// Try to parse as a challenge request
 	var body map[string]interface{}
 
-	// If encrypted, try to decrypt first
+	// If encrypted, decrypt first; if encryptKey is configured, reject plaintext downgrade.
 	var encryptedBody struct {
 		Encrypt string `json:"encrypt"`
 	}
 	if err := json.Unmarshal(bodyBytes, &encryptedBody); err == nil && encryptedBody.Encrypt != "" {
+		if a.encryptKey != "" && strings.TrimSpace(c.GetHeader("X-Lark-Signature")) != "" {
+			if err := a.verifyEncryptedSignature(c, bodyBytes); err != nil {
+				return false
+			}
+		}
 		decrypted, err := a.decrypt(encryptedBody.Encrypt)
 		if err != nil {
 			logger.Errorf(c.Request.Context(), "[%s] Failed to decrypt: %v", a.region.Label, err)
@@ -318,13 +364,26 @@ func (a *Adapter) HandleURLVerification(c *gin.Context) bool {
 			return false
 		}
 	} else {
+		if a.encryptKey != "" {
+			return false
+		}
 		if err := json.Unmarshal(bodyBytes, &body); err != nil {
 			return false
 		}
 	}
 
-	// Check if this is a URL verification challenge
+	// Check if this is a URL verification challenge and verify token in constant time
 	if challenge, ok := body["challenge"].(string); ok {
+		tok, _ := body["token"].(string)
+		if tok == "" {
+			if hdr, okHdr := body["header"].(map[string]interface{}); okHdr {
+				tok, _ = hdr["token"].(string)
+			}
+		}
+		if subtle.ConstantTimeCompare([]byte(tok), []byte(a.verificationToken)) != 1 {
+			c.Request.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+			return false
+		}
 		c.JSON(http.StatusOK, gin.H{"challenge": challenge})
 		return true
 	}

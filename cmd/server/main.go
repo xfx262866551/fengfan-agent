@@ -83,9 +83,11 @@ func main() {
 		systemSettingSvc interfaces.SystemSettingService,
 		modelCatalogSvc *service.ModelCatalogService,
 	) error {
-		// Create HTTP server
+		// Create HTTP server (with ReadHeaderTimeout / IdleTimeout to mitigate Slowloris while keeping SSE write unbounded)
 		server := &http.Server{
-			Handler: router,
+			Handler:           router,
+			ReadHeaderTimeout: 10 * time.Second,
+			IdleTimeout:       120 * time.Second,
 		}
 
 		addr := fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port)

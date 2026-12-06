@@ -1529,6 +1529,11 @@ func (s *userService) generateTokensForTenant(
 	if err := s.tokenRepo.CreateToken(ctx, refreshTokenRecord); err != nil {
 		return "", "", fmt.Errorf("persist refresh token: %w", err)
 	}
+	// Clear ephemeral Logout watermark when minting fresh tokens for an active, non-frozen account,
+	// so Logout -> Login within the same Unix second never rejects the newly minted token.
+	if s.revocationStore != nil && user.IsActive && user.TokensRevokedAfter == nil {
+		_ = s.revocationStore.Clear(ctx, user.ID)
+	}
 
 	return accessToken, refreshToken, nil
 }
@@ -1907,12 +1912,30 @@ func (s *userService) RefreshToken(
 		return "", "", errors.New("refresh token is revoked")
 	}
 
-	// Revoke old refresh token
-	tokenRecord.IsRevoked = true
-	_ = s.tokenRepo.UpdateToken(ctx, tokenRecord)
+	// Atomic CAS revocation prevents concurrent replay of the same refresh token from minting two pairs.
+	if casRepo, ok := s.tokenRepo.(atomicRefreshTokenRevoker); ok {
+		won, err := casRepo.RevokeUnrevokedRefreshToken(ctx, refreshTokenString)
+		if err != nil {
+			return "", "", fmt.Errorf("revoke refresh token: %w", err)
+		}
+		if !won {
+			return "", "", errors.New("refresh token is revoked")
+		}
+	} else {
+		tokenRecord.IsRevoked = true
+		if err := s.tokenRepo.UpdateToken(ctx, tokenRecord); err != nil {
+			return "", "", fmt.Errorf("revoke refresh token: %w", err)
+		}
+	}
 
 	// Generate new tokens
 	return s.GenerateTokens(ctx, user)
+}
+
+// atomicRefreshTokenRevoker is the narrow optional interface implemented by *authTokenRepository
+// for single-statement CAS refresh-token rotation without breaking lightweight test stubs.
+type atomicRefreshTokenRevoker interface {
+	RevokeUnrevokedRefreshToken(ctx context.Context, tokenValue string) (bool, error)
 }
 
 // Logout invalidates every outstanding session for the user identified by
@@ -1924,7 +1947,13 @@ func (s *userService) Logout(ctx context.Context, tokenString string) error {
 	if err != nil {
 		return err
 	}
-	return s.tokenRepo.RevokeTokensByUserID(ctx, userID)
+	if err := s.tokenRepo.RevokeTokensByUserID(ctx, userID); err != nil {
+		return err
+	}
+	if s.revocationStore != nil {
+		_ = s.revocationStore.MarkRevoked(ctx, userID, time.Now().UTC())
+	}
+	return nil
 }
 
 // RevokeToken revokes a token

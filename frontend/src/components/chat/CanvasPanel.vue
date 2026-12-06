@@ -129,8 +129,8 @@
             </div>
             <pre v-else-if="canvas.content.kind === 'text'" class="canvas-text">{{ canvas.content.data }}</pre>
             <iframe v-else-if="canvas.content.kind === 'webpage'" class="canvas-webpage"
-                :src="canvas.content.data" :title="canvas.content.title"
-                referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-forms" />
+                :src="safeWebpageSrc" :title="canvas.content.title"
+                referrerpolicy="no-referrer" sandbox="allow-scripts allow-forms" />
             <div v-else-if="canvas.content.kind === 'image'" class="canvas-image-wrap">
               <img v-if="resolvedImageSrc && !imageLoadFailed" :key="resolvedImageSrc" class="canvas-image"
                   :src="resolvedImageSrc" :alt="canvas.content.title" referrerpolicy="no-referrer"
@@ -175,6 +175,7 @@ import { createDocumentWorkflow, exportDocumentWorkflow, submitDocumentWorkflow,
 import { getEnterpriseCopy } from '@/i18n/enterpriseOverrides'
 import { shouldShowWorkflowGate } from '@/utils/canvasGate'
 import { buildCanvasImageTarget, createCanvasImageLoader, isDirectDisplayImageUrl, resolveCanvasImageUrl } from '@/utils/protectedImageLoader'
+import { normalizeSafeExternalHttpUrl } from '@/utils/canvasSafeUrl'
 
 const { t, locale } = useI18n()
 const canvas = useChatCanvasStore()
@@ -474,18 +475,34 @@ async function download() {
       saveBlob(await resp.blob(), filename)
       return
     }
-    // 网页产物跨域无法抓取正文，存一个可回放的 .url 快捷方式。
+    // 网页产物跨域无法抓取正文，仅对严格绝对 http(s) URL 存一个可回放的 .url 快捷方式（阻断相对路径、// 与 UNC NTLM 泄露）。
+    const safeUrl = normalizeSafeExternalHttpUrl(payload.data)
+    if (!safeUrl) {
+      MessagePlugin.warning(t('chat.canvas.downloadFallback'))
+      return
+    }
     saveBlob(
-      new Blob([`[InternetShortcut]\nURL=${payload.data}\n`], { type: 'text/plain' }),
+      new Blob([`[InternetShortcut]\nURL=${safeUrl}\n`], { type: 'text/plain' }),
       filename,
     )
   } catch (error) {
     MessagePlugin.warning(t('chat.canvas.downloadFallback'))
-    if (payload.kind === 'webpage' || (payload.kind === 'image' && isDirectDisplayImageUrl(payload.data))) {
-      window.open(payload.data, '_blank', 'noopener')
+    const safeFallbackUrl = normalizeSafeExternalHttpUrl(payload.data)
+    if (
+      safeFallbackUrl &&
+      (payload.kind === 'webpage' || (payload.kind === 'image' && isDirectDisplayImageUrl(payload.data)))
+    ) {
+      window.open(safeFallbackUrl, '_blank', 'noopener,noreferrer')
     }
   }
 }
+
+const safeWebpageSrc = computed(() => {
+  const raw = canvas.content?.kind === 'webpage' ? canvas.content.data : ''
+  if (!raw) return 'about:blank'
+  if (raw.startsWith('blob:')) return raw
+  return normalizeSafeExternalHttpUrl(raw) ?? 'about:blank'
+})
 
 let resizing: { startX: number; startWidth: number } | null = null
 function startResize(e: MouseEvent) {

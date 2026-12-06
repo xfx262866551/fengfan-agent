@@ -22,6 +22,14 @@ type TenantMemberRepository interface {
 	// or (nil, nil) if no such row exists.
 	Get(ctx context.Context, userID string, tenantID uint64) (*types.TenantMember, error)
 
+	// GetAnyStatus returns the non-deleted membership row regardless of status
+	// (active, invited, suspended, etc.), or (nil, nil) if absent.
+	GetAnyStatus(ctx context.Context, userID string, tenantID uint64) (*types.TenantMember, error)
+
+	// Reactivate revives a non-active or soft-deleted membership row in place to
+	// status='active' with the requested role, avoiding partial/full unique-index collisions.
+	Reactivate(ctx context.Context, userID string, tenantID uint64, role types.TenantRole, invitedBy *string) (*types.TenantMember, error)
+
 	// ListByUser returns every active membership owned by the given user,
 	// ordered by joined_at ascending.
 	ListByUser(ctx context.Context, userID string) ([]*types.TenantMember, error)

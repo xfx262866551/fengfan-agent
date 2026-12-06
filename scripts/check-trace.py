@@ -124,8 +124,8 @@ def scan_unregistered_commits(days=None, repo=None):
         # 排除上游 WeKnora 的提交（带 PR 号 #NNNN，不属本项目二开）
         if re.search(r"#\d{3,}", subject):
             continue
-        # 视为已登记：写了任务号，或写了验收编号（A<N>），或写了 PRD 定案号
-        if re.search(r"任务\s*\d+", subject) or re.search(r"\bA\d{1,2}\b", subject) \
+        # 视为已登记：写了任务号，或写了验收编号（A<N>，支持 A100+ 三位数），或写了 PRD 定案号
+        if re.search(r"任务\s*\d+", subject) or re.search(r"\bA\d{1,3}\b", subject) \
                 or re.search(r"7\.2-\d+", subject):
             registered += 1
             continue

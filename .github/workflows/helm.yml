@@ -28,7 +28,12 @@ jobs:
           version: v3.19.0
 
       - name: Lint chart
-        run: helm lint ./helm
+        run: |
+          helm lint ./helm \
+            --set secrets.dbPassword=test \
+            --set secrets.redisPassword=test \
+            --set secrets.jwtSecret=test \
+            --set secrets.systemAesKey=0123456789abcdef0123456789abcdef
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -53,6 +58,7 @@ jobs:
               --set secrets.dbPassword=test \
               --set secrets.redisPassword=test \
               --set secrets.jwtSecret=test \
+              --set secrets.systemAesKey=0123456789abcdef0123456789abcdef \
               "$@" \
               | awk '$1 == "image:" { print $2; exit }'
           }

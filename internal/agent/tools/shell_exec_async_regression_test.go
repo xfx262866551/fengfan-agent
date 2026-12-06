@@ -14,6 +14,9 @@ import (
 )
 
 func TestCommandInWorkDirPreservesCommentsAndHeredocs(t *testing.T) {
+	if _, err := os.Stat("/bin/bash"); err != nil {
+		t.Skip("POSIX /bin/bash required")
+	}
 	for _, command := range []string{"printf ok # comment", "cat <<'EOF'\nok\nEOF"} {
 		t.Run(command, func(t *testing.T) {
 			plain, err := exec.Command("/bin/bash", "-c", command).CombinedOutput()
@@ -26,6 +29,9 @@ func TestCommandInWorkDirPreservesCommentsAndHeredocs(t *testing.T) {
 }
 
 func TestCommandInWorkDirDoesNotRunAfterCDReturnsFailure(t *testing.T) {
+	if _, err := os.Stat("/bin/bash"); err != nil {
+		t.Skip("POSIX /bin/bash required")
+	}
 	root := t.TempDir()
 	marker := filepath.Join(root, "must-not-exist")
 	command := "printf ran > " + sandbox.ShellQuote(marker)

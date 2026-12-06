@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -26,6 +27,9 @@ func (stdinTestExecutor) ExecShellCommand(ctx context.Context, _, command, _ str
 }
 
 func TestShellStdinPreservesLiteralDataForTheEntireCommand(t *testing.T) {
+	if _, err := os.Stat("/bin/bash"); err != nil {
+		t.Skip("POSIX /bin/bash required")
+	}
 	stdin := "first 'quoted' line\n\"$(printf must-not-expand)\"; $HOME\\\n中文\n\n"
 	input := ShellExecInput{Command: `IFS= read -r first; printf '<%s>\n' "$first"; cat`, Stdin: stdin}
 	args, err := json.Marshal(input)

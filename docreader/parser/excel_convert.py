@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import logging
 import os
-import subprocess
+import shutil
 import tempfile
 import time
 from pathlib import Path
 from typing import Optional
+
+from docreader.utils.sandbox_executor import SandboxExecutor
 
 logger = logging.getLogger(__name__)
 
@@ -70,14 +72,15 @@ def convert_excel_to_xlsx_bytes(content: bytes, suffix: str = ".xlsx") -> bytes 
                 temp_dir,
                 src,
             ]
+            executor = SandboxExecutor(default_timeout=120)
             try:
-                result = subprocess.run(cmd, capture_output=True, timeout=120)
-            except (OSError, subprocess.TimeoutExpired) as exc:
-                logger.warning("LibreOffice convert failed to start: %s", exc)
+                _, stderr_bytes, returncode = executor.execute_in_sandbox(cmd)
+            except (OSError, RuntimeError) as exc:
+                logger.warning("LibreOffice convert failed to execute in sandbox: %s", exc)
                 return None
 
-            if result.returncode != 0:
-                stderr = result.stderr.decode("utf-8", errors="ignore")
+            if returncode != 0:
+                stderr = stderr_bytes.decode("utf-8", errors="ignore")
                 logger.warning(
                     "LibreOffice convert failed (attempt %s/%s): %s",
                     attempt,
@@ -143,7 +146,4 @@ def find_soffice() -> Optional[str]:
         if path and os.path.exists(path):
             return path
 
-    result = subprocess.run(["which", "soffice"], capture_output=True, text=True)
-    if result.returncode == 0 and result.stdout.strip():
-        return result.stdout.strip()
-    return None
+    return shutil.which("soffice")

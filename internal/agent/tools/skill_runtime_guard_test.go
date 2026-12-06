@@ -48,6 +48,9 @@ func TestSkillPythonPackageRecoveryInstallsWithoutPip(t *testing.T) {
 		{"ensurepip", skillPythonPackageFallbackCommand},
 	} {
 		t.Run(variant.name, func(t *testing.T) {
+			if _, err := os.Stat("/bin/bash"); err != nil {
+				t.Skip("POSIX /bin/bash required")
+			}
 			if variant.name == "uv" {
 				if _, err := exec.LookPath("uv"); err != nil {
 					t.Skip("uv is required")
@@ -101,6 +104,9 @@ with zipfile.ZipFile("recovery_probe-1.0-py3-none-any.whl", "w") as wheel:
 }
 
 func TestSkillPackageCommandsRefuseMissingDirectory(t *testing.T) {
+	if _, err := os.Stat("/bin/bash"); err != nil {
+		t.Skip("POSIX /bin/bash required")
+	}
 	dir := t.TempDir()
 	for _, tool := range []string{"uv", "npm", "python3"} {
 		script := []byte("#!/bin/sh\necho tool-invoked\n")

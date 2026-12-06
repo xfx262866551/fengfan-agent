@@ -8,6 +8,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"github.com/Tencent/WeKnora/internal/utils"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -35,17 +36,39 @@ func (r *mcpOAuthRepository) GetClient(
 		}
 		return nil, err
 	}
+	if secret, decErr := utils.DecryptStoredSecret(client.ClientSecret); decErr == nil {
+		client.ClientSecret = secret
+	} else {
+		return nil, fmt.Errorf("decrypt mcp oauth client secret: %w", decErr)
+	}
 	return &client, nil
 }
 
 func (r *mcpOAuthRepository) SaveClient(ctx context.Context, client *types.MCPOAuthClient) error {
-	client.UpdatedAt = time.Now().UTC()
-	return r.db.WithContext(ctx).
+	if client == nil {
+		return errors.New("mcp oauth client is nil")
+	}
+	toSave := *client
+	if key := utils.GetAESKey(); key != nil {
+		encSecret, err := utils.EncryptAESGCM(toSave.ClientSecret, key)
+		if err != nil {
+			return fmt.Errorf("encrypt mcp oauth client secret: %w", err)
+		}
+		toSave.ClientSecret = encSecret
+	}
+	now := time.Now().UTC()
+	toSave.UpdatedAt = now
+	client.UpdatedAt = now
+	err := r.db.WithContext(ctx).
 		Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "tenant_id"}, {Name: "service_id"}},
 			DoUpdates: clause.AssignmentColumns([]string{"client_id", "client_secret", "redirect_uri", "updated_at"}),
 		}).
-		Create(client).Error
+		Create(&toSave).Error
+	if err == nil && client.ID == "" {
+		client.ID = toSave.ID
+	}
+	return err
 }
 
 func (r *mcpOAuthRepository) DeleteClient(ctx context.Context, tenantID uint64, serviceID string) error {
@@ -83,6 +106,16 @@ func (r *mcpOAuthRepository) GetTokenForPrincipal(
 		}
 		return nil, err
 	}
+	accessDec, err := utils.DecryptStoredSecret(token.AccessToken)
+	if err != nil {
+		return nil, fmt.Errorf("decrypt mcp oauth access token: %w", err)
+	}
+	refreshDec, err := utils.DecryptStoredSecret(token.RefreshToken)
+	if err != nil {
+		return nil, fmt.Errorf("decrypt mcp oauth refresh token: %w", err)
+	}
+	token.AccessToken = accessDec
+	token.RefreshToken = refreshDec
 	return &token, nil
 }
 
@@ -107,7 +140,20 @@ func (r *mcpOAuthRepository) SaveTokenForPrincipal(ctx context.Context, token *t
 	// before migration 000118 is applied.
 	token.ExpiresAt = token.ExpiresAt.UTC()
 	token.UpdatedAt = time.Now().UTC()
-	return r.db.WithContext(ctx).
+	toSave := *token
+	if key := utils.GetAESKey(); key != nil {
+		encAccess, err := utils.EncryptAESGCM(toSave.AccessToken, key)
+		if err != nil {
+			return fmt.Errorf("encrypt mcp oauth access token: %w", err)
+		}
+		encRefresh, err := utils.EncryptAESGCM(toSave.RefreshToken, key)
+		if err != nil {
+			return fmt.Errorf("encrypt mcp oauth refresh token: %w", err)
+		}
+		toSave.AccessToken = encAccess
+		toSave.RefreshToken = encRefresh
+	}
+	err := r.db.WithContext(ctx).
 		Clauses(clause.OnConflict{
 			Columns: []clause.Column{
 				{Name: "tenant_id"},
@@ -119,7 +165,11 @@ func (r *mcpOAuthRepository) SaveTokenForPrincipal(ctx context.Context, token *t
 				"user_id", "access_token", "refresh_token", "token_type", "expires_at", "updated_at",
 			}),
 		}).
-		Create(token).Error
+		Create(&toSave).Error
+	if err == nil && token.ID == "" {
+		token.ID = toSave.ID
+	}
+	return err
 }
 
 func (r *mcpOAuthRepository) DeleteToken(
