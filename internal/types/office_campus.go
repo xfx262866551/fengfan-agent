@@ -44,6 +44,7 @@ type TenantOfficeConfig struct {
 	FloorNo       int    `json:"floor_no,omitempty"`
 	SortOrder     int    `json:"sort_order,omitempty"`
 	ZoneStyle     string `json:"zone_style,omitempty"`
+	Capacity      int    `json:"capacity,omitempty"`
 }
 
 // OfficeCompanyBrand 是态势快照中的公司品牌白名单 DTO。
@@ -99,6 +100,7 @@ type OfficeZoneRef struct {
 	SortOrder      int    `json:"sort_order" extensions:"x-agent"`
 	ZoneColor      string `json:"zone_color,omitempty"`
 	ZoneStyle      string `json:"zone_style,omitempty"`
+	Capacity       int    `json:"capacity,omitempty" extensions:"x-agent"`
 	IsHQ           bool   `json:"is_hq" extensions:"x-agent"`
 	TotalMembers   int    `json:"total_members" extensions:"x-agent"`
 	WorkingMembers int    `json:"working_members" extensions:"x-agent"`
@@ -127,4 +129,61 @@ const (
 type DepartmentOfficeUpdate struct {
 	Name         *string             `json:"name"`
 	OfficeConfig *TenantOfficeConfig `json:"office_config"`
+}
+
+// OfficeWeatherSnapshot 任务209/A115：服务端带缓存只读天气快照 DTO。
+type OfficeWeatherSnapshot struct {
+	TemperatureC    float64 `json:"temperature_c"`
+	HumidityPct     float64 `json:"humidity_pct"`
+	PrecipitationMm float64 `json:"precipitation_mm"`
+	CloudCoverPct   float64 `json:"cloud_cover_pct"`
+	WindSpeedKmh    float64 `json:"wind_speed_kmh"`
+	WeatherCode     int     `json:"weather_code"`
+	SceneWeather    string  `json:"scene_weather"`
+	ConditionLabel  string  `json:"condition_label"`
+	Source          string  `json:"source"`
+	Degraded        bool    `json:"degraded"`
+	UpdatedAt       string  `json:"updated_at"`
+}
+
+// OfficeAvatarUpdateRequest 任务209/A115：本人自助更新 3D 数字形象请求体。
+type OfficeAvatarUpdateRequest struct {
+	AvatarVariant string `json:"avatar_variant"`
+}
+
+var validOfficeAvatarVariants = map[string]struct{}{
+	"":                     {},
+	"avatar-01-hoodie":     {},
+	"avatar-02-beret":      {},
+	"avatar-03-blazer":     {},
+	"avatar-04-ponytail":   {},
+	"avatar-05-glasses":    {},
+	"avatar-06-twinbuns":   {},
+	"avatar-07-turtleneck": {},
+	"avatar-08-cardigan":   {},
+	"avatar-09-street":     {},
+	"avatar-10-hanfu":      {},
+	"pet:shiba-inu":        {},
+	"pet:orange-cat":       {},
+	"pet:corgi":            {},
+	"pet:red-panda":        {},
+	"pet:panda":            {},
+	"pet:capybara":         {},
+	"pet:husky":            {},
+	"pet:lop-rabbit":       {},
+	"pet:raccoon":          {},
+	"fox":                  {},
+	"cat":                  {},
+	"corgi":                {},
+	"panda":                {},
+	"capybara":             {},
+	"husky":                {},
+	"rabbit":               {},
+	"raccoon":              {},
+}
+
+// IsValidOfficeAvatarVariant 校验 3D 角色形象标识是否命中封闭白名单（防路径穿越/XSS）。
+func IsValidOfficeAvatarVariant(variant string) bool {
+	_, ok := validOfficeAvatarVariants[variant]
+	return ok
 }

@@ -25,6 +25,8 @@ export interface MinimalDirectoryHandle {
   getDirectoryHandle(name: string, options?: { create?: boolean }): Promise<MinimalDirectoryHandle>
   getFileHandle(name: string, options?: { create?: boolean }): Promise<MinimalFileHandle>
   removeEntry(name: string, options?: { recursive?: boolean }): Promise<void>
+  queryPermission?(descriptor?: { mode?: 'read' | 'readwrite' }): Promise<'granted' | 'denied' | 'prompt'>
+  requestPermission?(descriptor?: { mode?: 'read' | 'readwrite' }): Promise<'granted' | 'denied' | 'prompt'>
 }
 
 export interface LocalProjectEntry {
@@ -423,4 +425,102 @@ export function createInMemoryDirectoryHandle(name = 'my-project'): MinimalDirec
 export function shouldSkipImportedRelativePath(relPath: string): boolean {
   const parts = relPath.replace(/\\/g, '/').split('/').filter(Boolean)
   return parts.some((seg) => IGNORED_DIRS.has(seg.toLowerCase()))
+}
+
+const IDB_NAME = 'weknora_local_project_v1'
+const IDB_STORE = 'handles'
+
+function openHandleDB(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null)
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(IDB_NAME, 1)
+      req.onupgradeneeded = () => {
+        const db = req.result
+        if (!db.objectStoreNames.contains(IDB_STORE)) {
+          db.createObjectStore(IDB_STORE)
+        }
+      }
+      req.onsuccess = () => resolve(req.result)
+      req.onerror = () => resolve(null)
+    } catch {
+      resolve(null)
+    }
+  })
+}
+
+/** 任务207/A113：按当前登录用户 ID 隔离保存原生 FileSystemDirectoryHandle 至 IndexedDB。 */
+export async function savePersistedDirectoryHandle(
+  userScope: string,
+  handle: MinimalDirectoryHandle,
+): Promise<void> {
+  if (!userScope) return
+  const db = await openHandleDB()
+  if (!db) return
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, 'readwrite')
+      tx.objectStore(IDB_STORE).put(handle, `handle:${userScope}`)
+      tx.oncomplete = () => {
+        db.close()
+        resolve()
+      }
+      tx.onerror = () => {
+        db.close()
+        resolve()
+      }
+    } catch {
+      db.close()
+      resolve()
+    }
+  })
+}
+
+export async function loadPersistedDirectoryHandle(
+  userScope: string,
+): Promise<MinimalDirectoryHandle | null> {
+  if (!userScope) return null
+  const db = await openHandleDB()
+  if (!db) return null
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, 'readonly')
+      const req = tx.objectStore(IDB_STORE).get(`handle:${userScope}`)
+      req.onsuccess = () => {
+        const val = req.result as MinimalDirectoryHandle | undefined
+        db.close()
+        resolve(val && val.kind === 'directory' ? val : null)
+      }
+      req.onerror = () => {
+        db.close()
+        resolve(null)
+      }
+    } catch {
+      db.close()
+      resolve(null)
+    }
+  })
+}
+
+export async function clearPersistedDirectoryHandle(userScope: string): Promise<void> {
+  if (!userScope) return
+  const db = await openHandleDB()
+  if (!db) return
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, 'readwrite')
+      tx.objectStore(IDB_STORE).delete(`handle:${userScope}`)
+      tx.oncomplete = () => {
+        db.close()
+        resolve()
+      }
+      tx.onerror = () => {
+        db.close()
+        resolve()
+      }
+    } catch {
+      db.close()
+      resolve()
+    }
+  })
 }

@@ -37,6 +37,7 @@ export interface OfficeDepartmentUpdate {
     floor_no: number
     sort_order: number
     zone_style?: string
+    capacity?: number
   }
 }
 
@@ -44,11 +45,26 @@ export interface OfficeMemberProfile {
   job_title: string
   job_category: OfficeJobCategory
   seat_index: number
+  avatar_variant?: string
   /**
    * 公司管理员编辑跨部门兼任员工时必填：指明要更新哪个空间的成员行。
    * 不传时后端回退到按 tenant_id 升序的第一条，可能与列表显示不一致。
    */
   target_tenant_id?: number
+}
+
+export interface OfficeWeatherBackendSnapshot {
+  temperature_c: number
+  humidity_pct: number
+  precipitation_mm: number
+  cloud_cover_pct: number
+  wind_speed_kmh: number
+  weather_code: number
+  scene_weather: 'clear' | 'breeze' | 'rain' | 'snow'
+  condition_label: string
+  source: string
+  degraded: boolean
+  updated_at: string
 }
 
 export interface OfficeAISeatAgent {
@@ -164,5 +180,21 @@ export function updateOfficeAISeats(
   return put<ApiEnvelope<OfficeAISeatConfig>>(
     `${tenantBase(tenantId)}/office/ai-seats${departmentQuery(deptTenantId)}`,
     input,
+  )
+}
+
+export function updateMyOfficeAvatar(avatarVariant: string) {
+  return put<ApiEnvelope<{ avatar_variant: string }>>('/api/v1/me/office-avatar', {
+    avatar_variant: avatarVariant,
+  })
+}
+
+export function getOfficeWeather(lat?: number, lon?: number) {
+  const params = new URLSearchParams()
+  if (typeof lat === 'number' && Number.isFinite(lat)) params.set('lat', lat.toFixed(2))
+  if (typeof lon === 'number' && Number.isFinite(lon)) params.set('lon', lon.toFixed(2))
+  const qs = params.toString()
+  return get<ApiEnvelope<OfficeWeatherBackendSnapshot>>(
+    `/api/v1/office/weather${qs ? `?${qs}` : ''}`,
   )
 }

@@ -368,7 +368,9 @@ import AssistantContextMenu from '@/components/assistant/AssistantContextMenu.vu
 import { useAssistantStore } from '@/stores/assistant'
 import { useAuthStore } from '@/stores/auth'
 import { useCommandPaletteStore } from '@/stores/commandPalette'
+import { useLocalProjectStore } from '@/stores/localProject'
 import { useOfficeCollaborationStore } from '@/stores/officeCollaboration'
+import { isSensitiveCredentialProjectPath } from '@/utils/localProjectFs'
 import {
   canSeeAISeat,
   canSeeColleague,
@@ -397,6 +399,7 @@ const assistant = useAssistantStore()
 const authStore = useAuthStore()
 const officeStore = useOfficeCollaborationStore()
 const commandPalette = useCommandPaletteStore()
+const localProjectStore = useLocalProjectStore()
 
 const dockRoot = ref<HTMLElement | null>(null)
 const textareaRef = ref<HTMLTextAreaElement | null>(null)
@@ -567,7 +570,18 @@ const allMentions = computed<MentionCandidate[]>(() => {
       })
     }
   }
-  return selectAllowedMentions([...raw, ...kbCandidates.value])
+  const localFileMentions: MentionCandidate[] = localProjectStore.hasProject
+    ? localProjectStore.entries
+        .filter((e) => e.kind === 'file' && !isSensitiveCredentialProjectPath(e.path))
+        .map((e) => ({
+          id: e.path,
+          name: e.path,
+          kind: 'local_file' as const,
+          detail: `本地项目 · ${localProjectStore.projectName}`,
+          allowed: true,
+        }))
+    : []
+  return selectAllowedMentions([...raw, ...localFileMentions, ...kbCandidates.value])
 })
 
 const filteredMentions = computed(() =>
@@ -609,6 +623,7 @@ const filteredActions = computed(() => {
 function mentionBadgeText(kind: MentionKind): string {
   if (kind === 'ai_seat') return 'AI'
   if (kind === 'knowledgeBase') return '库'
+  if (kind === 'local_file') return '文件'
   return '人'
 }
 
@@ -875,7 +890,7 @@ function onKeydown(ev: KeyboardEvent) {
   }
 }
 
-function submitPrompt(rawQuery: string) {
+async function submitPrompt(rawQuery: string) {
   const text = rawQuery.trim()
   if (!text || submitting.value) return
   submitting.value = true
@@ -885,6 +900,13 @@ function submitPrompt(rawQuery: string) {
       target && !text.includes(`@${target.name}`)
         ? `@${target.name} `
         : ''
+    let localContextBlock = ''
+    if (target?.kind === 'local_file' && target.id && localProjectStore.hasProject) {
+      const snippet = await localProjectStore.readBoundedMentionSnippet(target.id)
+      if (snippet) {
+        localContextBlock = `\n\n[本地项目「${localProjectStore.projectName}」文件片段：${target.id}]\n\`\`\`\n${snippet}\n\`\`\``
+      }
+    }
     const knowledgeBaseIds = target?.kind === 'knowledgeBase' && target.id ? [target.id] : undefined
     const focus =
       target?.kind === 'knowledgeBase' && target.id
@@ -896,7 +918,7 @@ function submitPrompt(rawQuery: string) {
               officeSeatKind: (target.kind === 'ai_seat' ? 'ai_agent' : 'human') as 'ai_agent' | 'human',
             }
           : undefined
-    assistant.open({ query: `${prefix}${text}`, knowledgeBaseIds, focus })
+    assistant.open({ query: `${prefix}${text}${localContextBlock}`, knowledgeBaseIds, focus })
     draft.value = ''
     selectedTarget.value = null
     closePopup()

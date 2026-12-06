@@ -1,8 +1,8 @@
 /**
- * 任务193/A104 返工 P1-3：经典左栏的缺省值必须是**隐藏**。
+ * 任务207/A113（阶段 9a）：经典左栏正式退役守护测试。
  *
- * 规则读源码 + 行为跑 store 两层都测：改回 `!== 'false'` 会让缺省变可见，
- * 这里两条断言都会变红。
+ * 数字办公室 + 顶部导航 + 百宝箱/个人控制台 + 悬浮迷你窗 + ⌘K 已 100% 承载全站入口，
+ * classicSidebarVisible 永久收敛为 false，且不再从 localStorage 恢复遗留旧菜单。
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -16,28 +16,22 @@ function readUiStoreSource(): string {
   return readFileSync(join(here, 'ui.ts'), 'utf8')
 }
 
-test('classicSidebarVisible 默认隐藏：只有显式 true 才显示', () => {
+test('classicSidebarVisible 永久退役为 false，不再读取遗留 localStorage 开关', () => {
   const source = readUiStoreSource()
   const line = source
     .split('\n')
     .find((row) => row.includes('classicSidebarVisible:'))
-  assert.ok(line, 'ui.ts 必须声明 classicSidebarVisible')
+  assert.ok(line, 'ui.ts 必须保留 classicSidebarVisible 兼容字段')
   assert.ok(
-    line!.includes("localStorage.getItem('office_classic_sidebar') === 'true'"),
-    `缺省值必须是 === 'true'（隐藏），实际：${line!.trim()}`,
-  )
-  assert.ok(
-    !line!.includes("!== 'false'"),
-    '不得回退成 !== \'false\'（那会让没有偏好的用户默认看到左栏）',
+    line!.includes('classicSidebarVisible: false'),
+    `classicSidebarVisible 必须恒为 false，实际：${line!.trim()}`,
   )
 })
 
-test('setClassicSidebarVisible 同时改状态并持久化字符串开关', () => {
+test('setClassicSidebarVisible 保持无副作用兼容并清理历史存储键', () => {
   const source = readUiStoreSource()
   const action = source.slice(source.indexOf('setClassicSidebarVisible'))
-  assert.ok(action.length > 0, '必须保留 setClassicSidebarVisible 动作')
-  assert.ok(action.includes('this.classicSidebarVisible = visible'))
-  assert.ok(action.includes("localStorage.setItem('office_classic_sidebar'"))
-  // 写进去的必须是 'true' / 'false' 字符串，与读取端的 === 'true' 对齐。
-  assert.ok(action.includes("visible ? 'true' : 'false'"))
+  assert.ok(action.length > 0, '保留 setClassicSidebarVisible 兼容动作')
+  assert.ok(action.includes('this.classicSidebarVisible = false'))
+  assert.ok(action.includes("localStorage.removeItem('office_classic_sidebar')"))
 })

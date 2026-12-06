@@ -70,12 +70,13 @@ export interface RealWeatherSnapshot {
    * 配合降水强度/雪量控制粒子密度。
    */
   particleDensityMultiplier: number
-  /**
-   * 曝光度偏移 [-0.15, +0.1]。
-   * 阴天/大雨降低曝光，让场景显得沉闷厚重。
-   */
+  /** 曝光度偏移 [-0.15, +0.1]。 */
   exposureOffset: number
-  /** 人类可读的天气描述（供 aria-label 和 tooltip 使用，非渲染文字） */
+  /** 简短天气状况标签（如「晴朗」「少云」「细雨」，供右上角胶囊展示） */
+  conditionLabel?: string
+  /** 是否为内网季节估算降级数据 */
+  degraded?: boolean
+  /** 人类可读的天气描述（供 aria-label 和 tooltip 使用） */
   description: string
 }
 
@@ -201,9 +202,9 @@ const CACHE_TTL_MS = 5 * 60 * 1000 // 5 分钟缓存
 let cachedSnapshot: RealWeatherSnapshot | null = null
 let cacheTimestamp = 0
 
-/** 默认坐标（北京）——后续可从用户配置或浏览器 Geolocation 获取 */
-const DEFAULT_LAT = 39.9
-const DEFAULT_LON = 116.4
+/** 默认坐标（华东上海园区，与服务端默认气象网格一致） */
+const DEFAULT_LAT = 31.23
+const DEFAULT_LON = 121.47
 
 /**
  * fetchRealWeather 从 Open-Meteo 获取当前真实天气。
@@ -245,9 +246,41 @@ export async function fetchRealWeather(
       : DEFAULT_LON
 
   try {
+    // 优先走同源后端带缓存代理 /api/v1/office/weather（免外网阻塞、国内多源回退且无 CORS 超时报错）
+    if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+      const token = localStorage.getItem('weknora_token')
+      if (token) {
+        const proxyUrl = `/api/v1/office/weather?lat=${encodeURIComponent(effLat.toFixed(2))}&lon=${encodeURIComponent(effLon.toFixed(2))}`
+        const proxyResp = await fetch(proxyUrl, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(4500),
+        })
+        if (proxyResp.ok) {
+          const envelope = await proxyResp.json()
+          const d = envelope?.data
+          if (d && typeof d.temperature_c === 'number') {
+            const curHour = new Date().getHours()
+            const snapshot = parseRealWeatherRaw({
+              temperature_2m: d.temperature_c,
+              relative_humidity_2m: typeof d.humidity_pct === 'number' ? d.humidity_pct : 55,
+              weather_code: typeof d.weather_code === 'number' ? d.weather_code : 0,
+              wind_speed_10m: typeof d.wind_speed_kmh === 'number' ? d.wind_speed_kmh : 10,
+              is_day: curHour >= 6 && curHour < 19 ? 1 : 0,
+            })
+            snapshot.conditionLabel = d.condition_label || wmoDescription(snapshot.wmoCode)
+            snapshot.degraded = Boolean(d.degraded)
+            cachedSnapshot = snapshot
+            cacheTimestamp = now
+            lastFailureAt = 0
+            return snapshot
+          }
+        }
+      }
+    }
+
     const url = `https://api.open-meteo.com/v1/forecast?latitude=${effLat}&longitude=${effLon}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,is_day&timezone=auto`
 
-    const resp = await fetch(url, { signal: AbortSignal.timeout(8000) })
+    const resp = await fetch(url, { signal: AbortSignal.timeout(5000) })
     if (!resp.ok) {
       lastFailureAt = now
       return null
@@ -261,6 +294,7 @@ export async function fetchRealWeather(
     }
 
     const snapshot = parseRealWeatherRaw(c)
+    snapshot.conditionLabel = wmoDescription(snapshot.wmoCode)
 
     cachedSnapshot = snapshot
     cacheTimestamp = now

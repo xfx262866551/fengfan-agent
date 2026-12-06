@@ -42,6 +42,7 @@ export interface SimEmployee {
   aiEntityId?: string
   jobCategory?: string
   seatIndex?: number
+  avatarVariant?: string
   pendingDirectiveCount?: number
   screenBadge?: string
 }
@@ -291,19 +292,76 @@ const LAYOUT_SPECS: Record<string, RoomLayoutSpec> = {
     rugDepth: 10.9,
     rugCenterZ: -0.98,
   },
+  'wing-24': {
+    tier: 'hall',
+    tierLabel: '24席大部门翼厅',
+    layoutKey: 'wing-24',
+    deskCount: 24,
+    cols: 6,
+    rows: 4,
+    width: 22.8,
+    depth: 17.2,
+    deskSlots: buildDeskGrid([-7.5, -4.5, -1.5, 1.5, 4.5, 7.5], [-5.25, -2.45, 0.35, 3.15]),
+    aisleSpots: buildAisleSpots(22.8, 17.2, [-5.25, -2.45, 0.35, 3.15]),
+    pendantZRows: [-5.25, -2.45, 0.35, 3.15],
+    pendantWidth: 15.6,
+    rugWidth: 18.2,
+    rugDepth: 11.2,
+    rugCenterZ: -0.95,
+  },
+  'plaza-36': {
+    tier: 'hall',
+    tierLabel: '36席中心枢纽厅',
+    layoutKey: 'plaza-36',
+    deskCount: 36,
+    cols: 6,
+    rows: 6,
+    width: 23.4,
+    depth: 22.8,
+    deskSlots: buildDeskGrid([-7.65, -4.59, -1.53, 1.53, 4.59, 7.65], [-7.8, -5.0, -2.2, 0.6, 3.4, 6.2]),
+    aisleSpots: buildAisleSpots(23.4, 22.8, [-7.8, -5.0, -2.2, 0.6, 3.4, 6.2]),
+    pendantZRows: [-6.4, -2.2, 2.0, 6.2],
+    pendantWidth: 16.0,
+    rugWidth: 18.8,
+    rugDepth: 16.6,
+    rugCenterZ: -0.8,
+  },
+  'grand-48': {
+    tier: 'hall',
+    tierLabel: '48席旗舰大平层',
+    layoutKey: 'grand-48',
+    deskCount: 48,
+    cols: 8,
+    rows: 6,
+    width: 29.2,
+    depth: 23.2,
+    deskSlots: buildDeskGrid(
+      [-10.5, -7.5, -4.5, -1.5, 1.5, 4.5, 7.5, 10.5],
+      [-7.9, -5.1, -2.3, 0.5, 3.3, 6.1],
+    ),
+    aisleSpots: buildAisleSpots(29.2, 23.2, [-7.9, -5.1, -2.3, 0.5, 3.3, 6.1]),
+    pendantZRows: [-6.5, -2.3, 1.9, 6.1],
+    pendantWidth: 21.4,
+    rugWidth: 24.4,
+    rugDepth: 16.8,
+    rugCenterZ: -0.9,
+  },
 }
 
 /**
- * 按房间配置容量与实际在场成员数，解析出差异化的 3D 房间物理尺寸、工位阵列与灯光地毯规格。
+ * 按房间配置容量与实际在场成员数，解析出差异化的 3D 房间物理尺寸、工位阵列与灯光地毯规格（最高 48 席大平层）。
  */
 export function resolveRoomLayoutSpec(capacity: number, memberCount = 0): RoomLayoutSpec {
   const target = Math.max(1, Math.round(Number(capacity) || 8), Math.round(Number(memberCount) || 0))
   if (target <= 4) return LAYOUT_SPECS['compact-4']!
   if (target <= 6) return LAYOUT_SPECS['standard-6']!
   if (target <= 8) return LAYOUT_SPECS['standard-8']!
-  if (target <= 14) return LAYOUT_SPECS['expanded-12']!
-  if (target <= 18) return LAYOUT_SPECS['hall-16']!
-  return LAYOUT_SPECS['hall-20']!
+  if (target <= 12) return LAYOUT_SPECS['expanded-12']!
+  if (target <= 16) return LAYOUT_SPECS['hall-16']!
+  if (target <= 20) return LAYOUT_SPECS['hall-20']!
+  if (target <= 28) return LAYOUT_SPECS['wing-24']!
+  if (target <= 38) return LAYOUT_SPECS['plaza-36']!
+  return LAYOUT_SPECS['grand-48']!
 }
 
 const ROOM_META_KEY_PREFIX = 'weknora:office-room-meta:v1:'
@@ -588,11 +646,12 @@ export class OfficeSimEngine {
       const id = `dept-${z.tenant_id}`
       const savedMeta = this.roomMeta[id]
       const defaultCap = Math.max(8, (z.total_members || 0) + 4)
+      const backendCap = typeof z.capacity === 'number' && z.capacity > 0 ? z.capacity : undefined
       return {
         id,
         name: z.name || `部门 ${idx + 1}`,
         color: normalizeMacaronColor(z.zone_color, idx),
-        capacity: clampCapacity(savedMeta?.capacity, defaultCap),
+        capacity: clampCapacity(backendCap ?? savedMeta?.capacity, defaultCap),
         description:
           savedMeta?.description?.trim() || defaultDeptDescription(z.name || '', z.is_hq),
         gridCol: 0,
@@ -640,6 +699,7 @@ export class OfficeSimEngine {
         aiEntityId: item.ai_entity_id,
         jobCategory: item.job_category || 'general',
         seatIndex: item.seat_index ?? 0,
+        avatarVariant: item.avatar_variant || undefined,
         pendingDirectiveCount: item.pending_directive_count ?? 0,
         screenBadge: item.screen_badge,
       })

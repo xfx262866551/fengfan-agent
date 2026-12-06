@@ -242,10 +242,15 @@ const { t } = useI18n()
 const isOverview = computed(() => props.campusView === 'overview')
 
 const STYLE_LABELS: Record<CampusZoneStyle, string> = {
-  executive_oak: '胡桃木行政厅',
-  tech_lab: '极客算力工坊',
-  creative_terrazzo: '灵感水磨石室',
-  ops_carpet: '敏捷协同大厅',
+  executive_oak: '总裁茶席决策厅',
+  tech_lab: '极客双联研发舱',
+  creative_terrazzo: '天窗画架工坊',
+  media_studio: '柔光摄影新媒体舱',
+  finance_vault: '复古银行灯法务室',
+  ops_command: '弧形大屏指挥中心',
+  product_atelier: '阶梯路演共创室',
+  hr_bookcafe: '原木书吧文化室',
+  ops_carpet: '暖调协同办公厅',
 }
 
 function styleLabelOf(style: CampusZoneStyle): string {
@@ -293,7 +298,7 @@ function nameplateTooltip(member: OfficePresenceItem): string {
 function overviewDeskCount(room: CampusRoom): number {
   const cap = typeof room.capacity === 'number' && room.capacity > 0 ? room.capacity : 0
   if (cap > 0) {
-    return Math.min(16, Math.max(4, Math.max(cap, room.totalMembers)))
+    return Math.min(24, Math.max(4, Math.max(cap, room.totalMembers)))
   }
   if (room.isEmpty) return 4
   return Math.min(CAMPUS_OVERVIEW_SLOTS, Math.max(4, room.totalMembers + 2))
@@ -461,6 +466,39 @@ function overviewDeskCount(room: CampusRoom): number {
     radial-gradient(rgba(205, 114, 88, 0.16) 1.4px, transparent 1.4px);
   background-size: 22px 22px, 17px 17px, 29px 29px;
   background-position: 0 0, 7px 9px, 13px 4px;
+}
+
+.office-campus__room.is-style-media_studio {
+  background-image:
+    radial-gradient(circle at 82% 22%, rgba(251, 146, 60, 0.16), transparent 46%),
+    repeating-linear-gradient(90deg, rgba(71, 85, 105, 0.06) 0px, rgba(71, 85, 105, 0.06) 3px, transparent 3px, transparent 12px);
+}
+
+.office-campus__room.is-style-finance_vault {
+  background-image:
+    linear-gradient(rgba(22, 101, 52, 0.08) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(180, 136, 52, 0.08) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+.office-campus__room.is-style-ops_command {
+  background-image:
+    radial-gradient(circle at 50% 24%, rgba(14, 165, 233, 0.15), transparent 52%),
+    linear-gradient(rgba(14, 165, 233, 0.09) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(14, 165, 233, 0.09) 1px, transparent 1px);
+  background-size: 100% 100%, 24px 24px, 24px 24px;
+}
+
+.office-campus__room.is-style-product_atelier {
+  background-image:
+    repeating-linear-gradient(0deg, rgba(217, 119, 6, 0.07) 0px, rgba(217, 119, 6, 0.07) 8px, transparent 8px, transparent 20px);
+}
+
+.office-campus__room.is-style-hr_bookcafe {
+  background-image:
+    radial-gradient(rgba(110, 158, 128, 0.18) 1.5px, transparent 1.5px),
+    repeating-linear-gradient(90deg, rgba(180, 130, 86, 0.06) 0px, rgba(180, 130, 86, 0.06) 4px, transparent 4px, transparent 14px);
+  background-size: 20px 20px, 100% 100%;
 }
 
 .office-campus__room.is-style-ops_carpet {

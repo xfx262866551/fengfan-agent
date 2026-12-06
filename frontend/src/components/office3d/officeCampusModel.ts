@@ -44,12 +44,84 @@ export const CAMPUS_SLOTS_PER_PAGE = 24
 /** 视图模式：园区总览 vs 单部门特写。 */
 export type CampusViewMode = 'overview' | 'department'
 
-/** 双点式部门区域建筑与地砖主题风格。 */
+export interface OfficeAvatarOption {
+  id: string
+  kind: 'human' | 'pet'
+  label: string
+  subtitle: string
+  badge: string
+  accent: string
+  modelFile: string
+}
+
+/** 任务209/A115：Blender 5.3 精雕 10 款设计师手办真人形象 + 8 款治愈萌宠目录（纯元数据，零 three 依赖）。 */
+export const OFFICE_AVATAR_CATALOG: ReadonlyArray<OfficeAvatarOption> = [
+  { id: 'avatar-01-hoodie', kind: 'human', label: '极客卫衣·阿哲', subtitle: '松石绿卫衣 · 颈挂监听耳机', badge: '手办', accent: '#76B5A3', modelFile: 'avatar-01-hoodie.glb' },
+  { id: 'avatar-02-beret', kind: 'human', label: '艺廊贝雷·苏苏', subtitle: '复古红贝雷 · 焦糖针织大衣', badge: '手办', accent: '#D65A5A', modelFile: 'avatar-02-beret.glb' },
+  { id: 'avatar-03-blazer', kind: 'human', label: '领航西装·林总', subtitle: '金丝圆镜 · 藏青定制西装', badge: '手办', accent: '#2D3E56', modelFile: 'avatar-03-blazer.glb' },
+  { id: 'avatar-04-ponytail', kind: 'human', label: '活力马尾·小鹿', subtitle: '高束马尾 · 暖杏学院针织背心', badge: '手办', accent: '#E9B959', modelFile: 'avatar-04-ponytail.glb' },
+  { id: 'avatar-05-glasses', kind: 'human', label: '数据极客·陈博', subtitle: '黑框眼镜 · 蓝挂绳工牌青衫', badge: '手办', accent: '#3B7A8C', modelFile: 'avatar-05-glasses.glb' },
+  { id: 'avatar-06-twinbuns', kind: 'human', label: '甜酷丸子·桃子', subtitle: '双丸子头 · 香芋紫开衫斜挎包', badge: '手办', accent: '#A68AD9', modelFile: 'avatar-06-twinbuns.glb' },
+  { id: 'avatar-07-turtleneck', kind: 'human', label: '极简建筑·陆工', subtitle: '银灰偏分 · 橄榄绿工装高领', badge: '手办', accent: '#6B8068', modelFile: 'avatar-07-turtleneck.glb' },
+  { id: 'avatar-08-cardigan', kind: 'human', label: '温柔长发·知夏', subtitle: '珍珠发夹 · 蔷薇粉长发开衫', badge: '手办', accent: '#DDA0A8', modelFile: 'avatar-08-cardigan.glb' },
+  { id: 'avatar-09-street', kind: 'human', label: '潮流工装·凯文', subtitle: '砖红针织冷帽 · 琥珀棒球夹克', badge: '手办', accent: '#DF8A4E', modelFile: 'avatar-09-street.glb' },
+  { id: 'avatar-10-hanfu', kind: 'human', label: '新中式雅韵·清欢', subtitle: '碧玉发簪 · 青瓷立领马面裙', badge: '手办', accent: '#88BDBC', modelFile: 'avatar-10-hanfu.glb' },
+  { id: 'pet:shiba-inu', kind: 'pet', label: '元气柴犬', subtitle: '暖橘卷尾萌宠形象', badge: '萌宠', accent: '#E59B52', modelFile: 'shiba-inu.glb' },
+  { id: 'pet:orange-cat', kind: 'pet', label: '暖阳橘猫', subtitle: '圆润大橘猫咪形象', badge: '萌宠', accent: '#EA8C48', modelFile: 'orange-cat.glb' },
+  { id: 'pet:corgi', kind: 'pet', label: '短腿柯基', subtitle: '焦糖白胸立耳柯基', badge: '萌宠', accent: '#D99156', modelFile: 'corgi.glb' },
+  { id: 'pet:red-panda', kind: 'pet', label: '治愈小熊猫', subtitle: '红棕条纹大尾巴小熊猫', badge: '萌宠', accent: '#C86446', modelFile: 'red-panda.glb' },
+  { id: 'pet:panda', kind: 'pet', label: '憨态国宝熊猫', subtitle: '黑白圆滚竹林团子', badge: '萌宠', accent: '#475569', modelFile: 'panda.glb' },
+  { id: 'pet:capybara', kind: 'pet', label: '佛系卡皮巴拉', subtitle: '头顶柑橘情绪稳定水豚', badge: '萌宠', accent: '#A8825E', modelFile: 'capybara.glb' },
+  { id: 'pet:husky', kind: 'pet', label: '睿智哈士奇', subtitle: '灰白双色蓝眼二哈', badge: '萌宠', accent: '#6E7F91', modelFile: 'husky.glb' },
+  { id: 'pet:lop-rabbit', kind: 'pet', label: '垂耳奶油兔', subtitle: '软糯长垂耳小兔', badge: '萌宠', accent: '#E8C5B8', modelFile: 'lop-rabbit.glb' },
+  { id: 'pet:raccoon', kind: 'pet', label: '机灵小浣熊', subtitle: '黑眼圈干脆面君', badge: '萌宠', accent: '#7D7874', modelFile: 'raccoon.glb' },
+]
+
+const LEGACY_PET_ALIAS: Record<string, string> = {
+  fox: 'pet:shiba-inu',
+  cat: 'pet:orange-cat',
+  corgi: 'pet:corgi',
+  panda: 'pet:red-panda',
+  capybara: 'pet:capybara',
+  husky: 'pet:husky',
+  rabbit: 'pet:lop-rabbit',
+  raccoon: 'pet:raccoon',
+}
+
+export function resolveOfficeAvatarOption(variant?: string | null): OfficeAvatarOption | null {
+  const raw = (variant || '').trim()
+  if (!raw) return null
+  const normalized = LEGACY_PET_ALIAS[raw] || raw
+  return OFFICE_AVATAR_CATALOG.find((item) => item.id === normalized) ?? null
+}
+
+/** 8 大高辨识度去 AI 味部门建筑空间模板（兼容历史 ops_carpet 枚举）。 */
 export type CampusZoneStyle =
   | 'executive_oak'
   | 'tech_lab'
   | 'creative_terrazzo'
+  | 'media_studio'
+  | 'finance_vault'
+  | 'ops_command'
+  | 'product_atelier'
+  | 'hr_bookcafe'
   | 'ops_carpet'
+
+export const CAMPUS_ZONE_STYLE_OPTIONS: ReadonlyArray<{
+  value: CampusZoneStyle
+  label: string
+  subtitle: string
+  setpieceModel: string
+}> = [
+  { value: 'executive_oak', label: '总裁茶席决策厅', subtitle: '胡桃木山水屏风 · 功夫原木茶台与松石盆景', setpieceModel: 'dept-setpiece-exec.glb' },
+  { value: 'tech_lab', label: '极客双联机柜研发舱', subtitle: '深空灰抗静电地坪 · 双联发光算力机柜与调试车', setpieceModel: 'dept-setpiece-eng.glb' },
+  { value: 'creative_terrazzo', label: '天窗画架设计工坊', subtitle: '暖白水磨石圆毯 · 榉木画架色卡与石膏雕塑台', setpieceModel: 'dept-setpiece-design.glb' },
+  { value: 'media_studio', label: '柔光灯摄影新媒体舱', subtitle: '无影弧形背景幕 · 八角柔光箱与电影摄影机位', setpieceModel: 'dept-setpiece-media.glb' },
+  { value: 'finance_vault', label: '复古银行灯法务财务室', subtitle: '英伦墨绿羊毛毯 · 桃花心木档案柜与绿罩金库保险箱', setpieceModel: 'dept-setpiece-finance.glb' },
+  { value: 'ops_command', label: '弧形大屏指挥运营中心', subtitle: '海蓝战术地坪 · 三联弧形监控大屏与全息沙盘台', setpieceModel: 'dept-setpiece-ops.glb' },
+  { value: 'product_atelier', label: '阶梯路演产品共创室', subtitle: '双层橡木路演阶梯座 · 彩色便签敏捷看板白板', setpieceModel: 'dept-setpiece-product.glb' },
+  { value: 'hr_bookcafe', label: '原木书吧人力文化室', subtitle: '北欧拱形书墙 · 意式薄荷咖啡岛台与懒人豆袋', setpieceModel: 'dept-setpiece-hr.glb' },
+]
 
 export function resolveCampusZoneStyle(zone: {
   zone_style?: string
@@ -61,18 +133,28 @@ export function resolveCampusZoneStyle(zone: {
     raw === 'executive_oak' ||
     raw === 'tech_lab' ||
     raw === 'creative_terrazzo' ||
+    raw === 'media_studio' ||
+    raw === 'finance_vault' ||
+    raw === 'ops_command' ||
+    raw === 'product_atelier' ||
+    raw === 'hr_bookcafe' ||
     raw === 'ops_carpet'
   ) {
     return raw
   }
   if (raw === 'warm_wood') return 'executive_oak'
-  if (raw === 'modern_glass') return 'tech_lab'
   if (raw === 'creative_loft') return 'creative_terrazzo'
   if (zone.is_hq) return 'executive_oak'
   const n = zone.name || ''
-  if (/研发|技术|工程|算法|算力|AI/i.test(n)) return 'tech_lab'
-  if (/市场|品牌|设计|创意|营销|销售/i.test(n)) return 'creative_terrazzo'
-  return 'ops_carpet'
+  if (/新媒体|摄影|视频|直播|短视频|影视|内容|宣传|公关/i.test(n)) return 'media_studio'
+  if (/财务|法务|审计|风控|合规|采购|会计|投融资|证券/i.test(n)) return 'finance_vault'
+  if (/产品|策划|项目|PM|共创|创新|战略/i.test(n)) return 'product_atelier'
+  if (/人力|人事|HR|行政|文化|培训|招聘|党群|工会/i.test(n)) return 'hr_bookcafe'
+  if (/运营|客服|增长|指挥|调度|监控|运维|安全|销售|商务/i.test(n)) return 'ops_command'
+  if (/研发|技术|工程|算法|算力|AI|架构|数据|IT/i.test(n)) return 'tech_lab'
+  if (/市场|品牌|设计|创意|营销|视觉|美术|UI|UX/i.test(n)) return 'creative_terrazzo'
+  if (raw === 'modern_glass') return 'tech_lab'
+  return 'product_atelier'
 }
 
 /** 一个房间在世界坐标里的平面矩形。 */

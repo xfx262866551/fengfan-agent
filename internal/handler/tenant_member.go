@@ -434,6 +434,7 @@ func (h *TenantMemberHandler) UpdateMemberProfile(c *gin.Context) {
 		row.Email = user.Email
 		row.Username = user.Username
 		row.Avatar = user.Avatar
+		row.AvatarVariant = user.AvatarVariant
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": row})
 }

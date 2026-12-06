@@ -430,6 +430,11 @@ export function buildCampus(options: CampusBuildOptions): CampusBuildHandle {
     executive_oak: 'herringbone-oak.jpg',
     tech_lab: 'tech-grid-tile.jpg',
     creative_terrazzo: 'terrazzo-cream.jpg',
+    media_studio: 'terrazzo-cream.jpg',
+    finance_vault: 'herringbone-oak.jpg',
+    ops_command: 'tech-grid-tile.jpg',
+    product_atelier: 'carpet-texture.png',
+    hr_bookcafe: 'herringbone-oak.jpg',
     ops_carpet: 'carpet-texture.png',
   }
 

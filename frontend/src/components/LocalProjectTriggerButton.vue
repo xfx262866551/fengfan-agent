@@ -2,18 +2,29 @@
   <button
     type="button"
     class="lp-trigger"
-    :class="{ 'is-bound': localProject.hasProject }"
+    :class="{
+      'is-bound': localProject.hasProject,
+      'is-reconnect': !localProject.hasProject && Boolean(localProject.reconnectableProjectName),
+    }"
     :title="
       localProject.hasProject
         ? `当前本地项目：${localProject.projectName}（点击管理本地文件增删查改与权限档位）`
-        : '关联本地文件夹创建项目，支持在会话中直接对本地文件增删查改'
+        : localProject.reconnectableProjectName
+          ? `点击一键恢复上次本地项目「${localProject.reconnectableProjectName}」读写授权`
+          : '关联本地文件夹创建项目，支持在会话中直接对本地文件增删查改'
     "
     @mousedown.prevent
-    @click="localProject.openWorkspaceModal()"
+    @click="onTriggerClick"
   >
     <t-icon :name="localProject.hasProject ? 'folder-open' : 'folder-add'" size="14px" />
     <span class="lp-trigger__text">
-      {{ localProject.hasProject ? localProject.projectName : '本地项目' }}
+      {{
+        localProject.hasProject
+          ? localProject.projectName
+          : localProject.reconnectableProjectName
+            ? `恢复 ${localProject.reconnectableProjectName}`
+            : '本地项目'
+      }}
     </span>
     <span v-if="localProject.hasProject" class="lp-trigger__dot" aria-hidden="true"></span>
   </button>
@@ -23,6 +34,15 @@
 import { useLocalProjectStore } from '@/stores/localProject'
 
 const localProject = useLocalProjectStore()
+
+async function onTriggerClick() {
+  if (!localProject.hasProject && localProject.reconnectableProjectName) {
+    const ok = await localProject.reconnectSavedFolder()
+    if (!ok) localProject.openWorkspaceModal()
+    return
+  }
+  localProject.openWorkspaceModal()
+}
 </script>
 
 <style scoped>
@@ -57,6 +77,12 @@ const localProject = useLocalProjectStore()
 .lp-trigger.is-bound {
   border-color: color-mix(in srgb, var(--td-success-color) 42%, var(--td-component-border));
   background: color-mix(in srgb, var(--td-success-color) 12%, var(--td-bg-color-container));
+  color: var(--td-text-color-primary);
+}
+
+.lp-trigger.is-reconnect {
+  border-color: color-mix(in srgb, var(--td-warning-color) 45%, var(--td-component-border));
+  background: color-mix(in srgb, var(--td-warning-color) 12%, var(--td-bg-color-container));
   color: var(--td-text-color-primary);
 }
 

@@ -488,6 +488,9 @@ func (s *OfficeCollaborationService) Presence(
 		}
 		item.SeatIndex = m.SeatIndex
 		item.SeatKind = types.OfficeSeatKindHuman
+		if u := userRows[m.UserID]; u != nil && u.AvatarVariant != "" {
+			item.AvatarVariant = u.AvatarVariant
+		}
 		item.PendingDirectiveCount = s.pendingDirectiveCount(ctx, m.UserID)
 		snapshot.Items = append(snapshot.Items, item)
 	}
@@ -677,6 +680,9 @@ func (s *OfficeCollaborationService) officeZones(
 			}
 			if tenant.OfficeConfig.ZoneStyle != "" {
 				zone.ZoneStyle = tenant.OfficeConfig.ZoneStyle
+			}
+			if tenant.OfficeConfig.Capacity > 0 {
+				zone.Capacity = tenant.OfficeConfig.Capacity
 			}
 		}
 		out = append(out, zone)

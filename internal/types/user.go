@@ -117,6 +117,8 @@ type User struct {
 	PasswordHash string `json:"-"          gorm:"type:varchar(255);not null"`
 	// Avatar URL of the user
 	Avatar string `json:"avatar"     gorm:"type:varchar(500)"`
+	// AvatarVariant 任务209/A115：员工 3D 数字形象偏好（10 款手办 + 8 款萌宠白名单键，空串为自动匹配）
+	AvatarVariant string `json:"avatar_variant,omitempty" gorm:"type:varchar(64);not null;default:''"`
 	// Workspace ID that the user belongs to
 	TenantID uint64 `json:"tenant_id"  gorm:"index"`
 	// Whether the user is active

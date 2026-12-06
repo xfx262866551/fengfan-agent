@@ -1,7 +1,6 @@
 <template>
-    <div class="main" ref="dropzone" :style="{ '--sidebar-width': showClassicSidebar ? `${uiStore.sidebarDisplayWidth}px` : '0px' }">
-        <!-- 任务193/A104（D4）：左栏收敛。数字办公室首页永不挂载旧侧栏；其余子页默认隐藏。 -->
-        <Menu v-if="showClassicSidebar"></Menu>
+    <div class="main" ref="dropzone" :style="{ '--sidebar-width': '0px' }">
+        <!-- 任务207/A113：经典左侧边栏正式退役，全站统一使用数字办公室与顶部导航现代壳层。 -->
         <div v-if="isRouterAlive" class="platform-route-outlet">
             <PlatformTopNav v-if="showPlatformTopNav" />
             <RouterView />
@@ -29,7 +28,6 @@
     </div>
 </template>
 <script setup lang="ts">
-import Menu from '@/components/menu.vue'
 import { ref, computed, onMounted, onUnmounted, nextTick, provide, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router'
 import UploadMask from '@/components/upload-mask.vue'
@@ -75,10 +73,6 @@ const isHeavyManagementRoute = computed(() => route.meta?.heavyManagement === tr
  * `my-collaboration` / `document-workflows` / `audit` / 主聊天页等页面就
  * **没有任何回办公室的入口**（页面被困）。所以左栏隐藏时全量挂载。
  */
-const showClassicSidebar = computed(
-  () => uiStore.classicSidebarVisible,
-)
-
 const showPlatformTopNav = computed(
   () => route.name !== 'officeCollaboration' && route.name !== 'settings',
 )

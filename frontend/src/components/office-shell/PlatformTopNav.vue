@@ -57,18 +57,6 @@
         <span>⌘K</span>
       </button>
 
-      <t-tooltip :content="uiStore.classicSidebarVisible ? '收起经典侧栏' : '展开经典侧栏'" placement="bottom">
-        <button
-          type="button"
-          class="platform-topnav__icon-btn platform-topnav__hide-sm"
-          :class="{ 'is-active': uiStore.classicSidebarVisible }"
-          :aria-label="uiStore.classicSidebarVisible ? '收起经典侧栏' : '展开经典侧栏'"
-          @click="uiStore.setClassicSidebarVisible(!uiStore.classicSidebarVisible)"
-        >
-          <t-icon name="view-list" size="16px" />
-        </button>
-      </t-tooltip>
-
       <t-tooltip :content="t('menu.settings')" placement="bottom">
         <button
           type="button"
@@ -105,7 +93,6 @@ import PersonalConsoleOverlay from '@/components/office-shell/PersonalConsoleOve
 import { useAssistantStore } from '@/stores/assistant'
 import { useAuthStore } from '@/stores/auth'
 import { useCommandPaletteStore } from '@/stores/commandPalette'
-import { useUIStore } from '@/stores/ui'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -113,7 +100,6 @@ const router = useRouter()
 const assistant = useAssistantStore()
 const authStore = useAuthStore()
 const commandPalette = useCommandPaletteStore()
-const uiStore = useUIStore()
 
 const consoleVisible = ref(false)
 

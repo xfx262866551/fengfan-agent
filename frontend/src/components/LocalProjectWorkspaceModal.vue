@@ -26,6 +26,15 @@
           通过浏览器本地目录授权后，你可以在此直接对本地文件进行<strong>新建、读取、修改、删除</strong>，也可以在对话里让 AI 助手直接帮你生成项目骨架、修改代码或整理文档。文件夹路径与内容仅保留在你的本机浏览器，绝不上报公共办公室大屏。
         </p>
         <div class="lp-empty__actions">
+          <button
+            v-if="localProject.reconnectableProjectName"
+            type="button"
+            class="lp-clay-btn is-primary"
+            @click="localProject.reconnectSavedFolder()"
+          >
+            <t-icon name="refresh" size="16px" />
+            <span>一键恢复上次项目「{{ localProject.reconnectableProjectName }}」</span>
+          </button>
           <button type="button" class="lp-clay-btn is-primary" @click="onPickFolder">
             <t-icon name="folder-add" size="16px" />
             <span>授权本地文件夹（直连读写）</span>

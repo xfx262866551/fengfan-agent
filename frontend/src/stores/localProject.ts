@@ -4,15 +4,18 @@ import { DialogPlugin, MessagePlugin } from 'tdesign-vue-next'
 
 import { useAuthStore } from '@/stores/auth'
 import {
+  clearPersistedDirectoryHandle,
   createInMemoryDirectoryHandle,
   createProjectFolder,
   deleteProjectEntry,
   editProjectFile,
   isSensitiveCredentialProjectPath,
   listProjectEntries,
+  loadPersistedDirectoryHandle,
   readFullProjectFile,
   readProjectFileSlice,
   readRawProjectBlob,
+  savePersistedDirectoryHandle,
   searchProjectText,
   shouldSkipImportedRelativePath,
   writeProjectFile,
@@ -94,11 +97,19 @@ function askBrowserConfirm(options: {
 
 export const useLocalProjectStore = defineStore('localProject', () => {
   const rootHandle = shallowRef<MinimalDirectoryHandle | null>(null)
+  const savedPendingHandle = shallowRef<MinimalDirectoryHandle | null>(null)
   const accessMode = ref<LocalProjectAccessMode>(readSavedMode())
   const entries = ref<LocalProjectEntry[]>([])
   const loadingEntries = ref(false)
   const workspaceVisible = ref(false)
   const recentLogs = ref<LocalProjectOperationLog[]>([])
+  const authStore = useAuthStore()
+
+  function currentUserScopeKey(): string {
+    const uid = authStore.currentUserId || authStore.user?.id || ''
+    const tid = authStore.currentTenantId || authStore.effectiveTenantId || 0
+    return uid ? `${uid}:${tid}` : ''
+  }
 
   const isSupportedBrowser = computed(
     () => typeof window !== 'undefined' && typeof (window as any).showDirectoryPicker === 'function',
@@ -106,6 +117,10 @@ export const useLocalProjectStore = defineStore('localProject', () => {
   const hasProject = computed(() => rootHandle.value !== null)
   /** 仅暴露文件夹名称（basename），绝不向状态流或审计暴露宿主机绝对路径。 */
   const projectName = computed(() => rootHandle.value?.name ?? '')
+  /** 刷新页面后检测到 IndexedDB 中存在待一键恢复授权的上次目录名。 */
+  const reconnectableProjectName = computed(() =>
+    !rootHandle.value && savedPendingHandle.value ? savedPendingHandle.value.name : '',
+  )
 
   function setAccessMode(mode: LocalProjectAccessMode) {
     accessMode.value = mode
@@ -159,6 +174,8 @@ export const useLocalProjectStore = defineStore('localProject', () => {
         mode: 'readwrite',
       })) as MinimalDirectoryHandle
       rootHandle.value = picked
+      savedPendingHandle.value = null
+      void savePersistedDirectoryHandle(currentUserScopeKey(), picked)
       await refreshEntries()
       MessagePlugin.success(`已关联本地项目文件夹「${picked.name}」`)
       return true
@@ -267,22 +284,87 @@ export const useLocalProjectStore = defineStore('localProject', () => {
     MessagePlugin.success(`已导出 ${projectName.value}.zip`)
   }
 
-  function disconnectProject() {
+  function disconnectProject(forgetPersisted = true) {
+    const scope = currentUserScopeKey()
     rootHandle.value = null
     entries.value = []
     recentLogs.value = []
     workspaceVisible.value = false
+    if (forgetPersisted) {
+      savedPendingHandle.value = null
+      if (scope) void clearPersistedDirectoryHandle(scope)
+    }
   }
 
-  // 任务203/R4-#23：登出或切换账号/租户空间时自动断开前一会话授权的本地项目目录句柄。
-  const authStore = useAuthStore()
+  async function restoreSavedHandleForCurrentScope() {
+    const scope = currentUserScopeKey()
+    if (!scope || rootHandle.value) return
+    const persisted = await loadPersistedDirectoryHandle(scope)
+    if (!persisted) {
+      savedPendingHandle.value = null
+      return
+    }
+    try {
+      const perm = (await persisted.queryPermission?.({ mode: 'readwrite' })) ?? 'granted'
+      if (perm === 'granted') {
+        rootHandle.value = persisted
+        savedPendingHandle.value = null
+        await refreshEntries()
+      } else {
+        savedPendingHandle.value = persisted
+      }
+    } catch {
+      savedPendingHandle.value = persisted
+    }
+  }
+
+  /** 用户点击一次即可恢复刷新前的原生目录读写授权，免重新浏览查找目录。 */
+  async function reconnectSavedFolder(): Promise<boolean> {
+    const pending = savedPendingHandle.value
+    if (!pending) return false
+    try {
+      const perm = (await pending.requestPermission?.({ mode: 'readwrite' })) ?? 'granted'
+      if (perm !== 'granted') {
+        MessagePlugin.warning('未授予本地文件夹读写权限')
+        return false
+      }
+      rootHandle.value = pending
+      savedPendingHandle.value = null
+      await refreshEntries()
+      MessagePlugin.success(`已恢复本地项目「${pending.name}」`)
+      return true
+    } catch (err: any) {
+      MessagePlugin.error(err?.message || '恢复目录授权失败，请重新选择文件夹')
+      return false
+    }
+  }
+
+  /** 供 `@本地文件` 提及在发送前安全读取前 120 行有界参考上下文（拦截敏感凭据文件）。 */
+  async function readBoundedMentionSnippet(path: string): Promise<string> {
+    if (!rootHandle.value || !path) return ''
+    if (isSensitiveCredentialProjectPath(path)) return ''
+    try {
+      const text = await readProjectFileSlice(rootHandle.value, path, 1, 120)
+      pushLog('read', path, 'user')
+      return text.length > 6000 ? `${text.slice(0, 6000)}\n...(truncated)` : text
+    } catch {
+      return ''
+    }
+  }
+
+  // 任务203/R4-#23 & 任务207/A113：切换账号/租户空间时自动隔离并尝试恢复对应用户的持久化句柄。
   watch(
-    () => `${authStore.currentUserId || ''}:${authStore.currentTenantId || ''}`,
+    () => `${authStore.currentUserId || authStore.user?.id || ''}:${authStore.currentTenantId || authStore.effectiveTenantId || ''}`,
     (nextKey, prevKey) => {
-      if (prevKey && nextKey !== prevKey && rootHandle.value) {
-        disconnectProject()
+      if (prevKey && nextKey !== prevKey) {
+        disconnectProject(false)
+        savedPendingHandle.value = null
+      }
+      if (nextKey && nextKey !== ':') {
+        void restoreSavedHandleForCurrentScope()
       }
     },
+    { immediate: true },
   )
 
   function openWorkspaceModal() {
@@ -483,8 +565,11 @@ export const useLocalProjectStore = defineStore('localProject', () => {
     isSupportedBrowser,
     hasProject,
     projectName,
+    reconnectableProjectName,
     setAccessMode,
     authorizeFolder,
+    reconnectSavedFolder,
+    readBoundedMentionSnippet,
     mountVirtualHandle,
     createSessionProject,
     importDirectoryFiles,

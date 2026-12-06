@@ -109,7 +109,7 @@ var versionedSQLiteColumns = map[string][]string{
 	"llm_usage":             {"request_id"},                                                                                                 // 000091 (任务201/A108)
 	"automations":           {"model_id", "office_seat_enabled"},                                                                            // 000049, 000085
 	"supervisor_directives": {"target_kind", "target_entity_id", "execution_session_id"},                                                    // 000086 (任务194/A105)
-	"users":                 {"is_system_admin", "tokens_revoked_after"},                                                                    // 000053, 000171
+	"users":                 {"is_system_admin", "tokens_revoked_after", "avatar_variant"},                                                  // 000053, 000171, 000189 (000093)
 	"knowledges":            {"pending_subtasks_count", "profile", "expires_at", "expiry_notified_at"},                                      // 000056, 000101, 000169
 	"knowledge_bases":       {"profile_config", "generated_profile", "hierarchy", "data_level", "storage_quota", "expiry_retrieval_policy"}, // 000101, 000137, 000061, 000082
 	// 000034/085/097/105/119
@@ -165,7 +165,8 @@ var versionedSQLiteColumns = map[string][]string{
 // S1-S4 审计修复新增 000090_s1_s4_audit_remediation → 89 升到 90。
 // 阶段10 任务200-201 新增 000091_agentops_gate_and_trace → 90 升到 91。
 // 任务203 R2 审计加固新增 000092_audit_r2_hardening → 91 升到 92。
-const expectedSQLiteMigrationVersion = 92
+// 任务209 新增 000093_member_avatar_variant → 92 升到 93。
+const expectedSQLiteMigrationVersion = 93
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)

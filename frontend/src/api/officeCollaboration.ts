@@ -57,6 +57,7 @@ export interface OfficeZoneRef {
   sort_order: number
   zone_color?: string
   zone_style?: string
+  capacity?: number
   is_hq: boolean
   total_members: number
   working_members: number

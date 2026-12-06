@@ -444,12 +444,21 @@ func (s *tenantMemberService) UpdateProfile(
 	if caller.UserID == "" || caller.TenantID == 0 || userID == "" || tenantID == 0 {
 		return nil, werrors.NewUnauthorizedError("missing caller or member identity")
 	}
-	if req.JobTitle == nil && req.JobCategory == nil && req.SeatIndex == nil {
+	if req.JobTitle == nil && req.JobCategory == nil && req.SeatIndex == nil && req.AvatarVariant == nil {
 		return nil, werrors.NewValidationError("没有需要更新的成员岗位字段")
 	}
 
 	updates := make(map[string]any)
 	auditDetails := make(map[string]any)
+	var cleanAvatarVariant *string
+	if req.AvatarVariant != nil {
+		av := strings.TrimSpace(*req.AvatarVariant)
+		if !types.IsValidOfficeAvatarVariant(av) {
+			return nil, werrors.NewValidationError("3D 角色形象不在白名单内")
+		}
+		cleanAvatarVariant = &av
+		auditDetails["avatar_variant"] = av
+	}
 	if req.JobTitle != nil {
 		title := strings.TrimSpace(*req.JobTitle)
 		if utf8.RuneCountInString(title) > 64 {
@@ -584,12 +593,22 @@ func (s *tenantMemberService) UpdateProfile(
 		}
 		return nil, ErrMembershipNotFound
 	}
-	updates["updated_at"] = time.Now()
-	if err := s.repo.UpdateProfile(ctx, userID, membershipTenantID, updates); err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, ErrMembershipNotFound
+	if len(updates) > 0 {
+		updates["updated_at"] = time.Now()
+		if err := s.repo.UpdateProfile(ctx, userID, membershipTenantID, updates); err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil, ErrMembershipNotFound
+			}
+			return nil, err
 		}
-		return nil, err
+	}
+	if cleanAvatarVariant != nil && s.userRepo != nil {
+		if u, uErr := s.userRepo.GetUserByID(ctx, userID); uErr == nil && u != nil {
+			u.AvatarVariant = *cleanAvatarVariant
+			if saveErr := s.userRepo.UpdateUser(ctx, u); saveErr != nil {
+				return nil, saveErr
+			}
+		}
 	}
 	updated, err := s.repo.Get(ctx, userID, membershipTenantID)
 	if err != nil {

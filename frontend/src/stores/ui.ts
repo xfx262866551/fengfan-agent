@@ -28,14 +28,10 @@ export const useUIStore = defineStore('ui', {
     sidebarResizing: false,
     sidebarBrowserStatus: localStorage.getItem('sidebar_browser_status') !== 'false',
     /**
-     * 是否显示传统左栏（任务193/A104（D4）的左栏收敛开关）。
-     *
-     * **默认隐藏**：A103 缺口为 0、全入口「对话 + 控制台」双通之后，办公室
-     * 就是壳本身；左栏那一竖排旧菜单与 13 张业务卡、⌘K 面板表达同一件事，
-     * 还挤压 3D 画布。只有用户**显式打开过**（localStorage 里是 'true'）才
-     * 恢复经典侧栏——没有存量偏好时一律隐藏。
+     * 任务207/A113（阶段 9a）：数字办公室 + 顶部导航 + 百宝箱/个人控制台 + 悬浮迷你窗 + ⌘K
+     * 已 100% 承载全站导航，遗留经典左侧边栏正式退役下线（恒为 false）。
      */
-    classicSidebarVisible: localStorage.getItem('office_classic_sidebar') === 'true',
+    classicSidebarVisible: false,
   }),
 
   getters: {
@@ -48,9 +44,9 @@ export const useUIStore = defineStore('ui', {
      *
      * 持久化到 localStorage：这是一个跨会话的产品偏好，不是临时 UI 状态。
      */
-    setClassicSidebarVisible(visible: boolean) {
-      this.classicSidebarVisible = visible
-      localStorage.setItem('office_classic_sidebar', visible ? 'true' : 'false')
+    setClassicSidebarVisible(_visible: boolean) {
+      this.classicSidebarVisible = false
+      localStorage.removeItem('office_classic_sidebar')
     },
 
     openSettings(section?: string, subSection?: string) {

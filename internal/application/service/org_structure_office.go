@@ -103,6 +103,9 @@ func (s *orgStructureService) UpdateDepartment(
 		if utf8.RuneCountInString(cfg.ZoneStyle) > 32 {
 			return nil, werrors.NewValidationError("分区风格标识最长 32 个字符")
 		}
+		if cfg.Capacity < 0 || cfg.Capacity > 99 {
+			return nil, werrors.NewValidationError("空间额定人数必须在 0..99 之间")
+		}
 		if isRootHQ && dept.OfficeConfig != nil {
 			// 根租户同时承载公司品牌字段，更新总部房间配色/风格时必须完整保留品牌字段。
 			cfg.BrandLogoURL = dept.OfficeConfig.BrandLogoURL

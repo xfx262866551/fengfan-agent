@@ -625,6 +625,7 @@ def main() -> int:
             "src/utils/promptDiff.test.ts",
             "src/views/agent/components/agentPromptAndPublish.test.ts",
             "src/components/office3d/officeSimEngine.test.ts",
+            "src/components/office3d/officeStage9.test.ts",
             "src/components/office3d/officeAssetLoader.test.ts",
             "src/views/settings/AssistantSettings.test.ts",
         ]

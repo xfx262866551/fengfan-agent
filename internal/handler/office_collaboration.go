@@ -51,10 +51,22 @@ type OfficeStreamSource interface {
 	TouchUserActivity(tenantID uint64, userID string)
 }
 
+// OfficeWeatherPort 任务209/A115：只读园区天气查询窄接口。
+type OfficeWeatherPort interface {
+	GetWeather(ctx context.Context, lat, lon *float64) types.OfficeWeatherSnapshot
+}
+
+// OfficeAvatarSelfUpdater 任务209/A115：本人自助更新 3D 数字形象窄接口。
+type OfficeAvatarSelfUpdater interface {
+	UpdateSelfAvatar(ctx context.Context, userID, variant string) (string, error)
+}
+
 // OfficeCollaborationHandler 暴露实时态势与时间轴。
 type OfficeCollaborationHandler struct {
 	service OfficeCollaborationServicePort
 	stream  OfficeStreamSource
+	weather OfficeWeatherPort
+	avatars OfficeAvatarSelfUpdater
 }
 
 // NewOfficeCollaborationHandler 构造处理器。
@@ -62,6 +74,15 @@ func NewOfficeCollaborationHandler(
 	svc OfficeCollaborationServicePort, stream OfficeStreamSource,
 ) *OfficeCollaborationHandler {
 	return &OfficeCollaborationHandler{service: svc, stream: stream}
+}
+
+// WithWeatherAndAvatar 任务209/A115：可选注入服务端天气缓存服务与本人自助换装服务。
+func (h *OfficeCollaborationHandler) WithWeatherAndAvatar(
+	weather OfficeWeatherPort, avatars OfficeAvatarSelfUpdater,
+) *OfficeCollaborationHandler {
+	h.weather = weather
+	h.avatars = avatars
+	return h
 }
 
 // writeOfficeError 把服务层错误映射成 HTTP 状态。
@@ -383,4 +404,61 @@ func (h *OfficeCollaborationHandler) GetAISeatActivity(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": summary})
+}
+
+// GetWeather 任务209/A115：返回带服务端缓存与季节兜底的园区天气快照（零外网报错）。
+func (h *OfficeCollaborationHandler) GetWeather(c *gin.Context) {
+	if h.weather == nil {
+		c.JSON(http.StatusOK, gin.H{
+			"success": true,
+			"data": types.OfficeWeatherSnapshot{
+				TemperatureC:   20.0,
+				SceneWeather:   "clear",
+				ConditionLabel: "晴朗",
+				Source:         "default",
+				Degraded:       true,
+				UpdatedAt:      time.Now().Format(time.RFC3339),
+			},
+		})
+		return
+	}
+	var latPtr, lonPtr *float64
+	if rawLat := c.Query("lat"); rawLat != "" {
+		if parsed, err := strconv.ParseFloat(rawLat, 64); err == nil {
+			latPtr = &parsed
+		}
+	}
+	if rawLon := c.Query("lon"); rawLon != "" {
+		if parsed, err := strconv.ParseFloat(rawLon, 64); err == nil {
+			lonPtr = &parsed
+		}
+	}
+	snap := h.weather.GetWeather(c.Request.Context(), latPtr, lonPtr)
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": snap})
+}
+
+// UpdateMyAvatar 任务209/A115：任意已登录用户自助更换自己的 3D 员工手办/萌宠形象。
+func (h *OfficeCollaborationHandler) UpdateMyAvatar(c *gin.Context) {
+	if h.avatars == nil {
+		c.Error(apperrors.NewInternalServerError("avatar service unavailable"))
+		return
+	}
+	var req types.OfficeAvatarUpdateRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.Error(apperrors.NewBadRequestError("invalid request body"))
+		return
+	}
+	userID := orgCaller(c).UserID
+	if userID == "" {
+		userID = types.CallerFromContext(c.Request.Context()).UserID
+	}
+	saved, err := h.avatars.UpdateSelfAvatar(c.Request.Context(), userID, req.AvatarVariant)
+	if err != nil {
+		h.writeOfficeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data":    gin.H{"avatar_variant": saved},
+	})
 }

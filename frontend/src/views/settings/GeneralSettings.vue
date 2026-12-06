@@ -29,22 +29,6 @@
         </div>
       </div>
 
-      <!-- 任务193/A104（D4）：经典侧栏开关。默认隐藏左栏（办公室成为壳），
-           这里提供一键恢复到原来的左侧菜单。 -->
-      <div class="setting-row">
-        <div class="setting-info">
-          <label>{{ $t('officeShell.console.classicSidebar') }}</label>
-          <p class="desc">{{ $t('officeShell.console.classicSidebarDescription') }}</p>
-        </div>
-        <div class="setting-control">
-          <t-switch
-            size="small"
-            :value="uiStore.classicSidebarVisible"
-            @change="onClassicSidebarChange"
-          />
-        </div>
-      </div>
-
       <!-- 主题设置 -->
       <div class="setting-row">
         <div class="setting-info">
@@ -162,7 +146,6 @@ import { ref, onMounted, computed, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useI18n } from 'vue-i18n'
 import { useSettingsStore } from '@/stores/settings'
-import { useUIStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
 import { useTheme, type ThemeMode } from '@/composables/useTheme'
 import HostApprovalDefaultSetting from './components/HostApprovalDefaultSetting.vue'
@@ -179,17 +162,6 @@ import {
 
 const { t, locale } = useI18n()
 const settingsStore = useSettingsStore()
-const uiStore = useUIStore()
-
-/**
- * 经典侧栏开关（任务193/A104）。
- *
- * 单独一个 handler 而不是模板内联箭头：TDesign 的 change 值是 `boolean | string`
- * 联合类型，模板里 `(v) => Boolean(v)` 在类型推断上会被当成 any。
- */
-function onClassicSidebarChange(value: boolean | string) {
-  uiStore.setClassicSidebarVisible(Boolean(value))
-}
 const authStore = useAuthStore()
 const { currentTheme, setTheme } = useTheme()
 const {

@@ -1553,10 +1553,21 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		brand.SetOrgChangeNotifier(presence)
 		aiSeats.SetOrgChangeNotifier(presence)
 	}))
+	must(container.Provide(service.NewOfficeWeatherService))
 	must(container.Provide(func(
-		svc *service.OfficeCollaborationService, presence *service.TeamPresenceAggregator,
+		users interfaces.UserRepository,
+		tenants interfaces.TenantRepository,
+		presence *service.TeamPresenceAggregator,
+	) *service.OfficeAvatarService {
+		return service.NewOfficeAvatarService(users, tenants, presence)
+	}))
+	must(container.Provide(func(
+		svc *service.OfficeCollaborationService,
+		presence *service.TeamPresenceAggregator,
+		weather *service.OfficeWeatherService,
+		avatars *service.OfficeAvatarService,
 	) *handler.OfficeCollaborationHandler {
-		return handler.NewOfficeCollaborationHandler(svc, presence)
+		return handler.NewOfficeCollaborationHandler(svc, presence).WithWeatherAndAvatar(weather, avatars)
 	}))
 	// 订阅 EventBus 上的检索/对话节点，把「谁在做什么」转成脱敏态势。
 	// 只取身份与动作类型，事件载荷里的原文不进入聚合器。

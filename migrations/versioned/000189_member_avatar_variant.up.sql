@@ -1,0 +1,2 @@
+-- 任务209/A115：员工 3D 数字形象偏好持久化（对应 SQLite 000093）
+ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_variant VARCHAR(64) NOT NULL DEFAULT '';

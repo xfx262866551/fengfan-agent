@@ -51,7 +51,7 @@
 
           <div class="office-field-grid">
             <label class="office-field">
-              <span class="office-field__label">空间人数上限</span>
+              <span class="office-field__label">空间人数上限（支持 12 / 24 / 48 席动态扩房）</span>
               <input
                 v-model.number="deptForm.capacity"
                 type="number"
@@ -59,6 +59,18 @@
                 max="99"
                 class="office-field__input is-num"
               />
+              <div class="office-cap-presets">
+                <button
+                  v-for="capOpt in [6, 8, 12, 24, 36, 48]"
+                  :key="capOpt"
+                  type="button"
+                  class="office-cap-pill"
+                  :class="{ 'is-active': deptForm.capacity === capOpt }"
+                  @click="deptForm.capacity = capOpt"
+                >
+                  {{ capOpt }}席
+                </button>
+              </div>
             </label>
 
             <label class="office-field">
@@ -74,14 +86,22 @@
             {{ deptEditOverCapHint }}
           </p>
 
-          <label class="office-field">
-            <span class="office-field__label">室内装潢风格</span>
-            <select v-model="deptForm.zoneStyle" class="office-field__select">
-              <option v-for="st in ZONE_STYLE_LIST" :key="st.value" :value="st.value">
-                {{ st.label }}
-              </option>
-            </select>
-          </label>
+          <div class="office-field">
+            <span class="office-field__label">建筑空间原型（8 套差异化 Blender 主景置景）</span>
+            <div class="office-style-grid" role="radiogroup" aria-label="建筑空间原型">
+              <button
+                v-for="st in ZONE_STYLE_LIST"
+                :key="st.value"
+                type="button"
+                class="office-style-card"
+                :class="{ 'is-selected': deptForm.zoneStyle === st.value }"
+                @click="deptForm.zoneStyle = st.value"
+              >
+                <strong>{{ st.label }}</strong>
+                <span>{{ st.subtitle }}</span>
+              </button>
+            </div>
+          </div>
 
           <label class="office-field">
             <span class="office-field__label">职能简介</span>
@@ -201,7 +221,7 @@
               <div class="office-sublist">
                 <div v-for="jr in pendingJoinRequests" :key="jr.id" class="office-sublist__row">
                   <div class="office-sublist__info">
-                    <strong>{{ jr.username || jr.email || jr.user_id }} → {{ deptNameById(jr.dept_tenant_id) }}</strong>
+                    <strong>{{ jr.username && jr.email ? `${jr.username}（${jr.email}）` : (jr.username || jr.email || jr.user_id) }} → {{ deptNameById(jr.dept_tenant_id) }}</strong>
                     <span>{{ jr.reason || '申请加入部门协同办公' }}</span>
                   </div>
                   <div class="office-status-icons">
@@ -400,6 +420,36 @@
               class="office-field__input is-num"
             />
           </label>
+
+          <div class="office-field">
+            <div class="office-field__row">
+              <span class="office-field__label">专属 3D 员工手办 / 萌宠形象</span>
+              <button
+                v-if="profileForm.avatarVariant"
+                type="button"
+                class="office-cap-pill"
+                @click="profileForm.avatarVariant = ''"
+              >
+                恢复自动匹配
+              </button>
+            </div>
+            <div class="office-avatar-grid">
+              <button
+                v-for="av in OFFICE_AVATAR_CATALOG"
+                :key="av.id"
+                type="button"
+                class="office-avatar-card"
+                :class="{ 'is-selected': profileForm.avatarVariant === av.id }"
+                @click="profileForm.avatarVariant = av.id"
+              >
+                <span class="office-avatar-card__dot" :style="{ backgroundColor: av.accent }">{{ av.badge }}</span>
+                <div class="office-avatar-card__info">
+                  <strong>{{ av.label }}</strong>
+                  <span>{{ av.subtitle }}</span>
+                </div>
+              </button>
+            </div>
+          </div>
         </div>
 
         <footer class="office-modal__foot">
@@ -583,6 +633,86 @@
           />
         </footer>
       </div>
+
+      <!-- ==================== 6. 本人自助更换 3D 员工手办 / 萌宠形象弹窗 ==================== -->
+      <div
+        v-else-if="mode === 'avatar-self'"
+        class="office-modal-card is-wide"
+        role="dialog"
+        aria-modal="true"
+        aria-label="更换我的 3D 数字形象"
+      >
+        <header class="office-modal__head">
+          <h3 class="office-modal__title">更换我的 3D 角色形象（Blender 精雕手办库）</h3>
+          <OfficeIconButton icon="close" label="关闭弹窗" shortcut="Esc" size="sm" variant="ghost" @click="emit('close')" />
+        </header>
+        <div class="office-modal__body">
+          <p class="office-modal__hint">
+            可选 <strong>10 款设计师手办真人模型</strong> 或 <strong>9 款治愈萌宠模型</strong>；保存后自己与同事的 3D 办公室将实时同步你的专属形象。
+          </p>
+          <div class="office-cap-presets">
+            <button
+              type="button"
+              class="office-cap-pill"
+              :class="{ 'is-active': avatarFilter === 'all' }"
+              @click="avatarFilter = 'all'"
+            >
+              全部（19 款）
+            </button>
+            <button
+              type="button"
+              class="office-cap-pill"
+              :class="{ 'is-active': avatarFilter === 'human' }"
+              @click="avatarFilter = 'human'"
+            >
+              真人设计师手办（10 款）
+            </button>
+            <button
+              type="button"
+              class="office-cap-pill"
+              :class="{ 'is-active': avatarFilter === 'pet' }"
+              @click="avatarFilter = 'pet'"
+            >
+              治愈萌宠（9 款）
+            </button>
+            <button
+              type="button"
+              class="office-cap-pill"
+              :class="{ 'is-active': selfAvatarVariant === '' }"
+              @click="selfAvatarVariant = ''"
+            >
+              跟随全局自动分配
+            </button>
+          </div>
+          <div class="office-avatar-grid is-tall">
+            <button
+              v-for="av in filteredAvatarOptions"
+              :key="av.id"
+              type="button"
+              class="office-avatar-card"
+              :class="{ 'is-selected': selfAvatarVariant === av.id }"
+              @click="selfAvatarVariant = av.id"
+            >
+              <span class="office-avatar-card__dot" :style="{ backgroundColor: av.accent }">{{ av.badge }}</span>
+              <div class="office-avatar-card__info">
+                <strong>{{ av.label }}</strong>
+                <span>{{ av.subtitle }}</span>
+              </div>
+            </button>
+          </div>
+        </div>
+        <footer class="office-modal__foot">
+          <OfficeIconButton icon="close" label="取消" shortcut="Esc" :disabled="submitting" @click="emit('close')" />
+          <OfficeIconButton
+            icon="check"
+            label="保存我的 3D 形象"
+            shortcut="Enter"
+            variant="primary"
+            :disabled="submitting"
+            @click="submitSelfAvatar"
+          />
+        </footer>
+      </div>
     </div>
   </Teleport>
 </template>
@@ -607,11 +737,17 @@ import {
 import {
   getOfficeAISeats,
   OFFICE_AI_SEAT_LIMIT,
+  updateMyOfficeAvatar,
   updateOfficeAISeats,
   updateOfficeMemberProfile,
   type OfficeAISeatConfig,
   type OfficeJobCategory,
 } from '@/api/officeConfig'
+import {
+  CAMPUS_ZONE_STYLE_OPTIONS,
+  OFFICE_AVATAR_CATALOG,
+  resolveCampusZoneStyle,
+} from './officeCampusModel'
 import { aiSeatSelection, eligibleSeatEntities } from './officeConfigForm'
 import OfficeIconButton from './OfficeIconButton.vue'
 import {
@@ -629,6 +765,7 @@ export type OfficeModalMode =
   | 'human-edit'
   | 'ai-seats'
   | 'confirm-delete'
+  | 'avatar-self'
 
 const JOB_CATEGORY_LIST: ReadonlyArray<{ value: OfficeJobCategory; label: string }> = [
   { value: 'engineering', label: '研发工程 · 代码终端' },
@@ -641,12 +778,7 @@ const JOB_CATEGORY_LIST: ReadonlyArray<{ value: OfficeJobCategory; label: string
   { value: 'general', label: '综合职能 · 治愈绿植' },
 ]
 
-const ZONE_STYLE_LIST: ReadonlyArray<{ value: string; label: string }> = [
-  { value: 'executive_oak', label: '高管胡桃木厅 · 稳重典雅' },
-  { value: 'tech_lab', label: '极客研发实验舱 · 冷静专注' },
-  { value: 'creative_terrazzo', label: '创意水磨石工坊 · 灵动跳跃' },
-  { value: 'ops_carpet', label: '暖调编织毛毡 · 温润亲和' },
-]
+const ZONE_STYLE_LIST = CAMPUS_ZONE_STYLE_OPTIONS
 
 const props = defineProps<{
   mode: OfficeModalMode
@@ -657,6 +789,7 @@ const props = defineProps<{
   departments: SimDepartmentView[]
   editingDept?: SimDepartmentView | null
   editingEmp?: SimEmployee | null
+  currentSelfAvatar?: string
   presetDeptTenantId?: number
   confirmTitle?: string
   confirmMessage?: string
@@ -787,11 +920,21 @@ const profileForm = reactive<{
   jobTitle: string
   jobCategory: OfficeJobCategory
   seatIndex: number
+  avatarVariant: string
 }>({
   jobTitle: '',
   jobCategory: 'general',
   seatIndex: 0,
+  avatarVariant: '',
 })
+
+const selfAvatarVariant = ref('')
+const avatarFilter = ref<'all' | 'human' | 'pet'>('all')
+const filteredAvatarOptions = computed(() =>
+  avatarFilter.value === 'all'
+    ? OFFICE_AVATAR_CATALOG
+    : OFFICE_AVATAR_CATALOG.filter((item) => item.kind === avatarFilter.value),
+)
 
 // 4. AI 数字员工派驻状态
 const aiDeptTenantId = ref(0)
@@ -939,7 +1082,8 @@ watch(
         MACARON_DEPT_COLORS[props.departments.length % MACARON_DEPT_COLORS.length]!
       deptForm.capacity = 8
       deptForm.floorNo = 0
-      deptForm.zoneStyle = 'modern_glass'
+      deptForm.zoneStyle =
+        ZONE_STYLE_LIST[props.departments.length % ZONE_STYLE_LIST.length]?.value || 'tech_lab'
       deptForm.description = ''
       void loadArchivedDepartments()
     } else if (m === 'dept-edit' && props.editingDept) {
@@ -948,7 +1092,11 @@ watch(
       deptForm.capacity = props.editingDept.capacity
       const maxAllowed = selectableFloorOptions.value[selectableFloorOptions.value.length - 1] ?? 1
       deptForm.floorNo = Math.min(maxAllowed, Math.max(1, props.editingDept.floorNo || 1))
-      deptForm.zoneStyle = props.editingDept.zoneStyle || 'modern_glass'
+      deptForm.zoneStyle = resolveCampusZoneStyle({
+        zone_style: props.editingDept.zoneStyle,
+        is_hq: props.editingDept.isHq,
+        name: props.editingDept.name,
+      })
       deptForm.description = props.editingDept.description
     } else if (m === 'human-add') {
       humanAddMode.value = props.canCreateSystemUser ? 'create' : 'invite'
@@ -963,7 +1111,11 @@ watch(
       profileForm.jobTitle = props.editingEmp.role === '部门成员' ? '' : props.editingEmp.role
       profileForm.jobCategory = (props.editingEmp.jobCategory as OfficeJobCategory) || 'general'
       profileForm.seatIndex = props.editingEmp.seatIndex ?? 0
+      profileForm.avatarVariant = props.editingEmp.avatarVariant || ''
       void loadEditingEmpManagerFlag()
+    } else if (m === 'avatar-self') {
+      selfAvatarVariant.value = props.currentSelfAvatar || ''
+      avatarFilter.value = 'all'
     } else if (m === 'ai-seats') {
       aiDeptTenantId.value = defaultBackendDeptId()
       quickAgent.name = ''
@@ -1069,13 +1221,29 @@ async function submitHumanProfile() {
       job_title: profileForm.jobTitle.trim(),
       job_category: profileForm.jobCategory,
       seat_index: Math.max(0, Math.min(240, Math.round(Number(profileForm.seatIndex) || 0))),
+      avatar_variant: profileForm.avatarVariant,
       target_tenant_id: emp.backendDeptTenantId || undefined,
     })
-    MessagePlugin.success('员工岗位与工位档案已保存')
+    MessagePlugin.success('员工岗位、工位与 3D 形象已保存')
     emit('refresh-backend')
     emit('close')
   } catch (err: any) {
     MessagePlugin.error(err?.message || '保存员工岗位档案失败')
+  } finally {
+    submitting.value = false
+  }
+}
+
+async function submitSelfAvatar() {
+  if (submitting.value) return
+  submitting.value = true
+  try {
+    await updateMyOfficeAvatar(selfAvatarVariant.value)
+    MessagePlugin.success('你的 3D 角色形象已更新并同步至办公室')
+    emit('refresh-backend')
+    emit('close')
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || '更新 3D 形象失败')
   } finally {
     submitting.value = false
   }
@@ -1518,5 +1686,129 @@ async function submitAISeats() {
   justify-content: flex-end;
   gap: 8px;
   padding-top: 8px;
+}
+
+.office-cap-presets {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.office-cap-pill {
+  padding: 4px 10px;
+  border-radius: var(--app-radius-pill);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(255, 255, 255, 0.86);
+  color: #475569;
+  font-family: inherit;
+  font-size: var(--app-text-2xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.office-cap-pill.is-active {
+  border-color: #2f5d62;
+  background: #2f5d62;
+  color: #ffffff;
+}
+
+.office-style-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  max-height: 210px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.office-style-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 8px 12px;
+  border-radius: var(--app-radius-md);
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  background: rgba(255, 255, 255, 0.85);
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.office-style-card.is-selected {
+  border-color: #2f5d62;
+  background: rgba(232, 244, 242, 0.92);
+  box-shadow: inset 0 0 0 1px #2f5d62;
+}
+
+.office-style-card strong {
+  font-size: var(--app-text-xs);
+  color: #0f172a;
+}
+
+.office-style-card span {
+  font-size: var(--app-text-2xs);
+  color: #64748b;
+  line-height: 1.35;
+}
+
+.office-avatar-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  max-height: 204px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.office-avatar-grid.is-tall {
+  max-height: 320px;
+}
+
+.office-avatar-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--app-radius-md);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(255, 255, 255, 0.88);
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.office-avatar-card.is-selected {
+  border-color: #2f5d62;
+  background: rgba(232, 244, 242, 0.94);
+  box-shadow: inset 0 0 0 1px #2f5d62;
+}
+
+.office-avatar-card__dot {
+  flex: 0 0 auto;
+  padding: 4px 8px;
+  border-radius: var(--app-radius-sm);
+  color: #ffffff;
+  font-size: var(--app-text-2xs);
+  font-weight: 700;
+}
+
+.office-avatar-card__info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.office-avatar-card__info strong {
+  font-size: var(--app-text-xs);
+  color: #0f172a;
+}
+
+.office-avatar-card__info span {
+  font-size: var(--app-text-2xs);
+  color: #64748b;
 }
 </style>

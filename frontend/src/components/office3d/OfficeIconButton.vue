@@ -90,6 +90,14 @@
         <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z" />
         <path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16Z" />
       </template>
+      <!-- 3D 角色形象换装 -->
+      <template v-else-if="icon === 'user'">
+        <circle cx="12" cy="10" r="6" />
+        <circle cx="9.8" cy="9.5" r="0.9" fill="currentColor" />
+        <circle cx="14.2" cy="9.5" r="0.9" fill="currentColor" />
+        <path d="M9.8 12.6c.7.8 1.4 1.1 2.2 1.1s1.5-.3 2.2-1.1" />
+        <path d="M5 21c1.6-2.9 4.1-4.3 7-4.3s5.4 1.4 7 4.3" />
+      </template>
       <!-- 个人控制台 -->
       <template v-else-if="icon === 'console'">
         <circle cx="12" cy="8" r="4" />
@@ -200,6 +208,7 @@ import { onBeforeUnmount, reactive, ref } from 'vue'
 
 export type OfficeIconName =
   | 'plus'
+  | 'user'
   | 'user-plus'
   | 'bot'
   | 'palette'

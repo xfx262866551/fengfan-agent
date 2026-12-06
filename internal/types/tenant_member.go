@@ -141,17 +141,18 @@ type Membership struct {
 // the model directly would leak DeletedAt/UpdatedAt and lock the DB
 // schema into the public API. Use this for `/tenants/:id/members` only.
 type TenantMemberResponse struct {
-	UserID      string             `json:"user_id" extensions:"x-agent"`
-	Email       string             `json:"email" extensions:"x-agent"`
-	Username    string             `json:"username" extensions:"x-agent"`
-	Avatar      string             `json:"avatar,omitempty"`
-	Role        TenantRole         `json:"role" extensions:"x-agent"`
-	Status      TenantMemberStatus `json:"status" extensions:"x-agent"`
-	JobTitle    string             `json:"job_title" extensions:"x-agent"`
-	JobCategory JobCategory        `json:"job_category" extensions:"x-agent"`
-	SeatIndex   int                `json:"seat_index" extensions:"x-agent"`
-	InvitedBy   *string            `json:"invited_by,omitempty"`
-	JoinedAt    time.Time          `json:"joined_at" extensions:"x-agent"`
+	UserID        string             `json:"user_id" extensions:"x-agent"`
+	Email         string             `json:"email" extensions:"x-agent"`
+	Username      string             `json:"username" extensions:"x-agent"`
+	Avatar        string             `json:"avatar,omitempty"`
+	AvatarVariant string             `json:"avatar_variant,omitempty"`
+	Role          TenantRole         `json:"role" extensions:"x-agent"`
+	Status        TenantMemberStatus `json:"status" extensions:"x-agent"`
+	JobTitle      string             `json:"job_title" extensions:"x-agent"`
+	JobCategory   JobCategory        `json:"job_category" extensions:"x-agent"`
+	SeatIndex     int                `json:"seat_index" extensions:"x-agent"`
+	InvitedBy     *string            `json:"invited_by,omitempty"`
+	JoinedAt      time.Time          `json:"joined_at" extensions:"x-agent"`
 }
 
 // MemberProfileUpdate 是员工岗位与稳定工位号的局部更新契约。
@@ -162,6 +163,8 @@ type MemberProfileUpdate struct {
 	JobCategory *JobCategory `json:"job_category" extensions:"x-agent"`
 	// SeatIndex 工位号（0..999），决定 3D 场景里的座位。
 	SeatIndex *int `json:"seat_index" minimum:"0" maximum:"999" extensions:"x-agent"`
+	// AvatarVariant 任务209/A115：可选同步指定该员工的 3D 角色形象偏好。
+	AvatarVariant *string `json:"avatar_variant,omitempty" extensions:"x-agent"`
 	// TargetTenantID 是公司管理员显式指定的目标空间（任务184/185 复核返工 P1-3）。
 	//
 	// 跨部门兼任员工（PRD A50）在多个租户各有一行成员资格，只凭 user_id 无法

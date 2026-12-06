@@ -364,9 +364,9 @@
           </div>
         </div>
 
-        <!-- 超过 8 个部门时自动显现的园区楼层/分区筛选胶囊（兼顾 20+ 部门全景与单翼楼聚焦） -->
+        <!-- 园区多楼层（1F/2F/3F）与大部门分区筛选胶囊 -->
         <div
-          v-if="effectiveMode === '3d' && campusWingOptions.length > 1"
+          v-if="(effectiveMode === '3d' || effectiveMode === '2d') && campusWingOptions.length > 1"
           class="office-wing-bar"
           role="tablist"
           aria-label="园区楼层分区筛选"
@@ -422,7 +422,8 @@
                 <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
               </template>
             </svg>
-            <span class="office-env-pill__clock">{{ liveClockHM }}</span>
+            <span v-if="timeMode === 'auto'" class="office-env-pill__clock">{{ liveClockHM }}</span>
+            <span v-if="timeMode === 'auto' && liveWeatherBadge" class="office-env-pill__weather">{{ liveWeatherBadge }}</span>
             <span class="office-env-pill__tag">{{ activePhaseMeta.label }}</span>
           </button>
 
@@ -475,10 +476,11 @@
           </div>
         </div>
 
-        <!-- 点击 3D 小人或头顶气泡弹出的角色快捷操作条 -->
+        <!-- 点击 3D 小人或头顶气泡弹出的角色快捷操作条（自动避让底部悬浮助手舱，杜绝垂直遮挡） -->
         <div
           v-if="selectedEmployee && charQuickBarOpen"
           class="office-char-pop glass-panel"
+          :class="{ 'is-above-chat': chatDockOpen || isUnassigned }"
           role="region"
           aria-label="选中角色快捷交互"
         >
@@ -501,9 +503,17 @@
 
           <div class="office-char-pop__actions">
             <button
-              v-if="selectedEmployee.backendUserId === authStore.user?.id"
+              v-if="!selectedEmployee.isAI && selectedEmployee.backendUserId === authStore.user?.id"
               type="button"
               class="office-clay-capsule is-primary"
+              @click="charQuickBarOpen = false; modalMode = 'avatar-self'"
+            >
+              <span>更换形象</span>
+            </button>
+            <button
+              v-if="selectedEmployee.backendUserId === authStore.user?.id"
+              type="button"
+              class="office-clay-capsule"
               @click="charQuickBarOpen = false; consoleVisible = true"
             >
               <span>个人控制台</span>
@@ -1152,6 +1162,13 @@
           @click="openLedger()"
         />
         <OfficeIconButton
+          v-if="!isUnassigned"
+          icon="user"
+          label="更换我的 3D 角色形象"
+          size="sm"
+          @click="modalMode = 'avatar-self'"
+        />
+        <OfficeIconButton
           icon="console"
           label="展开个人控制台"
           size="sm"
@@ -1227,6 +1244,7 @@
       :departments="simSnapshot.departments"
       :editing-dept="editingDept"
       :editing-emp="editingEmp"
+      :current-self-avatar="currentSelfAvatar"
       :preset-dept-tenant-id="presetDeptTenantId"
       :confirm-title="confirmTitle"
       :confirm-message="confirmMessage"
@@ -1375,13 +1393,17 @@ const activeWeatherModifiers = computed<RealWeatherVisualModifiers | undefined>(
     : undefined,
 )
 
-const externalWeatherEnabled = computed(
-  () => typeof window !== 'undefined' && (window as any).__RUNTIME_CONFIG__?.ENABLE_EXTERNAL_WEATHER === 'true',
-)
+const realWeatherLoaded = ref(false)
+const liveWeatherBadge = computed(() => {
+  if (!useRealWeather.value) return ''
+  const temp = Math.round(realWeather.value.temperature)
+  const cond = realWeather.value.conditionLabel || '晴朗'
+  return `${temp}°C · ${cond}`
+})
 const autoWeatherTitle = computed(() =>
-  externalWeatherEnabled.value
-    ? `实况天气：${realWeather.value.description}`
-    : '自动预设：内网离线晴朗暖光',
+  realWeatherLoaded.value
+    ? `实况天气：${Math.round(realWeather.value.temperature)}°C ${realWeather.value.conditionLabel || ''}（${realWeather.value.description}）`
+    : `园区天气：${realWeather.value.description}`,
 )
 
 const WEATHER_OPTIONS = computed<
@@ -1393,8 +1415,8 @@ const WEATHER_OPTIONS = computed<
 >(() => [
   {
     value: 'auto',
-    short: externalWeatherEnabled.value ? '实况' : '自动',
-    title: externalWeatherEnabled.value ? '跟随真实天气（Open-Meteo API）' : '自动预设天气（内网离线模式）',
+    short: realWeatherLoaded.value ? `实况 ${Math.round(realWeather.value.temperature)}°C` : '实况',
+    title: '跟随园区实时气温与天气氛围',
   },
   { value: 'clear', short: '晴', title: '晴朗暖阳' },
   { value: 'breeze', short: '风', title: '微风花瓣' },
@@ -1459,20 +1481,20 @@ const simEngine = new OfficeSimEngine({
 const simSnapshot = ref<SimRenderSnapshot>(simEngine.getSnapshot())
 const activeWingKey = ref<string>('all')
 
-const WING_BATCH_SIZE = 8
-const campusWingOptions = computed<Array<{ key: string; label: string; count: number; deptIds?: Set<string> }>>(() => {
+const WING_BATCH_SIZE = 6
+const campusWingOptions = computed<Array<{ key: string; label: string; count: number; floorNo?: number; deptIds?: Set<string> }>>(() => {
   const depts = simSnapshot.value.departments
-  if (depts.length <= WING_BATCH_SIZE) {
+  const distinctFloors = [...new Set(depts.map((d) => d.floorNo ?? 1))].sort((a, b) => a - b)
+  if (distinctFloors.length < 2 && depts.length <= WING_BATCH_SIZE) {
     return [{ key: 'all', label: '全部园区', count: depts.length }]
   }
-  const distinctFloors = [...new Set(depts.map((d) => d.floorNo ?? 1))].sort((a, b) => a - b)
-  const opts: Array<{ key: string; label: string; count: number; deptIds?: Set<string> }> = [
+  const opts: Array<{ key: string; label: string; count: number; floorNo?: number; deptIds?: Set<string> }> = [
     { key: 'all', label: '全景', count: depts.length },
   ]
   if (distinctFloors.length >= 2) {
     for (const fl of distinctFloors) {
       const ids = new Set(depts.filter((d) => (d.floorNo ?? 1) === fl).map((d) => d.id))
-      opts.push({ key: `floor-${fl}`, label: `${fl}F 翼楼`, count: ids.size, deptIds: ids })
+      opts.push({ key: `floor-${fl}`, label: `${fl}F 楼层`, count: ids.size, floorNo: fl, deptIds: ids })
     }
   } else {
     const wingCount = Math.ceil(depts.length / WING_BATCH_SIZE)
@@ -1481,8 +1503,9 @@ const campusWingOptions = computed<Array<{ key: string; label: string; count: nu
       const ids = new Set(slice.map((d) => d.id))
       opts.push({
         key: `wing-${i + 1}`,
-        label: `分区 ${i + 1}`,
+        label: `${i + 1}F 分区`,
         count: ids.size,
+        floorNo: i + 1,
         deptIds: ids,
       })
     }
@@ -1492,7 +1515,7 @@ const campusWingOptions = computed<Array<{ key: string; label: string; count: nu
 
 const stageSnapshot = computed<SimRenderSnapshot>(() => {
   const snap = simSnapshot.value
-  if (activeWingKey.value === 'all' || snap.departments.length <= WING_BATCH_SIZE) {
+  if (activeWingKey.value === 'all') {
     return snap
   }
   const wing = campusWingOptions.value.find((w) => w.key === activeWingKey.value)
@@ -1512,6 +1535,13 @@ const stageSnapshot = computed<SimRenderSnapshot>(() => {
     filteredDepartments: snap.filteredDepartments.filter((d) => wing.deptIds!.has(d.id)),
     employees: subEmps,
     filteredEmployees: snap.filteredEmployees.filter((e) => wing.deptIds!.has(e.deptId)),
+  }
+})
+
+watch(activeWingKey, (key) => {
+  const wing = campusWingOptions.value.find((w) => w.key === key)
+  if (wing?.floorNo) {
+    activeFloor.value = wing.floorNo
   }
 })
 
@@ -1690,7 +1720,8 @@ async function handleDeptSubmit(payload: {
             zone_color: payload.color,
             floor_no: resolvedFloor,
             sort_order: resolvedSort,
-            zone_style: payload.zoneStyle || createdCfg?.zone_style || 'modern_glass',
+            zone_style: payload.zoneStyle || createdCfg?.zone_style || 'tech_lab',
+            capacity: payload.capacity,
           },
         })
         await onConfigUpdated()
@@ -1720,6 +1751,7 @@ async function handleDeptSubmit(payload: {
           floor_no: preservedFloor,
           sort_order: preservedSort,
           zone_style: preservedStyle,
+          capacity: payload.capacity,
         },
       })
       await onConfigUpdated()
@@ -1901,12 +1933,10 @@ function syncStageAtmosphere() {
 
 async function refreshRealWeather() {
   if (!useRealWeather.value) return
-  if (typeof window !== 'undefined' && (window as any).__RUNTIME_CONFIG__?.ENABLE_EXTERNAL_WEATHER !== 'true') {
-    return
-  }
   const snap = await fetchRealWeather()
   if (snap) {
     realWeather.value = snap
+    realWeatherLoaded.value = true
     syncStageAtmosphere()
   }
 }
@@ -2268,6 +2298,7 @@ const simMappedMembers = computed<OfficePresenceItem[]>(() => {
       seat_kind: raw?.seat_kind ?? emp.seatKind,
       ai_entity_id: raw?.ai_entity_id ?? emp.aiEntityId,
       seat_index: raw?.seat_index ?? emp.seatIndex ?? index + 1,
+      avatar_variant: raw?.avatar_variant || emp.avatarVariant,
       job_title: raw?.job_title || emp.role,
       job_category: raw?.job_category || emp.jobCategory,
       online_state:
@@ -2454,6 +2485,10 @@ watch(brandVersion, async () => {
   await refreshLogoBitmap()
   syncBrandToScene()
 })
+
+const currentSelfAvatar = computed(
+  () => items.value.find((m) => m.user_id === authStore.user?.id)?.avatar_variant || '',
+)
 
 function deptNameOf(userId: string): string {
   return items.value.find((m) => m.user_id === userId)?.dept_name || ''
@@ -3984,6 +4019,16 @@ export default { name: 'OfficeCollaborationView' }
   font-variant-numeric: tabular-nums;
 }
 
+.office-env-pill__weather {
+  font-weight: 600;
+  color: #3f6259;
+  font-size: var(--app-text-2xs);
+}
+
+.office-view.is-night .office-env-pill__weather {
+  color: #93c5fd;
+}
+
 .office-env-pill__tag {
   padding: 2px 7px;
   border-radius: var(--app-radius-pill);
@@ -4071,6 +4116,17 @@ export default { name: 'OfficeCollaborationView' }
   align-items: center;
   gap: 14px;
   flex-wrap: wrap;
+  transition: bottom var(--app-motion-fast) ease;
+}
+
+.office-char-pop.is-above-chat {
+  bottom: 88px;
+}
+
+@media (max-width: 767px) {
+  .office-char-pop.is-above-chat {
+    bottom: 78px;
+  }
 }
 
 .office-char-pop__who {

@@ -28,6 +28,8 @@ export type MentionKind =
   | 'automation'
   /** 文档工作流。 */
   | 'doc_workflow'
+  /** 任务207/A113：已挂载浏览器本地项目内的非敏感文件。 */
+  | 'local_file'
 
 /** 一条可提及候选（白名单字段）。 */
 export interface MentionCandidate {

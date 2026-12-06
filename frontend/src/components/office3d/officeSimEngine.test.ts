@@ -150,14 +150,16 @@ test('officeSimEngine：不同人数上限映射到可分辨的 3D 房间物理�
   const s12 = resolveRoomLayoutSpec(12)
   const s16 = resolveRoomLayoutSpec(16)
   const s24 = resolveRoomLayoutSpec(24)
+  const s48 = resolveRoomLayoutSpec(48)
 
   assert.equal(s4.deskCount, 4)
   assert.equal(s6.deskCount, 6)
   assert.equal(s8.deskCount, 8)
   assert.equal(s12.deskCount, 12)
   assert.equal(s16.deskCount, 16)
-  assert.equal(s24.deskCount, 20)
-  assert.ok(s4.width < s6.width && s6.width < s8.width && s8.width < s16.width && s16.width < s24.width)
+  assert.equal(s24.deskCount, 24)
+  assert.equal(s48.deskCount, 48)
+  assert.ok(s4.width < s6.width && s6.width < s8.width && s8.width < s16.width && s16.width < s24.width && s24.width < s48.width)
   assert.ok(s4.depth < s6.depth && s8.depth < s12.depth && s12.depth < s16.depth)
 
   // 24 个混编容量部门（4 / 8 / 12 / 16 / 24 席交替）

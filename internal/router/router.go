@@ -440,6 +440,11 @@ func NewRouter(params RouterParams) *gin.Engine {
 		if params.MyTodoHandler != nil {
 			v1.GET("/me/todos", rbacGuards.Viewer(), params.MyTodoHandler.List)
 		}
+		// 任务209/A115：园区实时天气缓存代理与本人自助 3D 角色换装（含待入部新用户均可访问）。
+		if params.OfficeCollaborationHandler != nil {
+			v1.GET("/office/weather", params.OfficeCollaborationHandler.GetWeather)
+			v1.PUT("/me/office-avatar", params.OfficeCollaborationHandler.UpdateMyAvatar)
+		}
 		RegisterKnowledgeBaseRoutesFull(v1, params.KBHandler, params.ExpiryPolicyHandler,
 			params.WikiPortalHandler, rbacGuards)
 		RegisterImageAttrRoutes(v1, params.KBHandler, rbacGuards)
