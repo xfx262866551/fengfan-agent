@@ -476,15 +476,33 @@ export function createOfficeIsometricStage(
     bumpMap: texPack.clayWoodBump,
     bumpScale: 0.024,
   })
+  // Blender 精雕多层胡桃木展台与岩层草甸沙盘专属顶点色陶土材质（保留 COLOR_0 多彩细节并联动昼夜/雨雪湿光）
+  const dioramaVertexClayMat = trackShared(
+    new THREE.MeshPhysicalMaterial({
+      color: '#ffffff',
+      vertexColors: true,
+      bumpMap: texPack.clayPinchBumpMap,
+      bumpScale: 0.012,
+      roughness: 0.85,
+      roughnessMap: texPack.clayRoughnessMap,
+      metalness: 0,
+      sheen: 0.14,
+      sheenRoughness: 0.8,
+      sheenColor: new THREE.Color('#fff5e6'),
+    }),
+  )
 
   const baseGroup = new THREE.Group()
+  const proceduralBaseGroup = new THREE.Group()
+  baseGroup.add(proceduralBaseGroup)
+
   const meadowSlab = new THREE.Mesh(
     trackShared(sculptClayGeometry(new RoundedBoxGeometry(1, 0.46, 1, 5, 0.2), { amplitude: 0.008, seed: 1.1 })),
     baseMeadowMat,
   )
   meadowSlab.position.y = -0.53
   meadowSlab.receiveShadow = true
-  baseGroup.add(meadowSlab)
+  proceduralBaseGroup.add(meadowSlab)
 
   const courtyardRim = new THREE.Mesh(
     trackShared(sculptClayGeometry(new RoundedBoxGeometry(1, 0.28, 1, 5, 0.13), { amplitude: 0.006, seed: 2.3 })),
@@ -493,7 +511,7 @@ export function createOfficeIsometricStage(
   courtyardRim.position.y = -0.26
   courtyardRim.receiveShadow = true
   courtyardRim.castShadow = true
-  baseGroup.add(courtyardRim)
+  proceduralBaseGroup.add(courtyardRim)
 
   const courtyardTop = new THREE.Mesh(
     trackShared(sculptClayGeometry(new RoundedBoxGeometry(1, 0.18, 1, 5, 0.08), { amplitude: 0.004, seed: 3.1 })),
@@ -501,7 +519,150 @@ export function createOfficeIsometricStage(
   )
   courtyardTop.position.y = -0.09
   courtyardTop.receiveShadow = true
-  baseGroup.add(courtyardTop)
+  proceduralBaseGroup.add(courtyardTop)
+
+  // Blender 5.3 精雕五重博物馆级胡桃木包铜展台 + 岩层切面 + 四角弧形花坛松石园林 + 前庭八字迎宾石阶（1:1 无拉伸挂载）
+  const blenderDioramaGroup = new THREE.Group()
+  baseGroup.add(blenderDioramaGroup)
+  const DIORAMA_PEDESTAL_HEIGHT = 2.15
+  const DIORAMA_OUTER_PAD = 7.6
+  let blenderPedestalMesh: THREE.Mesh | null = null
+  let blenderPedestalUnitSize = { width: 1, height: 0.1076, depth: 0.7576 }
+  let blenderFrontStairsMesh: THREE.Mesh | null = null
+  let blenderStairsUnitHeight = 0.294
+  const blenderCornerMeshes: THREE.Mesh[] = []
+  let blenderCornerUnitWidth = 1
+  const blenderSidePlanterMeshes: THREE.Mesh[] = []
+  let blenderSideUnitWidth = 1
+  const streetLights: THREE.PointLight[] = []
+  const stairLanternLights: THREE.PointLight[] = []
+  for (const sx of [-1, 1]) {
+    const sl = new THREE.PointLight('#ffbf73', 0, 11, 1.5)
+    sl.position.set(sx * 2.9, -0.45, 16)
+    blenderDioramaGroup.add(sl)
+    streetLights.push(sl)
+    stairLanternLights.push(sl)
+  }
+
+  function syncDioramaPedestalLayout(plinthX: number, plinthZ: number): void {
+    meadowSlab.scale.set(plinthX + 5.2, 1, plinthZ + 5.2)
+    courtyardRim.scale.set(plinthX + 1.4, 1, plinthZ + 1.4)
+    courtyardTop.scale.set(plinthX, 1, plinthZ)
+    corridorRunnerX.scale.set(Math.max(4, plinthX - 2.6), 1, 1)
+    corridorRunnerX.position.set(0, 0.012, plinthZ * 0.22)
+
+    const outerW = plinthX + DIORAMA_OUTER_PAD
+    const outerD = plinthZ + DIORAMA_OUTER_PAD
+    if (blenderPedestalMesh) {
+      blenderPedestalMesh.scale.set(
+        outerW / Math.max(1e-4, blenderPedestalUnitSize.width),
+        DIORAMA_PEDESTAL_HEIGHT / Math.max(1e-4, blenderPedestalUnitSize.height),
+        outerD / Math.max(1e-4, blenderPedestalUnitSize.depth),
+      )
+      blenderPedestalMesh.position.set(0, -DIORAMA_PEDESTAL_HEIGHT, 0)
+    }
+    if (blenderFrontStairsMesh) {
+      const stairScaleY = DIORAMA_PEDESTAL_HEIGHT / 0.6238 / Math.max(1e-4, blenderStairsUnitHeight)
+      const stairScaleXZ = stairScaleY * THREE.MathUtils.clamp(outerW / 32, 1.0, 1.28)
+      blenderFrontStairsMesh.scale.set(stairScaleXZ, stairScaleY, stairScaleY)
+      const stairZ = outerD * 0.5 - 1.18
+      blenderFrontStairsMesh.position.set(0, -DIORAMA_PEDESTAL_HEIGHT, stairZ)
+      stairLanternLights[0]?.position.set(-2.65 * (stairScaleXZ / stairScaleY), -0.32, stairZ + 1.35)
+      stairLanternLights[1]?.position.set(+2.65 * (stairScaleXZ / stairScaleY), -0.32, stairZ + 1.35)
+    }
+    if (blenderCornerMeshes.length === 4) {
+      const cornerSpan = THREE.MathUtils.clamp(Math.min(outerW, outerD) * 0.135, 3.6, 5.4)
+      const cScale = cornerSpan / Math.max(1e-4, blenderCornerUnitWidth)
+      const insetX = Math.max(2.35, outerW * 0.088)
+      const insetZ = Math.max(2.25, outerD * 0.105)
+      const cornerCoords: ReadonlyArray<[number, number, number]> = [
+        [-outerW * 0.5 + insetX, +outerD * 0.5 - insetZ, 0],
+        [+outerW * 0.5 - insetX, +outerD * 0.5 - insetZ, Math.PI * 0.5],
+        [+outerW * 0.5 - insetX, -outerD * 0.5 + insetZ, Math.PI],
+        [-outerW * 0.5 + insetX, -outerD * 0.5 + insetZ, -Math.PI * 0.5],
+      ]
+      cornerCoords.forEach(([cx, cz, ry], idx) => {
+        const m = blenderCornerMeshes[idx]
+        if (m) {
+          m.scale.setScalar(cScale)
+          m.position.set(cx, -0.13, cz)
+          m.rotation.y = ry
+        }
+      })
+    }
+    if (blenderSidePlanterMeshes.length === 3) {
+      const sideSpan = THREE.MathUtils.clamp(Math.min(outerW, outerD) * 0.135, 3.8, 5.4)
+      const sScale = sideSpan / Math.max(1e-4, blenderSideUnitWidth)
+      const edgeInsetX = Math.max(1.45, outerW * 0.052)
+      const edgeInsetZ = Math.max(1.45, outerD * 0.064)
+      const sideCoords: ReadonlyArray<[number, number, number]> = [
+        [0, -outerD * 0.5 + edgeInsetZ, Math.PI],
+        [-outerW * 0.5 + edgeInsetX, 0, Math.PI * 0.5],
+        [+outerW * 0.5 - edgeInsetX, 0, -Math.PI * 0.5],
+      ]
+      sideCoords.forEach(([sx, sz, ry], idx) => {
+        const m = blenderSidePlanterMeshes[idx]
+        if (m) {
+          m.scale.setScalar(sScale)
+          m.position.set(sx, -0.07, sz)
+          m.rotation.y = ry
+        }
+      })
+    }
+  }
+
+  void loadClayModelAsset('diorama-pedestal.glb').then((asset) => {
+    if (disposed || !asset) return
+    blenderPedestalUnitSize = asset.size
+    const mesh = new THREE.Mesh(asset.geometry, dioramaVertexClayMat)
+    mesh.castShadow = true
+    mesh.receiveShadow = true
+    blenderPedestalMesh = mesh
+    blenderDioramaGroup.add(mesh)
+    proceduralBaseGroup.visible = false
+    syncDioramaPedestalLayout(currentPlinthSize.x, currentPlinthSize.y)
+    lightingPipeline.render()
+  })
+
+  void loadClayModelAsset('diorama-front-stairs.glb').then((asset) => {
+    if (disposed || !asset) return
+    blenderStairsUnitHeight = asset.size.height
+    const mesh = new THREE.Mesh(asset.geometry, dioramaVertexClayMat)
+    mesh.castShadow = true
+    mesh.receiveShadow = true
+    blenderFrontStairsMesh = mesh
+    blenderDioramaGroup.add(mesh)
+    syncDioramaPedestalLayout(currentPlinthSize.x, currentPlinthSize.y)
+    lightingPipeline.render()
+  })
+
+  void loadClayModelAsset('diorama-corner-garden.glb').then((asset) => {
+    if (disposed || !asset) return
+    blenderCornerUnitWidth = asset.size.width
+    for (let i = 0; i < 4; i += 1) {
+      const mesh = new THREE.Mesh(asset.geometry, dioramaVertexClayMat)
+      mesh.castShadow = true
+      mesh.receiveShadow = true
+      blenderCornerMeshes.push(mesh)
+      blenderDioramaGroup.add(mesh)
+    }
+    syncDioramaPedestalLayout(currentPlinthSize.x, currentPlinthSize.y)
+    lightingPipeline.render()
+  })
+
+  void loadClayModelAsset('diorama-side-planter.glb').then((asset) => {
+    if (disposed || !asset) return
+    blenderSideUnitWidth = asset.size.width
+    for (let i = 0; i < 3; i += 1) {
+      const mesh = new THREE.Mesh(asset.geometry, dioramaVertexClayMat)
+      mesh.castShadow = true
+      mesh.receiveShadow = true
+      blenderSidePlanterMeshes.push(mesh)
+      blenderDioramaGroup.add(mesh)
+    }
+    syncDioramaPedestalLayout(currentPlinthSize.x, currentPlinthSize.y)
+    lightingPipeline.render()
+  })
 
   // 中央走廊手工嵌泥步石步道（暖砂岩软泥条带，串联前庭与各房间）
   const corridorRunnerMat = createClayMat({
@@ -548,9 +709,12 @@ export function createOfficeIsometricStage(
     bumpScale: 0.012,
   })
 
-  // 手工捏塑陶土复古钟楼（圆润收腰素烧泥塔 + 柔软倒角陶瓦尖顶 + 暖陶表圈与指针）
+  // 手工捏塑陶土复古钟楼（加载 Blender 精雕拱窗双面报时钟塔后自动替换程序化几何，保留双面实时走针）
   const clockTower = new THREE.Group()
   clockTower.position.set(-4.35, 0, 0)
+  const proceduralClockTower = new THREE.Group()
+  clockTower.add(proceduralClockTower)
+
   const towerPlinth = new THREE.Mesh(
     trackShared(
       sculptClayGeometry(new RoundedBoxGeometry(1.66, 0.38, 1.66, 4, 0.14), { amplitude: 0.018, seed: 7.1 }),
@@ -560,7 +724,7 @@ export function createOfficeIsometricStage(
   towerPlinth.position.y = 0.19
   towerPlinth.castShadow = true
   towerPlinth.receiveShadow = true
-  clockTower.add(towerPlinth)
+  proceduralClockTower.add(towerPlinth)
 
   const towerShaft = new THREE.Mesh(
     trackShared(
@@ -575,7 +739,7 @@ export function createOfficeIsometricStage(
   towerShaft.position.y = 1.52
   towerShaft.castShadow = true
   towerShaft.receiveShadow = true
-  clockTower.add(towerShaft)
+  proceduralClockTower.add(towerShaft)
 
   const towerRoof = new THREE.Mesh(
     trackShared(
@@ -589,7 +753,7 @@ export function createOfficeIsometricStage(
   )
   towerRoof.position.y = 3.16
   towerRoof.castShadow = true
-  clockTower.add(towerRoof)
+  proceduralClockTower.add(towerRoof)
 
   const towerFinial = new THREE.Mesh(
     trackShared(sculptClayGeometry(new THREE.SphereGeometry(0.16, 14, 12), { amplitude: 0.01, seed: 8.9 })),
@@ -597,57 +761,71 @@ export function createOfficeIsometricStage(
   )
   towerFinial.position.y = 3.7
   towerFinial.castShadow = true
-  clockTower.add(towerFinial)
+  proceduralClockTower.add(towerFinial)
 
-  // 双面手工陶泥表盘（+Z 与 +X 朝向，零金属反光）
+  // 双面手工陶泥表盘（+Z 与 +X 朝向，零金属反光；时针分针独立挂载于 clockTower 以兼容 Blender 钟塔表盘）
   const hourHandPivots: THREE.Group[] = []
   const minuteHandPivots: THREE.Group[] = []
   const dialConfigs: Array<{ pos: [number, number, number]; rotY: number }> = [
-    { pos: [0, 2.08, 0.585], rotY: 0 },
-    { pos: [0.585, 2.08, 0], rotY: Math.PI / 2 },
+    { pos: [0, 2.08, 0.595], rotY: 0 },
+    { pos: [0.595, 2.08, 0], rotY: Math.PI / 2 },
   ]
   for (const dc of dialConfigs) {
-    const dialHolder = new THREE.Group()
-    dialHolder.position.set(dc.pos[0], dc.pos[1], dc.pos[2])
-    dialHolder.rotation.y = dc.rotY
+    const procDial = new THREE.Group()
+    procDial.position.set(dc.pos[0], dc.pos[1], dc.pos[2])
+    procDial.rotation.y = dc.rotY
 
     const bezel = new THREE.Mesh(
       trackShared(new THREE.TorusGeometry(0.36, 0.052, 12, 28)),
       terracottaClayMat,
     )
-    dialHolder.add(bezel)
+    procDial.add(bezel)
 
     const face = new THREE.Mesh(
       trackShared(new THREE.CylinderGeometry(0.34, 0.34, 0.05, 24)),
       clockFaceMat,
     )
     face.rotation.x = Math.PI / 2
-    dialHolder.add(face)
+    procDial.add(face)
+    proceduralClockTower.add(procDial)
+
+    const handsHolder = new THREE.Group()
+    handsHolder.position.set(dc.pos[0], dc.pos[1], dc.pos[2])
+    handsHolder.rotation.y = dc.rotY
 
     const hPivot = new THREE.Group()
-    hPivot.position.z = 0.036
+    hPivot.position.z = 0.042
     const hBar = new THREE.Mesh(
       trackShared(new RoundedBoxGeometry(0.048, 0.19, 0.028, 2, 0.012)),
       darkClayMat,
     )
     hBar.position.y = 0.075
     hPivot.add(hBar)
-    dialHolder.add(hPivot)
+    handsHolder.add(hPivot)
     hourHandPivots.push(hPivot)
 
     const mPivot = new THREE.Group()
-    mPivot.position.z = 0.05
+    mPivot.position.z = 0.056
     const mBar = new THREE.Mesh(
       trackShared(new RoundedBoxGeometry(0.034, 0.25, 0.024, 2, 0.01)),
       terracottaClayMat,
     )
     mBar.position.y = 0.105
     mPivot.add(mBar)
-    dialHolder.add(mPivot)
+    handsHolder.add(mPivot)
     minuteHandPivots.push(mPivot)
 
-    clockTower.add(dialHolder)
+    clockTower.add(handsHolder)
   }
+  void loadClayModelAsset('clock-tower.glb').then((asset) => {
+    if (disposed || !asset) return
+    const mesh = new THREE.Mesh(asset.geometry, dioramaVertexClayMat)
+    mesh.castShadow = true
+    mesh.receiveShadow = true
+    mesh.scale.setScalar(3.97 / Math.max(1e-4, asset.size.height))
+    clockTower.add(mesh)
+    proceduralClockTower.visible = false
+  })
   plazaGroup.add(clockTower)
 
   // 手工捏塑椭圆陶土水景钵 + 哑光陶彩水波 + 素烧卵石小雕塑（加载 Blender 庭院喷泉后无缝切换）
@@ -780,8 +958,7 @@ export function createOfficeIsometricStage(
   receptionDesk.add(receptionBloom)
   plazaGroup.add(receptionDesk)
 
-  // 前庭暖陶纸灯笼庭院柱（柔暖漫射，无金属柱感）
-  const streetLights: THREE.PointLight[] = []
+  // 前庭暖陶纸灯笼庭院柱（已在上方初始化 streetLights 以便纳管前庭八字石阶双石灯）
   const clayLampPoleGeo = trackShared(
     sculptClayGeometry(new THREE.CylinderGeometry(0.085, 0.125, 1.65, 12, 4), { amplitude: 0.012, seed: 14.3 }),
   )
@@ -3188,15 +3365,16 @@ export function createOfficeIsometricStage(
         }
       }
     }
-    // 纳入草坪沙盘外缘四角，确保底座左右上下完全对称留白
-    const meadowHalfX = (spanX + 5.2) / 2
-    const meadowHalfZ = (spanZ + 5.2) / 2
+    // 纳入精雕胡桃木沙盘外框四角、四角松柏树顶与前庭八字迎宾石阶，确保底座上下左右完全对称不裁切
+    const meadowHalfX = (spanX + DIORAMA_OUTER_PAD) / 2
+    const meadowHalfZ = (spanZ + DIORAMA_OUTER_PAD) / 2
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
-        pushPoint(cx + sx * meadowHalfX, -0.72, cz + sz * meadowHalfZ)
-        pushPoint(cx + sx * (spanX / 2 + 1.8), 1.9, cz + sz * (spanZ / 2 + 1.8))
+        pushPoint(cx + sx * meadowHalfX, -DIORAMA_PEDESTAL_HEIGHT, cz + sz * meadowHalfZ)
+        pushPoint(cx + sx * (meadowHalfX - 1.2), 2.85, cz + sz * (meadowHalfZ - 1.2))
       }
     }
+    pushPoint(cx, -DIORAMA_PEDESTAL_HEIGHT, cz + meadowHalfZ + 1.55)
 
     const uMid = (uMin + uMax) / 2
     const vMid = (vMin + vMax) / 2
@@ -3262,6 +3440,11 @@ export function createOfficeIsometricStage(
           roomActors.delete(dept.id)
         }
         const created = createRoomActor(dept)
+        if (!hasInitialFramed) {
+          created.spawnProgress = 1
+          created.group.scale.setScalar(1)
+          created.group.position.copy(created.targetPos)
+        }
         roomActors.set(dept.id, created)
       } else if (
         existing.layout.layoutKey !== nextLayout.layoutKey ||
@@ -3293,11 +3476,7 @@ export function createOfficeIsometricStage(
       currentPlinthSize.copy(targetPlinthSize)
       currentPlinthCenter.copy(targetPlinthCenter)
       baseGroup.position.set(currentPlinthCenter.x, 0, currentPlinthCenter.y)
-      meadowSlab.scale.set(currentPlinthSize.x + 5.2, 1, currentPlinthSize.y + 5.2)
-      courtyardRim.scale.set(currentPlinthSize.x + 1.4, 1, currentPlinthSize.y + 1.4)
-      courtyardTop.scale.set(currentPlinthSize.x, 1, currentPlinthSize.y)
-      corridorRunnerX.scale.set(Math.max(4, currentPlinthSize.x - 2.6), 1, 1)
-      corridorRunnerX.position.set(0, 0.01, currentPlinthSize.y * 0.22)
+      syncDioramaPedestalLayout(currentPlinthSize.x, currentPlinthSize.y)
       controls.target.copy(desiredTarget)
       camera.position.copy(desiredTarget).add(isometricOffset(CAMERA_DIST))
       camera.zoom = desiredZoom
@@ -3337,6 +3516,10 @@ export function createOfficeIsometricStage(
           employeeActors.delete(emp.id)
         }
         const created = createEmployeeActor(emp, targetRoom)
+        if (created.spawnProgress === 0 && roomActors.get(emp.deptId)?.spawnProgress === 1) {
+          created.spawnProgress = 1
+          created.group.scale.setScalar(1)
+        }
         employeeActors.set(emp.id, created)
       } else {
         const prevStatus = existing.data.status
@@ -3662,11 +3845,7 @@ export function createOfficeIsometricStage(
     currentPlinthSize.lerp(targetPlinthSize, smoothLerp)
     currentPlinthCenter.lerp(targetPlinthCenter, smoothLerp)
     baseGroup.position.set(currentPlinthCenter.x, 0, currentPlinthCenter.y)
-    meadowSlab.scale.set(currentPlinthSize.x + 5.2, 1, currentPlinthSize.y + 5.2)
-    courtyardRim.scale.set(currentPlinthSize.x + 1.4, 1, currentPlinthSize.y + 1.4)
-    courtyardTop.scale.set(currentPlinthSize.x, 1, currentPlinthSize.y)
-    corridorRunnerX.scale.set(Math.max(4, currentPlinthSize.x - 2.6), 1, 1)
-    corridorRunnerX.position.set(0, 0.01, currentPlinthSize.y * 0.22)
+    syncDioramaPedestalLayout(currentPlinthSize.x, currentPlinthSize.y)
 
     // 1b. 复古陶土钟楼实时走针（读取系统真实时/分/秒）与庭院陶环雕塑缓慢呼吸浮动
     const now = new Date()
@@ -4492,6 +4671,10 @@ export function createOfficeIsometricStage(
       )
 
       // 重置沙盘实体材质基线（防止反复切换天气造成颜色/粗糙度漂移），再叠加寒霜/温热/湿润物理质感
+      dioramaVertexClayMat.color.set(phase === 'night' ? '#cfd9eb' : '#ffffff')
+      dioramaVertexClayMat.roughness = 0.85
+      dioramaVertexClayMat.clearcoat = 0
+      dioramaVertexClayMat.clearcoatRoughness = 0.24
       baseMeadowMat.color.set(p.meadowTint)
       basePlinthMat.color.set(p.plinthTint)
       basePlinthMat.roughness = 1.0
@@ -4531,16 +4714,24 @@ export function createOfficeIsometricStage(
         for (const lm of treeLeafMats) {
           lm.color.lerp(new THREE.Color('#c2d9e4'), Math.min(0.78, coldCurve * 0.68))
         }
+        dioramaVertexClayMat.color.lerp(
+          new THREE.Color(phase === 'night' ? '#9cb2cc' : '#e6f0fa'),
+          Math.min(0.68, coldCurve * 0.58),
+        )
         waterMat.color.lerp(new THREE.Color('#e2f4ff'), Math.min(0.9, coldCurve * 0.85))
         waterMat.roughness = THREE.MathUtils.lerp(0.78, 0.18, coldCurve)
         waterMat.clearcoat = coldCurve * 0.82
       } else if (warmFactor > 0.08) {
+        dioramaVertexClayMat.color.lerp(new THREE.Color('#fff5e4'), warmFactor * 0.24)
         baseMeadowMat.color.lerp(new THREE.Color('#cfc99b'), warmFactor * 0.34)
         basePlinthMat.color.lerp(new THREE.Color('#f7e8cf'), warmFactor * 0.28)
       }
 
       if (wetness > 0.05) {
         // 高湿/雨天湿润陶砖：表面色泽加深并浮现柔和釉面湿光
+        dioramaVertexClayMat.color.lerp(new THREE.Color('#aba095'), wetness * 0.22)
+        dioramaVertexClayMat.roughness = THREE.MathUtils.lerp(0.85, 0.36, wetness)
+        dioramaVertexClayMat.clearcoat = wetness * 0.58
         basePlinthMat.color.lerp(new THREE.Color('#7f756b'), wetness * 0.28)
         basePlinthMat.roughness = THREE.MathUtils.lerp(1.0, 0.36, wetness)
         basePlinthMat.clearcoat = wetness * 0.62
