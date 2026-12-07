@@ -786,3 +786,123 @@ func TestPortalManagementFailsClosedWithoutWriteGate(t *testing.T) {
 	require.Error(t, err, "写门缺失必须拒绝，不能因为「未发布」就放行")
 	assert.True(t, errors.Is(err, types.ErrPortalForbidden))
 }
+
+// TestPortalRestrictedDocumentACLFiltered（任务222/P0-04 R1 盲审收口）：
+// 存量文档生成 WikiPage 后被收紧为 restricted 时，门户目录、单页、出入链/反链与搜索必须按 DocumentACLChecker 严格过滤，
+// 且 scoped_token 公开令牌门户一律禁止透出任何 restricted 文档。
+func TestPortalRestrictedDocumentACLFiltered(t *testing.T) {
+	svc, db, _, _, pageStub := portalHarness(t)
+	require.NoError(t, db.AutoMigrate(&types.CloudKnowledgeConnector{}, &types.KBDocumentACLRule{}))
+
+	cloudSvc := NewCloudConnectorService(
+		repository.NewCloudConnectorRepository(db),
+		nil, nil, nil, nil,
+	)
+	svc.WithDocumentACLChecker(cloudSvc)
+
+	pageStub.pages["kb-dept11"] = []*types.WikiPage{
+		{
+			KnowledgeBaseID: "kb-dept11",
+			Slug:            "index",
+			Title:           "研发部知识索引",
+			PageType:        "index",
+			Summary:         "研发部制度总览",
+			Content:         "研发部制度总览正文",
+			InLinks:         types.StringArray{"concept/travel", "entity/leave"},
+			OutLinks:        types.StringArray{"concept/travel", "entity/leave"},
+		},
+		{
+			KnowledgeBaseID: "kb-dept11",
+			Slug:            "entity/leave",
+			Title:           "年假制度",
+			PageType:        "entity",
+			Summary:         "年假 15 天",
+			Content:         "年假为 15 天",
+			ParentSlug:      "index",
+			SourceRefs:      types.StringArray{"doc-public-leave|年假制度.md"},
+		},
+		{
+			KnowledgeBaseID: "kb-dept11",
+			Slug:            "concept/travel",
+			Title:           "高管差旅核心机密",
+			PageType:        "concept",
+			Summary:         "专项机密报销标准",
+			Content:         "机密预算代号 PHOENIX-999",
+			ParentSlug:      "index",
+			SourceRefs:      types.StringArray{"doc-restricted-01|高管差旅.md"},
+		},
+	}
+
+	// 将 doc-restricted-01 收紧为 restricted，仅白名单员工 user-vip 可读。
+	require.NoError(t, db.Create(&types.KBDocumentACLRule{
+		TenantID:        11,
+		KnowledgeBaseID: "kb-dept11",
+		KnowledgeID:     "doc-restricted-01",
+		ACLMode:         types.DocumentACLModeRestricted,
+		AllowedUserIDs:  types.StringSliceJSON{"user-vip"},
+	}).Error)
+
+	deptAdmin := portalCallerCtx(11, "user-dept11-admin", types.TenantRoleAdmin)
+	published, err := svc.PublishPortal(deptAdmin, types.PortalPublishInput{
+		KBID:       "kb-dept11",
+		Title:      "研发门户",
+		AccessMode: types.PortalAccessDepartment,
+	})
+	require.NoError(t, err)
+
+	// 1) 非白名单同部门成员：目录、单页、索引反链/出链、门户搜索均不得泄露受限页。
+	nonWhitelisted := portalCallerCtx(11, "user-normal", types.TenantRoleViewer)
+	pCtxDenied, err := svc.ResolvePortalAccess(nonWhitelisted, published.Slug, "")
+	require.NoError(t, err)
+
+	catalogDenied, err := svc.PortalCatalog(nonWhitelisted, pCtxDenied)
+	require.NoError(t, err)
+	require.Len(t, catalogDenied, 1)
+	require.Len(t, catalogDenied[0].Children, 1)
+	assert.Equal(t, "entity/leave", catalogDenied[0].Children[0].Slug)
+
+	_, err = svc.PortalPage(nonWhitelisted, pCtxDenied, "concept/travel")
+	require.Error(t, err)
+	assert.ErrorIs(t, err, types.ErrPortalNotFound)
+
+	idxView, err := svc.PortalPage(nonWhitelisted, pCtxDenied, "index")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"entity/leave"}, idxView.InLinks)
+	assert.Equal(t, []string{"entity/leave"}, idxView.OutLinks)
+	require.Len(t, idxView.Backlinks, 1)
+	assert.Equal(t, "entity/leave", idxView.Backlinks[0].Slug)
+
+	hitsDenied, err := svc.PortalSearch(nonWhitelisted, pCtxDenied, "PHOENIX-999", 10)
+	require.NoError(t, err)
+	assert.Empty(t, hitsDenied)
+
+	// 2) 白名单同部门成员（正对照）：可正常检索并阅读该受限页。
+	vipCaller := portalCallerCtx(11, "user-vip", types.TenantRoleViewer)
+	pCtxVIP, err := svc.ResolvePortalAccess(vipCaller, published.Slug, "")
+	require.NoError(t, err)
+
+	vipPage, err := svc.PortalPage(vipCaller, pCtxVIP, "concept/travel")
+	require.NoError(t, err)
+	assert.Contains(t, vipPage.Content, "PHOENIX-999")
+
+	hitsVIP, err := svc.PortalSearch(vipCaller, pCtxVIP, "PHOENIX-999", 10)
+	require.NoError(t, err)
+	require.Len(t, hitsVIP, 1)
+	assert.Equal(t, "concept/travel", hitsVIP[0].Slug)
+
+	// 3) scoped_token 公开令牌门户：即便请求上下文携带 user-vip，也严禁透出任何 restricted 文档。
+	issue, err := svc.RotateToken(deptAdmin, "kb-dept11", nil)
+	require.NoError(t, err)
+	require.NotEmpty(t, issue.Token)
+
+	pCtxToken, err := svc.ResolvePortalAccess(vipCaller, published.Slug, issue.Token)
+	require.NoError(t, err)
+
+	_, err = svc.PortalPage(vipCaller, pCtxToken, "concept/travel")
+	require.Error(t, err)
+	assert.ErrorIs(t, err, types.ErrPortalNotFound)
+
+	hitsToken, err := svc.PortalSearch(vipCaller, pCtxToken, "PHOENIX-999", 10)
+	require.NoError(t, err)
+	assert.Empty(t, hitsToken)
+}

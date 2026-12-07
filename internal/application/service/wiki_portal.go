@@ -80,6 +80,9 @@ type WikiPortalService struct {
 	audit   entityAliasAuditSink
 	// scope 是层级写门（发布/下线用）。nil = fail-closed。
 	scope PortalScopeAuthorizer
+	// docACL 是文档级细粒度 ACL 校验器（任务222/P0-04 门户侧收口）：
+	// 存量文档被收紧为 restricted 后，按 WikiPage.SourceRefs 动态过滤目录、单页、反链与门户搜索。
+	docACL DocumentACLChecker
 }
 
 // NewWikiPortalServiceForContainer 用容器可解析的具体类型构造服务。
@@ -131,6 +134,75 @@ func (s *WikiPortalService) WithPortalScopeAuthorizer(a PortalScopeAuthorizer) {
 		return
 	}
 	s.scope = a
+}
+
+// WithDocumentACLChecker 装配文档级细粒度 ACL 校验器（任务222/P0-04 门户侧收口）。
+func (s *WikiPortalService) WithDocumentACLChecker(checker DocumentACLChecker) {
+	if s == nil {
+		return
+	}
+	s.docACL = checker
+}
+
+func (s *WikiPortalService) portalDeniedKnowledgeSet(
+	ctx context.Context, portalCtx *types.PortalContext,
+) (map[string]struct{}, error) {
+	if s == nil || s.docACL == nil || portalCtx == nil || portalCtx.Portal == nil {
+		return nil, nil
+	}
+	kbID := strings.TrimSpace(portalCtx.Portal.KBID)
+	if kbID == "" {
+		return nil, nil
+	}
+	// scoped_token 公开令牌门户代表无员工身份的分享链接视图：任何 restricted 受限文档一律禁止出网。
+	if portalCtx.Portal.AccessMode == types.PortalAccessScopedToken {
+		if tr, ok := s.docACL.(DocumentACLRuleTransfer); ok && tr != nil {
+			return tr.RestrictedKnowledgeIDsInKBs(ctx, []string{kbID})
+		}
+		denied, err := s.docACL.DeniedKnowledgeIDsForCaller(context.Background(), []string{kbID})
+		if err != nil {
+			return nil, err
+		}
+		return sliceToKnowledgeSet(denied), nil
+	}
+	denied, err := s.docACL.DeniedKnowledgeIDsForCaller(ctx, []string{kbID})
+	if err != nil {
+		return nil, err
+	}
+	return sliceToKnowledgeSet(denied), nil
+}
+
+func sliceToKnowledgeSet(ids []string) map[string]struct{} {
+	if len(ids) == 0 {
+		return nil
+	}
+	set := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if trimmed := strings.TrimSpace(id); trimmed != "" {
+			set[trimmed] = struct{}{}
+		}
+	}
+	if len(set) == 0 {
+		return nil
+	}
+	return set
+}
+
+func filterPortalPagesWithDeniedSet(pages []*types.WikiPage, deniedSet map[string]struct{}) []*types.WikiPage {
+	if len(pages) == 0 || len(deniedSet) == 0 {
+		return pages
+	}
+	filtered := make([]*types.WikiPage, 0, len(pages))
+	for _, p := range pages {
+		if p == nil {
+			continue
+		}
+		if wikiPageReferencesDeniedKnowledge(p, deniedSet) {
+			continue
+		}
+		filtered = append(filtered, p)
+	}
+	return filtered
 }
 
 // PublishPortal 发布门户；已有门户时按更新语义处理（kb_id 唯一）。
@@ -628,6 +700,11 @@ func (s *WikiPortalService) PortalCatalog(
 	if err != nil {
 		return nil, err
 	}
+	deniedSet, aclErr := s.portalDeniedKnowledgeSet(ctx, portalCtx)
+	if aclErr != nil {
+		return nil, aclErr
+	}
+	pages = filterPortalPagesWithDeniedSet(pages, deniedSet)
 	nodes := make(map[string]*types.PortalCatalogNode, len(pages))
 	roots := make([]*types.PortalCatalogNode, 0)
 	// 先建节点，再挂父子：页面顺序不保证父节点排在子节点之前。
@@ -688,6 +765,62 @@ func (s *WikiPortalService) PortalPage(
 	if page == nil {
 		return nil, types.ErrPortalNotFound
 	}
+	deniedSet, aclErr := s.portalDeniedKnowledgeSet(ctx, portalCtx)
+	if aclErr != nil {
+		return nil, aclErr
+	}
+	if wikiPageReferencesDeniedKnowledge(page, deniedSet) {
+		return nil, types.ErrPortalNotFound
+	}
+	inLinks := []string(page.InLinks)
+	outLinks := []string(page.OutLinks)
+	var backlinks []*types.PortalPageRef
+	// 反链与出入链：拉取同库可见页面映射，既补齐反链标题，也剔除指向受限被拒页面的 slug 防止元数据侧漏。
+	if len(inLinks) > 0 || (len(deniedSet) > 0 && len(outLinks) > 0) {
+		views, _, listErr := s.pages.List(ctx, &types.WikiPageListRequest{
+			KnowledgeBaseID: portalCtx.Portal.KBID,
+			PageSize:        500,
+		})
+		if listErr != nil && len(deniedSet) > 0 {
+			return nil, listErr
+		}
+		if listErr == nil {
+			deniedSlugs := make(map[string]struct{})
+			titles := make(map[string]string, len(views))
+			for _, p := range views {
+				if p == nil {
+					continue
+				}
+				if wikiPageReferencesDeniedKnowledge(p, deniedSet) {
+					deniedSlugs[p.Slug] = struct{}{}
+					continue
+				}
+				titles[p.Slug] = p.Title
+			}
+			if len(deniedSlugs) > 0 {
+				filteredIn := make([]string, 0, len(inLinks))
+				for _, sSlug := range inLinks {
+					if _, blocked := deniedSlugs[sSlug]; !blocked {
+						filteredIn = append(filteredIn, sSlug)
+					}
+				}
+				inLinks = filteredIn
+				filteredOut := make([]string, 0, len(outLinks))
+				for _, sSlug := range outLinks {
+					if _, blocked := deniedSlugs[sSlug]; !blocked {
+						filteredOut = append(filteredOut, sSlug)
+					}
+				}
+				outLinks = filteredOut
+			}
+			for _, src := range inLinks {
+				backlinks = append(backlinks, &types.PortalPageRef{
+					Slug:  src,
+					Title: titles[src],
+				})
+			}
+		}
+	}
 	view := &types.PortalPageView{
 		Slug:      page.Slug,
 		Title:     page.Title,
@@ -696,29 +829,9 @@ func (s *WikiPortalService) PortalPage(
 		PageType:  page.PageType,
 		Category:  strings.Join(page.CategoryPath, " / "),
 		UpdatedAt: page.UpdatedAt.Format(time.RFC3339),
-		InLinks:   []string(page.InLinks),
-		OutLinks:  []string(page.OutLinks),
-	}
-	// 反链：in_links 存的是来源 slug，这里补标题（查不到就只给 slug）。
-	if len(page.InLinks) > 0 {
-		views, _, listErr := s.pages.List(ctx, &types.WikiPageListRequest{
-			KnowledgeBaseID: portalCtx.Portal.KBID,
-			PageSize:        500,
-		})
-		if listErr == nil {
-			titles := make(map[string]string, len(views))
-			for _, p := range views {
-				if p != nil {
-					titles[p.Slug] = p.Title
-				}
-			}
-			for _, src := range page.InLinks {
-				view.Backlinks = append(view.Backlinks, &types.PortalPageRef{
-					Slug:  src,
-					Title: titles[src],
-				})
-			}
-		}
+		InLinks:   inLinks,
+		OutLinks:  outLinks,
+		Backlinks: backlinks,
 	}
 	return view, nil
 }
@@ -751,6 +864,11 @@ func (s *WikiPortalService) PortalSearch(
 	if err != nil {
 		return nil, err
 	}
+	deniedSet, aclErr := s.portalDeniedKnowledgeSet(ctx, portalCtx)
+	if aclErr != nil {
+		return nil, aclErr
+	}
+	pages = filterPortalPagesWithDeniedSet(pages, deniedSet)
 	hits := make([]*types.PortalSearchHit, 0, limit)
 	for _, page := range pages {
 		if page == nil || page.Slug == "" {

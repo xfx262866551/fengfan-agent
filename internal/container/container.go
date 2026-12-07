@@ -1570,8 +1570,13 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(func(s *service.WikiPortalService) *handler.WikiPortalHandler {
 		return handler.NewWikiPortalHandler(s)
 	}))
-	must(container.Invoke(func(kbs interfaces.KnowledgeBaseService, portals *service.WikiPortalService) {
+	must(container.Invoke(func(
+		kbs interfaces.KnowledgeBaseService,
+		portals *service.WikiPortalService,
+		cloudSvc *service.CloudConnectorService,
+	) {
 		service.WirePortalScopeAuthorizer(kbs, portals)
+		portals.WithDocumentACLChecker(cloudSvc)
 	}))
 	// 任务180/A91：团队实时工作态势。聚合器已在业务服务注册前提供并完成通知接线。
 	// 服务收具体接口（容器按签名解析），handler 收「服务 + 订阅源」两个面。
