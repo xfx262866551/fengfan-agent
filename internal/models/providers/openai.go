@@ -84,6 +84,7 @@ func newOpenaiProvider() *Definition {
 			types.ModelTypeEmbedding:   OpenaiBaseURL,
 			types.ModelTypeVLLM:        OpenaiBaseURL,
 			types.ModelTypeASR:         OpenaiBaseURL,
+			types.ModelTypeImageGen:    OpenaiBaseURL,
 		},
 		// No rerank: OpenAI's API has no rerank endpoint — the reference
 		// index (https://developers.openai.com/api/llms.txt) does not mention
@@ -94,6 +95,7 @@ func newOpenaiProvider() *Definition {
 			types.ModelTypeEmbedding,
 			types.ModelTypeVLLM,
 			types.ModelTypeASR,
+			types.ModelTypeImageGen,
 		},
 		Compat: VendorCompat{
 			Transcriptions: api.TranscriptionsCompat{

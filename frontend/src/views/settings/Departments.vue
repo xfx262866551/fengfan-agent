@@ -388,6 +388,14 @@
         <t-form-item :label="t('officeCollaboration.config.space.sortOrder')">
           <t-input-number v-model="spaceForm.office_config.sort_order" :min="0" :step="1" theme="normal" />
         </t-form-item>
+        <t-form-item label="建筑空间原型">
+          <t-select
+            v-model="spaceForm.office_config.zone_style"
+            :options="zoneStyleSelectOptions"
+            placeholder="自动按部门职能匹配空间原型"
+            clearable
+          />
+        </t-form-item>
       </t-form>
       <t-alert v-if="spaceError" theme="error" :message="spaceError" />
     </t-dialog>
@@ -488,6 +496,7 @@ import {
 } from '@/api/organization/departments'
 
 import { updateOfficeDepartment } from '@/api/officeConfig'
+import { CAMPUS_ZONE_STYLE_OPTIONS, resolveCampusZoneStyle } from '@/components/office3d/officeCampusModel'
 import { fetchAllTenantMembers } from '@/api/tenant/members'
 import { departmentMembersToCompanyMembers } from './departmentMembers'
 
@@ -608,9 +617,22 @@ const spaceVisible = ref(false)
 const savingSpace = ref(false)
 const spaceError = ref('')
 const spaceDepartmentId = ref(0)
-const spaceForm = ref({
+const zoneStyleSelectOptions = CAMPUS_ZONE_STYLE_OPTIONS.map((item) => ({
+  value: item.value,
+  label: `${item.label}（${item.archBadge}）`,
+}))
+const spaceForm = ref<{
+  name: string
+  office_config: {
+    zone_color: string
+    floor_no: number
+    sort_order: number
+    zone_style?: string
+    capacity?: number
+  }
+}>({
   name: '',
-  office_config: { zone_color: '#0052D9', floor_no: 1, sort_order: 0 },
+  office_config: { zone_color: '#0052D9', floor_no: 1, sort_order: 0, zone_style: 'tech_lab' },
 })
 const lifecycleVisible = ref(false)
 const lifecycleMode = ref<'offboard' | 'transfer'>('offboard')
@@ -877,12 +899,17 @@ function openSpaceEditor(row: Department) {
   if (!isCompanyAdmin.value) return
   spaceDepartmentId.value = row.id
   spaceError.value = ''
+  const rawCfg = row.office_config as
+    | { zone_color?: string; floor_no?: number; sort_order?: number; zone_style?: string; capacity?: number }
+    | undefined
   spaceForm.value = {
     name: row.name,
     office_config: {
-      zone_color: row.office_config?.zone_color || '#0052D9',
-      floor_no: row.office_config?.floor_no || 1,
-      sort_order: row.office_config?.sort_order ?? 0,
+      zone_color: rawCfg?.zone_color || '#0052D9',
+      floor_no: rawCfg?.floor_no || 1,
+      sort_order: rawCfg?.sort_order ?? 0,
+      zone_style: resolveCampusZoneStyle({ zone_style: rawCfg?.zone_style, name: row.name }),
+      ...(typeof rawCfg?.capacity === 'number' ? { capacity: rawCfg.capacity } : {}),
     },
   }
   spaceVisible.value = true

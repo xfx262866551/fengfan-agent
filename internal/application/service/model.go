@@ -372,6 +372,7 @@ func (s *modelService) CreateModel(ctx context.Context, model *types.Model) erro
 		}
 
 		logger.Infof(ctx, "Remote model created successfully: %s", model.ID)
+		s.ensureDefaultImageGenPoolMember(ctx, model, false)
 		return nil
 	}
 
@@ -902,6 +903,10 @@ func (s *modelService) SetModelDefault(
 		}
 	}
 
+	if shouldBeRowDefault && model.Type == types.ModelTypeImageGen {
+		s.ensureDefaultImageGenPoolMember(ctx, model, true)
+	}
+
 	model.DefaultFor = make([]string, 0, len(desired))
 	for _, purpose := range modelDefaultPurposesOrder {
 		if desired[purpose] {
@@ -911,6 +916,140 @@ func (s *modelService) SetModelDefault(
 	logger.Infof(ctx, "Model %s default roles updated: is_default=%v default_for=%v",
 		model.ID, model.IsDefault, model.DefaultFor)
 	return model, nil
+}
+
+const defaultImageGenPoolName = "默认出图模型池"
+
+// ensureDefaultImageGenPoolMember keeps the company's default ImageGen failover
+// pool ready as soon as an admin configures an ImageGen model from the Web UI:
+//   - On first ImageGen model creation (or when the default pool has no enabled
+//     members), it auto-creates/reuses "默认出图模型池" and enrolls the model so
+//     skills and Canvas image generation work immediately without extra wiring.
+//   - When promoteTop is true (SetModelDefault), it ensures the model is an
+//     enabled member with strictly higher priority than other members while
+//     preserving existing members as automatic failover backups.
+func (s *modelService) ensureDefaultImageGenPoolMember(
+	ctx context.Context, model *types.Model, promoteTop bool,
+) {
+	if s == nil || s.pools == nil || s.pools.repo == nil || model == nil {
+		return
+	}
+	if model.Type != types.ModelTypeImageGen || model.Source != types.ModelSourceRemote {
+		return
+	}
+	if strings.TrimSpace(model.Parameters.BaseURL) == "" {
+		return
+	}
+
+	repo := s.pools.repo
+	p, err := repo.GetDefault(ctx, model.TenantID, types.ModelTypeImageGen)
+	if err != nil {
+		logger.Warnf(ctx, "imagegen auto-pool lookup failed for model %s: %v", model.ID, err)
+		return
+	}
+
+	if p == nil {
+		// Reuse a previously created pool with the canonical name if present
+		// so we never collide on (tenant_id, model_type, lower(name)).
+		if existing, listErr := repo.List(ctx, model.TenantID, types.ModelTypeImageGen); listErr == nil {
+			for _, candidate := range existing {
+				if candidate != nil && strings.EqualFold(strings.TrimSpace(candidate.Name), defaultImageGenPoolName) {
+					candidate.IsDefault = true
+					candidate.Enabled = true
+					if updErr := repo.Update(ctx, candidate); updErr != nil {
+						logger.Warnf(ctx, "imagegen auto-pool reactivate failed: %v", updErr)
+						return
+					}
+					p = candidate
+					break
+				}
+			}
+		}
+	}
+
+	if p == nil {
+		p = &types.ModelPool{
+			TenantID:         model.TenantID,
+			Name:             defaultImageGenPoolName,
+			ModelType:        types.ModelTypeImageGen,
+			IsDefault:        true,
+			Strategy:         types.ModelPoolStrategyPriorityWeighted,
+			FailureThreshold: 2,
+			CooldownSeconds:  60,
+			Enabled:          true,
+		}
+		if err := repo.Create(ctx, p); err != nil {
+			logger.Warnf(ctx, "imagegen auto-pool create failed for model %s: %v", model.ID, err)
+			return
+		}
+	}
+
+	members, err := repo.Members(ctx, p.ID)
+	if err != nil {
+		logger.Warnf(ctx, "imagegen auto-pool members read failed for pool %s: %v", p.ID, err)
+		return
+	}
+
+	var selfMember *types.ModelPoolMember
+	enabledCount := 0
+	maxOtherPriority := 0
+	for _, m := range members {
+		if m == nil {
+			continue
+		}
+		if m.Enabled {
+			enabledCount++
+		}
+		if m.ModelID == model.ID {
+			selfMember = m
+		} else if m.Priority > maxOtherPriority {
+			maxOtherPriority = m.Priority
+		}
+	}
+
+	if promoteTop {
+		targetPriority := 10
+		if maxOtherPriority >= targetPriority {
+			targetPriority = maxOtherPriority + 1
+		}
+		if selfMember != nil {
+			if selfMember.Priority < targetPriority || !selfMember.Enabled {
+				selfMember.Priority = targetPriority
+				selfMember.Enabled = true
+				if selfMember.Weight <= 0 {
+					selfMember.Weight = 1
+				}
+				if err := repo.UpdateMember(ctx, p.ID, selfMember); err != nil {
+					logger.Warnf(ctx, "imagegen auto-pool promote member failed for model %s: %v", model.ID, err)
+				}
+			}
+			return
+		}
+		if err := repo.AddMember(ctx, p, &types.ModelPoolMember{
+			PoolID:   p.ID,
+			ModelID:  model.ID,
+			Priority: targetPriority,
+			Weight:   1,
+			Enabled:  true,
+		}); err != nil {
+			logger.Warnf(ctx, "imagegen auto-pool add promoted member failed for model %s: %v", model.ID, err)
+		}
+		return
+	}
+
+	// On CreateModel: enroll automatically only if the default pool currently has
+	// no enabled members (so adding a 2nd experimental model won't silently hijack traffic).
+	if enabledCount == 0 && selfMember == nil {
+		if err := repo.AddMember(ctx, p, &types.ModelPoolMember{
+			PoolID:   p.ID,
+			ModelID:  model.ID,
+			Priority: 10,
+			Weight:   1,
+			Enabled:  true,
+		}); err != nil {
+			logger.Warnf(ctx, "imagegen auto-pool enroll failed for model %s: %v", model.ID, err)
+		}
+	}
 }
 
 // loadCompanyWorkspace returns the tenant that owns the workspace defaults.

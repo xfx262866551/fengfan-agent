@@ -1,7 +1,7 @@
 <template>
   <SpotlightGuide v-model:active="active" :steps="steps" step-i18n-prefix="newUserGuide.steps"
     :labels-prefix="assistantOnly ? 'assistantEntryGuide' : 'newUserGuide'"
-    @finish="onFinish" @step-change="onStepChange" />
+    @dismiss="onDismiss" @finish="onFinish" @step-change="onStepChange" />
 </template>
 
 <script setup lang="ts">
@@ -14,6 +14,7 @@ import {
   currentGuideOwner,
   isGlobalUserGuideDone,
   onGuideOwnerChange,
+  openOnboardingDialogue,
 } from '@/config/contextualGuides'
 import { useAssistantStore } from '@/stores/assistant'
 import { useUIStore } from '@/stores/ui'
@@ -24,76 +25,63 @@ const assistant = useAssistantStore()
 const active = ref(false)
 const assistantOnly = ref(false)
 let openTimer: ReturnType<typeof setTimeout> | null = null
-let settingsOpenedByGuide = false
 // 独占锁被别人占着时，全局引导要等到对方结束后再补上（任务175/P1-3），
 // 不能因为「抢锁失败」就永久跳过首次欢迎。
 let waitingForLock = false
+let dismissedCurrentRun = false
+let currentStepKey = 'welcome'
 
 const assistantStep = computed<SpotlightGuideStep>(() => ({
   key: 'assistant',
-  target: '[data-guide="assistant-entry"]',
-  placement: assistant.entry === 'launcher' ? 'left' : 'right',
+  target: assistantOnly.value
+    ? '[data-guide="assistant-entry"]'
+    : '[data-guide="office-chatbar"], [data-guide="assistant-entry"]',
+  placement: assistant.entry === 'launcher' ? 'left' : 'top',
   interact: assistantOnly.value,
   optional: !assistantOnly.value,
 }))
 
+// 现代数字办公室 5 步实景轻导览（已移除退役的经典左栏死节点与越权强开模型设置）：
+// 欢迎概览 → 3D 部门空间沙盘 → 底部统一 AI 指令舱 → 个人控制台与 3D 形象 → 开启角色定制引导对话。
 const steps = computed<SpotlightGuideStep[]>(() => assistantOnly.value ? [assistantStep.value] : [
   { key: 'welcome' },
+  {
+    key: 'office',
+    target: '[data-guide="office-campus-stage"]',
+    placement: 'bottom',
+    optional: true,
+  },
   ...(assistant.entry !== 'palette' ? [assistantStep.value] : []),
   {
-    key: 'knowledge',
-    target: '[data-guide="nav-knowledge-bases"]',
-    placement: 'right',
-    before: () => uiStore.expandSidebar(),
-  },
-  {
-    key: 'agents',
-    target: '[data-guide="nav-agents"]',
-    placement: 'right',
+    key: 'console',
+    target: '[data-guide="office-console-trigger"], [data-guide="office-avatar-trigger"]',
+    placement: 'top',
     optional: true,
-    before: () => uiStore.expandSidebar(),
-  },
-  {
-    key: 'chat',
-    target: '[data-guide="nav-creatChat"]',
-    placement: 'right',
-    before: () => uiStore.expandSidebar(),
-  },
-  {
-    key: 'settings',
-    target: '[data-guide="user-menu"]',
-    placement: 'right',
-    before: () => uiStore.expandSidebar(),
-  },
-  {
-    key: 'models',
-    target: '[data-guide="settings-add-model"], [data-guide="settings-models"]',
-    placement: 'left',
-    before: () => {
-      uiStore.openSettings('models')
-      settingsOpenedByGuide = true
-    },
   },
   { key: 'done' },
 ])
 
-const closeGuideSettings = () => {
-  if (settingsOpenedByGuide) {
-    uiStore.closeSettings()
-    settingsOpenedByGuide = false
-  }
+const onDismiss = () => {
+  dismissedCurrentRun = true
 }
 
 const onFinish = () => {
+  const shouldLaunchDialogue = !dismissedCurrentRun && !assistantOnly.value && currentStepKey === 'done'
+  dismissedCurrentRun = false
   localStorage.setItem(GLOBAL_USER_GUIDE_KEY, '1')
   localStorage.setItem(ASSISTANT_ENTRY_GUIDE_KEY, '1')
-  closeGuideSettings()
+  if (shouldLaunchDialogue) {
+    openOnboardingDialogue()
+  }
 }
 
 const onStepChange = ({ toKey }: { toKey: string }) => {
-  if (toKey !== 'models') {
-    closeGuideSettings()
-  }
+  currentStepKey = toKey
+}
+
+const isOnUnassignedReception = (): boolean => {
+  if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return false
+  return Boolean(document.querySelector('[data-guide="office-unassigned-reception"]'))
 }
 
 // 手动重播被锁挡住时记下来：锁释放后要按「完整引导」补开，而不是按自动
@@ -113,6 +101,8 @@ const handleOpenEvent = () => {
     return
   }
   assistantOnly.value = false
+  dismissedCurrentRun = false
+  currentStepKey = 'welcome'
   active.value = true
 }
 
@@ -120,6 +110,8 @@ const scheduleAutoGuide = () => {
   if (openTimer) clearTimeout(openTimer)
   openTimer = null
   if (active.value || isGlobalUserGuideDone()) return
+  // 无部门临时接待页由 UnassignedReceptionCard + 入驻引导对话承接，不叠盖全局遮罩也不提前销掉首次标志
+  if (isOnUnassignedReception()) return
 
   const upgrading = localStorage.getItem(GLOBAL_USER_GUIDE_KEY) === '1'
   if (upgrading && (assistant.visible || assistant.entry === 'palette')) {
@@ -136,12 +128,14 @@ const scheduleAutoGuide = () => {
 
   openTimer = setTimeout(() => {
     openTimer = null
-    if (active.value || isGlobalUserGuideDone()) return
+    if (active.value || isGlobalUserGuideDone() || isOnUnassignedReception()) return
     if (currentGuideOwner() !== null) {
       waitingForLock = true
       return
     }
     assistantOnly.value = upgrading
+    dismissedCurrentRun = false
+    currentStepKey = upgrading ? 'assistant' : 'welcome'
     active.value = true
   }, 700)
 }
@@ -181,6 +175,5 @@ onBeforeUnmount(() => {
   if (openTimer) clearTimeout(openTimer)
   window.removeEventListener(OPEN_NEW_USER_GUIDE_EVENT, handleOpenEvent)
   unsubscribeOwner()
-  closeGuideSettings()
 })
 </script>

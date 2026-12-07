@@ -244,6 +244,15 @@
           <button
             type="button"
             class="office-chatbar__tool-pill"
+            @click="reopenOnboardingDialogue"
+          >
+            <t-icon name="help-circle" size="14px" />
+            <span class="office-chatbar__tool-text">入驻引导对话</span>
+          </button>
+
+          <button
+            type="button"
+            class="office-chatbar__tool-pill"
             @click="newConversation"
           >
             <t-icon name="chat-add" size="14px" />
@@ -269,8 +278,43 @@
       <span>{{ liveIntentHint.label }}</span>
     </button>
 
+    <!-- 新账号首次登录轻盈引导对话条（全局遮罩关闭后浮现，不挡 3D 沙盘与主输入） -->
+    <div
+      v-if="showOnboardingBanner && popupMode === 'none' && !liveIntentHint && !assistant.visible"
+      class="office-chatbar__onboarding-banner"
+      role="region"
+      aria-label="新账号入驻引导对话"
+    >
+      <span class="office-chatbar__onboarding-badge">{{ onboardingDialogue.badge }}</span>
+      <span class="office-chatbar__onboarding-text">{{ onboardingDialogue.bannerText }}</span>
+      <div class="office-chatbar__onboarding-actions">
+        <button
+          type="button"
+          class="office-chatbar__onboarding-cta is-primary"
+          @click="triggerBannerPrimary"
+        >
+          {{ onboardingDialogue.bannerPrimaryLabel }}
+        </button>
+        <button
+          type="button"
+          class="office-chatbar__onboarding-cta"
+          @click="triggerBannerSecondary"
+        >
+          {{ onboardingDialogue.bannerSecondaryLabel }}
+        </button>
+        <button
+          type="button"
+          class="office-chatbar__onboarding-close"
+          aria-label="暂不需要入驻引导"
+          @click="dismissOnboardingBanner"
+        >
+          ×
+        </button>
+      </div>
+    </div>
+
     <!-- 精简常驻单行磨砂主舱：左百宝箱抽屉/@点名/本地项目 + 中自适应输入 + 右展开/发送 -->
-    <div class="office-chatbar__main-row">
+    <div class="office-chatbar__main-row" data-guide="office-chatbar">
       <div class="office-chatbar__tools-left">
         <button
           type="button"
@@ -341,6 +385,7 @@
             type="button"
             class="office-chatbar__panel-btn office-chatbar__hide-xs"
             :class="{ 'is-open': assistant.visible }"
+            data-guide="assistant-entry"
             @click="assistant.toggle()"
           >
             <t-icon name="chat" size="14px" />
@@ -392,9 +437,12 @@ import {
 } from '@/utils/assistantMentions'
 import {
   buildContextualQuickActions,
+  buildNewAccountOnboardingDialogue,
   buildSmartBriefing,
   composeGuidedPrompt,
   matchLiveDraftIntent,
+  OFFICE_NAVIGATE_EVENT,
+  OFFICE_OPEN_SELF_AVATAR_EVENT,
   visiblePromptTemplates,
   type GuidanceIdentity,
   type LiveDraftHint,
@@ -402,6 +450,12 @@ import {
   type QuickGuidanceChip,
   type SmartTemplateKey,
 } from '@/utils/assistantSmartGuidance'
+import {
+  currentGuideOwner,
+  NEW_ACCOUNT_DIALOGUE_KEY_PREFIX,
+  onGuideOwnerChange,
+  openOnboardingDialogue,
+} from '@/config/contextualGuides'
 
 const { t, te } = useI18n()
 const assistant = useAssistantStore()
@@ -558,6 +612,75 @@ const guidanceInput = computed<OfficeGuidanceInput>(() => {
 const smartBriefing = computed(() => buildSmartBriefing(guidanceInput.value))
 const quickChips = computed(() => buildContextualQuickActions(guidanceInput.value))
 const liveIntentHint = computed(() => matchLiveDraftIntent(draft.value, guidanceIdentity.value))
+
+function onboardingDoneKey(): string {
+  const uid = authStore.user?.id || 'anon'
+  return `${NEW_ACCOUNT_DIALOGUE_KEY_PREFIX}:${uid}`
+}
+
+function isOnboardingDialogueDone(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(onboardingDoneKey()) === '1'
+  } catch {
+    return true
+  }
+}
+
+const onboardingBannerDismissed = ref(isOnboardingDialogueDone())
+const spotlightLockHolder = ref<string | null>(currentGuideOwner())
+const unsubscribeGuideOwner = onGuideOwnerChange((holder) => {
+  spotlightLockHolder.value = holder
+})
+
+const onboardingDialogue = computed(() =>
+  buildNewAccountOnboardingDialogue({
+    userName: authStore.user?.username || authStore.user?.email || '',
+    deptName: guidanceInput.value.deptName || authStore.tenant?.name || '',
+    isUnassigned: guidanceInput.value.isUnassigned,
+    identity: guidanceIdentity.value,
+  }),
+)
+
+const showOnboardingBanner = computed(
+  () => !onboardingBannerDismissed.value && spotlightLockHolder.value === null,
+)
+
+function dismissOnboardingBanner() {
+  onboardingBannerDismissed.value = true
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(onboardingDoneKey(), '1')
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function triggerBannerPrimary() {
+  dismissOnboardingBanner()
+  openOnboardingDialogue()
+}
+
+function triggerBannerSecondary() {
+  const dlg = onboardingDialogue.value
+  dismissOnboardingBanner()
+  if (dlg.bannerSecondaryKind === 'avatar') {
+    window.dispatchEvent(new CustomEvent(OFFICE_OPEN_SELF_AVATAR_EVENT))
+    return
+  }
+  if (dlg.bannerSecondaryKind === 'navigate' && dlg.bannerSecondaryTarget) {
+    window.dispatchEvent(
+      new CustomEvent(OFFICE_NAVIGATE_EVENT, { detail: { path: dlg.bannerSecondaryTarget } }),
+    )
+    return
+  }
+  openOnboardingDialogue()
+}
+
+function reopenOnboardingDialogue() {
+  closePopup()
+  openOnboardingDialogue()
+}
 
 /** 当前场景胶囊文案：优先展示正在聚焦的工位或部门名。 */
 const activeSceneLabel = computed(() => {
@@ -1041,11 +1164,12 @@ function handleOutsideClick(ev: MouseEvent) {
 }
 
 watch(
-  () => authStore.effectiveTenantId,
+  () => [authStore.user?.id, authStore.effectiveTenantId] as const,
   () => {
     kbLoadedForTenant = 0
     kbCandidates.value = []
     selectedTarget.value = null
+    onboardingBannerDismissed.value = isOnboardingDialogueDone()
   },
 )
 
@@ -1058,6 +1182,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  unsubscribeGuideOwner()
   document.removeEventListener('pointerdown', handleOutsideClick)
   if (compactMediaList) {
     compactMediaList.removeEventListener('change', onCompactMediaChange)
@@ -1797,7 +1922,97 @@ onBeforeUnmount(() => {
   gap: var(--app-space-2);
 }
 
+.office-chatbar__onboarding-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--app-space-2);
+  padding: var(--app-space-2) var(--app-space-3);
+  border-radius: var(--app-radius-lg);
+  border: 1px solid color-mix(in srgb, #2f5d62 28%, var(--td-component-stroke));
+  background: color-mix(in srgb, #2f5d62 8%, var(--td-bg-color-container));
+}
+
+.office-chatbar__onboarding-badge {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border-radius: var(--app-radius-pill);
+  background: #2f5d62;
+  color: #ffffff;
+  font-size: var(--app-text-2xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.office-chatbar__onboarding-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--td-text-color-primary);
+  font-size: var(--app-text-xs);
+  line-height: 1.45;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.office-chatbar__onboarding-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.office-chatbar__onboarding-cta {
+  padding: 4px 10px;
+  border-radius: var(--app-radius-pill);
+  border: 1px solid var(--td-component-border);
+  background: var(--td-bg-color-container);
+  color: var(--td-text-color-primary);
+  font-family: inherit;
+  font-size: var(--app-text-2xs);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--app-motion-fast) ease, border-color var(--app-motion-fast) ease;
+}
+
+.office-chatbar__onboarding-cta:hover {
+  border-color: #2f5d62;
+  color: #2f5d62;
+}
+
+.office-chatbar__onboarding-cta.is-primary {
+  border-color: #2f5d62;
+  background: #2f5d62;
+  color: #ffffff;
+}
+
+.office-chatbar__onboarding-cta.is-primary:hover {
+  background: #244a4e;
+  color: #ffffff;
+}
+
+.office-chatbar__onboarding-close {
+  border: none;
+  background: transparent;
+  padding: 0 4px;
+  color: var(--td-text-color-placeholder);
+  font-size: var(--app-text-base);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.office-chatbar__onboarding-close:hover {
+  color: var(--td-text-color-primary);
+}
+
 @media (max-width: 767px) {
+  .office-chatbar__onboarding-banner {
+    flex-wrap: wrap;
+  }
+
+  .office-chatbar__onboarding-text {
+    white-space: normal;
+  }
   .office-chatbar {
     gap: 4px;
     padding: var(--app-space-2);

@@ -17,6 +17,7 @@ import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRe
 
 import {
   attachClayWalkRig,
+  createClayMaterial,
   getSharedClayMaterial,
   loadClayModelAsset,
   loadClayModelClone,
@@ -40,6 +41,7 @@ import {
   sculptClayGeometry,
   toEarthClayColor,
   type StudioBoardTheme,
+  type StyleFloorKind,
 } from './OfficeTextureFactory'
 import {
   EMPLOYEE_STATUS_META,
@@ -180,6 +182,7 @@ interface RoomActor {
   layout: RoomLayoutSpec
   group: THREE.Group
   targetPos: THREE.Vector3
+  floorMat: THREE.MeshPhysicalMaterial
   roomWallMat: THREE.MeshPhysicalMaterial
   carpetMat: THREE.MeshPhysicalMaterial
   trimMat: THREE.MeshPhysicalMaterial
@@ -1938,35 +1941,161 @@ export function createOfficeIsometricStage(
       group.add(roomAo)
     }
 
-    // 手工圆角陶土地台 + 手工刻纹哑光木泥地板（按容量档位复用雕刻缓存）
-    const slab = new THREE.Mesh(shell.slabGeo, rawLinenClayMat)
+    // 手工圆角陶土地台 + 8 套建筑空间专属高辨识度地面与立面配色体系
+    const STYLE_ARCH_PALETTE: Record<
+      CampusZoneStyle,
+      {
+        floorKind: StyleFloorKind
+        floorTintHex: string
+        slabHex: string
+        wallHex: string
+        rugHex: string
+        trimHex: string
+        deskGlbHex: string
+        chairGlbHex: string
+        deskPadHex: string
+        lightGlowHex: string
+      }
+    > = {
+      executive_oak: {
+        floorKind: 'walnut',
+        floorTintHex: '#d8b79a',
+        slabHex: '#6c4932',
+        wallHex: '#eee0cb',
+        rugHex: '#a54b3c',
+        trimHex: '#6e4328',
+        deskGlbHex: '#a4714e',
+        chairGlbHex: '#d8bf9f',
+        deskPadHex: '#5a3928',
+        lightGlowHex: '#ffbe6b',
+      },
+      tech_lab: {
+        floorKind: 'antistatic',
+        floorTintHex: '#c6d6e6',
+        slabHex: '#2c3948',
+        wallHex: '#b8c8d8',
+        rugHex: '#2f4358',
+        trimHex: '#2d6a8e',
+        deskGlbHex: '#7d8fa1',
+        chairGlbHex: '#94acc2',
+        deskPadHex: '#1e3a52',
+        lightGlowHex: '#7dd3fc',
+      },
+      creative_terrazzo: {
+        floorKind: 'terrazzo',
+        floorTintHex: '#ffffff',
+        slabHex: '#d9b89c',
+        wallHex: '#f3d8c7',
+        rugHex: '#df8368',
+        trimHex: '#c96b4f',
+        deskGlbHex: '#f4dfc4',
+        chairGlbHex: '#f2b8a0',
+        deskPadHex: '#d97757',
+        lightGlowHex: '#ffd199',
+      },
+      media_studio: {
+        floorKind: 'soundstage',
+        floorTintHex: '#d4cfd9',
+        slabHex: '#2a2730',
+        wallHex: '#4b4453',
+        rugHex: '#f6f3ec',
+        trimHex: '#d94848',
+        deskGlbHex: '#6e6878',
+        chairGlbHex: '#9e95a8',
+        deskPadHex: '#332f3a',
+        lightGlowHex: '#fff3db',
+      },
+      finance_vault: {
+        floorKind: 'walnut',
+        floorTintHex: '#a87556',
+        slabHex: '#4f3122',
+        wallHex: '#cde0d4',
+        rugHex: '#275743',
+        trimHex: '#c59b45',
+        deskGlbHex: '#875138',
+        chairGlbHex: '#4c7a64',
+        deskPadHex: '#21543f',
+        lightGlowHex: '#ffd27d',
+      },
+      ops_command: {
+        floorKind: 'tactical_radar',
+        floorTintHex: '#cfe2f5',
+        slabHex: '#1f3044',
+        wallHex: '#334963',
+        rugHex: '#1d334a',
+        trimHex: '#22b8cf',
+        deskGlbHex: '#6e849c',
+        chairGlbHex: '#849eb8',
+        deskPadHex: '#16324f',
+        lightGlowHex: '#67e8f9',
+      },
+      product_atelier: {
+        floorKind: 'birch_studio',
+        floorTintHex: '#fff7eb',
+        slabHex: '#d8be98',
+        wallHex: '#f6e7ce',
+        rugHex: '#e0ae52',
+        trimHex: '#c9883a',
+        deskGlbHex: '#f0d7b5',
+        chairGlbHex: '#ebd09e',
+        deskPadHex: '#5d9884',
+        lightGlowHex: '#ffd78e',
+      },
+      hr_bookcafe: {
+        floorKind: 'cafe_checker',
+        floorTintHex: '#fffaf0',
+        slabHex: '#9eb395',
+        wallHex: '#d3e3c8',
+        rugHex: '#dcc5a4',
+        trimHex: '#5e8a66',
+        deskGlbHex: '#dfb98f',
+        chairGlbHex: '#b4cfb0',
+        deskPadHex: '#6a9674',
+        lightGlowHex: '#ffcf87',
+      },
+      ops_carpet: {
+        floorKind: 'birch_studio',
+        floorTintHex: '#f7ecdc',
+        slabHex: '#ccb89f',
+        wallHex: '#f2eadf',
+        rugHex: '#e3d3be',
+        trimHex: '#bfa88e',
+        deskGlbHex: '#dfc6a8',
+        chairGlbHex: '#e8dccb',
+        deskPadHex: '#8f7f6d',
+        lightGlowHex: '#ffc87a',
+      },
+    }
+    const archPal = STYLE_ARCH_PALETTE[resolvedStyle] || STYLE_ARCH_PALETTE.product_atelier
+    const initIndoorBounce = currentPhase === 'night' ? 0.15 : currentPhase === 'dusk' ? 0.05 : 0
+
+    const slabMat = createClayMat({ color: archPal.slabHex, bumpScale: 0.016 }, track)
+    const slab = new THREE.Mesh(shell.slabGeo, slabMat)
     slab.position.y = 0.09
     slab.receiveShadow = true
     slab.castShadow = true
     group.add(slab)
 
-    const parquetFloor = new THREE.Mesh(shell.parquetGeo, woodFloorSharedMat)
+    const floorTex = texPack.styleFloorMaps[archPal.floorKind] || texPack.clayWoodMap
+    const floorMat = createClayMat(
+      {
+        color: archPal.floorTintHex,
+        map: floorTex,
+        bumpMap:
+          archPal.floorKind === 'walnut' || archPal.floorKind === 'birch_studio'
+            ? texPack.clayWoodBump
+            : texPack.clayStoneTileBump,
+        bumpScale: 0.018,
+        emissive: '#ffdcb0',
+        emissiveIntensity: initIndoorBounce * 0.9,
+      },
+      track,
+    )
+    const parquetFloor = new THREE.Mesh(shell.parquetGeo, floorMat)
     parquetFloor.position.y = 0.18
     parquetFloor.receiveShadow = true
     group.add(parquetFloor)
 
-    // 8 套建筑空间专属墙体底色、地毯色调与压顶装饰色，彻底打破千篇一律白盒子
-    const STYLE_ARCH_PALETTE: Record<
-      CampusZoneStyle,
-      { wallHex: string; rugHex: string; trimHex: string }
-    > = {
-      executive_oak: { wallHex: '#f1e6d6', rugHex: '#dec8ad', trimHex: '#9c7350' },
-      tech_lab: { wallHex: '#dfe8f0', rugHex: '#cad8e5', trimHex: '#5f84a2' },
-      creative_terrazzo: { wallHex: '#f6efe6', rugHex: '#eed9c8', trimHex: '#d48b6a' },
-      media_studio: { wallHex: '#dbd5cf', rugHex: '#eae0d6', trimHex: '#c87355' },
-      finance_vault: { wallHex: '#d9e4dc', rugHex: '#bfd3c6', trimHex: '#4b735d' },
-      ops_command: { wallHex: '#dae4ee', rugHex: '#c1d4e6', trimHex: '#497899' },
-      product_atelier: { wallHex: '#f5ebd9', rugHex: '#ebdBBf', trimHex: '#c9935b' },
-      hr_bookcafe: { wallHex: '#e5ecd9', rugHex: '#d8e3c8', trimHex: '#7c9a6d' },
-      ops_carpet: { wallHex: '#f2eadf', rugHex: '#efe7dc', trimHex: '#bfa88e' },
-    }
-    const archPal = STYLE_ARCH_PALETTE[resolvedStyle] || STYLE_ARCH_PALETTE.product_atelier
-    const initIndoorBounce = currentPhase === 'night' ? 0.15 : currentPhase === 'dusk' ? 0.05 : 0
     const roomWallMat = createClayMat(
       {
         color: archPal.wallHex,
@@ -1976,12 +2105,14 @@ export function createOfficeIsometricStage(
       },
       track,
     )
-    const styleBaseHex = archPal.rugHex
-    const earthAccent = toEarthClayColor(dept.color, 0.28)
+    const earthAccent = toEarthClayColor(dept.color, 0.16)
     const carpetMat = createClayMat(
       {
-        color: earthAccent.clone().lerp(new THREE.Color(styleBaseHex), 0.56),
-        map: texPack.clayRugMap,
+        color: new THREE.Color(archPal.rugHex).lerp(earthAccent, 0.18),
+        map:
+          resolvedStyle === 'finance_vault'
+            ? texPack.styleFloorMaps.mahogany_plaid
+            : texPack.clayRugMap,
         bumpMap: texPack.clayRugBump,
         bumpScale: 0.02,
         emissive: '#ffd8ac',
@@ -1990,28 +2121,27 @@ export function createOfficeIsometricStage(
       track,
     )
 
-    // 圆润手捏剖切陶土墙体 + 空间模板专属压顶泥条 + 暖纸泥格窗
     const trimMat = createClayMat(
       {
-        color: earthAccent.clone().lerp(new THREE.Color(archPal.trimHex), 0.48),
+        color: new THREE.Color(archPal.trimHex).lerp(earthAccent, 0.16),
         bumpScale: 0.018,
       },
       track,
     )
     const windowGlassMat = createClayMat(
       {
-        color: '#dde6ea',
-        emissive: '#ffd59c',
-        emissiveIntensity: nightMode ? 0.44 : currentPhase === 'morning' ? 0.24 : 0.08,
+        color: isTechRoom ? '#d5eefc' : '#dde6ea',
+        emissive: archPal.lightGlowHex,
+        emissiveIntensity: nightMode ? 0.52 : currentPhase === 'morning' ? 0.26 : 0.12,
         bumpScale: 0.006,
       },
       track,
     )
     const coveLightMat = createClayMat(
       {
-        color: '#fff4df',
-        emissive: '#ffc87a',
-        emissiveIntensity: nightMode ? 1.15 : currentPhase === 'morning' ? 0.52 : 0.2,
+        color: '#fff8ec',
+        emissive: archPal.lightGlowHex,
+        emissiveIntensity: nightMode ? 1.18 : currentPhase === 'morning' ? 0.56 : 0.28,
         bumpScale: 0.005,
       },
       track,
@@ -2033,7 +2163,13 @@ export function createOfficeIsometricStage(
     coveStripZ.position.set(0, wallH - 0.09, -d / 2 + wallT + 0.03)
     group.add(coveStripZ)
 
-    const baseboardZ = new THREE.Mesh(shell.baseboardZGeo, sharedDarkOakMat)
+    const baseboardMat =
+      resolvedStyle === 'tech_lab' || resolvedStyle === 'ops_command' || resolvedStyle === 'media_studio'
+        ? darkClayMat
+        : resolvedStyle === 'finance_vault'
+          ? trimMat
+          : sharedDarkOakMat
+    const baseboardZ = new THREE.Mesh(shell.baseboardZGeo, baseboardMat)
     baseboardZ.position.set(0, 0.27, -d / 2 + wallT + 0.025)
     group.add(baseboardZ)
 
@@ -2049,62 +2185,361 @@ export function createOfficeIsometricStage(
     backTrimX.receiveShadow = true
     group.add(backTrimX)
 
-    const baseboardX = new THREE.Mesh(shell.baseboardXGeo, sharedDarkOakMat)
+    const baseboardX = new THREE.Mesh(shell.baseboardXGeo, baseboardMat)
     baseboardX.position.set(-w / 2 + wallT + 0.025, 0.27, 0)
     group.add(baseboardX)
 
-    // 左墙手捏陶木窗框 + 柔和透光暖纸泥窗扇（无玻璃反光）
-    const winFrame = new THREE.Group()
-    winFrame.position.set(-w / 2 + wallT + 0.03, 1.54, -d * 0.14)
-    const winBorder = new THREE.Mesh(sharedWinBorderGeo, sharedDarkOakMat)
-    winBorder.castShadow = true
-    winFrame.add(winBorder)
-    const winPane = new THREE.Mesh(sharedWinPaneGeo, windowGlassMat)
-    winFrame.add(winPane)
-    for (const mz of [-0.62, 0.62]) {
-      const vMullion = new THREE.Mesh(sharedWinVMullionGeo, sharedWallCreamMat)
-      vMullion.position.z = mz
-      winFrame.add(vMullion)
+    // ==================== 8 套空间专属侧墙窗型 + 后墙巨幕/壁龛建筑立面 ====================
+    const wallXFace = -w / 2 + wallT + 0.035
+    const wallZFace = -d / 2 + wallT + 0.055
+
+    if (resolvedStyle === 'executive_oak') {
+      // 1) 总裁茶席厅：左墙中式圆月花格窗 + 后墙胡桃木竖向格栅屏风与水墨山水三联轴
+      const moonWin = new THREE.Group()
+      moonWin.position.set(wallXFace, 1.56, -d * 0.12)
+      const moonRing = new THREE.Mesh(
+        track(new THREE.TorusGeometry(0.86, 0.085, 12, 32)),
+        sharedDarkOakMat,
+      )
+      moonRing.rotation.y = Math.PI / 2
+      moonWin.add(moonRing)
+      const moonGlass = new THREE.Mesh(
+        track(new THREE.CylinderGeometry(0.82, 0.82, 0.05, 28)),
+        windowGlassMat,
+      )
+      moonGlass.rotation.z = Math.PI / 2
+      moonWin.add(moonGlass)
+      for (const off of [-0.28, 0.28]) {
+        const vBar = new THREE.Mesh(track(new RoundedBoxGeometry(0.08, 1.54, 0.055, 2, 0.02)), sharedDarkOakMat)
+        vBar.position.z = off
+        moonWin.add(vBar)
+        const hBar = new THREE.Mesh(track(new RoundedBoxGeometry(0.08, 0.055, 1.54, 2, 0.02)), sharedDarkOakMat)
+        hBar.position.y = off
+        moonWin.add(hBar)
+      }
+      group.add(moonWin)
+
+      // 后墙两侧中式胡桃木竖格栅 + 中央水墨云山画屏
+      const slatGeo = track(new RoundedBoxGeometry(0.08, wallH - 0.36, 0.1, 2, 0.025))
+      for (let si = -6; si <= 6; si += 1) {
+        if (Math.abs(si) <= 2) continue
+        const slat = new THREE.Mesh(slatGeo, sharedDarkOakMat)
+        slat.position.set(si * (w * 0.062), wallH * 0.52, wallZFace)
+        slat.castShadow = true
+        group.add(slat)
+      }
+      const scrollTex = texPack.styleMuralMaps.oriental_scroll || texPack.boardTextures.hq
+      const scrollMat = createClayMat({ color: '#ffffff', map: scrollTex, bumpScale: 0.008 }, track)
+      const scrollFrame = new THREE.Mesh(
+        track(new RoundedBoxGeometry(3.6, 1.56, 0.09, 3, 0.04)),
+        sharedDarkOakMat,
+      )
+      scrollFrame.position.set(0.35, 1.58, wallZFace)
+      group.add(scrollFrame)
+      const scrollFace = new THREE.Mesh(track(new THREE.PlaneGeometry(3.36, 1.34)), scrollMat)
+      scrollFace.position.set(0.35, 1.58, wallZFace + 0.052)
+      group.add(scrollFace)
+    } else if (resolvedStyle === 'tech_lab') {
+      // 2) 极客研发舱：深空机房吸音墙裙 + 左墙长条冰青全景观察窗 + 后墙发光算力遥测矩阵屏与机柜状态柱
+      const dadoMat = createClayMat({ color: '#2b394a', bumpScale: 0.012 }, track)
+      const dadoZ = new THREE.Mesh(track(new RoundedBoxGeometry(w - 0.5, 1.12, 0.08, 3, 0.03)), dadoMat)
+      dadoZ.position.set(0, 0.72, wallZFace - 0.01)
+      group.add(dadoZ)
+      const dadoX = new THREE.Mesh(track(new RoundedBoxGeometry(0.08, 1.12, d - 0.5, 3, 0.03)), dadoMat)
+      dadoX.position.set(wallXFace - 0.01, 0.72, 0)
+      group.add(dadoX)
+
+      const stripBorder = new THREE.Mesh(
+        track(new RoundedBoxGeometry(0.11, 0.88, Math.min(5.2, d * 0.52), 3, 0.04)),
+        dadoMat,
+      )
+      stripBorder.position.set(wallXFace, 1.72, -0.2)
+      group.add(stripBorder)
+      const stripPane = new THREE.Mesh(
+        track(new RoundedBoxGeometry(0.12, 0.68, Math.min(4.9, d * 0.48), 3, 0.03)),
+        windowGlassMat,
+      )
+      stripPane.position.set(wallXFace, 1.72, -0.2)
+      group.add(stripPane)
+
+      const teleTex = texPack.styleMuralMaps.server_telemetry || texPack.boardTextures.tech
+      const teleMat = createClayMat(
+        {
+          color: '#ffffff',
+          map: teleTex,
+          emissive: '#38bdf8',
+          emissiveMap: teleTex,
+          emissiveIntensity: 0.42,
+          bumpScale: 0.004,
+        },
+        track,
+      )
+      const teleBezel = new THREE.Mesh(track(new RoundedBoxGeometry(4.2, 1.44, 0.1, 3, 0.04)), dadoMat)
+      teleBezel.position.set(0.95, 1.66, wallZFace)
+      group.add(teleBezel)
+      const teleFace = new THREE.Mesh(track(new THREE.PlaneGeometry(3.96, 1.24)), teleMat)
+      teleFace.position.set(0.95, 1.66, wallZFace + 0.056)
+      group.add(teleFace)
+
+      const ledBarGeo = track(new RoundedBoxGeometry(0.07, 1.85, 0.07, 2, 0.02))
+      for (const lx of [-w * 0.36, w * 0.36]) {
+        const ledBar = new THREE.Mesh(ledBarGeo, coveLightMat)
+        ledBar.position.set(lx, 1.45, wallZFace + 0.02)
+        group.add(ledBar)
+      }
+    } else if (resolvedStyle === 'creative_terrazzo') {
+      // 3) 设计工坊：左墙双联地中海圆拱高窗 + 后墙 Pantone 色卡画廊与立体几何陶艺浮雕圆盘
+      const archGlassGeo = track(new RoundedBoxGeometry(0.11, 1.56, 1.26, 4, 0.42))
+      const archFrameGeo = track(new RoundedBoxGeometry(0.09, 1.74, 1.44, 4, 0.48))
+      for (const wz of [-1.45, 0.55]) {
+        const af = new THREE.Mesh(archFrameGeo, terracottaClayMat)
+        af.position.set(wallXFace, 1.52, wz)
+        group.add(af)
+        const ag = new THREE.Mesh(archGlassGeo, windowGlassMat)
+        ag.position.set(wallXFace + 0.01, 1.52, wz)
+        group.add(ag)
+      }
+
+      const swTex = texPack.styleMuralMaps.color_swatches || texPack.boardTextures.design
+      const swMat = createClayMat({ color: '#ffffff', map: swTex, bumpScale: 0.008 }, track)
+      const swFrame = new THREE.Mesh(track(new RoundedBoxGeometry(3.7, 1.52, 0.09, 4, 0.08)), rawLinenClayMat)
+      swFrame.position.set(0.85, 1.58, wallZFace)
+      group.add(swFrame)
+      const swFace = new THREE.Mesh(track(new THREE.PlaneGeometry(3.46, 1.3)), swMat)
+      swFace.position.set(0.85, 1.58, wallZFace + 0.052)
+      group.add(swFace)
+
+      // 立体彩色陶泥艺术圆盘挂饰
+      const reliefSpecs: ReadonlyArray<[number, number, number, string]> = [
+        [-2.35, 1.76, 0.42, '#e07a5f'],
+        [-1.65, 1.34, 0.3, '#e9c46a'],
+        [3.35, 1.66, 0.38, '#81b29a'],
+      ]
+      for (const [rx, ry, rad, col] of reliefSpecs) {
+        if (Math.abs(rx) > w * 0.42) continue
+        const disc = new THREE.Mesh(
+          track(new THREE.CylinderGeometry(rad, rad, 0.08, 24)),
+          createClayMat({ color: col, bumpScale: 0.015 }, track),
+        )
+        disc.rotation.x = Math.PI / 2
+        disc.position.set(rx, ry, wallZFace + 0.04)
+        group.add(disc)
+      }
+    } else if (resolvedStyle === 'media_studio') {
+      // 4) 柔光灯摄影新媒体舱：无外窗深炭声学吸音矩阵墙 + 红色发光 ON AIR 录影灯箱 + 右后 L 型纯白无影弧幕墙
+      const foamMat = createClayMat({ color: '#35303c', bumpScale: 0.022 }, track)
+      const foamGeo = track(new RoundedBoxGeometry(0.09, 0.62, 0.62, 3, 0.06))
+      for (let r = 0; r < 2; r += 1) {
+        for (let c = 0; c < 4; c += 1) {
+          const panel = new THREE.Mesh(foamGeo, foamMat)
+          panel.position.set(wallXFace, 1.15 + r * 0.76, -2.1 + c * 0.84)
+          group.add(panel)
+        }
+      }
+      // 发光红底 ON AIR 录影指示灯箱
+      const onAirMat = createClayMat(
+        { color: '#ff5a5a', emissive: '#ef4444', emissiveIntensity: 1.05, bumpScale: 0.004 },
+        track,
+      )
+      const onAirBox = new THREE.Mesh(track(new RoundedBoxGeometry(1.42, 0.42, 0.14, 3, 0.06)), onAirMat)
+      onAirBox.position.set(-1.6, 2.12, wallZFace + 0.04)
+      group.add(onAirBox)
+
+      // 右后角纯白无影摄影背景高幕墙（与地面无影白台无缝衔接）
+      const cycWallMat = createClayMat(
+        {
+          color: '#faf7f0',
+          emissive: '#fff4e2',
+          emissiveIntensity: 0.16 + initIndoorBounce,
+          bumpScale: 0.006,
+        },
+        track,
+      )
+      const cycBackW = Math.min(4.6, w * 0.36)
+      const cycBack = new THREE.Mesh(
+        track(new RoundedBoxGeometry(cycBackW, wallH - 0.24, 0.12, 3, 0.05)),
+        cycWallMat,
+      )
+      cycBack.position.set(w / 2 - cycBackW / 2 - 0.35, wallH * 0.5, wallZFace + 0.03)
+      group.add(cycBack)
+    } else if (resolvedStyle === 'finance_vault') {
+      // 5) 复古银行灯法务财务室：半高桃花心木护墙板 + 黄铜压线 + 拱顶古典格窗 + 翡翠绿罩黄铜银行壁灯
+      const wainscotMat = createClayMat(
+        { color: '#563424', map: texPack.clayWoodMap, bumpMap: texPack.clayWoodBump, bumpScale: 0.02 },
+        track,
+      )
+      const brassMat = createClayMat(
+        { color: '#d4a853', emissive: '#b7791f', emissiveIntensity: 0.12, bumpScale: 0.01 },
+        track,
+      )
+      const emeraldShadeMat = createClayMat(
+        { color: '#1f6f50', emissive: '#34d399', emissiveIntensity: 0.32, bumpScale: 0.008 },
+        track,
+      )
+      const wzPanel = new THREE.Mesh(track(new RoundedBoxGeometry(w - 0.5, 1.15, 0.09, 3, 0.03)), wainscotMat)
+      wzPanel.position.set(0, 0.74, wallZFace - 0.01)
+      group.add(wzPanel)
+      const wzRail = new THREE.Mesh(track(new RoundedBoxGeometry(w - 0.46, 0.08, 0.12, 3, 0.03)), brassMat)
+      wzRail.position.set(0, 1.33, wallZFace)
+      group.add(wzRail)
+
+      const wxPanel = new THREE.Mesh(track(new RoundedBoxGeometry(0.09, 1.15, d - 0.5, 3, 0.03)), wainscotMat)
+      wxPanel.position.set(wallXFace - 0.01, 0.74, 0)
+      group.add(wxPanel)
+      const wxRail = new THREE.Mesh(track(new RoundedBoxGeometry(0.12, 0.08, d - 0.46, 3, 0.03)), brassMat)
+      wxRail.position.set(wallXFace, 1.33, 0)
+      group.add(wxRail)
+
+      // 古典金框格窗
+      const winFrame = new THREE.Group()
+      winFrame.position.set(wallXFace + 0.02, 1.72, -d * 0.14)
+      winFrame.add(new THREE.Mesh(sharedWinBorderGeo, wainscotMat))
+      winFrame.add(new THREE.Mesh(sharedWinPaneGeo, windowGlassMat))
+      const brassCross = new THREE.Mesh(sharedWinHMullionGeo, brassMat)
+      winFrame.add(brassCross)
+      group.add(winFrame)
+
+      // 后墙绿罩黄铜银行壁灯 + 烫金法务牌匾画框
+      const plaqueFrame = new THREE.Mesh(track(new RoundedBoxGeometry(2.9, 1.06, 0.1, 3, 0.04)), brassMat)
+      plaqueFrame.position.set(1.1, 1.88, wallZFace)
+      group.add(plaqueFrame)
+      const plaqueInner = new THREE.Mesh(track(new RoundedBoxGeometry(2.68, 0.86, 0.11, 3, 0.03)), wainscotMat)
+      plaqueInner.position.set(1.1, 1.88, wallZFace + 0.01)
+      group.add(plaqueInner)
+      for (const sx of [-1.85, 1.85]) {
+        const shade = new THREE.Mesh(
+          track(new THREE.SphereGeometry(0.16, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.58)),
+          emeraldShadeMat,
+        )
+        shade.position.set(1.1 + sx, 2.02, wallZFace + 0.22)
+        group.add(shade)
+        const bulb = new THREE.Mesh(sharedSconceBulbGeo, coveLightMat)
+        bulb.position.set(1.1 + sx, 1.95, wallZFace + 0.22)
+        group.add(bulb)
+      }
+    } else if (resolvedStyle === 'ops_command') {
+      // 6) 弧形大屏指挥运营中心：跨后墙 72% 宽度的三联折角弧形全息指挥巨幕 + 侧墙战术装甲观察窗
+      const consoleBezelMat = createClayMat({ color: '#172638', bumpScale: 0.01 }, track)
+      const opsTex = texPack.styleMuralMaps.ops_panoramic || texPack.boardTextures.tech
+      const opsScreenMat = createClayMat(
+        {
+          color: '#ffffff',
+          map: opsTex,
+          emissive: '#38bdf8',
+          emissiveMap: opsTex,
+          emissiveIntensity: 0.52,
+          bumpScale: 0.003,
+        },
+        track,
+      )
+      const totalScreenW = Math.min(w - 2.2, 8.6)
+      const centerW = totalScreenW * 0.44
+      const wingW = totalScreenW * 0.27
+      const screenH = 1.62
+
+      const centerGroup = new THREE.Group()
+      centerGroup.position.set(0, 1.62, wallZFace + 0.08)
+      centerGroup.add(new THREE.Mesh(track(new RoundedBoxGeometry(centerW + 0.14, screenH + 0.14, 0.1, 3, 0.04)), consoleBezelMat))
+      const cFace = new THREE.Mesh(track(new THREE.PlaneGeometry(centerW, screenH)), opsScreenMat)
+      cFace.position.z = 0.058
+      centerGroup.add(cFace)
+      group.add(centerGroup)
+
+      for (const dir of [-1, 1] as const) {
+        const wingGrp = new THREE.Group()
+        const angle = -dir * 0.26
+        wingGrp.position.set(
+          dir * (centerW / 2 + Math.cos(0.26) * (wingW / 2) + 0.06),
+          1.62,
+          wallZFace + 0.08 + Math.sin(0.26) * (wingW / 2),
+        )
+        wingGrp.rotation.y = angle
+        wingGrp.add(new THREE.Mesh(track(new RoundedBoxGeometry(wingW + 0.12, screenH + 0.14, 0.1, 3, 0.04)), consoleBezelMat))
+        const wFace = new THREE.Mesh(track(new THREE.PlaneGeometry(wingW, screenH)), opsScreenMat)
+        wFace.position.z = 0.058
+        wingGrp.add(wFace)
+        group.add(wingGrp)
+      }
+
+      // 侧墙战术窄条观察窗
+      const slitFrame = new THREE.Mesh(track(new RoundedBoxGeometry(0.11, 0.62, 3.4, 3, 0.04)), consoleBezelMat)
+      slitFrame.position.set(wallXFace, 1.82, -0.3)
+      group.add(slitFrame)
+      const slitGlass = new THREE.Mesh(track(new RoundedBoxGeometry(0.12, 0.42, 3.16, 3, 0.03)), windowGlassMat)
+      slitGlass.position.set(wallXFace, 1.82, -0.3)
+      group.add(slitGlass)
+    } else if (resolvedStyle === 'product_atelier') {
+      // 7) 阶梯路演产品共创室：黑框工业风六格大窗 + 后墙超宽巨幅彩色便签敏捷冲刺白板墙
+      const loftFrameMat = createClayMat({ color: '#3b4048', bumpScale: 0.012 }, track)
+      const loftWin = new THREE.Group()
+      loftWin.position.set(wallXFace, 1.54, -d * 0.12)
+      loftWin.add(new THREE.Mesh(sharedWinBorderGeo, loftFrameMat))
+      loftWin.add(new THREE.Mesh(sharedWinPaneGeo, windowGlassMat))
+      for (const mz of [-0.62, 0.62]) {
+        const vm = new THREE.Mesh(sharedWinVMullionGeo, loftFrameMat)
+        vm.position.z = mz
+        loftWin.add(vm)
+      }
+      loftWin.add(new THREE.Mesh(sharedWinHMullionGeo, loftFrameMat))
+      group.add(loftWin)
+
+      const kbW = Math.min(w - 3.2, 5.6)
+      const kbTex = texPack.styleMuralMaps.kanban_sprint || texPack.boardTextures.marketing
+      const kbMat = createClayMat({ color: '#ffffff', map: kbTex, bumpScale: 0.006 }, track)
+      const kbFrame = new THREE.Mesh(track(new RoundedBoxGeometry(kbW + 0.2, 1.54, 0.09, 3, 0.04)), loftFrameMat)
+      kbFrame.position.set(0.65, 1.58, wallZFace)
+      group.add(kbFrame)
+      const kbFace = new THREE.Mesh(track(new THREE.PlaneGeometry(kbW, 1.36)), kbMat)
+      kbFace.position.set(0.65, 1.58, wallZFace + 0.052)
+      group.add(kbFace)
+    } else {
+      // 8) 原木书吧人力文化室（及兜底）：后墙三联北欧圆拱嵌入式满墙书龛 + 左墙圆拱温室花箱窗
+      const archWin = new THREE.Group()
+      archWin.position.set(wallXFace, 1.56, -d * 0.15)
+      archWin.add(new THREE.Mesh(track(new RoundedBoxGeometry(0.11, 1.62, 2.3, 4, 0.45)), sharedDeskWoodMat))
+      archWin.add(new THREE.Mesh(track(new RoundedBoxGeometry(0.12, 1.42, 2.08, 4, 0.38)), windowGlassMat))
+      const flowerBox = new THREE.Mesh(track(new RoundedBoxGeometry(0.28, 0.24, 2.2, 3, 0.06)), terracottaClayMat)
+      flowerBox.position.set(0.1, -0.82, 0)
+      archWin.add(flowerBox)
+      for (const fz of [-0.68, 0, 0.68]) {
+        const bush = new THREE.Mesh(
+          track(new THREE.SphereGeometry(0.18, 10, 8)),
+          sharedPlantLeafMat,
+        )
+        bush.position.set(0.12, -0.64, fz)
+        archWin.add(bush)
+      }
+      group.add(archWin)
+
+      // 后墙三联圆拱嵌入式书龛
+      const nicheBackMat = createClayMat({ color: '#b7906c', bumpScale: 0.015 }, track)
+      const nicheArchW = 1.68
+      for (const nx of [-2.05, 0, 2.05]) {
+        if (Math.abs(nx) + nicheArchW * 0.5 > w * 0.44) continue
+        const niche = new THREE.Group()
+        niche.position.set(nx, 1.34, wallZFace + 0.04)
+        niche.add(new THREE.Mesh(track(new RoundedBoxGeometry(nicheArchW, 2.06, 0.18, 4, 0.42)), sharedDeskWoodMat))
+        const innerNiche = new THREE.Mesh(
+          track(new RoundedBoxGeometry(nicheArchW - 0.2, 1.88, 0.16, 4, 0.36)),
+          nicheBackMat,
+        )
+        innerNiche.position.z = 0.03
+        niche.add(innerNiche)
+        for (const sy of [-0.45, 0.05, 0.52]) {
+          const plank = new THREE.Mesh(track(new RoundedBoxGeometry(nicheArchW - 0.24, 0.07, 0.26, 2, 0.02)), sharedDarkOakMat)
+          plank.position.set(0, sy, 0.08)
+          niche.add(plank)
+          for (let bi = 0; bi < 4; bi += 1) {
+            const bk = new THREE.Mesh(sharedBookGeo, sharedBookMats[(bi + Math.abs(Math.round(nx))) % sharedBookMats.length]!)
+            bk.position.set(-0.48 + bi * 0.31, sy + 0.21, 0.09)
+            niche.add(bk)
+          }
+        }
+        group.add(niche)
+      }
     }
-    const hMullion = new THREE.Mesh(sharedWinHMullionGeo, sharedWallCreamMat)
-    hMullion.position.y = 0.12
-    winFrame.add(hMullion)
-    group.add(winFrame)
 
-    // 后墙手工陶木框主题画板（哑光水粉/泥塑壁画，无反光金属框）
-    const boardX = Math.min(2.1, w * 0.13)
-    const boardGroup = new THREE.Group()
-    boardGroup.position.set(boardX, 1.58, -d / 2 + wallT + 0.06)
-    const boardFrame = new THREE.Mesh(sharedBoardFrameGeo, sharedDarkOakMat)
-    boardFrame.castShadow = true
-    boardGroup.add(boardFrame)
-    const boardTex = texPack.boardTextures[studioTheme]
-    const boardFaceMat = createClayMat(
-      {
-        color: '#ffffff',
-        map: boardTex,
-        bumpScale: 0.009,
-        sheen: 0.08,
-      },
-      track,
-    )
-    const boardFace = new THREE.Mesh(sharedBoardFaceGeo, boardFaceMat)
-    boardFace.position.z = 0.056
-    boardGroup.add(boardFace)
-    group.add(boardGroup)
-
-    // 后墙顶缘 2 盏圆润小陶钟罩壁灯
-    for (const sx of [-0.95, 0.95]) {
-      const sconce = new THREE.Mesh(sharedSconceGeo, terracottaClayMat)
-      sconce.position.set(boardX + sx, wallH - 0.25, -d / 2 + wallT + 0.22)
-      sconce.castShadow = true
-      group.add(sconce)
-      const bulb = new THREE.Mesh(sharedSconceBulbGeo, coveLightMat)
-      bulb.position.set(boardX + sx, wallH - 0.3, -d / 2 + wallT + 0.22)
-      group.add(bulb)
-    }
-
-    // 前侧(+Z)圆润手捏陶土低护墙 + 素烧陶泥迎宾垫
+    // 前侧(+Z)矮护墙与门廊特征 + 右侧矮边栏
     const doorGap = Math.min(3.6, Math.max(2.8, w * 0.24))
     const wingW = (w - doorGap) / 2
     for (const dir of [-1, 1]) {
@@ -2119,52 +2554,296 @@ export function createOfficeIsometricStage(
       cap.position.set(wx, 0.66, d / 2 - 0.18)
       cap.castShadow = true
       group.add(cap)
+
+      if (resolvedStyle === 'executive_oak' || resolvedStyle === 'finance_vault') {
+        // 门廊胡桃木/黄铜门柱头
+        const post = new THREE.Mesh(
+          track(new RoundedBoxGeometry(0.36, 0.96, 0.42, 3, 0.08)),
+          resolvedStyle === 'finance_vault' ? trimMat : sharedDarkOakMat,
+        )
+        post.position.set(dir * (doorGap / 2 + 0.18), 0.56, d / 2 - 0.18)
+        post.castShadow = true
+        group.add(post)
+      }
     }
-    const welcomeMat = new THREE.Mesh(sharedWelcomeMatGeo, terracottaClayMat)
+    const welcomeMat = new THREE.Mesh(
+      sharedWelcomeMatGeo,
+      resolvedStyle === 'tech_lab' || resolvedStyle === 'ops_command' ? trimMat : terracottaClayMat,
+    )
     welcomeMat.position.set(0, 0.21, d / 2 - 0.52)
     welcomeMat.receiveShadow = true
     group.add(welcomeMat)
 
-    // 右侧柔和圆润陶土矮边栏
-    const rightCurb = new THREE.Mesh(shell.rightCurbGeo, roomWallMat)
+    const rightCurb = new THREE.Mesh(
+      shell.rightCurbGeo,
+      resolvedStyle === 'media_studio' || resolvedStyle === 'ops_command' ? darkClayMat : roomWallMat,
+    )
     rightCurb.position.set(w / 2 - 0.16, 0.32, 0)
     rightCurb.castShadow = true
     rightCurb.receiveShadow = true
     group.add(rightCurb)
 
-    // 悬吊圆润暖陶云朵长条灯（按容量档位行数动态挂载 2~4 排吊灯）
+    // ==================== 8 套空间专属顶部吊灯 / 天花桁架 / 花架系统 ====================
     const rodHalfX = Math.max(1.5, layout.pendantWidth * 0.38)
-    for (const pz of layout.pendantZRows) {
-      const pHousing = new THREE.Mesh(shell.pendantBarGeo, rawLinenClayMat)
-      pHousing.position.set(0, 2.66, pz)
-      pHousing.castShadow = true
-      group.add(pHousing)
-      const pDiffuser = new THREE.Mesh(shell.pendantDiffuserGeo, coveLightMat)
-      pDiffuser.position.set(0, 2.61, pz)
-      group.add(pDiffuser)
-      for (const rx of [-rodHalfX, rodHalfX]) {
-        const rod = new THREE.Mesh(sharedPendantRodGeo, darkClayMat)
-        rod.position.set(rx, 2.88, pz)
-        group.add(rod)
+    if (resolvedStyle === 'executive_oak') {
+      // 中式红木箍暖纸圆筒宫灯阵列
+      const lanternBodyGeo = track(new THREE.CylinderGeometry(0.32, 0.28, 0.48, 18))
+      const lanternRimGeo = track(new THREE.CylinderGeometry(0.36, 0.36, 0.07, 18))
+      for (const pz of layout.pendantZRows) {
+        for (const lx of [-rodHalfX * 0.72, 0, rodHalfX * 0.72]) {
+          const lGrp = new THREE.Group()
+          lGrp.position.set(lx, 2.58, pz)
+          lGrp.add(new THREE.Mesh(lanternBodyGeo, coveLightMat))
+          const topRim = new THREE.Mesh(lanternRimGeo, sharedDarkOakMat)
+          topRim.position.y = 0.25
+          lGrp.add(topRim)
+          const botRim = new THREE.Mesh(lanternRimGeo, terracottaClayMat)
+          botRim.position.y = -0.25
+          lGrp.add(botRim)
+          const rod = new THREE.Mesh(sharedPendantRodGeo, sharedDarkOakMat)
+          rod.position.y = 0.46
+          lGrp.add(rod)
+          group.add(lGrp)
+        }
+      }
+    } else if (resolvedStyle === 'ops_command') {
+      // 指挥中心巨型悬浮双环全息指挥光环灯
+      const outerHalo = new THREE.Mesh(
+        track(new THREE.TorusGeometry(Math.min(2.6, w * 0.21), 0.085, 12, 40)),
+        coveLightMat,
+      )
+      outerHalo.rotation.x = Math.PI / 2
+      outerHalo.position.set(0, 2.68, layout.rugCenterZ)
+      group.add(outerHalo)
+      const innerHalo = new THREE.Mesh(
+        track(new THREE.TorusGeometry(Math.min(1.45, w * 0.12), 0.06, 10, 32)),
+        coveLightMat,
+      )
+      innerHalo.rotation.x = Math.PI / 2
+      innerHalo.position.set(0, 2.62, layout.rugCenterZ)
+      group.add(innerHalo)
+    } else if (resolvedStyle === 'media_studio') {
+      // 摄影棚黑色金属灯架横梁 + 4 盏斜射聚光射灯筒
+      const trussMat = createClayMat({ color: '#232129', bumpScale: 0.01 }, track)
+      for (const pz of layout.pendantZRows) {
+        const beam = new THREE.Mesh(track(new RoundedBoxGeometry(layout.pendantWidth + 0.8, 0.14, 0.16, 2, 0.03)), trussMat)
+        beam.position.set(0, 2.72, pz)
+        group.add(beam)
+        for (const sx of [-rodHalfX * 0.8, -rodHalfX * 0.25, rodHalfX * 0.3, rodHalfX * 0.85]) {
+          const can = new THREE.Mesh(track(new THREE.CylinderGeometry(0.11, 0.16, 0.3, 12)), trussMat)
+          can.position.set(sx, 2.52, pz)
+          can.rotation.z = sx > 0 ? -0.28 : 0.22
+          group.add(can)
+          const lens = new THREE.Mesh(track(new THREE.SphereGeometry(0.1, 10, 8)), coveLightMat)
+          lens.position.set(sx, 2.39, pz)
+          group.add(lens)
+        }
+      }
+    } else if (resolvedStyle === 'hr_bookcafe') {
+      // 原木咖啡花架格栅梁 + 藤编圆罩吊灯 + 垂吊绿萝球
+      const pergolaBeamGeo = track(new RoundedBoxGeometry(w - 1.8, 0.11, 0.16, 3, 0.04))
+      const rattanDomeGeo = track(new THREE.SphereGeometry(0.32, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.56))
+      for (const pz of layout.pendantZRows) {
+        const beam = new THREE.Mesh(pergolaBeamGeo, sharedDeskWoodMat)
+        beam.position.set(0, 2.74, pz)
+        group.add(beam)
+        for (const lx of [-rodHalfX * 0.6, rodHalfX * 0.6]) {
+          const dome = new THREE.Mesh(rattanDomeGeo, warmOchreClayMat)
+          dome.position.set(lx, 2.56, pz)
+          group.add(dome)
+          const bulb = new THREE.Mesh(track(new THREE.SphereGeometry(0.13, 10, 10)), coveLightMat)
+          bulb.position.set(lx, 2.46, pz)
+          group.add(bulb)
+        }
+        const vine = new THREE.Mesh(track(new THREE.SphereGeometry(0.24, 10, 8)), sharedPlantLeafMat)
+        vine.position.set(0, 2.54, pz)
+        group.add(vine)
+      }
+    } else if (resolvedStyle === 'finance_vault') {
+      // 英伦黄铜横杆 + 翡翠绿灯罩双头银行家吊灯
+      const emeraldMat = createClayMat({ color: '#1e6b4c', emissive: '#34d399', emissiveIntensity: 0.28 }, track)
+      const shadeGeo = track(new RoundedBoxGeometry(0.58, 0.18, 0.34, 3, 0.08))
+      for (const pz of layout.pendantZRows) {
+        const brassBar = new THREE.Mesh(shell.pendantBarGeo, trimMat)
+        brassBar.position.set(0, 2.68, pz)
+        group.add(brassBar)
+        for (const lx of [-rodHalfX * 0.62, 0, rodHalfX * 0.62]) {
+          const sh = new THREE.Mesh(shadeGeo, emeraldMat)
+          sh.position.set(lx, 2.53, pz)
+          group.add(sh)
+          const glow = new THREE.Mesh(track(new RoundedBoxGeometry(0.5, 0.06, 0.26, 2, 0.02)), coveLightMat)
+          glow.position.set(lx, 2.45, pz)
+          group.add(glow)
+        }
+      }
+    } else if (resolvedStyle === 'product_atelier' || resolvedStyle === 'creative_terrazzo') {
+      // 创意天窗木梁 + 奶白圆球泡泡吊灯簇
+      const globeGeo = track(new THREE.SphereGeometry(0.21, 14, 12))
+      for (const pz of layout.pendantZRows) {
+        const rafter = new THREE.Mesh(shell.pendantBarGeo, sharedDeskWoodMat)
+        rafter.position.set(0, 2.72, pz)
+        group.add(rafter)
+        for (const lx of [-rodHalfX * 0.68, 0, rodHalfX * 0.68]) {
+          const globe = new THREE.Mesh(globeGeo, coveLightMat)
+          globe.position.set(lx, 2.48, pz)
+          group.add(globe)
+        }
+      }
+    } else {
+      // tech_lab：洁净室冰青发光矩形悬浮灯环
+      for (const pz of layout.pendantZRows) {
+        const pHousing = new THREE.Mesh(shell.pendantBarGeo, darkClayMat)
+        pHousing.position.set(0, 2.66, pz)
+        pHousing.castShadow = true
+        group.add(pHousing)
+        const pDiffuser = new THREE.Mesh(shell.pendantDiffuserGeo, coveLightMat)
+        pDiffuser.position.set(0, 2.6, pz)
+        group.add(pDiffuser)
+        for (const rx of [-rodHalfX, rodHalfX]) {
+          const rod = new THREE.Mesh(sharedPendantRodGeo, darkClayMat)
+          rod.position.set(rx, 2.88, pz)
+          group.add(rod)
+        }
       }
     }
 
-    // 部门色圆角手工羊毛泥地毯（随房间尺寸自适应铺展）
-    const innerRug = new THREE.Mesh(shell.innerRugGeo, carpetMat)
-    innerRug.position.set(0, 0.215, layout.rugCenterZ)
-    innerRug.receiveShadow = true
-    group.add(innerRug)
+    // ==================== 8 套空间专属地毯/导光地台造型（彻底打破同款方地毯！） ====================
+    if (resolvedStyle === 'creative_terrazzo') {
+      // 双色不对称艺术拼圆毯（珊瑚橘大圆毯 + 芥末黄叠层圆毯）
+      const rMain = Math.min(layout.rugWidth, layout.rugDepth) * 0.48
+      const mainCircle = new THREE.Mesh(
+        track(new THREE.CylinderGeometry(rMain, rMain, 0.045, 36)),
+        carpetMat,
+      )
+      mainCircle.position.set(-0.55, 0.215, layout.rugCenterZ - 0.15)
+      mainCircle.receiveShadow = true
+      group.add(mainCircle)
+      const subCircleMat = createClayMat(
+        { color: '#e9c46a', map: texPack.clayRugMap, bumpMap: texPack.clayRugBump, bumpScale: 0.02 },
+        track,
+      )
+      const subCircle = new THREE.Mesh(
+        track(new THREE.CylinderGeometry(rMain * 0.66, rMain * 0.66, 0.05, 32)),
+        subCircleMat,
+      )
+      subCircle.position.set(1.65, 0.22, layout.rugCenterZ + 0.55)
+      subCircle.receiveShadow = true
+      group.add(subCircle)
+    } else if (resolvedStyle === 'hr_bookcafe') {
+      // 治愈系超大圆形粗纺黄麻圆毯
+      const rCafe = Math.min(layout.rugWidth, layout.rugDepth) * 0.52
+      const cafeRound = new THREE.Mesh(
+        track(new THREE.CylinderGeometry(rCafe, rCafe, 0.048, 36)),
+        carpetMat,
+      )
+      cafeRound.position.set(0, 0.216, layout.rugCenterZ)
+      cafeRound.receiveShadow = true
+      group.add(cafeRound)
+    } else if (resolvedStyle === 'media_studio') {
+      // 右侧至右后 L 型纯白无影摄影弧形地台（覆盖右半摄影区，对比深炭地面一目了然）
+      const cycW = Math.min(5.2, w * 0.4)
+      const cycD = d - 1.5
+      const cycFloor = new THREE.Mesh(
+        track(new RoundedBoxGeometry(cycW, 0.055, cycD, 4, 0.16)),
+        carpetMat,
+      )
+      cycFloor.position.set(w / 2 - cycW / 2 - 0.38, 0.218, 0.15)
+      cycFloor.receiveShadow = true
+      group.add(cycFloor)
+      const markRing = new THREE.Mesh(
+        track(new THREE.TorusGeometry(0.75, 0.045, 8, 28)),
+        trimMat,
+      )
+      markRing.rotation.x = Math.PI / 2
+      markRing.position.set(w / 2 - 1.85, 0.252, d / 2 - 1.85)
+      group.add(markRing)
+    } else if (resolvedStyle === 'tech_lab') {
+      // 极客机房深蓝防静电垫 + 两条纵贯南北的发光冰青算力冷通道导光槽
+      const esdPad = new THREE.Mesh(shell.innerRugGeo, carpetMat)
+      esdPad.position.set(0, 0.212, layout.rugCenterZ)
+      esdPad.receiveShadow = true
+      group.add(esdPad)
+      const trenchGeo = track(new RoundedBoxGeometry(0.14, 0.052, d - 1.8, 2, 0.02))
+      for (const tx of [-layout.rugWidth * 0.52, layout.rugWidth * 0.52]) {
+        const trench = new THREE.Mesh(trenchGeo, coveLightMat)
+        trench.position.set(tx, 0.218, 0)
+        group.add(trench)
+      }
+    } else if (resolvedStyle === 'ops_command') {
+      // 指挥大厅地面发光战术光环圆台（保留底层雷达地板完整可见！）
+      const rRing = Math.min(layout.rugWidth, layout.rugDepth) * 0.46
+      const opsRing = new THREE.Mesh(
+        track(new THREE.TorusGeometry(rRing, 0.075, 10, 40)),
+        coveLightMat,
+      )
+      opsRing.rotation.x = Math.PI / 2
+      opsRing.position.set(0, 0.22, layout.rugCenterZ)
+      group.add(opsRing)
+    } else if (resolvedStyle === 'executive_oak' || resolvedStyle === 'finance_vault') {
+      // 双层镶金边礼宾地毯（外圈暗金镶边 + 内圈朱砂/英伦墨绿主毯）
+      const goldBorderMat = createClayMat(
+        {
+          color: resolvedStyle === 'finance_vault' ? '#cfa352' : '#c99b5e',
+          map: texPack.clayRugMap,
+          bumpScale: 0.016,
+        },
+        track,
+      )
+      const outerBorder = new THREE.Mesh(
+        track(new RoundedBoxGeometry(layout.rugWidth + 0.44, 0.04, layout.rugDepth + 0.44, 4, 0.06)),
+        goldBorderMat,
+      )
+      outerBorder.position.set(0, 0.212, layout.rugCenterZ)
+      outerBorder.receiveShadow = true
+      group.add(outerBorder)
+      const innerRug = new THREE.Mesh(shell.innerRugGeo, carpetMat)
+      innerRug.position.set(0, 0.222, layout.rugCenterZ)
+      innerRug.receiveShadow = true
+      group.add(innerRug)
+    } else if (resolvedStyle === 'product_atelier') {
+      // 产品共创双色分区拼毯（左暖琥珀敏捷区 + 右薄荷青头脑风暴区）
+      const halfW = layout.rugWidth * 0.47
+      const leftZone = new THREE.Mesh(
+        track(new RoundedBoxGeometry(halfW, 0.046, layout.rugDepth, 4, 0.08)),
+        carpetMat,
+      )
+      leftZone.position.set(-halfW * 0.54, 0.215, layout.rugCenterZ)
+      leftZone.receiveShadow = true
+      group.add(leftZone)
+      const rightZoneMat = createClayMat(
+        { color: '#83b29b', map: texPack.clayRugMap, bumpMap: texPack.clayRugBump, bumpScale: 0.02 },
+        track,
+      )
+      const rightZone = new THREE.Mesh(
+        track(new RoundedBoxGeometry(halfW, 0.046, layout.rugDepth, 4, 0.08)),
+        rightZoneMat,
+      )
+      rightZone.position.set(halfW * 0.54, 0.215, layout.rugCenterZ)
+      rightZone.receiveShadow = true
+      group.add(rightZone)
+    } else {
+      const innerRug = new THREE.Mesh(shell.innerRugGeo, carpetMat)
+      innerRug.position.set(0, 0.215, layout.rugCenterZ)
+      innerRug.receiveShadow = true
+      group.add(innerRug)
+    }
 
     // InstancedMesh 纯手工陶土圆润工位组（严格按容量档位动态生成 4 / 6 / 8 / 12 / 16 / 20 套工位！）
     const deskOffsets = layout.deskSlots
     const deskCount = deskOffsets.length
     const lampCount = Math.max(1, Math.ceil(deskCount / 2))
     const laptopCount = Math.max(1, Math.floor(deskCount / 2))
-    const deskTopInst = track(new THREE.InstancedMesh(sharedDeskTopGeo, sharedDeskWoodMat, deskCount))
-    const deskPadMat = createClayMat(
-      { color: earthAccent.clone().lerp(new THREE.Color('#8f7f6d'), 0.45), bumpScale: 0.012 },
+    const roomDeskWoodMat = createClayMat(
+      {
+        color: archPal.deskGlbHex,
+        map: texPack.clayWoodMap,
+        bumpMap: texPack.clayWoodBump,
+        bumpScale: 0.018,
+      },
       track,
     )
+    const deskTopInst = track(new THREE.InstancedMesh(sharedDeskTopGeo, roomDeskWoodMat, deskCount))
+    const deskPadMat = createClayMat({ color: archPal.deskPadHex, bumpScale: 0.012 }, track)
     const deskMatInst = track(new THREE.InstancedMesh(sharedDeskMatGeo, deskPadMat, deskCount))
     const deskLegInst = track(new THREE.InstancedMesh(sharedDeskLegGeo, sharedCreamLegMat, deskCount * 4))
     const monitorInst = track(new THREE.InstancedMesh(sharedMonitorGeo, sharedMonitorMat, deskCount))
@@ -2191,7 +2870,7 @@ export function createOfficeIsometricStage(
 
     const chairMat = createClayMat(
       {
-        color: earthAccent.clone().lerp(new THREE.Color('#efe7dc'), 0.22),
+        color: new THREE.Color(archPal.chairGlbHex).lerp(earthAccent, 0.16),
         map: texPack.clayRugMap,
         bumpMap: texPack.clayFabricBump,
         bumpScale: 0.018,
@@ -2323,9 +3002,12 @@ export function createOfficeIsometricStage(
       if (disposed || isRoomDisposed || !deskAsset || !monAsset || !chairAsset) return
       const glbDesksGroup = new THREE.Group()
       const glbMat = getSharedClayMaterial()
-      const glbDeskInst = track(new THREE.InstancedMesh(deskAsset.geometry, glbMat, deskCount))
+      const deskTintMat = track(createClayMaterial({ color: archPal.deskGlbHex }))
+      const chairTintMat = track(createClayMaterial({ color: archPal.chairGlbHex }))
+      const glbDeskInst = track(new THREE.InstancedMesh(deskAsset.geometry, deskTintMat, deskCount))
       const glbMonInst = track(new THREE.InstancedMesh(monAsset.geometry, glbMat, deskCount))
-      const glbChairInst = track(new THREE.InstancedMesh(chairAsset.geometry, glbMat, deskCount))
+      const glbChairInst = track(new THREE.InstancedMesh(chairAsset.geometry, chairTintMat, deskCount))
+      const glbPadInst = track(new THREE.InstancedMesh(sharedDeskMatGeo, deskPadMat, deskCount))
 
       const primaryProp = deptPropAsset || genPropAsset
       const secondaryProp = genPropAsset || deptPropAsset
@@ -2360,6 +3042,12 @@ export function createOfficeIsometricStage(
         glbDummy.updateMatrix()
         glbMonInst.setMatrixAt(i, glbDummy.matrix)
 
+        glbDummy.position.set(dx + 0.04, deskTopY + 0.008, dz + 0.14)
+        glbDummy.rotation.set(0, 0, 0)
+        glbDummy.scale.set(0.92, 0.65, 0.88)
+        glbDummy.updateMatrix()
+        glbPadInst.setMatrixAt(i, glbDummy.matrix)
+
         glbDummy.position.set(dx, 0.205, dz + 0.88)
         glbDummy.rotation.set(0, Math.PI, 0)
         glbDummy.scale.setScalar(sChair)
@@ -2381,7 +3069,7 @@ export function createOfficeIsometricStage(
         }
       })
 
-      for (const inst of [glbDeskInst, glbMonInst, glbChairInst, evenPropInst, oddPropInst]) {
+      for (const inst of [glbDeskInst, glbMonInst, glbChairInst, glbPadInst, evenPropInst, oddPropInst]) {
         if (!inst) continue
         inst.instanceMatrix.needsUpdate = true
         inst.castShadow = true
@@ -2480,180 +3168,256 @@ export function createOfficeIsometricStage(
       group.add(furnAoInst)
     }
 
-    // 手捏圆润木泥展示书柜（优先加载双联 Blender bookshelf-cabinet.glb）
+    // ==================== 8 套空间差异化周边家具组（淘汰千篇一律的书柜+沙发+售货机三件套克隆！） ====================
     const shelfGroup = new THREE.Group()
     shelfGroup.position.set(shelfX, 0.2, -d / 2 + 0.66)
-    const proceduralShelf = new THREE.Group()
-    shelfGroup.add(proceduralShelf)
-    const shelfBack = new THREE.Mesh(sharedShelfBackGeo, sharedDarkOakMat)
-    shelfBack.position.set(0, 0.83, -0.18)
-    shelfBack.castShadow = true
-    proceduralShelf.add(shelfBack)
-    for (const side of [-1.02, 1.02]) {
-      const stile = new THREE.Mesh(sharedShelfStileGeo, sharedDeskWoodMat)
-      stile.position.set(side, 0.83, 0)
-      stile.castShadow = true
-      proceduralShelf.add(stile)
-    }
-    for (const sy of [0.08, 0.58, 1.08, 1.58]) {
-      const plank = new THREE.Mesh(sharedShelfPlankGeo, sharedDeskWoodMat)
-      plank.position.set(0, sy, 0)
-      plank.castShadow = true
-      proceduralShelf.add(plank)
-    }
-    for (let bi = 0; bi < 10; bi += 1) {
-      const book = new THREE.Mesh(sharedBookGeo, sharedBookMats[bi % sharedBookMats.length]!)
-      const tier = bi < 5 ? 0.31 : 0.81
-      const col = bi % 5
-      book.position.set(-0.72 + col * 0.34, tier, 0.02)
-      if (bi === 4 || bi === 9) book.rotation.z = 0.22
-      book.castShadow = true
-      proceduralShelf.add(book)
-    }
-    const trophyCup = new THREE.Mesh(sharedTrophyGeo, warmOchreClayMat)
-    trophyCup.position.set(0.35, 1.75, 0)
-    trophyCup.castShadow = true
-    proceduralShelf.add(trophyCup)
-
-    void loadClayModelAsset('bookshelf-cabinet.glb').then((shelfAsset) => {
-      if (disposed || isRoomDisposed || !shelfAsset) return
-      const sShelf = 1.78 / Math.max(shelfAsset.size.height, 1e-4)
-      for (const sx of [-0.56, 0.56]) {
-        const cab = new THREE.Mesh(shelfAsset.geometry, getSharedClayMaterial())
-        cab.scale.setScalar(sShelf)
-        cab.position.set(sx, 0.005, -0.02)
-        cab.castShadow = true
-        cab.receiveShadow = true
-        shelfGroup.add(cab)
+    if (resolvedStyle === 'ops_command' || resolvedStyle === 'hr_bookcafe') {
+      // ops_command 后墙为跨墙三联巨幕、hr_bookcafe 后墙为三联嵌入式拱形书龛，保持无遮挡视野
+    } else if (resolvedStyle === 'tech_lab') {
+      // 极客研发舱：左后方布置深空灰双联副算力机柜 + 冰青状态灯条（拒绝木头书柜）
+      const rackMat = createClayMat({ color: '#243242', bumpScale: 0.012 }, track)
+      for (const rx of [-0.58, 0.58]) {
+        const rack = new THREE.Mesh(track(new RoundedBoxGeometry(0.98, 1.88, 0.68, 3, 0.06)), rackMat)
+        rack.position.set(rx, 0.94, 0.05)
+        rack.castShadow = true
+        rack.receiveShadow = true
+        shelfGroup.add(rack)
+        for (const ly of [0.55, 0.95, 1.35, 1.65]) {
+          const led = new THREE.Mesh(track(new RoundedBoxGeometry(0.68, 0.05, 0.04, 2, 0.015)), coveLightMat)
+          led.position.set(rx, ly, 0.4)
+          shelfGroup.add(led)
+        }
       }
-      proceduralShelf.visible = false
-    })
+    } else if (resolvedStyle === 'media_studio') {
+      // 摄影新媒体舱：左后方布置黑色航空器材箱与导演监视器推车
+      const caseMat = createClayMat({ color: '#2b2833', bumpScale: 0.014 }, track)
+      const flightCase = new THREE.Mesh(track(new RoundedBoxGeometry(1.45, 0.82, 0.66, 3, 0.06)), caseMat)
+      flightCase.position.set(-0.2, 0.41, 0.06)
+      flightCase.castShadow = true
+      shelfGroup.add(flightCase)
+      const dirMon = new THREE.Mesh(track(new RoundedBoxGeometry(0.92, 0.58, 0.08, 3, 0.03)), caseMat)
+      dirMon.position.set(-0.2, 1.18, 0.06)
+      shelfGroup.add(dirMon)
+      const dirFace = new THREE.Mesh(
+        track(new THREE.PlaneGeometry(0.8, 0.46)),
+        createClayMat({ color: '#38bdf8', emissive: '#38bdf8', emissiveIntensity: 0.35 }, track),
+      )
+      dirFace.position.set(-0.2, 1.18, 0.11)
+      shelfGroup.add(dirFace)
+    } else {
+      // executive_oak / finance_vault / creative_terrazzo / product_atelier：主题着色档案书柜或画材架
+      const shelfTint =
+        resolvedStyle === 'finance_vault'
+          ? '#6e3f2b'
+          : resolvedStyle === 'executive_oak'
+            ? '#8c5d3c'
+            : '#f0dac0'
+      void loadClayModelAsset('bookshelf-cabinet.glb').then((shelfAsset) => {
+        if (disposed || isRoomDisposed || !shelfAsset) return
+        const sShelf = 1.78 / Math.max(shelfAsset.size.height, 1e-4)
+        const cabMat = track(createClayMaterial({ color: shelfTint }))
+        for (const sx of [-0.56, 0.56]) {
+          const cab = new THREE.Mesh(shelfAsset.geometry, cabMat)
+          cab.scale.setScalar(sShelf)
+          cab.position.set(sx, 0.005, -0.02)
+          cab.castShadow = true
+          cab.receiveShadow = true
+          shelfGroup.add(cab)
+        }
+      })
+    }
     group.add(shelfGroup)
 
-    // 靠左墙胖墩手捏软泥沙发 + 陶泥边几（优先加载 Blender cozy-sofa.glb）
+    // 靠左墙功能区：技术/指挥/影棚使用专业控制台或器材台，文化/高管/设计使用主题色休闲沙发
     const couchGroup = new THREE.Group()
     couchGroup.position.set(-w / 2 + 0.92, 0.2, d * 0.11)
-    const proceduralSofa = new THREE.Group()
-    couchGroup.add(proceduralSofa)
-    const couchSeat = new THREE.Mesh(sharedCouchSeatGeo, chairMat)
-    couchSeat.position.y = 0.19
-    couchSeat.castShadow = true
-    couchSeat.receiveShadow = true
-    proceduralSofa.add(couchSeat)
-    const couchBack = new THREE.Mesh(sharedCouchBackGeo, chairMat)
-    couchBack.position.set(-0.3, 0.44, 0)
-    couchBack.castShadow = true
-    proceduralSofa.add(couchBack)
-    for (const pz of [-0.62, 0.62]) {
-      const pillow = new THREE.Mesh(sharedPillowGeo, sharedPillowMat)
-      pillow.position.set(-0.08, 0.46, pz)
-      pillow.rotation.z = -0.22
-      proceduralSofa.add(pillow)
+    if (resolvedStyle === 'tech_lab' || resolvedStyle === 'ops_command') {
+      // 硬件调试工作台 / 战术边侧值班台（替代居家软沙发）
+      const benchMat = createClayMat({ color: '#2d3f54', bumpScale: 0.014 }, track)
+      const sideConsole = new THREE.Mesh(track(new RoundedBoxGeometry(0.76, 0.78, 2.2, 3, 0.08)), benchMat)
+      sideConsole.position.set(0, 0.39, 0)
+      sideConsole.castShadow = true
+      couchGroup.add(sideConsole)
+      const beacon = new THREE.Mesh(track(new RoundedBoxGeometry(0.14, 0.08, 1.8, 2, 0.03)), coveLightMat)
+      beacon.position.set(0.28, 0.81, 0)
+      couchGroup.add(beacon)
+    } else if (resolvedStyle === 'media_studio') {
+      // 影棚收音摇臂与三脚架柔光辅灯组
+      const standMat = createClayMat({ color: '#25222c', bumpScale: 0.01 }, track)
+      for (const lz of [-0.75, 0.75]) {
+        const pole = new THREE.Mesh(track(new THREE.CylinderGeometry(0.04, 0.06, 1.55, 10)), standMat)
+        pole.position.set(0, 0.78, lz)
+        couchGroup.add(pole)
+        const soft = new THREE.Mesh(track(new RoundedBoxGeometry(0.24, 0.52, 0.52, 3, 0.08)), coveLightMat)
+        soft.position.set(0.08, 1.48, lz)
+        couchGroup.add(soft)
+      }
+    } else {
+      const sofaTintMap: Partial<Record<CampusZoneStyle, string>> = {
+        executive_oak: '#b57c52',
+        finance_vault: '#2f634d',
+        creative_terrazzo: '#e28f73',
+        product_atelier: '#e2b254',
+        hr_bookcafe: '#8eb897',
+      }
+      const sofaTint = sofaTintMap[resolvedStyle] || '#dfd3c3'
+      void loadClayModelClone('cozy-sofa.glb', { targetWidth: 2.16 }).then((sofaClone) => {
+        if (disposed || isRoomDisposed || !sofaClone) return
+        const customSofaMat = track(createClayMaterial({ color: sofaTint }))
+        sofaClone.mesh.traverse((child) => {
+          if ((child as THREE.Mesh).isMesh) {
+            ;(child as THREE.Mesh).material = customSofaMat
+          }
+        })
+        sofaClone.mesh.rotation.y = Math.PI / 2
+        sofaClone.mesh.position.set(-0.04, 0.005, 0)
+        couchGroup.add(sofaClone.mesh)
+      })
     }
-    const sideTableTop = new THREE.Mesh(sharedSideTableTopGeo, rawLinenClayMat)
-    sideTableTop.position.set(0.08, 0.46, 1.46)
-    sideTableTop.castShadow = true
-    couchGroup.add(sideTableTop)
-    const sideTableLeg = new THREE.Mesh(sharedSideTableLegGeo, sharedDarkOakMat)
-    sideTableLeg.position.set(0.08, 0.22, 1.46)
-    couchGroup.add(sideTableLeg)
-
-    void loadClayModelClone('cozy-sofa.glb', { targetWidth: 2.16 }).then((sofaClone) => {
-      if (disposed || isRoomDisposed || !sofaClone) return
-      sofaClone.mesh.rotation.y = Math.PI / 2
-      sofaClone.mesh.position.set(-0.04, 0.005, 0)
-      couchGroup.add(sofaClone.mesh)
-      proceduralSofa.visible = false
-    })
     group.add(couchGroup)
 
-    // 茶水补给角（加载 Blender water-cooler.glb + vending-machine.glb）
+    // 右墙中部功能区：按部门属性分化（不再所有房间摆同款饮水机+售货机！）
     const coolerGroup = new THREE.Group()
     coolerGroup.position.set(w / 2 - 0.82, 0.2, -d * 0.24)
-    const proceduralCooler = new THREE.Group()
-    coolerGroup.add(proceduralCooler)
-    const coolerBody = new THREE.Mesh(sharedCoolerBodyGeo, sharedDarkOakMat)
-    coolerBody.position.y = 0.39
-    coolerBody.castShadow = true
-    coolerBody.receiveShadow = true
-    proceduralCooler.add(coolerBody)
-    const barCounterTop = new THREE.Mesh(sharedBarCounterTopGeo, rawLinenClayMat)
-    barCounterTop.position.y = 0.81
-    barCounterTop.castShadow = true
-    proceduralCooler.add(barCounterTop)
-    const espressoMachine = new THREE.Mesh(sharedEspressoBodyGeo, darkClayMat)
-    espressoMachine.position.set(0.04, 1.01, -0.14)
-    espressoMachine.castShadow = true
-    proceduralCooler.add(espressoMachine)
-    const espressoTrim = new THREE.Mesh(sharedEspressoTrimGeo, terracottaClayMat)
-    espressoTrim.position.set(0.04, 1.18, -0.14)
-    proceduralCooler.add(espressoTrim)
-    const barCup = new THREE.Mesh(sharedMugGeo, sharedMugMat)
-    barCup.position.set(-0.08, 0.91, 0.24)
-    proceduralCooler.add(barCup)
-
-    void Promise.all([
-      loadClayModelClone('water-cooler.glb', { targetHeight: 1.26 }),
-      loadClayModelClone('vending-machine.glb', { targetHeight: 1.58 }),
-    ]).then(([coolerClone, vendingClone]) => {
-      if (disposed || isRoomDisposed || (!coolerClone && !vendingClone)) return
-      if (coolerClone) {
+    if (resolvedStyle === 'hr_bookcafe') {
+      // 人力书吧：薄荷绿意式手冲咖啡吧台 + 浓缩咖啡机
+      const mintBarMat = createClayMat({ color: '#7eb092', bumpScale: 0.015 }, track)
+      const barBody = new THREE.Mesh(track(new RoundedBoxGeometry(0.82, 0.86, 2.05, 4, 0.1)), mintBarMat)
+      barBody.position.y = 0.43
+      barBody.castShadow = true
+      coolerGroup.add(barBody)
+      const barTop = new THREE.Mesh(track(new RoundedBoxGeometry(0.9, 0.09, 2.16, 3, 0.04)), sharedDeskWoodMat)
+      barTop.position.y = 0.89
+      coolerGroup.add(barTop)
+      const esp = new THREE.Mesh(sharedEspressoBodyGeo, terracottaClayMat)
+      esp.position.set(0.02, 1.09, -0.35)
+      coolerGroup.add(esp)
+    } else if (resolvedStyle === 'executive_oak' || resolvedStyle === 'finance_vault') {
+      // 总裁厅 / 财务室：红木博古边柜 / 机密卷宗矮柜 + 黄铜台灯
+      const credMat = createClayMat(
+        { color: resolvedStyle === 'finance_vault' ? '#5c3726' : '#7d5136', bumpScale: 0.016 },
+        track,
+      )
+      const cred = new THREE.Mesh(track(new RoundedBoxGeometry(0.76, 0.88, 1.96, 3, 0.08)), credMat)
+      cred.position.y = 0.44
+      cred.castShadow = true
+      coolerGroup.add(cred)
+      const lamp = new THREE.Mesh(track(new THREE.SphereGeometry(0.18, 12, 10)), coveLightMat)
+      lamp.position.set(0, 1.04, 0.45)
+      coolerGroup.add(lamp)
+    } else if (resolvedStyle === 'creative_terrazzo') {
+      // 设计工坊：高低双联雕塑展台 + 彩色石膏几何体
+      for (const [pz, ph, col] of [
+        [-0.52, 0.86, '#e07a5f'],
+        [0.48, 0.66, '#81b29a'],
+      ] as const) {
+        const ped = new THREE.Mesh(track(new THREE.CylinderGeometry(0.32, 0.34, ph, 20)), rawLinenClayMat)
+        ped.position.set(0, ph / 2, pz)
+        ped.castShadow = true
+        coolerGroup.add(ped)
+        const art = new THREE.Mesh(
+          track(new THREE.DodecahedronGeometry(0.22, 0)),
+          createClayMat({ color: col, bumpScale: 0.014 }, track),
+        )
+        art.position.set(0, ph + 0.22, pz)
+        art.castShadow = true
+        coolerGroup.add(art)
+      }
+    } else if (resolvedStyle === 'media_studio') {
+      // 影棚右侧留白给 L 型纯白无影弧幕延伸区，仅摆一只反光板立架
+      const refl = new THREE.Mesh(track(new RoundedBoxGeometry(0.08, 1.48, 0.92, 3, 0.04)), coveLightMat)
+      refl.position.set(-0.08, 0.82, -0.3)
+      refl.rotation.y = -0.32
+      coolerGroup.add(refl)
+    } else if (resolvedStyle === 'product_atelier') {
+      // 产品共创室：仅保留轻巧茶水机 + 站立式圆桌讨论岛
+      const highTop = new THREE.Mesh(track(new THREE.CylinderGeometry(0.48, 0.48, 0.08, 22)), sharedDeskWoodMat)
+      highTop.position.set(-0.1, 0.92, 0.35)
+      coolerGroup.add(highTop)
+      const highPed = new THREE.Mesh(track(new THREE.CylinderGeometry(0.08, 0.22, 0.9, 14)), darkClayMat)
+      highPed.position.set(-0.1, 0.45, 0.35)
+      coolerGroup.add(highPed)
+      void loadClayModelClone('water-cooler.glb', { targetHeight: 1.24 }).then((coolerClone) => {
+        if (disposed || isRoomDisposed || !coolerClone) return
         coolerClone.mesh.rotation.y = -Math.PI / 2
-        coolerClone.mesh.position.set(0.05, 0.005, -0.52)
+        coolerClone.mesh.position.set(0.05, 0.005, -0.56)
         coolerGroup.add(coolerClone.mesh)
-      }
-      if (vendingClone) {
-        vendingClone.mesh.rotation.y = -Math.PI / 2
-        vendingClone.mesh.position.set(0.02, 0.005, 0.34)
-        coolerGroup.add(vendingClone.mesh)
-      }
-      proceduralCooler.visible = false
-    })
+      })
+    } else {
+      // tech_lab / ops_command：仅研发/值班舱保留自助能量补给售货机
+      void Promise.all([
+        loadClayModelClone('water-cooler.glb', { targetHeight: 1.26 }),
+        loadClayModelClone('vending-machine.glb', { targetHeight: 1.58 }),
+      ]).then(([coolerClone, vendingClone]) => {
+        if (disposed || isRoomDisposed || (!coolerClone && !vendingClone)) return
+        if (coolerClone) {
+          coolerClone.mesh.rotation.y = -Math.PI / 2
+          coolerClone.mesh.position.set(0.05, 0.005, -0.52)
+          coolerGroup.add(coolerClone.mesh)
+        }
+        if (vendingClone) {
+          vendingClone.mesh.rotation.y = -Math.PI / 2
+          vendingClone.mesh.position.set(0.02, 0.005, 0.34)
+          coolerGroup.add(vendingClone.mesh)
+        }
+      })
+    }
     group.add(coolerGroup)
 
-    // 部门差异化专属右下 Blender 5.3 精雕主题主景角（8 套空间原型一一对应）
+    // ==================== 部门地标级 Blender 5.3 主题主景核心区（放大至 ~2.85m 并配专属建筑地台！） ====================
     const cornerZone = new THREE.Group()
-    cornerZone.position.set(w / 2 - 1.72, 0.2, d / 2 - 1.72)
-    const proceduralCorner = new THREE.Group()
-    cornerZone.add(proceduralCorner)
-    const setpieceFile = resolveDepartmentSetpieceModel(resolvedStyle)
-    void loadClayModelClone(setpieceFile, { targetWidth: 2.18 }).then((setpieceClone) => {
-      if (disposed || isRoomDisposed || !setpieceClone) return
-      setpieceClone.mesh.rotation.y = Math.PI - 0.35
-      setpieceClone.mesh.position.set(0, 0.005, 0)
-      cornerZone.add(setpieceClone.mesh)
-      proceduralCorner.visible = false
-    })
+    cornerZone.position.set(w / 2 - 1.92, 0.2, d / 2 - 1.92)
 
-    if (dept.isHq) {
-      // 总公司：手捏椭圆暖木泥高管桌 + 红陶小摆件 + 圆润陶凳（Blender 主景加载前占位）
-      const execTop = new THREE.Mesh(
-        track(
-          sculptClayGeometry(new RoundedBoxGeometry(2.24, 0.13, 1.24, 4, 0.22), {
-            amplitude: 0.014,
-            seed: roomSeed + 20,
-          }),
-        ),
+    // 每套空间主景下方的专属定制建筑地台（未加载完 GLB 前亦具备鲜明体量感）
+    if (resolvedStyle === 'executive_oak') {
+      const teaDeck = new THREE.Mesh(
+        track(new RoundedBoxGeometry(2.96, 0.1, 2.56, 4, 0.14)),
         sharedDarkOakMat,
       )
-      execTop.position.y = 0.6
-      execTop.castShadow = true
-      execTop.receiveShadow = true
-      proceduralCorner.add(execTop)
-      const execSculpt = new THREE.Mesh(
-        track(sculptClayGeometry(new THREE.SphereGeometry(0.18, 14, 12), { amplitude: 0.016, seed: roomSeed + 21 })),
-        terracottaClayMat,
+      teaDeck.position.y = 0.05
+      teaDeck.receiveShadow = true
+      cornerZone.add(teaDeck)
+    } else if (resolvedStyle === 'tech_lab' || resolvedStyle === 'ops_command') {
+      const techPodium = new THREE.Mesh(
+        track(new THREE.CylinderGeometry(1.48, 1.56, 0.09, 32)),
+        createClayMat({ color: '#1b2b3c', bumpScale: 0.01 }, track),
       )
-      execSculpt.position.y = 0.77
-      execSculpt.castShadow = true
-      proceduralCorner.add(execSculpt)
-      const execPed = new THREE.Mesh(
-        track(sculptClayGeometry(new THREE.CylinderGeometry(0.22, 0.34, 0.56, 16, 3), { amplitude: 0.012, seed: roomSeed + 22 })),
-        rawLinenClayMat,
+      techPodium.position.y = 0.045
+      cornerZone.add(techPodium)
+      const podHalo = new THREE.Mesh(
+        track(new THREE.TorusGeometry(1.5, 0.04, 8, 32)),
+        coveLightMat,
       )
-      execPed.position.y = 0.28
-      proceduralCorner.add(execPed)
+      podHalo.rotation.x = Math.PI / 2
+      podHalo.position.y = 0.085
+      cornerZone.add(podHalo)
+    } else if (resolvedStyle === 'finance_vault') {
+      const vaultPad = new THREE.Mesh(
+        track(new RoundedBoxGeometry(2.76, 0.09, 2.46, 4, 0.1)),
+        trimMat,
+      )
+      vaultPad.position.y = 0.045
+      cornerZone.add(vaultPad)
+    } else if (resolvedStyle === 'creative_terrazzo' || resolvedStyle === 'hr_bookcafe') {
+      const roundPad = new THREE.Mesh(
+        track(new THREE.CylinderGeometry(1.46, 1.46, 0.07, 32)),
+        createClayMat(
+          { color: resolvedStyle === 'hr_bookcafe' ? '#a6c49f' : '#f2cc8f', bumpScale: 0.014 },
+          track,
+        ),
+      )
+      roundPad.position.y = 0.035
+      cornerZone.add(roundPad)
     }
+
+    const setpieceFile = resolveDepartmentSetpieceModel(resolvedStyle)
+    const setpieceSpan = Math.min(2.92, Math.max(2.48, Math.min(w, d) * 0.245))
+    void loadClayModelClone(setpieceFile, { targetWidth: setpieceSpan }).then((setpieceClone) => {
+      if (disposed || isRoomDisposed || !setpieceClone) return
+      setpieceClone.mesh.rotation.y = Math.PI - 0.35
+      setpieceClone.mesh.position.set(0, 0.06, 0)
+      cornerZone.add(setpieceClone.mesh)
+    })
     group.add(cornerZone)
 
     // 悬停/选中高亮圆角光框
@@ -2724,6 +3488,7 @@ export function createOfficeIsometricStage(
       layout,
       group,
       targetPos: new THREE.Vector3(dept.x, 0, dept.z),
+      floorMat,
       roomWallMat,
       carpetMat,
       trimMat,
@@ -3312,7 +4077,7 @@ export function createOfficeIsometricStage(
 
     if (petFile) {
       void loadClayModelClone(petFile, {
-        targetHeight: 0.88,
+        targetHeight: 0.98,
         ownMaterial: true,
       }).then((clone) => {
         if (!clone) return
@@ -3605,35 +4370,48 @@ export function createOfficeIsometricStage(
           name: dept.name,
         })
         const nextRugMap: Record<CampusZoneStyle, string> = {
-          executive_oak: '#dec8ad',
-          tech_lab: '#cad8e5',
-          creative_terrazzo: '#eed9c8',
-          media_studio: '#eae0d6',
-          finance_vault: '#bfd3c6',
-          ops_command: '#c1d4e6',
-          product_atelier: '#ebdbbf',
-          hr_bookcafe: '#d8e3c8',
-          ops_carpet: '#efe7dc',
+          executive_oak: '#a54b3c',
+          tech_lab: '#2f4358',
+          creative_terrazzo: '#df8368',
+          media_studio: '#f6f3ec',
+          finance_vault: '#275743',
+          ops_command: '#1d334a',
+          product_atelier: '#e0ae52',
+          hr_bookcafe: '#dcc5a4',
+          ops_carpet: '#e3d3be',
         }
         const nextTrimMap: Record<CampusZoneStyle, string> = {
-          executive_oak: '#9c7350',
-          tech_lab: '#5f84a2',
-          creative_terrazzo: '#d48b6a',
-          media_studio: '#c87355',
-          finance_vault: '#4b735d',
-          ops_command: '#497899',
-          product_atelier: '#c9935b',
-          hr_bookcafe: '#7c9a6d',
+          executive_oak: '#6e4328',
+          tech_lab: '#2d6a8e',
+          creative_terrazzo: '#c96b4f',
+          media_studio: '#d94848',
+          finance_vault: '#c59b45',
+          ops_command: '#22b8cf',
+          product_atelier: '#c9883a',
+          hr_bookcafe: '#5e8a66',
           ops_carpet: '#bfa88e',
         }
-        const nextEarth = toEarthClayColor(dept.color, 0.28)
+        const nextChairMap: Record<CampusZoneStyle, string> = {
+          executive_oak: '#d8bf9f',
+          tech_lab: '#94acc2',
+          creative_terrazzo: '#f2b8a0',
+          media_studio: '#9e95a8',
+          finance_vault: '#4c7a64',
+          ops_command: '#849eb8',
+          product_atelier: '#ebd09e',
+          hr_bookcafe: '#b4cfb0',
+          ops_carpet: '#e8dccb',
+        }
+        const nextEarth = toEarthClayColor(dept.color, 0.16)
         existing.carpetMat.color.copy(
-          nextEarth.clone().lerp(new THREE.Color(nextRugMap[nextStyle] || '#ebdbbf'), 0.56),
+          new THREE.Color(nextRugMap[nextStyle] || '#e0ae52').lerp(nextEarth, 0.18),
         )
         existing.trimMat.color.copy(
-          nextEarth.clone().lerp(new THREE.Color(nextTrimMap[nextStyle] || '#c9935b'), 0.48),
+          new THREE.Color(nextTrimMap[nextStyle] || '#c9883a').lerp(nextEarth, 0.16),
         )
-        existing.chairMat.color.copy(nextEarth.clone().lerp(new THREE.Color('#efe7dc'), 0.22))
+        existing.chairMat.color.copy(
+          new THREE.Color(nextChairMap[nextStyle] || '#ebd09e').lerp(nextEarth, 0.16),
+        )
       }
     }
     syncRoomLightBudget()
@@ -3994,10 +4772,17 @@ export function createOfficeIsometricStage(
   window.addEventListener('keyup', onStageKeyUp)
   window.addEventListener('blur', clearPressedArrowKeys)
 
+  let lastResizeW = 0
+  let lastResizeH = 0
+  let resizeRenderRaf = 0
+
   function resize(): void {
     if (disposed) return
     const w = Math.max(320, container.clientWidth || 960)
     const h = Math.max(240, container.clientHeight || 640)
+    if (w === lastResizeW && h === lastResizeH) return
+    lastResizeW = w
+    lastResizeH = h
     const asp = w / h
     const pr = Math.min(window.devicePixelRatio || 1, w < 820 ? 1.35 : 1.75)
     camera.left = -BASE_FRUSTUM_HALF_H * asp
@@ -4014,11 +4799,16 @@ export function createOfficeIsometricStage(
     if (activeRooms.length > 0 && cameraAutoFraming) {
       updatePlinthTargetFromRooms(activeRooms, autoFrameMode === 'overview')
     }
-    if (paused) {
-      controls.update()
-      lightingPipeline.render()
-      labelRenderer.render(scene, camera)
-      deoverlapLabels(0.28)
+    // 合并至单帧 rAF 异步重绘（不在 ResizeObserver 回调内同步触碰 DOM，防递归死循环并消除停靠缩放闪白）
+    if (!resizeRenderRaf) {
+      resizeRenderRaf = requestAnimationFrame(() => {
+        resizeRenderRaf = 0
+        if (disposed) return
+        controls.update()
+        lightingPipeline.render()
+        labelRenderer.render(scene, camera)
+        deoverlapLabels(0.28)
+      })
     }
   }
 
@@ -5207,6 +5997,8 @@ export function createOfficeIsometricStage(
           : p.coveEmissive
         room.roomWallMat.emissive.set('#ffdfba')
         room.roomWallMat.emissiveIntensity = indoorBounceEmissive
+        room.floorMat.emissive.set('#ffdcb0')
+        room.floorMat.emissiveIntensity = indoorBounceEmissive * 0.9
         room.carpetMat.emissive.set('#ffd8ac')
         room.carpetMat.emissiveIntensity = indoorBounceEmissive * 0.85
       }
@@ -5273,6 +6065,10 @@ export function createOfficeIsometricStage(
       disposed = true
       unsubClayAssetReady()
       cancelAnimationFrame(rafId)
+      if (resizeRenderRaf) {
+        cancelAnimationFrame(resizeRenderRaf)
+        resizeRenderRaf = 0
+      }
       window.clearInterval(fallbackTimerId)
       controls.removeEventListener('change', onControlsChange)
       resizeObserver.disconnect()

@@ -12,6 +12,23 @@ import * as THREE from 'three'
 
 export type StudioBoardTheme = 'hq' | 'tech' | 'design' | 'marketing'
 
+export type StyleFloorKind =
+  | 'walnut'
+  | 'antistatic'
+  | 'terrazzo'
+  | 'soundstage'
+  | 'mahogany_plaid'
+  | 'tactical_radar'
+  | 'birch_studio'
+  | 'cafe_checker'
+
+export type StyleMuralKind =
+  | 'oriental_scroll'
+  | 'server_telemetry'
+  | 'color_swatches'
+  | 'ops_panoramic'
+  | 'kanban_sprint'
+
 export interface OfficeTexturePack {
   /** 手工上色不均的微色偏漫反射底图（中性高明度，与大地色相乘显色） */
   clayColorShiftMap: THREE.CanvasTexture | null
@@ -38,6 +55,10 @@ export interface OfficeTexturePack {
   screenTextures: Record<StudioBoardTheme, THREE.CanvasTexture | null>
   /** 部门手捏软木/陶土墙面展板贴图 */
   boardTextures: Record<StudioBoardTheme, THREE.CanvasTexture | null>
+  /** 8 大部门空间专属高辨识度地面材质贴图 */
+  styleFloorMaps: Record<StyleFloorKind, THREE.CanvasTexture | null>
+  /** 部门空间专属主题背景巨幕/壁画贴图 */
+  styleMuralMaps: Record<StyleMuralKind, THREE.CanvasTexture | null>
   dispose: () => void
 }
 
@@ -708,6 +729,424 @@ function createClayBoardTexture(
   return wrapTexture(canvas, 1, 1, true, maxAniso, registry)
 }
 
+/** 12. 8 套部门空间专属地面铺装贴图（远景俯视一眼区分建筑属性） */
+function createStyleFloorTexture(
+  kind: StyleFloorKind,
+  maxAniso: number,
+  registry: THREE.Texture[],
+): THREE.CanvasTexture | null {
+  const pair = makeCanvas(512, 512)
+  if (!pair) return null
+  const [canvas, ctx] = pair
+  const rng = mulberry32(48271 + kind.length * 131)
+
+  if (kind === 'walnut') {
+    ctx.fillStyle = '#7e5338'
+    ctx.fillRect(0, 0, 512, 512)
+    const plankH = 64
+    for (let row = 0; row < 8; row += 1) {
+      const y = row * plankH
+      ctx.fillStyle = row % 2 === 0 ? '#895b3e' : '#744b32'
+      ctx.fillRect(0, y + 2, 512, plankH - 4)
+      ctx.fillStyle = 'rgba(42, 24, 14, 0.45)'
+      ctx.fillRect(0, y, 512, 2.5)
+      const jointX = ((row * 173 + 90) % 420) + 40
+      ctx.fillRect(jointX, y, 3, plankH)
+      ctx.strokeStyle = 'rgba(218, 172, 130, 0.16)'
+      ctx.lineWidth = 2
+      for (let g = 0; g < 5; g += 1) {
+        ctx.beginPath()
+        const gy = y + 10 + g * 10
+        ctx.moveTo(0, gy)
+        ctx.bezierCurveTo(160, gy + (rng() - 0.5) * 8, 340, gy + (rng() - 0.5) * 8, 512, gy)
+        ctx.stroke()
+      }
+    }
+    return wrapTexture(canvas, 3.2, 2.8, true, maxAniso, registry)
+  }
+
+  if (kind === 'antistatic') {
+    ctx.fillStyle = '#3d4c5e'
+    ctx.fillRect(0, 0, 512, 512)
+    const tile = 128
+    for (let gx = 0; gx < 4; gx += 1) {
+      for (let gy = 0; gy < 4; gy += 1) {
+        const x = gx * tile
+        const y = gy * tile
+        ctx.fillStyle = (gx + gy) % 2 === 0 ? '#445569' : '#3a495b'
+        ctx.fillRect(x + 3, y + 3, tile - 6, tile - 6)
+        ctx.strokeStyle = 'rgba(125, 211, 252, 0.24)'
+        ctx.lineWidth = 2
+        ctx.strokeRect(x + 4, y + 4, tile - 8, tile - 8)
+        ctx.fillStyle = 'rgba(186, 230, 253, 0.55)'
+        for (const [cx, cy] of [
+          [x + 11, y + 11],
+          [x + tile - 11, y + 11],
+          [x + 11, y + tile - 11],
+          [x + tile - 11, y + tile - 11],
+        ]) {
+          ctx.beginPath()
+          ctx.arc(cx, cy, 2.4, 0, Math.PI * 2)
+          ctx.fill()
+        }
+      }
+    }
+    return wrapTexture(canvas, 4.2, 3.6, true, maxAniso, registry)
+  }
+
+  if (kind === 'terrazzo') {
+    ctx.fillStyle = '#f5ece0'
+    ctx.fillRect(0, 0, 512, 512)
+    ctx.strokeStyle = 'rgba(212, 185, 156, 0.35)'
+    ctx.lineWidth = 2
+    ctx.strokeRect(2, 2, 508, 508)
+    const chips = ['#e07a5f', '#81b29a', '#e9c46a', '#6d98ba', '#d4a373', '#b5838d']
+    for (let i = 0; i < 240; i += 1) {
+      const cx = rng() * 512
+      const cy = rng() * 512
+      const rx = 4 + rng() * 13
+      const ry = 3 + rng() * 9
+      ctx.save()
+      ctx.translate(cx, cy)
+      ctx.rotate(rng() * Math.PI)
+      ctx.fillStyle = chips[i % chips.length]!
+      ctx.globalAlpha = 0.72
+      ctx.beginPath()
+      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.restore()
+    }
+    ctx.globalAlpha = 1
+    return wrapTexture(canvas, 3.0, 2.6, true, maxAniso, registry)
+  }
+
+  if (kind === 'soundstage') {
+    ctx.fillStyle = '#38353e'
+    ctx.fillRect(0, 0, 512, 512)
+    for (let i = 0; i < 420; i += 1) {
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.035)' : 'rgba(18,16,22,0.08)'
+      ctx.fillRect(rng() * 512, rng() * 512, 3, 3)
+    }
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)'
+    ctx.lineWidth = 2
+    for (let k = 128; k < 512; k += 128) {
+      ctx.beginPath()
+      ctx.moveTo(k, 0)
+      ctx.lineTo(k, 512)
+      ctx.moveTo(0, k)
+      ctx.lineTo(512, k)
+      ctx.stroke()
+    }
+    ctx.strokeStyle = 'rgba(245, 194, 66, 0.52)'
+    ctx.lineWidth = 4
+    for (const [mx, my] of [
+      [128, 128],
+      [384, 384],
+    ]) {
+      ctx.beginPath()
+      ctx.moveTo(mx - 14, my)
+      ctx.lineTo(mx + 14, my)
+      ctx.moveTo(mx, my - 14)
+      ctx.lineTo(mx, my + 14)
+      ctx.stroke()
+    }
+    return wrapTexture(canvas, 2.6, 2.2, true, maxAniso, registry)
+  }
+
+  if (kind === 'mahogany_plaid') {
+    ctx.fillStyle = '#275340'
+    ctx.fillRect(0, 0, 512, 512)
+    const step = 128
+    for (let p = 0; p < 512; p += step) {
+      ctx.fillStyle = 'rgba(24, 54, 41, 0.55)'
+      ctx.fillRect(p + 20, 0, 34, 512)
+      ctx.fillRect(0, p + 20, 512, 34)
+      ctx.fillStyle = 'rgba(214, 172, 88, 0.36)'
+      ctx.fillRect(p + 62, 0, 4, 512)
+      ctx.fillRect(0, p + 62, 512, 4)
+      ctx.fillStyle = 'rgba(168, 72, 62, 0.24)'
+      ctx.fillRect(p + 70, 0, 2.5, 512)
+      ctx.fillRect(0, p + 70, 512, 2.5)
+    }
+    return wrapTexture(canvas, 2.6, 2.2, true, maxAniso, registry)
+  }
+
+  if (kind === 'tactical_radar') {
+    ctx.fillStyle = '#25384f'
+    ctx.fillRect(0, 0, 512, 512)
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.16)'
+    ctx.lineWidth = 2
+    for (let g = 64; g < 512; g += 64) {
+      ctx.beginPath()
+      ctx.moveTo(g, 0)
+      ctx.lineTo(g, 512)
+      ctx.moveTo(0, g)
+      ctx.lineTo(512, g)
+      ctx.stroke()
+    }
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.32)'
+    ctx.lineWidth = 3
+    for (const rad of [84, 154, 222]) {
+      ctx.beginPath()
+      ctx.arc(256, 256, rad, 0, Math.PI * 2)
+      ctx.stroke()
+    }
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.28)'
+    ctx.beginPath()
+    ctx.moveTo(256, 24)
+    ctx.lineTo(256, 488)
+    ctx.moveTo(24, 256)
+    ctx.lineTo(488, 256)
+    ctx.stroke()
+    return wrapTexture(canvas, 1, 1, true, maxAniso, registry)
+  }
+
+  if (kind === 'birch_studio') {
+    ctx.fillStyle = '#eddac0'
+    ctx.fillRect(0, 0, 512, 512)
+    const cell = 64
+    for (let gx = 0; gx < 8; gx += 1) {
+      for (let gy = 0; gy < 8; gy += 1) {
+        const x = gx * cell
+        const y = gy * cell
+        ctx.fillStyle = (gx + gy) % 2 === 0 ? '#f3e3cc' : '#e3cca9'
+        ctx.beginPath()
+        if (gx % 2 === 0) {
+          ctx.moveTo(x, y + 14)
+          ctx.lineTo(x + cell, y)
+          ctx.lineTo(x + cell, y + cell - 14)
+          ctx.lineTo(x, y + cell)
+        } else {
+          ctx.moveTo(x, y)
+          ctx.lineTo(x + cell, y + 14)
+          ctx.lineTo(x + cell, y + cell)
+          ctx.lineTo(x, y + cell - 14)
+        }
+        ctx.closePath()
+        ctx.fill()
+        ctx.strokeStyle = 'rgba(162, 128, 88, 0.25)'
+        ctx.lineWidth = 1.6
+        ctx.stroke()
+      }
+    }
+    return wrapTexture(canvas, 3.2, 2.8, true, maxAniso, registry)
+  }
+
+  ctx.fillStyle = '#f2e7d6'
+  ctx.fillRect(0, 0, 512, 512)
+  const tile = 64
+  for (let gx = 0; gx < 8; gx += 1) {
+    for (let gy = 0; gy < 8; gy += 1) {
+      const x = gx * tile
+      const y = gy * tile
+      if ((gx + gy) % 2 === 0) {
+        ctx.fillStyle = (gx * 3 + gy) % 4 === 0 ? '#dfac92' : '#a8c3a0'
+      } else {
+        ctx.fillStyle = '#f4eadb'
+      }
+      ctx.fillRect(x + 2, y + 2, tile - 4, tile - 4)
+      ctx.strokeStyle = 'rgba(138, 125, 108, 0.2)'
+      ctx.lineWidth = 2
+      ctx.strokeRect(x + 2, y + 2, tile - 4, tile - 4)
+    }
+  }
+  return wrapTexture(canvas, 3.0, 2.6, true, maxAniso, registry)
+}
+
+/** 13. 部门空间专属主题背景巨幕/壁画贴图 */
+function createStyleMuralTexture(
+  kind: StyleMuralKind,
+  maxAniso: number,
+  registry: THREE.Texture[],
+): THREE.CanvasTexture | null {
+  const isWide = kind === 'ops_panoramic' || kind === 'kanban_sprint'
+  const w = isWide ? 1024 : 512
+  const h = 256
+  const pair = makeCanvas(w, h)
+  if (!pair) return null
+  const [canvas, ctx] = pair
+
+  if (kind === 'oriental_scroll') {
+    ctx.fillStyle = '#f3e8d4'
+    ctx.fillRect(0, 0, w, h)
+    ctx.fillStyle = 'rgba(136, 118, 98, 0.25)'
+    ctx.beginPath()
+    ctx.moveTo(0, 196)
+    ctx.quadraticCurveTo(130, 74, 260, 168)
+    ctx.quadraticCurveTo(390, 62, 512, 182)
+    ctx.lineTo(512, 256)
+    ctx.lineTo(0, 256)
+    ctx.fill()
+    ctx.fillStyle = 'rgba(78, 66, 56, 0.52)'
+    ctx.beginPath()
+    ctx.moveTo(20, 224)
+    ctx.quadraticCurveTo(175, 112, 310, 198)
+    ctx.quadraticCurveTo(430, 118, 512, 212)
+    ctx.lineTo(512, 256)
+    ctx.lineTo(20, 256)
+    ctx.fill()
+    ctx.fillStyle = '#c45140'
+    ctx.beginPath()
+    ctx.arc(386, 76, 24, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillRect(46, 42, 22, 32)
+    return wrapTexture(canvas, 1, 1, true, maxAniso, registry)
+  }
+
+  if (kind === 'server_telemetry') {
+    ctx.fillStyle = '#142030'
+    ctx.fillRect(0, 0, w, h)
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.22)'
+    ctx.lineWidth = 2
+    for (let x = 32; x < w; x += 48) {
+      ctx.beginPath()
+      ctx.moveTo(x, 16)
+      ctx.lineTo(x, h - 16)
+      ctx.stroke()
+    }
+    const cols = ['#38bdf8', '#34d399', '#818cf8', '#fbbf24']
+    for (let r = 0; r < 3; r += 1) {
+      for (let c = 0; c < 6; c += 1) {
+        ctx.fillStyle = 'rgba(30, 48, 72, 0.9)'
+        ctx.beginPath()
+        ctx.roundRect(24 + c * 78, 22 + r * 52, 66, 38, 6)
+        ctx.fill()
+        ctx.fillStyle = cols[(r + c) % cols.length]!
+        ctx.beginPath()
+        ctx.roundRect(30 + c * 78, 30 + r * 52, 24 + ((c * 13) % 32), 10, 4)
+        ctx.fill()
+      }
+    }
+    ctx.strokeStyle = '#38bdf8'
+    ctx.lineWidth = 4
+    ctx.beginPath()
+    ctx.moveTo(24, 216)
+    for (let x = 24; x <= 488; x += 28) {
+      ctx.lineTo(x, 206 + Math.sin(x * 0.06) * 20)
+    }
+    ctx.stroke()
+    return wrapTexture(canvas, 1, 1, true, maxAniso, registry)
+  }
+
+  if (kind === 'color_swatches') {
+    ctx.fillStyle = '#fbf5ec'
+    ctx.fillRect(0, 0, w, h)
+    const palette = [
+      '#e07a5f',
+      '#f2cc8f',
+      '#81b29a',
+      '#3d405b',
+      '#f4a261',
+      '#2a9d8f',
+      '#e76f51',
+      '#a8dadc',
+      '#c98bb9',
+      '#e9c46a',
+    ]
+    for (let i = 0; i < 10; i += 1) {
+      const col = i % 5
+      const row = Math.floor(i / 5)
+      const x = 26 + col * 94
+      const y = 20 + row * 112
+      ctx.fillStyle = '#ffffff'
+      ctx.beginPath()
+      ctx.roundRect(x, y, 80, 98, 8)
+      ctx.fill()
+      ctx.fillStyle = palette[i]!
+      ctx.beginPath()
+      ctx.roundRect(x + 7, y + 7, 66, 64, 5)
+      ctx.fill()
+      ctx.fillStyle = '#b0a498'
+      ctx.fillRect(x + 10, y + 79, 44, 7)
+    }
+    return wrapTexture(canvas, 1, 1, true, maxAniso, registry)
+  }
+
+  if (kind === 'ops_panoramic') {
+    ctx.fillStyle = '#0f1d2e'
+    ctx.fillRect(0, 0, w, h)
+    ctx.fillStyle = '#172a42'
+    ctx.beginPath()
+    ctx.roundRect(20, 20, 300, 216, 12)
+    ctx.fill()
+    for (let b = 0; b < 8; b += 1) {
+      const bh = 54 + ((b * 37) % 120)
+      ctx.fillStyle = b % 3 === 0 ? '#22d3ee' : b % 3 === 1 ? '#38bdf8' : '#f59e0b'
+      ctx.beginPath()
+      ctx.roundRect(42 + b * 33, 212 - bh, 20, bh, 5)
+      ctx.fill()
+    }
+    ctx.fillStyle = '#152840'
+    ctx.beginPath()
+    ctx.roundRect(340, 20, 344, 216, 12)
+    ctx.fill()
+    for (const r of [36, 66, 92]) {
+      ctx.strokeStyle = 'rgba(34, 211, 238, 0.42)'
+      ctx.lineWidth = 2.5
+      ctx.beginPath()
+      ctx.arc(512, 128, r, 0, Math.PI * 2)
+      ctx.stroke()
+    }
+    ctx.strokeStyle = '#fbbf24'
+    ctx.lineWidth = 3
+    ctx.beginPath()
+    ctx.moveTo(380, 172)
+    ctx.quadraticCurveTo(512, 48, 646, 152)
+    ctx.stroke()
+    for (const [nx, ny, col] of [
+      [380, 172, '#fbbf24'],
+      [512, 102, '#22d3ee'],
+      [646, 152, '#34d399'],
+      [464, 158, '#f87171'],
+    ] as const) {
+      ctx.fillStyle = col
+      ctx.beginPath()
+      ctx.arc(nx, ny, 7, 0, Math.PI * 2)
+      ctx.fill()
+    }
+    ctx.fillStyle = '#172a42'
+    ctx.beginPath()
+    ctx.roundRect(704, 20, 300, 216, 12)
+    ctx.fill()
+    ctx.lineWidth = 14
+    ctx.strokeStyle = '#34d399'
+    ctx.beginPath()
+    ctx.arc(792, 128, 52, -Math.PI * 0.5, Math.PI * 1.15)
+    ctx.stroke()
+    for (let k = 0; k < 4; k += 1) {
+      ctx.fillStyle = k === 0 ? '#f59e0b' : '#38bdf8'
+      ctx.beginPath()
+      ctx.roundRect(872, 46 + k * 42, 108, 22, 6)
+      ctx.fill()
+    }
+    return wrapTexture(canvas, 1, 1, true, maxAniso, registry)
+  }
+
+  ctx.fillStyle = '#faf7f0'
+  ctx.fillRect(0, 0, w, h)
+  const colColors = ['#f4a261', '#e9c46a', '#81b29a', '#72b5e8']
+  for (let c = 0; c < 4; c += 1) {
+    const cx = 24 + c * 248
+    ctx.fillStyle = '#efe9dd'
+    ctx.beginPath()
+    ctx.roundRect(cx, 18, 232, 220, 12)
+    ctx.fill()
+    ctx.fillStyle = colColors[c]!
+    ctx.beginPath()
+    ctx.roundRect(cx + 14, 30, 120, 18, 6)
+    ctx.fill()
+    for (let r = 0; r < 2; r += 1) {
+      for (let k = 0; k < 2; k += 1) {
+        ctx.fillStyle = colColors[(c + r + k) % colColors.length]!
+        ctx.beginPath()
+        ctx.roundRect(cx + 16 + k * 104, 66 + r * 80, 92, 64, 8)
+        ctx.fill()
+      }
+    }
+  }
+  return wrapTexture(canvas, 1, 1, true, maxAniso, registry)
+}
+
 export function createOfficeTexturePack(maxAnisotropy = 4): OfficeTexturePack {
   const registry: THREE.Texture[] = []
 
@@ -729,6 +1168,33 @@ export function createOfficeTexturePack(maxAnisotropy = 4): OfficeTexturePack {
     boardTextures[th] = createClayBoardTexture(th, maxAnisotropy, registry)
   }
 
+  const floorKinds: StyleFloorKind[] = [
+    'walnut',
+    'antistatic',
+    'terrazzo',
+    'soundstage',
+    'mahogany_plaid',
+    'tactical_radar',
+    'birch_studio',
+    'cafe_checker',
+  ]
+  const styleFloorMaps = {} as Record<StyleFloorKind, THREE.CanvasTexture | null>
+  for (const fk of floorKinds) {
+    styleFloorMaps[fk] = createStyleFloorTexture(fk, maxAnisotropy, registry)
+  }
+
+  const muralKinds: StyleMuralKind[] = [
+    'oriental_scroll',
+    'server_telemetry',
+    'color_swatches',
+    'ops_panoramic',
+    'kanban_sprint',
+  ]
+  const styleMuralMaps = {} as Record<StyleMuralKind, THREE.CanvasTexture | null>
+  for (const mk of muralKinds) {
+    styleMuralMaps[mk] = createStyleMuralTexture(mk, maxAnisotropy, registry)
+  }
+
   return {
     clayColorShiftMap,
     clayPinchBumpMap,
@@ -744,6 +1210,8 @@ export function createOfficeTexturePack(maxAnisotropy = 4): OfficeTexturePack {
     clayPlaqueMap,
     screenTextures,
     boardTextures,
+    styleFloorMaps,
+    styleMuralMaps,
     dispose() {
       for (const tex of registry) {
         tex.dispose()

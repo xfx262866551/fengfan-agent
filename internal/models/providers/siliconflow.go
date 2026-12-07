@@ -64,6 +64,7 @@ func newSiliconflowProvider() *Definition {
 			types.ModelTypeRerank:      SiliconflowBaseURL,
 			types.ModelTypeVLLM:        SiliconflowBaseURL,
 			types.ModelTypeASR:         SiliconflowBaseURL,
+			types.ModelTypeImageGen:    SiliconflowBaseURL,
 		},
 		ModelTypes: []types.ModelType{
 			types.ModelTypeKnowledgeQA,
@@ -71,6 +72,7 @@ func newSiliconflowProvider() *Definition {
 			types.ModelTypeRerank,
 			types.ModelTypeVLLM,
 			types.ModelTypeASR,
+			types.ModelTypeImageGen,
 		},
 		Compat: VendorCompat{
 			Transcriptions: api.TranscriptionsCompat{

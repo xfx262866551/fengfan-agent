@@ -68,6 +68,7 @@ func newLitellmProvider() *Definition {
 			types.ModelTypeEmbedding:   LitellmBaseURL,
 			types.ModelTypeRerank:      LitellmRerankBaseURL,
 			types.ModelTypeVLLM:        LitellmBaseURL,
+			types.ModelTypeImageGen:    LitellmBaseURL,
 		},
 		ModelTypes: []types.ModelType{
 			types.ModelTypeKnowledgeQA,
@@ -75,6 +76,7 @@ func newLitellmProvider() *Definition {
 			types.ModelTypeRerank,
 			types.ModelTypeVLLM,
 			types.ModelTypeASR,
+			types.ModelTypeImageGen,
 		},
 		ExtraFields: []ExtraField{{
 			Key:    models.ExtraScoreScale,

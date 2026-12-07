@@ -8,7 +8,7 @@
 
     助手在同状态下会拒绝企业业务操作并说明原因（见 officeShell.welcome 文案）。
   -->
-  <section class="reception">
+  <section class="reception" data-guide="office-unassigned-reception">
     <span class="reception__badge" aria-hidden="true">
       <t-icon name="user-add" size="26px" />
     </span>
@@ -18,8 +18,11 @@
       <t-button theme="primary" :loading="applying" @click="openJoin">
         {{ t('officeShell.reception.join') }}
       </t-button>
-      <t-button variant="outline" @click="askAssistant">
-        {{ t('officeShell.reception.askAssistant') }}
+      <t-button variant="outline" @click="startOnboardingChat">
+        开启入驻引导对话
+      </t-button>
+      <t-button variant="text" @click="openProfileSettings">
+        完善个人资料
       </t-button>
     </div>
   </section>
@@ -29,11 +32,10 @@
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
-import { useAssistantStore } from '@/stores/assistant'
+import { openOnboardingDialogue } from '@/config/contextualGuides'
 
 const { t } = useI18n()
 const router = useRouter()
-const assistant = useAssistantStore()
 const applying = ref(false)
 
 /**
@@ -50,15 +52,13 @@ function openJoin() {
   }
 }
 
-/**
- * 问助手：同样是新会话 + 预填词。
- *
- * 注意：assistant 在 unassigned 状态下会拒绝**企业业务操作**
- * （spec 8-42），但"我能做什么 / 怎么加入部门"这类问题是允许回答的，
- * 因此预填词只问路径，不问业务数据。
- */
-function askAssistant() {
-  assistant.open({ query: t('officeShell.reception.assistantPrompt') })
+/** 开启针对待入驻新号的定制化 AI 助手入驻引导对话（含 3 步入驻清单）。 */
+function startOnboardingChat() {
+  openOnboardingDialogue()
+}
+
+function openProfileSettings() {
+  router.push('/platform/settings?section=userprofile')
 }
 </script>
 

@@ -97,6 +97,7 @@ func newZhipuProvider() *Definition {
 			types.ModelTypeEmbedding:   ZhipuBaseURL,
 			types.ModelTypeRerank:      ZhipuRerankBaseURL,
 			types.ModelTypeVLLM:        ZhipuBaseURL,
+			types.ModelTypeImageGen:    ZhipuBaseURL,
 		},
 		ModelTypes: []types.ModelType{
 			types.ModelTypeKnowledgeQA,
@@ -104,6 +105,7 @@ func newZhipuProvider() *Definition {
 			types.ModelTypeRerank,
 			types.ModelTypeVLLM,
 			types.ModelTypeASR,
+			types.ModelTypeImageGen,
 		},
 		Compat: VendorCompat{
 			Transcriptions: api.TranscriptionsCompat{

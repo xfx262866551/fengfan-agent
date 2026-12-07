@@ -2,10 +2,20 @@ import type { SpotlightGuideStep } from '@/types/spotlightGuide'
 
 export const GLOBAL_USER_GUIDE_KEY = 'weknora:new-user-guide-done:v1'
 export const ASSISTANT_ENTRY_GUIDE_KEY = 'weknora:assistant-entry-guide-done:v0.9.0'
+export const NEW_ACCOUNT_DIALOGUE_KEY_PREFIX = 'weknora:new-account-dialogue-done:v1'
 export const OPEN_NEW_USER_GUIDE_EVENT = 'weknora:open-new-user-guide'
+export const OPEN_ONBOARDING_DIALOGUE_EVENT = 'weknora:open-onboarding-dialogue'
 
 export function openNewUserGuide() {
-  window.dispatchEvent(new CustomEvent(OPEN_NEW_USER_GUIDE_EVENT))
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(OPEN_NEW_USER_GUIDE_EVENT))
+  }
+}
+
+export function openOnboardingDialogue() {
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(OPEN_ONBOARDING_DIALOGUE_EVENT))
+  }
 }
 
 /**

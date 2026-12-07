@@ -4211,6 +4211,11 @@ export default {
       desc: '設定用於語音辨識和音訊轉錄的語音轉文字模型（如 OpenAI Whisper）',
       empty: '暫無 ASR 語音模型'
     },
+    imageGen: {
+      title: '出圖模型',
+      desc: '設定用於行銷海報與圖像生成的文生圖/圖生圖模型（OpenAI 相容介面）',
+      empty: '暫無出圖模型'
+    },
     vllm: {
       title: 'VLLM 視覺模型',
       desc: '設定用於視覺理解和多模態的視覺語言模型',
@@ -4246,7 +4251,8 @@ export default {
       embedding: 'Embedding',
       rerank: 'ReRank',
       vllm: '視覺',
-      asr: '語音'
+      asr: '語音',
+      imageGen: '出圖'
     }
   },
   mcpSettings: {
@@ -4613,6 +4619,7 @@ export default {
       baseUrlPlaceholder: '例如：https://api.openai.com/v1',
       baseUrlPlaceholderVllm: '例如：http://localhost:11434/v1',
       baseUrlPlaceholderAsr: '例如：https://api.openai.com/v1',
+      baseUrlPlaceholderImageGen: '例如：https://api.openai.com/v1',
       apiKeyOptional: 'API Key（可選）',
       apiKeyPlaceholder: '輸入 API Key',
       customHeadersLabel: '自定義請求頭（可選）',
@@ -4694,7 +4701,8 @@ export default {
         remote: '例如：gpt-4, claude-3-opus',
         localVllm: '例如：llava:latest',
         remoteVllm: '例如：gpt-4-vision-preview',
-        remoteAsr: '例如：whisper-1'
+        remoteAsr: '例如：whisper-1',
+        remoteImageGen: '例如：gpt-image-1, black-forest-labs/FLUX.1-schnell'
       },
       description: {
         chat: '設定用於對話的大型語言模型',
@@ -4702,6 +4710,7 @@ export default {
         rerank: '設定用於結果重排序的模型',
         vllm: '設定用於視覺理解和多模態的視覺語言模型',
         asr: '設定用於語音辨識和音訊轉錄的語音轉文字模型',
+        imageGen: '設定用於文生圖和行銷海報生成的出圖模型（首次建立將自動加入預設出圖模型池）',
         default: '設定模型資訊'
       }
     }
@@ -9984,16 +9993,24 @@ export default {
     skip: '跳過引導',
     prev: '上一步',
     next: '下一步',
-    done: '完成',
-    reopen: '新手引導',
+    done: '開啟引導對話',
+    reopen: '入駐引導',
     steps: {
       assistant: {
-        title: '認識風帆助手',
-        desc: '可以詢問風帆的版本、功能與設定，也可以結合目前頁面，以你的身分建立智慧代理、設定定時任務或整理知識。'
+        title: '統一 AI 助手與指令艙',
+        desc: '底部輸入框可隨時提問、{\'@\'}點名同事 / AI 員工 / 知識庫或輸入 / 觸發業務指令；點右側「對話窗」可展開完整多輪會話。'
+      },
+      office: {
+        title: '3D 部門空間與即時協同',
+        desc: '點擊任意同事可查看公開態勢、敲門輕會話或處理工作批示；點擊共享 AI 數位員工可直接派發受控任務。'
+      },
+      console: {
+        title: '個人控制台與專屬 3D 形象',
+        desc: '在這裡可快速進入知識庫、智慧代理、公文流與待辦，並隨時挑選你的 3D 設計師手辦或治癒萌寵形象。'
       },
       done: {
-        title: '一切就緒',
-        desc: '你已經了解了核心功能，現在就開始建構你的知識助手吧！隨時可點擊選單頂部暱稱旁的幫助按鈕重新查看引導。'
+        title: '開啟你的首輪入駐引導對話',
+        desc: '點擊下方按鈕，AI 助手將結合你的角色與所在部門，帶你 1 分鐘熟悉制度檢索、批示協同與專屬工位設定。'
       },
       models: {
         title: '設定你的模型',
@@ -10001,7 +10018,7 @@ export default {
       },
       settings: {
         title: '帳戶與設定入口',
-        desc: '點開這裡可以管理帳戶、成員與系統設定。需要再次查看本引導時，可點擊選單頂部暱稱旁的幫助按鈕重新打開。'
+        desc: '點開這裡可以管理帳戶、成員與系統設定。需要再次查看本引導時，可點擊個人控制台頂部的入駐引導按鈕重新打開。'
       },
       agents: {
         title: '打造專屬智慧代理',
@@ -10016,8 +10033,8 @@ export default {
         desc: '知識庫是一切的起點：上傳文件、網頁或 FAQ，WeKnora 會自動解析並建立索引。點擊這裡進入知識庫。'
       },
       welcome: {
-        title: '歡迎使用 WeKnora',
-        desc: '只需幾步，帶你快速了解知識庫、對話與智慧代理的核心用法。點擊「下一步」開始。'
+        title: '歡迎入駐風帆數位辦公室',
+        desc: '只需 30 秒，帶你熟悉 3D 部門空間、底部 AI 指令艙與專屬引導對話。點擊「下一步」開始。'
       }
     }
   },

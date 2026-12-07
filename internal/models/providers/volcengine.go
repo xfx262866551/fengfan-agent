@@ -126,12 +126,14 @@ func newVolcengineProvider() *Definition {
 			types.ModelTypeEmbedding:   VolcengineEmbeddingBaseURL,
 			types.ModelTypeRerank:      VolcengineRerankBaseURL,
 			types.ModelTypeVLLM:        VolcengineBaseURL,
+			types.ModelTypeImageGen:    VolcengineBaseURL,
 		},
 		ModelTypes: []types.ModelType{
 			types.ModelTypeKnowledgeQA,
 			types.ModelTypeEmbedding,
 			types.ModelTypeRerank,
 			types.ModelTypeVLLM,
+			types.ModelTypeImageGen,
 		},
 		// Rerank is signed with an IAM access-key pair, so the first
 		// credential is an Access Key ID rather than an Ark bearer token.

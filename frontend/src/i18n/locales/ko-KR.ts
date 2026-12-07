@@ -4209,6 +4209,11 @@ export default {
       desc: '음성 인식 및 오디오 전사를 위한 음성 인식 모델 설정 (예: OpenAI Whisper)',
       empty: 'ASR 음성 모델 없음'
     },
+    imageGen: {
+      title: '이미지 생성 모델',
+      desc: 'OpenAI 호환 텍스트-이미지 및 이미지 편집 모델 설정',
+      empty: '이미지 생성 모델 없음'
+    },
     vllm: {
       title: 'VLLM 비전 모델',
       desc: '시각 이해 및 멀티모달용 비전 언어 모델 설정',
@@ -4244,7 +4249,8 @@ export default {
       embedding: 'Embedding',
       rerank: 'ReRank',
       vllm: '비전',
-      asr: '음성'
+      asr: '음성',
+      imageGen: '이미지 생성'
     }
   },
   mcpSettings: {
@@ -4611,6 +4617,7 @@ export default {
       baseUrlPlaceholder: '예: https://api.openai.com/v1',
       baseUrlPlaceholderVllm: '예: http://localhost:11434/v1',
       baseUrlPlaceholderAsr: '예: https://api.openai.com/v1',
+      baseUrlPlaceholderImageGen: '예: https://api.openai.com/v1',
       apiKeyOptional: 'API 키 (선택)',
       apiKeyPlaceholder: 'API 키 입력',
       customHeadersLabel: '사용자 정의 요청 헤더 (선택)',
@@ -4692,7 +4699,8 @@ export default {
         remote: '예: gpt-4, claude-3-opus',
         localVllm: '예: llava:latest',
         remoteVllm: '예: gpt-4-vision-preview',
-        remoteAsr: '예: whisper-1'
+        remoteAsr: '예: whisper-1',
+        remoteImageGen: '예: gpt-image-1, black-forest-labs/FLUX.1-schnell'
       },
       description: {
         chat: '대화용 대규모 언어 모델 설정',
@@ -4700,6 +4708,7 @@ export default {
         rerank: '결과 재정렬용 모델 설정',
         vllm: '시각 이해 및 멀티모달용 비전 언어 모델 설정',
         asr: '음성 인식 및 오디오 전사를 위한 음성 인식 모델 설정',
+        imageGen: '이미지 및 마케팅 포스터 생성 모델 설정 (최초 생성 시 기본 이미지 풀에 자동 등록됩니다)',
         default: '모델 정보 설정'
       }
     }
@@ -9984,16 +9993,24 @@ export default {
     skip: '건너뛰기',
     prev: '이전',
     next: '다음',
-    done: '완료',
-    reopen: '사용 가이드',
+    done: '가이드 대화 시작',
+    reopen: '온보딩 가이드',
     steps: {
       assistant: {
-        title: '펑판 어시스턴트를 만나보세요',
-        desc: '펑판의 버전, 기능, 설정에 대해 질문할 수 있습니다. 현재 페이지를 바탕으로 사용자의 권한 내에서 에이전트를 만들고, 작업을 예약하고, 지식을 정리할 수도 있습니다.'
+        title: '통합 AI 명령 바',
+        desc: '하단 입력창에서 언제든 질문하고 {\'@\'}로 동료·AI 직원·지식 베이스를 호출하거나 /로 업무 명령을 실행할 수 있습니다.'
+      },
+      office: {
+        title: '3D 부서 공간과 실시간 협업',
+        desc: '동료를 클릭해 업무 현황과 지시 사항을 확인하거나 공유 AI 디지털 직원에게 작업을 위임할 수 있습니다.'
+      },
+      console: {
+        title: '개인 콘솔과 3D 아바타',
+        desc: '지식 베이스·에이전트·문서 워크플로로 빠르게 이동하고 나만의 3D 피규어 또는 힐링 펫 아바타를 선택하세요.'
       },
       done: {
-        title: '준비 완료',
-        desc: '핵심 기능을 모두 익혔습니다. 이제 나만의 지식 어시스턴트를 만들어 보세요! 메뉴 상단 닉네임 옆 도움말 버튼에서 언제든 가이드를 다시 볼 수 있습니다.'
+        title: '맞춤형 온보딩 대화 시작하기',
+        desc: '아래 버튼을 눌러 내 역할과 부서에 맞춘 AI 어시스턴트와의 첫 온보딩 대화를 시작해 보세요.'
       },
       models: {
         title: '모델 구성하기',
@@ -10001,7 +10018,7 @@ export default {
       },
       settings: {
         title: '계정 및 설정 입구',
-        desc: '여기를 열면 계정, 멤버, 시스템 설정을 관리할 수 있습니다. 이 가이드는 메뉴 상단 닉네임 옆 도움말 버튼에서 다시 열 수 있습니다.'
+        desc: '여기를 열면 계정, 멤버, 시스템 설정을 관리할 수 있습니다. 이 가이드는 개인 콘솔에서 언제든 다시 열 수 있습니다.'
       },
       agents: {
         title: '전용 에이전트 구축',
@@ -10016,8 +10033,8 @@ export default {
         desc: '모든 것의 시작점입니다. 문서, 웹페이지, FAQ를 업로드하면 WeKnora가 자동으로 분석하고 색인합니다. 여기를 클릭해 지식 베이스로 이동하세요.'
       },
       welcome: {
-        title: 'WeKnora에 오신 것을 환영합니다',
-        desc: '몇 단계만으로 지식 베이스, 대화, 에이전트의 핵심 사용법을 안내합니다. \'다음\'을 눌러 시작하세요.'
+        title: '펑판 디지털 오피스에 오신 것을 환영합니다',
+        desc: '30초 만에 3D 부서 공간, 통합 AI 명령 바, 맞춤형 온보딩 대화를 둘러보세요.'
       }
     }
   },

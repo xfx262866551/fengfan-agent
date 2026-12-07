@@ -112,15 +112,91 @@ export const CAMPUS_ZONE_STYLE_OPTIONS: ReadonlyArray<{
   label: string
   subtitle: string
   setpieceModel: string
+  archBadge: string
+  previewFloorHex: string
+  previewWallHex: string
+  previewAccentHex: string
 }> = [
-  { value: 'executive_oak', label: '总裁茶席决策厅', subtitle: '胡桃木山水屏风 · 功夫原木茶台与松石盆景', setpieceModel: 'dept-setpiece-exec.glb' },
-  { value: 'tech_lab', label: '极客双联机柜研发舱', subtitle: '深空灰抗静电地坪 · 双联发光算力机柜与调试车', setpieceModel: 'dept-setpiece-eng.glb' },
-  { value: 'creative_terrazzo', label: '天窗画架设计工坊', subtitle: '暖白水磨石圆毯 · 榉木画架色卡与石膏雕塑台', setpieceModel: 'dept-setpiece-design.glb' },
-  { value: 'media_studio', label: '柔光灯摄影新媒体舱', subtitle: '无影弧形背景幕 · 八角柔光箱与电影摄影机位', setpieceModel: 'dept-setpiece-media.glb' },
-  { value: 'finance_vault', label: '复古银行灯法务财务室', subtitle: '英伦墨绿羊毛毯 · 桃花心木档案柜与绿罩金库保险箱', setpieceModel: 'dept-setpiece-finance.glb' },
-  { value: 'ops_command', label: '弧形大屏指挥运营中心', subtitle: '海蓝战术地坪 · 三联弧形监控大屏与全息沙盘台', setpieceModel: 'dept-setpiece-ops.glb' },
-  { value: 'product_atelier', label: '阶梯路演产品共创室', subtitle: '双层橡木路演阶梯座 · 彩色便签敏捷看板白板', setpieceModel: 'dept-setpiece-product.glb' },
-  { value: 'hr_bookcafe', label: '原木书吧人力文化室', subtitle: '北欧拱形书墙 · 意式薄荷咖啡岛台与懒人豆袋', setpieceModel: 'dept-setpiece-hr.glb' },
+  {
+    value: 'executive_oak',
+    label: '总裁茶席决策厅',
+    subtitle: '深焙胡桃木地坪 · 中式木格栅圆月窗与朱砂功夫茶台',
+    setpieceModel: 'dept-setpiece-exec.glb',
+    archBadge: '胡桃茶阁',
+    previewFloorHex: '#7d5236',
+    previewWallHex: '#ead7be',
+    previewAccentHex: '#b84a39',
+  },
+  {
+    value: 'tech_lab',
+    label: '极客双联机柜研发舱',
+    subtitle: '深灰防静电网格地坪 · 冰青导光沟槽与双联发光算力机柜',
+    setpieceModel: 'dept-setpiece-eng.glb',
+    archBadge: '算力机房',
+    previewFloorHex: '#39485a',
+    previewWallHex: '#b9cad9',
+    previewAccentHex: '#38bdf8',
+  },
+  {
+    value: 'creative_terrazzo',
+    label: '天窗画架设计工坊',
+    subtitle: '彩石水磨石地面 · 双拱形高窗、色卡画廊与双色拼圆毯',
+    setpieceModel: 'dept-setpiece-design.glb',
+    archBadge: '水磨艺廊',
+    previewFloorHex: '#f2e5d5',
+    previewWallHex: '#eecab7',
+    previewAccentHex: '#e07a5f',
+  },
+  {
+    value: 'media_studio',
+    label: '柔光灯摄影新媒体舱',
+    subtitle: '深炭声学摄影棚 · L 型纯白无影幕布、黑桁架聚光灯与 ON AIR 灯牌',
+    setpieceModel: 'dept-setpiece-media.glb',
+    archBadge: '无影影棚',
+    previewFloorHex: '#37343d',
+    previewWallHex: '#4c4554',
+    previewAccentHex: '#ef4444',
+  },
+  {
+    value: 'finance_vault',
+    label: '复古银行灯法务财务室',
+    subtitle: '桃花心木护墙板 · 英伦墨绿金线格纹毯与黄铜绿罩银行灯',
+    setpieceModel: 'dept-setpiece-finance.glb',
+    archBadge: '英伦金库',
+    previewFloorHex: '#25523f',
+    previewWallHex: '#5c3a28',
+    previewAccentHex: '#d4a853',
+  },
+  {
+    value: 'ops_command',
+    label: '弧形大屏指挥运营中心',
+    subtitle: '深海战术雷达甲板 · 跨墙三联弧形巨幕与悬浮环形指挥光环',
+    setpieceModel: 'dept-setpiece-ops.glb',
+    archBadge: '战术巨幕',
+    previewFloorHex: '#24374e',
+    previewWallHex: '#314761',
+    previewAccentHex: '#22d3ee',
+  },
+  {
+    value: 'product_atelier',
+    label: '阶梯路演产品共创室',
+    subtitle: '北欧人字拼白桦木 · 巨幅彩色便签看板墙与双层路演阶梯看台',
+    setpieceModel: 'dept-setpiece-product.glb',
+    archBadge: '路演共创',
+    previewFloorHex: '#ebd6b7',
+    previewWallHex: '#f5e4c8',
+    previewAccentHex: '#e5a93c',
+  },
+  {
+    value: 'hr_bookcafe',
+    label: '原木书吧人力文化室',
+    subtitle: '鼠尾草棋盘花砖 · 三联拱形满墙书龛、木花架垂藤与意式咖啡岛',
+    setpieceModel: 'dept-setpiece-hr.glb',
+    archBadge: '绿植书吧',
+    previewFloorHex: '#b7cbb0',
+    previewWallHex: '#d5e4cb',
+    previewAccentHex: '#5e8c6a',
+  },
 ]
 
 export function resolveCampusZoneStyle(zone: {

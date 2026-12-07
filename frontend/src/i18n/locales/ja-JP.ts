@@ -925,16 +925,24 @@ export default {
     skip: 'スキップ',
     prev: '戻る',
     next: '次へ',
-    done: '完了',
-    reopen: 'プロダクトツアー',
+    done: 'ガイド対話を開始',
+    reopen: 'オンボーディング',
     steps: {
       assistant: {
-        title: '風帆アシスタントのご紹介',
-        desc: '風帆のバージョン、機能、設定について質問できます。現在のページをもとに、あなたの権限でエージェントの作成、定期タスクの設定、ナレッジの整理も行えます。'
+        title: '統合 AI アシスタント入力バー',
+        desc: '下部の入力欄からいつでも質問でき、{\'@\'}で同僚・AI社員・ナレッジベースを指定したり、/ で業務コマンドを呼び出せます。'
+      },
+      office: {
+        title: '3D 部門スペースとリアルタイム協働',
+        desc: '同僚をクリックして状況確認や指示対応、共有 AI デジタル社員へのタスク依頼を直感的に行えます。'
+      },
+      console: {
+        title: 'パーソナルコンソールと 3D アバター',
+        desc: 'ナレッジベース・エージェント・文書ワークフローへの入口と、お気に入りの 3D フィギュアやペットアバターの切替がここにあります。'
       },
       welcome: {
-        title: '風帆へようこそ',
-        desc: '数ステップでナレッジベース、チャット、エージェントの使い方をご紹介します。「次へ」をクリックして開始してください。'
+        title: '風帆デジタルオフィスへようこそ',
+        desc: '30秒で 3D 部門スペース、統合 AI コマンドバー、役割別オンボーディング対話をご案内します。'
       },
       knowledge: {
         title: 'ナレッジベースを作成',
@@ -950,15 +958,15 @@ export default {
       },
       settings: {
         title: 'アカウントと設定',
-        desc: 'ここからアカウント、メンバー、システム設定を管理できます。このツアーは、メニュー上部のユーザ名の横にあるヘルプボタンからいつでも再開できます。'
+        desc: 'ここからアカウント、メンバー、システム設定を管理できます。このガイドはパーソナルコンソールからいつでも再開できます。'
       },
       models: {
         title: 'モデルを設定',
         desc: '重要なステップです。モデル管理でチャットモデルや埋め込みモデルなどを追加すると、ナレッジベースとチャットが利用できるようになります。「モデルを追加」をクリックして始めましょう。'
       },
       done: {
-        title: '準備完了',
-        desc: '基本は以上です。あなただけのナレッジアシスタントを作り始めましょう。このツアーは、メニュー上部のユーザ名の横にあるヘルプボタンからいつでも見直せます。'
+        title: 'オンボーディング対話を始めましょう',
+        desc: '下のボタンから、あなたの役割と所属部門に合わせた AI アシスタントの初回ガイド対話を開始できます。'
       }
     }
   },
@@ -6326,6 +6334,7 @@ export default {
           rerank: '検索結果のリランクに使うモデルを設定します',
           vllm: 'マルチモーダル理解に使う視覚言語モデルを設定します',
           asr: '音声の文字起こしに使う音声認識モデルを設定します',
+          imageGen: 'ポスターや画像生成に使う画像生成モデルを設定します（初回作成時にデフォルト画像生成プールへ自動追加されます）',
           default: 'モデル情報を設定します'
         },
         modelNamePlaceholder: {
@@ -6333,7 +6342,8 @@ export default {
           remote: '例: gpt-4, claude-3-opus',
           localVllm: '例: llava:latest',
           remoteVllm: '例: gpt-4-vision-preview',
-          remoteAsr: '例: whisper-1'
+          remoteAsr: '例: whisper-1',
+          remoteImageGen: '例: gpt-image-1, black-forest-labs/FLUX.1-schnell'
         },
         baseUrlLabel: 'ベースURL',
         displayNameLabel: '表示名（任意）',
@@ -6342,6 +6352,7 @@ export default {
         baseUrlPlaceholder: '例: https://api.openai.com/v1',
         baseUrlPlaceholderVllm: '例: http://localhost:11434/v1',
         baseUrlPlaceholderAsr: '例: https://api.openai.com/v1',
+        baseUrlPlaceholderImageGen: '例: https://api.openai.com/v1',
         apiKeyOptional: 'APIキー（任意）',
         apiKeyPlaceholder: 'APIキーを入力してください',
         customHeadersLabel: 'カスタムリクエストヘッダー（任意）',
@@ -6697,7 +6708,8 @@ export default {
         embedding: '埋め込み',
         rerank: 'リランク',
         vllm: '視覚',
-        asr: '音声'
+        asr: '音声',
+        imageGen: '画像生成'
       },
       actions: {
         addModel: 'モデルを追加',
@@ -6733,6 +6745,11 @@ export default {
         title: 'ASR音声モデル',
         desc: '音声の文字起こしに使用する音声認識モデルを設定します（例: OpenAI Whisper）',
         empty: 'ASRモデルがありません'
+      },
+      imageGen: {
+        title: '画像生成モデル',
+        desc: 'OpenAI互換のテキストから画像・画像編集モデルを設定します',
+        empty: '画像生成モデルがありません'
       },
       toasts: {
         nameRequired: 'モデル名を入力してください',

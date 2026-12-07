@@ -597,7 +597,14 @@ async function clearCooldown(poolId: string, modelId: string) {
 
 watch(activeType, loadPools)
 onMounted(loadPools)
-defineExpose({ reload: loadPools })
+function selectType(type: ModelPoolType) {
+  if (activeType.value === type) {
+    void loadPools()
+  } else {
+    activeType.value = type
+  }
+}
+defineExpose({ reload: loadPools, selectType })
 </script>
 
 <style scoped>

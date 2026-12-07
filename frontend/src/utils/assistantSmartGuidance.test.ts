@@ -3,6 +3,7 @@ import test from 'node:test'
 
 import {
   buildContextualQuickActions,
+  buildNewAccountOnboardingDialogue,
   buildSmartBriefing,
   composeGuidedPrompt,
   matchLiveDraftIntent,
@@ -115,4 +116,47 @@ test('全站企业路由欢迎引导：覆盖办公室聚焦工位及 7 大企�
     const res = resolveEnterpriseWelcome({ routeName, identity: adminIdentity })
     assert.ok(res && res.starters.length >= 3, `${routeName} 必须返回专属智能引导`)
   }
+})
+
+test('新账号首轮入驻引导对话：按无部门 / 管理员 / 部门新员工精准分流且文案与动作合规', () => {
+  const unassigned = buildNewAccountOnboardingDialogue({
+    userName: '张新号',
+    isUnassigned: true,
+    identity: viewerIdentity,
+  })
+  assert.equal(unassigned.persona, 'unassigned')
+  assert.equal(unassigned.steps.length, 3)
+  assert.equal(unassigned.steps[0]?.actionKind, 'navigate')
+  assert.equal(unassigned.steps[0]?.targetPath, '/onboarding/workspace')
+  assert.match(unassigned.greeting, /张新号/)
+
+  const unassignedWelcome = resolveEnterpriseWelcome({
+    routeName: 'officeCollaboration',
+    isUnassigned: true,
+    identity: viewerIdentity,
+  })
+  assert.ok(unassignedWelcome)
+  assert.match(unassignedWelcome.description, /临时接待工位/)
+  assert.ok(!/欢迎回到/.test(unassignedWelcome.description))
+
+  const admin = buildNewAccountOnboardingDialogue({
+    userName: '林总',
+    deptName: '风帆智造',
+    isUnassigned: false,
+    identity: adminIdentity,
+  })
+  assert.equal(admin.persona, 'admin')
+  assert.equal(admin.steps.length, 3)
+  assert.match(admin.steps[0]?.prompt || '', /模型配置/)
+
+  const employee = buildNewAccountOnboardingDialogue({
+    userName: '周实习',
+    deptName: '研发中心',
+    isUnassigned: false,
+    identity: contributorIdentity,
+  })
+  assert.equal(employee.persona, 'employee')
+  assert.equal(employee.steps.length, 3)
+  assert.equal(employee.steps[0]?.actionKind, 'avatar')
+  assert.match(employee.greeting, /研发中心/)
 })

@@ -7,6 +7,7 @@ import {
   CAMPUS_OVERVIEW_SLOTS,
   CAMPUS_ROOMS_PER_FLOOR,
   CAMPUS_SLOTS_PER_PAGE,
+  CAMPUS_ZONE_STYLE_OPTIONS,
   assignCampusSeats,
   campusFloorLabel,
   campusFloors,
@@ -428,4 +429,23 @@ test('campusRoomsKey：人数按概览档位截断（超上限后不反复重建
     campusRoomsKey(twenty),
     '超过概览上限后视觉一致，不该反复重建',
   )
+})
+
+test('CAMPUS_ZONE_STYLE_OPTIONS：8 套建筑空间原型具备互不冲突的材质色卡与建筑徽标', () => {
+  assert.equal(CAMPUS_ZONE_STYLE_OPTIONS.length, 8)
+  const badges = new Set<string>()
+  const floorSwatches = new Set<string>()
+  const accentSwatches = new Set<string>()
+  for (const opt of CAMPUS_ZONE_STYLE_OPTIONS) {
+    assert.ok(opt.archBadge.trim().length >= 2, `${opt.value} 缺少 archBadge`)
+    assert.match(opt.previewFloorHex, /^#[0-9a-fA-F]{6}$/, `${opt.value} previewFloorHex 非法`)
+    assert.match(opt.previewWallHex, /^#[0-9a-fA-F]{6}$/, `${opt.value} previewWallHex 非法`)
+    assert.match(opt.previewAccentHex, /^#[0-9a-fA-F]{6}$/, `${opt.value} previewAccentHex 非法`)
+    badges.add(opt.archBadge)
+    floorSwatches.add(opt.previewFloorHex.toLowerCase())
+    accentSwatches.add(opt.previewAccentHex.toLowerCase())
+  }
+  assert.equal(badges.size, 8, '8 套建筑原型的徽标不得重复')
+  assert.equal(floorSwatches.size, 8, '8 套建筑原型的地面材质色卡不得撞色')
+  assert.equal(accentSwatches.size, 8, '8 套建筑原型的主视觉强调色卡不得撞色')
 })

@@ -544,6 +544,7 @@ export interface EnterpriseWelcomeResult {
  */
 export function resolveEnterpriseWelcome(params: {
   routeName: string
+  isUnassigned?: boolean
   pageContext?: {
     page?: string
     officeCampusView?: 'overview' | 'department'
@@ -554,9 +555,20 @@ export function resolveEnterpriseWelcome(params: {
   } | null
   identity: GuidanceIdentity
 }): EnterpriseWelcomeResult | null {
-  const { routeName, pageContext: ctx, identity } = params
+  const { routeName, isUnassigned, pageContext: ctx, identity } = params
 
   if (ctx?.page === 'office_collaboration' || routeName === 'officeCollaboration') {
+    if (isUnassigned) {
+      return {
+        description:
+          '你当前位于临时接待工位，尚未归属任何业务部门。我可以先帮你了解入驻申请流程、权限边界，以及获批入驻后将解锁的部门知识库与 AI 数字员工能力。',
+        starters: [
+          '我现在处于待分配接待区，如何申请加入所属部门？',
+          '入驻部门批准后，我将解锁哪些数字办公室与知识库能力？',
+          '在未分配部门之前，我可以先完成哪些个人设置与准备？',
+        ],
+      }
+    }
     if (ctx?.officeSeatUserId && ctx.officeSeatName) {
       const isAI = (ctx.officeSeatKind ?? 'human') !== 'human'
       if (isAI) {
@@ -723,5 +735,190 @@ export function resolveEnterpriseWelcome(params: {
       }
     default:
       return null
+  }
+}
+
+export type OnboardingPersona = 'unassigned' | 'admin' | 'employee'
+
+export interface OnboardingDialogueStep {
+  key: string
+  stepNo: string
+  title: string
+  subtitle: string
+  ctaLabel: string
+  actionKind: 'prompt' | 'avatar' | 'navigate'
+  prompt: string
+  targetPath?: string
+}
+
+export interface NewAccountOnboardingDialogue {
+  persona: OnboardingPersona
+  badge: string
+  title: string
+  greeting: string
+  bannerText: string
+  bannerPrimaryLabel: string
+  bannerSecondaryLabel: string
+  bannerSecondaryKind: 'avatar' | 'navigate' | 'prompt'
+  bannerSecondaryTarget?: string
+  bannerSecondaryPrompt?: string
+  steps: readonly OnboardingDialogueStep[]
+}
+
+export const OFFICE_OPEN_SELF_AVATAR_EVENT = 'weknora:office-open-self-avatar'
+export const OFFICE_NAVIGATE_EVENT = 'weknora:office-navigate'
+
+/**
+ * 为首次登录数字办公室的新账号生成角色定制化「入驻引导对话」数据结构（零 DOM/Pinia 依赖）。
+ * 覆盖三类真实新号角色：
+ *   1. unassigned：新注册/待分配部门账号，引导提交入部申请并明确权限边界；
+ *   2. admin：新初始化企业或部门管理员，引导核查模型与知识底座、规划空间模板及派驻 AI 数字员工；
+ *   3. employee：新入职部门员工，引导认领 3D 萌宠/手办形象、熟悉本部门知识库与 @点名 / 批示协同。
+ */
+export function buildNewAccountOnboardingDialogue(params: {
+  userName?: string
+  deptName?: string
+  isUnassigned: boolean
+  identity: GuidanceIdentity
+}): NewAccountOnboardingDialogue {
+  const cleanName = (params.userName || '').trim() || '新同事'
+  const cleanDept = (params.deptName || '').trim()
+
+  if (params.isUnassigned) {
+    return {
+      persona: 'unassigned',
+      badge: '新号入驻向导',
+      title: `你好，${cleanName} · 欢迎来到数字办公室`,
+      greeting: `你好，${cleanName}！账号已登录成功，你当前位于临时接待工位。提交所属部门的入驻申请并获批后，即可解锁 3D 部门空间、团队共享知识库与 AI 数字员工。建议按以下 3 步开启体验：`,
+      bannerText: `你好，${cleanName}！当前处于接待区，可快速申请入部或开启对话`,
+      bannerPrimaryLabel: '开启入驻引导对话',
+      bannerSecondaryLabel: '立即申请加入部门',
+      bannerSecondaryKind: 'navigate',
+      bannerSecondaryTarget: '/onboarding/workspace',
+      steps: [
+        {
+          key: 'unassigned.apply',
+          stepNo: '01',
+          title: '提交部门入驻申请',
+          subtitle: '选择所属业务部门并填写备注，管理员批准后自动开通部门工位与个人知识库。',
+          ctaLabel: '前往选择部门',
+          actionKind: 'navigate',
+          targetPath: '/onboarding/workspace',
+          prompt: '请告诉我申请加入所属部门的具体步骤，以及审核通过后如何刷新进入部门空间。',
+        },
+        {
+          key: 'unassigned.tour_chat',
+          stepNo: '02',
+          title: '首轮对话：了解入驻流程与解锁能力',
+          subtitle: '让助手用清单说明待分配状态的边界，以及入驻后可用的知识库、批示与 AI 工位能力。',
+          ctaLabel: '发起引导对话',
+          actionKind: 'prompt',
+          prompt:
+            '我是刚登录尚未分配部门的新账号，请用简明清单告诉我：如何申请加入部门？获批入驻后我将解锁哪些数字办公室与知识库能力？',
+        },
+        {
+          key: 'unassigned.profile',
+          stepNo: '03',
+          title: '完善个人资料与界面偏好',
+          subtitle: '确认显示昵称、语言与深浅色主题设置，提前做好入驻准备。',
+          ctaLabel: '打开个人设置',
+          actionKind: 'navigate',
+          targetPath: '/platform/settings?section=userprofile',
+          prompt: '在未分配部门之前，我可以先在个人设置里完善哪些资料与偏好？',
+        },
+      ],
+    }
+  }
+
+  if (params.identity.isCompanyAdmin || params.identity.isDepartmentAdmin || params.identity.isAdmin) {
+    const scopeText = params.identity.isCompanyAdmin
+      ? '全公司'
+      : cleanDept
+        ? `「${cleanDept}」`
+        : '本部门'
+    return {
+      persona: 'admin',
+      badge: '管理员首轮向导',
+      title: `欢迎主理${scopeText}，${cleanName}`,
+      greeting: `你好，${cleanName}！欢迎进入${scopeText}数字办公室。我是你的专属 AI 筹建助手，可以陪你通过对话一步步体检模型与知识库就绪度、定制 3D 空间与角色形象，并派驻团队首位共享 AI 数字员工：`,
+      bannerText: `欢迎主理${scopeText}，${cleanName}！一键开启首轮对话，体检模型与空间`,
+      bannerPrimaryLabel: '开启管理员引导对话',
+      bannerSecondaryLabel: '挑选我的 3D 形象',
+      bannerSecondaryKind: 'avatar',
+      steps: [
+        {
+          key: 'admin.readiness',
+          stepNo: '01',
+          title: '首轮对话：诊断模型与知识库就绪度',
+          subtitle: '自动核查对话 / 向量模型连通状态与部门知识库覆盖情况，生成优先初始化清单。',
+          ctaLabel: '让助手一键体检',
+          actionKind: 'prompt',
+          prompt:
+            '我刚进入数字办公室管理岗位，请帮我诊断当前工作区的模型配置、部门空间与知识库就绪概况，并给出优先完成的 3 项初始化建议。',
+        },
+        {
+          key: 'admin.avatar_space',
+          stepNo: '02',
+          title: '认领我的 3D 手办 / 治愈萌宠形象',
+          subtitle: '挑选 10 款设计师手办或 9 款全新 Blender 精雕治愈萌宠，在 3D 园区中快速锁定自己。',
+          ctaLabel: '挑选我的 3D 形象',
+          actionKind: 'avatar',
+          prompt:
+            '请告诉我如何在数字办公室切换个人 3D 形象、配置 8 套部门建筑空间模板以及审批新成员入驻。',
+        },
+        {
+          key: 'admin.ai_seat',
+          stepNo: '03',
+          title: '派驻共享 AI 数字员工与试发协同批示',
+          subtitle: '将共享智能体或定时巡检自动化上架到部门 3D 工位，开启全员 @点名 协同。',
+          ctaLabel: '开启建站引导对话',
+          actionKind: 'prompt',
+          prompt:
+            '请列出当前工作区可用的智能体与定时自动化概况，并教我如何把共享 AI 数字员工派驻到部门 3D 工位、高效协同处理团队公文与批示。',
+        },
+      ],
+    }
+  }
+
+  const deptLabel = cleanDept ? `「${cleanDept}」` : '团队'
+  return {
+    persona: 'employee',
+    badge: '新同事入驻向导',
+    title: `欢迎入驻${deptLabel}，${cleanName}`,
+    greeting: `欢迎加入${deptLabel}，${cleanName}！我是你的随身企业 AI 助手。你可以随时在下方输入框用自然语言查制度、看批示或 @点名 部门共享 AI 数字员工。先挑一项开启你的首轮入驻引导对话吧：`,
+    bannerText: `欢迎入职${deptLabel}，${cleanName}！1 分钟熟悉办公并定制 3D 萌宠形象`,
+    bannerPrimaryLabel: '开启入驻引导对话',
+    bannerSecondaryLabel: '挑选我的 3D 形象',
+    bannerSecondaryKind: 'avatar',
+    steps: [
+      {
+        key: 'employee.avatar',
+        stepNo: '01',
+        title: '认领工位专属 3D 手办 / 治愈萌宠',
+        subtitle: '从 10 款设计师手办与 9 款全新 Blender 精雕治愈萌宠（柴犬/卡皮巴拉/小熊猫等）中挑一个代表自己。',
+        ctaLabel: '挑选 3D 形象',
+        actionKind: 'avatar',
+        prompt: '请告诉我如何在数字办公室更换自己的 3D 角色形象，以及如何定位我和同部门同事的工位。',
+      },
+      {
+        key: 'employee.kb',
+        stepNo: '02',
+        title: '首轮对话：盘点新人必读知识与办事规范',
+        subtitle: `检索${deptLabel}与公司共享知识库目录，快速掌握报销、请假与业务流程依据。`,
+        ctaLabel: '让助手带我熟悉',
+        actionKind: 'prompt',
+        prompt: `我是刚入驻${deptLabel}的新同事，请帮我盘点当前我可访问的企业与部门共享知识库目录，并总结新人最常用的核心制度与办事流程。`,
+      },
+      {
+        key: 'employee.collab',
+        stepNo: '03',
+        title: '首轮对话：查看待办批示与 @点名 技巧',
+        subtitle: '检查是否有上级交办事项，顺手掌握 @点名 同事/AI 员工与 /快捷指令 用法。',
+        ctaLabel: '体验协同引导对话',
+        actionKind: 'prompt',
+        prompt:
+          '请帮我查看当前是否有发给我的工作批示或协同待办，并用 3 条简明示例教我如何在数字办公室用 @点名（同事、共享 AI 员工、知识库）和 /业务指令 高效办公。',
+      },
+    ],
   }
 }
