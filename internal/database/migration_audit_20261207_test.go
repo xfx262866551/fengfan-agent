@@ -156,6 +156,46 @@ func TestSQLiteHistoricalDownMigrations000071And000093(t *testing.T) {
 	})
 }
 
+func TestSQLiteUpgradeFrom000089WithDuplicateRunningRows(t *testing.T) {
+	repoRoot := sqliteRepoRoot(t)
+	chdirAndRestore(t, copySQLiteMigrationsThrough(t, repoRoot, 89))
+
+	dbPath := filepath.Join(t.TempDir(), "upgrade-from-89.db")
+	require.NoError(t, RunMigrationsWithOptions("sqlite3://unused", MigrationOptions{SQLiteDBPath: dbPath}))
+	db := openSQLiteDB(t, dbPath)
+
+	_, err := db.Exec(`
+		INSERT INTO eval_runs (id, started_at, status, trigger_kind, tenant_id, created_at)
+		VALUES
+			(201, '2026-12-07 01:00:00', 'running', 'manual', 9, '2026-12-07 01:00:00'),
+			(202, '2026-12-07 02:00:00', 'running', 'manual', 9, '2026-12-07 02:00:00')
+	`)
+	require.NoError(t, err)
+
+	_, err = db.Exec(`
+		INSERT INTO eval_deep_runs (id, tenant_id, suite_type, status, created_at)
+		VALUES
+			('deep-89-old', 9, 'rag_judge', 'running', '2026-12-07 01:00:00'),
+			('deep-89-new', 9, 'rag_judge', 'running', '2026-12-07 02:00:00')
+	`)
+	require.NoError(t, err)
+
+	// Upgrading directly from v89 -> v95 crosses 000090.up.sql BEFORE 000095.up.sql;
+	// 000090.up.sql must clean duplicate running rows before creating unique partial indexes.
+	chdirAndRestore(t, repoRoot)
+	require.NoError(t, RunMigrationsWithOptions("sqlite3://unused", MigrationOptions{SQLiteDBPath: dbPath}))
+
+	version, dirty := sqliteMigrationState(t, db)
+	require.Equal(t, 95, version)
+	require.False(t, dirty)
+
+	var stOld, stNew string
+	require.NoError(t, db.QueryRow(`SELECT status FROM eval_runs WHERE id = 201`).Scan(&stOld))
+	require.NoError(t, db.QueryRow(`SELECT status FROM eval_runs WHERE id = 202`).Scan(&stNew))
+	assert.Equal(t, "failed", stOld)
+	assert.Equal(t, "running", stNew)
+}
+
 func TestPostgresMigration000191Contract(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)
 	upBytes, err := os.ReadFile(filepath.Join(

@@ -94,6 +94,7 @@ type createPoolRequest struct {
 	DefaultFor       string `json:"default_for"`
 	FailureThreshold int    `json:"failure_threshold"`
 	CooldownSeconds  int    `json:"cooldown_seconds"`
+	Enabled          *bool  `json:"enabled"`
 }
 
 // CreatePool POST /model-pools
@@ -113,6 +114,10 @@ func (h *ModelPoolHandler) CreatePool(c *gin.Context) {
 		_ = c.Error(apperrors.NewBadRequestError("unsupported model_type for a pool"))
 		return
 	}
+	enabled := true
+	if req.Enabled != nil {
+		enabled = *req.Enabled
+	}
 	p := &types.ModelPool{
 		TenantID:         tenantID,
 		Name:             strings.TrimSpace(req.Name),
@@ -122,7 +127,7 @@ func (h *ModelPoolHandler) CreatePool(c *gin.Context) {
 		Strategy:         types.ModelPoolStrategyPriorityWeighted,
 		FailureThreshold: req.FailureThreshold,
 		CooldownSeconds:  req.CooldownSeconds,
-		Enabled:          true,
+		Enabled:          enabled,
 	}
 	if p.Name == "" {
 		_ = c.Error(apperrors.NewBadRequestError("invalid pool name"))
@@ -209,6 +214,7 @@ type addPoolMemberRequest struct {
 	ModelID  string `json:"model_id" binding:"required"`
 	Priority int    `json:"priority"`
 	Weight   int    `json:"weight"`
+	Enabled  *bool  `json:"enabled"`
 }
 
 // AddMember POST /model-pools/:id/members
@@ -237,12 +243,16 @@ func (h *ModelPoolHandler) AddMember(c *gin.Context) {
 	if req.Weight <= 0 {
 		req.Weight = 1
 	}
+	memberEnabled := true
+	if req.Enabled != nil {
+		memberEnabled = *req.Enabled
+	}
 	member := &types.ModelPoolMember{
 		PoolID:   p.ID,
 		ModelID:  req.ModelID,
 		Priority: req.Priority,
 		Weight:   req.Weight,
-		Enabled:  true,
+		Enabled:  memberEnabled,
 	}
 	if err := h.repo.AddMember(ctx, p, member); err != nil {
 		_ = c.Error(mapPoolError(err))

@@ -16,9 +16,39 @@ ALTER TABLE api_key_usage_records ADD COLUMN request_id VARCHAR(64) NOT NULL DEF
 ALTER TABLE api_key_usage_records ADD COLUMN is_estimated INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS idx_api_key_usage_request_id ON api_key_usage_records (request_id);
 
--- 3. S2: 评测同租户 running 局部唯一索引
+-- 3. S2: 评测同租户 running 局部唯一索引（建唯一索引前先幂等收敛存量同租户重复 running 行，防止从 <90 升级时变 dirty）
+UPDATE eval_deep_runs
+SET status = 'failed',
+    error_message = 'superseded before unique running lock migration',
+    finished_at = COALESCE(finished_at, CURRENT_TIMESTAMP)
+WHERE status = 'running'
+  AND rowid NOT IN (
+      SELECT latest.rid FROM (
+          SELECT rowid AS rid,
+                 ROW_NUMBER() OVER (PARTITION BY tenant_id ORDER BY created_at DESC, rowid DESC) AS rn
+          FROM eval_deep_runs
+          WHERE status = 'running'
+      ) AS latest
+      WHERE latest.rn = 1
+  );
+
 CREATE UNIQUE INDEX IF NOT EXISTS uq_eval_deep_runs_tenant_running
     ON eval_deep_runs (tenant_id) WHERE status = 'running';
+
+UPDATE eval_runs
+SET status = 'failed',
+    error_message = 'superseded before unique running lock migration',
+    finished_at = COALESCE(finished_at, CURRENT_TIMESTAMP)
+WHERE status = 'running'
+  AND id NOT IN (
+      SELECT latest.id FROM (
+          SELECT id,
+                 ROW_NUMBER() OVER (PARTITION BY tenant_id ORDER BY created_at DESC, id DESC) AS rn
+          FROM eval_runs
+          WHERE status = 'running'
+      ) AS latest
+      WHERE latest.rn = 1
+  );
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_eval_runs_tenant_running
     ON eval_runs (tenant_id) WHERE status = 'running';
