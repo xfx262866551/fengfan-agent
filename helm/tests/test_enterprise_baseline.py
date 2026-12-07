@@ -181,7 +181,20 @@ class EnterpriseBaselineRenderTests(unittest.TestCase):
         self.assertTrue(any(d["kind"] == "NetworkPolicy" for d in docs))
         self.assertTrue(any(d["kind"] == "PodDisruptionBudget" for d in docs))
         mig_job = next(d for d in docs if d["kind"] == "Job" and d["metadata"]["name"] == "audit-weknora-migrate")
-        self.assertEqual(mig_job["metadata"]["annotations"]["helm.sh/hook"], "pre-install,pre-upgrade")
+        # With bundled PostgreSQL + chart-managed Secret, fresh install uses post-install,pre-upgrade so Secret/PG exist first.
+        self.assertEqual(mig_job["metadata"]["annotations"]["helm.sh/hook"], "post-install,pre-upgrade")
+
+        # External PostgreSQL + existingSecret runs pre-install,pre-upgrade and defaults App AUTO_MIGRATE=false.
+        ext_docs = self.render(
+            "--set", "postgresql.enabled=false",
+            "--set", "secrets.existingSecret=external-db-secret",
+            "--set", "migrationJob.enabled=true",
+        )
+        ext_mig = next(d for d in ext_docs if d["kind"] == "Job" and d["metadata"]["name"] == "audit-weknora-migrate")
+        self.assertEqual(ext_mig["metadata"]["annotations"]["helm.sh/hook"], "pre-install,pre-upgrade")
+        ext_app = next(d for d in ext_docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "audit-weknora-app")
+        ext_app_vals = {e["name"]: e.get("value") for e in ext_app["spec"]["template"]["spec"]["containers"][0]["env"] if "value" in e}
+        self.assertEqual(ext_app_vals["AUTO_MIGRATE"], "false")
 
 
 if __name__ == "__main__":

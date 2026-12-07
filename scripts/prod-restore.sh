@@ -62,6 +62,7 @@ FILES_DEST=""
 FILES_VOLUME=""
 CHECK_ONLY="false"
 CONFIRM_RESTORE="false"
+ALLOW_RUNNING_APP="false"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -91,6 +92,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --confirm-restore)
       CONFIRM_RESTORE="true"
+      shift
+      ;;
+    --allow-running-app)
+      ALLOW_RUNNING_APP="true"
       shift
       ;;
     -h|--help)
@@ -268,6 +273,17 @@ if [[ "${CONFIRM_RESTORE}" != "true" ]]; then
   exit 2
 fi
 
+# PROD-P0-14: Refuse destructive pg_restore --clean while fengfan-app is still running and holding DB locks
+# unless the operator explicitly acknowledges via --allow-running-app.
+APP_CONTAINER="${FENGFAN_APP_CONTAINER:-fengfan-app}"
+if [[ "${ALLOW_RUNNING_APP}" != "true" ]] && command -v docker >/dev/null 2>&1; then
+  if [[ "$(docker inspect -f '{{.State.Running}}' "${APP_CONTAINER}" 2>/dev/null || true)" == "true" ]]; then
+    echo "ERROR: container '${APP_CONTAINER}' is still running and may hold PostgreSQL locks during --clean restore." >&2
+    echo "       Stop it first (docker compose stop app) or pass --allow-running-app to override." >&2
+    exit 2
+  fi
+fi
+
 if [[ -n "${FILES_TAR}" && -z "${FILES_DEST}" ]]; then
   RESOLVED_RESTORE_VOL="$(resolve_restore_docker_volume)"
   if [[ -z "${RESOLVED_RESTORE_VOL}" ]]; then
@@ -312,9 +328,18 @@ fi
 
 if [[ -n "${FILES_TAR}" ]]; then
   if [[ -n "${FILES_DEST}" ]]; then
+    RESOLVED_DEST="$(cd "$(dirname "${FILES_DEST}")" 2>/dev/null && pwd)/$(basename "${FILES_DEST}")"
+    if [[ -z "${RESOLVED_DEST}" || "${RESOLVED_DEST}" == "/" ]]; then
+      echo "ERROR: refusing to clear unsafe --files-dest path '${FILES_DEST}'" >&2
+      exit 2
+    fi
     mkdir -p "${FILES_DEST}"
+    find "${FILES_DEST}" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
     tar --no-same-owner --no-same-permissions -xzf "${FILES_TAR}" -C "${FILES_DEST}"
-    echo "[OK] Restored file attachments into directory ${FILES_DEST}"
+    if [[ "$(id -u)" == "0" ]]; then
+      chown -R 1000:1000 "${FILES_DEST}" 2>/dev/null || true
+    fi
+    echo "[OK] Restored file attachments into directory ${FILES_DEST} (cleaned prior files)"
   else
     if ! command -v docker >/dev/null 2>&1; then
       echo "ERROR: docker CLI not found to restore volume '${RESOLVED_RESTORE_VOL}'" >&2

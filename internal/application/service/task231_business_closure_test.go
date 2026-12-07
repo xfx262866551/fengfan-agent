@@ -14,6 +14,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	werrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/event"
 	"github.com/Tencent/WeKnora/internal/im"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -647,4 +648,117 @@ func TestTask231MyTodoDirectiveOpenExcludesRepliedAndFailed(t *testing.T) {
 	assert.False(t, isDirectiveOpen(types.DirectiveStatusReplied))
 	assert.False(t, isDirectiveOpen(types.DirectiveStatusFailed))
 	assert.False(t, isDirectiveOpen(types.DirectiveStatusCompleted))
+}
+
+type asyncQuickAnswerSessionStub struct {
+	interfaces.SessionService
+}
+
+func (s *asyncQuickAnswerSessionStub) KnowledgeQA(ctx context.Context, _ *types.QARequest, bus *event.EventBus) error {
+	go func() {
+		time.Sleep(25 * time.Millisecond)
+		_ = bus.Emit(ctx, event.Event{
+			Type: event.EventAgentFinalAnswer,
+			Data: event.AgentFinalAnswerData{Content: "异步知识库回复", Done: true},
+		})
+	}()
+	return nil
+}
+
+// TestTask231QuickAnswerSubAgentWaitsForAsyncStream verifies Blind Review P0-1:
+// quick-answer sub-agents wait for KnowledgeQA's async stream completion instead of returning empty / racing.
+func TestTask231QuickAnswerSubAgentWaitsForAsyncStream(t *testing.T) {
+	runner := NewSessionWorkflowSubAgentRunner(&asyncQuickAnswerSessionStub{})
+	ag := &types.CustomAgent{
+		ID:       "ag-quick",
+		TenantID: 10,
+		Name:     "快速问答助手",
+		Config:   types.CustomAgentConfig{AgentMode: types.AgentModeQuickAnswer},
+	}
+	answer, _, err := runner.RunWorkflowSubAgent(context.Background(), 10, "u-1", ag, "什么是年假？")
+	require.NoError(t, err)
+	assert.Equal(t, "异步知识库回复", answer)
+}
+
+// TestTask231CompanyRootAdminRunsChildDeptWorkflowEval verifies Blind Review P1-3:
+// non-SystemAdmin Company Root Owners/Admins can run child-department workflows for release-gate eval.
+func TestTask231CompanyRootAdminRunsChildDeptWorkflowEval(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{Logger: gormlogger.Discard})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&types.Tenant{}, &types.TenantMember{}, &types.User{}))
+	rootID := uint64(1)
+	require.NoError(t, db.Create(&types.Tenant{ID: 1, Name: "总公司", Status: types.DepartmentStatusActive}).Error)
+	require.NoError(t, db.Create(&types.Tenant{ID: 11, Name: "研发部", ParentID: &rootID, Status: types.DepartmentStatusActive}).Error)
+	require.NoError(t, db.Create(&types.User{ID: "u-root-owner", Username: "rootowner", Email: "ro@ff.local", PasswordHash: "x", TenantID: 1, IsActive: true, IsSystemAdmin: false}).Error)
+	require.NoError(t, db.Create(&types.TenantMember{UserID: "u-root-owner", TenantID: 1, Role: types.TenantRoleOwner, Status: types.TenantMemberStatusActive, JoinedAt: time.Now()}).Error)
+
+	tenantRepo := repository.NewTenantRepository(db)
+	memberRepo := repository.NewTenantMemberRepository(db)
+	userRepo := repository.NewUserRepository(db)
+	tenantSvc := NewTenantService(tenantRepo, nil, nil)
+	memberSvc := NewTenantMemberService(memberRepo, nil, nil, nil)
+	userSvc := NewUserService(nil, userRepo, nil, tenantSvc, memberSvc, nil)
+
+	wfSvc, _ := newTestWorkflowService(t)
+	wfSvc.SetTenantService(tenantSvc)
+	wfSvc.SetIdentityValidators(userSvc, memberSvc)
+
+	hydrated, err := wfSvc.validateAndHydrateActorContext(context.Background(), 11, "u-root-owner")
+	require.NoError(t, err)
+	caller := types.CallerFromContext(hydrated)
+	assert.Equal(t, uint64(11), caller.TenantID)
+	assert.Equal(t, types.TenantRoleOwner, caller.Role)
+}
+
+// TestTask231HealthOverviewDecryptsEncryptedIMCredentials verifies Blind Review P1-9:
+// probeIMChannels decrypts AES-GCM encrypted im_channels.credentials rows.
+func TestTask231HealthOverviewDecryptsEncryptedIMCredentials(t *testing.T) {
+	t.Setenv("SYSTEM_AES_KEY", "test-aes-key-32-bytes-stage16-ok")
+	t.Setenv("DINGTALK_APPROVAL_CALLBACK_SECRET", "")
+	t.Setenv("DINGTALK_APP_SECRET", "")
+	t.Setenv("DINGTALK_APPROVAL_CALLBACK_TOKEN", "")
+	t.Setenv("DINGTALK_CALLBACK_TOKEN", "")
+	t.Setenv("FEISHU_VERIFICATION_TOKEN", "")
+	t.Setenv("FEISHU_ENCRYPT_KEY", "")
+	t.Setenv("WECOM_TOKEN", "")
+
+	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{Logger: gormlogger.Discard})
+	require.NoError(t, err)
+	require.NoError(t, db.Exec(`
+		CREATE TABLE im_channels (
+			id VARCHAR(36) PRIMARY KEY,
+			tenant_id INTEGER NOT NULL,
+			agent_id VARCHAR(36) NOT NULL DEFAULT '',
+			platform VARCHAR(20) NOT NULL,
+			name VARCHAR(255) NOT NULL DEFAULT '',
+			enabled INTEGER NOT NULL DEFAULT 1,
+			mode VARCHAR(20) NOT NULL DEFAULT 'websocket',
+			output_mode VARCHAR(20) NOT NULL DEFAULT 'stream',
+			locale VARCHAR(16) NOT NULL DEFAULT '',
+			knowledge_base_id VARCHAR(36) DEFAULT '',
+			bot_identity VARCHAR(255) NOT NULL DEFAULT '',
+			session_mode VARCHAR(20) NOT NULL DEFAULT 'user',
+			credentials TEXT NOT NULL DEFAULT '{}',
+			created_at DATETIME,
+			updated_at DATETIME,
+			deleted_at DATETIME
+		);
+	`).Error)
+	ch := &im.IMChannel{
+		ID:          "im-enc-1",
+		TenantID:    1,
+		Platform:    string(im.PlatformDingtalk),
+		Enabled:     true,
+		Credentials: types.JSON(`{"app_secret":"dt-secret-val","client_id":"cli-1"}`),
+	}
+	require.NoError(t, db.Create(ch).Error)
+
+	// Verify DB row is indeed encrypted at rest
+	var raw string
+	require.NoError(t, db.Table("im_channels").Select("credentials").Where("id = ?", "im-enc-1").Scan(&raw).Error)
+	assert.Contains(t, raw, "__enc_v1")
+
+	ho := &HealthOverviewService{db: db}
+	comp := ho.probeIMChannels(context.Background())
+	assert.Equal(t, types.HealthStatusHealthy, comp.Status)
 }

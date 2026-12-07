@@ -34,28 +34,29 @@ func NewMarketingHandler(svc service.MarketingService, budget *service.BudgetQuo
 //
 // P0-B fix: 将 BudgetDecision 存入 context，避免下游 GetChatModel 二次
 // Evaluate 导致 inflight 预留翻倍泄漏与降级池误重定向。
-func (h *MarketingHandler) checkBudget(c *gin.Context) bool {
+func (h *MarketingHandler) checkBudget(c *gin.Context) (bool, func()) {
 	if h.budget == nil {
-		return false
+		return false, nil
 	}
 	caller := types.CallerFromContext(c.Request.Context())
 	if caller.UserID == "" || caller.TenantID == 0 {
-		return false
+		return false, nil
 	}
 	dec, err := h.budget.Evaluate(c.Request.Context(), caller)
 	if err != nil || dec == nil {
-		return false
+		return false, nil
 	}
-	// 将决策存入 context，GetChatModel 检测到后跳过重复评估。
+	// 将决策存入 context，GetChatModel / GenerateImage 检测到后跳过重复评估。
 	ctx := types.WithBudgetDecision(c.Request.Context(), dec)
 	c.Request = c.Request.WithContext(ctx)
 	if dec.Blocked {
+		dec.ReleaseInflight()
 		appErr := werrors.NewTooManyRequestsError(dec.Message)
 		c.JSON(appErr.HTTPCode, gin.H{"success": false, "error": appErr.Message})
 		c.Abort()
-		return true
+		return true, nil
 	}
-	return false
+	return false, dec.ReleaseInflight
 }
 
 // Config godoc
@@ -79,7 +80,11 @@ func (h *MarketingHandler) Config(c *gin.Context) {
 // @Tags 企业平台-营销工具
 // @Router /tenants/{id}/marketing/prompt/enhance [post]
 func (h *MarketingHandler) EnhancePrompt(c *gin.Context) {
-	if h.checkBudget(c) {
+	blocked, releaseBudget := h.checkBudget(c)
+	if releaseBudget != nil {
+		defer releaseBudget()
+	}
+	if blocked {
 		return
 	}
 	var in types.MarketingPromptInput
@@ -108,7 +113,11 @@ func (h *MarketingHandler) EnhancePrompt(c *gin.Context) {
 // @Tags 企业平台-营销工具
 // @Router /tenants/{id}/knowledge-bases/{kb_id}/marketing/prompt/enhance [post]
 func (h *MarketingHandler) EnhancePromptFromKB(c *gin.Context) {
-	if h.checkBudget(c) {
+	blocked, releaseBudget := h.checkBudget(c)
+	if releaseBudget != nil {
+		defer releaseBudget()
+	}
+	if blocked {
 		return
 	}
 	var in types.MarketingPromptInput
@@ -132,7 +141,11 @@ func (h *MarketingHandler) EnhancePromptFromKB(c *gin.Context) {
 // @Tags 企业平台-营销工具
 // @Router /tenants/{id}/marketing/images [post]
 func (h *MarketingHandler) GenerateImage(c *gin.Context) {
-	if h.checkBudget(c) {
+	blocked, releaseBudget := h.checkBudget(c)
+	if releaseBudget != nil {
+		defer releaseBudget()
+	}
+	if blocked {
 		return
 	}
 	var in types.MarketingImageInput

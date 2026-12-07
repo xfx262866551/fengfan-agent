@@ -31,7 +31,7 @@ func CheckAgentInputGuardrail(
 		return nil
 	}
 
-	enabled := readGuardrailBool(ctx, settings, "enterprise.agent_input_filter", "ENTERPRISE_AGENT_INPUT_FILTER", false)
+	enabled := readGuardrailBool(ctx, settings, "enterprise.agent_input_filter", "ENTERPRISE_AGENT_INPUT_FILTER", true)
 	if !enabled {
 		return nil
 	}
@@ -75,7 +75,7 @@ func ApplyAgentOutputGuardrail(
 	if content == "" {
 		return content, false
 	}
-	enabled := readGuardrailBool(ctx, settings, "enterprise.agent_output_guard", "ENTERPRISE_AGENT_OUTPUT_GUARD", false)
+	enabled := readGuardrailBool(ctx, settings, "enterprise.agent_output_guard", "ENTERPRISE_AGENT_OUTPUT_GUARD", true)
 	if !enabled {
 		return content, false
 	}
@@ -140,7 +140,7 @@ func WrapEventBusWithOutputGuardrail(
 	if eventBus == nil || types.IsOutputGuardrailAttached(ctx) {
 		return ctx, eventBus
 	}
-	if !readGuardrailBool(ctx, settings, "enterprise.agent_output_guard", "ENTERPRISE_AGENT_OUTPUT_GUARD", false) {
+	if !readGuardrailBool(ctx, settings, "enterprise.agent_output_guard", "ENTERPRISE_AGENT_OUTPUT_GUARD", true) {
 		return ctx, eventBus
 	}
 	mode := ResolveAgentOutputGuardMode(ctx, settings)
@@ -321,7 +321,7 @@ func ResolveAgentOutputGuardMode(ctx context.Context, settings interfaces.System
 
 // IsAgentOutputGuardMaskEnabled reports whether real-time output masking is active.
 func IsAgentOutputGuardMaskEnabled(ctx context.Context, settings interfaces.SystemSettingService) bool {
-	if !readGuardrailBool(ctx, settings, "enterprise.agent_output_guard", "ENTERPRISE_AGENT_OUTPUT_GUARD", false) {
+	if !readGuardrailBool(ctx, settings, "enterprise.agent_output_guard", "ENTERPRISE_AGENT_OUTPUT_GUARD", true) {
 		return false
 	}
 	return ResolveAgentOutputGuardMode(ctx, settings) == "mask"

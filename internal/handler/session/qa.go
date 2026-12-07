@@ -1153,6 +1153,21 @@ func (h *Handler) KnowledgeQA(c *gin.Context) {
 		_ = c.Error(errors.NewBadRequestError("Local browser requests must use the agent endpoint"))
 		return
 	}
+	// PROD-P0-03: Enforce pre-persistence input filtering on /knowledge-chat and non-agent Embed
+	// before creating user/assistant messages or launching GenerateTitleAsync.
+	if hit, mode := h.filterAgentInput(reqCtx); hit != nil {
+		h.emitInputFilteredAudit(reqCtx, hit, mode)
+		if mode == agent.InputFilterModeRecord {
+			logger.Warnf(reqCtx.ctx,
+				"knowledge qa input filter (record): would block 1 hit(s) rule=%s (session=%s)",
+				hit.RuleID, reqCtx.sessionID)
+		} else {
+			c.Error(errors.NewForbiddenError(
+				"输入被安全策略拦截（命中规则 " + hit.RuleID + "）。正常提问请换一种说法；如有误判请联系管理员。"))
+			return
+		}
+	}
+	reqCtx.ctx = types.WithInputGuardrailChecked(reqCtx.ctx)
 	h.executeQA(reqCtx, qaModeNormal, !request.DisableTitle)
 }
 
@@ -1248,7 +1263,7 @@ func (h *Handler) filterAgentInput(reqCtx *qaRequestContext) (*agent.InjectionHi
 	}
 	ctx := reqCtx.ctx
 	if !h.systemSettings.GetBool(ctx,
-		"enterprise.agent_input_filter", "ENTERPRISE_AGENT_INPUT_FILTER", false) {
+		"enterprise.agent_input_filter", "ENTERPRISE_AGENT_INPUT_FILTER", true) {
 		return nil, agent.InputFilterModeBlock
 	}
 	rawMode := h.systemSettings.GetString(ctx,
@@ -1318,7 +1333,7 @@ func (h *Handler) applyOutputGuard(ctx context.Context, msg *types.Message) {
 		return
 	}
 	if !h.systemSettings.GetBool(ctx,
-		"enterprise.agent_output_guard", "ENTERPRISE_AGENT_OUTPUT_GUARD", false) {
+		"enterprise.agent_output_guard", "ENTERPRISE_AGENT_OUTPUT_GUARD", true) {
 		return
 	}
 	findings := agent.ScanSensitiveOutput(msg.Content)

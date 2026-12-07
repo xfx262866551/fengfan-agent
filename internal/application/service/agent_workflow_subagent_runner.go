@@ -59,7 +59,14 @@ func (r *sessionWorkflowSubAgentRunner) RunWorkflowSubAgent(
 		finalText string
 		refs      []map[string]any
 		streamErr error
+		doneCh    = make(chan struct{})
+		doneOnce  sync.Once
 	)
+	markDone := func() {
+		doneOnce.Do(func() {
+			close(doneCh)
+		})
+	}
 	bus.On(event.EventAgentFinalAnswer, func(_ context.Context, evt event.Event) error {
 		if d, ok := evt.Data.(event.AgentFinalAnswerData); ok {
 			mu.Lock()
@@ -68,6 +75,9 @@ func (r *sessionWorkflowSubAgentRunner) RunWorkflowSubAgent(
 			}
 			answerBuf.WriteString(d.Content)
 			mu.Unlock()
+			if d.Done {
+				markDone()
+			}
 		}
 		return nil
 	})
@@ -77,6 +87,7 @@ func (r *sessionWorkflowSubAgentRunner) RunWorkflowSubAgent(
 			finalText = d.FinalAnswer
 			mu.Unlock()
 		}
+		markDone()
 		return nil
 	})
 	bus.On(event.EventAgentReferences, func(_ context.Context, evt event.Event) error {
@@ -116,6 +127,11 @@ func (r *sessionWorkflowSubAgentRunner) RunWorkflowSubAgent(
 			streamErr = errors.New(d.Error)
 			mu.Unlock()
 		}
+		markDone()
+		return nil
+	})
+	bus.On(event.EventStop, func(_ context.Context, _ event.Event) error {
+		markDone()
 		return nil
 	})
 
@@ -134,7 +150,20 @@ func (r *sessionWorkflowSubAgentRunner) RunWorkflowSubAgent(
 	if agentCopy.IsAgentMode() {
 		execErr = r.sessions.AgentQA(runCtx, req, bus)
 	} else {
+		// KnowledgeQA launches CHAT_COMPLETION_STREAM asynchronously and returns nil immediately;
+		// wait for terminal Done=true / EventAgentComplete / EventError before releasing runCtx.
 		execErr = r.sessions.KnowledgeQA(runCtx, req, bus)
+		if execErr == nil {
+			select {
+			case <-doneCh:
+			case <-runCtx.Done():
+				mu.Lock()
+				if streamErr == nil {
+					streamErr = runCtx.Err()
+				}
+				mu.Unlock()
+			}
+		}
 	}
 
 	mu.Lock()

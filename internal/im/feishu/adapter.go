@@ -353,7 +353,13 @@ func (a *Adapter) HandleURLVerification(c *gin.Context) bool {
 		Encrypt string `json:"encrypt"`
 	}
 	if err := json.Unmarshal(bodyBytes, &encryptedBody); err == nil && encryptedBody.Encrypt != "" {
-		if a.encryptKey != "" && strings.TrimSpace(c.GetHeader("X-Lark-Signature")) != "" {
+		// Feishu URL verification handshakes omit X-Lark-Signature (authenticated by AES decrypt + verificationToken),
+		// but if ANY X-Lark-* signature/replay header is presented, enforce full signature + ±5m replay verification
+		// to block partial-header spoofing.
+		hasAnySigHeader := strings.TrimSpace(c.GetHeader("X-Lark-Signature")) != "" ||
+			strings.TrimSpace(c.GetHeader("X-Lark-Request-Timestamp")) != "" ||
+			strings.TrimSpace(c.GetHeader("X-Lark-Request-Nonce")) != ""
+		if a.encryptKey != "" && hasAnySigHeader {
 			if err := a.verifyEncryptedSignature(c, bodyBytes); err != nil {
 				return false
 			}
@@ -375,7 +381,12 @@ func (a *Adapter) HandleURLVerification(c *gin.Context) bool {
 		}
 	}
 
-	// Check if this is a URL verification challenge and verify token in constant time
+	// Check if this is a URL verification challenge and verify token in constant time.
+	// Reject non-url_verification event types masquerading with a challenge field.
+	if bodyType, _ := body["type"].(string); bodyType != "" && bodyType != "url_verification" {
+		c.Request.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+		return false
+	}
 	if challenge, ok := body["challenge"].(string); ok {
 		tok, _ := body["token"].(string)
 		if tok == "" {

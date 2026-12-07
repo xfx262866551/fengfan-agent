@@ -658,13 +658,9 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		must(container.Provide(router.NewWikiAsynqServer, dig.Name("wikiAsynqServer")))
 		// Asynq inspector for cancel-by-knowledge-id (best-effort
 		// dequeue of pending/scheduled/retry tasks + active-task cancel).
-		must(container.Provide(func(redisClient *redis.Client, cleaner interfaces.ResourceCleaner) *asynq.Inspector {
-			insp := router.NewAsynqInspector(redisClient)
-			if insp != nil {
-				registerFinalStageCleanup(cleaner, "AsynqInspector", insp.Close)
-			}
-			return insp
-		}))
+		// Note: NewAsynqInspector uses NewInspectorFromRedisClient(shared), whose Close()
+		// intentionally returns an error because lifecycle is owned by the shared RedisClient hook.
+		must(container.Provide(router.NewAsynqInspector))
 		must(container.Provide(router.NewAsynqTaskInspector))
 		// Install the distributed per-model chat concurrency governor. Only
 		// available with Redis (the shared semaphore backend); Lite mode is

@@ -275,6 +275,22 @@ func (r *AgentWorkflowRepository) LatestScheduledRun(
 	return &run, nil
 }
 
+// DeleteRun removes an ephemeral workflow run and its node execution records (used to keep
+// production workflow_runs clean after release-gate dry-run evaluation sweeps).
+func (r *AgentWorkflowRepository) DeleteRun(ctx context.Context, tenantID uint64, runID string) error {
+	if r == nil || r.db == nil || strings.TrimSpace(runID) == "" {
+		return nil
+	}
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("run_id = ? AND tenant_id = ?", runID, tenantID).
+			Delete(&types.WorkflowNodeExecution{}).Error; err != nil {
+			return err
+		}
+		return tx.Where("id = ? AND tenant_id = ?", runID, tenantID).
+			Delete(&types.WorkflowRun{}).Error
+	})
+}
+
 // UpdateRun updates mutable run fields scoped to tenantID without resurrecting a run that was
 // already transitioned into a terminal state (cancelled/completed/failed — 任务203/R2-#12).
 func (r *AgentWorkflowRepository) UpdateRun(ctx context.Context, run *types.WorkflowRun) error {

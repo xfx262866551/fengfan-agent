@@ -1092,6 +1092,10 @@ func (s *EvalS2Service) collectRAGCaseInputs(
 			wfRun, wfErr := s.workflowRunner.StartRun(
 				wfCtx, wfEvalTenantID, wfActor, req.WorkflowID, types.WorkflowTriggerManual, wfInputs, true,
 			)
+			if wfRun != nil && wfRun.ID != "" && s.workflowRepo != nil {
+				// Keep production workflow_runs free of ephemeral dry-run evaluation artifacts.
+				_ = s.workflowRepo.DeleteRun(runCtx, wfEvalTenantID, wfRun.ID)
+			}
 			if wfErr != nil || wfRun == nil || wfRun.Status == types.WorkflowRunFailed {
 				errText := ""
 				if wfErr != nil {

@@ -139,3 +139,20 @@ func TestBootstrapNonEmptyDB_ExistingUserIdempotentPromotionAndNoAutoCreate(t *t
 	require.NoError(t, db.Where("id = ?", "u-second").First(&bob).Error)
 	assert.False(t, bob.IsSystemAdmin)
 }
+
+func TestBootstrapEmptyDB_CredentialsWriteFailureRollsBackUser(t *testing.T) {
+	db := openBootstrapTestDB(t)
+	ctx := context.Background()
+
+	// Point credentials file inside a regular file so MkdirAll/write fails cleanly on all OSes.
+	blockerFile := filepath.Join(t.TempDir(), "not-a-dir")
+	require.NoError(t, os.WriteFile(blockerFile, []byte("x"), 0o600))
+	t.Setenv(bootstrapPasswordEnvVar, "")
+	t.Setenv(bootstrapCredsFileEnvVar, filepath.Join(blockerFile, "sub", "creds.txt"))
+
+	bootstrapSystemAdmin(ctx, nil, db, "lockout-safe@company.example")
+
+	var count int64
+	require.NoError(t, db.Model(&types.User{}).Count(&count).Error)
+	assert.Equal(t, int64(0), count, "credentials file write failure must roll back user creation to prevent permanent lockout")
+}

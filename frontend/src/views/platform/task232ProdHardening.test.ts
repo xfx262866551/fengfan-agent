@@ -152,10 +152,12 @@ test('PROD-P0-06② & ③: DocumentWorkflows handles null versions and Departmen
   assert.match(deptsSrc, /async function saveSpace\(\)[\s\S]*?await updateOfficeDepartment\(/)
 })
 
-test('PROD-P0-09①: AgentEditorModal locks system_prompt read-only when active_prompt_version > 0 or ab_test_config.enabled', () => {
+test('PROD-P0-09①: AgentEditorModal locks system_prompt read-only when active_prompt_version > 0 or ab_test_config.control > 0', () => {
   const src = readSrc('views/agent/AgentEditorModal.vue')
+  assert.match(src, /const hasActiveABTest =/)
+  assert.match(src, /\(ab\.control \?\? 0\) > 0/)
   assert.match(src, /const isPromptVersionManaged = computed\(\(\) => \{/)
-  assert.match(src, /\(editingAgent\.active_prompt_version \?\? 0\) > 0 \|\| Boolean\(editingAgent\.ab_test_config\?\.enabled\)/)
+  assert.match(src, /\(editingAgent\.active_prompt_version \?\? 0\) > 0 \|\| hasActiveABTest\(editingAgent\.ab_test_config\)/)
   assert.match(src, /data-testid="system-prompt-version-lock-alert"/)
   assert.match(src, /:readonly="isPromptVersionManaged"/)
   assert.match(src, /if \(isPromptVersionManaged\.value\) return;/)

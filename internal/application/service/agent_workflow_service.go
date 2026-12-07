@@ -1812,9 +1812,28 @@ func (s *AgentWorkflowService) validateAndHydrateActorContext(
 		if resolvedUser == nil || !resolvedUser.IsSystemAdmin {
 			m, err := s.memberService.GetMembership(ctx, actorID, tenantID)
 			if err != nil || m == nil || m.Status != types.TenantMemberStatusActive {
-				return ctx, ErrWorkflowOwnerUnavailable
+				// PROD-P0-09: Allow Company Root Owners/Admins to run cross-department workflows
+				// (e.g., release-gate golden evaluation of child-department workflows).
+				authorizedViaRoot := false
+				if s.tenantService != nil {
+					targetTenant, tErr := s.tenantService.GetTenantByID(ctx, tenantID)
+					rootTenant, rErr := s.tenantService.GetCompanyRootTenant(ctx)
+					if tErr == nil && rErr == nil && targetTenant != nil && rootTenant != nil &&
+						targetTenant.ParentID != nil && *targetTenant.ParentID == rootTenant.ID {
+						if rm, rmErr := s.memberService.GetMembership(ctx, actorID, rootTenant.ID); rmErr == nil && rm != nil &&
+							rm.Status == types.TenantMemberStatusActive &&
+							(rm.Role == types.TenantRoleOwner || rm.Role == types.TenantRoleAdmin) {
+							role = rm.Role
+							authorizedViaRoot = true
+						}
+					}
+				}
+				if !authorizedViaRoot {
+					return ctx, ErrWorkflowOwnerUnavailable
+				}
+			} else {
+				role = m.Role
 			}
-			role = m.Role
 		} else if role == "" {
 			role = types.TenantRoleOwner
 		}

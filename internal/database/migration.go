@@ -132,6 +132,30 @@ func RunMigrationsWithOptions(dsn string, opts MigrationOptions) error {
 			return wrapped
 		}
 	} else {
+		// PROD-P1-18: Serialize concurrent multi-replica PostgreSQL startup migrations using a blocking
+		// session-level pg_advisory_lock so peer pods wait cleanly instead of failing with ErrLocked
+		// from golang-migrate's non-blocking pg_try_advisory_lock.
+		if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
+			if lockDB, lErr := sql.Open("postgres", dsn); lErr == nil {
+				lockDB.SetMaxOpenConns(1)
+				if lockConn, cErr := lockDB.Conn(ctx); cErr == nil {
+					const pgMigrateAdvisoryLockKey int64 = 739184625104291
+					if _, aErr := lockConn.ExecContext(ctx, "SELECT pg_advisory_lock($1)", pgMigrateAdvisoryLockKey); aErr == nil {
+						defer func() {
+							_, _ = lockConn.ExecContext(context.Background(), "SELECT pg_advisory_unlock($1)", pgMigrateAdvisoryLockKey)
+							_ = lockConn.Close()
+							_ = lockDB.Close()
+						}()
+					} else {
+						logger.Warnf(ctx, "Failed to acquire blocking pg_advisory_lock before migration (proceeding): %v", aErr)
+						_ = lockConn.Close()
+						_ = lockDB.Close()
+					}
+				} else {
+					_ = lockDB.Close()
+				}
+			}
+		}
 		var err error
 		m, err = migrate.New(migrationsPath, dsn)
 		if err != nil {

@@ -2183,16 +2183,20 @@ const isPostCreateSession = computed(() => !!savedAgent.value);
 // PROD-P0-09①: When prompt versions or A/B tests govern an existing agent,
 // direct edits to config.system_prompt are ignored on save; lock the field
 // read-only and direct admins to the Prompt Version / A/B panel below.
+// Backend ABTestConfig serializes `{ control, variant, split }` (no `enabled` field).
+const hasActiveABTest = (ab?: CustomAgent['ab_test_config'] | null): boolean =>
+  Boolean(ab && ((ab.control ?? 0) > 0 || ab.enabled));
+
 const isPromptVersionManaged = computed(() => {
   if (editorMode.value !== 'edit') return false;
   const editingAgent = editorAgent.value;
   if (!editingAgent || editingAgent.is_builtin) return false;
-  return (editingAgent.active_prompt_version ?? 0) > 0 || Boolean(editingAgent.ab_test_config?.enabled);
+  return (editingAgent.active_prompt_version ?? 0) > 0 || hasActiveABTest(editingAgent.ab_test_config);
 });
 
 const promptVersionLockMessage = computed(() => {
   const editingAgent = editorAgent.value;
-  if (editingAgent?.ab_test_config?.enabled) {
+  if (hasActiveABTest(editingAgent?.ab_test_config)) {
     return t('agentEditor.desc.promptVersionLockedAB');
   }
   return t('agentEditor.desc.promptVersionLocked', {

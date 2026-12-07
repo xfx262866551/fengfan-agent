@@ -503,9 +503,9 @@ pull_images() {
     # 进入项目根目录再执行docker-compose命令
     cd "$PROJECT_ROOT"
     
-    # 拉取所有镜像
+    # 拉取所有镜像（跳过本地自建 fengfan-* 镜像，避免拉取私有/未推送镜像时失败）
     log_info "拉取所有服务的最新镜像..."
-	PLATFORM=$PLATFORM "$DOCKER_COMPOSE_BIN" $DOCKER_COMPOSE_SUBCMD pull
+	PLATFORM=$PLATFORM "$DOCKER_COMPOSE_BIN" $DOCKER_COMPOSE_SUBCMD pull --ignore-buildable
     if [ $? -ne 0 ]; then
         log_error "镜像拉取失败"
         return 1

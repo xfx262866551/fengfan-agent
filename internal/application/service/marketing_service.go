@@ -503,6 +503,7 @@ func (s *marketingService) GenerateImage(
 			if caller.TenantID != 0 && caller.UserID != "" {
 				if evalDec, evalErr := s.budget.Evaluate(ctx, caller); evalErr == nil && evalDec != nil {
 					dec = evalDec
+					defer dec.ReleaseInflight()
 					ctx = types.WithBudgetDecision(ctx, dec)
 				}
 			}

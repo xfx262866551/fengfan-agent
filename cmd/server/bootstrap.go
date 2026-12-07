@@ -214,6 +214,11 @@ func createInitialBootstrapAdmin(ctx context.Context, db *gorm.DB, email string)
 
 	var createdUserID string
 	var rootTenantID uint64
+	var credsPath string
+	var wroteCredsFile bool
+	if generated {
+		credsPath = resolveBootstrapCredentialsFilePath()
+	}
 	now := time.Now().UTC()
 
 	txErr := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -273,11 +278,24 @@ func createInitialBootstrapAdmin(ctx context.Context, db *gorm.DB, email string)
 			return fmt.Errorf("create root owner membership: %w", err)
 		}
 
+		// PROD-P0-11: Persist generated credentials file BEFORE committing the DB transaction so a
+		// read-only rootfs or unmounted storage path rolls back the user row instead of permanently
+		// locking out the deployment.
+		if generated {
+			if err := writeBootstrapCredentialsFile(credsPath, email, password); err != nil {
+				return fmt.Errorf("write bootstrap credentials file %s: %w", credsPath, err)
+			}
+			wroteCredsFile = true
+		}
+
 		createdUserID = user.ID
 		rootTenantID = rootTenant.ID
 		return nil
 	})
 	if txErr != nil {
+		if wroteCredsFile && credsPath != "" {
+			_ = os.Remove(credsPath)
+		}
 		if errors.Is(txErr, errBootstrapDBNotEmpty) {
 			logger.Infof(ctx, "[bootstrap] initial admin already provisioned by another instance (no-op)")
 			return
@@ -287,14 +305,6 @@ func createInitialBootstrapAdmin(ctx context.Context, db *gorm.DB, email string)
 	}
 
 	if generated {
-		credsPath := resolveBootstrapCredentialsFilePath()
-		if err := writeBootstrapCredentialsFile(credsPath, email, password); err != nil {
-			logger.Warnf(ctx,
-				"[bootstrap] created initial system admin %s (%s) on root workspace %d, "+
-					"but failed to write credentials file %s: %v",
-				createdUserID, email, rootTenantID, credsPath, err)
-			return
-		}
 		logger.Infof(ctx,
 			"[bootstrap] created initial system admin %s (%s) on root workspace %d; "+
 				"initial credentials written to %s",

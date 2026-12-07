@@ -2040,7 +2040,7 @@ func (s *agentService) applyToolWhitelist(
 		return
 	}
 	if !s.settings.GetBool(ctx,
-		"enterprise.agent_tool_whitelist", "ENTERPRISE_AGENT_TOOL_WHITELIST", false) {
+		"enterprise.agent_tool_whitelist", "ENTERPRISE_AGENT_TOOL_WHITELIST", true) {
 		return
 	}
 	mode := ResolveAgentToolWhitelistMode(ctx, s.settings)
@@ -2106,7 +2106,7 @@ func (s *agentService) applyRiskyConfirmation(
 		return
 	}
 	if !s.settings.GetBool(ctx,
-		"enterprise.agent_confirm_risky", "ENTERPRISE_AGENT_CONFIRM_RISKY", false) {
+		"enterprise.agent_confirm_risky", "ENTERPRISE_AGENT_CONFIRM_RISKY", true) {
 		return
 	}
 	gate, _ := s.toolApprovalGate.(approval.BuiltinApproval)

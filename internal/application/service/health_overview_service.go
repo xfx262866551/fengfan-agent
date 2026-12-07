@@ -15,6 +15,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/config"
+	"github.com/Tencent/WeKnora/internal/im"
 	"github.com/Tencent/WeKnora/internal/models/pool"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -694,8 +695,12 @@ func (s *HealthOverviewService) probeIMChannels(ctx context.Context) types.Healt
 				continue
 			}
 			counts[plat]++
+			rawCreds := types.JSON(r.Credentials)
+			if plain, decErr := im.DecryptChannelCredentials(rawCreds); decErr == nil {
+				rawCreds = plain
+			}
 			var creds map[string]any
-			if len(r.Credentials) > 0 && json.Unmarshal([]byte(r.Credentials), &creds) == nil && hasCompleteIMChannelCreds(plat, creds) {
+			if len(rawCreds) > 0 && json.Unmarshal(rawCreds, &creds) == nil && hasCompleteIMChannelCreds(plat, creds) {
 				configuredByDB[plat] = true
 			}
 		}

@@ -181,7 +181,7 @@ var registry = map[string]settingSpec{
 	"enterprise.agent_input_filter": {
 		Type:     "bool",
 		EnvName:  "ENTERPRISE_AGENT_INPUT_FILTER",
-		Default:  false,
+		Default:  true,
 		Category: "security",
 		Description: "agent 模式输入过滤（A40 / PRD 7.2-43①）。开启后：用户输入在进入 agent 前做注入话术" +
 			"识别（规则匹配，不依赖模型），命中「指令劫持/角色劫持/解除限制/套取系统提示词」即拦截" +
@@ -211,7 +211,7 @@ var registry = map[string]settingSpec{
 	"enterprise.agent_output_guard": {
 		Type:     "bool",
 		EnvName:  "ENTERPRISE_AGENT_OUTPUT_GUARD",
-		Default:  false,
+		Default:  true,
 		Category: "security",
 		Description: "agent 输出审查（A44 / PRD 7.2-43⑤）。开启后：答案落库前扫描身份证（18 位含校验位）/" +
 			"手机号/密钥前缀（sk-/AKIA/ghp_）/带凭据连接串，命中落审计 security.agent_output_guard_hit。" +
@@ -230,7 +230,7 @@ var registry = map[string]settingSpec{
 	"enterprise.agent_tool_whitelist": {
 		Type:     "bool",
 		EnvName:  "ENTERPRISE_AGENT_TOOL_WHITELIST",
-		Default:  false,
+		Default:  true,
 		Category: "security",
 		Description: "工具白名单默认最小（A41 / PRD 7.2-43②）。开启后：agent 的 allowed_tools 未显式点名时，" +
 			"敏感写域工具（shell_exec/shell_exec_async/write_sandbox_file/edit_sandbox_file/query_external_db）" +
@@ -279,7 +279,7 @@ var registry = map[string]settingSpec{
 	"enterprise.agent_confirm_risky": {
 		Type:     "bool",
 		EnvName:  "ENTERPRISE_AGENT_CONFIRM_RISKY",
-		Default:  false,
+		Default:  true,
 		Category: "security",
 		Description: "敏感操作二次确认（A42 / PRD 7.2-43③）。开启后：敏感写域工具" +
 			"（shell_exec/shell_exec_async/write_sandbox_file/edit_sandbox_file/query_external_db）" +

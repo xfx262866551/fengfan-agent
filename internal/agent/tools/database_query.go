@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -156,30 +157,58 @@ func (t *DatabaseQueryTool) Execute(ctx context.Context, args json.RawMessage) (
 
 	// Validate and secure the SQL query
 	logger.Debugf(ctx, "[Tool][DatabaseQuery] Validating and securing SQL...")
-	var deniedKnowledgeIDs []string
-	if t.aclLister != nil {
-		kbIDs := make([]string, 0, len(t.searchTargets))
-		seenKB := make(map[string]struct{}, len(t.searchTargets))
-		for _, target := range t.searchTargets {
-			if target == nil || target.KnowledgeBaseID == "" {
-				continue
-			}
-			if _, ok := seenKB[target.KnowledgeBaseID]; ok {
-				continue
-			}
-			seenKB[target.KnowledgeBaseID] = struct{}{}
-			kbIDs = append(kbIDs, target.KnowledgeBaseID)
+	kbIDs := make([]string, 0, len(t.searchTargets))
+	seenKB := make(map[string]struct{}, len(t.searchTargets))
+	for _, target := range t.searchTargets {
+		if target == nil || target.KnowledgeBaseID == "" {
+			continue
 		}
-		if len(kbIDs) > 0 {
-			denied, aclErr := t.aclLister.DeniedKnowledgeIDsForCaller(ctx, kbIDs)
-			if aclErr != nil {
-				logger.Errorf(ctx, "[Tool][DatabaseQuery] Failed to resolve document ACL: %v", aclErr)
+		if _, ok := seenKB[target.KnowledgeBaseID]; ok {
+			continue
+		}
+		seenKB[target.KnowledgeBaseID] = struct{}{}
+		kbIDs = append(kbIDs, target.KnowledgeBaseID)
+	}
+
+	var deniedKnowledgeIDs []string
+	if t.aclLister != nil && len(kbIDs) > 0 {
+		denied, aclErr := t.aclLister.DeniedKnowledgeIDsForCaller(ctx, kbIDs)
+		if aclErr != nil {
+			logger.Errorf(ctx, "[Tool][DatabaseQuery] Failed to resolve document ACL: %v", aclErr)
+			return &types.ToolResult{
+				Success: false,
+				Error:   fmt.Sprintf("Document ACL verification failed: %v", aclErr),
+			}, aclErr
+		}
+		deniedKnowledgeIDs = append(deniedKnowledgeIDs, denied...)
+	}
+	// PROD-P0-02: Exclude expired documents from KBs configured with expiry_retrieval_policy='exclude'.
+	if t.db != nil && len(kbIDs) > 0 &&
+		t.db.Migrator().HasColumn("knowledge_bases", "expiry_retrieval_policy") &&
+		t.db.Migrator().HasColumn("knowledges", "expires_at") {
+		var excludeKBIDs []string
+		if expKBErr := t.db.WithContext(ctx).Table("knowledge_bases").
+			Where("id IN ? AND expiry_retrieval_policy = ? AND deleted_at IS NULL", kbIDs, string(types.ExpiryPolicyExclude)).
+			Pluck("id", &excludeKBIDs).Error; expKBErr != nil {
+			logger.Errorf(ctx, "[Tool][DatabaseQuery] Failed to resolve KB expiry policies: %v", expKBErr)
+			return &types.ToolResult{
+				Success: false,
+				Error:   fmt.Sprintf("Document expiry verification failed: %v", expKBErr),
+			}, expKBErr
+		}
+		if len(excludeKBIDs) > 0 {
+			var expiredIDs []string
+			if expErr := t.db.WithContext(ctx).Table("knowledges").
+				Where("knowledge_base_id IN ? AND expires_at IS NOT NULL AND expires_at <= ? AND deleted_at IS NULL",
+					excludeKBIDs, time.Now().UTC()).
+				Pluck("id", &expiredIDs).Error; expErr != nil {
+				logger.Errorf(ctx, "[Tool][DatabaseQuery] Failed to resolve expired documents: %v", expErr)
 				return &types.ToolResult{
 					Success: false,
-					Error:   fmt.Sprintf("Document ACL verification failed: %v", aclErr),
-				}, aclErr
+					Error:   fmt.Sprintf("Document expiry verification failed: %v", expErr),
+				}, expErr
 			}
-			deniedKnowledgeIDs = denied
+			deniedKnowledgeIDs = append(deniedKnowledgeIDs, expiredIDs...)
 		}
 	}
 	securedSQL, err := t.validateAndSecureSQL(input.SQL, tenantID, deniedKnowledgeIDs...)

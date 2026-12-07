@@ -14,7 +14,11 @@ metadata:
   labels:
     {{- include "weknora.componentLabels" (dict "component" "migration" "context" .) | nindent 4 }}
   annotations:
+    {{- if and (not .Values.postgresql.enabled) .Values.secrets.existingSecret }}
     "helm.sh/hook": pre-install,pre-upgrade
+    {{- else }}
+    "helm.sh/hook": post-install,pre-upgrade
+    {{- end }}
     "helm.sh/hook-weight": "-5"
     "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
     {{- with .Values.migrationJob.annotations }}
