@@ -638,14 +638,7 @@ func (c WikiConfig) Value() (driver.Value, error) {
 
 // Scan implements the sql.Scanner interface
 func (c *WikiConfig) Scan(value interface{}) error {
-	if value == nil {
-		return nil
-	}
-	b, ok := value.([]byte)
-	if !ok {
-		return nil
-	}
-	return json.Unmarshal(b, c)
+	return scanJSONValue(value, c)
 }
 
 // WikiPageListRequest represents a request to list wiki pages with filtering

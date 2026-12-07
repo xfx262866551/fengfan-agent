@@ -49,7 +49,7 @@ type BudgetQuota struct {
 	WarnThresholdPercent   int            `json:"warn_threshold_percent" gorm:"not null;default:80"`
 	OverLimitAction        string         `json:"over_limit_action" gorm:"type:varchar(24);not null;default:'warn_only'"`
 	DowngradePoolID        string         `json:"downgrade_pool_id" gorm:"type:varchar(36);not null;default:''"`
-	Enabled                bool           `json:"enabled" gorm:"not null;default:true"`
+	Enabled                bool           `json:"enabled" gorm:"not null"`
 	CreatedByUserID        string         `json:"created_by_user_id" gorm:"type:varchar(36);not null;default:''"`
 	UpdatedByUserID        string         `json:"updated_by_user_id" gorm:"type:varchar(36);not null;default:''"`
 	CreatedAt              time.Time      `json:"created_at"`

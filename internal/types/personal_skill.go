@@ -34,7 +34,7 @@ type PersonalSkill struct {
 	// Instructions 是 SKILL.md 正文（Level 2 披露），纯文本。
 	Instructions string `gorm:"type:text;not null"`
 	// Enabled 只影响对智能体与 @ 选择器的可见性，不影响数据本身。
-	Enabled bool `gorm:"not null;default:true"`
+	Enabled bool `gorm:"not null"`
 
 	CreatedAt time.Time      `gorm:"autoCreateTime"`
 	UpdatedAt time.Time      `gorm:"autoUpdateTime"`

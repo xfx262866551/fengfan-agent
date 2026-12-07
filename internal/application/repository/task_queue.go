@@ -277,6 +277,20 @@ func (r *taskPendingOpsRepository) ClaimKnowledge(
 	return r.claimBatch(ctx, taskType, scope, scopeID, 1, staleBefore, knowledgeID)
 }
 
+func taskClaimedFreshCond(db *gorm.DB) string {
+	if db != nil && db.Dialector != nil && db.Dialector.Name() == "sqlite" {
+		return "claimed_at IS NOT NULL AND julianday(claimed_at) >= julianday(?)"
+	}
+	return "claimed_at IS NOT NULL AND claimed_at >= ?"
+}
+
+func taskClaimedStaleOrNullCond(db *gorm.DB) string {
+	if db != nil && db.Dialector != nil && db.Dialector.Name() == "sqlite" {
+		return "(claimed_at IS NULL OR julianday(claimed_at) < julianday(?))"
+	}
+	return "(claimed_at IS NULL OR claimed_at < ?)"
+}
+
 func (r *taskPendingOpsRepository) claimBatch(
 	ctx context.Context, taskType, scope, scopeID string, limit int, staleBefore time.Time, knowledgeID string,
 ) ([]*types.TaskPendingOp, error) {
@@ -287,6 +301,7 @@ func (r *taskPendingOpsRepository) claimBatch(
 		limit = 1000
 	}
 	now := time.Now().UTC()
+	staleBefore = staleBefore.UTC()
 	var claimed []*types.TaskPendingOp
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// 1. Pick up to `limit` distinct dedup_keys to claim: least-failed
@@ -334,11 +349,11 @@ FOR UPDATE SKIP LOCKED`
 			freshKeys := tx.Model(&types.TaskPendingOp{}).
 				Select("dedup_key").
 				Where("task_type = ? AND scope = ? AND scope_id = ?", taskType, scope, scopeID).
-				Where("claimed_at IS NOT NULL AND claimed_at >= ?", staleBefore)
+				Where(taskClaimedFreshCond(tx), staleBefore)
 			if err := tx.Model(&types.TaskPendingOp{}).
 				Where("task_type = ? AND scope = ? AND scope_id = ?", taskType, scope, scopeID).
 				Where("? = '' OR dedup_key = ?", knowledgeID, knowledgeID).
-				Where("(claimed_at IS NULL OR claimed_at < ?)", staleBefore).
+				Where(taskClaimedStaleOrNullCond(tx), staleBefore).
 				Where("dedup_key NOT IN (?)", freshKeys).
 				Group("dedup_key").
 				Order("MIN(fail_count) ASC, MIN(id) ASC").
@@ -359,7 +374,7 @@ FOR UPDATE SKIP LOCKED`
 		if err := tx.Model(&types.TaskPendingOp{}).
 			Where("task_type = ? AND scope = ? AND scope_id = ?", taskType, scope, scopeID).
 			Where("dedup_key IN ?", keys).
-			Where("(claimed_at IS NULL OR claimed_at < ?)", staleBefore).
+			Where(taskClaimedStaleOrNullCond(tx), staleBefore).
 			Order("id ASC").
 			Pluck("id", &ids).Error; err != nil {
 			return err
@@ -428,16 +443,19 @@ func (r *taskPendingOpsRepository) DrainUnclaimedAndRelease(
 	if taskType == "" || scope == "" || scopeID == "" || op == "" {
 		return nil, errors.New("task pending ops: task_type, scope, scope_id and op are required")
 	}
+	staleBefore = staleBefore.UTC()
 	var keys []string
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var removed []string
+		staleCond := taskClaimedStaleOrNullCond(tx)
+		freshCond := taskClaimedFreshCond(tx)
 		if err := tx.Raw(
 			`DELETE FROM task_pending_ops
 			WHERE task_type = ? AND scope = ? AND scope_id = ? AND op = ?
-				AND (claimed_at IS NULL OR claimed_at < ?)
+				AND `+staleCond+`
 				AND dedup_key NOT IN (
 					SELECT dedup_key FROM task_pending_ops
-					WHERE task_type = ? AND scope = ? AND scope_id = ? AND claimed_at >= ?
+					WHERE task_type = ? AND scope = ? AND scope_id = ? AND `+freshCond+`
 				)
 			RETURNING dedup_key`,
 			taskType, scope, scopeID, op, staleBefore,
@@ -472,13 +490,14 @@ func (r *taskPendingOpsRepository) DiscardUnclaimed(
 	if taskType == "" || scope == "" || scopeID == "" || op == "" {
 		return errors.New("task pending ops: task_type, scope, scope_id and op are required")
 	}
+	staleBefore = staleBefore.UTC()
 	freshKeys := r.db.WithContext(ctx).Model(&types.TaskPendingOp{}).
 		Select("dedup_key").
 		Where("task_type = ? AND scope = ? AND scope_id = ?", taskType, scope, scopeID).
-		Where("claimed_at IS NOT NULL AND claimed_at >= ?", staleBefore)
+		Where(taskClaimedFreshCond(r.db), staleBefore)
 	return r.db.WithContext(ctx).
 		Where("task_type = ? AND scope = ? AND scope_id = ? AND op = ?", taskType, scope, scopeID, op).
-		Where("claimed_at IS NULL OR claimed_at < ?", staleBefore).
+		Where(taskClaimedStaleOrNullCond(r.db), staleBefore).
 		Where("dedup_key NOT IN (?)", freshKeys).
 		Delete(&types.TaskPendingOp{}).Error
 }
@@ -524,14 +543,15 @@ func (r *taskPendingOpsRepository) PendingCount(
 func (r *taskPendingOpsRepository) ClaimableCount(
 	ctx context.Context, taskType, scope, scopeID string, staleBefore time.Time,
 ) (int64, error) {
+	staleBefore = staleBefore.UTC()
 	freshKeys := r.db.WithContext(ctx).Model(&types.TaskPendingOp{}).
 		Select("dedup_key").
 		Where("task_type = ? AND scope = ? AND scope_id = ?", taskType, scope, scopeID).
-		Where("claimed_at IS NOT NULL AND claimed_at >= ?", staleBefore)
+		Where(taskClaimedFreshCond(r.db), staleBefore)
 	var n int64
 	err := r.db.WithContext(ctx).Model(&types.TaskPendingOp{}).
 		Where("task_type = ? AND scope = ? AND scope_id = ?", taskType, scope, scopeID).
-		Where("claimed_at IS NULL OR claimed_at < ?", staleBefore).
+		Where(taskClaimedStaleOrNullCond(r.db), staleBefore).
 		Where("dedup_key NOT IN (?)", freshKeys).
 		Distinct("dedup_key").Count(&n).Error
 	return n, err

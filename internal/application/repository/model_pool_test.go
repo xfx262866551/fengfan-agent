@@ -294,3 +294,48 @@ func TestPoolSingleDefaultAtomicityAndUpdateMember(t *testing.T) {
 	err = repo.UpdateMember(ctx, p1.ID, &types.ModelPoolMember{ID: "missing-mem"})
 	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
 }
+
+func TestPoolDeleteRejectsCrossTenantAndPreservesSoftDelete(t *testing.T) {
+	db := poolTestDB(t)
+	repo := NewModelPoolRepository(db)
+	ctx := context.Background()
+
+	poolA := seedPool(t, db, 1, "pool-tenant-a", types.ModelTypeKnowledgeQA)
+	seedModel(t, db, 1, "m-a1", "ds-a1", "deepseek-chat", types.ModelTypeKnowledgeQA, 0)
+	seedModel(t, db, 1, "m-a2", "ds-a2", "deepseek-chat", types.ModelTypeKnowledgeQA, 0)
+	require.NoError(t, repo.AddMember(ctx, poolA, &types.ModelPoolMember{
+		ID: "mem-a1", PoolID: poolA.ID, ModelID: "m-a1", Priority: 10, Weight: 1, Enabled: true,
+	}))
+	require.NoError(t, repo.AddMember(ctx, poolA, &types.ModelPoolMember{
+		ID: "mem-a2", PoolID: poolA.ID, ModelID: "m-a2", Priority: 5, Weight: 1, Enabled: true,
+	}))
+
+	// P0-11: Tenant 2 attempting to delete Tenant 1's pool must fail with not-found
+	// and leave Tenant 1's pool AND its members completely intact!
+	err := repo.Delete(ctx, 2, poolA.ID)
+	require.ErrorIs(t, err, ErrModelPoolNotFound,
+		"cross-tenant Delete must fail with ErrModelPoolNotFound")
+	require.ErrorIs(t, err, gorm.ErrRecordNotFound,
+		"cross-tenant Delete must unwrap to gorm.ErrRecordNotFound")
+
+	intactPool, err := repo.Get(ctx, 1, poolA.ID)
+	require.NoError(t, err, "tenant 1 pool must remain intact after cross-tenant Delete attempt")
+	require.Equal(t, poolA.ID, intactPool.ID)
+
+	intactMembers, err := repo.Members(ctx, poolA.ID)
+	require.NoError(t, err)
+	require.Len(t, intactMembers, 2, "tenant 1 pool members must NOT be wiped by cross-tenant Delete")
+
+	// Owner tenant deletes pool -> soft-deletes ModelPool (row retained with deleted_at IS NOT NULL).
+	require.NoError(t, repo.Delete(ctx, 1, poolA.ID))
+
+	var softDeletedCount int64
+	require.NoError(t, db.Raw(
+		"SELECT COUNT(*) FROM model_pools WHERE id = ? AND deleted_at IS NOT NULL", poolA.ID,
+	).Scan(&softDeletedCount).Error)
+	require.Equal(t, int64(1), softDeletedCount,
+		"ModelPool.Delete must perform GORM soft-delete rather than physical row deletion")
+
+	// Second delete of an already soft-deleted pool must also return not-found.
+	require.ErrorIs(t, repo.Delete(ctx, 1, poolA.ID), gorm.ErrRecordNotFound)
+}

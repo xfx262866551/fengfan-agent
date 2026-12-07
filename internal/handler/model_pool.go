@@ -356,6 +356,10 @@ func (h *ModelPoolHandler) DeletePool(c *gin.Context) {
 		return
 	}
 	if err := h.repo.Delete(ctx, tenantID, c.Param("id")); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			_ = c.Error(apperrors.NewNotFoundError("model pool not found"))
+			return
+		}
 		_ = c.Error(apperrors.NewInternalServerError(err.Error()))
 		return
 	}

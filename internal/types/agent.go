@@ -316,19 +316,7 @@ func (c AgentConfig) Value() (driver.Value, error) {
 
 // Scan implements sql.Scanner interface for AgentConfig
 func (c *AgentConfig) Scan(value interface{}) error {
-	if value == nil {
-		return nil
-	}
-	var b []byte
-	switch v := value.(type) {
-	case []byte:
-		b = v
-	case string:
-		b = []byte(v)
-	default:
-		return nil
-	}
-	return json.Unmarshal(b, c)
+	return scanJSONValue(value, c)
 }
 
 // Value implements driver.Valuer interface for SessionAgentConfig
@@ -338,19 +326,7 @@ func (c SessionAgentConfig) Value() (driver.Value, error) {
 
 // Scan implements sql.Scanner interface for SessionAgentConfig
 func (c *SessionAgentConfig) Scan(value interface{}) error {
-	if value == nil {
-		return nil
-	}
-	var b []byte
-	switch v := value.(type) {
-	case []byte:
-		b = v
-	case string:
-		b = []byte(v)
-	default:
-		return nil
-	}
-	return json.Unmarshal(b, c)
+	return scanJSONValue(value, c)
 }
 
 // ResolveSystemPrompt returns the prompt template for the given web search state.

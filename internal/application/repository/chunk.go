@@ -261,39 +261,61 @@ func (r *chunkRepository) ListPagedChunksByKnowledgeID(
 
 			// FAQ type: search based on searchField
 			// 根据数据库类型使用不同的 JSON 查询语法
-			isPostgres := db.Dialector.Name() == "postgres"
+			dialect := db.Dialector.Name()
 
 			switch searchField {
 			case "standard_question":
-				// Search only in standard_question field of metadata
-				if isPostgres {
+				switch dialect {
+				case "postgres":
 					db = db.Where("metadata->>'standard_question' ILIKE ? ESCAPE ?", like, likeEscapeChar)
-				} else {
-					// MySQL: metadata->>'$.standard_question' (MySQL 5.7.13+)
-					// 也可以用 JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.standard_question'))
+				case "sqlite":
+					db = db.Where(
+						"LOWER(COALESCE(json_extract(CAST(metadata AS TEXT), '$.standard_question'), '')) "+
+							"LIKE LOWER(?) ESCAPE ?",
+						like, likeEscapeChar,
+					)
+				default:
 					db = db.Where("metadata->>'$.standard_question' LIKE ? ESCAPE ?", like, likeEscapeChar)
 				}
 			case "similar_questions":
-				// Search in similar_questions array of metadata
-				if isPostgres {
+				switch dialect {
+				case "postgres":
 					db = db.Where("(metadata->'similar_questions')::text ILIKE ? ESCAPE ?", like, likeEscapeChar)
-				} else {
+				case "sqlite":
+					db = db.Where(
+						"LOWER(COALESCE(json_extract(CAST(metadata AS TEXT), '$.similar_questions'), '')) "+
+							"LIKE LOWER(?) ESCAPE ?",
+						like, likeEscapeChar,
+					)
+				default:
 					db = db.Where("JSON_EXTRACT(metadata, '$.similar_questions') LIKE ? ESCAPE ?",
 						like, likeEscapeChar)
 				}
 			case "answers":
-				// Search in answers array of metadata
-				if isPostgres {
+				switch dialect {
+				case "postgres":
 					db = db.Where("(metadata->'answers')::text ILIKE ? ESCAPE ?", like, likeEscapeChar)
-				} else {
+				case "sqlite":
+					db = db.Where(
+						"LOWER(COALESCE(json_extract(CAST(metadata AS TEXT), '$.answers'), '')) "+
+							"LIKE LOWER(?) ESCAPE ?",
+						like, likeEscapeChar,
+					)
+				default:
 					db = db.Where("JSON_EXTRACT(metadata, '$.answers') LIKE ? ESCAPE ?", like, likeEscapeChar)
 				}
 			default:
-				// Search in all fields (content and metadata)
-				if isPostgres {
+				switch dialect {
+				case "postgres":
 					db = db.Where("(content ILIKE ? ESCAPE ? OR metadata::text ILIKE ? ESCAPE ?)",
 						like, likeEscapeChar, like, likeEscapeChar)
-				} else {
+				case "sqlite":
+					db = db.Where(
+						"(LOWER(content) LIKE LOWER(?) ESCAPE ? "+
+							"OR LOWER(CAST(metadata AS TEXT)) LIKE LOWER(?) ESCAPE ?)",
+						like, likeEscapeChar, like, likeEscapeChar,
+					)
+				default:
 					db = db.Where("(content LIKE ? ESCAPE ? OR CAST(metadata AS CHAR) LIKE ? ESCAPE ?)",
 						like, likeEscapeChar, like, likeEscapeChar)
 				}

@@ -50,6 +50,8 @@ CREATE TABLE IF NOT EXISTS knowledges (
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     processed_at DATETIME,
+    expires_at DATETIME,
+    expiry_notified_at DATETIME,
     error_message TEXT,
     deleted_at DATETIME
 );

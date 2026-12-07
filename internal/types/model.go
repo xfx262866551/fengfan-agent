@@ -315,12 +315,9 @@ func (c ModelParameters) Value() (driver.Value, error) {
 // Scan implements the sql.Scanner interface, used to convert database value to ModelParameters.
 // Decrypts APIKey and AppSecret after loading from database; legacy plaintext is returned as-is.
 func (c *ModelParameters) Scan(value interface{}) error {
-	if value == nil {
-		return nil
-	}
-	b, ok := value.([]byte)
-	if !ok {
-		return nil
+	b, ok, err := asJSONBytes(value)
+	if err != nil || !ok {
+		return err
 	}
 	if err := json.Unmarshal(b, c); err != nil {
 		return err

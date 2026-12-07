@@ -353,14 +353,7 @@ func (c StringArray) Value() (driver.Value, error) {
 
 // Scan implements the sql.Scanner interface, used to convert database value to StringArray
 func (c *StringArray) Scan(value interface{}) error {
-	if value == nil {
-		return nil
-	}
-	b, ok := value.([]byte)
-	if !ok {
-		return nil
-	}
-	return json.Unmarshal(b, c)
+	return scanJSONValue(value, c)
 }
 
 // Value implements the driver.Valuer interface, used to convert SummaryConfig to database value
@@ -370,14 +363,7 @@ func (c *SummaryConfig) Value() (driver.Value, error) {
 
 // Scan implements the sql.Scanner interface, used to convert database value to SummaryConfig
 func (c *SummaryConfig) Scan(value interface{}) error {
-	if value == nil {
-		return nil
-	}
-	b, ok := value.([]byte)
-	if !ok {
-		return nil
-	}
-	return json.Unmarshal(b, c)
+	return scanJSONValue(value, c)
 }
 
 // SessionLastRequestState captures the user-facing input-bar state at the
@@ -412,22 +398,11 @@ func (s *SessionLastRequestState) Value() (driver.Value, error) {
 // Tolerates legacy values that may not match the current schema by silently
 // ignoring unmarshal errors — the stored row predates this struct.
 func (s *SessionLastRequestState) Scan(value interface{}) error {
-	if value == nil {
-		return nil
+	raw, ok, err := asJSONBytes(value)
+	if err != nil || !ok {
+		return err
 	}
-	var b []byte
-	switch v := value.(type) {
-	case []byte:
-		b = v
-	case string:
-		b = []byte(v)
-	default:
-		return nil
-	}
-	if len(b) == 0 {
-		return nil
-	}
-	if err := json.Unmarshal(b, s); err != nil {
+	if err := json.Unmarshal(raw, s); err != nil {
 		// Tolerate legacy shapes from before this column was repurposed.
 		return nil
 	}
@@ -441,12 +416,5 @@ func (c *ContextConfig) Value() (driver.Value, error) {
 
 // Scan implements the sql.Scanner interface, used to convert database value to ContextConfig
 func (c *ContextConfig) Scan(value interface{}) error {
-	if value == nil {
-		return nil
-	}
-	b, ok := value.([]byte)
-	if !ok {
-		return nil
-	}
-	return json.Unmarshal(b, c)
+	return scanJSONValue(value, c)
 }

@@ -164,6 +164,21 @@ func TestPoolWriteRequiresCompanyAdmin(t *testing.T) {
 		ph.ClearCooldown(okClrC)
 		assert.Equal(t, http.StatusOK, okClrW.Code)
 		assert.False(t, health.Snapshot(context.Background(), []string{"m1"})["m1"].Cooling)
+
+		// Another company root tenant deleting p.ID must get 404 and leave p + mem intact.
+		otherRootC := poolCallerContext(t, &types.Tenant{ID: 2}, types.TenantRoleAdmin)
+		delW := httptest.NewRecorder()
+		delC, _ := gin.CreateTestContext(delW)
+		delC.Request = httptest.NewRequest(http.MethodDelete, "/"+p.ID, nil)
+		delC.Request = delC.Request.WithContext(otherRootC.Request.Context())
+		delC.Params = gin.Params{{Key: "id", Value: p.ID}}
+		ph.DeletePool(delC)
+		require.NotEmpty(t, delC.Errors)
+		delAppErr, _ := apperrors.IsAppError(delC.Errors.Last().Err)
+		assert.Equal(t, apperrors.ErrNotFound, delAppErr.Code)
+		remMembers, err := repo.Members(context.Background(), p.ID)
+		require.NoError(t, err)
+		assert.Len(t, remMembers, 1)
 	})
 }
 

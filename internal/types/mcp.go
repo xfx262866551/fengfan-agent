@@ -257,11 +257,7 @@ func (h *MCPHeaders) Scan(value interface{}) error {
 		*h = nil
 		return nil
 	}
-	b, ok := value.([]byte)
-	if !ok {
-		return nil
-	}
-	return json.Unmarshal(b, h)
+	return scanJSONValue(value, h)
 }
 
 // Value implements driver.Valuer for MCPAuthConfig.
@@ -304,12 +300,9 @@ func (c *MCPAuthConfig) Value() (driver.Value, error) {
 // present but SYSTEM_AES_KEY is missing/rotated, so we surface that as a
 // Scan error rather than letting ciphertext leak upstream as the API key.
 func (c *MCPAuthConfig) Scan(value interface{}) error {
-	if value == nil {
-		return nil
-	}
-	b, ok := value.([]byte)
-	if !ok {
-		return nil
+	b, ok, err := asJSONBytes(value)
+	if err != nil || !ok {
+		return err
 	}
 	if err := json.Unmarshal(b, c); err != nil {
 		return err
@@ -346,14 +339,7 @@ func (c *MCPAdvancedConfig) Value() (driver.Value, error) {
 
 // Scan implements sql.Scanner interface for MCPAdvancedConfig
 func (c *MCPAdvancedConfig) Scan(value interface{}) error {
-	if value == nil {
-		return nil
-	}
-	b, ok := value.([]byte)
-	if !ok {
-		return nil
-	}
-	return json.Unmarshal(b, c)
+	return scanJSONValue(value, c)
 }
 
 // Value implements driver.Valuer interface for MCPStdioConfig
@@ -366,14 +352,7 @@ func (c *MCPStdioConfig) Value() (driver.Value, error) {
 
 // Scan implements sql.Scanner interface for MCPStdioConfig
 func (c *MCPStdioConfig) Scan(value interface{}) error {
-	if value == nil {
-		return nil
-	}
-	b, ok := value.([]byte)
-	if !ok {
-		return nil
-	}
-	return json.Unmarshal(b, c)
+	return scanJSONValue(value, c)
 }
 
 // Value implements driver.Valuer interface for MCPEnvVars
@@ -390,11 +369,7 @@ func (e *MCPEnvVars) Scan(value interface{}) error {
 		*e = nil
 		return nil
 	}
-	b, ok := value.([]byte)
-	if !ok {
-		return nil
-	}
-	return json.Unmarshal(b, e)
+	return scanJSONValue(value, e)
 }
 
 // MCPGovernanceConfig holds tenant security governance policies for an MCP service (Task 219 / A125).
@@ -420,19 +395,11 @@ func (c *MCPGovernanceConfig) Value() (driver.Value, error) {
 }
 
 func (c *MCPGovernanceConfig) Scan(value interface{}) error {
-	if value == nil {
-		return nil
+	raw, ok, err := asJSONBytes(value)
+	if err != nil || !ok {
+		return err
 	}
-	var raw []byte
-	switch v := value.(type) {
-	case []byte:
-		raw = v
-	case string:
-		raw = []byte(v)
-	default:
-		return nil
-	}
-	if len(strings.TrimSpace(string(raw))) == 0 || strings.TrimSpace(string(raw)) == "{}" {
+	if strings.TrimSpace(string(raw)) == "{}" {
 		return nil
 	}
 	return json.Unmarshal(raw, c)

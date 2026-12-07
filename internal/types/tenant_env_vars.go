@@ -85,20 +85,9 @@ func (v SkillEnvVars) Value() (driver.Value, error) {
 // matching TenantSandboxConfig.Scan: the skill must stay listable and editable
 // even when its stored credential became unreadable.
 func (v *SkillEnvVars) Scan(value interface{}) error {
-	if value == nil {
-		return nil
-	}
-	var b []byte
-	switch raw := value.(type) {
-	case []byte:
-		b = raw
-	case string:
-		b = []byte(raw)
-	default:
-		return nil
-	}
-	if len(b) == 0 {
-		return nil
+	b, ok, err := asJSONBytes(value)
+	if err != nil || !ok {
+		return err
 	}
 	var rows []skillEnvVarRow
 	if err := json.Unmarshal(b, &rows); err != nil {

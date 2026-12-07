@@ -3,9 +3,9 @@ package types
 import (
 	"database/sql/driver"
 	"encoding/json"
-	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
@@ -36,20 +36,11 @@ func (s StringSliceJSON) Value() (driver.Value, error) {
 }
 
 func (s *StringSliceJSON) Scan(value any) error {
-	if value == nil {
-		*s = []string{}
-		return nil
+	raw, ok, err := asJSONBytes(value)
+	if err != nil {
+		return err
 	}
-	var raw []byte
-	switch v := value.(type) {
-	case []byte:
-		raw = v
-	case string:
-		raw = []byte(v)
-	default:
-		return fmt.Errorf("unsupported StringSliceJSON scan type %T", value)
-	}
-	if len(raw) == 0 {
+	if !ok {
 		*s = []string{}
 		return nil
 	}
@@ -76,20 +67,11 @@ func (s Uint64SliceJSON) Value() (driver.Value, error) {
 }
 
 func (s *Uint64SliceJSON) Scan(value any) error {
-	if value == nil {
-		*s = []uint64{}
-		return nil
+	raw, ok, err := asJSONBytes(value)
+	if err != nil {
+		return err
 	}
-	var raw []byte
-	switch v := value.(type) {
-	case []byte:
-		raw = v
-	case string:
-		raw = []byte(v)
-	default:
-		return fmt.Errorf("unsupported Uint64SliceJSON scan type %T", value)
-	}
-	if len(raw) == 0 {
+	if !ok {
 		*s = []uint64{}
 		return nil
 	}
@@ -121,7 +103,7 @@ type CloudKnowledgeConnector struct {
 	EncryptedConfig  string         `json:"-"                  gorm:"type:text;not null;default:''"`
 	HasCredentials   bool           `json:"has_credentials"    gorm:"-"`
 	SyncIntervalMins int            `json:"sync_interval_mins" gorm:"not null;default:60"`
-	Enabled          bool           `json:"enabled"            gorm:"not null;default:true"`
+	Enabled          bool           `json:"enabled"            gorm:"not null"`
 	SyncCursor       string         `json:"sync_cursor"        gorm:"type:text;not null;default:''"`
 	LastSyncStatus   string         `json:"last_sync_status"   gorm:"type:varchar(32);not null;default:'idle'"`
 	LastSyncError    string         `json:"last_sync_error"    gorm:"type:text;not null;default:''"`
@@ -135,6 +117,13 @@ type CloudKnowledgeConnector struct {
 
 func (CloudKnowledgeConnector) TableName() string {
 	return "cloud_knowledge_connectors"
+}
+
+func (c *CloudKnowledgeConnector) BeforeCreate(*gorm.DB) error {
+	if c.ID == "" {
+		c.ID = uuid.NewString()
+	}
+	return nil
 }
 
 // KBDocumentACLRule mirrors per-document fine-grained permissions inside a knowledge base (Task 218 / A124).
@@ -157,4 +146,11 @@ type KBDocumentACLRule struct {
 
 func (KBDocumentACLRule) TableName() string {
 	return "kb_document_acl_rules"
+}
+
+func (r *KBDocumentACLRule) BeforeCreate(*gorm.DB) error {
+	if r.ID == "" {
+		r.ID = uuid.NewString()
+	}
+	return nil
 }

@@ -177,12 +177,9 @@ func (c ConnectionConfig) Value() (driver.Value, error) {
 // Scan implements the sql.Scanner interface.
 // Decrypts Password and APIKey after loading from database.
 func (c *ConnectionConfig) Scan(value interface{}) error {
-	if value == nil {
-		return nil
-	}
-	b, ok := value.([]byte)
-	if !ok {
-		return nil
+	b, ok, err := asJSONBytes(value)
+	if err != nil || !ok {
+		return err
 	}
 	if err := json.Unmarshal(b, c); err != nil {
 		return err
@@ -274,14 +271,7 @@ func (c IndexConfig) Value() (driver.Value, error) {
 
 // Scan implements the sql.Scanner interface.
 func (c *IndexConfig) Scan(value interface{}) error {
-	if value == nil {
-		return nil
-	}
-	b, ok := value.([]byte)
-	if !ok {
-		return nil
-	}
-	return json.Unmarshal(b, c)
+	return scanJSONValue(value, c)
 }
 
 // GetIndexNameOrDefault returns the effective index/collection name,

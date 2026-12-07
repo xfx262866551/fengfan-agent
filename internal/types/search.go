@@ -311,14 +311,7 @@ func (c SearchResult) Value() (driver.Value, error) {
 
 // Scan implements the sql.Scanner interface, used to convert database value to SearchResult
 func (c *SearchResult) Scan(value interface{}) error {
-	if value == nil {
-		return nil
-	}
-	b, ok := value.([]byte)
-	if !ok {
-		return nil
-	}
-	return json.Unmarshal(b, c)
+	return scanJSONValue(value, c)
 }
 
 // Pagination represents the pagination parameters

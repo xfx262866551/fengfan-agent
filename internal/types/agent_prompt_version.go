@@ -15,12 +15,12 @@ import (
 // 创建后不可编辑，只能创建新版本。
 type AgentPromptVersion struct {
 	ID            string    `json:"id" gorm:"type:varchar(36);primaryKey"`
-	AgentID       string    `json:"agent_id" gorm:"type:varchar(36);not null"`
+	AgentID       string    `json:"agent_id" gorm:"type:varchar(64);not null"`
 	TenantID      uint64    `json:"tenant_id" gorm:"not null"`
 	VersionNumber int       `json:"version_number" gorm:"not null"`
 	Content       string    `json:"content" gorm:"type:text;not null"`
 	Description   string    `json:"description,omitempty" gorm:"type:varchar(500);default:''"`
-	CreatedBy     string    `json:"created_by" gorm:"type:varchar(36);not null"`
+	CreatedBy     string    `json:"created_by" gorm:"type:varchar(64);not null"`
 	CreatedAt     time.Time `json:"created_at"`
 }
 

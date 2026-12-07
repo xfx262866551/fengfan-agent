@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -20,6 +21,8 @@ import (
 var (
 	// ErrModelPoolInvalid 是入参缺字段（池或成员为 nil）。
 	ErrModelPoolInvalid = errors.New("model pool: invalid input")
+	// ErrModelPoolNotFound 表示目标模型池在本租户下不存在或已软删。
+	ErrModelPoolNotFound = fmt.Errorf("model pool not found: %w", gorm.ErrRecordNotFound)
 	// ErrModelPoolMemberNotFound 表示要入池的模型在本租户下不存在。
 	ErrModelPoolMemberNotFound = errors.New("model pool: member model not found")
 	// ErrModelPoolTypeMismatch 表示成员类型与池声明的类型不一致。
@@ -142,14 +145,18 @@ func (r *modelPoolRepository) Update(ctx context.Context, pool *types.ModelPool)
 	})
 }
 
-// Delete 软删除池并连带软删其成员：成员孤儿化后既不会被选路读到，
-// 也不会在「池已删但成员还在」的中间态里继续被计量。
+// Delete 先校验并软删属于当前租户的主表行，确认归属成立后再连带软删其成员，
+// 防止跨租户传入他人 pool_id 清空对方池成员。
 func (r *modelPoolRepository) Delete(ctx context.Context, tenantID uint64, id string) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("pool_id = ?", id).Delete(&types.ModelPoolMember{}).Error; err != nil {
-			return err
+		res := tx.Where("id = ? AND tenant_id = ?", id, tenantID).Delete(&types.ModelPool{})
+		if res.Error != nil {
+			return res.Error
 		}
-		return tx.Where("tenant_id = ? AND id = ?", tenantID, id).Delete(&types.ModelPool{}).Error
+		if res.RowsAffected == 0 {
+			return ErrModelPoolNotFound
+		}
+		return tx.Where("pool_id = ?", id).Delete(&types.ModelPoolMember{}).Error
 	})
 }
 

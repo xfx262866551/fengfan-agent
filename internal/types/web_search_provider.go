@@ -109,12 +109,9 @@ func (p WebSearchProviderParameters) Value() (driver.Value, error) {
 // Scan implements the sql.Scanner interface.
 // Decrypts APIKey after loading from database.
 func (p *WebSearchProviderParameters) Scan(value interface{}) error {
-	if value == nil {
-		return nil
-	}
-	b, ok := value.([]byte)
-	if !ok {
-		return nil
+	b, ok, err := asJSONBytes(value)
+	if err != nil || !ok {
+		return err
 	}
 	if err := json.Unmarshal(b, p); err != nil {
 		return err

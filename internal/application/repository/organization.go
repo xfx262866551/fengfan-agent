@@ -93,16 +93,16 @@ func (r *organizationRepository) ListSearchable(ctx context.Context, query strin
 	if query != "" {
 		pattern := "%" + escapeLikeKeyword(query) + "%"
 		// 支持按名称、描述或空间 ID 搜索，便于区分同名空间
-		if r.db.Name() == "sqlite" {
+		if r.db.Dialector.Name() == "postgres" {
 			q = q.Where(
-				"LOWER(name) LIKE LOWER(?) ESCAPE ? OR "+
-					"LOWER(description) LIKE LOWER(?) ESCAPE ? OR "+
-					"LOWER(CAST(id AS TEXT)) LIKE LOWER(?) ESCAPE ?",
+				"name ILIKE ? ESCAPE ? OR description ILIKE ? ESCAPE ? OR id::text ILIKE ? ESCAPE ?",
 				pattern, likeEscapeChar, pattern, likeEscapeChar, pattern, likeEscapeChar,
 			)
 		} else {
 			q = q.Where(
-				"name ILIKE ? ESCAPE ? OR description ILIKE ? ESCAPE ? OR id::text ILIKE ? ESCAPE ?",
+				"LOWER(name) LIKE LOWER(?) ESCAPE ? OR "+
+					"LOWER(description) LIKE LOWER(?) ESCAPE ? OR "+
+					"LOWER(CAST(id AS TEXT)) LIKE LOWER(?) ESCAPE ?",
 				pattern, likeEscapeChar, pattern, likeEscapeChar, pattern, likeEscapeChar,
 			)
 		}

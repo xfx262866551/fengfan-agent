@@ -67,14 +67,7 @@ func (c WebSearchConfig) Value() (driver.Value, error) {
 
 // Scan implements sql.Scanner interface for WebSearchConfig
 func (c *WebSearchConfig) Scan(value interface{}) error {
-	if value == nil {
-		return nil
-	}
-	b, ok := value.([]byte)
-	if !ok {
-		return nil
-	}
-	return json.Unmarshal(b, c)
+	return scanJSONValue(value, c)
 }
 
 // WebSearchRequest is one search call. Tenant policy such as the blacklist is applied by the

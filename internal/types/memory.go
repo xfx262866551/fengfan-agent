@@ -426,22 +426,7 @@ const MaxMemoryExtractInstructionsRunes = 1000
 func (c MemoryConfig) Value() (driver.Value, error) { return json.Marshal(c) }
 
 func (c *MemoryConfig) Scan(value interface{}) error {
-	if value == nil {
-		return nil
-	}
-	var b []byte
-	switch v := value.(type) {
-	case []byte:
-		b = v
-	case string:
-		b = []byte(v)
-	default:
-		return nil
-	}
-	if len(b) == 0 {
-		return nil
-	}
-	return json.Unmarshal(b, c)
+	return scanJSONValue(value, c)
 }
 
 // Normalize applies defaults and rejects unknown write modes.

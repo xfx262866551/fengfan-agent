@@ -45,11 +45,11 @@ type ModelPool struct {
 	// FailureThreshold 连续失败多少次进入冷却。
 	FailureThreshold int `json:"failure_threshold" gorm:"default:2"`
 	// CooldownSeconds 基础冷却秒数（429 短冷却 / 5xx 退避 / 401·402 长冷却在此基础上放大）。
-	CooldownSeconds int        `json:"cooldown_seconds" gorm:"default:60"`
-	Enabled         bool       `json:"enabled" gorm:"default:true"`
-	CreatedAt       time.Time  `json:"created_at"`
-	UpdatedAt       time.Time  `json:"updated_at"`
-	DeletedAt       *time.Time `json:"deleted_at,omitempty" gorm:"index"`
+	CooldownSeconds int            `json:"cooldown_seconds" gorm:"default:60"`
+	Enabled         bool           `json:"enabled" gorm:"not null"`
+	CreatedAt       time.Time      `json:"created_at"`
+	UpdatedAt       time.Time      `json:"updated_at"`
+	DeletedAt       gorm.DeletedAt `json:"deleted_at,omitempty" gorm:"index"`
 }
 
 // TableName pins the table name (GORM would otherwise pluralize to model_pools,
@@ -67,7 +67,7 @@ type ModelPoolMember struct {
 	Priority int `json:"priority" gorm:"default:10"`
 	// Weight 同 priority 组内的加权（按比例分摊负载）。
 	Weight    int            `json:"weight" gorm:"default:1"`
-	Enabled   bool           `json:"enabled" gorm:"default:true"`
+	Enabled   bool           `json:"enabled" gorm:"not null"`
 	CreatedAt time.Time      `json:"created_at"`
 	UpdatedAt time.Time      `json:"updated_at"`
 	DeletedAt gorm.DeletedAt `json:"deleted_at,omitempty" gorm:"index"`

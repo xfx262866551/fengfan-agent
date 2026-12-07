@@ -30,14 +30,7 @@ func (c ChatHistoryConfig) Value() (driver.Value, error) {
 
 // Scan implements the sql.Scanner interface for database deserialization
 func (c *ChatHistoryConfig) Scan(value interface{}) error {
-	if value == nil {
-		return nil
-	}
-	b, ok := value.([]byte)
-	if !ok {
-		return nil
-	}
-	return json.Unmarshal(b, c)
+	return scanJSONValue(value, c)
 }
 
 // IsConfigured returns true if the chat history KB is properly configured and ready to use.

@@ -548,7 +548,9 @@ func (r *knowledgeRepository) CheckKnowledgeExists(
 	switch params.Type {
 	case "file":
 		if params.DataSourceID != "" && params.ExternalID != "" {
-			query = query.Where("metadata->>'datasource_id' = ? AND metadata->>'external_id' = ?",
+			dsExpr := knowledgeMetadataFieldExpr(r.db, "datasource_id")
+			extExpr := knowledgeMetadataFieldExpr(r.db, "external_id")
+			query = query.Where(dsExpr+" = ? AND "+extExpr+" = ?",
 				params.DataSourceID, params.ExternalID)
 		}
 		// File content is only a duplicate within the same file type. This keeps
@@ -981,8 +983,15 @@ func (r *knowledgeRepository) CountKnowledgeByStatus(
 // If keyword is empty, returns recent files
 // Only returns documents from document-type knowledge bases (excludes FAQ)
 // Returns (results, hasMore, error)
+func knowledgeMetadataFieldExpr(db *gorm.DB, key string) string {
+	if db != nil && db.Dialector != nil && db.Dialector.Name() == "postgres" {
+		return "metadata->>'" + strings.ReplaceAll(key, "'", "''") + "'"
+	}
+	escapedKey := strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(key, `\`, `\\`), `"`, `\"`), "'", "''")
+	return `json_extract(CAST(metadata AS TEXT), '$."` + escapedKey + `"')`
+}
+
 // FindByMetadataKey finds a knowledge item by a key-value pair in the metadata JSON column.
-// Uses Postgres jsonb operator: metadata->>'key' = 'value'.
 func (r *knowledgeRepository) FindByMetadataKey(
 	ctx context.Context,
 	tenantID uint64,
@@ -991,10 +1000,14 @@ func (r *knowledgeRepository) FindByMetadataKey(
 	value string,
 ) (*types.Knowledge, error) {
 	var knowledge types.Knowledge
-	err := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND knowledge_base_id = ? AND deleted_at IS NULL", tenantID, kbID).
-		Where("metadata->>? = ?", key, value).
-		First(&knowledge).Error
+	q := r.db.WithContext(ctx).
+		Where("tenant_id = ? AND knowledge_base_id = ? AND deleted_at IS NULL", tenantID, kbID)
+	if r.db.Dialector.Name() == "postgres" {
+		q = q.Where("metadata->>? = ?", key, value)
+	} else {
+		q = q.Where(knowledgeMetadataFieldExpr(r.db, key)+" = ?", value)
+	}
+	err := q.First(&knowledge).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
@@ -1028,7 +1041,7 @@ func (r *knowledgeRepository) FindByMetadataKeyPrefix(
 	// custom-planned with the actual value, so LIKE 'prefix%' still extracts the
 	// prefix and drives the index. The explicit ESCAPE '\' keeps backslash-escaped
 	// wildcards (e.g. \_) literal on both PostgreSQL and SQLite.
-	keyExpr := "metadata->>'" + strings.ReplaceAll(key, "'", "''") + "'"
+	keyExpr := knowledgeMetadataFieldExpr(r.db, key)
 	err := r.db.WithContext(ctx).
 		Where("tenant_id = ? AND knowledge_base_id = ? AND deleted_at IS NULL", tenantID, kbID).
 		Where(keyExpr+" LIKE ? ESCAPE ?", escaped+"%", `\`).
@@ -1047,9 +1060,11 @@ func (r *knowledgeRepository) FindByDataSourceExternalID(
 	kbID, dataSourceID, externalID string,
 ) (*types.Knowledge, error) {
 	var knowledge types.Knowledge
+	dsExpr := knowledgeMetadataFieldExpr(r.db, "datasource_id")
+	extExpr := knowledgeMetadataFieldExpr(r.db, "external_id")
 	err := r.db.WithContext(ctx).
 		Where("tenant_id = ? AND knowledge_base_id = ? AND deleted_at IS NULL", tenantID, kbID).
-		Where("metadata->>'datasource_id' = ? AND metadata->>'external_id' = ?", dataSourceID, externalID).
+		Where(dsExpr+" = ? AND "+extExpr+" = ?", dataSourceID, externalID).
 		First(&knowledge).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {

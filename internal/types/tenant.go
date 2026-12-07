@@ -170,12 +170,9 @@ func (c RetrieverEngines) Value() (driver.Value, error) {
 // It supports both the legacy bare-array format (e.g. [{...}, {...}]) and the current
 // object-wrapped format (e.g. {"engines": [{...}, {...}]}).
 func (c *RetrieverEngines) Scan(value interface{}) error {
-	if value == nil {
-		return nil
-	}
-	b, ok := value.([]byte)
-	if !ok {
-		return nil
+	b, ok, err := asJSONBytes(value)
+	if err != nil || !ok {
+		return err
 	}
 
 	// Try the current object format first: {"engines": [...]}
@@ -244,12 +241,9 @@ func (c *APIPrincipalConfig) Value() (driver.Value, error) {
 }
 
 func (c *APIPrincipalConfig) Scan(value interface{}) error {
-	if value == nil {
-		return nil
-	}
-	b, ok := value.([]byte)
-	if !ok {
-		return nil
+	b, ok, err := asJSONBytes(value)
+	if err != nil || !ok {
+		return err
 	}
 	if err := json.Unmarshal(b, c); err != nil {
 		return err
@@ -292,12 +286,9 @@ func (c *CredentialsConfig) Value() (driver.Value, error) {
 
 // Scan implements the sql.Scanner interface for CredentialsConfig
 func (c *CredentialsConfig) Scan(value interface{}) error {
-	if value == nil {
-		return nil
-	}
-	b, ok := value.([]byte)
-	if !ok {
-		return nil
+	b, ok, err := asJSONBytes(value)
+	if err != nil || !ok {
+		return err
 	}
 	if err := json.Unmarshal(b, c); err != nil {
 		return err
@@ -513,14 +504,7 @@ func (c *ParserEngineConfig) Value() (driver.Value, error) {
 
 // Scan implements the sql.Scanner interface for ParserEngineConfig
 func (c *ParserEngineConfig) Scan(value interface{}) error {
-	if value == nil {
-		return nil
-	}
-	b, ok := value.([]byte)
-	if !ok {
-		return nil
-	}
-	return json.Unmarshal(b, c)
+	return scanJSONValue(value, c)
 }
 
 // StorageEngineConfig holds tenant-level storage engine parameters for Local, MinIO, COS, TOS, S3, OSS, KS3, and OBS.
@@ -634,14 +618,7 @@ func (c *StorageEngineConfig) Value() (driver.Value, error) {
 
 // Scan implements the sql.Scanner interface for StorageEngineConfig
 func (c *StorageEngineConfig) Scan(value interface{}) error {
-	if value == nil {
-		return nil
-	}
-	b, ok := value.([]byte)
-	if !ok {
-		return nil
-	}
-	return json.Unmarshal(b, c)
+	return scanJSONValue(value, c)
 }
 
 // TenantSandboxConfig is one named sandbox backend a workspace maintains.
@@ -964,12 +941,9 @@ func (c *TenantSandboxConfig) Value() (driver.Value, error) {
 // failing the whole load, matching ModelParameters.Scan — a tenant must stay
 // listable even if its sandbox credentials became unreadable.
 func (c *TenantSandboxConfig) Scan(value interface{}) error {
-	if value == nil {
-		return nil
-	}
-	b, ok := value.([]byte)
-	if !ok {
-		return nil
+	b, ok, err := asJSONBytes(value)
+	if err != nil || !ok {
+		return err
 	}
 	if err := json.Unmarshal(b, c); err != nil {
 		return err

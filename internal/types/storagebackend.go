@@ -124,12 +124,9 @@ func (c StorageBackendConfig) Value() (driver.Value, error) {
 }
 
 func (c *StorageBackendConfig) Scan(value interface{}) error {
-	if value == nil {
-		return nil
-	}
-	b, ok := value.([]byte)
-	if !ok {
-		return nil
+	b, ok, err := asJSONBytes(value)
+	if err != nil || !ok {
+		return err
 	}
 	if err := json.Unmarshal(b, c); err != nil {
 		return err

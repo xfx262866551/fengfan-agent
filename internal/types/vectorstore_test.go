@@ -637,9 +637,16 @@ func TestConnectionConfig_ValueScan(t *testing.T) {
 		assert.NoError(t, c.Scan(nil))
 	})
 
-	t.Run("Scan non-byte value returns no error", func(t *testing.T) {
+	t.Run("Scan string value decodes SQLite TEXT JSON", func(t *testing.T) {
 		var c ConnectionConfig
-		assert.NoError(t, c.Scan(42))
+		require.NoError(t, c.Scan(`{"host":"127.0.0.1","port":6333}`))
+		assert.Equal(t, "127.0.0.1", c.Host)
+		assert.Equal(t, 6333, c.Port)
+	})
+
+	t.Run("Scan unsupported non-byte non-string value returns error", func(t *testing.T) {
+		var c ConnectionConfig
+		assert.Error(t, c.Scan(42))
 	})
 
 	t.Run("original struct is not mutated by Value", func(t *testing.T) {
@@ -772,9 +779,15 @@ func TestIndexConfig_ValueScan(t *testing.T) {
 		assert.NoError(t, c.Scan(nil))
 	})
 
-	t.Run("Scan non-byte value returns no error", func(t *testing.T) {
+	t.Run("Scan string value decodes SQLite TEXT JSON", func(t *testing.T) {
 		var c IndexConfig
-		assert.NoError(t, c.Scan(42))
+		require.NoError(t, c.Scan(`{"index_name":"idx_sqlite"}`))
+		assert.Equal(t, "idx_sqlite", c.IndexName)
+	})
+
+	t.Run("Scan unsupported non-byte non-string value returns error", func(t *testing.T) {
+		var c IndexConfig
+		assert.Error(t, c.Scan(42))
 	})
 }
 

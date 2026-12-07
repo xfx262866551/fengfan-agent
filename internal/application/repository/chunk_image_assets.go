@@ -127,13 +127,12 @@ func (d imageAssetDialect) where(
 				continue
 			}
 			if d.postgres {
-				// ILIKE with the default backslash escape, the form the
+				// ILIKE with explicit backslash escape, the form the
 				// trigram indexes on caption / ocr_text can serve.
-				matches = append(matches, expr+" ILIKE ?")
+				matches = append(matches, expr+" ILIKE ? ESCAPE '"+likeEscapeChar+"'")
 			} else {
-				// sqlite's LIKE folds ASCII case only, so non-ASCII keywords
-				// match case-sensitively there.
-				matches = append(matches, expr+" LIKE ? ESCAPE '"+likeEscapeChar+"'")
+				// sqlite's LIKE/LOWER folds ASCII case cleanly while escaping % and _.
+				matches = append(matches, "LOWER("+expr+") LIKE LOWER(?) ESCAPE '"+likeEscapeChar+"'")
 			}
 			args = append(args, pattern)
 		}

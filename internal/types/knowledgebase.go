@@ -257,18 +257,7 @@ func (c AutoTagConfig) Value() (driver.Value, error) { return json.Marshal(c) }
 
 // Scan deserializes the automatic-tagging configuration from a database value.
 func (c *AutoTagConfig) Scan(value interface{}) error {
-	if value == nil {
-		return nil
-	}
-	b, ok := value.([]byte)
-	if !ok {
-		if s, ok := value.(string); ok {
-			b = []byte(s)
-		} else {
-			return nil
-		}
-	}
-	return json.Unmarshal(b, c)
+	return scanJSONValue(value, c)
 }
 
 // Normalize applies defaults and bounds to the automatic-tagging configuration.
@@ -407,14 +396,7 @@ func (c StorageProviderConfig) Value() (driver.Value, error) {
 }
 
 func (c *StorageProviderConfig) Scan(value interface{}) error {
-	if value == nil {
-		return nil
-	}
-	b, ok := value.([]byte)
-	if !ok {
-		return nil
-	}
-	return json.Unmarshal(b, c)
+	return scanJSONValue(value, c)
 }
 
 // Deprecated: StorageConfig is the legacy COS configuration stored in the cos_config column.
@@ -447,14 +429,7 @@ func (c StorageConfig) Value() (driver.Value, error) {
 }
 
 func (c *StorageConfig) Scan(value interface{}) error {
-	if value == nil {
-		return nil
-	}
-	b, ok := value.([]byte)
-	if !ok {
-		return nil
-	}
-	return json.Unmarshal(b, c)
+	return scanJSONValue(value, c)
 }
 
 // UnmarshalJSON keeps backward compatibility for legacy clients that still send
@@ -704,14 +679,7 @@ func (c ChunkingConfig) Value() (driver.Value, error) {
 
 // Scan implements the sql.Scanner interface, used to convert database value to ChunkingConfig
 func (c *ChunkingConfig) Scan(value interface{}) error {
-	if value == nil {
-		return nil
-	}
-	b, ok := value.([]byte)
-	if !ok {
-		return nil
-	}
-	return json.Unmarshal(b, c)
+	return scanJSONValue(value, c)
 }
 
 // Value implements the driver.Valuer interface, used to convert ImageProcessingConfig to database value
@@ -721,14 +689,7 @@ func (c ImageProcessingConfig) Value() (driver.Value, error) {
 
 // Scan implements the sql.Scanner interface, used to convert database value to ImageProcessingConfig
 func (c *ImageProcessingConfig) Scan(value interface{}) error {
-	if value == nil {
-		return nil
-	}
-	b, ok := value.([]byte)
-	if !ok {
-		return nil
-	}
-	return json.Unmarshal(b, c)
+	return scanJSONValue(value, c)
 }
 
 // VLMConfig represents the VLM configuration
@@ -789,14 +750,7 @@ func (c QuestionGenerationConfig) Value() (driver.Value, error) {
 
 // Scan implements the sql.Scanner interface
 func (c *QuestionGenerationConfig) Scan(value interface{}) error {
-	if value == nil {
-		return nil
-	}
-	b, ok := value.([]byte)
-	if !ok {
-		return nil
-	}
-	return json.Unmarshal(b, c)
+	return scanJSONValue(value, c)
 }
 
 // Value implements the driver.Valuer interface, used to convert VLMConfig to database value
@@ -806,14 +760,7 @@ func (c VLMConfig) Value() (driver.Value, error) {
 
 // Scan implements the sql.Scanner interface, used to convert database value to VLMConfig
 func (c *VLMConfig) Scan(value interface{}) error {
-	if value == nil {
-		return nil
-	}
-	b, ok := value.([]byte)
-	if !ok {
-		return nil
-	}
-	return json.Unmarshal(b, c)
+	return scanJSONValue(value, c)
 }
 
 // ASRConfig represents the ASR (Automatic Speech Recognition) configuration
@@ -838,14 +785,7 @@ func (c ASRConfig) Value() (driver.Value, error) {
 
 // Scan implements the sql.Scanner interface, used to convert database value to ASRConfig
 func (c *ASRConfig) Scan(value interface{}) error {
-	if value == nil {
-		return nil
-	}
-	b, ok := value.([]byte)
-	if !ok {
-		return nil
-	}
-	return json.Unmarshal(b, c)
+	return scanJSONValue(value, c)
 }
 
 // ExtractConfig represents the extract configuration for a knowledge base
@@ -869,14 +809,7 @@ func (e ExtractConfig) Value() (driver.Value, error) {
 
 // Scan implements the sql.Scanner interface, used to convert database value to ExtractConfig
 func (e *ExtractConfig) Scan(value interface{}) error {
-	if value == nil {
-		return nil
-	}
-	b, ok := value.([]byte)
-	if !ok {
-		return nil
-	}
-	return json.Unmarshal(b, e)
+	return scanJSONValue(value, e)
 }
 
 // FAQConfig 存储 FAQ 知识库的特有配置
@@ -894,14 +827,7 @@ func (f FAQConfig) Value() (driver.Value, error) {
 
 // Scan implements sql.Scanner
 func (f *FAQConfig) Scan(value interface{}) error {
-	if value == nil {
-		return nil
-	}
-	b, ok := value.([]byte)
-	if !ok {
-		return nil
-	}
-	return json.Unmarshal(b, f)
+	return scanJSONValue(value, f)
 }
 
 // EnsureDefaults 确保类型与配置具备默认值
