@@ -198,7 +198,7 @@ class VerifyEnterpriseGateTests(unittest.TestCase):
             "TestBuildKBDocumentListing",
             "TestSearchKnowledgeTool_EnrichParentChunkContext",
             "TestTTLLRU",
-            "TestCleanKeywordsQueryForBM25",
+            "go test -tags sqlite_fts5 -race ./internal/application/repository/... -count=1",
             "TestPluginQueryUnderstand",
             "TestOperationsPathTenantMatch",
             "internal/reranking",
@@ -246,10 +246,10 @@ class VerifyEnterpriseGateTests(unittest.TestCase):
             "TestOffice",
             # 任务181/A92：指令权限/状态机/禁删改/CSV 中和/限流。
             "TestDirective",
-            # 任务227/A133：补齐漏跑的 Stage A/B/C/15 Go 子包、Helm 基线契约、前端新套件与 DocReader Stage Python 套件。
+            # 任务227/A133：补齐漏跑的 Stage A/B/C/15 Go 子包、全包 repository/...、Helm 基线契约、前端新套件与全量 DocReader Python 套件。
             "TestStageAFeishu",
             "TestStageAWeCom",
-            "TestStageAQdrantDeterministicPointID",
+            "./internal/application/repository/... -count=1",
             "TestStageA|TestStageB|TestMemoryStream",
             "TestTenantAPIKeyStringArraySQLiteTextScan",
             "TestStreamingOutputSanitizer",
@@ -257,7 +257,7 @@ class VerifyEnterpriseGateTests(unittest.TestCase):
             "task223AuditFixes.test.ts",
             "task224StageCClosure.test.ts",
             "helm/tests/test_enterprise_baseline.py",
-            "test_stage*.py",
+            "test_*.py",
         )
         for tok in expected_tokens:
             self.assertIn(tok, txt, f"missing regression guard token in verify-enterprise.py: {tok}")

@@ -455,7 +455,7 @@ def main() -> int:
         def g_go_tests() -> tuple[bool, list[str]]:
             cmds = [
                 ("agent(-race)", 'go test -tags sqlite_fts5 -race ./internal/agent -run "TestAgentMemoryLandsInRuntimeContextNotSystemPrompt|TestFinalSynthesisRetainsActiveToolsForPromptCache|TestMCPExposureWithoutMentionReachesProviderAndExecutes|TestWritePageContextOfficeWhitelist|TestWritePageContextOfficeOmitsEmpty|TestWritePageContextOfficeNoRawTextFields|TestWritePageContextOfficeTwoD" -count=1'),
-                ("agent/tools", 'go test -tags sqlite_fts5 ./internal/agent/tools -run "TestRiskyConfirmation|TestMarketingImage|TestDocumentWorkflow|TestQueryExternalDB|TestPersistArtifact|TestExternalDB|TestAvailableToolDefinitionsDeclareModelHandlePolicies|TestSearchKnowledgeTool_EnrichParentChunkContext|TestRerankThreshold_default|TestMCPDirectExposure|TestMCPDeferredSources|TestSandboxToolCopyIsByteIdenticalAcrossSessions|TestSandboxToolCopyRemoteOwnedStaysFixed|TestOperationIdentityAllowsStandaloneMainChatWebUser|TestOperationIdentityRejectsEveryNonWebPrincipal|TestOperationIdentityRejectsAPIKeyScopeOnWebPrincipal|TestOperationIdentityRejectsMismatchedCaller" -count=1'),
+                ("agent/tools(-race)", 'go test -tags sqlite_fts5 -race ./internal/agent/tools -run "TestRiskyConfirmation|TestRiskyDenialLedger_DenyLocks|TestMarketingImage|TestDocumentWorkflow|TestQueryExternalDB|TestPersistArtifact|TestExternalDB|TestAvailableToolDefinitionsDeclareModelHandlePolicies|TestSearchKnowledgeTool_EnrichParentChunkContext|TestRerankThreshold_default|TestMCPDirectExposure|TestMCPDeferredSources|TestSandboxToolCopyIsByteIdenticalAcrossSessions|TestSandboxToolCopyRemoteOwnedStaysFixed|TestOperationIdentityAllowsStandaloneMainChatWebUser|TestOperationIdentityRejectsEveryNonWebPrincipal|TestOperationIdentityRejectsAPIKeyScopeOnWebPrincipal|TestOperationIdentityRejectsMismatchedCaller" -count=1'),
                 ("authrevocation(-race)", 'go test -tags sqlite_fts5 -race ./internal/authrevocation -count=1'),
                 ("observability(-race)", 'go test -tags sqlite_fts5 -race ./internal/observability -count=1'),
                 ("stream(-race)", 'go test -tags sqlite_fts5 -race ./internal/stream -run "TestStageA|TestStageB|TestMemoryStream" -count=1'),
@@ -483,10 +483,8 @@ def main() -> int:
                 # 现在整纳入（mcp-go 已回退 v1.1.1，实测 76 组全绿）。
                 ("mcp(-race)", 'go test -tags sqlite_fts5 -race ./internal/mcp/... -count=1'),
                 ("service(skills)", 'go test -tags sqlite_fts5 ./internal/application/service -run "TestUpgradeKeepsThePreviousVersionServingWhileItRuns|TestFailedUpgradeLeavesThePreviousVersionServing|TestFirstInstallServesNothingUntilItIsReady|TestAgentBrowserSkill|TestBuiltin|TestOfficeSkills|TestStage5" -count=1'),
-                ("repository", 'go test -tags sqlite_fts5 -race ./internal/application/repository -run "TestStageA|TestWikiPageRepositorySQLiteDialectCompatibility|TestKnowledgeRepositorySQLiteMetadataQueries|TestOrganizationRepositoryListSearchableSQLite|TestChunkFAQAndImageAssetsSQLiteCompatibility|TestGetPreviousRun|TestKnowledgeBase_VectorStoreID|TestCountByVectorStoreID|TestListModelUsages_KnowledgeBase|TestCountByModelID_KnowledgeBase|TestQuestionModelUsageBlocksDeletionUntilUnbound|TestCreateWikiPageRequiresActiveKnowledgeBase|TestPool|TestEmbeddingPool|TestGetDefaultPool|TestBudgetQuota|TestExpiryRepo|TestZeroHitDocs|TestAuditLogRepositoryDeleteOlderThanForTenants|TestLLMUsageAndOpsStatsCacheTelemetry|TestCountByModelID_CustomAgent|TestListModelUsages_CustomAgent|TestTenantMemberRepositoryUpdateProfile" -count=1'),
-                ("retriever/postgres(-race)", 'go test -tags sqlite_fts5 -race ./internal/application/repository/retriever/postgres -run "TestStageA|TestBuildKeywordsCTE|TestCleanKeywordsQueryForBM25" -count=1'),
-                ("retriever/qdrant(-race)", 'go test -tags sqlite_fts5 -race ./internal/application/repository/retriever/qdrant -run "TestStageAQdrantDeterministicPointID" -count=1'),
-                ("handler", 'go test -tags sqlite_fts5 -race ./internal/handler -run "TestStageC|TestTask224|TestCreateMCPService_Validates|TestOpenAICompat_StreamingSSEKeepalive|TestEvalHandler_S2|TestAgentWorkflow|TestAgentPromptVersion|TestOpenAICompat|TestDeploymentCapabilityKeysMatchFrontend|TestBatchDownloadKnowledge|TestPool|TestCheckStorageEngine|TestUpdateTenantKV|TestListParserEngines|TestBudgetQuota|TestSecurityWatermark|TestAuditLogExport|TestIMApprovalCallbackHTTPZeroTrustStatuses|TestHealthOverviewHandlerRBACAndProbe|TestPersonalSkillHandler|TestListSkillsStillListsBuiltinAndPersonalWithoutSandboxConfig|TestCreateAgentHandler|TestUpdateAgentHandler|TestPatchAgentHandler|TestPresenceStream|TestMemberTimeline|TestOfficeConfig|TestTenantMember_UpdateProfile|TestAISeatActivity|TestParseAISeatUserID|TestIMSSO|TestIMSync|TestDingTalkCallback|TestWebhookCallback" -count=1'),
+                ("repository(-race)", 'go test -tags sqlite_fts5 -race ./internal/application/repository/... -count=1'),
+                ("handler", 'go test -tags sqlite_fts5 -race ./internal/handler -run "TestStageC|TestTask224|TestCreateMCPService_Validates|TestOpenAICompat_StreamingSSEKeepalive|TestEvalHandler_S2|TestEvalHandler_DefaultEnabledAndTriggerRunConcurrentNoRace|TestAgentWorkflow|TestAgentPromptVersion|TestOpenAICompat|TestDeploymentCapabilityKeysMatchFrontend|TestBatchDownloadKnowledge|TestPool|TestCheckStorageEngine|TestUpdateTenantKV|TestListParserEngines|TestBudgetQuota|TestSecurityWatermark|TestAuditLogExport|TestIMApprovalCallbackHTTPZeroTrustStatuses|TestHealthOverviewHandlerRBACAndProbe|TestPersonalSkillHandler|TestListSkillsStillListsBuiltinAndPersonalWithoutSandboxConfig|TestCreateAgentHandler|TestUpdateAgentHandler|TestPatchAgentHandler|TestPresenceStream|TestMemberTimeline|TestOfficeConfig|TestTenantMember_UpdateProfile|TestAISeatActivity|TestParseAISeatUserID|TestIMSSO|TestIMSync|TestDingTalkCallback|TestWebhookCallback" -count=1'),
                 ("handler/session", 'go test -tags sqlite_fts5 -race ./internal/handler/session -run "TestParseQARequestClearsClientSummaryModelID|TestUploadTemporaryDocument|TestAttachmentProcessor|TestAgentStreamHandler_RealTime|TestExecuteQA_ReleasesFinOps" -count=1'),
                 ("database", 'go test -tags sqlite_fts5 ./internal/database/... -count=1'),
                 ("types", 'go test -tags sqlite_fts5 -race ./internal/types -run "TestAgentTypePreset|TestTenantAPIKeyStringArraySQLiteTextScan|TestAllCustomJSONScanners|TestEnterpriseModelsRespectExplicitEnabledFalseAndHooks" -count=1'),
@@ -707,27 +705,27 @@ def main() -> int:
     results.append(_run_gate("Helm enterprise security & baseline contract", g_helm_baseline))
 
     if not args.fast:
-        def g_docreader_stage_tests() -> tuple[bool, list[str]]:
+        def g_docreader_tests() -> tuple[bool, list[str]]:
             for cname in ("fengfan-docreader", "WeKnora-docreader"):
                 probe = _run_cmd(["docker", "inspect", "-f", "{{.State.Running}}", cname], cwd=REPO_ROOT, timeout=15)
                 if probe.returncode == 0 and probe.stdout.strip().lower() == "true":
                     p = _run_cmd(
-                        ["docker", "exec", cname, "/app/.venv/bin/python", "-m", "unittest", "discover", "-s", "/app/docreader/tests", "-p", "test_stage*.py"],
+                        ["docker", "exec", cname, "/app/.venv/bin/python", "-m", "unittest", "discover", "-s", "docreader/tests", "-p", "test_*.py"],
                         cwd=REPO_ROOT,
-                        timeout=180,
+                        timeout=300,
                     )
                     if p.returncode != 0:
                         return False, [(p.stderr or p.stdout).strip()[-1200:]]
                     return True, []
             local_venv = REPO_ROOT / "docreader" / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
             if local_venv.is_file():
-                p = _run_cmd([str(local_venv), "-m", "unittest", "discover", "-s", "docreader/tests", "-p", "test_stage*.py"], cwd=REPO_ROOT, timeout=180)
+                p = _run_cmd([str(local_venv), "-m", "unittest", "discover", "-s", "docreader/tests", "-p", "test_*.py"], cwd=REPO_ROOT, timeout=300)
                 if p.returncode != 0:
                     return False, [(p.stderr or p.stdout).strip()[-1200:]]
                 return True, []
-            return False, ["neither running fengfan-docreader container nor docreader/.venv available to run test_stage*.py"]
+            return False, ["neither running fengfan-docreader container nor docreader/.venv available to run docreader/tests"]
 
-        results.append(_run_gate("DocReader Stage A/B/C/15 Python unit suites", g_docreader_stage_tests))
+        results.append(_run_gate("DocReader full Python unit test suite (test_*.py)", g_docreader_tests))
 
     def g_mcp_erp() -> tuple[bool, list[str]]:
         p = _run_cmd([sys.executable, "examples/mcp-erp-server/test_tools.py"], cwd=REPO_ROOT, timeout=60)
