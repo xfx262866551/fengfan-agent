@@ -144,6 +144,41 @@ func (r *CloudConnectorRepository) DeleteDocumentACLRule(
 		Delete(&types.KBDocumentACLRule{}).Error
 }
 
+func (r *CloudConnectorRepository) MoveDocumentACLRule(
+	ctx context.Context, srcKBID, knowledgeID string, dstTenantID uint64, dstKBID string,
+) error {
+	if srcKBID == "" || dstKBID == "" || knowledgeID == "" {
+		return nil
+	}
+	now := time.Now()
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var rows []types.KBDocumentACLRule
+		if err := tx.Where("knowledge_base_id = ? AND knowledge_id = ?", srcKBID, knowledgeID).
+			Limit(1).Find(&rows).Error; err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+		if srcKBID != dstKBID {
+			if err := tx.Where("knowledge_base_id = ? AND knowledge_id = ?", dstKBID, knowledgeID).
+				Delete(&types.KBDocumentACLRule{}).Error; err != nil {
+				return err
+			}
+		}
+		updates := map[string]any{
+			"knowledge_base_id": dstKBID,
+			"updated_at":        now,
+		}
+		if dstTenantID != 0 {
+			updates["tenant_id"] = dstTenantID
+		}
+		return tx.Model(&types.KBDocumentACLRule{}).
+			Where("id = ?", rows[0].ID).
+			Updates(updates).Error
+	})
+}
+
 func (r *CloudConnectorRepository) ListRestrictedRulesByKBIDs(
 	ctx context.Context, kbIDs []string,
 ) ([]*types.KBDocumentACLRule, error) {

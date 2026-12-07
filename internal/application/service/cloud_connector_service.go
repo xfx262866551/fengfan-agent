@@ -44,6 +44,18 @@ type DocumentACLWirable interface {
 	WireDocumentACLChecker(checker DocumentACLChecker)
 }
 
+// DocumentACLRuleTransfer extends DocumentACLChecker with cross-KB clone/move rule propagation
+// and restricted document inspection for shared Wiki pipelines (Task 222 / A128).
+type DocumentACLRuleTransfer interface {
+	CloneDocumentACLRule(
+		ctx context.Context, srcKBID, srcKnowledgeID string, dstTenantID uint64, dstKBID, dstKnowledgeID string,
+	) error
+	MoveDocumentACLRule(
+		ctx context.Context, srcKBID, knowledgeID string, dstTenantID uint64, dstKBID string,
+	) error
+	IsKnowledgeRestricted(ctx context.Context, kbID, knowledgeID string) (bool, error)
+}
+
 // CloudDocumentSyncPayload is the normalized remote document item fetched from a cloud connector feed/API.
 type CloudDocumentSyncPayload struct {
 	ExternalDocID      string   `json:"external_doc_id"`
@@ -192,20 +204,26 @@ func (s *CloudConnectorService) requireConnectorAdmin(
 		kb = kbs[0]
 	}
 	subj := s.resolveCallerACLSubject(ctx)
-	if subj.isRootAdmin {
-		return kb, nil
-	}
 	uid := strings.TrimSpace(actorID)
 	if uid == "" {
 		uid = subj.userID
 	}
+	// Personal KB strict isolation (P0-06): only the live creator may read/write connectors or
+	// document ACL rules on a personal KB; archived read-only personal KBs (CreatorID == "")
+	// and non-owner personal KBs reject even Root/Company/Department/System Admins.
+	if kb != nil && kb.Hierarchy == types.KBHierarchyPersonal {
+		if kb.CreatorID == "" || uid == "" || kb.CreatorID != uid {
+			s.recordConnectorDeniedAudit(ctx, tenantID, uid, kbID, "personal_kb_isolation")
+			return nil, ErrCloudConnectorForbidden
+		}
+		return kb, nil
+	}
+	if subj.isRootAdmin {
+		return kb, nil
+	}
 	if uid == "" {
 		s.recordConnectorDeniedAudit(ctx, tenantID, actorID, kbID, "missing_actor")
 		return nil, ErrCloudConnectorForbidden
-	}
-	// Personal KB creator can manage connectors/ACL on their own personal KB.
-	if kb != nil && kb.Hierarchy == types.KBHierarchyPersonal && kb.CreatorID != "" && kb.CreatorID == uid {
-		return kb, nil
 	}
 	if roleInTenant := subj.rolesByTenant[tenantID]; roleInTenant == string(types.TenantRoleOwner) || roleInTenant == string(types.TenantRoleAdmin) {
 		return kb, nil
@@ -301,10 +319,48 @@ func (s *CloudConnectorService) CreateConnector(
 func (s *CloudConnectorService) ListConnectors(
 	ctx context.Context, tenantID uint64, kbID string,
 ) ([]*types.CloudKnowledgeConnector, error) {
-	if _, err := s.requireConnectorAdmin(ctx, tenantID, "", strings.TrimSpace(kbID)); err != nil {
+	trimmedKB := strings.TrimSpace(kbID)
+	if _, err := s.requireConnectorAdmin(ctx, tenantID, "", trimmedKB); err != nil {
 		return nil, err
 	}
-	return s.repo.ListConnectors(ctx, tenantID, strings.TrimSpace(kbID))
+	rows, err := s.repo.ListConnectors(ctx, tenantID, trimmedKB)
+	if err != nil || trimmedKB != "" || len(rows) == 0 || s.kbRepo == nil {
+		return rows, err
+	}
+	// Filter out connectors attached to another user's (or archived) personal KB when listing across tenant.
+	kbIDSet := make(map[string]struct{}, len(rows))
+	kbIDs := make([]string, 0, len(rows))
+	for _, r := range rows {
+		if r != nil && r.KnowledgeBaseID != "" {
+			if _, seen := kbIDSet[r.KnowledgeBaseID]; !seen {
+				kbIDSet[r.KnowledgeBaseID] = struct{}{}
+				kbIDs = append(kbIDs, r.KnowledgeBaseID)
+			}
+		}
+	}
+	kbs, kbErr := s.kbRepo.GetKnowledgeBaseByIDs(ctx, kbIDs)
+	if kbErr != nil {
+		return nil, kbErr
+	}
+	kbByID := make(map[string]*types.KnowledgeBase, len(kbs))
+	for _, kb := range kbs {
+		if kb != nil {
+			kbByID[kb.ID] = kb
+		}
+	}
+	uid := s.resolveCallerACLSubject(ctx).userID
+	filtered := make([]*types.CloudKnowledgeConnector, 0, len(rows))
+	for _, r := range rows {
+		if r == nil {
+			continue
+		}
+		kb := kbByID[r.KnowledgeBaseID]
+		if kb != nil && kb.Hierarchy == types.KBHierarchyPersonal && (kb.CreatorID == "" || kb.CreatorID != uid) {
+			continue
+		}
+		filtered = append(filtered, r)
+	}
+	return filtered, nil
 }
 
 func (s *CloudConnectorService) DeleteConnector(ctx context.Context, tenantID uint64, actorID, id string) error {
@@ -559,6 +615,11 @@ func (s *CloudConnectorService) resolveCallerACLSubject(ctx context.Context) cal
 			subj.isRootAdmin = true
 		}
 	}
+	if subj.userID == "" {
+		if uid, ok := types.UserIDFromContext(ctx); ok && uid != "" && !types.IsSyntheticUserID(uid) {
+			subj.userID = uid
+		}
+	}
 	if caller.TenantID != 0 {
 		subj.deptIDs[caller.TenantID] = struct{}{}
 		if caller.Role != "" {
@@ -618,9 +679,6 @@ func ruleMatchesSubject(rule *types.KBDocumentACLRule, subj callerACLSubject) bo
 	if rule == nil || rule.ACLMode != types.DocumentACLModeRestricted {
 		return true
 	}
-	if subj.isRootAdmin {
-		return true
-	}
 	if subj.userID == "" {
 		return false
 	}
@@ -668,9 +726,6 @@ func (s *CloudConnectorService) DeniedKnowledgeIDsForCaller(
 		return nil, nil
 	}
 	subj := s.resolveCallerACLSubject(ctx)
-	if subj.isRootAdmin {
-		return nil, nil
-	}
 	var denied []string
 	seen := make(map[string]struct{})
 	for _, r := range rules {
@@ -703,6 +758,60 @@ func (s *CloudConnectorService) CanCallerReadKnowledge(
 	}
 	subj := s.resolveCallerACLSubject(ctx)
 	return ruleMatchesSubject(rule, subj), nil
+}
+
+// CloneDocumentACLRule copies any existing document ACL rule from (srcKBID, srcKnowledgeID)
+// onto (dstTenantID, dstKBID, dstKnowledgeID) so restricted documents stay restricted after KB clone.
+func (s *CloudConnectorService) CloneDocumentACLRule(
+	ctx context.Context, srcKBID, srcKnowledgeID string, dstTenantID uint64, dstKBID, dstKnowledgeID string,
+) error {
+	if s == nil || s.repo == nil || srcKBID == "" || srcKnowledgeID == "" || dstKBID == "" || dstKnowledgeID == "" {
+		return nil
+	}
+	rule, err := s.repo.GetDocumentACLRule(ctx, srcKBID, srcKnowledgeID)
+	if err != nil || rule == nil {
+		return err
+	}
+	tenantID := dstTenantID
+	if tenantID == 0 {
+		tenantID = rule.TenantID
+	}
+	cloned := &types.KBDocumentACLRule{
+		ID:                 uuid.NewString(),
+		TenantID:           tenantID,
+		KnowledgeBaseID:    dstKBID,
+		KnowledgeID:        dstKnowledgeID,
+		ACLMode:            rule.ACLMode,
+		AllowedUserIDs:     append(types.StringSliceJSON(nil), rule.AllowedUserIDs...),
+		AllowedDeptIDs:     append(types.Uint64SliceJSON(nil), rule.AllowedDeptIDs...),
+		AllowedExternalIDs: append(types.StringSliceJSON(nil), rule.AllowedExternalIDs...),
+		AllowedRoles:       append(types.StringSliceJSON(nil), rule.AllowedRoles...),
+		SourceProvider:     rule.SourceProvider,
+		ExternalDocID:      rule.ExternalDocID,
+	}
+	return s.repo.UpsertDocumentACLRule(ctx, cloned)
+}
+
+// MoveDocumentACLRule updates kb_document_acl_rules.knowledge_base_id (and tenant_id) when a document moves across KBs.
+func (s *CloudConnectorService) MoveDocumentACLRule(
+	ctx context.Context, srcKBID, knowledgeID string, dstTenantID uint64, dstKBID string,
+) error {
+	if s == nil || s.repo == nil || srcKBID == "" || dstKBID == "" || knowledgeID == "" {
+		return nil
+	}
+	return s.repo.MoveDocumentACLRule(ctx, srcKBID, knowledgeID, dstTenantID, dstKBID)
+}
+
+// IsKnowledgeRestricted reports whether (kbID, knowledgeID) carries a restricted document ACL rule.
+func (s *CloudConnectorService) IsKnowledgeRestricted(ctx context.Context, kbID, knowledgeID string) (bool, error) {
+	if s == nil || s.repo == nil || kbID == "" || knowledgeID == "" {
+		return false, nil
+	}
+	rule, err := s.repo.GetDocumentACLRule(ctx, kbID, knowledgeID)
+	if err != nil {
+		return false, err
+	}
+	return rule != nil && rule.ACLMode == types.DocumentACLModeRestricted, nil
 }
 
 func (s *CloudConnectorService) recordConnectorAudit(

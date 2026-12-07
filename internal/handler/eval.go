@@ -61,12 +61,12 @@ func NewEvalHandler(
 	return &EvalHandler{evalSvc: evalSvc, settingSvc: settingSvc, orgSvc: orgSvc, db: db}
 }
 
-// enabled 读开关。DB 无行时回落默认 false。
+// enabled 读开关。DB 与 ENV 均未配置时默认开启（true），显式 false/0 时关闭。
 func (h *EvalHandler) enabled(ctx context.Context) bool {
 	if h.settingSvc == nil {
 		return false
 	}
-	return h.settingSvc.GetBool(ctx, EvalConsoleSettingKey, EvalConsoleEnv, false)
+	return h.settingSvc.GetBool(ctx, EvalConsoleSettingKey, EvalConsoleEnv, true)
 }
 
 // guard 是五个接口共用的前置判定。
@@ -136,10 +136,8 @@ func (h *EvalHandler) TriggerRun(c *gin.Context) {
 	}
 
 	// 先同步占位（建 running 行），让并发第二次立刻拿到 409；
-	// 真正的跑批在后台协程里完成。
-	h.evalSvc.RunnerFactory = h.RunnerFactory
-	// 任务130/A72：把本批 @kb-dept 解析到的部门库交给跑批做督导放行。
-	// 只放黄金集真正引用的那几个——越权负对照的靶子不在其中。
+	// 真正的跑批在后台协程里完成。RunnerFactory 通过请求参数透传（或容器一次性初始化），
+	// 不在并发 HTTP 请求中直接改写 h.evalSvc.RunnerFactory 字段（消除 -race 数据竞态）。
 	var supervise []string
 	if h.SuperviseKBsFor != nil {
 		supervise = h.SuperviseKBsFor(ctx, tenantID, cases)
@@ -151,6 +149,7 @@ func (h *EvalHandler) TriggerRun(c *gin.Context) {
 		GoldenSet:      golden,
 		Cases:          cases,
 		SuperviseKBIDs: supervise,
+		RunnerFactory:  h.RunnerFactory,
 	})
 	if err != nil {
 		if errors.Is(err, repository.ErrEvalRunAlreadyRunning) {

@@ -139,3 +139,67 @@ func TestRiskyConfirmation_OnDecisionAuditHook(t *testing.T) {
 	require.Len(t, approvedVals, 1)
 	assert.False(t, approvedVals[0], "审计钩子应收到 denied")
 }
+
+func TestRiskyConfirmation_AutoWriteInitialCallRequiresApproval(t *testing.T) {
+	// P0-07: 非 @x-agent 自定义智能体默认 CapAccessLevel("", "") == auto_write；
+	// 开启敏感操作二次确认后，首轮调用（未带 Answered 恢复票据）必须挂起弹确认，不得直接放行！
+	level := types.CapAccessLevel("", "")
+	require.Equal(t, types.AssistantAccessAutoWrite, level)
+
+	ledger := NewRiskyDenialLedger()
+	suspendedPrompt := &types.PromptSuspension{PromptID: "pending-risky-1", Kind: types.AgentPromptKindToolApproval}
+	gate := &resumeGate{decision: approval.Decision{Suspended: suspendedPrompt}}
+	inner := newRiskyTool(ToolShellExec)
+	tool := NewRiskyConfirmedTool(
+		inner,
+		operations.Access{Level: level},
+		gate,
+		RiskCategoryOf(ToolShellExec),
+		ledger,
+		nil,
+	)
+
+	// 1) Attended web chat session: must call RequestBuiltinApproval and suspend!
+	attendedCtx := WithToolExecContext(context.Background(), &ToolExecContext{
+		SessionID:  "s-auto-write",
+		UserID:     "web_user:u1",
+		ToolCallID: "call-init-1",
+		EventBus:   event.NewEventBus(),
+		Mode:       types.RunModeAttended,
+	})
+	res, err := tool.Execute(attendedCtx, json.RawMessage(`{"command":"ls"}`))
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	assert.False(t, res.Success)
+	assert.Equal(t, suspendedPrompt, res.Suspend, "auto_write 下敏感写工具首轮必须挂起等待人工确认")
+	assert.Equal(t, 1, gate.asked, "应调用 RequestBuiltinApproval 发起确认")
+	assert.Empty(t, inner.calls, "未确认前底层敏感工具绝不可执行")
+
+	// 2) Unattended API/IM session: cannot show prompt card, must fail closed without executing inner!
+	unattendedCtx := WithToolExecContext(context.Background(), &ToolExecContext{
+		SessionID:  "s-unattended",
+		UserID:     "web_user:u1",
+		ToolCallID: "call-init-2",
+		EventBus:   event.NewEventBus(),
+		Mode:       types.RunModeUnattended,
+	})
+	resUnattended, err := tool.Execute(unattendedCtx, json.RawMessage(`{"command":"ls"}`))
+	require.NoError(t, err)
+	assert.False(t, resUnattended.Success)
+	assert.Empty(t, inner.calls, "unattended 通道下敏感写工具同样绝不可绕过确认执行")
+
+	// 3) 负对照：普通非敏感 ConfirmedTool（category == ""）在 auto_write 下保持免确认直跑。
+	normalInner := newRiskyTool(ToolWikiWritePage)
+	normalGate := &resumeGate{}
+	normalTool := NewConfirmedTool(
+		normalInner,
+		operations.RiskWrite,
+		operations.Access{Level: types.AssistantAccessAutoWrite},
+		normalGate,
+	)
+	normalRes, err := normalTool.Execute(attendedCtx, json.RawMessage(`{"slug":"concept/demo"}`))
+	require.NoError(t, err)
+	assert.True(t, normalRes.Success)
+	assert.Equal(t, 0, normalGate.asked)
+	assert.Len(t, normalInner.calls, 1)
+}

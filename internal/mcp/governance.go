@@ -179,8 +179,10 @@ func governanceRoleRank(role string) int {
 		return 2
 	case "viewer":
 		return 1
-	default:
+	case "":
 		return 0
+	default:
+		return -1
 	}
 }
 
@@ -229,7 +231,8 @@ func CheckCallerAuthorization(ctx context.Context, svc *types.MCPService) error 
 	}
 
 	if strings.TrimSpace(cfg.MinRole) != "" {
-		if governanceRoleRank(callerRole) < governanceRoleRank(cfg.MinRole) {
+		minRank := governanceRoleRank(cfg.MinRole)
+		if minRank <= 0 || governanceRoleRank(callerRole) < minRank {
 			emitGovernanceAudit(ctx, svc, "mcp.access_denied", types.AuditOutcomeDenied, map[string]any{
 				"reason":      "insufficient_role",
 				"caller_role": callerRole,

@@ -81,6 +81,11 @@ func RequireRole(min types.TenantRole, cfg *config.Config) gin.HandlerFunc {
 			c.Next()
 			return
 		}
+		if min == types.TenantRoleViewer && types.CallerFromContext(ctx).UserID != "" &&
+			c.Request != nil && isTenantOptionalAPI(c.Request.URL.Path, c.Request.Method) {
+			c.Next()
+			return
+		}
 		if IsCrossTenantSuperuser(ctx, cfg) {
 			c.Next()
 			return

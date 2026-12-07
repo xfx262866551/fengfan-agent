@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"fmt"
+	"strings"
+	"sync"
 
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -88,6 +90,52 @@ func (s *knowledgeBaseService) HybridSearchWithRerank(ctx context.Context,
 		topK = params.MatchCount
 	}
 	topK = min(topK, maxRetrievalPoolSize)
+
+	// Task 222 / P1-14: Route HybridSearchWithRerank through ExecuteCorrectiveSearch when Agentic RAG is enabled,
+	// so compound-query decomposition and post-rerank 1-hop sufficiency checks run on reranked results too.
+	if params.EnableAgenticRAG && agenticRAGDepth(ctx) == 0 && strings.TrimSpace(params.QueryText) != "" {
+		innerCtx := withAgenticRAGDepth(ctx, 1)
+		var (
+			metaMu   sync.Mutex
+			lastMeta types.RetrievalMeta
+			hasMeta  bool
+		)
+		fused, _, _, cErr := ExecuteCorrectiveSearch(
+			innerCtx,
+			params.QueryText,
+			topK,
+			defaultSufficiencyScoreFloor,
+			func(subCtx context.Context, subQuery string) ([]*types.SearchResult, error) {
+				subParams := params
+				subParams.EnableAgenticRAG = false
+				subParams.QueryText = subQuery
+				if subQuery != params.QueryText {
+					subParams.QueryEmbedding = nil
+				}
+				subRes, err := s.HybridSearchWithRerank(subCtx, id, subParams)
+				if err != nil {
+					return nil, err
+				}
+				if subRes == nil {
+					return nil, nil
+				}
+				metaMu.Lock()
+				if !hasMeta || subQuery == params.QueryText {
+					lastMeta = subRes.Meta
+					hasMeta = true
+				}
+				metaMu.Unlock()
+				return subRes.Results, nil
+			},
+		)
+		if cErr != nil {
+			return nil, cErr
+		}
+		if lastMeta.Rerank != nil {
+			lastMeta.Rerank.ResultCount = len(fused)
+		}
+		return &types.RetrievalResult{Results: fused, Meta: lastMeta}, nil
+	}
 
 	tenantInfo, _ := types.TenantInfoFromContext(ctx)
 	rc := s.effectiveRetrievalConfig(ctx, tenantInfo)

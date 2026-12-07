@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/agent/tools"
@@ -130,9 +131,48 @@ type agentShareService struct {
 	userRepo              interfaces.UserRepository
 	webSearchProviderRepo interfaces.WebSearchProviderRepository
 	kbRepo                interfaces.KnowledgeBaseRepository
+	tenantRepo            interfaces.TenantRepository
 	// modelService 任务171/A67：共享前判断空模型 ID 的智能体能否在公司/空间
 	// 里解析到默认模型。nil 时跳过该判断（部分装配的测试）。
 	modelService interfaces.ModelService
+}
+
+// AgentShareTenantWirable wires TenantRepository into AgentShareService without anonymous interface assertions.
+type AgentShareTenantWirable interface {
+	WireTenantRepository(repo interfaces.TenantRepository)
+}
+
+func (s *agentShareService) WireTenantRepository(repo interfaces.TenantRepository) {
+	if s != nil {
+		s.tenantRepo = repo
+	}
+}
+
+// WireAgentShareTenantRepository injects TenantRepository so disabled departments cannot serve shared agents.
+func WireAgentShareTenantRepository(svc interfaces.AgentShareService, repo interfaces.TenantRepository) {
+	if w, ok := svc.(AgentShareTenantWirable); ok {
+		w.WireTenantRepository(repo)
+	}
+}
+
+func (s *agentShareService) isSourceTenantDisabled(
+	ctx context.Context, sourceTenantID uint64, cache map[uint64]bool,
+) bool {
+	if s == nil || s.tenantRepo == nil || sourceTenantID == 0 {
+		return false
+	}
+	if cache != nil {
+		if disabled, ok := cache[sourceTenantID]; ok {
+			return disabled
+		}
+	}
+	t, err := s.tenantRepo.GetTenantByID(ctx, sourceTenantID)
+	disabled := err == nil && t != nil &&
+		strings.EqualFold(strings.TrimSpace(t.Status), types.DepartmentStatusDisabled)
+	if cache != nil {
+		cache[sourceTenantID] = disabled
+	}
+	return disabled
 }
 
 // NewAgentShareService creates a new agent share service
@@ -392,8 +432,12 @@ func (s *agentShareService) ListSharedAgents(ctx context.Context, tenantID uint6
 
 	agentInfoMap := make(map[string]*types.SharedAgentInfo)
 	webSearchReadyCache := make(map[string]bool)
+	disabledTenantCache := make(map[uint64]bool)
 	for _, share := range shares {
 		if share.SourceTenantID == tenantID {
+			continue
+		}
+		if s.isSourceTenantDisabled(ctx, share.SourceTenantID, disabledTenantCache) {
 			continue
 		}
 		if share.Agent == nil || isBuiltinAgent(share.Agent) {
@@ -422,6 +466,9 @@ func (s *agentShareService) ListSharedAgents(ctx context.Context, tenantID uint6
 	}
 
 	// Set DisabledByMe from tenant_disabled_shared_agents for current tenant
+	if s.disabledRepo == nil {
+		return result, nil
+	}
 	disabledList, err := s.disabledRepo.ListByTenantID(ctx, tenantID)
 	if err != nil {
 		return result, nil
@@ -458,8 +505,12 @@ func (s *agentShareService) ListSharedAgentsInOrganization(ctx context.Context, 
 
 	result := make([]*types.OrganizationSharedAgentItem, 0, len(shares))
 	webSearchReadyCache := make(map[string]bool)
+	disabledTenantCache := make(map[uint64]bool)
 	for _, share := range shares {
 		if share.Agent == nil || (share.SourceTenantID != tenantID && isBuiltinAgent(share.Agent)) {
+			continue
+		}
+		if share.SourceTenantID != tenantID && s.isSourceTenantDisabled(ctx, share.SourceTenantID, disabledTenantCache) {
 			continue
 		}
 
@@ -522,11 +573,15 @@ func (s *agentShareService) ListSharedAgentsInOrganizations(ctx context.Context,
 		}
 	}
 	webSearchReadyCache := make(map[string]bool)
+	disabledTenantCache := make(map[uint64]bool)
 	for orgID, list := range byOrg {
 		tm := members[orgID]
 		result := make([]*types.OrganizationSharedAgentItem, 0, len(list))
 		for _, share := range list {
 			if share.Agent == nil || (share.SourceTenantID != tenantID && isBuiltinAgent(share.Agent)) {
+				continue
+			}
+			if share.SourceTenantID != tenantID && s.isSourceTenantDisabled(ctx, share.SourceTenantID, disabledTenantCache) {
 				continue
 			}
 			effective := types.MinOrgRole(share.Permission, tm.Role)
@@ -590,6 +645,9 @@ func (s *agentShareService) GetSharedAgentForTenant(
 			}
 			return nil, err
 		}
+		if s.isSourceTenantDisabled(ctx, share.SourceTenantID, nil) {
+			return nil, ErrAgentSharePermission
+		}
 		agent, err := s.agentRepo.GetAgentByID(ctx, agentID, share.SourceTenantID)
 		if err != nil || agent == nil || isBuiltinAgent(agent) {
 			return nil, ErrAgentNotFoundForShare
@@ -604,6 +662,9 @@ func (s *agentShareService) GetSharedAgentForTenant(
 			return nil, ErrAgentSharePermission
 		}
 		return nil, err
+	}
+	if s.isSourceTenantDisabled(ctx, share.SourceTenantID, nil) {
+		return nil, ErrAgentSharePermission
 	}
 	agent, err := s.agentRepo.GetAgentByID(ctx, agentID, share.SourceTenantID)
 	if err != nil {

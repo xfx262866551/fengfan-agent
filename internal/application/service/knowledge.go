@@ -724,6 +724,41 @@ func WireKnowledgeServiceDocumentACL(svc interfaces.KnowledgeService, checker Do
 	}
 }
 
+func (s *knowledgeService) cloneDocumentACLRule(
+	ctx context.Context, srcKBID, srcKnowledgeID string, dstTenantID uint64, dstKBID, dstKnowledgeID string,
+) error {
+	if s == nil || s.docACLChecker == nil {
+		return nil
+	}
+	if tr, ok := s.docACLChecker.(DocumentACLRuleTransfer); ok && tr != nil {
+		return tr.CloneDocumentACLRule(ctx, srcKBID, srcKnowledgeID, dstTenantID, dstKBID, dstKnowledgeID)
+	}
+	return nil
+}
+
+func (s *knowledgeService) moveDocumentACLRule(
+	ctx context.Context, srcKBID, knowledgeID string, dstTenantID uint64, dstKBID string,
+) error {
+	if s == nil || s.docACLChecker == nil {
+		return nil
+	}
+	if tr, ok := s.docACLChecker.(DocumentACLRuleTransfer); ok && tr != nil {
+		return tr.MoveDocumentACLRule(ctx, srcKBID, knowledgeID, dstTenantID, dstKBID)
+	}
+	return nil
+}
+
+func (s *knowledgeService) isKnowledgeRestrictedByACL(ctx context.Context, kbID, knowledgeID string) bool {
+	if s == nil || s.docACLChecker == nil || kbID == "" || knowledgeID == "" {
+		return false
+	}
+	if tr, ok := s.docACLChecker.(DocumentACLRuleTransfer); ok && tr != nil {
+		restricted, err := tr.IsKnowledgeRestricted(ctx, kbID, knowledgeID)
+		return err != nil || restricted
+	}
+	return false
+}
+
 // GetOwningKBCreatorID walks knowledge_id -> kb_id -> KB.CreatorID for
 // the per-KB ownership lookups in handler/rbac_lookups.go (PR 5, #1303).
 // Both fetches are tenant-scoped (GetKnowledgeByID reads tenant from

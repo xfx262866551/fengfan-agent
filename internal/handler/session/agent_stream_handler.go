@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/agent"
 	"github.com/Tencent/WeKnora/internal/agent/skills"
 	agenttools "github.com/Tencent/WeKnora/internal/agent/tools"
 	"github.com/Tencent/WeKnora/internal/application/service"
@@ -68,13 +69,18 @@ type AgentStreamHandler struct {
 	// even when artifactCollector is nil (e.g. deployments without a sandbox).
 	resourceCatalog interfaces.ResourceCatalog
 
+	// systemSettings drives real-time SSE sliding-window output masking.
+	systemSettings interfaces.SystemSettingService
+
 	// State tracking
-	toolApprovals   []types.ToolApprovalRecord
-	knowledgeRefs   []*types.SearchResult
-	finalAnswer     string
-	answerSegments  []*answerSegment     // Per-answer-event-ID accumulation, so superseded preambles can be dropped
-	eventStartTimes map[string]time.Time // Track start time for duration calculation
-	mu              sync.Mutex
+	toolApprovals    []types.ToolApprovalRecord
+	knowledgeRefs    []*types.SearchResult
+	finalAnswer      string
+	answerSegments   []*answerSegment // Per-answer-event-ID accumulation, so superseded preambles can be dropped
+	answerSanitizers map[string]*service.StreamingOutputSanitizer
+	answerSanOrder   []string
+	eventStartTimes  map[string]time.Time // Track start time for duration calculation
+	mu               sync.Mutex
 }
 
 // answerSegment accumulates the streamed content of a single final-answer event
@@ -153,8 +159,59 @@ func NewAgentStreamHandler(
 		checkpointer:       checkpointer,
 		sandboxIDLookup:    sandboxIDLookup,
 		knowledgeRefs:      make([]*types.SearchResult, 0),
+		answerSanitizers:   make(map[string]*service.StreamingOutputSanitizer),
 		eventStartTimes:    make(map[string]time.Time),
 	}
+}
+
+// WithSystemSettings wires SystemSettingService for real-time SSE output guardrails.
+func (h *AgentStreamHandler) WithSystemSettings(settings interfaces.SystemSettingService) *AgentStreamHandler {
+	if h != nil {
+		h.systemSettings = settings
+	}
+	return h
+}
+
+func (h *AgentStreamHandler) outputMaskEnabled() bool {
+	return h != nil && service.IsAgentOutputGuardMaskEnabled(h.ctx, h.systemSettings)
+}
+
+// flushAnswerSanitizersLocked flushes any held trailing runes across active answer event IDs.
+// Caller must hold h.mu.
+func (h *AgentStreamHandler) flushAnswerSanitizersLocked() []interfaces.StreamEvent {
+	if len(h.answerSanitizers) == 0 {
+		return nil
+	}
+	var pending []interfaces.StreamEvent
+	for _, id := range h.answerSanOrder {
+		san, ok := h.answerSanitizers[id]
+		if !ok || san == nil {
+			continue
+		}
+		if tail := san.Flush(); tail != "" {
+			pending = append(pending, interfaces.StreamEvent{
+				ID:        id,
+				Type:      types.ResponseTypeAnswer,
+				Content:   tail,
+				Done:      false,
+				Timestamp: time.Now(),
+				Data:      map[string]interface{}{"event_id": id},
+			})
+		}
+	}
+	clear(h.answerSanitizers)
+	h.answerSanOrder = h.answerSanOrder[:0]
+	return pending
+}
+
+func (h *AgentStreamHandler) handleStopFlush(_ context.Context, _ event.Event) error {
+	h.mu.Lock()
+	flushed := h.flushAnswerSanitizersLocked()
+	h.mu.Unlock()
+	for _, ev := range flushed {
+		_ = h.streamManager.AppendEvent(h.ctx, h.sessionID, h.assistantMessageID, ev)
+	}
+	return nil
 }
 
 // WithResourceCatalog attaches a ResourceCatalog to bind delegated and built-in
@@ -190,6 +247,7 @@ func (h *AgentStreamHandler) Subscribe() {
 	h.eventBus.On(event.EventMCPOAuthResolved, h.handleMCPOAuthResolved)
 	h.eventBus.On(event.EventAgentPromptRequired, h.handleAgentPromptEvent)
 	h.eventBus.On(event.EventAgentPromptResolved, h.handleAgentPromptEvent)
+	h.eventBus.On(event.EventStop, h.handleStopFlush)
 }
 
 // handleAgentPromptEvent forwards generic prompt events to the SSE stream.
@@ -224,6 +282,10 @@ func (h *AgentStreamHandler) handleProgress(ctx context.Context, evt event.Event
 	// Progress reusing an answer's ID retracts text already streamed as answer.
 	h.mu.Lock()
 	h.supersedeAnswerSegments(func(seg *answerSegment) bool { return seg.id == evt.ID })
+	if san, ok := h.answerSanitizers[evt.ID]; ok && san != nil {
+		san.Reset()
+		delete(h.answerSanitizers, evt.ID)
+	}
 	h.mu.Unlock()
 	return h.streamManager.AppendEvent(ctx, h.sessionID, h.assistantMessageID, interfaces.StreamEvent{
 		ID: evt.ID, Type: types.ResponseTypeProgress, Content: data.Content, Done: true, Timestamp: time.Now(),
@@ -297,6 +359,13 @@ func (h *AgentStreamHandler) handleToolCall(ctx context.Context, evt event.Event
 	// event if the turn goes on.
 	if !agenttools.IsPageButtonTool(data.ToolName) {
 		h.supersedeAnswerSegments(func(*answerSegment) bool { return true })
+		for _, san := range h.answerSanitizers {
+			if san != nil {
+				san.Reset()
+			}
+		}
+		clear(h.answerSanitizers)
+		h.answerSanOrder = h.answerSanOrder[:0]
 	}
 	h.mu.Unlock()
 
@@ -755,13 +824,50 @@ func (h *AgentStreamHandler) handleFinalAnswer(ctx context.Context, evt event.Ev
 	if data.Truncated {
 		metadata["truncated"] = true
 	}
+
+	streamChunk := data.Content
+	skipEmit := false
+	if h.outputMaskEnabled() {
+		if data.Replace {
+			if old, ok := h.answerSanitizers[evt.ID]; ok && old != nil {
+				old.Reset()
+				delete(h.answerSanitizers, evt.ID)
+			}
+			if data.Done {
+				streamChunk = agent.MaskSensitiveOutput(data.Content)
+			} else {
+				san := service.NewStreamingOutputSanitizer(true)
+				h.answerSanitizers[evt.ID] = san
+				h.answerSanOrder = append(h.answerSanOrder, evt.ID)
+				streamChunk = san.Push(data.Content)
+			}
+		} else {
+			san, ok := h.answerSanitizers[evt.ID]
+			if !ok || san == nil {
+				san = service.NewStreamingOutputSanitizer(true)
+				h.answerSanitizers[evt.ID] = san
+				h.answerSanOrder = append(h.answerSanOrder, evt.ID)
+			}
+			streamChunk = san.Push(data.Content)
+			if data.Done {
+				streamChunk += san.Flush()
+				delete(h.answerSanitizers, evt.ID)
+			} else if streamChunk == "" && !data.Truncated && !data.IsFallback {
+				skipEmit = true
+			}
+		}
+	}
 	h.mu.Unlock()
+
+	if skipEmit {
+		return nil
+	}
 
 	// Append this chunk to stream (frontend will accumulate by event ID)
 	if err := h.streamManager.AppendEvent(h.ctx, h.sessionID, h.assistantMessageID, interfaces.StreamEvent{
 		ID:        evt.ID,
 		Type:      types.ResponseTypeAnswer,
-		Content:   data.Content, // Just this chunk
+		Content:   streamChunk,
 		Done:      data.Done,
 		Timestamp: time.Now(),
 		Data:      metadata,
@@ -798,6 +904,13 @@ func (h *AgentStreamHandler) handleError(ctx context.Context, evt event.Event) e
 	data, ok := evt.Data.(event.ErrorData)
 	if !ok {
 		return nil
+	}
+
+	h.mu.Lock()
+	flushed := h.flushAnswerSanitizersLocked()
+	h.mu.Unlock()
+	for _, ev := range flushed {
+		_ = h.streamManager.AppendEvent(h.ctx, h.sessionID, h.assistantMessageID, ev)
 	}
 
 	// Build error metadata
@@ -885,6 +998,12 @@ func (h *AgentStreamHandler) handleComplete(ctx context.Context, evt event.Event
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
+
+	for _, ev := range h.flushAnswerSanitizersLocked() {
+		if err := h.streamManager.AppendEvent(h.ctx, h.sessionID, h.assistantMessageID, ev); err != nil {
+			logger.GetLogger(h.ctx).Errorf("Append flushed answer tail failed: %v", err)
+		}
+	}
 
 	suspended, _ := data.Suspended.(*types.PromptSuspension)
 	h.suspension = suspended
@@ -1052,10 +1171,14 @@ func (h *AgentStreamHandler) handleComplete(ctx context.Context, evt event.Event
 			len(data.FinalAnswer), data.TotalSteps, data.TotalDurationMs,
 		)
 		fallbackID := fmt.Sprintf("answer-fallback-%d", time.Now().UnixMilli())
+		fallbackContent := data.FinalAnswer
+		if h.outputMaskEnabled() {
+			fallbackContent = agent.MaskSensitiveOutput(fallbackContent)
+		}
 		if err := h.streamManager.AppendEvent(h.ctx, h.sessionID, h.assistantMessageID, interfaces.StreamEvent{
 			ID:        fallbackID,
 			Type:      types.ResponseTypeAnswer,
-			Content:   data.FinalAnswer,
+			Content:   fallbackContent,
 			Done:      false,
 			Timestamp: time.Now(),
 			Data: map[string]interface{}{
@@ -1083,10 +1206,14 @@ func (h *AgentStreamHandler) handleComplete(ctx context.Context, evt event.Event
 	// Prepare completion metadata. Publishing must wait for the caller to save
 	// Content/AgentSteps/Artifacts: message-scoped file requests authorize against
 	// that persisted output as soon as the client receives this event.
+	finalContent := h.assistantMessage.Content
+	if h.outputMaskEnabled() && finalContent != "" {
+		finalContent = agent.MaskSensitiveOutput(finalContent)
+	}
 	completeData := map[string]interface{}{
 		"total_steps":       data.TotalSteps,
 		"total_duration_ms": data.TotalDurationMs,
-		"final_content":     h.assistantMessage.Content,
+		"final_content":     finalContent,
 	}
 	// Attach the freshly-collected artifacts so the frontend can render the
 	// download button without waiting for a page refresh. We strip the
@@ -1131,6 +1258,9 @@ func (h *AgentStreamHandler) publishCompletion(ctx context.Context) error {
 	defer h.mu.Unlock()
 	if h.completionEvent == nil {
 		return nil
+	}
+	if h.completionEvent.Data != nil && h.assistantMessage != nil {
+		h.completionEvent.Data["final_content"] = h.assistantMessage.Content
 	}
 	if s := h.suspension; s != nil {
 		if err := h.streamManager.AppendEvent(ctx, h.sessionID, h.assistantMessageID, interfaces.StreamEvent{

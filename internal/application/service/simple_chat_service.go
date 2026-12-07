@@ -9,7 +9,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/Tencent/WeKnora/internal/agent"
 	"github.com/Tencent/WeKnora/internal/event"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/models/chat"
@@ -65,14 +64,15 @@ func openAIConversationKeyFromContext(ctx context.Context) string {
 // SimpleChatService bridges S3 OpenAI-compatible /v1/chat/completions requests
 // into the real AgentQA / KnowledgeQA execution pipeline with full streaming support.
 type SimpleChatService struct {
-	sessionSvc      interfaces.SessionService
-	messageSvc      interfaces.MessageService
-	agentSvc        interfaces.CustomAgentService
-	tenantSvc       interfaces.TenantService
-	modelSvc        interfaces.ModelService
-	systemSettings  interfaces.SystemSettingService
-	auditSvc        interfaces.AuditLogService
-	testChatFactory func(ctx context.Context, modelID string) (chat.Chat, error)
+	sessionSvc       interfaces.SessionService
+	messageSvc       interfaces.MessageService
+	agentSvc         interfaces.CustomAgentService
+	tenantSvc        interfaces.TenantService
+	modelSvc         interfaces.ModelService
+	promptVersionSvc *AgentPromptVersionService
+	systemSettings   interfaces.SystemSettingService
+	auditSvc         interfaces.AuditLogService
+	testChatFactory  func(ctx context.Context, modelID string) (chat.Chat, error)
 }
 
 // NewSimpleChatService constructs the real S3 chat bridge service.
@@ -109,6 +109,23 @@ func (s *SimpleChatService) WithModelService(modelSvc interfaces.ModelService) *
 	return s
 }
 
+// WithPromptVersionService wires S4 prompt versioning and A/B resolution into direct tool-calling chat.
+func (s *SimpleChatService) WithPromptVersionService(pvs *AgentPromptVersionService) *SimpleChatService {
+	if s != nil {
+		s.promptVersionSvc = pvs
+	}
+	return s
+}
+
+func messagesContainToolProtocol(messages []types.OpenAIChatMessage) bool {
+	for _, m := range messages {
+		if strings.EqualFold(strings.TrimSpace(m.Role), "tool") || len(m.ToolCalls) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // SetChatFactoryForTest injects a deterministic chat.Chat factory in unit tests.
 func (s *SimpleChatService) SetChatFactoryForTest(fn func(ctx context.Context, modelID string) (chat.Chat, error)) {
 	if s != nil {
@@ -138,7 +155,7 @@ func (s *SimpleChatService) ExecuteChat(
 	}
 
 	chatOpts, hasChatOpts := OpenAIChatOptionsFromContext(ctx)
-	if hasChatOpts && len(chatOpts.Tools) > 0 && chatOpts.ToolChoice != "none" {
+	if (hasChatOpts && len(chatOpts.Tools) > 0 && chatOpts.ToolChoice != "none") || messagesContainToolProtocol(messages) {
 		return s.executeDirectToolChat(ctx, tenantID, agentDef, messages, chatOpts, onDelta)
 	}
 
@@ -219,17 +236,31 @@ func (s *SimpleChatService) ExecuteChat(
 		})
 	}
 
-	maskStreamChunks := readGuardrailBool(ctx, s.systemSettings, "enterprise.agent_output_guard", "ENTERPRISE_AGENT_OUTPUT_GUARD", false) &&
-		readGuardrailString(ctx, s.systemSettings, "enterprise.agent_output_guard_mode", "ENTERPRISE_AGENT_OUTPUT_GUARD_MODE", "record") == "mask"
+	maskStreamChunks := IsAgentOutputGuardMaskEnabled(ctx, s.systemSettings)
+	streamSanitizer := NewStreamingOutputSanitizer(maskStreamChunks)
+	var emitMu sync.Mutex
 
 	emitChunk := func(chunk string) {
 		if onDelta == nil || chunk == "" {
 			return
 		}
-		if maskStreamChunks {
-			chunk = agent.MaskSensitiveOutput(chunk)
+		emitMu.Lock()
+		safe := streamSanitizer.Push(chunk)
+		emitMu.Unlock()
+		if safe != "" {
+			onDelta(safe)
 		}
-		onDelta(chunk)
+	}
+	flushStreamChunks := func() {
+		if onDelta == nil {
+			return
+		}
+		emitMu.Lock()
+		tail := streamSanitizer.Flush()
+		emitMu.Unlock()
+		if tail != "" {
+			onDelta(tail)
+		}
 	}
 
 	bus := event.NewEventBus()
@@ -371,6 +402,7 @@ func (s *SimpleChatService) ExecuteChat(
 	}
 	capturedUsage := usage
 	mu.Unlock()
+	flushStreamChunks()
 
 	// P0-6: Apply Phase 1c output review/masking before persisting and returning.
 	finalText, _ = ApplyAgentOutputGuardrail(ctx, s.systemSettings, s.auditSvc, finalText, createdSession.ID, assistantMsgID)
@@ -604,8 +636,26 @@ func (s *SimpleChatService) executeDirectToolChat(
 		return nil, err
 	}
 
+	sysPrompt := strings.TrimSpace(agentDef.Config.SystemPrompt)
+	if s.promptVersionSvc != nil {
+		bucketKey := uuid.NewString()
+		if convKey := openAIConversationKeyFromContext(ctx); convKey != "" {
+			callerSubject := types.CallerFromContext(ctx).UserID
+			if scope, isKey := types.TenantAPIKeyScopeFromContext(ctx); isKey {
+				callerSubject = fmt.Sprintf("key:%d", scope.KeyID)
+			}
+			seed := fmt.Sprintf("s3:%d:%s:%s:%s", tenantID, callerSubject, agentDef.ID, convKey)
+			bucketKey = uuid.NewSHA1(uuid.NameSpaceOID, []byte(seed)).String()
+		}
+		if resolved, _, _, pvErr := s.promptVersionSvc.ResolvePromptForSession(
+			ctx, agentDef.TenantID, agentDef.ID, bucketKey,
+		); pvErr == nil && strings.TrimSpace(resolved) != "" {
+			sysPrompt = strings.TrimSpace(resolved)
+		}
+	}
+
 	chatMsgs := make([]chat.Message, 0, len(messages)+1)
-	if sysPrompt := strings.TrimSpace(agentDef.Config.SystemPrompt); sysPrompt != "" {
+	if sysPrompt != "" {
 		chatMsgs = append(chatMsgs, chat.Message{
 			Role:    "system",
 			Content: sysPrompt,
@@ -664,28 +714,33 @@ func (s *SimpleChatService) executeDirectToolChat(
 	}
 
 	apiTools := make([]chat.Tool, 0, len(opts.Tools))
-	for _, t := range opts.Tools {
-		params := t.Function.Parameters
-		if len(params) == 0 {
-			params = []byte(`{"type":"object","properties":{}}`)
+	if opts.ToolChoice != "none" {
+		for _, t := range opts.Tools {
+			params := t.Function.Parameters
+			if len(params) == 0 {
+				params = []byte(`{"type":"object","properties":{}}`)
+			}
+			apiTools = append(apiTools, chat.Tool{
+				Type: "function",
+				Function: chat.FunctionDef{
+					Name:        t.Function.Name,
+					Description: t.Function.Description,
+					Parameters:  params,
+				},
+			})
 		}
-		apiTools = append(apiTools, chat.Tool{
-			Type: "function",
-			Function: chat.FunctionDef{
-				Name:        t.Function.Name,
-				Description: t.Function.Description,
-				Parameters:  params,
-			},
-		})
+	}
+	effToolChoice := opts.ToolChoice
+	if len(apiTools) == 0 && effToolChoice == "none" {
+		effToolChoice = ""
 	}
 	modelOpts := &chat.ChatOptions{
 		Temperature: agentDef.Config.Temperature,
 		Tools:       apiTools,
-		ToolChoice:  opts.ToolChoice,
+		ToolChoice:  effToolChoice,
 	}
 
-	maskStreamChunks := readGuardrailBool(ctx, s.systemSettings, "enterprise.agent_output_guard", "ENTERPRISE_AGENT_OUTPUT_GUARD", false) &&
-		readGuardrailString(ctx, s.systemSettings, "enterprise.agent_output_guard_mode", "ENTERPRISE_AGENT_OUTPUT_GUARD_MODE", "record") == "mask"
+	maskStreamChunks := IsAgentOutputGuardMaskEnabled(ctx, s.systemSettings)
 
 	convertLLMToolCalls := func(src []types.LLMToolCall) []types.OpenAIToolCall {
 		if len(src) == 0 {
@@ -698,17 +753,13 @@ func (s *SimpleChatService) executeDirectToolChat(
 			if tType == "" {
 				tType = "function"
 			}
-			argsStr := tc.Function.Arguments
-			if maskStreamChunks && argsStr != "" {
-				argsStr = agent.MaskSensitiveOutput(argsStr)
-			}
 			out[i] = types.OpenAIToolCall{
 				Index: &idx,
 				ID:    tc.ID,
 				Type:  tType,
 				Function: types.OpenAIToolCallFunction{
 					Name:      tc.Function.Name,
-					Arguments: argsStr,
+					Arguments: tc.Function.Arguments,
 				},
 			}
 		}
@@ -731,31 +782,39 @@ func (s *SimpleChatService) executeDirectToolChat(
 			return nil, sErr
 		}
 		var (
-			ansBuilder strings.Builder
-			accByIndex = make(map[int]types.OpenAIToolCall)
-			orderedIdx []int
-			lastUsage  *types.TokenUsage
-			finishRsn  string
+			ansBuilder    strings.Builder
+			ansSanitizer  = NewStreamingOutputSanitizer(maskStreamChunks)
+			accByIndex    = make(map[int]types.OpenAIToolCall)
+			argSanByIndex = make(map[int]*StreamingOutputSanitizer)
+			orderedIdx    []int
+			lastUsage     *types.TokenUsage
+			finishRsn     string
 		)
 		for evt := range streamCh {
 			if evt.Content != "" && evt.ResponseType == types.ResponseTypeAnswer {
 				ansBuilder.WriteString(evt.Content)
-				chunk := evt.Content
-				if maskStreamChunks {
-					chunk = agent.MaskSensitiveOutput(chunk)
+				if safe := ansSanitizer.Push(evt.Content); safe != "" {
+					onDelta(safe)
 				}
-				onDelta(chunk)
 			}
 			if len(evt.ToolCalls) > 0 {
 				converted := convertLLMToolCalls(evt.ToolCalls)
+				emittedDeltas := make([]types.OpenAIToolCall, 0, len(converted))
 				for _, tc := range converted {
 					idx := 0
 					if tc.Index != nil {
 						idx = *tc.Index
 					}
+					san, hasSan := argSanByIndex[idx]
+					if !hasSan {
+						san = NewStreamingOutputSanitizer(maskStreamChunks)
+						argSanByIndex[idx] = san
+					}
 					existing, ok := accByIndex[idx]
+					var rawArgDelta string
 					if !ok {
 						orderedIdx = append(orderedIdx, idx)
+						rawArgDelta = tc.Function.Arguments
 						accByIndex[idx] = tc
 					} else {
 						if tc.ID != "" {
@@ -766,17 +825,33 @@ func (s *SimpleChatService) executeDirectToolChat(
 						}
 						if tc.Function.Arguments != "" {
 							// StreamResponse from assembleStream may carry full assembled arguments or delta; avoid double-prefixing identical full JSON.
-							if strings.HasPrefix(tc.Function.Arguments, existing.Function.Arguments) {
+							if existing.Function.Arguments != "" && strings.HasPrefix(tc.Function.Arguments, existing.Function.Arguments) {
+								rawArgDelta = tc.Function.Arguments[len(existing.Function.Arguments):]
 								existing.Function.Arguments = tc.Function.Arguments
 							} else {
+								rawArgDelta = tc.Function.Arguments
 								existing.Function.Arguments += tc.Function.Arguments
 							}
 						}
 						accByIndex[idx] = existing
 					}
+					safeArgDelta := san.Push(rawArgDelta)
+					if !ok || tc.ID != "" || tc.Function.Name != "" || safeArgDelta != "" {
+						idxCopy := idx
+						deltaCall := types.OpenAIToolCall{
+							Index: &idxCopy,
+							ID:    tc.ID,
+							Type:  tc.Type,
+							Function: types.OpenAIToolCallFunction{
+								Name:      tc.Function.Name,
+								Arguments: safeArgDelta,
+							},
+						}
+						emittedDeltas = append(emittedDeltas, deltaCall)
+					}
 				}
-				if opts.OnToolCallsDelta != nil {
-					opts.OnToolCallsDelta(converted)
+				if opts.OnToolCallsDelta != nil && len(emittedDeltas) > 0 {
+					opts.OnToolCallsDelta(emittedDeltas)
 				}
 			}
 			if evt.Usage != nil {
@@ -785,6 +860,33 @@ func (s *SimpleChatService) executeDirectToolChat(
 			}
 			if evt.FinishReason != "" {
 				finishRsn = evt.FinishReason
+			}
+		}
+		if tail := ansSanitizer.Flush(); tail != "" {
+			onDelta(tail)
+		}
+		if opts.OnToolCallsDelta != nil {
+			var flushedCalls []types.OpenAIToolCall
+			for _, idx := range orderedIdx {
+				if san := argSanByIndex[idx]; san != nil {
+					if tail := san.Flush(); tail != "" {
+						idxCopy := idx
+						tType := accByIndex[idx].Type
+						if tType == "" {
+							tType = "function"
+						}
+						flushedCalls = append(flushedCalls, types.OpenAIToolCall{
+							Index: &idxCopy,
+							Type:  tType,
+							Function: types.OpenAIToolCallFunction{
+								Arguments: tail,
+							},
+						})
+					}
+				}
+			}
+			if len(flushedCalls) > 0 {
+				opts.OnToolCallsDelta(flushedCalls)
 			}
 		}
 		finalCalls := make([]types.OpenAIToolCall, 0, len(orderedIdx))

@@ -2035,11 +2035,7 @@ func (s *agentService) applyToolWhitelist(
 		"enterprise.agent_tool_whitelist", "ENTERPRISE_AGENT_TOOL_WHITELIST", false) {
 		return
 	}
-	mode := s.settings.GetString(ctx,
-		"enterprise.agent_tool_whitelist_mode", "ENTERPRISE_AGENT_TOOL_WHITELIST_MODE", "record")
-	if mode != "enforce" {
-		mode = "record"
-	}
+	mode := ResolveAgentToolWhitelistMode(ctx, s.settings)
 	present := registry.ListTools()
 	wouldBlock := tools.WouldBlockSensitiveTools(present, config.AllowedTools)
 	if len(wouldBlock) == 0 {

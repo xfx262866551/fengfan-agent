@@ -47,6 +47,18 @@ type EvalRunRequest struct {
 	// （任务130/A72）。由装配层在解析 @kb-dept 后填入——只包含黄金集
 	// 真正引用的部门库，所以越权负对照的靶子不会被顺带变成可读目标。
 	SuperviseKBIDs []string
+	// RunnerFactory 可由调用方按次传入（如 EvalHandler），未设置时使用 EvalService.RunnerFactory，
+	// 消除请求级并发覆写 EvalService 结构体字段产生的竞态（任务222/P2-01）。
+	RunnerFactory func(ctx context.Context, tenantID uint64) (*EvalRunner, error)
+}
+
+func (s *EvalService) resolveRunnerFactory(
+	req EvalRunRequest,
+) func(ctx context.Context, tenantID uint64) (*EvalRunner, error) {
+	if req.RunnerFactory != nil {
+		return req.RunnerFactory
+	}
+	return s.RunnerFactory
 }
 
 // superviseContext 把本批的督导白名单放进上下文（任务130/A72）。
@@ -97,7 +109,12 @@ func (s *EvalService) execute(ctx context.Context, run *types.EvalRun, req EvalR
 			s.finishFailed(ctx, run, fmt.Sprintf("panic: %v", r))
 		}
 	}()
-	runner, err := s.RunnerFactory(ctx, req.TenantID)
+	factory := s.resolveRunnerFactory(req)
+	if factory == nil {
+		s.finishFailed(ctx, run, "build runner: runner factory not configured")
+		return
+	}
+	runner, err := factory(ctx, req.TenantID)
 	if err != nil {
 		s.finishFailed(ctx, run, fmt.Sprintf("build runner: %v", err))
 		return
@@ -149,7 +166,12 @@ func (s *EvalService) RunSync(
 		return nil, nil, err
 	}
 
-	runner, err := s.RunnerFactory(ctx, req.TenantID)
+	factory := s.resolveRunnerFactory(req)
+	if factory == nil {
+		s.finishFailed(ctx, run, "build runner: runner factory not configured")
+		return run, nil, errors.New("eval: runner factory not configured")
+	}
+	runner, err := factory(ctx, req.TenantID)
 	if err != nil {
 		s.finishFailed(ctx, run, fmt.Sprintf("build runner: %v", err))
 		return run, nil, err

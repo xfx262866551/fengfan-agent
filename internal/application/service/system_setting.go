@@ -149,12 +149,12 @@ var registry = map[string]settingSpec{
 	"enterprise.graph_hybrid_retrieval": {
 		Type:     "bool",
 		EnvName:  "ENTERPRISE_GRAPH_HYBRID_RETRIEVAL",
-		Default:  false,
+		Default:  true,
 		Category: "retrieval",
 		Description: "企业实体别名归一 + 图谱混合检索（任务176/A87、PRD 7.2-64、design D1）。开启后：" +
 			"混合检索会按当前用户 SearchTargets 交集加载生效别名词表，对命中别名的查询补充一次" +
 			"标准名召回并按 0.85 权重并入融合结果；补充召回的分块还要过 " +
-			"(tenant_id, kb_id, knowledge_id) 三连校验。默认关闭——关闭时检索行为与既有基线完全一致。" +
+			"(tenant_id, kb_id, knowledge_id) 三连校验。默认开启；显式配置 false/0 时关闭。" +
 			"修改后下一次检索生效。",
 	},
 	"enterprise.org_structure": {
@@ -221,12 +221,11 @@ var registry = map[string]settingSpec{
 	"enterprise.agent_output_guard_mode": {
 		Type:     "string",
 		EnvName:  "ENTERPRISE_AGENT_OUTPUT_GUARD_MODE",
-		Default:  "record",
+		Default:  "mask",
 		Enum:     []string{"record", "mask"},
 		Category: "security",
-		Description: "输出审查动作（A44）。record = 只记审计不拦（上线观察期默认，用于统计误杀率）；" +
-			"mask = 命中片段替换为 [已脱敏:类别] 后照常返回。仅当 enterprise.agent_output_guard 开启时生效。" +
-			"runbook 记录：先 record 跑至少一周，确认误杀率可接受再切 mask。",
+		Description: "输出审查动作（A44 / 任务222收口）。mask = 命中片段替换为 [已脱敏:类别] 后返回（默认）；" +
+			"record = 显式开启观察模式时只记审计不脱敏。仅当 enterprise.agent_output_guard 开启时生效。",
 	},
 	"enterprise.agent_tool_whitelist": {
 		Type:     "bool",
@@ -240,12 +239,12 @@ var registry = map[string]settingSpec{
 	"enterprise.eval_console": {
 		Type:     "bool",
 		EnvName:  "ENTERPRISE_EVAL_CONSOLE",
-		Default:  false,
+		Default:  true,
 		Category: "operations",
 		Description: "评测中台页面与接口（A72 / PRD 7.2-56）。开启后：设置页出现「评测」入口，" +
-			"/api/v1/eval/* 五个接口可用（仅公司管理员）。关闭时这五个接口一律 404（不是 403——" +
+			"/api/v1/eval/* 接口可用（仅公司管理员）。关闭时接口一律 404（不是 403——" +
 			"不暴露存在性），页面入口隐藏。命令行 eval-runner 不受此开关影响，始终可用。" +
-			"默认 false：评测是运维动作，不该默认暴露给所有部署。",
+			"默认 true；显式设置 false/0 时关闭。",
 	},
 	"enterprise.eval_release_gate": {
 		Type:     "bool",
@@ -270,12 +269,12 @@ var registry = map[string]settingSpec{
 	"enterprise.agent_tool_whitelist_mode": {
 		Type:     "string",
 		EnvName:  "ENTERPRISE_AGENT_TOOL_WHITELIST_MODE",
-		Default:  "record",
+		Default:  "enforce",
 		Enum:     []string{"record", "enforce"},
 		Category: "security",
-		Description: "白名单动作（A41）。record = 只记日志与审计 security.agent_tool_whitelist（would_block 清单），" +
-			"现有 agent 功能不变（观察期默认，先看会拦到谁）；enforce = 真正从注册表裁剪未授予的敏感工具。" +
-			"仅当 enterprise.agent_tool_whitelist 开启时生效。runbook：record 观察后再切 enforce。",
+		Description: "白名单动作（A41 / 任务222收口）。enforce = 真正从注册表裁剪未授予的敏感工具（默认）；" +
+			"record = 显式开启观察模式时只记日志与审计 security.agent_tool_whitelist（would_block 清单）。" +
+			"仅当 enterprise.agent_tool_whitelist 开启时生效。",
 	},
 	"enterprise.agent_confirm_risky": {
 		Type:     "bool",

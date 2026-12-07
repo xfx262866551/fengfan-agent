@@ -48,7 +48,7 @@ func WireEntityAliasExpansion(
 	kbs.WithGraphHybridRetrievalGate(func(ctx context.Context) bool {
 		return settings.GetBool(ctx,
 			types.GraphHybridRetrievalSettingKey,
-			types.GraphHybridRetrievalEnvName, false)
+			types.GraphHybridRetrievalEnvName, true)
 	})
 }
 

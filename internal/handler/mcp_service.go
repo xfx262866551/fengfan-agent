@@ -196,6 +196,11 @@ func (h *MCPServiceHandler) CreateMCPService(c *gin.Context) {
 		c.Error(errors.NewBadRequestError(err.Error()))
 		return
 	}
+	if err := mcpsecurity.ValidateGovernanceConfig(service.GovernanceConfig); err != nil {
+		logger.Warnf(ctx, "Invalid MCP governance configuration on create: %v", err)
+		c.Error(errors.NewBadRequestError(err.Error()))
+		return
+	}
 
 	if err := h.mcpServiceService.CreateMCPService(ctx, &service); err != nil {
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{"service_name": secutils.SanitizeForLog(service.Name)})

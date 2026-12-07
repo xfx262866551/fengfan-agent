@@ -673,6 +673,11 @@ func (s *knowledgeService) cloneFAQKnowledgeBase(
 		handleError(progress, err, "Failed to get source FAQ knowledge")
 		return err
 	}
+	srcKnowledgeList, _, err = s.filterKnowledgeSliceByACL(ctx, srcKnowledgeList)
+	if err != nil {
+		handleError(progress, err, "Failed to evaluate source FAQ ACL")
+		return err
+	}
 	if len(srcKnowledgeList) == 0 {
 		// Source has no FAQ knowledge, nothing to clone
 		progress.Status = types.KBCloneStatusCompleted
@@ -1460,7 +1465,7 @@ func (s *knowledgeService) moveOneKnowledge(
 		// reparse re-ingests through KnowledgePostProcess once the new chunks
 		// land; reuse_vectors keeps the existing chunks and never re-enters that
 		// pipeline, so the target KB has to be told about the document here.
-		if targetKB.IsWikiAutoGenerateEnabled() {
+		if targetKB.IsWikiAutoGenerateEnabled() && !s.isKnowledgeRestrictedByACL(ctx, targetKB.ID, knowledge.ID) {
 			_, err := EnqueueWikiIngest(ctx, s.task, s.taskPendingRepo, tenantID, targetKB.ID, knowledge.ID)
 			return err
 		}
@@ -1489,6 +1494,9 @@ func (s *knowledgeService) moveKnowledgeReuseVectors(
 	}
 
 	if err := access.RequireKBTransfer(ctx, sourceKB, targetKB, access.KBTransferMove); err != nil {
+		return err
+	}
+	if err := s.CheckDocumentACL(ctx, sourceKB.ID, knowledge.ID); err != nil {
 		return err
 	}
 	oldChunks, err := s.transferChunks(ctx, knowledge, sourceKB.ID, targetKB.ID)
@@ -1563,6 +1571,9 @@ func (s *knowledgeService) moveKnowledgeReuseVectors(
 	if err := s.repo.UpdateKnowledgeForTransfer(ctx, &before, knowledge); err != nil {
 		return err
 	}
+	if err := s.moveDocumentACLRule(ctx, sourceKB.ID, knowledge.ID, targetKB.TenantID, targetKB.ID); err != nil {
+		return fmt.Errorf("failed to move document ACL rule: %w", err)
+	}
 
 	return nil
 }
@@ -1574,6 +1585,9 @@ func (s *knowledgeService) moveKnowledgeReparse(
 	sourceKB, targetKB *types.KnowledgeBase,
 ) error {
 	if err := access.RequireKBTransfer(ctx, sourceKB, targetKB, access.KBTransferMove); err != nil {
+		return err
+	}
+	if err := s.CheckDocumentACL(ctx, sourceKB.ID, knowledge.ID); err != nil {
 		return err
 	}
 	before := *knowledge
@@ -1603,6 +1617,9 @@ func (s *knowledgeService) moveKnowledgeReparse(
 	}
 	if err := s.repo.UpdateKnowledgeForTransfer(ctx, &before, knowledge); err != nil {
 		return err
+	}
+	if err := s.moveDocumentACLRule(ctx, sourceKB.ID, knowledge.ID, targetKB.TenantID, targetKB.ID); err != nil {
+		return fmt.Errorf("failed to move document ACL rule: %w", err)
 	}
 	if err := s.cleanupMovedSourceWiki(ctx, knowledge, sourceKB, targetKB); err != nil {
 		return err

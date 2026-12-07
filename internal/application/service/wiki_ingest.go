@@ -3088,6 +3088,14 @@ func (s *wikiIngestService) isKnowledgeGone(ctx context.Context, kbID, knowledge
 	case types.ParseStatusDeleting, types.ParseStatusCancelled:
 		return true, nil
 	}
+	// Task 222 / P0-04: restricted documents must never be distilled into KB-wide shared Wiki pages.
+	restricted, aclErr := isWikiKnowledgeRestricted(ctx, s.wikiService, kbID, knowledgeID)
+	if aclErr != nil {
+		return false, fmt.Errorf("wiki ingest: check document ACL %s: %w", knowledgeID, aclErr)
+	}
+	if restricted {
+		return true, nil
+	}
 	return false, nil
 }
 

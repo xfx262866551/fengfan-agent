@@ -18,6 +18,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/agent"
 	"github.com/Tencent/WeKnora/internal/application/access"
+	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/event"
 	"github.com/Tencent/WeKnora/internal/infrastructure/docparser"
@@ -1326,8 +1327,7 @@ func (h *Handler) applyOutputGuard(ctx context.Context, msg *types.Message) {
 	if len(findings) == 0 {
 		return
 	}
-	mode := h.systemSettings.GetString(ctx,
-		"enterprise.agent_output_guard_mode", "ENTERPRISE_AGENT_OUTPUT_GUARD_MODE", "record")
+	mode := service.ResolveAgentOutputGuardMode(ctx, h.systemSettings)
 	kindCount := map[string]int{}
 	hits := make([]map[string]string, 0, len(findings))
 	for _, f := range findings {
@@ -1586,6 +1586,23 @@ func (h *Handler) executeQA(reqCtx *qaRequestContext, mode qaMode, generateTitle
 	if !allowed {
 		return
 	}
+	// Task 222 / P1-16: Pair FinOps inflight reservation with idempotent sync.Once release so
+	// session-lock conflicts, rewind rejections, or zero-hit/no-LLM turns never leak 4000 tokens.
+	var (
+		budgetDec         = types.BudgetDecisionFromContext(ctx)
+		budgetReleaseOnce sync.Once
+		asyncStarted      bool
+	)
+	releaseBudget := func() {
+		if budgetDec != nil {
+			budgetReleaseOnce.Do(budgetDec.ReleaseInflight)
+		}
+	}
+	defer func() {
+		if !asyncStarted {
+			releaseBudget()
+		}
+	}()
 
 	// Persist the input-bar state used for this request so reopening the
 	// session can rehydrate agent / model / KB / web-search / MCP selections.
@@ -1731,9 +1748,11 @@ func (h *Handler) executeQA(reqCtx *qaRequestContext, mode qaMode, generateTitle
 	}
 
 	// Execute QA asynchronously
+	asyncStarted = true
 	asyncDone := make(chan struct{})
 	go func() {
 		defer close(asyncDone)
+		defer releaseBudget()
 		// 任务20/A10：问答回合审计。
 		// 放在这里而不是 chat pipeline 插件里，是因为回合可能在模型调用之前
 		// 就失败（未配置聊天模型、参数非法、并发拒绝），那些同样要留痕，
@@ -2291,6 +2310,9 @@ func (h *Handler) partitionReadyAttachments(ctx context.Context, tenantID uint64
 // Pure UI memo — failures are logged but never bubble up; the caller runs
 // this in a goroutine and is safe to discard the returned context.
 func (h *Handler) persistLastRequestState(parentCtx context.Context, reqCtx *qaRequestContext, mode qaMode) {
+	if h == nil || h.sessionService == nil || reqCtx == nil {
+		return
+	}
 	// Detach from the HTTP request lifetime: this write must survive both
 	// SSE disconnects and the parent gin context being released after the
 	// handler returns.

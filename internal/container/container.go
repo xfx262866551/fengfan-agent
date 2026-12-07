@@ -734,8 +734,14 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(handler.NewDocumentWorkflowHandler))
 	// 任务116/A67①②：submit_document_workflow 工具接到 agent（服务为 nil
 	// 或功能未注入时工具不注册）。
-	must(container.Invoke(func(svc interfaces.AgentService, dw service.DocumentWorkflowService) {
+	must(container.Invoke(func(
+		svc interfaces.AgentService,
+		dw service.DocumentWorkflowService,
+		dwWiring service.DocWorkflowWiringTarget,
+		settingSvc interfaces.SystemSettingService,
+	) {
 		service.WireDocumentWorkflows(svc, dw)
+		dwWiring.SetSystemSettings(settingSvc)
 	}))
 	// 营销工具组（阶段2）：提示词增强 + 出图（图像端点走环境变量）。
 	// 品牌规范检索复用 KB 服务的混合检索（窄接口，省得 handler 依赖整个 KB 服务）。
@@ -785,12 +791,14 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		agentSvc interfaces.CustomAgentService,
 		tenantSvc interfaces.TenantService,
 		modelSvc interfaces.ModelService,
+		pvs *service.AgentPromptVersionService,
 		settingSvc interfaces.SystemSettingService,
 		auditSvc interfaces.AuditLogService,
 	) *service.SimpleChatService {
 		scs := service.NewSimpleChatService(sessionSvc, messageSvc, agentSvc, tenantSvc)
 		scs.SetGuardrails(settingSvc, auditSvc)
 		scs.WithModelService(modelSvc)
+		scs.WithPromptVersionService(pvs)
 		return scs
 	}))
 	must(container.Invoke(func(auditSvc interfaces.AuditLogService, redisClient *redis.Client) {
@@ -820,11 +828,16 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		kbSvc interfaces.KnowledgeBaseService,
 		kgSvc interfaces.KnowledgeService,
 		chunkSvc interfaces.ChunkService,
+		wikiSvc interfaces.WikiPageService,
+		shareSvc interfaces.AgentShareService,
+		tenantRepo interfaces.TenantRepository,
 		cloudSvc *service.CloudConnectorService,
 	) {
 		service.WireKnowledgeBaseDocumentACL(kbSvc, cloudSvc)
 		service.WireKnowledgeServiceDocumentACL(kgSvc, cloudSvc)
 		service.WireChunkServiceDocumentACL(chunkSvc, cloudSvc)
+		service.WireWikiPageServiceDocumentACL(wikiSvc, cloudSvc)
+		service.WireAgentShareTenantRepository(shareSvc, tenantRepo)
 	}))
 	must(container.Provide(func(
 		scs *service.SimpleChatService,
@@ -3723,6 +3736,7 @@ func newEvalHandler(
 		}
 		return scanner.BuildRunner(kbs, traceChecker), nil
 	}
+	evalSvc.RunnerFactory = h.RunnerFactory
 	// 任务130/A72：把「本批黄金集 @kb-dept 解析到的部门库」交给跑批做督导放行。
 	// 只放这几个库——越权负对照的靶子（市场部库）不在其中，负对照仍然有效。
 	h.SuperviseKBsFor = func(ctx context.Context, tenantID uint64, cases []service.EvalCase) []string {

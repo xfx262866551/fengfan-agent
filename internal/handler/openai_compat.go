@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/application/repository"
@@ -317,7 +318,7 @@ func (h *OpenAIChatHandler) ChatCompletions(c *gin.Context) {
 			hasTurnInput = true
 			break
 		}
-		if r == "tool" && len(req.Tools) > 0 && strings.TrimSpace(req.Messages[i].ToolCallID) != "" {
+		if r == "tool" && strings.TrimSpace(req.Messages[i].ToolCallID) != "" {
 			hasTurnInput = true
 			break
 		}
@@ -403,6 +404,8 @@ func (h *OpenAIChatHandler) ChatCompletions(c *gin.Context) {
 	})
 }
 
+var openAISSEKeepaliveInterval = 15 * time.Second
+
 func (h *OpenAIChatHandler) handleStreamingCompletion(
 	c *gin.Context,
 	start time.Time,
@@ -416,16 +419,28 @@ func (h *OpenAIChatHandler) handleStreamingCompletion(
 	ctx := c.Request.Context()
 	flusher, _ := c.Writer.(http.Flusher)
 
-	streamStarted := false
+	var (
+		writeMu       sync.Mutex
+		headersSent   bool
+		streamStarted bool
+	)
+	ensureSSEHeadersLocked := func() {
+		if headersSent {
+			return
+		}
+		c.Header("Content-Type", "text/event-stream; charset=utf-8")
+		c.Header("Cache-Control", "no-cache")
+		c.Header("Connection", "keep-alive")
+		c.Header("X-Accel-Buffering", "no")
+		c.Status(http.StatusOK)
+		headersSent = true
+	}
 	writeChunk := func(payload map[string]any) {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		ensureSSEHeadersLocked()
 		if !streamStarted {
-			c.Header("Content-Type", "text/event-stream; charset=utf-8")
-			c.Header("Cache-Control", "no-cache")
-			c.Header("Connection", "keep-alive")
-			c.Header("X-Accel-Buffering", "no")
-			c.Status(http.StatusOK)
 			streamStarted = true
-
 			roleChunk := map[string]any{
 				"id":      completionID,
 				"object":  "chat.completion.chunk",
@@ -453,6 +468,34 @@ func (h *OpenAIChatHandler) handleStreamingCompletion(
 			flusher.Flush()
 		}
 	}
+
+	stopKeepalive := make(chan struct{})
+	keepaliveDone := make(chan struct{})
+	go func() {
+		defer close(keepaliveDone)
+		interval := openAISSEKeepaliveInterval
+		if interval <= 0 {
+			interval = 15 * time.Second
+		}
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopKeepalive:
+				return
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				writeMu.Lock()
+				ensureSSEHeadersLocked()
+				_, _ = c.Writer.Write([]byte(": ping\n\n"))
+				if flusher != nil {
+					flusher.Flush()
+				}
+				writeMu.Unlock()
+			}
+		}
+	}()
 
 	toolDeltaEmitted := false
 	streamCtx := ctx
@@ -490,6 +533,8 @@ func (h *OpenAIChatHandler) handleStreamingCompletion(
 			}},
 		})
 	})
+	close(stopKeepalive)
+	<-keepaliveDone
 
 	durationMs := int(time.Since(start).Milliseconds())
 	inTok, outTok := 0, 0
@@ -504,7 +549,10 @@ func (h *OpenAIChatHandler) handleStreamingCompletion(
 
 	if err != nil {
 		code, errType, pubMsg := classifyOpenAIError(agentID, err)
-		if !streamStarted {
+		writeMu.Lock()
+		alreadySentHeaders := headersSent
+		writeMu.Unlock()
+		if !alreadySentHeaders {
 			if code >= http.StatusInternalServerError {
 				logger.Errorf(ctx, "S3 OpenAI stream error: %v", err)
 			}

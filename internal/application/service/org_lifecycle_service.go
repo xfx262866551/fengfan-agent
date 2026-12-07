@@ -186,11 +186,43 @@ func relocateKBChildTenants(tx *gorm.DB, kbID string, targetTenantID uint64, now
 		Updates(map[string]any{"tenant_id": targetTenantID, "updated_at": now}).Error; err != nil {
 		return err
 	}
-	for _, tbl := range []string{"knowledge_tags", "wiki_pages", "wiki_folders", "wiki_page_revisions"} {
+	for _, tbl := range []string{
+		"knowledge_tags",
+		"wiki_pages",
+		"wiki_folders",
+		"wiki_page_revisions",
+		"chunk_images",
+		"chunk_image_assets",
+		"cloud_knowledge_connectors",
+		"kb_document_acl_rules",
+	} {
 		if !tx.Migrator().HasTable(tbl) {
 			continue
 		}
 		q := tx.Table(tbl).Where("knowledge_base_id = ?", kbID)
+		if tx.Migrator().HasColumn(tbl, "deleted_at") {
+			q = q.Where("deleted_at IS NULL")
+		}
+		updates := map[string]any{"tenant_id": targetTenantID}
+		if tx.Migrator().HasColumn(tbl, "updated_at") {
+			updates["updated_at"] = now
+		}
+		if err := q.Updates(updates).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func relocateAgentChildTenants(tx *gorm.DB, agentID string, targetTenantID uint64, now time.Time) error {
+	if agentID == "" || targetTenantID == 0 {
+		return nil
+	}
+	for _, tbl := range []string{"agent_prompt_versions", "eval_prompt_candidates"} {
+		if !tx.Migrator().HasTable(tbl) {
+			continue
+		}
+		q := tx.Table(tbl).Where("agent_id = ?", agentID)
 		if tx.Migrator().HasColumn(tbl, "deleted_at") {
 			q = q.Where("deleted_at IS NULL")
 		}
@@ -546,6 +578,9 @@ func (s *orgLifecycleService) OffboardMember(
 					}).Error; err != nil {
 					return err
 				}
+				if err := relocateAgentChildTenants(tx, ag.ID, destTenantID, now); err != nil {
+					return err
+				}
 				result.TransferredAgentIDs = append(result.TransferredAgentIDs, ag.ID)
 			} else {
 				if root.ID != ag.TenantID {
@@ -563,6 +598,9 @@ func (s *orgLifecycleService) OffboardMember(
 						"config":     ag.Config,
 						"updated_at": now,
 					}).Error; err != nil {
+					return err
+				}
+				if err := relocateAgentChildTenants(tx, ag.ID, root.ID, now); err != nil {
 					return err
 				}
 				result.ArchivedAgentIDs = append(result.ArchivedAgentIDs, ag.ID)
@@ -834,6 +872,9 @@ func (s *orgLifecycleService) TransferDepartment(
 					Updates(map[string]any{"tenant_id": targetDept.ID, "updated_at": now}).Error; err != nil {
 					return err
 				}
+				if err := relocateAgentChildTenants(tx, ag.ID, targetDept.ID, now); err != nil {
+					return err
+				}
 				result.MovedCustomAgentIDs = append(result.MovedCustomAgentIDs, ag.ID)
 			}
 		}
@@ -1005,7 +1046,8 @@ func revokeWorkflowsAndAPIKeysOnLifecycle(
 	}
 	if tx.Migrator().HasTable("tenant_api_keys") && tx.Migrator().HasColumn("tenant_api_keys", "created_by") {
 		if err := tx.Table("tenant_api_keys").
-			Where("tenant_id IN ? AND created_by = ? AND revoked_at IS NULL", tenantIDs, targetUserID).
+			Where("(tenant_id IN ? OR tenant_id IS NULL OR tenant_id = 0) AND created_by = ? AND revoked_at IS NULL",
+				tenantIDs, targetUserID).
 			Updates(map[string]any{
 				"revoked_at": &now,
 				"updated_at": now,

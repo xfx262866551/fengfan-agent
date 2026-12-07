@@ -158,6 +158,15 @@ func isTenantOptionalAPI(path, method string) bool {
 		return true
 	case path == "/api/v1/auth/wecom/bind" && method == http.MethodPost:
 		return true
+	// 任务222/P1-03：待入部新员工（tenant_id == 0）只读能力探测、园区天气与个人形象设置白名单放行。
+	case path == "/api/v1/system/capabilities" && method == http.MethodGet:
+		return true
+	case path == "/api/v1/system/parser-engines" && method == http.MethodGet:
+		return true
+	case path == "/api/v1/office/weather" && method == http.MethodGet:
+		return true
+	case path == "/api/v1/me/office-avatar" && method == http.MethodPut:
+		return true
 	default:
 		return false
 	}

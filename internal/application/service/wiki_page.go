@@ -52,6 +52,7 @@ type wikiPageService struct {
 	kbShareService  interfaces.KBShareService
 	taskPendingRepo interfaces.TaskPendingOpsRepository
 	redisClient     *redis.Client
+	docACLChecker   DocumentACLChecker
 }
 
 const maxWikiSearchKnowledgeBases = 32
@@ -73,6 +74,119 @@ func NewWikiPageService(
 		taskPendingRepo: taskPendingRepo,
 		redisClient:     redisClient,
 	}
+}
+
+func (s *wikiPageService) WireDocumentACLChecker(checker DocumentACLChecker) {
+	if s != nil {
+		s.docACLChecker = checker
+	}
+}
+
+// WireWikiPageServiceDocumentACL wires DocumentACLChecker into WikiPageService via the named
+// DocumentACLWirable interface (zero anonymous interface assertions in container.go).
+func WireWikiPageServiceDocumentACL(svc interfaces.WikiPageService, checker DocumentACLChecker) {
+	if w, ok := svc.(DocumentACLWirable); ok {
+		w.WireDocumentACLChecker(checker)
+	}
+}
+
+func isWikiKnowledgeRestricted(
+	ctx context.Context, wikiSvc interfaces.WikiPageService, kbID, knowledgeID string,
+) (bool, error) {
+	ws, ok := wikiSvc.(*wikiPageService)
+	if !ok || ws == nil || ws.docACLChecker == nil || kbID == "" || knowledgeID == "" {
+		return false, nil
+	}
+	if tr, ok := ws.docACLChecker.(DocumentACLRuleTransfer); ok && tr != nil {
+		return tr.IsKnowledgeRestricted(ctx, kbID, knowledgeID)
+	}
+	return false, nil
+}
+
+func (s *wikiPageService) shouldBypassCallerACL(ctx context.Context) bool {
+	if s == nil || s.docACLChecker == nil {
+		return true
+	}
+	if raw, _ := ctx.Value(wikiPageRawReadKey{}).(bool); raw {
+		return true
+	}
+	return types.IsKBAdminMaintenanceScope(ctx)
+}
+
+func (s *wikiPageService) deniedKnowledgeIDSetForCaller(
+	ctx context.Context, kbIDs []string,
+) (map[string]struct{}, error) {
+	if s.shouldBypassCallerACL(ctx) || len(kbIDs) == 0 {
+		return nil, nil
+	}
+	denied, err := s.docACLChecker.DeniedKnowledgeIDsForCaller(ctx, kbIDs)
+	if err != nil {
+		return nil, err
+	}
+	if len(denied) == 0 {
+		return nil, nil
+	}
+	set := make(map[string]struct{}, len(denied))
+	for _, id := range denied {
+		if id != "" {
+			set[id] = struct{}{}
+		}
+	}
+	return set, nil
+}
+
+func wikiPageReferencesDeniedKnowledge(page *types.WikiPage, denied map[string]struct{}) bool {
+	if page == nil || len(denied) == 0 || len(page.SourceRefs) == 0 {
+		return false
+	}
+	for _, ref := range page.SourceRefs {
+		kid, _, _ := strings.Cut(strings.TrimSpace(ref), "|")
+		kid = strings.TrimSpace(kid)
+		if kid != "" {
+			if _, blocked := denied[kid]; blocked {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (s *wikiPageService) filterWikiPagesByACL(
+	ctx context.Context, pages []*types.WikiPage,
+) ([]*types.WikiPage, int64, error) {
+	if len(pages) == 0 || s.shouldBypassCallerACL(ctx) {
+		return pages, 0, nil
+	}
+	kbSet := make(map[string]struct{}, len(pages))
+	kbIDs := make([]string, 0, len(pages))
+	for _, p := range pages {
+		if p != nil && p.KnowledgeBaseID != "" {
+			if _, seen := kbSet[p.KnowledgeBaseID]; !seen {
+				kbSet[p.KnowledgeBaseID] = struct{}{}
+				kbIDs = append(kbIDs, p.KnowledgeBaseID)
+			}
+		}
+	}
+	deniedSet, err := s.deniedKnowledgeIDSetForCaller(ctx, kbIDs)
+	if err != nil {
+		return nil, 0, err
+	}
+	if len(deniedSet) == 0 {
+		return pages, 0, nil
+	}
+	filtered := make([]*types.WikiPage, 0, len(pages))
+	var dropped int64
+	for _, p := range pages {
+		if p == nil {
+			continue
+		}
+		if wikiPageReferencesDeniedKnowledge(p, deniedSet) {
+			dropped++
+			continue
+		}
+		filtered = append(filtered, p)
+	}
+	return filtered, dropped, nil
 }
 
 // CreatePage creates a new wiki page
@@ -447,6 +561,13 @@ func (s *wikiPageService) GetPageBySlug(ctx context.Context, kbID string, slug s
 	if err != nil {
 		return nil, err
 	}
+	deniedSet, aclErr := s.deniedKnowledgeIDSetForCaller(ctx, []string{kbID})
+	if aclErr != nil {
+		return nil, aclErr
+	}
+	if wikiPageReferencesDeniedKnowledge(page, deniedSet) {
+		return nil, repository.ErrWikiPageNotFound
+	}
 	if raw, _ := ctx.Value(wikiPageRawReadKey{}).(bool); !raw {
 		stripWikiPageInlineChunkCitations(page)
 	}
@@ -459,6 +580,15 @@ func (s *wikiPageService) GetPageByID(ctx context.Context, id string) (*types.Wi
 	if err != nil {
 		return nil, err
 	}
+	if page != nil && page.KnowledgeBaseID != "" {
+		deniedSet, aclErr := s.deniedKnowledgeIDSetForCaller(ctx, []string{page.KnowledgeBaseID})
+		if aclErr != nil {
+			return nil, aclErr
+		}
+		if wikiPageReferencesDeniedKnowledge(page, deniedSet) {
+			return nil, repository.ErrWikiPageNotFound
+		}
+	}
 	stripWikiPageInlineChunkCitations(page)
 	return page, nil
 }
@@ -468,6 +598,17 @@ func (s *wikiPageService) ListPages(ctx context.Context, req *types.WikiPageList
 	pages, total, err := s.repo.List(ctx, req)
 	if err != nil {
 		return nil, err
+	}
+	pages, dropped, aclErr := s.filterWikiPagesByACL(ctx, pages)
+	if aclErr != nil {
+		return nil, aclErr
+	}
+	if dropped > 0 {
+		if total >= dropped {
+			total -= dropped
+		} else {
+			total = int64(len(pages))
+		}
 	}
 	for _, page := range pages {
 		stripWikiPageInlineChunkCitations(page)
@@ -602,6 +743,23 @@ func (s *wikiPageService) GetIndexView(
 		selected = append([]string{}, wikiIndexContentPageTypes...)
 	}
 
+	deniedSlugs := map[string]struct{}{}
+	if deniedSet, aclErr := s.deniedKnowledgeIDSetForCaller(ctx, []string{kbID}); aclErr != nil {
+		return nil, aclErr
+	} else if len(deniedSet) > 0 {
+		for kid := range deniedSet {
+			refPages, refErr := s.repo.ListBySourceRef(ctx, kbID, kid)
+			if refErr != nil {
+				return nil, refErr
+			}
+			for _, rp := range refPages {
+				if rp != nil && rp.Slug != "" {
+					deniedSlugs[rp.Slug] = struct{}{}
+				}
+			}
+		}
+	}
+
 	groups := make([]types.WikiIndexGroup, 0, len(selected))
 	for _, pt := range selected {
 		entries, total, listErr := s.repo.ListByTypeLight(ctx, kbID, pt, limit, offset)
@@ -610,6 +768,23 @@ func (s *wikiPageService) GetIndexView(
 		}
 		if entries == nil {
 			entries = []types.WikiIndexEntry{}
+		}
+		if len(deniedSlugs) > 0 {
+			filteredEntries := make([]types.WikiIndexEntry, 0, len(entries))
+			var dropped int64
+			for _, e := range entries {
+				if _, blocked := deniedSlugs[e.Slug]; blocked {
+					dropped++
+					continue
+				}
+				filteredEntries = append(filteredEntries, e)
+			}
+			entries = filteredEntries
+			if total >= dropped {
+				total -= dropped
+			} else {
+				total = int64(len(entries))
+			}
 		}
 		for i := range entries {
 			normalizeWikiIndexEntryHierarchy(&entries[i], pt)
@@ -1263,14 +1438,24 @@ func (s *wikiPageService) CountByType(ctx context.Context, kbID string) (map[str
 
 // SearchPages performs full-text search over wiki pages
 func (s *wikiPageService) SearchPages(ctx context.Context, kbID string, query string, limit int) ([]*types.WikiPage, error) {
-	return s.repo.Search(ctx, kbID, query, limit)
+	pages, err := s.repo.Search(ctx, kbID, query, limit)
+	if err != nil {
+		return nil, err
+	}
+	pages, _, err = s.filterWikiPagesByACL(ctx, pages)
+	return pages, err
 }
 
 // SearchPagesLiteral treats the query as literal text on every database.
 func (s *wikiPageService) SearchPagesLiteral(
 	ctx context.Context, kbID string, query string, limit int,
 ) ([]*types.WikiPage, error) {
-	return s.repo.SearchLiteral(ctx, kbID, query, limit)
+	pages, err := s.repo.SearchLiteral(ctx, kbID, query, limit)
+	if err != nil {
+		return nil, err
+	}
+	pages, _, err = s.filterWikiPagesByACL(ctx, pages)
+	return pages, err
 }
 
 func (s *wikiPageService) SearchPagesAcross(
@@ -1343,6 +1528,10 @@ func (s *wikiPageService) SearchPagesAcross(
 	}
 	if pages == nil {
 		return []*types.WikiPage{}, nil
+	}
+	pages, _, err = s.filterWikiPagesByACL(ctx, pages)
+	if err != nil {
+		return nil, err
 	}
 	return pages, nil
 }

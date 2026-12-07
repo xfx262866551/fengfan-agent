@@ -82,11 +82,19 @@ type documentWorkflowService struct {
 	models             interfaces.ModelService
 	audit              interfaces.AuditLogService
 	tenants            interfaces.TenantService
+	settings           interfaces.SystemSettingService
 	userRepo           interfaces.UserRepository
 	approvalDispatcher IMApprovalCardDispatcher
 	// presence 是任务180/A91 的态势上报（nil = 未接线）。只上报动作类型，
 	// 公文标题/正文不进态势系统。
 	presence OfficePresenceReporter
+}
+
+// SetSystemSettings 注入系统设置以启用阶段 1c 输入/输出安全护栏（任务222/P1-19）。
+func (s *documentWorkflowService) SetSystemSettings(settings interfaces.SystemSettingService) {
+	if s != nil {
+		s.settings = settings
+	}
 }
 
 // WithOfficePresence 装配态势上报（任务180/A91）。
@@ -373,10 +381,15 @@ func (s *documentWorkflowService) writeVersion(
 		if modelID == "" {
 			modelID = w.ModelID
 		}
-		generated, usedModel, err := s.generateDraft(ctx, w, modelID)
+		draftW := *w
+		if strings.TrimSpace(in.Requirements) != "" {
+			draftW.Requirements = in.Requirements
+		}
+		generated, usedModel, err := s.generateDraft(ctx, &draftW, modelID)
 		if err != nil {
 			return nil, err
 		}
+		w.Requirements = draftW.Requirements
 		content = generated
 		if modelID == "" {
 			w.ModelID = usedModel
@@ -417,9 +430,12 @@ func (s *documentWorkflowService) Submit(
 	if err != nil {
 		return nil, err
 	}
-	w, latest, err := s.loadLatest(ctx, caller, id)
+	w, latest, err := s.loadLatestInScopes(ctx, s.reviewScopes(ctx, caller), id)
 	if err != nil {
 		return nil, err
+	}
+	if w.OwnerUserID != caller.UserID && !docIsAdmin(caller.Role) {
+		return nil, ErrDocNotFound
 	}
 	if latest.Status != types.DocVersionDraft {
 		return nil, fmt.Errorf("%w: only a draft can be submitted", ErrDocInvalid)
@@ -429,7 +445,7 @@ func (s *documentWorkflowService) Submit(
 	}
 	latest.Status = types.DocVersionInReview
 	w.Status = types.DocWorkflowInReview
-	ok, err := s.repo.SubmitVersion(ctx, caller.TenantID, latest.ID)
+	ok, err := s.repo.SubmitVersion(ctx, w.TenantID, latest.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -624,13 +640,17 @@ func (s *documentWorkflowService) generateDraft(
 	// 任务149/A75：公文起草记 doc_workflow，并让模型层代记用量。
 	ctx = types.WithUsageScene(ctx, types.SceneDocWorkflow)
 	ctx = types.WithChatMetering(ctx)
+	brief := docDraftBrief(w)
+	if gErr := CheckAgentInputGuardrail(ctx, s.settings, s.audit, brief, "doc_workflow", w.ID); gErr != nil {
+		return "", "", gErr
+	}
 	model, err := s.models.GetChatModel(ctx, modelID)
 	if err != nil || model == nil {
 		return "", "", fmt.Errorf("%w: cannot load chat model %q", ErrDocInvalid, modelID)
 	}
 	resp, err := model.Chat(ctx, []chat.Message{
 		{Role: "system", Content: docDraftSystemPrompt(w.DocType)},
-		{Role: "user", Content: docDraftBrief(w)},
+		{Role: "user", Content: brief},
 	}, &chat.ChatOptions{Temperature: 0.3})
 	if err != nil {
 		return "", "", fmt.Errorf("%w: draft generation failed: %s", ErrDocInvalid, err.Error())
@@ -639,6 +659,7 @@ func (s *documentWorkflowService) generateDraft(
 	if content == "" {
 		return "", "", fmt.Errorf("%w: the model returned an empty draft", ErrDocInvalid)
 	}
+	content, _ = ApplyAgentOutputGuardrail(ctx, s.settings, s.audit, content, w.ID, "")
 	return content, modelID, nil
 }
 

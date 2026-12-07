@@ -172,6 +172,13 @@ func (s *knowledgeService) planKnowledgeMove(
 		if err := validateMoveItem(ctx, row, source, target, mode); err != nil {
 			return nil, err
 		}
+		aclKBID := source.ID
+		if row.KnowledgeBaseID == target.ID {
+			aclKBID = target.ID
+		}
+		if aclErr := s.CheckDocumentACL(ctx, aclKBID, row.ID); aclErr != nil {
+			return nil, aclErr
+		}
 		allowed := []string{row.KnowledgeBaseID}
 		state, _ := transferState(row)
 		if matchesTransfer(ctx, state, source, target, access.KBTransferMove, row.ID, mode) && state.Phase == "moving" {
@@ -262,6 +269,10 @@ func (s *knowledgeService) planKnowledgeClone(
 		return nil, err
 	}
 	src, err := s.repo.ListKnowledgeByKnowledgeBaseID(ctx, source.TenantID, source.ID)
+	if err != nil {
+		return nil, err
+	}
+	src, _, err = s.filterKnowledgeSliceByACL(ctx, src)
 	if err != nil {
 		return nil, err
 	}
@@ -426,6 +437,15 @@ func (s *knowledgeService) preflightFAQClone(
 		rows, err := s.repo.ListKnowledgeByKnowledgeBaseID(ctx, kb.TenantID, kb.ID)
 		if err != nil {
 			return nil, nil, err
+		}
+		if i == 0 {
+			for _, row := range rows {
+				if row != nil {
+					if aclErr := s.CheckDocumentACL(ctx, kb.ID, row.ID); aclErr != nil {
+						return nil, nil, aclErr
+					}
+				}
+			}
 		}
 		if len(rows) > 1 {
 			return nil, nil, fmt.Errorf("FAQ knowledge base has multiple document containers")

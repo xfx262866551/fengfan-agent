@@ -1185,9 +1185,8 @@ func (s *BudgetQuotaService) RecordUsageDelta(row *types.LLMUsage) {
 	observability.DefaultCollector.RecordLLMCall(int64(row.InputTokens), int64(row.OutputTokens), false)
 	deltaTokens := row.InputTokens + row.OutputTokens
 	deltaCost := row.EstimatedCostMicros
-	if deltaTokens <= 0 && deltaCost <= 0 {
-		return
-	}
+	reqID := strings.TrimSpace(row.RequestID)
+
 	now := s.now()
 	ts := row.CreatedAt
 	if ts.IsZero() {
@@ -1195,9 +1194,8 @@ func (s *BudgetQuotaService) RecordUsageDelta(row *types.LLMUsage) {
 	}
 	monthKey, _, _ := monthWindowFor(ts)
 
-	rootID := row.TenantID
 	s.cacheMu.Lock()
-	defer s.cacheMu.Unlock()
+	rootID := row.TenantID
 	if sc, ok := s.scopeCache[row.TenantID]; ok {
 		rootID = sc.rootID
 	}
@@ -1215,24 +1213,35 @@ func (s *BudgetQuotaService) RecordUsageDelta(row *types.LLMUsage) {
 			rootID: rootID, monthKey: monthKey, scopeType: types.BudgetScopeUser, scopeID: row.UserID,
 		})
 	}
-	for _, key := range targets {
-		if entry, ok := s.usageCache[key]; ok && now.Before(entry.expiresAt) {
-			entry.tokens += deltaTokens
-			entry.costMicros += deltaCost
-			s.usageCache[key] = entry
+	if deltaTokens > 0 || deltaCost > 0 {
+		for _, key := range targets {
+			if entry, ok := s.usageCache[key]; ok && now.Before(entry.expiresAt) {
+				entry.tokens += deltaTokens
+				entry.costMicros += deltaCost
+				s.usageCache[key] = entry
+			}
 		}
 	}
 
-	reqID := strings.TrimSpace(row.RequestID)
+	// Task 222 / P1-16: Always release any 4000-token inflight reservation BEFORE returning on
+	// deltaTokens <= 0 (e.g. failed LLM call, empty refusal, or zero-token abort).
+	var reqReservation *inflightReservation
 	if reqID != "" {
 		if res, ok := s.inflightReqs[reqID]; ok {
 			delete(s.inflightReqs, reqID)
-			go res.release()
+			reqReservation = res
+		}
+	}
+	rdb := s.redis
+	s.cacheMu.Unlock()
+
+	if reqID != "" {
+		if reqReservation != nil {
+			go reqReservation.release()
 		}
 		return
 	}
 
-	rdb := s.redis
 	if rdb != nil {
 		keys := make([]string, 0, len(targets))
 		for _, t := range targets {

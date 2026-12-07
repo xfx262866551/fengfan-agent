@@ -155,6 +155,9 @@ func (s *knowledgeService) cloneKnowledge(
 	if err = s.CloneChunk(ctx, src, dst); err != nil {
 		return err
 	}
+	if err = s.cloneDocumentACLRule(ctx, sourceKB.ID, src.ID, targetKB.TenantID, targetKB.ID, dst.ID); err != nil {
+		return err
+	}
 	before := *dst
 	state.Phase = "done"
 	if err = setTransferState(dst, state); err != nil {

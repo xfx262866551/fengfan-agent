@@ -1314,6 +1314,21 @@ func (s *modelService) GetChatModel(ctx context.Context, modelId string) (chat.C
 	}
 
 	// 任务155/A81：若上游尚未完成预算判定（非 DirectModelPinning），在此兜底拦截或切换降级备池。
+	var (
+		localBudgetDec     *types.BudgetDecision
+		budgetReleaseOnce  sync.Once
+		returnedChatHandle bool
+	)
+	releaseLocalBudget := func() {
+		if localBudgetDec != nil {
+			budgetReleaseOnce.Do(localBudgetDec.ReleaseInflight)
+		}
+	}
+	defer func() {
+		if !returnedChatHandle {
+			releaseLocalBudget()
+		}
+	}()
 	if b := s.getBudgetService(); b != nil && types.BudgetDecisionFromContext(ctx) == nil && !types.DirectModelPinningFromContext(ctx) {
 		caller := types.CallerFromContext(ctx)
 		if caller.UserID != "" && caller.TenantID != 0 {
@@ -1322,6 +1337,7 @@ func (s *modelService) GetChatModel(ctx context.Context, modelId string) (chat.C
 				if dec.Blocked {
 					return nil, apperrors.NewTooManyRequestsError(dec.Message)
 				}
+				localBudgetDec = dec
 				if dec.DowngradePoolID != "" && !types.IsPoolRef(modelId) {
 					modelId = types.PoolRefPrefix + dec.DowngradePoolID
 				}
@@ -1341,6 +1357,10 @@ func (s *modelService) GetChatModel(ctx context.Context, modelId string) (chat.C
 			return nil, err
 		} else if pooled != nil {
 			logger.Infof(ctx, "Serving chat through model pool for ref=%q tenant=%d", modelId, tenantID)
+			returnedChatHandle = true
+			if localBudgetDec != nil && localBudgetDec.Release != nil {
+				return wrapChatWithBudgetRelease(pooled, releaseLocalBudget), nil
+			}
 			return pooled, nil
 		}
 	}
@@ -1382,8 +1402,53 @@ func (s *modelService) GetChatModel(ctx context.Context, modelId string) (chat.C
 	if types.ChatMeteringFromContext(ctx) {
 		chatModel = metering.WrapChat(chatModel, metering.New(s.meteringSink, model, types.ModelTypeKnowledgeQA))
 	}
+	returnedChatHandle = true
+	if localBudgetDec != nil && localBudgetDec.Release != nil {
+		chatModel = wrapChatWithBudgetRelease(chatModel, releaseLocalBudget)
+	}
 
 	return chatModel, nil
+}
+
+type budgetReleasingChat struct {
+	inner   chat.Chat
+	release func()
+}
+
+func wrapChatWithBudgetRelease(inner chat.Chat, release func()) chat.Chat {
+	if inner == nil || release == nil {
+		return inner
+	}
+	return &budgetReleasingChat{inner: inner, release: release}
+}
+
+func (w *budgetReleasingChat) GetModelID() string   { return w.inner.GetModelID() }
+func (w *budgetReleasingChat) GetModelName() string { return w.inner.GetModelName() }
+
+func (w *budgetReleasingChat) Chat(
+	ctx context.Context, messages []chat.Message, opts *chat.ChatOptions,
+) (*types.ChatResponse, error) {
+	defer w.release()
+	return w.inner.Chat(ctx, messages, opts)
+}
+
+func (w *budgetReleasingChat) ChatStream(
+	ctx context.Context, messages []chat.Message, opts *chat.ChatOptions,
+) (<-chan types.StreamResponse, error) {
+	ch, err := w.inner.ChatStream(ctx, messages, opts)
+	if err != nil {
+		w.release()
+		return nil, err
+	}
+	out := make(chan types.StreamResponse)
+	go func() {
+		defer close(out)
+		defer w.release()
+		for ev := range ch {
+			out <- ev
+		}
+	}()
+	return out, nil
 }
 
 // GetVLMModel retrieves and initializes a vision language model instance.

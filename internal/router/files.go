@@ -182,6 +182,10 @@ func newFileServeHandler(
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized: workspace context missing"})
 			return
 		}
+		if strings.EqualFold(strings.TrimSpace(tenant.Status), types.DepartmentStatusDisabled) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "forbidden: department workspace is disabled"})
+			return
+		}
 		filePath, resourceResolved, ok := resolveCatalogResource(c, resourceCatalog, filePath, tenant.ID)
 		if !ok {
 			return
@@ -217,7 +221,7 @@ func newFileServeHandler(
 		}
 
 		contentType, inline := secutils.SafeContentTypeByFilename(filePath)
-		streamStoredFile(c, reader, contentType, inline, "public, max-age=86400", "/files", filePath)
+		streamStoredFile(c, reader, contentType, inline, "private, no-store", "/files", filePath)
 	}
 }
 
@@ -277,6 +281,10 @@ func serveResourceGrants(
 		tenant, err := tenantService.GetTenantByID(ctx, resource.TenantID)
 		if err != nil || tenant == nil {
 			c.Status(http.StatusNotFound)
+			return
+		}
+		if strings.EqualFold(strings.TrimSpace(tenant.Status), types.DepartmentStatusDisabled) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "forbidden: department workspace is disabled"})
 			return
 		}
 
@@ -425,6 +433,10 @@ func serveAuthorizedFile(c *gin.Context, file access.FileAccess, tenants interfa
 	tenant, err := tenants.GetTenantByID(ctx, file.OwnerTenantID)
 	if err != nil || tenant == nil {
 		c.Status(http.StatusNotFound)
+		return
+	}
+	if strings.EqualFold(strings.TrimSpace(tenant.Status), types.DepartmentStatusDisabled) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden: department workspace is disabled"})
 		return
 	}
 	backendID, provider := parseStorageTarget(file.Path)
@@ -587,9 +599,13 @@ func presignedFileHandler(tenantService interfaces.TenantService, absDir string,
 		}
 
 		tenant, err := tenantService.GetTenantByID(ctx, tenantID)
-		if err != nil {
+		if err != nil || tenant == nil {
 			logger.Warnf(ctx, "[Router] /files/presigned tenant lookup failed: client_ip=%s tenant_id=%d err=%v", clientIP, tenantID, err)
 			c.Status(http.StatusNotFound)
+			return
+		}
+		if strings.EqualFold(strings.TrimSpace(tenant.Status), types.DepartmentStatusDisabled) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "forbidden: department workspace is disabled"})
 			return
 		}
 

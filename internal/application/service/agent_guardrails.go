@@ -82,9 +82,7 @@ func ApplyAgentOutputGuardrail(
 		return content, false
 	}
 
-	mode := readGuardrailString(
-		ctx, settings, "enterprise.agent_output_guard_mode", "ENTERPRISE_AGENT_OUTPUT_GUARD_MODE", "record",
-	)
+	mode := ResolveAgentOutputGuardMode(ctx, settings)
 	kindCount := map[string]int{}
 	hits := make([]map[string]string, 0, len(findings))
 	for _, f := range findings {
@@ -184,6 +182,40 @@ func guardrailIdentityFromContext(ctx context.Context) (uint64, string) {
 		actorID = types.CallerFromContext(ctx).UserID
 	}
 	return tenantID, actorID
+}
+
+// ResolveAgentOutputGuardMode resolves enterprise.agent_output_guard_mode.
+// When enterprise.agent_output_guard is enabled and _mode is unset/empty (or invalid),
+// it defaults fail-closed to "mask"; only an explicit "record" runs in observation-only mode.
+func ResolveAgentOutputGuardMode(ctx context.Context, settings interfaces.SystemSettingService) string {
+	raw := strings.ToLower(strings.TrimSpace(readGuardrailString(
+		ctx, settings, "enterprise.agent_output_guard_mode", "ENTERPRISE_AGENT_OUTPUT_GUARD_MODE", "mask",
+	)))
+	if raw == "record" {
+		return "record"
+	}
+	return "mask"
+}
+
+// IsAgentOutputGuardMaskEnabled reports whether real-time output masking is active.
+func IsAgentOutputGuardMaskEnabled(ctx context.Context, settings interfaces.SystemSettingService) bool {
+	if !readGuardrailBool(ctx, settings, "enterprise.agent_output_guard", "ENTERPRISE_AGENT_OUTPUT_GUARD", false) {
+		return false
+	}
+	return ResolveAgentOutputGuardMode(ctx, settings) == "mask"
+}
+
+// ResolveAgentToolWhitelistMode resolves enterprise.agent_tool_whitelist_mode.
+// When enterprise.agent_tool_whitelist is enabled and _mode is unset/empty (or invalid),
+// it defaults fail-closed to "enforce"; only an explicit "record" runs in observation-only mode.
+func ResolveAgentToolWhitelistMode(ctx context.Context, settings interfaces.SystemSettingService) string {
+	raw := strings.ToLower(strings.TrimSpace(readGuardrailString(
+		ctx, settings, "enterprise.agent_tool_whitelist_mode", "ENTERPRISE_AGENT_TOOL_WHITELIST_MODE", "enforce",
+	)))
+	if raw == "record" {
+		return "record"
+	}
+	return "enforce"
 }
 
 func readGuardrailBool(ctx context.Context, settings interfaces.SystemSettingService, key, envKey string, def bool) bool {

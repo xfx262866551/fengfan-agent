@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -119,6 +120,16 @@ func (p *FailoverChat) modelsByID() map[string]chat.Chat {
 	return out
 }
 
+const maxSingleflightProbeTimeout = 30 * time.Second
+
+func (p *FailoverChat) probeTimeout() time.Duration {
+	t := p.scheduler.cfg.failoverTimeout()
+	if t <= 0 || t > maxSingleflightProbeTimeout {
+		return maxSingleflightProbeTimeout
+	}
+	return t
+}
+
 // Chat serves a non-streaming call with failover.
 func (p *FailoverChat) Chat(
 	ctx context.Context, messages []chat.Message, opts *chat.ChatOptions,
@@ -141,16 +152,16 @@ func (p *FailoverChat) Chat(
 	if allCooling {
 		flight, key := p.scheduler.probeFlight()
 		member := order[0]
-		var isLeader bool
-		var leaderResp *types.ChatResponse
+		var isLeader atomic.Bool
 		ch := flight.DoChan(key, func() (any, error) {
-			isLeader = true
-			resp, err := p.tryMemberChat(ctx, byID[member.Key()], member, messages, opts, "")
+			isLeader.Store(true)
+			probeCtx, probeCancel := context.WithTimeout(context.WithoutCancel(ctx), p.probeTimeout())
+			defer probeCancel()
+			resp, err := p.tryMemberChat(probeCtx, byID[member.Key()], member, messages, opts, "")
 			if err != nil {
 				return nil, err
 			}
-			leaderResp = resp
-			return struct{}{}, nil
+			return resp, nil
 		})
 		select {
 		case <-ctx.Done():
@@ -159,8 +170,10 @@ func (p *FailoverChat) Chat(
 			if res.Err != nil {
 				return nil, res.Err
 			}
-			if isLeader {
-				return leaderResp, nil
+			if isLeader.Load() {
+				if resp, ok := res.Val.(*types.ChatResponse); ok {
+					return resp, nil
+				}
 			}
 			order = p.scheduler.Order(ctx, types.PreferModelIDFromContext(ctx))
 			if len(order) == 0 {
@@ -264,27 +277,51 @@ func (p *FailoverChat) ChatStream(
 	if allCooling {
 		flight, key := p.scheduler.probeFlight()
 		member := order[0]
-		var isLeader bool
-		var leaderOut <-chan types.StreamResponse
+		var isLeader atomic.Bool
+		var leaderDisconnected atomic.Bool
 		ch := flight.DoChan(key, func() (any, error) {
-			isLeader = true
-			out, err := p.tryMemberStream(ctx, byID[member.Key()], member, messages, opts, "", streamCancel)
+			isLeader.Store(true)
+			probeCtx, probeCancel := context.WithTimeout(context.WithoutCancel(ctx), p.scheduler.cfg.failoverTimeout())
+			out, err := p.tryMemberStream(probeCtx, byID[member.Key()], member, messages, opts, "", probeCancel)
 			if err != nil {
+				probeCancel()
 				return nil, err
 			}
-			leaderOut = out
-			return struct{}{}, nil
+			return struct {
+				out    <-chan types.StreamResponse
+				cancel context.CancelFunc
+			}{out: out, cancel: probeCancel}, nil
 		})
 		select {
 		case <-ctx.Done():
+			leaderDisconnected.Store(true)
+			if isLeader.Load() {
+				go func() {
+					if res := <-ch; res.Err == nil {
+						if val, ok := res.Val.(struct {
+							out    <-chan types.StreamResponse
+							cancel context.CancelFunc
+						}); ok {
+							val.cancel()
+							for range val.out {
+							}
+						}
+					}
+				}()
+			}
 			return nil, ctx.Err()
 		case res := <-ch:
 			if res.Err != nil {
 				return nil, res.Err
 			}
-			if isLeader {
-				committed = true
-				return leaderOut, nil
+			if isLeader.Load() && !leaderDisconnected.Load() {
+				if val, ok := res.Val.(struct {
+					out    <-chan types.StreamResponse
+					cancel context.CancelFunc
+				}); ok {
+					committed = true
+					return val.out, nil
+				}
 			}
 			order = p.scheduler.Order(ctx, types.PreferModelIDFromContext(ctx))
 			if len(order) == 0 {

@@ -152,6 +152,11 @@ func EmbedAuth(
 			c.Abort()
 			return
 		}
+		if strings.EqualFold(strings.TrimSpace(tenant.Status), types.DepartmentStatusDisabled) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "department workspace is disabled"})
+			c.Abort()
+			return
+		}
 
 		user := &types.User{
 			ID:       fmt.Sprintf("embed-%s", channelID),

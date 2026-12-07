@@ -708,11 +708,20 @@ func (s *EvalS2Service) collectRAGCaseInputs(
 	}
 	sysPrompt := strings.TrimSpace(systemPromptOverride)
 	if sysPrompt == "" && req.AgentID != "" && s.promptSvc != nil {
-		if resolved, _, _, pvErr := s.promptSvc.ResolvePromptForSession(ctx, req.TenantID, req.AgentID, "eval-baseline"); pvErr == nil && resolved != "" {
-			sysPrompt = resolved
-		} else if s.promptSvc.agentSvc != nil {
-			if ag, agErr := s.promptSvc.agentSvc.GetAgent(ctx, req.TenantID, req.AgentID); agErr == nil && ag != nil {
-				sysPrompt = strings.TrimSpace(ag.Config.SystemPrompt)
+		for _, tid := range s.companyCandidateTenants(ctx, req.TenantID) {
+			if resolved, _, _, pvErr := s.promptSvc.ResolvePromptForSession(
+				ctx, tid, req.AgentID, "eval-baseline",
+			); pvErr == nil && resolved != "" {
+				sysPrompt = resolved
+				break
+			}
+			if s.promptSvc.agentSvc != nil {
+				if ag, agErr := s.promptSvc.agentSvc.GetAgent(ctx, tid, req.AgentID); agErr == nil && ag != nil {
+					sysPrompt = strings.TrimSpace(ag.Config.SystemPrompt)
+					if sysPrompt != "" {
+						break
+					}
+				}
 			}
 		}
 	}
@@ -946,8 +955,11 @@ func (s *EvalS2Service) CreatePromptCandidate(
 
 	baselineVer := in.BaselineVersion
 	if s.promptSvc != nil {
-		if active, err := s.promptSvc.GetActiveVersion(ctx, in.TenantID, agentID); err == nil && active != nil && *active > 0 {
-			baselineVer = *active
+		for _, tid := range s.companyCandidateTenants(ctx, in.TenantID) {
+			if active, err := s.promptSvc.GetActiveVersion(ctx, tid, agentID); err == nil && active != nil && *active > 0 {
+				baselineVer = *active
+				break
+			}
 		}
 	}
 

@@ -85,7 +85,7 @@ func (t *ConfirmedTool) Execute(ctx context.Context, args json.RawMessage) (*typ
 	}
 	meta, _ := ToolExecFromContext(ctx)
 	resumed := meta != nil && meta.Answered != nil && meta.Answered.Kind == types.AgentPromptKindToolApproval
-	action := policy.Action{Risk: t.risk}
+	action := policy.Action{Risk: t.risk, Always: t.category != ""}
 	verdict := policy.Decide(action, t.access.Rules())
 	policy.Record(ctx, t.Name(), action, t.access.Rules(), verdict)
 	if verdict == policy.Deny {
@@ -215,7 +215,7 @@ type approvalGranter interface {
 // grant names the call for remembered grants. The card offers to remember
 // only recoverable changes; a destructive one can match a standing grant.
 func (t *ConfirmedTool) grant(ctx context.Context, args json.RawMessage) (string, string) {
-	if !policy.Pregrantable(policy.Action{Risk: t.risk}) {
+	if !policy.Pregrantable(policy.Action{Risk: t.risk, Always: t.category != ""}) {
 		return "", ""
 	}
 	if g, ok := t.inner.(approvalGranter); ok {
