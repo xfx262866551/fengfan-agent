@@ -22,6 +22,10 @@ on:
       - "website-docs/0*/**"
       - "website-docs/.vitepress/config.mts"
       - "docker/Dockerfile.app"
+      - "docker-compose*.yml"
+      - "deploy/**"
+      - "helm/**"
+      - "services/eval-ragas/**"
       - "scripts/docker-entrypoint.sh"
       - "scripts/docker-entrypoint_test.sh"
       - "LICENSE"
@@ -54,6 +58,10 @@ on:
       - "website-docs/0*/**"
       - "website-docs/.vitepress/config.mts"
       - "docker/Dockerfile.app"
+      - "docker-compose*.yml"
+      - "deploy/**"
+      - "helm/**"
+      - "services/eval-ragas/**"
       - "scripts/docker-entrypoint.sh"
       - "scripts/docker-entrypoint_test.sh"
       - "LICENSE"
@@ -150,15 +158,18 @@ jobs:
           export CGO_ENABLED=1
           export CGO_CFLAGS="-Wno-deprecated-declarations"
           go vet -tags sqlite_fts5 ./cmd/... ./internal/...
-          go test -tags sqlite_fts5 ./internal/database/... ./internal/observability/... ./internal/tracing/langfuse/... ./internal/models/pool/... ./internal/models/chat/... ./internal/models/metering/... ./internal/mcp/... ./internal/authrevocation/... ./internal/ratelimit/... ./internal/stream/... ./internal/im/... ./internal/infrastructure/chunker/... ./internal/reranking/... ./internal/utils/... -count=1
+          go test -tags sqlite_fts5 ./internal/types/... ./internal/database/... ./internal/searchutil/... ./internal/datasource/connector/wecom_drive/... ./internal/observability/... ./internal/tracing/langfuse/... ./internal/models/pool/... ./internal/models/chat/... ./internal/models/metering/... ./internal/mcp/... ./internal/authrevocation/... ./internal/ratelimit/... ./internal/stream/... ./internal/im/... ./internal/infrastructure/chunker/... ./internal/reranking/... ./internal/utils/... -count=1
           go test -tags sqlite_fts5 -race ./internal/agent/... -count=1
           go test -tags sqlite_fts5 -race ./internal/middleware/... -count=1
           go test -tags sqlite_fts5 -race ./internal/application/repository/... -count=1
-          go test -tags sqlite_fts5 -race ./internal/application/service -run "TestStageA|TestStageB|TestStageC|TestBlockPolicyPrededuct|TestBudgetQuota|TestEvalS2|TestEvalReleaseGate|TestOps|TestResolveScope|TestAgentWorkflow|TestPromptVersion|TestDocumentWorkflow|TestS1Audit|TestS2AndS4Audit|TestS3Audit|TestDirective|TestOrgLifecycle|TestSQLChecker|TestSQLServerReadOnly|TestDingTalk|TestOffice" -count=1
-          go test -tags sqlite_fts5 -race ./internal/handler -run "TestStageA|TestStageC|TestEvalHandler_S2|TestAgentWorkflow|TestAgentPromptVersion|TestOpenAICompat|TestBudgetQuota|TestOfficeConfig|TestDingTalkCallback|TestWebhookCallback" -count=1
-          go test -tags sqlite_fts5 ./internal/router -run "TestStageB|TestOperations|TestEnterprise|TestBuiltinOperation" -count=1
+          go test -tags sqlite_fts5 -race ./internal/application/service -run "TestStageA|TestStageB|TestStageC|TestTask224|TestStreamingOutputSanitizer|TestGuardrailDefaultModes|TestSimpleChatService_ToolCalling|TestCloudConnector_PersonalKB|TestDocumentACL_CloneFilter|TestFinOpsBudgetInflight|TestOrgLifecycle_Cascades|TestAgentShare_DisabledSource|TestDocumentWorkflow_CompanyAdmin|TestEvalS2CrossDeptCandidate|TestHybridSearchWithRerank|TestBlockPolicyPrededuct|TestBudgetQuota|TestEvalS2|TestEvalReleaseGate|TestOps|TestResolveScope|TestAgentWorkflow|TestPromptVersion|TestDocumentWorkflow|TestS1Audit|TestS2AndS4Audit|TestS3Audit|TestDirective|TestOrgLifecycle|TestSQLChecker|TestSQLServerReadOnly|TestDingTalk|TestOffice" -count=1
+          go test -tags sqlite_fts5 -race ./internal/handler -run "TestStageA|TestStageC|TestTask224|TestCreateMCPService_Validates|TestOpenAICompat_StreamingSSEKeepalive|TestEvalHandler_S2|TestAgentWorkflow|TestAgentPromptVersion|TestOpenAICompat|TestBudgetQuota|TestOfficeConfig|TestDingTalkCallback|TestWebhookCallback" -count=1
+          go test -tags sqlite_fts5 -race ./internal/handler/session -run "TestParseQARequestClearsClientSummaryModelID|TestUploadTemporaryDocument|TestAttachmentProcessor|TestAgentStreamHandler_RealTime|TestExecuteQA_ReleasesFinOps" -count=1
+          go test -tags sqlite_fts5 ./internal/router -run "TestStageB|TestCORSAllowHeaders|TestFilesAndResourceGrants|TestOperations|TestEnterprise|TestBuiltinOperation" -count=1
           go test -tags sqlite_fts5 ./internal/container -run "TestRouterWiring|TestContainerHasZeroAnonymousInterfaceTypeAssertions" -count=1
           go build -tags sqlite_fts5 ./cmd/server ./cmd/eval-runner
+          go build -tags "desktop sqlite_fts5" -o /tmp/fengfan-desktop ./cmd/server
           go test -tags "desktop sqlite_fts5" ./internal/container -run "TestRouterWiring|TestContainerHasZeroAnonymousInterfaceTypeAssertions" -count=1
+          python3 -m unittest helm/tests/test_enterprise_baseline.py -v
           python3 scripts/check-trace.py --no-git
           python3 scripts/lint-skills.py

@@ -246,6 +246,18 @@ class VerifyEnterpriseGateTests(unittest.TestCase):
             "TestOffice",
             # 任务181/A92：指令权限/状态机/禁删改/CSV 中和/限流。
             "TestDirective",
+            # 任务227/A133：补齐漏跑的 Stage A/B/C/15 Go 子包、Helm 基线契约、前端新套件与 DocReader Stage Python 套件。
+            "TestStageAFeishu",
+            "TestStageAWeCom",
+            "TestStageAQdrantDeterministicPointID",
+            "TestStageA|TestStageB|TestMemoryStream",
+            "TestTenantAPIKeyStringArraySQLiteTextScan",
+            "TestStreamingOutputSanitizer",
+            "TestTask224",
+            "task223AuditFixes.test.ts",
+            "task224StageCClosure.test.ts",
+            "helm/tests/test_enterprise_baseline.py",
+            "test_stage*.py",
         )
         for tok in expected_tokens:
             self.assertIn(tok, txt, f"missing regression guard token in verify-enterprise.py: {tok}")
