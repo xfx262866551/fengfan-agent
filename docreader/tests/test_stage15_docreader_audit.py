@@ -703,6 +703,39 @@ class TestStage15DocReaderAudit(unittest.TestCase):
         )
         self.assertIn("| 1 | 训练服务器 | FF-GPU-8X | 4台 | 480万元 |", md)
 
+    def test_p1_21_multi_page_scanned_pdf_single_ocr_worker_runs_all_pages(self):
+        """R1 blind-review regression: DOCREADER_SCANNED_OCR_MAX_WORKERS=1 on >=2-page scanned PDF must OCR every page."""
+        three_page_scan = _letter_scanned_pdf(3)
+        single_worker_cfg = replace(CONFIG, scanned_ocr_max_workers=1)
+        seen_pages = []
+
+        def fake_ocr(_jpeg_bytes, *, page_index=0):
+            seen_pages.append(page_index)
+            return [
+                {
+                    "text": f"单Worker第{page_index + 1}页扫描识别内容",
+                    "bbox": [0.10, 0.20, 0.65, 0.25],
+                }
+            ]
+
+        with (
+            patch.object(pdf_parser, "CONFIG", single_worker_cfg),
+            patch(
+                "docreader.scanned_ocr_worker.ocr_scanned_jpeg_isolated",
+                side_effect=fake_ocr,
+            ),
+        ):
+            doc = PDFParser(
+                file_name="three_pages_w1.pdf",
+                file_type="pdf",
+                pdf_force_scanned=True,
+            ).parse_into_text(three_page_scan)
+
+        self.assertEqual(seen_pages, [0, 1, 2])
+        self.assertIn("单Worker第1页扫描识别内容", doc.content)
+        self.assertIn("单Worker第2页扫描识别内容", doc.content)
+        self.assertIn("单Worker第3页扫描识别内容", doc.content)
+
 
 if __name__ == "__main__":
     unittest.main()

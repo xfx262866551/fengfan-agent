@@ -2940,11 +2940,11 @@ class PDFParser(BaseParser):
                                         lines = fut.result()
                                         if lines:
                                             scanned_ocr_lines[pidx] = lines
-                            elif len(ocr_tasks) == 1:
-                                pidx, jpeg = ocr_tasks[0]
-                                lines = ocr_fn(jpeg, page_index=pidx)
-                                if lines:
-                                    scanned_ocr_lines[pidx] = lines
+                            elif ocr_tasks:
+                                for pidx, jpeg in ocr_tasks:
+                                    lines = ocr_fn(jpeg, page_index=pidx)
+                                    if lines:
+                                        scanned_ocr_lines[pidx] = lines
 
                         # Step 3: Encode/spool batch JPEGs and release raw bytes immediately
                         for pidx in batch_indices:

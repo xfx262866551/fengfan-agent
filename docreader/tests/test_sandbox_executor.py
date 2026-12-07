@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import ANY, Mock, call, patch
 
-from docreader.parser.doc_parser import SandboxExecutor
+from docreader.utils.sandbox_executor import SandboxExecutor
 
 
 def _mock_process(pid=4321):

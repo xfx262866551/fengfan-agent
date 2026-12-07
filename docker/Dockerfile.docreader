@@ -208,15 +208,17 @@ RUN mkdir -p /ms-playwright && \
     fi
 RUN python -m playwright install-deps webkit && rm -rf /var/lib/apt/lists/*
 
-COPY docreader/pyproject.toml docreader/uv.lock ./
-COPY --from=builder /app/docreader docreader
-
-# 创建非特权运行账号（UID/GID 10001）并授权共享临时图片与浏览器缓存目录
+# 创建非特权运行账号（UID/GID 10001）并授权共享临时图片与用户主目录
+# （/app/.venv 与 /ms-playwright 已保持 0755/0644 只读可执行，避免递归 chown 复制整层 2GB+ 文件）
 RUN groupadd -g 10001 docreader && \
     useradd -u 10001 -g docreader -m -d /home/docreader -s /usr/sbin/nologin docreader && \
     mkdir -p /tmp/docreader && \
     chmod 1777 /tmp/docreader && \
-    chown -R 10001:10001 /app /tmp/docreader /ms-playwright /home/docreader
+    chown -R 10001:10001 /tmp/docreader /home/docreader && \
+    chown 10001:10001 /app
+
+COPY --chown=10001:10001 docreader/pyproject.toml docreader/uv.lock ./
+COPY --from=builder --chown=10001:10001 /app/docreader docreader
 
 ENV HOME=/home/docreader
 

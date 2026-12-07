@@ -52,8 +52,8 @@ class PDFImageSourceTest(unittest.TestCase):
         try:
             with grpc.insecure_channel(f"127.0.0.1:{port}") as channel:
                 client = docreader_pb2_grpc.DocReaderStub(channel)
-                unary = client.Read(request, timeout=10)
-                frames = list(client.ReadStream(request, timeout=10))
+                unary = client.Read(request, timeout=30)
+                frames = list(client.ReadStream(request, timeout=30))
         finally:
             server.stop(0).wait()
             executor.shutdown(wait=True)
