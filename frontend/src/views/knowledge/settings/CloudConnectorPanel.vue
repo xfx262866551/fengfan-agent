@@ -259,13 +259,16 @@ import { useAuthStore } from '@/stores/auth'
 import {
   createCloudConnector,
   deleteCloudConnector,
+  extractSyncedDocCount,
   listCloudConnectors,
+  normalizeConnectorSyncStatus,
   sanitizeConnectorCredentials,
   syncCloudConnector,
   unwrapCloudResponse,
   updateCloudConnector,
   type CloudConnectorProvider,
   type CloudKnowledgeConnector,
+  type SyncCloudConnectorResult,
 } from '@/api/cloud-connector'
 
 const props = withDefaults(
@@ -349,11 +352,10 @@ function providerTheme(provider: string): 'primary' | 'success' | 'warning' | 'd
 }
 
 function syncStatusLabel(status?: string): string {
-  switch (status) {
+  switch (normalizeConnectorSyncStatus(status)) {
     case 'running':
       return t('cloudConnector.status.running')
-    case 'success':
-    case 'completed':
+    case 'succeeded':
       return t('cloudConnector.status.success')
     case 'failed':
       return t('cloudConnector.status.failed')
@@ -363,11 +365,10 @@ function syncStatusLabel(status?: string): string {
 }
 
 function syncStatusTheme(status?: string): 'primary' | 'success' | 'danger' | 'default' {
-  switch (status) {
+  switch (normalizeConnectorSyncStatus(status)) {
     case 'running':
       return 'primary'
-    case 'success':
-    case 'completed':
+    case 'succeeded':
       return 'success'
     case 'failed':
       return 'danger'
@@ -503,16 +504,17 @@ async function handleSyncNow(row: CloudKnowledgeConnector) {
   syncingIds.value.add(row.id)
   try {
     const resp = await syncCloudConnector(row.id)
-    const result = unwrapCloudResponse(resp, {
-      connector_id: row.id,
-      synced_docs: 0,
-      status: 'success',
+    const result = unwrapCloudResponse<SyncCloudConnectorResult>(resp, {
+      id: row.id,
+      last_synced_docs: 0,
+      last_sync_status: 'succeeded',
     })
+    const syncedCount = extractSyncedDocCount(result)
     MessagePlugin.success(
-      t('cloudConnector.syncSuccessToast', { count: result?.synced_docs ?? 0 }),
+      t('cloudConnector.syncSuccessToast', { count: syncedCount }),
     )
     await loadConnectors(true)
-    emit('synced', row.id, result?.synced_docs ?? 0)
+    emit('synced', row.id, syncedCount)
   } catch (err: any) {
     MessagePlugin.error(err?.message || t('cloudConnector.syncFailed'))
     await loadConnectors(true)

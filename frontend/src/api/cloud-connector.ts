@@ -47,11 +47,41 @@ export interface CreateCloudConnectorPayload {
 
 export type UpdateCloudConnectorPayload = CreateCloudConnectorPayload
 
-export interface SyncCloudConnectorResult {
-  connector_id: string
-  synced_docs: number
-  status: string
+export interface SyncCloudConnectorResult extends Partial<CloudKnowledgeConnector> {
+  connector_id?: string
+  synced_docs?: number
+  status?: string
   next_cursor?: string
+}
+
+export function extractSyncedDocCount(
+  result?: Partial<SyncCloudConnectorResult> | null,
+): number {
+  if (!result || typeof result !== 'object') return 0
+  if (typeof result.last_synced_docs === 'number' && Number.isFinite(result.last_synced_docs)) {
+    return result.last_synced_docs
+  }
+  if (typeof result.synced_docs === 'number' && Number.isFinite(result.synced_docs)) {
+    return result.synced_docs
+  }
+  return 0
+}
+
+export function normalizeConnectorSyncStatus(
+  status?: string | null,
+): 'running' | 'succeeded' | 'failed' | 'idle' {
+  switch ((status || '').trim().toLowerCase()) {
+    case 'running':
+      return 'running'
+    case 'succeeded':
+    case 'success':
+    case 'completed':
+      return 'succeeded'
+    case 'failed':
+      return 'failed'
+    default:
+      return 'idle'
+  }
 }
 
 export type DocumentACLMode = 'inherit' | 'restricted'

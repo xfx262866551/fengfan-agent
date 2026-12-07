@@ -39,10 +39,13 @@ function loadTsModuleWithRequestRecorder(relPath: string) {
             return {
               success: true,
               data: {
-                connector_id: 'conn-1',
-                synced_docs: 5,
-                status: 'success',
-                next_cursor: 'cur-2',
+                id: 'conn-1',
+                knowledge_base_id: 'kb-100',
+                provider: 'feishu_docs',
+                name: 'Feishu R&D',
+                last_synced_docs: 5,
+                last_sync_status: 'succeeded',
+                sync_cursor: 'cur-2',
               },
             }
           },
@@ -113,7 +116,13 @@ test('P1-01①: CloudConnector API wraps all endpoints and omits empty credentia
     enabled: false,
     credentials: { app_id: '', app_secret: '   ' },
   })
-  await api.syncCloudConnector('conn-1')
+  const syncResp = await api.syncCloudConnector('conn-1')
+  const unwrappedSync = api.unwrapCloudResponse(syncResp, {})
+  assert.equal(api.extractSyncedDocCount(unwrappedSync), 5)
+  assert.equal(api.normalizeConnectorSyncStatus(unwrappedSync.last_sync_status), 'succeeded')
+  assert.equal(api.normalizeConnectorSyncStatus('pending'), 'idle')
+  assert.equal(api.normalizeConnectorSyncStatus('failed'), 'failed')
+  assert.equal(api.normalizeConnectorSyncStatus('running'), 'running')
   await api.deleteCloudConnector('conn-1')
   await api.listKBDocumentsACL('kb-100')
   await api.getDocumentACL('kb-100', 'doc-9')
@@ -162,6 +171,8 @@ test('P1-01①: CloudConnector API wraps all endpoints and omits empty credentia
   for (const provider of ['feishu_docs', 'dingtalk_docs', 'wecom_drive', 'confluence']) {
     assert.match(panelSource, new RegExp(provider), `CloudConnectorPanel must support ${provider}`)
   }
+  assert.match(panelSource, /extractSyncedDocCount/, 'CloudConnectorPanel must unwrap backend last_synced_docs')
+  assert.match(panelSource, /normalizeConnectorSyncStatus/, 'CloudConnectorPanel must map backend last_sync_status=succeeded')
 })
 
 test('P1-01②: DocumentAclDialog & KnowledgeBase wire restricted lock badge and per-document ACL action', () => {
