@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Tencent/WeKnora/internal/agent"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -456,6 +457,10 @@ func SanitizeAIOutputSummary(
 		return ""
 	}
 	guarded, _ := ApplyAgentOutputGuardrail(ctx, settings, nil, trimmed, "", "")
+	// R15-P1-04: Cross-colleague presence summaries broadcast to all department/company peers,
+	// so PII/secrets (11-digit phone numbers, ID cards, API keys, DSNs) must ALWAYS be masked
+	// unconditionally even when settings == nil or ENTERPRISE_AGENT_OUTPUT_GUARD env is unset.
+	guarded = agent.MaskSensitiveOutput(guarded)
 	cleaned := strings.Map(func(r rune) rune {
 		if r == '\n' || r == '\r' || r == '\t' {
 			return ' '

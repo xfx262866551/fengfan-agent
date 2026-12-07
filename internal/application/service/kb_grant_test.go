@@ -427,3 +427,44 @@ func TestSelfBorrowGrantRevocableByApprovingDeptManager(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, has)
 }
+
+// R15-P1-06：普通员工发起借调并由库所属部门管理者批准为「借到本部门」后，
+// 借入部门管理者（既非申请人也非审批人）必须能通过 ListDepartmentBorrowGrants 查询到该部门授权并执行二次分配。
+func TestTask224_ListDepartmentBorrowGrantsVisibleToBorrowingManager(t *testing.T) {
+	svc, _, _ := kbGrantHarness(t)
+	ctx := context.Background()
+	empCaller := types.Caller{TenantID: 2, UserID: "emp"}
+	mgr2Caller := types.Caller{TenantID: 2, UserID: "mgr"}
+	mgr3Caller := types.Caller{TenantID: 3, UserID: "mgr3"}
+
+	requests, err := svc.CreateBorrowRequest(ctx, empCaller, []string{"kb-dept3"}, intPtr(14), "研发联调需要市场部资料")
+	require.NoError(t, err)
+	reviewed, err := svc.ReviewBorrowRequest(ctx, mgr3Caller, requests[0].ID, true, types.KBBorrowTargetDepartment, intPtr(14), "同意借到研发部")
+	require.NoError(t, err)
+	require.NotNil(t, reviewed.GrantID)
+
+	// 普通员工调用部门授权列表不暴露任何部门级授权，直接尝试分配 → 403
+	empDeptGrants, err := svc.ListDepartmentBorrowGrants(ctx, empCaller)
+	require.NoError(t, err)
+	assert.Empty(t, empDeptGrants)
+	_, err = svc.AssignDepartmentGrant(ctx, empCaller, *reviewed.GrantID, []string{"emp"})
+	requireForbidden(t, err)
+
+	// 借出方管理者（市场部 mgr3，不是研发部管理者）不应看到借入研发部的待分配授权
+	mgr3DeptGrants, err := svc.ListDepartmentBorrowGrants(ctx, mgr3Caller)
+	require.NoError(t, err)
+	assert.Empty(t, mgr3DeptGrants)
+
+	// 借入方管理者（研发部 mgr）可见并可直接分配给本部门成员
+	mgr2DeptGrants, err := svc.ListDepartmentBorrowGrants(ctx, mgr2Caller)
+	require.NoError(t, err)
+	require.Len(t, mgr2DeptGrants, 1)
+	assert.Equal(t, *reviewed.GrantID, mgr2DeptGrants[0].ID)
+	assert.Equal(t, "市场部库", mgr2DeptGrants[0].KBName)
+	require.NotNil(t, mgr2DeptGrants[0].GranteeTenantID)
+	assert.Equal(t, uint64(2), *mgr2DeptGrants[0].GranteeTenantID)
+
+	assigned, err := svc.AssignDepartmentGrant(ctx, mgr2Caller, mgr2DeptGrants[0].ID, []string{"emp"})
+	require.NoError(t, err)
+	require.Len(t, assigned, 1)
+}

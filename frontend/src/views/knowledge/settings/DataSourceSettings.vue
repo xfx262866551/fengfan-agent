@@ -202,6 +202,7 @@ onBeforeUnmount(stopPolling)
 <template>
   <div class="ds-settings">
     <CloudConnectorPanel
+      v-if="canManageCloudConnectors"
       :kb-id="kbId"
       :can-write="canManageCloudConnectors"
       class="ds-cloud-connectors"

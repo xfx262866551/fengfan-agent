@@ -51,11 +51,11 @@ jobs:
       - name: Build frontend
         run: npm run build
 
-      - name: Run Fengfan enterprise frontend & delivery gates (9/9)
+      - name: Run Fengfan enterprise frontend & delivery gates (10/10)
         working-directory: .
         run: |
           python3 -m venv /tmp/ci-venv
-          /tmp/ci-venv/bin/pip install -q -r examples/mcp-erp-server/requirements.txt
+          /tmp/ci-venv/bin/pip install -q PyYAML -r examples/mcp-erp-server/requirements.txt
           if [ ! -f web/index.html ]; then mkdir -p web && cp -r frontend/dist/* web/; fi
           /tmp/ci-venv/bin/python scripts/verify-enterprise.py --fast --skip-go
 

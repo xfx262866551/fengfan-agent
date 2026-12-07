@@ -205,6 +205,19 @@ func (h *OrgBorrowHandler) ListGrantedByMe(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"grants": grants})
 }
 
+// ListDepartmentBorrowGrants returns active borrow-to-department grants for
+// departments managed by the caller so department managers can distribute them to members.
+func (h *OrgBorrowHandler) ListDepartmentBorrowGrants(c *gin.Context) {
+	ctx := c.Request.Context()
+	grants, err := h.borrowService.ListDepartmentBorrowGrants(ctx, orgCaller(c))
+	if err != nil {
+		logger.ErrorWithFields(ctx, err, nil)
+		c.Error(err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"grants": grants})
+}
+
 // AssignDepartmentGrant godoc
 // @Summary      分配借到本部门的授权
 // @Description  部门管理者把「借到本部门」的授权分配给本部门成员（全部/部分）。被分配者不能再转授。

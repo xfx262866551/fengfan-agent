@@ -46,6 +46,7 @@ const props = defineProps<{
   canEdit: boolean;
   canDownload: boolean;
   canMutateKnowledge: boolean;
+  canManageAcl?: boolean;
   traceAvailableById: Record<string, boolean>;
   restrictedDocIds?: Set<string>;
   /** Every folder of the knowledge base, for the "move to folder" picker. */
@@ -445,6 +446,7 @@ const handleAction = (action: 'download' | 'edit' | 'view-trace' | 'reparse' | '
                   :item="item"
                   :can-download="canDownload"
                   :can-mutate-knowledge="canMutateKnowledge"
+                  :can-manage-acl="Boolean(canManageAcl)"
                   :trace-visible="isTraceMenuVisible(item)"
                   :folders-available="Boolean(folderOptions?.length)"
                   @download="handleAction('download', item)"

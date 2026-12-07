@@ -89,6 +89,11 @@ class EnterpriseBaselineStaticTests(unittest.TestCase):
         ):
             self.assertIn(f"- name: {key}", app_tpl)
 
+        pg_tpl = (CHART / "templates" / "postgres.yaml").read_text(encoding="utf-8")
+        self.assertNotIn("$(POSTGRES_USER)", pg_tpl)
+        self.assertNotIn("$(POSTGRES_DB)", pg_tpl)
+        self.assertIn('pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"', pg_tpl)
+
 
 @unittest.skipUnless(HELM_BIN, "helm CLI not installed on PATH")
 class EnterpriseBaselineRenderTests(unittest.TestCase):

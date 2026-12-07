@@ -384,7 +384,7 @@ function formatTime(raw?: string | null): string {
 }
 
 async function loadConnectors(silent = false) {
-  if (!props.kbId) {
+  if (!props.kbId || !canManage.value) {
     connectors.value = []
     emit('count', 0)
     return
@@ -535,7 +535,7 @@ async function handleDelete(row: CloudKnowledgeConnector) {
 }
 
 watch(
-  () => props.kbId,
+  () => [props.kbId, canManage.value] as const,
   () => {
     void loadConnectors()
   },

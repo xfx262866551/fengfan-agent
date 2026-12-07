@@ -168,8 +168,15 @@ const accessModes: Array<{ value: PortalAccessMode; labelKey: string; descKey: s
 
 const canPublish = computed(() => !props.isPersonal)
 const editable = computed(() => props.canWrite && canPublish.value)
+function resolveSpaBasePrefix(): string {
+  const raw = String((import.meta as any).env?.BASE_URL || '/').trim()
+  if (!raw || raw === '/' || raw === './') return ''
+  const withLead = raw.startsWith('/') ? raw : `/${raw}`
+  return withLead.endsWith('/') ? withLead.slice(0, -1) : withLead
+}
+
 const portalHref = computed(() =>
-  portal.value ? `/portal/${encodeURIComponent(portal.value.slug)}` : '',
+  portal.value ? `${resolveSpaBasePrefix()}/portal/${encodeURIComponent(portal.value.slug)}` : '',
 )
 const portalFullUrl = computed(() => {
   if (!portalHref.value) return ''

@@ -822,6 +822,12 @@ func (s *knowledgeService) cloneFAQKnowledgeBase(
 		handleError(progress, err, "Failed to prepare FAQ knowledge entry")
 		return err
 	}
+	if srcKnowledge != nil && srcKnowledge.ID != "" {
+		if err := s.cloneDocumentACLRule(ctx, srcKB.ID, srcKnowledge.ID, dstKB.TenantID, dstKB.ID, dstKnowledge.ID); err != nil {
+			handleError(progress, err, "Failed to copy FAQ document ACL rule")
+			return err
+		}
+	}
 	// Bind is idempotent per knowledge, so rollback must preserve claims that
 	// predate this incremental clone as well as images in persisted batches.
 	retainedImages := map[string]bool{}

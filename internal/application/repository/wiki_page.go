@@ -640,7 +640,7 @@ func (r *wikiPageRepository) ListBySlugs(
 	var rows []types.WikiPageLite
 	if err := r.db.WithContext(ctx).
 		Model(&types.WikiPage{}).
-		Select("slug", "title", "page_type", "status", "aliases", "out_links").
+		Select("slug", "title", "page_type", "status", "aliases", "out_links", "source_refs").
 		Where("knowledge_base_id = ? AND slug IN ?", kbID, slugs).
 		Scan(&rows).Error; err != nil {
 		return nil, err

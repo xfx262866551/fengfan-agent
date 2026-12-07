@@ -824,12 +824,13 @@ type WikiIndexResponse struct {
 // included so dead-link cleanup can determine which pages reference a
 // given dead slug without a second query.
 type WikiPageLite struct {
-	Slug     string      `json:"slug"`
-	Title    string      `json:"title"`
-	PageType string      `json:"page_type"`
-	Status   string      `json:"status"`
-	Aliases  StringArray `json:"aliases,omitempty"`
-	OutLinks StringArray `json:"out_links,omitempty"`
+	Slug       string      `json:"slug"`
+	Title      string      `json:"title"`
+	PageType   string      `json:"page_type"`
+	Status     string      `json:"status"`
+	Aliases    StringArray `json:"aliases,omitempty"`
+	OutLinks   StringArray `json:"out_links,omitempty"`
+	SourceRefs StringArray `json:"-"`
 }
 
 // ParseWikiSourceRef splits a source_refs entry into its durable knowledge ID

@@ -75,12 +75,12 @@ func scopeKnowledgeBasesByModelID(db *gorm.DB, modelID string) *gorm.DB {
 	}
 	return db.Where(
 		"embedding_model_id = ? OR summary_model_id = ? OR "+
-			"json_extract(image_processing_config, '$.model_id') = ? OR "+
-			"json_extract(vlm_config, '$.model_id') = ? OR "+
-			"json_extract(asr_config, '$.model_id') = ? OR "+
-			"json_extract(wiki_config, '$.synthesis_model_id') = ? OR "+
-			"json_extract(auto_tag_config, '$.model_id') = ? OR "+
-			"json_extract(question_generation_config, '$.model_id') = ?",
+			"CASE WHEN json_valid(CAST(image_processing_config AS TEXT)) THEN json_extract(CAST(image_processing_config AS TEXT), '$.model_id') END = ? OR "+
+			"CASE WHEN json_valid(CAST(vlm_config AS TEXT)) THEN json_extract(CAST(vlm_config AS TEXT), '$.model_id') END = ? OR "+
+			"CASE WHEN json_valid(CAST(asr_config AS TEXT)) THEN json_extract(CAST(asr_config AS TEXT), '$.model_id') END = ? OR "+
+			"CASE WHEN json_valid(CAST(wiki_config AS TEXT)) THEN json_extract(CAST(wiki_config AS TEXT), '$.synthesis_model_id') END = ? OR "+
+			"CASE WHEN json_valid(CAST(auto_tag_config AS TEXT)) THEN json_extract(CAST(auto_tag_config AS TEXT), '$.model_id') END = ? OR "+
+			"CASE WHEN json_valid(CAST(question_generation_config AS TEXT)) THEN json_extract(CAST(question_generation_config AS TEXT), '$.model_id') END = ?",
 		modelID, modelID, modelID, modelID, modelID, modelID, modelID, modelID,
 	)
 }
@@ -98,12 +98,13 @@ func scopeCustomAgentsByModelID(db *gorm.DB, modelID string) *gorm.DB {
 		)
 	}
 	return db.Where(
-		"json_extract(config, '$.model_id') = ? OR "+
-			"json_extract(config, '$.rerank_model_id') = ? OR "+
-			"json_extract(config, '$.vlm_model_id') = ? OR "+
-			"json_extract(config, '$.asr_model_id') = ? OR "+
-			"json_extract(config, '$.query_understand_model_id') = ? OR "+
-			"json_extract(config, '$.question_suggestions.follow_ups.model_id') = ?",
+		"(json_valid(CAST(config AS TEXT)) AND ("+
+			"json_extract(CAST(config AS TEXT), '$.model_id') = ? OR "+
+			"json_extract(CAST(config AS TEXT), '$.rerank_model_id') = ? OR "+
+			"json_extract(CAST(config AS TEXT), '$.vlm_model_id') = ? OR "+
+			"json_extract(CAST(config AS TEXT), '$.asr_model_id') = ? OR "+
+			"json_extract(CAST(config AS TEXT), '$.query_understand_model_id') = ? OR "+
+			"json_extract(CAST(config AS TEXT), '$.question_suggestions.follow_ups.model_id') = ?))",
 		modelID, modelID, modelID, modelID, modelID, modelID,
 	)
 }
@@ -112,5 +113,5 @@ func scopeCustomAgentsBySandboxConfigID(db *gorm.DB, configID string) *gorm.DB {
 	if db.Dialector.Name() == "postgres" {
 		return db.Where("config->>'sandbox_config_id' = ?", configID)
 	}
-	return db.Where("json_extract(config, '$.sandbox_config_id') = ?", configID)
+	return db.Where("json_valid(CAST(config AS TEXT)) AND json_extract(CAST(config AS TEXT), '$.sandbox_config_id') = ?", configID)
 }

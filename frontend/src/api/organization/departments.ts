@@ -194,6 +194,9 @@ export const listMyGrants = (): Promise<any> => get('/api/v1/tenants/kb-grants/m
 
 export const listGrantedByMe = (): Promise<any> => get('/api/v1/tenants/kb-grants/granted-by-me')
 
+export const listDepartmentBorrowGrants = (): Promise<any> =>
+  get('/api/v1/tenants/kb-grants/department-active')
+
 export const assignDepartmentGrant = (grantId: string, userIds: string[]): Promise<any> =>
   post(`/api/v1/tenants/kb-grants/${grantId}/assign`, { user_ids: userIds })
 

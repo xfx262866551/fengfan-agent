@@ -126,6 +126,7 @@ func RegisterTenantRoutes(
 			tenantRoutes.POST("/kb-borrow-requests/:id/review", g.Viewer(), orgBorrowHandler.ReviewBorrowRequest)
 			tenantRoutes.GET("/kb-grants/mine", g.Viewer(), orgBorrowHandler.ListMyGrants)
 			tenantRoutes.GET("/kb-grants/granted-by-me", g.Viewer(), orgBorrowHandler.ListGrantedByMe)
+			tenantRoutes.GET("/kb-grants/department-active", g.Viewer(), orgBorrowHandler.ListDepartmentBorrowGrants)
 			tenantRoutes.POST("/kb-grants/:id/assign", g.Viewer(), orgBorrowHandler.AssignDepartmentGrant)
 			tenantRoutes.DELETE("/kb-grants/:id", g.Viewer(), orgBorrowHandler.RevokeGrant)
 			tenantRoutes.POST("/kb-shares-personal", g.Viewer(), orgBorrowHandler.SharePersonalKB)

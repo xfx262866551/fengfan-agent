@@ -150,7 +150,7 @@ jobs:
         run: bash ./scripts/test-git-hooks.sh
 
       - name: Install CGO SQLite dependencies
-        run: sudo apt-get update && sudo apt-get install -y gcc libsqlite3-dev
+        run: sudo apt-get update && sudo apt-get install -y gcc libsqlite3-dev python3-yaml
 
       - name: Vet, enterprise tests, and dual build (sqlite_fts5 + desktop)
         shell: bash

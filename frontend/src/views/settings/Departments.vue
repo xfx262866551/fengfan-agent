@@ -467,11 +467,10 @@ import {
   assignDepartmentGrant,
   createDepartment,
   listCompanyMembers,
+  listDepartmentBorrowGrants,
   listDepartmentKBs,
   listDepartmentManagers,
   listDepartments,
-  listGrantedByMe,
-  listMyBorrowRequests,
   listPendingBorrowRequests,
   listPendingJoinRequests,
   reviewBorrowRequest,
@@ -625,8 +624,7 @@ interface AssignableDepartmentGrant {
   expires_at?: string | null
 }
 
-const myBorrowRequests = ref<BorrowRequest[]>([])
-const grantedByMeList = ref<KBGrant[]>([])
+const deptBorrowGrants = ref<KBGrant[]>([])
 const assignGrantVisible = ref(false)
 const assignGrantTarget = ref<AssignableDepartmentGrant | null>(null)
 const assignSelectedUserIds = ref<string[]>([])
@@ -647,7 +645,7 @@ const managedDeptIds = computed(() => {
 
 const assignableDepartmentGrants = computed<AssignableDepartmentGrant[]>(() => {
   const seen = new Map<string, AssignableDepartmentGrant>()
-  for (const g of grantedByMeList.value) {
+  for (const g of deptBorrowGrants.value) {
     if (g.grant_kind !== 'borrow' || !g.grantee_tenant_id || g.status !== 'active') continue
     if (!isCompanyAdmin.value && !managedDeptIds.value.has(Number(g.grantee_tenant_id))) continue
     seen.set(g.id, {
@@ -656,17 +654,6 @@ const assignableDepartmentGrants = computed<AssignableDepartmentGrant[]>(() => {
       kb_name: g.kb_name,
       grantee_tenant_id: Number(g.grantee_tenant_id),
       expires_at: g.expires_at,
-    })
-  }
-  for (const r of myBorrowRequests.value) {
-    if (r.status !== 'approved' || r.target !== 'department' || !r.grant_id) continue
-    if (seen.has(r.grant_id)) continue
-    seen.set(r.grant_id, {
-      grant_id: r.grant_id,
-      kb_id: r.kb_id,
-      kb_name: r.kb_name,
-      grantee_tenant_id: tenantId.value > 0 ? tenantId.value : undefined,
-      expires_at: r.grant_expires_at,
     })
   }
   return Array.from(seen.values())
@@ -759,20 +746,18 @@ const kbName = (id: string) => departmentKBMap.value[id] || id
 async function refreshAll() {
   loading.value = true
   try {
-    const [deptResp, joinResp, borrowResp, kbResp, myBorrowResp, grantedResp] = await Promise.all([
+    const [deptResp, joinResp, borrowResp, kbResp, deptGrantsResp] = await Promise.all([
       listDepartments(),
       isCompanyAdmin.value ? listPendingJoinRequests().catch(() => null) : Promise.resolve(null),
       listPendingBorrowRequests().catch(() => null),
       // 目录接口同时用于把 kb_id 映射成名称（仅元数据）。
       listDepartmentKBs().catch(() => null),
-      canManageMembers.value ? listMyBorrowRequests().catch(() => null) : Promise.resolve(null),
-      canManageMembers.value ? listGrantedByMe().catch(() => null) : Promise.resolve(null),
+      canManageMembers.value ? listDepartmentBorrowGrants().catch(() => null) : Promise.resolve(null),
     ])
     departments.value = deptResp?.data?.departments || deptResp?.departments || []
     pendingJoinRequests.value = joinResp?.data?.requests || joinResp?.requests || []
     pendingBorrowRequests.value = borrowResp?.data?.requests || borrowResp?.requests || []
-    myBorrowRequests.value = myBorrowResp?.data?.requests || myBorrowResp?.requests || []
-    grantedByMeList.value = grantedResp?.data?.grants || grantedResp?.grants || []
+    deptBorrowGrants.value = deptGrantsResp?.data?.grants || deptGrantsResp?.grants || []
     const entries = kbResp?.data?.entries || kbResp?.entries || []
     const map: Record<string, string> = {}
     for (const entry of entries) map[entry.kb_id] = `${entry.kb_name}（${entry.department_name}）`

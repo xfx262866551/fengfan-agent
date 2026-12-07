@@ -582,7 +582,7 @@
       <div v-if="editorMode === 'edit' && activeKbId && currentSection === 'datasource'" class="section">
         <DataSourceSettings
           :kb-id="activeKbId"
-          :can-write="canShareKB || canManageAliases"
+          :can-write="canManageCloudConnectors"
           @count="dsCount = $event"
         />
       </div>
@@ -842,16 +842,37 @@ const canShareKB = computed(() => {
 // 点到必然 403 的按钮——真正的权威判定仍在服务端。
 const canManageAliases = computed(() => {
   if (!activeKbId.value) return false
+  const activeTid = Number(authStore.effectiveTenantId || authStore.currentTenantId || 0)
+  const targetTid = Number(kbTenantId.value || 0)
+  const sameTenant = !targetTid || !activeTid || targetTid === activeTid
   switch (kbHierarchy.value) {
     case 'personal':
-      return Boolean(kbCreatorId.value) && kbCreatorId.value === (authStore.user?.id || '')
-    case 'department':
-      return authStore.hasRole('admin')
+      return sameTenant && Boolean(kbCreatorId.value) && kbCreatorId.value === (authStore.user?.id || '')
+    case 'department': {
+      if (!sameTenant || !authStore.hasRole('admin')) return false
+      const memberships = (authStore as any).memberships
+      if (targetTid > 0 && Array.isArray(memberships) && memberships.length > 0) {
+        return memberships.some(
+          (m: any) => Number(m.tenant_id) === targetTid && (m.role === 'owner' || m.role === 'admin'),
+        )
+      }
+      return true
+    }
     case 'enterprise':
-      return authStore.hasRole('admin') && authStore.isCompanyAdmin
+      return sameTenant && authStore.hasRole('admin') && authStore.isCompanyAdmin
     default:
       return false
   }
+})
+
+// 任务224/A130（R15-P1-05）：企业云文档连接器管理门禁与后端 CloudConnectorService.requireConnectorAdmin 严格对齐。
+const canManageCloudConnectors = computed(() => {
+  if (!activeKbId.value) return false
+  if (kbHierarchy.value) return canManageAliases.value
+  const activeTid = Number(authStore.effectiveTenantId || authStore.currentTenantId || 0)
+  const targetTid = Number(kbTenantId.value || 0)
+  const sameTenant = !targetTid || !activeTid || targetTid === activeTid
+  return sameTenant && authStore.hasRole('admin')
 })
 
 // 词表作用域租户：库级词条落在库自己的租户上。列表/启停请求必须带上

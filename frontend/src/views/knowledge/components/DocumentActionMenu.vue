@@ -13,6 +13,7 @@ const props = defineProps<{
   item: KnowledgeItem;
   canDownload: boolean;
   canMutateKnowledge: boolean;
+  canManageAcl?: boolean;
   traceVisible: boolean;
   /** Whether the knowledge base has a folder structure to file documents into. */
   foldersAvailable?: boolean;
@@ -115,8 +116,8 @@ const fileName = computed(() => props.item.file_name || props.item.title || prop
     <span>{{ $t('knowledgeBase.expirySetTitle') }}</span>
   </div>
 
-  <!-- 任务224/A130：单文档受限访问控制（ACL） -->
-  <div v-if="canMutateKnowledge" class="doc-action-menu-item" @click.stop="emit('set-acl')">
+  <!-- 任务224/A130：单文档受限访问控制（ACL，仅满足层级连接器/ACL 管理门禁时可见） -->
+  <div v-if="canManageAcl" class="doc-action-menu-item" @click.stop="emit('set-acl')">
     <t-icon class="icon" name="lock-on" />
     <span>{{ $t('documentAcl.menuAction') }}</span>
   </div>

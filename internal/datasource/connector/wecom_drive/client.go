@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -82,11 +83,11 @@ func (c *Client) GetAccessToken(ctx context.Context) (string, error) {
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return "", fmt.Errorf("create wecom gettoken request: %w", err)
+		return "", fmt.Errorf("create wecom gettoken request: %s", c.redactErrorString(err.Error()))
 	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("request wecom gettoken: %w", err)
+		return "", fmt.Errorf("request wecom gettoken: %s", c.redactErrorString(err.Error()))
 	}
 	defer resp.Body.Close()
 
@@ -307,7 +308,7 @@ func (c *Client) DownloadFileContent(ctx context.Context, fileID string) ([]byte
 	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("execute wecom download: %w", err)
+		return nil, fmt.Errorf("execute wecom download: %s", c.redactErrorString(err.Error()))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -326,13 +327,13 @@ func (c *Client) postJSON(
 	endpoint := c.baseURL + path + "?access_token=" + url.QueryEscape(accessToken)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(raw))
 	if err != nil {
-		return 0, fmt.Errorf("create wecom request %s: %w", path, err)
+		return 0, fmt.Errorf("create wecom request %s: %s", path, c.redactErrorString(err.Error(), accessToken))
 	}
 	req.Header.Set("Content-Type", "application/json; charset=utf-8")
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return 0, fmt.Errorf("wecom request %s failed: %w", path, err)
+		return 0, fmt.Errorf("wecom request %s failed: %s", path, c.redactErrorString(err.Error(), accessToken))
 	}
 	defer resp.Body.Close()
 	body, err := readBounded(resp.Body, maxJSONResponseBytes)
@@ -356,4 +357,25 @@ func readBounded(r io.Reader, limit int64) ([]byte, error) {
 		return nil, fmt.Errorf("wecom response exceeds %d bytes limit", limit)
 	}
 	return data, nil
+}
+
+var wecomQuerySecretPattern = regexp.MustCompile(`(?i)(corpsecret|access_token|secret|token)=([^&\s"']+)`)
+
+func (c *Client) redactErrorString(msg string, extraSecrets ...string) string {
+	if msg == "" {
+		return ""
+	}
+	out := wecomQuerySecretPattern.ReplaceAllString(msg, "$1=[REDACTED]")
+	candidates := append([]string{c.corpSecret, c.staticToken, c.cachedToken}, extraSecrets...)
+	for _, secret := range candidates {
+		s := strings.TrimSpace(secret)
+		if s == "" {
+			continue
+		}
+		out = strings.ReplaceAll(out, s, "[REDACTED]")
+		if esc := url.QueryEscape(s); esc != "" && esc != s {
+			out = strings.ReplaceAll(out, esc, "[REDACTED]")
+		}
+	}
+	return out
 }

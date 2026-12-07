@@ -376,6 +376,36 @@ const canMutateKnowledge = computed(() => {
   return authStore.hasRole('contributor');
 });
 
+// 任务224/A130（R15-P0-01 / R15-P1-05）：企业云连接器与单文档受限 ACL 门禁对齐后端
+// CloudConnectorService.requireConnectorAdmin（仅本租户且满足层级写门：个人库仅创建者本人，
+// 部门库仅本部门 owner/admin，公司库仅公司管理员；跨租户共享与低权限角色隐藏入口且不发预拉取请求）。
+const canManageConnectorAndAcl = computed(() => {
+  if (!kbId.value || !kbInfo.value || isViaShare.value) return false;
+  const kbTid = Number((kbInfo.value as any).tenant_id || 0);
+  const activeTid = Number(authStore.effectiveTenantId || authStore.currentTenantId || 0);
+  if (kbTid > 0 && activeTid > 0 && kbTid !== activeTid) return false;
+  const hierarchy = String((kbInfo.value as any).hierarchy || '');
+  if (hierarchy === 'personal') {
+    const creatorId = String((kbInfo.value as any).creator_id || '');
+    const uid = String(authStore.user?.id || '');
+    return Boolean(creatorId && uid && creatorId === uid);
+  }
+  if (hierarchy === 'department') {
+    if (!authStore.hasRole('admin')) return false;
+    const memberships = (authStore as any).memberships;
+    if (kbTid > 0 && Array.isArray(memberships) && memberships.length > 0) {
+      return memberships.some(
+        (m: any) => Number(m.tenant_id) === kbTid && (m.role === 'owner' || m.role === 'admin'),
+      );
+    }
+    return true;
+  }
+  if (hierarchy === 'enterprise') {
+    return authStore.hasRole('admin') && authStore.isCompanyAdmin;
+  }
+  return authStore.hasRole('admin');
+});
+
 // Downloading returns the original source file, which is intentionally more
 // restrictive than viewing parsed content or using the preview tab. A tenant
 // Viewer can never download; for cross-tenant KBs the effective share
@@ -2475,7 +2505,7 @@ const aclTarget = ref<{ id: string; file_name?: string } | null>(null);
 const cloudDrawerVisible = ref(false);
 
 async function loadDocumentAclMap(kbIdValue: string) {
-  if (!kbIdValue || isFAQ.value) {
+  if (!kbIdValue || isFAQ.value || !canManageConnectorAndAcl.value) {
     docAclMap.value = {};
     return;
   }
@@ -2496,7 +2526,7 @@ async function loadDocumentAclMap(kbIdValue: string) {
 }
 
 const openAclDialog = (item: KnowledgeCard) => {
-  if (!item?.id) return;
+  if (!item?.id || !canManageConnectorAndAcl.value) return;
   aclTarget.value = { id: item.id, file_name: item.file_name };
   aclDialogVisible.value = true;
 };
@@ -2677,7 +2707,7 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
             <div class="kb-title-actions">
               <KBInfoPopover v-if="kbInfo && !authStore.isLiteMode" :kb-info="kbInfo"
                 :supported-file-types="[...supportedFileTypes]" />
-              <t-tooltip v-if="!isFAQ && canMutateKnowledge" :content="$t('cloudConnector.title')" placement="top">
+              <t-tooltip v-if="!isFAQ && canManageConnectorAndAcl" :content="$t('cloudConnector.title')" placement="top">
                 <button
                   type="button"
                   class="kb-settings-button"
@@ -2929,6 +2959,7 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
                     :can-edit="canEdit"
                     :can-download="canDownloadKnowledge"
                     :can-mutate-knowledge="canMutateKnowledge"
+                    :can-manage-acl="canManageConnectorAndAcl"
                     :trace-available-by-id="traceAvailableById"
                     :restricted-doc-ids="restrictedDocIds"
                     :move-menu-mode="moveMenuMode"
@@ -2956,6 +2987,7 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
                     :sub-folders="visibleSubFolders"
                     :selected-ids="selectedIds"
                     :can-edit="canEdit" :can-download="canDownloadKnowledge" :can-mutate-knowledge="canMutateKnowledge"
+                    :can-manage-acl="canManageConnectorAndAcl"
                     :trace-visible-ids="traceAvailableById"
                     :restricted-doc-ids="restrictedDocIds"
                     :move-menu-mode="moveMenuMode"
@@ -3066,12 +3098,13 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
     size="640px"
     placement="right"
     :footer="false"
+    :destroy-on-close="true"
     :header="$t('cloudConnector.title')"
   >
     <CloudConnectorPanel
-      v-if="kbId"
+      v-if="cloudDrawerVisible && kbId && canManageConnectorAndAcl"
       :kb-id="kbId"
-      :can-write="canMutateKnowledge"
+      :can-write="canManageConnectorAndAcl"
       @synced="onCloudConnectorSynced"
     />
   </t-drawer>

@@ -647,6 +647,7 @@ async function handleSaveGovernance() {
     if (updated && typeof updated === 'object') {
       savedService.value = updated
       syncGovernanceFromService(updated)
+      emit('created', updated)
     }
     MessagePlugin.success(t('mcpGovernance.saveSuccess') as string)
   } catch (err: any) {
@@ -676,6 +677,7 @@ async function handlePinSchemas() {
     if (updated && typeof updated === 'object') {
       savedService.value = updated
       syncGovernanceFromService(updated)
+      emit('created', updated)
     }
     MessagePlugin.success(t('mcpGovernance.pinSuccess') as string)
   } catch (err: any) {

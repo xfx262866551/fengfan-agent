@@ -755,6 +755,65 @@ func (s *kbBorrowService) ListGrantedByMe(ctx context.Context, userID string) ([
 	return views, nil
 }
 
+// ListDepartmentBorrowGrants returns active borrow-to-department grants for
+// all active child departments managed by caller（A57① / R15-P1-06）。
+// 仅返回 caller 实际担任 owner/admin 的子部门（与 AssignDepartmentGrant 的
+// isDepartmentManager 判定 100% 同源，不论借调申请由普通员工还是主管发起均可见，
+// 已撤销或已过期的授权自动排除，根空间仅具 CompanyAdmin 而非子部门成员时不误露不可点项）。
+func (s *kbBorrowService) ListDepartmentBorrowGrants(
+	ctx context.Context, caller types.Caller,
+) ([]*types.KBGrantView, error) {
+	if !s.orgEnabled(ctx) {
+		return nil, werrors.NewForbiddenError("组织架构未开启")
+	}
+	if caller.UserID == "" {
+		return []*types.KBGrantView{}, nil
+	}
+	s.settleExpirations(ctx)
+	memberships, err := s.memberSvc.ListByUser(ctx, caller.UserID)
+	if err != nil {
+		return nil, err
+	}
+	candidateDepts := make([]uint64, 0, len(memberships))
+	for _, m := range memberships {
+		if m != nil && (m.Role == types.TenantRoleOwner || m.Role == types.TenantRoleAdmin) {
+			candidateDepts = append(candidateDepts, m.TenantID)
+		}
+	}
+	if len(candidateDepts) == 0 {
+		return []*types.KBGrantView{}, nil
+	}
+	tenants, err := s.tenantRepo.GetTenantsByIDs(ctx, candidateDepts)
+	if err != nil {
+		return nil, err
+	}
+	managedDeptIDs := make([]uint64, 0, len(tenants))
+	for _, t := range tenants {
+		if t != nil && t.ParentID != nil && t.Status == types.DepartmentStatusActive {
+			managedDeptIDs = append(managedDeptIDs, t.ID)
+		}
+	}
+	if len(managedDeptIDs) == 0 {
+		return []*types.KBGrantView{}, nil
+	}
+	var rows []*types.KBBorrowGrant
+	now := time.Now()
+	if err := s.db.WithContext(ctx).
+		Where(
+			"grant_kind = ? AND grantee_tenant_id IN ? AND status = ? AND (expires_at IS NULL OR expires_at > ?)",
+			types.KBGrantKindBorrow, managedDeptIDs, types.KBGrantStatusActive, now,
+		).
+		Order("created_at DESC").
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	views := make([]*types.KBGrantView, 0, len(rows))
+	for _, g := range rows {
+		views = append(views, &types.KBGrantView{KBBorrowGrant: g, KBName: s.kbName(ctx, g.KBID)})
+	}
+	return views, nil
+}
+
 // RevokeGrant cancels an active grant immediately（A56⑧/A58④）。
 // 授权方（granted_by）或公司管理者可取消；department grant 级联撤销 assign 子授权。
 func (s *kbBorrowService) RevokeGrant(ctx context.Context, caller types.Caller, grantID string) error {

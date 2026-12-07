@@ -404,3 +404,62 @@ test('P1-12: 3D Office supports /office/focus, sub-second event_seq SSE updates,
     }
   }
 })
+
+test('Stage 15 re-audit closure: lazy cloud drawer, tier-aligned connector/ACL gates, dept borrow grants, MCP governance emit, and Portal BASE_URL', async () => {
+  const kbSource = readFileSync(new URL('../knowledge/KnowledgeBase.vue', import.meta.url), 'utf8')
+  assert.match(kbSource, /const canManageConnectorAndAcl = computed\(/)
+  assert.match(kbSource, /v-if="cloudDrawerVisible && kbId && canManageConnectorAndAcl"/)
+  assert.match(kbSource, /!kbIdValue \|\| isFAQ\.value \|\| !canManageConnectorAndAcl\.value/)
+  assert.match(kbSource, /:can-manage-acl="canManageConnectorAndAcl"/)
+
+  const actionMenuSource = readFileSync(
+    new URL('../knowledge/components/DocumentActionMenu.vue', import.meta.url),
+    'utf8',
+  )
+  assert.match(actionMenuSource, /v-if="canManageAcl"[^>]*@click\.stop="emit\('set-acl'\)"/)
+
+  const connectorPanelSource = readFileSync(
+    new URL('../knowledge/settings/CloudConnectorPanel.vue', import.meta.url),
+    'utf8',
+  )
+  assert.match(connectorPanelSource, /if \(!props\.kbId \|\| !canManage\.value\)/)
+
+  const dsSettingsSource = readFileSync(
+    new URL('../knowledge/settings/DataSourceSettings.vue', import.meta.url),
+    'utf8',
+  )
+  assert.match(dsSettingsSource, /<CloudConnectorPanel\s+v-if="canManageCloudConnectors"/)
+
+  const kbEditorModalSource = readFileSync(
+    new URL('../knowledge/KnowledgeBaseEditorModal.vue', import.meta.url),
+    'utf8',
+  )
+  assert.match(kbEditorModalSource, /const canManageCloudConnectors = computed\(/)
+  assert.match(kbEditorModalSource, /:can-write="canManageCloudConnectors"/)
+
+  const { api: deptApi, calls } = loadTsModuleWithRequestRecorder('../../api/organization/departments.ts')
+  await deptApi.listDepartmentBorrowGrants()
+  assert.equal(calls[0]?.method, 'GET')
+  assert.equal(calls[0]?.url, '/api/v1/tenants/kb-grants/department-active')
+
+  const departmentsViewSource = readFileSync(
+    new URL('../settings/Departments.vue', import.meta.url),
+    'utf8',
+  )
+  assert.match(departmentsViewSource, /listDepartmentBorrowGrants\(\)/)
+  assert.match(departmentsViewSource, /for \(const g of deptBorrowGrants\.value\)/)
+
+  const mcpDialogSource = readFileSync(
+    new URL('../settings/components/McpServiceDialog.vue', import.meta.url),
+    'utf8',
+  )
+  const governanceEmits = mcpDialogSource.match(/syncGovernanceFromService\(updated\)\s+emit\('created',\s*updated\)/g) || []
+  assert.equal(governanceEmits.length, 2, 'Both handleSaveGovernance and handlePinSchemas must emit created')
+
+  const portalSource = readFileSync(
+    new URL('../knowledge/PortalSettings.vue', import.meta.url),
+    'utf8',
+  )
+  assert.match(portalSource, /function resolveSpaBasePrefix\(\): string/)
+  assert.match(portalSource, /\$\{resolveSpaBasePrefix\(\)\}\/portal\//)
+})

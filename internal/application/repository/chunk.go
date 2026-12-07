@@ -1008,10 +1008,11 @@ func (r *chunkRepository) FindFAQChunkWithDuplicateQuestion(
 			questions, questions)
 	default: // sqlite
 		db = db.Where(
-			"(json_extract(metadata, '$.standard_question') IN ? OR EXISTS ("+
+			"metadata IS NOT NULL AND json_valid(CAST(metadata AS TEXT)) AND "+
+				"(json_extract(CAST(metadata AS TEXT), '$.standard_question') IN ? OR EXISTS ("+
 				"SELECT 1 FROM json_each("+
-				"CASE WHEN json_extract(metadata, '$.similar_questions') IS NOT NULL "+
-				"THEN json_extract(metadata, '$.similar_questions') ELSE '[]' END) "+
+				"CASE WHEN json_type(CAST(metadata AS TEXT), '$.similar_questions') = 'array' "+
+				"THEN json_extract(CAST(metadata AS TEXT), '$.similar_questions') ELSE '[]' END) "+
 				"WHERE value IN ?))",
 			questions, questions)
 	}
@@ -1505,7 +1506,7 @@ func (r *chunkRepository) ListRecentDocumentChunksWithQuestions(
 		}
 	default: // sqlite
 		if err := baseQuery.
-			Where("metadata IS NOT NULL AND json_array_length(json_extract(metadata, '$.generated_questions')) > 0").
+			Where("metadata IS NOT NULL AND json_valid(CAST(metadata AS TEXT)) AND json_type(CAST(metadata AS TEXT), '$.generated_questions') = 'array' AND json_array_length(CAST(metadata AS TEXT), '$.generated_questions') > 0").
 			Order(orderClause).
 			Limit(limit).
 			Find(&chunks).Error; err != nil {

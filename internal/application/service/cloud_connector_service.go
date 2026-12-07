@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -231,6 +233,27 @@ func (s *CloudConnectorService) requireConnectorAdmin(
 		}
 		return kb, nil
 	}
+	// Department KB tier write gate alignment (A32 / R15-P2-04): department-tier KBs
+	// require an explicit owner/admin membership in that department (cross-tenant root
+	// admins without membership in the department do not bypass department ownership).
+	if kb != nil && kb.Hierarchy == types.KBHierarchyDepartment {
+		if uid == "" {
+			s.recordConnectorDeniedAudit(ctx, tenantID, actorID, kbID, "missing_actor")
+			return nil, ErrCloudConnectorForbidden
+		}
+		if roleInTenant := subj.rolesByTenant[kb.TenantID]; roleInTenant == string(types.TenantRoleOwner) || roleInTenant == string(types.TenantRoleAdmin) {
+			return kb, nil
+		}
+		if s.memberService == nil {
+			caller := types.CallerFromContext(ctx)
+			if (caller.TenantID == 0 || caller.TenantID == kb.TenantID) &&
+				(caller.Role == types.TenantRoleOwner || caller.Role == types.TenantRoleAdmin || caller.Role == "") {
+				return kb, nil
+			}
+		}
+		s.recordConnectorDeniedAudit(ctx, tenantID, uid, kbID, "insufficient_department_role")
+		return nil, ErrCloudConnectorForbidden
+	}
 	if subj.isRootAdmin {
 		return kb, nil
 	}
@@ -251,6 +274,29 @@ func (s *CloudConnectorService) requireConnectorAdmin(
 	}
 	s.recordConnectorDeniedAudit(ctx, tenantID, uid, kbID, "insufficient_role")
 	return nil, ErrCloudConnectorForbidden
+}
+
+var connectorQuerySecretPattern = regexp.MustCompile(`(?i)(corpsecret|access_token|app_secret|api_token|secret|token)=([^&\s"']+)`)
+
+func redactConnectorErrorMessage(msg string, creds *types.CloudConnectorCredentials) string {
+	if msg == "" {
+		return ""
+	}
+	out := connectorQuerySecretPattern.ReplaceAllString(msg, "$1=[REDACTED]")
+	if creds == nil {
+		return out
+	}
+	for _, secret := range []string{creds.AppSecret, creds.APIToken} {
+		s := strings.TrimSpace(secret)
+		if s == "" {
+			continue
+		}
+		out = strings.ReplaceAll(out, s, "[REDACTED]")
+		if esc := url.QueryEscape(s); esc != "" && esc != s {
+			out = strings.ReplaceAll(out, esc, "[REDACTED]")
+		}
+	}
+	return out
 }
 
 func (s *CloudConnectorService) recordConnectorDeniedAudit(
@@ -624,10 +670,11 @@ func (s *CloudConnectorService) executeConnectorSync(
 	if len(docsToSync) == 0 {
 		fetchedDocs, deletedIDs, cur, fetchErr := s.fetchRemoteCloudDocuments(ctx, conn, creds)
 		if fetchErr != nil {
+			safeMsg := redactConnectorErrorMessage(fetchErr.Error(), creds)
 			conn.LastSyncStatus = "failed"
-			conn.LastSyncError = secutils.SanitizeForLog(fetchErr.Error())
+			conn.LastSyncError = secutils.SanitizeForLog(safeMsg)
 			_ = s.repo.UpdateConnector(ctx, conn)
-			return nil, fetchErr
+			return nil, errors.New(safeMsg)
 		}
 		docsToSync = fetchedDocs
 		deletedExternalIDs = deletedIDs

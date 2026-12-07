@@ -2441,12 +2441,14 @@ func resolveStorageProviderPending(db *gorm.DB) {
 	}
 	storageType = strings.ToLower(storageType)
 
-	result := db.Exec(
-		"UPDATE knowledge_bases SET storage_provider_config = ? WHERE "+
-			"storage_provider_config IS NOT NULL AND storage_provider_config->>'provider' = "+
-			"'__pending_env__'",
-		fmt.Sprintf(`{"provider":"%s"}`, storageType),
-	)
+	updateQuery := "UPDATE knowledge_bases SET storage_provider_config = ? WHERE " +
+		"storage_provider_config IS NOT NULL AND json_valid(CAST(storage_provider_config AS TEXT)) AND " +
+		"json_extract(CAST(storage_provider_config AS TEXT), '$.provider') = '__pending_env__'"
+	if db.Dialector.Name() == "postgres" {
+		updateQuery = "UPDATE knowledge_bases SET storage_provider_config = ? WHERE " +
+			"storage_provider_config IS NOT NULL AND storage_provider_config->>'provider' = '__pending_env__'"
+	}
+	result := db.Exec(updateQuery, fmt.Sprintf(`{"provider":"%s"}`, storageType))
 	if result.Error != nil {
 		logger.Warnf(context.Background(), "Failed to resolve __pending_env__ storage providers: %v", result.Error)
 	} else if result.RowsAffected > 0 {

@@ -131,6 +131,10 @@ type KBBorrowService interface {
 	// ListGrantedByMe returns grants the caller handed out（库主/管理者取消入口）。
 	ListGrantedByMe(ctx context.Context, userID string) ([]*types.KBGrantView, error)
 
+	// ListDepartmentBorrowGrants returns active borrow-to-department grants for
+	// every active child department where the caller is a department manager（A57① 再分配列表真源）。
+	ListDepartmentBorrowGrants(ctx context.Context, caller types.Caller) ([]*types.KBGrantView, error)
+
 	// RevokeGrant cancels an active grant immediately（A56⑧/A58④）；
 	// 授权方或公司管理者可取消；department grant 级联撤销其 assign 子授权。
 	RevokeGrant(ctx context.Context, caller types.Caller, grantID string) error

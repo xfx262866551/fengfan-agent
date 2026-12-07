@@ -168,7 +168,10 @@ docker-build-frontend:
 	@eval $$(./scripts/get_version.sh env); \
 	docker build --platform $(PLATFORM) \
 		--build-arg VITE_FRONTEND_COMMIT="$$COMMIT_ID" \
-		-f frontend/Dockerfile -t wechatopenai/weknora-ui:latest frontend/
+		--build-arg NPM_REGISTRY="$${NPM_REGISTRY:-}" \
+		$${FRONTEND_NODE_IMAGE:+--build-arg NODE_BUILDER_IMAGE="$$FRONTEND_NODE_IMAGE"} \
+		$${FRONTEND_NGINX_IMAGE:+--build-arg NGINX_RUNTIME_IMAGE="$$FRONTEND_NGINX_IMAGE"} \
+		-f frontend/Dockerfile -t fengfan-ui:$${FENGFAN_VERSION:-latest} -t wechatopenai/weknora-ui:latest frontend/
 
 # Build all Docker images
 docker-build-all: docker-build-app docker-build-docreader docker-build-frontend

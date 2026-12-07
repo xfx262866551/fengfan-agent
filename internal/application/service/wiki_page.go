@@ -82,6 +82,19 @@ func (s *wikiPageService) WireDocumentACLChecker(checker DocumentACLChecker) {
 	}
 }
 
+func (s *wikiPageService) hasInteractiveCaller(ctx context.Context) bool {
+	if types.CallerFromContext(ctx).UserID != "" {
+		return true
+	}
+	if uid, ok := types.UserIDFromContext(ctx); ok && uid != "" && !types.IsSyntheticUserID(uid) {
+		return true
+	}
+	if u, ok := ctx.Value(types.UserContextKey).(*types.User); ok && u != nil && u.ID != "" {
+		return true
+	}
+	return false
+}
+
 // WireWikiPageServiceDocumentACL wires DocumentACLChecker into WikiPageService via the named
 // DocumentACLWirable interface (zero anonymous interface assertions in container.go).
 func WireWikiPageServiceDocumentACL(svc interfaces.WikiPageService, checker DocumentACLChecker) {
@@ -245,6 +258,14 @@ func (s *wikiPageService) UpdatePage(ctx context.Context, page *types.WikiPage) 
 	existing, err := s.repo.GetBySlug(ctx, page.KnowledgeBaseID, page.Slug)
 	if err != nil {
 		return nil, fmt.Errorf("get existing page: %w", err)
+	}
+	editSrc := types.WikiEditSourceFromContext(ctx)
+	if editSrc == types.WikiEditSourceUser || editSrc == types.WikiEditSourceAgent || editSrc == types.WikiEditSourceRevert {
+		if deniedSet, aclErr := s.deniedKnowledgeIDSetForCaller(ctx, []string{page.KnowledgeBaseID}); aclErr != nil {
+			return nil, aclErr
+		} else if wikiPageReferencesDeniedKnowledge(existing, deniedSet) {
+			return nil, repository.ErrWikiPageNotFound
+		}
 	}
 	// 先拒绝过期模型结果，避免把并发修改误判成行数保护失败。
 	// 仓储会在短事务内再次核对，覆盖这里检查之后的写入竞态。
@@ -498,7 +519,7 @@ var ErrWikiRevertToCurrentVersion = errors.New("cannot revert to the current ver
 func (s *wikiPageService) ListRevisions(
 	ctx context.Context, kbID string, slug string, limit int, offset int,
 ) (*types.WikiPageRevisionListResponse, error) {
-	page, err := s.repo.GetBySlug(ctx, kbID, slug)
+	page, err := s.GetPageBySlug(ctx, kbID, slug)
 	if err != nil {
 		return nil, err
 	}
@@ -517,7 +538,7 @@ func (s *wikiPageService) ListRevisions(
 func (s *wikiPageService) GetRevision(
 	ctx context.Context, kbID string, slug string, version int,
 ) (*types.WikiPageRevision, error) {
-	page, err := s.repo.GetBySlug(ctx, kbID, slug)
+	page, err := s.GetPageBySlug(ctx, kbID, slug)
 	if err != nil {
 		return nil, err
 	}
@@ -532,7 +553,7 @@ func (s *wikiPageService) GetRevision(
 func (s *wikiPageService) RevertPageToVersion(
 	ctx context.Context, kbID string, slug string, version int,
 ) (*types.WikiPage, error) {
-	page, err := s.repo.GetBySlug(ctx, kbID, slug)
+	page, err := s.GetPageBySlug(ctx, kbID, slug)
 	if err != nil {
 		return nil, err
 	}
@@ -642,6 +663,13 @@ func (s *wikiPageService) DeletePage(ctx context.Context, kbID string, slug stri
 	page, err := s.repo.GetBySlug(ctx, kbID, slug)
 	if err != nil {
 		return err
+	}
+	if s.hasInteractiveCaller(ctx) {
+		if deniedSet, aclErr := s.deniedKnowledgeIDSetForCaller(ctx, []string{kbID}); aclErr != nil {
+			return aclErr
+		} else if wikiPageReferencesDeniedKnowledge(page, deniedSet) {
+			return repository.ErrWikiPageNotFound
+		}
 	}
 
 	// Remove inbound link references from pages this page links to
@@ -858,6 +886,10 @@ func (s *wikiPageService) GetGraph(ctx context.Context, req *types.WikiGraphRequ
 	pages, err := s.repo.ListAll(ctx, req.KnowledgeBaseID)
 	if err != nil {
 		return nil, err
+	}
+	pages, _, aclErr := s.filterWikiPagesByACL(ctx, pages)
+	if aclErr != nil {
+		return nil, aclErr
 	}
 	return computeGraphSubset(pages, req)
 }
@@ -1371,7 +1403,38 @@ func (s *wikiPageService) ListSlugsBySourceRef(ctx context.Context, kbID string,
 // pre-batch ListAllPages dump that historically pulled hundreds of MB
 // for KBs in the tens of thousands of pages.
 func (s *wikiPageService) ListBySlugs(ctx context.Context, kbID string, slugs []string) (map[string]*types.WikiPageLite, error) {
-	return s.repo.ListBySlugs(ctx, kbID, slugs)
+	out, err := s.repo.ListBySlugs(ctx, kbID, slugs)
+	if err != nil || len(out) == 0 {
+		return out, err
+	}
+	deniedSet, aclErr := s.deniedKnowledgeIDSetForCaller(ctx, []string{kbID})
+	if aclErr != nil {
+		return nil, aclErr
+	}
+	if len(deniedSet) == 0 {
+		return out, nil
+	}
+	filtered := make(map[string]*types.WikiPageLite, len(out))
+	for slug, item := range out {
+		if item == nil {
+			continue
+		}
+		blocked := false
+		for _, ref := range item.SourceRefs {
+			kid, _, _ := strings.Cut(strings.TrimSpace(ref), "|")
+			kid = strings.TrimSpace(kid)
+			if kid != "" {
+				if _, ok := deniedSet[kid]; ok {
+					blocked = true
+					break
+				}
+			}
+		}
+		if !blocked {
+			filtered[slug] = item
+		}
+	}
+	return filtered, nil
 }
 
 // ListSummariesByKnowledgeIDs is the lazy fetcher for the retract /
@@ -2144,6 +2207,13 @@ func (s *wikiPageService) MovePage(
 	page, err := s.repo.GetBySlug(ctx, kbID, slug)
 	if err != nil {
 		return nil, err
+	}
+	if s.hasInteractiveCaller(ctx) {
+		if deniedSet, aclErr := s.deniedKnowledgeIDSetForCaller(ctx, []string{kbID}); aclErr != nil {
+			return nil, aclErr
+		} else if wikiPageReferencesDeniedKnowledge(page, deniedSet) {
+			return nil, repository.ErrWikiPageNotFound
+		}
 	}
 	page.FolderID = strings.TrimSpace(folderID)
 	if err := s.applyFolderToPage(ctx, page); err != nil {

@@ -730,3 +730,219 @@ func TestTask224_OfficeFocus_SubSecondEventSeq_AndAIProgressPrivacy(t *testing.T
 	require.NoError(t, err)
 	assert.Greater(t, snap4.EventSeq, snap3.EventSeq, "sub-second AckKnock must bump EventSeq")
 }
+
+type task224MemberServiceStub struct {
+	interfaces.TenantMemberService
+	byUser map[string][]*types.TenantMember
+}
+
+func (m *task224MemberServiceStub) ListByUser(_ context.Context, userID string) ([]*types.TenantMember, error) {
+	return m.byUser[userID], nil
+}
+
+type task224TenantServiceStub struct {
+	interfaces.TenantService
+	rootID uint64
+}
+
+func (t *task224TenantServiceStub) GetCompanyRootTenant(_ context.Context) (*types.Tenant, error) {
+	return &types.Tenant{ID: t.rootID}, nil
+}
+
+func TestTask224_Stage15ReauditRegressions(t *testing.T) {
+	t.Setenv("SYSTEM_AES_KEY", "0123456789abcdef0123456789abcdef")
+
+	// 1. R15-P1-04: SanitizeAIOutputSummary unconditionally masks PII even when settings == nil and OS env is unset.
+	t.Setenv("ENTERPRISE_AGENT_OUTPUT_GUARD", "")
+	sanitized := SanitizeAIOutputSummary(context.Background(), nil, "已完成日报汇总，联系人手机 13812345678 请及时回电")
+	assert.Contains(t, sanitized, "已完成日报汇总")
+	assert.NotContains(t, sanitized, "13812345678", "11-digit phone number must be masked even with nil settings and unset env")
+
+	// 2. R15-P1-02: Wiki revisions, revert, graph, and ListBySlugs enforce document-level ACL on SourceRefs.
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(
+		&types.KnowledgeBase{},
+		&types.Knowledge{},
+		&types.CloudKnowledgeConnector{},
+		&types.KBDocumentACLRule{},
+		&types.WikiFolder{},
+		&types.WikiPage{},
+		&types.WikiPageRevision{},
+	))
+
+	require.NoError(t, db.Create(&types.KnowledgeBase{
+		ID:        "kb-dept-20",
+		Name:      "研发部知识库",
+		TenantID:  20,
+		Hierarchy: types.KBHierarchyDepartment,
+	}).Error)
+	require.NoError(t, db.Create(&types.Knowledge{
+		ID:              "doc-restricted-1",
+		TenantID:        20,
+		KnowledgeBaseID: "kb-dept-20",
+		Title:           "核心薪酬方案",
+	}).Error)
+
+	connRepo := repository.NewCloudConnectorRepository(db)
+	kbRepo := repository.NewKnowledgeBaseRepository(db)
+	kgRepo := repository.NewKnowledgeRepository(db)
+	memberStub := &task224MemberServiceStub{
+		byUser: map[string][]*types.TenantMember{
+			"root-admin": {
+				{TenantID: 1, UserID: "root-admin", Role: types.TenantRoleOwner, Status: types.TenantMemberStatusActive},
+			},
+			"dept20-admin": {
+				{TenantID: 20, UserID: "dept20-admin", Role: types.TenantRoleAdmin, Status: types.TenantMemberStatusActive},
+			},
+			"alice": {
+				{TenantID: 20, UserID: "alice", Role: types.TenantRoleViewer, Status: types.TenantMemberStatusActive},
+			},
+			"bob": {
+				{TenantID: 20, UserID: "bob", Role: types.TenantRoleContributor, Status: types.TenantMemberStatusActive},
+			},
+		},
+	}
+	tenantStub := &task224TenantServiceStub{rootID: 1}
+	aclSvc := NewCloudConnectorService(connRepo, kbRepo, memberStub, tenantStub, nil).
+		WithKnowledgeRepository(kgRepo)
+	aclSvc.allowLoopbackForTests = true
+
+	// R15-P2-04: Cross-tenant company root admin without explicit owner/admin membership in department 20
+	// cannot mutate department 20 connectors/ACL rules, whereas department 20's own admin can.
+	rootOnDept20Ctx := types.WithCaller(
+		context.WithValue(context.Background(), types.UserContextKey, &types.User{ID: "root-admin", IsSystemAdmin: true}),
+		types.Caller{UserID: "root-admin", TenantID: 20, Role: types.TenantRoleViewer},
+	)
+	_, err = aclSvc.UpsertDocumentACL(rootOnDept20Ctx, 20, "root-admin", &types.KBDocumentACLRule{
+		KnowledgeBaseID: "kb-dept-20",
+		KnowledgeID:     "doc-restricted-1",
+		ACLMode:         types.DocumentACLModeRestricted,
+		AllowedUserIDs:  types.StringSliceJSON{"alice"},
+	})
+	require.ErrorIs(t, err, ErrCloudConnectorForbidden)
+
+	dept20AdminCtx := types.WithCaller(context.Background(), types.Caller{
+		UserID: "dept20-admin", TenantID: 20, Role: types.TenantRoleAdmin,
+	})
+	_, err = aclSvc.UpsertDocumentACL(dept20AdminCtx, 20, "dept20-admin", &types.KBDocumentACLRule{
+		KnowledgeBaseID: "kb-dept-20",
+		KnowledgeID:     "doc-restricted-1",
+		ACLMode:         types.DocumentACLModeRestricted,
+		AllowedUserIDs:  types.StringSliceJSON{"alice"},
+	})
+	require.NoError(t, err)
+
+	// R15-P1-03: Failed WeCom connector sync redacts corpsecret in persisted LastSyncError and returned error.
+	closedWeCom := httptest.NewServer(http.NewServeMux())
+	closedWeComURL := closedWeCom.URL
+	aclSvc.httpClient = closedWeCom.Client()
+	closedWeCom.Close()
+
+	wecomConn, err := aclSvc.CreateConnector(dept20AdminCtx, 20, "dept20-admin", CreateCloudConnectorInput{
+		KnowledgeBaseID: "kb-dept-20",
+		Provider:        types.CloudProviderWeComDrive,
+		Name:            "企微离线异常测试",
+		BaseURL:         closedWeComURL,
+		SpaceOrFolderID: "sp_closed",
+		Credentials: &types.CloudConnectorCredentials{
+			AppID:     "ww_corp_20",
+			AppSecret: "TOP_SECRET_CORP_KEY_2026",
+		},
+	})
+	require.NoError(t, err)
+
+	_, syncErr := aclSvc.SyncConnector(dept20AdminCtx, 20, "dept20-admin", wecomConn.ID, nil)
+	require.Error(t, syncErr)
+	assert.NotContains(t, syncErr.Error(), "TOP_SECRET_CORP_KEY_2026")
+	assert.Contains(t, syncErr.Error(), "[REDACTED]")
+
+	connsAfterFail, err := aclSvc.ListConnectors(dept20AdminCtx, 20, "kb-dept-20")
+	require.NoError(t, err)
+	require.Len(t, connsAfterFail, 1)
+	assert.Equal(t, "failed", connsAfterFail[0].LastSyncStatus)
+	assert.NotContains(t, connsAfterFail[0].LastSyncError, "TOP_SECRET_CORP_KEY_2026")
+	assert.Contains(t, connsAfterFail[0].LastSyncError, "[REDACTED]")
+
+	// Wire WikiPageService with DocumentACLChecker and seed a public page linking to a restricted page (with 2 revisions).
+	wikiRepo := repository.NewWikiPageRepository(db)
+	wikiSvc := NewWikiPageService(wikiRepo, nil, nil, nil, nil, nil)
+	WireWikiPageServiceDocumentACL(wikiSvc, aclSvc)
+
+	_, err = wikiSvc.CreatePage(dept20AdminCtx, &types.WikiPage{
+		TenantID:        20,
+		KnowledgeBaseID: "kb-dept-20",
+		Slug:            "concept/public-overview",
+		Title:           "公开总览",
+		Summary:         "公开摘要",
+		Content:         "参见 [[entity/secret-comp]] 获取详情。",
+		PageType:        types.WikiPageTypeConcept,
+	})
+	require.NoError(t, err)
+
+	secretPage, err := wikiSvc.CreatePage(dept20AdminCtx, &types.WikiPage{
+		TenantID:        20,
+		KnowledgeBaseID: "kb-dept-20",
+		Slug:            "entity/secret-comp",
+		Title:           "机密薪酬表",
+		Summary:         "机密摘要",
+		Content:         "机密正文 v1，关联 [[concept/public-overview]]",
+		PageType:        types.WikiPageTypeEntity,
+		SourceRefs:      types.StringArray{"doc-restricted-1"},
+	})
+	require.NoError(t, err)
+	secretPage.Content = "机密正文 v2，关联 [[concept/public-overview]]"
+	_, err = wikiSvc.UpdatePage(dept20AdminCtx, secretPage)
+	require.NoError(t, err)
+
+	aliceCtx := types.WithCaller(context.Background(), types.Caller{
+		UserID: "alice", TenantID: 20, Role: types.TenantRoleViewer,
+	})
+	bobCtx := types.WithCaller(context.Background(), types.Caller{
+		UserID: "bob", TenantID: 20, Role: types.TenantRoleContributor,
+	})
+
+	// Authorized alice sees revisions, graph nodes (2), and ListBySlugs (2).
+	aliceRevs, err := wikiSvc.ListRevisions(aliceCtx, "kb-dept-20", "entity/secret-comp", 20, 0)
+	require.NoError(t, err)
+	assert.GreaterOrEqual(t, len(aliceRevs.Revisions), 1)
+	aliceRev1, err := wikiSvc.GetRevision(aliceCtx, "kb-dept-20", "entity/secret-comp", 1)
+	require.NoError(t, err)
+	assert.Contains(t, aliceRev1.Content, "机密正文 v1")
+
+	aliceGraph, err := wikiSvc.GetGraph(aliceCtx, &types.WikiGraphRequest{KnowledgeBaseID: "kb-dept-20", Limit: 50})
+	require.NoError(t, err)
+	assert.Len(t, aliceGraph.Nodes, 2)
+
+	aliceLites, err := wikiSvc.ListBySlugs(aliceCtx, "kb-dept-20", []string{"concept/public-overview", "entity/secret-comp"})
+	require.NoError(t, err)
+	assert.Len(t, aliceLites, 2)
+
+	// Unauthorized bob gets ErrWikiPageNotFound on revisions, revert, agent/user update, move & delete, and 0 restricted nodes/lites in graph & ListBySlugs!
+	_, err = wikiSvc.ListRevisions(bobCtx, "kb-dept-20", "entity/secret-comp", 20, 0)
+	require.Error(t, err)
+	_, err = wikiSvc.GetRevision(bobCtx, "kb-dept-20", "entity/secret-comp", 1)
+	require.Error(t, err)
+	_, err = wikiSvc.RevertPageToVersion(bobCtx, "kb-dept-20", "entity/secret-comp", 1)
+	require.Error(t, err)
+	tamperCopy := *secretPage
+	tamperCopy.Content = "未授权篡改"
+	_, err = wikiSvc.UpdatePage(types.WithWikiEditSource(bobCtx, types.WikiEditSourceAgent), &tamperCopy)
+	require.Error(t, err)
+	_, err = wikiSvc.MovePage(bobCtx, "kb-dept-20", "entity/secret-comp", "")
+	require.Error(t, err)
+	err = wikiSvc.DeletePage(bobCtx, "kb-dept-20", "entity/secret-comp")
+	require.Error(t, err)
+
+	bobGraph, err := wikiSvc.GetGraph(bobCtx, &types.WikiGraphRequest{KnowledgeBaseID: "kb-dept-20", Limit: 50})
+	require.NoError(t, err)
+	require.Len(t, bobGraph.Nodes, 1)
+	assert.Equal(t, "concept/public-overview", bobGraph.Nodes[0].Slug)
+	assert.Empty(t, bobGraph.Edges)
+
+	bobLites, err := wikiSvc.ListBySlugs(bobCtx, "kb-dept-20", []string{"concept/public-overview", "entity/secret-comp"})
+	require.NoError(t, err)
+	require.Len(t, bobLites, 1)
+	assert.Contains(t, bobLites, "concept/public-overview")
+	assert.NotContains(t, bobLites, "entity/secret-comp")
+}
