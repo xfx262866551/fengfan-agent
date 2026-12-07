@@ -6,9 +6,10 @@ import ts from 'typescript'
 
 import type * as OfficeConfigApi from './officeConfig'
 
-type Call = { method: string; url: string; body: unknown }
+type Call = { method: string; url: string; body: unknown; config?: unknown }
 let calls: Call[] = []
 let fetchImpl: (url: string, init?: RequestInit) => Promise<Response>
+let refreshTokenImpl: (() => Promise<string>) | undefined
 const storage = new Map<string, string>()
 let api: typeof OfficeConfigApi
 
@@ -18,8 +19,8 @@ function loadApi() {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText
   const exports: Partial<typeof OfficeConfigApi> = {}
-  const request = (method: string) => (url: string, body: unknown) => {
-    calls.push({ method, url, body })
+  const request = (method: string) => (url: string, body: unknown, config?: unknown) => {
+    calls.push(config !== undefined ? { method, url, body, config } : { method, url, body })
     return Promise.resolve({ success: true, data: body })
   }
   runInNewContext(compiled, {
@@ -34,7 +35,11 @@ function loadApi() {
     require(name: string) {
       if (name === '@/utils/request') {
         return {
-          get: request('GET'), put: request('PUT'), patch: request('PATCH'), postUpload: request('UPLOAD'),
+          get: request('GET'),
+          put: request('PUT'),
+          patch: request('PATCH'),
+          postUpload: request('UPLOAD'),
+          refreshAccessTokenShared: () => (refreshTokenImpl ? refreshTokenImpl() : Promise.reject(new Error('no refresh'))),
         }
       }
       if (name === '@/utils/api-base') return { getApiBaseUrl: () => '/prefix' }

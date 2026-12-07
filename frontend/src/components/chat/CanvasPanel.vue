@@ -224,7 +224,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import WatermarkOverlay from '@/components/WatermarkOverlay.vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
@@ -301,7 +301,7 @@ function exportDataViewCsv() {
   const blob = new Blob([bom + lines.join('\r\n')], {
     type: 'text/csv;charset=utf-8',
   })
-  saveBlob(blob, `${safeFileName(canvas.content?.title || 'datacenter')}.csv`)
+  saveBlob(blob, safeFileName(canvas.content?.title || 'datacenter', 'csv'))
 }
 
 async function handleSubmitForReview() {
@@ -629,9 +629,14 @@ function extFor(kind: CanvasPayloadKind): string {
   return 'url'
 }
 
-function safeFileName(title: string): string {
-  const base = (title || 'canvas').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 60)
-  return `${base || 'canvas'}.${extFor(canvas.content?.kind ?? 'text')}`
+function safeFileName(title: string, ext?: string): string {
+  const base = (title || 'canvas').replace(/[\\/:*?"<>|\s]+/g, '_').replace(/\.+$/, '').slice(0, 60)
+  const finalExt = ext ?? extFor(canvas.content?.kind ?? 'text')
+  const cleanBase = base || 'canvas'
+  if (finalExt && cleanBase.toLowerCase().endsWith(`.${finalExt.toLowerCase()}`)) {
+    return cleanBase
+  }
+  return `${cleanBase}.${finalExt}`
 }
 
 function saveBlob(blob: Blob, filename: string) {
@@ -741,6 +746,10 @@ function stopResize() {
   document.body.style.cursor = ''
   document.body.style.userSelect = ''
 }
+
+onBeforeUnmount(() => {
+  stopResize()
+})
 </script>
 
 <style lang="less" scoped>

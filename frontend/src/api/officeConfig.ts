@@ -1,4 +1,5 @@
-import { get, patch, postUpload, put } from '@/utils/request'
+import type { AxiosRequestConfig } from 'axios'
+import { get, patch, postUpload, put, refreshAccessTokenShared } from '@/utils/request'
 import { getApiBaseUrl } from '@/utils/api-base'
 
 /** 任务185/A96：公司品牌、部门空间、成员岗位与 AI 工位配置。 */
@@ -30,15 +31,18 @@ export interface OfficeBrandUpdate {
   theme_preset?: OfficeThemePreset
 }
 
+export interface TenantOfficeConfig {
+  zone_color: string
+  floor_no: number
+  sort_order: number
+  zone_style?: string
+  capacity?: number
+  description?: string
+}
+
 export interface OfficeDepartmentUpdate {
   name: string
-  office_config: {
-    zone_color: string
-    floor_no: number
-    sort_order: number
-    zone_style?: string
-    capacity?: number
-  }
+  office_config: TenantOfficeConfig
 }
 
 export interface OfficeMemberProfile {
@@ -131,15 +135,27 @@ export async function fetchOfficeLogoBlob(tenantId: number | string, logoUrl: st
   const selectedTenantId = localStorage.getItem('weknora_selected_tenant_id')?.trim()
   const base = getApiBaseUrl()
   const url = logoUrl.startsWith('/api/') ? `${base}${logoUrl}` : logoUrl
-  const response = await fetch(url, {
-    method: 'GET',
-    credentials: 'same-origin',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'X-Tenant-ID': selectedTenantId || String(tenantId),
-      Accept: 'image/png,image/jpeg,image/webp',
-    },
-  })
+  const doFetch = (bearer: string) =>
+    fetch(url, {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: {
+        Authorization: `Bearer ${bearer}`,
+        'X-Tenant-ID': selectedTenantId || String(tenantId),
+        Accept: 'image/png,image/jpeg,image/webp',
+      },
+    })
+  let response = await doFetch(token)
+  if (response.status === 401 && typeof refreshAccessTokenShared === 'function') {
+    try {
+      const refreshed = await refreshAccessTokenShared()
+      if (refreshed) {
+        response = await doFetch(refreshed)
+      }
+    } catch {
+      // Fall through to HTTP status rejection after refresh cleanup
+    }
+  }
   if (!response.ok) throw new Error(`Office logo fetch failed (HTTP ${response.status})`)
   return response.blob()
 }
@@ -148,11 +164,12 @@ export function updateOfficeDepartment(
   tenantId: number | string,
   departmentId: number,
   input: OfficeDepartmentUpdate,
+  config?: AxiosRequestConfig,
 ) {
-  return patch<ApiEnvelope<unknown>>(
-    `${tenantBase(tenantId)}/departments/${encodeURIComponent(String(departmentId))}`,
-    input,
-  )
+  const endpoint = `${tenantBase(tenantId)}/departments/${encodeURIComponent(String(departmentId))}`
+  return config !== undefined
+    ? patch<ApiEnvelope<unknown>>(endpoint, input, config)
+    : patch<ApiEnvelope<unknown>>(endpoint, input)
 }
 
 export function updateOfficeMemberProfile(

@@ -122,12 +122,12 @@
           -->
               <div class="setting-control-row">
                 <t-popconfirm v-if="hasEnum(item) && isHighRiskKey(item.key)"
-                  v-model:visible="highRiskPopconfirm.visible" :content="highRiskPopconfirm.content"
+                  :visible="highRiskPopconfirm.visible && highRiskPopconfirm.targetKey === item.key" :content="highRiskPopconfirm.content"
                   :theme="highRiskPopconfirm.theme" :confirm-btn="highRiskPopconfirm.confirmBtn"
                   :cancel-btn="t('system.globalSettings.confirm.cancelBtn')"
                   :popup-props="PROGRAMMATIC_POPCONFIRM_PROPS" placement="left"
                   @confirm="highRiskPopconfirm.finish(true)" @cancel="highRiskPopconfirm.finish(false)"
-                  @visible-change="highRiskPopconfirm.onVisibleChange">
+                  @visible-change="(v: boolean) => highRiskPopconfirm.onVisibleChange(v, item.key)">
                   <div class="setting-control-anchor">
                     <t-select v-model="editValues[item.key]" :options="enumOptions(item)"
                       :aria-label="keyLabel(item.key)" :disabled="savingKey === item.key" class="setting-input"
@@ -138,12 +138,12 @@
                   :aria-label="keyLabel(item.key)" :disabled="savingKey === item.key" class="setting-input"
                   @change="onChange(item)" />
                 <t-popconfirm v-else-if="item.value_type === 'bool' && isHighRiskKey(item.key)"
-                  v-model:visible="highRiskPopconfirm.visible" :content="highRiskPopconfirm.content"
+                  :visible="highRiskPopconfirm.visible && highRiskPopconfirm.targetKey === item.key" :content="highRiskPopconfirm.content"
                   :theme="highRiskPopconfirm.theme" :confirm-btn="highRiskPopconfirm.confirmBtn"
                   :cancel-btn="t('system.globalSettings.confirm.cancelBtn')"
                   :popup-props="PROGRAMMATIC_POPCONFIRM_PROPS" placement="left"
                   @confirm="highRiskPopconfirm.finish(true)" @cancel="highRiskPopconfirm.finish(false)"
-                  @visible-change="highRiskPopconfirm.onVisibleChange">
+                  @visible-change="(v: boolean) => highRiskPopconfirm.onVisibleChange(v, item.key)">
                   <div class="setting-control-anchor">
                     <t-switch v-model="editValues[item.key]" :aria-label="keyLabel(item.key)"
                       :disabled="savingKey === item.key" @change="onHighRiskBoolChange(item)" />
@@ -168,6 +168,11 @@
                       @update:model-value="onSsrfWhitelistModelUpdate" />
                   </div>
                 </t-popconfirm>
+                <t-tag-input v-else-if="item.value_type === 'string_list'"
+                  :model-value="stringListModelValue(item.key)"
+                  :placeholder="emptyListPlaceholder" :aria-label="keyLabel(item.key)"
+                  :disabled="savingKey === item.key" class="setting-input setting-input--wide" clearable
+                  @update:model-value="(val: string[]) => onGenericStringListUpdate(item, val)" />
                 <t-input v-else v-model="editValues[item.key]" :placeholder="placeholderFor(item)"
                   :aria-label="keyLabel(item.key)" :disabled="savingKey === item.key" class="setting-input" clearable
                   @blur="onChange(item)" />
@@ -289,6 +294,9 @@ function settingDescription(item: { key: string; description?: string }): string
 const HIGH_RISK_KEYS = new Set<string>([
   'auth.registration_mode',
   'sandbox.docker_enabled',
+  'enterprise.org_structure',
+  'enterprise.im_zero_trust',
+  'enterprise.eval_release_gate',
 ])
 
 const HIGH_IMPACT_KEYS = new Set<string>([
@@ -296,6 +304,9 @@ const HIGH_IMPACT_KEYS = new Set<string>([
   'tenant.auto_create_api_key',
   'ssrf.whitelist',
   'sandbox.docker_enabled',
+  'enterprise.org_structure',
+  'enterprise.im_zero_trust',
+  'enterprise.eval_release_gate',
 ])
 
 function isHighRiskKey(key: string): boolean {
@@ -319,6 +330,7 @@ const PROGRAMMATIC_POPCONFIRM_PROPS = { trigger: 'context-menu' as const }
 function createInlinePopconfirm() {
   const state = reactive({
     visible: false,
+    targetKey: '',
     content: '',
     theme: 'warning' as 'default' | 'warning' | 'danger',
     confirmBtn: { content: '', theme: 'primary' } as PopconfirmBtn,
@@ -327,10 +339,12 @@ function createInlinePopconfirm() {
   let settled = false
 
   function ask(opts: {
+    key?: string
     content: string
     theme?: 'default' | 'warning' | 'danger'
     confirmBtn: PopconfirmBtn
   }): Promise<boolean> {
+    state.targetKey = opts.key ?? ''
     state.content = opts.content
     state.theme = opts.theme ?? 'warning'
     state.confirmBtn = opts.confirmBtn
@@ -345,12 +359,14 @@ function createInlinePopconfirm() {
     if (settled) return
     settled = true
     state.visible = false
+    state.targetKey = ''
     const r = resolver
     resolver = null
     r?.(ok)
   }
 
-  function onVisibleChange(v: boolean) {
+  function onVisibleChange(v: boolean, key?: string) {
+    if (key && state.targetKey && state.targetKey !== key) return
     if (!v && resolver) finish(false)
   }
 
@@ -377,7 +393,16 @@ const savedKey = ref<string | null>(null)
 const saveAnnouncement = ref('')
 let savedKeyTimer: ReturnType<typeof setTimeout> | null = null
 
-type SettingsSection = 'users' | 'access' | 'tenant' | 'runtime' | 'security' | 'other'
+type SettingsSection =
+  | 'users'
+  | 'access'
+  | 'tenant'
+  | 'runtime'
+  | 'security'
+  | 'enterpriseGovernance'
+  | 'enterpriseGuardrails'
+  | 'enterpriseEval'
+  | 'other'
 
 // Product-oriented order, rather than the registry's alphabetical key order.
 // Unknown/out-of-band rows remain visible in a conditional "Other" tab so the
@@ -407,6 +432,29 @@ const SETTINGS_SECTION_KEYS: Record<Exclude<SettingsSection, 'other' | 'users'>,
     'model.max_concurrency',
   ],
   security: ['ssrf.whitelist', 'sandbox.docker_enabled'],
+  enterpriseGovernance: [
+    'enterprise.org_structure',
+    'enterprise.tier_write_gate',
+    'enterprise.agent_scope_by_permission',
+    'enterprise.im_zero_trust',
+    'enterprise.security_watermark_enabled',
+    'enterprise.graph_hybrid_retrieval',
+  ],
+  enterpriseGuardrails: [
+    'enterprise.agent_input_filter',
+    'enterprise.agent_input_filter_mode',
+    'enterprise.agent_input_filter_extra_rules',
+    'enterprise.agent_output_guard',
+    'enterprise.agent_output_guard_mode',
+    'enterprise.agent_tool_whitelist',
+    'enterprise.agent_tool_whitelist_mode',
+    'enterprise.agent_confirm_risky',
+  ],
+  enterpriseEval: [
+    'enterprise.eval_console',
+    'enterprise.eval_release_gate',
+    'enterprise.eval_release_gate_mode',
+  ],
 }
 
 const activeSettingsSection = ref<SettingsSection>('access')
@@ -422,12 +470,25 @@ const sectionTabs = computed(() => {
     { key: 'tenant', icon: 'folder', label: t('system.globalSettings.sections.tenant.title') },
     { key: 'runtime', icon: 'server', label: t('system.globalSettings.sections.runtime.title') },
     { key: 'security', icon: 'secured', label: t('system.globalSettings.sections.security.title') },
+    { key: 'enterpriseGovernance', icon: 'layers', label: t('system.globalSettings.sections.enterpriseGovernance.title') },
+    { key: 'enterpriseGuardrails', icon: 'check-circle', label: t('system.globalSettings.sections.enterpriseGuardrails.title') },
+    { key: 'enterpriseEval', icon: 'chart', label: t('system.globalSettings.sections.enterpriseEval.title') },
   ]
   if (hasUnknownSettings.value) tabs.push({ key: 'other', icon: 'ellipsis', label: t('system.globalSettings.sections.other.title') })
   return tabs
 })
 
-const PANEL_KEYS: readonly SettingsSection[] = ['access', 'users', 'tenant', 'runtime', 'security', 'other']
+const PANEL_KEYS: readonly SettingsSection[] = [
+  'access',
+  'users',
+  'tenant',
+  'runtime',
+  'security',
+  'enterpriseGovernance',
+  'enterpriseGuardrails',
+  'enterpriseEval',
+  'other',
+]
 
 function panelFromQuery(): SettingsSection | null {
   const raw = Array.isArray(route.query.panel) ? route.query.panel[0] : route.query.panel
@@ -562,6 +623,16 @@ function ssrfWhitelistModelValue(): string[] {
   return Array.isArray(v) ? (v as string[]) : []
 }
 
+function stringListModelValue(key: string): string[] {
+  const v = editValues[key]
+  return Array.isArray(v) ? (v as string[]) : []
+}
+
+function onGenericStringListUpdate(item: SystemSettingItem, next: string[]) {
+  editValues[item.key] = next
+  void onChange(item)
+}
+
 function ssrfTagInputKey(): number {
   return ssrfTagInputKeys[SSRF_WHITELIST_KEY] ?? 0
 }
@@ -680,6 +751,7 @@ async function onHighRiskSelectChange(item: SystemSettingItem) {
   editValues[item.key] = currentItem.value
 
   const ok = await highRiskPopconfirm.ask({
+    key: item.key,
     content: highRiskConfirmBody(currentItem, newValue),
     theme: 'danger',
     confirmBtn: {
@@ -693,6 +765,34 @@ async function onHighRiskSelectChange(item: SystemSettingItem) {
   await persistSetting(currentItem)
 }
 
+function highRiskBoolConfirmBody(item: SystemSettingItem, nextValue: boolean): string {
+  if (item.key === 'sandbox.docker_enabled') {
+    return t('system.globalSettings.confirm.bodySandboxDockerEnabled')
+  }
+  const stateLabel = t(
+    nextValue ? 'system.globalSettings.confirm.stateOn' : 'system.globalSettings.confirm.stateOff',
+  )
+  if (item.key === 'enterprise.org_structure') {
+    return t('system.globalSettings.confirm.bodyEnterpriseOrgStructure', {
+      label: keyLabel(item.key),
+      state: stateLabel,
+    })
+  }
+  if (item.key === 'enterprise.im_zero_trust') {
+    return t('system.globalSettings.confirm.bodyEnterpriseImZeroTrust', {
+      label: keyLabel(item.key),
+      state: stateLabel,
+    })
+  }
+  if (item.key === 'enterprise.eval_release_gate') {
+    return t('system.globalSettings.confirm.bodyEnterpriseEvalReleaseGate', {
+      label: keyLabel(item.key),
+      state: stateLabel,
+    })
+  }
+  return highRiskConfirmBody(item, nextValue)
+}
+
 async function onHighRiskBoolChange(item: SystemSettingItem) {
   const currentItem = resolveCurrentSetting(settingsByKey.value, item.key)
   if (!currentItem) return
@@ -700,14 +800,15 @@ async function onHighRiskBoolChange(item: SystemSettingItem) {
   if (!isDirty(currentItem)) return
 
   editValues[item.key] = currentItem.value
-  if (newValue !== true) {
+  if (item.key === 'sandbox.docker_enabled' && newValue !== true) {
     editValues[item.key] = newValue
     await persistSetting(currentItem)
     return
   }
 
   const ok = await highRiskPopconfirm.ask({
-    content: t('system.globalSettings.confirm.bodySandboxDockerEnabled'),
+    key: item.key,
+    content: highRiskBoolConfirmBody(currentItem, Boolean(newValue)),
     theme: 'danger',
     confirmBtn: {
       content: t('system.globalSettings.confirm.confirmBtn'),
@@ -716,7 +817,7 @@ async function onHighRiskBoolChange(item: SystemSettingItem) {
   })
   if (!ok) return
 
-  editValues[item.key] = true
+  editValues[item.key] = newValue
   await persistSetting(currentItem)
 }
 

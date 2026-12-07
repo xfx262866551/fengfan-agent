@@ -1930,6 +1930,7 @@ async function handleDeptSubmit(payload: {
             sort_order: resolvedSort,
             zone_style: payload.zoneStyle || createdCfg?.zone_style || 'tech_lab',
             capacity: payload.capacity,
+            description: payload.description.trim(),
           },
         })
         await onConfigUpdated()
@@ -1960,6 +1961,7 @@ async function handleDeptSubmit(payload: {
           sort_order: preservedSort,
           zone_style: preservedStyle,
           capacity: payload.capacity,
+          description: payload.description.trim(),
         },
       })
       await onConfigUpdated()

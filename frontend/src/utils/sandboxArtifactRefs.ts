@@ -25,6 +25,7 @@
 import type { Renderer } from 'marked';
 
 import { escapeHTML } from './security.ts';
+import { resolveCurrentCacheIdentity } from './protectedFileAccess.ts';
 import { renderArtifactFileIcon } from './artifactFileIcon';
 
 /** 与后端 artifactListItem / SSE publicArtifactViews 对齐的最小字段集。 */
@@ -246,7 +247,27 @@ const artifactBlobState: ArtifactBlobState = (() => {
 })();
 
 function blobCacheKey(ctx: ArtifactRefContext, index: number): string {
-  return `${ctx.sessionId}\u0000${ctx.messageId}\u0000${index}`;
+  return `${resolveCurrentCacheIdentity().cacheScope}\u0000${ctx.sessionId}\u0000${ctx.messageId}\u0000${index}`;
+}
+
+export function clearSandboxArtifactBlobCache(): void {
+  const urls = new Set<string>();
+  for (const url of artifactBlobState.blobByKey.values()) {
+    if (typeof url === 'string' && url.startsWith('blob:')) {
+      urls.add(url);
+    }
+  }
+  if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+    for (const u of urls) {
+      try {
+        URL.revokeObjectURL(u);
+      } catch {
+        // ignore revoke errors
+      }
+    }
+  }
+  artifactBlobState.blobByKey.clear();
+  artifactBlobState.inflight.clear();
 }
 
 // 与 chatMarkdownRenderer 的流式图片骨架同一个类名，样式复用。

@@ -224,7 +224,7 @@ async function refreshApprovalStatus() {
     await loadJoinContext()
     if (authStore.hasValidTenant) {
       MessagePlugin.success(copy.value.approvedRedirectNotice)
-      await router.replace('/platform/creatChat')
+      await router.replace('/platform/office')
     } else {
       MessagePlugin.info(copy.value.pendingNotice)
     }
@@ -258,14 +258,14 @@ onMounted(async () => {
 watch(
   () => authStore.hasValidTenant,
   (ready) => {
-    if (ready) router.replace('/platform/creatChat')
+    if (ready) router.replace('/platform/office')
   },
 )
 
 async function onTenantCreated(tenant: TenantInfo) {
   await authStore.refreshFromAuthMe()
   authStore.setSelectedTenant(tenant.id, tenant.name)
-  await router.replace('/platform/creatChat')
+  await router.replace('/platform/office')
 }
 
 async function handleLogout() {

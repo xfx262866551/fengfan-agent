@@ -213,12 +213,19 @@
               </div>
             </div>
             <div class="setting-control setting-control-full" style="position: relative;">
+              <t-alert v-if="isPromptVersionManaged" theme="warning" class="prompt-version-lock-alert"
+                data-testid="system-prompt-version-lock-alert">
+                <template #message>
+                  <span>{{ promptVersionLockMessage }}</span>
+                </template>
+              </t-alert>
               <!-- Agent模式：统一提示词（使用 {{web_search_status}} 占位符动态控制行为） -->
               <div v-if="isAgentMode" class="textarea-with-template">
                 <t-textarea ref="promptTextareaRef" v-model="formData.config.system_prompt"
+                  :readonly="isPromptVersionManaged"
                   :placeholder="systemPromptPlaceholder" :autosize="{ minRows: 10, maxRows: 25 }"
                   @input="handlePromptInput" class="system-prompt-textarea" />
-                <div class="textarea-actions">
+                <div v-if="!isPromptVersionManaged" class="textarea-actions">
                   <AssistantActionButton class="prompt-assistant-action"
                     :label="$t(formData.config.system_prompt?.trim() ? 'assistant.actions.refinePrompt' : 'assistant.actions.writePrompt')"
                     :query="$t(formData.config.system_prompt?.trim() ? 'assistant.prompts.refinePrompt' : 'assistant.prompts.writePrompt')"
@@ -231,9 +238,10 @@
               <!-- 普通模式：单个提示词 -->
               <div v-else class="textarea-with-template">
                 <t-textarea ref="promptTextareaRef" v-model="formData.config.system_prompt"
+                  :readonly="isPromptVersionManaged"
                   :placeholder="systemPromptPlaceholder" :autosize="{ minRows: 10, maxRows: 25 }"
                   @input="handlePromptInput" class="system-prompt-textarea" />
-                <div class="textarea-actions">
+                <div v-if="!isPromptVersionManaged" class="textarea-actions">
                   <AssistantActionButton class="prompt-assistant-action"
                     :label="$t(formData.config.system_prompt?.trim() ? 'assistant.actions.refinePrompt' : 'assistant.actions.writePrompt')"
                     :query="$t(formData.config.system_prompt?.trim() ? 'assistant.prompts.refinePrompt' : 'assistant.prompts.writePrompt')"
@@ -2171,6 +2179,26 @@ const savedAgent = ref<CustomAgent | null>(null);
 const editorMode = computed(() => (savedAgent.value ? 'edit' : props.mode));
 const editorAgent = computed(() => savedAgent.value ?? props.agent ?? null);
 const isPostCreateSession = computed(() => !!savedAgent.value);
+
+// PROD-P0-09①: When prompt versions or A/B tests govern an existing agent,
+// direct edits to config.system_prompt are ignored on save; lock the field
+// read-only and direct admins to the Prompt Version / A/B panel below.
+const isPromptVersionManaged = computed(() => {
+  if (editorMode.value !== 'edit') return false;
+  const editingAgent = editorAgent.value;
+  if (!editingAgent || editingAgent.is_builtin) return false;
+  return (editingAgent.active_prompt_version ?? 0) > 0 || Boolean(editingAgent.ab_test_config?.enabled);
+});
+
+const promptVersionLockMessage = computed(() => {
+  const editingAgent = editorAgent.value;
+  if (editingAgent?.ab_test_config?.enabled) {
+    return t('agentEditor.desc.promptVersionLockedAB');
+  }
+  return t('agentEditor.desc.promptVersionLocked', {
+    version: editingAgent?.active_prompt_version ?? 0,
+  });
+});
 
 useAssistantDataChange((changes) => {
   const agentId = editorAgent.value?.id;
@@ -5254,6 +5282,7 @@ const setupGenericTextareaEventListeners = (
 // 处理点击占位符标签
 const handlePlaceholderClick = (type: 'system' | 'context' | 'rewriteSystem' | 'rewriteUser' | 'fallback' | 'intent', placeholderName: string) => {
   if (type === 'system') {
+    if (isPromptVersionManaged.value) return;
     insertPlaceholder(placeholderName);
   } else if (type === 'context') {
     insertContextPlaceholder(placeholderName);
@@ -5664,6 +5693,10 @@ const handleSave = async () => {
 /* 任务171/A67 去模型化：普通员工看不到模型选择器时的一条清爽说明。 */
 .model-follow-company-alert {
   margin: 0 0 16px;
+}
+
+.prompt-version-lock-alert {
+  margin: 0 0 12px;
 }
 
 /* 「高级 · 模型覆盖」折叠面板头（仅 Admin/Owner 可见）。 */

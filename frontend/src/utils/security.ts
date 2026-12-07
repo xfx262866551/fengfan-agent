@@ -13,9 +13,11 @@ import {
 } from './markdownDomPurify.ts';
 import {
   buildProtectedFileRequest,
+  fetchProtectedFile,
   isProtectedFileProxyPath,
   isProviderFileURL,
   PROVIDER_SCHEME_PATTERN,
+  resolveCurrentCacheIdentity,
   resolveProtectedFileAccess,
   type ProtectedFileAccessContext,
 } from './protectedFileAccess.ts';
@@ -207,6 +209,10 @@ function buildProtectedFileCardTag(file: LoadedProtectedFile, source: string, al
   return `<a href="${escapeAttr(file.blobURL)}" download="${escapeAttr(name)}" class="protected-resource-card" data-protected-resource="${escapeAttr(source)}" title="${escapeAttr(name)}">${escapeHTML(label)}</a>`;
 }
 
+function scopedProtectedSourceKey(source: string): string {
+  return `${resolveCurrentCacheIdentity().cacheScope}:${source}`;
+}
+
 function buildProtectedImageTag(
   before: string,
   quote: string,
@@ -216,7 +222,7 @@ function buildProtectedImageTag(
   // Reuse the already-hydrated file if we have one, so repeated re-renders
   // (typewriter streaming) keep the same stable image or download card
   // instead of flashing back to the placeholder every frame.
-  const cached = protectedFileBySource.get(protectedSrc);
+  const cached = protectedFileBySource.get(scopedProtectedSourceKey(protectedSrc));
   if (cached) {
     if (isRasterProtectedImage(cached)) {
       return `<img${before} src=${quote}${cached.blobURL}${quote} data-protected-src=${quote}${protectedSrc}${quote}${after}>`;
@@ -509,6 +515,34 @@ export function clearProtectedFileFailureCache(): void {
   protectedFileMissingRequests.clear();
 }
 
+/**
+ * Revoke all cached protected-file blob: URLs and reset protected-file caches on logout / auth clear.
+ */
+export function clearProtectedFileCaches(): void {
+  const urls = new Set<string>();
+  for (const file of protectedFileBlobCache.values()) {
+    if (file?.blobURL?.startsWith('blob:')) urls.add(file.blobURL);
+  }
+  for (const file of protectedFileBySource.values()) {
+    if (file?.blobURL?.startsWith('blob:')) urls.add(file.blobURL);
+  }
+  if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+    for (const u of urls) {
+      try {
+        URL.revokeObjectURL(u);
+      } catch {
+        // ignore revoke errors
+      }
+    }
+  }
+  protectedFileCacheState.retryGeneration++;
+  protectedFileBlobCache.clear();
+  protectedFileBySource.clear();
+  protectedFileMissingRequests.clear();
+  protectedFileFailureCache.clear();
+  protectedFileInflight.clear();
+}
+
 function protectedImageSource(img: HTMLImageElement): string {
   return normalizeProtectedImageElement(img)
     || (img.getAttribute('data-protected-src') || '').trim()
@@ -583,7 +617,7 @@ function ensureProtectedResourceCardClicks(): void {
     if (!(link instanceof HTMLAnchorElement)) return;
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     const source = link.dataset.protectedResource || '';
-    const file = protectedFileBySource.get(source);
+    const file = protectedFileBySource.get(scopedProtectedSourceKey(source));
     if (!file) return;
     const preview = new CustomEvent(RESOURCE_PREVIEW_EVENT, {
       detail: file,
@@ -638,7 +672,8 @@ export async function hydrateProtectedFileImages(
       return;
     }
     const { url: requestURL, headers } = request;
-    const requestKey = JSON.stringify([requestURL, headers]);
+    const { cacheScope } = resolveCurrentCacheIdentity();
+    const requestKey = `${cacheScope}:${JSON.stringify([requestURL, headers])}`;
     if (img.dataset.authHydrated === '1' && src.startsWith('blob:') && protectedImageRequests.get(img) === requestKey) {
       return;
     }
@@ -671,9 +706,7 @@ export async function hydrateProtectedFileImages(
         for (let attempt = 0; ; attempt++) {
           const generation = protectedFileCacheState.retryGeneration;
           try {
-            const resp = await fetch(requestURL, {
-              method: 'GET',
-              headers,
+            const resp = await fetchProtectedFile(request, {
               credentials: 'include',
             });
             if (!resp.ok) {
@@ -706,7 +739,7 @@ export async function hydrateProtectedFileImages(
     // image that has since been reauthorized under its persisted message ID.
     if (protectedImageRequests.get(img) !== requestKey) return;
     if (result.status === 'loaded') {
-      protectedFileBySource.set(sourceURL, result);
+      protectedFileBySource.set(`${cacheScope}:${sourceURL}`, result);
       protectedFileMissingRequests.delete(requestKey);
       applyHydratedProtectedImage(root, sourceURL, result, requestKey);
       return;

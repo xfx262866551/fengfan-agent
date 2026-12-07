@@ -316,7 +316,7 @@ function isActiveRun(status: string): boolean {
   return status === 'pending' || status === 'running' || status === 'waiting_approval'
 }
 
-function parseInputPayload(): Record<string, any> {
+function parseInputPayload(): Record<string, any> | null {
   if (inputFields.value.length > 0) {
     const out: Record<string, any> = {}
     for (const f of inputFields.value) {
@@ -329,11 +329,20 @@ function parseInputPayload(): Record<string, any> {
     }
     return out
   }
+  const rawText = (rawJsonInput.value || '').trim()
+  if (!rawText) return {}
+  let parsed: unknown
   try {
-    return JSON.parse(rawJsonInput.value || '{}')
+    parsed = JSON.parse(rawText)
   } catch {
-    return {}
+    MessagePlugin.warning(copy.value.toasts.invalidInputJson)
+    return null
   }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    MessagePlugin.warning(copy.value.toasts.invalidInputJson)
+    return null
+  }
+  return parsed as Record<string, any>
 }
 
 function attachStream(runId: string) {
@@ -397,6 +406,8 @@ function applyLiveEvent(evt: WorkflowRunEvent) {
 }
 
 async function handleStartRun() {
+  const payload = parseInputPayload()
+  if (!payload) return
   starting.value = true
   try {
     let wfId = props.workflowId
@@ -411,7 +422,6 @@ async function handleStartRun() {
       MessagePlugin.warning(copy.value.toasts.saveFirst)
       return
     }
-    const payload = parseInputPayload()
     const run = await runWorkflow(wfId, payload, false)
     currentRun.value = run
     emit('run-updated', run)
@@ -445,10 +455,13 @@ async function handleApprove(nodeId: string) {
       currentRun.value.id,
       nodeId,
       approvalComments[nodeId] || '',
-      true,
+      false,
     )
     currentRun.value = updated
     emit('run-updated', updated)
+    if (updated.status === 'running') {
+      attachStream(updated.id)
+    }
     MessagePlugin.success(copy.value.toasts.approvedOk)
     void refreshHistory()
   } catch (err: any) {
@@ -466,10 +479,13 @@ async function handleReject(nodeId: string) {
       currentRun.value.id,
       nodeId,
       approvalComments[nodeId] || copy.value.runDrawer.rejectBtn,
-      true,
+      false,
     )
     currentRun.value = updated
     emit('run-updated', updated)
+    if (updated.status === 'running') {
+      attachStream(updated.id)
+    }
     MessagePlugin.warning(copy.value.toasts.rejectedOk)
     void refreshHistory()
   } catch (err: any) {

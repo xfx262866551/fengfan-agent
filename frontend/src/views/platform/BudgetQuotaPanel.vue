@@ -90,7 +90,7 @@
       </template>
 
       <template #actions="{ row }">
-        <t-space size="6px">
+        <t-space v-if="canManageRow(row)" size="6px">
           <t-button variant="text" size="small" @click="openEditDialog(row)">
             {{ t('finopsBudget.editBtn') }}
           </t-button>
@@ -106,6 +106,7 @@
             </t-button>
           </t-popconfirm>
         </t-space>
+        <span v-else>-</span>
       </template>
 
       <template #empty>
@@ -294,6 +295,19 @@ const form = reactive({
   enabled: true,
 })
 
+function canManageRow(row: BudgetQuotaView): boolean {
+  const perms = permissions.value
+  if (!perms) return false
+  if (perms.can_manage_company || perms.is_company_admin) return true
+  if (row.scope_type === 'company') return false
+  if (row.scope_type === 'department' || row.scope_type === 'user') {
+    const deptId = row.department_tenant_id ?? (row.scope_type === 'department' ? Number(row.scope_id) : undefined)
+    if (!deptId) return false
+    return (perms.managed_department_ids || []).map(Number).includes(Number(deptId))
+  }
+  return false
+}
+
 function scopeLabel(scope: string): string {
   if (scope === 'company') return t('finopsBudget.scopeCompany')
   if (scope === 'department') return t('finopsBudget.scopeDepartment')
@@ -449,6 +463,16 @@ function openEditDialog(row: BudgetQuotaView) {
 async function handleSubmit() {
   const tid = adminScopeTenantId.value
   if (!tid) return
+  if (!editingId.value) {
+    if (form.scope_type === 'department' && !form.department_tenant_id) {
+      MessagePlugin.warning(t('finopsBudget.departmentRequired'))
+      return
+    }
+    if (form.scope_type === 'user' && !String(form.scope_id || '').trim()) {
+      MessagePlugin.warning(t('finopsBudget.userRequired'))
+      return
+    }
+  }
   const tokenLimit = Math.max(0, Math.trunc(Number(form.monthly_token_limit) || 0))
   const costMicros = yuanToMicros(Number(form.costLimitYuan) || 0)
   if (tokenLimit === 0 && costMicros === 0) {

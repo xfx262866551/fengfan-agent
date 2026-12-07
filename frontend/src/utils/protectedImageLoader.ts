@@ -1,6 +1,8 @@
 import {
   buildProtectedFileRequest,
+  fetchProtectedFile,
   isProviderFileURL,
+  resolveCurrentCacheIdentity,
   resolveProtectedFileAccess,
   type ProtectedFileAccessContext,
 } from './protectedFileAccess'
@@ -31,6 +33,26 @@ export type CanvasImageResolver = (
 const blobUrlCache = new Map<string, string>()
 const inflightLoads = new Map<string, Promise<string>>()
 
+export function clearProtectedImageCache(): void {
+  const urls = new Set<string>()
+  for (const url of blobUrlCache.values()) {
+    if (typeof url === 'string' && url.startsWith('blob:')) {
+      urls.add(url)
+    }
+  }
+  if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+    for (const u of urls) {
+      try {
+        URL.revokeObjectURL(u)
+      } catch {
+        // ignore revoke errors
+      }
+    }
+  }
+  blobUrlCache.clear()
+  inflightLoads.clear()
+}
+
 /**
  * 判断一个字符串是否已经是浏览器 <img> 可直接加载的图片地址（无需再换取受保护 Blob）。
  */
@@ -51,9 +73,7 @@ async function fetchProtectedBlobUrl(
 ): Promise<string> {
   const req = buildProtectedFileRequest(sourceUrl, resolveProtectedFileAccess(access))
   if (!req) return ''
-  const resp = await fetch(req.url, {
-    method: 'GET',
-    headers: req.headers,
+  const resp = await fetchProtectedFile(req, {
     credentials: 'include',
   })
   if (!resp.ok) {
@@ -83,13 +103,15 @@ export async function resolveCanvasImageUrl(
     Number.isInteger(options.artifactIndex) &&
     options.artifactIndex >= 0
 
-  const cacheKey = trimmed
+  const { cacheScope } = resolveCurrentCacheIdentity()
+  const rawKey = trimmed
     ? `url:${trimmed}|s:${sessionId}|m:${messageId}`
     : hasArtifactIdx && sessionId && messageId
       ? `art:${sessionId}:${messageId}:${options.artifactIndex}`
       : ''
 
-  if (!cacheKey) return ''
+  if (!rawKey) return ''
+  const cacheKey = `${cacheScope}:${rawKey}`
   const cached = blobUrlCache.get(cacheKey)
   if (cached) return cached
 
@@ -109,7 +131,7 @@ export async function resolveCanvasImageUrl(
             })
             if (msgScoped) {
               blobUrlCache.set(cacheKey, msgScoped)
-              blobUrlCache.set(`url:${trimmed}|s:|m:`, msgScoped)
+              blobUrlCache.set(`${cacheScope}:url:${trimmed}|s:|m:`, msgScoped)
               return msgScoped
             }
           } catch {

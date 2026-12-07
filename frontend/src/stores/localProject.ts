@@ -484,12 +484,16 @@ export const useLocalProjectStore = defineStore('localProject', () => {
         }
         case 'local_write': {
           const targetPath = fsReq.path || ''
-          if (accessMode.value === 'confirm') {
+          const sensitiveTarget = isSensitiveCredentialProjectPath(targetPath)
+          if (accessMode.value === 'confirm' || sensitiveTarget) {
             const preview = String(fsReq.content ?? '').slice(0, 220)
             const ok = await askBrowserConfirm({
-              header: 'AI 请求写入本地文件',
-              body: `项目「${loc}」将新建或覆盖文件「${targetPath}」（共 ${String(fsReq.content ?? '').length} 字符）。\n预览：${preview}${String(fsReq.content ?? '').length > 220 ? '…' : ''}`,
+              header: sensitiveTarget ? '安全提醒：AI 请求写入敏感凭据文件' : 'AI 请求写入本地文件',
+              body: sensitiveTarget
+                ? `AI 请求新建或覆盖本地项目「${loc}」中的敏感文件「${targetPath}」（共 ${String(fsReq.content ?? '').length} 字符）。该文件可能包含密钥或令牌，是否明确允许写入？\n预览：${preview}${String(fsReq.content ?? '').length > 220 ? '…' : ''}`
+                : `项目「${loc}」将新建或覆盖文件「${targetPath}」（共 ${String(fsReq.content ?? '').length} 字符）。\n预览：${preview}${String(fsReq.content ?? '').length > 220 ? '…' : ''}`,
               confirmText: '允许写入',
+              danger: sensitiveTarget,
             })
             if (!ok) return { declined: true }
           }
@@ -508,11 +512,15 @@ export const useLocalProjectStore = defineStore('localProject', () => {
         }
         case 'local_edit': {
           const targetPath = fsReq.path || ''
-          if (accessMode.value === 'confirm') {
+          const sensitiveTarget = isSensitiveCredentialProjectPath(targetPath)
+          if (accessMode.value === 'confirm' || sensitiveTarget) {
             const ok = await askBrowserConfirm({
-              header: 'AI 请求修改本地文件',
-              body: `项目「${loc}」将修改文件「${targetPath}」（替换 ${String(fsReq.old_text ?? '').length} 字符为 ${String(fsReq.new_text ?? '').length} 字符）。是否允许？`,
+              header: sensitiveTarget ? '安全提醒：AI 请求修改敏感凭据文件' : 'AI 请求修改本地文件',
+              body: sensitiveTarget
+                ? `AI 请求修改本地项目「${loc}」中的敏感文件「${targetPath}」（替换 ${String(fsReq.old_text ?? '').length} 字符为 ${String(fsReq.new_text ?? '').length} 字符）。该文件可能包含密钥或令牌，是否明确允许修改？`
+                : `项目「${loc}」将修改文件「${targetPath}」（替换 ${String(fsReq.old_text ?? '').length} 字符为 ${String(fsReq.new_text ?? '').length} 字符）。是否允许？`,
               confirmText: '允许修改',
+              danger: sensitiveTarget,
             })
             if (!ok) return { declined: true }
           }

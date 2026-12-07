@@ -3611,6 +3611,8 @@ export default {
     statusDisabled: '無効',
     statusNormal: '正常',
     loadFailed: '予算クォータの読み込みに失敗しました',
+    departmentRequired: '対象の部門を選択してください',
+    userRequired: '対象の社員を選択してください',
     poolRequired: 'ダウングレード用モデルプールを選択してください',
     saveSuccess: '予算クォータを更新しました',
     createSuccess: '予算クォータを作成しました',
@@ -5668,6 +5670,18 @@ export default {
           title: 'ネットワークセキュリティ',
           description: 'SSRF許可リストと、Dockerサンドボックスの利用可否を管理します（ローカルのdocker.sockはホストのroot権限に相当します）。'
         },
+        enterpriseGovernance: {
+          title: 'エンタープライズ統制',
+          description: '会社・部門の組織構成、KB階層書込制限、IMゼロトラスト、透かし保護、企業グラフ検索を設定します。'
+        },
+        enterpriseGuardrails: {
+          title: 'エージェント安全ガード',
+          description: '入力インジェクション検査、出力機密マスク、ツール最小許可リスト、危険操作の二次確認を設定します。'
+        },
+        enterpriseEval: {
+          title: '評価とリリースゲート',
+          description: '評価コンソールとプロンプト／ワークフロー公開前のゴールデンセット安全ゲートを制御します。'
+        },
         other: {
           title: 'その他の設定',
           description: 'このデプロイ環境に存在する、標準の製品グループに属さない設定です。'
@@ -5910,6 +5924,25 @@ export default {
         },
         model: {
           max_concurrency: 'モデルごとのデフォルトの並列実行上限'
+        },
+        enterprise: {
+          org_structure: '企業組織構造を有効化',
+          tier_write_gate: 'KB階層別の書込権限ゲート',
+          agent_scope_by_permission: '権限に応じたエージェント検索範囲制限',
+          im_zero_trust: 'IMチャネルのゼロトラスト認証ゲート',
+          security_watermark_enabled: '動的社員透かし保護',
+          graph_hybrid_retrieval: '企業エンティティ別名・グラフハイブリッド検索',
+          agent_input_filter: 'エージェント入力セキュリティフィルタ',
+          agent_input_filter_mode: '入力フィルタ動作モード',
+          agent_input_filter_extra_rules: '入力フィルタ追加正規表現ルール',
+          agent_output_guard: 'エージェント出力の機密情報検査',
+          agent_output_guard_mode: '出力検査の動作モード',
+          agent_tool_whitelist: '危険ツールの最小許可リスト',
+          agent_tool_whitelist_mode: 'ツール許可リスト適用モード',
+          agent_confirm_risky: '危険ツール実行前の二次確認',
+          eval_console: '評価コンソール',
+          eval_release_gate: '公開前の評価ハードゲート',
+          eval_release_gate_mode: 'リリースゲート適用モード'
         }
       },
       keyDescriptions: {
@@ -5942,6 +5975,25 @@ export default {
         },
         model: {
           max_concurrency: '単一モデルへのバックグラウンド（取り込み・エンリッチメント）呼び出しのデフォルトの並列実行上限です。モデルIDごとに管理され、すべてのレプリカで共有されます。呼び出しのたびに参照され、再起動なしですぐに適用されます。0または負の値の場合はデフォルトの上限が無効になります（各モデルはモデル管理で設定した独自の上限に従います）。対象はバックグラウンドタスクのみで、対話型のチャットには影響しません。'
+        },
+        enterprise: {
+          org_structure: '会社・部門の二層組織構造を有効化します。新規ユーザは部門参加申請フローに進み、企業／部門／個人の階層別KB作成制御が有効になります。即時反映されます。',
+          tier_write_gate: 'KB階層ごとに書込権限を制限します（個人KBは作成者のみ、部門KBは部門管理者のみ、企業KBは会社管理者のみ）。次回の書込から反映されます。',
+          agent_scope_by_permission: 'エージェントが検索できるKBを呼び出しユーザの閲覧可能集合との積集合に制限し、権限外KBを静かに除外します。',
+          im_zero_trust: 'DingTalk／飛書／WeComボットのゼロトラスト認証：在籍社員アカウントと有効部門への紐付けを必須とし、未紐付け・退職アカウントを遮断・監査記録します。',
+          security_watermark_enabled: 'チャット回答、キャンバス、ドキュメントプレビューに社員情報と時刻を含む動的透かしを表示します。',
+          graph_hybrid_retrieval: '権限内の企業エンティティ別名辞書を読み込み、正規化名称の追加リコールをハイブリッド検索へ統合します。',
+          agent_input_filter: 'エージェント実行前にプロンプトインジェクションや役割乗っ取り表現をルール検出します。',
+          agent_input_filter_mode: '入力フィルタの動作：blockは403で遮断、recordは監査記録のみ行います。',
+          agent_input_filter_extra_rules: '入力フィルタに追加するカスタムGo正規表現ルールの一覧です。',
+          agent_output_guard: '回答保存前に身分証番号・電話番号・APIキー接頭辞・認証情報付きURLをスキャンします。',
+          agent_output_guard_mode: '出力検査の動作：maskは自動でマスク置換、recordは監査記録のみ行います。',
+          agent_tool_whitelist: 'allowed_toolsで明示許可されていない危険な書込・外部DBツールを制限します。',
+          agent_tool_whitelist_mode: 'ツール許可リストの動作：enforceは未許可ツールを除外、recordは監査記録のみ行います。',
+          agent_confirm_risky: 'シェル実行・サンドボックス書込・外部DB照会の前にユーザ確認を必須とし、拒否時は同ターン内の同種ツールをロックします。',
+          eval_console: '評価コンソールUIおよび/api/v1/eval/* API（会社管理者専用）の有効／無効を切り替えます。無効時は404を返します。',
+          eval_release_gate: 'プロンプト有効化・A/B勝者昇格・ワークフロー公開前にゴールデンセット評価（安全スコア100・劣化ゼロ）を必須とします。',
+          eval_release_gate_mode: 'リリースゲートの動作：enforceは未達時に409で遮断、recordは監査記録のみ行って通過させます。'
         }
       },
       enumLabels: {
@@ -5955,6 +6007,24 @@ export default {
             create_personal: '個人ワークスペースを作成',
             tenantless: 'ワークスペースを作成しない'
           }
+        },
+        enterprise: {
+          agent_input_filter_mode: {
+            record: '監査記録のみ（観察モード）',
+            block: '即時遮断（403）'
+          },
+          agent_output_guard_mode: {
+            record: '監査記録のみ（マスクなし）',
+            mask: '自動マスク置換'
+          },
+          agent_tool_whitelist_mode: {
+            record: '監査記録のみ（除外なし）',
+            enforce: '未許可ツールを強制除外'
+          },
+          eval_release_gate_mode: {
+            record: '監査記録のみ（通過許可）',
+            enforce: '強制遮断（409）'
+          }
         }
       },
       confirm: {
@@ -5962,7 +6032,12 @@ export default {
         cancelBtn: 'キャンセル',
         emptyValue: '（空）',
         bodyAuthRegistrationMode: '「{label}」を次の値に変更します: {value}\n\nself_serveに切り替えると、インターネット上の誰でもアカウントを登録できるようになります。意図した変更かどうか確認してください。',
-        bodySandboxDockerEnabled: '有効にすると、ワークスペース管理者がサンドボックスをローカルのDockerデーモンに接続できるようになります。ローカルのdocker.sockはホストのroot権限に相当します。デーモンをマウントするプライベートな単一ノード環境、またはTLSで保護されたリモートのtcp://エンドポイントを使用する場合にのみ利用してください。'
+        bodySandboxDockerEnabled: '有効にすると、ワークスペース管理者がサンドボックスをローカルのDockerデーモンに接続できるようになります。ローカルのdocker.sockはホストのroot権限に相当します。デーモンをマウントするプライベートな単一ノード環境、またはTLSで保護されたリモートのtcp://エンドポイントを使用する場合にのみ利用してください。',
+        stateOn: 'オン',
+        stateOff: 'オフ',
+        bodyEnterpriseOrgStructure: '「{label}」を「{state}」に切り替えます。\n\n登録後の部門参加フロー、部門分離、KB階層作成ルールがプラットフォーム全体で変更されます。意図した変更か確認してください。',
+        bodyEnterpriseImZeroTrust: '「{label}」を「{state}」に切り替えます。\n\nIMゼロトラストを無効にすると、未紐付けのIMグループメンバーが在籍確認をバイパスする恐れがあります。検証目的以外では無効化しないでください。',
+        bodyEnterpriseEvalReleaseGate: '「{label}」を「{state}」に切り替えます。\n\nプロンプト有効化・A/B昇格・ワークフロー公開前のゴールデンセット安全ゲートに影響します。公開方針と一致しているか確認してください。'
       },
       listConfirm: {
         ssrf: {
@@ -8815,6 +8890,8 @@ export default {
       description: 'エージェントの目的と特徴を簡潔に説明します',
       systemPrompt: 'エージェントの動作と役割を定義するカスタムシステムプロンプト',
       promptInheritance: "テンプレートの原文は更新に追従し、編集した内容はカスタムプロンプトとして保存されます。エージェントモードでは役割と作業要件を定義します。ツール権限と各ターンの情報源選択は別途制御されます。",
+      promptVersionLocked: '現在プロンプトバージョン v{version} が有効なため、このシステムプロンプト欄は読み取り専用です。変更が破棄されないよう、下の「プロンプトバージョン＆A/Bパネル」で新規作成または切替を行ってください。',
+      promptVersionLockedAB: '現在プロンプトの A/B テストを実施中のため、このシステムプロンプト欄は読み取り専用です。下の「プロンプトバージョン＆A/Bパネル」で実験を管理してください。',
       leaveEmptyDefault: '（空欄の場合はシステムのデフォルトを使用）',
       contextTemplate: '検索した内容をモデルに渡す前の整形方法を定義します',
       model: 'エージェントが使用するLLMを選択します',
@@ -8976,6 +9053,9 @@ export default {
       dingtalkConsole: 'DingTalkオープンプラットフォーム',
       dingtalkCardTemplateId: 'カードテンプレートID（任意）',
       dingtalkCardTemplateIdHint: 'open-dev.dingtalk.com/fe/cardでAIカードテンプレートを作成すると、タイプライター効果のあるストリーミング出力を利用できます',
+      approvalWebhookUrl: '承認カード Webhook URL（任意）',
+      approvalWebhookUrlPlaceholder: 'https://...',
+      approvalWebhookUrlHint: '対話型承認カードを配信するボット Webhook URL（DingTalk / Feishu / WeCom）。空欄時は環境変数設定へフォールバックします',
       mattermostConsole: 'Mattermost連携設定',
       qqbotConsole: 'QQオープンプラットフォーム',
       qqbotAPIBaseURLHint: '任意。空欄の場合はデフォルトの本番APIエンドポイントを使用します。',
@@ -11180,6 +11260,7 @@ export default {
     formName: 'プール名',
     formNamePlaceholder: '例：企業既定チャットプール',
     formType: 'モデル種別',
+    formStrategy: 'ルーティング戦略',
     formDefault: 'この種別の既定プールにする',
     formDefaultFor: '用途スロット',
     formDefaultForPlaceholder: '任意（例: chat / utility）',
@@ -11187,6 +11268,9 @@ export default {
     formThreshold: '失敗しきい値',
     formCooldown: 'クールダウン秒',
     formNameRequired: 'プール名を入力してください',
+    strategies: {
+      priorityWeighted: '優先度グループ＋重み付け分散 (priority_weighted)',
+    },
     types: {
       chat: 'チャット',
       embedding: '埋め込み',

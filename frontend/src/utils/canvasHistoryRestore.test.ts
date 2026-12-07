@@ -479,3 +479,56 @@ test('restoreSessionVersions auto-expands non-empty artifacts, collapses empty s
   assert.equal(canvas.visible, false, 'resetForSession must collapse empty/transient canvas without waiting')
   assert.equal(globalThis.localStorage.getItem('chat_canvas_visible'), 'true', 'resetForSession must not mutate localStorage')
 })
+
+test('submit_document_workflow with inline content still marks needsWorkflowHydration=true to refresh live approval status', async () => {
+  ensureLocalStorageMock()
+  setActivePinia(createPinia())
+  const canvas = useChatCanvasStore()
+
+  const messages = [
+    {
+      id: 'msg-inline-wf',
+      role: 'assistant',
+      agentEventStream: [
+        {
+          type: 'tool_call',
+          tool_name: 'submit_document_workflow',
+          success: true,
+          tool_data: {
+            workflow_id: 'wf-inline-1',
+            title: '安全管理制度',
+            doc_type: 'gongwen',
+            status: 'in_review',
+            content: '初始送审正文',
+          },
+        },
+      ],
+    },
+  ]
+
+  const extracted = extractCanvasPayloadsFromMessages(messages, 'sess-inline-wf')
+  assert.equal(extracted.length, 1)
+  assert.equal(extracted[0].needsWorkflowHydration, true, 'any workflowId payload must hydrate fresh status')
+
+  let fetchedId = ''
+  await restoreCanvasFromSessionMessages({
+    sessionId: 'sess-inline-wf',
+    messages,
+    tenantId: 9,
+    canvasStore: canvas,
+    fetchWorkflow: async (_tid, wfId) => {
+      fetchedId = wfId
+      return {
+        success: true,
+        data: {
+          workflow: { id: wfId, title: '安全管理制度', status: 'approved' } as any,
+          versions: [{ content: '已批准定稿正文' } as any],
+        } as any,
+      }
+    },
+  })
+
+  assert.equal(fetchedId, 'wf-inline-1')
+  assert.equal(canvas.content?.workflowStatus, 'approved')
+  assert.equal(canvas.content?.data, '已批准定稿正文')
+})

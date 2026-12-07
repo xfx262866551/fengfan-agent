@@ -419,7 +419,7 @@ import type { ReleaseGateVerdict } from '@/api/eval'
 import ReleaseGateBlockedDialog from '@/components/ReleaseGateBlockedDialog.vue'
 import { fmtAgentOps, getAgentOpsCopy } from '@/i18n/agentOpsCopy'
 import { listExternalDataSources } from '@/api/external-datasource'
-import { listMembers } from '@/api/tenant/members'
+import { fetchAllTenantMembers } from '@/api/tenant/members'
 import { formatWfText, getWorkflowStudioCopy } from '@/i18n/workflowStudioCopy'
 import { get } from '@/utils/request'
 import { useAuthStore } from '@/stores/auth'
@@ -1157,18 +1157,16 @@ async function loadAuxiliaryCatalogs() {
   if (tid) {
     await loadExternalDataSourcesCatalog(tid)
     try {
-      const memRes = await listMembers(Number(tid), { page: 1, page_size: 100 })
-      const list = memRes.data?.members
-      if (Array.isArray(list)) {
-        workspaceMembers.value = list
-          .filter((m) => m.status === 'active')
-          .map((m) => ({
-            user_id: m.user_id,
-            username: m.username,
-            email: m.email,
-            role: m.role,
-          }))
-      }
+      const list = await fetchAllTenantMembers(Number(tid))
+      const eligibleRoles = new Set(['owner', 'admin', 'contributor'])
+      workspaceMembers.value = list
+        .filter((m) => m.status === 'active' && eligibleRoles.has(String(m.role || '').toLowerCase()))
+        .map((m) => ({
+          user_id: m.user_id,
+          username: m.username,
+          email: m.email,
+          role: m.role,
+        }))
     } catch {
       // Optional helper dropdown
     }

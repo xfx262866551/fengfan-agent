@@ -1412,7 +1412,13 @@ function absoluteInviteURL(raw: string): string {
   if (!raw) return ''
   if (/^https?:\/\//i.test(raw)) return raw
   const origin = (typeof window !== 'undefined' && window.location && window.location.origin) || ''
-  return raw.startsWith('/') ? origin + raw : origin + '/' + raw
+  const basePrefix = (import.meta.env.BASE_URL || '/').replace(/\/+$/, '')
+  const normalizedRaw = raw.startsWith('/') ? raw : `/${raw}`
+  const pathWithBase =
+    basePrefix && normalizedRaw !== basePrefix && !normalizedRaw.startsWith(`${basePrefix}/`)
+      ? `${basePrefix}${normalizedRaw}`
+      : normalizedRaw
+  return `${origin}${pathWithBase}`
 }
 
 async function copyText(text: string) {
@@ -1615,6 +1621,11 @@ watch(
     for (const userId of Object.keys(memberDisplayByUserId)) {
       delete memberDisplayByUserId[userId]
     }
+    auditEntries.value = []
+    auditCursor.value = 0
+    auditHasMore.value = true
+    auditLoadedOnce.value = false
+    auditError.value = ''
     if (id) void loadMembers()
   },
   { immediate: true, flush: 'sync' },
@@ -1629,6 +1640,9 @@ watch(
       invitationsPageSize.value = 20
       invitationsTotal.value = 0
       loadInvitations()
+      if (auditDrawerVisible.value) {
+        void loadAuditLog(true)
+      }
     }
   },
   { immediate: true },

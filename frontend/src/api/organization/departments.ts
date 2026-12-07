@@ -164,11 +164,20 @@ export const reviewJoinRequest = (id: string, action: 'approve' | 'reject'): Pro
 
 // ---- 借调（A56/A57） ----
 
+export type BorrowTarget = 'self' | 'department'
+
 export const createBorrowRequest = (
   kbIds: string[],
   days: number | null,
   reason?: string,
-): Promise<any> => post('/api/v1/tenants/kb-borrow-requests', { kb_ids: kbIds, days, reason: reason || '' })
+  target?: BorrowTarget,
+): Promise<any> =>
+  post('/api/v1/tenants/kb-borrow-requests', {
+    kb_ids: kbIds,
+    days,
+    reason: reason || '',
+    ...(target ? { target } : {}),
+  })
 
 export const listPendingBorrowRequests = (): Promise<any> => get('/api/v1/tenants/kb-borrow-requests/pending')
 

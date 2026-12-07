@@ -55,6 +55,9 @@ test('X-P1-01 + X-P1-02 + X-P1-06: authStore resolves active currentTenantId, co
       '@/stores/chatCanvas': { useChatCanvasStore: () => ({ clear: () => {} }) },
       '@/stores/sequencedRefresh': sequenced,
       '@/utils/authRefresh': { invalidateAuthRefresh: () => {} },
+      '@/utils/security': { clearProtectedFileCaches: () => {} },
+      '@/utils/protectedImageLoader': { clearProtectedImageCache: () => {} },
+      '@/utils/sandboxArtifactRefs': { clearSandboxArtifactBlobCache: () => {} },
       '@/composables/useWatermark': { resetWatermarkState: () => {} },
     },
   )

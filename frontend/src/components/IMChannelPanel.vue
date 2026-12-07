@@ -303,6 +303,12 @@
                   <p class="form-desc">{{ $t('agentEditor.im.wecomAPIBaseURLHint') }}</p>
                 </div>
               </template>
+              <div class="form-item">
+                <label class="form-label">{{ $t('agentEditor.im.approvalWebhookUrl') }}</label>
+                <t-input v-model="formData.credentials.approval_webhook_url"
+                  :placeholder="$t('agentEditor.im.approvalWebhookUrlPlaceholder')" />
+                <p class="form-desc">{{ $t('agentEditor.im.approvalWebhookUrlHint') }}</p>
+              </div>
             </template>
 
             <!-- Feishu / Lark credentials — same fields, different open platform -->
@@ -337,6 +343,12 @@
                   <t-input v-model="formData.credentials.encrypt_key" type="password" placeholder="Encrypt Key" />
                 </div>
               </template>
+              <div v-if="formData.platform === 'feishu'" class="form-item">
+                <label class="form-label">{{ $t('agentEditor.im.approvalWebhookUrl') }}</label>
+                <t-input v-model="formData.credentials.approval_webhook_url"
+                  :placeholder="$t('agentEditor.im.approvalWebhookUrlPlaceholder')" />
+                <p class="form-desc">{{ $t('agentEditor.im.approvalWebhookUrlHint') }}</p>
+              </div>
             </template>
 
             <!-- Slack credentials -->
@@ -415,6 +427,12 @@
                 <t-input v-model="formData.credentials.card_template_id"
                   placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx.schema" />
                 <p class="form-desc">{{ $t('agentEditor.im.dingtalkCardTemplateIdHint') }}</p>
+              </div>
+              <div class="form-item">
+                <label class="form-label">{{ $t('agentEditor.im.approvalWebhookUrl') }}</label>
+                <t-input v-model="formData.credentials.approval_webhook_url"
+                  :placeholder="$t('agentEditor.im.approvalWebhookUrlPlaceholder')" />
+                <p class="form-desc">{{ $t('agentEditor.im.approvalWebhookUrlHint') }}</p>
               </div>
             </template>
 
@@ -1053,6 +1071,8 @@ function resetForm() {
   };
 }
 
+const CLEARABLE_OPTIONAL_CREDENTIAL_KEYS = new Set(['approval_webhook_url']);
+
 function extractEditedCredentials(
   current: Record<string, any> | undefined,
   baseline: Record<string, any> | undefined,
@@ -1064,9 +1084,19 @@ function extractEditedCredentials(
   for (const [key, val] of Object.entries(cur)) {
     if (val === undefined || val === null) continue;
     if (typeof val === 'string') {
-      if (val.trim() === '') continue;
+      const trimmed = val.trim();
+      if (trimmed === '') {
+        if (
+          CLEARABLE_OPTIONAL_CREDENTIAL_KEYS.has(key) &&
+          typeof base[key] === 'string' &&
+          base[key].trim() !== ''
+        ) {
+          patch[key] = '';
+        }
+        continue;
+      }
       if (val !== base[key]) {
-        patch[key] = val;
+        patch[key] = CLEARABLE_OPTIONAL_CREDENTIAL_KEYS.has(key) ? trimmed : val;
       }
       continue;
     }
@@ -1124,6 +1154,15 @@ async function handleSave() {
         MessagePlugin.warning(t('integrations.selectAgentHint'));
         return;
       }
+      const createCredentials: Record<string, any> = { ...formData.value.credentials };
+      if (typeof createCredentials.approval_webhook_url === 'string') {
+        const trimmedWebhook = createCredentials.approval_webhook_url.trim();
+        if (trimmedWebhook) {
+          createCredentials.approval_webhook_url = trimmedWebhook;
+        } else {
+          delete createCredentials.approval_webhook_url;
+        }
+      }
       await createIMChannel(targetAgentId, {
         platform: formData.value.platform,
         name: resolvedChannelName(),
@@ -1132,7 +1171,7 @@ async function handleSave() {
         locale: formData.value.locale,
         session_mode: formData.value.session_mode,
         knowledge_base_id: normalizeOptionalString(formData.value.knowledge_base_id),
-        credentials: formData.value.credentials,
+        credentials: createCredentials,
       });
       MessagePlugin.success(t('common.createSuccess'));
     }

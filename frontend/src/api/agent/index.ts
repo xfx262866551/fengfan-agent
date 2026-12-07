@@ -173,6 +173,13 @@ export interface CustomAgent {
   // 任务171/A67 可见性：'private' = 仅创建者可见；'department' = 本工作区共享。
   // 内置智能体不参与（恒全局可见）。存量行为等价于 'department'。
   visibility?: 'private' | 'department';
+  active_prompt_version?: number | null;
+  ab_test_config?: {
+    enabled?: boolean;
+    control?: number;
+    variant?: number;
+    split?: number;
+  } | null;
   config: CustomAgentConfig;
   created_at?: string;
   updated_at?: string;

@@ -569,7 +569,7 @@ export function extractCanvasPayloadsFromMessages(
             docType,
             createdAt: ts,
           },
-          needsWorkflowHydration: !content && Boolean(workflowId),
+          needsWorkflowHydration: Boolean(workflowId),
         })
       } else if (call.toolName === 'query_external_db') {
         const dbPayload = buildExternalDBPayload(candidates, ts)

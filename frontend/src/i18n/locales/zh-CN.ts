@@ -1854,6 +1854,9 @@ export default {
       dingtalkConsole: '钉钉开放平台',
       dingtalkCardTemplateId: '卡片模板 ID（可选）',
       dingtalkCardTemplateIdHint: '在 open-dev.dingtalk.com/fe/card 创建 AI 卡片模板，启用后支持打字机效果的流式输出',
+      approvalWebhookUrl: '审批卡片 Webhook 地址（可选）',
+      approvalWebhookUrlPlaceholder: 'https://...',
+      approvalWebhookUrlHint: '用于推送交互式审批卡片的机器人 Webhook 地址（钉钉 / 飞书 / 企业微信）；留空则回退环境变量配置',
       mattermostConsole: 'Mattermost 集成说明',
       qqbotConsole: 'QQ 开放平台',
       qqbotAPIBaseURLHint: '可选，留空则使用默认正式环境 API 地址。',
@@ -2010,6 +2013,8 @@ export default {
       description: '简要描述智能体的用途和特点',
       systemPrompt: '自定义系统提示词，定义智能体的行为和角色',
       promptInheritance: "保持模板原文时将跟随模板更新；修改后按自定义内容保存。智能推理模式下，这里定义角色和工作要求，工具权限与本轮来源选择由系统单独控制。",
+      promptVersionLocked: '当前已激活提示词版本 v{version}，此处的系统提示词已锁定为只读。请前往下方「提示词版本与 A/B 面板」创建或激活新版本，以免修改被静默忽略。',
+      promptVersionLockedAB: '当前正在进行提示词 A/B 实验，此处的系统提示词已锁定为只读。请前往下方「提示词版本与 A/B 面板」管理实验或发布胜出版本，直接修改此处不会生效。',
       leaveEmptyDefault: '（留空则使用系统默认）',
       contextTemplate: '定义如何将检索到的内容格式化后传递给模型',
       model: '选择智能体使用的大语言模型',
@@ -5040,7 +5045,12 @@ export default {
         cancelBtn: '取消',
         emptyValue: '（空）',
         bodyAuthRegistrationMode: '即将把「{label}」改为：{value}\n\n如果切到 self_serve，公网任何人都可以注册账号 — 务必确认是预期行为。',
-        bodySandboxDockerEnabled: '打开后，空间管理员可以把沙箱指到本机 Docker。本机 docker.sock 等同宿主机 root，只适合已挂载 daemon 或配了 TLS 远程 tcp:// 的私有化单机。'
+        bodySandboxDockerEnabled: '打开后，空间管理员可以把沙箱指到本机 Docker。本机 docker.sock 等同宿主机 root，只适合已挂载 daemon 或配了 TLS 远程 tcp:// 的私有化单机。',
+        stateOn: '开启',
+        stateOff: '关闭',
+        bodyEnterpriseOrgStructure: '即将将「{label}」切换为「{state}」。\n\n这会影响全平台的新用户注册入部流程、部门隔离模型与知识库建库层级，请确认已做好组织架构切换准备。',
+        bodyEnterpriseImZeroTrust: '即将将「{label}」切换为「{state}」。\n\n关闭 IM 零信任身份门禁后，未绑定内部在职账号的 IM 群聊成员可能绕过部门身份校验，请仅在受控排障场景下操作。',
+        bodyEnterpriseEvalReleaseGate: '即将将「{label}」切换为「{state}」。\n\n该开关控制 Prompt 版本激活、A/B 转正与工作流上架前的黄金集安全评测硬门禁，请确认本次变更符合发布策略。'
       },
       enumLabels: {
         auth: {
@@ -5052,6 +5062,24 @@ export default {
             self_serve: '自助注册（任何人可注册）',
             invite_register: '仅限邀请注册（需有效邀请链接）',
             invite_only: '禁止注册（已有账号仍可接受邀请）'
+          }
+        },
+        enterprise: {
+          agent_input_filter_mode: {
+            record: '仅记审计（观察模式）',
+            block: '直接拦截（403）'
+          },
+          agent_output_guard_mode: {
+            record: '仅记审计（不脱敏）',
+            mask: '自动脱敏替换'
+          },
+          agent_tool_whitelist_mode: {
+            record: '仅记审计（不裁剪）',
+            enforce: '强制裁剪未授权工具'
+          },
+          eval_release_gate_mode: {
+            record: '仅记审计（观察放行）',
+            enforce: '强制拦截（409）'
           }
         }
       },
@@ -5085,6 +5113,25 @@ export default {
           registration_mode: '注册模式。开放注册允许任何人创建账号；仅限邀请注册要求有效邀请链接；禁止注册不允许创建账号，但已有账号仍可接受邀请。保存后立即生效。',
           default_tenant_mode: '公开注册后的空间初始化策略。create_personal 会自动创建个人空间并授予 Owner；tenantless 仅创建账户，用户需要接受邀请或主动创建空间。只影响之后注册的用户。',
           complex_password_enabled: '是否启用复杂密码。开启后密码必须包含大小写字母、数字和特殊字符。修改后立即生效，只影响新注册用户或新密码修改/重置操作。特殊字符包含：{specialChars}'
+        },
+        enterprise: {
+          org_structure: '开启公司-部门两级组织架构：新用户注册后进入待入部引导，启用部门管理与企业/部门/个人三层建库权限校验。修改后立即生效。',
+          tier_write_gate: '按知识库层级锁定写权限：个人库仅创建者可写、部门库仅部门管理者可写、企业库仅公司管理者可写。修改后下一次写请求生效。',
+          agent_scope_by_permission: '开启后智能体可检索知识库范围严格取调用者可读库与智能体配置的交集，越权库编号被静默丢弃。修改后下一轮对话生效。',
+          im_zero_trust: 'IM 机器人渠道零信任门禁：钉钉/飞书/企业微信消息必须绑定内部在职账号且具备活跃部门身份，未绑定或离职账号一律拦截并记录审计。',
+          security_watermark_enabled: '动态员工防截图水印开关：开启后在对话回答区、画布与文档预览叠加含当前员工信息与时间的平铺水印。',
+          graph_hybrid_retrieval: '企业实体别名归一与图谱混合检索：按当前用户可读权限加载别名词表并补充标准名召回。',
+          agent_input_filter: '智能体用户输入安全过滤：在进入模型前通过规则检测提示词注入与角色劫持话术。修改后下一轮生效。',
+          agent_input_filter_mode: '输入过滤执行动作：block 直接 403 拦截；record 仅记录审计用于观察误报率。',
+          agent_input_filter_extra_rules: '追加到输入过滤器的自定义 Go 正则规则列表，命中任一条即按过滤模式处置。',
+          agent_output_guard: '智能体输出敏感信息审查：回答落库前扫描身份证号、手机号、密钥前缀与带凭据连接串。',
+          agent_output_guard_mode: '输出审查执行动作：mask 自动脱敏替换；record 仅记录审计不脱敏。',
+          agent_tool_whitelist: '工具白名单最小权限开关：未在智能体 allowed_tools 显式授予时限制敏感写域与外部数据库工具。',
+          agent_tool_whitelist_mode: '工具白名单执行动作：enforce 从注册表裁剪未授权工具；record 仅记审计放行。',
+          agent_confirm_risky: '敏感工具调用人工二次确认：执行命令、写入沙箱文件或查外部库前需用户确认，拒绝后本轮同类风险工具一律锁定。',
+          eval_console: '评测中台页面与接口开关（仅公司管理员可见）；关闭后相关接口返回 404 且隐藏入口。',
+          eval_release_gate: '发布前黄金集评测硬门禁：激活 Prompt 版本、A/B 转正与工作流上架前校验安全分 100 且零退化。',
+          eval_release_gate_mode: '发布门禁执行模式：enforce 不达标时 409 拦截；record 仅记审计并放行。'
         }
       },
       keyLabels: {
@@ -5117,6 +5164,25 @@ export default {
           registration_mode: '注册模式',
           default_tenant_mode: '注册默认空间策略',
           complex_password_enabled: '启用复杂密码'
+        },
+        enterprise: {
+          org_structure: '启用企业组织架构',
+          tier_write_gate: '知识库分级写权限门禁',
+          agent_scope_by_permission: '按用户权限收敛智能体检索范围',
+          im_zero_trust: 'IM 渠道零信任身份门禁',
+          security_watermark_enabled: '动态员工防截图水印',
+          graph_hybrid_retrieval: '企业实体别名与图谱混合检索',
+          agent_input_filter: '智能体输入安全过滤',
+          agent_input_filter_mode: '输入过滤处置模式',
+          agent_input_filter_extra_rules: '输入过滤追加正则规则',
+          agent_output_guard: '智能体输出敏感信息审查',
+          agent_output_guard_mode: '输出审查处置模式',
+          agent_tool_whitelist: '敏感工具最小白名单',
+          agent_tool_whitelist_mode: '工具白名单执行模式',
+          agent_confirm_risky: '敏感工具调用二次确认',
+          eval_console: '评测中台开关',
+          eval_release_gate: '发布前评测硬门禁',
+          eval_release_gate_mode: '发布门禁执行模式'
         }
       },
       runtime: {
@@ -5347,6 +5413,18 @@ export default {
         access: {
           title: '注册与访问',
           description: '管理注册方式、密码要求和用户创建空间的规则。'
+        },
+        enterpriseGovernance: {
+          title: '企业治理与组织',
+          description: '配置公司-部门组织架构、知识库分级门禁、IM 零信任、防截图水印与企业图谱混合检索。'
+        },
+        enterpriseGuardrails: {
+          title: '智能体安全护栏',
+          description: '配置智能体输入注入过滤、输出敏感信息脱敏、工具最小白名单与高危操作二次确认。'
+        },
+        enterpriseEval: {
+          title: '评测与发布门禁',
+          description: '控制评测中台开关与 Prompt/工作流发布前的黄金集安全评测拦截策略。'
         }
       },
       priorityHint: {
@@ -7493,6 +7571,8 @@ export default {
     statusDisabled: '已停用',
     statusNormal: '正常',
     loadFailed: '加载预算配额失败',
+    departmentRequired: '请先选择目标部门',
+    userRequired: '请先选择目标员工',
     poolRequired: '选择降级策略时请先选择一个可用模型池',
     saveSuccess: '预算配额已更新',
     createSuccess: '预算配额已创建',
@@ -11182,6 +11262,7 @@ export default {
     formName: '池名称',
     formNamePlaceholder: '例如：企业默认对话池',
     formType: '模型类型',
+    formStrategy: '调度策略',
     formDefault: '设为该类型默认池',
     formDefaultFor: '用途槽位',
     formDefaultForPlaceholder: '可选，如 chat / utility',
@@ -11189,6 +11270,9 @@ export default {
     formThreshold: '失败阈值',
     formCooldown: '冷却秒数',
     formNameRequired: '请填写池名称',
+    strategies: {
+      priorityWeighted: '按优先级分组 + 组内加权 (priority_weighted)',
+    },
     types: {
       chat: '对话',
       embedding: '向量',

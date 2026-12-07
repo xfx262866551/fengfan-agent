@@ -91,7 +91,7 @@
               <td class="num">
                 <t-input-number
                   :model-value="member.priority"
-                  :min="0"
+                  :min="1"
                   :max="100"
                   :step="1"
                   size="small"
@@ -209,6 +209,14 @@
           <t-select v-model="createForm.modelType" :options="typeOptions" />
         </div>
         <div class="pool-form__row">
+          <label>{{ t('modelPool.formStrategy') }}</label>
+          <t-select v-model="createForm.strategy" :options="strategyOptions" />
+        </div>
+        <div class="pool-form__row">
+          <label>{{ t('modelPool.formDefaultFor') }}</label>
+          <t-input v-model="createForm.defaultFor" :placeholder="t('modelPool.formDefaultForPlaceholder')" />
+        </div>
+        <div class="pool-form__row">
           <label>{{ t('modelPool.formDefault') }}</label>
           <t-switch v-model="createForm.isDefault" />
         </div>
@@ -236,6 +244,10 @@
         <div class="pool-form__row">
           <label>{{ t('modelPool.formName') }}</label>
           <t-input v-model="editForm.name" :placeholder="t('modelPool.formNamePlaceholder')" />
+        </div>
+        <div class="pool-form__row">
+          <label>{{ t('modelPool.formStrategy') }}</label>
+          <t-select v-model="editForm.strategy" :options="editStrategyOptions" />
         </div>
         <div class="pool-form__row">
           <label>{{ t('modelPool.formDefaultFor') }}</label>
@@ -311,6 +323,19 @@ const typeOptions = computed<Array<{ value: ModelPoolType; label: string }>>(() 
   { value: 'ImageGen', label: t('modelPool.types.imageGen') },
 ])
 
+const strategyOptions = computed<Array<{ value: string; label: string }>>(() => [
+  { value: 'priority_weighted', label: t('modelPool.strategies.priorityWeighted') },
+])
+
+const editStrategyOptions = computed<Array<{ value: string; label: string }>>(() => {
+  const base = strategyOptions.value
+  const current = editForm.strategy.trim()
+  if (current && !base.some((o) => o.value === current)) {
+    return [...base, { value: current, label: current }]
+  }
+  return base
+})
+
 const activeType = ref<ModelPoolType>('KnowledgeQA')
 const loading = ref(false)
 const pools = ref<ModelPool[]>([])
@@ -325,6 +350,8 @@ const creating = ref(false)
 const createForm = reactive({
   name: '',
   modelType: 'KnowledgeQA' as ModelPoolType,
+  strategy: 'priority_weighted',
+  defaultFor: '',
   isDefault: false,
   failureThreshold: 2,
   cooldownSeconds: 60,
@@ -335,6 +362,7 @@ const updatingPool = ref(false)
 const editForm = reactive({
   id: '',
   name: '',
+  strategy: 'priority_weighted',
   defaultFor: '',
   isDefault: false,
   enabled: true,
@@ -428,6 +456,8 @@ async function refreshHealth(poolId: string) {
 function openCreate() {
   createForm.name = ''
   createForm.modelType = activeType.value
+  createForm.strategy = 'priority_weighted'
+  createForm.defaultFor = ''
   createForm.isDefault = false
   createForm.failureThreshold = 2
   createForm.cooldownSeconds = 60
@@ -444,6 +474,8 @@ async function submitCreate() {
     await createModelPool({
       name: createForm.name.trim(),
       model_type: createForm.modelType,
+      strategy: createForm.strategy || 'priority_weighted',
+      default_for: createForm.defaultFor.trim() || undefined,
       is_default: createForm.isDefault,
       failure_threshold: createForm.failureThreshold,
       cooldown_seconds: createForm.cooldownSeconds,
@@ -472,6 +504,7 @@ async function removePool(poolId: string) {
 function openEdit(pool: ModelPool) {
   editForm.id = pool.id
   editForm.name = pool.name
+  editForm.strategy = pool.strategy || 'priority_weighted'
   editForm.defaultFor = pool.default_for || ''
   editForm.isDefault = pool.is_default
   editForm.enabled = pool.enabled
@@ -489,6 +522,7 @@ async function submitEdit() {
   try {
     await updateModelPool(editForm.id, {
       name: editForm.name.trim(),
+      strategy: editForm.strategy || 'priority_weighted',
       is_default: editForm.isDefault,
       default_for: editForm.defaultFor.trim(),
       enabled: editForm.enabled,

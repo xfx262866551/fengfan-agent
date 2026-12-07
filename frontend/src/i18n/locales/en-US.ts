@@ -3611,6 +3611,8 @@ export default {
     statusDisabled: 'Disabled',
     statusNormal: 'Normal',
     loadFailed: 'Failed to load budget quotas',
+    departmentRequired: 'Please select a target department first',
+    userRequired: 'Please select a target employee first',
     poolRequired: 'Please select a valid downgrade pool first',
     saveSuccess: 'Budget quota updated',
     createSuccess: 'Budget quota created',
@@ -5667,6 +5669,18 @@ export default {
           title: 'Network security',
           description: 'Manage the SSRF allowlist and whether the Docker sandbox is allowed (a local docker.sock is equivalent to root on the host).'
         },
+        enterpriseGovernance: {
+          title: 'Enterprise governance',
+          description: 'Configure org structure, tiered KB write gates, IM zero-trust, anti-screenshot watermark, and enterprise graph hybrid retrieval.'
+        },
+        enterpriseGuardrails: {
+          title: 'Agent guardrails',
+          description: 'Configure agent input injection filtering, output PII/secret redaction, minimum tool allowlist, and risky tool confirmation.'
+        },
+        enterpriseEval: {
+          title: 'Eval & release gate',
+          description: 'Control the evaluation console and pre-release golden-set safety gates for prompt versions and workflows.'
+        },
         other: {
           title: 'Other settings',
           description: 'Settings in this deployment that are not part of a standard product group.'
@@ -5909,6 +5923,25 @@ export default {
         },
         model: {
           max_concurrency: 'Default per-model concurrency limit'
+        },
+        enterprise: {
+          org_structure: 'Enable enterprise organization structure',
+          tier_write_gate: 'Tiered KB write permission gate',
+          agent_scope_by_permission: 'Constrain agent KB scope by caller permissions',
+          im_zero_trust: 'IM channel zero-trust identity gate',
+          security_watermark_enabled: 'Dynamic employee anti-screenshot watermark',
+          graph_hybrid_retrieval: 'Enterprise entity alias & graph hybrid retrieval',
+          agent_input_filter: 'Agent input safety filter',
+          agent_input_filter_mode: 'Input filter action mode',
+          agent_input_filter_extra_rules: 'Extra regex rules for input filter',
+          agent_output_guard: 'Agent output sensitive data guard',
+          agent_output_guard_mode: 'Output guard action mode',
+          agent_tool_whitelist: 'Minimum sensitive tool allowlist',
+          agent_tool_whitelist_mode: 'Tool allowlist enforcement mode',
+          agent_confirm_risky: 'Require confirmation for risky tools',
+          eval_console: 'Evaluation console',
+          eval_release_gate: 'Pre-release evaluation hard gate',
+          eval_release_gate_mode: 'Release gate enforcement mode'
         }
       },
       keyDescriptions: {
@@ -5941,6 +5974,25 @@ export default {
         },
         model: {
           max_concurrency: 'Default cap on concurrent background (ingestion/enrichment) calls to a single model, keyed by model ID and shared across replicas. Read on every call and applied immediately with no restart. 0 or a negative value disables the default cap (each model still honours its own limit configured in model management). Affects background tasks only, not interactive chat.'
+        },
+        enterprise: {
+          org_structure: 'Enable company-department two-tier org structure: new users go through department join onboarding, enabling department management and company/department/personal KB creation gates. Takes effect immediately.',
+          tier_write_gate: 'Lock KB writes by tier: personal KBs are writable only by creator, department KBs by department admins, and company KBs by company admins. Takes effect on next write.',
+          agent_scope_by_permission: 'Intersect agent searchable KBs with the caller readable set and silently drop unauthorized KB IDs. Takes effect on the next turn.',
+          im_zero_trust: 'Zero-trust gate for DingTalk/Feishu/WeCom bots: messages require a bound active employee in an active department; unbound or offboarded accounts are blocked and audited.',
+          security_watermark_enabled: 'Overlay dynamic tiled watermarks with current employee identity and timestamp on chat answers, canvas, and document previews.',
+          graph_hybrid_retrieval: 'Load authorized enterprise entity alias dictionaries and merge normalized canonical recall into hybrid search.',
+          agent_input_filter: 'Rule-based prompt injection and jailbreak detection on user input before calling the agent. Takes effect on the next turn.',
+          agent_input_filter_mode: 'Input filter action: block rejects with HTTP 403; record logs audits without blocking.',
+          agent_input_filter_extra_rules: 'Additional Go regular expressions evaluated by the input filter.',
+          agent_output_guard: 'Scan agent replies for ID numbers, phone numbers, secret key prefixes, and credentialed URLs before saving.',
+          agent_output_guard_mode: 'Output guard action: mask redacts matches automatically; record logs audits only.',
+          agent_tool_whitelist: 'Restrict sensitive write and external DB tools unless explicitly granted in agent allowed_tools.',
+          agent_tool_whitelist_mode: 'Tool allowlist action: enforce trims ungranted sensitive tools; record logs audits only.',
+          agent_confirm_risky: 'Require explicit user confirmation before executing shell commands, sandbox writes, or external DB queries.',
+          eval_console: 'Toggle the evaluation console UI and /api/v1/eval/* APIs (company admins only). When disabled, endpoints return 404.',
+          eval_release_gate: 'Require a passing golden-set evaluation (safety score = 100, zero regressions) before activating prompt versions, promoting A/B winners, or publishing workflows.',
+          eval_release_gate_mode: 'Release gate mode: enforce blocks non-compliant releases with HTTP 409; record logs audits and allows through.'
         }
       },
       enumLabels: {
@@ -5954,6 +6006,24 @@ export default {
             create_personal: 'Create personal workspace',
             tenantless: 'Do not create a workspace'
           }
+        },
+        enterprise: {
+          agent_input_filter_mode: {
+            record: 'Audit only (observe)',
+            block: 'Block immediately (403)'
+          },
+          agent_output_guard_mode: {
+            record: 'Audit only (no masking)',
+            mask: 'Mask sensitive matches'
+          },
+          agent_tool_whitelist_mode: {
+            record: 'Audit only (do not trim)',
+            enforce: 'Enforce & trim ungranted tools'
+          },
+          eval_release_gate_mode: {
+            record: 'Audit only (allow release)',
+            enforce: 'Enforce & block (409)'
+          }
         }
       },
       confirm: {
@@ -5961,7 +6031,12 @@ export default {
         cancelBtn: 'Cancel',
         emptyValue: '(empty)',
         bodyAuthRegistrationMode: 'About to change "{label}" to: {value}\n\nIf switched to self_serve, anyone on the public internet can register an account — please confirm this is intended.',
-        bodySandboxDockerEnabled: 'Once on, workspace admins can point a sandbox at the local Docker daemon. A local docker.sock is equivalent to root on the host. Use this only on a private single-node install that mounts the daemon or uses a TLS-protected remote tcp:// endpoint.'
+        bodySandboxDockerEnabled: 'Once on, workspace admins can point a sandbox at the local Docker daemon. A local docker.sock is equivalent to root on the host. Use this only on a private single-node install that mounts the daemon or uses a TLS-protected remote tcp:// endpoint.',
+        stateOn: 'ON',
+        stateOff: 'OFF',
+        bodyEnterpriseOrgStructure: 'About to switch "{label}" to {state}.\n\nThis changes onboarding, department isolation, and KB creation tier policies platform-wide. Please confirm this transition is intentional.',
+        bodyEnterpriseImZeroTrust: 'About to switch "{label}" to {state}.\n\nDisabling IM zero-trust allows unbound IM group members to bypass active-employee verification. Only disable in controlled troubleshooting.',
+        bodyEnterpriseEvalReleaseGate: 'About to switch "{label}" to {state}.\n\nThis controls the golden-set safety release gate for prompt activations, A/B promotions, and workflow publishing. Please confirm this matches your release policy.'
       },
       listConfirm: {
         ssrf: {
@@ -8814,6 +8889,8 @@ export default {
       description: 'Briefly describe the purpose and features of the agent',
       systemPrompt: 'Custom system prompt to define the agent behavior and role',
       promptInheritance: "Unchanged template text follows template updates; edited text is saved as a custom prompt. In agent mode, this field defines the role and workflow; tool permissions and per-turn source selections are controlled separately.",
+      promptVersionLocked: 'Prompt version v{version} is currently active, so this system prompt field is read-only. Create or activate versions in the Prompt Version & A/B panel below so changes are not silently ignored.',
+      promptVersionLockedAB: 'A prompt A/B test is currently active, so this system prompt field is read-only. Manage the experiment or promote a winning version in the Prompt Version & A/B panel below.',
       leaveEmptyDefault: '(leave empty to use system default)',
       contextTemplate: 'Define how retrieved content is formatted before passing to the model',
       model: 'Select the LLM used by the agent',
@@ -8975,6 +9052,9 @@ export default {
       dingtalkConsole: 'DingTalk Open Platform',
       dingtalkCardTemplateId: 'Card Template ID (optional)',
       dingtalkCardTemplateIdHint: 'Create an AI Card template at open-dev.dingtalk.com/fe/card to enable streaming output with typewriter effect',
+      approvalWebhookUrl: 'Approval Card Webhook URL (optional)',
+      approvalWebhookUrlPlaceholder: 'https://...',
+      approvalWebhookUrlHint: 'Bot webhook URL used to deliver interactive approval cards (DingTalk / Feishu / WeCom); leave empty to fall back to environment settings',
       mattermostConsole: 'Mattermost integrations',
       qqbotConsole: 'QQ Open Platform',
       qqbotAPIBaseURLHint: 'Optional. Leave empty to use the default production API endpoint.',
@@ -11186,6 +11266,7 @@ export default {
     formName: 'Pool name',
     formNamePlaceholder: 'e.g. Company default chat pool',
     formType: 'Model type',
+    formStrategy: 'Routing strategy',
     formDefault: 'Make this the default pool for the type',
     formDefaultFor: 'Purpose slot',
     formDefaultForPlaceholder: 'Optional, e.g. chat / utility',
@@ -11193,6 +11274,9 @@ export default {
     formThreshold: 'Failure threshold',
     formCooldown: 'Cooldown seconds',
     formNameRequired: 'Pool name is required',
+    strategies: {
+      priorityWeighted: 'Priority groups + weighted balance (priority_weighted)',
+    },
     types: {
       chat: 'Chat',
       embedding: 'Embedding',

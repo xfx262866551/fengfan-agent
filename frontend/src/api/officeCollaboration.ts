@@ -1,4 +1,4 @@
-import { get, post, put } from '@/utils/request'
+import { get, post, put, refreshAccessTokenShared } from '@/utils/request'
 import { getApiBaseUrl } from '@/utils/api-base'
 
 // 任务182/183/A93·A94：数字员工办公室与上级指令的前端 API。
@@ -61,6 +61,7 @@ export interface OfficeZoneRef {
   zone_color?: string
   zone_style?: string
   capacity?: number
+  description?: string
   is_hq: boolean
   total_members: number
   working_members: number
@@ -477,15 +478,29 @@ export async function exportDirectivesBlob(
   if (!token) throw new Error('Directive export requires authentication')
 
   const selectedTenantId = localStorage.getItem('weknora_selected_tenant_id')?.trim()
-  const response = await fetch(`${getApiBaseUrl()}${directiveExportUrl(tenantId, format, query)}`, {
-    method: 'GET',
-    credentials: 'same-origin',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'X-Tenant-ID': selectedTenantId || String(tenantId),
-      Accept: format === 'csv' ? 'text/csv' : 'application/x-ndjson',
-    },
-  })
+  const url = `${getApiBaseUrl()}${directiveExportUrl(tenantId, format, query)}`
+  const doFetch = (bearer: string) =>
+    fetch(url, {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: {
+        Authorization: `Bearer ${bearer}`,
+        'X-Tenant-ID': selectedTenantId || String(tenantId),
+        Accept: format === 'csv' ? 'text/csv' : 'application/x-ndjson',
+      },
+    })
+
+  let response = await doFetch(token)
+  if (response.status === 401 && typeof refreshAccessTokenShared === 'function') {
+    try {
+      const refreshed = await refreshAccessTokenShared()
+      if (refreshed) {
+        response = await doFetch(refreshed)
+      }
+    } catch {
+      // Fall through to HTTP error reporting after refresh cleanup
+    }
+  }
 
   if (!response.ok) {
     throw directiveExportError(response.status, response.statusText, await response.text())

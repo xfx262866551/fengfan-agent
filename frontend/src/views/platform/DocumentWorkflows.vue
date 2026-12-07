@@ -179,7 +179,7 @@
 
           <h3 class="docwf-subtitle">{{ t('documentWorkflows.versions') }}</h3>
           <ul class="docwf-versions">
-            <li v-for="v in detail.versions" :key="v.id"
+            <li v-for="v in (detail.versions || [])" :key="v.id"
               :class="['docwf-version', { 'is-active': v.id === selectedVersionId }]"
               @click="selectVersion(v.id)">
               <div class="docwf-version-head">
@@ -421,7 +421,7 @@ const displayContent = computed(() => {
   return selectedVersion.value?.content || ''
 })
 
-const latest = computed<DocumentWorkflowVersion | null>(() => detail.value?.versions[0] || null)
+const latest = computed<DocumentWorkflowVersion | null>(() => detail.value?.versions?.[0] ?? null)
 
 // 任务127/A67：总公司管理员（公司根租户 owner/admin 成员）也是审批人——
 // 任务116 后端已放开跨子租户审批，前端判定必须同口径，否则按钮不出现。
@@ -459,7 +459,7 @@ async function openDetail(id: string, rowTenantId?: number) {
   try {
     const resp = await getDocumentWorkflow(scopeTenantId(rowTenantId), id)
     detail.value = resp.data
-    selectedVersionId.value = resp.data.versions[0]?.id || ''
+    selectedVersionId.value = resp.data?.versions?.[0]?.id || ''
   } catch (err: any) {
     MessagePlugin.error(err?.message || t('documentWorkflows.loadFailed'))
   } finally {
@@ -482,7 +482,7 @@ function startEdit() {
 async function refresh(id: string) {
   const resp = await getDocumentWorkflow(scopeTenantId(detail.value?.workflow.tenant_id), id)
   detail.value = resp.data
-  selectedVersionId.value = resp.data.versions[0]?.id || ''
+  selectedVersionId.value = resp.data?.versions?.[0]?.id || ''
   await load()
 }
 

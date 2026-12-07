@@ -77,7 +77,7 @@
 
 <script setup lang="ts">
 import { sourceImageDigest } from '@/utils/sourceImage'
-import { buildProtectedFileRequest, resolveProtectedFileAccess } from '@/utils/protectedFileAccess'
+import { buildProtectedFileRequest, fetchProtectedFile, resolveProtectedFileAccess } from '@/utils/protectedFileAccess'
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
@@ -291,7 +291,7 @@ async function loadChunk(version: number) {
           const request = buildProtectedFileRequest(info[0].url || '', resolveProtectedFileAccess({ mode: 'knowledgeBase', kbId: props.target.knowledgeBaseId || '' }))
           if (request) {
             try {
-              const response = await fetch(request.url, { headers: request.headers, credentials: 'include' })
+              const response = await fetchProtectedFile(request, { credentials: 'include' })
               if (response.ok) {
                 const hash = await sourceImageDigest(await response.arrayBuffer())
                 if (version !== loadVersion) return

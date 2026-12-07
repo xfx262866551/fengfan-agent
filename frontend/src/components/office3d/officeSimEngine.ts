@@ -599,7 +599,7 @@ export class OfficeSimEngine {
     const existing = this.departments.find((d) => d.id === key)
     if (existing) {
       if (meta.capacity !== undefined) existing.capacity = clampCapacity(meta.capacity, existing.capacity)
-      if (meta.description !== undefined && meta.description.trim()) {
+      if (meta.description !== undefined) {
         existing.description = meta.description.trim()
       }
       this.recomputeLayout()
@@ -650,13 +650,19 @@ export class OfficeSimEngine {
       const savedMeta = this.roomMeta[id]
       const defaultCap = Math.max(8, (z.total_members || 0) + 4)
       const backendCap = typeof z.capacity === 'number' && z.capacity > 0 ? z.capacity : undefined
+      const backendDesc = typeof z.description === 'string' ? z.description.trim() : undefined
+      const resolvedDesc =
+        backendDesc !== undefined
+          ? backendDesc
+          : savedMeta?.description !== undefined
+            ? savedMeta.description.trim()
+            : defaultDeptDescription(z.name || '', z.is_hq)
       return {
         id,
         name: z.name || `部门 ${idx + 1}`,
         color: normalizeMacaronColor(z.zone_color, idx),
         capacity: clampCapacity(backendCap ?? savedMeta?.capacity, defaultCap),
-        description:
-          savedMeta?.description?.trim() || defaultDeptDescription(z.name || '', z.is_hq),
+        description: resolvedDesc,
         gridCol: 0,
         gridRow: 0,
         x: 0,

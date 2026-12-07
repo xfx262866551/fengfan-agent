@@ -2522,6 +2522,14 @@ onUnmounted(() => {
   if (scrollHandler) {
     window.removeEventListener('scroll', scrollHandler, { capture: true });
   }
+  if (uploadedImages.value.length > 0) {
+    uploadedImages.value.forEach((img) => {
+      if (img.preview?.startsWith('blob:')) {
+        URL.revokeObjectURL(img.preview);
+      }
+    });
+    uploadedImages.value = [];
+  }
 });
 
 // 监听路由变化

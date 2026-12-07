@@ -897,15 +897,12 @@ async function saveSpace() {
   savingSpace.value = true
   try {
     const targetId = isCompanyAdmin.value ? companyRootTenantId.value : tenantId.value
-    if (companyAdminRequestConfig.value) {
-      await put(
-        `/api/v1/tenants/${targetId}/office/departments/${spaceDepartmentId.value}`,
-        spaceForm.value,
-        companyAdminRequestConfig.value,
-      )
-    } else {
-      await updateOfficeDepartment(targetId, spaceDepartmentId.value, spaceForm.value)
-    }
+    await updateOfficeDepartment(
+      targetId,
+      spaceDepartmentId.value,
+      spaceForm.value,
+      companyAdminRequestConfig.value || undefined,
+    )
     MessagePlugin.success(t('officeCollaboration.config.space.saved'))
     spaceVisible.value = false
     await refreshAll()

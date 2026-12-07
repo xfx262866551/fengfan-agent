@@ -30,6 +30,9 @@ function setup(proxyImages = false, sortIDs: string[] = []) {
   const revoked: string[] = []
   const unmountHooks: Array<() => void> = []
   const props = vue.reactive({ knowledgeBaseId: 'kb-1' })
+  const sandboxFetch = (url: string, options: RequestInit = {}) => new Promise((resolve, reject) => {
+    imageCalls.push({ url, signal: options.signal ?? undefined, resolve, reject })
+  })
   const modules: Record<string, unknown> = {
     vue: { ...vue, onMounted() {}, onBeforeUnmount: (hook: () => void) => unmountHooks.push(hook), watch() {} },
     'vue-i18n': { useI18n: () => ({ t: (key: string) => key, te: () => false }) },
@@ -43,6 +46,10 @@ function setup(proxyImages = false, sortIDs: string[] = []) {
       }),
     },
     '@/api/auth': { updateMyPreferences: async () => {} },
+    '@/utils/protectedFileAccess': {
+      fetchProtectedFile: (req: { url: string; headers: Record<string, string> }, opts?: RequestInit) =>
+        sandboxFetch(req.url, { headers: req.headers, ...opts }),
+    },
     './galleryImageSrc': {
       galleryImageRequest: (url: string, kb: string) => proxyImages && url.startsWith('local://')
         ? { url: `/kb/${kb}/${url}`, headers: { Authorization: 'test-token' } }
@@ -53,9 +60,7 @@ function setup(proxyImages = false, sortIDs: string[] = []) {
   vm.runInNewContext(compiled, {
     exports: state, defineProps: () => props, defineEmits: () => () => {},
     setTimeout, clearTimeout, console, Error, AbortController,
-    fetch: (url: string, options: RequestInit) => new Promise((resolve, reject) => {
-      imageCalls.push({ url, signal: options.signal ?? undefined, resolve, reject })
-    }),
+    fetch: sandboxFetch,
     URL: {
       createObjectURL: () => {
         const url = `blob:gallery-${created.length + 1}`

@@ -550,11 +550,12 @@ const standaloneAssistantAccess = computed(() => {
 const askedMessage = ref({ sessionId: '', messageId: '' });
 useAssistantPageContext(() => {
     const asked = askedMessage.value;
-    if (props.embeddedMode || !asked.messageId || asked.sessionId !== props.session_id) return null;
+    const currentSessionId = String(session_id.value || '');
+    if (props.embeddedMode || !asked.messageId || !currentSessionId || asked.sessionId !== currentSessionId) return null;
     return { page: 'chat', chatSessionId: asked.sessionId, messageId: asked.messageId };
 });
 function handleAskAssistant(messageId) {
-    askedMessage.value = { sessionId: props.session_id, messageId };
+    askedMessage.value = { sessionId: String(session_id.value || ''), messageId };
     assistant.restorePageContext();
     assistant.open();
 }

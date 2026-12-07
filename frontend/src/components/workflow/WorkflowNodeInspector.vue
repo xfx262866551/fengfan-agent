@@ -1049,7 +1049,6 @@ const triggerTypeOptions = computed(() => [
   { label: copy.value.inspector.triggerOptions.manual, value: 'manual' },
   { label: copy.value.inspector.triggerOptions.scheduled, value: 'scheduled' },
   { label: copy.value.inspector.triggerOptions.webhook, value: 'webhook' },
-  { label: copy.value.inspector.triggerOptions.event, value: 'event' },
 ])
 
 const conditionOperatorOptions = computed(() =>

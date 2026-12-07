@@ -1,4 +1,4 @@
-import { get, post, put } from '../../utils/request';
+import { get, post, put, refreshAccessTokenShared } from '../../utils/request';
 import { getApiBaseUrl } from '../../utils/api-base';
 import i18n from '@/i18n'
 import type { ModelCapabilities, ModelSpecOverride, ReasoningEffortLevel } from '../model'
@@ -481,24 +481,64 @@ export function testMultimodalFunction(testData: {
             headers['X-Tenant-ID'] = selectedTenantId;
         }
 
-        // 使用原生fetch因为需要发送FormData
-        fetch(`${getApiBaseUrl()}/api/v1/initialization/multimodal/test`, {
-            method: 'POST',
-            headers,
-            body: formData
-        })
-            .then(response => response.json())
-            .then((data: any) => {
-                if (data.success) {
-                    resolve(data.data || {});
-                } else {
-                    resolve({ success: false, message: data.message || t('error.initialization.testFailed') });
-                }
-            })
-            .catch((error: any) => {
-                console.error('Failed multimodal test:', error);
-                reject(error);
+        // 使用原生fetch因为需要发送FormData；支持 401 刷新重试并防御 413/502 非 JSON 响应页。
+        const url = `${getApiBaseUrl()}/api/v1/initialization/multimodal/test`;
+        const doFetch = (bearer?: string | null) => {
+            const reqHeaders: Record<string, string> = { ...headers };
+            if (bearer) {
+                reqHeaders['Authorization'] = `Bearer ${bearer}`;
+            }
+            return fetch(url, {
+                method: 'POST',
+                headers: reqHeaders,
+                body: formData,
             });
+        };
+
+        (async () => {
+            let response = await doFetch(token);
+            if (response.status === 401 && typeof refreshAccessTokenShared === 'function') {
+                try {
+                    const refreshed = await refreshAccessTokenShared();
+                    if (refreshed) {
+                        response = await doFetch(refreshed);
+                    }
+                } catch {
+                    // Fall through to status error handling
+                }
+            }
+            const contentType = response.headers?.get?.('content-type') || '';
+            const rawText = await response.text();
+            let data: any = null;
+            if (rawText && (contentType.includes('application/json') || rawText.trim().startsWith('{') || rawText.trim().startsWith('['))) {
+                try {
+                    data = JSON.parse(rawText);
+                } catch {
+                    data = null;
+                }
+            }
+            if (!response.ok) {
+                const detail =
+                    data?.message ||
+                    data?.error?.message ||
+                    (typeof data?.error === 'string' ? data.error : '') ||
+                    `HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ''}`;
+                resolve({ success: false, message: detail || t('error.initialization.testFailed') });
+                return;
+            }
+            if (!data || typeof data !== 'object') {
+                resolve({ success: false, message: t('error.initialization.testFailed') });
+                return;
+            }
+            if (data.success) {
+                resolve(data.data || {});
+            } else {
+                resolve({ success: false, message: data.message || t('error.initialization.testFailed') });
+            }
+        })().catch((error: any) => {
+            console.error('Failed multimodal test:', error);
+            reject(error);
+        });
     });
 }
 

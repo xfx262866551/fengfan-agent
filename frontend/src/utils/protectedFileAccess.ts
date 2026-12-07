@@ -11,6 +11,9 @@
  * 这里把该决策收敛成单一真相源，渲染组件只需声明作用域，不再各自拼 URL。
  */
 
+import { getApiBaseUrl } from './api-base';
+import { refreshAccessTokenShared } from './authRefresh';
+
 export const PROVIDER_SCHEME_PATTERN = 'resource|local|minio|cos|tos|s3|oss|ks3|obs';
 
 const PROVIDER_FILE_SCHEME_RE = new RegExp(`^(${PROVIDER_SCHEME_PATTERN}):\\/\\/\\S+$`, 'i');
@@ -36,6 +39,111 @@ export type ProtectedFileAccessContext =
 export interface ProtectedFileRequest {
   url: string;
   headers: Record<string, string>;
+}
+
+export interface ProtectedCacheIdentity {
+  userScope: string;
+  tenantScope: string;
+  cacheScope: string;
+}
+
+export interface FetchProtectedFileOptions {
+  signal?: AbortSignal;
+  credentials?: RequestCredentials;
+  refreshAccessToken?: () => Promise<string>;
+}
+
+function fingerprintToken(raw: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < raw.length; i++) {
+    hash ^= raw.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+/**
+ * Normalize and prepend the SPA / API subpath prefix without producing double slashes.
+ */
+export function prependApiBaseUrl(path: string, baseUrl: string = getApiBaseUrl()): string {
+  const cleanBase = String(baseUrl || '').replace(/\/+$/, '');
+  const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  if (!cleanBase) return cleanPath;
+  if (cleanPath === cleanBase || cleanPath.startsWith(`${cleanBase}/`)) {
+    return cleanPath;
+  }
+  return `${cleanBase}${cleanPath}`;
+}
+
+/**
+ * Resolve active user + tenant identity for scoping client-side blob: caches.
+ */
+export function resolveCurrentCacheIdentity(): ProtectedCacheIdentity {
+  let userId = '';
+  let tokenFp = '';
+  let tenantScope = '';
+
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const rawUser = localStorage.getItem('weknora_user');
+      if (rawUser) {
+        try {
+          const parsed = JSON.parse(rawUser);
+          if (parsed && typeof parsed.id === 'string') {
+            userId = parsed.id.trim();
+          } else if (parsed && typeof parsed.id === 'number') {
+            userId = String(parsed.id);
+          }
+        } catch {
+          // ignore malformed user JSON
+        }
+      }
+      const token = (localStorage.getItem('weknora_token') || '').trim();
+      if (token) {
+        tokenFp = fingerprintToken(token);
+      }
+      const selectedTenant = (localStorage.getItem('weknora_selected_tenant_id') || '').trim();
+      if (selectedTenant) {
+        tenantScope = selectedTenant;
+      } else {
+        const rawTenant = localStorage.getItem('weknora_tenant');
+        if (rawTenant) {
+          try {
+            const parsedTenant = JSON.parse(rawTenant);
+            if (parsedTenant?.id !== undefined && parsedTenant?.id !== null) {
+              tenantScope = String(parsedTenant.id).trim();
+            }
+          } catch {
+            // ignore malformed tenant JSON
+          }
+        }
+      }
+    }
+  } catch {
+    // ignore storage errors in restricted contexts
+  }
+
+  let userScope = 'anon';
+  if (accessState.current.mode === 'embed') {
+    const ch = accessState.current.channelId.trim() || 'ch';
+    const embFp = accessState.current.token.trim()
+      ? fingerprintToken(accessState.current.token.trim())
+      : 'notok';
+    userScope = `embed#${ch}#${embFp}`;
+  } else if (userId && tokenFp) {
+    userScope = `${userId}#${tokenFp}`;
+  } else if (userId) {
+    userScope = userId;
+  } else if (tokenFp) {
+    userScope = `tok#${tokenFp}`;
+  }
+
+  const resolvedTenant = tenantScope || 'default';
+  return {
+    userScope,
+    tenantScope: resolvedTenant,
+    cacheScope: `${userScope}:${resolvedTenant}`,
+  };
 }
 
 const TENANT_ACCESS: ProtectedFileAccessContext = { mode: 'tenant' };
@@ -97,12 +205,17 @@ export function isProviderFileURL(url: string): boolean {
 }
 
 /** 是否为受保护文件代理之一的路径。 */
-export function isProtectedFileProxyPath(pathname: string): boolean {
+export function isProtectedFileProxyPath(pathname: string, baseUrl: string = getApiBaseUrl()): boolean {
+  const cleanBase = String(baseUrl || '').replace(/\/+$/, '');
+  const normalized =
+    cleanBase && pathname.startsWith(`${cleanBase}/`)
+      ? pathname.slice(cleanBase.length)
+      : pathname;
   return (
-    pathname === '/files'
-    || KB_FILE_PROXY_PATH_RE.test(pathname)
-    || MESSAGE_FILE_PROXY_PATH_RE.test(pathname)
-    || EMBED_FILE_PROXY_PATH_RE.test(pathname)
+    normalized === '/files'
+    || KB_FILE_PROXY_PATH_RE.test(normalized)
+    || MESSAGE_FILE_PROXY_PATH_RE.test(normalized)
+    || EMBED_FILE_PROXY_PATH_RE.test(normalized)
   );
 }
 
@@ -137,11 +250,13 @@ function tenantRequestHeaders(): Record<string, string> {
 export function buildProtectedFileRequest(
   sourceURL: string,
   access: ProtectedFileAccessContext,
+  apiBaseOverride?: string,
 ): ProtectedFileRequest | null {
   const filePath = sourceURL.trim();
   if (!isProviderFileURL(filePath)) return null;
 
   const query = new URLSearchParams({ file_path: filePath }).toString();
+  const base = apiBaseOverride !== undefined ? apiBaseOverride : getApiBaseUrl();
 
   if (access.mode === 'embed') {
     const channelId = access.channelId.trim();
@@ -150,24 +265,72 @@ export function buildProtectedFileRequest(
     // 不如跳过等待 bootstrap 完成后的下一次水合。
     if (!channelId || !token) return null;
     return {
-      url: `/api/v1/embed/${encodeURIComponent(channelId)}/files?${query}`,
+      url: prependApiBaseUrl(`/api/v1/embed/${encodeURIComponent(channelId)}/files?${query}`, base),
       headers: { Authorization: `Embed ${token}` },
     };
   }
 
   if (access.mode === 'knowledgeBase') {
     return {
-      url: `/api/v1/knowledge-bases/${encodeURIComponent(access.kbId.trim())}/files?${query}`,
+      url: prependApiBaseUrl(
+        `/api/v1/knowledge-bases/${encodeURIComponent(access.kbId.trim())}/files?${query}`,
+        base,
+      ),
       headers: tenantRequestHeaders(),
     };
   }
 
   if (access.mode === 'message') {
     return {
-      url: `/api/v1/sessions/${encodeURIComponent(access.sessionId.trim())}/messages/${encodeURIComponent(access.messageId.trim())}/files?${query}`,
+      url: prependApiBaseUrl(
+        `/api/v1/sessions/${encodeURIComponent(access.sessionId.trim())}/messages/${encodeURIComponent(access.messageId.trim())}/files?${query}`,
+        base,
+      ),
       headers: tenantRequestHeaders(),
     };
   }
 
-  return { url: `/files?${query}`, headers: tenantRequestHeaders() };
+  return { url: prependApiBaseUrl(`/files?${query}`, base), headers: tenantRequestHeaders() };
+}
+
+function isEmbedProtectedRequest(req: ProtectedFileRequest): boolean {
+  const auth = req.headers?.Authorization ?? req.headers?.authorization ?? '';
+  if (typeof auth === 'string' && auth.startsWith('Embed ')) return true;
+  if (accessState.current.mode === 'embed') return true;
+  return req.url.includes('/api/v1/embed/');
+}
+
+/**
+ * Shared protected-file fetcher with single-flight 401 access-token refresh retry.
+ */
+export async function fetchProtectedFile(
+  req: ProtectedFileRequest,
+  options?: FetchProtectedFileOptions,
+): Promise<Response> {
+  const buildInit = (headers: Record<string, string>): RequestInit => {
+    const init: RequestInit = { headers };
+    if (options?.credentials) init.credentials = options.credentials;
+    if (options?.signal) init.signal = options.signal;
+    return init;
+  };
+
+  const resp = await fetch(req.url, buildInit(req.headers));
+  if (resp.status !== 401 || isEmbedProtectedRequest(req) || options?.signal?.aborted) {
+    return resp;
+  }
+
+  try {
+    const refresh = options?.refreshAccessToken ?? (() => refreshAccessTokenShared());
+    const newToken = await refresh();
+    if (!newToken || options?.signal?.aborted) {
+      return resp;
+    }
+    const nextHeaders: Record<string, string> = {
+      ...req.headers,
+      Authorization: `Bearer ${newToken}`,
+    };
+    return await fetch(req.url, buildInit(nextHeaders));
+  } catch {
+    return resp;
+  }
 }

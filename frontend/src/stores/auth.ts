@@ -16,7 +16,17 @@ import { useOfficeCollaborationStore } from '@/stores/officeCollaboration'
 import { useChatCanvasStore } from '@/stores/chatCanvas'
 import { createSequencedRefresh } from '@/stores/sequencedRefresh'
 import { invalidateAuthRefresh } from '@/utils/authRefresh'
+import { clearProtectedFileCaches } from '@/utils/security'
+import { clearProtectedImageCache } from '@/utils/protectedImageLoader'
+import { clearSandboxArtifactBlobCache } from '@/utils/sandboxArtifactRefs'
 import { resetWatermarkState } from '@/composables/useWatermark'
+
+/** 登出时释放所有受保护文件与沙箱产物的 blob: URL 缓存，防止跨账号复用。 */
+function clearProtectedBlobCaches() {
+  clearProtectedFileCaches()
+  clearProtectedImageCache()
+  clearSandboxArtifactBlobCache()
+}
 
 /** 登出时丢弃 Pinia 内的空间级资源缓存，避免 SPA 重登复用上一账号数据。 */
 function clearSessionResourceCaches() {
@@ -25,6 +35,7 @@ function clearSessionResourceCaches() {
   useOrganizationStore().clearState()
   useOfficeCollaborationStore().resetState()
   useChatCanvasStore().clear()
+  clearProtectedBlobCaches()
   resetWatermarkState()
 }
 
@@ -513,7 +524,7 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  const logout = () => {
+  const clearAuth = () => {
     invalidateAuthRefresh()
     // 清空状态
     user.value = null
@@ -552,6 +563,10 @@ export const useAuthStore = defineStore('auth', () => {
       /* ignore */
     }
     reloadUserPreferences()
+  }
+
+  const logout = () => {
+    clearAuth()
   }
 
   const initFromStorage = () => {
@@ -694,6 +709,7 @@ export const useAuthStore = defineStore('auth', () => {
     acceptInvitationByTokenAndRefresh,
     getSelectedTenant,
     setLiteMode,
+    clearAuth,
     logout,
     initFromStorage
   }

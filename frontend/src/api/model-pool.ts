@@ -70,6 +70,7 @@ export function createModelPool(
     model_type: ModelPoolType
     is_default?: boolean
     default_for?: string
+    strategy?: string
     failure_threshold?: number
     cooldown_seconds?: number
   },
@@ -88,6 +89,7 @@ export function updateModelPool(
     name?: string
     is_default?: boolean
     default_for?: string
+    strategy?: string
     enabled?: boolean
     failure_threshold?: number
     cooldown_seconds?: number

@@ -224,6 +224,7 @@ export interface WorkflowStudioCopy {
     deleteFailed: string
     copiedVar: string
     saveFirst: string
+    invalidInputJson: string
     runFailed: string
     cancelSent: string
     approvedOk: string
@@ -505,6 +506,7 @@ const ZH_CN: WorkflowStudioCopy = {
     deleteFailed: '删除工作流失败',
     copiedVar: '已复制变量 {expr}',
     saveFirst: '请先保存工作流后再试运行',
+    invalidInputJson: '输入参数必须是合法的 JSON 对象（例如 {"query": "..."}）',
     runFailed: '启动工作流运行失败',
     cancelSent: '已发送取消指令',
     approvedOk: '已批准并续跑下游节点',
@@ -786,6 +788,7 @@ const EN_US: WorkflowStudioCopy = {
     deleteFailed: 'Failed to delete workflow',
     copiedVar: 'Copied {expr}',
     saveFirst: 'Please save the workflow before running',
+    invalidInputJson: 'Input payload must be a valid JSON object (e.g. {"query": "..."})',
     runFailed: 'Failed to start workflow run',
     cancelSent: 'Cancellation requested',
     approvedOk: 'Approved and resumed downstream nodes',
@@ -890,6 +893,10 @@ const ZH_TW: WorkflowStudioCopy = {
     approveBtn: '核准並續跑',
     rejectBtn: '駁回',
   },
+  toasts: {
+    ...ZH_CN.toasts,
+    invalidInputJson: '輸入參數必須是合法的 JSON 物件（例如 {"query": "..."}）',
+  },
 }
 
 const JA_JP: WorkflowStudioCopy = {
@@ -965,6 +972,10 @@ const JA_JP: WorkflowStudioCopy = {
     cancelBtn: 'キャンセル',
     approveBtn: '承認して再開',
     rejectBtn: '却下',
+  },
+  toasts: {
+    ...EN_US.toasts,
+    invalidInputJson: '入力パラメータは有効な JSON オブジェクトである必要があります（例: {"query": "..."}）',
   },
 }
 
@@ -1042,6 +1053,10 @@ const KO_KR: WorkflowStudioCopy = {
     approveBtn: '승인 및 재개',
     rejectBtn: '반려',
   },
+  toasts: {
+    ...EN_US.toasts,
+    invalidInputJson: '입력 페이로드는 올바른 JSON 객체여야 합니다 (예: {"query": "..."})',
+  },
 }
 
 const RU_RU: WorkflowStudioCopy = {
@@ -1117,6 +1132,10 @@ const RU_RU: WorkflowStudioCopy = {
     cancelBtn: 'Отменить',
     approveBtn: 'Одобрить и продолжить',
     rejectBtn: 'Отклонить',
+  },
+  toasts: {
+    ...EN_US.toasts,
+    invalidInputJson: 'Входные параметры должны быть корректным JSON-объектом (например, {"query": "..."})',
   },
 }
 

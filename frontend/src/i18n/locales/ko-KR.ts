@@ -1852,6 +1852,9 @@ export default {
       dingtalkConsole: 'DingTalk 개발 플랫폼',
       dingtalkCardTemplateId: '카드 템플릿 ID (선택 사항)',
       dingtalkCardTemplateIdHint: 'open-dev.dingtalk.com/fe/card에서 AI 카드 템플릿을 만들면 타자기 효과 스트리밍 출력이 활성화됩니다',
+      approvalWebhookUrl: '승인 카드 Webhook URL (선택 사항)',
+      approvalWebhookUrlPlaceholder: 'https://...',
+      approvalWebhookUrlHint: '대화형 승인 카드를 전송할 봇 Webhook URL (DingTalk / Feishu / WeCom); 비워 두면 환경 변수 설정으로 대체됩니다',
       mattermostConsole: 'Mattermost 통합',
       qqbotConsole: 'QQ Open Platform',
       qqbotAPIBaseURLHint: '선택 사항. 비워두면 기본 프로덕션 API 엔드포인트를 사용합니다.',
@@ -2008,6 +2011,8 @@ export default {
       description: '에이전트의 용도와 특징을 간단히 설명하세요',
       systemPrompt: '에이전트의 동작과 역할을 정의하는 사용자 정의 시스템 프롬프트',
       promptInheritance: "템플릿 원문은 업데이트를 따르며, 수정한 내용은 사용자 지정 프롬프트로 저장됩니다. 에이전트 모드에서 역할과 작업 요구사항을 정의하며, 도구 권한과 각 요청의 소스 선택은 별도로 제어됩니다.",
+      promptVersionLocked: '현재 프롬프트 버전 v{version}이 활성화되어 있어 이 시스템 프롬프트 필드는 읽기 전용입니다. 변경 사항이 무시되지 않도록 아래 「프롬프트 버전 및 A/B 패널」에서 새 버전을 생성하거나 전환하세요.',
+      promptVersionLockedAB: '현재 프롬프트 A/B 테스트가 진행 중이어서 이 시스템 프롬프트 필드는 읽기 전용입니다. 아래 「프롬프트 버전 및 A/B 패널」에서 실험을 관리하세요.',
       leaveEmptyDefault: '(비워두면 시스템 기본값 사용)',
       contextTemplate: '검색된 콘텐츠를 모델에 전달하기 전에 형식을 정의합니다',
       model: '에이전트가 사용할 대규모 언어 모델을 선택하세요',
@@ -5038,7 +5043,12 @@ export default {
         cancelBtn: '취소',
         emptyValue: '(비어 있음)',
         bodyAuthRegistrationMode: '「{label}」을(를) {value}(으)로 변경하려고 합니다.\n\nself_serve로 전환하면 인터넷의 누구나 계정을 만들 수 있습니다. 의도된 동작인지 확인해 주세요.',
-        bodySandboxDockerEnabled: '켜면 워크스페이스 관리자가 로컬 Docker 데몬을 샌드박스로 지정할 수 있습니다. 로컬 docker.sock은 호스트 root와 같습니다. 데몬을 마운트했거나 TLS가 있는 원격 tcp:// 를 쓰는 프라이빗 단일 노드에서만 사용하세요.'
+        bodySandboxDockerEnabled: '켜면 워크스페이스 관리자가 로컬 Docker 데몬을 샌드박스로 지정할 수 있습니다. 로컬 docker.sock은 호스트 root와 같습니다. 데몬을 마운트했거나 TLS가 있는 원격 tcp:// 를 쓰는 프라이빗 단일 노드에서만 사용하세요.',
+        stateOn: '켜짐',
+        stateOff: '꺼짐',
+        bodyEnterpriseOrgStructure: '「{label}」을(를) 「{state}」 상태로 전환합니다.\n\n플랫폼 전체의 가입 후 부서 합류 흐름, 부서 격리 및 지식베이스 계층 생성 규칙에 영향을 줍니다. 의도된 변경인지 확인하세요.',
+        bodyEnterpriseImZeroTrust: '「{label}」을(를) 「{state}」 상태로 전환합니다.\n\nIM 제로 트러스트를 비활성화하면 미연동 IM 그룹 구성원이 재직자 검증을 우회할 수 있습니다. 통제된 점검 시에만 변경하세요.',
+        bodyEnterpriseEvalReleaseGate: '「{label}」을(를) 「{state}」 상태로 전환합니다.\n\n프롬프트 활성화, A/B 승격 및 워크플로 배포 전 골든셋 안전 평가 하드 게이트에 영향을 줍니다. 배포 정책에 맞는지 확인하세요.'
       },
       enumLabels: {
         auth: {
@@ -5050,6 +5060,24 @@ export default {
             self_serve: '셀프 가입 (누구나 가입 가능)',
             invite_register: '초대 가입 (유효한 링크 필요)',
             invite_only: '가입 금지 (기존 계정은 초대 수락 가능)'
+          }
+        },
+        enterprise: {
+          agent_input_filter_mode: {
+            record: '감사만 기록 (관찰 모드)',
+            block: '즉시 차단 (403)'
+          },
+          agent_output_guard_mode: {
+            record: '감사만 기록 (마스킹 없음)',
+            mask: '자동 마스킹 치환'
+          },
+          agent_tool_whitelist_mode: {
+            record: '감사만 기록 (제외 없음)',
+            enforce: '미허용 도구 강제 제외'
+          },
+          eval_release_gate_mode: {
+            record: '감사만 기록 (통과 허용)',
+            enforce: '강제 차단 (409)'
           }
         }
       },
@@ -5083,6 +5111,25 @@ export default {
           registration_mode: '가입 모드입니다. 공개 가입은 누구나 계정을 만들 수 있고, 초대 가입은 유효한 초대 링크가 필요합니다. 가입 금지 상태에서도 기존 계정은 초대를 수락할 수 있습니다. 저장 즉시 적용됩니다.',
           default_tenant_mode: '공개 가입 후 공간 초기화 정책입니다. create_personal은 개인 공간을 만들고 Owner를 부여하며, tenantless는 초대 수락 또는 직접 공간 생성 전까지 계정만 만듭니다.',
           complex_password_enabled: '복잡한 비밀번호를 사용할지 여부입니다. 활성화하면 비밀번호에 대문자, 소문자, 숫자 및 특수 문자가 포함되어야 합니다. 변경 사항은 즉시 적용되며, 새로 가입하는 사용자 또는 비밀번호를 새로 변경하거나 재설정하는 경우에만 적용됩니다. 특수 문자는 다음을 포함합니다: {specialChars}'
+        },
+        enterprise: {
+          org_structure: '회사-부서 2계층 조직 구조를 활성화합니다. 신규 사용자는 부서 가입 온보딩을 거치며, 전사/부서/개인 지식베이스 생성 권한 검증이 적용됩니다.',
+          tier_write_gate: '지식베이스 계층별 쓰기 권한을 잠급니다(개인 KB=생성자, 부서 KB=부서 관리자, 전사 KB=회사 관리자).',
+          agent_scope_by_permission: '에이전트가 검색할 수 있는 지식베이스를 호출자의 읽기 가능 집합과의 교집합으로 제한하고 권한 외 KB ID는 조용히 제외합니다.',
+          im_zero_trust: 'DingTalk/Feishu/WeCom 봇 제로 트러스트 게이트: 재직 계정 및 활성 부서 연동을 필수로 하며 미연동·퇴사 계정은 차단 후 감사 기록합니다.',
+          security_watermark_enabled: '채팅 응답, 캔버스, 문서 미리보기에 현재 직원 정보와 시각이 포함된 동적 워터마크를 표시합니다.',
+          graph_hybrid_retrieval: '권한 내 기업 엔티티 별칭 사전을 로드하여 표준명 추가 회수를 하이브리드 검색에 병합합니다.',
+          agent_input_filter: '에이전트 호출 전 사용자 입력의 프롬프트 인젝션 및 역할 탈취 표현을 규칙 기반으로 탐지합니다.',
+          agent_input_filter_mode: '입력 필터 동작: block은 403 차단, record는 감사만 기록합니다.',
+          agent_input_filter_extra_rules: '입력 필터에 추가할 사용자 정의 Go 정규식 목록입니다.',
+          agent_output_guard: '답변 저장 전 신분증 번호, 전화번호, 키 접두사 및 자격 증명 포함 URL을 검사합니다.',
+          agent_output_guard_mode: '출력 검사 동작: mask는 자동 마스킹, record는 감사만 기록합니다.',
+          agent_tool_whitelist: 'allowed_tools에 명시 허용되지 않은 민감 쓰기 및 외부 DB 도구를 제한합니다.',
+          agent_tool_whitelist_mode: '도구 허용 목록 동작: enforce는 미허용 도구를 제거, record는 감사만 기록합니다.',
+          agent_confirm_risky: '셸 실행, 샌드박스 쓰기, 외부 DB 조회 전 사용자 2차 확인을 요구하며 거부 시 해당 턴의 동종 위험 도구를 잠급니다.',
+          eval_console: '평가 콘솔 UI 및 /api/v1/eval/* API(회사 관리자 전용)를 제어합니다. 비활성화 시 404를 반환합니다.',
+          eval_release_gate: '프롬프트 버전 활성화, A/B 승격, 워크플로 배포 전 골든셋 안전 점수 100 및 무퇴행을 검증합니다.',
+          eval_release_gate_mode: '릴리스 게이트 모드: enforce는 미달 시 409 차단, record는 감사 기록 후 통과시킵니다.'
         }
       },
       keyLabels: {
@@ -5115,6 +5162,25 @@ export default {
           registration_mode: '가입 모드',
           default_tenant_mode: '기본 공간 프로비저닝',
           complex_password_enabled: '복잡한 비밀번호 사용'
+        },
+        enterprise: {
+          org_structure: '기업 조직 구조 활성화',
+          tier_write_gate: '지식베이스 계층 쓰기 권한 게이트',
+          agent_scope_by_permission: '권한 기준 에이전트 검색 범위 제한',
+          im_zero_trust: 'IM 채널 제로 트러스트 인증 게이트',
+          security_watermark_enabled: '동적 직원 워터마크 보호',
+          graph_hybrid_retrieval: '기업 엔티티 별칭 및 그래프 하이브리드 검색',
+          agent_input_filter: '에이전트 입력 보안 필터',
+          agent_input_filter_mode: '입력 필터 동작 모드',
+          agent_input_filter_extra_rules: '입력 필터 추가 정규식 규칙',
+          agent_output_guard: '에이전트 출력 민감정보 검사',
+          agent_output_guard_mode: '출력 검사 동작 모드',
+          agent_tool_whitelist: '민감 도구 최소 허용 목록',
+          agent_tool_whitelist_mode: '도구 허용 목록 적용 모드',
+          agent_confirm_risky: '민감 도구 호출 2차 확인',
+          eval_console: '평가 콘솔 활성화',
+          eval_release_gate: '배포 전 평가 하드 게이트',
+          eval_release_gate_mode: '릴리스 게이트 적용 모드'
         }
       },
       runtime: {
@@ -5345,6 +5411,18 @@ export default {
         access: {
           title: '가입 및 액세스',
           description: '가입 방식, 비밀번호 요구 사항, 공간 생성 규칙을 관리합니다.'
+        },
+        enterpriseGovernance: {
+          title: '기업 거버넌스 및 조직',
+          description: '회사-부서 조직 구조, KB 계층 권한, IM 제로 트러스트, 워터마크 및 기업 그래프 검색을 설정합니다.'
+        },
+        enterpriseGuardrails: {
+          title: '에이전트 보안 가드레일',
+          description: '입력 인젝션 필터, 출력 민감정보 마스킹, 최소 도구 허용 목록 및 고위험 작업 2차 확인을 설정합니다.'
+        },
+        enterpriseEval: {
+          title: '평가 및 배포 게이트',
+          description: '평가 콘솔과 프롬프트·워크플로 배포 전 골든셋 안전 평가 차단 정책을 제어합니다.'
         }
       },
       priorityHint: {
@@ -7490,6 +7568,8 @@ export default {
     statusDisabled: '비활성',
     statusNormal: '정상',
     loadFailed: '예산 할당량을 불러오지 못했습니다',
+    departmentRequired: '대상 부서를 먼저 선택하세요',
+    userRequired: '대상 직원을 먼저 선택하세요',
     poolRequired: '다운그레이드할 모델 풀을 선택하세요',
     saveSuccess: '예산 할당량이 수정되었습니다',
     createSuccess: '예산 할당량이 생성되었습니다',
@@ -11180,6 +11260,7 @@ export default {
     formName: '풀 이름',
     formNamePlaceholder: '예: 기업 기본 채팅 풀',
     formType: '모델 유형',
+    formStrategy: '라우팅 전략',
     formDefault: '이 유형의 기본 풀로 지정',
     formDefaultFor: '용도 슬롯',
     formDefaultForPlaceholder: '선택 사항 (예: chat / utility)',
@@ -11187,6 +11268,9 @@ export default {
     formThreshold: '실패 임계값',
     formCooldown: '쿨다운 초',
     formNameRequired: '풀 이름을 입력하세요',
+    strategies: {
+      priorityWeighted: '우선순위 그룹 + 가중 분산 (priority_weighted)',
+    },
     types: {
       chat: '대화',
       embedding: '임베딩',

@@ -203,6 +203,10 @@ async function load() {
   // 任务179/A90 返工 P2-2：个人库根本没有门户，不必发一次注定 403 的请求。
   if (!canPublish.value) {
     portal.value = null
+    title.value = ''
+    description.value = ''
+    accessMode.value = 'department_auth'
+    issuedToken.value = ''
     loading.value = false
     return
   }
@@ -220,6 +224,10 @@ async function load() {
       // 是正常初始态。显式清空并标记未发布，绝不当成错误。
       portal.value = null
       unpublished.value = true
+      title.value = ''
+      description.value = ''
+      accessMode.value = 'department_auth'
+      issuedToken.value = ''
     }
   } catch (e: any) {
     // 真正的错误（403 无权 / 404 库不存在 / 5xx）才清空并提示。
@@ -227,6 +235,10 @@ async function load() {
     // 保留 404 分支只为兼容旧后端（灰度期）。
     const status = e?.response?.status ?? e?.status
     portal.value = null
+    title.value = ''
+    description.value = ''
+    accessMode.value = 'department_auth'
+    issuedToken.value = ''
     if (status !== 404) {
       unpublished.value = false
     } else {
@@ -311,6 +323,10 @@ onMounted(load)
 // 与任务176/177 一致：切库时组件实例会被复用，必须重新加载。
 watch(() => props.kbId, () => {
   portal.value = null
+  unpublished.value = false
+  title.value = ''
+  description.value = ''
+  accessMode.value = 'department_auth'
   issuedToken.value = ''
   load()
 })

@@ -1854,6 +1854,9 @@ export default {
       dingtalkConsole: '釘釘開放平台',
       dingtalkCardTemplateId: '卡片模板 ID（可選）',
       dingtalkCardTemplateIdHint: '在 open-dev.dingtalk.com/fe/card 建立 AI 卡片模板，啟用後支援打字機效果的流式輸出',
+      approvalWebhookUrl: '審批卡片 Webhook 位址（可選）',
+      approvalWebhookUrlPlaceholder: 'https://...',
+      approvalWebhookUrlHint: '用於推送互動式審批卡片的機器人 Webhook 位址（釘釘 / 飛書 / 企業微信）；留空則回退環境變數設定',
       mattermostConsole: 'Mattermost 集成說明',
       qqbotConsole: 'QQ 開放平台',
       qqbotAPIBaseURLHint: '可選，留空則使用預設正式環境 API 地址。',
@@ -2010,6 +2013,8 @@ export default {
       description: '簡要描述智慧代理的用途和特點',
       systemPrompt: '自定義系統提示語，定義智慧代理的行為和角色',
       promptInheritance: "保持模板原文時將跟隨模板更新；修改後按自定義內容儲存。智慧推論模式下，這裡定義角色和工作要求，工具權限與本輪來源選擇由系統單獨控制。",
+      promptVersionLocked: '目前已啟用提示詞版本 v{version}，此處的系統提示詞已鎖定為唯讀。請前往下方「提示詞版本與 A/B 面板」建立或啟用新版本，以免修改被靜默忽略。',
+      promptVersionLockedAB: '目前正在進行提示詞 A/B 實驗，此處的系統提示詞已鎖定為唯讀。請前往下方「提示詞版本與 A/B 面板」管理實驗或發佈勝出版本，直接修改此處不會生效。',
       leaveEmptyDefault: '（留空則使用系統預設）',
       contextTemplate: '定義如何將檢索到的內容格式化後傳遞給模型',
       model: '選擇智慧代理使用的大型語言模型',
@@ -5040,7 +5045,12 @@ export default {
         cancelBtn: '取消',
         emptyValue: '（空）',
         bodyAuthRegistrationMode: '即將把「{label}」改為：{value}\n\n如果切到 self_serve，公網任何人都可以註冊帳號 — 務必確認是預期行為。',
-        bodySandboxDockerEnabled: '打開後，空間管理員可以把沙箱指到本機 Docker。本機 docker.sock 等同宿主機 root，只適合已掛載 daemon 或配了 TLS 遠程 tcp:// 的私有化單機。'
+        bodySandboxDockerEnabled: '打開後，空間管理員可以把沙箱指到本機 Docker。本機 docker.sock 等同宿主機 root，只適合已掛載 daemon 或配了 TLS 遠程 tcp:// 的私有化單機。',
+        stateOn: '開啟',
+        stateOff: '關閉',
+        bodyEnterpriseOrgStructure: '即將將「{label}」切換為「{state}」。\n\n這會影響全平台的新使用者註冊入部流程、部門隔離模型與知識庫建庫層級，請確認已做好組織架構切換準備。',
+        bodyEnterpriseImZeroTrust: '即將將「{label}」切換為「{state}」。\n\n關閉 IM 零信任身分門禁後，未綁定內部在職帳號的 IM 群聊成員可能繞過部門身分校驗，請僅在受控排障情境下操作。',
+        bodyEnterpriseEvalReleaseGate: '即將將「{label}」切換為「{state}」。\n\n此開關控制 Prompt 版本啟用、A/B 轉正與工作流上架前的黃金集安全評測硬門禁，請確認本次變更符合發佈策略。'
       },
       enumLabels: {
         auth: {
@@ -5052,6 +5062,24 @@ export default {
             self_serve: '自助註冊（任何人可註冊）',
             invite_register: '僅限邀請註冊（需有效邀請連結）',
             invite_only: '禁止註冊（已有帳號仍可接受邀請）'
+          }
+        },
+        enterprise: {
+          agent_input_filter_mode: {
+            record: '僅記審計（觀察模式）',
+            block: '直接攔截（403）'
+          },
+          agent_output_guard_mode: {
+            record: '僅記審計（不脫敏）',
+            mask: '自動脫敏替換'
+          },
+          agent_tool_whitelist_mode: {
+            record: '僅記審計（不裁剪）',
+            enforce: '強制裁剪未授權工具'
+          },
+          eval_release_gate_mode: {
+            record: '僅記審計（觀察放行）',
+            enforce: '強制攔截（409）'
           }
         }
       },
@@ -5085,6 +5113,25 @@ export default {
           registration_mode: '註冊模式。開放註冊允許任何人建立帳號；僅限邀請註冊要求有效邀請連結；禁止註冊不允許建立帳號，但已有帳號仍可接受邀請。儲存後立即生效。',
           default_tenant_mode: '公開註冊後的空間初始化策略。create_personal 會自動建立個人空間並授予 Owner；tenantless 僅建立帳戶，使用者需要接受邀請或主動建立空間。只影響之後註冊的使用者。',
           complex_password_enabled: '是否啟用複雜密碼。開啟後密碼必須包含大小寫字母、數字和特殊字符。修改後立即生效，只影響新註冊使用者或新密碼修改/重設操作。特殊字符包含：{specialChars}'
+        },
+        enterprise: {
+          org_structure: '開啟公司-部門兩級組織架構：新使用者註冊後進入待入部引導，啟用部門管理與企業/部門/個人三層建庫權限校驗。修改後立即生效。',
+          tier_write_gate: '依知識庫層級鎖定寫入權限：個人庫僅建立者可寫、部門庫僅部門管理者可寫、企業庫僅公司管理者可寫。修改後下一次寫入請求生效。',
+          agent_scope_by_permission: '開啟後智慧代理可檢索知識庫範圍嚴格取呼叫者可讀庫與代理設定的交集，越權庫編號被靜默丟棄。修改後下一輪對話生效。',
+          im_zero_trust: 'IM 機器人渠道零信任門禁：釘釘/飛書/企業微信訊息必須綁定內部在職帳號且具備活躍部門身分，未綁定或離職帳號一律攔截並記錄審計。',
+          security_watermark_enabled: '動態員工防截圖浮水印開關：開啟後在對話回覆區、畫布與文件預覽疊加含目前員工資訊與時間的平鋪浮水印。',
+          graph_hybrid_retrieval: '企業實體別名歸一與圖譜混合檢索：依目前使用者可讀權限載入別名詞表並補充標準名召回。',
+          agent_input_filter: '智慧代理使用者輸入安全過濾：在進入模型前透過規則偵測提示詞注入與角色劫持話術。修改後下一輪生效。',
+          agent_input_filter_mode: '輸入過濾執行動作：block 直接 403 攔截；record 僅記錄審計用於觀察誤報率。',
+          agent_input_filter_extra_rules: '追加至輸入過濾器的自訂 Go 正規規則清單，命中任一條即依過濾模式處置。',
+          agent_output_guard: '智慧代理輸出敏感資訊審查：回覆寫入前掃描身分證字號、手機號、金鑰前綴與帶憑證連線字串。',
+          agent_output_guard_mode: '輸出審查執行動作：mask 自動脫敏替換；record 僅記錄審計不脫敏。',
+          agent_tool_whitelist: '工具白名單最小權限開關：未在智慧代理 allowed_tools 顯式授予時限制敏感寫入與外部資料庫工具。',
+          agent_tool_whitelist_mode: '工具白名單執行動作：enforce 從註冊表裁剪未授權工具；record 僅記審計放行。',
+          agent_confirm_risky: '敏感工具呼叫人工二次確認：執行指令、寫入沙箱檔案或查外部庫前需使用者確認，拒絕後本輪同類風險工具一律鎖定。',
+          eval_console: '評測中台頁面與介面開關（僅公司管理員可見）；關閉後相關介面回傳 404 且隱藏入口。',
+          eval_release_gate: '發佈前黃金集評測硬門禁：啟用 Prompt 版本、A/B 轉正與工作流上架前校驗安全分 100 且零退化。',
+          eval_release_gate_mode: '發佈門禁執行模式：enforce 不達標時 409 攔截；record 僅記審計並放行。'
         }
       },
       keyLabels: {
@@ -5117,6 +5164,25 @@ export default {
           registration_mode: '註冊模式',
           default_tenant_mode: '註冊預設空間策略',
           complex_password_enabled: '啟用複雜密碼'
+        },
+        enterprise: {
+          org_structure: '啟用企業組織架構',
+          tier_write_gate: '知識庫分級寫入權限門禁',
+          agent_scope_by_permission: '依使用者權限收斂代理檢索範圍',
+          im_zero_trust: 'IM 渠道零信任身分門禁',
+          security_watermark_enabled: '動態員工防截圖浮水印',
+          graph_hybrid_retrieval: '企業實體別名與圖譜混合檢索',
+          agent_input_filter: '智慧代理輸入安全過濾',
+          agent_input_filter_mode: '輸入過濾處置模式',
+          agent_input_filter_extra_rules: '輸入過濾追加正規規則',
+          agent_output_guard: '智慧代理輸出敏感資訊審查',
+          agent_output_guard_mode: '輸出審查處置模式',
+          agent_tool_whitelist: '敏感工具最小白名單',
+          agent_tool_whitelist_mode: '工具白名單執行模式',
+          agent_confirm_risky: '敏感工具呼叫二次確認',
+          eval_console: '評測中台開關',
+          eval_release_gate: '發佈前評測硬門禁',
+          eval_release_gate_mode: '發佈門禁執行模式'
         }
       },
       runtime: {
@@ -5347,6 +5413,18 @@ export default {
         access: {
           title: '註冊與存取',
           description: '管理註冊方式、密碼要求及使用者建立空間的規則。'
+        },
+        enterpriseGovernance: {
+          title: '企業治理與組織',
+          description: '設定公司-部門組織架構、知識庫分級門禁、IM 零信任、防截圖浮水印與企業圖譜混合檢索。'
+        },
+        enterpriseGuardrails: {
+          title: '智慧代理安全護欄',
+          description: '設定智慧代理輸入注入過濾、輸出敏感資訊脫敏、工具最小白名單與高危操作二次確認。'
+        },
+        enterpriseEval: {
+          title: '評測與發佈門禁',
+          description: '控制評測中台開關與 Prompt/工作流發佈前的黃金集安全評測攔截策略。'
         }
       },
       priorityHint: {
@@ -7490,6 +7568,8 @@ export default {
     statusDisabled: '已停用',
     statusNormal: '正常',
     loadFailed: '載入預算配額失敗',
+    departmentRequired: '請先選擇目標部門',
+    userRequired: '請先選擇目標員工',
     poolRequired: '選擇降級策略時請先選擇一個可用模型池',
     saveSuccess: '預算配額已更新',
     createSuccess: '預算配額已建立',
@@ -11175,6 +11255,7 @@ export default {
     formName: '池名稱',
     formNamePlaceholder: '例如：企業預設對話池',
     formType: '模型類型',
+    formStrategy: '排程策略',
     formDefault: '設為該類型預設池',
     formDefaultFor: '用途槽位',
     formDefaultForPlaceholder: '可選，如 chat / utility',
@@ -11182,6 +11263,9 @@ export default {
     formThreshold: '失敗閾值',
     formCooldown: '冷卻秒數',
     formNameRequired: '請填寫池名稱',
+    strategies: {
+      priorityWeighted: '依優先級分組 + 組內加權 (priority_weighted)',
+    },
     types: {
       chat: '對話',
       embedding: '向量',

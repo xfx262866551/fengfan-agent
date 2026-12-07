@@ -119,6 +119,12 @@
     >
       <t-form label-width="88px">
         <t-form-item label="已选知识库">{{ selectedKbIds.length }} 个</t-form-item>
+        <t-form-item v-if="canBorrowForDepartment" label="借调对象">
+          <t-radio-group v-model="borrowTarget">
+            <t-radio value="self">仅自己</t-radio>
+            <t-radio value="department">本部门共享</t-radio>
+          </t-radio-group>
+        </t-form-item>
         <t-form-item label="借调时长">
           <t-radio-group v-model="borrowDays">
             <t-radio :value="7">7 天</t-radio>
@@ -155,6 +161,7 @@ import {
   revokeGrant,
   sharePersonalKB,
   type BorrowRequest,
+  type BorrowTarget,
   type CompanyMember,
   type DepartmentKB,
   type KBGrant,
@@ -193,6 +200,8 @@ const borrowVisible = ref(false)
 const submittingBorrow = ref(false)
 const borrowDays = ref<number>(30)
 const borrowReason = ref('')
+const borrowTarget = ref<BorrowTarget>('self')
+const canBorrowForDepartment = computed(() => authStore.hasRole('admin') || authStore.isCompanyAdmin)
 
 const shareKbId = ref<string>('')
 const shareTargetUserId = ref('')
@@ -319,11 +328,13 @@ async function submitBorrow() {
   submittingBorrow.value = true
   try {
     const days = borrowDays.value === 0 ? null : borrowDays.value
-    await createBorrowRequest(selectedKbIds.value, days, borrowReason.value.trim())
+    const target: BorrowTarget = canBorrowForDepartment.value ? borrowTarget.value : 'self'
+    await createBorrowRequest(selectedKbIds.value, days, borrowReason.value.trim(), target)
     MessagePlugin.success('借调申请已提交，等待库所属部门的管理者审批')
     borrowVisible.value = false
     selectedKbIds.value = []
     borrowReason.value = ''
+    borrowTarget.value = 'self'
     await refresh()
   } catch (err: any) {
     MessagePlugin.error(err?.message || '提交失败')
