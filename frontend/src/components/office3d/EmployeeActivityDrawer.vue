@@ -39,6 +39,9 @@
           <div class="emp-drawer__hero-name-row">
             <strong class="emp-drawer__hero-name">{{ current.user_name || props.targetUserId }}</strong>
             <span v-if="current.dept_name" class="emp-drawer__hero-dept">{{ current.dept_name }}</span>
+            <t-tag v-if="current.focus_mode" size="small" theme="warning" variant="light">
+              {{ t('officeCollaboration.hud.focusBadge') }}
+            </t-tag>
           </div>
           <p class="emp-drawer__hero-sub">
             {{ isAISeat ? aiSeatKindLabel : (current.job_title || current.screen_badge) }}
@@ -65,17 +68,45 @@
           </p>
         </div>
 
-        <!-- 任务220/A126：最新运行脱敏步骤进度与产出摘要预览卡 -->
-        <div v-if="aiActivities.length > 0 || (current && current.status !== 'idle')" class="emp-drawer__ai-preview-card">
+        <!-- 任务220/A126 & 任务224/A130：最新运行脱敏步骤进度与产出摘要预览卡 -->
+        <div
+          v-if="
+            aiActivities.length > 0 ||
+            (current &&
+              (current.status !== 'idle' ||
+                (current.progress_pct ?? 0) > 0 ||
+                Boolean(current.latest_output_summary)))
+          "
+          class="emp-drawer__ai-preview-card"
+        >
           <div class="emp-drawer__ai-preview-head">
             <span class="emp-drawer__ai-preview-title">{{ t('officeCollaboration.drawer.knock.aiPreviewTitle') }}</span>
-            <t-tag v-if="current && current.status !== 'idle'" size="small" theme="primary" variant="light">
-              {{ current.screen_badge }}
-            </t-tag>
-            <t-tag v-else-if="aiActivities[0]" size="small" variant="light" :theme="aiActivities[0].outcome === 'success' ? 'success' : aiActivities[0].outcome === 'failed' ? 'danger' : 'warning'">
-              {{ t(`officeCollaboration.aiOffice.outcome.${aiActivities[0].outcome}`) }}
-            </t-tag>
+            <div class="emp-drawer__ai-preview-badges">
+              <t-tag
+                v-if="typeof current?.progress_pct === 'number' && current.progress_pct > 0"
+                size="small"
+                theme="primary"
+                variant="outline"
+              >
+                {{ Math.min(100, Math.max(0, Math.round(current.progress_pct))) }}%
+              </t-tag>
+              <t-tag v-if="current && current.status !== 'idle'" size="small" theme="primary" variant="light">
+                {{ current.screen_badge }}
+              </t-tag>
+              <t-tag v-else-if="aiActivities[0]" size="small" variant="light" :theme="aiActivities[0].outcome === 'success' ? 'success' : aiActivities[0].outcome === 'failed' ? 'danger' : 'warning'">
+                {{ t(`officeCollaboration.aiOffice.outcome.${aiActivities[0].outcome}`) }}
+              </t-tag>
+            </div>
           </div>
+          <t-progress
+            v-if="typeof current?.progress_pct === 'number' && current.progress_pct > 0"
+            :percentage="Math.min(100, Math.max(0, Math.round(current.progress_pct)))"
+            size="small"
+            class="emp-drawer__ai-progress-bar"
+          />
+          <p v-if="current?.latest_output_summary" class="emp-drawer__ai-preview-summary">
+            {{ current.latest_output_summary }}
+          </p>
           <p class="emp-drawer__ai-preview-body">
             {{ aiActivities[0] ? `${t(aiActivities[0].label)}（${formatAiTime(aiActivities[0].at)}）` : (current?.topic_label || '') }}
           </p>
@@ -1181,6 +1212,24 @@ async function loadAIDirectives() {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.emp-drawer__ai-preview-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.emp-drawer__ai-progress-bar {
+  margin: 6px 0 4px;
+}
+
+.emp-drawer__ai-preview-summary {
+  margin: 4px 0 2px;
+  font-size: var(--app-text-sm);
+  color: var(--td-text-color-primary);
+  line-height: 1.5;
+  word-break: break-word;
 }
 
 .emp-drawer__h3 {

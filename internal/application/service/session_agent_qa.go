@@ -630,6 +630,7 @@ func (s *sessionService) buildAgentConfig(
 		VectorThreshold:               customAgent.Config.VectorThreshold,
 		KeywordThreshold:              customAgent.Config.KeywordThreshold,
 		RerankThreshold:               customAgent.Config.RerankThreshold,
+		EnableAgenticRAG:              customAgent.Config.EnableAgenticRAG,
 		SharedAgentReadOnly:           req.SharedAgentReadOnly,
 		AssistantAccess:               types.CapAccessLevel(req.AssistantAccess, customAgent.Config.AccessLevel),
 		// The model is always told it may call tools in parallel; without

@@ -55,6 +55,38 @@ func (r *CloudConnectorRepository) ListConnectors(ctx context.Context, tenantID 
 	return rows, nil
 }
 
+func (r *CloudConnectorRepository) ListEnabledConnectors(
+	ctx context.Context,
+) ([]*types.CloudKnowledgeConnector, error) {
+	var rows []*types.CloudKnowledgeConnector
+	if err := r.db.WithContext(ctx).
+		Where("enabled = ?", true).
+		Order("created_at ASC").
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		row.HasCredentials = row.EncryptedConfig != ""
+	}
+	return rows, nil
+}
+
+func (r *CloudConnectorRepository) ListDocumentACLRulesByKB(
+	ctx context.Context, kbID string,
+) ([]*types.KBDocumentACLRule, error) {
+	if kbID == "" {
+		return []*types.KBDocumentACLRule{}, nil
+	}
+	var rows []*types.KBDocumentACLRule
+	if err := r.db.WithContext(ctx).
+		Where("knowledge_base_id = ?", kbID).
+		Order("updated_at DESC").
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
 func (r *CloudConnectorRepository) UpdateConnector(ctx context.Context, c *types.CloudKnowledgeConnector) error {
 	c.UpdatedAt = time.Now()
 	return r.db.WithContext(ctx).

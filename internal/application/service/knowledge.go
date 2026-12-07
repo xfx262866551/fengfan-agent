@@ -635,6 +635,9 @@ func (s *knowledgeService) GetKnowledgeByID(ctx context.Context, id string) (*ty
 		if !allowed {
 			return nil, werrors.NewForbiddenError("document access restricted by ACL policy")
 		}
+		if s.isKnowledgeRestrictedByACL(ctx, knowledge.KnowledgeBaseID, knowledge.ID) {
+			knowledge.ACLMode = types.DocumentACLModeRestricted
+		}
 	}
 
 	// Load tags for this knowledge
@@ -692,11 +695,28 @@ func (s *knowledgeService) filterKnowledgeSliceByACL(ctx context.Context, rows [
 	if len(kbIDs) == 0 {
 		return rows, 0, nil
 	}
+	var restrictedSet map[string]struct{}
+	if tr, ok := s.docACLChecker.(DocumentACLRuleTransfer); ok && tr != nil {
+		restrictedSet, _ = tr.RestrictedKnowledgeIDsInKBs(ctx, kbIDs)
+	}
+	applyRestrictedBadge := func(items []*types.Knowledge) {
+		if len(restrictedSet) == 0 {
+			return
+		}
+		for _, k := range items {
+			if k != nil {
+				if _, isRestr := restrictedSet[k.ID]; isRestr {
+					k.ACLMode = types.DocumentACLModeRestricted
+				}
+			}
+		}
+	}
 	denied, err := s.docACLChecker.DeniedKnowledgeIDsForCaller(ctx, kbIDs)
 	if err != nil {
 		return nil, 0, err
 	}
 	if len(denied) == 0 {
+		applyRestrictedBadge(rows)
 		return rows, 0, nil
 	}
 	deniedSet := make(map[string]struct{}, len(denied))
@@ -715,6 +735,7 @@ func (s *knowledgeService) filterKnowledgeSliceByACL(ctx context.Context, rows [
 		}
 		filtered = append(filtered, k)
 	}
+	applyRestrictedBadge(filtered)
 	return filtered, dropped, nil
 }
 

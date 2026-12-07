@@ -213,12 +213,22 @@ func ParseFeishuConfig(config *types.DataSourceConfig, region Region) (*Config, 
 		return nil, fmt.Errorf("parse %s credentials: %w", region.ConnectorType, err)
 	}
 
-	if feishuConfig.AppID == "" || feishuConfig.AppSecret == "" {
-		return nil, fmt.Errorf("%s app_id and app_secret are required", region.ConnectorType)
+	if strings.TrimSpace(feishuConfig.APIToken) == "" && (feishuConfig.AppID == "" || feishuConfig.AppSecret == "") {
+		return nil, fmt.Errorf("%s app_id and app_secret (or api_token) are required", region.ConnectorType)
 	}
 
+	if feishuConfig.BaseURL == "" && config.Settings != nil {
+		if bu, ok := config.Settings["base_url"].(string); ok {
+			feishuConfig.BaseURL = strings.TrimRight(strings.TrimSpace(bu), "/")
+		}
+	}
 	if feishuConfig.BaseURL == "" {
 		feishuConfig.BaseURL = region.OpenBaseURL
+	}
+	if config.Settings != nil {
+		if skip, ok := config.Settings["skip_url_validation"].(bool); ok && skip {
+			feishuConfig.SkipURLValidation = true
+		}
 	}
 
 	// Timezone is a display setting (bitable date rendering), not a credential, so
@@ -264,8 +274,10 @@ func ParseFeishuConfig(config *types.DataSourceConfig, region Region) (*Config, 
 		feishuConfig.ParseMode = ParseModeBlocks
 	}
 
-	if err := datasource.ValidateConnectorBaseURL(feishuConfig.GetBaseURL()); err != nil {
-		return nil, err
+	if !feishuConfig.SkipURLValidation {
+		if err := datasource.ValidateConnectorBaseURL(feishuConfig.GetBaseURL()); err != nil {
+			return nil, err
+		}
 	}
 
 	return &feishuConfig, nil

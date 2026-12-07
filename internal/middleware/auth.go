@@ -165,6 +165,8 @@ func isTenantOptionalAPI(path, method string) bool {
 		return true
 	case path == "/api/v1/office/weather" && method == http.MethodGet:
 		return true
+	case path == "/api/v1/office/focus" && method == http.MethodPut:
+		return true
 	case path == "/api/v1/me/office-avatar" && method == http.MethodPut:
 		return true
 	default:

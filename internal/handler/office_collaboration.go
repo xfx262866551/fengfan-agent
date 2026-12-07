@@ -69,6 +69,11 @@ type OfficeKnockPort interface {
 	AckKnock(ctx context.Context, pathTenantID uint64, knockID, action string) (*types.OfficeKnockItem, error)
 }
 
+// OfficeFocusPort 任务224/P1-12：本人专注勿扰状态切换窄接口。
+type OfficeFocusPort interface {
+	SetFocusMode(ctx context.Context, pathTenantID uint64, focus bool) (bool, error)
+}
+
 // OfficeCollaborationHandler 暴露实时态势与时间轴。
 type OfficeCollaborationHandler struct {
 	service OfficeCollaborationServicePort
@@ -76,13 +81,24 @@ type OfficeCollaborationHandler struct {
 	weather OfficeWeatherPort
 	avatars OfficeAvatarSelfUpdater
 	knocks  OfficeKnockPort
+	focus   OfficeFocusPort
 }
 
 // NewOfficeCollaborationHandler 构造处理器。
 func NewOfficeCollaborationHandler(
 	svc OfficeCollaborationServicePort, stream OfficeStreamSource,
 ) *OfficeCollaborationHandler {
-	return &OfficeCollaborationHandler{service: svc, stream: stream}
+	h := &OfficeCollaborationHandler{service: svc, stream: stream}
+	if fp, ok := svc.(OfficeFocusPort); ok {
+		h.focus = fp
+	}
+	return h
+}
+
+// WithFocus 显式注入本人专注勿扰服务。
+func (h *OfficeCollaborationHandler) WithFocus(focus OfficeFocusPort) *OfficeCollaborationHandler {
+	h.focus = focus
+	return h
 }
 
 // WithWeatherAndAvatar 任务209/A115：可选注入服务端天气缓存服务与本人自助换装服务。
@@ -329,6 +345,7 @@ func (h *OfficeCollaborationHandler) writePresenceFrame(
 		Scope:          snapshot.Scope,
 		ScopeTenantID:  snapshot.ScopeTenantID,
 		GeneratedAt:    snapshot.GeneratedAt,
+		EventSeq:       snapshot.EventSeq,
 	}
 	payload, marshalErr := json.Marshal(msg)
 	if marshalErr != nil {
@@ -481,6 +498,37 @@ func (h *OfficeCollaborationHandler) UpdateMyAvatar(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data":    gin.H{"avatar_variant": saved},
+	})
+}
+
+// UpdateMyFocus 任务224/P1-12：切换本人 3D 办公室专注勿扰模式（同时支持 /office/focus 与 /tenants/:id/office/focus）。
+func (h *OfficeCollaborationHandler) UpdateMyFocus(c *gin.Context) {
+	if h.focus == nil {
+		c.Error(apperrors.NewInternalServerError("office focus service unavailable"))
+		return
+	}
+	var pathTenantID uint64
+	if rawTenant := c.Param("id"); rawTenant != "" {
+		parsed, ok := officePathTenantID(c)
+		if !ok {
+			c.Error(apperrors.NewBadRequestError("invalid tenant id"))
+			return
+		}
+		pathTenantID = parsed
+	}
+	var req types.OfficeFocusUpdateRequest
+	if err := c.ShouldBindJSON(&req); err != nil || req.FocusMode == nil {
+		c.Error(apperrors.NewBadRequestError("focus_mode boolean is required"))
+		return
+	}
+	saved, err := h.focus.SetFocusMode(c.Request.Context(), pathTenantID, *req.FocusMode)
+	if err != nil {
+		h.writeOfficeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data":    gin.H{"focus_mode": saved},
 	})
 }
 

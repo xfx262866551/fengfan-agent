@@ -189,6 +189,34 @@ func NewOfficeCollaborationServiceForContainer(
 	}
 }
 
+// SetFocusMode 更新调用者本人的专注勿扰状态并广播态势事件（任务224/P1-12）。
+func (s *OfficeCollaborationService) SetFocusMode(
+	ctx context.Context, pathTenantID uint64, focus bool,
+) (bool, error) {
+	if s == nil || s.presence == nil {
+		return false, werrors.NewServiceUnavailableError("office collaboration service is not configured")
+	}
+	caller := types.CallerFromContext(ctx)
+	userID := strings.TrimSpace(caller.UserID)
+	if userID == "" {
+		if uid, ok := types.UserIDFromContext(ctx); ok && !types.IsSyntheticUserID(uid) {
+			userID = strings.TrimSpace(uid)
+		} else if u, ok := ctx.Value(types.UserContextKey).(*types.User); ok && u != nil {
+			userID = strings.TrimSpace(u.ID)
+		}
+	}
+	if userID == "" {
+		return false, werrors.NewUnauthorizedError("missing caller identity")
+	}
+	if pathTenantID != 0 {
+		if _, err := s.ResolveScope(ctx, pathTenantID, 0); err != nil {
+			return false, err
+		}
+	}
+	s.presence.SetFocusMode(caller.TenantID, userID, focus)
+	return focus, nil
+}
+
 // ResolveScope 计算调用者的可见范围。
 //
 // requestedDept 非 0 表示调用方要求下钻某部门；只有公司管理员可以这么做，
@@ -602,6 +630,7 @@ func (s *OfficeCollaborationService) computePresenceBase(
 		ScopeTenantID:   scope.DeptTenantID,
 		Scope:           scope.Kind,
 		GeneratedAt:     now.Format(time.RFC3339),
+		EventSeq:        s.presence.StateVersion(),
 		OrgVersion:      s.presence.OrgVersion(),
 		CompanyBrand:    s.companyBrand(ctx, scope.CompanyTenantID, scope.CallerTenantID),
 		Items:           make([]*types.PresenceItem, 0, len(members)),
@@ -665,6 +694,22 @@ func (s *OfficeCollaborationService) computePresenceBase(
 		snapshot.Items = append(snapshot.Items, item)
 	}
 	for _, seat := range aiSeats {
+		progressPct := 0
+		if seat.Status != types.OfficeStatusIdle {
+			progressPct = seat.ProgressPct
+			if progressPct <= 0 && seat.Status != types.OfficeStatusError {
+				progressPct = 30
+			}
+			if progressPct > 100 {
+				progressPct = 100
+			}
+		}
+		summary := ""
+		if seat.LatestOutputSummary != "" {
+			summary = SanitizeAIOutputSummary(ctx, nil, seat.LatestOutputSummary)
+		} else if seat.Status != types.OfficeStatusIdle && seat.Status != types.OfficeStatusError && seat.TopicLabel != "" {
+			summary = SanitizeAIOutputSummary(ctx, nil, seat.TopicLabel)
+		}
 		item := &types.PresenceItem{
 			UserID:   "ai:" + string(seat.SeatKind) + ":" + seat.EntityID,
 			UserName: seat.Name, DeptTenantID: seat.TenantID,
@@ -672,7 +717,11 @@ func (s *OfficeCollaborationService) computePresenceBase(
 			ScreenBadge: seat.ScreenBadge, TopicLabel: seat.TopicLabel,
 			SeatIndex: seat.SeatIndex, SeatKind: seat.SeatKind, AIEntityID: seat.EntityID,
 			JobTitle: "AI 数字员工", JobCategory: types.JobCategoryGeneral,
-			OnlineState: types.OfficeOnlineIdle, Since: now.Format(time.RFC3339), UpdatedAt: now.Format(time.RFC3339),
+			OnlineState:         types.OfficeOnlineIdle,
+			Since:               now.Format(time.RFC3339),
+			UpdatedAt:           now.Format(time.RFC3339),
+			ProgressPct:         progressPct,
+			LatestOutputSummary: summary,
 		}
 		if item.Status != types.OfficeStatusIdle {
 			item.OnlineState = types.OfficeOnlineWorking

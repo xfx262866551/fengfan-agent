@@ -227,6 +227,17 @@ func EndRetrievalProgress(
 		errMsg = stageErr.Err.Error()
 	}
 
+	progressData := map[string]interface{}{
+		"count":           count,
+		"doc_count":       docCount,
+		"web_count":       webCount,
+		"search_source":   searchSource,
+		"candidate_count": candidateCount,
+	}
+	if len(chatManage.AgenticRAGTrace) > 0 {
+		progressData["agentic_rag"] = chatManage.AgenticRAGTrace
+	}
+
 	_ = chatManage.EventBus.Emit(ctx, types.Event{
 		Type:      types.EventType(event.EventAgentToolResult),
 		SessionID: chatManage.SessionID,
@@ -237,13 +248,7 @@ func EndRetrievalProgress(
 			Error:      errMsg,
 			Success:    success,
 			Duration:   time.Since(start).Milliseconds(),
-			Data: map[string]interface{}{
-				"count":           count,
-				"doc_count":       docCount,
-				"web_count":       webCount,
-				"search_source":   searchSource,
-				"candidate_count": candidateCount,
-			},
+			Data:       progressData,
 		},
 	})
 }

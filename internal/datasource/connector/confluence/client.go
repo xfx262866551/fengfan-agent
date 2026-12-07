@@ -61,10 +61,20 @@ type client struct {
 }
 
 func newClient(cfg config) (*client, error) {
-	if err := datasource.ValidateConnectorBaseURL(cfg.baseURL); err != nil {
-		return nil, err
+	return newClientWithHTTP(cfg, nil, false)
+}
+
+func newClientWithHTTP(cfg config, customHTTP *http.Client, skipURLValidation bool) (*client, error) {
+	if !skipURLValidation {
+		if err := datasource.ValidateConnectorBaseURL(cfg.baseURL); err != nil {
+			return nil, err
+		}
 	}
-	return &client{cfg: cfg, http: datasource.NewConnectorHTTPClient(60 * time.Second)}, nil
+	hc := customHTTP
+	if hc == nil {
+		hc = datasource.NewConnectorHTTPClient(60 * time.Second)
+	}
+	return &client{cfg: cfg, http: hc}, nil
 }
 
 // authenticate applies the selected credentials to both API and private image requests.

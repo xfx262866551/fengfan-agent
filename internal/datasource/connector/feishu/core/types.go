@@ -11,6 +11,7 @@
 package core
 
 import (
+	"net/http"
 	"strings"
 	"time"
 )
@@ -24,9 +25,16 @@ type Config struct {
 	// App Secret from Feishu developer console
 	AppSecret string `json:"app_secret"`
 
+	// Optional static tenant/user access token when AppID/AppSecret are omitted
+	APIToken string `json:"api_token,omitempty"`
+
 	// Base URL for Feishu API (default: https://open.feishu.cn)
 	// Use https://open.larksuite.com for Lark (international) deployments
 	BaseURL string `json:"base_url,omitempty"`
+
+	// Optional injected SSRF-safe HTTP client (and loopback test flag)
+	HTTPClient        *http.Client `json:"-"`
+	SkipURLValidation bool         `json:"-"`
 
 	// Timezone is the IANA name (e.g. "Asia/Shanghai", "America/New_York") used to
 	// render bitable date cells. Feishu stores a date as a UTC instant, but the

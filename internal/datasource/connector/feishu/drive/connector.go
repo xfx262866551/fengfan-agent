@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
@@ -20,13 +21,37 @@ import (
 // enumeration and Fetch dispatch differ. See 飞书云盘数据源设计.md and
 // ADR-0001..0004.
 type DriveConnector struct {
-	region core.Region
+	region            core.Region
+	httpClient        *http.Client
+	skipURLValidation bool
 }
 
 // NewDriveConnector creates a Drive connector for the given region
 // (RegionFeishuDrive or RegionLarkDrive).
 func NewDriveConnector(region core.Region) *DriveConnector {
 	return &DriveConnector{region: region}
+}
+
+// WithHTTPClient injects a custom SSRF-safe (or test) HTTP client into all Feishu Drive calls.
+func (c *DriveConnector) WithHTTPClient(hc *http.Client, skipURLValidation bool) *DriveConnector {
+	c.httpClient = hc
+	c.skipURLValidation = skipURLValidation
+	return c
+}
+
+func (c *DriveConnector) buildClient(config *types.DataSourceConfig) (*core.Client, *core.Config, error) {
+	if c.skipURLValidation && config != nil {
+		if config.Settings == nil {
+			config.Settings = map[string]interface{}{}
+		}
+		config.Settings["skip_url_validation"] = true
+	}
+	feishuConfig, err := core.ParseFeishuConfig(config, c.region)
+	if err != nil {
+		return nil, nil, err
+	}
+	feishuConfig.HTTPClient = c.httpClient
+	return core.NewClient(feishuConfig), feishuConfig, nil
 }
 
 // Drive supports resumable streaming sync; the service prefers FetchStream over
@@ -272,11 +297,10 @@ func (c *DriveConnector) FetchStream(
 	ctx context.Context, config *types.DataSourceConfig,
 	cursor *types.SyncCursor, h datasource.StreamHandler,
 ) (*types.SyncCursor, error) {
-	feishuConfig, err := core.ParseFeishuConfig(config, c.region)
+	client, feishuConfig, err := c.buildClient(config)
 	if err != nil {
 		return nil, err
 	}
-	client := core.NewClient(feishuConfig)
 	ops := &driveOps{region: c.region, parseMode: feishuConfig.ParseMode}
 	if len(config.ResourceIDs) == 0 {
 		return nil, errors.New(ops.EmptyResourceIDsError())
@@ -289,11 +313,10 @@ func (c *DriveConnector) FetchFullStream(
 	ctx context.Context, config *types.DataSourceConfig,
 	cursor *types.SyncCursor, h datasource.StreamHandler,
 ) (*types.SyncCursor, error) {
-	feishuConfig, err := core.ParseFeishuConfig(config, c.region)
+	client, feishuConfig, err := c.buildClient(config)
 	if err != nil {
 		return nil, err
 	}
-	client := core.NewClient(feishuConfig)
 	ops := &driveOps{region: c.region, parseMode: feishuConfig.ParseMode}
 	if len(config.ResourceIDs) == 0 {
 		return nil, errors.New(ops.EmptyResourceIDsError())

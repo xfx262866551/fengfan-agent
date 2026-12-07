@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -54,6 +52,7 @@ type DocumentACLRuleTransfer interface {
 		ctx context.Context, srcKBID, knowledgeID string, dstTenantID uint64, dstKBID string,
 	) error
 	IsKnowledgeRestricted(ctx context.Context, kbID, knowledgeID string) (bool, error)
+	RestrictedKnowledgeIDsInKBs(ctx context.Context, kbIDs []string) (map[string]struct{}, error)
 }
 
 // CloudDocumentSyncPayload is the normalized remote document item fetched from a cloud connector feed/API.
@@ -66,11 +65,6 @@ type CloudDocumentSyncPayload struct {
 	AllowedDeptIDs     []uint64 `json:"allowed_dept_ids,omitempty"`
 	AllowedExternalIDs []string `json:"allowed_external_ids,omitempty"`
 	AllowedRoles       []string `json:"allowed_roles,omitempty"`
-}
-
-type cloudSyncFeedResponse struct {
-	NextCursor string                     `json:"next_cursor"`
-	Documents  []CloudDocumentSyncPayload `json:"documents"`
 }
 
 // CloudConnectorDocumentWriter optionally ingests/retires synced Markdown documents into a KnowledgeBase.
@@ -146,6 +140,25 @@ type CreateCloudConnectorInput struct {
 	Credentials      *types.CloudConnectorCredentials `json:"credentials,omitempty"`
 	SyncIntervalMins int                              `json:"sync_interval_mins"`
 	Enabled          *bool                            `json:"enabled,omitempty"`
+}
+
+type UpdateCloudConnectorInput struct {
+	Name             *string                          `json:"name,omitempty"`
+	BaseURL          *string                          `json:"base_url,omitempty"`
+	SpaceOrFolderID  *string                          `json:"space_or_folder_id,omitempty"`
+	Credentials      *types.CloudConnectorCredentials `json:"credentials,omitempty"`
+	SyncIntervalMins *int                             `json:"sync_interval_mins,omitempty"`
+	Enabled          *bool                            `json:"enabled,omitempty"`
+}
+
+func hasNonEmptyCredentials(creds *types.CloudConnectorCredentials) bool {
+	if creds == nil {
+		return false
+	}
+	return strings.TrimSpace(creds.AppID) != "" ||
+		strings.TrimSpace(creds.AppSecret) != "" ||
+		strings.TrimSpace(creds.APIToken) != "" ||
+		strings.TrimSpace(creds.Username) != ""
 }
 
 func encryptConnectorCredentials(creds *types.CloudConnectorCredentials) (string, error) {
@@ -363,6 +376,74 @@ func (s *CloudConnectorService) ListConnectors(
 	return filtered, nil
 }
 
+func (s *CloudConnectorService) UpdateConnector(
+	ctx context.Context, tenantID uint64, actorID, id string, in UpdateCloudConnectorInput,
+) (*types.CloudKnowledgeConnector, error) {
+	conn, err := s.repo.GetConnector(ctx, tenantID, strings.TrimSpace(id))
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.requireConnectorAdmin(ctx, tenantID, actorID, conn.KnowledgeBaseID); err != nil {
+		return nil, err
+	}
+	if in.Name != nil {
+		trimmedName := strings.TrimSpace(*in.Name)
+		if trimmedName == "" {
+			return nil, apperrors.NewBadRequestError("connector name cannot be empty")
+		}
+		conn.Name = trimmedName
+	}
+	if in.BaseURL != nil {
+		if err := s.validateBaseURL(*in.BaseURL); err != nil {
+			return nil, apperrors.NewBadRequestError(fmt.Sprintf("invalid base_url: %v", err))
+		}
+		conn.BaseURL = strings.TrimSpace(*in.BaseURL)
+	}
+	if in.SpaceOrFolderID != nil {
+		conn.SpaceOrFolderID = strings.TrimSpace(*in.SpaceOrFolderID)
+	}
+	if in.SyncIntervalMins != nil {
+		if *in.SyncIntervalMins <= 0 {
+			return nil, apperrors.NewBadRequestError("sync_interval_mins must be greater than 0")
+		}
+		conn.SyncIntervalMins = *in.SyncIntervalMins
+	}
+	if in.Enabled != nil {
+		conn.Enabled = *in.Enabled
+	}
+	if hasNonEmptyCredentials(in.Credentials) {
+		merged, decErr := decryptConnectorCredentials(conn.EncryptedConfig)
+		if decErr != nil || merged == nil {
+			merged = &types.CloudConnectorCredentials{}
+		}
+		if v := strings.TrimSpace(in.Credentials.AppID); v != "" {
+			merged.AppID = v
+		}
+		if v := strings.TrimSpace(in.Credentials.AppSecret); v != "" {
+			merged.AppSecret = v
+		}
+		if v := strings.TrimSpace(in.Credentials.APIToken); v != "" {
+			merged.APIToken = v
+		}
+		if v := strings.TrimSpace(in.Credentials.Username); v != "" {
+			merged.Username = v
+		}
+		enc, encErr := encryptConnectorCredentials(merged)
+		if encErr != nil {
+			return nil, fmt.Errorf("encrypt connector credentials: %w", encErr)
+		}
+		conn.EncryptedConfig = enc
+	}
+	if err := s.repo.UpdateConnector(ctx, conn); err != nil {
+		return nil, err
+	}
+	conn.HasCredentials = conn.EncryptedConfig != ""
+	s.recordConnectorAudit(ctx, tenantID, actorID, "cloud_connector.updated", conn.ID, map[string]any{
+		"enabled": conn.Enabled, "sync_interval_mins": conn.SyncIntervalMins,
+	})
+	return conn, nil
+}
+
 func (s *CloudConnectorService) DeleteConnector(ctx context.Context, tenantID uint64, actorID, id string) error {
 	conn, err := s.repo.GetConnector(ctx, tenantID, id)
 	if err != nil {
@@ -433,7 +514,57 @@ func (s *CloudConnectorService) GetDocumentACL(
 	return rule, nil
 }
 
-// SyncConnector runs an incremental sync batch over the SSRF-safe HTTP client (or caller-supplied manifest items),
+func (s *CloudConnectorService) ListDocumentACLRules(
+	ctx context.Context, tenantID uint64, kbID string,
+) ([]*types.KBDocumentACLRule, error) {
+	trimmedKB := strings.TrimSpace(kbID)
+	if trimmedKB == "" {
+		return nil, apperrors.NewBadRequestError("knowledge_base_id is required")
+	}
+	effectiveTenantID := tenantID
+	subj := s.resolveCallerACLSubject(ctx)
+	if s.kbRepo != nil {
+		kbs, err := s.kbRepo.GetKnowledgeBaseByIDs(ctx, []string{trimmedKB})
+		if err != nil || len(kbs) == 0 || kbs[0] == nil {
+			return nil, ErrCloudConnectorForbidden
+		}
+		kb := kbs[0]
+		effectiveTenantID = kb.TenantID
+		if kb.Hierarchy == types.KBHierarchyPersonal && (kb.CreatorID == "" || kb.CreatorID != subj.userID) {
+			s.recordConnectorDeniedAudit(ctx, effectiveTenantID, subj.userID, trimmedKB, "personal_kb_isolation")
+			return nil, ErrCloudConnectorForbidden
+		}
+	}
+	rules, err := s.repo.ListDocumentACLRulesByKB(ctx, trimmedKB)
+	if err != nil {
+		return nil, err
+	}
+	if rules == nil {
+		rules = []*types.KBDocumentACLRule{}
+	}
+	if _, adminErr := s.requireConnectorAdmin(ctx, effectiveTenantID, subj.userID, trimmedKB); adminErr == nil {
+		return rules, nil
+	}
+	// Non-admin KB reader (who passed KBAccessRead at router): return sanitized badges only for readable docs.
+	visible := make([]*types.KBDocumentACLRule, 0, len(rules))
+	for _, r := range rules {
+		if r == nil || !ruleMatchesSubject(r, subj) {
+			continue
+		}
+		visible = append(visible, &types.KBDocumentACLRule{
+			ID:              r.ID,
+			TenantID:        r.TenantID,
+			KnowledgeBaseID: r.KnowledgeBaseID,
+			KnowledgeID:     r.KnowledgeID,
+			ACLMode:         r.ACLMode,
+			SourceProvider:  r.SourceProvider,
+			UpdatedAt:       r.UpdatedAt,
+		})
+	}
+	return visible, nil
+}
+
+// SyncConnector runs an incremental sync batch over the 4 real cloud connector protocols (or caller-supplied inlineDocs),
 // persists ingested documents when `docWriter` is wired, mirrors `kb_document_acl_rules`, and updates `sync_cursor`.
 func (s *CloudConnectorService) SyncConnector(
 	ctx context.Context, tenantID uint64, actorID, connectorID string, inlineDocs []CloudDocumentSyncPayload,
@@ -445,73 +576,82 @@ func (s *CloudConnectorService) SyncConnector(
 	if _, err := s.requireConnectorAdmin(ctx, tenantID, actorID, conn.KnowledgeBaseID); err != nil {
 		return nil, err
 	}
+	return s.executeConnectorSync(ctx, conn, actorID, inlineDocs)
+}
+
+// SyncConnectorScheduled executes periodic background sync for a due enabled connector.
+func (s *CloudConnectorService) SyncConnectorScheduled(
+	ctx context.Context, conn *types.CloudKnowledgeConnector,
+) error {
+	if s == nil || conn == nil || !conn.Enabled {
+		return nil
+	}
+	fresh, err := s.repo.GetConnector(ctx, conn.TenantID, conn.ID)
+	if err != nil || fresh == nil || !fresh.Enabled {
+		return err
+	}
+	if s.kbRepo != nil {
+		kbs, kbErr := s.kbRepo.GetKnowledgeBaseByIDs(ctx, []string{fresh.KnowledgeBaseID})
+		if kbErr != nil || len(kbs) == 0 || kbs[0] == nil || kbs[0].TenantID != fresh.TenantID {
+			return nil
+		}
+		if kbs[0].Hierarchy == types.KBHierarchyPersonal && kbs[0].CreatorID == "" {
+			return nil
+		}
+	}
+	_, syncErr := s.executeConnectorSync(ctx, fresh, fresh.CreatedBy, nil)
+	return syncErr
+}
+
+func (s *CloudConnectorService) executeConnectorSync(
+	ctx context.Context,
+	conn *types.CloudKnowledgeConnector,
+	actorID string,
+	inlineDocs []CloudDocumentSyncPayload,
+) (*types.CloudKnowledgeConnector, error) {
 	if !conn.Enabled {
 		return nil, apperrors.NewBadRequestError("connector is disabled")
 	}
+	tenantID := conn.TenantID
 	creds, err := decryptConnectorCredentials(conn.EncryptedConfig)
 	if err != nil {
 		return nil, fmt.Errorf("decrypt connector credentials: %w", err)
 	}
 
 	docsToSync := inlineDocs
+	var deletedExternalIDs []string
 	nextCursor := conn.SyncCursor
-	if len(docsToSync) == 0 && strings.TrimSpace(conn.BaseURL) != "" {
-		if err := s.validateBaseURL(conn.BaseURL); err != nil {
+	if len(docsToSync) == 0 {
+		fetchedDocs, deletedIDs, cur, fetchErr := s.fetchRemoteCloudDocuments(ctx, conn, creds)
+		if fetchErr != nil {
 			conn.LastSyncStatus = "failed"
-			conn.LastSyncError = "SSRF validation rejected base_url"
+			conn.LastSyncError = secutils.SanitizeForLog(fetchErr.Error())
 			_ = s.repo.UpdateConnector(ctx, conn)
-			return nil, apperrors.NewBadRequestError(conn.LastSyncError)
+			return nil, fetchErr
 		}
-		reqURL := strings.TrimRight(conn.BaseURL, "/")
-		sep := "?"
-		if strings.Contains(reqURL, "?") {
-			sep = "&"
+		docsToSync = fetchedDocs
+		deletedExternalIDs = deletedIDs
+		if cur != "" {
+			nextCursor = cur
 		}
-		if conn.SpaceOrFolderID != "" {
-			reqURL += sep + "space_id=" + url.QueryEscape(conn.SpaceOrFolderID)
-			sep = "&"
+	}
+
+	execCtx := types.WithExecutionTenant(ctx, tenantID)
+	for _, delExtID := range deletedExternalIDs {
+		trimmedExt := strings.TrimSpace(delExtID)
+		if trimmedExt == "" {
+			continue
 		}
-		if conn.SyncCursor != "" {
-			reqURL += sep + "cursor=" + url.QueryEscape(conn.SyncCursor)
-		}
-		req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
-		if reqErr != nil {
-			return nil, reqErr
-		}
-		if creds.APIToken != "" {
-			req.Header.Set("Authorization", "Bearer "+creds.APIToken)
-		} else if creds.Username != "" && creds.AppSecret != "" {
-			req.SetBasicAuth(creds.Username, creds.AppSecret)
-		}
-		resp, doErr := s.httpClient.Do(req)
-		if doErr != nil {
-			conn.LastSyncStatus = "failed"
-			conn.LastSyncError = secutils.SanitizeForLog(doErr.Error())
-			_ = s.repo.UpdateConnector(ctx, conn)
-			return nil, fmt.Errorf("cloud connector sync request failed: %w", doErr)
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			conn.LastSyncStatus = "failed"
-			conn.LastSyncError = fmt.Sprintf("upstream HTTP %d", resp.StatusCode)
-			_ = s.repo.UpdateConnector(ctx, conn)
-			return nil, fmt.Errorf("cloud connector upstream returned HTTP %d", resp.StatusCode)
-		}
-		var feed cloudSyncFeedResponse
-		if decErr := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&feed); decErr != nil {
-			conn.LastSyncStatus = "failed"
-			conn.LastSyncError = "invalid upstream JSON feed"
-			_ = s.repo.UpdateConnector(ctx, conn)
-			return nil, fmt.Errorf("decode cloud sync feed: %w", decErr)
-		}
-		docsToSync = feed.Documents
-		if feed.NextCursor != "" {
-			nextCursor = feed.NextCursor
+		prevRule, _ := s.repo.GetDocumentACLRuleByExternalDoc(ctx, conn.KnowledgeBaseID, conn.Provider, trimmedExt)
+		if prevRule != nil && prevRule.KnowledgeID != "" {
+			if s.docWriter != nil {
+				_ = s.docWriter.DeleteKnowledge(execCtx, prevRule.KnowledgeID)
+			}
+			_ = s.repo.DeleteDocumentACLRule(ctx, conn.KnowledgeBaseID, prevRule.KnowledgeID)
 		}
 	}
 
 	syncedCount := 0
-	execCtx := types.WithExecutionTenant(ctx, tenantID)
 	for _, doc := range docsToSync {
 		extID := strings.TrimSpace(doc.ExternalDocID)
 		var prevRule *types.KBDocumentACLRule
@@ -812,6 +952,29 @@ func (s *CloudConnectorService) IsKnowledgeRestricted(ctx context.Context, kbID,
 		return false, err
 	}
 	return rule != nil && rule.ACLMode == types.DocumentACLModeRestricted, nil
+}
+
+// RestrictedKnowledgeIDsInKBs returns the set of restricted knowledge_ids inside kbIDs in 1 batch query.
+func (s *CloudConnectorService) RestrictedKnowledgeIDsInKBs(
+	ctx context.Context, kbIDs []string,
+) (map[string]struct{}, error) {
+	if s == nil || s.repo == nil || len(kbIDs) == 0 {
+		return nil, nil
+	}
+	rules, err := s.repo.ListRestrictedRulesByKBIDs(ctx, kbIDs)
+	if err != nil {
+		return nil, err
+	}
+	if len(rules) == 0 {
+		return nil, nil
+	}
+	set := make(map[string]struct{}, len(rules))
+	for _, r := range rules {
+		if r != nil && r.KnowledgeID != "" {
+			set[r.KnowledgeID] = struct{}{}
+		}
+	}
+	return set, nil
 }
 
 func (s *CloudConnectorService) recordConnectorAudit(

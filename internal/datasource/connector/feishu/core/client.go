@@ -95,14 +95,81 @@ func (c *Client) tz() *time.Location {
 
 // NewClient creates a new Feishu API client.
 func NewClient(config *Config) *Client {
-	return &Client{
-		baseURL:    config.GetBaseURL(),
+	hc := config.HTTPClient
+	if hc == nil {
+		hc = datasource.NewConnectorHTTPClient(30 * time.Second)
+	}
+	cli := &Client{
+		baseURL:    strings.TrimRight(config.GetBaseURL(), "/"),
 		appID:      config.AppID,
 		appSecret:  config.AppSecret,
 		location:   resolveLocation(config.Timezone),
-		httpClient: datasource.NewConnectorHTTPClient(30 * time.Second),
+		httpClient: hc,
 		jsonLimit:  maxJSONResponseBytes,
 	}
+	if tok := strings.TrimSpace(config.APIToken); tok != "" {
+		cli.tokenCache = tok
+		cli.tokenExpAt = time.Now().Add(24 * time.Hour)
+	}
+	return cli
+}
+
+// DrivePermissionMember represents a collaborator returned by Feishu Drive permission members API.
+type DrivePermissionMember struct {
+	MemberType string `json:"member_type"` // userid | openid | unionid | department_id | open_department_id
+	MemberID   string `json:"member_id"`
+	Perm       string `json:"perm"`
+}
+
+// GetDrivePermissionMembers queries GET /open-apis/drive/v1/permissions/{token}/members?type={objType}.
+// Best-effort: returns (nil, false, nil) if the server returns 404/403 or inherits space-wide permissions.
+func (c *Client) GetDrivePermissionMembers(
+	ctx context.Context, token, objType string,
+) ([]DrivePermissionMember, bool, error) {
+	if strings.TrimSpace(token) == "" {
+		return nil, false, nil
+	}
+	if strings.TrimSpace(objType) == "" {
+		objType = "docx"
+	}
+	accessTok, err := c.GetTenantAccessToken(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	endpoint := fmt.Sprintf("%s/open-apis/drive/v1/permissions/%s/members?type=%s",
+		c.baseURL, url.PathEscape(strings.TrimSpace(token)), url.QueryEscape(strings.TrimSpace(objType)))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, false, nil
+	}
+	req.Header.Set("Authorization", "Bearer "+accessTok)
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, false, nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, false, nil
+	}
+	body, err := readCapped(resp.Body, c.jsonLimit)
+	if err != nil {
+		return nil, false, nil
+	}
+	var parsed struct {
+		ApiResponse
+		Data struct {
+			Restricted *bool                   `json:"restricted,omitempty"`
+			Items      []DrivePermissionMember `json:"items"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil || parsed.Code != 0 {
+		return nil, false, nil
+	}
+	restricted := len(parsed.Data.Items) > 0
+	if parsed.Data.Restricted != nil {
+		restricted = *parsed.Data.Restricted
+	}
+	return parsed.Data.Items, restricted, nil
 }
 
 // GetTenantAccessToken retrieves (or returns cached) tenant access token.

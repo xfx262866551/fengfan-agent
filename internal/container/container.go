@@ -824,6 +824,8 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		return svc
 	}))
 	must(container.Provide(handler.NewCloudConnectorHandler))
+	must(container.Provide(service.NewCloudConnectorSchedulerForContainer))
+	must(container.Invoke(startCloudConnectorScheduler))
 	must(container.Invoke(func(
 		kbSvc interfaces.KnowledgeBaseService,
 		kgSvc interfaces.KnowledgeService,
@@ -1640,7 +1642,8 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	) *handler.OfficeCollaborationHandler {
 		return handler.NewOfficeCollaborationHandler(svc, presence).
 			WithWeatherAndAvatar(weather, avatars).
-			WithKnocks(knocks)
+			WithKnocks(knocks).
+			WithFocus(svc)
 	}))
 	// 订阅 EventBus 上的检索/对话节点，把「谁在做什么」转成脱敏态势。
 	// 只取身份与动作类型，事件载荷里的原文不进入聚合器。
@@ -3672,6 +3675,16 @@ func startIMDirectorySync(
 ) {
 	runner.Start(context.Background())
 	cleaner.RegisterWithName("IMDirectorySyncRunner", func() error {
+		runner.StopWithin(cleanupStepTimeout)
+		return nil
+	})
+}
+
+func startCloudConnectorScheduler(
+	runner service.CloudConnectorSchedulerTarget, cleaner interfaces.ResourceCleaner,
+) {
+	runner.Start(context.Background())
+	cleaner.RegisterWithName("CloudConnectorScheduler", func() error {
 		runner.StopWithin(cleanupStepTimeout)
 		return nil
 	})

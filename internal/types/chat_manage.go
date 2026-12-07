@@ -60,6 +60,7 @@ type PipelineRequest struct {
 	// Rewrite parameters
 	EnableRewrite        bool   `json:"enable_rewrite"`
 	EnableQueryExpansion bool   `json:"enable_query_expansion"`
+	EnableAgenticRAG     bool   `json:"enable_agentic_rag,omitempty"`
 	RewritePromptSystem  string `json:"rewrite_prompt_system"`
 	RewritePromptUser    string `json:"rewrite_prompt_user"`
 	// QueryUnderstandModelID, when set, overrides the chat model used for
@@ -231,6 +232,8 @@ type PipelineState struct {
 	UsedMemories UsedMemories `json:"-"`
 	// RerankDiagnostics records what the rerank stage did this turn.
 	RerankDiagnostics *RerankDiagnostics `json:"-"`
+	// AgenticRAGTrace holds structured subquery / corrective-hop metadata when Agentic RAG ran.
+	AgenticRAGTrace map[string]any `json:"-"`
 }
 
 // PipelineContext holds runtime context for the current pipeline execution.
@@ -345,6 +348,7 @@ func (c *ChatManage) Clone() *ChatManage {
 			CitationEnabled:          c.CitationEnabled,
 			EnableRewrite:            c.EnableRewrite,
 			EnableQueryExpansion:     c.EnableQueryExpansion,
+			EnableAgenticRAG:         c.EnableAgenticRAG,
 			RewritePromptSystem:      c.RewritePromptSystem,
 			RewritePromptUser:        c.RewritePromptUser,
 			QueryUnderstandModelID:   c.QueryUnderstandModelID,
@@ -379,6 +383,7 @@ func (c *ChatManage) Clone() *ChatManage {
 			ContextImageChunkIDs: slices.Clone(c.ContextImageChunkIDs),
 			Entity:               entity,
 			EntityKBIDs:          entityKBIDs,
+			AgenticRAGTrace:      maps.Clone(c.AgenticRAGTrace),
 		},
 	}
 }

@@ -248,6 +248,44 @@ func FuseSearchResultListsRRF(lists [][]*types.SearchResult, limit int) []*types
 	return out
 }
 
+// AgenticRAGTrace carries structured metadata when Agentic RAG decomposes compound sub-queries
+// or performs a 1-hop post-retrieval corrective follow-up search (Task 224 / P1-01③).
+type AgenticRAGTrace struct {
+	Enabled         bool     `json:"enabled"`
+	SubQueries      []string `json:"sub_queries"`
+	CorrectiveHop   bool     `json:"corrective_hop"`
+	CorrectiveQuery string   `json:"corrective_query"`
+}
+
+func (t AgenticRAGTrace) ToMap() map[string]any {
+	return map[string]any{
+		"enabled":          t.Enabled,
+		"sub_queries":      t.SubQueries,
+		"corrective_hop":   t.CorrectiveHop,
+		"corrective_query": t.CorrectiveQuery,
+	}
+}
+
+type agenticRAGTraceSinkKey struct{}
+
+// WithAgenticRAGTraceSink attaches a callback to ctx to observe structured Agentic RAG trace metadata.
+func WithAgenticRAGTraceSink(ctx context.Context, sink func(AgenticRAGTrace)) context.Context {
+	if ctx == nil || sink == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, agenticRAGTraceSinkKey{}, sink)
+}
+
+// EmitAgenticRAGTrace delivers trace metadata to any sink registered on ctx.
+func EmitAgenticRAGTrace(ctx context.Context, trace AgenticRAGTrace) {
+	if ctx == nil {
+		return
+	}
+	if sink, ok := ctx.Value(agenticRAGTraceSinkKey{}).(func(AgenticRAGTrace)); ok && sink != nil {
+		sink(trace)
+	}
+}
+
 // ExecuteCorrectiveSearch runs parallel decomposed sub-queries + at most 1 corrective follow-up hop
 // (`MaxAgenticCorrectiveHops == 1`), fusing all retrieved candidates via RRF.
 func ExecuteCorrectiveSearch(
@@ -257,9 +295,22 @@ func ExecuteCorrectiveSearch(
 	scoreFloor float64,
 	searchOne func(ctx context.Context, subQuery string) ([]*types.SearchResult, error),
 ) (results []*types.SearchResult, hopsUsed int, subQueries []string, err error) {
+	results, hopsUsed, subQueries, _, err = ExecuteCorrectiveSearchWithTrace(ctx, query, limit, scoreFloor, searchOne)
+	return results, hopsUsed, subQueries, err
+}
+
+// ExecuteCorrectiveSearchWithTrace runs ExecuteCorrectiveSearch and returns structured trace metadata
+// whenever compound sub-queries (>1) or a 1-hop corrective search ran.
+func ExecuteCorrectiveSearchWithTrace(
+	ctx context.Context,
+	query string,
+	limit int,
+	scoreFloor float64,
+	searchOne func(ctx context.Context, subQuery string) ([]*types.SearchResult, error),
+) (results []*types.SearchResult, hopsUsed int, subQueries []string, trace *AgenticRAGTrace, err error) {
 	subQueries = DecomposeCompoundQuery(query)
 	if len(subQueries) == 0 {
-		return nil, 0, nil, nil
+		return nil, 0, nil, nil, nil
 	}
 
 	lists := make([][]*types.SearchResult, len(subQueries))
@@ -288,10 +339,12 @@ func ExecuteCorrectiveSearch(
 		}
 	}
 	if !anyOK && firstErr != nil {
-		return nil, 0, subQueries, firstErr
+		return nil, 0, subQueries, nil, firstErr
 	}
 
 	fused := FuseSearchResultListsRRF(lists, limit)
+	didCorrectiveHop := false
+	correctiveQuery := ""
 
 	// Strictly at most `MaxAgenticCorrectiveHops` (1) corrective follow-up retrieval!
 	for hop := 0; hop < MaxAgenticCorrectiveHops; hop++ {
@@ -299,6 +352,8 @@ func ExecuteCorrectiveSearch(
 		if !needed || followup == "" || strings.EqualFold(followup, query) {
 			break
 		}
+		didCorrectiveHop = true
+		correctiveQuery = followup
 		hopRes, hopErr := searchOne(ctx, followup)
 		hopsUsed++
 		if hopErr == nil && len(hopRes) > 0 {
@@ -307,5 +362,15 @@ func ExecuteCorrectiveSearch(
 		}
 		break
 	}
-	return fused, hopsUsed, subQueries, nil
+
+	if len(subQueries) > 1 || didCorrectiveHop {
+		trace = &AgenticRAGTrace{
+			Enabled:         true,
+			SubQueries:      append([]string(nil), subQueries...),
+			CorrectiveHop:   didCorrectiveHop,
+			CorrectiveQuery: correctiveQuery,
+		}
+		EmitAgenticRAGTrace(ctx, *trace)
+	}
+	return fused, hopsUsed, subQueries, trace, nil
 }

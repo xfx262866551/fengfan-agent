@@ -450,6 +450,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 		// 任务209/A115：园区实时天气缓存代理与本人自助 3D 角色换装（含待入部新用户均可访问）。
 		if params.OfficeCollaborationHandler != nil {
 			v1.GET("/office/weather", params.OfficeCollaborationHandler.GetWeather)
+			v1.PUT("/office/focus", params.OfficeCollaborationHandler.UpdateMyFocus)
 			v1.PUT("/me/office-avatar", params.OfficeCollaborationHandler.UpdateMyAvatar)
 		}
 		RegisterKnowledgeBaseRoutesFull(v1, params.KBHandler, params.ExpiryPolicyHandler,
@@ -552,9 +553,16 @@ func NewRouter(params RouterParams) *gin.Engine {
 			connGrp := v1.Group("/cloud-connectors")
 			connGrp.GET("", rbacGuards.Viewer(), params.CloudConnectorHandler.ListConnectors)
 			connGrp.POST("", rbacGuards.Contributor(), params.CloudConnectorHandler.CreateConnector)
+			connGrp.PUT("/:id", rbacGuards.Contributor(), params.CloudConnectorHandler.UpdateConnector)
 			connGrp.DELETE("/:id", rbacGuards.Contributor(), params.CloudConnectorHandler.DeleteConnector)
 			connGrp.POST("/:id/sync", rbacGuards.Contributor(), params.CloudConnectorHandler.SyncConnector)
 
+			v1.GET(
+				"/knowledge-bases/:id/documents-acl",
+				rbacGuards.Viewer(),
+				rbacGuards.KBAccessRead("id"),
+				params.CloudConnectorHandler.ListDocumentACLRules,
+			)
 			docACLGrp := v1.Group("/knowledge-bases/:id/documents/:doc_id")
 			docACLGrp.GET("/acl", rbacGuards.OwnedKBOrAdmin(), rbacGuards.KBAccessWrite("id"), params.CloudConnectorHandler.GetDocumentACL)
 			docACLGrp.PUT("/acl", rbacGuards.OwnedKBOrAdmin(), rbacGuards.KBAccessWrite("id"), params.CloudConnectorHandler.UpsertDocumentACL)

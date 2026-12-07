@@ -290,21 +290,22 @@ func (s *OfficeKnockService) SendKnock(
 	}
 
 	item := &types.OfficeKnockItem{
-		ID:              uuid.NewString(),
-		CompanyTenantID: scope.CompanyTenantID,
-		SenderUserID:    caller.UserID,
-		SenderName:      senderName,
-		SenderDeptID:    caller.TenantID,
-		TargetUserID:    targetUserID,
-		Topic:           topic,
-		KnowledgeID:     resolvedDocID,
-		KnowledgeBaseID: resolvedKBID,
-		KnowledgeTitle:  resolvedDocName,
-		CanvasTitle:     sanitizeKnockLabel(req.CanvasTitle, officeKnockMaxTitleRunes),
-		SessionHint:     sanitizeKnockLabel(req.SessionHint, 64),
-		Status:          types.OfficeKnockStatusPending,
-		CreatedAt:       now.UTC().Format(time.RFC3339),
-		ExpiresAt:       now.Add(officeKnockTTL).UTC().Format(time.RFC3339),
+		ID:                 uuid.NewString(),
+		CompanyTenantID:    scope.CompanyTenantID,
+		SenderUserID:       caller.UserID,
+		SenderName:         senderName,
+		SenderDeptID:       caller.TenantID,
+		TargetUserID:       targetUserID,
+		Topic:              topic,
+		KnowledgeID:        resolvedDocID,
+		KnowledgeBaseID:    resolvedKBID,
+		KnowledgeTitle:     resolvedDocName,
+		CanvasTitle:        sanitizeKnockLabel(req.CanvasTitle, officeKnockMaxTitleRunes),
+		SessionHint:        sanitizeKnockLabel(req.SessionHint, 64),
+		RecipientFocusMode: s.presence != nil && s.presence.IsUserFocusing(targetUserID),
+		Status:             types.OfficeKnockStatusPending,
+		CreatedAt:          now.UTC().Format(time.RFC3339),
+		ExpiresAt:          now.Add(officeKnockTTL).UTC().Format(time.RFC3339),
 	}
 	s.upsertLocked(item)
 	cp := *item

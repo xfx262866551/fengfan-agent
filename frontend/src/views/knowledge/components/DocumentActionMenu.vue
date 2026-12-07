@@ -30,6 +30,8 @@ const emit = defineEmits<{
   (e: 'delete'): void;
   /** 任务156/A82：设置/清除文档有效期。 */
   (e: 'set-expiry'): void;
+  /** 任务224/A130：配置单文档受限访问权限（ACL）。 */
+  (e: 'set-acl'): void;
 }>();
 
 
@@ -111,6 +113,12 @@ const fileName = computed(() => props.item.file_name || props.item.title || prop
   <div v-if="canMutateKnowledge" class="doc-action-menu-item" @click.stop="emit('set-expiry')">
     <t-icon class="icon" name="calendar" />
     <span>{{ $t('knowledgeBase.expirySetTitle') }}</span>
+  </div>
+
+  <!-- 任务224/A130：单文档受限访问控制（ACL） -->
+  <div v-if="canMutateKnowledge" class="doc-action-menu-item" @click.stop="emit('set-acl')">
+    <t-icon class="icon" name="lock-on" />
+    <span>{{ $t('documentAcl.menuAction') }}</span>
   </div>
 
   <!-- 批量管理 -->

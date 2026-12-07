@@ -24,6 +24,7 @@ func TestTenantOptionalAPISurface(t *testing.T) {
 		{http.MethodGet, "/api/v1/tenants/departments", true},
 		{http.MethodPost, "/api/v1/tenants/join-requests", true},
 		{http.MethodGet, "/api/v1/tenants/join-requests/mine", true},
+		{http.MethodPut, "/api/v1/office/focus", true},
 		// 审批与管理端点不在放行清单：无部门用户拿不到，有部门的经正常角色解析
 		{http.MethodPost, "/api/v1/tenants/join-requests/x/review", false},
 		{http.MethodPut, "/api/v1/tenants/departments/3/status", false},

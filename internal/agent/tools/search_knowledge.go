@@ -395,6 +395,8 @@ func (t *SearchKnowledgeTool) Execute(ctx context.Context, args json.RawMessage)
 	}
 
 	// 任务218/A124：Rerank 后充分性自检（物理硬上限 `MaxAgenticCorrectiveHops == 1` 跳补搜）。
+	didCorrectiveHop := false
+	correctiveQuery := ""
 	if t.agenticRAGEnabled && mode != SearchModeKeyword && t.patternFilter == nil {
 		for hop := 0; hop < searchutil.MaxAgenticCorrectiveHops; hop++ {
 			plain := make([]*types.SearchResult, 0, len(ranked))
@@ -411,6 +413,8 @@ func (t *SearchKnowledgeTool) Execute(ctx context.Context, args json.RawMessage)
 			if !needed || followup == "" || strings.EqualFold(followup, query) {
 				break
 			}
+			didCorrectiveHop = true
+			correctiveQuery = followup
 			hopRows, _, _, _ := t.concurrentSearchByTargets(ctx, followup, mode,
 				kbModes, searchTargets, kbList, topK, vectorThreshold, keywordThreshold, kbTypeMap)
 			if len(hopRows) > 0 {
@@ -487,6 +491,17 @@ func (t *SearchKnowledgeTool) Execute(ctx context.Context, args json.RawMessage)
 	annotateModeFallback(result.Data, mode, kbModes)
 	if rerankRejected > 0 {
 		result.Data["rerank_rejected"] = rerankRejected
+	}
+	if t.agenticRAGEnabled && (len(subQueries) > 1 || didCorrectiveHop) {
+		if result.Data == nil {
+			result.Data = make(map[string]interface{})
+		}
+		result.Data["agentic_rag"] = map[string]any{
+			"enabled":          true,
+			"sub_queries":      append([]string(nil), subQueries...),
+			"corrective_hop":   didCorrectiveHop,
+			"corrective_query": correctiveQuery,
+		}
 	}
 	if len(final) == 0 {
 		result.Output = emptySearchStatement(query, result.Data, len(kbIDs))

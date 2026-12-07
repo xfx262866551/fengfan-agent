@@ -15,10 +15,11 @@ import { humanizeCron, relativeTime } from '@/utils/cronHumanize'
 import DataSourceEditorDialog from './DataSourceEditorDialog.vue'
 import DataSourceSyncLogs from './DataSourceSyncLogs.vue'
 import DataSourceTypeIcon from './DataSourceTypeIcon.vue'
+import CloudConnectorPanel from './CloudConnectorPanel.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useAssistantDataChange } from '@/utils/assistantDataChange'
 
-const props = defineProps<{ kbId: string }>()
+const props = defineProps<{ kbId: string; canWrite?: boolean }>()
 const emit = defineEmits<{ (e: 'count', value: number): void }>()
 const { t } = useI18n()
 const authStore = useAuthStore()
@@ -27,6 +28,17 @@ const authStore = useAuthStore()
 // 以及 sync/pause/resume/validate）都是 Admin+。低权限用户保留只读视图，
 // 增删改和触发同步全部隐藏，而不是按下去再撞 403。
 const canManageDataSource = computed(() => authStore.hasRole('admin'))
+const canManageCloudConnectors = computed(() => props.canWrite ?? canManageDataSource.value)
+const cloudConnectorCount = ref(0)
+
+function emitTotalCount() {
+  emit('count', dataSources.value.length + cloudConnectorCount.value)
+}
+
+function onCloudConnectorCount(count: number) {
+  cloudConnectorCount.value = count
+  emitTotalCount()
+}
 
 const dataSources = ref<DataSource[]>([])
 const loading = ref(false)
@@ -56,7 +68,7 @@ async function loadList(silent = false) {
   try {
     const res = await listDataSources(props.kbId)
     dataSources.value = res?.data || res || []
-    emit('count', dataSources.value.length)
+    emitTotalCount()
 
     const hasRunningSync = dataSources.value.some(ds => ds.latest_sync_log?.status === 'running')
     if (hasRunningSync) {
@@ -189,6 +201,13 @@ onBeforeUnmount(stopPolling)
 
 <template>
   <div class="ds-settings">
+    <CloudConnectorPanel
+      :kb-id="kbId"
+      :can-write="canManageCloudConnectors"
+      class="ds-cloud-connectors"
+      @count="onCloudConnectorCount"
+    />
+
     <div class="section-header">
       <h2>{{ t('datasource.title') }}</h2>
       <p class="section-description">{{ t('datasource.description') }}</p>
@@ -349,6 +368,10 @@ onBeforeUnmount(stopPolling)
 @import './datasource-surface.less';
 .ds-settings {
   width: 100%;
+}
+
+.ds-cloud-connectors {
+  margin-bottom: 24px;
 }
 
 .section-header {

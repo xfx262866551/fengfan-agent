@@ -45,6 +45,9 @@ func IsValidOfficePresenceStatus(s OfficePresenceStatus) bool {
 // OfficePresenceTopicMaxRunes 是脱敏主题摘要的最大长度（design D5 要求 ≤48 字）。
 const OfficePresenceTopicMaxRunes = 48
 
+// OfficeAIOutputSummaryMaxRunes 是 AI 工位最新产出脱敏摘要的最大长度（≤80 rune）。
+const OfficeAIOutputSummaryMaxRunes = 80
+
 // OfficeScreenBadgeMaxRunes 是显示器看板短标题的最大长度。
 const OfficeScreenBadgeMaxRunes = 12
 
@@ -83,6 +86,15 @@ type PresenceItem struct {
 	Since string `json:"since" extensions:"x-agent"`
 	// UpdatedAt 是最后刷新时间（RFC3339）。
 	UpdatedAt string `json:"updated_at" extensions:"x-agent"`
+	// 任务224/P1-12：专注勿扰开关、AI 工位真实进度百分比（0..100）与严格脱敏的最新阶段摘要（≤80 rune）。
+	FocusMode           bool   `json:"focus_mode,omitempty"`
+	ProgressPct         int    `json:"progress_pct,omitempty"`
+	LatestOutputSummary string `json:"latest_output_summary,omitempty"`
+}
+
+// OfficeFocusUpdateRequest 是 PUT /api/v1/office/focus（及 /tenants/:id/office/focus）请求体。
+type OfficeFocusUpdateRequest struct {
+	FocusMode *bool `json:"focus_mode"`
 }
 
 // OfficePresenceSnapshot 是 /presence 的响应体（白名单）。
@@ -95,6 +107,8 @@ type OfficePresenceSnapshot struct {
 	Scope string `json:"scope" extensions:"x-agent"`
 	// GeneratedAt 是快照生成时间（RFC3339）。
 	GeneratedAt string `json:"generated_at" extensions:"x-agent"`
+	// EventSeq 是单调递增态势事件序号，解决同一秒内多次敲门/应答/专注变更丢通知问题（任务224/P1-12）。
+	EventSeq uint64 `json:"event_seq" extensions:"x-agent"`
 	// TotalMembers / WorkingMembers 是左上角 HUD 计数。
 	TotalMembers   int `json:"total_members" extensions:"x-agent"`
 	WorkingMembers int `json:"working_members" extensions:"x-agent"`
@@ -183,6 +197,7 @@ type OfficeSSEMessage struct {
 	Scope          string              `json:"scope"`
 	ScopeTenantID  uint64              `json:"scope_tenant_id"`
 	GeneratedAt    string              `json:"generated_at"`
+	EventSeq       uint64              `json:"event_seq"`
 }
 
 // OfficePresenceEventKind 是聚合器收到的事件种类（内部用，不出网）。

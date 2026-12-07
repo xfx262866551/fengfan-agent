@@ -43,6 +43,70 @@ type cachedSpaces struct {
 // NewConnector creates a Confluence connector.
 func NewConnector() *Connector { return &Connector{newClient: newClient} }
 
+// NewConnectorWithHTTPClient creates a Confluence connector backed by a caller-supplied HTTP client.
+func NewConnectorWithHTTPClient(hc *http.Client, skipURLValidation bool) *Connector {
+	return &Connector{
+		newClient: func(cfg config) (*client, error) {
+			return newClientWithHTTP(cfg, hc, skipURLValidation)
+		},
+	}
+}
+
+// QueryPageRestrictedUsers queries Confluence read restrictions for a page best-effort.
+func (c *Connector) QueryPageRestrictedUsers(
+	ctx context.Context, ds *types.DataSourceConfig, pageID string,
+) ([]string, bool) {
+	if strings.TrimSpace(pageID) == "" {
+		return nil, false
+	}
+	cli, _, err := c.configured(ds)
+	if err != nil {
+		return nil, false
+	}
+	var resp struct {
+		User struct {
+			Results []struct {
+				Username  string `json:"username"`
+				AccountID string `json:"accountId"`
+			} `json:"results"`
+		} `json:"user"`
+		Restrictions *struct {
+			User struct {
+				Results []struct {
+					Username  string `json:"username"`
+					AccountID string `json:"accountId"`
+				} `json:"results"`
+			} `json:"user"`
+		} `json:"restrictions,omitempty"`
+	}
+	if err := cli.get(ctx, "/rest/api/content/"+pageID+"/restriction/byOperation/read", &resp); err != nil {
+		return nil, false
+	}
+	users := resp.User.Results
+	if len(users) == 0 && resp.Restrictions != nil {
+		users = resp.Restrictions.User.Results
+	}
+	if len(users) == 0 {
+		return nil, false
+	}
+	seen := make(map[string]struct{}, len(users))
+	out := make([]string, 0, len(users))
+	for _, u := range users {
+		id := strings.TrimSpace(u.AccountID)
+		if id == "" {
+			id = strings.TrimSpace(u.Username)
+		}
+		if id != "" {
+			key := "confluence:" + id
+			if _, ok := seen[key]; !ok {
+				seen[key] = struct{}{}
+				out = append(out, key)
+			}
+		}
+	}
+	return out, len(out) > 0
+}
+
 func (c *Connector) pickerSpaces(ctx context.Context, client *client, cfg config) ([]space, error) {
 	key := pickerSpaceCacheKey(cfg)
 	now := time.Now()

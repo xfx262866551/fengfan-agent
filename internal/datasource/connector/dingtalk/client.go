@@ -36,9 +36,12 @@ const (
 )
 
 type config struct {
-	ClientID     string `json:"client_id"`
-	ClientSecret string `json:"client_secret"`
-	OperatorID   string `json:"operator_id"`
+	ClientID          string `json:"client_id"`
+	ClientSecret      string `json:"client_secret"`
+	OperatorID        string `json:"operator_id"`
+	APIToken          string `json:"api_token,omitempty"`
+	BaseURL           string `json:"base_url,omitempty"`
+	SkipURLValidation bool   `json:"-"`
 }
 
 func parseConfig(dataSourceConfig *types.DataSourceConfig) (*config, error) {
@@ -59,13 +62,33 @@ func parseConfig(dataSourceConfig *types.DataSourceConfig) (*config, error) {
 	cfg.ClientID = strings.TrimSpace(cfg.ClientID)
 	cfg.ClientSecret = strings.TrimSpace(cfg.ClientSecret)
 	cfg.OperatorID = strings.TrimSpace(cfg.OperatorID)
+	cfg.APIToken = strings.TrimSpace(cfg.APIToken)
+	cfg.BaseURL = strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
+	if cfg.BaseURL == "" && dataSourceConfig.Settings != nil {
+		if bu, ok := dataSourceConfig.Settings["base_url"].(string); ok {
+			cfg.BaseURL = strings.TrimRight(strings.TrimSpace(bu), "/")
+		}
+	}
+	if dataSourceConfig.Settings != nil {
+		if skip, ok := dataSourceConfig.Settings["skip_url_validation"].(bool); ok && skip {
+			cfg.SkipURLValidation = true
+		}
+	}
+	if !cfg.SkipURLValidation && cfg.BaseURL != "" {
+		if err := datasource.ValidateConnectorBaseURL(cfg.BaseURL); err != nil {
+			return nil, err
+		}
+	}
 
-	switch {
-	case cfg.ClientID == "":
-		return nil, fmt.Errorf("%w: client_id is required", datasource.ErrInvalidCredentials)
-	case cfg.ClientSecret == "":
-		return nil, fmt.Errorf("%w: client_secret is required", datasource.ErrInvalidCredentials)
-	case cfg.OperatorID == "":
+	if cfg.APIToken == "" {
+		switch {
+		case cfg.ClientID == "":
+			return nil, fmt.Errorf("%w: client_id is required", datasource.ErrInvalidCredentials)
+		case cfg.ClientSecret == "":
+			return nil, fmt.Errorf("%w: client_secret is required", datasource.ErrInvalidCredentials)
+		}
+	}
+	if cfg.OperatorID == "" {
 		return nil, fmt.Errorf("%w: operator_id is required", datasource.ErrInvalidCredentials)
 	}
 	return &cfg, nil
@@ -207,15 +230,34 @@ type client struct {
 }
 
 func newClient(cfg *config) *client {
-	return &client{
-		baseURL:   apiBaseURL,
+	return newClientWithHTTP(cfg, nil)
+}
+
+func newClientWithHTTP(cfg *config, customHTTP *http.Client) *client {
+	base := apiBaseURL
+	if cfg.BaseURL != "" {
+		base = cfg.BaseURL
+	}
+	hc := customHTTP
+	fileHC := customHTTP
+	if hc == nil {
+		hc = datasource.NewConnectorHTTPClient(apiTimeout)
+		fileHC = datasource.NewConnectorHTTPClient(downloadTimeout)
+	}
+	c := &client{
+		baseURL:   base,
 		operator:  cfg.OperatorID,
 		appKey:    cfg.ClientID,
 		appSecret: cfg.ClientSecret,
-		http:      datasource.NewConnectorHTTPClient(apiTimeout),
-		fileHTTP:  datasource.NewConnectorHTTPClient(downloadTimeout),
+		http:      hc,
+		fileHTTP:  fileHC,
 		sleep:     sleepContext,
 	}
+	if cfg.APIToken != "" {
+		c.token = cfg.APIToken
+		c.tokenExpiry = time.Now().Add(24 * time.Hour)
+	}
+	return c
 }
 
 // transferHTTP returns the client used for byte transfers.

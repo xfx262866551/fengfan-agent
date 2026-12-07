@@ -1,7 +1,9 @@
 package service
 
 import (
+	"context"
 	"database/sql"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/agent/approval"
 	"github.com/Tencent/WeKnora/internal/agent/operations"
@@ -20,6 +22,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/sandbox"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 )
 
@@ -160,8 +163,16 @@ type DocWorkflowWiringTarget interface {
 	WithOfficePresence(r OfficePresenceReporter)
 }
 
+// CloudConnectorSchedulerTarget 为云连接器后台周期同步器提供命名 dig 类型键（零匿名接口断言）。
+type CloudConnectorSchedulerTarget interface {
+	Start(ctx context.Context)
+	StopWithin(timeout time.Duration)
+}
+
 var (
 	_ ModelBudgetTarget             = (*modelService)(nil)
+	_ CloudConnectorSchedulerTarget = (*CloudConnectorScheduler)(nil)
+	_ CloudConnectorScheduledSyncer = (*CloudConnectorService)(nil)
 	_ ModelPricingTarget            = (*modelService)(nil)
 	_ SessionBudgetTarget           = (*sessionService)(nil)
 	_ SessionWorkspaceCleanerTarget = (*sessionService)(nil)
@@ -413,4 +424,14 @@ func NewDocumentWorkflowServiceForContainer(
 ) (DocumentWorkflowService, DocWorkflowWiringTarget) {
 	svc := newDocumentWorkflowService(repo, models, audit, tenants)
 	return svc, svc
+}
+
+// NewCloudConnectorSchedulerForContainer 构造云连接器周期增量同步调度器并同步暴露命名生命周期接口。
+func NewCloudConnectorSchedulerForContainer(
+	repo *repository.CloudConnectorRepository,
+	svc *CloudConnectorService,
+	redisClient *redis.Client,
+) (*CloudConnectorScheduler, CloudConnectorSchedulerTarget) {
+	sched := NewCloudConnectorScheduler(repo, svc, redisClient)
+	return sched, sched
 }

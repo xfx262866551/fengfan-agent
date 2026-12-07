@@ -348,6 +348,116 @@
         </div>
       </section>
 
+      <!-- Section 5 — 安全治理策略（任务224/A130：Admin+ 可配置角色门槛、部门白名单、RPM 限流与 Schema 指纹锁定） -->
+      <section v-if="isAdminUser && !currentService?.is_builtin" class="setting-drawer__section mcp-settings-group">
+        <div class="section-title-block">
+          <h4 class="setting-drawer__section-title">{{ t('mcpGovernance.sectionTitle') }}</h4>
+          <p class="form-desc">{{ t('mcpGovernance.sectionDesc') }}</p>
+        </div>
+
+        <div class="form-item">
+          <label class="form-label">{{ t('mcpGovernance.minRoleLabel') }}</label>
+          <t-select
+            v-model="governanceForm.min_role"
+            :options="governanceRoleOptions"
+            @change="governanceDirty = true"
+          />
+          <p class="form-desc">{{ t('mcpGovernance.minRoleHint') }}</p>
+        </div>
+
+        <div class="form-item">
+          <label class="form-label">{{ t('mcpGovernance.allowedDeptsLabel') }}</label>
+          <t-select
+            v-model="governanceForm.allowed_dept_ids"
+            multiple
+            filterable
+            clearable
+            :placeholder="t('mcpGovernance.allowedDeptsPlaceholder')"
+            @change="governanceDirty = true"
+          >
+            <t-option
+              v-for="dept in governanceDepartments"
+              :key="dept.id"
+              :value="dept.id"
+              :label="dept.name"
+            />
+          </t-select>
+          <p class="form-desc">{{ t('mcpGovernance.allowedDeptsHint') }}</p>
+        </div>
+
+        <div class="form-item">
+          <label class="form-label">{{ t('mcpGovernance.maxRpmLabel') }}</label>
+          <t-input-number
+            v-model="governanceForm.max_rpm"
+            :min="0"
+            :max="100000"
+            :step="10"
+            theme="normal"
+            @change="governanceDirty = true"
+          />
+          <p class="form-desc">{{ t('mcpGovernance.maxRpmHint') }}</p>
+        </div>
+
+        <div class="form-item">
+          <label class="form-label">{{ t('mcpGovernance.pinSchemasLabel') }}</label>
+          <div class="vision-toggle">
+            <t-switch
+              v-model="governanceForm.pin_tool_schemas"
+              @change="governanceDirty = true"
+            />
+            <span class="form-desc form-desc--inline">{{ t('mcpGovernance.pinSchemasDesc') }}</span>
+          </div>
+        </div>
+
+        <div class="mcp-governance-pin-bar">
+          <div class="mcp-governance-pin-meta">
+            <template v-if="pinnedSchemaHashShort">
+              <t-tag size="small" theme="success" variant="light" :title="governanceForm.pinned_schema_hash">
+                {{ t('mcpGovernance.pinnedBadge', { hash: pinnedSchemaHashShort }) }}
+              </t-tag>
+              <span v-if="pinnedAtDisplay" class="mcp-governance-pin-time">
+                {{ t('mcpGovernance.pinnedAtLabel', { time: pinnedAtDisplay }) }}
+              </span>
+            </template>
+            <t-tag v-else size="small" theme="default" variant="light">
+              {{ t('mcpGovernance.unpinnedBadge') }}
+            </t-tag>
+            <t-tag
+              v-if="governanceForm.pin_tool_schemas && currentService?.catalog?.stale"
+              size="small"
+              theme="warning"
+              variant="light"
+            >
+              {{ t('mcpGovernance.driftCheckHint') }}
+            </t-tag>
+          </div>
+
+          <div class="mcp-governance-pin-actions">
+            <t-button
+              size="small"
+              variant="outline"
+              theme="primary"
+              :loading="pinningSchemas"
+              :disabled="submitting || savingGovernance"
+              @click="handlePinSchemas"
+            >
+              <template #icon><t-icon name="lock-on" /></template>
+              {{ t('mcpGovernance.pinNowBtn') }}
+            </t-button>
+            <t-button
+              v-if="currentService?.id"
+              size="small"
+              theme="primary"
+              :loading="savingGovernance"
+              :disabled="submitting || pinningSchemas"
+              @click="handleSaveGovernance"
+            >
+              {{ t('mcpGovernance.saveGovernanceBtn') }}
+            </t-button>
+          </div>
+        </div>
+      </section>
+
       </div>
       <template v-if="step === 1">
         <section class="setting-drawer__section mcp-settings-group">
@@ -395,11 +505,16 @@ import {
   getMCPOAuthAuthorizationStatus,
   getMCPOAuthStatus,
   revokeMCPOAuthToken,
+  updateMCPGovernance,
+  pinMCPServiceSchemas,
   MCP_OAUTH_CALLBACK_PATH,
   type MCPService,
+  type MCPGovernanceConfig,
   type McpCredentialField,
   type MCPOAuthTokenState,
 } from '@/api/mcp-service'
+import { useAuthStore } from '@/stores/auth'
+import { listDepartments, type Department } from '@/api/organization/departments'
 import SettingDrawer from '@/components/settings/SettingDrawer.vue'
 import McpMetadataPanel from './McpMetadataPanel.vue'
 import CredentialResource, {
@@ -435,6 +550,140 @@ let usageGeneration = 0
 const formRef = ref<FormInstanceFunctions>()
 const submitting = ref(false)
 const { t, locale } = useI18n()
+const authStore = typeof useAuthStore === 'function' ? useAuthStore() : null
+const isAdminUser = computed(() => (authStore && typeof authStore.hasRole === 'function' ? authStore.hasRole('admin') : true))
+
+const governanceDepartments = ref<Department[]>([])
+const governanceDirty = ref(false)
+const savingGovernance = ref(false)
+const pinningSchemas = ref(false)
+const governanceForm = ref<{
+  min_role: string
+  allowed_dept_ids: number[]
+  max_rpm: number
+  pin_tool_schemas: boolean
+  pinned_schema_hash: string
+  pinned_at: string
+}>({
+  min_role: '',
+  allowed_dept_ids: [],
+  max_rpm: 0,
+  pin_tool_schemas: false,
+  pinned_schema_hash: '',
+  pinned_at: '',
+})
+
+const governanceRoleOptions = computed(() => [
+  { value: '', label: t('mcpGovernance.roles.unlimited') },
+  { value: 'viewer', label: t('mcpGovernance.roles.viewer') },
+  { value: 'contributor', label: t('mcpGovernance.roles.contributor') },
+  { value: 'admin', label: t('mcpGovernance.roles.admin') },
+  { value: 'owner', label: t('mcpGovernance.roles.owner') },
+])
+
+const pinnedSchemaHashShort = computed(() => {
+  const raw = (governanceForm.value.pinned_schema_hash || '').trim()
+  return raw ? raw.slice(0, 12) : ''
+})
+
+const pinnedAtDisplay = computed(() => {
+  const raw = governanceForm.value.pinned_at
+  if (!raw) return ''
+  const d = new Date(raw)
+  return Number.isNaN(d.getTime()) ? raw : d.toLocaleString()
+})
+
+function syncGovernanceFromService(svc?: MCPService | null) {
+  const cfg = svc?.governance_config
+  governanceForm.value = {
+    min_role: cfg?.min_role || '',
+    allowed_dept_ids: Array.isArray(cfg?.allowed_dept_ids)
+      ? cfg!.allowed_dept_ids.map((n) => Number(n)).filter((n) => Number.isFinite(n) && n > 0)
+      : [],
+    max_rpm: typeof cfg?.max_rpm === 'number' && cfg.max_rpm >= 0 ? cfg.max_rpm : 0,
+    pin_tool_schemas: Boolean(cfg?.pin_tool_schemas),
+    pinned_schema_hash: cfg?.pinned_schema_hash || '',
+    pinned_at: cfg?.pinned_at || '',
+  }
+  governanceDirty.value = false
+}
+
+async function loadGovernanceDepartments() {
+  if (!isAdminUser.value || typeof listDepartments !== 'function') return
+  try {
+    const deptResp = await listDepartments()
+    const raw =
+      deptResp?.data?.departments ??
+      deptResp?.departments ??
+      (Array.isArray(deptResp?.data) ? deptResp.data : Array.isArray(deptResp) ? deptResp : [])
+    governanceDepartments.value = Array.isArray(raw) ? raw : []
+  } catch {
+    // non-fatal when workspace has no multi-department tree
+  }
+}
+
+function buildGovernancePayload(): Partial<MCPGovernanceConfig> {
+  return {
+    min_role: governanceForm.value.min_role || '',
+    allowed_dept_ids: governanceForm.value.allowed_dept_ids
+      .map((n) => Number(n))
+      .filter((n) => Number.isFinite(n) && n > 0),
+    max_rpm: Math.max(0, Math.min(100000, Math.trunc(Number(governanceForm.value.max_rpm) || 0))),
+    pin_tool_schemas: Boolean(governanceForm.value.pin_tool_schemas),
+  }
+}
+
+async function handleSaveGovernance() {
+  if (savingGovernance.value || submitting.value) return
+  let targetId = currentService.value?.id
+  if (!targetId) {
+    const saved = await saveConnection()
+    targetId = saved?.id
+  }
+  if (!targetId || typeof updateMCPGovernance !== 'function') return
+  savingGovernance.value = true
+  try {
+    const updated = await updateMCPGovernance(targetId, buildGovernancePayload())
+    if (updated && typeof updated === 'object') {
+      savedService.value = updated
+      syncGovernanceFromService(updated)
+    }
+    MessagePlugin.success(t('mcpGovernance.saveSuccess') as string)
+  } catch (err: any) {
+    MessagePlugin.error((err?.message || t('mcpGovernance.saveFailed')) as string)
+  } finally {
+    savingGovernance.value = false
+  }
+}
+
+async function handlePinSchemas() {
+  if (pinningSchemas.value || submitting.value) return
+  let targetId = currentService.value?.id
+  if (!targetId) {
+    const saved = await saveConnection()
+    targetId = saved?.id
+  }
+  if (!targetId || typeof pinMCPServiceSchemas !== 'function') return
+  pinningSchemas.value = true
+  try {
+    if (governanceDirty.value && typeof updateMCPGovernance === 'function') {
+      await updateMCPGovernance(targetId, {
+        ...buildGovernancePayload(),
+        pin_tool_schemas: true,
+      })
+    }
+    const updated = await pinMCPServiceSchemas(targetId)
+    if (updated && typeof updated === 'object') {
+      savedService.value = updated
+      syncGovernanceFromService(updated)
+    }
+    MessagePlugin.success(t('mcpGovernance.pinSuccess') as string)
+  } catch (err: any) {
+    MessagePlugin.error((err?.message || t('mcpGovernance.pinFailed')) as string)
+  } finally {
+    pinningSchemas.value = false
+  }
+}
 const codeImportPlaceholder = `{
   "mcpServers": {
     "my-server": {
@@ -952,9 +1201,13 @@ watch(
       }
       oauthAuthorized.value = false
       oauthTokenState.value = 'reauth_required'
+      syncGovernanceFromService(service)
+      void loadGovernanceDepartments()
       refreshOAuthStatus()
     } else {
       resetForm()
+      syncGovernanceFromService(null)
+      void loadGovernanceDepartments()
     }
   },
   { immediate: true },
@@ -1020,9 +1273,14 @@ async function saveConnection(): Promise<MCPService | null> {
   try {
     const id = currentService.value?.id
     const saved = id ? await updateMCPService(id, buildPayload(false)) : await createMCPService(buildPayload(true))
-    savedService.value = saved
-    emit('created', saved)
-    return saved
+    let latestSaved = saved
+    if (saved?.id && governanceDirty.value && typeof updateMCPGovernance === 'function') {
+      latestSaved = await updateMCPGovernance(saved.id, buildGovernancePayload())
+      syncGovernanceFromService(latestSaved)
+    }
+    savedService.value = latestSaved
+    emit('created', latestSaved)
+    return latestSaved
   } catch (error) {
     MessagePlugin.error(t('mcpServiceDialog.toasts.updateFailed'))
     return null
@@ -1303,6 +1561,36 @@ const handleClose = () => {
 }
 
 .oauth-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mcp-governance-pin-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: var(--app-radius-md);
+  background: var(--td-bg-color-secondarycontainer);
+}
+
+.mcp-governance-pin-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mcp-governance-pin-time {
+  font-size: var(--app-text-xs);
+  color: var(--td-text-color-secondary);
+}
+
+.mcp-governance-pin-actions {
   display: flex;
   align-items: center;
   gap: 8px;

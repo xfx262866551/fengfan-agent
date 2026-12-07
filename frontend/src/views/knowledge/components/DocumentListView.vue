@@ -32,6 +32,8 @@ interface KnowledgeItem {
   channel?: string;
   /** 任务156/A82：文档有效期；null/缺省 = 永不过期。 */
   expires_at?: string | null;
+  /** 任务224/A130：单文档 ACL 模式（inherit | restricted）。 */
+  acl_mode?: string;
   isMore?: boolean;
   stalled_minutes?: number;
   stall_state?: string;
@@ -45,6 +47,7 @@ const props = defineProps<{
   canDownload: boolean;
   canMutateKnowledge: boolean;
   traceVisibleIds: Record<string, boolean>;
+  restrictedDocIds?: Set<string>;
   loading?: boolean;
   /** Every folder of the knowledge base, for the "move to folder" picker. */
   folderOptions?: FolderOption[];
@@ -73,7 +76,7 @@ const emit = defineEmits<{
   (e: 'open', item: KnowledgeItem): void;
   (e: 'toggle-row', id: string, checked: boolean, shiftKey: boolean): void;
   (e: 'toggle-all', checked: boolean): void;
-  (e: 'action', action: 'download' | 'edit' | 'reparse' | 'cancel-parse' | 'move' | 'move-folder' | 'delete' | 'view-trace' | 'batch-manage' | 'set-expiry', item: KnowledgeItem): void;
+  (e: 'action', action: 'download' | 'edit' | 'reparse' | 'cancel-parse' | 'move' | 'move-folder' | 'delete' | 'view-trace' | 'batch-manage' | 'set-expiry' | 'set-acl', item: KnowledgeItem): void;
   (e: 'probe-trace', item: KnowledgeItem): void;
   (e: 'tags-changed', payload?: { deletedTagId?: string }): void;
   (e: 'open-folder', path: string): void;
@@ -287,7 +290,10 @@ const onFolderPicked = (item: KnowledgeItem, path: string) => {
   emit('move-to-folder', item, path);
 };
 
-const handleAction = (action: 'download' | 'edit' | 'reparse' | 'cancel-parse' | 'move' | 'move-folder' | 'delete' | 'view-trace' | 'batch-manage' | 'set-expiry', item: KnowledgeItem) => {
+const isRestrictedDoc = (item: KnowledgeItem): boolean =>
+  item.acl_mode === 'restricted' || Boolean(props.restrictedDocIds?.has(item.id));
+
+const handleAction = (action: 'download' | 'edit' | 'reparse' | 'cancel-parse' | 'move' | 'move-folder' | 'delete' | 'view-trace' | 'batch-manage' | 'set-expiry' | 'set-acl', item: KnowledgeItem) => {
   // The folder picker opens inside this same popup, so keep the menu open.
   if (action === 'move-folder') {
     folderPickerItemId.value = item.id;
@@ -364,6 +370,14 @@ const handleAction = (action: 'download' | 'edit' | 'reparse' | 'cancel-parse' |
             <div class="row-title-line">
               <button type="button" class="row-file-name" :title="item.description ? `${item.file_name}\n${item.description}` : item.file_name"
                 @click.stop="emit('open', item)">{{ item.file_name }}</button>
+              <span
+                v-if="isRestrictedDoc(item)"
+                class="row-acl-restricted-badge"
+                :title="t('documentAcl.restrictedHint')"
+              >
+                <t-icon name="lock-on" size="12px" />
+                <span>{{ t('documentAcl.restrictedBadge') }}</span>
+              </span>
             </div>
             <span class="row-file-meta">
               <span class="row-source"><t-icon :name="getSourceInfo(item).icon" />{{ getSourceInfo(item).label }}</span>
@@ -464,6 +478,7 @@ const handleAction = (action: 'download' | 'edit' | 'reparse' | 'cancel-parse' |
                   @move-folder="handleAction('move-folder', item)"
                   @batch-manage="handleAction('batch-manage', item)"
                   @set-expiry="handleAction('set-expiry', item)"
+                  @set-acl="handleAction('set-acl', item)"
                   @delete="handleAction('delete', item)"
                 />
               </div>
@@ -783,6 +798,27 @@ const handleAction = (action: 'download' | 'edit' | 'reparse' | 'cancel-parse' |
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.row-title-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.row-acl-restricted-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: var(--app-radius-pill);
+  background: var(--td-warning-color-1);
+  color: var(--td-warning-color-7);
+  font-size: var(--app-text-2xs);
+  font-weight: 500;
+  line-height: 16px;
 }
 
 .row-file-name {

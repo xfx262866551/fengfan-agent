@@ -245,6 +245,7 @@ export const useOfficeCollaborationStore = defineStore('officeCollaboration', ()
         scope_tenant_id: frame.scope_tenant_id ?? 0,
         scope: frame.scope ?? 'self',
         generated_at: generatedAt,
+        ...(typeof frame.event_seq === 'number' ? { event_seq: frame.event_seq } : {}),
         total_members: frame.total_members ?? initialItems.length,
         working_members:
           frame.working_members ??
@@ -292,6 +293,7 @@ export const useOfficeCollaborationStore = defineStore('officeCollaboration', ()
       total_members: frame.total_members ?? (hasItems ? nextItems.length : base.total_members),
       working_members: frame.working_members ?? (hasItems ? working : base.working_members),
       generated_at: generatedAt,
+      ...(typeof frame.event_seq === 'number' ? { event_seq: frame.event_seq } : {}),
       ...(Object.prototype.hasOwnProperty.call(frame, 'departments')
         ? { departments: frame.departments }
         : {}),

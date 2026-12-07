@@ -12,6 +12,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 )
@@ -123,6 +124,7 @@ type presenceClusterMessage struct {
 	EventKind  types.OfficePresenceEventKind `json:"event_kind,omitempty"`
 	TopicLabel string                        `json:"topic_label,omitempty"`
 	Outcome    string                        `json:"outcome,omitempty"`
+	FocusMode  bool                          `json:"focus_mode,omitempty"`
 	OrgVersion uint64                        `json:"org_version,omitempty"`
 	AtUnixNano int64                         `json:"at_ns,omitempty"`
 }
@@ -142,24 +144,28 @@ type TeamPresenceAggregator struct {
 	// stateSeq 单调递增，任何工作态/在线活跃度/订阅/通知变更时推进，供快照合并缓存精准失效。
 	stateSeq atomic.Uint64
 	// lastSeen 记录人类员工最近活跃请求时间；每用户 60s 最多写一次。
-	lastSeen   map[string]time.Time
-	seq        uint64
-	instanceID string
-	redis      *redis.Client
-	bridgeOnce sync.Once
+	lastSeen    map[string]time.Time
+	focusByUser map[string]bool
+	seq         uint64
+	instanceID  string
+	redis       *redis.Client
+	bridgeOnce  sync.Once
 }
 
 // NewTeamPresenceAggregatorForContainer 构造聚合器（容器用；无外部依赖）。
 func NewTeamPresenceAggregatorForContainer() *TeamPresenceAggregator {
-	return &TeamPresenceAggregator{
+	a := &TeamPresenceAggregator{
 		entries:         make(map[string]*presenceEntry),
 		timelines:       make(map[string][]*presenceTimelineEvent),
 		subscribers:     make(map[*PresenceSubscriber]struct{}),
 		subscriberCount: make(map[string]int),
 		lastSeen:        make(map[string]time.Time),
+		focusByUser:     make(map[string]bool),
 		now:             time.Now,
 		instanceID:      uuid.NewString(),
 	}
+	a.stateSeq.Store(1)
+	return a
 }
 
 // SetRedisClient 注入可选 Redis 客户端以启用多副本实时态势同步（Lite 模式下 nil 无损退化为单机）。
@@ -301,6 +307,24 @@ func (a *TeamPresenceAggregator) applyClusterMessage(payload string) {
 	case "notify":
 		a.stateSeq.Add(1)
 		a.fanout()
+	case "focus":
+		if msg.UserID != "" {
+			a.mu.Lock()
+			if a.focusByUser == nil {
+				a.focusByUser = make(map[string]bool)
+			}
+			if msg.FocusMode {
+				a.focusByUser[msg.UserID] = true
+			} else {
+				delete(a.focusByUser, msg.UserID)
+			}
+			if msg.TenantID != 0 {
+				a.lastSeen[presenceKey(msg.TenantID, msg.UserID)] = at
+			}
+			a.mu.Unlock()
+			a.stateSeq.Add(1)
+			a.fanout()
+		}
 	}
 }
 
@@ -415,6 +439,77 @@ func (a *TeamPresenceAggregator) appendTimelineLocked(
 //   - 命中「密级」类词时整体替换为固定占位，不保留任何片段。
 //
 // 注意这里**不**做「保留前 N 字」式的部分脱敏——半句话同样可能泄露。
+// SanitizePresenceTopic 把原始主题脱敏成可出网的摘要（≤48 rune）。
+func SanitizePresenceTopic(raw string) string {
+	return sanitizePresenceTopic(raw)
+}
+
+// SanitizeAIOutputSummary 对 AI 工位最新步骤/产出摘要执行双重脱敏：
+//  1. ApplyAgentOutputGuardrail 拦截/打码手机号、身份证、银行卡、密钥等敏感实体；
+//  2. 剥离引号包裹的原始提问/引用片段、密级敏感词以及个人库名/复合标识符（MyPrivateVault、snake_case、kebab-case）；
+//  3. 按 UTF-8 rune 截断至 ≤80 字符。
+func SanitizeAIOutputSummary(
+	ctx context.Context, settings interfaces.SystemSettingService, raw string,
+) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	guarded, _ := ApplyAgentOutputGuardrail(ctx, settings, nil, trimmed, "", "")
+	cleaned := strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\r' || r == '\t' {
+			return ' '
+		}
+		if r < 0x20 {
+			return -1
+		}
+		return r
+	}, guarded)
+	cleaned = strings.Join(strings.Fields(cleaned), " ")
+	for _, pair := range [][2]string{{"“", "”"}, {"\"", "\""}, {"「", "」"}, {"『", "』"}} {
+		for {
+			i := strings.Index(cleaned, pair[0])
+			if i < 0 {
+				break
+			}
+			rest := cleaned[i+len(pair[0]):]
+			j := strings.Index(rest, pair[1])
+			if j < 0 {
+				break
+			}
+			cleaned = strings.TrimSpace(cleaned[:i] + " " + rest[j+len(pair[1]):])
+		}
+	}
+	cleaned = strings.Join(strings.Fields(cleaned), " ")
+	if cleaned == "" {
+		return ""
+	}
+	if containsSensitiveTopicWord(cleaned) {
+		return "涉密内容（已脱敏）"
+	}
+	if looksLikeIdentifier(cleaned) {
+		return "涉密内容（已脱敏）"
+	}
+	tokens := strings.Fields(cleaned)
+	if len(tokens) > 1 {
+		kept := make([]string, 0, len(tokens))
+		for _, tok := range tokens {
+			// Preserve guardrail redaction placeholders such as [REDACTED] / 138****5678, redact identifier tokens.
+			if strings.Contains(tok, "****") || strings.HasPrefix(tok, "[") {
+				kept = append(kept, tok)
+				continue
+			}
+			if looksLikeIdentifier(tok) {
+				kept = append(kept, "[已脱敏]")
+				continue
+			}
+			kept = append(kept, tok)
+		}
+		cleaned = strings.Join(kept, " ")
+	}
+	return truncatePresenceRunes(cleaned, types.OfficeAIOutputSummaryMaxRunes)
+}
+
 func sanitizePresenceTopic(raw string) string {
 	topic := strings.TrimSpace(raw)
 	if topic == "" {
@@ -570,6 +665,12 @@ func (a *TeamPresenceAggregator) snapshotLocked(
 	if status == types.OfficeStatusIdle {
 		item.ScreenBadge = types.OfficeBadgeFor(types.OfficeStatusIdle)
 	}
+	if a.focusByUser != nil && a.focusByUser[userID] {
+		item.FocusMode = true
+		if status == types.OfficeStatusIdle {
+			item.ScreenBadge = "专注勿扰"
+		}
+	}
 	return item
 }
 
@@ -706,6 +807,50 @@ func (a *TeamPresenceAggregator) SubscriberCount(tenantID uint64, userID string)
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	return a.subscriberCount[presenceKey(tenantID, userID)]
+}
+
+// SetFocusMode 更新指定员工的专注勿扰状态并触发单调序号递增与多实例广播（任务224/P1-12）。
+func (a *TeamPresenceAggregator) SetFocusMode(tenantID uint64, userID string, focus bool) {
+	if a == nil || strings.TrimSpace(userID) == "" {
+		return
+	}
+	uid := strings.TrimSpace(userID)
+	now := a.now()
+	a.mu.Lock()
+	if a.focusByUser == nil {
+		a.focusByUser = make(map[string]bool)
+	}
+	if focus {
+		a.focusByUser[uid] = true
+	} else {
+		delete(a.focusByUser, uid)
+	}
+	if tenantID != 0 {
+		if a.lastSeen == nil {
+			a.lastSeen = make(map[string]time.Time)
+		}
+		a.lastSeen[presenceKey(tenantID, uid)] = now
+	}
+	a.mu.Unlock()
+	a.stateSeq.Add(1)
+	a.fanout()
+	a.publishCluster(presenceClusterMessage{
+		Kind:       "focus",
+		TenantID:   tenantID,
+		UserID:     uid,
+		FocusMode:  focus,
+		AtUnixNano: now.UnixNano(),
+	})
+}
+
+// IsUserFocusing 返回员工当前是否处于专注勿扰模式。
+func (a *TeamPresenceAggregator) IsUserFocusing(userID string) bool {
+	if a == nil || strings.TrimSpace(userID) == "" {
+		return false
+	}
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.focusByUser != nil && a.focusByUser[strings.TrimSpace(userID)]
 }
 
 // NotifyChanged 让外部（如指令服务）显式触发一次 SSE 刷新。

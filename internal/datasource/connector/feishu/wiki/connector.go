@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -20,12 +21,36 @@ import (
 // the same code, for Lark: the two clouds expose an identical wiki/docx/drive
 // API surface. A core.Region picks the cloud — see region.go.
 type Connector struct {
-	region core.Region
+	region            core.Region
+	httpClient        *http.Client
+	skipURLValidation bool
 }
 
 // NewConnector creates a connector for the given region (RegionFeishu or RegionLark).
 func NewConnector(region core.Region) *Connector {
 	return &Connector{region: region}
+}
+
+// WithHTTPClient injects a custom SSRF-safe (or test) HTTP client into all Feishu Wiki calls.
+func (c *Connector) WithHTTPClient(hc *http.Client, skipURLValidation bool) *Connector {
+	c.httpClient = hc
+	c.skipURLValidation = skipURLValidation
+	return c
+}
+
+func (c *Connector) buildClient(config *types.DataSourceConfig) (*core.Client, *core.Config, error) {
+	if c.skipURLValidation && config != nil {
+		if config.Settings == nil {
+			config.Settings = map[string]interface{}{}
+		}
+		config.Settings["skip_url_validation"] = true
+	}
+	feishuConfig, err := core.ParseFeishuConfig(config, c.region)
+	if err != nil {
+		return nil, nil, err
+	}
+	feishuConfig.HTTPClient = c.httpClient
+	return core.NewClient(feishuConfig), feishuConfig, nil
 }
 
 // Feishu supports resumable streaming sync; the service prefers FetchStream over
@@ -65,12 +90,10 @@ func (c *Connector) Validate(ctx context.Context, config *types.DataSourceConfig
 func (c *Connector) ListResources(
 	ctx context.Context, config *types.DataSourceConfig, parentID string,
 ) ([]types.Resource, error) {
-	feishuConfig, err := core.ParseFeishuConfig(config, c.region)
+	client, _, err := c.buildClient(config)
 	if err != nil {
 		return nil, err
 	}
-
-	client := core.NewClient(feishuConfig)
 
 	if parentID == "" {
 		spaces, err := client.ListWikiSpaces(ctx)
@@ -208,11 +231,10 @@ func (c *Connector) FetchStream(
 	ctx context.Context, config *types.DataSourceConfig,
 	cursor *types.SyncCursor, h datasource.StreamHandler,
 ) (*types.SyncCursor, error) {
-	feishuConfig, err := core.ParseFeishuConfig(config, c.region)
+	client, feishuConfig, err := c.buildClient(config)
 	if err != nil {
 		return nil, err
 	}
-	client := core.NewClient(feishuConfig)
 	ops := &wikiOps{region: c.region, parseMode: feishuConfig.ParseMode}
 	if len(config.ResourceIDs) == 0 {
 		return nil, errors.New(ops.EmptyResourceIDsError())
@@ -225,11 +247,10 @@ func (c *Connector) FetchFullStream(
 	ctx context.Context, config *types.DataSourceConfig,
 	cursor *types.SyncCursor, h datasource.StreamHandler,
 ) (*types.SyncCursor, error) {
-	feishuConfig, err := core.ParseFeishuConfig(config, c.region)
+	client, feishuConfig, err := c.buildClient(config)
 	if err != nil {
 		return nil, err
 	}
-	client := core.NewClient(feishuConfig)
 	ops := &wikiOps{region: c.region, parseMode: feishuConfig.ParseMode}
 	if len(config.ResourceIDs) == 0 {
 		return nil, errors.New(ops.EmptyResourceIDsError())

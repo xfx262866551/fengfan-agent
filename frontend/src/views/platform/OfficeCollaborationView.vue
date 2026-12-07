@@ -79,9 +79,9 @@
       </div>
 
       <div class="office-topbar__actions">
-        <!-- 任务220/A126：收到的待响应敲门轻会话顶栏提醒胶囊 -->
+        <!-- 任务220/A126：收到的待响应敲门轻会话顶栏提醒胶囊（专注免扰开启时不自动打断） -->
         <div
-          v-if="knockInbox.length > 0 && !isUnassigned"
+          v-if="knockInbox.length > 0 && !isUnassigned && !myFocusMode"
           class="office-knock-pill"
           role="status"
           aria-live="polite"
@@ -103,6 +103,19 @@
             {{ t('officeCollaboration.drawer.knock.dismiss') }}
           </button>
         </div>
+
+        <button
+          v-if="!isUnassigned"
+          type="button"
+          class="office-clay-capsule"
+          :class="{ 'is-active': myFocusMode }"
+          :aria-pressed="myFocusMode"
+          :title="myFocusMode ? t('officeCollaboration.hud.focusActiveHint') : t('officeCollaboration.hud.focusIdleHint')"
+          @click="toggleOfficeFocusMode"
+        >
+          <t-icon :name="myFocusMode ? 'notification-off' : 'notification'" size="14px" />
+          <span>{{ t('officeCollaboration.hud.focusToggle') }}</span>
+        </button>
 
         <!-- 一级显式陶土业务入口：上级下发批示/员工我的批示 + 历史指令追溯台账 -->
         <button
@@ -776,7 +789,12 @@
           <div class="office-detail__hero is-ai-hero">
             <span class="office-detail__avatar is-ai-avatar">AI</span>
             <div class="office-detail__identity">
-              <h3 class="office-detail__name">{{ selectedEmployee.name }}</h3>
+              <div class="office-detail__name-row">
+                <h3 class="office-detail__name">{{ selectedEmployee.name }}</h3>
+                <span v-if="selectedEmployee.focusMode" class="office-focus-badge">
+                  {{ t('officeCollaboration.hud.focusBadge') }}
+                </span>
+              </div>
               <span class="office-detail__sub">
                 {{ selectedEmployee.seatKind === 'ai_automation' ? '流程自动化席位' : '共享智能体席位' }}
               </span>
@@ -856,7 +874,12 @@
               {{ selectedEmployee.name.slice(0, 1) }}
             </span>
             <div class="office-detail__identity">
-              <h3 class="office-detail__name">{{ selectedEmployee.name }}</h3>
+              <div class="office-detail__name-row">
+                <h3 class="office-detail__name">{{ selectedEmployee.name }}</h3>
+                <span v-if="selectedEmployee.focusMode" class="office-focus-badge">
+                  {{ t('officeCollaboration.hud.focusBadge') }}
+                </span>
+              </div>
               <span class="office-detail__sub">
                 {{
                   selectedEmployee.backendUserId && selectedDeptManagerIds.has(selectedEmployee.backendUserId)
@@ -1061,7 +1084,10 @@
               >
                 <span class="office-mini-emp__badge">{{ EMPLOYEE_STATUS_META[emp.status].badge }}</span>
                 <div class="office-mini-emp__info">
-                  <span class="office-mini-emp__name">{{ emp.name }}</span>
+                  <span class="office-mini-emp__name">
+                    {{ emp.name }}
+                    <span v-if="emp.focusMode" class="office-focus-badge">{{ t('officeCollaboration.hud.focusBadge') }}</span>
+                  </span>
                   <span class="office-mini-emp__role">{{ emp.role }}</span>
                 </div>
                 <OfficeIconButton
@@ -1293,11 +1319,42 @@
           :maxlength="80"
           :placeholder="t('officeCollaboration.drawer.knock.topicPlaceholder')"
         />
+        <label class="office-knock-form__label">{{ t('officeCollaboration.drawer.knock.kbPickerLabel') }}</label>
+        <t-select
+          v-model="knockForm.knowledgeBaseId"
+          filterable
+          clearable
+          :loading="knockKbsLoading"
+          :placeholder="t('officeCollaboration.drawer.knock.kbPickerPlaceholder')"
+          @change="onKnockKbChange"
+        >
+          <t-option
+            v-for="kb in knockKbOptions"
+            :key="kb.id"
+            :value="kb.id"
+            :label="kb.name"
+          />
+        </t-select>
         <label class="office-knock-form__label">{{ t('officeCollaboration.drawer.knock.docIdLabel') }}</label>
-        <t-input
+        <t-select
           v-model="knockForm.knowledgeId"
-          :placeholder="t('officeCollaboration.drawer.knock.docIdPlaceholder')"
-        />
+          filterable
+          clearable
+          :loading="knockDocsLoading"
+          :disabled="!knockForm.knowledgeBaseId"
+          :placeholder="
+            knockForm.knowledgeBaseId
+              ? t('officeCollaboration.drawer.knock.docPickerPlaceholder')
+              : t('officeCollaboration.drawer.knock.docPickerSelectKbFirst')
+          "
+        >
+          <t-option
+            v-for="doc in knockDocOptions"
+            :key="doc.id"
+            :value="doc.id"
+            :label="doc.title"
+          />
+        </t-select>
         <t-checkbox v-if="canvasStore.content?.title" v-model="knockForm.attachCanvas">
           {{ t('officeCollaboration.drawer.knock.attachCanvas', { title: canvasStore.content.title }) }}
         </t-checkbox>
@@ -1446,6 +1503,7 @@ import {
   getDirectiveInbox,
   listOfficeKnocksInbox,
   sendOfficeKnock,
+  setOfficeFocusMode,
 } from '@/api/officeCollaboration'
 import { useChatCanvasStore } from '@/stores/chatCanvas'
 import {
@@ -1461,7 +1519,7 @@ import {
   updateOfficeAISeats,
   updateOfficeDepartment,
 } from '@/api/officeConfig'
-import { listKnowledgeBases } from '@/api/knowledge-base'
+import { listKnowledgeBases, listKnowledgeFiles } from '@/api/knowledge-base'
 import { listAutomations } from '@/api/automation'
 import { listDocumentWorkflowsForScope } from '@/api/document-workflow'
 import { useAssistantPageContext } from '@/composables/useAssistantPageContext'
@@ -2356,7 +2414,7 @@ const drawerVisible = ref(false)
 const drawerUserId = ref('')
 const batchMode = ref(false)
 
-// ---- 任务220/A126：空间轻协同敲门轻会话状态与轮询联动 ----
+// ---- 任务220/A126 & 任务224/A130：空间轻协同敲门轻会话、专注免扰与可搜索文档选择器 ----
 const knockInbox = ref<OfficeKnockItem[]>([])
 const knockModalVisible = ref(false)
 const knockSending = ref(false)
@@ -2364,9 +2422,109 @@ const knockTargetUserId = ref('')
 const knockTargetName = ref('')
 const knockForm = ref({
   topic: '',
+  knowledgeBaseId: '',
   knowledgeId: '',
   attachCanvas: false,
 })
+const knockKbsLoading = ref(false)
+const knockDocsLoading = ref(false)
+const knockKbOptions = ref<Array<{ id: string; name: string }>>([])
+const knockDocOptions = ref<Array<{ id: string; title: string }>>([])
+const focusToggling = ref(false)
+const localFocusOverride = ref<boolean | null>(null)
+
+const myFocusMode = computed<boolean>(() => {
+  if (localFocusOverride.value !== null) return localFocusOverride.value
+  const uid = authStore.currentUserId || authStore.user?.id || ''
+  if (!uid) return false
+  const selfItem = store.items.find((i) => i.user_id === uid)
+  return Boolean(selfItem?.focus_mode)
+})
+
+async function toggleOfficeFocusMode() {
+  if (focusToggling.value || isUnassigned.value) return
+  const next = !myFocusMode.value
+  focusToggling.value = true
+  try {
+    const resp = await setOfficeFocusMode(next)
+    const savedFocus = resp?.data?.focus_mode ?? next
+    localFocusOverride.value = Boolean(savedFocus)
+    const uid = authStore.currentUserId || authStore.user?.id || ''
+    if (uid && store.snapshot?.items) {
+      store.snapshot = {
+        ...store.snapshot,
+        items: store.snapshot.items.map((item) =>
+          item.user_id === uid ? { ...item, focus_mode: Boolean(savedFocus) } : item,
+        ),
+      }
+    }
+    MessagePlugin.success(
+      savedFocus
+        ? t('officeCollaboration.hud.focusEnabledToast')
+        : t('officeCollaboration.hud.focusDisabledToast'),
+    )
+    void reload()
+  } catch (err: any) {
+    MessagePlugin.error(err?.error?.message || err?.message || t('officeCollaboration.hud.focusFailedToast'))
+  } finally {
+    focusToggling.value = false
+  }
+}
+
+async function loadKnockKnowledgeBases() {
+  knockKbsLoading.value = true
+  try {
+    const resp: any = await listKnowledgeBases()
+    const raw =
+      resp?.data?.items ??
+      resp?.data ??
+      resp?.items ??
+      (Array.isArray(resp) ? resp : [])
+    knockKbOptions.value = (Array.isArray(raw) ? raw : [])
+      .filter((kb: any) => kb?.id && kb?.type !== 'faq')
+      .map((kb: any) => ({
+        id: String(kb.id),
+        name: String(kb.name || kb.id),
+      }))
+  } catch {
+    knockKbOptions.value = []
+  } finally {
+    knockKbsLoading.value = false
+  }
+}
+
+async function loadKnockDocuments(kbId: string) {
+  if (!kbId) {
+    knockDocOptions.value = []
+    return
+  }
+  knockDocsLoading.value = true
+  try {
+    const resp: any = await listKnowledgeFiles(kbId, { page: 1, page_size: 100 })
+    const raw =
+      resp?.data?.items ??
+      resp?.data ??
+      resp?.items ??
+      (Array.isArray(resp) ? resp : [])
+    knockDocOptions.value = (Array.isArray(raw) ? raw : [])
+      .filter((doc: any) => doc?.id)
+      .map((doc: any) => ({
+        id: String(doc.id),
+        title: String(doc.file_name || doc.title || doc.original_file_name || doc.id),
+      }))
+  } catch {
+    knockDocOptions.value = []
+  } finally {
+    knockDocsLoading.value = false
+  }
+}
+
+function onKnockKbChange(nextKbId: unknown) {
+  const kbId = typeof nextKbId === 'string' ? nextKbId : String(nextKbId ?? '')
+  knockForm.value.knowledgeBaseId = kbId
+  knockForm.value.knowledgeId = ''
+  void loadKnockDocuments(kbId)
+}
 
 async function refreshKnockInbox() {
   const tid = tenantId.value
@@ -2389,9 +2547,12 @@ function openKnockDialogFor(emp: SimEmployee) {
   knockTargetName.value = emp.name
   knockForm.value = {
     topic: '',
+    knowledgeBaseId: '',
     knowledgeId: '',
     attachCanvas: Boolean(canvasStore.content?.title),
   }
+  knockDocOptions.value = []
+  void loadKnockKnowledgeBases()
   knockModalVisible.value = true
 }
 
@@ -2403,9 +2564,12 @@ function openKnockDialogByUserId(userId: string) {
   knockTargetName.value = found?.user_name || userId
   knockForm.value = {
     topic: '',
+    knowledgeBaseId: '',
     knowledgeId: '',
     attachCanvas: Boolean(canvasStore.content?.title),
   }
+  knockDocOptions.value = []
+  void loadKnockKnowledgeBases()
   knockModalVisible.value = true
 }
 
@@ -2537,8 +2701,13 @@ const isUnassigned = computed(() => store.scope === 'unassigned' || !tenantId.va
 const peerMode = computed(() => store.scope === 'department_peer')
 
 watch(
-  () => [tenantId.value, store.snapshot?.generated_at] as const,
+  () => [tenantId.value, store.snapshot?.event_seq ?? store.snapshot?.generated_at] as const,
   ([tid]) => {
+    const uid = authStore.currentUserId || authStore.user?.id || ''
+    const selfItem = uid ? store.items.find((i) => i.user_id === uid) : undefined
+    if (selfItem && typeof selfItem.focus_mode === 'boolean') {
+      localFocusOverride.value = null
+    }
     if (tid) void refreshKnockInbox()
   },
   { immediate: true },
@@ -4839,6 +5008,41 @@ export default { name: 'OfficeCollaborationView' }
 
 .office-view__stage :deep(.office-ai-progress-ring svg) {
   animation: office-ai-ring-spin 1.6s linear infinite;
+}
+
+.office-view__stage :deep(.office-ai-progress-ring.is-determinate svg) {
+  animation: none;
+  transform: rotate(-90deg);
+}
+
+.office-view__stage :deep(.iso-emp-bubble__focus) {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: var(--app-radius-pill);
+  background: var(--td-warning-color-1);
+  color: var(--td-warning-color-7);
+  font-size: var(--app-text-2xs);
+  font-weight: 600;
+}
+
+.office-detail__name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.office-focus-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--app-radius-pill);
+  background: var(--td-warning-color-1);
+  color: var(--td-warning-color-7);
+  font-size: var(--app-text-2xs);
+  font-weight: 600;
+  margin-left: 4px;
 }
 
 .office-view__stage :deep(.office-ai-progress-ring .ring-track) {

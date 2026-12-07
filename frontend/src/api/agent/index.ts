@@ -136,6 +136,7 @@ export interface CustomAgentConfig {
   memory_enabled?: boolean;
 
   // ===== 检索策略设置 =====
+  enable_agentic_rag?: boolean;     // 任务224/A130：是否启用 Agentic RAG（多子查询拆解 + 1-Hop 纠偏检索）
   embedding_top_k?: number;         // 向量召回TopK
   keyword_threshold?: number;       // 关键词召回阈值
   vector_threshold?: number;        // 向量召回阈值

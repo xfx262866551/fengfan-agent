@@ -1695,14 +1695,33 @@ export function createOfficeIsometricStage(
     // 悬停（highlighted && !pinnedOpen）严禁展开紧凑模式，防止悬停瞬间宽度翻倍触发避让跳变
     const compactClass = compact && !pinnedOpen && !isSelf ? ' is-compact' : ''
     el.className = `iso-emp-bubble is-${emp.status}${aiClass}${selfClass}${highlighted ? ' is-highlighted' : ''}${compactClass}`
-    const stateText = emp.isAI ? (emp.screenBadge || 'AI 待命') : meta.label
+    const rawProgress =
+      typeof emp.progressPct === 'number' && Number.isFinite(emp.progressPct)
+        ? Math.max(0, Math.min(100, Math.round(emp.progressPct)))
+        : 0
+    const stateText = emp.isAI
+      ? rawProgress > 0 && emp.status !== 'offline' && emp.status !== 'break'
+        ? `${emp.screenBadge || 'AI 运行中'} ${rawProgress}%`
+        : emp.screenBadge || 'AI 待命'
+      : meta.label
     const selfPill = isSelf ? '<span class="iso-emp-bubble__me">我</span>' : ''
+    const focusPill =
+      !emp.isAI && emp.focusMode
+        ? '<span class="iso-emp-bubble__focus">专注</span>'
+        : ''
     const isAIRunning = Boolean(emp.isAI && emp.status !== 'offline' && emp.status !== 'break')
+    const ringCircumference = 34.56
+    const arcDash =
+      rawProgress > 0
+        ? ` style="stroke-dasharray: ${((rawProgress / 100) * ringCircumference).toFixed(2)} ${ringCircumference}"`
+        : ''
+    const ringModeClass = rawProgress > 0 ? ' is-determinate' : ' is-indeterminate'
     const statusIndicator = isAIRunning
-      ? '<span class="office-ai-progress-ring" aria-hidden="true"><svg viewBox="0 0 16 16" width="12" height="12"><circle class="ring-track" cx="8" cy="8" r="5.5" /><circle class="ring-arc" cx="8" cy="8" r="5.5" /></svg></span>'
+      ? `<span class="office-ai-progress-ring${ringModeClass}" aria-hidden="true"><svg viewBox="0 0 16 16" width="12" height="12"><circle class="ring-track" cx="8" cy="8" r="5.5" /><circle class="ring-arc" cx="8" cy="8" r="5.5"${arcDash} /></svg></span>`
       : '<span class="iso-emp-bubble__dot"></span>'
     el.innerHTML = `
       ${selfPill}
+      ${focusPill}
       ${statusIndicator}
       <span class="iso-emp-bubble__name"></span>
       <span class="iso-emp-bubble__state"></span>

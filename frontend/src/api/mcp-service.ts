@@ -41,6 +41,7 @@ export interface MCPService {
     retry_count?: number
     retry_delay?: number
   }
+  governance_config?: MCPGovernanceConfig
   stdio_config?: {
     command: 'uvx' | 'npx' // Command: uvx or npx
     args: string[] // Command arguments array
@@ -58,6 +59,16 @@ export interface MCPService {
     stale: boolean
     synced_at: string
   }
+}
+
+export interface MCPGovernanceConfig {
+  pin_tool_schemas: boolean
+  pinned_schema_hash?: string
+  pinned_tool_hashes?: Record<string, string>
+  allowed_dept_ids?: number[]
+  min_role?: '' | 'viewer' | 'contributor' | 'admin' | 'owner' | string
+  max_rpm?: number
+  pinned_at?: string | null
 }
 
 export interface MCPTool {
@@ -378,4 +389,17 @@ export async function refreshMCPMetadata(id: string): Promise<MCPMetadata> {
 export async function generateMCPUsageInstructions(id: string, language: string): Promise<string> {
   const response: any = await post(`/api/v1/mcp-services/${id}/usage-instructions/generate`, { language }, { timeout: 65000 })
   return response.data.usage_instructions
+}
+
+export async function updateMCPGovernance(
+  id: string,
+  config: Partial<MCPGovernanceConfig>,
+): Promise<MCPService> {
+  const response: any = await put(`/api/v1/mcp-services/${encodeURIComponent(id)}/governance`, config)
+  return (response?.data ?? response) as MCPService
+}
+
+export async function pinMCPServiceSchemas(id: string): Promise<MCPService> {
+  const response: any = await post(`/api/v1/mcp-services/${encodeURIComponent(id)}/pin-schemas`, {})
+  return (response?.data ?? response) as MCPService
 }

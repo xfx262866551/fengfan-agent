@@ -216,6 +216,7 @@ type AgentConfig struct {
 	VectorThreshold          float64 `json:"-"`
 	KeywordThreshold         float64 `json:"-"`
 	RerankThreshold          float64 `json:"-"`
+	EnableAgenticRAG         *bool   `json:"enable_agentic_rag,omitempty"`
 
 	// Maximum character length for tool output (default: 16000).
 	// Outputs exceeding this limit are truncated with head + tail preservation.

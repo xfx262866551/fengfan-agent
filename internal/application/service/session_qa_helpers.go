@@ -341,6 +341,9 @@ func (s *sessionService) applyAgentOverridesToChatManage(
 	// Override rewrite settings
 	cm.EnableRewrite = customAgent.Config.EnableRewrite
 	cm.EnableQueryExpansion = customAgent.Config.EnableQueryExpansion
+	if customAgent.Config.EnableAgenticRAG != nil {
+		cm.EnableAgenticRAG = *customAgent.Config.EnableAgenticRAG
+	}
 	if customAgent.Config.RewritePromptSystem != "" {
 		cm.RewritePromptSystem = customAgent.Config.RewritePromptSystem
 	}

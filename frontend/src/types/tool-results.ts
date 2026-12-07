@@ -88,6 +88,13 @@ export interface GraphConfig {
     relations: string[];
 }
 
+// Agentic RAG decomposition & 1-hop corrective retrieval metadata (Task 224 / A130)
+export interface AgenticRagMetadata {
+    sub_queries?: string[];
+    corrective_hop?: boolean;
+    corrective_query?: string;
+}
+
 // Search results data
 export interface SearchResultsData {
     display_type: 'search_results';
@@ -96,6 +103,7 @@ export interface SearchResultsData {
     kb_counts?: Record<string, number>;
     query?: string;
     knowledge_base_id?: string;
+    agentic_rag?: AgenticRagMetadata;
 }
 
 // Chunk detail data

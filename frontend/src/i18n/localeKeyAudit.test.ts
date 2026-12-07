@@ -470,6 +470,10 @@ test('enterprise components contain no dead literal t() or $t() keys across all 
     // 阶段10 任务200-202（A107-A109）：AgentOps 门禁弹窗与成果/盲区/跨表轨迹治理面板。
     'components/ReleaseGateBlockedDialog.vue',
     'views/platform/AgentOpsGovernancePanel.vue',
+    // 阶段C 任务224（A130）：云文档连接器管理面板、单文档受限 ACL 弹窗与 MCP 安全治理配置。
+    'views/knowledge/settings/CloudConnectorPanel.vue',
+    'views/knowledge/components/DocumentAclDialog.vue',
+    'views/settings/components/McpServiceDialog.vue',
     ...OFFICE_COLLABORATION_VUE_FILES,
   ]
   const literalKeyRe = /(?:\$t|i18n\.global\.t|(?<![.\w])t)\(\s*['"]([a-zA-Z0-9_.-]+)['"]/g

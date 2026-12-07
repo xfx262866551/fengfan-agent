@@ -580,7 +580,11 @@
 
       <!-- 数据源管理（仅编辑模式） -->
       <div v-if="editorMode === 'edit' && activeKbId && currentSection === 'datasource'" class="section">
-        <DataSourceSettings :kb-id="activeKbId" @count="dsCount = $event" />
+        <DataSourceSettings
+          :kb-id="activeKbId"
+          :can-write="canShareKB || canManageAliases"
+          @count="dsCount = $event"
+        />
       </div>
 
       <!-- 文档过期检索策略（任务177/A88：仅编辑模式；写权限同由层级写门判定） -->

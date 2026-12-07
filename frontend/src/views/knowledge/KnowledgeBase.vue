@@ -54,6 +54,13 @@ import AssistantActionsButton from '@/components/assistant/AssistantActionsButto
 import KbUploadSourceDropdown from './components/KbUploadSourceDropdown.vue';
 import KbFolderTree from './components/KbFolderTree.vue';
 import BatchTagDialog from './components/BatchTagDialog.vue';
+import DocumentAclDialog from './components/DocumentAclDialog.vue';
+import CloudConnectorPanel from './settings/CloudConnectorPanel.vue';
+import {
+  listKBDocumentsACL,
+  unwrapCloudResponse,
+  type KBDocumentACLRule,
+} from '@/api/cloud-connector';
 import type { KnowledgeProcessOverrides } from '@/types/knowledgeProcess';
 import { useUploadConfirmStore, type UploadConfirmResult } from '@/stores/uploadConfirm';
 import { useUploadTasksStore } from '@/stores/uploadTasks';
@@ -962,6 +969,7 @@ const loadKnowledgeFiles = (kbIdValue: string): Promise<void> => {
   if (!kbIdValue) return Promise.resolve();
   if (!isFAQ.value) {
     docListLoading.value = true;
+    void loadDocumentAclMap(kbIdValue);
   }
   return getKnowled(
     {
@@ -2415,7 +2423,7 @@ const downloadKnowledge = async (item: KnowledgeCard) => {
 
 // Bridge card-view actions back to existing per-card handlers.
 const handleCardAction = (
-  action: 'download' | 'edit' | 'reparse' | 'cancel-parse' | 'move' | 'move-folder' | 'delete' | 'view-trace' | 'batch-manage' | 'set-expiry',
+  action: 'download' | 'edit' | 'reparse' | 'cancel-parse' | 'move' | 'move-folder' | 'delete' | 'view-trace' | 'batch-manage' | 'set-expiry' | 'set-acl',
   item: KnowledgeCard,
 ) => {
   const idx = (cardList.value || []).findIndex((i: KnowledgeCard) => i.id === item.id);
@@ -2432,11 +2440,12 @@ const handleCardAction = (
   if (action === 'batch-manage') return handleEnterBatchFromCard(item);
   // 任务156/A82：设置文档有效期。
   if (action === 'set-expiry') return openExpiryDialog(item);
+  if (action === 'set-acl') return openAclDialog(item);
 };
 
 // Bridge list-view actions back to existing per-card handlers.
 const handleListAction = (
-  action: 'download' | 'edit' | 'reparse' | 'cancel-parse' | 'move' | 'move-folder' | 'delete' | 'view-trace' | 'batch-manage' | 'set-expiry',
+  action: 'download' | 'edit' | 'reparse' | 'cancel-parse' | 'move' | 'move-folder' | 'delete' | 'view-trace' | 'batch-manage' | 'set-expiry' | 'set-acl',
   item: KnowledgeCard,
 ) => {
   const idx = (cardList.value || []).findIndex((i: KnowledgeCard) => i.id === item.id);
@@ -2449,6 +2458,66 @@ const handleListAction = (
   if (action === 'view-trace') return handleViewTrace(idx, item);
   if (action === 'batch-manage') return handleEnterBatchFromCard(item);
   if (action === 'set-expiry') return openExpiryDialog(item);
+  if (action === 'set-acl') return openAclDialog(item);
+};
+
+// ---- 任务224/A130：单文档受限 ACL 规则拉取与配置弹窗 + 云文档连接器抽屉 ----
+const docAclMap = ref<Record<string, KBDocumentACLRule>>({});
+const restrictedDocIds = computed<Set<string>>(() => {
+  const set = new Set<string>();
+  for (const [docId, rule] of Object.entries(docAclMap.value)) {
+    if (rule?.acl_mode === 'restricted') set.add(docId);
+  }
+  return set;
+});
+const aclDialogVisible = ref(false);
+const aclTarget = ref<{ id: string; file_name?: string } | null>(null);
+const cloudDrawerVisible = ref(false);
+
+async function loadDocumentAclMap(kbIdValue: string) {
+  if (!kbIdValue || isFAQ.value) {
+    docAclMap.value = {};
+    return;
+  }
+  try {
+    const resp = await listKBDocumentsACL(kbIdValue);
+    if (!isCurrentKb(kbIdValue)) return;
+    const rules = unwrapCloudResponse<KBDocumentACLRule[]>(resp, []);
+    const next: Record<string, KBDocumentACLRule> = {};
+    if (Array.isArray(rules)) {
+      for (const r of rules) {
+        if (r?.knowledge_id) next[r.knowledge_id] = r;
+      }
+    }
+    docAclMap.value = next;
+  } catch {
+    // Non-fatal: viewers without ACL listing permission keep row-level acl_mode if present.
+  }
+}
+
+const openAclDialog = (item: KnowledgeCard) => {
+  if (!item?.id) return;
+  aclTarget.value = { id: item.id, file_name: item.file_name };
+  aclDialogVisible.value = true;
+};
+
+const onDocumentAclSaved = (rule: KBDocumentACLRule) => {
+  if (rule?.knowledge_id) {
+    docAclMap.value = {
+      ...docAclMap.value,
+      [rule.knowledge_id]: rule,
+    };
+    const row = (cardList.value || []).find((i: KnowledgeCard) => i.id === rule.knowledge_id);
+    if (row) (row as any).acl_mode = rule.acl_mode;
+  }
+  if (kbId.value) void loadDocumentAclMap(kbId.value);
+};
+
+const onCloudConnectorSynced = () => {
+  if (kbId.value) {
+    void loadKnowledgeFiles(kbId.value);
+    void loadFolderTree(kbId.value);
+  }
 };
 
 // ---- 任务156/A82：文档有效期设置 ----
@@ -2608,6 +2677,17 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
             <div class="kb-title-actions">
               <KBInfoPopover v-if="kbInfo && !authStore.isLiteMode" :kb-info="kbInfo"
                 :supported-file-types="[...supportedFileTypes]" />
+              <t-tooltip v-if="!isFAQ && canMutateKnowledge" :content="$t('cloudConnector.title')" placement="top">
+                <button
+                  type="button"
+                  class="kb-settings-button"
+                  :aria-label="$t('cloudConnector.title')"
+                  :disabled="!kbId"
+                  @click="cloudDrawerVisible = true"
+                >
+                  <t-icon name="cloud-download" size="16px" />
+                </button>
+              </t-tooltip>
               <t-tooltip v-if="canManage" :content="$t('knowledgeBase.settings')" placement="top">
                 <button type="button" class="kb-settings-button" :aria-label="$t('knowledgeBase.settings')" :disabled="!kbId" @click="handleOpenKBSettings">
                   <t-icon name="setting" size="16px" />
@@ -2850,6 +2930,7 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
                     :can-download="canDownloadKnowledge"
                     :can-mutate-knowledge="canMutateKnowledge"
                     :trace-available-by-id="traceAvailableById"
+                    :restricted-doc-ids="restrictedDocIds"
                     :move-menu-mode="moveMenuMode"
                     :move-target-kbs="moveTargetKbs"
                     :move-targets-loading="moveTargetsLoading"
@@ -2876,6 +2957,7 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
                     :selected-ids="selectedIds"
                     :can-edit="canEdit" :can-download="canDownloadKnowledge" :can-mutate-knowledge="canMutateKnowledge"
                     :trace-visible-ids="traceAvailableById"
+                    :restricted-doc-ids="restrictedDocIds"
                     :move-menu-mode="moveMenuMode"
                     :move-target-kbs="moveTargetKbs"
                     :move-targets-loading="moveTargetsLoading"
@@ -2967,6 +3049,32 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
       clearable allow-input style="width: 100%" />
     <p class="doc-expiry-hint">{{ $t('knowledgeBase.expiryHint') }}</p>
   </t-dialog>
+
+  <!-- 任务224/A130：单文档受限访问控制（ACL）配置弹窗 -->
+  <DocumentAclDialog
+    v-model:visible="aclDialogVisible"
+    :kb-id="kbId"
+    :doc-id="aclTarget?.id || ''"
+    :doc-title="aclTarget?.file_name || ''"
+    @saved="onDocumentAclSaved"
+  />
+
+  <!-- 任务224/A130：企业云文档连接器快捷管理抽屉 -->
+  <t-drawer
+    v-model:visible="cloudDrawerVisible"
+    attach="body"
+    size="640px"
+    placement="right"
+    :footer="false"
+    :header="$t('cloudConnector.title')"
+  >
+    <CloudConnectorPanel
+      v-if="kbId"
+      :kb-id="kbId"
+      :can-write="canMutateKnowledge"
+      @synced="onCloudConnectorSynced"
+    />
+  </t-drawer>
 
 </template>
 <style>

@@ -26,19 +26,20 @@ type OfficeKnockAckRequest struct {
 // OfficeKnockItem is the sanitized whitelist DTO delivered to the recipient's 3D office inbox.
 // It deliberately carries zero raw document content, prompt text, or private KB names.
 type OfficeKnockItem struct {
-	ID              string            `json:"id"`
-	CompanyTenantID uint64            `json:"company_tenant_id"`
-	SenderUserID    string            `json:"sender_user_id"`
-	SenderName      string            `json:"sender_name"`
-	SenderDeptID    uint64            `json:"sender_dept_id"`
-	TargetUserID    string            `json:"target_user_id"`
-	Topic           string            `json:"topic"`
-	KnowledgeID     string            `json:"knowledge_id,omitempty"`
-	KnowledgeBaseID string            `json:"knowledge_base_id,omitempty"`
-	KnowledgeTitle  string            `json:"knowledge_title,omitempty"`
-	CanvasTitle     string            `json:"canvas_title,omitempty"`
-	SessionHint     string            `json:"session_hint,omitempty"`
-	Status          OfficeKnockStatus `json:"status"`
-	CreatedAt       string            `json:"created_at"`
-	ExpiresAt       string            `json:"expires_at"`
+	ID                 string            `json:"id"`
+	CompanyTenantID    uint64            `json:"company_tenant_id"`
+	SenderUserID       string            `json:"sender_user_id"`
+	SenderName         string            `json:"sender_name"`
+	SenderDeptID       uint64            `json:"sender_dept_id"`
+	TargetUserID       string            `json:"target_user_id"`
+	Topic              string            `json:"topic"`
+	KnowledgeID        string            `json:"knowledge_id,omitempty"`
+	KnowledgeBaseID    string            `json:"knowledge_base_id,omitempty"`
+	KnowledgeTitle     string            `json:"knowledge_title,omitempty"`
+	CanvasTitle        string            `json:"canvas_title,omitempty"`
+	SessionHint        string            `json:"session_hint,omitempty"`
+	RecipientFocusMode bool              `json:"recipient_focus_mode,omitempty"`
+	Status             OfficeKnockStatus `json:"status"`
+	CreatedAt          string            `json:"created_at"`
+	ExpiresAt          string            `json:"expires_at"`
 }

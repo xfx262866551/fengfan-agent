@@ -1,5 +1,27 @@
 <template>
   <div class="search-results">
+    <!-- Task 224 / A130: Agentic RAG decomposed sub-queries & 1-hop corrective search badge -->
+    <div v-if="hasAgenticRagMeta" class="agentic-rag-meta">
+      <div v-if="agenticSubQueries.length > 0" class="agentic-rag-meta__queries">
+        <span class="agentic-rag-meta__label">{{ $t('agenticRag.subQueriesLabel') }}:</span>
+        <span
+          v-for="(sq, idx) in agenticSubQueries"
+          :key="`${idx}-${sq}`"
+          class="agentic-rag-chip"
+        >
+          {{ sq }}
+        </span>
+      </div>
+      <div v-if="agenticCorrectiveHop" class="agentic-rag-meta__corrective">
+        <span class="agentic-rag-badge">
+          {{ $t('agenticRag.correctiveHopBadge') }}
+        </span>
+        <span v-if="agenticCorrectiveQuery" class="agentic-rag-meta__query">
+          {{ agenticCorrectiveQuery }}
+        </span>
+      </div>
+    </div>
+
     <!-- Search Results List (chunks merged per document) -->
     <div v-if="groupedResults.length > 0" class="results-list">
       <ResultRow
@@ -39,6 +61,20 @@ const { t } = useI18n();
 
 const results = computed(() => props.data.results || []);
 const kbCounts = computed(() => props.data.kb_counts);
+const agenticSubQueries = computed(() =>
+  Array.isArray(props.data.agentic_rag?.sub_queries)
+    ? props.data.agentic_rag!.sub_queries!.map((q) => String(q).trim()).filter(Boolean)
+    : [],
+);
+const agenticCorrectiveHop = computed(() => Boolean(props.data.agentic_rag?.corrective_hop));
+const agenticCorrectiveQuery = computed(() =>
+  typeof props.data.agentic_rag?.corrective_query === 'string'
+    ? props.data.agentic_rag.corrective_query.trim()
+    : '',
+);
+const hasAgenticRagMeta = computed(
+  () => agenticSubQueries.value.length > 0 || agenticCorrectiveHop.value,
+);
 
 interface GroupedResult {
   key: string;
@@ -111,6 +147,8 @@ const highlightQuery = computed(() => {
     }
   }
   if (parts.length === 0 && props.data.query) parts.push(props.data.query);
+  if (agenticSubQueries.value.length > 0) parts.push(...agenticSubQueries.value);
+  if (agenticCorrectiveQuery.value) parts.push(agenticCorrectiveQuery.value);
   return parts.join(' ');
 });
 
@@ -168,6 +206,52 @@ const getRelevanceLabel = (level: RelevanceLevel): string => {
   gap: 3px;
   max-height: 200px;
   overflow-y: auto;
+}
+
+.agentic-rag-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 0 6px;
+}
+
+.agentic-rag-meta__queries,
+.agentic-rag-meta__corrective {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.agentic-rag-meta__label {
+  font-size: var(--app-text-xs);
+  color: var(--td-text-color-secondary);
+}
+
+.agentic-rag-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--app-radius-pill);
+  background: var(--td-bg-color-secondarycontainer);
+  color: var(--td-text-color-primary);
+  font-size: var(--app-text-xs);
+}
+
+.agentic-rag-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--app-radius-pill);
+  background: color-mix(in srgb, var(--td-brand-color) 12%, transparent);
+  color: var(--td-brand-color);
+  font-size: var(--app-text-xs);
+  font-weight: 500;
+}
+
+.agentic-rag-meta__query {
+  font-size: var(--app-text-xs);
+  color: var(--td-text-color-secondary);
 }
 </style>
 

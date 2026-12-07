@@ -594,8 +594,17 @@ func (p *PluginSearch) searchByTargets(
 						SkipContextEnrichment: true,
 						DisableVectorMatch:    disableVector,
 						DisableKeywordsMatch:  chatManage.DisableKeywordsMatch,
+						EnableAgenticRAG:      chatManage.EnableAgenticRAG,
 					}
-					res, err := p.knowledgeBaseService.HybridSearch(ctx, fullKBIDs[0], params)
+					searchCtx := ctx
+					if chatManage.EnableAgenticRAG {
+						searchCtx = searchutil.WithAgenticRAGTraceSink(ctx, func(tr searchutil.AgenticRAGTrace) {
+							mu.Lock()
+							chatManage.AgenticRAGTrace = tr.ToMap()
+							mu.Unlock()
+						})
+					}
+					res, err := p.knowledgeBaseService.HybridSearch(searchCtx, fullKBIDs[0], params)
 					if err != nil {
 						pipelineWarn(ctx, "Search", "combined_kb_search_error", map[string]interface{}{
 							"kb_ids": fullKBIDs,
@@ -674,11 +683,20 @@ func (p *PluginSearch) searchSingleTarget(
 		SkipContextEnrichment: true,
 		DisableVectorMatch:    disableVector,
 		DisableKeywordsMatch:  chatManage.DisableKeywordsMatch,
+		EnableAgenticRAG:      chatManage.EnableAgenticRAG,
 	}
 	if t.Type == types.SearchTargetTypeKnowledge {
 		params.KnowledgeIDs = t.KnowledgeIDs
 	}
-	res, err := p.knowledgeBaseService.HybridSearch(ctx, t.KnowledgeBaseID, params)
+	searchCtx := ctx
+	if chatManage.EnableAgenticRAG {
+		searchCtx = searchutil.WithAgenticRAGTraceSink(ctx, func(tr searchutil.AgenticRAGTrace) {
+			mu.Lock()
+			chatManage.AgenticRAGTrace = tr.ToMap()
+			mu.Unlock()
+		})
+	}
+	res, err := p.knowledgeBaseService.HybridSearch(searchCtx, t.KnowledgeBaseID, params)
 	if err != nil {
 		pipelineWarn(ctx, "Search", "kb_search_error", map[string]interface{}{
 			"kb_id":       t.KnowledgeBaseID,

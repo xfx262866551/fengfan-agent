@@ -328,6 +328,8 @@ type Knowledge struct {
 	// still queued, i.e. backlogged) or StallStateStalled (nothing left to
 	// run it). Empty while it is progressing or the probe failed. Not stored.
 	StallState string `json:"stall_state,omitempty" gorm:"-" extensions:"x-agent"`
+	// ACLMode surfaces per-document restricted ACL status ("restricted") on list/get responses without N+1 queries.
+	ACLMode string `json:"acl_mode,omitempty" gorm:"-"`
 }
 
 // Stall verdicts for Knowledge.StallState.

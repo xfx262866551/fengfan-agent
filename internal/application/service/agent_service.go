@@ -1865,6 +1865,10 @@ func (s *agentService) registerTools(
 			}
 			toolToRegister = tools.NewAskUserTool(asker)
 		case tools.ToolSearchKnowledge:
+			enableAgenticRAG := true
+			if config.EnableAgenticRAG != nil {
+				enableAgenticRAG = *config.EnableAgenticRAG
+			}
 			toolToRegister = tools.NewSearchKnowledgeTool(
 				s.knowledgeBaseService,
 				s.knowledgeService,
@@ -1881,7 +1885,7 @@ func (s *agentService) registerTools(
 					config.RerankThreshold,
 				).
 				WithZeroHitRecorder(s.zeroHitRecorder).
-				WithAgenticRAG(true)
+				WithAgenticRAG(enableAgenticRAG)
 		case tools.ToolReadDocument:
 			toolToRegister = tools.NewReadDocumentTool(s.knowledgeService, s.chunkService, config.SearchTargets)
 		case tools.ToolListDocuments:

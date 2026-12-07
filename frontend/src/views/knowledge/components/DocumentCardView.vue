@@ -35,6 +35,7 @@ interface KnowledgeCard {
   created_at?: string;
   file_size?: number | string;
   channel?: string;
+  acl_mode?: string;
 }
 
 const props = defineProps<{
@@ -46,6 +47,7 @@ const props = defineProps<{
   canDownload: boolean;
   canMutateKnowledge: boolean;
   traceAvailableById: Record<string, boolean>;
+  restrictedDocIds?: Set<string>;
   /** Every folder of the knowledge base, for the "move to folder" picker. */
   folderOptions?: FolderOption[];
   /**
@@ -72,7 +74,7 @@ const emit = defineEmits<{
   (e: 'open', item: KnowledgeCard): void;
   (e: 'toggle-checkbox', id: string, checked: boolean, ctx?: { e?: Event }): void;
   (e: 'menu-visible-change', visible: boolean, item: KnowledgeCard): void;
-  (e: 'action', action: 'download' | 'edit' | 'view-trace' | 'reparse' | 'cancel-parse' | 'move' | 'move-folder' | 'batch-manage' | 'delete' | 'set-expiry', item: KnowledgeCard): void;
+  (e: 'action', action: 'download' | 'edit' | 'view-trace' | 'reparse' | 'cancel-parse' | 'move' | 'move-folder' | 'batch-manage' | 'delete' | 'set-expiry' | 'set-acl', item: KnowledgeCard): void;
   (e: 'tags-changed', payload?: { deletedTagId?: string }): void;
   (e: 'open-folder', path: string): void;
   (e: 'move-to-folder', item: KnowledgeCard, folderPath: string): void;
@@ -317,8 +319,11 @@ const editTags = (item: KnowledgeCard) => {
   tagEditorId.value = item.id;
 };
 
+const isRestrictedDoc = (item: KnowledgeCard): boolean =>
+  item.acl_mode === 'restricted' || Boolean(props.restrictedDocIds?.has(item.id));
+
 // --- Action handlers ---
-const handleAction = (action: 'download' | 'edit' | 'view-trace' | 'reparse' | 'cancel-parse' | 'move' | 'move-folder' | 'batch-manage' | 'delete' | 'set-expiry', item: KnowledgeCard) => {
+const handleAction = (action: 'download' | 'edit' | 'view-trace' | 'reparse' | 'cancel-parse' | 'move' | 'move-folder' | 'batch-manage' | 'delete' | 'set-expiry' | 'set-acl', item: KnowledgeCard) => {
   // The folder picker opens inside this same popup, so keep the menu open.
   if (action === 'move-folder') {
     folderPickerItemId.value = item.id;
@@ -382,6 +387,13 @@ const handleAction = (action: 'download' | 'edit' | 'view-trace' | 'reparse' | '
           </div>
           <button type="button" class="card-content-title" :title="item.file_name"
             @click.stop="onCardClick(item)">{{ item.file_name }}</button>
+          <span
+            v-if="isRestrictedDoc(item)"
+            class="card-acl-restricted-badge"
+            :title="t('documentAcl.restrictedHint')"
+          >
+            <t-icon name="lock-on" size="12px" />
+          </span>
           <div v-if="(canEdit || canDownload) && batchMode" class="card-nav-check" @click.stop>
             <t-checkbox
               class="card-select-checkbox"
@@ -444,6 +456,7 @@ const handleAction = (action: 'download' | 'edit' | 'view-trace' | 'reparse' | '
                   @move-folder="handleAction('move-folder', item)"
                   @batch-manage="handleAction('batch-manage', item)"
                   @set-expiry="handleAction('set-expiry', item)"
+                  @set-acl="handleAction('set-acl', item)"
                   @delete="handleAction('delete', item)"
                 />
               </div>
@@ -814,6 +827,17 @@ const handleAction = (action: 'download' | 'edit' | 'view-trace' | 'reparse' | '
 
   .card-content { min-width: 0; }
   .card-content-nav { display: flex; align-items: flex-start; gap: 7px; height: 36px; margin-bottom: 4px; }
+  .card-acl-restricted-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 20px;
+    height: 20px;
+    border-radius: var(--app-radius-pill);
+    background: var(--td-warning-color-1);
+    color: var(--td-warning-color-7);
+  }
   .card-content-title {
     flex: 1;
     min-width: 0;

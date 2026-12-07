@@ -77,6 +77,14 @@
                     <t-icon v-if="authStore.hasRole('admin')" name="chevron-right" size="14px" />
                   </component>
                   <span class="service-card__type">{{ getTransportTypeLabel(service.transport_type) }}</span>
+                  <span
+                    v-if="service.governance_config?.pin_tool_schemas && service.governance_config?.pinned_schema_hash"
+                    class="service-card__pinned"
+                    :title="service.governance_config.pinned_schema_hash"
+                  >
+                    <t-icon name="lock-on" size="12px" />
+                    <span>{{ service.governance_config.pinned_schema_hash.slice(0, 8) }}</span>
+                  </span>
                 </div>
                 <component :is="authStore.hasRole('admin') && !service.is_builtin ? 'button' : 'span'"
                   class="service-card__status" :class="{ 'is-enabled': service.enabled || service.is_builtin }"
@@ -569,6 +577,18 @@ defineExpose({ openAdd: handleAdd })
   align-items: center;
   gap: 6px 8px;
   min-width: 0;
+}
+
+.service-card__pinned {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: var(--app-radius-pill);
+  background: color-mix(in srgb, var(--td-brand-color) 12%, transparent);
+  color: var(--td-brand-color);
+  font-size: var(--app-text-2xs);
+  font-family: var(--td-font-family-mono);
 }
 
 .service-card__tools {

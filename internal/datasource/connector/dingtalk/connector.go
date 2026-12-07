@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"sort"
 	"strings"
@@ -92,6 +93,58 @@ type Connector struct {
 // NewConnector creates a DingTalk data source connector.
 func NewConnector() *Connector {
 	return &Connector{newAPI: func(cfg *config) dingTalkAPI { return newClient(cfg) }}
+}
+
+// NewConnectorWithHTTPClient creates a DingTalk connector backed by a caller-supplied HTTP client.
+func NewConnectorWithHTTPClient(hc *http.Client, skipURLValidation bool) *Connector {
+	return &Connector{
+		newAPI: func(cfg *config) dingTalkAPI {
+			cfg.SkipURLValidation = skipURLValidation
+			return newClientWithHTTP(cfg, hc)
+		},
+	}
+}
+
+// NodePermissionMember represents a collaborator returned by DingTalk node permission query.
+type NodePermissionMember struct {
+	Type         string `json:"type"` // USER | DEPARTMENT
+	ID           string `json:"id"`
+	DepartmentID uint64 `json:"departmentId,omitempty"`
+}
+
+// QueryNodePermissions queries GET /v2.0/wiki/nodes/{nodeId}/permissions?operatorId=... best-effort.
+func QueryNodePermissions(
+	ctx context.Context, dsCfg *types.DataSourceConfig, hc *http.Client, skipURLValidation bool, nodeID string,
+) ([]NodePermissionMember, bool) {
+	if dsCfg == nil || strings.TrimSpace(nodeID) == "" {
+		return nil, false
+	}
+	if skipURLValidation {
+		if dsCfg.Settings == nil {
+			dsCfg.Settings = map[string]interface{}{}
+		}
+		dsCfg.Settings["skip_url_validation"] = true
+	}
+	cfg, err := parseConfig(dsCfg)
+	if err != nil {
+		return nil, false
+	}
+	cli := newClientWithHTTP(cfg, hc)
+	var resp struct {
+		Restricted *bool                  `json:"restricted,omitempty"`
+		Members    []NodePermissionMember `json:"members"`
+	}
+	q := url.Values{}
+	q.Set("operatorId", cfg.OperatorID)
+	path := fmt.Sprintf("/v2.0/wiki/nodes/%s/permissions?%s", url.PathEscape(strings.TrimSpace(nodeID)), q.Encode())
+	if err := cli.doJSON(ctx, http.MethodGet, path, nil, true, &resp); err != nil {
+		return nil, false
+	}
+	restricted := len(resp.Members) > 0
+	if resp.Restricted != nil {
+		restricted = *resp.Restricted
+	}
+	return resp.Members, restricted
 }
 
 func (c *Connector) api(cfg *config) dingTalkAPI {

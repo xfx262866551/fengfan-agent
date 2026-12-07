@@ -85,6 +85,32 @@ func (h *CloudConnectorHandler) CreateConnector(c *gin.Context) {
 	c.JSON(http.StatusCreated, gin.H{"success": true, "data": created})
 }
 
+func (h *CloudConnectorHandler) UpdateConnector(c *gin.Context) {
+	tenantID, userID, ok := connectorCallerScope(c)
+	if !ok {
+		return
+	}
+	var in service.UpdateCloudConnectorInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	updated, err := h.svc.UpdateConnector(c.Request.Context(), tenantID, userID, c.Param("id"), in)
+	if errors.Is(err, repository.ErrCloudConnectorNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	if errors.Is(err, service.ErrCloudConnectorForbidden) {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": updated})
+}
+
 func (h *CloudConnectorHandler) DeleteConnector(c *gin.Context) {
 	tenantID, userID, ok := connectorCallerScope(c)
 	if !ok {
@@ -125,6 +151,23 @@ func (h *CloudConnectorHandler) SyncConnector(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": res})
+}
+
+func (h *CloudConnectorHandler) ListDocumentACLRules(c *gin.Context) {
+	tenantID, _, ok := connectorCallerScope(c)
+	if !ok {
+		return
+	}
+	rules, err := h.svc.ListDocumentACLRules(c.Request.Context(), tenantID, c.Param("id"))
+	if errors.Is(err, service.ErrCloudConnectorForbidden) {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": rules})
 }
 
 func (h *CloudConnectorHandler) GetDocumentACL(c *gin.Context) {

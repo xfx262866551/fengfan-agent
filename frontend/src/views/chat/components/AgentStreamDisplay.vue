@@ -243,6 +243,21 @@
                     v-if="!event.pending && (event.tool_name === 'search_knowledge' || event.tool_name === 'knowledge_search') && event.tool_data"
                     class="search-results-summary-fixed">
                     <div class="results-summary-text" v-html="getSearchResultsSummary(event)"></div>
+                    <div v-if="getAgenticRagMeta(event.tool_data)" class="agentic-rag-trace">
+                      <span
+                        v-for="(sq, sqIdx) in getAgenticRagMeta(event.tool_data)!.subQueries"
+                        :key="`tree-sq-${sqIdx}`"
+                        class="agentic-rag-trace__chip"
+                      >
+                        {{ sq }}
+                      </span>
+                      <span v-if="getAgenticRagMeta(event.tool_data)!.correctiveHop" class="agentic-rag-trace__hop">
+                        {{ $t('agenticRag.correctiveHopBadge') }}
+                        <template v-if="getAgenticRagMeta(event.tool_data)!.correctiveQuery">
+                          · {{ getAgenticRagMeta(event.tool_data)!.correctiveQuery }}
+                        </template>
+                      </span>
+                    </div>
                   </div>
 
                   <div v-if="!event.pending && event.tool_name === 'web_search' && event.tool_data"
@@ -677,6 +692,21 @@
                   v-if="!event.pending && (event.tool_name === 'search_knowledge' || event.tool_name === 'knowledge_search') && event.tool_data"
                   class="search-results-summary-fixed">
                   <div class="results-summary-text" v-html="getSearchResultsSummary(event)"></div>
+                  <div v-if="getAgenticRagMeta(event.tool_data)" class="agentic-rag-trace">
+                    <span
+                      v-for="(sq, sqIdx) in getAgenticRagMeta(event.tool_data)!.subQueries"
+                      :key="`live-sq-${sqIdx}`"
+                      class="agentic-rag-trace__chip"
+                    >
+                      {{ sq }}
+                    </span>
+                    <span v-if="getAgenticRagMeta(event.tool_data)!.correctiveHop" class="agentic-rag-trace__hop">
+                      {{ $t('agenticRag.correctiveHopBadge') }}
+                      <template v-if="getAgenticRagMeta(event.tool_data)!.correctiveQuery">
+                        · {{ getAgenticRagMeta(event.tool_data)!.correctiveQuery }}
+                      </template>
+                    </span>
+                  </div>
                 </div>
 
                 <div v-if="!event.pending && event.tool_name === 'web_search' && event.tool_data"
@@ -3216,6 +3246,21 @@ const compactionSummaryText = (event: any): string => {
 };
 
 
+const getAgenticRagMeta = (
+  toolData: any,
+): { subQueries: string[]; correctiveHop: boolean; correctiveQuery: string } | null => {
+  const raw = toolData?.agentic_rag;
+  if (!raw || typeof raw !== 'object') return null;
+  const subQueries = Array.isArray(raw.sub_queries)
+    ? raw.sub_queries.map((q: unknown) => String(q ?? '').trim()).filter(Boolean)
+    : [];
+  const correctiveHop = Boolean(raw.corrective_hop);
+  const correctiveQuery =
+    typeof raw.corrective_query === 'string' ? raw.corrective_query.trim() : '';
+  if (subQueries.length === 0 && !correctiveHop) return null;
+  return { subQueries, correctiveHop, correctiveQuery };
+};
+
 // Get search results summary text (returns HTML with colored numbers)
 const getSearchResultsSummary = (event: any): string => {
   if (!event || !event.tool_data) return '';
@@ -4531,6 +4576,35 @@ const handleAddToKnowledge = (answerEvent: any) => {
     border-radius: 0;
     font-size: var(--agent-step-text-size);
     color: var(--agent-step-color);
+  }
+
+  .agentic-rag-trace {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 4px;
+  }
+
+  .agentic-rag-trace__chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 7px;
+    border-radius: var(--app-radius-pill);
+    background: var(--td-bg-color-secondarycontainer);
+    color: var(--td-text-color-secondary);
+    font-size: var(--app-text-xs);
+  }
+
+  .agentic-rag-trace__hop {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 7px;
+    border-radius: var(--app-radius-pill);
+    background: color-mix(in srgb, var(--td-brand-color) 12%, transparent);
+    color: var(--td-brand-color);
+    font-size: var(--app-text-xs);
+    font-weight: 500;
   }
 }
 </style>

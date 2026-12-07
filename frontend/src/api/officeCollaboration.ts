@@ -1,4 +1,4 @@
-import { get, post } from '@/utils/request'
+import { get, post, put } from '@/utils/request'
 import { getApiBaseUrl } from '@/utils/api-base'
 
 // 任务182/183/A93·A94：数字员工办公室与上级指令的前端 API。
@@ -37,6 +37,9 @@ export interface OfficePresenceItem {
   job_category?: string
   seat_index?: number
   online_state?: 'working' | 'idle' | 'offline'
+  focus_mode?: boolean
+  progress_pct?: number
+  latest_output_summary?: string
   since: string
   updated_at: string
 }
@@ -90,6 +93,7 @@ export interface OfficePresenceSnapshot {
     | 'self'
     | string
   generated_at: string
+  event_seq?: number
   total_members: number
   working_members: number
   items: OfficePresenceItem[] | null
@@ -113,6 +117,7 @@ export interface OfficePresenceFrame {
   scope?: string
   scope_tenant_id?: number
   generated_at?: string
+  event_seq?: number
 }
 
 /** 推进时间轴事件（白名单）。 */
@@ -535,4 +540,10 @@ export async function ackOfficeKnock(
     `/api/v1/tenants/${encodeURIComponent(String(tenantId))}/office/knocks/${encodeURIComponent(knockId)}/ack`,
     { action },
   )
+}
+
+export async function setOfficeFocusMode(
+  focusMode: boolean,
+): Promise<{ success: boolean; data?: { focus_mode: boolean; user_id?: string } }> {
+  return put('/api/v1/office/focus', { focus_mode: focusMode })
 }

@@ -1738,6 +1738,17 @@
             </div>
           </div>
 
+          <!-- 任务224/A130：Agentic RAG 开关（智能推理模式下同样支持开启多子查询拆解与 1-Hop 纠偏） -->
+          <div v-if="isAgentMode && hasKnowledgeBase" class="setting-row" data-agent-field="enable_agentic_rag">
+            <div class="setting-info">
+              <label>{{ $t('agenticRag.enableLabel') }}</label>
+              <p class="desc">{{ $t('agenticRag.enableDesc') }}</p>
+            </div>
+            <div class="setting-control">
+              <t-switch v-model="formData.config.enable_agentic_rag" />
+            </div>
+          </div>
+
         </div>
       </div>
 
@@ -1830,6 +1841,17 @@
         </div>
 
         <div class="settings-group">
+          <!-- 任务224/A130：Agentic RAG 多查询拆解与 1-Hop 纠偏开关 -->
+          <div class="setting-row" data-agent-field="enable_agentic_rag">
+            <div class="setting-info">
+              <label>{{ $t('agenticRag.enableLabel') }}</label>
+              <p class="desc">{{ $t('agenticRag.enableDesc') }}</p>
+            </div>
+            <div class="setting-control">
+              <t-switch v-model="formData.config.enable_agentic_rag" />
+            </div>
+          </div>
+
           <!-- 查询扩展（仅普通模式） -->
           <div v-if="!isAgentMode" class="setting-row">
             <div class="setting-info">
@@ -3187,6 +3209,7 @@ const defaultFormData = {
     // 让这个智能体单独不读记忆。
     memory_enabled: true,
     // 检索策略设置
+    enable_agentic_rag: true,
     embedding_top_k: 10,
     keyword_threshold: 0.3,
     vector_threshold: 0.5,
@@ -3953,6 +3976,9 @@ watch(() => props.visible, async (val) => {
       // 设置初始化标志，防止 watch 自动添加工具
       isInitializing.value = true;
       agentData.config = hydrateAgentPromptRefs(agentData.config, promptTemplates.value);
+      if (agentData.config.enable_agentic_rag === undefined) {
+        agentData.config.enable_agentic_rag = agentData.config.agent_mode === 'smart-reasoning';
+      }
       formData.value = agentData;
       // 任务171/A67：存量行（迁移写入的默认值）一定是 'department'；接口万一没回
       // 这个字段时按 department 归一，与后端 EnsureDefaults 同口径。绝不能默认成
@@ -3996,6 +4022,7 @@ watch(() => props.visible, async (val) => {
       newFormData.config.temperature = defaultTemperature.value;
       // 应用系统默认提示词（根据模式填充）
       const isAgent = newFormData.config.agent_mode === 'smart-reasoning';
+      newFormData.config.enable_agentic_rag = isAgent;
       if (isAgent) {
         // Agent 模式使用 agent-config 的默认系统提示词
         if (defaultAgentSystemPrompt.value) {
@@ -4246,6 +4273,9 @@ watch(skillsSelectionMode, (mode) => {
 
 // 监听模式变化，自动调整配置
 watch(agentMode, (val, _oldVal) => {
+  if (!isInitializing.value) {
+    formData.value.config.enable_agentic_rag = val === 'smart-reasoning';
+  }
   if (val === 'smart-reasoning') {
     // 切换到 Agent 模式，根据知识库配置启用工具。
     // 注意：默认不注入 thinking / todo_write —— 它们用于显式反思或多步计划，

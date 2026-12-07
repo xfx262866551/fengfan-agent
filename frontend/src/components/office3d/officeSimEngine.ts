@@ -45,6 +45,9 @@ export interface SimEmployee {
   avatarVariant?: string
   pendingDirectiveCount?: number
   screenBadge?: string
+  focusMode?: boolean
+  progressPct?: number
+  latestOutputSummary?: string
 }
 
 export interface SimDepartmentView extends SimDepartment {
@@ -702,6 +705,9 @@ export class OfficeSimEngine {
         avatarVariant: item.avatar_variant || undefined,
         pendingDirectiveCount: item.pending_directive_count ?? 0,
         screenBadge: item.screen_badge,
+        focusMode: Boolean(item.focus_mode),
+        progressPct: typeof item.progress_pct === 'number' ? item.progress_pct : undefined,
+        latestOutputSummary: item.latest_output_summary || undefined,
       })
     }
 
