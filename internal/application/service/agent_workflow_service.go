@@ -1852,6 +1852,10 @@ func (s *AgentWorkflowService) canCallerCancelRun(
 	if run == nil {
 		return false
 	}
+	if explicitCaller, ok := ctx.Value(types.CallerContextKey).(types.Caller); ok &&
+		explicitCaller.TenantID != 0 && explicitCaller.TenantID != tenantID && !types.IsSystemAdminFromContext(ctx) {
+		return false
+	}
 	callerID, role, hasRole := s.resolveCallerIdentity(ctx, tenantID)
 	if s.isAdminRole(ctx, role) {
 		return true
@@ -1861,11 +1865,6 @@ func (s *AgentWorkflowService) canCallerCancelRun(
 	}
 	if callerID != "" && run.CreatedBy == callerID {
 		return true
-	}
-	if callerID != "" && run.WorkflowID != "" {
-		if def, err := s.repo.GetDefinition(ctx, tenantID, run.WorkflowID); err == nil && def != nil && def.CreatedBy == callerID {
-			return true
-		}
 	}
 	return false
 }

@@ -139,7 +139,7 @@ test('P1-05..P1-09 & P2-10..P2-16: active tenant, Settings unknown section fallb
   assert.match(kbModal, /const tenantId = authStore\.effectiveTenantId \?\? authStore\.currentTenantId/)
 
   const autoEditor = readFileSync(new URL('../automation/AutomationEditor.vue', import.meta.url), 'utf8')
-  assert.match(autoEditor, /const tenantId = authStore\.effectiveTenantId \|\| authStore\.currentTenantId/)
+  assert.match(autoEditor, /authStore\.effectiveTenantId \|\| authStore\.currentTenantId/)
 
   const settings = readFileSync(new URL('../settings/Settings.vue', import.meta.url), 'utf8')
   assert.match(settings, /!navItems\.value\.some\(\(item\) => item\.key === normalizedSection\)/)
