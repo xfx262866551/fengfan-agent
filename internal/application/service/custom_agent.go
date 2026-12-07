@@ -154,6 +154,26 @@ type customAgentService struct {
 	tagRepo        interfaces.KnowledgeTagRepository
 	knowledgeRepo  interfaces.KnowledgeRepository
 	agentShareRepo interfaces.AgentShareRepository
+	releaseGate    DirectAgentPromptReleaseGate
+}
+
+// CustomAgentReleaseGateTarget exposes named DI wiring for release-gate enforcement (zero anonymous assertions).
+type CustomAgentReleaseGateTarget interface {
+	SetReleaseGate(gate DirectAgentPromptReleaseGate)
+}
+
+// SetReleaseGate attaches the AgentOps release gate to guard direct live SystemPrompt mutations (PROD-P0-09).
+func (s *customAgentService) SetReleaseGate(gate DirectAgentPromptReleaseGate) {
+	if s != nil {
+		s.releaseGate = gate
+	}
+}
+
+// WireCustomAgentReleaseGate wires ReleaseGateChecker onto CustomAgentService via a named interface.
+func WireCustomAgentReleaseGate(svc interfaces.CustomAgentService, gate DirectAgentPromptReleaseGate) {
+	if target, ok := svc.(CustomAgentReleaseGateTarget); ok && target != nil {
+		target.SetReleaseGate(gate)
+	}
 }
 
 // NewCustomAgentService creates a new custom agent service
@@ -471,9 +491,17 @@ func (s *customAgentService) UpdateAgent(
 	}
 	// P1-19: 当该智能体已由 S4 活跃版本或 A/B 实验接管线上提示词时，保存常规编辑项不覆盖受管 SystemPrompt，
 	// 避免编辑页与 S4 版本双入口静默互相覆盖。
-	if (existingAgent.ActivePromptVersion != nil && *existingAgent.ActivePromptVersion > 0) ||
-		(existingAgent.ABTestConfig != nil && existingAgent.ABTestConfig.Control > 0) {
+	promptManagedByS4 := (existingAgent.ActivePromptVersion != nil && *existingAgent.ActivePromptVersion > 0) ||
+		(existingAgent.ABTestConfig != nil && existingAgent.ABTestConfig.Control > 0)
+	if promptManagedByS4 {
 		agent.Config.SystemPrompt = existingAgent.Config.SystemPrompt
+	} else if s.releaseGate != nil &&
+		strings.TrimSpace(agent.Config.SystemPrompt) != strings.TrimSpace(existingAgent.Config.SystemPrompt) {
+		// PROD-P0-09: Block direct live SystemPrompt edits bypassing S4 Prompt Version evaluation when release gate is enforced.
+		actorID := types.CallerFromContext(ctx).UserID
+		if gateErr := s.releaseGate.EnforceDirectPromptUpdate(ctx, existingAgent.TenantID, actorID, existingAgent.ID); gateErr != nil {
+			return nil, werrors.NewConflictError(gateErr.Error() + "（请通过提示词版本管理创建并完成黄金集评测后发布）")
+		}
 	}
 	existingAgent.Config = agent.Config
 	existingAgent.Config.ArchivedReadOnly = false

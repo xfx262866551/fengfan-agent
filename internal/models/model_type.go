@@ -13,6 +13,8 @@ var frontendTypes = map[string]types.ModelType{
 	"vlm":       types.ModelTypeVLLM,
 	"vllm":      types.ModelTypeVLLM,
 	"asr":       types.ModelTypeASR,
+	"imagegen":  types.ModelTypeImageGen,
+	"image_gen": types.ModelTypeImageGen,
 }
 
 // ParseModelType accepts both frontend ("chat") and backend ("KnowledgeQA")

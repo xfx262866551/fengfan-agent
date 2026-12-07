@@ -514,7 +514,38 @@ type guardrailContextKey int
 const (
 	inputGuardrailCheckedKey guardrailContextKey = iota + 1
 	outputGuardrailAttachedKey
+	workflowEvalDryRunKey
+	workflowSubAgentDepthKey
 )
+
+// WithWorkflowEvalDryRun marks a workflow execution context as a release-gate evaluation dry-run:
+// human_approval auto-simulates approval and mutating external HTTP requests are simulated without side effects (PROD-P0-09).
+func WithWorkflowEvalDryRun(ctx context.Context) context.Context {
+	return context.WithValue(ctx, workflowEvalDryRunKey, true)
+}
+
+// IsWorkflowEvalDryRun reports whether ctx is running under evaluation dry-run simulation.
+func IsWorkflowEvalDryRun(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, ok := ctx.Value(workflowEvalDryRunKey).(bool)
+	return ok && v
+}
+
+// WithWorkflowSubAgentDepth tracks sub_agent invocation recursion depth to prevent infinite loops.
+func WithWorkflowSubAgentDepth(ctx context.Context, depth int) context.Context {
+	return context.WithValue(ctx, workflowSubAgentDepthKey, depth)
+}
+
+// WorkflowSubAgentDepthFromContext returns the current workflow sub_agent nesting depth.
+func WorkflowSubAgentDepthFromContext(ctx context.Context) int {
+	if ctx == nil {
+		return 0
+	}
+	v, _ := ctx.Value(workflowSubAgentDepthKey).(int)
+	return v
+}
 
 // WithInputGuardrailChecked marks that Stage 1c input prompt-injection filtering
 // has already been applied for this request turn (prevents duplicate audits).

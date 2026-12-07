@@ -1067,6 +1067,42 @@ func revokeWorkflowsAndAPIKeysOnLifecycle(
 	if err := closeActiveDirectivesOnLifecycle(tx, tenantIDs, targetUserID, now, reason); err != nil {
 		return err
 	}
+	// PROD-P1-06: Cascade member offboarding/transfer onto scheduled automations & in-flight runs.
+	if tx.Migrator().HasTable("automations") {
+		if err := tx.Table("automations").
+			Where("tenant_id IN ? AND owner_user_id = ? AND deleted_at IS NULL AND enabled = ?",
+				tenantIDs, targetUserID, true).
+			Updates(map[string]any{
+				"enabled":    false,
+				"updated_at": now,
+			}).Error; err != nil {
+			return err
+		}
+	}
+	if tx.Migrator().HasTable("automation_runs") && tx.Migrator().HasTable("automations") {
+		var ownedAutoIDs []string
+		if err := tx.Table("automations").
+			Where("tenant_id IN ? AND owner_user_id = ?", tenantIDs, targetUserID).
+			Pluck("id", &ownedAutoIDs).Error; err != nil {
+			return err
+		}
+		if len(ownedAutoIDs) > 0 {
+			if err := tx.Table("automation_runs").
+				Where("tenant_id IN ? AND automation_id IN ? AND status IN ?", tenantIDs, ownedAutoIDs, []string{
+					string(types.AutomationRunQueued),
+					string(types.AutomationRunRunning),
+					string(types.AutomationRunAwaitingApproval),
+				}).
+				Updates(map[string]any{
+					"status":      string(types.AutomationRunCancelled),
+					"error":       reason,
+					"finished_at": &now,
+					"updated_at":  now,
+				}).Error; err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
 

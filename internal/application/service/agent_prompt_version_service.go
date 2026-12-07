@@ -322,7 +322,8 @@ func (s *AgentPromptVersionService) SetABTest(
 	if isBuiltinAgentID(agentID) {
 		return ErrPromptBuiltinImmutable
 	}
-	if _, err := s.loadEditableAgent(ctx, tenantID, agentID); err != nil {
+	agentDef, err := s.loadEditableAgent(ctx, tenantID, agentID)
+	if err != nil {
 		return err
 	}
 	if config != nil {
@@ -340,6 +341,23 @@ func (s *AgentPromptVersionService) SetABTest(
 		}
 		if config.Split <= 0 || config.Split > 0.5 {
 			return werrors.NewBadRequestError("A/B experiment split must be > 0 and <= 0.5 (use promote_version or SetActiveVersion for 100% full production release)")
+		}
+		// PROD-P0-09 / P1-7: Enforce AgentOps release gate on A/B variant (and non-active control)
+		// before routing live traffic when enterprise.eval_release_gate is enabled.
+		if s.releaseGate != nil {
+			actorID := types.CallerFromContext(ctx).UserID
+			activeVer := 0
+			if agentDef != nil && agentDef.ActivePromptVersion != nil {
+				activeVer = *agentDef.ActivePromptVersion
+			}
+			if gateErr := s.releaseGate.EnforceAgentPromptRelease(ctx, tenantID, actorID, agentID, config.Variant, activeVer); gateErr != nil {
+				return gateErr
+			}
+			if config.Control != activeVer {
+				if gateErr := s.releaseGate.EnforceAgentPromptRelease(ctx, tenantID, actorID, agentID, config.Control, activeVer); gateErr != nil {
+					return gateErr
+				}
+			}
 		}
 	}
 	var configVal interface{}

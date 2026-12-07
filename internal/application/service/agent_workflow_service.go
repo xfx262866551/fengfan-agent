@@ -223,6 +223,30 @@ type AgentWorkflowService struct {
 	systemSettings interfaces.SystemSettingService
 	imDispatcher   IMApprovalCardDispatcher
 	releaseGate    WorkflowReleaseGate
+	subAgentRunner WorkflowSubAgentRunner
+	agentShareSvc  interfaces.AgentShareService
+}
+
+// WorkflowSubAgentRunner executes a workflow `sub_agent` node through the full AgentQA engine
+// in unattended mode so tools, MCP services, skills, and web search remain active (PROD-P1-04).
+type WorkflowSubAgentRunner interface {
+	RunWorkflowSubAgent(
+		ctx context.Context, tenantID uint64, actorID string, agentDef *types.CustomAgent, prompt string,
+	) (answer string, refs []map[string]any, err error)
+}
+
+// SetSubAgentRunner injects full AgentEngine execution for workflow `sub_agent` nodes.
+func (s *AgentWorkflowService) SetSubAgentRunner(r WorkflowSubAgentRunner) {
+	if s != nil {
+		s.subAgentRunner = r
+	}
+}
+
+// SetAgentShareService injects cross-tenant shared agent authorization for `sub_agent` nodes.
+func (s *AgentWorkflowService) SetAgentShareService(svc interfaces.AgentShareService) {
+	if s != nil {
+		s.agentShareSvc = svc
+	}
 }
 
 // NewAgentWorkflowService constructs an AgentWorkflowService with strongly typed dependencies.
@@ -1417,7 +1441,11 @@ func (s *AgentWorkflowService) executeRun(
 				defer func() { <-sem }()
 
 				started := time.Now()
-				_ = s.repo.UpsertNodeExecution(execCtx, &types.WorkflowNodeExecution{
+				// PROD-P0-08: Pre-generate a single execution UUID shared across running -> waiting_approval/completed/failed
+				// upserts so IM approval card BusinessID always matches workflow_node_executions.id in DB.
+				execID := uuid.NewString()
+				runRec := &types.WorkflowNodeExecution{
+					ID:        execID,
 					RunID:     run.ID,
 					TenantID:  tenantID,
 					NodeID:    n.ID,
@@ -1425,7 +1453,11 @@ func (s *AgentWorkflowService) executeRun(
 					NodeLabel: n.Label,
 					Status:    types.WorkflowNodeStatusRunning,
 					StartedAt: &started,
-				})
+				}
+				_ = s.repo.UpsertNodeExecution(execCtx, runRec)
+				if runRec.ID != "" {
+					execID = runRec.ID
+				}
 				s.hub.Publish(types.WorkflowRunEvent{
 					Type:      "node_started",
 					RunID:     run.ID,
@@ -1442,6 +1474,7 @@ func (s *AgentWorkflowService) executeRun(
 				var waitErr *errWorkflowWaitingApproval
 				if errors.As(execErr, &waitErr) {
 					waitExec := &types.WorkflowNodeExecution{
+						ID:             execID,
 						RunID:          run.ID,
 						TenantID:       tenantID,
 						NodeID:         n.ID,
@@ -1470,6 +1503,7 @@ func (s *AgentWorkflowService) executeRun(
 
 				if execErr != nil {
 					_ = s.repo.UpsertNodeExecution(execCtx, &types.WorkflowNodeExecution{
+						ID:           execID,
 						RunID:        run.ID,
 						TenantID:     tenantID,
 						NodeID:       n.ID,
@@ -1498,6 +1532,7 @@ func (s *AgentWorkflowService) executeRun(
 
 				state.SetNodeOutput(n.ID, nodeOut)
 				_ = s.repo.UpsertNodeExecution(execCtx, &types.WorkflowNodeExecution{
+					ID:          execID,
 					RunID:       run.ID,
 					TenantID:    tenantID,
 					NodeID:      n.ID,
@@ -1542,7 +1577,11 @@ func (s *AgentWorkflowService) executeRun(
 			}
 			nodeStatus[res.node.ID] = types.WorkflowNodeStatusCompleted
 			lastCompletedNodeID = res.node.ID
-			applyNodeOutgoingEdges(res.node, "", res.out, outEdges[res.node.ID], edgeState)
+			approvalStatus := ""
+			if res.node.Type == types.WorkflowNodeHumanApproval {
+				approvalStatus = getConfigString(res.out, "approval_status", "")
+			}
+			applyNodeOutgoingEdges(res.node, approvalStatus, res.out, outEdges[res.node.ID], edgeState)
 		}
 
 		if firstErr != nil {
@@ -2516,11 +2555,15 @@ func (s *AgentWorkflowService) ListPendingWorkflowApprovalsForUser(
 	}
 	out := make([]WorkflowWaitingApprovalTodo, 0, len(items))
 	for _, item := range items {
+		trigType := strings.TrimSpace(item.RunTriggerType)
+		if trigType == "" {
+			trigType = types.WorkflowTriggerManual
+		}
 		fakeRun := &types.WorkflowRun{
 			ID:          item.RunID,
 			WorkflowID:  item.WorkflowID,
 			TenantID:    item.TenantID,
-			TriggerType: types.WorkflowTriggerManual,
+			TriggerType: trigType,
 			CreatedBy:   item.RunCreatedBy,
 		}
 		if err := s.authorizeNodeApprover(ctx, caller.TenantID, caller.UserID, fakeRun, item.Graph, item.NodeID); err != nil {

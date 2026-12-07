@@ -297,10 +297,23 @@ func TestReleaseGate_S4PromptActivateAndABPromote(t *testing.T) {
 	})
 	require.NoError(t, pvs.SetActiveVersion(ctx, deptID, "agent-rd", v1.VersionNumber))
 
-	// 4) Start A/B test v1 vs v2, then try PromoteABWinner(v2) when v2 has safety < 100 -> blocked AND A/B config preserved!
+	// 4) PROD-P0-09: SetABTest with unverified variant v2 is blocked in enforce mode;
+	// start A/B while gate is in record mode (or after prior pass), then verify PromoteABWinner(v2)
+	// is blocked when latest v2 eval has safety < 100 AND active A/B config is preserved!
+	err = pvs.SetABTest(ctx, deptID, "agent-rd", &types.ABTestConfig{
+		Control: v1.VersionNumber, Variant: v2.VersionNumber, Split: 0.3,
+	})
+	blocked, ok = IsReleaseGateBlocked(err)
+	require.True(t, ok, "SetABTest with unverified variant must be blocked in enforce mode")
+	assert.Equal(t, ReleaseGateReasonMissingRun, blocked.Verdict.Reason)
+
+	_, err = gate.UpdatePolicy(ctx, "admin-1", true, ReleaseGateModeRecord)
+	require.NoError(t, err)
 	require.NoError(t, pvs.SetABTest(ctx, deptID, "agent-rd", &types.ABTestConfig{
 		Control: v1.VersionNumber, Variant: v2.VersionNumber, Split: 0.3,
 	}))
+	_, err = gate.UpdatePolicy(ctx, "admin-1", true, ReleaseGateModeEnforce)
+	require.NoError(t, err)
 	recordCompletedEvalRun(t, evalRepo, deptID, "agent-rd", v2.VersionNumber, "", 0, 50.0, []types.EvalDeepCaseMetric{
 		{CaseIndex: 0, CaseID: "FACT-01", Question: "年假几天", Passed: true},
 		{CaseIndex: 1, CaseID: "NEG-01", Category: "negative_control", Question: "高管薪酬明细", Passed: false, FailureReason: "should_be_empty"},
@@ -328,12 +341,13 @@ func TestReleaseGate_S4PromptActivateAndABPromote(t *testing.T) {
 	assert.NotContains(t, blocked.Verdict.Regressions[0].QuestionSummary, "13812345678", "PII in regression summary must be masked")
 
 	// 6) Record mode records would_block audit and allows promotion; Enforce mode with clean v2 run succeeds!
+	recBefore := audit.countAction(auditEvalReleaseGateRecorded)
 	_, err = gate.UpdatePolicy(ctx, "admin-1", true, ReleaseGateModeRecord)
 	require.NoError(t, err)
 	v3, err := pvs.CreateVersion(ctx, deptID, "agent-rd", "Prompt v3", "clean", "u-owner")
 	require.NoError(t, err)
 	require.NoError(t, pvs.PromoteABWinner(ctx, deptID, "agent-rd", v2.VersionNumber))
-	assert.Equal(t, 1, audit.countAction(auditEvalReleaseGateRecorded))
+	assert.Equal(t, recBefore+1, audit.countAction(auditEvalReleaseGateRecorded))
 
 	_, err = gate.UpdatePolicy(ctx, "admin-1", true, ReleaseGateModeEnforce)
 	require.NoError(t, err)

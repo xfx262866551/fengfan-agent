@@ -792,14 +792,14 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		tenants interfaces.TenantService,
 		health pool.HealthStore,
 		alerter pool.Alerter,
-	) service.MarketingService {
+	) (service.MarketingService, service.WiredMarketingService) {
 		svc := service.NewWiredMarketingService(models, audit, brand)
 		// 任务149：出图计量（marketing_image，unit_count = 张数）复用同一个 recorder，
 		// 因此单价源已经由 ModelService 回填过。
 		svc.SetMetering(usageRecorder)
 		// 任务152/P0-4：注入共享 HealthStore、Alerter 与实时池仓储，避免启动一次性快照后与库脱节。
 		svc.SetImagePoolSupport(pools, modelRepo, tenants, health, alerter)
-		return svc
+		return svc, svc
 	}))
 	must(container.Provide(handler.NewMarketingHandler))
 
@@ -1840,6 +1840,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		chatRec *service.ChatRecordingService,
 		modelBudget service.ModelBudgetTarget,
 		sessionBudget service.SessionBudgetTarget,
+		marketingTarget service.WiredMarketingService,
 		sessHandler *session.Handler,
 		cleaner interfaces.ResourceCleaner,
 	) {
@@ -1853,6 +1854,9 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		chatRec.SetOnRecorded(budgetSvc.RecordUsageDelta)
 		modelBudget.SetBudgetService(budgetSvc)
 		sessionBudget.SetBudgetService(budgetSvc)
+		if marketingTarget != nil {
+			marketingTarget.SetBudgetService(budgetSvc)
+		}
 		if sessHandler != nil {
 			sessHandler.SetBudgetService(budgetSvc)
 		}
@@ -1884,6 +1888,10 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		budgetSvc *service.BudgetQuotaService,
 		pvs *service.AgentPromptVersionService,
 		gate *service.ReleaseGateChecker,
+		customAgentSvc interfaces.CustomAgentService,
+		sessionSvc interfaces.SessionService,
+		agentShareSvc interfaces.AgentShareService,
+		evalS2 *service.EvalS2Service,
 		tenantSvc interfaces.TenantService,
 		userSvc interfaces.UserService,
 		memberSvc interfaces.TenantMemberService,
@@ -1903,7 +1911,13 @@ func BuildContainer(container *dig.Container) *dig.Container {
 			pvs.SetReleaseGate(gate)
 			wf.SetPromptVersionService(pvs)
 		}
+		service.WireCustomAgentReleaseGate(customAgentSvc, gate)
 		wf.SetReleaseGate(gate)
+		wf.SetSubAgentRunner(service.NewSessionWorkflowSubAgentRunner(sessionSvc))
+		wf.SetAgentShareService(agentShareSvc)
+		if evalS2 != nil {
+			evalS2.SetWorkflowRunner(wf)
+		}
 		wf.SetTenantService(tenantSvc)
 		wf.SetIdentityValidators(userSvc, memberSvc)
 		wf.SetSystemSettingService(settingSvc)

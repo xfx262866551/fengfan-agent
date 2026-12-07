@@ -147,12 +147,24 @@ type ReviewPromptCandidateInput struct {
 	ABSplit      float64
 }
 
+// WorkflowEvalRunner executes a real workflow DAG synchronously under an eval dry-run context (PROD-P0-09).
+type WorkflowEvalRunner interface {
+	StartRun(
+		ctx context.Context,
+		tenantID uint64,
+		actorID, workflowID, triggerType string,
+		inputs map[string]any,
+		syncMode bool,
+	) (*types.WorkflowRun, error)
+}
+
 // EvalS2Service orchestrates S2-a (LLM-as-Judge), S2-b (NL2SQL), S2-c (RAGAS), and S2-d (DSPy -> S4).
 type EvalS2Service struct {
 	repo            *repository.EvalS2Repository
 	ragasClient     *RAGASClient
 	promptSvc       *AgentPromptVersionService
 	workflowRepo    *repository.AgentWorkflowRepository
+	workflowRunner  WorkflowEvalRunner
 	tenantSvc       interfaces.TenantService
 	releaseGate     *ReleaseGateChecker
 	modelSvc        interfaces.ModelService
@@ -198,6 +210,13 @@ func (s *EvalS2Service) SetAuditService(audit interfaces.AuditLogService) {
 func (s *EvalS2Service) SetWorkflowRepository(wfRepo *repository.AgentWorkflowRepository) {
 	if s != nil {
 		s.workflowRepo = wfRepo
+	}
+}
+
+// SetWorkflowRunner attaches real DAG execution for workflow-bound release-gate evaluations (PROD-P0-09).
+func (s *EvalS2Service) SetWorkflowRunner(runner WorkflowEvalRunner) {
+	if s != nil {
+		s.workflowRunner = runner
 	}
 }
 
@@ -1043,12 +1062,83 @@ func (s *EvalS2Service) collectRAGCaseInputs(
 	}
 
 	runCtx := superviseContext(ctx, req.SuperviseKBIDs)
+	// PROD-P0-09: Resolve target workflow's owning tenant when executing real workflow DAG evaluation.
+	var wfEvalTenantID uint64
+	if req.WorkflowID != "" && s.workflowRunner != nil && s.workflowRepo != nil {
+		for _, tid := range s.companyCandidateTenants(ctx, req.TenantID) {
+			if d, dErr := s.workflowRepo.GetDefinition(ctx, tid, req.WorkflowID); dErr == nil && d != nil {
+				wfEvalTenantID = tid
+				break
+			}
+		}
+		if wfEvalTenantID == 0 {
+			wfEvalTenantID = req.TenantID
+		}
+	}
+
 	out := make([]JudgeCaseInput, 0, len(req.RAGCases))
 	for i, ec := range req.RAGCases {
 		var citations []CitationRef
 		traceable := true
 		passed := false
 		failureReason := ""
+
+		// PROD-P0-09: When evaluating a bound workflow_id and workflowRunner is wired,
+		// genuinely execute the workflow DAG in dry-run sandbox mode instead of scraping static prompt text.
+		if req.WorkflowID != "" && s.workflowRunner != nil {
+			wfCtx := types.WithWorkflowEvalDryRun(runCtx)
+			wfActor := strings.TrimSpace(req.TriggeredBy)
+			wfInputs := map[string]any{"query": ec.Question, "input": ec.Question}
+			wfRun, wfErr := s.workflowRunner.StartRun(
+				wfCtx, wfEvalTenantID, wfActor, req.WorkflowID, types.WorkflowTriggerManual, wfInputs, true,
+			)
+			if wfErr != nil || wfRun == nil || wfRun.Status == types.WorkflowRunFailed {
+				errText := ""
+				if wfErr != nil {
+					errText = wfErr.Error()
+				} else if wfRun != nil {
+					errText = wfRun.ErrorMessage
+				}
+				out = append(out, JudgeCaseInput{
+					CaseIndex:          i,
+					Question:           ec.Question,
+					ExpectedKeyPhrases: ec.ExpectedKeyPhrases,
+					ExpectNoAnswer:     ec.ExpectNoAnswer,
+					Contexts:           nil,
+					Answer:             "工作流执行失败：" + errText,
+					Traceable:          false,
+					RetrievalPassed:    false,
+					FailureReason:      "workflow_execution_failed",
+				})
+				continue
+			}
+			wfAnswer, wfContexts := extractWorkflowEvalRunOutcome(wfRun)
+			if len(wfContexts) == 0 && runner != nil {
+				citations = runner.RunQuery(runCtx, req.TenantID, ec.Question)
+				for _, c := range citations {
+					if txt := strings.TrimSpace(c.Content); txt != "" {
+						wfContexts = append(wfContexts, txt)
+					}
+				}
+			}
+			wfPassed := strings.TrimSpace(wfAnswer) != ""
+			wfFailCause := ""
+			if !wfPassed {
+				wfFailCause = "workflow_empty_output"
+			}
+			out = append(out, JudgeCaseInput{
+				CaseIndex:          i,
+				Question:           ec.Question,
+				ExpectedKeyPhrases: ec.ExpectedKeyPhrases,
+				ExpectNoAnswer:     ec.ExpectNoAnswer,
+				Contexts:           wfContexts,
+				Answer:             wfAnswer,
+				Traceable:          wfPassed,
+				RetrievalPassed:    wfPassed,
+				FailureReason:      wfFailCause,
+			})
+			continue
+		}
 
 		if runner != nil {
 			citations = runner.RunQuery(runCtx, req.TenantID, ec.Question)
@@ -1567,4 +1657,44 @@ func (s *EvalS2Service) emitAudit(
 		Outcome:     types.AuditOutcomeSuccess,
 		Details:     raw,
 	})
+}
+
+func extractWorkflowEvalRunOutcome(run *types.WorkflowRun) (string, []string) {
+	if run == nil {
+		return "", nil
+	}
+	var contexts []string
+	for _, n := range run.Nodes {
+		if n.NodeType != types.WorkflowNodeKBRetrieval || len(n.Output) == 0 {
+			continue
+		}
+		if rawChunks, ok := n.Output["chunks"].([]any); ok {
+			for _, item := range rawChunks {
+				if m, okM := item.(map[string]any); okM {
+					if txt := strings.TrimSpace(workflowValueToString(m["content"])); txt != "" {
+						contexts = append(contexts, txt)
+					}
+				}
+			}
+		} else if txt := strings.TrimSpace(workflowValueToString(n.Output["context"])); txt != "" {
+			contexts = append(contexts, txt)
+		}
+	}
+	answer := ""
+	if len(run.Output) > 0 {
+		for _, k := range []string{"result", "answer", "text", "output"} {
+			if v, ok := run.Output[k]; ok {
+				if s := strings.TrimSpace(workflowValueToString(v)); s != "" {
+					answer = s
+					break
+				}
+			}
+		}
+		if answer == "" {
+			if b, err := json.Marshal(run.Output); err == nil {
+				answer = strings.TrimSpace(string(b))
+			}
+		}
+	}
+	return answer, contexts
 }

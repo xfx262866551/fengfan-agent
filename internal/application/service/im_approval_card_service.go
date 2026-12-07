@@ -17,6 +17,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	werrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/im"
 	"github.com/Tencent/WeKnora/internal/im/approvalcard"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -214,7 +215,7 @@ func (s *IMApprovalCardService) DispatchApprovalCard(ctx context.Context, req Di
 		return nil
 	}
 
-	callbackBase := strings.TrimSpace(os.Getenv("WEKNORA_PUBLIC_BASE_URL"))
+	callbackBase := secutils.ResolvePublicBaseURL()
 	expiresAt := now.Add(defaultApprovalCardTTL)
 	for _, ch := range channels {
 		ch = strings.ToLower(strings.TrimSpace(ch))
@@ -334,16 +335,41 @@ func (s *IMApprovalCardService) HandleCallback(
 		now = time.Now()
 	}
 
-	secrets := approvalcard.ApprovalChannelSecrets{}
+	var (
+		parsed *approvalcard.ParsedApprovalCallback
+		err    error
+	)
 	if s.secretResolver != nil {
-		resolved, err := s.secretResolver(ctx, ch)
-		if err != nil {
-			logger.Warnf(ctx, "[im-approval] resolve secrets error channel=%s err=%v", ch, err)
+		if resolved, rErr := s.secretResolver(ctx, ch); rErr != nil {
+			logger.Warnf(ctx, "[im-approval] resolve secrets error channel=%s err=%v", ch, rErr)
+			err = approvalcard.ErrApprovalCallbackUnauthorized
 		} else {
-			secrets = resolved
+			parsed, err = approvalcard.VerifyAndParseApprovalCallback(ch, rawReq, resolved)
+		}
+	} else {
+		parsed, err = approvalcard.VerifyAndParseApprovalCallback(ch, rawReq, approvalcard.ApprovalChannelSecrets{})
+	}
+	// PROD-P1-02: If root/env secrets did not match, try enabled department-scoped im_channels
+	// ONLY when the callback targets an existing non-join_request card owned by that EXACT channel tenant.
+	// This prevents any department admin from hijacking company-root callbacks, cross-department cards,
+	// or probing non-existent nonces (preserving strict cross-tenant isolation).
+	if err != nil && errors.Is(err, approvalcard.ErrApprovalCallbackUnauthorized) && s.db != nil && s.cardRepo != nil {
+		for _, cand := range s.collectChannelSecretCandidates(ctx, ch) {
+			p, pErr := approvalcard.VerifyAndParseApprovalCallback(ch, rawReq, cand.secrets)
+			if pErr != nil || p == nil || p.IsChallenge || strings.TrimSpace(p.ActionNonce) == "" {
+				continue
+			}
+			card, cErr := s.cardRepo.GetByNonce(ctx, p.ActionNonce)
+			if cErr != nil || card == nil {
+				continue
+			}
+			if card.ApprovalType == types.IMApprovalTypeJoinRequest || card.TenantID == 0 || card.TenantID != cand.tenantID {
+				continue
+			}
+			parsed, err = p, nil
+			break
 		}
 	}
-	parsed, err := approvalcard.VerifyAndParseApprovalCallback(ch, rawReq, secrets)
 	if err != nil {
 		if errors.Is(err, approvalcard.ErrApprovalCallbackUnauthorized) {
 			return nil, ErrApprovalUnauthorized
@@ -519,6 +545,20 @@ func (s *IMApprovalCardService) authorizeAndBuildContext(
 				effectiveRole = m.Role
 			}
 		}
+		// PROD-P1-08: Company Root Admins & System Admins can also approve child-department borrow requests.
+		if effectiveRole == "" && companyRoot != nil {
+			if m := findActiveMembership(companyRoot.ID); m != nil && (m.Role == types.TenantRoleOwner || m.Role == types.TenantRoleAdmin) {
+				effectiveTenantID = companyRoot.ID
+				effectiveRole = m.Role
+			}
+		}
+		if effectiveRole == "" && user.IsSystemAdmin {
+			effectiveTenantID = card.TenantID
+			if effectiveTenantID == 0 && companyRoot != nil {
+				effectiveTenantID = companyRoot.ID
+			}
+			effectiveRole = types.TenantRoleOwner
+		}
 		if effectiveRole == "" {
 			return types.Caller{}, nil, ErrApprovalForbidden
 		}
@@ -617,7 +657,16 @@ func (s *IMApprovalCardService) executeBusinessApproval(
 		if s.borrowSvc == nil {
 			return errors.New("im approval: kb borrow service unavailable")
 		}
-		_, err := s.borrowSvc.ReviewBorrowRequest(ctx, caller, card.BusinessID, approve, types.KBBorrowTargetSelf, nil, "IM 卡片审批")
+		// PROD-P1-02: Respect the borrow request's requested target (self vs department) when set.
+		target := types.KBBorrowTargetSelf
+		if s.db != nil && card.BusinessID != "" {
+			var reqRow types.KBBorrowRequest
+			if qErr := s.db.WithContext(ctx).Select("target").Where("id = ?", card.BusinessID).First(&reqRow).Error; qErr == nil &&
+				reqRow.Target != nil && *reqRow.Target == types.KBBorrowTargetDepartment {
+				target = types.KBBorrowTargetDepartment
+			}
+		}
+		_, err := s.borrowSvc.ReviewBorrowRequest(ctx, caller, card.BusinessID, approve, target, nil, "IM 卡片审批")
 		return err
 
 	case types.IMApprovalTypeDocumentWorkflow:
@@ -883,46 +932,97 @@ func (s *IMApprovalCardService) defaultResolveSecrets(
 		return approvalcard.ApprovalChannelSecrets{}, nil
 	}
 	for _, row := range rows {
+		rawCreds := types.JSON(row.Credentials)
+		if plain, decErr := im.DecryptChannelCredentials(rawCreds); decErr == nil {
+			rawCreds = plain
+		}
 		var creds map[string]any
-		if len(row.Credentials) == 0 || json.Unmarshal([]byte(row.Credentials), &creds) != nil {
+		if len(rawCreds) == 0 || json.Unmarshal(rawCreds, &creds) != nil {
 			continue
 		}
-		var candidate approvalcard.ApprovalChannelSecrets
-		switch channel {
-		case types.IMApprovalChannelDingTalk:
-			candidate = approvalcard.ApprovalChannelSecrets{
-				DingTalkSecret: firstNonEmptyStr(
-					credString(creds, "callback_secret"),
-					credString(creds, "app_secret"),
-					credString(creds, "client_secret"),
-				),
-				DingTalkToken: firstNonEmptyStr(
-					credString(creds, "callback_token"),
-					credString(creds, "token"),
-				),
-				DingTalkEncodingAESKey: firstNonEmptyStr(
-					credString(creds, "encoding_aes_key"),
-					credString(creds, "aes_key"),
-				),
-				DingTalkCorpID: credString(creds, "corp_id"),
-			}
-		case types.IMApprovalChannelFeishu:
-			candidate = approvalcard.ApprovalChannelSecrets{
-				FeishuEncryptKey:        credString(creds, "encrypt_key"),
-				FeishuVerificationToken: credString(creds, "verification_token"),
-			}
-		case types.IMApprovalChannelWeCom:
-			candidate = approvalcard.ApprovalChannelSecrets{
-				WeComToken:          credString(creds, "token"),
-				WeComEncodingAESKey: credString(creds, "encoding_aes_key"),
-				WeComCorpID:         credString(creds, "corp_id"),
-			}
-		}
+		candidate := extractApprovalChannelSecrets(channel, creds)
 		if isCompleteChannelSecrets(channel, candidate) {
 			return candidate, nil
 		}
 	}
 	return approvalcard.ApprovalChannelSecrets{}, nil
+}
+
+type channelSecretCandidate struct {
+	tenantID uint64
+	secrets  approvalcard.ApprovalChannelSecrets
+}
+
+func (s *IMApprovalCardService) collectChannelSecretCandidates(
+	ctx context.Context, channel string,
+) []channelSecretCandidate {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	var rows []imChannelRow
+	if err := s.db.WithContext(ctx).Table("im_channels").
+		Where("platform = ? AND enabled = ? AND deleted_at IS NULL", channel, true).
+		Order("updated_at DESC").
+		Limit(50).
+		Find(&rows).Error; err != nil {
+		return nil
+	}
+	out := make([]channelSecretCandidate, 0, len(rows))
+	for _, row := range rows {
+		if row.TenantID == 0 {
+			continue
+		}
+		rawCreds := types.JSON(row.Credentials)
+		if plain, decErr := im.DecryptChannelCredentials(rawCreds); decErr == nil {
+			rawCreds = plain
+		}
+		var creds map[string]any
+		if len(rawCreds) == 0 || json.Unmarshal(rawCreds, &creds) != nil {
+			continue
+		}
+		cand := extractApprovalChannelSecrets(channel, creds)
+		if isCompleteChannelSecrets(channel, cand) {
+			out = append(out, channelSecretCandidate{
+				tenantID: row.TenantID,
+				secrets:  cand,
+			})
+		}
+	}
+	return out
+}
+
+func extractApprovalChannelSecrets(channel string, creds map[string]any) approvalcard.ApprovalChannelSecrets {
+	switch channel {
+	case types.IMApprovalChannelDingTalk:
+		return approvalcard.ApprovalChannelSecrets{
+			DingTalkSecret: firstNonEmptyStr(
+				credString(creds, "callback_secret"),
+				credString(creds, "app_secret"),
+				credString(creds, "client_secret"),
+			),
+			DingTalkToken: firstNonEmptyStr(
+				credString(creds, "callback_token"),
+				credString(creds, "token"),
+			),
+			DingTalkEncodingAESKey: firstNonEmptyStr(
+				credString(creds, "encoding_aes_key"),
+				credString(creds, "aes_key"),
+			),
+			DingTalkCorpID: credString(creds, "corp_id"),
+		}
+	case types.IMApprovalChannelFeishu:
+		return approvalcard.ApprovalChannelSecrets{
+			FeishuEncryptKey:        credString(creds, "encrypt_key"),
+			FeishuVerificationToken: credString(creds, "verification_token"),
+		}
+	case types.IMApprovalChannelWeCom:
+		return approvalcard.ApprovalChannelSecrets{
+			WeComToken:          credString(creds, "token"),
+			WeComEncodingAESKey: credString(creds, "encoding_aes_key"),
+			WeComCorpID:         credString(creds, "corp_id"),
+		}
+	}
+	return approvalcard.ApprovalChannelSecrets{}
 }
 
 func credString(creds map[string]any, key string) string {
@@ -1020,8 +1120,12 @@ func (d *defaultApprovalCardSender) resolveWebhookURL(ctx context.Context, chann
 			return ""
 		}
 		for _, r := range rows {
+			rawCreds := types.JSON(r.Credentials)
+			if plain, decErr := im.DecryptChannelCredentials(rawCreds); decErr == nil {
+				rawCreds = plain
+			}
 			var creds map[string]any
-			if len(r.Credentials) == 0 || json.Unmarshal([]byte(r.Credentials), &creds) != nil {
+			if len(rawCreds) == 0 || json.Unmarshal(rawCreds, &creds) != nil {
 				continue
 			}
 			if u := firstNonEmptyStr(

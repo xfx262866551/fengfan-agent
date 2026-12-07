@@ -370,7 +370,7 @@ func (r *AgentWorkflowRepository) UpsertNodeExecution(
 	if exec.UpdatedAt.IsZero() {
 		exec.UpdatedAt = now
 	}
-	return r.db.WithContext(ctx).
+	if err := r.db.WithContext(ctx).
 		Clauses(clause.OnConflict{
 			Columns: []clause.Column{{Name: "run_id"}, {Name: "node_id"}},
 			DoUpdates: clause.Assignments(map[string]any{
@@ -390,7 +390,23 @@ func (r *AgentWorkflowRepository) UpsertNodeExecution(
 				"updated_at":       now,
 			}),
 		}).
-		Create(exec).Error
+		Create(exec).Error; err != nil {
+		return err
+	}
+	// PROD-P0-08: On conflict DO UPDATE, PostgreSQL/SQLite keep the original row's `id` while GORM BeforeCreate
+	// may have assigned a fresh UUID to `exec.ID` in memory. Sync back the authoritative DB `id` so IM cards
+	// always carry the real primary key stored in `workflow_node_executions`.
+	if exec.RunID != "" && exec.NodeID != "" {
+		var dbID string
+		if qErr := r.db.WithContext(ctx).
+			Model(&types.WorkflowNodeExecution{}).
+			Select("id").
+			Where("run_id = ? AND node_id = ?", exec.RunID, exec.NodeID).
+			Take(&dbID).Error; qErr == nil && dbID != "" {
+			exec.ID = dbID
+		}
+	}
+	return nil
 }
 
 // ListNodeExecutions returns all node execution records for a run scoped to tenantID.
@@ -447,17 +463,18 @@ func (r *AgentWorkflowRepository) ResolveApproval(
 
 // WorkflowWaitingApprovalItem represents a pending S1 human_approval node joined with run and workflow metadata.
 type WorkflowWaitingApprovalItem struct {
-	ExecutionID  string
-	RunID        string
-	WorkflowID   string
-	WorkflowName string
-	TenantID     uint64
-	NodeID       string
-	NodeLabel    string
-	Input        types.WorkflowJSON
-	RunCreatedBy string
-	Graph        types.WorkflowGraph
-	CreatedAt    time.Time
+	ExecutionID    string
+	RunID          string
+	WorkflowID     string
+	WorkflowName   string
+	TenantID       uint64
+	NodeID         string
+	NodeLabel      string
+	Input          types.WorkflowJSON
+	RunCreatedBy   string
+	RunTriggerType string
+	Graph          types.WorkflowGraph
+	CreatedAt      time.Time
 }
 
 // GetNodeExecutionByID fetches a single WorkflowNodeExecution by primary key scoped to tenantID.
@@ -535,17 +552,18 @@ func (r *AgentWorkflowRepository) ListWaitingApprovals(
 			graph = def.Graph
 		}
 		out = append(out, WorkflowWaitingApprovalItem{
-			ExecutionID:  e.ID,
-			RunID:        e.RunID,
-			WorkflowID:   run.WorkflowID,
-			WorkflowName: def.Name,
-			TenantID:     e.TenantID,
-			NodeID:       e.NodeID,
-			NodeLabel:    e.NodeLabel,
-			Input:        e.Input,
-			RunCreatedBy: run.CreatedBy,
-			Graph:        graph,
-			CreatedAt:    e.CreatedAt,
+			ExecutionID:    e.ID,
+			RunID:          e.RunID,
+			WorkflowID:     run.WorkflowID,
+			WorkflowName:   def.Name,
+			TenantID:       e.TenantID,
+			NodeID:         e.NodeID,
+			NodeLabel:      e.NodeLabel,
+			Input:          e.Input,
+			RunCreatedBy:   run.CreatedBy,
+			RunTriggerType: run.TriggerType,
+			Graph:          graph,
+			CreatedAt:      e.CreatedAt,
 		})
 	}
 	return out, nil

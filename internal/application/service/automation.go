@@ -453,11 +453,18 @@ func (s *AutomationService) validate(ctx context.Context, a *types.Automation) (
 		return nil, badAutomation("limits.max_duration_minutes must be at most %d",
 			int(maxAutomationDuration.Minutes()))
 	}
-	// 阶段3：查询型任务的数据源必须存在且已启用（A21 的"测试通过才能启用"在这里复用）。
+	// 阶段3 + PROD-P1-01：查询型任务的数据源必须存在且已启用；外部数据源统一挂在公司根租户下，
+	// 子部门空间校验时须同时兼容本空间与公司根租户。
 	if a.DatasourceID != "" {
+		candidateTenantIDs := []uint64{a.TenantID}
+		if s.tenants != nil {
+			if root, rErr := s.tenants.GetCompanyRootTenant(ctx); rErr == nil && root != nil && root.ID > 0 && root.ID != a.TenantID {
+				candidateTenantIDs = append(candidateTenantIDs, root.ID)
+			}
+		}
 		var ds types.ExternalDataSource
 		if err := s.db.WithContext(ctx).
-			Where("id = ? AND tenant_id = ?", a.DatasourceID, a.TenantID).
+			Where("id = ? AND tenant_id IN ?", a.DatasourceID, candidateTenantIDs).
 			First(&ds).Error; err != nil {
 			return nil, badAutomation("the selected datasource does not exist in this workspace")
 		}

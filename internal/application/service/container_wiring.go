@@ -74,10 +74,11 @@ type ModelPricingTarget interface {
 	PricingSourceAware
 }
 
-// WiredMarketingService 聚合营销服务对外接口与容器注入方法（计量及图像池实时支持）。
+// WiredMarketingService 聚合营销服务对外接口与容器注入方法（计量、预算守卫及图像池实时支持）。
 type WiredMarketingService interface {
 	MarketingService
 	SetMetering(sink pool.UsageRecorder)
+	SetBudgetService(b *BudgetQuotaService)
 	SetImagePoolSupport(
 		poolRepo repository.ModelPoolRepository,
 		modelRepo interfaces.ModelRepository,

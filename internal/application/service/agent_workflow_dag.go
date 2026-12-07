@@ -563,7 +563,10 @@ func ValidateWorkflowGraph(graph types.WorkflowGraph) types.WorkflowValidationRe
 func validateTriggerNodeConfig(n types.WorkflowNode, addErr func(string, string, string, string)) {
 	tt := strings.TrimSpace(getConfigString(n.Config, "trigger_type", types.WorkflowTriggerManual))
 	switch tt {
-	case "", types.WorkflowTriggerManual, types.WorkflowTriggerWebhook, types.WorkflowTriggerEvent:
+	case "", types.WorkflowTriggerManual, types.WorkflowTriggerWebhook:
+		return
+	case types.WorkflowTriggerEvent:
+		addErr(n.ID, "", "UNSUPPORTED_TRIGGER_TYPE", "事件触发器（event）暂未开放，请改用手动、定时或 Webhook 触发")
 		return
 	case types.WorkflowTriggerScheduled:
 		expr := strings.TrimSpace(getConfigString(n.Config, "cron", ""))

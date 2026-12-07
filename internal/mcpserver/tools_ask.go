@@ -414,10 +414,11 @@ func (s *Server) runQA(
 			WebSearchEnabled: false,
 		}
 		var runErr error
+		askCtx := types.WithMCPOAuthNonInteractive(ctx)
 		if useAgent {
-			runErr = s.sessionService.AgentQA(ctx, req, bus)
+			runErr = s.sessionService.AgentQA(askCtx, req, bus)
 		} else {
-			runErr = s.sessionService.KnowledgeQA(ctx, req, bus)
+			runErr = s.sessionService.KnowledgeQA(askCtx, req, bus)
 		}
 		if runErr != nil {
 			mu.Lock()

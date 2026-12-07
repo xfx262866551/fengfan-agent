@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/application/repository"
+	werrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/models/chat"
 	"github.com/Tencent/WeKnora/internal/models/pool"
@@ -157,6 +158,16 @@ type marketingService struct {
 	alerter pool.Alerter
 	// metering 是任务149 的出图计量出口。nil = 不计量（单测/旧装配）。
 	metering pool.UsageRecorder
+	// budget 是 PROD-P1-11 的 FinOps 月度预算门禁。nil = 不拦截（单测/旧装配）。
+	budget *BudgetQuotaService
+}
+
+// SetBudgetService injects the FinOps monthly budget quota guard (PROD-P1-11).
+func (s *marketingService) SetBudgetService(b *BudgetQuotaService) {
+	if s == nil {
+		return
+	}
+	s.budget = b
 }
 
 // SetImagePoolSupport injects shared live ImageGen pool dependencies (任务152/P0-4).
@@ -472,6 +483,33 @@ func (s *marketingService) GenerateImage(
 ) (*types.MarketingImageResult, error) {
 	if err := in.Validate(); err != nil {
 		return nil, fmt.Errorf("%w: %s", ErrMarketingInvalid, err.Error())
+	}
+	// PROD-P1-11: Enforce FinOps 100% budget block gate inside the service layer
+	// so both HTTP handlers and internal agent/workflow/MCP callers are protected.
+	if s.budget != nil {
+		dec := types.BudgetDecisionFromContext(ctx)
+		if dec == nil {
+			caller := types.CallerFromContext(ctx)
+			if caller.TenantID == 0 {
+				if tid, ok := types.TenantIDFromContext(ctx); ok {
+					caller.TenantID = tid
+				}
+			}
+			if caller.UserID == "" {
+				if uid, ok := types.UserIDFromContext(ctx); ok {
+					caller.UserID = uid
+				}
+			}
+			if caller.TenantID != 0 && caller.UserID != "" {
+				if evalDec, evalErr := s.budget.Evaluate(ctx, caller); evalErr == nil && evalDec != nil {
+					dec = evalDec
+					ctx = types.WithBudgetDecision(ctx, dec)
+				}
+			}
+		}
+		if dec != nil && dec.Blocked {
+			return nil, werrors.NewTooManyRequestsError(dec.Message)
+		}
 	}
 	// 实时解析 ImageGen 默认池；无池/无可用成员时退回静态/环境变量通道。
 	var (

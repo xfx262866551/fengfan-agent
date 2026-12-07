@@ -166,6 +166,14 @@ func grantExpiry(days int) *time.Time {
 func (s *kbBorrowService) CreateBorrowRequest(
 	ctx context.Context, caller types.Caller, kbIDs []string, days *int, reason string,
 ) ([]*types.KBBorrowRequest, error) {
+	return s.CreateBorrowRequestWithTarget(ctx, caller, kbIDs, days, reason, types.KBBorrowTargetSelf)
+}
+
+// CreateBorrowRequestWithTarget submits a batch borrow request with an optional requested target
+// (`self` or `department`). Only department managers (or company admins) may request `department` (PROD-P1-10).
+func (s *kbBorrowService) CreateBorrowRequestWithTarget(
+	ctx context.Context, caller types.Caller, kbIDs []string, days *int, reason, target string,
+) ([]*types.KBBorrowRequest, error) {
 	if !s.orgEnabled(ctx) {
 		return nil, werrors.NewForbiddenError("组织架构未开启")
 	}
@@ -174,6 +182,25 @@ func (s *kbBorrowService) CreateBorrowRequest(
 	}
 	if _, err := normalizeDays(days); err != nil {
 		return nil, err
+	}
+	normTarget := strings.TrimSpace(target)
+	if normTarget == "" {
+		normTarget = types.KBBorrowTargetSelf
+	}
+	if normTarget != types.KBBorrowTargetSelf && normTarget != types.KBBorrowTargetDepartment {
+		return nil, werrors.NewValidationError("target 只能为 self 或 department")
+	}
+	if normTarget == types.KBBorrowTargetDepartment {
+		borrowerDept := s.requesterDepartment(ctx, caller.UserID)
+		isDeptMgr := false
+		if borrowerDept > 0 {
+			if ok, mErr := s.isDepartmentManager(ctx, caller.UserID, borrowerDept); mErr == nil && ok {
+				isDeptMgr = true
+			}
+		}
+		if !isDeptMgr && !s.isCompanyRootAdmin(ctx, caller.UserID) {
+			return nil, werrors.NewForbiddenError("仅部门管理者可发起「借到本部门」申请")
+		}
 	}
 	kbIDs = uniqueNonEmptyStrings(kbIDs)
 	if len(kbIDs) == 0 {
@@ -202,12 +229,14 @@ func (s *kbBorrowService) CreateBorrowRequest(
 		if pending, pErr := s.requests.HasPending(ctx, kb.ID, caller.UserID); pErr == nil && pending {
 			return nil, werrors.NewConflictError("该知识库已有待审批的借调申请")
 		}
+		tCopy := normTarget
 		requests = append(requests, &types.KBBorrowRequest{
 			KBID:            kb.ID,
 			RequesterUserID: caller.UserID,
 			OwnerTenantID:   kb.TenantID,
 			Days:            days,
 			Reason:          reason,
+			Target:          &tCopy,
 		})
 	}
 	if err := s.requests.CreateBatch(ctx, requests); err != nil {
@@ -479,16 +508,16 @@ func (s *kbBorrowService) ReviewBorrowRequest(
 	if req.Status != types.KBBorrowStatusPending {
 		return nil, werrors.NewConflictError("该申请已处理过")
 	}
-	// A56⑤⑥：审批是部门管理者专属操作——普通员工（含申请人）调审批 API
-	// 直接 403，「借到本部门」选项天然不可达。
+	// A56⑤⑥ + PROD-P1-08：审批允许库所属部门管理者或公司总管（与 ListPendingBorrowRequests 列表口径一致）。
 	isManager, err := s.isDepartmentManager(ctx, caller.UserID, req.OwnerTenantID)
 	if err != nil {
 		return nil, err
 	}
-	if !isManager {
-		return nil, werrors.NewForbiddenError("仅库所属部门的管理者可审批借调申请")
+	if !isManager && !s.isCompanyRootAdmin(ctx, caller.UserID) {
+		return nil, werrors.NewForbiddenError("仅库所属部门的管理者或公司管理员可审批借调申请")
 	}
 
+	recipientTenant := s.resolveRecipientTenantID(ctx, req.RequesterUserID, req.OwnerTenantID)
 	if !approve {
 		if err := s.requests.SetReviewed(ctx, req.ID, types.KBBorrowStatusRejected, "", caller.UserID, "", comment); err != nil {
 			return nil, err
@@ -497,13 +526,17 @@ func (s *kbBorrowService) ReviewBorrowRequest(
 			"requester": req.RequesterUserID,
 			"comment":   comment,
 		})
-		s.notifyGrant(ctx, req.OwnerTenantID, req.RequesterUserID, "kb_borrow",
+		s.notifyGrant(ctx, recipientTenant, req.RequesterUserID, "kb_borrow",
 			"借调申请被拒绝", "你申请借调的知识库被部门管理者拒绝。", "/knowledge", req.ID)
 		return s.requests.GetByID(ctx, req.ID)
 	}
 
 	if target == "" {
-		target = types.KBBorrowTargetSelf
+		if req.Target != nil && (*req.Target == types.KBBorrowTargetSelf || *req.Target == types.KBBorrowTargetDepartment) {
+			target = *req.Target
+		} else {
+			target = types.KBBorrowTargetSelf
+		}
 	}
 	if target != types.KBBorrowTargetSelf && target != types.KBBorrowTargetDepartment {
 		return nil, werrors.NewValidationError("target 只能为 self 或 department")
@@ -531,11 +564,15 @@ func (s *kbBorrowService) ReviewBorrowRequest(
 		uid := req.RequesterUserID
 		grant.GranteeUserID = &uid
 	case types.KBBorrowTargetDepartment:
-		// 「借到本部门」落到【申请人的部门】名下（A56④(b)：之后再由该部门
-		// 管理者分配成员），不是库所属部门。
+		// 「借到本部门」落到【申请人的部门】名下（A56④(b) + PROD-P1-10）：
+		// 仅允许申请人本身为借入部门管理者（或公司管理员）时授给全本部门，防止普通员工越权获得全本部门借调。
 		borrowerDept := s.requesterDepartment(ctx, req.RequesterUserID)
 		if borrowerDept == 0 {
 			return nil, werrors.NewConflictError("申请人尚未加入任何部门，无法借到部门")
+		}
+		reqIsDeptMgr, _ := s.isDepartmentManager(ctx, req.RequesterUserID, borrowerDept)
+		if !reqIsDeptMgr && !s.isCompanyRootAdmin(ctx, req.RequesterUserID) {
+			return nil, werrors.NewForbiddenError("申请人不是借入部门管理者，不能批准为「借到本部门」，请改为「仅借给本人」")
 		}
 		grant.GranteeTenantID = &borrowerDept
 	}
@@ -550,7 +587,7 @@ func (s *kbBorrowService) ReviewBorrowRequest(
 	s.emitGrantAudit(ctx, caller, types.AuditActionKBBorrowApproved, req.KBID, grant.ID, map[string]interface{}{
 		"target": target, "requester": req.RequesterUserID, "days": d,
 	})
-	s.notifyGrant(ctx, req.OwnerTenantID, req.RequesterUserID, "kb_borrow",
+	s.notifyGrant(ctx, recipientTenant, req.RequesterUserID, "kb_borrow",
 		"借调申请已批准", "你申请借调的知识库已获批准。", "/knowledge", req.ID)
 	logger.Infof(ctx, "Borrow request approved: id=%s target=%s grant=%s by=%s",
 		req.ID, target, grant.ID, caller.UserID)
@@ -690,7 +727,8 @@ func (s *kbBorrowService) SettleExpiredGrants(ctx context.Context) (int, error) 
 			continue
 		}
 		kbName := s.kbName(ctx, g.KBID)
-		s.notifyGrant(ctx, 0, *g.GranteeUserID, "kb_grant",
+		notifyTenant := s.resolveRecipientTenantID(ctx, *g.GranteeUserID, 0)
+		s.notifyGrant(ctx, notifyTenant, *g.GranteeUserID, "kb_grant",
 			"知识库授权已到期",
 			fmt.Sprintf("你对「%s」的访问授权已到期，如需继续使用请重新申请。", kbName),
 			"/knowledge", g.ID)
@@ -969,10 +1007,48 @@ func (s *kbBorrowService) SharePersonalKB(
 	s.emitGrantAudit(ctx, caller, types.AuditActionKBShareAdded, kb.ID, grant.ID, map[string]interface{}{
 		"grantee": targetUserID,
 	})
-	s.notifyGrant(ctx, caller.TenantID, targetUserID, "kb_share",
+	recipientTenant := s.resolveRecipientTenantID(ctx, targetUserID, caller.TenantID)
+	s.notifyGrant(ctx, recipientTenant, targetUserID, "kb_share",
 		"收到知识库分享", "同事向你分享了一个知识库。", "/knowledge", grant.ID)
 	logger.Infof(ctx, "Personal KB shared: kb=%s to=%s grant=%s by=%s", kb.ID, targetUserID, grant.ID, caller.UserID)
 	return grant, nil
+}
+
+// resolveRecipientTenantID resolves the recipient's active workspace tenant ID so in-app
+// notifications land in their visible inbox instead of TenantID=0 or the sender's tenant (PROD-P1-08).
+func (s *kbBorrowService) resolveRecipientTenantID(ctx context.Context, userID string, fallback uint64) uint64 {
+	if dept := s.requesterDepartment(ctx, userID); dept > 0 {
+		return dept
+	}
+	if s.memberSvc != nil && userID != "" {
+		if memberships, err := s.memberSvc.ListByUser(ctx, userID); err == nil {
+			for _, m := range memberships {
+				if m != nil && m.Status == types.TenantMemberStatusActive && m.TenantID > 0 {
+					return m.TenantID
+				}
+			}
+		}
+	}
+	return fallback
+}
+
+func (s *kbBorrowService) isCompanyRootAdmin(ctx context.Context, userID string) bool {
+	if userID == "" {
+		return false
+	}
+	if caller := types.CallerFromContext(ctx); caller.UserID == userID && types.IsSystemAdminFromContext(ctx) {
+		return true
+	}
+	if s.tenantRepo == nil || s.memberSvc == nil {
+		return false
+	}
+	root, err := s.tenantRepo.GetCompanyRootTenant(ctx)
+	if err != nil || root == nil || root.ID == 0 {
+		return false
+	}
+	m, err := s.memberSvc.GetMembership(ctx, userID, root.ID)
+	return err == nil && m != nil && m.Status == types.TenantMemberStatusActive &&
+		(m.Role == types.TenantRoleOwner || m.Role == types.TenantRoleAdmin)
 }
 
 // mustDays 把可选天数转成 normalizeDays 的返回（nil 已在上游校验过）。

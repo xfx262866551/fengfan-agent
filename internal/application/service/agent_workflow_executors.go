@@ -84,7 +84,7 @@ func (s *AgentWorkflowService) executeNode(
 	case types.WorkflowNodeLoop:
 		return s.execLoopNode(ctx, ec, cfg)
 	case types.WorkflowNodeHumanApproval:
-		return s.execHumanApprovalNode(ec, cfg)
+		return s.execHumanApprovalNode(ctx, ec, cfg)
 	case types.WorkflowNodeSubAgent:
 		return s.execSubAgentNode(ctx, ec, cfg)
 	case types.WorkflowNodeVariable:
@@ -468,6 +468,15 @@ func (s *AgentWorkflowService) execHTTPRequestNode(
 	if bodyStr != "" && method != http.MethodGet && method != http.MethodHead {
 		bodyReader = bytes.NewBufferString(bodyStr)
 	}
+	// PROD-P0-09: Under evaluation dry-run, never fire mutating external HTTP requests.
+	if types.IsWorkflowEvalDryRun(ctx) && method != http.MethodGet && method != http.MethodHead {
+		return nodeIn, map[string]any{
+			"status_code": 200,
+			"ok":          true,
+			"dry_run":     true,
+			"body":        "[eval dry-run: mutating HTTP request simulated]",
+		}, nil
+	}
 	reqCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSec)*time.Second)
 	defer cancel()
 
@@ -701,7 +710,7 @@ func normalizeLoopItems(raw any) []any {
 }
 
 func (s *AgentWorkflowService) execHumanApprovalNode(
-	ec *workflowExecContext, cfg map[string]any,
+	ctx context.Context, ec *workflowExecContext, cfg map[string]any,
 ) (map[string]any, map[string]any, error) {
 	title := RenderWorkflowTemplate(getConfigString(cfg, "title", "需要人工审批"), ec.State)
 	prompt := RenderWorkflowTemplate(getConfigString(cfg, "prompt", "请确认是否继续执行下游节点"), ec.State)
@@ -714,6 +723,15 @@ func (s *AgentWorkflowService) execHumanApprovalNode(
 		"summary":        summary,
 		"approver_ids":   approverIDs,
 		"approver_roles": approverRoles,
+	}
+	// PROD-P0-09: Under release-gate evaluation dry-run, auto-simulate approval so the downstream DAG is genuinely tested.
+	if types.IsWorkflowEvalDryRun(ctx) {
+		return payload, map[string]any{
+			"approval_status":  types.WorkflowApprovalApproved,
+			"approved_by":      "eval_dry_run",
+			"approval_comment": "evaluation dry-run auto-approved",
+			"dry_run":          true,
+		}, nil
 	}
 	return payload, nil, &errWorkflowWaitingApproval{Payload: payload}
 }
@@ -737,13 +755,29 @@ func (s *AgentWorkflowService) execSubAgentNode(
 	if s.customAgentService == nil {
 		return nodeIn, nil, errors.New("custom agent service is not configured")
 	}
-	// GetAgentByID strictly enforces tenant isolation and private-agent visibility from ctx!
+	// Resolve own-tenant agent first; if not found locally, check authorized cross-tenant shared agents (PROD-P1-04).
 	agentDef, err := s.customAgentService.GetAgentByID(ctx, agentID)
+	if (err != nil || agentDef == nil) && s.agentShareSvc != nil {
+		caller := types.CallerFromContext(ctx)
+		if shared, sErr := s.agentShareSvc.GetSharedAgentForTenant(ctx, ec.TenantID, caller.Role, agentID); sErr == nil && shared != nil {
+			agentDef = shared
+			err = nil
+		}
+	}
 	if err != nil || agentDef == nil {
 		return nodeIn, nil, fmt.Errorf("sub-agent %q is inaccessible or not found: %w", agentID, err)
 	}
 	if !types.IsBuiltinAgentID(agentDef.ID) && agentDef.TenantID != ec.TenantID {
-		return nodeIn, nil, fmt.Errorf("sub-agent %q is inaccessible or not found", agentID)
+		authorizedShared := false
+		if s.agentShareSvc != nil {
+			caller := types.CallerFromContext(ctx)
+			if shared, sErr := s.agentShareSvc.GetSharedAgentForTenant(ctx, ec.TenantID, caller.Role, agentDef.ID, agentDef.TenantID); sErr == nil && shared != nil {
+				authorizedShared = true
+			}
+		}
+		if !authorizedShared {
+			return nodeIn, nil, fmt.Errorf("sub-agent %q is inaccessible or not found", agentID)
+		}
 	}
 	if agentDef.Visibility == types.AgentVisibilityPrivate {
 		caller := types.CallerFromContext(ctx)
@@ -751,6 +785,28 @@ func (s *AgentWorkflowService) execSubAgentNode(
 		if !isAdmin && ec.ActorID != agentDef.CreatedBy {
 			return nodeIn, nil, fmt.Errorf("sub-agent %q is inaccessible (private agent)", agentID)
 		}
+	}
+
+	// PROD-P1-04: Delegate through real SessionService.AgentQA (unattended + non-interactive MCP OAuth,
+	// bounded recursion depth <= 2) when wired so tools, MCP, skills, and web search remain active.
+	depth := types.WorkflowSubAgentDepthFromContext(ctx)
+	if depth >= 2 {
+		return nodeIn, nil, errors.New("sub_agent nesting depth limit exceeded (max 2)")
+	}
+	if s.subAgentRunner != nil {
+		subCtx := types.WithWorkflowSubAgentDepth(ctx, depth+1)
+		subText, subRefs, runErr := s.subAgentRunner.RunWorkflowSubAgent(subCtx, ec.TenantID, ec.ActorID, agentDef, prompt)
+		if runErr != nil {
+			return nodeIn, nil, fmt.Errorf("sub-agent %q execution failed: %w", agentDef.Name, runErr)
+		}
+		subText, _ = ApplyAgentOutputGuardrail(ctx, s.systemSettings, s.auditService, subText, ec.RunID, agentDef.ID)
+		return nodeIn, map[string]any{
+			"agent_id":   agentDef.ID,
+			"agent_name": agentDef.Name,
+			"model_id":   agentDef.Config.ModelID,
+			"text":       subText,
+			"references": subRefs,
+		}, nil
 	}
 
 	// Optional knowledge context from sub-agent's configured KBs (also permission-gated).

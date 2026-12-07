@@ -149,6 +149,11 @@ func (h *MarketingHandler) GenerateImage(c *gin.Context) {
 }
 
 func writeMarketingError(c *gin.Context, err error) {
+	var appErr *werrors.AppError
+	if errors.As(err, &appErr) && appErr != nil && appErr.HTTPCode > 0 {
+		c.JSON(appErr.HTTPCode, gin.H{"success": false, "error": appErr.Message})
+		return
+	}
 	switch {
 	case errors.Is(err, service.ErrMarketingInvalid):
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})

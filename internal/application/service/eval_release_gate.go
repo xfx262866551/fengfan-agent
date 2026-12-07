@@ -113,6 +113,49 @@ type PromptReleaseGate interface {
 	EnforceAgentPromptRelease(ctx context.Context, tenantID uint64, actorID, agentID string, targetVersion, activeVersion int) error
 }
 
+// DirectAgentPromptReleaseGate enforces release-gate protection when modifying an agent's live SystemPrompt
+// directly via PUT /api/v1/agents/:id while enterprise.eval_release_gate is enabled (PROD-P0-09).
+type DirectAgentPromptReleaseGate interface {
+	EnforceDirectPromptUpdate(ctx context.Context, tenantID uint64, actorID, agentID string) error
+}
+
+// EnforceDirectPromptUpdate blocks unverified direct SystemPrompt mutations via PUT /agents/:id
+// when enterprise.eval_release_gate is enabled in enforce mode (records audit in record mode).
+func (g *ReleaseGateChecker) EnforceDirectPromptUpdate(
+	ctx context.Context, tenantID uint64, actorID, agentID string,
+) error {
+	if g == nil {
+		return nil
+	}
+	pol := g.Policy(ctx)
+	if !pol.Enabled {
+		return nil
+	}
+	verdict := ReleaseGateVerdict{
+		GateEnabled:   true,
+		Mode:          pol.Mode,
+		Passed:        false,
+		TargetKind:    ReleaseGateTargetAgentPrompt,
+		TargetID:      strings.TrimSpace(agentID),
+		TargetVersion: 0,
+		Reason:        ReleaseGateReasonMissingRun,
+	}
+	if pol.Mode == ReleaseGateModeRecord {
+		g.writeGateAudit(ctx, tenantID, actorID, auditEvalReleaseGateRecorded, types.AuditOutcomeSuccess, agentID, map[string]any{
+			"target_kind": ReleaseGateTargetAgentPrompt,
+			"direct_edit": true,
+			"reason":      ReleaseGateReasonMissingRun,
+		})
+		return nil
+	}
+	g.writeGateAudit(ctx, tenantID, actorID, auditEvalReleaseGateBlocked, types.AuditOutcomeDenied, agentID, map[string]any{
+		"target_kind": ReleaseGateTargetAgentPrompt,
+		"direct_edit": true,
+		"reason":      ReleaseGateReasonMissingRun,
+	})
+	return &ReleaseGateBlockedError{Verdict: verdict}
+}
+
 // WorkflowReleaseGate is the narrow interface injected into AgentWorkflowService (0 anonymous assertions).
 type WorkflowReleaseGate interface {
 	PreviewWorkflowGate(ctx context.Context, tenantID uint64, workflowID string, workflowVersion int) (*ReleaseGateVerdict, error)

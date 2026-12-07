@@ -896,6 +896,7 @@ func (h *OpenAIChatHandler) AgentAPIReference(c *gin.Context) {
 			"model":           modelID,
 			"base_url":        baseURL + "/v1",
 			"endpoint":        baseURL + "/v1/chat/completions",
+			"models_endpoint": baseURL + "/v1/models",
 			"api_v1_endpoint": baseURL + "/api/v1/chat/completions",
 			"authentication":  "Authorization: Bearer <tenant_api_key>（需具备 chat 能力或全权访问，且允许访问该智能体）",
 			"rate_limit":      "按 API Key 滑动窗口限流（默认 60 次/分钟，超限返回 HTTP 429 与 Retry-After）",
@@ -916,6 +917,73 @@ func (h *OpenAIChatHandler) AgentAPIReference(c *gin.Context) {
 				"usage":   gin.H{"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
 			},
 		},
+	})
+}
+
+// ListModels godoc
+// @Summary OpenAI 兼容模型/智能体列表端点（供 OpenAI SDK / 外部编排器自动发现可用 Agent）
+// @Tags S3-AgentAPI发布
+// @Router /v1/models [get]
+func (h *OpenAIChatHandler) ListModels(c *gin.Context) {
+	ctx := c.Request.Context()
+	scope, hasScope := types.TenantAPIKeyScopeFromContext(ctx)
+	caller := types.CallerFromContext(ctx)
+
+	if !hasScope && caller.UserID == "" {
+		c.JSON(http.StatusUnauthorized, openAIError("authentication_error", "missing authentication"))
+		return
+	}
+	var tenantID uint64
+	if hasScope {
+		tenantID, _ = types.TenantIDFromContext(ctx)
+	} else {
+		tenantID = caller.TenantID
+		if tenantID == 0 {
+			tenantID, _ = types.TenantIDFromContext(ctx)
+		}
+	}
+	if tenantID == 0 {
+		c.JSON(http.StatusUnauthorized, openAIError("authentication_error", "missing tenant context"))
+		return
+	}
+	if h.agentSvc == nil {
+		c.JSON(http.StatusServiceUnavailable, openAIError("server_error", "agent service unavailable"))
+		return
+	}
+	if _, ok := types.TenantIDFromContext(ctx); !ok {
+		ctx = context.WithValue(ctx, types.TenantIDContextKey, tenantID)
+	}
+	agents, err := h.agentSvc.ListAgents(ctx)
+	if err != nil {
+		logger.Errorf(ctx, "S3 OpenAI list models error: %v", err)
+		c.JSON(http.StatusInternalServerError, openAIError("server_error", "failed to list available agents"))
+		return
+	}
+
+	items := make([]gin.H, 0, len(agents))
+	for _, a := range agents {
+		if a == nil || strings.TrimSpace(a.ID) == "" {
+			continue
+		}
+		if hasScope && !scope.HasAgentAccessByScope(a.ID) {
+			continue
+		}
+		created := a.CreatedAt.Unix()
+		if created <= 0 {
+			created = 0
+		}
+		items = append(items, gin.H{
+			"id":          "agent-" + a.ID,
+			"object":      "model",
+			"created":     created,
+			"owned_by":    "fengfan",
+			"name":        a.Name,
+			"description": a.Description,
+		})
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"object": "list",
+		"data":   items,
 	})
 }
 

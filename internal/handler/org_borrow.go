@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"net/http"
 	"strings"
 
@@ -8,6 +9,7 @@ import (
 
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 )
 
@@ -30,6 +32,12 @@ type createBorrowRequestRequest struct {
 	// Reason 申请理由（**API 可选**，既有契约如此；但模型侧必填，因为它
 	// 同时是审批卡片上的标签——没有理由，审批人无法判断该不该批）。
 	Reason string `json:"reason" extensions:"x-agent,x-agent-required"`
+	// Target 可选借调目标（self | department）；仅部门管理者可申请 department（PROD-P1-10）。
+	Target string `json:"target" binding:"omitempty,oneof=self department"`
+}
+
+type kbBorrowTargetRequester interface {
+	CreateBorrowRequestWithTarget(ctx context.Context, caller types.Caller, kbIDs []string, days *int, reason, target string) ([]*types.KBBorrowRequest, error)
 }
 
 type reviewBorrowRequestRequest struct {
@@ -71,7 +79,19 @@ func (h *OrgBorrowHandler) CreateBorrowRequest(c *gin.Context) {
 	if !bindJSON(c, &req) {
 		return
 	}
-	requests, err := h.borrowService.CreateBorrowRequest(ctx, orgCaller(c), req.KBIDs, req.Days, req.Reason)
+	var (
+		requests []*types.KBBorrowRequest
+		err      error
+	)
+	if req.Target != "" {
+		if tr, ok := h.borrowService.(kbBorrowTargetRequester); ok && tr != nil {
+			requests, err = tr.CreateBorrowRequestWithTarget(ctx, orgCaller(c), req.KBIDs, req.Days, req.Reason, req.Target)
+		} else {
+			requests, err = h.borrowService.CreateBorrowRequest(ctx, orgCaller(c), req.KBIDs, req.Days, req.Reason)
+		}
+	} else {
+		requests, err = h.borrowService.CreateBorrowRequest(ctx, orgCaller(c), req.KBIDs, req.Days, req.Reason)
+	}
 	if err != nil {
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{"count": len(req.KBIDs)})
 		c.Error(err)

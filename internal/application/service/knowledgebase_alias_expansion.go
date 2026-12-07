@@ -57,7 +57,7 @@ func (s *knowledgeBaseService) applyEntityAliasExpansion(
 	params types.SearchParams,
 	existing []*types.IndexWithScore,
 ) (merged []*types.IndexWithScore, extra []*types.IndexWithScore) {
-	if s == nil || s.entityAliasExpander == nil || !isGraphHybridRetrievalEnabled(s.graphHybridRetrievalGate, ctx) {
+	if s == nil || (s.entityAliasExpander == nil && s.graphSubgraph == nil) || !isGraphHybridRetrievalEnabled(s.graphHybridRetrievalGate, ctx) {
 		return existing, nil
 	}
 	// 已经是「别名扩展的补充召回」里了：绝不再套一层，杜绝 A→B→A 递归。
@@ -69,43 +69,41 @@ func (s *knowledgeBaseService) applyEntityAliasExpansion(
 		return existing, nil
 	}
 
-	targets := expansionTargets(ctx, searchKBIDs)
-	if len(targets) == 0 {
-		return existing, nil
-	}
-
-	expansions, err := s.entityAliasExpander.LoadExpansions(ctx, targets, trimmedQuery)
-	if err != nil {
-		// 词表读取失败不阻断主检索：别名只是锦上添花，主线绝不能因为
-		// 一张辅助表出错而整体报错。
-		logger.Warnf(ctx, "entity alias expansion skipped: lookup failed: %v", err)
-		return existing, nil
-	}
-	if len(expansions) == 0 {
-		return existing, nil
-	}
-
-	// 收集需要补充检索的标准名。同一标准名只补一次；已经是查询原文一部分
-	// 的标准名跳过（重复检索同样内容纯粹浪费预算）。
-	seenCanonical := make(map[string]bool, len(expansions))
-	canonicals := make([]string, 0, len(expansions))
-	lowerQuery := strings.ToLower(trimmedQuery)
-	for _, e := range expansions {
-		if e.CanonicalName == "" || seenCanonical[e.CanonicalName] {
-			continue
+	var canonicals []string
+	if s.entityAliasExpander != nil {
+		targets := s.resolveExpansionTargets(ctx, searchKBIDs)
+		if len(targets) > 0 {
+			expansions, err := s.entityAliasExpander.LoadExpansions(ctx, targets, trimmedQuery)
+			if err != nil {
+				// 词表读取失败不阻断主检索或图谱子图召回：别名只是锦上添花。
+				logger.Warnf(ctx, "entity alias expansion skipped: lookup failed: %v", err)
+			} else if len(expansions) > 0 {
+				// 收集需要补充检索的标准名。同一标准名只补一次；已经是查询原文一部分
+				// 的标准名跳过（重复检索同样内容纯粹浪费预算）。
+				seenCanonical := make(map[string]bool, len(expansions))
+				canonicals = make([]string, 0, len(expansions))
+				lowerQuery := strings.ToLower(trimmedQuery)
+				for _, e := range expansions {
+					if e.CanonicalName == "" || seenCanonical[e.CanonicalName] {
+						continue
+					}
+					seenCanonical[e.CanonicalName] = true
+					if strings.Contains(lowerQuery, e.CanonicalName) {
+						continue
+					}
+					canonicals = append(canonicals, e.CanonicalName)
+				}
+				if len(canonicals) > 0 {
+					logger.Infof(ctx, "entity alias expansion: query=%q matched=%d canonicals=%v",
+						secutils.SanitizeForLog(trimmedQuery), len(expansions), canonicals)
+				}
+			}
 		}
-		seenCanonical[e.CanonicalName] = true
-		if strings.Contains(lowerQuery, e.CanonicalName) {
-			continue
-		}
-		canonicals = append(canonicals, e.CanonicalName)
-	}
-	if len(canonicals) == 0 {
-		return existing, nil
 	}
 
-	logger.Infof(ctx, "entity alias expansion: query=%q matched=%d canonicals=%v",
-		secutils.SanitizeForLog(trimmedQuery), len(expansions), canonicals)
+	if len(canonicals) == 0 && s.graphSubgraph == nil {
+		return existing, nil
+	}
 
 	extraCandidates := make([]*types.IndexWithScore, 0)
 	// 补充召回带 depth 标记：管线末尾的 applyEntityAliasExpansion 会识别并直接返回，
@@ -137,14 +135,17 @@ func (s *knowledgeBaseService) applyEntityAliasExpansion(
 			extraCandidates = append(extraCandidates, chunk)
 		}
 	}
-	// 任务176b/A87⑤：在标准名补充召回之后追加**图谱子图召回**（design D1 第 2 步）。
-	//
-	// 图谱只是增益，不是必需依赖：未配置图库时 GraphSearchService 返回
-	// ServiceUnavailable，这里按 continue 降级，主检索完全不受影响。
-	// 图谱分块同样要过下面的 filterExpansionChunks——图谱服务自己的权限校验
-	// 只对它拿到的那个 kb 生效，而扩展链路是混合集合，两道门都要过。
-	graphChunks := s.recallGraphSubgraph(expansionCtx, canonicals, searchKBIDs)
-	extraCandidates = append(extraCandidates, graphChunks...)
+	// 任务176b/A87⑤ + PROD-P1-09：在标准名补充召回之后追加图谱子图召回。
+	// 当查询未命中任何别名但库启用图谱时，直接使用原始查询词做受控子图召回，
+	// 不再被别名未命中提前短路。
+	if s.graphSubgraph != nil {
+		graphQueries := canonicals
+		if len(graphQueries) == 0 {
+			graphQueries = []string{trimmedQuery}
+		}
+		graphChunks := s.recallGraphSubgraph(expansionCtx, graphQueries, searchKBIDs)
+		extraCandidates = append(extraCandidates, graphChunks...)
+	}
 
 	if len(extraCandidates) == 0 {
 		return existing, nil
@@ -291,7 +292,73 @@ func (s *knowledgeBaseService) filterExpansionChunks(
 	return out, nil
 }
 
-// expansionTargets 用本次请求的 KB 集合构造 SearchTargets。
+// resolveExpansionTargets 用已授权 KB 的真实归属租户与公司根租户构造 SearchTargets（PROD-P1-09）。
+//
+// 原实现把所有目标都填成 caller.TenantID，导致子部门员工检索公司库/借调库或命中公司级词表时
+// 永远拿不到 root.ID 与目标库归属租户的别名词条。
+func (s *knowledgeBaseService) resolveExpansionTargets(ctx context.Context, searchKBIDs []string) types.SearchTargets {
+	if s == nil || (s.repo == nil && s.tenantRepo == nil) {
+		return expansionTargets(ctx, searchKBIDs)
+	}
+	caller := types.CallerFromContext(ctx)
+	kbTenant := make(map[string]uint64, len(searchKBIDs))
+	if s.repo != nil {
+		if kbs, err := s.repo.GetKnowledgeBaseByIDs(ctx, searchKBIDs); err == nil {
+			for _, kb := range kbs {
+				if kb != nil && kb.TenantID != 0 {
+					kbTenant[kb.ID] = kb.TenantID
+				}
+			}
+		}
+	}
+
+	targets := make(types.SearchTargets, 0, len(searchKBIDs)+1)
+	seenTenant := make(map[uint64]bool, len(searchKBIDs)+1)
+	firstKBID := ""
+	for _, id := range searchKBIDs {
+		if id == "" {
+			continue
+		}
+		if firstKBID == "" {
+			firstKBID = id
+		}
+		tid := kbTenant[id]
+		if tid == 0 {
+			tid = caller.TenantID
+		}
+		if tid != 0 {
+			seenTenant[tid] = true
+		}
+		targets = append(targets, &types.SearchTarget{
+			Type:            types.SearchTargetTypeKnowledgeBase,
+			KnowledgeBaseID: id,
+			TenantID:        tid,
+		})
+	}
+	if firstKBID != "" && s.tenantRepo != nil {
+		if root, err := s.tenantRepo.GetCompanyRootTenant(ctx); err == nil && root != nil && root.ID != 0 && !seenTenant[root.ID] {
+			includeRoot := caller.TenantID == 0 || caller.TenantID == root.ID
+			if !includeRoot && caller.TenantID != 0 {
+				if ct, cErr := s.tenantRepo.GetTenantByID(ctx, caller.TenantID); cErr == nil && ct != nil &&
+					ct.ParentID != nil && *ct.ParentID == root.ID {
+					includeRoot = true
+				}
+			}
+			if includeRoot {
+				// LoadExpansions 按 kb_id / tenant_id 分别去重：复用首个授权 KB 挂载 root.ID，
+				// 使公司级词表（scope_type='company', tenant_id=root.ID）对子公司员工生效而不扩大 KB 集合。
+				targets = append(targets, &types.SearchTarget{
+					Type:            types.SearchTargetTypeKnowledgeBase,
+					KnowledgeBaseID: firstKBID,
+					TenantID:        root.ID,
+				})
+			}
+		}
+	}
+	return targets
+}
+
+// expansionTargets 用本次请求的 KB 集合构造 SearchTargets（无仓储依赖时的降级路径）。
 //
 // 每个目标带上库的归属租户（TenantID），这样 EntityAliasService.LoadExpansions
 // 才能据此限定 department/company 作用域词条；KB 级词条则靠 kb_id 限定。

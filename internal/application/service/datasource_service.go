@@ -702,6 +702,16 @@ func (s *DataSourceService) ProcessSync(ctx context.Context, task *asynq.Task) e
 		return nil
 	}
 
+	// PROD-P1-06: Skip/cancel sync cleanly when the owning child department is disabled.
+	if s.tenantRepo != nil {
+		if tenant, tErr := s.tenantRepo.GetTenantByID(ctx, ds.TenantID); tErr == nil && tenant != nil &&
+			tenant.ParentID != nil && strings.EqualFold(strings.TrimSpace(tenant.Status), types.DepartmentStatusDisabled) {
+			logger.Infof(ctx, "department disabled, skipping/cancelling data source sync: tenant=%d ds=%s",
+				ds.TenantID, ds.ID)
+			return s.cancelSyncLog(ctx, syncLog, "department has been disabled")
+		}
+	}
+
 	kb, kbErr := s.kbService.GetKnowledgeBaseByIDTrusted(ctx, ds.KnowledgeBaseID, "datasource_service.go: internal service worker path")
 	if kbErr != nil {
 		if !errors.Is(kbErr, apprepo.ErrKnowledgeBaseNotFound) {

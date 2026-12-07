@@ -57,14 +57,16 @@ func RegisterOpenAIChatRoutes(
 	}
 	handlers = append(handlers, h.ChatCompletions)
 
-	// 1. /api/v1/chat/completions
+	// 1. /api/v1/chat/completions & /api/v1/chat/models
 	apiChat := g.apiKeyGroup(v1.Group("/chat"), apiKeyChat(apiKeyFullAccess()))
 	apiChat.POST("/completions", handlers...)
+	apiChat.With(apiKeyChat(apiKeyReadAgents(apiKeyFullAccess()))).GET("/models", h.ListModels)
 
-	// 2. /v1/chat/completions (standard OpenAI SDK path alias, behind global Auth + API-key gate)
+	// 2. /v1/chat/completions & /v1/models (standard OpenAI SDK path aliases, behind global Auth + API-key gate)
 	if r != nil {
 		openAIV1 := r.Group("/v1")
 		openAIV1.Use(g.apiKeyAuthorizer.Middleware())
+		g.apiKeyGroup(openAIV1, apiKeyChat(apiKeyReadAgents(apiKeyFullAccess()))).GET("/models", h.ListModels)
 		v1Chat := g.apiKeyGroup(openAIV1.Group("/chat"), apiKeyChat(apiKeyFullAccess()))
 		v1Chat.POST("/completions", handlers...)
 	}

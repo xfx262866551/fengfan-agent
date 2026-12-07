@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 )
@@ -86,11 +87,28 @@ func (s *knowledgeBaseService) recallGraphSubgraph(
 		if !kb.IsGraphEnabled() {
 			continue
 		}
+		// PROD-P1-09: searchKBIDs 已由上层 authorizeKBAccessWithTiers 逐库鉴权，
+		// 显式注入本库读授权 grant 供 GraphSearchService.Search 的 access.HasKBGrant 门禁消费，
+		// 同时 GraphSearchService 内部仍执行文档级 ACL 与过期剔除，下游再过 filterExpansionChunks 三连校验。
+		grantCtx := ctx
+		caller := types.CallerFromContext(ctx)
+		effTenant := kb.TenantID
+		if effTenant == 0 {
+			effTenant = caller.TenantID
+		}
+		if !access.HasKBGrant(ctx, kb.ID, effTenant, types.OrgRoleViewer) {
+			grantCtx = (&access.KBAccess{
+				KnowledgeBase:     kb,
+				EffectiveTenantID: effTenant,
+				Caller:            caller,
+				Permission:        types.OrgRoleViewer,
+			}).WithGrant(ctx)
+		}
 		for _, canonical := range canonicals {
 			if canonical == "" {
 				continue
 			}
-			result, err := s.graphSubgraph.Search(ctx, kb, types.GraphSearchRequest{Query: canonical})
+			result, err := s.graphSubgraph.Search(grantCtx, kb, types.GraphSearchRequest{Query: canonical})
 			if err != nil {
 				// 本机无 Neo4j 时就是这里：降级，不阻断。
 				logger.Warnf(ctx, "graph recall: search for %q on kb=%s skipped: %v", canonical, kb.ID, err)

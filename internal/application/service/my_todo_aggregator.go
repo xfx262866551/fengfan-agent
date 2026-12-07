@@ -291,10 +291,14 @@ func (a *MyTodoAggregator) listDirectives(ctx context.Context) ([]*MyTodo, error
 	return out, nil
 }
 
-// isDirectiveOpen 判断批示是否仍待我处理。
+// isDirectiveOpen 判断批示是否仍待收件人本人处理（PROD-P2-07：已回复/已完成/执行失败均移出收件人待办）。
 func isDirectiveOpen(status types.DirectiveStatus) bool {
-	// 5 态里只有 completed 是终态；其余（sent/delivered/read/replied）都待我处理。
-	return status != types.DirectiveStatusCompleted
+	switch status {
+	case types.DirectiveStatusCompleted, types.DirectiveStatusReplied, types.DirectiveStatusFailed:
+		return false
+	default:
+		return true
+	}
 }
 
 // listDocuments：「待我审批的文档工作流」。
